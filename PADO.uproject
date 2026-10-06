@@ -44,6 +44,10 @@
       "Enabled": true
     },
     {
+      "Name": "CommonUI",
+      "Enabled": true
+    },
+    {
       "Name": "ControlRig",
       "Enabled": true
     },
@@ -67,11 +71,19 @@
       "Enabled": true
     },
     {
+      "Name": "GameplayMessageRouter",
+      "Enabled": true
+    },
+    {
       "Name": "Interchange",
       "Enabled": true
     },
     {
       "Name": "Metasound",
+      "Enabled": true
+    },
+    {
+      "Name": "ModelViewViewModel",
       "Enabled": true
     },
     {
@@ -89,6 +101,7 @@
     {
       "Name": "NarshaMCP",
       "Enabled": true,
+      "Optional": true,
       "TargetAllowList": [
         "Editor"
       ]
@@ -107,6 +120,18 @@
       "TargetAllowList": [
         "Editor"
       ]
+    },
+    {
+      "Name": "StateTree",
+      "Enabled": true
+    },
+    {
+      "Name": "GameplayStateTree",
+      "Enabled": true
+    },
+    {
+      "Name": "GameplayAbilities",
+      "Enabled": true
     }
   ]
 }
