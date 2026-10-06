@@ -16,10 +16,19 @@
 #include "GameFramework/SpringArmComponent.h"
 #include "InputActionValue.h"
 #include "Net/UnrealNetwork.h"
+#include "PADO/Character/PDPlayerState.h"
+#include "PADO/Character/PDRecoilComponent.h"
+#include "PADO/Interaction/Component/PDInteractionComponent.h"
+#include "PADO/Item/Component/PDHeldItemComponent.h"
 #include "TimerManager.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogTPSCharacter, Log, All);
 
 namespace
 {
+/** Aim camera interpolation stops once every value is this close to the target. */
+constexpr float AimCameraSettleTolerance = 0.1f;
+
 bool IsSupportedPresentationMontage(const UAnimMontage* Montage, float PlayRate)
 {
     if (!Montage || Montage->HasRootMotion() || !FMath::IsFinite(PlayRate) || PlayRate <= 0.f
@@ -49,14 +58,26 @@ ATPSCharacterBase::ATPSCharacterBase(const FObjectInitializer& ObjectInitializer
     bUseControllerRotationYaw = false;
     bUseControllerRotationRoll = false;
     GetCapsuleComponent()->InitCapsuleSize(30.f, 90.f);
+    IdleCameraPose.ArmLength = 300.f;
+    IdleCameraPose.SocketOffset = FVector(0.f, 55.f, 65.f);
+    IdleCameraPose.FieldOfView = 90.f;
+    ShoulderedCameraPose.ArmLength = 160.f;
+    ShoulderedCameraPose.SocketOffset = FVector(0.f, 60.f, 50.f);
+    ShoulderedCameraPose.FieldOfView = 85.f;
+    AimingCameraPose.ArmLength = 110.f;
+    AimingCameraPose.SocketOffset = FVector(0.f, 45.f, 45.f);
+    AimingCameraPose.FieldOfView = 60.f;
     CameraBoom = CreateDefaultSubobject<USpringArmComponent>(TEXT("CameraBoom"));
     CameraBoom->SetupAttachment(GetRootComponent());
-    CameraBoom->TargetArmLength = 300.f;
-    CameraBoom->SocketOffset = FVector(0.f, 55.f, 65.f);
+    CameraBoom->TargetArmLength = IdleCameraPose.ArmLength;
+    CameraBoom->SocketOffset = IdleCameraPose.SocketOffset;
     CameraBoom->bUsePawnControlRotation = true;
     FollowCamera = CreateDefaultSubobject<UCameraComponent>(TEXT("FollowCamera"));
     FollowCamera->SetupAttachment(CameraBoom, USpringArmComponent::SocketName);
     FollowCamera->bUsePawnControlRotation = false;
+    FollowCamera->SetFieldOfView(IdleCameraPose.FieldOfView);
+    // Subobject names are the keys of values saved in derived Blueprints. Do not rename.
+    RecoilComponent = CreateDefaultSubobject<UPDRecoilComponent>(TEXT("Recoil"));
 }
 
 void ATPSCharacterBase::BeginPlay()
@@ -85,7 +106,7 @@ void ATPSCharacterBase::NotifyControllerChanged()
         if (InstalledInputSubsystem.IsValid() && InputMapping)
             InstalledInputSubsystem->RemoveMappingContext(InputMapping);
         InstalledInputSubsystem.Reset();
-        SetAimIntent(false);
+        SetAimState(EPDAimState::Idle);
         SetSprintIntent(false);
         SetWalkIntent(false);
         SetCrouchIntent(false);
@@ -118,6 +139,8 @@ void ATPSCharacterBase::Tick(float DeltaSeconds)
     {
         ReplicatedAimRotation = GetBaseAimRotation().GetNormalized();
     }
+    UpdateAimState();
+    UpdateAimCamera(DeltaSeconds);
 }
 
 FRotator ATPSCharacterBase::GetAimViewRotation() const
@@ -144,6 +167,11 @@ void ATPSCharacterBase::Look(FVector2D Input)
 {
     AddControllerYawInput(Input.X);
     AddControllerPitchInput(Input.Y);
+    // Recoil the player has already pulled down is not recovered again.
+    if (RecoilComponent)
+    {
+        RecoilComponent->NotifyLookInput(Input);
+    }
 }
 
 void ATPSCharacterBase::SetAimIntent(bool bEnabled) { GetTPSMovement()->SetWantsToAim(bEnabled); }
@@ -156,7 +184,7 @@ void ATPSCharacterBase::InputGamepadLook(const FInputActionValue& Value)
 {
     Look(Value.Get<FVector2D>() * GamepadLookRate * GetWorld()->GetDeltaSeconds());
 }
-void ATPSCharacterBase::InputAim(const FInputActionValue& Value) { SetAimIntent(Value.Get<bool>()); }
+void ATPSCharacterBase::InputAim(const FInputActionValue& Value) { SetAimState(Value.Get<bool>() ? EPDAimState::Aiming : EPDAimState::Idle); }
 void ATPSCharacterBase::InputSprint(const FInputActionValue& Value) { SetSprintIntent(Value.Get<bool>()); }
 void ATPSCharacterBase::InputWalk(const FInputActionValue& Value) { SetWalkIntent(Value.Get<bool>()); }
 void ATPSCharacterBase::InputCrouch(const FInputActionValue& Value) { SetCrouchIntent(Value.Get<bool>()); }
@@ -194,10 +222,208 @@ void ATPSCharacterBase::SetupPlayerInputComponent(UInputComponent* PlayerInputCo
         Input->BindAction(Action, ETriggerEvent::Completed, this, Release);
         Input->BindAction(Action, ETriggerEvent::Canceled, this, Release);
     };
-    BindHeld(AimAction, &ThisClass::InputAim, &ThisClass::ReleaseAim);
+    if (AimHoldAction || AimToggleAction)
+    {
+        if (AimHoldAction)
+        {
+            Input->BindAction(AimHoldAction, ETriggerEvent::Triggered, this, &ThisClass::StartShouldering);
+            Input->BindAction(AimHoldAction, ETriggerEvent::Completed, this, &ThisClass::StopShouldering);
+            Input->BindAction(AimHoldAction, ETriggerEvent::Canceled, this, &ThisClass::StopShouldering);
+        }
+        if (AimToggleAction) Input->BindAction(AimToggleAction, ETriggerEvent::Triggered, this, &ThisClass::ToggleAiming);
+    }
+    else
+    {
+        // Single hold action until the hold/tap pair is assigned.
+        BindHeld(AimAction, &ThisClass::InputAim, &ThisClass::ReleaseAim);
+    }
     BindHeld(SprintAction, &ThisClass::InputSprint, &ThisClass::ReleaseSprint);
     BindHeld(WalkAction, &ThisClass::InputWalk, &ThisClass::ReleaseWalk);
     BindHeld(CrouchAction, &ThisClass::InputCrouch, &ThisClass::ReleaseCrouch);
+    if (InteractAction) Input->BindAction(InteractAction, ETriggerEvent::Started, this, &ThisClass::InputInteract);
+    if (AttackAction)
+    {
+        Input->BindAction(AttackAction, ETriggerEvent::Started, this, &ThisClass::InputAttackStarted);
+        Input->BindAction(AttackAction, ETriggerEvent::Completed, this, &ThisClass::InputAttackCompleted);
+        Input->BindAction(AttackAction, ETriggerEvent::Canceled, this, &ThisClass::InputAttackCompleted);
+    }
+    if (ReloadAction) Input->BindAction(ReloadAction, ETriggerEvent::Started, this, &ThisClass::InputReload);
+    if (DropAction) Input->BindAction(DropAction, ETriggerEvent::Started, this, &ThisClass::InputDrop);
+}
+
+void ATPSCharacterBase::PossessedBy(AController* NewController)
+{
+    Super::PossessedBy(NewController);
+    InitializePlayerAbilitySystem();
+}
+
+void ATPSCharacterBase::OnRep_PlayerState()
+{
+    Super::OnRep_PlayerState();
+    InitializePlayerAbilitySystem();
+}
+
+void ATPSCharacterBase::OnRep_Controller()
+{
+    Super::OnRep_Controller();
+    InitializePlayerAbilitySystem();
+}
+
+void ATPSCharacterBase::PawnClientRestart()
+{
+    Super::PawnClientRestart();
+    InitializePlayerAbilitySystem();
+}
+
+void ATPSCharacterBase::InitializePlayerAbilitySystem()
+{
+    // The server has the PlayerState at possession; a client receives PlayerState, Controller and
+    // Pawn in any order. Each boundary tries, and a missing PlayerState waits for the next one.
+    APlayerState* CurrentPlayerState = GetPlayerState();
+    if (!CurrentPlayerState) return;
+    APDPlayerState* PDPlayerState = Cast<APDPlayerState>(CurrentPlayerState);
+    if (!PDPlayerState)
+    {
+        // A different GameMode PlayerState class has no ASC; abilities stay on the null path.
+        if (!bWarnedUnexpectedPlayerState)
+        {
+            UE_LOG(LogTPSCharacter, Warning,
+                TEXT("%s: PlayerState %s is not an APDPlayerState, so the Ability System was not linked. Check the GameMode PlayerStateClass."),
+                *GetNameSafe(this), *GetNameSafe(CurrentPlayerState));
+            bWarnedUnexpectedPlayerState = true;
+        }
+        return;
+    }
+    InitializeAbilitySystem(PDPlayerState->GetPDAbilitySystemComponent(), PDPlayerState);
+}
+
+void ATPSCharacterBase::Interact_Implementation()
+{
+    // The target decides what happens. A world item rejects the request while something is held.
+    if (UPDInteractionComponent* Interaction = GetInteractionComponent())
+    {
+        Interaction->TryInteract();
+    }
+}
+
+void ATPSCharacterBase::DropHeldItem()
+{
+    if (UPDHeldItemComponent* HeldItems = GetHeldItemComponent())
+    {
+        HeldItems->TryDropHeldItem();
+    }
+}
+
+void ATPSCharacterBase::Attack_Implementation()
+{
+}
+
+bool ATPSCharacterBase::StartAttacking()
+{
+    UPDHeldItemComponent* HeldItems = GetHeldItemComponent();
+    if (HeldItems && HeldItems->HasHeldItem())
+    {
+        // Recoil subscribes to the shot signal of the held item. Kicking here too would add a second gate.
+        return HeldItems->PressHeldItemUse();
+    }
+    Attack();
+    return false;
+}
+
+void ATPSCharacterBase::StopAttacking()
+{
+    if (UPDHeldItemComponent* HeldItems = GetHeldItemComponent())
+    {
+        HeldItems->ReleaseHeldItemUse();
+    }
+}
+
+bool ATPSCharacterBase::ReloadHeldItem()
+{
+    UPDHeldItemComponent* HeldItems = GetHeldItemComponent();
+    return HeldItems && HeldItems->TryReloadHeldItem();
+}
+
+void ATPSCharacterBase::StartShouldering()
+{
+    SetAimState(EPDAimState::Shouldered);
+}
+
+void ATPSCharacterBase::StopShouldering()
+{
+    // Aiming turned on by the toggle stays on when the input is released.
+    if (GetAimState() == EPDAimState::Shouldered)
+    {
+        SetAimState(EPDAimState::Idle);
+    }
+}
+
+void ATPSCharacterBase::ToggleAiming()
+{
+    SetAimState(GetAimState() == EPDAimState::Aiming ? EPDAimState::Idle : EPDAimState::Aiming);
+}
+
+void ATPSCharacterBase::SetAimState(EPDAimState NewAimState)
+{
+    if (NewAimState != EPDAimState::Idle && !CanEnterAimState())
+    {
+        NewAimState = EPDAimState::Idle;
+    }
+    AimState = NewAimState;
+    // Both raised states share the predicted aim intent, so the server replays the same speed.
+    SetAimIntent(NewAimState != EPDAimState::Idle);
+}
+
+EPDAimState ATPSCharacterBase::GetAimState() const
+{
+    if (AimState != EPDAimState::Idle) return AimState;
+    return GetTPSMovement()->IsAiming() ? EPDAimState::Aiming : EPDAimState::Idle;
+}
+
+bool ATPSCharacterBase::CanEnterAimState() const
+{
+    const UPDHeldItemComponent* HeldItems = GetHeldItemComponent();
+    return !bRequireHeldItemToAim || (HeldItems && HeldItems->HasHeldItem());
+}
+
+void ATPSCharacterBase::UpdateAimState()
+{
+    // Losing the weapon while raised leaves nothing to aim; drop and destruction both end here.
+    // Only the machine that chose the state resets it, so the server never overrides predicted intent.
+    if (AimState != EPDAimState::Idle && !CanEnterAimState())
+    {
+        SetAimState(EPDAimState::Idle);
+    }
+    const EPDAimState CurrentAimState = GetAimState();
+    if (LastBroadcastAimState != CurrentAimState)
+    {
+        LastBroadcastAimState = CurrentAimState;
+        OnAimStateChanged.Broadcast(CurrentAimState);
+    }
+}
+
+const FPDAimCameraPose& ATPSCharacterBase::GetAimCameraPose(EPDAimState State) const
+{
+    switch (State)
+    {
+    case EPDAimState::Shouldered: return ShoulderedCameraPose;
+    case EPDAimState::Aiming: return AimingCameraPose;
+    case EPDAimState::Idle:
+    default: return IdleCameraPose;
+    }
+}
+
+void ATPSCharacterBase::UpdateAimCamera(float DeltaSeconds)
+{
+    if (!CameraBoom || !FollowCamera) return;
+    const FPDAimCameraPose& TargetPose = GetAimCameraPose(GetAimState());
+    // Nothing to compute once the camera has settled.
+    if (FMath::IsNearlyEqual(CameraBoom->TargetArmLength, TargetPose.ArmLength, AimCameraSettleTolerance)
+        && CameraBoom->SocketOffset.Equals(TargetPose.SocketOffset, AimCameraSettleTolerance)
+        && FMath::IsNearlyEqual(FollowCamera->FieldOfView, TargetPose.FieldOfView, AimCameraSettleTolerance)) return;
+    CameraBoom->TargetArmLength = FMath::FInterpTo(CameraBoom->TargetArmLength, TargetPose.ArmLength, DeltaSeconds, AimCameraInterpSpeed);
+    CameraBoom->SocketOffset = FMath::VInterpTo(CameraBoom->SocketOffset, TargetPose.SocketOffset, DeltaSeconds, AimCameraInterpSpeed);
+    FollowCamera->SetFieldOfView(FMath::FInterpTo(FollowCamera->FieldOfView, TargetPose.FieldOfView, DeltaSeconds, AimCameraInterpSpeed));
 }
 
 bool ATPSCharacterBase::SetAnimationProfile(UTPSAnimationProfile* NewProfile)

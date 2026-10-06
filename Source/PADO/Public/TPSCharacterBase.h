@@ -1,7 +1,8 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "GameFramework/Character.h"
+#include "PADO/AbilitySystem/Interface/PDAimStateProvider.h"
+#include "PADO/Character/PDCharacterBase.h"
 #include "TPSAnimationTypes.h"
 #include "TPSCharacterBase.generated.h"
 
@@ -13,7 +14,21 @@ class UEnhancedInputLocalPlayerSubsystem;
 class UTPSAnimationProfile;
 class UTPSCharacterMovementComponent;
 class UAnimMontage;
+class UPDRecoilComponent;
 struct FInputActionValue;
+
+/** Camera placement for one aim state. */
+USTRUCT(BlueprintType)
+struct FPDAimCameraPose
+{
+    GENERATED_BODY()
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Aim", meta=(ClampMin="0.0", Units="cm")) float ArmLength = 300.f;
+    /** Spring arm socket offset. Y is right, Z is up. */
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Aim") FVector SocketOffset = FVector::ZeroVector;
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="Aim", meta=(ClampMin="5.0", ClampMax="170.0")) float FieldOfView = 90.f;
+};
+
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDAimStateChangedSignature, EPDAimState, NewAimState);
 
 /** A durable presentation event. Combat rules are deliberately owned by the caller. */
 USTRUCT(BlueprintType)
@@ -31,9 +46,13 @@ struct FTPSAnimationActionState
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FTPSAnimationActionFinished, int32, Revision, FName, Action, bool, bInterrupted);
 
-/** Reusable TPS movement/presentation base. Weapon authority, ammo and damage live above it. */
+/**
+ * The player-controlled body. Movement, camera, animation and input live here; the shared
+ * body (ASC link, held item, interaction, knockback, health) comes from APDCharacterBase.
+ * The Ability System is owned by APDPlayerState and this character is its avatar.
+ */
 UCLASS(Blueprintable)
-class PADO_API ATPSCharacterBase : public ACharacter
+class PADO_API ATPSCharacterBase : public APDCharacterBase, public IPDAimStateProvider
 {
     GENERATED_BODY()
 public:
@@ -83,9 +102,43 @@ public:
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="TPS|Camera") TObjectPtr<USpringArmComponent> CameraBoom;
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="TPS|Camera") TObjectPtr<UCameraComponent> FollowCamera;
 
+    /** Interact with the target in view. The target decides what happens; a world item is picked up. */
+    UFUNCTION(BlueprintNativeEvent, BlueprintCallable, Category="PADO|Input") void Interact();
+    virtual void Interact_Implementation();
+    /** Drop the held item. The server confirms it. */
+    UFUNCTION(BlueprintCallable, Category="PADO|Input") void DropHeldItem();
+    /** Extension point for attacking without a held item. */
+    UFUNCTION(BlueprintNativeEvent, BlueprintCallable, Category="PADO|Input") void Attack();
+    virtual void Attack_Implementation();
+    /** Press the held item use action; calls Attack when nothing is held. */
+    UFUNCTION(BlueprintCallable, Category="PADO|Input") bool StartAttacking();
+    /** Release goes to the same Ability Spec that received the press. */
+    UFUNCTION(BlueprintCallable, Category="PADO|Input") void StopAttacking();
+    /** Request a server-authoritative reload when the held item is reloadable. */
+    UFUNCTION(BlueprintCallable, Category="PADO|Input") bool ReloadHeldItem();
+    /** Holding the aim input shoulders the weapon; holding it while aiming steps down to shouldered. */
+    UFUNCTION(BlueprintCallable, Category="PADO|Input") void StartShouldering();
+    UFUNCTION(BlueprintCallable, Category="PADO|Input") void StopShouldering();
+    /** A short aim press toggles aiming. */
+    UFUNCTION(BlueprintCallable, Category="PADO|Input") void ToggleAiming();
+
+    /** Shouldered and Aiming share the movement aim intent, so they move at the same speed. */
+    UFUNCTION(BlueprintCallable, Category="PADO|Aim") void SetAimState(EPDAimState NewAimState);
+    /** Machines that do not choose the state (server for a remote player, simulated proxies) see Shouldered as Aiming. */
+    UFUNCTION(BlueprintPure, Category="PADO|Aim") virtual EPDAimState GetAimState() const override;
+    /** With bRequireHeldItemToAim, an item must be held. */
+    UFUNCTION(BlueprintPure, Category="PADO|Aim") bool CanEnterAimState() const;
+    /** Fires only when the state actually changes. The AnimBP binds here. */
+    UPROPERTY(BlueprintAssignable, Category="PADO|Aim") FPDAimStateChangedSignature OnAimStateChanged;
+    UFUNCTION(BlueprintPure, Category="PADO|Recoil") UPDRecoilComponent* GetRecoilComponent() const { return RecoilComponent; }
+
 protected:
     virtual void BeginPlay() override;
     virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+    virtual void PossessedBy(AController* NewController) override;
+    virtual void OnRep_PlayerState() override;
+    virtual void OnRep_Controller() override;
+    virtual void PawnClientRestart() override;
 
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, ReplicatedUsing=OnRep_AnimationProfile, Category="TPS|Animation")
     TObjectPtr<UTPSAnimationProfile> AnimationProfile;
@@ -104,9 +157,32 @@ protected:
     UPROPERTY(EditDefaultsOnly, Category="TPS|Input") TObjectPtr<UInputAction> SprintAction;
     UPROPERTY(EditDefaultsOnly, Category="TPS|Input") TObjectPtr<UInputAction> WalkAction;
     UPROPERTY(EditDefaultsOnly, Category="TPS|Input") TObjectPtr<UInputAction> CrouchAction;
+    UPROPERTY(EditDefaultsOnly, Category="TPS|Input") TObjectPtr<UInputAction> InteractAction;
+    UPROPERTY(EditDefaultsOnly, Category="TPS|Input") TObjectPtr<UInputAction> AttackAction;
+    UPROPERTY(EditDefaultsOnly, Category="TPS|Input") TObjectPtr<UInputAction> ReloadAction;
+    /** Optional. Leaving it empty only skips the drop binding. */
+    UPROPERTY(EditDefaultsOnly, Category="TPS|Input") TObjectPtr<UInputAction> DropAction;
+    /** Hold trigger: shouldered while held. With either aim action set, AimAction is not bound. */
+    UPROPERTY(EditDefaultsOnly, Category="TPS|Input") TObjectPtr<UInputAction> AimHoldAction;
+    /** Tap trigger: toggles aiming. Keep its threshold equal to the hold threshold of AimHoldAction. */
+    UPROPERTY(EditDefaultsOnly, Category="TPS|Input") TObjectPtr<UInputAction> AimToggleAction;
+
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="PADO|Aim") FPDAimCameraPose IdleCameraPose;
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="PADO|Aim") FPDAimCameraPose ShoulderedCameraPose;
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="PADO|Aim") FPDAimCameraPose AimingCameraPose;
+    /** Higher is faster. 12 settles in about 0.2-0.3 seconds. */
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="PADO|Aim", meta=(ClampMin="0.1")) float AimCameraInterpSpeed = 12.f;
+    /** Turn off to shoulder and aim empty-handed, e.g. to check the camera. */
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="PADO|Aim") bool bRequireHeldItemToAim = true;
 
 private:
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="PADO|Recoil", meta=(AllowPrivateAccess="true")) TObjectPtr<UPDRecoilComponent> RecoilComponent;
     UPROPERTY(Replicated) FRotator ReplicatedAimRotation;
+    /** Chosen on the machine that sets it; other machines derive the state from the movement aim intent. */
+    EPDAimState AimState = EPDAimState::Idle;
+    EPDAimState LastBroadcastAimState = EPDAimState::Idle;
+    /** A wrong PlayerState class repeats at every init boundary, so warn once. */
+    bool bWarnedUnexpectedPlayerState = false;
     TWeakObjectPtr<UEnhancedInputLocalPlayerSubsystem> InstalledInputSubsystem;
     TSubclassOf<UAnimInstance> LinkedWeaponLayer;
     FTimerHandle ActionTimer;
@@ -127,7 +203,16 @@ private:
     void InputSprint(const FInputActionValue& Value);
     void InputWalk(const FInputActionValue& Value);
     void InputCrouch(const FInputActionValue& Value);
-    void ReleaseAim() { SetAimIntent(false); }
+    void InputInteract() { Interact(); }
+    void InputAttackStarted() { StartAttacking(); }
+    void InputAttackCompleted() { StopAttacking(); }
+    void InputReload() { ReloadHeldItem(); }
+    void InputDrop() { DropHeldItem(); }
+    void InitializePlayerAbilitySystem();
+    void UpdateAimState();
+    const FPDAimCameraPose& GetAimCameraPose(EPDAimState State) const;
+    void UpdateAimCamera(float DeltaSeconds);
+    void ReleaseAim() { SetAimState(EPDAimState::Idle); }
     void ReleaseSprint() { SetSprintIntent(false); }
     void ReleaseWalk() { SetWalkIntent(false); }
     void ReleaseCrouch() { SetCrouchIntent(false); }
