@@ -44,6 +44,10 @@
       "Enabled": true
     },
     {
+      "Name": "CommonUI",
+      "Enabled": true
+    },
+    {
       "Name": "ControlRig",
       "Enabled": true
     },
@@ -72,6 +76,10 @@
     },
     {
       "Name": "Metasound",
+      "Enabled": true
+    },
+    {
+      "Name": "ModelViewViewModel",
       "Enabled": true
     },
     {
