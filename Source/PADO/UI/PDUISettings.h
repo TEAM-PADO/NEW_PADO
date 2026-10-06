@@ -6,6 +6,8 @@
 
 class UInputMappingContext;
 class UPDPrimaryLayoutWidget;
+class UPDUITheme;
+class UCommonActivatableWidget;
 
 /** Project-wide UI setup, shown under Project Settings > Game > PADO UI. */
 UCLASS(Config = Game, DefaultConfig, meta = (DisplayName = "PADO UI"))
@@ -26,4 +28,14 @@ public:
 
 	UPROPERTY(Config, EditAnywhere, Category = "Input")
 	int32 UIInputMappingPriority = 1;
+
+	UPROPERTY(Config, EditAnywhere, Category = "Presentation")
+	TSoftObjectPtr<UPDUITheme> Theme;
+
+	/** Only this map opens the frontend automatically; gameplay maps retain their input. */
+	UPROPERTY(Config, EditAnywhere, Category = "FrontEnd")
+	FName MainMenuMap = TEXT("L_MainMenu");
+
+	UPROPERTY(Config, EditAnywhere, Category = "FrontEnd")
+	TSoftClassPtr<UCommonActivatableWidget> MainMenuClass;
 };

@@ -101,6 +101,12 @@ void UPDUISubsystem::CreatePrimaryLayout(APlayerController* PlayerController)
 	if (PrimaryLayout)
 	{
 		PrimaryLayout->AddToPlayerScreen();
+		const UPDUISettings* Settings = GetDefault<UPDUISettings>();
+		if (PlayerController->GetWorld() &&
+			PlayerController->GetWorld()->GetMapName().EndsWith(Settings->MainMenuMap.ToString()))
+		{
+			PushWidgetToLayer(EPDUILayer::Menu, Settings->MainMenuClass.LoadSynchronous());
+		}
 		UE_LOG(LogPDUI, Log, TEXT("Created primary layout %s for %s (net mode %d)."),
 			*GetNameSafe(PrimaryLayout), *GetNameSafe(PlayerController), static_cast<int32>(PlayerController->GetNetMode()));
 	}

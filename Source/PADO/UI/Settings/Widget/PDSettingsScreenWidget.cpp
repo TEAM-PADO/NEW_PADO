@@ -10,6 +10,7 @@
 #include "UI/Common/PDConfirmDialogWidget.h"
 #include "UI/Common/PDTabListWidget.h"
 #include "UI/PDUILog.h"
+#include "UI/Common/PDUITheme.h"
 #include "UI/Settings/PDSettingsDesignerPreview.h"
 #include "UI/Settings/PDSettingsText.h"
 #include "UI/Settings/ViewModel/PDSettingKeyBindingViewModel.h"
@@ -68,6 +69,9 @@ void UPDSettingsScreenWidget::NativeOnInitialized()
 void UPDSettingsScreenWidget::NativePreConstruct()
 {
 	Super::NativePreConstruct();
+	UPDUITheme::Apply(this);
+	if (UPDUITheme::Get()->AccentButtonStyle && Button_Apply)
+		Button_Apply->SetStyle(UPDUITheme::Get()->AccentButtonStyle);
 
 #if WITH_EDITOR
 	if (IsDesignTime())
