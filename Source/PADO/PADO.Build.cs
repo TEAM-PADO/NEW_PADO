@@ -15,7 +15,10 @@ public class PADO : ModuleRules
 			"Core", "CoreUObject", "Engine", "InputCore", "EnhancedInput",
 			
 			// GMS
-			"GameplayTags", "GameplayMessageRuntime"
+			"GameplayTags", "GameplayMessageRuntime",
+
+			// AI
+			"AIModule", "GameplayAbilities", "GameplayTags", "GameplayTasks", "StateTreeModule", "GameplayStateTreeModule",
 		});
 
 
