@@ -52,6 +52,12 @@ public:
     UFUNCTION(BlueprintPure, Category="TPS|Movement") UTPSCharacterMovementComponent* GetTPSMovement() const;
     UFUNCTION(BlueprintPure, Category="TPS|Animation") FRotator GetAimViewRotation() const;
     UFUNCTION(BlueprintPure, Category="TPS|Animation") FTPSAnimationState GetAnimationState() const;
+    /** Typed by the adapter's output pin; translates the asset-authored GASP schema in C++. */
+    UFUNCTION(BlueprintCallable, CustomThunk, Category="TPS|Animation", meta=(CustomStructureParam="OutProperties", BlueprintInternalUseOnly="true"))
+    void GetGASPAnimationProperties(int32& OutProperties) const;
+    DECLARE_FUNCTION(execGetGASPAnimationProperties);
+    /** Native form of the sample-schema adapter. Called only on the game thread. */
+    void WriteGASPAnimationProperties(UScriptStruct* Schema, void* Output) const;
     UFUNCTION(BlueprintPure, Category="TPS|Animation") UTPSAnimationProfile* GetAnimationProfile() const { return AnimationProfile; }
     UFUNCTION(BlueprintPure, Category="TPS|Animation") bool IsFullBodyActionActive() const { return AnimationAction.bActive && AnimationAction.bFullBody; }
     UFUNCTION(BlueprintPure, Category="TPS|Animation") FTPSAnimationActionState GetAnimationActionState() const { return AnimationAction; }
