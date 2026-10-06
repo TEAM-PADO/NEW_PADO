@@ -33,11 +33,11 @@ def verify():
     assert not report['ordinary_functions'], report['ordinary_functions']
     stale = [b for b in report['bindings'] if b['name'] in retired]
     assert not stale, stale
-    expected_interfaces = {'SetInteractionTransform_Old','GetInteractionTransform_Old','Get_PoseHistory_Old',
-                           'Get_PoseHistory','Get_InteractionTransform','Set_InteractionTransform',
-                           'Set_NotifyTransition_ReTransition','Set_NotifyTransition_ToLoop','Get_Gait','Get_Trajectory'}
+    expected_interfaces = set()
     actual_interfaces = {f for i in report['interfaces'] for f in i['functions']}
     assert actual_interfaces == expected_interfaces, actual_interfaces
+    native = unreal.load_class(None,'/Script/PADO.PDLocomotionAnimInterface')
+    assert unreal.SystemLibrary.does_implement_interface(unreal.get_default_object(bp.generated_class()),native)
     graph_data = json.loads(unreal.TPSPortLocomotionLibrary.describe_gasp_graphs(bp))
     assert not any(g['name'] in retired for g in graph_data['graphs'])
     assert sum(n.get('function') == 'TPSEvaluateStateTransition' for g in graph_data['graphs'] for n in g['nodes']) == 17
@@ -51,8 +51,9 @@ def verify():
                   interface_functions=len(actual_interfaces), stale_references=stale,
                   graphs=len(graph_data['graphs']),nodes=sum(len(g['nodes']) for g in graph_data['graphs']),
                   native_callbacks=native_callbacks, interfaces=report['interfaces'])
-    (FOLDER/'BindingsAfter.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
-    (FOLDER/'StructureValidation.json').write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding='utf-8')
+    result_folder = ROOT/'Saved/TPSMigration/NativeInterfaces'
+    (result_folder/'AdapterBindingsAfter.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
+    (result_folder/'AdapterStructureValidation.json').write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding='utf-8')
     print('ADAPTER_STRUCTURE='+json.dumps(result,ensure_ascii=False))
     return result
 

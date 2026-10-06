@@ -12,6 +12,7 @@
 #include "PoseSearch/PoseSearchLibrary.h"
 #include "PoseSearch/PoseSearchTrajectoryLibrary.h"
 #include "PoseSearch/PoseSearchHistory.h"
+#include "Character/Interface/PDLocomotionAnimInterface.h"
 #include "TPSAnimInstance.generated.h"
 
 class UPoseSearchDatabase;
@@ -22,11 +23,19 @@ class UChooserTable;
 
 /** Game animation instance: input snapshot, locomotion calculations and weapon presentation. */
 UCLASS(Blueprintable, BlueprintType, Transient)
-class PADO_API UTPSAnimInstance : public UAnimInstance
+class PADO_API UTPSAnimInstance : public UAnimInstance, public IPDLocomotionAnimInterface
 {
 	GENERATED_BODY()
 
 public:
+    virtual void SetInteractionTransform_Implementation(const FTransform& Value) override;
+    virtual FTransform GetInteractionTransform_Implementation() const override;
+    virtual FPoseHistoryReference GetPoseHistory_Implementation() const override;
+    virtual void SetNotifyTransitionReTransition_Implementation(bool Value) override;
+    virtual void SetNotifyTransitionToLoop_Implementation(bool Value) override;
+    virtual ETPSGait GetGait_Implementation() const override;
+    virtual FTransformTrajectory GetTrajectory_Implementation() const override;
+
     UPROPERTY(BlueprintReadOnly, Category="TPS|Animation")
     bool bTPSCharacterOwner = false;
 	virtual void NativeInitializeAnimation() override;

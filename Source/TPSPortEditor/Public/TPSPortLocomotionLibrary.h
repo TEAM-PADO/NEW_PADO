@@ -5,7 +5,10 @@
 #include "TPSPortLocomotionLibrary.generated.h"
 
 class UAnimBlueprint;
+class UAnimInstance;
 class UBlueprint;
+class UAnimNotifyState;
+class USkeletalMeshComponent;
 
 /** Explicit, repeatable GASP migration. Callers back up packages and save after validation. */
 UCLASS()
@@ -48,5 +51,23 @@ public:
     /** Authored function/interface inventory, including reflected names and binding paths. Read-only. */
     UFUNCTION(BlueprintCallable, Category="TPS|Porting")
     static FString DescribeGASPFunctionBindings(UAnimBlueprint* Blueprint, const TArray<UObject*>& DependentAssets);
+
+    /** Replace the two asset interfaces and their callers with the native animation contract.
+     * Rejects unexpected implementations/pin changes. Does not save or delete assets. */
+    UFUNCTION(BlueprintCallable, Category="TPS|Porting")
+    static FString MigrateGASPInterfaces(UAnimBlueprint* Blueprint, const TArray<UBlueprint*>& Callers);
+
+    /** Verify the migrated UTPSAnimInstance through native Execute_ dispatch. */
+    UFUNCTION(BlueprintCallable, Category="TPS|Porting")
+    static FString VerifyGASPInterfaceDispatch(UAnimInstance* Instance);
+
+    /** Editor-only fixture: set a live instance's sample Gait by the native enum label.
+     * Bypasses editor editability flags for controlled Notify regression; never saves. */
+    UFUNCTION(BlueprintCallable, Category="TPS|Porting")
+    static bool SetGASPInterfaceTestGait(UAnimInstance* Instance, uint8 Gait);
+
+    /** Tick a transient Notify with an explicit active/blending-out engine context. */
+    UFUNCTION(BlueprintCallable, Category="TPS|Porting")
+    static bool TickGASPInterfaceTestNotify(UAnimNotifyState* Notify, USkeletalMeshComponent* Mesh, bool Active);
 
 };

@@ -11,6 +11,7 @@
 #include "PoseSearch/PoseSearchDatabase.h"
 #include "PoseSearch/PoseSearchResult.h"
 #include "PoseSearch/PoseSearchHistoryCollectorAnimNodeLibrary.h"
+#include "PoseSearch/AnimNode_PoseSearchHistoryCollector.h"
 #include "TPSCharacterBase.h"
 #include "UObject/StructOnScope.h"
 #include "UObject/UnrealType.h"
@@ -218,6 +219,19 @@ void UTPSAnimInstance::TPSSetBlendStackAnimFromChooser(uint8 StateMachineState, 
 }
 
 void UTPSAnimInstance::TPSSetInteractionTransform(FTransform InTransform) { InteractionTransform = InTransform; }
+void UTPSAnimInstance::SetInteractionTransform_Implementation(const FTransform& Value) { TPSSetInteractionTransform(Value); }
+FTransform UTPSAnimInstance::GetInteractionTransform_Implementation() const { return TPSGetInteractionTransform(); }
+FPoseHistoryReference UTPSAnimInstance::GetPoseHistory_Implementation() const { return TPSGetPoseHistory(); }
+void UTPSAnimInstance::SetNotifyTransitionReTransition_Implementation(bool Value) { TPSSetNotifyTransitionReTransition(Value); }
+void UTPSAnimInstance::SetNotifyTransitionToLoop_Implementation(bool Value) { TPSSetNotifyTransitionToLoop(Value); }
+FTransformTrajectory UTPSAnimInstance::GetTrajectory_Implementation() const { return TPSGetTrajectory(); }
+ETPSGait UTPSAnimInstance::GetGait_Implementation() const
+{
+    // The asset enum's serialized ordinals are not the native enum's type contract.
+    if (EnumIs(TEXT("Gait"), TEXT("Sprint"))) return ETPSGait::Sprint;
+    if (EnumIs(TEXT("Gait"), TEXT("Run"))) return ETPSGait::Run;
+    return ETPSGait::Walk;
+}
 void UTPSAnimInstance::TPSSetNotifyTransitionReTransition(bool Value) { SetBool(NotifyReTransitionProperty, this, Value); }
 void UTPSAnimInstance::TPSSetNotifyTransitionToLoop(bool Value) { SetBool(NotifyToLoopProperty, this, Value); }
 uint8 UTPSAnimInstance::TPSGetGait() const
@@ -228,10 +242,12 @@ uint8 UTPSAnimInstance::TPSGetGait() const
 
 FPoseHistoryReference UTPSAnimInstance::TPSGetPoseHistory() const
 {
-    if (PoseHistoryNodeIndex == INDEX_NONE) return {};
-    EAnimNodeReferenceConversionResult Conversion;
-    const auto Reference = UPoseSearchHistoryCollectorAnimNodeLibrary::ConvertToPoseHistoryNode(TaggedNode(PoseHistoryNodeIndex), Conversion);
-    return UPoseSearchHistoryCollectorAnimNodeLibrary::GetPoseHistoryReference(Reference);
+    // Default objects and inactive/reinstanced branches can contain a collector
+    // whose history has not been allocated. The engine reference getter asserts
+    // in that case, so use its nullable pointer query before returning a reference.
+    if (IsTemplate() || !IsInitialized() || PoseHistoryNodeIndex == INDEX_NONE) return {};
+    const auto* Collector = TaggedNode(PoseHistoryNodeIndex).GetAnimNodePtr<FAnimNode_PoseSearchHistoryCollector_Base>();
+    return Collector && Collector->GetPoseHistoryPtr() ? Collector->GetPoseHistoryReference() : FPoseHistoryReference{};
 }
 
 bool UTPSAnimInstance::SampleEnumChanged(FName Current, FName Previous) const

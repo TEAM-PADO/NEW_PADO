@@ -25,18 +25,19 @@ try:
             if actual != case[function]:
                 differences.append(dict(case=case,function=function,actual=actual))
     transform = unreal.Transform(location=unreal.Vector(12,34,56),rotation=unreal.Rotator(yaw=73))
-    for setter,getter in [('Set_InteractionTransform','Get_InteractionTransform'),('SetInteractionTransform_Old','GetInteractionTransform_Old')]:
+    for setter,getter in [('SetInteractionTransform','GetInteractionTransform'),('TPSSetInteractionTransform','TPSGetInteractionTransform')]:
         cdo.call_method(setter,args=(transform,))
         assert cdo.call_method(getter).export_text() == transform.export_text(), setter
         comparisons += 1
-    for function,field in [('Set_NotifyTransition_ReTransition','NotifyTransition_Re-Transition'),('Set_NotifyTransition_ToLoop','NotifyTransition_ToLoop')]:
+    for function,field in [('SetNotifyTransitionReTransition','NotifyTransition_Re-Transition'),('SetNotifyTransitionToLoop','NotifyTransition_ToLoop')]:
         for value in [False,True]:
             cdo.call_method(function,args=(value,))
             assert cdo.get_editor_property(field) == value, function
             comparisons += 1
-    for value in [type(original['Gait']).WALK,type(original['Gait']).RUN,type(original['Gait']).SPRINT]:
+    for name in ['WALK','RUN','SPRINT']:
+        value = getattr(type(original['Gait']),name)
         cdo.set_editor_property('Gait',value)
-        assert cdo.call_method('Get_Gait') == value
+        assert cdo.call_method('GetGait') == getattr(unreal.TPSGait,name)
         comparisons += 1
 finally:
     for k,v in original.items(): cdo.set_editor_property(k,v)
