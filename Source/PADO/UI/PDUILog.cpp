@@ -1,0 +1,3 @@
+#include "UI/PDUILog.h"
+
+DEFINE_LOG_CATEGORY(LogPDUI);

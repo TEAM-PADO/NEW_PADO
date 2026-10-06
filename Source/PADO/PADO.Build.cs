@@ -18,14 +18,17 @@ public class PADO : ModuleRules
 			"AnimGraphRuntime", "PoseSearch", "AnimationWarpingRuntime", "BlendStack", "Chooser",
 			
 			// GMS
-			"GameplayTags", "GameplayMessageRuntime"
+			"GameplayTags", "GameplayMessageRuntime",
+
+			// AI
+			"AIModule", "GameplayAbilities", "GameplayTags", "GameplayTasks", "StateTreeModule", "GameplayStateTreeModule",
 		});
 
 
 		PrivateDependencyModuleNames.AddRange(new string[] {  });
 
 		// UI: Common UI + MVVM (UMG Viewmodel)
-		PublicDependencyModuleNames.AddRange(new string[] { "UMG", "CommonUI", "CommonInput", "ModelViewViewModel", "FieldNotification" });
+		PublicDependencyModuleNames.AddRange(new string[] { "UMG", "CommonUI", "CommonInput", "ModelViewViewModel", "FieldNotification", "DeveloperSettings" });
 		PrivateDependencyModuleNames.AddRange(new string[] { "Slate", "SlateCore" });
 		
 		// Uncomment if you are using online features
