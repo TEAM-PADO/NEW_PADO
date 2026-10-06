@@ -1,0 +1,326 @@
+#include "TPSCharacterBase.h"
+#include "TPSCharacterMovementComponent.h"
+#include "TPSAnimationProfile.h"
+#include "TPSAnimInstance.h"
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
+#include "Camera/CameraComponent.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "EnhancedInputComponent.h"
+#include "EnhancedInputSubsystems.h"
+#include "Engine/LocalPlayer.h"
+#include "Engine/World.h"
+#include "GameFramework/GameStateBase.h"
+#include "GameFramework/PlayerController.h"
+#include "GameFramework/SpringArmComponent.h"
+#include "InputActionValue.h"
+#include "Net/UnrealNetwork.h"
+#include "TimerManager.h"
+
+namespace
+{
+bool IsSupportedPresentationMontage(const UAnimMontage* Montage, float PlayRate)
+{
+    if (!Montage || Montage->HasRootMotion() || !FMath::IsFinite(PlayRate) || PlayRate <= 0.f
+        || !FMath::IsFinite(Montage->RateScale) || Montage->RateScale <= 0.f
+        || !FMath::IsFinite(Montage->GetPlayLength()) || Montage->GetPlayLength() <= 0.f
+        || Montage->TimeStretchCurve.IsValid()) return false;
+    const float EffectiveRate = PlayRate * Montage->RateScale;
+    const float Duration = Montage->GetPlayLength() / EffectiveRate;
+    if (!FMath::IsFinite(EffectiveRate) || EffectiveRate <= 0.f || !FMath::IsFinite(Duration) || Duration <= 0.f) return false;
+    // The durable state uses an absolute timeline: looping or jumping sections need a different protocol.
+    for (int32 Index = 0; Index < Montage->CompositeSections.Num(); ++Index)
+    {
+        const FName ExpectedNext = Montage->CompositeSections.IsValidIndex(Index + 1)
+            ? Montage->CompositeSections[Index + 1].SectionName : NAME_None;
+        if (Montage->CompositeSections[Index].NextSectionName != ExpectedNext) return false;
+    }
+    return true;
+}
+}
+
+ATPSCharacterBase::ATPSCharacterBase(const FObjectInitializer& ObjectInitializer)
+    : Super(ObjectInitializer.SetDefaultSubobjectClass<UTPSCharacterMovementComponent>(ACharacter::CharacterMovementComponentName))
+{
+    PrimaryActorTick.bCanEverTick = true;
+    bReplicates = true;
+    bUseControllerRotationPitch = false;
+    bUseControllerRotationYaw = false;
+    bUseControllerRotationRoll = false;
+    GetCapsuleComponent()->InitCapsuleSize(30.f, 90.f);
+    CameraBoom = CreateDefaultSubobject<USpringArmComponent>(TEXT("CameraBoom"));
+    CameraBoom->SetupAttachment(GetRootComponent());
+    CameraBoom->TargetArmLength = 300.f;
+    CameraBoom->SocketOffset = FVector(0.f, 55.f, 65.f);
+    CameraBoom->bUsePawnControlRotation = true;
+    FollowCamera = CreateDefaultSubobject<UCameraComponent>(TEXT("FollowCamera"));
+    FollowCamera->SetupAttachment(CameraBoom, USpringArmComponent::SocketName);
+    FollowCamera->bUsePawnControlRotation = false;
+}
+
+void ATPSCharacterBase::BeginPlay()
+{
+    Super::BeginPlay();
+    PresentationAnimInstance = GetMesh()->GetAnimInstance();
+    OnRep_AnimationProfile();
+    OnRep_AnimationAction();
+}
+
+void ATPSCharacterBase::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+    GetWorldTimerManager().ClearTimer(ActionTimer);
+    if (InstalledInputSubsystem.IsValid() && InputMapping)
+    {
+        InstalledInputSubsystem->RemoveMappingContext(InputMapping);
+    }
+    Super::EndPlay(EndPlayReason);
+}
+
+void ATPSCharacterBase::NotifyControllerChanged()
+{
+    Super::NotifyControllerChanged();
+    if (!IsLocallyControlled())
+    {
+        if (InstalledInputSubsystem.IsValid() && InputMapping)
+            InstalledInputSubsystem->RemoveMappingContext(InputMapping);
+        InstalledInputSubsystem.Reset();
+        SetAimIntent(false);
+        SetSprintIntent(false);
+        SetWalkIntent(false);
+        SetCrouchIntent(false);
+        StopJumping();
+    }
+}
+
+UTPSCharacterMovementComponent* ATPSCharacterBase::GetTPSMovement() const
+{
+    return CastChecked<UTPSCharacterMovementComponent>(GetCharacterMovement());
+}
+
+void ATPSCharacterBase::Tick(float DeltaSeconds)
+{
+    Super::Tick(DeltaSeconds);
+    UAnimInstance* CurrentAnim = GetMesh()->GetAnimInstance();
+    if (PresentationAnimInstance.Get() != CurrentAnim)
+    {
+        if (PresentationAnimInstance.IsValid() && LinkedWeaponLayer)
+            PresentationAnimInstance->UnlinkAnimClassLayers(LinkedWeaponLayer);
+        PresentationAnimInstance = CurrentAnim;
+        LinkedWeaponLayer = nullptr;
+        PresentedMontage.Reset();
+        LastPresentedRevision = 0;
+        OnRep_AnimationProfile();
+        OnRep_AnimationAction();
+    }
+    // CMC already carries the owning client's view rotation to the server with movement.
+    if (HasAuthority())
+    {
+        ReplicatedAimRotation = GetBaseAimRotation().GetNormalized();
+    }
+}
+
+FRotator ATPSCharacterBase::GetAimViewRotation() const
+{
+    return (HasAuthority() || IsLocallyControlled()) ? GetBaseAimRotation() : ReplicatedAimRotation;
+}
+
+FTPSAnimationState ATPSCharacterBase::GetAnimationState() const
+{
+    if (const auto* Anim = Cast<UTPSAnimInstance>(GetMesh()->GetAnimInstance()))
+        return Anim->GetTPSAnimationState();
+    return FTPSAnimationState();
+}
+
+void ATPSCharacterBase::Move(FVector2D Input)
+{
+    if (!Controller) return;
+    const FRotator Yaw(0.f, Controller->GetControlRotation().Yaw, 0.f);
+    AddMovementInput(FRotationMatrix(Yaw).GetUnitAxis(EAxis::X), Input.Y);
+    AddMovementInput(FRotationMatrix(Yaw).GetUnitAxis(EAxis::Y), Input.X);
+}
+
+void ATPSCharacterBase::Look(FVector2D Input)
+{
+    AddControllerYawInput(Input.X);
+    AddControllerPitchInput(Input.Y);
+}
+
+void ATPSCharacterBase::SetAimIntent(bool bEnabled) { GetTPSMovement()->SetWantsToAim(bEnabled); }
+void ATPSCharacterBase::SetSprintIntent(bool bEnabled) { GetTPSMovement()->SetWantsToSprint(bEnabled); }
+void ATPSCharacterBase::SetWalkIntent(bool bEnabled) { GetTPSMovement()->SetWantsToWalk(bEnabled); }
+void ATPSCharacterBase::SetCrouchIntent(bool bEnabled) { if (bEnabled) Crouch(); else UnCrouch(); }
+void ATPSCharacterBase::InputMove(const FInputActionValue& Value) { Move(Value.Get<FVector2D>()); }
+void ATPSCharacterBase::InputLook(const FInputActionValue& Value) { Look(Value.Get<FVector2D>()); }
+void ATPSCharacterBase::InputGamepadLook(const FInputActionValue& Value)
+{
+    Look(Value.Get<FVector2D>() * GamepadLookRate * GetWorld()->GetDeltaSeconds());
+}
+void ATPSCharacterBase::InputAim(const FInputActionValue& Value) { SetAimIntent(Value.Get<bool>()); }
+void ATPSCharacterBase::InputSprint(const FInputActionValue& Value) { SetSprintIntent(Value.Get<bool>()); }
+void ATPSCharacterBase::InputWalk(const FInputActionValue& Value) { SetWalkIntent(Value.Get<bool>()); }
+void ATPSCharacterBase::InputCrouch(const FInputActionValue& Value) { SetCrouchIntent(Value.Get<bool>()); }
+
+void ATPSCharacterBase::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
+{
+    Super::SetupPlayerInputComponent(PlayerInputComponent);
+    if (APlayerController* PC = Cast<APlayerController>(Controller))
+    {
+        if (ULocalPlayer* LP = PC->GetLocalPlayer())
+        {
+            auto* Subsystem = LP->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>();
+            if (Subsystem && InputMapping)
+            {
+                Subsystem->AddMappingContext(InputMapping, MappingPriority);
+                InstalledInputSubsystem = Subsystem;
+            }
+        }
+    }
+    auto* Input = Cast<UEnhancedInputComponent>(PlayerInputComponent);
+    if (!ensureMsgf(Input, TEXT("TPSCharacter requires an EnhancedInputComponent"))) return;
+    if (MoveAction) Input->BindAction(MoveAction, ETriggerEvent::Triggered, this, &ThisClass::InputMove);
+    if (LookAction) Input->BindAction(LookAction, ETriggerEvent::Triggered, this, &ThisClass::InputLook);
+    if (GamepadLookAction) Input->BindAction(GamepadLookAction, ETriggerEvent::Triggered, this, &ThisClass::InputGamepadLook);
+    if (JumpAction)
+    {
+        Input->BindAction(JumpAction, ETriggerEvent::Started, this, &ACharacter::Jump);
+        Input->BindAction(JumpAction, ETriggerEvent::Completed, this, &ACharacter::StopJumping);
+        Input->BindAction(JumpAction, ETriggerEvent::Canceled, this, &ACharacter::StopJumping);
+    }
+    const auto BindHeld = [this, Input](UInputAction* Action, void(ThisClass::*Handler)(const FInputActionValue&), void(ThisClass::*Release)())
+    {
+        if (!Action) return;
+        Input->BindAction(Action, ETriggerEvent::Triggered, this, Handler);
+        Input->BindAction(Action, ETriggerEvent::Completed, this, Release);
+        Input->BindAction(Action, ETriggerEvent::Canceled, this, Release);
+    };
+    BindHeld(AimAction, &ThisClass::InputAim, &ThisClass::ReleaseAim);
+    BindHeld(SprintAction, &ThisClass::InputSprint, &ThisClass::ReleaseSprint);
+    BindHeld(WalkAction, &ThisClass::InputWalk, &ThisClass::ReleaseWalk);
+    BindHeld(CrouchAction, &ThisClass::InputCrouch, &ThisClass::ReleaseCrouch);
+}
+
+bool ATPSCharacterBase::SetAnimationProfile(UTPSAnimationProfile* NewProfile)
+{
+    if (!HasAuthority() || bChangingPresentation) return false;
+    TGuardValue<bool> ChangeGuard(bChangingPresentation, true);
+    if (AnimationProfile == NewProfile) return true;
+    if (AnimationAction.bActive) FinishAnimationAction(AnimationAction.Revision, true);
+    AnimationProfile = NewProfile;
+    OnRep_AnimationProfile();
+    ForceNetUpdate();
+    return true;
+}
+
+void ATPSCharacterBase::OnRep_AnimationProfile()
+{
+    if (UAnimInstance* Anim = GetMesh()->GetAnimInstance())
+    {
+        if (LinkedWeaponLayer) Anim->UnlinkAnimClassLayers(LinkedWeaponLayer);
+        LinkedWeaponLayer = AnimationProfile ? AnimationProfile->WeaponAnimationLayer : nullptr;
+        if (LinkedWeaponLayer) Anim->LinkAnimClassLayers(LinkedWeaponLayer);
+    }
+}
+
+float ATPSCharacterBase::GetPresentationTime() const
+{
+    const AGameStateBase* State = GetWorld() ? GetWorld()->GetGameState() : nullptr;
+    return State ? State->GetServerWorldTimeSeconds() : GetWorld()->GetTimeSeconds();
+}
+
+int32 ATPSCharacterBase::PlayAnimationAction(FName Action)
+{
+    if (!HasAuthority() || !AnimationProfile || bChangingPresentation) return 0;
+    TGuardValue<bool> ChangeGuard(bChangingPresentation, true);
+    const FTPSMontageDefinition* Definition = AnimationProfile->Actions.Find(Action);
+    // This API does not claim to synchronize root-motion traversal; that needs a movement action.
+    if (!Definition || !IsSupportedPresentationMontage(Definition->Montage, Definition->PlayRate)) return 0;
+    const FTPSMontageDefinition ChosenDefinition = *Definition;
+    if (AnimationAction.bActive) FinishAnimationAction(AnimationAction.Revision, true);
+    AnimationAction.Revision = AnimationAction.Revision == MAX_int32 ? 1 : AnimationAction.Revision + 1;
+    AnimationAction.Action = Action;
+    AnimationAction.Montage = ChosenDefinition.Montage;
+    AnimationAction.PlayRate = ChosenDefinition.PlayRate;
+    AnimationAction.ServerStartTime = GetPresentationTime();
+    AnimationAction.bFullBody = ChosenDefinition.bFullBody;
+    AnimationAction.bActive = true;
+    OnRep_AnimationAction();
+    const int32 Token = AnimationAction.Revision;
+    GetWorldTimerManager().SetTimer(ActionTimer, FTimerDelegate::CreateWeakLambda(this, [this, Token]
+    {
+        FinishAnimationAction(Token, false);
+    }), ChosenDefinition.Montage->GetPlayLength() / (ChosenDefinition.PlayRate * ChosenDefinition.Montage->RateScale), false);
+    ForceNetUpdate();
+    return Token;
+}
+
+bool ATPSCharacterBase::CancelAnimationAction(int32 Revision)
+{
+    if (!HasAuthority() || bChangingPresentation || !AnimationAction.bActive || Revision != AnimationAction.Revision) return false;
+    FinishAnimationAction(Revision, true);
+    return true;
+}
+
+void ATPSCharacterBase::FinishAnimationAction(int32 Revision, bool bInterrupted)
+{
+    if (!HasAuthority() || !AnimationAction.bActive || Revision != AnimationAction.Revision) return;
+    const FName FinishedAction = AnimationAction.Action;
+    {
+        TGuardValue<bool> ChangeGuard(bChangingPresentation, true);
+        GetWorldTimerManager().ClearTimer(ActionTimer);
+        AnimationAction.bActive = false;
+        OnRep_AnimationAction();
+        ForceNetUpdate();
+    }
+    OnAnimationActionFinished.Broadcast(Revision, FinishedAction, bInterrupted);
+}
+
+void ATPSCharacterBase::OnRep_AnimationAction()
+{
+    UAnimInstance* Anim = GetMesh()->GetAnimInstance();
+    if (!Anim || GetNetMode() == NM_DedicatedServer) return;
+    if (PresentedMontage.IsValid() && (!AnimationAction.bActive || LastPresentedRevision != AnimationAction.Revision))
+    {
+        Anim->Montage_Stop(0.15f, PresentedMontage.Get());
+        PresentedMontage.Reset();
+    }
+    if (!AnimationAction.bActive || !AnimationAction.Montage || LastPresentedRevision == AnimationAction.Revision) return;
+    const float Position = FMath::Max(0.f, GetPresentationTime() - AnimationAction.ServerStartTime)
+        * AnimationAction.PlayRate * AnimationAction.Montage->RateScale;
+    LastPresentedRevision = AnimationAction.Revision;
+    if (Position >= AnimationAction.Montage->GetPlayLength()) return;
+    if (Anim->Montage_Play(AnimationAction.Montage, AnimationAction.PlayRate,
+        EMontagePlayReturnType::MontageLength, Position, true) > 0.f)
+    {
+        PresentedMontage = AnimationAction.Montage;
+    }
+}
+
+bool ATPSCharacterBase::PlayAnimationPulse(FName Action)
+{
+    if (!HasAuthority() || !AnimationProfile || IsFullBodyActionActive()) return false;
+    const FTPSMontageDefinition* Definition = AnimationProfile->Actions.Find(Action);
+    if (!Definition || Definition->bFullBody || !IsSupportedPresentationMontage(Definition->Montage, Definition->PlayRate)) return false;
+    // Pulses must use their own slot group so they cannot interrupt a durable action.
+    if (AnimationAction.bActive && AnimationAction.Montage
+        && AnimationAction.Montage->GetGroupName() == Definition->Montage->GetGroupName()) return false;
+    MulticastAnimationPulse(Definition->Montage, Definition->PlayRate);
+    return true;
+}
+
+void ATPSCharacterBase::MulticastAnimationPulse_Implementation(UAnimMontage* Montage, float PlayRate)
+{
+    if (GetNetMode() != NM_DedicatedServer)
+    {
+        if (UAnimInstance* Anim = GetMesh()->GetAnimInstance())
+            Anim->Montage_Play(Montage, PlayRate, EMontagePlayReturnType::MontageLength, 0.f, true);
+    }
+}
+
+void ATPSCharacterBase::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+    Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+    DOREPLIFETIME_CONDITION(ATPSCharacterBase, ReplicatedAimRotation, COND_SkipOwner);
+    DOREPLIFETIME(ATPSCharacterBase, AnimationProfile);
+    DOREPLIFETIME(ATPSCharacterBase, AnimationAction);
+}

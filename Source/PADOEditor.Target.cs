@@ -10,6 +10,6 @@ public class PADOEditorTarget : TargetRules
 		Type = TargetType.Editor;
 		DefaultBuildSettings = BuildSettingsVersion.V7;
 		IncludeOrderVersion = EngineIncludeOrderVersion.Unreal5_8;
-		ExtraModuleNames.Add("PADO");
+		ExtraModuleNames.AddRange(new [] { "PADO", "TPSPortEditor" });
 	}
 }
