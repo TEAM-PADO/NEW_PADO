@@ -31,9 +31,13 @@ def start_native_probe():
             for info in world['pawns']:
                 actor = unreal.find_object(None, info['path'])
                 anim = actor.get_editor_property('Mesh').get_anim_instance()
-                require(isinstance(anim, unreal.TPSLocomotionAnimInstance), label + ': native AnimInstance missing')
-                if not isinstance(anim, unreal.TPSLocomotionAnimInstance):
+                require(isinstance(anim, unreal.TPSAnimInstance), label + ': native AnimInstance missing')
+                if not isinstance(anim, unreal.TPSAnimInstance):
                     continue
+                require(anim.get_class().get_path_name() == '/Game/PADO/Player/ABP_PADOPlayer.ABP_PADOPlayer_C', label + ': wrong production AnimBP')
+                if world['net_mode'] == 'Client':
+                    require(anim.get_editor_property('CurrentSelectedAnim') is not None, label + ': Motion Matching selected no animation')
+                    require(anim.get_editor_property('CurrentSelectedDatabase') is not None, label + ': Motion Matching selected no database')
                 values = {}
                 for name in ['Speed2D', 'AccelerationAmount', 'HasVelocity', 'HasAcceleration',
                              'TargetRotationDelta', 'MovementMode', 'MovementState', 'RotationMode', 'Gait', 'Stance']:

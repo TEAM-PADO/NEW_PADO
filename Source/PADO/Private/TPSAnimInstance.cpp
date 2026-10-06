@@ -17,6 +17,7 @@ void UTPSAnimInstance::NativeInitializeAnimation()
 	TPSLeftHandIKWeight = 0.0f;
 	PreviousCharacter.Reset();
 	bHasPreviousState = false;
+    InitializeLocomotion();
 }
 
 void UTPSAnimInstance::NativeUpdateAnimation(float DeltaSeconds)

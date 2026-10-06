@@ -1,6 +1,6 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
-#include "TPSLocomotionAnimInstance.h"
+#include "TPSAnimInstance.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Misc/AutomationTest.h"
 
@@ -9,7 +9,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTPSLocomotionAccelerationTest, "PADO.TPS.Locom
 
 bool FTPSLocomotionAccelerationTest::RunTest(const FString&)
 {
-    UTPSLocomotionAnimInstance* Anim = NewObject<UTPSLocomotionAnimInstance>(NewObject<USkeletalMeshComponent>());
+    UTPSAnimInstance* Anim = NewObject<UTPSAnimInstance>(NewObject<USkeletalMeshComponent>());
     Anim->TPSState.MaxAcceleration = 1000.f;
     Anim->TPSState.MaxDeceleration = 500.f;
     Anim->CharacterTransform = FTransform(FRotator(0, 90, 0));
@@ -32,7 +32,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTPSLocomotionLandingTest, "PADO.TPS.Locomotion
 
 bool FTPSLocomotionLandingTest::RunTest(const FString&)
 {
-    UTPSLocomotionAnimInstance* Anim = NewObject<UTPSLocomotionAnimInstance>(NewObject<USkeletalMeshComponent>());
+    UTPSAnimInstance* Anim = NewObject<UTPSAnimInstance>(NewObject<USkeletalMeshComponent>());
     Anim->TPSState.bJustLanded = true;
     Anim->TPSState.LandVelocity = FVector(0, 0, -699.99);
     TestTrue(TEXT("Below 700 cm/s is a light landing"), Anim->TPSJustLandedLight());
@@ -50,7 +50,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTPSLocomotionMotionTest, "PADO.TPS.Locomotion.
 
 bool FTPSLocomotionMotionTest::RunTest(const FString&)
 {
-    UTPSLocomotionAnimInstance* Anim = NewObject<UTPSLocomotionAnimInstance>(NewObject<USkeletalMeshComponent>());
+    UTPSAnimInstance* Anim = NewObject<UTPSAnimInstance>(NewObject<USkeletalMeshComponent>());
     Anim->Velocity = FVector(300, 0, 0);
     TestFalse(TEXT("Coasting without input is not the sample's Moving state"), Anim->TPSIsMoving());
     Anim->Acceleration = FVector(-1000, 0, 0);

@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import unreal
 
-TARGET = Path("D:/Unreal/Projects/NEW_PADO")
+TARGET = Path(__file__).resolve().parents[1]
 REPORT = {"success": False, "compiled": {}, "saved": [], "created": []}
 
 def require(ok, message):
@@ -24,35 +24,18 @@ def save(asset):
     require(unreal.EditorAssetLibrary.save_loaded_asset(asset, only_if_is_dirty=False), "Save failed: " + asset.get_path_name())
     REPORT["saved"].append(asset.get_path_name())
 
-def child(path, parent):
-    if unreal.EditorAssetLibrary.does_asset_exist(path):
-        bp = load(path)
-        require(bp.get_blueprint_parent_class() == parent, "Unexpected parent: " + path)
-    else:
-        folder, name = path.rsplit("/", 1)
-        factory = unreal.BlueprintFactory()
-        factory.set_editor_property("parent_class", parent)
-        bp = unreal.AssetToolsHelpers.get_asset_tools().create_asset(name, folder, unreal.Blueprint, factory)
-        require(bp is not None, "Could not create " + path)
-        REPORT["created"].append(path)
-    compile_bp(bp)
-    return bp
-
 def main():
     require(Path(unreal.Paths.project_dir()).resolve() == TARGET, "Wrong target project")
     require(unreal.TPSCharacterBase.static_class().get_path_name() == "/Script/PADO.TPSCharacterBase", "Native character belongs to the wrong module")
-    base_anim = load("/Game/PADO/GASP/Blueprints/SandboxCharacter_CMC_ABP")
+    base_anim = load("/Game/PADO/Player/ABP_PADOPlayer")
     require(base_anim.get_blueprint_parent_class() == unreal.TPSAnimInstance.static_class(), "AnimBP class redirect failed")
     compile_bp(base_anim)
     save(base_anim)
-    anim = load("/Game/PADO/GASP/TPS/Animation/ABP_TPSPlayer")
-    compile_bp(anim)
-    save(anim)
-    base_player = load("/Game/PADO/GASP/TPS/Blueprints/BP_TPSPlayer")
+    base_player = load("/Game/PADO/Player/BP_PADOPlayer")
     require(base_player.get_blueprint_parent_class() == unreal.TPSCharacterBase.static_class(), "Player class redirect failed")
     compile_bp(base_player)
     save(base_player)
-    sample_mode = load("/Game/PADO/GASP/TPS/Blueprints/BP_TPSGameMode")
+    sample_mode = load("/Game/PADO/Player/BP_PADOGameMode")
     compile_bp(sample_mode)
     save(sample_mode)
     profile = load("/Game/PADO/GASP/TPS/Data/DA_TPSDefault")
@@ -60,9 +43,10 @@ def main():
     save(profile)
     save(load("/Game/PADO/GASP/TPS/Tests/DA_TPSExampleOnly"))
 
-    player = child("/Game/PADO/Player/BP_PADOPlayer", base_player.generated_class())
+    player = base_player
     save(player)
-    game_mode = child("/Game/PADO/Player/BP_PADOGameMode", sample_mode.generated_class())
+    game_mode = sample_mode
+    require(game_mode.get_blueprint_parent_class() == unreal.GameModeBase.static_class(), "Unexpected game mode parent")
     unreal.get_default_object(game_mode.generated_class()).set_editor_property("default_pawn_class", player.generated_class())
     compile_bp(game_mode)
     require(unreal.get_default_object(game_mode.generated_class()).get_editor_property("default_pawn_class") == player.generated_class(), "Default pawn was lost on compile")

@@ -11,6 +11,9 @@ ROOT = Path(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir(
 if ROOT.resolve() != Path(__file__).resolve().parents[1]:
     raise RuntimeError('Migration script belongs to a different project')
 
+if unreal.EditorAssetLibrary.does_asset_exist('/Game/PADO/Player/ABP_PADOPlayer'):
+    raise RuntimeError('The original port is already consolidated. Use VerifyGASPNativeMath.py and VerifyGASPNativePIE.py for current validation.')
+
 BACKUP = ROOT / 'Saved/TPSMigration/NativeLocomotion/Before'
 ASSETS = ['PADO/GASP/Blueprints/SandboxCharacter_CMC_ABP', 'PADO/GASP/TPS/Animation/ABP_TPSPlayer',
           'PADO/GASP/TPS/Blueprints/BP_TPSPlayer', 'PADO/Player/BP_PADOPlayer']
@@ -38,6 +41,7 @@ for bp in [base, child, player, pado_player]:
         raise RuntimeError('Blueprint has compiler errors: ' + bp.get_path_name())
 
 GASP_VERIFY_MODE = 'compare'
+GASP_VERIFY_BLUEPRINT = '/Game/PADO/GASP/Blueprints/SandboxCharacter_CMC_ABP'
 exec(compile((ROOT / 'Scripts/VerifyGASPNativeMath.py').read_text(encoding='utf-8'), 'VerifyGASPNativeMath.py', 'exec'))
 for bp in [base, child, player, pado_player]:
     if not unreal.EditorAssetLibrary.save_loaded_asset(bp, only_if_is_dirty=False):

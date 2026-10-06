@@ -18,4 +18,18 @@ public:
 
     UFUNCTION(BlueprintCallable, Category="TPS|Porting")
     static bool BuildNativeCharacterAdapter(UBlueprint* Blueprint, FString& OutError);
+
+    /** Flatten an adapter child into a standalone BP, preserving its effective defaults.
+     * Rejects child-authored logic, components and asset overrides. Does not save/delete assets. */
+    UFUNCTION(BlueprintCallable, Category="TPS|Porting")
+    static bool FlattenBlueprintParent(UBlueprint* Blueprint, FString& OutReport);
+
+    /** Promote the existing full AnimBP; copy effective defaults from its adapter child. */
+    UFUNCTION(BlueprintCallable, Category="TPS|Porting")
+    static bool MergeAnimationAdapterDefaults(UAnimBlueprint* Child, FString& OutReport);
+
+    /** Initialize cached reflection bindings on the CDO without changing authored defaults. */
+    UFUNCTION(BlueprintCallable, Category="TPS|Porting")
+    static bool PrepareAnimationMathVerification(UAnimBlueprint* Blueprint);
+
 };

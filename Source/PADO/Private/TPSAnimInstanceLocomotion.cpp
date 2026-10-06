@@ -1,4 +1,4 @@
-#include "TPSLocomotionAnimInstance.h"
+#include "TPSAnimInstance.h"
 
 #include "Animation/AnimSequence.h"
 #include "AnimationWarpingLibrary.h"
@@ -58,9 +58,8 @@ double MapRange(double Value, double Min, double Max, double OutMin, double OutM
 }
 }
 
-void UTPSLocomotionAnimInstance::NativeInitializeAnimation()
+void UTPSAnimInstance::InitializeLocomotion()
 {
-    Super::NativeInitializeAnimation();
     CacheSampleBindings();
     CharacterTransform = CharacterTransform_LastFrame = RootTransform = FTransform::Identity;
     Acceleration = Acceleration_LastFrame = Velocity = Velocity_LastFrame = FVector::ZeroVector;
@@ -76,7 +75,7 @@ void UTPSLocomotionAnimInstance::NativeInitializeAnimation()
     SetEnum(TEXT("MovementState_LastFrame"), TEXT("Moving"));
 }
 
-void UTPSLocomotionAnimInstance::CacheSampleBindings()
+void UTPSAnimInstance::CacheSampleBindings()
 {
     EnumBindings.Reset();
     const FName Variables[] = { TEXT("MovementMode"), TEXT("MovementMode_LastFrame"),
@@ -117,21 +116,21 @@ void UTPSLocomotionAnimInstance::CacheSampleBindings()
             MovementThresholdFields.Add(SampleField(MovementThresholdsProperty->Struct, Field));
 }
 
-bool UTPSLocomotionAnimInstance::EnumIs(FName Variable, FName Label) const
+bool UTPSAnimInstance::EnumIs(FName Variable, FName Label) const
 {
     const FEnumBinding* Binding = EnumBindings.Find(Variable);
     const uint8* Value = Binding ? Binding->Entries.Find(EnumLabel(Label.ToString())) : nullptr;
     return Value && Binding->Property->GetPropertyValue_InContainer(this) == *Value;
 }
 
-void UTPSLocomotionAnimInstance::SetEnum(FName Variable, FName Label)
+void UTPSAnimInstance::SetEnum(FName Variable, FName Label)
 {
     const FEnumBinding* Binding = EnumBindings.Find(Variable);
     const uint8* Value = Binding ? Binding->Entries.Find(EnumLabel(Label.ToString())) : nullptr;
     if (Value) Binding->Property->SetPropertyValue_InContainer(this, *Value);
 }
 
-void UTPSLocomotionAnimInstance::CopyEnum(FName Source, FName Target)
+void UTPSAnimInstance::CopyEnum(FName Source, FName Target)
 {
     const FEnumBinding* From = EnumBindings.Find(Source);
     const FEnumBinding* To = EnumBindings.Find(Target);
@@ -139,12 +138,12 @@ void UTPSLocomotionAnimInstance::CopyEnum(FName Source, FName Target)
         To->Property->SetPropertyValue_InContainer(this, From->Property->GetPropertyValue_InContainer(this));
 }
 
-const void* UTPSLocomotionAnimInstance::CharacterPropertiesAddress() const
+const void* UTPSAnimInstance::CharacterPropertiesAddress() const
 {
     return CharacterPropertiesProperty ? CharacterPropertiesProperty->ContainerPtrToValuePtr<void>(this) : nullptr;
 }
 
-FName UTPSLocomotionAnimInstance::CharacterEnumLabel(FName Field) const
+FName UTPSAnimInstance::CharacterEnumLabel(FName Field) const
 {
     const auto* Byte = CastField<FByteProperty>(CharacterFields.FindRef(Field));
     if (!Byte || !Byte->Enum || !CharacterPropertiesAddress()) return NAME_None;
@@ -152,7 +151,7 @@ FName UTPSLocomotionAnimInstance::CharacterEnumLabel(FName Field) const
     return EnumLabel(Byte->Enum->GetDisplayNameTextByValue(Value).ToString());
 }
 
-void UTPSLocomotionAnimInstance::CopyCharacterEnum(FName Field, FName Target)
+void UTPSAnimInstance::CopyCharacterEnum(FName Field, FName Target)
 {
     // Use cached destination labels. Serialized NewEnumerator suffixes are not ordinals.
     const auto* Source = CastField<FByteProperty>(CharacterFields.FindRef(Field));
@@ -161,41 +160,41 @@ void UTPSLocomotionAnimInstance::CopyCharacterEnum(FName Field, FName Target)
         Destination->Property->SetPropertyValue_InContainer(this, Source->GetPropertyValue_InContainer(CharacterPropertiesAddress()));
 }
 
-FVector UTPSLocomotionAnimInstance::CharacterVector(FName Field, const FVector& Fallback) const
+FVector UTPSAnimInstance::CharacterVector(FName Field, const FVector& Fallback) const
 {
     return ReadStruct(CharacterFields.FindRef(Field), CharacterPropertiesAddress(), Fallback);
 }
 
-FRotator UTPSLocomotionAnimInstance::CharacterRotation(FName Field, const FRotator& Fallback) const
+FRotator UTPSAnimInstance::CharacterRotation(FName Field, const FRotator& Fallback) const
 {
     return ReadStruct(CharacterFields.FindRef(Field), CharacterPropertiesAddress(), Fallback);
 }
 
-double UTPSLocomotionAnimInstance::CharacterNumber(FName Field, double Fallback) const
+double UTPSAnimInstance::CharacterNumber(FName Field, double Fallback) const
 {
     return ReadNumber(CharacterFields.FindRef(Field), CharacterPropertiesAddress(), Fallback);
 }
 
-bool UTPSLocomotionAnimInstance::CharacterBool(FName Field, bool Fallback) const
+bool UTPSAnimInstance::CharacterBool(FName Field, bool Fallback) const
 {
     const auto* Bool = CastField<FBoolProperty>(CharacterFields.FindRef(Field));
     return Bool && CharacterPropertiesAddress() ? Bool->GetPropertyValue_InContainer(CharacterPropertiesAddress()) : Fallback;
 }
 
-bool UTPSLocomotionAnimInstance::WantsToAim() const
+bool UTPSAnimInstance::WantsToAim() const
 {
     return WantsToAimProperty && InputStateProperty && CharacterPropertiesAddress()
         ? WantsToAimProperty->GetPropertyValue_InContainer(InputStateProperty->ContainerPtrToValuePtr<void>(CharacterPropertiesAddress()))
         : TPSState.bWantsToAim;
 }
 
-bool UTPSLocomotionAnimInstance::IsBlendStackLoop() const
+bool UTPSAnimInstance::IsBlendStackLoop() const
 {
     return BlendStackInputsProperty && BlendStackLoopProperty
         && BlendStackLoopProperty->GetPropertyValue_InContainer(BlendStackInputsProperty->ContainerPtrToValuePtr<void>(this));
 }
 
-bool UTPSLocomotionAnimInstance::HasStopTag() const
+bool UTPSAnimInstance::HasStopTag() const
 {
     if (!UseExperimentalStateMachine) return CurrentDatabaseTags.Contains(TEXT("Stops"));
     if (!BlendStackInputsProperty || !BlendStackTagsProperty) return false;
@@ -206,7 +205,7 @@ bool UTPSLocomotionAnimInstance::HasStopTag() const
     return false;
 }
 
-void UTPSLocomotionAnimInstance::TPSUpdateTrajectory()
+void UTPSAnimInstance::TPSUpdateTrajectory()
 {
     FTransformTrajectory Generated;
     UPoseSearchTrajectoryLibrary::PoseSearchGenerateTransformTrajectory(this,
@@ -219,7 +218,7 @@ void UTPSLocomotionAnimInstance::TPSUpdateTrajectory()
     UPoseSearchTrajectoryLibrary::GetTransformTrajectoryVelocity(Trajectory, 0.4f, 0.5f, Trj_FutureVelocity);
 }
 
-void UTPSLocomotionAnimInstance::TPSUpdateEssentialValues(const FAnimNodeReference& OffsetRoot)
+void UTPSAnimInstance::TPSUpdateEssentialValues(const FAnimNodeReference& OffsetRoot)
 {
     CharacterTransform_LastFrame = CharacterTransform;
     CharacterTransform = ReadStruct(CharacterFields.FindRef(TEXT("ActorTransform")), CharacterPropertiesAddress(), TPSState.ActorTransform);
@@ -243,7 +242,7 @@ void UTPSLocomotionAnimInstance::TPSUpdateEssentialValues(const FAnimNodeReferen
     if (HasVelocity) LastNonZeroVelocity = Velocity;
 }
 
-void UTPSLocomotionAnimInstance::TPSUpdateStates()
+void UTPSAnimInstance::TPSUpdateStates()
 {
     for (FName Variable : { FName(TEXT("MovementMode")), FName(TEXT("RotationMode")), FName(TEXT("MovementState")), FName(TEXT("Gait")), FName(TEXT("Stance")) })
         CopyEnum(Variable, FName(*(Variable.ToString() + TEXT("_LastFrame"))));
@@ -252,23 +251,23 @@ void UTPSLocomotionAnimInstance::TPSUpdateStates()
     SetEnum(TEXT("MovementState"), TPSIsMoving() ? TEXT("Moving") : TEXT("Idle"));
 }
 
-bool UTPSLocomotionAnimInstance::TPSIsMoving() const
+bool UTPSAnimInstance::TPSIsMoving() const
 {
     // The current project graph uses acceleration, not the disconnected future-velocity test.
     return !Velocity.Equals(FVector::ZeroVector, 0.1) && !Acceleration.Equals(FVector::ZeroVector, 0.0001);
 }
 
-bool UTPSLocomotionAnimInstance::TPSIsStarting() const
+bool UTPSAnimInstance::TPSIsStarting() const
 {
     return TPSIsMoving() && Trj_FutureVelocity.Size2D() >= Velocity.Size2D() + 100.0 && !CurrentDatabaseTags.Contains(TEXT("Pivots"));
 }
 
-double UTPSLocomotionAnimInstance::TPSGetTrajectoryTurnAngle() const
+double UTPSAnimInstance::TPSGetTrajectoryTurnAngle() const
 {
     return (Acceleration.Rotation() - Velocity.Rotation()).GetNormalized().Yaw;
 }
 
-bool UTPSLocomotionAnimInstance::TPSIsPivoting() const
+bool UTPSAnimInstance::TPSIsPivoting() const
 {
     if (!TPSIsMoving()) return false;
     // The source pivot graphs narrow the rotator's double yaw to float before
@@ -287,7 +286,7 @@ bool UTPSLocomotionAnimInstance::TPSIsPivoting() const
     return Angle >= Threshold && Speed2D >= MinSpeed && Speed2D <= MaxSpeed;
 }
 
-FVector UTPSLocomotionAnimInstance::TPSCalculateRelativeAccelerationAmount() const
+FVector UTPSAnimInstance::TPSCalculateRelativeAccelerationAmount() const
 {
     const double MaxAcceleration = CharacterNumber(TEXT("CurrentMaxAcceleration"), TPSState.MaxAcceleration);
     const double MaxDeceleration = CharacterNumber(TEXT("CurrentMaxDeceleration"), TPSState.MaxDeceleration);
@@ -296,69 +295,69 @@ FVector UTPSLocomotionAnimInstance::TPSCalculateRelativeAccelerationAmount() con
     return CharacterTransform.Rotator().UnrotateVector(VelocityAcceleration.GetClampedToMaxSize(Limit) / Limit);
 }
 
-bool UTPSLocomotionAnimInstance::TPSShouldTurnInPlace() const
+bool UTPSAnimInstance::TPSShouldTurnInPlace() const
 {
     const double Angle = (CharacterRotation(TEXT("OrientationIntent"), TPSState.OrientationIntent) - RootTransform.Rotator()).GetNormalized().Yaw;
     return FMath::Abs(Angle) >= 50.0 && (WantsToAim()
         || (EnumIs(TEXT("MovementState"), TEXT("Idle")) && EnumIs(TEXT("MovementState_LastFrame"), TEXT("Moving"))));
 }
 
-bool UTPSLocomotionAnimInstance::TPSShouldSpinTransition() const
+bool UTPSAnimInstance::TPSShouldSpinTransition() const
 {
     return FMath::Abs((CharacterTransform.Rotator() - RootTransform.Rotator()).GetNormalized().Yaw) >= 130.0
         && Speed2D >= 150.0 && !CurrentDatabaseTags.Contains(TEXT("Pivots"));
 }
 
-bool UTPSLocomotionAnimInstance::TPSJustTraversed() const
+bool UTPSAnimInstance::TPSJustTraversed() const
 {
     return !IsSlotActive(TEXT("DefaultSlot")) && GetCurveValue(TEXT("MovingTraversal")) > 0.f && FMath::Abs(TPSGetTrajectoryTurnAngle()) <= 50.0;
 }
 
-bool UTPSLocomotionAnimInstance::TPSJustLandedLight() const
+bool UTPSAnimInstance::TPSJustLandedLight() const
 {
     return CharacterBool(TEXT("JustLanded"), TPSState.bJustLanded) && FMath::Abs(TPSGetLandVelocity()) < FMath::Abs(HeavyLandSpeedThreshold);
 }
 
-bool UTPSLocomotionAnimInstance::TPSJustLandedHeavy() const
+bool UTPSAnimInstance::TPSJustLandedHeavy() const
 {
     return CharacterBool(TEXT("JustLanded"), TPSState.bJustLanded) && FMath::Abs(TPSGetLandVelocity()) >= FMath::Abs(HeavyLandSpeedThreshold);
 }
 
-double UTPSLocomotionAnimInstance::TPSGetLandVelocity() const
+double UTPSAnimInstance::TPSGetLandVelocity() const
 {
     return CharacterVector(TEXT("LandVelocity"), TPSState.LandVelocity).Z;
 }
 
-FVector2D UTPSLocomotionAnimInstance::TPSGetAOValue() const
+FVector2D UTPSAnimInstance::TPSGetAOValue() const
 {
     const FRotator Aim = (CharacterRotation(TEXT("AimingRotation"), TPSState.AimRotation) - RootTransform.Rotator()).GetNormalized();
     return FVector2D(Aim.Yaw, Aim.Pitch) * (1.0 - GetCurveValue(TEXT("Disable_AO")));
 }
 
-bool UTPSLocomotionAnimInstance::TPSEnableAO() const
+bool UTPSAnimInstance::TPSEnableAO() const
 {
     return FMath::Abs(TPSGetAOValue().X) <= (EnumIs(TEXT("MovementState"), TEXT("Idle")) ? 115.0 : 180.0)
         && EnumIs(TEXT("RotationMode"), TEXT("Strafe")) && GetSlotMontageLocalWeight(TEXT("DefaultSlot")) < 0.5f;
 }
 
-double UTPSLocomotionAnimInstance::TPSGetAOYaw() const
+double UTPSAnimInstance::TPSGetAOYaw() const
 {
     return EnumIs(TEXT("RotationMode"), TEXT("Strafe")) ? TPSGetAOValue().X : 0.0;
 }
 
-FVector2D UTPSLocomotionAnimInstance::TPSGetLeanAmount() const
+FVector2D UTPSAnimInstance::TPSGetLeanAmount() const
 {
     return FVector2D(TPSCalculateRelativeAccelerationAmount().Y * MapRange(Speed2D, 165, 375, 0.5, 1.0), 0.0);
 }
 
-FQuat UTPSLocomotionAnimInstance::TPSGetDesiredFacing() const
+FQuat UTPSAnimInstance::TPSGetDesiredFacing() const
 {
     return UseExperimentalStateMachine
         ? UKismetMathLibrary::ComposeRotators(TargetRotation, FRotator(0, -90, 0)).Quaternion()
         : Trajectory.GetSampleAtTime(0.5f).Facing;
 }
 
-double UTPSLocomotionAnimInstance::TPSGetStrafeYawRotationOffset() const
+double UTPSAnimInstance::TPSGetStrafeYawRotationOffset() const
 {
     const double Direction = UKismetAnimationLibrary::CalculateDirection(Acceleration.GetSafeNormal(),
         CharacterRotation(TEXT("OrientationIntent"), TPSState.OrientationIntent));
@@ -371,7 +370,7 @@ double UTPSLocomotionAnimInstance::TPSGetStrafeYawRotationOffset() const
     return Value;
 }
 
-double UTPSLocomotionAnimInstance::TPSGetMMBlendTime() const
+double UTPSAnimInstance::TPSGetMMBlendTime() const
 {
     if (EnumIs(TEXT("MovementMode"), TEXT("InAir"))) return Velocity.Z > 100.0 ? 0.15 : 0.5;
     if (EnumIs(TEXT("MovementMode"), TEXT("OnGround")))
@@ -380,7 +379,7 @@ double UTPSLocomotionAnimInstance::TPSGetMMBlendTime() const
     return 0.0; // Unconnected enum switch outputs in the source graph.
 }
 
-EPoseSearchInterruptMode UTPSLocomotionAnimInstance::TPSGetMMInterruptMode() const
+EPoseSearchInterruptMode UTPSAnimInstance::TPSGetMMInterruptMode() const
 {
     const auto Changed = [this](FName Name)
     {
@@ -394,44 +393,44 @@ EPoseSearchInterruptMode UTPSLocomotionAnimInstance::TPSGetMMInterruptMode() con
     return Interrupt ? EPoseSearchInterruptMode::InterruptOnDatabaseChange : EPoseSearchInterruptMode::DoNotInterrupt;
 }
 
-EOffsetRootBoneMode UTPSLocomotionAnimInstance::TPSGetOffsetRootRotationMode() const
+EOffsetRootBoneMode UTPSAnimInstance::TPSGetOffsetRootRotationMode() const
 {
     return IsSlotActive(TEXT("DefaultSlot")) ? EOffsetRootBoneMode::Release : EOffsetRootBoneMode::Accumulate;
 }
 
-EOffsetRootBoneMode UTPSLocomotionAnimInstance::TPSGetOffsetRootTranslationMode() const
+EOffsetRootBoneMode UTPSAnimInstance::TPSGetOffsetRootTranslationMode() const
 {
     return !IsSlotActive(TEXT("DefaultSlot")) && EnumIs(TEXT("MovementMode"), TEXT("OnGround")) && TPSIsMoving()
         ? EOffsetRootBoneMode::Interpolate : EOffsetRootBoneMode::Release;
 }
 
-double UTPSLocomotionAnimInstance::TPSGetOffsetRootTranslationHalfLife() const
+double UTPSAnimInstance::TPSGetOffsetRootTranslationHalfLife() const
 {
     return EnumIs(TEXT("MovementState"), TEXT("Moving")) ? 0.3 : 0.1;
 }
 
-EOrientationWarpingSpace UTPSLocomotionAnimInstance::TPSGetOrientationWarpingSpace() const
+EOrientationWarpingSpace UTPSAnimInstance::TPSGetOrientationWarpingSpace() const
 {
     return OffsetRootBoneEnabled ? EOrientationWarpingSpace::RootBoneTransform : EOrientationWarpingSpace::ComponentTransform;
 }
 
-double UTPSLocomotionAnimInstance::TPSGetMMNotifyRecencyTimeOut() const
+double UTPSAnimInstance::TPSGetMMNotifyRecencyTimeOut() const
 {
     return EnumIs(TEXT("Gait"), TEXT("Sprint")) ? 0.16 : 0.2;
 }
 
-bool UTPSLocomotionAnimInstance::TPSAllowFootPinning() const
+bool UTPSAnimInstance::TPSAllowFootPinning() const
 {
     return EnumIs(TEXT("MovementMode"), TEXT("OnGround")) && TPSIsMoving();
 }
 
-bool UTPSLocomotionAnimInstance::TPSEnableSteering(const FAnimNodeReference& Node) const
+bool UTPSAnimInstance::TPSEnableSteering(const FAnimNodeReference& Node) const
 {
     return (EnumIs(TEXT("MovementState"), TEXT("Moving")) || EnumIs(TEXT("MovementMode"), TEXT("InAir")))
         && UBlendStackAnimNodeLibrary::GetCurrentBlendStackAnimIsActive(Node);
 }
 
-bool UTPSLocomotionAnimInstance::TPSIsAnimationAlmostComplete(const FAnimNodeReference& BlendStack) const
+bool UTPSAnimInstance::TPSIsAnimationAlmostComplete(const FAnimNodeReference& BlendStack) const
 {
     EAnimNodeReferenceConversionResult Result;
     const FBlendStackAnimNodeReference Reference = UBlendStackAnimNodeLibrary::ConvertToBlendStackNode(BlendStack, Result);
@@ -439,7 +438,7 @@ bool UTPSLocomotionAnimInstance::TPSIsAnimationAlmostComplete(const FAnimNodeRef
         && UBlendStackAnimNodeLibrary::GetCurrentAssetTimeRemaining(Reference) <= 0.75f;
 }
 
-double UTPSLocomotionAnimInstance::TPSGetDynamicPlayRate(const FAnimNodeReference& BlendStackInput) const
+double UTPSAnimInstance::TPSGetDynamicPlayRate(const FAnimNodeReference& BlendStackInput) const
 {
     const UAnimSequence* Sequence = Cast<UAnimSequence>(UBlendStackAnimNodeLibrary::GetCurrentBlendStackAnimAsset(BlendStackInput));
     if (!Sequence) return 1.0;
@@ -453,17 +452,17 @@ double UTPSLocomotionAnimInstance::TPSGetDynamicPlayRate(const FAnimNodeReferenc
     return FMath::Lerp(1.0, FMath::Clamp(Speed2D / FMath::Clamp(double(Speed), 1.0, 999.0), double(Min), double(Max)), double(Alpha));
 }
 
-FFootPlacementPlantSettings UTPSLocomotionAnimInstance::TPSGetFootPlacementPlantSettings() const
+FFootPlacementPlantSettings UTPSAnimInstance::TPSGetFootPlacementPlantSettings() const
 {
     return HasStopTag() ? PlantSettings_Stops : PlantSettings_Default;
 }
 
-FFootPlacementInterpolationSettings UTPSLocomotionAnimInstance::TPSGetFootPlacementInterpolationSettings() const
+FFootPlacementInterpolationSettings UTPSAnimInstance::TPSGetFootPlacementInterpolationSettings() const
 {
     return HasStopTag() ? InterpolationSettings_Stops : InterpolationSettings_Default;
 }
 
-void UTPSLocomotionAnimInstance::TPSGetMovementDirectionThresholds(double& FL, double& FR, double& BL, double& BR) const
+void UTPSAnimInstance::TPSGetMovementDirectionThresholds(double& FL, double& FR, double& BL, double& BR) const
 {
     FL = -60; FR = 60; BL = -120; BR = 120;
     if (EnumIs(TEXT("MovementDirection"), TEXT("F")) || EnumIs(TEXT("MovementDirection"), TEXT("B")) || TPSIsPivoting()) return;
@@ -471,7 +470,7 @@ void UTPSLocomotionAnimInstance::TPSGetMovementDirectionThresholds(double& FL, d
     if (!IsBlendStackLoop() || WantsToAim()) { FL = -40; FR = 40; }
 }
 
-void UTPSLocomotionAnimInstance::TPSUpdateMovementDirection()
+void UTPSAnimInstance::TPSUpdateMovementDirection()
 {
     CopyEnum(TEXT("MovementDirection"), TEXT("MovementDirectionLastFrame"));
     if (!EnumIs(TEXT("MovementState"), TEXT("Moving"))) return;
@@ -494,7 +493,7 @@ void UTPSLocomotionAnimInstance::TPSUpdateMovementDirection()
     SetEnum(TEXT("MovementDirection"), Facing);
 }
 
-void UTPSLocomotionAnimInstance::TPSUpdateTargetRotation()
+void UTPSAnimInstance::TPSUpdateTargetRotation()
 {
     const FRotator Intent = CharacterRotation(TEXT("OrientationIntent"), TPSState.OrientationIntent);
     if (!TPSIsMoving() || EnumIs(TEXT("RotationMode"), TEXT("OrientToMovement"))) TargetRotation = Intent;
@@ -503,12 +502,12 @@ void UTPSLocomotionAnimInstance::TPSUpdateTargetRotation()
     TargetRotationDelta = (TargetRotation - RootTransform.Rotator()).GetNormalized().Yaw;
 }
 
-void UTPSLocomotionAnimInstance::TPSUpdateTransitionTargetRotation()
+void UTPSAnimInstance::TPSUpdateTransitionTargetRotation()
 {
     TargetRotationOnTransitionStart = FMath::RInterpTo(TargetRotationOnTransitionStart, TargetRotation, GetDeltaSeconds(), 5.f);
 }
 
-void UTPSLocomotionAnimInstance::TPSUpdateMotionMatchingPostSelection(const FAnimNodeReference& Node)
+void UTPSAnimInstance::TPSUpdateMotionMatchingPostSelection(const FAnimNodeReference& Node)
 {
     EAnimNodeReferenceConversionResult Conversion;
     const FMotionMatchingAnimNodeReference Reference = UMotionMatchingAnimNodeLibrary::ConvertToMotionMatchingNode(Node, Conversion);
@@ -528,7 +527,7 @@ void UTPSLocomotionAnimInstance::TPSUpdateMotionMatchingPostSelection(const FAni
     UMotionMatchingAnimNodeLibrary::OverrideMotionMatchingBlendSettings(Reference, Blend);
 }
 
-void UTPSLocomotionAnimInstance::TPSUpdateCVarDrivenVariables()
+void UTPSAnimInstance::TPSUpdateCVarDrivenVariables()
 {
     check(IsInGameThread());
     // The project's existing TPS branch bypasses the sample-only DDC console variables.

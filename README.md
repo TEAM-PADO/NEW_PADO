@@ -1,15 +1,12 @@
-<<<<<<< Updated upstream
-# NEW_PADO
-=======
 # NEW_PADO
 
-UE 5.8.2 기반 TPS 멀티플레이 플레이어 프로젝트입니다. GameAnimationSample의 이동 애니메이션을 이식하고, 게임 로직에 적합한 부분을 기존 `PADO` C++ 모듈에 통합했습니다.
+UE 5.8 기반 TPS 멀티플레이 플레이어 프로젝트입니다. GameAnimationSample의 이동 애니메이션을 이식하고, 게임 로직에 적합한 부분을 기존 `PADO` C++ 모듈에 통합했습니다.
 
 사전 계획·구현 기록: [TPS 멀티플레이 플레이어 C++ 포팅 계획 및 인수 문서](https://chatgpt.com/space/page_45abe1a50cb4819190094a77bddd1c02)
 
 ## 바로 실행하기
 
-1. `PADO.uproject`를 UE 5.8.2로 엽니다.
+1. `PADO.uproject`를 UE 5.8로 엽니다.
 2. 기존 `/Game/PADO/Levels/L_NewMap`에서 Play를 누릅니다.
 3. 기본 플레이어는 `/Game/PADO/Player/BP_PADOPlayer`, 게임 모드는 `/Game/PADO/Player/BP_PADOGameMode`입니다.
 
@@ -17,13 +14,13 @@ UE 5.8.2 기반 TPS 멀티플레이 플레이어 프로젝트입니다. GameAnim
 
 ## 플레이어 담당자의 확장 지점
 
-`BP_PADOPlayer → BP_TPSPlayer → ATPSCharacterBase` 상속 구조입니다. 현재 구조에서는 **복제되는 C++ 전투 컴포넌트**를 만들어 `BP_PADOPlayer`에 붙이는 방법이 자연스럽습니다. 컴포넌트가 서버 요청 RPC, 발사·탄약·장전·피해·이동 제한을 소유하고 아래 API를 호출합니다. 별도 C++ 플레이어 파생 클래스를 사용하려면 BP 부모와 기존 어댑터 상속을 함께 조정해야 합니다.
+`BP_PADOPlayer → ATPSCharacterBase → ACharacter` 구조입니다. 캐릭터 기능은 기존 `ATPSCharacterBase`에 추가하거나 기능별 컴포넌트로 구성합니다. 전투 컴포넌트는 서버 요청 RPC, 발사·탄약·장전·피해·이동 제한을 소유하고 아래 API를 호출할 수 있습니다.
 
 | 파일 / API | 책임 |
 |---|---|
 | `Source/PADO/Public/TPSCharacterBase.h` | 입력, 카메라, 프로필과 액션의 공개 인터페이스 |
 | `Source/PADO/Public/TPSCharacterMovementComponent.h` | 이동 속도 정책, 조준·질주 의도의 CMC 예측/재실행 |
-| `Source/PADO/Public/TPSAnimInstance.h` | 네이티브 애니메이션 상태 스냅샷 |
+| `Source/PADO/Public/TPSAnimInstance.h` | 상태 스냅샷, 이동 계산, Motion Matching 입력 갱신 |
 | `Source/PADO/Public/TPSAnimationProfile.h` | 에디터에서 지정하는 무기 레이어와 액션 데이터 |
 | `SetAnimationProfile(Profile)` | 서버 장착 처리에서 프로필 교체·복제 |
 | `PlayAnimationAction(Name)` | 서버에서 지속 액션 시작, 성공 시 0이 아닌 토큰 반환 |
@@ -35,7 +32,7 @@ UE 5.8.2 기반 TPS 멀티플레이 플레이어 프로젝트입니다. GameAnim
 
 ## 애니메이션 담당자가 편집할 부분
 
-- `/Game/PADO/GASP/TPS/Animation/ABP_TPSPlayer`가 기존 CMC Motion Matching 그래프를 상속합니다. Chooser, Pose Search DB/Schema, 클립, 블렌드와 발 IK는 에디터 에셋입니다.
+- `/Game/PADO/Player/ABP_PADOPlayer`가 CMC Motion Matching 그래프와 무기 표현 그래프를 직접 소유합니다. 부모는 `UTPSAnimInstance`이며 C++에서는 `UAnimInstance`를 직접 상속합니다. Chooser, Pose Search DB/Schema, 클립, 블렌드와 발 IK는 에디터 에셋입니다.
 - `TPSWeaponPose`는 기본적으로 입력 포즈를 통과시키는 확장 지점입니다. 프로필의 WeaponAnimationLayer에 호환 레이어를 지정하고 실제 무기 자세를 작성합니다.
 - `TPSUpperBody`, `TPSPulse`, `TPSFullBody` 슬롯에 각각 지속 상체 액션, 짧은 표현, 전신 액션을 작성합니다. 전신 액션은 프로필의 `bFullBody`도 맞춥니다.
 - 실제 총기 자세·AimOffset·반동·장전 클립·왼손 IK는 아직 제공되지 않았습니다. AimOffset와 조준/손 IK 가중치는 연결할 데이터이며 그래프에서 소비해야 합니다.
@@ -63,11 +60,11 @@ Unreal Migrate를 MCP로 실행해 `/Game` 패키지 1,216개(약 1.08 GB)를 �
 
 패키징/쿠킹, 별도 프로세스 전용 서버, listen server, 중도 접속/관련성 복귀, 장시간 부하, 실제 무기 애니메이션은 아직 검증하지 않았습니다.
 
-이식·빌드·에셋 검사 증거와 백업은 `Saved/TPSMigration`, PIE 상태는 `Saved/TPSPort/PADO_*.json`에 있습니다. Saved는 Git에서 제외되므로 인수 시 필요하면 별도로 보관합니다. 코드·에셋은 커밋하지 않은 작업 상태입니다.
+이식·빌드·에셋 검사 증거와 백업은 `Saved/TPSMigration`, PIE 상태는 `Saved/TPSPort/PADO_*.json`에 있습니다. Saved는 Git에서 제외되므로 인수 시 필요하면 별도로 보관합니다. 검증용 Saved 파일은 커밋에 포함되지 않습니다.
 
 ## 편집 도구
 
-`Scripts/SetupPADOPlayer.py`는 대상 자식 BP·GameMode·맵 연결을 구성합니다. 현재 `D:/Unreal/Projects/NEW_PADO` 신원을 검사하므로 다른 위치에서 재실행할 때 TARGET을 맞춰야 합니다. 기존 사용자 지정 GameMode/맵 연결을 다시 설정할 수 있어 일반 실행에는 재실행할 필요가 없습니다. 게임 실행 코드는 이 절대 경로에 의존하지 않습니다.
+`Scripts/SetupPADOPlayer.py`는 통합된 기존 BP·GameMode·맵 연결을 설정합니다. 스크립트 위치로 프로젝트 신원을 확인하며 중간 파생 BP를 만들지 않습니다. 기존 사용자 지정 GameMode/맵 연결을 다시 설정할 수 있어 일반 실행에는 재실행할 필요가 없습니다. 게임 실행 코드는 이 절대 경로에 의존하지 않습니다.
 
 `Scripts/TPSNetworkProbe.py`는 활성 PIE에만 테스트 입력과 예제 프로필을 적용합니다. `QueueServerPulse`는 Unreal 에디터 Python의 RPC 로컬 실행 제한을 피하도록 다음 서버 월드 틱에서 호출하는 검증 도구입니다. 기본 플레이어 프로필을 테스트 프로필로 바꾸지 않습니다.
 
@@ -97,13 +94,22 @@ Content/PADO/
 
 ## GASP 계산·변수 갱신의 C++ 이식
 
-`SandboxCharacter_CMC_ABP`의 부모를 `UTPSLocomotionAnimInstance`로 변경했습니다. 상속 구조는 `ABP_TPSPlayer → SandboxCharacter_CMC_ABP → UTPSLocomotionAnimInstance → UTPSAnimInstance`입니다. 기존 이름과 타입을 유지한 46개 변수를 C++ UPROPERTY로 옮겨 Chooser와 Property Access 바인딩을 유지했습니다.
+기존 GASP 계산을 `UTPSAnimInstance`로 통합했습니다. 최종 상속 구조는 `ABP_PADOPlayer → UTPSAnimInstance → UAnimInstance`입니다. 기존 이름과 타입을 유지한 46개 변수를 C++ UPROPERTY로 옮겨 Chooser와 Property Access 바인딩을 유지했습니다.
 
-`Source/PADO/Private/TPSLocomotionAnimInstance.cpp`가 40개 함수의 실제 계산과 갱신을 담당합니다. 궤적 생성, 속도·가속도와 이전 프레임 값, 이동/회전/보행/자세 상태, 피벗·출발·착지 판정, AO·Lean, 방향 임계값, 목표 회전과 전환 보간, 루트 오프셋·워핑·발 배치·재생 속도, Motion Matching 선택 결과 저장, CVar 설정 갱신을 포함합니다. 해당 BP 함수 본문은 C++ 호출 어댑터로 교체되어 632개 노드가 117개로 줄었습니다. 기존 기본값과 StrafeOffsetCurveContainer 참조도 보존했습니다.
+`Source/PADO/Private/TPSAnimInstanceLocomotion.cpp`가 40개 함수의 실제 계산과 갱신을 담당합니다. 궤적 생성, 속도·가속도와 이전 프레임 값, 이동/회전/보행/자세 상태, 피벗·출발·착지 판정, AO·Lean, 방향 임계값, 목표 회전과 전환 보간, 루트 오프셋·워핑·발 배치·재생 속도, Motion Matching 선택 결과 저장, CVar 설정 갱신을 포함합니다. 해당 BP 함수 본문은 C++ 호출 어댑터로 교체되어 632개 노드가 117개로 줄었습니다. 기존 기본값과 StrafeOffsetCurveContainer 참조도 보존했습니다.
 
-`BP_TPSPlayer.Get_PropertiesForAnimation`은 `ATPSCharacterBase.GetGASPAnimationProperties`를 호출하는 3개 노드로 바뀌었습니다. `Source/PADO/Private/TPSGASPCompatibility.cpp`가 네이티브 상태를 GASP의 에셋 구조체와 enum으로 변환합니다. AnimGraph, 상태 머신, Chooser/BlendStack 에셋 선택과 연결, 인터페이스, 비활성 샘플 디버그 그래프는 BP에 남습니다. 에셋 enum과 사용자 정의 구조체를 읽는 C++ 바인딩은 초기화 시 캐시하며, 계산은 C++에서 수행합니다.
+`BP_PADOPlayer.Get_PropertiesForAnimation`은 `ATPSCharacterBase.GetGASPAnimationProperties`를 호출하는 3개 노드로 바뀌었습니다. `Source/PADO/Private/TPSGASPCompatibility.cpp`가 네이티브 상태를 GASP의 에셋 구조체와 enum으로 변환합니다. AnimGraph, 상태 머신, Chooser/BlendStack 에셋 선택과 연결, 인터페이스, 비활성 샘플 디버그 그래프는 BP에 남습니다. 에셋 enum과 사용자 정의 구조체를 읽는 C++ 바인딩은 초기화 시 캐시하며, 계산은 C++에서 수행합니다.
 
-`Scripts/MigrateGASPNativeLocomotion.py`와 `TPSPortLocomotionLibrary`는 명시적 에셋 변환 도구입니다. 빌드 후 에디터를 재시작해야 하며, `Saved/TPSMigration/NativeLocomotion/Before`의 원본 백업과 기존 BP 계산 기준값이 있어야 실행됩니다. 계산 비교와 대상 BP 컴파일이 통과한 뒤 4개 에셋만 저장합니다. 이미 적용된 프로젝트의 일반 실행에는 재실행할 필요가 없습니다.
+`Scripts/MigrateGASPNativeLocomotion.py`는 통합 전의 1회성 포팅 기록이며 현재 구조에서는 재실행을 차단합니다. `Scripts/ConsolidateTPSInheritance.py`와 에디터 전용 `TPSPortLocomotionLibrary`는 기본값 보존·그래프 병합·참조 갱신을 담당하는 1회성 변환 도구입니다. 게임 실행에는 필요하지 않습니다.
 
 `Scripts/VerifyGASPNativeMath.py`로 114개 입력 조합의 4,218개 결과를 기존 BP와 비교했습니다. float/double 수치의 상대·절대 허용 오차는 1e-5이며 bool, enum과 구조체 필드명은 일치해야 합니다. 비교 결과는 `Saved/TPSNativeAudit/math_parity.json`, 에셋 구조 검사는 `asset_validation.json`에 있습니다. `PADO.TPS` 자동화 검사 8개도 통과했으며 `automation_validation.json`에 기록했습니다. 에디터 재시작 후 저장된 상속 구조·곡선 참조·BP 상태를 재확인한 결과는 `reload_validation.json`에 있습니다. `Scripts/VerifyGASPNativePIE.py`는 전용 서버와 두 클라이언트의 실제 플레이어를 대상으로 앉기·기립·점프·착지·조준·질주 및 새 네이티브 변수 갱신을 검사했고, `pie_validation.json`에 결과를 보관했습니다. 이 증거와 백업은 Git에서 제외되는 Saved에 있으므로 필요하면 별도로 보관합니다.
->>>>>>> Stashed changes
+
+## 게임용 클래스 통합
+
+캐릭터는 `BP_PADOPlayer → ATPSCharacterBase → ACharacter`, 애니메이션은 `ABP_PADOPlayer → UTPSAnimInstance → UAnimInstance`, 게임 모드는 `BP_PADOGameMode → AGameModeBase`입니다. 기존 게임용 에셋을 수정하고 기존 AnimBP를 `PADO/Player/ABP_PADOPlayer`로 옮겼습니다. 중간 BP_TPSPlayer, BP_TPSGameMode, SandboxCharacter_CMC_ABP 및 UTPSLocomotionAnimInstance 클래스는 제거했습니다. 이전 네이티브 클래스명은 CoreRedirects로 처리하며 별도 중간 클래스를 유지하지 않습니다.
+
+AnimGraph·상태 머신·함수 GUID·태그·에셋 enum/UDS 바인딩, TPSWeaponPose와 세 액션 슬롯을 병합했습니다. Chooser 컨텍스트와 Notify의 클래스 참조도 통합 AnimBP로 갱신합니다. 기본 메시, 카메라, CMC, 입력, 프로필과 자식 BP의 실제 기본값은 변환 전에 캡처하고 이식 후 대조합니다. 원본 및 참조 에셋 백업과 통합 검증은 `Saved/TPSMigration/InheritanceConsolidation`에 보관합니다.
+
+통합 후 PADOEditor 전체 빌드와 `PADO.TPS` 검사 8개가 통과했습니다. BP/에셋 검사는 주요 기본값 66개 일치, 애니메이션 그래프 101개 보존, 제거한 에셋/잔여 참조 0개를 확인합니다. 기존 BP 기준 계산 4,218개도 일치했습니다. 전용 서버 1개와 클라이언트 2개의 이동·앉기·점프·착지·조준·질주 및 실제 Motion Matching 에셋 선택을 검증했습니다. 최종 검증과 백업은 `Saved/TPSMigration/InheritanceConsolidation`에 있습니다.
+
+같은 전용 서버 PIE에서 조준 속도 250, 질주 속도 650과 상체/전신 액션의 복제·재생·취소·자연 종료도 확인했습니다. 최종 에디터 재시작 후에도 세 BP의 직접 부모·컴파일 상태·기본값 66개를 확인했고, 전용 서버와 두 클라이언트의 7단계 이동/애니메이션 검사를 다시 통과했습니다. `ReloadValidation.json`, `ColdPIEValidation.json`, `Completion.json`에 결과를 기록했습니다. 원본 백업은 유지했으며, 통합 결과의 코드·에셋은 검토 가능한 작업 트리에 남겨 두었습니다.

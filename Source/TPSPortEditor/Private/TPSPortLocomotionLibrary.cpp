@@ -1,7 +1,7 @@
 #include "TPSPortLocomotionLibrary.h"
 
 #include "TPSCharacterBase.h"
-#include "TPSLocomotionAnimInstance.h"
+#include "TPSAnimInstance.h"
 #include "Animation/AnimBlueprint.h"
 #include "Animation/AnimSequenceBase.h"
 #include "EdGraph/EdGraph.h"
@@ -24,7 +24,7 @@
 
 namespace
 {
-const FString Marker(TEXT("TPS native locomotion adapter: calculations live in TPSLocomotionAnimInstance.cpp"));
+const FString Marker(TEXT("TPS native locomotion adapter: calculations live in TPSAnimInstanceLocomotion.cpp"));
 
 struct FFunctionPort { const TCHAR* Graph; const TCHAR* Function; const TCHAR* NodeParameter = nullptr; };
 const FFunctionPort FunctionPorts[] = {
@@ -110,7 +110,7 @@ UEdGraphPin* FieldPin(UEdGraphNode* Node, const TCHAR* Name)
 bool ReplaceBody(UBlueprint* Blueprint, const FFunctionPort& Port, FString& Error)
 {
     UEdGraph* Graph = FindGraph(Blueprint, Port.Graph);
-    UFunction* Function = UTPSLocomotionAnimInstance::StaticClass()->FindFunctionByName(Port.Function);
+    UFunction* Function = UTPSAnimInstance::StaticClass()->FindFunctionByName(Port.Function);
     if (!Graph || !Function) { Error = FString::Printf(TEXT("Missing graph/native function %s/%s"), Port.Graph, Port.Function); return false; }
     UK2Node_FunctionEntry* Entry = nullptr;
     UK2Node_FunctionResult* Result = nullptr;
@@ -204,7 +204,7 @@ bool UTPSPortLocomotionLibrary::MigrateGASPLocomotion(UAnimBlueprint* Blueprint,
     if (!IsInGameThread() || !Blueprint || !Blueprint->GeneratedClass || !Blueprint->ParentClass->IsChildOf(UTPSAnimInstance::StaticClass()))
     { OutReport = TEXT("Expected a compiled GASP AnimBlueprint derived from TPSAnimInstance on the game thread"); return false; }
     TSet<FName> MigratedProperties;
-    for (TFieldIterator<FProperty> It(UTPSLocomotionAnimInstance::StaticClass(), EFieldIteratorFlags::ExcludeSuper); It; ++It)
+    for (TFieldIterator<FProperty> It(UTPSAnimInstance::StaticClass(), EFieldIteratorFlags::ExcludeSuper); It; ++It)
     {
         FProperty* Existing = FindFProperty<FProperty>(Blueprint->GeneratedClass, It->GetFName());
         if (!Existing) continue;
@@ -213,11 +213,11 @@ bool UTPSPortLocomotionLibrary::MigrateGASPLocomotion(UAnimBlueprint* Blueprint,
         MigratedProperties.Add(It->GetFName());
     }
     for (const FFunctionPort& Port : FunctionPorts)
-        if (!FindGraph(Blueprint, Port.Graph) || !UTPSLocomotionAnimInstance::StaticClass()->FindFunctionByName(Port.Function))
+        if (!FindGraph(Blueprint, Port.Graph) || !UTPSAnimInstance::StaticClass()->FindFunctionByName(Port.Function))
         { OutReport = FString::Printf(TEXT("Preflight: missing %s/%s"), Port.Graph, Port.Function); return false; }
 
     UAnimSequenceBase* StrafeOffset = nullptr;
-    if (const auto* Native = Cast<UTPSLocomotionAnimInstance>(Blueprint->GeneratedClass->GetDefaultObject()))
+    if (const auto* Native = Cast<UTPSAnimInstance>(Blueprint->GeneratedClass->GetDefaultObject()))
         StrafeOffset = Native->StrafeOffsetAnimation;
     for (UEdGraphNode* Candidate : FindGraph(Blueprint, TEXT("Get_StrafeYawRotationOffset"))->Nodes)
         if (auto* Call = Cast<UK2Node_CallFunction>(Candidate))
@@ -242,7 +242,7 @@ bool UTPSPortLocomotionLibrary::MigrateGASPLocomotion(UAnimBlueprint* Blueprint,
     const FScopedTransaction Transaction(NSLOCTEXT("TPSPort", "NativeLocomotion", "Move GASP calculations and variables to C++"));
     Blueprint->Modify();
     int32 RemovedVariables = Blueprint->NewVariables.RemoveAll([&MigratedProperties](const FBPVariableDescription& V) { return MigratedProperties.Contains(V.VarName); });
-    Blueprint->ParentClass = UTPSLocomotionAnimInstance::StaticClass();
+    Blueprint->ParentClass = UTPSAnimInstance::StaticClass();
     for (UBlueprint* BP : Blueprints)
     {
         BP->Modify();
@@ -268,14 +268,14 @@ bool UTPSPortLocomotionLibrary::MigrateGASPLocomotion(UAnimBlueprint* Blueprint,
     {
         if (!Compile(BP, OutReport)) return false;
         UObject* CDO = BP->GeneratedClass->GetDefaultObject();
-        if (auto* Native = Cast<UTPSLocomotionAnimInstance>(CDO)) Native->NativeInitializeAnimation();
+        if (auto* Native = Cast<UTPSAnimInstance>(CDO)) Native->NativeInitializeAnimation();
         for (const auto& Pair : Defaults.FindChecked(BP))
         {
             FProperty* Property = FindFProperty<FProperty>(BP->GeneratedClass, Pair.Key);
             if (!Property || !Property->ImportText_Direct(*Pair.Value, Property->ContainerPtrToValuePtr<void>(CDO), CDO, PPF_None))
             { OutReport += TEXT("Could not restore default for ") + Pair.Key.ToString(); return false; }
         }
-        CastChecked<UTPSLocomotionAnimInstance>(CDO)->StrafeOffsetAnimation = StrafeOffset;
+        CastChecked<UTPSAnimInstance>(CDO)->StrafeOffsetAnimation = StrafeOffset;
         BP->MarkPackageDirty();
     }
     OutReport = FString::Printf(TEXT("Moved %d Blueprint variables to native properties; replaced %d calculation functions (%d -> %d nodes). Preserved defaults for %d AnimBlueprints. Assets have not been saved."),

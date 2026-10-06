@@ -10,7 +10,9 @@ import unreal
 MODE = globals().get('GASP_VERIFY_MODE', 'compare')
 ROOT = Path(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir()))
 AUDIT = ROOT / 'Saved/TPSNativeAudit'
-BP = unreal.load_asset('/Game/PADO/GASP/Blueprints/SandboxCharacter_CMC_ABP')
+BP = unreal.load_asset(globals().get('GASP_VERIFY_BLUEPRINT', '/Game/PADO/Player/ABP_PADOPlayer'))
+if MODE == 'compare' and not unreal.TPSPortLocomotionLibrary.prepare_animation_math_verification(BP):
+    raise RuntimeError('Could not initialize native animation bindings for verification')
 CDO = unreal.get_default_object(BP.generated_class())
 QUERIES = ['IsMoving', 'IsStarting', 'IsPivoting', 'CalculateRelativeAccelerationAmount',
            'ShouldTurnInPlace', 'ShouldSpinTransition', 'JustLanded_Light', 'JustLanded_Heavy',
@@ -95,6 +97,9 @@ try:
         CDO.set_editor_property('Trj_FutureVelocity', unreal.Vector(math.cos(angle) * 500, math.sin(angle) * 500, 0))
         CDO.set_editor_property('Speed2D', case['speed'])
         CDO.set_editor_property('UseExperimentalStateMachine', case['sm'])
+        # The recorded sample baseline uses this setting. The game adapter enables
+        # it; compare identical inputs, then restore the authored game value below.
+        CDO.set_editor_property('OffsetRootBoneEnabled', False)
         CDO.set_editor_property('RootTransform', unreal.Transform(rotation=unreal.Rotator(yaw=-70)))
         CDO.set_editor_property('CharacterTransform', unreal.Transform(rotation=unreal.Rotator(yaw=80)))
         source = original['CharacterProperties'].copy()
