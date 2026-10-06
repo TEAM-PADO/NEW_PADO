@@ -71,6 +71,10 @@
       "Enabled": true
     },
     {
+      "Name": "GameplayMessageRouter",
+      "Enabled": true
+    },
+    {
       "Name": "Interchange",
       "Enabled": true
     },
@@ -97,6 +101,7 @@
     {
       "Name": "NarshaMCP",
       "Enabled": true,
+      "Optional": true,
       "TargetAllowList": [
         "Editor"
       ]
