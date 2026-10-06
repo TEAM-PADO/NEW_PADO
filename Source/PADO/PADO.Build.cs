@@ -7,14 +7,26 @@ public class PADO : ModuleRules
 	public PADO(ReadOnlyTargetRules Target) : base(Target)
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
+		// 도메인 폴더(Source/PADO/<Domain>/)의 헤더를 "UI/PDUISubsystem.h"처럼 include할 수 있게 모듈 루트를 include 경로에 추가
+		PublicIncludePaths.Add(ModuleDirectory);
 	
-		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "InputCore", "EnhancedInput",
-            "AnimGraphRuntime", "PoseSearch", "AnimationWarpingRuntime", "BlendStack", "Chooser" });
+		PublicDependencyModuleNames.AddRange(new string[]
+		{
+			"Core", "CoreUObject", "Engine", "InputCore", "EnhancedInput",
+			
+			// GASP
+			"AnimGraphRuntime", "PoseSearch", "AnimationWarpingRuntime", "BlendStack", "Chooser",
+			
+			// GMS
+			"GameplayTags", "GameplayMessageRuntime"
+		});
+
 
 		PrivateDependencyModuleNames.AddRange(new string[] {  });
 
-		// Uncomment if you are using Slate UI
-		// PrivateDependencyModuleNames.AddRange(new string[] { "Slate", "SlateCore" });
+		// UI: Common UI + MVVM (UMG Viewmodel)
+		PublicDependencyModuleNames.AddRange(new string[] { "UMG", "CommonUI", "CommonInput", "ModelViewViewModel", "FieldNotification" });
+		PrivateDependencyModuleNames.AddRange(new string[] { "Slate", "SlateCore" });
 		
 		// Uncomment if you are using online features
 		// PrivateDependencyModuleNames.Add("OnlineSubsystem");
