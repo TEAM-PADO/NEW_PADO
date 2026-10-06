@@ -22,6 +22,30 @@ QUERIES = ['IsMoving', 'IsStarting', 'IsPivoting', 'CalculateRelativeAcceleratio
            'Get_OrientationWarpingWarpingSpace', 'Get_MMNotifyRecencyTimeOut',
            'AllowFootPinning', 'Get_MovementDirectionThresholds']
 
+# Keep the recorded BP result keys while querying the inherited native functions.
+# Ordinary BP forwarding definitions were removed after their bindings were ported.
+NATIVE_QUERIES = dict(zip(QUERIES, [
+    'TPSIsMoving', 'TPSIsStarting', 'TPSIsPivoting', 'TPSCalculateRelativeAccelerationAmount',
+    'TPSShouldTurnInPlace', 'TPSShouldSpinTransition', 'TPSJustLandedLight', 'TPSJustLandedHeavy',
+    'TPSGetAOValue', 'TPSGetAOYaw', 'TPSGetLeanAmount', 'TPSGetTrajectoryTurnAngle', 'TPSGetLandVelocity',
+    'TPSGetStrafeYawRotationOffset', 'TPSGetMMBlendTime', 'TPSGetMMInterruptMode',
+    'TPSGetOffsetRootTranslationHalfLife', 'TPSGetOffsetRootTranslationRadius',
+    'TPSGetOrientationWarpingSpace', 'TPSGetMMNotifyRecencyTimeOut',
+    'TPSAllowFootPinning', 'TPSGetMovementDirectionThresholds']))
+
+
+def query(name):
+    if MODE == 'baseline':
+        return CDO.call_method(name)
+    result = CDO.call_method(NATIVE_QUERIES[name])
+    if name == 'Get_MovementDirectionThresholds':
+        # The old BP returned an asset struct; C++ exposes its four numeric outputs.
+        thresholds = CDO.get_editor_property('MovementDirectionThresholds').copy()
+        for field, number in zip(['FL', 'FR', 'BL', 'BR'], result):
+            source_set(thresholds, field, number)
+        return thresholds
+    return result
+
 FIELDS = {}
 for path in (AUDIT / 'anim').glob('*.t3d'):
     for field in re.findall(r'\b([A-Za-z][A-Za-z0-9]*_\d+_[A-F0-9]{32})\b', path.read_text(encoding='utf-8')):
@@ -112,12 +136,14 @@ try:
         for name in ['MovementMode', 'RotationMode', 'Gait', 'Stance']:
             source_set(source, name, CDO.get_editor_property(name))
         CDO.set_editor_property('CharacterProperties', source)
-        values = {q: normalize(CDO.call_method(q)) for q in QUERIES}
+        values = {q: normalize(query(q)) for q in QUERIES}
         for update, properties in [('Update_MovementDirection', ['MovementDirection', 'MovementDirectionLastFrame', 'MovementDirectionThresholds']),
                                    ('Update_TargetRotation', ['TargetRotation', 'TargetRotationDelta']),
                                    ('Update_States', ['MovementMode', 'MovementMode_LastFrame', 'RotationMode', 'RotationMode_LastFrame',
                                                       'MovementState', 'MovementState_LastFrame', 'Gait', 'Gait_LastFrame', 'Stance', 'Stance_LastFrame'])]:
-            CDO.call_method(update)
+            native_update = {'Update_MovementDirection': 'TPSUpdateMovementDirection',
+                             'Update_TargetRotation': 'TPSUpdateTargetRotation', 'Update_States': 'TPSUpdateStates'}
+            CDO.call_method(update if MODE == 'baseline' else native_update[update])
             for prop in properties:
                 values[update + '.' + prop] = normalize(CDO.get_editor_property(prop))
         results.append({'case': i, 'inputs': case, 'values': values})

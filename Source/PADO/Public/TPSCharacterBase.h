@@ -56,6 +56,8 @@ public:
     UFUNCTION(BlueprintCallable, CustomThunk, Category="TPS|Animation", meta=(CustomStructureParam="OutProperties", BlueprintInternalUseOnly="true"))
     void GetGASPAnimationProperties(int32& OutProperties) const;
     DECLARE_FUNCTION(execGetGASPAnimationProperties);
+    /** Native form of the sample-schema adapter. Called only on the game thread. */
+    void WriteGASPAnimationProperties(UScriptStruct* Schema, void* Output) const;
     UFUNCTION(BlueprintPure, Category="TPS|Animation") UTPSAnimationProfile* GetAnimationProfile() const { return AnimationProfile; }
     UFUNCTION(BlueprintPure, Category="TPS|Animation") bool IsFullBodyActionActive() const { return AnimationAction.bActive && AnimationAction.bFullBody; }
     UFUNCTION(BlueprintPure, Category="TPS|Animation") FTPSAnimationActionState GetAnimationActionState() const { return AnimationAction; }

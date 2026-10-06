@@ -117,12 +117,19 @@ DEFINE_FUNCTION(ATPSCharacterBase::execGetGASPAnimationProperties)
         return;
     }
     P_NATIVE_BEGIN;
+    P_THIS->WriteGASPAnimationProperties(OutputProperty->Struct, Output);
+    P_NATIVE_END;
+}
+
+void ATPSCharacterBase::WriteGASPAnimationProperties(UScriptStruct* Schema, void* Output) const
+{
+    check(IsInGameThread());
+    if (!Schema || !Output) return;
     // Game-thread-only interface adapter. Reinstanced UDS schemas get a new weak cache key.
     static TMap<TWeakObjectPtr<UScriptStruct>, TSharedPtr<FSampleWriter>> Writers;
-    const TWeakObjectPtr<UScriptStruct> Key(OutputProperty->Struct);
+    const TWeakObjectPtr<UScriptStruct> Key(Schema);
     TSharedPtr<FSampleWriter>& Writer = Writers.FindOrAdd(Key);
-    if (!Writer) Writer = MakeShared<FSampleWriter>(OutputProperty->Struct);
-    OutputProperty->Struct->ClearScriptStruct(Output);
-    Writer->Write(Output, P_THIS->GetAnimationState());
-    P_NATIVE_END;
+    if (!Writer) Writer = MakeShared<FSampleWriter>(Schema);
+    Schema->ClearScriptStruct(Output);
+    Writer->Write(Output, GetAnimationState());
 }

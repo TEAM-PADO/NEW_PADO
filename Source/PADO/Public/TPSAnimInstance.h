@@ -4,18 +4,21 @@
 #include "Animation/AnimInstance.h"
 #include "TPSAnimationTypes.h"
 #include "Animation/AnimNodeReference.h"
+#include "Animation/AnimExecutionContext.h"
 #include "Animation/TrajectoryTypes.h"
 #include "AnimationWarpingTypes.h"
 #include "BoneControllers/AnimNode_FootPlacement.h"
 #include "BoneControllers/AnimNode_OrientationWarping.h"
 #include "PoseSearch/PoseSearchLibrary.h"
 #include "PoseSearch/PoseSearchTrajectoryLibrary.h"
+#include "PoseSearch/PoseSearchHistory.h"
 #include "TPSAnimInstance.generated.h"
 
 class UPoseSearchDatabase;
 class UAnimSequenceBase;
 class ACharacter;
 class UTPSAnimationProfile;
+class UChooserTable;
 
 /** Game animation instance: input snapshot, locomotion calculations and weapon presentation. */
 UCLASS(Blueprintable, BlueprintType, Transient)
@@ -28,6 +31,7 @@ public:
     bool bTPSCharacterOwner = false;
 	virtual void NativeInitializeAnimation() override;
 	virtual void NativeUpdateAnimation(float DeltaSeconds) override;
+    virtual void NativeThreadSafeUpdateAnimation(float DeltaSeconds) override;
 
 	/** This copy contains no actors, components, or other UObject references. */
 	UFUNCTION(BlueprintPure, Category = "TPS|Animation", meta = (BlueprintThreadSafe))
@@ -143,6 +147,40 @@ public:
     UFUNCTION(BlueprintPure, Category="TPS|GASP", meta=(BlueprintThreadSafe)) FFootPlacementInterpolationSettings TPSGetFootPlacementInterpolationSettings() const;
     UFUNCTION(BlueprintPure, Category="TPS|GASP", meta=(BlueprintThreadSafe)) void TPSGetMovementDirectionThresholds(double& FL, double& FR, double& BL, double& BR) const;
 
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="TPS|Selection") TObjectPtr<UChooserTable> DatabaseChooser;
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="TPS|Selection") TObjectPtr<UChooserTable> StateAnimationChooser;
+    UFUNCTION(BlueprintCallable, Category="TPS|GASP", meta=(BlueprintThreadSafe)) void TPSUpdateLogic();
+    UFUNCTION(BlueprintCallable, Category="TPS|GASP", meta=(BlueprintThreadSafe)) void TPSUpdateMotionMatching(const FAnimNodeReference& Node);
+    UFUNCTION(BlueprintCallable, Category="TPS|GASP", meta=(BlueprintThreadSafe)) void TPSSetBlendStackAnimFromChooser(uint8 StateMachineState, bool ForceBlend);
+    UFUNCTION(BlueprintCallable, Category="TPS|GASP", meta=(BlueprintThreadSafe)) void TPSOnStateEntry(uint8 StateMachineState, bool ForceBlend, bool CaptureTargetRotation);
+    UFUNCTION(BlueprintPure, Category="TPS|GASP", meta=(BlueprintThreadSafe)) bool TPSPlayLand() const;
+    UFUNCTION(BlueprintPure, Category="TPS|GASP", meta=(BlueprintThreadSafe)) bool TPSPlayMovingLand() const;
+    UFUNCTION(BlueprintPure, Category="TPS|GASP", meta=(BlueprintThreadSafe)) FTransform TPSGetInteractionTransform() const { return InteractionTransform; }
+    UFUNCTION(BlueprintCallable, Category="TPS|GASP", meta=(BlueprintThreadSafe)) void TPSSetInteractionTransform(FTransform Value);
+    UFUNCTION(BlueprintCallable, Category="TPS|GASP", meta=(BlueprintThreadSafe)) void TPSSetNotifyTransitionReTransition(bool Value);
+    UFUNCTION(BlueprintCallable, Category="TPS|GASP", meta=(BlueprintThreadSafe)) void TPSSetNotifyTransitionToLoop(bool Value);
+    UFUNCTION(BlueprintPure, Category="TPS|GASP", meta=(BlueprintThreadSafe)) uint8 TPSGetGait() const;
+    UFUNCTION(BlueprintPure, Category="TPS|GASP", meta=(BlueprintThreadSafe)) FTransformTrajectory TPSGetTrajectory() const { return Trajectory; }
+    UFUNCTION(BlueprintCallable, Category="TPS|GASP") void TPSUpdatePropertiesFromCharacter();
+    UFUNCTION(BlueprintCallable, Category="TPS|GASP", meta=(BlueprintThreadSafe)) FPoseHistoryReference TPSGetPoseHistory() const;
+    /** Authored transition IDs are preserved by the one-time graph migration. */
+    UFUNCTION(BlueprintPure, Category="TPS|GASP", meta=(BlueprintThreadSafe)) bool TPSEvaluateStateTransition(int32 Rule, double ElapsedTime, bool AnimationAlmostComplete) const;
+
+    // Direct engine callbacks: the AnimBP no longer needs forwarding function graphs.
+    UFUNCTION(BlueprintCallable, Category="TPS|AnimGraph", meta=(BlueprintThreadSafe)) void TPSOnUpdateMotionMatching(const FAnimUpdateContext& Context, const FAnimNodeReference& Node);
+    UFUNCTION(BlueprintCallable, Category="TPS|AnimGraph", meta=(BlueprintThreadSafe)) void TPSOnMotionMatchingStateUpdated(const FAnimUpdateContext& Context, const FAnimNodeReference& Node);
+    UFUNCTION(BlueprintCallable, Category="TPS|AnimGraph", meta=(BlueprintThreadSafe)) void TPSOnUpdateTransitionToLocomotion(const FAnimUpdateContext& Context, const FAnimNodeReference& Node);
+    UFUNCTION(BlueprintCallable, Category="TPS|AnimGraph", meta=(BlueprintThreadSafe)) void TPSOnStateEntryIdleLoop(const FAnimUpdateContext& Context, const FAnimNodeReference& Node);
+    UFUNCTION(BlueprintCallable, Category="TPS|AnimGraph", meta=(BlueprintThreadSafe)) void TPSOnStateEntryTransitionToIdle(const FAnimUpdateContext& Context, const FAnimNodeReference& Node);
+    UFUNCTION(BlueprintCallable, Category="TPS|AnimGraph", meta=(BlueprintThreadSafe)) void TPSOnStateEntryLocomotionLoop(const FAnimUpdateContext& Context, const FAnimNodeReference& Node);
+    UFUNCTION(BlueprintCallable, Category="TPS|AnimGraph", meta=(BlueprintThreadSafe)) void TPSOnStateEntryTransitionToLocomotion(const FAnimUpdateContext& Context, const FAnimNodeReference& Node);
+    UFUNCTION(BlueprintCallable, Category="TPS|AnimGraph", meta=(BlueprintThreadSafe)) void TPSOnStateEntryInAirLoop(const FAnimUpdateContext& Context, const FAnimNodeReference& Node);
+    UFUNCTION(BlueprintCallable, Category="TPS|AnimGraph", meta=(BlueprintThreadSafe)) void TPSOnStateEntryTransitionToInAir(const FAnimUpdateContext& Context, const FAnimNodeReference& Node);
+    UFUNCTION(BlueprintCallable, Category="TPS|AnimGraph", meta=(BlueprintThreadSafe)) void TPSOnStateEntryIdleBreak(const FAnimUpdateContext& Context, const FAnimNodeReference& Node);
+    UFUNCTION(BlueprintCallable, Category="TPS|AnimGraph", meta=(BlueprintThreadSafe)) void TPSOnStateEntrySlideLoop(const FAnimUpdateContext& Context, const FAnimNodeReference& Node);
+    UFUNCTION(BlueprintCallable, Category="TPS|AnimGraph", meta=(BlueprintThreadSafe)) void TPSOnStateEntryTransitionToSlide(const FAnimUpdateContext& Context, const FAnimNodeReference& Node);
+    UFUNCTION(BlueprintPure, Category="TPS|AnimGraph", meta=(BlueprintThreadSafe)) bool TPSIsCurrentAnimationAlmostComplete() const;
+
 private:
     // Only the sample's asset enum/UDS schema is reflected. All arithmetic above is native.
     // Bindings are rebuilt on initialization/reinstancing; workers only access this instance's values.
@@ -162,6 +200,21 @@ private:
     FStructProperty* MovementThresholdsProperty = nullptr;
     TArray<FProperty*> MovementThresholdFields;
     void CacheSampleBindings();
+    void CacheSelectionBindings();
+    FAnimNodeReference TaggedNode(int32 Index) const;
+    int32 OffsetRootNodeIndex = INDEX_NONE;
+    int32 BlendStackNodeIndex = INDEX_NONE;
+    int32 PoseHistoryNodeIndex = INDEX_NONE;
+    bool SampleEnumChanged(FName Current, FName Previous) const;
+    bool BlendHasTag(FName Tag) const;
+    void EnterNamedState(FName State, bool ForceBlend, bool CaptureTargetRotation);
+    UPROPERTY(Transient) TObjectPtr<UScriptStruct> ChooserOutputSchema;
+    TMap<FName, FProperty*> ChooserOutputFields;
+    TMap<FName, FProperty*> BlendInputFields;
+    FStructProperty* PreviousBlendInputsProperty = nullptr;
+    FNumericProperty* SearchCostProperty = nullptr;
+    FBoolProperty* NotifyReTransitionProperty = nullptr;
+    FBoolProperty* NotifyToLoopProperty = nullptr;
     bool EnumIs(FName Variable, FName Label) const;
     void SetEnum(FName Variable, FName Label);
     void CopyEnum(FName Source, FName Target);

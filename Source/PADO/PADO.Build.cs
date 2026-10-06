@@ -9,7 +9,7 @@ public class PADO : ModuleRules
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 	
 		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "InputCore", "EnhancedInput",
-            "AnimGraphRuntime", "PoseSearch", "AnimationWarpingRuntime", "BlendStack" });
+            "AnimGraphRuntime", "PoseSearch", "AnimationWarpingRuntime", "BlendStack", "Chooser" });
 
 		PrivateDependencyModuleNames.AddRange(new string[] {  });
 

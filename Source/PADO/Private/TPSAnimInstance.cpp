@@ -36,6 +36,7 @@ void UTPSAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 		TPSLeftHandIKWeight = 0.0f;
 		PreviousCharacter.Reset();
 		bHasPreviousState = false;
+        HasOwningActor = false;
 		return;
 	}
 
@@ -127,4 +128,13 @@ void UTPSAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	TPSState = NewState;
 	PreviousCharacter = Character;
 	bHasPreviousState = true;
+    TPSUpdatePropertiesFromCharacter();
+    TPSUpdateCVarDrivenVariables();
+    if (HasOwningActor && !UseThreadSafeUpdateAnimation) TPSUpdateLogic();
+}
+
+void UTPSAnimInstance::NativeThreadSafeUpdateAnimation(float DeltaSeconds)
+{
+    Super::NativeThreadSafeUpdateAnimation(DeltaSeconds);
+    if (HasOwningActor && UseThreadSafeUpdateAnimation) TPSUpdateLogic();
 }

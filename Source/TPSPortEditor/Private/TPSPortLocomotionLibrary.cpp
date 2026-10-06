@@ -10,6 +10,8 @@
 #include "Engine/Blueprint.h"
 #include "K2Node_AnimNodeReference.h"
 #include "K2Node_CallFunction.h"
+#include "K2Node_CastByteToEnum.h"
+#include "K2Node_AnimGetter.h"
 #include "K2Node_FunctionEntry.h"
 #include "K2Node_FunctionResult.h"
 #include "K2Node_MakeStruct.h"
@@ -21,6 +23,11 @@
 #include "ScopedTransaction.h"
 #include "Misc/ScopeExit.h"
 #include "UObject/UnrealType.h"
+#include "Chooser.h"
+#include "EdGraphUtilities.h"
+#include "Dom/JsonObject.h"
+#include "Serialization/JsonSerializer.h"
+#include "Serialization/JsonWriter.h"
 
 namespace
 {
@@ -156,6 +163,13 @@ bool ReplaceBody(UBlueprint* Blueprint, const FFunctionPort& Port, FString& Erro
         if (Pin->Direction != EGPD_Input || Pin->PinType.PinCategory == UEdGraphSchema_K2::PC_Exec || Pin->PinName == UEdGraphSchema_K2::PN_Self) continue;
         if (UEdGraphPin* Parameter = Entry->FindPin(Pin->PinName, EGPD_Output))
             if (!Wire(Parameter, Pin, Error)) return false;
+        if (Pin->PinName == TEXT("Value"))
+        {
+            const TCHAR* Alias = FString(Port.Graph).Contains(TEXT("InteractionTransform")) ? TEXT("InteractionTransform")
+                : FCString::Strcmp(Port.Graph, TEXT("Set_NotifyTransition_ReTransition")) == 0 ? TEXT("ReTransition") : TEXT("ToLoop");
+            if (UEdGraphPin* Parameter = Entry->FindPin(Alias, EGPD_Output))
+                if (!Wire(Parameter, Pin, Error)) return false;
+        }
     }
     if (Reference)
     {
@@ -168,6 +182,10 @@ bool ReplaceBody(UBlueprint* Blueprint, const FFunctionPort& Port, FString& Erro
     if (Result)
     {
         UEdGraphPin* Return = Result->FindPin(UEdGraphSchema_K2::PN_ReturnValue, EGPD_Input);
+        if (!Return)
+            for (UEdGraphPin* P : Result->Pins)
+                if (P->Direction == EGPD_Input && P->PinType.PinCategory != UEdGraphSchema_K2::PC_Exec)
+                { Return = P; break; }
         if (FCString::Strcmp(Port.Graph, TEXT("Get_MovementDirectionThresholds")) == 0)
         {
             UScriptStruct* Struct = Return ? Cast<UScriptStruct>(Return->PinType.PinSubCategoryObject.Get()) : nullptr;
@@ -178,6 +196,14 @@ bool ReplaceBody(UBlueprint* Blueprint, const FFunctionPort& Port, FString& Erro
             UEdGraphPin* Output = nullptr;
             for (UEdGraphPin* Pin : Make->Pins) if (Pin->Direction == EGPD_Output) Output = Pin;
             if (!Wire(Output, Return, Error)) return false;
+        }
+        else if (Return && Return->PinType.PinCategory == UEdGraphSchema_K2::PC_Byte && Return->PinType.PinSubCategoryObject.IsValid()
+            && Call->GetReturnValuePin() && !Call->GetReturnValuePin()->PinType.PinSubCategoryObject.IsValid())
+        {
+            auto* Enum = Cast<UEnum>(Return->PinType.PinSubCategoryObject.Get());
+            auto* CastNode = Node<UK2Node_CastByteToEnum>(Graph, 500, 150, [Enum](UK2Node_CastByteToEnum* N) { N->Enum = Enum; N->bSafe = false; });
+            if (!Wire(Call->GetReturnValuePin(), CastNode->FindPin(TEXT("Byte")), Error)
+                || !Wire(CastNode->FindPin(UEdGraphSchema_K2::PN_ReturnValue), Return, Error)) return false;
         }
         else if (Return && !Wire(Call->GetReturnValuePin(), Return, Error)) return false;
     }
@@ -323,4 +349,185 @@ bool UTPSPortLocomotionLibrary::BuildNativeCharacterAdapter(UBlueprint* Blueprin
     }
     else if (!Wire(Entry->FindPin(UEdGraphSchema_K2::PN_Then), Result->FindPin(UEdGraphSchema_K2::PN_Execute), OutError)) return false;
     return Compile(Blueprint, OutError);
+}
+
+bool UTPSPortLocomotionLibrary::MigrateRemainingGASPLocomotion(UAnimBlueprint* Blueprint, FString& OutReport)
+{
+    OutReport.Reset();
+    ON_SCOPE_EXIT { UE_LOG(LogTemp, Display, TEXT("GASP residual port: %s"), *OutReport); };
+    if (!IsInGameThread() || !Blueprint || Blueprint->ParentClass != UTPSAnimInstance::StaticClass())
+    { OutReport = TEXT("Expected the consolidated game AnimBP"); return false; }
+    const FScopedTransaction Transaction(NSLOCTEXT("TPSPort", "ResidualLogic", "Move remaining animation control to C++"));
+    Blueprint->Modify();
+    const FFunctionPort Ports[] = {
+        {TEXT("PlayLand"), TEXT("TPSPlayLand")}, {TEXT("PlayMovingLand"), TEXT("TPSPlayMovingLand")},
+        {TEXT("Update_Logic"), TEXT("TPSUpdateLogic")},
+        {TEXT("Update_PropertiesFromCharacter"), TEXT("TPSUpdatePropertiesFromCharacter")},
+        {TEXT("Update_MotionMatching"), TEXT("TPSUpdateMotionMatching")},
+        {TEXT("SetBlendStackAnimFromChooser"), TEXT("TPSSetBlendStackAnimFromChooser")},
+        {TEXT("Get_InteractionTransform"), TEXT("TPSGetInteractionTransform")},
+        {TEXT("GetInteractionTransform_Old"), TEXT("TPSGetInteractionTransform")},
+        {TEXT("Set_InteractionTransform"), TEXT("TPSSetInteractionTransform")},
+        {TEXT("SetInteractionTransform_Old"), TEXT("TPSSetInteractionTransform")},
+        {TEXT("Set_NotifyTransition_ReTransition"), TEXT("TPSSetNotifyTransitionReTransition")},
+        {TEXT("Set_NotifyTransition_ToLoop"), TEXT("TPSSetNotifyTransitionToLoop")},
+        {TEXT("Get_Gait"), TEXT("TPSGetGait")}, {TEXT("Get_Trajectory"), TEXT("TPSGetTrajectory")},
+        {TEXT("Get_PoseHistory"), TEXT("TPSGetPoseHistory")}, {TEXT("Get_PoseHistory_Old"), TEXT("TPSGetPoseHistory")},
+        {TEXT("Get_PoseHistoryReference"), TEXT("TPSGetPoseHistory")}
+    };
+    int32 Before = 0, After = 0;
+    for (const auto& Port : Ports)
+    {
+        UEdGraph* Graph = FindGraph(Blueprint, Port.Graph);
+        if (!Graph) { OutReport = FString(TEXT("Missing graph ")) + Port.Graph; return false; }
+        Before += Graph->Nodes.Num();
+        if (!ReplaceBody(Blueprint, Port, OutReport)) return false;
+        After += Graph->Nodes.Num();
+    }
+    const TCHAR* Entries[] = {TEXT("IdleLoop"), TEXT("TransitionToIdle"), TEXT("LocomotionLoop"),
+        TEXT("TransitionToLocomotion"), TEXT("InAirLoop"), TEXT("TransitionToInAir"),
+        TEXT("IdleBreak"), TEXT("SlideLoop"), TEXT("TransitionToSlide")};
+    for (const TCHAR* Entry : Entries)
+    {
+        const FString Name = FString(TEXT("OnStateEntry_")) + Entry;
+        UEdGraph* Graph = FindGraph(Blueprint, *Name);
+        if (!Graph) { OutReport = TEXT("Missing state callback ") + Name; return false; }
+        UEnum* StateEnum = nullptr;
+        int64 StateValue = INDEX_NONE;
+        bool ForceBlend = false;
+        for (UEdGraphNode* N : Graph->Nodes)
+            if (auto* Call = Cast<UK2Node_CallFunction>(N); Call && Call->FunctionReference.GetMemberName() == TEXT("SetBlendStackAnimFromChooser"))
+            {
+                UEdGraphPin* State = Call->FindPin(TEXT("StateMachineState"));
+                StateEnum = State ? Cast<UEnum>(State->PinType.PinSubCategoryObject.Get()) : nullptr;
+                StateValue = StateEnum ? StateEnum->GetValueByNameString(State->DefaultValue) : INDEX_NONE;
+                UEdGraphPin* Force = Call->FindPin(TEXT("ForceBlend"));
+                ForceBlend = Force && Force->DefaultValue == TEXT("true");
+            }
+        if (StateValue == INDEX_NONE) { OutReport = TEXT("Cannot preserve state enum in ") + Name; return false; }
+        Before += Graph->Nodes.Num();
+        if (!ReplaceBody(Blueprint, {*Name, TEXT("TPSOnStateEntry")}, OutReport)) return false;
+        for (UEdGraphNode* N : Graph->Nodes)
+            if (auto* Call = Cast<UK2Node_CallFunction>(N))
+            {
+                Call->FindPin(TEXT("StateMachineState"))->DefaultValue = FString::FromInt(StateValue);
+                Call->FindPin(TEXT("ForceBlend"))->DefaultValue = ForceBlend ? TEXT("true") : TEXT("false");
+                Call->FindPin(TEXT("CaptureTargetRotation"))->DefaultValue =
+                    (Name == TEXT("OnStateEntry_LocomotionLoop") || Name == TEXT("OnStateEntry_TransitionToLocomotion")) ? TEXT("true") : TEXT("false");
+            }
+        After += Graph->Nodes.Num();
+    }
+    // Keep engine state clocks connected so state/machine indices continue to
+    // be resolved by the animation compiler after future graph edits.
+    TArray<UEdGraph*> AllGraphs;
+    Blueprint->GetAllGraphs(AllGraphs);
+    const TSet<int32> ReviewedRules = {0, 1, 18, 22, 4, 12, 19, 20, 24, 15, 26, 21, 6, 16, 17, 23, 10};
+    int32 TransitionCount = 0;
+    for (UEdGraph* Graph : AllGraphs)
+    {
+        FString Owner = Graph->GetOuter()->GetName();
+        if (!Owner.RemoveFromStart(TEXT("AnimStateTransitionNode_"))) continue;
+        const int32 Rule = FCString::Atoi(*Owner);
+        if (!ReviewedRules.Contains(Rule)) continue; // Custom pose transition graphs are retained.
+        UEdGraphNode* Result = nullptr;
+        UK2Node_AnimGetter* Clock = nullptr;
+        UK2Node_CallFunction* Complete = nullptr;
+        for (UEdGraphNode* N : Graph->Nodes)
+        {
+            if (N->GetClass()->GetName() == TEXT("AnimGraphNode_TransitionResult")) Result = N;
+            if (auto* Getter = Cast<UK2Node_AnimGetter>(N); Getter && Getter->FunctionReference.GetMemberName() == TEXT("GetInstanceCurrentStateElapsedTime"))
+                if (Getter->GetReturnValuePin() && !Getter->GetReturnValuePin()->LinkedTo.IsEmpty()) Clock = Getter;
+            if (auto* Call = Cast<UK2Node_CallFunction>(N); Call && Call->FunctionReference.GetMemberName() == TEXT("IsAnimationAlmostComplete")) Complete = Call;
+        }
+        if (!Result) continue;
+        Before += Graph->Nodes.Num();
+        const auto Original = Graph->Nodes;
+        for (UEdGraphNode* N : Original)
+        {
+            N->Modify(); N->BreakAllNodeLinks();
+            if (N != Result && N != Clock && N != Complete) Graph->RemoveNode(N);
+        }
+        UFunction* Predicate = UTPSAnimInstance::StaticClass()->FindFunctionByName(TEXT("TPSEvaluateStateTransition"));
+        auto* Call = Node<UK2Node_CallFunction>(Graph, 250, 0, [Predicate](UK2Node_CallFunction* N) { N->SetFromFunction(Predicate); });
+        Call->FindPin(TEXT("Rule"))->DefaultValue = FString::FromInt(Rule);
+        if (Clock && !Wire(Clock->GetReturnValuePin(), Call->FindPin(TEXT("ElapsedTime")), OutReport)) return false;
+        if (Complete && !Wire(Complete->GetReturnValuePin(), Call->FindPin(TEXT("AnimationAlmostComplete")), OutReport)) return false;
+        if (!Wire(Call->GetReturnValuePin(), Result->FindPin(TEXT("bCanEnterTransition")), OutReport)) return false;
+        After += Graph->Nodes.Num();
+        ++TransitionCount;
+    }
+    if (TransitionCount != ReviewedRules.Num()) { OutReport = TEXT("State transition inventory changed; review before migrating"); return false; }
+    // Frame scheduling now runs in NativeUpdateAnimation / NativeThreadSafeUpdateAnimation.
+    // These sample debug graphs have no gameplay outputs; their only consumer is the debug event graph.
+    for (const TCHAR* Name : {TEXT("BlueprintThreadSafeUpdateAnimation"), TEXT("Debug_ExperimentalStateMachine")})
+        if (UEdGraph* Graph = FindGraph(Blueprint, Name))
+        { Before += Graph->Nodes.Num(); FBlueprintEditorUtils::RemoveGraph(Blueprint, Graph, EGraphRemoveFlags::Default); }
+    for (UEdGraph* Graph : Blueprint->UbergraphPages)
+    {
+        Before += Graph->Nodes.Num();
+        const auto Nodes = Graph->Nodes;
+        for (UEdGraphNode* N : Nodes) { N->BreakAllNodeLinks(); Graph->RemoveNode(N); }
+        Graph->SubGraphs.Reset();
+    }
+    if (!Compile(Blueprint, OutReport)) return false;
+    auto* CDO = CastChecked<UTPSAnimInstance>(Blueprint->GeneratedClass->GetDefaultObject());
+    CDO->DatabaseChooser = LoadObject<UChooserTable>(nullptr, TEXT("/Game/PADO/GASP/Characters/UEFN_Mannequin/Animations/MotionMatchingData/CHT_PoseSearchDatabases.CHT_PoseSearchDatabases"));
+    CDO->StateAnimationChooser = LoadObject<UChooserTable>(nullptr, TEXT("/Game/PADO/GASP/Characters/UEFN_Mannequin/Animations/ExperimentalStateMachineData/CHT_CMCCharacterAnimations.CHT_CMCCharacterAnimations"));
+    if (!CDO->DatabaseChooser || !CDO->StateAnimationChooser) { OutReport = TEXT("Missing original chooser assets"); return false; }
+    Blueprint->MarkPackageDirty();
+    OutReport = FString::Printf(TEXT("Moved 26 remaining function bodies, %d transition predicates and frame scheduling to TPSAnimInstance; %d -> %d function/control nodes. Removed disconnected sample debug logic. Existing graph signatures and chooser assets preserved. Not saved."), TransitionCount, Before, After);
+    return true;
+}
+
+FString UTPSPortLocomotionLibrary::DescribeGASPGraphs(UBlueprint* Blueprint)
+{
+    TArray<TSharedPtr<FJsonValue>> Items;
+    TArray<UEdGraph*> Graphs;
+    if (Blueprint) Blueprint->GetAllGraphs(Graphs);
+    for (UEdGraph* Graph : Graphs)
+    {
+        auto Item = MakeShared<FJsonObject>();
+        Item->SetStringField(TEXT("path"), Graph->GetPathName());
+        Item->SetStringField(TEXT("name"), Graph->GetName());
+        Item->SetStringField(TEXT("class"), Graph->GetClass()->GetName());
+        TArray<TSharedPtr<FJsonValue>> Nodes;
+        TSet<UObject*> Export;
+        for (UEdGraphNode* N : Graph->Nodes)
+        {
+            Export.Add(N);
+            auto Data = MakeShared<FJsonObject>();
+            Data->SetStringField(TEXT("id"), N->NodeGuid.ToString());
+            Data->SetStringField(TEXT("class"), N->GetClass()->GetName());
+            Data->SetStringField(TEXT("title"), N->GetNodeTitle(ENodeTitleType::FullTitle).ToString());
+            if (auto* Call = Cast<UK2Node_CallFunction>(N)) Data->SetStringField(TEXT("function"), Call->FunctionReference.GetMemberName().ToString());
+            if (auto* Var = Cast<UK2Node_Variable>(N)) Data->SetStringField(TEXT("variable"), Var->VariableReference.GetMemberName().ToString());
+            TArray<TSharedPtr<FJsonValue>> Pins;
+            for (UEdGraphPin* P : N->Pins)
+            {
+                auto Pin = MakeShared<FJsonObject>();
+                Pin->SetStringField(TEXT("id"), P->PinId.ToString());
+                Pin->SetStringField(TEXT("name"), P->PinName.ToString());
+                Pin->SetBoolField(TEXT("input"), P->Direction == EGPD_Input);
+                Pin->SetStringField(TEXT("default"), P->DefaultValue);
+                Pin->SetStringField(TEXT("type"), P->PinType.PinCategory.ToString());
+                if (UObject* Subtype = P->PinType.PinSubCategoryObject.Get()) Pin->SetStringField(TEXT("subtype"), Subtype->GetPathName());
+                TArray<TSharedPtr<FJsonValue>> Links;
+                for (UEdGraphPin* L : P->LinkedTo) Links.Add(MakeShared<FJsonValueString>(L->PinId.ToString()));
+                Pin->SetArrayField(TEXT("links"), Links);
+                Pins.Add(MakeShared<FJsonValueObject>(Pin));
+            }
+            Data->SetArrayField(TEXT("pins"), Pins);
+            Nodes.Add(MakeShared<FJsonValueObject>(Data));
+        }
+        Item->SetArrayField(TEXT("nodes"), Nodes);
+        FString Text;
+        FEdGraphUtilities::ExportNodesToText(Export, Text);
+        Item->SetStringField(TEXT("t3d"), Text);
+        Items.Add(MakeShared<FJsonValueObject>(Item));
+    }
+    auto Root = MakeShared<FJsonObject>();
+    Root->SetArrayField(TEXT("graphs"), Items);
+    FString Result;
+    FJsonSerializer::Serialize(Root, TJsonWriterFactory<>::Create(&Result));
+    return Result;
 }

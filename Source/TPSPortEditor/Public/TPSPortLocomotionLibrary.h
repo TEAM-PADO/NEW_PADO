@@ -32,4 +32,21 @@ public:
     UFUNCTION(BlueprintCallable, Category="TPS|Porting")
     static bool PrepareAnimationMathVerification(UAnimBlueprint* Blueprint);
 
+    /** Replace remaining function bodies with native calls; clear BP frame scheduling. Does not save. */
+    UFUNCTION(BlueprintCallable, Category="TPS|Porting")
+    static bool MigrateRemainingGASPLocomotion(UAnimBlueprint* Blueprint, FString& OutReport);
+
+    /** Exact graph paths and T3D, including duplicated transition names. Read-only. */
+    UFUNCTION(BlueprintCallable, Category="TPS|Porting")
+    static FString DescribeGASPGraphs(UBlueprint* Blueprint);
+
+    /** Point calls/property paths/engine callbacks at native functions and remove ordinary adapters.
+     * Interface implementation graphs are retained. Callers back up and save after verification. */
+    UFUNCTION(BlueprintCallable, Category="TPS|Porting")
+    static bool RemoveGASPFunctionAdapters(UAnimBlueprint* Blueprint, const TArray<UObject*>& DependentAssets, FString& OutReport);
+
+    /** Authored function/interface inventory, including reflected names and binding paths. Read-only. */
+    UFUNCTION(BlueprintCallable, Category="TPS|Porting")
+    static FString DescribeGASPFunctionBindings(UAnimBlueprint* Blueprint, const TArray<UObject*>& DependentAssets);
+
 };

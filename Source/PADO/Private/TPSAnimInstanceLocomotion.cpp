@@ -61,6 +61,7 @@ double MapRange(double Value, double Min, double Max, double OutMin, double OutM
 void UTPSAnimInstance::InitializeLocomotion()
 {
     CacheSampleBindings();
+    CacheSelectionBindings();
     CharacterTransform = CharacterTransform_LastFrame = RootTransform = FTransform::Identity;
     Acceleration = Acceleration_LastFrame = Velocity = Velocity_LastFrame = FVector::ZeroVector;
     RelativeAcceleration = VelocityAcceleration = LastNonZeroVelocity = FVector::ZeroVector;
@@ -81,7 +82,7 @@ void UTPSAnimInstance::CacheSampleBindings()
     const FName Variables[] = { TEXT("MovementMode"), TEXT("MovementMode_LastFrame"),
         TEXT("RotationMode"), TEXT("RotationMode_LastFrame"), TEXT("MovementState"), TEXT("MovementState_LastFrame"),
         TEXT("Gait"), TEXT("Gait_LastFrame"), TEXT("Stance"), TEXT("Stance_LastFrame"),
-        TEXT("MovementDirection"), TEXT("MovementDirectionLastFrame"), TEXT("MovementDirectionBias") };
+        TEXT("MovementDirection"), TEXT("MovementDirectionLastFrame"), TEXT("MovementDirectionBias"), TEXT("StateMachineState") };
     for (FName Name : Variables)
     {
         FEnumBinding Binding;

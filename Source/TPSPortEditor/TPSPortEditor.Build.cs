@@ -9,7 +9,7 @@ public class TPSPortEditor : ModuleRules
         PrivateDependencyModuleNames.AddRange(new[]
         {
             "PADO", "UnrealEd", "BlueprintGraph", "Kismet", "KismetCompiler",
-            "AnimGraph", "AnimGraphRuntime", "Json"
+            "AnimGraph", "AnimGraphRuntime", "Json", "Chooser"
         });
     }
 }
