@@ -10,7 +10,14 @@ public class PADO : ModuleRules
 		// 도메인 폴더(Source/PADO/<Domain>/)의 헤더를 "UI/PDUISubsystem.h"처럼 include할 수 있게 모듈 루트를 include 경로에 추가
 		PublicIncludePaths.Add(ModuleDirectory);
 	
-		PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "InputCore", "EnhancedInput" });
+		PublicDependencyModuleNames.AddRange(new string[]
+		{
+			"Core", "CoreUObject", "Engine", "InputCore", "EnhancedInput",
+			
+			// GMS
+			"GameplayTags", "GameplayMessageRuntime"
+		});
+
 
 		PrivateDependencyModuleNames.AddRange(new string[] {  });
 
