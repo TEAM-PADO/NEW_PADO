@@ -7,7 +7,7 @@
 /**
  * 옵션 창 String Table의 경로와 항목 키다.
  * C++에서 만드는 문구는 모두 이 키로 조회해 로컬라이징 대상에 포함한다.
- * 항목 원본은 Docs/UI/Localization/ST_Settings.csv이며, 에디터에서 String Table 에셋으로 가져온다.
+ * 항목은 String Table 에셋(ST_Settings)에서 직접 추가하고 고친다. 키를 바꾸면 아래 Key 값도 함께 바꾼다.
  * 옵션 항목의 이름 키는 항목 식별자로도 쓴다.
  */
 namespace PDSettingsText
