@@ -15,7 +15,7 @@ public class PADO : ModuleRules
 		PrivateDependencyModuleNames.AddRange(new string[] {  });
 
 		// UI: Common UI + MVVM (UMG Viewmodel)
-		PublicDependencyModuleNames.AddRange(new string[] { "UMG", "CommonUI", "CommonInput", "ModelViewViewModel", "FieldNotification" });
+		PublicDependencyModuleNames.AddRange(new string[] { "UMG", "CommonUI", "CommonInput", "ModelViewViewModel", "FieldNotification", "DeveloperSettings" });
 		PrivateDependencyModuleNames.AddRange(new string[] { "Slate", "SlateCore" });
 		
 		// Uncomment if you are using online features
