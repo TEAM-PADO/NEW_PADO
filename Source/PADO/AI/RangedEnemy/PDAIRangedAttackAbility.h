@@ -7,7 +7,6 @@
 
 class UGameplayEffect;
 
-/** [재설계] 준비→직선 명중→다음 준비를 실행한다. StateTree는 Ability의 시작·취소만 결정한다. */
 UCLASS()
 class PADO_API UPDAIRangedAttackAbility : public UGameplayAbility
 {
@@ -25,11 +24,9 @@ protected:
 	void FireOnce();
 	void CancelForLostTarget();
 
-	/** [명세 시험값] 매 발사 전에 새로 준비한다. 표적 변경은 이 타이머를 초기화하지 않는다. */
 	UPROPERTY(EditDefaultsOnly, Category="AI Test|Timing", meta=(ClampMin="0.01"))
 	float PreparationSeconds = 1.5f;
 
-	/** [명세 시험값] 두 발의 발사 시점 사이 최소 간격. */
 	UPROPERTY(EditDefaultsOnly, Category="AI Test|Timing", meta=(ClampMin="0.01"))
 	float ShotIntervalSeconds = 2.0f;
 

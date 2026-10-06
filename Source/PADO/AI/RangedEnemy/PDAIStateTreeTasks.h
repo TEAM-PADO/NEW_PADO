@@ -20,7 +20,6 @@ struct FPDAIObserveData
 	FDelegateHandle ListenerHandle;
 };
 
-/** [기존 뼈대 참고] 이벤트를 StateTree로 전달하되 표적 Actor는 Controller 한 곳에서 관리한다. */
 USTRUCT(meta=(DisplayName="Observe AI Decision", Category="AI Test"))
 struct FPDAIObserveTask : public FStateTreeTaskCommonBase
 {
@@ -40,7 +39,6 @@ struct FPDAIAttackData
 	UPROPERTY(EditAnywhere, Category="Context") TObjectPtr<APDRangedEnemy> Enemy;
 };
 
-/** [재설계] StateTree는 공격 Ability를 시작하고 상태 종료 시 취소한다. */
 USTRUCT(meta=(DisplayName="Attack Visible Target", Category="AI Test"))
 struct FPDAIAttackTask : public FStateTreeTaskCommonBase
 {

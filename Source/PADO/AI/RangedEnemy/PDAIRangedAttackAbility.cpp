@@ -33,7 +33,6 @@ void UPDAIRangedAttackAbility::BeginPreparation()
 		CancelForLostTarget();
 		return;
 	}
-	// [명세] 준비 시간은 Ability의 생명주기에 속한다. 피격과 표적 교체로 재시작하지 않는다.
 	GetWorld()->GetTimerManager().SetTimer(AttackTimer, this, &UPDAIRangedAttackAbility::FireOnce, PreparationSeconds, false);
 }
 
@@ -60,7 +59,6 @@ void UPDAIRangedAttackAbility::FireOnce()
 	Enemy->NotifyShotFired();
 	UAISense_Hearing::ReportNoiseEvent(Enemy, TraceStart, 1.0f, Enemy, 1000.0f, TEXT("EnemyShot"));
 
-	// [명세] 투사체를 생성하지 않는다. 발사 순간 직선으로 검사하므로 엄폐가 먼저 맞으면 피해가 없다.
 	if (bHit && Hit.GetActor() == Target && DamageEffectClass && DamageMagnitudeTag.IsValid())
 	{
 		UAbilitySystemComponent* SourceASC = GetAbilitySystemComponentFromActorInfo();
@@ -70,7 +68,6 @@ void UPDAIRangedAttackAbility::FireOnce()
 			FGameplayEffectSpecHandle Spec = MakeOutgoingGameplayEffectSpec(DamageEffectClass, 1.0f);
 			if (Spec.IsValid())
 			{
-				// [GAS 전환] 명중 1회에 Effect를 1회만 적용한다. ApplyDamage와 함께 호출하지 않는다.
 				Spec.Data->SetSetByCallerMagnitude(DamageMagnitudeTag, ShotDamage);
 				SourceASC->ApplyGameplayEffectSpecToTarget(*Spec.Data.Get(), TargetASC);
 			}

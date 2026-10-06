@@ -69,7 +69,6 @@ void APDRangedEnemyController::SelectVisibleTarget()
 	if (CurrentTarget != NewTarget)
 	{
 		CurrentTarget = NewTarget;
-		// [명세] 교전 중 표적 교체는 준비 시간을 유지한다. 시야를 잃으면 즉시 발사를 중단한다.
 		if (APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn()))
 		{
 			if (Enemy->GetAttackTarget())
@@ -87,12 +86,10 @@ void APDRangedEnemyController::OnTargetPerceptionUpdated(AActor* Actor, FAIStimu
 	if (!HasAuthority() || !GetPawn()) return;
 	if (Stimulus.Type == UAISense::GetSenseID<UAISense_Hearing>() && Stimulus.WasSuccessfullySensed() && IsHostile(Actor))
 	{
-		// [명세] 소리는 교전을 끊지 않는다. 조사 중 새 소리는 목적지를 가장 최근 위치로 바꾼다.
 		InvestigateLocation = Stimulus.StimulusLocation;
 		bHasNoiseToInvestigate = true;
 		OnDecisionChanged.Broadcast();
 	}
-	// [명세] 보이는 활동 가능 대상 우선, 없으면 보이는 기절자를 고른다.
 	SelectVisibleTarget();
 }
 
@@ -108,5 +105,4 @@ void APDRangedEnemyController::OnControlledEnemyDied(AActor* Killer)
 	CurrentTarget = nullptr;
 	StopMovement();
 	StateTreeAI->StopLogic(TEXT("Enemy died"));
-	// [명세] 시체와 공용 전리품을 남겨야 하므로 여기서 NPC를 즉시 파괴하지 않는다.
 }

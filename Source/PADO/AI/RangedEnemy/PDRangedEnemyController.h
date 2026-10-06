@@ -10,7 +10,6 @@ struct FAIStimulus;
 
 DECLARE_MULTICAST_DELEGATE(FPDAIDecisionChanged);
 
-/** [기존 뼈대 참고] 감지와 StateTree를 소유하며 현재 표적의 기준 저장소가 된다. */
 UCLASS()
 class PADO_API APDRangedEnemyController : public AAIController
 {
@@ -26,7 +25,6 @@ public:
 	FVector GetInvestigateLocation() const { return InvestigateLocation; }
 	void ClearInvestigateNoise();
 
-	/** [명세에 맞게 교체] 기본값은 플레이어 Pawn만 적으로 본다. 세 세력 판정은 프로젝트에서 구현한다. */
 	UFUNCTION(BlueprintNativeEvent, Category="AI Test")
 	bool IsHostile(AActor* Candidate) const;
 	virtual bool IsHostile_Implementation(AActor* Candidate) const;
@@ -50,7 +48,6 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="AI Test|Components")
 	TObjectPtr<UAIPerceptionComponent> Perception;
 
-	/** [수정 이유] Task 출력과 별개로 표적을 두 번 소유하지 않는다. */
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="AI Test|Target")
 	TObjectPtr<AActor> CurrentTarget;
 
