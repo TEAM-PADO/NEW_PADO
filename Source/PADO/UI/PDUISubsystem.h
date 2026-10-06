@@ -1,0 +1,62 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Subsystems/LocalPlayerSubsystem.h"
+#include "UI/Enum/PDUILayer.h"
+#include "PDUISubsystem.generated.h"
+
+class APlayerController;
+class UCommonActivatableWidget;
+class UInputMappingContext;
+class UPDPrimaryLayoutWidget;
+class UPDViewModelBase;
+
+/**
+ * Entry point of the UI for one local player.
+ * Creates the primary layout once the player controller is set, keeps the UI input mapping applied,
+ * and owns the viewmodels shared by this player's widgets. Client-local; nothing here replicates.
+ */
+UCLASS()
+class PADO_API UPDUISubsystem : public ULocalPlayerSubsystem
+{
+	GENERATED_BODY()
+
+public:
+	virtual void Deinitialize() override;
+	virtual void PlayerControllerChanged(APlayerController* NewPlayerController) override;
+
+	/** Creates a widget of the class on top of the layer. Returns null until the layout exists. */
+	UFUNCTION(BlueprintCallable, Category = "PADO|UI", meta = (DeterminesOutputType = "WidgetClass"))
+	UCommonActivatableWidget* PushWidgetToLayer(EPDUILayer Layer, TSubclassOf<UCommonActivatableWidget> WidgetClass);
+
+	UFUNCTION(BlueprintCallable, Category = "PADO|UI")
+	void RemoveWidget(UCommonActivatableWidget* Widget);
+
+	UFUNCTION(BlueprintPure, Category = "PADO|UI")
+	UPDPrimaryLayoutWidget* GetPrimaryLayout() const { return PrimaryLayout; }
+
+	/** Returns this player's viewmodel of the class, creating it on the first request. */
+	UFUNCTION(BlueprintCallable, Category = "PADO|UI", meta = (DeterminesOutputType = "ViewModelClass"))
+	UPDViewModelBase* FindOrCreateViewModel(TSubclassOf<UPDViewModelBase> ViewModelClass);
+
+	template <typename ViewModelT>
+	ViewModelT* FindOrCreateViewModel()
+	{
+		return Cast<ViewModelT>(FindOrCreateViewModel(ViewModelT::StaticClass()));
+	}
+
+private:
+	void CreatePrimaryLayout(APlayerController* PlayerController);
+	void DestroyPrimaryLayout();
+	void AddUIInputMapping();
+	void RemoveUIInputMapping();
+
+	UPROPERTY(Transient)
+	TObjectPtr<UPDPrimaryLayoutWidget> PrimaryLayout;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UInputMappingContext> UIInputMapping;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UPDViewModelBase>> ViewModels;
+};
