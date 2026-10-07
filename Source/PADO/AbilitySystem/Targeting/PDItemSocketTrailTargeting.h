@@ -10,6 +10,7 @@ class UStaticMeshComponent;
 /**
  * 아이템 메시의 두 소켓이 NotifyState 구간 동안 지나간 부피에서 대상을 수집한다.
  * 이전 프레임 위치와 중복 명중 상태는 런타임 AbilityTask가 소유한다.
+ * 대상은 HitTraceChannel을 막는 몸체(캐릭터면 메시)에 닿아야 맞는다.
  */
 UCLASS(meta = (DisplayName = "Item Socket Trail Targeting"))
 class PADO_API UPDItemSocketTrailTargeting : public UPDTraceWindowTargeting
@@ -80,12 +81,13 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Obstruction")
 	bool bRequireUnobstructedPath = true;
 
-	UPROPERTY(
-		EditDefaultsOnly,
-		BlueprintReadOnly,
-		Category = "Obstruction",
-		meta = (EditCondition = "bRequireUnobstructedPath"))
-	TEnumAsByte<ETraceTypeQuery> ObstructionTraceChannel;
+	/**
+	 * 몸체와 가림을 가르는 채널이다. 맞은 충돌체가 이 채널을 막아야 명중이다. 기본
+	 * Weapon 채널은 캐릭터 캡슐을 지나보내고 메시의 물리 몸체가 막으므로, 몸이 없는
+	 * 곳은 맞지 않는다. 대상 쪽으로 이 채널을 막는 다른 것이 있으면 가림이다.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Filter")
+	TEnumAsByte<ETraceTypeQuery> HitTraceChannel;
 
 	UPROPERTY(
 		EditDefaultsOnly,

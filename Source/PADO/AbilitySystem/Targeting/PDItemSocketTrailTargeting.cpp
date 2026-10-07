@@ -8,6 +8,7 @@
 #include "GameFramework/Actor.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySourceComponent.h"
 #include "PADO/AbilitySystem/Targeting/PDTargetingCollision.h"
+#include "PADO/Core/PDCollisionChannels.h"
 #include "PADO/Item/PDWorldItemActor.h"
 
 namespace PDItemSocketTrailTargeting
@@ -52,7 +53,7 @@ namespace PDItemSocketTrailTargeting
 UPDItemSocketTrailTargeting::UPDItemSocketTrailTargeting()
 {
 	TargetObjectTypes.Add(UEngineTypes::ConvertToObjectType(ECC_Pawn));
-	ObstructionTraceChannel = UEngineTypes::ConvertToTraceType(ECC_Visibility);
+	HitTraceChannel = UEngineTypes::ConvertToTraceType(PDCollisionChannel::Weapon);
 }
 
 bool UPDItemSocketTrailTargeting::Validate(FString& OutError) const
@@ -108,11 +109,9 @@ bool UPDItemSocketTrailTargeting::Validate(FString& OutError) const
 		SeenChannels.Add(Channel);
 	}
 
-	if (bRequireUnobstructedPath &&
-		UEngineTypes::ConvertToCollisionChannel(
-			ObstructionTraceChannel.GetValue()) >= ECC_MAX)
+	if (UEngineTypes::ConvertToCollisionChannel(HitTraceChannel.GetValue()) >= ECC_MAX)
 	{
-		OutError = TEXT("ObstructionTraceChannel이 유효하지 않습니다.");
+		OutError = TEXT("HitTraceChannel이 유효하지 않습니다.");
 		return false;
 	}
 
@@ -261,6 +260,9 @@ void UPDItemSocketTrailTargeting::GatherTraceTargets(
 		});
 
 	const FVector TraceOrigin = (CurrentStart + CurrentEnd) * 0.5f;
+	// 캡슐처럼 채널을 지나보내는 충돌체는 건너뛴다. 같은 대상의 몸체 명중이 뒤에 남아 있다.
+	const ECollisionChannel HitChannel =
+		UEngineTypes::ConvertToCollisionChannel(HitTraceChannel.GetValue());
 	TSet<AActor*> SeenTargets;
 	for (const FHitResult& HitResult : RawHits)
 	{
@@ -271,6 +273,7 @@ void UPDItemSocketTrailTargeting::GatherTraceTargets(
 
 		AActor* TargetActor = HitResult.GetActor();
 		if (!IsValid(TargetActor) || TargetActor == SourceActor ||
+			!PDTargetingCollision::BlocksChannel(HitResult, HitChannel) ||
 			SeenTargets.Contains(TargetActor) ||
 			PDItemSocketTrailTargeting::IsOwnedOrAttachedTo(
 				*TargetActor, *SourceActor) ||
@@ -324,8 +327,8 @@ bool UPDItemSocketTrailTargeting::IsPathUnobstructed(
 		QueryParams, *SourceActor, Context.SourceObject);
 
 	FHitResult ObstructionHit;
-	const ECollisionChannel Channel = UEngineTypes::ConvertToCollisionChannel(
-		ObstructionTraceChannel.GetValue());
+	const ECollisionChannel Channel =
+		UEngineTypes::ConvertToCollisionChannel(HitTraceChannel.GetValue());
 	if (!World->LineTraceSingleByChannel(
 		ObstructionHit,
 		TraceOrigin,
@@ -336,9 +339,13 @@ bool UPDItemSocketTrailTargeting::IsPathUnobstructed(
 		return true;
 	}
 
+	// 다른 캐릭터의 몸은 가림이 아니다. 앞사람에 막혀 뒷사람을 못 맞히지 않게 한다.
 	const AActor* ObstructionActor = ObstructionHit.GetActor();
 	return ObstructionActor == &TargetActor ||
 		(ObstructionActor &&
 			PDItemSocketTrailTargeting::IsOwnedOrAttachedTo(
-				*ObstructionActor, TargetActor));
+				*ObstructionActor, TargetActor)) ||
+		PDTargetingCollision::IsTargetObjectType(
+			ObstructionHit.GetComponent(),
+			FCollisionObjectQueryParams(TargetObjectTypes));
 }

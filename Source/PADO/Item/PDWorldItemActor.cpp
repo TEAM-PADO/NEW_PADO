@@ -11,6 +11,7 @@
 #include "PADO/AbilitySystem/Component/PDAbilitySourceComponent.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "PADO/Character/PDCharacterBase.h"
+#include "PADO/Core/PDCollisionChannels.h"
 #include "PADO/Item/Component/PDHeldItemComponent.h"
 #include "PADO/Item/Definition/PDItemDefinition.h"
 #include "PADO/Item/Component/PDWeaponMagazineComponent.h"
@@ -466,6 +467,8 @@ void APDWorldItemActor::ApplyStatePresentation()
 
 	ItemCollision->SetCollisionProfileName(
 		ItemDefinition->Presentation.WorldCollisionProfile);
+	// 바닥에 놓인 아이템은 탄을 막지 않는다. 발밑의 총이 사격을 가로막지 않게 한다.
+	ItemCollision->SetCollisionResponseToChannel(PDCollisionChannel::Weapon, ECR_Ignore);
 	ItemCollision->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
 	ItemCollision->SetSimulatePhysics(
 		ItemDefinition->Presentation.bSimulatePhysicsInWorld);

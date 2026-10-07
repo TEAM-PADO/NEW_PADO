@@ -283,3 +283,48 @@ bool UTPSPortTestLibrary::QueueServerPulse(FName Action, int32 PlayerIndex)
 		}));
 	return true;
 }
+
+bool UTPSPortTestLibrary::QueueWorldCall(UObject* Target, FName FunctionName, float DelaySeconds)
+{
+	check(IsInGameThread());
+	UWorld* World = Target ? Target->GetWorld() : nullptr;
+	UFunction* Function = Target ? Target->FindFunction(FunctionName) : nullptr;
+	if (!World || !Function)
+	{
+		return false;
+	}
+	for (TFieldIterator<FProperty> It(Function); It && It->HasAnyPropertyFlags(CPF_Parm); ++It)
+	{
+		if (!It->HasAnyPropertyFlags(CPF_ReturnParm))
+		{
+			UE_LOG(LogTemp, Warning, TEXT("TPS PIE test: %s takes parameters and cannot be queued."), *FunctionName.ToString());
+			return false;
+		}
+	}
+	const TWeakObjectPtr<UObject> WeakTarget(Target);
+	const FTimerDelegate Call = FTimerDelegate::CreateWeakLambda(Target, [WeakTarget, FunctionName]
+	{
+		UObject* Object = WeakTarget.Get();
+		UFunction* Queued = Object ? Object->FindFunction(FunctionName) : nullptr;
+		if (!Queued)
+		{
+			return;
+		}
+		// Room for a return value only; the function takes no inputs.
+		uint8* Params = static_cast<uint8*>(FMemory_Alloca(FMath::Max<int32>(Queued->ParmsSize, 1)));
+		FMemory::Memzero(Params, FMath::Max<int32>(Queued->ParmsSize, 1));
+		Queued->InitializeStruct(Params);
+		Object->ProcessEvent(Queued, Params);
+		Queued->DestroyStruct(Params);
+	});
+	if (DelaySeconds > 0.f)
+	{
+		FTimerHandle Handle;
+		World->GetTimerManager().SetTimer(Handle, Call, DelaySeconds, false);
+	}
+	else
+	{
+		World->GetTimerManager().SetTimerForNextTick(Call);
+	}
+	return true;
+}

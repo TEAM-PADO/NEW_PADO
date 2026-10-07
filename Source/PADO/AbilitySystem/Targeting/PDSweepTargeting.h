@@ -12,7 +12,10 @@ enum class EPDSweepShape : uint8
 	Box UMETA(DisplayName = "Box")
 };
 
-/** 소스 전방을 Sphere 또는 Box로 Sweep해 대상을 수집한다. */
+/**
+ * 소스 전방을 Sphere 또는 Box로 Sweep해 대상을 수집한다.
+ * 대상은 HitTraceChannel을 막는 몸체(캐릭터면 메시)에 닿아야 맞는다.
+ */
 UCLASS(meta = (DisplayName = "Sweep Targeting"))
 class PADO_API UPDSweepTargeting : public UPDInstantActionTargeting
 {
@@ -110,12 +113,13 @@ public:
 		Category = "Obstruction")
 	bool bRequireUnobstructedPath = true;
 
-	UPROPERTY(
-		EditDefaultsOnly,
-		BlueprintReadOnly,
-		Category = "Obstruction",
-		meta = (EditCondition = "bRequireUnobstructedPath"))
-	TEnumAsByte<ETraceTypeQuery> ObstructionTraceChannel;
+	/**
+	 * 몸체와 가림을 가르는 채널이다. 맞은 충돌체가 이 채널을 막아야 명중이다. 기본
+	 * Weapon 채널은 캐릭터 캡슐을 지나보내고 메시의 물리 몸체가 막으므로, 몸이 없는
+	 * 곳은 맞지 않는다. 대상 쪽으로 이 채널을 막는 다른 것이 있으면 가림이다.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Filter")
+	TEnumAsByte<ETraceTypeQuery> HitTraceChannel;
 
 	/** 개발용. Sweep 범위와 수집된 대상을 월드에 그린다. Shipping에서는 그리지 않는다. */
 	UPROPERTY(

@@ -29,4 +29,12 @@ public:
 	/** Queues a pulse on the next game-world tick, outside editor script RPC guards. True means queued. */
 	UFUNCTION(BlueprintCallable, Category = "TPS Port|PIE Tests")
 	static bool QueueServerPulse(FName Action, int32 PlayerIndex = 0);
+
+	/**
+	 * Calls a function without input parameters on Target from its own world timer, outside
+	 * editor script RPC guards, so client calls reach the server. A return value is discarded.
+	 * Delay 0 means the next tick. True means queued.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "TPS Port|PIE Tests")
+	static bool QueueWorldCall(UObject* Target, FName FunctionName, float DelaySeconds = 0.f);
 };

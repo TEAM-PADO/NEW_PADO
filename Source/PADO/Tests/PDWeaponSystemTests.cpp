@@ -36,6 +36,8 @@
 #include "PADO/AbilitySystem/Tag/PDAbilityGameplayTags.h"
 #include "PADO/AbilitySystem/Targeting/PDAimLineTraceTargeting.h"
 #include "PADO/AbilitySystem/Targeting/PDSelfTargeting.h"
+#include "PADO/AbilitySystem/Targeting/PDSweepTargeting.h"
+#include "PADO/Core/PDCollisionChannels.h"
 #include "TPSCharacterBase.h"
 #include "PADO/Tests/PDCharacterTestUtils.h"
 #include "PADO/Tests/PDTestWorldUtils.h"
@@ -651,6 +653,12 @@ bool FPDItemInteractionInputTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("드롭한 아이템이 World 상태로 돌아간다."),
 		Item->GetItemState() == EPDWorldItemState::World);
 	TestNull(TEXT("드롭한 아이템의 Holder가 해제된다."), Item->GetHolder());
+	const UPrimitiveComponent* DroppedCollision =
+		Cast<UPrimitiveComponent>(Item->GetRootComponent());
+	TestTrue(TEXT("바닥에 놓인 아이템은 탄을 막지 않는다."),
+		DroppedCollision &&
+			DroppedCollision->GetCollisionResponseToChannel(PDCollisionChannel::Weapon) ==
+				ECR_Ignore);
 
 	// 내려놓은 위치는 손 닿는 거리 안이므로 다시 집을 수 있다.
 	TestTrue(TEXT("드롭 후 다시 주울 수 있다."), Interaction->TryInteract());
@@ -1140,21 +1148,198 @@ bool FPDAimLineTraceShotResultTest::RunTest(const FString& Parameters)
 			WallHit.ShotResult.ImpactPoint.X, 490.0, 1.0);
 		TestEqual(TEXT("벽은 대상이 아니다."), WallHit.Targets.Num(), 0);
 
-		// 벽 앞 대상에 맞으면 대상에서 멈춘다. 대상을 지나 벽까지 가지 않는다.
+		// 탄은 캡슐이 아니라 몸체(메시의 물리 몸체)에 맞는다. 몸체는 메시와 같은
+		// CharacterMesh 프로필의 상자로 대신한다. 선이 지나는 높이에 둔다.
+		FVector EyeLocation;
+		FRotator EyeRotation;
+		Shooter->GetActorEyesViewPoint(EyeLocation, EyeRotation);
 		ATPSCharacterBase* Target = TestWorld->SpawnActor<ATPSCharacterBase>(
 			FVector(300.0f, 0.0f, 0.0f),
 			FRotator::ZeroRotator);
-		if (TestNotNull(TEXT("대상을 스폰한다."), Target))
+		UBoxComponent* Body = Target ? NewObject<UBoxComponent>(Target) : nullptr;
+		if (TestNotNull(TEXT("대상을 스폰한다."), Target) &&
+			TestNotNull(TEXT("대상 몸체를 만든다."), Body))
 		{
+			Body->SetBoxExtent(FVector(10.0f, 8.0f, 20.0f));
+			Body->SetCollisionProfileName(TEXT("CharacterMesh"));
+			Body->SetupAttachment(Target->GetRootComponent());
+			Body->RegisterComponent();
+
+			// 몸체가 옆에 비켜 있으면 선은 캡슐 안의 빈 곳만 지나간다. 빗나가서 벽에 맞는다.
+			Body->SetWorldLocation(FVector(300.0f, 30.0f, EyeLocation.Z));
+			FPDActionTargetingResult GapMiss;
+			Targeting->GatherTargets(Context, GapMiss);
+			TestEqual(TEXT("캡슐만 지나는 탄은 대상을 맞히지 않는다."),
+				GapMiss.Targets.Num(), 0);
+			TestTrue(TEXT("캡슐을 지난 탄은 벽에서 멈춘다."),
+				GapMiss.ShotResult.GetActor() == Wall);
+
+			// 벽 앞 대상의 몸체에 맞으면 대상에서 멈춘다. 대상을 지나 벽까지 가지 않는다.
+			Body->SetWorldLocation(FVector(300.0f, 0.0f, EyeLocation.Z));
 			FPDActionTargetingResult TargetHit;
 			Targeting->GatherTargets(Context, TargetHit);
 			TestEqual(TEXT("대상 하나를 맞힌다."), TargetHit.Targets.Num(), 1);
+			TestTrue(TEXT("맞은 곳은 몸체다."),
+				TargetHit.Targets.Num() == 1 &&
+					TargetHit.Targets[0].HitResult.GetComponent() == Body);
 			TestTrue(TEXT("대상에 맞은 탄도 막힌 것이다."),
 				TargetHit.ShotResult.bBlockingHit);
 			TestTrue(TEXT("대상에서 멈춘다."),
 				TargetHit.ShotResult.GetActor() == Target);
 			TestTrue(TEXT("벽보다 앞에서 멈춘다."),
 				TargetHit.ShotResult.ImpactPoint.X < 490.0);
+		}
+	}
+
+	DestroyTestWorld(TestWorld);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDShotChannelProfileTest,
+	"PADO.Item.Weapon.ShotChannel.Profiles",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDShotChannelProfileTest::RunTest(const FString& Parameters)
+{
+	// 탄 판정 규칙은 DefaultEngine.ini의 채널·프로필 설정에 달려 있다. 코드의 채널
+	// 번호와 설정이 어긋나거나 프로필 반응이 바뀌면 여기서 드러난다.
+	UCollisionProfile* Profiles = UCollisionProfile::Get();
+	TestTrue(TEXT("코드의 탄 채널이 설정의 Weapon 채널이다."),
+		Profiles->ReturnChannelNameFromContainerIndex(PDCollisionChannel::Weapon) ==
+			FName(TEXT("Weapon")));
+
+	auto WeaponResponse = [Profiles](const TCHAR* ProfileName) -> int32
+	{
+		FCollisionResponseTemplate Template;
+		return Profiles->GetProfileTemplate(ProfileName, Template)
+			? static_cast<int32>(
+				Template.ResponseToChannels.GetResponse(PDCollisionChannel::Weapon))
+			: INDEX_NONE;
+	};
+	const int32 Ignore = static_cast<int32>(ECR_Ignore);
+	const int32 Block = static_cast<int32>(ECR_Block);
+	TestEqual(TEXT("캐릭터 캡슐은 탄을 지나보낸다."), WeaponResponse(TEXT("Pawn")), Ignore);
+	TestEqual(TEXT("캐릭터 메시는 탄을 막는다."), WeaponResponse(TEXT("CharacterMesh")), Block);
+	TestEqual(TEXT("시체(래그돌)는 탄을 막는다."), WeaponResponse(TEXT("Ragdoll")), Block);
+	TestEqual(TEXT("벽은 탄을 막는다."), WeaponResponse(TEXT("BlockAll")), Block);
+	TestEqual(TEXT("트리거는 탄을 막지 않는다."), WeaponResponse(TEXT("Trigger")), Ignore);
+	TestEqual(TEXT("보이지 않는 벽은 탄을 막지 않는다."),
+		WeaponResponse(TEXT("InvisibleWall")), Ignore);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDProjectileCollisionProfileTest,
+	"PADO.Item.Projectile.CollisionProfile",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDProjectileCollisionProfileTest::RunTest(const FString& Parameters)
+{
+	// APDActionProjectile이 이름으로 지정하는 프로필이다. 없으면 엔진이 구 컴포넌트
+	// 기본값(OverlapAllDynamic)을 남겨 투사체가 아무것에도 막히지 않는다.
+	FCollisionResponseTemplate Template;
+	if (!TestTrue(TEXT("PDProjectile 프로필이 정의돼 있다."),
+		UCollisionProfile::Get()->GetProfileTemplate(TEXT("PDProjectile"), Template)))
+	{
+		return false;
+	}
+
+	auto Response = [&Template](ECollisionChannel Channel)
+	{
+		return static_cast<int32>(Template.ResponseToChannels.GetResponse(Channel));
+	};
+	const int32 Ignore = static_cast<int32>(ECR_Ignore);
+	const int32 Block = static_cast<int32>(ECR_Block);
+	TestTrue(TEXT("판정만 쓰고 물리 시뮬레이션은 하지 않는다."),
+		Template.CollisionEnabled == ECollisionEnabled::QueryOnly);
+	TestTrue(TEXT("움직이는 월드 물체다."), Template.ObjectType == ECC_WorldDynamic);
+	TestEqual(TEXT("지형에 막힌다."), Response(ECC_WorldStatic), Block);
+	TestEqual(TEXT("물체에 막힌다."), Response(ECC_WorldDynamic), Block);
+	TestEqual(TEXT("캐릭터 캡슐에 막힌다."), Response(ECC_Pawn), Block);
+	TestEqual(TEXT("탄은 투사체를 지나간다."), Response(PDCollisionChannel::Weapon), Ignore);
+	TestEqual(TEXT("카메라는 투사체를 지나간다."), Response(ECC_Camera), Ignore);
+	TestEqual(TEXT("시야 검사는 투사체를 지나간다."), Response(ECC_Visibility), Ignore);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDSweepBodyHitTest,
+	"PADO.Item.Melee.Sweep.BodyHit",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDSweepBodyHitTest::RunTest(const FString& Parameters)
+{
+	using namespace PDWeaponSystemTests;
+	FWorldContext* WorldContext = nullptr;
+	UWorld* TestWorld = CreateTestWorld(WorldContext);
+	if (!TestNotNull(TEXT("근접 판정 검증용 World를 만든다."), TestWorld))
+	{
+		return false;
+	}
+
+	// 사수 정면(+X)으로 기준점 높이에서 반지름 20의 구를 200cm 쓸어간다.
+	ATPSCharacterBase* Attacker = TestWorld->SpawnActor<ATPSCharacterBase>();
+	UPDSweepTargeting* Targeting = NewObject<UPDSweepTargeting>(GetTransientPackage());
+	Targeting->Shape = EPDSweepShape::Sphere;
+	Targeting->SweepRadius = 20.0f;
+	Targeting->SweepDistance = 200.0f;
+	Targeting->StartForwardOffset = 0.0f;
+	Targeting->HeightOffset = 0.0f;
+	Targeting->MaxTargets = 2;
+
+	// 몸체는 메시와 같은 CharacterMesh 프로필의 상자로 대신한다.
+	auto SpawnBodyTarget = [TestWorld](const FVector& Location, UBoxComponent*& OutBody)
+	{
+		ATPSCharacterBase* Target =
+			TestWorld->SpawnActor<ATPSCharacterBase>(Location, FRotator::ZeroRotator);
+		OutBody = Target ? NewObject<UBoxComponent>(Target) : nullptr;
+		if (OutBody)
+		{
+			OutBody->SetBoxExtent(FVector(10.0f, 8.0f, 20.0f));
+			OutBody->SetCollisionProfileName(TEXT("CharacterMesh"));
+			OutBody->SetupAttachment(Target->GetRootComponent());
+			OutBody->RegisterComponent();
+			OutBody->SetWorldLocation(Location);
+		}
+		return Target;
+	};
+
+	UBoxComponent* BackBody = nullptr;
+	ATPSCharacterBase* BackTarget = SpawnBodyTarget(FVector(150.0f, 0.0f, 0.0f), BackBody);
+	if (TestNotNull(TEXT("공격자를 스폰한다."), Attacker) &&
+		TestNotNull(TEXT("대상과 몸체를 만든다."), BackBody))
+	{
+		FPDActionTargetingContext Context;
+		Context.SourceActor = Attacker;
+
+		// 몸체가 옆에 비켜 있으면 구는 캡슐만 스친다. 대상이 아니다.
+		BackBody->SetWorldLocation(FVector(150.0f, 70.0f, 0.0f));
+		FPDActionTargetingResult CapsuleOnly;
+		Targeting->GatherTargets(Context, CapsuleOnly);
+		TestEqual(TEXT("캡슐만 스친 대상은 맞지 않는다."), CapsuleOnly.Targets.Num(), 0);
+
+		// 몸체에 닿으면 맞는다. 맞은 곳은 몸체다.
+		BackBody->SetWorldLocation(FVector(150.0f, 0.0f, 0.0f));
+		FPDActionTargetingResult BodyHit;
+		Targeting->GatherTargets(Context, BodyHit);
+		TestEqual(TEXT("몸체에 닿은 대상 하나를 맞힌다."), BodyHit.Targets.Num(), 1);
+		TestTrue(TEXT("맞은 곳은 대상의 몸체다."),
+			BodyHit.Targets.Num() == 1 &&
+				BodyHit.Targets[0].Actor == BackTarget &&
+				BodyHit.Targets[0].HitResult.GetComponent() == BackBody);
+
+		// 앞에 선 다른 캐릭터의 몸은 뒤 대상을 가리지 않는다. 둘 다 맞는다.
+		UBoxComponent* FrontBody = nullptr;
+		ATPSCharacterBase* FrontTarget =
+			SpawnBodyTarget(FVector(80.0f, 0.0f, 0.0f), FrontBody);
+		if (TestNotNull(TEXT("앞 대상과 몸체를 만든다."), FrontBody))
+		{
+			FPDActionTargetingResult BothHit;
+			Targeting->GatherTargets(Context, BothHit);
+			TestEqual(TEXT("앞뒤 두 대상을 모두 맞힌다."), BothHit.Targets.Num(), 2);
+			TestTrue(TEXT("가까운 대상이 먼저다."),
+				BothHit.Targets.Num() == 2 && BothHit.Targets[0].Actor == FrontTarget);
 		}
 	}
 
@@ -1394,6 +1579,8 @@ namespace PDFireActionTests
 				return false;
 			}
 
+			// 총은 견착·조준 상태에서만 쏜다. 사격 검증은 견착한 상태에서 시작한다.
+			Holder->SetAimState(EPDAimState::Shouldered);
 			Magazine = Weapon->GetMagazineComponent();
 			ShotHandle = HeldItems->OnLocalShotFired.AddLambda(
 				[this](APDWorldItemActor*) { ++ShotCount; });
@@ -1681,6 +1868,73 @@ bool FPDFireActionShotGateTest::RunTest(const FString& Parameters)
 		HeldItems->ReleaseHeldItemUse();
 	}
 	Rig.TearDown();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDFireActionAimRequiredTest,
+	"PADO.Item.Weapon.FireAction.AimRequired",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDFireActionAimRequiredTest::RunTest(const FString& Parameters)
+{
+	using namespace PDFireActionTests;
+
+	// 자동 무기: 평상시에는 막히고, 누르고 있던 방아쇠는 견착하면 이어진다.
+	FFireRig Automatic;
+	if (TestTrue(
+		TEXT("10발 자동 무기를 든다."),
+		Automatic.SetUp([](UObject* Outer)
+		{
+			return MakeFireItemDefinition(Outer, 10, EPDFireMode::Automatic, 0.1f);
+		})))
+	{
+		UPDHeldItemComponent* HeldItems = Automatic.HeldItems;
+		Automatic.Holder->SetAimState(EPDAimState::Idle);
+		HeldItems->PressHeldItemUse();
+		AdvanceFrames(Automatic.World, Frame60, 30);
+		TestEqual(TEXT("평상시에는 쏘지 않는다."), Automatic.ShotCount, 0);
+		TestEqual(TEXT("평상시에는 탄약이 줄지 않는다."),
+			Automatic.Magazine->GetCurrentMagazineAmmo(), 10);
+
+		Automatic.Holder->SetAimState(EPDAimState::Shouldered);
+		AdvanceFrames(Automatic.World, Frame60, 12);
+		const int32 ShoulderedShots = Automatic.ShotCount;
+		TestTrue(TEXT("견착하면 누르고 있던 사격이 이어진다."), ShoulderedShots > 0);
+
+		Automatic.Holder->SetAimState(EPDAimState::Idle);
+		AdvanceFrames(Automatic.World, Frame60, 30);
+		TestEqual(TEXT("견착을 풀면 사격이 멈춘다."), Automatic.ShotCount, ShoulderedShots);
+
+		Automatic.Holder->SetAimState(EPDAimState::Aiming);
+		AdvanceFrames(Automatic.World, Frame60, 12);
+		TestTrue(TEXT("조준하면 다시 이어진다."), Automatic.ShotCount > ShoulderedShots);
+		HeldItems->ReleaseHeldItemUse();
+	}
+	Automatic.TearDown();
+
+	// 반자동 무기: 평상시에 누른 입력은 버린다. 견착한 뒤 다시 눌러야 쏜다.
+	FFireRig SemiAutomatic;
+	if (TestTrue(
+		TEXT("5발 반자동 무기를 든다."),
+		SemiAutomatic.SetUp([](UObject* Outer)
+		{
+			return MakeFireItemDefinition(Outer, 5, EPDFireMode::SemiAutomatic, 0.1f);
+		})))
+	{
+		UPDHeldItemComponent* HeldItems = SemiAutomatic.HeldItems;
+		SemiAutomatic.Holder->SetAimState(EPDAimState::Idle);
+		HeldItems->PressHeldItemUse();
+		SemiAutomatic.Holder->SetAimState(EPDAimState::Shouldered);
+		AdvanceFrames(SemiAutomatic.World, Frame60, 30);
+		TestEqual(TEXT("평상시에 누른 반자동 입력은 버린다."), SemiAutomatic.ShotCount, 0);
+
+		HeldItems->ReleaseHeldItemUse();
+		HeldItems->PressHeldItemUse();
+		TestEqual(TEXT("견착한 뒤 다시 누르면 쏜다."), SemiAutomatic.ShotCount, 1);
+		HeldItems->ReleaseHeldItemUse();
+	}
+	SemiAutomatic.TearDown();
 	return true;
 }
 

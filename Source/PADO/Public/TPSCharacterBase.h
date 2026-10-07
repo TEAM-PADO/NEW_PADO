@@ -8,14 +8,10 @@
 
 class UCameraComponent;
 class USpringArmComponent;
-class UInputAction;
-class UInputMappingContext;
-class UEnhancedInputLocalPlayerSubsystem;
 class UTPSAnimationProfile;
 class UTPSCharacterMovementComponent;
 class UAnimMontage;
 class UPDRecoilComponent;
-struct FInputActionValue;
 
 /** Camera placement for one aim state. */
 USTRUCT(BlueprintType)
@@ -47,9 +43,10 @@ struct FTPSAnimationActionState
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FTPSAnimationActionFinished, int32, Revision, FName, Action, bool, bInterrupted);
 
 /**
- * The player-controlled body. Movement, camera, animation and input live here; the shared
- * body (ASC link, held item, interaction, knockback, health) comes from APDCharacterBase.
- * The Ability System is owned by APDPlayerState and this character is its avatar.
+ * The player-controlled body. Movement, camera, animation and the actions input calls live
+ * here; APDPlayerController owns the input bindings and forwards intent to these functions.
+ * The shared body (ASC link, held item, interaction, knockback, health) comes from
+ * APDCharacterBase. The Ability System is owned by APDPlayerState and this character is its avatar.
  */
 UCLASS(Blueprintable)
 class PADO_API ATPSCharacterBase : public APDCharacterBase, public IPDAimStateProvider
@@ -59,7 +56,6 @@ public:
     ATPSCharacterBase(const FObjectInitializer& ObjectInitializer = FObjectInitializer::Get());
     virtual void Tick(float DeltaSeconds) override;
     virtual void NotifyControllerChanged() override;
-    virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
     UFUNCTION(BlueprintCallable, Category="TPS|Input") void Move(FVector2D Input);
@@ -145,28 +141,6 @@ protected:
     UPROPERTY(BlueprintReadOnly, ReplicatedUsing=OnRep_AnimationAction, Category="TPS|Animation")
     FTPSAnimationActionState AnimationAction;
 
-    // Assign these assets in the Blueprint defaults. No asset path is baked into native code.
-    UPROPERTY(EditDefaultsOnly, Category="TPS|Input") TObjectPtr<UInputMappingContext> InputMapping;
-    UPROPERTY(EditDefaultsOnly, Category="TPS|Input") int32 MappingPriority = 0;
-    UPROPERTY(EditDefaultsOnly, Category="TPS|Input") TObjectPtr<UInputAction> MoveAction;
-    UPROPERTY(EditDefaultsOnly, Category="TPS|Input") TObjectPtr<UInputAction> LookAction;
-    UPROPERTY(EditDefaultsOnly, Category="TPS|Input") TObjectPtr<UInputAction> GamepadLookAction;
-    UPROPERTY(EditDefaultsOnly, Category="TPS|Input", meta=(ClampMin="0")) float GamepadLookRate = 120.f;
-    UPROPERTY(EditDefaultsOnly, Category="TPS|Input") TObjectPtr<UInputAction> JumpAction;
-    UPROPERTY(EditDefaultsOnly, Category="TPS|Input") TObjectPtr<UInputAction> AimAction;
-    UPROPERTY(EditDefaultsOnly, Category="TPS|Input") TObjectPtr<UInputAction> SprintAction;
-    UPROPERTY(EditDefaultsOnly, Category="TPS|Input") TObjectPtr<UInputAction> WalkAction;
-    UPROPERTY(EditDefaultsOnly, Category="TPS|Input") TObjectPtr<UInputAction> CrouchAction;
-    UPROPERTY(EditDefaultsOnly, Category="TPS|Input") TObjectPtr<UInputAction> InteractAction;
-    UPROPERTY(EditDefaultsOnly, Category="TPS|Input") TObjectPtr<UInputAction> AttackAction;
-    UPROPERTY(EditDefaultsOnly, Category="TPS|Input") TObjectPtr<UInputAction> ReloadAction;
-    /** Optional. Leaving it empty only skips the drop binding. */
-    UPROPERTY(EditDefaultsOnly, Category="TPS|Input") TObjectPtr<UInputAction> DropAction;
-    /** Hold trigger: shouldered while held. With either aim action set, AimAction is not bound. */
-    UPROPERTY(EditDefaultsOnly, Category="TPS|Input") TObjectPtr<UInputAction> AimHoldAction;
-    /** Tap trigger: toggles aiming. Keep its threshold equal to the hold threshold of AimHoldAction. */
-    UPROPERTY(EditDefaultsOnly, Category="TPS|Input") TObjectPtr<UInputAction> AimToggleAction;
-
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="PADO|Aim") FPDAimCameraPose IdleCameraPose;
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="PADO|Aim") FPDAimCameraPose ShoulderedCameraPose;
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="PADO|Aim") FPDAimCameraPose AimingCameraPose;
@@ -183,7 +157,6 @@ private:
     EPDAimState LastBroadcastAimState = EPDAimState::Idle;
     /** A wrong PlayerState class repeats at every init boundary, so warn once. */
     bool bWarnedUnexpectedPlayerState = false;
-    TWeakObjectPtr<UEnhancedInputLocalPlayerSubsystem> InstalledInputSubsystem;
     TSubclassOf<UAnimInstance> LinkedWeaponLayer;
     FTimerHandle ActionTimer;
     bool bChangingPresentation = false;
@@ -196,24 +169,8 @@ private:
     UFUNCTION(NetMulticast, Unreliable) void MulticastAnimationPulse(UAnimMontage* Montage, float PlayRate);
     void FinishAnimationAction(int32 Revision, bool bInterrupted);
     float GetPresentationTime() const;
-    void InputMove(const FInputActionValue& Value);
-    void InputLook(const FInputActionValue& Value);
-    void InputGamepadLook(const FInputActionValue& Value);
-    void InputAim(const FInputActionValue& Value);
-    void InputSprint(const FInputActionValue& Value);
-    void InputWalk(const FInputActionValue& Value);
-    void InputCrouch(const FInputActionValue& Value);
-    void InputInteract() { Interact(); }
-    void InputAttackStarted() { StartAttacking(); }
-    void InputAttackCompleted() { StopAttacking(); }
-    void InputReload() { ReloadHeldItem(); }
-    void InputDrop() { DropHeldItem(); }
     void InitializePlayerAbilitySystem();
     void UpdateAimState();
     const FPDAimCameraPose& GetAimCameraPose(EPDAimState State) const;
     void UpdateAimCamera(float DeltaSeconds);
-    void ReleaseAim() { SetAimState(EPDAimState::Idle); }
-    void ReleaseSprint() { SetSprintIntent(false); }
-    void ReleaseWalk() { SetWalkIntent(false); }
-    void ReleaseCrouch() { SetCrouchIntent(false); }
 };

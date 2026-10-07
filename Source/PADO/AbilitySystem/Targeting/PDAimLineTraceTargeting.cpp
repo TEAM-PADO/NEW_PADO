@@ -3,10 +3,12 @@
 #include "CollisionQueryParams.h"
 #include "Components/ActorComponent.h"
 #include "Components/MeshComponent.h"
+#include "Components/PrimitiveComponent.h"
 #include "DrawDebugHelpers.h"
 #include "Engine/World.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySourceComponent.h"
 #include "PADO/AbilitySystem/Targeting/PDTargetingCollision.h"
+#include "PADO/Core/PDCollisionChannels.h"
 #include "PADO/Core/PDViewPoint.h"
 #include "PADO/Item/PDWorldItemActor.h"
 
@@ -14,14 +16,20 @@ DEFINE_LOG_CATEGORY_STATIC(LogPDTargeting, Log, All);
 
 namespace PDAimLineTraceTargeting
 {
-	/** 가림 판정이 끝점 너머로 더 보는 거리다. 표면을 넘을 만큼만 준다. */
+	/** 2단계 판정이 끝점 너머로 더 보는 거리다. 표면을 넘을 만큼만 준다. */
 	constexpr float SurfaceProbeDistance = 10.0f;
+
+	/**
+	 * 한 발이 다시 쏘는 판정 수의 상한이다. 관통(MaxTargets)과 가림 무시가 지나간
+	 * 것을 빼고 다시 쏘므로, 겹친 충돌체가 많아도 여기서 멈춘다.
+	 */
+	constexpr int32 MaxShotTraceSteps = 64;
 }
 
 UPDAimLineTraceTargeting::UPDAimLineTraceTargeting()
 {
+	ShotTraceChannel = UEngineTypes::ConvertToTraceType(PDCollisionChannel::Weapon);
 	TargetObjectTypes.Add(UEngineTypes::ConvertToObjectType(ECC_Pawn));
-	ObstructionTraceChannel = UEngineTypes::ConvertToTraceType(ECC_Visibility);
 }
 
 bool UPDAimLineTraceTargeting::Validate(FString& OutError) const
@@ -35,6 +43,11 @@ bool UPDAimLineTraceTargeting::Validate(FString& OutError) const
 	if (TraceOrigin == EPDAimTraceOrigin::ItemSocket && ItemSocketName.IsNone())
 	{
 		OutError = TEXT("ItemSocket Origin에는 ItemSocketName이 필요합니다.");
+		return false;
+	}
+	if (UEngineTypes::ConvertToCollisionChannel(ShotTraceChannel.GetValue()) >= ECC_MAX)
+	{
+		OutError = TEXT("ShotTraceChannel이 유효하지 않습니다.");
 		return false;
 	}
 	if (TargetObjectTypes.IsEmpty())
@@ -78,84 +91,72 @@ void UPDAimLineTraceTargeting::GatherTargets(
 		return;
 	}
 
-	FCollisionObjectQueryParams ObjectParams;
-	for (const TEnumAsByte<EObjectTypeQuery> ObjectType : TargetObjectTypes)
-	{
-		const ECollisionChannel Channel =
-			UEngineTypes::ConvertToCollisionChannel(ObjectType.GetValue());
-		if (FCollisionObjectQueryParams::IsValidObjectQuery(Channel))
-		{
-			ObjectParams.AddObjectTypesToQuery(Channel);
-		}
-	}
+	const FCollisionObjectQueryParams TargetObjects(TargetObjectTypes);
+	const ECollisionChannel ShotChannel =
+		UEngineTypes::ConvertToCollisionChannel(ShotTraceChannel.GetValue());
 
 	// 끝점은 1단계 판정이 맞힌 표면 위에 있다. 딱 거기서 끝내면 부동소수 오차로 그
-	// 표면을 놓친다. 벽에 쏜 탄이 허공에 멈춘 것으로 나오고, 차량처럼 Visibility를
-	// 막는 대상은 대상에서 빠진다. 가림과 대상 모두 표면 너머까지 조금 더 본다.
+	// 표면을 놓쳐 벽에 쏜 탄이 허공에 멈춘 것으로 나온다. 표면 너머까지 조금 더 본다.
 	const FVector Direction = (End - Start).GetSafeNormal();
 	const FVector ProbeEnd = End + Direction * PDAimLineTraceTargeting::SurfaceProbeDistance;
-	FHitResult ObstructionHit;
-	bool bObstructed = false;
-	float ObstructionDistanceSquared = TNumericLimits<float>::Max();
-	if (bRequireUnobstructedPath)
-	{
-		const ECollisionChannel Channel = UEngineTypes::ConvertToCollisionChannel(
-			ObstructionTraceChannel.GetValue());
-		bObstructed = Channel < ECC_MAX && World->LineTraceSingleByChannel(
-			ObstructionHit,
-			Start,
-			ProbeEnd,
-			Channel,
-			QueryParams);
-		if (bObstructed)
-		{
-			ObstructionDistanceSquared = FVector::DistSquared(
-				Start, ObstructionHit.ImpactPoint);
-		}
-	}
 
-	TArray<FHitResult> Hits;
-	World->LineTraceMultiByObjectType(Hits, Start, ProbeEnd, ObjectParams, QueryParams);
+	// 탄을 처음 막은 것이 대상이면 맞힌 것이고, 아니면 가림이다. 대상을 더 맞힐 수
+	// 있거나 가림을 보지 않는 설정이면, 지나간 것을 빼고 같은 선을 다시 쏜다.
+	FCollisionQueryParams ShotParams = QueryParams;
 	TArray<FPDActionTarget>& OutTargets = OutResult.Targets;
-	TSet<TObjectPtr<AActor>> SeenActors;
-	for (const FHitResult& Hit : Hits)
+	FHitResult StopHit;
+	bool bStopped = false;
+	for (int32 Step = 0;
+		ShotChannel < ECC_MAX && Step < PDAimLineTraceTargeting::MaxShotTraceSteps;
+		++Step)
 	{
-		// 탄을 막은 것이 이 대상 자신이면(차량) 거리를 비교하지 않는다. 같은 표면을 두
-		// 판정이 따로 재서 오차만큼 뒤에 나올 수 있다.
-		AActor* HitActor = Hit.GetActor();
-		const bool bBlockedByThisTarget = bObstructed && ObstructionHit.GetActor() == HitActor;
-		if (!IsValid(HitActor) || SeenActors.Contains(HitActor) ||
-			(TargetActorClass && !HitActor->IsA(TargetActorClass)) ||
-			(!bBlockedByThisTarget &&
-				FVector::DistSquared(Start, Hit.ImpactPoint) >
-					ObstructionDistanceSquared + UE_KINDA_SMALL_NUMBER))
-		{
-			continue;
-		}
-
-		SeenActors.Add(HitActor);
-		FPDActionTarget& Target = OutTargets.AddDefaulted_GetRef();
-		Target.Actor = HitActor;
-		Target.HitResult = Hit;
-		Target.bHasHitResult = true;
-		if (OutTargets.Num() >= MaxTargets)
+		FHitResult Hit;
+		if (!World->LineTraceSingleByChannel(Hit, Start, ProbeEnd, ShotChannel, ShotParams))
 		{
 			break;
 		}
+
+		AActor* HitActor = Hit.GetActor();
+		const UPrimitiveComponent* HitComponent = Hit.GetComponent();
+		const bool bIsTarget = IsValid(HitActor) &&
+			PDTargetingCollision::IsTargetObjectType(HitComponent, TargetObjects) &&
+			(!TargetActorClass || HitActor->IsA(TargetActorClass));
+		if (bIsTarget)
+		{
+			FPDActionTarget& Target = OutTargets.AddDefaulted_GetRef();
+			Target.Actor = HitActor;
+			Target.HitResult = Hit;
+			Target.bHasHitResult = true;
+			if (OutTargets.Num() >= MaxTargets)
+			{
+				StopHit = Hit;
+				bStopped = true;
+				break;
+			}
+
+			// 같은 대상의 다른 몸체에 다시 걸리지 않게 대상 전체를 뺀다.
+			ShotParams.AddIgnoredActor(HitActor);
+			continue;
+		}
+
+		if (bRequireUnobstructedPath)
+		{
+			StopHit = Hit;
+			bStopped = true;
+			break;
+		}
+
+		// 가림을 보지 않으면 탄도 벽을 지나간다. 큰 지형 액터 전체를 빼지 않도록
+		// 막은 컴포넌트만 뺀다.
+		ShotParams.AddIgnoredComponent(HitComponent);
 	}
 
 	// 탄이 멈춘 곳이다. 대상 수를 다 채웠으면 마지막 대상에서, 가려졌으면
 	// 가린 곳에서 멈춘다. 둘 다 아니면 사거리 끝까지 날아간 것이다.
-	// 가림을 보지 않는 설정이면 대상 판정처럼 탄도 벽을 지나간다.
 	FHitResult& Shot = OutResult.ShotResult;
-	if (OutTargets.Num() >= MaxTargets)
+	if (bStopped)
 	{
-		Shot = OutTargets.Last().HitResult;
-		Shot.bBlockingHit = true;
-	}
-	else if (bObstructed)
-	{
-		Shot = ObstructionHit;
+		Shot = StopHit;
 	}
 	else
 	{
@@ -229,16 +230,25 @@ bool UPDAimLineTraceTargeting::ResolveAimPoint(
 	// 3인칭 카메라는 캐릭터 뒤 위쪽에 있다. Controller 시점을 써야
 	// 화면 중앙이 가리키는 지점과 판정이 일치한다.
 	PDViewPoint::GetActorViewPoint(*SourceActor, OutViewStart, OutAimRotation);
+	const FVector AimDirection = OutAimRotation.Vector();
 
-	const FVector ViewEnd =
-		OutViewStart + OutAimRotation.Vector() * TraceDistance;
+	// 카메라와 사수 사이에 있는 것(뒤에 선 사람 등)은 겨눈 대상이 아니다. 시선 위에서
+	// 사수의 몸과 같은 깊이부터 잰다. 눈높이 시점(AI)은 이미 그 깊이라 그대로다.
+	const float BodyDepth = FMath::Max(
+		0.0f,
+		FVector::DotProduct(SourceActor->GetActorLocation() - OutViewStart, AimDirection));
+	OutViewStart += AimDirection * BodyDepth;
+	const FVector ViewEnd = OutViewStart + AimDirection * TraceDistance;
 
-	// 아무것도 맞지 않으면 사거리 끝을 조준점으로 삼는다.
+	// 2단계와 같은 채널로 찾는다. 다르면 조준점이 대상의 몸을 지나쳐 뒤에 잡혀서,
+	// 총구에서 쏜 탄이 대상을 비껴간다. 아무것도 맞지 않으면 사거리 끝이 조준점이다.
+	const ECollisionChannel ShotChannel =
+		UEngineTypes::ConvertToCollisionChannel(ShotTraceChannel.GetValue());
 	FHitResult ViewHit;
-	OutAimPoint = World.LineTraceSingleByChannel(
-		ViewHit, OutViewStart, ViewEnd, ECC_Visibility, QueryParams)
-			? ViewHit.ImpactPoint
-			: ViewEnd;
+	const bool bViewHit = ShotChannel < ECC_MAX &&
+		World.LineTraceSingleByChannel(
+			ViewHit, OutViewStart, ViewEnd, ShotChannel, QueryParams);
+	OutAimPoint = bViewHit ? ViewHit.ImpactPoint : ViewEnd;
 	return !OutViewStart.ContainsNaN() && !OutAimPoint.ContainsNaN();
 }
 
@@ -279,7 +289,13 @@ bool UPDAimLineTraceTargeting::ResolveTrace(
 				: nullptr;
 			if (ItemMesh && ItemMesh->DoesSocketExist(ItemSocketName))
 			{
-				OutStart = ItemMesh->GetSocketLocation(ItemSocketName);
+				// 대상에 바짝 붙으면 총구가 조준점보다 앞에 나간다. 총구에서 쏘면 조준점을
+				// 향해 뒤로 쏘게 되므로 이때는 시점 기준으로 쏜다.
+				const FVector MuzzleLocation = ItemMesh->GetSocketLocation(ItemSocketName);
+				if (FVector::DotProduct(AimPoint - MuzzleLocation, AimRotation.Vector()) > 0.0f)
+				{
+					OutStart = MuzzleLocation;
+				}
 				break;
 			}
 

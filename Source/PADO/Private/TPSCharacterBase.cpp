@@ -7,14 +7,9 @@
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
-#include "EnhancedInputComponent.h"
-#include "EnhancedInputSubsystems.h"
-#include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
 #include "GameFramework/GameStateBase.h"
-#include "GameFramework/PlayerController.h"
 #include "GameFramework/SpringArmComponent.h"
-#include "InputActionValue.h"
 #include "Net/UnrealNetwork.h"
 #include "PADO/Character/PDPlayerState.h"
 #include "PADO/Character/PDRecoilComponent.h"
@@ -91,21 +86,15 @@ void ATPSCharacterBase::BeginPlay()
 void ATPSCharacterBase::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
     GetWorldTimerManager().ClearTimer(ActionTimer);
-    if (InstalledInputSubsystem.IsValid() && InputMapping)
-    {
-        InstalledInputSubsystem->RemoveMappingContext(InputMapping);
-    }
     Super::EndPlay(EndPlayReason);
 }
 
 void ATPSCharacterBase::NotifyControllerChanged()
 {
     Super::NotifyControllerChanged();
+    // Intent held by the previous local controller must not outlive it.
     if (!IsLocallyControlled())
     {
-        if (InstalledInputSubsystem.IsValid() && InputMapping)
-            InstalledInputSubsystem->RemoveMappingContext(InputMapping);
-        InstalledInputSubsystem.Reset();
         SetAimState(EPDAimState::Idle);
         SetSprintIntent(false);
         SetWalkIntent(false);
@@ -178,78 +167,6 @@ void ATPSCharacterBase::SetAimIntent(bool bEnabled) { GetTPSMovement()->SetWants
 void ATPSCharacterBase::SetSprintIntent(bool bEnabled) { GetTPSMovement()->SetWantsToSprint(bEnabled); }
 void ATPSCharacterBase::SetWalkIntent(bool bEnabled) { GetTPSMovement()->SetWantsToWalk(bEnabled); }
 void ATPSCharacterBase::SetCrouchIntent(bool bEnabled) { if (bEnabled) Crouch(); else UnCrouch(); }
-void ATPSCharacterBase::InputMove(const FInputActionValue& Value) { Move(Value.Get<FVector2D>()); }
-void ATPSCharacterBase::InputLook(const FInputActionValue& Value) { Look(Value.Get<FVector2D>()); }
-void ATPSCharacterBase::InputGamepadLook(const FInputActionValue& Value)
-{
-    Look(Value.Get<FVector2D>() * GamepadLookRate * GetWorld()->GetDeltaSeconds());
-}
-void ATPSCharacterBase::InputAim(const FInputActionValue& Value) { SetAimState(Value.Get<bool>() ? EPDAimState::Aiming : EPDAimState::Idle); }
-void ATPSCharacterBase::InputSprint(const FInputActionValue& Value) { SetSprintIntent(Value.Get<bool>()); }
-void ATPSCharacterBase::InputWalk(const FInputActionValue& Value) { SetWalkIntent(Value.Get<bool>()); }
-void ATPSCharacterBase::InputCrouch(const FInputActionValue& Value) { SetCrouchIntent(Value.Get<bool>()); }
-
-void ATPSCharacterBase::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
-{
-    Super::SetupPlayerInputComponent(PlayerInputComponent);
-    if (APlayerController* PC = Cast<APlayerController>(Controller))
-    {
-        if (ULocalPlayer* LP = PC->GetLocalPlayer())
-        {
-            auto* Subsystem = LP->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>();
-            if (Subsystem && InputMapping)
-            {
-                Subsystem->AddMappingContext(InputMapping, MappingPriority);
-                InstalledInputSubsystem = Subsystem;
-            }
-        }
-    }
-    auto* Input = Cast<UEnhancedInputComponent>(PlayerInputComponent);
-    if (!ensureMsgf(Input, TEXT("TPSCharacter requires an EnhancedInputComponent"))) return;
-    if (MoveAction) Input->BindAction(MoveAction, ETriggerEvent::Triggered, this, &ThisClass::InputMove);
-    if (LookAction) Input->BindAction(LookAction, ETriggerEvent::Triggered, this, &ThisClass::InputLook);
-    if (GamepadLookAction) Input->BindAction(GamepadLookAction, ETriggerEvent::Triggered, this, &ThisClass::InputGamepadLook);
-    if (JumpAction)
-    {
-        Input->BindAction(JumpAction, ETriggerEvent::Started, this, &ACharacter::Jump);
-        Input->BindAction(JumpAction, ETriggerEvent::Completed, this, &ACharacter::StopJumping);
-        Input->BindAction(JumpAction, ETriggerEvent::Canceled, this, &ACharacter::StopJumping);
-    }
-    const auto BindHeld = [this, Input](UInputAction* Action, void(ThisClass::*Handler)(const FInputActionValue&), void(ThisClass::*Release)())
-    {
-        if (!Action) return;
-        Input->BindAction(Action, ETriggerEvent::Triggered, this, Handler);
-        Input->BindAction(Action, ETriggerEvent::Completed, this, Release);
-        Input->BindAction(Action, ETriggerEvent::Canceled, this, Release);
-    };
-    if (AimHoldAction || AimToggleAction)
-    {
-        if (AimHoldAction)
-        {
-            Input->BindAction(AimHoldAction, ETriggerEvent::Triggered, this, &ThisClass::StartShouldering);
-            Input->BindAction(AimHoldAction, ETriggerEvent::Completed, this, &ThisClass::StopShouldering);
-            Input->BindAction(AimHoldAction, ETriggerEvent::Canceled, this, &ThisClass::StopShouldering);
-        }
-        if (AimToggleAction) Input->BindAction(AimToggleAction, ETriggerEvent::Triggered, this, &ThisClass::ToggleAiming);
-    }
-    else
-    {
-        // Single hold action until the hold/tap pair is assigned.
-        BindHeld(AimAction, &ThisClass::InputAim, &ThisClass::ReleaseAim);
-    }
-    BindHeld(SprintAction, &ThisClass::InputSprint, &ThisClass::ReleaseSprint);
-    BindHeld(WalkAction, &ThisClass::InputWalk, &ThisClass::ReleaseWalk);
-    BindHeld(CrouchAction, &ThisClass::InputCrouch, &ThisClass::ReleaseCrouch);
-    if (InteractAction) Input->BindAction(InteractAction, ETriggerEvent::Started, this, &ThisClass::InputInteract);
-    if (AttackAction)
-    {
-        Input->BindAction(AttackAction, ETriggerEvent::Started, this, &ThisClass::InputAttackStarted);
-        Input->BindAction(AttackAction, ETriggerEvent::Completed, this, &ThisClass::InputAttackCompleted);
-        Input->BindAction(AttackAction, ETriggerEvent::Canceled, this, &ThisClass::InputAttackCompleted);
-    }
-    if (ReloadAction) Input->BindAction(ReloadAction, ETriggerEvent::Started, this, &ThisClass::InputReload);
-    if (DropAction) Input->BindAction(DropAction, ETriggerEvent::Started, this, &ThisClass::InputDrop);
-}
 
 void ATPSCharacterBase::PossessedBy(AController* NewController)
 {
