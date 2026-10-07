@@ -5,6 +5,11 @@
 #include "Engine/GameInstance.h"
 #include "Kismet/GameplayStatics.h"
 
+APDStationGameMode::APDStationGameMode()
+{
+	bDelayedStart = true;
+}
+
 void APDStationGameMode::PreLogin(const FString& Options, const FString& Address, const FUniqueNetIdRepl& UniqueId, FString& ErrorMessage)
 {
 	Super::PreLogin(Options, Address, UniqueId, ErrorMessage);

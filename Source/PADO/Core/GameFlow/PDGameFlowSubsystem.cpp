@@ -1,8 +1,10 @@
 #include "Core/GameFlow/PDGameFlowSubsystem.h"
 
+#include "PADO.h"
 #include "Core/GameFlow/PDGameFlowSettings.h"
 #include "Core/Session/PDSessionAccess.h"
 #include "Core/Session/PDSessionSubsystem.h"
+#include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
@@ -17,7 +19,7 @@ void UPDGameFlowSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	SessionSubsystem = GetGameInstance() ? GetGameInstance()->GetSubsystem<UPDSessionSubsystem>() : nullptr;
 	if (!SessionSubsystem)
 	{
-		UE_LOG(LogTemp, Error, TEXT("PDGameFlowSubsystem: PDSessionSubsystem is unavailable."));
+		UE_LOG(LogPDSession, Error, TEXT("PDGameFlowSubsystem: PDSessionSubsystem is unavailable."));
 		return;
 	}
 
@@ -25,6 +27,11 @@ void UPDGameFlowSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	SessionSubsystem->OnJoinComplete.AddDynamic(this, &ThisClass::HandleJoinSessionComplete);
 	SessionSubsystem->OnFindComplete.AddDynamic(this, &ThisClass::HandleFindSessionsComplete);
 	PostLoadMapHandle = FCoreUObjectDelegates::PostLoadMapWithWorld.AddUObject(this, &ThisClass::HandlePostLoadMap);
+	if (GEngine)
+	{
+		TravelFailureHandle = GEngine->OnTravelFailure().AddUObject(this, &ThisClass::HandleTravelFailure);
+		NetworkFailureHandle = GEngine->OnNetworkFailure().AddUObject(this, &ThisClass::HandleNetworkFailure);
+	}
 }
 
 void UPDGameFlowSubsystem::Deinitialize()
@@ -40,6 +47,18 @@ void UPDGameFlowSubsystem::Deinitialize()
 	{
 		FCoreUObjectDelegates::PostLoadMapWithWorld.Remove(PostLoadMapHandle);
 		PostLoadMapHandle.Reset();
+	}
+
+	if (GEngine && TravelFailureHandle.IsValid())
+	{
+		GEngine->OnTravelFailure().Remove(TravelFailureHandle);
+		TravelFailureHandle.Reset();
+	}
+
+	if (GEngine && NetworkFailureHandle.IsValid())
+	{
+		GEngine->OnNetworkFailure().Remove(NetworkFailureHandle);
+		NetworkFailureHandle.Reset();
 	}
 
 	SessionSubsystem = nullptr;
@@ -176,6 +195,23 @@ void UPDGameFlowSubsystem::HandleFindSessionsComplete(const bool bSuccess, const
 	}
 
 	SetFlowState(EPDGameFlowState::PersonalBase);
+
+#if !UE_BUILD_SHIPPING
+	DebugLastFoundSessions = Sessions;
+	UE_LOG(LogPDSession, Display, TEXT("PD.Session.Find: %d session(s) found."), Sessions.Num());
+	for (int32 Index = 0; Index < Sessions.Num(); ++Index)
+	{
+		const FPDSessionEntry& Session = Sessions[Index];
+		UE_LOG(LogPDSession, Display, TEXT("  [%d] %s | Host: %s | %d/%d | Password: %s"),
+			Index,
+			*Session.RoomName,
+			*Session.HostName,
+			Session.CurrentPlayers,
+			Session.MaxPlayers,
+			Session.bRequiresPassword ? TEXT("Yes") : TEXT("No"));
+	}
+#endif
+
 	OnSessionSearchComplete.Broadcast(bSuccess, Sessions);
 }
 
@@ -194,6 +230,22 @@ void UPDGameFlowSubsystem::HandlePostLoadMap(UWorld* LoadedWorld)
 	else if (LoadedMapPackage == GetConfiguredMapPackageName(false))
 	{
 		SetFlowState(EPDGameFlowState::PersonalBase);
+	}
+}
+
+void UPDGameFlowSubsystem::HandleTravelFailure(UWorld* FailedWorld, ETravelFailure::Type, const FString& Error)
+{
+	if (FlowState == EPDGameFlowState::TravelingToStation && FailedWorld == GetWorld())
+	{
+		FailFlow(Error.IsEmpty() ? TEXT("Travel to the station failed.") : Error);
+	}
+}
+
+void UPDGameFlowSubsystem::HandleNetworkFailure(UWorld* FailedWorld, UNetDriver*, ENetworkFailure::Type, const FString& Error)
+{
+	if (FlowState == EPDGameFlowState::TravelingToStation && FailedWorld == GetWorld())
+	{
+		FailFlow(Error.IsEmpty() ? TEXT("Connection to the station failed.") : Error);
 	}
 }
 
@@ -220,7 +272,7 @@ FString UPDGameFlowSubsystem::GetConfiguredMapPackageName(const bool bStation) c
 
 void UPDGameFlowSubsystem::FailFlow(const FString& Error)
 {
-	UE_LOG(LogTemp, Warning, TEXT("PDGameFlowSubsystem: %s"), *Error);
+	UE_LOG(LogPDSession, Warning, TEXT("PDGameFlowSubsystem: %s"), *Error);
 	SetFlowState(EPDGameFlowState::PersonalBase);
 	OnFlowFailed.Broadcast(Error);
 }

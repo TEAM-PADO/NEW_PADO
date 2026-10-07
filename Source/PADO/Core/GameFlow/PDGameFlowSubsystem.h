@@ -61,6 +61,11 @@ public:
 	UFUNCTION(BlueprintPure, Category = "PADO|Game Flow")
 	FPDPendingJoin GetPendingJoin() const { return PendingJoin; }
 
+#if !UE_BUILD_SHIPPING
+	/** 개발 전용 콘솔 명령에서 최근 세션 검색 결과를 번호로 참가할 수 있게 반환합니다. */
+	const TArray<FPDSessionEntry>& GetDebugLastFoundSessions() const { return DebugLastFoundSessions; }
+#endif
+
 	UPROPERTY(BlueprintAssignable, Category = "PADO|Game Flow")
 	FPDGameFlowStateChanged OnFlowStateChanged;
 
@@ -86,7 +91,13 @@ private:
 
 	EPDGameFlowState FlowState = EPDGameFlowState::PersonalBase;
 	FDelegateHandle PostLoadMapHandle;
+	FDelegateHandle TravelFailureHandle;
+	FDelegateHandle NetworkFailureHandle;
 	bool bHasPendingJoin = false;
+
+#if !UE_BUILD_SHIPPING
+	TArray<FPDSessionEntry> DebugLastFoundSessions;
+#endif
 
 	UFUNCTION()
 	void HandleCreateSessionComplete(bool bSuccess, const FString& Error);
@@ -98,6 +109,8 @@ private:
 	void HandleFindSessionsComplete(bool bSuccess, const TArray<FPDSessionEntry>& Sessions);
 
 	void HandlePostLoadMap(UWorld* LoadedWorld);
+	void HandleTravelFailure(UWorld* FailedWorld, ETravelFailure::Type FailureType, const FString& Error);
+	void HandleNetworkFailure(UWorld* FailedWorld, UNetDriver* NetDriver, ENetworkFailure::Type FailureType, const FString& Error);
 	bool CanBeginSessionOperation() const;
 	APlayerController* GetLocalPlayerController() const;
 	FString GetConfiguredMapPackageName(bool bStation) const;

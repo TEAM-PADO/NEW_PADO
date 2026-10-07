@@ -1,5 +1,6 @@
 #include "Core/Session/PDSessionSubsystem.h"
 
+#include "PADO.h"
 #include "Core/Session/PDSessionAccess.h"
 #include "Engine/LocalPlayer.h"
 #include "Hash/Blake3.h"
@@ -37,7 +38,7 @@ void UPDSessionSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 
 	if (!SessionInterface.IsValid())
 	{
-		UE_LOG(LogTemp, Error, TEXT("PDSessionSubsystem: OnlineSession interface is unavailable. Check OnlineSubsystem configuration."));
+		UE_LOG(LogPDSession, Error, TEXT("PDSessionSubsystem: OnlineSession interface is unavailable. Check OnlineSubsystem configuration."));
 		return;
 	}
 

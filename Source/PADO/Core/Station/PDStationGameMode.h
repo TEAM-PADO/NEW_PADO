@@ -1,16 +1,19 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "GameFramework/GameModeBase.h"
+#include "GameFramework/GameMode.h"
 #include "PDStationGameMode.generated.h"
 
 /** 정거장 입장 검증과 이후 정거장 서버 규칙을 담당하는 GameMode입니다. */
 UCLASS()
-class PADO_API APDStationGameMode : public AGameModeBase
+class PADO_API APDStationGameMode : public AGameMode
 {
 	GENERATED_BODY()
 
 public:
+	/** 정거장이 플레이어 입장만으로 자동 매치를 시작하지 않도록 초기화합니다. */
+	APDStationGameMode();
+
 	/** 비밀번호, 세션 정원, 신규 참가 허용 상태를 서버에서 검증합니다. */
 	virtual void PreLogin(const FString& Options, const FString& Address, const FUniqueNetIdRepl& UniqueId, FString& ErrorMessage) override;
 
