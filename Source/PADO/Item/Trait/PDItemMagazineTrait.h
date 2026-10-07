@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "GameplayTagContainer.h"
 #include "PADO/Item/Trait/PDItemTrait.h"
 #include "PDItemMagazineTrait.generated.h"
 
@@ -30,6 +31,23 @@ public:
 		Category = "Settings",
 		meta = (ClampMin = "1"))
 	int32 Capacity = 30;
+
+	/**
+	 * 이 탄창에 넣는 탄의 규격이다. 같은 규격의 탄(Ammo Trait)을 인벤토리에서 꺼내 장전한다.
+	 * 비우면 인벤토리 탄을 쓰지 않고 재장전마다 가득 찬다(시험용 무기 등).
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Settings|Ammo", meta = (Categories = "Item.Caliber"))
+	FGameplayTag Caliber;
+
+	/**
+	 * 처음부터 가득 찬 탄창(레벨 배치 등)과 인벤토리 없이 채우는 탄창에 들어 있는 탄종이다.
+	 * 규격이 있으면 지정해야 하고, 같은 규격의 탄이어야 한다(카탈로그가 확인한다).
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Settings|Ammo", meta = (Categories = "Item.Id"))
+	FGameplayTag StartingAmmoItemId;
+
+	/** 인벤토리의 탄을 꺼내 장전하는 탄창인가. */
+	bool UsesInventoryAmmo() const { return Caliber.IsValid(); }
 
 	/**
 	 * 재장전 몽타주다. 충전 시점은 몽타주에 찍은 Reload Complete 노티파이가

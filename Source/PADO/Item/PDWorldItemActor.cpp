@@ -198,12 +198,12 @@ APDWorldItemActor* APDWorldItemActor::SpawnFromInstance(
 	return Item;
 }
 
-bool APDWorldItemActor::TryStartReload_Implementation(AActor* RequestingHolder)
+bool APDWorldItemActor::TryStartReload_Implementation(AActor* RequestingHolder, FGameplayTag AmmoItemId)
 {
 	return HasAuthority() && IsValid(RequestingHolder) &&
 		RuntimeState.State == EPDWorldItemState::Held &&
 		RuntimeState.Holder == RequestingHolder &&
-		MagazineComponent && MagazineComponent->TryStartReload();
+		MagazineComponent && MagazineComponent->TryStartReloadWithAmmo(AmmoItemId);
 }
 
 bool APDWorldItemActor::EnterHeldState(
@@ -393,10 +393,12 @@ FPDItemInstance APDWorldItemActor::GetItemInstance() const
 	if (!Magazine)
 	{
 		Instance.LoadedAmmo = 0;
+		Instance.LoadedAmmoItemId = FGameplayTag();
 	}
 	else if (HasLiveMagazineState())
 	{
 		Instance.LoadedAmmo = Magazine->GetCurrentMagazineAmmo();
+		Instance.LoadedAmmoItemId = Magazine->GetLoadedAmmoItemId();
 	}
 	return Instance;
 }
@@ -497,7 +499,7 @@ bool APDWorldItemActor::ApplyInstance(const FPDItemInstance& Instance)
 		Instance.ItemId != ItemDefinition->ItemId ||
 		Instance.Quantity > ItemDefinition->MaxStackSize ||
 		!MagazineComponent ||
-		!MagazineComponent->InitializeMagazineWithAmmo(Instance.LoadedAmmo))
+		!MagazineComponent->InitializeMagazineWithAmmo(Instance.LoadedAmmo, Instance.LoadedAmmoItemId))
 	{
 		return false;
 	}
@@ -516,6 +518,7 @@ void APDWorldItemActor::RecordLoadedAmmo()
 
 	const UPDWeaponMagazineComponent* Magazine = GetMagazineComponent();
 	ItemInstance.LoadedAmmo = Magazine ? Magazine->GetCurrentMagazineAmmo() : 0;
+	ItemInstance.LoadedAmmoItemId = Magazine ? Magazine->GetLoadedAmmoItemId() : FGameplayTag();
 }
 
 bool APDWorldItemActor::HasLiveMagazineState() const
@@ -594,7 +597,10 @@ void APDWorldItemActor::HandleMagazineChanged(int32 CurrentMagazineAmmo, int32 M
 {
 	if (UPDInventoryComponent* Inventory = EquippedInventory.Get())
 	{
-		Inventory->RecordEquippedAmmo(ItemInstance.InstanceId, CurrentMagazineAmmo);
+		Inventory->RecordEquippedAmmo(
+			ItemInstance.InstanceId,
+			CurrentMagazineAmmo,
+			MagazineComponent ? MagazineComponent->GetLoadedAmmoItemId() : FGameplayTag());
 	}
 }
 

@@ -18,6 +18,7 @@
 #include "PADO/Item/Definition/PDItemDefinition.h"
 #include "PADO/Item/PDWorldItemActor.h"
 #include "PADO/Item/Tag/PDItemGameplayTags.h"
+#include "PADO/Item/Trait/PDItemAmmoTrait.h"
 #include "PADO/Item/Trait/PDItemMagazineTrait.h"
 #include "PADO/Tests/PDCharacterTestUtils.h"
 #include "PADO/Tests/PDTestWorldUtils.h"
@@ -1394,6 +1395,228 @@ bool FPDInventoryEquipmentCommandsTest::RunTest(const FString& Parameters)
 
 		Commands->SelectEquipmentSlot(1);
 		TestNull(TEXT("빈 칸 선택은 손을 바꾸지 않는다."), Hand->GetHeldItem());
+	}
+
+	PDTestWorldUtils::DestroyTestWorld(World);
+	return true;
+}
+
+namespace PDInventoryTests
+{
+	UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_Test_Caliber_Rifle, "Test.Caliber.Rifle");
+	UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_Test_Caliber_Other, "Test.Caliber.Other");
+	UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_Test_AmmoBasic, "Test.Item.AmmoBasic");
+	UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_Test_AmmoAdvanced, "Test.Item.AmmoAdvanced");
+	UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_Test_AmmoOther, "Test.Item.AmmoOther");
+
+	/** 탄 정의다. 60발 스택, 0.01kg(기획 시험값). */
+	UPDItemDefinition* MakeAmmoDefinition(FGameplayTag ItemId, FGameplayTag Caliber, int32 SelectionOrder)
+	{
+		UPDItemDefinition* Definition = MakeDefinition(ItemId, 60, 0.01f);
+		UPDItemAmmoTrait* Ammo = NewObject<UPDItemAmmoTrait>(Definition);
+		Ammo->Caliber = Caliber;
+		Ammo->SelectionOrder = SelectionOrder;
+		Definition->Traits.Add(Ammo);
+		return Definition;
+	}
+
+	/** 소총 규격 탄을 쓰는 12발 무기다. 처음부터 찬 탄창은 기본탄이다. */
+	UPDItemDefinition* MakeCaliberRifle(FGameplayTag StartingAmmo = TAG_Test_AmmoBasic)
+	{
+		UPDItemDefinition* Rifle = MakeDefinition(TAG_PD_Item_Id_Weapon_AssaultRifle, 1, 1.0f, WeaponMagazineCapacity);
+		UPDItemMagazineTrait* Magazine = const_cast<UPDItemMagazineTrait*>(Rifle->FindTrait<UPDItemMagazineTrait>());
+		Magazine->Caliber = TAG_Test_Caliber_Rifle;
+		Magazine->StartingAmmoItemId = StartingAmmo;
+		return Rifle;
+	}
+
+	struct FAmmoItemSet
+	{
+		UPDItemDefinition* Rifle = nullptr;
+		UPDItemDefinition* Basic = nullptr;
+		UPDItemDefinition* Advanced = nullptr;
+		UPDItemDefinition* Other = nullptr;
+		UPDItemDefinition* Rare = nullptr;
+		UPDItemCatalog* Catalog = nullptr;
+	};
+
+	FAmmoItemSet MakeAmmoItemSet()
+	{
+		FAmmoItemSet Set;
+		Set.Rifle = MakeCaliberRifle();
+		Set.Basic = MakeAmmoDefinition(TAG_Test_AmmoBasic, TAG_Test_Caliber_Rifle, 0);
+		Set.Advanced = MakeAmmoDefinition(TAG_Test_AmmoAdvanced, TAG_Test_Caliber_Rifle, 1);
+		Set.Other = MakeAmmoDefinition(TAG_Test_AmmoOther, TAG_Test_Caliber_Other, 0);
+		Set.Rare = MakeDefinition(TAG_Test_Rare, 1, 3.0f);
+		Set.Catalog = NewObject<UPDItemCatalog>(GetTransientPackage());
+		FString Error;
+		Set.Catalog->Initialize({ Set.Rifle, Set.Basic, Set.Advanced, Set.Other, Set.Rare }, Error);
+		return Set;
+	}
+
+	FPDItemInstance MakeLoadedRifle(int32 LoadedAmmo, FGameplayTag LoadedAmmoItemId)
+	{
+		FPDItemInstance Rifle = FPDItemInstance::MakeNew(TAG_PD_Item_Id_Weapon_AssaultRifle, 1);
+		Rifle.LoadedAmmo = LoadedAmmo;
+		Rifle.LoadedAmmoItemId = LoadedAmmoItemId;
+		return Rifle;
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDInventoryAmmoCatalogTest,
+	"PADO.Inventory.Ammo.Catalog",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDInventoryAmmoCatalogTest::RunTest(const FString& Parameters)
+{
+	using namespace PDInventoryTests;
+	const FAmmoItemSet Items = MakeAmmoItemSet();
+	TestTrue(TEXT("탄과 규격 무기로 카탈로그를 만든다."), Items.Catalog->IsInitialized());
+
+	FString Error;
+	UPDItemCatalog* WrongStart = NewObject<UPDItemCatalog>(GetTransientPackage());
+	TestFalse(TEXT("시작 탄종이 다른 규격이면 카탈로그를 만들지 않는다."),
+		WrongStart->Initialize({ MakeCaliberRifle(TAG_Test_AmmoOther), Items.Other }, Error));
+	UPDItemCatalog* MissingStart = NewObject<UPDItemCatalog>(GetTransientPackage());
+	TestFalse(TEXT("시작 탄종이 목록에 없으면 카탈로그를 만들지 않는다."),
+		MissingStart->Initialize({ MakeCaliberRifle() }, Error));
+	UPDItemDefinition* NoStart = MakeCaliberRifle(FGameplayTag());
+	TestFalse(TEXT("규격이 있는데 시작 탄종이 없으면 정의가 유효하지 않다."), NoStart->Validate(Error));
+
+	TestTrue(TEXT("빈 탄창은 마지막 탄종을 기억할 수 있다."),
+		Items.Catalog->ValidateInstance(MakeLoadedRifle(0, TAG_Test_AmmoAdvanced), Error));
+	TestTrue(TEXT("한 번도 장전하지 않은 무기는 탄종이 없다."),
+		Items.Catalog->ValidateInstance(MakeLoadedRifle(0, FGameplayTag()), Error));
+	TestFalse(TEXT("탄이 있으면 탄종도 있어야 한다."),
+		Items.Catalog->ValidateInstance(MakeLoadedRifle(5, FGameplayTag()), Error));
+	TestFalse(TEXT("다른 규격 탄종은 거부한다."),
+		Items.Catalog->ValidateInstance(MakeLoadedRifle(5, TAG_Test_AmmoOther), Error));
+
+	const UPDItemMagazineTrait* Magazine = Items.Rifle->FindTrait<UPDItemMagazineTrait>();
+	const TArray<const UPDItemDefinition*> RifleAmmo = Items.Catalog->FindAmmoFor(*Magazine);
+	TestTrue(TEXT("같은 규격 탄만 고르는 순서대로 찾는다."),
+		RifleAmmo.Num() == 2 && RifleAmmo[0] == Items.Basic && RifleAmmo[1] == Items.Advanced);
+
+	// 들어가는 만큼만 넣는다. 같은 종류 스택부터 채우고 빈 슬롯이 없으면 멈춘다.
+	FPDItemContainer Small(2, FPDItemContainer::UnlimitedWeight);
+	Small.TryAddAll(FPDItemInstance::MakeNew(TAG_Test_AmmoBasic, 58), *Items.Catalog);
+	Small.TryAddAll(FPDItemInstance::MakeNew(TAG_Test_Rare, 1), *Items.Catalog);
+	TestEqual(TEXT("스택에 남은 2발만 들어간다."), Small.AddUpTo(TAG_Test_AmmoBasic, 5, *Items.Catalog), 2);
+	TestEqual(TEXT("스택이 가득 찬다."), Small.CountByItemId(TAG_Test_AmmoBasic), 60);
+	FPDItemContainer Light(4, 0.05f);
+	TestEqual(TEXT("무게가 허락하는 만큼만 들어간다."), Light.AddUpTo(TAG_Test_AmmoBasic, 9, *Items.Catalog), 5);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDInventoryAmmoReloadTest,
+	"PADO.Inventory.Ammo.Reload",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDInventoryAmmoReloadTest::RunTest(const FString& Parameters)
+{
+	using namespace PDInventoryTests;
+	FWorldContext* WorldContext = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(WorldContext);
+	const FAmmoItemSet Items = MakeAmmoItemSet();
+	UPDInventoryComponent* Inventory = nullptr;
+	ATPSCharacterBase* Body = World ? SpawnPicker(World, Items.Catalog, Inventory) : nullptr;
+	if (!TestNotNull(TEXT("인벤토리를 가진 몸을 만든다."), Body))
+	{
+		PDTestWorldUtils::DestroyTestWorld(World);
+		return false;
+	}
+	UPDHeldItemComponent* Hand = Body->GetHeldItemComponent();
+
+	// 한 번도 장전하지 않은 무기를 줍는다.
+	APDWorldItemActor* Rifle = SpawnGroundItem(World, Items.Rifle, MakeLoadedRifle(0, FGameplayTag()));
+	TestTrue(TEXT("빈 무기를 줍는다."), Body->GetInteractionComponent()->InteractWithTarget(Rifle, nullptr));
+	UPDWeaponMagazineComponent* Magazine = Rifle ? Rifle->GetMagazineComponent() : nullptr;
+	if (!TestNotNull(TEXT("손의 무기에 탄창이 있다."), Magazine))
+	{
+		PDTestWorldUtils::DestroyTestWorld(World);
+		return false;
+	}
+	TestFalse(TEXT("인벤토리에 탄이 없으면 재장전하지 않는다."), Magazine->TryStartReload());
+
+	Inventory->ServerAddItem(FPDItemInstance::MakeNew(TAG_Test_AmmoBasic, 20));
+	Inventory->ServerAddItem(FPDItemInstance::MakeNew(TAG_Test_AmmoAdvanced, 5));
+	Inventory->ServerAddItem(FPDItemInstance::MakeNew(TAG_Test_AmmoOther, 10));
+	const TArray<FPDAmmoChoice> Choices = Inventory->GetAmmoChoices(Items.Rifle);
+	TestTrue(TEXT("탄종 목록은 맞는 규격의 가진 탄만 순서대로 보여 준다."),
+		Choices.Num() == 2 && Choices[0].ItemId == TAG_Test_AmmoBasic && Choices[0].Count == 20 &&
+			Choices[1].ItemId == TAG_Test_AmmoAdvanced && Choices[1].Count == 5);
+
+	// 한 번도 장전하지 않은 무기는 기본탄부터 넣는다.
+	TestTrue(TEXT("빈 무기를 재장전한다."), Magazine->TryStartReload());
+	TestEqual(TEXT("탄창이 찬다."), Magazine->GetCurrentMagazineAmmo(), WeaponMagazineCapacity);
+	TestTrue(TEXT("기본탄이 들어간다."), Magazine->GetLoadedAmmoItemId() == TAG_Test_AmmoBasic);
+	TestEqual(TEXT("넣은 만큼 인벤토리에서 빠진다."), Inventory->CountByItemId(TAG_Test_AmmoBasic), 8);
+	const FPDItemInstance* Equipped = Inventory->GetEquipment().FindBySlot(0);
+	TestTrue(TEXT("장착칸에도 탄 수와 탄종이 적힌다."),
+		Equipped && Equipped->LoadedAmmo == WeaponMagazineCapacity && Equipped->LoadedAmmoItemId == TAG_Test_AmmoBasic);
+	TestFalse(TEXT("가득 찬 탄창은 R로 재장전하지 않는다."), Magazine->TryStartReload());
+
+	// 쏜 만큼 같은 탄종으로 채운다. 모자라면 있는 만큼이다.
+	for (int32 Shot = 0; Shot < 10; ++Shot)
+	{
+		Magazine->TryConsumeRound();
+	}
+	TestTrue(TEXT("쏜 뒤 재장전한다."), Magazine->TryStartReload());
+	TestEqual(TEXT("가진 8발만 넣는다."), Magazine->GetCurrentMagazineAmmo(), 10);
+	TestEqual(TEXT("기본탄이 다 떨어진다."), Inventory->CountByItemId(TAG_Test_AmmoBasic), 0);
+	TestFalse(TEXT("지금 탄종이 떨어지면 R은 아무것도 하지 않는다."), Magazine->TryStartReload());
+
+	// 탄종 교체는 수동이다. 들어 있던 탄을 돌려받고 고른 탄종을 넣는다.
+	TestFalse(TEXT("다른 규격 탄으로는 바꾸지 않는다."), Magazine->TryStartReloadWithAmmo(TAG_Test_AmmoOther));
+	TestTrue(TEXT("고급탄으로 바꾼다."), Magazine->TryStartReloadWithAmmo(TAG_Test_AmmoAdvanced));
+	TestEqual(TEXT("가진 고급탄 5발만 넣는다."), Magazine->GetCurrentMagazineAmmo(), 5);
+	TestTrue(TEXT("탄종이 고급탄이 된다."), Magazine->GetLoadedAmmoItemId() == TAG_Test_AmmoAdvanced);
+	TestEqual(TEXT("들어 있던 기본탄 10발을 돌려받는다."), Inventory->CountByItemId(TAG_Test_AmmoBasic), 10);
+	TestFalse(TEXT("없는 탄종으로는 바꾸지 않는다."), Magazine->TryStartReloadWithAmmo(TAG_Test_AmmoAdvanced));
+	TestFalse(TEXT("고급탄이 떨어지면 R은 기본탄으로 저절로 바꾸지 않는다."), Magazine->TryStartReload());
+
+	// 돌려받을 탄이 넘치면 들어가는 만큼 넣고 나머지만 바닥에 내려놓는다.
+	Inventory->ServerAddItem(FPDItemInstance::MakeNew(TAG_Test_AmmoBasic, 10));
+	Inventory->ServerAddItem(FPDItemInstance::MakeNew(TAG_Test_AmmoAdvanced, 58));
+	for (int32 Guard = 0; Guard < Inventory->GetSlotCapacity() && Inventory->GetContainer().FindFirstEmptySlot() != INDEX_NONE; ++Guard)
+	{
+		Inventory->ServerCreateItem(TAG_Test_Rare, 1);
+	}
+	TestEqual(TEXT("빈 슬롯이 없다."), Inventory->GetContainer().FindFirstEmptySlot(), static_cast<int32>(INDEX_NONE));
+	TestTrue(TEXT("기본탄으로 바꾼다."), Magazine->TryStartReloadWithAmmo(TAG_Test_AmmoBasic));
+	TestEqual(TEXT("기본탄 12발을 넣는다."), Magazine->GetCurrentMagazineAmmo(), WeaponMagazineCapacity);
+	TestEqual(TEXT("남은 기본탄 스택은 그대로 자리를 차지한다."), Inventory->CountByItemId(TAG_Test_AmmoBasic), 8);
+	TestEqual(TEXT("돌려받은 고급탄 2발은 스택에 들어간다."), Inventory->CountByItemId(TAG_Test_AmmoAdvanced), 60);
+	const TArray<APDWorldItemActor*> Overflow = FindGroundItems(World, TAG_Test_AmmoAdvanced);
+	TestTrue(TEXT("들어가지 않은 3발은 바닥에 놓인다."),
+		Overflow.Num() == 1 && Overflow[0]->GetItemInstance().Quantity == 3);
+
+	// 무기는 바닥에서도 탄 수와 탄종을 갖고, 다시 주우면 그대로다.
+	TestTrue(TEXT("무기를 내려놓는다."), Hand->DropHeldItemUsingSettings(FVector::ZeroVector));
+	const FPDItemInstance OnGround = Rifle->GetItemInstance();
+	TestTrue(TEXT("바닥의 무기가 탄 수와 탄종을 갖는다."),
+		OnGround.LoadedAmmo == WeaponMagazineCapacity && OnGround.LoadedAmmoItemId == TAG_Test_AmmoBasic);
+	TestTrue(TEXT("무기를 다시 줍는다."), Body->GetInteractionComponent()->InteractWithTarget(Rifle, nullptr));
+	const FPDItemInstance* Again = Inventory->GetEquipment().FindBySlot(0);
+	TestTrue(TEXT("장착칸에 탄 수와 탄종이 그대로 들어간다."),
+		Again && Again->LoadedAmmo == WeaponMagazineCapacity && Again->LoadedAmmoItemId == TAG_Test_AmmoBasic);
+
+	// 인벤토리가 없는 몸(AI 등)은 예전처럼 시작 탄종으로 가득 채운다.
+	ATPSCharacterBase* NoInventory = World->SpawnActor<ATPSCharacterBase>(FVector(0.0f, 500.0f, 0.0f), FRotator::ZeroRotator);
+	APDWorldItemActor* AiRifle = SpawnGroundItem(World, Items.Rifle, MakeLoadedRifle(0, FGameplayTag()), FVector(0.0f, 500.0f, 0.0f));
+	if (TestNotNull(TEXT("인벤토리가 없는 몸을 만든다."), NoInventory) &&
+		TestTrue(TEXT("손 소켓을 구성한다."), PDCharacterTestUtils::ConfigureHolderSocket(NoInventory)) &&
+		TestTrue(TEXT("무기를 든다."), NoInventory->GetHeldItemComponent()->TryPickUp(AiRifle)))
+	{
+		UPDWeaponMagazineComponent* AiMagazine = AiRifle->GetMagazineComponent();
+		TestTrue(TEXT("인벤토리 없이 재장전한다."), AiMagazine->TryStartReload());
+		TestTrue(TEXT("시작 탄종으로 가득 찬다."),
+			AiMagazine->GetCurrentMagazineAmmo() == WeaponMagazineCapacity &&
+				AiMagazine->GetLoadedAmmoItemId() == TAG_Test_AmmoBasic);
+		TestFalse(TEXT("인벤토리가 없으면 탄종을 바꾸지 않는다."),
+			AiMagazine->TryStartReloadWithAmmo(TAG_Test_AmmoAdvanced));
 	}
 
 	PDTestWorldUtils::DestroyTestWorld(World);

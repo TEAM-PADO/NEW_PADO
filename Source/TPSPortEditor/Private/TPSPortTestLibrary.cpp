@@ -17,6 +17,8 @@
 #include "TPSCharacterBase.h"
 #include "TPSCharacterMovementComponent.h"
 #include "PADO/Inventory/PDInventoryCommandComponent.h"
+#include "PADO/Item/Component/PDHeldItemComponent.h"
+#include "PADO/Item/Definition/PDItemDefinition.h"
 
 namespace TPSPortTests
 {
@@ -348,6 +350,39 @@ bool UTPSPortTestLibrary::QueueInventoryCommand(
 		if (UPDInventoryCommandComponent* Live = WeakCommands.Get())
 		{
 			Live->SubmitCommand(Command);
+		}
+	});
+	if (DelaySeconds > 0.f)
+	{
+		FTimerHandle Handle;
+		World->GetTimerManager().SetTimer(Handle, Call, DelaySeconds, false);
+	}
+	else
+	{
+		World->GetTimerManager().SetTimerForNextTick(Call);
+	}
+	return true;
+}
+
+bool UTPSPortTestLibrary::QueueReloadWithAmmo(
+	ATPSCharacterBase* Character,
+	UPDItemDefinition* AmmoDefinition,
+	float DelaySeconds)
+{
+	check(IsInGameThread());
+	UWorld* World = Character ? Character->GetWorld() : nullptr;
+	if (!World || !Character->GetHeldItemComponent())
+	{
+		return false;
+	}
+
+	const FGameplayTag AmmoItemId = AmmoDefinition ? AmmoDefinition->ItemId : FGameplayTag();
+	const TWeakObjectPtr<ATPSCharacterBase> WeakCharacter(Character);
+	const FTimerDelegate Call = FTimerDelegate::CreateWeakLambda(Character, [WeakCharacter, AmmoItemId]
+	{
+		if (ATPSCharacterBase* Live = WeakCharacter.Get())
+		{
+			Live->GetHeldItemComponent()->TryReloadHeldItemWithAmmo(AmmoItemId);
 		}
 	});
 	if (DelaySeconds > 0.f)

@@ -8,6 +8,7 @@
 #include "GameFramework/Actor.h"
 #include "GameFramework/GameStateBase.h"
 #include "Net/UnrealNetwork.h"
+#include "PADO/Inventory/PDInventoryComponent.h"
 #include "PADO/Item/PDWorldItemActor.h"
 #include "PADO/Item/Definition/PDItemDefinition.h"
 #include "PADO/Item/Trait/PDItemMagazineTrait.h"
@@ -19,15 +20,18 @@ UPDWeaponMagazineComponent::UPDWeaponMagazineComponent()
 
 bool UPDWeaponMagazineComponent::InitializeMagazine(bool bResetToFull)
 {
-	return SetUpMagazine(bResetToFull, {});
+	return SetUpMagazine(bResetToFull, {}, FGameplayTag());
 }
 
-bool UPDWeaponMagazineComponent::InitializeMagazineWithAmmo(int32 LoadedAmmo)
+bool UPDWeaponMagazineComponent::InitializeMagazineWithAmmo(int32 LoadedAmmo, FGameplayTag LoadedAmmoItemIdToSet)
 {
-	return SetUpMagazine(true, LoadedAmmo);
+	return SetUpMagazine(true, LoadedAmmo, LoadedAmmoItemIdToSet);
 }
 
-bool UPDWeaponMagazineComponent::SetUpMagazine(bool bResetToFull, TOptional<int32> LoadedAmmo)
+bool UPDWeaponMagazineComponent::SetUpMagazine(
+	bool bResetToFull,
+	TOptional<int32> LoadedAmmo,
+	FGameplayTag LoadedKind)
 {
 	AActor* Owner = GetOwner();
 	const APDWorldItemActor* Item = Cast<APDWorldItemActor>(Owner);
@@ -40,7 +44,8 @@ bool UPDWeaponMagazineComponent::SetUpMagazine(bool bResetToFull, TOptional<int3
 		Definition->FindTrait<UPDItemMagazineTrait>();
 	if (LoadedAmmo.IsSet() &&
 		(LoadedAmmo.GetValue() < 0 ||
-			LoadedAmmo.GetValue() > (MagazineTrait ? MagazineTrait->Capacity : 0)))
+			LoadedAmmo.GetValue() > (MagazineTrait ? MagazineTrait->Capacity : 0) ||
+			(LoadedKind.IsValid() && !(MagazineTrait && MagazineTrait->UsesInventoryAmmo()))))
 	{
 		return false;
 	}
@@ -48,6 +53,7 @@ bool UPDWeaponMagazineComponent::SetUpMagazine(bool bResetToFull, TOptional<int3
 	{
 		CancelReload();
 		CurrentMagazineAmmo = 0;
+		LoadedAmmoItemId = FGameplayTag();
 		bMagazineInitialized = false;
 		InitializedDefinition.Reset();
 		BroadcastMagazineChanged();
@@ -61,11 +67,14 @@ bool UPDWeaponMagazineComponent::SetUpMagazine(bool bResetToFull, TOptional<int3
 	{
 		CancelReload();
 		CurrentMagazineAmmo = LoadedAmmo.GetValue();
+		LoadedAmmoItemId = LoadedKind;
 	}
 	else if (bResetToFull || !bMagazineInitialized || bDefinitionChanged)
 	{
+		// 처음부터 가득 찬 탄창이다. 들어 있는 탄종은 정의가 정한다.
 		CancelReload();
 		CurrentMagazineAmmo = MagazineTrait->Capacity;
+		LoadedAmmoItemId = MagazineTrait->StartingAmmoItemId;
 	}
 	else
 	{
@@ -172,10 +181,16 @@ int32 UPDWeaponMagazineComponent::GetUnprocessedLocalShotCount() const
 	return FMath::Max(0, LocalShot.ShotIndex - ProcessedIndex);
 }
 
-bool UPDWeaponMagazineComponent::CanRequestReload() const
+bool UPDWeaponMagazineComponent::CanRequestReload(FGameplayTag RequestedAmmoItemId) const
 {
-	return ResolveMagazineTrait() != nullptr && !bIsReloading &&
-		!bReloadRequested && GetCurrentMagazineAmmo() < GetMagazineCapacity();
+	FGameplayTag Target;
+	if (bReloadRequested || !ResolveReloadTarget(RequestedAmmoItemId, GetCurrentMagazineAmmo(), Target))
+	{
+		return false;
+	}
+
+	// 재장전 중에는 다른 탄종으로 바꾸는 요청만 보낸다. 같은 탄종인지는 서버가 본다.
+	return !bIsReloading || RequestedAmmoItemId.IsValid();
 }
 
 void UPDWeaponMagazineComponent::MarkReloadRequested()
@@ -190,10 +205,12 @@ void UPDWeaponMagazineComponent::ClearReloadRequest()
 
 void UPDWeaponMagazineComponent::ResolveReloadRequest()
 {
-	// 몽타주가 없는 재장전은 재장전 상태 없이 탄창만 찬다. 가득 찬 탄창이 답이다.
-	// 몽타주 재장전은 OnRep_ReloadState가, 거부는 Held Item Component가 푼다.
-	if (bIsReloading || GetCurrentMagazineAmmo() >= GetMagazineCapacity())
+	// 몽타주가 없는 재장전은 재장전 상태 없이 탄창만 바뀐다. 인벤토리 탄이 모자라 덜 찰 수
+	// 있으므로 답 카운터로 판단한다. 몽타주 재장전은 OnRep_ReloadState가, 거부는 Held Item
+	// Component가 푼다.
+	if (bIsReloading || ObservedReloadAnswerCounter != ReloadAnswerCounter)
 	{
+		ObservedReloadAnswerCounter = ReloadAnswerCounter;
 		ClearReloadRequest();
 	}
 }
@@ -245,28 +262,46 @@ bool UPDWeaponMagazineComponent::TryConsumeRound()
 
 bool UPDWeaponMagazineComponent::TryStartReload()
 {
+	return TryStartReloadWithAmmo(FGameplayTag());
+}
+
+bool UPDWeaponMagazineComponent::TryStartReloadWithAmmo(FGameplayTag RequestedAmmoItemId)
+{
 	AActor* Owner = GetOwner();
 	const APDWorldItemActor* Item = Cast<APDWorldItemActor>(Owner);
 	const UPDItemMagazineTrait* MagazineTrait = ResolveMagazineTrait();
 	UWorld* World = GetWorld();
+	FGameplayTag Target;
 	if (!Owner || !Owner->HasAuthority() || !Item || !MagazineTrait || !World ||
-		!bMagazineInitialized || bIsReloading ||
+		!bMagazineInitialized ||
 		Item->GetItemState() != EPDWorldItemState::Held ||
-		CurrentMagazineAmmo >= MagazineTrait->Capacity)
+		!ResolveReloadTarget(RequestedAmmoItemId, CurrentMagazineAmmo, Target))
 	{
 		return false;
+	}
+
+	if (bIsReloading)
+	{
+		// 재장전 중 다른 탄종을 고르면 기존 재장전을 취소하고 처음부터 다시 한다.
+		if (!RequestedAmmoItemId.IsValid() || Target == PendingReloadAmmoItemId)
+		{
+			return false;
+		}
+		CancelReload();
 	}
 
 	// 몽타주를 안 넣었으면 대기 없이 바로 채운다. 애니메이션이 아직 없는
 	// 무기도 재장전은 되게 해 둔다.
 	if (!MagazineTrait->ReloadMontage)
 	{
-		CurrentMagazineAmmo = MagazineTrait->Capacity;
+		FillMagazine(Target);
+		++ReloadAnswerCounter;
 		BroadcastMagazineChanged();
 		ForceOwnerNetUpdate();
 		return true;
 	}
 
+	PendingReloadAmmoItemId = Target;
 	bIsReloading = true;
 	ReloadEndServerTime = GetSynchronizedWorldTime() +
 		MagazineTrait->GetReloadCompleteTime() / MagazineTrait->ReloadSpeed;
@@ -343,6 +378,14 @@ void UPDWeaponMagazineComponent::GetLifetimeReplicatedProps(
 		UPDWeaponMagazineComponent,
 		CurrentMagazineAmmo,
 		COND_OwnerOnly);
+	DOREPLIFETIME_CONDITION(
+		UPDWeaponMagazineComponent,
+		LoadedAmmoItemId,
+		COND_OwnerOnly);
+	DOREPLIFETIME_CONDITION(
+		UPDWeaponMagazineComponent,
+		ReloadAnswerCounter,
+		COND_OwnerOnly);
 	DOREPLIFETIME(UPDWeaponMagazineComponent, bIsReloading);
 	DOREPLIFETIME(UPDWeaponMagazineComponent, ReloadEndServerTime);
 	DOREPLIFETIME(UPDWeaponMagazineComponent, ReloadCancelCounter);
@@ -362,6 +405,11 @@ void UPDWeaponMagazineComponent::OnRep_ProcessedShot()
 {
 	ResolveReloadRequest();
 	BroadcastMagazineChanged();
+}
+
+void UPDWeaponMagazineComponent::OnRep_ReloadAnswer()
+{
+	ResolveReloadRequest();
 }
 
 void UPDWeaponMagazineComponent::OnRep_ReloadState()
@@ -500,10 +548,74 @@ void UPDWeaponMagazineComponent::CompleteReload()
 
 	bIsReloading = false;
 	ReloadEndServerTime = 0.0f;
-	CurrentMagazineAmmo = MagazineTrait->Capacity;
+	FillMagazine(PendingReloadAmmoItemId);
+	PendingReloadAmmoItemId = FGameplayTag();
 	BroadcastMagazineChanged();
 	BroadcastReloadStateChanged();
 	ForceOwnerNetUpdate();
+}
+
+UPDInventoryComponent* UPDWeaponMagazineComponent::ResolveHolderInventory() const
+{
+	const APDWorldItemActor* Item = Cast<APDWorldItemActor>(GetOwner());
+	return Item ? UPDInventoryComponent::FindForPawn(Cast<APawn>(Item->GetHolder())) : nullptr;
+}
+
+bool UPDWeaponMagazineComponent::ResolveReloadTarget(
+	FGameplayTag RequestedAmmoItemId,
+	int32 Ammo,
+	FGameplayTag& OutTargetAmmoItemId) const
+{
+	OutTargetAmmoItemId = FGameplayTag();
+	const UPDItemMagazineTrait* MagazineTrait = ResolveMagazineTrait();
+	if (!MagazineTrait)
+	{
+		return false;
+	}
+
+	const UPDInventoryComponent* Inventory =
+		MagazineTrait->UsesInventoryAmmo() ? ResolveHolderInventory() : nullptr;
+	if (!Inventory)
+	{
+		// 인벤토리 탄을 쓰지 않으면 지금 탄종(없으면 시작 탄종)으로 가득 채운다. 탄종 교체는 없다.
+		OutTargetAmmoItemId = LoadedAmmoItemId.IsValid() ? LoadedAmmoItemId : MagazineTrait->StartingAmmoItemId;
+		return !RequestedAmmoItemId.IsValid() && Ammo < MagazineTrait->Capacity;
+	}
+
+	OutTargetAmmoItemId = Inventory->ResolveReloadAmmo(*MagazineTrait, Ammo, LoadedAmmoItemId, RequestedAmmoItemId);
+	return OutTargetAmmoItemId.IsValid();
+}
+
+void UPDWeaponMagazineComponent::FillMagazine(FGameplayTag TargetAmmoItemId)
+{
+	const UPDItemMagazineTrait* MagazineTrait = ResolveMagazineTrait();
+	if (!MagazineTrait)
+	{
+		return;
+	}
+
+	UPDInventoryComponent* Inventory = MagazineTrait->UsesInventoryAmmo() ? ResolveHolderInventory() : nullptr;
+	if (!Inventory)
+	{
+		CurrentMagazineAmmo = MagazineTrait->Capacity;
+		LoadedAmmoItemId = TargetAmmoItemId;
+		return;
+	}
+
+	// 인벤토리 탄은 완료 시점에만 정산한다. 그사이 탄이 줄었으면 있는 만큼 넣는다.
+	int32 SettledAmmo = CurrentMagazineAmmo;
+	FGameplayTag SettledKind = LoadedAmmoItemId;
+	if (Inventory->ServerSettleReload(
+		*MagazineTrait,
+		CurrentMagazineAmmo,
+		LoadedAmmoItemId,
+		TargetAmmoItemId,
+		SettledAmmo,
+		SettledKind))
+	{
+		CurrentMagazineAmmo = SettledAmmo;
+		LoadedAmmoItemId = SettledKind;
+	}
 }
 
 void UPDWeaponMagazineComponent::BroadcastMagazineChanged()

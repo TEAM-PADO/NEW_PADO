@@ -20,6 +20,13 @@ bool UPDItemMagazineTrait::Validate(FString& OutError) const
 		return false;
 	}
 
+	// 가득 찬 채로 생긴 탄창의 탄종을 모르면 탄종을 바꿀 때 돌려받을 탄이 사라진다.
+	if (Caliber.IsValid() && !StartingAmmoItemId.IsValid())
+	{
+		OutError = TEXT("Caliber가 있는 Magazine에는 StartingAmmoItemId가 있어야 합니다.");
+		return false;
+	}
+
 	return true;
 }
 

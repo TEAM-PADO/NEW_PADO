@@ -6,6 +6,7 @@
 #include "PDItemCatalog.generated.h"
 
 class UPDItemDefinition;
+class UPDItemMagazineTrait;
 struct FPDItemInstance;
 
 /**
@@ -33,6 +34,12 @@ public:
 	 * 값을 고치거나 ID를 새로 발급하지 않는다.
 	 */
 	bool ValidateInstance(const FPDItemInstance& Instance, FString& OutError) const;
+
+	/** 이 종류가 이 탄창 규격의 탄인가. */
+	bool IsAmmoFor(FGameplayTag AmmoItemId, const UPDItemMagazineTrait& Magazine) const;
+
+	/** 이 탄창 규격의 탄 정의들이다. 고르는 순서(SelectionOrder), 같으면 ItemId 순이다. */
+	TArray<const UPDItemDefinition*> FindAmmoFor(const UPDItemMagazineTrait& Magazine) const;
 
 private:
 	UPROPERTY()

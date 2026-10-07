@@ -11,6 +11,8 @@ class APawn;
 class APDWorldItemActor;
 class UPDHeldItemComponent;
 class UPDItemCatalog;
+class UPDItemDefinition;
+class UPDItemMagazineTrait;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FPDInventoryChangedSignature);
 
@@ -19,6 +21,20 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE(FPDInventoryChangedSignature);
  * false면 인벤토리는 바뀌지 않는다.
  */
 DECLARE_DELEGATE_RetVal_OneParam(bool, FPDInventoryDropHandler, const FPDItemInstance& /*DroppedItem*/);
+
+/** 무기에 넣을 수 있는 탄종 하나다. 탄종 교체 목록의 한 줄이다. */
+USTRUCT(BlueprintType)
+struct PADO_API FPDAmmoChoice
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "PD|Inventory|Ammo")
+	FGameplayTag ItemId;
+
+	/** 인벤토리에 있는 수량이다. 0인 탄종은 목록에 넣지 않는다. */
+	UPROPERTY(BlueprintReadOnly, Category = "PD|Inventory|Ammo")
+	int32 Count = 0;
+};
 
 /** 인벤토리, 장착칸, 선택한 장착칸과 Revision을 한 복제 단위로 보낸다. 따로 도착하지 않는다. */
 USTRUCT()
@@ -113,6 +129,24 @@ public:
 	UFUNCTION(BlueprintPure, Category = "PD|Inventory|Equipment")
 	int32 GetSelectedEquipmentSlot() const { return State.SelectedEquipmentSlot; }
 
+	/**
+	 * 이 무기에 넣을 수 있고 인벤토리에 1발 이상 있는 탄종이다. 고르는 순서(기본탄 먼저)로
+	 * 정렬한다. 탄종 교체 목록(T)이 쓴다. 탄창이 없거나 규격이 없는 무기는 비어 있다.
+	 */
+	UFUNCTION(BlueprintPure, Category = "PD|Inventory|Ammo")
+	TArray<FPDAmmoChoice> GetAmmoChoices(const UPDItemDefinition* WeaponDefinition) const;
+
+	/**
+	 * 재장전으로 넣을 탄종이다. 넣을 수 없으면 빈 태그다. 서버와 소유 클라이언트가 같이 쓴다.
+	 * 요청한 탄종이 있으면(수동 교체) 맞는 규격에 1발 이상 있어야 한다. 없으면(R) 지금 탄종을
+	 * 채우되 다 떨어졌으면 넣지 않고, 한 번도 장전하지 않은 무기는 가진 탄종 중 앞 순서를 고른다.
+	 */
+	FGameplayTag ResolveReloadAmmo(
+		const UPDItemMagazineTrait& Magazine,
+		int32 LoadedAmmo,
+		FGameplayTag LoadedAmmoItemId,
+		FGameplayTag RequestedAmmoItemId) const;
+
 	// ── 서버 API ───────────────────────────────────────────────
 
 	/** 묶음 전체를 담는다. 못 담으면 아무것도 바꾸지 않는다. */
@@ -166,7 +200,21 @@ public:
 	void HandleEquippedWeaponLeftHand(const FPDItemInstance& Weapon, bool bLeftOnGround);
 
 	/** 손에 든 장착 무기의 장전 탄이 바뀌었다. 무기 액터가 서버에서 부른다. */
-	void RecordEquippedAmmo(const FGuid& InstanceId, int32 LoadedAmmo);
+	void RecordEquippedAmmo(const FGuid& InstanceId, int32 LoadedAmmo, FGameplayTag LoadedAmmoItemId);
+
+	/**
+	 * 재장전 완료 시 탄을 정산한다. 재장전 완료 시점에만 부른다.
+	 * 고른 탄종을 인벤토리에서 탄창이 찰 때까지 꺼낸다(모자라면 있는 만큼). 탄종을 바꾸면
+	 * 들어 있던 탄을 돌려받아 들어가는 만큼 인벤토리에 넣고, 나머지는 몸 앞 바닥에 내려놓는다.
+	 * 정산 뒤 탄창의 탄 수와 탄종을 돌려준다. 정산하지 못했으면 false고 아무것도 바뀌지 않는다.
+	 */
+	bool ServerSettleReload(
+		const UPDItemMagazineTrait& Magazine,
+		int32 LoadedAmmo,
+		FGameplayTag LoadedAmmoItemId,
+		FGameplayTag TargetAmmoItemId,
+		int32& OutLoadedAmmo,
+		FGameplayTag& OutLoadedAmmoItemId);
 
 	/** 인벤토리에서 바닥에 내려놓거나 장착 무기를 손에 만들 때 쓰는 액터 클래스다. */
 	TSubclassOf<APDWorldItemActor> GetWorldItemClass() const;
@@ -224,6 +272,9 @@ private:
 
 	/** 손에 이 인벤토리의 장착 무기가 아닌 물건이 있는가. 있으면 장착 선택이 손을 바꾸지 않는다. */
 	bool IsHandHoldingOtherItem(const UPDHeldItemComponent& Hand) const;
+
+	/** 몸 앞 바닥에 이 종류를 수량만큼(스택 한도씩 나눠) 내려놓는다. 놓지 못한 수량을 돌려준다. */
+	int32 DropOnGround(FGameplayTag ItemId, int32 Quantity, const UPDItemCatalog& Catalog);
 
 	/** 손에 든 장착 무기의 지금 장전 탄을 계획 상태에 적는다. 다른 곳으로 옮기기 전에 부른다. */
 	void RecordHeldWeaponAmmo(FPDInventoryReplicatedState& Plan, const UPDItemCatalog& Catalog) const;

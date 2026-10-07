@@ -3,10 +3,12 @@
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
 #include "GameplayAbilitySpecHandle.h"
+#include "GameplayTagContainer.h"
 #include "PDWeaponMagazineComponent.generated.h"
 
 class UAnimInstance;
 class UAnimMontage;
+class UPDInventoryComponent;
 class UPDItemDefinition;
 class UPDItemMagazineTrait;
 
@@ -53,11 +55,15 @@ public:
 	bool InitializeMagazine(bool bResetToFull);
 
 	/**
-	 * 아이템 인스턴스에 저장된 장전 탄 수로 탄창을 맞춘다. 인벤토리에서 바닥으로 나온
-	 * 무기처럼 이미 쓰던 무기를 다시 만들 때 쓴다. 용량을 넘거나 탄창이 없는 아이템에
-	 * 탄이 있으면 거부한다.
+	 * 아이템 인스턴스에 저장된 장전 탄 수와 탄종으로 탄창을 맞춘다. 인벤토리에서 바닥으로
+	 * 나온 무기처럼 이미 쓰던 무기를 다시 만들 때 쓴다. 용량을 넘거나 탄창이 없는 아이템에
+	 * 탄이 있거나, 규격이 없는 탄창에 탄종이 있으면 거부한다.
 	 */
-	bool InitializeMagazineWithAmmo(int32 LoadedAmmo);
+	bool InitializeMagazineWithAmmo(int32 LoadedAmmo, FGameplayTag LoadedAmmoItemIdToSet);
+
+	/** 장전된 탄종이다. 한 번도 장전하지 않았으면 비어 있다. 서버와 든 사람만 안다. */
+	UFUNCTION(BlueprintPure, Category = "PD|Item|Weapon")
+	FGameplayTag GetLoadedAmmoItemId() const { return LoadedAmmoItemId; }
 
 	/**
 	 * 복제된 상태만으로 판정한다. 서버와 소유 클라이언트가 같은 함수를 본다.
@@ -95,8 +101,11 @@ public:
 	/** 쏘고 서버가 아직 처리하지 않은 자기 발 수다. 서버에서는 언제나 0이다. */
 	int32 GetUnprocessedLocalShotCount() const;
 
-	/** 재장전을 요청할 수 있는가. 예측 탄약이 가득 차 있거나 이미 요청했으면 아니다. */
-	bool CanRequestReload() const;
+	/**
+	 * 재장전을 요청할 수 있는가. 이미 요청했거나 넣을 탄종이 없으면(R은 지금 탄종이 가득이거나
+	 * 떨어졌을 때) 아니다. 탄종을 고르면(수동 교체) 그 탄종을 넣을 수 있는지 본다.
+	 */
+	bool CanRequestReload(FGameplayTag RequestedAmmoItemId = FGameplayTag()) const;
 
 	/**
 	 * 재장전을 요청했다. 서버의 재장전 상태가 오거나 거부될 때까지 발사를 막는다.
@@ -113,8 +122,16 @@ public:
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "PD|Item|Weapon")
 	bool TryConsumeRound();
 
+	/** 지금 탄종으로 재장전한다(R). 한 번도 장전하지 않은 무기는 가진 탄종 중 앞 순서를 고른다. */
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "PD|Item|Weapon")
 	bool TryStartReload();
+
+	/**
+	 * 고른 탄종으로 재장전한다. 비우면 TryStartReload와 같다. 다른 탄종이면 탄창이 가득이어도
+	 * 바꾸고, 재장전 중이면 처음부터 다시 한다. 탄 정산은 재장전 완료 시점에만 한다.
+	 */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "PD|Item|Weapon")
+	bool TryStartReloadWithAmmo(FGameplayTag RequestedAmmoItemId);
 
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "PD|Item|Weapon")
 	bool CancelReload();
@@ -164,6 +181,9 @@ protected:
 	UFUNCTION()
 	void OnRep_ProcessedShot();
 
+	UFUNCTION()
+	void OnRep_ReloadAnswer();
+
 	/** 몽타주가 끝나거나 끊겼을 때 재장전 상태를 정리한다. */
 	void OnReloadMontageEnded(UAnimMontage* Montage, bool bInterrupted);
 
@@ -171,8 +191,23 @@ private:
 	/** 탄창 Trait이 없으면 nullptr. Definition 교체를 따라가야 해서 매번 조회한다. */
 	const UPDItemMagazineTrait* ResolveMagazineTrait() const;
 
-	/** LoadedAmmo가 있으면 그 값으로, 없으면 bResetToFull 규칙으로 탄창을 맞춘다. */
-	bool SetUpMagazine(bool bResetToFull, TOptional<int32> LoadedAmmo);
+	/** LoadedAmmo가 있으면 그 값과 탄종으로, 없으면 bResetToFull 규칙으로 탄창을 맞춘다. */
+	bool SetUpMagazine(bool bResetToFull, TOptional<int32> LoadedAmmo, FGameplayTag LoadedKind);
+
+	/** 이 무기를 든 플레이어의 인벤토리다. 인벤토리가 없는 Holder(AI 등)면 null이다. */
+	UPDInventoryComponent* ResolveHolderInventory() const;
+
+	/**
+	 * 재장전으로 넣을 탄종을 정한다. 넣을 수 없으면 false다. 인벤토리 탄을 쓰지 않는
+	 * 탄창(규격 없음, 인벤토리 없는 Holder)은 탄종 교체 없이 덜 찼을 때만 채운다.
+	 */
+	bool ResolveReloadTarget(
+		FGameplayTag RequestedAmmoItemId,
+		int32 Ammo,
+		FGameplayTag& OutTargetAmmoItemId) const;
+
+	/** 재장전 완료 시 탄창을 채운다. 인벤토리 탄을 쓰면 인벤토리와 정산한다. */
+	void FillMagazine(FGameplayTag TargetAmmoItemId);
 
 	float GetSynchronizedWorldTime() const;
 
@@ -183,7 +218,7 @@ private:
 
 	void CompleteReload();
 
-	/** 탄창이 찼으면 보내 둔 재장전 요청을 푼다. 몽타주 없는 재장전의 답이다. */
+	/** 서버가 재장전 요청에 답했으면(몽타주 시작 또는 즉시 장전) 보내 둔 요청을 푼다. */
 	void ResolveReloadRequest();
 
 	void BroadcastMagazineChanged();
@@ -192,6 +227,20 @@ private:
 
 	UPROPERTY(ReplicatedUsing = OnRep_CurrentMagazineAmmo)
 	int32 CurrentMagazineAmmo = 0;
+
+	/** 장전된 탄종이다. 탄약과 같이 든 사람에게만 복제한다. */
+	UPROPERTY(ReplicatedUsing = OnRep_CurrentMagazineAmmo)
+	FGameplayTag LoadedAmmoItemId;
+
+	/**
+	 * 몽타주 없이 바로 끝난 재장전마다 1씩 늘린다. 재장전 상태 복제가 없는 즉시 장전의
+	 * 답이다. 탄약과 같은 갱신으로 소유자에게 도착한다. 일부만 채워져도 답이 된다.
+	 */
+	UPROPERTY(ReplicatedUsing = OnRep_ReloadAnswer)
+	uint8 ReloadAnswerCounter = 0;
+
+	/** 진행 중인 재장전이 넣을 탄종이다. 서버 전용이다. */
+	FGameplayTag PendingReloadAmmoItemId;
 
 	UPROPERTY(ReplicatedUsing = OnRep_ReloadState)
 	bool bIsReloading = false;
@@ -228,4 +277,7 @@ private:
 
 	/** 이 인스턴스가 마지막으로 반영한 취소 카운터다. */
 	uint8 ObservedReloadCancelCounter = 0;
+
+	/** 이 인스턴스가 마지막으로 반영한 즉시 장전 답 카운터다. */
+	uint8 ObservedReloadAnswerCounter = 0;
 };

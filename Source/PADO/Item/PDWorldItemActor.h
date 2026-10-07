@@ -108,7 +108,7 @@ public:
 
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "PD|Item")
 	virtual bool InitializeItem(UPDItemDefinition* NewDefinition);
-	virtual bool TryStartReload_Implementation(AActor* RequestingHolder) override;
+	virtual bool TryStartReload_Implementation(AActor* RequestingHolder, FGameplayTag AmmoItemId) override;
 
 	UFUNCTION(BlueprintPure, Category = "PD|Item")
 	bool CanBePickedUp() const;

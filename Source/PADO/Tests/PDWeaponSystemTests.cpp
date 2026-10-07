@@ -340,7 +340,7 @@ bool FPDWeaponMagazineLifecycleTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("전환된 일반 아이템을 줍는다."),
 			Holder->GetHeldItemComponent()->TryPickUp(Weapon));
 		TestFalse(TEXT("일반 아이템은 재장전 요청을 거부한다."),
-			IPDReloadableItem::Execute_TryStartReload(Weapon, Holder));
+			IPDReloadableItem::Execute_TryStartReload(Weapon, Holder, FGameplayTag()));
 	}
 
 	DestroyTestWorld(TestWorld);

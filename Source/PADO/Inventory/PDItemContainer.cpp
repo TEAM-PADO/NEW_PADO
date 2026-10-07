@@ -399,6 +399,7 @@ EPDItemContainerResult FPDItemContainer::TryTransferToSlot(
 EPDItemContainerResult FPDItemContainer::TrySetLoadedAmmo(
 	const FGuid& InstanceId,
 	int32 LoadedAmmo,
+	FGameplayTag LoadedAmmoItemId,
 	const UPDItemCatalog& Catalog)
 {
 	int32 SlotIndex = INDEX_NONE;
@@ -410,6 +411,7 @@ EPDItemContainerResult FPDItemContainer::TrySetLoadedAmmo(
 	FPDItemContainerEntry* Entry = FindEntry(SlotIndex);
 	FPDItemInstance Updated = Entry->Item;
 	Updated.LoadedAmmo = LoadedAmmo;
+	Updated.LoadedAmmoItemId = LoadedAmmoItemId;
 	FString Error;
 	if (!Catalog.ValidateInstance(Updated, Error))
 	{
@@ -418,6 +420,66 @@ EPDItemContainerResult FPDItemContainer::TrySetLoadedAmmo(
 
 	Entry->Item = Updated;
 	return EPDItemContainerResult::Success;
+}
+
+int32 FPDItemContainer::AddUpTo(FGameplayTag ItemId, int32 Quantity, const UPDItemCatalog& Catalog)
+{
+	const UPDItemDefinition* Definition = Catalog.FindDefinition(ItemId);
+	if (!Definition || Quantity < 1)
+	{
+		return 0;
+	}
+
+	// 무게가 허락하는 개수다. 무게가 없거나 한도가 없으면 무게로는 막히지 않는다.
+	auto CountAllowedByWeight = [this, Definition, &Catalog]()
+	{
+		if (HasUnlimitedWeight() || Definition->Weight <= 0.0f)
+		{
+			return MAX_int32;
+		}
+		const float Room = MaxWeight - GetTotalWeight(Catalog) + PDItemContainer::WeightTolerance;
+		return Room > 0.0f ? FMath::FloorToInt32(Room / Definition->Weight) : 0;
+	};
+
+	int32 Remaining = Quantity;
+	if (Definition->SupportsStacking())
+	{
+		for (FPDItemContainerEntry& Entry : Entries)
+		{
+			if (Remaining <= 0)
+			{
+				break;
+			}
+			if (Entry.Item.ItemId != ItemId)
+			{
+				continue;
+			}
+
+			const int32 Added = FMath::Min3(
+				Definition->MaxStackSize - Entry.Item.Quantity,
+				Remaining,
+				CountAllowedByWeight());
+			if (Added > 0)
+			{
+				Entry.Item.Quantity += Added;
+				Remaining -= Added;
+			}
+		}
+	}
+
+	while (Remaining > 0)
+	{
+		const int32 EmptySlot = FindFirstEmptySlot();
+		const int32 Added = FMath::Min3(Definition->MaxStackSize, Remaining, CountAllowedByWeight());
+		if (EmptySlot == INDEX_NONE || Added <= 0)
+		{
+			break;
+		}
+
+		AddEntrySorted(EmptySlot, FPDItemInstance::MakeNew(ItemId, Added));
+		Remaining -= Added;
+	}
+	return Quantity - Remaining;
 }
 
 bool FPDItemContainer::Validate(const UPDItemCatalog& Catalog, FString& OutError) const

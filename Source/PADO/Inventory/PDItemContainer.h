@@ -136,13 +136,21 @@ struct PADO_API FPDItemContainer
 		const UPDItemCatalog& Catalog);
 
 	/**
-	 * 이 ID의 장전 탄 수를 바꾼다. 손에 든 무기의 탄 변화를 저장된 인스턴스에 반영할 때 쓴다.
-	 * 정의의 탄창 범위를 벗어나면 거부한다.
+	 * 이 ID의 장전 탄 수와 탄종을 바꾼다. 손에 든 무기의 탄 변화를 저장된 인스턴스에 반영할 때
+	 * 쓴다. 정의의 탄창 범위나 규격에 맞지 않으면 거부한다.
 	 */
 	EPDItemContainerResult TrySetLoadedAmmo(
 		const FGuid& InstanceId,
 		int32 LoadedAmmo,
+		FGameplayTag LoadedAmmoItemId,
 		const UPDItemCatalog& Catalog);
+
+	/**
+	 * 이 종류를 수량만큼 넣되 슬롯과 무게가 허락하는 만큼만 넣는다. 같은 종류 스택부터 채우고
+	 * 남으면 빈 슬롯에 새 ID 스택을 만든다. 넣은 수량을 돌려준다. 탄종을 바꿀 때 돌려받는
+	 * 탄처럼 일부만 들어가도 되는 경우에 쓴다. 묶음 전체가 들어가야 하면 TryAddAll을 쓴다.
+	 */
+	int32 AddUpTo(FGameplayTag ItemId, int32 Quantity, const UPDItemCatalog& Catalog);
 
 	/** 이 슬롯 번호가 컨테이너 범위 안인지다. */
 	bool IsValidSlotIndex(int32 SlotIndex) const;

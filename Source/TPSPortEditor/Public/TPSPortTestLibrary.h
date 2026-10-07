@@ -5,7 +5,9 @@
 #include "PADO/Inventory/Struct/PDInventoryCommandStruct.h"
 #include "TPSPortTestLibrary.generated.h"
 
+class ATPSCharacterBase;
 class UPDInventoryCommandComponent;
+class UPDItemDefinition;
 
 /** Editor-only observations and input for real multiplayer PIE sessions. */
 UCLASS()
@@ -59,5 +61,16 @@ public:
 	static bool QueueEquipmentSlotSelection(
 		UPDInventoryCommandComponent* Commands,
 		int32 EquipmentSlot,
+		float DelaySeconds = 0.f);
+
+	/**
+	 * Requests a reload with the given ammo definition (null = current kind, like R) from the
+	 * character's own world timer so a client request reaches the server. True means queued.
+	 * Takes the definition instead of a gameplay tag so this module does not link GameplayTags.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "TPS Port|PIE Tests")
+	static bool QueueReloadWithAmmo(
+		ATPSCharacterBase* Character,
+		UPDItemDefinition* AmmoDefinition,
 		float DelaySeconds = 0.f);
 };

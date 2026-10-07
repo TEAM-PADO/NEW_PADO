@@ -97,6 +97,13 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "PD|Item")
 	bool TryReloadHeldItem();
 
+	/**
+	 * 고른 탄종으로 재장전을 요청한다(탄종 교체 목록에서 확정). 비우면 TryReloadHeldItem과 같다.
+	 * 다른 탄종이면 탄창이 가득이어도 바꾸고, 재장전 중이면 처음부터 다시 한다.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "PD|Item")
+	bool TryReloadHeldItemWithAmmo(FGameplayTag AmmoItemId);
+
 	/** 서버에서 현재 Held Item의 재장전을 취소한다. 진행 중이던 재장전이 있었으면 true다. */
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "PD|Item")
 	bool CancelHeldItemReload();
@@ -142,7 +149,7 @@ protected:
 	void ServerDropHeldItem();
 
 	UFUNCTION(Server, Reliable)
-	void ServerReloadHeldItem();
+	void ServerReloadHeldItem(FGameplayTag AmmoItemId);
 
 	/**
 	 * 서버가 재장전 요청을 거부했다. 알리지 않으면 소유 클라이언트는 요청을 보낸
@@ -186,7 +193,7 @@ private:
 
 	USceneComponent* ResolveAttachmentComponent(FName SocketName) const;
 	bool ClearHeldItemForDestruction(APDWorldItemActor* Item);
-	bool ReloadHeldItemAuthority();
+	bool ReloadHeldItemAuthority(FGameplayTag AmmoItemId);
 	void BroadcastHeldItemChanged();
 
 	UPROPERTY(ReplicatedUsing = OnRep_HeldItem)

@@ -2,6 +2,7 @@
 
 #include "PADO/Item/Definition/PDItemDefinition.h"
 #include "PADO/Item/Struct/PDItemInstance.h"
+#include "PADO/Item/Trait/PDItemAmmoTrait.h"
 #include "PADO/Item/Trait/PDItemMagazineTrait.h"
 
 bool UPDItemCatalog::Initialize(const TArray<UPDItemDefinition*>& InDefinitions, FString& OutError)
@@ -47,6 +48,27 @@ bool UPDItemCatalog::Initialize(const TArray<UPDItemDefinition*>& InDefinitions,
 			return false;
 		}
 		NewDefinitions.Add(Definition->ItemId, Definition);
+	}
+
+	// 탄창의 시작 탄종은 목록에 있는 같은 규격의 탄이어야 한다. 정의 하나만 봐서는 알 수 없다.
+	for (const TPair<FGameplayTag, TObjectPtr<UPDItemDefinition>>& Pair : NewDefinitions)
+	{
+		const UPDItemMagazineTrait* Magazine = Pair.Value->FindTrait<UPDItemMagazineTrait>();
+		if (!Magazine || !Magazine->UsesInventoryAmmo())
+		{
+			continue;
+		}
+
+		const TObjectPtr<UPDItemDefinition>* Starting = NewDefinitions.Find(Magazine->StartingAmmoItemId);
+		const UPDItemAmmoTrait* Ammo = Starting ? (*Starting)->FindTrait<UPDItemAmmoTrait>() : nullptr;
+		if (!Ammo || Ammo->Caliber != Magazine->Caliber)
+		{
+			OutError = FString::Printf(
+				TEXT("'%s'의 시작 탄종 '%s'이 같은 규격의 탄이 아닙니다."),
+				*GetNameSafe(Pair.Value),
+				*Magazine->StartingAmmoItemId.ToString());
+			return false;
+		}
 	}
 
 	Definitions = MoveTemp(NewDefinitions);
@@ -105,5 +127,52 @@ bool UPDItemCatalog::ValidateInstance(const FPDItemInstance& Instance, FString& 
 			Magazine->Capacity);
 		return false;
 	}
+
+	// 장전 탄종은 이 탄창 규격의 탄이어야 한다. 탄이 들어 있으면 탄종도 알아야 탄종을 바꿀 때
+	// 돌려줄 수 있다. 빈 탄창은 마지막 탄종을 기억할 수 있다.
+	if (Instance.LoadedAmmoItemId.IsValid())
+	{
+		if (!IsAmmoFor(Instance.LoadedAmmoItemId, *Magazine))
+		{
+			OutError = FString::Printf(
+				TEXT("장전 탄종 '%s'이 탄창 규격과 맞지 않습니다."),
+				*Instance.LoadedAmmoItemId.ToString());
+			return false;
+		}
+	}
+	else if (Magazine->UsesInventoryAmmo() && Instance.LoadedAmmo > 0)
+	{
+		OutError = TEXT("규격이 있는 탄창에 탄이 있으면 탄종도 있어야 합니다.");
+		return false;
+	}
 	return true;
+}
+
+bool UPDItemCatalog::IsAmmoFor(FGameplayTag AmmoItemId, const UPDItemMagazineTrait& Magazine) const
+{
+	const UPDItemDefinition* Definition = FindDefinition(AmmoItemId);
+	const UPDItemAmmoTrait* Ammo = Definition ? Definition->FindTrait<UPDItemAmmoTrait>() : nullptr;
+	return Ammo && Magazine.UsesInventoryAmmo() && Ammo->Caliber == Magazine.Caliber;
+}
+
+TArray<const UPDItemDefinition*> UPDItemCatalog::FindAmmoFor(const UPDItemMagazineTrait& Magazine) const
+{
+	TArray<const UPDItemDefinition*> Result;
+	for (const TPair<FGameplayTag, TObjectPtr<UPDItemDefinition>>& Pair : Definitions)
+	{
+		if (IsAmmoFor(Pair.Key, Magazine))
+		{
+			Result.Add(Pair.Value.Get());
+		}
+	}
+
+	Result.Sort([](const UPDItemDefinition& Left, const UPDItemDefinition& Right)
+	{
+		const int32 LeftOrder = Left.FindTrait<UPDItemAmmoTrait>()->SelectionOrder;
+		const int32 RightOrder = Right.FindTrait<UPDItemAmmoTrait>()->SelectionOrder;
+		return LeftOrder != RightOrder
+			? LeftOrder < RightOrder
+			: Left.ItemId.GetTagName().LexicalLess(Right.ItemId.GetTagName());
+	});
+	return Result;
 }

@@ -243,6 +243,11 @@ float UPDHeldItemComponent::ResolveAutomaticFireInterval(
 
 bool UPDHeldItemComponent::TryReloadHeldItem()
 {
+	return TryReloadHeldItemWithAmmo(FGameplayTag());
+}
+
+bool UPDHeldItemComponent::TryReloadHeldItemWithAmmo(FGameplayTag AmmoItemId)
+{
 	AActor* Holder = GetOwner();
 	if (!Holder || !HasHeldItem() || AreHandsBlocked())
 	{
@@ -251,14 +256,14 @@ bool UPDHeldItemComponent::TryReloadHeldItem()
 
 	if (Holder->HasAuthority())
 	{
-		return ReloadHeldItemAuthority();
+		return ReloadHeldItemAuthority(AmmoItemId);
 	}
 
 	// 쏘던 중이면 이 순간 스스로 멈춘다. 서버는 이 요청보다 먼저 보낸 발을 먼저
 	// 처리하고 재장전한다. 예측으로 봐도 안 되는 요청은 보내지 않는다.
 	if (UPDWeaponMagazineComponent* Magazine = HeldItem->GetMagazineComponent())
 	{
-		if (!Magazine->CanRequestReload())
+		if (!Magazine->CanRequestReload(AmmoItemId))
 		{
 			return false;
 		}
@@ -267,7 +272,7 @@ bool UPDHeldItemComponent::TryReloadHeldItem()
 		ReloadRequestedItem = HeldItem;
 	}
 
-	ServerReloadHeldItem();
+	ServerReloadHeldItem(AmmoItemId);
 	return true;
 }
 
@@ -380,9 +385,9 @@ void UPDHeldItemComponent::ServerDropHeldItem_Implementation()
 	}
 }
 
-void UPDHeldItemComponent::ServerReloadHeldItem_Implementation()
+void UPDHeldItemComponent::ServerReloadHeldItem_Implementation(FGameplayTag AmmoItemId)
 {
-	if (AreHandsBlocked() || !ReloadHeldItemAuthority())
+	if (AreHandsBlocked() || !ReloadHeldItemAuthority(AmmoItemId))
 	{
 		ClientRejectReload();
 	}
@@ -500,7 +505,7 @@ bool UPDHeldItemComponent::ClearHeldItemForDestruction(
 	return true;
 }
 
-bool UPDHeldItemComponent::ReloadHeldItemAuthority()
+bool UPDHeldItemComponent::ReloadHeldItemAuthority(FGameplayTag AmmoItemId)
 {
 	AActor* Holder = GetOwner();
 	APDWorldItemActor* Item = GetHeldItem();
@@ -510,7 +515,7 @@ bool UPDHeldItemComponent::ReloadHeldItemAuthority()
 		return false;
 	}
 
-	return IPDReloadableItem::Execute_TryStartReload(Item, Holder);
+	return IPDReloadableItem::Execute_TryStartReload(Item, Holder, AmmoItemId);
 }
 
 void UPDHeldItemComponent::BroadcastHeldItemChanged()

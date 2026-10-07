@@ -11,6 +11,9 @@
 #include "PADO/Item/Component/PDHeldItemComponent.h"
 #include "PADO/Item/Definition/PDItemDefinition.h"
 #include "PADO/Item/PDWorldItemActor.h"
+#include "PADO/Item/Trait/PDItemMagazineTrait.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogPDInventory, Log, All);
 
 namespace PDInventory
 {
@@ -92,6 +95,70 @@ bool UPDInventoryComponent::GetEquippedItem(int32 EquipmentSlot, FPDItemInstance
 	}
 	OutItem = *Item;
 	return true;
+}
+
+TArray<FPDAmmoChoice> UPDInventoryComponent::GetAmmoChoices(const UPDItemDefinition* WeaponDefinition) const
+{
+	TArray<FPDAmmoChoice> Choices;
+	const UPDItemCatalog* Catalog = GetCatalog();
+	const UPDItemMagazineTrait* Magazine =
+		WeaponDefinition ? WeaponDefinition->FindTrait<UPDItemMagazineTrait>() : nullptr;
+	if (!Catalog || !Magazine)
+	{
+		return Choices;
+	}
+
+	for (const UPDItemDefinition* Ammo : Catalog->FindAmmoFor(*Magazine))
+	{
+		const int32 Count = CountByItemId(Ammo->ItemId);
+		if (Count > 0)
+		{
+			FPDAmmoChoice& Choice = Choices.AddDefaulted_GetRef();
+			Choice.ItemId = Ammo->ItemId;
+			Choice.Count = Count;
+		}
+	}
+	return Choices;
+}
+
+FGameplayTag UPDInventoryComponent::ResolveReloadAmmo(
+	const UPDItemMagazineTrait& Magazine,
+	int32 LoadedAmmo,
+	FGameplayTag LoadedAmmoItemId,
+	FGameplayTag RequestedAmmoItemId) const
+{
+	const UPDItemCatalog* Catalog = GetCatalog();
+	if (!Catalog || !Magazine.UsesInventoryAmmo())
+	{
+		return FGameplayTag();
+	}
+
+	if (RequestedAmmoItemId.IsValid())
+	{
+		// 탄종 교체는 수동이다. 맞는 규격에 1발 이상 있어야 하고, 같은 탄종이면 덜 찼어야 한다.
+		const bool bSameKind = RequestedAmmoItemId == LoadedAmmoItemId;
+		const bool bAllowed = Catalog->IsAmmoFor(RequestedAmmoItemId, Magazine) &&
+			CountByItemId(RequestedAmmoItemId) > 0 &&
+			(!bSameKind || LoadedAmmo < Magazine.Capacity);
+		return bAllowed ? RequestedAmmoItemId : FGameplayTag();
+	}
+
+	if (LoadedAmmoItemId.IsValid())
+	{
+		// R은 지금 탄종만 채운다. 다 떨어졌으면 다른 탄종으로 저절로 바꾸지 않는다.
+		const bool bAllowed = LoadedAmmo < Magazine.Capacity && CountByItemId(LoadedAmmoItemId) > 0;
+		return bAllowed ? LoadedAmmoItemId : FGameplayTag();
+	}
+
+	// 한 번도 장전하지 않은 무기는 가진 탄종 중 고르는 순서가 앞선 것(기본탄)부터 넣는다.
+	for (const UPDItemDefinition* Ammo : Catalog->FindAmmoFor(Magazine))
+	{
+		if (CountByItemId(Ammo->ItemId) > 0)
+		{
+			return Ammo->ItemId;
+		}
+	}
+	return FGameplayTag();
 }
 
 EPDItemContainerResult UPDInventoryComponent::ServerAddItem(const FPDItemInstance& Item)
@@ -395,7 +462,7 @@ void UPDInventoryComponent::HandleEquippedWeaponLeftHand(const FPDItemInstance& 
 	}
 	else if (const UPDItemCatalog* Catalog = GetCatalog())
 	{
-		Plan.Equipment.TrySetLoadedAmmo(Weapon.InstanceId, Weapon.LoadedAmmo, *Catalog);
+		Plan.Equipment.TrySetLoadedAmmo(Weapon.InstanceId, Weapon.LoadedAmmo, Weapon.LoadedAmmoItemId, *Catalog);
 	}
 
 	if (Plan.SelectedEquipmentSlot == EquipmentSlot)
@@ -405,20 +472,85 @@ void UPDInventoryComponent::HandleEquippedWeaponLeftHand(const FPDItemInstance& 
 	CommitState(MoveTemp(Plan));
 }
 
-void UPDInventoryComponent::RecordEquippedAmmo(const FGuid& InstanceId, int32 LoadedAmmo)
+void UPDInventoryComponent::RecordEquippedAmmo(
+	const FGuid& InstanceId,
+	int32 LoadedAmmo,
+	FGameplayTag LoadedAmmoItemId)
 {
 	const UPDItemCatalog* Catalog = GetCatalog();
 	const FPDItemInstance* Stored = State.Equipment.FindByInstanceId(InstanceId);
-	if (!HasServerAuthority() || !Catalog || !Stored || Stored->LoadedAmmo == LoadedAmmo)
+	if (!HasServerAuthority() || !Catalog || !Stored ||
+		(Stored->LoadedAmmo == LoadedAmmo && Stored->LoadedAmmoItemId == LoadedAmmoItemId))
 	{
 		return;
 	}
 
 	FPDInventoryReplicatedState Plan = State;
-	if (Plan.Equipment.TrySetLoadedAmmo(InstanceId, LoadedAmmo, *Catalog) == EPDItemContainerResult::Success)
+	if (Plan.Equipment.TrySetLoadedAmmo(InstanceId, LoadedAmmo, LoadedAmmoItemId, *Catalog) ==
+		EPDItemContainerResult::Success)
 	{
 		CommitState(MoveTemp(Plan));
 	}
+}
+
+bool UPDInventoryComponent::ServerSettleReload(
+	const UPDItemMagazineTrait& Magazine,
+	int32 LoadedAmmo,
+	FGameplayTag LoadedAmmoItemId,
+	FGameplayTag TargetAmmoItemId,
+	int32& OutLoadedAmmo,
+	FGameplayTag& OutLoadedAmmoItemId)
+{
+	OutLoadedAmmo = LoadedAmmo;
+	OutLoadedAmmoItemId = LoadedAmmoItemId;
+	const UPDItemCatalog* Catalog = GetCatalog();
+	if (!HasServerAuthority() || !Catalog || !Catalog->IsAmmoFor(TargetAmmoItemId, Magazine))
+	{
+		return false;
+	}
+
+	FPDInventoryReplicatedState Plan = State;
+	const bool bSwitching = LoadedAmmoItemId.IsValid() && LoadedAmmoItemId != TargetAmmoItemId;
+	const int32 Kept = bSwitching ? 0 : LoadedAmmo;
+
+	// 고른 탄종을 먼저 꺼낸다. 비는 자리에 돌려받을 탄이 더 들어간다. 모자라면 있는 만큼이다.
+	const int32 Taken = FMath::Clamp(
+		FMath::Min(Magazine.Capacity - Kept, Plan.Container.CountByItemId(TargetAmmoItemId)),
+		0,
+		Magazine.Capacity);
+	if (Taken > 0 &&
+		Plan.Container.TryConsumeByItemId(TargetAmmoItemId, Taken) != EPDItemContainerResult::Success)
+	{
+		return false;
+	}
+
+	// 탄종을 바꾸면 들어 있던 탄을 돌려받는다. 들어가는 만큼 넣고 나머지는 바닥에 내려놓는다.
+	const int32 Returned = bSwitching ? LoadedAmmo : 0;
+	const int32 Overflow = Returned > 0
+		? Returned - Plan.Container.AddUpTo(LoadedAmmoItemId, Returned, *Catalog)
+		: 0;
+
+	if (Taken > 0 || Returned > 0)
+	{
+		CommitState(MoveTemp(Plan));
+	}
+	if (Overflow > 0)
+	{
+		const int32 Lost = DropOnGround(LoadedAmmoItemId, Overflow, *Catalog);
+		if (Lost > 0)
+		{
+			UE_LOG(
+				LogPDInventory,
+				Warning,
+				TEXT("돌려받은 탄 '%s' %d발을 바닥에 놓지 못해 잃었습니다."),
+				*LoadedAmmoItemId.ToString(),
+				Lost);
+		}
+	}
+
+	OutLoadedAmmo = Kept + Taken;
+	OutLoadedAmmoItemId = TargetAmmoItemId;
+	return true;
 }
 
 TSubclassOf<APDWorldItemActor> UPDInventoryComponent::GetWorldItemClass() const
@@ -586,8 +718,39 @@ void UPDInventoryComponent::RecordHeldWeaponAmmo(
 	const FPDItemInstance HeldInstance = Held->GetItemInstance();
 	if (Plan.Equipment.FindByInstanceId(HeldInstance.InstanceId))
 	{
-		Plan.Equipment.TrySetLoadedAmmo(HeldInstance.InstanceId, HeldInstance.LoadedAmmo, Catalog);
+		Plan.Equipment.TrySetLoadedAmmo(
+			HeldInstance.InstanceId,
+			HeldInstance.LoadedAmmo,
+			HeldInstance.LoadedAmmoItemId,
+			Catalog);
 	}
+}
+
+int32 UPDInventoryComponent::DropOnGround(FGameplayTag ItemId, int32 Quantity, const UPDItemCatalog& Catalog)
+{
+	const UPDHeldItemComponent* Hand = FindBodyHand();
+	const UPDItemDefinition* Definition = Catalog.FindDefinition(ItemId);
+	if (!Hand || !Definition)
+	{
+		return Quantity;
+	}
+
+	int32 Remaining = Quantity;
+	while (Remaining > 0)
+	{
+		const int32 StackQuantity = FMath::Min(Remaining, Definition->MaxStackSize);
+		if (!APDWorldItemActor::SpawnFromInstance(
+			GetWorld(),
+			GetWorldItemClass(),
+			Definition,
+			FPDItemInstance::MakeNew(ItemId, StackQuantity),
+			Hand->MakeDropTransform()))
+		{
+			break;
+		}
+		Remaining -= StackQuantity;
+	}
+	return Remaining;
 }
 
 void UPDInventoryComponent::SyncHandWithSelection()
