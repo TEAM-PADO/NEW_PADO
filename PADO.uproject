@@ -111,6 +111,10 @@
       "Enabled": true
     },
     {
+      "Name": "SteamSockets",
+      "Enabled": true
+    },
+    {
       "Name": "PoseSearch",
       "Enabled": true
     },

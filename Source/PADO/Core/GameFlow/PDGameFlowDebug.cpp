@@ -8,6 +8,7 @@
 #include "Core/Station/PDStationGameMode.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
+#include "Engine/NetDriver.h"
 #include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
 
@@ -236,11 +237,15 @@ namespace PDGameFlowDebug
 		const FString FlowStateName = FlowStateEnum
 			? FlowStateEnum->GetNameStringByValue(static_cast<int64>(GameFlow->GetFlowState()))
 			: TEXT("Unknown");
-		WriteMessage(FString::Printf(TEXT("Flow=%s, ActiveSession=%s, PendingJoin=%s, PasswordRoom=%s"),
+		const UNetDriver* NetDriver = World ? World->GetNetDriver() : nullptr;
+		const FString NetDriverName = NetDriver ? NetDriver->GetClass()->GetName() : TEXT("None");
+		WriteMessage(FString::Printf(TEXT("Flow=%s, ActiveSession=%s, PendingJoin=%s, PasswordRoom=%s, NetDriver=%s, Listening=%s"),
 			*FlowStateName,
 			SessionSubsystem->HasActiveSession() ? TEXT("Yes") : TEXT("No"),
 			GameFlow->HasPendingJoin() ? TEXT("Yes") : TEXT("No"),
-			SessionSubsystem->IsActiveSessionPasswordProtected() ? TEXT("Yes") : TEXT("No")));
+			SessionSubsystem->IsActiveSessionPasswordProtected() ? TEXT("Yes") : TEXT("No"),
+			*NetDriverName,
+			NetDriver && NetDriver->IsServer() ? TEXT("Yes") : TEXT("No")));
 	}
 
 	void DestroySession(const TArray<FString>& Args, UWorld* World)
