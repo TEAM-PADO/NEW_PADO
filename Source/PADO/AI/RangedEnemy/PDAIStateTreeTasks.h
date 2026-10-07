@@ -7,6 +7,7 @@
 
 class APDRangedEnemyController;
 class APDRangedEnemy;
+class USplineComponent;
 
 USTRUCT()
 struct FPDAIObserveData
@@ -29,6 +30,40 @@ struct FPDAIObserveTask : public FStateTreeTaskCommonBase
 	FPDAIObserveTask() { bShouldCallTick = false; bShouldStateChangeOnReselect = false; }
 	virtual EStateTreeRunStatus EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
 	virtual void ExitState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
+};
+
+USTRUCT()
+struct FPDAIPatrolData
+{
+	GENERATED_BODY()
+	UPROPERTY(EditAnywhere, Category="Context") TObjectPtr<APDRangedEnemyController> Controller;
+	UPROPERTY(EditAnywhere, Category="Context") TObjectPtr<APDRangedEnemy> Enemy;
+	UPROPERTY(EditAnywhere, Category="Patrol", meta=(ClampMin="1.0")) float AcceptanceRadius = 100.0f;
+	UPROPERTY(EditAnywhere, Category="Patrol", meta=(ClampMin="0.0")) float EndpointWaitSeconds = 1.0f;
+	TWeakObjectPtr<USplineComponent> PatrolSpline;
+	int32 PointIndex = INDEX_NONE;
+	int32 Direction = 1;
+	int32 ConsecutiveMoveFailures = 0;
+	float RemainingWaitSeconds = 0.0f;
+	bool bWaitingAtEndpoint = false;
+	FVector GoalLocation = FVector::ZeroVector;
+};
+
+/** 배치된 경로의 스플라인 점을 NavMesh 이동으로 왕복한다. */
+USTRUCT(meta=(DisplayName="Patrol Spline Points", Category="AI Test"))
+struct FPDAIPatrolTask : public FStateTreeTaskCommonBase
+{
+	GENERATED_BODY()
+	using FInstanceDataType = FPDAIPatrolData;
+	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
+	FPDAIPatrolTask() { bShouldStateChangeOnReselect = false; }
+	virtual EStateTreeRunStatus EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
+	virtual EStateTreeRunStatus Tick(FStateTreeExecutionContext& Context, const float DeltaTime) const override;
+	virtual void ExitState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
+
+private:
+	static void AdvancePoint(FInstanceDataType& Data, int32 PointCount);
+	static EStateTreeRunStatus RequestMove(FInstanceDataType& Data);
 };
 
 USTRUCT()
