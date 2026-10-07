@@ -13,6 +13,8 @@
 #include "PoseSearch/PoseSearchTrajectoryLibrary.h"
 #include "PoseSearch/PoseSearchHistory.h"
 #include "Character/Interface/PDLocomotionAnimInterface.h"
+#include "Item/Struct/PDItemPresentationStruct.h"
+#include "AbilitySystem/Interface/PDAimStateProvider.h"
 #include "TPSAnimInstance.generated.h"
 
 class UPoseSearchDatabase;
@@ -52,6 +54,30 @@ public:
 
 	UPROPERTY(Transient, BlueprintReadOnly, Category = "TPS|Animation")
 	FTPSAnimationState TPSState;
+
+	/** Pose of the item currently in hand, captured before the parallel AnimGraph update. Empty hands use Default. */
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "TPS|Animation")
+	EPDHeldPose HeldPose = EPDHeldPose::Default;
+
+	/** Character's aim stage, captured on the game thread for AnimGraph transitions. */
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "TPS|Animation|Aim")
+	EPDAimState AimState = EPDAimState::Idle;
+
+	/** Movement aim intent: true for both Shouldered and Aiming. Use AimState to distinguish them. */
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "TPS|Animation|Aim")
+	bool bAiming = false;
+
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "TPS|Animation|Aim")
+	bool bWantsToAim = false;
+
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "TPS|Animation|Aim")
+	FRotator AimRotation = FRotator::ZeroRotator;
+
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "TPS|Animation|Aim")
+	float AimYaw = 0.0f;
+
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "TPS|Animation|Aim")
+	float AimPitch = 0.0f;
 
 	UPROPERTY(Transient, BlueprintReadOnly, Category = "TPS|Animation")
 	TObjectPtr<UTPSAnimationProfile> TPSAnimationProfile = nullptr;
