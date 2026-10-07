@@ -1,0 +1,112 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Interfaces/OnlineSessionInterface.h"
+#include "Subsystems/GameInstanceSubsystem.h"
+#include "Core/Session/Struct/PDSessionEntry.h"
+#include "Core/Session/Struct/PDSessionSettings.h"
+#include "PDSessionSubsystem.generated.h"
+
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FPDSessionOperationComplete, bool, bSuccess, const FString&, Error);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FPDSessionJoinComplete, bool, bSuccess, const FString&, ConnectString);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FPDSessionSearchComplete, bool, bSuccess, const TArray<FPDSessionEntry>&, Sessions);
+
+/**
+ * PADO의 비동기 OnlineSubsystem 세션 작업을 담당합니다.
+ *
+ * 이 서브시스템은 맵 이동이나 정거장·레이드 규칙을 승인하지 않습니다.
+ * UPDGameFlowSubsystem과 서버 GameMode가 완료 이벤트를 받아 다음 흐름을 처리합니다.
+ */
+UCLASS()
+class PADO_API UPDSessionSubsystem : public UGameInstanceSubsystem
+{
+	GENERATED_BODY()
+
+public:
+	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
+	virtual void Deinitialize() override;
+
+	/** 광고되는 PADO Listen Server 세션을 생성합니다. 비밀번호 원문은 OSS 세션 설정에 저장하지 않습니다. */
+	UFUNCTION(BlueprintCallable, Category = "PADO|Session")
+	void CreateSession(const FPDSessionSettings& Settings, const FString& Password = FString());
+
+	/** 지정한 제품 식별자의 공개방과 비밀번호방을 모두 검색합니다. */
+	UFUNCTION(BlueprintCallable, Category = "PADO|Session")
+	void FindSessions(const FString& ProductId, int32 MaxResults = 50);
+
+	/** OnFindComplete에서 받은 세션 항목 중 하나에 참가합니다. */
+	UFUNCTION(BlueprintCallable, Category = "PADO|Session")
+	void JoinSession(const FBlueprintSessionResult& SessionResult);
+
+	/** 로컬 게임 세션을 파기합니다. GameFlow의 저장 완료 뒤에만 호출해야 합니다. */
+	UFUNCTION(BlueprintCallable, Category = "PADO|Session")
+	void DestroySession();
+
+	UFUNCTION(BlueprintPure, Category = "PADO|Session")
+	bool IsOperationInProgress() const;
+
+	UFUNCTION(BlueprintPure, Category = "PADO|Session")
+	bool IsCurrentSessionFull() const;
+
+	UFUNCTION(BlueprintPure, Category = "PADO|Session")
+	bool HasActiveSession() const;
+
+	/** 현재 호스트 세션이 비밀번호 검증을 요구하는지 반환합니다. */
+	bool IsActiveSessionPasswordProtected() const;
+
+	/** 호스트 런타임에 보관한 검증값으로 비밀번호를 확인합니다. */
+	bool VerifyActiveSessionPassword(const FString& Password) const;
+
+	UPROPERTY(BlueprintAssignable, Category = "PADO|Session")
+	FPDSessionOperationComplete OnCreateComplete;
+
+	UPROPERTY(BlueprintAssignable, Category = "PADO|Session")
+	FPDSessionJoinComplete OnJoinComplete;
+
+	UPROPERTY(BlueprintAssignable, Category = "PADO|Session")
+	FPDSessionOperationComplete OnDestroyComplete;
+
+	UPROPERTY(BlueprintAssignable, Category = "PADO|Session")
+	FPDSessionSearchComplete OnFindComplete;
+
+private:
+	enum class EOperation : uint8
+	{
+		None,
+		Creating,
+		Joining,
+		Destroying,
+		Finding
+	};
+
+	IOnlineSessionPtr SessionInterface;
+	TSharedPtr<FOnlineSessionSearch> ActiveSearch;
+	FPDSessionSettings PendingCreateSettings;
+	FBlueprintSessionResult PendingJoinResult;
+	FString PendingSearchProductId;
+	FString ActivePasswordSalt;
+	FString ActivePasswordVerifier;
+	FString PendingPasswordSalt;
+	FString PendingPasswordVerifier;
+	bool bCreateAfterDestroy = false;
+	bool bJoinAfterDestroy = false;
+	bool bActiveSessionPasswordProtected = false;
+	bool bPendingSessionPasswordProtected = false;
+	EOperation Operation = EOperation::None;
+	FDelegateHandle CreateHandle;
+	FDelegateHandle JoinHandle;
+	FDelegateHandle DestroyHandle;
+	FDelegateHandle FindHandle;
+
+	void BeginCreate(const FPDSessionSettings& Settings);
+	void ConfigurePendingSessionAccess(const FPDSessionSettings& Settings, const FString& Password);
+	void ClearActiveSessionAccess();
+	void ClearPendingSessionAccess();
+	void FailCreate(const FString& Error);
+	void FailJoin(const FString& Error);
+	ULocalPlayer* GetLocalPlayer() const;
+	void HandleCreateComplete(FName SessionName, bool bSuccess);
+	void HandleJoinComplete(FName SessionName, EOnJoinSessionCompleteResult::Type Result);
+	void HandleDestroyComplete(FName SessionName, bool bSuccess);
+	void HandleFindComplete(bool bSuccess);
+};
