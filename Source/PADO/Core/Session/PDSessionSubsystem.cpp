@@ -1,0 +1,370 @@
+#include "Core/Session/PDSessionSubsystem.h"
+
+#include "Engine/LocalPlayer.h"
+#include "Misc/Base64.h"
+#include "Online/OnlineSessionNames.h"
+#include "OnlineSessionSettings.h"
+#include "OnlineSubsystem.h"
+
+namespace PDSessionKeys
+{
+	const FName ProductId(TEXT("PADO_ProductId"));
+	const FName RoomName(TEXT("PADO_RoomName"));
+	const FName Visibility(TEXT("PADO_AccessType"));
+}
+
+void UPDSessionSubsystem::Initialize(FSubsystemCollectionBase& Collection)
+{
+	Super::Initialize(Collection);
+
+	if (IOnlineSubsystem* OnlineSubsystem = IOnlineSubsystem::Get())
+	{
+		SessionInterface = OnlineSubsystem->GetSessionInterface();
+	}
+
+	if (!SessionInterface.IsValid())
+	{
+		UE_LOG(LogTemp, Error, TEXT("PDSessionSubsystem: OnlineSession interface is unavailable. Check OnlineSubsystem configuration."));
+		return;
+	}
+
+	CreateHandle = SessionInterface->AddOnCreateSessionCompleteDelegate_Handle(
+		FOnCreateSessionCompleteDelegate::CreateUObject(this, &ThisClass::HandleCreateComplete));
+	JoinHandle = SessionInterface->AddOnJoinSessionCompleteDelegate_Handle(
+		FOnJoinSessionCompleteDelegate::CreateUObject(this, &ThisClass::HandleJoinComplete));
+	DestroyHandle = SessionInterface->AddOnDestroySessionCompleteDelegate_Handle(
+		FOnDestroySessionCompleteDelegate::CreateUObject(this, &ThisClass::HandleDestroyComplete));
+	FindHandle = SessionInterface->AddOnFindSessionsCompleteDelegate_Handle(
+		FOnFindSessionsCompleteDelegate::CreateUObject(this, &ThisClass::HandleFindComplete));
+}
+
+void UPDSessionSubsystem::Deinitialize()
+{
+	if (SessionInterface.IsValid())
+	{
+		SessionInterface->ClearOnCreateSessionCompleteDelegate_Handle(CreateHandle);
+		SessionInterface->ClearOnJoinSessionCompleteDelegate_Handle(JoinHandle);
+		SessionInterface->ClearOnDestroySessionCompleteDelegate_Handle(DestroyHandle);
+		SessionInterface->ClearOnFindSessionsCompleteDelegate_Handle(FindHandle);
+	}
+
+	ActiveSearch.Reset();
+	SessionInterface.Reset();
+	Super::Deinitialize();
+}
+
+void UPDSessionSubsystem::CreateSession(const FPDSessionSettings& Settings)
+{
+	if (Operation != EOperation::None)
+	{
+		FailCreate(TEXT("Another session operation is already in progress."));
+		return;
+	}
+
+	if (!SessionInterface.IsValid())
+	{
+		FailCreate(TEXT("Online session interface is unavailable."));
+		return;
+	}
+
+	if (!GetLocalPlayer())
+	{
+		FailCreate(TEXT("No local player is available."));
+		return;
+	}
+
+	PendingCreateSettings = Settings;
+	PendingCreateSettings.ProductId = PendingCreateSettings.ProductId.TrimStartAndEnd();
+	PendingCreateSettings.RoomName = PendingCreateSettings.RoomName.TrimStartAndEnd();
+	PendingCreateSettings.MaxConnections = FMath::Clamp(PendingCreateSettings.MaxConnections, 1, 4);
+
+	if (PendingCreateSettings.ProductId.IsEmpty())
+	{
+		FailCreate(TEXT("ProductId must not be empty."));
+		return;
+	}
+
+	if (SessionInterface->GetNamedSession(NAME_GameSession))
+	{
+		Operation = EOperation::Destroying;
+		bCreateAfterDestroy = true;
+		if (!SessionInterface->DestroySession(NAME_GameSession))
+		{
+			bCreateAfterDestroy = false;
+			Operation = EOperation::None;
+			FailCreate(TEXT("Could not destroy the existing session before creation."));
+		}
+		return;
+	}
+
+	BeginCreate(PendingCreateSettings);
+}
+
+void UPDSessionSubsystem::FindSessions(const FString& ProductId, const int32 MaxResults)
+{
+	if (Operation != EOperation::None || !SessionInterface.IsValid() || !GetLocalPlayer())
+	{
+		OnFindComplete.Broadcast(false, {});
+		return;
+	}
+
+	PendingSearchProductId = ProductId.TrimStartAndEnd();
+	if (PendingSearchProductId.IsEmpty())
+	{
+		OnFindComplete.Broadcast(false, {});
+		return;
+	}
+
+	ActiveSearch = MakeShared<FOnlineSessionSearch>();
+	ActiveSearch->MaxSearchResults = FMath::Clamp(MaxResults, 1, 100);
+	ActiveSearch->bIsLanQuery = false;
+	ActiveSearch->QuerySettings.Set(SEARCH_LOBBIES, true, EOnlineComparisonOp::Equals);
+
+	Operation = EOperation::Finding;
+	if (!SessionInterface->FindSessions(GetLocalPlayer()->GetControllerId(), ActiveSearch.ToSharedRef()))
+	{
+		Operation = EOperation::None;
+		OnFindComplete.Broadcast(false, {});
+	}
+}
+
+void UPDSessionSubsystem::JoinSession(const FBlueprintSessionResult& SessionResult)
+{
+	if (Operation != EOperation::None)
+	{
+		FailJoin(TEXT("Another session operation is already in progress."));
+		return;
+	}
+
+	if (!SessionInterface.IsValid() || !GetLocalPlayer())
+	{
+		FailJoin(TEXT("Online session interface or local player is unavailable."));
+		return;
+	}
+
+	if (!SessionResult.OnlineResult.IsValid())
+	{
+		FailJoin(TEXT("The selected session result is invalid or expired."));
+		return;
+	}
+
+	if (SessionResult.OnlineResult.Session.NumOpenPublicConnections <= 0)
+	{
+		FailJoin(TEXT("The session is full."));
+		return;
+	}
+
+	PendingJoinResult = SessionResult;
+	if (SessionInterface->GetNamedSession(NAME_GameSession))
+	{
+		Operation = EOperation::Destroying;
+		bJoinAfterDestroy = true;
+		if (!SessionInterface->DestroySession(NAME_GameSession))
+		{
+			bJoinAfterDestroy = false;
+			Operation = EOperation::None;
+			FailJoin(TEXT("Could not leave the existing session before joining."));
+		}
+		return;
+	}
+
+	Operation = EOperation::Joining;
+	if (!SessionInterface->JoinSession(GetLocalPlayer()->GetControllerId(), NAME_GameSession, SessionResult.OnlineResult))
+	{
+		Operation = EOperation::None;
+		FailJoin(TEXT("JoinSession was rejected immediately by the online subsystem."));
+	}
+}
+
+void UPDSessionSubsystem::DestroySession()
+{
+	if (Operation != EOperation::None)
+	{
+		OnDestroyComplete.Broadcast(false, TEXT("Another session operation is already in progress."));
+		return;
+	}
+
+	if (!SessionInterface.IsValid())
+	{
+		OnDestroyComplete.Broadcast(false, TEXT("Online session interface is unavailable."));
+		return;
+	}
+
+	if (!SessionInterface->GetNamedSession(NAME_GameSession))
+	{
+		OnDestroyComplete.Broadcast(true, FString());
+		return;
+	}
+
+	Operation = EOperation::Destroying;
+	if (!SessionInterface->DestroySession(NAME_GameSession))
+	{
+		Operation = EOperation::None;
+		OnDestroyComplete.Broadcast(false, TEXT("DestroySession was rejected immediately by the online subsystem."));
+	}
+}
+
+bool UPDSessionSubsystem::IsOperationInProgress() const
+{
+	return Operation != EOperation::None;
+}
+
+bool UPDSessionSubsystem::IsCurrentSessionFull() const
+{
+	const FNamedOnlineSession* Session = SessionInterface.IsValid()
+		? SessionInterface->GetNamedSession(NAME_GameSession)
+		: nullptr;
+	return Session && Session->NumOpenPublicConnections <= 0;
+}
+
+bool UPDSessionSubsystem::HasActiveSession() const
+{
+	return SessionInterface.IsValid() && SessionInterface->GetNamedSession(NAME_GameSession) != nullptr;
+}
+
+void UPDSessionSubsystem::BeginCreate(const FPDSessionSettings& Settings)
+{
+	FOnlineSessionSettings OnlineSettings;
+	OnlineSettings.bIsLANMatch = Settings.bIsLANMatch;
+	OnlineSettings.NumPublicConnections = Settings.MaxConnections;
+	OnlineSettings.bAllowJoinInProgress = Settings.bAllowJoinInProgress;
+	OnlineSettings.bAllowInvites = true;
+	OnlineSettings.bShouldAdvertise = true;
+	OnlineSettings.bUsesPresence = true;
+	OnlineSettings.bAllowJoinViaPresence = true;
+	OnlineSettings.bAllowJoinViaPresenceFriendsOnly = false;
+	OnlineSettings.bUseLobbiesIfAvailable = Settings.bUseLobbiesIfAvailable;
+	OnlineSettings.Set(PDSessionKeys::ProductId, Settings.ProductId, EOnlineDataAdvertisementType::ViaOnlineServiceAndPing);
+	OnlineSettings.Set(PDSessionKeys::Visibility, static_cast<int32>(Settings.Visibility), EOnlineDataAdvertisementType::ViaOnlineServiceAndPing);
+	OnlineSettings.Set(
+		PDSessionKeys::RoomName,
+		FString::Printf(TEXT("B64:%s"), *FBase64::Encode(Settings.RoomName)),
+		EOnlineDataAdvertisementType::ViaOnlineServiceAndPing);
+
+	Operation = EOperation::Creating;
+	if (!SessionInterface->CreateSession(GetLocalPlayer()->GetControllerId(), NAME_GameSession, OnlineSettings))
+	{
+		Operation = EOperation::None;
+		FailCreate(TEXT("CreateSession was rejected immediately by the online subsystem."));
+	}
+}
+
+void UPDSessionSubsystem::HandleCreateComplete(FName, const bool bSuccess)
+{
+	Operation = EOperation::None;
+	OnCreateComplete.Broadcast(bSuccess, bSuccess ? FString() : TEXT("The online subsystem failed to create the session."));
+}
+
+void UPDSessionSubsystem::HandleJoinComplete(FName SessionName, const EOnJoinSessionCompleteResult::Type Result)
+{
+	Operation = EOperation::None;
+
+	FString ConnectString;
+	if (Result == EOnJoinSessionCompleteResult::Success && SessionInterface->GetResolvedConnectString(SessionName, ConnectString))
+	{
+		OnJoinComplete.Broadcast(true, ConnectString);
+		return;
+	}
+
+	const FString Error = Result == EOnJoinSessionCompleteResult::SessionIsFull
+		? TEXT("The session is full.")
+		: TEXT("Unable to resolve or join the session.");
+	FailJoin(Error);
+}
+
+void UPDSessionSubsystem::HandleDestroyComplete(FName, const bool bSuccess)
+{
+	Operation = EOperation::None;
+
+	if (bCreateAfterDestroy)
+	{
+		bCreateAfterDestroy = false;
+		if (bSuccess)
+		{
+			BeginCreate(PendingCreateSettings);
+		}
+		else
+		{
+			FailCreate(TEXT("Could not destroy the existing session before creation."));
+		}
+		return;
+	}
+
+	if (bJoinAfterDestroy)
+	{
+		bJoinAfterDestroy = false;
+		if (bSuccess)
+		{
+			JoinSession(PendingJoinResult);
+		}
+		else
+		{
+			FailJoin(TEXT("Could not leave the existing session before joining."));
+		}
+		return;
+	}
+
+	OnDestroyComplete.Broadcast(bSuccess, bSuccess ? FString() : TEXT("The online subsystem failed to destroy the session."));
+}
+
+void UPDSessionSubsystem::HandleFindComplete(const bool bSuccess)
+{
+	Operation = EOperation::None;
+	TArray<FPDSessionEntry> Entries;
+
+	if (bSuccess && ActiveSearch.IsValid())
+	{
+		for (const FOnlineSessionSearchResult& Result : ActiveSearch->SearchResults)
+		{
+			FString ProductId;
+			int32 VisibilityValue = INDEX_NONE;
+			if (!Result.IsValid()
+				|| !Result.Session.SessionSettings.Get(PDSessionKeys::ProductId, ProductId)
+				|| ProductId != PendingSearchProductId
+				|| !Result.Session.SessionSettings.Get(PDSessionKeys::Visibility, VisibilityValue)
+				|| (VisibilityValue != static_cast<int32>(EPDSessionVisibility::Public)
+					&& VisibilityValue != static_cast<int32>(EPDSessionVisibility::PasswordProtected)))
+			{
+				continue;
+			}
+
+			FPDSessionEntry& Entry = Entries.AddDefaulted_GetRef();
+			FString EncodedRoomName;
+			Result.Session.SessionSettings.Get(PDSessionKeys::RoomName, EncodedRoomName);
+			Entry.RoomName = EncodedRoomName.StartsWith(TEXT("B64:"))
+				&& FBase64::Decode(EncodedRoomName.RightChop(4), Entry.RoomName)
+				? Entry.RoomName
+				: EncodedRoomName;
+			if (Entry.RoomName.IsEmpty())
+			{
+				Entry.RoomName = Result.Session.OwningUserName;
+			}
+
+			Entry.HostName = Result.Session.OwningUserName;
+			Entry.MaxPlayers = Result.Session.SessionSettings.NumPublicConnections;
+			Entry.CurrentPlayers = FMath::Clamp(Entry.MaxPlayers - Result.Session.NumOpenPublicConnections, 0, Entry.MaxPlayers);
+			Entry.PingInMs = Result.PingInMs;
+			Entry.Visibility = static_cast<EPDSessionVisibility>(VisibilityValue);
+			Entry.bRequiresPassword = Entry.Visibility == EPDSessionVisibility::PasswordProtected;
+			Entry.SessionResult.OnlineResult = Result;
+		}
+	}
+
+	ActiveSearch.Reset();
+	OnFindComplete.Broadcast(bSuccess, Entries);
+}
+
+void UPDSessionSubsystem::FailCreate(const FString& Error)
+{
+	OnCreateComplete.Broadcast(false, Error);
+}
+
+void UPDSessionSubsystem::FailJoin(const FString& Error)
+{
+	OnJoinComplete.Broadcast(false, Error);
+}
+
+ULocalPlayer* UPDSessionSubsystem::GetLocalPlayer() const
+{
+	return GetGameInstance() ? GetGameInstance()->GetFirstGamePlayer() : nullptr;
+}

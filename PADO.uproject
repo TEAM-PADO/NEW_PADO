@@ -107,6 +107,10 @@
       ]
     },
     {
+      "Name": "OnlineSubsystemSteam",
+      "Enabled": true
+    },
+    {
       "Name": "PoseSearch",
       "Enabled": true
     },
