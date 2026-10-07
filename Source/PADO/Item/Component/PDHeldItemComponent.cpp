@@ -1,0 +1,532 @@
+#include "PADO/Item/Component/PDHeldItemComponent.h"
+
+#include "AbilitySystemComponent.h"
+#include "AbilitySystemGlobals.h"
+#include "Components/SceneComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "GameFramework/Actor.h"
+#include "Net/UnrealNetwork.h"
+#include "PADO/AbilitySystem/Ability/PDGA_Base.h"
+#include "PADO/AbilitySystem/Definition/PDSingleActionDefinition.h"
+#include "PADO/AbilitySystem/Tag/PDAbilityGameplayTags.h"
+#include "PADO/Item/Component/PDWeaponMagazineComponent.h"
+#include "PADO/Item/Definition/PDItemDefinition.h"
+#include "PADO/Item/Interface/PDReloadableItem.h"
+#include "PADO/Item/PDWorldItemActor.h"
+#include "TimerManager.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogPDHeldItemComponent, Log, All);
+
+UPDHeldItemComponent::UPDHeldItemComponent()
+{
+	SetIsReplicatedByDefault(true);
+}
+
+bool UPDHeldItemComponent::ConfigureAttachment(
+	USceneComponent* NewAttachmentComponent,
+	FName NewHandSocketName)
+{
+	if (IsValid(HeldItem) || !IsValid(NewAttachmentComponent) ||
+		NewAttachmentComponent->GetOwner() != GetOwner() ||
+		NewHandSocketName.IsNone() ||
+		!NewAttachmentComponent->DoesSocketExist(NewHandSocketName))
+	{
+		return false;
+	}
+
+	RuntimeAttachmentComponent = NewAttachmentComponent;
+	HandSocketName = NewHandSocketName;
+	return true;
+}
+
+void UPDHeldItemComponent::TryDropHeldItem()
+{
+	AActor* Holder = GetOwner();
+	if (!Holder || AreHandsBlocked())
+	{
+		return;
+	}
+
+	if (Holder->HasAuthority())
+	{
+		DropHeldItemUsingSettings(FVector::ZeroVector);
+	}
+	else
+	{
+		ServerDropHeldItem();
+	}
+}
+
+bool UPDHeldItemComponent::DropHeldItemUsingSettings(
+	FVector AdditionalImpulse)
+{
+	AActor* Holder = GetOwner();
+	if (!Holder || !Holder->HasAuthority() || !HasHeldItem())
+	{
+		return false;
+	}
+
+	return DropHeldItem(
+		MakeDropTransform(),
+		Holder->GetActorForwardVector() * DropForwardImpulse +
+			AdditionalImpulse);
+}
+
+bool UPDHeldItemComponent::TryPickUp(APDWorldItemActor* Item)
+{
+	AActor* Holder = GetOwner();
+	if (!Holder || !Holder->HasAuthority() || !CanPickUpItem(Item))
+	{
+		return false;
+	}
+
+	const FName AttachSocket =
+		ResolveHolderSocketName(Item->GetItemDefinition());
+	USceneComponent* AttachComponent = ResolveAttachmentComponent(AttachSocket);
+	if (!AttachComponent || !AttachComponent->DoesSocketExist(AttachSocket))
+	{
+		return false;
+	}
+
+	if (!Item->EnterHeldState(Holder, AttachComponent, AttachSocket))
+	{
+		return false;
+	}
+
+	HeldItem = Item;
+	Holder->ForceNetUpdate();
+	BroadcastHeldItemChanged();
+	return true;
+}
+
+bool UPDHeldItemComponent::CanPickUpItem(const APDWorldItemActor* Item) const
+{
+	return GetOwner() &&
+		!IsValid(HeldItem) &&
+		IsValid(Item) &&
+		Item->CanBePickedUp() &&
+		!AreHandsBlocked();
+}
+
+bool UPDHeldItemComponent::DropHeldItem(
+	const FTransform& DropTransform,
+	FVector DropImpulse)
+{
+	AActor* Holder = GetOwner();
+	if (!Holder || !Holder->HasAuthority() || !IsValid(HeldItem))
+	{
+		return false;
+	}
+
+	if (!HeldItem->ExitHeldState(DropTransform, DropImpulse))
+	{
+		return false;
+	}
+
+	HeldItem = nullptr;
+	Holder->ForceNetUpdate();
+	BroadcastHeldItemChanged();
+	return true;
+}
+
+bool UPDHeldItemComponent::PressHeldItemUse()
+{
+	if (InputPressedItem.IsValid() || !IsValid(HeldItem))
+	{
+		return false;
+	}
+
+	InputPressedItem = HeldItem;
+	if (!SendShot(HeldItem))
+	{
+		InputPressedItem = nullptr;
+		InputPressedAbilityHandle = FGameplayAbilitySpecHandle();
+		return false;
+	}
+
+	// 자동 발사는 누르고 있는 동안 활성화를 다시 연다. 한 발이 한 활성화라서
+	// 발사마다 예측 ID가 생기고 연출과 반동을 그 단위로 걸 수 있다.
+	const float FireInterval = ResolveAutomaticFireInterval(HeldItem);
+	if (UWorld* World = GetWorld(); World && FireInterval > 0.0f)
+	{
+		World->GetTimerManager().SetTimer(
+			AutomaticFireTimerHandle,
+			this,
+			&UPDHeldItemComponent::HandleAutomaticFire,
+			FireInterval,
+			true);
+	}
+
+	return true;
+}
+
+bool UPDHeldItemComponent::ReleaseHeldItemUse()
+{
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(AutomaticFireTimerHandle);
+	}
+	else
+	{
+		AutomaticFireTimerHandle.Invalidate();
+	}
+
+	APDWorldItemActor* PressedItem = InputPressedItem.Get();
+	const FGameplayAbilitySpecHandle PressedHandle = InputPressedAbilityHandle;
+	InputPressedItem = nullptr;
+	InputPressedAbilityHandle = FGameplayAbilitySpecHandle();
+	return IsValid(PressedItem) && PressedItem->ReleaseUse(PressedHandle);
+}
+
+void UPDHeldItemComponent::HandleAutomaticFire()
+{
+	APDWorldItemActor* PressedItem = InputPressedItem.Get();
+
+	// 발사 중에 아이템을 놓거나 바꿨으면 멈춘다.
+	if (!IsValid(PressedItem) || PressedItem != HeldItem)
+	{
+		ReleaseHeldItemUse();
+		return;
+	}
+
+	SendShot(PressedItem);
+}
+
+bool UPDHeldItemComponent::SendShot(APDWorldItemActor* Item)
+{
+	if (!IsValid(Item) || !Item->PressUse(InputPressedAbilityHandle))
+	{
+		return false;
+	}
+
+	// 이 머신에서 실제로 활성화된 발이다. 서버가 나중에 거부할 수는 있지만,
+	// 반동이 실제 발사보다 앞서 나가지는 않는다. Fire Action은 Press가 방아쇠를
+	// 당긴 것일 뿐이라 발을 Action이 직접 알린다.
+	if (DoesPressFireShot(Item))
+	{
+		NotifyLocalShotFired(Item);
+	}
+	return true;
+}
+
+bool UPDHeldItemComponent::DoesPressFireShot(const APDWorldItemActor* Item) const
+{
+	const UPDItemDefinition* Definition =
+		IsValid(Item) ? Item->GetItemDefinition() : nullptr;
+	const UPDAbilityDefinition* UseAction = Definition
+		? Definition->UseAction.Get()
+		: nullptr;
+	const TSubclassOf<UPDGA_Base> AbilityClass = UseAction
+		? UseAction->GetAbilityClass()
+		: nullptr;
+	const UPDGA_Base* AbilityCDO = AbilityClass
+		? AbilityClass->GetDefaultObject<UPDGA_Base>()
+		: nullptr;
+	return !AbilityCDO || !AbilityCDO->UsesLocalTriggerInput();
+}
+
+void UPDHeldItemComponent::NotifyLocalShotFired(APDWorldItemActor* Item)
+{
+	OnLocalShotFired.Broadcast(Item);
+}
+
+float UPDHeldItemComponent::ResolveAutomaticFireInterval(
+	const APDWorldItemActor* Item) const
+{
+	const UPDItemDefinition* Definition =
+		IsValid(Item) ? Item->GetItemDefinition() : nullptr;
+	const UPDSingleActionDefinition* SingleAction = Definition
+		? Cast<UPDSingleActionDefinition>(Definition->UseAction)
+		: nullptr;
+	return SingleAction ? SingleAction->GetAutomaticFireInterval() : 0.0f;
+}
+
+bool UPDHeldItemComponent::TryReloadHeldItem()
+{
+	return TryReloadHeldItemWithAmmo(FGameplayTag());
+}
+
+bool UPDHeldItemComponent::TryReloadHeldItemWithAmmo(FGameplayTag AmmoItemId)
+{
+	AActor* Holder = GetOwner();
+	if (!Holder || !HasHeldItem() || AreHandsBlocked())
+	{
+		return false;
+	}
+
+	if (Holder->HasAuthority())
+	{
+		return ReloadHeldItemAuthority(AmmoItemId);
+	}
+
+	// 쏘던 중이면 이 순간 스스로 멈춘다. 서버는 이 요청보다 먼저 보낸 발을 먼저
+	// 처리하고 재장전한다. 예측으로 봐도 안 되는 요청은 보내지 않는다.
+	if (UPDWeaponMagazineComponent* Magazine = HeldItem->GetMagazineComponent())
+	{
+		if (!Magazine->CanRequestReload(AmmoItemId))
+		{
+			return false;
+		}
+
+		Magazine->MarkReloadRequested();
+		ReloadRequestedItem = HeldItem;
+	}
+
+	ServerReloadHeldItem(AmmoItemId);
+	return true;
+}
+
+bool UPDHeldItemComponent::CancelHeldItemReload()
+{
+	const AActor* Holder = GetOwner();
+	APDWorldItemActor* Item = GetHeldItem();
+	UPDWeaponMagazineComponent* Magazine =
+		Item ? Item->GetMagazineComponent() : nullptr;
+	return Holder && Holder->HasAuthority() && Magazine &&
+		Magazine->CancelReload();
+}
+
+bool UPDHeldItemComponent::UseHeldItemWithTarget(AActor* TargetActor)
+{
+	return GetOwner() && GetOwner()->HasAuthority() &&
+		IsValid(HeldItem) &&
+		HeldItem->ActivateUseWithTarget(TargetActor);
+}
+
+APDWorldItemActor* UPDHeldItemComponent::GetHeldItem() const
+{
+	// 파괴가 예약된 아이템이 GC 전까지 손에 남은 것처럼 보이지 않게 유효성까지 확인한다.
+	return IsValid(HeldItem) ? HeldItem.Get() : nullptr;
+}
+
+bool UPDHeldItemComponent::HasHeldItem() const
+{
+	return GetHeldItem() != nullptr;
+}
+
+USceneComponent* UPDHeldItemComponent::GetAttachmentComponent() const
+{
+	return ResolveAttachmentComponent(HandSocketName);
+}
+
+FName UPDHeldItemComponent::GetHandSocketName() const
+{
+	return HandSocketName;
+}
+
+FName UPDHeldItemComponent::ResolveHolderSocketName(
+	const UPDItemDefinition* ItemDefinition) const
+{
+	const FName SocketOverride = IsValid(ItemDefinition)
+		? ItemDefinition->Presentation.HolderSocketNameOverride
+		: NAME_None;
+	return SocketOverride.IsNone() ? HandSocketName : SocketOverride;
+}
+
+USceneComponent* UPDHeldItemComponent::GetAttachmentComponentForItem(
+	const UPDItemDefinition* ItemDefinition) const
+{
+	return ResolveAttachmentComponent(ResolveHolderSocketName(ItemDefinition));
+}
+
+void UPDHeldItemComponent::BeginPlay()
+{
+	Super::BeginPlay();
+
+	RuntimeAttachmentComponent = ResolveAttachmentComponent(HandSocketName);
+	if (!RuntimeAttachmentComponent || HandSocketName.IsNone() ||
+		!RuntimeAttachmentComponent->DoesSocketExist(HandSocketName))
+	{
+		UE_LOG(
+			LogPDHeldItemComponent,
+			Warning,
+			TEXT("Holder '%s'에서 Hand 소켓 '%s'를 제공하는 Attachment Component를 찾지 못했습니다."),
+			*GetNameSafe(GetOwner()),
+			*HandSocketName.ToString());
+	}
+}
+
+void UPDHeldItemComponent::EndPlay(
+	const EEndPlayReason::Type EndPlayReason)
+{
+	if (GetOwner() && GetOwner()->HasAuthority() && IsValid(HeldItem))
+	{
+		HeldItem->ExitHeldState(HeldItem->GetActorTransform(), FVector::ZeroVector);
+		HeldItem = nullptr;
+	}
+
+	Super::EndPlay(EndPlayReason);
+}
+
+void UPDHeldItemComponent::GetLifetimeReplicatedProps(
+	TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+
+	DOREPLIFETIME(UPDHeldItemComponent, HeldItem);
+}
+
+void UPDHeldItemComponent::OnRep_HeldItem()
+{
+	if (IsValid(HeldItem))
+	{
+		// RuntimeState와 HeldItem은 서로 다른 Actor/Component에서 복제되므로
+		// 어느 쪽 RepNotify가 먼저 와도 클라이언트 부착을 다시 맞춘다.
+		HeldItem->RefreshReplicatedAttachment();
+	}
+	BroadcastHeldItemChanged();
+}
+
+void UPDHeldItemComponent::ServerDropHeldItem_Implementation()
+{
+	if (!AreHandsBlocked())
+	{
+		DropHeldItemUsingSettings(FVector::ZeroVector);
+	}
+}
+
+void UPDHeldItemComponent::ServerReloadHeldItem_Implementation(FGameplayTag AmmoItemId)
+{
+	if (AreHandsBlocked() || !ReloadHeldItemAuthority(AmmoItemId))
+	{
+		ClientRejectReload();
+	}
+}
+
+void UPDHeldItemComponent::ClientRejectReload_Implementation()
+{
+	APDWorldItemActor* Item = ReloadRequestedItem.Get();
+	ReloadRequestedItem = nullptr;
+	if (UPDWeaponMagazineComponent* Magazine =
+		IsValid(Item) ? Item->GetMagazineComponent() : nullptr)
+	{
+		Magazine->ClearReloadRequest();
+	}
+}
+
+USceneComponent* UPDHeldItemComponent::ResolveAttachmentComponent(
+	FName SocketName) const
+{
+	if (SocketName.IsNone())
+	{
+		return nullptr;
+	}
+
+	// 아이템이 소켓을 덮어쓰면 캐시된 컴포넌트가 그 소켓을 갖고 있지 않을 수 있다.
+	if (IsValid(RuntimeAttachmentComponent) &&
+		RuntimeAttachmentComponent->DoesSocketExist(SocketName))
+	{
+		return RuntimeAttachmentComponent;
+	}
+
+	AActor* Holder = GetOwner();
+	if (!Holder)
+	{
+		return nullptr;
+	}
+
+	if (USceneComponent* ExplicitComponent =
+		Cast<USceneComponent>(AttachmentComponent.GetComponent(Holder)))
+	{
+		// 비어 있는 FComponentReference는 Owner의 RootComponent를 반환할 수 있다.
+		// 실제 소켓을 제공할 때만 명시적 설정으로 채택한다.
+		if (ExplicitComponent->DoesSocketExist(SocketName))
+		{
+			return ExplicitComponent;
+		}
+	}
+
+	// 별도 Configure 호출 없이 컴포넌트만 붙여도 동작하도록, 같은 이름의
+	// 소켓을 가진 SkeletalMesh를 우선 탐색한다.
+	TInlineComponentArray<USkeletalMeshComponent*> SkeletalMeshes(Holder);
+	for (USkeletalMeshComponent* SkeletalMesh : SkeletalMeshes)
+	{
+		if (IsValid(SkeletalMesh) && SkeletalMesh->DoesSocketExist(SocketName))
+		{
+			return SkeletalMesh;
+		}
+	}
+
+	TInlineComponentArray<USceneComponent*> SceneComponents(Holder);
+	for (USceneComponent* SceneComponent : SceneComponents)
+	{
+		if (IsValid(SceneComponent) &&
+			SceneComponent->DoesSocketExist(SocketName))
+		{
+			return SceneComponent;
+		}
+	}
+
+	return nullptr;
+}
+
+FTransform UPDHeldItemComponent::MakeDropTransform() const
+{
+	const AActor* Holder = GetOwner();
+	if (!Holder)
+	{
+		return FTransform::Identity;
+	}
+
+	const FVector DropLocation = Holder->GetActorLocation() +
+		Holder->GetActorForwardVector() * DropForwardDistance +
+		FVector::UpVector * DropHeightOffset;
+	return FTransform(Holder->GetActorRotation(), DropLocation);
+}
+
+bool UPDHeldItemComponent::ClearHeldItemForDestruction(
+	APDWorldItemActor* Item)
+{
+	AActor* Holder = GetOwner();
+	if (!Holder || !Holder->HasAuthority() || !IsValid(Item) ||
+		HeldItem != Item)
+	{
+		return false;
+	}
+
+	if (InputPressedItem.Get() == Item)
+	{
+		InputPressedItem = nullptr;
+		InputPressedAbilityHandle = FGameplayAbilitySpecHandle();
+	}
+
+	if (!Item->ExitHeldState(Item->GetActorTransform(), FVector::ZeroVector, true))
+	{
+		UE_LOG(
+			LogPDHeldItemComponent,
+			Warning,
+			TEXT("파괴되는 Item '%s'의 Held 상태 정리에 실패했지만 Holder 참조는 제거합니다."),
+			*GetNameSafe(Item));
+	}
+
+	HeldItem = nullptr;
+	Holder->ForceNetUpdate();
+	BroadcastHeldItemChanged();
+	return true;
+}
+
+bool UPDHeldItemComponent::ReloadHeldItemAuthority(FGameplayTag AmmoItemId)
+{
+	AActor* Holder = GetOwner();
+	APDWorldItemActor* Item = GetHeldItem();
+	if (!Holder || !Holder->HasAuthority() || !Item ||
+		!Item->GetClass()->ImplementsInterface(UPDReloadableItem::StaticClass()))
+	{
+		return false;
+	}
+
+	return IPDReloadableItem::Execute_TryStartReload(Item, Holder, AmmoItemId);
+}
+
+void UPDHeldItemComponent::BroadcastHeldItemChanged()
+{
+	OnHeldItemChanged.Broadcast(HeldItem);
+}
+
+bool UPDHeldItemComponent::AreHandsBlocked() const
+{
+	const UAbilitySystemComponent* AbilitySystem =
+		UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(GetOwner());
+	return AbilitySystem &&
+		AbilitySystem->HasMatchingGameplayTag(TAG_PD_State_HandsBlocked);
+}

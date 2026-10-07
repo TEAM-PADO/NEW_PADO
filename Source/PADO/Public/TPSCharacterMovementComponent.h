@@ -52,6 +52,17 @@ public:
 	UFUNCTION(BlueprintPure, Category = "TPS|Movement")
 	bool IsAiming() const { return bWantsToAim; }
 
+	/**
+	 * Speed effects applied by others, such as slow or haste, as a multiplier on every
+	 * intent speed. 1 means unchanged. The server drives it through replicated state,
+	 * so it is not part of the predicted move data.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "TPS|Movement")
+	void SetExternalSpeedScale(float NewScale);
+
+	UFUNCTION(BlueprintPure, Category = "TPS|Movement")
+	float GetExternalSpeedScale() const { return ExternalSpeedScale; }
+
 	virtual float GetMaxSpeed() const override;
 	virtual FNetworkPredictionData_Client* GetPredictionData_Client() const override;
 	virtual void UpdateFromCompressedFlags(uint8 Flags) override;
@@ -71,6 +82,10 @@ private:
 	bool bWantsToWalk = false;
 	bool bWantsToSprint = false;
 	bool bWantsToAim = false;
+	float ExternalSpeedScale = 1.f;
+
+	/** Speed chosen by the predicted intents, before external effects. */
+	float GetIntentSpeed() const;
 
 	/** Owner predicts through saved moves; only simulated proxies receive this state. */
 	UPROPERTY(ReplicatedUsing = OnRep_MovementIntent)

@@ -114,20 +114,30 @@ float UTPSCharacterMovementComponent::GetMaxSpeed() const
 		return Super::GetMaxSpeed();
 	}
 
+	return FMath::Max(0.f, GetIntentSpeed() * ExternalSpeedScale);
+}
+
+float UTPSCharacterMovementComponent::GetIntentSpeed() const
+{
 	// Keep the engine's native crouch speed and its airborne behavior.
 	if (IsMovingOnGround() && IsCrouching())
 	{
-		return FMath::Max(0.f, MaxWalkSpeedCrouched);
+		return MaxWalkSpeedCrouched;
 	}
 	if (bWantsToAim)
 	{
-		return FMath::Max(0.f, bWantsToWalk ? FMath::Min(WalkingSpeed, AimingSpeed) : AimingSpeed);
+		return bWantsToWalk ? FMath::Min(WalkingSpeed, AimingSpeed) : AimingSpeed;
 	}
 	if (bWantsToWalk)
 	{
-		return FMath::Max(0.f, WalkingSpeed);
+		return WalkingSpeed;
 	}
-	return FMath::Max(0.f, IsSprinting() ? SprintingSpeed : RunningSpeed);
+	return IsSprinting() ? SprintingSpeed : RunningSpeed;
+}
+
+void UTPSCharacterMovementComponent::SetExternalSpeedScale(float NewScale)
+{
+	ExternalSpeedScale = FMath::IsFinite(NewScale) ? FMath::Max(0.f, NewScale) : 1.f;
 }
 
 FNetworkPredictionData_Client* UTPSCharacterMovementComponent::GetPredictionData_Client() const
