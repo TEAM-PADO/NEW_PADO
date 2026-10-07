@@ -18,6 +18,10 @@
 #include "UI/Settings/Widget/PDKeyCaptureWidget.h"
 #include "UI/Settings/Widget/PDSettingsPanelWidget.h"
 #include "Widgets/CommonActivatableWidgetContainer.h"
+#include "Blueprint/WidgetTree.h"
+#include "CommonTextBlock.h"
+#include "Components/HorizontalBox.h"
+#include "UI/PDUISubsystem.h"
 
 UPDSettingsScreenWidget::UPDSettingsScreenWidget(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
@@ -59,6 +63,14 @@ void UPDSettingsScreenWidget::NativeOnInitialized()
 	Button_Defaults->OnClicked().AddUObject(this, &ThisClass::HandleDefaultsClicked);
 	Button_Cancel->OnClicked().AddUObject(this, &ThisClass::RequestClose);
 	Button_Apply->OnClicked().AddUObject(this, &ThisClass::HandleApplyClicked);
+	if (Button_MainMenu)
+	{
+		Button_MainMenu->OnClicked().AddWeakLambda(this, [this] { RequestGameExit(false); });
+	}
+	if (Button_QuitGame)
+	{
+		Button_QuitGame->OnClicked().AddWeakLambda(this, [this] { RequestGameExit(true); });
+	}
 
 	const INotifyFieldValueChanged::FFieldValueChangedDelegate FieldChangedDelegate =
 		INotifyFieldValueChanged::FFieldValueChangedDelegate::CreateUObject(this, &ThisClass::HandleViewModelFieldChanged);
@@ -69,6 +81,7 @@ void UPDSettingsScreenWidget::NativeOnInitialized()
 void UPDSettingsScreenWidget::NativePreConstruct()
 {
 	Super::NativePreConstruct();
+	RefreshGameMenu();
 	UPDUITheme::Apply(this);
 	if (UPDUITheme::Get()->AccentButtonStyle && Button_Apply)
 		Button_Apply->SetStyle(UPDUITheme::Get()->AccentButtonStyle);
@@ -104,6 +117,7 @@ void UPDSettingsScreenWidget::NativeOnActivated()
 {
 	// 초점 대상이 현재 탭을 따르므로 활성화 처리 전에 값과 탭을 맞춘다.
 	SettingsViewModel->ReloadValues();
+	RefreshGameMenu();
 	TabList_Settings->SelectTabByID(GetTabId(EPDSettingsTab::General), true);
 	RefreshButtons();
 
@@ -223,6 +237,62 @@ void UPDSettingsScreenWidget::CloseScreen()
 {
 	SettingsViewModel->Revert();
 	DeactivateWidget();
+}
+
+void UPDSettingsScreenWidget::RefreshGameMenu()
+{
+	const ULocalPlayer* Player = GetOwningLocalPlayer();
+	const UPDUISubsystem* UI = Player ? Player->GetSubsystem<UPDUISubsystem>() : nullptr;
+	const bool bGameMenu = !IsDesignTime() && UI && UI->IsGameplayWorld();
+	if (HBox_GameActions)
+	{
+		HBox_GameActions->SetVisibility(bGameMenu ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+	}
+	if (Button_MainMenu)
+	{
+		Button_MainMenu->SetButtonText(PDSettingsText::Get(TEXT("GameMenu.MainMenu")));
+	}
+	if (Button_QuitGame)
+	{
+		Button_QuitGame->SetButtonText(PDSettingsText::Get(TEXT("GameMenu.Quit")));
+	}
+	if (auto* Hint = Cast<UCommonTextBlock>(WidgetTree->FindWidget(TEXT("Text_BackHint"))))
+	{
+		Hint->SetText(PDSettingsText::Get(bGameMenu ? TEXT("GameMenu.Resume") : TEXT("Input.Back")));
+	}
+}
+
+void UPDSettingsScreenWidget::RequestGameExit(bool bQuitApplication)
+{
+	ULocalPlayer* Player = GetOwningLocalPlayer();
+	UPDUISubsystem* UI = Player ? Player->GetSubsystem<UPDUISubsystem>() : nullptr;
+	if (!UI || !UI->IsGameplayWorld() || !ConfirmDialogClass || Stack_Dialogs->GetActiveWidget())
+	{
+		return;
+	}
+	const bool bCanExit = UI->CanRequestGameExit();
+	FPDConfirmDialogArgs Args;
+	Args.Title = PDSettingsText::Get(bQuitApplication ? TEXT("GameMenu.Quit") : TEXT("GameMenu.MainMenu"));
+	Args.Body = PDSettingsText::Get(!bCanExit ? TEXT("GameMenu.ExitUnavailable") :
+		(SettingsViewModel->HasPendingChanges() ? TEXT("GameMenu.ExitUnsaved") : TEXT("GameMenu.ExitConfirm")));
+	Args.ConfirmText = PDSettingsText::Get(bCanExit ? TEXT("GameMenu.ExitProceed") : TEXT("GameMenu.Close"));
+	Args.CancelText = PDSettingsText::Get(PDSettingsText::Key::DialogCancel);
+	Args.OnClosed = [WeakThis = TWeakObjectPtr<ThisClass>(this), bQuitApplication, bCanExit](EPDConfirmDialogResult Result)
+	{
+		ThisClass* Screen = WeakThis.Get();
+		if (!Screen || !bCanExit || Result != EPDConfirmDialogResult::Confirmed)
+		{
+			return;
+		}
+		ULocalPlayer* Owner = Screen->GetOwningLocalPlayer();
+		UPDUISubsystem* OwnerUI = Owner ? Owner->GetSubsystem<UPDUISubsystem>() : nullptr;
+		if (OwnerUI && OwnerUI->CanRequestGameExit())
+		{
+			Screen->SettingsViewModel->Revert();
+			OwnerUI->RequestGameExit(bQuitApplication);
+		}
+	};
+	ShowConfirmDialog(MoveTemp(Args));
 }
 
 void UPDSettingsScreenWidget::ShowConfirmDialog(FPDConfirmDialogArgs Args)

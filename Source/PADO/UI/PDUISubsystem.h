@@ -10,6 +10,9 @@ class UCommonActivatableWidget;
 class UInputMappingContext;
 class UPDPrimaryLayoutWidget;
 class UPDViewModelBase;
+class IInputProcessor;
+
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDGameExitRequested, bool, bQuitApplication);
 
 /**
  * Entry point of the UI for one local player.
@@ -31,6 +34,18 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "PADO|UI")
 	void RemoveWidget(UCommonActivatableWidget* Widget);
+
+	/** Opens settings on the gameplay menu layer; existing menus keep their own Back handling. */
+	UFUNCTION(BlueprintCallable, Category = "PADO|UI")
+	bool OpenGameMenu();
+
+	bool IsGameplayWorld() const;
+	bool CanRequestGameExit() const;
+	bool RequestGameExit(bool bQuitApplication);
+
+	/** Network integration owns save completion, session cleanup and final travel/quit. */
+	UPROPERTY(BlueprintAssignable, Category = "PADO|UI")
+	FPDGameExitRequested OnGameExitRequested;
 
 	UFUNCTION(BlueprintPure, Category = "PADO|UI")
 	UPDPrimaryLayoutWidget* GetPrimaryLayout() const { return PrimaryLayout; }
@@ -59,4 +74,6 @@ private:
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UPDViewModelBase>> ViewModels;
+
+	TSharedPtr<IInputProcessor> GameMenuInputProcessor;
 };

@@ -38,4 +38,7 @@ public:
 
 	UPROPERTY(Config, EditAnywhere, Category = "FrontEnd")
 	TSoftClassPtr<UCommonActivatableWidget> MainMenuClass;
+
+	UPROPERTY(Config, EditAnywhere, Category = "GameMenu")
+	TSoftClassPtr<UCommonActivatableWidget> GameMenuClass;
 };
