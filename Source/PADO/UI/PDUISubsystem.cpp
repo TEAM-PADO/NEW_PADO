@@ -21,6 +21,10 @@
 #include "InputCoreTypes.h"
 #include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetSystemLibrary.h"
+#include "Input/CommonUIActionRouterBase.h"
+#include "UI/PDActivatableWidget.h"
+#include "Engine/GameInstance.h"
+#include "TimerManager.h"
 
 namespace
 {
@@ -77,6 +81,7 @@ bool UPDUISubsystem::OpenGameMenu()
 
 bool UPDUISubsystem::CanRequestGameExit() const
 {
+	// 세션 정리·이동은 네트워크 코어가 OnGameExitRequested로 처리한다. 연결 전에는 세션이 없는 단독 게임만 직접 나간다.
 	return IsGameplayWorld() && (OnGameExitRequested.IsBound() || GetWorld()->GetNetMode() == NM_Standalone);
 }
 
@@ -96,18 +101,18 @@ bool UPDUISubsystem::RequestGameExit(bool bQuitApplication)
 	{
 		return false;
 	}
+	FString PackageName;
+	if (!bQuitApplication && !FPackageName::SearchForPackageOnDisk(GetDefault<UPDUISettings>()->MainMenuMap.ToString(), &PackageName))
+	{
+		UE_LOG(LogPDUI, Error, TEXT("Cannot resolve the main menu map."));
+		return false;
+	}
 	if (bQuitApplication)
 	{
 		UKismetSystemLibrary::QuitGame(this, Controller, EQuitPreference::Quit, false);
 	}
 	else
 	{
-		FString PackageName;
-		if (!FPackageName::SearchForPackageOnDisk(GetDefault<UPDUISettings>()->MainMenuMap.ToString(), &PackageName))
-		{
-			UE_LOG(LogPDUI, Error, TEXT("Cannot resolve the main menu map."));
-			return false;
-		}
 		UGameplayStatics::OpenLevel(this, FName(PackageName));
 	}
 	return true;
@@ -210,8 +215,31 @@ void UPDUISubsystem::CreatePrimaryLayout(APlayerController* PlayerController)
 		{
 			PushWidgetToLayer(EPDUILayer::Menu, Settings->MainMenuClass.LoadSynchronous());
 		}
+		else
+		{
+			// Empty stacks do not activate a CommonUI leaf. Reset the menu capture carried across travel.
+			RestoreGameplayInput();
+			PlayerController->GetWorld()->GetTimerManager().SetTimerForNextTick(
+				FTimerDelegate::CreateWeakLambda(this, [this] { RestoreGameplayInput(); }));
+		}
 		UE_LOG(LogPDUI, Log, TEXT("Created primary layout %s for %s (net mode %d)."),
 			*GetNameSafe(PrimaryLayout), *GetNameSafe(PlayerController), static_cast<int32>(PlayerController->GetNetMode()));
+	}
+}
+
+void UPDUISubsystem::RestoreGameplayInput()
+{
+	if (!PrimaryLayout || !IsGameplayWorld()) return;
+	for (const EPDUILayer Layer : { EPDUILayer::GameMenu, EPDUILayer::Menu, EPDUILayer::Modal })
+	{
+		const auto* Stack = PrimaryLayout->GetLayerStack(Layer);
+		if (Stack && Stack->GetActiveWidget()) return;
+	}
+	if (UCommonUIActionRouterBase* Router = UCommonUIActionRouterBase::Get(*PrimaryLayout))
+	{
+		Router->SetActiveUIInputConfig(UPDActivatableWidget::MakeInputConfig(
+			EPDUIInputMode::Game, EMouseCaptureMode::CapturePermanently_IncludingInitialMouseDown), this);
+		UE_LOG(LogPDUI, Log, TEXT("Gameplay layout initialized; restoring game input and mouse capture."));
 	}
 }
 

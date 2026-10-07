@@ -22,6 +22,7 @@
 #include "CommonTextBlock.h"
 #include "Components/HorizontalBox.h"
 #include "UI/PDUISubsystem.h"
+#include "Engine/World.h"
 
 UPDSettingsScreenWidget::UPDSettingsScreenWidget(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
@@ -100,10 +101,25 @@ void UPDSettingsScreenWidget::NativeConstruct()
 
 	// 탭 목록은 화면에서 내려갈 때 탭을 모두 지우므로 올라올 때마다 다시 등록한다.
 	RegisterTabs();
+	if (ULocalPlayer* Player = GetOwningLocalPlayer())
+	{
+		if (UPDUISubsystem* UI = Player->GetSubsystem<UPDUISubsystem>())
+		{
+			UI->OnGameExitFailed.AddUniqueDynamic(this, &ThisClass::HandleGameExitFailed);
+		}
+	}
 }
 
 void UPDSettingsScreenWidget::NativeDestruct()
 {
+	if (ULocalPlayer* Player = GetOwningLocalPlayer())
+	{
+		if (UPDUISubsystem* UI = Player->GetSubsystem<UPDUISubsystem>())
+		{
+			UI->OnGameExitFailed.RemoveDynamic(this, &ThisClass::HandleGameExitFailed);
+		}
+	}
+	bGameExitPending = false;
 	// 열린 채로 맵을 옮기는 경우에도 밝기·음량 미리보기가 남지 않게 한다.
 	if (SettingsViewModel)
 	{
@@ -205,12 +221,17 @@ void UPDSettingsScreenWidget::HandleViewModelFieldChanged(UObject* ViewModel, UE
 
 void UPDSettingsScreenWidget::RefreshButtons()
 {
-	Button_Apply->SetIsEnabled(SettingsViewModel->HasPendingChanges());
-	Button_Defaults->SetIsEnabled(SettingsViewModel->IsAvailable() || GetActiveTab() == EPDSettingsTab::KeyBindings);
+	Button_Apply->SetIsEnabled(!bGameExitPending && SettingsViewModel->HasPendingChanges());
+	Button_Defaults->SetIsEnabled(!bGameExitPending && (SettingsViewModel->IsAvailable() || GetActiveTab() == EPDSettingsTab::KeyBindings));
+	Button_Cancel->SetIsEnabled(!bGameExitPending);
+	if (Button_Close) Button_Close->SetIsEnabled(!bGameExitPending);
+	if (Button_MainMenu) Button_MainMenu->SetIsEnabled(!bGameExitPending);
+	if (Button_QuitGame) Button_QuitGame->SetIsEnabled(!bGameExitPending);
 }
 
 void UPDSettingsScreenWidget::RequestClose()
 {
+	if (bGameExitPending) return;
 	if (!SettingsViewModel->HasPendingChanges())
 	{
 		CloseScreen();
@@ -266,7 +287,7 @@ void UPDSettingsScreenWidget::RequestGameExit(bool bQuitApplication)
 {
 	ULocalPlayer* Player = GetOwningLocalPlayer();
 	UPDUISubsystem* UI = Player ? Player->GetSubsystem<UPDUISubsystem>() : nullptr;
-	if (!UI || !UI->IsGameplayWorld() || !ConfirmDialogClass || Stack_Dialogs->GetActiveWidget())
+	if (!UI || !UI->IsGameplayWorld() || !ConfirmDialogClass || bGameExitPending || Stack_Dialogs->GetActiveWidget())
 	{
 		return;
 	}
@@ -275,6 +296,18 @@ void UPDSettingsScreenWidget::RequestGameExit(bool bQuitApplication)
 	Args.Title = PDSettingsText::Get(bQuitApplication ? TEXT("GameMenu.Quit") : TEXT("GameMenu.MainMenu"));
 	Args.Body = PDSettingsText::Get(!bCanExit ? TEXT("GameMenu.ExitUnavailable") :
 		(SettingsViewModel->HasPendingChanges() ? TEXT("GameMenu.ExitUnsaved") : TEXT("GameMenu.ExitConfirm")));
+	if (bCanExit && UI->UsesPrototypeExit())
+	{
+		Args.Body = PDSettingsText::Get(TEXT("GameMenu.ExitPrototypeConfirm"));
+		if (SettingsViewModel->HasPendingChanges())
+		{
+			Args.Body = FText::Format(PDSettingsText::Get(TEXT("GameMenu.ExitWithUnsaved")), Args.Body);
+		}
+		if (GetWorld()->GetNetMode() == NM_ListenServer)
+		{
+			Args.Body = FText::Format(PDSettingsText::Get(TEXT("GameMenu.ExitHostWarning")), Args.Body);
+		}
+	}
 	Args.ConfirmText = PDSettingsText::Get(bCanExit ? TEXT("GameMenu.ExitProceed") : TEXT("GameMenu.Close"));
 	Args.CancelText = PDSettingsText::Get(PDSettingsText::Key::DialogCancel);
 	Args.OnClosed = [WeakThis = TWeakObjectPtr<ThisClass>(this), bQuitApplication, bCanExit](EPDConfirmDialogResult Result)
@@ -288,10 +321,25 @@ void UPDSettingsScreenWidget::RequestGameExit(bool bQuitApplication)
 		UPDUISubsystem* OwnerUI = Owner ? Owner->GetSubsystem<UPDUISubsystem>() : nullptr;
 		if (OwnerUI && OwnerUI->CanRequestGameExit())
 		{
+			Screen->bGameExitPending = true;
+			Screen->RefreshButtons();
 			Screen->SettingsViewModel->Revert();
-			OwnerUI->RequestGameExit(bQuitApplication);
+			if (!OwnerUI->RequestGameExit(bQuitApplication)) Screen->HandleGameExitFailed(FString());
 		}
 	};
+	ShowConfirmDialog(MoveTemp(Args));
+}
+
+void UPDSettingsScreenWidget::HandleGameExitFailed(const FString&)
+{
+	if (!bGameExitPending) return;
+	bGameExitPending = false;
+	RefreshButtons();
+	FPDConfirmDialogArgs Args;
+	Args.Title = PDSettingsText::Get(TEXT("GameMenu.ExitFailedTitle"));
+	Args.Body = PDSettingsText::Get(TEXT("GameMenu.ExitFailedBody"));
+	Args.ConfirmText = PDSettingsText::Get(TEXT("GameMenu.Close"));
+	Args.CancelText = PDSettingsText::Get(PDSettingsText::Key::DialogCancel);
 	ShowConfirmDialog(MoveTemp(Args));
 }
 

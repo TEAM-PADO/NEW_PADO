@@ -79,6 +79,8 @@ private:
 	void CloseScreen();
 	void RefreshGameMenu();
 	void RequestGameExit(bool bQuitApplication);
+	UFUNCTION() void HandleGameExitFailed(const FString& Error);
+	bool bGameExitPending = false;
 
 	/** 공용 확인창을 띄운다. 확인창 WBP가 없으면 확인한 것으로 보고 바로 결과를 넘긴다. */
 	void ShowConfirmDialog(FPDConfirmDialogArgs Args);

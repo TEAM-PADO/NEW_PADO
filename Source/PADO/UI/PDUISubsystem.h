@@ -13,6 +13,7 @@ class UPDViewModelBase;
 class IInputProcessor;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDGameExitRequested, bool, bQuitApplication);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDGameExitFailed, const FString&, Error);
 
 /**
  * Entry point of the UI for one local player.
@@ -42,10 +43,18 @@ public:
 	bool IsGameplayWorld() const;
 	bool CanRequestGameExit() const;
 	bool RequestGameExit(bool bQuitApplication);
+	bool UsesPrototypeExit() const { return !OnGameExitRequested.IsBound(); }
 
 	/** Network integration owns save completion, session cleanup and final travel/quit. */
 	UPROPERTY(BlueprintAssignable, Category = "PADO|UI")
 	FPDGameExitRequested OnGameExitRequested;
+
+	/** OnGameExitRequested를 처리하던 쪽이 나가기에 실패하면 호출한다. 열려 있는 메뉴가 다시 조작 가능해진다. */
+	UFUNCTION(BlueprintCallable, Category = "PADO|UI")
+	void NotifyGameExitFailed(const FString& Error) { OnGameExitFailed.Broadcast(Error); }
+
+	UPROPERTY(BlueprintAssignable, Category = "PADO|UI")
+	FPDGameExitFailed OnGameExitFailed;
 
 	UFUNCTION(BlueprintPure, Category = "PADO|UI")
 	UPDPrimaryLayoutWidget* GetPrimaryLayout() const { return PrimaryLayout; }
@@ -65,6 +74,7 @@ private:
 	void DestroyPrimaryLayout();
 	void AddUIInputMapping();
 	void RemoveUIInputMapping();
+	void RestoreGameplayInput();
 
 	UPROPERTY(Transient)
 	TObjectPtr<UPDPrimaryLayoutWidget> PrimaryLayout;
