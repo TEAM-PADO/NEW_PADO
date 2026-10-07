@@ -8,6 +8,8 @@
 #include "PDInventoryComponent.generated.h"
 
 class APawn;
+class APDWorldItemActor;
+class UPDHeldItemComponent;
 class UPDItemCatalog;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FPDInventoryChangedSignature);
@@ -18,7 +20,7 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE(FPDInventoryChangedSignature);
  */
 DECLARE_DELEGATE_RetVal_OneParam(bool, FPDInventoryDropHandler, const FPDItemInstance& /*DroppedItem*/);
 
-/** 컨테이너와 Revision을 한 복제 단위로 보낸다. 둘이 따로 도착하지 않는다. */
+/** 인벤토리, 장착칸, 선택한 장착칸과 Revision을 한 복제 단위로 보낸다. 따로 도착하지 않는다. */
 USTRUCT()
 struct FPDInventoryReplicatedState
 {
@@ -27,17 +29,28 @@ struct FPDInventoryReplicatedState
 	UPROPERTY()
 	FPDItemContainer Container;
 
+	/** 장착칸이다. 무기만 들어가고 인벤토리의 슬롯·무게 계산에서 빠진다. */
+	UPROPERTY()
+	FPDItemContainer Equipment;
+
+	/** 손에 든 장착칸이다. 없으면 INDEX_NONE이다. 이 칸의 무기만 손에 액터로 있다. */
+	UPROPERTY()
+	int32 SelectedEquipmentSlot = INDEX_NONE;
+
 	/** 서버가 내용을 바꿀 때마다 1씩 늘린다. 요청 결과와 화면 반영 시점을 맞추는 데 쓴다. */
 	UPROPERTY()
 	int32 Revision = 0;
 };
 
 /**
- * 플레이어 개인 인벤토리다. `APDPlayerState`에 붙는다.
+ * 플레이어 개인 인벤토리와 장착칸이다. `APDPlayerState`에 붙는다.
  *
  * 내용은 서버만 바꾸고 소유한 플레이어에게만 복제한다. 다른 플레이어는 내용을 받지 않는다.
  * 클라이언트는 `UPDInventoryCommandComponent`로 요청을 보내고, 서버가 검사해 반영한 결과를
  * 복제로 받는다. 줍기·사용·보상처럼 게임 규칙이 정하는 변경은 서버 API(Server*)로 한다.
+ *
+ * 장착칸의 무기는 인스턴스로 저장한다. 선택한 칸의 무기만 몸의 손에 액터로 만들어 들고,
+ * 그 액터의 탄창 변화는 서버가 바로 장착칸 인스턴스에 적는다. 다른 칸의 무기는 보이지 않는다.
  */
 UCLASS(ClassGroup = (PD), meta = (BlueprintSpawnableComponent))
 class PADO_API UPDInventoryComponent : public UActorComponent
@@ -46,6 +59,9 @@ class PADO_API UPDInventoryComponent : public UActorComponent
 
 public:
 	UPDInventoryComponent();
+
+	/** 장착칸 수다. 1·2번 키가 고른다. */
+	static constexpr int32 EquipmentSlotCount = 2;
 
 	virtual void InitializeComponent() override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
@@ -71,7 +87,7 @@ public:
 	UFUNCTION(BlueprintPure, Category = "PD|Inventory")
 	int32 CountByItemId(FGameplayTag ItemId) const { return State.Container.CountByItemId(ItemId); }
 
-	/** 카탈로그가 없으면 0이다. */
+	/** 인벤토리 무게다. 장착칸은 빠진다. 카탈로그가 없으면 0이다. */
 	UFUNCTION(BlueprintPure, Category = "PD|Inventory")
 	float GetTotalWeight() const;
 
@@ -83,6 +99,19 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "PD|Inventory")
 	int32 GetRevision() const { return State.Revision; }
+
+	const FPDItemContainer& GetEquipment() const { return State.Equipment; }
+
+	UFUNCTION(BlueprintPure, Category = "PD|Inventory|Equipment")
+	TArray<FPDItemContainerEntry> GetEquipmentEntries() const { return State.Equipment.GetEntries(); }
+
+	/** 빈 장착칸이면 false다. 손에 든 무기의 장전 탄도 서버가 바로 적으므로 최신이다. */
+	UFUNCTION(BlueprintPure, Category = "PD|Inventory|Equipment")
+	bool GetEquippedItem(int32 EquipmentSlot, FPDItemInstance& OutItem) const;
+
+	/** 손에 든 장착칸이다. 없으면 INDEX_NONE이다. */
+	UFUNCTION(BlueprintPure, Category = "PD|Inventory|Equipment")
+	int32 GetSelectedEquipmentSlot() const { return State.SelectedEquipmentSlot; }
 
 	// ── 서버 API ───────────────────────────────────────────────
 
@@ -102,16 +131,45 @@ public:
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "PD|Inventory")
 	EPDItemContainerResult ServerRemoveFromSlot(int32 SlotIndex, int32 Quantity, FPDItemInstance& OutRemoved);
 
-	/** 저장값으로 내용을 통째로 바꾼다. 검사를 통과할 때만 반영한다. */
+	/** 저장값으로 인벤토리 내용을 통째로 바꾼다. 검사를 통과할 때만 반영한다. 장착칸은 그대로다. */
 	bool ServerRestore(const TArray<FPDItemContainerEntry>& Entries, FString& OutError);
 
 	/**
 	 * 클라이언트 요청을 처리한다. 명령 컴포넌트가 서버에서 부른다.
 	 * Drop은 DropHandler가 바닥 아이템을 만든 뒤에만 인벤토리에서 뺀다. 없으면 NotAllowed다.
+	 * 장착칸 조작은 손에 든 무기를 선택에 맞춰 넣고 꺼낸다.
 	 */
 	FPDInventoryCommandResult ServerExecuteCommand(
 		const FPDInventoryCommand& Command,
 		const FPDInventoryDropHandler& DropHandler = FPDInventoryDropHandler());
+
+	/**
+	 * 장착칸을 골라 그 무기를 손에 든다(1·2번 키). 지금 든 장착 무기는 넣는다.
+	 * 빈 칸, 이미 든 칸, 손을 쓸 수 없을 때, 장착칸에 없는 물건을 들고 있을 때는 아무것도
+	 * 바꾸지 않는다. 손의 무기가 바뀌었으면 true다.
+	 */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "PD|Inventory|Equipment")
+	bool ServerSelectEquipmentSlot(int32 EquipmentSlot);
+
+	/**
+	 * 바닥의 무기를 줍는다. 빈 장착칸이 있으면 장착하고, 손이 비어 있으면 그 칸을 골라
+	 * 이 액터를 그대로 손에 든다. 빈 장착칸이 없으면 인벤토리에 담는다. 담았으면 Success다.
+	 * bOutHeld가 false면 바닥 액터는 더 쓰지 않으므로 호출자가 없앤다.
+	 */
+	EPDItemContainerResult ServerPickUpWeapon(APDWorldItemActor& Weapon, UPDHeldItemComponent& Hand, bool& bOutHeld);
+
+	/**
+	 * 손에 든 장착 무기가 손을 떠났다. 무기 액터가 부른다.
+	 * 바닥에 놓였으면 장착칸에서 뺀다. 액터가 없어진 것이면(넣기 등) 장전 탄만 적는다.
+	 * 어느 쪽이든 그 칸이 선택돼 있었으면 선택을 푼다.
+	 */
+	void HandleEquippedWeaponLeftHand(const FPDItemInstance& Weapon, bool bLeftOnGround);
+
+	/** 손에 든 장착 무기의 장전 탄이 바뀌었다. 무기 액터가 서버에서 부른다. */
+	void RecordEquippedAmmo(const FGuid& InstanceId, int32 LoadedAmmo);
+
+	/** 인벤토리에서 바닥에 내려놓거나 장착 무기를 손에 만들 때 쓰는 액터 클래스다. */
+	TSubclassOf<APDWorldItemActor> GetWorldItemClass() const;
 
 	/**
 	 * 카탈로그를 직접 지정한다. 비우면 게임 인스턴스의 카탈로그를 쓴다.
@@ -130,6 +188,10 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PD|Inventory", meta = (ClampMin = "0.0", Units = "kg"))
 	float MaxWeight = 20.0f;
 
+	/** 인벤토리에서 버린 아이템과 손에 꺼낸 장착 무기의 액터 클래스다. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PD|Inventory")
+	TSubclassOf<APDWorldItemActor> WorldItemClass;
+
 private:
 	UPROPERTY(ReplicatedUsing = OnRep_State)
 	FPDInventoryReplicatedState State;
@@ -143,6 +205,32 @@ private:
 	/** 서버(리슨 호스트 포함)에서만 true다. 클라이언트가 만든 로컬 액터의 권한은 인정하지 않는다. */
 	bool HasServerAuthority() const;
 
-	/** 바뀐 컨테이너를 반영하고 Revision을 올려 알린다. */
+	/** 바뀐 상태를 반영하고 Revision을 올려 알린다. */
+	void CommitState(FPDInventoryReplicatedState&& NewState);
+
+	/** 바뀐 인벤토리 컨테이너만 반영한다. */
 	void CommitContainer(FPDItemContainer&& NewContainer);
+
+	/** 장착칸 조작을 계획 상태에 적용한다. Equip·Unequip·MoveEquipment·DropEquipment(손에 없는 칸)만 다룬다. */
+	EPDItemContainerResult PlanEquipmentCommand(
+		const FPDInventoryCommand& Command,
+		const UPDItemCatalog& Catalog,
+		FPDInventoryReplicatedState& Plan,
+		const FPDInventoryDropHandler& DropHandler,
+		bool& bOutDropFailed) const;
+
+	/** 이 플레이어가 지금 조종하는 몸의 손이다. 몸이 없으면 null이다. */
+	UPDHeldItemComponent* FindBodyHand() const;
+
+	/** 손에 이 인벤토리의 장착 무기가 아닌 물건이 있는가. 있으면 장착 선택이 손을 바꾸지 않는다. */
+	bool IsHandHoldingOtherItem(const UPDHeldItemComponent& Hand) const;
+
+	/** 손에 든 장착 무기의 지금 장전 탄을 계획 상태에 적는다. 다른 곳으로 옮기기 전에 부른다. */
+	void RecordHeldWeaponAmmo(FPDInventoryReplicatedState& Plan, const UPDItemCatalog& Catalog) const;
+
+	/**
+	 * 손을 선택한 장착칸에 맞춘다. 맞지 않는 장착 무기는 넣고(액터를 없애고), 선택한 칸의 무기를
+	 * 만들어 든다. 들지 못하면 선택을 푼다. 서버에서 상태를 반영한 뒤 부른다.
+	 */
+	void SyncHandWithSelection();
 };

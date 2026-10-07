@@ -485,7 +485,7 @@ bool UPDHeldItemComponent::ClearHeldItemForDestruction(
 		InputPressedAbilityHandle = FGameplayAbilitySpecHandle();
 	}
 
-	if (!Item->ExitHeldState(Item->GetActorTransform(), FVector::ZeroVector))
+	if (!Item->ExitHeldState(Item->GetActorTransform(), FVector::ZeroVector, true))
 	{
 		UE_LOG(
 			LogPDHeldItemComponent,

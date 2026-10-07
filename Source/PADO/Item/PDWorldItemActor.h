@@ -17,6 +17,7 @@ class USphereComponent;
 class UStaticMeshComponent;
 class UPDAbilitySourceComponent;
 class UPDHeldItemComponent;
+class UPDInventoryComponent;
 class UPDItemDefinition;
 class UPDWeaponMagazineComponent;
 
@@ -56,9 +57,9 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(
 /**
  * 바닥에 놓이거나 손에 들린 아이템이다. 손에 들면 Ability Source가 된다.
  *
- * 아이템 인스턴스(ID, 종류, 수량, 장전 탄)를 갖고 있어 바닥, 손, 인벤토리를 오가도
- * 같은 아이템으로 이어진다. 주우면 무기는 손이 비어 있을 때 손으로, 그 밖에는
- * 줍는 플레이어의 인벤토리로 간다.
+ * 아이템 인스턴스(ID, 종류, 수량, 장전 탄)를 갖고 있어 바닥, 손, 장착칸, 인벤토리를 오가도
+ * 같은 아이템으로 이어진다. 플레이어가 주우면 무기는 빈 장착칸(손이 비어 있으면 바로 손)으로,
+ * 장착칸이 차 있거나 무기가 아니면 인벤토리로 간다.
  */
 UCLASS(Blueprintable)
 class PADO_API APDWorldItemActor
@@ -82,8 +83,9 @@ public:
 
 	/**
 	 * 상호작용 주체가 이 아이템을 줍는다. 서버에서만 불린다.
-	 * 무기는 손이 비어 있으면 손에 든다(4단계부터 빈 장착칸). 그 밖에는 인벤토리에
-	 * 묶음 전체를 담고 바닥에서 없앤다. 다 담지 못하면 바닥에 그대로 두고 이유를 알린다.
+	 * 플레이어: 무기는 빈 장착칸에 넣고, 손이 비어 있으면 그 무기를 바로 든다. 장착칸이 차 있거나
+	 * 무기가 아니면 인벤토리에 묶음 전체를 담는다. 다 담지 못하면 바닥에 그대로 두고 이유를 알린다.
+	 * 인벤토리가 없는 몸(AI 등): 손이 비어 있을 때 무기만 손에 든다.
 	 */
 	virtual bool Interact_Implementation(
 		const FPDInteractionContextStruct& Context) override;
@@ -122,6 +124,15 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "PD|Item")
 	UPDItemDefinition* GetItemDefinition() const;
+
+	/**
+	 * 이 액터가 어느 플레이어의 장착 무기로 손에 들려 있는지 정한다. 서버 전용이다. 정해져 있는
+	 * 동안 탄창 변화를 장착칸에 바로 적고, 손을 떠나면 그 인벤토리에 알린다. null이면 푼다.
+	 */
+	void SetEquippedInventory(UPDInventoryComponent* Inventory);
+
+	/** 이 인벤토리의 장착 무기로 손에 들려 있는가. */
+	bool IsEquippedBy(const UPDInventoryComponent* Inventory) const;
 
 	/**
 	 * 이 아이템의 인스턴스다. 장전 탄은 서버와 든 사람의 머신에서는 탄창의 지금 값이고,
@@ -202,9 +213,11 @@ private:
 		AActor* NewHolder,
 		USceneComponent* AttachParent,
 		FName AttachSocket);
+	/** bLeavingWorld는 액터가 없어지면서 손을 떠나는 경우다. 바닥에 놓이는 것과 구분한다. */
 	bool ExitHeldState(
 		const FTransform& DropTransform,
-		const FVector& DropImpulse);
+		const FVector& DropImpulse,
+		bool bLeavingWorld = false);
 	bool PressUse(FGameplayAbilitySpecHandle& OutPressedHandle);
 	bool ReleaseUse(FGameplayAbilitySpecHandle PressedHandle);
 	bool ActivateUseWithTarget(AActor* TargetActor);
@@ -228,8 +241,15 @@ private:
 	/** 주울 때 손으로 가는 아이템인가. 지금은 무기만 손에 든다. */
 	bool ShouldHoldOnPickUp() const;
 
-	/** 줍는 플레이어의 인벤토리에 묶음 전체를 담고 바닥에서 없앤다. */
-	bool PickUpIntoInventory(APDCharacterBase& Picker);
+	/**
+	 * 플레이어가 줍는다. 무기는 장착칸 규칙, 그 밖에는 인벤토리에 묶음 전체를 담는다.
+	 * 손에 들지 않았으면 바닥에서 없앤다. 담지 못하면 이유를 알린다.
+	 */
+	bool PickUpForPlayer(APDCharacterBase& Picker, UPDInventoryComponent& Inventory, UPDHeldItemComponent& Hand);
+
+	/** 장착 무기로 손에 들린 동안 탄창 변화를 장착칸에 적는다. */
+	UFUNCTION()
+	void HandleMagazineChanged(int32 CurrentMagazineAmmo, int32 MagazineCapacity);
 
 	void AlignGripToAttachmentSocket();
 	void RefreshReplicatedAttachment();
@@ -245,6 +265,9 @@ private:
 	 */
 	UPROPERTY(Replicated)
 	FPDItemInstance ItemInstance;
+
+	/** 이 무기를 장착칸에 갖고 손에 든 플레이어의 인벤토리다. 서버에서만 쓴다. */
+	TWeakObjectPtr<UPDInventoryComponent> EquippedInventory;
 
 	EPDWorldItemState LastObservedState = EPDWorldItemState::World;
 	bool bHasObservedState = false;

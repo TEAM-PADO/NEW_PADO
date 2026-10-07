@@ -90,6 +90,8 @@ private:
 	void HandleAimHoldTriggered();
 	void HandleAimHoldCompleted();
 	void HandleAimToggle();
+	void HandleEquipmentSlot1();
+	void HandleEquipmentSlot2();
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|Input", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UInputMappingContext> DefaultMappingContext;
@@ -138,6 +140,14 @@ private:
 	/** 선택 입력이다. Tap 트리거를 붙여 조준 토글에 사용한다. Hold와 임계 시간을 맞춘다. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|Input", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UInputAction> AimToggleAction;
+
+	/** 선택 입력이다. 첫 번째 장착칸의 무기를 손에 든다(1번 키). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|Input", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UInputAction> EquipmentSlot1Action;
+
+	/** 선택 입력이다. 두 번째 장착칸의 무기를 손에 든다(2번 키). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|Input", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UInputAction> EquipmentSlot2Action;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PADO|Inventory", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UPDInventoryCommandComponent> InventoryCommands;

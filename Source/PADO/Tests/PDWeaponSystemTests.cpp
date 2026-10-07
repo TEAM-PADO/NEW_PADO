@@ -596,6 +596,15 @@ bool FPDItemInteractionInputTest::RunTest(const FString& Parameters)
 		return false;
 	}
 
+	// 플레이어가 주운 무기는 장착칸을 거친다. 모든 무기가 이 정의를 쓴다.
+	UPDItemDefinition* WeaponDefinition = MakeMagazineItemDefinition(Holder, 5, false);
+	if (!TestTrue(TEXT("인벤토리에 아이템 카탈로그를 준다."),
+		PDCharacterTestUtils::GiveItemCatalog(Holder, { WeaponDefinition })))
+	{
+		DestroyTestWorld(TestWorld);
+		return false;
+	}
+
 	UPDHeldItemComponent* HeldItems = Holder->GetHeldItemComponent();
 	UPDInteractionComponent* Interaction = Holder->GetInteractionComponent();
 	// 지금 고를 상호작용 대상이다. 고를 것이 없으면 null이다.
@@ -613,7 +622,7 @@ bool FPDItemInteractionInputTest::RunTest(const FString& Parameters)
 		return false;
 	}
 	TestTrue(TEXT("아이템을 초기화한다."),
-		Item->InitializeItem(MakeMagazineItemDefinition(Item, 5, false)));
+		Item->InitializeItem(WeaponDefinition));
 	Item->DispatchBeginPlay();
 
 	// 서버 권한에서는 상호작용 요청이 곧바로 확정된다.
@@ -630,23 +639,16 @@ bool FPDItemInteractionInputTest::RunTest(const FString& Parameters)
 	if (TestNotNull(TEXT("두 번째 World Item을 스폰한다."), Second))
 	{
 		TestTrue(TEXT("두 번째 아이템을 초기화한다."),
-			Second->InitializeItem(MakeMagazineItemDefinition(Second, 5, false)));
+			Second->InitializeItem(WeaponDefinition));
 		Second->DispatchBeginPlay();
 
-		// 이미 들고 있으면 손의 아이템은 바뀌지 않는다. 손이 차 있으면 인벤토리로
-		// 가는데(PADO.Inventory.World.PickUp), 이 World에는 아이템 카탈로그가 없어
-		// 인벤토리에도 담지 못하고 바닥에 남는다.
+		// 이미 들고 있으면 손의 아이템은 바뀌지 않는다. 두 번째 무기는 빈 장착칸으로 가고
+		// 바닥에서 사라진다(PADO.Inventory.Equipment.PickUpAndSelect).
 		Holder->Interact();
-		TestTrue(TEXT("보유 중 상호작용 입력이 아이템을 교체하지 않는다."),
+		TestTrue(TEXT("보유 중 상호작용 입력이 손의 아이템을 바꾸지 않는다."),
 			HeldItems->GetHeldItem() == Item);
-		TestFalse(TEXT("보유 중에는 다른 아이템 줍기를 거부한다."),
-			Interaction->InteractWithTarget(Second, nullptr));
-		TestTrue(TEXT("거부된 대상은 World 상태로 남는다."),
-			Second->GetItemState() == EPDWorldItemState::World);
-
-		// 근접 후보 선택 검사에 끼어들지 않게 치운다. 이 아이템은 Holder와
-		// 같은 지점에 스폰돼 있어서 두면 언제나 가장 가까운 후보가 된다.
-		Second->Destroy();
+		TestTrue(TEXT("두 번째 무기는 장착칸으로 가고 바닥에서 사라진다."),
+			Second->IsActorBeingDestroyed());
 	}
 
 	// 드롭 입력 경로다.
@@ -2586,6 +2588,7 @@ bool FPDInteractionServerStateTest::RunTest(const FString& Parameters)
 
 	ATPSCharacterBase* Holder =
 		PDCharacterTestUtils::SpawnPlayerCharacter(TestWorld);
+	UPDItemDefinition* WeaponDefinition = MakeMagazineItemDefinition(TestWorld, 5, false);
 	APDWorldItemActor* Far = TestWorld->SpawnActor<APDWorldItemActor>();
 	APDWorldItemActor* Second = TestWorld->SpawnActor<APDWorldItemActor>();
 	AActor* Plain = TestWorld->SpawnActor<AActor>();
@@ -2594,10 +2597,10 @@ bool FPDInteractionServerStateTest::RunTest(const FString& Parameters)
 		TestNotNull(TEXT("두 번째 아이템을 스폰한다."), Second) &&
 		TestNotNull(TEXT("상호작용 대상이 아닌 액터를 스폰한다."), Plain) &&
 		TestTrue(TEXT("Holder 손 소켓을 구성한다."), ConfigureHolderSocket(Holder)) &&
-		TestTrue(TEXT("멀리 둘 아이템을 초기화한다."),
-			Far->InitializeItem(MakeMagazineItemDefinition(Far, 5, false))) &&
-		TestTrue(TEXT("두 번째 아이템을 초기화한다."),
-			Second->InitializeItem(MakeMagazineItemDefinition(Second, 5, false))))
+		TestTrue(TEXT("인벤토리에 아이템 카탈로그를 준다."),
+			PDCharacterTestUtils::GiveItemCatalog(Holder, { WeaponDefinition })) &&
+		TestTrue(TEXT("멀리 둘 아이템을 초기화한다."), Far->InitializeItem(WeaponDefinition)) &&
+		TestTrue(TEXT("두 번째 아이템을 초기화한다."), Second->InitializeItem(WeaponDefinition)))
 	{
 		Far->DispatchBeginPlay();
 		Second->DispatchBeginPlay();
@@ -2624,11 +2627,10 @@ bool FPDInteractionServerStateTest::RunTest(const FString& Parameters)
 			Interaction->InteractWithTarget(Far, nullptr));
 		TestTrue(TEXT("거부해도 든 아이템은 그대로다."), HeldItems->GetHeldItem() == Far);
 
-		// 손이 차 있으면 인벤토리로 가는데, 이 World에는 아이템 카탈로그가 없어 담지 못한다.
-		TestFalse(TEXT("담을 수 없으면 거부한다."),
+		// 손이 차 있어도 두 번째 무기는 빈 장착칸으로 간다. 손의 무기는 그대로다.
+		TestTrue(TEXT("손이 차 있으면 빈 장착칸에 넣는다."),
 			Interaction->InteractWithTarget(Second, nullptr));
-		TestTrue(TEXT("거부된 아이템은 World 상태로 남는다."),
-			Second->GetItemState() == EPDWorldItemState::World);
+		TestTrue(TEXT("손의 무기는 그대로다."), HeldItems->GetHeldItem() == Far);
 	}
 
 	DestroyTestWorld(TestWorld);

@@ -96,6 +96,16 @@ void APDPlayerController::SetupInputComponent()
 	{
 		EnhancedInputComponent->BindAction(AimToggleAction, ETriggerEvent::Triggered, this, &ThisClass::HandleAimToggle);
 	}
+
+	if (EquipmentSlot1Action)
+	{
+		EnhancedInputComponent->BindAction(EquipmentSlot1Action, ETriggerEvent::Started, this, &ThisClass::HandleEquipmentSlot1);
+	}
+
+	if (EquipmentSlot2Action)
+	{
+		EnhancedInputComponent->BindAction(EquipmentSlot2Action, ETriggerEvent::Started, this, &ThisClass::HandleEquipmentSlot2);
+	}
 }
 
 void APDPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -310,4 +320,14 @@ void APDPlayerController::HandleAimToggle()
 	{
 		ControlledCharacter->ToggleAiming();
 	}
+}
+
+void APDPlayerController::HandleEquipmentSlot1()
+{
+	InventoryCommands->SelectEquipmentSlot(0);
+}
+
+void APDPlayerController::HandleEquipmentSlot2()
+{
+	InventoryCommands->SelectEquipmentSlot(1);
 }

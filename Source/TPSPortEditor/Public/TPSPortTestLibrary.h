@@ -50,4 +50,14 @@ public:
 		UPDInventoryCommandComponent* Commands,
 		const FPDInventoryCommand& Command,
 		float DelaySeconds = 0.f);
+
+	/**
+	 * Selects an equipment slot (keys 1/2) from the component's own world timer so a client
+	 * request reaches the server as a real RPC. Delay 0 means the next tick. True means queued.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "TPS Port|PIE Tests")
+	static bool QueueEquipmentSlotSelection(
+		UPDInventoryCommandComponent* Commands,
+		int32 EquipmentSlot,
+		float DelaySeconds = 0.f);
 };

@@ -10,7 +10,10 @@
 #include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "TPSCharacterBase.h"
 #include "PADO/Character/PDPlayerState.h"
+#include "PADO/Inventory/PDInventoryComponent.h"
+#include "PADO/Item/Catalog/PDItemCatalog.h"
 #include "PADO/Item/Component/PDHeldItemComponent.h"
+#include "UObject/Package.h"
 
 namespace PDCharacterTestUtils
 {
@@ -62,6 +65,23 @@ namespace PDCharacterTestUtils
 			PlayerState->GetPDAbilitySystemComponent(),
 			PlayerState);
 		return Character;
+	}
+
+	/**
+	 * 몸의 인벤토리가 이 정의들로 만든 카탈로그를 쓰게 한다. 플레이어가 주운 무기는 장착칸을
+	 * 거치는데, 테스트 World에는 게임 인스턴스가 없어 카탈로그를 직접 줘야 한다.
+	 */
+	inline bool GiveItemCatalog(ATPSCharacterBase* Character, const TArray<UPDItemDefinition*>& Definitions)
+	{
+		UPDInventoryComponent* Inventory = UPDInventoryComponent::FindForPawn(Character);
+		UPDItemCatalog* Catalog = NewObject<UPDItemCatalog>(GetTransientPackage());
+		FString Error;
+		if (!Inventory || !Catalog->Initialize(Definitions, Error))
+		{
+			return false;
+		}
+		Inventory->SetCatalogOverride(Catalog);
+		return true;
 	}
 
 	/**

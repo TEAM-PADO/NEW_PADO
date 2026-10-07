@@ -5,7 +5,10 @@
 #include "PADO/Inventory/PDItemContainer.h"
 #include "PDInventoryCommandStruct.generated.h"
 
-/** 클라이언트가 요청할 수 있는 인벤토리 조작이다. 생성·삭제·용량 변경은 서버만 한다. */
+/**
+ * 클라이언트가 요청할 수 있는 인벤토리 조작이다. 생성·삭제·용량 변경은 서버만 한다.
+ * 슬롯은 따로 적지 않으면 인벤토리 슬롯이다. Equipment가 붙은 조작은 장착칸(0·1)을 쓴다.
+ */
 UENUM(BlueprintType)
 enum class EPDInventoryCommandType : uint8
 {
@@ -18,7 +21,21 @@ enum class EPDInventoryCommandType : uint8
 	/** 수량을 떼어 첫 빈 슬롯에 둔다. */
 	Split,
 	/** 수량(1~전체)을 꺼내 몸 앞 바닥에 내려놓는다. */
-	Drop
+	Drop,
+	/**
+	 * 인벤토리 슬롯(Source)의 무기를 장착칸(Target)에 넣는다. 장착칸이 차 있으면 그 무기는
+	 * 비게 된 인벤토리 슬롯으로 간다(무게가 넘으면 거절). 손이 비어 있으면 넣은 무기를 바로 든다.
+	 */
+	Equip,
+	/**
+	 * 장착칸(Source)의 무기를 인벤토리로 뺀다. Target이 있으면 그 빈 슬롯, INDEX_NONE이면
+	 * 첫 빈 슬롯이다. 자리나 무게가 없으면 거절하고 장착을 유지한다.
+	 */
+	Unequip,
+	/** 장착칸(Source)의 무기를 다른 장착칸(Target)으로 옮기거나 맞바꾼다. 손의 무기는 그대로다. */
+	MoveEquipment,
+	/** 장착칸(Source)의 무기를 몸 앞 바닥에 내려놓는다. 손에 든 무기면 손에서 내려놓는다. */
+	DropEquipment
 };
 
 /** 요청을 처리한 결과다. */
@@ -65,11 +82,14 @@ struct PADO_API FPDInventoryCommand
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PD|Inventory")
 	int32 ExpectedSourceQuantity = 0;
 
-	/** Move·Swap·Merge의 대상 슬롯이다. Split(첫 빈 슬롯)과 Drop은 쓰지 않는다. */
+	/**
+	 * Move·Swap·Merge·Equip·Unequip·MoveEquipment의 대상 슬롯이다. Split(첫 빈 슬롯),
+	 * Drop, DropEquipment는 쓰지 않는다. Equip·MoveEquipment는 장착칸 번호다.
+	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PD|Inventory")
 	int32 TargetSlot = INDEX_NONE;
 
-	/** 대상 슬롯에 있다고 본 아이템 ID다. Move는 빈 슬롯이므로 비워 둔다. */
+	/** 대상 슬롯에 있다고 본 아이템 ID다. 빈 슬롯으로 보낼 때(Move, 빈 칸 Equip 등)는 비워 둔다. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PD|Inventory")
 	FGuid ExpectedTargetId;
 

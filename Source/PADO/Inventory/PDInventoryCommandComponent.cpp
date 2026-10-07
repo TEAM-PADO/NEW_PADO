@@ -14,7 +14,6 @@ UPDInventoryCommandComponent::UPDInventoryCommandComponent()
 {
 	PrimaryComponentTick.bCanEverTick = false;
 	SetIsReplicatedByDefault(true);
-	DroppedItemClass = APDWorldItemActor::StaticClass();
 }
 
 UPDInventoryCommandComponent* UPDInventoryCommandComponent::FindForPawn(const APawn* Pawn)
@@ -58,6 +57,27 @@ void UPDInventoryCommandComponent::ClientCommandCompleted_Implementation(
 	OnCommandCompleted.Broadcast(Result);
 }
 
+void UPDInventoryCommandComponent::SelectEquipmentSlot(int32 EquipmentSlot)
+{
+	const AActor* Owner = GetOwner();
+	if (Owner && Owner->HasAuthority())
+	{
+		ServerSelectEquipmentSlot_Implementation(EquipmentSlot);
+	}
+	else
+	{
+		ServerSelectEquipmentSlot(EquipmentSlot);
+	}
+}
+
+void UPDInventoryCommandComponent::ServerSelectEquipmentSlot_Implementation(int32 EquipmentSlot)
+{
+	if (UPDInventoryComponent* Inventory = GetTargetInventory())
+	{
+		Inventory->ServerSelectEquipmentSlot(EquipmentSlot);
+	}
+}
+
 void UPDInventoryCommandComponent::NotifyPickupRejected(FGameplayTag ItemId, EPDItemContainerResult Reason)
 {
 	const AActor* Owner = GetOwner();
@@ -92,8 +112,13 @@ void UPDInventoryCommandComponent::HandleCommand(int32 RequestId, const FPDInven
 		// PlayerState가 아직 연결되지 않았다. 접속 직후 짧게 생길 수 있다.
 		Result.Status = EPDInventoryCommandStatus::NotReady;
 	}
-	else if (Command.Type == EPDInventoryCommandType::Drop && !CanDropFromBody())
+	else if (Command.Type != EPDInventoryCommandType::Move &&
+		Command.Type != EPDInventoryCommandType::Swap &&
+		Command.Type != EPDInventoryCommandType::Merge &&
+		Command.Type != EPDInventoryCommandType::Split &&
+		!HasUsableBody())
 	{
+		// 버리기와 장착칸 조작은 손을 쓴다. 인벤토리 안의 정리만 몸 없이 할 수 있다.
 		Result.Status = EPDInventoryCommandStatus::NotAllowed;
 		Result.Revision = Inventory->GetRevision();
 	}
@@ -118,7 +143,7 @@ void UPDInventoryCommandComponent::HandleCommand(int32 RequestId, const FPDInven
 	}
 }
 
-bool UPDInventoryCommandComponent::CanDropFromBody() const
+bool UPDInventoryCommandComponent::HasUsableBody() const
 {
 	const AController* Controller = Cast<AController>(GetOwner());
 	const APDCharacterBase* Body = Controller ? Cast<APDCharacterBase>(Controller->GetPawn()) : nullptr;
@@ -142,7 +167,7 @@ bool UPDInventoryCommandComponent::DropInFrontOfBody(
 
 	return APDWorldItemActor::SpawnFromInstance(
 		GetWorld(),
-		DroppedItemClass,
+		Inventory->GetWorldItemClass(),
 		Definition,
 		Item,
 		HeldItems->MakeDropTransform()) != nullptr;

@@ -136,6 +136,18 @@ struct PADO_API FPDItemContainer
 		const UPDItemCatalog& Catalog);
 
 	/**
+	 * 이 ID의 장전 탄 수를 바꾼다. 손에 든 무기의 탄 변화를 저장된 인스턴스에 반영할 때 쓴다.
+	 * 정의의 탄창 범위를 벗어나면 거부한다.
+	 */
+	EPDItemContainerResult TrySetLoadedAmmo(
+		const FGuid& InstanceId,
+		int32 LoadedAmmo,
+		const UPDItemCatalog& Catalog);
+
+	/** 이 슬롯 번호가 컨테이너 범위 안인지다. */
+	bool IsValidSlotIndex(int32 SlotIndex) const;
+
+	/**
 	 * 구조를 검사한다. 슬롯 범위와 중복, ID 중복, 인스턴스가 정의와 맞는지 본다.
 	 * 무게는 정의가 바뀌면 달라질 수 있어서 보지 않는다.
 	 */
@@ -160,7 +172,6 @@ private:
 	UPROPERTY()
 	float MaxWeight = UnlimitedWeight;
 
-	bool IsValidSlotIndex(int32 SlotIndex) const;
 	int32 FindEntryIndex(int32 SlotIndex) const;
 	FPDItemContainerEntry* FindEntry(int32 SlotIndex);
 	void AddEntrySorted(int32 SlotIndex, const FPDItemInstance& Item);

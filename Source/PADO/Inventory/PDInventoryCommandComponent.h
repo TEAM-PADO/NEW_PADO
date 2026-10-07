@@ -65,10 +65,12 @@ public:
 	/** 서버에서 부른다. 줍기를 거절한 이유를 이 플레이어에게 알린다. */
 	void NotifyPickupRejected(FGameplayTag ItemId, EPDItemContainerResult Reason);
 
-protected:
-	/** 인벤토리에서 버린 아이템을 바닥에 만들 때 쓰는 클래스다. */
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PD|Inventory")
-	TSubclassOf<APDWorldItemActor> DroppedItemClass;
+	/**
+	 * 장착칸(0·1)을 골라 그 무기를 손에 든다. 1·2번 키 입력이 부른다. 빈 칸, 이미 든 칸,
+	 * 손을 쓸 수 없을 때는 서버가 아무것도 바꾸지 않는다. 결과는 인벤토리 복제로 보인다.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "PD|Inventory|Equipment")
+	void SelectEquipmentSlot(int32 EquipmentSlot);
 
 private:
 	UFUNCTION(Server, Reliable)
@@ -76,6 +78,9 @@ private:
 
 	UFUNCTION(Client, Reliable)
 	void ClientCommandCompleted(const FPDInventoryCommandResult& Result);
+
+	UFUNCTION(Server, Reliable)
+	void ServerSelectEquipmentSlot(int32 EquipmentSlot);
 
 	/**
 	 * Reliable이다. Unreliable은 연결이 바쁘면 버려져, 줍기를 눌렀는데 아무 반응이 없는
@@ -87,8 +92,11 @@ private:
 	/** 서버에서 요청을 처리하고 결과를 요청한 머신에 돌려준다. */
 	void HandleCommand(int32 RequestId, const FPDInventoryCommand& Command);
 
-	/** 버릴 몸이 있는가. 몸이 없거나 손을 쓸 수 없으면(빈사·사망) 버리지 않는다. */
-	bool CanDropFromBody() const;
+	/**
+	 * 손을 쓰는 조작(버리기, 장착칸 조작)을 할 몸이 있는가. 몸이 없거나 손을 쓸 수 없으면
+	 * (빈사·사망) 하지 않는다.
+	 */
+	bool HasUsableBody() const;
 
 	/** 몸 앞 바닥에 아이템을 만든다. Drop 명령의 처리기다. */
 	bool DropInFrontOfBody(const FPDItemInstance& Item, const UPDInventoryComponent* Inventory) const;

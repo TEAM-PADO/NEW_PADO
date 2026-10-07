@@ -396,6 +396,30 @@ EPDItemContainerResult FPDItemContainer::TryTransferToSlot(
 	return EPDItemContainerResult::Success;
 }
 
+EPDItemContainerResult FPDItemContainer::TrySetLoadedAmmo(
+	const FGuid& InstanceId,
+	int32 LoadedAmmo,
+	const UPDItemCatalog& Catalog)
+{
+	int32 SlotIndex = INDEX_NONE;
+	if (!FindByInstanceId(InstanceId, &SlotIndex))
+	{
+		return EPDItemContainerResult::InvalidRequest;
+	}
+
+	FPDItemContainerEntry* Entry = FindEntry(SlotIndex);
+	FPDItemInstance Updated = Entry->Item;
+	Updated.LoadedAmmo = LoadedAmmo;
+	FString Error;
+	if (!Catalog.ValidateInstance(Updated, Error))
+	{
+		return EPDItemContainerResult::InvalidRequest;
+	}
+
+	Entry->Item = Updated;
+	return EPDItemContainerResult::Success;
+}
+
 bool FPDItemContainer::Validate(const UPDItemCatalog& Catalog, FString& OutError) const
 {
 	OutError.Reset();

@@ -258,7 +258,8 @@ bool APDWorldItemActor::EnterHeldState(
 
 bool APDWorldItemActor::ExitHeldState(
 	const FTransform& DropTransform,
-	const FVector& DropImpulse)
+	const FVector& DropImpulse,
+	bool bLeavingWorld)
 {
 	if (!HasAuthority() || RuntimeState.State != EPDWorldItemState::Held)
 	{
@@ -283,6 +284,14 @@ bool APDWorldItemActor::ExitHeldState(
 	SetActorTransform(DropTransform, false, nullptr, ETeleportType::TeleportPhysics);
 	RecordLoadedAmmo();
 	ApplyStatePresentation();
+
+	// 장착 무기였으면 인벤토리에 알린다. 바닥에 놓였으면 장착칸에서 빠지고(무기는 이제
+	// 바닥에 있다), 액터가 없어지는 것이면(장착칸으로 넣기 등) 장전 탄만 남긴다.
+	if (UPDInventoryComponent* Inventory = EquippedInventory.Get())
+	{
+		SetEquippedInventory(nullptr);
+		Inventory->HandleEquippedWeaponLeftHand(GetItemInstance(), !bLeavingWorld);
+	}
 
 	if (!DropImpulse.IsNearlyZero() && ItemCollision->IsSimulatingPhysics())
 	{
@@ -341,11 +350,13 @@ bool APDWorldItemActor::Interact_Implementation(
 		return false;
 	}
 
-	if (ShouldHoldOnPickUp() && HeldItems->CanPickUpItem(this))
+	if (UPDInventoryComponent* Inventory = UPDInventoryComponent::FindForPawn(Picker))
 	{
-		return HeldItems->TryPickUp(this);
+		return PickUpForPlayer(*Picker, *Inventory, *HeldItems);
 	}
-	return PickUpIntoInventory(*Picker);
+
+	// 인벤토리가 없는 몸(AI 등)은 무기만 손에 든다.
+	return ShouldHoldOnPickUp() && HeldItems->CanPickUpItem(this) && HeldItems->TryPickUp(this);
 }
 
 bool APDWorldItemActor::CanBePickedUp() const
@@ -526,16 +537,16 @@ bool APDWorldItemActor::ShouldHoldOnPickUp() const
 	return ItemDefinition && ItemDefinition->IsWeapon();
 }
 
-bool APDWorldItemActor::PickUpIntoInventory(APDCharacterBase& Picker)
+bool APDWorldItemActor::PickUpForPlayer(
+	APDCharacterBase& Picker,
+	UPDInventoryComponent& Inventory,
+	UPDHeldItemComponent& Hand)
 {
-	UPDInventoryComponent* Inventory = UPDInventoryComponent::FindForPawn(&Picker);
-	if (!Inventory)
-	{
-		return false;
-	}
-
 	const FPDItemInstance Instance = GetItemInstance();
-	const EPDItemContainerResult Result = Inventory->ServerAddItem(Instance);
+	bool bHeld = false;
+	const EPDItemContainerResult Result = ShouldHoldOnPickUp()
+		? Inventory.ServerPickUpWeapon(*this, Hand, bHeld)
+		: Inventory.ServerAddItem(Instance);
 	if (Result != EPDItemContainerResult::Success)
 	{
 		if (UPDInventoryCommandComponent* Commands = UPDInventoryCommandComponent::FindForPawn(&Picker))
@@ -545,9 +556,46 @@ bool APDWorldItemActor::PickUpIntoInventory(APDCharacterBase& Picker)
 		return false;
 	}
 
-	// 인벤토리로 옮겨 갔으니 바닥에서 없앤다.
-	Destroy();
+	// 손에 들지 않았으면 장착칸이나 인벤토리로 옮겨 갔으니 바닥에서 없앤다.
+	if (!bHeld)
+	{
+		Destroy();
+	}
 	return true;
+}
+
+void APDWorldItemActor::SetEquippedInventory(UPDInventoryComponent* Inventory)
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	EquippedInventory = Inventory;
+	if (MagazineComponent)
+	{
+		if (Inventory)
+		{
+			MagazineComponent->OnMagazineChanged.AddUniqueDynamic(this, &ThisClass::HandleMagazineChanged);
+		}
+		else
+		{
+			MagazineComponent->OnMagazineChanged.RemoveDynamic(this, &ThisClass::HandleMagazineChanged);
+		}
+	}
+}
+
+bool APDWorldItemActor::IsEquippedBy(const UPDInventoryComponent* Inventory) const
+{
+	return Inventory && EquippedInventory.Get() == Inventory;
+}
+
+void APDWorldItemActor::HandleMagazineChanged(int32 CurrentMagazineAmmo, int32 MagazineCapacity)
+{
+	if (UPDInventoryComponent* Inventory = EquippedInventory.Get())
+	{
+		Inventory->RecordEquippedAmmo(ItemInstance.InstanceId, CurrentMagazineAmmo);
+	}
 }
 
 void APDWorldItemActor::AlignGripToAttachmentSocket()
