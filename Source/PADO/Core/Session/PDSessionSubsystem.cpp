@@ -151,6 +151,7 @@ void UPDSessionSubsystem::FindSessions(const FString& ProductId, const int32 Max
 	ActiveSearch->MaxSearchResults = FMath::Clamp(MaxResults, 1, 100);
 	ActiveSearch->bIsLanQuery = false;
 	ActiveSearch->QuerySettings.Set(SEARCH_LOBBIES, true, EOnlineComparisonOp::Equals);
+	ActiveSearch->QuerySettings.Set(PDSessionKeys::ProductId, PendingSearchProductId, EOnlineComparisonOp::Equals);
 
 	Operation = EOperation::Finding;
 	if (!SessionInterface->FindSessions(GetLocalPlayer()->GetControllerId(), ActiveSearch.ToSharedRef()))
@@ -399,6 +400,7 @@ void UPDSessionSubsystem::HandleFindComplete(const bool bSuccess)
 {
 	Operation = EOperation::None;
 	TArray<FPDSessionEntry> Entries;
+	const int32 SearchResultCount = ActiveSearch.IsValid() ? ActiveSearch->SearchResults.Num() : 0;
 
 	if (bSuccess && ActiveSearch.IsValid())
 	{
@@ -438,6 +440,7 @@ void UPDSessionSubsystem::HandleFindComplete(const bool bSuccess)
 		}
 	}
 
+	UE_LOG(LogPDSession, Display, TEXT("PDSessionSubsystem: Session search completed. Steam results: %d, PADO results: %d."), SearchResultCount, Entries.Num());
 	ActiveSearch.Reset();
 	OnFindComplete.Broadcast(bSuccess, Entries);
 }
