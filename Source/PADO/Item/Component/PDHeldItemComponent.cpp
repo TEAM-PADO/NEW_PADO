@@ -67,7 +67,7 @@ bool UPDHeldItemComponent::DropHeldItemUsingSettings(
 	}
 
 	return DropHeldItem(
-		MakeHeldItemDropTransform(),
+		MakeDropTransform(),
 		Holder->GetActorForwardVector() * DropForwardImpulse +
 			AdditionalImpulse);
 }
@@ -455,7 +455,7 @@ USceneComponent* UPDHeldItemComponent::ResolveAttachmentComponent(
 	return nullptr;
 }
 
-FTransform UPDHeldItemComponent::MakeHeldItemDropTransform() const
+FTransform UPDHeldItemComponent::MakeDropTransform() const
 {
 	const AActor* Holder = GetOwner();
 	if (!Holder)

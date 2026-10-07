@@ -2,7 +2,10 @@
 
 #include "Misc/DataValidation.h"
 #include "PADO/AbilitySystem/Definition/PDAbilityDefinition.h"
+#include "PADO/Item/Tag/PDItemGameplayTags.h"
 #include "PADO/Item/Trait/PDItemTrait.h"
+
+const FPrimaryAssetType UPDItemDefinition::PrimaryAssetType(TEXT("Item"));
 
 #if WITH_EDITOR
 EDataValidationResult UPDItemDefinition::IsDataValid(
@@ -27,12 +30,46 @@ bool UPDItemDefinition::IsUsable() const
 	return IsValid(UseAction);
 }
 
+bool UPDItemDefinition::IsWeapon() const
+{
+	return ItemId.MatchesTag(TAG_PD_Item_Id_Weapon);
+}
+
+bool UPDItemDefinition::SupportsStacking() const
+{
+	return MaxStackSize > 1 && !RequiresSingleInstance();
+}
+
+bool UPDItemDefinition::RequiresSingleInstance() const
+{
+	for (const UPDItemTrait* Trait : Traits)
+	{
+		if (Trait && Trait->RequiresSingleInstance())
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 bool UPDItemDefinition::Validate(FString& OutError) const
 {
 	// 잘못 설정하면 아이템이 실제로 동작하지 않는 항목만 막는다.
 	// 표시 이름, 아이콘, 메시 구성, 탄약 Fragment 배치 순서처럼 비어 있거나
 	// 달라도 게임이 굴러가는 항목은 검증하지 않는다.
 	OutError.Reset();
+
+	// 인벤토리 한도 계산의 기준이다. 잘못되면 슬롯과 무게 판정이 무너진다.
+	if (MaxStackSize < 1)
+	{
+		OutError = TEXT("MaxStackSize는 1 이상이어야 합니다.");
+		return false;
+	}
+	if (!FMath::IsFinite(Weight) || Weight < 0.0f)
+	{
+		OutError = TEXT("Weight는 0 이상의 유한한 값이어야 합니다.");
+		return false;
+	}
 
 	FString PresentationError;
 	if (!Presentation.Validate(PresentationError))
@@ -83,6 +120,15 @@ bool UPDItemDefinition::Validate(FString& OutError) const
 				TEXT("Trait '%s'가 유효하지 않습니다: %s"),
 				*Trait->GetClass()->GetName(),
 				*TraitError);
+			return false;
+		}
+
+		// 쌓으면 개체마다 다른 상태(장전 탄 등)가 섞인다.
+		if (Trait->RequiresSingleInstance() && MaxStackSize != 1)
+		{
+			OutError = FString::Printf(
+				TEXT("Trait '%s'가 있는 아이템은 하나씩 다뤄야 합니다. MaxStackSize는 1이어야 합니다."),
+				*Trait->GetClass()->GetName());
 			return false;
 		}
 	}

@@ -20,6 +20,9 @@ class PADO_API UPDItemMagazineTrait : public UPDItemTrait
 public:
 	virtual bool Validate(FString& OutError) const override;
 
+	/** 무기마다 장전된 탄 수와 탄종이 다르다. 쌓으면 그 상태가 섞인다. */
+	virtual bool RequiresSingleInstance() const override { return true; }
+
 	/** 탄창 하나에 들어가는 탄약 수. */
 	UPROPERTY(
 		EditDefaultsOnly,

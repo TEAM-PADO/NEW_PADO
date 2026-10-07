@@ -2,7 +2,10 @@
 
 #include "CoreMinimal.h"
 #include "Kismet/BlueprintFunctionLibrary.h"
+#include "PADO/Inventory/Struct/PDInventoryCommandStruct.h"
 #include "TPSPortTestLibrary.generated.h"
+
+class UPDInventoryCommandComponent;
 
 /** Editor-only observations and input for real multiplayer PIE sessions. */
 UCLASS()
@@ -37,4 +40,14 @@ public:
 	 */
 	UFUNCTION(BlueprintCallable, Category = "TPS Port|PIE Tests")
 	static bool QueueWorldCall(UObject* Target, FName FunctionName, float DelaySeconds = 0.f);
+
+	/**
+	 * Submits an inventory command from the component's own world timer so a client request
+	 * reaches the server as a real RPC. Delay 0 means the next tick. True means queued.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "TPS Port|PIE Tests")
+	static bool QueueInventoryCommand(
+		UPDInventoryCommandComponent* Commands,
+		const FPDInventoryCommand& Command,
+		float DelaySeconds = 0.f);
 };

@@ -19,6 +19,16 @@ UPDWeaponMagazineComponent::UPDWeaponMagazineComponent()
 
 bool UPDWeaponMagazineComponent::InitializeMagazine(bool bResetToFull)
 {
+	return SetUpMagazine(bResetToFull, {});
+}
+
+bool UPDWeaponMagazineComponent::InitializeMagazineWithAmmo(int32 LoadedAmmo)
+{
+	return SetUpMagazine(true, LoadedAmmo);
+}
+
+bool UPDWeaponMagazineComponent::SetUpMagazine(bool bResetToFull, TOptional<int32> LoadedAmmo)
+{
 	AActor* Owner = GetOwner();
 	const APDWorldItemActor* Item = Cast<APDWorldItemActor>(Owner);
 	const UPDItemDefinition* Definition = Item ? Item->GetItemDefinition() : nullptr;
@@ -28,6 +38,12 @@ bool UPDWeaponMagazineComponent::InitializeMagazine(bool bResetToFull)
 	}
 	const UPDItemMagazineTrait* MagazineTrait =
 		Definition->FindTrait<UPDItemMagazineTrait>();
+	if (LoadedAmmo.IsSet() &&
+		(LoadedAmmo.GetValue() < 0 ||
+			LoadedAmmo.GetValue() > (MagazineTrait ? MagazineTrait->Capacity : 0)))
+	{
+		return false;
+	}
 	if (!MagazineTrait)
 	{
 		CancelReload();
@@ -41,7 +57,12 @@ bool UPDWeaponMagazineComponent::InitializeMagazine(bool bResetToFull)
 
 	const bool bDefinitionChanged =
 		InitializedDefinition.Get() != Definition;
-	if (bResetToFull || !bMagazineInitialized || bDefinitionChanged)
+	if (LoadedAmmo.IsSet())
+	{
+		CancelReload();
+		CurrentMagazineAmmo = LoadedAmmo.GetValue();
+	}
+	else if (bResetToFull || !bMagazineInitialized || bDefinitionChanged)
 	{
 		CancelReload();
 		CurrentMagazineAmmo = MagazineTrait->Capacity;

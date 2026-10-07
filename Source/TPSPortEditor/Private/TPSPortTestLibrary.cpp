@@ -16,6 +16,7 @@
 #include "TPSAnimationProfile.h"
 #include "TPSCharacterBase.h"
 #include "TPSCharacterMovementComponent.h"
+#include "PADO/Inventory/PDInventoryCommandComponent.h"
 
 namespace TPSPortTests
 {
@@ -316,6 +317,38 @@ bool UTPSPortTestLibrary::QueueWorldCall(UObject* Target, FName FunctionName, fl
 		Queued->InitializeStruct(Params);
 		Object->ProcessEvent(Queued, Params);
 		Queued->DestroyStruct(Params);
+	});
+	if (DelaySeconds > 0.f)
+	{
+		FTimerHandle Handle;
+		World->GetTimerManager().SetTimer(Handle, Call, DelaySeconds, false);
+	}
+	else
+	{
+		World->GetTimerManager().SetTimerForNextTick(Call);
+	}
+	return true;
+}
+
+bool UTPSPortTestLibrary::QueueInventoryCommand(
+	UPDInventoryCommandComponent* Commands,
+	const FPDInventoryCommand& Command,
+	float DelaySeconds)
+{
+	check(IsInGameThread());
+	UWorld* World = Commands ? Commands->GetWorld() : nullptr;
+	if (!World)
+	{
+		return false;
+	}
+
+	const TWeakObjectPtr<UPDInventoryCommandComponent> WeakCommands(Commands);
+	const FTimerDelegate Call = FTimerDelegate::CreateWeakLambda(Commands, [WeakCommands, Command]
+	{
+		if (UPDInventoryCommandComponent* Live = WeakCommands.Get())
+		{
+			Live->SubmitCommand(Command);
+		}
 	});
 	if (DelaySeconds > 0.f)
 	{

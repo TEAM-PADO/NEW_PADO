@@ -9,11 +9,13 @@
 #include "InputAction.h"
 #include "InputActionValue.h"
 #include "InputMappingContext.h"
+#include "PADO/Inventory/PDInventoryCommandComponent.h"
 #include "TPSCharacterBase.h"
 
 APDPlayerController::APDPlayerController(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
 {
+	InventoryCommands = CreateDefaultSubobject<UPDInventoryCommandComponent>(TEXT("InventoryCommands"));
 }
 
 void APDPlayerController::SetupInputComponent()

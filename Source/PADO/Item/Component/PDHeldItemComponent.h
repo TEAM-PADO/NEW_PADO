@@ -55,6 +55,17 @@ public:
 	UFUNCTION(BlueprintPure, Category = "PD|Item")
 	bool CanPickUpItem(const APDWorldItemActor* Item) const;
 
+	/**
+	 * Holder가 손을 쓸 수 없는 상태인가(State.HandsBlocked: 빈사·사망 등). 입력에서 온
+	 * 재장전, 드롭, 줍기를 거부한다. 늦게 도착한 요청도 손을 쓰지 않게 한다.
+	 */
+	UFUNCTION(BlueprintPure, Category = "PD|Item")
+	bool AreHandsBlocked() const;
+
+	/** 몸 앞 바닥에 내려놓을 위치다. 손 아이템 드롭과 인벤토리 버리기가 같이 쓴다. */
+	UFUNCTION(BlueprintPure, Category = "PD|Item|Drop")
+	FTransform MakeDropTransform() const;
+
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "PD|Item")
 	bool DropHeldItem(
 		const FTransform& DropTransform,
@@ -174,16 +185,9 @@ private:
 	friend class APDWorldItemActor;
 
 	USceneComponent* ResolveAttachmentComponent(FName SocketName) const;
-	FTransform MakeHeldItemDropTransform() const;
 	bool ClearHeldItemForDestruction(APDWorldItemActor* Item);
 	bool ReloadHeldItemAuthority();
 	void BroadcastHeldItemChanged();
-
-	/**
-	 * Holder가 손을 쓸 수 없는 상태인가(State.HandsBlocked). 입력에서 온 재장전,
-	 * 드롭, 줍기를 거부한다. 탑승 직전에 보낸 요청이 앉은 뒤에 도착해도 손을 쓰지 않게 한다.
-	 */
-	bool AreHandsBlocked() const;
 
 	UPROPERTY(ReplicatedUsing = OnRep_HeldItem)
 	TObjectPtr<APDWorldItemActor> HeldItem;

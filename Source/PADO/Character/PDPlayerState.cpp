@@ -6,6 +6,7 @@
 #include "PADO/AbilitySystem/Attribute/PDHealthAttributeSet.h"
 #include "PADO/AbilitySystem/Attribute/PDMovementAttributeSet.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
+#include "PADO/Inventory/PDInventoryComponent.h"
 
 namespace PDPlayerStateDefaults
 {
@@ -30,6 +31,8 @@ APDPlayerState::APDPlayerState(const FObjectInitializer& ObjectInitializer)
 		CreateDefaultSubobject<UPDMovementAttributeSet>(TEXT("MovementAttributes"));
 	HealthAttributes =
 		CreateDefaultSubobject<UPDHealthAttributeSet>(TEXT("HealthAttributes"));
+
+	Inventory = CreateDefaultSubobject<UPDInventoryComponent>(TEXT("Inventory"));
 }
 
 UAbilitySystemComponent* APDPlayerState::GetAbilitySystemComponent() const

@@ -6,8 +6,10 @@
 #include "GameplayAbilitySpecHandle.h"
 #include "PADO/Interaction/Interface/PDInteractable.h"
 #include "PADO/Item/Interface/PDReloadableItem.h"
+#include "PADO/Item/Struct/PDItemInstance.h"
 #include "PDWorldItemActor.generated.h"
 
+class APDCharacterBase;
 class UMeshComponent;
 class USceneComponent;
 class USkeletalMeshComponent;
@@ -51,7 +53,13 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(
 	AActor*,
 	NewHolder);
 
-/** 인벤토리와 독립적으로 월드와 Holder 사이를 오가는 Ability Source Actor다. */
+/**
+ * 바닥에 놓이거나 손에 들린 아이템이다. 손에 들면 Ability Source가 된다.
+ *
+ * 아이템 인스턴스(ID, 종류, 수량, 장전 탄)를 갖고 있어 바닥, 손, 인벤토리를 오가도
+ * 같은 아이템으로 이어진다. 주우면 무기는 손이 비어 있을 때 손으로, 그 밖에는
+ * 줍는 플레이어의 인벤토리로 간다.
+ */
 UCLASS(Blueprintable)
 class PADO_API APDWorldItemActor
 	: public AActor
@@ -65,13 +73,31 @@ public:
 
 	virtual void OnConstruction(const FTransform& Transform) override;
 
-	/** 상호작용 주체가 지금 이 아이템을 집을 수 있는지다. 한 번에 하나만 든다. */
+	/**
+	 * 상호작용 주체가 지금 이 아이템을 주울 수 있는지다. 손에 들 수 있거나 담을
+	 * 인벤토리가 있으면 true다. 인벤토리에 다 들어가는지는 서버가 주울 때 판단한다.
+	 */
 	virtual bool CanInteract_Implementation(
 		const FPDInteractionContextStruct& Context) const override;
 
-	/** 상호작용 주체가 이 아이템을 집는다. 서버에서만 불린다. */
+	/**
+	 * 상호작용 주체가 이 아이템을 줍는다. 서버에서만 불린다.
+	 * 무기는 손이 비어 있으면 손에 든다(4단계부터 빈 장착칸). 그 밖에는 인벤토리에
+	 * 묶음 전체를 담고 바닥에서 없앤다. 다 담지 못하면 바닥에 그대로 두고 이유를 알린다.
+	 */
 	virtual bool Interact_Implementation(
 		const FPDInteractionContextStruct& Context) override;
+
+	/**
+	 * 아이템 인스턴스로 바닥 아이템을 만든다. 인벤토리에서 버린 아이템처럼 ID, 수량,
+	 * 장전 탄을 그대로 잇는다. 서버에서만 만든다. 실패하면 null이고 아무것도 남기지 않는다.
+	 */
+	static APDWorldItemActor* SpawnFromInstance(
+		UWorld* World,
+		TSubclassOf<APDWorldItemActor> ItemClass,
+		const UPDItemDefinition* Definition,
+		const FPDItemInstance& Instance,
+		const FTransform& Transform);
 
 #if WITH_EDITOR
 	virtual EDataValidationResult IsDataValid(
@@ -96,6 +122,13 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "PD|Item")
 	UPDItemDefinition* GetItemDefinition() const;
+
+	/**
+	 * 이 아이템의 인스턴스다. 장전 탄은 서버와 든 사람의 머신에서는 탄창의 지금 값이고,
+	 * 다른 머신에서는 바닥에 놓일 때 서버가 적어 둔 값이다(바닥에서는 바뀌지 않는다).
+	 */
+	UFUNCTION(BlueprintPure, Category = "PD|Item")
+	FPDItemInstance GetItemInstance() const;
 
 	UFUNCTION(BlueprintPure, Category = "PD|Item")
 	UMeshComponent* GetItemMesh() const;
@@ -136,6 +169,17 @@ protected:
 		meta = (ExposeOnSpawn = true))
 	TObjectPtr<UPDItemDefinition> ItemDefinition;
 
+	/**
+	 * 레벨에 배치하거나 Definition으로 초기화할 때의 수량이다. 최대 스택을 넘으면
+	 * 최대 스택으로 줄인다. 인벤토리에서 버린 아이템은 버린 수량을 쓴다.
+	 */
+	UPROPERTY(
+		EditAnywhere,
+		BlueprintReadOnly,
+		Category = "PD|Item",
+		meta = (ExposeOnSpawn = true, ClampMin = "1"))
+	int32 InitialQuantity = 1;
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PD|Item")
 	TObjectPtr<USphereComponent> ItemCollision;
 
@@ -165,6 +209,28 @@ private:
 	bool ReleaseUse(FGameplayAbilitySpecHandle PressedHandle);
 	bool ActivateUseWithTarget(AActor* TargetActor);
 	bool RefreshDefinition(FString* OutError = nullptr);
+
+	/** 인스턴스가 없거나 지금 Definition의 종류가 아니면 새 ID로 만든다. 서버 전용이다. */
+	void EnsureItemInstance();
+
+	/** 저장된 인스턴스로 수량과 탄창을 맞춘다. 종류나 수량이 맞지 않으면 거부한다. */
+	bool ApplyInstance(const FPDItemInstance& Instance);
+
+	/**
+	 * 탄창 탄 수는 든 사람에게만 복제된다. 바닥에 놓일 때 서버가 지금 값을 인스턴스에
+	 * 적어 두어 다른 머신도 바닥 무기의 장전 탄을 알게 한다.
+	 */
+	void RecordLoadedAmmo();
+
+	/** 이 머신이 탄창의 실시간 탄 수를 받는가(서버, 또는 이 머신의 플레이어가 들고 있을 때). */
+	bool HasLiveMagazineState() const;
+
+	/** 주울 때 손으로 가는 아이템인가. 지금은 무기만 손에 든다. */
+	bool ShouldHoldOnPickUp() const;
+
+	/** 줍는 플레이어의 인벤토리에 묶음 전체를 담고 바닥에서 없앤다. */
+	bool PickUpIntoInventory(APDCharacterBase& Picker);
+
 	void AlignGripToAttachmentSocket();
 	void RefreshReplicatedAttachment();
 	void ApplyStatePresentation();
@@ -172,6 +238,13 @@ private:
 
 	UPROPERTY(ReplicatedUsing = OnRep_RuntimeState)
 	FPDWorldItemRuntimeState RuntimeState;
+
+	/**
+	 * ID, 종류, 수량, 바닥에 놓일 때의 장전 탄을 모두에게 복제한다(바닥 표시용).
+	 * 실시간 장전 탄은 탄창 컴포넌트가 갖고, GetItemInstance가 꺼낼 때 채운다.
+	 */
+	UPROPERTY(Replicated)
+	FPDItemInstance ItemInstance;
 
 	EPDWorldItemState LastObservedState = EPDWorldItemState::World;
 	bool bHasObservedState = false;

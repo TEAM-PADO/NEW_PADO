@@ -36,6 +36,25 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Item")
 	TObjectPtr<UTexture2D> Icon;
 
+	/**
+	 * 한 슬롯에 쌓을 수 있는 최대 수량이다. 1이면 쌓지 않는다.
+	 * 개체마다 상태가 다른 아이템(탄창이 있는 무기 등)은 1이어야 한다.
+	 */
+	UPROPERTY(
+		EditDefaultsOnly,
+		BlueprintReadOnly,
+		Category = "Item|Inventory",
+		meta = (ClampMin = "1"))
+	int32 MaxStackSize = 1;
+
+	/** 한 개의 무게다. 무기는 장전된 탄을 포함한 고정 무게라 장전 탄 수에 따라 바뀌지 않는다. */
+	UPROPERTY(
+		EditDefaultsOnly,
+		BlueprintReadOnly,
+		Category = "Item|Inventory",
+		meta = (ClampMin = "0.0", Units = "kg"))
+	float Weight = 0.0f;
+
 	UPROPERTY(
 		EditDefaultsOnly,
 		BlueprintReadOnly,
@@ -60,6 +79,20 @@ public:
 	UFUNCTION(BlueprintPure, Category = "PD|Item")
 	bool IsUsable() const;
 
+	/**
+	 * 무기인지다. ItemId가 Item.Id.Weapon 아래면 무기다.
+	 * 무기는 주우면 손(4단계부터 빈 장착칸)으로 가고, 그 밖의 아이템은 인벤토리로 간다.
+	 */
+	UFUNCTION(BlueprintPure, Category = "PD|Item")
+	bool IsWeapon() const;
+
+	/** 같은 종류끼리 한 슬롯에 쌓을 수 있는지다. */
+	UFUNCTION(BlueprintPure, Category = "PD|Item")
+	bool SupportsStacking() const;
+
+	/** 개체마다 다른 상태를 갖는 Trait이 있는지다. 있으면 쌓을 수 없다. */
+	bool RequiresSingleInstance() const;
+
 	/** 없으면 nullptr을 반환한다. 매 프레임 부르지 말고 호출부에서 캐시한다. */
 	UFUNCTION(BlueprintPure, Category = "PD|Item", meta = (DeterminesOutputType = "TraitClass"))
 	const UPDItemTrait* FindTrait(TSubclassOf<UPDItemTrait> TraitClass) const;
@@ -72,8 +105,11 @@ public:
 
 	virtual bool Validate(FString& OutError) const;
 
+	/** Asset Manager 설정(`DefaultGame.ini`)의 Primary Asset Type과 같은 값이다. */
+	static const FPrimaryAssetType PrimaryAssetType;
+
 	virtual FPrimaryAssetId GetPrimaryAssetId() const override
 	{
-		return FPrimaryAssetId(TEXT("Item"), GetFName());
+		return FPrimaryAssetId(PrimaryAssetType, GetFName());
 	}
 };

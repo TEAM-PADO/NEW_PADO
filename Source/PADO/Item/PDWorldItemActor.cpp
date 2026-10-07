@@ -12,6 +12,8 @@
 #include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "PADO/Character/PDCharacterBase.h"
 #include "PADO/Core/PDCollisionChannels.h"
+#include "PADO/Inventory/PDInventoryCommandComponent.h"
+#include "PADO/Inventory/PDInventoryComponent.h"
 #include "PADO/Item/Component/PDHeldItemComponent.h"
 #include "PADO/Item/Definition/PDItemDefinition.h"
 #include "PADO/Item/Component/PDWeaponMagazineComponent.h"
@@ -92,6 +94,11 @@ void APDWorldItemActor::BeginPlay()
 	{
 		MagazineComponent->InitializeMagazine(false);
 	}
+	if (HasAuthority() && bDefinitionValid)
+	{
+		EnsureItemInstance();
+		RecordLoadedAmmo();
+	}
 	ApplyStatePresentation();
 }
 
@@ -136,9 +143,59 @@ bool APDWorldItemActor::InitializeItem(UPDItemDefinition* NewDefinition)
 		RefreshDefinition();
 		return false;
 	}
+
+	// 새 Definition의 새 아이템이다. 이전 종류의 ID를 잇지 않는다.
+	ItemInstance = FPDItemInstance();
+	EnsureItemInstance();
+	RecordLoadedAmmo();
 	ApplyStatePresentation();
 	ForceNetUpdate();
 	return true;
+}
+
+APDWorldItemActor* APDWorldItemActor::SpawnFromInstance(
+	UWorld* World,
+	TSubclassOf<APDWorldItemActor> ItemClass,
+	const UPDItemDefinition* Definition,
+	const FPDItemInstance& Instance,
+	const FTransform& Transform)
+{
+	if (!World || World->GetNetMode() == NM_Client || !ItemClass || !Definition ||
+		!Instance.IsSet() || Instance.ItemId != Definition->ItemId)
+	{
+		return nullptr;
+	}
+
+	APDWorldItemActor* Item = World->SpawnActorDeferred<APDWorldItemActor>(
+		ItemClass,
+		Transform,
+		nullptr,
+		nullptr,
+		ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn);
+	if (!Item)
+	{
+		return nullptr;
+	}
+
+	// Definition 에셋은 런타임에 바꾸지 않는다. 복제 프로퍼티가 non-const 포인터라 맞춘다.
+	Item->ItemDefinition = const_cast<UPDItemDefinition*>(Definition);
+	Item->ItemInstance = Instance;
+	Item->RuntimeState.DropLocation = Transform.GetLocation();
+	Item->RuntimeState.DropRotation = Transform.Rotator();
+	Item->FinishSpawning(Transform);
+
+	// BeginPlay가 이미 돌았으면 탄창을 가득 채웠을 수 있다. 저장된 값으로 다시 맞춘다.
+	if (!Item->ApplyInstance(Instance))
+	{
+		UE_LOG(
+			LogPDWorldItem,
+			Error,
+			TEXT("'%s' 인스턴스로 바닥 아이템을 만들지 못했습니다."),
+			*Instance.ItemId.ToString());
+		Item->Destroy();
+		return nullptr;
+	}
+	return Item;
 }
 
 bool APDWorldItemActor::TryStartReload_Implementation(AActor* RequestingHolder)
@@ -224,6 +281,7 @@ bool APDWorldItemActor::ExitHeldState(
 	RuntimeState.DropLocation = DropTransform.GetLocation();
 	RuntimeState.DropRotation = DropTransform.Rotator();
 	SetActorTransform(DropTransform, false, nullptr, ETeleportType::TeleportPhysics);
+	RecordLoadedAmmo();
 	ApplyStatePresentation();
 
 	if (!DropImpulse.IsNearlyZero() && ItemCollision->IsSimulatingPhysics())
@@ -257,26 +315,44 @@ bool APDWorldItemActor::ActivateUseWithTarget(AActor* TargetActor)
 bool APDWorldItemActor::CanInteract_Implementation(
 	const FPDInteractionContextStruct& Context) const
 {
-	// 한 번에 하나만 드는 것은 아이템 줍기의 규칙이다. 상호작용 전체의 규칙이
-	// 아니므로, 아이템을 든 주체도 다른 대상과는 상호작용할 수 있다.
 	const UPDHeldItemComponent* HeldItems = Context.Instigator
 		? Context.Instigator->GetHeldItemComponent()
 		: nullptr;
-	return HeldItems && HeldItems->CanPickUpItem(this);
+	if (!HeldItems || !CanBePickedUp() || HeldItems->AreHandsBlocked())
+	{
+		return false;
+	}
+
+	// 손이 차 있어도 인벤토리로 주울 수 있다. 한 번에 하나만 드는 것은 손의 규칙이다.
+	if (ShouldHoldOnPickUp() && HeldItems->CanPickUpItem(this))
+	{
+		return true;
+	}
+	return UPDInventoryComponent::FindForPawn(Context.Instigator) != nullptr;
 }
 
 bool APDWorldItemActor::Interact_Implementation(
 	const FPDInteractionContextStruct& Context)
 {
-	UPDHeldItemComponent* HeldItems = Context.Instigator
-		? Context.Instigator->GetHeldItemComponent()
-		: nullptr;
-	return HeldItems && HeldItems->TryPickUp(this);
+	APDCharacterBase* Picker = Context.Instigator;
+	UPDHeldItemComponent* HeldItems = Picker ? Picker->GetHeldItemComponent() : nullptr;
+	if (!HasAuthority() || !HeldItems || !CanInteract_Implementation(Context))
+	{
+		return false;
+	}
+
+	if (ShouldHoldOnPickUp() && HeldItems->CanPickUpItem(this))
+	{
+		return HeldItems->TryPickUp(this);
+	}
+	return PickUpIntoInventory(*Picker);
 }
 
 bool APDWorldItemActor::CanBePickedUp() const
 {
-	return RuntimeState.State == EPDWorldItemState::World && bDefinitionValid;
+	// 인벤토리로 주워 파괴가 예약된 아이템은 같은 프레임의 다른 줍기에서 빠진다.
+	return RuntimeState.State == EPDWorldItemState::World && bDefinitionValid &&
+		!IsActorBeingDestroyed();
 }
 
 bool APDWorldItemActor::IsUsable() const
@@ -297,6 +373,21 @@ AActor* APDWorldItemActor::GetHolder() const
 UPDItemDefinition* APDWorldItemActor::GetItemDefinition() const
 {
 	return ItemDefinition;
+}
+
+FPDItemInstance APDWorldItemActor::GetItemInstance() const
+{
+	FPDItemInstance Instance = ItemInstance;
+	const UPDWeaponMagazineComponent* Magazine = GetMagazineComponent();
+	if (!Magazine)
+	{
+		Instance.LoadedAmmo = 0;
+	}
+	else if (HasLiveMagazineState())
+	{
+		Instance.LoadedAmmo = Magazine->GetCurrentMagazineAmmo();
+	}
+	return Instance;
 }
 
 UMeshComponent* APDWorldItemActor::GetItemMesh() const
@@ -370,6 +461,92 @@ bool APDWorldItemActor::RefreshDefinition(FString* OutError)
 	{
 		OutError->Reset();
 	}
+	return true;
+}
+
+void APDWorldItemActor::EnsureItemInstance()
+{
+	if (!HasAuthority() || !ItemDefinition)
+	{
+		return;
+	}
+
+	if (!ItemInstance.IsSet() || ItemInstance.ItemId != ItemDefinition->ItemId)
+	{
+		ItemInstance = FPDItemInstance::MakeNew(
+			ItemDefinition->ItemId,
+			FMath::Clamp(InitialQuantity, 1, ItemDefinition->MaxStackSize));
+	}
+}
+
+bool APDWorldItemActor::ApplyInstance(const FPDItemInstance& Instance)
+{
+	if (!HasAuthority() || RuntimeState.State != EPDWorldItemState::World ||
+		!bDefinitionValid || !ItemDefinition || !Instance.IsSet() ||
+		Instance.ItemId != ItemDefinition->ItemId ||
+		Instance.Quantity > ItemDefinition->MaxStackSize ||
+		!MagazineComponent ||
+		!MagazineComponent->InitializeMagazineWithAmmo(Instance.LoadedAmmo))
+	{
+		return false;
+	}
+
+	ItemInstance = Instance;
+	ForceNetUpdate();
+	return true;
+}
+
+void APDWorldItemActor::RecordLoadedAmmo()
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	const UPDWeaponMagazineComponent* Magazine = GetMagazineComponent();
+	ItemInstance.LoadedAmmo = Magazine ? Magazine->GetCurrentMagazineAmmo() : 0;
+}
+
+bool APDWorldItemActor::HasLiveMagazineState() const
+{
+	if (HasAuthority())
+	{
+		return true;
+	}
+
+	const APawn* HolderPawn = Cast<APawn>(RuntimeState.Holder);
+	return RuntimeState.State == EPDWorldItemState::Held && HolderPawn &&
+		HolderPawn->IsLocallyControlled();
+}
+
+bool APDWorldItemActor::ShouldHoldOnPickUp() const
+{
+	// 손에 드는 것은 무기와 퀵슬롯 아이템뿐이다. 퀵슬롯 아이템은 인벤토리에서
+	// 꺼내 드는 것이므로(6단계) 바닥에서 바로 손에 드는 것은 무기다.
+	return ItemDefinition && ItemDefinition->IsWeapon();
+}
+
+bool APDWorldItemActor::PickUpIntoInventory(APDCharacterBase& Picker)
+{
+	UPDInventoryComponent* Inventory = UPDInventoryComponent::FindForPawn(&Picker);
+	if (!Inventory)
+	{
+		return false;
+	}
+
+	const FPDItemInstance Instance = GetItemInstance();
+	const EPDItemContainerResult Result = Inventory->ServerAddItem(Instance);
+	if (Result != EPDItemContainerResult::Success)
+	{
+		if (UPDInventoryCommandComponent* Commands = UPDInventoryCommandComponent::FindForPawn(&Picker))
+		{
+			Commands->NotifyPickupRejected(Instance.ItemId, Result);
+		}
+		return false;
+	}
+
+	// 인벤토리로 옮겨 갔으니 바닥에서 없앤다.
+	Destroy();
 	return true;
 }
 
@@ -528,4 +705,5 @@ void APDWorldItemActor::GetLifetimeReplicatedProps(
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(APDWorldItemActor, ItemDefinition);
 	DOREPLIFETIME(APDWorldItemActor, RuntimeState);
+	DOREPLIFETIME(APDWorldItemActor, ItemInstance);
 }

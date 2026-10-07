@@ -10,6 +10,7 @@
 class UAbilitySystemComponent;
 class UPDAbilitySystemComponent;
 class UPDHealthAttributeSet;
+class UPDInventoryComponent;
 class UPDMovementAttributeSet;
 
 /**
@@ -50,6 +51,13 @@ public:
 		return HealthAttributes;
 	}
 
+	/** 개인 인벤토리다. 내용은 이 플레이어에게만 복제된다. */
+	UFUNCTION(BlueprintPure, Category = "PADO|Inventory")
+	UPDInventoryComponent* GetInventoryComponent() const
+	{
+		return Inventory;
+	}
+
 	/**
 	 * 서버에서 새 몸으로 다시 시작할 때 부른다. 걸려 있던 Gameplay Effect(슬로우·헤이스트,
 	 * 쿨다운 등)를 모두 지우고 체력을 최대로 채운다.
@@ -70,4 +78,8 @@ private:
 	/** 체력이다. 몸이 바뀌어도 플레이어 단위로 남는다. 새 몸의 체력을 채우는 것은 리스폰이 정한다. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PADO|Health", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UPDHealthAttributeSet> HealthAttributes;
+
+	/** 몸이 바뀌어도 남는 개인 상태라 ASC와 같이 여기에 둔다. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PADO|Inventory", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UPDInventoryComponent> Inventory;
 };

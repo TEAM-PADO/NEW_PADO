@@ -633,7 +633,9 @@ bool FPDItemInteractionInputTest::RunTest(const FString& Parameters)
 			Second->InitializeItem(MakeMagazineItemDefinition(Second, 5, false)));
 		Second->DispatchBeginPlay();
 
-		// 이미 들고 있으면 상호작용 입력은 아무것도 바꾸지 않는다.
+		// 이미 들고 있으면 손의 아이템은 바뀌지 않는다. 손이 차 있으면 인벤토리로
+		// 가는데(PADO.Inventory.World.PickUp), 이 World에는 아이템 카탈로그가 없어
+		// 인벤토리에도 담지 못하고 바닥에 남는다.
 		Holder->Interact();
 		TestTrue(TEXT("보유 중 상호작용 입력이 아이템을 교체하지 않는다."),
 			HeldItems->GetHeldItem() == Item);
@@ -2616,8 +2618,14 @@ bool FPDInteractionServerStateTest::RunTest(const FString& Parameters)
 			Interaction->InteractWithTarget(Far, nullptr));
 		TestTrue(TEXT("요청한 아이템을 든다."), HeldItems->GetHeldItem() == Far);
 
-		// 이미 들고 있으면 아이템이 거부한다. 선점도 같은 경로로 거부된다.
+		// 이미 손에 든 아이템은 바닥 상태가 아니라서 거부한다. 먼저 도착한 요청이
+		// 선점한 대상도 같은 경로로 거부된다.
 		TestFalse(TEXT("서버는 대상의 상태로 거부한다."),
+			Interaction->InteractWithTarget(Far, nullptr));
+		TestTrue(TEXT("거부해도 든 아이템은 그대로다."), HeldItems->GetHeldItem() == Far);
+
+		// 손이 차 있으면 인벤토리로 가는데, 이 World에는 아이템 카탈로그가 없어 담지 못한다.
+		TestFalse(TEXT("담을 수 없으면 거부한다."),
 			Interaction->InteractWithTarget(Second, nullptr));
 		TestTrue(TEXT("거부된 아이템은 World 상태로 남는다."),
 			Second->GetItemState() == EPDWorldItemState::World);

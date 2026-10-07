@@ -9,6 +9,7 @@
 class ATPSCharacterBase;
 class UInputAction;
 class UInputMappingContext;
+class UPDInventoryCommandComponent;
 struct FInputActionValue;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FPDInputRequestedSignature);
@@ -49,6 +50,10 @@ public:
 	/** 지금 빙의한 플레이어 캐릭터다. 다른 Pawn이면 null이다. */
 	UFUNCTION(BlueprintPure, Category = "PADO|Input")
 	ATPSCharacterBase* GetTPSCharacter() const;
+
+	/** 인벤토리 조작 요청을 서버로 보내는 컴포넌트다. 인벤토리 자체는 PlayerState에 있다. */
+	UFUNCTION(BlueprintPure, Category = "PADO|Inventory")
+	UPDInventoryCommandComponent* GetInventoryCommandComponent() const { return InventoryCommands; }
 
 protected:
 	virtual void SetupInputComponent() override;
@@ -133,6 +138,9 @@ private:
 	/** 선택 입력이다. Tap 트리거를 붙여 조준 토글에 사용한다. Hold와 임계 시간을 맞춘다. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|Input", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UInputAction> AimToggleAction;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PADO|Inventory", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UPDInventoryCommandComponent> InventoryCommands;
 
 	bool bDefaultMappingContextAdded = false;
 };

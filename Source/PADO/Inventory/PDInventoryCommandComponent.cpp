@@ -1,0 +1,155 @@
+#include "PADO/Inventory/PDInventoryCommandComponent.h"
+
+#include "GameFramework/Controller.h"
+#include "GameFramework/Pawn.h"
+#include "GameFramework/PlayerController.h"
+#include "PADO/Character/PDCharacterBase.h"
+#include "PADO/Character/PDPlayerState.h"
+#include "PADO/Inventory/PDInventoryComponent.h"
+#include "PADO/Item/Catalog/PDItemCatalog.h"
+#include "PADO/Item/Component/PDHeldItemComponent.h"
+#include "PADO/Item/PDWorldItemActor.h"
+
+UPDInventoryCommandComponent::UPDInventoryCommandComponent()
+{
+	PrimaryComponentTick.bCanEverTick = false;
+	SetIsReplicatedByDefault(true);
+	DroppedItemClass = APDWorldItemActor::StaticClass();
+}
+
+UPDInventoryCommandComponent* UPDInventoryCommandComponent::FindForPawn(const APawn* Pawn)
+{
+	const AController* Controller = Pawn ? Pawn->GetController() : nullptr;
+	return Controller ? Controller->FindComponentByClass<UPDInventoryCommandComponent>() : nullptr;
+}
+
+int32 UPDInventoryCommandComponent::SubmitCommand(const FPDInventoryCommand& Command)
+{
+	const int32 RequestId = ++LastRequestId;
+	const AActor* Owner = GetOwner();
+	if (Owner && Owner->HasAuthority())
+	{
+		HandleCommand(RequestId, Command);
+	}
+	else
+	{
+		ServerSubmitCommand(RequestId, Command);
+	}
+	return RequestId;
+}
+
+UPDInventoryComponent* UPDInventoryCommandComponent::GetTargetInventory() const
+{
+	const AController* Controller = Cast<AController>(GetOwner());
+	const APDPlayerState* PlayerState = Controller ? Controller->GetPlayerState<APDPlayerState>() : nullptr;
+	return PlayerState ? PlayerState->GetInventoryComponent() : nullptr;
+}
+
+void UPDInventoryCommandComponent::ServerSubmitCommand_Implementation(
+	int32 RequestId,
+	const FPDInventoryCommand& Command)
+{
+	HandleCommand(RequestId, Command);
+}
+
+void UPDInventoryCommandComponent::ClientCommandCompleted_Implementation(
+	const FPDInventoryCommandResult& Result)
+{
+	OnCommandCompleted.Broadcast(Result);
+}
+
+void UPDInventoryCommandComponent::NotifyPickupRejected(FGameplayTag ItemId, EPDItemContainerResult Reason)
+{
+	const AActor* Owner = GetOwner();
+	if (!Owner || !Owner->HasAuthority())
+	{
+		return;
+	}
+
+	if (IsRequesterLocal())
+	{
+		OnPickupRejected.Broadcast(ItemId, Reason);
+	}
+	else
+	{
+		ClientPickupRejected(ItemId, Reason);
+	}
+}
+
+void UPDInventoryCommandComponent::ClientPickupRejected_Implementation(
+	FGameplayTag ItemId,
+	EPDItemContainerResult Reason)
+{
+	OnPickupRejected.Broadcast(ItemId, Reason);
+}
+
+void UPDInventoryCommandComponent::HandleCommand(int32 RequestId, const FPDInventoryCommand& Command)
+{
+	FPDInventoryCommandResult Result;
+	UPDInventoryComponent* Inventory = GetTargetInventory();
+	if (!Inventory)
+	{
+		// PlayerState가 아직 연결되지 않았다. 접속 직후 짧게 생길 수 있다.
+		Result.Status = EPDInventoryCommandStatus::NotReady;
+	}
+	else if (Command.Type == EPDInventoryCommandType::Drop && !CanDropFromBody())
+	{
+		Result.Status = EPDInventoryCommandStatus::NotAllowed;
+		Result.Revision = Inventory->GetRevision();
+	}
+	else
+	{
+		Result = Inventory->ServerExecuteCommand(
+			Command,
+			FPDInventoryDropHandler::CreateLambda([this, Inventory](const FPDItemInstance& Item)
+			{
+				return DropInFrontOfBody(Item, Inventory);
+			}));
+	}
+	Result.RequestId = RequestId;
+
+	if (IsRequesterLocal())
+	{
+		OnCommandCompleted.Broadcast(Result);
+	}
+	else
+	{
+		ClientCommandCompleted(Result);
+	}
+}
+
+bool UPDInventoryCommandComponent::CanDropFromBody() const
+{
+	const AController* Controller = Cast<AController>(GetOwner());
+	const APDCharacterBase* Body = Controller ? Cast<APDCharacterBase>(Controller->GetPawn()) : nullptr;
+	const UPDHeldItemComponent* HeldItems = Body ? Body->GetHeldItemComponent() : nullptr;
+	return HeldItems && !HeldItems->AreHandsBlocked();
+}
+
+bool UPDInventoryCommandComponent::DropInFrontOfBody(
+	const FPDItemInstance& Item,
+	const UPDInventoryComponent* Inventory) const
+{
+	const AController* Controller = Cast<AController>(GetOwner());
+	const APDCharacterBase* Body = Controller ? Cast<APDCharacterBase>(Controller->GetPawn()) : nullptr;
+	const UPDHeldItemComponent* HeldItems = Body ? Body->GetHeldItemComponent() : nullptr;
+	const UPDItemCatalog* Catalog = Inventory ? Inventory->GetCatalog() : nullptr;
+	const UPDItemDefinition* Definition = Catalog ? Catalog->FindDefinition(Item.ItemId) : nullptr;
+	if (!HeldItems || !Definition)
+	{
+		return false;
+	}
+
+	return APDWorldItemActor::SpawnFromInstance(
+		GetWorld(),
+		DroppedItemClass,
+		Definition,
+		Item,
+		HeldItems->MakeDropTransform()) != nullptr;
+}
+
+bool UPDInventoryCommandComponent::IsRequesterLocal() const
+{
+	const APlayerController* PlayerController = Cast<APlayerController>(GetOwner());
+	return PlayerController && PlayerController->IsLocalController();
+}

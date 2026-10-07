@@ -53,6 +53,13 @@ public:
 	bool InitializeMagazine(bool bResetToFull);
 
 	/**
+	 * 아이템 인스턴스에 저장된 장전 탄 수로 탄창을 맞춘다. 인벤토리에서 바닥으로 나온
+	 * 무기처럼 이미 쓰던 무기를 다시 만들 때 쓴다. 용량을 넘거나 탄창이 없는 아이템에
+	 * 탄이 있으면 거부한다.
+	 */
+	bool InitializeMagazineWithAmmo(int32 LoadedAmmo);
+
+	/**
 	 * 복제된 상태만으로 판정한다. 서버와 소유 클라이언트가 같은 함수를 본다.
 	 *
 	 * 예측에는 클라이언트도 같은 판정이 필요하다. 조건을 따로 적으면 반드시
@@ -163,6 +170,10 @@ protected:
 private:
 	/** 탄창 Trait이 없으면 nullptr. Definition 교체를 따라가야 해서 매번 조회한다. */
 	const UPDItemMagazineTrait* ResolveMagazineTrait() const;
+
+	/** LoadedAmmo가 있으면 그 값으로, 없으면 bResetToFull 규칙으로 탄창을 맞춘다. */
+	bool SetUpMagazine(bool bResetToFull, TOptional<int32> LoadedAmmo);
+
 	float GetSynchronizedWorldTime() const;
 
 	/** Holder 캐릭터의 AnimInstance다. 몽타주를 재생할 수 없으면 nullptr. */
