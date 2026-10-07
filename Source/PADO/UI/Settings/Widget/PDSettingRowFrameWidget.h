@@ -19,6 +19,7 @@ class PADO_API UPDSettingRowFrameWidget : public UCommonUserWidget
 
 public:
 	void SetLabel(const FText& InLabel);
+	virtual void NativePreConstruct() override;
 
 private:
 	UPROPERTY(meta = (BindWidget))

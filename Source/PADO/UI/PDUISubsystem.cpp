@@ -14,6 +14,109 @@
 #include "UI/PDUISettings.h"
 #include "UI/ViewModel/PDViewModelBase.h"
 #include "Widgets/CommonActivatableWidgetContainer.h"
+#include "Framework/Application/IInputProcessor.h"
+#include "Framework/Application/SlateApplication.h"
+#include "Engine/GameViewportClient.h"
+#include "UnrealClient.h"
+#include "InputCoreTypes.h"
+#include "Kismet/GameplayStatics.h"
+#include "Kismet/KismetSystemLibrary.h"
+#include "Input/CommonUIActionRouterBase.h"
+#include "UI/PDActivatableWidget.h"
+#include "Engine/GameInstance.h"
+#include "TimerManager.h"
+
+namespace
+{
+	class FPDGameMenuInputProcessor : public IInputProcessor
+	{
+	public:
+		explicit FPDGameMenuInputProcessor(UPDUISubsystem* InUI) : UI(InUI) {}
+		virtual void Tick(float, FSlateApplication&, TSharedRef<ICursor>) override {}
+		virtual bool HandleKeyDownEvent(FSlateApplication&, const FKeyEvent& Event) override
+		{
+			UPDUISubsystem* Owner = UI.Get();
+			if (!Owner || Event.IsRepeat() || Event.GetKey() != EKeys::Escape)
+			{
+				return false;
+			}
+			const ULocalPlayer* Player = Owner->GetLocalPlayer();
+			// Never steal Escape from editor text fields, another PIE window or another local player.
+			if (!Player || Event.GetUserIndex() != Player->GetControllerId() ||
+				!Player->ViewportClient || !Player->ViewportClient->Viewport ||
+				!Player->ViewportClient->Viewport->HasFocus())
+			{
+				return false;
+			}
+			return Owner->OpenGameMenu();
+		}
+	private:
+		TWeakObjectPtr<UPDUISubsystem> UI;
+	};
+}
+
+bool UPDUISubsystem::IsGameplayWorld() const
+{
+	const UWorld* World = GetWorld();
+	const FName MenuMap = GetDefault<UPDUISettings>()->MainMenuMap;
+	return World && World->IsGameWorld() && !MenuMap.IsNone() &&
+		!World->GetMapName().EndsWith(MenuMap.ToString());
+}
+
+bool UPDUISubsystem::OpenGameMenu()
+{
+	if (!IsGameplayWorld() || !PrimaryLayout)
+	{
+		return false;
+	}
+	for (const EPDUILayer Layer : { EPDUILayer::GameMenu, EPDUILayer::Menu, EPDUILayer::Modal })
+	{
+		if (const auto* Stack = PrimaryLayout->GetLayerStack(Layer); Stack && Stack->GetActiveWidget())
+		{
+			return false;
+		}
+	}
+	return PushWidgetToLayer(EPDUILayer::GameMenu, GetDefault<UPDUISettings>()->GameMenuClass.LoadSynchronous()) != nullptr;
+}
+
+bool UPDUISubsystem::CanRequestGameExit() const
+{
+	// 세션 정리·이동은 네트워크 코어가 OnGameExitRequested로 처리한다. 연결 전에는 세션이 없는 단독 게임만 직접 나간다.
+	return IsGameplayWorld() && (OnGameExitRequested.IsBound() || GetWorld()->GetNetMode() == NM_Standalone);
+}
+
+bool UPDUISubsystem::RequestGameExit(bool bQuitApplication)
+{
+	if (!CanRequestGameExit())
+	{
+		return false;
+	}
+	if (OnGameExitRequested.IsBound())
+	{
+		OnGameExitRequested.Broadcast(bQuitApplication);
+		return true;
+	}
+	APlayerController* Controller = GetLocalPlayer()->GetPlayerController(GetWorld());
+	if (!Controller)
+	{
+		return false;
+	}
+	FString PackageName;
+	if (!bQuitApplication && !FPackageName::SearchForPackageOnDisk(GetDefault<UPDUISettings>()->MainMenuMap.ToString(), &PackageName))
+	{
+		UE_LOG(LogPDUI, Error, TEXT("Cannot resolve the main menu map."));
+		return false;
+	}
+	if (bQuitApplication)
+	{
+		UKismetSystemLibrary::QuitGame(this, Controller, EQuitPreference::Quit, false);
+	}
+	else
+	{
+		UGameplayStatics::OpenLevel(this, FName(PackageName));
+	}
+	return true;
+}
 
 void UPDUISubsystem::Deinitialize()
 {
@@ -101,13 +204,52 @@ void UPDUISubsystem::CreatePrimaryLayout(APlayerController* PlayerController)
 	if (PrimaryLayout)
 	{
 		PrimaryLayout->AddToPlayerScreen();
+		if (FSlateApplication::IsInitialized())
+		{
+			GameMenuInputProcessor = MakeShared<FPDGameMenuInputProcessor>(this);
+			FSlateApplication::Get().RegisterInputPreProcessor(GameMenuInputProcessor, 0);
+		}
+		const UPDUISettings* Settings = GetDefault<UPDUISettings>();
+		if (PlayerController->GetWorld() &&
+			PlayerController->GetWorld()->GetMapName().EndsWith(Settings->MainMenuMap.ToString()))
+		{
+			PushWidgetToLayer(EPDUILayer::Menu, Settings->MainMenuClass.LoadSynchronous());
+		}
+		else
+		{
+			// Empty stacks do not activate a CommonUI leaf. Reset the menu capture carried across travel.
+			RestoreGameplayInput();
+			PlayerController->GetWorld()->GetTimerManager().SetTimerForNextTick(
+				FTimerDelegate::CreateWeakLambda(this, [this] { RestoreGameplayInput(); }));
+		}
 		UE_LOG(LogPDUI, Log, TEXT("Created primary layout %s for %s (net mode %d)."),
 			*GetNameSafe(PrimaryLayout), *GetNameSafe(PlayerController), static_cast<int32>(PlayerController->GetNetMode()));
 	}
 }
 
+void UPDUISubsystem::RestoreGameplayInput()
+{
+	if (!PrimaryLayout || !IsGameplayWorld()) return;
+	for (const EPDUILayer Layer : { EPDUILayer::GameMenu, EPDUILayer::Menu, EPDUILayer::Modal })
+	{
+		const auto* Stack = PrimaryLayout->GetLayerStack(Layer);
+		if (Stack && Stack->GetActiveWidget()) return;
+	}
+	if (UCommonUIActionRouterBase* Router = UCommonUIActionRouterBase::Get(*PrimaryLayout))
+	{
+		Router->SetActiveUIInputConfig(UPDActivatableWidget::MakeInputConfig(
+			EPDUIInputMode::Game, EMouseCaptureMode::CapturePermanently_IncludingInitialMouseDown), this);
+		UE_LOG(LogPDUI, Log, TEXT("Gameplay layout initialized; restoring game input and mouse capture."));
+	}
+}
+
 void UPDUISubsystem::DestroyPrimaryLayout()
 {
+	if (GameMenuInputProcessor && FSlateApplication::IsInitialized())
+	{
+		FSlateApplication::Get().UnregisterInputPreProcessor(GameMenuInputProcessor);
+	}
+	GameMenuInputProcessor.Reset();
 	if (PrimaryLayout)
 	{
 		PrimaryLayout->RemoveFromParent();
