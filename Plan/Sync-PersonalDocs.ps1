@@ -52,7 +52,10 @@ $config = @'
       ],
       "integration": [
         "V17",
-        "V20"
+        "V20",
+        "V21",
+        "V22",
+        "V23"
       ],
       "references": [
         {
@@ -209,7 +212,10 @@ $config = @'
       ],
       "integration": [
         "V17",
-        "V20"
+        "V20",
+        "V21",
+        "V22",
+        "V23"
       ],
       "references": [
         {
@@ -277,7 +283,10 @@ $config = @'
       ],
       "integration": [
         "V17",
-        "V20"
+        "V20",
+        "V21",
+        "V22",
+        "V23"
       ],
       "references": [
         {

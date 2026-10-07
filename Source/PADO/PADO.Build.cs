@@ -20,6 +20,9 @@ public class PADO : ModuleRules
 			// GMS
 			"GameplayTags", "GameplayMessageRuntime",
 
+			// Online Sessions
+			"OnlineSubsystem", "OnlineSubsystemUtils", "CoreOnline",
+
 			// AI
 			"AIModule", "GameplayAbilities", "GameplayTags", "GameplayTasks", "StateTreeModule", "GameplayStateTreeModule",
 
@@ -34,9 +37,5 @@ public class PADO : ModuleRules
 		PublicDependencyModuleNames.AddRange(new string[] { "UMG", "CommonUI", "CommonInput", "ModelViewViewModel", "FieldNotification", "DeveloperSettings" });
 		PrivateDependencyModuleNames.AddRange(new string[] { "Slate", "SlateCore" });
 		
-		// Uncomment if you are using online features
-		// PrivateDependencyModuleNames.Add("OnlineSubsystem");
-
-		// To include OnlineSubsystemSteam, add it to the plugins section in your uproject file with the Enabled attribute set to true
 	}
 }
