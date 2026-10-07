@@ -153,7 +153,7 @@ void UPDFrontEndWidget::Render()
 		auto* Main=WidgetTree->ConstructWidget<UVerticalBox>();MainSize->AddChild(Main);
 		AddText(Main,T(TEXT("Title.Brand")),true);
 		AddButton(Main,T(TEXT("Menu.Start")),[this]{ShowStartGame();});
-		// 게임 참가(세션 목록·주소 참가)는 합류 방식이 기획에서 정해진 뒤 노출한다. (07 화면 목록 S22)
+		AddButton(Main,T(TEXT("Menu.Join")),[this]{ShowJoinGame();});
 		AddButton(Main,T(TEXT("Menu.Options")),[this]{OpenSettings();});
 		AddButton(Main,T(TEXT("Menu.Quit")),[this]{UKismetSystemLibrary::QuitGame(this,GetOwningPlayer(),EQuitPreference::Quit,false);});
 	}
