@@ -12,10 +12,10 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FPDSessionJoinComplete, bool, bSucc
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FPDSessionSearchComplete, bool, bSuccess, const TArray<FPDSessionEntry>&, Sessions);
 
 /**
- * Owns PADO's asynchronous OnlineSubsystem session operations.
+ * PADO의 비동기 OnlineSubsystem 세션 작업을 담당합니다.
  *
- * This subsystem does not perform map travel or approve station and raid rules.
- * UPDGameFlowSubsystem and server GameModes consume its completion events.
+ * 이 서브시스템은 맵 이동이나 정거장·레이드 규칙을 승인하지 않습니다.
+ * UPDGameFlowSubsystem과 서버 GameMode가 완료 이벤트를 받아 다음 흐름을 처리합니다.
  */
 UCLASS()
 class PADO_API UPDSessionSubsystem : public UGameInstanceSubsystem
@@ -26,19 +26,19 @@ public:
 	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
 	virtual void Deinitialize() override;
 
-	/** Creates an advertised PADO listen-server session. Passwords are not OSS session settings. */
+	/** 광고되는 PADO Listen Server 세션을 생성합니다. 비밀번호 원문은 OSS 세션 설정에 저장하지 않습니다. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|Session")
-	void CreateSession(const FPDSessionSettings& Settings);
+	void CreateSession(const FPDSessionSettings& Settings, const FString& Password = FString());
 
-	/** Finds advertised PADO sessions, including password-protected rooms, for the supplied product identifier. */
+	/** 지정한 제품 식별자의 공개방과 비밀번호방을 모두 검색합니다. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|Session")
 	void FindSessions(const FString& ProductId, int32 MaxResults = 50);
 
-	/** Joins one of the entries supplied by OnFindComplete. */
+	/** OnFindComplete에서 받은 세션 항목 중 하나에 참가합니다. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|Session")
 	void JoinSession(const FBlueprintSessionResult& SessionResult);
 
-	/** Destroys the local named game session. Call only after game-flow save completion. */
+	/** 로컬 게임 세션을 파기합니다. GameFlow의 저장 완료 뒤에만 호출해야 합니다. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|Session")
 	void DestroySession();
 
@@ -50,6 +50,12 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "PADO|Session")
 	bool HasActiveSession() const;
+
+	/** 현재 호스트 세션이 비밀번호 검증을 요구하는지 반환합니다. */
+	bool IsActiveSessionPasswordProtected() const;
+
+	/** 호스트 런타임에 보관한 검증값으로 비밀번호를 확인합니다. */
+	bool VerifyActiveSessionPassword(const FString& Password) const;
 
 	UPROPERTY(BlueprintAssignable, Category = "PADO|Session")
 	FPDSessionOperationComplete OnCreateComplete;
@@ -78,8 +84,14 @@ private:
 	FPDSessionSettings PendingCreateSettings;
 	FBlueprintSessionResult PendingJoinResult;
 	FString PendingSearchProductId;
+	FString ActivePasswordSalt;
+	FString ActivePasswordVerifier;
+	FString PendingPasswordSalt;
+	FString PendingPasswordVerifier;
 	bool bCreateAfterDestroy = false;
 	bool bJoinAfterDestroy = false;
+	bool bActiveSessionPasswordProtected = false;
+	bool bPendingSessionPasswordProtected = false;
 	EOperation Operation = EOperation::None;
 	FDelegateHandle CreateHandle;
 	FDelegateHandle JoinHandle;
@@ -87,6 +99,9 @@ private:
 	FDelegateHandle FindHandle;
 
 	void BeginCreate(const FPDSessionSettings& Settings);
+	void ConfigurePendingSessionAccess(const FPDSessionSettings& Settings, const FString& Password);
+	void ClearActiveSessionAccess();
+	void ClearPendingSessionAccess();
 	void FailCreate(const FString& Error);
 	void FailJoin(const FString& Error);
 	ULocalPlayer* GetLocalPlayer() const;

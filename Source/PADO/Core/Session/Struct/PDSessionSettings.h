@@ -4,13 +4,13 @@
 #include "Core/Session/Enum/PDSessionVisibility.h"
 #include "PDSessionSettings.generated.h"
 
-/** Settings used when the local player creates a PADO listen-server session. */
+/** 로컬 플레이어가 PADO Listen Server 세션을 생성할 때 사용하는 설정입니다. */
 USTRUCT(BlueprintType)
 struct FPDSessionSettings
 {
 	GENERATED_BODY()
 
-	/** Prevents unrelated sessions from appearing while Steam App ID 480 is used. */
+	/** Steam App ID 480 사용 중 관련 없는 세션이 표시되지 않게 구분합니다. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Session")
 	FString ProductId = TEXT("com.team-pado.pado");
 
@@ -23,7 +23,7 @@ struct FPDSessionSettings
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Session")
 	bool bIsLANMatch = false;
 
-	/** Both access types are advertised in session search results. Password data is never stored here. */
+	/** 두 접근 유형 모두 세션 검색 결과에 광고합니다. 비밀번호 데이터는 이 구조체에 저장하지 않습니다. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Session")
 	EPDSessionVisibility Visibility = EPDSessionVisibility::Public;
 

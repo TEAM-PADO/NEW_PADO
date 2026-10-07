@@ -1,7 +1,10 @@
 #include "Core/Session/PDSessionSubsystem.h"
 
+#include "Core/Session/PDSessionAccess.h"
 #include "Engine/LocalPlayer.h"
+#include "Hash/Blake3.h"
 #include "Misc/Base64.h"
+#include "Misc/Guid.h"
 #include "Online/OnlineSessionNames.h"
 #include "OnlineSessionSettings.h"
 #include "OnlineSubsystem.h"
@@ -11,6 +14,16 @@ namespace PDSessionKeys
 	const FName ProductId(TEXT("PADO_ProductId"));
 	const FName RoomName(TEXT("PADO_RoomName"));
 	const FName Visibility(TEXT("PADO_AccessType"));
+}
+
+namespace
+{
+	FString CreatePasswordVerifier(const FString& Password, const FString& Salt)
+	{
+		const FString SaltedPassword = Salt + TEXT(":") + Password;
+		FTCHARToUTF8 Utf8Password(*SaltedPassword);
+		return LexToString(FBlake3::HashBuffer(Utf8Password.Get(), Utf8Password.Length()));
+	}
 }
 
 void UPDSessionSubsystem::Initialize(FSubsystemCollectionBase& Collection)
@@ -49,11 +62,13 @@ void UPDSessionSubsystem::Deinitialize()
 	}
 
 	ActiveSearch.Reset();
+	ClearActiveSessionAccess();
+	ClearPendingSessionAccess();
 	SessionInterface.Reset();
 	Super::Deinitialize();
 }
 
-void UPDSessionSubsystem::CreateSession(const FPDSessionSettings& Settings)
+void UPDSessionSubsystem::CreateSession(const FPDSessionSettings& Settings, const FString& Password)
 {
 	if (Operation != EOperation::None)
 	{
@@ -84,6 +99,21 @@ void UPDSessionSubsystem::CreateSession(const FPDSessionSettings& Settings)
 		return;
 	}
 
+	if (PendingCreateSettings.Visibility == EPDSessionVisibility::PasswordProtected
+		&& !PDSessionAccess::IsValidPasswordFormat(Password))
+	{
+		FailCreate(TEXT("Password-protected sessions require a 4-16 character alphanumeric password."));
+		return;
+	}
+
+	if (PendingCreateSettings.Visibility == EPDSessionVisibility::Public && !Password.IsEmpty())
+	{
+		FailCreate(TEXT("Public sessions must not specify a password."));
+		return;
+	}
+
+	ConfigurePendingSessionAccess(PendingCreateSettings, Password);
+
 	if (SessionInterface->GetNamedSession(NAME_GameSession))
 	{
 		Operation = EOperation::Destroying;
@@ -92,6 +122,7 @@ void UPDSessionSubsystem::CreateSession(const FPDSessionSettings& Settings)
 		{
 			bCreateAfterDestroy = false;
 			Operation = EOperation::None;
+			ClearPendingSessionAccess();
 			FailCreate(TEXT("Could not destroy the existing session before creation."));
 		}
 		return;
@@ -222,8 +253,26 @@ bool UPDSessionSubsystem::HasActiveSession() const
 	return SessionInterface.IsValid() && SessionInterface->GetNamedSession(NAME_GameSession) != nullptr;
 }
 
+bool UPDSessionSubsystem::IsActiveSessionPasswordProtected() const
+{
+	return bActiveSessionPasswordProtected;
+}
+
+bool UPDSessionSubsystem::VerifyActiveSessionPassword(const FString& Password) const
+{
+	return bActiveSessionPasswordProtected
+		&& PDSessionAccess::IsValidPasswordFormat(Password)
+		&& ActivePasswordVerifier == CreatePasswordVerifier(Password, ActivePasswordSalt);
+}
+
 void UPDSessionSubsystem::BeginCreate(const FPDSessionSettings& Settings)
 {
+	ClearActiveSessionAccess();
+	bActiveSessionPasswordProtected = bPendingSessionPasswordProtected;
+	ActivePasswordSalt = MoveTemp(PendingPasswordSalt);
+	ActivePasswordVerifier = MoveTemp(PendingPasswordVerifier);
+	ClearPendingSessionAccess();
+
 	FOnlineSessionSettings OnlineSettings;
 	OnlineSettings.bIsLANMatch = Settings.bIsLANMatch;
 	OnlineSettings.NumPublicConnections = Settings.MaxConnections;
@@ -245,6 +294,7 @@ void UPDSessionSubsystem::BeginCreate(const FPDSessionSettings& Settings)
 	if (!SessionInterface->CreateSession(GetLocalPlayer()->GetControllerId(), NAME_GameSession, OnlineSettings))
 	{
 		Operation = EOperation::None;
+		ClearActiveSessionAccess();
 		FailCreate(TEXT("CreateSession was rejected immediately by the online subsystem."));
 	}
 }
@@ -252,6 +302,10 @@ void UPDSessionSubsystem::BeginCreate(const FPDSessionSettings& Settings)
 void UPDSessionSubsystem::HandleCreateComplete(FName, const bool bSuccess)
 {
 	Operation = EOperation::None;
+	if (!bSuccess)
+	{
+		ClearActiveSessionAccess();
+	}
 	OnCreateComplete.Broadcast(bSuccess, bSuccess ? FString() : TEXT("The online subsystem failed to create the session."));
 }
 
@@ -281,10 +335,12 @@ void UPDSessionSubsystem::HandleDestroyComplete(FName, const bool bSuccess)
 		bCreateAfterDestroy = false;
 		if (bSuccess)
 		{
+			ClearActiveSessionAccess();
 			BeginCreate(PendingCreateSettings);
 		}
 		else
 		{
+			ClearPendingSessionAccess();
 			FailCreate(TEXT("Could not destroy the existing session before creation."));
 		}
 		return;
@@ -295,6 +351,7 @@ void UPDSessionSubsystem::HandleDestroyComplete(FName, const bool bSuccess)
 		bJoinAfterDestroy = false;
 		if (bSuccess)
 		{
+			ClearActiveSessionAccess();
 			JoinSession(PendingJoinResult);
 		}
 		else
@@ -304,7 +361,37 @@ void UPDSessionSubsystem::HandleDestroyComplete(FName, const bool bSuccess)
 		return;
 	}
 
+	if (bSuccess)
+	{
+		ClearActiveSessionAccess();
+	}
+
 	OnDestroyComplete.Broadcast(bSuccess, bSuccess ? FString() : TEXT("The online subsystem failed to destroy the session."));
+}
+
+void UPDSessionSubsystem::ConfigurePendingSessionAccess(const FPDSessionSettings& Settings, const FString& Password)
+{
+	ClearPendingSessionAccess();
+	bPendingSessionPasswordProtected = Settings.Visibility == EPDSessionVisibility::PasswordProtected;
+	if (bPendingSessionPasswordProtected)
+	{
+		PendingPasswordSalt = FGuid::NewGuid().ToString(EGuidFormats::Digits);
+		PendingPasswordVerifier = CreatePasswordVerifier(Password, PendingPasswordSalt);
+	}
+}
+
+void UPDSessionSubsystem::ClearActiveSessionAccess()
+{
+	bActiveSessionPasswordProtected = false;
+	ActivePasswordSalt.Reset();
+	ActivePasswordVerifier.Reset();
+}
+
+void UPDSessionSubsystem::ClearPendingSessionAccess()
+{
+	bPendingSessionPasswordProtected = false;
+	PendingPasswordSalt.Reset();
+	PendingPasswordVerifier.Reset();
 }
 
 void UPDSessionSubsystem::HandleFindComplete(const bool bSuccess)
