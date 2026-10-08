@@ -79,6 +79,13 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "PD|Inventory|Quickslot")
 	void SelectQuickslot(int32 Quickslot);
 
+	/**
+	 * 인벤토리 화면을 열었다. 서버가 진행 중인 시간 행동(재장전, 회복품 사용 등)을 결과 없이
+	 * 끝낸다. 화면을 여는 입력이 부른다.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "PD|Inventory")
+	void NotifyInventoryOpened();
+
 private:
 	UFUNCTION(Server, Reliable)
 	void ServerSubmitCommand(int32 RequestId, const FPDInventoryCommand& Command);
@@ -91,6 +98,9 @@ private:
 
 	UFUNCTION(Server, Reliable)
 	void ServerSelectQuickslot(int32 Quickslot);
+
+	UFUNCTION(Server, Reliable)
+	void ServerNotifyInventoryOpened();
 
 	/**
 	 * Reliable이다. Unreliable은 연결이 바쁘면 버려져, 줍기를 눌렀는데 아무 반응이 없는

@@ -13,6 +13,7 @@
 #include "TPSCharacterBase.h"
 #include "UI/Inventory/PDInventoryScreenWidget.h"
 #include "UI/Inventory/PDInventoryUISettings.h"
+#include "UI/TimedAction/PDTimedActionProgressWidget.h"
 #include "UI/PDUILog.h"
 #include "UI/PDUISubsystem.h"
 
@@ -20,6 +21,21 @@ APDPlayerController::APDPlayerController(const FObjectInitializer& ObjectInitial
 	: Super(ObjectInitializer)
 {
 	InventoryCommands = CreateDefaultSubobject<UPDInventoryCommandComponent>(TEXT("InventoryCommands"));
+	TimedActionProgressClass = UPDTimedActionProgressWidget::StaticClass();
+}
+
+void APDPlayerController::BeginPlay()
+{
+	Super::BeginPlay();
+
+	if (IsLocalPlayerController() && TimedActionProgressClass && !TimedActionProgress)
+	{
+		TimedActionProgress = CreateWidget<UPDTimedActionProgressWidget>(this, TimedActionProgressClass);
+		if (TimedActionProgress)
+		{
+			TimedActionProgress->AddToPlayerScreen(TimedActionProgressZOrder);
+		}
+	}
 }
 
 void APDPlayerController::SetupInputComponent()
@@ -123,10 +139,20 @@ void APDPlayerController::SetupInputComponent()
 			EnhancedInputComponent->BindAction(QuickslotActions[Quickslot], ETriggerEvent::Started, this, &ThisClass::HandleQuickslot, Quickslot);
 		}
 	}
+
+	if (TeammateUseAction)
+	{
+		EnhancedInputComponent->BindAction(TeammateUseAction, ETriggerEvent::Started, this, &ThisClass::HandleTeammateUse);
+	}
 }
 
 void APDPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	if (TimedActionProgress)
+	{
+		TimedActionProgress->RemoveFromParent();
+		TimedActionProgress = nullptr;
+	}
 	RemoveDefaultMappingContext();
 	Super::EndPlay(EndPlayReason);
 }
@@ -354,6 +380,14 @@ void APDPlayerController::HandleQuickslot(int32 Quickslot)
 	InventoryCommands->SelectQuickslot(Quickslot);
 }
 
+void APDPlayerController::HandleTeammateUse()
+{
+	if (ATPSCharacterBase* ControlledCharacter = GetTPSCharacter())
+	{
+		ControlledCharacter->UseHeldItemOnTeammate();
+	}
+}
+
 void APDPlayerController::HandleInventoryToggle()
 {
 	if (UCommonActivatableWidget* OpenScreen = InventoryScreen.Get(); OpenScreen && OpenScreen->IsActivated())
@@ -370,5 +404,7 @@ void APDPlayerController::HandleInventoryToggle()
 		return;
 	}
 
+	// 화면을 열면 진행 중인 시간 행동(재장전, 회복품 사용)은 끝난다.
+	InventoryCommands->NotifyInventoryOpened();
 	InventoryScreen = UISubsystem->PushWidgetToLayer(EPDUILayer::GameMenu, ScreenClass);
 }

@@ -359,6 +359,8 @@ bool APDWorldItemActor::Interact_Implementation(
 
 	if (UPDInventoryComponent* Inventory = UPDInventoryComponent::FindForPawn(Picker))
 	{
+		// 바닥 물품을 주우면 진행 중인 시간 행동(재장전, 회복품 사용)을 끝내고 줍는다.
+		Picker->CancelTimedActions();
 		return PickUpForPlayer(*Picker, *Inventory, *HeldItems);
 	}
 

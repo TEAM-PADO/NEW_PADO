@@ -85,6 +85,12 @@ public:
 	 */
 	void InterruptHandActions();
 
+	/**
+	 * 서버에서 진행 중인 시간 행동(재장전, 회복품 사용 등)을 결과 없이 끝낸다. 인벤토리를
+	 * 열거나 바닥 물품을 주울 때 부른다. 끝낸 것이 있었으면 true다.
+	 */
+	bool CancelTimedActions();
+
 protected:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 

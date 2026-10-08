@@ -99,6 +99,28 @@ void UPDInventoryCommandComponent::ServerSelectQuickslot_Implementation(int32 Qu
 	}
 }
 
+void UPDInventoryCommandComponent::NotifyInventoryOpened()
+{
+	const AActor* Owner = GetOwner();
+	if (Owner && Owner->HasAuthority())
+	{
+		ServerNotifyInventoryOpened_Implementation();
+	}
+	else
+	{
+		ServerNotifyInventoryOpened();
+	}
+}
+
+void UPDInventoryCommandComponent::ServerNotifyInventoryOpened_Implementation()
+{
+	const AController* Controller = Cast<AController>(GetOwner());
+	if (APDCharacterBase* Body = Controller ? Cast<APDCharacterBase>(Controller->GetPawn()) : nullptr)
+	{
+		Body->CancelTimedActions();
+	}
+}
+
 void UPDInventoryCommandComponent::NotifyPickupRejected(FGameplayTag ItemId, EPDItemContainerResult Reason)
 {
 	const AActor* Owner = GetOwner();

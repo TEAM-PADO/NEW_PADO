@@ -112,6 +112,8 @@ public:
     UFUNCTION(BlueprintCallable, Category="PADO|Input") void StopAttacking();
     /** Request a server-authoritative reload when the held item is reloadable. */
     UFUNCTION(BlueprintCallable, Category="PADO|Input") bool ReloadHeldItem();
+    /** Use the held item (e.g. a heal) on the teammate under the crosshair. The server confirms it. */
+    UFUNCTION(BlueprintCallable, Category="PADO|Input") bool UseHeldItemOnTeammate();
     /** Holding the aim input shoulders the weapon; holding it while aiming steps down to shouldered. */
     UFUNCTION(BlueprintCallable, Category="PADO|Input") void StartShouldering();
     UFUNCTION(BlueprintCallable, Category="PADO|Input") void StopShouldering();
@@ -122,7 +124,7 @@ public:
     UFUNCTION(BlueprintCallable, Category="PADO|Aim") void SetAimState(EPDAimState NewAimState);
     /** Machines that do not choose the state (server for a remote player, simulated proxies) see Shouldered as Aiming. */
     UFUNCTION(BlueprintPure, Category="PADO|Aim") virtual EPDAimState GetAimState() const override;
-    /** With bRequireHeldItemToAim, an item must be held. */
+    /** With bRequireHeldItemToAim, an item must be held. A held quickslot item (heal) never aims; its right click targets a teammate. */
     UFUNCTION(BlueprintPure, Category="PADO|Aim") bool CanEnterAimState() const;
     /** Fires only when the state actually changes. The AnimBP binds here. */
     UPROPERTY(BlueprintAssignable, Category="PADO|Aim") FPDAimStateChangedSignature OnAimStateChanged;

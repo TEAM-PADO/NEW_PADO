@@ -7,6 +7,7 @@
 #include "PDHeldItemComponent.generated.h"
 
 class APDWorldItemActor;
+class UPDActionTargeting;
 class UPDItemDefinition;
 class UPDSingleActionDefinition;
 class USceneComponent;
@@ -119,6 +120,18 @@ public:
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "PD|Item")
 	bool UseHeldItemWithTarget(AActor* TargetActor);
 
+	/**
+	 * 손에 든 아이템을 화면 중앙 에임에 잡힌 동료에게 쓴다(회복품 우클릭). 사용 행동이
+	 * 이벤트 대상을 받는 아이템일 때만 동작한다. 이 머신이 에임에 잡힌 동료 중 가장 가까운
+	 * 사람을 고르고 서버가 다시 확인한다. 대상이 없으면 자신에게 쓰지 않고 false다.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "PD|Item")
+	bool TryUseHeldItemOnTeammate();
+
+	/** 이 액터가 손 아이템을 받을 수 있는 동료인가. 살아 있는 다른 플레이어 캐릭터다. */
+	UFUNCTION(BlueprintPure, Category = "PD|Item")
+	bool IsUsableTeammate(const AActor* Candidate) const;
+
 	UFUNCTION(BlueprintPure, Category = "PD|Item")
 	APDWorldItemActor* GetHeldItem() const;
 
@@ -159,6 +172,9 @@ protected:
 	UFUNCTION(Server, Reliable)
 	void ServerReloadHeldItem(FGameplayTag AmmoItemId);
 
+	UFUNCTION(Server, Reliable)
+	void ServerUseHeldItemOnTeammate(AActor* Teammate);
+
 	/**
 	 * 서버가 재장전 요청을 거부했다. 알리지 않으면 소유 클라이언트는 요청을 보낸
 	 * 뒤 멈춘 발사가 풀리지 않는다.
@@ -196,12 +212,27 @@ protected:
 		meta = (ClampMin = "0.0"))
 	float DropForwardImpulse = 0.0f;
 
+	/** 동료에게 쓸 때 화면 중앙에서 동료를 찾는 Sweep의 굵기다(cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "PD|Item|Teammate", meta = (ClampMin = "0.0", Units = "cm"))
+	float TeammateAimRadius = 30.0f;
+
+	/** 동료를 찾는 Sweep의 길이다(cm). 카메라가 캐릭터 뒤에 있으므로 사용 거리보다 길다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "PD|Item|Teammate", meta = (ClampMin = "0.0", Units = "cm"))
+	float TeammateAimDistance = 1000.0f;
+
 private:
 	friend class APDWorldItemActor;
 
 	USceneComponent* ResolveAttachmentComponent(FName SocketName) const;
 	bool ClearHeldItemForDestruction(APDWorldItemActor* Item);
 	bool ReloadHeldItemAuthority(FGameplayTag AmmoItemId);
+
+	/** 손 아이템의 사용 행동이 이벤트 대상을 받으면 그 Targeting이다. 아니면 null이다. */
+	const UPDActionTargeting* ResolveTeammateTargeting() const;
+
+	/** 화면 중앙 에임에 잡힌 동료 중 사용 거리 안에서 가장 가까운 사람이다. */
+	AActor* FindAimedTeammate(const UPDActionTargeting& Targeting) const;
+	bool UseHeldItemOnTeammateAuthority(AActor* Teammate);
 	void BroadcastHeldItemChanged();
 
 	UPROPERTY(ReplicatedUsing = OnRep_HeldItem)

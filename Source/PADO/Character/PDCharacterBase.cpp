@@ -64,6 +64,29 @@ void APDCharacterBase::InterruptHandActions()
 	}
 }
 
+bool APDCharacterBase::CancelTimedActions()
+{
+	if (!HasAuthority())
+	{
+		return false;
+	}
+
+	bool bCancelled = false;
+	if (UPDAbilitySystemComponent* CurrentAbilitySystem = AbilitySystem.Get())
+	{
+		bCancelled = CurrentAbilitySystem->IsTimedActionActive();
+		const FGameplayTagContainer TimedActionTags(TAG_PD_Ability_Action_Timed);
+		CurrentAbilitySystem->CancelAbilities(&TimedActionTags);
+	}
+
+	// 재장전은 Ability가 아니라 손 무기의 상태다.
+	if (HeldItemComponent && HeldItemComponent->CancelHeldItemReload())
+	{
+		bCancelled = true;
+	}
+	return bCancelled;
+}
+
 void APDCharacterBase::InitializeAbilitySystem(
 	UPDAbilitySystemComponent* InAbilitySystem,
 	AActor* InOwnerActor)

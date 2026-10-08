@@ -2,13 +2,19 @@
 
 #include "AbilitySystemComponent.h"
 #include "AbilitySystemGlobals.h"
+#include "CollisionQueryParams.h"
 #include "Components/SceneComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Engine/World.h"
 #include "GameFramework/Actor.h"
+#include "GameFramework/PlayerState.h"
 #include "Net/UnrealNetwork.h"
 #include "PADO/AbilitySystem/Ability/PDGA_Base.h"
 #include "PADO/AbilitySystem/Definition/PDSingleActionDefinition.h"
 #include "PADO/AbilitySystem/Tag/PDAbilityGameplayTags.h"
+#include "PADO/AbilitySystem/Targeting/PDActionTargeting.h"
+#include "PADO/Character/PDCharacterBase.h"
+#include "PADO/Core/PDViewPoint.h"
 #include "PADO/Item/Component/PDWeaponMagazineComponent.h"
 #include "PADO/Item/Definition/PDItemDefinition.h"
 #include "PADO/Item/Interface/PDReloadableItem.h"
@@ -310,6 +316,114 @@ bool UPDHeldItemComponent::UseHeldItemWithTarget(AActor* TargetActor)
 	return GetOwner() && GetOwner()->HasAuthority() &&
 		IsValid(HeldItem) &&
 		HeldItem->ActivateUseWithTarget(TargetActor);
+}
+
+bool UPDHeldItemComponent::TryUseHeldItemOnTeammate()
+{
+	const UPDActionTargeting* Targeting = ResolveTeammateTargeting();
+	if (!GetOwner() || !Targeting || AreHandsBlocked())
+	{
+		return false;
+	}
+
+	AActor* Teammate = FindAimedTeammate(*Targeting);
+	if (!Teammate)
+	{
+		return false;
+	}
+
+	if (GetOwner()->HasAuthority())
+	{
+		return UseHeldItemOnTeammateAuthority(Teammate);
+	}
+
+	ServerUseHeldItemOnTeammate(Teammate);
+	return true;
+}
+
+bool UPDHeldItemComponent::IsUsableTeammate(const AActor* Candidate) const
+{
+	const APDCharacterBase* Character = Cast<APDCharacterBase>(Candidate);
+	const APlayerState* PlayerState = Character ? Character->GetPlayerState() : nullptr;
+	return Character && Character != GetOwner() && Character->IsAlive() &&
+		PlayerState && !PlayerState->IsABot();
+}
+
+void UPDHeldItemComponent::ServerUseHeldItemOnTeammate_Implementation(AActor* Teammate)
+{
+	UseHeldItemOnTeammateAuthority(Teammate);
+}
+
+bool UPDHeldItemComponent::UseHeldItemOnTeammateAuthority(AActor* Teammate)
+{
+	// 거리와 대상 상태(체력 등)는 사용 행동이 시작할 때 다시 본다. 여기서는 동료인지만 본다.
+	return GetOwner() && GetOwner()->HasAuthority() && !AreHandsBlocked() &&
+		ResolveTeammateTargeting() && IsUsableTeammate(Teammate) &&
+		UseHeldItemWithTarget(Teammate);
+}
+
+const UPDActionTargeting* UPDHeldItemComponent::ResolveTeammateTargeting() const
+{
+	const APDWorldItemActor* Item = GetHeldItem();
+	const UPDItemDefinition* Definition = Item ? Item->GetItemDefinition() : nullptr;
+	const UPDAbilityDefinition* UseAction = Definition ? Definition->UseAction.Get() : nullptr;
+	const UPDActionTargeting* Targeting = UseAction ? UseAction->ActionTargeting.Get() : nullptr;
+	return Targeting && Targeting->AcceptsActivationTarget() ? Targeting : nullptr;
+}
+
+AActor* UPDHeldItemComponent::FindAimedTeammate(const UPDActionTargeting& Targeting) const
+{
+	AActor* Owner = GetOwner();
+	const UWorld* World = GetWorld();
+	if (!Owner || !World)
+	{
+		return nullptr;
+	}
+
+	FVector ViewLocation;
+	FRotator ViewRotation;
+	PDViewPoint::GetActorViewPoint(*Owner, ViewLocation, ViewRotation);
+	const FVector TraceEnd = ViewLocation + ViewRotation.Vector() * TeammateAimDistance;
+
+	// 동료끼리 가려도 모두 모으도록 Pawn 객체를 전부 받는다. 벽 너머는 아래에서 거른다.
+	FCollisionQueryParams QueryParams(TEXT("PDTeammateAim"), false, Owner);
+	TArray<FHitResult> Hits;
+	World->SweepMultiByObjectType(
+		Hits,
+		ViewLocation,
+		TraceEnd,
+		FQuat::Identity,
+		FCollisionObjectQueryParams(ECC_Pawn),
+		FCollisionShape::MakeSphere(TeammateAimRadius),
+		QueryParams);
+
+	AActor* Nearest = nullptr;
+	float NearestDistance = TNumericLimits<float>::Max();
+	for (const FHitResult& Hit : Hits)
+	{
+		AActor* Candidate = Hit.GetActor();
+		if (!IsUsableTeammate(Candidate) || !Targeting.IsActivationTargetInRange(*Owner, *Candidate))
+		{
+			continue;
+		}
+
+		const float Distance = FVector::Dist(Owner->GetActorLocation(), Candidate->GetActorLocation());
+		if (Distance >= NearestDistance)
+		{
+			continue;
+		}
+
+		FCollisionQueryParams SightParams(TEXT("PDTeammateSight"), false, Owner);
+		SightParams.AddIgnoredActor(Candidate);
+		if (World->LineTraceTestByChannel(ViewLocation, Candidate->GetActorLocation(), ECC_Visibility, SightParams))
+		{
+			continue;
+		}
+
+		Nearest = Candidate;
+		NearestDistance = Distance;
+	}
+	return Nearest;
 }
 
 APDWorldItemActor* UPDHeldItemComponent::GetHeldItem() const

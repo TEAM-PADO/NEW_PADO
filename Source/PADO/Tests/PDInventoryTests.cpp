@@ -2,10 +2,17 @@
 
 #include "AbilitySystemComponent.h"
 #include "Engine/StaticMesh.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "EngineUtils.h"
 #include "Misc/AutomationTest.h"
 #include "NativeGameplayTags.h"
+#include "PADO/AbilitySystem/Attribute/PDHealthAttributeSet.h"
+#include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
+#include "PADO/AbilitySystem/Definition/PDTimedActionDefinition.h"
+#include "PADO/AbilitySystem/Effect/PDGE_Damage.h"
+#include "PADO/AbilitySystem/Fragment/PDRestoreHealthFragment.h"
 #include "PADO/AbilitySystem/Tag/PDAbilityGameplayTags.h"
+#include "PADO/AbilitySystem/Targeting/PDEventOrSelfTargeting.h"
 #include "PADO/Character/PDPlayerController.h"
 #include "PADO/Character/PDPlayerState.h"
 #include "PADO/Interaction/Component/PDInteractionComponent.h"
@@ -16,6 +23,7 @@
 #include "PADO/Item/Component/PDHeldItemComponent.h"
 #include "PADO/Item/Component/PDWeaponMagazineComponent.h"
 #include "PADO/Item/Definition/PDItemDefinition.h"
+#include "PADO/Item/Fragment/PDConsumeInventoryItemFragment.h"
 #include "PADO/Item/PDWorldItemActor.h"
 #include "PADO/Item/Tag/PDItemGameplayTags.h"
 #include "PADO/Item/Trait/PDItemAmmoTrait.h"
@@ -1853,6 +1861,320 @@ bool FPDInventoryQuickslotSelectTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("등록은 그대로다."), Inventory->GetQuickslotItemId(1) == TAG_Test_Heal);
 		TestEqual(TEXT("인벤토리의 회복품도 그대로다."), Inventory->CountByItemId(TAG_Test_Heal), 1);
 	}
+
+	PDTestWorldUtils::DestroyTestWorld(World);
+	return true;
+}
+
+namespace PDInventoryTests
+{
+	constexpr float HealDuration = 3.0f;
+	constexpr float HealAmount = 40.0f;
+
+	/** 기획 시험값의 회복품 사용 행동이다. 3초, 동료 2m, 체력 40, 완료 시 1개 소모. */
+	UPDTimedActionDefinition* MakeHealUseAction(UObject* Outer)
+	{
+		UPDTimedActionDefinition* UseAction = NewObject<UPDTimedActionDefinition>(Outer);
+		UseAction->Duration = HealDuration;
+		UseAction->ActionTargeting = NewObject<UPDEventOrSelfTargeting>(UseAction);
+
+		UPDRestoreHealthFragment* Restore = NewObject<UPDRestoreHealthFragment>(UseAction);
+		Restore->Amount = HealAmount;
+		Restore->bRequired = true;
+		FPDActionHookStruct& ExecuteHook = UseAction->ActionHooks.AddDefaulted_GetRef();
+		ExecuteHook.HookTag = TAG_PD_ActionHook_OnExecute;
+		ExecuteHook.Fragments.Add(Restore);
+
+		FPDActionHookStruct& CompleteHook = UseAction->ActionHooks.AddDefaulted_GetRef();
+		CompleteHook.HookTag = TAG_PD_ActionHook_OnComplete;
+		CompleteHook.Fragments.Add(NewObject<UPDConsumeInventoryItemFragment>(UseAction));
+		return UseAction;
+	}
+
+	/** 회복품에 사용 행동을 붙인 퀵슬롯 아이템 묶음이다. */
+	FQuickslotItemSet MakeHealItemSet()
+	{
+		FQuickslotItemSet Set;
+		Set.World = MakeWorldItemSet();
+		Set.Heal = MakeQuickslotDefinition(TAG_Test_Heal);
+		Set.Heal->UseAction = MakeHealUseAction(Set.Heal);
+		Set.Bandage = MakeQuickslotDefinition(TAG_Test_Bandage);
+		Set.World.Catalog = NewObject<UPDItemCatalog>(GetTransientPackage());
+		FString Error;
+		Set.World.Catalog->Initialize(
+			{ Set.World.Material, Set.World.Rare, Set.World.Rifle, Set.Heal, Set.Bandage },
+			Error);
+		return Set;
+	}
+
+	UPDAbilitySystemComponent* AbilitySystemOf(const ATPSCharacterBase* Body)
+	{
+		return Body ? Cast<UPDAbilitySystemComponent>(Body->GetAbilitySystemComponent()) : nullptr;
+	}
+
+	float HealthOf(const ATPSCharacterBase* Body)
+	{
+		const UPDAbilitySystemComponent* AbilitySystem = AbilitySystemOf(Body);
+		return AbilitySystem
+			? AbilitySystem->GetNumericAttribute(UPDHealthAttributeSet::GetHealthAttribute())
+			: -1.0f;
+	}
+
+	void Damage(ATPSCharacterBase* Body, float Amount)
+	{
+		if (UPDAbilitySystemComponent* AbilitySystem = AbilitySystemOf(Body))
+		{
+			UPDGE_Damage::ApplyDamage(*AbilitySystem, *AbilitySystem, Amount, nullptr);
+		}
+	}
+
+	/** 서 있는 몸이다. 테스트 World는 무브먼트를 틱하지 않으므로 상태를 직접 둔다. */
+	void StandStill(ATPSCharacterBase* Body)
+	{
+		UCharacterMovementComponent* Movement = Body ? Body->GetCharacterMovement() : nullptr;
+		if (Movement)
+		{
+			Movement->SetMovementMode(MOVE_Walking);
+			Movement->Velocity = FVector::ZeroVector;
+		}
+	}
+
+	/** 좌클릭 한 번이다. 누르고 바로 뗀다. 떼도 시간 행동은 이어진다. */
+	bool PressUse(UPDHeldItemComponent& Hand)
+	{
+		const bool bPressed = Hand.PressHeldItemUse();
+		Hand.ReleaseHeldItemUse();
+		return bPressed;
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDInventoryQuickslotHealSelfTest,
+	"PADO.Inventory.Quickslot.HealSelf",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDInventoryQuickslotHealSelfTest::RunTest(const FString& Parameters)
+{
+	using namespace PDInventoryTests;
+	FWorldContext* WorldContext = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(WorldContext);
+	const FQuickslotItemSet Items = MakeHealItemSet();
+	UPDInventoryComponent* Inventory = nullptr;
+	ATPSCharacterBase* Body = World ? SpawnPicker(World, Items.World.Catalog, Inventory) : nullptr;
+	UPDAbilitySystemComponent* AbilitySystem = AbilitySystemOf(Body);
+	if (!TestNotNull(TEXT("인벤토리를 가진 몸을 만든다."), Body) ||
+		!TestNotNull(TEXT("ASC가 있다."), AbilitySystem))
+	{
+		PDTestWorldUtils::DestroyTestWorld(World);
+		return false;
+	}
+	UPDHeldItemComponent* Hand = Body->GetHeldItemComponent();
+	StandStill(Body);
+
+	Inventory->ServerCreateItem(TAG_Test_Heal, 3);
+	Inventory->ServerExecuteCommand(MakeRegister(*Inventory, TAG_Test_Heal, 0));
+	TestTrue(TEXT("3번으로 회복품을 든다."), Inventory->ServerSelectQuickslot(0));
+
+	// 체력이 최대이면 시작하지 않는다.
+	PressUse(*Hand);
+	TestFalse(TEXT("최대 체력이면 시작하지 않는다."), AbilitySystem->IsTimedActionActive());
+
+	// 3초를 다 채우면 1개를 쓰고 40을 회복한다. 진행 중에 다시 눌러도 새로 시작하지 않는다.
+	Damage(Body, 50.0f);
+	TestEqual(TEXT("50 피해를 입는다."), HealthOf(Body), 50.0f, 0.01f);
+	TestTrue(TEXT("좌클릭으로 시작한다."), PressUse(*Hand));
+	TestTrue(TEXT("시간 행동이 진행 중이다."), AbilitySystem->IsTimedActionActive());
+	float Remaining = 0.0f;
+	float Duration = 0.0f;
+	TestTrue(TEXT("진행 상태를 읽는다."), AbilitySystem->GetTimedActionProgress(Remaining, Duration));
+	TestEqual(TEXT("진행 시간은 정의의 시간이다."), Duration, HealDuration, 0.01f);
+	PDTestWorldUtils::AdvanceTimers(*World, 1.0f);
+	PressUse(*Hand);
+	TestEqual(TEXT("진행 중에는 회복하지 않는다."), HealthOf(Body), 50.0f, 0.01f);
+	TestEqual(TEXT("진행 중에는 소모하지 않는다."), Inventory->CountByItemId(TAG_Test_Heal), 3);
+	PDTestWorldUtils::AdvanceTimers(*World, 2.1f);
+	TestEqual(TEXT("완료하면 40을 회복한다."), HealthOf(Body), 90.0f, 0.01f);
+	TestEqual(TEXT("완료하면 1개를 쓴다."), Inventory->CountByItemId(TAG_Test_Heal), 2);
+	TestFalse(TEXT("완료하면 진행 상태가 풀린다."), AbilitySystem->IsTimedActionActive());
+
+	// 움직이면 중단하고 소모하지 않는다. 움직이는 중에는 시작하지 않는다.
+	TestTrue(TEXT("다시 시작한다."), PressUse(*Hand));
+	Body->GetCharacterMovement()->Velocity = FVector(200.0f, 0.0f, 0.0f);
+	PDTestWorldUtils::AdvanceTimers(*World, 0.2f);
+	TestFalse(TEXT("움직이면 중단한다."), AbilitySystem->IsTimedActionActive());
+	PressUse(*Hand);
+	TestFalse(TEXT("움직이는 중에는 시작하지 않는다."), AbilitySystem->IsTimedActionActive());
+	StandStill(Body);
+	PDTestWorldUtils::AdvanceTimers(*World, 3.1f);
+	TestEqual(TEXT("중단하면 회복하지 않는다."), HealthOf(Body), 90.0f, 0.01f);
+	TestEqual(TEXT("중단하면 소모하지 않는다."), Inventory->CountByItemId(TAG_Test_Heal), 2);
+
+	// 인벤토리 화면을 열면(서버가 시간 행동을 끝낸다) 중단한다.
+	TestTrue(TEXT("다시 시작한다."), PressUse(*Hand));
+	TestTrue(TEXT("인벤토리를 열면 시간 행동을 끝낸다."), Body->CancelTimedActions());
+	TestFalse(TEXT("진행 상태가 풀린다."), AbilitySystem->IsTimedActionActive());
+
+	// 바닥 물품을 주우면 중단하고 줍는다. 손이 차 있으므로 무기는 장착칸에만 들어간다.
+	TestTrue(TEXT("다시 시작한다."), PressUse(*Hand));
+	APDWorldItemActor* Rifle = SpawnGroundItem(World, Items.World.Rifle, MakeInstance(Items.World.Rifle->ItemId, 1, 4));
+	TestTrue(TEXT("무기를 줍는다."), Body->GetInteractionComponent()->InteractWithTarget(Rifle, nullptr));
+	TestFalse(TEXT("주우면 중단한다."), AbilitySystem->IsTimedActionActive());
+	TestTrue(TEXT("손의 회복품은 그대로다."),
+		Hand->GetHeldItem() && Hand->GetHeldItem()->GetItemInstance().ItemId == TAG_Test_Heal);
+
+	// 무기로 바꾸면 중단하고 소모하지 않는다.
+	TestTrue(TEXT("다시 시작한다."), PressUse(*Hand));
+	TestTrue(TEXT("1번으로 무기를 든다."), Inventory->ServerSelectEquipmentSlot(0));
+	TestFalse(TEXT("무기로 바꾸면 중단한다."), AbilitySystem->IsTimedActionActive());
+	PDTestWorldUtils::AdvanceTimers(*World, 3.1f);
+	TestEqual(TEXT("바꿔도 소모하지 않는다."), Inventory->CountByItemId(TAG_Test_Heal), 2);
+	TestEqual(TEXT("바꿔도 회복하지 않는다."), HealthOf(Body), 90.0f, 0.01f);
+	TestTrue(TEXT("3번으로 회복품을 다시 든다."), Inventory->ServerSelectQuickslot(0));
+
+	// 다른 시간 행동(재장전 등)이 진행 중이면 시작하지 않는다.
+	AbilitySystem->AddLooseGameplayTag(TAG_PD_State_TimedAction);
+	PressUse(*Hand);
+	PDTestWorldUtils::AdvanceTimers(*World, 3.1f);
+	TestEqual(TEXT("다른 시간 행동 중에는 회복하지 않는다."), HealthOf(Body), 90.0f, 0.01f);
+	AbilitySystem->RemoveLooseGameplayTag(TAG_PD_State_TimedAction);
+
+	// 최대 체력을 넘지 않는다.
+	TestTrue(TEXT("다시 시작한다."), PressUse(*Hand));
+	PDTestWorldUtils::AdvanceTimers(*World, 3.1f);
+	TestEqual(TEXT("최대 체력에서 멈춘다."), HealthOf(Body), 100.0f, 0.01f);
+	TestEqual(TEXT("1개를 더 쓴다."), Inventory->CountByItemId(TAG_Test_Heal), 1);
+
+	// 마지막 1개를 쓰면 등록이 풀리고 빈손이 된다. 회복은 정상으로 끝난다.
+	Damage(Body, 50.0f);
+	TestTrue(TEXT("마지막 회복품으로 시작한다."), PressUse(*Hand));
+	PDTestWorldUtils::AdvanceTimers(*World, 3.1f);
+	TestEqual(TEXT("마지막 회복품도 회복한다."), HealthOf(Body), 90.0f, 0.01f);
+	TestEqual(TEXT("모두 썼다."), Inventory->CountByItemId(TAG_Test_Heal), 0);
+	TestFalse(TEXT("등록이 풀린다."), Inventory->GetQuickslotItemId(0).IsValid());
+	TestNull(TEXT("빈손이 된다."), Hand->GetHeldItem());
+	TestFalse(TEXT("진행 상태가 남지 않는다."), AbilitySystem->IsTimedActionActive());
+
+	PDTestWorldUtils::DestroyTestWorld(World);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDInventoryQuickslotHealTeammateTest,
+	"PADO.Inventory.Quickslot.HealTeammate",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDInventoryQuickslotHealTeammateTest::RunTest(const FString& Parameters)
+{
+	using namespace PDInventoryTests;
+	FWorldContext* WorldContext = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(WorldContext);
+	const FQuickslotItemSet Items = MakeHealItemSet();
+	UPDInventoryComponent* Inventory = nullptr;
+	ATPSCharacterBase* Healer = World ? SpawnPicker(World, Items.World.Catalog, Inventory) : nullptr;
+	ATPSCharacterBase* Patient = World
+		? PDCharacterTestUtils::SpawnPlayerCharacter(World, FVector(150.0f, 0.0f, 0.0f))
+		: nullptr;
+	UPDAbilitySystemComponent* AbilitySystem = AbilitySystemOf(Healer);
+	if (!TestNotNull(TEXT("회복하는 몸을 만든다."), Healer) ||
+		!TestNotNull(TEXT("회복받는 동료를 만든다."), Patient) ||
+		!TestNotNull(TEXT("ASC가 있다."), AbilitySystem))
+	{
+		PDTestWorldUtils::DestroyTestWorld(World);
+		return false;
+	}
+	UPDHeldItemComponent* Hand = Healer->GetHeldItemComponent();
+	StandStill(Healer);
+	Healer->SetActorLocation(FVector::ZeroVector);
+	Patient->SetActorLocation(FVector(150.0f, 0.0f, 0.0f));
+
+	Inventory->ServerCreateItem(TAG_Test_Heal, 3);
+	Inventory->ServerExecuteCommand(MakeRegister(*Inventory, TAG_Test_Heal, 0));
+	TestTrue(TEXT("3번으로 회복품을 든다."), Inventory->ServerSelectQuickslot(0));
+
+	TestTrue(TEXT("살아 있는 다른 플레이어는 동료다."), Hand->IsUsableTeammate(Patient));
+	TestFalse(TEXT("자신은 동료가 아니다."), Hand->IsUsableTeammate(Healer));
+
+	// 동료가 최대 체력이면 시작하지 않는다.
+	Hand->UseHeldItemWithTarget(Patient);
+	TestFalse(TEXT("최대 체력인 동료에게는 시작하지 않는다."), AbilitySystem->IsTimedActionActive());
+
+	// 거리 밖이면 시작하지 않는다.
+	Damage(Patient, 50.0f);
+	Patient->SetActorLocation(FVector(300.0f, 0.0f, 0.0f));
+	Hand->UseHeldItemWithTarget(Patient);
+	TestFalse(TEXT("2m 밖의 동료에게는 시작하지 않는다."), AbilitySystem->IsTimedActionActive());
+
+	// 2m 안이면 3초 뒤 동료가 40을 회복하고 내 회복품을 1개 쓴다.
+	Patient->SetActorLocation(FVector(150.0f, 0.0f, 0.0f));
+	TestTrue(TEXT("동료에게 시작한다."), Hand->UseHeldItemWithTarget(Patient));
+	TestTrue(TEXT("시간 행동이 진행 중이다."), AbilitySystem->IsTimedActionActive());
+	PDTestWorldUtils::AdvanceTimers(*World, HealDuration + 0.1f);
+	TestEqual(TEXT("동료가 40을 회복한다."), HealthOf(Patient), 90.0f, 0.01f);
+	TestEqual(TEXT("내 체력은 그대로다."), HealthOf(Healer), 100.0f, 0.01f);
+	TestEqual(TEXT("내 회복품을 1개 쓴다."), Inventory->CountByItemId(TAG_Test_Heal), 2);
+
+	// 진행 중 동료가 2m 밖으로 나가면 중단하고 소모하지 않는다.
+	TestTrue(TEXT("다시 시작한다."), Hand->UseHeldItemWithTarget(Patient));
+	Patient->SetActorLocation(FVector(300.0f, 0.0f, 0.0f));
+	PDTestWorldUtils::AdvanceTimers(*World, 0.2f);
+	TestFalse(TEXT("동료가 벗어나면 중단한다."), AbilitySystem->IsTimedActionActive());
+	PDTestWorldUtils::AdvanceTimers(*World, HealDuration);
+	TestEqual(TEXT("벗어나면 회복하지 않는다."), HealthOf(Patient), 90.0f, 0.01f);
+	TestEqual(TEXT("벗어나면 소모하지 않는다."), Inventory->CountByItemId(TAG_Test_Heal), 2);
+
+	// 진행 중 동료가 쓰러지면 중단한다. 쓰러진 동료는 대상이 아니다.
+	Patient->SetActorLocation(FVector(150.0f, 0.0f, 0.0f));
+	Damage(Patient, 50.0f);
+	TestTrue(TEXT("다시 시작한다."), Hand->UseHeldItemWithTarget(Patient));
+	Damage(Patient, 40.0f);
+	TestFalse(TEXT("동료가 쓰러진다."), Patient->IsAlive());
+	PDTestWorldUtils::AdvanceTimers(*World, 0.2f);
+	TestFalse(TEXT("동료가 쓰러지면 중단한다."), AbilitySystem->IsTimedActionActive());
+	TestEqual(TEXT("쓰러지면 소모하지 않는다."), Inventory->CountByItemId(TAG_Test_Heal), 2);
+	TestFalse(TEXT("쓰러진 동료는 대상이 아니다."), Hand->IsUsableTeammate(Patient));
+
+	PDTestWorldUtils::DestroyTestWorld(World);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDInventoryTimedActionReloadBlockedTest,
+	"PADO.Inventory.TimedAction.ReloadBlocked",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDInventoryTimedActionReloadBlockedTest::RunTest(const FString& Parameters)
+{
+	using namespace PDInventoryTests;
+	FWorldContext* WorldContext = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(WorldContext);
+	const FWorldItemSet Items = MakeWorldItemSet();
+	UPDInventoryComponent* Inventory = nullptr;
+	ATPSCharacterBase* Body = World ? SpawnPicker(World, Items.Catalog, Inventory) : nullptr;
+	UPDAbilitySystemComponent* AbilitySystem = AbilitySystemOf(Body);
+	if (!TestNotNull(TEXT("인벤토리를 가진 몸을 만든다."), Body) ||
+		!TestNotNull(TEXT("ASC가 있다."), AbilitySystem))
+	{
+		PDTestWorldUtils::DestroyTestWorld(World);
+		return false;
+	}
+
+	// 탄이 덜 찬 무기를 든다. 규격이 없는 시험 탄창은 재장전하면 가득 찬다.
+	APDWorldItemActor* Rifle = SpawnGroundItem(World, Items.Rifle, MakeInstance(Items.Rifle->ItemId, 1, 4));
+	TestTrue(TEXT("무기를 줍는다."), Body->GetInteractionComponent()->InteractWithTarget(Rifle, nullptr));
+	UPDWeaponMagazineComponent* Magazine = Rifle->GetMagazineComponent();
+	if (!TestNotNull(TEXT("탄창이 있다."), Magazine))
+	{
+		PDTestWorldUtils::DestroyTestWorld(World);
+		return false;
+	}
+
+	// 회복품 사용 같은 다른 시간 행동이 진행 중이면 재장전을 시작하지 않는다.
+	AbilitySystem->AddLooseGameplayTag(TAG_PD_State_TimedAction);
+	TestFalse(TEXT("다른 시간 행동 중에는 재장전하지 않는다."), Magazine->TryStartReload());
+	TestEqual(TEXT("탄은 그대로다."), Magazine->GetCurrentMagazineAmmo(), 4);
+	AbilitySystem->RemoveLooseGameplayTag(TAG_PD_State_TimedAction);
+	TestTrue(TEXT("끝나면 재장전한다."), Magazine->TryStartReload());
+	TestEqual(TEXT("가득 채운다."), Magazine->GetCurrentMagazineAmmo(), WeaponMagazineCapacity);
 
 	PDTestWorldUtils::DestroyTestWorld(World);
 	return true;

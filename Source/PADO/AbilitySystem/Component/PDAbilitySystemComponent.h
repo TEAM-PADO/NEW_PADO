@@ -103,6 +103,27 @@ public:
 	UFUNCTION(BlueprintPure, Category = "PD|Ability|Cooldown")
 	float GetActionCooldownRemaining(FGameplayTag CooldownTag) const;
 
+	/**
+	 * 서버에서 시간 행동(재장전, 회복품 사용 등)의 진행 상태를 붙인다. Duration 동안
+	 * `State.TimedAction`을 주고 소유자에게 복제된다. 행동이 끝나면 EndTimedActionState로
+	 * 직접 뗀다. 붙이지 못했으면 무효 핸들이다.
+	 */
+	FActiveGameplayEffectHandle BeginTimedActionState(float Duration);
+
+	/** 서버에서 BeginTimedActionState로 붙인 상태를 떼고 핸들을 비운다. */
+	void EndTimedActionState(FActiveGameplayEffectHandle& Handle);
+
+	/** 시간 행동이 진행 중인가. 다른 시간 행동을 시작하지 않는 기준이다. */
+	UFUNCTION(BlueprintPure, Category = "PD|Ability|TimedAction")
+	bool IsTimedActionActive() const;
+
+	/**
+	 * 진행 중인 시간 행동의 남은 시간과 전체 시간이다. 진행 막대가 읽는다. 진행 중이 아니면
+	 * false다. 소유 클라이언트는 서버가 복제한 상태를 서버 시간에 맞춰 본다.
+	 */
+	UFUNCTION(BlueprintPure, Category = "PD|Ability|TimedAction")
+	bool GetTimedActionProgress(float& OutRemaining, float& OutDuration) const;
+
 	UFUNCTION(BlueprintCallable, Category = "PD|Ability")
 	bool RevokeAbilityByHandle(
 		FGameplayAbilitySpecHandle AbilityHandle,

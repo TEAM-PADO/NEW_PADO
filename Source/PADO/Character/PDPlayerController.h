@@ -11,6 +11,7 @@ class UCommonActivatableWidget;
 class UInputAction;
 class UInputMappingContext;
 class UPDInventoryCommandComponent;
+class UPDTimedActionProgressWidget;
 struct FInputActionValue;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FPDInputRequestedSignature);
@@ -57,6 +58,7 @@ public:
 	UPDInventoryCommandComponent* GetInventoryCommandComponent() const { return InventoryCommands; }
 
 protected:
+	virtual void BeginPlay() override;
 	virtual void SetupInputComponent() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
@@ -67,6 +69,17 @@ protected:
 	/** 게임패드 시점 입력에 곱하는 회전 속도다(초당 각도). */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|Input", meta = (ClampMin = "0"))
 	float GamepadLookRate = 120.0f;
+
+	/**
+	 * 시간 행동(재장전, 회복품 사용) 진행 막대다. HUD를 이식하기 전까지 쓰는 임시 위젯이며,
+	 * 로컬 플레이어 화면에 붙인다. 비우면 띄우지 않는다.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|UI")
+	TSubclassOf<UPDTimedActionProgressWidget> TimedActionProgressClass;
+
+	/** 진행 막대의 화면 순서다. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|UI")
+	int32 TimedActionProgressZOrder = 10;
 
 private:
 	void AddDefaultMappingContext();
@@ -95,6 +108,7 @@ private:
 	void HandleEquipmentSlot2();
 	void HandleInventoryToggle();
 	void HandleQuickslot(int32 Quickslot);
+	void HandleTeammateUse();
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|Input", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UInputMappingContext> DefaultMappingContext;
@@ -166,8 +180,18 @@ private:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|Input", meta = (AllowPrivateAccess = "true"))
 	TArray<TObjectPtr<UInputAction>> QuickslotActions;
 
+	/**
+	 * 선택 입력이다. 손에 든 아이템을 화면 중앙의 동료에게 쓴다(회복품 우클릭, Started).
+	 * 조준과 같은 키다. 퀵슬롯 아이템을 든 동안은 조준하지 않으므로 겹치지 않는다.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|Input", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UInputAction> TeammateUseAction;
+
 	/** 열어 둔 인벤토리 화면이다. 닫히면 레이어가 놓아 준다. */
 	TWeakObjectPtr<UCommonActivatableWidget> InventoryScreen;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UPDTimedActionProgressWidget> TimedActionProgress;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PADO|Inventory", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UPDInventoryCommandComponent> InventoryCommands;
