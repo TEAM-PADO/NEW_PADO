@@ -15,6 +15,7 @@ class UPDTimedActionProgressWidget;
 struct FInputActionValue;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FPDInputRequestedSignature);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FPDStationRequestResult, FName, Request, bool, bSuccess, const FString&, Reason);
 
 /**
  * 플레이어 입력을 받아 지금 빙의한 ATPSCharacterBase에 의도로 전달한다.
@@ -29,6 +30,18 @@ class PADO_API APDPlayerController : public APlayerController
 
 public:
 	explicit APDPlayerController(const FObjectInitializer& ObjectInitializer);
+
+	/** UI와 개발 콘솔이 본인의 준비 또는 준비 취소를 서버에 요청합니다. */
+	UFUNCTION(BlueprintCallable, Category = "PADO|Station")
+	void RequestSetStationReady(bool bReady);
+
+	/** 방장의 출격 승인을 서버에 요청합니다. */
+	UFUNCTION(BlueprintCallable, Category = "PADO|Station")
+	void RequestStartStationRaid();
+
+	/** 요청자에게만 승인 또는 거절 사유를 통지합니다. 상태 표시는 GameState를 사용합니다. */
+	UPROPERTY(BlueprintAssignable, Category = "PADO|Station")
+	FPDStationRequestResult OnStationRequestResult;
 
 	/** Broadcast before forwarding the interaction input to the character. */
 	UPROPERTY(BlueprintAssignable, Category = "PADO|Input")
@@ -82,6 +95,16 @@ protected:
 	int32 TimedActionProgressZOrder = 10;
 
 private:
+	/** RPC 소유권으로 요청자를 결정하며 외부 플레이어 식별자를 받지 않습니다. */
+	UFUNCTION(Server, Reliable)
+	void ServerSetStationReady(bool bReady);
+
+	UFUNCTION(Server, Reliable)
+	void ServerStartStationRaid();
+
+	UFUNCTION(Client, Reliable)
+	void ClientStationRequestResult(FName Request, bool bSuccess, const FString& Reason);
+
 	void AddDefaultMappingContext();
 	void RemoveDefaultMappingContext();
 

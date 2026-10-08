@@ -1,0 +1,10 @@
+Key,SourceString
+GameMenu.ExitPrototypeConfirm,자동 저장이 아직 연결되지 않았습니다. 게임 진행을 저장하지 않고 나가시겠습니까?
+GameMenu.ExitWithUnsaved,"{0}
+
+적용하지 않은 옵션 변경 사항은 사라집니다."
+GameMenu.ExitHostWarning,"{0}
+
+방장이 나가면 다른 참가자의 연결도 종료됩니다."
+GameMenu.ExitFailedTitle,나가기를 완료하지 못했습니다
+GameMenu.ExitFailedBody,세션 정리에 실패했거나 다른 작업이 진행 중입니다. 잠시 후 다시 시도해 주세요.

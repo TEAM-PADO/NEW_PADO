@@ -20,6 +20,11 @@ void UPDViewModelBase::HandlePlayerControllerChanged(APlayerController* NewPlaye
 	OnPlayerControllerChanged(NewPlayerController);
 }
 
+void UPDViewModelBase::HandleWorldChanged()
+{
+	OnWorldChanged();
+}
+
 APlayerController* UPDViewModelBase::GetOwningPlayerController() const
 {
 	const ULocalPlayer* LocalPlayer = OwningLocalPlayer.Get();

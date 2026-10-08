@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "MVVMViewModelBase.h"
+#include "Containers/Ticker.h"
 #include "Settings/Struct/PDKeyBindingEntry.h"
 #include "UI/Settings/Enum/PDSettingsTab.h"
 #include "UI/Settings/Struct/PDSettingsValues.h"
@@ -39,8 +40,12 @@ public:
 	/** 설정에서 값을 다시 읽고 편집 중인 값과 미리보기를 버린다. 창을 열 때마다 호출한다. */
 	void ReloadValues();
 
-	/** 편집 중인 값을 엔진에 적용하고 저장한다. 화면 모드·해상도도 확인 없이 바로 확정한다. */
+	/** 값을 적용한다. 화면 모드·해상도는 유지 확인 후 저장하며, 미확인 시 15초 뒤 되돌린다. */
 	void Apply();
+	bool IsVideoConfirmationPending() const { return bVideoConfirmationPending; }
+	void ResolveVideoConfirmation(bool bKeep);
+	FSimpleMulticastDelegate OnVideoConfirmationResolved;
+	virtual void BeginDestroy() override;
 
 	/** 편집 중인 값을 마지막으로 적용한 값으로 되돌리고 미리보기를 끝낸다. */
 	void Revert();
@@ -136,4 +141,7 @@ private:
 	FIntPoint DesktopResolution = FIntPoint::ZeroValue;
 	TArray<FIntPoint> ResolutionOptions;
 	TArray<FPDKeyBindingEntry> KeyBindingEntries;
+	bool bVideoConfirmationPending = false;
+	FTSTicker::FDelegateHandle VideoTimeout;
+	void CommitPendingValues();
 };

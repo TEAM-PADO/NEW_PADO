@@ -1,0 +1,74 @@
+#pragma once
+#include "CoreMinimal.h"
+#include "Engine/DataAsset.h"
+#include "Fonts/SlateFontInfo.h"
+#include "Styling/SlateBrush.h"
+#include "PDUITheme.generated.h"
+
+class UUserWidget;
+class UWidget;
+class UTexture2D;
+class UCommonButtonStyle;
+class UStringTable;
+
+/**
+ * 화면 디자인 값을 모아 둔 테마다. 위젯 배치는 WBP에서 고치고, 색·글꼴·배경·버튼 모양은 여기서 바꾼다.
+ * 프로젝트 기본 테마는 Project Settings > Game > PADO UI > Theme이고,
+ * 화면(UPDActivatableWidget)이나 부품(UPDUserWidget)의 Theme Override로 일부만 다른 테마를 쓸 수 있다.
+ *
+ * 위젯 이름으로 적용할 곳을 찾는다.
+ * - Text_Title: 제목 글꼴·크기 / 이름에 Hint가 들어가거나 Text_Sub·Text_Desc·Text_Muted로 시작: 보조 글자색
+ * - 그 밖의 TextBlock: 본문 글꼴·크기와 Foreground 색
+ * - Border_Window·Border_Dialog: 창 배경 / Border_Row: 줄 배경 / Image_Dim: 창 뒤 어둡게
+ * - SizeBox_Window: 창 크기 / SizeBox_Row: 줄 높이 / Slider: 막대·손잡이 색
+ */
+UCLASS(BlueprintType)
+class PADO_API UPDUITheme : public UDataAsset
+{
+	GENERATED_BODY()
+public:
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Color") FLinearColor Panel = FLinearColor(.025f,.045f,.055f,1);
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Color") FLinearColor Surface = FLinearColor(.045f,.075f,.085f,1);
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Color") FLinearColor Accent = FLinearColor(0,.43f,.45f,1);
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Color") FLinearColor Foreground = FLinearColor(.9f,.95f,.95f,1);
+	/** 안내·보조 문구 색이다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Color") FLinearColor Muted = FLinearColor(.48f,.6f,.62f,1);
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Color") FLinearColor Line = FLinearColor(.15f,.22f,.24f,1);
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Color") FLinearColor Dim = FLinearColor(0,0,0,.7f);
+
+	/** 창 배경 그림이다. Image가 비어 있으면 Panel 색으로 칠한다. 이미지를 넣을 때는 Draw As를 Box로 하고 Margin을 주면 모서리가 늘어나지 않는다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Background") FSlateBrush PanelImage;
+	/** 줄·카드 배경 그림이다. Image가 비어 있으면 Surface 색으로 칠한다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Background") FSlateBrush RowImage;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Background") TSoftObjectPtr<UTexture2D> MenuBackground;
+
+	/** 본문 글꼴이다. Font Family가 비어 있으면 위젯의 글꼴을 그대로 쓰고 크기만 바꾼다. 크기는 BodyFontSize를 쓴다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Font") FSlateFontInfo BodyFont;
+	/** 제목 글꼴이다. Font Family가 비어 있으면 본문 글꼴을 따른다. 크기는 TitleFontSize를 쓴다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Font") FSlateFontInfo TitleFont;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Font") int32 BodyFontSize = 18;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Font") int32 TitleFontSize = 32;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Size") FVector2D MenuSize = FVector2D(1080,720);
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Size") FVector2D MainMenuSize = FVector2D(1600,900);
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Size") FVector2D MainMenuOffset = FVector2D(64,160);
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Size") float MainMenuButtonWidth = 340;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Size") FVector2D SettingsSize = FVector2D(1160,800);
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Size") FMargin PanelPadding = FMargin(32,24);
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Size") float RowHeight = 56;
+
+	/** 버튼 모양(평소·올림·누름·비활성 그림과 여백)은 이 Common Button Style에서 바꾼다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Button") TSubclassOf<UCommonButtonStyle> ButtonStyle;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Button") TSubclassOf<UCommonButtonStyle> AccentButtonStyle;
+
+	/** Hard reference also makes the menu's String Table discoverable during cooking. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Text") TObjectPtr<UStringTable> FrontEndTextTable;
+
+	/** 프로젝트 기본 테마다. */
+	static const UPDUITheme* Get();
+	/** 위젯이 속한 화면·부품의 Theme Override를 바깥쪽으로 찾아 쓰고, 없으면 기본 테마를 쓴다. 항상 유효한 테마를 돌려준다. */
+	static const UPDUITheme* Resolve(const UWidget* Widget);
+	/** 위젯에 맞는 테마를 찾아 적용한다. */
+	static void Apply(UUserWidget* Widget);
+	static void Apply(UUserWidget* Widget, const UPDUITheme* Theme);
+};

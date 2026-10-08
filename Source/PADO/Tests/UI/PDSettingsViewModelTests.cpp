@@ -282,7 +282,7 @@ bool FPDSettingsViewModelDependentItemsTest::RunTest(const FString& Parameters)
 		return false;
 	}
 
-	TestTrue(TEXT("Subtitle size is editable while subtitles are on."), SubtitleSize->IsEditable());
+	TestFalse(TEXT("Subtitle size waits for subtitle widget integration."), SubtitleSize->IsEditable());
 	Subtitles->SetIsOnFromUser(false);
 	TestFalse(TEXT("Subtitle size is locked while subtitles are off."), SubtitleSize->IsEditable());
 
@@ -300,7 +300,9 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 
 bool FPDSettingsViewModelResetTabTest::RunTest(const FString& Parameters)
 {
-	UPDSettingsViewModel* ViewModel = PDSettingsViewModelTests::MakeViewModel(PDSettingsViewModelTests::MakeSettings());
+	UPDGameUserSettings* Settings = PDSettingsViewModelTests::MakeSettings();
+	Settings->SetMouseYInverted(true);
+	UPDSettingsViewModel* ViewModel = PDSettingsViewModelTests::MakeViewModel(Settings);
 	UPDSettingSliderViewModel* Brightness = PDSettingsViewModelTests::FindItem<UPDSettingSliderViewModel>(ViewModel, PDSettingsText::Key::DisplayBrightness);
 	UPDSettingSliderViewModel* MusicVolume = PDSettingsViewModelTests::FindItem<UPDSettingSliderViewModel>(ViewModel, PDSettingsText::Key::AudioMusic);
 	UPDSettingToggleViewModel* InvertMouseY = PDSettingsViewModelTests::FindItem<UPDSettingToggleViewModel>(ViewModel, PDSettingsText::Key::ControlsInvertMouseY);
@@ -316,7 +318,7 @@ bool FPDSettingsViewModelResetTabTest::RunTest(const FString& Parameters)
 	ViewModel->ResetTabToDefaults(EPDSettingsTab::Audio);
 	TestEqual(TEXT("Resetting the audio tab restores music volume."), MusicVolume->GetValue(), 100.0f);
 	TestEqual(TEXT("Resetting the audio tab keeps display changes."), Brightness->GetValue(), 20.0f);
-	TestTrue(TEXT("Resetting the audio tab keeps control changes."), InvertMouseY->IsOn());
+	TestTrue(TEXT("Resetting the audio tab preserves stored unavailable control values."), InvertMouseY->IsOn());
 	TestTrue(TEXT("Other tabs still have pending changes."), ViewModel->HasPendingChanges());
 	return true;
 }

@@ -19,6 +19,7 @@ class UPDSettingKeyBindingViewModel;
 class UPDSettingsPanelWidget;
 class UPDSettingsViewModel;
 class UPDTabListWidget;
+class UHorizontalBox;
 
 /**
  * 옵션 창이다. 메인 메뉴와 인게임 메뉴 어디서든 Activatable Widget Stack에 올려 쓴다.
@@ -41,6 +42,7 @@ protected:
 	virtual void NativeConstruct() override;
 	virtual void NativeDestruct() override;
 	virtual void NativeOnActivated() override;
+	virtual void NativeOnDeactivated() override;
 	virtual bool NativeOnHandleBackAction() override;
 	virtual UWidget* NativeGetDesiredFocusTarget() const override;
 
@@ -76,6 +78,10 @@ private:
 	/** 적용하지 않은 변경이 있으면 확인을 받은 뒤 닫는다. */
 	void RequestClose();
 	void CloseScreen();
+	void RefreshGameMenu();
+	void RequestGameExit(bool bQuitApplication);
+	UFUNCTION() void HandleGameExitFailed(const FString& Error);
+	bool bGameExitPending = false;
 
 	/** 공용 확인창을 띄운다. 확인창 WBP가 없으면 확인한 것으로 보고 바로 결과를 넘긴다. */
 	void ShowConfirmDialog(FPDConfirmDialogArgs Args);
@@ -113,6 +119,15 @@ private:
 
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UPDButtonBase> Button_Apply;
+
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UHorizontalBox> HBox_GameActions;
+
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UPDButtonBase> Button_MainMenu;
+
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UPDButtonBase> Button_QuitGame;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UPDSettingsViewModel> SettingsViewModel;
