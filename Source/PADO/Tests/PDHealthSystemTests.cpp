@@ -51,17 +51,7 @@ namespace PDHealthSystemTests
 		}
 	}
 
-	/**
-	 * 타이머만 진행한다. FTimerManager는 틱 밖에서 건 타이머를 다음 틱에 활성화하고,
-	 * 같은 프레임에 두 번 돌지 않는다. 빈 틱으로 먼저 활성화한 뒤 시간을 보낸다.
-	 */
-	void AdvanceTimers(UWorld& World, float Seconds)
-	{
-		++GFrameCounter;
-		World.GetTimerManager().Tick(UE_KINDA_SMALL_NUMBER);
-		++GFrameCounter;
-		World.GetTimerManager().Tick(Seconds);
-	}
+	using PDTestWorldUtils::AdvanceTimers;
 
 	struct FHealthRig
 	{

@@ -7,6 +7,7 @@
 #include "PADO/AbilitySystem/Ability/PDGA_Base.h"
 #include "PADO/AbilitySystem/Ability/PDGA_FireAction.h"
 #include "PADO/AbilitySystem/Definition/PDAbilityDefinition.h"
+#include "PADO/AbilitySystem/Effect/PDGE_TimedAction.h"
 #include "PADO/AbilitySystem/Interface/PDAbilitySourceInterface.h"
 #include "PADO/AbilitySystem/Tag/PDAbilityGameplayTags.h"
 #include "GameplayAbilitySpec.h"
@@ -390,6 +391,61 @@ float UPDAbilitySystemComponent::GetActionCooldownRemaining(
 		Remaining = FMath::Max(Remaining, EffectRemaining);
 	}
 	return Remaining;
+}
+
+FActiveGameplayEffectHandle UPDAbilitySystemComponent::BeginTimedActionState(float Duration)
+{
+	if (!IsOwnerActorAuthoritative() || Duration <= 0.0f)
+	{
+		return FActiveGameplayEffectHandle();
+	}
+
+	const FGameplayEffectSpecHandle Spec = MakeOutgoingSpec(
+		UPDGE_TimedAction::StaticClass(),
+		1.0f,
+		MakeEffectContext());
+	if (!Spec.IsValid())
+	{
+		return FActiveGameplayEffectHandle();
+	}
+
+	Spec.Data->DynamicGrantedTags.AddTag(TAG_PD_State_TimedAction);
+	Spec.Data->SetSetByCallerMagnitude(TAG_PD_Data_TimedAction_Duration, Duration);
+	return ApplyGameplayEffectSpecToSelf(*Spec.Data.Get());
+}
+
+void UPDAbilitySystemComponent::EndTimedActionState(FActiveGameplayEffectHandle& Handle)
+{
+	if (IsOwnerActorAuthoritative() && Handle.IsValid())
+	{
+		RemoveActiveGameplayEffect(Handle);
+	}
+	Handle.Invalidate();
+}
+
+bool UPDAbilitySystemComponent::IsTimedActionActive() const
+{
+	return HasMatchingGameplayTag(TAG_PD_State_TimedAction);
+}
+
+bool UPDAbilitySystemComponent::GetTimedActionProgress(float& OutRemaining, float& OutDuration) const
+{
+	OutRemaining = 0.0f;
+	OutDuration = 0.0f;
+	const FGameplayEffectQuery Query = FGameplayEffectQuery::MakeQuery_MatchAnyOwningTags(
+		FGameplayTagContainer(TAG_PD_State_TimedAction));
+	bool bFound = false;
+	for (const TPair<float, float>& RemainingAndDuration : GetActiveEffectsTimeRemainingAndDuration(Query))
+	{
+		// 시간 행동은 한 번에 하나다. 겹쳐 보이는 순간(교체 재시작)에는 늦게 끝나는 쪽을 보인다.
+		if (!bFound || RemainingAndDuration.Key > OutRemaining)
+		{
+			OutRemaining = FMath::Max(0.0f, RemainingAndDuration.Key);
+			OutDuration = RemainingAndDuration.Value;
+			bFound = true;
+		}
+	}
+	return bFound;
 }
 
 bool UPDAbilitySystemComponent::RevokeAbilityByHandle(

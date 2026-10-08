@@ -1,5 +1,6 @@
 #include "PADO/Item/Component/PDWeaponMagazineComponent.h"
 
+#include "AbilitySystemGlobals.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -8,6 +9,7 @@
 #include "GameFramework/Actor.h"
 #include "GameFramework/GameStateBase.h"
 #include "Net/UnrealNetwork.h"
+#include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "PADO/Inventory/PDInventoryComponent.h"
 #include "PADO/Item/PDWorldItemActor.h"
 #include "PADO/Item/Definition/PDItemDefinition.h"
@@ -290,6 +292,14 @@ bool UPDWeaponMagazineComponent::TryStartReloadWithAmmo(FGameplayTag RequestedAm
 		CancelReload();
 	}
 
+	// 회복품 사용 같은 다른 시간 행동이 진행 중이면 시작하지 않는다. 자기 재장전을
+	// 다시 시작하는 경우는 위에서 이미 취소해 상태를 뗐다.
+	UPDAbilitySystemComponent* HolderAbilitySystem = ResolveHolderAbilitySystem();
+	if (HolderAbilitySystem && HolderAbilitySystem->IsTimedActionActive())
+	{
+		return false;
+	}
+
 	// 몽타주를 안 넣었으면 대기 없이 바로 채운다. 애니메이션이 아직 없는
 	// 무기도 재장전은 되게 해 둔다.
 	if (!MagazineTrait->ReloadMontage)
@@ -301,10 +311,10 @@ bool UPDWeaponMagazineComponent::TryStartReloadWithAmmo(FGameplayTag RequestedAm
 		return true;
 	}
 
+	const float ReloadDuration = MagazineTrait->GetReloadCompleteTime() / MagazineTrait->ReloadSpeed;
 	PendingReloadAmmoItemId = Target;
 	bIsReloading = true;
-	ReloadEndServerTime = GetSynchronizedWorldTime() +
-		MagazineTrait->GetReloadCompleteTime() / MagazineTrait->ReloadSpeed;
+	ReloadEndServerTime = GetSynchronizedWorldTime() + ReloadDuration;
 	if (!PlayReloadMontage())
 	{
 		// Holder가 몽타주를 재생할 수 없으면 재장전을 시작하지 않는다.
@@ -312,6 +322,12 @@ bool UPDWeaponMagazineComponent::TryStartReloadWithAmmo(FGameplayTag RequestedAm
 		bIsReloading = false;
 		ReloadEndServerTime = 0.0f;
 		return false;
+	}
+
+	// 시간 행동 상태다. 충전 시각까지 붙어 다른 시간 행동을 막고 진행 막대에 보인다.
+	if (HolderAbilitySystem)
+	{
+		ReloadTimedStateHandle = HolderAbilitySystem->BeginTimedActionState(ReloadDuration);
 	}
 
 	BroadcastReloadStateChanged();
@@ -334,6 +350,7 @@ bool UPDWeaponMagazineComponent::NotifyReloadComplete()
 bool UPDWeaponMagazineComponent::CancelReload()
 {
 	StopReloadMontage();
+	EndReloadTimedState();
 
 	if (!bIsReloading && ReloadEndServerTime <= 0.0f)
 	{
@@ -548,11 +565,34 @@ void UPDWeaponMagazineComponent::CompleteReload()
 
 	bIsReloading = false;
 	ReloadEndServerTime = 0.0f;
+	EndReloadTimedState();
 	FillMagazine(PendingReloadAmmoItemId);
 	PendingReloadAmmoItemId = FGameplayTag();
 	BroadcastMagazineChanged();
 	BroadcastReloadStateChanged();
 	ForceOwnerNetUpdate();
+}
+
+UPDAbilitySystemComponent* UPDWeaponMagazineComponent::ResolveHolderAbilitySystem() const
+{
+	const APDWorldItemActor* Item = Cast<APDWorldItemActor>(GetOwner());
+	return Cast<UPDAbilitySystemComponent>(
+		UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(Item ? Item->GetHolder() : nullptr));
+}
+
+void UPDWeaponMagazineComponent::EndReloadTimedState()
+{
+	if (!ReloadTimedStateHandle.IsValid())
+	{
+		return;
+	}
+
+	// 손에서 떨어진 뒤에 끝나도 상태를 붙인 ASC에서 뗀다.
+	if (UAbilitySystemComponent* AbilitySystem = ReloadTimedStateHandle.GetOwningAbilitySystemComponent())
+	{
+		AbilitySystem->RemoveActiveGameplayEffect(ReloadTimedStateHandle);
+	}
+	ReloadTimedStateHandle.Invalidate();
 }
 
 UPDInventoryComponent* UPDWeaponMagazineComponent::ResolveHolderInventory() const

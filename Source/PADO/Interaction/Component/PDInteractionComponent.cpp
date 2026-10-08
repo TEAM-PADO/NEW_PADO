@@ -29,7 +29,9 @@ bool UPDInteractionComponent::TryInteract()
 		return InteractWithTarget(Target, AimedComponent);
 	}
 
-	ServerInteract(Target, AimedComponent);
+	// 복제로 식별되지 않는 컴포넌트(각 머신이 따로 만든 시체 탐색용 구 등)는 서버에 null로 도착한다.
+	// 보내지 않아야 식별할 수 없다는 경고가 남지 않는다.
+	ServerInteract(Target, AimedComponent && AimedComponent->IsSupportedForNetworking() ? AimedComponent : nullptr);
 	return true;
 }
 
@@ -58,12 +60,34 @@ bool UPDInteractionComponent::InteractWithTarget(
 
 	// 먼저 도착한 요청이 대상을 바꿨을 수 있다. 선점된 대상은 여기서 거부된다.
 	const FPDInteractionContextStruct Context = MakeContext(AimedComponent);
-	if (!CanInteractWith(Target, Context))
+	UObject* Interactable = ResolveInteractable(Target, Context);
+	return Interactable && IPDInteractable::Execute_Interact(Interactable, Context);
+}
+
+UObject* UPDInteractionComponent::FindInteractable(
+	AActor* Target,
+	const FPDInteractionContextStruct& Context)
+{
+	if (!IsValid(Target))
 	{
-		return false;
+		return nullptr;
 	}
 
-	return IPDInteractable::Execute_Interact(Target, Context);
+	if (Target->Implements<UPDInteractable>() && IPDInteractable::Execute_CanInteract(Target, Context))
+	{
+		return Target;
+	}
+
+	// 어느 몸에든 붙는 기능(시체 전리품 등)은 컴포넌트가 대상 역할을 한다. 액터가 거절하면 컴포넌트를 본다.
+	for (UActorComponent* Component : Target->GetComponents())
+	{
+		if (IsValid(Component) && Component->Implements<UPDInteractable>() &&
+			IPDInteractable::Execute_CanInteract(Component, Context))
+		{
+			return Component;
+		}
+	}
+	return nullptr;
 }
 
 bool UPDInteractionComponent::FindInteractionTarget(
@@ -130,15 +154,13 @@ FPDInteractionContextStruct UPDInteractionComponent::MakeContext(
 	return Context;
 }
 
-bool UPDInteractionComponent::CanInteractWith(
-	const AActor* Target,
+UObject* UPDInteractionComponent::ResolveInteractable(
+	AActor* Target,
 	const FPDInteractionContextStruct& Context) const
 {
-	return IsValid(Target) &&
-		Context.Instigator &&
-		Target != Context.Instigator.Get() &&
-		Target->Implements<UPDInteractable>() &&
-		IPDInteractable::Execute_CanInteract(Target, Context);
+	return IsValid(Target) && Context.Instigator && Target != Context.Instigator.Get()
+		? FindInteractable(Target, Context)
+		: nullptr;
 }
 
 bool UPDInteractionComponent::FindAimedTarget(
@@ -172,7 +194,7 @@ bool UPDInteractionComponent::FindAimedTarget(
 		FPDInteractionContextStruct Context = BaseContext;
 		Context.AimedComponent = Hit.GetComponent();
 		if (GetDistanceToTarget(Candidate) <= InteractionReach &&
-			CanInteractWith(Candidate, Context))
+			ResolveInteractable(Candidate, Context))
 		{
 			OutTarget = Candidate;
 			OutAimedComponent = Hit.GetComponent();
@@ -219,7 +241,7 @@ bool UPDInteractionComponent::FindNearestTarget(
 
 		FPDInteractionContextStruct Context = BaseContext;
 		Context.AimedComponent = Component;
-		if (CanInteractWith(Candidate, Context))
+		if (ResolveInteractable(Candidate, Context))
 		{
 			NearestDistance = Distance;
 			OutTarget = Candidate;

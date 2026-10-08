@@ -6,6 +6,11 @@
 #include "Core/Session/PDSessionAccess.h"
 #include "Core/Session/PDSessionSubsystem.h"
 #include "Core/Station/PDStationGameMode.h"
+#include "Core/Station/PDStationGameState.h"
+#include "Core/Raid/PDRaidGameMode.h"
+#include "Core/Raid/PDRaidGameState.h"
+#include "Character/PDPlayerController.h"
+#include "GameFramework/PlayerState.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
 #include "Engine/NetDriver.h"
@@ -202,7 +207,7 @@ namespace PDGameFlowDebug
 		}
 
 		StationGameMode->SetNewPlayerAdmissionOpen(bOpen);
-		WriteMessage(bOpen ? TEXT("New player admission opened.") : TEXT("New player admission locked."));
+		WriteMessage(StationGameMode->IsNewPlayerAdmissionOpen() ? TEXT("New player admission opened.") : TEXT("New player admission locked."));
 	}
 
 	void LockAdmission(const TArray<FString>& Args, UWorld* World)
@@ -268,6 +273,125 @@ namespace PDGameFlowDebug
 		SessionSubsystem->DestroySession();
 		WriteMessage(TEXT("Requested session destruction. This command does not return players to the personal base."));
 	}
+
+	/** Seamless 전환 후 컨트롤러 순서와 관계없이 본인의 요청 대상을 찾습니다. */
+	APDPlayerController* GetLocalRequestController(UWorld* World)
+	{
+		const UGameInstance* Instance = World ? World->GetGameInstance() : nullptr;
+		return Instance ? Cast<APDPlayerController>(Instance->GetFirstLocalPlayerController(World)) : nullptr;
+	}
+
+	/** 준비 요청은 실제 UI와 같은 소유 컨트롤러 서버 RPC를 사용합니다. */
+	void SetStationReady(const TArray<FString>& Args, UWorld* World)
+	{
+		if (Args.Num() != 1 || (Args[0] != TEXT("0") && Args[0] != TEXT("1")))
+		{
+			WriteMessage(TEXT("Usage: PD.Station.Ready <0|1>"));
+			return;
+		}
+		APDPlayerController* Controller = GetLocalRequestController(World);
+		if (Controller)
+		{
+			Controller->RequestSetStationReady(Args[0] == TEXT("1"));
+		}
+		else
+		{
+			WriteMessage(TEXT("Station requests require APDPlayerController or a derived Blueprint."));
+		}
+	}
+
+	/** UI와 같은 출격 요청으로 전원 준비 검증 후 레이드 이동을 진행합니다. */
+	void StartStationRaid(const TArray<FString>& Args, UWorld* World)
+	{
+		if (!Args.IsEmpty())
+		{
+			WriteMessage(TEXT("Usage: PD.Station.Start"));
+			return;
+		}
+		APDPlayerController* Controller = GetLocalRequestController(World);
+		if (Controller)
+		{
+			Controller->RequestStartStationRaid();
+		}
+		else
+		{
+			WriteMessage(TEXT("Station requests require APDPlayerController or a derived Blueprint."));
+		}
+	}
+
+	/** 클라이언트에서 실제 복제된 명단과 준비 판정 결과를 확인합니다. */
+	void PrintStationStatus(const TArray<FString>& Args, UWorld* World)
+	{
+		if (!Args.IsEmpty())
+		{
+			WriteMessage(TEXT("Usage: PD.Station.Status"));
+			return;
+		}
+		const APDStationGameState* StationState = World ? World->GetGameState<APDStationGameState>() : nullptr;
+		if (!StationState)
+		{
+			WriteMessage(TEXT("The current world requires APDStationGameState."));
+			return;
+		}
+		const FPDStationSnapshot Snapshot = StationState->GetStationSnapshot();
+		WriteMessage(FString::Printf(TEXT("Station Phase=%s, Players=%d, AllReady=%s, CanStart=%s, Admission=%s"),
+			*StaticEnum<EPDStationPhase>()->GetNameStringByValue(static_cast<int64>(Snapshot.Phase)),
+			Snapshot.Participants.Num(), StationState->AreAllPlayersReady() ? TEXT("Yes") : TEXT("No"),
+			StationState->CanHostStartRaid() ? TEXT("Yes") : TEXT("No"), Snapshot.bAdmissionOpen ? TEXT("Open") : TEXT("Closed")));
+		for (const FPDStationParticipant& Participant : Snapshot.Participants)
+		{
+			WriteMessage(FString::Printf(TEXT("Player=%s, Host=%s, Ready=%s"),
+				IsValid(Participant.PlayerState) ? *Participant.PlayerState->GetPlayerName() : TEXT("Awaiting PlayerState replication"),
+				Participant.bHost ? TEXT("Yes") : TEXT("No"), Participant.bReady ? TEXT("Yes") : TEXT("No")));
+		}
+	}
+
+	/** 서버의 임시 결과 흐름으로 파티 전체를 귀환시키며 저장 처리는 포함하지 않습니다. */
+	void ReturnRaidParty(const TArray<FString>& Args, UWorld* World)
+	{
+		APDRaidGameMode* RaidMode = World ? World->GetAuthGameMode<APDRaidGameMode>() : nullptr;
+		if (!Args.IsEmpty() || !RaidMode)
+		{
+			WriteMessage(TEXT("Usage: PD.Raid.Return (active raid host only)"));
+			return;
+		}
+		FString Error;
+		WriteMessage(RaidMode->TryReturnPartyToStation(Error) ? TEXT("Party return requested.") : Error);
+	}
+
+	/** 복제된 매치 단계와 서버 로딩 집계를 확인합니다. */
+	void PrintRaidStatus(const TArray<FString>& Args, UWorld* World)
+	{
+		const APDRaidGameState* State = World ? World->GetGameState<APDRaidGameState>() : nullptr;
+		if (!Args.IsEmpty() || !State)
+		{
+			WriteMessage(TEXT("Usage: PD.Raid.Status (raid world only)"));
+			return;
+		}
+		WriteMessage(FString::Printf(TEXT("Raid MatchState=%s, ReplicatedPlayers=%d, Active=%s, Map=%s"),
+			*State->GetMatchState().ToString(), State->PlayerArray.Num(),
+			State->IsMatchInProgress() ? TEXT("Yes") : TEXT("No"), *World->GetMapName()));
+		if (APDRaidGameMode* Mode = World->GetAuthGameMode<APDRaidGameMode>())
+		{
+			WriteMessage(FString::Printf(TEXT("Server loaded players=%d, Travelling=%d"), Mode->GetNumPlayers() - Mode->NumTravellingPlayers, Mode->NumTravellingPlayers));
+		}
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs RaidReturnCommand(
+		TEXT("PD.Raid.Return"), TEXT("호스트 개발 전용 파티 귀환: PD.Raid.Return"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&ReturnRaidParty));
+	FAutoConsoleCommandWithWorldAndArgs RaidStatusCommand(
+		TEXT("PD.Raid.Status"), TEXT("복제된 레이드 상태와 서버 로딩 인원 확인: PD.Raid.Status"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&PrintRaidStatus));
+	FAutoConsoleCommandWithWorldAndArgs StationReadyCommand(
+		TEXT("PD.Station.Ready"), TEXT("준비 또는 준비 취소 요청: PD.Station.Ready <0|1>"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&SetStationReady));
+	FAutoConsoleCommandWithWorldAndArgs StationStartCommand(
+		TEXT("PD.Station.Start"), TEXT("호스트 출격 승인 요청: PD.Station.Start"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&StartStationRaid));
+	FAutoConsoleCommandWithWorldAndArgs StationStatusCommand(
+		TEXT("PD.Station.Status"), TEXT("복제된 정거장 상태 확인: PD.Station.Status"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&PrintStationStatus));
 
 	FAutoConsoleCommandWithWorldAndArgs CreateCommand(
 		TEXT("PD.Session.Create"),

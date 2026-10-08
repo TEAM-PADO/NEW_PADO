@@ -86,6 +86,13 @@ public:
 	UFUNCTION(BlueprintPure, Category = "PD|Item")
 	bool IsWeapon() const;
 
+	/**
+	 * 퀵슬롯(3~6번)에 등록할 수 있는지다. Quickslot Trait이 있으면 등록할 수 있다.
+	 * 등록은 종류를 가리키기만 하고 아이템은 인벤토리에 그대로 있다.
+	 */
+	UFUNCTION(BlueprintPure, Category = "PD|Item")
+	bool CanRegisterQuickslot() const;
+
 	/** 같은 종류끼리 한 슬롯에 쌓을 수 있는지다. */
 	UFUNCTION(BlueprintPure, Category = "PD|Item")
 	bool SupportsStacking() const;

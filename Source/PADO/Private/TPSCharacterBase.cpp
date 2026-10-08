@@ -15,6 +15,8 @@
 #include "PADO/Character/PDRecoilComponent.h"
 #include "PADO/Interaction/Component/PDInteractionComponent.h"
 #include "PADO/Item/Component/PDHeldItemComponent.h"
+#include "PADO/Item/Definition/PDItemDefinition.h"
+#include "PADO/Item/PDWorldItemActor.h"
 #include "TimerManager.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogTPSCharacter, Log, All);
@@ -261,6 +263,12 @@ bool ATPSCharacterBase::ReloadHeldItem()
     return HeldItems && HeldItems->TryReloadHeldItem();
 }
 
+bool ATPSCharacterBase::UseHeldItemOnTeammate()
+{
+    UPDHeldItemComponent* HeldItems = GetHeldItemComponent();
+    return HeldItems && HeldItems->TryUseHeldItemOnTeammate();
+}
+
 void ATPSCharacterBase::StartShouldering()
 {
     SetAimState(EPDAimState::Shouldered);
@@ -300,7 +308,14 @@ EPDAimState ATPSCharacterBase::GetAimState() const
 bool ATPSCharacterBase::CanEnterAimState() const
 {
     const UPDHeldItemComponent* HeldItems = GetHeldItemComponent();
-    return !bRequireHeldItemToAim || (HeldItems && HeldItems->HasHeldItem());
+    const APDWorldItemActor* HeldItem = HeldItems ? HeldItems->GetHeldItem() : nullptr;
+    const UPDItemDefinition* HeldDefinition = HeldItem ? HeldItem->GetItemDefinition() : nullptr;
+    // The right click of a held quickslot item is the teammate use, not aiming.
+    if (HeldDefinition && HeldDefinition->CanRegisterQuickslot())
+    {
+        return false;
+    }
+    return !bRequireHeldItemToAim || HeldItem;
 }
 
 void ATPSCharacterBase::UpdateAimState()

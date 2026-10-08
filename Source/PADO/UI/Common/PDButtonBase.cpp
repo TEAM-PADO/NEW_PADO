@@ -14,7 +14,7 @@ void UPDButtonBase::SetButtonText(const FText& InText)
 void UPDButtonBase::NativePreConstruct()
 {
 	Super::NativePreConstruct();
-	if (UPDUITheme::Get()->ButtonStyle) SetStyle(UPDUITheme::Get()->ButtonStyle);
+	if (UPDUITheme::Resolve(this)->ButtonStyle) SetStyle(UPDUITheme::Resolve(this)->ButtonStyle);
 	UPDUITheme::Apply(this);
 	RefreshButtonText();
 }

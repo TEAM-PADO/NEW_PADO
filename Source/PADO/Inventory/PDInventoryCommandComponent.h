@@ -7,13 +7,19 @@
 #include "PDInventoryCommandComponent.generated.h"
 
 class APawn;
+class APDCharacterBase;
 class APDWorldItemActor;
+class APlayerState;
 class UPDInventoryComponent;
+class UPDLootContainerComponent;
+class UPDStashAccessComponent;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(
 	FPDInventoryCommandCompletedSignature,
 	const FPDInventoryCommandResult&,
 	Result);
+
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FPDOpenedContainerChangedSignature);
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(
 	FPDPickupRejectedSignature,
@@ -72,6 +78,70 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "PD|Inventory|Equipment")
 	void SelectEquipmentSlot(int32 EquipmentSlot);
 
+	/**
+	 * 퀵슬롯(0~3 = 3~6번)을 골라 그 종류를 손에 든다. 3~6번 키 입력이 부른다. 빈 칸, 보유량이
+	 * 없는 칸, 이미 든 칸, 손을 쓸 수 없을 때는 서버가 아무것도 바꾸지 않는다.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "PD|Inventory|Quickslot")
+	void SelectQuickslot(int32 Quickslot);
+
+	/**
+	 * 인벤토리 화면을 열었다. 서버가 진행 중인 시간 행동(재장전, 회복품 사용 등)을 결과 없이
+	 * 끝낸다. 화면을 여는 입력이 부른다.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "PD|Inventory")
+	void NotifyInventoryOpened();
+
+	// ── 컨테이너(상자·시체) 열람 세션 ─────────────────────────────
+
+	/**
+	 * 서버에서 이 플레이어에게 컨테이너를 연다. 몸이 살아 있고, 손이 닿고, 가려지지 않아야 한다.
+	 * 진행 중인 시간 행동은 끝낸다(화면을 여는 것과 같다). 열었으면 true다. 다른 컨테이너를 열어
+	 * 두었으면 그것을 닫고 연다.
+	 */
+	bool ServerOpenContainer(UPDLootContainerComponent* Container);
+
+	/** 열어 둔 컨테이너나 창고를 닫는다. 인벤토리 화면을 닫을 때 부른다. */
+	UFUNCTION(BlueprintCallable, Category = "PD|Inventory|Container")
+	void CloseContainer();
+
+	/** 이 플레이어가 열어 둔 컨테이너다. 서버와 이 플레이어의 머신이 안다. 없으면 null이다. */
+	UFUNCTION(BlueprintPure, Category = "PD|Inventory|Container")
+	UPDLootContainerComponent* GetOpenedContainer() const { return OpenedContainer; }
+
+	/** 열어 둔 컨테이너나 창고가 바뀌었다(열기·닫기). 이 플레이어의 머신과 서버에서 알린다. */
+	UPROPERTY(BlueprintAssignable, Category = "PD|Inventory|Container")
+	FPDOpenedContainerChangedSignature OnOpenedContainerChanged;
+
+	/** 이 플레이어의 몸이 이 컨테이너를 쓸 수 있는가. 살아 있고, 손이 닿고, 가려지지 않아야 한다. */
+	bool CanAccessContainer(const UPDLootContainerComponent& Container) const;
+
+	// ── 개인 창고 열람 세션 ─────────────────────────────────────
+
+	/**
+	 * 서버에서 이 창고지기로 이 플레이어의 창고를 연다. 조건과 닫히는 경우는 컨테이너와 같다. 상자·시체를
+	 * 열어 두었으면 그것을 닫고 연다. 열었으면 true다.
+	 */
+	bool ServerOpenStash(UPDStashAccessComponent* Access);
+
+	/** 창고를 연 창고지기다. 열어 두지 않았으면 null이다. 서버와 이 플레이어의 머신이 안다. */
+	UFUNCTION(BlueprintPure, Category = "PD|Inventory|Stash")
+	UPDStashAccessComponent* GetOpenedStashAccess() const { return OpenedStashAccess; }
+
+	UFUNCTION(BlueprintPure, Category = "PD|Inventory|Stash")
+	bool IsStashOpen() const { return OpenedStashAccess != nullptr; }
+
+	/** 이 플레이어의 몸이 이 창고지기로 창고를 쓸 수 있는가. 컨테이너와 같은 조건이다. */
+	bool CanAccessStash(const UPDStashAccessComponent& Access) const;
+
+protected:
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
+	/** 연 뒤에는 손이 닿는 거리에 이만큼 여유를 둔다(cm). 조금 물러나도 바로 닫히지 않게 한다. */
+	UPROPERTY(EditDefaultsOnly, Category = "PD|Inventory|Container", meta = (ClampMin = "0.0", Units = "cm"))
+	float ContainerAccessSlack = 75.0f;
+
 private:
 	UFUNCTION(Server, Reliable)
 	void ServerSubmitCommand(int32 RequestId, const FPDInventoryCommand& Command);
@@ -81,6 +151,43 @@ private:
 
 	UFUNCTION(Server, Reliable)
 	void ServerSelectEquipmentSlot(int32 EquipmentSlot);
+
+	UFUNCTION(Server, Reliable)
+	void ServerSelectQuickslot(int32 Quickslot);
+
+	UFUNCTION(Server, Reliable)
+	void ServerNotifyInventoryOpened();
+
+	UFUNCTION(Server, Reliable)
+	void ServerCloseContainer();
+
+	UFUNCTION()
+	void OnRep_OpenedContainer();
+
+	/** 열어 둔 컨테이너와 창고를 모두 닫는다. */
+	void CloseContainerAuthority();
+	void SetOpenedContainer(UPDLootContainerComponent* Container);
+	void SetOpenedStashAccess(UPDStashAccessComponent* Access);
+
+	/** 컨테이너나 창고를 연 뒤 주기 검사를 건다. */
+	void StartAccessCheck();
+
+	/** 열려 있는 동안 서버가 주기적으로 쓸 수 있는지 다시 본다. 못 쓰면 닫는다. */
+	void CheckOpenedContainer();
+
+	/** 살아 있고, 대상까지 손이 닿고(연 뒤에는 여유를 더함), AccessLocation이 가려지지 않았는가. */
+	bool CanReach(const AActor* Target, const FVector& AccessLocation, bool bAlreadyOpen) const;
+
+	APDCharacterBase* GetBody() const;
+	APlayerState* GetViewer() const;
+
+	UPROPERTY(ReplicatedUsing = OnRep_OpenedContainer)
+	TObjectPtr<UPDLootContainerComponent> OpenedContainer;
+
+	UPROPERTY(ReplicatedUsing = OnRep_OpenedContainer)
+	TObjectPtr<UPDStashAccessComponent> OpenedStashAccess;
+
+	FTimerHandle ContainerCheckTimerHandle;
 
 	/**
 	 * Reliable이다. Unreliable은 연결이 바쁘면 버려져, 줍기를 눌렀는데 아무 반응이 없는
