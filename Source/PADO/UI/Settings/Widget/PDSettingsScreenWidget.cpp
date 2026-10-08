@@ -38,6 +38,7 @@ void UPDSettingsScreenWidget::NativeOnInitialized()
 	SettingsViewModel = NewObject<UPDSettingsViewModel>(this);
 	SettingsViewModel->Initialize(UPDGameUserSettings::Get(), LocalPlayer ? LocalPlayer->GetSubsystem<UPDKeyBindingSubsystem>() : nullptr);
 	SettingsViewModel->OnKeyCaptureRequested.AddUObject(this, &ThisClass::HandleKeyCaptureRequested);
+	SettingsViewModel->OnVideoConfirmationResolved.AddUObject(this, &ThisClass::RefreshButtons);
 
 	TabList_Settings->SetLinkedSwitcher(Switcher_Panels);
 	TabList_Settings->OnTabSelected.AddDynamic(this, &ThisClass::HandleTabSelected);
@@ -140,6 +141,12 @@ void UPDSettingsScreenWidget::NativeOnActivated()
 	Super::NativeOnActivated();
 }
 
+void UPDSettingsScreenWidget::NativeOnDeactivated()
+{
+	if (SettingsViewModel) SettingsViewModel->ResolveVideoConfirmation(false);
+	Super::NativeOnDeactivated();
+}
+
 bool UPDSettingsScreenWidget::NativeOnHandleBackAction()
 {
 	RequestClose();
@@ -207,6 +214,27 @@ void UPDSettingsScreenWidget::BuildDesignerPreview()
 void UPDSettingsScreenWidget::HandleApplyClicked()
 {
 	SettingsViewModel->Apply();
+	if (SettingsViewModel->IsVideoConfirmationPending())
+	{
+		if (!ConfirmDialogClass || !Stack_Dialogs)
+		{
+			SettingsViewModel->ResolveVideoConfirmation(false);
+			return;
+		}
+		FPDConfirmDialogArgs Args;
+		Args.Title = PDSettingsText::Get(TEXT("VideoConfirm.Title"));
+		Args.Body = PDSettingsText::Get(TEXT("VideoConfirm.Body"));
+		Args.ConfirmText = PDSettingsText::Get(TEXT("VideoConfirm.Keep"));
+		Args.CancelText = PDSettingsText::Get(TEXT("VideoConfirm.Revert"));
+		Args.TimeoutFormat = PDSettingsText::Get(TEXT("VideoConfirm.Countdown"));
+		Args.TimeoutSeconds = 15;
+		Args.OnClosed = [Model = TWeakObjectPtr<UPDSettingsViewModel>(SettingsViewModel)](EPDConfirmDialogResult Result)
+		{
+			if (Model.IsValid()) Model->ResolveVideoConfirmation(Result == EPDConfirmDialogResult::Confirmed);
+		};
+		ShowConfirmDialog(MoveTemp(Args));
+	}
+	RefreshButtons();
 }
 
 void UPDSettingsScreenWidget::HandleDefaultsClicked()
@@ -221,7 +249,7 @@ void UPDSettingsScreenWidget::HandleViewModelFieldChanged(UObject* ViewModel, UE
 
 void UPDSettingsScreenWidget::RefreshButtons()
 {
-	Button_Apply->SetIsEnabled(!bGameExitPending && SettingsViewModel->HasPendingChanges());
+	Button_Apply->SetIsEnabled(!bGameExitPending && !SettingsViewModel->IsVideoConfirmationPending() && SettingsViewModel->HasPendingChanges());
 	Button_Defaults->SetIsEnabled(!bGameExitPending && (SettingsViewModel->IsAvailable() || GetActiveTab() == EPDSettingsTab::KeyBindings));
 	Button_Cancel->SetIsEnabled(!bGameExitPending);
 	if (Button_Close) Button_Close->SetIsEnabled(!bGameExitPending);

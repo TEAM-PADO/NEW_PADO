@@ -36,6 +36,7 @@ FPDSettingsValues FPDSettingsValues::FromSettings(const UPDGameUserSettings& Set
 	Values.bCustomQuality = Settings.IsCustomGraphicsQuality();
 	Values.ResolutionScale = Settings.GetResolutionScaleValue();
 	Values.bMotionBlurEnabled = Settings.IsMotionBlurEnabled();
+	Values.AntiAliasingMethod = Settings.GetAntiAliasingMethod();
 	Values.FieldOfView = Settings.GetFieldOfView();
 
 	for (const EPDVolumeCategory Category : TEnumRange<EPDVolumeCategory>())
@@ -96,6 +97,7 @@ void FPDSettingsValues::ApplyTo(UPDGameUserSettings& Settings) const
 	// 해상도와 화면 모드를 정한 뒤에 렌더링 해상도를 쓴다.
 	Settings.SetResolutionScaleValueEx(ResolutionScale);
 	Settings.SetMotionBlurEnabled(bMotionBlurEnabled);
+	Settings.SetAntiAliasingMethod(AntiAliasingMethod);
 	Settings.SetFieldOfView(FieldOfView);
 
 	for (const EPDVolumeCategory Category : TEnumRange<EPDVolumeCategory>())
@@ -142,6 +144,7 @@ void FPDSettingsValues::CopyTab(const EPDSettingsTab Tab, const FPDSettingsValue
 		bCustomQuality = Source.bCustomQuality;
 		ResolutionScale = Source.ResolutionScale;
 		bMotionBlurEnabled = Source.bMotionBlurEnabled;
+		AntiAliasingMethod = Source.AntiAliasingMethod;
 		FieldOfView = Source.FieldOfView;
 		break;
 
@@ -228,6 +231,7 @@ bool FPDSettingsValues::operator==(const FPDSettingsValues& Other) const
 		|| bCustomQuality != Other.bCustomQuality
 		|| !IsNearlyEqual(ResolutionScale, Other.ResolutionScale)
 		|| bMotionBlurEnabled != Other.bMotionBlurEnabled
+		|| AntiAliasingMethod != Other.AntiAliasingMethod
 		|| !IsNearlyEqual(FieldOfView, Other.FieldOfView)
 		|| !IsNearlyEqual(MouseSensitivity, Other.MouseSensitivity)
 		|| !IsNearlyEqual(AimSensitivity, Other.AimSensitivity)
