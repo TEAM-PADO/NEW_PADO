@@ -1,6 +1,7 @@
 #include "PDRangedEnemyController.h"
 #include "PDRangedEnemy.h"
-#include "AI/PDTemporaryAICharacterBase.h"
+#include "PADO/Character/PDCharacterBase.h"
+#include "PADO/Character/PDHealthComponent.h"
 #include "Components/StateTreeAIComponent.h"
 #include "Perception/AIPerceptionComponent.h"
 #include "Perception/AISense.h"
@@ -51,10 +52,11 @@ void APDRangedEnemyController::SelectVisibleTarget()
 	float DownedDistance = TNumericLimits<float>::Max();
 	for (AActor* Candidate : SeenActors)
 	{
-		const APDTemporaryAICharacterBase* CandidateCharacter = Cast<APDTemporaryAICharacterBase>(Candidate);
-		if (!IsHostile(Candidate) || (CandidateCharacter && CandidateCharacter->IsDead())) continue;
+		const APDCharacterBase* CandidateCharacter = Cast<APDCharacterBase>(Candidate);
+		const UPDHealthComponent* CandidateHealth = CandidateCharacter ? CandidateCharacter->GetHealthComponent() : nullptr;
+		if (!IsHostile(Candidate) || (CandidateHealth && CandidateHealth->IsDead())) continue;
 		const float Distance = FVector::DistSquared(GetPawn()->GetActorLocation(), Candidate->GetActorLocation());
-		if (CandidateCharacter && !CandidateCharacter->IsAlive())
+		if (CandidateHealth && !CandidateHealth->IsAlive())
 		{
 			if (Distance < DownedDistance) { BestDowned = Candidate; DownedDistance = Distance; }
 		}
