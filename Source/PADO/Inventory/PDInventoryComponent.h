@@ -5,6 +5,7 @@
 #include "GameplayTagContainer.h"
 #include "PADO/Inventory/PDItemContainer.h"
 #include "PADO/Inventory/Struct/PDInventoryCommandStruct.h"
+#include "PADO/Inventory/Struct/PDPersonalItemSnapshot.h"
 #include "PDInventoryComponent.generated.h"
 
 class APawn;
@@ -13,6 +14,7 @@ class UPDHeldItemComponent;
 class UPDItemCatalog;
 class UPDItemDefinition;
 class UPDItemMagazineTrait;
+class UPDLootContainerComponent;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FPDInventoryChangedSignature);
 
@@ -53,13 +55,34 @@ struct FPDInventoryReplicatedState
 	UPROPERTY()
 	int32 SelectedEquipmentSlot = INDEX_NONE;
 
+	/**
+	 * 퀵슬롯 3~6번(0~3)에 등록한 아이템 종류다. 빈 칸은 빈 태그다. 종류를 가리키기만 하고
+	 * 아이템은 인벤토리에 그대로 있다. 보유량이 0이 되면 서버가 등록을 푼다.
+	 */
+	UPROPERTY()
+	TArray<FGameplayTag> Quickslots;
+
+	/**
+	 * 손에 든 퀵슬롯이다. 없으면 INDEX_NONE이다. 장착칸 선택과 함께 있지 않다.
+	 * 손에는 이 종류의 보여 주기용 액터를 든다.
+	 */
+	UPROPERTY()
+	int32 SelectedQuickslot = INDEX_NONE;
+
+	/**
+	 * 개인 창고다. 레이드에 가져가는 물품이 아니며, 창고지기로 창고를 열었을 때만 인벤토리와 주고받는다.
+	 * 무게 제한이 없다. 죽어도 시체로 가지 않는다.
+	 */
+	UPROPERTY()
+	FPDItemContainer Stash;
+
 	/** 서버가 내용을 바꿀 때마다 1씩 늘린다. 요청 결과와 화면 반영 시점을 맞추는 데 쓴다. */
 	UPROPERTY()
 	int32 Revision = 0;
 };
 
 /**
- * 플레이어 개인 인벤토리와 장착칸이다. `APDPlayerState`에 붙는다.
+ * 플레이어 개인 인벤토리, 장착칸, 퀵슬롯 등록, 개인 창고다. `APDPlayerState`에 붙는다.
  *
  * 내용은 서버만 바꾸고 소유한 플레이어에게만 복제한다. 다른 플레이어는 내용을 받지 않는다.
  * 클라이언트는 `UPDInventoryCommandComponent`로 요청을 보내고, 서버가 검사해 반영한 결과를
@@ -78,6 +101,9 @@ public:
 
 	/** 장착칸 수다. 1·2번 키가 고른다. */
 	static constexpr int32 EquipmentSlotCount = 2;
+
+	/** 퀵슬롯 수다. 3~6번 키가 고른다. */
+	static constexpr int32 QuickslotCount = 4;
 
 	virtual void InitializeComponent() override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
@@ -136,6 +162,18 @@ public:
 	UFUNCTION(BlueprintPure, Category = "PD|Inventory|Ammo")
 	TArray<FPDAmmoChoice> GetAmmoChoices(const UPDItemDefinition* WeaponDefinition) const;
 
+	/** 퀵슬롯(0~3 = 3~6번)에 등록한 종류다. 빈 칸이나 범위 밖이면 빈 태그다. */
+	UFUNCTION(BlueprintPure, Category = "PD|Inventory|Quickslot")
+	FGameplayTag GetQuickslotItemId(int32 Quickslot) const;
+
+	/** 이 종류를 등록한 퀵슬롯이다. 없으면 INDEX_NONE이다. */
+	UFUNCTION(BlueprintPure, Category = "PD|Inventory|Quickslot")
+	int32 FindQuickslotFor(FGameplayTag ItemId) const;
+
+	/** 손에 든 퀵슬롯이다. 없으면 INDEX_NONE이다. */
+	UFUNCTION(BlueprintPure, Category = "PD|Inventory|Quickslot")
+	int32 GetSelectedQuickslot() const { return State.SelectedQuickslot; }
+
 	/**
 	 * 재장전으로 넣을 탄종이다. 넣을 수 없으면 빈 태그다. 서버와 소유 클라이언트가 같이 쓴다.
 	 * 요청한 탄종이 있으면(수동 교체) 맞는 규격에 1발 이상 있어야 한다. 없으면(R) 지금 탄종을
@@ -146,6 +184,23 @@ public:
 		int32 LoadedAmmo,
 		FGameplayTag LoadedAmmoItemId,
 		FGameplayTag RequestedAmmoItemId) const;
+
+	// ── 개인 창고 조회 (서버·소유 클라이언트) ─────────────────────
+
+	const FPDItemContainer& GetStash() const { return State.Stash; }
+
+	UFUNCTION(BlueprintPure, Category = "PD|Inventory|Stash")
+	TArray<FPDItemContainerEntry> GetStashEntries() const { return State.Stash.GetEntries(); }
+
+	UFUNCTION(BlueprintPure, Category = "PD|Inventory|Stash")
+	int32 GetStashSlotCapacity() const { return State.Stash.GetSlotCapacity(); }
+
+	UFUNCTION(BlueprintPure, Category = "PD|Inventory|Stash")
+	int32 CountInStash(FGameplayTag ItemId) const { return State.Stash.CountByItemId(ItemId); }
+
+	/** 인벤토리와 창고를 합한 수량이다. 퀘스트 제출을 할 수 있는지 볼 때 쓴다. */
+	UFUNCTION(BlueprintPure, Category = "PD|Inventory|Stash")
+	int32 CountIncludingStash(FGameplayTag ItemId) const;
 
 	// ── 서버 API ───────────────────────────────────────────────
 
@@ -169,6 +224,45 @@ public:
 	bool ServerRestore(const TArray<FPDItemContainerEntry>& Entries, FString& OutError);
 
 	/**
+	 * 묶음 전체를 창고에 담는다(퀘스트 보상 등). 스택 한도를 넘는 수량은 나눠 담는다. 다 담지 못하면
+	 * 아무것도 바꾸지 않는다.
+	 */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "PD|Inventory|Stash")
+	EPDItemContainerResult ServerAddToStash(const FPDItemInstance& Item);
+
+	/** 새 ID로 아이템을 만들어 창고에 담는다. 퀘스트 보상·시험용이다. */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "PD|Inventory|Stash")
+	EPDItemContainerResult ServerCreateInStash(FGameplayTag ItemId, int32 Quantity);
+
+	/**
+	 * 이 종류를 수량만큼 쓴다. 인벤토리에서 먼저 쓰고 모자란 만큼 창고에서 쓴다(퀘스트 제출). 둘을
+	 * 합쳐도 모자라면 아무것도 쓰지 않는다.
+	 */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "PD|Inventory|Stash")
+	EPDItemContainerResult ServerConsumeFromInventoryThenStash(FGameplayTag ItemId, int32 Quantity);
+
+	// ── 저장 스냅샷 ─────────────────────────────────────────────
+
+	/** 지금 개인 물품 상태의 값 사본이다. 손에 든 무기의 지금 장전 탄도 담는다. 서버에서 부른다. */
+	UFUNCTION(BlueprintCallable, Category = "PD|Inventory|Snapshot")
+	FPDPersonalItemSnapshot MakeSnapshot() const;
+
+	/**
+	 * 이 스냅샷을 되살릴 수 있는지 본다. 버전, 모르는 아이템, 칸 범위·중복, 인벤토리·장착칸·창고 전체의
+	 * ID 중복, 장착칸의 무기 외 아이템, 퀵슬롯 종류(등록할 수 있는 종류인지, 한 종류가 두 번인지)를 본다.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "PD|Inventory|Snapshot")
+	bool ValidateSnapshot(const FPDPersonalItemSnapshot& Snapshot, FString& OutError) const;
+
+	/**
+	 * 스냅샷으로 개인 물품 상태를 통째로 바꾼다. 검사를 통과할 때만 바꾸고, 실패하면 아무것도 바꾸지
+	 * 않는다. 손에 든 무기·퀵슬롯 아이템은 액터를 없애 빈손으로 시작한다. 퀵슬롯 등록은 되살리되,
+	 * 인벤토리에 없는 종류의 등록은 풀린다(등록은 인벤토리 보유량 기준이다).
+	 */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "PD|Inventory|Snapshot")
+	bool ServerApplySnapshot(const FPDPersonalItemSnapshot& Snapshot, FString& OutError);
+
+	/**
 	 * 클라이언트 요청을 처리한다. 명령 컴포넌트가 서버에서 부른다.
 	 * Drop은 DropHandler가 바닥 아이템을 만든 뒤에만 인벤토리에서 뺀다. 없으면 NotAllowed다.
 	 * 장착칸 조작은 손에 든 무기를 선택에 맞춰 넣고 꺼낸다.
@@ -177,6 +271,34 @@ public:
 		const FPDInventoryCommand& Command,
 		const FPDInventoryDropHandler& DropHandler = FPDInventoryDropHandler());
 
+	/** 상자·시체와 주고받는 요청(TakeFromContainer 등)인가. */
+	static bool IsContainerCommand(EPDInventoryCommandType Type);
+
+	/**
+	 * 열어 둔 컨테이너와 아이템을 주고받는다. 명령 컴포넌트가 이 플레이어의 열람 세션 컨테이너로
+	 * 부른다. 두 쪽 사본에서 끝까지 검사한 뒤 함께 반영하므로, 실패하면 둘 다 그대로다. 가져오기는
+	 * 이 플레이어가 정체를 확인한 아이템만 된다. 넣은 종류는 이 플레이어에게 확인된 것으로 둔다.
+	 */
+	FPDInventoryCommandResult ServerExecuteContainerCommand(
+		const FPDInventoryCommand& Command,
+		UPDLootContainerComponent& LootContainer);
+
+	/** 개인 창고 요청(TakeFromStash 등)인가. */
+	static bool IsStashCommand(EPDInventoryCommandType Type);
+
+	/**
+	 * 창고 요청을 처리한다. 명령 컴포넌트가 창고를 열어 둔 플레이어의 요청만 넘긴다. 인벤토리·장착칸·
+	 * 창고를 한 사본에서 끝까지 검사한 뒤 함께 반영하므로, 실패하면 모두 그대로다.
+	 */
+	FPDInventoryCommandResult ServerExecuteStashCommand(const FPDInventoryCommand& Command);
+
+	/**
+	 * 장착칸(손의 무기 포함)과 인벤토리의 아이템을 모두 이 컨테이너로 옮긴다. 죽어서 시체가 될 때 쓴다.
+	 * 장착칸부터, 그다음 인벤토리를 슬롯 순서로 옮긴다. 퀵슬롯 등록과 손의 선택은 풀고, 손의 무기·퀵슬롯
+	 * 액터는 떨어뜨리지 않고 없앤다. 담지 못한 아이템은 그대로 남기고 경고를 남긴다. 옮긴 묶음 수다.
+	 */
+	int32 ServerMoveAllIntoContainer(UPDLootContainerComponent& LootContainer);
+
 	/**
 	 * 장착칸을 골라 그 무기를 손에 든다(1·2번 키). 지금 든 장착 무기는 넣는다.
 	 * 빈 칸, 이미 든 칸, 손을 쓸 수 없을 때, 장착칸에 없는 물건을 들고 있을 때는 아무것도
@@ -184,6 +306,21 @@ public:
 	 */
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "PD|Inventory|Equipment")
 	bool ServerSelectEquipmentSlot(int32 EquipmentSlot);
+
+	/**
+	 * 퀵슬롯을 골라 그 종류를 손에 든다(3~6번 키). 지금 든 장착 무기는 넣는다. 빈 칸, 보유량이
+	 * 없는 칸, 이미 든 칸, 손을 쓸 수 없을 때, 장착 무기·퀵슬롯 아이템이 아닌 물건을 들고 있을
+	 * 때는 아무것도 바꾸지 않는다. 손에는 보여 주기용 액터를 들고 아이템은 인벤토리에 그대로
+	 * 둔다. 손의 아이템이 바뀌었으면 true다.
+	 */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "PD|Inventory|Quickslot")
+	bool ServerSelectQuickslot(int32 Quickslot);
+
+	/**
+	 * 손에 든 퀵슬롯 아이템 액터가 손을 떠났다(사망 등으로 없어짐). 액터가 부른다.
+	 * 지금 고른 칸의 종류면 선택을 푼다. 등록은 그대로다.
+	 */
+	void HandleQuickslotItemLeftHand(FGameplayTag ItemId);
 
 	/**
 	 * 바닥의 무기를 줍는다. 빈 장착칸이 있으면 장착하고, 손이 비어 있으면 그 칸을 골라
@@ -240,6 +377,10 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PD|Inventory")
 	TSubclassOf<APDWorldItemActor> WorldItemClass;
 
+	/** 개인 창고 칸 수다. 초기값 200칸(사용자 결정 2026-10-08). 창고에는 무게 제한이 없다. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PD|Inventory|Stash", meta = (ClampMin = "1"))
+	int32 StashSlotCapacity = 200;
+
 private:
 	UPROPERTY(ReplicatedUsing = OnRep_State)
 	FPDInventoryReplicatedState State;
@@ -259,6 +400,17 @@ private:
 	/** 바뀐 인벤토리 컨테이너만 반영한다. */
 	void CommitContainer(FPDItemContainer&& NewContainer);
 
+	/**
+	 * From(상자·창고)의 무기를 장착칸으로 옮긴다. EquipmentSlot이 INDEX_NONE이면 첫 빈 칸이다. 빈 장착칸만
+	 * 되고, 손이 비어 있으면 그 칸을 골라 바로 든다(장착과 같은 규칙).
+	 */
+	EPDItemContainerResult PlanTakeWeaponToEquipment(
+		FPDItemContainer& From,
+		int32 FromSlot,
+		int32 EquipmentSlot,
+		FPDInventoryReplicatedState& Plan,
+		const UPDItemCatalog& Catalog) const;
+
 	/** 장착칸 조작을 계획 상태에 적용한다. Equip·Unequip·MoveEquipment·DropEquipment(손에 없는 칸)만 다룬다. */
 	EPDItemContainerResult PlanEquipmentCommand(
 		const FPDInventoryCommand& Command,
@@ -270,8 +422,23 @@ private:
 	/** 이 플레이어가 지금 조종하는 몸의 손이다. 몸이 없으면 null이다. */
 	UPDHeldItemComponent* FindBodyHand() const;
 
-	/** 손에 이 인벤토리의 장착 무기가 아닌 물건이 있는가. 있으면 장착 선택이 손을 바꾸지 않는다. */
+	/**
+	 * 손에 이 인벤토리의 장착 무기나 퀵슬롯 아이템이 아닌 물건이 있는가. 있으면 장착칸·퀵슬롯
+	 * 선택이 손을 바꾸지 않는다.
+	 */
 	bool IsHandHoldingOtherItem(const UPDHeldItemComponent& Hand) const;
+
+	/** 손의 액터가 지금 선택(장착칸 또는 퀵슬롯)과 같은 아이템인가. */
+	bool IsHeldSelection(const APDWorldItemActor& Held) const;
+
+	/** 퀵슬롯 등록·해제 요청을 처리한다. */
+	FPDInventoryCommandResult ExecuteQuickslotCommand(const FPDInventoryCommand& Command, const UPDItemCatalog& Catalog);
+
+	/** 보유량이 0인 종류의 등록을 푼다. 그 칸을 들고 있었으면 선택도 푼다. */
+	static void ClearEmptyQuickslots(FPDInventoryReplicatedState& Plan);
+
+	/** 손에 든 퀵슬롯 아이템이 지금 선택과 맞지 않으면 없앤다. 새로 들지는 않는다. */
+	void PutAwayStaleQuickslotItem();
 
 	/** 몸 앞 바닥에 이 종류를 수량만큼(스택 한도씩 나눠) 내려놓는다. 놓지 못한 수량을 돌려준다. */
 	int32 DropOnGround(FGameplayTag ItemId, int32 Quantity, const UPDItemCatalog& Catalog);
@@ -280,8 +447,9 @@ private:
 	void RecordHeldWeaponAmmo(FPDInventoryReplicatedState& Plan, const UPDItemCatalog& Catalog) const;
 
 	/**
-	 * 손을 선택한 장착칸에 맞춘다. 맞지 않는 장착 무기는 넣고(액터를 없애고), 선택한 칸의 무기를
-	 * 만들어 든다. 들지 못하면 선택을 푼다. 서버에서 상태를 반영한 뒤 부른다.
+	 * 손을 선택한 장착칸이나 퀵슬롯에 맞춘다. 맞지 않는 장착 무기·퀵슬롯 아이템은 넣고(액터를
+	 * 없애고), 선택한 칸의 무기나 퀵슬롯 종류의 보여 주기용 액터를 만들어 든다. 들지 못하면 선택을
+	 * 푼다. 서버에서 상태를 반영한 뒤 부른다.
 	 */
 	void SyncHandWithSelection();
 };

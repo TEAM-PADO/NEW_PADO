@@ -7,9 +7,11 @@
 #include "PDPlayerController.generated.h"
 
 class ATPSCharacterBase;
+class UCommonActivatableWidget;
 class UInputAction;
 class UInputMappingContext;
 class UPDInventoryCommandComponent;
+class UPDTimedActionProgressWidget;
 struct FInputActionValue;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FPDInputRequestedSignature);
@@ -69,6 +71,7 @@ public:
 	UPDInventoryCommandComponent* GetInventoryCommandComponent() const { return InventoryCommands; }
 
 protected:
+	virtual void BeginPlay() override;
 	virtual void SetupInputComponent() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
@@ -79,6 +82,17 @@ protected:
 	/** 게임패드 시점 입력에 곱하는 회전 속도다(초당 각도). */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|Input", meta = (ClampMin = "0"))
 	float GamepadLookRate = 120.0f;
+
+	/**
+	 * 시간 행동(재장전, 회복품 사용) 진행 막대다. HUD를 이식하기 전까지 쓰는 임시 위젯이며,
+	 * 로컬 플레이어 화면에 붙인다. 비우면 띄우지 않는다.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|UI")
+	TSubclassOf<UPDTimedActionProgressWidget> TimedActionProgressClass;
+
+	/** 진행 막대의 화면 순서다. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|UI")
+	int32 TimedActionProgressZOrder = 10;
 
 private:
 	/** RPC 소유권으로 요청자를 결정하며 외부 플레이어 식별자를 받지 않습니다. */
@@ -115,6 +129,15 @@ private:
 	void HandleAimToggle();
 	void HandleEquipmentSlot1();
 	void HandleEquipmentSlot2();
+	void HandleInventoryToggle();
+
+	/** 인벤토리 화면을 GameMenu 레이어에 연다. 열 때 진행 중인 시간 행동은 끝난다. */
+	void OpenInventoryScreen();
+
+	UFUNCTION()
+	void HandleOpenedContainerChanged();
+	void HandleQuickslot(int32 Quickslot);
+	void HandleTeammateUse();
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|Input", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UInputMappingContext> DefaultMappingContext;
@@ -171,6 +194,33 @@ private:
 	/** 선택 입력이다. 두 번째 장착칸의 무기를 손에 든다(2번 키). */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|Input", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UInputAction> EquipmentSlot2Action;
+
+	/**
+	 * 선택 입력이다. 인벤토리 화면을 연다(Tab·I). 화면이 열려 있는 동안은 메뉴 입력 모드라
+	 * 이 입력이 오지 않으므로, 닫기는 화면이 같은 키를 직접 받아 처리한다.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|Input", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UInputAction> InventoryToggleAction;
+
+	/**
+	 * 선택 입력이다. 퀵슬롯 3~6번 순서로 넣는다. 누르면(Started) 그 칸의 아이템을 손에 든다.
+	 * 인벤토리 화면이 열린 동안은 메뉴 입력 모드라 오지 않고, 화면이 같은 키를 등록으로 받는다.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|Input", meta = (AllowPrivateAccess = "true"))
+	TArray<TObjectPtr<UInputAction>> QuickslotActions;
+
+	/**
+	 * 선택 입력이다. 손에 든 아이템을 화면 중앙의 동료에게 쓴다(회복품 우클릭, Started).
+	 * 조준과 같은 키다. 퀵슬롯 아이템을 든 동안은 조준하지 않으므로 겹치지 않는다.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|Input", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UInputAction> TeammateUseAction;
+
+	/** 열어 둔 인벤토리 화면이다. 닫히면 레이어가 놓아 준다. */
+	TWeakObjectPtr<UCommonActivatableWidget> InventoryScreen;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UPDTimedActionProgressWidget> TimedActionProgress;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PADO|Inventory", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UPDInventoryCommandComponent> InventoryCommands;

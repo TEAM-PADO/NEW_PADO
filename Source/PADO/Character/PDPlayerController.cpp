@@ -13,11 +13,37 @@
 #include "InputMappingContext.h"
 #include "PADO/Inventory/PDInventoryCommandComponent.h"
 #include "TPSCharacterBase.h"
+#include "UI/Inventory/PDInventoryScreenWidget.h"
+#include "UI/Inventory/PDInventoryUISettings.h"
+#include "UI/TimedAction/PDTimedActionProgressWidget.h"
+#include "UI/PDUILog.h"
+#include "UI/PDUISubsystem.h"
 
 APDPlayerController::APDPlayerController(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
 {
 	InventoryCommands = CreateDefaultSubobject<UPDInventoryCommandComponent>(TEXT("InventoryCommands"));
+	TimedActionProgressClass = UPDTimedActionProgressWidget::StaticClass();
+}
+
+void APDPlayerController::BeginPlay()
+{
+	Super::BeginPlay();
+
+	if (IsLocalPlayerController() && TimedActionProgressClass && !TimedActionProgress)
+	{
+		TimedActionProgress = CreateWidget<UPDTimedActionProgressWidget>(this, TimedActionProgressClass);
+		if (TimedActionProgress)
+		{
+			TimedActionProgress->AddToPlayerScreen(TimedActionProgressZOrder);
+		}
+	}
+
+	// 상자·시체·창고를 열면 서버가 알려 온다. 그때 인벤토리 화면을 함께 연다.
+	if (IsLocalPlayerController())
+	{
+		InventoryCommands->OnOpenedContainerChanged.AddDynamic(this, &ThisClass::HandleOpenedContainerChanged);
+	}
 }
 
 void APDPlayerController::RequestSetStationReady(const bool bReady)
@@ -146,10 +172,33 @@ void APDPlayerController::SetupInputComponent()
 	{
 		EnhancedInputComponent->BindAction(EquipmentSlot2Action, ETriggerEvent::Started, this, &ThisClass::HandleEquipmentSlot2);
 	}
+
+	if (InventoryToggleAction)
+	{
+		EnhancedInputComponent->BindAction(InventoryToggleAction, ETriggerEvent::Started, this, &ThisClass::HandleInventoryToggle);
+	}
+
+	for (int32 Quickslot = 0; Quickslot < QuickslotActions.Num(); ++Quickslot)
+	{
+		if (QuickslotActions[Quickslot])
+		{
+			EnhancedInputComponent->BindAction(QuickslotActions[Quickslot], ETriggerEvent::Started, this, &ThisClass::HandleQuickslot, Quickslot);
+		}
+	}
+
+	if (TeammateUseAction)
+	{
+		EnhancedInputComponent->BindAction(TeammateUseAction, ETriggerEvent::Started, this, &ThisClass::HandleTeammateUse);
+	}
 }
 
 void APDPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	if (TimedActionProgress)
+	{
+		TimedActionProgress->RemoveFromParent();
+		TimedActionProgress = nullptr;
+	}
 	RemoveDefaultMappingContext();
 	Super::EndPlay(EndPlayReason);
 }
@@ -370,4 +419,53 @@ void APDPlayerController::HandleEquipmentSlot1()
 void APDPlayerController::HandleEquipmentSlot2()
 {
 	InventoryCommands->SelectEquipmentSlot(1);
+}
+
+void APDPlayerController::HandleQuickslot(int32 Quickslot)
+{
+	InventoryCommands->SelectQuickslot(Quickslot);
+}
+
+void APDPlayerController::HandleTeammateUse()
+{
+	if (ATPSCharacterBase* ControlledCharacter = GetTPSCharacter())
+	{
+		ControlledCharacter->UseHeldItemOnTeammate();
+	}
+}
+
+void APDPlayerController::HandleInventoryToggle()
+{
+	if (UCommonActivatableWidget* OpenScreen = InventoryScreen.Get(); OpenScreen && OpenScreen->IsActivated())
+	{
+		OpenScreen->DeactivateWidget();
+		return;
+	}
+
+	OpenInventoryScreen();
+}
+
+void APDPlayerController::HandleOpenedContainerChanged()
+{
+	const UCommonActivatableWidget* OpenScreen = InventoryScreen.Get();
+	const bool bExternalOpen = InventoryCommands->GetOpenedContainer() || InventoryCommands->IsStashOpen();
+	if (bExternalOpen && !(OpenScreen && OpenScreen->IsActivated()))
+	{
+		OpenInventoryScreen();
+	}
+}
+
+void APDPlayerController::OpenInventoryScreen()
+{
+	const TSubclassOf<UPDInventoryScreenWidget> ScreenClass = GetDefault<UPDInventoryUISettings>()->InventoryScreenClass.LoadSynchronous();
+	UPDUISubsystem* UISubsystem = GetLocalPlayer() ? GetLocalPlayer()->GetSubsystem<UPDUISubsystem>() : nullptr;
+	if (!ScreenClass || !UISubsystem)
+	{
+		UE_LOG(LogPDUI, Warning, TEXT("Cannot open the inventory: the screen class is not set (Project Settings > Game > PADO Inventory UI) or the UI subsystem is missing."));
+		return;
+	}
+
+	// 화면을 열면 진행 중인 시간 행동(재장전, 회복품 사용)은 끝난다.
+	InventoryCommands->NotifyInventoryOpened();
+	InventoryScreen = UISubsystem->PushWidgetToLayer(EPDUILayer::GameMenu, ScreenClass);
 }

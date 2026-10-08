@@ -135,6 +135,19 @@ public:
 	bool IsEquippedBy(const UPDInventoryComponent* Inventory) const;
 
 	/**
+	 * 이 액터가 어느 플레이어의 퀵슬롯 아이템으로 손에 들려 있는지 정한다. 서버 전용이다.
+	 * 퀵슬롯 아이템은 인벤토리에 그대로 있고 이 액터는 보여 주기용이다. 바닥에 내려놓지 않고,
+	 * 손을 떠나면(없어지면) 그 인벤토리에 알린다. null이면 푼다.
+	 */
+	void SetQuickslotInventory(UPDInventoryComponent* Inventory);
+
+	/** 이 인벤토리의 퀵슬롯 아이템으로 손에 들려 있는가. */
+	bool IsQuickslotItemOf(const UPDInventoryComponent* Inventory) const;
+
+	/** 퀵슬롯 아이템으로 손에 들려 있는가(서버). 이런 액터는 바닥에 내려놓지 않는다. */
+	bool IsQuickslotItem() const { return QuickslotInventory.IsValid(); }
+
+	/**
 	 * 이 아이템의 인스턴스다. 장전 탄은 서버와 든 사람의 머신에서는 탄창의 지금 값이고,
 	 * 다른 머신에서는 바닥에 놓일 때 서버가 적어 둔 값이다(바닥에서는 바뀌지 않는다).
 	 */
@@ -268,6 +281,9 @@ private:
 
 	/** 이 무기를 장착칸에 갖고 손에 든 플레이어의 인벤토리다. 서버에서만 쓴다. */
 	TWeakObjectPtr<UPDInventoryComponent> EquippedInventory;
+
+	/** 이 액터를 퀵슬롯 아이템으로 손에 든 플레이어의 인벤토리다. 서버에서만 쓴다. */
+	TWeakObjectPtr<UPDInventoryComponent> QuickslotInventory;
 
 	EPDWorldItemState LastObservedState = EPDWorldItemState::World;
 	bool bHasObservedState = false;

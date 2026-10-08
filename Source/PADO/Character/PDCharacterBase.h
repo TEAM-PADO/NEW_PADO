@@ -9,6 +9,7 @@
 
 class UAbilitySystemComponent;
 class UPDAbilitySystemComponent;
+class UPDCorpseLootComponent;
 class UPDHealthComponent;
 class UPDHeldItemComponent;
 class UPDInteractionComponent;
@@ -19,7 +20,7 @@ struct FOnAttributeChangeData;
  * PADO 캐릭터가 공유하는 몸이다.
  *
  * 플레이어와 유사한 캐릭터가 똑같이 반응해야 하는 것(Ability System 연결,
- * 이동 속도 Attribute, 넉백, 아이템 보유)을 여기에 둔다. 카메라·조준·입력처럼
+ * 이동 속도 Attribute, 넉백, 아이템 보유, 시체)을 여기에 둔다. 카메라·조준·입력처럼
  * 조종하는 사람에게만 의미가 있는 것은 파생 클래스가 가진다.
  *
  * ASC가 어디 있는지는 가정하지 않는다. 플레이어는 PlayerState가 소유하고,
@@ -69,6 +70,12 @@ public:
 		return HealthComponent;
 	}
 
+	UFUNCTION(BlueprintPure, Category = "PADO|Loot")
+	UPDCorpseLootComponent* GetCorpseLootComponent() const
+	{
+		return CorpseLootComponent;
+	}
+
 	/** 살아 있는가. 빈사나 사망이면 false다. */
 	UFUNCTION(BlueprintPure, Category = "PADO|Health")
 	bool IsAlive() const;
@@ -84,6 +91,18 @@ public:
 	 * 무기를 든 동안 활성인 Fire Action은 취소되지 않고 방아쇠만 놓인다.
 	 */
 	void InterruptHandActions();
+
+	/**
+	 * 서버에서 진행 중인 시간 행동(재장전, 회복품 사용 등)을 결과 없이 끝낸다. 인벤토리를
+	 * 열거나 바닥 물품을 주울 때 부른다. 끝낸 것이 있었으면 true다.
+	 */
+	bool CancelTimedActions();
+
+	/**
+	 * 서버에서, 죽은 몸의 소지품을 정리한다. 사망 처리가 부른다. 몸은 시체가 되고, 조종하던 플레이어의
+	 * 인벤토리와 장착칸은 손의 무기까지 시체로 옮긴다. 그 밖에 손에 든 물건은 손 자리에서 떨어뜨린다.
+	 */
+	void ReleaseBelongingsOnDeath();
 
 protected:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
@@ -114,6 +133,10 @@ private:
 	/** 생명 상태다. 연결된 ASC의 체력을 보고 빈사·사망을 정한다. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PADO|Health", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UPDHealthComponent> HealthComponent;
+
+	/** 죽으면 소지품이 남는 시체 보관함이다. 살아 있는 동안에는 상호작용 대상이 아니다. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PADO|Loot", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UPDCorpseLootComponent> CorpseLootComponent;
 
 	/** 연결된 ASC다. 이 몸이 소유하지 않을 수 있으므로 약참조로 둔다. */
 	TWeakObjectPtr<UPDAbilitySystemComponent> AbilitySystem;

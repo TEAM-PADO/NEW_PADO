@@ -36,8 +36,9 @@ public:
 	static bool QueueServerPulse(FName Action, int32 PlayerIndex = 0);
 
 	/**
-	 * Calls a function without input parameters on Target from its own world timer, outside
-	 * editor script RPC guards, so client calls reach the server. A return value is discarded.
+	 * Calls a function on Target from its own world timer, outside editor script RPC guards, so
+	 * client calls reach the server. Only object inputs are allowed and they are passed as null.
+	 * A return value is discarded.
 	 * Delay 0 means the next tick. True means queued.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "TPS Port|PIE Tests")
@@ -61,6 +62,16 @@ public:
 	static bool QueueEquipmentSlotSelection(
 		UPDInventoryCommandComponent* Commands,
 		int32 EquipmentSlot,
+		float DelaySeconds = 0.f);
+
+	/**
+	 * Selects a quickslot (0..3 = keys 3..6) from the component's own world timer so a client
+	 * request reaches the server as a real RPC. Delay 0 means the next tick. True means queued.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "TPS Port|PIE Tests")
+	static bool QueueQuickslotSelection(
+		UPDInventoryCommandComponent* Commands,
+		int32 Quickslot,
 		float DelaySeconds = 0.f);
 
 	/**

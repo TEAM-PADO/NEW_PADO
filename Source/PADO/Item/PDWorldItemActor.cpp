@@ -293,6 +293,13 @@ bool APDWorldItemActor::ExitHeldState(
 		Inventory->HandleEquippedWeaponLeftHand(GetItemInstance(), !bLeavingWorld);
 	}
 
+	// 퀵슬롯 아이템이었으면 인벤토리에 알린다. 이 액터는 보여 주기용이라 바닥에 남지 않는다.
+	if (UPDInventoryComponent* Inventory = QuickslotInventory.Get())
+	{
+		QuickslotInventory = nullptr;
+		Inventory->HandleQuickslotItemLeftHand(ItemInstance.ItemId);
+	}
+
 	if (!DropImpulse.IsNearlyZero() && ItemCollision->IsSimulatingPhysics())
 	{
 		ItemCollision->AddImpulse(DropImpulse, NAME_None, true);
@@ -352,6 +359,8 @@ bool APDWorldItemActor::Interact_Implementation(
 
 	if (UPDInventoryComponent* Inventory = UPDInventoryComponent::FindForPawn(Picker))
 	{
+		// 바닥 물품을 주우면 진행 중인 시간 행동(재장전, 회복품 사용)을 끝내고 줍는다.
+		Picker->CancelTimedActions();
 		return PickUpForPlayer(*Picker, *Inventory, *HeldItems);
 	}
 
@@ -591,6 +600,19 @@ void APDWorldItemActor::SetEquippedInventory(UPDInventoryComponent* Inventory)
 bool APDWorldItemActor::IsEquippedBy(const UPDInventoryComponent* Inventory) const
 {
 	return Inventory && EquippedInventory.Get() == Inventory;
+}
+
+void APDWorldItemActor::SetQuickslotInventory(UPDInventoryComponent* Inventory)
+{
+	if (HasAuthority())
+	{
+		QuickslotInventory = Inventory;
+	}
+}
+
+bool APDWorldItemActor::IsQuickslotItemOf(const UPDInventoryComponent* Inventory) const
+{
+	return Inventory && QuickslotInventory.Get() == Inventory;
 }
 
 void APDWorldItemActor::HandleMagazineChanged(int32 CurrentMagazineAmmo, int32 MagazineCapacity)

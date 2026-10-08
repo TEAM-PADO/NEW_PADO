@@ -53,7 +53,8 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(
  *
  * - 빈사·사망: State.Downed/State.Dead와 State.HandsBlocked를 붙이고, 손 행동을
  *   끊고, 타고 있으면 내린다.
- * - 사망: 들고 있던 아이템을 바닥에 떨어뜨리고, 이동과 캡슐 충돌을 끄고 래그돌이 된다.
+ * - 사망: 서버가 소지품을 정리하고(APDCharacterBase::ReleaseBelongingsOnDeath, 시체에 남김),
+ *   이동과 캡슐 충돌을 끄고 래그돌이 된다.
  * - 상태가 바뀌면 OnLifeStateChanged와 Gameplay Message
  *   `Message.Character.LifeStateChanged`로 알린다.
  */
