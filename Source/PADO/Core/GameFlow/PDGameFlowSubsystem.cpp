@@ -4,6 +4,12 @@
 #include "Core/GameFlow/PDGameFlowSettings.h"
 #include "Core/Session/PDSessionAccess.h"
 #include "Core/Session/PDSessionSubsystem.h"
+#include "Core/Station/PDStationGameMode.h"
+#include "Core/Station/PDStationGameState.h"
+#include "Core/Raid/PDRaidGameMode.h"
+#include "Core/Raid/PDRaidGameState.h"
+#include "GameFramework/GameState.h"
+#include "Misc/PackageName.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
 #include "Engine/LocalPlayer.h"
@@ -217,15 +223,38 @@ void UPDGameFlowSubsystem::HandleFindSessionsComplete(const bool bSuccess, const
 
 void UPDGameFlowSubsystem::HandlePostLoadMap(UWorld* LoadedWorld)
 {
+	RefreshGameplayWorldState(LoadedWorld);
+}
+
+void UPDGameFlowSubsystem::RefreshGameplayWorldState(UWorld* LoadedWorld)
+{
 	if (!LoadedWorld || LoadedWorld != GetWorld())
 	{
 		return;
 	}
 
 	const FString LoadedMapPackage = LoadedWorld->GetOutermost()->GetName();
-	if (LoadedMapPackage == GetConfiguredMapPackageName(true))
+	if (const APDStationGameState* StationState = LoadedWorld->GetGameState<APDStationGameState>())
 	{
-		SetFlowState(EPDGameFlowState::Station);
+		const EPDStationPhase Phase = StationState->GetStationSnapshot().Phase;
+		if (Phase == EPDStationPhase::TravellingToRaid || Phase == EPDStationPhase::Starting)
+		{
+			SetFlowState(EPDGameFlowState::TravelingToRaid);
+		}
+		else if (Phase == EPDStationPhase::ReturningToStation)
+		{
+			SetFlowState(EPDGameFlowState::ReturningToStation);
+		}
+		else if (Phase == EPDStationPhase::StationOpen)
+		{
+			bReturningParty = false;
+			SetFlowState(EPDGameFlowState::Station);
+		}
+	}
+	else if (const APDRaidGameState* RaidState = LoadedWorld->GetGameState<APDRaidGameState>())
+	{
+		SetFlowState(RaidState->HasMatchEnded() ? EPDGameFlowState::ReturningToStation
+			: RaidState->IsMatchInProgress() ? EPDGameFlowState::RaidActive : EPDGameFlowState::RaidLoading);
 	}
 	else if (LoadedMapPackage == GetConfiguredMapPackageName(false))
 	{
@@ -235,6 +264,24 @@ void UPDGameFlowSubsystem::HandlePostLoadMap(UWorld* LoadedWorld)
 
 void UPDGameFlowSubsystem::HandleTravelFailure(UWorld* FailedWorld, ETravelFailure::Type, const FString& Error)
 {
+	if (FailedWorld == GetWorld() && (FlowState == EPDGameFlowState::TravelingToRaid
+		|| FlowState == EPDGameFlowState::ReturningToStation))
+	{
+		/** 원래 서버 월드가 남아 있는 경우에만 재시도 가능한 상태로 복구합니다. */
+		if (APDStationGameMode* StationMode = FailedWorld->GetAuthGameMode<APDStationGameMode>())
+		{
+			StationMode->RestoreAfterTravelFailure();
+		}
+		else if (APDRaidGameMode* RaidMode = FailedWorld->GetAuthGameMode<APDRaidGameMode>())
+		{
+			bReturningParty = false;
+			RaidMode->RestoreAfterTravelFailure();
+		}
+		RefreshGameplayWorldState(FailedWorld);
+		UE_LOG(LogPDSession, Error, TEXT("Party travel failed: %s"), *Error);
+		OnFlowFailed.Broadcast(Error);
+		return;
+	}
 	if (FlowState == EPDGameFlowState::TravelingToStation && FailedWorld == GetWorld())
 	{
 		FailFlow(Error.IsEmpty() ? TEXT("Travel to the station failed.") : Error);
@@ -243,6 +290,14 @@ void UPDGameFlowSubsystem::HandleTravelFailure(UWorld* FailedWorld, ETravelFailu
 
 void UPDGameFlowSubsystem::HandleNetworkFailure(UWorld* FailedWorld, UNetDriver*, ENetworkFailure::Type, const FString& Error)
 {
+	if (FailedWorld == GetWorld() && (FlowState == EPDGameFlowState::TravelingToRaid
+		|| FlowState == EPDGameFlowState::RaidLoading || FlowState == EPDGameFlowState::RaidActive
+		|| FlowState == EPDGameFlowState::ReturningToStation))
+	{
+		UE_LOG(LogPDSession, Error, TEXT("Party connection failed: %s"), *Error);
+		OnFlowFailed.Broadcast(Error);
+		return;
+	}
 	if (FlowState == EPDGameFlowState::TravelingToStation && FailedWorld == GetWorld())
 	{
 		FailFlow(Error.IsEmpty() ? TEXT("Connection to the station failed.") : Error);
@@ -332,4 +387,90 @@ void UPDGameFlowSubsystem::TravelClientToStation(const FString& ConnectString, c
 
 	SetFlowState(EPDGameFlowState::TravelingToStation);
 	PlayerController->ClientTravel(TravelUrl, TRAVEL_Absolute);
+}
+
+bool UPDGameFlowSubsystem::ValidatePartyTravel(const bool bToRaid, FString& OutError) const
+{
+	OutError.Reset();
+	UWorld* World = GetWorld();
+	if (!World || World->GetNetMode() == NM_Client || !World->GetAuthGameMode())
+	{
+		OutError = TEXT("Only the session server can travel the party.");
+		return false;
+	}
+	if (World->IsInSeamlessTravel() || !World->NextURL.IsEmpty())
+	{
+		OutError = TEXT("A map transition is already in progress.");
+		return false;
+	}
+	const UPDGameFlowSettings* Settings = GetDefault<UPDGameFlowSettings>();
+	const FString RaidMap = Settings->RaidMap.ToSoftObjectPath().GetLongPackageName();
+	const FString StationMap = GetConfiguredMapPackageName(true);
+	if (RaidMap.IsEmpty() || StationMap.IsEmpty() || RaidMap == StationMap
+		|| !FPackageName::DoesPackageExist(RaidMap) || !FPackageName::DoesPackageExist(StationMap))
+	{
+		OutError = TEXT("Configure distinct existing Station Map and Raid Map in PADO Game Flow settings.");
+		return false;
+	}
+	const FString& Destination = bToRaid ? RaidMap : StationMap;
+	if (!World->GetAuthGameMode()->bUseSeamlessTravel || !World->GetAuthGameMode()->CanServerTravel(Destination, true))
+	{
+		OutError = TEXT("The current GameMode must allow Seamless Travel to the destination.");
+		return false;
+	}
+	return true;
+}
+
+void UPDGameFlowSubsystem::HandleRaidStartApproved()
+{
+	UWorld* World = GetWorld();
+	APDStationGameMode* StationMode = World ? World->GetAuthGameMode<APDStationGameMode>() : nullptr;
+	const APDStationGameState* StationState = World ? World->GetGameState<APDStationGameState>() : nullptr;
+	if (!StationMode || !StationState || StationState->GetStationSnapshot().Phase != EPDStationPhase::Starting)
+	{
+		return;
+	}
+	StationMode->MarkTravelToRaid();
+	FString Error;
+	if (!TravelParty(true, Error))
+	{
+		StationMode->RestoreAfterTravelFailure();
+		UE_LOG(LogPDSession, Error, TEXT("Raid travel rejected: %s"), *Error);
+		OnFlowFailed.Broadcast(Error);
+	}
+}
+
+bool UPDGameFlowSubsystem::TravelPartyToStation(FString& OutError)
+{
+	const APDRaidGameMode* RaidMode = GetWorld() ? GetWorld()->GetAuthGameMode<APDRaidGameMode>() : nullptr;
+	if (!RaidMode || !RaidMode->IsMatchInProgress())
+	{
+		OutError = TEXT("Party return requires an active raid server.");
+		return false;
+	}
+	return TravelParty(false, OutError);
+}
+
+bool UPDGameFlowSubsystem::TravelParty(const bool bToRaid, FString& OutError)
+{
+	if (!ValidatePartyTravel(bToRaid, OutError))
+	{
+		return false;
+	}
+	const FString Destination = bToRaid ? GetDefault<UPDGameFlowSettings>()->RaidMap.ToSoftObjectPath().GetLongPackageName()
+		: GetConfiguredMapPackageName(true);
+	const EPDGameFlowState PreviousState = FlowState;
+	bReturningParty = !bToRaid;
+	const EPDGameFlowState ExpectedState = bToRaid ? EPDGameFlowState::TravelingToRaid : EPDGameFlowState::ReturningToStation;
+	SetFlowState(ExpectedState);
+	/** 절대 경로로 이동해 이전 맵의 URL 옵션이 다음 맵으로 누적되지 않게 합니다. */
+	if (!GetWorld()->ServerTravel(Destination, true) || FlowState != ExpectedState)
+	{
+		bReturningParty = false;
+		SetFlowState(PreviousState);
+		OutError = TEXT("ServerTravel rejected the party transition.");
+		return false;
+	}
+	UE_LOG(LogPDSession, Display, TEXT("Party Seamless Travel: %s"), *Destination);
+	return true;
 }

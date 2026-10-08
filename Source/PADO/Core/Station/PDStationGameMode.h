@@ -20,11 +20,22 @@ public:
 	virtual void PreLogin(const FString& Options, const FString& Address, const FUniqueNetIdRepl& UniqueId, FString& ErrorMessage) override;
 	virtual void PostLogin(APlayerController* NewPlayer) override;
 	virtual void Logout(AController* Exiting) override;
+	virtual void InitGameState() override;
+	virtual void PostSeamlessTravel() override;
+	virtual void HandleSeamlessTravelPlayer(AController*& Controller) override;
+	virtual void HandleStartingNewPlayer_Implementation(APlayerController* NewPlayer) override;
+	virtual void Tick(float DeltaSeconds) override;
+
+	/** 이동 실패 시 정거장 준비를 초기화하고 재시도를 허용합니다. */
+	void RestoreAfterTravelFailure();
+
+	/** 승인된 출격의 실제 맵 이동 단계를 복제합니다. */
+	void MarkTravelToRaid();
 
 	/** 소유 컨트롤러의 서버 RPC에서 호출하며 본인 준비 상태만 변경합니다. */
 	bool TrySetPlayerReady(APlayerController* Requester, bool bReady, FString& OutError);
 
-	/** 전원 준비와 호스트 권한을 검사한 뒤 합류를 마감합니다. 맵 이동은 다음 단계에서 연결합니다. */
+	/** 전원 준비와 호스트 권한을 검사한 뒤 합류를 마감하고 GameFlow에 이동을 요청합니다. */
 	bool TryApproveRaidStart(APlayerController* Requester, FString& OutError);
 
 	/** 서버 GameFlow가 다음 단계의 맵 이동을 연결할 승인 알림입니다. */
@@ -42,15 +53,9 @@ public:
 private:
 	/** 클라이언트가 호스트 여부를 지정하지 못하도록 서버에서만 식별합니다. */
 	TWeakObjectPtr<APlayerController> HostController;
-	struct FPasswordAttemptState
-	{
-		int32 FailureCount = 0;
-		FDateTime RetryAllowedAt;
-	};
-
-	TMap<FString, FPasswordAttemptState> PasswordAttemptsBySteamId;
 	bool bNewPlayerAdmissionOpen = true;
+	bool bSeamlessPlayersInitialized = false;
+	/** 일반 입장과 Seamless 복귀 모두 같은 참가자 등록을 사용합니다. */
+	void RegisterStationParticipant(APlayerController* NewPlayer);
 
-	bool IsRetryBlocked(const FString& SteamId, const FDateTime& Now) const;
-	void RegisterPasswordFailure(const FString& SteamId, const FDateTime& Now);
 };

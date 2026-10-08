@@ -1,6 +1,7 @@
 #include "Core/Station/PDStationGameMode.h"
 
 #include "PADO.h"
+#include "Core/GameFlow/PDGameFlowSubsystem.h"
 #include "Core/Station/PDStationGameState.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
@@ -15,6 +16,93 @@ APDStationGameMode::APDStationGameMode()
 {
 	bDelayedStart = true;
 	GameStateClass = APDStationGameState::StaticClass();
+	bUseSeamlessTravel = true;
+}
+
+void APDStationGameMode::InitGameState()
+{
+	Super::InitGameState();
+	/** Blueprint 미리보기 월드에는 GameInstance가 없으므로 게임 흐름을 연결하지 않습니다. */
+	UWorld* World = GetWorld();
+	UGameInstance* Instance = GetGameInstance();
+	if (!World || !World->IsGameWorld() || !Instance)
+	{
+		return;
+	}
+	UPDGameFlowSubsystem* Flow = Instance->GetSubsystem<UPDGameFlowSubsystem>();
+	if (Flow)
+	{
+		OnRaidStartApproved.AddUniqueDynamic(Flow, &UPDGameFlowSubsystem::HandleRaidStartApproved);
+		if (Flow->IsReturningParty())
+		{
+			if (APDStationGameState* State = GetGameState<APDStationGameState>())
+			{
+				State->Snapshot.Phase = EPDStationPhase::ReturningToStation;
+				SetNewPlayerAdmissionOpen(false);
+			}
+		}
+	}
+}
+
+void APDStationGameMode::PostSeamlessTravel()
+{
+	/** 엔진이 전체 이동 인원을 집계하기 전에는 귀환 완료를 판정하지 않습니다. */
+	Super::PostSeamlessTravel();
+	bSeamlessPlayersInitialized = true;
+}
+
+void APDStationGameMode::HandleSeamlessTravelPlayer(AController*& Controller)
+{
+	Super::HandleSeamlessTravelPlayer(Controller);
+	/** 엔진이 새 PlayerState를 만들고 복사한 이후의 참조로 명단을 구성합니다. */
+	RegisterStationParticipant(Cast<APlayerController>(Controller));
+}
+
+void APDStationGameMode::HandleStartingNewPlayer_Implementation(APlayerController* NewPlayer)
+{
+	Super::HandleStartingNewPlayer_Implementation(NewPlayer);
+	/** 정거장은 매치 시작을 기다리지 않고 이동과 NPC 이용이 가능한 Pawn을 생성합니다. */
+	if (NewPlayer && !NewPlayer->GetPawn() && !MustSpectate(NewPlayer))
+	{
+		RestartPlayer(NewPlayer);
+	}
+}
+
+void APDStationGameMode::Tick(const float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	APDStationGameState* State = GetGameState<APDStationGameState>();
+	if (State && State->Snapshot.Phase == EPDStationPhase::ReturningToStation
+		&& bSeamlessPlayersInitialized && NumTravellingPlayers == 0 && HostController.IsValid()
+		&& NumPlayers > 0 && State->Snapshot.Participants.Num() == NumPlayers)
+	{
+		State->Snapshot.Phase = EPDStationPhase::StationOpen;
+		SetNewPlayerAdmissionOpen(true);
+		UE_LOG(LogPDSession, Display, TEXT("Station: party returned. Ready states reset. Players=%d"), State->Snapshot.Participants.Num());
+	}
+}
+
+void APDStationGameMode::MarkTravelToRaid()
+{
+	if (APDStationGameState* State = GetGameState<APDStationGameState>())
+	{
+		State->Snapshot.Phase = EPDStationPhase::TravellingToRaid;
+		State->PublishSnapshot();
+	}
+}
+
+void APDStationGameMode::RestoreAfterTravelFailure()
+{
+	SetMatchState(MatchState::WaitingToStart);
+	if (APDStationGameState* State = GetGameState<APDStationGameState>())
+	{
+		State->Snapshot.Phase = EPDStationPhase::StationOpen;
+		for (FPDStationParticipant& Participant : State->Snapshot.Participants)
+		{
+			Participant.bReady = false;
+		}
+		SetNewPlayerAdmissionOpen(true);
+	}
 }
 
 void APDStationGameMode::PreLogin(const FString& Options, const FString& Address, const FUniqueNetIdRepl& UniqueId, FString& ErrorMessage)
@@ -56,23 +144,8 @@ void APDStationGameMode::PreLogin(const FString& Options, const FString& Address
 		return;
 	}
 
-	const FString SteamId = UniqueId.ToString();
-	const FDateTime Now = FDateTime::UtcNow();
-	if (IsRetryBlocked(SteamId, Now))
-	{
-		ErrorMessage = TEXT("Too many incorrect password attempts. Please try again later.");
-		return;
-	}
-
 	const FString Password = UGameplayStatics::ParseOption(Options, PDSessionAccess::PasswordOptionName);
-	if (!SessionSubsystem->VerifyActiveSessionPassword(Password))
-	{
-		RegisterPasswordFailure(SteamId, Now);
-		ErrorMessage = TEXT("The room password is incorrect.");
-		return;
-	}
-
-	PasswordAttemptsBySteamId.Remove(SteamId);
+	SessionSubsystem->ValidateActiveSessionPassword(UniqueId.ToString(), Password, ErrorMessage);
 }
 
 void APDStationGameMode::SetNewPlayerAdmissionOpen(const bool bInNewPlayerAdmissionOpen)
@@ -107,6 +180,16 @@ void APDStationGameMode::PostLogin(APlayerController* NewPlayer)
 		{
 			GameSession->KickPlayer(NewPlayer, FText::FromString(TEXT("Station admission has closed.")));
 		}
+		return;
+	}
+	RegisterStationParticipant(NewPlayer);
+}
+
+void APDStationGameMode::RegisterStationParticipant(APlayerController* NewPlayer)
+{
+	APDStationGameState* StationState = GetGameState<APDStationGameState>();
+	if (!StationState || !NewPlayer || !IsValid(NewPlayer->PlayerState))
+	{
 		return;
 	}
 	if (NewPlayer->IsLocalController() && !HostController.IsValid())
@@ -200,26 +283,23 @@ bool APDStationGameMode::TryApproveRaidStart(APlayerController* Requester, FStri
 		OutError = TEXT("A participant is still entering the station.");
 		return false;
 	}
+	UPDGameFlowSubsystem* Flow = GetGameInstance()->GetSubsystem<UPDGameFlowSubsystem>();
+	if (!Flow || !Flow->ValidatePartyTravel(true, OutError))
+	{
+		if (!Flow)
+		{
+			OutError = TEXT("GameFlow is unavailable.");
+		}
+		return false;
+	}
 	StationState->Snapshot.Phase = EPDStationPhase::Starting;
 	SetNewPlayerAdmissionOpen(false);
 	UE_LOG(LogPDSession, Display, TEXT("Station: raid start approved. Admission closed. Participants=%d"), ControllerCount);
 	OnRaidStartApproved.Broadcast();
-	return true;
-}
-
-bool APDStationGameMode::IsRetryBlocked(const FString& SteamId, const FDateTime& Now) const
-{
-	const FPasswordAttemptState* AttemptState = PasswordAttemptsBySteamId.Find(SteamId);
-	return AttemptState && AttemptState->RetryAllowedAt > Now;
-}
-
-void APDStationGameMode::RegisterPasswordFailure(const FString& SteamId, const FDateTime& Now)
-{
-	FPasswordAttemptState& AttemptState = PasswordAttemptsBySteamId.FindOrAdd(SteamId);
-	++AttemptState.FailureCount;
-	if (AttemptState.FailureCount >= 5)
+	if (StationState->Snapshot.Phase != EPDStationPhase::TravellingToRaid)
 	{
-		AttemptState.FailureCount = 0;
-		AttemptState.RetryAllowedAt = Now + FTimespan::FromSeconds(60.0);
+		OutError = TEXT("The approved raid transition could not be started. Check the host travel log.");
+		return false;
 	}
+	return true;
 }

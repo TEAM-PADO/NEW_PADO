@@ -267,6 +267,38 @@ bool UPDSessionSubsystem::VerifyActiveSessionPassword(const FString& Password) c
 		&& ActivePasswordVerifier == CreatePasswordVerifier(Password, ActivePasswordSalt);
 }
 
+bool UPDSessionSubsystem::ValidateActiveSessionPassword(const FString& SteamId, const FString& Password, FString& OutError)
+{
+	OutError.Reset();
+	if (SteamId.IsEmpty())
+	{
+		OutError = TEXT("A valid Steam identity is required to join this room.");
+		return false;
+	}
+	const FDateTime Now = FDateTime::UtcNow();
+	const FPasswordAttemptState* Existing = PasswordAttemptsBySteamId.Find(SteamId);
+	if (Existing && Existing->RetryAllowedAt > Now)
+	{
+		OutError = TEXT("Too many incorrect password attempts. Please try again later.");
+		return false;
+	}
+	if (!VerifyActiveSessionPassword(Password))
+	{
+		FPasswordAttemptState& Attempt = PasswordAttemptsBySteamId.FindOrAdd(SteamId);
+		constexpr int32 MaxFailures = 5;
+		constexpr double RetryDelaySeconds = 60.0;
+		if (++Attempt.FailureCount >= MaxFailures)
+		{
+			Attempt.FailureCount = 0;
+			Attempt.RetryAllowedAt = Now + FTimespan::FromSeconds(RetryDelaySeconds);
+		}
+		OutError = TEXT("The room password is incorrect.");
+		return false;
+	}
+	PasswordAttemptsBySteamId.Remove(SteamId);
+	return true;
+}
+
 void UPDSessionSubsystem::BeginCreate(const FPDSessionSettings& Settings)
 {
 	ClearActiveSessionAccess();
@@ -384,6 +416,7 @@ void UPDSessionSubsystem::ConfigurePendingSessionAccess(const FPDSessionSettings
 
 void UPDSessionSubsystem::ClearActiveSessionAccess()
 {
+	PasswordAttemptsBySteamId.Reset();
 	bActiveSessionPasswordProtected = false;
 	ActivePasswordSalt.Reset();
 	ActivePasswordVerifier.Reset();
