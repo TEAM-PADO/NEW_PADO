@@ -1,0 +1,1626 @@
+#if WITH_DEV_AUTOMATION_TESTS
+
+#include "AbilitySystemComponent.h"
+#include "Engine/StaticMesh.h"
+#include "EngineUtils.h"
+#include "Misc/AutomationTest.h"
+#include "NativeGameplayTags.h"
+#include "PADO/AbilitySystem/Tag/PDAbilityGameplayTags.h"
+#include "PADO/Character/PDPlayerController.h"
+#include "PADO/Character/PDPlayerState.h"
+#include "PADO/Interaction/Component/PDInteractionComponent.h"
+#include "PADO/Inventory/PDInventoryCommandComponent.h"
+#include "PADO/Inventory/PDInventoryComponent.h"
+#include "PADO/Inventory/PDItemContainer.h"
+#include "PADO/Item/Catalog/PDItemCatalog.h"
+#include "PADO/Item/Component/PDHeldItemComponent.h"
+#include "PADO/Item/Component/PDWeaponMagazineComponent.h"
+#include "PADO/Item/Definition/PDItemDefinition.h"
+#include "PADO/Item/PDWorldItemActor.h"
+#include "PADO/Item/Tag/PDItemGameplayTags.h"
+#include "PADO/Item/Trait/PDItemAmmoTrait.h"
+#include "PADO/Item/Trait/PDItemMagazineTrait.h"
+#include "PADO/Tests/PDCharacterTestUtils.h"
+#include "PADO/Tests/PDTestWorldUtils.h"
+#include "UObject/Package.h"
+
+namespace PDInventoryTests
+{
+	// 시험용 종류다. 실제 아이템 ID(Item.Id.*)와 섞이지 않게 별도 뿌리를 쓴다.
+	UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_Test_Ammo, "Test.Item.Ammo");
+	UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_Test_Material, "Test.Item.Material");
+	UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_Test_Rare, "Test.Item.Rare");
+	UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_Test_Weapon, "Test.Item.Weapon");
+	UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_Test_Unknown, "Test.Item.Unknown");
+
+	constexpr int32 WeaponMagazineCapacity = 12;
+
+	/** 기획 시험값과 같은 꼴의 정의다. 탄창 크기가 0보다 크면 탄창 Trait을 넣는다. */
+	UPDItemDefinition* MakeDefinition(
+		FGameplayTag ItemId,
+		int32 MaxStackSize,
+		float Weight,
+		int32 MagazineCapacity = 0)
+	{
+		UPDItemDefinition* Definition = NewObject<UPDItemDefinition>(GetTransientPackage());
+		Definition->ItemId = ItemId;
+		Definition->MaxStackSize = MaxStackSize;
+		Definition->Weight = Weight;
+		Definition->Presentation.StaticMesh = NewObject<UStaticMesh>(Definition);
+		Definition->Presentation.bSimulatePhysicsInWorld = false;
+		if (MagazineCapacity > 0)
+		{
+			UPDItemMagazineTrait* Magazine = NewObject<UPDItemMagazineTrait>(Definition);
+			Magazine->Capacity = MagazineCapacity;
+			Definition->Traits.Add(Magazine);
+		}
+		return Definition;
+	}
+
+	/** 탄(60개 스택, 0.01kg), 일반 재료(20개, 0.5kg), 희귀 재료(쌓지 않음, 3kg), 무기(1kg, 12발). */
+	UPDItemCatalog* MakeCatalog()
+	{
+		UPDItemCatalog* Catalog = NewObject<UPDItemCatalog>(GetTransientPackage());
+		FString Error;
+		Catalog->Initialize(
+			{
+				MakeDefinition(TAG_Test_Ammo, 60, 0.01f),
+				MakeDefinition(TAG_Test_Material, 20, 0.5f),
+				MakeDefinition(TAG_Test_Rare, 1, 3.0f),
+				MakeDefinition(TAG_Test_Weapon, 1, 1.0f, WeaponMagazineCapacity)
+			},
+			Error);
+		return Catalog;
+	}
+
+	bool IsSuccess(EPDItemContainerResult Result)
+	{
+		return Result == EPDItemContainerResult::Success;
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDInventoryDefinitionStackRulesTest,
+	"PADO.Inventory.Definition.StackRules",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDInventoryDefinitionStackRulesTest::RunTest(const FString& Parameters)
+{
+	using namespace PDInventoryTests;
+	FString Error;
+
+	const UPDItemDefinition* Material = MakeDefinition(TAG_Test_Material, 20, 0.5f);
+	TestTrue(TEXT("쌓이는 재료 정의는 유효하다."), Material->Validate(Error));
+	TestTrue(TEXT("최대 스택이 1보다 크면 쌓인다."), Material->SupportsStacking());
+
+	TestFalse(TEXT("최대 스택 0은 거부한다."), MakeDefinition(TAG_Test_Material, 0, 0.5f)->Validate(Error));
+	TestFalse(TEXT("음수 무게는 거부한다."), MakeDefinition(TAG_Test_Material, 20, -1.0f)->Validate(Error));
+
+	const UPDItemDefinition* Weapon = MakeDefinition(TAG_Test_Weapon, 1, 1.0f, WeaponMagazineCapacity);
+	TestTrue(TEXT("탄창 무기 정의는 유효하다."), Weapon->Validate(Error));
+	TestTrue(TEXT("탄창 무기는 개체마다 상태가 다르다."), Weapon->RequiresSingleInstance());
+	TestFalse(TEXT("탄창 무기는 쌓지 않는다."), Weapon->SupportsStacking());
+	TestFalse(TEXT("탄창 무기의 최대 스택이 1이 아니면 거부한다."),
+		MakeDefinition(TAG_Test_Weapon, 5, 1.0f, WeaponMagazineCapacity)->Validate(Error));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDInventoryCatalogTest,
+	"PADO.Inventory.Catalog.Validation",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDInventoryCatalogTest::RunTest(const FString& Parameters)
+{
+	using namespace PDInventoryTests;
+	FString Error;
+
+	UPDItemCatalog* Duplicate = NewObject<UPDItemCatalog>(GetTransientPackage());
+	TestFalse(TEXT("ItemId가 겹치면 초기화하지 않는다."),
+		Duplicate->Initialize(
+			{ MakeDefinition(TAG_Test_Material, 20, 0.5f), MakeDefinition(TAG_Test_Material, 10, 1.0f) },
+			Error));
+	TestFalse(TEXT("거부된 카탈로그는 초기화되지 않은 상태다."), Duplicate->IsInitialized());
+
+	UPDItemCatalog* MissingId = NewObject<UPDItemCatalog>(GetTransientPackage());
+	TestFalse(TEXT("ItemId가 없는 정의는 거부한다."),
+		MissingId->Initialize({ MakeDefinition(FGameplayTag(), 20, 0.5f) }, Error));
+
+	UPDItemCatalog* Catalog = MakeCatalog();
+	TestTrue(TEXT("카탈로그를 초기화한다."), Catalog->IsInitialized());
+	TestNotNull(TEXT("종류로 정의를 찾는다."), Catalog->FindDefinition(TAG_Test_Ammo));
+	TestNull(TEXT("없는 종류는 찾지 못한다."), Catalog->FindDefinition(TAG_Test_Unknown));
+	TestFalse(TEXT("한 번 초기화한 카탈로그는 다시 초기화하지 않는다."), Catalog->Initialize({}, Error));
+
+	FPDItemInstance Material = FPDItemInstance::MakeNew(TAG_Test_Material, 5);
+	TestTrue(TEXT("한도 안의 재료는 유효하다."), Catalog->ValidateInstance(Material, Error));
+	Material.Quantity = 21;
+	TestFalse(TEXT("스택 한도를 넘는 수량은 거부한다."), Catalog->ValidateInstance(Material, Error));
+	Material.Quantity = 0;
+	TestFalse(TEXT("수량 0은 거부한다."), Catalog->ValidateInstance(Material, Error));
+	Material.Quantity = 5;
+	Material.LoadedAmmo = 3;
+	TestFalse(TEXT("탄창이 없는 아이템의 장전 탄은 거부한다."), Catalog->ValidateInstance(Material, Error));
+
+	FPDItemInstance NoId = FPDItemInstance::MakeNew(TAG_Test_Material, 5);
+	NoId.InstanceId.Invalidate();
+	TestFalse(TEXT("ID가 없는 인스턴스는 거부한다."), Catalog->ValidateInstance(NoId, Error));
+	TestFalse(TEXT("알 수 없는 종류는 거부한다."),
+		Catalog->ValidateInstance(FPDItemInstance::MakeNew(TAG_Test_Unknown, 1), Error));
+
+	FPDItemInstance Weapon = FPDItemInstance::MakeNew(TAG_Test_Weapon, 1);
+	Weapon.LoadedAmmo = WeaponMagazineCapacity;
+	TestTrue(TEXT("탄창 크기만큼 장전된 무기는 유효하다."), Catalog->ValidateInstance(Weapon, Error));
+	Weapon.LoadedAmmo = WeaponMagazineCapacity + 1;
+	TestFalse(TEXT("탄창 크기를 넘는 장전 탄은 거부한다."), Catalog->ValidateInstance(Weapon, Error));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDInventoryAddAllTest,
+	"PADO.Inventory.Container.AddAll",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDInventoryAddAllTest::RunTest(const FString& Parameters)
+{
+	using namespace PDInventoryTests;
+	const UPDItemCatalog& Catalog = *MakeCatalog();
+
+	// 기획 시험값의 레이드 인벤토리다. 8슬롯, 20kg.
+	FPDItemContainer Inventory(8, 20.0f);
+	const FPDItemInstance First = FPDItemInstance::MakeNew(TAG_Test_Ammo, 40);
+	TestTrue(TEXT("탄 40발을 담는다."), IsSuccess(Inventory.TryAddAll(First, Catalog)));
+	const FPDItemInstance Second = FPDItemInstance::MakeNew(TAG_Test_Ammo, 50);
+	TestTrue(TEXT("탄 50발을 더 담는다."), IsSuccess(Inventory.TryAddAll(Second, Catalog)));
+	TestEqual(TEXT("같은 종류 스택부터 채운다."), Inventory.FindBySlot(0)->Quantity, 60);
+	TestTrue(TEXT("채운 스택은 원래 ID를 유지한다."), Inventory.FindBySlot(0)->InstanceId == First.InstanceId);
+	TestEqual(TEXT("남은 수량은 빈 슬롯에 둔다."), Inventory.FindBySlot(1)->Quantity, 30);
+	TestTrue(TEXT("빈 슬롯에 놓인 스택은 들어온 ID를 유지한다."),
+		Inventory.FindBySlot(1)->InstanceId == Second.InstanceId);
+
+	const FPDItemInstance Large = FPDItemInstance::MakeNew(TAG_Test_Ammo, 100);
+	TestTrue(TEXT("한 스택 한도보다 큰 묶음도 담는다."), IsSuccess(Inventory.TryAddAll(Large, Catalog)));
+	TestEqual(TEXT("기존 스택을 먼저 채운다."), Inventory.FindBySlot(1)->Quantity, 60);
+	TestTrue(TEXT("첫 새 스택은 들어온 ID다."), Inventory.FindBySlot(2)->InstanceId == Large.InstanceId);
+	TestEqual(TEXT("첫 새 스택은 한도까지 찬다."), Inventory.FindBySlot(2)->Quantity, 60);
+	TestEqual(TEXT("넘친 수량은 다음 빈 슬롯에 둔다."), Inventory.FindBySlot(3)->Quantity, 10);
+	TestTrue(TEXT("넘친 스택은 새 ID를 받는다."),
+		Inventory.FindBySlot(3)->InstanceId.IsValid() &&
+			Inventory.FindBySlot(3)->InstanceId != Large.InstanceId);
+	TestEqual(TEXT("탄 합계는 190발이다."), Inventory.CountByItemId(TAG_Test_Ammo), 190);
+	TestEqual(TEXT("탄 무게는 한 발 0.01kg이다."), Inventory.GetTotalWeight(Catalog), 1.9f, 0.001f);
+
+	FPDItemInstance Weapon = FPDItemInstance::MakeNew(TAG_Test_Weapon, 1);
+	Weapon.LoadedAmmo = 7;
+	TestTrue(TEXT("장전된 무기를 담는다."), IsSuccess(Inventory.TryAddAll(Weapon, Catalog)));
+	TestEqual(TEXT("무기는 장전 탄 수를 그대로 가진다."), Inventory.FindBySlot(4)->LoadedAmmo, 7);
+	TestEqual(TEXT("무기 무게는 장전 탄과 상관없는 고정값이다."), Inventory.GetTotalWeight(Catalog), 2.9f, 0.001f);
+
+	TestTrue(TEXT("같은 ID가 이미 있으면 거부한다."),
+		Inventory.TryAddAll(Weapon, Catalog) == EPDItemContainerResult::InvalidRequest);
+	TestTrue(TEXT("알 수 없는 종류는 거부한다."),
+		Inventory.TryAddAll(FPDItemInstance::MakeNew(TAG_Test_Unknown, 1), Catalog) ==
+			EPDItemContainerResult::UnknownItem);
+	TestTrue(TEXT("쌓지 않는 아이템은 한 개씩만 담는다."),
+		Inventory.TryAddAll(FPDItemInstance::MakeNew(TAG_Test_Rare, 2), Catalog) ==
+			EPDItemContainerResult::InvalidRequest);
+
+	// 묶음 전체가 슬롯에 들어가지 않으면 일부만 담지 않는다.
+	FPDItemContainer TwoSlots(2, FPDItemContainer::UnlimitedWeight);
+	TwoSlots.TryAddAll(FPDItemInstance::MakeNew(TAG_Test_Material, 20), Catalog);
+	const TArray<FPDItemContainerEntry> BeforeSlots = TwoSlots.GetEntries();
+	TestTrue(TEXT("슬롯이 모자라면 전체를 거부한다."),
+		TwoSlots.TryAddAll(FPDItemInstance::MakeNew(TAG_Test_Material, 25), Catalog) ==
+			EPDItemContainerResult::NotEnoughSlots);
+	TestTrue(TEXT("거부되면 내용이 그대로다."),
+		TwoSlots.GetEntries().Num() == BeforeSlots.Num() &&
+			TwoSlots.FindBySlot(0)->Quantity == 20);
+
+	// 묶음 전체가 무게 한도를 넘으면 일부만 담지 않는다.
+	FPDItemContainer Heavy(8, 20.0f);
+	for (int32 Index = 0; Index < 6; ++Index)
+	{
+		Heavy.TryAddAll(FPDItemInstance::MakeNew(TAG_Test_Rare, 1), Catalog);
+	}
+	TestEqual(TEXT("희귀 재료 6개는 18kg이다."), Heavy.GetTotalWeight(Catalog), 18.0f, 0.001f);
+	TestTrue(TEXT("20kg을 넘으면 거부한다."),
+		Heavy.TryAddAll(FPDItemInstance::MakeNew(TAG_Test_Rare, 1), Catalog) ==
+			EPDItemContainerResult::OverWeight);
+	TestEqual(TEXT("무게로 거부되면 내용이 그대로다."), Heavy.GetUsedSlotCount(), 6);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDInventoryMoveSwapMergeTest,
+	"PADO.Inventory.Container.MoveSwapMerge",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDInventoryMoveSwapMergeTest::RunTest(const FString& Parameters)
+{
+	using namespace PDInventoryTests;
+	const UPDItemCatalog& Catalog = *MakeCatalog();
+
+	// 슬롯 0에 재료, 슬롯 1에 희귀 재료를 둔다.
+	FPDItemContainer Inventory(8, FPDItemContainer::UnlimitedWeight);
+	const FPDItemInstance Material = FPDItemInstance::MakeNew(TAG_Test_Material, 15);
+	Inventory.TryAddAll(Material, Catalog);
+	const FPDItemInstance Rare = FPDItemInstance::MakeNew(TAG_Test_Rare, 1);
+	Inventory.TryAddAll(Rare, Catalog);
+
+	// 이동
+	TestTrue(TEXT("빈 슬롯으로 옮긴다."), IsSuccess(Inventory.TryMove(0, 5)));
+	TestTrue(TEXT("옮겨도 ID가 그대로다."), Inventory.FindBySlot(5)->InstanceId == Material.InstanceId);
+	TestNull(TEXT("원래 슬롯은 빈다."), Inventory.FindBySlot(0));
+	TestTrue(TEXT("차 있는 슬롯으로는 옮기지 않는다."),
+		Inventory.TryMove(5, 1) == EPDItemContainerResult::InvalidRequest);
+	TestTrue(TEXT("용량 밖 슬롯으로는 옮기지 않는다."),
+		Inventory.TryMove(5, 8) == EPDItemContainerResult::InvalidRequest);
+
+	// 바꾸기
+	TestTrue(TEXT("두 스택의 자리를 바꾼다."), IsSuccess(Inventory.TrySwap(1, 5)));
+	TestTrue(TEXT("바꾼 뒤 슬롯 1은 재료다."), Inventory.FindBySlot(1)->InstanceId == Material.InstanceId);
+	TestTrue(TEXT("바꾼 뒤 슬롯 5는 희귀 재료다."), Inventory.FindBySlot(5)->InstanceId == Rare.InstanceId);
+	TestTrue(TEXT("빈 슬롯과는 바꾸지 않는다."),
+		Inventory.TrySwap(1, 0) == EPDItemContainerResult::InvalidRequest);
+
+	// 합치기: 슬롯 0에 15개, 다른 컨테이너에서 가져온 10개를 슬롯 1에 둔다.
+	FPDItemContainer Merge(8, FPDItemContainer::UnlimitedWeight);
+	FPDItemContainer Spare(8, FPDItemContainer::UnlimitedWeight);
+	const FPDItemInstance Target = FPDItemInstance::MakeNew(TAG_Test_Material, 15);
+	Merge.TryAddAll(Target, Catalog);
+	Spare.TryAddAll(FPDItemInstance::MakeNew(TAG_Test_Material, 10), Catalog);
+	TestTrue(TEXT("다른 컨테이너의 스택을 지정한 빈 슬롯으로 옮긴다."),
+		IsSuccess(FPDItemContainer::TryTransferToSlot(Spare, 0, Merge, 1, Catalog)));
+
+	int32 Moved = 0;
+	TestTrue(TEXT("들어가는 만큼 합친다."), IsSuccess(Merge.TryMerge(1, 0, Catalog, Moved)));
+	TestEqual(TEXT("5개만 들어간다."), Moved, 5);
+	TestEqual(TEXT("받는 스택은 한도까지 찬다."), Merge.FindBySlot(0)->Quantity, 20);
+	TestTrue(TEXT("받는 스택의 ID가 남는다."), Merge.FindBySlot(0)->InstanceId == Target.InstanceId);
+	TestEqual(TEXT("남은 수량은 원래 슬롯에 남는다."), Merge.FindBySlot(1)->Quantity, 5);
+	TestTrue(TEXT("가득 찬 스택에는 합치지 않는다."),
+		Merge.TryMerge(1, 0, Catalog, Moved) == EPDItemContainerResult::StackFull);
+
+	// 남은 5개를 나눠 2개짜리 스택을 만든 뒤 다시 합치면, 다 옮겨진 원래 슬롯은 빈다.
+	int32 SplitSlot = INDEX_NONE;
+	Merge.TrySplit(1, 2, Catalog, SplitSlot);
+	TestTrue(TEXT("남은 스택에 합친다."), IsSuccess(Merge.TryMerge(SplitSlot, 1, Catalog, Moved)));
+	TestEqual(TEXT("2개가 모두 들어간다."), Moved, 2);
+	TestEqual(TEXT("받는 스택은 다시 5개다."), Merge.FindBySlot(1)->Quantity, 5);
+	TestNull(TEXT("다 옮겨진 슬롯은 빈다."), Merge.FindBySlot(SplitSlot));
+
+	Merge.TryAddAll(FPDItemInstance::MakeNew(TAG_Test_Ammo, 1), Catalog);
+	TestTrue(TEXT("다른 종류끼리는 합치지 않는다."),
+		Merge.TryMerge(2, 1, Catalog, Moved) == EPDItemContainerResult::InvalidRequest);
+
+	Merge.TryAddAll(FPDItemInstance::MakeNew(TAG_Test_Weapon, 1), Catalog);
+	Merge.TryAddAll(FPDItemInstance::MakeNew(TAG_Test_Weapon, 1), Catalog);
+	TestTrue(TEXT("쌓지 않는 아이템끼리는 합치지 않는다."),
+		Merge.TryMerge(3, 4, Catalog, Moved) == EPDItemContainerResult::NotStackable);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDInventorySplitRemoveTest,
+	"PADO.Inventory.Container.SplitRemove",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDInventorySplitRemoveTest::RunTest(const FString& Parameters)
+{
+	using namespace PDInventoryTests;
+	const UPDItemCatalog& Catalog = *MakeCatalog();
+
+	FPDItemContainer Inventory(3, FPDItemContainer::UnlimitedWeight);
+	const FPDItemInstance Nine = FPDItemInstance::MakeNew(TAG_Test_Material, 9);
+	Inventory.TryAddAll(Nine, Catalog);
+
+	int32 NewSlot = INDEX_NONE;
+	TestTrue(TEXT("전체 수량은 나누지 않는다."),
+		Inventory.TrySplit(0, 9, Catalog, NewSlot) == EPDItemContainerResult::InvalidRequest);
+	TestTrue(TEXT("0개는 나누지 않는다."),
+		Inventory.TrySplit(0, 0, Catalog, NewSlot) == EPDItemContainerResult::InvalidRequest);
+	TestTrue(TEXT("4개를 나눈다."), IsSuccess(Inventory.TrySplit(0, 4, Catalog, NewSlot)));
+	TestEqual(TEXT("첫 빈 슬롯에 둔다."), NewSlot, 1);
+	TestEqual(TEXT("원래 스택에 5개가 남는다."), Inventory.FindBySlot(0)->Quantity, 5);
+	TestTrue(TEXT("원래 스택은 ID를 유지한다."), Inventory.FindBySlot(0)->InstanceId == Nine.InstanceId);
+	TestTrue(TEXT("나눈 스택은 새 ID를 받는다."),
+		Inventory.FindBySlot(1)->InstanceId.IsValid() &&
+			Inventory.FindBySlot(1)->InstanceId != Nine.InstanceId);
+
+	FPDItemInstance Weapon = FPDItemInstance::MakeNew(TAG_Test_Weapon, 1);
+	Weapon.LoadedAmmo = 9;
+	Inventory.TryAddAll(Weapon, Catalog);
+	TestTrue(TEXT("쌓지 않는 아이템은 나누지 않는다."),
+		Inventory.TrySplit(2, 1, Catalog, NewSlot) == EPDItemContainerResult::NotStackable);
+	TestTrue(TEXT("빈 슬롯이 없으면 나누지 않는다."),
+		Inventory.TrySplit(0, 2, Catalog, NewSlot) == EPDItemContainerResult::NotEnoughSlots);
+	TestEqual(TEXT("나누기에 실패하면 수량이 그대로다."), Inventory.FindBySlot(0)->Quantity, 5);
+
+	FPDItemInstance Removed;
+	TestTrue(TEXT("가진 것보다 많이 꺼내지 않는다."),
+		Inventory.TryRemove(0, 6, Removed) == EPDItemContainerResult::NotEnoughQuantity);
+	TestTrue(TEXT("일부를 꺼낸다."), IsSuccess(Inventory.TryRemove(0, 3, Removed)));
+	TestEqual(TEXT("꺼낸 수량이다."), Removed.Quantity, 3);
+	TestTrue(TEXT("일부 꺼낸 쪽은 새 ID다."), Removed.InstanceId != Nine.InstanceId);
+	TestEqual(TEXT("남은 수량이다."), Inventory.FindBySlot(0)->Quantity, 2);
+
+	TestTrue(TEXT("전부 꺼낸다."), IsSuccess(Inventory.TryRemove(0, 2, Removed)));
+	TestTrue(TEXT("전부 꺼내면 ID를 유지한다."), Removed.InstanceId == Nine.InstanceId);
+	TestNull(TEXT("전부 꺼낸 슬롯은 빈다."), Inventory.FindBySlot(0));
+
+	TestTrue(TEXT("무기를 꺼낸다."), IsSuccess(Inventory.TryRemove(2, 1, Removed)));
+	TestEqual(TEXT("꺼낸 무기는 장전 탄을 그대로 가진다."), Removed.LoadedAmmo, 9);
+	TestTrue(TEXT("꺼낸 무기는 ID를 유지한다."), Removed.InstanceId == Weapon.InstanceId);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDInventoryTransferTest,
+	"PADO.Inventory.Container.Transfer",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDInventoryTransferTest::RunTest(const FString& Parameters)
+{
+	using namespace PDInventoryTests;
+	const UPDItemCatalog& Catalog = *MakeCatalog();
+
+	FPDItemContainer Inventory(8, 20.0f);
+	FPDItemContainer Box(4, FPDItemContainer::UnlimitedWeight);
+	FPDItemContainer Stash(FPDItemContainer::UnlimitedSlots, FPDItemContainer::UnlimitedWeight);
+
+	Inventory.TryAddAll(FPDItemInstance::MakeNew(TAG_Test_Ammo, 30), Catalog);
+	const FPDItemInstance Loot = FPDItemInstance::MakeNew(TAG_Test_Ammo, 40);
+	Box.TryAddAll(Loot, Catalog);
+
+	TestTrue(TEXT("전리품 스택 전체를 가져온다."),
+		IsSuccess(FPDItemContainer::TryTransferAll(Box, 0, Inventory, Catalog)));
+	TestEqual(TEXT("같은 종류 스택부터 채운다."), Inventory.FindBySlot(0)->Quantity, 60);
+	TestEqual(TEXT("남은 수량은 빈 슬롯에 둔다."), Inventory.FindBySlot(1)->Quantity, 10);
+	TestTrue(TEXT("빈 슬롯에 놓인 쪽은 전리품 ID를 유지한다."),
+		Inventory.FindBySlot(1)->InstanceId == Loot.InstanceId);
+	TestTrue(TEXT("상자는 빈다."), Box.IsEmpty());
+
+	// 무게가 넘치면 양쪽 모두 그대로다.
+	for (int32 Index = 0; Index < 6; ++Index)
+	{
+		Inventory.TryAddAll(FPDItemInstance::MakeNew(TAG_Test_Rare, 1), Catalog);
+	}
+	Box.TryAddAll(FPDItemInstance::MakeNew(TAG_Test_Rare, 1), Catalog);
+	TestTrue(TEXT("무게를 넘는 전리품은 거부한다."),
+		FPDItemContainer::TryTransferAll(Box, 0, Inventory, Catalog) == EPDItemContainerResult::OverWeight);
+	TestEqual(TEXT("거부되면 상자에 남는다."), Box.GetUsedSlotCount(), 1);
+	TestEqual(TEXT("거부되면 인벤토리가 그대로다."), Inventory.GetUsedSlotCount(), 8);
+
+	// 용량 제한이 없는 창고는 8칸을 넘어 받는다.
+	while (!Inventory.IsEmpty())
+	{
+		const int32 Slot = Inventory.GetEntries()[0].SlotIndex;
+		TestTrue(TEXT("창고로 옮긴다."),
+			IsSuccess(FPDItemContainer::TryTransferAll(Inventory, Slot, Stash, Catalog)));
+	}
+	TestTrue(TEXT("창고로 옮긴다."), IsSuccess(FPDItemContainer::TryTransferAll(Box, 0, Stash, Catalog)));
+	TestEqual(TEXT("창고는 9칸을 쓴다."), Stash.GetUsedSlotCount(), 9);
+
+	// 지정한 빈 슬롯으로 옮기면 ID와 장전 탄이 그대로다.
+	FPDItemInstance Weapon = FPDItemInstance::MakeNew(TAG_Test_Weapon, 1);
+	Weapon.LoadedAmmo = 5;
+	Box.TryAddAll(Weapon, Catalog);
+	TestTrue(TEXT("무기를 인벤토리 3번 슬롯으로 옮긴다."),
+		IsSuccess(FPDItemContainer::TryTransferToSlot(Box, 0, Inventory, 3, Catalog)));
+	TestTrue(TEXT("옮긴 무기는 ID를 유지한다."), Inventory.FindBySlot(3)->InstanceId == Weapon.InstanceId);
+	TestEqual(TEXT("옮긴 무기는 장전 탄을 유지한다."), Inventory.FindBySlot(3)->LoadedAmmo, 5);
+
+	Box.TryAddAll(FPDItemInstance::MakeNew(TAG_Test_Rare, 1), Catalog);
+	TestTrue(TEXT("차 있는 슬롯으로는 옮기지 않는다."),
+		FPDItemContainer::TryTransferToSlot(Box, 0, Inventory, 3, Catalog) ==
+			EPDItemContainerResult::InvalidRequest);
+	TestTrue(TEXT("같은 컨테이너 안에서는 옮기기 연산을 쓰지 않는다."),
+		FPDItemContainer::TryTransferAll(Inventory, 3, Inventory, Catalog) ==
+			EPDItemContainerResult::InvalidRequest);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDInventoryConsumeTest,
+	"PADO.Inventory.Container.ConsumeAndCount",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDInventoryConsumeTest::RunTest(const FString& Parameters)
+{
+	using namespace PDInventoryTests;
+	const UPDItemCatalog& Catalog = *MakeCatalog();
+
+	FPDItemContainer Inventory(8, FPDItemContainer::UnlimitedWeight);
+	Inventory.TryAddAll(FPDItemInstance::MakeNew(TAG_Test_Material, 25), Catalog);
+	Inventory.TryAddAll(FPDItemInstance::MakeNew(TAG_Test_Ammo, 10), Catalog);
+	TestEqual(TEXT("여러 스택에 걸친 수량을 합한다."), Inventory.CountByItemId(TAG_Test_Material), 25);
+
+	TestTrue(TEXT("모자라면 쓰지 않는다."),
+		Inventory.TryConsumeByItemId(TAG_Test_Material, 26) == EPDItemContainerResult::NotEnoughQuantity);
+	TestEqual(TEXT("모자라서 거부되면 수량이 그대로다."), Inventory.CountByItemId(TAG_Test_Material), 25);
+
+	TestTrue(TEXT("여러 스택에 걸쳐 쓴다."), IsSuccess(Inventory.TryConsumeByItemId(TAG_Test_Material, 22)));
+	TestEqual(TEXT("남은 수량이다."), Inventory.CountByItemId(TAG_Test_Material), 3);
+	TestNull(TEXT("앞 슬롯 스택을 먼저 써서 비운다."), Inventory.FindBySlot(0));
+	TestEqual(TEXT("다른 종류는 그대로다."), Inventory.CountByItemId(TAG_Test_Ammo), 10);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDInventoryRestoreTest,
+	"PADO.Inventory.Container.Restore",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDInventoryRestoreTest::RunTest(const FString& Parameters)
+{
+	using namespace PDInventoryTests;
+	const UPDItemCatalog& Catalog = *MakeCatalog();
+	FString Error;
+
+	auto MakeEntry = [](int32 SlotIndex, const FPDItemInstance& Item)
+	{
+		FPDItemContainerEntry Entry;
+		Entry.SlotIndex = SlotIndex;
+		Entry.Item = Item;
+		return Entry;
+	};
+
+	FPDItemContainer Inventory(8, 20.0f);
+	FPDItemInstance Weapon = FPDItemInstance::MakeNew(TAG_Test_Weapon, 1);
+	Weapon.LoadedAmmo = 4;
+	TestTrue(TEXT("순서가 섞인 저장값도 정렬해 불러온다."),
+		Inventory.TryRestore(
+			{ MakeEntry(5, Weapon), MakeEntry(2, FPDItemInstance::MakeNew(TAG_Test_Ammo, 60)) },
+			Catalog,
+			Error));
+	TestEqual(TEXT("앞 슬롯이 먼저다."), Inventory.GetEntries()[0].SlotIndex, 2);
+	TestEqual(TEXT("불러온 무기는 장전 탄을 유지한다."), Inventory.FindBySlot(5)->LoadedAmmo, 4);
+
+	const FPDItemInstance Ammo = FPDItemInstance::MakeNew(TAG_Test_Ammo, 10);
+	TestFalse(TEXT("같은 슬롯이 두 번 나오면 거부한다."),
+		Inventory.TryRestore({ MakeEntry(1, Ammo), MakeEntry(1, FPDItemInstance::MakeNew(TAG_Test_Ammo, 5)) },
+			Catalog, Error));
+	TestFalse(TEXT("같은 ID가 두 번 나오면 거부한다."),
+		Inventory.TryRestore({ MakeEntry(1, Ammo), MakeEntry(2, Ammo) }, Catalog, Error));
+	TestFalse(TEXT("용량 밖 슬롯은 거부한다."),
+		Inventory.TryRestore({ MakeEntry(8, Ammo) }, Catalog, Error));
+	FPDItemInstance Overloaded = Weapon;
+	Overloaded.LoadedAmmo = WeaponMagazineCapacity + 1;
+	TestFalse(TEXT("정의와 맞지 않는 인스턴스는 거부한다."),
+		Inventory.TryRestore({ MakeEntry(0, Overloaded) }, Catalog, Error));
+	TestEqual(TEXT("거부되면 내용이 그대로다."), Inventory.GetUsedSlotCount(), 2);
+	return true;
+}
+
+namespace PDInventoryTests
+{
+	/** 화면에서 본 지금 상태로 요청을 만든다. */
+	FPDInventoryCommand MakeCommand(
+		const UPDInventoryComponent& Inventory,
+		EPDInventoryCommandType Type,
+		int32 SourceSlot,
+		int32 TargetSlot,
+		int32 Quantity = 0)
+	{
+		FPDInventoryCommand Command;
+		Command.Type = Type;
+		Command.SourceSlot = SourceSlot;
+		Command.TargetSlot = TargetSlot;
+		Command.Quantity = Quantity;
+		if (const FPDItemInstance* Source = Inventory.GetContainer().FindBySlot(SourceSlot))
+		{
+			Command.ExpectedSourceId = Source->InstanceId;
+			Command.ExpectedSourceQuantity = Source->Quantity;
+		}
+		if (const FPDItemInstance* Target = Inventory.GetContainer().FindBySlot(TargetSlot))
+		{
+			Command.ExpectedTargetId = Target->InstanceId;
+		}
+		return Command;
+	}
+
+	/** 시험용 카탈로그를 쓰는 플레이어 인벤토리다. */
+	UPDInventoryComponent* SpawnInventory(UWorld* World, APDPlayerState*& OutPlayerState)
+	{
+		OutPlayerState = PDCharacterTestUtils::SpawnPlayerState(World);
+		UPDInventoryComponent* Inventory =
+			OutPlayerState ? OutPlayerState->GetInventoryComponent() : nullptr;
+		if (Inventory)
+		{
+			Inventory->SetCatalogOverride(MakeCatalog());
+		}
+		return Inventory;
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDInventoryComponentServerApiTest,
+	"PADO.Inventory.Component.ServerApi",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDInventoryComponentServerApiTest::RunTest(const FString& Parameters)
+{
+	using namespace PDInventoryTests;
+	FWorldContext* WorldContext = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateTestWorld(WorldContext);
+	APDPlayerState* PlayerState = nullptr;
+	UPDInventoryComponent* Inventory = SpawnInventory(World, PlayerState);
+	if (!TestNotNull(TEXT("PlayerState에 인벤토리가 있다."), Inventory))
+	{
+		PDTestWorldUtils::DestroyTestWorld(World);
+		return false;
+	}
+
+	TestEqual(TEXT("기본 슬롯은 8칸이다."), Inventory->GetSlotCapacity(), 8);
+	TestEqual(TEXT("기본 무게 한도는 20kg이다."), Inventory->GetMaxWeight(), 20.0f, 0.001f);
+	TestEqual(TEXT("처음 Revision은 0이다."), Inventory->GetRevision(), 0);
+
+	TestTrue(TEXT("재료 25개를 만든다."),
+		IsSuccess(Inventory->ServerCreateItem(TAG_Test_Material, 25)));
+	TestEqual(TEXT("바뀌면 Revision이 오른다."), Inventory->GetRevision(), 1);
+	TestEqual(TEXT("재료 25개다."), Inventory->CountByItemId(TAG_Test_Material), 25);
+	TestEqual(TEXT("재료 무게는 12.5kg이다."), Inventory->GetTotalWeight(), 12.5f, 0.001f);
+
+	Inventory->ServerCreateItem(TAG_Test_Rare, 1);
+	Inventory->ServerCreateItem(TAG_Test_Rare, 1);
+	const int32 RevisionBeforeOverweight = Inventory->GetRevision();
+	TestTrue(TEXT("무게 한도를 넘으면 담지 않는다."),
+		Inventory->ServerCreateItem(TAG_Test_Rare, 1) == EPDItemContainerResult::OverWeight);
+	TestEqual(TEXT("거부되면 Revision이 그대로다."), Inventory->GetRevision(), RevisionBeforeOverweight);
+
+	TestTrue(TEXT("재료를 쓴다."), IsSuccess(Inventory->ServerConsumeByItemId(TAG_Test_Material, 5)));
+	TestEqual(TEXT("남은 재료다."), Inventory->CountByItemId(TAG_Test_Material), 20);
+
+	FPDItemInstance Removed;
+	TestTrue(TEXT("슬롯에서 꺼낸다."), IsSuccess(Inventory->ServerRemoveFromSlot(0, 3, Removed)));
+	TestEqual(TEXT("꺼낸 수량이다."), Removed.Quantity, 3);
+
+	FPDItemInstance Item;
+	TestTrue(TEXT("슬롯 내용을 읽는다."), Inventory->GetItemAtSlot(0, Item));
+	// 슬롯 0은 20개에서 5개를 쓰고 3개를 꺼냈다.
+	TestEqual(TEXT("읽은 수량이다."), Item.Quantity, 12);
+	TestFalse(TEXT("빈 슬롯은 읽지 못한다."), Inventory->GetItemAtSlot(7, Item));
+
+	FPDItemContainerEntry BadEntry;
+	BadEntry.SlotIndex = 9;
+	BadEntry.Item = FPDItemInstance::MakeNew(TAG_Test_Material, 1);
+	FString Error;
+	const int32 RevisionBeforeRestore = Inventory->GetRevision();
+	TestFalse(TEXT("잘못된 저장값은 불러오지 않는다."), Inventory->ServerRestore({ BadEntry }, Error));
+	TestEqual(TEXT("불러오기에 실패하면 Revision이 그대로다."), Inventory->GetRevision(), RevisionBeforeRestore);
+
+	// 게임 인스턴스가 없는 World에서는 카탈로그를 찾지 못한다.
+	APDPlayerState* NoCatalogState = PDCharacterTestUtils::SpawnPlayerState(World);
+	UPDInventoryComponent* NoCatalog = NoCatalogState ? NoCatalogState->GetInventoryComponent() : nullptr;
+	TestTrue(TEXT("카탈로그가 없으면 담지 않는다."),
+		NoCatalog && NoCatalog->ServerCreateItem(TAG_Test_Material, 1) == EPDItemContainerResult::InvalidRequest);
+
+	PDTestWorldUtils::DestroyTestWorld(World);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDInventoryComponentCommandsTest,
+	"PADO.Inventory.Component.Commands",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDInventoryComponentCommandsTest::RunTest(const FString& Parameters)
+{
+	using namespace PDInventoryTests;
+	FWorldContext* WorldContext = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateTestWorld(WorldContext);
+	APDPlayerState* PlayerState = nullptr;
+	UPDInventoryComponent* Inventory = SpawnInventory(World, PlayerState);
+	if (!TestNotNull(TEXT("인벤토리를 만든다."), Inventory))
+	{
+		PDTestWorldUtils::DestroyTestWorld(World);
+		return false;
+	}
+
+	Inventory->ServerCreateItem(TAG_Test_Material, 15);
+	Inventory->ServerCreateItem(TAG_Test_Rare, 1);
+	const FGuid MaterialId = Inventory->GetContainer().FindBySlot(0)->InstanceId;
+
+	// 옮기기
+	const FPDInventoryCommand MoveCommand =
+		MakeCommand(*Inventory, EPDInventoryCommandType::Move, 0, 4);
+	FPDInventoryCommandResult Result = Inventory->ServerExecuteCommand(MoveCommand);
+	TestTrue(TEXT("빈 슬롯으로 옮긴다."), Result.Status == EPDInventoryCommandStatus::Applied);
+	TestEqual(TEXT("결과에 처리 직후 Revision이 있다."), Result.Revision, Inventory->GetRevision());
+	TestTrue(TEXT("옮긴 아이템은 같은 ID다."),
+		Inventory->GetContainer().FindBySlot(4)->InstanceId == MaterialId);
+
+	Result = Inventory->ServerExecuteCommand(MoveCommand);
+	TestTrue(TEXT("이미 처리된 요청을 다시 보내면 낡은 요청이다."),
+		Result.Status == EPDInventoryCommandStatus::Stale);
+
+	FPDInventoryCommand ToOccupied = MakeCommand(*Inventory, EPDInventoryCommandType::Move, 4, 1);
+	ToOccupied.ExpectedTargetId.Invalidate();
+	TestTrue(TEXT("빈 슬롯이라고 본 대상이 차 있으면 낡은 요청이다."),
+		Inventory->ServerExecuteCommand(ToOccupied).Status == EPDInventoryCommandStatus::Stale);
+
+	// 바꾸기
+	TestTrue(TEXT("두 스택의 자리를 바꾼다."),
+		Inventory->ServerExecuteCommand(MakeCommand(*Inventory, EPDInventoryCommandType::Swap, 4, 1)).Status ==
+			EPDInventoryCommandStatus::Applied);
+	TestTrue(TEXT("바꾼 뒤 슬롯 1이 재료다."),
+		Inventory->GetContainer().FindBySlot(1)->InstanceId == MaterialId);
+
+	// 합치기: 재료 10개를 더 만들면 슬롯 1이 20개로 차고 5개가 슬롯 0에 놓인다.
+	Inventory->ServerCreateItem(TAG_Test_Material, 10);
+	TestEqual(TEXT("남은 5개는 첫 빈 슬롯에 놓인다."), Inventory->GetContainer().FindBySlot(0)->Quantity, 5);
+	FPDInventoryCommand WrongTarget = MakeCommand(*Inventory, EPDInventoryCommandType::Merge, 1, 0);
+	WrongTarget.ExpectedTargetId = FGuid::NewGuid();
+	TestTrue(TEXT("대상 ID가 다르면 낡은 요청이다."),
+		Inventory->ServerExecuteCommand(WrongTarget).Status == EPDInventoryCommandStatus::Stale);
+	TestTrue(TEXT("들어가는 만큼 합친다."),
+		Inventory->ServerExecuteCommand(MakeCommand(*Inventory, EPDInventoryCommandType::Merge, 1, 0)).Status ==
+			EPDInventoryCommandStatus::Applied);
+	TestEqual(TEXT("받는 스택이 20개가 된다."), Inventory->GetContainer().FindBySlot(0)->Quantity, 20);
+	TestEqual(TEXT("남은 5개는 원래 슬롯에 남는다."), Inventory->GetContainer().FindBySlot(1)->Quantity, 5);
+
+	// 나누기
+	FPDInventoryCommand WrongQuantity = MakeCommand(*Inventory, EPDInventoryCommandType::Split, 0, INDEX_NONE, 4);
+	WrongQuantity.ExpectedSourceQuantity = 19;
+	TestTrue(TEXT("원본 수량이 다르면 낡은 요청이다."),
+		Inventory->ServerExecuteCommand(WrongQuantity).Status == EPDInventoryCommandStatus::Stale);
+	TestTrue(TEXT("4개를 나눈다."),
+		Inventory->ServerExecuteCommand(
+			MakeCommand(*Inventory, EPDInventoryCommandType::Split, 0, INDEX_NONE, 4)).Status ==
+			EPDInventoryCommandStatus::Applied);
+	TestEqual(TEXT("원래 스택에 16개가 남는다."), Inventory->GetContainer().FindBySlot(0)->Quantity, 16);
+
+	const int32 RevisionBeforeRejected = Inventory->GetRevision();
+	const FPDInventoryCommandResult Rejected = Inventory->ServerExecuteCommand(
+		MakeCommand(*Inventory, EPDInventoryCommandType::Split, 0, INDEX_NONE, 16));
+	TestTrue(TEXT("전체 수량 나누기는 컨테이너가 거부한다."),
+		Rejected.Status == EPDInventoryCommandStatus::Rejected &&
+			Rejected.ContainerResult == EPDItemContainerResult::InvalidRequest);
+	TestEqual(TEXT("거부되면 Revision이 그대로다."), Inventory->GetRevision(), RevisionBeforeRejected);
+
+	APDPlayerState* NoCatalogState = PDCharacterTestUtils::SpawnPlayerState(World);
+	UPDInventoryComponent* NoCatalog = NoCatalogState ? NoCatalogState->GetInventoryComponent() : nullptr;
+	TestTrue(TEXT("카탈로그가 없으면 준비되지 않은 것이다."),
+		NoCatalog && NoCatalog->ServerExecuteCommand(MoveCommand).Status == EPDInventoryCommandStatus::NotReady);
+
+	PDTestWorldUtils::DestroyTestWorld(World);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDInventoryCommandSubmitTest,
+	"PADO.Inventory.Command.Submit",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDInventoryCommandSubmitTest::RunTest(const FString& Parameters)
+{
+	using namespace PDInventoryTests;
+	FWorldContext* WorldContext = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateTestWorld(WorldContext);
+	APDPlayerState* PlayerState = nullptr;
+	UPDInventoryComponent* Inventory = SpawnInventory(World, PlayerState);
+	APDPlayerController* Controller = World ? World->SpawnActor<APDPlayerController>() : nullptr;
+	UPDInventoryCommandComponent* Commands = Controller ? Controller->GetInventoryCommandComponent() : nullptr;
+	if (!TestNotNull(TEXT("인벤토리를 만든다."), Inventory) ||
+		!TestNotNull(TEXT("컨트롤러에 명령 컴포넌트가 있다."), Commands))
+	{
+		PDTestWorldUtils::DestroyTestWorld(World);
+		return false;
+	}
+
+	TestNull(TEXT("PlayerState가 없으면 대상 인벤토리가 없다."), Commands->GetTargetInventory());
+	const int32 FirstRequest = Commands->SubmitCommand(FPDInventoryCommand());
+	TestEqual(TEXT("PlayerState가 없어도 요청 번호는 오른다."), FirstRequest, 1);
+
+	Controller->PlayerState = PlayerState;
+	TestTrue(TEXT("컨트롤러의 PlayerState 인벤토리가 대상이다."), Commands->GetTargetInventory() == Inventory);
+
+	Inventory->ServerCreateItem(TAG_Test_Ammo, 30);
+	const FGuid AmmoId = Inventory->GetContainer().FindBySlot(0)->InstanceId;
+	const int32 RevisionBefore = Inventory->GetRevision();
+
+	// 단독 실행과 리슨 서버 호스트는 RPC 없이 바로 처리한다.
+	const int32 SecondRequest =
+		Commands->SubmitCommand(MakeCommand(*Inventory, EPDInventoryCommandType::Move, 0, 3));
+	TestEqual(TEXT("요청 번호가 이어진다."), SecondRequest, 2);
+	TestEqual(TEXT("바로 반영된다."), Inventory->GetRevision(), RevisionBefore + 1);
+	TestTrue(TEXT("옮긴 탄은 같은 ID다."), Inventory->GetContainer().FindBySlot(3)->InstanceId == AmmoId);
+
+	PDTestWorldUtils::DestroyTestWorld(World);
+	return true;
+}
+
+namespace PDInventoryTests
+{
+	/** 바닥 아이템 시험용 정의와 카탈로그다. 무기는 실제 무기 태그를 써야 무기로 취급된다. */
+	struct FWorldItemSet
+	{
+		UPDItemDefinition* Material = nullptr;
+		UPDItemDefinition* Rare = nullptr;
+		UPDItemDefinition* Rifle = nullptr;
+		UPDItemCatalog* Catalog = nullptr;
+	};
+
+	FWorldItemSet MakeWorldItemSet()
+	{
+		FWorldItemSet Set;
+		Set.Material = MakeDefinition(TAG_Test_Material, 20, 0.5f);
+		Set.Rare = MakeDefinition(TAG_Test_Rare, 1, 3.0f);
+		Set.Rifle = MakeDefinition(TAG_PD_Item_Id_Weapon_AssaultRifle, 1, 1.0f, WeaponMagazineCapacity);
+		Set.Catalog = NewObject<UPDItemCatalog>(GetTransientPackage());
+		FString Error;
+		Set.Catalog->Initialize({ Set.Material, Set.Rare, Set.Rifle }, Error);
+		return Set;
+	}
+
+	FPDItemInstance MakeInstance(FGameplayTag ItemId, int32 Quantity, int32 LoadedAmmo = 0)
+	{
+		FPDItemInstance Instance = FPDItemInstance::MakeNew(ItemId, Quantity);
+		Instance.LoadedAmmo = LoadedAmmo;
+		return Instance;
+	}
+
+	APDWorldItemActor* SpawnGroundItem(
+		UWorld* World,
+		const UPDItemDefinition* Definition,
+		const FPDItemInstance& Instance,
+		const FVector& Location = FVector::ZeroVector)
+	{
+		return APDWorldItemActor::SpawnFromInstance(
+			World,
+			APDWorldItemActor::StaticClass(),
+			Definition,
+			Instance,
+			FTransform(Location));
+	}
+
+	/** 바닥에 놓인(없어질 예정이 아닌) 이 종류의 아이템이다. */
+	TArray<APDWorldItemActor*> FindGroundItems(UWorld* World, FGameplayTag ItemId)
+	{
+		TArray<APDWorldItemActor*> Items;
+		for (TActorIterator<APDWorldItemActor> It(World); It; ++It)
+		{
+			if (!It->IsActorBeingDestroyed() &&
+				It->GetItemState() == EPDWorldItemState::World &&
+				It->GetItemInstance().ItemId == ItemId)
+			{
+				Items.Add(*It);
+			}
+		}
+		return Items;
+	}
+
+	/** 손 소켓과 시험용 카탈로그 인벤토리를 가진 플레이어 몸이다. */
+	ATPSCharacterBase* SpawnPicker(UWorld* World, UPDItemCatalog* Catalog, UPDInventoryComponent*& OutInventory)
+	{
+		ATPSCharacterBase* Picker = PDCharacterTestUtils::SpawnPlayerCharacter(World);
+		OutInventory = UPDInventoryComponent::FindForPawn(Picker);
+		if (!Picker || !OutInventory || !PDCharacterTestUtils::ConfigureHolderSocket(Picker))
+		{
+			return nullptr;
+		}
+		OutInventory->SetCatalogOverride(Catalog);
+		return Picker;
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDInventoryWorldItemInstanceTest,
+	"PADO.Inventory.World.ItemInstance",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDInventoryWorldItemInstanceTest::RunTest(const FString& Parameters)
+{
+	using namespace PDInventoryTests;
+	FWorldContext* WorldContext = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateTestWorld(WorldContext);
+	if (!TestNotNull(TEXT("World를 만든다."), World))
+	{
+		return false;
+	}
+	const FWorldItemSet Items = MakeWorldItemSet();
+
+	TestTrue(TEXT("Item.Id.Weapon 아래 종류는 무기다."), Items.Rifle->IsWeapon());
+	TestFalse(TEXT("재료는 무기가 아니다."), Items.Material->IsWeapon());
+
+	// 레벨에 배치하거나 정의로 초기화한 아이템은 새 ID와 가득 찬 탄창으로 시작한다.
+	APDWorldItemActor* Placed = World->SpawnActor<APDWorldItemActor>();
+	if (TestNotNull(TEXT("배치할 아이템을 스폰한다."), Placed) &&
+		TestTrue(TEXT("정의로 초기화한다."), Placed->InitializeItem(Items.Rifle)))
+	{
+		const FPDItemInstance Instance = Placed->GetItemInstance();
+		TestTrue(TEXT("새 ID가 있다."), Instance.IsSet());
+		TestTrue(TEXT("정의의 종류다."), Instance.ItemId == Items.Rifle->ItemId);
+		TestEqual(TEXT("한 개다."), Instance.Quantity, 1);
+		TestEqual(TEXT("장전 탄은 가득 찬 탄창 값이다."), Instance.LoadedAmmo, WeaponMagazineCapacity);
+	}
+
+	// 인스턴스로 만든 바닥 아이템은 ID, 수량, 장전 탄을 그대로 잇는다.
+	const FPDItemInstance MaterialStack = MakeInstance(TAG_Test_Material, 15);
+	const FVector DropLocation(100.0f, 0.0f, 0.0f);
+	APDWorldItemActor* Dropped = SpawnGroundItem(World, Items.Material, MaterialStack, DropLocation);
+	if (TestNotNull(TEXT("재료 묶음을 바닥에 만든다."), Dropped))
+	{
+		TestTrue(TEXT("재료 묶음의 인스턴스를 잇는다."), Dropped->GetItemInstance() == MaterialStack);
+		TestTrue(TEXT("지정한 위치에 놓인다."), Dropped->GetActorLocation().Equals(DropLocation));
+	}
+
+	const FPDItemInstance UsedRifle = MakeInstance(Items.Rifle->ItemId, 1, 7);
+	APDWorldItemActor* Rifle = SpawnGroundItem(World, Items.Rifle, UsedRifle, FVector(0.0f, 200.0f, 0.0f));
+	if (TestNotNull(TEXT("쓰던 무기를 바닥에 만든다."), Rifle))
+	{
+		TestEqual(TEXT("탄창은 저장된 장전 탄이다."),
+			Rifle->GetMagazineComponent()->GetCurrentMagazineAmmo(), 7);
+		TestTrue(TEXT("무기 인스턴스를 잇는다."), Rifle->GetItemInstance() == UsedRifle);
+	}
+
+	// 아래 넷 중 셋은 생성 뒤 인스턴스 적용에서 거부되어 오류 로그를 남긴다.
+	AddExpectedErrorPlain(TEXT("인스턴스로 바닥 아이템을 만들지 못했습니다"), EAutomationExpectedErrorFlags::Contains, 3);
+	TestNull(TEXT("최대 스택을 넘는 묶음은 만들지 않는다."),
+		SpawnGroundItem(World, Items.Material, MakeInstance(TAG_Test_Material, 21)));
+	TestNull(TEXT("정의와 종류가 다르면 만들지 않는다."),
+		SpawnGroundItem(World, Items.Rare, MaterialStack));
+	TestNull(TEXT("탄창보다 많은 장전 탄은 거부한다."),
+		SpawnGroundItem(World, Items.Rifle, MakeInstance(Items.Rifle->ItemId, 1, WeaponMagazineCapacity + 1)));
+	TestNull(TEXT("탄창이 없는 아이템의 장전 탄은 거부한다."),
+		SpawnGroundItem(World, Items.Material, MakeInstance(TAG_Test_Material, 1, 1)));
+	TestEqual(TEXT("만들지 못한 아이템은 바닥에 남지 않는다."),
+		FindGroundItems(World, TAG_Test_Material).Num(), 1);
+
+	PDTestWorldUtils::DestroyTestWorld(World);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDInventoryWorldPickUpTest,
+	"PADO.Inventory.World.PickUp",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDInventoryWorldPickUpTest::RunTest(const FString& Parameters)
+{
+	using namespace PDInventoryTests;
+	FWorldContext* WorldContext = nullptr;
+	// 상호작용 대상 호출은 인터페이스 이벤트라서 액터 초기화를 마친 World가 필요하다.
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(WorldContext);
+	const FWorldItemSet Items = MakeWorldItemSet();
+	UPDInventoryComponent* Inventory = nullptr;
+	ATPSCharacterBase* Picker = World ? SpawnPicker(World, Items.Catalog, Inventory) : nullptr;
+	if (!TestNotNull(TEXT("인벤토리를 가진 몸을 만든다."), Picker))
+	{
+		PDTestWorldUtils::DestroyTestWorld(World);
+		return false;
+	}
+	UPDInteractionComponent* Interaction = Picker->GetInteractionComponent();
+	UPDHeldItemComponent* HeldItems = Picker->GetHeldItemComponent();
+
+	// 무기가 아닌 아이템은 손이 비어 있어도 인벤토리로 간다.
+	const FPDItemInstance MaterialStack = MakeInstance(TAG_Test_Material, 15);
+	APDWorldItemActor* Material = SpawnGroundItem(World, Items.Material, MaterialStack);
+	TestTrue(TEXT("재료를 줍는다."), Interaction->InteractWithTarget(Material, nullptr));
+	TestNull(TEXT("재료는 손에 들지 않는다."), HeldItems->GetHeldItem());
+	TestEqual(TEXT("재료 15개가 담긴다."), Inventory->CountByItemId(TAG_Test_Material), 15);
+	TestTrue(TEXT("바닥에 있던 ID 그대로 담긴다."),
+		Inventory->GetContainer().FindByInstanceId(MaterialStack.InstanceId) != nullptr);
+	TestTrue(TEXT("주운 아이템은 바닥에서 사라진다."), Material->IsActorBeingDestroyed());
+	TestFalse(TEXT("사라지는 아이템은 다시 줍지 못한다."), Interaction->InteractWithTarget(Material, nullptr));
+
+	// 무기는 장착칸으로 간다. 손이 비어 있으면 바로 든다.
+	APDWorldItemActor* FirstRifle = SpawnGroundItem(
+		World, Items.Rifle, MakeInstance(Items.Rifle->ItemId, 1, WeaponMagazineCapacity));
+	TestTrue(TEXT("첫 무기를 줍는다."), Interaction->InteractWithTarget(FirstRifle, nullptr));
+	TestTrue(TEXT("첫 무기는 손에 든다."), HeldItems->GetHeldItem() == FirstRifle);
+	TestEqual(TEXT("장착한 무기는 인벤토리 슬롯을 쓰지 않는다."), Inventory->GetContainer().GetUsedSlotCount(), 1);
+
+	APDWorldItemActor* SecondRifle = SpawnGroundItem(World, Items.Rifle, MakeInstance(Items.Rifle->ItemId, 1, 6));
+	TestTrue(TEXT("두 번째 무기를 줍는다."), Interaction->InteractWithTarget(SecondRifle, nullptr));
+	TestTrue(TEXT("손의 무기는 그대로다."), HeldItems->GetHeldItem() == FirstRifle);
+	TestEqual(TEXT("두 번째 무기는 장착칸으로 간다."), Inventory->GetEquipment().GetUsedSlotCount(), 2);
+
+	// 장착칸이 다 차면 무기도 인벤토리로 가고 장전 탄을 그대로 갖는다.
+	const FPDItemInstance UsedRifle = MakeInstance(Items.Rifle->ItemId, 1, 5);
+	APDWorldItemActor* ThirdRifle = SpawnGroundItem(World, Items.Rifle, UsedRifle);
+	TestTrue(TEXT("세 번째 무기를 줍는다."), Interaction->InteractWithTarget(ThirdRifle, nullptr));
+	const FPDItemInstance* StoredRifle = Inventory->GetContainer().FindByInstanceId(UsedRifle.InstanceId);
+	TestTrue(TEXT("인벤토리의 무기가 장전 탄을 그대로 갖는다."), StoredRifle && StoredRifle->LoadedAmmo == 5);
+
+	// 재료 7.5kg + 무기 1kg + 희귀 재료 9kg = 17.5kg(장착칸은 빠진다). 재료 10개(5kg)는 한도를 넘는다.
+	for (int32 Count = 0; Count < 3; ++Count)
+	{
+		Inventory->ServerCreateItem(TAG_Test_Rare, 1);
+	}
+	const FPDItemInstance HeavyStack = MakeInstance(TAG_Test_Material, 10);
+	APDWorldItemActor* Heavy = SpawnGroundItem(World, Items.Material, HeavyStack);
+	const int32 RevisionBeforeHeavy = Inventory->GetRevision();
+	TestFalse(TEXT("묶음을 다 담지 못하면 줍지 않는다."), Interaction->InteractWithTarget(Heavy, nullptr));
+	TestEqual(TEXT("거절되면 인벤토리가 그대로다."), Inventory->GetRevision(), RevisionBeforeHeavy);
+	TestFalse(TEXT("거절된 아이템은 바닥에 남는다."), Heavy->IsActorBeingDestroyed());
+	TestTrue(TEXT("거절된 아이템의 수량도 그대로다."), Heavy->GetItemInstance() == HeavyStack);
+
+	// 손을 쓸 수 없으면(빈사·사망) 줍지 않는다.
+	APDWorldItemActor* Light = SpawnGroundItem(World, Items.Material, MakeInstance(TAG_Test_Material, 1));
+	UAbilitySystemComponent* AbilitySystem = Picker->GetAbilitySystemComponent();
+	FPDInteractionContextStruct Context;
+	Context.Instigator = Picker;
+	if (TestNotNull(TEXT("ASC가 있다."), AbilitySystem))
+	{
+		AbilitySystem->AddLooseGameplayTag(TAG_PD_State_HandsBlocked);
+		TestFalse(TEXT("손을 쓸 수 없으면 줍기 대상이 아니다."), IPDInteractable::Execute_CanInteract(Light, Context));
+		TestFalse(TEXT("손을 쓸 수 없으면 줍지 않는다."), Interaction->InteractWithTarget(Light, nullptr));
+		AbilitySystem->RemoveLooseGameplayTag(TAG_PD_State_HandsBlocked);
+	}
+	TestTrue(TEXT("손이 풀리면 줍는다."), Interaction->InteractWithTarget(Light, nullptr));
+	TestEqual(TEXT("같은 종류 스택에 합쳐진다."), Inventory->CountByItemId(TAG_Test_Material), 16);
+
+	// 인벤토리가 없는 몸(AI 등)은 무기가 아닌 아이템을 줍지 않는다.
+	ATPSCharacterBase* NoInventory = World->SpawnActor<ATPSCharacterBase>(FVector(0.0f, 500.0f, 0.0f), FRotator::ZeroRotator);
+	if (TestNotNull(TEXT("인벤토리가 없는 몸을 만든다."), NoInventory))
+	{
+		FPDInteractionContextStruct NoInventoryContext;
+		NoInventoryContext.Instigator = NoInventory;
+		TestFalse(TEXT("담을 곳이 없으면 줍기 대상이 아니다."),
+			IPDInteractable::Execute_CanInteract(Heavy, NoInventoryContext));
+	}
+
+	PDTestWorldUtils::DestroyTestWorld(World);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDInventoryWorldDropTest,
+	"PADO.Inventory.World.Drop",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDInventoryWorldDropTest::RunTest(const FString& Parameters)
+{
+	using namespace PDInventoryTests;
+	FWorldContext* WorldContext = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(WorldContext);
+	const FWorldItemSet Items = MakeWorldItemSet();
+	UPDInventoryComponent* Inventory = nullptr;
+	ATPSCharacterBase* Body = World ? SpawnPicker(World, Items.Catalog, Inventory) : nullptr;
+	APDPlayerController* Controller = World ? World->SpawnActor<APDPlayerController>() : nullptr;
+	UPDInventoryCommandComponent* Commands = Controller ? Controller->GetInventoryCommandComponent() : nullptr;
+	if (!TestNotNull(TEXT("인벤토리를 가진 몸을 만든다."), Body) ||
+		!TestNotNull(TEXT("명령 컴포넌트를 가진 컨트롤러를 만든다."), Commands))
+	{
+		PDTestWorldUtils::DestroyTestWorld(World);
+		return false;
+	}
+	Controller->PlayerState = Body->GetPlayerState();
+	Controller->SetPawn(Body);
+
+	const FPDItemInstance MaterialStack = MakeInstance(TAG_Test_Material, 15);
+	const FPDItemInstance UsedRifle = MakeInstance(Items.Rifle->ItemId, 1, 5);
+	Inventory->ServerAddItem(MaterialStack);
+	Inventory->ServerAddItem(UsedRifle);
+
+	// 결과 상태는 바닥 처리기를 직접 넘겨 확인한다.
+	const int32 RevisionBefore = Inventory->GetRevision();
+	const FPDInventoryCommand DropFour = MakeCommand(*Inventory, EPDInventoryCommandType::Drop, 0, INDEX_NONE, 4);
+	TestTrue(TEXT("바닥 처리기가 없으면 버리지 않는다."),
+		Inventory->ServerExecuteCommand(DropFour).Status == EPDInventoryCommandStatus::NotAllowed);
+	const FPDInventoryDropHandler Refuse = FPDInventoryDropHandler::CreateLambda(
+		[](const FPDItemInstance&) { return false; });
+	TestTrue(TEXT("바닥에 만들지 못하면 DropFailed다."),
+		Inventory->ServerExecuteCommand(DropFour, Refuse).Status == EPDInventoryCommandStatus::DropFailed);
+	TestEqual(TEXT("버리지 못하면 인벤토리가 그대로다."), Inventory->GetRevision(), RevisionBefore);
+	TestEqual(TEXT("버리지 못하면 수량이 그대로다."), Inventory->CountByItemId(TAG_Test_Material), 15);
+
+	FPDInventoryCommand StaleDrop = DropFour;
+	StaleDrop.ExpectedSourceQuantity = 14;
+	TestTrue(TEXT("본 수량과 다르면 낡은 요청이다."),
+		Inventory->ServerExecuteCommand(StaleDrop, Refuse).Status == EPDInventoryCommandStatus::Stale);
+	const FPDInventoryCommandResult DropNone = Inventory->ServerExecuteCommand(
+		MakeCommand(*Inventory, EPDInventoryCommandType::Drop, 0, INDEX_NONE, 0), Refuse);
+	TestTrue(TEXT("0개는 버리지 않는다."),
+		DropNone.Status == EPDInventoryCommandStatus::Rejected &&
+			DropNone.ContainerResult == EPDItemContainerResult::InvalidRequest);
+	const FPDInventoryCommandResult DropTooMany = Inventory->ServerExecuteCommand(
+		MakeCommand(*Inventory, EPDInventoryCommandType::Drop, 0, INDEX_NONE, 16), Refuse);
+	TestTrue(TEXT("가진 것보다 많이 버리지 않는다."),
+		DropTooMany.Status == EPDInventoryCommandStatus::Rejected &&
+			DropTooMany.ContainerResult == EPDItemContainerResult::NotEnoughQuantity);
+
+	// 명령 컴포넌트로 버리면 몸 앞 바닥에 생긴다.
+	Commands->SubmitCommand(DropFour);
+	TestEqual(TEXT("4개를 버리면 11개가 남는다."), Inventory->CountByItemId(TAG_Test_Material), 11);
+	TArray<APDWorldItemActor*> Ground = FindGroundItems(World, TAG_Test_Material);
+	if (TestEqual(TEXT("바닥에 묶음이 하나 생긴다."), Ground.Num(), 1))
+	{
+		const FPDItemInstance Part = Ground[0]->GetItemInstance();
+		TestEqual(TEXT("버린 수량이다."), Part.Quantity, 4);
+		TestTrue(TEXT("일부를 버리면 새 ID다."), Part.InstanceId != MaterialStack.InstanceId);
+		const FVector Offset = Ground[0]->GetActorLocation() - Body->GetActorLocation();
+		TestTrue(TEXT("몸 앞에 놓인다."), FVector::DotProduct(Offset, Body->GetActorForwardVector()) > 0.0f);
+		Ground[0]->Destroy();
+	}
+
+	Commands->SubmitCommand(MakeCommand(*Inventory, EPDInventoryCommandType::Drop, 0, INDEX_NONE, 11));
+	TestNull(TEXT("전부 버리면 슬롯이 빈다."), Inventory->GetContainer().FindBySlot(0));
+	Ground = FindGroundItems(World, TAG_Test_Material);
+	APDWorldItemActor* Whole = Ground.Num() == 1 ? Ground[0] : nullptr;
+	TestTrue(TEXT("전부 버리면 원래 ID를 잇는다."),
+		Whole && Whole->GetItemInstance().InstanceId == MaterialStack.InstanceId &&
+			Whole->GetItemInstance().Quantity == 11);
+
+	// 무기는 장전 탄을 그대로 갖고 나오고, 다시 들어도 그대로다.
+	Commands->SubmitCommand(MakeCommand(*Inventory, EPDInventoryCommandType::Drop, 1, INDEX_NONE, 1));
+	TArray<APDWorldItemActor*> Rifles = FindGroundItems(World, Items.Rifle->ItemId);
+	if (TestEqual(TEXT("무기가 바닥에 나온다."), Rifles.Num(), 1))
+	{
+		TestTrue(TEXT("무기는 원래 ID다."), Rifles[0]->GetItemInstance().InstanceId == UsedRifle.InstanceId);
+		TestEqual(TEXT("바닥의 무기가 장전 탄을 갖는다."), Rifles[0]->GetItemInstance().LoadedAmmo, 5);
+		TestTrue(TEXT("버린 무기를 손에 든다."), Body->GetHeldItemComponent()->TryPickUp(Rifles[0]));
+		TestEqual(TEXT("손에 든 무기도 장전 탄이 그대로다."),
+			Rifles[0]->GetMagazineComponent()->GetCurrentMagazineAmmo(), 5);
+	}
+
+	// 다시 주우면 같은 ID로 돌아온다.
+	if (Whole)
+	{
+		TestTrue(TEXT("버린 재료를 다시 줍는다."),
+			Body->GetInteractionComponent()->InteractWithTarget(Whole, nullptr));
+		TestTrue(TEXT("다시 주운 재료는 같은 ID다."),
+			Inventory->GetContainer().FindByInstanceId(MaterialStack.InstanceId) != nullptr);
+	}
+
+	// 손을 쓸 수 없거나 몸이 없으면 버리지 않는다.
+	const int32 SlotOfMaterial = 0;
+	UAbilitySystemComponent* AbilitySystem = Body->GetAbilitySystemComponent();
+	if (TestNotNull(TEXT("ASC가 있다."), AbilitySystem) &&
+		TestNotNull(TEXT("재료가 첫 슬롯에 있다."), Inventory->GetContainer().FindBySlot(SlotOfMaterial)))
+	{
+		const FPDInventoryCommand DropOne =
+			MakeCommand(*Inventory, EPDInventoryCommandType::Drop, SlotOfMaterial, INDEX_NONE, 1);
+		const int32 RevisionBeforeBlocked = Inventory->GetRevision();
+		AbilitySystem->AddLooseGameplayTag(TAG_PD_State_HandsBlocked);
+		Commands->SubmitCommand(DropOne);
+		AbilitySystem->RemoveLooseGameplayTag(TAG_PD_State_HandsBlocked);
+		TestEqual(TEXT("손을 쓸 수 없으면 버리지 않는다."), Inventory->GetRevision(), RevisionBeforeBlocked);
+
+		Controller->SetPawn(nullptr);
+		Commands->SubmitCommand(DropOne);
+		TestEqual(TEXT("몸이 없으면 버리지 않는다."), Inventory->GetRevision(), RevisionBeforeBlocked);
+		TestEqual(TEXT("버리지 못한 아이템은 바닥에 생기지 않는다."),
+			FindGroundItems(World, TAG_Test_Material).Num(), 0);
+	}
+
+	PDTestWorldUtils::DestroyTestWorld(World);
+	return true;
+}
+
+namespace PDInventoryTests
+{
+	/** 장착칸이 걸린 요청이다. 원본·대상이 어느 쪽(인벤토리·장착칸)인지는 종류가 정한다. */
+	FPDInventoryCommand MakeEquipmentCommand(
+		const UPDInventoryComponent& Inventory,
+		EPDInventoryCommandType Type,
+		int32 SourceSlot,
+		int32 TargetSlot = INDEX_NONE)
+	{
+		const bool bSourceIsEquipment = Type != EPDInventoryCommandType::Equip;
+		const bool bTargetIsEquipment =
+			Type == EPDInventoryCommandType::Equip || Type == EPDInventoryCommandType::MoveEquipment;
+		const FPDItemContainer& SourceContainer = bSourceIsEquipment ? Inventory.GetEquipment() : Inventory.GetContainer();
+		const FPDItemContainer& TargetContainer = bTargetIsEquipment ? Inventory.GetEquipment() : Inventory.GetContainer();
+
+		FPDInventoryCommand Command;
+		Command.Type = Type;
+		Command.SourceSlot = SourceSlot;
+		Command.TargetSlot = TargetSlot;
+		if (const FPDItemInstance* Source = SourceContainer.FindBySlot(SourceSlot))
+		{
+			Command.ExpectedSourceId = Source->InstanceId;
+			Command.ExpectedSourceQuantity = Source->Quantity;
+		}
+		if (const FPDItemInstance* Target = TargetContainer.FindBySlot(TargetSlot))
+		{
+			Command.ExpectedTargetId = Target->InstanceId;
+		}
+		return Command;
+	}
+
+	/** 손에 든 무기의 인스턴스 ID다. 빈손이면 무효다. */
+	FGuid HeldInstanceId(const UPDHeldItemComponent& Hand)
+	{
+		const APDWorldItemActor* Held = Hand.GetHeldItem();
+		return Held ? Held->GetItemInstance().InstanceId : FGuid();
+	}
+
+	int32 EquippedAmmo(const UPDInventoryComponent& Inventory, int32 EquipmentSlot)
+	{
+		const FPDItemInstance* Item = Inventory.GetEquipment().FindBySlot(EquipmentSlot);
+		return Item ? Item->LoadedAmmo : INDEX_NONE;
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDInventoryEquipmentPickUpAndSelectTest,
+	"PADO.Inventory.Equipment.PickUpAndSelect",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDInventoryEquipmentPickUpAndSelectTest::RunTest(const FString& Parameters)
+{
+	using namespace PDInventoryTests;
+	FWorldContext* WorldContext = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(WorldContext);
+	const FWorldItemSet Items = MakeWorldItemSet();
+	UPDInventoryComponent* Inventory = nullptr;
+	ATPSCharacterBase* Body = World ? SpawnPicker(World, Items.Catalog, Inventory) : nullptr;
+	if (!TestNotNull(TEXT("인벤토리를 가진 몸을 만든다."), Body))
+	{
+		PDTestWorldUtils::DestroyTestWorld(World);
+		return false;
+	}
+	UPDInteractionComponent* Interaction = Body->GetInteractionComponent();
+	UPDHeldItemComponent* Hand = Body->GetHeldItemComponent();
+	const FGameplayTag RifleId = Items.Rifle->ItemId;
+
+	// 빈손이면 첫 무기는 첫 장착칸에 들어가고 바닥의 액터를 그대로 든다.
+	const FPDItemInstance First = MakeInstance(RifleId, 1, 7);
+	APDWorldItemActor* FirstActor = SpawnGroundItem(World, Items.Rifle, First);
+	TestTrue(TEXT("첫 무기를 줍는다."), Interaction->InteractWithTarget(FirstActor, nullptr));
+	TestTrue(TEXT("바닥의 액터를 그대로 든다."), Hand->GetHeldItem() == FirstActor);
+	TestEqual(TEXT("첫 장착칸을 고른다."), Inventory->GetSelectedEquipmentSlot(), 0);
+	TestTrue(TEXT("첫 장착칸에 같은 ID로 들어간다."),
+		Inventory->GetEquipment().FindBySlot(0) && Inventory->GetEquipment().FindBySlot(0)->InstanceId == First.InstanceId);
+	TestEqual(TEXT("장착칸은 인벤토리 슬롯을 쓰지 않는다."), Inventory->GetContainer().GetUsedSlotCount(), 0);
+	TestEqual(TEXT("장착칸은 무게에서 빠진다."), Inventory->GetTotalWeight(), 0.0f, 0.001f);
+
+	// 손이 차 있으면 다음 무기는 빈 장착칸에 들어가고 손은 그대로다.
+	const FPDItemInstance Second = MakeInstance(RifleId, 1, 3);
+	APDWorldItemActor* SecondActor = SpawnGroundItem(World, Items.Rifle, Second);
+	TestTrue(TEXT("두 번째 무기를 줍는다."), Interaction->InteractWithTarget(SecondActor, nullptr));
+	TestTrue(TEXT("손의 무기는 그대로다."), Hand->GetHeldItem() == FirstActor);
+	TestTrue(TEXT("두 번째 무기는 바닥에서 사라진다."), SecondActor->IsActorBeingDestroyed());
+	TestTrue(TEXT("두 번째 장착칸에 들어간다."),
+		Inventory->GetEquipment().FindBySlot(1) && Inventory->GetEquipment().FindBySlot(1)->InstanceId == Second.InstanceId);
+	TestEqual(TEXT("선택은 그대로다."), Inventory->GetSelectedEquipmentSlot(), 0);
+
+	// 손에 든 무기의 탄 변화가 장착칸에 바로 적힌다.
+	UPDWeaponMagazineComponent* FirstMagazine = FirstActor->GetMagazineComponent();
+	if (TestNotNull(TEXT("첫 무기에 탄창이 있다."), FirstMagazine))
+	{
+		FirstMagazine->TryConsumeRound();
+		FirstMagazine->TryConsumeRound();
+	}
+	TestEqual(TEXT("쏜 만큼 장착칸의 장전 탄이 준다."), EquippedAmmo(*Inventory, 0), 5);
+
+	// 두 번째 칸을 고르면 첫 무기를 넣고(액터를 없애고) 두 번째 무기를 만들어 든다.
+	TestTrue(TEXT("두 번째 칸을 고른다."), Inventory->ServerSelectEquipmentSlot(1));
+	TestTrue(TEXT("두 번째 무기를 든다."), HeldInstanceId(*Hand) == Second.InstanceId);
+	TestTrue(TEXT("넣은 무기의 액터는 없어진다."), FirstActor->IsActorBeingDestroyed());
+	TestEqual(TEXT("넣은 무기는 장전 탄을 장착칸에 남긴다."), EquippedAmmo(*Inventory, 0), 5);
+	const APDWorldItemActor* SecondHeld = Hand->GetHeldItem();
+	TestEqual(TEXT("꺼낸 무기는 저장된 장전 탄을 갖는다."),
+		SecondHeld && SecondHeld->GetMagazineComponent() ? SecondHeld->GetMagazineComponent()->GetCurrentMagazineAmmo() : -1, 3);
+
+	// 이미 든 칸은 아무것도 바꾸지 않는다.
+	TestFalse(TEXT("같은 칸을 다시 고르면 아무것도 하지 않는다."), Inventory->ServerSelectEquipmentSlot(1));
+	TestTrue(TEXT("손의 무기도 그대로다."), Hand->GetHeldItem() == SecondHeld);
+
+	// 첫 칸으로 돌아오면 남긴 장전 탄 그대로다.
+	TestTrue(TEXT("첫 칸으로 돌아온다."), Inventory->ServerSelectEquipmentSlot(0));
+	APDWorldItemActor* FirstAgain = Hand->GetHeldItem();
+	TestTrue(TEXT("첫 무기를 다시 든다."), HeldInstanceId(*Hand) == First.InstanceId);
+	TestEqual(TEXT("다시 든 무기는 남긴 장전 탄이다."),
+		FirstAgain && FirstAgain->GetMagazineComponent() ? FirstAgain->GetMagazineComponent()->GetCurrentMagazineAmmo() : -1, 5);
+
+	// 손을 쓸 수 없으면(빈사·사망) 바꾸지 않는다.
+	UAbilitySystemComponent* AbilitySystem = Body->GetAbilitySystemComponent();
+	if (TestNotNull(TEXT("ASC가 있다."), AbilitySystem))
+	{
+		AbilitySystem->AddLooseGameplayTag(TAG_PD_State_HandsBlocked);
+		TestFalse(TEXT("손을 쓸 수 없으면 바꾸지 않는다."), Inventory->ServerSelectEquipmentSlot(1));
+		AbilitySystem->RemoveLooseGameplayTag(TAG_PD_State_HandsBlocked);
+	}
+
+	// 손의 무기를 내려놓으면 장착칸에서 빠지고 무기는 바닥에 장전 탄을 갖고 놓인다.
+	TestTrue(TEXT("손의 무기를 내려놓는다."), Hand->DropHeldItemUsingSettings(FVector::ZeroVector));
+	TestNull(TEXT("내려놓은 무기는 장착칸에서 빠진다."), Inventory->GetEquipment().FindBySlot(0));
+	TestEqual(TEXT("선택이 풀린다."), Inventory->GetSelectedEquipmentSlot(), static_cast<int32>(INDEX_NONE));
+	TestTrue(TEXT("바닥의 무기가 장전 탄을 갖는다."),
+		FirstAgain && FirstAgain->GetItemState() == EPDWorldItemState::World &&
+			FirstAgain->GetItemInstance().LoadedAmmo == 5);
+	TestFalse(TEXT("빈 칸은 고를 수 없다."), Inventory->ServerSelectEquipmentSlot(0));
+
+	// 다시 주우면 빈 첫 칸에 들어가고, 손이 비어 있으므로 바로 든다.
+	TestTrue(TEXT("내려놓은 무기를 다시 줍는다."), Interaction->InteractWithTarget(FirstAgain, nullptr));
+	TestTrue(TEXT("다시 주운 무기를 든다."), Hand->GetHeldItem() == FirstAgain);
+	TestEqual(TEXT("빈 첫 칸을 고른다."), Inventory->GetSelectedEquipmentSlot(), 0);
+
+	PDTestWorldUtils::DestroyTestWorld(World);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDInventoryEquipmentCommandsTest,
+	"PADO.Inventory.Equipment.Commands",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDInventoryEquipmentCommandsTest::RunTest(const FString& Parameters)
+{
+	using namespace PDInventoryTests;
+	FWorldContext* WorldContext = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(WorldContext);
+	const FWorldItemSet Items = MakeWorldItemSet();
+	UPDInventoryComponent* Inventory = nullptr;
+	ATPSCharacterBase* Body = World ? SpawnPicker(World, Items.Catalog, Inventory) : nullptr;
+	if (!TestNotNull(TEXT("인벤토리를 가진 몸을 만든다."), Body))
+	{
+		PDTestWorldUtils::DestroyTestWorld(World);
+		return false;
+	}
+	UPDHeldItemComponent* Hand = Body->GetHeldItemComponent();
+	const FGameplayTag RifleId = Items.Rifle->ItemId;
+	const FPDInventoryDropHandler DropToGround = FPDInventoryDropHandler::CreateLambda(
+		[World, &Items](const FPDItemInstance& Item)
+		{
+			return SpawnGroundItem(World, Items.Rifle, Item, FVector(300.0f, 0.0f, 0.0f)) != nullptr;
+		});
+	auto Execute = [Inventory, &DropToGround](const FPDInventoryCommand& Command)
+	{
+		return Inventory->ServerExecuteCommand(Command, DropToGround);
+	};
+
+	const FPDItemInstance RifleC = MakeInstance(RifleId, 1, 9);
+	Inventory->ServerAddItem(RifleC);
+	Inventory->ServerAddItem(MakeInstance(TAG_Test_Material, 5));
+
+	// 무기가 아니면 장착칸에 넣지 않는다.
+	const FPDInventoryCommandResult NotWeapon =
+		Execute(MakeEquipmentCommand(*Inventory, EPDInventoryCommandType::Equip, 1, 0));
+	TestTrue(TEXT("무기가 아니면 장착을 거부한다."),
+		NotWeapon.Status == EPDInventoryCommandStatus::Rejected &&
+			NotWeapon.ContainerResult == EPDItemContainerResult::InvalidRequest);
+
+	// 빈손이면 장착한 무기를 바로 든다.
+	TestTrue(TEXT("인벤토리의 무기를 첫 칸에 장착한다."),
+		Execute(MakeEquipmentCommand(*Inventory, EPDInventoryCommandType::Equip, 0, 0)).Status ==
+			EPDInventoryCommandStatus::Applied);
+	TestNull(TEXT("인벤토리 슬롯이 빈다."), Inventory->GetContainer().FindBySlot(0));
+	TestEqual(TEXT("빈손이면 장착한 칸을 고른다."), Inventory->GetSelectedEquipmentSlot(), 0);
+	TestTrue(TEXT("장착한 무기를 든다."), HeldInstanceId(*Hand) == RifleC.InstanceId);
+	APDWorldItemActor* HeldC = Hand->GetHeldItem();
+	if (TestNotNull(TEXT("손에 무기가 있다."), HeldC))
+	{
+		TestEqual(TEXT("든 무기는 저장된 장전 탄이다."), HeldC->GetMagazineComponent()->GetCurrentMagazineAmmo(), 9);
+		HeldC->GetMagazineComponent()->TryConsumeRound();
+	}
+
+	// 손에 든 칸에 다른 무기를 넣으면 맞바꾸고, 새 무기를 손에 든다.
+	const FPDItemInstance RifleD = MakeInstance(RifleId, 1, 2);
+	Inventory->ServerAddItem(RifleD);
+	int32 SlotOfD = INDEX_NONE;
+	Inventory->GetContainer().FindByInstanceId(RifleD.InstanceId, &SlotOfD);
+	FPDInventoryCommand WrongTarget = MakeEquipmentCommand(*Inventory, EPDInventoryCommandType::Equip, SlotOfD, 0);
+	WrongTarget.ExpectedTargetId.Invalidate();
+	TestTrue(TEXT("빈 칸이라고 본 장착칸이 차 있으면 낡은 요청이다."),
+		Execute(WrongTarget).Status == EPDInventoryCommandStatus::Stale);
+	TestTrue(TEXT("손에 든 칸에 다른 무기를 넣는다."),
+		Execute(MakeEquipmentCommand(*Inventory, EPDInventoryCommandType::Equip, SlotOfD, 0)).Status ==
+			EPDInventoryCommandStatus::Applied);
+	TestTrue(TEXT("새 무기를 든다."), HeldInstanceId(*Hand) == RifleD.InstanceId);
+	TestTrue(TEXT("빠진 무기의 액터는 없어진다."), HeldC && HeldC->IsActorBeingDestroyed());
+	const FPDItemInstance* ReturnedC = Inventory->GetContainer().FindByInstanceId(RifleC.InstanceId);
+	TestTrue(TEXT("빠진 무기는 비게 된 인벤토리 슬롯으로 가고 쏜 뒤의 장전 탄을 갖는다."),
+		ReturnedC && ReturnedC->LoadedAmmo == 8 && Inventory->GetContainer().FindBySlot(SlotOfD) == ReturnedC);
+
+	// 장착칸끼리 옮기면 선택이 무기를 따라가고 손은 그대로다.
+	const APDWorldItemActor* HeldD = Hand->GetHeldItem();
+	TestTrue(TEXT("첫 칸의 무기를 두 번째 칸으로 옮긴다."),
+		Execute(MakeEquipmentCommand(*Inventory, EPDInventoryCommandType::MoveEquipment, 0, 1)).Status ==
+			EPDInventoryCommandStatus::Applied);
+	TestEqual(TEXT("선택이 무기를 따라간다."), Inventory->GetSelectedEquipmentSlot(), 1);
+	TestTrue(TEXT("손의 무기는 그대로다."), Hand->GetHeldItem() == HeldD);
+
+	// 손에 든 무기를 해제하면 인벤토리로 가고 손이 빈다.
+	TestTrue(TEXT("손에 든 무기를 해제한다."),
+		Execute(MakeEquipmentCommand(*Inventory, EPDInventoryCommandType::Unequip, 1)).Status ==
+			EPDInventoryCommandStatus::Applied);
+	TestNull(TEXT("손이 빈다."), Hand->GetHeldItem());
+	TestEqual(TEXT("선택이 풀린다."), Inventory->GetSelectedEquipmentSlot(), static_cast<int32>(INDEX_NONE));
+	const FPDItemInstance* ReturnedD = Inventory->GetContainer().FindByInstanceId(RifleD.InstanceId);
+	TestTrue(TEXT("해제한 무기가 인벤토리에 장전 탄을 갖고 있다."), ReturnedD && ReturnedD->LoadedAmmo == 2);
+
+	// 다시 C를 장착해 든다. 인벤토리를 20kg로 채우면 해제를 거절하고 장착을 유지한다.
+	int32 SlotOfC = INDEX_NONE;
+	Inventory->GetContainer().FindByInstanceId(RifleC.InstanceId, &SlotOfC);
+	Execute(MakeEquipmentCommand(*Inventory, EPDInventoryCommandType::Equip, SlotOfC, 0));
+	for (int32 Count = 0; Count < 5; ++Count)
+	{
+		Inventory->ServerCreateItem(TAG_Test_Rare, 1);
+	}
+	Inventory->ServerCreateItem(TAG_Test_Material, 3);
+	TestEqual(TEXT("인벤토리가 20kg다."), Inventory->GetTotalWeight(), 20.0f, 0.001f);
+	const FPDInventoryCommandResult OverWeight =
+		Execute(MakeEquipmentCommand(*Inventory, EPDInventoryCommandType::Unequip, 0));
+	TestTrue(TEXT("무게가 넘으면 해제를 거절한다."),
+		OverWeight.Status == EPDInventoryCommandStatus::Rejected &&
+			OverWeight.ContainerResult == EPDItemContainerResult::OverWeight);
+	TestTrue(TEXT("거절되면 장착과 손을 유지한다."),
+		Inventory->GetSelectedEquipmentSlot() == 0 && HeldInstanceId(*Hand) == RifleC.InstanceId);
+
+	// 손에 들지 않은 칸의 무기를 버리면 바닥에 생긴다.
+	int32 SlotOfDAgain = INDEX_NONE;
+	Inventory->GetContainer().FindByInstanceId(RifleD.InstanceId, &SlotOfDAgain);
+	TestTrue(TEXT("D를 두 번째 칸에 장착한다."),
+		Execute(MakeEquipmentCommand(*Inventory, EPDInventoryCommandType::Equip, SlotOfDAgain, 1)).Status ==
+			EPDInventoryCommandStatus::Applied);
+	TestEqual(TEXT("손이 차 있으면 선택은 그대로다."), Inventory->GetSelectedEquipmentSlot(), 0);
+	TestTrue(TEXT("손에 들지 않은 장착 무기를 버린다."),
+		Execute(MakeEquipmentCommand(*Inventory, EPDInventoryCommandType::DropEquipment, 1)).Status ==
+			EPDInventoryCommandStatus::Applied);
+	TestNull(TEXT("버린 칸이 빈다."), Inventory->GetEquipment().FindBySlot(1));
+	const TArray<APDWorldItemActor*> DroppedRifles = FindGroundItems(World, RifleId);
+	TestTrue(TEXT("버린 무기가 장전 탄을 갖고 바닥에 있다."),
+		DroppedRifles.ContainsByPredicate([&RifleD](const APDWorldItemActor* Item)
+		{
+			return Item->GetItemInstance().InstanceId == RifleD.InstanceId && Item->GetItemInstance().LoadedAmmo == 2;
+		}));
+
+	// 손에 든 칸을 버리면 손에서 내려놓는다.
+	APDWorldItemActor* HeldCAgain = Hand->GetHeldItem();
+	TestTrue(TEXT("손에 든 장착 무기를 버린다."),
+		Execute(MakeEquipmentCommand(*Inventory, EPDInventoryCommandType::DropEquipment, 0)).Status ==
+			EPDInventoryCommandStatus::Applied);
+	TestNull(TEXT("손이 빈다."), Hand->GetHeldItem());
+	TestTrue(TEXT("장착칸이 빈다."), Inventory->GetEquipment().IsEmpty());
+	TestTrue(TEXT("든 무기가 그대로 바닥에 놓인다."),
+		HeldCAgain && HeldCAgain->GetItemState() == EPDWorldItemState::World &&
+			HeldCAgain->GetItemInstance().InstanceId == RifleC.InstanceId);
+
+	// 명령 컴포넌트를 거치면 손을 쓸 수 없을 때 장착칸을 조작하지 않는다.
+	APDPlayerController* Controller = World->SpawnActor<APDPlayerController>();
+	UPDInventoryCommandComponent* Commands = Controller ? Controller->GetInventoryCommandComponent() : nullptr;
+	UAbilitySystemComponent* AbilitySystem = Body->GetAbilitySystemComponent();
+	if (TestNotNull(TEXT("명령 컴포넌트가 있다."), Commands) && TestNotNull(TEXT("ASC가 있다."), AbilitySystem))
+	{
+		Controller->PlayerState = Body->GetPlayerState();
+		Controller->SetPawn(Body);
+		Inventory->ServerAddItem(MakeInstance(RifleId, 1, 1));
+		int32 SlotOfNew = INDEX_NONE;
+		for (const FPDItemContainerEntry& Entry : Inventory->GetEntries())
+		{
+			if (Entry.Item.ItemId == RifleId)
+			{
+				SlotOfNew = Entry.SlotIndex;
+			}
+		}
+		const int32 RevisionBefore = Inventory->GetRevision();
+		AbilitySystem->AddLooseGameplayTag(TAG_PD_State_HandsBlocked);
+		Commands->SubmitCommand(MakeEquipmentCommand(*Inventory, EPDInventoryCommandType::Equip, SlotOfNew, 0));
+		AbilitySystem->RemoveLooseGameplayTag(TAG_PD_State_HandsBlocked);
+		TestEqual(TEXT("손을 쓸 수 없으면 장착하지 않는다."), Inventory->GetRevision(), RevisionBefore);
+
+		Commands->SelectEquipmentSlot(1);
+		TestNull(TEXT("빈 칸 선택은 손을 바꾸지 않는다."), Hand->GetHeldItem());
+	}
+
+	PDTestWorldUtils::DestroyTestWorld(World);
+	return true;
+}
+
+namespace PDInventoryTests
+{
+	UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_Test_Caliber_Rifle, "Test.Caliber.Rifle");
+	UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_Test_Caliber_Other, "Test.Caliber.Other");
+	UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_Test_AmmoBasic, "Test.Item.AmmoBasic");
+	UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_Test_AmmoAdvanced, "Test.Item.AmmoAdvanced");
+	UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_Test_AmmoOther, "Test.Item.AmmoOther");
+
+	/** 탄 정의다. 60발 스택, 0.01kg(기획 시험값). */
+	UPDItemDefinition* MakeAmmoDefinition(FGameplayTag ItemId, FGameplayTag Caliber, int32 SelectionOrder)
+	{
+		UPDItemDefinition* Definition = MakeDefinition(ItemId, 60, 0.01f);
+		UPDItemAmmoTrait* Ammo = NewObject<UPDItemAmmoTrait>(Definition);
+		Ammo->Caliber = Caliber;
+		Ammo->SelectionOrder = SelectionOrder;
+		Definition->Traits.Add(Ammo);
+		return Definition;
+	}
+
+	/** 소총 규격 탄을 쓰는 12발 무기다. 처음부터 찬 탄창은 기본탄이다. */
+	UPDItemDefinition* MakeCaliberRifle(FGameplayTag StartingAmmo = TAG_Test_AmmoBasic)
+	{
+		UPDItemDefinition* Rifle = MakeDefinition(TAG_PD_Item_Id_Weapon_AssaultRifle, 1, 1.0f, WeaponMagazineCapacity);
+		UPDItemMagazineTrait* Magazine = const_cast<UPDItemMagazineTrait*>(Rifle->FindTrait<UPDItemMagazineTrait>());
+		Magazine->Caliber = TAG_Test_Caliber_Rifle;
+		Magazine->StartingAmmoItemId = StartingAmmo;
+		return Rifle;
+	}
+
+	struct FAmmoItemSet
+	{
+		UPDItemDefinition* Rifle = nullptr;
+		UPDItemDefinition* Basic = nullptr;
+		UPDItemDefinition* Advanced = nullptr;
+		UPDItemDefinition* Other = nullptr;
+		UPDItemDefinition* Rare = nullptr;
+		UPDItemCatalog* Catalog = nullptr;
+	};
+
+	FAmmoItemSet MakeAmmoItemSet()
+	{
+		FAmmoItemSet Set;
+		Set.Rifle = MakeCaliberRifle();
+		Set.Basic = MakeAmmoDefinition(TAG_Test_AmmoBasic, TAG_Test_Caliber_Rifle, 0);
+		Set.Advanced = MakeAmmoDefinition(TAG_Test_AmmoAdvanced, TAG_Test_Caliber_Rifle, 1);
+		Set.Other = MakeAmmoDefinition(TAG_Test_AmmoOther, TAG_Test_Caliber_Other, 0);
+		Set.Rare = MakeDefinition(TAG_Test_Rare, 1, 3.0f);
+		Set.Catalog = NewObject<UPDItemCatalog>(GetTransientPackage());
+		FString Error;
+		Set.Catalog->Initialize({ Set.Rifle, Set.Basic, Set.Advanced, Set.Other, Set.Rare }, Error);
+		return Set;
+	}
+
+	FPDItemInstance MakeLoadedRifle(int32 LoadedAmmo, FGameplayTag LoadedAmmoItemId)
+	{
+		FPDItemInstance Rifle = FPDItemInstance::MakeNew(TAG_PD_Item_Id_Weapon_AssaultRifle, 1);
+		Rifle.LoadedAmmo = LoadedAmmo;
+		Rifle.LoadedAmmoItemId = LoadedAmmoItemId;
+		return Rifle;
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDInventoryAmmoCatalogTest,
+	"PADO.Inventory.Ammo.Catalog",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDInventoryAmmoCatalogTest::RunTest(const FString& Parameters)
+{
+	using namespace PDInventoryTests;
+	const FAmmoItemSet Items = MakeAmmoItemSet();
+	TestTrue(TEXT("탄과 규격 무기로 카탈로그를 만든다."), Items.Catalog->IsInitialized());
+
+	FString Error;
+	UPDItemCatalog* WrongStart = NewObject<UPDItemCatalog>(GetTransientPackage());
+	TestFalse(TEXT("시작 탄종이 다른 규격이면 카탈로그를 만들지 않는다."),
+		WrongStart->Initialize({ MakeCaliberRifle(TAG_Test_AmmoOther), Items.Other }, Error));
+	UPDItemCatalog* MissingStart = NewObject<UPDItemCatalog>(GetTransientPackage());
+	TestFalse(TEXT("시작 탄종이 목록에 없으면 카탈로그를 만들지 않는다."),
+		MissingStart->Initialize({ MakeCaliberRifle() }, Error));
+	UPDItemDefinition* NoStart = MakeCaliberRifle(FGameplayTag());
+	TestFalse(TEXT("규격이 있는데 시작 탄종이 없으면 정의가 유효하지 않다."), NoStart->Validate(Error));
+
+	TestTrue(TEXT("빈 탄창은 마지막 탄종을 기억할 수 있다."),
+		Items.Catalog->ValidateInstance(MakeLoadedRifle(0, TAG_Test_AmmoAdvanced), Error));
+	TestTrue(TEXT("한 번도 장전하지 않은 무기는 탄종이 없다."),
+		Items.Catalog->ValidateInstance(MakeLoadedRifle(0, FGameplayTag()), Error));
+	TestFalse(TEXT("탄이 있으면 탄종도 있어야 한다."),
+		Items.Catalog->ValidateInstance(MakeLoadedRifle(5, FGameplayTag()), Error));
+	TestFalse(TEXT("다른 규격 탄종은 거부한다."),
+		Items.Catalog->ValidateInstance(MakeLoadedRifle(5, TAG_Test_AmmoOther), Error));
+
+	const UPDItemMagazineTrait* Magazine = Items.Rifle->FindTrait<UPDItemMagazineTrait>();
+	const TArray<const UPDItemDefinition*> RifleAmmo = Items.Catalog->FindAmmoFor(*Magazine);
+	TestTrue(TEXT("같은 규격 탄만 고르는 순서대로 찾는다."),
+		RifleAmmo.Num() == 2 && RifleAmmo[0] == Items.Basic && RifleAmmo[1] == Items.Advanced);
+
+	// 들어가는 만큼만 넣는다. 같은 종류 스택부터 채우고 빈 슬롯이 없으면 멈춘다.
+	FPDItemContainer Small(2, FPDItemContainer::UnlimitedWeight);
+	Small.TryAddAll(FPDItemInstance::MakeNew(TAG_Test_AmmoBasic, 58), *Items.Catalog);
+	Small.TryAddAll(FPDItemInstance::MakeNew(TAG_Test_Rare, 1), *Items.Catalog);
+	TestEqual(TEXT("스택에 남은 2발만 들어간다."), Small.AddUpTo(TAG_Test_AmmoBasic, 5, *Items.Catalog), 2);
+	TestEqual(TEXT("스택이 가득 찬다."), Small.CountByItemId(TAG_Test_AmmoBasic), 60);
+	FPDItemContainer Light(4, 0.05f);
+	TestEqual(TEXT("무게가 허락하는 만큼만 들어간다."), Light.AddUpTo(TAG_Test_AmmoBasic, 9, *Items.Catalog), 5);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDInventoryAmmoReloadTest,
+	"PADO.Inventory.Ammo.Reload",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDInventoryAmmoReloadTest::RunTest(const FString& Parameters)
+{
+	using namespace PDInventoryTests;
+	FWorldContext* WorldContext = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(WorldContext);
+	const FAmmoItemSet Items = MakeAmmoItemSet();
+	UPDInventoryComponent* Inventory = nullptr;
+	ATPSCharacterBase* Body = World ? SpawnPicker(World, Items.Catalog, Inventory) : nullptr;
+	if (!TestNotNull(TEXT("인벤토리를 가진 몸을 만든다."), Body))
+	{
+		PDTestWorldUtils::DestroyTestWorld(World);
+		return false;
+	}
+	UPDHeldItemComponent* Hand = Body->GetHeldItemComponent();
+
+	// 한 번도 장전하지 않은 무기를 줍는다.
+	APDWorldItemActor* Rifle = SpawnGroundItem(World, Items.Rifle, MakeLoadedRifle(0, FGameplayTag()));
+	TestTrue(TEXT("빈 무기를 줍는다."), Body->GetInteractionComponent()->InteractWithTarget(Rifle, nullptr));
+	UPDWeaponMagazineComponent* Magazine = Rifle ? Rifle->GetMagazineComponent() : nullptr;
+	if (!TestNotNull(TEXT("손의 무기에 탄창이 있다."), Magazine))
+	{
+		PDTestWorldUtils::DestroyTestWorld(World);
+		return false;
+	}
+	TestFalse(TEXT("인벤토리에 탄이 없으면 재장전하지 않는다."), Magazine->TryStartReload());
+
+	Inventory->ServerAddItem(FPDItemInstance::MakeNew(TAG_Test_AmmoBasic, 20));
+	Inventory->ServerAddItem(FPDItemInstance::MakeNew(TAG_Test_AmmoAdvanced, 5));
+	Inventory->ServerAddItem(FPDItemInstance::MakeNew(TAG_Test_AmmoOther, 10));
+	const TArray<FPDAmmoChoice> Choices = Inventory->GetAmmoChoices(Items.Rifle);
+	TestTrue(TEXT("탄종 목록은 맞는 규격의 가진 탄만 순서대로 보여 준다."),
+		Choices.Num() == 2 && Choices[0].ItemId == TAG_Test_AmmoBasic && Choices[0].Count == 20 &&
+			Choices[1].ItemId == TAG_Test_AmmoAdvanced && Choices[1].Count == 5);
+
+	// 한 번도 장전하지 않은 무기는 기본탄부터 넣는다.
+	TestTrue(TEXT("빈 무기를 재장전한다."), Magazine->TryStartReload());
+	TestEqual(TEXT("탄창이 찬다."), Magazine->GetCurrentMagazineAmmo(), WeaponMagazineCapacity);
+	TestTrue(TEXT("기본탄이 들어간다."), Magazine->GetLoadedAmmoItemId() == TAG_Test_AmmoBasic);
+	TestEqual(TEXT("넣은 만큼 인벤토리에서 빠진다."), Inventory->CountByItemId(TAG_Test_AmmoBasic), 8);
+	const FPDItemInstance* Equipped = Inventory->GetEquipment().FindBySlot(0);
+	TestTrue(TEXT("장착칸에도 탄 수와 탄종이 적힌다."),
+		Equipped && Equipped->LoadedAmmo == WeaponMagazineCapacity && Equipped->LoadedAmmoItemId == TAG_Test_AmmoBasic);
+	TestFalse(TEXT("가득 찬 탄창은 R로 재장전하지 않는다."), Magazine->TryStartReload());
+
+	// 쏜 만큼 같은 탄종으로 채운다. 모자라면 있는 만큼이다.
+	for (int32 Shot = 0; Shot < 10; ++Shot)
+	{
+		Magazine->TryConsumeRound();
+	}
+	TestTrue(TEXT("쏜 뒤 재장전한다."), Magazine->TryStartReload());
+	TestEqual(TEXT("가진 8발만 넣는다."), Magazine->GetCurrentMagazineAmmo(), 10);
+	TestEqual(TEXT("기본탄이 다 떨어진다."), Inventory->CountByItemId(TAG_Test_AmmoBasic), 0);
+	TestFalse(TEXT("지금 탄종이 떨어지면 R은 아무것도 하지 않는다."), Magazine->TryStartReload());
+
+	// 탄종 교체는 수동이다. 들어 있던 탄을 돌려받고 고른 탄종을 넣는다.
+	TestFalse(TEXT("다른 규격 탄으로는 바꾸지 않는다."), Magazine->TryStartReloadWithAmmo(TAG_Test_AmmoOther));
+	TestTrue(TEXT("고급탄으로 바꾼다."), Magazine->TryStartReloadWithAmmo(TAG_Test_AmmoAdvanced));
+	TestEqual(TEXT("가진 고급탄 5발만 넣는다."), Magazine->GetCurrentMagazineAmmo(), 5);
+	TestTrue(TEXT("탄종이 고급탄이 된다."), Magazine->GetLoadedAmmoItemId() == TAG_Test_AmmoAdvanced);
+	TestEqual(TEXT("들어 있던 기본탄 10발을 돌려받는다."), Inventory->CountByItemId(TAG_Test_AmmoBasic), 10);
+	TestFalse(TEXT("없는 탄종으로는 바꾸지 않는다."), Magazine->TryStartReloadWithAmmo(TAG_Test_AmmoAdvanced));
+	TestFalse(TEXT("고급탄이 떨어지면 R은 기본탄으로 저절로 바꾸지 않는다."), Magazine->TryStartReload());
+
+	// 돌려받을 탄이 넘치면 들어가는 만큼 넣고 나머지만 바닥에 내려놓는다.
+	Inventory->ServerAddItem(FPDItemInstance::MakeNew(TAG_Test_AmmoBasic, 10));
+	Inventory->ServerAddItem(FPDItemInstance::MakeNew(TAG_Test_AmmoAdvanced, 58));
+	for (int32 Guard = 0; Guard < Inventory->GetSlotCapacity() && Inventory->GetContainer().FindFirstEmptySlot() != INDEX_NONE; ++Guard)
+	{
+		Inventory->ServerCreateItem(TAG_Test_Rare, 1);
+	}
+	TestEqual(TEXT("빈 슬롯이 없다."), Inventory->GetContainer().FindFirstEmptySlot(), static_cast<int32>(INDEX_NONE));
+	TestTrue(TEXT("기본탄으로 바꾼다."), Magazine->TryStartReloadWithAmmo(TAG_Test_AmmoBasic));
+	TestEqual(TEXT("기본탄 12발을 넣는다."), Magazine->GetCurrentMagazineAmmo(), WeaponMagazineCapacity);
+	TestEqual(TEXT("남은 기본탄 스택은 그대로 자리를 차지한다."), Inventory->CountByItemId(TAG_Test_AmmoBasic), 8);
+	TestEqual(TEXT("돌려받은 고급탄 2발은 스택에 들어간다."), Inventory->CountByItemId(TAG_Test_AmmoAdvanced), 60);
+	const TArray<APDWorldItemActor*> Overflow = FindGroundItems(World, TAG_Test_AmmoAdvanced);
+	TestTrue(TEXT("들어가지 않은 3발은 바닥에 놓인다."),
+		Overflow.Num() == 1 && Overflow[0]->GetItemInstance().Quantity == 3);
+
+	// 무기는 바닥에서도 탄 수와 탄종을 갖고, 다시 주우면 그대로다.
+	TestTrue(TEXT("무기를 내려놓는다."), Hand->DropHeldItemUsingSettings(FVector::ZeroVector));
+	const FPDItemInstance OnGround = Rifle->GetItemInstance();
+	TestTrue(TEXT("바닥의 무기가 탄 수와 탄종을 갖는다."),
+		OnGround.LoadedAmmo == WeaponMagazineCapacity && OnGround.LoadedAmmoItemId == TAG_Test_AmmoBasic);
+	TestTrue(TEXT("무기를 다시 줍는다."), Body->GetInteractionComponent()->InteractWithTarget(Rifle, nullptr));
+	const FPDItemInstance* Again = Inventory->GetEquipment().FindBySlot(0);
+	TestTrue(TEXT("장착칸에 탄 수와 탄종이 그대로 들어간다."),
+		Again && Again->LoadedAmmo == WeaponMagazineCapacity && Again->LoadedAmmoItemId == TAG_Test_AmmoBasic);
+
+	// 인벤토리가 없는 몸(AI 등)은 예전처럼 시작 탄종으로 가득 채운다.
+	ATPSCharacterBase* NoInventory = World->SpawnActor<ATPSCharacterBase>(FVector(0.0f, 500.0f, 0.0f), FRotator::ZeroRotator);
+	APDWorldItemActor* AiRifle = SpawnGroundItem(World, Items.Rifle, MakeLoadedRifle(0, FGameplayTag()), FVector(0.0f, 500.0f, 0.0f));
+	if (TestNotNull(TEXT("인벤토리가 없는 몸을 만든다."), NoInventory) &&
+		TestTrue(TEXT("손 소켓을 구성한다."), PDCharacterTestUtils::ConfigureHolderSocket(NoInventory)) &&
+		TestTrue(TEXT("무기를 든다."), NoInventory->GetHeldItemComponent()->TryPickUp(AiRifle)))
+	{
+		UPDWeaponMagazineComponent* AiMagazine = AiRifle->GetMagazineComponent();
+		TestTrue(TEXT("인벤토리 없이 재장전한다."), AiMagazine->TryStartReload());
+		TestTrue(TEXT("시작 탄종으로 가득 찬다."),
+			AiMagazine->GetCurrentMagazineAmmo() == WeaponMagazineCapacity &&
+				AiMagazine->GetLoadedAmmoItemId() == TAG_Test_AmmoBasic);
+		TestFalse(TEXT("인벤토리가 없으면 탄종을 바꾸지 않는다."),
+			AiMagazine->TryStartReloadWithAmmo(TAG_Test_AmmoAdvanced));
+	}
+
+	PDTestWorldUtils::DestroyTestWorld(World);
+	return true;
+}
+
+#endif

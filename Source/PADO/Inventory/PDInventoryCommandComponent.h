@@ -1,0 +1,108 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Components/ActorComponent.h"
+#include "GameplayTagContainer.h"
+#include "PADO/Inventory/Struct/PDInventoryCommandStruct.h"
+#include "PDInventoryCommandComponent.generated.h"
+
+class APawn;
+class APDWorldItemActor;
+class UPDInventoryComponent;
+
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(
+	FPDInventoryCommandCompletedSignature,
+	const FPDInventoryCommandResult&,
+	Result);
+
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(
+	FPDPickupRejectedSignature,
+	FGameplayTag,
+	ItemId,
+	EPDItemContainerResult,
+	Reason);
+
+/**
+ * 플레이어의 인벤토리 조작 요청을 서버로 보낸다. `APDPlayerController`에 붙는다.
+ *
+ * 인벤토리는 PlayerState에 있지만 클라이언트가 RPC를 보낼 수 있는 것은 자기
+ * PlayerController이므로 요청은 여기서 나간다. 서버는 요청을 보낸 컨트롤러의 PlayerState
+ * 인벤토리만 조작한다. 리슨 서버 호스트는 RPC 없이 바로 처리한다.
+ */
+UCLASS(ClassGroup = (PD), meta = (BlueprintSpawnableComponent))
+class PADO_API UPDInventoryCommandComponent : public UActorComponent
+{
+	GENERATED_BODY()
+
+public:
+	UPDInventoryCommandComponent();
+
+	/** 이 몸을 조종하는 플레이어의 명령 컴포넌트다. 플레이어 컨트롤러가 아니면 null이다. */
+	static UPDInventoryCommandComponent* FindForPawn(const APawn* Pawn);
+
+	/**
+	 * 요청을 보낸다. 반환값은 이 요청의 번호이며 결과에 같은 번호가 붙는다.
+	 * 결과는 OnCommandCompleted로 온다.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "PD|Inventory")
+	int32 SubmitCommand(const FPDInventoryCommand& Command);
+
+	/** 이 플레이어가 보낸 요청의 처리 결과다. 요청한 머신에서만 알린다. */
+	UPROPERTY(BlueprintAssignable, Category = "PD|Inventory")
+	FPDInventoryCommandCompletedSignature OnCommandCompleted;
+
+	/** 요청을 처리할 인벤토리다. 컨트롤러의 PlayerState에 있다. */
+	UFUNCTION(BlueprintPure, Category = "PD|Inventory")
+	UPDInventoryComponent* GetTargetInventory() const;
+
+	/**
+	 * 바닥 아이템 줍기를 서버가 거절했다(슬롯·무게 부족 등). 아이템은 바닥에 그대로 있다.
+	 * 이 플레이어의 머신에서만 알린다.
+	 */
+	UPROPERTY(BlueprintAssignable, Category = "PD|Inventory")
+	FPDPickupRejectedSignature OnPickupRejected;
+
+	/** 서버에서 부른다. 줍기를 거절한 이유를 이 플레이어에게 알린다. */
+	void NotifyPickupRejected(FGameplayTag ItemId, EPDItemContainerResult Reason);
+
+	/**
+	 * 장착칸(0·1)을 골라 그 무기를 손에 든다. 1·2번 키 입력이 부른다. 빈 칸, 이미 든 칸,
+	 * 손을 쓸 수 없을 때는 서버가 아무것도 바꾸지 않는다. 결과는 인벤토리 복제로 보인다.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "PD|Inventory|Equipment")
+	void SelectEquipmentSlot(int32 EquipmentSlot);
+
+private:
+	UFUNCTION(Server, Reliable)
+	void ServerSubmitCommand(int32 RequestId, const FPDInventoryCommand& Command);
+
+	UFUNCTION(Client, Reliable)
+	void ClientCommandCompleted(const FPDInventoryCommandResult& Result);
+
+	UFUNCTION(Server, Reliable)
+	void ServerSelectEquipmentSlot(int32 EquipmentSlot);
+
+	/**
+	 * Reliable이다. Unreliable은 연결이 바쁘면 버려져, 줍기를 눌렀는데 아무 반응이 없는
+	 * 상태가 된다. 줍기 입력 빈도로만 오므로 부담이 없다.
+	 */
+	UFUNCTION(Client, Reliable)
+	void ClientPickupRejected(FGameplayTag ItemId, EPDItemContainerResult Reason);
+
+	/** 서버에서 요청을 처리하고 결과를 요청한 머신에 돌려준다. */
+	void HandleCommand(int32 RequestId, const FPDInventoryCommand& Command);
+
+	/**
+	 * 손을 쓰는 조작(버리기, 장착칸 조작)을 할 몸이 있는가. 몸이 없거나 손을 쓸 수 없으면
+	 * (빈사·사망) 하지 않는다.
+	 */
+	bool HasUsableBody() const;
+
+	/** 몸 앞 바닥에 아이템을 만든다. Drop 명령의 처리기다. */
+	bool DropInFrontOfBody(const FPDItemInstance& Item, const UPDInventoryComponent* Inventory) const;
+
+	/** 요청한 머신이 곧 서버인가(리슨 호스트, 단독 실행). 그러면 RPC 없이 바로 알린다. */
+	bool IsRequesterLocal() const;
+
+	int32 LastRequestId = 0;
+};

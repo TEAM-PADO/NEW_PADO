@@ -1,5 +1,11 @@
 #include "Core/Station/PDStationGameMode.h"
 
+#include "PADO.h"
+#include "Core/Station/PDStationGameState.h"
+#include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerState.h"
+#include "GameFramework/GameSession.h"
+#include "Engine/World.h"
 #include "Core/Session/PDSessionAccess.h"
 #include "Core/Session/PDSessionSubsystem.h"
 #include "Engine/GameInstance.h"
@@ -8,6 +14,7 @@
 APDStationGameMode::APDStationGameMode()
 {
 	bDelayedStart = true;
+	GameStateClass = APDStationGameState::StaticClass();
 }
 
 void APDStationGameMode::PreLogin(const FString& Options, const FString& Address, const FUniqueNetIdRepl& UniqueId, FString& ErrorMessage)
@@ -18,7 +25,8 @@ void APDStationGameMode::PreLogin(const FString& Options, const FString& Address
 		return;
 	}
 
-	if (!bNewPlayerAdmissionOpen)
+	const APDStationGameState* StationState = GetGameState<APDStationGameState>();
+	if (!bNewPlayerAdmissionOpen || !StationState || StationState->GetStationSnapshot().Phase != EPDStationPhase::StationOpen)
 	{
 		ErrorMessage = TEXT("The station is no longer accepting new players.");
 		return;
@@ -69,7 +77,134 @@ void APDStationGameMode::PreLogin(const FString& Options, const FString& Address
 
 void APDStationGameMode::SetNewPlayerAdmissionOpen(const bool bInNewPlayerAdmissionOpen)
 {
+	APDStationGameState* StationState = GetGameState<APDStationGameState>();
+	if (bInNewPlayerAdmissionOpen && StationState && StationState->Snapshot.Phase != EPDStationPhase::StationOpen)
+	{
+		return;
+	}
 	bNewPlayerAdmissionOpen = bInNewPlayerAdmissionOpen;
+	if (StationState)
+	{
+		StationState->Snapshot.bAdmissionOpen = bNewPlayerAdmissionOpen;
+		StationState->PublishSnapshot();
+	}
+}
+
+void APDStationGameMode::PostLogin(APlayerController* NewPlayer)
+{
+	Super::PostLogin(NewPlayer);
+	APDStationGameState* StationState = GetGameState<APDStationGameState>();
+	if (!StationState || !NewPlayer || !IsValid(NewPlayer->PlayerState))
+	{
+		UE_LOG(LogPDSession, Error, TEXT("Station: participant registration requires StationGameState and PlayerState."));
+		return;
+	}
+
+	/** PreLogin 승인 후 시작 요청이 먼저 처리된 접속도 명단에서 제외해 조건을 우회하지 않습니다. */
+	if (!bNewPlayerAdmissionOpen || StationState->Snapshot.Phase != EPDStationPhase::StationOpen)
+	{
+		if (GameSession)
+		{
+			GameSession->KickPlayer(NewPlayer, FText::FromString(TEXT("Station admission has closed.")));
+		}
+		return;
+	}
+	if (NewPlayer->IsLocalController() && !HostController.IsValid())
+	{
+		HostController = NewPlayer;
+	}
+	if (!StationState->Snapshot.Participants.ContainsByPredicate([NewPlayer](const FPDStationParticipant& Entry)
+	{
+		return Entry.PlayerState == NewPlayer->PlayerState;
+	}))
+	{
+		FPDStationParticipant& Participant = StationState->Snapshot.Participants.AddDefaulted_GetRef();
+		Participant.PlayerState = NewPlayer->PlayerState;
+		Participant.bHost = HostController.Get() == NewPlayer;
+		StationState->PublishSnapshot();
+	}
+}
+
+void APDStationGameMode::Logout(AController* Exiting)
+{
+	APDStationGameState* StationState = GetGameState<APDStationGameState>();
+	if (StationState && Exiting)
+	{
+		StationState->Snapshot.Participants.RemoveAll([Exiting](const FPDStationParticipant& Entry)
+		{
+			return Entry.PlayerState == Exiting->PlayerState;
+		});
+		if (Exiting == HostController.Get())
+		{
+			HostController.Reset();
+			StationState->Snapshot.Phase = EPDStationPhase::Closing;
+			SetNewPlayerAdmissionOpen(false);
+		}
+		StationState->PublishSnapshot();
+	}
+	Super::Logout(Exiting);
+}
+
+bool APDStationGameMode::TrySetPlayerReady(APlayerController* Requester, const bool bReady, FString& OutError)
+{
+	OutError.Reset();
+	APDStationGameState* StationState = GetGameState<APDStationGameState>();
+	if (!HasAuthority() || !StationState || !IsValid(Requester) || Requester->GetWorld() != GetWorld()
+		|| StationState->Snapshot.Phase != EPDStationPhase::StationOpen)
+	{
+		OutError = TEXT("Ready requests are only allowed in an open station.");
+		return false;
+	}
+	FPDStationParticipant* Participant = StationState->Snapshot.Participants.FindByPredicate([Requester](const FPDStationParticipant& Entry)
+	{
+		return IsValid(Entry.PlayerState) && Entry.PlayerState == Requester->PlayerState;
+	});
+	if (!Participant)
+	{
+		OutError = TEXT("The requester is not a station participant.");
+		return false;
+	}
+	if (Participant->bReady != bReady)
+	{
+		Participant->bReady = bReady;
+		StationState->PublishSnapshot();
+	}
+	return true;
+}
+
+bool APDStationGameMode::TryApproveRaidStart(APlayerController* Requester, FString& OutError)
+{
+	OutError.Reset();
+	APDStationGameState* StationState = GetGameState<APDStationGameState>();
+	if (!HasAuthority() || !IsValid(Requester) || HostController.Get() != Requester)
+	{
+		OutError = TEXT("Only the station host can start the raid.");
+		return false;
+	}
+	if (!StationState || !StationState->CanHostStartRaid())
+	{
+		OutError = TEXT("Every station participant must be ready before starting.");
+		return false;
+	}
+	/** 접속 처리 중인 참가자도 시작 조건에서 빠지지 않도록 서버 컨트롤러 수를 대조합니다. */
+	int32 ControllerCount = 0;
+	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	{
+		if (It->IsValid())
+		{
+			++ControllerCount;
+		}
+	}
+	if (ControllerCount != StationState->Snapshot.Participants.Num())
+	{
+		OutError = TEXT("A participant is still entering the station.");
+		return false;
+	}
+	StationState->Snapshot.Phase = EPDStationPhase::Starting;
+	SetNewPlayerAdmissionOpen(false);
+	UE_LOG(LogPDSession, Display, TEXT("Station: raid start approved. Admission closed. Participants=%d"), ControllerCount);
+	OnRaidStartApproved.Broadcast();
+	return true;
 }
 
 bool APDStationGameMode::IsRetryBlocked(const FString& SteamId, const FDateTime& Now) const

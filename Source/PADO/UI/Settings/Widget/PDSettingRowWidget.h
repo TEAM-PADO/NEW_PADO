@@ -29,6 +29,7 @@ public:
 	virtual UWidget* GetFocusTarget() const { return nullptr; }
 
 protected:
+	virtual void NativePreConstruct() override;
 	/** 항목 상태에 맞춰 표시를 갱신한다. 파생 클래스는 Super를 먼저 호출한다. */
 	virtual void RefreshFromItem();
 

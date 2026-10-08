@@ -16,6 +16,7 @@ class PADO_API APDRangedEnemy : public APDTemporaryAICharacterBase, public IAbil
 	GENERATED_BODY()
 public:
 	APDRangedEnemy();
+	AActor* GetPatrolRoute() const { return PatrolRoute; }
 	virtual UAbilitySystemComponent* GetAbilitySystemComponent() const override;
 	virtual void PossessedBy(AController* NewController) override;
 	virtual void BeginPlay() override;
@@ -29,6 +30,10 @@ public:
 	UPROPERTY(BlueprintAssignable, Category="AI Test|Combat") FPDAIEnemyDied OnEnemyDied;
 	UPROPERTY(BlueprintAssignable, Category="AI Test|Combat") FPDAIEnemyDamaged OnEnemyDamaged;
 protected:
+	/** 레벨에 배치한 순찰 경로. Spline Component를 포함해야 한다. */
+	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category="AI Test|Patrol")
+	TObjectPtr<AActor> PatrolRoute = nullptr;
+
 	/** 엔진 기본 ASC를 사용하는 임시 공격 연결. PADO의 ASC로 교체할 지점. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="AI Test|GAS") TObjectPtr<UAbilitySystemComponent> OwnedAbilitySystem;
 	UPROPERTY(EditDefaultsOnly, Category="AI Test|GAS") TSubclassOf<UGameplayAbility> AttackAbilityClass;
