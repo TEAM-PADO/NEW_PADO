@@ -88,6 +88,7 @@ bool FPDNPCTradeCompositionTest::RunTest(const FString&)
 		// PNG export applies sRGB encoding; avoid applying display gamma a second time.
 		FWidgetRenderer Renderer(false);
 		auto* Target = Renderer.DrawWidget(SlateWidget, DrawSize);
+		if (!Target) { AddInfo(TEXT("Render target unavailable; screenshot skipped.")); return; }
 		// Auto-wrapped text resolves against its arranged width after the first paint.
 		Renderer.DrawWidget(Target, SlateWidget, DrawSize, 0.f);
 		FBufferArchive Bytes;

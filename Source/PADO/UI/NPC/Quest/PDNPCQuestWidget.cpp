@@ -16,7 +16,7 @@
 #include "Engine/LocalPlayer.h"
 #include "Engine/Texture2D.h"
 
-namespace { FText T(const TCHAR* Key) { return UPDQuestViewModel::Text(Key); } }
+namespace { FText QuestText(const TCHAR* Key) { return UPDQuestViewModel::Text(Key); } }
 
 TSharedRef<SWidget> UPDNPCQuestWidget::RebuildWidget()
 {
@@ -66,10 +66,10 @@ void UPDNPCQuestWidget::RefreshPresentation()
 {
 	if (!Body) return;
 	Body->ClearChildren();
-	if (bTestMode) AddText(Body, T(TEXT("Test.Mode")), true);
+	if (bTestMode) AddText(Body, QuestText(TEXT("Test.Mode")), true);
 	if (!ViewModel || !ViewModel->bKnown)
 	{
-		AddText(Body, ViewModel && !ViewModel->StatusText.IsEmpty() ? ViewModel->StatusText : T(TEXT("Status.Pending")));
+		AddText(Body, ViewModel && !ViewModel->StatusText.IsEmpty() ? ViewModel->StatusText : QuestText(TEXT("Status.Pending")));
 		return;
 	}
 	const auto& State = ViewModel->Snapshot;
@@ -96,33 +96,33 @@ void UPDNPCQuestWidget::RefreshPresentation()
 		auto* Placeholder = WidgetTree->ConstructWidget<UVerticalBox>();
 		Picture->AddChild(Placeholder);
 		AddText(Placeholder, State.Definition.RequiredItemName, false, true);
-		AddText(Placeholder, T(TEXT("Image.Placeholder")), true);
+		AddText(Placeholder, QuestText(TEXT("Image.Placeholder")), true);
 	}
 	auto* Details = WidgetTree->ConstructWidget<UVerticalBox>();
 	Top->AddChildToHorizontalBox(Details)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	AddText(Details, State.Definition.Title, false, true);
-	AddText(Details, T(State.bCompleted ? TEXT("State.Completed") : !State.bAccepted ? TEXT("State.Offered") :
+	AddText(Details, QuestText(State.bCompleted ? TEXT("State.Completed") : !State.bAccepted ? TEXT("State.Offered") :
 		ViewModel->CanRequest() ? TEXT("State.Ready") : TEXT("State.Active")), true);
 	AddText(Details, State.Definition.Description);
 	const int64 Available = static_cast<int64>(State.InventoryMaterials) + State.WarehouseMaterials;
-	AddText(Details, FText::Format(T(TEXT("Goal.Format")), State.Definition.RequiredItemName,
+	AddText(Details, FText::Format(QuestText(TEXT("Goal.Format")), State.Definition.RequiredItemName,
 		FText::AsNumber(State.bCompleted ? State.Definition.RequiredQuantity : FMath::Min<int64>(Available, State.Definition.RequiredQuantity)),
 		FText::AsNumber(State.Definition.RequiredQuantity)));
-	AddText(Details, FText::Format(T(TEXT("Source.Format")), State.InventoryMaterials, State.WarehouseMaterials), true);
-	AddText(Details, T(TEXT("Source.Rule")), true);
-	AddText(Details, T(TEXT("Goal.Once")), true);
+	AddText(Details, FText::Format(QuestText(TEXT("Source.Format")), State.InventoryMaterials, State.WarehouseMaterials), true);
+	AddText(Details, QuestText(TEXT("Source.Rule")), true);
+	AddText(Details, QuestText(TEXT("Goal.Once")), true);
 	auto* Bottom = WidgetTree->ConstructWidget<UHorizontalBox>();
 	Body->AddChildToVerticalBox(Bottom)->SetPadding(FMargin(0, 16, 0, 0));
 	auto* Rewards = WidgetTree->ConstructWidget<UVerticalBox>();
 	Bottom->AddChildToHorizontalBox(Rewards)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-	AddText(Rewards, T(TEXT("Reward.Title")));
-	AddText(Rewards, FText::Format(T(TEXT("Reward.Format")), State.Definition.RewardItemName, State.Definition.RewardQuantity));
-	AddText(Rewards, FText::Format(T(TEXT("Reward.Warehouse")), State.WarehouseReward), true);
+	AddText(Rewards, QuestText(TEXT("Reward.Title")));
+	AddText(Rewards, FText::Format(QuestText(TEXT("Reward.Format")), State.Definition.RewardItemName, State.Definition.RewardQuantity));
+	AddText(Rewards, FText::Format(QuestText(TEXT("Reward.Warehouse")), State.WarehouseReward), true);
 	if (!ButtonClass) ButtonClass = LoadClass<UPDButtonBase>(nullptr, TEXT("/Game/PADO/UI/Common/WBP_PDButton.WBP_PDButton_C"));
 	if (ButtonClass)
 	{
 		auto* Action = CreateWidget<UPDButtonBase>(this, ButtonClass);
-		Action->SetButtonText(T(State.bCompleted ? TEXT("Button.Completed") : ViewModel->bBusy ? TEXT("Status.Processing") :
+		Action->SetButtonText(QuestText(State.bCompleted ? TEXT("Button.Completed") : ViewModel->bBusy ? TEXT("Status.Processing") :
 			!State.bAccepted ? TEXT("Button.Accept") : ViewModel->CanRequest() ? TEXT("Button.Submit") : TEXT("Button.Insufficient")));
 		Action->SetIsEnabled(ViewModel->CanRequest());
 		Action->OnClicked().AddWeakLambda(this, [this] { if (ViewModel) ViewModel->RequestAction(); });

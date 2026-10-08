@@ -51,6 +51,7 @@ bool FPDNPCQuestCompositionTest::RunTest(const FString&)
   if (!FApp::CanEverRender()) return;
   FWidgetRenderer Renderer(false);
   auto* Target = Renderer.DrawWidget(Slate, Size);
+  if (!Target) { AddInfo(TEXT("Render target unavailable; screenshot skipped.")); return; }
   Renderer.DrawWidget(Target, Slate, Size, 0.f);
   FBufferArchive Bytes;
   if (TestTrue(TEXT("Quest screenshot export"), FImageUtils::ExportRenderTarget2DAsPNG(Target, Bytes)))

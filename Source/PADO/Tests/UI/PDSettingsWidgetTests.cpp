@@ -36,7 +36,10 @@ bool FPDSettingsRenderTest::RunTest(const FString&)
  {
   FWidgetRenderer Renderer(false);
   const FVector2D Size(1600, 900);
-  auto* Target = Renderer.DrawWidget(Widget, Size); Renderer.DrawWidget(Target, Widget, Size, 0.f);
+  auto* Target = Renderer.DrawWidget(Widget, Size);
+  // 그래픽 장치 없이(-NullRHI) 실행하면 렌더 대상이 없으므로 이미지 저장만 건너뛴다.
+  if (!Target) { AddInfo(TEXT("Render target unavailable; screenshot skipped.")); return; }
+  Renderer.DrawWidget(Target, Widget, Size, 0.f);
   FBufferArchive Bytes;
   if (TestTrue(TEXT("Settings screenshot export"), FImageUtils::ExportRenderTarget2DAsPNG(Target, Bytes)))
   {

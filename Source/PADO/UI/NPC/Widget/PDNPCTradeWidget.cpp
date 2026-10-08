@@ -27,8 +27,8 @@
 
 namespace
 {
-	FText T(const TCHAR* Key) { return UPDTradeViewModel::Text(Key); }
-	void Fill(UHorizontalBoxSlot* Slot, float Weight, FMargin Padding = FMargin())
+	FText TradeText(const TCHAR* Key) { return UPDTradeViewModel::Text(Key); }
+	void FillTradeSlot(UHorizontalBoxSlot* Slot, float Weight, FMargin Padding = FMargin())
 	{
 		FSlateChildSize Size(ESlateSizeRule::Fill);
 		Size.Value = Weight;
@@ -74,7 +74,7 @@ UPDButtonBase* UPDNPCTradeWidget::AddButton(UHorizontalBox* Parent, const TCHAR*
 	}
 	if (!ButtonClass) return nullptr;
 	auto* Button = CreateWidget<UPDButtonBase>(this, ButtonClass);
-	Button->SetButtonText(T(Key));
+	Button->SetButtonText(TradeText(Key));
 	Button->OnClicked().AddWeakLambda(this, [Action = MoveTemp(Action)] { Action(); });
 	Parent->AddChildToHorizontalBox(Button)->SetPadding(FMargin(0, 0, 8, 0));
 	return Button;
@@ -118,24 +118,24 @@ TSharedRef<SWidget> UPDNPCTradeWidget::RebuildWidget()
 		auto* Header = WidgetTree->ConstructWidget<UHorizontalBox>();
 		Body->AddChildToVerticalBox(Header)->SetPadding(FMargin(0, 0, 0, 16));
 		auto* Identity = WidgetTree->ConstructWidget<UVerticalBox>();
-		Fill(Header->AddChildToHorizontalBox(Identity), .8f);
-		ShopNameText = AddText(Identity, T(TEXT("Title.Shop")), false, true);
+		FillTradeSlot(Header->AddChildToHorizontalBox(Identity), .8f);
+		ShopNameText = AddText(Identity, TradeText(TEXT("Title.Shop")), false, true);
 		TradeTab = AddButton(Header, TEXT("Tab.Trade"), [this] { ShowTradeTab(); });
 		QuestTab = AddButton(Header, TEXT("Tab.Quest"), [this] { ShowQuestTab(); });
 		auto* Wallet = WidgetTree->ConstructWidget<UVerticalBox>();
-		Fill(Header->AddChildToHorizontalBox(Wallet), .8f, FMargin(24, 0));
-		CreditsText = AddText(Wallet, T(TEXT("Credits.Unknown")));
+		FillTradeSlot(Header->AddChildToHorizontalBox(Wallet), .8f, FMargin(24, 0));
+		CreditsText = AddText(Wallet, TradeText(TEXT("Credits.Unknown")));
 		CloseButton = AddButton(Header, TEXT("Button.Close"), [this] { CloseScreen(); });
 		ServiceSwitcher = WidgetTree->ConstructWidget<UWidgetSwitcher>();
 		Body->AddChildToVerticalBox(ServiceSwitcher)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 		auto* Columns = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("TradeColumns"));
 		ServiceSwitcher->AddChild(Columns);
 		InventoryHost = WidgetTree->ConstructWidget<USizeBox>();
-		Fill(Columns->AddChildToHorizontalBox(InventoryHost), 1.f, FMargin(12, 0));
+		FillTradeSlot(Columns->AddChildToHorizontalBox(InventoryHost), 1.f, FMargin(12, 0));
 		InventoryFallback = WidgetTree->ConstructWidget<UVerticalBox>();
 		InventoryHost->AddChild(InventoryFallback);
 		auto* Detail = WidgetTree->ConstructWidget<UVerticalBox>();
-		Fill(Columns->AddChildToHorizontalBox(Detail), 1.f, FMargin(12, 0));
+		FillTradeSlot(Columns->AddChildToHorizontalBox(Detail), 1.f, FMargin(12, 0));
 		auto* ModeTabs = WidgetTree->ConstructWidget<UHorizontalBox>();
 		Detail->AddChildToVerticalBox(ModeTabs)->SetPadding(FMargin(0, 0, 0, 12));
 		BuyTab = AddButton(ModeTabs, TEXT("Tab.Buy"), [this] { if (ViewModel) ViewModel->SetMode(EPDTradeMode::Buy); });
@@ -156,7 +156,7 @@ TSharedRef<SWidget> UPDNPCTradeWidget::RebuildWidget()
 		SaleGrid = WidgetTree->ConstructWidget<UUniformGridPanel>(UUniformGridPanel::StaticClass(), TEXT("SaleSlots"));
 		SaleGrid->SetSlotPadding(FMargin(4));
 		TradeSwitcher->AddChild(SaleGrid);
-		SelectedName = AddText(DetailTop, T(TEXT("Item.Select")), false, true);
+		SelectedName = AddText(DetailTop, TradeText(TEXT("Item.Select")), false, true);
 		// Only unusually long item descriptions scroll; slots and removal stay in view.
 		auto* DescriptionSize = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("ItemDescriptionHost"));
 		DescriptionSize->SetHeightOverride(128);
@@ -165,29 +165,29 @@ TSharedRef<SWidget> UPDNPCTradeWidget::RebuildWidget()
 		DescriptionSize->AddChild(DescriptionScroll);
 		auto* DescriptionBox = WidgetTree->ConstructWidget<UVerticalBox>();
 		DescriptionScroll->AddChild(DescriptionBox);
-		SelectedDescription = AddText(DescriptionBox, T(TEXT("Status.BackendPending")), true);
+		SelectedDescription = AddText(DescriptionBox, TradeText(TEXT("Status.BackendPending")), true);
 		auto* RemoveRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("SaleRemoveRow"));
 		DetailTop->AddChildToVerticalBox(RemoveRow)->SetPadding(FMargin(0, 0, 0, 6));
 		RemoveButton = AddButton(RemoveRow, TEXT("Sell.Remove"), [this]
 		{
 			if (ViewModel) ViewModel->RemoveSellItem(SelectedSaleId);
 		});
-		QuantityLabel = AddText(Detail, T(TEXT("Quantity.Buy")), true);
+		QuantityLabel = AddText(Detail, TradeText(TEXT("Quantity.Buy")), true);
 		auto* QuantityRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("TradeQuantityRow"));
 		Detail->AddChildToVerticalBox(QuantityRow)->SetPadding(FMargin(0, 0, 0, 8));
 		MinusButton = AddButton(QuantityRow, TEXT("Quantity.Minus"), [this] { ChangeQuantity(-1); });
 		auto* QuantityBox = WidgetTree->ConstructWidget<UVerticalBox>();
-		Fill(QuantityRow->AddChildToHorizontalBox(QuantityBox), 1, FMargin(12, 0));
+		FillTradeSlot(QuantityRow->AddChildToHorizontalBox(QuantityBox), 1, FMargin(12, 0));
 		QuantityText = AddText(QuantityBox, FText::AsNumber(1));
 		PlusButton = AddButton(QuantityRow, TEXT("Quantity.Plus"), [this] { ChangeQuantity(1); });
-		TotalText = AddText(Detail, T(TEXT("Price.Unknown")));
+		TotalText = AddText(Detail, TradeText(TEXT("Price.Unknown")));
 		auto* Actions = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("TradeActions"));
 		Detail->AddChildToVerticalBox(Actions)->SetPadding(FMargin(0, 0, 0, 8));
 		ConfirmButton = AddButton(Actions, TEXT("Button.BuyConfirm"), [this] { if (ViewModel) ViewModel->ConfirmTrade(); });
 		ResetButton = AddButton(Actions, TEXT("Button.Reset"), [this] { if (ViewModel) ViewModel->ResetDraft(); });
 		auto* Shop = WidgetTree->ConstructWidget<UVerticalBox>();
-		Fill(Columns->AddChildToHorizontalBox(Shop), 1.f, FMargin(12, 0));
-		AddText(Shop, T(TEXT("Shop.Items")));
+		FillTradeSlot(Columns->AddChildToHorizontalBox(Shop), 1.f, FMargin(12, 0));
+		AddText(Shop, TradeText(TEXT("Shop.Items")));
 		auto* Scroll = WidgetTree->ConstructWidget<UScrollBox>();
 		Shop->AddChildToVerticalBox(Scroll)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 		OfferGrid = WidgetTree->ConstructWidget<UUniformGridPanel>();
@@ -197,10 +197,10 @@ TSharedRef<SWidget> UPDNPCTradeWidget::RebuildWidget()
 		ServiceSwitcher->AddChild(QuestHost);
 		QuestFallback = WidgetTree->ConstructWidget<UVerticalBox>();
 		QuestHost->AddChild(QuestFallback);
-		AddText(QuestFallback, T(TEXT("Tab.Quest")), false, true);
-		AddText(QuestFallback, T(TEXT("Quest.Pending")), true);
+		AddText(QuestFallback, TradeText(TEXT("Tab.Quest")), false, true);
+		AddText(QuestFallback, TradeText(TEXT("Quest.Pending")), true);
 		StatusLabel = AddText(Body, FText::GetEmpty(), true);
-		AddText(Body, T(TEXT("Hint.Close")), true);
+		AddText(Body, TradeText(TEXT("Hint.Close")), true);
 	}
 	return Super::RebuildWidget();
 }
@@ -270,11 +270,11 @@ void UPDNPCTradeWidget::BuildInventoryFallback()
 {
 	if (!InventoryFallback || InventoryWidget) return;
 	InventoryFallback->ClearChildren();
-	AddText(InventoryFallback, T(TEXT("Inventory.Title")));
-	AddText(InventoryFallback, T(TEXT("Inventory.Pending")), true);
+	AddText(InventoryFallback, TradeText(TEXT("Inventory.Title")));
+	AddText(InventoryFallback, TradeText(TEXT("Inventory.Pending")), true);
 	if (!ViewModel || !ViewModel->bSnapshotKnown) return;
 	// Basic adapter-backed list until the dedicated inventory widget is supplied.
-	AddText(InventoryFallback, T(TEXT("Inventory.SellHint")), true);
+	AddText(InventoryFallback, TradeText(TEXT("Inventory.SellHint")), true);
 	auto* Scroll = WidgetTree->ConstructWidget<UScrollBox>();
 	InventoryFallback->AddChildToVerticalBox(Scroll)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	auto* Grid = WidgetTree->ConstructWidget<UUniformGridPanel>();
@@ -358,8 +358,8 @@ void UPDNPCTradeWidget::Render()
 	TradeSwitcher->SetActiveWidgetIndex(bSell ? 1 : 0);
 	UpdateTabSelection();
 	const auto* Item = ViewModel ? (bSell ? ViewModel->FindStack(SelectedSaleId) : ViewModel->FindOffer(ViewModel->SelectedOfferId)) : nullptr;
-	SelectedName->SetText(Item ? Item->DisplayName : T(bSell ? TEXT("Sell.Title") : TEXT("Item.Select")));
-	SelectedDescription->SetText(Item ? Item->Description : T(bSell ? TEXT("Sell.Hint") : TEXT("Shop.Empty")));
+	SelectedName->SetText(Item ? Item->DisplayName : TradeText(bSell ? TEXT("Sell.Title") : TEXT("Item.Select")));
+	SelectedDescription->SetText(Item ? Item->Description : TradeText(bSell ? TEXT("Sell.Hint") : TEXT("Shop.Empty")));
 	if (!bSell)
 	{
 		if (auto* Texture = Item ? Item->Icon.LoadSynchronous() : nullptr)
@@ -377,16 +377,16 @@ void UPDNPCTradeWidget::Render()
 		Quantity = Line ? Line->Quantity : 0;
 		MaxQuantity = Item ? Item->AvailableQuantity : 0;
 	}
-	QuantityLabel->SetText(T(bSell ? TEXT("Quantity.Sell") : TEXT("Quantity.Buy")));
+	QuantityLabel->SetText(TradeText(bSell ? TEXT("Quantity.Sell") : TEXT("Quantity.Buy")));
 	QuantityText->SetText(FText::AsNumber(Quantity));
 	int64 Total = 0;
 	const bool bHasTotal = ViewModel && ViewModel->GetTotalPrice(Total);
-	TotalText->SetText(bHasTotal ? FText::Format(T(bSell ? TEXT("Price.Sell") : TEXT("Price.Buy")), FText::AsNumber(Total)) : T(TEXT("Price.Unknown")));
-	CreditsText->SetText(ViewModel && ViewModel->bSnapshotKnown ? FText::Format(T(TEXT("Credits.Format")), FText::AsNumber(ViewModel->Snapshot.Credits)) : T(TEXT("Credits.Unknown")));
-	ShopNameText->SetText(ViewModel && ViewModel->bSnapshotKnown && !ViewModel->Snapshot.ShopName.IsEmpty() ? ViewModel->Snapshot.ShopName : T(TEXT("Title.Shop")));
+	TotalText->SetText(bHasTotal ? FText::Format(TradeText(bSell ? TEXT("Price.Sell") : TEXT("Price.Buy")), FText::AsNumber(Total)) : TradeText(TEXT("Price.Unknown")));
+	CreditsText->SetText(ViewModel && ViewModel->bSnapshotKnown ? FText::Format(TradeText(TEXT("Credits.Format")), FText::AsNumber(ViewModel->Snapshot.Credits)) : TradeText(TEXT("Credits.Unknown")));
+	ShopNameText->SetText(ViewModel && ViewModel->bSnapshotKnown && !ViewModel->Snapshot.ShopName.IsEmpty() ? ViewModel->Snapshot.ShopName : TradeText(TEXT("Title.Shop")));
 	const bool bBackendConnected = ViewModel && (ViewModel->OnNativeRequest.IsBound() || ViewModel->OnRequest.IsBound());
 	StatusLabel->SetText(ViewModel && !ViewModel->StatusText.IsEmpty() ? ViewModel->StatusText :
-		(ViewModel && ViewModel->bSnapshotKnown && bBackendConnected ? FText::GetEmpty() : T(TEXT("Status.BackendPending"))));
+		(ViewModel && ViewModel->bSnapshotKnown && bBackendConnected ? FText::GetEmpty() : TradeText(TEXT("Status.BackendPending"))));
 	StatusLabel->SetVisibility(StatusLabel->GetText().IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 	if (MinusButton) MinusButton->SetIsEnabled(!bBusy && Quantity > 1);
 	if (PlusButton) PlusButton->SetIsEnabled(!bBusy && Quantity < MaxQuantity);
@@ -397,7 +397,7 @@ void UPDNPCTradeWidget::Render()
 	}
 	if (ConfirmButton)
 	{
-		ConfirmButton->SetButtonText(T(bSell ? TEXT("Button.SellConfirm") : TEXT("Button.BuyConfirm")));
+		ConfirmButton->SetButtonText(TradeText(bSell ? TEXT("Button.SellConfirm") : TEXT("Button.BuyConfirm")));
 		ConfirmButton->SetIsEnabled(ViewModel && ViewModel->CanConfirm());
 		if (UPDUITheme::Resolve(this)->AccentButtonStyle) ConfirmButton->SetStyle(UPDUITheme::Resolve(this)->AccentButtonStyle);
 	}

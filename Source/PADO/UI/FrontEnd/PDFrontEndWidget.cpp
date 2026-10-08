@@ -23,7 +23,7 @@
 #include "Kismet/KismetSystemLibrary.h"
 #include "UI/Common/Struct/PDConfirmDialogArgs.h"
 
-namespace { FText T(const TCHAR* Key) { return UPDFrontEndViewModel::Text(Key); } }
+namespace { FText FrontEndText(const TCHAR* Key) { return UPDFrontEndViewModel::Text(Key); } }
 
 UPDFrontEndWidget::UPDFrontEndWidget(const FObjectInitializer& Initializer) : Super(Initializer)
 {
@@ -128,7 +128,7 @@ UPDButtonBase* UPDFrontEndWidget::AddButton(UVerticalBox* Parent, FText Label, T
 
 UEditableTextBox* UPDFrontEndWidget::AddInput(UVerticalBox* Parent, const TCHAR* LabelKey, bool bPassword)
 {
-	AddText(Parent,T(LabelKey));
+	AddText(Parent,FrontEndText(LabelKey));
 	auto* Input = WidgetTree->ConstructWidget<UEditableTextBox>();
 	Input->SetIsPassword(bPassword);
 	Input->SetIsReadOnly(ViewModel && ViewModel->bBusy);
@@ -158,65 +158,65 @@ void UPDFrontEndWidget::Render()
 		auto* MainSize=WidgetTree->ConstructWidget<USizeBox>();MainSize->SetWidthOverride(UPDUITheme::Resolve(this)->MainMenuButtonWidth);
 		auto* MainSlot=Content->AddChildToVerticalBox(MainSize);MainSlot->SetHorizontalAlignment(HAlign_Left);MainSlot->SetPadding(FMargin(UPDUITheme::Resolve(this)->MainMenuOffset.X,UPDUITheme::Resolve(this)->MainMenuOffset.Y,0,0));
 		auto* Main=WidgetTree->ConstructWidget<UVerticalBox>();MainSize->AddChild(Main);
-		AddText(Main,T(TEXT("Title.Brand")),true);
-		AddButton(Main,T(TEXT("Menu.Start")),[this]{ShowStartGame();});
-		AddButton(Main,T(TEXT("Menu.Join")),[this]{ShowJoinGame();});
-		AddButton(Main,T(TEXT("Menu.Options")),[this]{OpenSettings();});
-		AddButton(Main,T(TEXT("Menu.Quit")),[this]{UKismetSystemLibrary::QuitGame(this,GetOwningPlayer(),EQuitPreference::Quit,false);});
+		AddText(Main,FrontEndText(TEXT("Title.Brand")),true);
+		AddButton(Main,FrontEndText(TEXT("Menu.Start")),[this]{ShowStartGame();});
+		AddButton(Main,FrontEndText(TEXT("Menu.Join")),[this]{ShowJoinGame();});
+		AddButton(Main,FrontEndText(TEXT("Menu.Options")),[this]{OpenSettings();});
+		AddButton(Main,FrontEndText(TEXT("Menu.Quit")),[this]{UKismetSystemLibrary::QuitGame(this,GetOwningPlayer(),EQuitPreference::Quit,false);});
 	}
 	else if (Page == TEXT("Start"))
 	{
-		AddText(Content,T(TEXT("Menu.Start")),true);
+		AddText(Content,FrontEndText(TEXT("Menu.Start")),true);
 		auto* Columns = WidgetTree->ConstructWidget<UHorizontalBox>(); Content->AddChildToVerticalBox(Columns);
 		auto* SlotsColumn = WidgetTree->ConstructWidget<UVerticalBox>(); auto* Details = WidgetTree->ConstructWidget<UVerticalBox>();
 		Columns->AddChildToHorizontalBox(SlotsColumn)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 		auto* DetailsSlot = Columns->AddChildToHorizontalBox(Details); DetailsSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill)); DetailsSlot->SetPadding(FMargin(32,0,0,0));
-		AddText(SlotsColumn,T(TEXT("Slots.Title")));
-		if (ViewModel && !ViewModel->bSlotsKnown) AddText(SlotsColumn,T(TEXT("Status.SavePending")));
+		AddText(SlotsColumn,FrontEndText(TEXT("Slots.Title")));
+		if (ViewModel && !ViewModel->bSlotsKnown) AddText(SlotsColumn,FrontEndText(TEXT("Status.SavePending")));
 		for (int32 Index=0;Index<3;++Index)
 		{
 			const auto* Entry = ViewModel ? ViewModel->Slots.FindByPredicate([Index](const auto& Slot){return Slot.SlotIndex==Index;}) : nullptr;
-			const auto Label = FText::Format(T(TEXT("Slots.Format")),Index+1,ViewModel && ViewModel->bSlotsKnown ? (Entry && Entry->bOccupied ? Entry->DisplayName : T(TEXT("Slots.Empty"))) : T(TEXT("Slots.Unknown")));
+			const auto Label = FText::Format(FrontEndText(TEXT("Slots.Format")),Index+1,ViewModel && ViewModel->bSlotsKnown ? (Entry && Entry->bOccupied ? Entry->DisplayName : FrontEndText(TEXT("Slots.Empty"))) : FrontEndText(TEXT("Slots.Unknown")));
 			auto* Button = AddButton(SlotsColumn,Label,[this,Index]{SelectedSlot=Index;Render();},ViewModel && ViewModel->bSlotsKnown);
 			if (Button) {Button->SetIsSelectable(true);Button->SetIsSelected(SelectedSlot==Index,false);}
 		}
 		const auto* Selected = ViewModel ? ViewModel->Slots.FindByPredicate([this](const auto& Slot){return Slot.SlotIndex==SelectedSlot;}) : nullptr;
-		AddText(Details,Selected && Selected->bOccupied ? Selected->DisplayName : T(TEXT("Room.Create")),true);
+		AddText(Details,Selected && Selected->bOccupied ? Selected->DisplayName : FrontEndText(TEXT("Room.Create")),true);
 		if (Selected && Selected->bOccupied)
 		{
 			AddText(Details,Selected->Description);
-			AddButton(Details,T(TEXT("Slots.Delete")),[this]{ConfirmDelete();});
+			AddButton(Details,FrontEndText(TEXT("Slots.Delete")),[this]{ConfirmDelete();});
 		}
 		RoomName=AddInput(Details,TEXT("Room.Name"));RoomName->SetText(FText::AsCultureInvariant(DraftRoomName));
-		AddText(Details,T(TEXT("Room.Access")));
-		if (auto* Public = AddButton(Details,T(TEXT("Room.Public")),[this]{bFriendsOnly=false;DraftPassword.Reset();Render();}))
+		AddText(Details,FrontEndText(TEXT("Room.Access")));
+		if (auto* Public = AddButton(Details,FrontEndText(TEXT("Room.Public")),[this]{bFriendsOnly=false;DraftPassword.Reset();Render();}))
 		{ Public->SetIsSelectable(true); Public->SetIsSelected(!bFriendsOnly,false); }
-		if (auto* Friends = AddButton(Details,T(TEXT("Room.Friends")),[this]{bFriendsOnly=true;Render();},ViewModel && ViewModel->bSupportsFriendsPassword))
+		if (auto* Friends = AddButton(Details,FrontEndText(TEXT("Room.Friends")),[this]{bFriendsOnly=true;Render();},ViewModel && ViewModel->bSupportsFriendsPassword))
 		{ Friends->SetIsSelectable(true); Friends->SetIsSelected(bFriendsOnly,false); }
 		if (bFriendsOnly) {Password=AddInput(Details,TEXT("Room.Password"),true);Password->SetText(FText::AsCultureInvariant(DraftPassword));}
-		AddButton(Content,Selected && Selected->bOccupied ? T(TEXT("Slots.Start")) : T(TEXT("Room.Create")),[this]{Submit(EPDFrontEndOperation::StartGame);},ViewModel && (ViewModel->bSlotsKnown || ViewModel->bCanCreateSession));
-		AddButton(Content,T(TEXT("Button.Refresh")),[this]{Query(EPDFrontEndOperation::QuerySlots);});
+		AddButton(Content,Selected && Selected->bOccupied ? FrontEndText(TEXT("Slots.Start")) : FrontEndText(TEXT("Room.Create")),[this]{Submit(EPDFrontEndOperation::StartGame);},ViewModel && (ViewModel->bSlotsKnown || ViewModel->bCanCreateSession));
+		AddButton(Content,FrontEndText(TEXT("Button.Refresh")),[this]{Query(EPDFrontEndOperation::QuerySlots);});
 	}
 	else if (Page == TEXT("Join"))
 	{
-		AddText(Content,T(TEXT("Menu.Join")),true);
-		AddButton(Content,T(TEXT("Button.Refresh")),[this]{Query(EPDFrontEndOperation::QuerySessions);});
-		if (!ViewModel || ViewModel->Sessions.IsEmpty()) AddText(Content,T(TEXT("Session.Empty")));
+		AddText(Content,FrontEndText(TEXT("Menu.Join")),true);
+		AddButton(Content,FrontEndText(TEXT("Button.Refresh")),[this]{Query(EPDFrontEndOperation::QuerySessions);});
+		if (!ViewModel || ViewModel->Sessions.IsEmpty()) AddText(Content,FrontEndText(TEXT("Session.Empty")));
 		if (ViewModel) for (const auto& Entry : ViewModel->Sessions)
 		{
-			const auto Label=FText::Format(T(Entry.bRequiresPassword?TEXT("Session.ProtectedFormat"):TEXT("Session.Format")),Entry.DisplayName,Entry.Players,Entry.Capacity);
+			const auto Label=FText::Format(FrontEndText(Entry.bRequiresPassword?TEXT("Session.ProtectedFormat"):TEXT("Session.Format")),Entry.DisplayName,Entry.Players,Entry.Capacity);
 			AddButton(Content,Label,[this,Entry]{SelectedSession=Entry.SessionId;Submit(EPDFrontEndOperation::JoinSession);},Entry.bCanJoin && Entry.Players<Entry.Capacity);
 		}
-		AddButton(Content,T(TEXT("Session.Direct")),[this]{Page=TEXT("Direct");Render();});
+		AddButton(Content,FrontEndText(TEXT("Session.Direct")),[this]{Page=TEXT("Direct");Render();});
 	}
 	else if (Page==TEXT("Password") || Page==TEXT("Direct"))
 	{
-		AddText(Content,T(Page==TEXT("Password")?TEXT("Room.Password"):TEXT("Session.Direct")),true);
+		AddText(Content,FrontEndText(Page==TEXT("Password")?TEXT("Room.Password"):TEXT("Session.Direct")),true);
 		if (Page==TEXT("Password")) {Password=AddInput(Content,TEXT("Room.Password"),true);Password->SetText(FText::AsCultureInvariant(DraftPassword));}
-		else {AddText(Content,T(TEXT("Status.DirectPending")));Address=AddInput(Content,TEXT("Session.Address"));Address->SetText(FText::AsCultureInvariant(DraftAddress));}
-		AddButton(Content,T(TEXT("Session.Join")),[this]{Submit(Page==TEXT("Password")?EPDFrontEndOperation::JoinSession:EPDFrontEndOperation::JoinAddress);});
+		else {AddText(Content,FrontEndText(TEXT("Status.DirectPending")));Address=AddInput(Content,TEXT("Session.Address"));Address->SetText(FText::AsCultureInvariant(DraftAddress));}
+		AddButton(Content,FrontEndText(TEXT("Session.Join")),[this]{Submit(Page==TEXT("Password")?EPDFrontEndOperation::JoinSession:EPDFrontEndOperation::JoinAddress);});
 	}
-	if (Page!=TEXT("Main")) AddButton(StatusArea,T(TEXT("Button.Back")),[this]{NativeOnHandleBackAction();});
+	if (Page!=TEXT("Main")) AddButton(StatusArea,FrontEndText(TEXT("Button.Back")),[this]{NativeOnHandleBackAction();});
 	if (ViewModel) AddText(StatusArea,ViewModel->StatusText);
 	OnPresentationChanged();
 	if (IsActivated() && FocusButton) FocusButton->SetFocus();
@@ -243,7 +243,7 @@ void UPDFrontEndWidget::Submit(EPDFrontEndOperation Operation)
 	if (!ViewModel) return;
 	RememberInputs();
 	if ((Operation==EPDFrontEndOperation::JoinAddress && DraftAddress.TrimStartAndEnd().IsEmpty()) ||
-		(Page==TEXT("Password") && DraftPassword.IsEmpty())) {ViewModel->SetStatus(T(TEXT("Status.InputRequired")));return;}
+		(Page==TEXT("Password") && DraftPassword.IsEmpty())) {ViewModel->SetStatus(FrontEndText(TEXT("Status.InputRequired")));return;}
 	FPDFrontEndRequest Request;Request.Operation=Operation;Request.SlotIndex=ViewModel->bSlotsKnown?SelectedSlot:INDEX_NONE;
 	Request.RoomName=DraftRoomName;Request.bFriendsOnly=bFriendsOnly && Operation==EPDFrontEndOperation::StartGame;
 	Request.Password=DraftPassword;Request.Destination=Operation==EPDFrontEndOperation::JoinAddress?DraftAddress:SelectedSession;
@@ -258,8 +258,8 @@ void UPDFrontEndWidget::ConfirmDelete()
 	auto* Dialog=Cast<UPDConfirmDialogWidget>(UI->PushWidgetToLayer(EPDUILayer::Modal,Class));
 	if (!Dialog) return;
 	const int32 DeleteIndex=SelectedSlot;
-	FPDConfirmDialogArgs Args;Args.Title=T(TEXT("Slots.Delete"));Args.Body=FText::Format(T(TEXT("Slots.DeleteConfirm")),DeleteIndex+1);
-	Args.ConfirmText=T(TEXT("Slots.Delete"));Args.CancelText=T(TEXT("Button.Cancel"));
+	FPDConfirmDialogArgs Args;Args.Title=FrontEndText(TEXT("Slots.Delete"));Args.Body=FText::Format(FrontEndText(TEXT("Slots.DeleteConfirm")),DeleteIndex+1);
+	Args.ConfirmText=FrontEndText(TEXT("Slots.Delete"));Args.CancelText=FrontEndText(TEXT("Button.Cancel"));
 	Args.OnClosed=[Weak=TWeakObjectPtr<UPDFrontEndWidget>(this),DeleteIndex](EPDConfirmDialogResult Result)
 	{
 		if(auto* Self=Weak.Get();Self && Result==EPDConfirmDialogResult::Confirmed && Self->ViewModel)
