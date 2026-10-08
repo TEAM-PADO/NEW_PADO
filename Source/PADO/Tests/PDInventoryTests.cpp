@@ -16,6 +16,12 @@
 #include "PADO/Character/PDPlayerController.h"
 #include "PADO/Character/PDPlayerState.h"
 #include "PADO/Interaction/Component/PDInteractionComponent.h"
+#include "GameFramework/PlayerState.h"
+#include "PADO/Inventory/Loot/PDCorpseLootComponent.h"
+#include "PADO/Inventory/Loot/PDLootBoxActor.h"
+#include "PADO/Inventory/Loot/PDLootContainerComponent.h"
+#include "PADO/Inventory/Loot/PDLootTable.h"
+#include "PADO/Inventory/Stash/PDStashAccessComponent.h"
 #include "PADO/Inventory/PDInventoryCommandComponent.h"
 #include "PADO/Inventory/PDInventoryComponent.h"
 #include "PADO/Inventory/PDItemContainer.h"
@@ -1742,19 +1748,32 @@ bool FPDInventoryQuickslotRegisterTest::RunTest(const FString& Parameters)
 		Execute(MakeRegister(*Inventory, TAG_Test_Heal, 0)) == EPDInventoryCommandStatus::Applied);
 	TestEqual(TEXT("바뀐 것이 없다."), Inventory->GetRevision(), RevisionBeforeSame);
 
-	// 한 종류는 한 번호에만 둔다.
-	TestTrue(TEXT("다른 번호에 같은 종류는 거절한다."),
-		Execute(MakeRegister(*Inventory, TAG_Test_Heal, 2)) == EPDInventoryCommandStatus::Rejected);
-	TestTrue(TEXT("기존 등록이 남는다."), Inventory->GetQuickslotItemId(0) == TAG_Test_Heal);
-	TestFalse(TEXT("5번은 빈 칸이다."), Inventory->GetQuickslotItemId(2).IsValid());
+	// 한 종류는 새 번호로 옮기고, 기존 번호는 한 번의 상태 반영으로 비운다.
+	const int32 RevisionBeforeMove = Inventory->GetRevision();
+	TestTrue(TEXT("회복품을 해제 없이 5번으로 옮긴다."),
+		Execute(MakeRegister(*Inventory, TAG_Test_Heal, 2)) == EPDInventoryCommandStatus::Applied);
+	TestFalse(TEXT("이전 3번 등록이 풀린다."), Inventory->GetQuickslotItemId(0).IsValid());
+	TestTrue(TEXT("새 5번이 회복품을 가리킨다."), Inventory->GetQuickslotItemId(2) == TAG_Test_Heal);
+	TestEqual(TEXT("번호 이동은 한 번만 반영한다."), Inventory->GetRevision(), RevisionBeforeMove + 1);
+	TestEqual(TEXT("번호 이동 후 슬롯 수는 그대로다."), Inventory->GetContainer().GetUsedSlotCount(), UsedSlots);
+	TestEqual(TEXT("번호 이동 후 수량은 그대로다."), Inventory->CountByItemId(TAG_Test_Heal), 7);
+	TestEqual(TEXT("번호 이동 후 무게는 그대로다."), Inventory->GetTotalWeight(), Weight, 0.001f);
 
 	// 다른 종류가 있는 번호에 등록하면 바꾼다.
-	TestTrue(TEXT("붕대를 3번에 등록하면 바꾼다."),
+	TestTrue(TEXT("붕대를 3번에 등록한다."),
 		Execute(MakeRegister(*Inventory, TAG_Test_Bandage, 0)) == EPDInventoryCommandStatus::Applied);
 	TestTrue(TEXT("3번이 붕대다."), Inventory->GetQuickslotItemId(0) == TAG_Test_Bandage);
-	TestEqual(TEXT("회복품은 풀렸다."), Inventory->FindQuickslotFor(TAG_Test_Heal), static_cast<int32>(INDEX_NONE));
+	TestTrue(TEXT("회복품을 붕대가 있는 3번으로 옮긴다."),
+		Execute(MakeRegister(*Inventory, TAG_Test_Heal, 0)) == EPDInventoryCommandStatus::Applied);
+	TestFalse(TEXT("이전 5번은 빈 칸이다."), Inventory->GetQuickslotItemId(2).IsValid());
+	TestTrue(TEXT("3번은 회복품으로 바뀐다."), Inventory->GetQuickslotItemId(0) == TAG_Test_Heal);
+	TestEqual(TEXT("교체된 붕대 등록은 풀린다."), Inventory->FindQuickslotFor(TAG_Test_Bandage), static_cast<int32>(INDEX_NONE));
 	TestTrue(TEXT("회복품을 4번에 등록한다."),
 		Execute(MakeRegister(*Inventory, TAG_Test_Heal, 1)) == EPDInventoryCommandStatus::Applied);
+	TestFalse(TEXT("연속 이동해도 이전 3번은 빈 칸이다."), Inventory->GetQuickslotItemId(0).IsValid());
+	TestEqual(TEXT("가장 최근 번호만 회복품을 가리킨다."), Inventory->FindQuickslotFor(TAG_Test_Heal), 1);
+	TestTrue(TEXT("붕대는 3번에 다시 등록할 수 있다."),
+		Execute(MakeRegister(*Inventory, TAG_Test_Bandage, 0)) == EPDInventoryCommandStatus::Applied);
 
 	// 나누기는 종류가 그대로라 등록도 그대로다.
 	const int32 HealSlot = FindSlotOf(*Inventory, TAG_Test_Heal);
@@ -1766,7 +1785,11 @@ bool FPDInventoryQuickslotRegisterTest::RunTest(const FString& Parameters)
 	// 요청을 만든 뒤 내용이 바뀌었으면 받지 않는다.
 	FPDInventoryCommand Stale = MakeRegister(*Inventory, TAG_Test_Heal, 3);
 	Stale.ExpectedSourceQuantity += 1;
+	const int32 RevisionBeforeStale = Inventory->GetRevision();
 	TestTrue(TEXT("바뀐 원본은 Stale이다."), Execute(Stale) == EPDInventoryCommandStatus::Stale);
+	TestEqual(TEXT("거절한 이동은 기존 등록을 유지한다."), Inventory->FindQuickslotFor(TAG_Test_Heal), 1);
+	TestFalse(TEXT("거절한 이동은 새 번호를 채우지 않는다."), Inventory->GetQuickslotItemId(3).IsValid());
+	TestEqual(TEXT("거절한 이동은 상태를 반영하지 않는다."), Inventory->GetRevision(), RevisionBeforeStale);
 
 	// 해제는 아이템을 버리거나 쓰지 않는다.
 	TestTrue(TEXT("4번 등록을 푼다."), Execute(MakeUnregister(1)) == EPDInventoryCommandStatus::Applied);
@@ -1825,6 +1848,18 @@ bool FPDInventoryQuickslotSelectTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("무게도 그대로다."), Inventory->GetTotalWeight(), Weight, 0.001f);
 	TestFalse(TEXT("이미 든 칸은 아무것도 하지 않는다."), Inventory->ServerSelectQuickslot(0));
 
+	// 손에 든 종류의 번호를 바꾸어도 손의 액터를 다시 만들거나 사용을 중단하지 않는다.
+	TestTrue(TEXT("손에 든 회복품을 5번으로 옮긴다."),
+		Inventory->ServerExecuteCommand(MakeRegister(*Inventory, TAG_Test_Heal, 2)).Status == EPDInventoryCommandStatus::Applied);
+	TestFalse(TEXT("손에 들었던 3번 등록이 풀린다."), Inventory->GetQuickslotItemId(0).IsValid());
+	TestEqual(TEXT("손의 선택도 새 5번으로 옮긴다."), Inventory->GetSelectedQuickslot(), 2);
+	TestTrue(TEXT("번호를 옮겨도 같은 액터를 손에 든다."), HealActor && Hand->GetHeldItem() == HealActor && !HealActor->IsActorBeingDestroyed());
+	TestTrue(TEXT("손에 든 회복품을 3번으로 다시 옮긴다."),
+		Inventory->ServerExecuteCommand(MakeRegister(*Inventory, TAG_Test_Heal, 0)).Status == EPDInventoryCommandStatus::Applied);
+	TestEqual(TEXT("손의 선택은 가장 최근 3번이다."), Inventory->GetSelectedQuickslot(), 0);
+	TestFalse(TEXT("중간에 등록했던 5번은 빈 칸이다."), Inventory->GetQuickslotItemId(2).IsValid());
+	TestTrue(TEXT("다시 옮겨도 손의 액터는 그대로다."), Hand->GetHeldItem() == HealActor);
+
 	// 버리기 입력에는 반응하지 않는다. 손의 액터는 보여 주기용이라 바닥에 놓으면 아이템이 늘어난다.
 	TestFalse(TEXT("손의 회복품은 내려놓지 않는다."), Hand->DropHeldItemUsingSettings(FVector::ZeroVector));
 	TestTrue(TEXT("손에 그대로 든다."), Hand->GetHeldItem() == HealActor);
@@ -1846,7 +1881,7 @@ bool FPDInventoryQuickslotSelectTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("손의 회복품 액터는 없어진다."), LastHeal && LastHeal->IsActorBeingDestroyed());
 	TestNull(TEXT("빈손이 된다."), Hand->GetHeldItem());
 
-	// 죽으면 손의 회복품 액터는 떨어지지 않고 없어진다. 등록은 그대로다.
+	// 죽으면 손의 회복품 액터는 떨어지지 않고 없어진다. 회복품은 시체에 남고 등록은 풀린다(7-2단계).
 	Inventory->ServerCreateItem(TAG_Test_Heal, 1);
 	Inventory->ServerExecuteCommand(MakeRegister(*Inventory, TAG_Test_Heal, 1));
 	TestTrue(TEXT("4번을 고른다."), Inventory->ServerSelectQuickslot(1));
@@ -1858,8 +1893,10 @@ bool FPDInventoryQuickslotSelectTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("손의 회복품 액터는 없어진다."), DyingHeal && DyingHeal->IsActorBeingDestroyed());
 		TestEqual(TEXT("바닥에 회복품이 생기지 않는다."), FindGroundItems(World, TAG_Test_Heal).Num(), 0);
 		TestEqual(TEXT("선택이 풀린다."), Inventory->GetSelectedQuickslot(), static_cast<int32>(INDEX_NONE));
-		TestTrue(TEXT("등록은 그대로다."), Inventory->GetQuickslotItemId(1) == TAG_Test_Heal);
-		TestEqual(TEXT("인벤토리의 회복품도 그대로다."), Inventory->CountByItemId(TAG_Test_Heal), 1);
+		TestFalse(TEXT("등록이 풀린다."), Inventory->GetQuickslotItemId(1).IsValid());
+		const UPDCorpseLootComponent* Corpse = Body->GetCorpseLootComponent();
+		TestTrue(TEXT("회복품은 시체에 남는다."),
+			Corpse && Corpse->GetContainer().CountByItemId(TAG_Test_Heal) == 1 && Inventory->CountByItemId(TAG_Test_Heal) == 0);
 	}
 
 	PDTestWorldUtils::DestroyTestWorld(World);
@@ -2175,6 +2212,820 @@ bool FPDInventoryTimedActionReloadBlockedTest::RunTest(const FString& Parameters
 	AbilitySystem->RemoveLooseGameplayTag(TAG_PD_State_TimedAction);
 	TestTrue(TEXT("끝나면 재장전한다."), Magazine->TryStartReload());
 	TestEqual(TEXT("가득 채운다."), Magazine->GetCurrentMagazineAmmo(), WeaponMagazineCapacity);
+
+	PDTestWorldUtils::DestroyTestWorld(World);
+	return true;
+}
+
+namespace PDInventoryTests
+{
+	/** 월드 시각과 타이머를 함께 진행한다. 정체 확인은 서버 시각으로 끝을 잰다. */
+	void AdvanceWorldTime(UWorld& World, float Seconds)
+	{
+		World.TimeSeconds += Seconds;
+		PDTestWorldUtils::AdvanceTimers(World, Seconds);
+	}
+
+	APDLootBoxActor* SpawnLootBox(UWorld* World, UPDItemCatalog* Catalog, const FVector& Location = FVector(100.0f, 0.0f, 0.0f))
+	{
+		APDLootBoxActor* Box = World ? World->SpawnActor<APDLootBoxActor>(Location, FRotator::ZeroRotator) : nullptr;
+		if (Box && Box->GetLootContainer())
+		{
+			Box->GetLootContainer()->SetCatalogOverride(Catalog);
+		}
+		return Box;
+	}
+
+	/** 이 컨테이너 칸의 아이템으로 요청을 만든다. */
+	FPDInventoryCommand MakeTake(const UPDLootContainerComponent& Loot, int32 ContainerSlot, int32 TargetSlot = INDEX_NONE)
+	{
+		FPDInventoryCommand Command;
+		Command.Type = EPDInventoryCommandType::TakeFromContainer;
+		Command.SourceSlot = ContainerSlot;
+		Command.TargetSlot = TargetSlot;
+		if (const FPDItemInstance* Source = Loot.GetContainer().FindBySlot(ContainerSlot))
+		{
+			Command.ExpectedSourceId = Source->InstanceId;
+			Command.ExpectedSourceQuantity = Source->Quantity;
+		}
+		return Command;
+	}
+
+	/** 이 컨테이너에서 이 종류가 있는 첫 칸이다. */
+	int32 FindLootSlotOf(const UPDLootContainerComponent& Loot, FGameplayTag ItemId)
+	{
+		for (const FPDItemContainerEntry& Entry : Loot.GetContainer().GetEntries())
+		{
+			if (Entry.Item.ItemId == ItemId)
+			{
+				return Entry.SlotIndex;
+			}
+		}
+		return INDEX_NONE;
+	}
+
+	/** 이 플레이어가 컨테이너의 모든 아이템 정체를 확인할 때까지 연다. */
+	void RevealAll(UWorld& World, UPDLootContainerComponent& Loot, APlayerState* Viewer)
+	{
+		Loot.ServerBeginViewing(Viewer);
+		for (int32 Step = 0; Step < Loot.GetContainer().GetUsedSlotCount() + 1; ++Step)
+		{
+			AdvanceWorldTime(World, Loot.GetRevealSecondsPerItem() + 0.05f);
+		}
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDInventoryLootTableTest,
+	"PADO.Inventory.Loot.Table",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDInventoryLootTableTest::RunTest(const FString& Parameters)
+{
+	using namespace PDInventoryTests;
+	const FWorldItemSet Items = MakeWorldItemSet();
+
+	// 세트: 모든 후보가 한 번씩 나온다. 스택을 넘는 수량은 나뉘고, 빈 종류는 아무것도 내지 않는다.
+	UPDLootTable* SetTable = NewObject<UPDLootTable>(GetTransientPackage());
+	FPDLootRoll& SetRoll = SetTable->Rolls.AddDefaulted_GetRef();
+	SetRoll.MaxPicks = 0;
+	FPDLootEntry& Material = SetRoll.Pool.AddDefaulted_GetRef();
+	Material.ItemId = TAG_Test_Material;
+	Material.MinCount = 25;
+	Material.MaxCount = 25;
+	FPDLootEntry& Rare = SetRoll.Pool.AddDefaulted_GetRef();
+	Rare.ItemId = TAG_Test_Rare;
+	Rare.MinCount = 2;
+	Rare.MaxCount = 2;
+	SetRoll.Pool.AddDefaulted();
+
+	FRandomStream Random(7);
+	TArray<FPDItemInstance> Rolled;
+	SetTable->Roll(*Items.Catalog, Random, Rolled);
+	int32 MaterialCount = 0;
+	int32 MaterialStacks = 0;
+	int32 RareStacks = 0;
+	for (const FPDItemInstance& Item : Rolled)
+	{
+		if (Item.ItemId == TAG_Test_Material)
+		{
+			MaterialCount += Item.Quantity;
+			++MaterialStacks;
+			TestTrue(TEXT("한 스택은 최대 스택을 넘지 않는다."), Item.Quantity <= 20);
+		}
+		else if (Item.ItemId == TAG_Test_Rare)
+		{
+			++RareStacks;
+		}
+	}
+	TestEqual(TEXT("세트는 일반 재료 25개를 낸다."), MaterialCount, 25);
+	TestEqual(TEXT("20개 스택이라 둘로 나뉜다."), MaterialStacks, 2);
+	TestEqual(TEXT("쌓지 않는 희귀 재료는 하나씩이다."), RareStacks, 2);
+	TestEqual(TEXT("빈 종류는 아무것도 내지 않는다."), Rolled.Num(), 4);
+
+	// 가중 추출: 정해진 횟수 범위만큼 뽑고, 하위 테이블이 뽑히면 그 결과를 넣는다.
+	UPDLootTable* PickTable = NewObject<UPDLootTable>(GetTransientPackage());
+	FPDLootRoll& PickRoll = PickTable->Rolls.AddDefaulted_GetRef();
+	PickRoll.MinPicks = 3;
+	PickRoll.MaxPicks = 3;
+	FPDLootEntry& SubEntry = PickRoll.Pool.AddDefaulted_GetRef();
+	SubEntry.SubTable = SetTable;
+	SubEntry.Weight = 1;
+	Rolled.Reset();
+	PickTable->Roll(*Items.Catalog, Random, Rolled);
+	TestEqual(TEXT("하위 테이블을 세 번 굴린다."), Rolled.Num(), 12);
+
+	// 같은 씨앗이면 같은 결과다.
+	UPDLootTable* WeightedTable = NewObject<UPDLootTable>(GetTransientPackage());
+	FPDLootRoll& WeightedRoll = WeightedTable->Rolls.AddDefaulted_GetRef();
+	WeightedRoll.MinPicks = 1;
+	WeightedRoll.MaxPicks = 4;
+	FPDLootEntry& Heavy = WeightedRoll.Pool.AddDefaulted_GetRef();
+	Heavy.ItemId = TAG_Test_Material;
+	Heavy.Weight = 9;
+	FPDLootEntry& Light = WeightedRoll.Pool.AddDefaulted_GetRef();
+	Light.ItemId = TAG_Test_Rare;
+	Light.Weight = 1;
+	FRandomStream First(1234);
+	FRandomStream Second(1234);
+	TArray<FPDItemInstance> FirstRolled;
+	TArray<FPDItemInstance> SecondRolled;
+	WeightedTable->Roll(*Items.Catalog, First, FirstRolled);
+	WeightedTable->Roll(*Items.Catalog, Second, SecondRolled);
+	TestTrue(TEXT("뽑는 횟수는 범위 안이다."), FirstRolled.Num() >= 1 && FirstRolled.Num() <= 4);
+	TestEqual(TEXT("같은 씨앗이면 같은 개수다."), FirstRolled.Num(), SecondRolled.Num());
+	for (int32 Index = 0; Index < FMath::Min(FirstRolled.Num(), SecondRolled.Num()); ++Index)
+	{
+		TestTrue(TEXT("같은 씨앗이면 같은 종류다."), FirstRolled[Index].ItemId == SecondRolled[Index].ItemId);
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDInventoryLootRevealTest,
+	"PADO.Inventory.Loot.Reveal",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDInventoryLootRevealTest::RunTest(const FString& Parameters)
+{
+	using namespace PDInventoryTests;
+	FWorldContext* WorldContext = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(WorldContext);
+	const FWorldItemSet Items = MakeWorldItemSet();
+	APDLootBoxActor* Box = SpawnLootBox(World, Items.Catalog);
+	ATPSCharacterBase* First = World ? PDCharacterTestUtils::SpawnPlayerCharacter(World) : nullptr;
+	ATPSCharacterBase* Second = World ? PDCharacterTestUtils::SpawnPlayerCharacter(World, FVector(0.0f, 200.0f, 0.0f)) : nullptr;
+	UPDLootContainerComponent* Loot = Box ? Box->GetLootContainer() : nullptr;
+	APlayerState* FirstViewer = First ? First->GetPlayerState() : nullptr;
+	APlayerState* SecondViewer = Second ? Second->GetPlayerState() : nullptr;
+	if (!TestNotNull(TEXT("상자를 만든다."), Loot) ||
+		!TestNotNull(TEXT("첫 플레이어가 있다."), FirstViewer) ||
+		!TestNotNull(TEXT("둘째 플레이어가 있다."), SecondViewer))
+	{
+		PDTestWorldUtils::DestroyTestWorld(World);
+		return false;
+	}
+
+	// 칸 0, 1, 2에 아이템을 넣는다.
+	Loot->ServerCreateItem(TAG_Test_Material, 5);
+	Loot->ServerCreateItem(TAG_Test_Rare, 1);
+	Loot->ServerCreateItem(Items.Rifle->ItemId, 1);
+	const FGuid MaterialId = Loot->GetContainer().FindBySlot(0)->InstanceId;
+	const FGuid RareId = Loot->GetContainer().FindBySlot(1)->InstanceId;
+	const FGuid AmmoId = Loot->GetContainer().FindBySlot(2)->InstanceId;
+	TestFalse(TEXT("열기 전에는 아무것도 모른다."), Loot->IsRevealedFor(FirstViewer, MaterialId));
+
+	// 열면 첫 칸부터 하나씩 확인한다.
+	Loot->ServerBeginViewing(FirstViewer);
+	FGuid Revealing;
+	float Remaining = 0.0f;
+	TestTrue(TEXT("열면 확인을 시작한다."), Loot->GetRevealProgress(FirstViewer, Revealing, Remaining));
+	TestTrue(TEXT("첫 칸부터 확인한다."), Revealing == MaterialId);
+	TestEqual(TEXT("하나에 1초다."), Remaining, 1.0f, 0.01f);
+	AdvanceWorldTime(*World, 0.5f);
+	TestFalse(TEXT("1초 전에는 드러나지 않는다."), Loot->IsRevealedFor(FirstViewer, MaterialId));
+	AdvanceWorldTime(*World, 0.55f);
+	TestTrue(TEXT("1초 뒤 첫 아이템이 드러난다."), Loot->IsRevealedFor(FirstViewer, MaterialId));
+	Loot->GetRevealProgress(FirstViewer, Revealing, Remaining);
+	TestTrue(TEXT("다음 칸으로 넘어간다."), Revealing == RareId);
+
+	// 닫으면 멈추고, 다시 열면 이어서 한다. 드러난 아이템은 그대로다.
+	Loot->ServerEndViewing(FirstViewer);
+	TestFalse(TEXT("닫으면 확인이 멈춘다."), Loot->GetRevealProgress(FirstViewer, Revealing, Remaining));
+	AdvanceWorldTime(*World, 3.0f);
+	TestFalse(TEXT("닫아 둔 동안은 드러나지 않는다."), Loot->IsRevealedFor(FirstViewer, RareId));
+	Loot->ServerBeginViewing(FirstViewer);
+	Loot->GetRevealProgress(FirstViewer, Revealing, Remaining);
+	TestTrue(TEXT("다시 열면 이어서 확인한다."), Revealing == RareId);
+	TestTrue(TEXT("드러난 아이템은 그대로다."), Loot->IsRevealedFor(FirstViewer, MaterialId));
+
+	// 확인 상태는 플레이어마다 따로다.
+	Loot->ServerBeginViewing(SecondViewer);
+	Loot->GetRevealProgress(SecondViewer, Revealing, Remaining);
+	TestTrue(TEXT("다른 플레이어는 첫 칸부터 확인한다."), Revealing == MaterialId);
+	TestFalse(TEXT("다른 플레이어는 아직 모른다."), Loot->IsRevealedFor(SecondViewer, MaterialId));
+
+	AdvanceWorldTime(*World, 1.05f);
+	AdvanceWorldTime(*World, 1.05f);
+	TestTrue(TEXT("첫 플레이어는 셋 다 안다."), Loot->IsRevealedFor(FirstViewer, AmmoId));
+	TestFalse(TEXT("첫 플레이어는 더 확인할 것이 없다."), Loot->GetRevealProgress(FirstViewer, Revealing, Remaining));
+	TestTrue(TEXT("둘째 플레이어는 두 개까지 안다."), Loot->IsRevealedFor(SecondViewer, RareId));
+	TestFalse(TEXT("둘째 플레이어는 셋째를 아직 모른다."), Loot->IsRevealedFor(SecondViewer, AmmoId));
+
+	// 새로 들어온 아이템은 연 플레이어가 이어서 확인한다. 넣은 사람은 바로 안다.
+	// 쌓이지 않는 종류라 새 칸(3)에 들어간다.
+	Loot->ServerCreateItem(TAG_Test_Rare, 1);
+	Loot->ServerRevealItemKindFor(FirstViewer, TAG_Test_Rare);
+	const FPDItemInstance* NewRare = Loot->GetContainer().FindBySlot(3);
+	if (TestNotNull(TEXT("새 칸에 들어간다."), NewRare))
+	{
+		TestTrue(TEXT("넣은 종류는 넣은 사람이 안다."), Loot->IsRevealedFor(FirstViewer, NewRare->InstanceId));
+		TestFalse(TEXT("다른 사람은 확인해야 한다."), Loot->IsRevealedFor(SecondViewer, NewRare->InstanceId));
+	}
+
+	PDTestWorldUtils::DestroyTestWorld(World);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDInventoryLootTransferTest,
+	"PADO.Inventory.Loot.Transfer",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDInventoryLootTransferTest::RunTest(const FString& Parameters)
+{
+	using namespace PDInventoryTests;
+	FWorldContext* WorldContext = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(WorldContext);
+	const FQuickslotItemSet Items = MakeQuickslotItemSet();
+	UPDInventoryComponent* Inventory = nullptr;
+	ATPSCharacterBase* Body = World ? SpawnPicker(World, Items.World.Catalog, Inventory) : nullptr;
+	APDLootBoxActor* Box = World ? SpawnLootBox(World, Items.World.Catalog) : nullptr;
+	UPDLootContainerComponent* Loot = Box ? Box->GetLootContainer() : nullptr;
+	APlayerState* Viewer = Body ? Body->GetPlayerState() : nullptr;
+	if (!TestNotNull(TEXT("인벤토리를 가진 몸을 만든다."), Body) ||
+		!TestNotNull(TEXT("상자를 만든다."), Loot) ||
+		!TestNotNull(TEXT("플레이어가 있다."), Viewer))
+	{
+		PDTestWorldUtils::DestroyTestWorld(World);
+		return false;
+	}
+	UPDHeldItemComponent* Hand = Body->GetHeldItemComponent();
+	auto Execute = [Inventory, Loot](const FPDInventoryCommand& Command)
+	{
+		return Inventory->ServerExecuteContainerCommand(Command, *Loot).Status;
+	};
+
+	Loot->ServerCreateItem(TAG_Test_Material, 15);
+	Loot->ServerCreateItem(TAG_Test_Rare, 1);
+	Loot->ServerCreateItem(Items.World.Rifle->ItemId, 1);
+
+	// 정체를 모르는 아이템은 가져올 수 없다.
+	TestTrue(TEXT("확인 전에는 가져올 수 없다."),
+		Execute(MakeTake(*Loot, FindLootSlotOf(*Loot, TAG_Test_Material))) == EPDInventoryCommandStatus::NotAllowed);
+	RevealAll(*World, *Loot, Viewer);
+	TestTrue(TEXT("모두 확인했다."), Loot->IsRevealedFor(Viewer, Loot->GetContainer().FindBySlot(2)->InstanceId));
+
+	// 빈 슬롯에 놓으면 그 자리로 가져온다. ID는 그대로다.
+	const FGuid MaterialId = Loot->GetContainer().FindBySlot(FindLootSlotOf(*Loot, TAG_Test_Material))->InstanceId;
+	TestTrue(TEXT("일반 재료를 3번 슬롯으로 가져온다."),
+		Execute(MakeTake(*Loot, FindLootSlotOf(*Loot, TAG_Test_Material), 3)) == EPDInventoryCommandStatus::Applied);
+	const FPDItemInstance* Taken = Inventory->GetContainer().FindBySlot(3);
+	TestTrue(TEXT("3번 슬롯에 같은 ID로 들어온다."), Taken && Taken->InstanceId == MaterialId && Taken->Quantity == 15);
+	TestEqual(TEXT("상자에서 빠진다."), FindLootSlotOf(*Loot, TAG_Test_Material), static_cast<int32>(INDEX_NONE));
+
+	// 요청을 만든 뒤 바뀌었으면 Stale이다(다른 사람이 먼저 가져간 경우).
+	FPDInventoryCommand Stale = MakeTake(*Loot, FindLootSlotOf(*Loot, TAG_Test_Rare));
+	Stale.ExpectedSourceQuantity += 1;
+	TestTrue(TEXT("바뀐 원본은 Stale이다."), Execute(Stale) == EPDInventoryCommandStatus::Stale);
+
+	// 넣으면 같은 종류부터 채우고, 넣은 종류는 넣은 사람이 안다.
+	FPDInventoryCommand Put;
+	Put.Type = EPDInventoryCommandType::PutIntoContainer;
+	Put.SourceSlot = 3;
+	Put.ExpectedSourceId = MaterialId;
+	Put.ExpectedSourceQuantity = 15;
+	TestTrue(TEXT("일반 재료를 상자에 넣는다."), Execute(Put) == EPDInventoryCommandStatus::Applied);
+	TestNull(TEXT("인벤토리에서 빠진다."), Inventory->GetContainer().FindBySlot(3));
+	const int32 PutSlot = FindLootSlotOf(*Loot, TAG_Test_Material);
+	TestTrue(TEXT("상자에 들어간다."), PutSlot != INDEX_NONE);
+	TestTrue(TEXT("넣은 사람은 정체를 안다."),
+		PutSlot != INDEX_NONE && Loot->IsRevealedFor(Viewer, Loot->GetContainer().FindBySlot(PutSlot)->InstanceId));
+
+	// 묶음 전체를 담지 못하면 거절하고 둘 다 그대로다.
+	Inventory->ServerCreateItem(TAG_Test_Rare, 1);
+	Inventory->ServerCreateItem(TAG_Test_Rare, 1);
+	Inventory->ServerCreateItem(TAG_Test_Rare, 1);
+	Inventory->ServerCreateItem(TAG_Test_Rare, 1);
+	Inventory->ServerCreateItem(TAG_Test_Rare, 1);
+	Inventory->ServerCreateItem(TAG_Test_Rare, 1);
+	const int32 UsedSlots = Inventory->GetContainer().GetUsedSlotCount();
+	const int32 LootUsedSlots = Loot->GetContainer().GetUsedSlotCount();
+	TestTrue(TEXT("무게를 넘으면 가져오지 않는다."),
+		Execute(MakeTake(*Loot, FindLootSlotOf(*Loot, TAG_Test_Rare))) == EPDInventoryCommandStatus::Rejected);
+	TestEqual(TEXT("인벤토리는 그대로다."), Inventory->GetContainer().GetUsedSlotCount(), UsedSlots);
+	TestEqual(TEXT("상자도 그대로다."), Loot->GetContainer().GetUsedSlotCount(), LootUsedSlots);
+
+	// 상자의 무기는 빈 장착칸에 넣고, 손이 비어 있으면 바로 든다.
+	FPDInventoryCommand TakeWeapon = MakeTake(*Loot, FindLootSlotOf(*Loot, Items.World.Rifle->ItemId));
+	TakeWeapon.Type = EPDInventoryCommandType::TakeFromContainerToEquipment;
+	const FGuid RifleId = TakeWeapon.ExpectedSourceId;
+	TestTrue(TEXT("무기를 장착칸으로 가져온다."), Execute(TakeWeapon) == EPDInventoryCommandStatus::Applied);
+	TestTrue(TEXT("첫 장착칸에 들어간다."),
+		Inventory->GetEquipment().FindBySlot(0) && Inventory->GetEquipment().FindBySlot(0)->InstanceId == RifleId);
+	TestTrue(TEXT("빈손이었으니 바로 든다."),
+		Hand->GetHeldItem() && Hand->GetHeldItem()->GetItemInstance().InstanceId == RifleId);
+
+	// 손에 든 무기를 상자에 넣으면 손에서 넣는다. 장전 탄은 그대로다.
+	if (UPDWeaponMagazineComponent* Magazine = Hand->GetHeldItem() ? Hand->GetHeldItem()->GetMagazineComponent() : nullptr)
+	{
+		Magazine->InitializeMagazineWithAmmo(5, FGameplayTag());
+	}
+	APDWorldItemActor* HeldRifle = Hand->GetHeldItem();
+	FPDInventoryCommand PutWeapon;
+	PutWeapon.Type = EPDInventoryCommandType::PutEquipmentIntoContainer;
+	PutWeapon.SourceSlot = 0;
+	PutWeapon.ExpectedSourceId = RifleId;
+	PutWeapon.ExpectedSourceQuantity = 1;
+	TestTrue(TEXT("손에 든 무기를 상자에 넣는다."), Execute(PutWeapon) == EPDInventoryCommandStatus::Applied);
+	TestNull(TEXT("장착칸이 빈다."), Inventory->GetEquipment().FindBySlot(0));
+	TestTrue(TEXT("손의 무기 액터는 없어진다."), HeldRifle && HeldRifle->IsActorBeingDestroyed());
+	TestEqual(TEXT("선택이 풀린다."), Inventory->GetSelectedEquipmentSlot(), static_cast<int32>(INDEX_NONE));
+	const int32 RifleSlot = FindLootSlotOf(*Loot, Items.World.Rifle->ItemId);
+	const FPDItemInstance* StoredRifle = RifleSlot != INDEX_NONE ? Loot->GetContainer().FindBySlot(RifleSlot) : nullptr;
+	TestTrue(TEXT("상자의 무기는 장전 탄 5발을 갖는다."), StoredRifle && StoredRifle->LoadedAmmo == 5);
+
+	// 퀵슬롯에 등록한 종류를 모두 넣으면 등록이 풀린다.
+	Inventory->ServerConsumeByItemId(TAG_Test_Rare, 6);
+	Inventory->ServerCreateItem(TAG_Test_Heal, 2);
+	Inventory->ServerExecuteCommand(MakeRegister(*Inventory, TAG_Test_Heal, 0));
+	const int32 HealSlot = FindSlotOf(*Inventory, TAG_Test_Heal);
+	FPDInventoryCommand PutHeal;
+	PutHeal.Type = EPDInventoryCommandType::PutIntoContainer;
+	PutHeal.SourceSlot = HealSlot;
+	PutHeal.ExpectedSourceId = Inventory->GetContainer().FindBySlot(HealSlot)->InstanceId;
+	PutHeal.ExpectedSourceQuantity = 2;
+	TestTrue(TEXT("회복품을 모두 넣는다."), Execute(PutHeal) == EPDInventoryCommandStatus::Applied);
+	TestFalse(TEXT("보유량이 0이라 등록이 풀린다."), Inventory->GetQuickslotItemId(0).IsValid());
+
+	PDTestWorldUtils::DestroyTestWorld(World);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDInventoryLootCorpseTest,
+	"PADO.Inventory.Loot.Corpse",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDInventoryLootCorpseTest::RunTest(const FString& Parameters)
+{
+	using namespace PDInventoryTests;
+	FWorldContext* WorldContext = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(WorldContext);
+	const FQuickslotItemSet Items = MakeQuickslotItemSet();
+	UPDInventoryComponent* Inventory = nullptr;
+	ATPSCharacterBase* Victim = World ? SpawnPicker(World, Items.World.Catalog, Inventory) : nullptr;
+	ATPSCharacterBase* Looter = World ? PDCharacterTestUtils::SpawnPlayerCharacter(World, FVector(150.0f, 0.0f, 0.0f)) : nullptr;
+	UPDInventoryComponent* LooterInventory = UPDInventoryComponent::FindForPawn(Looter);
+	APDPlayerController* Controller = World ? World->SpawnActor<APDPlayerController>() : nullptr;
+	UPDInventoryCommandComponent* Commands = Controller ? Controller->GetInventoryCommandComponent() : nullptr;
+	UPDCorpseLootComponent* Corpse = Victim ? Victim->GetCorpseLootComponent() : nullptr;
+	if (!TestNotNull(TEXT("인벤토리를 가진 몸을 만든다."), Victim) ||
+		!TestNotNull(TEXT("뒤지는 플레이어의 인벤토리가 있다."), LooterInventory) ||
+		!TestNotNull(TEXT("명령 컴포넌트를 가진 컨트롤러를 만든다."), Commands) ||
+		!TestNotNull(TEXT("몸에 시체 보관함이 있다."), Corpse) ||
+		!TestTrue(TEXT("뒤지는 몸이 무기를 들 수 있다."), PDCharacterTestUtils::ConfigureHolderSocket(Looter)))
+	{
+		PDTestWorldUtils::DestroyTestWorld(World);
+		return false;
+	}
+	LooterInventory->SetCatalogOverride(Items.World.Catalog);
+	Corpse->SetCatalogOverride(Items.World.Catalog);
+	Controller->PlayerState = Looter->GetPlayerState();
+	Controller->SetPawn(Looter);
+	Looter->Controller = Controller;
+	APlayerState* Viewer = Looter->GetPlayerState();
+	FPDInteractionContextStruct LooterContext;
+	LooterContext.Instigator = Looter;
+
+	// 무기를 들고, 회복품을 3번에 등록해 둔 채 죽는다.
+	APDWorldItemActor* Rifle = SpawnGroundItem(World, Items.World.Rifle, MakeInstance(Items.World.Rifle->ItemId, 1, 4));
+	TestTrue(TEXT("무기를 줍는다."), Victim->GetInteractionComponent()->InteractWithTarget(Rifle, nullptr));
+	if (UPDWeaponMagazineComponent* Magazine = Rifle->GetMagazineComponent())
+	{
+		Magazine->InitializeMagazineWithAmmo(5, FGameplayTag());
+	}
+	Inventory->ServerCreateItem(TAG_Test_Material, 15);
+	Inventory->ServerCreateItem(TAG_Test_Heal, 2);
+	Inventory->ServerExecuteCommand(MakeRegister(*Inventory, TAG_Test_Heal, 0));
+	TestNull(TEXT("살아 있는 몸은 상호작용 대상이 아니다."), UPDInteractionComponent::FindInteractable(Victim, LooterContext));
+
+	TestTrue(TEXT("죽는다."), Victim->GetHealthComponent()->Kill(nullptr, nullptr));
+
+	// 소지품은 손의 무기까지 시체에 남는다.
+	TestTrue(TEXT("시체가 된다."), Corpse->IsCorpse());
+	TestEqual(TEXT("인벤토리가 빈다."), Inventory->GetContainer().GetUsedSlotCount(), 0);
+	TestEqual(TEXT("장착칸이 빈다."), Inventory->GetEquipment().GetUsedSlotCount(), 0);
+	TestFalse(TEXT("퀵슬롯 등록이 풀린다."), Inventory->GetQuickslotItemId(0).IsValid());
+	TestEqual(TEXT("장착칸 선택이 풀린다."), Inventory->GetSelectedEquipmentSlot(), static_cast<int32>(INDEX_NONE));
+	TestNull(TEXT("손이 빈다."), Victim->GetHeldItemComponent()->GetHeldItem());
+	TestTrue(TEXT("손의 무기 액터는 떨어지지 않고 없어진다."), Rifle->IsActorBeingDestroyed());
+	TestEqual(TEXT("바닥에 무기가 생기지 않는다."), FindGroundItems(World, Items.World.Rifle->ItemId).Num(), 0);
+	TestEqual(TEXT("일반 재료 15개가 시체에 있다."), Corpse->GetContainer().CountByItemId(TAG_Test_Material), 15);
+	TestEqual(TEXT("회복품 2개가 시체에 있다."), Corpse->GetContainer().CountByItemId(TAG_Test_Heal), 2);
+	TestEqual(TEXT("장착칸의 무기가 첫 칸이다."), FindLootSlotOf(*Corpse, Items.World.Rifle->ItemId), 0);
+	const FPDItemInstance* CorpseRifle = Corpse->GetContainer().FindBySlot(0);
+	TestTrue(TEXT("시체의 무기는 장전 탄 5발을 갖는다."), CorpseRifle && CorpseRifle->LoadedAmmo == 5);
+	const FGuid RifleId = CorpseRifle ? CorpseRifle->InstanceId : FGuid();
+
+	// 죽은 몸은 아무것도 열지 않고, 산 사람은 시체를 찾아 바로 연다.
+	FPDInteractionContextStruct VictimContext;
+	VictimContext.Instigator = Victim;
+	TestNull(TEXT("죽은 몸은 시체를 열지 않는다."), UPDInteractionComponent::FindInteractable(Victim, VictimContext));
+	TestTrue(TEXT("시체 보관함이 상호작용 대상이다."), UPDInteractionComponent::FindInteractable(Victim, LooterContext) == Corpse);
+	AActor* Found = nullptr;
+	UPrimitiveComponent* AimedComponent = nullptr;
+	TestTrue(TEXT("래그돌이어도 시체를 찾는다."),
+		Looter->GetInteractionComponent()->FindInteractionTarget(Found, AimedComponent) && Found == Victim);
+	TestTrue(TEXT("상호작용하면 바로 열린다."), Looter->GetInteractionComponent()->InteractWithTarget(Victim, nullptr));
+	TestTrue(TEXT("연 컨테이너가 시체다."), Commands->GetOpenedContainer() == Corpse);
+	TestFalse(TEXT("연 직후에는 무기의 정체를 모른다."), Corpse->IsRevealedFor(Viewer, RifleId));
+
+	// 정체를 확인하면 가져온다. 무기는 장전 탄 그대로 빈 장착칸에 들어간다.
+	RevealAll(*World, *Corpse, Viewer);
+	TestTrue(TEXT("하나씩 확인해 모두 안다."), Corpse->IsRevealedFor(Viewer, RifleId));
+	FPDInventoryCommand TakeRifle = MakeTake(*Corpse, 0);
+	TakeRifle.Type = EPDInventoryCommandType::TakeFromContainerToEquipment;
+	TestTrue(TEXT("무기를 가져온다."),
+		LooterInventory->ServerExecuteContainerCommand(TakeRifle, *Corpse).Status == EPDInventoryCommandStatus::Applied);
+	FPDItemInstance LootedRifle;
+	TestTrue(TEXT("장전 탄 5발 그대로 장착칸에 있다."),
+		LooterInventory->GetEquippedItem(0, LootedRifle) && LootedRifle.InstanceId == RifleId && LootedRifle.LoadedAmmo == 5);
+
+	// 주민 시체: 몸이 아닌 액터도 컴포넌트를 붙이면 된다. 테이블은 시체가 될 때 한 번만 굴린다.
+	UPDLootTable* ResidentTable = NewObject<UPDLootTable>(GetTransientPackage());
+	FPDLootRoll& ResidentRoll = ResidentTable->Rolls.AddDefaulted_GetRef();
+	ResidentRoll.MaxPicks = 0;
+	FPDLootEntry& ResidentMaterial = ResidentRoll.Pool.AddDefaulted_GetRef();
+	ResidentMaterial.ItemId = TAG_Test_Material;
+	FPDLootEntry& ResidentHeal = ResidentRoll.Pool.AddDefaulted_GetRef();
+	ResidentHeal.ItemId = TAG_Test_Heal;
+	ResidentHeal.MinCount = 2;
+	ResidentHeal.MaxCount = 2;
+
+	AActor* Resident = World->SpawnActor<AActor>();
+	USceneComponent* ResidentRoot = NewObject<USceneComponent>(Resident);
+	Resident->SetRootComponent(ResidentRoot);
+	ResidentRoot->RegisterComponent();
+	Resident->SetActorLocation(FVector(150.0f, 150.0f, 0.0f));
+	UPDCorpseLootComponent* ResidentCorpse = NewObject<UPDCorpseLootComponent>(Resident);
+	ResidentCorpse->SetLootTable(ResidentTable);
+	ResidentCorpse->SetCatalogOverride(Items.World.Catalog);
+	ResidentCorpse->RegisterComponent();
+	TestEqual(TEXT("살아 있는 동안에는 전리품이 없다."), ResidentCorpse->GetContainer().GetUsedSlotCount(), 0);
+	TestNull(TEXT("살아 있는 동안에는 열 수 없다."), UPDInteractionComponent::FindInteractable(Resident, LooterContext));
+	TestTrue(TEXT("죽으면 시체가 된다."), ResidentCorpse->ServerBecomeCorpse());
+	TestEqual(TEXT("일반 재료 1개를 담는다."), ResidentCorpse->GetContainer().CountByItemId(TAG_Test_Material), 1);
+	TestEqual(TEXT("회복품 2개를 담는다."), ResidentCorpse->GetContainer().CountByItemId(TAG_Test_Heal), 2);
+	TestFalse(TEXT("두 번 시체가 되지 않는다."), ResidentCorpse->ServerBecomeCorpse());
+	TestEqual(TEXT("다시 굴리지 않는다."), ResidentCorpse->GetContainer().CountByItemId(TAG_Test_Material), 1);
+	TestTrue(TEXT("주민 시체도 상호작용 대상이다."),
+		UPDInteractionComponent::FindInteractable(Resident, LooterContext) == ResidentCorpse);
+
+	PDTestWorldUtils::DestroyTestWorld(World);
+	return true;
+}
+
+namespace PDInventoryTests
+{
+	/** 창고 요청이다. 원본은 요청 종류에 맞는 곳(창고·인벤토리·장착칸), 대상은 창고 칸에서 기대값을 읽는다. */
+	FPDInventoryCommand MakeStashCommand(
+		const UPDInventoryComponent& Inventory,
+		EPDInventoryCommandType Type,
+		int32 SourceSlot,
+		int32 TargetSlot = INDEX_NONE,
+		int32 Quantity = 0)
+	{
+		const FPDItemContainer& SourceContainer =
+			Type == EPDInventoryCommandType::PutIntoStash ? Inventory.GetContainer()
+			: Type == EPDInventoryCommandType::PutEquipmentIntoStash ? Inventory.GetEquipment()
+			: Inventory.GetStash();
+		FPDInventoryCommand Command;
+		Command.Type = Type;
+		Command.SourceSlot = SourceSlot;
+		Command.TargetSlot = TargetSlot;
+		Command.Quantity = Quantity;
+		if (const FPDItemInstance* Source = SourceContainer.FindBySlot(SourceSlot))
+		{
+			Command.ExpectedSourceId = Source->InstanceId;
+			Command.ExpectedSourceQuantity = Source->Quantity;
+		}
+		const bool bTargetInStash = Type == EPDInventoryCommandType::SwapInStash || Type == EPDInventoryCommandType::MergeInStash;
+		if (const FPDItemInstance* Target = bTargetInStash ? Inventory.GetStash().FindBySlot(TargetSlot) : nullptr)
+		{
+			Command.ExpectedTargetId = Target->InstanceId;
+		}
+		return Command;
+	}
+
+	/** 두 항목 목록이 칸·아이템까지 같은가. */
+	bool SameEntries(const TArray<FPDItemContainerEntry>& A, const TArray<FPDItemContainerEntry>& B)
+	{
+		if (A.Num() != B.Num())
+		{
+			return false;
+		}
+		for (int32 Index = 0; Index < A.Num(); ++Index)
+		{
+			if (A[Index].SlotIndex != B[Index].SlotIndex || !(A[Index].Item == B[Index].Item))
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/** 이 종류가 있는 첫 창고 칸이다. 없으면 INDEX_NONE이다. */
+	int32 FindStashSlotOf(const UPDInventoryComponent& Inventory, FGameplayTag ItemId)
+	{
+		for (const FPDItemContainerEntry& Entry : Inventory.GetStash().GetEntries())
+		{
+			if (Entry.Item.ItemId == ItemId)
+			{
+				return Entry.SlotIndex;
+			}
+		}
+		return INDEX_NONE;
+	}
+
+	/** 창고지기 역할의 액터다. 충돌체가 없어 거리는 액터 위치로 잰다. */
+	UPDStashAccessComponent* SpawnStashKeeper(UWorld* World, const FVector& Location)
+	{
+		AActor* Keeper = World ? World->SpawnActor<AActor>() : nullptr;
+		if (!Keeper)
+		{
+			return nullptr;
+		}
+		USceneComponent* Root = NewObject<USceneComponent>(Keeper);
+		Keeper->SetRootComponent(Root);
+		Root->RegisterComponent();
+		Keeper->SetActorLocation(Location);
+		UPDStashAccessComponent* Access = NewObject<UPDStashAccessComponent>(Keeper);
+		Access->RegisterComponent();
+		return Access;
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDInventoryStashCommandsTest,
+	"PADO.Inventory.Stash.Commands",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDInventoryStashCommandsTest::RunTest(const FString& Parameters)
+{
+	using namespace PDInventoryTests;
+	FWorldContext* WorldContext = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(WorldContext);
+	const FQuickslotItemSet Items = MakeQuickslotItemSet();
+	UPDInventoryComponent* Inventory = nullptr;
+	ATPSCharacterBase* Body = World ? SpawnPicker(World, Items.World.Catalog, Inventory) : nullptr;
+	APDPlayerController* Controller = World ? World->SpawnActor<APDPlayerController>() : nullptr;
+	UPDInventoryCommandComponent* Commands = Controller ? Controller->GetInventoryCommandComponent() : nullptr;
+	UPDStashAccessComponent* Access = SpawnStashKeeper(World, FVector(150.0f, 0.0f, 0.0f));
+	if (!TestNotNull(TEXT("인벤토리를 가진 몸을 만든다."), Body) ||
+		!TestNotNull(TEXT("명령 컴포넌트를 가진 컨트롤러를 만든다."), Commands) ||
+		!TestNotNull(TEXT("창고지기를 만든다."), Access))
+	{
+		PDTestWorldUtils::DestroyTestWorld(World);
+		return false;
+	}
+	Controller->PlayerState = Body->GetPlayerState();
+	Controller->SetPawn(Body);
+	Body->Controller = Controller;
+	UPDHeldItemComponent* Hand = Body->GetHeldItemComponent();
+	auto Execute = [Inventory](const FPDInventoryCommand& Command)
+	{
+		return Inventory->ServerExecuteStashCommand(Command).Status;
+	};
+
+	TestEqual(TEXT("창고는 200칸이다."), Inventory->GetStashSlotCapacity(), 200);
+	TestTrue(TEXT("창고는 무게 제한이 없다."), Inventory->GetStash().HasUnlimitedWeight());
+
+	// 창고를 열지 않으면 창고 요청은 처리하지 않는다.
+	Inventory->ServerCreateItem(TAG_Test_Material, 15);
+	Commands->SubmitCommand(MakeStashCommand(*Inventory, EPDInventoryCommandType::PutIntoStash, 0));
+	TestEqual(TEXT("창고를 열지 않으면 넣지 않는다."), Inventory->CountInStash(TAG_Test_Material), 0);
+
+	// 창고지기로 열면 명령 컴포넌트로 넣을 수 있다.
+	FPDInteractionContextStruct Context;
+	Context.Instigator = Body;
+	TestTrue(TEXT("창고지기가 상호작용 대상이다."), UPDInteractionComponent::FindInteractable(Access->GetOwner(), Context) == Access);
+	TestTrue(TEXT("상호작용하면 창고가 열린다."), Body->GetInteractionComponent()->InteractWithTarget(Access->GetOwner(), nullptr));
+	TestTrue(TEXT("연 창고지기다."), Commands->GetOpenedStashAccess() == Access);
+	const FGuid MaterialId = Inventory->GetContainer().FindBySlot(0)->InstanceId;
+	Commands->SubmitCommand(MakeStashCommand(*Inventory, EPDInventoryCommandType::PutIntoStash, 0, 5));
+	const FPDItemInstance* Stored = Inventory->GetStash().FindBySlot(5);
+	TestTrue(TEXT("고른 빈 칸에 같은 ID로 들어간다."), Stored && Stored->InstanceId == MaterialId && Stored->Quantity == 15);
+	TestNull(TEXT("인벤토리에서 빠진다."), Inventory->GetContainer().FindBySlot(0));
+
+	// 창고 안 정리: 옮기기, 나누기, 합치기, 바꾸기.
+	TestTrue(TEXT("빈 칸으로 옮긴다."),
+		Execute(MakeStashCommand(*Inventory, EPDInventoryCommandType::MoveInStash, 5, 0)) == EPDInventoryCommandStatus::Applied);
+	TestTrue(TEXT("5개를 나눈다."),
+		Execute(MakeStashCommand(*Inventory, EPDInventoryCommandType::SplitInStash, 0, INDEX_NONE, 5)) == EPDInventoryCommandStatus::Applied);
+	TestTrue(TEXT("나눈 묶음은 첫 빈 칸이다."), Inventory->GetStash().FindBySlot(1) && Inventory->GetStash().FindBySlot(1)->Quantity == 5);
+	TestTrue(TEXT("같은 종류로 합친다."),
+		Execute(MakeStashCommand(*Inventory, EPDInventoryCommandType::MergeInStash, 1, 0)) == EPDInventoryCommandStatus::Applied);
+	TestEqual(TEXT("합치면 15개다."), Inventory->GetStash().FindBySlot(0)->Quantity, 15);
+	Inventory->ServerCreateInStash(TAG_Test_Rare, 1);
+	const int32 RareSlot = FindStashSlotOf(*Inventory, TAG_Test_Rare);
+	TestTrue(TEXT("다른 아이템과 바꾼다."),
+		Execute(MakeStashCommand(*Inventory, EPDInventoryCommandType::SwapInStash, RareSlot, 0)) == EPDInventoryCommandStatus::Applied);
+	TestTrue(TEXT("자리가 바뀐다."),
+		Inventory->GetStash().FindBySlot(0)->ItemId == TAG_Test_Rare && Inventory->GetStash().FindBySlot(RareSlot)->ItemId == TAG_Test_Material);
+	FPDInventoryCommand Stale = MakeStashCommand(*Inventory, EPDInventoryCommandType::MoveInStash, 0, 10);
+	Stale.ExpectedSourceQuantity += 1;
+	TestTrue(TEXT("바뀐 원본은 Stale이다."), Execute(Stale) == EPDInventoryCommandStatus::Stale);
+
+	// 꺼내기: 빈 슬롯을 고르면 그 자리다.
+	TestTrue(TEXT("재료를 인벤토리 3번 슬롯으로 꺼낸다."),
+		Execute(MakeStashCommand(*Inventory, EPDInventoryCommandType::TakeFromStash, RareSlot, 3)) == EPDInventoryCommandStatus::Applied);
+	TestTrue(TEXT("3번 슬롯에 같은 ID로 온다."),
+		Inventory->GetContainer().FindBySlot(3) && Inventory->GetContainer().FindBySlot(3)->InstanceId == MaterialId);
+
+	// 무기: 손에 든 무기를 넣으면 장전 탄을 지닌 채 손이 빈다. 꺼내면 빈 장착칸에 넣고 바로 든다.
+	APDWorldItemActor* Rifle = SpawnGroundItem(World, Items.World.Rifle, MakeInstance(Items.World.Rifle->ItemId, 1, 4));
+	TestTrue(TEXT("무기를 줍는다."), Body->GetInteractionComponent()->InteractWithTarget(Rifle, nullptr));
+	if (UPDWeaponMagazineComponent* Magazine = Rifle->GetMagazineComponent())
+	{
+		Magazine->InitializeMagazineWithAmmo(6, FGameplayTag());
+	}
+	const FGuid RifleId = Rifle->GetItemInstance().InstanceId;
+	TestTrue(TEXT("손에 든 무기를 창고에 넣는다."),
+		Execute(MakeStashCommand(*Inventory, EPDInventoryCommandType::PutEquipmentIntoStash, 0)) == EPDInventoryCommandStatus::Applied);
+	TestNull(TEXT("손이 빈다."), Hand->GetHeldItem());
+	TestTrue(TEXT("넣은 무기의 액터는 없어진다."), Rifle->IsActorBeingDestroyed());
+	const int32 RifleStashSlot = FindStashSlotOf(*Inventory, Items.World.Rifle->ItemId);
+	const FPDItemInstance* StashRifle = RifleStashSlot != INDEX_NONE ? Inventory->GetStash().FindBySlot(RifleStashSlot) : nullptr;
+	TestTrue(TEXT("창고의 무기는 장전 탄 6발을 갖는다."), StashRifle && StashRifle->InstanceId == RifleId && StashRifle->LoadedAmmo == 6);
+	TestTrue(TEXT("무기를 장착칸으로 꺼낸다."),
+		Execute(MakeStashCommand(*Inventory, EPDInventoryCommandType::TakeFromStashToEquipment, RifleStashSlot)) == EPDInventoryCommandStatus::Applied);
+	TestTrue(TEXT("빈손이었으니 바로 든다."),
+		Hand->GetHeldItem() && Hand->GetHeldItem()->GetItemInstance().InstanceId == RifleId);
+	TestEqual(TEXT("장전 탄 그대로다."), EquippedAmmo(*Inventory, 0), 6);
+
+	// 퀘스트: 인벤토리부터 쓰고 모자란 만큼 창고에서 쓴다. 모자라면 아무것도 쓰지 않는다.
+	Inventory->ServerCreateInStash(TAG_Test_Material, 10);
+	const int32 InInventory = Inventory->CountByItemId(TAG_Test_Material);
+	const int32 InStash = Inventory->CountInStash(TAG_Test_Material);
+	TestEqual(TEXT("합한 수량이다."), Inventory->CountIncludingStash(TAG_Test_Material), InInventory + InStash);
+	TestTrue(TEXT("모자라면 쓰지 않는다."),
+		Inventory->ServerConsumeFromInventoryThenStash(TAG_Test_Material, InInventory + InStash + 1) == EPDItemContainerResult::NotEnoughQuantity);
+	TestEqual(TEXT("인벤토리는 그대로다."), Inventory->CountByItemId(TAG_Test_Material), InInventory);
+	TestTrue(TEXT("인벤토리보다 5개 많이 쓴다."),
+		IsSuccess(Inventory->ServerConsumeFromInventoryThenStash(TAG_Test_Material, InInventory + 5)));
+	TestEqual(TEXT("인벤토리부터 다 쓴다."), Inventory->CountByItemId(TAG_Test_Material), 0);
+	TestEqual(TEXT("나머지는 창고에서 쓴다."), Inventory->CountInStash(TAG_Test_Material), InStash - 5);
+	const int32 StashSlotsBefore = Inventory->GetStash().GetUsedSlotCount();
+	TestTrue(TEXT("보상은 창고로 간다."), IsSuccess(Inventory->ServerCreateInStash(TAG_Test_Material, 25)));
+	TestTrue(TEXT("스택 한도를 넘으면 나눠 담는다."), Inventory->GetStash().GetUsedSlotCount() >= StashSlotsBefore + 1);
+
+	// 200칸이 차면 넣지 않고 둘 다 그대로다.
+	while (Inventory->GetStash().GetUsedSlotCount() < Inventory->GetStashSlotCapacity())
+	{
+		if (!IsSuccess(Inventory->ServerCreateInStash(TAG_Test_Rare, 1)))
+		{
+			break;
+		}
+	}
+	TestEqual(TEXT("창고가 찬다."), Inventory->GetStash().GetUsedSlotCount(), 200);
+	Inventory->ServerCreateItem(TAG_Test_Rare, 1);
+	const int32 RareInventorySlot = FindSlotOf(*Inventory, TAG_Test_Rare);
+	TestTrue(TEXT("찬 창고에는 넣지 않는다."),
+		Execute(MakeStashCommand(*Inventory, EPDInventoryCommandType::PutIntoStash, RareInventorySlot)) == EPDInventoryCommandStatus::Rejected);
+	TestTrue(TEXT("인벤토리의 아이템은 그대로다."), Inventory->GetContainer().FindBySlot(RareInventorySlot) != nullptr);
+
+	// 창고는 정거장의 것이다. 죽어도 시체로 가지 않는다.
+	const int32 StashCount = Inventory->GetStash().GetUsedSlotCount();
+	TestTrue(TEXT("죽는다."), Body->GetHealthComponent()->Kill(nullptr, nullptr));
+	TestEqual(TEXT("창고는 그대로다."), Inventory->GetStash().GetUsedSlotCount(), StashCount);
+	TestEqual(TEXT("인벤토리는 시체로 간다."), Inventory->GetContainer().GetUsedSlotCount(), 0);
+	AdvanceWorldTime(*World, 0.3f);
+	TestNull(TEXT("죽으면 다음 검사에서 창고가 닫힌다."), Commands->GetOpenedStashAccess());
+
+	PDTestWorldUtils::DestroyTestWorld(World);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDInventoryStashSnapshotTest,
+	"PADO.Inventory.Stash.Snapshot",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDInventoryStashSnapshotTest::RunTest(const FString& Parameters)
+{
+	using namespace PDInventoryTests;
+	FWorldContext* WorldContext = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(WorldContext);
+	const FQuickslotItemSet Items = MakeQuickslotItemSet();
+	UPDInventoryComponent* Inventory = nullptr;
+	ATPSCharacterBase* Body = World ? SpawnPicker(World, Items.World.Catalog, Inventory) : nullptr;
+	ATPSCharacterBase* Other = World ? PDCharacterTestUtils::SpawnPlayerCharacter(World, FVector(0.0f, 300.0f, 0.0f)) : nullptr;
+	UPDInventoryComponent* OtherInventory = UPDInventoryComponent::FindForPawn(Other);
+	if (!TestNotNull(TEXT("인벤토리를 가진 몸을 만든다."), Body) ||
+		!TestNotNull(TEXT("되살릴 다른 플레이어가 있다."), OtherInventory))
+	{
+		PDTestWorldUtils::DestroyTestWorld(World);
+		return false;
+	}
+	OtherInventory->SetCatalogOverride(Items.World.Catalog);
+	UPDHeldItemComponent* Hand = Body->GetHeldItemComponent();
+
+	// 인벤토리, 장착칸(손에 든 무기), 퀵슬롯 등록, 창고를 채운다.
+	APDWorldItemActor* Rifle = SpawnGroundItem(World, Items.World.Rifle, MakeInstance(Items.World.Rifle->ItemId, 1, 4));
+	Body->GetInteractionComponent()->InteractWithTarget(Rifle, nullptr);
+	if (UPDWeaponMagazineComponent* Magazine = Rifle->GetMagazineComponent())
+	{
+		Magazine->InitializeMagazineWithAmmo(5, FGameplayTag());
+	}
+	Inventory->ServerCreateItem(TAG_Test_Material, 15);
+	Inventory->ServerCreateItem(TAG_Test_Heal, 2);
+	Inventory->ServerExecuteCommand(MakeRegister(*Inventory, TAG_Test_Heal, 1));
+	Inventory->ServerCreateInStash(TAG_Test_Rare, 1);
+	Inventory->ServerCreateInStash(TAG_Test_Bandage, 3);
+
+	const FPDPersonalItemSnapshot Snapshot = Inventory->MakeSnapshot();
+	TestEqual(TEXT("버전이 있다."), Snapshot.Version, FPDPersonalItemSnapshot::CurrentVersion);
+	TestEqual(TEXT("인벤토리 두 묶음이다."), Snapshot.Inventory.Num(), 2);
+	TestEqual(TEXT("장착칸 한 자루다."), Snapshot.Equipment.Num(), 1);
+	TestTrue(TEXT("손에 든 무기의 지금 장전 탄을 담는다."), Snapshot.Equipment.Num() == 1 && Snapshot.Equipment[0].Item.LoadedAmmo == 5);
+	TestTrue(TEXT("퀵슬롯 등록을 담는다."), Snapshot.Quickslots.IsValidIndex(1) && Snapshot.Quickslots[1] == TAG_Test_Heal);
+	TestEqual(TEXT("창고 두 묶음이다."), Snapshot.Stash.Num(), 2);
+	FString Error;
+	TestTrue(TEXT("만든 스냅샷은 검사를 통과한다."), Inventory->ValidateSnapshot(Snapshot, Error));
+
+	// 다른 플레이어에게 되살리면 같은 내용이다. 손은 비어 있다.
+	TestTrue(TEXT("다른 플레이어에게 되살린다."), OtherInventory->ServerApplySnapshot(Snapshot, Error));
+	TestTrue(TEXT("인벤토리가 같다."), SameEntries(OtherInventory->GetContainer().GetEntries(), Inventory->GetContainer().GetEntries()));
+	TestTrue(TEXT("창고가 같다."), SameEntries(OtherInventory->GetStash().GetEntries(), Inventory->GetStash().GetEntries()));
+	TestEqual(TEXT("무기의 장전 탄이 같다."), EquippedAmmo(*OtherInventory, 0), 5);
+	TestTrue(TEXT("퀵슬롯 등록이 되살아난다."), OtherInventory->GetQuickslotItemId(1) == TAG_Test_Heal);
+	TestEqual(TEXT("손에 든 칸은 없다."), OtherInventory->GetSelectedEquipmentSlot(), static_cast<int32>(INDEX_NONE));
+	TestNull(TEXT("빈손이다."), Other->GetHeldItemComponent()->GetHeldItem());
+
+	// 무기를 든 채 되살리면 손이 비고, 액터의 지금 탄이 아니라 스냅샷의 탄을 갖는다.
+	if (UPDWeaponMagazineComponent* Magazine = Rifle->GetMagazineComponent())
+	{
+		Magazine->InitializeMagazineWithAmmo(9, FGameplayTag());
+	}
+	Inventory->ServerConsumeByItemId(TAG_Test_Material, 15);
+	TestTrue(TEXT("자기 스냅샷으로 되살린다."), Inventory->ServerApplySnapshot(Snapshot, Error));
+	TestNull(TEXT("손이 빈다."), Hand->GetHeldItem());
+	TestTrue(TEXT("든 무기의 액터는 없어진다."), Rifle->IsActorBeingDestroyed());
+	TestEqual(TEXT("스냅샷의 장전 탄이다."), EquippedAmmo(*Inventory, 0), 5);
+	TestEqual(TEXT("쓴 재료가 돌아온다."), Inventory->CountByItemId(TAG_Test_Material), 15);
+
+	// 잘못된 스냅샷은 거절하고 아무것도 바꾸지 않는다.
+	auto ExpectRejected = [this, Inventory](const TCHAR* What, const FPDPersonalItemSnapshot& Bad)
+	{
+		const int32 RevisionBefore = Inventory->GetRevision();
+		FString BadError;
+		TestFalse(What, Inventory->ServerApplySnapshot(Bad, BadError));
+		TestFalse(TEXT("거절 이유가 있다."), BadError.IsEmpty());
+		TestEqual(TEXT("거절하면 그대로다."), Inventory->GetRevision(), RevisionBefore);
+	};
+
+	FPDPersonalItemSnapshot WrongVersion = Snapshot;
+	WrongVersion.Version = FPDPersonalItemSnapshot::CurrentVersion + 1;
+	ExpectRejected(TEXT("모르는 버전은 거절한다."), WrongVersion);
+
+	FPDPersonalItemSnapshot Unknown = Snapshot;
+	Unknown.Stash[0].Item.ItemId = TAG_Test_Unknown;
+	ExpectRejected(TEXT("모르는 아이템은 거절한다."), Unknown);
+
+	FPDPersonalItemSnapshot Duplicated = Snapshot;
+	FPDItemContainerEntry Copy = Snapshot.Inventory[0];
+	Copy.SlotIndex = 150;
+	Duplicated.Stash.Add(Copy);
+	ExpectRejected(TEXT("인벤토리와 창고에 같은 아이템이 있으면 거절한다."), Duplicated);
+
+	FPDPersonalItemSnapshot NotWeapon = Snapshot;
+	NotWeapon.Equipment[0].Item = MakeInstance(TAG_Test_Material, 1);
+	ExpectRejected(TEXT("장착칸의 무기 외 아이템은 거절한다."), NotWeapon);
+
+	FPDPersonalItemSnapshot WrongQuickslot = Snapshot;
+	WrongQuickslot.Quickslots[0] = TAG_Test_Material;
+	ExpectRejected(TEXT("등록할 수 없는 종류의 퀵슬롯은 거절한다."), WrongQuickslot);
+
+	FPDPersonalItemSnapshot OutOfRange = Snapshot;
+	OutOfRange.Stash[0].SlotIndex = 200;
+	ExpectRejected(TEXT("창고 칸 범위 밖은 거절한다."), OutOfRange);
+
+	// 인벤토리에 없는 종류의 등록은 되살리면 풀린다. 등록은 인벤토리 보유량 기준이다.
+	FPDPersonalItemSnapshot HealOnlyInStash = Snapshot;
+	HealOnlyInStash.Inventory.RemoveAll([](const FPDItemContainerEntry& Entry) { return Entry.Item.ItemId == TAG_Test_Heal; });
+	TestTrue(TEXT("회복품이 창고에만 있는 스냅샷을 되살린다."), Inventory->ServerApplySnapshot(HealOnlyInStash, Error));
+	TestFalse(TEXT("인벤토리에 없으니 등록이 풀린다."), Inventory->GetQuickslotItemId(1).IsValid());
 
 	PDTestWorldUtils::DestroyTestWorld(World);
 	return true;

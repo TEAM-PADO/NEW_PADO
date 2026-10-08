@@ -12,8 +12,6 @@
 #include "PADO/Character/PDCharacterBase.h"
 #include "PADO/Character/Struct/PDLifeStateChangedMessage.h"
 #include "PADO/Character/Tag/PDCharacterGameplayTags.h"
-#include "PADO/Item/Component/PDHeldItemComponent.h"
-#include "PADO/Item/PDWorldItemActor.h"
 #include "TimerManager.h"
 
 namespace PDHealth
@@ -235,22 +233,10 @@ void UPDHealthComponent::ApplyLifeState()
 
 	if (Character && LifeState.State == EPDLifeState::Dead)
 	{
-		// 들고 있던 것은 손 자리에서 떨어뜨린다.
-		if (UPDHeldItemComponent* HeldItems = Character->GetHeldItemComponent();
-			HeldItems && Character->HasAuthority())
+		// 소지품은 서버가 정리한다. 시체에 남기고, 그 밖에 손에 든 것은 떨어뜨린다.
+		if (Character->HasAuthority())
 		{
-			if (APDWorldItemActor* Item = HeldItems->GetHeldItem())
-			{
-				// 퀵슬롯 아이템은 인벤토리에 그대로 있다. 손의 액터는 보여 주기용이라 떨어뜨리지 않고 없앤다.
-				if (Item->IsQuickslotItem())
-				{
-					HeldItems->DestroyHeldItem();
-				}
-				else
-				{
-					HeldItems->DropHeldItem(Item->GetActorTransform());
-				}
-			}
+			Character->ReleaseBelongingsOnDeath();
 		}
 
 		TryStartRagdoll();

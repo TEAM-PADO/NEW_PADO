@@ -78,4 +78,12 @@ public:
 	/** 손에 든 장착칸을 표시하는 색이다. */
 	UPROPERTY(Config, EditAnywhere, Category = "Colors")
 	FLinearColor SelectedSlotColor = FLinearColor(0.85f, 0.65f, 0.2f, 1.0f);
+
+	/** 상자·시체에서 아직 정체를 확인하지 않은 아이템 타일 색이다. */
+	UPROPERTY(Config, EditAnywhere, Category = "Colors")
+	FLinearColor UnrevealedItemColor = FLinearColor(0.08f, 0.08f, 0.09f, 1.0f);
+
+	/** 정체가 드러난 좋은 아이템(Reveal Highlight)을 강조하는 색이다. */
+	UPROPERTY(Config, EditAnywhere, Category = "Colors")
+	FLinearColor HighlightItemColor = FLinearColor(0.75f, 0.55f, 0.1f, 1.0f);
 };

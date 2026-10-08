@@ -298,9 +298,10 @@ bool UTPSPortTestLibrary::QueueWorldCall(UObject* Target, FName FunctionName, fl
 	}
 	for (TFieldIterator<FProperty> It(Function); It && It->HasAnyPropertyFlags(CPF_Parm); ++It)
 	{
-		if (!It->HasAnyPropertyFlags(CPF_ReturnParm))
+		// Object inputs are passed as null (e.g. Kill(Instigator, EffectCauser)); anything else cannot be queued.
+		if (!It->HasAnyPropertyFlags(CPF_ReturnParm) && !CastField<FObjectPropertyBase>(*It))
 		{
-			UE_LOG(LogTemp, Warning, TEXT("TPS PIE test: %s takes parameters and cannot be queued."), *FunctionName.ToString());
+			UE_LOG(LogTemp, Warning, TEXT("TPS PIE test: %s takes non-object parameters and cannot be queued."), *FunctionName.ToString());
 			return false;
 		}
 	}
@@ -313,7 +314,7 @@ bool UTPSPortTestLibrary::QueueWorldCall(UObject* Target, FName FunctionName, fl
 		{
 			return;
 		}
-		// Room for a return value only; the function takes no inputs.
+		// Zeroed parameters: object inputs are null, the return value is discarded.
 		uint8* Params = static_cast<uint8*>(FMemory_Alloca(FMath::Max<int32>(Queued->ParmsSize, 1)));
 		FMemory::Memzero(Params, FMath::Max<int32>(Queued->ParmsSize, 1));
 		Queued->InitializeStruct(Params);

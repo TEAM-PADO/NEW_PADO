@@ -42,11 +42,21 @@ public:
 	/** 선택(클릭 후 번호 키 등록 대상) 표시를 켜고 끈다. */
 	void SetSelected(bool bInSelected);
 
+	/**
+	 * 상자·시체 컬럼의 타일로 쓴다. 정체를 모르는 아이템은 "?"로 가리고 끌거나 볼 수 없다.
+	 * 확인 중이면 그렇게 표시한다. 드러난 좋은 아이템은 강조 색으로 칠한다.
+	 */
+	void SetContainerState(bool bInUnrevealed, bool bInRevealing, bool bHighlight);
+
+	/** 창고 컬럼의 타일로 쓴다. 내 물건이라 다 보이고, 끌기·더블클릭과 우클릭 나누기가 된다. */
+	void SetStashState();
+
 	const FPDItemInstance& GetItem() const { return Item; }
 	int32 GetSlotIndex() const { return SlotIndex; }
 
 protected:
 	virtual FReply NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
+	virtual FReply NativeOnMouseButtonDoubleClick(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
 	virtual void NativeOnDragDetected(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent, UDragDropOperation*& OutOperation) override;
 	virtual void NativeOnMouseEnter(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
 	virtual void NativeOnMouseLeave(const FPointerEvent& InMouseEvent) override;
@@ -79,6 +89,15 @@ private:
 
 	FLinearColor ItemColor = FLinearColor::White;
 	bool bSelected = false;
+
+	/** 외부 컬럼(상자·시체·창고)의 타일이다. */
+	bool bFromContainer = false;
+
+	/** 창고 컬럼의 타일이다. */
+	bool bStashTile = false;
+
+	/** 정체를 아직 모른다. */
+	bool bUnrevealed = false;
 
 	TWeakObjectPtr<UPDInventoryScreenWidget> Screen;
 	FPDItemInstance Item;

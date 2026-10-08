@@ -17,13 +17,15 @@ class UPDInventorySectionWidget;
 class UPDInventorySlotGridWidget;
 class UPDItemActionMenuWidget;
 class UPDItemTooltipWidget;
+class UPDLootContainerComponent;
 class UPDQuantityDialogWidget;
 class UTextBlock;
 
 /**
  * 인벤토리 화면 전체다. Tab·I로 GameMenu 레이어에 열고 Tab·I·Esc로 닫는다.
  * 아이템을 눌러 선택한 뒤 3~6번 키를 누르면 그 종류를 퀵슬롯에 등록한다.
- * 배치: [장비 패널] | [인벤토리(가방)] | [외부 패널(상자·시체, 아직 쓰지 않음)]
+ * 배치: [장비 패널] | [인벤토리(가방)] | [외부 패널(연 상자·시체)]
+ * 상자·시체를 열면 서버가 알려 오고 외부 패널에 그 내용을 그린다. 끌어 놓기·더블클릭으로 가져오고 넣는다.
  *
  * 화면은 소유 클라이언트에 복제된 인벤토리를 그대로 그리고, 조작은 모두 명령 컴포넌트로
  * 서버에 요청한다. 화면이 내용을 미리 바꾸지 않으므로 서버가 거절하면 화면도 그대로다.
@@ -33,7 +35,7 @@ class UTextBlock;
  *   Widget_EquipmentPanel  (WBP_EquipmentPanel)          : 장비 패널
  *   Widget_PlayerInventory (WBP_InventoryContainerPanel) : 인벤토리 컬럼
  *   Panel_WorkArea         (Widget)                      : 작업 영역. 끌어 놓은 곳이 이 영역 밖이면 바닥에 버린다
- *   Widget_ExternalInventory (WBP_InventoryContainerPanel, 선택) : 상자·시체 컬럼. 지금은 숨긴다
+ *   Widget_ExternalInventory (WBP_InventoryContainerPanel, 선택) : 상자·시체·창고 컬럼. 연 것이 없으면 숨긴다
  *   Border_ScreenDim (Border, 선택) : 뒤 화면을 덮는 배경
  *   Text_Status      (TextBlock, 선택) : 거절 이유 등 짧은 안내
  */
@@ -53,8 +55,8 @@ public:
 
 	// ── 끌어 놓기 ───────────────────────────────────────────────
 
-	/** 아이템 끌기를 시작한다. 요청을 기다리는 중이면 null이다. */
-	UPDInventoryDragDropOperation* BeginDrag(const FPDItemInstance& Item, int32 SourceSlot, bool bFromEquipment);
+	/** 아이템 끌기를 시작한다. 요청을 기다리는 중이면 null이다. bFromContainer면 열어 둔 상자·시체의 칸이다. */
+	UPDInventoryDragDropOperation* BeginDrag(const FPDItemInstance& Item, int32 SourceSlot, bool bFromEquipment, bool bFromContainer = false);
 
 	/** 인벤토리 슬롯에 놓을 수 있는가. 끌기 미리보기 색에 쓴다. */
 	bool CanDropOnInventorySlot(const UPDInventoryDragDropOperation& Operation, int32 TargetSlot, bool bForceSwap) const;
@@ -64,13 +66,36 @@ public:
 
 	bool CanDropOnEquipmentSlot(const UPDInventoryDragDropOperation& Operation, int32 EquipmentSlot) const;
 
-	/** 장착칸에 놓는다. 인벤토리 무기는 장착하고, 다른 장착칸의 무기는 옮기거나 맞바꾼다. */
+	/** 장착칸에 놓는다. 인벤토리 무기는 장착하고, 다른 장착칸의 무기는 옮기거나 맞바꾼다. 상자의 무기는 빈 장착칸에 넣는다. */
 	bool DropOnEquipmentSlot(UPDInventoryDragDropOperation& Operation, int32 EquipmentSlot);
+
+	bool CanDropOnContainerSlot(const UPDInventoryDragDropOperation& Operation, int32 ContainerSlot, bool bForceSwap) const;
+
+	/**
+	 * 열어 둔 상자·시체·창고의 칸에 놓는다. 인벤토리·장착칸의 아이템을 넣는다. 상자 안에서 끈 것은
+	 * 제자리고, 창고 안에서 끈 것은 옮기기·합치기·바꾸기(Ctrl이면 바꾸기)다.
+	 */
+	bool DropOnContainerSlot(UPDInventoryDragDropOperation& Operation, int32 ContainerSlot, bool bForceSwap);
+
+	/**
+	 * 더블클릭으로 반대쪽 보관함에 스택 전체를 옮긴다. 상자·창고의 아이템은 가져오고(무기는 빈 장착칸이
+	 * 먼저), 인벤토리 아이템은 열어 둔 상자·창고에 넣는다. 반대쪽이 열려 있지 않으면 아무것도 하지 않는다.
+	 */
+	void QuickMove(const FPDItemInstance& Item, int32 SlotIndex, bool bFromContainer);
+
+	/** 열어 둔 상자·시체다. 없으면 null이다. */
+	UPDLootContainerComponent* GetOpenedContainer() const { return BoundContainer; }
+
+	/** 창고지기로 창고를 열어 두었다. */
+	bool IsStashOpen() const;
 
 	// ── 메뉴·툴팁 ───────────────────────────────────────────────
 
 	/** 우클릭 메뉴를 누른 위치(Slate 화면 좌표)에 띄운다. */
 	void ShowItemMenu(const FPDItemInstance& Item, int32 SlotIndex, bool bEquipment, const FVector2D& ScreenPosition);
+
+	/** 창고 아이템의 우클릭 메뉴다. 나누기만 있다. 나눌 수 없는 1개 묶음이면 띄우지 않는다. */
+	void ShowStashItemMenu(const FPDItemInstance& Item, int32 StashSlot, const FVector2D& ScreenPosition);
 	void HideItemMenu();
 
 	void ShowTooltip(const FPDItemInstance& Item);
@@ -90,12 +115,15 @@ public:
 	/** 수량을 물어 떼어 낸다. 떼어 낸 묶음은 첫 빈 슬롯에 놓인다. */
 	void RequestSplit(const FPDItemInstance& Item, int32 InventorySlot);
 
+	/** 창고의 묶음을 수량을 물어 떼어 낸다. 떼어 낸 묶음은 창고의 첫 빈 칸에 놓인다. */
+	void RequestStashSplit(const FPDItemInstance& Item, int32 StashSlot);
+
 	/** 바닥에 버린다. 2개 이상 쌓인 묶음은 수량을 묻는다. */
 	void RequestDrop(const FPDItemInstance& Item, int32 SlotIndex, bool bEquipment);
 
 	/**
-	 * 아이템 종류를 퀵슬롯(0~3 = 3~6번)에 등록한다. 등록할 수 없는 아이템과 이미 다른 번호에 있는
-	 * 종류는 보내지 않고 안내만 한다(번호를 옮기려면 먼저 해제한다).
+	 * 아이템 종류를 퀵슬롯(0~3 = 3~6번)에 등록한다. 다른 번호의 기존 등록은 새 번호로 옮긴다.
+	 * 등록할 수 없는 아이템이나 이미 같은 번호에 있는 종류는 보내지 않고 안내만 한다.
 	 */
 	void RequestRegisterQuickslot(const FPDItemInstance& Item, int32 InventorySlot, int32 Quickslot);
 
@@ -118,6 +146,13 @@ protected:
 	virtual UWidget* NativeGetDesiredFocusTarget() const override;
 	virtual FReply NativeOnKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent) override;
 	virtual bool NativeOnDrop(const FGeometry& InGeometry, const FDragDropEvent& InDragDropEvent, UDragDropOperation* InOperation) override;
+
+	/**
+	 * 열어 둔 상자·시체에서 이 플레이어가 아이템 하나의 정체를 확인했다. 좋은 아이템이면 bHighlight다.
+	 * 소리·효과는 WBP에서 연결한다. 화면을 열 때 이미 드러나 있던 아이템은 알리지 않는다.
+	 */
+	UFUNCTION(BlueprintImplementableEvent, Category = "PADO|Inventory")
+	void OnContainerItemRevealed(const FPDItemInstance& Item, bool bHighlight);
 
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UPDEquipmentPanelWidget> Widget_EquipmentPanel;
@@ -159,6 +194,25 @@ private:
 	UFUNCTION()
 	void HandleItemMenuDismissed();
 
+	UFUNCTION()
+	void HandleOpenedContainerChanged();
+
+	UFUNCTION()
+	void HandleContainerChanged();
+
+	/** 외부 패널이 그릴 컨테이너를 바꾼다. null이고 창고도 닫혀 있으면 패널을 숨긴다. */
+	void BindContainer(UPDLootContainerComponent* Container);
+	void RefreshExternal();
+
+	/** 외부 패널에 창고를 그린다. 창고는 개인 물품 상태라 인벤토리가 바뀔 때 함께 다시 그린다. */
+	void RefreshStashPanel();
+
+	/** 우클릭 메뉴를 만들어 화면에 올리고, 누른 위치를 메뉴가 쓰는 뷰포트 좌표로 바꾼다. 메뉴 클래스가 없으면 false다. */
+	bool PrepareItemMenu(const FVector2D& ScreenPosition, FVector2D& OutViewportPosition);
+
+	/** 반대쪽 보관함(상자·시체 또는 창고)이 열려 있다. */
+	bool HasExternal() const { return BoundContainer || IsStashOpen(); }
+
 	/** 받아 주는 칸 없이 끌기가 끝났다. 작업 영역 밖이었으면 바닥에 버린다. */
 	UFUNCTION()
 	void HandleDragCancelled(UDragDropOperation* Operation);
@@ -198,6 +252,18 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UPDInventorySlotGridWidget> BagGrid;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UPDInventorySectionWidget> ExternalSection;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UPDInventorySlotGridWidget> ExternalGrid;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UPDLootContainerComponent> BoundContainer;
+
+	/** 이 화면이 이미 본 "정체가 드러난 아이템"이다. 새로 드러난 것만 알리려고 둔다. */
+	TSet<FGuid> KnownRevealedIds;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UPDItemActionMenuWidget> ItemMenu;

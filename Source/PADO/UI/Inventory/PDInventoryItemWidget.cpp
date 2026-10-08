@@ -16,6 +16,8 @@
 #include "UI/Inventory/PDInventoryUISettings.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
 
+#define LOCTEXT_NAMESPACE "PDInventoryUI"
+
 void UPDInventoryItemWidget::Setup(
 	UPDInventoryScreenWidget* InScreen,
 	const FPDItemInstance& InItem,
@@ -25,6 +27,9 @@ void UPDInventoryItemWidget::Setup(
 	Screen = InScreen;
 	Item = InItem;
 	SlotIndex = InSlotIndex;
+	bFromContainer = false;
+	bStashTile = false;
+	bUnrevealed = false;
 
 	// 끄는 모양에는 캔버스 슬롯이 없으므로 루트 크기가 유일한 크기 근거다.
 	SizeBox_Root->SetWidthOverride(InCellSize);
@@ -90,6 +95,39 @@ void UPDInventoryItemWidget::SetSelected(const bool bInSelected)
 	RefreshBackground();
 }
 
+void UPDInventoryItemWidget::SetContainerState(const bool bInUnrevealed, const bool bInRevealing, const bool bHighlight)
+{
+	bFromContainer = true;
+	bUnrevealed = bInUnrevealed;
+
+	const UPDInventoryUISettings* Settings = GetDefault<UPDInventoryUISettings>();
+	if (bUnrevealed)
+	{
+		// 정체를 모르면 이름·아이콘·수량을 모두 가린다.
+		ItemColor = Settings->UnrevealedItemColor;
+		Image_Icon->SetVisibility(ESlateVisibility::Collapsed);
+		if (Text_Count)
+		{
+			Text_Count->SetVisibility(ESlateVisibility::Collapsed);
+		}
+		if (Text_Label)
+		{
+			Text_Label->SetText(bInRevealing ? LOCTEXT("ItemRevealing", "확인 중…") : LOCTEXT("ItemUnrevealed", "?"));
+		}
+	}
+	else if (bHighlight)
+	{
+		ItemColor = FLinearColor::LerpUsingHSV(ItemColor, Settings->HighlightItemColor, 0.6f);
+	}
+	RefreshBackground();
+}
+
+void UPDInventoryItemWidget::SetStashState()
+{
+	bFromContainer = true;
+	bStashTile = true;
+}
+
 void UPDInventoryItemWidget::RefreshBackground()
 {
 	// 선택한 타일은 손에 든 칸과 같은 강조 색 쪽으로 밝힌다.
@@ -150,21 +188,51 @@ FReply UPDInventoryItemWidget::NativeOnMouseButtonDown(const FGeometry& InGeomet
 		return FReply::Unhandled();
 	}
 
+	// 정체를 모르는 아이템은 만질 수 없다.
+	if (bUnrevealed)
+	{
+		return FReply::Handled();
+	}
+
 	if (InMouseEvent.GetEffectingButton() == EKeys::LeftMouseButton)
 	{
 		// 누르면 선택한다. 선택한 채 3~6번 키를 누르면 퀵슬롯에 등록한다. 끌기도 여기서 시작한다.
+		// 상자·시체의 아이템은 등록 대상이 아니라 끌기만 한다.
 		OwnerScreen->HideItemMenu();
-		OwnerScreen->SelectItem(Item, SlotIndex);
+		if (!bFromContainer)
+		{
+			OwnerScreen->SelectItem(Item, SlotIndex);
+		}
 		return FReply::Handled().DetectDrag(TakeWidget(), EKeys::LeftMouseButton);
 	}
 
-	if (InMouseEvent.GetEffectingButton() == EKeys::RightMouseButton)
+	// 상자·시체의 아이템에는 메뉴가 없다. 가져와서 정리한다. 창고의 아이템은 나누기만 있다.
+	if (InMouseEvent.GetEffectingButton() == EKeys::RightMouseButton && (!bFromContainer || bStashTile))
 	{
-		OwnerScreen->ShowItemMenu(Item, SlotIndex, false, InMouseEvent.GetScreenSpacePosition());
+		if (bStashTile)
+		{
+			OwnerScreen->ShowStashItemMenu(Item, SlotIndex, InMouseEvent.GetScreenSpacePosition());
+		}
+		else
+		{
+			OwnerScreen->ShowItemMenu(Item, SlotIndex, false, InMouseEvent.GetScreenSpacePosition());
+		}
 		return FReply::Handled();
 	}
 
 	return FReply::Unhandled();
+}
+
+FReply UPDInventoryItemWidget::NativeOnMouseButtonDoubleClick(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
+{
+	// 더블클릭은 반대쪽 보관함으로 스택 전체를 빠르게 옮긴다. 반대쪽이 열려 있지 않으면 아무것도 하지 않는다.
+	UPDInventoryScreenWidget* OwnerScreen = Screen.Get();
+	if (OwnerScreen && !bUnrevealed && InMouseEvent.GetEffectingButton() == EKeys::LeftMouseButton)
+	{
+		OwnerScreen->QuickMove(Item, SlotIndex, bFromContainer);
+		return FReply::Handled();
+	}
+	return Super::NativeOnMouseButtonDoubleClick(InGeometry, InMouseEvent);
 }
 
 void UPDInventoryItemWidget::NativeOnDragDetected(
@@ -173,14 +241,14 @@ void UPDInventoryItemWidget::NativeOnDragDetected(
 	UDragDropOperation*& OutOperation)
 {
 	UPDInventoryScreenWidget* OwnerScreen = Screen.Get();
-	OutOperation = OwnerScreen ? OwnerScreen->BeginDrag(Item, SlotIndex, false) : nullptr;
+	OutOperation = OwnerScreen && !bUnrevealed ? OwnerScreen->BeginDrag(Item, SlotIndex, false, bFromContainer) : nullptr;
 }
 
 void UPDInventoryItemWidget::NativeOnMouseEnter(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
 {
 	Super::NativeOnMouseEnter(InGeometry, InMouseEvent);
 
-	if (UPDInventoryScreenWidget* OwnerScreen = Screen.Get())
+	if (UPDInventoryScreenWidget* OwnerScreen = Screen.Get(); OwnerScreen && !bUnrevealed)
 	{
 		OwnerScreen->ShowTooltip(Item);
 	}
@@ -195,3 +263,5 @@ void UPDInventoryItemWidget::NativeOnMouseLeave(const FPointerEvent& InMouseEven
 		OwnerScreen->HideTooltip();
 	}
 }
+
+#undef LOCTEXT_NAMESPACE

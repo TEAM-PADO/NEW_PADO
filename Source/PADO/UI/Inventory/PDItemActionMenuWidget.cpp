@@ -148,6 +148,7 @@ void UPDItemActionMenuWidget::Configure(
 	Item = InItem;
 	SlotIndex = InSlot;
 	bEquipment = bInEquipment;
+	bStash = false;
 	RegisteredQuickslot = InRegisteredQuickslot;
 	bPickingQuickslot = false;
 	MenuPosition = Position;
@@ -166,11 +167,14 @@ void UPDItemActionMenuWidget::Configure(
 	ShowIf(Button_Drop, true);
 	PDInventoryUI::SetButtonLabel(Button_Equip, bEquipment ? LOCTEXT("ActionUnequip", "해제") : LOCTEXT("ActionEquip", "장착"));
 
-	// 등록할 수 있는 아이템은 퀵슬롯 버튼, 이미 등록된 종류는 등록 해제를 보인다. 번호를 옮기려면 먼저 해제한다.
+	// 이미 등록된 종류도 번호를 바로 바꿀 수 있고, 등록 해제도 따로 제공한다.
 	const bool bCanRegister = !bEquipment && Definition && Definition->CanRegisterQuickslot();
 	if (Button_Quickslot)
 	{
-		ShowIf(Button_Quickslot, bCanRegister && RegisteredQuickslot == INDEX_NONE);
+		ShowIf(Button_Quickslot, bCanRegister);
+		PDInventoryUI::SetButtonLabel(Button_Quickslot, RegisteredQuickslot == INDEX_NONE
+			? LOCTEXT("ActionQuickslot", "퀵슬롯")
+			: LOCTEXT("ActionQuickslotChange", "퀵슬롯 번호 변경"));
 	}
 	if (Button_QuickslotRemove)
 	{
@@ -182,6 +186,36 @@ void UPDItemActionMenuWidget::Configure(
 	{
 		Panel_QuickslotNumbers->SetVisibility(ESlateVisibility::Collapsed);
 	}
+
+	PositionMenu(MenuPosition);
+}
+
+void UPDItemActionMenuWidget::ConfigureForStash(
+	UPDInventoryScreenWidget* InScreen,
+	const FPDItemInstance& InItem,
+	const int32 InStashSlot,
+	const FVector2D& Position)
+{
+	Screen = InScreen;
+	Item = InItem;
+	SlotIndex = InStashSlot;
+	bEquipment = false;
+	bStash = true;
+	RegisteredQuickslot = INDEX_NONE;
+	bPickingQuickslot = false;
+	MenuPosition = Position;
+
+	// 창고 아이템은 정리만 한다. 장착·버리기·퀵슬롯은 인벤토리로 꺼낸 뒤 한다.
+	for (UWidget* Widget : { static_cast<UWidget*>(Button_Hold.Get()), static_cast<UWidget*>(Button_Equip.Get()),
+		static_cast<UWidget*>(Button_Drop.Get()), static_cast<UWidget*>(Button_Quickslot.Get()),
+		static_cast<UWidget*>(Button_QuickslotRemove.Get()), static_cast<UWidget*>(Panel_QuickslotNumbers.Get()) })
+	{
+		if (Widget)
+		{
+			Widget->SetVisibility(ESlateVisibility::Collapsed);
+		}
+	}
+	Button_Split->SetVisibility(Item.Quantity >= 2 ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 
 	PositionMenu(MenuPosition);
 }
@@ -249,7 +283,14 @@ void UPDItemActionMenuWidget::HandleSplitClicked()
 	OnDismissed.Broadcast();
 	if (UPDInventoryScreenWidget* OwnerScreen = Screen.Get())
 	{
-		OwnerScreen->RequestSplit(Item, SlotIndex);
+		if (bStash)
+		{
+			OwnerScreen->RequestStashSplit(Item, SlotIndex);
+		}
+		else
+		{
+			OwnerScreen->RequestSplit(Item, SlotIndex);
+		}
 	}
 }
 

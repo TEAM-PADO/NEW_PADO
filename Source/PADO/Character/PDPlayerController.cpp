@@ -36,6 +36,12 @@ void APDPlayerController::BeginPlay()
 			TimedActionProgress->AddToPlayerScreen(TimedActionProgressZOrder);
 		}
 	}
+
+	// 상자·시체·창고를 열면 서버가 알려 온다. 그때 인벤토리 화면을 함께 연다.
+	if (IsLocalPlayerController())
+	{
+		InventoryCommands->OnOpenedContainerChanged.AddDynamic(this, &ThisClass::HandleOpenedContainerChanged);
+	}
 }
 
 void APDPlayerController::SetupInputComponent()
@@ -396,6 +402,21 @@ void APDPlayerController::HandleInventoryToggle()
 		return;
 	}
 
+	OpenInventoryScreen();
+}
+
+void APDPlayerController::HandleOpenedContainerChanged()
+{
+	const UCommonActivatableWidget* OpenScreen = InventoryScreen.Get();
+	const bool bExternalOpen = InventoryCommands->GetOpenedContainer() || InventoryCommands->IsStashOpen();
+	if (bExternalOpen && !(OpenScreen && OpenScreen->IsActivated()))
+	{
+		OpenInventoryScreen();
+	}
+}
+
+void APDPlayerController::OpenInventoryScreen()
+{
 	const TSubclassOf<UPDInventoryScreenWidget> ScreenClass = GetDefault<UPDInventoryUISettings>()->InventoryScreenClass.LoadSynchronous();
 	UPDUISubsystem* UISubsystem = GetLocalPlayer() ? GetLocalPlayer()->GetSubsystem<UPDUISubsystem>() : nullptr;
 	if (!ScreenClass || !UISubsystem)

@@ -16,6 +16,9 @@ class PADO_API UPDInteractable : public UInterface
  *
  * 주체는 대상을 고르고 요청만 한다. 무엇을 할지, 지금 할 수 있는지는 대상이
  * 정한다. 손 닿는 거리는 주체의 속성이라 대상은 거리를 판단하지 않는다.
+ *
+ * 액터나 액터의 컴포넌트가 구현한다. 액터가 받아들이지 않으면 구현한 컴포넌트를
+ * 차례로 본다. 어느 몸에든 붙는 기능(시체 전리품 등)은 컴포넌트로 구현한다.
  */
 class PADO_API IPDInteractable
 {

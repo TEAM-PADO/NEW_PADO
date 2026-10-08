@@ -12,8 +12,8 @@ class UWorld;
  * 상호작용하는 쪽의 컴포넌트다. 대상을 고르고 서버에 요청한다.
  *
  * 손 닿는 거리는 대상 종류와 무관하게 이 컴포넌트의 값 하나다. 거리는 몸의
- * 기준점에서 대상 충돌체의 가장 가까운 점까지 잰다. 무엇을 할지는 대상이
- * IPDInteractable로 정한다. 대상 액터는 클라이언트가 소유하지 않으므로
+ * 기준점에서 대상 충돌체의 가장 가까운 점까지 잰다. 무엇을 할지는 대상(액터나
+ * 그 컴포넌트)이 IPDInteractable로 정한다. 대상 액터는 클라이언트가 소유하지 않으므로
  * Server RPC는 언제나 이 컴포넌트가 보낸다.
  */
 UCLASS(BlueprintType, ClassGroup = (PD), meta = (BlueprintSpawnableComponent))
@@ -60,6 +60,12 @@ public:
 	UFUNCTION(BlueprintPure, Category = "PD|Interaction")
 	float GetInteractionReach() const { return InteractionReach; }
 
+	/**
+	 * 대상 액터에서 지금 이 주체와 상호작용할 객체다. 액터가 IPDInteractable을 구현하고 받아들이면
+	 * 액터, 아니면 구현한 컴포넌트 중 받아들이는 첫 컴포넌트다. 없으면 null이다.
+	 */
+	static UObject* FindInteractable(AActor* Target, const FPDInteractionContextStruct& Context);
+
 protected:
 	UFUNCTION(Server, Reliable)
 	void ServerInteract(AActor* Target, UPrimitiveComponent* AimedComponent);
@@ -70,8 +76,9 @@ private:
 
 	FPDInteractionContextStruct MakeContext(
 		UPrimitiveComponent* AimedComponent) const;
-	bool CanInteractWith(
-		const AActor* Target,
+	/** 자기 자신이 아닌 대상에서 상호작용할 객체를 찾는다. 없으면 null이다. */
+	UObject* ResolveInteractable(
+		AActor* Target,
 		const FPDInteractionContextStruct& Context) const;
 	bool FindAimedTarget(
 		const UWorld& World,

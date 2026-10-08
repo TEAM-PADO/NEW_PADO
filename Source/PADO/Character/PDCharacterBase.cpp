@@ -8,7 +8,10 @@
 #include "PADO/AbilitySystem/Tag/PDAbilityGameplayTags.h"
 #include "PADO/Character/PDHealthComponent.h"
 #include "PADO/Interaction/Component/PDInteractionComponent.h"
+#include "PADO/Inventory/Loot/PDCorpseLootComponent.h"
+#include "PADO/Inventory/PDInventoryComponent.h"
 #include "PADO/Item/Component/PDHeldItemComponent.h"
+#include "PADO/Item/PDWorldItemActor.h"
 #include "TPSCharacterMovementComponent.h"
 
 APDCharacterBase::APDCharacterBase(const FObjectInitializer& ObjectInitializer)
@@ -22,6 +25,7 @@ APDCharacterBase::APDCharacterBase(const FObjectInitializer& ObjectInitializer)
 	InteractionComponent =
 		CreateDefaultSubobject<UPDInteractionComponent>(TEXT("Interaction"));
 	HealthComponent = CreateDefaultSubobject<UPDHealthComponent>(TEXT("Health"));
+	CorpseLootComponent = CreateDefaultSubobject<UPDCorpseLootComponent>(TEXT("CorpseLoot"));
 }
 
 UAbilitySystemComponent* APDCharacterBase::GetAbilitySystemComponent() const
@@ -85,6 +89,40 @@ bool APDCharacterBase::CancelTimedActions()
 		bCancelled = true;
 	}
 	return bCancelled;
+}
+
+void APDCharacterBase::ReleaseBelongingsOnDeath()
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	// 몸은 시체가 된다. 조종하던 플레이어의 소지품은 손의 무기까지 시체에 남는다.
+	if (CorpseLootComponent && CorpseLootComponent->ServerBecomeCorpse())
+	{
+		if (UPDInventoryComponent* Inventory = UPDInventoryComponent::FindForPawn(this))
+		{
+			Inventory->ServerMoveAllIntoContainer(*CorpseLootComponent);
+		}
+	}
+
+	// 인벤토리에 없는 물건(인벤토리 없는 몸이 주운 무기 등)은 손 자리에서 떨어뜨린다.
+	APDWorldItemActor* Item = HeldItemComponent ? HeldItemComponent->GetHeldItem() : nullptr;
+	if (!Item)
+	{
+		return;
+	}
+
+	// 퀵슬롯 아이템은 인벤토리에 그대로 있다. 손의 액터는 보여 주기용이라 떨어뜨리지 않고 없앤다.
+	if (Item->IsQuickslotItem())
+	{
+		HeldItemComponent->DestroyHeldItem();
+	}
+	else
+	{
+		HeldItemComponent->DropHeldItem(Item->GetActorTransform());
+	}
 }
 
 void APDCharacterBase::InitializeAbilitySystem(

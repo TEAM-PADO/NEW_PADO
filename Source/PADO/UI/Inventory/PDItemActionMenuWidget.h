@@ -48,6 +48,9 @@ public:
 		int32 InRegisteredQuickslot,
 		const FVector2D& Position);
 
+	/** 창고 아이템의 메뉴로 쓴다. 나누기만 보인다. */
+	void ConfigureForStash(UPDInventoryScreenWidget* InScreen, const FPDItemInstance& InItem, int32 InStashSlot, const FVector2D& Position);
+
 	/** 번호 버튼(3~6)을 보이고 있다. 이때 3~6번 키는 이 메뉴의 아이템을 등록한다. */
 	bool IsPickingQuickslot() const { return bPickingQuickslot; }
 
@@ -144,4 +147,7 @@ private:
 	FPDItemInstance Item;
 	int32 SlotIndex = INDEX_NONE;
 	bool bEquipment = false;
+
+	/** 창고 아이템의 메뉴다. SlotIndex는 창고 칸이다. */
+	bool bStash = false;
 };

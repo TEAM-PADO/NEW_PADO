@@ -27,6 +27,9 @@ public:
 
 	bool bFromEquipment = false;
 
+	/** 열어 둔 상자·시체·창고의 칸에서 끌었다. SourceSlot은 그 칸이다. 바닥에 버리지 않는다. */
+	bool bFromContainer = false;
+
 	/** 화면의 작업 영역 안에 놓았다. 받아 주는 칸이 없었어도 아이템은 제자리에 남는다. */
 	bool bDroppedInsideScreen = false;
 

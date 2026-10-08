@@ -107,6 +107,12 @@ private:
 	void HandleEquipmentSlot1();
 	void HandleEquipmentSlot2();
 	void HandleInventoryToggle();
+
+	/** 인벤토리 화면을 GameMenu 레이어에 연다. 열 때 진행 중인 시간 행동은 끝난다. */
+	void OpenInventoryScreen();
+
+	UFUNCTION()
+	void HandleOpenedContainerChanged();
 	void HandleQuickslot(int32 Quickslot);
 	void HandleTeammateUse();
 

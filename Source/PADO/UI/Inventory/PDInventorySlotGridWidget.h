@@ -11,8 +11,12 @@ class UCanvasPanel;
 class UCanvasPanelSlot;
 class UImage;
 class USizeBox;
+class APlayerState;
 class UPDInventoryCellWidget;
 class UPDInventoryComponent;
+class UPDLootContainerComponent;
+struct FPDItemContainer;
+struct FPDItemInstance;
 class UPDInventoryDragDropOperation;
 class UPDInventoryItemWidget;
 class UPDInventoryScreenWidget;
@@ -40,6 +44,15 @@ public:
 
 	/** 인벤토리 내용으로 칸과 타일을 다시 그린다. */
 	void Refresh(const UPDInventoryComponent& Inventory, float InCellSize);
+
+	/**
+	 * 상자·시체 내용으로 다시 그린다. 이 격자는 그 뒤로 컨테이너 격자로 동작한다(놓으면 넣기).
+	 * Viewer가 정체를 모르는 아이템은 가려서 그린다.
+	 */
+	void RefreshContainer(const UPDLootContainerComponent& LootContainer, const APlayerState* Viewer, float InCellSize);
+
+	/** 개인 창고 내용으로 다시 그린다. 이 격자는 그 뒤로 외부 격자로 동작한다(놓으면 넣기·창고 안 정리). */
+	void RefreshStash(const UPDInventoryComponent& Inventory, float InCellSize);
 
 	/** 타일의 선택 표시만 다시 그린다. 타일을 새로 만들지 않아 누르고 있는 타일의 끌기가 끊기지 않는다. */
 	void RefreshSelection();
@@ -76,6 +89,10 @@ protected:
 	FLinearColor PreviewInvalidColor = FLinearColor(0.85f, 0.0f, 0.0f, 0.35f);
 
 private:
+	/** 칸 수와 크기를 정하고 빈 칸을 맞춘 뒤 기존 타일을 지운다. 타일 클래스가 없으면 null이다. */
+	TSubclassOf<UPDInventoryItemWidget> PrepareRefresh(const FPDItemContainer& Container, float InCellSize);
+	UPDInventoryItemWidget* AddItemTile(TSubclassOf<UPDInventoryItemWidget> ItemClass, const FPDItemInstance& Item, int32 SlotIndex);
+
 	/** 칸 수나 크기가 바뀌었을 때만 빈 칸을 다시 만든다. */
 	void EnsureCells(int32 InSlotCount);
 	void EnsurePreviewWidget();
@@ -100,6 +117,9 @@ private:
 
 	int32 SlotCount = 0;
 	int32 Columns = 1;
+
+	/** 상자·시체 내용을 그리는 격자다. 놓으면 그 컨테이너에 넣는다. */
+	bool bContainerGrid = false;
 	float CellSize = 64.0f;
 	int32 BuiltSlotCount = INDEX_NONE;
 	int32 BuiltColumns = INDEX_NONE;
