@@ -26,6 +26,7 @@ class PADO_API UPDUISubsystem : public ULocalPlayerSubsystem
 	GENERATED_BODY()
 
 public:
+	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
 	virtual void Deinitialize() override;
 	virtual void PlayerControllerChanged(APlayerController* NewPlayerController) override;
 
@@ -75,6 +76,20 @@ private:
 	void AddUIInputMapping();
 	void RemoveUIInputMapping();
 	void RestoreGameplayInput();
+
+	/** 맵 로딩 뒤 레이아웃이 화면에서 빠졌으면 다시 만들고, 뷰모델이 새 맵에 다시 연결하게 한다. Seamless Travel 대응. */
+	void HandlePostLoadMap(UWorld* LoadedWorld);
+	/** 월드의 GameState 종류에 맞는 화면(정거장 HUD, 레이드 로딩)을 띄운다. GameState 복제를 잠시 기다린다. */
+	void OpenWorldScreens();
+	void BindStationPrepInput(APlayerController* PlayerController);
+	void UnbindStationPrepInput();
+	void HandleStationPrepAction();
+
+	FDelegateHandle PostLoadMapHandle;
+	FTimerHandle WorldScreenTimer;
+	int32 WorldScreenAttempts = 0;
+	TWeakObjectPtr<class UEnhancedInputComponent> StationPrepInputComponent;
+	uint32 StationPrepBindingHandle = 0;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UPDPrimaryLayoutWidget> PrimaryLayout;

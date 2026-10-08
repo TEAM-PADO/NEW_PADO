@@ -27,6 +27,9 @@ public:
 	/** Called by UPDUISubsystem when the local player's controller changes, e.g. after travel. */
 	void HandlePlayerControllerChanged(APlayerController* NewPlayerController);
 
+	/** Called by UPDUISubsystem after a map finishes loading, including seamless travel that keeps the controller. */
+	void HandleWorldChanged();
+
 	UFUNCTION(BlueprintPure, Category = "PADO|UI")
 	ULocalPlayer* GetOwningLocalPlayer() const { return OwningLocalPlayer.Get(); }
 
@@ -42,6 +45,9 @@ protected:
 
 	/** Rebind to the new controller's pawn and state here; NewPlayerController can be null. */
 	virtual void OnPlayerControllerChanged(APlayerController* NewPlayerController) {}
+
+	/** Rebind to the new world's game state here. The controller may be the same object as before. */
+	virtual void OnWorldChanged() {}
 
 private:
 	TWeakObjectPtr<ULocalPlayer> OwningLocalPlayer;
