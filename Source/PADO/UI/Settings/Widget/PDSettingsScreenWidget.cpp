@@ -83,9 +83,9 @@ void UPDSettingsScreenWidget::NativePreConstruct()
 {
 	Super::NativePreConstruct();
 	RefreshGameMenu();
-	UPDUITheme::Apply(this);
-	if (UPDUITheme::Get()->AccentButtonStyle && Button_Apply)
-		Button_Apply->SetStyle(UPDUITheme::Get()->AccentButtonStyle);
+	// 글자·배경 테마는 UPDActivatableWidget이 적용한다. 적용 버튼만 강조 스타일로 바꾼다.
+	if (UPDUITheme::Resolve(this)->AccentButtonStyle && Button_Apply)
+		Button_Apply->SetStyle(UPDUITheme::Resolve(this)->AccentButtonStyle);
 
 #if WITH_EDITOR
 	if (IsDesignTime())

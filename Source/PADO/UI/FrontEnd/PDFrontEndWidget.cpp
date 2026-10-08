@@ -35,7 +35,7 @@ TSharedRef<SWidget> UPDFrontEndWidget::RebuildWidget()
 {
 	if (!WidgetTree->RootWidget)
 	{
-		const auto* Theme = UPDUITheme::Get();
+		const auto* Theme = UPDUITheme::Resolve(this);
 		auto* Root = WidgetTree->ConstructWidget<UOverlay>();
 		WidgetTree->RootWidget = Root;
 		auto* Background = WidgetTree->ConstructWidget<UImage>();
@@ -107,8 +107,8 @@ UCommonTextBlock* UPDFrontEndWidget::AddText(UVerticalBox* Parent, FText Label, 
 {
 	auto* Text = WidgetTree->ConstructWidget<UCommonTextBlock>();
 	Text->SetText(Label); Text->SetAutoWrapText(true);
-	auto Font = Text->GetFont(); Font.Size = bTitle ? UPDUITheme::Get()->TitleFontSize : UPDUITheme::Get()->BodyFontSize;
-	Text->SetFont(Font); Text->SetColorAndOpacity(UPDUITheme::Get()->Foreground);
+	auto Font = Text->GetFont(); Font.Size = bTitle ? UPDUITheme::Resolve(this)->TitleFontSize : UPDUITheme::Resolve(this)->BodyFontSize;
+	Text->SetFont(Font); Text->SetColorAndOpacity(UPDUITheme::Resolve(this)->Foreground);
 	Parent->AddChildToVerticalBox(Text)->SetPadding(FMargin(0,0,0,16));
 	return Text;
 }
@@ -133,10 +133,10 @@ UEditableTextBox* UPDFrontEndWidget::AddInput(UVerticalBox* Parent, const TCHAR*
 	Input->SetIsPassword(bPassword);
 	Input->SetIsReadOnly(ViewModel && ViewModel->bBusy);
 	auto Style = Input->GetWidgetStyle();
-	Style.BackgroundImageNormal.TintColor = UPDUITheme::Get()->Surface;
-	Style.BackgroundImageHovered.TintColor = UPDUITheme::Get()->Surface;
-	Style.BackgroundImageFocused.TintColor = UPDUITheme::Get()->Surface;
-	Style.ForegroundColor = UPDUITheme::Get()->Foreground;
+	Style.BackgroundImageNormal.TintColor = UPDUITheme::Resolve(this)->Surface;
+	Style.BackgroundImageHovered.TintColor = UPDUITheme::Resolve(this)->Surface;
+	Style.BackgroundImageFocused.TintColor = UPDUITheme::Resolve(this)->Surface;
+	Style.ForegroundColor = UPDUITheme::Resolve(this)->Foreground;
 	Input->SetWidgetStyle(Style);
 	Parent->AddChildToVerticalBox(Input)->SetPadding(FMargin(0,0,0,16));
 	return Input;
@@ -147,16 +147,16 @@ void UPDFrontEndWidget::Render()
 	if (!Content || !StatusArea) return;
 	RememberInputs(); RoomName=nullptr; Password=nullptr; Address=nullptr; FocusButton=nullptr;
 	Content->ClearChildren(); StatusArea->ClearChildren();
-	if (WindowBorder) WindowBorder->SetBrushColor(Page==TEXT("Main")?FLinearColor::Transparent:UPDUITheme::Get()->Panel);
+	if (WindowBorder) WindowBorder->SetBrushColor(Page==TEXT("Main")?FLinearColor::Transparent:UPDUITheme::Resolve(this)->Panel);
 	if (WindowSize)
 	{
-		WindowSize->SetWidthOverride(Page==TEXT("Main")?UPDUITheme::Get()->MainMenuSize.X:UPDUITheme::Get()->MenuSize.X);
-		WindowSize->SetHeightOverride(Page==TEXT("Main")?UPDUITheme::Get()->MainMenuSize.Y:UPDUITheme::Get()->MenuSize.Y);
+		WindowSize->SetWidthOverride(Page==TEXT("Main")?UPDUITheme::Resolve(this)->MainMenuSize.X:UPDUITheme::Resolve(this)->MenuSize.X);
+		WindowSize->SetHeightOverride(Page==TEXT("Main")?UPDUITheme::Resolve(this)->MainMenuSize.Y:UPDUITheme::Resolve(this)->MenuSize.Y);
 	}
 	if (Page == TEXT("Main"))
 	{
-		auto* MainSize=WidgetTree->ConstructWidget<USizeBox>();MainSize->SetWidthOverride(UPDUITheme::Get()->MainMenuButtonWidth);
-		auto* MainSlot=Content->AddChildToVerticalBox(MainSize);MainSlot->SetHorizontalAlignment(HAlign_Left);MainSlot->SetPadding(FMargin(UPDUITheme::Get()->MainMenuOffset.X,UPDUITheme::Get()->MainMenuOffset.Y,0,0));
+		auto* MainSize=WidgetTree->ConstructWidget<USizeBox>();MainSize->SetWidthOverride(UPDUITheme::Resolve(this)->MainMenuButtonWidth);
+		auto* MainSlot=Content->AddChildToVerticalBox(MainSize);MainSlot->SetHorizontalAlignment(HAlign_Left);MainSlot->SetPadding(FMargin(UPDUITheme::Resolve(this)->MainMenuOffset.X,UPDUITheme::Resolve(this)->MainMenuOffset.Y,0,0));
 		auto* Main=WidgetTree->ConstructWidget<UVerticalBox>();MainSize->AddChild(Main);
 		AddText(Main,T(TEXT("Title.Brand")),true);
 		AddButton(Main,T(TEXT("Menu.Start")),[this]{ShowStartGame();});
