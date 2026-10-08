@@ -16,5 +16,9 @@ enum class EPDGameFlowState : uint8
 	AwaitingPassword UMETA(DisplayName = "Awaiting Password"),
 	JoiningSession UMETA(DisplayName = "Joining Session"),
 	TravelingToStation UMETA(DisplayName = "Traveling To Station"),
-	Station UMETA(DisplayName = "Station")
+	Station UMETA(DisplayName = "Station"),
+	TravelingToRaid UMETA(DisplayName = "Traveling To Raid"),
+	RaidLoading UMETA(DisplayName = "Raid Loading"),
+	RaidActive UMETA(DisplayName = "Raid Active"),
+	ReturningToStation UMETA(DisplayName = "Returning To Station")
 };

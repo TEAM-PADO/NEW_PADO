@@ -24,4 +24,8 @@ public:
 	/** 세션 생성 또는 참가 후 여는 Listen Server 정거장 맵입니다. */
 	UPROPERTY(Config, EditAnywhere, Category = "Maps")
 	TSoftObjectPtr<UWorld> StationMap;
+
+	/** 전원 준비 후 파티 전체가 이동할 레이드 맵입니다. */
+	UPROPERTY(Config, EditAnywhere, Category = "Maps")
+	TSoftObjectPtr<UWorld> RaidMap;
 };
