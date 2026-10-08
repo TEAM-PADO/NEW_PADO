@@ -2,6 +2,8 @@
 
 #include "PDPlayerController.h"
 
+#include "PADO.h"
+#include "Core/Station/PDStationGameMode.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
 #include "Engine/LocalPlayer.h"
@@ -16,6 +18,44 @@ APDPlayerController::APDPlayerController(const FObjectInitializer& ObjectInitial
 	: Super(ObjectInitializer)
 {
 	InventoryCommands = CreateDefaultSubobject<UPDInventoryCommandComponent>(TEXT("InventoryCommands"));
+}
+
+void APDPlayerController::RequestSetStationReady(const bool bReady)
+{
+	if (IsLocalController())
+	{
+		ServerSetStationReady(bReady);
+	}
+}
+
+void APDPlayerController::RequestStartStationRaid()
+{
+	if (IsLocalController())
+	{
+		ServerStartStationRaid();
+	}
+}
+
+void APDPlayerController::ServerSetStationReady_Implementation(const bool bReady)
+{
+	APDStationGameMode* StationMode = GetWorld() ? GetWorld()->GetAuthGameMode<APDStationGameMode>() : nullptr;
+	FString Reason = TEXT("The current world is not a station.");
+	const bool bSuccess = StationMode && StationMode->TrySetPlayerReady(this, bReady, Reason);
+	ClientStationRequestResult(TEXT("Ready"), bSuccess, Reason);
+}
+
+void APDPlayerController::ServerStartStationRaid_Implementation()
+{
+	APDStationGameMode* StationMode = GetWorld() ? GetWorld()->GetAuthGameMode<APDStationGameMode>() : nullptr;
+	FString Reason = TEXT("The current world is not a station.");
+	const bool bSuccess = StationMode && StationMode->TryApproveRaidStart(this, Reason);
+	ClientStationRequestResult(TEXT("Start"), bSuccess, Reason);
+}
+
+void APDPlayerController::ClientStationRequestResult_Implementation(const FName Request, const bool bSuccess, const FString& Reason)
+{
+	UE_LOG(LogPDSession, Display, TEXT("Station request %s: %s %s"), *Request.ToString(), bSuccess ? TEXT("Accepted") : TEXT("Rejected"), *Reason);
+	OnStationRequestResult.Broadcast(Request, bSuccess, Reason);
 }
 
 void APDPlayerController::SetupInputComponent()
