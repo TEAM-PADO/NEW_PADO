@@ -71,6 +71,14 @@ public:
 		const FTransform& DropTransform,
 		FVector DropImpulse = FVector::ZeroVector);
 
+	/**
+	 * 손에 든 아이템을 바닥에 놓지 않고 없앤다. 서버 전용이다. Ability 회수와 장착칸·퀵슬롯 알림 같은
+	 * 손 비우기 처리를 액터를 없애기 전에 바로 끝내므로, EndPlay가 언제 불리든 상태가 같다.
+	 * 장착 무기를 넣거나 퀵슬롯 아이템을 치울 때 쓴다. 없앴으면 true다.
+	 */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "PD|Item")
+	bool DestroyHeldItem();
+
 	UFUNCTION(BlueprintCallable, Category = "PD|Item")
 	bool PressHeldItemUse();
 

@@ -72,6 +72,13 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "PD|Inventory|Equipment")
 	void SelectEquipmentSlot(int32 EquipmentSlot);
 
+	/**
+	 * 퀵슬롯(0~3 = 3~6번)을 골라 그 종류를 손에 든다. 3~6번 키 입력이 부른다. 빈 칸, 보유량이
+	 * 없는 칸, 이미 든 칸, 손을 쓸 수 없을 때는 서버가 아무것도 바꾸지 않는다.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "PD|Inventory|Quickslot")
+	void SelectQuickslot(int32 Quickslot);
+
 private:
 	UFUNCTION(Server, Reliable)
 	void ServerSubmitCommand(int32 RequestId, const FPDInventoryCommand& Command);
@@ -81,6 +88,9 @@ private:
 
 	UFUNCTION(Server, Reliable)
 	void ServerSelectEquipmentSlot(int32 EquipmentSlot);
+
+	UFUNCTION(Server, Reliable)
+	void ServerSelectQuickslot(int32 Quickslot);
 
 	/**
 	 * Reliable이다. Unreliable은 연결이 바쁘면 버려져, 줍기를 눌렀는데 아무 반응이 없는

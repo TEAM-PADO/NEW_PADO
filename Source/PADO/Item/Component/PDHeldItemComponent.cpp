@@ -118,6 +118,13 @@ bool UPDHeldItemComponent::DropHeldItem(
 		return false;
 	}
 
+	// 퀵슬롯 아이템은 인벤토리에 그대로 있고 손의 액터는 보여 주기용이다. 내려놓으면 아이템이
+	// 하나 더 생기므로 내려놓지 않는다. 버리기는 인벤토리 화면에서 수량을 정해 한다.
+	if (HeldItem->IsQuickslotItem())
+	{
+		return false;
+	}
+
 	if (!HeldItem->ExitHeldState(DropTransform, DropImpulse))
 	{
 		return false;
@@ -126,6 +133,18 @@ bool UPDHeldItemComponent::DropHeldItem(
 	HeldItem = nullptr;
 	Holder->ForceNetUpdate();
 	BroadcastHeldItemChanged();
+	return true;
+}
+
+bool UPDHeldItemComponent::DestroyHeldItem()
+{
+	APDWorldItemActor* Item = HeldItem;
+	if (!ClearHeldItemForDestruction(Item))
+	{
+		return false;
+	}
+
+	Item->Destroy();
 	return true;
 }
 

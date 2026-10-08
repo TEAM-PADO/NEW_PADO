@@ -7,6 +7,7 @@
 #include "PDPlayerController.generated.h"
 
 class ATPSCharacterBase;
+class UCommonActivatableWidget;
 class UInputAction;
 class UInputMappingContext;
 class UPDInventoryCommandComponent;
@@ -92,6 +93,8 @@ private:
 	void HandleAimToggle();
 	void HandleEquipmentSlot1();
 	void HandleEquipmentSlot2();
+	void HandleInventoryToggle();
+	void HandleQuickslot(int32 Quickslot);
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|Input", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UInputMappingContext> DefaultMappingContext;
@@ -148,6 +151,23 @@ private:
 	/** 선택 입력이다. 두 번째 장착칸의 무기를 손에 든다(2번 키). */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|Input", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UInputAction> EquipmentSlot2Action;
+
+	/**
+	 * 선택 입력이다. 인벤토리 화면을 연다(Tab·I). 화면이 열려 있는 동안은 메뉴 입력 모드라
+	 * 이 입력이 오지 않으므로, 닫기는 화면이 같은 키를 직접 받아 처리한다.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|Input", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UInputAction> InventoryToggleAction;
+
+	/**
+	 * 선택 입력이다. 퀵슬롯 3~6번 순서로 넣는다. 누르면(Started) 그 칸의 아이템을 손에 든다.
+	 * 인벤토리 화면이 열린 동안은 메뉴 입력 모드라 오지 않고, 화면이 같은 키를 등록으로 받는다.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|Input", meta = (AllowPrivateAccess = "true"))
+	TArray<TObjectPtr<UInputAction>> QuickslotActions;
+
+	/** 열어 둔 인벤토리 화면이다. 닫히면 레이어가 놓아 준다. */
+	TWeakObjectPtr<UCommonActivatableWidget> InventoryScreen;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PADO|Inventory", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UPDInventoryCommandComponent> InventoryCommands;

@@ -293,6 +293,13 @@ bool APDWorldItemActor::ExitHeldState(
 		Inventory->HandleEquippedWeaponLeftHand(GetItemInstance(), !bLeavingWorld);
 	}
 
+	// 퀵슬롯 아이템이었으면 인벤토리에 알린다. 이 액터는 보여 주기용이라 바닥에 남지 않는다.
+	if (UPDInventoryComponent* Inventory = QuickslotInventory.Get())
+	{
+		QuickslotInventory = nullptr;
+		Inventory->HandleQuickslotItemLeftHand(ItemInstance.ItemId);
+	}
+
 	if (!DropImpulse.IsNearlyZero() && ItemCollision->IsSimulatingPhysics())
 	{
 		ItemCollision->AddImpulse(DropImpulse, NAME_None, true);
@@ -591,6 +598,19 @@ void APDWorldItemActor::SetEquippedInventory(UPDInventoryComponent* Inventory)
 bool APDWorldItemActor::IsEquippedBy(const UPDInventoryComponent* Inventory) const
 {
 	return Inventory && EquippedInventory.Get() == Inventory;
+}
+
+void APDWorldItemActor::SetQuickslotInventory(UPDInventoryComponent* Inventory)
+{
+	if (HasAuthority())
+	{
+		QuickslotInventory = Inventory;
+	}
+}
+
+bool APDWorldItemActor::IsQuickslotItemOf(const UPDInventoryComponent* Inventory) const
+{
+	return Inventory && QuickslotInventory.Get() == Inventory;
 }
 
 void APDWorldItemActor::HandleMagazineChanged(int32 CurrentMagazineAmmo, int32 MagazineCapacity)

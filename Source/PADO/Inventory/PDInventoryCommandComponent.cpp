@@ -78,6 +78,27 @@ void UPDInventoryCommandComponent::ServerSelectEquipmentSlot_Implementation(int3
 	}
 }
 
+void UPDInventoryCommandComponent::SelectQuickslot(int32 Quickslot)
+{
+	const AActor* Owner = GetOwner();
+	if (Owner && Owner->HasAuthority())
+	{
+		ServerSelectQuickslot_Implementation(Quickslot);
+	}
+	else
+	{
+		ServerSelectQuickslot(Quickslot);
+	}
+}
+
+void UPDInventoryCommandComponent::ServerSelectQuickslot_Implementation(int32 Quickslot)
+{
+	if (UPDInventoryComponent* Inventory = GetTargetInventory())
+	{
+		Inventory->ServerSelectQuickslot(Quickslot);
+	}
+}
+
 void UPDInventoryCommandComponent::NotifyPickupRejected(FGameplayTag ItemId, EPDItemContainerResult Reason)
 {
 	const AActor* Owner = GetOwner();
@@ -116,9 +137,11 @@ void UPDInventoryCommandComponent::HandleCommand(int32 RequestId, const FPDInven
 		Command.Type != EPDInventoryCommandType::Swap &&
 		Command.Type != EPDInventoryCommandType::Merge &&
 		Command.Type != EPDInventoryCommandType::Split &&
+		Command.Type != EPDInventoryCommandType::RegisterQuickslot &&
+		Command.Type != EPDInventoryCommandType::UnregisterQuickslot &&
 		!HasUsableBody())
 	{
-		// 버리기와 장착칸 조작은 손을 쓴다. 인벤토리 안의 정리만 몸 없이 할 수 있다.
+		// 버리기와 장착칸 조작은 손을 쓴다. 인벤토리 안의 정리와 퀵슬롯 등록만 몸 없이 할 수 있다.
 		Result.Status = EPDInventoryCommandStatus::NotAllowed;
 		Result.Revision = Inventory->GetRevision();
 	}

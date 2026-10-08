@@ -11,6 +11,10 @@
 #include "InputMappingContext.h"
 #include "PADO/Inventory/PDInventoryCommandComponent.h"
 #include "TPSCharacterBase.h"
+#include "UI/Inventory/PDInventoryScreenWidget.h"
+#include "UI/Inventory/PDInventoryUISettings.h"
+#include "UI/PDUILog.h"
+#include "UI/PDUISubsystem.h"
 
 APDPlayerController::APDPlayerController(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
@@ -105,6 +109,19 @@ void APDPlayerController::SetupInputComponent()
 	if (EquipmentSlot2Action)
 	{
 		EnhancedInputComponent->BindAction(EquipmentSlot2Action, ETriggerEvent::Started, this, &ThisClass::HandleEquipmentSlot2);
+	}
+
+	if (InventoryToggleAction)
+	{
+		EnhancedInputComponent->BindAction(InventoryToggleAction, ETriggerEvent::Started, this, &ThisClass::HandleInventoryToggle);
+	}
+
+	for (int32 Quickslot = 0; Quickslot < QuickslotActions.Num(); ++Quickslot)
+	{
+		if (QuickslotActions[Quickslot])
+		{
+			EnhancedInputComponent->BindAction(QuickslotActions[Quickslot], ETriggerEvent::Started, this, &ThisClass::HandleQuickslot, Quickslot);
+		}
 	}
 }
 
@@ -330,4 +347,28 @@ void APDPlayerController::HandleEquipmentSlot1()
 void APDPlayerController::HandleEquipmentSlot2()
 {
 	InventoryCommands->SelectEquipmentSlot(1);
+}
+
+void APDPlayerController::HandleQuickslot(int32 Quickslot)
+{
+	InventoryCommands->SelectQuickslot(Quickslot);
+}
+
+void APDPlayerController::HandleInventoryToggle()
+{
+	if (UCommonActivatableWidget* OpenScreen = InventoryScreen.Get(); OpenScreen && OpenScreen->IsActivated())
+	{
+		OpenScreen->DeactivateWidget();
+		return;
+	}
+
+	const TSubclassOf<UPDInventoryScreenWidget> ScreenClass = GetDefault<UPDInventoryUISettings>()->InventoryScreenClass.LoadSynchronous();
+	UPDUISubsystem* UISubsystem = GetLocalPlayer() ? GetLocalPlayer()->GetSubsystem<UPDUISubsystem>() : nullptr;
+	if (!ScreenClass || !UISubsystem)
+	{
+		UE_LOG(LogPDUI, Warning, TEXT("Cannot open the inventory: the screen class is not set (Project Settings > Game > PADO Inventory UI) or the UI subsystem is missing."));
+		return;
+	}
+
+	InventoryScreen = UISubsystem->PushWidgetToLayer(EPDUILayer::GameMenu, ScreenClass);
 }

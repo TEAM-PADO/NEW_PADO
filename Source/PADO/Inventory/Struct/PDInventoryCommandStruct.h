@@ -35,7 +35,15 @@ enum class EPDInventoryCommandType : uint8
 	/** 장착칸(Source)의 무기를 다른 장착칸(Target)으로 옮기거나 맞바꾼다. 손의 무기는 그대로다. */
 	MoveEquipment,
 	/** 장착칸(Source)의 무기를 몸 앞 바닥에 내려놓는다. 손에 든 무기면 손에서 내려놓는다. */
-	DropEquipment
+	DropEquipment,
+	/**
+	 * 인벤토리 슬롯(Source)의 아이템 종류를 퀵슬롯(Target, 0~3 = 3~6번)에 등록한다. 등록할 수 있는
+	 * 아이템만 받고, 이미 다른 번호에 있는 종류는 거절한다(옮기려면 먼저 해제한다). 같은 번호에
+	 * 다른 종류가 있으면 바꾼다. 아이템의 위치·수량·무게는 바뀌지 않는다.
+	 */
+	RegisterQuickslot,
+	/** 퀵슬롯(Target)의 등록을 푼다. 그 칸을 손에 들고 있었으면 빈손이 된다. */
+	UnregisterQuickslot
 };
 
 /** 요청을 처리한 결과다. */
@@ -85,6 +93,7 @@ struct PADO_API FPDInventoryCommand
 	/**
 	 * Move·Swap·Merge·Equip·Unequip·MoveEquipment의 대상 슬롯이다. Split(첫 빈 슬롯),
 	 * Drop, DropEquipment는 쓰지 않는다. Equip·MoveEquipment는 장착칸 번호다.
+	 * RegisterQuickslot·UnregisterQuickslot은 퀵슬롯 번호(0~3)다.
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PD|Inventory")
 	int32 TargetSlot = INDEX_NONE;

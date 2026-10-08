@@ -239,9 +239,17 @@ void UPDHealthComponent::ApplyLifeState()
 		if (UPDHeldItemComponent* HeldItems = Character->GetHeldItemComponent();
 			HeldItems && Character->HasAuthority())
 		{
-			if (const APDWorldItemActor* Item = HeldItems->GetHeldItem())
+			if (APDWorldItemActor* Item = HeldItems->GetHeldItem())
 			{
-				HeldItems->DropHeldItem(Item->GetActorTransform());
+				// 퀵슬롯 아이템은 인벤토리에 그대로 있다. 손의 액터는 보여 주기용이라 떨어뜨리지 않고 없앤다.
+				if (Item->IsQuickslotItem())
+				{
+					HeldItems->DestroyHeldItem();
+				}
+				else
+				{
+					HeldItems->DropHeldItem(Item->GetActorTransform());
+				}
 			}
 		}
 

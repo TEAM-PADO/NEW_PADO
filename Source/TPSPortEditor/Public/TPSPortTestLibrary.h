@@ -64,6 +64,16 @@ public:
 		float DelaySeconds = 0.f);
 
 	/**
+	 * Selects a quickslot (0..3 = keys 3..6) from the component's own world timer so a client
+	 * request reaches the server as a real RPC. Delay 0 means the next tick. True means queued.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "TPS Port|PIE Tests")
+	static bool QueueQuickslotSelection(
+		UPDInventoryCommandComponent* Commands,
+		int32 Quickslot,
+		float DelaySeconds = 0.f);
+
+	/**
 	 * Requests a reload with the given ammo definition (null = current kind, like R) from the
 	 * character's own world timer so a client request reaches the server. True means queued.
 	 * Takes the definition instead of a gameplay tag so this module does not link GameplayTags.

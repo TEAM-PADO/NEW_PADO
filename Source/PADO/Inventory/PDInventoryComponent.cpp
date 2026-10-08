@@ -50,6 +50,7 @@ void UPDInventoryComponent::InitializeComponent()
 	{
 		State.Container = FPDItemContainer(SlotCapacity, MaxWeight);
 		State.Equipment = FPDItemContainer(EquipmentSlotCount, FPDItemContainer::UnlimitedWeight);
+		State.Quickslots.Init(FGameplayTag(), QuickslotCount);
 	}
 }
 
@@ -119,6 +120,16 @@ TArray<FPDAmmoChoice> UPDInventoryComponent::GetAmmoChoices(const UPDItemDefinit
 		}
 	}
 	return Choices;
+}
+
+FGameplayTag UPDInventoryComponent::GetQuickslotItemId(int32 Quickslot) const
+{
+	return State.Quickslots.IsValidIndex(Quickslot) ? State.Quickslots[Quickslot] : FGameplayTag();
+}
+
+int32 UPDInventoryComponent::FindQuickslotFor(FGameplayTag ItemId) const
+{
+	return ItemId.IsValid() ? State.Quickslots.IndexOfByKey(ItemId) : INDEX_NONE;
 }
 
 FGameplayTag UPDInventoryComponent::ResolveReloadAmmo(
@@ -254,6 +265,12 @@ FPDInventoryCommandResult UPDInventoryComponent::ServerExecuteCommand(
 	{
 		Result.Status = EPDInventoryCommandStatus::NotReady;
 		return Result;
+	}
+
+	if (Command.Type == EPDInventoryCommandType::RegisterQuickslot ||
+		Command.Type == EPDInventoryCommandType::UnregisterQuickslot)
+	{
+		return ExecuteQuickslotCommand(Command, *Catalog);
 	}
 
 	const EPDInventoryCommandType Type = Command.Type;
@@ -401,9 +418,114 @@ bool UPDInventoryComponent::ServerSelectEquipmentSlot(int32 EquipmentSlot)
 	FPDInventoryReplicatedState Plan = State;
 	RecordHeldWeaponAmmo(Plan, *Catalog);
 	Plan.SelectedEquipmentSlot = EquipmentSlot;
+	Plan.SelectedQuickslot = INDEX_NONE;
 	CommitState(MoveTemp(Plan));
 	SyncHandWithSelection();
 	return State.SelectedEquipmentSlot == EquipmentSlot;
+}
+
+bool UPDInventoryComponent::ServerSelectQuickslot(int32 Quickslot)
+{
+	const UPDItemCatalog* Catalog = GetCatalog();
+	UPDHeldItemComponent* Hand = FindBodyHand();
+	if (!HasServerAuthority() || !Catalog || !Hand || Hand->AreHandsBlocked() ||
+		IsHandHoldingOtherItem(*Hand))
+	{
+		return false;
+	}
+
+	// 빈 칸, 보유량이 없는 칸, 이미 든 칸은 아무것도 바꾸지 않는다.
+	const FGameplayTag ItemId = GetQuickslotItemId(Quickslot);
+	if (!ItemId.IsValid() || Quickslot == State.SelectedQuickslot || State.Container.CountByItemId(ItemId) <= 0)
+	{
+		return false;
+	}
+
+	FPDInventoryReplicatedState Plan = State;
+	RecordHeldWeaponAmmo(Plan, *Catalog);
+	Plan.SelectedEquipmentSlot = INDEX_NONE;
+	Plan.SelectedQuickslot = Quickslot;
+	CommitState(MoveTemp(Plan));
+	SyncHandWithSelection();
+	return State.SelectedQuickslot == Quickslot;
+}
+
+void UPDInventoryComponent::HandleQuickslotItemLeftHand(FGameplayTag ItemId)
+{
+	// 다른 칸으로 바꾸는 중이면 이미 새 칸을 골라 두었다. 지금 고른 칸의 종류일 때만 푼다.
+	if (!HasServerAuthority() || !ItemId.IsValid() || GetQuickslotItemId(State.SelectedQuickslot) != ItemId)
+	{
+		return;
+	}
+
+	FPDInventoryReplicatedState Plan = State;
+	Plan.SelectedQuickslot = INDEX_NONE;
+	CommitState(MoveTemp(Plan));
+}
+
+FPDInventoryCommandResult UPDInventoryComponent::ExecuteQuickslotCommand(
+	const FPDInventoryCommand& Command,
+	const UPDItemCatalog& Catalog)
+{
+	FPDInventoryCommandResult Result;
+	Result.Revision = State.Revision;
+	if (!State.Quickslots.IsValidIndex(Command.TargetSlot))
+	{
+		Result.Status = EPDInventoryCommandStatus::Rejected;
+		Result.ContainerResult = EPDItemContainerResult::InvalidRequest;
+		return Result;
+	}
+
+	FPDInventoryReplicatedState Plan = State;
+	if (Command.Type == EPDInventoryCommandType::UnregisterQuickslot)
+	{
+		Plan.Quickslots[Command.TargetSlot] = FGameplayTag();
+		if (Plan.SelectedQuickslot == Command.TargetSlot)
+		{
+			Plan.SelectedQuickslot = INDEX_NONE;
+		}
+	}
+	else
+	{
+		// 요청을 만들 때 본 아이템이 그대로일 때만 등록한다.
+		const FPDItemInstance* Source = State.Container.FindBySlot(Command.SourceSlot);
+		if (!Source || Source->InstanceId != Command.ExpectedSourceId ||
+			Source->Quantity != Command.ExpectedSourceQuantity)
+		{
+			Result.Status = EPDInventoryCommandStatus::Stale;
+			return Result;
+		}
+
+		// 한 종류는 한 번호에만 둔다. 옮기려면 먼저 해제한다.
+		const UPDItemDefinition* Definition = Catalog.FindDefinition(Source->ItemId);
+		const int32 Registered = FindQuickslotFor(Source->ItemId);
+		if (!Definition || !Definition->CanRegisterQuickslot() ||
+			(Registered != INDEX_NONE && Registered != Command.TargetSlot))
+		{
+			Result.Status = EPDInventoryCommandStatus::Rejected;
+			Result.ContainerResult = EPDItemContainerResult::InvalidRequest;
+			return Result;
+		}
+
+		Plan.Quickslots[Command.TargetSlot] = Source->ItemId;
+	}
+
+	Result.Status = EPDInventoryCommandStatus::Applied;
+	if (Plan.Quickslots == State.Quickslots && Plan.SelectedQuickslot == State.SelectedQuickslot)
+	{
+		// 같은 번호에 같은 종류를 다시 등록했거나 빈 칸을 풀었다. 바뀐 것이 없다.
+		return Result;
+	}
+
+	const FGameplayTag HeldItemId = GetQuickslotItemId(State.SelectedQuickslot);
+	CommitState(MoveTemp(Plan));
+	if (HeldItemId.IsValid() && GetQuickslotItemId(State.SelectedQuickslot) != HeldItemId)
+	{
+		// 손에 든 칸의 종류가 바뀌었으면 새 종류를 들고, 풀렸으면 빈손이 된다.
+		SyncHandWithSelection();
+	}
+	Result.Revision = State.Revision;
+	return Result;
 }
 
 EPDItemContainerResult UPDInventoryComponent::ServerPickUpWeapon(
@@ -436,6 +558,7 @@ EPDItemContainerResult UPDInventoryComponent::ServerPickUpWeapon(
 	if (Hand.CanPickUpItem(&Weapon) && Hand.TryPickUp(&Weapon))
 	{
 		Plan.Equipment.FindByInstanceId(Instance.InstanceId, &Plan.SelectedEquipmentSlot);
+		Plan.SelectedQuickslot = INDEX_NONE;
 		Weapon.SetEquippedInventory(this);
 		bOutHeld = true;
 	}
@@ -576,9 +699,48 @@ bool UPDInventoryComponent::HasServerAuthority() const
 
 void UPDInventoryComponent::CommitState(FPDInventoryReplicatedState&& NewState)
 {
+	// 보유량이 0이 된 종류는 등록을 푼다. 그 칸을 들고 있었으면 빈손이 된다.
+	ClearEmptyQuickslots(NewState);
+
+	const FGameplayTag PreviousHeldQuickslotItem = GetQuickslotItemId(State.SelectedQuickslot);
 	NewState.Revision = State.Revision + 1;
 	State = MoveTemp(NewState);
+	if (GetQuickslotItemId(State.SelectedQuickslot) != PreviousHeldQuickslotItem)
+	{
+		PutAwayStaleQuickslotItem();
+	}
 	OnInventoryChanged.Broadcast();
+}
+
+void UPDInventoryComponent::ClearEmptyQuickslots(FPDInventoryReplicatedState& Plan)
+{
+	for (int32 Quickslot = 0; Quickslot < Plan.Quickslots.Num(); ++Quickslot)
+	{
+		FGameplayTag& ItemId = Plan.Quickslots[Quickslot];
+		if (ItemId.IsValid() && Plan.Container.CountByItemId(ItemId) <= 0)
+		{
+			ItemId = FGameplayTag();
+			if (Plan.SelectedQuickslot == Quickslot)
+			{
+				Plan.SelectedQuickslot = INDEX_NONE;
+			}
+		}
+	}
+}
+
+void UPDInventoryComponent::PutAwayStaleQuickslotItem()
+{
+	UPDHeldItemComponent* Hand = FindBodyHand();
+	APDWorldItemActor* Held = Hand ? Hand->GetHeldItem() : nullptr;
+	if (!HasServerAuthority() || !Held || !Held->IsQuickslotItemOf(this) || Held->IsActorBeingDestroyed())
+	{
+		return;
+	}
+
+	if (Held->GetItemInstance().ItemId != GetQuickslotItemId(State.SelectedQuickslot))
+	{
+		Hand->DestroyHeldItem();
+	}
 }
 
 void UPDInventoryComponent::CommitContainer(FPDItemContainer&& NewContainer)
@@ -632,6 +794,7 @@ EPDItemContainerResult UPDInventoryComponent::PlanEquipmentCommand(
 				Hand && !Hand->HasHeldItem() && !Hand->AreHandsBlocked())
 			{
 				Plan.SelectedEquipmentSlot = TargetSlot;
+				Plan.SelectedQuickslot = INDEX_NONE;
 			}
 			return Result;
 		}
@@ -701,7 +864,21 @@ UPDHeldItemComponent* UPDInventoryComponent::FindBodyHand() const
 bool UPDInventoryComponent::IsHandHoldingOtherItem(const UPDHeldItemComponent& Hand) const
 {
 	const APDWorldItemActor* Held = Hand.GetHeldItem();
-	return Held && !Held->IsEquippedBy(this);
+	return Held && !Held->IsEquippedBy(this) && !Held->IsQuickslotItemOf(this);
+}
+
+bool UPDInventoryComponent::IsHeldSelection(const APDWorldItemActor& Held) const
+{
+	if (Held.IsEquippedBy(this))
+	{
+		FPDItemInstance Selected;
+		return GetEquippedItem(State.SelectedEquipmentSlot, Selected) &&
+			Held.GetItemInstance().InstanceId == Selected.InstanceId;
+	}
+
+	return Held.IsQuickslotItemOf(this) &&
+		State.SelectedEquipmentSlot == INDEX_NONE &&
+		Held.GetItemInstance().ItemId == GetQuickslotItemId(State.SelectedQuickslot);
 }
 
 void UPDInventoryComponent::RecordHeldWeaponAmmo(
@@ -762,23 +939,31 @@ void UPDInventoryComponent::SyncHandWithSelection()
 		return;
 	}
 
-	FPDItemInstance Selected;
-	const bool bHasSelection = GetEquippedItem(State.SelectedEquipmentSlot, Selected);
 	if (APDWorldItemActor* Held = Hand->GetHeldItem())
 	{
-		if (bHasSelection && Held->GetItemInstance().InstanceId == Selected.InstanceId)
+		if (IsHeldSelection(*Held))
 		{
 			return;
 		}
 
-		// 선택에서 벗어난 장착 무기를 넣는다. 액터가 없어지면서 장전 탄을 장착칸에 적는다.
-		Held->Destroy();
+		// 선택에서 벗어난 장착 무기나 퀵슬롯 아이템을 넣는다. 장착 무기는 손을 떠나면서
+		// 장전 탄을 장착칸에 적는다.
+		Hand->DestroyHeldItem();
 	}
 
 	// 넣는 동안 상태가 다시 반영됐을 수 있으므로 선택을 다시 읽는다.
-	if (!GetEquippedItem(State.SelectedEquipmentSlot, Selected))
+	FPDItemInstance Selected;
+	const bool bWeapon = GetEquippedItem(State.SelectedEquipmentSlot, Selected);
+	if (!bWeapon)
 	{
-		return;
+		const FGameplayTag QuickslotItemId = GetQuickslotItemId(State.SelectedQuickslot);
+		if (!QuickslotItemId.IsValid())
+		{
+			return;
+		}
+
+		// 퀵슬롯 아이템은 인벤토리에 그대로 두고, 손에는 보여 주기용으로 하나를 만든다.
+		Selected = FPDItemInstance::MakeNew(QuickslotItemId, 1);
 	}
 
 	const AActor* Body = Hand->GetOwner();
@@ -790,7 +975,14 @@ void UPDInventoryComponent::SyncHandWithSelection()
 		Body ? Body->GetActorTransform() : FTransform::Identity);
 	if (Spawned && Hand->TryPickUp(Spawned))
 	{
-		Spawned->SetEquippedInventory(this);
+		if (bWeapon)
+		{
+			Spawned->SetEquippedInventory(this);
+		}
+		else
+		{
+			Spawned->SetQuickslotInventory(this);
+		}
 		return;
 	}
 
@@ -799,8 +991,9 @@ void UPDInventoryComponent::SyncHandWithSelection()
 		Spawned->Destroy();
 	}
 
-	// 손에 들지 못했다. 무기는 장착칸에 그대로 두고 선택만 푼다.
+	// 손에 들지 못했다. 아이템은 장착칸·인벤토리에 그대로 두고 선택만 푼다.
 	FPDInventoryReplicatedState Plan = State;
 	Plan.SelectedEquipmentSlot = INDEX_NONE;
+	Plan.SelectedQuickslot = INDEX_NONE;
 	CommitState(MoveTemp(Plan));
 }

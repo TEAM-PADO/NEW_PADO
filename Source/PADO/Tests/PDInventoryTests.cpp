@@ -20,6 +20,8 @@
 #include "PADO/Item/Tag/PDItemGameplayTags.h"
 #include "PADO/Item/Trait/PDItemAmmoTrait.h"
 #include "PADO/Item/Trait/PDItemMagazineTrait.h"
+#include "PADO/Item/Trait/PDItemQuickslotTrait.h"
+#include "PADO/Character/PDHealthComponent.h"
 #include "PADO/Tests/PDCharacterTestUtils.h"
 #include "PADO/Tests/PDTestWorldUtils.h"
 #include "UObject/Package.h"
@@ -32,6 +34,8 @@ namespace PDInventoryTests
 	UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_Test_Rare, "Test.Item.Rare");
 	UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_Test_Weapon, "Test.Item.Weapon");
 	UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_Test_Unknown, "Test.Item.Unknown");
+	UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_Test_Heal, "Test.Item.Heal");
+	UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_Test_Bandage, "Test.Item.Bandage");
 
 	constexpr int32 WeaponMagazineCapacity = 12;
 
@@ -1617,6 +1621,237 @@ bool FPDInventoryAmmoReloadTest::RunTest(const FString& Parameters)
 				AiMagazine->GetLoadedAmmoItemId() == TAG_Test_AmmoBasic);
 		TestFalse(TEXT("인벤토리가 없으면 탄종을 바꾸지 않는다."),
 			AiMagazine->TryStartReloadWithAmmo(TAG_Test_AmmoAdvanced));
+	}
+
+	PDTestWorldUtils::DestroyTestWorld(World);
+	return true;
+}
+
+namespace PDInventoryTests
+{
+	/** 퀵슬롯에 등록할 수 있는 소모품 정의다(기획 시험값: 5개 스택, 0.5kg). */
+	UPDItemDefinition* MakeQuickslotDefinition(FGameplayTag ItemId)
+	{
+		UPDItemDefinition* Definition = MakeDefinition(ItemId, 5, 0.5f);
+		Definition->Traits.Add(NewObject<UPDItemQuickslotTrait>(Definition));
+		return Definition;
+	}
+
+	struct FQuickslotItemSet
+	{
+		FWorldItemSet World;
+		UPDItemDefinition* Heal = nullptr;
+		UPDItemDefinition* Bandage = nullptr;
+	};
+
+	FQuickslotItemSet MakeQuickslotItemSet()
+	{
+		FQuickslotItemSet Set;
+		Set.World = MakeWorldItemSet();
+		Set.Heal = MakeQuickslotDefinition(TAG_Test_Heal);
+		Set.Bandage = MakeQuickslotDefinition(TAG_Test_Bandage);
+		Set.World.Catalog = NewObject<UPDItemCatalog>(GetTransientPackage());
+		FString Error;
+		Set.World.Catalog->Initialize(
+			{ Set.World.Material, Set.World.Rare, Set.World.Rifle, Set.Heal, Set.Bandage },
+			Error);
+		return Set;
+	}
+
+	/** 이 종류가 있는 첫 슬롯이다. 없으면 INDEX_NONE이다. */
+	int32 FindSlotOf(const UPDInventoryComponent& Inventory, FGameplayTag ItemId)
+	{
+		for (const FPDItemContainerEntry& Entry : Inventory.GetContainer().GetEntries())
+		{
+			if (Entry.Item.ItemId == ItemId)
+			{
+				return Entry.SlotIndex;
+			}
+		}
+		return INDEX_NONE;
+	}
+
+	FPDInventoryCommand MakeRegister(const UPDInventoryComponent& Inventory, FGameplayTag ItemId, int32 Quickslot)
+	{
+		return MakeCommand(Inventory, EPDInventoryCommandType::RegisterQuickslot, FindSlotOf(Inventory, ItemId), Quickslot);
+	}
+
+	FPDInventoryCommand MakeUnregister(int32 Quickslot)
+	{
+		FPDInventoryCommand Command;
+		Command.Type = EPDInventoryCommandType::UnregisterQuickslot;
+		Command.TargetSlot = Quickslot;
+		return Command;
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDInventoryQuickslotRegisterTest,
+	"PADO.Inventory.Quickslot.Register",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDInventoryQuickslotRegisterTest::RunTest(const FString& Parameters)
+{
+	using namespace PDInventoryTests;
+	FWorldContext* WorldContext = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(WorldContext);
+	const FQuickslotItemSet Items = MakeQuickslotItemSet();
+	UPDInventoryComponent* Inventory = nullptr;
+	ATPSCharacterBase* Body = World ? SpawnPicker(World, Items.World.Catalog, Inventory) : nullptr;
+	if (!TestNotNull(TEXT("인벤토리를 가진 몸을 만든다."), Body))
+	{
+		PDTestWorldUtils::DestroyTestWorld(World);
+		return false;
+	}
+
+	auto Execute = [Inventory](const FPDInventoryCommand& Command)
+	{
+		return Inventory->ServerExecuteCommand(Command).Status;
+	};
+
+	Inventory->ServerCreateItem(TAG_Test_Heal, 7);
+	Inventory->ServerCreateItem(TAG_Test_Bandage, 2);
+	Inventory->ServerCreateItem(TAG_Test_Material, 10);
+	const int32 UsedSlots = Inventory->GetContainer().GetUsedSlotCount();
+	const float Weight = Inventory->GetTotalWeight();
+
+	TestEqual(TEXT("처음에는 등록이 없다."), Inventory->FindQuickslotFor(TAG_Test_Heal), static_cast<int32>(INDEX_NONE));
+	TestTrue(TEXT("등록할 수 없는 아이템은 거절한다."),
+		Execute(MakeRegister(*Inventory, TAG_Test_Material, 0)) == EPDInventoryCommandStatus::Rejected);
+	TestTrue(TEXT("범위 밖 번호는 거절한다."),
+		Execute(MakeRegister(*Inventory, TAG_Test_Heal, 4)) == EPDInventoryCommandStatus::Rejected);
+
+	// 등록은 종류를 가리키기만 한다. 위치·수량·무게는 그대로다.
+	TestTrue(TEXT("회복품을 3번에 등록한다."),
+		Execute(MakeRegister(*Inventory, TAG_Test_Heal, 0)) == EPDInventoryCommandStatus::Applied);
+	TestTrue(TEXT("3번이 회복품을 가리킨다."), Inventory->GetQuickslotItemId(0) == TAG_Test_Heal);
+	TestEqual(TEXT("등록해도 슬롯 수는 그대로다."), Inventory->GetContainer().GetUsedSlotCount(), UsedSlots);
+	TestEqual(TEXT("등록해도 무게는 그대로다."), Inventory->GetTotalWeight(), Weight, 0.001f);
+
+	// 같은 번호에 같은 종류는 그대로 둔다.
+	const int32 RevisionBeforeSame = Inventory->GetRevision();
+	TestTrue(TEXT("같은 번호에 같은 종류는 받아들인다."),
+		Execute(MakeRegister(*Inventory, TAG_Test_Heal, 0)) == EPDInventoryCommandStatus::Applied);
+	TestEqual(TEXT("바뀐 것이 없다."), Inventory->GetRevision(), RevisionBeforeSame);
+
+	// 한 종류는 한 번호에만 둔다.
+	TestTrue(TEXT("다른 번호에 같은 종류는 거절한다."),
+		Execute(MakeRegister(*Inventory, TAG_Test_Heal, 2)) == EPDInventoryCommandStatus::Rejected);
+	TestTrue(TEXT("기존 등록이 남는다."), Inventory->GetQuickslotItemId(0) == TAG_Test_Heal);
+	TestFalse(TEXT("5번은 빈 칸이다."), Inventory->GetQuickslotItemId(2).IsValid());
+
+	// 다른 종류가 있는 번호에 등록하면 바꾼다.
+	TestTrue(TEXT("붕대를 3번에 등록하면 바꾼다."),
+		Execute(MakeRegister(*Inventory, TAG_Test_Bandage, 0)) == EPDInventoryCommandStatus::Applied);
+	TestTrue(TEXT("3번이 붕대다."), Inventory->GetQuickslotItemId(0) == TAG_Test_Bandage);
+	TestEqual(TEXT("회복품은 풀렸다."), Inventory->FindQuickslotFor(TAG_Test_Heal), static_cast<int32>(INDEX_NONE));
+	TestTrue(TEXT("회복품을 4번에 등록한다."),
+		Execute(MakeRegister(*Inventory, TAG_Test_Heal, 1)) == EPDInventoryCommandStatus::Applied);
+
+	// 나누기는 종류가 그대로라 등록도 그대로다.
+	const int32 HealSlot = FindSlotOf(*Inventory, TAG_Test_Heal);
+	TestTrue(TEXT("회복품을 나눈다."),
+		Execute(MakeCommand(*Inventory, EPDInventoryCommandType::Split, HealSlot, INDEX_NONE, 1)) == EPDInventoryCommandStatus::Applied);
+	TestEqual(TEXT("나눠도 등록은 그대로다."), Inventory->FindQuickslotFor(TAG_Test_Heal), 1);
+	TestEqual(TEXT("합산 수량은 그대로다."), Inventory->CountByItemId(TAG_Test_Heal), 7);
+
+	// 요청을 만든 뒤 내용이 바뀌었으면 받지 않는다.
+	FPDInventoryCommand Stale = MakeRegister(*Inventory, TAG_Test_Heal, 3);
+	Stale.ExpectedSourceQuantity += 1;
+	TestTrue(TEXT("바뀐 원본은 Stale이다."), Execute(Stale) == EPDInventoryCommandStatus::Stale);
+
+	// 해제는 아이템을 버리거나 쓰지 않는다.
+	TestTrue(TEXT("4번 등록을 푼다."), Execute(MakeUnregister(1)) == EPDInventoryCommandStatus::Applied);
+	TestEqual(TEXT("회복품 등록이 풀렸다."), Inventory->FindQuickslotFor(TAG_Test_Heal), static_cast<int32>(INDEX_NONE));
+	TestEqual(TEXT("해제해도 수량은 그대로다."), Inventory->CountByItemId(TAG_Test_Heal), 7);
+
+	// 보유량이 0이 되면 등록이 풀린다.
+	TestTrue(TEXT("회복품을 다시 4번에 등록한다."),
+		Execute(MakeRegister(*Inventory, TAG_Test_Heal, 1)) == EPDInventoryCommandStatus::Applied);
+	TestTrue(TEXT("회복품을 모두 쓴다."), IsSuccess(Inventory->ServerConsumeByItemId(TAG_Test_Heal, 7)));
+	TestFalse(TEXT("다 쓰면 4번이 빈다."), Inventory->GetQuickslotItemId(1).IsValid());
+	TestTrue(TEXT("다른 번호는 그대로다."), Inventory->GetQuickslotItemId(0) == TAG_Test_Bandage);
+
+	PDTestWorldUtils::DestroyTestWorld(World);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDInventoryQuickslotSelectTest,
+	"PADO.Inventory.Quickslot.Select",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDInventoryQuickslotSelectTest::RunTest(const FString& Parameters)
+{
+	using namespace PDInventoryTests;
+	FWorldContext* WorldContext = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(WorldContext);
+	const FQuickslotItemSet Items = MakeQuickslotItemSet();
+	UPDInventoryComponent* Inventory = nullptr;
+	ATPSCharacterBase* Body = World ? SpawnPicker(World, Items.World.Catalog, Inventory) : nullptr;
+	if (!TestNotNull(TEXT("인벤토리를 가진 몸을 만든다."), Body))
+	{
+		PDTestWorldUtils::DestroyTestWorld(World);
+		return false;
+	}
+	UPDHeldItemComponent* Hand = Body->GetHeldItemComponent();
+
+	// 무기를 주워 들고 있는 상태에서 시작한다.
+	APDWorldItemActor* Rifle = SpawnGroundItem(World, Items.World.Rifle, MakeInstance(Items.World.Rifle->ItemId, 1, 4));
+	TestTrue(TEXT("무기를 줍는다."), Body->GetInteractionComponent()->InteractWithTarget(Rifle, nullptr));
+	Inventory->ServerCreateItem(TAG_Test_Heal, 2);
+	Inventory->ServerExecuteCommand(MakeRegister(*Inventory, TAG_Test_Heal, 0));
+	const float Weight = Inventory->GetTotalWeight();
+
+	TestFalse(TEXT("빈 칸은 고를 수 없다."), Inventory->ServerSelectQuickslot(2));
+
+	// 3번을 고르면 무기를 넣고 회복품을 손에 든다. 아이템은 인벤토리에 그대로다.
+	TestTrue(TEXT("3번을 고른다."), Inventory->ServerSelectQuickslot(0));
+	APDWorldItemActor* HealActor = Hand->GetHeldItem();
+	TestTrue(TEXT("손에 회복품을 든다."), HealActor && HealActor->GetItemInstance().ItemId == TAG_Test_Heal);
+	TestTrue(TEXT("넣은 무기의 액터는 없어진다."), Rifle->IsActorBeingDestroyed());
+	TestEqual(TEXT("장착칸 선택이 풀린다."), Inventory->GetSelectedEquipmentSlot(), static_cast<int32>(INDEX_NONE));
+	TestEqual(TEXT("3번을 든다."), Inventory->GetSelectedQuickslot(), 0);
+	TestEqual(TEXT("넣은 무기는 장전 탄을 남긴다."), EquippedAmmo(*Inventory, 0), 4);
+	TestEqual(TEXT("회복품 수량은 그대로다."), Inventory->CountByItemId(TAG_Test_Heal), 2);
+	TestEqual(TEXT("무게도 그대로다."), Inventory->GetTotalWeight(), Weight, 0.001f);
+	TestFalse(TEXT("이미 든 칸은 아무것도 하지 않는다."), Inventory->ServerSelectQuickslot(0));
+
+	// 버리기 입력에는 반응하지 않는다. 손의 액터는 보여 주기용이라 바닥에 놓으면 아이템이 늘어난다.
+	TestFalse(TEXT("손의 회복품은 내려놓지 않는다."), Hand->DropHeldItemUsingSettings(FVector::ZeroVector));
+	TestTrue(TEXT("손에 그대로 든다."), Hand->GetHeldItem() == HealActor);
+	TestEqual(TEXT("바닥에 회복품이 생기지 않는다."), FindGroundItems(World, TAG_Test_Heal).Num(), 0);
+
+	// 1번을 고르면 무기로 돌아간다.
+	TestTrue(TEXT("1번으로 돌아간다."), Inventory->ServerSelectEquipmentSlot(0));
+	TestTrue(TEXT("회복품 액터는 없어진다."), HealActor->IsActorBeingDestroyed());
+	TestTrue(TEXT("무기를 다시 든다."),
+		Hand->GetHeldItem() && Hand->GetHeldItem()->GetItemInstance().ItemId == Items.World.Rifle->ItemId);
+	TestEqual(TEXT("퀵슬롯 선택이 풀린다."), Inventory->GetSelectedQuickslot(), static_cast<int32>(INDEX_NONE));
+
+	// 마지막 회복품을 다 쓰면 등록이 풀리고 빈손이 된다.
+	TestTrue(TEXT("3번을 다시 고른다."), Inventory->ServerSelectQuickslot(0));
+	APDWorldItemActor* LastHeal = Hand->GetHeldItem();
+	TestTrue(TEXT("회복품을 모두 쓴다."), IsSuccess(Inventory->ServerConsumeByItemId(TAG_Test_Heal, 2)));
+	TestFalse(TEXT("3번 등록이 풀린다."), Inventory->GetQuickslotItemId(0).IsValid());
+	TestEqual(TEXT("선택도 풀린다."), Inventory->GetSelectedQuickslot(), static_cast<int32>(INDEX_NONE));
+	TestTrue(TEXT("손의 회복품 액터는 없어진다."), LastHeal && LastHeal->IsActorBeingDestroyed());
+	TestNull(TEXT("빈손이 된다."), Hand->GetHeldItem());
+
+	// 죽으면 손의 회복품 액터는 떨어지지 않고 없어진다. 등록은 그대로다.
+	Inventory->ServerCreateItem(TAG_Test_Heal, 1);
+	Inventory->ServerExecuteCommand(MakeRegister(*Inventory, TAG_Test_Heal, 1));
+	TestTrue(TEXT("4번을 고른다."), Inventory->ServerSelectQuickslot(1));
+	APDWorldItemActor* DyingHeal = Hand->GetHeldItem();
+	UPDHealthComponent* Health = Body->GetHealthComponent();
+	if (TestNotNull(TEXT("체력 컴포넌트가 있다."), Health))
+	{
+		TestTrue(TEXT("죽는다."), Health->Kill(nullptr, nullptr));
+		TestTrue(TEXT("손의 회복품 액터는 없어진다."), DyingHeal && DyingHeal->IsActorBeingDestroyed());
+		TestEqual(TEXT("바닥에 회복품이 생기지 않는다."), FindGroundItems(World, TAG_Test_Heal).Num(), 0);
+		TestEqual(TEXT("선택이 풀린다."), Inventory->GetSelectedQuickslot(), static_cast<int32>(INDEX_NONE));
+		TestTrue(TEXT("등록은 그대로다."), Inventory->GetQuickslotItemId(1) == TAG_Test_Heal);
+		TestEqual(TEXT("인벤토리의 회복품도 그대로다."), Inventory->CountByItemId(TAG_Test_Heal), 1);
 	}
 
 	PDTestWorldUtils::DestroyTestWorld(World);

@@ -1,0 +1,287 @@
+// Copyright PADO. All Rights Reserved.
+
+#include "UI/Inventory/PDInventorySlotGridWidget.h"
+
+#include "Blueprint/WidgetTree.h"
+#include "Components/Border.h"
+#include "Components/CanvasPanel.h"
+#include "Components/CanvasPanelSlot.h"
+#include "Components/Image.h"
+#include "Components/SizeBox.h"
+#include "PADO/Inventory/PDInventoryComponent.h"
+#include "Styling/CoreStyle.h"
+#include "UI/Inventory/PDInventoryCellWidget.h"
+#include "UI/Inventory/PDInventoryDragDropOperation.h"
+#include "UI/Inventory/PDInventoryItemWidget.h"
+#include "UI/Inventory/PDInventoryScreenWidget.h"
+#include "UI/Inventory/PDInventoryUISettings.h"
+#include "UI/PDUILog.h"
+
+namespace PDSlotGrid
+{
+	/** 슬롯 수 제한이 없는 인벤토리는 쓰는 슬롯 뒤로 한 줄을 더 보여 준다. */
+	int32 GetDisplaySlotCount(const UPDInventoryComponent& Inventory, int32 Columns)
+	{
+		const int32 Capacity = Inventory.GetSlotCapacity();
+		if (Capacity > 0)
+		{
+			return Capacity;
+		}
+
+		int32 LastUsedSlot = INDEX_NONE;
+		for (const FPDItemContainerEntry& Entry : Inventory.GetContainer().GetEntries())
+		{
+			LastUsedSlot = FMath::Max(LastUsedSlot, Entry.SlotIndex);
+		}
+		const int32 Rows = FMath::DivideAndRoundUp(LastUsedSlot + 1, Columns) + 1;
+		return Rows * Columns;
+	}
+}
+
+void UPDInventorySlotGridWidget::SetScreen(UPDInventoryScreenWidget* InScreen)
+{
+	Screen = InScreen;
+}
+
+void UPDInventorySlotGridWidget::NativeConstruct()
+{
+	Super::NativeConstruct();
+
+	// 판이 보이지 않으면 빈 칸 위로 끌어도 격자가 받지 못한다. 디자이너 실수를 여기서 막는다.
+	Border_HitTest->SetVisibility(ESlateVisibility::Visible);
+	EnsurePreviewWidget();
+}
+
+void UPDInventorySlotGridWidget::Refresh(const UPDInventoryComponent& Inventory, const float InCellSize)
+{
+	Columns = FMath::Max(GetDefault<UPDInventoryUISettings>()->GridColumns, 1);
+	CellSize = FMath::Max(InCellSize, 1.0f);
+	SlotCount = PDSlotGrid::GetDisplaySlotCount(Inventory, Columns);
+
+	const int32 Rows = FMath::DivideAndRoundUp(FMath::Max(SlotCount, 1), Columns);
+	SizeBox_Grid->SetWidthOverride(Columns * CellSize);
+	SizeBox_Grid->SetHeightOverride(Rows * CellSize);
+	EnsureCells(SlotCount);
+	EnsurePreviewWidget();
+
+	for (UPDInventoryItemWidget* ItemWidget : ItemWidgets)
+	{
+		ItemWidget->RemoveFromParent();
+	}
+	ItemWidgets.Reset();
+
+	const TSubclassOf<UPDInventoryItemWidget> ItemClass = GetDefault<UPDInventoryUISettings>()->ItemWidgetClass.LoadSynchronous();
+	if (!ItemClass)
+	{
+		UE_LOG(LogPDUI, Warning, TEXT("Inventory item widget class is not set. Check Project Settings > Game > PADO Inventory UI."));
+		return;
+	}
+
+	for (const FPDItemContainerEntry& Entry : Inventory.GetContainer().GetEntries())
+	{
+		UPDInventoryItemWidget* ItemWidget = CreateWidget<UPDInventoryItemWidget>(this, ItemClass);
+		ItemWidget->Setup(Screen.Get(), Entry.Item, Entry.SlotIndex, CellSize);
+		const int32 Quickslot = Inventory.FindQuickslotFor(Entry.Item.ItemId);
+		ItemWidget->SetQuickslot(Quickslot, Quickslot != INDEX_NONE && Quickslot == Inventory.GetSelectedQuickslot());
+
+		UCanvasPanelSlot* ItemSlot = Canvas_Items->AddChildToCanvas(ItemWidget);
+		ItemSlot->SetPosition(GetSlotPosition(Entry.SlotIndex));
+		ItemSlot->SetSize(FVector2D(CellSize));
+		ItemSlot->SetZOrder(1);
+		ItemWidgets.Add(ItemWidget);
+	}
+	RefreshSelection();
+}
+
+void UPDInventorySlotGridWidget::RefreshSelection()
+{
+	const UPDInventoryScreenWidget* OwnerScreen = Screen.Get();
+	for (UPDInventoryItemWidget* ItemWidget : ItemWidgets)
+	{
+		ItemWidget->SetSelected(OwnerScreen && OwnerScreen->IsItemSelected(ItemWidget->GetItem(), ItemWidget->GetSlotIndex()));
+	}
+}
+
+FReply UPDInventorySlotGridWidget::NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
+{
+	// 타일이 받지 않은 클릭은 빈 칸 클릭이다. 선택을 푼다.
+	if (UPDInventoryScreenWidget* OwnerScreen = Screen.Get(); OwnerScreen && InMouseEvent.GetEffectingButton() == EKeys::LeftMouseButton)
+	{
+		OwnerScreen->HideItemMenu();
+		OwnerScreen->ClearItemSelection();
+		return FReply::Handled();
+	}
+	return Super::NativeOnMouseButtonDown(InGeometry, InMouseEvent);
+}
+
+void UPDInventorySlotGridWidget::EnsureCells(const int32 InSlotCount)
+{
+	if (InSlotCount == BuiltSlotCount && Columns == BuiltColumns && CellSize == BuiltCellSize)
+	{
+		return;
+	}
+
+	Canvas_Cells->ClearChildren();
+	CellWidgets.Reset();
+	BuiltSlotCount = InSlotCount;
+	BuiltColumns = Columns;
+	BuiltCellSize = CellSize;
+
+	const TSubclassOf<UPDInventoryCellWidget> CellClass = GetDefault<UPDInventoryUISettings>()->CellWidgetClass.LoadSynchronous();
+	if (!CellClass)
+	{
+		UE_LOG(LogPDUI, Warning, TEXT("Inventory cell widget class is not set. Empty slots are not drawn."));
+		return;
+	}
+
+	// 칸 사이에 1px 틈을 둔다.
+	const FVector2D CellPaintSize(FMath::Max(CellSize - 1.0f, 1.0f));
+	for (int32 SlotIndex = 0; SlotIndex < InSlotCount; ++SlotIndex)
+	{
+		UPDInventoryCellWidget* Cell = CreateWidget<UPDInventoryCellWidget>(this, CellClass);
+
+		// 빈 칸 위 끌기가 칸을 지나 판에 닿아야 격자가 받는다.
+		Cell->SetVisibility(ESlateVisibility::HitTestInvisible);
+		UCanvasPanelSlot* CellSlot = Canvas_Cells->AddChildToCanvas(Cell);
+		CellSlot->SetPosition(GetSlotPosition(SlotIndex));
+		CellSlot->SetSize(CellPaintSize);
+		CellWidgets.Add(Cell);
+	}
+}
+
+void UPDInventorySlotGridWidget::EnsurePreviewWidget()
+{
+	if (PreviewSlot || !WidgetTree)
+	{
+		return;
+	}
+
+	if (Image_Preview)
+	{
+		if (UCanvasPanelSlot* ExistingSlot = Cast<UCanvasPanelSlot>(Image_Preview->Slot))
+		{
+			ExistingSlot->SetZOrder(10);
+			PreviewSlot = ExistingSlot;
+			Image_Preview->SetVisibility(ESlateVisibility::Collapsed);
+			return;
+		}
+
+		UE_LOG(LogPDUI, Warning, TEXT("%s: Image_Preview is not a direct child of Canvas_Items. A preview image is created instead."), *GetNameSafe(GetClass()));
+	}
+
+	// 미리보기가 없거나 쓸 수 없으면 만든다. 디자이너가 빠뜨려도 놓을 자리는 보여야 한다.
+	Image_Preview = WidgetTree->ConstructWidget<UImage>(UImage::StaticClass(), TEXT("Image_PreviewRuntime"));
+	Image_Preview->SetBrush(*FCoreStyle::Get().GetBrush("WhiteBrush"));
+	Image_Preview->SetVisibility(ESlateVisibility::Collapsed);
+	PreviewSlot = Canvas_Items->AddChildToCanvas(Image_Preview);
+	PreviewSlot->SetZOrder(10);
+}
+
+int32 UPDInventorySlotGridWidget::GetSlotAt(const FGeometry& InGeometry, const FVector2D& ScreenPosition) const
+{
+	const FVector2D Local = InGeometry.AbsoluteToLocal(ScreenPosition);
+	if (Local.X < 0.0f || Local.Y < 0.0f)
+	{
+		return INDEX_NONE;
+	}
+
+	const int32 Column = FMath::FloorToInt(Local.X / CellSize);
+	const int32 Row = FMath::FloorToInt(Local.Y / CellSize);
+	if (Column >= Columns)
+	{
+		return INDEX_NONE;
+	}
+
+	const int32 SlotIndex = Row * Columns + Column;
+	return SlotIndex < SlotCount ? SlotIndex : INDEX_NONE;
+}
+
+FVector2D UPDInventorySlotGridWidget::GetSlotPosition(const int32 SlotIndex) const
+{
+	return FVector2D((SlotIndex % Columns) * CellSize, (SlotIndex / Columns) * CellSize);
+}
+
+void UPDInventorySlotGridWidget::UpdatePreview(
+	const FGeometry& InGeometry,
+	const FDragDropEvent& InDragDropEvent,
+	const UPDInventoryDragDropOperation& Operation)
+{
+	const UPDInventoryScreenWidget* OwnerScreen = Screen.Get();
+	const int32 SlotIndex = GetSlotAt(InGeometry, InDragDropEvent.GetScreenSpacePosition());
+	if (!OwnerScreen || !Image_Preview || !PreviewSlot || SlotIndex == INDEX_NONE)
+	{
+		HidePreview();
+		return;
+	}
+
+	const bool bValid = OwnerScreen->CanDropOnInventorySlot(Operation, SlotIndex, InDragDropEvent.IsControlDown());
+	PreviewSlot->SetPosition(GetSlotPosition(SlotIndex));
+	PreviewSlot->SetSize(FVector2D(CellSize));
+	Image_Preview->SetColorAndOpacity(bValid ? PreviewValidColor : PreviewInvalidColor);
+	Image_Preview->SetVisibility(ESlateVisibility::HitTestInvisible);
+}
+
+void UPDInventorySlotGridWidget::HidePreview()
+{
+	if (Image_Preview)
+	{
+		Image_Preview->SetVisibility(ESlateVisibility::Collapsed);
+	}
+}
+
+void UPDInventorySlotGridWidget::NativeOnDragEnter(
+	const FGeometry& InGeometry,
+	const FDragDropEvent& InDragDropEvent,
+	UDragDropOperation* InOperation)
+{
+	Super::NativeOnDragEnter(InGeometry, InDragDropEvent, InOperation);
+
+	if (const UPDInventoryDragDropOperation* Operation = Cast<UPDInventoryDragDropOperation>(InOperation))
+	{
+		UpdatePreview(InGeometry, InDragDropEvent, *Operation);
+	}
+}
+
+void UPDInventorySlotGridWidget::NativeOnDragLeave(const FDragDropEvent& InDragDropEvent, UDragDropOperation* InOperation)
+{
+	Super::NativeOnDragLeave(InDragDropEvent, InOperation);
+	HidePreview();
+}
+
+bool UPDInventorySlotGridWidget::NativeOnDragOver(
+	const FGeometry& InGeometry,
+	const FDragDropEvent& InDragDropEvent,
+	UDragDropOperation* InOperation)
+{
+	Super::NativeOnDragOver(InGeometry, InDragDropEvent, InOperation);
+
+	const UPDInventoryDragDropOperation* Operation = Cast<UPDInventoryDragDropOperation>(InOperation);
+	if (!Operation)
+	{
+		return false;
+	}
+
+	UpdatePreview(InGeometry, InDragDropEvent, *Operation);
+	return true;
+}
+
+bool UPDInventorySlotGridWidget::NativeOnDrop(
+	const FGeometry& InGeometry,
+	const FDragDropEvent& InDragDropEvent,
+	UDragDropOperation* InOperation)
+{
+	HidePreview();
+
+	UPDInventoryDragDropOperation* Operation = Cast<UPDInventoryDragDropOperation>(InOperation);
+	UPDInventoryScreenWidget* OwnerScreen = Screen.Get();
+	if (!Operation || !OwnerScreen)
+	{
+		return false;
+	}
+
+	// 격자 위에 놓았으면 놓을 수 없는 칸이어도 바닥에 버리지 않고 제자리에 둔다.
+	Operation->bDroppedInsideScreen = true;
+
+	const int32 SlotIndex = GetSlotAt(InGeometry, InDragDropEvent.GetScreenSpacePosition());
+	return SlotIndex != INDEX_NONE && OwnerScreen->DropOnInventorySlot(*Operation, SlotIndex, InDragDropEvent.IsControlDown());
+}

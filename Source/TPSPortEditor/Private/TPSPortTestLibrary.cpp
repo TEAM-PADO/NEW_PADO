@@ -428,3 +428,35 @@ bool UTPSPortTestLibrary::QueueEquipmentSlotSelection(
 	}
 	return true;
 }
+
+bool UTPSPortTestLibrary::QueueQuickslotSelection(
+	UPDInventoryCommandComponent* Commands,
+	int32 Quickslot,
+	float DelaySeconds)
+{
+	check(IsInGameThread());
+	UWorld* World = Commands ? Commands->GetWorld() : nullptr;
+	if (!World)
+	{
+		return false;
+	}
+
+	const TWeakObjectPtr<UPDInventoryCommandComponent> WeakCommands(Commands);
+	const FTimerDelegate Call = FTimerDelegate::CreateWeakLambda(Commands, [WeakCommands, Quickslot]
+	{
+		if (UPDInventoryCommandComponent* Live = WeakCommands.Get())
+		{
+			Live->SelectQuickslot(Quickslot);
+		}
+	});
+	if (DelaySeconds > 0.f)
+	{
+		FTimerHandle Handle;
+		World->GetTimerManager().SetTimer(Handle, Call, DelaySeconds, false);
+	}
+	else
+	{
+		World->GetTimerManager().SetTimerForNextTick(Call);
+	}
+	return true;
+}
