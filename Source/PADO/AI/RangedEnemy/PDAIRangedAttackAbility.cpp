@@ -1,6 +1,7 @@
 #include "PDAIRangedAttackAbility.h"
 #include "PDRangedEnemy.h"
 #include "PDRangedEnemyController.h"
+#include "PADO/Core/PDCollisionChannels.h"
 #include "AbilitySystemBlueprintLibrary.h"
 #include "AbilitySystemComponent.h"
 #include "Engine/World.h"
@@ -55,7 +56,7 @@ void UPDAIRangedAttackAbility::FireOnce()
 	const FVector TraceEnd = TraceStart + (TargetCenter - TraceStart).GetClampedToMaxSize(MaxRange);
 	FCollisionQueryParams QueryParams(SCENE_QUERY_STAT(PDRangedEnemyShot), false, Enemy);
 	FHitResult Hit;
-	const bool bHit = GetWorld()->LineTraceSingleByChannel(Hit, TraceStart, TraceEnd, ECC_Visibility, QueryParams);
+	const bool bHit = GetWorld()->LineTraceSingleByChannel(Hit, TraceStart, TraceEnd, PDCollisionChannel::Weapon, QueryParams);
 	Enemy->NotifyShotFired();
 	UAISense_Hearing::ReportNoiseEvent(Enemy, TraceStart, 1.0f, Enemy, 1000.0f, TEXT("EnemyShot"));
 
