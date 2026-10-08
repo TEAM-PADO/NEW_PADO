@@ -36,7 +36,7 @@ void UPDUserSettingsWorldSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 	// 패키징 빌드는 엔진 시작 때 이미 적용한다. 에디터는 PIE마다 걸고 끝날 때 되돌린다.
 	if (GIsEditor && Settings && InWorld.WorldType == EWorldType::PIE)
 	{
-		Settings->ApplyPresentationSettings();
+		Settings->ApplyNonResolutionSettings();
 		bAppliedEditorPresentation = true;
 		++PDUserSettingsWorldSubsystem::EditorPresentationWorldCount;
 	}

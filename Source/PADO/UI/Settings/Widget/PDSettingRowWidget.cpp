@@ -42,6 +42,7 @@ void UPDSettingRowWidget::RefreshFromItem()
 
 	SetIsEnabled(Item->IsEditable());
 	SetToolTipText(Item->GetDisabledReason());
+	if (Item->IsEditable()) SetToolTipText(Item->GetDescription());
 }
 
 void UPDSettingRowWidget::HandleItemStateChanged(UPDSettingItemViewModel* ChangedItem)

@@ -1,5 +1,16 @@
 #include "UI/PDActivatableWidget.h"
 
+#include "UI/Common/PDUITheme.h"
+
+void UPDActivatableWidget::NativePreConstruct()
+{
+	Super::NativePreConstruct();
+	if (bApplyUITheme)
+	{
+		UPDUITheme::Apply(this);
+	}
+}
+
 TOptional<FUIInputConfig> UPDActivatableWidget::GetDesiredInputConfig() const
 {
 	return MakeInputConfig(InputMode, GameMouseCaptureMode);

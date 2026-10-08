@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/GameUserSettings.h"
 #include "Settings/Enum/PDGraphicsQualityGroup.h"
+#include "Settings/Enum/PDAntiAliasingMethod.h"
 #include "Settings/Enum/PDPerformanceInfo.h"
 #include "Settings/Enum/PDSubtitleSize.h"
 #include "Settings/Enum/PDVolumeCategory.h"
@@ -62,6 +63,9 @@ public:
 
 	virtual void SetToDefaults() override;
 	virtual void ApplyNonResolutionSettings() override;
+	virtual void ValidateSettings() override;
+	EPDAntiAliasingMethod GetAntiAliasingMethod() const { return AntiAliasingMethod; }
+	void SetAntiAliasingMethod(EPDAntiAliasingMethod Method);
 
 	// 화면
 	float GetBrightness() const { return Brightness; }
@@ -189,6 +193,7 @@ private:
 
 	void ApplyDisplayGamma() const;
 	void ApplyMotionBlur() const;
+	void ApplyAntiAliasing() const;
 	void ApplyUIScale() const;
 	void ApplySubtitles() const;
 	void ApplyColorVision() const;
@@ -196,6 +201,8 @@ private:
 
 	UPROPERTY(Config)
 	float Brightness = DefaultBrightness;
+	UPROPERTY(Config)
+	EPDAntiAliasingMethod AntiAliasingMethod = EPDAntiAliasingMethod::TSR;
 
 	UPROPERTY(Config)
 	bool bCustomGraphicsQuality = false;
