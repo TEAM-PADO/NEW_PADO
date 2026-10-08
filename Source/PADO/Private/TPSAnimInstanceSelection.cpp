@@ -124,6 +124,15 @@ bool UTPSAnimInstance::TPSPlayMovingLand() const
     return TPSPlayLand() && FMath::Abs(float(TPSGetTrajectoryTurnAngle())) <= 120.0;
 }
 
+bool UTPSAnimInstance::TPSShouldSearchGaitTransitions() const
+{
+    return EnumIs(TEXT("MovementMode"), TEXT("OnGround"))
+        && EnumIs(TEXT("Stance"), TEXT("Stand"))
+        && EnumIs(TEXT("MovementState"), TEXT("Moving"))
+        && EnumIs(TEXT("MovementState_LastFrame"), TEXT("Moving"))
+        && SampleEnumChanged(TEXT("Gait"), TEXT("Gait_LastFrame"));
+}
+
 void UTPSAnimInstance::TPSUpdateMotionMatching(const FAnimNodeReference& Node)
 {
     ValidDatabases.Reset();

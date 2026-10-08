@@ -151,6 +151,8 @@ public:
 
     UFUNCTION(BlueprintPure, Category="TPS|GASP", meta=(BlueprintThreadSafe)) bool TPSIsMoving() const;
     UFUNCTION(BlueprintPure, Category="TPS|GASP", meta=(BlueprintThreadSafe)) bool TPSIsStarting() const;
+    /** Search gait-change clips only on a moving-to-moving gait change. */
+    UFUNCTION(BlueprintPure, Category="TPS|GASP", meta=(BlueprintThreadSafe)) bool TPSShouldSearchGaitTransitions() const;
     UFUNCTION(BlueprintPure, Category="TPS|GASP", meta=(BlueprintThreadSafe)) bool TPSIsPivoting() const;
     UFUNCTION(BlueprintPure, Category="TPS|GASP", meta=(BlueprintThreadSafe)) FVector TPSCalculateRelativeAccelerationAmount() const;
     UFUNCTION(BlueprintPure, Category="TPS|GASP", meta=(BlueprintThreadSafe)) bool TPSShouldTurnInPlace() const;
