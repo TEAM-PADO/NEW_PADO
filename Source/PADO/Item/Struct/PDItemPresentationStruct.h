@@ -45,12 +45,13 @@ struct PADO_API FPDItemPresentationStruct
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Presentation|Animation")
 	EPDHeldPose HeldPose = EPDHeldPose::Default;
 
+	/** 기존 에셋 호환용이다. 월드 아이템은 상호작용용 Query 충돌만 사용한다. */
 	UPROPERTY(
 		EditDefaultsOnly,
 		BlueprintReadOnly,
 		Category = "World",
-		meta = (CollisionProfileName = true))
-	FName WorldCollisionProfile = TEXT("PhysicsActor");
+		meta = (DeprecatedProperty, DeprecationMessage = "World items use query-only interaction collision."))
+	FName WorldCollisionProfile = TEXT("OverlapAllDynamic");
 
 	UPROPERTY(
 		EditDefaultsOnly,
@@ -59,8 +60,10 @@ struct PADO_API FPDItemPresentationStruct
 		meta = (ClampMin = "1.0", Units = "cm"))
 	float CollisionRadius = 20.0f;
 
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "World")
-	bool bSimulatePhysicsInWorld = true;
+	/** 기존 에셋 호환용이다. 저장된 값과 관계없이 월드 아이템의 물리는 꺼진다. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "World",
+		meta = (DeprecatedProperty, DeprecationMessage = "World items are placed on the ground without physics."))
+	bool bSimulatePhysicsInWorld = false;
 
 	bool Validate(FString& OutError) const;
 };
