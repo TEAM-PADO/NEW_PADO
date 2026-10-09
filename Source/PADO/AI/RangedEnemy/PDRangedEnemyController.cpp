@@ -68,8 +68,20 @@ void APDRangedEnemyController::SelectVisibleTarget()
 	}
 
 	AActor* NewTarget = BestActive ? BestActive : BestDowned;
+	const bool bLostSightOfTarget = IsValid(CurrentTarget) && !SeenActors.Contains(CurrentTarget.Get());
+	if (NewTarget)
+	{
+		// 시야 안에서 선택한 표적의 위치만 기록한다. 시야 상실 후 위치는 갱신하지 않는다.
+		LastSeenLocation = NewTarget->GetActorLocation();
+		bHasLastSeenLocationToInvestigate = false;
+	}
 	if (CurrentTarget != NewTarget)
 	{
+		if (bLostSightOfTarget && !NewTarget)
+		{
+			bHasLastSeenLocationToInvestigate = true;
+			NoiseRevisionAtSightLoss = NoiseRevision;
+		}
 		CurrentTarget = NewTarget;
 		if (APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn()))
 		{
@@ -90,6 +102,7 @@ void APDRangedEnemyController::OnTargetPerceptionUpdated(AActor* Actor, FAIStimu
 	{
 		InvestigateLocation = Stimulus.StimulusLocation;
 		bHasNoiseToInvestigate = true;
+		++NoiseRevision;
 		OnDecisionChanged.Broadcast();
 	}
 	SelectVisibleTarget();
@@ -101,10 +114,24 @@ void APDRangedEnemyController::ClearInvestigateNoise()
 	OnDecisionChanged.Broadcast();
 }
 
+void APDRangedEnemyController::ClearLastSeenInvestigation()
+{
+	if (!bHasLastSeenLocationToInvestigate) return;
+	bHasLastSeenLocationToInvestigate = false;
+	// 교전 이전에 남은 소리 조사만 버려 이전 목적지로 되돌아가지 않는다.
+	if (NoiseRevision == NoiseRevisionAtSightLoss)
+	{
+		bHasNoiseToInvestigate = false;
+	}
+	OnDecisionChanged.Broadcast();
+}
+
 void APDRangedEnemyController::OnControlledEnemyDied(AActor* Killer)
 {
 	GetWorldTimerManager().ClearTimer(TargetRefreshTimer);
 	CurrentTarget = nullptr;
+	bHasLastSeenLocationToInvestigate = false;
+	bHasNoiseToInvestigate = false;
 	StopMovement();
 	StateTreeAI->StopLogic(TEXT("Enemy died"));
 }
