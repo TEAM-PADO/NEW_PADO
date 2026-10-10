@@ -7,6 +7,8 @@
 #include "Perception/AISense.h"
 #include "Perception/AISense_Hearing.h"
 #include "Perception/AISense_Sight.h"
+#include "GameFramework/Character.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "TimerManager.h"
 
 APDRangedEnemyController::APDRangedEnemyController()
@@ -31,6 +33,7 @@ void APDRangedEnemyController::OnPossess(APawn* InPawn)
 void APDRangedEnemyController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	GetWorldTimerManager().ClearTimer(TargetRefreshTimer);
+	EndCombatFocus();
 	Super::EndPlay(EndPlayReason);
 }
 
@@ -38,6 +41,36 @@ bool APDRangedEnemyController::IsHostile_Implementation(AActor* Candidate) const
 {
 	const APawn* CandidatePawn = Cast<APawn>(Candidate);
 	return CandidatePawn && CandidatePawn->IsPlayerControlled();
+}
+
+void APDRangedEnemyController::BeginCombatFocus()
+{
+	if (bCombatFocusActive || !IsValid(CurrentTarget)) return;
+	ACharacter* EnemyCharacter = Cast<ACharacter>(GetPawn());
+	UCharacterMovementComponent* Movement = EnemyCharacter ? EnemyCharacter->GetCharacterMovement() : nullptr;
+	if (!Movement) return;
+
+	bPreviousOrientRotationToMovement = Movement->bOrientRotationToMovement;
+	bPreviousUseControllerDesiredRotation = Movement->bUseControllerDesiredRotation;
+	bCombatFocusActive = true;
+	Movement->bOrientRotationToMovement = false;
+	Movement->bUseControllerDesiredRotation = true;
+	SetFocus(CurrentTarget.Get());
+}
+
+void APDRangedEnemyController::EndCombatFocus()
+{
+	if (!bCombatFocusActive) return;
+	ClearFocus(EAIFocusPriority::Gameplay);
+	if (ACharacter* EnemyCharacter = Cast<ACharacter>(GetPawn()))
+	{
+		if (UCharacterMovementComponent* Movement = EnemyCharacter->GetCharacterMovement())
+		{
+			Movement->bOrientRotationToMovement = bPreviousOrientRotationToMovement;
+			Movement->bUseControllerDesiredRotation = bPreviousUseControllerDesiredRotation;
+		}
+	}
+	bCombatFocusActive = false;
 }
 
 void APDRangedEnemyController::SelectVisibleTarget()
@@ -83,6 +116,11 @@ void APDRangedEnemyController::SelectVisibleTarget()
 			NoiseRevisionAtSightLoss = NoiseRevision;
 		}
 		CurrentTarget = NewTarget;
+		if (bCombatFocusActive)
+		{
+			if (NewTarget) SetFocus(NewTarget);
+			else ClearFocus(EAIFocusPriority::Gameplay);
+		}
 		if (APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn()))
 		{
 			if (Enemy->GetAttackTarget())
@@ -129,6 +167,7 @@ void APDRangedEnemyController::ClearLastSeenInvestigation()
 void APDRangedEnemyController::OnControlledEnemyDied(AActor* Killer)
 {
 	GetWorldTimerManager().ClearTimer(TargetRefreshTimer);
+	EndCombatFocus();
 	CurrentTarget = nullptr;
 	bHasLastSeenLocationToInvestigate = false;
 	bHasNoiseToInvestigate = false;

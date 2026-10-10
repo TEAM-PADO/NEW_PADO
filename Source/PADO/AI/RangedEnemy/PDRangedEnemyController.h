@@ -27,6 +27,8 @@ public:
 	bool HasLastSeenLocationToInvestigate() const { return bHasLastSeenLocationToInvestigate; }
 	FVector GetLastSeenLocation() const { return LastSeenLocation; }
 	void ClearLastSeenInvestigation();
+	void BeginCombatFocus();
+	void EndCombatFocus();
 
 	UFUNCTION(BlueprintNativeEvent, Category="AI Test")
 	bool IsHostile(AActor* Candidate) const;
@@ -72,4 +74,7 @@ protected:
 
 	/** GAS의 기절·사망 태그가 바뀌어도 표적 순위를 다시 계산한다. */
 	FTimerHandle TargetRefreshTimer;
+	bool bCombatFocusActive = false;
+	bool bPreviousOrientRotationToMovement = false;
+	bool bPreviousUseControllerDesiredRotation = false;
 };
