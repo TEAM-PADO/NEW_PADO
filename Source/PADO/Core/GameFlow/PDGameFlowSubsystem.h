@@ -52,6 +52,18 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "PADO|Game Flow")
 	void CancelPendingJoin();
 
+	/** 서버 규칙 승인 전에 목적지 설정과 진행 중인 맵 이동을 검사합니다. */
+	bool ValidatePartyTravel(bool bToRaid, FString& OutError) const;
+
+	/** 레이드 GameMode의 귀환 승인 뒤 같은 세션의 파티 전체를 정거장으로 이동시킵니다. */
+	bool TravelPartyToStation(FString& OutError);
+
+	/** 서버 상태 변경 및 클라이언트 복제 결과에서 로컬 표시 상태를 갱신합니다. */
+	void RefreshGameplayWorldState(UWorld* GameplayWorld);
+
+	/** 귀환 도중 새 정거장이 합류를 열지 않도록 서버 전환 문맥을 제공합니다. */
+	bool IsReturningParty() const { return bReturningParty; }
+
 	UFUNCTION(BlueprintPure, Category = "PADO|Game Flow")
 	EPDGameFlowState GetFlowState() const { return FlowState; }
 
@@ -82,6 +94,8 @@ public:
 	FPDGameFlowSessionSearchComplete OnSessionSearchComplete;
 
 private:
+	friend class APDStationGameMode;
+
 	UPROPERTY(Transient)
 	TObjectPtr<UPDSessionSubsystem> SessionSubsystem;
 
@@ -94,6 +108,7 @@ private:
 	FDelegateHandle TravelFailureHandle;
 	FDelegateHandle NetworkFailureHandle;
 	bool bHasPendingJoin = false;
+	bool bReturningParty = false;
 
 #if !UE_BUILD_SHIPPING
 	TArray<FPDSessionEntry> DebugLastFoundSessions;
@@ -108,6 +123,9 @@ private:
 	UFUNCTION()
 	void HandleFindSessionsComplete(bool bSuccess, const TArray<FPDSessionEntry>& Sessions);
 
+	UFUNCTION()
+	void HandleRaidStartApproved();
+
 	void HandlePostLoadMap(UWorld* LoadedWorld);
 	void HandleTravelFailure(UWorld* FailedWorld, ETravelFailure::Type FailureType, const FString& Error);
 	void HandleNetworkFailure(UWorld* FailedWorld, UNetDriver* NetDriver, ENetworkFailure::Type FailureType, const FString& Error);
@@ -119,4 +137,6 @@ private:
 	void SetFlowState(EPDGameFlowState NewState);
 	void TravelHostToStation();
 	void TravelClientToStation(const FString& ConnectString, const FString& Password);
+	/** 왕복 이동의 중복 검사와 ServerTravel 호출을 공통 처리합니다. */
+	bool TravelParty(bool bToRaid, FString& OutError);
 };

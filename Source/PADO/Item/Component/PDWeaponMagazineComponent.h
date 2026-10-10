@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "ActiveGameplayEffectHandle.h"
 #include "Components/ActorComponent.h"
 #include "GameplayAbilitySpecHandle.h"
 #include "GameplayTagContainer.h"
@@ -8,6 +9,7 @@
 
 class UAnimInstance;
 class UAnimMontage;
+class UPDAbilitySystemComponent;
 class UPDInventoryComponent;
 class UPDItemDefinition;
 class UPDItemMagazineTrait;
@@ -197,6 +199,12 @@ private:
 	/** 이 무기를 든 플레이어의 인벤토리다. 인벤토리가 없는 Holder(AI 등)면 null이다. */
 	UPDInventoryComponent* ResolveHolderInventory() const;
 
+	/** 이 무기를 든 몸의 ASC다. 시간 행동 상태를 붙이고 본다. 없으면 null이다. */
+	UPDAbilitySystemComponent* ResolveHolderAbilitySystem() const;
+
+	/** 몽타주 재장전 동안 Holder에 붙인 시간 행동 상태를 뗀다. 서버 전용이다. */
+	void EndReloadTimedState();
+
 	/**
 	 * 재장전으로 넣을 탄종을 정한다. 넣을 수 없으면 false다. 인벤토리 탄을 쓰지 않는
 	 * 탄창(규격 없음, 인벤토리 없는 Holder)은 탄종 교체 없이 덜 찼을 때만 채운다.
@@ -241,6 +249,9 @@ private:
 
 	/** 진행 중인 재장전이 넣을 탄종이다. 서버 전용이다. */
 	FGameplayTag PendingReloadAmmoItemId;
+
+	/** 몽타주 재장전 동안 Holder ASC에 붙인 시간 행동 상태다. 서버 전용이다. */
+	FActiveGameplayEffectHandle ReloadTimedStateHandle;
 
 	UPROPERTY(ReplicatedUsing = OnRep_ReloadState)
 	bool bIsReloading = false;

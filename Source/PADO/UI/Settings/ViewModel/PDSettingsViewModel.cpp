@@ -220,6 +220,7 @@ void UPDSettingsViewModel::InitializeWithKeyBindings(UPDGameUserSettings* InSett
 
 void UPDSettingsViewModel::ReloadValues()
 {
+	if (bVideoConfirmationPending) ResolveVideoConfirmation(false);
 	DesktopResolution = Settings ? Settings->GetDesktopResolution() : FIntPoint::ZeroValue;
 	AppliedValues = Settings ? FPDSettingsValues::FromSettings(*Settings) : FPDSettingsValues();
 	DefaultValues = FPDSettingsValues::MakeDefaults();
@@ -237,6 +238,51 @@ void UPDSettingsViewModel::ReloadValues()
 
 void UPDSettingsViewModel::Apply()
 {
+	if (!bHasPendingChanges || bVideoConfirmationPending) return;
+	if (Settings && (PendingValues.WindowMode != AppliedValues.WindowMode || PendingValues.Resolution != AppliedValues.Resolution))
+	{
+		PendingValues.ApplyTo(*Settings);
+		if (Settings == UPDGameUserSettings::Get()) Settings->ApplyResolutionSettings(false);
+		bVideoConfirmationPending = true;
+		VideoTimeout = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateWeakLambda(this, [this](float)
+		{
+			VideoTimeout.Reset(); ResolveVideoConfirmation(false); return false;
+		}), 15.f);
+		return;
+	}
+	CommitPendingValues();
+}
+
+void UPDSettingsViewModel::ResolveVideoConfirmation(bool bKeep)
+{
+	if (!bVideoConfirmationPending) return;
+	bVideoConfirmationPending = false;
+	if (VideoTimeout.IsValid()) FTSTicker::GetCoreTicker().RemoveTicker(VideoTimeout);
+	VideoTimeout.Reset();
+	if (bKeep) CommitPendingValues();
+	else
+	{
+		if (Settings)
+		{
+			AppliedValues.ApplyTo(*Settings);
+			if (Settings == UPDGameUserSettings::Get()) Settings->ApplyResolutionSettings(false);
+			Settings->ClearPreview();
+		}
+		ReloadValues();
+	}
+	OnVideoConfirmationResolved.Broadcast();
+}
+
+void UPDSettingsViewModel::BeginDestroy()
+{
+	ResolveVideoConfirmation(false);
+	if (VideoTimeout.IsValid()) FTSTicker::GetCoreTicker().RemoveTicker(VideoTimeout);
+	VideoTimeout.Reset();
+	Super::BeginDestroy();
+}
+
+void UPDSettingsViewModel::CommitPendingValues()
+{
 	if (!bHasPendingChanges)
 	{
 		return;
@@ -247,9 +293,9 @@ void UPDSettingsViewModel::Apply()
 		PendingValues.ApplyTo(*Settings);
 		Settings->ClearPreview();
 
-		// 화면 모드·해상도를 되돌리는 확인 단계 없이 바로 확정한다.
+		// 화면 변경은 유지 확인을 받은 뒤에만 이 경로로 확정한다.
 		Settings->ConfirmVideoMode();
-		Settings->ApplySettings(false);
+		if (Settings == UPDGameUserSettings::Get()) Settings->ApplySettings(false);
 	}
 
 	if (UPDKeyBindingSubsystem* KeyBindings = KeyBindingSubsystem.Get())
@@ -266,6 +312,7 @@ void UPDSettingsViewModel::Apply()
 
 void UPDSettingsViewModel::Revert()
 {
+	if (bVideoConfirmationPending) ResolveVideoConfirmation(false);
 	PendingValues = AppliedValues;
 	if (Settings)
 	{
@@ -357,6 +404,18 @@ void UPDSettingsViewModel::BuildItems(const TArray<FPDKeyBindingEntry>& InKeyBin
 	BuildControlsItems();
 	BuildKeyBindingItems(InKeyBindings);
 	BuildAccessibilityItems();
+	const TArray<FName> Unavailable = {
+		TEXT("Graphics.FieldOfView"), TEXT("Controls.MouseSensitivity"), TEXT("Controls.AimSensitivity"),
+		TEXT("Controls.InvertMouseY"), TEXT("Accessibility.CameraShake"), TEXT("General.SubtitleSize"), TEXT("General.SubtitleBackground"), TEXT("General.Language") };
+	for (UPDSettingItemViewModel* Item : Items)
+	{
+		Item->SetDescription(PDSettingsText::GetOrFallback(Item->GetItemId().ToString() + TEXT(".Hint"), FText()));
+		if (Unavailable.Contains(Item->GetItemId()))
+		{
+			Item->InitializeItem(Item->GetItemId(), Item->GetTab(), FText::Format(PDSettingsText::Get(TEXT("Common.PlannedLabel")), Item->GetDisplayName()));
+			Item->SetEditableCondition([] { return false; }, PDSettingsText::Get(Item->GetItemId() == TEXT("General.Language") ? TEXT("Common.TranslationPending") : TEXT("Common.FeaturePending")));
+		}
+	}
 }
 
 void UPDSettingsViewModel::BuildGeneralItems()
@@ -501,6 +560,11 @@ void UPDSettingsViewModel::BuildGraphicsItems(const EPDSettingsTab Tab)
 	AddToggle(Tab, GraphicsMotionBlur,
 		[this]() { return PendingValues.bMotionBlurEnabled; },
 		[this](const bool bIsOn) { PendingValues.bMotionBlurEnabled = bIsOn; });
+	FindItem(FName(GraphicsMotionBlur))->SetEditableCondition([this] { return bIsAvailable && PendingValues.GetQualityLevel(EPDGraphicsQualityGroup::PostProcess) > 0; }, PDSettingsText::Get(TEXT("Graphics.MotionBlur.Locked")));
+	const TArray<FText> AAMethods = { PDSettingsText::Get(CommonOff), PDSettingsText::Get(TEXT("Graphics.AntiAliasingMethod.FXAA")), PDSettingsText::Get(TEXT("Graphics.AntiAliasingMethod.TAA")), PDSettingsText::Get(TEXT("Graphics.AntiAliasingMethod.TSR")) };
+	AddChoice(Tab, TEXT("Graphics.AntiAliasingMethod"), AAMethods,
+		[this] { return PendingValues.AntiAliasingMethod == EPDAntiAliasingMethod::TSR ? 3 : static_cast<int32>(PendingValues.AntiAliasingMethod); },
+		[this](int32 Index) { PendingValues.AntiAliasingMethod = Index == 3 ? EPDAntiAliasingMethod::TSR : static_cast<EPDAntiAliasingMethod>(Index); });
 
 	UPDSettingSliderViewModel* FieldOfViewItem = AddItem<UPDSettingSliderViewModel>(Tab, GraphicsFieldOfView);
 	FieldOfViewItem->SetRange(UPDGameUserSettings::MinFieldOfView, UPDGameUserSettings::MaxFieldOfView, FieldOfViewStep);
@@ -523,6 +587,7 @@ void UPDSettingsViewModel::BuildGraphicsItems(const EPDSettingsTab Tab)
 				PendingValues.bCustomQuality = true;
 			});
 	}
+	FindItem(FName(GraphicsAntiAliasing))->SetEditableCondition([this] { return bIsAvailable && PendingValues.AntiAliasingMethod != EPDAntiAliasingMethod::None; }, PDSettingsText::Get(TEXT("Graphics.AntiAliasing.Locked")));
 }
 
 void UPDSettingsViewModel::BuildAudioItems()

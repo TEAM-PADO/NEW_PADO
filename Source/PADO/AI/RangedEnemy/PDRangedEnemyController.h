@@ -24,6 +24,9 @@ public:
 	bool HasNoiseToInvestigate() const { return bHasNoiseToInvestigate; }
 	FVector GetInvestigateLocation() const { return InvestigateLocation; }
 	void ClearInvestigateNoise();
+	bool HasLastSeenLocationToInvestigate() const { return bHasLastSeenLocationToInvestigate; }
+	FVector GetLastSeenLocation() const { return LastSeenLocation; }
+	void ClearLastSeenInvestigation();
 
 	UFUNCTION(BlueprintNativeEvent, Category="AI Test")
 	bool IsHostile(AActor* Candidate) const;
@@ -56,6 +59,16 @@ protected:
 
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="AI Test|Noise")
 	bool bHasNoiseToInvestigate = false;
+
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="AI Test|Sight")
+	FVector LastSeenLocation = FVector::ZeroVector;
+
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="AI Test|Sight")
+	bool bHasLastSeenLocationToInvestigate = false;
+
+	// 이전 교전에서 남은 소리만 조사 완료 시 소비한다. 교전 후 새로 들린 소리는 유지한다.
+	uint32 NoiseRevision = 0;
+	uint32 NoiseRevisionAtSightLoss = 0;
 
 	/** GAS의 기절·사망 태그가 바뀌어도 표적 순위를 다시 계산한다. */
 	FTimerHandle TargetRefreshTimer;

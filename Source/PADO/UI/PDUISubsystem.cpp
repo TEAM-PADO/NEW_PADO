@@ -25,6 +25,15 @@
 #include "UI/PDActivatableWidget.h"
 #include "Engine/GameInstance.h"
 #include "TimerManager.h"
+#include "Core/Raid/PDRaidGameState.h"
+#include "GameFramework/GameStateBase.h"
+#include "Core/Station/PDStationGameState.h"
+#include "EnhancedInputComponent.h"
+#include "InputAction.h"
+#include "UI/Raid/PDRaidLoadingWidget.h"
+#include "UI/Station/PDStationHUDWidget.h"
+#include "UI/Station/PDStationPrepWidget.h"
+#include "UObject/UObjectGlobals.h"
 
 namespace
 {
@@ -118,8 +127,16 @@ bool UPDUISubsystem::RequestGameExit(bool bQuitApplication)
 	return true;
 }
 
+void UPDUISubsystem::Initialize(FSubsystemCollectionBase& Collection)
+{
+	Super::Initialize(Collection);
+	PostLoadMapHandle = FCoreUObjectDelegates::PostLoadMapWithWorld.AddUObject(this, &ThisClass::HandlePostLoadMap);
+}
+
 void UPDUISubsystem::Deinitialize()
 {
+	FCoreUObjectDelegates::PostLoadMapWithWorld.Remove(PostLoadMapHandle);
+	PostLoadMapHandle.Reset();
 	DestroyPrimaryLayout();
 	RemoveUIInputMapping();
 
@@ -221,6 +238,8 @@ void UPDUISubsystem::CreatePrimaryLayout(APlayerController* PlayerController)
 			RestoreGameplayInput();
 			PlayerController->GetWorld()->GetTimerManager().SetTimerForNextTick(
 				FTimerDelegate::CreateWeakLambda(this, [this] { RestoreGameplayInput(); }));
+			WorldScreenAttempts = 0;
+			OpenWorldScreens();
 		}
 		UE_LOG(LogPDUI, Log, TEXT("Created primary layout %s for %s (net mode %d)."),
 			*GetNameSafe(PrimaryLayout), *GetNameSafe(PlayerController), static_cast<int32>(PlayerController->GetNetMode()));
@@ -243,6 +262,119 @@ void UPDUISubsystem::RestoreGameplayInput()
 	}
 }
 
+void UPDUISubsystem::HandlePostLoadMap(UWorld* LoadedWorld)
+{
+	ULocalPlayer* LocalPlayer = GetLocalPlayer();
+	APlayerController* PlayerController = LocalPlayer && LoadedWorld ? LocalPlayer->GetPlayerController(LoadedWorld) : nullptr;
+	if (!PlayerController)
+	{
+		// 이 플레이어의 컨트롤러가 아직 새 맵에 없다. 생기면 PlayerControllerChanged에서 처리한다.
+		return;
+	}
+
+	// Seamless Travel은 컨트롤러를 유지하지만 이전 월드의 위젯은 화면에서 빠진다.
+	// 클라이언트 첫 접속의 임시 컨트롤러처럼 다른 컨트롤러면 PlayerControllerChanged가 처리한다.
+	if (PrimaryLayout && PrimaryLayout->GetOwningPlayer() == PlayerController && !PrimaryLayout->IsInViewport())
+	{
+		UE_LOG(LogPDUI, Log, TEXT("Map %s loaded with the same controller; rebuilding the primary layout."), *GetNameSafe(LoadedWorld));
+		DestroyPrimaryLayout();
+		CreatePrimaryLayout(PlayerController);
+		AddUIInputMapping();
+	}
+
+	for (UPDViewModelBase* ViewModel : ViewModels)
+	{
+		ViewModel->HandleWorldChanged();
+	}
+}
+
+void UPDUISubsystem::OpenWorldScreens()
+{
+	APlayerController* PlayerController = PrimaryLayout ? PrimaryLayout->GetOwningPlayer() : nullptr;
+	UWorld* World = PlayerController ? PlayerController->GetWorld() : nullptr;
+	if (!World)
+	{
+		return;
+	}
+
+	AGameStateBase* GameState = World->GetGameState();
+	if (!GameState)
+	{
+		// 클라이언트는 GameState 복제가 늦을 수 있다.
+		if (++WorldScreenAttempts < 40)
+		{
+			World->GetTimerManager().SetTimer(WorldScreenTimer, FTimerDelegate::CreateUObject(this, &ThisClass::OpenWorldScreens), 0.25f, false);
+		}
+		return;
+	}
+
+	const UPDUISettings* Settings = GetDefault<UPDUISettings>();
+	if (GameState->IsA<APDStationGameState>())
+	{
+		TSubclassOf<UCommonActivatableWidget> HUDClass = Settings->StationHUDClass.LoadSynchronous();
+		const UCommonActivatableWidget* Current = PrimaryLayout->GetLayerStack(EPDUILayer::HUD) ? PrimaryLayout->GetLayerStack(EPDUILayer::HUD)->GetActiveWidget() : nullptr;
+		if (!HUDClass) HUDClass = UPDStationHUDWidget::StaticClass();
+		if (!Current || !Current->IsA(HUDClass))
+		{
+			PushWidgetToLayer(EPDUILayer::HUD, HUDClass);
+		}
+		BindStationPrepInput(PlayerController);
+	}
+	else if (GameState->IsA<APDRaidGameState>() && !GameState->HasMatchStarted())
+	{
+		TSubclassOf<UCommonActivatableWidget> LoadingClass = Settings->RaidLoadingClass.LoadSynchronous();
+		if (!LoadingClass) LoadingClass = UPDRaidLoadingWidget::StaticClass();
+		PushWidgetToLayer(EPDUILayer::Modal, LoadingClass);
+	}
+}
+
+void UPDUISubsystem::BindStationPrepInput(APlayerController* PlayerController)
+{
+	UnbindStationPrepInput();
+
+	const UPDUISettings* Settings = GetDefault<UPDUISettings>();
+	const UInputAction* Action = Settings->StationPrepAction.IsNull()
+		? LoadObject<UInputAction>(nullptr, TEXT("/Game/PADO/UI/Input/IA_UI_StationPrep.IA_UI_StationPrep"))
+		: Settings->StationPrepAction.LoadSynchronous();
+	UEnhancedInputComponent* Input = PlayerController ? Cast<UEnhancedInputComponent>(PlayerController->InputComponent) : nullptr;
+	if (!Action || !Input)
+	{
+		UE_LOG(LogPDUI, Warning, TEXT("Station prep input is unavailable (action %s, input component %s)."), *GetNameSafe(Action), *GetNameSafe(Input));
+		return;
+	}
+	StationPrepBindingHandle = Input->BindAction(Action, ETriggerEvent::Started, this, &ThisClass::HandleStationPrepAction).GetHandle();
+	StationPrepInputComponent = Input;
+}
+
+void UPDUISubsystem::UnbindStationPrepInput()
+{
+	if (UEnhancedInputComponent* Input = StationPrepInputComponent.Get())
+	{
+		Input->RemoveBindingByHandle(StationPrepBindingHandle);
+	}
+	StationPrepInputComponent.Reset();
+	StationPrepBindingHandle = 0;
+}
+
+void UPDUISubsystem::HandleStationPrepAction()
+{
+	if (!PrimaryLayout)
+	{
+		return;
+	}
+	// 다른 창이 열려 있으면 그 창을 먼저 닫게 둔다.
+	for (const EPDUILayer Layer : { EPDUILayer::GameMenu, EPDUILayer::Menu, EPDUILayer::Modal })
+	{
+		const UCommonActivatableWidgetContainerBase* Stack = PrimaryLayout->GetLayerStack(Layer);
+		if (Stack && Stack->GetActiveWidget())
+		{
+			return;
+		}
+	}
+	TSubclassOf<UCommonActivatableWidget> PrepClass = GetDefault<UPDUISettings>()->StationPrepClass.LoadSynchronous();
+	PushWidgetToLayer(EPDUILayer::Menu, PrepClass ? PrepClass : TSubclassOf<UCommonActivatableWidget>(UPDStationPrepWidget::StaticClass()));
+}
+
 void UPDUISubsystem::DestroyPrimaryLayout()
 {
 	if (GameMenuInputProcessor && FSlateApplication::IsInitialized())
@@ -250,8 +382,13 @@ void UPDUISubsystem::DestroyPrimaryLayout()
 		FSlateApplication::Get().UnregisterInputPreProcessor(GameMenuInputProcessor);
 	}
 	GameMenuInputProcessor.Reset();
+	UnbindStationPrepInput();
 	if (PrimaryLayout)
 	{
+		if (UWorld* World = PrimaryLayout->GetWorld())
+		{
+			World->GetTimerManager().ClearTimer(WorldScreenTimer);
+		}
 		PrimaryLayout->RemoveFromParent();
 		PrimaryLayout = nullptr;
 	}

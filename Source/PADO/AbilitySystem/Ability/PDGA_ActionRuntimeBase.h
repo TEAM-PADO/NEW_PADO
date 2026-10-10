@@ -53,8 +53,9 @@ protected:
 	/**
 	 * 현재 ActionTargeting으로 대상을 다시 수집해 OnExecute를 한 번 실행한다.
 	 * 대상을 먼저 모으므로 OnExecuteStart가 이번 발이 멈춘 곳을 받는다.
+	 * 한 대상이라도 OnExecute를 실행했으면 true다.
 	 */
-	void ExecutePulse();
+	bool ExecutePulse();
 
 	/**
 	 * 새 실행 구간을 열고, 열렸다면 OnExecuteStart Hook을 한 번 실행한다.

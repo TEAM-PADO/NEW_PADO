@@ -4,6 +4,7 @@
 #include "Engine/DeveloperSettings.h"
 #include "PDUISettings.generated.h"
 
+class UInputAction;
 class UInputMappingContext;
 class UPDPrimaryLayoutWidget;
 class UPDUITheme;
@@ -41,4 +42,20 @@ public:
 
 	UPROPERTY(Config, EditAnywhere, Category = "GameMenu")
 	TSoftClassPtr<UCommonActivatableWidget> GameMenuClass;
+
+	/** 정거장 맵에서 HUD 레이어에 띄우는 화면이다. 비우면 C++ 기본 화면(UPDStationHUDWidget)을 쓴다. */
+	UPROPERTY(Config, EditAnywhere, Category = "Station")
+	TSoftClassPtr<UCommonActivatableWidget> StationHUDClass;
+
+	/** 정거장에서 출격 준비 키로 여는 창이다. 비우면 C++ 기본 화면(UPDStationPrepWidget)을 쓴다. */
+	UPROPERTY(Config, EditAnywhere, Category = "Station")
+	TSoftClassPtr<UCommonActivatableWidget> StationPrepClass;
+
+	/** 출격 준비 창을 여는 입력이다. 비우면 /Game/PADO/UI/Input/IA_UI_StationPrep을 쓴다. */
+	UPROPERTY(Config, EditAnywhere, Category = "Station")
+	TSoftObjectPtr<UInputAction> StationPrepAction;
+
+	/** 레이드 맵에서 전원이 로딩을 마칠 때까지 띄우는 화면이다. 비우면 C++ 기본 화면(UPDRaidLoadingWidget)을 쓴다. */
+	UPROPERTY(Config, EditAnywhere, Category = "Raid")
+	TSoftClassPtr<UCommonActivatableWidget> RaidLoadingClass;
 };

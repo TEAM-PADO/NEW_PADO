@@ -21,6 +21,8 @@ namespace PDGameUserSettings
 	const TCHAR* const MotionBlurAmountCVarName = TEXT("r.MotionBlur.Amount");
 	constexpr float MotionBlurFollowPostProcess = -1.0f;
 	constexpr float MotionBlurOff = 0.0f;
+	TOptional<int32> ProjectAAMethod;
+	TOptional<int32> ProjectMotionBlurFeature;
 
 	/** 옵션을 처음 적용하기 전 프로젝트 값이다. UI 크기는 이 값에 곱하고, 에디터는 PIE 뒤 이 값으로 되돌린다. */
 	TOptional<float> ProjectApplicationScale;
@@ -50,7 +52,8 @@ namespace PDGameUserSettings
 	{
 		if (IConsoleVariable* CVar = IConsoleManager::Get().FindConsoleVariable(MotionBlurAmountCVarName))
 		{
-			CVar->Set(Amount, ECVF_SetByGameSetting);
+			CVar->Set(Amount, ECVF_SetByGameOverride);
+			// User choice must override the project baseline, while respecting console/command-line overrides.
 		}
 	}
 }
@@ -78,6 +81,7 @@ void UPDGameUserSettings::SetToDefaults()
 	bCustomGraphicsQuality = false;
 
 	Brightness = DefaultBrightness;
+	AntiAliasingMethod = EPDAntiAliasingMethod::TSR;
 	bMotionBlurEnabled = true;
 	FieldOfView = DefaultFieldOfView;
 	Volumes.Reset();
@@ -103,11 +107,32 @@ void UPDGameUserSettings::ApplyNonResolutionSettings()
 	{
 		ApplyPresentationSettings();
 		ApplyMotionBlur();
+		ApplyAntiAliasing();
 		ApplySubtitles();
 	}
 
 	OnVolumesChanged.Broadcast();
 	OnSettingsApplied.Broadcast();
+}
+
+void UPDGameUserSettings::SetAntiAliasingMethod(EPDAntiAliasingMethod Method)
+{
+	AntiAliasingMethod = Method == EPDAntiAliasingMethod::None || Method == EPDAntiAliasingMethod::FXAA ||
+		Method == EPDAntiAliasingMethod::TAA || Method == EPDAntiAliasingMethod::TSR ? Method : EPDAntiAliasingMethod::TSR;
+}
+void UPDGameUserSettings::ValidateSettings()
+{
+	Super::ValidateSettings();
+	SetAntiAliasingMethod(AntiAliasingMethod);
+}
+void UPDGameUserSettings::ApplyAntiAliasing() const
+{
+	if (!IsActiveSettings()) return;
+	if (auto* CVar = IConsoleManager::Get().FindConsoleVariable(TEXT("r.AntiAliasingMethod")))
+	{
+		if (!PDGameUserSettings::ProjectAAMethod.IsSet()) PDGameUserSettings::ProjectAAMethod = CVar->GetInt();
+		CVar->Set(static_cast<int32>(AntiAliasingMethod), ECVF_SetByGameOverride);
+	}
 }
 
 void UPDGameUserSettings::SetBrightness(const float InBrightness)
@@ -352,6 +377,10 @@ void UPDGameUserSettings::RestoreEditorPresentation()
 	GetMutableDefault<UUserInterfaceSettings>()->ApplicationScale = PDGameUserSettings::GetProjectApplicationScale();
 	UWidgetBlueprintLibrary::SetColorVisionDeficiencyType(EColorVisionDeficiency::NormalVision, 0.0f, false, false);
 	PDGameUserSettings::SetMotionBlurAmount(PDGameUserSettings::MotionBlurFollowPostProcess);
+	if (auto* CVar = IConsoleManager::Get().FindConsoleVariable(TEXT("r.AntiAliasingMethod")); CVar && PDGameUserSettings::ProjectAAMethod.IsSet())
+		CVar->Set(PDGameUserSettings::ProjectAAMethod.GetValue(), ECVF_SetByGameOverride);
+	if (auto* CVar = IConsoleManager::Get().FindConsoleVariable(TEXT("r.DefaultFeature.MotionBlur")); CVar && PDGameUserSettings::ProjectMotionBlurFeature.IsSet())
+		CVar->Set(PDGameUserSettings::ProjectMotionBlurFeature.GetValue(), ECVF_SetByGameOverride);
 	FTextLocalizationManager::Get().DisableGameLocalizationPreview();
 }
 #endif
@@ -375,6 +404,11 @@ void UPDGameUserSettings::ApplyMotionBlur() const
 {
 	if (IsActiveSettings())
 	{
+		if (auto* CVar = IConsoleManager::Get().FindConsoleVariable(TEXT("r.DefaultFeature.MotionBlur")))
+		{
+			if (!PDGameUserSettings::ProjectMotionBlurFeature.IsSet()) PDGameUserSettings::ProjectMotionBlurFeature = CVar->GetInt();
+			CVar->Set(bMotionBlurEnabled ? 1 : 0, ECVF_SetByGameOverride);
+		}
 		PDGameUserSettings::SetMotionBlurAmount(bMotionBlurEnabled ? PDGameUserSettings::MotionBlurFollowPostProcess : PDGameUserSettings::MotionBlurOff);
 	}
 }

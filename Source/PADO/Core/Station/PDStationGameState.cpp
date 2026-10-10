@@ -2,6 +2,8 @@
 
 #include "GameFramework/PlayerState.h"
 #include "Net/UnrealNetwork.h"
+#include "Core/GameFlow/PDGameFlowSubsystem.h"
+#include "Engine/GameInstance.h"
 
 void APDStationGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
@@ -50,11 +52,18 @@ void APDStationGameState::PublishSnapshot()
 	if (HasAuthority())
 	{
 		ForceNetUpdate();
-		OnStationStateChanged.Broadcast();
+		/** 리슨 서버도 클라이언트와 동일한 통지 경로를 사용합니다. */
+		OnRep_Snapshot();
 	}
 }
 
 void APDStationGameState::OnRep_Snapshot()
 {
+	/** 에디터 미리보기 등 GameInstance가 없는 월드에서도 통지가 안전해야 합니다. */
+	const UGameInstance* Instance = GetGameInstance();
+	if (UPDGameFlowSubsystem* Flow = Instance ? Instance->GetSubsystem<UPDGameFlowSubsystem>() : nullptr)
+	{
+		Flow->RefreshGameplayWorldState(GetWorld());
+	}
 	OnStationStateChanged.Broadcast();
 }

@@ -3,6 +3,7 @@
 #include "Misc/DataValidation.h"
 #include "PADO/AbilitySystem/Definition/PDAbilityDefinition.h"
 #include "PADO/Item/Tag/PDItemGameplayTags.h"
+#include "PADO/Item/Trait/PDItemQuickslotTrait.h"
 #include "PADO/Item/Trait/PDItemTrait.h"
 
 const FPrimaryAssetType UPDItemDefinition::PrimaryAssetType(TEXT("Item"));
@@ -33,6 +34,11 @@ bool UPDItemDefinition::IsUsable() const
 bool UPDItemDefinition::IsWeapon() const
 {
 	return ItemId.MatchesTag(TAG_PD_Item_Id_Weapon);
+}
+
+bool UPDItemDefinition::CanRegisterQuickslot() const
+{
+	return FindTrait<UPDItemQuickslotTrait>() != nullptr;
 }
 
 bool UPDItemDefinition::SupportsStacking() const
@@ -131,6 +137,13 @@ bool UPDItemDefinition::Validate(FString& OutError) const
 				*Trait->GetClass()->GetName());
 			return false;
 		}
+	}
+
+	// 무기는 장착칸으로 손에 든다. 퀵슬롯으로도 들면 같은 무기가 두 경로로 손에 오른다.
+	if (IsWeapon() && CanRegisterQuickslot())
+	{
+		OutError = TEXT("무기에는 Quickslot Trait을 넣지 않습니다. 무기는 장착칸으로 듭니다.");
+		return false;
 	}
 
 	return true;

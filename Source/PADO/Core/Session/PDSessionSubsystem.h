@@ -57,6 +57,9 @@ public:
 	/** 호스트 런타임에 보관한 검증값으로 비밀번호를 확인합니다. */
 	bool VerifyActiveSessionPassword(const FString& Password) const;
 
+	/** 맵 왕복에도 유지되는 세션 단위 비밀번호 실패 제한을 적용합니다. 서버 PreLogin에서 호출합니다. */
+	bool ValidateActiveSessionPassword(const FString& SteamId, const FString& Password, FString& OutError);
+
 	UPROPERTY(BlueprintAssignable, Category = "PADO|Session")
 	FPDSessionOperationComplete OnCreateComplete;
 
@@ -70,6 +73,13 @@ public:
 	FPDSessionSearchComplete OnFindComplete;
 
 private:
+	struct FPasswordAttemptState
+	{
+		int32 FailureCount = 0;
+		FDateTime RetryAllowedAt;
+	};
+	TMap<FString, FPasswordAttemptState> PasswordAttemptsBySteamId;
+
 	enum class EOperation : uint8
 	{
 		None,

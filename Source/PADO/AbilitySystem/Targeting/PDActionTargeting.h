@@ -70,6 +70,12 @@ public:
 	/** 활성화가 이벤트로 대상을 넘겨줘야 하는 방식인지 알려 준다. */
 	virtual bool RequiresActivationTarget() const { return false; }
 
+	/** 활성화 이벤트로 대상을 받을 수 있는 방식인지 알려 준다. 반드시 받아야 하는 방식도 포함한다. */
+	virtual bool AcceptsActivationTarget() const { return RequiresActivationTarget(); }
+
+	/** 이벤트로 받은 대상이 이 방식이 허용하는 거리 안에 있는가. 거리 제한이 없으면 언제나 true다. */
+	virtual bool IsActivationTargetInRange(const AActor& SourceActor, const AActor& Target) const { return true; }
+
 };
 
 /** 한 시점의 Context만으로 대상을 수집할 수 있는 Targeting 계약이다. */

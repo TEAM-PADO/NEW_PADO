@@ -1,0 +1,68 @@
+// Copyright PADO. All Rights Reserved.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Blueprint/UserWidget.h"
+#include "PDEquipmentPanelWidget.generated.h"
+
+class UButton;
+class UTextBlock;
+class UPDEquipmentSlotWidget;
+class UPDInventoryComponent;
+class UPDInventoryScreenWidget;
+
+/**
+ * 장비 패널이다. 캐릭터 실루엣 위에 장착칸을 직접 배치해 이름을 준다.
+ *
+ *   Slot_PrimaryWeapon   (WBP_EquipmentSlot) : 장착칸 0번(1번 키)
+ *   Slot_SecondaryWeapon (WBP_EquipmentSlot) : 장착칸 1번(2번 키)
+ *   Text_PanelTitle (TextBlock, 선택) : "장비"
+ *
+ * 방어구 칸(Slot_Headwear·Slot_Backpack·Slot_UpperBody·Slot_LowerBody·Slot_FootWear)과
+ * Button_Stats는 아직 기능이 없어 있으면 숨긴다.
+ */
+UCLASS(Abstract, Blueprintable)
+class PADO_API UPDEquipmentPanelWidget : public UUserWidget
+{
+	GENERATED_BODY()
+
+public:
+	void SetScreen(UPDInventoryScreenWidget* InScreen);
+
+	/** 장착칸 내용과 손에 든 칸을 다시 그린다. */
+	void Refresh(const UPDInventoryComponent& Inventory);
+
+protected:
+	virtual void NativeOnInitialized() override;
+
+	UPROPERTY(meta = (BindWidget))
+	TObjectPtr<UPDEquipmentSlotWidget> Slot_PrimaryWeapon;
+
+	UPROPERTY(meta = (BindWidget))
+	TObjectPtr<UPDEquipmentSlotWidget> Slot_SecondaryWeapon;
+
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> Text_PanelTitle;
+
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UWidget> Slot_Headwear;
+
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UWidget> Slot_Backpack;
+
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UWidget> Slot_UpperBody;
+
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UWidget> Slot_LowerBody;
+
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UWidget> Slot_FootWear;
+
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UButton> Button_Stats;
+
+private:
+	TArray<UPDEquipmentSlotWidget*, TInlineAllocator<2>> GetWeaponSlots() const;
+};

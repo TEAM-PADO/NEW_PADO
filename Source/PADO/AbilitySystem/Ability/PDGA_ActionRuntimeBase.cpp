@@ -218,14 +218,14 @@ bool UPDGA_ActionRuntimeBase::RunExecuteStartHook(const FHitResult* ShotResult)
 	return !IsFinishingAction();
 }
 
-void UPDGA_ActionRuntimeBase::ExecutePulse()
+bool UPDGA_ActionRuntimeBase::ExecutePulse()
 {
 	const UPDAbilityDefinition* Definition = GetActiveDefinition();
 	const UPDInstantActionTargeting* Targeting = Cast<UPDInstantActionTargeting>(
 		Definition ? Definition->ActionTargeting : nullptr);
 	if (!bActionExecutionStarted || !Targeting || !TryBeginExecutionWindow())
 	{
-		return;
+		return false;
 	}
 
 	// 대상을 먼저 모아 OnExecuteStart가 이번 발이 멈춘 곳을 받게 한다.
@@ -236,10 +236,10 @@ void UPDGA_ActionRuntimeBase::ExecutePulse()
 	if (!RunExecuteStartHook(
 		Result.bHasShotResult ? &Result.ShotResult : nullptr))
 	{
-		return;
+		return false;
 	}
 
-	ExecuteTargets(Result.Targets);
+	return ExecuteTargets(Result.Targets);
 }
 
 bool UPDGA_ActionRuntimeBase::ShouldDeferActionExecutionStart() const

@@ -39,6 +39,7 @@ struct PADO_API FPDSettingsValues
 	/** 렌더링 해상도(%)다. 0이면 프로젝트 기본값(자동)이다. */
 	float ResolutionScale = 0.0f;
 	bool bMotionBlurEnabled = true;
+	EPDAntiAliasingMethod AntiAliasingMethod = EPDAntiAliasingMethod::TSR;
 	float FieldOfView = UPDGameUserSettings::DefaultFieldOfView;
 
 	// 소리
