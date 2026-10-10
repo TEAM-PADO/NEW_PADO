@@ -398,6 +398,12 @@ $reading = @'
 }
 '@ | ConvertFrom-Json
 
+# Keep detailed extracts scoped to the role's implementation contracts.
+$reading.extras.'AI 프로그래머' = @('AI 구현에 필요한 플레이어 피해와 상태 연결')
+$levelRole = $config.roles | Where-Object { $_.name -eq '레벨디자이너' }
+$levelRole.references = @($levelRole.references | Where-Object { $_.heading -ne '시간이 걸리는 행동과 상호작용' }) + @(
+    [PSCustomObject]@{ heading = '레벨 구현에 필요한 상호작용 공간 조건'; purpose = '상호작용 거리·가림과 AI 이동에 필요한 공간 조건' }
+)
 $allHeadings = [regex]::Matches($source, '(?m)^(#{1,6}) ([^\r\n]+)$')
 function Get-SourceSpan([string]$Title) {
     $positions = @(for ($i = 0; $i -lt $allHeadings.Count; $i++) {
