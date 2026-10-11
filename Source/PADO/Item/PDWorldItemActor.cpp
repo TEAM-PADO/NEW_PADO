@@ -14,6 +14,7 @@
 #include "PADO/AbilitySystem/Component/PDAbilitySourceComponent.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "PADO/Character/PDCharacterBase.h"
+#include "PADO/Interaction/Component/PDInteractionComponent.h"
 #include "PADO/Inventory/PDInventoryCommandComponent.h"
 #include "PADO/Inventory/PDInventoryComponent.h"
 #include "PADO/Item/Component/PDHeldItemComponent.h"
@@ -369,6 +370,13 @@ bool APDWorldItemActor::CanInteract_Implementation(
 		? Context.Instigator->GetHeldItemComponent()
 		: nullptr;
 	if (!HeldItems || !CanBePickedUp() || HeldItems->AreHandsBlocked())
+	{
+		return false;
+	}
+
+	// 후보 표시와 근접 검색, 서버 확정 및 직접 상호작용 모두 같은 접근 검사를 거친다.
+	const UPDInteractionComponent* Interaction = Context.Instigator->GetInteractionComponent();
+	if (!Interaction || !Interaction->CanReachTarget(this))
 	{
 		return false;
 	}

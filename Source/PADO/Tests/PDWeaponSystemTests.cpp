@@ -1129,6 +1129,9 @@ bool FPDAimLineTraceShotResultTest::RunTest(const FString& Parameters)
 	UPDAimLineTraceTargeting* Targeting =
 		NewObject<UPDAimLineTraceTargeting>(GetTransientPackage());
 	Targeting->TraceDistance = 1000.0f;
+	// 이 테스트는 몸체·가림 판정의 정확한 위치를 검증하므로 퍼짐을 끈다.
+	Targeting->ShoulderedSpreadHalfAngle = 0.0f;
+	Targeting->AimingSpreadHalfAngle = 0.0f;
 	if (TestNotNull(TEXT("사수를 스폰한다."), Shooter))
 	{
 		FPDActionTargetingContext Context;
@@ -2584,7 +2587,7 @@ bool FPDInteractionReachTest::RunTest(const FString& Parameters)
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FPDInteractionServerStateTest,
-	"PADO.Interaction.Server.StateOnly",
+	"PADO.Interaction.Server.WorldItemAccess",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
 bool FPDInteractionServerStateTest::RunTest(const FString& Parameters)
@@ -2625,12 +2628,17 @@ bool FPDInteractionServerStateTest::RunTest(const FString& Parameters)
 		TestFalse(TEXT("상호작용 대상이 아니면 거부한다."),
 			Interaction->InteractWithTarget(Plain, nullptr));
 
-		// 거리는 대상을 고른 머신이 판단한다. 서버 위치로 다시 재면 경계에서
-		// 누른 정상 요청이 지연만큼 거부되므로 서버는 상태만 본다.
+		// 서버에 대상을 직접 지정해도 기존 손 닿는 거리 밖이면 획득하지 못한다.
 		Far->SetActorLocation(
 			Holder->GetActorLocation() +
 			FVector(Interaction->GetInteractionReach() * 4.0f, 0.0f, 0.0f));
-		TestTrue(TEXT("서버는 고른 대상의 거리를 다시 재지 않는다."),
+		TestFalse(TEXT("서버는 거리 밖의 아이템 획득을 거부한다."),
+			Interaction->InteractWithTarget(Far, nullptr));
+		TestNull(TEXT("거부된 요청은 손의 아이템을 바꾸지 않는다."), HeldItems->GetHeldItem());
+		TestTrue(TEXT("거리 밖의 아이템은 바닥에 남는다."), Far->CanBePickedUp());
+
+		Far->SetActorLocation(Holder->GetActorLocation() + FVector(100.0f, 0.0f, -76.0f));
+		TestTrue(TEXT("같은 아이템이 거리 안에 오면 획득한다."),
 			Interaction->InteractWithTarget(Far, nullptr));
 		TestTrue(TEXT("요청한 아이템을 든다."), HeldItems->GetHeldItem() == Far);
 
@@ -2647,6 +2655,110 @@ bool FPDInteractionServerStateTest::RunTest(const FString& Parameters)
 	}
 
 	DestroyTestWorld(TestWorld);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDWorldItemObstructionTest,
+	"PADO.Interaction.WorldItem.Obstruction",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDWorldItemObstructionTest::RunTest(const FString& Parameters)
+{
+	using namespace PDWeaponSystemTests;
+	FWorldContext* WorldContext = nullptr;
+	UWorld* World = CreateInitializedTestWorld(WorldContext);
+	if (!TestNotNull(TEXT("벽 차단 검증용 World를 만든다."), World))
+	{
+		return false;
+	}
+
+	ATPSCharacterBase* Holder = PDCharacterTestUtils::SpawnPlayerCharacter(World);
+	APDWorldItemActor* Blocked = World->SpawnActor<APDWorldItemActor>();
+	APDWorldItemActor* Visible = World->SpawnActor<APDWorldItemActor>();
+	UPDItemDefinition* Definition = MakeMagazineItemDefinition(World, 5, false);
+	if (!TestNotNull(TEXT("줍는 몸을 스폰한다."), Holder) ||
+		!TestNotNull(TEXT("벽 뒤 아이템을 스폰한다."), Blocked) ||
+		!TestNotNull(TEXT("다른 방향의 아이템을 스폰한다."), Visible) ||
+		!TestTrue(TEXT("손 소켓을 구성한다."), ConfigureHolderSocket(Holder)) ||
+		!TestTrue(TEXT("카탈로그를 연결한다."), PDCharacterTestUtils::GiveItemCatalog(Holder, { Definition })) ||
+		!TestTrue(TEXT("벽 뒤 아이템을 초기화한다."), Blocked->InitializeItem(Definition)) ||
+		!TestTrue(TEXT("다른 방향의 아이템을 초기화한다."), Visible->InitializeItem(Definition)))
+	{
+		DestroyTestWorld(World);
+		return false;
+	}
+	Blocked->DispatchBeginPlay();
+	Visible->DispatchBeginPlay();
+	Blocked->SetActorLocation(Holder->GetActorLocation() + FVector(120.0f, 0.0f, -76.0f));
+	Visible->SetActorLocation(Holder->GetActorLocation() + FVector(0.0f, 180.0f, -76.0f));
+
+	auto MakeObstacle = [World](const FVector& Location, const FVector& Extent)
+	{
+		AActor* Actor = World->SpawnActor<AActor>();
+		if (Actor)
+		{
+			UBoxComponent* Box = NewObject<UBoxComponent>(Actor);
+			Actor->SetRootComponent(Box);
+			Box->SetBoxExtent(Extent);
+			Box->SetCollisionProfileName(TEXT("BlockAll"));
+			Box->RegisterComponent();
+			Actor->SetActorLocation(Location);
+		}
+		return Actor;
+	};
+	AActor* Wall = MakeObstacle(Holder->GetActorLocation() + FVector(60.0f, 0.0f, 0.0f),
+		FVector(10.0f, 45.0f, 300.0f));
+	AActor* Floor = MakeObstacle(Holder->GetActorLocation() + FVector(0.0f, 0.0f, -108.0f),
+		FVector(1000.0f, 1000.0f, 10.0f));
+	if (!TestNotNull(TEXT("시야를 막는 벽을 만든다."), Wall) ||
+		!TestNotNull(TEXT("바닥을 만든다."), Floor))
+	{
+		DestroyTestWorld(World);
+		return false;
+	}
+
+	UPDInteractionComponent* Interaction = Holder->GetInteractionComponent();
+	UPDInventoryComponent* Inventory = UPDInventoryComponent::FindForPawn(Holder);
+	FPDInteractionContextStruct Context;
+	Context.Instigator = Holder;
+	const FPDItemInstance Before = Blocked->GetItemInstance();
+	const int32 RevisionBefore = Inventory->GetRevision();
+	TestTrue(TEXT("벽 뒤 아이템도 거리 자체는 안쪽이다."),
+		Interaction->GetDistanceToTarget(Blocked) < Interaction->GetInteractionReach());
+	TestTrue(TEXT("가려진 아이템이 다른 후보보다 가깝다."),
+		Interaction->GetDistanceToTarget(Blocked) < Interaction->GetDistanceToTarget(Visible));
+	TestFalse(TEXT("벽 뒤 아이템은 상호작용 후보에서 빠진다."),
+		IPDInteractable::Execute_CanInteract(Blocked, Context));
+	TestTrue(TEXT("바닥에 놓인 가려지지 않은 아이템은 접근할 수 있다."),
+		IPDInteractable::Execute_CanInteract(Visible, Context));
+
+	AActor* Found = nullptr;
+	UPrimitiveComponent* AimedComponent = nullptr;
+	TestTrue(TEXT("가려진 가까운 후보를 건너뛰고 정상 후보를 고른다."),
+		Interaction->FindInteractionTarget(Found, AimedComponent) && Found == Visible);
+	TestFalse(TEXT("서버에 벽 뒤 아이템을 직접 지정해도 거부한다."),
+		Interaction->InteractWithTarget(Blocked, Cast<UPrimitiveComponent>(Visible->GetRootComponent())));
+	TestFalse(TEXT("아이템 직접 상호작용도 벽 차단을 우회하지 못한다."),
+		IPDInteractable::Execute_Interact(Blocked, Context));
+	TestEqual(TEXT("거부된 요청은 인벤토리를 바꾸지 않는다."), Inventory->GetRevision(), RevisionBefore);
+	TestTrue(TEXT("거부된 아이템의 ID·수량·잔탄은 보존된다."), Blocked->GetItemInstance() == Before);
+	TestTrue(TEXT("거부된 아이템은 바닥에 남는다."), Blocked->CanBePickedUp());
+
+	Visible->SetActorLocation(Holder->GetActorLocation() + FVector(0.0f, 1000.0f, -76.0f));
+	TestFalse(TEXT("거리 안의 후보가 벽 뒤에만 있으면 선택하지 않는다."),
+		Interaction->FindInteractionTarget(Found, AimedComponent));
+	TestNull(TEXT("선택 실패는 이전 대상을 남기지 않는다."), Found);
+
+	Wall->SetActorLocation(Holder->GetActorLocation() + FVector(500.0f, 500.0f, 0.0f));
+	TestTrue(TEXT("벽을 치우면 같은 아이템을 선택한다."),
+		Interaction->FindInteractionTarget(Found, AimedComponent) && Found == Blocked);
+	TestTrue(TEXT("벽을 치우면 같은 아이템을 획득한다."),
+		Interaction->InteractWithTarget(Blocked, nullptr));
+	TestTrue(TEXT("정상 요청은 실제로 손에 아이템을 넣는다."),
+		Holder->GetHeldItemComponent()->GetHeldItem() == Blocked);
+
+	DestroyTestWorld(World);
 	return true;
 }
 
@@ -3003,6 +3115,193 @@ bool FPDHeadshotServerDamageTest::RunTest(const FString& Parameters)
 			Rig.TearDown();
 		}
 	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDSpreadStateAndTraceTest,
+	"PADO.Item.Weapon.Spread.StateAndTrace",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDSpreadStateAndTraceTest::RunTest(const FString& Parameters)
+{
+	using namespace PDFireActionTests;
+	FFireRig Rig;
+	if (!TestTrue(TEXT("퍼짐을 쓰는 총기와 사수를 준비한다."), Rig.SetUp([](UObject* Outer)
+	{
+		UPDItemDefinition* Weapon = MakeFireItemDefinition(Outer, 5, EPDFireMode::SemiAutomatic, 0.2f);
+		Weapon->UseAction->ActionTargeting = NewObject<UPDAimLineTraceTargeting>(Weapon->UseAction);
+		return Weapon;
+	})))
+	{
+		Rig.TearDown();
+		return false;
+	}
+	UPDAimLineTraceTargeting* Targeting = Cast<UPDAimLineTraceTargeting>(
+		Rig.Weapon->GetItemDefinition()->UseAction->ActionTargeting);
+	Targeting->TraceDistance = 1000.0f;
+	FString Error;
+	TestTrue(TEXT("기본 퍼짐 설정이 유효하다."), Targeting->Validate(Error));
+	TestEqual(TEXT("견착 시험 반각은 1.5도다."), Targeting->GetSpreadHalfAngleDegrees(Rig.Holder), 1.5f);
+	TestEqual(TEXT("조준 단계가 없는 사수는 견착 퍼짐을 쓴다."), Targeting->GetSpreadHalfAngleDegrees(nullptr), 1.5f);
+	TestNotNull(TEXT("이동 컴포넌트가 있다."), Rig.Holder->GetCharacterMovement());
+	FPDActionTargetingContext Context;
+	Context.SourceActor = Rig.Holder;
+	Context.SourceObject = Rig.Weapon->GetAbilitySourceComponent();
+	FVector EyeLocation;
+	FRotator EyeRotation;
+	Rig.Holder->GetActorEyesViewPoint(EyeLocation, EyeRotation);
+	const FVector Forward = EyeRotation.Vector();
+
+	// 실제 판정 방향을 모아서 원뿔 경계와 상태별 정확도 차이를 확인한다.
+	auto Sample = [&](EPDAimState AimState, FVector Velocity, float ExpectedHalfAngle)
+	{
+		Rig.Holder->SetAimState(AimState);
+		Rig.Holder->GetCharacterMovement()->Velocity = Velocity;
+		TestEqual(TEXT("조준과 실제 수평 속도에 맞는 반각을 쓴다."),
+			Targeting->GetSpreadHalfAngleDegrees(Rig.Holder), ExpectedHalfAngle);
+		double SumAngle = 0.0;
+		for (int32 Index = 0; Index < 64; ++Index)
+		{
+			FPDActionTargetingResult Result;
+			Targeting->GatherTargets(Context, Result);
+			TestTrue(TEXT("빗나간 발도 궤적 결과를 만든다."), Result.bHasShotResult);
+			const FVector Direction = (Result.ShotResult.TraceEnd - Result.ShotResult.TraceStart).GetSafeNormal();
+			const double Angle = FMath::RadiansToDegrees(FMath::Acos(
+				FMath::Clamp(FVector::DotProduct(Forward, Direction), -1.0, 1.0)));
+			TestTrue(TEXT("각 발은 설정한 퍼짐 원뿔 안에 있다."), Angle <= ExpectedHalfAngle + 0.01);
+			TestEqual(TEXT("퍼짐에도 사거리를 유지한다."),
+				FVector::Dist(Result.ShotResult.TraceStart, Result.ShotResult.TraceEnd), 1000.0, 0.01);
+			SumAngle += Angle;
+		}
+		return SumAngle / 64.0;
+	};
+	const double Shouldered = Sample(EPDAimState::Shouldered, FVector::ZeroVector, 1.5f);
+	const double Aiming = Sample(EPDAimState::Aiming, FVector::ZeroVector, 0.35f);
+	const double MovingShouldered = Sample(EPDAimState::Shouldered, FVector(200, 0, 0), 3.0f);
+	const double MovingAiming = Sample(EPDAimState::Aiming, FVector(0, 200, 0), 0.7f);
+	TestTrue(TEXT("견착 사격은 실제로 중심에서 퍼진다."), Shouldered > 0.1);
+	TestTrue(TEXT("조준 사격이 견착보다 좁게 퍼진다."), Aiming < Shouldered * 0.5);
+	TestTrue(TEXT("견착 이동 사격이 정지보다 넓게 퍼진다."), MovingShouldered > Shouldered * 1.3);
+	TestTrue(TEXT("조준 이동 사격도 정지보다 넓게 퍼진다."), MovingAiming > Aiming * 1.3);
+
+	Rig.Holder->SetAimState(EPDAimState::Shouldered);
+	Rig.Holder->GetCharacterMovement()->Velocity = FVector(0, 0, -500);
+	TestEqual(TEXT("수직 낙하만으로 이동 배율을 적용하지 않는다."), Targeting->GetSpreadHalfAngleDegrees(Rig.Holder), 1.5f);
+	Rig.Holder->GetCharacterMovement()->Velocity = FVector(10, 0, 0);
+	TestEqual(TEXT("속도 기준 이하에서는 이동 배율을 적용하지 않는다."), Targeting->GetSpreadHalfAngleDegrees(Rig.Holder), 1.5f);
+	Targeting->ShoulderedSpreadHalfAngle = 0.0f;
+	Targeting->AimingSpreadHalfAngle = 0.0f;
+	TestTrue(TEXT("0도는 유효한 퍼짐 끄기 설정이다."), Targeting->Validate(Error));
+	TestEqual(TEXT("견착 퍼짐을 끄면 이동 중에도 직선이다."), Sample(EPDAimState::Shouldered, FVector(200, 0, 0), 0.0f), 0.0, 0.0001);
+	TestEqual(TEXT("조준 퍼짐을 끄면 이동 중에도 직선이다."), Sample(EPDAimState::Aiming, FVector(200, 0, 0), 0.0f), 0.0, 0.0001);
+
+	for (float Invalid : { -1.0f, 90.0f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity() })
+	{
+		Targeting->ShoulderedSpreadHalfAngle = Invalid;
+		TestFalse(TEXT("잘못된 견착 퍼짐을 거절한다."), Targeting->Validate(Error));
+		Targeting->ShoulderedSpreadHalfAngle = 1.5f;
+		Targeting->AimingSpreadHalfAngle = Invalid;
+		TestFalse(TEXT("잘못된 조준 퍼짐을 거절한다."), Targeting->Validate(Error));
+		Targeting->AimingSpreadHalfAngle = 0.35f;
+	}
+	for (float Invalid : { 0.5f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity() })
+	{
+		Targeting->MovingSpreadMultiplier = Invalid;
+		TestFalse(TEXT("잘못된 이동 배율을 거절한다."), Targeting->Validate(Error));
+	}
+	Targeting->MovingSpreadMultiplier = 2.0f;
+	for (float Invalid : { -1.0f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity() })
+	{
+		Targeting->MovementSpeedThreshold = Invalid;
+		TestFalse(TEXT("잘못된 속도 기준을 거절한다."), Targeting->Validate(Error));
+	}
+	Rig.TearDown();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDSpreadCollisionAndRecordTest,
+	"PADO.Item.Weapon.Spread.CollisionAndFireRecord",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDSpreadCollisionAndRecordTest::RunTest(const FString& Parameters)
+{
+	using namespace PDWeaponSystemTests;
+	FWorldContext* WorldContext = nullptr;
+	UWorld* World = CreateTestWorld(WorldContext);
+	if (!TestNotNull(TEXT("퍼짐 충돌 검증 World를 만든다."), World))
+	{
+		return false;
+	}
+	ATPSCharacterBase* Shooter = World->SpawnActor<ATPSCharacterBase>();
+	ATPSCharacterBase* Target = World->SpawnActor<ATPSCharacterBase>(FVector(300, 0, 0), FRotator::ZeroRotator);
+	AActor* Wall = World->SpawnActor<AActor>();
+	if (!TestNotNull(TEXT("사수를 스폰한다."), Shooter) ||
+		!TestNotNull(TEXT("대상을 스폰한다."), Target) || !TestNotNull(TEXT("벽을 스폰한다."), Wall))
+	{
+		DestroyTestWorld(World);
+		return false;
+	}
+	FVector EyeLocation;
+	FRotator EyeRotation;
+	Shooter->GetActorEyesViewPoint(EyeLocation, EyeRotation);
+	UBoxComponent* Body = NewObject<UBoxComponent>(Target);
+	Body->SetBoxExtent(FVector(10, 35, 35));
+	Body->SetCollisionProfileName(TEXT("CharacterMesh"));
+	Body->SetupAttachment(Target->GetRootComponent());
+	Body->RegisterComponent();
+	Body->SetWorldLocation(FVector(300, 0, EyeLocation.Z));
+	UBoxComponent* WallBox = NewObject<UBoxComponent>(Wall);
+	WallBox->SetBoxExtent(FVector(10, 500, 500));
+	WallBox->SetCollisionProfileName(UCollisionProfile::BlockAll_ProfileName);
+	Wall->SetRootComponent(WallBox);
+	WallBox->RegisterComponent();
+	WallBox->SetWorldLocation(FVector(500, 0, EyeLocation.Z));
+	UPDAimLineTraceTargeting* Targeting = NewObject<UPDAimLineTraceTargeting>();
+	Targeting->ShoulderedSpreadHalfAngle = 12.0f;
+	Targeting->TraceDistance = 1000.0f;
+	FPDActionTargetingContext Context;
+	Context.SourceActor = Shooter;
+	int32 BodyHits = 0;
+	int32 WallHits = 0;
+	for (int32 Index = 0; Index < 64; ++Index)
+	{
+		FPDActionTargetingResult Result;
+		Targeting->GatherTargets(Context, Result);
+		TestTrue(TEXT("퍼진 탄도 표면에서 멈춘다."), Result.ShotResult.bBlockingHit);
+		if (Result.ShotResult.GetActor() == Target)
+		{
+			++BodyHits;
+			TestEqual(TEXT("명중한 발은 대상 하나를 수집한다."), Result.Targets.Num(), 1);
+			if (!Result.Targets.IsEmpty())
+			{
+				TestEqual(TEXT("피해 명중 위치와 연출 탄착점이 같다."),
+					Result.Targets[0].HitResult.ImpactPoint, Result.ShotResult.ImpactPoint);
+			}
+		}
+		else
+		{
+			++WallHits;
+			TestTrue(TEXT("몸을 비껴간 발은 뒤의 벽에 맞는다."), Result.ShotResult.GetActor() == Wall);
+			TestEqual(TEXT("몸을 빗나간 발은 피해 대상을 수집하지 않는다."), Result.Targets.Num(), 0);
+		}
+		FPDFireShotStruct Record;
+		Record.SetShotResult(Result.ShotResult);
+		const FHitResult Restored = Record.MakeShotResult();
+		TestEqual(TEXT("서버와 관찰자에게 전달하는 발 기록이 시작점을 유지한다."), Restored.TraceStart, Result.ShotResult.TraceStart);
+		TestEqual(TEXT("전달하는 발 기록이 퍼진 탄착점을 유지한다."), Restored.ImpactPoint, Result.ShotResult.ImpactPoint);
+	}
+	TestTrue(TEXT("일부 발은 겨눈 몸에 맞는다."), BodyHits > 0);
+	TestTrue(TEXT("일부 발은 퍼짐으로 몸을 빗나간다."), WallHits > 0);
+	// 몸에 맞지 않는 높이에서도 앞 벽을 관통해 뒤 대상으로 가지 않아야 한다.
+	WallBox->SetWorldLocation(FVector(200, 0, EyeLocation.Z));
+	for (int32 Index = 0; Index < 16; ++Index)
+	{
+		FPDActionTargetingResult Result;
+		Targeting->GatherTargets(Context, Result);
+		TestTrue(TEXT("퍼진 탄도 앞 벽에 막힌다."), Result.ShotResult.GetActor() == Wall);
+		TestEqual(TEXT("앞 벽 너머에는 피해가 없다."), Result.Targets.Num(), 0);
+	}
+	DestroyTestWorld(World);
 	return true;
 }
 

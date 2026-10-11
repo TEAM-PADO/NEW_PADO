@@ -20,6 +20,15 @@ UE 5.8 기반 TPS 멀티플레이 프로젝트입니다. GASP 이동 애니메�
 최종 피해는 `무기 Data.Damage × 탄약 DamageMultiplier × 명중 부위 배율`이며,
 몸통이나 명중 뼈가 없는 경우의 부위 배율은 1입니다. 머리 뼈 목록을 비우면 헤드샷을 끕니다.
 
+## 탄 퍼짐 설정
+
+무기 Item Definition의 `UseAction → ActionTargeting (Aim Line Trace Targeting) → Trace|Spread`에서
+견착·조준 퍼짐 반각과 이동 배율을 조절합니다. 시험값은 `ShoulderedSpreadHalfAngle = 1.5°`,
+`AimingSpreadHalfAngle = 0.35°`, `MovingSpreadMultiplier = 2`, `MovementSpeedThreshold = 10cm/s`입니다.
+반각은 조준 방향에서 벗어날 수 있는 최대 각도이며, 수평 속도가 기준을 넘으면 배율을 곱합니다.
+두 반각을 0으로 설정하면 퍼짐을 끕니다. 발마다 뽑은 방향으로 명중과 탄착점을 계산하고,
+기존 발 기록을 전달하므로 서버 피해 처리와 다른 플레이어의 트레이서도 같은 탄착점을 씁니다.
+
 ## 문서
 
 - [플레이어 API·애니메이션 확장과 에디터 사용 가이드](Docs/TPS_Player_Guide.md)

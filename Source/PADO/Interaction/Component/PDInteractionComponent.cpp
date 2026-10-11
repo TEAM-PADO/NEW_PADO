@@ -146,6 +146,32 @@ float UPDInteractionComponent::GetDistanceToTarget(const AActor* Target) const
 		: FVector::Dist(Origin, Target->GetActorLocation());
 }
 
+bool UPDInteractionComponent::CanReachTarget(const AActor* Target) const
+{
+	const AActor* Owner = GetOwner();
+	const UWorld* World = GetWorld();
+	if (!Owner || !World || !IsValid(Target) || Target == Owner || !IsOwnerAbleToInteract() ||
+		!FMath::IsFinite(InteractionReach) || InteractionReach <= 0.0f ||
+		GetDistanceToTarget(Target) > InteractionReach)
+	{
+		return false;
+	}
+
+	// 카메라가 벽 밖으로 나와도 몸에서 가려진 아이템은 줍지 않는다.
+	// 바닥 아이템의 위치는 지면 위에 있는 상호작용 충돌체의 중심이다.
+	const APDCharacterBase* Character = Cast<APDCharacterBase>(Owner);
+	const FVector Start = Character ? Character->GetPawnViewLocation() : Owner->GetActorLocation();
+	const FVector End = Target->GetActorLocation();
+	if (Start.ContainsNaN() || End.ContainsNaN())
+	{
+		return false;
+	}
+
+	FCollisionQueryParams SightParams(SCENE_QUERY_STAT(PDInteractionSight), false, Owner);
+	SightParams.AddIgnoredActor(Target);
+	return !World->LineTraceTestByChannel(Start, End, ECC_Visibility, SightParams);
+}
+
 FPDInteractionContextStruct UPDInteractionComponent::MakeContext(
 	UPrimitiveComponent* AimedComponent) const
 {
