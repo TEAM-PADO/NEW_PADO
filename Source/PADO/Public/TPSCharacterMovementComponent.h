@@ -27,6 +27,10 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "TPS|Movement", meta = (ClampMin = "0", Units = "cm/s"))
 	float AimingSpeed = 250.f;
 
+	/** Shouldered and aiming share this turn rate; free locomotion retains RotationRate.Yaw. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "TPS|Movement", meta = (ClampMin = "0", Units = "deg/s"))
+	float AimingRotationRate = 1440.f;
+
 	UFUNCTION(BlueprintCallable, Category = "TPS|Movement")
 	void SetWantsToWalk(bool bNewWantsToWalk);
 
@@ -82,6 +86,8 @@ private:
 	bool bWantsToWalk = false;
 	bool bWantsToSprint = false;
 	bool bWantsToAim = false;
+	bool bUsingAimRotationRate = false;
+	double NonAimingRotationRateYaw = 540.0;
 	float ExternalSpeedScale = 1.f;
 
 	/** Speed chosen by the predicted intents, before external effects. */

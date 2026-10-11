@@ -198,6 +198,19 @@ void UTPSCharacterMovementComponent::ApplyMovementIntent(uint8 NewIntent)
 
 void UTPSCharacterMovementComponent::ApplyRotationPolicy()
 {
+	if (bWantsToAim && !bUsingAimRotationRate)
+	{
+		NonAimingRotationRateYaw = RotationRate.Yaw;
+	}
+	if (bWantsToAim)
+	{
+		RotationRate.Yaw = AimingRotationRate;
+	}
+	else if (bUsingAimRotationRate)
+	{
+		RotationRate.Yaw = NonAimingRotationRateYaw;
+	}
+	bUsingAimRotationRate = bWantsToAim;
 	bOrientRotationToMovement = !bWantsToAim;
 	bUseControllerDesiredRotation = bWantsToAim;
 }

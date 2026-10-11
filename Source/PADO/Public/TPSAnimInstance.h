@@ -176,6 +176,7 @@ public:
     UFUNCTION(BlueprintPure, Category="TPS|GASP", meta=(BlueprintThreadSafe)) double TPSGetMMBlendTime() const;
     UFUNCTION(BlueprintPure, Category="TPS|GASP", meta=(BlueprintThreadSafe)) EPoseSearchInterruptMode TPSGetMMInterruptMode() const;
     UFUNCTION(BlueprintPure, Category="TPS|GASP", meta=(BlueprintThreadSafe)) EOffsetRootBoneMode TPSGetOffsetRootRotationMode() const;
+    UFUNCTION(BlueprintPure, Category="TPS|GASP", meta=(BlueprintThreadSafe)) double TPSGetOffsetRootRotationHalfLife() const;
     UFUNCTION(BlueprintPure, Category="TPS|GASP", meta=(BlueprintThreadSafe)) EOffsetRootBoneMode TPSGetOffsetRootTranslationMode() const;
     UFUNCTION(BlueprintPure, Category="TPS|GASP", meta=(BlueprintThreadSafe)) double TPSGetOffsetRootTranslationHalfLife() const;
     UFUNCTION(BlueprintPure, Category="TPS|GASP", meta=(BlueprintThreadSafe)) double TPSGetOffsetRootTranslationRadius() const { return OffsetRootTranslationRadius; }
