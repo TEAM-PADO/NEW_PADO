@@ -4,12 +4,18 @@
 #include "PADO/Character/PDRecoilComponent.h"
 #include "PADO/Item/Trait/PDItemRecoilTrait.h"
 #include "Misc/AutomationTest.h"
+#include "NativeGameplayTags.h"
+#include <limits>
 
 #include "Components/BoxComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/CollisionProfile.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "PADO/AbilitySystem/Attribute/PDMovementAttributeSet.h"
+#include "PADO/AbilitySystem/Attribute/PDHealthAttributeSet.h"
+#include "PADO/AbilitySystem/Effect/PDGE_Damage.h"
+#include "PADO/AbilitySystem/Effect/PDGE_Heal.h"
+#include "PADO/AbilitySystem/Projectile/PDActionProjectile.h"
 #include "PADO/AbilitySystem/Effect/PDGE_MoveSpeedMultiplier.h"
 #include "Camera/CameraComponent.h"
 #include "TPSCharacterMovementComponent.h"
@@ -44,12 +50,15 @@
 #include "PADO/Interaction/Component/PDInteractionComponent.h"
 #include "PADO/Item/Component/PDHeldItemComponent.h"
 #include "PADO/Item/Component/PDWeaponMagazineComponent.h"
+#include "PADO/Inventory/PDInventoryComponent.h"
+#include "PADO/Item/Catalog/PDItemCatalog.h"
 #include "PADO/Item/Definition/PDItemDefinition.h"
 #include "PADO/Item/Interface/PDReloadableItem.h"
 #include "PADO/Item/Fragment/PDConsumeMagazineAmmoFragment.h"
 #include "PADO/AbilitySystem/Fragment/PDExecuteGameplayCueFragment.h"
 #include "PADO/Item/Tag/PDItemGameplayTags.h"
 #include "PADO/Item/Trait/PDItemMagazineTrait.h"
+#include "PADO/Item/Trait/PDItemAmmoTrait.h"
 #include "PADO/Item/PDWorldItemActor.h"
 #include "TimerManager.h"
 #include "UObject/UObjectGlobals.h"
@@ -1484,6 +1493,9 @@ bool FPDTracerCueTest::RunTest(const FString& Parameters)
 namespace PDFireActionTests
 {
 	using namespace PDWeaponSystemTests;
+	UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_DamageAmmo_Basic, "Test.AmmoDamage.Basic");
+	UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_DamageAmmo_Advanced, "Test.AmmoDamage.Advanced");
+	UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_DamageAmmo_Caliber, "Test.AmmoDamage.Caliber");
 
 	constexpr double Frame60 = 1.0 / 60.0;
 
@@ -2634,6 +2646,195 @@ bool FPDInteractionServerStateTest::RunTest(const FString& Parameters)
 	}
 
 	DestroyTestWorld(TestWorld);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDAmmoDamageValidationTest,
+	"PADO.Item.Weapon.AmmoDamage.Validation",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDAmmoDamageValidationTest::RunTest(const FString& Parameters)
+{
+	UPDItemAmmoTrait* Ammo = NewObject<UPDItemAmmoTrait>();
+	Ammo->Caliber = PDFireActionTests::TAG_DamageAmmo_Caliber;
+	FString Error;
+	TestTrue(TEXT("기존 탄약은 기본 배율 1로 유효하다."), Ammo->Validate(Error));
+	Ammo->DamageMultiplier = 2.0f;
+	TestTrue(TEXT("고급탄 배율 2는 유효하다."), Ammo->Validate(Error));
+	for (float Invalid : { 0.0f, -1.0f, std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN() })
+	{
+		Ammo->DamageMultiplier = Invalid;
+		TestFalse(TEXT("0, 음수, 무한대, NaN 배율은 거부한다."), Ammo->Validate(Error));
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDAmmoDamageFireTest,
+	"PADO.Item.Weapon.AmmoDamage.ServerFireAndReload",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDAmmoDamageFireTest::RunTest(const FString& Parameters)
+{
+	using namespace PDFireActionTests;
+	for (float BaseDamage : { 20.0f, 30.0f })
+	{
+		FFireRig Rig;
+		if (!TestTrue(TEXT("기본 피해가 다른 무기를 준비한다."), Rig.SetUp([BaseDamage](UObject* Outer)
+		{
+			UPDItemDefinition* Weapon = MakeFireItemDefinition(Outer, 12, EPDFireMode::SemiAutomatic, 0.2f);
+			UPDItemMagazineTrait* Magazine = const_cast<UPDItemMagazineTrait*>(Weapon->FindTrait<UPDItemMagazineTrait>());
+			Magazine->Caliber = TAG_DamageAmmo_Caliber;
+			Magazine->StartingAmmoItemId = TAG_DamageAmmo_Basic;
+			UPDApplyGameplayEffectFragment* Damage = NewObject<UPDApplyGameplayEffectFragment>(Weapon->UseAction);
+			Damage->EffectRecipe.EffectClass = UPDGE_Damage::StaticClass();
+			FPDSetByCallerValueStruct& Value = Damage->EffectRecipe.SetByCallers.AddDefaulted_GetRef();
+			Value.DataTag = TAG_PD_Data_Damage;
+			Value.Magnitude = BaseDamage;
+			FPDActionHookStruct Hit;
+			Hit.HookTag = TAG_PD_ActionHook_OnExecute;
+			Hit.Fragments.Add(Damage);
+			Weapon->UseAction->ActionHooks.Add(MoveTemp(Hit));
+			return Weapon;
+		})))
+		{
+			Rig.TearDown();
+			continue;
+		}
+
+		auto MakeAmmo = [](FGameplayTag Id, float Multiplier)
+		{
+			UPDItemDefinition* Ammo = NewObject<UPDItemDefinition>();
+			Ammo->ItemId = Id;
+			Ammo->MaxStackSize = 60;
+			Ammo->Weight = 0.01f;
+			Ammo->Presentation.StaticMesh = NewObject<UStaticMesh>(Ammo);
+			UPDItemAmmoTrait* Trait = NewObject<UPDItemAmmoTrait>(Ammo);
+			Trait->Caliber = TAG_DamageAmmo_Caliber;
+			Trait->DamageMultiplier = Multiplier;
+			Ammo->Traits.Add(Trait);
+			return Ammo;
+		};
+		UPDItemCatalog* Catalog = NewObject<UPDItemCatalog>();
+		FString Error;
+		const UPDItemDefinition* WeaponDefinition = Rig.Weapon->GetItemDefinition();
+		TestTrue(TEXT("무기와 기본탄·고급탄 카탈로그를 만든다."), Catalog->Initialize(
+			{ const_cast<UPDItemDefinition*>(WeaponDefinition), MakeAmmo(TAG_DamageAmmo_Basic, 1.0f), MakeAmmo(TAG_DamageAmmo_Advanced, 2.0f) }, Error));
+		UPDInventoryComponent* Inventory = UPDInventoryComponent::FindForPawn(Rig.Holder);
+		ATPSCharacterBase* Target = PDCharacterTestUtils::SpawnPlayerCharacter(Rig.World, FVector(300, 0, 0));
+		UPDGA_FireAction* Fire = Rig.FindFireAction();
+		if (TestNotNull(TEXT("사수 인벤토리가 있다."), Inventory) &&
+			TestNotNull(TEXT("피해를 받을 플레이어를 만든다."), Target) &&
+			TestNotNull(TEXT("서버 사격 Ability가 있다."), Fire))
+		{
+			Inventory->SetCatalogOverride(Catalog);
+			Fire->ProcessShotBatch(Rig.MakeBatch(1, 1, Target));
+			TestEqual(TEXT("기본탄은 무기의 기본 피해를 준다."), Target->GetPDAbilitySystemComponent()->GetNumericAttribute(
+				UPDHealthAttributeSet::GetHealthAttribute()), 100.0f - BaseDamage);
+			Inventory->ServerAddItem(FPDItemInstance::MakeNew(TAG_DamageAmmo_Advanced, 12));
+			TestTrue(TEXT("고급탄 재장전을 완료한다."), Rig.Magazine->TryStartReloadWithAmmo(TAG_DamageAmmo_Advanced));
+			TestEqual(TEXT("장전 탄종의 배율이 2가 된다."), Rig.Magazine->GetLoadedAmmoDamageMultiplier(), 2.0f);
+			Fire->ProcessShotBatch(Rig.MakeBatch(2, 1, Target));
+			TestEqual(TEXT("고급탄은 무기별 기본 피해의 2배를 준다."), Target->GetPDAbilitySystemComponent()->GetNumericAttribute(
+				UPDHealthAttributeSet::GetHealthAttribute()), 100.0f - BaseDamage * 3.0f);
+			TestEqual(TEXT("교체 시 기존 기본탄 잔탄은 보존된다."), Inventory->CountByItemId(TAG_DamageAmmo_Basic), 11);
+			TestEqual(TEXT("발당 탄약 한 발만 소비한다."), Rig.Magazine->GetCurrentMagazineAmmo(), 11);
+
+			// 지연 피해는 준비 시의 탄종을 보존하고, 회복 수치는 탄약 배율로 늘리지 않는다.
+			UPDApplyGameplayEffectFragment* Deferred = NewObject<UPDApplyGameplayEffectFragment>(Rig.Weapon);
+			Deferred->EffectRecipe.EffectClass = UPDGE_Damage::StaticClass();
+			FPDSetByCallerValueStruct& Damage = Deferred->EffectRecipe.SetByCallers.AddDefaulted_GetRef();
+			Damage.DataTag = TAG_PD_Data_Damage;
+			Damage.Magnitude = BaseDamage;
+			FPDActionExecutionContext Context;
+			Context.SourceActor = Rig.Holder;
+			Context.SourceAbilitySystem = Rig.Holder->GetPDAbilitySystemComponent();
+			Context.DamageMultiplier = Rig.Magazine->GetLoadedAmmoDamageMultiplier();
+			TestTrue(TEXT("고급탄 배율로 지연 피해를 준비한다."), Deferred->PrepareDeferredExecution(Context, Error));
+			Context.DamageMultiplier = 1.0f;
+			ATPSCharacterBase* DeferredTarget = PDCharacterTestUtils::SpawnPlayerCharacter(Rig.World, FVector(600, 0, 0));
+			if (TestNotNull(TEXT("지연 피해 대상을 만든다."), DeferredTarget))
+			{
+				Context.TargetActor = DeferredTarget;
+				Context.TargetAbilitySystem = DeferredTarget->GetPDAbilitySystemComponent();
+				TestTrue(TEXT("준비된 지연 피해를 적용한다."), Deferred->Execute(Context));
+				TestEqual(TEXT("나중에 배율이 달라져도 준비 시 피해를 유지한다."), Context.TargetAbilitySystem->GetNumericAttribute(
+					UPDHealthAttributeSet::GetHealthAttribute()), 100.0f - BaseDamage * 2.0f);
+				UPDApplyGameplayEffectFragment* Heal = NewObject<UPDApplyGameplayEffectFragment>(Rig.Weapon);
+				Heal->EffectRecipe.EffectClass = UPDGE_Heal::StaticClass();
+				FPDSetByCallerValueStruct& Healing = Heal->EffectRecipe.SetByCallers.AddDefaulted_GetRef();
+				Healing.DataTag = TAG_PD_Data_Heal;
+				Healing.Magnitude = 10.0f;
+				Context.DamageMultiplier = 2.0f;
+				TestTrue(TEXT("회복 Effect를 준비한다."), Heal->PrepareDeferredExecution(Context, Error));
+				TestTrue(TEXT("회복 Effect를 적용한다."), Heal->Execute(Context));
+				TestEqual(TEXT("탄약 배율은 회복량에 적용되지 않는다."), Context.TargetAbilitySystem->GetNumericAttribute(
+					UPDHealthAttributeSet::GetHealthAttribute()), 110.0f - BaseDamage * 2.0f);
+			}
+		}
+		Rig.TearDown();
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDAmmoDamageProjectileTest,
+	"PADO.Item.Weapon.AmmoDamage.LegacyAndProjectileSnapshot",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDAmmoDamageProjectileTest::RunTest(const FString& Parameters)
+{
+	using namespace PDFireActionTests;
+	FFireRig Rig;
+	if (!Rig.SetUp([](UObject* Outer)
+	{
+		UPDItemDefinition* Weapon = MakeFireItemDefinition(Outer, 12, EPDFireMode::SemiAutomatic, 0.2f);
+		UPDApplyGameplayEffectFragment* Damage = NewObject<UPDApplyGameplayEffectFragment>(Weapon->UseAction);
+		Damage->EffectRecipe.EffectClass = UPDGE_Damage::StaticClass();
+		FPDSetByCallerValueStruct& Value = Damage->EffectRecipe.SetByCallers.AddDefaulted_GetRef();
+		Value.DataTag = TAG_PD_Data_Damage;
+		Value.Magnitude = 20.0f;
+		FPDActionHookStruct Hit;
+		Hit.HookTag = TAG_PD_ActionHook_OnExecute;
+		Hit.Fragments.Add(Damage);
+		Weapon->UseAction->ActionHooks.Add(MoveTemp(Hit));
+		return Weapon;
+	}))
+	{
+		Rig.TearDown();
+		return false;
+	}
+	ATPSCharacterBase* Target = PDCharacterTestUtils::SpawnPlayerCharacter(Rig.World, FVector(300, 0, 0));
+	UPDGA_FireAction* Fire = Rig.FindFireAction();
+	if (TestNotNull(TEXT("기존 사격 대상을 만든다."), Target) && TestNotNull(TEXT("기존 무기 Ability가 있다."), Fire))
+	{
+		TestEqual(TEXT("탄종 없는 기존 무기는 1배다."), Rig.Magazine->GetLoadedAmmoDamageMultiplier(), 1.0f);
+		Fire->ProcessShotBatch(Rig.MakeBatch(1, 1, Target));
+		TestEqual(TEXT("기존 무기의 기본 피해 20을 유지한다."), Target->GetPDAbilitySystemComponent()->GetNumericAttribute(
+			UPDHealthAttributeSet::GetHealthAttribute()), 80.0f);
+	}
+
+	ATPSCharacterBase* ExplosionTarget = PDCharacterTestUtils::SpawnPlayerCharacter(Rig.World, FVector(1000, 0, 0));
+	APDActionProjectile* Projectile = Rig.World->SpawnActor<APDActionProjectile>(FVector(1000, 0, 0), FRotator::ZeroRotator);
+	if (TestNotNull(TEXT("투사체 피해 대상을 만든다."), ExplosionTarget) && TestNotNull(TEXT("투사체를 만든다."), Projectile))
+	{
+		UPDApplyGameplayEffectFragment* Damage = NewObject<UPDApplyGameplayEffectFragment>(Rig.Weapon);
+		Damage->EffectRecipe.EffectClass = UPDGE_Damage::StaticClass();
+		FPDSetByCallerValueStruct& Value = Damage->EffectRecipe.SetByCallers.AddDefaulted_GetRef();
+		Value.DataTag = TAG_PD_Data_Damage;
+		Value.Magnitude = 20.0f;
+		FPDProjectileLaunchConfigStruct Launch;
+		Launch.ProjectileClass = APDActionProjectile::StaticClass();
+		Launch.ProjectileMesh = NewObject<UStaticMesh>(Projectile);
+		FPDProjectileExplosionConfigStruct Explosion;
+		Explosion.ExplosionRadius = 50.0f;
+		TestTrue(TEXT("발사 시 배율 2로 투사체 피해를 준비한다."), Projectile->InitializeProjectile(
+			Launch, Explosion, { Damage }, {}, Rig.Holder->GetPDAbilitySystemComponent(), Rig.Weapon,
+			Rig.Holder, Rig.Holder, FVector::ZeroVector, 2.0f));
+		Value.Magnitude = 90.0f;
+		TestTrue(TEXT("투사체를 폭발시킨다."), Projectile->Detonate());
+		TestEqual(TEXT("원본 데이터가 바뀌어도 발사 시 피해 20×2를 유지한다."), ExplosionTarget->GetPDAbilitySystemComponent()->GetNumericAttribute(
+			UPDHealthAttributeSet::GetHealthAttribute()), 60.0f);
+	}
+	Rig.TearDown();
 	return true;
 }
 

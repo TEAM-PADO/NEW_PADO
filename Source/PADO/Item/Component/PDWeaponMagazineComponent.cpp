@@ -11,13 +11,40 @@
 #include "Net/UnrealNetwork.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "PADO/Inventory/PDInventoryComponent.h"
+#include "PADO/Item/Catalog/PDItemCatalog.h"
+#include "PADO/Item/Catalog/PDItemCatalogSubsystem.h"
 #include "PADO/Item/PDWorldItemActor.h"
 #include "PADO/Item/Definition/PDItemDefinition.h"
 #include "PADO/Item/Trait/PDItemMagazineTrait.h"
+#include "PADO/Item/Trait/PDItemAmmoTrait.h"
 
 UPDWeaponMagazineComponent::UPDWeaponMagazineComponent()
 {
 	SetIsReplicatedByDefault(true);
+}
+
+float UPDWeaponMagazineComponent::GetLoadedAmmoDamageMultiplier() const
+{
+	const UPDItemMagazineTrait* MagazineTrait = ResolveMagazineTrait();
+	if (!MagazineTrait || !LoadedAmmoItemId.IsValid())
+	{
+		return 1.0f;
+	}
+
+	const UPDInventoryComponent* Inventory = ResolveHolderInventory();
+	const UPDItemCatalog* Catalog = Inventory
+		? Inventory->GetCatalog()
+		: UPDItemCatalogSubsystem::GetCatalog(this);
+	if (!Catalog || !Catalog->IsAmmoFor(LoadedAmmoItemId, *MagazineTrait))
+	{
+		return 1.0f;
+	}
+
+	const UPDItemDefinition* Ammo = Catalog->FindDefinition(LoadedAmmoItemId);
+	const UPDItemAmmoTrait* AmmoTrait = Ammo ? Ammo->FindTrait<UPDItemAmmoTrait>() : nullptr;
+	return AmmoTrait && FMath::IsFinite(AmmoTrait->DamageMultiplier) && AmmoTrait->DamageMultiplier > 0.0f
+		? AmmoTrait->DamageMultiplier
+		: 1.0f;
 }
 
 bool UPDWeaponMagazineComponent::InitializeMagazine(bool bResetToFull)

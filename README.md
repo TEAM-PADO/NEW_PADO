@@ -8,6 +8,13 @@ UE 5.8 기반 TPS 멀티플레이 프로젝트입니다. GASP 이동 애니메�
 2. `/Game/PADO/Levels/L_NewMap`에서 Play를 누릅니다.
 3. 기본 플레이어는 `BP_PADOPlayer`, AnimBP는 `ABP_PADOPlayer`, 게임 모드는 `BP_PADOGameMode`입니다.
 
+## 탄약 피해 설정
+
+사격 피해는 기존 무기 UseAction의 `Data.Damage`에 장전 탄약의 `Ammo` Trait에 있는
+`DamageMultiplier`를 곱합니다. 기본탄은 1배, 소총 고급탄은 2배로 설정했습니다.
+탄약 Item Definition의 `Traits → Ammo → DamageMultiplier`에서 조절할 수 있으며,
+실제 장전 탄종을 기준으로 서버가 적용합니다.
+
 ## 문서
 
 - [플레이어 API·애니메이션 확장과 에디터 사용 가이드](Docs/TPS_Player_Guide.md)

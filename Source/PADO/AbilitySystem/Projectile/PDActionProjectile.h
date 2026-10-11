@@ -36,7 +36,8 @@ public:
 		UObject* EffectSourceObject,
 		AActor* SourceActor,
 		APawn* SourcePawn,
-		const FVector& InitialVelocity);
+		const FVector& InitialVelocity,
+		float DamageMultiplier = 1.0f);
 
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "PD|Projectile")
 	bool Detonate();
@@ -97,6 +98,7 @@ private:
 		UAbilitySystemComponent* SourceAbilitySystem,
 		UObject* EffectSourceObject,
 		AActor* SourceActor,
+		float DamageMultiplier,
 		TArray<TObjectPtr<UPDActionFragment>>& OutRuntimeFragments,
 		FString& OutError);
 	bool ExecuteExplosionFragments(
