@@ -23,6 +23,7 @@ DEFINE_LOG_CATEGORY_STATIC(LogPDFireAction, Log, All);
 namespace PDFireAction
 {
 	FPDActionExecutionContext MakeTargetContext(
+		const UPDAbilityDefinition& Definition,
 		const FPDActionExecutionContext& BaseContext,
 		const FPDFireShotStruct& Shot,
 		const FPDFireShotHitStruct& Hit)
@@ -35,6 +36,11 @@ namespace PDFireAction
 		{
 			Context.HitResult = Hit.ToHitResult(Shot.TraceStart, Shot.ShotEnd);
 			Context.bHasHitResult = true;
+			if (const UPDFireActionDefinition* FireDefinition = Cast<UPDFireActionDefinition>(&Definition))
+			{
+				// 대상마다 원래 탄약 배율에서 계산한다. 첫 명중 Hook도 같은 값을 쓴다.
+				Context.DamageMultiplier *= FireDefinition->GetHitDamageMultiplier(Context.HitResult);
+			}
 		}
 		return Context;
 	}
@@ -98,7 +104,7 @@ namespace PDFireAction
 				UPDGA_Base::ExecuteHookFragments(
 					TAG_PD_ActionHook_OnExecute,
 					*ExecuteHook,
-					MakeTargetContext(BaseContext, Shot, Hit));
+					MakeTargetContext(Definition, BaseContext, Shot, Hit));
 			}
 		}
 
@@ -109,7 +115,7 @@ namespace PDFireAction
 			UPDGA_Base::ExecuteHookFragments(
 				TAG_PD_ActionHook_OnFirstHit,
 				*FirstHitHook,
-				MakeTargetContext(BaseContext, Shot, *FirstHit));
+				MakeTargetContext(Definition, BaseContext, Shot, *FirstHit));
 		}
 
 		return true;

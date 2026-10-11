@@ -53,7 +53,7 @@ struct PADO_API FPDActionExecutionContext
 	UObject* EffectSourceObject = nullptr;
 	/** 입력 충전 비율이다. 충전을 사용하지 않는 Action은 항상 1이다. */
 	float InputChargeAlpha = 1.0f;
-	/** 서버가 발사 시 장전 탄종에서 읽은 배율이다. Data.Damage에만 적용한다. */
+	/** Data.Damage에만 적용하는 배율이다. 서버 사격은 탄약 배율에 대상의 명중 부위 배율을 곱한다. */
 	float DamageMultiplier = 1.0f;
 	FHitResult HitResult;
 	bool bHasHitResult = false;

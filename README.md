@@ -15,6 +15,11 @@ UE 5.8 기반 TPS 멀티플레이 프로젝트입니다. GASP 이동 애니메�
 탄약 Item Definition의 `Traits → Ammo → DamageMultiplier`에서 조절할 수 있으며,
 실제 장전 탄종을 기준으로 서버가 적용합니다.
 
+머리 명중은 무기 Item Definition의 `UseAction → HeadshotBones`에 지정한 뼈와
+정확히 일치할 때 적용합니다. 기본 뼈는 `head`, `HeadshotDamageMultiplier` 기본값은 2.5배입니다.
+최종 피해는 `무기 Data.Damage × 탄약 DamageMultiplier × 명중 부위 배율`이며,
+몸통이나 명중 뼈가 없는 경우의 부위 배율은 1입니다. 머리 뼈 목록을 비우면 헤드샷을 끕니다.
+
 ## 문서
 
 - [플레이어 API·애니메이션 확장과 에디터 사용 가이드](Docs/TPS_Player_Guide.md)

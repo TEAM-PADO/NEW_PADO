@@ -16,6 +16,7 @@
 #include "PADO/AbilitySystem/Effect/PDGE_Damage.h"
 #include "PADO/AbilitySystem/Effect/PDGE_Heal.h"
 #include "PADO/AbilitySystem/Projectile/PDActionProjectile.h"
+#include "PADO/AI/RangedEnemy/PDRangedEnemy.h"
 #include "PADO/AbilitySystem/Effect/PDGE_MoveSpeedMultiplier.h"
 #include "Camera/CameraComponent.h"
 #include "TPSCharacterMovementComponent.h"
@@ -2835,6 +2836,173 @@ bool FPDAmmoDamageProjectileTest::RunTest(const FString& Parameters)
 			UPDHealthAttributeSet::GetHealthAttribute()), 60.0f);
 	}
 	Rig.TearDown();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDHeadshotConfigurationTest,
+	"PADO.Item.Weapon.Headshot.ConfigurationAndHitRecord",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDHeadshotConfigurationTest::RunTest(const FString& Parameters)
+{
+	UPDFireActionDefinition* Action = NewObject<UPDFireActionDefinition>();
+	Action->ActionTargeting = NewObject<UPDSelfTargeting>(Action);
+	FString Error;
+	TestTrue(TEXT("기본 헤드샷 설정은 유효하다."), Action->Validate(Error));
+	TestEqual(TEXT("기본 머리 뼈는 head다."), Action->HeadshotBones.Num(), 1);
+	TestTrue(TEXT("head를 머리 목록에 둔다."), Action->HeadshotBones.Contains(FName(TEXT("head"))));
+	FHitResult Hit;
+	Hit.BoneName = TEXT("head");
+	const FPDFireShotHitStruct Record = FPDFireShotHitStruct::Make(nullptr, &Hit);
+	const FHitResult Restored = Record.ToHitResult(FVector::ZeroVector, FVector(100, 0, 0));
+	TestEqual(TEXT("발 기록 복원 뒤에도 명중 뼈를 보존한다."), Restored.BoneName, Hit.BoneName);
+	TestEqual(TEXT("기본 머리 피해는 2.5배다."), Action->GetHitDamageMultiplier(Restored), 2.5f);
+	for (FName Bone : TArray<FName>{ NAME_None, FName(TEXT("spine_03")), FName(TEXT("neck_01")), FName(TEXT("head_socket")) })
+	{
+		Hit.BoneName = Bone;
+		TestEqual(TEXT("목·몸통·접두사가 비슷한 뼈·빈 이름은 1배다."), Action->GetHitDamageMultiplier(Hit), 1.0f);
+	}
+	Action->HeadshotBones = { FName(TEXT("skull")), NAME_None };
+	Action->HeadshotDamageMultiplier = 3.0f;
+	Hit.BoneName = TEXT("skull");
+	TestEqual(TEXT("다른 스켈레톤의 머리와 배율을 설정할 수 있다."), Action->GetHitDamageMultiplier(Hit), 3.0f);
+	Hit.BoneName = NAME_None;
+	TestEqual(TEXT("목록에 빈 이름이 있어도 뼈 없는 명중은 1배다."), Action->GetHitDamageMultiplier(Hit), 1.0f);
+	Action->HeadshotBones.Reset();
+	Hit.BoneName = TEXT("skull");
+	TestEqual(TEXT("머리 목록을 비우면 헤드샷을 끈다."), Action->GetHitDamageMultiplier(Hit), 1.0f);
+	for (float Invalid : { 0.0f, -1.0f, std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN() })
+	{
+		Action->HeadshotDamageMultiplier = Invalid;
+		TestFalse(TEXT("잘못된 배율은 데이터 검증에서 거부한다."), Action->Validate(Error));
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDHeadshotServerDamageTest,
+	"PADO.Item.Weapon.Headshot.ServerDamage",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDHeadshotServerDamageTest::RunTest(const FString& Parameters)
+{
+	using namespace PDFireActionTests;
+	// 실제 서버 사격 경로에서 두 명중 Hook과 두 종류의 ASC 소유 형태를 확인한다.
+	for (FGameplayTag DamageHook : TArray<FGameplayTag>{ TAG_PD_ActionHook_OnExecute, TAG_PD_ActionHook_OnFirstHit })
+	{
+		for (bool bAITarget : { false, true })
+		{
+			FFireRig Rig;
+			if (!TestTrue(TEXT("기본 피해 20인 무기를 준비한다."), Rig.SetUp([DamageHook](UObject* Outer)
+			{
+				UPDItemDefinition* Weapon = MakeFireItemDefinition(Outer, 12, EPDFireMode::SemiAutomatic, 0.2f);
+				// OnFirstHit 계약도 실제 총기처럼 명중 결과를 만드는 Targeting으로 검증한다.
+				Weapon->UseAction->ActionTargeting = NewObject<UPDAimLineTraceTargeting>(Weapon->UseAction);
+				UPDItemMagazineTrait* Magazine = const_cast<UPDItemMagazineTrait*>(Weapon->FindTrait<UPDItemMagazineTrait>());
+				Magazine->Caliber = TAG_DamageAmmo_Caliber;
+				Magazine->StartingAmmoItemId = TAG_DamageAmmo_Basic;
+				UPDApplyGameplayEffectFragment* Damage = NewObject<UPDApplyGameplayEffectFragment>(Weapon->UseAction);
+				Damage->EffectRecipe.EffectClass = UPDGE_Damage::StaticClass();
+				FPDSetByCallerValueStruct& Value = Damage->EffectRecipe.SetByCallers.AddDefaulted_GetRef();
+				Value.DataTag = TAG_PD_Data_Damage;
+				Value.Magnitude = 20.0f;
+				FPDActionHookStruct HitHook;
+				HitHook.HookTag = DamageHook;
+				HitHook.Fragments.Add(Damage);
+				Weapon->UseAction->ActionHooks.Add(MoveTemp(HitHook));
+				return Weapon;
+			})))
+			{
+				Rig.TearDown();
+				continue;
+			}
+
+			auto MakeAmmo = [](FGameplayTag Id, float Multiplier)
+			{
+				UPDItemDefinition* Ammo = NewObject<UPDItemDefinition>();
+				Ammo->ItemId = Id;
+				Ammo->MaxStackSize = 60;
+				Ammo->Weight = 0.01f;
+				Ammo->Presentation.StaticMesh = NewObject<UStaticMesh>(Ammo);
+				UPDItemAmmoTrait* Trait = NewObject<UPDItemAmmoTrait>(Ammo);
+				Trait->Caliber = TAG_DamageAmmo_Caliber;
+				Trait->DamageMultiplier = Multiplier;
+				Ammo->Traits.Add(Trait);
+				return Ammo;
+			};
+			UPDItemCatalog* Catalog = NewObject<UPDItemCatalog>();
+			FString Error;
+			TestTrue(TEXT("기본탄과 고급탄을 등록한다."), Catalog->Initialize(
+				{ const_cast<UPDItemDefinition*>(Rig.Weapon->GetItemDefinition()),
+					MakeAmmo(TAG_DamageAmmo_Basic, 1.0f), MakeAmmo(TAG_DamageAmmo_Advanced, 2.0f) }, Error));
+			UPDInventoryComponent* Inventory = UPDInventoryComponent::FindForPawn(Rig.Holder);
+			UPDGA_FireAction* Fire = Rig.FindFireAction();
+			if (!TestNotNull(TEXT("사수 인벤토리를 찾는다."), Inventory) || !TestNotNull(TEXT("서버 사격을 찾는다."), Fire))
+			{
+				Rig.TearDown();
+				continue;
+			}
+			Inventory->SetCatalogOverride(Catalog);
+			int32 TargetIndex = 0;
+			auto MakeTarget = [&]() -> APDCharacterBase*
+			{
+				const FVector Location(300.0f + 150.0f * TargetIndex++, 0, 0);
+				if (!bAITarget)
+				{
+					return PDCharacterTestUtils::SpawnPlayerCharacter(Rig.World, Location);
+				}
+				APDRangedEnemy* Enemy = Rig.World->SpawnActor<APDRangedEnemy>(Location, FRotator::ZeroRotator);
+				if (Enemy)
+				{
+					Enemy->InitializeComponents();
+					Enemy->InitializeAbilitySystem(Enemy->FindComponentByClass<UPDAbilitySystemComponent>(), Enemy);
+				}
+				return Enemy;
+			};
+			int32 ShotIndex = 1;
+			auto FireAt = [&](FName Bone, float ExpectedHealth, bool bHasHitResult = true)
+			{
+				APDCharacterBase* Target = MakeTarget();
+				if (TestNotNull(TEXT("플레이어나 주민 대상을 만든다."), Target) &&
+					TestNotNull(TEXT("대상이 자기 ASC에 연결된다."), Target->GetPDAbilitySystemComponent()))
+				{
+					FPDFireShotBatchStruct Batch = Rig.MakeBatch(ShotIndex++, 1, Target);
+					Batch.Shots[0].Hits[0].BoneName = Bone;
+					Batch.Shots[0].Hits[0].bHasHitResult = bHasHitResult;
+					Fire->ProcessShotBatch(Batch);
+					TestEqual(TEXT("탄종·명중 부위·대상 유형에 맞는 피해를 적용한다."),
+						Target->GetPDAbilitySystemComponent()->GetNumericAttribute(UPDHealthAttributeSet::GetHealthAttribute()), ExpectedHealth);
+				}
+			};
+			FireAt(TEXT("head"), 50.0f);
+			FireAt(TEXT("spine_03"), 80.0f);
+			FireAt(NAME_None, 80.0f);
+			FireAt(TEXT("head"), DamageHook == TAG_PD_ActionHook_OnExecute ? 80.0f : 100.0f, false);
+
+			if (DamageHook == TAG_PD_ActionHook_OnExecute)
+			{
+				APDCharacterBase* HeadTarget = MakeTarget();
+				APDCharacterBase* BodyTarget = MakeTarget();
+				if (TestNotNull(TEXT("복수 명중의 머리 대상을 만든다."), HeadTarget) &&
+					TestNotNull(TEXT("복수 명중의 몸통 대상을 만든다."), BodyTarget))
+				{
+					FPDFireShotBatchStruct Batch = Rig.MakeBatch(ShotIndex++, 1, HeadTarget);
+					Batch.Shots[0].Hits[0].BoneName = TEXT("head");
+					const FHitResult BodyHit(BodyTarget, nullptr, BodyTarget->GetActorLocation(), FVector::BackwardVector);
+					Batch.Shots[0].Hits.Add(FPDFireShotHitStruct::Make(BodyTarget, &BodyHit));
+					Fire->ProcessShotBatch(Batch);
+					TestEqual(TEXT("복수 대상의 머리 피해는 50이다."), HeadTarget->GetPDAbilitySystemComponent()->GetNumericAttribute(
+						UPDHealthAttributeSet::GetHealthAttribute()), 50.0f);
+					TestEqual(TEXT("앞 대상의 헤드샷 배율이 다음 몸통 대상에 누적되지 않는다."), BodyTarget->GetPDAbilitySystemComponent()->GetNumericAttribute(
+						UPDHealthAttributeSet::GetHealthAttribute()), 80.0f);
+				}
+			}
+			Inventory->ServerAddItem(FPDItemInstance::MakeNew(TAG_DamageAmmo_Advanced, 12));
+			TestTrue(TEXT("고급탄으로 실제 재장전한다."), Rig.Magazine->TryStartReloadWithAmmo(TAG_DamageAmmo_Advanced));
+			FireAt(TEXT("head"), 0.0f);
+			FireAt(TEXT("spine_03"), 60.0f);
+			Rig.TearDown();
+		}
+	}
 	return true;
 }
 

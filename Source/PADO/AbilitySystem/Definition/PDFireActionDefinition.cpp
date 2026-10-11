@@ -1,11 +1,19 @@
 #include "PADO/AbilitySystem/Definition/PDFireActionDefinition.h"
 
 #include "PADO/AbilitySystem/Ability/PDGA_FireAction.h"
+#include "Engine/HitResult.h"
 #include "PADO/AbilitySystem/Targeting/PDActionTargeting.h"
 
 TSubclassOf<UPDGA_Base> UPDFireActionDefinition::GetAbilityClass() const
 {
 	return UPDGA_FireAction::StaticClass();
+}
+
+float UPDFireActionDefinition::GetHitDamageMultiplier(const FHitResult& Hit) const
+{
+	return !Hit.BoneName.IsNone() && HeadshotBones.Contains(Hit.BoneName) &&
+		FMath::IsFinite(HeadshotDamageMultiplier) && HeadshotDamageMultiplier > 0.0f
+		? HeadshotDamageMultiplier : 1.0f;
 }
 
 bool UPDFireActionDefinition::ValidateLifecycle(FString& OutError) const
@@ -30,6 +38,12 @@ bool UPDFireActionDefinition::ValidateLifecycle(FString& OutError) const
 		OutError = FString::Printf(
 			TEXT("ShotInterval은 %.3f초 이상의 유한한 값이어야 합니다."),
 			MinimumShotInterval);
+		return false;
+	}
+
+	if (!FMath::IsFinite(HeadshotDamageMultiplier) || HeadshotDamageMultiplier <= 0.0f)
+	{
+		OutError = TEXT("HeadshotDamageMultiplier는 0보다 큰 유한한 값이어야 합니다.");
 		return false;
 	}
 
