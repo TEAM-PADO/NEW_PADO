@@ -29,6 +29,8 @@ public:
 	void ClearLastSeenInvestigation();
 	void BeginCombatFocus();
 	void EndCombatFocus();
+	UFUNCTION(BlueprintCallable, Category="AI Test|Investigation") void BeginInvestigationScan();
+	UFUNCTION(BlueprintCallable, Category="AI Test|Investigation") void EndInvestigationScan();
 
 	UFUNCTION(BlueprintNativeEvent, Category="AI Test")
 	bool IsHostile(AActor* Candidate) const;
@@ -45,6 +47,7 @@ protected:
 	void OnControlledEnemyDied(AActor* Killer);
 
 	void SelectVisibleTarget();
+	void UpdateInvestigationScan();
 	// 임시 Base를 쓰는 대상은 생존 상태를 읽는다. 일반 플레이어 Pawn은 현재 활동 가능 대상으로 본다.
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="AI Test|Components")
@@ -77,4 +80,6 @@ protected:
 	bool bCombatFocusActive = false;
 	bool bPreviousOrientRotationToMovement = false;
 	bool bPreviousUseControllerDesiredRotation = false;
+	FTimerHandle InvestigationScanTimer;
+	float InvestigationScanStartTime = 0.0f;
 };

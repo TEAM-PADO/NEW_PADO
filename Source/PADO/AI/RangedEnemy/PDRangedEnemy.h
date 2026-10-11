@@ -1,6 +1,7 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "AI/PDAICharacterBase.h"
+#include "PADO/AbilitySystem/Interface/PDAimStateProvider.h"
 #include "PADO/Character/Enum/PDLifeState.h"
 #include "PDRangedEnemy.generated.h"
 
@@ -9,7 +10,7 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FPDAIEnemyDamaged, AActor*, DamageS
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDAIEnemyDied, AActor*, Killer);
 
 UCLASS()
-class PADO_API APDRangedEnemy : public APDAICharacterBase
+class PADO_API APDRangedEnemy : public APDAICharacterBase, public IPDAimStateProvider
 {
 	GENERATED_BODY()
 public:
@@ -17,8 +18,14 @@ public:
 	AActor* GetPatrolRoute() const { return PatrolRoute; }
 	virtual void PossessedBy(AController* NewController) override;
 	virtual void BeginPlay() override;
+	virtual void GetActorEyesViewPoint(FVector& OutLocation, FRotator& OutRotation) const override;
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	bool StartAttack(AActor* NewTarget);
 	void StopAttack();
+	void SetInvestigationScan(float InYaw, bool bEnabled);
+	UFUNCTION(BlueprintPure, Category="AI Test|Investigation") float GetInvestigationScanYaw() const { return InvestigationScanYaw; }
+	void SetCombatAiming(bool bEnabled) { bCombatAiming = bEnabled; }
+	virtual EPDAimState GetAimState() const override { return bCombatAiming ? EPDAimState::Shouldered : EPDAimState::Idle; }
 	AActor* GetAttackTarget() const { return AttackTarget; }
 	/** 별도 피해 참여 집계가 확정한 피해량을 서버에서 전달한다. */
 	void RecordDamage(AActor* DamageSource, float AppliedDamage);
@@ -35,6 +42,10 @@ protected:
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="AI Test|Combat") TObjectPtr<AActor> AttackTarget;
 	bool bDeathProcessed = false;
 	bool bHasAnnouncedFirstEngagement = false;
+	bool bCombatAiming = false;
+	UPROPERTY(Replicated, VisibleInstanceOnly, BlueprintReadOnly, Category="AI Test|Investigation")
+	float InvestigationScanYaw = 0.0f;
+	bool bInvestigationScanActive = false;
 	TMap<TWeakObjectPtr<AActor>, float> DamageContributions;
 	TWeakObjectPtr<AActor> LastDamageSource;
 	UFUNCTION()
