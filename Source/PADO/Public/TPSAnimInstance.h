@@ -15,6 +15,7 @@
 #include "Character/Interface/PDLocomotionAnimInterface.h"
 #include "Item/Struct/PDItemPresentationStruct.h"
 #include "AbilitySystem/Interface/PDAimStateProvider.h"
+#include "PADO/Character/Enum/PDLifeState.h"
 #include "TPSAnimInstance.generated.h"
 
 class UPoseSearchDatabase;
@@ -30,6 +31,10 @@ class PADO_API UTPSAnimInstance : public UAnimInstance, public IPDLocomotionAnim
 	GENERATED_BODY()
 
 public:
+    /** 게임 스레드에서 캐시한다. ABP의 병렬 상태 머신에서도 읽을 수 있다. */
+    UPROPERTY(Transient, BlueprintReadOnly, Category="TPS|Health") EPDLifeState LifeState = EPDLifeState::Alive;
+    UPROPERTY(Transient, BlueprintReadOnly, Category="TPS|Health") bool bReviving = false;
+    UPROPERTY(Transient, BlueprintReadOnly, Category="TPS|Health") bool bBeingRevived = false;
     virtual void SetInteractionTransform_Implementation(const FTransform& Value) override;
     virtual FTransform GetInteractionTransform_Implementation() const override;
     virtual FPoseHistoryReference GetPoseHistory_Implementation() const override;

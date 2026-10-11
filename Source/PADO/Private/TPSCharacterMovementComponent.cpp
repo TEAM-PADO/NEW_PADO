@@ -1,6 +1,7 @@
 #include "TPSCharacterMovementComponent.h"
 
 #include "GameFramework/Character.h"
+#include "PADO/Character/PDCharacterBase.h"
 #include "Net/UnrealNetwork.h"
 
 class FSavedMove_TPSCharacter final : public FSavedMove_Character
@@ -109,6 +110,7 @@ bool UTPSCharacterMovementComponent::IsSprinting() const
 
 float UTPSCharacterMovementComponent::GetMaxSpeed() const
 {
+    if (const APDCharacterBase* Body = Cast<APDCharacterBase>(CharacterOwner); Body && !Body->IsAlive()) return 0.0f;
 	if (MovementMode != MOVE_Walking && MovementMode != MOVE_NavWalking && MovementMode != MOVE_Falling)
 	{
 		return Super::GetMaxSpeed();
@@ -153,6 +155,12 @@ FNetworkPredictionData_Client* UTPSCharacterMovementComponent::GetPredictionData
 void UTPSCharacterMovementComponent::UpdateFromCompressedFlags(uint8 Flags)
 {
 	Super::UpdateFromCompressedFlags(Flags);
+	// 빈사 진입 전에 전송된 이동도 점프를 다시 켜지 못한다.
+	if (APDCharacterBase* Body = Cast<APDCharacterBase>(CharacterOwner); Body && !Body->IsAlive())
+	{
+		Body->StopJumping();
+		bWantsToCrouch = false;
+	}
 	ApplyMovementIntent(Flags);
 }
 
@@ -180,6 +188,7 @@ uint8 UTPSCharacterMovementComponent::GetMovementIntent() const
 
 void UTPSCharacterMovementComponent::ApplyMovementIntent(uint8 NewIntent)
 {
+    if (const APDCharacterBase* Body = Cast<APDCharacterBase>(CharacterOwner); Body && !Body->IsAlive()) NewIntent = 0;
 	bWantsToWalk = (NewIntent & FSavedMove_Character::FLAG_Custom_0) != 0;
 	bWantsToSprint = (NewIntent & FSavedMove_Character::FLAG_Custom_1) != 0;
 	bWantsToAim = (NewIntent & FSavedMove_Character::FLAG_Custom_2) != 0;

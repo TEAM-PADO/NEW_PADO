@@ -662,7 +662,7 @@ void APDWorldItemActor::HandleMagazineChanged(int32 CurrentMagazineAmmo, int32 M
 
 void APDWorldItemActor::AlignGripToAttachmentSocket()
 {
-	// 바닥용 메시 높이 보정을 손에 들 때는 지운다. Grip도 원래 저작한 변환으로 맞춘다.
+	// 바닥용 회전·높이 보정을 손에 들 때는 지운다. Grip도 원래 저작한 변환으로 맞춘다.
 	if (ItemDefinition)
 	{
 		StaticItemMesh->SetRelativeTransform(ItemDefinition->Presentation.MeshRelativeTransform);
@@ -772,8 +772,12 @@ void APDWorldItemActor::ApplyStatePresentation()
 	ItemCollision->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
 	ItemCollision->SetGenerateOverlapEvents(false);
 
-	StaticItemMesh->SetRelativeTransform(ItemDefinition->Presentation.MeshRelativeTransform);
-	SkeletalItemMesh->SetRelativeTransform(ItemDefinition->Presentation.MeshRelativeTransform);
+	const FPDItemPresentationStruct& Presentation = ItemDefinition->Presentation;
+	FTransform WorldMeshTransform = Presentation.MeshRelativeTransform;
+	WorldMeshTransform.SetRotation(
+		(Presentation.WorldRotationOffset.Quaternion() * WorldMeshTransform.GetRotation()).GetNormalized());
+	StaticItemMesh->SetRelativeTransform(WorldMeshTransform);
+	SkeletalItemMesh->SetRelativeTransform(WorldMeshTransform);
 	if (UMeshComponent* Mesh = GetItemMesh())
 	{
 		// 충돌 구는 지면 위에 남겨 줍기가 가능하게 하고, 보이는 메시의 아래쪽만 지면에 맞춘다.

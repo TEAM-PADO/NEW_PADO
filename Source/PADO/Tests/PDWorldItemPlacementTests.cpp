@@ -55,6 +55,9 @@ bool FPDWorldItemGroundPlacementTest::RunTest(const FString& Parameters)
 	Definition->Presentation.StaticMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
 	Definition->Presentation.MeshRelativeTransform = FTransform(
 		FRotator(20.0f, 30.0f, 15.0f), FVector(12.0f, -8.0f, 45.0f), FVector(0.6f, 0.4f, 0.2f));
+	Definition->Presentation.WorldRotationOffset = FRotator(0.0f, 0.0f, 90.0f);
+	const FQuat ExpectedWorldRotation = Definition->Presentation.WorldRotationOffset.Quaternion() *
+		Definition->Presentation.MeshRelativeTransform.GetRotation();
 	// 이전 에셋이 물리를 켜 둔 값도 새 동작을 바꾸지 않아야 한다.
 	Definition->Presentation.bSimulatePhysicsInWorld = true;
 	Definition->Presentation.WorldCollisionProfile = TEXT("PhysicsActor");
@@ -71,6 +74,8 @@ bool FPDWorldItemGroundPlacementTest::RunTest(const FString& Parameters)
 	}
 	USphereComponent* Collision = Cast<USphereComponent>(Item->GetRootComponent());
 	UMeshComponent* Mesh = Item->GetItemMesh();
+	TestTrue(TEXT("월드에서는 기본 회전에 아이템별 바닥 회전을 추가한다."),
+		Mesh->GetRelativeTransform().GetRotation().Equals(ExpectedWorldRotation));
 	TestNotNull(TEXT("상호작용 구가 있다."), Collision);
 	TestFalse(TEXT("이전 에셋의 설정과 무관하게 물리는 꺼진다."), Collision->IsSimulatingPhysics());
 	TestFalse(TEXT("중력은 꺼진다."), Collision->IsGravityEnabled());
@@ -110,6 +115,11 @@ bool FPDWorldItemGroundPlacementTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("버린 뒤에도 같은 지면 위치다."), Item->GetActorLocation().Equals(GroundLocation, 0.1));
 		TestFalse(TEXT("버린 아이템은 물리 운동하지 않는다."), Collision->IsSimulatingPhysics());
 		TestTrue(TEXT("버린 뒤에도 인스턴스를 보존한다."), Item->GetItemInstance() == Instance);
+		TestTrue(TEXT("다시 버리면 바닥 회전을 한 번만 적용한다."),
+			Mesh->GetRelativeTransform().GetRotation().Equals(ExpectedWorldRotation));
+		const FBoxSphereBounds DroppedBounds = Mesh->CalcBounds(Mesh->GetComponentTransform());
+		TestEqual(TEXT("다시 버린 뒤에도 회전된 메시의 아래를 지면에 맞춘다."),
+			DroppedBounds.Origin.Z - DroppedBounds.BoxExtent.Z, 36.0, 0.1);
 	}
 
 	// 같은 자리의 다른 아이템을 지면으로 착각하지 않는다.
@@ -121,6 +131,8 @@ bool FPDWorldItemGroundPlacementTest::RunTest(const FString& Parameters)
 		Second->SetActorLocation(FVector(0.0f, 0.0f, 500.0f));
 		Second->DispatchBeginPlay();
 		TestTrue(TEXT("레벨 배치·일반 스폰도 BeginPlay에서 지면에 놓인다."), Second->GetActorLocation().Equals(GroundLocation, 0.1));
+		TestTrue(TEXT("BeginPlay에서 다시 배치해도 바닥 회전은 누적되지 않는다."),
+			Second->GetItemMesh()->GetRelativeTransform().GetRotation().Equals(ExpectedWorldRotation));
 	}
 
 	AActor* Slope = World->SpawnActor<AActor>();
@@ -133,6 +145,8 @@ bool FPDWorldItemGroundPlacementTest::RunTest(const FString& Parameters)
 	if (TestNotNull(TEXT("동적 오브젝트의 경사면에도 스폰한다."), SlopedItem))
 	{
 		TestTrue(TEXT("아이템의 위 방향을 경사면에 맞춘다."), SlopedItem->GetActorUpVector().Equals(Normal, 0.01));
+		TestTrue(TEXT("경사면에서도 메시의 바닥 회전 설정을 유지한다."),
+			SlopedItem->GetItemMesh()->GetRelativeTransform().GetRotation().Equals(ExpectedWorldRotation));
 		// 큐브의 실제 모서리로 지면 관통·뜸을 검사한다.
 		double Closest = TNumericLimits<double>::Max();
 		for (int32 Corner = 0; Corner < 8; ++Corner)
@@ -142,6 +156,19 @@ bool FPDWorldItemGroundPlacementTest::RunTest(const FString& Parameters)
 			Closest = FMath::Min(Closest, FVector::DotProduct(Point - Slope->GetActorLocation(), Normal) - 20.0);
 		}
 		TestEqual(TEXT("경사면에서도 메시의 가장 낮은 모서리는 지면에서 1cm다."), Closest, 1.0, 0.1);
+	}
+
+	// 회전을 따로 지정하지 않은 기존 아이템은 저작한 기본 자세를 유지한다.
+	UPDItemDefinition* UprightDefinition = DuplicateObject<UPDItemDefinition>(Definition, GetTransientPackage());
+	UprightDefinition->Presentation.WorldRotationOffset = FRotator::ZeroRotator;
+	APDWorldItemActor* UprightItem = APDWorldItemActor::SpawnFromInstance(
+		World, APDWorldItemActor::StaticClass(), UprightDefinition,
+		FPDItemInstance::MakeNew(UprightDefinition->ItemId, 1), Requested);
+	if (TestNotNull(TEXT("바닥 회전이 없는 아이템도 스폰한다."), UprightItem))
+	{
+		TestTrue(TEXT("바닥 회전이 0이면 기존 메시 회전을 유지한다."),
+			UprightItem->GetItemMesh()->GetRelativeTransform().GetRotation().Equals(
+				UprightDefinition->Presentation.MeshRelativeTransform.GetRotation()));
 	}
 
 	const FVector NoGround(10000.0f, 0.0f, 300.0f);

@@ -33,6 +33,11 @@ struct PADO_API FPDItemPresentationStruct
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Presentation")
 	FTransform MeshRelativeTransform = FTransform::Identity;
 
+	/** 월드에 놓을 때만 메시 회전에 추가한다. 아이템 액터의 로컬 축 기준이며,
+	 * 지면 경사를 적용하기 전에 사용한다. 손에 들 때의 변환과 Grip 정렬에는 영향을 주지 않는다. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Presentation|World")
+	FRotator WorldRotationOffset = FRotator::ZeroRotator;
+
 	/** 실제 메시 소켓을 Holder 소켓에 일치시킨다. 본 이름은 사용하지 않는다.
 	 * 비어 있거나 소켓이 없으면 메시 원점과 MeshRelativeTransform으로 붙인다. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Presentation")

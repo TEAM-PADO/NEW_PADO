@@ -31,6 +31,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "PD|Interaction")
 	bool TryInteract();
 
+    /** 기본 상호작용 키 해제. 즉시 상호작용은 유지하고 소생만 중단한다. */
+    UFUNCTION(BlueprintCallable, Category = "PD|Interaction")
+    void ReleaseInteract();
+
 	/**
 	 * 서버에서 상호작용을 확정한다.
 	 *
@@ -69,6 +73,7 @@ public:
 protected:
 	UFUNCTION(Server, Reliable)
 	void ServerInteract(AActor* Target, UPrimitiveComponent* AimedComponent);
+    UFUNCTION(Server, Reliable) void ServerReleaseInteract();
 
 private:
 	/** 상호작용하는 쪽이 살아 있는가. 빈사·사망이면 아무것과도 상호작용하지 않는다. */

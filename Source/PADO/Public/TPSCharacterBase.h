@@ -55,6 +55,7 @@ class PADO_API ATPSCharacterBase : public APDCharacterBase, public IPDAimStatePr
 public:
     ATPSCharacterBase(const FObjectInitializer& ObjectInitializer = FObjectInitializer::Get());
     virtual void Tick(float DeltaSeconds) override;
+    virtual void Jump() override;
     virtual void NotifyControllerChanged() override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 

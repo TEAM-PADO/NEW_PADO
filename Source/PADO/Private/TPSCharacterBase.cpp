@@ -148,7 +148,7 @@ FTPSAnimationState ATPSCharacterBase::GetAnimationState() const
 
 void ATPSCharacterBase::Move(FVector2D Input)
 {
-    if (!Controller) return;
+    if (!Controller || !IsAlive()) return;
     const FRotator Yaw(0.f, Controller->GetControlRotation().Yaw, 0.f);
     AddMovementInput(FRotationMatrix(Yaw).GetUnitAxis(EAxis::X), Input.Y);
     AddMovementInput(FRotationMatrix(Yaw).GetUnitAxis(EAxis::Y), Input.X);
@@ -165,10 +165,10 @@ void ATPSCharacterBase::Look(FVector2D Input)
     }
 }
 
-void ATPSCharacterBase::SetAimIntent(bool bEnabled) { GetTPSMovement()->SetWantsToAim(bEnabled); }
-void ATPSCharacterBase::SetSprintIntent(bool bEnabled) { GetTPSMovement()->SetWantsToSprint(bEnabled); }
-void ATPSCharacterBase::SetWalkIntent(bool bEnabled) { GetTPSMovement()->SetWantsToWalk(bEnabled); }
-void ATPSCharacterBase::SetCrouchIntent(bool bEnabled) { if (bEnabled) Crouch(); else UnCrouch(); }
+void ATPSCharacterBase::SetAimIntent(bool bEnabled) { GetTPSMovement()->SetWantsToAim(bEnabled && IsAlive()); }
+void ATPSCharacterBase::SetSprintIntent(bool bEnabled) { GetTPSMovement()->SetWantsToSprint(bEnabled && IsAlive()); }
+void ATPSCharacterBase::SetWalkIntent(bool bEnabled) { GetTPSMovement()->SetWantsToWalk(bEnabled && IsAlive()); }
+void ATPSCharacterBase::SetCrouchIntent(bool bEnabled) { if (!IsAlive()) return; if (bEnabled) Crouch(); else UnCrouch(); }
 
 void ATPSCharacterBase::PossessedBy(AController* NewController)
 {
@@ -239,6 +239,7 @@ void ATPSCharacterBase::Attack_Implementation()
 
 bool ATPSCharacterBase::StartAttacking()
 {
+    if (!IsAlive()) return false;
     UPDHeldItemComponent* HeldItems = GetHeldItemComponent();
     if (HeldItems && HeldItems->HasHeldItem())
     {
@@ -307,6 +308,7 @@ EPDAimState ATPSCharacterBase::GetAimState() const
 
 bool ATPSCharacterBase::CanEnterAimState() const
 {
+    if (!IsAlive()) return false;
     const UPDHeldItemComponent* HeldItems = GetHeldItemComponent();
     const APDWorldItemActor* HeldItem = HeldItems ? HeldItems->GetHeldItem() : nullptr;
     const UPDItemDefinition* HeldDefinition = HeldItem ? HeldItem->GetItemDefinition() : nullptr;
@@ -481,4 +483,9 @@ void ATPSCharacterBase::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Ou
     DOREPLIFETIME_CONDITION(ATPSCharacterBase, ReplicatedAimRotation, COND_SkipOwner);
     DOREPLIFETIME(ATPSCharacterBase, AnimationProfile);
     DOREPLIFETIME(ATPSCharacterBase, AnimationAction);
+}
+
+void ATPSCharacterBase::Jump()
+{
+    if (IsAlive()) Super::Jump();
 }
