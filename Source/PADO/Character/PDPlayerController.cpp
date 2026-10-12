@@ -21,6 +21,7 @@
 #include "InputMappingContext.h"
 #include "PADO/Inventory/PDInventoryCommandComponent.h"
 #include "TPSCharacterBase.h"
+#include "Traversal/PDTraversalComponent.h"
 #include "PADO/Interaction/Component/PDInteractionComponent.h"
 #include "UI/Inventory/PDInventoryScreenWidget.h"
 #include "UI/Inventory/PDInventoryUISettings.h"
@@ -619,7 +620,8 @@ void APDPlayerController::HandleJumpStarted()
 {
 	if (ATPSCharacterBase* ControlledCharacter = GetTPSCharacter())
 	{
-		ControlledCharacter->Jump();
+		UPDTraversalComponent* Traversal = ControlledCharacter->FindComponentByClass<UPDTraversalComponent>();
+		if (!Traversal || !Traversal->TryTraversalOrConsumeJump()) ControlledCharacter->Jump();
 	}
 }
 
@@ -627,6 +629,7 @@ void APDPlayerController::HandleJumpCompleted()
 {
 	if (ATPSCharacterBase* ControlledCharacter = GetTPSCharacter())
 	{
+		if (UPDTraversalComponent* Traversal = ControlledCharacter->FindComponentByClass<UPDTraversalComponent>()) Traversal->ReleaseJump();
 		ControlledCharacter->StopJumping();
 	}
 }

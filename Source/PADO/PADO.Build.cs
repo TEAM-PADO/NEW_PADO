@@ -15,7 +15,7 @@ public class PADO : ModuleRules
 			"Core", "CoreUObject", "Engine", "InputCore", "EnhancedInput",
 			
 			// GASP
-			"AnimGraphRuntime", "PoseSearch", "AnimationWarpingRuntime", "BlendStack", "Chooser",
+			"AnimGraphRuntime", "PoseSearch", "AnimationWarpingRuntime", "BlendStack", "Chooser", "MotionWarping",
 			
 			// GMS
 			"GameplayTags", "GameplayMessageRuntime",
