@@ -400,6 +400,21 @@ $reading = @'
 
 # Keep detailed extracts scoped to the role's implementation contracts.
 $reading.extras.'AI 프로그래머' = @('AI 구현에 필요한 플레이어 피해와 상태 연결')
+$reading.extras.'레벨디자이너' = @(
+    '초기 프로토타입의 출발지 보급 권총 분배'
+    '레벨 구현에 필요한 탈출 구역 조건'
+)
+$reading.extras.'플레이어 전투' = @(
+    '초기 프로토타입 첫 적 구성'
+    '탈출과 저장'
+)
+$reading.extras.'UI 클라이언트 시스템' = @(
+    '기절과 소생'
+    '초기 프로토타입 회복품'
+    '탈출과 저장'
+    '역할 경계와 연결'
+)
+$reading.referencesTitle = '필요할 때 확인할 원본 위치'
 $levelRole = $config.roles | Where-Object { $_.name -eq '레벨디자이너' }
 $levelRole.references = @($levelRole.references | Where-Object { $_.heading -ne '시간이 걸리는 행동과 상호작용' }) + @(
     [PSCustomObject]@{ heading = '레벨 구현에 필요한 상호작용 공간 조건'; purpose = '상호작용 거리·가림과 AI 이동에 필요한 공간 조건' }
