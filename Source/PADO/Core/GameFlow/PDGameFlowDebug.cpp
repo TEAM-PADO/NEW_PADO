@@ -340,9 +340,10 @@ namespace PDGameFlowDebug
 			StationState->CanHostStartRaid() ? TEXT("Yes") : TEXT("No"), Snapshot.bAdmissionOpen ? TEXT("Open") : TEXT("Closed")));
 		for (const FPDStationParticipant& Participant : Snapshot.Participants)
 		{
-			WriteMessage(FString::Printf(TEXT("Player=%s, Host=%s, Ready=%s"),
+			WriteMessage(FString::Printf(TEXT("Player=%s, Host=%s, Ready=%s, ExchangeComplete=%s, Leaving=%s"),
 				IsValid(Participant.PlayerState) ? *Participant.PlayerState->GetPlayerName() : TEXT("Awaiting PlayerState replication"),
-				Participant.bHost ? TEXT("Yes") : TEXT("No"), Participant.bReady ? TEXT("Yes") : TEXT("No")));
+				Participant.bHost ? TEXT("Yes") : TEXT("No"), Participant.bReady ? TEXT("Yes") : TEXT("No"),
+				Participant.bExchangeComplete ? TEXT("Yes") : TEXT("No"), Participant.bLeaving ? TEXT("Yes") : TEXT("No")));
 		}
 	}
 
@@ -377,6 +378,40 @@ namespace PDGameFlowDebug
 		}
 	}
 
+	/** 실제 UI 진입점으로 본인 이탈 또는 호스트 종료를 요청합니다. */
+	void LeaveStation(const TArray<FString>& Args, UWorld* World)
+	{
+		if (!Args.IsEmpty())
+		{
+			WriteMessage(TEXT("Usage: PD.Session.Leave"));
+			return;
+		}
+		if (UPDGameFlowSubsystem* Flow = GetGameFlowSubsystem(World))
+		{
+			Flow->RequestLeaveStation();
+		}
+	}
+
+	/** 완료 확인만 제공합니다. 취소 정책은 후속 합의 대상입니다. */
+	void ConfirmExchange(const TArray<FString>& Args, UWorld* World)
+	{
+		if (!Args.IsEmpty())
+		{
+			WriteMessage(TEXT("Usage: PD.Station.ExchangeComplete"));
+			return;
+		}
+		if (APDPlayerController* Controller = GetLocalRequestController(World))
+		{
+			Controller->RequestConfirmStationExchange();
+		}
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs LeaveCommand(
+		TEXT("PD.Session.Leave"), TEXT("저장 확인 후 정거장 나가기 또는 호스트 정상 종료"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&LeaveStation));
+	FAutoConsoleCommandWithWorldAndArgs ExchangeCompleteCommand(
+		TEXT("PD.Station.ExchangeComplete"), TEXT("본인의 정거장 교환 완료 확인"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&ConfirmExchange));
 	FAutoConsoleCommandWithWorldAndArgs RaidReturnCommand(
 		TEXT("PD.Raid.Return"), TEXT("호스트 개발 전용 파티 귀환: PD.Raid.Return"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&ReturnRaidParty));

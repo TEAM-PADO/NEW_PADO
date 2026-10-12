@@ -4,6 +4,8 @@
 
 #include "PADO.h"
 #include "Core/Station/PDStationGameMode.h"
+#include "Core/Station/PDStationGameState.h"
+#include "Core/GameFlow/PDGameFlowSubsystem.h"
 #include "Core/Profile/PDProfileSubsystem.h"
 #include "Core/Profile/PDSessionProfileSubsystem.h"
 #include "Character/PDPlayerState.h"
@@ -287,11 +289,22 @@ void APDPlayerController::ServerProfileCheckpointSaved_Implementation(FGuid Resu
 	const bool bAccepted = Profiles && Profiles->AcknowledgeCheckpoint(ProfileParticipantId, ResultId, bSuccess, ProfileRevision, Error);
 	UE_LOG(LogPDSession, Display, TEXT("PD.Profile.CheckpointAck: Result=%s Accepted=%d Success=%d Revision=%lld Error=%s"),
 		*ResultId.ToString(), bAccepted, bSuccess, ProfileRevision, *Error.Left(256));
+	if (bAccepted && !bSuccess)
+	{
+		if (const APDStationGameState* State = GetWorld()->GetGameState<APDStationGameState>(); State && State->IsPlayerExiting(PlayerState))
+		{
+			ClientStationRequestResult(TEXT("ExitSave"), false, Error.Left(256));
+		}
+	}
 }
 
 void APDPlayerController::RequestRetryProfileCheckpoint()
 {
-	if (IsLocalController())
+	if (HasAuthority())
+	{
+		ServerRetryProfileCheckpoint_Implementation();
+	}
+	else if (IsLocalController())
 	{
 		ServerRetryProfileCheckpoint();
 	}
@@ -363,6 +376,49 @@ void APDPlayerController::ClientStationRequestResult_Implementation(const FName 
 {
 	UE_LOG(LogPDSession, Display, TEXT("Station request %s: %s %s"), *Request.ToString(), bSuccess ? TEXT("Accepted") : TEXT("Rejected"), *Reason);
 	OnStationRequestResult.Broadcast(Request, bSuccess, Reason);
+}
+
+void APDPlayerController::RequestConfirmStationExchange()
+{
+	if (IsLocalController())
+	{
+		ServerConfirmStationExchange();
+	}
+}
+
+void APDPlayerController::RequestLeaveStation()
+{
+	if (IsLocalController())
+	{
+		ServerLeaveStation();
+	}
+}
+
+void APDPlayerController::ServerConfirmStationExchange_Implementation()
+{
+	APDStationGameMode* Mode = GetWorld() ? GetWorld()->GetAuthGameMode<APDStationGameMode>() : nullptr;
+	FString Error;
+	const bool bSuccess = Mode && Mode->TryConfirmExchange(this, Error);
+	ClientStationRequestResult(TEXT("ExchangeComplete"), bSuccess, Mode ? Error : TEXT("정거장에서만 요청할 수 있습니다."));
+}
+
+void APDPlayerController::ServerLeaveStation_Implementation()
+{
+	APDStationGameMode* Mode = GetWorld() ? GetWorld()->GetAuthGameMode<APDStationGameMode>() : nullptr;
+	FString Error;
+	const bool bSuccess = Mode && Mode->TryLeaveStation(this, Error);
+	ClientStationRequestResult(TEXT("Leave"), bSuccess, Mode ? Error : TEXT("정거장에서만 요청할 수 있습니다."));
+}
+
+void APDPlayerController::ClientReturnToPersonalBase_Implementation()
+{
+	if (UGameInstance* Instance = GetGameInstance())
+	{
+		if (UPDGameFlowSubsystem* Flow = Instance->GetSubsystem<UPDGameFlowSubsystem>())
+		{
+			Flow->BeginApprovedPersonalBaseReturn();
+		}
+	}
 }
 
 void APDPlayerController::SetupInputComponent()
