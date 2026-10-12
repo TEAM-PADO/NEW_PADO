@@ -27,6 +27,10 @@ public:
 	bool HasLastSeenLocationToInvestigate() const { return bHasLastSeenLocationToInvestigate; }
 	FVector GetLastSeenLocation() const { return LastSeenLocation; }
 	void ClearLastSeenInvestigation();
+	bool HasHitDirectionToInvestigate() const { return bHasHitDirectionToInvestigate; }
+	FVector GetHitDirectionLocation() const { return HitDirectionLocation; }
+	void RecordHitDirection(AActor* Attacker);
+	UFUNCTION(BlueprintCallable, Category="AI Test|Investigation") void ClearHitDirectionInvestigation();
 	void BeginCombatFocus();
 	void EndCombatFocus();
 	UFUNCTION(BlueprintCallable, Category="AI Test|Investigation") void BeginInvestigationScan();
@@ -70,6 +74,12 @@ protected:
 
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="AI Test|Sight")
 	bool bHasLastSeenLocationToInvestigate = false;
+
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="AI Test|Investigation")
+	FVector HitDirectionLocation = FVector::ZeroVector;
+
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="AI Test|Investigation")
+	bool bHasHitDirectionToInvestigate = false;
 
 	// 이전 교전에서 남은 소리만 조사 완료 시 소비한다. 교전 후 새로 들린 소리는 유지한다.
 	uint32 NoiseRevision = 0;
