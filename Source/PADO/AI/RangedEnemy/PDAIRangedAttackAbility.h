@@ -2,10 +2,10 @@
 
 #include "CoreMinimal.h"
 #include "Abilities/GameplayAbility.h"
-#include "GameplayTagContainer.h"
 #include "PDAIRangedAttackAbility.generated.h"
 
-class UGameplayEffect;
+class APDWorldItemActor;
+class UPDHeldItemComponent;
 
 UCLASS()
 class PADO_API UPDAIRangedAttackAbility : public UGameplayAbility
@@ -23,6 +23,7 @@ protected:
 	void BeginPreparation();
 	void FireOnce();
 	void CancelForLostTarget();
+	void HandleLocalShotFired(APDWorldItemActor* Item);
 
 	UPROPERTY(EditDefaultsOnly, Category="AI Test|Timing", meta=(ClampMin="0.01"))
 	float PreparationSeconds = 1.5f;
@@ -30,18 +31,7 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category="AI Test|Timing", meta=(ClampMin="0.01"))
 	float ShotIntervalSeconds = 2.0f;
 
-	UPROPERTY(EditDefaultsOnly, Category="AI Test|Combat", meta=(ClampMin="0.0"))
-	float ShotDamage = 20.0f;
-
-	UPROPERTY(EditDefaultsOnly, Category="AI Test|Combat", meta=(ClampMin="1.0"))
-	float MaxRange = 10000.0f;
-
-	UPROPERTY(EditDefaultsOnly, Category="AI Test|Combat")
-	TSubclassOf<UGameplayEffect> DamageEffectClass;
-
-	/** 실제 PADO 피해 GE에서 사용하는 SetByCaller 태그로 교체한다. */
-	UPROPERTY(EditDefaultsOnly, Category="AI Test|Combat")
-	FGameplayTag DamageMagnitudeTag;
-
 	FTimerHandle AttackTimer;
+	TWeakObjectPtr<UPDHeldItemComponent> ShotHeldItems;
+	FDelegateHandle ShotFiredHandle;
 };
