@@ -396,7 +396,12 @@ EPoseSearchInterruptMode UTPSAnimInstance::TPSGetMMInterruptMode() const
 
 EOffsetRootBoneMode UTPSAnimInstance::TPSGetOffsetRootRotationMode() const
 {
-    return IsSlotActive(TEXT("DefaultSlot")) ? EOffsetRootBoneMode::Release : EOffsetRootBoneMode::Accumulate;
+    return bAiming || IsSlotActive(TEXT("DefaultSlot")) ? EOffsetRootBoneMode::Release : EOffsetRootBoneMode::Accumulate;
+}
+
+double UTPSAnimInstance::TPSGetOffsetRootRotationHalfLife() const
+{
+    return bAiming ? 0.05 : 0.1;
 }
 
 EOffsetRootBoneMode UTPSAnimInstance::TPSGetOffsetRootTranslationMode() const

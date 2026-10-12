@@ -19,6 +19,7 @@
 #include "InputMappingContext.h"
 #include "PADO/Inventory/PDInventoryCommandComponent.h"
 #include "TPSCharacterBase.h"
+#include "PADO/Interaction/Component/PDInteractionComponent.h"
 #include "UI/Inventory/PDInventoryScreenWidget.h"
 #include "UI/Inventory/PDInventoryUISettings.h"
 #include "UI/TimedAction/PDTimedActionProgressWidget.h"
@@ -400,6 +401,8 @@ void APDPlayerController::SetupInputComponent()
 	EnhancedInputComponent->BindAction(SprintAction, ETriggerEvent::Canceled, this, &ThisClass::HandleSprintCompleted);
 
 	EnhancedInputComponent->BindAction(InteractAction, ETriggerEvent::Started, this, &ThisClass::HandleInteract);
+    EnhancedInputComponent->BindAction(InteractAction, ETriggerEvent::Completed, this, &ThisClass::HandleInteractReleased);
+    EnhancedInputComponent->BindAction(InteractAction, ETriggerEvent::Canceled, this, &ThisClass::HandleInteractReleased);
 	EnhancedInputComponent->BindAction(AttackAction, ETriggerEvent::Started, this, &ThisClass::HandleAttackStarted);
 	EnhancedInputComponent->BindAction(AttackAction, ETriggerEvent::Completed, this, &ThisClass::HandleAttackCompleted);
 	EnhancedInputComponent->BindAction(AttackAction, ETriggerEvent::Canceled, this, &ThisClass::HandleAttackCompleted);
@@ -738,6 +741,7 @@ void APDPlayerController::HandleOpenedContainerChanged()
 
 void APDPlayerController::OpenInventoryScreen()
 {
+    if (GetTPSCharacter() && !GetTPSCharacter()->IsAlive()) return;
 	const TSubclassOf<UPDInventoryScreenWidget> ScreenClass = GetDefault<UPDInventoryUISettings>()->InventoryScreenClass.LoadSynchronous();
 	UPDUISubsystem* UISubsystem = GetLocalPlayer() ? GetLocalPlayer()->GetSubsystem<UPDUISubsystem>() : nullptr;
 	if (!ScreenClass || !UISubsystem)
@@ -749,4 +753,20 @@ void APDPlayerController::OpenInventoryScreen()
 	// 화면을 열면 진행 중인 시간 행동(재장전, 회복품 사용)은 끝난다.
 	InventoryCommands->NotifyInventoryOpened();
 	InventoryScreen = UISubsystem->PushWidgetToLayer(EPDUILayer::GameMenu, ScreenClass);
+}
+
+void APDPlayerController::HandleInteractReleased()
+{
+    if (ATPSCharacterBase* Body = GetTPSCharacter())
+    {
+        Body->GetInteractionComponent()->ReleaseInteract();
+    }
+}
+
+void APDPlayerController::CloseInventoryForIncapacitation()
+{
+    if (UCommonActivatableWidget* Screen = InventoryScreen.Get(); Screen && Screen->IsActivated())
+    {
+        Screen->DeactivateWidget();
+    }
 }

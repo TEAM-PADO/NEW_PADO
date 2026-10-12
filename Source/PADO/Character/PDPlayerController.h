@@ -95,6 +95,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "PADO|Inventory")
 	UPDInventoryCommandComponent* GetInventoryCommandComponent() const { return InventoryCommands; }
 
+    /** 빈사 진입 시 메뉴 입력 모드를 닫아 시점 회전을 되살린다. */
+    void CloseInventoryForIncapacitation();
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void SetupInputComponent() override;
@@ -185,6 +188,7 @@ private:
 	void HandleCrouch(const FInputActionValue& Value);
 	void HandleCrouchCompleted();
 	void HandleInteract();
+    void HandleInteractReleased();
 	void HandleAttackStarted();
 	void HandleAttackCompleted();
 	void HandleReload();

@@ -4,12 +4,23 @@
 #include "PADO/Character/PDRecoilComponent.h"
 #include "PADO/Item/Trait/PDItemRecoilTrait.h"
 #include "Misc/AutomationTest.h"
+#include "Perception/AIPerceptionSystem.h"
+#include "Perception/AISense_Hearing.h"
+#include "PADO/AbilitySystem/Fragment/PDReportNoiseFragment.h"
+#include "UObject/UnrealType.h"
+#include "NativeGameplayTags.h"
+#include <limits>
 
 #include "Components/BoxComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/CollisionProfile.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "PADO/AbilitySystem/Attribute/PDMovementAttributeSet.h"
+#include "PADO/AbilitySystem/Attribute/PDHealthAttributeSet.h"
+#include "PADO/AbilitySystem/Effect/PDGE_Damage.h"
+#include "PADO/AbilitySystem/Effect/PDGE_Heal.h"
+#include "PADO/AbilitySystem/Projectile/PDActionProjectile.h"
+#include "PADO/AI/RangedEnemy/PDRangedEnemy.h"
 #include "PADO/AbilitySystem/Effect/PDGE_MoveSpeedMultiplier.h"
 #include "Camera/CameraComponent.h"
 #include "TPSCharacterMovementComponent.h"
@@ -44,12 +55,15 @@
 #include "PADO/Interaction/Component/PDInteractionComponent.h"
 #include "PADO/Item/Component/PDHeldItemComponent.h"
 #include "PADO/Item/Component/PDWeaponMagazineComponent.h"
+#include "PADO/Inventory/PDInventoryComponent.h"
+#include "PADO/Item/Catalog/PDItemCatalog.h"
 #include "PADO/Item/Definition/PDItemDefinition.h"
 #include "PADO/Item/Interface/PDReloadableItem.h"
 #include "PADO/Item/Fragment/PDConsumeMagazineAmmoFragment.h"
 #include "PADO/AbilitySystem/Fragment/PDExecuteGameplayCueFragment.h"
 #include "PADO/Item/Tag/PDItemGameplayTags.h"
 #include "PADO/Item/Trait/PDItemMagazineTrait.h"
+#include "PADO/Item/Trait/PDItemAmmoTrait.h"
 #include "PADO/Item/PDWorldItemActor.h"
 #include "TimerManager.h"
 #include "UObject/UObjectGlobals.h"
@@ -1119,6 +1133,9 @@ bool FPDAimLineTraceShotResultTest::RunTest(const FString& Parameters)
 	UPDAimLineTraceTargeting* Targeting =
 		NewObject<UPDAimLineTraceTargeting>(GetTransientPackage());
 	Targeting->TraceDistance = 1000.0f;
+	// 이 테스트는 몸체·가림 판정의 정확한 위치를 검증하므로 퍼짐을 끈다.
+	Targeting->ShoulderedSpreadHalfAngle = 0.0f;
+	Targeting->AimingSpreadHalfAngle = 0.0f;
 	if (TestNotNull(TEXT("사수를 스폰한다."), Shooter))
 	{
 		FPDActionTargetingContext Context;
@@ -1484,6 +1501,9 @@ bool FPDTracerCueTest::RunTest(const FString& Parameters)
 namespace PDFireActionTests
 {
 	using namespace PDWeaponSystemTests;
+	UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_DamageAmmo_Basic, "Test.AmmoDamage.Basic");
+	UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_DamageAmmo_Advanced, "Test.AmmoDamage.Advanced");
+	UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_DamageAmmo_Caliber, "Test.AmmoDamage.Caliber");
 
 	constexpr double Frame60 = 1.0 / 60.0;
 
@@ -2571,7 +2591,7 @@ bool FPDInteractionReachTest::RunTest(const FString& Parameters)
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FPDInteractionServerStateTest,
-	"PADO.Interaction.Server.StateOnly",
+	"PADO.Interaction.Server.WorldItemAccess",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
 bool FPDInteractionServerStateTest::RunTest(const FString& Parameters)
@@ -2612,12 +2632,17 @@ bool FPDInteractionServerStateTest::RunTest(const FString& Parameters)
 		TestFalse(TEXT("상호작용 대상이 아니면 거부한다."),
 			Interaction->InteractWithTarget(Plain, nullptr));
 
-		// 거리는 대상을 고른 머신이 판단한다. 서버 위치로 다시 재면 경계에서
-		// 누른 정상 요청이 지연만큼 거부되므로 서버는 상태만 본다.
+		// 서버에 대상을 직접 지정해도 기존 손 닿는 거리 밖이면 획득하지 못한다.
 		Far->SetActorLocation(
 			Holder->GetActorLocation() +
 			FVector(Interaction->GetInteractionReach() * 4.0f, 0.0f, 0.0f));
-		TestTrue(TEXT("서버는 고른 대상의 거리를 다시 재지 않는다."),
+		TestFalse(TEXT("서버는 거리 밖의 아이템 획득을 거부한다."),
+			Interaction->InteractWithTarget(Far, nullptr));
+		TestNull(TEXT("거부된 요청은 손의 아이템을 바꾸지 않는다."), HeldItems->GetHeldItem());
+		TestTrue(TEXT("거리 밖의 아이템은 바닥에 남는다."), Far->CanBePickedUp());
+
+		Far->SetActorLocation(Holder->GetActorLocation() + FVector(100.0f, 0.0f, -76.0f));
+		TestTrue(TEXT("같은 아이템이 거리 안에 오면 획득한다."),
 			Interaction->InteractWithTarget(Far, nullptr));
 		TestTrue(TEXT("요청한 아이템을 든다."), HeldItems->GetHeldItem() == Far);
 
@@ -2634,6 +2659,834 @@ bool FPDInteractionServerStateTest::RunTest(const FString& Parameters)
 	}
 
 	DestroyTestWorld(TestWorld);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDWorldItemObstructionTest,
+	"PADO.Interaction.WorldItem.Obstruction",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDWorldItemObstructionTest::RunTest(const FString& Parameters)
+{
+	using namespace PDWeaponSystemTests;
+	FWorldContext* WorldContext = nullptr;
+	UWorld* World = CreateInitializedTestWorld(WorldContext);
+	if (!TestNotNull(TEXT("벽 차단 검증용 World를 만든다."), World))
+	{
+		return false;
+	}
+
+	ATPSCharacterBase* Holder = PDCharacterTestUtils::SpawnPlayerCharacter(World);
+	APDWorldItemActor* Blocked = World->SpawnActor<APDWorldItemActor>();
+	APDWorldItemActor* Visible = World->SpawnActor<APDWorldItemActor>();
+	UPDItemDefinition* Definition = MakeMagazineItemDefinition(World, 5, false);
+	if (!TestNotNull(TEXT("줍는 몸을 스폰한다."), Holder) ||
+		!TestNotNull(TEXT("벽 뒤 아이템을 스폰한다."), Blocked) ||
+		!TestNotNull(TEXT("다른 방향의 아이템을 스폰한다."), Visible) ||
+		!TestTrue(TEXT("손 소켓을 구성한다."), ConfigureHolderSocket(Holder)) ||
+		!TestTrue(TEXT("카탈로그를 연결한다."), PDCharacterTestUtils::GiveItemCatalog(Holder, { Definition })) ||
+		!TestTrue(TEXT("벽 뒤 아이템을 초기화한다."), Blocked->InitializeItem(Definition)) ||
+		!TestTrue(TEXT("다른 방향의 아이템을 초기화한다."), Visible->InitializeItem(Definition)))
+	{
+		DestroyTestWorld(World);
+		return false;
+	}
+	Blocked->DispatchBeginPlay();
+	Visible->DispatchBeginPlay();
+	Blocked->SetActorLocation(Holder->GetActorLocation() + FVector(120.0f, 0.0f, -76.0f));
+	Visible->SetActorLocation(Holder->GetActorLocation() + FVector(0.0f, 180.0f, -76.0f));
+
+	auto MakeObstacle = [World](const FVector& Location, const FVector& Extent)
+	{
+		AActor* Actor = World->SpawnActor<AActor>();
+		if (Actor)
+		{
+			UBoxComponent* Box = NewObject<UBoxComponent>(Actor);
+			Actor->SetRootComponent(Box);
+			Box->SetBoxExtent(Extent);
+			Box->SetCollisionProfileName(TEXT("BlockAll"));
+			Box->RegisterComponent();
+			Actor->SetActorLocation(Location);
+		}
+		return Actor;
+	};
+	AActor* Wall = MakeObstacle(Holder->GetActorLocation() + FVector(60.0f, 0.0f, 0.0f),
+		FVector(10.0f, 45.0f, 300.0f));
+	AActor* Floor = MakeObstacle(Holder->GetActorLocation() + FVector(0.0f, 0.0f, -108.0f),
+		FVector(1000.0f, 1000.0f, 10.0f));
+	if (!TestNotNull(TEXT("시야를 막는 벽을 만든다."), Wall) ||
+		!TestNotNull(TEXT("바닥을 만든다."), Floor))
+	{
+		DestroyTestWorld(World);
+		return false;
+	}
+
+	UPDInteractionComponent* Interaction = Holder->GetInteractionComponent();
+	UPDInventoryComponent* Inventory = UPDInventoryComponent::FindForPawn(Holder);
+	FPDInteractionContextStruct Context;
+	Context.Instigator = Holder;
+	const FPDItemInstance Before = Blocked->GetItemInstance();
+	const int32 RevisionBefore = Inventory->GetRevision();
+	TestTrue(TEXT("벽 뒤 아이템도 거리 자체는 안쪽이다."),
+		Interaction->GetDistanceToTarget(Blocked) < Interaction->GetInteractionReach());
+	TestTrue(TEXT("가려진 아이템이 다른 후보보다 가깝다."),
+		Interaction->GetDistanceToTarget(Blocked) < Interaction->GetDistanceToTarget(Visible));
+	TestFalse(TEXT("벽 뒤 아이템은 상호작용 후보에서 빠진다."),
+		IPDInteractable::Execute_CanInteract(Blocked, Context));
+	TestTrue(TEXT("바닥에 놓인 가려지지 않은 아이템은 접근할 수 있다."),
+		IPDInteractable::Execute_CanInteract(Visible, Context));
+
+	AActor* Found = nullptr;
+	UPrimitiveComponent* AimedComponent = nullptr;
+	TestTrue(TEXT("가려진 가까운 후보를 건너뛰고 정상 후보를 고른다."),
+		Interaction->FindInteractionTarget(Found, AimedComponent) && Found == Visible);
+	TestFalse(TEXT("서버에 벽 뒤 아이템을 직접 지정해도 거부한다."),
+		Interaction->InteractWithTarget(Blocked, Cast<UPrimitiveComponent>(Visible->GetRootComponent())));
+	TestFalse(TEXT("아이템 직접 상호작용도 벽 차단을 우회하지 못한다."),
+		IPDInteractable::Execute_Interact(Blocked, Context));
+	TestEqual(TEXT("거부된 요청은 인벤토리를 바꾸지 않는다."), Inventory->GetRevision(), RevisionBefore);
+	TestTrue(TEXT("거부된 아이템의 ID·수량·잔탄은 보존된다."), Blocked->GetItemInstance() == Before);
+	TestTrue(TEXT("거부된 아이템은 바닥에 남는다."), Blocked->CanBePickedUp());
+
+	Visible->SetActorLocation(Holder->GetActorLocation() + FVector(0.0f, 1000.0f, -76.0f));
+	TestFalse(TEXT("거리 안의 후보가 벽 뒤에만 있으면 선택하지 않는다."),
+		Interaction->FindInteractionTarget(Found, AimedComponent));
+	TestNull(TEXT("선택 실패는 이전 대상을 남기지 않는다."), Found);
+
+	Wall->SetActorLocation(Holder->GetActorLocation() + FVector(500.0f, 500.0f, 0.0f));
+	TestTrue(TEXT("벽을 치우면 같은 아이템을 선택한다."),
+		Interaction->FindInteractionTarget(Found, AimedComponent) && Found == Blocked);
+	TestTrue(TEXT("벽을 치우면 같은 아이템을 획득한다."),
+		Interaction->InteractWithTarget(Blocked, nullptr));
+	TestTrue(TEXT("정상 요청은 실제로 손에 아이템을 넣는다."),
+		Holder->GetHeldItemComponent()->GetHeldItem() == Blocked);
+
+	DestroyTestWorld(World);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDAmmoDamageValidationTest,
+	"PADO.Item.Weapon.AmmoDamage.Validation",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDAmmoDamageValidationTest::RunTest(const FString& Parameters)
+{
+	UPDItemAmmoTrait* Ammo = NewObject<UPDItemAmmoTrait>();
+	Ammo->Caliber = PDFireActionTests::TAG_DamageAmmo_Caliber;
+	FString Error;
+	TestTrue(TEXT("기존 탄약은 기본 배율 1로 유효하다."), Ammo->Validate(Error));
+	Ammo->DamageMultiplier = 2.0f;
+	TestTrue(TEXT("고급탄 배율 2는 유효하다."), Ammo->Validate(Error));
+	for (float Invalid : { 0.0f, -1.0f, std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN() })
+	{
+		Ammo->DamageMultiplier = Invalid;
+		TestFalse(TEXT("0, 음수, 무한대, NaN 배율은 거부한다."), Ammo->Validate(Error));
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDAmmoDamageFireTest,
+	"PADO.Item.Weapon.AmmoDamage.ServerFireAndReload",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDAmmoDamageFireTest::RunTest(const FString& Parameters)
+{
+	using namespace PDFireActionTests;
+	for (float BaseDamage : { 20.0f, 30.0f })
+	{
+		FFireRig Rig;
+		if (!TestTrue(TEXT("기본 피해가 다른 무기를 준비한다."), Rig.SetUp([BaseDamage](UObject* Outer)
+		{
+			UPDItemDefinition* Weapon = MakeFireItemDefinition(Outer, 12, EPDFireMode::SemiAutomatic, 0.2f);
+			UPDItemMagazineTrait* Magazine = const_cast<UPDItemMagazineTrait*>(Weapon->FindTrait<UPDItemMagazineTrait>());
+			Magazine->Caliber = TAG_DamageAmmo_Caliber;
+			Magazine->StartingAmmoItemId = TAG_DamageAmmo_Basic;
+			UPDApplyGameplayEffectFragment* Damage = NewObject<UPDApplyGameplayEffectFragment>(Weapon->UseAction);
+			Damage->EffectRecipe.EffectClass = UPDGE_Damage::StaticClass();
+			FPDSetByCallerValueStruct& Value = Damage->EffectRecipe.SetByCallers.AddDefaulted_GetRef();
+			Value.DataTag = TAG_PD_Data_Damage;
+			Value.Magnitude = BaseDamage;
+			FPDActionHookStruct Hit;
+			Hit.HookTag = TAG_PD_ActionHook_OnExecute;
+			Hit.Fragments.Add(Damage);
+			Weapon->UseAction->ActionHooks.Add(MoveTemp(Hit));
+			return Weapon;
+		})))
+		{
+			Rig.TearDown();
+			continue;
+		}
+
+		auto MakeAmmo = [](FGameplayTag Id, float Multiplier)
+		{
+			UPDItemDefinition* Ammo = NewObject<UPDItemDefinition>();
+			Ammo->ItemId = Id;
+			Ammo->MaxStackSize = 60;
+			Ammo->Weight = 0.01f;
+			Ammo->Presentation.StaticMesh = NewObject<UStaticMesh>(Ammo);
+			UPDItemAmmoTrait* Trait = NewObject<UPDItemAmmoTrait>(Ammo);
+			Trait->Caliber = TAG_DamageAmmo_Caliber;
+			Trait->DamageMultiplier = Multiplier;
+			Ammo->Traits.Add(Trait);
+			return Ammo;
+		};
+		UPDItemCatalog* Catalog = NewObject<UPDItemCatalog>();
+		FString Error;
+		const UPDItemDefinition* WeaponDefinition = Rig.Weapon->GetItemDefinition();
+		TestTrue(TEXT("무기와 기본탄·고급탄 카탈로그를 만든다."), Catalog->Initialize(
+			{ const_cast<UPDItemDefinition*>(WeaponDefinition), MakeAmmo(TAG_DamageAmmo_Basic, 1.0f), MakeAmmo(TAG_DamageAmmo_Advanced, 2.0f) }, Error));
+		UPDInventoryComponent* Inventory = UPDInventoryComponent::FindForPawn(Rig.Holder);
+		ATPSCharacterBase* Target = PDCharacterTestUtils::SpawnPlayerCharacter(Rig.World, FVector(300, 0, 0));
+		UPDGA_FireAction* Fire = Rig.FindFireAction();
+		if (TestNotNull(TEXT("사수 인벤토리가 있다."), Inventory) &&
+			TestNotNull(TEXT("피해를 받을 플레이어를 만든다."), Target) &&
+			TestNotNull(TEXT("서버 사격 Ability가 있다."), Fire))
+		{
+			Inventory->SetCatalogOverride(Catalog);
+			Fire->ProcessShotBatch(Rig.MakeBatch(1, 1, Target));
+			TestEqual(TEXT("기본탄은 무기의 기본 피해를 준다."), Target->GetPDAbilitySystemComponent()->GetNumericAttribute(
+				UPDHealthAttributeSet::GetHealthAttribute()), 100.0f - BaseDamage);
+			Inventory->ServerAddItem(FPDItemInstance::MakeNew(TAG_DamageAmmo_Advanced, 12));
+			TestTrue(TEXT("고급탄 재장전을 완료한다."), Rig.Magazine->TryStartReloadWithAmmo(TAG_DamageAmmo_Advanced));
+			TestEqual(TEXT("장전 탄종의 배율이 2가 된다."), Rig.Magazine->GetLoadedAmmoDamageMultiplier(), 2.0f);
+			Fire->ProcessShotBatch(Rig.MakeBatch(2, 1, Target));
+			TestEqual(TEXT("고급탄은 무기별 기본 피해의 2배를 준다."), Target->GetPDAbilitySystemComponent()->GetNumericAttribute(
+				UPDHealthAttributeSet::GetHealthAttribute()), 100.0f - BaseDamage * 3.0f);
+			TestEqual(TEXT("교체 시 기존 기본탄 잔탄은 보존된다."), Inventory->CountByItemId(TAG_DamageAmmo_Basic), 11);
+			TestEqual(TEXT("발당 탄약 한 발만 소비한다."), Rig.Magazine->GetCurrentMagazineAmmo(), 11);
+
+			// 지연 피해는 준비 시의 탄종을 보존하고, 회복 수치는 탄약 배율로 늘리지 않는다.
+			UPDApplyGameplayEffectFragment* Deferred = NewObject<UPDApplyGameplayEffectFragment>(Rig.Weapon);
+			Deferred->EffectRecipe.EffectClass = UPDGE_Damage::StaticClass();
+			FPDSetByCallerValueStruct& Damage = Deferred->EffectRecipe.SetByCallers.AddDefaulted_GetRef();
+			Damage.DataTag = TAG_PD_Data_Damage;
+			Damage.Magnitude = BaseDamage;
+			FPDActionExecutionContext Context;
+			Context.SourceActor = Rig.Holder;
+			Context.SourceAbilitySystem = Rig.Holder->GetPDAbilitySystemComponent();
+			Context.DamageMultiplier = Rig.Magazine->GetLoadedAmmoDamageMultiplier();
+			TestTrue(TEXT("고급탄 배율로 지연 피해를 준비한다."), Deferred->PrepareDeferredExecution(Context, Error));
+			Context.DamageMultiplier = 1.0f;
+			ATPSCharacterBase* DeferredTarget = PDCharacterTestUtils::SpawnPlayerCharacter(Rig.World, FVector(600, 0, 0));
+			if (TestNotNull(TEXT("지연 피해 대상을 만든다."), DeferredTarget))
+			{
+				Context.TargetActor = DeferredTarget;
+				Context.TargetAbilitySystem = DeferredTarget->GetPDAbilitySystemComponent();
+				TestTrue(TEXT("준비된 지연 피해를 적용한다."), Deferred->Execute(Context));
+				TestEqual(TEXT("나중에 배율이 달라져도 준비 시 피해를 유지한다."), Context.TargetAbilitySystem->GetNumericAttribute(
+					UPDHealthAttributeSet::GetHealthAttribute()), 100.0f - BaseDamage * 2.0f);
+				UPDApplyGameplayEffectFragment* Heal = NewObject<UPDApplyGameplayEffectFragment>(Rig.Weapon);
+				Heal->EffectRecipe.EffectClass = UPDGE_Heal::StaticClass();
+				FPDSetByCallerValueStruct& Healing = Heal->EffectRecipe.SetByCallers.AddDefaulted_GetRef();
+				Healing.DataTag = TAG_PD_Data_Heal;
+				Healing.Magnitude = 10.0f;
+				Context.DamageMultiplier = 2.0f;
+				TestTrue(TEXT("회복 Effect를 준비한다."), Heal->PrepareDeferredExecution(Context, Error));
+				TestTrue(TEXT("회복 Effect를 적용한다."), Heal->Execute(Context));
+				TestEqual(TEXT("탄약 배율은 회복량에 적용되지 않는다."), Context.TargetAbilitySystem->GetNumericAttribute(
+					UPDHealthAttributeSet::GetHealthAttribute()), 110.0f - BaseDamage * 2.0f);
+			}
+		}
+		Rig.TearDown();
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDAmmoDamageProjectileTest,
+	"PADO.Item.Weapon.AmmoDamage.LegacyAndProjectileSnapshot",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDAmmoDamageProjectileTest::RunTest(const FString& Parameters)
+{
+	using namespace PDFireActionTests;
+	FFireRig Rig;
+	if (!Rig.SetUp([](UObject* Outer)
+	{
+		UPDItemDefinition* Weapon = MakeFireItemDefinition(Outer, 12, EPDFireMode::SemiAutomatic, 0.2f);
+		UPDApplyGameplayEffectFragment* Damage = NewObject<UPDApplyGameplayEffectFragment>(Weapon->UseAction);
+		Damage->EffectRecipe.EffectClass = UPDGE_Damage::StaticClass();
+		FPDSetByCallerValueStruct& Value = Damage->EffectRecipe.SetByCallers.AddDefaulted_GetRef();
+		Value.DataTag = TAG_PD_Data_Damage;
+		Value.Magnitude = 20.0f;
+		FPDActionHookStruct Hit;
+		Hit.HookTag = TAG_PD_ActionHook_OnExecute;
+		Hit.Fragments.Add(Damage);
+		Weapon->UseAction->ActionHooks.Add(MoveTemp(Hit));
+		return Weapon;
+	}))
+	{
+		Rig.TearDown();
+		return false;
+	}
+	ATPSCharacterBase* Target = PDCharacterTestUtils::SpawnPlayerCharacter(Rig.World, FVector(300, 0, 0));
+	UPDGA_FireAction* Fire = Rig.FindFireAction();
+	if (TestNotNull(TEXT("기존 사격 대상을 만든다."), Target) && TestNotNull(TEXT("기존 무기 Ability가 있다."), Fire))
+	{
+		TestEqual(TEXT("탄종 없는 기존 무기는 1배다."), Rig.Magazine->GetLoadedAmmoDamageMultiplier(), 1.0f);
+		Fire->ProcessShotBatch(Rig.MakeBatch(1, 1, Target));
+		TestEqual(TEXT("기존 무기의 기본 피해 20을 유지한다."), Target->GetPDAbilitySystemComponent()->GetNumericAttribute(
+			UPDHealthAttributeSet::GetHealthAttribute()), 80.0f);
+	}
+
+	ATPSCharacterBase* ExplosionTarget = PDCharacterTestUtils::SpawnPlayerCharacter(Rig.World, FVector(1000, 0, 0));
+	APDActionProjectile* Projectile = Rig.World->SpawnActor<APDActionProjectile>(FVector(1000, 0, 0), FRotator::ZeroRotator);
+	if (TestNotNull(TEXT("투사체 피해 대상을 만든다."), ExplosionTarget) && TestNotNull(TEXT("투사체를 만든다."), Projectile))
+	{
+		UPDApplyGameplayEffectFragment* Damage = NewObject<UPDApplyGameplayEffectFragment>(Rig.Weapon);
+		Damage->EffectRecipe.EffectClass = UPDGE_Damage::StaticClass();
+		FPDSetByCallerValueStruct& Value = Damage->EffectRecipe.SetByCallers.AddDefaulted_GetRef();
+		Value.DataTag = TAG_PD_Data_Damage;
+		Value.Magnitude = 20.0f;
+		FPDProjectileLaunchConfigStruct Launch;
+		Launch.ProjectileClass = APDActionProjectile::StaticClass();
+		Launch.ProjectileMesh = NewObject<UStaticMesh>(Projectile);
+		FPDProjectileExplosionConfigStruct Explosion;
+		Explosion.ExplosionRadius = 50.0f;
+		TestTrue(TEXT("발사 시 배율 2로 투사체 피해를 준비한다."), Projectile->InitializeProjectile(
+			Launch, Explosion, { Damage }, {}, Rig.Holder->GetPDAbilitySystemComponent(), Rig.Weapon,
+			Rig.Holder, Rig.Holder, FVector::ZeroVector, 2.0f));
+		Value.Magnitude = 90.0f;
+		TestTrue(TEXT("투사체를 폭발시킨다."), Projectile->Detonate());
+		TestEqual(TEXT("원본 데이터가 바뀌어도 발사 시 피해 20×2를 유지한다."), ExplosionTarget->GetPDAbilitySystemComponent()->GetNumericAttribute(
+			UPDHealthAttributeSet::GetHealthAttribute()), 60.0f);
+	}
+	Rig.TearDown();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDHeadshotConfigurationTest,
+	"PADO.Item.Weapon.Headshot.ConfigurationAndHitRecord",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDHeadshotConfigurationTest::RunTest(const FString& Parameters)
+{
+	UPDFireActionDefinition* Action = NewObject<UPDFireActionDefinition>();
+	Action->ActionTargeting = NewObject<UPDSelfTargeting>(Action);
+	FString Error;
+	TestTrue(TEXT("기본 헤드샷 설정은 유효하다."), Action->Validate(Error));
+	TestEqual(TEXT("기본 머리 뼈는 head다."), Action->HeadshotBones.Num(), 1);
+	TestTrue(TEXT("head를 머리 목록에 둔다."), Action->HeadshotBones.Contains(FName(TEXT("head"))));
+	FHitResult Hit;
+	Hit.BoneName = TEXT("head");
+	const FPDFireShotHitStruct Record = FPDFireShotHitStruct::Make(nullptr, &Hit);
+	const FHitResult Restored = Record.ToHitResult(FVector::ZeroVector, FVector(100, 0, 0));
+	TestEqual(TEXT("발 기록 복원 뒤에도 명중 뼈를 보존한다."), Restored.BoneName, Hit.BoneName);
+	TestEqual(TEXT("기본 머리 피해는 2.5배다."), Action->GetHitDamageMultiplier(Restored), 2.5f);
+	for (FName Bone : TArray<FName>{ NAME_None, FName(TEXT("spine_03")), FName(TEXT("neck_01")), FName(TEXT("head_socket")) })
+	{
+		Hit.BoneName = Bone;
+		TestEqual(TEXT("목·몸통·접두사가 비슷한 뼈·빈 이름은 1배다."), Action->GetHitDamageMultiplier(Hit), 1.0f);
+	}
+	Action->HeadshotBones = { FName(TEXT("skull")), NAME_None };
+	Action->HeadshotDamageMultiplier = 3.0f;
+	Hit.BoneName = TEXT("skull");
+	TestEqual(TEXT("다른 스켈레톤의 머리와 배율을 설정할 수 있다."), Action->GetHitDamageMultiplier(Hit), 3.0f);
+	Hit.BoneName = NAME_None;
+	TestEqual(TEXT("목록에 빈 이름이 있어도 뼈 없는 명중은 1배다."), Action->GetHitDamageMultiplier(Hit), 1.0f);
+	Action->HeadshotBones.Reset();
+	Hit.BoneName = TEXT("skull");
+	TestEqual(TEXT("머리 목록을 비우면 헤드샷을 끈다."), Action->GetHitDamageMultiplier(Hit), 1.0f);
+	for (float Invalid : { 0.0f, -1.0f, std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN() })
+	{
+		Action->HeadshotDamageMultiplier = Invalid;
+		TestFalse(TEXT("잘못된 배율은 데이터 검증에서 거부한다."), Action->Validate(Error));
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDHeadshotServerDamageTest,
+	"PADO.Item.Weapon.Headshot.ServerDamage",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDHeadshotServerDamageTest::RunTest(const FString& Parameters)
+{
+	using namespace PDFireActionTests;
+	// 실제 서버 사격 경로에서 두 명중 Hook과 두 종류의 ASC 소유 형태를 확인한다.
+	for (FGameplayTag DamageHook : TArray<FGameplayTag>{ TAG_PD_ActionHook_OnExecute, TAG_PD_ActionHook_OnFirstHit })
+	{
+		for (bool bAITarget : { false, true })
+		{
+			FFireRig Rig;
+			if (!TestTrue(TEXT("기본 피해 20인 무기를 준비한다."), Rig.SetUp([DamageHook](UObject* Outer)
+			{
+				UPDItemDefinition* Weapon = MakeFireItemDefinition(Outer, 12, EPDFireMode::SemiAutomatic, 0.2f);
+				// OnFirstHit 계약도 실제 총기처럼 명중 결과를 만드는 Targeting으로 검증한다.
+				Weapon->UseAction->ActionTargeting = NewObject<UPDAimLineTraceTargeting>(Weapon->UseAction);
+				UPDItemMagazineTrait* Magazine = const_cast<UPDItemMagazineTrait*>(Weapon->FindTrait<UPDItemMagazineTrait>());
+				Magazine->Caliber = TAG_DamageAmmo_Caliber;
+				Magazine->StartingAmmoItemId = TAG_DamageAmmo_Basic;
+				UPDApplyGameplayEffectFragment* Damage = NewObject<UPDApplyGameplayEffectFragment>(Weapon->UseAction);
+				Damage->EffectRecipe.EffectClass = UPDGE_Damage::StaticClass();
+				FPDSetByCallerValueStruct& Value = Damage->EffectRecipe.SetByCallers.AddDefaulted_GetRef();
+				Value.DataTag = TAG_PD_Data_Damage;
+				Value.Magnitude = 20.0f;
+				FPDActionHookStruct HitHook;
+				HitHook.HookTag = DamageHook;
+				HitHook.Fragments.Add(Damage);
+				Weapon->UseAction->ActionHooks.Add(MoveTemp(HitHook));
+				return Weapon;
+			})))
+			{
+				Rig.TearDown();
+				continue;
+			}
+
+			auto MakeAmmo = [](FGameplayTag Id, float Multiplier)
+			{
+				UPDItemDefinition* Ammo = NewObject<UPDItemDefinition>();
+				Ammo->ItemId = Id;
+				Ammo->MaxStackSize = 60;
+				Ammo->Weight = 0.01f;
+				Ammo->Presentation.StaticMesh = NewObject<UStaticMesh>(Ammo);
+				UPDItemAmmoTrait* Trait = NewObject<UPDItemAmmoTrait>(Ammo);
+				Trait->Caliber = TAG_DamageAmmo_Caliber;
+				Trait->DamageMultiplier = Multiplier;
+				Ammo->Traits.Add(Trait);
+				return Ammo;
+			};
+			UPDItemCatalog* Catalog = NewObject<UPDItemCatalog>();
+			FString Error;
+			TestTrue(TEXT("기본탄과 고급탄을 등록한다."), Catalog->Initialize(
+				{ const_cast<UPDItemDefinition*>(Rig.Weapon->GetItemDefinition()),
+					MakeAmmo(TAG_DamageAmmo_Basic, 1.0f), MakeAmmo(TAG_DamageAmmo_Advanced, 2.0f) }, Error));
+			UPDInventoryComponent* Inventory = UPDInventoryComponent::FindForPawn(Rig.Holder);
+			UPDGA_FireAction* Fire = Rig.FindFireAction();
+			if (!TestNotNull(TEXT("사수 인벤토리를 찾는다."), Inventory) || !TestNotNull(TEXT("서버 사격을 찾는다."), Fire))
+			{
+				Rig.TearDown();
+				continue;
+			}
+			Inventory->SetCatalogOverride(Catalog);
+			int32 TargetIndex = 0;
+			auto MakeTarget = [&]() -> APDCharacterBase*
+			{
+				const FVector Location(300.0f + 150.0f * TargetIndex++, 0, 0);
+				if (!bAITarget)
+				{
+					return PDCharacterTestUtils::SpawnPlayerCharacter(Rig.World, Location);
+				}
+				APDRangedEnemy* Enemy = Rig.World->SpawnActor<APDRangedEnemy>(Location, FRotator::ZeroRotator);
+				if (Enemy)
+				{
+					Enemy->InitializeComponents();
+					Enemy->InitializeAbilitySystem(Enemy->FindComponentByClass<UPDAbilitySystemComponent>(), Enemy);
+				}
+				return Enemy;
+			};
+			int32 ShotIndex = 1;
+			auto FireAt = [&](FName Bone, float ExpectedHealth, bool bHasHitResult = true)
+			{
+				APDCharacterBase* Target = MakeTarget();
+				if (TestNotNull(TEXT("플레이어나 주민 대상을 만든다."), Target) &&
+					TestNotNull(TEXT("대상이 자기 ASC에 연결된다."), Target->GetPDAbilitySystemComponent()))
+				{
+					FPDFireShotBatchStruct Batch = Rig.MakeBatch(ShotIndex++, 1, Target);
+					Batch.Shots[0].Hits[0].BoneName = Bone;
+					Batch.Shots[0].Hits[0].bHasHitResult = bHasHitResult;
+					Fire->ProcessShotBatch(Batch);
+					TestEqual(TEXT("탄종·명중 부위·대상 유형에 맞는 피해를 적용한다."),
+						Target->GetPDAbilitySystemComponent()->GetNumericAttribute(UPDHealthAttributeSet::GetHealthAttribute()), ExpectedHealth);
+				}
+			};
+			FireAt(TEXT("head"), 50.0f);
+			FireAt(TEXT("spine_03"), 80.0f);
+			FireAt(NAME_None, 80.0f);
+			FireAt(TEXT("head"), DamageHook == TAG_PD_ActionHook_OnExecute ? 80.0f : 100.0f, false);
+
+			if (DamageHook == TAG_PD_ActionHook_OnExecute)
+			{
+				APDCharacterBase* HeadTarget = MakeTarget();
+				APDCharacterBase* BodyTarget = MakeTarget();
+				if (TestNotNull(TEXT("복수 명중의 머리 대상을 만든다."), HeadTarget) &&
+					TestNotNull(TEXT("복수 명중의 몸통 대상을 만든다."), BodyTarget))
+				{
+					FPDFireShotBatchStruct Batch = Rig.MakeBatch(ShotIndex++, 1, HeadTarget);
+					Batch.Shots[0].Hits[0].BoneName = TEXT("head");
+					const FHitResult BodyHit(BodyTarget, nullptr, BodyTarget->GetActorLocation(), FVector::BackwardVector);
+					Batch.Shots[0].Hits.Add(FPDFireShotHitStruct::Make(BodyTarget, &BodyHit));
+					Fire->ProcessShotBatch(Batch);
+					TestEqual(TEXT("복수 대상의 머리 피해는 50이다."), HeadTarget->GetPDAbilitySystemComponent()->GetNumericAttribute(
+						UPDHealthAttributeSet::GetHealthAttribute()), 50.0f);
+					TestEqual(TEXT("앞 대상의 헤드샷 배율이 다음 몸통 대상에 누적되지 않는다."), BodyTarget->GetPDAbilitySystemComponent()->GetNumericAttribute(
+						UPDHealthAttributeSet::GetHealthAttribute()), 80.0f);
+				}
+			}
+			Inventory->ServerAddItem(FPDItemInstance::MakeNew(TAG_DamageAmmo_Advanced, 12));
+			TestTrue(TEXT("고급탄으로 실제 재장전한다."), Rig.Magazine->TryStartReloadWithAmmo(TAG_DamageAmmo_Advanced));
+			FireAt(TEXT("head"), 0.0f);
+			FireAt(TEXT("spine_03"), 60.0f);
+			Rig.TearDown();
+		}
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDSpreadStateAndTraceTest,
+	"PADO.Item.Weapon.Spread.StateAndTrace",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDSpreadStateAndTraceTest::RunTest(const FString& Parameters)
+{
+	using namespace PDFireActionTests;
+	FFireRig Rig;
+	if (!TestTrue(TEXT("퍼짐을 쓰는 총기와 사수를 준비한다."), Rig.SetUp([](UObject* Outer)
+	{
+		UPDItemDefinition* Weapon = MakeFireItemDefinition(Outer, 5, EPDFireMode::SemiAutomatic, 0.2f);
+		Weapon->UseAction->ActionTargeting = NewObject<UPDAimLineTraceTargeting>(Weapon->UseAction);
+		return Weapon;
+	})))
+	{
+		Rig.TearDown();
+		return false;
+	}
+	UPDAimLineTraceTargeting* Targeting = Cast<UPDAimLineTraceTargeting>(
+		Rig.Weapon->GetItemDefinition()->UseAction->ActionTargeting);
+	Targeting->TraceDistance = 1000.0f;
+	FString Error;
+	TestTrue(TEXT("기본 퍼짐 설정이 유효하다."), Targeting->Validate(Error));
+	TestEqual(TEXT("견착 시험 반각은 1.5도다."), Targeting->GetSpreadHalfAngleDegrees(Rig.Holder), 1.5f);
+	TestEqual(TEXT("조준 단계가 없는 사수는 견착 퍼짐을 쓴다."), Targeting->GetSpreadHalfAngleDegrees(nullptr), 1.5f);
+	TestNotNull(TEXT("이동 컴포넌트가 있다."), Rig.Holder->GetCharacterMovement());
+	FPDActionTargetingContext Context;
+	Context.SourceActor = Rig.Holder;
+	Context.SourceObject = Rig.Weapon->GetAbilitySourceComponent();
+	FVector EyeLocation;
+	FRotator EyeRotation;
+	Rig.Holder->GetActorEyesViewPoint(EyeLocation, EyeRotation);
+	const FVector Forward = EyeRotation.Vector();
+
+	// 실제 판정 방향을 모아서 원뿔 경계와 상태별 정확도 차이를 확인한다.
+	auto Sample = [&](EPDAimState AimState, FVector Velocity, float ExpectedHalfAngle)
+	{
+		Rig.Holder->SetAimState(AimState);
+		Rig.Holder->GetCharacterMovement()->Velocity = Velocity;
+		TestEqual(TEXT("조준과 실제 수평 속도에 맞는 반각을 쓴다."),
+			Targeting->GetSpreadHalfAngleDegrees(Rig.Holder), ExpectedHalfAngle);
+		double SumAngle = 0.0;
+		for (int32 Index = 0; Index < 64; ++Index)
+		{
+			FPDActionTargetingResult Result;
+			Targeting->GatherTargets(Context, Result);
+			TestTrue(TEXT("빗나간 발도 궤적 결과를 만든다."), Result.bHasShotResult);
+			const FVector Direction = (Result.ShotResult.TraceEnd - Result.ShotResult.TraceStart).GetSafeNormal();
+			const double Angle = FMath::RadiansToDegrees(FMath::Acos(
+				FMath::Clamp(FVector::DotProduct(Forward, Direction), -1.0, 1.0)));
+			TestTrue(TEXT("각 발은 설정한 퍼짐 원뿔 안에 있다."), Angle <= ExpectedHalfAngle + 0.01);
+			TestEqual(TEXT("퍼짐에도 사거리를 유지한다."),
+				FVector::Dist(Result.ShotResult.TraceStart, Result.ShotResult.TraceEnd), 1000.0, 0.01);
+			SumAngle += Angle;
+		}
+		return SumAngle / 64.0;
+	};
+	const double Shouldered = Sample(EPDAimState::Shouldered, FVector::ZeroVector, 1.5f);
+	const double Aiming = Sample(EPDAimState::Aiming, FVector::ZeroVector, 0.35f);
+	const double MovingShouldered = Sample(EPDAimState::Shouldered, FVector(200, 0, 0), 3.0f);
+	const double MovingAiming = Sample(EPDAimState::Aiming, FVector(0, 200, 0), 0.7f);
+	TestTrue(TEXT("견착 사격은 실제로 중심에서 퍼진다."), Shouldered > 0.1);
+	TestTrue(TEXT("조준 사격이 견착보다 좁게 퍼진다."), Aiming < Shouldered * 0.5);
+	TestTrue(TEXT("견착 이동 사격이 정지보다 넓게 퍼진다."), MovingShouldered > Shouldered * 1.3);
+	TestTrue(TEXT("조준 이동 사격도 정지보다 넓게 퍼진다."), MovingAiming > Aiming * 1.3);
+
+	Rig.Holder->SetAimState(EPDAimState::Shouldered);
+	Rig.Holder->GetCharacterMovement()->Velocity = FVector(0, 0, -500);
+	TestEqual(TEXT("수직 낙하만으로 이동 배율을 적용하지 않는다."), Targeting->GetSpreadHalfAngleDegrees(Rig.Holder), 1.5f);
+	Rig.Holder->GetCharacterMovement()->Velocity = FVector(10, 0, 0);
+	TestEqual(TEXT("속도 기준 이하에서는 이동 배율을 적용하지 않는다."), Targeting->GetSpreadHalfAngleDegrees(Rig.Holder), 1.5f);
+	Targeting->ShoulderedSpreadHalfAngle = 0.0f;
+	Targeting->AimingSpreadHalfAngle = 0.0f;
+	TestTrue(TEXT("0도는 유효한 퍼짐 끄기 설정이다."), Targeting->Validate(Error));
+	TestEqual(TEXT("견착 퍼짐을 끄면 이동 중에도 직선이다."), Sample(EPDAimState::Shouldered, FVector(200, 0, 0), 0.0f), 0.0, 0.0001);
+	TestEqual(TEXT("조준 퍼짐을 끄면 이동 중에도 직선이다."), Sample(EPDAimState::Aiming, FVector(200, 0, 0), 0.0f), 0.0, 0.0001);
+
+	for (float Invalid : { -1.0f, 90.0f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity() })
+	{
+		Targeting->ShoulderedSpreadHalfAngle = Invalid;
+		TestFalse(TEXT("잘못된 견착 퍼짐을 거절한다."), Targeting->Validate(Error));
+		Targeting->ShoulderedSpreadHalfAngle = 1.5f;
+		Targeting->AimingSpreadHalfAngle = Invalid;
+		TestFalse(TEXT("잘못된 조준 퍼짐을 거절한다."), Targeting->Validate(Error));
+		Targeting->AimingSpreadHalfAngle = 0.35f;
+	}
+	for (float Invalid : { 0.5f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity() })
+	{
+		Targeting->MovingSpreadMultiplier = Invalid;
+		TestFalse(TEXT("잘못된 이동 배율을 거절한다."), Targeting->Validate(Error));
+	}
+	Targeting->MovingSpreadMultiplier = 2.0f;
+	for (float Invalid : { -1.0f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity() })
+	{
+		Targeting->MovementSpeedThreshold = Invalid;
+		TestFalse(TEXT("잘못된 속도 기준을 거절한다."), Targeting->Validate(Error));
+	}
+	Rig.TearDown();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDSpreadCollisionAndRecordTest,
+	"PADO.Item.Weapon.Spread.CollisionAndFireRecord",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDSpreadCollisionAndRecordTest::RunTest(const FString& Parameters)
+{
+	using namespace PDWeaponSystemTests;
+	FWorldContext* WorldContext = nullptr;
+	UWorld* World = CreateTestWorld(WorldContext);
+	if (!TestNotNull(TEXT("퍼짐 충돌 검증 World를 만든다."), World))
+	{
+		return false;
+	}
+	ATPSCharacterBase* Shooter = World->SpawnActor<ATPSCharacterBase>();
+	ATPSCharacterBase* Target = World->SpawnActor<ATPSCharacterBase>(FVector(300, 0, 0), FRotator::ZeroRotator);
+	AActor* Wall = World->SpawnActor<AActor>();
+	if (!TestNotNull(TEXT("사수를 스폰한다."), Shooter) ||
+		!TestNotNull(TEXT("대상을 스폰한다."), Target) || !TestNotNull(TEXT("벽을 스폰한다."), Wall))
+	{
+		DestroyTestWorld(World);
+		return false;
+	}
+	FVector EyeLocation;
+	FRotator EyeRotation;
+	Shooter->GetActorEyesViewPoint(EyeLocation, EyeRotation);
+	UBoxComponent* Body = NewObject<UBoxComponent>(Target);
+	Body->SetBoxExtent(FVector(10, 35, 35));
+	Body->SetCollisionProfileName(TEXT("CharacterMesh"));
+	Body->SetupAttachment(Target->GetRootComponent());
+	Body->RegisterComponent();
+	Body->SetWorldLocation(FVector(300, 0, EyeLocation.Z));
+	UBoxComponent* WallBox = NewObject<UBoxComponent>(Wall);
+	WallBox->SetBoxExtent(FVector(10, 500, 500));
+	WallBox->SetCollisionProfileName(UCollisionProfile::BlockAll_ProfileName);
+	Wall->SetRootComponent(WallBox);
+	WallBox->RegisterComponent();
+	WallBox->SetWorldLocation(FVector(500, 0, EyeLocation.Z));
+	UPDAimLineTraceTargeting* Targeting = NewObject<UPDAimLineTraceTargeting>();
+	Targeting->ShoulderedSpreadHalfAngle = 12.0f;
+	Targeting->TraceDistance = 1000.0f;
+	FPDActionTargetingContext Context;
+	Context.SourceActor = Shooter;
+	int32 BodyHits = 0;
+	int32 WallHits = 0;
+	for (int32 Index = 0; Index < 64; ++Index)
+	{
+		FPDActionTargetingResult Result;
+		Targeting->GatherTargets(Context, Result);
+		TestTrue(TEXT("퍼진 탄도 표면에서 멈춘다."), Result.ShotResult.bBlockingHit);
+		if (Result.ShotResult.GetActor() == Target)
+		{
+			++BodyHits;
+			TestEqual(TEXT("명중한 발은 대상 하나를 수집한다."), Result.Targets.Num(), 1);
+			if (!Result.Targets.IsEmpty())
+			{
+				TestEqual(TEXT("피해 명중 위치와 연출 탄착점이 같다."),
+					Result.Targets[0].HitResult.ImpactPoint, Result.ShotResult.ImpactPoint);
+			}
+		}
+		else
+		{
+			++WallHits;
+			TestTrue(TEXT("몸을 비껴간 발은 뒤의 벽에 맞는다."), Result.ShotResult.GetActor() == Wall);
+			TestEqual(TEXT("몸을 빗나간 발은 피해 대상을 수집하지 않는다."), Result.Targets.Num(), 0);
+		}
+		FPDFireShotStruct Record;
+		Record.SetShotResult(Result.ShotResult);
+		const FHitResult Restored = Record.MakeShotResult();
+		TestEqual(TEXT("서버와 관찰자에게 전달하는 발 기록이 시작점을 유지한다."), Restored.TraceStart, Result.ShotResult.TraceStart);
+		TestEqual(TEXT("전달하는 발 기록이 퍼진 탄착점을 유지한다."), Restored.ImpactPoint, Result.ShotResult.ImpactPoint);
+	}
+	TestTrue(TEXT("일부 발은 겨눈 몸에 맞는다."), BodyHits > 0);
+	TestTrue(TEXT("일부 발은 퍼짐으로 몸을 빗나간다."), WallHits > 0);
+	// 몸에 맞지 않는 높이에서도 앞 벽을 관통해 뒤 대상으로 가지 않아야 한다.
+	WallBox->SetWorldLocation(FVector(200, 0, EyeLocation.Z));
+	for (int32 Index = 0; Index < 16; ++Index)
+	{
+		FPDActionTargetingResult Result;
+		Targeting->GatherTargets(Context, Result);
+		TestTrue(TEXT("퍼진 탄도 앞 벽에 막힌다."), Result.ShotResult.GetActor() == Wall);
+		TestEqual(TEXT("앞 벽 너머에는 피해가 없다."), Result.Targets.Num(), 0);
+	}
+	DestroyTestWorld(World);
+	return true;
+}
+
+namespace PDNoiseTests
+{
+	/** 엔진이 실제로 받은 소음 큐를 읽는다. 청각 틱 전에 발생 횟수와 전달값을 검증한다. */
+	TArray<FAINoiseEvent>* GetNoiseEvents(UWorld& World)
+	{
+		World.CreateAISystem();
+		UAIPerceptionSystem* System = UAIPerceptionSystem::GetCurrent(World);
+		if (!System) return nullptr;
+		const FAISenseID SenseId = System->RegisterSenseClass(UAISense_Hearing::StaticClass());
+		const FArrayProperty* SensesProperty = FindFProperty<FArrayProperty>(
+			UAIPerceptionSystem::StaticClass(), TEXT("Senses"));
+		if (!SensesProperty) return nullptr;
+		const auto* Senses = SensesProperty->ContainerPtrToValuePtr<TArray<TObjectPtr<UAISense>>>(System);
+		if (!Senses->IsValidIndex(SenseId)) return nullptr;
+		UAISense_Hearing* Hearing = Cast<UAISense_Hearing>((*Senses)[SenseId].Get());
+		const FArrayProperty* EventsProperty = FindFProperty<FArrayProperty>(
+			UAISense_Hearing::StaticClass(), TEXT("NoiseEvents"));
+		return Hearing && EventsProperty
+			? EventsProperty->ContainerPtrToValuePtr<TArray<FAINoiseEvent>>(Hearing) : nullptr;
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDNoiseFragmentValidationTest,
+	"PADO.GAS.Fragment.Noise.Validation",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDNoiseFragmentValidationTest::RunTest(const FString& Parameters)
+{
+	UPDReportNoiseFragment* Noise = NewObject<UPDReportNoiseFragment>();
+	FString Error;
+	TestTrue(TEXT("기본 설정은 유효하다."), Noise->Validate(Error));
+	Noise->MaxRange = 0.0f;
+	TestTrue(TEXT("거리 0은 AI 자체의 청각 범위를 사용한다."), Noise->Validate(Error));
+	Noise->MaxRange = -1.0f;
+	TestFalse(TEXT("음수 거리는 거절한다."), Noise->Validate(Error));
+	Noise->MaxRange = std::numeric_limits<float>::infinity();
+	TestFalse(TEXT("무한대 거리는 거절한다."), Noise->Validate(Error));
+	Noise->MaxRange = 1000.0f;
+	Noise->Loudness = 0.0f;
+	TestFalse(TEXT("소음 크기는 양수여야 한다."), Noise->Validate(Error));
+	Noise->Loudness = std::numeric_limits<float>::quiet_NaN();
+	TestFalse(TEXT("NaN 크기를 거절한다."), Noise->Validate(Error));
+	Noise->Loudness = 1.0f;
+	Noise->LocationMode = EPDNoiseLocationMode::HitLocation;
+	Noise->SocketName = TEXT("Muzzle");
+	TestFalse(TEXT("명중 위치와 소켓을 동시에 사용하지 않는다."), Noise->Validate(Error));
+	Noise->SocketName = NAME_None;
+	TestTrue(TEXT("명중 위치 설정은 유효하다."), Noise->Validate(Error));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDNoiseFragmentLocationAndScopeTest,
+	"PADO.GAS.Fragment.Noise.LocationAndScope",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDNoiseFragmentLocationAndScopeTest::RunTest(const FString& Parameters)
+{
+	FWorldContext* WorldContext = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateTestWorld(WorldContext);
+	ATPSCharacterBase* Source = World ? PDCharacterTestUtils::SpawnPlayerCharacter(World, FVector(25, 50, 80)) : nullptr;
+	TArray<FAINoiseEvent>* Events = World ? PDNoiseTests::GetNoiseEvents(*World) : nullptr;
+	if (!TestNotNull(TEXT("행동한 캐릭터를 만든다."), Source) || !TestNotNull(TEXT("엔진 청각 큐가 있다."), Events))
+	{
+		PDTestWorldUtils::DestroyTestWorld(World);
+		return false;
+	}
+	UPDReportNoiseFragment* Noise = NewObject<UPDReportNoiseFragment>();
+	Noise->NoiseTag = TEXT("Test.ActionNoise");
+	Noise->Loudness = 1.25f;
+	Noise->MaxRange = 1450.0f;
+	FPDActionExecutionContext Context;
+	Context.SourceActor = Source;
+	Context.SourceAbilitySystem = Source->GetAbilitySystemComponent();
+	TestTrue(TEXT("탄창과 Ability 인스턴스가 없어도 일반 Action 문맥으로 보고한다."), Noise->Execute(Context));
+	if (TestEqual(TEXT("한 번 호출하면 이벤트 하나다."), Events->Num(), 1))
+	{
+		TestTrue(TEXT("소스 위치에서 발생한다."), Events->Last().NoiseLocation.Equals(Source->GetActorLocation()));
+		TestTrue(TEXT("발생자는 행동한 캐릭터다."), Events->Last().Instigator == Source);
+		TestEqual(TEXT("크기를 전달한다."), Events->Last().Loudness, 1.25f);
+		TestEqual(TEXT("거리를 전달한다."), Events->Last().MaxRange, 1450.0f);
+		TestEqual(TEXT("구분 태그를 전달한다."), Events->Last().Tag, FName(TEXT("Test.ActionNoise")));
+	}
+	for (const EPDActionExecutionScope Scope : { EPDActionExecutionScope::Predicting, EPDActionExecutionScope::PresentationOnly })
+	{
+		Context.ExecutionScope = Scope;
+		TestFalse(TEXT("예측·연출 실행은 소음 Fragment를 선택하지 않는다."), Context.AllowsFragment(*Noise));
+		TestFalse(TEXT("직접 호출해도 예측·연출에서 보고하지 않는다."), Noise->Execute(Context));
+	}
+	TestEqual(TEXT("예측·연출로 이벤트가 늘지 않는다."), Events->Num(), 1);
+	Context.ExecutionScope = EPDActionExecutionScope::ResultsOnly;
+
+	AActor* Tool = World->SpawnActor<AActor>();
+	if (!TestNotNull(TEXT("소음 위치를 제공할 원본 액터를 만든다."), Tool))
+	{
+		PDTestWorldUtils::DestroyTestWorld(World);
+		return false;
+	}
+	UStaticMeshComponent* Mesh = NewObject<UStaticMeshComponent>(Tool);
+	Mesh->SetMobility(EComponentMobility::Movable);
+	Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	UStaticMesh* Asset = NewObject<UStaticMesh>(Tool);
+	UStaticMeshSocket* Socket = NewObject<UStaticMeshSocket>(Asset);
+	Socket->SocketName = TEXT("Emitter");
+	Socket->RelativeLocation = FVector(20, -5, 7);
+	Asset->Sockets.Add(Socket);
+	Tool->SetRootComponent(Mesh);
+	Tool->AddInstanceComponent(Mesh);
+	Mesh->SetStaticMesh(Asset);
+	Mesh->RegisterComponent();
+	Tool->SetActorLocation(FVector(200, 300, 400));
+	Context.EffectSourceObject = Mesh;
+	Noise->LocationMode = EPDNoiseLocationMode::SourceObject;
+	Noise->SocketName = TEXT("Emitter");
+	TestTrue(TEXT("원본 컴포넌트 소유 액터의 소켓에서 보고한다."), Noise->Execute(Context));
+	if (TestEqual(TEXT("소켓 소음은 하나다."), Events->Num(), 2))
+	{
+		TestTrue(TEXT("원점 대신 소켓의 월드 위치를 사용한다."), Events->Last().NoiseLocation.Equals(FVector(220, 295, 407)));
+		TestTrue(TEXT("위치가 달라도 발생자는 소스 캐릭터다."), Events->Last().Instigator == Source);
+	}
+	Noise->SocketName = TEXT("MissingSocket");
+	TestFalse(TEXT("없는 소켓에서 잘못된 위치로 보고하지 않는다."), Noise->Execute(Context));
+	Noise->SocketName = NAME_None;
+	Noise->LocationMode = EPDNoiseLocationMode::Actor;
+	Noise->ApplicationScope = EPDActionScope::Target;
+	Context.TargetActor = Tool;
+	TestTrue(TEXT("대상 액터 위치에서도 보고한다."), Noise->Execute(Context));
+	TestTrue(TEXT("대상 위치를 전달한다."), Events->Last().NoiseLocation.Equals(Tool->GetActorLocation()));
+	Noise->LocationMode = EPDNoiseLocationMode::HitLocation;
+	TestFalse(TEXT("명중 결과가 없으면 보고하지 않는다."), Noise->Execute(Context));
+	Context.bHasHitResult = true;
+	Context.HitResult.ImpactPoint = FVector(70, 90, 110);
+	TestTrue(TEXT("실제 명중 위치에서 보고한다."), Noise->Execute(Context));
+	TestTrue(TEXT("명중 위치를 전달한다."), Events->Last().NoiseLocation.Equals(FVector(70, 90, 110)));
+	TestEqual(TEXT("성공한 네 호출만 엔진에 전달했다."), Events->Num(), 4);
+	PDTestWorldUtils::DestroyTestWorld(World);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDNoiseFragmentFireUsageTest,
+	"PADO.Item.Weapon.FireAction.NoiseFragmentUsage",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDNoiseFragmentFireUsageTest::RunTest(const FString& Parameters)
+{
+	using namespace PDFireActionTests;
+	FFireRig Rig;
+	if (!TestTrue(TEXT("소음 Fragment를 비용 뒤에 조립한 무기를 만든다."), Rig.SetUp([](UObject* Outer)
+		{
+			UPDItemDefinition* Weapon = MakeFireItemDefinition(Outer, 2, EPDFireMode::SemiAutomatic, 0.2f);
+			UPDReportNoiseFragment* Noise = NewObject<UPDReportNoiseFragment>(Weapon->UseAction);
+			Noise->NoiseTag = TEXT("Gunshot");
+			Weapon->UseAction->ActionHooks[0].Fragments.Add(Noise);
+			return Weapon;
+		})))
+	{
+		Rig.TearDown();
+		return false;
+	}
+	TArray<FAINoiseEvent>* Events = PDNoiseTests::GetNoiseEvents(*Rig.World);
+	UPDGA_FireAction* Fire = Rig.FindFireAction();
+	if (TestNotNull(TEXT("엔진 청각 큐가 있다."), Events) && TestNotNull(TEXT("활성 사격 Action이 있다."), Fire))
+	{
+		Fire->ProcessShotBatch(Rig.MakeBatch(1, 1, nullptr));
+		TestEqual(TEXT("빗나간 발도 소음을 하나 낸다."), Events->Num(), 1);
+		TestEqual(TEXT("실제 발사 비용을 소비한다."), Rig.Magazine->GetCurrentMagazineAmmo(), 1);
+		FPDFireShotBatchStruct WallShot = Rig.MakeBatch(2, 1, nullptr);
+		WallShot.Shots[0].bHasShotResult = true;
+		WallShot.Shots[0].bBlockingHit = true;
+		Fire->ProcessShotBatch(WallShot);
+		TestEqual(TEXT("벽에 맞은 발도 소음을 낸다."), Events->Num(), 2);
+		TestEqual(TEXT("마지막 탄을 소비했다."), Rig.Magazine->GetCurrentMagazineAmmo(), 0);
+		AddExpectedMessagePlain(TEXT("탄창이 비어 있습니다."), ELogVerbosity::Warning,
+			EAutomationExpectedMessageFlags::Contains, 1);
+		Fire->ProcessShotBatch(Rig.MakeBatch(3, 1, nullptr));
+		TestEqual(TEXT("탄약이 없어 비용이 거절된 발은 소음을 내지 않는다."), Events->Num(), 2);
+		TestEqual(TEXT("탄약 부족으로 음수가 되지 않는다."), Rig.Magazine->GetCurrentMagazineAmmo(), 0);
+	}
+	Rig.TearDown();
 	return true;
 }
 

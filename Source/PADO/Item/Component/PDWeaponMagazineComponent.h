@@ -67,6 +67,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "PD|Item|Weapon")
 	FGameplayTag GetLoadedAmmoItemId() const { return LoadedAmmoItemId; }
 
+	/** 현재 장전 탄종의 피해 배율이다. 탄종을 쓰지 않는 기존 무기는 1배다. */
+	UFUNCTION(BlueprintPure, Category = "PD|Item|Weapon")
+	float GetLoadedAmmoDamageMultiplier() const;
+
 	/**
 	 * 복제된 상태만으로 판정한다. 서버와 소유 클라이언트가 같은 함수를 본다.
 	 *

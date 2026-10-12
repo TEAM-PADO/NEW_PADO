@@ -150,7 +150,8 @@ private:
 		FString* OutError = nullptr) const;
 
 	FGameplayEffectSpecHandle MakeEffectSpec(
-		const FPDGameplayEffectRecipeStruct& Recipe) const;
+		const FPDGameplayEffectRecipeStruct& Recipe,
+		float DamageMultiplier) const;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UPDAbilityDefinition> ActiveDefinition;

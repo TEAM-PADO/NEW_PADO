@@ -21,6 +21,7 @@ enum class EPDAimTraceOrigin : uint8
  * 찾고, 2단계는 시작점(총구 등)에서 그 조준점을 향해 쏜다. 두 단계 모두 ShotTraceChannel을
  * 쓴다. 기본 Weapon 채널은 캐릭터 캡슐을 지나고 메시의 물리 몸체에서 멈추므로,
  * 팔다리에 맞으면 명중이고 캡슐 안이라도 몸이 없는 곳은 빗나간다.
+ * 탄 퍼짐은 1단계 방향에 발마다 한 번 적용하며, 그 결과를 판정과 연출이 함께 쓴다.
  */
 UCLASS(meta = (DisplayName = "Aim Line Trace Targeting"))
 class PADO_API UPDAimLineTraceTargeting : public UPDInstantActionTargeting
@@ -36,6 +37,10 @@ public:
 	virtual void GatherTargets(
 		const FPDActionTargetingContext& Context,
 		FPDActionTargetingResult& OutResult) const override;
+
+	/** 현재 조준 단계와 수평 이동 속도로 계산한 퍼짐 원뿔의 반각(도)이다. */
+	UFUNCTION(BlueprintPure, Category = "Trace|Spread")
+	float GetSpreadHalfAngleDegrees(const AActor* SourceActor) const;
 
 	/** 아래 맵에 없는 조준 단계는 이 값을 쓴다. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Trace")
@@ -65,6 +70,26 @@ public:
 		Category = "Trace",
 		meta = (ClampMin = "1.0", Units = "cm"))
 	float TraceDistance = 10000.0f;
+
+	/** 견착 사격의 최대 편차다. 조준 단계가 없는 사수도 이 값을 쓴다. 0이면 퍼짐이 없다. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Trace|Spread",
+		meta = (ClampMin = "0.0", ClampMax = "89.0", Units = "deg"))
+	float ShoulderedSpreadHalfAngle = 1.5f;
+
+	/** 조준 사격의 최대 편차다. 0이면 이동 중에도 조준 사격의 퍼짐이 없다. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Trace|Spread",
+		meta = (ClampMin = "0.0", ClampMax = "89.0", Units = "deg"))
+	float AimingSpreadHalfAngle = 0.35f;
+
+	/** 수평 속도가 아래 기준을 넘으면 현재 조준 단계의 퍼짐에 곱한다. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Trace|Spread",
+		meta = (ClampMin = "1.0"))
+	float MovingSpreadMultiplier = 2.0f;
+
+	/** 입력 여부가 아닌 실제 수평 이동 속도로 판단한다. 수직 낙하 속도는 제외한다. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Trace|Spread",
+		meta = (ClampMin = "0.0", Units = "cm/s"))
+	float MovementSpeedThreshold = 10.0f;
 
 	/**
 	 * 탄이 부딪히는 채널이다. 조준점 판정과 발사 판정이 함께 쓴다.
@@ -106,7 +131,7 @@ private:
 		const FPDActionTargetingContext& Context) const;
 
 	/**
-	 * 화면 중앙이 가리키는 지점이다. 2단계 판정의 목표점이 된다.
+	 * 화면 중앙 방향에 퍼짐을 적용한 지점이다. 2단계 판정의 목표점이 된다.
 	 * OutViewStart는 시선 위에서 사수의 몸과 같은 깊이로 앞당긴 지점이다.
 	 */
 	bool ResolveAimPoint(

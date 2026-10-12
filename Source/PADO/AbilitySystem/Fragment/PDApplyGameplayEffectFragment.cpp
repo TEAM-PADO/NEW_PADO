@@ -6,6 +6,7 @@
 #include "PADO/AbilitySystem/Ability/PDGA_Base.h"
 #include "PADO/AbilitySystem/Fragment/PDActionExecutionContext.h"
 #include "PADO/AbilitySystem/Struct/PDSetByCallerValueStruct.h"
+#include "PADO/AbilitySystem/Tag/PDAbilityGameplayTags.h"
 
 bool UPDApplyGameplayEffectFragment::Validate(FString& OutError) const
 {
@@ -110,7 +111,8 @@ bool UPDApplyGameplayEffectFragment::PrepareDeferredExecution(
 	{
 		DeferredEffectSpec.Data->SetSetByCallerMagnitude(
 			Value.DataTag,
-			Value.Magnitude);
+			Value.DataTag == TAG_PD_Data_Damage
+				? Value.Magnitude * Context.DamageMultiplier : Value.Magnitude);
 	}
 
 	OutError.Reset();

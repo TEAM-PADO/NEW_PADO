@@ -6,20 +6,49 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/SphereComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Engine/World.h"
+#include "GameFramework/Pawn.h"
+#include "Math/RotationMatrix.h"
 #include "Misc/DataValidation.h"
 #include "Net/UnrealNetwork.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySourceComponent.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "PADO/Character/PDCharacterBase.h"
-#include "PADO/Core/PDCollisionChannels.h"
+#include "PADO/Interaction/Component/PDInteractionComponent.h"
 #include "PADO/Inventory/PDInventoryCommandComponent.h"
 #include "PADO/Inventory/PDInventoryComponent.h"
+#include "PADO/Inventory/PDItemExchangePolicy.h"
 #include "PADO/Item/Component/PDHeldItemComponent.h"
 #include "PADO/Item/Definition/PDItemDefinition.h"
 #include "PADO/Item/Component/PDWeaponMagazineComponent.h"
 #include "PADO/Item/Trait/PDItemMagazineTrait.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogPDWorldItem, Log, All);
+
+namespace PDWorldItem
+{
+	constexpr float GroundTraceUp = 50.0f;
+	constexpr float GroundTraceDown = 10000.0f;
+	constexpr float GroundClearance = 1.0f;
+
+	/** 메시 원점·회전·스케일과 무관하게 지면 쪽으로 가장 낮은 모서리를 구한다. */
+	double GetMeshBottomOffset(const UMeshComponent& Mesh, const FVector& Origin, const FVector& Up)
+	{
+		const FBoxSphereBounds LocalBounds = Mesh.CalcBounds(FTransform::Identity);
+		const FTransform MeshTransform = Mesh.GetComponentTransform();
+		double Bottom = TNumericLimits<double>::Max();
+		for (int32 Corner = 0; Corner < 8; ++Corner)
+		{
+			const FVector LocalCorner = LocalBounds.Origin + LocalBounds.BoxExtent * FVector(
+				(Corner & 1) ? 1.0 : -1.0,
+				(Corner & 2) ? 1.0 : -1.0,
+				(Corner & 4) ? 1.0 : -1.0);
+			Bottom = FMath::Min(Bottom, FVector::DotProduct(
+				MeshTransform.TransformPosition(LocalCorner) - Origin, Up));
+		}
+		return Bottom;
+	}
+}
 
 APDWorldItemActor::APDWorldItemActor()
 {
@@ -29,8 +58,12 @@ APDWorldItemActor::APDWorldItemActor()
 	ItemCollision = CreateDefaultSubobject<USphereComponent>(TEXT("ItemCollision"));
 	SetRootComponent(ItemCollision);
 	ItemCollision->InitSphereRadius(20.0f);
-	ItemCollision->SetCollisionProfileName(TEXT("PhysicsActor"));
-	ItemCollision->SetGenerateOverlapEvents(true);
+	ItemCollision->SetCollisionObjectType(ECC_WorldDynamic);
+	ItemCollision->SetCollisionResponseToAllChannels(ECR_Ignore);
+	ItemCollision->SetCollisionResponseToChannel(ECC_Visibility, ECR_Overlap);
+	ItemCollision->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+	ItemCollision->SetGenerateOverlapEvents(false);
+	ItemCollision->SetEnableGravity(false);
 	ItemCollision->SetSimulatePhysics(false);
 
 	StaticItemMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("StaticItemMesh"));
@@ -100,6 +133,7 @@ void APDWorldItemActor::BeginPlay()
 		RecordLoadedAmmo();
 	}
 	ApplyStatePresentation();
+	PlaceOnGround();
 }
 
 void APDWorldItemActor::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -149,6 +183,7 @@ bool APDWorldItemActor::InitializeItem(UPDItemDefinition* NewDefinition)
 	EnsureItemInstance();
 	RecordLoadedAmmo();
 	ApplyStatePresentation();
+	PlaceOnGround();
 	ForceNetUpdate();
 	return true;
 }
@@ -195,6 +230,7 @@ APDWorldItemActor* APDWorldItemActor::SpawnFromInstance(
 		Item->Destroy();
 		return nullptr;
 	}
+	Item->PlaceOnGround();
 	return Item;
 }
 
@@ -258,7 +294,7 @@ bool APDWorldItemActor::EnterHeldState(
 
 bool APDWorldItemActor::ExitHeldState(
 	const FTransform& DropTransform,
-	const FVector& DropImpulse,
+	const FVector& /*DropImpulse*/,
 	bool bLeavingWorld)
 {
 	if (!HasAuthority() || RuntimeState.State != EPDWorldItemState::Held)
@@ -275,6 +311,7 @@ bool APDWorldItemActor::ExitHeldState(
 			*GetName());
 	}
 
+	AActor* PreviousHolder = RuntimeState.Holder;
 	DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
 	SetOwner(nullptr);
 	RuntimeState.Holder = nullptr;
@@ -284,6 +321,10 @@ bool APDWorldItemActor::ExitHeldState(
 	SetActorTransform(DropTransform, false, nullptr, ETeleportType::TeleportPhysics);
 	RecordLoadedAmmo();
 	ApplyStatePresentation();
+	if (!bLeavingWorld)
+	{
+		PlaceOnGround(PreviousHolder);
+	}
 
 	// 장착 무기였으면 인벤토리에 알린다. 바닥에 놓였으면 장착칸에서 빠지고(무기는 이제
 	// 바닥에 있다), 액터가 없어지는 것이면(장착칸으로 넣기 등) 장전 탄만 남긴다.
@@ -298,11 +339,6 @@ bool APDWorldItemActor::ExitHeldState(
 	{
 		QuickslotInventory = nullptr;
 		Inventory->HandleQuickslotItemLeftHand(ItemInstance.ItemId);
-	}
-
-	if (!DropImpulse.IsNearlyZero() && ItemCollision->IsSimulatingPhysics())
-	{
-		ItemCollision->AddImpulse(DropImpulse, NAME_None, true);
 	}
 
 	ForceNetUpdate();
@@ -334,7 +370,15 @@ bool APDWorldItemActor::CanInteract_Implementation(
 	const UPDHeldItemComponent* HeldItems = Context.Instigator
 		? Context.Instigator->GetHeldItemComponent()
 		: nullptr;
-	if (!HeldItems || !CanBePickedUp() || HeldItems->AreHandsBlocked())
+	if (!HeldItems || !CanBePickedUp() || HeldItems->AreHandsBlocked() ||
+		!PDItemExchangePolicy::CanExchangeItems(Context.Instigator))
+	{
+		return false;
+	}
+
+	// 후보 표시와 근접 검색, 서버 확정 및 직접 상호작용 모두 같은 접근 검사를 거친다.
+	const UPDInteractionComponent* Interaction = Context.Instigator->GetInteractionComponent();
+	if (!Interaction || !Interaction->CanReachTarget(this))
 	{
 		return false;
 	}
@@ -628,6 +672,12 @@ void APDWorldItemActor::HandleMagazineChanged(int32 CurrentMagazineAmmo, int32 M
 
 void APDWorldItemActor::AlignGripToAttachmentSocket()
 {
+	// 바닥용 회전·높이 보정을 손에 들 때는 지운다. Grip도 원래 저작한 변환으로 맞춘다.
+	if (ItemDefinition)
+	{
+		StaticItemMesh->SetRelativeTransform(ItemDefinition->Presentation.MeshRelativeTransform);
+		SkeletalItemMesh->SetRelativeTransform(ItemDefinition->Presentation.MeshRelativeTransform);
+	}
 	UMeshComponent* Mesh = GetItemMesh();
 	const FName GripSocket = ItemDefinition
 		? ItemDefinition->Presentation.GripSocketName
@@ -704,27 +754,89 @@ void APDWorldItemActor::RefreshReplicatedAttachment()
 
 void APDWorldItemActor::ApplyStatePresentation()
 {
+	ItemCollision->SetSimulatePhysics(false);
+	ItemCollision->SetEnableGravity(false);
+	StaticItemMesh->SetSimulatePhysics(false);
+	SkeletalItemMesh->SetSimulatePhysics(false);
+	StaticItemMesh->SetEnableGravity(false);
+	SkeletalItemMesh->SetEnableGravity(false);
+	StaticItemMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	SkeletalItemMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+
 	if (!bDefinitionValid || !ItemDefinition)
 	{
-		ItemCollision->SetSimulatePhysics(false);
 		ItemCollision->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		return;
 	}
 
 	if (RuntimeState.State == EPDWorldItemState::Held)
 	{
-		ItemCollision->SetSimulatePhysics(false);
 		ItemCollision->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		return;
 	}
 
-	ItemCollision->SetCollisionProfileName(
-		ItemDefinition->Presentation.WorldCollisionProfile);
-	// 바닥에 놓인 아이템은 탄을 막지 않는다. 발밑의 총이 사격을 가로막지 않게 한다.
-	ItemCollision->SetCollisionResponseToChannel(PDCollisionChannel::Weapon, ECR_Ignore);
-	ItemCollision->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
-	ItemCollision->SetSimulatePhysics(
-		ItemDefinition->Presentation.bSimulatePhysicsInWorld);
+	// 플레이어·탄·카메라는 통과하고, 상호작용 탐색(Visibility)만 받는다.
+	ItemCollision->SetCollisionObjectType(ECC_WorldDynamic);
+	ItemCollision->SetCollisionResponseToAllChannels(ECR_Ignore);
+	ItemCollision->SetCollisionResponseToChannel(ECC_Visibility, ECR_Overlap);
+	ItemCollision->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+	ItemCollision->SetGenerateOverlapEvents(false);
+
+	const FPDItemPresentationStruct& Presentation = ItemDefinition->Presentation;
+	FTransform WorldMeshTransform = Presentation.MeshRelativeTransform;
+	WorldMeshTransform.SetRotation(
+		(Presentation.WorldRotationOffset.Quaternion() * WorldMeshTransform.GetRotation()).GetNormalized());
+	StaticItemMesh->SetRelativeTransform(WorldMeshTransform);
+	SkeletalItemMesh->SetRelativeTransform(WorldMeshTransform);
+	if (UMeshComponent* Mesh = GetItemMesh())
+	{
+		// 충돌 구는 지면 위에 남겨 줍기가 가능하게 하고, 보이는 메시의 아래쪽만 지면에 맞춘다.
+		const FVector Up = GetActorUpVector();
+		const double Bottom = PDWorldItem::GetMeshBottomOffset(*Mesh, GetActorLocation(), Up);
+		Mesh->AddWorldOffset(Up * (-ItemCollision->GetScaledSphereRadius() + PDWorldItem::GroundClearance - Bottom));
+	}
+}
+
+void APDWorldItemActor::PlaceOnGround(const AActor* IgnoredActor)
+{
+	UWorld* World = GetWorld();
+	if (!HasAuthority() || !World || !bDefinitionValid || RuntimeState.State != EPDWorldItemState::World)
+	{
+		return;
+	}
+
+	FCollisionObjectQueryParams Objects;
+	Objects.AddObjectTypesToQuery(ECC_WorldStatic);
+	Objects.AddObjectTypesToQuery(ECC_WorldDynamic);
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(PDItemGround), true, this);
+	Params.AddIgnoredActor(IgnoredActor);
+	const FVector Origin = GetActorLocation();
+	TArray<FHitResult> Hits;
+	World->LineTraceMultiByObjectType(Hits,
+		Origin + FVector::UpVector * PDWorldItem::GroundTraceUp,
+		Origin - FVector::UpVector * PDWorldItem::GroundTraceDown, Objects, Params);
+	for (const FHitResult& Hit : Hits)
+	{
+		const UPrimitiveComponent* Surface = Hit.GetComponent();
+		// 다른 아이템·몸·트리거 위에는 놓지 않는다. 위를 향한 실제 지형 표면만 쓴다.
+		if (!Surface || Hit.bStartPenetrating || Hit.ImpactNormal.Z < 0.25f ||
+			Surface->GetCollisionResponseToChannel(ECC_Visibility) != ECR_Block ||
+			Cast<APDWorldItemActor>(Hit.GetActor()) || Cast<APawn>(Hit.GetActor()))
+		{
+			continue;
+		}
+		const FQuat Rotation = FRotationMatrix::MakeFromZX(Hit.ImpactNormal, GetActorForwardVector()).ToQuat();
+		SetActorLocationAndRotation(
+			Hit.ImpactPoint + Hit.ImpactNormal * ItemCollision->GetScaledSphereRadius(),
+			Rotation, false, nullptr, ETeleportType::TeleportPhysics);
+		ApplyStatePresentation();
+		break;
+	}
+
+	// 클라이언트가 자기 월드에서 다시 탐색하지 않고 서버의 확정된 배치를 그대로 받는다.
+	RuntimeState.DropLocation = GetActorLocation();
+	RuntimeState.DropRotation = GetActorRotation();
+	ForceNetUpdate();
 }
 
 void APDWorldItemActor::OnRep_RuntimeState()
