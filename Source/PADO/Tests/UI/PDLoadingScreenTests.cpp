@@ -38,6 +38,16 @@ bool FPDLoadingScreenDestinationTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Unknown map uses the default text"), KeyOf(TEXT("/Game/Unknown/L_Somewhere")), FString(TEXT("Loading.Default")));
 	TestEqual(TEXT("Empty map uses the default text"), KeyOf(FString()), FString(TEXT("Loading.Default")));
 
+	// 방 참가는 맵 이름 없는 서버 주소로 이동하므로 처음부터 정거장 문구를 쓴다.
+	const FString StationPath = UPDLoadingScreenSubsystem::StationMapName();
+	TestEqual(TEXT("Steam address joins the station"), UPDLoadingScreenSubsystem::DestinationFromTravelURL(TEXT("steam.76561198000000000:7777?PDPassword=Ab12")), StationPath);
+	TestEqual(TEXT("IP address joins the station"), UPDLoadingScreenSubsystem::DestinationFromTravelURL(TEXT("127.0.0.1:7777")), StationPath);
+	if (!Flow->PersonalBaseMap.IsNull())
+	{
+		const FString Base = Flow->PersonalBaseMap.ToSoftObjectPath().GetLongPackageName();
+		TestEqual(TEXT("Local map travel keeps its map"), UPDLoadingScreenSubsystem::DestinationFromTravelURL(Base + TEXT("?listen")), Base);
+	}
+
 	// 게임을 처음 켤 때는 메인 메뉴로 가더라도 "돌아가는 중"이 아니라 시작 문구를 쓴다.
 	TestEqual(TEXT("Startup load uses the startup text"),
 		FString(UPDLoadingScreenSubsystem::TextKey(true, TEXT("/Game/PADO/Levels/L_MainMenu"))), FString(TEXT("Loading.Startup")));

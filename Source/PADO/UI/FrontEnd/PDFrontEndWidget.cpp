@@ -82,8 +82,6 @@ void UPDFrontEndWidget::NativeConstruct()
 	}
 	Page = RootPage;
 	Render();
-	// 이어하기 버튼은 저장 데이터가 있을 때만 누를 수 있어 메인 메뉴를 열 때 슬롯을 확인한다.
-	if (RootPage == TEXT("Main")) Query(EPDFrontEndOperation::QuerySlots);
 }
 
 void UPDFrontEndWidget::NativeDestruct()
@@ -163,13 +161,12 @@ void UPDFrontEndWidget::Render()
 		auto* Main=WidgetTree->ConstructWidget<UVerticalBox>();MainSize->AddChild(Main);
 		AddText(Main,FrontEndText(TEXT("Title.Brand")),true);
 		AddButton(Main,FrontEndText(TEXT("Menu.Start")),[this]{ShowStartGame();});
-		AddButton(Main,FrontEndText(TEXT("Menu.Continue")),[this]{ShowContinueGame();},ViewModel && ViewModel->HasSavedSlot());
 		AddButton(Main,FrontEndText(TEXT("Menu.Options")),[this]{OpenSettings();});
 		AddButton(Main,FrontEndText(TEXT("Menu.Quit")),[this]{UKismetSystemLibrary::QuitGame(this,GetOwningPlayer(),EQuitPreference::Quit,false);});
 	}
-	else if (Page == TEXT("Start") || Page == TEXT("Continue"))
+	else if (Page == TEXT("Start"))
 	{
-		RenderSlots(Page == TEXT("Continue"));
+		RenderSlots();
 	}
 	else
 	{
@@ -187,9 +184,9 @@ void UPDFrontEndWidget::Query(EPDFrontEndOperation Operation)
 {
 	if (ViewModel) {FPDFrontEndRequest Request;Request.Operation=Operation;ViewModel->Request(Request);}
 }
-void UPDFrontEndWidget::RenderSlots(bool bContinue)
+void UPDFrontEndWidget::RenderSlots()
 {
-	AddText(Content,FrontEndText(bContinue?TEXT("Menu.Continue"):TEXT("Menu.Start")),true);
+	AddText(Content,FrontEndText(TEXT("Menu.Start")),true);
 	auto* Columns = WidgetTree->ConstructWidget<UHorizontalBox>(); Content->AddChildToVerticalBox(Columns);
 	auto* SlotsColumn = WidgetTree->ConstructWidget<UVerticalBox>(); auto* Details = WidgetTree->ConstructWidget<UVerticalBox>();
 	Columns->AddChildToHorizontalBox(SlotsColumn)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
@@ -201,8 +198,7 @@ void UPDFrontEndWidget::RenderSlots(bool bContinue)
 		const auto* Entry = ViewModel ? ViewModel->Slots.FindByPredicate([Index](const auto& Slot){return Slot.SlotIndex==Index;}) : nullptr;
 		const bool bOccupied = Entry && Entry->bOccupied;
 		const auto Label = FText::Format(FrontEndText(TEXT("Slots.Format")),Index+1,bKnown ? (bOccupied ? Entry->DisplayName : FrontEndText(TEXT("Slots.Empty"))) : FrontEndText(TEXT("Slots.Unknown")));
-		// 이어하기에서는 저장된 슬롯만 고를 수 있다.
-		auto* Button = AddButton(SlotsColumn,Label,[this,Index]{SelectedSlot=Index;Render();},bKnown && (!bContinue || bOccupied));
+		auto* Button = AddButton(SlotsColumn,Label,[this,Index]{SelectedSlot=Index;Render();},bKnown);
 		if (Button) {Button->SetIsSelectable(true);Button->SetIsSelected(SelectedSlot==Index,false);}
 	}
 	if (!bKnown) return;
@@ -212,20 +208,13 @@ void UPDFrontEndWidget::RenderSlots(bool bContinue)
 		AddText(Details,FText::Format(FrontEndText(TEXT("Slots.Format")),SelectedSlot+1,Selected->DisplayName),true);
 		// 시작이 왼쪽 위, 삭제는 아래에 둔다. 삭제는 코어 기능이 생길 때까지 누를 수 없다.
 		AddButton(Details,FrontEndText(TEXT("Slots.Start")),[this]{Submit(EPDFrontEndOperation::LoadSlot);});
-		if (!bContinue)
-		{
-			AddButton(Details,FrontEndText(TEXT("Slots.Delete")),[this]{ConfirmDelete();},false);
-			AddText(Details,FrontEndText(TEXT("Slots.DeletePending")));
-		}
-	}
-	else if (!bContinue)
-	{
-		AddText(Details,FText::Format(FrontEndText(TEXT("Slots.Format")),SelectedSlot+1,FrontEndText(TEXT("Slots.Empty"))),true);
-		AddButton(Details,FrontEndText(TEXT("Slots.Create")),[this]{Submit(EPDFrontEndOperation::CreateSlot);});
+		AddButton(Details,FrontEndText(TEXT("Slots.Delete")),[this]{ConfirmDelete();},false);
+		AddText(Details,FrontEndText(TEXT("Slots.DeletePending")));
 	}
 	else
 	{
-		AddText(Details,FrontEndText(TEXT("Slots.SelectSaved")));
+		AddText(Details,FText::Format(FrontEndText(TEXT("Slots.Format")),SelectedSlot+1,FrontEndText(TEXT("Slots.Empty"))),true);
+		AddButton(Details,FrontEndText(TEXT("Slots.Create")),[this]{Submit(EPDFrontEndOperation::CreateSlot);});
 	}
 }
 
@@ -284,12 +273,6 @@ void UPDFrontEndWidget::Close()
 
 void UPDFrontEndWidget::ShowMainMenu() {if(Password)Password->SetText(FText::GetEmpty());DraftPassword.Reset();Page=RootPage;if(ViewModel)ViewModel->CancelPendingJoin();Render();}
 void UPDFrontEndWidget::ShowStartGame() {Page=TEXT("Start");Render();Query(EPDFrontEndOperation::QuerySlots);}
-void UPDFrontEndWidget::ShowContinueGame()
-{
-	// 이어하기는 저장된 첫 슬롯을 미리 고른다.
-	if (ViewModel) if (const auto* Saved = ViewModel->Slots.FindByPredicate([](const auto& Slot){return Slot.bOccupied;})) SelectedSlot = Saved->SlotIndex;
-	Page=TEXT("Continue");Render();Query(EPDFrontEndOperation::QuerySlots);
-}
 void UPDFrontEndWidget::ShowJoinGame() {Page=TEXT("Join");Render();Query(EPDFrontEndOperation::QuerySessions);}
 bool UPDFrontEndWidget::NativeOnHandleBackAction()
 {

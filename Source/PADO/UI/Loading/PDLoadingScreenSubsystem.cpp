@@ -171,6 +171,19 @@ const TCHAR* UPDLoadingScreenSubsystem::DestinationKey(const FString& MapName, b
 	return TEXT("Loading.Default");
 }
 
+FString UPDLoadingScreenSubsystem::StationMapName()
+{
+	const TSoftObjectPtr<UWorld>& Station = GetDefault<UPDGameFlowSettings>()->StationMap;
+	return Station.IsNull() ? FString() : Station.ToSoftObjectPath().GetLongPackageName();
+}
+
+FString UPDLoadingScreenSubsystem::DestinationFromTravelURL(const FString& TravelURL)
+{
+	// 서버 주소로 가는 이동은 방 참가다. 주소에는 맵이 없어 엔진이 기본 맵을 채우므로 정거장으로 본다.
+	const FURL URL(nullptr, *TravelURL, TRAVEL_Absolute);
+	return URL.Host.IsEmpty() ? URL.Map : StationMapName();
+}
+
 const TCHAR* UPDLoadingScreenSubsystem::TextKey(bool bStartup, const FString& MapName, bool bReturningToStation)
 {
 	return bStartup ? TEXT("Loading.Startup") : DestinationKey(MapName, bReturningToStation);
@@ -242,13 +255,13 @@ bool UPDLoadingScreenSubsystem::IsLoading(FString& OutMapName) const
 	}
 	if (!Context->TravelURL.IsEmpty())
 	{
-		OutMapName = FURL(nullptr, *Context->TravelURL, TRAVEL_Absolute).Map;
+		OutMapName = DestinationFromTravelURL(Context->TravelURL);
 		return true;
 	}
 	if (Context->PendingNetGame)
 	{
-		// 서버에 접속하는 중이다(방 참가).
-		OutMapName = Context->PendingNetGame->URL.Map;
+		// 방장 서버에 접속하는 중이다(방 참가). 서버 주소에는 맵 이름이 없으므로 도착지인 정거장으로 본다.
+		OutMapName = StationMapName();
 		return true;
 	}
 	UWorld* World = Context->World();
