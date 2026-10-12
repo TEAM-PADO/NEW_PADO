@@ -12,6 +12,8 @@
 #include "Engine/LocalPlayer.h"
 #include "UI/Common/PDUITheme.h"
 #include "UI/PDUISubsystem.h"
+#include "UI/PDUISettings.h"
+#include "UI/Raid/PDRaidHUDWidget.h"
 #include "UI/Station/PDStationWidgetHelpers.h"
 #include "UI/Station/ViewModel/PDStationViewModel.h"
 
@@ -28,6 +30,16 @@ TSharedRef<SWidget> UPDStationHUDWidget::RebuildWidget()
 		const UPDUITheme& Theme = *UPDUITheme::Resolve(this);
 		UOverlay* Root = WidgetTree->ConstructWidget<UOverlay>();
 		WidgetTree->RootWidget = Root;
+
+		// HUD 레이어는 한 화면만 표시하므로 공통 전투 HUD를 정거장 화면 안에 합성한다.
+		TSubclassOf<UPDRaidHUDWidget> CommonHUDClass = GetDefault<UPDUISettings>()->RaidHUDClass.LoadSynchronous();
+		if (!CommonHUDClass) CommonHUDClass = UPDRaidHUDWidget::StaticClass();
+		if (UPDRaidHUDWidget* CommonHUD = CreateWidget<UPDRaidHUDWidget>(GetOwningPlayer(), CommonHUDClass))
+		{
+			UOverlaySlot* CommonSlot = Root->AddChildToOverlay(CommonHUD);
+			CommonSlot->SetHorizontalAlignment(HAlign_Fill);
+			CommonSlot->SetVerticalAlignment(VAlign_Fill);
+		}
 
 		// 왼쪽 위 파티 패널
 		USizeBox* PanelSize = WidgetTree->ConstructWidget<USizeBox>();

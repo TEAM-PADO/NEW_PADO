@@ -30,6 +30,8 @@ void UPDConfirmDialogWidget::Setup(FPDConfirmDialogArgs InArgs)
 	Text_Body->SetText(Args.Body);
 	Button_Confirm->SetButtonText(Args.ConfirmText);
 	Button_Cancel->SetButtonText(Args.CancelText);
+	// 안내만 하는 창은 닫기 버튼 하나만 둔다. Esc는 그대로 취소로 닫는다.
+	Button_Cancel->SetVisibility(Args.CancelText.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::Visible);
 
 	if (Text_Countdown)
 	{
@@ -81,7 +83,7 @@ bool UPDConfirmDialogWidget::NativeOnHandleBackAction()
 
 UWidget* UPDConfirmDialogWidget::NativeGetDesiredFocusTarget() const
 {
-	return Button_Cancel;
+	return Args.CancelText.IsEmpty() ? Button_Confirm : Button_Cancel;
 }
 
 void UPDConfirmDialogWidget::HandleConfirmClicked()

@@ -18,6 +18,7 @@ class UPDKeyCaptureWidget;
 class UPDSettingKeyBindingViewModel;
 class UPDSettingsPanelWidget;
 class UPDSettingsViewModel;
+class UPDStationViewModel;
 class UPDTabListWidget;
 class UHorizontalBox;
 
@@ -80,6 +81,8 @@ private:
 	void CloseScreen();
 	void RefreshGameMenu();
 	void RequestGameExit(bool bQuitApplication);
+	/** 정거장 나가기 확인창 문구 키다. 방장은 전원 교환 완료 전에는 닫을 수 없다는 안내를 받는다. */
+	static const TCHAR* GetStationExitBodyKey(const UPDStationViewModel& Station, bool bQuitApplication, bool bCanExit);
 	UFUNCTION() void HandleGameExitFailed(const FString& Error);
 	bool bGameExitPending = false;
 
