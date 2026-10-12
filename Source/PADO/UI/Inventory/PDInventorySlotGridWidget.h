@@ -3,7 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Blueprint/UserWidget.h"
+#include "UI/Inventory/PDInventoryPartWidget.h"
 #include "PDInventorySlotGridWidget.generated.h"
 
 class UBorder;
@@ -35,7 +35,7 @@ class UPDInventoryScreenWidget;
  *         └ Image_Preview (Image, 선택) : 놓을 자리 미리보기. 없으면 C++가 만든다
  */
 UCLASS(Abstract, Blueprintable)
-class PADO_API UPDInventorySlotGridWidget : public UUserWidget
+class PADO_API UPDInventorySlotGridWidget : public UPDInventoryPartWidget
 {
 	GENERATED_BODY()
 
@@ -77,16 +77,9 @@ protected:
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UCanvasPanel> Canvas_Items;
 
+	/** 놓을 자리 미리보기다. 놓을 수 있는지는 테마의 Positive·Negative 색을 비치게 칠한다. */
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UImage> Image_Preview;
-
-	/** 놓을 수 있는 칸의 미리보기 색이다. */
-	UPROPERTY(EditDefaultsOnly, Category = "PADO|Inventory")
-	FLinearColor PreviewValidColor = FLinearColor(0.0f, 0.85f, 0.0f, 0.35f);
-
-	/** 놓을 수 없는 칸의 미리보기 색이다. */
-	UPROPERTY(EditDefaultsOnly, Category = "PADO|Inventory")
-	FLinearColor PreviewInvalidColor = FLinearColor(0.85f, 0.0f, 0.0f, 0.35f);
 
 private:
 	/** 칸 수와 크기를 정하고 빈 칸을 맞춘 뒤 기존 타일을 지운다. 타일 클래스가 없으면 null이다. */

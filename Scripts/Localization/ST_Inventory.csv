@@ -1,0 +1,63 @@
+Key,SourceString
+Inventory.Title,인벤토리
+Equipment.Title,장비
+Equipment.Primary,주무기 [1]
+Equipment.Secondary,보조무기 [2]
+Equipment.ItemFormat,{0}   {1}
+Equipment.HeldFormat,{0} · 손에 듦
+Container.Title,보관함
+Stash.Title,창고
+Bag.Title,가방    {0}    {1}
+Bag.Loading,가방   불러오는 중…
+Format.Slots,{0}/{1}칸
+Format.SlotsUnlimited,{0}칸
+Format.Weight,{0}/{1}kg
+Format.WeightUnlimited,{0}kg
+Item.Revealing,확인 중…
+Item.Unrevealed,?
+Item.LoadedAmmo,{0}/{1}
+Action.Hold,들기
+Action.Equip,장착
+Action.Unequip,해제
+Action.Split,나누기
+Action.Drop,버리기
+Action.Quickslot,퀵슬롯
+Action.QuickslotChange,퀵슬롯 번호 변경
+Action.QuickslotRemove,퀵슬롯 등록 해제
+Action.QuickslotRemoveNumber,퀵슬롯 등록 해제 ({0}번)
+Tooltip.CategoryMisc,잡동사니
+Tooltip.CategoryWeapon,무기
+Tooltip.CategoryAmmo,탄약
+Tooltip.CategoryConsumable,소모품
+Tooltip.CategoryWithQuickslot,{0} · 퀵슬롯 {1}번
+Tooltip.WeaponLoaded,장전 {0} / {1}발
+Tooltip.WeaponLoadedKind,장전 {0} / {1}발 · {2}
+Tooltip.AmmoCaliber,규격 {0}
+Tooltip.Weight,무게 {0}kg
+Tooltip.StackAndWeight,"수량 {0} / {1}\n{2}"
+Dialog.SplitTitle,나누기
+Dialog.DropTitle,버리기
+Dialog.Range,"{0}\n{1} ~ {2}개"
+Dialog.Decrease,-
+Dialog.Increase,+
+Dialog.Max,최대
+Dialog.Confirm,확인
+Dialog.Cancel,취소
+Status.NotReady,인벤토리가 아직 준비되지 않았습니다.
+Status.Pending,이전 요청을 처리하는 중입니다.
+Status.SwapNeedsWeapon,장착칸의 무기는 빈 칸이나 다른 무기 자리에만 놓을 수 있습니다.
+Status.EquipNeedsWeapon,장착칸에는 무기만 넣을 수 있습니다.
+Status.TakeNeedsEmptyEquipment,상자·창고의 무기는 빈 장착칸에만 넣을 수 있습니다.
+Status.QuickslotNotUsable,퀵슬롯에 등록할 수 없는 아이템입니다.
+Status.QuickslotAlreadyHere,이미 {0}번에 등록돼 있습니다.
+Result.Stale,그사이 내용이 바뀌어 취소했습니다. 다시 시도하세요.
+Result.NotAllowed,지금은 할 수 없습니다.
+Result.DropFailed,바닥에 내려놓지 못했습니다.
+Result.NotEnoughSlots,빈 칸이 없습니다.
+Result.OverWeight,무게 한도를 넘습니다.
+Result.StackFull,더 쌓을 수 없습니다.
+Result.NotStackable,쌓을 수 없는 아이템입니다.
+Result.NotEnoughQuantity,수량이 모자랍니다.
+Result.UnknownItem,알 수 없는 아이템입니다.
+Result.InvalidRequest,할 수 없는 조작입니다.
+TimedAction.Remaining,{0}초

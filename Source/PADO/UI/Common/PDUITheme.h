@@ -35,6 +35,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Color") FLinearColor Muted = FLinearColor(.48f,.6f,.62f,1);
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Color") FLinearColor Line = FLinearColor(.15f,.22f,.24f,1);
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Color") FLinearColor Dim = FLinearColor(0,0,0,.7f);
+	/** 할 수 있음·놓을 수 있음을 알리는 색이다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Color") FLinearColor Positive = FLinearColor(.16f,.6f,.38f,1);
+	/** 할 수 없음·놓을 수 없음을 알리는 색이다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Color") FLinearColor Negative = FLinearColor(.72f,.18f,.16f,1);
 
 	/** 창 배경 그림이다. Image가 비어 있으면 Panel 색으로 칠한다. 이미지를 넣을 때는 Draw As를 Box로 하고 Margin을 주면 모서리가 늘어나지 않는다. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Background") FSlateBrush PanelImage;

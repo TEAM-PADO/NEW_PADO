@@ -12,6 +12,7 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDFrontEndRequestDelegate, const FP
 DECLARE_MULTICAST_DELEGATE_OneParam(FPDFrontEndNativeRequest, const FPDFrontEndRequest&);
 class UPDGameFlowSubsystem;
 class UPDProfileSubsystem;
+class UNetDriver;
 struct FPDProfileSaveResult;
 
 /** Local presentation. Uses GameFlow by default; an external request handler can replace the adapter. */
@@ -41,8 +42,6 @@ public:
 
 	/** 기획의 1인당 저장 슬롯 수다. */
 	static constexpr int32 MaxSlots = 3;
-	/** 저장 데이터가 하나라도 있어야 이어하기를 누를 수 있다. */
-	UFUNCTION(BlueprintPure) bool HasSavedSlot() const;
 	/** 비밀번호 방 형식: 영문 대소문자와 숫자 4~16자, 대소문자 구분. 서버도 같은 조건을 다시 검사한다. */
 	static bool IsValidPasswordFormat(const FString& Password);
 	/** 저장 파일의 계정 구분값이다. 코어가 계정 조회 함수를 제공하면 그 값으로 바꾼다. */
@@ -70,6 +69,11 @@ private:
 	void EnterBase();
 	void StartPasswordRetryWait();
 	void UpdatePasswordRetryStatus();
+	/** 방 참가 접속이 서버에서 거절되면(비밀번호 오류 등) 엔진 실패 알림으로 요청을 바로 마무리한다. */
+	FDelegateHandle NetworkFailureHandle;
+	FDelegateHandle TravelFailureHandle;
+	bool IsOwnConnectionFailure(const UWorld* World, const UNetDriver* NetDriver) const;
+	void HandleConnectionFailed(const FString& Error);
 	UFUNCTION() void HandleProfileLoaded(bool bSuccess, const FString& Error);
 	UFUNCTION() void HandleProfileSaved(const FPDProfileSaveResult& Result);
 	TMap<FString, FPDSessionEntry> SessionEntries;

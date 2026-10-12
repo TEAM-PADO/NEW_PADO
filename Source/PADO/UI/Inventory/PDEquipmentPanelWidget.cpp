@@ -6,8 +6,7 @@
 #include "Components/TextBlock.h"
 #include "PADO/Inventory/PDInventoryComponent.h"
 #include "UI/Inventory/PDEquipmentSlotWidget.h"
-
-#define LOCTEXT_NAMESPACE "PDInventoryUI"
+#include "UI/Inventory/PDInventoryUIUtils.h"
 
 void UPDEquipmentPanelWidget::NativeOnInitialized()
 {
@@ -15,7 +14,7 @@ void UPDEquipmentPanelWidget::NativeOnInitialized()
 
 	if (Text_PanelTitle)
 	{
-		Text_PanelTitle->SetText(LOCTEXT("EquipmentTitle", "장비"));
+		Text_PanelTitle->SetText(PDInventoryUI::GetText(TEXT("Equipment.Title")));
 	}
 
 	for (UWidget* Unused : { Slot_Headwear.Get(), Slot_Backpack.Get(), Slot_UpperBody.Get(), Slot_LowerBody.Get(), Slot_FootWear.Get(), static_cast<UWidget*>(Button_Stats.Get()) })
@@ -26,8 +25,8 @@ void UPDEquipmentPanelWidget::NativeOnInitialized()
 		}
 	}
 
-	Slot_PrimaryWeapon->Configure(0, LOCTEXT("PrimaryWeapon", "주무기 [1]"));
-	Slot_SecondaryWeapon->Configure(1, LOCTEXT("SecondaryWeapon", "보조무기 [2]"));
+	Slot_PrimaryWeapon->Configure(0, PDInventoryUI::GetText(TEXT("Equipment.Primary")));
+	Slot_SecondaryWeapon->Configure(1, PDInventoryUI::GetText(TEXT("Equipment.Secondary")));
 }
 
 void UPDEquipmentPanelWidget::SetScreen(UPDInventoryScreenWidget* InScreen)
@@ -54,4 +53,3 @@ TArray<UPDEquipmentSlotWidget*, TInlineAllocator<2>> UPDEquipmentPanelWidget::Ge
 	return { Slot_PrimaryWeapon.Get(), Slot_SecondaryWeapon.Get() };
 }
 
-#undef LOCTEXT_NAMESPACE

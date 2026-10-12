@@ -286,7 +286,7 @@ void UPDInventorySlotGridWidget::UpdatePreview(
 		: OwnerScreen->CanDropOnInventorySlot(Operation, SlotIndex, InDragDropEvent.IsControlDown());
 	PreviewSlot->SetPosition(GetSlotPosition(SlotIndex));
 	PreviewSlot->SetSize(FVector2D(CellSize));
-	Image_Preview->SetColorAndOpacity(bValid ? PreviewValidColor : PreviewInvalidColor);
+	Image_Preview->SetColorAndOpacity(PDInventoryUI::GetDropColor(PDInventoryUI::GetTheme(this), bValid, true));
 	Image_Preview->SetVisibility(ESlateVisibility::HitTestInvisible);
 }
 

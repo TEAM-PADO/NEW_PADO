@@ -31,8 +31,11 @@
 #include "EnhancedInputComponent.h"
 #include "InputAction.h"
 #include "UI/Raid/PDRaidLoadingWidget.h"
+#include "UI/Raid/PDRaidHUDWidget.h"
+#include "UI/Raid/ViewModel/PDRaidHUDViewModel.h"
 #include "UI/Station/PDStationHUDWidget.h"
 #include "UI/Station/PDStationPrepWidget.h"
+#include "UI/Station/ViewModel/PDStationViewModel.h"
 #include "UObject/UObjectGlobals.h"
 
 namespace
@@ -45,7 +48,7 @@ namespace
 		virtual bool HandleKeyDownEvent(FSlateApplication&, const FKeyEvent& Event) override
 		{
 			UPDUISubsystem* Owner = UI.Get();
-			if (!Owner || Event.IsRepeat() || Event.GetKey() != EKeys::Escape)
+			if (!Owner || Event.IsRepeat())
 			{
 				return false;
 			}
@@ -57,7 +60,22 @@ namespace
 			{
 				return false;
 			}
-			return Owner->OpenGameMenu();
+			if (Owner->HandleRaidHUDKey(Event.GetKey())) return true;
+			return Event.GetKey() == EKeys::Escape && Owner->OpenGameMenu();
+		}
+		virtual bool HandleMouseWheelOrGestureEvent(FSlateApplication&, const FPointerEvent& Event, const FPointerEvent*) override
+		{
+			const auto* Player = UI.IsValid() ? UI->GetLocalPlayer() : nullptr;
+			if (!Player || Event.GetUserIndex() != Player->GetControllerId() || !Player->ViewportClient ||
+				!Player->ViewportClient->Viewport || !Player->ViewportClient->Viewport->HasFocus()) return false;
+			return UI->HandleRaidHUDWheel(Event.GetWheelDelta());
+		}
+		virtual bool HandleMouseButtonDownEvent(FSlateApplication&, const FPointerEvent& Event) override
+		{
+			const auto* Player = UI.IsValid() ? UI->GetLocalPlayer() : nullptr;
+			if (Player && Event.GetUserIndex() == Player->GetControllerId() && Player->ViewportClient &&
+				Player->ViewportClient->Viewport && Player->ViewportClient->Viewport->HasFocus()) UI->CancelRaidHUDLists();
+			return false; // 원래 사격·회복 입력은 그대로 전투 코드에 전달한다.
 		}
 	private:
 		TWeakObjectPtr<UPDUISubsystem> UI;
@@ -88,17 +106,50 @@ bool UPDUISubsystem::OpenGameMenu()
 	return PushWidgetToLayer(EPDUILayer::GameMenu, GetDefault<UPDUISettings>()->GameMenuClass.LoadSynchronous()) != nullptr;
 }
 
-bool UPDUISubsystem::CanRequestGameExit() const
+bool UPDUISubsystem::IsInStation() const
 {
+	const UWorld* World = GetWorld();
+	return World && World->GetGameState<APDStationGameState>() != nullptr;
+}
+
+UPDStationViewModel* UPDUISubsystem::FindStationViewModel() const
+{
+	for (UPDViewModelBase* ViewModel : ViewModels)
+	{
+		if (UPDStationViewModel* Station = Cast<UPDStationViewModel>(ViewModel))
+		{
+			return Station;
+		}
+	}
+	return nullptr;
+}
+
+bool UPDUISubsystem::CanRequestGameExit(const bool bQuitApplication) const
+{
+	if (!IsGameplayWorld())
+	{
+		return false;
+	}
+	if (IsInStation())
+	{
+		// 정거장은 네트워크 코어가 저장한 뒤 개인 거점으로 보낸다. 나갈 수 있는지(방장은 전원 교환 완료)는 뷰모델이 본다.
+		const UPDStationViewModel* Station = FindStationViewModel();
+		return !bQuitApplication && Station && Station->CanLeaveStation();
+	}
 	// 세션 정리·이동은 네트워크 코어가 OnGameExitRequested로 처리한다. 연결 전에는 세션이 없는 단독 게임만 직접 나간다.
-	return IsGameplayWorld() && (OnGameExitRequested.IsBound() || GetWorld()->GetNetMode() == NM_Standalone);
+	return OnGameExitRequested.IsBound() || GetWorld()->GetNetMode() == NM_Standalone;
 }
 
 bool UPDUISubsystem::RequestGameExit(bool bQuitApplication)
 {
-	if (!CanRequestGameExit())
+	if (!CanRequestGameExit(bQuitApplication))
 	{
 		return false;
+	}
+	if (IsInStation())
+	{
+		UPDStationViewModel* Station = FindStationViewModel();
+		return Station && Station->RequestLeaveStation();
 	}
 	if (OnGameExitRequested.IsBound())
 	{
@@ -320,11 +371,58 @@ void UPDUISubsystem::OpenWorldScreens()
 		}
 		BindStationPrepInput(PlayerController);
 	}
-	else if (GameState->IsA<APDRaidGameState>() && !GameState->HasMatchStarted())
+	else
 	{
-		TSubclassOf<UCommonActivatableWidget> LoadingClass = Settings->RaidLoadingClass.LoadSynchronous();
-		if (!LoadingClass) LoadingClass = UPDRaidLoadingWidget::StaticClass();
-		PushWidgetToLayer(EPDUILayer::Modal, LoadingClass);
+		TSubclassOf<UCommonActivatableWidget> HUDClass = Settings->RaidHUDClass.LoadSynchronous();
+		if (!HUDClass) HUDClass = UPDRaidHUDWidget::StaticClass();
+		const auto* Stack = PrimaryLayout->GetLayerStack(EPDUILayer::HUD);
+		if (!Stack || !Stack->GetActiveWidget() || !Stack->GetActiveWidget()->IsA(HUDClass)) PushWidgetToLayer(EPDUILayer::HUD, HUDClass);
+		if (GameState->IsA<APDRaidGameState>() && !GameState->HasMatchStarted())
+		{
+			TSubclassOf<UCommonActivatableWidget> LoadingClass = Settings->RaidLoadingClass.LoadSynchronous();
+			if (!LoadingClass) LoadingClass = UPDRaidLoadingWidget::StaticClass();
+			PushWidgetToLayer(EPDUILayer::Modal, LoadingClass);
+		}
+	}
+}
+
+bool UPDUISubsystem::HandleRaidHUDKey(FKey Key)
+{
+	if (!PrimaryLayout || IsWindowOpen()) return false;
+	const auto* HUDStack = PrimaryLayout->GetLayerStack(EPDUILayer::HUD);
+	if (!HUDStack || (!Cast<UPDRaidHUDWidget>(HUDStack->GetActiveWidget()) &&
+		!Cast<UPDStationHUDWidget>(HUDStack->GetActiveWidget()))) return false;
+	const auto* State = GetWorld() ? GetWorld()->GetGameState<APDRaidGameState>() : nullptr;
+	if (State && (!State->HasMatchStarted() || State->HasMatchEnded())) return false;
+	const UPDUISettings* Settings = GetDefault<UPDUISettings>();
+	UPDRaidHUDViewModel* VM = FindOrCreateViewModel<UPDRaidHUDViewModel>();
+	if (Key == Settings->ExtractionListKey && State) { VM->ToggleExtractionList(); return true; }
+	if (Key == Settings->AmmoListKey) { VM->ToggleAmmoList(); return true; }
+	if (Key == EKeys::Escape) return VM->CancelLists();
+	if (Key == EKeys::E || Key == EKeys::One || Key == EKeys::Two || Key == EKeys::Three ||
+		Key == EKeys::Four || Key == EKeys::Five || Key == EKeys::Six) VM->CancelLists();
+	return false;
+}
+
+bool UPDUISubsystem::HandleRaidHUDWheel(float Delta)
+{
+	if (!PrimaryLayout || IsWindowOpen() || FMath::IsNearlyZero(Delta)) return false;
+	for (UPDViewModelBase* Base : ViewModels)
+	{
+		if (auto* VM = Cast<UPDRaidHUDViewModel>(Base); VM && VM->bAmmoListOpen)
+		{
+			VM->CycleAmmo(Delta < 0.f ? 1 : -1);
+			return true;
+		}
+	}
+	return false;
+}
+
+void UPDUISubsystem::CancelRaidHUDLists()
+{
+	for (UPDViewModelBase* Base : ViewModels)
+	{
+		if (auto* VM = Cast<UPDRaidHUDViewModel>(Base)) VM->CancelLists();
 	}
 }
 

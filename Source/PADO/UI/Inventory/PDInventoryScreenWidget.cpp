@@ -29,8 +29,6 @@
 #include "UI/PDUILog.h"
 #include "UI/PDUISubsystem.h"
 
-#define LOCTEXT_NAMESPACE "PDInventoryUI"
-
 namespace PDInventoryScreen
 {
 	/** 주요 레이아웃(0) 위에 띄운다. 툴팁이 메뉴보다 위다. */
@@ -71,12 +69,19 @@ float UPDInventoryScreenWidget::GetCellSize() const
 	return GetDefault<UPDInventoryUISettings>()->CellSize;
 }
 
+void UPDInventoryScreenWidget::NativePreConstruct()
+{
+	// 공통 화면 테마 다음에 인벤토리 규칙(화면 어둡게·안내 글자 강조색)을 덧칠한다.
+	Super::NativePreConstruct();
+	PDInventoryUI::ApplyTheme(*this);
+}
+
 void UPDInventoryScreenWidget::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
 
 	Widget_EquipmentPanel->SetScreen(this);
-	Widget_PlayerInventory->SetPanelTitle(LOCTEXT("InventoryTitle", "인벤토리"));
+	Widget_PlayerInventory->SetPanelTitle(PDInventoryUI::GetText(TEXT("Inventory.Title")));
 	Widget_PlayerInventory->ClearSections();
 
 	// 상자·시체·창고를 연 동안에만 보인다.
@@ -385,7 +390,7 @@ void UPDInventoryScreenWidget::RefreshExternal()
 	const APlayerState* Viewer = PlayerController ? PlayerController->PlayerState.Get() : nullptr;
 
 	const FText Title = BoundContainer->GetDisplayName().IsEmpty()
-		? LOCTEXT("ContainerTitle", "보관함")
+		? PDInventoryUI::GetText(TEXT("Container.Title"))
 		: BoundContainer->GetDisplayName();
 	Widget_ExternalInventory->SetPanelTitle(Title);
 	Widget_ExternalInventory->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
@@ -394,8 +399,8 @@ void UPDInventoryScreenWidget::RefreshExternal()
 	if (ExternalSection)
 	{
 		ExternalSection->SetSectionTitle(Container.GetSlotCapacity() > 0
-			? FText::Format(LOCTEXT("ContainerSlots", "{0}/{1}칸"), FText::AsNumber(Container.GetUsedSlotCount()), FText::AsNumber(Container.GetSlotCapacity()))
-			: FText::Format(LOCTEXT("ContainerSlotsUnlimited", "{0}칸"), FText::AsNumber(Container.GetUsedSlotCount())));
+			? FText::Format(PDInventoryUI::GetText(TEXT("Format.Slots")), FText::AsNumber(Container.GetUsedSlotCount()), FText::AsNumber(Container.GetSlotCapacity()))
+			: FText::Format(PDInventoryUI::GetText(TEXT("Format.SlotsUnlimited")), FText::AsNumber(Container.GetUsedSlotCount())));
 	}
 	ExternalGrid->RefreshContainer(*BoundContainer, Viewer, GetCellSize());
 
@@ -416,7 +421,7 @@ void UPDInventoryScreenWidget::RefreshStashPanel()
 	const UPDStashAccessComponent* Access = Commands ? Commands->GetOpenedStashAccess() : nullptr;
 	const FText Title = Access && !Access->GetDisplayName().IsEmpty()
 		? Access->GetDisplayName()
-		: LOCTEXT("StashTitle", "창고");
+		: PDInventoryUI::GetText(TEXT("Stash.Title"));
 	Widget_ExternalInventory->SetPanelTitle(Title);
 	Widget_ExternalInventory->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 	if (!Inventory)
@@ -428,7 +433,7 @@ void UPDInventoryScreenWidget::RefreshStashPanel()
 	if (ExternalSection)
 	{
 		ExternalSection->SetSectionTitle(FText::Format(
-			LOCTEXT("StashSlots", "{0}/{1}칸"),
+			PDInventoryUI::GetText(TEXT("Format.Slots")),
 			FText::AsNumber(Stash.GetUsedSlotCount()),
 			FText::AsNumber(Stash.GetSlotCapacity())));
 	}
@@ -482,7 +487,7 @@ void UPDInventoryScreenWidget::RefreshAll()
 	{
 		if (BagSection)
 		{
-			BagSection->SetSectionTitle(LOCTEXT("InventoryLoading", "가방   불러오는 중…"));
+			BagSection->SetSectionTitle(PDInventoryUI::GetText(TEXT("Bag.Loading")));
 		}
 		return;
 	}
@@ -513,31 +518,31 @@ void UPDInventoryScreenWidget::RefreshSectionTitle()
 	const int32 UsedSlots = Inventory->GetContainer().GetUsedSlotCount();
 	const int32 Capacity = Inventory->GetSlotCapacity();
 	const FText SlotText = Capacity > 0
-		? FText::Format(LOCTEXT("SlotsLimited", "{0}/{1}칸"), FText::AsNumber(UsedSlots), FText::AsNumber(Capacity))
-		: FText::Format(LOCTEXT("SlotsUnlimited", "{0}칸"), FText::AsNumber(UsedSlots));
+		? FText::Format(PDInventoryUI::GetText(TEXT("Format.Slots")), FText::AsNumber(UsedSlots), FText::AsNumber(Capacity))
+		: FText::Format(PDInventoryUI::GetText(TEXT("Format.SlotsUnlimited")), FText::AsNumber(UsedSlots));
 
 	FNumberFormattingOptions WeightFormat;
 	WeightFormat.MinimumFractionalDigits = 1;
 	WeightFormat.MaximumFractionalDigits = 1;
 	const float MaxWeight = Inventory->GetMaxWeight();
 	const FText WeightText = MaxWeight > 0.0f
-		? FText::Format(LOCTEXT("WeightLimited", "{0}/{1}kg"), FText::AsNumber(Inventory->GetTotalWeight(), &WeightFormat), FText::AsNumber(MaxWeight, &WeightFormat))
-		: FText::Format(LOCTEXT("WeightUnlimited", "{0}kg"), FText::AsNumber(Inventory->GetTotalWeight(), &WeightFormat));
+		? FText::Format(PDInventoryUI::GetText(TEXT("Format.Weight")), FText::AsNumber(Inventory->GetTotalWeight(), &WeightFormat), FText::AsNumber(MaxWeight, &WeightFormat))
+		: FText::Format(PDInventoryUI::GetText(TEXT("Format.WeightUnlimited")), FText::AsNumber(Inventory->GetTotalWeight(), &WeightFormat));
 
-	BagSection->SetSectionTitle(FText::Format(LOCTEXT("BagTitle", "가방    {0}    {1}"), SlotText, WeightText));
+	BagSection->SetSectionTitle(FText::Format(PDInventoryUI::GetText(TEXT("Bag.Title")), SlotText, WeightText));
 }
 
 bool UPDInventoryScreenWidget::Submit(const FPDInventoryCommand& Command)
 {
 	if (!Inventory || !Commands)
 	{
-		ShowStatus(LOCTEXT("SubmitNotReady", "인벤토리가 아직 준비되지 않았습니다."));
+		ShowStatus(PDInventoryUI::GetText(TEXT("Status.NotReady")));
 		return false;
 	}
 
 	if (IsRequestPending())
 	{
-		ShowStatus(LOCTEXT("SubmitPending", "이전 요청을 처리하는 중입니다."));
+		ShowStatus(PDInventoryUI::GetText(TEXT("Status.Pending")));
 		return false;
 	}
 
@@ -714,7 +719,7 @@ bool UPDInventoryScreenWidget::DropOnInventorySlot(
 
 	if (!PDInventoryScreen::IsWeapon(this, *Target))
 	{
-		ShowStatus(LOCTEXT("SwapNeedsWeapon", "장착칸의 무기는 빈 칸이나 다른 무기 자리에만 놓을 수 있습니다."));
+		ShowStatus(PDInventoryUI::GetText(TEXT("Status.SwapNeedsWeapon")));
 		return false;
 	}
 
@@ -759,12 +764,12 @@ bool UPDInventoryScreenWidget::DropOnEquipmentSlot(
 	{
 		if (!PDInventoryScreen::IsWeapon(this, Operation.Item))
 		{
-			ShowStatus(LOCTEXT("EquipNeedsWeapon", "장착칸에는 무기만 넣을 수 있습니다."));
+			ShowStatus(PDInventoryUI::GetText(TEXT("Status.EquipNeedsWeapon")));
 			return false;
 		}
 		if (bOccupied)
 		{
-			ShowStatus(LOCTEXT("TakeNeedsEmptyEquipment", "상자·창고의 무기는 빈 장착칸에만 넣을 수 있습니다."));
+			ShowStatus(PDInventoryUI::GetText(TEXT("Status.TakeNeedsEmptyEquipment")));
 			return false;
 		}
 
@@ -791,7 +796,7 @@ bool UPDInventoryScreenWidget::DropOnEquipmentSlot(
 
 	if (!PDInventoryScreen::IsWeapon(this, Operation.Item))
 	{
-		ShowStatus(LOCTEXT("EquipNeedsWeapon", "장착칸에는 무기만 넣을 수 있습니다."));
+		ShowStatus(PDInventoryUI::GetText(TEXT("Status.EquipNeedsWeapon")));
 		return false;
 	}
 
@@ -1077,7 +1082,7 @@ void UPDInventoryScreenWidget::RequestSplit(const FPDItemInstance& Item, const i
 		return;
 	}
 
-	AskQuantity(LOCTEXT("SplitTitle", "나누기"), Item, 1, Item.Quantity - 1, Item.Quantity / 2,
+	AskQuantity(PDInventoryUI::GetText(TEXT("Dialog.SplitTitle")), Item, 1, Item.Quantity - 1, Item.Quantity / 2,
 		[WeakThis = TWeakObjectPtr<ThisClass>(this), Item, InventorySlot](const int32 Quantity)
 		{
 			if (ThisClass* Screen = WeakThis.Get())
@@ -1096,7 +1101,7 @@ void UPDInventoryScreenWidget::RequestStashSplit(const FPDItemInstance& Item, co
 		return;
 	}
 
-	AskQuantity(LOCTEXT("SplitTitle", "나누기"), Item, 1, Item.Quantity - 1, Item.Quantity / 2,
+	AskQuantity(PDInventoryUI::GetText(TEXT("Dialog.SplitTitle")), Item, 1, Item.Quantity - 1, Item.Quantity / 2,
 		[WeakThis = TWeakObjectPtr<ThisClass>(this), Item, StashSlot](const int32 Quantity)
 		{
 			if (ThisClass* Screen = WeakThis.Get())
@@ -1116,7 +1121,7 @@ void UPDInventoryScreenWidget::RequestDrop(const FPDItemInstance& Item, const in
 		return;
 	}
 
-	AskQuantity(LOCTEXT("DropTitle", "버리기"), Item, 1, Item.Quantity, Item.Quantity,
+	AskQuantity(PDInventoryUI::GetText(TEXT("Dialog.DropTitle")), Item, 1, Item.Quantity, Item.Quantity,
 		[WeakThis = TWeakObjectPtr<ThisClass>(this), Item, SlotIndex](const int32 Quantity)
 		{
 			if (ThisClass* Screen = WeakThis.Get())
@@ -1139,7 +1144,7 @@ void UPDInventoryScreenWidget::RequestRegisterQuickslot(
 	const UPDItemDefinition* Definition = PDInventoryUI::FindDefinition(this, Item);
 	if (!Definition || !Definition->CanRegisterQuickslot())
 	{
-		ShowStatus(LOCTEXT("QuickslotNotUsable", "퀵슬롯에 등록할 수 없는 아이템입니다."));
+		ShowStatus(PDInventoryUI::GetText(TEXT("Status.QuickslotNotUsable")));
 		return;
 	}
 
@@ -1147,7 +1152,7 @@ void UPDInventoryScreenWidget::RequestRegisterQuickslot(
 	const int32 Registered = Inventory->FindQuickslotFor(Item.ItemId);
 	if (Registered == Quickslot)
 	{
-		ShowStatus(FText::Format(LOCTEXT("QuickslotAlreadyHere", "이미 {0}번에 등록돼 있습니다."), PDInventoryUI::GetQuickslotKeyText(Quickslot)));
+		ShowStatus(FText::Format(PDInventoryUI::GetText(TEXT("Status.QuickslotAlreadyHere")), PDInventoryUI::GetQuickslotKeyText(Quickslot)));
 		return;
 	}
 	FPDInventoryCommand Command = MakeCommand(EPDInventoryCommandType::RegisterQuickslot, Item, InventorySlot);
@@ -1218,7 +1223,7 @@ void UPDInventoryScreenWidget::AskQuantity(
 {
 	if (IsRequestPending())
 	{
-		ShowStatus(LOCTEXT("AskPending", "이전 요청을 처리하는 중입니다."));
+		ShowStatus(PDInventoryUI::GetText(TEXT("Status.Pending")));
 		return;
 	}
 
@@ -1257,4 +1262,3 @@ void UPDInventoryScreenWidget::CloseQuantityDialog()
 	QuantityDialog.Reset();
 }
 
-#undef LOCTEXT_NAMESPACE

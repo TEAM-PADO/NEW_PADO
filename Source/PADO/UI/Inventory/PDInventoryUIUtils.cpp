@@ -2,23 +2,45 @@
 
 #include "UI/Inventory/PDInventoryUIUtils.h"
 
+#include "Blueprint/UserWidget.h"
+#include "Blueprint/WidgetTree.h"
+#include "Components/Border.h"
 #include "Components/Button.h"
 #include "Components/PanelWidget.h"
 #include "Components/TextBlock.h"
+#include "Internationalization/StringTableRegistry.h"
 #include "PADO/Item/Catalog/PDItemCatalog.h"
 #include "PADO/Item/Catalog/PDItemCatalogSubsystem.h"
 #include "PADO/Item/Definition/PDItemDefinition.h"
 #include "PADO/Item/Struct/PDItemInstance.h"
 #include "PADO/Item/Trait/PDItemAmmoTrait.h"
 #include "PADO/Item/Trait/PDItemMagazineTrait.h"
+#include "UI/Common/PDUITheme.h"
 #include "UI/Inventory/PDInventoryUISettings.h"
-
-#define LOCTEXT_NAMESPACE "PDInventoryUI"
 
 namespace PDInventoryUI
 {
+	const TCHAR* const TextTableId = TEXT("/Game/PADO/UI/Localization/ST_Inventory.ST_Inventory");
+
 	namespace
 	{
+		// 테마 색에 덧씌우는 불투명도다. 패널은 뒤의 게임 화면이 살짝 비치게 둔다.
+		constexpr float HeaderOpacity = 0.9f;
+		constexpr float BodyOpacity = 0.6f;
+		constexpr float CellOpacity = 0.8f;
+		constexpr float PopupOpacity = 0.96f;
+		constexpr float DropPreviewOpacity = 0.35f;
+		constexpr float ButtonHoveredOpacity = 0.35f;
+		constexpr float ButtonPressedOpacity = 0.55f;
+
+		// 칸 안 글자는 본문보다 작게 쓴다. 테마 본문 크기를 줄여도 읽을 수 있는 최소 크기는 지킨다.
+		constexpr int32 SmallFontReduction = 6;
+		constexpr int32 LabelFontReduction = 4;
+		constexpr int32 MinSmallFontSize = 11;
+		constexpr int32 MinLabelFontSize = 12;
+
+		enum class ETextRole : uint8 { Body, Title, Small, Muted, Accent, FontOnlySmall, FontOnlyLabel };
+
 		UTextBlock* FindFirstTextBlock(UWidget* Widget)
 		{
 			if (UTextBlock* Text = Cast<UTextBlock>(Widget))
@@ -38,6 +60,182 @@ namespace PDInventoryUI
 			}
 			return nullptr;
 		}
+
+		FLinearColor WithOpacity(const FLinearColor& Color, const float Opacity)
+		{
+			return Color.CopyWithNewOpacity(Opacity);
+		}
+
+		/** 디자이너가 정한 모양(둥근 모서리·선 두께)은 두고 색만 테마로 바꾼다. */
+		void PaintBorder(UBorder& Border, const FLinearColor& Color, const FLinearColor& OutlineColor)
+		{
+			FSlateBrush Brush = Border.Background;
+			Brush.OutlineSettings.Color = OutlineColor;
+			Border.SetBrush(Brush);
+			Border.SetBrushColor(Color);
+		}
+
+		void PaintText(UTextBlock& TextBlock, const UPDUITheme& Theme, const ETextRole Role)
+		{
+			const bool bTitle = Role == ETextRole::Title || Role == ETextRole::FontOnlyLabel;
+			const bool bSmall = Role == ETextRole::Small || Role == ETextRole::Muted || Role == ETextRole::FontOnlySmall;
+
+			FSlateFontInfo Font = TextBlock.GetFont();
+			const FSlateFontInfo& Family = bTitle && Theme.TitleFont.FontObject ? Theme.TitleFont : Theme.BodyFont;
+			if (Family.FontObject)
+			{
+				Font.FontObject = Family.FontObject;
+				Font.TypefaceFontName = Family.TypefaceFontName;
+			}
+			Font.Size = bSmall ? GetSmallFontSize(Theme) : bTitle ? GetLabelFontSize(Theme) : Theme.BodyFontSize;
+			TextBlock.SetFont(Font);
+
+			switch (Role)
+			{
+			case ETextRole::Muted:
+				TextBlock.SetColorAndOpacity(FSlateColor(Theme.Muted));
+				break;
+			case ETextRole::Accent:
+				TextBlock.SetColorAndOpacity(FSlateColor(Theme.Accent));
+				break;
+			case ETextRole::FontOnlySmall:
+			case ETextRole::FontOnlyLabel:
+				break;
+			default:
+				TextBlock.SetColorAndOpacity(FSlateColor(Theme.Foreground));
+				break;
+			}
+		}
+
+		ETextRole GetTextRole(const FString& Name, const bool bInButton)
+		{
+			if (Name == TEXT("Text_PanelTitle") || bInButton)
+			{
+				return ETextRole::Title;
+			}
+			if (Name == TEXT("Text_SectionName") || Name == TEXT("Text_SlotName") || Name == TEXT("Text_Desc")
+				|| Name == TEXT("Text_Stats") || Name == TEXT("Text_Enchants") || Name == TEXT("Text_Buy") || Name == TEXT("Text_Sell"))
+			{
+				return ETextRole::Muted;
+			}
+			if (Name == TEXT("Text_Status") || Name == TEXT("Text_Rarity"))
+			{
+				return ETextRole::Accent;
+			}
+			// 손에 든 퀵슬롯 번호와 툴팁의 아이템 이름은 실행 중 색이 바뀐다.
+			if (Name.StartsWith(TEXT("Text_Quickslot")))
+			{
+				return ETextRole::FontOnlySmall;
+			}
+			if (Name == TEXT("Text_Name"))
+			{
+				return ETextRole::FontOnlyLabel;
+			}
+			if (Name == TEXT("Text_Count") || Name == TEXT("Text_Label") || Name == TEXT("Text_ItemName"))
+			{
+				return ETextRole::Small;
+			}
+			return ETextRole::Body;
+		}
+
+		void PaintButton(UButton& Button, const UPDUITheme& Theme)
+		{
+			// 평소에는 메뉴 상자 색이 보이고, 올리거나 누르면 강조색이 깔린다.
+			FButtonStyle Style = Button.GetStyle();
+			Style.Normal.TintColor = FSlateColor(FLinearColor::Transparent);
+			Style.Hovered.TintColor = FSlateColor(WithOpacity(Theme.Accent, ButtonHoveredOpacity));
+			Style.Pressed.TintColor = FSlateColor(WithOpacity(Theme.Accent, ButtonPressedOpacity));
+			Style.Disabled.TintColor = FSlateColor(FLinearColor::Transparent);
+			Button.SetStyle(Style);
+		}
+	}
+
+	FText GetText(const TCHAR* Key)
+	{
+		return FText::FromStringTable(TextTableId, Key, EStringTableLoadingPolicy::FindOrFullyLoad);
+	}
+
+	const UPDUITheme& GetTheme(const UWidget* Widget)
+	{
+		return *UPDUITheme::Resolve(Widget);
+	}
+
+	int32 GetSmallFontSize(const UPDUITheme& Theme)
+	{
+		return FMath::Max(MinSmallFontSize, Theme.BodyFontSize - SmallFontReduction);
+	}
+
+	int32 GetLabelFontSize(const UPDUITheme& Theme)
+	{
+		return FMath::Max(MinLabelFontSize, Theme.BodyFontSize - LabelFontReduction);
+	}
+
+	FLinearColor GetHeaderColor(const UPDUITheme& Theme)
+	{
+		return WithOpacity(Theme.Panel, HeaderOpacity);
+	}
+
+	FLinearColor GetBodyColor(const UPDUITheme& Theme)
+	{
+		return WithOpacity(Theme.Surface, BodyOpacity);
+	}
+
+	FLinearColor GetCellColor(const UPDUITheme& Theme)
+	{
+		return WithOpacity(Theme.Panel, CellOpacity);
+	}
+
+	FLinearColor GetDropColor(const UPDUITheme& Theme, const bool bValid, const bool bTranslucent)
+	{
+		const FLinearColor& Color = bValid ? Theme.Positive : Theme.Negative;
+		return bTranslucent ? WithOpacity(Color, DropPreviewOpacity) : Color;
+	}
+
+	void ApplyTheme(UUserWidget& Widget)
+	{
+		if (!Widget.WidgetTree)
+		{
+			return;
+		}
+
+		const UPDUITheme& Theme = GetTheme(&Widget);
+		Widget.WidgetTree->ForEachWidget([&Theme](UWidget* Child)
+		{
+			const FString Name = Child->GetName();
+			if (UBorder* Border = Cast<UBorder>(Child))
+			{
+				if (Name == TEXT("Border_ScreenDim"))
+				{
+					Border->SetBrushColor(Theme.Dim);
+				}
+				else if (Name == TEXT("Border_Header") || Name == TEXT("Border_Label"))
+				{
+					PaintBorder(*Border, GetHeaderColor(Theme), Theme.Line);
+				}
+				else if (Name == TEXT("Border_Body") || Name == TEXT("Border_SlotBody") || Name == TEXT("Panel_Content")
+					|| Name == TEXT("Panel_Sections") || Name == TEXT("Border_Slot"))
+				{
+					PaintBorder(*Border, GetBodyColor(Theme), Theme.Line);
+				}
+				else if (Name == TEXT("Border_Cell"))
+				{
+					PaintBorder(*Border, GetCellColor(Theme), Theme.Line);
+				}
+				else if (Name == TEXT("Panel_Menu") || Name == TEXT("Border_Tooltip"))
+				{
+					PaintBorder(*Border, WithOpacity(Theme.Panel, PopupOpacity), Theme.Line);
+				}
+			}
+			else if (UButton* Button = Cast<UButton>(Child))
+			{
+				PaintButton(*Button, Theme);
+			}
+			else if (UTextBlock* TextBlock = Cast<UTextBlock>(Child))
+			{
+				const bool bInButton = TextBlock->GetParent() && TextBlock->GetParent()->IsA<UButton>();
+				PaintText(*TextBlock, Theme, GetTextRole(Name, bInButton));
+			}
+		});
 	}
 
 	const UPDItemDefinition* FindDefinition(const UObject* WorldContext, const FPDItemInstance& Item)
@@ -89,7 +287,7 @@ namespace PDInventoryUI
 	{
 		if (const UPDItemMagazineTrait* Magazine = FindMagazine(Definition))
 		{
-			return FText::Format(LOCTEXT("LoadedAmmo", "{0}/{1}"), FText::AsNumber(Item.LoadedAmmo), FText::AsNumber(Magazine->Capacity));
+			return FText::Format(GetText(TEXT("Item.LoadedAmmo")), FText::AsNumber(Item.LoadedAmmo), FText::AsNumber(Magazine->Capacity));
 		}
 		if (Item.Quantity > 1)
 		{
@@ -105,13 +303,13 @@ namespace PDInventoryUI
 		case EPDInventoryCommandStatus::Applied:
 			return FText::GetEmpty();
 		case EPDInventoryCommandStatus::Stale:
-			return LOCTEXT("Stale", "그사이 내용이 바뀌어 취소했습니다. 다시 시도하세요.");
+			return GetText(TEXT("Result.Stale"));
 		case EPDInventoryCommandStatus::NotAllowed:
-			return LOCTEXT("NotAllowed", "지금은 할 수 없습니다.");
+			return GetText(TEXT("Result.NotAllowed"));
 		case EPDInventoryCommandStatus::NotReady:
-			return LOCTEXT("NotReady", "인벤토리가 아직 준비되지 않았습니다.");
+			return GetText(TEXT("Status.NotReady"));
 		case EPDInventoryCommandStatus::DropFailed:
-			return LOCTEXT("DropFailed", "바닥에 내려놓지 못했습니다.");
+			return GetText(TEXT("Result.DropFailed"));
 		case EPDInventoryCommandStatus::Rejected:
 		default:
 			break;
@@ -120,28 +318,28 @@ namespace PDInventoryUI
 		switch (Result.ContainerResult)
 		{
 		case EPDItemContainerResult::NotEnoughSlots:
-			return LOCTEXT("NotEnoughSlots", "빈 칸이 없습니다.");
+			return GetText(TEXT("Result.NotEnoughSlots"));
 		case EPDItemContainerResult::OverWeight:
-			return LOCTEXT("OverWeight", "무게 한도를 넘습니다.");
+			return GetText(TEXT("Result.OverWeight"));
 		case EPDItemContainerResult::StackFull:
-			return LOCTEXT("StackFull", "더 쌓을 수 없습니다.");
+			return GetText(TEXT("Result.StackFull"));
 		case EPDItemContainerResult::NotStackable:
-			return LOCTEXT("NotStackable", "쌓을 수 없는 아이템입니다.");
+			return GetText(TEXT("Result.NotStackable"));
 		case EPDItemContainerResult::NotEnoughQuantity:
-			return LOCTEXT("NotEnoughQuantity", "수량이 모자랍니다.");
+			return GetText(TEXT("Result.NotEnoughQuantity"));
 		case EPDItemContainerResult::UnknownItem:
-			return LOCTEXT("UnknownItem", "알 수 없는 아이템입니다.");
+			return GetText(TEXT("Result.UnknownItem"));
 		case EPDItemContainerResult::InvalidRequest:
 		default:
-			return LOCTEXT("InvalidRequest", "할 수 없는 조작입니다.");
+			return GetText(TEXT("Result.InvalidRequest"));
 		}
 	}
 
 	void SetButtonLabel(UButton* Button, const FText& Label)
 	{
-		if (UTextBlock* Text = FindButtonLabel(Button))
+		if (UTextBlock* LabelText = FindButtonLabel(Button))
 		{
-			Text->SetText(Label);
+			LabelText->SetText(Label);
 		}
 	}
 
@@ -156,5 +354,3 @@ namespace PDInventoryUI
 		return FText::AsNumber(Quickslot + 3);
 	}
 }
-
-#undef LOCTEXT_NAMESPACE

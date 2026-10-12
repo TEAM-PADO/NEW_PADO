@@ -22,6 +22,7 @@
 #include "CommonTextBlock.h"
 #include "Components/HorizontalBox.h"
 #include "UI/PDUISubsystem.h"
+#include "UI/Station/ViewModel/PDStationViewModel.h"
 #include "Engine/World.h"
 
 UPDSettingsScreenWidget::UPDSettingsScreenWidget(const FObjectInitializer& ObjectInitializer)
@@ -299,7 +300,8 @@ void UPDSettingsScreenWidget::RefreshGameMenu()
 	}
 	if (Button_MainMenu)
 	{
-		Button_MainMenu->SetButtonText(PDSettingsText::Get(TEXT("GameMenu.MainMenu")));
+		// 정거장에서는 메인 메뉴가 아니라 저장 후 개인 거점으로 돌아간다.
+		Button_MainMenu->SetButtonText(PDSettingsText::Get(bGameMenu && UI->IsInStation() ? TEXT("GameMenu.LeaveStation") : TEXT("GameMenu.MainMenu")));
 	}
 	if (Button_QuitGame)
 	{
@@ -319,12 +321,23 @@ void UPDSettingsScreenWidget::RequestGameExit(bool bQuitApplication)
 	{
 		return;
 	}
-	const bool bCanExit = UI->CanRequestGameExit();
+	const bool bInStation = UI->IsInStation();
+	// 정거장 뷰모델은 정거장 HUD가 만들지만, 나가기 판단에 꼭 필요하므로 없으면 여기서 만든다.
+	const UPDStationViewModel* Station = bInStation ? UI->FindOrCreateViewModel<UPDStationViewModel>() : nullptr;
+	const bool bCanExit = UI->CanRequestGameExit(bQuitApplication);
 	FPDConfirmDialogArgs Args;
-	Args.Title = PDSettingsText::Get(bQuitApplication ? TEXT("GameMenu.Quit") : TEXT("GameMenu.MainMenu"));
+	Args.Title = PDSettingsText::Get(bQuitApplication ? TEXT("GameMenu.Quit") : bInStation ? TEXT("GameMenu.LeaveStation") : TEXT("GameMenu.MainMenu"));
 	Args.Body = PDSettingsText::Get(!bCanExit ? TEXT("GameMenu.ExitUnavailable") :
 		(SettingsViewModel->HasPendingChanges() ? TEXT("GameMenu.ExitUnsaved") : TEXT("GameMenu.ExitConfirm")));
-	if (bCanExit && UI->UsesPrototypeExit())
+	if (Station)
+	{
+		Args.Body = PDSettingsText::Get(GetStationExitBodyKey(*Station, bQuitApplication, bCanExit));
+		if (bCanExit && SettingsViewModel->HasPendingChanges())
+		{
+			Args.Body = FText::Format(PDSettingsText::Get(TEXT("GameMenu.ExitWithUnsaved")), Args.Body);
+		}
+	}
+	else if (bCanExit && UI->UsesPrototypeExit())
 	{
 		Args.Body = PDSettingsText::Get(TEXT("GameMenu.ExitPrototypeConfirm"));
 		if (SettingsViewModel->HasPendingChanges())
@@ -337,7 +350,8 @@ void UPDSettingsScreenWidget::RequestGameExit(bool bQuitApplication)
 		}
 	}
 	Args.ConfirmText = PDSettingsText::Get(bCanExit ? TEXT("GameMenu.ExitProceed") : TEXT("GameMenu.Close"));
-	Args.CancelText = PDSettingsText::Get(PDSettingsText::Key::DialogCancel);
+	// 나갈 수 없을 때는 안내만 하므로 닫기 하나만 둔다.
+	Args.CancelText = bCanExit ? PDSettingsText::Get(PDSettingsText::Key::DialogCancel) : FText::GetEmpty();
 	Args.OnClosed = [WeakThis = TWeakObjectPtr<ThisClass>(this), bQuitApplication, bCanExit](EPDConfirmDialogResult Result)
 	{
 		ThisClass* Screen = WeakThis.Get();
@@ -347,7 +361,7 @@ void UPDSettingsScreenWidget::RequestGameExit(bool bQuitApplication)
 		}
 		ULocalPlayer* Owner = Screen->GetOwningLocalPlayer();
 		UPDUISubsystem* OwnerUI = Owner ? Owner->GetSubsystem<UPDUISubsystem>() : nullptr;
-		if (OwnerUI && OwnerUI->CanRequestGameExit())
+		if (OwnerUI && OwnerUI->CanRequestGameExit(bQuitApplication))
 		{
 			Screen->bGameExitPending = true;
 			Screen->RefreshButtons();
@@ -358,16 +372,37 @@ void UPDSettingsScreenWidget::RequestGameExit(bool bQuitApplication)
 	ShowConfirmDialog(MoveTemp(Args));
 }
 
-void UPDSettingsScreenWidget::HandleGameExitFailed(const FString&)
+const TCHAR* UPDSettingsScreenWidget::GetStationExitBodyKey(const UPDStationViewModel& Station, const bool bQuitApplication, const bool bCanExit)
+{
+	if (bQuitApplication)
+	{
+		return TEXT("GameMenu.QuitInStation");
+	}
+	if (bCanExit)
+	{
+		return Station.IsLocalHost() ? TEXT("GameMenu.CloseStationConfirm") : TEXT("GameMenu.LeaveStationConfirm");
+	}
+	if (Station.IsLocalLeaving())
+	{
+		return TEXT("GameMenu.LeavingStation");
+	}
+	if (Station.IsLocalHost() && Station.GetPhase() == EPDStationPhase::StationOpen && !Station.AreAllExchangesComplete())
+	{
+		return TEXT("GameMenu.CloseStationBlocked");
+	}
+	return TEXT("GameMenu.StationExitUnavailable");
+}
+
+void UPDSettingsScreenWidget::HandleGameExitFailed(const FString& Error)
 {
 	if (!bGameExitPending) return;
 	bGameExitPending = false;
 	RefreshButtons();
 	FPDConfirmDialogArgs Args;
 	Args.Title = PDSettingsText::Get(TEXT("GameMenu.ExitFailedTitle"));
-	Args.Body = PDSettingsText::Get(TEXT("GameMenu.ExitFailedBody"));
+	// 나가기를 처리한 쪽이 화면 문구로 바꾼 사유를 주면 그대로 보여 준다.
+	Args.Body = Error.IsEmpty() ? PDSettingsText::Get(TEXT("GameMenu.ExitFailedBody")) : FText::FromString(Error);
 	Args.ConfirmText = PDSettingsText::Get(TEXT("GameMenu.Close"));
-	Args.CancelText = PDSettingsText::Get(PDSettingsText::Key::DialogCancel);
 	ShowConfirmDialog(MoveTemp(Args));
 }
 

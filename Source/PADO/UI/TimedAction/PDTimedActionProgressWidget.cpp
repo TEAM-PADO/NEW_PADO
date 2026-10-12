@@ -13,8 +13,8 @@
 #include "Components/VerticalBoxSlot.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "Styling/CoreStyle.h"
-
-#define LOCTEXT_NAMESPACE "PDTimedActionUI"
+#include "UI/Common/PDUITheme.h"
+#include "UI/Inventory/PDInventoryUIUtils.h"
 
 void UPDTimedActionProgressWidget::NativeOnInitialized()
 {
@@ -55,7 +55,7 @@ void UPDTimedActionProgressWidget::NativeTick(const FGeometry& MyGeometry, float
 		Format.MinimumFractionalDigits = 1;
 		Format.MaximumFractionalDigits = 1;
 		Text_Remaining->SetText(FText::Format(
-			LOCTEXT("TimedActionRemaining", "{0}초"),
+			PDInventoryUI::GetText(TEXT("TimedAction.Remaining")),
 			FText::AsNumber(Remaining, &Format)));
 	}
 }
@@ -72,18 +72,26 @@ void UPDTimedActionProgressWidget::BuildDefaultTree()
 	ColumnSlot->SetVerticalAlignment(VAlign_Bottom);
 	ColumnSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, 180.0f));
 
+	// 글꼴·글자색·막대 색은 UI 테마를 따른다. 게임 화면 위에 바로 뜨므로 글자에 그림자를 둔다.
+	const UPDUITheme& Theme = PDInventoryUI::GetTheme(this);
+	FSlateFontInfo Font = Theme.BodyFont.FontObject ? Theme.BodyFont : FCoreStyle::GetDefaultFontStyle("Bold", PDInventoryUI::GetLabelFontSize(Theme));
+	Font.Size = PDInventoryUI::GetLabelFontSize(Theme);
+
 	Text_Remaining = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("Text_Remaining"));
-	Text_Remaining->SetFont(FCoreStyle::GetDefaultFontStyle("Bold", 14));
-	Text_Remaining->SetColorAndOpacity(FSlateColor(FLinearColor::White));
+	Text_Remaining->SetFont(Font);
+	Text_Remaining->SetColorAndOpacity(FSlateColor(Theme.Foreground));
 	Text_Remaining->SetShadowOffset(FVector2D(1.0f, 1.0f));
-	Text_Remaining->SetShadowColorAndOpacity(FLinearColor(0.0f, 0.0f, 0.0f, 0.8f));
+	Text_Remaining->SetShadowColorAndOpacity(Theme.Dim);
 	Column->AddChildToVerticalBox(Text_Remaining)->SetHorizontalAlignment(HAlign_Center);
 
 	USizeBox* BarBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("SizeBox_Bar"));
 	BarBox->SetWidthOverride(260.0f);
 	BarBox->SetHeightOverride(10.0f);
 	Bar_Progress = WidgetTree->ConstructWidget<UProgressBar>(UProgressBar::StaticClass(), TEXT("Bar_Progress"));
-	Bar_Progress->SetFillColorAndOpacity(FLinearColor(0.35f, 0.85f, 0.45f, 1.0f));
+	Bar_Progress->SetFillColorAndOpacity(Theme.Accent);
+	FProgressBarStyle BarStyle = Bar_Progress->GetWidgetStyle();
+	BarStyle.BackgroundImage.TintColor = FSlateColor(Theme.Panel);
+	Bar_Progress->SetWidgetStyle(BarStyle);
 	BarBox->AddChild(Bar_Progress);
 	Column->AddChildToVerticalBox(BarBox)->SetPadding(FMargin(0.0f, 4.0f, 0.0f, 0.0f));
 }
@@ -96,4 +104,3 @@ void UPDTimedActionProgressWidget::ShowProgress(bool bVisible)
 	}
 }
 
-#undef LOCTEXT_NAMESPACE

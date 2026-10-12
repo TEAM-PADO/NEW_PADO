@@ -3,7 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Blueprint/UserWidget.h"
+#include "UI/Inventory/PDInventoryPartWidget.h"
 #include "PADO/Item/Struct/PDItemInstance.h"
 #include "PDInventoryItemWidget.generated.h"
 
@@ -25,7 +25,7 @@ class UPDInventoryScreenWidget;
  *   Text_Count        (TextBlock, 선택) : 오른쪽 아래 숫자. 쌓인 수량 또는 무기 장전 탄이다
  */
 UCLASS(Abstract, Blueprintable)
-class PADO_API UPDInventoryItemWidget : public UUserWidget
+class PADO_API UPDInventoryItemWidget : public UPDInventoryPartWidget
 {
 	GENERATED_BODY()
 

@@ -12,6 +12,7 @@ struct FPDConfirmDialogArgs
 	FText Title;
 	FText Body;
 	FText ConfirmText;
+	/** 비어 있으면 취소 버튼을 숨긴다. 안내만 하는 창에 쓴다. */
 	FText CancelText;
 
 	/** 0보다 크면 이 시간(초)이 지난 뒤 취소로 닫는다. */
