@@ -3,7 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Blueprint/UserWidget.h"
+#include "UI/Inventory/PDInventoryPartWidget.h"
 #include "PADO/Item/Struct/PDItemInstance.h"
 #include "PDItemActionMenuWidget.generated.h"
 
@@ -33,7 +33,7 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE(FPDItemActionMenuDismissedSignature);
  *     셋 다 없으면 C++가 Button_Drop의 모양을 본떠 Panel_Buttons 끝에 만든다.
  */
 UCLASS(Abstract, Blueprintable)
-class PADO_API UPDItemActionMenuWidget : public UUserWidget
+class PADO_API UPDItemActionMenuWidget : public UPDInventoryPartWidget
 {
 	GENERATED_BODY()
 

@@ -9,8 +9,6 @@
 #include "PADO/Item/Trait/PDItemMagazineTrait.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
 
-#define LOCTEXT_NAMESPACE "PDInventoryUI"
-
 namespace PDItemTooltip
 {
 	void SetOptionalText(UTextBlock* Text, const FText& Value)
@@ -56,22 +54,22 @@ void UPDItemTooltipWidget::Configure(const FPDItemInstance& Item, const int32 Qu
 	// 타일 배경색은 어두워서 글자에는 밝게 올려 쓴다.
 	Text_Name->SetColorAndOpacity(FSlateColor((PDInventoryUI::GetItemColor(Definition) * 2.5f).CopyWithNewOpacity(1.0f)));
 
-	FText Category = LOCTEXT("CategoryMisc", "잡동사니");
+	FText Category = PDInventoryUI::GetText(TEXT("Tooltip.CategoryMisc"));
 	if (Definition && Definition->IsWeapon())
 	{
-		Category = LOCTEXT("CategoryWeapon", "무기");
+		Category = PDInventoryUI::GetText(TEXT("Tooltip.CategoryWeapon"));
 	}
 	else if (Ammo)
 	{
-		Category = LOCTEXT("CategoryAmmo", "탄약");
+		Category = PDInventoryUI::GetText(TEXT("Tooltip.CategoryAmmo"));
 	}
 	else if (Definition && Definition->CanRegisterQuickslot())
 	{
-		Category = LOCTEXT("CategoryConsumable", "소모품");
+		Category = PDInventoryUI::GetText(TEXT("Tooltip.CategoryConsumable"));
 	}
 	if (Quickslot != INDEX_NONE)
 	{
-		Category = FText::Format(LOCTEXT("CategoryWithQuickslot", "{0} · 퀵슬롯 {1}번"), Category, PDInventoryUI::GetQuickslotKeyText(Quickslot));
+		Category = FText::Format(PDInventoryUI::GetText(TEXT("Tooltip.CategoryWithQuickslot")), Category, PDInventoryUI::GetQuickslotKeyText(Quickslot));
 	}
 	PDItemTooltip::SetOptionalText(Text_Rarity, Category);
 
@@ -79,15 +77,15 @@ void UPDItemTooltipWidget::Configure(const FPDItemInstance& Item, const int32 Qu
 	if (Magazine)
 	{
 		Description = Item.LoadedAmmoItemId.IsValid()
-			? FText::Format(LOCTEXT("WeaponLoadedKind", "장전 {0} / {1}발 · {2}"),
+			? FText::Format(PDInventoryUI::GetText(TEXT("Tooltip.WeaponLoadedKind")),
 				FText::AsNumber(Item.LoadedAmmo), FText::AsNumber(Magazine->Capacity),
 				PDInventoryUI::GetAmmoDisplayName(this, Item.LoadedAmmoItemId))
-			: FText::Format(LOCTEXT("WeaponLoaded", "장전 {0} / {1}발"),
+			: FText::Format(PDInventoryUI::GetText(TEXT("Tooltip.WeaponLoaded")),
 				FText::AsNumber(Item.LoadedAmmo), FText::AsNumber(Magazine->Capacity));
 	}
 	else if (Ammo)
 	{
-		Description = FText::Format(LOCTEXT("AmmoCaliber", "규격 {0}"), PDItemTooltip::GetCaliberName(Ammo->Caliber));
+		Description = FText::Format(PDInventoryUI::GetText(TEXT("Tooltip.AmmoCaliber")), PDItemTooltip::GetCaliberName(Ammo->Caliber));
 	}
 	PDItemTooltip::SetOptionalText(Text_Desc, Description);
 
@@ -97,14 +95,13 @@ void UPDItemTooltipWidget::Configure(const FPDItemInstance& Item, const int32 Qu
 		WeightFormat.MinimumFractionalDigits = 1;
 		WeightFormat.MaximumFractionalDigits = 2;
 		const float UnitWeight = Definition ? Definition->Weight : 0.0f;
-		const FText WeightText = FText::Format(LOCTEXT("Weight", "무게 {0}kg"), FText::AsNumber(UnitWeight * Item.Quantity, &WeightFormat));
+		const FText WeightText = FText::Format(PDInventoryUI::GetText(TEXT("Tooltip.Weight")), FText::AsNumber(UnitWeight * Item.Quantity, &WeightFormat));
 
 		const FText Stats = Definition && Definition->MaxStackSize > 1
-			? FText::Format(LOCTEXT("StackAndWeight", "수량 {0} / {1}\n{2}"),
+			? FText::Format(PDInventoryUI::GetText(TEXT("Tooltip.StackAndWeight")),
 				FText::AsNumber(Item.Quantity), FText::AsNumber(Definition->MaxStackSize), WeightText)
 			: WeightText;
 		PDItemTooltip::SetOptionalText(Text_Stats, Stats);
 	}
 }
 
-#undef LOCTEXT_NAMESPACE

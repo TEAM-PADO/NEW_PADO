@@ -18,8 +18,6 @@
 #include "UI/Inventory/PDInventoryScreenWidget.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
 
-#define LOCTEXT_NAMESPACE "PDInventoryUI"
-
 void UPDItemActionMenuWidget::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
@@ -29,9 +27,9 @@ void UPDItemActionMenuWidget::NativeOnInitialized()
 	Button_Split->OnClicked.AddDynamic(this, &ThisClass::HandleSplitClicked);
 	Button_Drop->OnClicked.AddDynamic(this, &ThisClass::HandleDropClicked);
 
-	PDInventoryUI::SetButtonLabel(Button_Hold, LOCTEXT("ActionHold", "들기"));
-	PDInventoryUI::SetButtonLabel(Button_Split, LOCTEXT("ActionSplit", "나누기"));
-	PDInventoryUI::SetButtonLabel(Button_Drop, LOCTEXT("ActionDrop", "버리기"));
+	PDInventoryUI::SetButtonLabel(Button_Hold, PDInventoryUI::GetText(TEXT("Action.Hold")));
+	PDInventoryUI::SetButtonLabel(Button_Split, PDInventoryUI::GetText(TEXT("Action.Split")));
+	PDInventoryUI::SetButtonLabel(Button_Drop, PDInventoryUI::GetText(TEXT("Action.Drop")));
 
 	EnsureQuickslotButtons();
 	if (Button_Quickslot)
@@ -71,7 +69,7 @@ void UPDItemActionMenuWidget::EnsureQuickslotButtons()
 		return;
 	}
 
-	Button_Quickslot = MakeButtonLike(*Button_Drop, TEXT("Button_QuickslotRuntime"), LOCTEXT("ActionQuickslot", "퀵슬롯"));
+	Button_Quickslot = MakeButtonLike(*Button_Drop, TEXT("Button_QuickslotRuntime"), PDInventoryUI::GetText(TEXT("Action.Quickslot")));
 	Panel_Buttons->AddChildToVerticalBox(Button_Quickslot);
 
 	UHorizontalBox* Numbers = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("Panel_QuickslotNumbersRuntime"));
@@ -88,7 +86,7 @@ void UPDItemActionMenuWidget::EnsureQuickslotButtons()
 	Panel_QuickslotNumbers = Numbers;
 	Panel_Buttons->AddChildToVerticalBox(Numbers);
 
-	Button_QuickslotRemove = MakeButtonLike(*Button_Drop, TEXT("Button_QuickslotRemoveRuntime"), LOCTEXT("ActionQuickslotRemove", "퀵슬롯 등록 해제"));
+	Button_QuickslotRemove = MakeButtonLike(*Button_Drop, TEXT("Button_QuickslotRemoveRuntime"), PDInventoryUI::GetText(TEXT("Action.QuickslotRemove")));
 	Panel_Buttons->AddChildToVerticalBox(Button_QuickslotRemove);
 
 	// 원래 버튼과 같은 간격·정렬로 둔다.
@@ -165,7 +163,7 @@ void UPDItemActionMenuWidget::Configure(
 	ShowIf(Button_Equip, bWeapon);
 	ShowIf(Button_Split, bSplittable);
 	ShowIf(Button_Drop, true);
-	PDInventoryUI::SetButtonLabel(Button_Equip, bEquipment ? LOCTEXT("ActionUnequip", "해제") : LOCTEXT("ActionEquip", "장착"));
+	PDInventoryUI::SetButtonLabel(Button_Equip, bEquipment ? PDInventoryUI::GetText(TEXT("Action.Unequip")) : PDInventoryUI::GetText(TEXT("Action.Equip")));
 
 	// 이미 등록된 종류도 번호를 바로 바꿀 수 있고, 등록 해제도 따로 제공한다.
 	const bool bCanRegister = !bEquipment && Definition && Definition->CanRegisterQuickslot();
@@ -173,14 +171,14 @@ void UPDItemActionMenuWidget::Configure(
 	{
 		ShowIf(Button_Quickslot, bCanRegister);
 		PDInventoryUI::SetButtonLabel(Button_Quickslot, RegisteredQuickslot == INDEX_NONE
-			? LOCTEXT("ActionQuickslot", "퀵슬롯")
-			: LOCTEXT("ActionQuickslotChange", "퀵슬롯 번호 변경"));
+			? PDInventoryUI::GetText(TEXT("Action.Quickslot"))
+			: PDInventoryUI::GetText(TEXT("Action.QuickslotChange")));
 	}
 	if (Button_QuickslotRemove)
 	{
 		ShowIf(Button_QuickslotRemove, !bEquipment && RegisteredQuickslot != INDEX_NONE);
 		PDInventoryUI::SetButtonLabel(Button_QuickslotRemove, FText::Format(
-			LOCTEXT("ActionQuickslotRemoveNumber", "퀵슬롯 등록 해제 ({0}번)"), PDInventoryUI::GetQuickslotKeyText(RegisteredQuickslot)));
+			PDInventoryUI::GetText(TEXT("Action.QuickslotRemoveNumber")), PDInventoryUI::GetQuickslotKeyText(RegisteredQuickslot)));
 	}
 	if (Panel_QuickslotNumbers)
 	{
@@ -358,4 +356,3 @@ void UPDItemActionMenuWidget::HandleDropClicked()
 	}
 }
 
-#undef LOCTEXT_NAMESPACE

@@ -8,22 +8,21 @@
 #include "Engine/Texture2D.h"
 #include "PADO/Item/Definition/PDItemDefinition.h"
 #include "UI/Inventory/PDInventoryDragDropOperation.h"
+#include "UI/Common/PDUITheme.h"
 #include "UI/Inventory/PDInventoryScreenWidget.h"
-#include "UI/Inventory/PDInventoryUISettings.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
-
-#define LOCTEXT_NAMESPACE "PDInventoryUI"
 
 void UPDEquipmentSlotWidget::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
-
-	DesignSlotColor = Border_Slot->GetBrushColor();
-	if (Border_Label)
-	{
-		DesignLabelColor = Border_Label->GetBrushColor();
-	}
 	SetItem(nullptr, false);
+}
+
+void UPDEquipmentSlotWidget::NativePreConstruct()
+{
+	// 테마가 이름표를 기본 색으로 칠하므로 손에 든 칸 강조를 다시 얹는다.
+	Super::NativePreConstruct();
+	RefreshLabelColor();
 }
 
 void UPDEquipmentSlotWidget::SetScreen(UPDInventoryScreenWidget* InScreen)
@@ -63,7 +62,7 @@ void UPDEquipmentSlotWidget::SetItem(const FPDItemInstance* InItem, const bool b
 			const FText CornerText = PDInventoryUI::GetCornerText(Definition, Item);
 			ItemText = CornerText.IsEmpty()
 				? PDInventoryUI::GetDisplayName(Definition, Item)
-				: FText::Format(LOCTEXT("EquippedItemName", "{0}   {1}"), PDInventoryUI::GetDisplayName(Definition, Item), CornerText);
+				: FText::Format(PDInventoryUI::GetText(TEXT("Equipment.ItemFormat")), PDInventoryUI::GetDisplayName(Definition, Item), CornerText);
 		}
 		Text_ItemName->SetText(ItemText);
 	}
@@ -73,11 +72,17 @@ void UPDEquipmentSlotWidget::SetItem(const FPDItemInstance* InItem, const bool b
 		Panel_Occupied->SetVisibility(bHasItem ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Hidden);
 	}
 
+	RefreshLabelColor();
+	RefreshLabel();
+}
+
+void UPDEquipmentSlotWidget::RefreshLabelColor()
+{
 	if (Border_Label)
 	{
-		Border_Label->SetBrushColor(bHeld ? GetDefault<UPDInventoryUISettings>()->SelectedSlotColor : DesignLabelColor);
+		const UPDUITheme& Theme = PDInventoryUI::GetTheme(this);
+		Border_Label->SetBrushColor(bHeld ? Theme.Accent : PDInventoryUI::GetHeaderColor(Theme));
 	}
-	RefreshLabel();
 }
 
 void UPDEquipmentSlotWidget::RefreshLabel()
@@ -89,12 +94,12 @@ void UPDEquipmentSlotWidget::RefreshLabel()
 		return;
 	}
 
-	Text_SlotName->SetText(bHeld ? FText::Format(LOCTEXT("HeldSlotName", "{0} · 손에 듦"), SlotName) : SlotName);
+	Text_SlotName->SetText(bHeld ? FText::Format(PDInventoryUI::GetText(TEXT("Equipment.HeldFormat")), SlotName) : SlotName);
 }
 
 void UPDEquipmentSlotWidget::RestoreSlotColor()
 {
-	Border_Slot->SetBrushColor(DesignSlotColor);
+	Border_Slot->SetBrushColor(PDInventoryUI::GetBodyColor(PDInventoryUI::GetTheme(this)));
 }
 
 FReply UPDEquipmentSlotWidget::NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
@@ -152,7 +157,7 @@ void UPDEquipmentSlotWidget::NativeOnDragEnter(
 	const UPDInventoryScreenWidget* OwnerScreen = Screen.Get();
 	if (Operation && OwnerScreen)
 	{
-		Border_Slot->SetBrushColor(OwnerScreen->CanDropOnEquipmentSlot(*Operation, EquipmentSlot) ? DropValidColor : DropInvalidColor);
+		Border_Slot->SetBrushColor(PDInventoryUI::GetDropColor(PDInventoryUI::GetTheme(this), OwnerScreen->CanDropOnEquipmentSlot(*Operation, EquipmentSlot)));
 	}
 }
 
@@ -201,4 +206,3 @@ void UPDEquipmentSlotWidget::NativeOnMouseLeave(const FPointerEvent& InMouseEven
 	}
 }
 
-#undef LOCTEXT_NAMESPACE

@@ -3,7 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Blueprint/UserWidget.h"
+#include "UI/Inventory/PDInventoryPartWidget.h"
 #include "PDInventoryCellWidget.generated.h"
 
 /**
@@ -12,7 +12,7 @@
  * 칸 수만큼 만들어지므로 WBP 그래프(특히 Tick)를 넣지 않는다.
  */
 UCLASS(Abstract, Blueprintable)
-class PADO_API UPDInventoryCellWidget : public UUserWidget
+class PADO_API UPDInventoryCellWidget : public UPDInventoryPartWidget
 {
 	GENERATED_BODY()
 };

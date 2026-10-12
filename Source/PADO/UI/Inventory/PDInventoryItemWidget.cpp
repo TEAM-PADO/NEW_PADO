@@ -11,12 +11,11 @@
 #include "Components/TextBlock.h"
 #include "Engine/Texture2D.h"
 #include "PADO/Item/Definition/PDItemDefinition.h"
+#include "UI/Common/PDUITheme.h"
 #include "UI/Inventory/PDInventoryDragDropOperation.h"
 #include "UI/Inventory/PDInventoryScreenWidget.h"
 #include "UI/Inventory/PDInventoryUISettings.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
-
-#define LOCTEXT_NAMESPACE "PDInventoryUI"
 
 void UPDInventoryItemWidget::Setup(
 	UPDInventoryScreenWidget* InScreen,
@@ -85,7 +84,8 @@ void UPDInventoryItemWidget::SetQuickslot(const int32 Quickslot, const bool bHel
 	}
 
 	Text_Quickslot->SetText(Quickslot == INDEX_NONE ? FText::GetEmpty() : PDInventoryUI::GetQuickslotKeyText(Quickslot));
-	Text_Quickslot->SetColorAndOpacity(FSlateColor(bHeld ? GetDefault<UPDInventoryUISettings>()->SelectedSlotColor : FLinearColor::White));
+	const UPDUITheme& Theme = PDInventoryUI::GetTheme(this);
+	Text_Quickslot->SetColorAndOpacity(FSlateColor(bHeld ? Theme.Accent : Theme.Foreground));
 	Text_Quickslot->SetVisibility(Quickslot == INDEX_NONE ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 }
 
@@ -112,7 +112,7 @@ void UPDInventoryItemWidget::SetContainerState(const bool bInUnrevealed, const b
 		}
 		if (Text_Label)
 		{
-			Text_Label->SetText(bInRevealing ? LOCTEXT("ItemRevealing", "확인 중…") : LOCTEXT("ItemUnrevealed", "?"));
+			Text_Label->SetText(bInRevealing ? PDInventoryUI::GetText(TEXT("Item.Revealing")) : PDInventoryUI::GetText(TEXT("Item.Unrevealed")));
 		}
 	}
 	else if (bHighlight)
@@ -130,8 +130,8 @@ void UPDInventoryItemWidget::SetStashState()
 
 void UPDInventoryItemWidget::RefreshBackground()
 {
-	// 선택한 타일은 손에 든 칸과 같은 강조 색 쪽으로 밝힌다.
-	const FLinearColor SelectedColor = GetDefault<UPDInventoryUISettings>()->SelectedSlotColor;
+	// 선택한 타일은 손에 든 칸과 같은 테마 강조색 쪽으로 밝힌다.
+	const FLinearColor SelectedColor = PDInventoryUI::GetTheme(this).Accent;
 	Border_Background->SetBrushColor(bSelected ? FLinearColor::LerpUsingHSV(ItemColor, SelectedColor, 0.5f) : ItemColor);
 }
 
@@ -264,4 +264,3 @@ void UPDInventoryItemWidget::NativeOnMouseLeave(const FPointerEvent& InMouseEven
 	}
 }
 
-#undef LOCTEXT_NAMESPACE
