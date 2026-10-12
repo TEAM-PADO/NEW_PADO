@@ -4,6 +4,12 @@
 
 #include "PADO.h"
 #include "Core/Station/PDStationGameMode.h"
+#include "Core/Profile/PDProfileSubsystem.h"
+#include "Core/Profile/PDSessionProfileSubsystem.h"
+#include "Character/PDPlayerState.h"
+#include "Inventory/PDInventoryComponent.h"
+#include "Engine/GameInstance.h"
+#include "Net/UnrealNetwork.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
 #include "Engine/LocalPlayer.h"
@@ -24,6 +30,280 @@ APDPlayerController::APDPlayerController(const FObjectInitializer& ObjectInitial
 {
 	InventoryCommands = CreateDefaultSubobject<UPDInventoryCommandComponent>(TEXT("InventoryCommands"));
 	TimedActionProgressClass = UPDTimedActionProgressWidget::StaticClass();
+}
+
+void APDPlayerController::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME_CONDITION(APDPlayerController, bSessionProfileReady, COND_OwnerOnly);
+}
+
+void APDPlayerController::SetSessionProfileReady(bool bReady)
+{
+	if (HasAuthority())
+	{
+		bSessionProfileReady = bReady;
+	}
+}
+
+FString APDPlayerController::GetSessionProfileParticipantId() const
+{
+	return ProfileParticipantId;
+}
+
+UPDInventoryComponent* APDPlayerController::GetProfileInventory() const
+{
+	const APDPlayerState* State = GetPlayerState<APDPlayerState>();
+	return State ? State->GetInventoryComponent() : nullptr;
+}
+
+UPDProfileSubsystem* APDPlayerController::GetLocalProfileSubsystem() const
+{
+	UGameInstance* Instance = GetGameInstance();
+	return Instance && IsLocalController() ? Instance->GetSubsystem<UPDProfileSubsystem>() : nullptr;
+}
+
+UPDSessionProfileSubsystem* APDPlayerController::GetServerProfileSubsystem() const
+{
+	UGameInstance* Instance = GetGameInstance();
+	return Instance && HasAuthority() ? Instance->GetSubsystem<UPDSessionProfileSubsystem>() : nullptr;
+}
+
+void APDPlayerController::InitializeSessionProfile()
+{
+	UPDSessionProfileSubsystem* Profiles = GetServerProfileSubsystem();
+	APDPlayerState* State = GetPlayerState<APDPlayerState>();
+	if (!Profiles || !State)
+	{
+		return;
+	}
+	if (ProfileParticipantId.IsEmpty())
+	{
+		/** 접속자의 ID는 서버 PlayerState에서 구합니다. RPC 인자로 참가자 ID를 받지 않습니다. */
+		ProfileParticipantId = State->GetUniqueId().IsValid() ? State->GetUniqueId().ToString()
+			: FString::Printf(TEXT("Offline_%s"), *FGuid::NewGuid().ToString());
+	}
+	if (Profiles->FindProfile(ProfileParticipantId))
+	{
+		FString Error;
+		const bool bReady = LastProfilePlayerState.Get() == State || Profiles->RestoreRuntime(ProfileParticipantId, GetProfileInventory(), Error);
+		SetSessionProfileReady(bReady);
+		if (bReady)
+		{
+			LastProfilePlayerState = State;
+		}
+		UE_LOG(LogPDSession, Display, TEXT("PD.Profile.SessionRestore: Ready=%d Error=%s"), bReady, *Error);
+	}
+	else
+	{
+		SetSessionProfileReady(false);
+		ClientRequestProfileSubmission(Profiles->GetSessionId());
+	}
+}
+
+void APDPlayerController::BindProfileCallbacks()
+{
+	if (UPDProfileSubsystem* Profile = GetLocalProfileSubsystem())
+	{
+		Profile->OnSaveComplete.AddUniqueDynamic(this, &ThisClass::HandleProfileSaveComplete);
+		Profile->OnLoadComplete.AddUniqueDynamic(this, &ThisClass::HandleProfileLoadComplete);
+	}
+}
+
+void APDPlayerController::UnbindProfileCallbacks()
+{
+	if (UPDProfileSubsystem* Profile = GetLocalProfileSubsystem())
+	{
+		Profile->OnSaveComplete.RemoveDynamic(this, &ThisClass::HandleProfileSaveComplete);
+		Profile->OnLoadComplete.RemoveDynamic(this, &ThisClass::HandleProfileLoadComplete);
+	}
+}
+
+void APDPlayerController::RequestSubmitProfile()
+{
+	if (IsLocalController())
+	{
+		ServerRequestProfileSubmission();
+	}
+}
+
+void APDPlayerController::ServerRequestProfileSubmission_Implementation()
+{
+	if (const UPDSessionProfileSubsystem* Profiles = GetServerProfileSubsystem())
+	{
+		ClientRequestProfileSubmission(Profiles->GetSessionId());
+	}
+}
+
+void APDPlayerController::ClientRequestProfileSubmission_Implementation(FGuid SessionId)
+{
+	if (ProfileSessionId != SessionId)
+	{
+		bProfileSubmissionAccepted = false;
+	}
+	ProfileSessionId = SessionId;
+	BindProfileCallbacks();
+	UPDProfileSubsystem* Profile = GetLocalProfileSubsystem();
+	FString Error;
+	if (!Profile || Profile->IsBusy() || Profile->IsDirty() || !Profile->BindSession(SessionId, Error))
+	{
+		UE_LOG(LogPDSession, Display, TEXT("PD.Profile.Submit: 프로필 로드와 저장을 완료한 뒤 PD.Profile Submit을 사용하세요. %s"), *Error);
+		return;
+	}
+	FPDProfileData Submitted = Profile->GetProfile();
+	if (!Submitted.bHasItemSnapshot)
+	{
+		Submitted.Items = FPDPersonalItemSnapshot();
+	}
+	if (!UPDSessionProfileSubsystem::IsWithinTransportLimits(Submitted.Items))
+	{
+		Profile->ReleaseSessionBinding();
+		UE_LOG(LogPDSession, Display, TEXT("PD.Profile.Submit: 아이템 전송 한도를 초과했습니다."));
+		return;
+	}
+	ServerSubmitProfile(Submitted);
+}
+
+void APDPlayerController::ServerSubmitProfile_Implementation(const FPDProfileData& Submitted)
+{
+	UPDSessionProfileSubsystem* Profiles = GetServerProfileSubsystem();
+	FString Error = TEXT("서버 프로필 또는 전송 상태가 올바르지 않습니다.");
+	const bool bSuccess = Profiles && UPDSessionProfileSubsystem::IsWithinTransportLimits(Submitted.Items)
+		&& Profiles->RegisterProfile(ProfileParticipantId, Submitted, GetProfileInventory(), Error);
+	if (bSuccess)
+	{
+		SetSessionProfileReady(true);
+		LastProfilePlayerState = GetPlayerState<APDPlayerState>();
+	}
+	ClientProfileSubmissionResult(bSuccess, Error);
+}
+
+void APDPlayerController::ClientProfileSubmissionResult_Implementation(bool bSuccess, const FString& Error)
+{
+	if (bSuccess)
+	{
+		bProfileSubmissionAccepted = true;
+	}
+	if (!bSuccess && !bProfileSubmissionAccepted)
+	{
+		if (UPDProfileSubsystem* Profile = GetLocalProfileSubsystem())
+		{
+			Profile->ReleaseSessionBinding();
+		}
+	}
+	UE_LOG(LogPDSession, Display, TEXT("PD.Profile.SubmitComplete: Success=%d Error=%s"), bSuccess, *Error);
+}
+
+void APDPlayerController::HandleProfileLoadComplete(bool bSuccess, const FString& Error)
+{
+	if (bSuccess && ProfileSessionId.IsValid())
+	{
+		RequestSubmitProfile();
+	}
+}
+
+bool APDPlayerController::CaptureSessionProfile(FString& OutError)
+{
+	UPDSessionProfileSubsystem* Profiles = GetServerProfileSubsystem();
+	if (!Profiles || !IsSessionProfileReady())
+	{
+		OutError = TEXT("참가자의 서버 프로필 초기화가 필요합니다.");
+		return false;
+	}
+	return Profiles->CaptureRuntime(ProfileParticipantId, GetProfileInventory(), OutError);
+}
+
+bool APDPlayerController::TrySaveProfileCheckpoint(FString& OutError)
+{
+	UPDSessionProfileSubsystem* Profiles = GetServerProfileSubsystem();
+	FPDProfileCheckpoint Checkpoint;
+	if (!Profiles || !IsSessionProfileReady())
+	{
+		OutError = TEXT("참가자의 서버 프로필 초기화가 필요합니다.");
+		return false;
+	}
+	if (!Profiles->CreateCheckpoint(ProfileParticipantId, GetProfileInventory(), Checkpoint, OutError))
+	{
+		return false;
+	}
+	ClientSaveProfileCheckpoint(Checkpoint);
+	return true;
+}
+
+void APDPlayerController::ClientSaveProfileCheckpoint_Implementation(const FPDProfileCheckpoint& Checkpoint)
+{
+	BindProfileCallbacks();
+	if (PendingProfileRequestId != 0 || bIssuingProfileSave)
+	{
+		/** 같은 결과의 중복 전송은 현재 저장 완료 응답을 기다립니다. */
+		return;
+	}
+	UPDProfileSubsystem* Profile = GetLocalProfileSubsystem();
+	FString Error;
+	if (!Profile || !UPDSessionProfileSubsystem::IsWithinTransportLimits(Checkpoint.Items) || !Profile->CommitCheckpoint(Checkpoint, GetProfileInventory(), Error))
+	{
+		ServerProfileCheckpointSaved(Checkpoint.ResultId, false, 0, Error.IsEmpty() ? TEXT("로컬 프로필 또는 검증 조건이 준비되지 않았습니다.") : Error);
+		return;
+	}
+	PendingProfileResultId = Checkpoint.ResultId;
+	/** 엔진의 즉시 실패 콜백도 반환 ID 설정 뒤에 처리하도록 보관합니다. */
+	bIssuingProfileSave = true;
+	PendingProfileRequestId = Profile->RequestSave(Error);
+	bIssuingProfileSave = false;
+	if (ImmediateProfileSaveResult.IsSet())
+	{
+		const FPDProfileSaveResult Result = ImmediateProfileSaveResult.GetValue();
+		ImmediateProfileSaveResult.Reset();
+		HandleProfileSaveComplete(Result);
+	}
+	else if (PendingProfileRequestId == 0)
+	{
+		ServerProfileCheckpointSaved(PendingProfileResultId, false, 0, Error);
+		PendingProfileResultId.Invalidate();
+	}
+}
+
+void APDPlayerController::HandleProfileSaveComplete(const FPDProfileSaveResult& Result)
+{
+	if (bIssuingProfileSave)
+	{
+		ImmediateProfileSaveResult = Result;
+		return;
+	}
+	if (Result.RequestId != PendingProfileRequestId || PendingProfileRequestId == 0)
+	{
+		return;
+	}
+	const FGuid ResultId = PendingProfileResultId;
+	PendingProfileRequestId = 0;
+	PendingProfileResultId.Invalidate();
+	ServerProfileCheckpointSaved(ResultId, Result.bSuccess, Result.ProfileRevision, Result.Error);
+}
+
+void APDPlayerController::ServerProfileCheckpointSaved_Implementation(FGuid ResultId, bool bSuccess, int64 ProfileRevision, const FString& Error)
+{
+	UPDSessionProfileSubsystem* Profiles = GetServerProfileSubsystem();
+	const bool bAccepted = Profiles && Profiles->AcknowledgeCheckpoint(ProfileParticipantId, ResultId, bSuccess, ProfileRevision, Error);
+	UE_LOG(LogPDSession, Display, TEXT("PD.Profile.CheckpointAck: Result=%s Accepted=%d Success=%d Revision=%lld Error=%s"),
+		*ResultId.ToString(), bAccepted, bSuccess, ProfileRevision, *Error.Left(256));
+}
+
+void APDPlayerController::RequestRetryProfileCheckpoint()
+{
+	if (IsLocalController())
+	{
+		ServerRetryProfileCheckpoint();
+	}
+}
+
+void APDPlayerController::ServerRetryProfileCheckpoint_Implementation()
+{
+	const UPDSessionProfileSubsystem* Profiles = GetServerProfileSubsystem();
+	const FPDSessionPlayerProfile* Profile = Profiles ? Profiles->FindProfile(ProfileParticipantId) : nullptr;
+	if (Profile && Profile->HasUnfinishedCheckpoint())
+	{
+		ClientSaveProfileCheckpoint(Profile->Checkpoint);
+	}
 }
 
 void APDPlayerController::BeginPlay()
@@ -194,6 +474,7 @@ void APDPlayerController::SetupInputComponent()
 
 void APDPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	UnbindProfileCallbacks();
 	if (TimedActionProgress)
 	{
 		TimedActionProgress->RemoveFromParent();

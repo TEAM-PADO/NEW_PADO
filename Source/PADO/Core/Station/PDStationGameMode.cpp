@@ -3,6 +3,7 @@
 #include "PADO.h"
 #include "Core/GameFlow/PDGameFlowSubsystem.h"
 #include "Core/Station/PDStationGameState.h"
+#include "Character/PDPlayerController.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
 #include "GameFramework/GameSession.h"
@@ -192,6 +193,11 @@ void APDStationGameMode::RegisterStationParticipant(APlayerController* NewPlayer
 	{
 		return;
 	}
+	/** 기존 Controller의 RPC와 비복제 코어 객체로 개인 프로필을 연결합니다. */
+	if (APDPlayerController* PlayerController = Cast<APDPlayerController>(NewPlayer); PlayerController && GetGameInstance())
+	{
+		PlayerController->InitializeSessionProfile();
+	}
 	if (NewPlayer->IsLocalController() && !HostController.IsValid())
 	{
 		HostController = NewPlayer;
@@ -247,6 +253,12 @@ bool APDStationGameMode::TrySetPlayerReady(APlayerController* Requester, const b
 		OutError = TEXT("The requester is not a station participant.");
 		return false;
 	}
+	const APDPlayerController* PlayerController = Cast<APDPlayerController>(Requester);
+	if (bReady && (!PlayerController || !PlayerController->IsSessionProfileReady()))
+	{
+		OutError = TEXT("개인 프로필을 제출하고 서버 초기화를 완료한 뒤 준비할 수 있습니다.");
+		return false;
+	}
 	if (Participant->bReady != bReady)
 	{
 		Participant->bReady = bReady;
@@ -275,6 +287,12 @@ bool APDStationGameMode::TryApproveRaidStart(APlayerController* Requester, FStri
 	{
 		if (It->IsValid())
 		{
+			const APDPlayerController* PlayerController = Cast<APDPlayerController>(It->Get());
+			if (!PlayerController || !PlayerController->IsSessionProfileReady())
+			{
+				OutError = TEXT("모든 참가자의 개인 프로필 초기화가 필요합니다.");
+				return false;
+			}
 			++ControllerCount;
 		}
 	}

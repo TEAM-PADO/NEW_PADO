@@ -1,0 +1,129 @@
+#include "Core/Profile/PDProfileSubsystem.h"
+
+#if !UE_BUILD_SHIPPING
+
+#include "Character/PDPlayerState.h"
+#include "Character/PDPlayerController.h"
+#include "Core/Profile/PDSessionProfileSubsystem.h"
+#include "Engine/GameInstance.h"
+#include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
+#include "HAL/IConsoleManager.h"
+#include "Inventory/PDInventoryComponent.h"
+#include "PADO.h"
+
+namespace PDProfileDebug
+{
+	/** 개발 콘솔의 인자 검증 및 실행 결과를 기존 세션 로그로 출력합니다. */
+	void Execute(const TArray<FString>& Args, UWorld* World)
+	{
+		UPDProfileSubsystem* Profile = World && World->GetGameInstance()
+			? World->GetGameInstance()->GetSubsystem<UPDProfileSubsystem>() : nullptr;
+		if (!Profile || Args.IsEmpty())
+		{
+			UE_LOG(LogPDSession, Display, TEXT("PD.Profile <Create|Load> <OwnerId> <SlotId> / <Save|Capture|Status|Submit|Retry|SessionStatus> / Checkpoint [PlayerIndex]"));
+			return;
+		}
+		FString Error;
+		bool bAccepted = false;
+		if (Args.Num() == 1 && (Args[0].Equals(TEXT("Submit"), ESearchCase::IgnoreCase) || Args[0].Equals(TEXT("Retry"), ESearchCase::IgnoreCase)))
+		{
+			APDPlayerController* Controller = Cast<APDPlayerController>(World->GetFirstPlayerController());
+			if (Controller)
+			{
+				if (Args[0].Equals(TEXT("Submit"), ESearchCase::IgnoreCase))
+				{
+					Controller->RequestSubmitProfile();
+				}
+				else
+				{
+					Controller->RequestRetryProfileCheckpoint();
+				}
+			}
+			UE_LOG(LogPDSession, Display, TEXT("PD.Profile.%s: Controller=%d"), *Args[0], Controller != nullptr);
+			return;
+		}
+		if (Args.Num() <= 2 && Args[0].Equals(TEXT("Checkpoint"), ESearchCase::IgnoreCase))
+		{
+			/** 호스트만 시험 결과를 확정합니다. 원격 클라이언트가 새 저장 결과를 요청할 수 없습니다. */
+			int32 TargetIndex = 0;
+			if (World->GetNetMode() == NM_Client || (Args.Num() == 2 && (!LexTryParseString(TargetIndex, *Args[1]) || TargetIndex < 0)))
+			{
+				UE_LOG(LogPDSession, Display, TEXT("PD.Profile Checkpoint [PlayerIndex]: 서버에서만 유효한 참가자 순번을 사용하세요."));
+				return;
+			}
+			int32 Index = 0;
+			for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It, ++Index)
+			{
+				if (Index == TargetIndex && It->IsValid())
+				{
+					APDPlayerController* Controller = Cast<APDPlayerController>(It->Get());
+					bAccepted = Controller && Controller->TrySaveProfileCheckpoint(Error);
+					break;
+				}
+			}
+			UE_LOG(LogPDSession, Display, TEXT("PD.Profile.Checkpoint: PlayerIndex=%d Accepted=%d Error=%s"), TargetIndex, bAccepted, *Error);
+			return;
+		}
+		if (Args.Num() == 1 && Args[0].Equals(TEXT("SessionStatus"), ESearchCase::IgnoreCase))
+		{
+			const UPDSessionProfileSubsystem* Profiles = World->GetGameInstance()->GetSubsystem<UPDSessionProfileSubsystem>();
+			int32 Index = 0;
+			for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It, ++Index)
+			{
+				const APDPlayerController* Controller = It->IsValid() ? Cast<APDPlayerController>(It->Get()) : nullptr;
+				const FPDSessionPlayerProfile* Cached = Controller && Profiles ? Profiles->FindProfile(Controller->GetSessionProfileParticipantId()) : nullptr;
+				UE_LOG(LogPDSession, Display, TEXT("PD.Profile.SessionStatus: PlayerIndex=%d Ready=%d Cached=%d Result=%s Pending=%d SavedRevision=%lld Error=%s"),
+					Index, Controller && Controller->IsSessionProfileReady(), Cached != nullptr,
+					Cached ? *Cached->Checkpoint.ResultId.ToString() : TEXT("None"), Cached && Cached->HasUnfinishedCheckpoint(),
+					Cached ? Cached->LastSavedClientRevision : 0, Cached ? *Cached->LastSaveError : TEXT(""));
+			}
+			return;
+		}
+		if (Args.Num() == 3 && Args[0].Equals(TEXT("Create"), ESearchCase::IgnoreCase))
+		{
+			bAccepted = Profile->CreateProfile(Args[1], Args[2], Error);
+		}
+		else if (Args.Num() == 3 && Args[0].Equals(TEXT("Load"), ESearchCase::IgnoreCase))
+		{
+			bAccepted = Profile->RequestLoadProfile(Args[1], Args[2], Error);
+		}
+		else if (Args.Num() == 1 && Args[0].Equals(TEXT("Save"), ESearchCase::IgnoreCase))
+		{
+			bAccepted = Profile->RequestSave(Error) > 0;
+		}
+		else if (Args.Num() == 1 && Args[0].Equals(TEXT("Capture"), ESearchCase::IgnoreCase))
+		{
+			const APlayerController* Controller = World->GetFirstPlayerController();
+			const APDPlayerState* State = Controller ? Controller->GetPlayerState<APDPlayerState>() : nullptr;
+			const UPDInventoryComponent* Inventory = State ? State->GetInventoryComponent() : nullptr;
+			if (State && State->HasAuthority() && Inventory)
+			{
+				bAccepted = Profile->CommitConfirmedItems(Inventory->MakeSnapshot(), Inventory, Error);
+			}
+			else
+			{
+				Error = TEXT("Capture는 서버의 로컬 플레이어만 사용할 수 있습니다. 실제 탈출 저장과는 별개인 시험 기능입니다.");
+			}
+		}
+		else if (Args.Num() == 1 && Args[0].Equals(TEXT("Status"), ESearchCase::IgnoreCase))
+		{
+			const FPDProfileData Data = Profile->GetProfile();
+			UE_LOG(LogPDSession, Display, TEXT("PD.Profile.Status: HasProfile=%d Slot=%s Revision=%lld Dirty=%d Busy=%d Items=%d Inventory=%d Equipment=%d Stash=%d"),
+				Profile->HasProfile(), *Profile->GetSelectedSlotName(), Data.ProfileRevision, Profile->IsDirty(), Profile->IsBusy(),
+				Data.bHasItemSnapshot, Data.Items.Inventory.Num(), Data.Items.Equipment.Num(), Data.Items.Stash.Num());
+			return;
+		}
+		else
+		{
+			Error = TEXT("PD.Profile <Create|Load> <OwnerId> <SlotId> / <Save|Capture|Status|Submit|Retry|SessionStatus> / Checkpoint [PlayerIndex]");
+		}
+		UE_LOG(LogPDSession, Display, TEXT("PD.Profile: Accepted=%d Error=%s"), bAccepted, *Error);
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs Command(TEXT("PD.Profile"),
+		TEXT("개발용 개인 프로필 생성, 로드, 스냅샷 추출, 저장 및 상태 조회"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&Execute));
+}
+
+#endif

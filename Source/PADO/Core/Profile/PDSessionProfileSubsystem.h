@@ -1,0 +1,39 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Subsystems/GameInstanceSubsystem.h"
+#include "Core/Profile/Struct/PDProfileData.h"
+#include "Core/Profile/Struct/PDSessionPlayerProfile.h"
+#include "PDSessionProfileSubsystem.generated.h"
+
+class UPDInventoryComponent;
+
+/** 맵 이동을 넘어 서버 참가자별 아이템 상태와 저장 확인 결과를 유지합니다. */
+UCLASS()
+class PADO_API UPDSessionProfileSubsystem : public UGameInstanceSubsystem
+{
+	GENERATED_BODY()
+
+public:
+	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
+	/** 새 세션 또는 파기에서만 초기화합니다. 맵 이동에서는 호출하지 않습니다. */
+	void ResetSession();
+	/** 직렬화할 아이템 항목 수의 프로토타입 한도를 서버와 클라이언트가 공유합니다. */
+	static bool IsWithinTransportLimits(const FPDPersonalItemSnapshot& Snapshot);
+	FGuid GetSessionId() const { return SessionId; }
+	const FPDSessionPlayerProfile* FindProfile(const FString& ParticipantId) const { return Profiles.Find(ParticipantId); }
+	/** 최초 제출만 서버 인벤토리에 적용합니다. 중복 제출은 기존 런타임 상태를 덮어쓰지 않습니다. */
+	bool RegisterProfile(const FString& ParticipantId, const FPDProfileData& Submitted, UPDInventoryComponent* Inventory, FString& OutError);
+	/** 여행 직전 서버의 실제 값을 읽습니다. 이 캐시 갱신은 영구 저장을 확정하지 않습니다. */
+	bool CaptureRuntime(const FString& ParticipantId, const UPDInventoryComponent* Inventory, FString& OutError);
+	bool RestoreRuntime(const FString& ParticipantId, UPDInventoryComponent* Inventory, FString& OutError) const;
+	/** 서버 규칙에서만 호출합니다. 미완료 결과가 있으면 새 결과 대신 기존 결과를 재시도해야 합니다. */
+	bool CreateCheckpoint(const FString& ParticipantId, const UPDInventoryComponent* Inventory, FPDProfileCheckpoint& OutCheckpoint, FString& OutError);
+	/** RPC 소유자로 구한 참가자와 현재 결과 ID를 대조합니다. 실패 시 완료로 처리하지 않습니다. */
+	bool AcknowledgeCheckpoint(const FString& ParticipantId, const FGuid& ResultId, bool bSuccess, int64 ClientRevision, const FString& Error);
+
+private:
+	UPROPERTY(Transient)
+	TMap<FString, FPDSessionPlayerProfile> Profiles;
+	FGuid SessionId;
+};

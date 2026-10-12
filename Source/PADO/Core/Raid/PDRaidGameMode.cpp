@@ -3,6 +3,7 @@
 #include "PADO.h"
 #include "Core/GameFlow/PDGameFlowSubsystem.h"
 #include "Core/Raid/PDRaidGameState.h"
+#include "Character/PDPlayerController.h"
 #include "Engine/GameInstance.h"
 #include "GameFramework/PlayerController.h"
 
@@ -27,8 +28,25 @@ void APDRaidGameMode::PostSeamlessTravel()
 	bSeamlessPlayersInitialized = true;
 }
 
+void APDRaidGameMode::HandleSeamlessTravelPlayer(AController*& Controller)
+{
+	Super::HandleSeamlessTravelPlayer(Controller);
+	if (APDPlayerController* PlayerController = Cast<APDPlayerController>(Controller); PlayerController && GetGameInstance())
+	{
+		PlayerController->InitializeSessionProfile();
+	}
+}
+
 bool APDRaidGameMode::ReadyToStartMatch_Implementation()
 {
+	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	{
+		const APDPlayerController* PlayerController = It->IsValid() ? Cast<APDPlayerController>(It->Get()) : nullptr;
+		if (!PlayerController || !PlayerController->IsSessionProfileReady())
+		{
+			return false;
+		}
+	}
 	/** 실제 도착한 클라이언트만 엔진이 NumPlayers로 옮겨 집계합니다. */
 	return GetMatchState() == MatchState::WaitingToStart && bSeamlessPlayersInitialized
 		&& NumTravellingPlayers == 0 && NumPlayers > 0;
