@@ -92,7 +92,7 @@ public:
 
 	/**
 	 * 아이템 인스턴스로 바닥 아이템을 만든다. 인벤토리에서 버린 아이템처럼 ID, 수량,
-	 * 장전 탄을 그대로 잇는다. 서버에서만 만든다. 실패하면 null이고 아무것도 남기지 않는다.
+	 * 장전 탄을 그대로 잇는다. 서버에서 지면에 맞춰 만든다. 실패하면 null이고 아무것도 남기지 않는다.
 	 */
 	static APDWorldItemActor* SpawnFromInstance(
 		UWorld* World,
@@ -267,6 +267,8 @@ private:
 	void AlignGripToAttachmentSocket();
 	void RefreshReplicatedAttachment();
 	void ApplyStatePresentation();
+	/** 서버가 지면에 놓고 최종 위치·회전을 복제한다. 지면이 없으면 요청 위치를 유지한다. */
+	void PlaceOnGround(const AActor* IgnoredActor = nullptr);
 	void BroadcastStateChanged();
 
 	UPROPERTY(ReplicatedUsing = OnRep_RuntimeState)

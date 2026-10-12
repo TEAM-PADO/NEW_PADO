@@ -5,6 +5,7 @@
 #include "Engine/OverlapResult.h"
 #include "Engine/World.h"
 #include "PADO/Character/PDCharacterBase.h"
+#include "PADO/Character/PDHealthComponent.h"
 #include "PADO/Core/PDViewPoint.h"
 #include "PADO/Interaction/Interface/PDInteractable.h"
 
@@ -145,6 +146,32 @@ float UPDInteractionComponent::GetDistanceToTarget(const AActor* Target) const
 		: FVector::Dist(Origin, Target->GetActorLocation());
 }
 
+bool UPDInteractionComponent::CanReachTarget(const AActor* Target) const
+{
+	const AActor* Owner = GetOwner();
+	const UWorld* World = GetWorld();
+	if (!Owner || !World || !IsValid(Target) || Target == Owner || !IsOwnerAbleToInteract() ||
+		!FMath::IsFinite(InteractionReach) || InteractionReach <= 0.0f ||
+		GetDistanceToTarget(Target) > InteractionReach)
+	{
+		return false;
+	}
+
+	// 카메라가 벽 밖으로 나와도 몸에서 가려진 아이템은 줍지 않는다.
+	// 바닥 아이템의 위치는 지면 위에 있는 상호작용 충돌체의 중심이다.
+	const APDCharacterBase* Character = Cast<APDCharacterBase>(Owner);
+	const FVector Start = Character ? Character->GetPawnViewLocation() : Owner->GetActorLocation();
+	const FVector End = Target->GetActorLocation();
+	if (Start.ContainsNaN() || End.ContainsNaN())
+	{
+		return false;
+	}
+
+	FCollisionQueryParams SightParams(SCENE_QUERY_STAT(PDInteractionSight), false, Owner);
+	SightParams.AddIgnoredActor(Target);
+	return !World->LineTraceTestByChannel(Start, End, ECC_Visibility, SightParams);
+}
+
 FPDInteractionContextStruct UPDInteractionComponent::MakeContext(
 	UPrimitiveComponent* AimedComponent) const
 {
@@ -222,6 +249,19 @@ bool UPDInteractionComponent::FindNearestTarget(
 		FCollisionShape::MakeSphere(InteractionReach),
 		QueryParams);
 
+	// Pawn 캡슐은 기본 프로필에서 Visibility를 무시한다. 빈사 동료는 그
+	// 설정을 바꾸지 않고 Pawn 객체 검사로도 찾는다. 유효성·거리·벽 검사는
+	// 대상의 HealthComponent가 판단한다.
+	TArray<FOverlapResult> PawnOverlaps;
+	World.OverlapMultiByObjectType(
+		PawnOverlaps,
+		Owner->GetActorLocation(),
+		FQuat::Identity,
+		FCollisionObjectQueryParams(ECC_Pawn),
+		FCollisionShape::MakeSphere(InteractionReach),
+		QueryParams);
+	Overlaps.Append(PawnOverlaps);
+
 	// 한 대상의 여러 컴포넌트가 걸릴 수 있다. 컴포넌트 단위로 가장 가까운 것을 고른다.
 	float NearestDistance = TNumericLimits<float>::Max();
 	for (const FOverlapResult& Overlap : Overlaps)
@@ -270,4 +310,18 @@ bool UPDInteractionComponent::IsOwnerAbleToInteract() const
 	// 빈사·사망한 몸은 줍거나 타지 않는다. 쓰러지기 직전에 보낸 요청이 늦게 도착해도 거부한다.
 	const APDCharacterBase* Character = Cast<APDCharacterBase>(GetOwner());
 	return !Character || Character->IsAlive();
+}
+
+void UPDInteractionComponent::ReleaseInteract()
+{
+    if (GetOwner()->HasAuthority()) ServerReleaseInteract_Implementation();
+    else ServerReleaseInteract();
+}
+
+void UPDInteractionComponent::ServerReleaseInteract_Implementation()
+{
+    if (APDCharacterBase* Body = Cast<APDCharacterBase>(GetOwner()))
+    {
+        Body->GetHealthComponent()->CancelRevive();
+    }
 }

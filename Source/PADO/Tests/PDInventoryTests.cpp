@@ -3,6 +3,8 @@
 #include "AbilitySystemComponent.h"
 #include "Engine/StaticMesh.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "PADO/Core/Raid/PDRaidGameState.h"
+#include "PADO/Core/Station/PDStationGameState.h"
 #include "EngineUtils.h"
 #include "Misc/AutomationTest.h"
 #include "NativeGameplayTags.h"
@@ -39,6 +41,7 @@
 #include "PADO/Tests/PDCharacterTestUtils.h"
 #include "PADO/Tests/PDTestWorldUtils.h"
 #include "UObject/Package.h"
+#include "UObject/UnrealType.h"
 
 namespace PDInventoryTests
 {
@@ -1247,6 +1250,194 @@ bool FPDInventoryEquipmentPickUpAndSelectTest::RunTest(const FString& Parameters
 	TestTrue(TEXT("다시 주운 무기를 든다."), Hand->GetHeldItem() == FirstAgain);
 	TestEqual(TEXT("빈 첫 칸을 고른다."), Inventory->GetSelectedEquipmentSlot(), 0);
 
+	PDTestWorldUtils::DestroyTestWorld(World);
+	return true;
+}
+
+namespace PDInventoryTests
+{
+	/** 기존 판정 API의 허용/거절을 재현한다. 실제 준비 상태 전환 구현은 건드리지 않는다. */
+	void SetExchangeAllowed(APDStationGameState& Station, APlayerState* Player, bool bAllowed)
+	{
+		const FStructProperty* Property = FindFProperty<FStructProperty>(
+			APDStationGameState::StaticClass(), TEXT("Snapshot"));
+		check(Property);
+		FPDStationSnapshot* Snapshot = Property->ContainerPtrToValuePtr<FPDStationSnapshot>(&Station);
+		Snapshot->Phase = bAllowed ? EPDStationPhase::StationOpen : EPDStationPhase::Closing;
+		Snapshot->Participants.Reset();
+		Snapshot->Participants.AddDefaulted_GetRef().PlayerState = Player;
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDInventoryExchangeDropGuardTest,
+	"PADO.Inventory.Exchange.DropGuard",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDInventoryExchangeDropGuardTest::RunTest(const FString& Parameters)
+{
+	using namespace PDInventoryTests;
+	FWorldContext* WorldContext = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(WorldContext);
+	const FWorldItemSet Items = MakeWorldItemSet();
+	UPDInventoryComponent* Inventory = nullptr;
+	ATPSCharacterBase* Body = World ? SpawnPicker(World, Items.Catalog, Inventory) : nullptr;
+	APDStationGameState* Station = World ? World->SpawnActor<APDStationGameState>() : nullptr;
+	APDPlayerController* Controller = World ? World->SpawnActor<APDPlayerController>() : nullptr;
+	if (!TestNotNull(TEXT("몸을 만든다."), Body) ||
+		!TestNotNull(TEXT("정거장 상태를 만든다."), Station) ||
+		!TestNotNull(TEXT("명령 컨트롤러를 만든다."), Controller))
+	{
+		PDTestWorldUtils::DestroyTestWorld(World);
+		return false;
+	}
+	World->SetGameState(Station);
+	Controller->PlayerState = Body->GetPlayerState();
+	Controller->SetPawn(Body);
+	SetExchangeAllowed(*Station, Body->GetPlayerState(), true);
+	UPDHeldItemComponent* Hand = Body->GetHeldItemComponent();
+	UPDInteractionComponent* Interaction = Body->GetInteractionComponent();
+	const FPDItemInstance Material = MakeInstance(TAG_Test_Material, 15);
+	const FPDItemInstance First = MakeInstance(Items.Rifle->ItemId, 1, 7);
+	const FPDItemInstance Second = MakeInstance(Items.Rifle->ItemId, 1, 3);
+	Inventory->ServerAddItem(Material);
+	TestTrue(TEXT("첫 무기를 줍는다."), Interaction->InteractWithTarget(
+		SpawnGroundItem(World, Items.Rifle, First), nullptr));
+	TestTrue(TEXT("두 번째 무기를 줍는다."), Interaction->InteractWithTarget(
+		SpawnGroundItem(World, Items.Rifle, Second), nullptr));
+	SetExchangeAllowed(*Station, Body->GetPlayerState(), false);
+	TestFalse(TEXT("기존 API가 교환을 거절한다."), Station->CanExchangeItems(Body->GetPlayerState()));
+
+	int32 SpawnCalls = 0;
+	const FPDInventoryDropHandler DropToGround = FPDInventoryDropHandler::CreateLambda(
+		[World, &Items, &SpawnCalls](const FPDItemInstance& Item)
+		{
+			++SpawnCalls;
+			return SpawnGroundItem(World, Items.Catalog->FindDefinition(Item.ItemId), Item) != nullptr;
+		});
+	const int32 RevisionBefore = Inventory->GetRevision();
+	const APDWorldItemActor* HeldBefore = Hand->GetHeldItem();
+	const FPDInventoryCommand DropMaterial = MakeCommand(
+		*Inventory, EPDInventoryCommandType::Drop, 0, INDEX_NONE, 4);
+	TestTrue(TEXT("인벤토리 버리기를 거절한다."),
+		Inventory->ServerExecuteCommand(DropMaterial, DropToGround).Status == EPDInventoryCommandStatus::NotAllowed);
+	for (int32 Slot = 0; Slot < 2; ++Slot)
+	{
+		TestTrue(TEXT("손에 든 칸과 나머지 장착칸의 버리기를 모두 거절한다."),
+			Inventory->ServerExecuteCommand(MakeEquipmentCommand(
+				*Inventory, EPDInventoryCommandType::DropEquipment, Slot), DropToGround).Status ==
+				EPDInventoryCommandStatus::NotAllowed);
+	}
+	TestFalse(TEXT("손 버리기 확정을 거절한다."), Hand->DropHeldItemUsingSettings(FVector::ZeroVector));
+	Body->DropHeldItem();
+	Controller->GetInventoryCommandComponent()->SubmitCommand(DropMaterial);
+	TestEqual(TEXT("거절하면 바닥 생성 처리기를 호출하지 않는다."), SpawnCalls, 0);
+	TestEqual(TEXT("거절하면 Revision이 그대로다."), Inventory->GetRevision(), RevisionBefore);
+	TestTrue(TEXT("재료 ID와 수량이 그대로다."),
+		Inventory->GetContainer().FindBySlot(0) && *Inventory->GetContainer().FindBySlot(0) == Material);
+	TestTrue(TEXT("손의 액터가 그대로다."), Hand->GetHeldItem() == HeldBefore);
+	TestTrue(TEXT("장착 무기 ID와 잔탄이 그대로다."),
+		Inventory->GetEquipment().FindBySlot(0) && *Inventory->GetEquipment().FindBySlot(0) == First &&
+		Inventory->GetEquipment().FindBySlot(1) && *Inventory->GetEquipment().FindBySlot(1) == Second);
+	TestEqual(TEXT("바닥에 재료가 생기지 않는다."), FindGroundItems(World, Material.ItemId).Num(), 0);
+	TestEqual(TEXT("바닥에 무기가 생기지 않는다."), FindGroundItems(World, First.ItemId).Num(), 0);
+
+	TestTrue(TEXT("교환 금지 중에도 인벤토리 정리는 된다."),
+		Inventory->ServerExecuteCommand(MakeCommand(*Inventory, EPDInventoryCommandType::Move, 0, 5)).Status ==
+			EPDInventoryCommandStatus::Applied);
+	TestTrue(TEXT("이미 가진 다른 장착 무기를 손에 꺼낼 수 있다."), Inventory->ServerSelectEquipmentSlot(1));
+	TestTrue(TEXT("선택한 무기 ID를 유지한다."), HeldInstanceId(*Hand) == Second.InstanceId);
+
+	SetExchangeAllowed(*Station, Body->GetPlayerState(), true);
+	TestTrue(TEXT("다시 허용되면 재료를 버린다."), Inventory->ServerExecuteCommand(
+		MakeCommand(*Inventory, EPDInventoryCommandType::Drop, 5, INDEX_NONE, 4), DropToGround).Status ==
+			EPDInventoryCommandStatus::Applied);
+	TestEqual(TEXT("버린 수량만 줄어든다."), Inventory->CountByItemId(Material.ItemId), 11);
+	TestTrue(TEXT("손에 없는 장착 무기도 버린다."), Inventory->ServerExecuteCommand(
+		MakeEquipmentCommand(*Inventory, EPDInventoryCommandType::DropEquipment, 0), DropToGround).Status ==
+			EPDInventoryCommandStatus::Applied);
+	Body->DropHeldItem();
+	TestFalse(TEXT("허용된 손 버리기는 손을 비운다."), Hand->HasHeldItem());
+	TestTrue(TEXT("버린 장착칸을 비운다."), Inventory->GetEquipment().IsEmpty());
+	const TArray<APDWorldItemActor*> GroundWeapons = FindGroundItems(World, First.ItemId);
+	TestEqual(TEXT("무기 두 개가 바닥에 있다."), GroundWeapons.Num(), 2);
+	TestTrue(TEXT("버린 무기의 ID와 잔탄을 보존한다."),
+		GroundWeapons.ContainsByPredicate([&First](const APDWorldItemActor* Item) { return Item->GetItemInstance() == First; }) &&
+		GroundWeapons.ContainsByPredicate([&Second](const APDWorldItemActor* Item) { return Item->GetItemInstance() == Second; }));
+	PDTestWorldUtils::DestroyTestWorld(World);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDInventoryExchangePickupGuardTest,
+	"PADO.Inventory.Exchange.PickupGuard",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDInventoryExchangePickupGuardTest::RunTest(const FString& Parameters)
+{
+	using namespace PDInventoryTests;
+	FWorldContext* WorldContext = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(WorldContext);
+	const FWorldItemSet Items = MakeWorldItemSet();
+	UPDInventoryComponent* Inventory = nullptr;
+	ATPSCharacterBase* Body = World ? SpawnPicker(World, Items.Catalog, Inventory) : nullptr;
+	APDStationGameState* Station = World ? World->SpawnActor<APDStationGameState>() : nullptr;
+	if (!TestNotNull(TEXT("몸을 만든다."), Body) || !TestNotNull(TEXT("정거장 상태를 만든다."), Station))
+	{
+		PDTestWorldUtils::DestroyTestWorld(World);
+		return false;
+	}
+	World->SetGameState(Station);
+	SetExchangeAllowed(*Station, Body->GetPlayerState(), false);
+	UPDInteractionComponent* Interaction = Body->GetInteractionComponent();
+	UPDHeldItemComponent* Hand = Body->GetHeldItemComponent();
+	const FPDItemInstance Material = MakeInstance(TAG_Test_Material, 5);
+	const FPDItemInstance Rifle = MakeInstance(Items.Rifle->ItemId, 1, 3);
+	APDWorldItemActor* MaterialActor = SpawnGroundItem(World, Items.Material, Material, FVector(100, 0, 0));
+	APDWorldItemActor* RifleActor = SpawnGroundItem(World, Items.Rifle, Rifle, FVector(0, 100, 0));
+	if (!TestNotNull(TEXT("재료를 생성한다."), MaterialActor) || !TestNotNull(TEXT("무기를 생성한다."), RifleActor))
+	{
+		PDTestWorldUtils::DestroyTestWorld(World);
+		return false;
+	}
+	TestTrue(TEXT("일반 서버 지급은 교환 금지와 별개다."),
+		Inventory->ServerCreateItem(TAG_Test_Rare, 1) == EPDItemContainerResult::Success);
+	const int32 RevisionBefore = Inventory->GetRevision();
+	FPDInteractionContextStruct Context;
+	Context.Instigator = Body;
+	TestFalse(TEXT("재료가 줍기 후보에서 빠진다."), IPDInteractable::Execute_CanInteract(MaterialActor, Context));
+	TestFalse(TEXT("무기가 줍기 후보에서 빠진다."), IPDInteractable::Execute_CanInteract(RifleActor, Context));
+	TestFalse(TEXT("서버 재료 줍기를 거절한다."), Interaction->InteractWithTarget(MaterialActor, nullptr));
+	TestFalse(TEXT("서버 무기 줍기를 거절한다."), Interaction->InteractWithTarget(RifleActor, nullptr));
+	TestFalse(TEXT("직접 상호작용으로도 재료를 주울 수 없다."), IPDInteractable::Execute_Interact(MaterialActor, Context));
+	TestFalse(TEXT("직접 상호작용으로도 무기를 주울 수 없다."), IPDInteractable::Execute_Interact(RifleActor, Context));
+	bool bHeld = true;
+	TestTrue(TEXT("무기 줍기 서버 API도 거절한다."),
+		Inventory->ServerPickUpWeapon(*RifleActor, *Hand, bHeld) == EPDItemContainerResult::InvalidRequest);
+	TestFalse(TEXT("거절된 무기는 들지 않았다."), bHeld);
+	TestEqual(TEXT("거절하면 Revision이 그대로다."), Inventory->GetRevision(), RevisionBefore);
+	TestTrue(TEXT("바닥 재료를 보존한다."), MaterialActor->CanBePickedUp() && MaterialActor->GetItemInstance() == Material);
+	TestTrue(TEXT("바닥 무기와 잔탄을 보존한다."), RifleActor->CanBePickedUp() && RifleActor->GetItemInstance() == Rifle);
+	TestTrue(TEXT("장착칸은 비어 있다."), Inventory->GetEquipment().IsEmpty());
+	TestFalse(TEXT("손은 비어 있다."), Hand->HasHeldItem());
+
+	SetExchangeAllowed(*Station, Body->GetPlayerState(), true);
+	TestTrue(TEXT("다시 허용되면 같은 재료를 줍는다."), Interaction->InteractWithTarget(MaterialActor, nullptr));
+	TestEqual(TEXT("묶음 전체를 담았다."), Inventory->CountByItemId(Material.ItemId), 5);
+	TestTrue(TEXT("같은 무기를 줍는다."), Interaction->InteractWithTarget(RifleActor, nullptr));
+	TestTrue(TEXT("무기의 ID와 잔탄을 유지한다."), Hand->GetHeldItem() == RifleActor && RifleActor->GetItemInstance() == Rifle);
+
+	SetExchangeAllowed(*Station, Body->GetPlayerState(), false);
+	APDRaidGameState* Raid = World->SpawnActor<APDRaidGameState>();
+	if (TestNotNull(TEXT("레이드 상태를 만든다."), Raid))
+	{
+		World->SetGameState(Raid);
+		APDWorldItemActor* RaidMaterial = SpawnGroundItem(World, Items.Material, MakeInstance(Material.ItemId, 2));
+		TestTrue(TEXT("레이드에서는 정거장 판정 때문에 줍기가 막히지 않는다."),
+			Interaction->InteractWithTarget(RaidMaterial, nullptr));
+		TestEqual(TEXT("레이드에서 주운 수량을 반영한다."), Inventory->CountByItemId(Material.ItemId), 7);
+		TestTrue(TEXT("레이드에서는 손 버리기도 된다."), Hand->DropHeldItemUsingSettings(FVector::ZeroVector));
+	}
 	PDTestWorldUtils::DestroyTestWorld(World);
 	return true;
 }

@@ -15,6 +15,7 @@
 #include "PADO/AbilitySystem/Targeting/PDActionTargeting.h"
 #include "PADO/Character/PDCharacterBase.h"
 #include "PADO/Core/PDViewPoint.h"
+#include "PADO/Inventory/PDItemExchangePolicy.h"
 #include "PADO/Item/Component/PDWeaponMagazineComponent.h"
 #include "PADO/Item/Definition/PDItemDefinition.h"
 #include "PADO/Item/Interface/PDReloadableItem.h"
@@ -67,7 +68,8 @@ bool UPDHeldItemComponent::DropHeldItemUsingSettings(
 	FVector AdditionalImpulse)
 {
 	AActor* Holder = GetOwner();
-	if (!Holder || !Holder->HasAuthority() || !HasHeldItem())
+	if (!Holder || !Holder->HasAuthority() || !HasHeldItem() ||
+		!PDItemExchangePolicy::CanExchangeItems(Holder))
 	{
 		return false;
 	}
@@ -156,7 +158,7 @@ bool UPDHeldItemComponent::DestroyHeldItem()
 
 bool UPDHeldItemComponent::PressHeldItemUse()
 {
-	if (InputPressedItem.IsValid() || !IsValid(HeldItem))
+	if (AreHandsBlocked() || InputPressedItem.IsValid() || !IsValid(HeldItem))
 	{
 		return false;
 	}
@@ -208,7 +210,7 @@ void UPDHeldItemComponent::HandleAutomaticFire()
 	APDWorldItemActor* PressedItem = InputPressedItem.Get();
 
 	// 발사 중에 아이템을 놓거나 바꿨으면 멈춘다.
-	if (!IsValid(PressedItem) || PressedItem != HeldItem)
+	if (AreHandsBlocked() || !IsValid(PressedItem) || PressedItem != HeldItem)
 	{
 		ReleaseHeldItemUse();
 		return;
@@ -219,7 +221,7 @@ void UPDHeldItemComponent::HandleAutomaticFire()
 
 bool UPDHeldItemComponent::SendShot(APDWorldItemActor* Item)
 {
-	if (!IsValid(Item) || !Item->PressUse(InputPressedAbilityHandle))
+	if (AreHandsBlocked() || !IsValid(Item) || !Item->PressUse(InputPressedAbilityHandle))
 	{
 		return false;
 	}

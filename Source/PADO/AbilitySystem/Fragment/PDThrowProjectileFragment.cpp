@@ -203,7 +203,8 @@ bool UPDThrowProjectileFragment::Execute(
 		ResolveEffectSourceObject(Context, LaunchOrigin),
 		Context.SourceActor,
 		Cast<APawn>(Context.SourceActor),
-		InitialVelocity))
+		InitialVelocity,
+		Context.DamageMultiplier))
 	{
 		Projectile->Destroy();
 		return false;

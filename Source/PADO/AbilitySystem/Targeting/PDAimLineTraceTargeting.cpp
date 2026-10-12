@@ -40,6 +40,24 @@ bool UPDAimLineTraceTargeting::Validate(FString& OutError) const
 		OutError = TEXT("TraceDistance는 0보다 큰 유한한 값이어야 합니다.");
 		return false;
 	}
+	if (!FMath::IsFinite(ShoulderedSpreadHalfAngle) || ShoulderedSpreadHalfAngle < 0.0f ||
+		ShoulderedSpreadHalfAngle > 89.0f ||
+		!FMath::IsFinite(AimingSpreadHalfAngle) || AimingSpreadHalfAngle < 0.0f ||
+		AimingSpreadHalfAngle > 89.0f)
+	{
+		OutError = TEXT("탄 퍼짐 반각은 0 이상 89 이하의 유한한 값이어야 합니다.");
+		return false;
+	}
+	if (!FMath::IsFinite(MovingSpreadMultiplier) || MovingSpreadMultiplier < 1.0f)
+	{
+		OutError = TEXT("이동 중 탄 퍼짐 배율은 1 이상의 유한한 값이어야 합니다.");
+		return false;
+	}
+	if (!FMath::IsFinite(MovementSpeedThreshold) || MovementSpeedThreshold < 0.0f)
+	{
+		OutError = TEXT("탄 퍼짐 이동 속도 기준은 0 이상의 유한한 값이어야 합니다.");
+		return false;
+	}
 	if (TraceOrigin == EPDAimTraceOrigin::ItemSocket && ItemSocketName.IsNone())
 	{
 		OutError = TEXT("ItemSocket Origin에는 ItemSocketName이 필요합니다.");
@@ -61,6 +79,26 @@ bool UPDAimLineTraceTargeting::Validate(FString& OutError) const
 		return false;
 	}
 	return true;
+}
+
+float UPDAimLineTraceTargeting::GetSpreadHalfAngleDegrees(const AActor* SourceActor) const
+{
+	const IPDAimStateProvider* AimProvider = Cast<IPDAimStateProvider>(SourceActor);
+	float HalfAngle = AimProvider && AimProvider->GetAimState() == EPDAimState::Aiming
+		? AimingSpreadHalfAngle
+		: ShoulderedSpreadHalfAngle;
+	if (!FMath::IsFinite(HalfAngle) || HalfAngle <= 0.0f)
+	{
+		return 0.0f;
+	}
+	if (SourceActor && SourceActor->GetVelocity().SizeSquared2D() >
+		FMath::Square(FMath::Max(MovementSpeedThreshold, 0.0f)) &&
+		FMath::IsFinite(MovingSpreadMultiplier))
+	{
+		HalfAngle *= FMath::Max(MovingSpreadMultiplier, 1.0f);
+	}
+	// 시험값을 크게 설정해도 사수 뒤쪽으로 쏘지 않는다.
+	return FMath::Clamp(HalfAngle, 0.0f, 89.0f);
 }
 
 void UPDAimLineTraceTargeting::GatherTargets(
@@ -238,7 +276,13 @@ bool UPDAimLineTraceTargeting::ResolveAimPoint(
 		0.0f,
 		FVector::DotProduct(SourceActor->GetActorLocation() - OutViewStart, AimDirection));
 	OutViewStart += AimDirection * BodyDepth;
-	const FVector ViewEnd = OutViewStart + AimDirection * TraceDistance;
+	// 몸 깊이 보정은 원래 시선으로 한다. 퍼짐 때문에 시작점이 흔들려 카메라와
+	// 사수 사이의 물체를 다시 맞히지 않도록, 보정 후 발마다 방향만 한 번 뽑는다.
+	const float SpreadHalfAngle = GetSpreadHalfAngleDegrees(SourceActor);
+	const FVector ShotDirection = SpreadHalfAngle > 0.0f
+		? FMath::VRandCone(AimDirection, FMath::DegreesToRadians(SpreadHalfAngle))
+		: AimDirection;
+	const FVector ViewEnd = OutViewStart + ShotDirection * TraceDistance;
 
 	// 2단계와 같은 채널로 찾는다. 다르면 조준점이 대상의 몸을 지나쳐 뒤에 잡혀서,
 	// 총구에서 쏜 탄이 대상을 비껴간다. 아무것도 맞지 않으면 사거리 끝이 조준점이다.
@@ -269,8 +313,8 @@ bool UPDAimLineTraceTargeting::ResolveTrace(
 		return false;
 	}
 
-	// 1단계에서 구한 조준점으로 2단계 판정을 쏜다. 총구에서 나가도
-	// 화면 중앙에 맞는다.
+	// 1단계에서 퍼짐까지 적용한 조준점으로 2단계 판정을 쏜다. 총구 판정이나
+	// 트레이서에서 방향을 다시 뽑으면 보이는 궤적과 피해 위치가 달라진다.
 	OutStart = ViewStart;
 	switch (ResolveOriginForAimState(Context))
 	{
