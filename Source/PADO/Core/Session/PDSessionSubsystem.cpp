@@ -2,6 +2,9 @@
 
 #include "PADO.h"
 #include "Core/Session/PDSessionAccess.h"
+#include "Core/Profile/PDProfileSubsystem.h"
+#include "Core/Profile/PDSessionProfileSubsystem.h"
+#include "Engine/GameInstance.h"
 #include "Engine/LocalPlayer.h"
 #include "Hash/Blake3.h"
 #include "Misc/Base64.h"
@@ -416,6 +419,18 @@ void UPDSessionSubsystem::ConfigurePendingSessionAccess(const FPDSessionSettings
 
 void UPDSessionSubsystem::ClearActiveSessionAccess()
 {
+	/** 개인 프로필의 세션 바인딩과 서버 캐시는 OSS 세션 수명에서만 초기화합니다. */
+	if (UGameInstance* Instance = GetGameInstance())
+	{
+		if (UPDProfileSubsystem* Profile = Instance->GetSubsystem<UPDProfileSubsystem>())
+		{
+			Profile->ReleaseSessionBinding();
+		}
+		if (UPDSessionProfileSubsystem* Profiles = Instance->GetSubsystem<UPDSessionProfileSubsystem>())
+		{
+			Profiles->ResetSession();
+		}
+	}
 	PasswordAttemptsBySteamId.Reset();
 	bActiveSessionPasswordProtected = false;
 	ActivePasswordSalt.Reset();

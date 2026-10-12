@@ -1,0 +1,9 @@
+Key,SourceString
+Loading.Default,불러오는 중
+Loading.Wait,잠시만 기다려 주세요.
+Loading.Startup,게임을 불러오는 중
+Loading.ToBase,거점으로 이동하는 중
+Loading.ToStation,정거장으로 이동하는 중
+Loading.ReturnToStation,정거장으로 귀환하는 중
+Loading.ToRaid,레이드로 이동하는 중
+Loading.ToMainMenu,메인 메뉴로 돌아가는 중

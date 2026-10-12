@@ -16,6 +16,8 @@ public:
 	/** 레이드와 로딩 중에는 새 연결을 허용하지 않습니다. */
 	virtual void PreLogin(const FString& Options, const FString& Address, const FUniqueNetIdRepl& UniqueId, FString& ErrorMessage) override;
 	virtual void PostSeamlessTravel() override;
+	/** 새 PlayerState가 구성된 뒤 서버 세션 스냅샷을 복원합니다. */
+	virtual void HandleSeamlessTravelPlayer(AController*& Controller) override;
 	virtual bool ReadyToStartMatch_Implementation() override;
 
 	/** 결과 확정 및 저장 연동 후 호출할 서버 전용 파티 귀환 진입점입니다. */

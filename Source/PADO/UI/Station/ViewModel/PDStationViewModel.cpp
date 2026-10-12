@@ -34,6 +34,9 @@ namespace PDStationViewModel
 		{ TEXT("still entering"), TEXT("Station.Reason.Entering") },
 		{ TEXT("GameFlow is unavailable"), TEXT("Station.Reason.FlowUnavailable") },
 		{ TEXT("could not be started"), TEXT("Station.Reason.TravelFailed") },
+		// 저장 연동 이후 코어가 한국어 문장으로 보내는 사유다. 준비 거절을 출격 거절보다 먼저 비교한다.
+		{ TEXT("개인 프로필을 제출"), TEXT("Station.Reason.ProfileNotReady") },
+		{ TEXT("프로필"), TEXT("Station.Reason.PartyProfileNotReady") },
 	};
 }
 

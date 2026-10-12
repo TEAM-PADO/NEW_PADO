@@ -17,6 +17,8 @@ struct FPDAIObserveData
 	UPROPERTY(EditAnywhere, Category="Output") bool bHasVisibleTarget = false;
 	UPROPERTY(EditAnywhere, Category="Output") bool bHasNoise = false;
 	UPROPERTY(EditAnywhere, Category="Output") FVector NoiseLocation = FVector::ZeroVector;
+	UPROPERTY(EditAnywhere, Category="Output") bool bHasLastSeenLocation = false;
+	UPROPERTY(EditAnywhere, Category="Output") FVector LastSeenLocation = FVector::ZeroVector;
 	UPROPERTY(EditAnywhere) FStateTreeDelegateDispatcher OnDecisionChanged;
 	FDelegateHandle ListenerHandle;
 };
@@ -100,5 +102,23 @@ struct FPDAIClearNoiseTask : public FStateTreeTaskCommonBase
 	using FInstanceDataType = FPDAIClearNoiseData;
 	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
 	FPDAIClearNoiseTask() { bShouldCallTick = false; }
+	virtual EStateTreeRunStatus EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
+};
+
+USTRUCT()
+struct FPDAIClearLastSeenData
+{
+	GENERATED_BODY()
+	UPROPERTY(EditAnywhere, Category="Context") TObjectPtr<APDRangedEnemyController> Controller;
+};
+
+/** 마지막 목격 위치 조사가 끝났을 때 사용한다. */
+USTRUCT(meta=(DisplayName="Clear Last Seen Investigation", Category="AI Test"))
+struct FPDAIClearLastSeenTask : public FStateTreeTaskCommonBase
+{
+	GENERATED_BODY()
+	using FInstanceDataType = FPDAIClearLastSeenData;
+	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
+	FPDAIClearLastSeenTask() { bShouldCallTick = false; }
 	virtual EStateTreeRunStatus EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
 };

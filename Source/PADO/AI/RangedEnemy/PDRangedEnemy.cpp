@@ -3,12 +3,37 @@
 #include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "PADO/Character/PDHealthComponent.h"
 #include "Abilities/GameplayAbility.h"
+#include "Net/UnrealNetwork.h"
 
 APDRangedEnemy::APDRangedEnemy(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
 {
 	bReplicates = true;
 	AttackAbilityClass = UPDAIRangedAttackAbility::StaticClass();
+}
+
+void APDRangedEnemy::GetActorEyesViewPoint(FVector& OutLocation, FRotator& OutRotation) const
+{
+	Super::GetActorEyesViewPoint(OutLocation, OutRotation);
+	if (bInvestigationScanActive)
+	{
+		// AI Perception이 읽는 방향만 돌린다. 캐릭터 몸의 회전은 유지한다.
+		OutRotation = GetActorRotation();
+		OutRotation.Yaw += InvestigationScanYaw;
+	}
+}
+
+void APDRangedEnemy::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME(APDRangedEnemy, InvestigationScanYaw);
+}
+
+void APDRangedEnemy::SetInvestigationScan(const float InYaw, const bool bEnabled)
+{
+	if (!HasAuthority()) return;
+	bInvestigationScanActive = bEnabled;
+	InvestigationScanYaw = bEnabled ? InYaw : 0.0f;
 }
 
 void APDRangedEnemy::BeginPlay()

@@ -4,6 +4,9 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/PlayerController.h"
+#include "Core/Profile/Struct/PDProfileCheckpoint.h"
+#include "Core/Profile/Struct/PDProfileData.h"
+#include "Core/Profile/Struct/PDProfileSaveResult.h"
 #include "PDPlayerController.generated.h"
 
 class ATPSCharacterBase;
@@ -12,6 +15,10 @@ class UInputAction;
 class UInputMappingContext;
 class UPDInventoryCommandComponent;
 class UPDTimedActionProgressWidget;
+class APDPlayerState;
+class UPDInventoryComponent;
+class UPDProfileSubsystem;
+class UPDSessionProfileSubsystem;
 struct FInputActionValue;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FPDInputRequestedSignature);
@@ -30,6 +37,24 @@ class PADO_API APDPlayerController : public APlayerController
 
 public:
 	explicit APDPlayerController(const FObjectInitializer& ObjectInitializer);
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
+	/** 코어 GameMode가 참가 및 맵 도착 후 서버 프로필 초기화를 요청합니다. */
+	void InitializeSessionProfile();
+	/** 준비 판정과 소유자 UI가 사용할 서버 프로필 초기화 상태입니다. */
+	UFUNCTION(BlueprintPure, Category = "PADO|Profile")
+	bool IsSessionProfileReady() const { return bSessionProfileReady; }
+	/** 서버가 식별한 참가자 ID를 캐시 조회에 사용합니다. */
+	FString GetSessionProfileParticipantId() const;
+	/** 여행 직전의 런타임 보관 및 서버 확정 저장을 코어에 위임합니다. */
+	bool CaptureSessionProfile(FString& OutError);
+	bool TrySaveProfileCheckpoint(FString& OutError);
+	/** 선택한 로컬 프로필을 소유자 RPC로 제출합니다. */
+	UFUNCTION(BlueprintCallable, Category = "PADO|Profile")
+	void RequestSubmitProfile();
+	/** 마지막 미완료 저장 결과를 같은 결과 ID로 재시도합니다. */
+	UFUNCTION(BlueprintCallable, Category = "PADO|Profile")
+	void RequestRetryProfileCheckpoint();
 
 	/** UI와 개발 콘솔이 본인의 준비 또는 준비 취소를 서버에 요청합니다. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|Station")
@@ -98,6 +123,46 @@ protected:
 	int32 TimedActionProgressZOrder = 10;
 
 private:
+	/** 저장 연결과 요청 추적은 Controller 수명으로 관리합니다. 영구 데이터는 서브시스템에 둡니다. */
+	FString ProfileParticipantId;
+	FGuid ProfileSessionId;
+	TWeakObjectPtr<APDPlayerState> LastProfilePlayerState;
+	FGuid PendingProfileResultId;
+	int64 PendingProfileRequestId = 0;
+	bool bIssuingProfileSave = false;
+	bool bProfileSubmissionAccepted = false;
+	TOptional<FPDProfileSaveResult> ImmediateProfileSaveResult;
+	UPROPERTY(Replicated)
+	bool bSessionProfileReady = false;
+	void SetSessionProfileReady(bool bReady);
+	/** 기존 개인 인벤토리와 로컬·서버 저장 서브시스템을 조회합니다. */
+	UPDInventoryComponent* GetProfileInventory() const;
+	UPDProfileSubsystem* GetLocalProfileSubsystem() const;
+	UPDSessionProfileSubsystem* GetServerProfileSubsystem() const;
+	/** 저장 완료 Delegate를 중복 없이 연결하고 EndPlay에서 해제합니다. */
+	void BindProfileCallbacks();
+	void UnbindProfileCallbacks();
+	UFUNCTION()
+	void HandleProfileSaveComplete(const FPDProfileSaveResult& Result);
+	UFUNCTION()
+	void HandleProfileLoadComplete(bool bSuccess, const FString& Error);
+
+	/** RPC 소유권으로 요청자를 식별하고 기존 코어 검증·저장 API를 호출합니다. */
+	UFUNCTION(Server, Reliable)
+	void ServerRequestProfileSubmission();
+	UFUNCTION(Client, Reliable)
+	void ClientRequestProfileSubmission(FGuid SessionId);
+	UFUNCTION(Server, Reliable)
+	void ServerSubmitProfile(const FPDProfileData& Submitted);
+	UFUNCTION(Client, Reliable)
+	void ClientProfileSubmissionResult(bool bSuccess, const FString& Error);
+	UFUNCTION(Client, Reliable)
+	void ClientSaveProfileCheckpoint(const FPDProfileCheckpoint& Checkpoint);
+	UFUNCTION(Server, Reliable)
+	void ServerProfileCheckpointSaved(FGuid ResultId, bool bSuccess, int64 ProfileRevision, const FString& Error);
+	UFUNCTION(Server, Reliable)
+	void ServerRetryProfileCheckpoint();
+
 	/** RPC 소유권으로 요청자를 결정하며 외부 플레이어 식별자를 받지 않습니다. */
 	UFUNCTION(Server, Reliable)
 	void ServerSetStationReady(bool bReady);

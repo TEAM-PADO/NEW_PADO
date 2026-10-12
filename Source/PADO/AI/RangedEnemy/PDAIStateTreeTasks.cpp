@@ -13,6 +13,8 @@ EStateTreeRunStatus FPDAIObserveTask::EnterState(FStateTreeExecutionContext& Con
 	Data.bHasVisibleTarget = Data.Controller->HasVisibleTarget();
 	Data.bHasNoise = Data.Controller->HasNoiseToInvestigate();
 	Data.NoiseLocation = Data.Controller->GetInvestigateLocation();
+	Data.bHasLastSeenLocation = Data.Controller->HasLastSeenLocationToInvestigate();
+	Data.LastSeenLocation = Data.Controller->GetLastSeenLocation();
 	Data.ListenerHandle = Data.Controller->OnDecisionChanged.AddLambda([WeakContext = Context.MakeWeakExecutionContext()]()
 	{
 		const FStateTreeStrongExecutionContext StrongContext = WeakContext.MakeStrongExecutionContext();
@@ -21,6 +23,8 @@ EStateTreeRunStatus FPDAIObserveTask::EnterState(FStateTreeExecutionContext& Con
 			Current->bHasVisibleTarget = Current->Controller->HasVisibleTarget();
 			Current->bHasNoise = Current->Controller->HasNoiseToInvestigate();
 			Current->NoiseLocation = Current->Controller->GetInvestigateLocation();
+			Current->bHasLastSeenLocation = Current->Controller->HasLastSeenLocationToInvestigate();
+			Current->LastSeenLocation = Current->Controller->GetLastSeenLocation();
 			StrongContext.BroadcastDelegate(Current->OnDecisionChanged);
 		}
 	});
@@ -169,12 +173,15 @@ EStateTreeRunStatus FPDAIAttackTask::EnterState(FStateTreeExecutionContext& Cont
 {
 	FInstanceDataType& Data = Context.GetInstanceData(*this);
 	if (!IsValid(Data.Controller) || !IsValid(Data.Enemy)) return EStateTreeRunStatus::Failed;
-	return Data.Enemy->StartAttack(Data.Controller->GetCurrentTarget()) ? EStateTreeRunStatus::Running : EStateTreeRunStatus::Failed;
+	if (!Data.Enemy->StartAttack(Data.Controller->GetCurrentTarget())) return EStateTreeRunStatus::Failed;
+	Data.Controller->BeginCombatFocus();
+	return EStateTreeRunStatus::Running;
 }
 
 void FPDAIAttackTask::ExitState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
 {
 	FInstanceDataType& Data = Context.GetInstanceData(*this);
+	if (IsValid(Data.Controller)) Data.Controller->EndCombatFocus();
 	if (IsValid(Data.Enemy)) Data.Enemy->StopAttack();
 }
 
@@ -183,5 +190,13 @@ EStateTreeRunStatus FPDAIClearNoiseTask::EnterState(FStateTreeExecutionContext& 
 	FInstanceDataType& Data = Context.GetInstanceData(*this);
 	if (!IsValid(Data.Controller)) return EStateTreeRunStatus::Failed;
 	Data.Controller->ClearInvestigateNoise();
+	return EStateTreeRunStatus::Succeeded;
+}
+
+EStateTreeRunStatus FPDAIClearLastSeenTask::EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
+{
+	FInstanceDataType& Data = Context.GetInstanceData(*this);
+	if (!IsValid(Data.Controller)) return EStateTreeRunStatus::Failed;
+	Data.Controller->ClearLastSeenInvestigation();
 	return EStateTreeRunStatus::Succeeded;
 }
