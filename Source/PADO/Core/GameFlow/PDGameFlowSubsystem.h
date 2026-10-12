@@ -52,6 +52,14 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "PADO|Game Flow")
 	void CancelPendingJoin();
 
+	/** UI의 정거장 나가기 요청을 소유 Controller의 서버 판정으로 전달합니다. */
+	UFUNCTION(BlueprintCallable, Category = "PADO|Game Flow")
+	void RequestLeaveStation();
+	/** 서버 승인 후에만 호출합니다. 실패 시 같은 승인으로 재시도할 수 있습니다. */
+	void BeginApprovedPersonalBaseReturn();
+	/** 맵 누락을 저장·세션 파기 이전에 검사합니다. */
+	bool ValidatePersonalBaseReturn(FString& OutError) const;
+
 	/** 서버 규칙 승인 전에 목적지 설정과 진행 중인 맵 이동을 검사합니다. */
 	bool ValidatePartyTravel(bool bToRaid, FString& OutError) const;
 
@@ -109,6 +117,9 @@ private:
 	FDelegateHandle NetworkFailureHandle;
 	bool bHasPendingJoin = false;
 	bool bReturningParty = false;
+	bool bApprovedBaseReturn = false;
+	bool bDestroyForBaseInProgress = false;
+	bool bSessionDestroyedForBase = false;
 
 #if !UE_BUILD_SHIPPING
 	TArray<FPDSessionEntry> DebugLastFoundSessions;
@@ -122,6 +133,10 @@ private:
 
 	UFUNCTION()
 	void HandleFindSessionsComplete(bool bSuccess, const TArray<FPDSessionEntry>& Sessions);
+
+	UFUNCTION()
+	void HandleBaseReturnDestroyComplete(bool bSuccess, const FString& Error);
+	void OpenPersonalBase();
 
 	UFUNCTION()
 	void HandleRaidStartApproved();

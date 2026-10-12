@@ -19,7 +19,7 @@ bool APDStationGameState::AreAllPlayersReady() const
 	}
 	for (const FPDStationParticipant& Participant : Snapshot.Participants)
 	{
-		if (!IsValid(Participant.PlayerState) || !Participant.bReady)
+		if (!IsValid(Participant.PlayerState) || !Participant.bReady || Participant.bLeaving)
 		{
 			return false;
 		}
@@ -43,8 +43,25 @@ bool APDStationGameState::CanExchangeItems(APlayerState* Player) const
 	{
 		return Entry.PlayerState == Player;
 	});
-	return IsValid(Player) && Participant && !Participant->bReady
+	return IsValid(Player) && Participant && !Participant->bReady && !Participant->bLeaving
 		&& (Snapshot.Phase == EPDStationPhase::StationOpen || Snapshot.Phase == EPDStationPhase::Settlement);
+}
+
+bool APDStationGameState::IsPlayerExiting(APlayerState* Player) const
+{
+	const FPDStationParticipant* Participant = Snapshot.Participants.FindByPredicate([Player](const FPDStationParticipant& Entry)
+	{
+		return Entry.PlayerState == Player;
+	});
+	return Snapshot.Phase == EPDStationPhase::Closing || (Participant && Participant->bLeaving);
+}
+
+bool APDStationGameState::AreAllExchangesComplete() const
+{
+	return !Snapshot.Participants.IsEmpty() && !Snapshot.Participants.ContainsByPredicate([](const FPDStationParticipant& Entry)
+	{
+		return !IsValid(Entry.PlayerState) || !Entry.bExchangeComplete || Entry.bLeaving;
+	});
 }
 
 void APDStationGameState::PublishSnapshot()

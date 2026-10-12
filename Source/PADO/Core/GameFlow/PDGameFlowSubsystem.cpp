@@ -9,6 +9,8 @@
 #include "Core/Raid/PDRaidGameMode.h"
 #include "Core/Raid/PDRaidGameState.h"
 #include "Character/PDPlayerController.h"
+#include "Core/Profile/PDProfileSubsystem.h"
+#include "Kismet/GameplayStatics.h"
 #include "GameFramework/GameState.h"
 #include "Misc/PackageName.h"
 #include "Engine/Engine.h"
@@ -33,6 +35,7 @@ void UPDGameFlowSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	SessionSubsystem->OnCreateComplete.AddDynamic(this, &ThisClass::HandleCreateSessionComplete);
 	SessionSubsystem->OnJoinComplete.AddDynamic(this, &ThisClass::HandleJoinSessionComplete);
 	SessionSubsystem->OnFindComplete.AddDynamic(this, &ThisClass::HandleFindSessionsComplete);
+	SessionSubsystem->OnDestroyComplete.AddDynamic(this, &ThisClass::HandleBaseReturnDestroyComplete);
 	PostLoadMapHandle = FCoreUObjectDelegates::PostLoadMapWithWorld.AddUObject(this, &ThisClass::HandlePostLoadMap);
 	if (GEngine)
 	{
@@ -48,6 +51,7 @@ void UPDGameFlowSubsystem::Deinitialize()
 		SessionSubsystem->OnCreateComplete.RemoveDynamic(this, &ThisClass::HandleCreateSessionComplete);
 		SessionSubsystem->OnJoinComplete.RemoveDynamic(this, &ThisClass::HandleJoinSessionComplete);
 		SessionSubsystem->OnFindComplete.RemoveDynamic(this, &ThisClass::HandleFindSessionsComplete);
+		SessionSubsystem->OnDestroyComplete.RemoveDynamic(this, &ThisClass::HandleBaseReturnDestroyComplete);
 	}
 
 	if (PostLoadMapHandle.IsValid())
@@ -224,6 +228,12 @@ void UPDGameFlowSubsystem::HandleFindSessionsComplete(const bool bSuccess, const
 
 void UPDGameFlowSubsystem::HandlePostLoadMap(UWorld* LoadedWorld)
 {
+	if (LoadedWorld && LoadedWorld == GetWorld() && LoadedWorld->GetOutermost()->GetName() == GetConfiguredMapPackageName(false))
+	{
+		bApprovedBaseReturn = false;
+		bSessionDestroyedForBase = false;
+		UE_LOG(LogPDSession, Display, TEXT("PD.Session.ReturnBase: personal base loaded; selected profile cache retained."));
+	}
 	RefreshGameplayWorldState(LoadedWorld);
 }
 
@@ -238,7 +248,15 @@ void UPDGameFlowSubsystem::RefreshGameplayWorldState(UWorld* LoadedWorld)
 	if (const APDStationGameState* StationState = LoadedWorld->GetGameState<APDStationGameState>())
 	{
 		const EPDStationPhase Phase = StationState->GetStationSnapshot().Phase;
-		if (Phase == EPDStationPhase::TravellingToRaid || Phase == EPDStationPhase::Starting)
+		if (bApprovedBaseReturn)
+		{
+			return;
+		}
+		if (Phase == EPDStationPhase::Closing)
+		{
+			SetFlowState(EPDGameFlowState::ClosingSession);
+		}
+		else if (Phase == EPDStationPhase::TravellingToRaid || Phase == EPDStationPhase::Starting)
 		{
 			SetFlowState(EPDGameFlowState::TravelingToRaid);
 		}
@@ -265,6 +283,12 @@ void UPDGameFlowSubsystem::RefreshGameplayWorldState(UWorld* LoadedWorld)
 
 void UPDGameFlowSubsystem::HandleTravelFailure(UWorld* FailedWorld, ETravelFailure::Type, const FString& Error)
 {
+	if (FailedWorld == GetWorld() && bApprovedBaseReturn)
+	{
+		SetFlowState(EPDGameFlowState::ClosingSession);
+		OnFlowFailed.Broadcast(Error);
+		return;
+	}
 	if (FailedWorld == GetWorld() && (FlowState == EPDGameFlowState::TravelingToRaid
 		|| FlowState == EPDGameFlowState::ReturningToStation))
 	{
@@ -291,6 +315,12 @@ void UPDGameFlowSubsystem::HandleTravelFailure(UWorld* FailedWorld, ETravelFailu
 
 void UPDGameFlowSubsystem::HandleNetworkFailure(UWorld* FailedWorld, UNetDriver*, ENetworkFailure::Type, const FString& Error)
 {
+	if (FailedWorld == GetWorld() && bApprovedBaseReturn)
+	{
+		/** 승인된 복귀의 연결 종료를 레이드 실패나 미저장 결과로 오인하지 않습니다. */
+		UE_LOG(LogPDSession, Display, TEXT("Approved personal base return disconnected: %s"), *Error);
+		return;
+	}
 	if (FailedWorld == GetWorld() && (FlowState == EPDGameFlowState::TravelingToRaid
 		|| FlowState == EPDGameFlowState::RaidLoading || FlowState == EPDGameFlowState::RaidActive
 		|| FlowState == EPDGameFlowState::ReturningToStation))
@@ -331,6 +361,97 @@ void UPDGameFlowSubsystem::FailFlow(const FString& Error)
 	UE_LOG(LogPDSession, Warning, TEXT("PDGameFlowSubsystem: %s"), *Error);
 	SetFlowState(EPDGameFlowState::PersonalBase);
 	OnFlowFailed.Broadcast(Error);
+}
+
+bool UPDGameFlowSubsystem::ValidatePersonalBaseReturn(FString& OutError) const
+{
+	OutError.Reset();
+	const FString Base = GetConfiguredMapPackageName(false);
+	if (!SessionSubsystem || Base.IsEmpty() || !FPackageName::DoesPackageExist(Base)
+		|| Base == GetConfiguredMapPackageName(true) || Base == GetDefault<UPDGameFlowSettings>()->RaidMap.ToSoftObjectPath().GetLongPackageName())
+	{
+		OutError = TEXT("유효한 별도 개인 거점 맵과 세션 서브시스템이 필요합니다.");
+		return false;
+	}
+	return true;
+}
+
+void UPDGameFlowSubsystem::RequestLeaveStation()
+{
+	if (bApprovedBaseReturn)
+	{
+		BeginApprovedPersonalBaseReturn();
+	}
+	else if (APDPlayerController* Controller = Cast<APDPlayerController>(GetLocalPlayerController()))
+	{
+		Controller->RequestLeaveStation();
+	}
+	else
+	{
+		OnFlowFailed.Broadcast(TEXT("나가기에는 소유 PDPlayerController가 필요합니다."));
+	}
+}
+
+void UPDGameFlowSubsystem::BeginApprovedPersonalBaseReturn()
+{
+	bApprovedBaseReturn = true;
+	if (bDestroyForBaseInProgress || FlowState == EPDGameFlowState::ReturningToPersonalBase)
+	{
+		return;
+	}
+	SetFlowState(EPDGameFlowState::ClosingSession);
+	FString Error;
+	const UPDProfileSubsystem* Profile = GetGameInstance() ? GetGameInstance()->GetSubsystem<UPDProfileSubsystem>() : nullptr;
+	if (!ValidatePersonalBaseReturn(Error) || !Profile || !Profile->HasProfile() || Profile->IsBusy() || Profile->IsDirty())
+	{
+		OnFlowFailed.Broadcast(Error.IsEmpty() ? TEXT("개인 저장 완료 후 거점으로 복귀할 수 있습니다.") : Error);
+		return;
+	}
+	if (bSessionDestroyedForBase)
+	{
+		OpenPersonalBase();
+		return;
+	}
+	if (SessionSubsystem->IsOperationInProgress())
+	{
+		OnFlowFailed.Broadcast(TEXT("다른 세션 작업이 진행 중입니다. 나가기를 다시 요청하세요."));
+		return;
+	}
+	bDestroyForBaseInProgress = true;
+	SessionSubsystem->DestroySession();
+}
+
+void UPDGameFlowSubsystem::HandleBaseReturnDestroyComplete(bool bSuccess, const FString& Error)
+{
+	if (!bDestroyForBaseInProgress)
+	{
+		return;
+	}
+	bDestroyForBaseInProgress = false;
+	UE_LOG(LogPDSession, Display, TEXT("PD.Session.ReturnBase: local session destroy Success=%d Error=%s"), bSuccess, *Error);
+	if (!bSuccess)
+	{
+		OnFlowFailed.Broadcast(Error);
+		return;
+	}
+	bSessionDestroyedForBase = true;
+	OpenPersonalBase();
+}
+
+void UPDGameFlowSubsystem::OpenPersonalBase()
+{
+	FString Error;
+	const UPDProfileSubsystem* Profile = GetGameInstance()->GetSubsystem<UPDProfileSubsystem>();
+	if (!ValidatePersonalBaseReturn(Error) || !Profile || Profile->IsBusy() || Profile->IsDirty())
+	{
+		OnFlowFailed.Broadcast(Error.IsEmpty() ? TEXT("복귀 직전 개인 저장 상태가 변경되었습니다. 저장 후 나가기를 다시 요청하세요.") : Error);
+		return;
+	}
+	bReturningParty = false;
+	ClearPendingJoin();
+	SetFlowState(EPDGameFlowState::ReturningToPersonalBase);
+	/** 각자의 로컬 맵을 절대 이동으로 열어 이전 listen 옵션과 서버 연결을 제거합니다. */
+	UGameplayStatics::OpenLevel(GetGameInstance(), FName(*GetConfiguredMapPackageName(false)), true);
 }
 
 void UPDGameFlowSubsystem::ClearPendingJoin()

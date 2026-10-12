@@ -64,6 +64,18 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "PADO|Station")
 	void RequestStartStationRaid();
 
+	/** 정거장 교환 완료 확인을 소유자 RPC로 요청합니다. */
+	UFUNCTION(BlueprintCallable, Category = "PADO|Station")
+	void RequestConfirmStationExchange();
+
+	/** 호스트 종료 또는 본인 나가기를 요청합니다. 레이드에서는 거절됩니다. */
+	UFUNCTION(BlueprintCallable, Category = "PADO|Station")
+	void RequestLeaveStation();
+
+	/** 서버 승인 이후 로컬 세션을 정리하고 개인 거점으로 복귀합니다. */
+	UFUNCTION(Client, Reliable)
+	void ClientReturnToPersonalBase();
+
 	/** 요청자에게만 승인 또는 거절 사유를 통지합니다. 상태 표시는 GameState를 사용합니다. */
 	UPROPERTY(BlueprintAssignable, Category = "PADO|Station")
 	FPDStationRequestResult OnStationRequestResult;
@@ -166,6 +178,11 @@ private:
 
 	UFUNCTION(Server, Reliable)
 	void ServerStartStationRaid();
+
+	UFUNCTION(Server, Reliable)
+	void ServerConfirmStationExchange();
+	UFUNCTION(Server, Reliable)
+	void ServerLeaveStation();
 
 	UFUNCTION(Client, Reliable)
 	void ClientStationRequestResult(FName Request, bool bSuccess, const FString& Reason);
