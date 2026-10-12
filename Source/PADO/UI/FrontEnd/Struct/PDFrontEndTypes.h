@@ -4,7 +4,8 @@
 #include "PDFrontEndTypes.generated.h"
 
 UENUM(BlueprintType)
-enum class EPDFrontEndOperation : uint8 { QuerySlots, QuerySessions, StartGame, DeleteSlot, JoinSession, JoinAddress };
+/** StartGame은 방 만들기(세션 생성)다. CreateSlot·LoadSlot은 저장 슬롯을 만들거나 불러온 뒤 거점으로 이동한다. */
+enum class EPDFrontEndOperation : uint8 { QuerySlots, QuerySessions, StartGame, DeleteSlot, JoinSession, JoinAddress, CreateSlot, LoadSlot };
 
 USTRUCT(BlueprintType)
 struct FPDFrontEndSlot

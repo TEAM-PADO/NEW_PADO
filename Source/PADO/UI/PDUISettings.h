@@ -9,6 +9,7 @@ class UInputMappingContext;
 class UPDPrimaryLayoutWidget;
 class UPDUITheme;
 class UCommonActivatableWidget;
+class UUserWidget;
 
 /** Project-wide UI setup, shown under Project Settings > Game > PADO UI. */
 UCLASS(Config = Game, DefaultConfig, meta = (DisplayName = "PADO UI"))
@@ -54,6 +55,30 @@ public:
 	/** 출격 준비 창을 여는 입력이다. 비우면 /Game/PADO/UI/Input/IA_UI_StationPrep을 쓴다. */
 	UPROPERTY(Config, EditAnywhere, Category = "Station")
 	TSoftObjectPtr<UInputAction> StationPrepAction;
+
+	/** 맵 이동 로딩창이다. 비우면 C++ 기본 화면(UPDLoadingScreenWidget)을 쓴다. */
+	UPROPERTY(Config, EditAnywhere, Category = "Loading")
+	TSoftClassPtr<UUserWidget> LoadingScreenClass;
+
+	/** 로딩창을 띄운 뒤 최소한 보여 주는 시간(초)이다. 짧은 이동에서 화면이 깜빡이지 않게 한다. */
+	UPROPERTY(Config, EditAnywhere, Category = "Loading", meta = (ClampMin = "0"))
+	float MinimumLoadingScreenSeconds = 0.5f;
+
+	/** 새 맵이 준비된 뒤 로딩창을 더 유지하는 시간(초)이다. 텍스처가 늦게 올라오는 것을 가린다. */
+	UPROPERTY(Config, EditAnywhere, Category = "Loading", meta = (ClampMin = "0"))
+	float LoadingScreenHoldSeconds = 0.3f;
+
+	/** 게임을 처음 켤 때 "게임을 불러오는 중" 로딩창을 띄운다. 시작 로고 영상(Project Settings > Movies)을 넣으면 끈다. */
+	UPROPERTY(Config, EditAnywhere, Category = "Loading")
+	bool bShowLoadingScreenOnStartup = true;
+
+	/** 맵을 통째로 읽기 직전에 로딩창을 한 번 강제로 그린다. 에디터에서 문제가 생기면 끈다. */
+	UPROPERTY(Config, EditAnywhere, Category = "Loading")
+	bool bDrawLoadingScreenBeforeMapLoad = true;
+
+	/** 거점 NPC가 여는 멀티플레이 창(방 만들기·참가)이다. 비우면 C++ 기본 화면(UPDMultiplayerWidget)을 쓴다. */
+	UPROPERTY(Config, EditAnywhere, Category = "Multiplayer")
+	TSoftClassPtr<UCommonActivatableWidget> MultiplayerClass;
 
 	/** 레이드 맵에서 전원이 로딩을 마칠 때까지 띄우는 화면이다. 비우면 C++ 기본 화면(UPDRaidLoadingWidget)을 쓴다. */
 	UPROPERTY(Config, EditAnywhere, Category = "Raid")

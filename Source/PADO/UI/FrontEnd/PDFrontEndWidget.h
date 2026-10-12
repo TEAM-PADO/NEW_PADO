@@ -24,8 +24,13 @@ public:
 	UPROPERTY(BlueprintReadOnly, Transient, Category="PADO|FrontEnd") TObjectPtr<UPDFrontEndViewModel> ViewModel;
 	UFUNCTION(BlueprintCallable) void ShowMainMenu();
 	UFUNCTION(BlueprintCallable) void ShowStartGame();
+	UFUNCTION(BlueprintCallable) void ShowContinueGame();
 	UFUNCTION(BlueprintCallable) void ShowJoinGame();
 protected:
+	/** 처음 보여 줄 페이지다. 메인 메뉴는 Main, 거점 NPC의 멀티플레이 창은 Multi를 쓴다. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|FrontEnd") FName RootPage = TEXT("Main");
+	/** 메인 메뉴 배경 이미지를 쓸지 여부다. 끄면 게임 화면 위에 어두운 막을 깐다. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|FrontEnd") bool bUseMenuBackground = true;
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual void NativeConstruct() override;
 	virtual void NativeDestruct() override;
@@ -50,13 +55,14 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UPDButtonBase> FocusButton;
 	UPROPERTY(Transient) TObjectPtr<UEditableTextBox> RoomName;
 	UPROPERTY(Transient) TObjectPtr<UEditableTextBox> Password;
-	UPROPERTY(Transient) TObjectPtr<UEditableTextBox> Address;
 	FName Page = TEXT("Main");
 	int32 SelectedSlot = 0;
 	FString SelectedSession;
 	bool bFriendsOnly = false;
 	FString DraftRoomName;
 	FString DraftPassword;
-	FString DraftAddress;
 	void RememberInputs();
+	void RenderSlots(bool bContinue);
+	void RenderMultiplayer();
+	void Close();
 };

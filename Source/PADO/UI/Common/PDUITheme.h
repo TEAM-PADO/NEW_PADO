@@ -41,6 +41,8 @@ public:
 	/** 줄·카드 배경 그림이다. Image가 비어 있으면 Surface 색으로 칠한다. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Background") FSlateBrush RowImage;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Background") TSoftObjectPtr<UTexture2D> MenuBackground;
+	/** 맵 이동 로딩창 배경이다. 비우면 MenuBackground, 그것도 없으면 Surface 색을 쓴다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Background") TSoftObjectPtr<UTexture2D> LoadingBackground;
 
 	/** 본문 글꼴이다. Font Family가 비어 있으면 위젯의 글꼴을 그대로 쓰고 크기만 바꾼다. 크기는 BodyFontSize를 쓴다. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Font") FSlateFontInfo BodyFont;
