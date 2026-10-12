@@ -1,7 +1,6 @@
 Key,SourceString
 Title.Brand,PADO
 Menu.Start,게임 시작
-Menu.Continue,이어하기
 Menu.Options,설정
 Menu.Quit,게임 종료
 Slots.Title,저장된 게임
@@ -15,7 +14,6 @@ Slots.Start,이 데이터로 시작
 Slots.Delete,데이터 삭제
 Slots.DeleteConfirm,슬롯 {0}의 데이터를 삭제하시겠습니까?
 Slots.DeletePending,데이터 삭제는 준비 중입니다.
-Slots.SelectSaved,이어할 저장 데이터를 선택해 주세요.
 Multi.Title,멀티플레이
 Multi.Description,방을 만들거나 다른 플레이어의 방에 참가하면 정거장으로 이동합니다.
 Multi.Join,방 참가

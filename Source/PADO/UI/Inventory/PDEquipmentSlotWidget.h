@@ -3,7 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Blueprint/UserWidget.h"
+#include "UI/Inventory/PDInventoryPartWidget.h"
 #include "PADO/Item/Struct/PDItemInstance.h"
 #include "PDEquipmentSlotWidget.generated.h"
 
@@ -25,7 +25,7 @@ class UPDInventoryScreenWidget;
  *   Panel_Occupied (Widget, 선택)    : 장착돼 있을 때만 보인다
  */
 UCLASS(Abstract, Blueprintable)
-class PADO_API UPDEquipmentSlotWidget : public UUserWidget
+class PADO_API UPDEquipmentSlotWidget : public UPDInventoryPartWidget
 {
 	GENERATED_BODY()
 
@@ -40,6 +40,7 @@ public:
 
 protected:
 	virtual void NativeOnInitialized() override;
+	virtual void NativePreConstruct() override;
 	virtual FReply NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
 	virtual FReply NativeOnMouseButtonDoubleClick(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
 	virtual void NativeOnDragDetected(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent, UDragDropOperation*& OutOperation) override;
@@ -67,17 +68,12 @@ protected:
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UWidget> Panel_Occupied;
 
-	/** 끄는 아이템을 놓을 수 있을 때 칸 색이다. */
-	UPROPERTY(EditDefaultsOnly, Category = "PADO|Inventory")
-	FLinearColor DropValidColor = FLinearColor(0.2f, 0.7f, 0.2f, 1.0f);
-
-	/** 끄는 아이템을 놓을 수 없을 때 칸 색이다. */
-	UPROPERTY(EditDefaultsOnly, Category = "PADO|Inventory")
-	FLinearColor DropInvalidColor = FLinearColor(0.7f, 0.15f, 0.15f, 1.0f);
-
 private:
+	/** 끌기 표시를 지우고 테마의 칸 색으로 돌린다. 놓을 수 있는지는 테마의 Positive·Negative 색으로 보인다. */
 	void RestoreSlotColor();
 	void RefreshLabel();
+	/** 손에 든 칸이면 이름표를 테마 강조색으로 칠한다. */
+	void RefreshLabelColor();
 
 	TWeakObjectPtr<UPDInventoryScreenWidget> Screen;
 	FPDItemInstance Item;
@@ -85,8 +81,4 @@ private:
 	int32 EquipmentSlot = INDEX_NONE;
 	bool bHasItem = false;
 	bool bHeld = false;
-
-	/** 디자이너가 정한 칸·이름표 색이다. 강조를 끌 때 되돌린다. */
-	FLinearColor DesignSlotColor = FLinearColor::White;
-	FLinearColor DesignLabelColor = FLinearColor::White;
 };

@@ -148,6 +148,8 @@ void APDRangedEnemyController::SelectVisibleTarget()
 		// 시야 안에서 선택한 표적의 위치만 기록한다. 시야 상실 후 위치는 갱신하지 않는다.
 		LastSeenLocation = NewTarget->GetActorLocation();
 		bHasLastSeenLocationToInvestigate = false;
+		bHasHitDirectionToInvestigate = false;
+		HitDirectionLocation = FVector::ZeroVector;
 	}
 	if (CurrentTarget != NewTarget)
 	{
@@ -207,6 +209,25 @@ void APDRangedEnemyController::ClearLastSeenInvestigation()
 	OnDecisionChanged.Broadcast();
 }
 
+void APDRangedEnemyController::RecordHitDirection(AActor* Attacker)
+{
+	if (!HasAuthority() || !IsValid(GetPawn()) || !IsValid(Attacker) ||
+		!IsHostile(Attacker) || HasVisibleTarget()) return;
+	HitDirectionLocation = Attacker->GetActorLocation();
+	if (FVector::DistSquared2D(GetPawn()->GetActorLocation(), HitDirectionLocation) < 1.0f) return;
+	bHasHitDirectionToInvestigate = true;
+	OnDecisionChanged.Broadcast();
+}
+
+void APDRangedEnemyController::ClearHitDirectionInvestigation()
+{
+	if (!HasAuthority()) return;
+	EndInvestigationScan();
+	bHasHitDirectionToInvestigate = false;
+	HitDirectionLocation = FVector::ZeroVector;
+	OnDecisionChanged.Broadcast();
+}
+
 void APDRangedEnemyController::OnControlledEnemyDied(AActor* Killer)
 {
 	GetWorldTimerManager().ClearTimer(TargetRefreshTimer);
@@ -214,6 +235,7 @@ void APDRangedEnemyController::OnControlledEnemyDied(AActor* Killer)
 	EndCombatFocus();
 	CurrentTarget = nullptr;
 	bHasLastSeenLocationToInvestigate = false;
+	bHasHitDirectionToInvestigate = false;
 	bHasNoiseToInvestigate = false;
 	StopMovement();
 	StateTreeAI->StopLogic(TEXT("Enemy died"));

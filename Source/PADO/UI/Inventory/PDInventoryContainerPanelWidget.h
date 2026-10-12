@@ -3,7 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Blueprint/UserWidget.h"
+#include "UI/Inventory/PDInventoryPartWidget.h"
 #include "PDInventoryContainerPanelWidget.generated.h"
 
 class UPanelWidget;
@@ -16,7 +16,7 @@ class UTextBlock;
  *   Panel_Sections  (PanelWidget) : 섹션이 쌓이는 자리. 디자이너는 비워 둔다. VerticalBox나 ScrollBox를 쓴다
  */
 UCLASS(Abstract, Blueprintable)
-class PADO_API UPDInventoryContainerPanelWidget : public UUserWidget
+class PADO_API UPDInventoryContainerPanelWidget : public UPDInventoryPartWidget
 {
 	GENERATED_BODY()
 

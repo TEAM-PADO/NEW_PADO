@@ -1,8 +1,11 @@
 #include "PDRangedEnemy.h"
 #include "PDAIRangedAttackAbility.h"
+#include "PDRangedEnemyController.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
+#include "PADO/AbilitySystem/Attribute/PDHealthAttributeSet.h"
 #include "PADO/Character/PDHealthComponent.h"
 #include "Abilities/GameplayAbility.h"
+#include "GameFramework/PlayerState.h"
 #include "Net/UnrealNetwork.h"
 
 APDRangedEnemy::APDRangedEnemy(const FObjectInitializer& ObjectInitializer)
@@ -42,6 +45,29 @@ void APDRangedEnemy::BeginPlay()
 	if (UPDHealthComponent* Health = GetHealthComponent())
 	{
 		Health->OnLifeStateChanged.AddDynamic(this, &ThisClass::HandleLifeStateChanged);
+	}
+	if (HasAuthority())
+	{
+		if (const UPDAbilitySystemComponent* PDAbilitySystem = GetPDAbilitySystemComponent())
+		{
+			if (const UPDHealthAttributeSet* HealthSet = PDAbilitySystem->GetSet<UPDHealthAttributeSet>())
+			{
+				HealthSet->OnDamaged.AddUObject(this, &ThisClass::HandleDamaged);
+			}
+		}
+	}
+}
+
+void APDRangedEnemy::HandleDamaged(AActor* DamageInstigator, AActor* EffectCauser,
+	const FGameplayEffectSpec& EffectSpec, float Damage, float OldHealth, float NewHealth)
+{
+	if (!HasAuthority() || !IsAlive() || Damage <= 0.0f || NewHealth <= 0.0f) return;
+	const APlayerState* AttackerPlayerState = Cast<APlayerState>(DamageInstigator);
+	AActor* Attacker = AttackerPlayerState ? AttackerPlayerState->GetPawn() : Cast<APawn>(DamageInstigator);
+	if (!IsValid(Attacker) && IsValid(EffectCauser)) Attacker = EffectCauser->GetOwner();
+	if (APDRangedEnemyController* AIController = Cast<APDRangedEnemyController>(GetController()))
+	{
+		AIController->RecordHitDirection(Attacker);
 	}
 }
 

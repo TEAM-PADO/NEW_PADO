@@ -7,7 +7,9 @@
 #include "Core/GameFlow/PDGameFlowSubsystem.h"
 #include "Core/Session/PDSessionAccess.h"
 #include "Core/Session/Struct/PDSessionSettings.h"
+#include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
+#include "Engine/PendingNetGame.h"
 #include "GameFramework/PlayerController.h"
 #include "Core/GameFlow/PDGameFlowSettings.h"
 #include "Core/Profile/PDProfileSubsystem.h"
@@ -170,6 +172,13 @@ void UPDFrontEndViewModel::OnViewModelDeinitialized()
 		GameFlow->OnPasswordRejected.RemoveDynamic(this, &ThisClass::HandlePasswordRejected);
 	}
 	GameFlow = nullptr;
+	if (GEngine)
+	{
+		GEngine->OnNetworkFailure().Remove(NetworkFailureHandle);
+		GEngine->OnTravelFailure().Remove(TravelFailureHandle);
+	}
+	NetworkFailureHandle.Reset();
+	TravelFailureHandle.Reset();
 	if (Profile)
 	{
 		Profile->OnLoadComplete.RemoveDynamic(this, &ThisClass::HandleProfileLoaded);
@@ -210,8 +219,52 @@ void UPDFrontEndViewModel::OnViewModelInitialized()
 	GameFlow->OnFlowFailed.AddDynamic(this, &ThisClass::HandleFlowFailed);
 	GameFlow->OnPasswordRequired.AddDynamic(this, &ThisClass::HandlePasswordRequired);
 	GameFlow->OnPasswordRejected.AddDynamic(this, &ThisClass::HandlePasswordRejected);
+	// 서버가 접속을 거절하면 엔진이 월드 없이 실패를 알려 코어 흐름이 받지 못한다. 화면 요청은 여기서 바로 마무리한다.
+	if (GEngine)
+	{
+		NetworkFailureHandle = GEngine->OnNetworkFailure().AddWeakLambda(this,
+			[this](UWorld* World, UNetDriver* NetDriver, ENetworkFailure::Type, const FString& Error)
+			{
+				if (IsOwnConnectionFailure(World, NetDriver)) HandleConnectionFailed(Error);
+			});
+		TravelFailureHandle = GEngine->OnTravelFailure().AddWeakLambda(this,
+			[this](UWorld* World, ETravelFailure::Type, const FString& Error)
+			{
+				if (IsOwnConnectionFailure(World, nullptr)) HandleConnectionFailed(Error);
+			});
+	}
 	bSupportsFriendsPassword = true;
 	UE_MVVM_SET_PROPERTY_VALUE(bCanCreateSession, true);
+}
+
+bool UPDFrontEndViewModel::IsOwnConnectionFailure(const UWorld* World, const UNetDriver* NetDriver) const
+{
+	const ULocalPlayer* Player = GetOwningLocalPlayer();
+	const UGameInstance* Instance = Player ? Player->GetGameInstance() : nullptr;
+	if (!Instance)
+	{
+		return false;
+	}
+	if (World)
+	{
+		return World->GetGameInstance() == Instance;
+	}
+	// 접속 단계 실패는 월드 없이 오므로, 이 게임 인스턴스의 접속 중인 드라이버인지로 구분한다(PIE 여러 창 대비).
+	const FWorldContext* Context = Instance->GetWorldContext();
+	return Context && Context->PendingNetGame && (!NetDriver || Context->PendingNetGame->GetNetDriver() == NetDriver);
+}
+
+void UPDFrontEndViewModel::HandleConnectionFailed(const FString& Error)
+{
+	const bool bTravelRequest = BackendOperation == EPDFrontEndOperation::JoinSession || BackendOperation == EPDFrontEndOperation::StartGame;
+	if (!BackendRequestId.IsValid() || !bTravelRequest)
+	{
+		return;
+	}
+	UE_LOG(LogPDUI, Log, TEXT("Session connection failed: %s"), *Error);
+	UE_MVVM_SET_PROPERTY_VALUE(bAwaitingPassword, false);
+	CompleteSessionRequest(false, SessionErrorText(Error));
+	if (Error.Contains(TEXT("Too many"))) StartPasswordRetryWait();
 }
 
 void UPDFrontEndViewModel::ArmTimeout()
@@ -373,11 +426,6 @@ void UPDFrontEndViewModel::HandlePasswordRejected(const FString& Error)
 {
 	if (BackendRequestId.IsValid()) CompleteSessionRequest(false, SessionErrorText(Error));
 	if (Error.Contains(TEXT("Too many"))) StartPasswordRetryWait();
-}
-
-bool UPDFrontEndViewModel::HasSavedSlot() const
-{
-	return bSlotsKnown && Slots.ContainsByPredicate([](const FPDFrontEndSlot& Slot) { return Slot.bOccupied; });
 }
 
 bool UPDFrontEndViewModel::IsValidPasswordFormat(const FString& Password)

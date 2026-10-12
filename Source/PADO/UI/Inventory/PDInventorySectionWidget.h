@@ -3,7 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Blueprint/UserWidget.h"
+#include "UI/Inventory/PDInventoryPartWidget.h"
 #include "PDInventorySectionWidget.generated.h"
 
 class UBorder;
@@ -18,7 +18,7 @@ class UTextBlock;
  *   Border_Label     (Border, 선택) : 제목 배경
  */
 UCLASS(Abstract, Blueprintable)
-class PADO_API UPDInventorySectionWidget : public UUserWidget
+class PADO_API UPDInventorySectionWidget : public UPDInventoryPartWidget
 {
 	GENERATED_BODY()
 

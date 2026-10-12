@@ -1,0 +1,27 @@
+Key,SourceString
+Extraction.Title,탈출구
+Extraction.UnavailableData,탈출구 정보 없음
+Extraction.Unavailable,이용 불가
+Time.Unknown,--:--
+Time.Remaining,레이드 남은 시간
+Value.Unknown,—
+Compass.Pointer,▼
+Health.Self,내 체력
+Health.Format,{0} / {1}
+Member.Unknown,상태 확인 중
+Member.Alive,정상
+Member.Downed,기절
+Member.Dead,사망
+Member.Extracted,탈출 완료
+Member.Disconnected,연결 끊김
+Weapon.Empty,빈 장착칸
+Item.Unknown,이름 없는 아이템
+Quick.Item,회복품
+Quick.Empty,—
+Ammo.Count,{0} / {1}
+Ammo.Title,탄종 선택
+Ammo.Hint,휠 선택 · {0} 확정 · Esc 취소
+Ammo.Loaded,현재
+Ammo.NoChoices,선택할 수 있는 탄종이 없습니다.
+Ammo.RequestRejected,탄종 변경을 요청할 수 없습니다.
+Ammo.Reloading,재장전 중

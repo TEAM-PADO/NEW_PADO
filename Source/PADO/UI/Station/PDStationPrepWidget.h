@@ -25,6 +25,7 @@ public:
 	UPDStationPrepWidget(const FObjectInitializer& ObjectInitializer);
 
 protected:
+	virtual bool IsSettlementView() const { return false; }
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual void NativeConstruct() override;
 	virtual void NativeDestruct() override;
@@ -37,9 +38,11 @@ protected:
 	TSubclassOf<UPDButtonBase> ButtonClass;
 
 private:
+	friend class FPDStationSettlementTest;
 	UPDButtonBase* AddButton(UHorizontalBox& Row, const FText& Label, bool bFirst);
 	void Refresh();
 	void HandleReadyClicked();
+	void HandleExchangeClicked();
 	void HandleStartClicked();
 	void HandleCloseClicked();
 
@@ -57,6 +60,10 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UPDButtonBase> ReadyButton;
+
+	/** 정거장 교환을 마쳤다고 확인한다. 방장이 정거장을 닫으려면 전원이 확인해야 한다. */
+	UPROPERTY(Transient)
+	TObjectPtr<UPDButtonBase> ExchangeButton;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UPDButtonBase> StartButton;

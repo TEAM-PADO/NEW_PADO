@@ -15,7 +15,8 @@ class UPDQuantityDialogWidget;
 
 /**
  * 인벤토리 화면이 쓰는 위젯 클래스와 표시 값이다.
- * Project Settings → Game → "PADO Inventory UI"에서 바꾼다. 위젯 디자인은 각 WBP가 갖는다.
+ * Project Settings → Game → "PADO Inventory UI"에서 바꾼다. 배치는 각 WBP가 갖고,
+ * 패널·칸·글자·선택 강조 색은 UI 테마(PADO UI > Theme)를 따른다. 여기의 색은 아이템 종류별 타일 색만이다.
  */
 UCLASS(Config = Game, DefaultConfig, meta = (DisplayName = "PADO Inventory UI"))
 class PADO_API UPDInventoryUISettings : public UDeveloperSettings
@@ -74,10 +75,6 @@ public:
 
 	UPROPERTY(Config, EditAnywhere, Category = "Colors")
 	FLinearColor DefaultItemColor = FLinearColor(0.16f, 0.18f, 0.22f, 1.0f);
-
-	/** 손에 든 장착칸을 표시하는 색이다. */
-	UPROPERTY(Config, EditAnywhere, Category = "Colors")
-	FLinearColor SelectedSlotColor = FLinearColor(0.85f, 0.65f, 0.2f, 1.0f);
 
 	/** 상자·시체에서 아직 정체를 확인하지 않은 아이템 타일 색이다. */
 	UPROPERTY(Config, EditAnywhere, Category = "Colors")

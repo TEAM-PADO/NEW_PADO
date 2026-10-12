@@ -24,7 +24,6 @@ public:
 	UPROPERTY(BlueprintReadOnly, Transient, Category="PADO|FrontEnd") TObjectPtr<UPDFrontEndViewModel> ViewModel;
 	UFUNCTION(BlueprintCallable) void ShowMainMenu();
 	UFUNCTION(BlueprintCallable) void ShowStartGame();
-	UFUNCTION(BlueprintCallable) void ShowContinueGame();
 	UFUNCTION(BlueprintCallable) void ShowJoinGame();
 protected:
 	/** 처음 보여 줄 페이지다. 메인 메뉴는 Main, 거점 NPC의 멀티플레이 창은 Multi를 쓴다. */
@@ -62,7 +61,7 @@ private:
 	FString DraftRoomName;
 	FString DraftPassword;
 	void RememberInputs();
-	void RenderSlots(bool bContinue);
+	void RenderSlots();
 	void RenderMultiplayer();
 	void Close();
 };

@@ -42,6 +42,10 @@ public:
 	static const TCHAR* DestinationKey(const FString& MapName, bool bReturningToStation = false);
 	/** 로딩창 문구 키다. 게임을 처음 켜서 첫 맵을 읽는 중이면 도착지와 관계없이 시작 문구를 쓴다. */
 	static const TCHAR* TextKey(bool bStartup, const FString& MapName, bool bReturningToStation = false);
+	/** 이동 주소의 도착 맵이다. 서버 주소(방 참가)면 정거장 맵을 돌려준다. */
+	static FString DestinationFromTravelURL(const FString& TravelURL);
+	/** 코어 설정의 정거장 맵 패키지 이름이다. */
+	static FString StationMapName();
 
 private:
 	void HandlePreLoadMap(const FWorldContext& Context, const FString& MapName);

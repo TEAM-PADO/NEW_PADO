@@ -3,7 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Blueprint/UserWidget.h"
+#include "UI/Inventory/PDInventoryPartWidget.h"
 #include "PDEquipmentPanelWidget.generated.h"
 
 class UButton;
@@ -23,7 +23,7 @@ class UPDInventoryScreenWidget;
  * Button_Stats는 아직 기능이 없어 있으면 숨긴다.
  */
 UCLASS(Abstract, Blueprintable)
-class PADO_API UPDEquipmentPanelWidget : public UUserWidget
+class PADO_API UPDEquipmentPanelWidget : public UPDInventoryPartWidget
 {
 	GENERATED_BODY()
 

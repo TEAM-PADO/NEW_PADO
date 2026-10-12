@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Engine/DeveloperSettings.h"
+#include "GameplayTagContainer.h"
 #include "PDUISettings.generated.h"
 
 class UInputAction;
@@ -83,4 +84,17 @@ public:
 	/** 레이드 맵에서 전원이 로딩을 마칠 때까지 띄우는 화면이다. 비우면 C++ 기본 화면(UPDRaidLoadingWidget)을 쓴다. */
 	UPROPERTY(Config, EditAnywhere, Category = "Raid")
 	TSoftClassPtr<UCommonActivatableWidget> RaidLoadingClass;
+
+	/** 비우면 C++ 기본 HUD를 쓴다. HUD 모양은 이 클래스의 파생 Blueprint로 교체 가능하다. */
+	UPROPERTY(Config, EditAnywhere, Category = "Raid|HUD")
+	TSoftClassPtr<UCommonActivatableWidget> RaidHUDClass;
+	UPROPERTY(Config, EditAnywhere, Category = "Raid|HUD")
+	FKey ExtractionListKey = EKeys::O;
+	UPROPERTY(Config, EditAnywhere, Category = "Raid|HUD")
+	FKey AmmoListKey = EKeys::T;
+	UPROPERTY(Config, EditAnywhere, Category = "Raid|HUD", meta = (ClampMin = "0.1"))
+	float ExtractionListFoldSeconds = 2.5f;
+	/** 탄종의 실제 등급은 선택 순서와 별개다. 미지정 탄종은 흰색을 쓴다. */
+	UPROPERTY(Config, EditAnywhere, Category = "Raid|HUD", meta = (ClampMin = "0", ClampMax = "4"))
+	TMap<FGameplayTag, int32> AmmoGradeIndices;
 };

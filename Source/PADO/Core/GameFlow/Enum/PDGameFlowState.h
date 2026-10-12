@@ -22,5 +22,6 @@ enum class EPDGameFlowState : uint8
 	RaidActive UMETA(DisplayName = "Raid Active"),
 	ReturningToStation UMETA(DisplayName = "Returning To Station"),
 	ClosingSession UMETA(DisplayName = "Closing Session"),
-	ReturningToPersonalBase UMETA(DisplayName = "Returning To Personal Base")
+	ReturningToPersonalBase UMETA(DisplayName = "Returning To Personal Base"),
+	RecoveringJoin UMETA(DisplayName = "Recovering Join")
 };

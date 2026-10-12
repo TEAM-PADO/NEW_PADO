@@ -3,7 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Blueprint/UserWidget.h"
+#include "UI/Inventory/PDInventoryPartWidget.h"
 #include "PDItemTooltipWidget.generated.h"
 
 class UTextBlock;
@@ -19,7 +19,7 @@ struct FPDItemInstance;
  *   Text_Enchants·Text_Buy·Text_Sell (선택) : 쓰지 않아 숨긴다
  */
 UCLASS(Abstract, Blueprintable)
-class PADO_API UPDItemTooltipWidget : public UUserWidget
+class PADO_API UPDItemTooltipWidget : public UPDInventoryPartWidget
 {
 	GENERATED_BODY()
 
