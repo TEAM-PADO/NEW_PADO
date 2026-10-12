@@ -10,6 +10,7 @@
 class APlayerController;
 class UPDSessionSubsystem;
 struct FPDSessionEntry;
+struct FWorldContext;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDGameFlowStateChanged, EPDGameFlowState, NewState);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDGameFlowFailed, const FString&, Error);
@@ -51,6 +52,15 @@ public:
 	/** 접속을 시도하지 않고 선택된 비밀번호방 PendingJoin을 제거합니다. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|Game Flow")
 	void CancelPendingJoin();
+
+	/** 실패한 참가의 OSS 정리에 실패했을 때만 명시적으로 재시도합니다. */
+	UFUNCTION(BlueprintCallable, Category = "PADO|Game Flow")
+	void RetryFailedJoinCleanup();
+	/** 엔진 OnlineSession 확장 지점에서 본인 PendingNetGame의 참가 실패만 처리합니다. */
+	bool TryHandleStationJoinDisconnect(UWorld* FailedWorld, UNetDriver* NetDriver);
+	/** UI 재입력 화면에서 마지막 서버 거절 또는 참가 오류를 읽습니다. */
+	UFUNCTION(BlueprintPure, Category = "PADO|Game Flow")
+	FString GetLastJoinError() const { return LastJoinError; }
 
 	/** UI의 정거장 나가기 요청을 소유 Controller의 서버 판정으로 전달합니다. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|Game Flow")
@@ -103,6 +113,7 @@ public:
 
 private:
 	friend class APDStationGameMode;
+	friend class FPDStationJoinFailureTest;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UPDSessionSubsystem> SessionSubsystem;
@@ -120,6 +131,12 @@ private:
 	bool bApprovedBaseReturn = false;
 	bool bDestroyForBaseInProgress = false;
 	bool bSessionDestroyedForBase = false;
+	bool bClientStationJoin = false;
+	bool bJoinRecoveryActive = false;
+	bool bJoinCleanupInProgress = false;
+	bool bPasswordReentryAfterCleanup = false;
+	bool bCancelJoinAfterCleanup = false;
+	FString LastJoinError;
 
 #if !UE_BUILD_SHIPPING
 	TArray<FPDSessionEntry> DebugLastFoundSessions;
@@ -137,6 +154,15 @@ private:
 	UFUNCTION()
 	void HandleBaseReturnDestroyComplete(bool bSuccess, const FString& Error);
 	void OpenPersonalBase();
+	UFUNCTION()
+	void HandleFailedJoinDestroyComplete(bool bSuccess, const FString& Error);
+	/** 정리는 한 번에 한 요청만 수행하고 성공 후에만 다음 참가를 허용합니다. */
+	void BeginJoinRecovery(const FString& Error);
+	void BeginFailedJoinCleanup();
+	bool IsOwnPendingJoinFailure(UWorld* FailedWorld, UNetDriver* NetDriver) const;
+	/** null World에서도 소유 GameInstance와 Pending Driver를 함께 대조합니다. */
+	static bool MatchesPendingJoinContext(const FWorldContext* Context, const UGameInstance* Instance,
+		UWorld* FailedWorld, UNetDriver* NetDriver);
 
 	UFUNCTION()
 	void HandleRaidStartApproved();

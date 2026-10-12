@@ -210,6 +210,32 @@ namespace PDGameFlowDebug
 		WriteMessage(StationGameMode->IsNewPlayerAdmissionOpen() ? TEXT("New player admission opened.") : TEXT("New player admission locked."));
 	}
 
+	/** 실패한 참가 세션의 정리를 명시적으로 재시도합니다. */
+	void RetryJoinCleanup(const TArray<FString>& Args, UWorld* World)
+	{
+		if (UPDGameFlowSubsystem* Flow = GetGameFlowSubsystem(World); Flow && Args.IsEmpty())
+		{
+			Flow->RetryFailedJoinCleanup();
+		}
+		else
+		{
+			WriteMessage(TEXT("Usage: PD.Session.RetryJoinCleanup"));
+		}
+	}
+
+	/** 비밀번호 후보를 취소합니다. 정리 중이면 정리 성공 이후 취소를 완료합니다. */
+	void CancelJoin(const TArray<FString>& Args, UWorld* World)
+	{
+		if (UPDGameFlowSubsystem* Flow = GetGameFlowSubsystem(World); Flow && Args.IsEmpty())
+		{
+			Flow->CancelPendingJoin();
+		}
+		else
+		{
+			WriteMessage(TEXT("Usage: PD.Session.CancelJoin"));
+		}
+	}
+
 	void LockAdmission(const TArray<FString>& Args, UWorld* World)
 	{
 		SetAdmission(Args, World, false);
@@ -448,6 +474,12 @@ namespace PDGameFlowDebug
 		TEXT("PD.Session.Password"),
 		TEXT("Submits a pending room password. Usage: PD.Session.Password <Password>"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&SubmitPassword));
+	FAutoConsoleCommandWithWorldAndArgs RetryJoinCleanupCommand(
+		TEXT("PD.Session.RetryJoinCleanup"), TEXT("참가 실패 후 로컬 세션 정리 재시도"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&RetryJoinCleanup));
+	FAutoConsoleCommandWithWorldAndArgs CancelJoinCommand(
+		TEXT("PD.Session.CancelJoin"), TEXT("비밀번호 재입력 후보 취소"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&CancelJoin));
 	FAutoConsoleCommandWithWorldAndArgs LockCommand(
 		TEXT("PD.Session.Lock"),
 		TEXT("Locks new station admissions. Usage: PD.Session.Lock"),

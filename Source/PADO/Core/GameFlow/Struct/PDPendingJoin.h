@@ -5,7 +5,7 @@
 #include "PDPendingJoin.generated.h"
 
 /**
- * 로컬 비밀번호 UI의 입력 결정을 기다리는 동안 보관하는 선택 세션입니다.
+ * 비밀번호 입력부터 실제 정거장 입장까지 보관하며 서버 거절 후 같은 방 재입력에 재사용합니다.
  */
 USTRUCT(BlueprintType)
 struct FPDPendingJoin

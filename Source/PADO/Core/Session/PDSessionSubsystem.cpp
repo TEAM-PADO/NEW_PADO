@@ -282,7 +282,7 @@ bool UPDSessionSubsystem::ValidateActiveSessionPassword(const FString& SteamId, 
 	const FPasswordAttemptState* Existing = PasswordAttemptsBySteamId.Find(SteamId);
 	if (Existing && Existing->RetryAllowedAt > Now)
 	{
-		OutError = TEXT("Too many incorrect password attempts. Please try again later.");
+		OutError = PDSessionAccess::PasswordCooldownError;
 		return false;
 	}
 	if (!VerifyActiveSessionPassword(Password))
@@ -295,7 +295,7 @@ bool UPDSessionSubsystem::ValidateActiveSessionPassword(const FString& SteamId, 
 			Attempt.FailureCount = 0;
 			Attempt.RetryAllowedAt = Now + FTimespan::FromSeconds(RetryDelaySeconds);
 		}
-		OutError = TEXT("The room password is incorrect.");
+		OutError = PDSessionAccess::IncorrectPasswordError;
 		return false;
 	}
 	PasswordAttemptsBySteamId.Remove(SteamId);
