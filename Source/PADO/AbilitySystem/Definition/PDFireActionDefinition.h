@@ -4,6 +4,8 @@
 #include "PADO/AbilitySystem/Definition/PDAbilityDefinition.h"
 #include "PDFireActionDefinition.generated.h"
 
+struct FHitResult;
+
 /** 방아쇠 입력을 발사로 해석하는 방식이다. */
 UENUM(BlueprintType)
 enum class EPDFireMode : uint8
@@ -42,6 +44,17 @@ public:
 	static constexpr float MinimumShotInterval = 0.001f;
 
 	virtual TSubclassOf<UPDGA_Base> GetAbilityClass() const override;
+
+	/** 명중한 뼈가 머리 목록에 있으면 헤드샷 배율, 그 외에는 1을 반환한다. */
+	float GetHitDamageMultiplier(const FHitResult& Hit) const;
+
+	/** 정확히 일치하는 뼈만 머리로 취급한다. 빈 목록이면 헤드샷을 사용하지 않는다. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Fire|Damage")
+	TArray<FName> HeadshotBones = { FName(TEXT("head")) };
+
+	/** 탄약 배율이 적용된 피해에 추가로 곱한다. 기획 시험값은 2.5배다. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Fire|Damage", meta = (ClampMin = "0.01"))
+	float HeadshotDamageMultiplier = 2.5f;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Fire")
 	EPDFireMode FireMode = EPDFireMode::Automatic;

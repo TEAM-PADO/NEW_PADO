@@ -126,12 +126,14 @@ bool APDActionProjectile::InitializeProjectile(
 	UObject* EffectSourceObject,
 	AActor* SourceActor,
 	APawn* SourcePawn,
-	const FVector& InitialVelocity)
+	const FVector& InitialVelocity,
+	float DamageMultiplier)
 {
 	FString LaunchError;
 	FString ExplosionError;
 	if (!HasAuthority() || bInitialized || !SourceAbilitySystem ||
 		!IsValid(SourceActor) || InitialVelocity.ContainsNaN() ||
+		!FMath::IsFinite(DamageMultiplier) || DamageMultiplier <= 0.0f ||
 		!LaunchConfig.Validate(LaunchError) ||
 		!ExplosionConfig.Validate(ExplosionError))
 	{
@@ -146,6 +148,7 @@ bool APDActionProjectile::InitializeProjectile(
 			SourceAbilitySystem,
 			EffectSourceObject,
 			SourceActor,
+			DamageMultiplier,
 			ActiveExplosionTargetFragments,
 			FragmentsError) ||
 		!InitializeExplosionFragments(
@@ -155,6 +158,7 @@ bool APDActionProjectile::InitializeProjectile(
 			SourceAbilitySystem,
 			EffectSourceObject,
 			SourceActor,
+			DamageMultiplier,
 			ActiveExplosionPresentationFragments,
 			FragmentsError))
 	{
@@ -442,6 +446,7 @@ bool APDActionProjectile::InitializeExplosionFragments(
 	UAbilitySystemComponent* SourceAbilitySystem,
 	UObject* EffectSourceObject,
 	AActor* SourceActor,
+	float DamageMultiplier,
 	TArray<TObjectPtr<UPDActionFragment>>& OutRuntimeFragments,
 	FString& OutError)
 {
@@ -457,6 +462,7 @@ bool APDActionProjectile::InitializeExplosionFragments(
 	PrepareContext.SourceAbilitySystem = SourceAbilitySystem;
 	PrepareContext.SourceActor = SourceActor;
 	PrepareContext.EffectSourceObject = EffectSourceObject;
+	PrepareContext.DamageMultiplier = DamageMultiplier;
 
 	for (int32 Index = 0; Index < SourceFragments.Num(); ++Index)
 	{

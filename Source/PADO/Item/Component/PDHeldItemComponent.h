@@ -40,14 +40,14 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "PD|Item")
 	void TryDropHeldItem();
 
-	/** 서버에서 컴포넌트 설정을 사용하고 추가 Impulse를 더해 현재 아이템을 드롭한다. */
+	/** 서버에서 교환 허용 여부를 검사하고 컴포넌트 설정으로 현재 아이템을 버린다. */
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "PD|Item")
 	bool DropHeldItemUsingSettings(FVector AdditionalImpulse);
 
 	/**
 	 * 서버에서 줍기를 확정한다. 보유 상태, 대상 상태, 손 소켓을 본다.
-	 * 입력에서 오는 줍기는 상호작용 경로를 거친다. 손 닿는 거리는 대상을 고른
-	 * 상호작용 컴포넌트가 판단하므로 여기서 재지 않는다.
+	 * 장착칸 선택으로 손에 액터를 꺼낼 때도 쓴다. 바닥 줍기의 교환 허용 여부와
+	 * 접근 조건은 상호작용 경로에서 검사한다.
 	 */
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "PD|Item")
 	bool TryPickUp(APDWorldItemActor* Item);
@@ -67,6 +67,7 @@ public:
 	UFUNCTION(BlueprintPure, Category = "PD|Item|Drop")
 	FTransform MakeDropTransform() const;
 
+	/** 사망 시 소지품 해제 등 강제 내려놓기다. 일반 버리기는 DropHeldItemUsingSettings를 쓴다. */
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "PD|Item")
 	bool DropHeldItem(
 		const FTransform& DropTransform,

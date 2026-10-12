@@ -8,6 +8,7 @@
 #include "Core/Station/PDStationGameState.h"
 #include "Core/Raid/PDRaidGameMode.h"
 #include "Core/Raid/PDRaidGameState.h"
+#include "Character/PDPlayerController.h"
 #include "GameFramework/GameState.h"
 #include "Misc/PackageName.h"
 #include "Engine/Engine.h"
@@ -456,6 +457,19 @@ bool UPDGameFlowSubsystem::TravelParty(const bool bToRaid, FString& OutError)
 	if (!ValidatePartyTravel(bToRaid, OutError))
 	{
 		return false;
+	}
+	/** 이동 전 실제 서버 값을 보관합니다. 미완료 저장 결과가 있으면 여행을 시작하지 않습니다. */
+	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	{
+		APDPlayerController* PlayerController = It->IsValid() ? Cast<APDPlayerController>(It->Get()) : nullptr;
+		if (!PlayerController || !PlayerController->CaptureSessionProfile(OutError))
+		{
+			if (!PlayerController)
+			{
+				OutError = TEXT("참가자의 개인 프로필 연결이 없습니다.");
+			}
+			return false;
+		}
 	}
 	const FString Destination = bToRaid ? GetDefault<UPDGameFlowSettings>()->RaidMap.ToSoftObjectPath().GetLongPackageName()
 		: GetConfiguredMapPackageName(true);

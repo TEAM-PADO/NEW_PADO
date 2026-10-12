@@ -2,6 +2,7 @@
 
 #include "Components/PrimitiveComponent.h"
 #include "GameFramework/Character.h"
+#include "PADO/Character/PDCharacterBase.h"
 
 bool UPDKnockbackComponent::CanApplyKnockback(
 	const FPDKnockbackRequest& Request) const
@@ -28,6 +29,8 @@ bool UPDKnockbackComponent::CanApplyKnockback(
 			return false;
 		}
 	}
+
+    if (const APDCharacterBase* Body = Cast<APDCharacterBase>(Owner); Body && !Body->IsAlive()) return false;
 
 	if (Owner->IsA<ACharacter>())
 	{

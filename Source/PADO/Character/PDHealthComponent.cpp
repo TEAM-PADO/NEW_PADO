@@ -10,6 +10,11 @@
 #include "PADO/AbilitySystem/Attribute/PDHealthAttributeSet.h"
 #include "PADO/AbilitySystem/Tag/PDAbilityGameplayTags.h"
 #include "PADO/Character/PDCharacterBase.h"
+#include "PADO/Character/PDPlayerController.h"
+#include "PADO/AbilitySystem/Ability/PDGA_Revive.h"
+#include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
+#include "GameFramework/GameStateBase.h"
+#include "TPSCharacterBase.h"
 #include "PADO/Character/Struct/PDLifeStateChangedMessage.h"
 #include "PADO/Character/Tag/PDCharacterGameplayTags.h"
 #include "TimerManager.h"
@@ -50,10 +55,26 @@ void UPDHealthComponent::InitializeWithAbilitySystem(UAbilitySystemComponent* In
 
 	// 클라이언트에서는 생명 상태가 ASC보다 먼저 도착할 수 있다.
 	ApplyStateTags();
+    if (GetOwner()->HasAuthority() && !ReviveAbilityHandle.IsValid())
+    {
+        ReviveAbilityHandle = InAbilitySystem->GiveAbility(
+            FGameplayAbilitySpec(UPDGA_Revive::StaticClass(), 1));
+    }
 }
 
 void UPDHealthComponent::UninitializeFromAbilitySystem()
 {
+    if (IsValid(LifeState.Reviver))
+    {
+        LifeState.Reviver->GetHealthComponent()->CancelRevive();
+    }
+    CancelRevive();
+    if (UAbilitySystemComponent* ASC = AbilitySystem.Get(); ASC && ReviveAbilityHandle.IsValid())
+    {
+        if (GetOwner()->HasAuthority()) ASC->ClearAbility(ReviveAbilityHandle);
+    }
+    ReviveAbilityHandle = FGameplayAbilitySpecHandle();
+
 	if (const UPDHealthAttributeSet* Set = HealthSet.Get())
 	{
 		Set->OnDamaged.Remove(DamagedHandle);
@@ -78,7 +99,7 @@ bool UPDHealthComponent::Revive()
 
 	CurrentAbilitySystem->SetNumericAttributeBase(
 		UPDHealthAttributeSet::GetHealthAttribute(),
-		Set->GetMaxHealth() * ReviveHealthRatio);
+		FMath::Min(Set->GetMaxHealth(), ReviveHealth));
 	SetLifeState(EPDLifeState::Alive, nullptr, nullptr);
 	return true;
 }
@@ -106,6 +127,12 @@ bool UPDHealthComponent::Kill(AActor* Instigator, AActor* EffectCauser)
 
 void UPDHealthComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+    bEndingPlay = true;
+    if (IsValid(LifeState.Reviver))
+    {
+        LifeState.Reviver->GetHealthComponent()->CancelRevive();
+    }
+
 	if (UWorld* World = GetWorld())
 	{
 		World->GetTimerManager().ClearTimer(DownedTimerHandle);
@@ -123,6 +150,7 @@ void UPDHealthComponent::GetLifetimeReplicatedProps(
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 
 	DOREPLIFETIME(UPDHealthComponent, LifeState);
+    DOREPLIFETIME(UPDHealthComponent, ReviveTarget);
 }
 
 void UPDHealthComponent::OnRep_LifeState(const FPDLifeStateStruct& PreviousLifeState)
@@ -138,7 +166,7 @@ void UPDHealthComponent::HandleDamaged(
 	float OldHealth,
 	float NewHealth)
 {
-	const AActor* Owner = GetOwner();
+	AActor* Owner = GetOwner();
 	if (!Owner || !Owner->HasAuthority())
 	{
 		return;
@@ -147,14 +175,23 @@ void UPDHealthComponent::HandleDamaged(
 	if (LifeState.State == EPDLifeState::Alive && NewHealth <= 0.0f)
 	{
 		SetLifeState(
-			DownedDuration > 0.0f ? EPDLifeState::Downed : EPDLifeState::Dead,
+			bCanBeDowned ? EPDLifeState::Downed : EPDLifeState::Dead,
 			Instigator,
 			EffectCauser);
 	}
 	else if (LifeState.State == EPDLifeState::Downed)
 	{
-		// 빈사 중에 다시 맞으면 사망한다.
-		SetLifeState(EPDLifeState::Dead, Instigator, EffectCauser);
+        LifeState.DownedHealth = FMath::Max(0.0f, GetDownedHealth() - Damage);
+        LifeState.DownedHealthServerTime = GetServerTime();
+        Owner->ForceNetUpdate();
+        if (LifeState.DownedHealth <= 0.0f)
+        {
+            SetLifeState(EPDLifeState::Dead, Instigator, EffectCauser);
+        }
+        else if (!LifeState.Reviver)
+        {
+            StartDownedDrain();
+        }
 	}
 }
 
@@ -191,21 +228,23 @@ void UPDHealthComponent::SetLifeState(
 	LifeState.ImpactVelocity = Movement ? Movement->PendingLaunchVelocity : FVector::ZeroVector;
 	Owner->ForceNetUpdate();
 
-	// 빈사 시간은 서버가 잰다.
-	if (UWorld* World = GetWorld())
-	{
-		FTimerManager& TimerManager = World->GetTimerManager();
-		TimerManager.ClearTimer(DownedTimerHandle);
-		if (NewState == EPDLifeState::Downed)
-		{
-			TimerManager.SetTimer(
-				DownedTimerHandle,
-				this,
-				&UPDHealthComponent::HandleDownedExpired,
-				DownedDuration,
-				false);
-		}
-	}
+    GetWorld()->GetTimerManager().ClearTimer(DownedTimerHandle);
+    if (NewState == EPDLifeState::Downed)
+    {
+        LifeState.DownedHealth = MaxDownedHealth;
+        LifeState.DownedHealthServerTime = GetServerTime();
+        StartDownedDrain();
+    }
+    else
+    {
+        APDCharacterBase* PreviousReviver = LifeState.Reviver;
+        LifeState.Reviver = nullptr;
+        LifeState.DownedHealth = 0.0f;
+        if (NewState == EPDLifeState::Dead && IsValid(PreviousReviver))
+        {
+            PreviousReviver->GetHealthComponent()->CancelRevive();
+        }
+    }
 
 	ApplyLifeState();
 }
@@ -227,9 +266,48 @@ void UPDHealthComponent::ApplyLifeState()
 		// 손으로 하던 일은 서버와 조종하는 머신이 각자 끊는다.
 		if (Character->HasAuthority() || Character->IsLocallyControlled())
 		{
+			CancelRevive();
 			Character->InterruptHandActions();
 		}
 	}
+
+    if (Character && LifeState.State == EPDLifeState::Downed)
+    {
+        Character->ConsumeMovementInputVector();
+        Character->StopJumping();
+        if (ATPSCharacterBase* Player = Cast<ATPSCharacterBase>(Character))
+        {
+            Player->SetAimState(EPDAimState::Idle);
+            Player->SetSprintIntent(false);
+            Player->SetWalkIntent(false);
+        }
+        if (UCharacterMovementComponent* Movement = Character->GetCharacterMovement())
+        {
+            if (Movement->MovementMode != MOVE_None)
+            {
+                MovementModeBeforeDowned = Movement->MovementMode;
+                CustomMovementModeBeforeDowned = Movement->CustomMovementMode;
+            }
+            Movement->StopMovementImmediately();
+            Movement->ClearAccumulatedForces();
+            Movement->DisableMovement();
+        }
+    }
+    else if (Character && PreviousState == EPDLifeState::Downed && IsAlive())
+    {
+        if (UCharacterMovementComponent* Movement = Character->GetCharacterMovement())
+        {
+            Movement->SetMovementMode(static_cast<EMovementMode>(MovementModeBeforeDowned),
+                CustomMovementModeBeforeDowned);
+        }
+    }
+    if (Character && !IsAlive())
+    {
+        if (APDPlayerController* Controller = Cast<APDPlayerController>(Character->GetController()))
+        {
+            Controller->CloseInventoryForIncapacitation();
+        }
+    }
 
 	if (Character && LifeState.State == EPDLifeState::Dead)
 	{
@@ -350,4 +428,114 @@ void UPDHealthComponent::BroadcastLifeStateChanged(EPDLifeState PreviousState)
 	UGameplayMessageSubsystem::Get(this).BroadcastMessage(
 		TAG_PD_Message_Character_LifeStateChanged,
 		Message);
+}
+
+float UPDHealthComponent::GetServerTime() const
+{
+    const UWorld* World = GetWorld();
+    if (!World) return 0.0f;
+    const AGameStateBase* State = World->GetGameState();
+    return State ? State->GetServerWorldTimeSeconds() : World->GetTimeSeconds();
+}
+
+float UPDHealthComponent::GetDownedHealth() const
+{
+    if (!IsDowned()) return 0.0f;
+    if (LifeState.Reviver) return LifeState.DownedHealth;
+    if (GetOwner()->HasAuthority())
+    {
+        const float Remaining = GetWorld()->GetTimerManager().GetTimerRemaining(DownedTimerHandle);
+        return Remaining >= 0.0f
+            ? FMath::Max(0.0f, Remaining * DownedHealthDrainPerSecond)
+            : LifeState.DownedHealth;
+    }
+    return FMath::Max(0.0f, LifeState.DownedHealth -
+        FMath::Max(0.0f, GetServerTime() - LifeState.DownedHealthServerTime) * DownedHealthDrainPerSecond);
+}
+
+void UPDHealthComponent::StartDownedDrain()
+{
+    if (!IsDowned() || LifeState.Reviver || bEndingPlay) return;
+    LifeState.DownedHealthServerTime = GetServerTime();
+    GetWorld()->GetTimerManager().SetTimer(DownedTimerHandle, this,
+        &UPDHealthComponent::HandleDownedExpired,
+        LifeState.DownedHealth / FMath::Max(0.01f, DownedHealthDrainPerSecond), false);
+    GetOwner()->ForceNetUpdate();
+}
+
+bool UPDHealthComponent::CanReviveTarget(const APDCharacterBase* Target) const
+{
+    const APDCharacterBase* Source = Cast<APDCharacterBase>(GetOwner());
+    const UPDHealthComponent* TargetHealth = Target ? Target->GetHealthComponent() : nullptr;
+    if (!Source || !IsAlive() || !IsValid(Target) || Target == Source ||
+        !Source->GetPlayerState() || !Target->GetPlayerState() ||
+        !TargetHealth || !TargetHealth->IsDowned() || TargetHealth->GetDownedHealth() <= 0.0f ||
+        FVector::DistSquared(Source->GetActorLocation(), Target->GetActorLocation()) >
+            FMath::Square(ReviveReach))
+    {
+        return false;
+    }
+    FCollisionQueryParams Params(SCENE_QUERY_STAT(PDReviveSight), false, Source);
+    Params.AddIgnoredActor(Target);
+    return !GetWorld()->LineTraceTestByChannel(Source->GetPawnViewLocation(),
+        Target->GetPawnViewLocation(), ECC_Visibility, Params);
+}
+
+bool UPDHealthComponent::TryStartRevive(APDCharacterBase* Target)
+{
+    UPDAbilitySystemComponent* ASC = Cast<UPDAbilitySystemComponent>(AbilitySystem.Get());
+    if (!GetOwner()->HasAuthority() || !ASC || !ReviveAbilityHandle.IsValid() ||
+        ASC->IsTimedActionActive() || IsReviving() || !CanReviveTarget(Target) ||
+        Target->GetHealthComponent()->IsBeingRevived())
+    {
+        return false;
+    }
+    PendingReviveTarget = Target;
+    const bool bStarted = ASC->TryActivateAbility(ReviveAbilityHandle);
+    PendingReviveTarget.Reset();
+    return bStarted && IsReviving();
+}
+
+void UPDHealthComponent::CancelRevive()
+{
+    if (UAbilitySystemComponent* ASC = AbilitySystem.Get();
+        ASC && GetOwner()->HasAuthority() && ReviveAbilityHandle.IsValid())
+    {
+        ASC->CancelAbilityHandle(ReviveAbilityHandle);
+    }
+}
+
+bool UPDHealthComponent::BeginBeingRevived(APDCharacterBase* Source)
+{
+    if (!GetOwner()->HasAuthority() || !IsDowned() || LifeState.Reviver ||
+        !IsValid(Source) || GetDownedHealth() <= 0.0f) return false;
+    LifeState.DownedHealth = GetDownedHealth();
+    GetWorld()->GetTimerManager().ClearTimer(DownedTimerHandle);
+    LifeState.Reviver = Source;
+    GetOwner()->ForceNetUpdate();
+    return true;
+}
+
+void UPDHealthComponent::EndBeingRevived(APDCharacterBase* Source)
+{
+    if (LifeState.Reviver != Source) return;
+    LifeState.Reviver = nullptr;
+    StartDownedDrain();
+    GetOwner()->ForceNetUpdate();
+}
+
+bool UPDHealthComponent::CanInteract_Implementation(const FPDInteractionContextStruct& Context) const
+{
+    const UPDHealthComponent* SourceHealth = Context.Instigator
+        ? Context.Instigator->GetHealthComponent() : nullptr;
+    const UPDAbilitySystemComponent* SourceASC = Context.Instigator
+        ? Context.Instigator->GetPDAbilitySystemComponent() : nullptr;
+    return SourceHealth && SourceASC && !SourceASC->IsTimedActionActive() &&
+        !IsBeingRevived() && SourceHealth->CanReviveTarget(Cast<APDCharacterBase>(GetOwner()));
+}
+
+bool UPDHealthComponent::Interact_Implementation(const FPDInteractionContextStruct& Context)
+{
+    return Context.Instigator && Context.Instigator->GetHealthComponent()->TryStartRevive(
+        Cast<APDCharacterBase>(GetOwner()));
 }

@@ -173,12 +173,15 @@ EStateTreeRunStatus FPDAIAttackTask::EnterState(FStateTreeExecutionContext& Cont
 {
 	FInstanceDataType& Data = Context.GetInstanceData(*this);
 	if (!IsValid(Data.Controller) || !IsValid(Data.Enemy)) return EStateTreeRunStatus::Failed;
-	return Data.Enemy->StartAttack(Data.Controller->GetCurrentTarget()) ? EStateTreeRunStatus::Running : EStateTreeRunStatus::Failed;
+	if (!Data.Enemy->StartAttack(Data.Controller->GetCurrentTarget())) return EStateTreeRunStatus::Failed;
+	Data.Controller->BeginCombatFocus();
+	return EStateTreeRunStatus::Running;
 }
 
 void FPDAIAttackTask::ExitState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
 {
 	FInstanceDataType& Data = Context.GetInstanceData(*this);
+	if (IsValid(Data.Controller)) Data.Controller->EndCombatFocus();
 	if (IsValid(Data.Enemy)) Data.Enemy->StopAttack();
 }
 

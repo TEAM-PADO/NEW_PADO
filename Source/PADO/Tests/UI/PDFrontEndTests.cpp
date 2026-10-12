@@ -1,6 +1,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
 #include "UI/FrontEnd/PDFrontEndViewModel.h"
+#include "Core/Profile/PDProfileSubsystem.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
 #include "Engine/GameViewportClient.h"
@@ -65,8 +66,15 @@ bool FPDFrontEndSessionBridgeTest::RunTest(const FString&)
 	FPDFrontEndRequest Request;
 	Request.Operation = EPDFrontEndOperation::QuerySlots;
 	Context->ViewModel->Request(Request);
-	TestFalse(TEXT("Unavailable save API does not fabricate known slots"), Context->ViewModel->bSlotsKnown);
-	TestFalse(TEXT("Unavailable save API does not leave the UI busy"), Context->ViewModel->bBusy);
+	// 저장 기능의 파일 존재 확인으로 세 슬롯을 모두 알려 준다. 실제 저장 파일 유무는 개발 PC마다 다르다.
+	TestTrue(TEXT("Profile API reports slot occupancy"), Context->ViewModel->bSlotsKnown);
+	TestEqual(TEXT("Every planned slot is listed"), Context->ViewModel->Slots.Num(), UPDFrontEndViewModel::MaxSlots);
+	TestFalse(TEXT("Slot query does not leave the UI busy"), Context->ViewModel->bBusy);
+	Request.Operation = EPDFrontEndOperation::DeleteSlot;
+	Request.SlotIndex = 0;
+	Context->ViewModel->Request(Request);
+	TestEqual(TEXT("Delete stays unavailable until the core provides it"), Context->ViewModel->StatusText.ToString(),
+		UPDFrontEndViewModel::Text(TEXT("Slots.DeletePending")).ToString());
 	Request.Operation = EPDFrontEndOperation::StartGame;
 	Context->ViewModel->Request(Request);
 	TestEqual(TEXT("Missing room name is reported without starting travel"), Context->ViewModel->StatusText.ToString(),
@@ -119,6 +127,39 @@ bool FPDFrontEndRequestTest::RunTest(const FString&)
 	TestEqual(TEXT("Malformed snapshot preserves data"),VM->Slots.Num(),1);
 	FPDFrontEndRequest Friends;Friends.Operation=EPDFrontEndOperation::StartGame;Friends.bFriendsOnly=true;
 	TestFalse(TEXT("Friends access cannot be claimed before backend capability"),VM->Request(Friends));
+	VM->DeinitializeViewModel();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDFrontEndProfileRulesTest, "PADO.UI.FrontEnd.ProfileRules",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDFrontEndProfileRulesTest::RunTest(const FString&)
+{
+	// 기획의 비밀번호 형식: 영문 대소문자와 숫자 4~16자.
+	TestTrue(TEXT("4 characters allowed"), UPDFrontEndViewModel::IsValidPasswordFormat(TEXT("Ab12")));
+	TestTrue(TEXT("16 characters allowed"), UPDFrontEndViewModel::IsValidPasswordFormat(TEXT("Abcdefgh12345678")));
+	TestFalse(TEXT("3 characters rejected"), UPDFrontEndViewModel::IsValidPasswordFormat(TEXT("Ab1")));
+	TestFalse(TEXT("17 characters rejected"), UPDFrontEndViewModel::IsValidPasswordFormat(TEXT("Abcdefgh123456789")));
+	TestFalse(TEXT("Spaces rejected"), UPDFrontEndViewModel::IsValidPasswordFormat(TEXT("Ab 12")));
+	TestFalse(TEXT("Korean rejected"), UPDFrontEndViewModel::IsValidPasswordFormat(TEXT("비밀번호1")));
+	TestFalse(TEXT("Symbols rejected"), UPDFrontEndViewModel::IsValidPasswordFormat(TEXT("Ab12!")));
+
+	// 슬롯 ID는 저장 기능의 형식(영문·숫자)을 지키고 번호마다 다르다.
+	FString First, Second;
+	TestTrue(TEXT("Slot id accepted by the profile API"), UPDProfileSubsystem::MakeSlotName(UPDFrontEndViewModel::ResolveOwnerId(nullptr), UPDFrontEndViewModel::SlotIdOf(0), First));
+	UPDProfileSubsystem::MakeSlotName(UPDFrontEndViewModel::ResolveOwnerId(nullptr), UPDFrontEndViewModel::SlotIdOf(1), Second);
+	TestNotEqual(TEXT("Slots map to different files"), First, Second);
+	TestFalse(TEXT("Offline owner id is never empty"), UPDFrontEndViewModel::ResolveOwnerId(nullptr).IsEmpty());
+
+	// 비밀번호 형식이 틀리면 서버로 보내지 않는다.
+	auto* VM = NewObject<UPDFrontEndViewModel>();
+	VM->OnNativeRequest.AddLambda([](const FPDFrontEndRequest&) {});
+	VM->bSupportsFriendsPassword = true;
+	FPDFrontEndRequest Create; Create.Operation = EPDFrontEndOperation::StartGame; Create.bFriendsOnly = true; Create.RoomName = TEXT("Room"); Create.Password = TEXT("한글비번");
+	TestFalse(TEXT("Malformed password is not sent"), VM->Request(Create));
+	TestEqual(TEXT("Format rule is shown"), VM->StatusText.ToString(), UPDFrontEndViewModel::Text(TEXT("Status.PasswordFormat")).ToString());
+	TestEqual(TEXT("No retry wait before a lockout"), VM->GetPasswordRetrySeconds(), 0);
 	VM->DeinitializeViewModel();
 	return true;
 }

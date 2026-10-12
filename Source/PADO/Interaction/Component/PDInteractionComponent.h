@@ -31,12 +31,15 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "PD|Interaction")
 	bool TryInteract();
 
+    /** 기본 상호작용 키 해제. 즉시 상호작용은 유지하고 소생만 중단한다. */
+    UFUNCTION(BlueprintCallable, Category = "PD|Interaction")
+    void ReleaseInteract();
+
 	/**
 	 * 서버에서 상호작용을 확정한다.
 	 *
-	 * 거리는 다시 재지 않는다. 대상을 고른 머신이 자기 화면 기준으로 이미
-	 * 판단했고, 서버 위치로 다시 재면 경계에서 누른 정상 요청이 지연만큼 거부된다.
-	 * 대상이 지금 상호작용할 수 있는 상태인지만 본다.
+	 * 대상의 CanInteract를 다시 호출해 현재 상태와 대상별 접근 조건을 검사한다.
+	 * 바닥 아이템은 후보 선택과 서버 확정에서 같은 거리·가림 검사를 사용한다.
 	 */
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "PD|Interaction")
 	bool InteractWithTarget(AActor* Target, UPrimitiveComponent* AimedComponent);
@@ -60,6 +63,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "PD|Interaction")
 	float GetInteractionReach() const { return InteractionReach; }
 
+	/** 기존 손 닿는 거리 안이고, 몸의 시점에서 대상 위치까지 가려지지 않았는가. */
+	UFUNCTION(BlueprintPure, Category = "PD|Interaction")
+	bool CanReachTarget(const AActor* Target) const;
+
 	/**
 	 * 대상 액터에서 지금 이 주체와 상호작용할 객체다. 액터가 IPDInteractable을 구현하고 받아들이면
 	 * 액터, 아니면 구현한 컴포넌트 중 받아들이는 첫 컴포넌트다. 없으면 null이다.
@@ -69,6 +76,7 @@ public:
 protected:
 	UFUNCTION(Server, Reliable)
 	void ServerInteract(AActor* Target, UPrimitiveComponent* AimedComponent);
+    UFUNCTION(Server, Reliable) void ServerReleaseInteract();
 
 private:
 	/** 상호작용하는 쪽이 살아 있는가. 빈사·사망이면 아무것과도 상호작용하지 않는다. */
