@@ -17,6 +17,8 @@
 #include "Engine/GameInstance.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
+#include "Engine/PendingNetGame.h"
+#include "Engine/NetDriver.h"
 #include "GameFramework/PlayerController.h"
 #include "UObject/UObjectGlobals.h"
 
@@ -36,6 +38,7 @@ void UPDGameFlowSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	SessionSubsystem->OnJoinComplete.AddDynamic(this, &ThisClass::HandleJoinSessionComplete);
 	SessionSubsystem->OnFindComplete.AddDynamic(this, &ThisClass::HandleFindSessionsComplete);
 	SessionSubsystem->OnDestroyComplete.AddDynamic(this, &ThisClass::HandleBaseReturnDestroyComplete);
+	SessionSubsystem->OnDestroyComplete.AddDynamic(this, &ThisClass::HandleFailedJoinDestroyComplete);
 	PostLoadMapHandle = FCoreUObjectDelegates::PostLoadMapWithWorld.AddUObject(this, &ThisClass::HandlePostLoadMap);
 	if (GEngine)
 	{
@@ -52,6 +55,7 @@ void UPDGameFlowSubsystem::Deinitialize()
 		SessionSubsystem->OnJoinComplete.RemoveDynamic(this, &ThisClass::HandleJoinSessionComplete);
 		SessionSubsystem->OnFindComplete.RemoveDynamic(this, &ThisClass::HandleFindSessionsComplete);
 		SessionSubsystem->OnDestroyComplete.RemoveDynamic(this, &ThisClass::HandleBaseReturnDestroyComplete);
+		SessionSubsystem->OnDestroyComplete.RemoveDynamic(this, &ThisClass::HandleFailedJoinDestroyComplete);
 	}
 
 	if (PostLoadMapHandle.IsValid())
@@ -80,7 +84,7 @@ void UPDGameFlowSubsystem::RequestCreateStationSession(const FPDSessionSettings&
 {
 	if (!CanBeginSessionOperation())
 	{
-		FailFlow(TEXT("A session flow operation is already in progress."));
+		OnFlowFailed.Broadcast(TEXT("A session flow operation is already in progress."));
 		return;
 	}
 
@@ -98,7 +102,7 @@ void UPDGameFlowSubsystem::RequestFindSessions(const FString& ProductId, const i
 {
 	if (!CanBeginSessionOperation())
 	{
-		FailFlow(TEXT("A session flow operation is already in progress."));
+		OnFlowFailed.Broadcast(TEXT("A session flow operation is already in progress."));
 		return;
 	}
 
@@ -110,7 +114,7 @@ void UPDGameFlowSubsystem::RequestJoinStation(const FPDSessionEntry& Session)
 {
 	if (!CanBeginSessionOperation())
 	{
-		FailFlow(TEXT("A session flow operation is already in progress."));
+		OnFlowFailed.Broadcast(TEXT("A session flow operation is already in progress."));
 		return;
 	}
 
@@ -119,6 +123,7 @@ void UPDGameFlowSubsystem::RequestJoinStation(const FPDSessionEntry& Session)
 		FailFlow(TEXT("The selected session is invalid or has expired."));
 		return;
 	}
+	LastJoinError.Reset();
 
 	if (Session.bRequiresPassword)
 	{
@@ -129,6 +134,7 @@ void UPDGameFlowSubsystem::RequestJoinStation(const FPDSessionEntry& Session)
 		return;
 	}
 
+	bClientStationJoin = true;
 	SetFlowState(EPDGameFlowState::JoiningSession);
 	SessionSubsystem->JoinSession(Session.SessionResult);
 }
@@ -148,13 +154,21 @@ void UPDGameFlowSubsystem::SubmitPendingJoinPassword(const FString& Password)
 	}
 
 	PendingJoinPassword = Password;
+	bClientStationJoin = true;
+	LastJoinError.Reset();
 	SetFlowState(EPDGameFlowState::JoiningSession);
 	SessionSubsystem->JoinSession(PendingJoin.Session.SessionResult);
 }
 
 void UPDGameFlowSubsystem::CancelPendingJoin()
 {
-	if (!bHasPendingJoin)
+	if (bJoinRecoveryActive)
+	{
+		bCancelJoinAfterCleanup = true;
+		BeginFailedJoinCleanup();
+		return;
+	}
+	if (!bHasPendingJoin || FlowState != EPDGameFlowState::AwaitingPassword)
 	{
 		return;
 	}
@@ -188,13 +202,11 @@ void UPDGameFlowSubsystem::HandleJoinSessionComplete(const bool bSuccess, const 
 
 	if (!bSuccess)
 	{
-		ClearPendingJoin();
-		FailFlow(ConnectString.IsEmpty() ? TEXT("Unable to join the session.") : ConnectString);
+		BeginJoinRecovery(ConnectString.IsEmpty() ? TEXT("Unable to join the session.") : ConnectString);
 		return;
 	}
 
 	FString Password = MoveTemp(PendingJoinPassword);
-	ClearPendingJoin();
 	TravelClientToStation(ConnectString, Password);
 }
 
@@ -266,6 +278,9 @@ void UPDGameFlowSubsystem::RefreshGameplayWorldState(UWorld* LoadedWorld)
 		}
 		else if (Phase == EPDStationPhase::StationOpen)
 		{
+			/** 실제 정거장 월드를 수신한 뒤에만 접속 후보와 재시도 문맥을 제거합니다. */
+			bClientStationJoin = false;
+			ClearPendingJoin();
 			bReturningParty = false;
 			SetFlowState(EPDGameFlowState::Station);
 		}
@@ -277,12 +292,34 @@ void UPDGameFlowSubsystem::RefreshGameplayWorldState(UWorld* LoadedWorld)
 	}
 	else if (LoadedMapPackage == GetConfiguredMapPackageName(false))
 	{
-		SetFlowState(EPDGameFlowState::PersonalBase);
+		/** 참가 또는 실패 정리 중 원래 거점의 상태 알림으로 흐름을 덮어쓰지 않습니다. */
+		if (!bClientStationJoin && !bJoinRecoveryActive && FlowState != EPDGameFlowState::AwaitingPassword)
+		{
+			SetFlowState(EPDGameFlowState::PersonalBase);
+		}
 	}
 }
 
 void UPDGameFlowSubsystem::HandleTravelFailure(UWorld* FailedWorld, ETravelFailure::Type, const FString& Error)
 {
+	if (bClientStationJoin && FlowState == EPDGameFlowState::TravelingToStation)
+	{
+		const FWorldContext* Context = GetGameInstance() ? GetGameInstance()->GetWorldContext() : nullptr;
+		UPendingNetGame* Pending = Context ? Context->PendingNetGame.Get() : nullptr;
+		/** null World만으로 전역 실패를 가져오지 않고 본인 Pending의 실제 오류를 대조합니다. */
+		const bool bOwnFailure = FailedWorld ? FailedWorld == GetWorld()
+			: Pending && (Pending->HasFailedTravel() || !Pending->ConnectionError.IsEmpty());
+		if (bOwnFailure)
+		{
+			LastJoinError = Error;
+			if (Pending && Pending->NetDriver && TryHandleStationJoinDisconnect(FailedWorld, Pending->NetDriver))
+			{
+				return;
+			}
+			BeginJoinRecovery(Error.IsEmpty() ? TEXT("Travel to the station failed.") : Error);
+			return;
+		}
+	}
 	if (FailedWorld == GetWorld() && bApprovedBaseReturn)
 	{
 		SetFlowState(EPDGameFlowState::ClosingSession);
@@ -307,14 +344,20 @@ void UPDGameFlowSubsystem::HandleTravelFailure(UWorld* FailedWorld, ETravelFailu
 		OnFlowFailed.Broadcast(Error);
 		return;
 	}
-	if (FlowState == EPDGameFlowState::TravelingToStation && FailedWorld == GetWorld())
+	if (!bClientStationJoin && FlowState == EPDGameFlowState::TravelingToStation && FailedWorld == GetWorld())
 	{
 		FailFlow(Error.IsEmpty() ? TEXT("Travel to the station failed.") : Error);
 	}
 }
 
-void UPDGameFlowSubsystem::HandleNetworkFailure(UWorld* FailedWorld, UNetDriver*, ENetworkFailure::Type, const FString& Error)
+void UPDGameFlowSubsystem::HandleNetworkFailure(UWorld* FailedWorld, UNetDriver* NetDriver, ENetworkFailure::Type, const FString& Error)
 {
+	if (IsOwnPendingJoinFailure(FailedWorld, NetDriver))
+	{
+		LastJoinError = Error;
+		/** 이벤트 실행 순서에 의존해 Pending을 먼저 파괴하지 않습니다. 실제 취소는 OnlineSession 훅이 담당합니다. */
+		return;
+	}
 	if (FailedWorld == GetWorld() && bApprovedBaseReturn)
 	{
 		/** 승인된 복귀의 연결 종료를 레이드 실패나 미저장 결과로 오인하지 않습니다. */
@@ -329,7 +372,7 @@ void UPDGameFlowSubsystem::HandleNetworkFailure(UWorld* FailedWorld, UNetDriver*
 		OnFlowFailed.Broadcast(Error);
 		return;
 	}
-	if (FlowState == EPDGameFlowState::TravelingToStation && FailedWorld == GetWorld())
+	if (!bClientStationJoin && FlowState == EPDGameFlowState::TravelingToStation && FailedWorld == GetWorld())
 	{
 		FailFlow(Error.IsEmpty() ? TEXT("Connection to the station failed.") : Error);
 	}
@@ -338,6 +381,7 @@ void UPDGameFlowSubsystem::HandleNetworkFailure(UWorld* FailedWorld, UNetDriver*
 bool UPDGameFlowSubsystem::CanBeginSessionOperation() const
 {
 	return SessionSubsystem && !SessionSubsystem->IsOperationInProgress()
+		&& !bClientStationJoin && !bJoinRecoveryActive
 		&& FlowState == EPDGameFlowState::PersonalBase;
 }
 
@@ -454,6 +498,119 @@ void UPDGameFlowSubsystem::OpenPersonalBase()
 	UGameplayStatics::OpenLevel(GetGameInstance(), FName(*GetConfiguredMapPackageName(false)), true);
 }
 
+bool UPDGameFlowSubsystem::IsOwnPendingJoinFailure(UWorld* FailedWorld, UNetDriver* NetDriver) const
+{
+	const UGameInstance* Instance = GetGameInstance();
+	const FWorldContext* Context = Instance ? Instance->GetWorldContext() : nullptr;
+	return bClientStationJoin && FlowState == EPDGameFlowState::TravelingToStation
+		&& MatchesPendingJoinContext(Context, Instance, FailedWorld, NetDriver);
+}
+
+bool UPDGameFlowSubsystem::MatchesPendingJoinContext(const FWorldContext* Context, const UGameInstance* Instance,
+	UWorld* FailedWorld, UNetDriver* NetDriver)
+{
+	return Instance && Context && Context->OwningGameInstance == Instance && Context->World()
+		&& Context->PendingNetGame && NetDriver && Context->PendingNetGame->NetDriver == NetDriver
+		&& (!FailedWorld || FailedWorld == Context->World());
+}
+
+bool UPDGameFlowSubsystem::TryHandleStationJoinDisconnect(UWorld* FailedWorld, UNetDriver* NetDriver)
+{
+	if (!IsOwnPendingJoinFailure(FailedWorld, NetDriver) || !GEngine)
+	{
+		return false;
+	}
+	FWorldContext* Context = GetGameInstance()->GetWorldContext();
+	const FString Error = !Context->PendingNetGame->ConnectionError.IsEmpty()
+		? Context->PendingNetGame->ConnectionError : LastJoinError.IsEmpty()
+		? TEXT("Connection to the station failed.") : LastJoinError;
+	/** 본인 Pending만 취소합니다. 엔진의 기본 맵 이동이나 다른 월드 연결은 건드리지 않습니다. */
+	GEngine->CancelPending(Context->World());
+	BeginJoinRecovery(Error);
+	return true;
+}
+
+void UPDGameFlowSubsystem::BeginJoinRecovery(const FString& Error)
+{
+	if (bJoinRecoveryActive)
+	{
+		return;
+	}
+	LastJoinError = Error;
+	bClientStationJoin = false;
+	PendingJoinPassword.Reset();
+	bJoinRecoveryActive = true;
+	bCancelJoinAfterCleanup = false;
+	bPasswordReentryAfterCleanup = bHasPendingJoin && PendingJoin.Session.bRequiresPassword
+		&& (Error.Contains(PDSessionAccess::IncorrectPasswordError) || Error.Contains(PDSessionAccess::PasswordCooldownError));
+	SetFlowState(EPDGameFlowState::RecoveringJoin);
+	UE_LOG(LogPDSession, Display, TEXT("PD.Session.JoinRecovery: cleaning local session. PasswordRetry=%d"), bPasswordReentryAfterCleanup);
+	BeginFailedJoinCleanup();
+}
+
+void UPDGameFlowSubsystem::BeginFailedJoinCleanup()
+{
+	if (!bJoinRecoveryActive || bJoinCleanupInProgress)
+	{
+		return;
+	}
+	if (!SessionSubsystem || SessionSubsystem->IsOperationInProgress())
+	{
+		OnFlowFailed.Broadcast(TEXT("Failed join cleanup is unavailable or busy. Retry cleanup before joining again."));
+		return;
+	}
+	bJoinCleanupInProgress = true;
+	SessionSubsystem->DestroySession();
+}
+
+void UPDGameFlowSubsystem::RetryFailedJoinCleanup()
+{
+	BeginFailedJoinCleanup();
+}
+
+void UPDGameFlowSubsystem::HandleFailedJoinDestroyComplete(bool bSuccess, const FString& Error)
+{
+	if (!bJoinRecoveryActive || !bJoinCleanupInProgress)
+	{
+		return;
+	}
+	bJoinCleanupInProgress = false;
+	UE_LOG(LogPDSession, Display, TEXT("PD.Session.JoinRecovery: destroy Success=%d Error=%s"), bSuccess, *Error);
+	if (!bSuccess)
+	{
+		OnFlowFailed.Broadcast(Error.IsEmpty() ? TEXT("Failed to clean up the joined session. Retry cleanup.") : Error);
+		return;
+	}
+	const FString Failure = LastJoinError;
+	const bool bCancelled = bCancelJoinAfterCleanup;
+	const bool bReenter = bPasswordReentryAfterCleanup && bHasPendingJoin && !bCancelJoinAfterCleanup;
+	bJoinRecoveryActive = false;
+	bPasswordReentryAfterCleanup = false;
+	bCancelJoinAfterCleanup = false;
+	if (bReenter)
+	{
+		SetFlowState(EPDGameFlowState::AwaitingPassword);
+		OnPasswordRequired.Broadcast(PendingJoin);
+		/** 콜백에서 새 참가나 취소가 시작됐으면 이전 오류를 새 요청에 통지하지 않습니다. */
+		if (FlowState == EPDGameFlowState::AwaitingPassword && bHasPendingJoin)
+		{
+			OnPasswordRejected.Broadcast(Failure);
+		}
+	}
+	else
+	{
+		ClearPendingJoin();
+		if (bCancelled)
+		{
+			SetFlowState(EPDGameFlowState::PersonalBase);
+		}
+		else
+		{
+			FailFlow(Failure);
+		}
+	}
+}
+
 void UPDGameFlowSubsystem::ClearPendingJoin()
 {
 	PendingJoin = {};
@@ -497,7 +654,7 @@ void UPDGameFlowSubsystem::TravelClientToStation(const FString& ConnectString, c
 	APlayerController* PlayerController = GetLocalPlayerController();
 	if (!PlayerController || ConnectString.IsEmpty())
 	{
-		FailFlow(TEXT("Unable to find a local player controller or station connection address."));
+		BeginJoinRecovery(TEXT("Unable to find a local player controller or station connection address."));
 		return;
 	}
 
