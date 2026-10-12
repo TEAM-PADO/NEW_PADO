@@ -32,6 +32,8 @@ bool FPDStationReasonTextTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Not host"), KeyOf(UPDStationViewModel::ReasonText(TEXT("Only the station host can start the raid."))), FString(TEXT("Station.Reason.NotHost")));
 	TestEqual(TEXT("Not all ready"), KeyOf(UPDStationViewModel::ReasonText(TEXT("Every station participant must be ready before starting."))), FString(TEXT("Station.Reason.NotAllReady")));
 	TestEqual(TEXT("Still entering"), KeyOf(UPDStationViewModel::ReasonText(TEXT("A participant is still entering the station."))), FString(TEXT("Station.Reason.Entering")));
+	TestEqual(TEXT("Profile not submitted"), KeyOf(UPDStationViewModel::ReasonText(TEXT("개인 프로필을 제출하고 서버 초기화를 완료한 뒤 준비할 수 있습니다."))), FString(TEXT("Station.Reason.ProfileNotReady")));
+	TestEqual(TEXT("Party profile missing"), KeyOf(UPDStationViewModel::ReasonText(TEXT("참가자의 서버 프로필 초기화가 필요합니다."))), FString(TEXT("Station.Reason.PartyProfileNotReady")));
 	TestEqual(TEXT("Unknown reason"), KeyOf(UPDStationViewModel::ReasonText(TEXT("Something new happened."))), FString(TEXT("Station.Reason.Unknown")));
 	return true;
 }

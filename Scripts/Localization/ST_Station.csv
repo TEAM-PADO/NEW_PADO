@@ -29,6 +29,8 @@ Station.Reason.NotAllReady,모든 참가자가 준비해야 출격할 수 있습
 Station.Reason.Entering,아직 정거장에 들어오는 참가자가 있습니다.
 Station.Reason.FlowUnavailable,지금은 출격을 시작할 수 없습니다. 잠시 후 다시 시도해 주세요.
 Station.Reason.TravelFailed,출격 이동을 시작하지 못했습니다.
+Station.Reason.ProfileNotReady,저장 데이터를 불러온 뒤 준비할 수 있습니다. 메인 메뉴에서 게임을 시작하거나 이어하기로 들어와 주세요.
+Station.Reason.PartyProfileNotReady,모든 참가자의 저장 데이터가 준비되어야 출격할 수 있습니다.
 Station.Reason.NoController,이 화면에서는 요청을 보낼 수 없습니다.
 Station.Reason.Unknown,요청을 처리하지 못했습니다.
 Raid.Loading.Title,레이드 준비 중
