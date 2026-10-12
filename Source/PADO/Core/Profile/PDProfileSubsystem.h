@@ -4,6 +4,7 @@
 #include "Subsystems/GameInstanceSubsystem.h"
 #include "Core/Profile/Struct/PDProfileData.h"
 #include "Core/Profile/Struct/PDProfileSaveResult.h"
+#include "Core/Profile/Struct/PDProfileCheckpoint.h"
 #include "PDProfileSubsystem.generated.h"
 
 class UPDInventoryComponent;
@@ -33,6 +34,11 @@ public:
 
 	/** 서버에서 확정된 물품만 호출자가 전달합니다. 기존 인벤토리 검증 API를 재사용합니다. */
 	bool CommitConfirmedItems(const FPDPersonalItemSnapshot& Snapshot, const UPDInventoryComponent* Validator, FString& OutError);
+	/** 세션 동안 선택 슬롯을 잠급니다. 맵 이동 후에도 같은 바인딩을 유지합니다. */
+	bool BindSession(const FGuid& SessionId, FString& OutError);
+	void ReleaseSessionBinding();
+	/** 같은 서버 결과는 한 번만 반영하며, 오래된 결과와 다른 프로필 결과를 거절합니다. */
+	bool CommitCheckpoint(const FPDProfileCheckpoint& Checkpoint, const UPDInventoryComponent* Validator, FString& OutError);
 
 	/** 현재 캐시의 불변 사본을 큐에 넣습니다. 거절 시 0, 접수 시 요청 ID를 반환합니다. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|Profile")
@@ -77,6 +83,9 @@ private:
 	bool bHasProfile = false;
 	bool bLoading = false;
 	bool bDispatchingResults = false;
+	FGuid BoundSessionId;
+	FGuid LastCheckpointId;
+	int64 LastCheckpointSequence = 0;
 
 	bool CanSelectProfile(FString& OutError) const;
 	void BeginNextSave();

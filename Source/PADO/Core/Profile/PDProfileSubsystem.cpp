@@ -37,9 +37,9 @@ bool UPDProfileSubsystem::MakeSlotName(const FString& OwnerId, const FString& Sl
 bool UPDProfileSubsystem::CanSelectProfile(FString& OutError) const
 {
 	OutError.Reset();
-	if (IsBusy() || IsDirty())
+	if (IsBusy() || IsDirty() || BoundSessionId.IsValid())
 	{
-		OutError = TEXT("진행 중인 작업과 저장되지 않은 변경을 완료한 뒤 슬롯을 선택해야 합니다.");
+		OutError = TEXT("세션 바인딩, 진행 작업과 미저장 변경을 완료한 뒤 슬롯을 선택해야 합니다.");
 		return false;
 	}
 	return true;
@@ -138,6 +138,52 @@ bool UPDProfileSubsystem::CommitConfirmedItems(const FPDPersonalItemSnapshot& Sn
 	Profile.Items = Snapshot;
 	Profile.bHasItemSnapshot = true;
 	++Profile.ProfileRevision;
+	return true;
+}
+
+bool UPDProfileSubsystem::BindSession(const FGuid& SessionId, FString& OutError)
+{
+	OutError.Reset();
+	if (!bHasProfile || !SessionId.IsValid() || (BoundSessionId.IsValid() && BoundSessionId != SessionId))
+	{
+		OutError = TEXT("선택한 프로필이 없거나 다른 세션에 바인딩되어 있습니다.");
+		return false;
+	}
+	BoundSessionId = SessionId;
+	return true;
+}
+
+void UPDProfileSubsystem::ReleaseSessionBinding()
+{
+	BoundSessionId.Invalidate();
+	LastCheckpointId.Invalidate();
+	LastCheckpointSequence = 0;
+}
+
+bool UPDProfileSubsystem::CommitCheckpoint(const FPDProfileCheckpoint& Checkpoint, const UPDInventoryComponent* Validator, FString& OutError)
+{
+	OutError.Reset();
+	if (!bHasProfile || Checkpoint.ProfileId != Profile.ProfileId || !BoundSessionId.IsValid()
+		|| Checkpoint.SessionId != BoundSessionId || !Checkpoint.ResultId.IsValid() || Checkpoint.Sequence <= 0)
+	{
+		OutError = TEXT("현재 프로필과 세션에 해당하는 저장 결과가 아닙니다.");
+		return false;
+	}
+	if (Checkpoint.ResultId == LastCheckpointId && Checkpoint.Sequence == LastCheckpointSequence)
+	{
+		return true;
+	}
+	if (Checkpoint.Sequence <= LastCheckpointSequence)
+	{
+		OutError = TEXT("이미 처리한 결과보다 오래된 저장 결과입니다.");
+		return false;
+	}
+	if (!CommitConfirmedItems(Checkpoint.Items, Validator, OutError))
+	{
+		return false;
+	}
+	LastCheckpointId = Checkpoint.ResultId;
+	LastCheckpointSequence = Checkpoint.Sequence;
 	return true;
 }
 
