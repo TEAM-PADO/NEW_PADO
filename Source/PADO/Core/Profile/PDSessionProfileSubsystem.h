@@ -18,6 +18,8 @@ public:
 	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
 	/** 새 세션 또는 파기에서만 초기화합니다. 맵 이동에서는 호출하지 않습니다. */
 	void ResetSession();
+	/** 정상 이탈이 끝난 참가자의 캐시만 제거하여 같은 계정 재참가 시 새 프로필을 제출하게 합니다. */
+	void RemoveParticipant(const FString& ParticipantId) { Profiles.Remove(ParticipantId); }
 	/** 직렬화할 아이템 항목 수의 프로토타입 한도를 서버와 클라이언트가 공유합니다. */
 	static bool IsWithinTransportLimits(const FPDPersonalItemSnapshot& Snapshot);
 	FGuid GetSessionId() const { return SessionId; }

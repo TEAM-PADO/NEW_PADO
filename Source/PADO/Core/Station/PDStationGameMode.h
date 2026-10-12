@@ -38,6 +38,11 @@ public:
 	/** 전원 준비와 호스트 권한을 검사한 뒤 합류를 마감하고 GameFlow에 이동을 요청합니다. */
 	bool TryApproveRaidStart(APlayerController* Requester, FString& OutError);
 
+	/** 본인의 교환 완료만 확인합니다. 취소 정책은 후속 합의 대상입니다. */
+	bool TryConfirmExchange(APlayerController* Requester, FString& OutError);
+	/** 일반 참가자는 본인 이탈, 호스트는 전원 완료 후 전체 종료를 요청합니다. */
+	bool TryLeaveStation(APlayerController* Requester, FString& OutError);
+
 	/** 서버 GameFlow가 다음 단계의 맵 이동을 연결할 승인 알림입니다. */
 	UPROPERTY(BlueprintAssignable, Category = "PADO|Station")
 	FPDStationRaidStartApproved OnRaidStartApproved;
@@ -57,5 +62,16 @@ private:
 	bool bSeamlessPlayersInitialized = false;
 	/** 일반 입장과 Seamless 복귀 모두 같은 참가자 등록을 사용합니다. */
 	void RegisterStationParticipant(APlayerController* NewPlayer);
+	/** 현재 종료에 필요한 최종 저장 결과만 완료로 인정합니다. */
+	struct FExitProgress
+	{
+		FGuid FinalResultId;
+		bool bReturnIssued = false;
+		bool bCreationFailed = false;
+	};
+	TMap<TWeakObjectPtr<APlayerController>, FExitProgress> Exits;
+	bool bClosingInterrupted = false;
+	/** 저장 확인 후 원격 참가자부터 복귀시키며, 호스트는 실제 Logout까지 유지합니다. */
+	void AdvanceStationExits();
 
 };
