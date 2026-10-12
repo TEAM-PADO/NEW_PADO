@@ -10,9 +10,8 @@
 #include "Engine/LocalPlayer.h"
 #include "Engine/SkeletalMesh.h"
 #include "GameFramework/PlayerController.h"
+#include "NPC/PDNPCPromptComponent.h"
 #include "UI/FrontEnd/PDMultiplayerWidget.h"
-#include "UI/PDPrimaryLayoutWidget.h"
-#include "Widgets/CommonActivatableWidgetContainer.h"
 #include "UI/PDUILog.h"
 #include "UI/PDUISettings.h"
 #include "UI/PDUISubsystem.h"
@@ -44,6 +43,12 @@ APDMultiplayerNPC::APDMultiplayerNPC()
 	{
 		Mesh->SetSkeletalMesh(MeshAsset.Object);
 	}
+
+	// 루트(몸통 가운데) 기준 높이다. 이름표는 머리 위, 행동 카드는 몸 옆 가슴 높이에 둔다.
+	Prompt = CreateDefaultSubobject<UPDNPCPromptComponent>(TEXT("Prompt"));
+	Prompt->NameKey = TEXT("NPC.Departure.Name");
+	Prompt->NameHeight = PDMultiplayerNPC::CapsuleHalfHeight + 22.f;
+	Prompt->ActionHeight = 25.f;
 }
 
 bool APDMultiplayerNPC::CanInteract_Implementation(const FPDInteractionContextStruct& Context) const
@@ -63,19 +68,10 @@ bool APDMultiplayerNPC::Interact_Implementation(const FPDInteractionContextStruc
 
 	ULocalPlayer* LocalPlayer = PlayerController->GetLocalPlayer();
 	UPDUISubsystem* UI = LocalPlayer ? LocalPlayer->GetSubsystem<UPDUISubsystem>() : nullptr;
-	const UPDPrimaryLayoutWidget* Layout = UI ? UI->GetPrimaryLayout() : nullptr;
-	if (!Layout)
+	// 다른 창이 열려 있으면 그 창을 먼저 닫게 둔다. 같은 창이 겹쳐 열리지 않는다.
+	if (!UI || !UI->GetPrimaryLayout() || UI->IsWindowOpen())
 	{
 		return false;
-	}
-	// 다른 창이 열려 있으면 그 창을 먼저 닫게 둔다. 같은 창이 겹쳐 열리지 않는다.
-	for (const EPDUILayer Layer : { EPDUILayer::GameMenu, EPDUILayer::Menu, EPDUILayer::Modal })
-	{
-		const UCommonActivatableWidgetContainerBase* Stack = Layout->GetLayerStack(Layer);
-		if (Stack && Stack->GetActiveWidget())
-		{
-			return false;
-		}
 	}
 	TSubclassOf<UCommonActivatableWidget> Class = ScreenClass.LoadSynchronous();
 	if (!Class)

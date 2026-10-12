@@ -42,6 +42,8 @@ public:
 	bool OpenGameMenu();
 
 	bool IsGameplayWorld() const;
+	/** GameMenu·Menu·Modal 레이어에 열린 창이 있는지다. 새 창을 열거나 월드 안내를 숨길 때 쓴다. HUD는 창으로 보지 않는다. */
+	bool IsWindowOpen() const;
 	bool CanRequestGameExit() const;
 	bool RequestGameExit(bool bQuitApplication);
 	bool UsesPrototypeExit() const { return !OnGameExitRequested.IsBound(); }

@@ -9,6 +9,7 @@
 
 class UCapsuleComponent;
 class UCommonActivatableWidget;
+class UPDNPCPromptComponent;
 class USkeletalMeshComponent;
 
 /**
@@ -33,6 +34,10 @@ protected:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PADO|NPC")
 	TObjectPtr<USkeletalMeshComponent> Mesh;
+
+	/** 다가가면 머리 위 이름표와 "[E] 대화" 안내를 띄운다. 이름은 이 컴포넌트의 Display Name으로 바꾼다. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PADO|NPC")
+	TObjectPtr<UPDNPCPromptComponent> Prompt;
 
 	/** 열 화면이다. 비우면 프로젝트 설정의 멀티플레이 창을 쓴다. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "PADO|NPC")

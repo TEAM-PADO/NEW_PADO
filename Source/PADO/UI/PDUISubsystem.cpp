@@ -356,20 +356,29 @@ void UPDUISubsystem::UnbindStationPrepInput()
 	StationPrepBindingHandle = 0;
 }
 
-void UPDUISubsystem::HandleStationPrepAction()
+bool UPDUISubsystem::IsWindowOpen() const
 {
 	if (!PrimaryLayout)
 	{
-		return;
+		return false;
 	}
-	// 다른 창이 열려 있으면 그 창을 먼저 닫게 둔다.
 	for (const EPDUILayer Layer : { EPDUILayer::GameMenu, EPDUILayer::Menu, EPDUILayer::Modal })
 	{
 		const UCommonActivatableWidgetContainerBase* Stack = PrimaryLayout->GetLayerStack(Layer);
 		if (Stack && Stack->GetActiveWidget())
 		{
-			return;
+			return true;
 		}
+	}
+	return false;
+}
+
+void UPDUISubsystem::HandleStationPrepAction()
+{
+	// 다른 창이 열려 있으면 그 창을 먼저 닫게 둔다.
+	if (!PrimaryLayout || IsWindowOpen())
+	{
+		return;
 	}
 	TSubclassOf<UCommonActivatableWidget> PrepClass = GetDefault<UPDUISettings>()->StationPrepClass.LoadSynchronous();
 	PushWidgetToLayer(EPDUILayer::Menu, PrepClass ? PrepClass : TSubclassOf<UCommonActivatableWidget>(UPDStationPrepWidget::StaticClass()));

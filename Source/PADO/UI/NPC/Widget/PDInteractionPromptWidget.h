@@ -1,0 +1,45 @@
+// Copyright PADO. All Rights Reserved.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "UI/Common/PDUserWidget.h"
+#include "PDInteractionPromptWidget.generated.h"
+
+class UCommonTextBlock;
+class UHorizontalBox;
+
+/**
+ * NPC 머리 위 이름표와 몸 옆 "[E] 대화" 카드에 쓰는 월드 안내 위젯이다. 입력을 받지 않는다.
+ * 화면 공간 WidgetComponent에 올리므로 테마 글꼴 크기를 그대로 쓴다.
+ */
+UCLASS(Blueprintable)
+class PADO_API UPDInteractionPromptWidget : public UPDUserWidget
+{
+	GENERATED_BODY()
+
+public:
+	UPDInteractionPromptWidget(const FObjectInitializer& ObjectInitializer);
+
+	/** 이름을 표시한다. 비우면 이름 줄을 숨긴다. */
+	void SetName(const FText& Name);
+	/** 행동 안내(키 + 행동)를 보이거나 숨긴다. */
+	void SetPrompt(const FText& Action, bool bShow);
+	bool IsPromptVisible() const;
+
+	/** ST_NPC String Table 문구다. */
+	static FText Text(const TCHAR* Key);
+
+protected:
+	virtual TSharedRef<SWidget> RebuildWidget() override;
+
+private:
+	UPROPERTY(Transient)
+	TObjectPtr<UCommonTextBlock> NameText;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UHorizontalBox> PromptRow;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UCommonTextBlock> ActionText;
+};
