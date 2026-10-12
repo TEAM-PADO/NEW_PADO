@@ -39,7 +39,8 @@ TSharedRef<SWidget> UPDFrontEndWidget::RebuildWidget()
 		auto* Root = WidgetTree->ConstructWidget<UOverlay>();
 		WidgetTree->RootWidget = Root;
 		auto* Background = WidgetTree->ConstructWidget<UImage>();
-		if (auto* Texture = Theme->MenuBackground.LoadSynchronous()) Background->SetBrushFromTexture(Texture);
+		if (!bUseMenuBackground) Background->SetColorAndOpacity(Theme->Dim);
+		else if (auto* Texture = Theme->MenuBackground.LoadSynchronous()) Background->SetBrushFromTexture(Texture);
 		else Background->SetColorAndOpacity(Theme->Surface);
 		auto* BackgroundSlot = Root->AddChildToOverlay(Background);
 		BackgroundSlot->SetHorizontalAlignment(HAlign_Fill); BackgroundSlot->SetVerticalAlignment(VAlign_Fill);
@@ -79,7 +80,10 @@ void UPDFrontEndWidget::NativeConstruct()
 		ViewModel->AddFieldValueChangedDelegate(UPDFrontEndViewModel::FFieldNotificationClassDescriptor::bCanCreateSession, Delegate);
 		ViewModel->AddFieldValueChangedDelegate(UPDFrontEndViewModel::FFieldNotificationClassDescriptor::bAwaitingPassword, Delegate);
 	}
+	Page = RootPage;
 	Render();
+	// 이어하기 버튼은 저장 데이터가 있을 때만 누를 수 있어 메인 메뉴를 열 때 슬롯을 확인한다.
+	if (RootPage == TEXT("Main")) Query(EPDFrontEndOperation::QuerySlots);
 }
 
 void UPDFrontEndWidget::NativeDestruct()
@@ -94,7 +98,6 @@ void UPDFrontEndWidget::RememberInputs()
 {
 	if (RoomName) DraftRoomName = RoomName->GetText().ToString();
 	if (Password) DraftPassword = Password->GetText().ToString();
-	if (Address) DraftAddress = Address->GetText().ToString();
 }
 
 void UPDFrontEndWidget::HandleStateChanged(UObject*, UE::FieldNotification::FFieldId)
@@ -145,7 +148,7 @@ UEditableTextBox* UPDFrontEndWidget::AddInput(UVerticalBox* Parent, const TCHAR*
 void UPDFrontEndWidget::Render()
 {
 	if (!Content || !StatusArea) return;
-	RememberInputs(); RoomName=nullptr; Password=nullptr; Address=nullptr; FocusButton=nullptr;
+	RememberInputs(); RoomName=nullptr; Password=nullptr; FocusButton=nullptr;
 	Content->ClearChildren(); StatusArea->ClearChildren();
 	if (WindowBorder) WindowBorder->SetBrushColor(Page==TEXT("Main")?FLinearColor::Transparent:UPDUITheme::Resolve(this)->Panel);
 	if (WindowSize)
@@ -160,63 +163,21 @@ void UPDFrontEndWidget::Render()
 		auto* Main=WidgetTree->ConstructWidget<UVerticalBox>();MainSize->AddChild(Main);
 		AddText(Main,FrontEndText(TEXT("Title.Brand")),true);
 		AddButton(Main,FrontEndText(TEXT("Menu.Start")),[this]{ShowStartGame();});
-		AddButton(Main,FrontEndText(TEXT("Menu.Join")),[this]{ShowJoinGame();});
+		AddButton(Main,FrontEndText(TEXT("Menu.Continue")),[this]{ShowContinueGame();},ViewModel && ViewModel->HasSavedSlot());
 		AddButton(Main,FrontEndText(TEXT("Menu.Options")),[this]{OpenSettings();});
 		AddButton(Main,FrontEndText(TEXT("Menu.Quit")),[this]{UKismetSystemLibrary::QuitGame(this,GetOwningPlayer(),EQuitPreference::Quit,false);});
 	}
-	else if (Page == TEXT("Start"))
+	else if (Page == TEXT("Start") || Page == TEXT("Continue"))
 	{
-		AddText(Content,FrontEndText(TEXT("Menu.Start")),true);
-		auto* Columns = WidgetTree->ConstructWidget<UHorizontalBox>(); Content->AddChildToVerticalBox(Columns);
-		auto* SlotsColumn = WidgetTree->ConstructWidget<UVerticalBox>(); auto* Details = WidgetTree->ConstructWidget<UVerticalBox>();
-		Columns->AddChildToHorizontalBox(SlotsColumn)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-		auto* DetailsSlot = Columns->AddChildToHorizontalBox(Details); DetailsSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill)); DetailsSlot->SetPadding(FMargin(32,0,0,0));
-		AddText(SlotsColumn,FrontEndText(TEXT("Slots.Title")));
-		if (ViewModel && !ViewModel->bSlotsKnown) AddText(SlotsColumn,FrontEndText(TEXT("Status.SavePending")));
-		for (int32 Index=0;Index<3;++Index)
-		{
-			const auto* Entry = ViewModel ? ViewModel->Slots.FindByPredicate([Index](const auto& Slot){return Slot.SlotIndex==Index;}) : nullptr;
-			const auto Label = FText::Format(FrontEndText(TEXT("Slots.Format")),Index+1,ViewModel && ViewModel->bSlotsKnown ? (Entry && Entry->bOccupied ? Entry->DisplayName : FrontEndText(TEXT("Slots.Empty"))) : FrontEndText(TEXT("Slots.Unknown")));
-			auto* Button = AddButton(SlotsColumn,Label,[this,Index]{SelectedSlot=Index;Render();},ViewModel && ViewModel->bSlotsKnown);
-			if (Button) {Button->SetIsSelectable(true);Button->SetIsSelected(SelectedSlot==Index,false);}
-		}
-		const auto* Selected = ViewModel ? ViewModel->Slots.FindByPredicate([this](const auto& Slot){return Slot.SlotIndex==SelectedSlot;}) : nullptr;
-		AddText(Details,Selected && Selected->bOccupied ? Selected->DisplayName : FrontEndText(TEXT("Room.Create")),true);
-		if (Selected && Selected->bOccupied)
-		{
-			AddText(Details,Selected->Description);
-			AddButton(Details,FrontEndText(TEXT("Slots.Delete")),[this]{ConfirmDelete();});
-		}
-		RoomName=AddInput(Details,TEXT("Room.Name"));RoomName->SetText(FText::AsCultureInvariant(DraftRoomName));
-		AddText(Details,FrontEndText(TEXT("Room.Access")));
-		if (auto* Public = AddButton(Details,FrontEndText(TEXT("Room.Public")),[this]{bFriendsOnly=false;DraftPassword.Reset();Render();}))
-		{ Public->SetIsSelectable(true); Public->SetIsSelected(!bFriendsOnly,false); }
-		if (auto* Friends = AddButton(Details,FrontEndText(TEXT("Room.Friends")),[this]{bFriendsOnly=true;Render();},ViewModel && ViewModel->bSupportsFriendsPassword))
-		{ Friends->SetIsSelectable(true); Friends->SetIsSelected(bFriendsOnly,false); }
-		if (bFriendsOnly) {Password=AddInput(Details,TEXT("Room.Password"),true);Password->SetText(FText::AsCultureInvariant(DraftPassword));}
-		AddButton(Content,Selected && Selected->bOccupied ? FrontEndText(TEXT("Slots.Start")) : FrontEndText(TEXT("Room.Create")),[this]{Submit(EPDFrontEndOperation::StartGame);},ViewModel && (ViewModel->bSlotsKnown || ViewModel->bCanCreateSession));
-		AddButton(Content,FrontEndText(TEXT("Button.Refresh")),[this]{Query(EPDFrontEndOperation::QuerySlots);});
+		RenderSlots(Page == TEXT("Continue"));
 	}
-	else if (Page == TEXT("Join"))
+	else
 	{
-		AddText(Content,FrontEndText(TEXT("Menu.Join")),true);
-		AddButton(Content,FrontEndText(TEXT("Button.Refresh")),[this]{Query(EPDFrontEndOperation::QuerySessions);});
-		if (!ViewModel || ViewModel->Sessions.IsEmpty()) AddText(Content,FrontEndText(TEXT("Session.Empty")));
-		if (ViewModel) for (const auto& Entry : ViewModel->Sessions)
-		{
-			const auto Label=FText::Format(FrontEndText(Entry.bRequiresPassword?TEXT("Session.ProtectedFormat"):TEXT("Session.Format")),Entry.DisplayName,Entry.Players,Entry.Capacity);
-			AddButton(Content,Label,[this,Entry]{SelectedSession=Entry.SessionId;Submit(EPDFrontEndOperation::JoinSession);},Entry.bCanJoin && Entry.Players<Entry.Capacity);
-		}
-		AddButton(Content,FrontEndText(TEXT("Session.Direct")),[this]{Page=TEXT("Direct");Render();});
+		RenderMultiplayer();
 	}
-	else if (Page==TEXT("Password") || Page==TEXT("Direct"))
-	{
-		AddText(Content,FrontEndText(Page==TEXT("Password")?TEXT("Room.Password"):TEXT("Session.Direct")),true);
-		if (Page==TEXT("Password")) {Password=AddInput(Content,TEXT("Room.Password"),true);Password->SetText(FText::AsCultureInvariant(DraftPassword));}
-		else {AddText(Content,FrontEndText(TEXT("Status.DirectPending")));Address=AddInput(Content,TEXT("Session.Address"));Address->SetText(FText::AsCultureInvariant(DraftAddress));}
-		AddButton(Content,FrontEndText(TEXT("Session.Join")),[this]{Submit(Page==TEXT("Password")?EPDFrontEndOperation::JoinSession:EPDFrontEndOperation::JoinAddress);});
-	}
-	if (Page!=TEXT("Main")) AddButton(StatusArea,FrontEndText(TEXT("Button.Back")),[this]{NativeOnHandleBackAction();});
+	// 첫 페이지가 아니면 뒤로, 멀티플레이 창의 첫 페이지는 닫기를 둔다.
+	if (Page!=RootPage) AddButton(StatusArea,FrontEndText(TEXT("Button.Back")),[this]{NativeOnHandleBackAction();});
+	else if (RootPage!=TEXT("Main")) AddButton(StatusArea,FrontEndText(TEXT("Button.Close")),[this]{Close();});
 	if (ViewModel) AddText(StatusArea,ViewModel->StatusText);
 	OnPresentationChanged();
 	if (IsActivated() && FocusButton) FocusButton->SetFocus();
@@ -226,13 +187,115 @@ void UPDFrontEndWidget::Query(EPDFrontEndOperation Operation)
 {
 	if (ViewModel) {FPDFrontEndRequest Request;Request.Operation=Operation;ViewModel->Request(Request);}
 }
-void UPDFrontEndWidget::ShowMainMenu() {if(Password)Password->SetText(FText::GetEmpty());DraftPassword.Reset();Page=TEXT("Main");if(ViewModel)ViewModel->CancelPendingJoin();Render();}
+void UPDFrontEndWidget::RenderSlots(bool bContinue)
+{
+	AddText(Content,FrontEndText(bContinue?TEXT("Menu.Continue"):TEXT("Menu.Start")),true);
+	auto* Columns = WidgetTree->ConstructWidget<UHorizontalBox>(); Content->AddChildToVerticalBox(Columns);
+	auto* SlotsColumn = WidgetTree->ConstructWidget<UVerticalBox>(); auto* Details = WidgetTree->ConstructWidget<UVerticalBox>();
+	Columns->AddChildToHorizontalBox(SlotsColumn)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+	auto* DetailsSlot = Columns->AddChildToHorizontalBox(Details); DetailsSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill)); DetailsSlot->SetPadding(FMargin(32,0,0,0));
+	AddText(SlotsColumn,FrontEndText(TEXT("Slots.Title")));
+	const bool bKnown = ViewModel && ViewModel->bSlotsKnown;
+	for (int32 Index=0;Index<UPDFrontEndViewModel::MaxSlots;++Index)
+	{
+		const auto* Entry = ViewModel ? ViewModel->Slots.FindByPredicate([Index](const auto& Slot){return Slot.SlotIndex==Index;}) : nullptr;
+		const bool bOccupied = Entry && Entry->bOccupied;
+		const auto Label = FText::Format(FrontEndText(TEXT("Slots.Format")),Index+1,bKnown ? (bOccupied ? Entry->DisplayName : FrontEndText(TEXT("Slots.Empty"))) : FrontEndText(TEXT("Slots.Unknown")));
+		// 이어하기에서는 저장된 슬롯만 고를 수 있다.
+		auto* Button = AddButton(SlotsColumn,Label,[this,Index]{SelectedSlot=Index;Render();},bKnown && (!bContinue || bOccupied));
+		if (Button) {Button->SetIsSelectable(true);Button->SetIsSelected(SelectedSlot==Index,false);}
+	}
+	if (!bKnown) return;
+	const auto* Selected = ViewModel->Slots.FindByPredicate([this](const auto& Slot){return Slot.SlotIndex==SelectedSlot;});
+	if (Selected && Selected->bOccupied)
+	{
+		AddText(Details,FText::Format(FrontEndText(TEXT("Slots.Format")),SelectedSlot+1,Selected->DisplayName),true);
+		// 시작이 왼쪽 위, 삭제는 아래에 둔다. 삭제는 코어 기능이 생길 때까지 누를 수 없다.
+		AddButton(Details,FrontEndText(TEXT("Slots.Start")),[this]{Submit(EPDFrontEndOperation::LoadSlot);});
+		if (!bContinue)
+		{
+			AddButton(Details,FrontEndText(TEXT("Slots.Delete")),[this]{ConfirmDelete();},false);
+			AddText(Details,FrontEndText(TEXT("Slots.DeletePending")));
+		}
+	}
+	else if (!bContinue)
+	{
+		AddText(Details,FText::Format(FrontEndText(TEXT("Slots.Format")),SelectedSlot+1,FrontEndText(TEXT("Slots.Empty"))),true);
+		AddButton(Details,FrontEndText(TEXT("Slots.Create")),[this]{Submit(EPDFrontEndOperation::CreateSlot);});
+	}
+	else
+	{
+		AddText(Details,FrontEndText(TEXT("Slots.SelectSaved")));
+	}
+}
+
+void UPDFrontEndWidget::RenderMultiplayer()
+{
+	if (Page == RootPage)
+	{
+		AddText(Content,FrontEndText(TEXT("Multi.Title")),true);
+		AddText(Content,FrontEndText(TEXT("Multi.Description")));
+		AddButton(Content,FrontEndText(TEXT("Room.Create")),[this]{Page=TEXT("Create");Render();},ViewModel && ViewModel->bCanCreateSession);
+		AddButton(Content,FrontEndText(TEXT("Multi.Join")),[this]{ShowJoinGame();});
+	}
+	else if (Page == TEXT("Create"))
+	{
+		AddText(Content,FrontEndText(TEXT("Room.Create")),true);
+		RoomName=AddInput(Content,TEXT("Room.Name"));RoomName->SetText(FText::AsCultureInvariant(DraftRoomName));
+		AddText(Content,FrontEndText(TEXT("Room.Access")));
+		if (auto* Public = AddButton(Content,FrontEndText(TEXT("Room.Public")),[this]{bFriendsOnly=false;DraftPassword.Reset();Render();}))
+		{ Public->SetIsSelectable(true); Public->SetIsSelected(!bFriendsOnly,false); }
+		if (auto* Friends = AddButton(Content,FrontEndText(TEXT("Room.Friends")),[this]{bFriendsOnly=true;Render();},ViewModel && ViewModel->bSupportsFriendsPassword))
+		{ Friends->SetIsSelectable(true); Friends->SetIsSelected(bFriendsOnly,false); }
+		if (bFriendsOnly)
+		{
+			Password=AddInput(Content,TEXT("Room.Password"),true);Password->SetText(FText::AsCultureInvariant(DraftPassword));
+			AddText(Content,FrontEndText(TEXT("Room.PasswordHint")));
+		}
+		AddButton(Content,FrontEndText(TEXT("Room.Create")),[this]{Submit(EPDFrontEndOperation::StartGame);},ViewModel && ViewModel->bCanCreateSession);
+	}
+	else if (Page == TEXT("Join"))
+	{
+		AddText(Content,FrontEndText(TEXT("Multi.Join")),true);
+		AddButton(Content,FrontEndText(TEXT("Button.Refresh")),[this]{Query(EPDFrontEndOperation::QuerySessions);});
+		if (!ViewModel || ViewModel->Sessions.IsEmpty()) AddText(Content,FrontEndText(TEXT("Session.Empty")));
+		if (ViewModel) for (const auto& Entry : ViewModel->Sessions)
+		{
+			const auto Label=FText::Format(FrontEndText(Entry.bRequiresPassword?TEXT("Session.ProtectedFormat"):TEXT("Session.Format")),Entry.DisplayName,Entry.Players,Entry.Capacity);
+			AddButton(Content,Label,[this,Entry]{SelectedSession=Entry.SessionId;Submit(EPDFrontEndOperation::JoinSession);},Entry.bCanJoin && Entry.Players<Entry.Capacity);
+		}
+	}
+	else if (Page == TEXT("Password"))
+	{
+		AddText(Content,FrontEndText(TEXT("Room.Password")),true);
+		Password=AddInput(Content,TEXT("Room.Password"),true);Password->SetText(FText::AsCultureInvariant(DraftPassword));
+		AddText(Content,FrontEndText(TEXT("Room.PasswordHint")));
+		AddButton(Content,FrontEndText(TEXT("Session.Join")),[this]{Submit(EPDFrontEndOperation::JoinSession);},!ViewModel || ViewModel->GetPasswordRetrySeconds()<=0);
+	}
+}
+
+void UPDFrontEndWidget::Close()
+{
+	if (Password) Password->SetText(FText::GetEmpty());
+	DraftPassword.Reset();
+	if (ViewModel) ViewModel->CancelPendingJoin();
+	DeactivateWidget();
+}
+
+void UPDFrontEndWidget::ShowMainMenu() {if(Password)Password->SetText(FText::GetEmpty());DraftPassword.Reset();Page=RootPage;if(ViewModel)ViewModel->CancelPendingJoin();Render();}
 void UPDFrontEndWidget::ShowStartGame() {Page=TEXT("Start");Render();Query(EPDFrontEndOperation::QuerySlots);}
+void UPDFrontEndWidget::ShowContinueGame()
+{
+	// 이어하기는 저장된 첫 슬롯을 미리 고른다.
+	if (ViewModel) if (const auto* Saved = ViewModel->Slots.FindByPredicate([](const auto& Slot){return Slot.bOccupied;})) SelectedSlot = Saved->SlotIndex;
+	Page=TEXT("Continue");Render();Query(EPDFrontEndOperation::QuerySlots);
+}
 void UPDFrontEndWidget::ShowJoinGame() {Page=TEXT("Join");Render();Query(EPDFrontEndOperation::QuerySessions);}
 bool UPDFrontEndWidget::NativeOnHandleBackAction()
 {
 	if (ViewModel && ViewModel->bBusy) return true;
-	if(Page==TEXT("Password")||Page==TEXT("Direct")) {if(Password)Password->SetText(FText::GetEmpty());DraftPassword.Reset();Page=TEXT("Join");if(ViewModel)ViewModel->CancelPendingJoin();Render();}
+	if(Page==TEXT("Password")) {if(Password)Password->SetText(FText::GetEmpty());DraftPassword.Reset();Page=TEXT("Join");if(ViewModel)ViewModel->CancelPendingJoin();Render();}
+	else if (Page==RootPage && RootPage!=TEXT("Main")) Close();
 	else ShowMainMenu();
 	return true;
 }
@@ -242,11 +305,11 @@ void UPDFrontEndWidget::Submit(EPDFrontEndOperation Operation)
 {
 	if (!ViewModel) return;
 	RememberInputs();
-	if ((Operation==EPDFrontEndOperation::JoinAddress && DraftAddress.TrimStartAndEnd().IsEmpty()) ||
-		(Page==TEXT("Password") && DraftPassword.IsEmpty())) {ViewModel->SetStatus(FrontEndText(TEXT("Status.InputRequired")));return;}
+	if (Page==TEXT("Password") && DraftPassword.IsEmpty()) {ViewModel->SetStatus(FrontEndText(TEXT("Status.InputRequired")));return;}
 	FPDFrontEndRequest Request;Request.Operation=Operation;Request.SlotIndex=ViewModel->bSlotsKnown?SelectedSlot:INDEX_NONE;
 	Request.RoomName=DraftRoomName;Request.bFriendsOnly=bFriendsOnly && Operation==EPDFrontEndOperation::StartGame;
-	Request.Password=DraftPassword;Request.Destination=Operation==EPDFrontEndOperation::JoinAddress?DraftAddress:SelectedSession;
+	// 공개방 만들기와 목록에서 처음 참가할 때는 비밀번호를 보내지 않는다.
+	Request.Password=(Request.bFriendsOnly || Page==TEXT("Password"))?DraftPassword:FString();Request.Destination=SelectedSession;
 	if (ViewModel->Request(Request)) {if(Password)Password->SetText(FText::GetEmpty());DraftPassword.Reset();}
 }
 

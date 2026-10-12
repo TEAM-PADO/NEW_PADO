@@ -55,6 +55,10 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Station")
 	TSoftObjectPtr<UInputAction> StationPrepAction;
 
+	/** 거점 NPC가 여는 멀티플레이 창(방 만들기·참가)이다. 비우면 C++ 기본 화면(UPDMultiplayerWidget)을 쓴다. */
+	UPROPERTY(Config, EditAnywhere, Category = "Multiplayer")
+	TSoftClassPtr<UCommonActivatableWidget> MultiplayerClass;
+
 	/** 레이드 맵에서 전원이 로딩을 마칠 때까지 띄우는 화면이다. 비우면 C++ 기본 화면(UPDRaidLoadingWidget)을 쓴다. */
 	UPROPERTY(Config, EditAnywhere, Category = "Raid")
 	TSoftClassPtr<UCommonActivatableWidget> RaidLoadingClass;
