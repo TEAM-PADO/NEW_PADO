@@ -15,6 +15,8 @@ EStateTreeRunStatus FPDAIObserveTask::EnterState(FStateTreeExecutionContext& Con
 	Data.NoiseLocation = Data.Controller->GetInvestigateLocation();
 	Data.bHasLastSeenLocation = Data.Controller->HasLastSeenLocationToInvestigate();
 	Data.LastSeenLocation = Data.Controller->GetLastSeenLocation();
+	Data.bHasHitDirection = Data.Controller->HasHitDirectionToInvestigate();
+	Data.HitDirectionLocation = Data.Controller->GetHitDirectionLocation();
 	Data.ListenerHandle = Data.Controller->OnDecisionChanged.AddLambda([WeakContext = Context.MakeWeakExecutionContext()]()
 	{
 		const FStateTreeStrongExecutionContext StrongContext = WeakContext.MakeStrongExecutionContext();
@@ -25,6 +27,8 @@ EStateTreeRunStatus FPDAIObserveTask::EnterState(FStateTreeExecutionContext& Con
 			Current->NoiseLocation = Current->Controller->GetInvestigateLocation();
 			Current->bHasLastSeenLocation = Current->Controller->HasLastSeenLocationToInvestigate();
 			Current->LastSeenLocation = Current->Controller->GetLastSeenLocation();
+			Current->bHasHitDirection = Current->Controller->HasHitDirectionToInvestigate();
+			Current->HitDirectionLocation = Current->Controller->GetHitDirectionLocation();
 			StrongContext.BroadcastDelegate(Current->OnDecisionChanged);
 		}
 	});

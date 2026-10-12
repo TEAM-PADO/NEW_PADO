@@ -19,6 +19,8 @@ struct FPDAIObserveData
 	UPROPERTY(EditAnywhere, Category="Output") FVector NoiseLocation = FVector::ZeroVector;
 	UPROPERTY(EditAnywhere, Category="Output") bool bHasLastSeenLocation = false;
 	UPROPERTY(EditAnywhere, Category="Output") FVector LastSeenLocation = FVector::ZeroVector;
+	UPROPERTY(EditAnywhere, Category="Output") bool bHasHitDirection = false;
+	UPROPERTY(EditAnywhere, Category="Output") FVector HitDirectionLocation = FVector::ZeroVector;
 	UPROPERTY(EditAnywhere) FStateTreeDelegateDispatcher OnDecisionChanged;
 	FDelegateHandle ListenerHandle;
 };
