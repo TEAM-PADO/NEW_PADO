@@ -13,6 +13,9 @@
 #include "PoseSearch/PoseSearchTrajectoryLibrary.h"
 #include "PoseSearch/PoseSearchHistory.h"
 #include "Character/Interface/PDLocomotionAnimInterface.h"
+#include "Item/Struct/PDItemPresentationStruct.h"
+#include "AbilitySystem/Interface/PDAimStateProvider.h"
+#include "PADO/Character/Enum/PDLifeState.h"
 #include "TPSAnimInstance.generated.h"
 
 class UPoseSearchDatabase;
@@ -28,6 +31,10 @@ class PADO_API UTPSAnimInstance : public UAnimInstance, public IPDLocomotionAnim
 	GENERATED_BODY()
 
 public:
+    /** 게임 스레드에서 캐시한다. ABP의 병렬 상태 머신에서도 읽을 수 있다. */
+    UPROPERTY(Transient, BlueprintReadOnly, Category="TPS|Health") EPDLifeState LifeState = EPDLifeState::Alive;
+    UPROPERTY(Transient, BlueprintReadOnly, Category="TPS|Health") bool bReviving = false;
+    UPROPERTY(Transient, BlueprintReadOnly, Category="TPS|Health") bool bBeingRevived = false;
     virtual void SetInteractionTransform_Implementation(const FTransform& Value) override;
     virtual FTransform GetInteractionTransform_Implementation() const override;
     virtual FPoseHistoryReference GetPoseHistory_Implementation() const override;
@@ -52,6 +59,30 @@ public:
 
 	UPROPERTY(Transient, BlueprintReadOnly, Category = "TPS|Animation")
 	FTPSAnimationState TPSState;
+
+	/** Pose of the item currently in hand, captured before the parallel AnimGraph update. Empty hands use Default. */
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "TPS|Animation")
+	EPDHeldPose HeldPose = EPDHeldPose::Default;
+
+	/** Character's aim stage, captured on the game thread for AnimGraph transitions. */
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "TPS|Animation|Aim")
+	EPDAimState AimState = EPDAimState::Idle;
+
+	/** Movement aim intent: true for both Shouldered and Aiming. Use AimState to distinguish them. */
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "TPS|Animation|Aim")
+	bool bAiming = false;
+
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "TPS|Animation|Aim")
+	bool bWantsToAim = false;
+
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "TPS|Animation|Aim")
+	FRotator AimRotation = FRotator::ZeroRotator;
+
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "TPS|Animation|Aim")
+	float AimYaw = 0.0f;
+
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "TPS|Animation|Aim")
+	float AimPitch = 0.0f;
 
 	UPROPERTY(Transient, BlueprintReadOnly, Category = "TPS|Animation")
 	TObjectPtr<UTPSAnimationProfile> TPSAnimationProfile = nullptr;
@@ -125,6 +156,8 @@ public:
 
     UFUNCTION(BlueprintPure, Category="TPS|GASP", meta=(BlueprintThreadSafe)) bool TPSIsMoving() const;
     UFUNCTION(BlueprintPure, Category="TPS|GASP", meta=(BlueprintThreadSafe)) bool TPSIsStarting() const;
+    /** Search gait-change clips only on a moving-to-moving gait change. */
+    UFUNCTION(BlueprintPure, Category="TPS|GASP", meta=(BlueprintThreadSafe)) bool TPSShouldSearchGaitTransitions() const;
     UFUNCTION(BlueprintPure, Category="TPS|GASP", meta=(BlueprintThreadSafe)) bool TPSIsPivoting() const;
     UFUNCTION(BlueprintPure, Category="TPS|GASP", meta=(BlueprintThreadSafe)) FVector TPSCalculateRelativeAccelerationAmount() const;
     UFUNCTION(BlueprintPure, Category="TPS|GASP", meta=(BlueprintThreadSafe)) bool TPSShouldTurnInPlace() const;
@@ -143,6 +176,7 @@ public:
     UFUNCTION(BlueprintPure, Category="TPS|GASP", meta=(BlueprintThreadSafe)) double TPSGetMMBlendTime() const;
     UFUNCTION(BlueprintPure, Category="TPS|GASP", meta=(BlueprintThreadSafe)) EPoseSearchInterruptMode TPSGetMMInterruptMode() const;
     UFUNCTION(BlueprintPure, Category="TPS|GASP", meta=(BlueprintThreadSafe)) EOffsetRootBoneMode TPSGetOffsetRootRotationMode() const;
+    UFUNCTION(BlueprintPure, Category="TPS|GASP", meta=(BlueprintThreadSafe)) double TPSGetOffsetRootRotationHalfLife() const;
     UFUNCTION(BlueprintPure, Category="TPS|GASP", meta=(BlueprintThreadSafe)) EOffsetRootBoneMode TPSGetOffsetRootTranslationMode() const;
     UFUNCTION(BlueprintPure, Category="TPS|GASP", meta=(BlueprintThreadSafe)) double TPSGetOffsetRootTranslationHalfLife() const;
     UFUNCTION(BlueprintPure, Category="TPS|GASP", meta=(BlueprintThreadSafe)) double TPSGetOffsetRootTranslationRadius() const { return OffsetRootTranslationRadius; }

@@ -1,0 +1,458 @@
+#include "PADO/Inventory/PDInventoryCommandComponent.h"
+
+#include "CollisionQueryParams.h"
+#include "Engine/World.h"
+#include "GameFramework/Controller.h"
+#include "GameFramework/Pawn.h"
+#include "GameFramework/PlayerController.h"
+#include "Net/UnrealNetwork.h"
+#include "PADO/Character/PDCharacterBase.h"
+#include "PADO/Character/PDPlayerState.h"
+#include "PADO/Interaction/Component/PDInteractionComponent.h"
+#include "PADO/Inventory/Loot/PDLootContainerComponent.h"
+#include "PADO/Inventory/PDInventoryComponent.h"
+#include "PADO/Inventory/Stash/PDStashAccessComponent.h"
+#include "TimerManager.h"
+#include "PADO/Item/Catalog/PDItemCatalog.h"
+#include "PADO/Item/Component/PDHeldItemComponent.h"
+#include "PADO/Item/PDWorldItemActor.h"
+
+UPDInventoryCommandComponent::UPDInventoryCommandComponent()
+{
+	PrimaryComponentTick.bCanEverTick = false;
+	SetIsReplicatedByDefault(true);
+}
+
+UPDInventoryCommandComponent* UPDInventoryCommandComponent::FindForPawn(const APawn* Pawn)
+{
+	const AController* Controller = Pawn ? Pawn->GetController() : nullptr;
+	return Controller ? Controller->FindComponentByClass<UPDInventoryCommandComponent>() : nullptr;
+}
+
+int32 UPDInventoryCommandComponent::SubmitCommand(const FPDInventoryCommand& Command)
+{
+	const int32 RequestId = ++LastRequestId;
+	const AActor* Owner = GetOwner();
+	if (Owner && Owner->HasAuthority())
+	{
+		HandleCommand(RequestId, Command);
+	}
+	else
+	{
+		ServerSubmitCommand(RequestId, Command);
+	}
+	return RequestId;
+}
+
+UPDInventoryComponent* UPDInventoryCommandComponent::GetTargetInventory() const
+{
+	const AController* Controller = Cast<AController>(GetOwner());
+	const APDPlayerState* PlayerState = Controller ? Controller->GetPlayerState<APDPlayerState>() : nullptr;
+	return PlayerState ? PlayerState->GetInventoryComponent() : nullptr;
+}
+
+void UPDInventoryCommandComponent::ServerSubmitCommand_Implementation(
+	int32 RequestId,
+	const FPDInventoryCommand& Command)
+{
+	HandleCommand(RequestId, Command);
+}
+
+void UPDInventoryCommandComponent::ClientCommandCompleted_Implementation(
+	const FPDInventoryCommandResult& Result)
+{
+	OnCommandCompleted.Broadcast(Result);
+}
+
+void UPDInventoryCommandComponent::SelectEquipmentSlot(int32 EquipmentSlot)
+{
+	const AActor* Owner = GetOwner();
+	if (Owner && Owner->HasAuthority())
+	{
+		ServerSelectEquipmentSlot_Implementation(EquipmentSlot);
+	}
+	else
+	{
+		ServerSelectEquipmentSlot(EquipmentSlot);
+	}
+}
+
+void UPDInventoryCommandComponent::ServerSelectEquipmentSlot_Implementation(int32 EquipmentSlot)
+{
+	if (UPDInventoryComponent* Inventory = GetTargetInventory())
+	{
+		Inventory->ServerSelectEquipmentSlot(EquipmentSlot);
+	}
+}
+
+void UPDInventoryCommandComponent::SelectQuickslot(int32 Quickslot)
+{
+	const AActor* Owner = GetOwner();
+	if (Owner && Owner->HasAuthority())
+	{
+		ServerSelectQuickslot_Implementation(Quickslot);
+	}
+	else
+	{
+		ServerSelectQuickslot(Quickslot);
+	}
+}
+
+void UPDInventoryCommandComponent::ServerSelectQuickslot_Implementation(int32 Quickslot)
+{
+	if (UPDInventoryComponent* Inventory = GetTargetInventory())
+	{
+		Inventory->ServerSelectQuickslot(Quickslot);
+	}
+}
+
+void UPDInventoryCommandComponent::NotifyInventoryOpened()
+{
+	const AActor* Owner = GetOwner();
+	if (Owner && Owner->HasAuthority())
+	{
+		ServerNotifyInventoryOpened_Implementation();
+	}
+	else
+	{
+		ServerNotifyInventoryOpened();
+	}
+}
+
+void UPDInventoryCommandComponent::ServerNotifyInventoryOpened_Implementation()
+{
+	const AController* Controller = Cast<AController>(GetOwner());
+	if (APDCharacterBase* Body = Controller ? Cast<APDCharacterBase>(Controller->GetPawn()) : nullptr)
+	{
+		Body->CancelTimedActions();
+	}
+}
+
+void UPDInventoryCommandComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+
+	// 무엇을 열었는지는 그 플레이어만 알면 된다.
+	DOREPLIFETIME_CONDITION(UPDInventoryCommandComponent, OpenedContainer, COND_OwnerOnly);
+	DOREPLIFETIME_CONDITION(UPDInventoryCommandComponent, OpenedStashAccess, COND_OwnerOnly);
+}
+
+void UPDInventoryCommandComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	CloseContainerAuthority();
+	Super::EndPlay(EndPlayReason);
+}
+
+bool UPDInventoryCommandComponent::ServerOpenContainer(UPDLootContainerComponent* Container)
+{
+	const AActor* Owner = GetOwner();
+	APDCharacterBase* Body = GetBody();
+	APlayerState* Viewer = GetViewer();
+	if (!Owner || !Owner->HasAuthority() || !Container || !Body || !Viewer || !CanAccessContainer(*Container))
+	{
+		return false;
+	}
+
+	if (OpenedContainer != Container)
+	{
+		CloseContainerAuthority();
+	}
+
+	// 컨테이너를 여는 것은 화면을 여는 것이다. 진행 중인 시간 행동은 끝난다.
+	Body->CancelTimedActions();
+	SetOpenedContainer(Container);
+	Container->ServerBeginViewing(Viewer);
+	StartAccessCheck();
+	return true;
+}
+
+bool UPDInventoryCommandComponent::ServerOpenStash(UPDStashAccessComponent* Access)
+{
+	const AActor* Owner = GetOwner();
+	APDCharacterBase* Body = GetBody();
+	if (!Owner || !Owner->HasAuthority() || !Access || !Body || !GetTargetInventory() || !CanAccessStash(*Access))
+	{
+		return false;
+	}
+
+	if (OpenedStashAccess != Access)
+	{
+		CloseContainerAuthority();
+	}
+
+	// 창고를 여는 것도 화면을 여는 것이다. 진행 중인 시간 행동은 끝난다.
+	Body->CancelTimedActions();
+	SetOpenedStashAccess(Access);
+	StartAccessCheck();
+	return true;
+}
+
+void UPDInventoryCommandComponent::StartAccessCheck()
+{
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().SetTimer(
+			ContainerCheckTimerHandle,
+			this,
+			&UPDInventoryCommandComponent::CheckOpenedContainer,
+			0.25f,
+			true);
+	}
+}
+
+void UPDInventoryCommandComponent::CloseContainer()
+{
+	const AActor* Owner = GetOwner();
+	if (Owner && Owner->HasAuthority())
+	{
+		CloseContainerAuthority();
+	}
+	else if (OpenedContainer || OpenedStashAccess)
+	{
+		ServerCloseContainer();
+	}
+}
+
+void UPDInventoryCommandComponent::ServerCloseContainer_Implementation()
+{
+	CloseContainerAuthority();
+}
+
+void UPDInventoryCommandComponent::CloseContainerAuthority()
+{
+	const AActor* Owner = GetOwner();
+	if (!Owner || !Owner->HasAuthority())
+	{
+		return;
+	}
+
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(ContainerCheckTimerHandle);
+	}
+
+	if (OpenedContainer)
+	{
+		OpenedContainer->ServerEndViewing(GetViewer());
+		SetOpenedContainer(nullptr);
+	}
+	SetOpenedStashAccess(nullptr);
+}
+
+void UPDInventoryCommandComponent::SetOpenedContainer(UPDLootContainerComponent* Container)
+{
+	if (OpenedContainer == Container)
+	{
+		return;
+	}
+
+	OpenedContainer = Container;
+
+	// 서버에는 복제 알림이 오지 않는다. 리슨 호스트의 화면도 같은 알림을 받게 한다.
+	OnOpenedContainerChanged.Broadcast();
+}
+
+void UPDInventoryCommandComponent::SetOpenedStashAccess(UPDStashAccessComponent* Access)
+{
+	if (OpenedStashAccess == Access)
+	{
+		return;
+	}
+
+	OpenedStashAccess = Access;
+	OnOpenedContainerChanged.Broadcast();
+}
+
+void UPDInventoryCommandComponent::OnRep_OpenedContainer()
+{
+	OnOpenedContainerChanged.Broadcast();
+}
+
+void UPDInventoryCommandComponent::CheckOpenedContainer()
+{
+	const bool bContainerUsable = OpenedContainer && IsValid(OpenedContainer->GetOwner()) && CanAccessContainer(*OpenedContainer);
+	const bool bStashUsable = OpenedStashAccess && IsValid(OpenedStashAccess->GetOwner()) && CanAccessStash(*OpenedStashAccess);
+	if (!HasUsableBody() || (!bContainerUsable && !bStashUsable))
+	{
+		CloseContainerAuthority();
+	}
+}
+
+bool UPDInventoryCommandComponent::CanAccessContainer(const UPDLootContainerComponent& Container) const
+{
+	// 시체는 래그돌이 굴러간 자리를 겨눈다.
+	return CanReach(Container.GetOwner(), Container.GetAccessLocation(), OpenedContainer == &Container);
+}
+
+bool UPDInventoryCommandComponent::CanAccessStash(const UPDStashAccessComponent& Access) const
+{
+	return CanReach(Access.GetOwner(), Access.GetAccessLocation(), OpenedStashAccess == &Access);
+}
+
+bool UPDInventoryCommandComponent::CanReach(const AActor* Target, const FVector& AccessLocation, const bool bAlreadyOpen) const
+{
+	const APDCharacterBase* Body = GetBody();
+	const UPDInteractionComponent* Interaction = Body ? Body->GetInteractionComponent() : nullptr;
+	const UWorld* World = GetWorld();
+	if (!Body || !Body->IsAlive() || !IsValid(Target) || !Interaction || !World)
+	{
+		return false;
+	}
+
+	// 열 때는 상호작용 거리 안이다. 연 뒤에는 조금 물러나도 되게 여유를 둔다.
+	const float Reach = Interaction->GetInteractionReach() + (bAlreadyOpen ? ContainerAccessSlack : 0.0f);
+	if (Interaction->GetDistanceToTarget(Target) > Reach)
+	{
+		return false;
+	}
+
+	// 벽 너머의 대상은 쓸 수 없다.
+	FCollisionQueryParams SightParams(TEXT("PDContainerSight"), false, Body);
+	SightParams.AddIgnoredActor(Target);
+	return !World->LineTraceTestByChannel(
+		Body->GetPawnViewLocation(),
+		AccessLocation,
+		ECC_Visibility,
+		SightParams);
+}
+
+APDCharacterBase* UPDInventoryCommandComponent::GetBody() const
+{
+	const AController* Controller = Cast<AController>(GetOwner());
+	return Controller ? Cast<APDCharacterBase>(Controller->GetPawn()) : nullptr;
+}
+
+APlayerState* UPDInventoryCommandComponent::GetViewer() const
+{
+	const AController* Controller = Cast<AController>(GetOwner());
+	return Controller ? Controller->PlayerState.Get() : nullptr;
+}
+
+void UPDInventoryCommandComponent::NotifyPickupRejected(FGameplayTag ItemId, EPDItemContainerResult Reason)
+{
+	const AActor* Owner = GetOwner();
+	if (!Owner || !Owner->HasAuthority())
+	{
+		return;
+	}
+
+	if (IsRequesterLocal())
+	{
+		OnPickupRejected.Broadcast(ItemId, Reason);
+	}
+	else
+	{
+		ClientPickupRejected(ItemId, Reason);
+	}
+}
+
+void UPDInventoryCommandComponent::ClientPickupRejected_Implementation(
+	FGameplayTag ItemId,
+	EPDItemContainerResult Reason)
+{
+	OnPickupRejected.Broadcast(ItemId, Reason);
+}
+
+void UPDInventoryCommandComponent::HandleCommand(int32 RequestId, const FPDInventoryCommand& Command)
+{
+	FPDInventoryCommandResult Result;
+	UPDInventoryComponent* Inventory = GetTargetInventory();
+	if (!Inventory)
+	{
+		// PlayerState가 아직 연결되지 않았다. 접속 직후 짧게 생길 수 있다.
+		Result.Status = EPDInventoryCommandStatus::NotReady;
+	}
+	else if (UPDInventoryComponent::IsStashCommand(Command.Type))
+	{
+		// 창고는 창고지기로 열어 둔 동안만 주고받는다. 손을 쓴다.
+		if (OpenedStashAccess && HasUsableBody() && CanAccessStash(*OpenedStashAccess))
+		{
+			Result = Inventory->ServerExecuteStashCommand(Command);
+		}
+		else
+		{
+			Result.Status = EPDInventoryCommandStatus::NotAllowed;
+			Result.Revision = Inventory->GetRevision();
+		}
+	}
+	else if (UPDInventoryComponent::IsContainerCommand(Command.Type))
+	{
+		// 컨테이너와 주고받는 것은 이 플레이어가 지금 열어 둔 컨테이너만 된다. 손을 쓴다.
+		if (OpenedContainer && HasUsableBody() && CanAccessContainer(*OpenedContainer))
+		{
+			Result = Inventory->ServerExecuteContainerCommand(Command, *OpenedContainer);
+		}
+		else
+		{
+			Result.Status = EPDInventoryCommandStatus::NotAllowed;
+			Result.Revision = Inventory->GetRevision();
+		}
+	}
+	else if (Command.Type != EPDInventoryCommandType::Move &&
+		Command.Type != EPDInventoryCommandType::Swap &&
+		Command.Type != EPDInventoryCommandType::Merge &&
+		Command.Type != EPDInventoryCommandType::Split &&
+		Command.Type != EPDInventoryCommandType::RegisterQuickslot &&
+		Command.Type != EPDInventoryCommandType::UnregisterQuickslot &&
+		!HasUsableBody())
+	{
+		// 버리기와 장착칸 조작은 손을 쓴다. 인벤토리 안의 정리와 퀵슬롯 등록만 몸 없이 할 수 있다.
+		Result.Status = EPDInventoryCommandStatus::NotAllowed;
+		Result.Revision = Inventory->GetRevision();
+	}
+	else
+	{
+		Result = Inventory->ServerExecuteCommand(
+			Command,
+			FPDInventoryDropHandler::CreateLambda([this, Inventory](const FPDItemInstance& Item)
+			{
+				return DropInFrontOfBody(Item, Inventory);
+			}));
+	}
+	Result.RequestId = RequestId;
+
+	if (IsRequesterLocal())
+	{
+		OnCommandCompleted.Broadcast(Result);
+	}
+	else
+	{
+		ClientCommandCompleted(Result);
+	}
+}
+
+bool UPDInventoryCommandComponent::HasUsableBody() const
+{
+	const AController* Controller = Cast<AController>(GetOwner());
+	const APDCharacterBase* Body = Controller ? Cast<APDCharacterBase>(Controller->GetPawn()) : nullptr;
+	const UPDHeldItemComponent* HeldItems = Body ? Body->GetHeldItemComponent() : nullptr;
+	return HeldItems && !HeldItems->AreHandsBlocked();
+}
+
+bool UPDInventoryCommandComponent::DropInFrontOfBody(
+	const FPDItemInstance& Item,
+	const UPDInventoryComponent* Inventory) const
+{
+	const AController* Controller = Cast<AController>(GetOwner());
+	const APDCharacterBase* Body = Controller ? Cast<APDCharacterBase>(Controller->GetPawn()) : nullptr;
+	const UPDHeldItemComponent* HeldItems = Body ? Body->GetHeldItemComponent() : nullptr;
+	const UPDItemCatalog* Catalog = Inventory ? Inventory->GetCatalog() : nullptr;
+	const UPDItemDefinition* Definition = Catalog ? Catalog->FindDefinition(Item.ItemId) : nullptr;
+	if (!HeldItems || !Definition)
+	{
+		return false;
+	}
+
+	return APDWorldItemActor::SpawnFromInstance(
+		GetWorld(),
+		Inventory->GetWorldItemClass(),
+		Definition,
+		Item,
+		HeldItems->MakeDropTransform()) != nullptr;
+}
+
+bool UPDInventoryCommandComponent::IsRequesterLocal() const
+{
+	const APlayerController* PlayerController = Cast<APlayerController>(GetOwner());
+	return PlayerController && PlayerController->IsLocalController();
+}

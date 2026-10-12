@@ -1,11 +1,14 @@
 #include "PDRangedEnemyController.h"
 #include "PDRangedEnemy.h"
-#include "AI/PDTemporaryAICharacterBase.h"
+#include "PADO/Character/PDCharacterBase.h"
+#include "PADO/Character/PDHealthComponent.h"
 #include "Components/StateTreeAIComponent.h"
 #include "Perception/AIPerceptionComponent.h"
 #include "Perception/AISense.h"
 #include "Perception/AISense_Hearing.h"
 #include "Perception/AISense_Sight.h"
+#include "GameFramework/Character.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "TimerManager.h"
 
 APDRangedEnemyController::APDRangedEnemyController()
@@ -30,6 +33,8 @@ void APDRangedEnemyController::OnPossess(APawn* InPawn)
 void APDRangedEnemyController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	GetWorldTimerManager().ClearTimer(TargetRefreshTimer);
+	EndInvestigationScan();
+	EndCombatFocus();
 	Super::EndPlay(EndPlayReason);
 }
 
@@ -37,6 +42,76 @@ bool APDRangedEnemyController::IsHostile_Implementation(AActor* Candidate) const
 {
 	const APawn* CandidatePawn = Cast<APawn>(Candidate);
 	return CandidatePawn && CandidatePawn->IsPlayerControlled();
+}
+
+void APDRangedEnemyController::BeginCombatFocus()
+{
+	if (bCombatFocusActive || !IsValid(CurrentTarget)) return;
+	EndInvestigationScan();
+	ACharacter* EnemyCharacter = Cast<ACharacter>(GetPawn());
+	UCharacterMovementComponent* Movement = EnemyCharacter ? EnemyCharacter->GetCharacterMovement() : nullptr;
+	if (!Movement) return;
+
+	bPreviousOrientRotationToMovement = Movement->bOrientRotationToMovement;
+	bPreviousUseControllerDesiredRotation = Movement->bUseControllerDesiredRotation;
+	bCombatFocusActive = true;
+	if (APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(EnemyCharacter))
+	{
+		Enemy->SetCombatAiming(true);
+	}
+	Movement->bOrientRotationToMovement = false;
+	Movement->bUseControllerDesiredRotation = true;
+	SetFocus(CurrentTarget.Get());
+}
+
+void APDRangedEnemyController::BeginInvestigationScan()
+{
+	APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn());
+	if (!HasAuthority() || !IsValid(Enemy) || !Enemy->IsAlive() || bCombatFocusActive) return;
+	InvestigationScanStartTime = GetWorld()->GetTimeSeconds();
+	Enemy->SetInvestigationScan(0.0f, true);
+	GetWorldTimerManager().SetTimer(InvestigationScanTimer, this,
+		&APDRangedEnemyController::UpdateInvestigationScan, 0.05f, true);
+}
+
+void APDRangedEnemyController::EndInvestigationScan()
+{
+	GetWorldTimerManager().ClearTimer(InvestigationScanTimer);
+	if (APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn()))
+	{
+		Enemy->SetInvestigationScan(0.0f, false);
+	}
+}
+
+void APDRangedEnemyController::UpdateInvestigationScan()
+{
+	APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn());
+	if (!IsValid(Enemy) || !Enemy->IsAlive() || bCombatFocusActive)
+	{
+		EndInvestigationScan();
+		return;
+	}
+	const float ElapsedSeconds = GetWorld()->GetTimeSeconds() - InvestigationScanStartTime;
+	Enemy->SetInvestigationScan(45.0f * FMath::Sin(ElapsedSeconds), true);
+}
+
+void APDRangedEnemyController::EndCombatFocus()
+{
+	if (!bCombatFocusActive) return;
+	ClearFocus(EAIFocusPriority::Gameplay);
+	if (ACharacter* EnemyCharacter = Cast<ACharacter>(GetPawn()))
+	{
+		if (APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(EnemyCharacter))
+		{
+			Enemy->SetCombatAiming(false);
+		}
+		if (UCharacterMovementComponent* Movement = EnemyCharacter->GetCharacterMovement())
+		{
+			Movement->bOrientRotationToMovement = bPreviousOrientRotationToMovement;
+			Movement->bUseControllerDesiredRotation = bPreviousUseControllerDesiredRotation;
+		}
+	}
+	bCombatFocusActive = false;
 }
 
 void APDRangedEnemyController::SelectVisibleTarget()
@@ -51,10 +126,11 @@ void APDRangedEnemyController::SelectVisibleTarget()
 	float DownedDistance = TNumericLimits<float>::Max();
 	for (AActor* Candidate : SeenActors)
 	{
-		const APDTemporaryAICharacterBase* CandidateCharacter = Cast<APDTemporaryAICharacterBase>(Candidate);
-		if (!IsHostile(Candidate) || (CandidateCharacter && CandidateCharacter->IsDead())) continue;
+		const APDCharacterBase* CandidateCharacter = Cast<APDCharacterBase>(Candidate);
+		const UPDHealthComponent* CandidateHealth = CandidateCharacter ? CandidateCharacter->GetHealthComponent() : nullptr;
+		if (!IsHostile(Candidate) || (CandidateHealth && CandidateHealth->IsDead())) continue;
 		const float Distance = FVector::DistSquared(GetPawn()->GetActorLocation(), Candidate->GetActorLocation());
-		if (CandidateCharacter && !CandidateCharacter->IsAlive())
+		if (CandidateHealth && !CandidateHealth->IsAlive())
 		{
 			if (Distance < DownedDistance) { BestDowned = Candidate; DownedDistance = Distance; }
 		}
@@ -66,9 +142,28 @@ void APDRangedEnemyController::SelectVisibleTarget()
 	}
 
 	AActor* NewTarget = BestActive ? BestActive : BestDowned;
+	const bool bLostSightOfTarget = IsValid(CurrentTarget) && !SeenActors.Contains(CurrentTarget.Get());
+	if (NewTarget)
+	{
+		// 시야 안에서 선택한 표적의 위치만 기록한다. 시야 상실 후 위치는 갱신하지 않는다.
+		LastSeenLocation = NewTarget->GetActorLocation();
+		bHasLastSeenLocationToInvestigate = false;
+		bHasHitDirectionToInvestigate = false;
+		HitDirectionLocation = FVector::ZeroVector;
+	}
 	if (CurrentTarget != NewTarget)
 	{
+		if (bLostSightOfTarget && !NewTarget)
+		{
+			bHasLastSeenLocationToInvestigate = true;
+			NoiseRevisionAtSightLoss = NoiseRevision;
+		}
 		CurrentTarget = NewTarget;
+		if (bCombatFocusActive)
+		{
+			if (NewTarget) SetFocus(NewTarget);
+			else ClearFocus(EAIFocusPriority::Gameplay);
+		}
 		if (APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn()))
 		{
 			if (Enemy->GetAttackTarget())
@@ -88,6 +183,7 @@ void APDRangedEnemyController::OnTargetPerceptionUpdated(AActor* Actor, FAIStimu
 	{
 		InvestigateLocation = Stimulus.StimulusLocation;
 		bHasNoiseToInvestigate = true;
+		++NoiseRevision;
 		OnDecisionChanged.Broadcast();
 	}
 	SelectVisibleTarget();
@@ -95,14 +191,52 @@ void APDRangedEnemyController::OnTargetPerceptionUpdated(AActor* Actor, FAIStimu
 
 void APDRangedEnemyController::ClearInvestigateNoise()
 {
+	EndInvestigationScan();
 	bHasNoiseToInvestigate = false;
+	OnDecisionChanged.Broadcast();
+}
+
+void APDRangedEnemyController::ClearLastSeenInvestigation()
+{
+	EndInvestigationScan();
+	if (!bHasLastSeenLocationToInvestigate) return;
+	bHasLastSeenLocationToInvestigate = false;
+	// 교전 이전에 남은 소리 조사만 버려 이전 목적지로 되돌아가지 않는다.
+	if (NoiseRevision == NoiseRevisionAtSightLoss)
+	{
+		bHasNoiseToInvestigate = false;
+	}
+	OnDecisionChanged.Broadcast();
+}
+
+void APDRangedEnemyController::RecordHitDirection(AActor* Attacker)
+{
+	if (!HasAuthority() || !IsValid(GetPawn()) || !IsValid(Attacker) ||
+		!IsHostile(Attacker) || HasVisibleTarget()) return;
+	HitDirectionLocation = Attacker->GetActorLocation();
+	if (FVector::DistSquared2D(GetPawn()->GetActorLocation(), HitDirectionLocation) < 1.0f) return;
+	bHasHitDirectionToInvestigate = true;
+	OnDecisionChanged.Broadcast();
+}
+
+void APDRangedEnemyController::ClearHitDirectionInvestigation()
+{
+	if (!HasAuthority()) return;
+	EndInvestigationScan();
+	bHasHitDirectionToInvestigate = false;
+	HitDirectionLocation = FVector::ZeroVector;
 	OnDecisionChanged.Broadcast();
 }
 
 void APDRangedEnemyController::OnControlledEnemyDied(AActor* Killer)
 {
 	GetWorldTimerManager().ClearTimer(TargetRefreshTimer);
+	EndInvestigationScan();
+	EndCombatFocus();
 	CurrentTarget = nullptr;
+	bHasLastSeenLocationToInvestigate = false;
+	bHasHitDirectionToInvestigate = false;
+	bHasNoiseToInvestigate = false;
 	StopMovement();
 	StateTreeAI->StopLogic(TEXT("Enemy died"));
 }

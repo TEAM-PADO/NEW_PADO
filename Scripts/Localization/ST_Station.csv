@@ -1,0 +1,62 @@
+Key,SourceString
+Station.Title,정거장
+Station.Prep.Title,출격 준비
+Station.Hint.OpenPrep,[P] 출격 준비
+Station.Member.Format,{Name}{Tags} · {State}{Exchange}
+Station.Member.HostTag,(방장)
+Station.Member.YouTag,(나)
+Station.Member.Ready,준비 완료
+Station.Member.NotReady,준비 전
+Station.Member.Leaving,나가는 중
+Station.Member.ExchangeDone," · 교환 완료"
+Station.Member.Unknown,참가자
+Station.Status.Unavailable,정거장 정보를 기다리는 중입니다.
+Station.Status.WaitingReady,준비 완료 {Ready}/{Total} · 모두 준비하면 방장이 출격을 시작할 수 있습니다.
+Station.Status.AllReady,모두 준비했습니다. 방장의 출격을 기다리는 중입니다.
+Station.Status.AllReadyHost,모두 준비했습니다. 게임을 시작할 수 있습니다.
+Station.Status.Starting,출격 준비 중입니다…
+Station.Status.Travelling,레이드로 이동 중입니다…
+Station.Status.InRaid,레이드가 진행 중입니다.
+Station.Status.Returning,정거장으로 돌아오는 중입니다…
+Station.Status.Closing,세션을 정리하는 중입니다…
+Station.Button.Ready,준비 완료
+Station.Button.Unready,준비 취소
+Station.Button.Exchange,교환 완료
+Station.Button.ExchangeDone,교환 완료됨
+Station.Button.Start,게임 시작
+Station.Button.Close,닫기
+Station.Reason.NotStation,정거장에서만 할 수 있습니다.
+Station.Reason.NotOpen,지금은 준비 상태를 바꿀 수 없습니다.
+Station.Reason.NotParticipant,정거장 참가자로 등록되지 않았습니다.
+Station.Reason.NotHost,방장만 출격을 시작할 수 있습니다.
+Station.Reason.NotAllReady,모든 참가자가 준비해야 출격할 수 있습니다.
+Station.Reason.Entering,아직 정거장에 들어오는 참가자가 있습니다.
+Station.Reason.FlowUnavailable,지금은 출격을 시작할 수 없습니다. 잠시 후 다시 시도해 주세요.
+Station.Reason.TravelFailed,출격 이동을 시작하지 못했습니다.
+Station.Reason.ProfileNotReady,저장 데이터를 불러온 뒤 준비할 수 있습니다. 메인 메뉴의 게임 시작에서 저장 데이터를 고르고 들어와 주세요.
+Station.Reason.PartyProfileNotReady,모든 참가자의 저장 데이터가 준비되어야 출격할 수 있습니다.
+Station.Reason.NoController,이 화면에서는 요청을 보낼 수 없습니다.
+Station.Reason.ExchangeNotOpen,정거장이 열려 있고 저장 데이터가 준비된 뒤에 교환 완료를 누를 수 있습니다.
+Station.Reason.HostNeedsExchange,모든 참가자가 교환 완료를 눌러야 방장이 정거장을 닫을 수 있습니다.
+Station.Reason.Leaving,이미 정거장을 나가는 중입니다.
+Station.Reason.LeaveNotOpen,정거장이 열려 있고 저장 데이터가 준비된 뒤에 나갈 수 있습니다.
+Station.Reason.Syncing,참가자 정보를 맞추는 중입니다. 잠시 후 다시 시도해 주세요.
+Station.Reason.BaseUnavailable,개인 거점으로 돌아갈 수 없습니다. 거점 맵 설정을 확인해 주세요.
+Station.Reason.SessionBusy,다른 세션 작업이 진행 중입니다. 잠시 후 다시 시도해 주세요.
+Station.Reason.ExitSaveFailed,나가기 전 저장을 마치지 못했습니다. 정거장 나가기를 다시 눌러 주세요.
+Station.Reason.Unknown,요청을 처리하지 못했습니다.
+Raid.Loading.Title,레이드 준비 중
+Raid.Loading.Waiting,다른 참가자를 기다리는 중입니다.
+Raid.Loading.Hint,모든 참가자가 도착하면 레이드가 시작됩니다.
+Station.Settlement.Title,교환 완료와 세션 종료
+Station.Settlement.Open,교환 완료·종료
+Station.Settlement.Finish,세션 종료
+Station.Settlement.Hint,교환을 마친 뒤 완료를 확인해 주세요. 전원 완료 후 방장이 세션을 종료합니다. 저장은 비동기로 진행됩니다. 자동 저장 중에 종료하면 저장에 실패할 수 있습니다.
+Station.Settlement.Unavailable,레이드에서 정거장으로 돌아온 뒤 이용할 수 있습니다.
+Station.Settlement.Waiting,참가자들의 교환 완료 확인을 기다리고 있습니다.
+Station.Settlement.AllComplete,전원이 교환을 완료했습니다. 방장이 세션을 종료할 수 있습니다.
+Station.Settlement.Saving,종료 요청을 처리하고 저장 상태를 확인하는 중입니다.
+Station.Settlement.Closing,세션 종료를 진행하는 중입니다.
+Station.Settlement.Returning,개인 거점으로 돌아가는 중입니다.
+Station.Settlement.MemberDone,교환 완료
+Station.Settlement.MemberWaiting,교환 중

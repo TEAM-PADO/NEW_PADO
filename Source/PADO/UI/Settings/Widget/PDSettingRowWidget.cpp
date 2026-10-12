@@ -3,8 +3,15 @@
 #include "UI/Settings/Widget/PDSettingRowWidget.h"
 
 #include "CommonTextBlock.h"
+#include "UI/Common/PDUITheme.h"
 #include "UI/Settings/ViewModel/PDSettingItemViewModel.h"
 #include "UI/Settings/Widget/PDSettingRowFrameWidget.h"
+
+void UPDSettingRowWidget::NativePreConstruct()
+{
+	Super::NativePreConstruct();
+	UPDUITheme::Apply(this);
+}
 
 void UPDSettingRowWidget::SetItem(UPDSettingItemViewModel* InItem)
 {
@@ -35,6 +42,7 @@ void UPDSettingRowWidget::RefreshFromItem()
 
 	SetIsEnabled(Item->IsEditable());
 	SetToolTipText(Item->GetDisabledReason());
+	if (Item->IsEditable()) SetToolTipText(Item->GetDescription());
 }
 
 void UPDSettingRowWidget::HandleItemStateChanged(UPDSettingItemViewModel* ChangedItem)

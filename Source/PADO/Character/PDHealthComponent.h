@@ -1,0 +1,139 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Components/ActorComponent.h"
+#include "Engine/NetSerialization.h"
+#include "GameplayAbilitySpecHandle.h"
+#include "GameplayTagContainer.h"
+#include "PADO/Character/Enum/PDLifeState.h"
+#include "PADO/Interaction/Interface/PDInteractable.h"
+#include "PDHealthComponent.generated.h"
+
+class APDCharacterBase;
+class UAbilitySystemComponent;
+class UPDHealthAttributeSet;
+class UPDGA_Revive;
+struct FGameplayEffectSpec;
+
+/** 생명 상태와 빈사 체력 기준점을 함께 복제한다. 자연 감소는 서버 타이머가 확정한다. */
+USTRUCT()
+struct FPDLifeStateStruct
+{
+    GENERATED_BODY()
+
+    UPROPERTY() EPDLifeState State = EPDLifeState::Alive;
+    UPROPERTY() TObjectPtr<AActor> Instigator = nullptr;
+    UPROPERTY() TObjectPtr<AActor> EffectCauser = nullptr;
+    UPROPERTY() FVector_NetQuantize10 ImpactVelocity = FVector::ZeroVector;
+    UPROPERTY() float DownedHealth = 0.0f;
+    UPROPERTY() float DownedHealthServerTime = 0.0f;
+    /** 이 사람이 소생하는 동안 자연 감소만 멈춘다. 공격 피해는 계속 받는다. */
+    UPROPERTY() TObjectPtr<APDCharacterBase> Reviver = nullptr;
+};
+
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(
+    FPDLifeStateChangedSignature, EPDLifeState, PreviousState, EPDLifeState, NewState);
+
+/**
+ * 몸의 생명 상태다. 일반 체력은 ASC, 빈사 체력과 소생 대상은 이 몸이 소유한다.
+ * 빈사는 이동을 멈추고 손 행동을 차단한다. 애니메이션은 enum/태그를 읽는 ABP가 담당한다.
+ * 사망 시에만 소지품을 시체로 옮기고 래그돌을 시작한다.
+ */
+UCLASS(BlueprintType, ClassGroup = (PD), meta = (BlueprintSpawnableComponent))
+class PADO_API UPDHealthComponent : public UActorComponent, public IPDInteractable
+{
+    GENERATED_BODY()
+
+public:
+    UPDHealthComponent();
+    void InitializeWithAbilitySystem(UAbilitySystemComponent* InAbilitySystem);
+    void UninitializeFromAbilitySystem();
+
+    UFUNCTION(BlueprintPure, Category = "PD|Health")
+    EPDLifeState GetLifeState() const { return LifeState.State; }
+    UFUNCTION(BlueprintPure, Category = "PD|Health")
+    bool IsAlive() const { return LifeState.State == EPDLifeState::Alive; }
+    UFUNCTION(BlueprintPure, Category = "PD|Health")
+    bool IsDowned() const { return LifeState.State == EPDLifeState::Downed; }
+    UFUNCTION(BlueprintPure, Category = "PD|Health")
+    bool IsDead() const { return LifeState.State == EPDLifeState::Dead; }
+
+    /** 서버는 타이머 잔여 시간, 클라이언트는 복제된 기준점과 공통 시간으로 현재 값을 읽는다. */
+    UFUNCTION(BlueprintPure, Category = "PD|Health")
+    float GetDownedHealth() const;
+    UFUNCTION(BlueprintPure, Category = "PD|Health")
+    float GetMaxDownedHealth() const { return MaxDownedHealth; }
+    UFUNCTION(BlueprintPure, Category = "PD|Health")
+    bool IsBeingRevived() const { return IsDowned() && LifeState.Reviver != nullptr; }
+    UFUNCTION(BlueprintPure, Category = "PD|Health")
+    bool IsReviving() const { return ReviveTarget != nullptr; }
+    UFUNCTION(BlueprintPure, Category = "PD|Health")
+    APDCharacterBase* GetReviveTarget() const { return ReviveTarget; }
+
+    /** 관리용 즉시 소생 API. 일반 플레이는 상호작용의 4초 소생 Ability를 거친다. */
+    UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "PD|Health")
+    bool Revive();
+    UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "PD|Health")
+    bool Kill(AActor* Instigator, AActor* EffectCauser);
+
+    bool CanReviveTarget(const APDCharacterBase* Target) const;
+    bool TryStartRevive(APDCharacterBase* Target);
+    void CancelRevive();
+
+    virtual bool CanInteract_Implementation(const FPDInteractionContextStruct& Context) const override;
+    virtual bool Interact_Implementation(const FPDInteractionContextStruct& Context) override;
+
+    UPROPERTY(BlueprintAssignable, Category = "PD|Health")
+    FPDLifeStateChangedSignature OnLifeStateChanged;
+
+protected:
+    virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+    virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+    UFUNCTION() void OnRep_LifeState(const FPDLifeStateStruct& PreviousLifeState);
+
+    /** 플레이어에서 켠다. 주민 등은 체력 0에서 바로 사망한다. */
+    UPROPERTY(EditDefaultsOnly, Category = "PD|Health")
+    bool bCanBeDowned = false;
+    UPROPERTY(EditDefaultsOnly, Category = "PD|Health", meta = (ClampMin = "1.0"))
+    float MaxDownedHealth = 60.0f;
+    UPROPERTY(EditDefaultsOnly, Category = "PD|Health", meta = (ClampMin = "0.01"))
+    float DownedHealthDrainPerSecond = 2.0f;
+    UPROPERTY(EditDefaultsOnly, Category = "PD|Health", meta = (ClampMin = "1.0"))
+    float ReviveHealth = 30.0f;
+    UPROPERTY(EditDefaultsOnly, Category = "PD|Health", meta = (ClampMin = "0.05", Units = "s"))
+    float ReviveDuration = 4.0f;
+    UPROPERTY(EditDefaultsOnly, Category = "PD|Health", meta = (ClampMin = "1.0", Units = "cm"))
+    float ReviveReach = 200.0f;
+
+private:
+    friend class UPDGA_Revive;
+    bool BeginBeingRevived(APDCharacterBase* Source);
+    void EndBeingRevived(APDCharacterBase* Source);
+    void StartDownedDrain();
+    float GetServerTime() const;
+    void HandleDamaged(AActor* Instigator, AActor* EffectCauser,
+        const FGameplayEffectSpec& EffectSpec, float Damage, float OldHealth, float NewHealth);
+    void HandleDownedExpired();
+    void SetLifeState(EPDLifeState NewState, AActor* Instigator, AActor* EffectCauser);
+    void ApplyLifeState();
+    void ApplyStateTags();
+    void RemoveStateTags();
+    void TryStartRagdoll();
+    void BroadcastLifeStateChanged(EPDLifeState PreviousState);
+
+    UPROPERTY(ReplicatedUsing = OnRep_LifeState) FPDLifeStateStruct LifeState;
+    UPROPERTY(Replicated) TObjectPtr<APDCharacterBase> ReviveTarget = nullptr;
+    TWeakObjectPtr<APDCharacterBase> PendingReviveTarget;
+    FGameplayAbilitySpecHandle ReviveAbilityHandle;
+    EPDLifeState AppliedState = EPDLifeState::Alive;
+    uint8 MovementModeBeforeDowned = 1; // MOVE_Walking
+    uint8 CustomMovementModeBeforeDowned = 0;
+    TWeakObjectPtr<UAbilitySystemComponent> AbilitySystem;
+    TWeakObjectPtr<const UPDHealthAttributeSet> HealthSet;
+    FDelegateHandle DamagedHandle;
+    TWeakObjectPtr<UAbilitySystemComponent> TaggedAbilitySystem;
+    FGameplayTagContainer AppliedStateTags;
+    FTimerHandle DownedTimerHandle;
+    bool bRagdollStarted = false;
+    bool bEndingPlay = false;
+};

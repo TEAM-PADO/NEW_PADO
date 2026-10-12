@@ -36,6 +36,8 @@ public:
 	const FText& GetDisplayName() const { return DisplayName; }
 	bool IsEditable() const { return bIsEditable; }
 	const FText& GetDisabledReason() const { return DisabledReason; }
+	void SetDescription(FText Text) { Description = MoveTemp(Text); }
+	const FText& GetDescription() const { return Description; }
 
 	/** 사용자가 값을 바꿨을 때 보낸다. */
 	FPDSettingItemSignature OnEdited;
@@ -64,4 +66,5 @@ private:
 	EPDSettingsTab Tab = EPDSettingsTab::Display;
 	TFunction<bool()> EditableGetter;
 	FText ConditionDisabledReason;
+	FText Description;
 };

@@ -3,6 +3,11 @@
 #include "Components/CapsuleComponent.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "Character/PDCharacterBase.h"
+#include "Character/PDHealthComponent.h"
+#include "Item/Component/PDHeldItemComponent.h"
+#include "Item/Definition/PDItemDefinition.h"
+#include "Item/PDWorldItemActor.h"
 #include "TPSAnimationProfile.h"
 #include "TPSCharacterBase.h"
 #include "TPSCharacterMovementComponent.h"
@@ -11,6 +16,13 @@ void UTPSAnimInstance::NativeInitializeAnimation()
 {
 	Super::NativeInitializeAnimation();
 	TPSState = FTPSAnimationState();
+    LifeState = EPDLifeState::Alive;
+    bReviving = bBeingRevived = false;
+	HeldPose = EPDHeldPose::Default;
+	AimState = EPDAimState::Idle;
+	bAiming = bWantsToAim = false;
+	AimRotation = FRotator::ZeroRotator;
+	AimYaw = AimPitch = 0.0f;
 	bTPSCharacterOwner = false;
 	TPSAnimationProfile = nullptr;
 	TPSAimWeight = 0.0f;
@@ -31,6 +43,13 @@ void UTPSAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	{
 		bTPSCharacterOwner = false;
 		TPSState = FTPSAnimationState();
+        LifeState = EPDLifeState::Alive;
+        bReviving = bBeingRevived = false;
+		HeldPose = EPDHeldPose::Default;
+		AimState = EPDAimState::Idle;
+		bAiming = bWantsToAim = false;
+		AimRotation = FRotator::ZeroRotator;
+		AimYaw = AimPitch = 0.0f;
 		TPSAnimationProfile = nullptr;
 		TPSAimWeight = 0.0f;
 		TPSLeftHandIKWeight = 0.0f;
@@ -77,6 +96,16 @@ void UTPSAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 		NewState.GroundNormal = Movement->CurrentFloor.HitResult.ImpactNormal;
 	}
 
+	const APDCharacterBase* PDCharacter = Cast<APDCharacterBase>(Character);
+    const UPDHealthComponent* Health = PDCharacter ? PDCharacter->GetHealthComponent() : nullptr;
+    LifeState = Health ? Health->GetLifeState() : EPDLifeState::Alive;
+    bReviving = Health && Health->IsReviving();
+    bBeingRevived = Health && Health->IsBeingRevived();
+	const UPDHeldItemComponent* HeldItems = PDCharacter ? PDCharacter->GetHeldItemComponent() : nullptr;
+	const APDWorldItemActor* HeldItem = HeldItems ? HeldItems->GetHeldItem() : nullptr;
+	const UPDItemDefinition* ItemDefinition = HeldItem ? HeldItem->GetItemDefinition() : nullptr;
+	HeldPose = IsValid(ItemDefinition) ? ItemDefinition->Presentation.HeldPose : EPDHeldPose::Default;
+
 	const ATPSCharacterBase* TPSCharacter = Cast<ATPSCharacterBase>(Character);
 	bTPSCharacterOwner = TPSCharacter != nullptr;
 	const UTPSCharacterMovementComponent* TPSMovement = Cast<UTPSCharacterMovementComponent>(Movement);
@@ -117,7 +146,7 @@ void UTPSAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	NewState.AimPitch = FMath::Clamp(RelativeAim.Pitch, -90.0, 90.0);
 
 	TPSAnimationProfile = TPSCharacter ? TPSCharacter->GetAnimationProfile() : nullptr;
-	const bool bFullBodyAction = TPSCharacter && TPSCharacter->IsFullBodyActionActive();
+	const bool bFullBodyAction = LifeState != EPDLifeState::Alive || (TPSCharacter && TPSCharacter->IsFullBodyActionActive());
 	TPSAimWeight = NewState.bAiming && !bFullBodyAction
 		? (TPSAnimationProfile ? FMath::Clamp(TPSAnimationProfile->AimWeight, 0.0f, 1.0f) : 1.0f)
 		: 0.0f;
@@ -126,6 +155,12 @@ void UTPSAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 		: 0.0f;
 
 	TPSState = NewState;
+	AimState = TPSCharacter ? TPSCharacter->GetAimState() : EPDAimState::Idle;
+	bAiming = NewState.bAiming;
+	bWantsToAim = NewState.bWantsToAim;
+	AimRotation = NewState.AimRotation;
+	AimYaw = NewState.AimYaw;
+	AimPitch = NewState.AimPitch;
 	PreviousCharacter = Character;
 	bHasPreviousState = true;
     TPSUpdatePropertiesFromCharacter();

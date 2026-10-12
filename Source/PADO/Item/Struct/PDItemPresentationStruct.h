@@ -1,0 +1,74 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "PDItemPresentationStruct.generated.h"
+
+class USkeletalMesh;
+class UStaticMesh;
+
+/** 아이템을 들고 있는 동안 AnimBP가 선택할 공용 자세 키다. */
+UENUM(BlueprintType)
+enum class EPDHeldPose : uint8
+{
+	Default,
+	OneHanded,
+	TwoHanded,
+	Heavy,
+	ThrowReady
+};
+
+/** 월드와 손에서 아이템을 표현하는 불변 데이터다. */
+USTRUCT(BlueprintType)
+struct PADO_API FPDItemPresentationStruct
+{
+	GENERATED_BODY()
+
+	/** StaticMesh와 SkeletalMesh 중 정확히 하나만 지정한다. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Presentation")
+	TObjectPtr<UStaticMesh> StaticMesh;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Presentation")
+	TObjectPtr<USkeletalMesh> SkeletalMesh;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Presentation")
+	FTransform MeshRelativeTransform = FTransform::Identity;
+
+	/** 월드에 놓을 때만 메시 회전에 추가한다. 아이템 액터의 로컬 축 기준이며,
+	 * 지면 경사를 적용하기 전에 사용한다. 손에 들 때의 변환과 Grip 정렬에는 영향을 주지 않는다. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Presentation|World")
+	FRotator WorldRotationOffset = FRotator::ZeroRotator;
+
+	/** 실제 메시 소켓을 Holder 소켓에 일치시킨다. 본 이름은 사용하지 않는다.
+	 * 비어 있거나 소켓이 없으면 메시 원점과 MeshRelativeTransform으로 붙인다. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Presentation")
+	FName GripSocketName = TEXT("Grip");
+
+	/** 비우면 Holder Component의 기본 HandSocketName을 사용한다. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Presentation")
+	FName HolderSocketNameOverride = NAME_None;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Presentation|Animation")
+	EPDHeldPose HeldPose = EPDHeldPose::Default;
+
+	/** 기존 에셋 호환용이다. 월드 아이템은 상호작용용 Query 충돌만 사용한다. */
+	UPROPERTY(
+		EditDefaultsOnly,
+		BlueprintReadOnly,
+		Category = "World",
+		meta = (DeprecatedProperty, DeprecationMessage = "World items use query-only interaction collision."))
+	FName WorldCollisionProfile = TEXT("OverlapAllDynamic");
+
+	UPROPERTY(
+		EditDefaultsOnly,
+		BlueprintReadOnly,
+		Category = "World",
+		meta = (ClampMin = "1.0", Units = "cm"))
+	float CollisionRadius = 20.0f;
+
+	/** 기존 에셋 호환용이다. 저장된 값과 관계없이 월드 아이템의 물리는 꺼진다. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "World",
+		meta = (DeprecatedProperty, DeprecationMessage = "World items are placed on the ground without physics."))
+	bool bSimulatePhysicsInWorld = false;
+
+	bool Validate(FString& OutError) const;
+};

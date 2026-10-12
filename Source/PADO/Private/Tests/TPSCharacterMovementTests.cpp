@@ -17,6 +17,7 @@ bool FTPSMovementIntentPolicyTest::RunTest(const FString& Parameters)
 	Movement->RunningSpeed = 400.f;
 	Movement->SprintingSpeed = 650.f;
 	Movement->AimingSpeed = 220.f;
+	Movement->RotationRate.Yaw = 720.f;
 
 	TestEqual(TEXT("Default locomotion uses running speed"), Movement->GetMaxSpeed(), 400.f);
 	TestTrue(TEXT("Native crouch is enabled"), Movement->GetNavAgentPropertiesRef().bCanCrouch);
@@ -29,6 +30,7 @@ bool FTPSMovementIntentPolicyTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Aim selects aim speed"), Movement->GetMaxSpeed(), 220.f);
 	TestFalse(TEXT("Aiming does not rotate toward movement"), Movement->bOrientRotationToMovement);
 	TestTrue(TEXT("Aiming uses controller desired rotation"), Movement->bUseControllerDesiredRotation);
+	TestEqual(TEXT("Aiming turns at the raised-weapon rate"), Movement->RotationRate.Yaw, 1440.0);
 
 	Movement->SetWantsToWalk(true);
 	TestEqual(TEXT("Walking while aiming never speeds the character up"), Movement->GetMaxSpeed(), 160.f);
@@ -38,6 +40,7 @@ bool FTPSMovementIntentPolicyTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Releasing aim and walk restores held sprint"), Movement->GetMaxSpeed(), 650.f);
 	TestTrue(TEXT("Free locomotion rotates toward movement"), Movement->bOrientRotationToMovement);
 	TestFalse(TEXT("Free locomotion ignores controller desired rotation"), Movement->bUseControllerDesiredRotation);
+	TestEqual(TEXT("Releasing aim restores the authored free turn rate"), Movement->RotationRate.Yaw, 720.0);
 
 	Movement->MovementMode = MOVE_Falling;
 	TestEqual(TEXT("Air control retains the selected horizontal speed limit"), Movement->GetMaxSpeed(), 650.f);
@@ -63,10 +66,13 @@ bool FTPSMovementCompressedIntentTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Server decoding enables aim"), Movement->IsAiming());
 	TestFalse(TEXT("Server decoding applies the same sprint suppression"), Movement->IsSprinting());
 	TestTrue(TEXT("Server decoding also changes the rotation policy"), Movement->bUseControllerDesiredRotation);
+	TestEqual(TEXT("Server moves use the same aiming turn rate"), Movement->RotationRate.Yaw, 1440.0);
+	Movement->UpdateFromCompressedFlags(SprintAndAim);
 
 	Movement->UpdateFromCompressedFlags(FSavedMove_Character::FLAG_Custom_1);
 	TestFalse(TEXT("An absent aim bit releases aim"), Movement->IsAimingRequested());
 	TestTrue(TEXT("The next move resumes held sprint"), Movement->IsSprinting());
+	TestEqual(TEXT("Repeated aim moves do not replace the free turn rate"), Movement->RotationRate.Yaw, 540.0);
 
 	Movement->UpdateFromCompressedFlags(FSavedMove_Character::FLAG_Custom_0);
 	TestTrue(TEXT("Custom 0 carries walk input"), Movement->IsWalkingRequested());

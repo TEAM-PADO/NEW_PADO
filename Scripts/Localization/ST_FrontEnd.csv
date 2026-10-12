@@ -1,0 +1,66 @@
+Key,SourceString
+Title.Brand,PADO
+Menu.Start,게임 시작
+Menu.Options,설정
+Menu.Quit,게임 종료
+Slots.Title,저장된 게임
+Slots.Format,슬롯 {0} · {1}
+Slots.Empty,빈 슬롯
+Slots.Saved,저장된 게임
+Slots.Unknown,확인 필요
+Slots.New,새 게임 만들기
+Slots.Create,새 게임 만들기
+Slots.Start,이 데이터로 시작
+Slots.Delete,데이터 삭제
+Slots.DeleteConfirm,슬롯 {0}의 데이터를 삭제하시겠습니까?
+Slots.DeletePending,데이터 삭제는 준비 중입니다.
+Multi.Title,멀티플레이
+Multi.Description,방을 만들거나 다른 플레이어의 방에 참가하면 정거장으로 이동합니다.
+Multi.Join,방 참가
+Room.Name,방 이름
+Room.Access,참가 방식
+Room.Public,공개
+Room.Friends,친구 공개 · 비밀번호 필요
+Room.Create,방 만들기
+Room.Password,비밀번호
+Room.PasswordHint,영문 대소문자와 숫자 4~16자 · 대소문자를 구분합니다.
+Session.Empty,표시할 게임이 없습니다. 새로고침으로 참가 가능한 게임을 확인해 주세요.
+Session.Format,{0} · {1} / {2}
+Session.ProtectedFormat,{0} · {1} / {2} · 비밀번호 필요
+Session.Join,참가
+Button.Refresh,새로고침
+Button.Back,뒤로
+Button.Cancel,취소
+Button.Close,닫기
+Status.FriendsPending,친구 전용과 비밀번호 기능은 구현 예정입니다.
+Status.BackendUnavailable,저장 데이터·세션 기능 연결을 준비 중입니다.
+Status.Working,처리 중입니다. 잠시 기다려 주세요.
+Status.InvalidData,데이터를 확인할 수 없습니다. 다시 시도해 주세요.
+Status.Timeout,응답이 지연되고 있습니다. 처리 상태를 확인한 뒤 다시 시도해 주세요.
+Status.InputRequired,필요한 값을 입력해 주세요.
+Status.SlotOccupied,이미 데이터가 있는 슬롯입니다. 이 데이터로 시작하거나 빈 슬롯을 선택해 주세요.
+Status.ProfileBusy,저장 작업이 진행 중입니다. 잠시 후 다시 시도해 주세요.
+Status.ProfileInvalid,저장 데이터를 읽을 수 없습니다. 손상되었거나 다른 버전의 데이터입니다.
+Status.ProfileLoadFailed,데이터를 불러오지 못했습니다. 다시 시도해 주세요.
+Status.ProfileCreateFailed,새 데이터를 만들지 못했습니다. 다시 시도해 주세요.
+Status.ProfileSaveFailed,데이터를 저장하지 못했습니다. 같은 슬롯을 다시 눌러 저장을 다시 시도해 주세요.
+Status.ProfileSaving,새 데이터를 저장하는 중입니다.
+Status.ProfileLoading,데이터를 불러오는 중입니다.
+Status.EnteringBase,거점으로 이동합니다.
+Status.BaseUnavailable,거점 맵 설정을 찾을 수 없습니다.
+Status.SessionBusy,다른 세션 작업이 진행 중입니다. 완료 후 다시 시도해 주세요.
+Status.SessionFailed,세션 작업에 실패했습니다. 연결 상태를 확인한 뒤 다시 시도해 주세요.
+Status.SessionUnavailable,온라인 세션을 사용할 수 없습니다. Steam 실행 및 연결 상태를 확인해 주세요.
+Status.SessionExpired,선택한 게임을 찾을 수 없습니다. 목록을 새로고침해 주세요.
+Status.SessionFull,방의 정원이 가득 찼습니다.
+Status.JoinClosed,이미 게임이 시작되어 새로 참가할 수 없습니다.
+Status.PasswordFormat,비밀번호는 영문 대소문자와 숫자로 4~16자를 입력해 주세요. 대소문자를 구분합니다.
+Status.PasswordIncorrect,비밀번호가 올바르지 않습니다. 목록에서 게임을 다시 선택해 주세요.
+Status.PasswordRetry,비밀번호 입력 시도가 너무 많습니다. 잠시 후 다시 시도해 주세요.
+Status.PasswordRetryWait,비밀번호를 여러 번 틀렸습니다. {0}초 후 다시 시도해 주세요.
+Status.PasswordRetryReady,다시 시도할 수 있습니다.
+Status.PasswordRequired,이 방은 비밀번호가 필요합니다.
+Status.SearchComplete,참가 가능한 게임 목록을 갱신했습니다.
+Status.SearchFailed,게임 목록을 조회하지 못했습니다. Steam 연결 상태를 확인해 주세요.
+Status.Traveling,정거장으로 이동 중입니다.
+Status.Connected,정거장에 연결되었습니다.

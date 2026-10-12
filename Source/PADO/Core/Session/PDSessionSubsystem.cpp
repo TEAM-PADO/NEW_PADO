@@ -2,6 +2,9 @@
 
 #include "PADO.h"
 #include "Core/Session/PDSessionAccess.h"
+#include "Core/Profile/PDProfileSubsystem.h"
+#include "Core/Profile/PDSessionProfileSubsystem.h"
+#include "Engine/GameInstance.h"
 #include "Engine/LocalPlayer.h"
 #include "Hash/Blake3.h"
 #include "Misc/Base64.h"
@@ -267,6 +270,38 @@ bool UPDSessionSubsystem::VerifyActiveSessionPassword(const FString& Password) c
 		&& ActivePasswordVerifier == CreatePasswordVerifier(Password, ActivePasswordSalt);
 }
 
+bool UPDSessionSubsystem::ValidateActiveSessionPassword(const FString& SteamId, const FString& Password, FString& OutError)
+{
+	OutError.Reset();
+	if (SteamId.IsEmpty())
+	{
+		OutError = TEXT("A valid Steam identity is required to join this room.");
+		return false;
+	}
+	const FDateTime Now = FDateTime::UtcNow();
+	const FPasswordAttemptState* Existing = PasswordAttemptsBySteamId.Find(SteamId);
+	if (Existing && Existing->RetryAllowedAt > Now)
+	{
+		OutError = PDSessionAccess::PasswordCooldownError;
+		return false;
+	}
+	if (!VerifyActiveSessionPassword(Password))
+	{
+		FPasswordAttemptState& Attempt = PasswordAttemptsBySteamId.FindOrAdd(SteamId);
+		constexpr int32 MaxFailures = 5;
+		constexpr double RetryDelaySeconds = 60.0;
+		if (++Attempt.FailureCount >= MaxFailures)
+		{
+			Attempt.FailureCount = 0;
+			Attempt.RetryAllowedAt = Now + FTimespan::FromSeconds(RetryDelaySeconds);
+		}
+		OutError = PDSessionAccess::IncorrectPasswordError;
+		return false;
+	}
+	PasswordAttemptsBySteamId.Remove(SteamId);
+	return true;
+}
+
 void UPDSessionSubsystem::BeginCreate(const FPDSessionSettings& Settings)
 {
 	ClearActiveSessionAccess();
@@ -384,6 +419,19 @@ void UPDSessionSubsystem::ConfigurePendingSessionAccess(const FPDSessionSettings
 
 void UPDSessionSubsystem::ClearActiveSessionAccess()
 {
+	/** 개인 프로필의 세션 바인딩과 서버 캐시는 OSS 세션 수명에서만 초기화합니다. */
+	if (UGameInstance* Instance = GetGameInstance())
+	{
+		if (UPDProfileSubsystem* Profile = Instance->GetSubsystem<UPDProfileSubsystem>())
+		{
+			Profile->ReleaseSessionBinding();
+		}
+		if (UPDSessionProfileSubsystem* Profiles = Instance->GetSubsystem<UPDSessionProfileSubsystem>())
+		{
+			Profiles->ResetSession();
+		}
+	}
+	PasswordAttemptsBySteamId.Reset();
 	bActiveSessionPasswordProtected = false;
 	ActivePasswordSalt.Reset();
 	ActivePasswordVerifier.Reset();

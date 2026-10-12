@@ -27,6 +27,10 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "TPS|Movement", meta = (ClampMin = "0", Units = "cm/s"))
 	float AimingSpeed = 250.f;
 
+	/** Shouldered and aiming share this turn rate; free locomotion retains RotationRate.Yaw. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "TPS|Movement", meta = (ClampMin = "0", Units = "deg/s"))
+	float AimingRotationRate = 1440.f;
+
 	UFUNCTION(BlueprintCallable, Category = "TPS|Movement")
 	void SetWantsToWalk(bool bNewWantsToWalk);
 
@@ -52,6 +56,17 @@ public:
 	UFUNCTION(BlueprintPure, Category = "TPS|Movement")
 	bool IsAiming() const { return bWantsToAim; }
 
+	/**
+	 * Speed effects applied by others, such as slow or haste, as a multiplier on every
+	 * intent speed. 1 means unchanged. The server drives it through replicated state,
+	 * so it is not part of the predicted move data.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "TPS|Movement")
+	void SetExternalSpeedScale(float NewScale);
+
+	UFUNCTION(BlueprintPure, Category = "TPS|Movement")
+	float GetExternalSpeedScale() const { return ExternalSpeedScale; }
+
 	virtual float GetMaxSpeed() const override;
 	virtual FNetworkPredictionData_Client* GetPredictionData_Client() const override;
 	virtual void UpdateFromCompressedFlags(uint8 Flags) override;
@@ -71,6 +86,12 @@ private:
 	bool bWantsToWalk = false;
 	bool bWantsToSprint = false;
 	bool bWantsToAim = false;
+	bool bUsingAimRotationRate = false;
+	double NonAimingRotationRateYaw = 540.0;
+	float ExternalSpeedScale = 1.f;
+
+	/** Speed chosen by the predicted intents, before external effects. */
+	float GetIntentSpeed() const;
 
 	/** Owner predicts through saved moves; only simulated proxies receive this state. */
 	UPROPERTY(ReplicatedUsing = OnRep_MovementIntent)

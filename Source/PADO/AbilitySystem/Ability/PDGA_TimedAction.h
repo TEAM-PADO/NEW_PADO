@@ -1,0 +1,77 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "ActiveGameplayEffectHandle.h"
+#include "PADO/AbilitySystem/Ability/PDGA_ActionRuntimeBase.h"
+#include "PDGA_TimedAction.generated.h"
+
+class UPDTimedActionDefinition;
+
+/**
+ * 한 번 누르면 Definition의 시간 동안 진행하고, 끝까지 가면 결과를 내는 ServerOnly Action이다.
+ *
+ * 시작할 때, 진행 중 일정 간격으로, 완료 직전에 같은 조건(CanContinue)을 본다. 사용자가
+ * 손을 쓸 수 없거나 움직이면, 이벤트로 받은 대상이 사라지거나 거리 밖이면, 필수 Fragment의
+ * 실행 조건이 깨지면 결과 없이 끝난다. 입력을 떼거나 다시 눌러도 영향이 없다.
+ *
+ * 진행 중에는 시간 행동 GE로 `State.TimedAction`을 붙인다. 같은 태그로 다른 시간 행동의
+ * 시작을 막고, 진행 막대가 그 GE의 남은 시간을 읽는다.
+ */
+UCLASS(meta = (DisplayName = "PDGA_TimedAction"))
+class PADO_API UPDGA_TimedAction : public UPDGA_ActionRuntimeBase
+{
+	GENERATED_BODY()
+
+public:
+	UPDGA_TimedAction();
+
+protected:
+	virtual void ActivateAbility(
+		const FGameplayAbilitySpecHandle Handle,
+		const FGameplayAbilityActorInfo* ActorInfo,
+		const FGameplayAbilityActivationInfo ActivationInfo,
+		const FGameplayEventData* TriggerEventData) override;
+
+	virtual void EndAbility(
+		const FGameplayAbilitySpecHandle Handle,
+		const FGameplayAbilityActorInfo* ActorInfo,
+		const FGameplayAbilityActivationInfo ActivationInfo,
+		bool bReplicateEndAbility,
+		bool bWasCancelled) override;
+
+	/**
+	 * 완료 처리 중에는 취소를 받지 않는다. 마지막 아이템을 쓰면 손의 아이템이 사라지며
+	 * 이 Ability가 회수되는데, 그 회수가 정상 완료를 취소로 바꾸지 않게 한다.
+	 */
+	virtual bool CanBeCanceled() const override;
+
+	virtual bool TryBeginExecutionWindow() override;
+
+	/** 조건을 본 뒤에 실행을 시작하므로 활성화만으로는 시작하지 않는다. */
+	virtual bool ShouldDeferActionExecutionStart() const override { return true; }
+
+private:
+	void HandleCheckInterval();
+	void HandleDurationElapsed();
+
+	/** 지금 행동을 이어 갈 수 있는가. 시작·진행·완료가 같은 판정을 쓴다. */
+	bool CanContinue(FString& OutReason) const;
+	bool IsSourceMoving(const UPDTimedActionDefinition& Definition) const;
+
+	/** Hook의 필수 Fragment가 이 대상에서 실행 조건을 만족하는가. Hook이 없으면 true다. */
+	bool PassesRequiredFragments(
+		FGameplayTag HookTag,
+		UAbilitySystemComponent* TargetAbilitySystem,
+		AActor* TargetActor,
+		FString& OutReason) const;
+
+	void StopTimers();
+	void Interrupt(const FString& Reason);
+
+	FTimerHandle CheckTimerHandle;
+	FTimerHandle DurationTimerHandle;
+	FActiveGameplayEffectHandle TimedStateHandle;
+
+	/** 이벤트로 대상을 받고 시작했는가. 그 대상이 사라지면 자신으로 바꾸지 않고 끝낸다. */
+	bool bHasActivationTarget = false;
+};

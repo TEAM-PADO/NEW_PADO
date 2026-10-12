@@ -1,0 +1,38 @@
+Key,SourceString
+Quest.FirstRecovery.Title,첫 회수
+Quest.FirstRecovery.Description,정거장에 필요한 일반 재료를 회수해 주세요. 일반 재료 5개를 준비한 뒤 보급 담당에게 제출하면 고급탄을 받을 수 있습니다.
+Item.Material,일반 재료
+Item.AdvancedAmmo,고급탄
+Test.Mode,임시 테스트 · 진행과 물품은 저장되지 않으며 플레이를 다시 시작하면 초기화됩니다.
+Test.NPCLabel,보급 담당 · 테스트 NPC
+Test.InventoryMaterial,일반 재료 · 인벤토리 +1
+Test.WarehouseMaterial,일반 재료 · 창고 +1
+Test.InteractFormat,E · {0}
+Prompt.Key,[E]
+Prompt.Talk,대화
+Prompt.Collect,수집
+Image.Placeholder,퀘스트 관련 이미지 연결 예정
+State.Offered,수락 가능
+State.Active,진행 중
+State.Ready,제출 가능
+State.Completed,완료
+Goal.Format,{0} 회수 · {1} / {2}
+Source.Format,보유 재료 · 인벤토리 {0}개 / 창고 {1}개
+Source.Rule,제출 시 인벤토리에서 먼저 차감하고 부족한 수량은 창고에서 차감합니다.
+Goal.Once,개인별 1회 완료
+Reward.Title,퀘스트 보상
+Reward.Format,{0} × {1} · 창고 지급
+Reward.Warehouse,창고에 지급된 보상 · {0}발
+Button.Accept,퀘스트 수락
+Button.Submit,재료 제출
+Button.Completed,완료됨
+Button.Insufficient,재료 부족
+Status.Pending,퀘스트 데이터를 기다리고 있습니다.
+Status.Processing,처리 중…
+Status.Timeout,응답을 받지 못했습니다. NPC 화면을 다시 열어 상태를 확인해 주세요.
+Status.Invalid,퀘스트 상태를 다시 확인해야 합니다. NPC 화면을 다시 열어 주세요.
+Status.Updated,퀘스트 상태가 갱신되었습니다.
+Status.Failed,요청을 처리하지 못했습니다. 조건과 현재 상태를 확인해 주세요.
+Status.OutOfRange,NPC와 너무 멀리 떨어져 있습니다.
+Status.Accepted,퀘스트를 수락했습니다. 일반 재료 5개를 모아 제출해 주세요.
+Status.Completed,첫 회수 완료 · 고급탄 12발을 테스트 창고에 지급했습니다.

@@ -7,6 +7,8 @@
 #include "EdGraph/EdGraphPin.h"
 #include "EdGraphSchema_K2.h"
 #include "Engine/Blueprint.h"
+#include "Engine/SkeletalMesh.h"
+#include "Engine/SkeletalMeshSocket.h"
 #include "K2Node_BreakStruct.h"
 #include "K2Node_CallFunction.h"
 #include "K2Node_FunctionEntry.h"
@@ -508,5 +510,34 @@ bool UTPSPortBlueprintLibrary::BuildCharacterAdapter(UBlueprint* CharacterBluepr
         return false;
     }
     UE_LOG(LogTPSPortEditor, Display, TEXT("Built and compiled animation adapter in %s; asset has not been saved."), *CharacterBlueprint->GetPathName());
+    return true;
+}
+
+bool UTPSPortBlueprintLibrary::AddSkeletalMeshSocket(USkeletalMesh* Mesh, FName SocketName, FName BoneName,
+    FVector RelativeLocation, FRotator RelativeRotation, FString& OutError)
+{
+    if (!Mesh || SocketName.IsNone() || BoneName.IsNone())
+    {
+        OutError = TEXT("Mesh, socket name and bone name are required.");
+        return false;
+    }
+    if (Mesh->FindSocket(SocketName))
+    {
+        OutError = FString::Printf(TEXT("Socket %s already exists on %s."), *SocketName.ToString(), *Mesh->GetName());
+        return false;
+    }
+    if (Mesh->GetRefSkeleton().FindBoneIndex(BoneName) == INDEX_NONE)
+    {
+        OutError = FString::Printf(TEXT("Bone %s is not in %s."), *BoneName.ToString(), *Mesh->GetName());
+        return false;
+    }
+    Mesh->Modify();
+    USkeletalMeshSocket* Socket = NewObject<USkeletalMeshSocket>(Mesh);
+    Socket->SocketName = SocketName;
+    Socket->BoneName = BoneName;
+    Socket->RelativeLocation = RelativeLocation;
+    Socket->RelativeRotation = RelativeRotation;
+    Mesh->AddSocket(Socket, false);
+    Mesh->MarkPackageDirty();
     return true;
 }

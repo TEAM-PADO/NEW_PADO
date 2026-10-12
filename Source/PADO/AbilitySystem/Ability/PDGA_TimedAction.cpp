@@ -1,0 +1,300 @@
+#include "PADO/AbilitySystem/Ability/PDGA_TimedAction.h"
+
+#include "AbilitySystemBlueprintLibrary.h"
+#include "AbilitySystemComponent.h"
+#include "Engine/World.h"
+#include "GameFramework/Character.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
+#include "PADO/AbilitySystem/Definition/PDTimedActionDefinition.h"
+#include "PADO/AbilitySystem/Fragment/PDActionExecutionContext.h"
+#include "PADO/AbilitySystem/Fragment/PDActionFragment.h"
+#include "PADO/AbilitySystem/Tag/PDAbilityGameplayTags.h"
+#include "PADO/AbilitySystem/Targeting/PDActionTargeting.h"
+#include "TimerManager.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogPDTimedAction, Log, All);
+
+UPDGA_TimedAction::UPDGA_TimedAction()
+{
+	// 시작 조건, 진행 중 중단, 완료 정산을 모두 서버가 정한다. 되돌릴 예측이 없다.
+	NetExecutionPolicy = EGameplayAbilityNetExecutionPolicy::ServerOnly;
+
+	FGameplayTagContainer AssetTags = GetAssetTags();
+	AssetTags.AddTag(TAG_PD_Ability_Action_Timed);
+	SetAssetTags(AssetTags);
+
+	// 시간 행동은 한 번에 하나다. 다른 행동이 진행 중이면 새 행동을 시작하지 않는다.
+	ActivationBlockedTags.AddTag(TAG_PD_State_TimedAction);
+}
+
+void UPDGA_TimedAction::ActivateAbility(
+	const FGameplayAbilitySpecHandle Handle,
+	const FGameplayAbilityActorInfo* ActorInfo,
+	const FGameplayAbilityActivationInfo ActivationInfo,
+	const FGameplayEventData* TriggerEventData)
+{
+	StopTimers();
+	TimedStateHandle.Invalidate();
+	bHasActivationTarget = TriggerEventData && TriggerEventData->Target != nullptr;
+
+	Super::ActivateAbility(Handle, ActorInfo, ActivationInfo, TriggerEventData);
+	if (!IsActive() || IsFinishingAction())
+	{
+		return;
+	}
+
+	const UPDTimedActionDefinition* Definition =
+		Cast<UPDTimedActionDefinition>(GetActiveDefinition());
+	UWorld* World = GetWorld();
+	FString Reason;
+	if (!Definition || !World)
+	{
+		Interrupt(TEXT("Timed Action Definition이나 World가 없습니다."));
+		return;
+	}
+	if (!CanContinue(Reason))
+	{
+		Interrupt(Reason);
+		return;
+	}
+	if (!BeginActionExecution())
+	{
+		return;
+	}
+
+	if (UPDAbilitySystemComponent* AbilitySystem =
+		Cast<UPDAbilitySystemComponent>(GetAbilitySystemComponentFromActorInfo()))
+	{
+		TimedStateHandle = AbilitySystem->BeginTimedActionState(Definition->Duration);
+	}
+
+	FTimerManager& Timers = World->GetTimerManager();
+	Timers.SetTimer(
+		CheckTimerHandle,
+		this,
+		&UPDGA_TimedAction::HandleCheckInterval,
+		Definition->CheckInterval,
+		true);
+	Timers.SetTimer(
+		DurationTimerHandle,
+		this,
+		&UPDGA_TimedAction::HandleDurationElapsed,
+		Definition->Duration,
+		false);
+}
+
+void UPDGA_TimedAction::EndAbility(
+	const FGameplayAbilitySpecHandle Handle,
+	const FGameplayAbilityActorInfo* ActorInfo,
+	const FGameplayAbilityActivationInfo ActivationInfo,
+	bool bReplicateEndAbility,
+	bool bWasCancelled)
+{
+	StopTimers();
+	if (UPDAbilitySystemComponent* AbilitySystem = ActorInfo
+		? Cast<UPDAbilitySystemComponent>(ActorInfo->AbilitySystemComponent.Get())
+		: nullptr)
+	{
+		AbilitySystem->EndTimedActionState(TimedStateHandle);
+	}
+	TimedStateHandle.Invalidate();
+
+	Super::EndAbility(
+		Handle,
+		ActorInfo,
+		ActivationInfo,
+		bReplicateEndAbility,
+		bWasCancelled);
+}
+
+bool UPDGA_TimedAction::CanBeCanceled() const
+{
+	return !IsFinishingAction() && Super::CanBeCanceled();
+}
+
+bool UPDGA_TimedAction::TryBeginExecutionWindow()
+{
+	return !IsFinishingAction();
+}
+
+void UPDGA_TimedAction::HandleCheckInterval()
+{
+	if (!IsActive() || IsFinishingAction())
+	{
+		return;
+	}
+
+	FString Reason;
+	if (!CanContinue(Reason))
+	{
+		Interrupt(Reason);
+	}
+}
+
+void UPDGA_TimedAction::HandleDurationElapsed()
+{
+	if (!IsActive() || IsFinishingAction())
+	{
+		return;
+	}
+
+	StopTimers();
+	FString Reason;
+	if (!CanContinue(Reason))
+	{
+		Interrupt(Reason);
+		return;
+	}
+
+	// 대상에게 결과를 준 뒤 사용자 쪽 완료(소모)를 실행한다. 마지막 아이템을 쓰는 소모가
+	// 손을 비우며 이 Ability를 회수할 수 있으므로 결과가 먼저다.
+	const UPDAbilityDefinition* Definition = GetActiveDefinition();
+	const bool bHasExecuteHook = Definition && Definition->FindActionHook(TAG_PD_ActionHook_OnExecute);
+	if (!ExecutePulse() && bHasExecuteHook)
+	{
+		Interrupt(TEXT("대상에게 결과를 주지 못했습니다."));
+		return;
+	}
+	if (!IsFinishingAction())
+	{
+		FinishAction(false, true);
+	}
+}
+
+bool UPDGA_TimedAction::CanContinue(FString& OutReason) const
+{
+	OutReason.Reset();
+	const UPDTimedActionDefinition* Definition =
+		Cast<UPDTimedActionDefinition>(GetActiveDefinition());
+	const UPDInstantActionTargeting* Targeting = Definition
+		? Cast<UPDInstantActionTargeting>(Definition->ActionTargeting)
+		: nullptr;
+	AActor* Avatar = GetAvatarActorFromActorInfo();
+	UAbilitySystemComponent* SourceAbilitySystem = GetAbilitySystemComponentFromActorInfo();
+	if (!Definition || !Targeting || !Avatar || !SourceAbilitySystem)
+	{
+		OutReason = TEXT("Definition, Targeting, Avatar 중 하나가 없습니다.");
+		return false;
+	}
+
+	if (SourceAbilitySystem->HasMatchingGameplayTag(TAG_PD_State_HandsBlocked))
+	{
+		OutReason = TEXT("손을 쓸 수 없는 상태입니다.");
+		return false;
+	}
+
+	if (IsSourceMoving(*Definition))
+	{
+		OutReason = TEXT("사용자가 움직였습니다.");
+		return false;
+	}
+
+	const FPDActionTargetingContext TargetingContext = BuildTargetingContext();
+	if (bHasActivationTarget &&
+		(!IsValid(TargetingContext.ActivationTarget) ||
+			!Targeting->IsActivationTargetInRange(*Avatar, *TargetingContext.ActivationTarget)))
+	{
+		OutReason = TEXT("대상이 없거나 거리 밖입니다.");
+		return false;
+	}
+
+	FPDActionTargetingResult Result;
+	Targeting->GatherTargets(TargetingContext, Result);
+	if (Result.Targets.IsEmpty())
+	{
+		OutReason = TEXT("대상이 없습니다.");
+		return false;
+	}
+
+	for (const FPDActionTarget& Target : Result.Targets)
+	{
+		if (!PassesRequiredFragments(
+			TAG_PD_ActionHook_OnExecute,
+			UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(Target.Actor),
+			Target.Actor,
+			OutReason))
+		{
+			return false;
+		}
+	}
+
+	return PassesRequiredFragments(
+		TAG_PD_ActionHook_OnComplete,
+		SourceAbilitySystem,
+		Avatar,
+		OutReason);
+}
+
+bool UPDGA_TimedAction::IsSourceMoving(const UPDTimedActionDefinition& Definition) const
+{
+	const AActor* Avatar = GetAvatarActorFromActorInfo();
+	const ACharacter* Character = Cast<ACharacter>(Avatar);
+	const UCharacterMovementComponent* Movement = Character
+		? Character->GetCharacterMovement()
+		: nullptr;
+	if (Movement)
+	{
+		return Movement->IsFalling() ||
+			Movement->Velocity.Size2D() > Definition.InterruptMoveSpeed;
+	}
+	return Avatar && Avatar->GetVelocity().Size2D() > Definition.InterruptMoveSpeed;
+}
+
+bool UPDGA_TimedAction::PassesRequiredFragments(
+	FGameplayTag HookTag,
+	UAbilitySystemComponent* TargetAbilitySystem,
+	AActor* TargetActor,
+	FString& OutReason) const
+{
+	const UPDAbilityDefinition* Definition = GetActiveDefinition();
+	const FPDActionHookStruct* Hook = Definition ? Definition->FindActionHook(HookTag) : nullptr;
+	if (!Hook)
+	{
+		return true;
+	}
+
+	const FPDActionExecutionContext Context =
+		MakeHookContext(TargetAbilitySystem, TargetActor, nullptr, nullptr);
+	for (const UPDActionFragment* Fragment : Hook->Fragments)
+	{
+		if (!IsValid(Fragment) || !Fragment->bRequired || !Context.AllowsFragment(*Fragment))
+		{
+			continue;
+		}
+
+		FString FragmentError;
+		if (!Fragment->CanExecute(Context, FragmentError))
+		{
+			OutReason = FString::Printf(
+				TEXT("'%s'의 조건이 맞지 않습니다: %s"),
+				*GetNameSafe(Fragment),
+				*FragmentError);
+			return false;
+		}
+	}
+
+	return true;
+}
+
+void UPDGA_TimedAction::StopTimers()
+{
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(CheckTimerHandle);
+		World->GetTimerManager().ClearTimer(DurationTimerHandle);
+	}
+	CheckTimerHandle.Invalidate();
+	DurationTimerHandle.Invalidate();
+}
+
+void UPDGA_TimedAction::Interrupt(const FString& Reason)
+{
+	UE_LOG(
+		LogPDTimedAction,
+		Log,
+		TEXT("'%s'의 시간 행동을 끝냅니다: %s"),
+		*GetNameSafe(GetAvatarActorFromActorInfo()),
+		*Reason);
+	FinishAction(true, false);
+}

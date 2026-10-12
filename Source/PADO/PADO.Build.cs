@@ -25,6 +25,9 @@ public class PADO : ModuleRules
 
 			// AI
 			"AIModule", "GameplayAbilities", "GameplayTags", "GameplayTasks", "StateTreeModule", "GameplayStateTreeModule",
+
+			// Player / Item: 발 기록의 표면 재질, 트레이서 Cue
+			"PhysicsCore", "Niagara",
 		});
 
 

@@ -1,0 +1,541 @@
+#include "PADO/Character/PDHealthComponent.h"
+
+#include "AbilitySystemComponent.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Engine/World.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/GameplayMessageSubsystem.h"
+#include "Net/UnrealNetwork.h"
+#include "PADO/AbilitySystem/Attribute/PDHealthAttributeSet.h"
+#include "PADO/AbilitySystem/Tag/PDAbilityGameplayTags.h"
+#include "PADO/Character/PDCharacterBase.h"
+#include "PADO/Character/PDPlayerController.h"
+#include "PADO/AbilitySystem/Ability/PDGA_Revive.h"
+#include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
+#include "GameFramework/GameStateBase.h"
+#include "TPSCharacterBase.h"
+#include "PADO/Character/Struct/PDLifeStateChangedMessage.h"
+#include "PADO/Character/Tag/PDCharacterGameplayTags.h"
+#include "TimerManager.h"
+
+namespace PDHealth
+{
+	/** 엔진 기본 충돌 프로필 중 래그돌용이다. */
+	const FName RagdollCollisionProfile(TEXT("Ragdoll"));
+}
+
+UPDHealthComponent::UPDHealthComponent()
+{
+	PrimaryComponentTick.bCanEverTick = false;
+	SetIsReplicatedByDefault(true);
+}
+
+void UPDHealthComponent::InitializeWithAbilitySystem(UAbilitySystemComponent* InAbilitySystem)
+{
+	if (AbilitySystem.Get() == InAbilitySystem)
+	{
+		return;
+	}
+
+	UninitializeFromAbilitySystem();
+	if (!InAbilitySystem)
+	{
+		return;
+	}
+
+	AbilitySystem = InAbilitySystem;
+
+	// 체력이 없는 ASC면 이 몸은 다치지 않는다. 체력을 쓰지 않는 캐릭터다.
+	if (const UPDHealthAttributeSet* Set = InAbilitySystem->GetSet<UPDHealthAttributeSet>())
+	{
+		HealthSet = Set;
+		DamagedHandle = Set->OnDamaged.AddUObject(this, &UPDHealthComponent::HandleDamaged);
+	}
+
+	// 클라이언트에서는 생명 상태가 ASC보다 먼저 도착할 수 있다.
+	ApplyStateTags();
+    if (GetOwner()->HasAuthority() && !ReviveAbilityHandle.IsValid())
+    {
+        ReviveAbilityHandle = InAbilitySystem->GiveAbility(
+            FGameplayAbilitySpec(UPDGA_Revive::StaticClass(), 1));
+    }
+}
+
+void UPDHealthComponent::UninitializeFromAbilitySystem()
+{
+    if (IsValid(LifeState.Reviver))
+    {
+        LifeState.Reviver->GetHealthComponent()->CancelRevive();
+    }
+    CancelRevive();
+    if (UAbilitySystemComponent* ASC = AbilitySystem.Get(); ASC && ReviveAbilityHandle.IsValid())
+    {
+        if (GetOwner()->HasAuthority()) ASC->ClearAbility(ReviveAbilityHandle);
+    }
+    ReviveAbilityHandle = FGameplayAbilitySpecHandle();
+
+	if (const UPDHealthAttributeSet* Set = HealthSet.Get())
+	{
+		Set->OnDamaged.Remove(DamagedHandle);
+	}
+
+	DamagedHandle.Reset();
+	HealthSet.Reset();
+	RemoveStateTags();
+	AbilitySystem.Reset();
+}
+
+bool UPDHealthComponent::Revive()
+{
+	const AActor* Owner = GetOwner();
+	UAbilitySystemComponent* CurrentAbilitySystem = AbilitySystem.Get();
+	const UPDHealthAttributeSet* Set = HealthSet.Get();
+	if (!Owner || !Owner->HasAuthority() || LifeState.State != EPDLifeState::Downed ||
+		!CurrentAbilitySystem || !Set)
+	{
+		return false;
+	}
+
+	CurrentAbilitySystem->SetNumericAttributeBase(
+		UPDHealthAttributeSet::GetHealthAttribute(),
+		FMath::Min(Set->GetMaxHealth(), ReviveHealth));
+	SetLifeState(EPDLifeState::Alive, nullptr, nullptr);
+	return true;
+}
+
+bool UPDHealthComponent::Kill(AActor* Instigator, AActor* EffectCauser)
+{
+	const AActor* Owner = GetOwner();
+	if (!Owner || !Owner->HasAuthority() || LifeState.State == EPDLifeState::Dead)
+	{
+		return false;
+	}
+
+	// 체력 표시가 살아 있는 값으로 남지 않게 한다. 피해 경로를 거치지 않으므로 다시 불리지 않는다.
+	if (UAbilitySystemComponent* CurrentAbilitySystem = AbilitySystem.Get();
+		CurrentAbilitySystem && HealthSet.IsValid())
+	{
+		CurrentAbilitySystem->SetNumericAttributeBase(
+			UPDHealthAttributeSet::GetHealthAttribute(),
+			0.0f);
+	}
+
+	SetLifeState(EPDLifeState::Dead, Instigator, EffectCauser);
+	return true;
+}
+
+void UPDHealthComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+    bEndingPlay = true;
+    if (IsValid(LifeState.Reviver))
+    {
+        LifeState.Reviver->GetHealthComponent()->CancelRevive();
+    }
+
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(DownedTimerHandle);
+	}
+
+	// ASC는 몸보다 오래 살 수 있다. 이 몸이 붙인 상태 태그를 떼야 다음 몸이 살아 있는 상태로 시작한다.
+	UninitializeFromAbilitySystem();
+
+	Super::EndPlay(EndPlayReason);
+}
+
+void UPDHealthComponent::GetLifetimeReplicatedProps(
+	TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+
+	DOREPLIFETIME(UPDHealthComponent, LifeState);
+    DOREPLIFETIME(UPDHealthComponent, ReviveTarget);
+}
+
+void UPDHealthComponent::OnRep_LifeState(const FPDLifeStateStruct& PreviousLifeState)
+{
+	ApplyLifeState();
+}
+
+void UPDHealthComponent::HandleDamaged(
+	AActor* Instigator,
+	AActor* EffectCauser,
+	const FGameplayEffectSpec& EffectSpec,
+	float Damage,
+	float OldHealth,
+	float NewHealth)
+{
+	AActor* Owner = GetOwner();
+	if (!Owner || !Owner->HasAuthority())
+	{
+		return;
+	}
+
+	if (LifeState.State == EPDLifeState::Alive && NewHealth <= 0.0f)
+	{
+		SetLifeState(
+			bCanBeDowned ? EPDLifeState::Downed : EPDLifeState::Dead,
+			Instigator,
+			EffectCauser);
+	}
+	else if (LifeState.State == EPDLifeState::Downed)
+	{
+        LifeState.DownedHealth = FMath::Max(0.0f, GetDownedHealth() - Damage);
+        LifeState.DownedHealthServerTime = GetServerTime();
+        Owner->ForceNetUpdate();
+        if (LifeState.DownedHealth <= 0.0f)
+        {
+            SetLifeState(EPDLifeState::Dead, Instigator, EffectCauser);
+        }
+        else if (!LifeState.Reviver)
+        {
+            StartDownedDrain();
+        }
+	}
+}
+
+void UPDHealthComponent::HandleDownedExpired()
+{
+	if (LifeState.State == EPDLifeState::Downed)
+	{
+		// 빈사로 만든 주체가 사망의 주체다.
+		SetLifeState(EPDLifeState::Dead, LifeState.Instigator, LifeState.EffectCauser);
+	}
+}
+
+void UPDHealthComponent::SetLifeState(
+	EPDLifeState NewState,
+	AActor* Instigator,
+	AActor* EffectCauser)
+{
+	AActor* Owner = GetOwner();
+	if (!Owner || !Owner->HasAuthority() || LifeState.State == NewState ||
+		LifeState.State == EPDLifeState::Dead)
+	{
+		return;
+	}
+
+	LifeState.State = NewState;
+	LifeState.Instigator = Instigator;
+	LifeState.EffectCauser = EffectCauser;
+
+	// 쓰러뜨린 공격이 넉백을 걸었으면 그 속도를 함께 보낸다. 넉백은 서버 이동에 다음
+	// 틱에 반영되고 사망은 이동을 끄므로, 기록하지 않으면 어느 머신의 래그돌도 받지 못한다.
+	const ACharacter* Character = Cast<ACharacter>(Owner);
+	const UCharacterMovementComponent* Movement =
+		Character ? Character->GetCharacterMovement() : nullptr;
+	LifeState.ImpactVelocity = Movement ? Movement->PendingLaunchVelocity : FVector::ZeroVector;
+	Owner->ForceNetUpdate();
+
+    GetWorld()->GetTimerManager().ClearTimer(DownedTimerHandle);
+    if (NewState == EPDLifeState::Downed)
+    {
+        LifeState.DownedHealth = MaxDownedHealth;
+        LifeState.DownedHealthServerTime = GetServerTime();
+        StartDownedDrain();
+    }
+    else
+    {
+        APDCharacterBase* PreviousReviver = LifeState.Reviver;
+        LifeState.Reviver = nullptr;
+        LifeState.DownedHealth = 0.0f;
+        if (NewState == EPDLifeState::Dead && IsValid(PreviousReviver))
+        {
+            PreviousReviver->GetHealthComponent()->CancelRevive();
+        }
+    }
+
+	ApplyLifeState();
+}
+
+void UPDHealthComponent::ApplyLifeState()
+{
+	const EPDLifeState PreviousState = AppliedState;
+	if (PreviousState == LifeState.State)
+	{
+		return;
+	}
+
+	AppliedState = LifeState.State;
+	ApplyStateTags();
+
+	APDCharacterBase* Character = Cast<APDCharacterBase>(GetOwner());
+	if (Character && PreviousState == EPDLifeState::Alive)
+	{
+		// 손으로 하던 일은 서버와 조종하는 머신이 각자 끊는다.
+		if (Character->HasAuthority() || Character->IsLocallyControlled())
+		{
+			CancelRevive();
+			Character->InterruptHandActions();
+		}
+	}
+
+    if (Character && LifeState.State == EPDLifeState::Downed)
+    {
+        Character->ConsumeMovementInputVector();
+        Character->StopJumping();
+        if (ATPSCharacterBase* Player = Cast<ATPSCharacterBase>(Character))
+        {
+            Player->SetAimState(EPDAimState::Idle);
+            Player->SetSprintIntent(false);
+            Player->SetWalkIntent(false);
+        }
+        if (UCharacterMovementComponent* Movement = Character->GetCharacterMovement())
+        {
+            if (Movement->MovementMode != MOVE_None)
+            {
+                MovementModeBeforeDowned = Movement->MovementMode;
+                CustomMovementModeBeforeDowned = Movement->CustomMovementMode;
+            }
+            Movement->StopMovementImmediately();
+            Movement->ClearAccumulatedForces();
+            Movement->DisableMovement();
+        }
+    }
+    else if (Character && PreviousState == EPDLifeState::Downed && IsAlive())
+    {
+        if (UCharacterMovementComponent* Movement = Character->GetCharacterMovement())
+        {
+            Movement->SetMovementMode(static_cast<EMovementMode>(MovementModeBeforeDowned),
+                CustomMovementModeBeforeDowned);
+        }
+    }
+    if (Character && !IsAlive())
+    {
+        if (APDPlayerController* Controller = Cast<APDPlayerController>(Character->GetController()))
+        {
+            Controller->CloseInventoryForIncapacitation();
+        }
+    }
+
+	if (Character && LifeState.State == EPDLifeState::Dead)
+	{
+		// 소지품은 서버가 정리한다. 시체에 남기고, 그 밖에 손에 든 것은 떨어뜨린다.
+		if (Character->HasAuthority())
+		{
+			Character->ReleaseBelongingsOnDeath();
+		}
+
+		TryStartRagdoll();
+	}
+
+	BroadcastLifeStateChanged(PreviousState);
+}
+
+void UPDHealthComponent::ApplyStateTags()
+{
+	FGameplayTagContainer DesiredTags;
+	if (LifeState.State == EPDLifeState::Downed)
+	{
+		DesiredTags.AddTag(TAG_PD_State_Downed);
+		DesiredTags.AddTag(TAG_PD_State_HandsBlocked);
+	}
+	else if (LifeState.State == EPDLifeState::Dead)
+	{
+		DesiredTags.AddTag(TAG_PD_State_Dead);
+		DesiredTags.AddTag(TAG_PD_State_HandsBlocked);
+	}
+
+	UAbilitySystemComponent* CurrentAbilitySystem = AbilitySystem.Get();
+	if (TaggedAbilitySystem.Get() == CurrentAbilitySystem && AppliedStateTags == DesiredTags)
+	{
+		return;
+	}
+
+	RemoveStateTags();
+	if (!CurrentAbilitySystem || DesiredTags.IsEmpty())
+	{
+		return;
+	}
+
+	CurrentAbilitySystem->AddLooseGameplayTags(DesiredTags);
+	TaggedAbilitySystem = CurrentAbilitySystem;
+	AppliedStateTags = DesiredTags;
+}
+
+void UPDHealthComponent::RemoveStateTags()
+{
+	if (UAbilitySystemComponent* CurrentAbilitySystem = TaggedAbilitySystem.Get())
+	{
+		CurrentAbilitySystem->RemoveLooseGameplayTags(AppliedStateTags);
+	}
+
+	TaggedAbilitySystem.Reset();
+	AppliedStateTags.Reset();
+}
+
+void UPDHealthComponent::TryStartRagdoll()
+{
+	APDCharacterBase* Character = Cast<APDCharacterBase>(GetOwner());
+	if (bRagdollStarted || !Character || LifeState.State != EPDLifeState::Dead)
+	{
+		return;
+	}
+
+	bRagdollStarted = true;
+
+	// 쓰러지기 직전의 속도를 래그돌이 이어받는다. 쓰러뜨린 넉백이 있으면 그 속도이고,
+	// 없으면 이동 속도다.
+	FVector InheritedVelocity = LifeState.ImpactVelocity;
+	if (UCharacterMovementComponent* Movement = Character->GetCharacterMovement())
+	{
+		if (InheritedVelocity.IsZero())
+		{
+			InheritedVelocity = Movement->Velocity;
+		}
+		Movement->StopMovementImmediately();
+		Movement->DisableMovement();
+		Movement->SetComponentTickEnabled(false);
+	}
+
+	if (UCapsuleComponent* Capsule = Character->GetCapsuleComponent())
+	{
+		Capsule->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	}
+
+	// 래그돌은 연출이라 머신마다 따로 계산한다. 화면이 없는 데디케이티드 서버는 하지 않는다.
+	USkeletalMeshComponent* Mesh = Character->GetMesh();
+	if (!Mesh || IsNetMode(NM_DedicatedServer))
+	{
+		return;
+	}
+
+	Mesh->SetCollisionProfileName(PDHealth::RagdollCollisionProfile);
+	Mesh->SetAllBodiesSimulatePhysics(true);
+	Mesh->SetSimulatePhysics(true);
+	Mesh->WakeAllRigidBodies();
+	Mesh->bBlendPhysics = true;
+	Mesh->SetAllPhysicsLinearVelocity(InheritedVelocity);
+}
+
+void UPDHealthComponent::BroadcastLifeStateChanged(EPDLifeState PreviousState)
+{
+	OnLifeStateChanged.Broadcast(PreviousState, LifeState.State);
+
+	// 메시지 라우터는 GameInstance 서브시스템이라 GameInstance가 없는 World에서는 없다.
+	if (!UGameplayMessageSubsystem::HasInstance(this))
+	{
+		return;
+	}
+
+	FPDLifeStateChangedMessage Message;
+	Message.Character = Cast<APDCharacterBase>(GetOwner());
+	Message.PreviousState = PreviousState;
+	Message.NewState = LifeState.State;
+	Message.Instigator = LifeState.Instigator;
+	Message.EffectCauser = LifeState.EffectCauser;
+	UGameplayMessageSubsystem::Get(this).BroadcastMessage(
+		TAG_PD_Message_Character_LifeStateChanged,
+		Message);
+}
+
+float UPDHealthComponent::GetServerTime() const
+{
+    const UWorld* World = GetWorld();
+    if (!World) return 0.0f;
+    const AGameStateBase* State = World->GetGameState();
+    return State ? State->GetServerWorldTimeSeconds() : World->GetTimeSeconds();
+}
+
+float UPDHealthComponent::GetDownedHealth() const
+{
+    if (!IsDowned()) return 0.0f;
+    if (LifeState.Reviver) return LifeState.DownedHealth;
+    if (GetOwner()->HasAuthority())
+    {
+        const float Remaining = GetWorld()->GetTimerManager().GetTimerRemaining(DownedTimerHandle);
+        return Remaining >= 0.0f
+            ? FMath::Max(0.0f, Remaining * DownedHealthDrainPerSecond)
+            : LifeState.DownedHealth;
+    }
+    return FMath::Max(0.0f, LifeState.DownedHealth -
+        FMath::Max(0.0f, GetServerTime() - LifeState.DownedHealthServerTime) * DownedHealthDrainPerSecond);
+}
+
+void UPDHealthComponent::StartDownedDrain()
+{
+    if (!IsDowned() || LifeState.Reviver || bEndingPlay) return;
+    LifeState.DownedHealthServerTime = GetServerTime();
+    GetWorld()->GetTimerManager().SetTimer(DownedTimerHandle, this,
+        &UPDHealthComponent::HandleDownedExpired,
+        LifeState.DownedHealth / FMath::Max(0.01f, DownedHealthDrainPerSecond), false);
+    GetOwner()->ForceNetUpdate();
+}
+
+bool UPDHealthComponent::CanReviveTarget(const APDCharacterBase* Target) const
+{
+    const APDCharacterBase* Source = Cast<APDCharacterBase>(GetOwner());
+    const UPDHealthComponent* TargetHealth = Target ? Target->GetHealthComponent() : nullptr;
+    if (!Source || !IsAlive() || !IsValid(Target) || Target == Source ||
+        !Source->GetPlayerState() || !Target->GetPlayerState() ||
+        !TargetHealth || !TargetHealth->IsDowned() || TargetHealth->GetDownedHealth() <= 0.0f ||
+        FVector::DistSquared(Source->GetActorLocation(), Target->GetActorLocation()) >
+            FMath::Square(ReviveReach))
+    {
+        return false;
+    }
+    FCollisionQueryParams Params(SCENE_QUERY_STAT(PDReviveSight), false, Source);
+    Params.AddIgnoredActor(Target);
+    return !GetWorld()->LineTraceTestByChannel(Source->GetPawnViewLocation(),
+        Target->GetPawnViewLocation(), ECC_Visibility, Params);
+}
+
+bool UPDHealthComponent::TryStartRevive(APDCharacterBase* Target)
+{
+    UPDAbilitySystemComponent* ASC = Cast<UPDAbilitySystemComponent>(AbilitySystem.Get());
+    if (!GetOwner()->HasAuthority() || !ASC || !ReviveAbilityHandle.IsValid() ||
+        ASC->IsTimedActionActive() || IsReviving() || !CanReviveTarget(Target) ||
+        Target->GetHealthComponent()->IsBeingRevived())
+    {
+        return false;
+    }
+    PendingReviveTarget = Target;
+    const bool bStarted = ASC->TryActivateAbility(ReviveAbilityHandle);
+    PendingReviveTarget.Reset();
+    return bStarted && IsReviving();
+}
+
+void UPDHealthComponent::CancelRevive()
+{
+    if (UAbilitySystemComponent* ASC = AbilitySystem.Get();
+        ASC && GetOwner()->HasAuthority() && ReviveAbilityHandle.IsValid())
+    {
+        ASC->CancelAbilityHandle(ReviveAbilityHandle);
+    }
+}
+
+bool UPDHealthComponent::BeginBeingRevived(APDCharacterBase* Source)
+{
+    if (!GetOwner()->HasAuthority() || !IsDowned() || LifeState.Reviver ||
+        !IsValid(Source) || GetDownedHealth() <= 0.0f) return false;
+    LifeState.DownedHealth = GetDownedHealth();
+    GetWorld()->GetTimerManager().ClearTimer(DownedTimerHandle);
+    LifeState.Reviver = Source;
+    GetOwner()->ForceNetUpdate();
+    return true;
+}
+
+void UPDHealthComponent::EndBeingRevived(APDCharacterBase* Source)
+{
+    if (LifeState.Reviver != Source) return;
+    LifeState.Reviver = nullptr;
+    StartDownedDrain();
+    GetOwner()->ForceNetUpdate();
+}
+
+bool UPDHealthComponent::CanInteract_Implementation(const FPDInteractionContextStruct& Context) const
+{
+    const UPDHealthComponent* SourceHealth = Context.Instigator
+        ? Context.Instigator->GetHealthComponent() : nullptr;
+    const UPDAbilitySystemComponent* SourceASC = Context.Instigator
+        ? Context.Instigator->GetPDAbilitySystemComponent() : nullptr;
+    return SourceHealth && SourceASC && !SourceASC->IsTimedActionActive() &&
+        !IsBeingRevived() && SourceHealth->CanReviveTarget(Cast<APDCharacterBase>(GetOwner()));
+}
+
+bool UPDHealthComponent::Interact_Implementation(const FPDInteractionContextStruct& Context)
+{
+    return Context.Instigator && Context.Instigator->GetHealthComponent()->TryStartRevive(
+        Cast<APDCharacterBase>(GetOwner()));
+}

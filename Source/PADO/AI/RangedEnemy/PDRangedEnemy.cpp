@@ -1,51 +1,101 @@
 #include "PDRangedEnemy.h"
 #include "PDAIRangedAttackAbility.h"
-#include "AbilitySystemComponent.h"
+#include "PDRangedEnemyController.h"
+#include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
+#include "PADO/AbilitySystem/Attribute/PDHealthAttributeSet.h"
+#include "PADO/Character/PDHealthComponent.h"
 #include "Abilities/GameplayAbility.h"
-#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/PlayerState.h"
+#include "Net/UnrealNetwork.h"
 
-APDRangedEnemy::APDRangedEnemy()
+APDRangedEnemy::APDRangedEnemy(const FObjectInitializer& ObjectInitializer)
+	: Super(ObjectInitializer)
 {
 	bReplicates = true;
-	OwnedAbilitySystem = CreateDefaultSubobject<UAbilitySystemComponent>(TEXT("AbilitySystem"));
-	OwnedAbilitySystem->SetIsReplicated(true);
 	AttackAbilityClass = UPDAIRangedAttackAbility::StaticClass();
+}
+
+void APDRangedEnemy::GetActorEyesViewPoint(FVector& OutLocation, FRotator& OutRotation) const
+{
+	Super::GetActorEyesViewPoint(OutLocation, OutRotation);
+	if (bInvestigationScanActive)
+	{
+		// AI Perception이 읽는 방향만 돌린다. 캐릭터 몸의 회전은 유지한다.
+		OutRotation = GetActorRotation();
+		OutRotation.Yaw += InvestigationScanYaw;
+	}
+}
+
+void APDRangedEnemy::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME(APDRangedEnemy, InvestigationScanYaw);
+}
+
+void APDRangedEnemy::SetInvestigationScan(const float InYaw, const bool bEnabled)
+{
+	if (!HasAuthority()) return;
+	bInvestigationScanActive = bEnabled;
+	InvestigationScanYaw = bEnabled ? InYaw : 0.0f;
 }
 
 void APDRangedEnemy::BeginPlay()
 {
 	Super::BeginPlay();
-	OwnedAbilitySystem->InitAbilityActorInfo(this, this);
+	if (UPDHealthComponent* Health = GetHealthComponent())
+	{
+		Health->OnLifeStateChanged.AddDynamic(this, &ThisClass::HandleLifeStateChanged);
+	}
+	if (HasAuthority())
+	{
+		if (const UPDAbilitySystemComponent* PDAbilitySystem = GetPDAbilitySystemComponent())
+		{
+			if (const UPDHealthAttributeSet* HealthSet = PDAbilitySystem->GetSet<UPDHealthAttributeSet>())
+			{
+				HealthSet->OnDamaged.AddUObject(this, &ThisClass::HandleDamaged);
+			}
+		}
+	}
 }
 
-UAbilitySystemComponent* APDRangedEnemy::GetAbilitySystemComponent() const
+void APDRangedEnemy::HandleDamaged(AActor* DamageInstigator, AActor* EffectCauser,
+	const FGameplayEffectSpec& EffectSpec, float Damage, float OldHealth, float NewHealth)
 {
-	return OwnedAbilitySystem;
+	if (!HasAuthority() || !IsAlive() || Damage <= 0.0f || NewHealth <= 0.0f) return;
+	const APlayerState* AttackerPlayerState = Cast<APlayerState>(DamageInstigator);
+	AActor* Attacker = AttackerPlayerState ? AttackerPlayerState->GetPawn() : Cast<APawn>(DamageInstigator);
+	if (!IsValid(Attacker) && IsValid(EffectCauser)) Attacker = EffectCauser->GetOwner();
+	if (APDRangedEnemyController* AIController = Cast<APDRangedEnemyController>(GetController()))
+	{
+		AIController->RecordHitDirection(Attacker);
+	}
 }
 
 void APDRangedEnemy::PossessedBy(AController* NewController)
 {
 	Super::PossessedBy(NewController);
-	OwnedAbilitySystem->InitAbilityActorInfo(this, this);
-	if (HasAuthority() && AttackAbilityClass && !OwnedAbilitySystem->FindAbilitySpecFromClass(AttackAbilityClass))
+	UPDAbilitySystemComponent* PDAbilitySystem = GetPDAbilitySystemComponent();
+	if (HasAuthority() && PDAbilitySystem && AttackAbilityClass && !PDAbilitySystem->FindAbilitySpecFromClass(AttackAbilityClass))
 	{
-		OwnedAbilitySystem->GiveAbility(FGameplayAbilitySpec(AttackAbilityClass, 1));
+		PDAbilitySystem->GiveAbility(FGameplayAbilitySpec(AttackAbilityClass, 1));
 	}
 }
 
 bool APDRangedEnemy::StartAttack(AActor* NewTarget)
 {
 	if (!HasAuthority() || !IsAlive() || !IsValid(NewTarget) || !AttackAbilityClass) return false;
+	UPDAbilitySystemComponent* PDAbilitySystem = GetPDAbilitySystemComponent();
+	if (!PDAbilitySystem) return false;
 	if (AttackTarget != NewTarget)
 	{
 		AttackTarget = NewTarget;
 		BP_AimTargetChanged(NewTarget);
 	}
-	if (const FGameplayAbilitySpec* Spec = OwnedAbilitySystem->FindAbilitySpecFromClass(AttackAbilityClass))
+	if (const FGameplayAbilitySpec* Spec = PDAbilitySystem->FindAbilitySpecFromClass(AttackAbilityClass))
 	{
 		if (Spec->IsActive()) return true; // 표적만 교체하고 진행 중인 준비는 유지한다.
 	}
-	const bool bActivated = OwnedAbilitySystem->TryActivateAbilityByClass(AttackAbilityClass);
+	const bool bActivated = PDAbilitySystem->TryActivateAbilityByClass(AttackAbilityClass);
 	if (bActivated && !bHasAnnouncedFirstEngagement)
 	{
 		bHasAnnouncedFirstEngagement = true;
@@ -62,11 +112,12 @@ bool APDRangedEnemy::StartAttack(AActor* NewTarget)
 void APDRangedEnemy::StopAttack()
 {
 	if (!HasAuthority()) return;
-	if (AttackAbilityClass)
+	UPDAbilitySystemComponent* PDAbilitySystem = GetPDAbilitySystemComponent();
+	if (AttackAbilityClass && PDAbilitySystem)
 	{
-		if (const FGameplayAbilitySpec* Spec = OwnedAbilitySystem->FindAbilitySpecFromClass(AttackAbilityClass))
+		if (const FGameplayAbilitySpec* Spec = PDAbilitySystem->FindAbilitySpecFromClass(AttackAbilityClass))
 		{
-			OwnedAbilitySystem->CancelAbilityHandle(Spec->Handle);
+			PDAbilitySystem->CancelAbilityHandle(Spec->Handle);
 		}
 	}
 	AttackTarget = nullptr;
@@ -84,10 +135,18 @@ void APDRangedEnemy::RecordDamage(AActor* DamageSource, float AppliedDamage)
 void APDRangedEnemy::NotifyProjectDeath(AActor* Killer)
 {
 	if (!HasAuthority() || bDeathProcessed) return;
-	SetTemporaryLifeState(EPDTemporaryLifeState::Dead);
+	if (IsValid(Killer)) LastDamageSource = Killer;
+	if (UPDHealthComponent* Health = GetHealthComponent())
+	{
+		Health->Kill(Killer, nullptr);
+	}
+}
+
+void APDRangedEnemy::HandleLifeStateChanged(EPDLifeState PreviousState, EPDLifeState NewState)
+{
+	if (!HasAuthority() || NewState != EPDLifeState::Dead || bDeathProcessed) return;
 	bDeathProcessed = true;
 	StopAttack();
-	GetCharacterMovement()->DisableMovement();
-	OnEnemyDied.Broadcast(IsValid(Killer) ? Killer : LastDamageSource.Get());
+	OnEnemyDied.Broadcast(LastDamageSource.Get());
 	BP_OnDied();
 }
