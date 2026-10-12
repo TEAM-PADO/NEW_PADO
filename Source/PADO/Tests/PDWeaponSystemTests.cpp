@@ -4,6 +4,10 @@
 #include "PADO/Character/PDRecoilComponent.h"
 #include "PADO/Item/Trait/PDItemRecoilTrait.h"
 #include "Misc/AutomationTest.h"
+#include "Perception/AIPerceptionSystem.h"
+#include "Perception/AISense_Hearing.h"
+#include "PADO/AbilitySystem/Fragment/PDReportNoiseFragment.h"
+#include "UObject/UnrealType.h"
 #include "NativeGameplayTags.h"
 #include <limits>
 
@@ -3302,6 +3306,187 @@ bool FPDSpreadCollisionAndRecordTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("앞 벽 너머에는 피해가 없다."), Result.Targets.Num(), 0);
 	}
 	DestroyTestWorld(World);
+	return true;
+}
+
+namespace PDNoiseTests
+{
+	/** 엔진이 실제로 받은 소음 큐를 읽는다. 청각 틱 전에 발생 횟수와 전달값을 검증한다. */
+	TArray<FAINoiseEvent>* GetNoiseEvents(UWorld& World)
+	{
+		World.CreateAISystem();
+		UAIPerceptionSystem* System = UAIPerceptionSystem::GetCurrent(World);
+		if (!System) return nullptr;
+		const FAISenseID SenseId = System->RegisterSenseClass(UAISense_Hearing::StaticClass());
+		const FArrayProperty* SensesProperty = FindFProperty<FArrayProperty>(
+			UAIPerceptionSystem::StaticClass(), TEXT("Senses"));
+		if (!SensesProperty) return nullptr;
+		const auto* Senses = SensesProperty->ContainerPtrToValuePtr<TArray<TObjectPtr<UAISense>>>(System);
+		if (!Senses->IsValidIndex(SenseId)) return nullptr;
+		UAISense_Hearing* Hearing = Cast<UAISense_Hearing>((*Senses)[SenseId].Get());
+		const FArrayProperty* EventsProperty = FindFProperty<FArrayProperty>(
+			UAISense_Hearing::StaticClass(), TEXT("NoiseEvents"));
+		return Hearing && EventsProperty
+			? EventsProperty->ContainerPtrToValuePtr<TArray<FAINoiseEvent>>(Hearing) : nullptr;
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDNoiseFragmentValidationTest,
+	"PADO.GAS.Fragment.Noise.Validation",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDNoiseFragmentValidationTest::RunTest(const FString& Parameters)
+{
+	UPDReportNoiseFragment* Noise = NewObject<UPDReportNoiseFragment>();
+	FString Error;
+	TestTrue(TEXT("기본 설정은 유효하다."), Noise->Validate(Error));
+	Noise->MaxRange = 0.0f;
+	TestTrue(TEXT("거리 0은 AI 자체의 청각 범위를 사용한다."), Noise->Validate(Error));
+	Noise->MaxRange = -1.0f;
+	TestFalse(TEXT("음수 거리는 거절한다."), Noise->Validate(Error));
+	Noise->MaxRange = std::numeric_limits<float>::infinity();
+	TestFalse(TEXT("무한대 거리는 거절한다."), Noise->Validate(Error));
+	Noise->MaxRange = 1000.0f;
+	Noise->Loudness = 0.0f;
+	TestFalse(TEXT("소음 크기는 양수여야 한다."), Noise->Validate(Error));
+	Noise->Loudness = std::numeric_limits<float>::quiet_NaN();
+	TestFalse(TEXT("NaN 크기를 거절한다."), Noise->Validate(Error));
+	Noise->Loudness = 1.0f;
+	Noise->LocationMode = EPDNoiseLocationMode::HitLocation;
+	Noise->SocketName = TEXT("Muzzle");
+	TestFalse(TEXT("명중 위치와 소켓을 동시에 사용하지 않는다."), Noise->Validate(Error));
+	Noise->SocketName = NAME_None;
+	TestTrue(TEXT("명중 위치 설정은 유효하다."), Noise->Validate(Error));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDNoiseFragmentLocationAndScopeTest,
+	"PADO.GAS.Fragment.Noise.LocationAndScope",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDNoiseFragmentLocationAndScopeTest::RunTest(const FString& Parameters)
+{
+	FWorldContext* WorldContext = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateTestWorld(WorldContext);
+	ATPSCharacterBase* Source = World ? PDCharacterTestUtils::SpawnPlayerCharacter(World, FVector(25, 50, 80)) : nullptr;
+	TArray<FAINoiseEvent>* Events = World ? PDNoiseTests::GetNoiseEvents(*World) : nullptr;
+	if (!TestNotNull(TEXT("행동한 캐릭터를 만든다."), Source) || !TestNotNull(TEXT("엔진 청각 큐가 있다."), Events))
+	{
+		PDTestWorldUtils::DestroyTestWorld(World);
+		return false;
+	}
+	UPDReportNoiseFragment* Noise = NewObject<UPDReportNoiseFragment>();
+	Noise->NoiseTag = TEXT("Test.ActionNoise");
+	Noise->Loudness = 1.25f;
+	Noise->MaxRange = 1450.0f;
+	FPDActionExecutionContext Context;
+	Context.SourceActor = Source;
+	Context.SourceAbilitySystem = Source->GetAbilitySystemComponent();
+	TestTrue(TEXT("탄창과 Ability 인스턴스가 없어도 일반 Action 문맥으로 보고한다."), Noise->Execute(Context));
+	if (TestEqual(TEXT("한 번 호출하면 이벤트 하나다."), Events->Num(), 1))
+	{
+		TestTrue(TEXT("소스 위치에서 발생한다."), Events->Last().NoiseLocation.Equals(Source->GetActorLocation()));
+		TestTrue(TEXT("발생자는 행동한 캐릭터다."), Events->Last().Instigator == Source);
+		TestEqual(TEXT("크기를 전달한다."), Events->Last().Loudness, 1.25f);
+		TestEqual(TEXT("거리를 전달한다."), Events->Last().MaxRange, 1450.0f);
+		TestEqual(TEXT("구분 태그를 전달한다."), Events->Last().Tag, FName(TEXT("Test.ActionNoise")));
+	}
+	for (const EPDActionExecutionScope Scope : { EPDActionExecutionScope::Predicting, EPDActionExecutionScope::PresentationOnly })
+	{
+		Context.ExecutionScope = Scope;
+		TestFalse(TEXT("예측·연출 실행은 소음 Fragment를 선택하지 않는다."), Context.AllowsFragment(*Noise));
+		TestFalse(TEXT("직접 호출해도 예측·연출에서 보고하지 않는다."), Noise->Execute(Context));
+	}
+	TestEqual(TEXT("예측·연출로 이벤트가 늘지 않는다."), Events->Num(), 1);
+	Context.ExecutionScope = EPDActionExecutionScope::ResultsOnly;
+
+	AActor* Tool = World->SpawnActor<AActor>();
+	if (!TestNotNull(TEXT("소음 위치를 제공할 원본 액터를 만든다."), Tool))
+	{
+		PDTestWorldUtils::DestroyTestWorld(World);
+		return false;
+	}
+	UStaticMeshComponent* Mesh = NewObject<UStaticMeshComponent>(Tool);
+	Mesh->SetMobility(EComponentMobility::Movable);
+	Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	UStaticMesh* Asset = NewObject<UStaticMesh>(Tool);
+	UStaticMeshSocket* Socket = NewObject<UStaticMeshSocket>(Asset);
+	Socket->SocketName = TEXT("Emitter");
+	Socket->RelativeLocation = FVector(20, -5, 7);
+	Asset->Sockets.Add(Socket);
+	Tool->SetRootComponent(Mesh);
+	Tool->AddInstanceComponent(Mesh);
+	Mesh->SetStaticMesh(Asset);
+	Mesh->RegisterComponent();
+	Tool->SetActorLocation(FVector(200, 300, 400));
+	Context.EffectSourceObject = Mesh;
+	Noise->LocationMode = EPDNoiseLocationMode::SourceObject;
+	Noise->SocketName = TEXT("Emitter");
+	TestTrue(TEXT("원본 컴포넌트 소유 액터의 소켓에서 보고한다."), Noise->Execute(Context));
+	if (TestEqual(TEXT("소켓 소음은 하나다."), Events->Num(), 2))
+	{
+		TestTrue(TEXT("원점 대신 소켓의 월드 위치를 사용한다."), Events->Last().NoiseLocation.Equals(FVector(220, 295, 407)));
+		TestTrue(TEXT("위치가 달라도 발생자는 소스 캐릭터다."), Events->Last().Instigator == Source);
+	}
+	Noise->SocketName = TEXT("MissingSocket");
+	TestFalse(TEXT("없는 소켓에서 잘못된 위치로 보고하지 않는다."), Noise->Execute(Context));
+	Noise->SocketName = NAME_None;
+	Noise->LocationMode = EPDNoiseLocationMode::Actor;
+	Noise->ApplicationScope = EPDActionScope::Target;
+	Context.TargetActor = Tool;
+	TestTrue(TEXT("대상 액터 위치에서도 보고한다."), Noise->Execute(Context));
+	TestTrue(TEXT("대상 위치를 전달한다."), Events->Last().NoiseLocation.Equals(Tool->GetActorLocation()));
+	Noise->LocationMode = EPDNoiseLocationMode::HitLocation;
+	TestFalse(TEXT("명중 결과가 없으면 보고하지 않는다."), Noise->Execute(Context));
+	Context.bHasHitResult = true;
+	Context.HitResult.ImpactPoint = FVector(70, 90, 110);
+	TestTrue(TEXT("실제 명중 위치에서 보고한다."), Noise->Execute(Context));
+	TestTrue(TEXT("명중 위치를 전달한다."), Events->Last().NoiseLocation.Equals(FVector(70, 90, 110)));
+	TestEqual(TEXT("성공한 네 호출만 엔진에 전달했다."), Events->Num(), 4);
+	PDTestWorldUtils::DestroyTestWorld(World);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDNoiseFragmentFireUsageTest,
+	"PADO.Item.Weapon.FireAction.NoiseFragmentUsage",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDNoiseFragmentFireUsageTest::RunTest(const FString& Parameters)
+{
+	using namespace PDFireActionTests;
+	FFireRig Rig;
+	if (!TestTrue(TEXT("소음 Fragment를 비용 뒤에 조립한 무기를 만든다."), Rig.SetUp([](UObject* Outer)
+		{
+			UPDItemDefinition* Weapon = MakeFireItemDefinition(Outer, 2, EPDFireMode::SemiAutomatic, 0.2f);
+			UPDReportNoiseFragment* Noise = NewObject<UPDReportNoiseFragment>(Weapon->UseAction);
+			Noise->NoiseTag = TEXT("Gunshot");
+			Weapon->UseAction->ActionHooks[0].Fragments.Add(Noise);
+			return Weapon;
+		})))
+	{
+		Rig.TearDown();
+		return false;
+	}
+	TArray<FAINoiseEvent>* Events = PDNoiseTests::GetNoiseEvents(*Rig.World);
+	UPDGA_FireAction* Fire = Rig.FindFireAction();
+	if (TestNotNull(TEXT("엔진 청각 큐가 있다."), Events) && TestNotNull(TEXT("활성 사격 Action이 있다."), Fire))
+	{
+		Fire->ProcessShotBatch(Rig.MakeBatch(1, 1, nullptr));
+		TestEqual(TEXT("빗나간 발도 소음을 하나 낸다."), Events->Num(), 1);
+		TestEqual(TEXT("실제 발사 비용을 소비한다."), Rig.Magazine->GetCurrentMagazineAmmo(), 1);
+		FPDFireShotBatchStruct WallShot = Rig.MakeBatch(2, 1, nullptr);
+		WallShot.Shots[0].bHasShotResult = true;
+		WallShot.Shots[0].bBlockingHit = true;
+		Fire->ProcessShotBatch(WallShot);
+		TestEqual(TEXT("벽에 맞은 발도 소음을 낸다."), Events->Num(), 2);
+		TestEqual(TEXT("마지막 탄을 소비했다."), Rig.Magazine->GetCurrentMagazineAmmo(), 0);
+		AddExpectedMessagePlain(TEXT("탄창이 비어 있습니다."), ELogVerbosity::Warning,
+			EAutomationExpectedMessageFlags::Contains, 1);
+		Fire->ProcessShotBatch(Rig.MakeBatch(3, 1, nullptr));
+		TestEqual(TEXT("탄약이 없어 비용이 거절된 발은 소음을 내지 않는다."), Events->Num(), 2);
+		TestEqual(TEXT("탄약 부족으로 음수가 되지 않는다."), Rig.Magazine->GetCurrentMagazineAmmo(), 0);
+	}
+	Rig.TearDown();
 	return true;
 }
 

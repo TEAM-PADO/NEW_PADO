@@ -15,6 +15,7 @@
 #include "PADO/AbilitySystem/Targeting/PDActionTargeting.h"
 #include "PADO/Character/PDCharacterBase.h"
 #include "PADO/Core/PDViewPoint.h"
+#include "PADO/Inventory/PDItemExchangePolicy.h"
 #include "PADO/Item/Component/PDWeaponMagazineComponent.h"
 #include "PADO/Item/Definition/PDItemDefinition.h"
 #include "PADO/Item/Interface/PDReloadableItem.h"
@@ -67,7 +68,8 @@ bool UPDHeldItemComponent::DropHeldItemUsingSettings(
 	FVector AdditionalImpulse)
 {
 	AActor* Holder = GetOwner();
-	if (!Holder || !Holder->HasAuthority() || !HasHeldItem())
+	if (!Holder || !Holder->HasAuthority() || !HasHeldItem() ||
+		!PDItemExchangePolicy::CanExchangeItems(Holder))
 	{
 		return false;
 	}

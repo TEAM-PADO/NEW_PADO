@@ -7,6 +7,7 @@
 #include "PADO/Character/PDCharacterBase.h"
 #include "PADO/Character/PDPlayerState.h"
 #include "PADO/Inventory/Loot/PDLootContainerComponent.h"
+#include "PADO/Inventory/PDItemExchangePolicy.h"
 #include "PADO/Item/Catalog/PDItemCatalog.h"
 #include "PADO/Item/Catalog/PDItemCatalogSubsystem.h"
 #include "PADO/Item/Component/PDHeldItemComponent.h"
@@ -339,7 +340,7 @@ FPDInventoryCommandResult UPDInventoryComponent::ServerExecuteCommand(
 	}
 
 	const bool bDrops = Type == EPDInventoryCommandType::Drop || Type == EPDInventoryCommandType::DropEquipment;
-	if (bDrops && !DropHandler.IsBound())
+	if (bDrops && (!DropHandler.IsBound() || !PDItemExchangePolicy::CanExchangeItems(GetOwner())))
 	{
 		Result.Status = EPDInventoryCommandStatus::NotAllowed;
 		return Result;
@@ -1071,7 +1072,7 @@ EPDItemContainerResult UPDInventoryComponent::ServerPickUpWeapon(
 {
 	bOutHeld = false;
 	const UPDItemCatalog* Catalog = GetCatalog();
-	if (!HasServerAuthority() || !Catalog)
+	if (!HasServerAuthority() || !Catalog || !PDItemExchangePolicy::CanExchangeItems(GetOwner()))
 	{
 		return EPDItemContainerResult::InvalidRequest;
 	}

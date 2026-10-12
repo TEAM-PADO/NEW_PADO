@@ -17,6 +17,7 @@
 #include "PADO/Interaction/Component/PDInteractionComponent.h"
 #include "PADO/Inventory/PDInventoryCommandComponent.h"
 #include "PADO/Inventory/PDInventoryComponent.h"
+#include "PADO/Inventory/PDItemExchangePolicy.h"
 #include "PADO/Item/Component/PDHeldItemComponent.h"
 #include "PADO/Item/Definition/PDItemDefinition.h"
 #include "PADO/Item/Component/PDWeaponMagazineComponent.h"
@@ -369,7 +370,8 @@ bool APDWorldItemActor::CanInteract_Implementation(
 	const UPDHeldItemComponent* HeldItems = Context.Instigator
 		? Context.Instigator->GetHeldItemComponent()
 		: nullptr;
-	if (!HeldItems || !CanBePickedUp() || HeldItems->AreHandsBlocked())
+	if (!HeldItems || !CanBePickedUp() || HeldItems->AreHandsBlocked() ||
+		!PDItemExchangePolicy::CanExchangeItems(Context.Instigator))
 	{
 		return false;
 	}
