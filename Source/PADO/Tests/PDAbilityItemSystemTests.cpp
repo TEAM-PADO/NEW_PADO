@@ -345,6 +345,7 @@ bool FPDHeldItemAbilityLifecycleTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+#if WITH_EDITOR
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FPDItemGripSocketAttachmentTest,
 	"PADO.Item.Attachment.GripSocket",
@@ -457,5 +458,7 @@ bool FPDItemGripSocketAttachmentTest::RunTest(const FString& Parameters)
 	PDTestWorldUtils::DestroyTestWorld(World);
 	return true;
 }
+
+#endif // WITH_EDITOR
 
 #endif

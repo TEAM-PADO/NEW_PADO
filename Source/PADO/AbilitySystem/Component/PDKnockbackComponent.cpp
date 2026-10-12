@@ -1,6 +1,7 @@
 #include "PADO/AbilitySystem/Component/PDKnockbackComponent.h"
 
 #include "Components/PrimitiveComponent.h"
+#include "Traversal/PDTraversalComponent.h"
 #include "GameFramework/Character.h"
 #include "PADO/Character/PDCharacterBase.h"
 
@@ -61,6 +62,7 @@ bool UPDKnockbackComponent::ApplyKnockback(
 
 	if (ACharacter* Character = Cast<ACharacter>(Owner))
 	{
+		if (UPDTraversalComponent* Traversal = Character->FindComponentByClass<UPDTraversalComponent>()) Traversal->CancelTraversal();
 		Character->LaunchCharacter(
 			LaunchVelocity,
 			Request.bOverrideHorizontalVelocity,

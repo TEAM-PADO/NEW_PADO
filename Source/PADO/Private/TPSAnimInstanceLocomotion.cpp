@@ -91,8 +91,10 @@ void UTPSAnimInstance::CacheSampleBindings()
         UEnum* Enum = Binding.Property->Enum;
         for (int32 Index = 0; Index < Enum->NumEnums(); ++Index)
         {
-            if (!Enum->HasMetaData(TEXT("Hidden"), Index))
-                Binding.Entries.Add(EnumLabel(Enum->GetDisplayNameTextByIndex(Index).ToString()), uint8(Enum->GetValueByIndex(Index)));
+#if WITH_EDITOR
+            if (Enum->HasMetaData(TEXT("Hidden"), Index)) continue;
+#endif
+            Binding.Entries.Add(EnumLabel(Enum->GetDisplayNameTextByIndex(Index).ToString()), uint8(Enum->GetValueByIndex(Index)));
         }
         EnumBindings.Add(Name, MoveTemp(Binding));
     }

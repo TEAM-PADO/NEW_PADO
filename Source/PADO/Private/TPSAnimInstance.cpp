@@ -1,4 +1,5 @@
 #include "TPSAnimInstance.h"
+#include "Traversal/PDTraversalComponent.h"
 
 #include "Components/CapsuleComponent.h"
 #include "GameFramework/Character.h"
@@ -146,7 +147,8 @@ void UTPSAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	NewState.AimPitch = FMath::Clamp(RelativeAim.Pitch, -90.0, 90.0);
 
 	TPSAnimationProfile = TPSCharacter ? TPSCharacter->GetAnimationProfile() : nullptr;
-	const bool bFullBodyAction = LifeState != EPDLifeState::Alive || (TPSCharacter && TPSCharacter->IsFullBodyActionActive());
+	const UPDTraversalComponent* Traversal = Character->FindComponentByClass<UPDTraversalComponent>();
+	const bool bFullBodyAction = LifeState != EPDLifeState::Alive || (Traversal && Traversal->IsTraversing()) || (TPSCharacter && TPSCharacter->IsFullBodyActionActive());
 	TPSAimWeight = NewState.bAiming && !bFullBodyAction
 		? (TPSAnimationProfile ? FMath::Clamp(TPSAnimationProfile->AimWeight, 0.0f, 1.0f) : 1.0f)
 		: 0.0f;

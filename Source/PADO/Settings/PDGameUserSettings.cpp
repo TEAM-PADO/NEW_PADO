@@ -5,6 +5,7 @@
 #include "Blueprint/WidgetBlueprintLibrary.h"
 #include "Engine/Engine.h"
 #include "Engine/UserInterfaceSettings.h"
+#include "Framework/Application/SlateApplication.h"
 #include "HAL/IConsoleManager.h"
 #include "Internationalization/Culture.h"
 #include "Internationalization/Internationalization.h"
@@ -432,7 +433,7 @@ void UPDGameUserSettings::ApplySubtitles() const
 
 void UPDGameUserSettings::ApplyColorVision() const
 {
-	if (IsActiveSettings())
+	if (IsActiveSettings() && FSlateApplication::IsInitialized())
 	{
 		const bool bCorrect = ColorVisionDeficiency != EColorVisionDeficiency::NormalVision;
 		UWidgetBlueprintLibrary::SetColorVisionDeficiencyType(ColorVisionDeficiency, static_cast<float>(ColorVisionSeverity), bCorrect, false);
