@@ -130,6 +130,9 @@ public:
 	/** 퀵슬롯 등록을 푼다. */
 	void RequestUnregisterQuickslot(int32 Quickslot);
 
+	/** 가방의 소모품을 손에 들지 않고 바로 쓴다. 화면은 열어 둔 채 남은 시간을 안내 줄에 보인다. */
+	void RequestUse(const FPDItemInstance& Item, int32 InventorySlot);
+
 	// ── 선택 ────────────────────────────────────────────────────
 
 	/** 인벤토리 아이템을 선택한다. 선택한 채 3~6번 키를 누르면 퀵슬롯에 등록한다. */
@@ -241,6 +244,16 @@ private:
 
 	/** 선택한 아이템이 아직 그 슬롯에 있으면 그 아이템이다. */
 	const FPDItemInstance* FindSelectedItem() const;
+
+	/** 커서 아래 가방 아이템이다. 없으면 null이고 OutSlot은 INDEX_NONE이다. */
+	const FPDItemInstance* FindHoveredBagItem(int32& OutSlot) const;
+
+	/** 시간 행동이 진행 중이면 다른 안내가 없을 때 안내 줄에 남은 시간을 보인다. HUD 게이지가 이 화면에 가려지기 때문이다. */
+	void RefreshUseProgress();
+
+	/** 이 화면에서 사용을 시작한 아이템 이름이다. 진행 안내에 쓴다. */
+	FText UsingItemName;
+	bool bShowingUseProgress = false;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UPDInventoryComponent> Inventory;

@@ -8,6 +8,7 @@
 #include "Components/CanvasPanelSlot.h"
 #include "Components/Image.h"
 #include "Components/SizeBox.h"
+#include "Framework/Application/SlateApplication.h"
 #include "PADO/Inventory/Loot/PDLootContainerComponent.h"
 #include "PADO/Inventory/PDInventoryComponent.h"
 #include "PADO/Item/Definition/PDItemDefinition.h"
@@ -242,6 +243,15 @@ void UPDInventorySlotGridWidget::EnsurePreviewWidget()
 	Image_Preview->SetVisibility(ESlateVisibility::Collapsed);
 	PreviewSlot = Canvas_Items->AddChildToCanvas(Image_Preview);
 	PreviewSlot->SetZOrder(10);
+}
+
+int32 UPDInventorySlotGridWidget::GetSlotUnderCursor() const
+{
+	if (!FSlateApplication::IsInitialized() || !IsVisible() || CellSize <= 0.0f)
+	{
+		return INDEX_NONE;
+	}
+	return GetSlotAt(GetCachedGeometry(), FSlateApplication::Get().GetCursorPos());
 }
 
 int32 UPDInventorySlotGridWidget::GetSlotAt(const FGeometry& InGeometry, const FVector2D& ScreenPosition) const

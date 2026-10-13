@@ -1,6 +1,9 @@
 #include "UI/Raid/ViewModel/PDRaidHUDViewModel.h"
 
+#include "AbilitySystemGlobals.h"
 #include "AbilitySystem/Attribute/PDHealthAttributeSet.h"
+#include "AbilitySystem/Component/PDAbilitySystemComponent.h"
+#include "Character/PDCharacterBase.h"
 #include "Character/PDHealthComponent.h"
 #include "Character/PDPlayerState.h"
 #include "Engine/World.h"
@@ -86,6 +89,13 @@ void UPDRaidHUDViewModel::Refresh()
 		// 사라진 후보를 다른 탄종으로 자동 확정하지 않는다.
 		bAmmoListOpen = false;
 	}
+	APawn* SelfPawn = PC ? PC->GetPawn() : nullptr;
+	const UPDHealthComponent* Life = SelfPawn ? SelfPawn->FindComponentByClass<UPDHealthComponent>() : nullptr;
+	UE_MVVM_SET_PROPERTY_VALUE(bDowned, Life && Life->IsDowned());
+	DownedHealth = bDowned ? Life->GetDownedHealth() : 0.f;
+	MaxDownedHealth = Life ? Life->GetMaxDownedHealth() : 0.f;
+	bBeingRevived = Life && Life->IsBeingRevived();
+	RefreshTimedAction();
 	Members.Reset();
 	const AGameStateBase* GS = PC && PC->GetWorld() ? PC->GetWorld()->GetGameState() : nullptr;
 	if (GS)
@@ -107,14 +117,17 @@ void UPDRaidHUDViewModel::Refresh()
 			if (const auto* Status = MemberOverrides.Find(Other)) Member.Status = *Status;
 			else if (const APawn* Pawn = Other->GetPawn())
 			{
-				if (const UPDHealthComponent* Life = Pawn->FindComponentByClass<UPDHealthComponent>())
+				if (const UPDHealthComponent* MemberLife = Pawn->FindComponentByClass<UPDHealthComponent>())
 				{
-					switch (Life->GetLifeState())
+					switch (MemberLife->GetLifeState())
 					{
 					case EPDLifeState::Alive: Member.Status = EPDRaidHUDMemberStatus::Alive; break;
 					case EPDLifeState::Downed: Member.Status = EPDRaidHUDMemberStatus::Downed; break;
 					case EPDLifeState::Dead: Member.Status = EPDRaidHUDMemberStatus::Dead; break;
 					}
+					Member.DownedHealth = MemberLife->GetDownedHealth();
+					Member.MaxDownedHealth = MemberLife->GetMaxDownedHealth();
+					Member.bBeingRevived = MemberLife->IsBeingRevived();
 				}
 			}
 			Members.Add(Member);
@@ -137,6 +150,7 @@ void UPDRaidHUDViewModel::Refresh()
 
 void UPDRaidHUDViewModel::AdvanceUI(float DeltaSeconds)
 {
+	HitFeedbackRemaining = FMath::Max(0.f, HitFeedbackRemaining - DeltaSeconds);
 	ExtractionFoldRemaining -= DeltaSeconds;
 	if (ExtractionFoldRemaining <= 0.f) bExtractionListOpen = false;
 	NoticeRemaining -= DeltaSeconds;
@@ -282,6 +296,8 @@ void UPDRaidHUDViewModel::SetMemberStatus(APlayerState* Player, EPDRaidHUDMember
 
 void UPDRaidHUDViewModel::OnWorldChanged()
 {
+	HitFeedbackRemaining = 0.f;
+	bHeadshotFeedback = false;
 	CancelLists();
 	Extractions.Reset();
 	MemberOverrides.Reset();
@@ -291,4 +307,43 @@ void UPDRaidHUDViewModel::OnWorldChanged()
 	LastHeldItem.Reset();
 	Notice = FText::GetEmpty();
 	Refresh();
+}
+
+void UPDRaidHUDViewModel::NotifyConfirmedHit(bool bHeadshot)
+{
+	bHeadshotFeedback = bHeadshot;
+	HitFeedbackRemaining = .18f;
+	OnConfirmedHit.Broadcast();
+}
+
+void UPDRaidHUDViewModel::RefreshTimedAction()
+{
+	APlayerController* PC = GetOwningPlayerController();
+	APawn* SelfPawn = PC ? PC->GetPawn() : nullptr;
+	const UPDHealthComponent* Life = SelfPawn ? SelfPawn->FindComponentByClass<UPDHealthComponent>() : nullptr;
+	const UPDHeldItemComponent* Hand = SelfPawn ? SelfPawn->FindComponentByClass<UPDHeldItemComponent>() : nullptr;
+	const APDWorldItemActor* Held = Hand ? Hand->GetHeldItem() : nullptr;
+	const UPDWeaponMagazineComponent* Magazine = Held ? Held->GetMagazineComponent() : nullptr;
+	UE_MVVM_SET_PROPERTY_VALUE(bReloading, Magazine && (Magazine->IsReloading() || Magazine->IsReloadRequested()));
+	float Remaining = 0.f;
+	float Duration = 0.f;
+	const UPDAbilitySystemComponent* AbilitySystem = Cast<UPDAbilitySystemComponent>(UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(SelfPawn));
+	UE_MVVM_SET_PROPERTY_VALUE(bTimedAction, AbilitySystem && AbilitySystem->GetTimedActionProgress(Remaining, Duration) && Duration > 0.f);
+	TimedActionRemaining = bTimedAction ? Remaining : 0.f;
+	TimedActionDuration = bTimedAction ? Duration : 0.f;
+	TimedActionLabel = FText::GetEmpty();
+	if (bTimedAction)
+	{
+		// 시간 행동은 남은 시간만 알려 준다. 무엇인지는 지금 상태에서 고른다.
+		if (Life && Life->IsReviving())
+		{
+			const APDCharacterBase* Target = Life->GetReviveTarget();
+			const APlayerState* TargetState = Target ? Target->GetPlayerState() : nullptr;
+			TimedActionLabel = FText::Format(Text(TEXT("Gauge.Revive")), TargetState ? FText::FromString(TargetState->GetPlayerName()) : Text(TEXT("Member.Unknown")));
+		}
+		else if (bReloading) TimedActionLabel = Text(TEXT("Gauge.Reload"));
+		else if (const UPDItemDefinition* HeldDefinition = Held ? Held->GetItemDefinition() : nullptr)
+			TimedActionLabel = FText::Format(Text(TEXT("Gauge.UseItem")), HeldDefinition->DisplayName);
+		else TimedActionLabel = Text(TEXT("Gauge.Generic"));
+	}
 }

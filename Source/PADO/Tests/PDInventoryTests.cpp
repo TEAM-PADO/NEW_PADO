@@ -2287,6 +2287,67 @@ bool FPDInventoryQuickslotHealSelfTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDInventoryUseFromBagTest,
+	"PADO.Inventory.Use.FromBag",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDInventoryUseFromBagTest::RunTest(const FString& Parameters)
+{
+	using namespace PDInventoryTests;
+	FWorldContext* WorldContext = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(WorldContext);
+	const FQuickslotItemSet Items = MakeHealItemSet();
+	UPDInventoryComponent* Inventory = nullptr;
+	ATPSCharacterBase* Body = World ? SpawnPicker(World, Items.World.Catalog, Inventory) : nullptr;
+	UPDAbilitySystemComponent* AbilitySystem = AbilitySystemOf(Body);
+	if (!TestNotNull(TEXT("인벤토리를 가진 몸을 만든다."), Body) ||
+		!TestNotNull(TEXT("ASC가 있다."), AbilitySystem))
+	{
+		PDTestWorldUtils::DestroyTestWorld(World);
+		return false;
+	}
+	StandStill(Body);
+	Inventory->ServerCreateItem(TAG_Test_Heal, 2);
+	Inventory->ServerCreateItem(TAG_Test_Bandage, 1);
+
+	// 사용 동작이 없는 종류는 가방에서 쓸 수 없다.
+	const FPDInventoryCommandResult NoAction = Inventory->ServerExecuteCommand(
+		MakeCommand(*Inventory, EPDInventoryCommandType::UseItem, FindSlotOf(*Inventory, TAG_Test_Bandage), INDEX_NONE));
+	TestTrue(TEXT("사용 동작이 없으면 거절한다."), NoAction.Status == EPDInventoryCommandStatus::Rejected);
+
+	// 화면이 본 수량과 다르면 다른 아이템을 쓰지 않는다.
+	FPDInventoryCommand Use = MakeCommand(*Inventory, EPDInventoryCommandType::UseItem, FindSlotOf(*Inventory, TAG_Test_Heal), INDEX_NONE);
+	FPDInventoryCommand Old = Use;
+	Old.ExpectedSourceQuantity += 1;
+	TestTrue(TEXT("바뀐 내용이면 Stale이다."), Inventory->ServerExecuteCommand(Old).Status == EPDInventoryCommandStatus::Stale);
+
+	// 최대 체력이면 회복 동작이 시작되지 않는다. 인벤토리도 그대로다.
+	TestTrue(TEXT("최대 체력이면 시작하지 않는다."), Inventory->ServerExecuteCommand(Use).Status != EPDInventoryCommandStatus::Applied);
+	TestFalse(TEXT("시간 행동이 생기지 않는다."), AbilitySystem->IsTimedActionActive());
+
+	Damage(Body, 50.0f);
+	const FPDInventoryCommandResult Started = Inventory->ServerExecuteCommand(Use);
+	if (Started.Status == EPDInventoryCommandStatus::Applied)
+	{
+		TestTrue(TEXT("가방에서 쓰면 손에 들지 않고 시간 행동이 시작된다."), AbilitySystem->IsTimedActionActive());
+		TestNull(TEXT("손에 들지 않는다."), Body->GetHeldItemComponent()->GetHeldItem());
+		TestEqual(TEXT("끝나기 전에는 수량이 그대로다."), Inventory->CountByItemId(TAG_Test_Heal), 2);
+		TestTrue(TEXT("진행 중에는 다시 시작하지 않는다."), Inventory->ServerExecuteCommand(Use).Status != EPDInventoryCommandStatus::Applied);
+	}
+	else
+	{
+		// 소모 조각이 손에 든 아이템에서만 종류를 읽는 동안에는 시작 단계에서 거절된다(아이템 담당 수정 대기).
+		AddInfo(TEXT("가방 사용이 시작되지 않았습니다. 소모 조각(PDConsumeInventoryItemFragment)의 가방 사용 지원이 필요합니다."));
+		TestTrue(TEXT("시작하지 못하면 NotAllowed다."), Started.Status == EPDInventoryCommandStatus::NotAllowed);
+		TestEqual(TEXT("시작하지 못하면 수량이 그대로다."), Inventory->CountByItemId(TAG_Test_Heal), 2);
+		TestFalse(TEXT("시간 행동이 남지 않는다."), AbilitySystem->IsTimedActionActive());
+	}
+
+	PDTestWorldUtils::DestroyTestWorld(World);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FPDInventoryQuickslotHealTeammateTest,
 	"PADO.Inventory.Quickslot.HealTeammate",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)

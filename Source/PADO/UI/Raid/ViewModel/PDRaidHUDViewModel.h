@@ -32,9 +32,26 @@ public:
 	UPROPERTY(BlueprintReadOnly) FGameplayTag CandidateAmmo;
 	UPROPERTY(BlueprintReadOnly) FGameplayTag LoadedAmmoId;
 	UPROPERTY(BlueprintReadOnly) FText Notice;
+	/** 본인 기절 상태. 기절 체력은 체력 속성과 따로 줄어든다. */
+	UPROPERTY(BlueprintReadOnly, FieldNotify) bool bDowned = false;
+	UPROPERTY(BlueprintReadOnly) float DownedHealth = 0.f;
+	UPROPERTY(BlueprintReadOnly) float MaxDownedHealth = 0.f;
+	UPROPERTY(BlueprintReadOnly) bool bBeingRevived = false;
+	/** 회복·소생·아이템 사용·재장전처럼 시간이 걸리는 행동. HUD가 맵마다 다시 만들어지므로 맵 이동 뒤에도 보인다. */
+	UPROPERTY(BlueprintReadOnly, FieldNotify) bool bTimedAction = false;
+	UPROPERTY(BlueprintReadOnly) float TimedActionRemaining = 0.f;
+	UPROPERTY(BlueprintReadOnly) float TimedActionDuration = 0.f;
+	UPROPERTY(BlueprintReadOnly) FText TimedActionLabel;
 
 	/** 표시용 상태만 읽는다. 위젯은 0.1초마다, 탄종 확정은 요청 직전에 다시 읽는다. */
 	void Refresh();
+	/** 매 프레임 엔진의 실제 시간 행동 시계를 읽는다. 완료/취소를 UI가 예측하지 않는다. */
+	void RefreshTimedAction();
+	UFUNCTION(BlueprintCallable, Category = "PADO|UI|Combat")
+	void NotifyConfirmedHit(bool bHeadshot);
+	FSimpleMulticastDelegate OnConfirmedHit;
+	float HitFeedbackRemaining = 0.f;
+	bool bHeadshotFeedback = false;
 	void AdvanceUI(float DeltaSeconds);
 	void ToggleExtractionList();
 	void ToggleAmmoList();
