@@ -97,4 +97,12 @@ public:
 	/** 탄종의 실제 등급은 선택 순서와 별개다. 미지정 탄종은 흰색을 쓴다. */
 	UPROPERTY(Config, EditAnywhere, Category = "Raid|HUD", meta = (ClampMin = "0", ClampMax = "4"))
 	TMap<FGameplayTag, int32> AmmoGradeIndices;
+
+	/** 1080p에서 720p 배치를 1.5배로 키운 크기에 곱하는 HUD 배율이다. 설정의 UI 크기가 한 번 더 곱해진다. */
+	UPROPERTY(Config, EditAnywhere, Category = "Raid|HUD", meta = (ClampMin = "0.4", ClampMax = "1.5"))
+	float RaidHUDScale = 0.73f;
+
+	/** 퀵슬롯 0~3번의 입력이다. 키 안내와 인벤토리의 키 등록이 재지정된 키를 따른다. 비우면 /Game/PADO/Player/Input/IA_Quickslot1~4를 쓴다. */
+	UPROPERTY(Config, EditAnywhere, Category = "Input")
+	TArray<TSoftObjectPtr<UInputAction>> QuickslotActions;
 };

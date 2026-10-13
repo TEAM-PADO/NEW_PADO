@@ -81,7 +81,12 @@ enum class EPDInventoryCommandType : uint8
 	/** 창고 안에서 같은 종류 스택(Target)에 들어가는 만큼 합친다. */
 	MergeInStash,
 	/** 창고 안에서 수량을 떼어 첫 빈 칸에 둔다. */
-	SplitInStash
+	SplitInStash,
+	/**
+	 * 인벤토리 슬롯(Source)의 소모품을 손에 들지 않고 바로 쓴다. 퀵슬롯에 등록할 수 있는 종류만 받는다.
+	 * 이 요청은 사용을 시작만 한다. 수량은 사용이 끝날 때 아이템의 사용 동작이 줄인다.
+	 */
+	UseItem
 };
 
 /** 요청을 처리한 결과다. */

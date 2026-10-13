@@ -8,7 +8,11 @@
 #include "Components/Button.h"
 #include "Components/PanelWidget.h"
 #include "Components/TextBlock.h"
+#include "EnhancedInputSubsystems.h"
+#include "Engine/LocalPlayer.h"
+#include "InputAction.h"
 #include "Internationalization/StringTableRegistry.h"
+#include "PADO/Inventory/PDInventoryComponent.h"
 #include "PADO/Item/Catalog/PDItemCatalog.h"
 #include "PADO/Item/Catalog/PDItemCatalogSubsystem.h"
 #include "PADO/Item/Definition/PDItemDefinition.h"
@@ -17,6 +21,7 @@
 #include "PADO/Item/Trait/PDItemMagazineTrait.h"
 #include "UI/Common/PDUITheme.h"
 #include "UI/Inventory/PDInventoryUISettings.h"
+#include "UI/PDUISettings.h"
 
 namespace PDInventoryUI
 {
@@ -348,9 +353,52 @@ namespace PDInventoryUI
 		return Button ? FindFirstTextBlock(Button->GetContent()) : nullptr;
 	}
 
-	FText GetQuickslotKeyText(const int32 Quickslot)
+	FKey GetQuickslotKey(const int32 Quickslot, const UUserWidget* Context)
 	{
-		// 퀵슬롯은 1·2번(장착칸) 다음인 3번 키부터다.
-		return FText::AsNumber(Quickslot + 3);
+		// 퀵슬롯은 1·2번(장착칸) 다음인 3번 키부터다. 매핑을 못 읽으면 이 기본 키를 쓴다.
+		static const FKey DefaultKeys[UPDInventoryComponent::QuickslotCount] = { EKeys::Three, EKeys::Four, EKeys::Five, EKeys::Six };
+		if (Quickslot < 0 || Quickslot >= UPDInventoryComponent::QuickslotCount)
+		{
+			return EKeys::Invalid;
+		}
+
+		const ULocalPlayer* Player = Context ? Context->GetOwningLocalPlayer() : nullptr;
+		const UEnhancedInputLocalPlayerSubsystem* Input = Player ? Player->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>() : nullptr;
+		if (Input)
+		{
+			const UPDUISettings* Settings = GetDefault<UPDUISettings>();
+			const UInputAction* Action = Settings->QuickslotActions.IsValidIndex(Quickslot) && !Settings->QuickslotActions[Quickslot].IsNull()
+				? Settings->QuickslotActions[Quickslot].LoadSynchronous()
+				: LoadObject<UInputAction>(nullptr, *FString::Printf(TEXT("/Game/PADO/Player/Input/IA_Quickslot%d.IA_Quickslot%d"), Quickslot + 1, Quickslot + 1));
+			if (Action)
+			{
+				for (const FKey& Key : Input->QueryKeysMappedToAction(Action))
+				{
+					if (Key.IsValid() && !Key.IsGamepadKey())
+					{
+						return Key;
+					}
+				}
+			}
+		}
+		return DefaultKeys[Quickslot];
+	}
+
+	FText GetQuickslotKeyText(const int32 Quickslot, const UUserWidget* Context)
+	{
+		const FKey Key = GetQuickslotKey(Quickslot, Context);
+		return Key.IsValid() ? Key.GetDisplayName(false) : FText::AsNumber(Quickslot + 3);
+	}
+
+	int32 FindQuickslotForKey(const FKey& Key, const UUserWidget* Context)
+	{
+		for (int32 Quickslot = 0; Key.IsValid() && Quickslot < UPDInventoryComponent::QuickslotCount; ++Quickslot)
+		{
+			if (GetQuickslotKey(Quickslot, Context) == Key)
+			{
+				return Quickslot;
+			}
+		}
+		return INDEX_NONE;
 	}
 }

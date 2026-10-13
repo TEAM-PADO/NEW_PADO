@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "InputCoreTypes.h"
 #include "PADO/Inventory/Struct/PDInventoryCommandStruct.h"
 
 class UButton;
@@ -81,6 +82,12 @@ namespace PDInventoryUI
 	/** 버튼 안 첫 글자 위젯이다. 없으면 null이다. */
 	UTextBlock* FindButtonLabel(UButton* Button);
 
-	/** 퀵슬롯 번호(0~3)가 쓰는 키 숫자(3~6)다. */
-	FText GetQuickslotKeyText(int32 Quickslot);
+	/** 퀵슬롯 번호(0~3)에 지금 매핑된 키다. Context의 플레이어 매핑을 못 읽으면 기본 키(3~6)다. */
+	FKey GetQuickslotKey(int32 Quickslot, const UUserWidget* Context);
+
+	/** 퀵슬롯 번호(0~3)가 쓰는 키 이름이다. Context가 없으면 기본 키 숫자(3~6)다. */
+	FText GetQuickslotKeyText(int32 Quickslot, const UUserWidget* Context = nullptr);
+
+	/** 이 키가 가리키는 퀵슬롯 번호(0~3)다. 아니면 INDEX_NONE이다. */
+	int32 FindQuickslotForKey(const FKey& Key, const UUserWidget* Context);
 }
