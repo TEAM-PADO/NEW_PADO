@@ -2,9 +2,18 @@
 
 #include "Misc/AutomationTest.h"
 #include "UI/Raid/ViewModel/PDRaidHUDViewModel.h"
+#include "UI/Combat/PDHitFeedbackSubsystem.h"
+#include "AbilitySystem/Definition/PDFireActionDefinition.h"
+#include "AbilitySystem/Component/PDAbilitySourceComponent.h"
+#include "AbilitySystemGlobals.h"
+#include "AI/RangedEnemy/PDRangedEnemy.h"
 #include "UI/PDUISettings.h"
 #include "UI/Raid/PDRaidHUDWidget.h"
 #include "AbilitySystem/Attribute/PDHealthAttributeSet.h"
+#include "AbilitySystem/Component/PDAbilitySystemComponent.h"
+#include "AbilitySystem/Effect/PDGE_Damage.h"
+#include "AbilitySystem/Tag/PDAbilityGameplayTags.h"
+#include "Character/PDHealthComponent.h"
 #include "Character/PDPlayerState.h"
 #include "Core/Raid/PDRaidGameState.h"
 #include "CommonInputSettings.h"
@@ -262,9 +271,110 @@ bool FPDRaidHUDRenderTest::RunTest(const FString&)
 				TestTrue(TEXT("Base HUD rendering saved"), FFileHelper::SaveArrayToFile(Bytes, *(FPaths::ProjectSavedDir() / TEXT("Automation/RaidHUD/HUD_Base.png"))));
 		}
 	}
+	// 진행 게이지와 기절 체력은 실제 ASC·체력 컴포넌트 상태를 읽는다.
+	const auto SavePNG = [this, &SlateWidget](const TCHAR* FileName)
+	{
+		if (!FApp::CanEverRender()) return;
+		FWidgetRenderer StateRenderer(false);
+		if (auto* Target = StateRenderer.DrawWidget(SlateWidget, FVector2D(1600,900)))
+		{
+			FBufferArchive Bytes;
+			if (FImageUtils::ExportRenderTarget2DAsPNG(Target, Bytes))
+				TestTrue(FString::Printf(TEXT("%s saved"), FileName), FFileHelper::SaveArrayToFile(Bytes, *(FPaths::ProjectSavedDir() / TEXT("Automation/RaidHUD") / FileName)));
+		}
+	};
+	if (UPDAbilitySystemComponent* AbilitySystem = PS->GetPDAbilitySystemComponent())
+	{
+		FActiveGameplayEffectHandle Timed = AbilitySystem->BeginTimedActionState(4.f);
+		VM->Refresh();
+		TestTrue(TEXT("Timed action reaches the HUD gauge"), VM->bTimedAction && VM->TimedActionDuration > 0.f);
+		TestFalse(TEXT("Timed action gauge has a label"), VM->TimedActionLabel.IsEmpty());
+		const float PreviousRemaining = VM->TimedActionRemaining;
+		World->Tick(LEVELTICK_All, 1.f / 60.f);
+		Screen->RefreshRemaining = .09f;
+		Screen->NativeTick(FGeometry::MakeRoot(FVector2D(1280,720), FSlateLayoutTransform()), 1.f / 60.f);
+		TestTrue(TEXT("Gauge advances between 0.1 second inventory refreshes"), VM->TimedActionRemaining < PreviousRemaining && VM->bTimedAction);
+		SavePNG(TEXT("HUD_Gauge.png"));
+		AbilitySystem->EndTimedActionState(Timed);
+		Screen->NativeTick(FGeometry::MakeRoot(FVector2D(1280,720), FSlateLayoutTransform()), 1.f / 60.f);
+		TestFalse(TEXT("Ended timed action hides the gauge"), VM->bTimedAction);
+		VM->NotifyConfirmedHit(false);
+		SavePNG(TEXT("HUD_Hit.png"));
+		VM->NotifyConfirmedHit(true);
+		SavePNG(TEXT("HUD_Headshot.png"));
+		VM->AdvanceUI(.2f);
+		TestEqual(TEXT("Hit confirmation fades and clears"), VM->HitFeedbackRemaining, 0.f);
+
+		UPDHealthComponent* Health = Body->FindComponentByClass<UPDHealthComponent>();
+		if (TestNotNull(TEXT("Test pawn has a health component"), Health))
+		{
+			FindFProperty<FBoolProperty>(UPDHealthComponent::StaticClass(), TEXT("bCanBeDowned"))->SetPropertyValue_InContainer(Health, true);
+			const FGameplayEffectSpecHandle Damage = AbilitySystem->MakeOutgoingSpec(UPDGE_Damage::StaticClass(), 1.f, AbilitySystem->MakeEffectContext());
+			Damage.Data->SetSetByCallerMagnitude(TAG_PD_Data_Damage, 1000.f);
+			AbilitySystem->ApplyGameplayEffectSpecToSelf(*Damage.Data.Get());
+			VM->Refresh();
+			TestTrue(TEXT("Downed state reaches the HUD"), VM->bDowned);
+			TestTrue(TEXT("Downed health is shown instead of zero health"), VM->DownedHealth > 0.f && VM->MaxDownedHealth >= VM->DownedHealth);
+			SavePNG(TEXT("HUD_Downed.png"));
+		}
+	}
 	Screen->RemoveFromRoot();
 	VM->DeinitializeViewModel();
 	VM->RemoveFromRoot();
+	Instance->Shutdown();
+	GEngine->DestroyWorldContext(World);
+	World->DestroyWorld(false);
+	Instance->RemoveFromRoot();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDConfirmedHitTest, "PADO.UI.Combat.ConfirmedHit",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPDConfirmedHitTest::RunTest(const FString&)
+{
+	auto* Instance = NewObject<UGameInstance>(GEngine);
+	Instance->AddToRoot();
+	Instance->InitializeStandalone();
+	UWorld* World = Instance->GetWorld();
+	World->InitializeActorsForPlay(FURL());
+	auto* PC = World->SpawnActor<APlayerController>();
+	auto* PS = World->SpawnActor<APDPlayerState>();
+	PS->SetOwner(PC);
+	PC->PlayerState = PS;
+	UPDAbilitySystemComponent* SourceASC = PS->GetPDAbilitySystemComponent();
+	SourceASC->InitAbilityActorInfo(PS, PS);
+	auto* Enemy = World->SpawnActor<APDRangedEnemy>();
+	Enemy->DispatchBeginPlay();
+	UAbilitySystemComponent* TargetASC = UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(Enemy);
+	if (!TestNotNull(TEXT("Enemy exposes its actual ASC"), TargetASC)) return false;
+	TargetASC->SetNumericAttributeBase(UPDHealthAttributeSet::GetMaxHealthAttribute(), 100.f);
+	TargetASC->SetNumericAttributeBase(UPDHealthAttributeSet::GetHealthAttribute(), 100.f);
+	auto* Feedback = World->GetSubsystem<UPDHitFeedbackSubsystem>();
+	Feedback->BindEnemy(Enemy);
+	Feedback->BindEnemy(Enemy);
+	TestEqual(TEXT("Enemy damage is subscribed once"), Feedback->DamageBindings.Num(), 1);
+	auto Context = SourceASC->MakeEffectContext();
+	Context.AddInstigator(PS, PS);
+	auto* Source = NewObject<UPDAbilitySourceComponent>(PS);
+	auto* Definition = NewObject<UPDFireActionDefinition>(Source);
+	Source->ConfigureAbilityDefinition(Definition);
+	Context.AddSourceObject(Source);
+	auto Damage = SourceASC->MakeOutgoingSpec(UPDGE_Damage::StaticClass(), 1.f, Context);
+	Damage.Data->SetSetByCallerMagnitude(TAG_PD_Data_Damage, 10.f);
+	TestFalse(TEXT("Missing hit bone never invents a headshot"), Feedback->IsConfirmedHeadshot(*Damage.Data.Get()));
+	TargetASC->ApplyGameplayEffectSpecToSelf(*Damage.Data.Get());
+	TestEqual(TEXT("Confirmed enemy damage routes only to its attacker"), Feedback->Relays.Num(), 1);
+	auto* Relay = Feedback->GetRelay(PC);
+	TestTrue(TEXT("Feedback channel is owner-only"), Relay && Relay->bOnlyRelevantToOwner && Relay->GetOwner() == PC);
+	FHitResult Hit;
+	Hit.BoneName = TEXT("head");
+	Damage.Data->GetContext().AddHitResult(Hit, true);
+	TestTrue(TEXT("Confirmed bone uses the fire definition's head list"), Feedback->IsConfirmedHeadshot(*Damage.Data.Get()));
+	Hit.BoneName = TEXT("spine_01");
+	Damage.Data->GetContext().AddHitResult(Hit, true);
+	TestFalse(TEXT("Body hit stays a body hit"), Feedback->IsConfirmedHeadshot(*Damage.Data.Get()));
+	Feedback->Deinitialize();
+	TestEqual(TEXT("World cleanup releases damage listeners"), Feedback->DamageBindings.Num(), 0);
 	Instance->Shutdown();
 	GEngine->DestroyWorldContext(World);
 	World->DestroyWorld(false);

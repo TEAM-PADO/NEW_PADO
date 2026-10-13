@@ -14,6 +14,7 @@
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
 #include "Blueprint/WidgetTree.h"
+#include "PADO/AbilitySystem/Definition/PDTimedActionDefinition.h"
 #include "PADO/Item/Definition/PDItemDefinition.h"
 #include "UI/Inventory/PDInventoryScreenWidget.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
@@ -30,6 +31,13 @@ void UPDItemActionMenuWidget::NativeOnInitialized()
 	PDInventoryUI::SetButtonLabel(Button_Hold, PDInventoryUI::GetText(TEXT("Action.Hold")));
 	PDInventoryUI::SetButtonLabel(Button_Split, PDInventoryUI::GetText(TEXT("Action.Split")));
 	PDInventoryUI::SetButtonLabel(Button_Drop, PDInventoryUI::GetText(TEXT("Action.Drop")));
+
+	EnsureUseButton();
+	if (Button_Use)
+	{
+		Button_Use->OnClicked.AddDynamic(this, &ThisClass::HandleUseClicked);
+		PDInventoryUI::SetButtonLabel(Button_Use, PDInventoryUI::GetText(TEXT("Action.Use")));
+	}
 
 	EnsureQuickslotButtons();
 	if (Button_Quickslot)
@@ -62,6 +70,36 @@ void UPDItemActionMenuWidget::NativeOnInitialized()
 	}
 }
 
+void UPDItemActionMenuWidget::EnsureUseButton()
+{
+	if (Button_Use || !Panel_Buttons || !WidgetTree)
+	{
+		return;
+	}
+
+	Button_Use = MakeButtonLike(*Button_Drop, TEXT("Button_UseRuntime"), PDInventoryUI::GetText(TEXT("Action.Use")));
+	Panel_Buttons->InsertChildAt(0, Button_Use);
+	if (const UVerticalBoxSlot* TemplateSlot = Cast<UVerticalBoxSlot>(Button_Drop->Slot))
+	{
+		if (UVerticalBoxSlot* UseSlot = Cast<UVerticalBoxSlot>(Button_Use->Slot))
+		{
+			UseSlot->SetPadding(TemplateSlot->GetPadding());
+			UseSlot->SetSize(TemplateSlot->GetSize());
+			UseSlot->SetHorizontalAlignment(TemplateSlot->GetHorizontalAlignment());
+			UseSlot->SetVerticalAlignment(TemplateSlot->GetVerticalAlignment());
+		}
+	}
+}
+
+void UPDItemActionMenuWidget::HandleUseClicked()
+{
+	OnDismissed.Broadcast();
+	if (UPDInventoryScreenWidget* OwnerScreen = Screen.Get())
+	{
+		OwnerScreen->RequestUse(Item, SlotIndex);
+	}
+}
+
 void UPDItemActionMenuWidget::EnsureQuickslotButtons()
 {
 	if (Button_Quickslot || Button_QuickslotRemove || Panel_QuickslotNumbers || !Panel_Buttons || !WidgetTree)
@@ -76,7 +114,7 @@ void UPDItemActionMenuWidget::EnsureQuickslotButtons()
 	for (int32 Quickslot = 0; Quickslot < 4; ++Quickslot)
 	{
 		const FName Name(*FString::Printf(TEXT("Button_Quickslot%dRuntime"), Quickslot + 3));
-		UButton* NumberButton = MakeButtonLike(*Button_Drop, Name, PDInventoryUI::GetQuickslotKeyText(Quickslot));
+		UButton* NumberButton = MakeButtonLike(*Button_Drop, Name, PDInventoryUI::GetQuickslotKeyText(Quickslot, this));
 		if (UHorizontalBoxSlot* NumberSlot = Numbers->AddChildToHorizontalBox(NumberButton))
 		{
 			NumberSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
@@ -160,6 +198,12 @@ void UPDItemActionMenuWidget::Configure(
 		Widget->SetVisibility(bShow ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 	};
 	ShowIf(Button_Hold, bEquipment && !bInHeld);
+	if (Button_Use)
+	{
+		// 서버가 다시 검사한다. 여기서는 시간을 들여 쓰는 등록 가능 소모품에만 보인다.
+		ShowIf(Button_Use, !bEquipment && Definition && Definition->CanRegisterQuickslot() &&
+			Cast<UPDTimedActionDefinition>(Definition->UseAction.Get()) != nullptr);
+	}
 	ShowIf(Button_Equip, bWeapon);
 	ShowIf(Button_Split, bSplittable);
 	ShowIf(Button_Drop, true);
@@ -178,11 +222,16 @@ void UPDItemActionMenuWidget::Configure(
 	{
 		ShowIf(Button_QuickslotRemove, !bEquipment && RegisteredQuickslot != INDEX_NONE);
 		PDInventoryUI::SetButtonLabel(Button_QuickslotRemove, FText::Format(
-			PDInventoryUI::GetText(TEXT("Action.QuickslotRemoveNumber")), PDInventoryUI::GetQuickslotKeyText(RegisteredQuickslot)));
+			PDInventoryUI::GetText(TEXT("Action.QuickslotRemoveNumber")), PDInventoryUI::GetQuickslotKeyText(RegisteredQuickslot, this)));
 	}
 	if (Panel_QuickslotNumbers)
 	{
 		Panel_QuickslotNumbers->SetVisibility(ESlateVisibility::Collapsed);
+	}
+	// 키를 재지정했을 수 있어 열 때마다 번호 버튼 글자를 지금 키로 맞춘다.
+	for (int32 Quickslot = 0; Quickslot < QuickslotNumberButtons.Num(); ++Quickslot)
+	{
+		PDInventoryUI::SetButtonLabel(QuickslotNumberButtons[Quickslot], PDInventoryUI::GetQuickslotKeyText(Quickslot, this));
 	}
 
 	PositionMenu(MenuPosition);
@@ -204,7 +253,7 @@ void UPDItemActionMenuWidget::ConfigureForStash(
 	MenuPosition = Position;
 
 	// 창고 아이템은 정리만 한다. 장착·버리기·퀵슬롯은 인벤토리로 꺼낸 뒤 한다.
-	for (UWidget* Widget : { static_cast<UWidget*>(Button_Hold.Get()), static_cast<UWidget*>(Button_Equip.Get()),
+	for (UWidget* Widget : { static_cast<UWidget*>(Button_Use.Get()), static_cast<UWidget*>(Button_Hold.Get()), static_cast<UWidget*>(Button_Equip.Get()),
 		static_cast<UWidget*>(Button_Drop.Get()), static_cast<UWidget*>(Button_Quickslot.Get()),
 		static_cast<UWidget*>(Button_QuickslotRemove.Get()), static_cast<UWidget*>(Panel_QuickslotNumbers.Get()) })
 	{

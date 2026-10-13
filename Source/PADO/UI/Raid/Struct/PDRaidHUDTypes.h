@@ -33,6 +33,10 @@ struct FPDRaidHUDMember
 	UPROPERTY(BlueprintReadOnly) float Health = 0.f;
 	UPROPERTY(BlueprintReadOnly) float MaxHealth = 0.f;
 	UPROPERTY(BlueprintReadOnly) EPDRaidHUDMemberStatus Status = EPDRaidHUDMemberStatus::Unknown;
+	/** 기절 중에만 의미가 있다. 남은 기절 체력은 클라이언트에서도 서버 시각으로 계산된다. */
+	UPROPERTY(BlueprintReadOnly) float DownedHealth = 0.f;
+	UPROPERTY(BlueprintReadOnly) float MaxDownedHealth = 0.f;
+	UPROPERTY(BlueprintReadOnly) bool bBeingRevived = false;
 };
 
 USTRUCT(BlueprintType)

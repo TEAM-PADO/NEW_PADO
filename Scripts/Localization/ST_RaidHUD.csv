@@ -25,3 +25,14 @@ Ammo.Loaded,현재
 Ammo.NoChoices,선택할 수 있는 탄종이 없습니다.
 Ammo.RequestRejected,탄종 변경을 요청할 수 없습니다.
 Ammo.Reloading,재장전 중
+Health.Downed,기절
+Member.Reviving,소생 중
+Gauge.Revive,소생 · {0}
+Gauge.Reload,재장전
+Gauge.UseItem,{0} 사용
+Gauge.Generic,사용 중
+Gauge.Seconds,{0}초
+Compass.North,북
+Compass.East,동
+Compass.South,남
+Compass.West,서
