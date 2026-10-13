@@ -28,6 +28,9 @@ public class PADO : ModuleRules
 
 			// Player / Item: 발 기록의 표면 재질, 트레이서 Cue
 			"PhysicsCore", "Niagara",
+
+			// Environment: planter PCG placement and grass generation
+			"PCG",
 		});
 
 
