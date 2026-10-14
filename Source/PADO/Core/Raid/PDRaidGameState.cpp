@@ -1,7 +1,26 @@
 #include "Core/Raid/PDRaidGameState.h"
 
+#include "Core/GameplayMessage/PDGameplayMessageTags.h"
 #include "Core/GameFlow/PDGameFlowSubsystem.h"
+#include "Core/Raid/Struct/PDRaidExtractionMessage.h"
 #include "Engine/GameInstance.h"
+#include "GameFramework/GameplayMessageSubsystem.h"
+#include "GameFramework/PlayerState.h"
+#include "Net/UnrealNetwork.h"
+
+void APDRaidGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME(APDRaidGameState, RaidParticipants);
+}
+
+const FPDRaidParticipant* APDRaidGameState::FindRaidParticipant(const APlayerState* PlayerState) const
+{
+	return RaidParticipants.FindByPredicate([PlayerState](const FPDRaidParticipant& Participant)
+	{
+		return Participant.PlayerState == PlayerState;
+	});
+}
 
 void APDRaidGameState::HandleMatchIsWaitingToStart()
 {
@@ -30,4 +49,163 @@ void APDRaidGameState::PublishRaidState()
 		Flow->RefreshGameplayWorldState(GetWorld());
 	}
 	OnRaidStateChanged.Broadcast();
+}
+
+void APDRaidGameState::InitializeRaidParticipants(const TArray<APlayerState*>& PlayerStates)
+{
+	if (!HasAuthority())
+	{
+		return;
+	}
+
+	RaidParticipants.Reset();
+	for (APlayerState* PlayerState : PlayerStates)
+	{
+		if (!IsValid(PlayerState) || RaidParticipants.ContainsByPredicate([PlayerState](const FPDRaidParticipant& Participant)
+		{
+			return Participant.PlayerState == PlayerState;
+		}))
+		{
+			continue;
+		}
+
+		FPDRaidParticipant& Participant = RaidParticipants.AddDefaulted_GetRef();
+		Participant.PlayerState = PlayerState;
+	}
+	PublishRaidParticipants();
+}
+
+bool APDRaidGameState::BeginExtraction(APlayerState* PlayerState, const FName ExtractionId,
+	const float DurationSeconds, const double EndServerTime)
+{
+	FPDRaidParticipant* Participant = RaidParticipants.FindByPredicate([PlayerState](const FPDRaidParticipant& Entry)
+	{
+		return Entry.PlayerState == PlayerState;
+	});
+	if (!HasAuthority() || !Participant || Participant->State != EPDRaidParticipantState::Active
+		|| ExtractionId.IsNone() || !FMath::IsFinite(DurationSeconds) || DurationSeconds <= 0.0f
+		|| !FMath::IsFinite(EndServerTime) || EndServerTime <= 0.0)
+	{
+		return false;
+	}
+
+	Participant->State = EPDRaidParticipantState::Extracting;
+	Participant->ExtractionId = ExtractionId;
+	Participant->ExtractionDurationSeconds = DurationSeconds;
+	Participant->ExtractionEndServerTime = EndServerTime;
+	PublishRaidParticipants();
+	return true;
+}
+
+bool APDRaidGameState::CancelExtraction(APlayerState* PlayerState, const FName ExtractionId)
+{
+	FPDRaidParticipant* Participant = RaidParticipants.FindByPredicate([PlayerState](const FPDRaidParticipant& Entry)
+	{
+		return Entry.PlayerState == PlayerState;
+	});
+	if (!HasAuthority() || !Participant || Participant->State != EPDRaidParticipantState::Extracting
+		|| Participant->ExtractionId != ExtractionId)
+	{
+		return false;
+	}
+
+	Participant->State = EPDRaidParticipantState::Active;
+	Participant->ExtractionId = NAME_None;
+	Participant->ExtractionDurationSeconds = 0.0f;
+	Participant->ExtractionEndServerTime = 0.0;
+	PublishRaidParticipants();
+	return true;
+}
+
+bool APDRaidGameState::CompleteExtraction(APlayerState* PlayerState)
+{
+	FPDRaidParticipant* Participant = RaidParticipants.FindByPredicate([PlayerState](const FPDRaidParticipant& Entry)
+	{
+		return Entry.PlayerState == PlayerState;
+	});
+	if (!HasAuthority() || !Participant || Participant->State != EPDRaidParticipantState::Extracting)
+	{
+		return false;
+	}
+
+	Participant->State = EPDRaidParticipantState::Extracted;
+	PublishRaidParticipants();
+	return true;
+}
+
+bool APDRaidGameState::FailParticipant(APlayerState* PlayerState)
+{
+	FPDRaidParticipant* Participant = RaidParticipants.FindByPredicate([PlayerState](const FPDRaidParticipant& Entry)
+	{
+		return Entry.PlayerState == PlayerState;
+	});
+	if (!HasAuthority() || !Participant
+		|| (Participant->State != EPDRaidParticipantState::Active
+			&& Participant->State != EPDRaidParticipantState::Extracting))
+	{
+		return false;
+	}
+
+	Participant->State = EPDRaidParticipantState::Failed;
+	Participant->ExtractionId = NAME_None;
+	Participant->ExtractionDurationSeconds = 0.0f;
+	Participant->ExtractionEndServerTime = 0.0;
+	PublishRaidParticipants();
+	return true;
+}
+
+void APDRaidGameState::OnRep_RaidParticipants()
+{
+	PublishRaidParticipants();
+}
+
+void APDRaidGameState::PublishRaidParticipants()
+{
+	for (const FPDRaidParticipant& Participant : RaidParticipants)
+	{
+		if (!IsValid(Participant.PlayerState))
+		{
+			continue;
+		}
+
+		const TWeakObjectPtr<APlayerState> Key(Participant.PlayerState);
+		const FPDRaidParticipant* Previous = PublishedParticipants.Find(Key);
+		if (UGameplayMessageSubsystem::HasInstance(this))
+		{
+			FPDRaidExtractionMessage Message;
+			Message.PlayerState = Participant.PlayerState;
+			Message.ExtractionId = Participant.ExtractionId;
+			Message.ExtractionDurationSeconds = Participant.ExtractionDurationSeconds;
+			Message.ExtractionEndServerTime = Participant.ExtractionEndServerTime;
+
+			if (Participant.State == EPDRaidParticipantState::Extracting
+				&& (!Previous || Previous->State != EPDRaidParticipantState::Extracting))
+			{
+				UGameplayMessageSubsystem::Get(this).BroadcastMessage(
+					PADOGameplayMessageTags::RaidExtractionStartedMessage, Message);
+			}
+			else if (Participant.State == EPDRaidParticipantState::Extracted
+				&& (!Previous || Previous->State != EPDRaidParticipantState::Extracted))
+			{
+				UGameplayMessageSubsystem::Get(this).BroadcastMessage(
+					PADOGameplayMessageTags::RaidExtractionCompletedMessage, Message);
+			}
+			else if (Previous && Previous->State == EPDRaidParticipantState::Extracting
+				&& Participant.State != EPDRaidParticipantState::Extracting)
+			{
+				Message.ExtractionId = Previous->ExtractionId;
+				Message.ExtractionDurationSeconds = Previous->ExtractionDurationSeconds;
+				Message.ExtractionEndServerTime = Previous->ExtractionEndServerTime;
+				UGameplayMessageSubsystem::Get(this).BroadcastMessage(
+					PADOGameplayMessageTags::RaidExtractionCancelledMessage, Message);
+			}
+		}
+		PublishedParticipants.Add(Key, Participant);
+	}
+
+	if (HasAuthority())
+	{
+		ForceNetUpdate();
+	}
+	OnRaidParticipantsChanged.Broadcast();
 }
