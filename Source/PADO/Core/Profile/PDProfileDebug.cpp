@@ -73,9 +73,10 @@ namespace PDProfileDebug
 			{
 				const APDPlayerController* Controller = It->IsValid() ? Cast<APDPlayerController>(It->Get()) : nullptr;
 				const FPDSessionPlayerProfile* Cached = Controller && Profiles ? Profiles->FindProfile(Controller->GetSessionProfileParticipantId()) : nullptr;
-				UE_LOG(LogPDSession, Display, TEXT("PD.Profile.SessionStatus: PlayerIndex=%d Ready=%d Cached=%d Result=%s Pending=%d SavedRevision=%lld Error=%s"),
+				UE_LOG(LogPDSession, Display, TEXT("PD.Profile.SessionStatus: PlayerIndex=%d Ready=%d Cached=%d Result=%s Pending=%d ActiveRaid=%s ResolvedRaid=%s SavedRevision=%lld Error=%s"),
 					Index, Controller && Controller->IsSessionProfileReady(), Cached != nullptr,
 					Cached ? *Cached->Checkpoint.ResultId.ToString() : TEXT("None"), Cached && Cached->HasUnfinishedCheckpoint(),
+					Cached ? *Cached->ActiveRaidId.ToString() : TEXT("None"), Cached ? *Cached->ResolvedRaidId.ToString() : TEXT("None"),
 					Cached ? Cached->LastSavedClientRevision : 0, Cached ? *Cached->LastSaveError : TEXT(""));
 			}
 			return;
@@ -122,10 +123,11 @@ namespace PDProfileDebug
 		else if (Args.Num() == 1 && Args[0].Equals(TEXT("Status"), ESearchCase::IgnoreCase))
 		{
 			const FPDProfileData Data = Profile->GetProfile();
-			UE_LOG(LogPDSession, Display, TEXT("PD.Profile.Status: HasProfile=%d Slot=%s Revision=%lld Dirty=%d Busy=%d RetryPending=%d RetryAttempt=%d Items=%d Inventory=%d Equipment=%d Stash=%d"),
+			UE_LOG(LogPDSession, Display, TEXT("PD.Profile.Status: HasProfile=%d Slot=%s Revision=%lld Dirty=%d Busy=%d RetryPending=%d RetryAttempt=%d Items=%d Inventory=%d Equipment=%d Stash=%d ActiveRaid=%s ResolvedRaid=%s RaidRecovered=%d"),
 				Profile->HasProfile(), *Profile->GetSelectedSlotName(), Data.ProfileRevision, Profile->IsDirty(), Profile->IsBusy(),
 				Profile->IsSaveRetryPending(), Profile->GetSaveRetryAttempt(),
-				Data.bHasItemSnapshot, Data.Items.Inventory.Num(), Data.Items.Equipment.Num(), Data.Items.Stash.Num());
+				Data.bHasItemSnapshot, Data.Items.Inventory.Num(), Data.Items.Equipment.Num(), Data.Items.Stash.Num(),
+				*Data.ActiveRaidId.ToString(), *Data.ResolvedRaidId.ToString(), Profile->DidRecoverUnfinishedRaid());
 			return;
 		}
 		else
