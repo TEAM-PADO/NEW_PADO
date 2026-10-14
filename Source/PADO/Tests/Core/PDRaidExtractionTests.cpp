@@ -6,6 +6,9 @@
 #include "Core/Raid/PDRaidGameState.h"
 #include "GameFramework/PlayerState.h"
 #include "Inventory/Struct/PDPersonalItemSnapshot.h"
+#include "Character/PDHealthComponent.h"
+#include "Tests/PDCharacterTestUtils.h"
+#include "UObject/UnrealType.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDRaidExtractionStateTest, "PADO.Core.Raid.ExtractionState",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -110,6 +113,62 @@ bool FPDRaidResultRulesTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("미탈출 실패 시 퀵슬롯 등록 제거"), Failed.Quickslots.IsEmpty());
 	TestEqual(TEXT("개인 창고 데이터는 유지"), Failed.Stash.Num(), 1);
 	TestEqual(TEXT("스냅샷 버전은 유지"), Failed.Version, Current.Version);
+	return true;
+}
+
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDRaidWipeRulesTest, "PADO.Core.Raid.WipeRules",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+/** 기존 생명 컴포넌트로 전원 기절·혼합 결과·미초기화 참가자의 전멸 판정을 검증합니다. */
+bool FPDRaidWipeRulesTest::RunTest(const FString& Parameters)
+{
+	FWorldContext* Context = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateTestWorld(Context);
+	if (!TestNotNull(TEXT("전멸 시험 월드"), World))
+	{
+		return false;
+	}
+	ATPSCharacterBase* First = PDCharacterTestUtils::SpawnPlayerCharacter(World);
+	ATPSCharacterBase* Second = PDCharacterTestUtils::SpawnPlayerCharacter(World);
+	FStructProperty* LifeProperty = FindFProperty<FStructProperty>(UPDHealthComponent::StaticClass(), TEXT("LifeState"));
+	if (!TestNotNull(TEXT("첫 참가자"), First) || !TestNotNull(TEXT("두 번째 참가자"), Second)
+		|| !TestNotNull(TEXT("생명 상태 속성"), LifeProperty))
+	{
+		PDTestWorldUtils::DestroyTestWorld(World);
+		return false;
+	}
+	/** 전투 구현을 수정하지 않고 시험 사본의 생명 상태만 설정합니다. */
+	FPDLifeStateStruct& FirstLife = *LifeProperty->ContainerPtrToValuePtr<FPDLifeStateStruct>(First->GetHealthComponent());
+	FPDLifeStateStruct& SecondLife = *LifeProperty->ContainerPtrToValuePtr<FPDLifeStateStruct>(Second->GetHealthComponent());
+	FPDRaidParticipant Host;
+	Host.PlayerState = First->GetPlayerState();
+	FPDRaidParticipant Guest;
+	Guest.PlayerState = Second->GetPlayerState();
+	TArray<FPDRaidParticipant> Participants = {Host, Guest};
+	TestFalse(TEXT("활동 가능한 두 사람은 전멸 아님"), APDRaidGameMode::IsRemainingPartyWiped(Participants));
+	FirstLife.State = EPDLifeState::Downed;
+	TestFalse(TEXT("한 명이라도 생존 활동 가능하면 기절자의 레이드 유지"), APDRaidGameMode::IsRemainingPartyWiped(Participants));
+	Participants[0].State = EPDRaidParticipantState::Extracting;
+	SecondLife.State = EPDLifeState::Downed;
+	TestTrue(TEXT("탈출 대기 포함 전원 기절이면 전멸"), APDRaidGameMode::IsRemainingPartyWiped(Participants));
+	SecondLife.State = EPDLifeState::Dead;
+	TestTrue(TEXT("기절·사망 혼합도 전멸"), APDRaidGameMode::IsRemainingPartyWiped(Participants));
+	Participants[1].State = EPDRaidParticipantState::Extracted;
+	SecondLife.State = EPDLifeState::Alive;
+	TestTrue(TEXT("이미 탈출한 생존자는 남은 기절자를 소생할 수 없음"), APDRaidGameMode::IsRemainingPartyWiped(Participants));
+	Participants[1].State = EPDRaidParticipantState::Failed;
+	TestTrue(TEXT("실패 완료자는 전멸 대상에서 제외"), APDRaidGameMode::IsRemainingPartyWiped(Participants));
+	Participants[0].State = EPDRaidParticipantState::Extracted;
+	TestFalse(TEXT("남은 미탈출 인원이 없으면 전멸 대신 기존 전체 결과 처리"), APDRaidGameMode::IsRemainingPartyWiped(Participants));
+	Participants[0].State = EPDRaidParticipantState::Active;
+	Participants[0].PlayerState = World->SpawnActor<APlayerState>();
+	TestFalse(TEXT("Pawn 없는 미초기화 참가자를 전멸로 오인하지 않음"), APDRaidGameMode::IsRemainingPartyWiped(Participants));
+	Participants.SetNum(1);
+	Participants[0] = Host;
+	TestTrue(TEXT("1인 기절도 소생 가능한 동료가 없어 전멸"), APDRaidGameMode::IsRemainingPartyWiped(Participants));
+	TestFalse(TEXT("빈 명단은 전멸 아님"), APDRaidGameMode::IsRemainingPartyWiped({}));
+	PDTestWorldUtils::DestroyTestWorld(World);
 	return true;
 }
 

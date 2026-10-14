@@ -115,6 +115,22 @@ bool FPDProfileCheckpointAckTest::RunTest(const FString& Parameters)
 	FPDProfileCheckpoint Next;
 	TestFalse(TEXT("미완료 결과가 있으면 새 결과 거절"), Context.Server->CreateCheckpoint(TEXT("OwnerA"), Context.Inventory, Next, Error));
 	TestFalse(TEXT("미완료 저장 중 여행 캐시 갱신 거절"), Context.Server->CaptureRuntime(TEXT("OwnerA"), Context.Inventory, Error));
+	TestEqual(TEXT("귀환 직전 최신 물품 변경"), Context.Inventory->ServerCreateItem(PDProfileSyncTests::TAG_ProfileMaterial, 2), EPDItemContainerResult::Success);
+	TestTrue(TEXT("레이드 귀환은 미완료 저장 중에도 최신 런타임 보관"),
+		Context.Server->CaptureRuntimeForRaidReturn(TEXT("OwnerA"), Context.Inventory, Error));
+	const FPDSessionPlayerProfile* Returning = Context.Server->FindProfile(TEXT("OwnerA"));
+	TestTrue(TEXT("귀환 캐시 보관으로 저장 성공을 조작하지 않음"), Returning->HasUnfinishedCheckpoint());
+	TestEqual(TEXT("기존 결과 ID 유지"), Returning->Checkpoint.ResultId, Checkpoint.ResultId);
+	TestTrue(TEXT("기존 파일 저장 사본은 변경하지 않음"), Returning->Checkpoint.Items.Inventory.IsEmpty());
+	APDPlayerState* ReturnedState = PDCharacterTestUtils::SpawnPlayerState(Context.World);
+	UPDInventoryComponent* ReturnedInventory = ReturnedState ? ReturnedState->GetInventoryComponent() : nullptr;
+	if (TestNotNull(TEXT("귀환 후 새 인벤토리"), ReturnedInventory))
+	{
+		ReturnedInventory->SetCatalogOverride(Context.Catalog);
+		TestTrue(TEXT("미완료 저장 상태에서 귀환 런타임 복원"), Context.Server->RestoreRuntime(TEXT("OwnerA"), ReturnedInventory, Error));
+		TestEqual(TEXT("최신 물품 상태로 복원"), ReturnedInventory->CountByItemId(PDProfileSyncTests::TAG_ProfileMaterial), 2);
+	}
+	TestFalse(TEXT("귀환 허용이 출격 저장 게이트를 해제하지 않음"), Context.Server->CaptureRuntime(TEXT("OwnerA"), Context.Inventory, Error));
 	TestTrue(TEXT("재시도 성공 응답"), Context.Server->AcknowledgeCheckpoint(TEXT("OwnerA"), Checkpoint.ResultId, true, 5, TEXT("")));
 	TestTrue(TEXT("중복 성공 응답 허용"), Context.Server->AcknowledgeCheckpoint(TEXT("OwnerA"), Checkpoint.ResultId, true, 5, TEXT("")));
 	TestFalse(TEXT("늦은 실패가 성공을 취소하지 않음"), Context.Server->AcknowledgeCheckpoint(TEXT("OwnerA"), Checkpoint.ResultId, false, 0, TEXT("")));
