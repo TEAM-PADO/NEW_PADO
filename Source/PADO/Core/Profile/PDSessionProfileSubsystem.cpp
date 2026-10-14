@@ -35,7 +35,7 @@ void UPDSessionProfileSubsystem::ResetSession()
 bool UPDSessionProfileSubsystem::RegisterProfile(const FString& ParticipantId, const FPDProfileData& Submitted, UPDInventoryComponent* Inventory, FString& OutError)
 {
 	OutError.Reset();
-	if (ParticipantId.IsEmpty() || !Submitted.ProfileId.IsValid() || Submitted.ProfileRevision <= 0
+	if (ParticipantId.IsEmpty() || !Submitted.ProfileId.IsValid() || Submitted.ProfileRevision <= 0 || Submitted.ActiveRaidId.IsValid()
 		|| !PDSessionProfiles::IsServerInventory(Inventory) || !IsWithinTransportLimits(Submitted.Items))
 	{
 		OutError = TEXT("참가자, 프로필 식별자와 서버 인벤토리가 필요합니다.");
@@ -57,6 +57,7 @@ bool UPDSessionProfileSubsystem::RegisterProfile(const FString& ParticipantId, c
 	FPDSessionPlayerProfile NewProfile;
 	NewProfile.ProfileId = Submitted.ProfileId;
 	NewProfile.LastSavedClientRevision = Submitted.ProfileRevision;
+	NewProfile.ResolvedRaidId = Submitted.ResolvedRaidId;
 	/** 신규 프로필은 시작 인벤토리를 유지하고, 서버가 현재 값을 읽어 세션 사본을 만듭니다. */
 	NewProfile.RuntimeItems = Inventory->MakeSnapshot();
 	if (!Inventory->ValidateSnapshot(NewProfile.RuntimeItems, OutError))
@@ -126,8 +127,19 @@ bool UPDSessionProfileSubsystem::CreateExitCheckpoint(const FString& Participant
 }
 
 bool UPDSessionProfileSubsystem::CreateCheckpointInternal(const FString& ParticipantId, const UPDInventoryComponent* Inventory,
-	FPDProfileCheckpoint& OutCheckpoint, FString& OutError, const bool bAllowUnfinished)
+	FPDProfileCheckpoint& OutCheckpoint, FString& OutError, const bool bAllowUnfinished,
+	const FGuid BeginRaidId, const FGuid ResolveRaidId)
 {
+	const FPDSessionPlayerProfile* Existing = Profiles.Find(ParticipantId);
+	if (!Existing || (BeginRaidId.IsValid() && ResolveRaidId.IsValid())
+		|| (BeginRaidId.IsValid() && Existing->ResolvedRaidId == BeginRaidId)
+		|| (BeginRaidId.IsValid() && Existing->ActiveRaidId.IsValid() && Existing->ActiveRaidId != BeginRaidId)
+		|| (ResolveRaidId.IsValid() && Existing->ActiveRaidId.IsValid() && Existing->ActiveRaidId != ResolveRaidId)
+		|| (ResolveRaidId.IsValid() && !Existing->ActiveRaidId.IsValid() && Existing->ResolvedRaidId != ResolveRaidId))
+	{
+		OutError = TEXT("현재 참가자의 출격에 해당하는 결과가 아닙니다.");
+		return false;
+	}
 	if (!CaptureRuntimeInternal(ParticipantId, Inventory, OutError, bAllowUnfinished))
 	{
 		return false;
@@ -143,10 +155,52 @@ bool UPDSessionProfileSubsystem::CreateCheckpointInternal(const FString& Partici
 	Profile.Checkpoint.ResultId = FGuid::NewGuid();
 	++Profile.Checkpoint.Sequence;
 	Profile.Checkpoint.Items = Profile.RuntimeItems;
+	if (BeginRaidId.IsValid())
+	{
+		Profile.ActiveRaidId = BeginRaidId;
+	}
+	if (ResolveRaidId.IsValid())
+	{
+		Profile.ActiveRaidId.Invalidate();
+		Profile.ResolvedRaidId = ResolveRaidId;
+	}
+	Profile.Checkpoint.ActiveRaidId = Profile.ActiveRaidId;
+	Profile.Checkpoint.ResolvedRaidId = Profile.ResolvedRaidId;
+	Profile.CheckpointInventoryRevision = Inventory->GetRevision();
 	Profile.bCheckpointSaved = false;
 	Profile.LastSaveError.Reset();
 	OutCheckpoint = Profile.Checkpoint;
 	return true;
+}
+
+bool UPDSessionProfileSubsystem::CreateRaidStartCheckpoint(const FString& ParticipantId, const UPDInventoryComponent* Inventory,
+	const FGuid& RaidId, FPDProfileCheckpoint& OutCheckpoint, FString& OutError)
+{
+	if (!RaidId.IsValid())
+	{
+		OutError = TEXT("유효한 출격 식별자가 필요합니다.");
+		return false;
+	}
+	return CreateCheckpointInternal(ParticipantId, Inventory, OutCheckpoint, OutError, false, RaidId);
+}
+
+bool UPDSessionProfileSubsystem::CreateRaidResultCheckpoint(const FString& ParticipantId, const UPDInventoryComponent* Inventory,
+	const FGuid& RaidId, FPDProfileCheckpoint& OutCheckpoint, FString& OutError)
+{
+	if (!RaidId.IsValid())
+	{
+		OutError = TEXT("확정할 출격 식별자가 필요합니다.");
+		return false;
+	}
+	return CreateCheckpointInternal(ParticipantId, Inventory, OutCheckpoint, OutError, true, FGuid(), RaidId);
+}
+
+bool UPDSessionProfileSubsystem::IsRaidStartSaved(const FString& ParticipantId, const UPDInventoryComponent* Inventory, const FGuid& RaidId) const
+{
+	const FPDSessionPlayerProfile* Profile = Profiles.Find(ParticipantId);
+	return RaidId.IsValid() && Profile && PDSessionProfiles::IsServerInventory(Inventory)
+		&& Profile->ActiveRaidId == RaidId && Profile->Checkpoint.ActiveRaidId == RaidId
+		&& Profile->bCheckpointSaved && Profile->CheckpointInventoryRevision == Inventory->GetRevision();
 }
 
 bool UPDSessionProfileSubsystem::AcknowledgeCheckpoint(const FString& ParticipantId, const FGuid& ResultId, bool bSuccess, int64 ClientRevision, const FString& Error)

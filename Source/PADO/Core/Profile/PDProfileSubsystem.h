@@ -80,6 +80,13 @@ public:
 	UFUNCTION(BlueprintPure, Category = "PADO|Profile")
 	FString GetSelectedSlotName() const { return SelectedSlotName; }
 
+	/** 마지막 슬롯 로드에서 미완료 출격을 감지해 휴대품을 제거했는지 UI가 조회합니다. */
+	UFUNCTION(BlueprintPure, Category = "PADO|Profile")
+	bool DidRecoverUnfinishedRaid() const { return bRecoveredUnfinishedRaid; }
+
+	/** 서버가 승인한 레이드 시작 전 정상 이탈에서 보유 물품은 유지하고 출격 기록만 해제합니다. */
+	bool CancelRaidBeforeStart(FString& OutError);
+
 	UPROPERTY(BlueprintAssignable, Category = "PADO|Profile")
 	FPDProfileLoadComplete OnLoadComplete;
 
@@ -101,6 +108,7 @@ private:
 	int64 LastSavedRevision = 0;
 	int64 NextRequestId = 0;
 	bool bHasProfile = false;
+	bool bRecoveredUnfinishedRaid = false;
 	bool bLoading = false;
 	bool bDispatchingResults = false;
 	/** 종료 저장에서만 활성화되며 일반 체크포인트의 완료 응답 흐름은 유지합니다. */

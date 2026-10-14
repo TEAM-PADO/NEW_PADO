@@ -79,6 +79,7 @@ bool UPDProfileSubsystem::CreateProfile(const FString& OwnerId, const FString& S
 	Profile.ProfileRevision = 1;
 	LastSavedRevision = 0;
 	bHasProfile = true;
+	bRecoveredUnfinishedRaid = false;
 	return true;
 }
 
@@ -109,8 +110,10 @@ void UPDProfileSubsystem::HandleLoadComplete(const FString& SlotName, int32 User
 	{
 		Error = TEXT("저장 파일이 없거나 읽을 수 없는 형식입니다. 파일을 자동으로 덮어쓰지 않습니다.");
 	}
-	else if (Save->SaveVersion != UPDProfileSaveGame::CurrentSaveVersion || Save->OwnerId != ExpectedOwnerId
+	else if (Save->SaveVersion < UPDProfileSaveGame::MinimumSupportedSaveVersion
+		|| Save->SaveVersion > UPDProfileSaveGame::CurrentSaveVersion || Save->OwnerId != ExpectedOwnerId
 		|| !Save->Profile.ProfileId.IsValid() || Save->Profile.ProfileRevision <= 0
+		|| (Save->SaveVersion >= 2 && Save->Profile.ActiveRaidId.IsValid() && Save->Profile.ProfileRevision == MAX_int64)
 		|| (Save->Profile.bHasItemSnapshot && Save->Profile.Items.Version != FPDPersonalItemSnapshot::CurrentVersion))
 	{
 		Error = TEXT("저장 버전, 소유 계정 또는 프로필 정보가 올바르지 않습니다.");
@@ -120,11 +123,38 @@ void UPDProfileSubsystem::HandleLoadComplete(const FString& SlotName, int32 User
 		SelectedSlotName = SlotName;
 		SelectedOwnerId = ExpectedOwnerId;
 		Profile = Save->Profile;
+		if (Save->SaveVersion == 1)
+		{
+			/** 구버전에는 출격 기록이 없었습니다. 추가 필드의 기본값을 명시적으로 적용합니다. */
+			Profile.ActiveRaidId.Invalidate();
+			Profile.ResolvedRaidId.Invalidate();
+		}
 		LastSavedRevision = Profile.ProfileRevision;
 		bHasProfile = true;
+		bRecoveredUnfinishedRaid = false;
+		if (Profile.ActiveRaidId.IsValid())
+		{
+			/** 파일을 읽은 직후 정리하여 거점 구성·프로필 제출에 출격 전 휴대품이 다시 노출되지 않게 합니다. */
+			Profile.Items = MakeFailedRaidSnapshot(Profile.Items);
+			Profile.bHasItemSnapshot = true;
+			Profile.ResolvedRaidId = Profile.ActiveRaidId;
+			Profile.ActiveRaidId.Invalidate();
+			++Profile.ProfileRevision;
+			bRecoveredUnfinishedRaid = true;
+			UE_LOG(LogPDSession, Warning, TEXT("PD.Profile.RaidRecovery: unresolved raid=%s. Carried items removed; stash preserved."), *Profile.ResolvedRaidId.ToString());
+		}
 	}
 	/** 아이템 카탈로그에 따른 내용 검증은 서버 적용 시 기존 ValidateSnapshot API로 수행합니다. */
 	UE_LOG(LogPDSession, Display, TEXT("PD.Profile.Load: Success=%d Slot=%s Error=%s"), Error.IsEmpty(), *SlotName, *Error);
+	if (Error.IsEmpty() && bRecoveredUnfinishedRaid)
+	{
+		/** 재저장 실패에도 파일의 기존 미완료 기록이 다음 로드에서 같은 손실 규칙을 다시 적용합니다. */
+		FString SaveError;
+		if (RequestSave(SaveError, true) == 0)
+		{
+			UE_LOG(LogPDSession, Error, TEXT("PD.Profile.RaidRecovery: save request failed: %s"), *SaveError);
+		}
+	}
 	OnLoadComplete.Broadcast(Error.IsEmpty(), Error);
 }
 
@@ -183,7 +213,29 @@ bool UPDProfileSubsystem::CommitDisconnectedRaidLoss(FString& OutError)
 	/** 월드가 정리 중이어도 캐시의 기존 창고를 보존합니다. 전투·미확정 전리품을 로컬에서 채택하지 않습니다. */
 	Profile.Items = MakeFailedRaidSnapshot(Profile.Items);
 	Profile.bHasItemSnapshot = true;
+	if (Profile.ActiveRaidId.IsValid())
+	{
+		Profile.ResolvedRaidId = Profile.ActiveRaidId;
+		Profile.ActiveRaidId.Invalidate();
+	}
 	++Profile.ProfileRevision;
+	return true;
+}
+
+bool UPDProfileSubsystem::CancelRaidBeforeStart(FString& OutError)
+{
+	OutError.Reset();
+	if (!bHasProfile || bLoading || !BoundSessionId.IsValid() || Profile.ProfileRevision == MAX_int64)
+	{
+		OutError = TEXT("시작 전 출격을 취소할 세션 프로필이 없습니다.");
+		return false;
+	}
+	if (Profile.ActiveRaidId.IsValid())
+	{
+		Profile.ResolvedRaidId = Profile.ActiveRaidId;
+		Profile.ActiveRaidId.Invalidate();
+		++Profile.ProfileRevision;
+	}
 	return true;
 }
 
@@ -212,10 +264,18 @@ bool UPDProfileSubsystem::CommitCheckpoint(const FPDProfileCheckpoint& Checkpoin
 		OutError = TEXT("이미 처리한 결과보다 오래된 저장 결과입니다.");
 		return false;
 	}
+	if (Profile.ActiveRaidId.IsValid() && Profile.ActiveRaidId != Checkpoint.ActiveRaidId
+		&& Profile.ActiveRaidId != Checkpoint.ResolvedRaidId)
+	{
+		OutError = TEXT("현재 출격을 확정하지 않은 결과가 출격 기록을 해제하거나 교체할 수 없습니다.");
+		return false;
+	}
 	if (!CommitConfirmedItems(Checkpoint.Items, Validator, OutError))
 	{
 		return false;
 	}
+	Profile.ActiveRaidId = Checkpoint.ActiveRaidId;
+	Profile.ResolvedRaidId = Checkpoint.ResolvedRaidId;
 	LastCheckpointId = Checkpoint.ResultId;
 	LastCheckpointSequence = Checkpoint.Sequence;
 	return true;

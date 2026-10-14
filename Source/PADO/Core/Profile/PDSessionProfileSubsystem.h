@@ -35,6 +35,14 @@ public:
 	bool CreateCheckpoint(const FString& ParticipantId, const UPDInventoryComponent* Inventory, FPDProfileCheckpoint& OutCheckpoint, FString& OutError);
 	/** 승인된 정거장·레이드 이탈 시 이전 미완료 결과를 최신 상태로 대체합니다. 저장 성공으로 간주하지 않습니다. */
 	bool CreateExitCheckpoint(const FString& ParticipantId, const UPDInventoryComponent* Inventory, FPDProfileCheckpoint& OutCheckpoint, FString& OutError);
+	/** 로딩 완료 뒤 출격 기록과 서버 물품을 같은 체크포인트로 생성합니다. 실제 파일 완료 ACK를 시작 조건으로 사용합니다. */
+	bool CreateRaidStartCheckpoint(const FString& ParticipantId, const UPDInventoryComponent* Inventory,
+		const FGuid& RaidId, FPDProfileCheckpoint& OutCheckpoint, FString& OutError);
+	/** 탈출·실패·시작 전 취소의 물품과 출격 기록 해제를 함께 생성하며 이전 미완료 결과를 대체합니다. */
+	bool CreateRaidResultCheckpoint(const FString& ParticipantId, const UPDInventoryComponent* Inventory,
+		const FGuid& RaidId, FPDProfileCheckpoint& OutCheckpoint, FString& OutError);
+	/** 같은 출격 기록의 실제 저장 성공과 현재 인벤토리 버전이 모두 일치해야 시작할 수 있습니다. */
+	bool IsRaidStartSaved(const FString& ParticipantId, const UPDInventoryComponent* Inventory, const FGuid& RaidId) const;
 	/** RPC 소유자로 구한 참가자와 현재 결과 ID를 대조합니다. 실패 시 완료로 처리하지 않습니다. */
 	bool AcknowledgeCheckpoint(const FString& ParticipantId, const FGuid& ResultId, bool bSuccess, int64 ClientRevision, const FString& Error);
 
@@ -43,7 +51,8 @@ private:
 	bool CaptureRuntimeInternal(const FString& ParticipantId, const UPDInventoryComponent* Inventory, FString& OutError, bool bAllowUnfinished);
 	/** 일반 체크포인트와 종료 체크포인트의 검증·순서 발급을 공유합니다. */
 	bool CreateCheckpointInternal(const FString& ParticipantId, const UPDInventoryComponent* Inventory,
-		FPDProfileCheckpoint& OutCheckpoint, FString& OutError, bool bAllowUnfinished);
+		FPDProfileCheckpoint& OutCheckpoint, FString& OutError, bool bAllowUnfinished,
+		FGuid BeginRaidId = FGuid(), FGuid ResolveRaidId = FGuid());
 	UPROPERTY(Transient)
 	TMap<FString, FPDSessionPlayerProfile> Profiles;
 	FGuid SessionId;
