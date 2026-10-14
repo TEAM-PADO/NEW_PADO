@@ -57,6 +57,8 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "PADO|Profile")
 	bool IsBusy() const { return bLoading || bDispatchingResults || PendingSaves.Num() > 0 || IsSaveRetryPending(); }
+	/** 파일 저장 중인 최신 캐시는 사용할 수 있지만 슬롯 로드 중에는 이전 캐시를 복원하지 않습니다. */
+	bool IsLoadingProfile() const { return bLoading; }
 
 	/** 파일 쓰기 사이의 자동 재시도 대기 상태를 UI에 제공합니다. 종료 차단 조건은 아닙니다. */
 	UFUNCTION(BlueprintPure, Category = "PADO|Profile")

@@ -8,10 +8,13 @@
 #include "Core/Raid/PDRaidGameMode.h"
 #include "Core/Raid/PDRaidGameState.h"
 #include "Core/GameFlow/PDGameFlowSubsystem.h"
+#include "Core/GameFlow/PDGameFlowSettings.h"
 #include "Core/Profile/PDProfileSubsystem.h"
 #include "Core/Profile/PDSessionProfileSubsystem.h"
 #include "Character/PDPlayerState.h"
 #include "Inventory/PDInventoryComponent.h"
+#include "Item/Catalog/PDItemCatalog.h"
+#include "TimerManager.h"
 #include "Engine/GameInstance.h"
 #include "Net/UnrealNetwork.h"
 #include "EnhancedInputComponent.h"
@@ -30,6 +33,13 @@
 #include "UI/TimedAction/PDTimedActionProgressWidget.h"
 #include "UI/PDUILog.h"
 #include "UI/PDUISubsystem.h"
+
+namespace PDPersonalBaseRestore
+{
+	/** 일반 복원은 한 번만 수행하고 PlayerState·카탈로그 준비가 늦은 경우에만 잠깐 기다립니다. */
+	constexpr float RetryIntervalSeconds = 0.1f;
+	constexpr int32 MaxInitializationAttempts = 100;
+}
 
 APDPlayerController::APDPlayerController(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
@@ -67,6 +77,12 @@ void APDPlayerController::Destroyed()
 FString APDPlayerController::GetSessionProfileParticipantId() const
 {
 	return ProfileParticipantId;
+}
+
+void APDPlayerController::ReceivedPlayer()
+{
+	Super::ReceivedPlayer();
+	QueuePersonalBaseProfileRestore();
 }
 
 UPDInventoryComponent* APDPlayerController::GetProfileInventory() const
@@ -218,6 +234,106 @@ void APDPlayerController::HandleProfileLoadComplete(bool bSuccess, const FString
 	{
 		RequestSubmitProfile();
 	}
+	else if (bSuccess)
+	{
+		QueuePersonalBaseProfileRestore();
+	}
+}
+
+bool APDPlayerController::IsPersonalBaseProfileWorld() const
+{
+	const UWorld* World = GetWorld();
+	const FString BasePackage = GetDefault<UPDGameFlowSettings>()->PersonalBaseMap.ToSoftObjectPath().GetLongPackageName();
+	return IsLocalController() && HasAuthority() && World && World->IsGameWorld()
+		&& World->GetNetMode() == NM_Standalone && !BasePackage.IsEmpty()
+		&& UWorld::RemovePIEPrefix(World->GetOutermost()->GetName()) == BasePackage;
+}
+
+void APDPlayerController::QueuePersonalBaseProfileRestore()
+{
+	if (!IsPersonalBaseProfileWorld())
+	{
+		return;
+	}
+	BindProfileCallbacks();
+	if (!PersonalBaseRestoreTimer.IsValid())
+	{
+		PersonalBaseRestoreAttempts = 0;
+		PersonalBaseRestoreTimer = GetWorldTimerManager().SetTimerForNextTick(this, &ThisClass::HandlePersonalBaseProfileRestore);
+	}
+}
+
+void APDPlayerController::HandlePersonalBaseProfileRestore()
+{
+	PersonalBaseRestoreTimer.Invalidate();
+	if (!IsPersonalBaseProfileWorld())
+	{
+		return;
+	}
+	const UPDProfileSubsystem* Profile = GetLocalProfileSubsystem();
+	if (!Profile || (!Profile->HasProfile() && !Profile->IsLoadingProfile()))
+	{
+		/** 슬롯 선택 전에는 물품을 추정하지 않고 이후 로드·최초 저장 완료 이벤트를 기다립니다. */
+		return;
+	}
+	FString Error;
+	if (!Profile->IsLoadingProfile() && TryRestorePersonalBaseInventory(Profile->GetProfile(), Error))
+	{
+		return;
+	}
+	if (!Error.IsEmpty())
+	{
+		UE_LOG(LogPDSession, Warning, TEXT("PD.Profile.BaseRestore: Failed Error=%s"), *Error);
+		return;
+	}
+	if (++PersonalBaseRestoreAttempts >= PDPersonalBaseRestore::MaxInitializationAttempts)
+	{
+		UE_LOG(LogPDSession, Warning, TEXT("PD.Profile.BaseRestore: initialization wait expired. Check PlayerState, inventory and item catalog."));
+		return;
+	}
+	GetWorldTimerManager().SetTimer(PersonalBaseRestoreTimer, this, &ThisClass::HandlePersonalBaseProfileRestore,
+		PDPersonalBaseRestore::RetryIntervalSeconds, false);
+}
+
+bool APDPlayerController::TryRestorePersonalBaseInventory(const FPDProfileData& Profile, FString& OutError)
+{
+	OutError.Reset();
+	if (!IsPersonalBaseProfileWorld() || !Profile.ProfileId.IsValid() || Profile.ProfileRevision <= 0 || Profile.ActiveRaidId.IsValid())
+	{
+		OutError = TEXT("개인 거점의 유효한 확정 프로필만 복원할 수 있습니다.");
+		return false;
+	}
+	UPDInventoryComponent* Inventory = GetProfileInventory();
+	if (!Inventory || !Inventory->HasBeenInitialized())
+	{
+		return false;
+	}
+	if (LastBaseProfileInventory.Get() == Inventory && LastBaseProfileId == Profile.ProfileId
+		&& LastBaseProfileRevision == Profile.ProfileRevision)
+	{
+		return true;
+	}
+	if (Profile.bHasItemSnapshot)
+	{
+		const UPDItemCatalog* Catalog = Inventory->GetCatalog();
+		if (!Catalog || !Catalog->IsInitialized())
+		{
+			return false;
+		}
+		if (!Inventory->ServerApplySnapshot(Profile.Items, OutError))
+		{
+			return false;
+		}
+	}
+	/** 신규 프로필도 처리한 대상을 기록하되 기본 물품을 빈 스냅샷으로 덮어쓰지 않습니다. */
+	LastBaseProfileInventory = Inventory;
+	LastBaseProfileId = Profile.ProfileId;
+	LastBaseProfileRevision = Profile.ProfileRevision;
+	const FPDPersonalItemSnapshot RestoredItems = Inventory->MakeSnapshot();
+	UE_LOG(LogPDSession, Display, TEXT("PD.Profile.BaseRestore: Applied=%d Revision=%lld Inventory=%d Equipment=%d Stash=%d"),
+		Profile.bHasItemSnapshot, Profile.ProfileRevision, RestoredItems.Inventory.Num(),
+		RestoredItems.Equipment.Num(), RestoredItems.Stash.Num());
+	return true;
 }
 
 bool APDPlayerController::CaptureSessionProfile(FString& OutError, const bool bForRaidReturn)
@@ -308,6 +424,11 @@ void APDPlayerController::ClientSaveProfileCheckpoint_Implementation(const FPDPr
 
 void APDPlayerController::HandleProfileSaveComplete(const FPDProfileSaveResult& Result)
 {
+	/** 거점에 머문 채 새 슬롯을 생성·저장하는 경우도 같은 복원 진입점을 사용합니다. 실패한 최신 캐시도 유지합니다. */
+	if (!LastBaseProfileInventory.IsValid())
+	{
+		QueuePersonalBaseProfileRestore();
+	}
 	if (bIssuingProfileSave)
 	{
 		ImmediateProfileSaveResult = Result;
@@ -382,6 +503,13 @@ void APDPlayerController::BeginPlay()
 	{
 		InventoryCommands->OnOpenedContainerChanged.AddDynamic(this, &ThisClass::HandleOpenedContainerChanged);
 	}
+	QueuePersonalBaseProfileRestore();
+}
+
+void APDPlayerController::OnPossess(APawn* InPawn)
+{
+	Super::OnPossess(InPawn);
+	QueuePersonalBaseProfileRestore();
 }
 
 void APDPlayerController::RequestSetStationReady(const bool bReady)
@@ -654,6 +782,7 @@ void APDPlayerController::SetupInputComponent()
 
 void APDPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	GetWorldTimerManager().ClearTimer(PersonalBaseRestoreTimer);
 	UnbindProfileCallbacks();
 	if (TimedActionProgress)
 	{
