@@ -383,7 +383,23 @@ void APDPlayerController::RequestConfirmStationExchange()
 {
 	if (IsLocalController())
 	{
-		ServerConfirmStationExchange();
+		ClientStationRequestResult(TEXT("ExchangeComplete"), false, TEXT("교환 완료 체크가 종료 투표로 변경됐습니다. 종료 투표 응답 API를 사용하세요."));
+	}
+}
+
+void APDPlayerController::RequestRespondStationExitVote(const FGuid VoteId, const bool bAgree)
+{
+	if (IsLocalController())
+	{
+		ServerRespondStationExitVote(VoteId, bAgree);
+	}
+}
+
+void APDPlayerController::RequestCancelStationExitVote(const FGuid VoteId)
+{
+	if (IsLocalController())
+	{
+		ServerCancelStationExitVote(VoteId);
 	}
 }
 
@@ -395,12 +411,20 @@ void APDPlayerController::RequestLeaveStation()
 	}
 }
 
-void APDPlayerController::ServerConfirmStationExchange_Implementation()
+void APDPlayerController::ServerRespondStationExitVote_Implementation(const FGuid VoteId, const bool bAgree)
 {
 	APDStationGameMode* Mode = GetWorld() ? GetWorld()->GetAuthGameMode<APDStationGameMode>() : nullptr;
 	FString Error;
-	const bool bSuccess = Mode && Mode->TryConfirmExchange(this, Error);
-	ClientStationRequestResult(TEXT("ExchangeComplete"), bSuccess, Mode ? Error : TEXT("정거장에서만 요청할 수 있습니다."));
+	const bool bSuccess = Mode && Mode->TryRespondExitVote(this, VoteId, bAgree, Error);
+	ClientStationRequestResult(TEXT("ExitVoteResponse"), bSuccess, Mode ? Error : TEXT("정거장에서만 요청할 수 있습니다."));
+}
+
+void APDPlayerController::ServerCancelStationExitVote_Implementation(const FGuid VoteId)
+{
+	APDStationGameMode* Mode = GetWorld() ? GetWorld()->GetAuthGameMode<APDStationGameMode>() : nullptr;
+	FString Error;
+	const bool bSuccess = Mode && Mode->TryCancelExitVote(this, VoteId, Error);
+	ClientStationRequestResult(TEXT("ExitVoteCancel"), bSuccess, Mode ? Error : TEXT("정거장에서만 요청할 수 있습니다."));
 }
 
 void APDPlayerController::ServerLeaveStation_Implementation()
@@ -411,8 +435,23 @@ void APDPlayerController::ServerLeaveStation_Implementation()
 	ClientStationRequestResult(TEXT("Leave"), bSuccess, Mode ? Error : TEXT("정거장에서만 요청할 수 있습니다."));
 }
 
-void APDPlayerController::ClientReturnToPersonalBase_Implementation()
+void APDPlayerController::ClientReturnToPersonalBase_Implementation(const FPDProfileCheckpoint& FinalCheckpoint)
 {
+	/** 이전 파일 저장이 진행 중이어도 최종 상태를 사본으로 큐에 넣습니다. RPC 완료 응답은 종료 조건이 아닙니다. */
+	UPDProfileSubsystem* Profile = GetLocalProfileSubsystem();
+	FString Error;
+	if (!FinalCheckpoint.ResultId.IsValid() || !Profile
+		|| !UPDSessionProfileSubsystem::IsWithinTransportLimits(FinalCheckpoint.Items)
+		|| !Profile->CommitCheckpoint(FinalCheckpoint, GetProfileInventory(), Error)
+		|| Profile->RequestSave(Error) == 0)
+	{
+		ClientStationRequestResult(TEXT("ExitSave"), false,
+			Error.IsEmpty() ? TEXT("최종 저장을 요청하지 못했습니다. 마지막 저장 완료 데이터만 복구할 수 있습니다.") : Error);
+	}
+	else
+	{
+		ClientStationRequestResult(TEXT("ExitSave"), true, TEXT("저장 중에 게임을 종료하면 최신 데이터가 저장되지 않을 수 있습니다."));
+	}
 	if (UGameInstance* Instance = GetGameInstance())
 	{
 		if (UPDGameFlowSubsystem* Flow = Instance->GetSubsystem<UPDGameFlowSubsystem>())

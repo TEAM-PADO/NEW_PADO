@@ -34,9 +34,21 @@ public:
 	UFUNCTION(BlueprintPure, Category = "PADO|Station")
 	bool IsPlayerExiting(APlayerState* Player) const;
 
-	/** 유효한 참가자가 모두 교환 완료를 확인했는지 조회합니다. */
-	UFUNCTION(BlueprintPure, Category = "PADO|Station")
+	/** 기존 UI 이행용입니다. 교환 완료 체크는 폐기됐으며 항상 false를 반환합니다. */
+	UFUNCTION(BlueprintPure, Category = "PADO|Station", meta = (DeprecatedFunction, DeprecationMessage = "Use exit vote state and AreAllExitVotesAgreed."))
 	bool AreAllExchangesComplete() const;
+
+	/** 나가기 승인된 참가자를 제외한 현재 유효 인원이 모두 종료에 동의했는지 조회합니다. */
+	UFUNCTION(BlueprintPure, Category = "PADO|Station")
+	bool AreAllExitVotesAgreed() const;
+
+	/** UI용 남은 투표 시간입니다. 서버는 이 표시값이 아닌 서버 시각으로 판정합니다. */
+	UFUNCTION(BlueprintPure, Category = "PADO|Station")
+	float GetExitVoteRemainingSeconds() const;
+
+	/** 취소 후 재요청까지 남은 시간입니다. */
+	UFUNCTION(BlueprintPure, Category = "PADO|Station")
+	float GetExitVoteRetryRemainingSeconds() const;
 
 	/** 클라이언트 복제 수신과 리슨 서버 상태 변경 모두에서 알립니다. */
 	UPROPERTY(BlueprintAssignable, Category = "PADO|Station")
@@ -44,6 +56,8 @@ public:
 
 private:
 	friend class APDStationGameMode;
+	friend class FPDStationExitVoteRulesTest;
+	friend class FPDStationExitVoteBoundaryTest;
 
 	UPROPERTY(ReplicatedUsing = OnRep_Snapshot)
 	FPDStationSnapshot Snapshot;

@@ -364,12 +364,16 @@ namespace PDGameFlowDebug
 			*StaticEnum<EPDStationPhase>()->GetNameStringByValue(static_cast<int64>(Snapshot.Phase)),
 			Snapshot.Participants.Num(), StationState->AreAllPlayersReady() ? TEXT("Yes") : TEXT("No"),
 			StationState->CanHostStartRaid() ? TEXT("Yes") : TEXT("No"), Snapshot.bAdmissionOpen ? TEXT("Open") : TEXT("Closed")));
+		WriteMessage(FString::Printf(TEXT("ExitVote Id=%s State=%s Remaining=%.1f RetryRemaining=%.1f"),
+			*Snapshot.ExitVoteId.ToString(), *StaticEnum<EPDStationExitVoteState>()->GetNameStringByValue(static_cast<int64>(Snapshot.ExitVoteState)),
+			StationState->GetExitVoteRemainingSeconds(), StationState->GetExitVoteRetryRemainingSeconds()));
 		for (const FPDStationParticipant& Participant : Snapshot.Participants)
 		{
-			WriteMessage(FString::Printf(TEXT("Player=%s, Host=%s, Ready=%s, ExchangeComplete=%s, Leaving=%s"),
+			WriteMessage(FString::Printf(TEXT("Player=%s, Host=%s, Ready=%s, ExitVoteResponse=%s, Leaving=%s"),
 				IsValid(Participant.PlayerState) ? *Participant.PlayerState->GetPlayerName() : TEXT("Awaiting PlayerState replication"),
 				Participant.bHost ? TEXT("Yes") : TEXT("No"), Participant.bReady ? TEXT("Yes") : TEXT("No"),
-				Participant.bExchangeComplete ? TEXT("Yes") : TEXT("No"), Participant.bLeaving ? TEXT("Yes") : TEXT("No")));
+				*StaticEnum<EPDStationExitVoteResponse>()->GetNameStringByValue(static_cast<int64>(Participant.ExitVoteResponse)),
+				Participant.bLeaving ? TEXT("Yes") : TEXT("No")));
 		}
 	}
 
@@ -506,26 +510,51 @@ namespace PDGameFlowDebug
 		}
 	}
 
-	/** 완료 확인만 제공합니다. 취소 정책은 후속 합의 대상입니다. */
-	void ConfirmExchange(const TArray<FString>& Args, UWorld* World)
+	/** UI와 같은 현재 투표 ID로 응답하며 선택한 과거 ID의 거절도 시험합니다. */
+	void RespondExitVote(const TArray<FString>& Args, UWorld* World)
 	{
-		if (!Args.IsEmpty())
+		const APDStationGameState* State = World ? World->GetGameState<APDStationGameState>() : nullptr;
+		if (!State || Args.IsEmpty() || Args.Num() > 2 || (Args[0] != TEXT("0") && Args[0] != TEXT("1")))
 		{
-			WriteMessage(TEXT("Usage: PD.Station.ExchangeComplete"));
+			WriteMessage(TEXT("Usage: PD.Station.ExitVote <0|1> [VoteId]"));
+			return;
+		}
+		FGuid VoteId = State->GetStationSnapshot().ExitVoteId;
+		if (Args.Num() == 2 && !FGuid::Parse(Args[1], VoteId))
+		{
+			WriteMessage(TEXT("Invalid VoteId."));
 			return;
 		}
 		if (APDPlayerController* Controller = GetLocalRequestController(World))
 		{
-			Controller->RequestConfirmStationExchange();
+			Controller->RequestRespondStationExitVote(VoteId, Args[0] == TEXT("1"));
+		}
+	}
+
+	/** 호스트의 현재 투표 취소를 실제 소유자 RPC로 요청합니다. */
+	void CancelExitVote(const TArray<FString>& Args, UWorld* World)
+	{
+		const APDStationGameState* State = World ? World->GetGameState<APDStationGameState>() : nullptr;
+		if (!Args.IsEmpty() || !State)
+		{
+			WriteMessage(TEXT("Usage: PD.Station.ExitVote.Cancel"));
+			return;
+		}
+		if (APDPlayerController* Controller = GetLocalRequestController(World))
+		{
+			Controller->RequestCancelStationExitVote(State->GetStationSnapshot().ExitVoteId);
 		}
 	}
 
 	FAutoConsoleCommandWithWorldAndArgs LeaveCommand(
-		TEXT("PD.Session.Leave"), TEXT("저장 확인 후 정거장 나가기 또는 호스트 정상 종료"),
+		TEXT("PD.Session.Leave"), TEXT("개인 나가기 또는 호스트 종료 투표 시작"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&LeaveStation));
-	FAutoConsoleCommandWithWorldAndArgs ExchangeCompleteCommand(
-		TEXT("PD.Station.ExchangeComplete"), TEXT("본인의 정거장 교환 완료 확인"),
-		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&ConfirmExchange));
+	FAutoConsoleCommandWithWorldAndArgs ExitVoteCommand(
+		TEXT("PD.Station.ExitVote"), TEXT("현재 종료 투표 응답: PD.Station.ExitVote <0|1> [VoteId]"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&RespondExitVote));
+	FAutoConsoleCommandWithWorldAndArgs CancelExitVoteCommand(
+		TEXT("PD.Station.ExitVote.Cancel"), TEXT("호스트 종료 투표 취소"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&CancelExitVote));
 	FAutoConsoleCommandWithWorldAndArgs RaidReturnCommand(
 		TEXT("PD.Raid.Return"), TEXT("호스트 개발 전용 파티 귀환: PD.Raid.Return"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&ReturnRaidParty));

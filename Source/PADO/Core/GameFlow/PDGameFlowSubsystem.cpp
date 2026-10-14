@@ -446,10 +446,14 @@ void UPDGameFlowSubsystem::BeginApprovedPersonalBaseReturn()
 	SetFlowState(EPDGameFlowState::ClosingSession);
 	FString Error;
 	const UPDProfileSubsystem* Profile = GetGameInstance() ? GetGameInstance()->GetSubsystem<UPDProfileSubsystem>() : nullptr;
-	if (!ValidatePersonalBaseReturn(Error) || !Profile || !Profile->HasProfile() || Profile->IsBusy() || Profile->IsDirty())
+	if (!ValidatePersonalBaseReturn(Error))
 	{
-		OnFlowFailed.Broadcast(Error.IsEmpty() ? TEXT("개인 저장 완료 후 거점으로 복귀할 수 있습니다.") : Error);
+		OnFlowFailed.Broadcast(Error);
 		return;
+	}
+	if (Profile && (Profile->IsBusy() || Profile->IsDirty()))
+	{
+		UE_LOG(LogPDSession, Warning, TEXT("ReturnBase continues while profile save is pending or failed. Only completed saves are recoverable."));
 	}
 	if (bSessionDestroyedForBase)
 	{
@@ -485,10 +489,9 @@ void UPDGameFlowSubsystem::HandleBaseReturnDestroyComplete(bool bSuccess, const 
 void UPDGameFlowSubsystem::OpenPersonalBase()
 {
 	FString Error;
-	const UPDProfileSubsystem* Profile = GetGameInstance()->GetSubsystem<UPDProfileSubsystem>();
-	if (!ValidatePersonalBaseReturn(Error) || !Profile || Profile->IsBusy() || Profile->IsDirty())
+	if (!ValidatePersonalBaseReturn(Error))
 	{
-		OnFlowFailed.Broadcast(Error.IsEmpty() ? TEXT("복귀 직전 개인 저장 상태가 변경되었습니다. 저장 후 나가기를 다시 요청하세요.") : Error);
+		OnFlowFailed.Broadcast(Error);
 		return;
 	}
 	bReturningParty = false;

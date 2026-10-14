@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Core/Station/Enum/PDStationExitVoteResponse.h"
 #include "PDStationParticipant.generated.h"
 
 class APlayerState;
@@ -20,7 +21,11 @@ struct FPDStationParticipant
 	UPROPERTY(BlueprintReadOnly, Category = "PADO|Station")
 	bool bHost = false;
 
-	/** 출격 준비와 별개인 정상 종료 동의 상태입니다. */
+	/** 현재 ExitVoteId에 대한 응답이며 다음 투표를 시작하면 초기화합니다. */
+	UPROPERTY(BlueprintReadOnly, Category = "PADO|Station")
+	EPDStationExitVoteResponse ExitVoteResponse = EPDStationExitVoteResponse::Pending;
+
+	/** 기존 UI의 이행용 필드입니다. 서버는 값을 설정하거나 종료 조건으로 사용하지 않습니다. */
 	UPROPERTY(BlueprintReadOnly, Category = "PADO|Station")
 	bool bExchangeComplete = false;
 

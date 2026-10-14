@@ -64,17 +64,25 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "PADO|Station")
 	void RequestStartStationRaid();
 
-	/** 정거장 교환 완료 확인을 소유자 RPC로 요청합니다. */
-	UFUNCTION(BlueprintCallable, Category = "PADO|Station")
+	/** 기존 UI 이행용이며 교환 완료 대신 종료 투표 응답을 사용하도록 거절 사유를 알립니다. */
+	UFUNCTION(BlueprintCallable, Category = "PADO|Station", meta = (DeprecatedFunction, DeprecationMessage = "Use RequestRespondStationExitVote."))
 	void RequestConfirmStationExchange();
+
+	/** 표시한 투표의 ID를 그대로 전달하여 본인의 동의·반대를 요청합니다. */
+	UFUNCTION(BlueprintCallable, Category = "PADO|Station")
+	void RequestRespondStationExitVote(FGuid VoteId, bool bAgree);
+
+	/** 호스트가 표시 중인 종료 투표를 취소합니다. */
+	UFUNCTION(BlueprintCallable, Category = "PADO|Station")
+	void RequestCancelStationExitVote(FGuid VoteId);
 
 	/** 호스트 종료 또는 본인 나가기를 요청합니다. 레이드에서는 거절됩니다. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|Station")
 	void RequestLeaveStation();
 
-	/** 서버 승인 이후 로컬 세션을 정리하고 개인 거점으로 복귀합니다. */
+	/** 최종 결과를 기존 비동기 저장 큐에 반영한 뒤 저장 완료를 기다리지 않고 개인 거점으로 복귀합니다. */
 	UFUNCTION(Client, Reliable)
-	void ClientReturnToPersonalBase();
+	void ClientReturnToPersonalBase(const FPDProfileCheckpoint& FinalCheckpoint);
 
 	/** 요청자에게만 승인 또는 거절 사유를 통지합니다. 상태 표시는 GameState를 사용합니다. */
 	UPROPERTY(BlueprintAssignable, Category = "PADO|Station")
@@ -183,7 +191,9 @@ private:
 	void ServerStartStationRaid();
 
 	UFUNCTION(Server, Reliable)
-	void ServerConfirmStationExchange();
+	void ServerRespondStationExitVote(FGuid VoteId, bool bAgree);
+	UFUNCTION(Server, Reliable)
+	void ServerCancelStationExitVote(FGuid VoteId);
 	UFUNCTION(Server, Reliable)
 	void ServerLeaveStation();
 
