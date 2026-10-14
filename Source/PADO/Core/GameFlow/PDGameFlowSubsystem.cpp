@@ -739,11 +739,11 @@ bool UPDGameFlowSubsystem::TravelParty(const bool bToRaid, FString& OutError)
 	{
 		return false;
 	}
-	/** 이동 전 실제 서버 값을 보관합니다. 미완료 저장 결과가 있으면 여행을 시작하지 않습니다. */
+	/** 출격은 저장 확인을 유지하고 귀환은 최신 서버 상태만 보관하여 파일 저장 완료를 기다리지 않습니다. */
 	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
 	{
 		APDPlayerController* PlayerController = It->IsValid() ? Cast<APDPlayerController>(It->Get()) : nullptr;
-		if (!PlayerController || !PlayerController->CaptureSessionProfile(OutError))
+		if (!PlayerController || !PlayerController->CaptureSessionProfile(OutError, !bToRaid))
 		{
 			if (!PlayerController)
 			{

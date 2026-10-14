@@ -206,7 +206,7 @@ void APDPlayerController::HandleProfileLoadComplete(bool bSuccess, const FString
 	}
 }
 
-bool APDPlayerController::CaptureSessionProfile(FString& OutError)
+bool APDPlayerController::CaptureSessionProfile(FString& OutError, const bool bForRaidReturn)
 {
 	UPDSessionProfileSubsystem* Profiles = GetServerProfileSubsystem();
 	if (!Profiles || !IsSessionProfileReady())
@@ -214,7 +214,9 @@ bool APDPlayerController::CaptureSessionProfile(FString& OutError)
 		OutError = TEXT("참가자의 서버 프로필 초기화가 필요합니다.");
 		return false;
 	}
-	return Profiles->CaptureRuntime(ProfileParticipantId, GetProfileInventory(), OutError);
+	return bForRaidReturn
+		? Profiles->CaptureRuntimeForRaidReturn(ProfileParticipantId, GetProfileInventory(), OutError)
+		: Profiles->CaptureRuntime(ProfileParticipantId, GetProfileInventory(), OutError);
 }
 
 bool APDPlayerController::TrySaveProfileCheckpoint(FString& OutError)

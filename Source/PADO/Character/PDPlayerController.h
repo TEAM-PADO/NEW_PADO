@@ -46,8 +46,9 @@ public:
 	bool IsSessionProfileReady() const { return bSessionProfileReady; }
 	/** 서버가 식별한 참가자 ID를 캐시 조회에 사용합니다. */
 	FString GetSessionProfileParticipantId() const;
-	/** 여행 직전의 런타임 보관 및 서버 확정 저장을 코어에 위임합니다. */
-	bool CaptureSessionProfile(FString& OutError);
+	/** 출격은 기존 저장 확인을 유지하고 레이드 귀환만 미완료 저장과 독립적으로 런타임을 보관합니다. */
+	bool CaptureSessionProfile(FString& OutError, bool bForRaidReturn = false);
+	/** 서버가 확정한 결과를 기존 개인 저장 경로로 전달합니다. */
 	bool TrySaveProfileCheckpoint(FString& OutError);
 	/** 선택한 로컬 프로필을 소유자 RPC로 제출합니다. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|Profile")

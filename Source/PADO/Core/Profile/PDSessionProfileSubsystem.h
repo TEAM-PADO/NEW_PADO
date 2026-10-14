@@ -28,6 +28,8 @@ public:
 	bool RegisterProfile(const FString& ParticipantId, const FPDProfileData& Submitted, UPDInventoryComponent* Inventory, FString& OutError);
 	/** 여행 직전 서버의 실제 값을 읽습니다. 이 캐시 갱신은 영구 저장을 확정하지 않습니다. */
 	bool CaptureRuntime(const FString& ParticipantId, const UPDInventoryComponent* Inventory, FString& OutError);
+	/** 레이드 귀환에서만 미완료 저장과 독립적으로 최신 서버 상태를 보관합니다. 저장 성공 표시는 바꾸지 않습니다. */
+	bool CaptureRuntimeForRaidReturn(const FString& ParticipantId, const UPDInventoryComponent* Inventory, FString& OutError);
 	bool RestoreRuntime(const FString& ParticipantId, UPDInventoryComponent* Inventory, FString& OutError) const;
 	/** 서버 규칙에서만 호출합니다. 미완료 결과가 있으면 새 결과 대신 기존 결과를 재시도해야 합니다. */
 	bool CreateCheckpoint(const FString& ParticipantId, const UPDInventoryComponent* Inventory, FPDProfileCheckpoint& OutCheckpoint, FString& OutError);

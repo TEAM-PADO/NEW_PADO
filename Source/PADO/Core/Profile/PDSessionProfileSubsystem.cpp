@@ -72,6 +72,12 @@ bool UPDSessionProfileSubsystem::CaptureRuntime(const FString& ParticipantId, co
 	return CaptureRuntimeInternal(ParticipantId, Inventory, OutError, false);
 }
 
+bool UPDSessionProfileSubsystem::CaptureRuntimeForRaidReturn(const FString& ParticipantId,
+	const UPDInventoryComponent* Inventory, FString& OutError)
+{
+	return CaptureRuntimeInternal(ParticipantId, Inventory, OutError, true);
+}
+
 bool UPDSessionProfileSubsystem::CaptureRuntimeInternal(const FString& ParticipantId,
 	const UPDInventoryComponent* Inventory, FString& OutError, const bool bAllowUnfinished)
 {
