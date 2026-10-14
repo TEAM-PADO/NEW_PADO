@@ -33,7 +33,7 @@ public:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
-	/** 플레이어가 마우스로 넣은 회전량이다. 반동을 눌러 상쇄한 만큼 차감한다. */
+	/** 컨트롤러에 전달한 최종 시점 입력이다. 감도·반전을 반영해 반동을 상쇄한 만큼 차감한다. */
 	void NotifyLookInput(const FVector2D& LookInput);
 
 	/** 아직 화면에 실리지 않았거나 복원 중인 반동이 있는지. 테스트용이다. */

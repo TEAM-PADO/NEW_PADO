@@ -150,6 +150,13 @@ void APDCharacterBase::InitializeAbilitySystem(
 	}
 
 	InAbilitySystem->InitAbilityActorInfo(InOwnerActor, this);
+	if (HasAuthority())
+	{
+		if (UPDInventoryComponent* Inventory = UPDInventoryComponent::FindForPawn(this))
+		{
+			Inventory->RefreshEquipmentEffects(true);
+		}
+	}
 	if (HealthComponent)
 	{
 		HealthComponent->InitializeWithAbilitySystem(InAbilitySystem);

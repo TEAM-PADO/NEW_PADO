@@ -322,6 +322,8 @@ namespace PDInventoryUI
 
 		switch (Result.ContainerResult)
 		{
+		case EPDItemContainerResult::ContainerNotEmpty:
+			return GetText(TEXT("Result.ContainerNotEmpty"));
 		case EPDItemContainerResult::NotEnoughSlots:
 			return GetText(TEXT("Result.NotEnoughSlots"));
 		case EPDItemContainerResult::OverWeight:

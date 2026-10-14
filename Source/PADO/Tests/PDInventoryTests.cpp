@@ -2324,24 +2324,60 @@ bool FPDInventoryUseFromBagTest::RunTest(const FString& Parameters)
 	// 최대 체력이면 회복 동작이 시작되지 않는다. 인벤토리도 그대로다.
 	TestTrue(TEXT("최대 체력이면 시작하지 않는다."), Inventory->ServerExecuteCommand(Use).Status != EPDInventoryCommandStatus::Applied);
 	TestFalse(TEXT("시간 행동이 생기지 않는다."), AbilitySystem->IsTimedActionActive());
+	TestEqual(TEXT("최대 체력이면 소모하지 않는다."), Inventory->CountByItemId(TAG_Test_Heal), 2);
 
 	Damage(Body, 50.0f);
 	const FPDInventoryCommandResult Started = Inventory->ServerExecuteCommand(Use);
-	if (Started.Status == EPDInventoryCommandStatus::Applied)
+	if (!TestTrue(TEXT("가방에서 사용을 시작한다."), Started.Status == EPDInventoryCommandStatus::Applied))
 	{
-		TestTrue(TEXT("가방에서 쓰면 손에 들지 않고 시간 행동이 시작된다."), AbilitySystem->IsTimedActionActive());
-		TestNull(TEXT("손에 들지 않는다."), Body->GetHeldItemComponent()->GetHeldItem());
-		TestEqual(TEXT("끝나기 전에는 수량이 그대로다."), Inventory->CountByItemId(TAG_Test_Heal), 2);
-		TestTrue(TEXT("진행 중에는 다시 시작하지 않는다."), Inventory->ServerExecuteCommand(Use).Status != EPDInventoryCommandStatus::Applied);
+		PDTestWorldUtils::DestroyTestWorld(World);
+		return false;
 	}
-	else
+	TestTrue(TEXT("가방에서 쓰면 손에 들지 않고 시간 행동이 시작된다."), AbilitySystem->IsTimedActionActive());
+	TestNull(TEXT("손에 들지 않는다."), Body->GetHeldItemComponent()->GetHeldItem());
+	TestTrue(TEXT("진행 중에는 다시 시작하지 않는다."), Inventory->ServerExecuteCommand(Use).Status != EPDInventoryCommandStatus::Applied);
+	PDTestWorldUtils::AdvanceTimers(*World, 1.0f);
+	TestEqual(TEXT("끝나기 전에는 회복하지 않는다."), HealthOf(Body), 50.0f, 0.01f);
+	TestEqual(TEXT("끝나기 전에는 수량이 그대로다."), Inventory->CountByItemId(TAG_Test_Heal), 2);
+	PDTestWorldUtils::AdvanceTimers(*World, HealDuration - 1.0f + 0.1f);
+	TestEqual(TEXT("완료하면 40을 회복한다."), HealthOf(Body), 90.0f, 0.01f);
+	TestEqual(TEXT("완료하면 1개를 쓴다."), Inventory->CountByItemId(TAG_Test_Heal), 1);
+	TestFalse(TEXT("완료하면 진행 상태가 풀린다."), AbilitySystem->IsTimedActionActive());
+	TestNull(TEXT("완료해도 빈손이다."), Body->GetHeldItemComponent()->GetHeldItem());
+
+	// 가방 사용을 중단하면 회복과 소모가 모두 없다.
+	Use = MakeCommand(*Inventory, EPDInventoryCommandType::UseItem, FindSlotOf(*Inventory, TAG_Test_Heal), INDEX_NONE);
+	TestTrue(TEXT("남은 회복품으로 다시 시작한다."), Inventory->ServerExecuteCommand(Use).Status == EPDInventoryCommandStatus::Applied);
+	PDTestWorldUtils::AdvanceTimers(*World, 1.0f);
+	TestTrue(TEXT("가방 사용을 중단한다."), Body->CancelTimedActions());
+	PDTestWorldUtils::AdvanceTimers(*World, HealDuration + 0.1f);
+	TestEqual(TEXT("중단하면 회복하지 않는다."), HealthOf(Body), 90.0f, 0.01f);
+	TestEqual(TEXT("중단하면 소모하지 않는다."), Inventory->CountByItemId(TAG_Test_Heal), 1);
+	TestFalse(TEXT("중단하면 진행 상태가 풀린다."), AbilitySystem->IsTimedActionActive());
+
+	// 다른 물건을 든 상태에서도 가방에서 고른 종류만 쓴다. 마지막 1개를 써도 무기는 유지한다.
+	APDWorldItemActor* Rifle = SpawnGroundItem(World, Items.World.Rifle, MakeInstance(Items.World.Rifle->ItemId, 1, 4));
+	if (!TestTrue(TEXT("무기를 든다."), Body->GetInteractionComponent()->InteractWithTarget(Rifle, nullptr)))
 	{
-		// 소모 조각이 손에 든 아이템에서만 종류를 읽는 동안에는 시작 단계에서 거절된다(아이템 담당 수정 대기).
-		AddInfo(TEXT("가방 사용이 시작되지 않았습니다. 소모 조각(PDConsumeInventoryItemFragment)의 가방 사용 지원이 필요합니다."));
-		TestTrue(TEXT("시작하지 못하면 NotAllowed다."), Started.Status == EPDInventoryCommandStatus::NotAllowed);
-		TestEqual(TEXT("시작하지 못하면 수량이 그대로다."), Inventory->CountByItemId(TAG_Test_Heal), 2);
-		TestFalse(TEXT("시간 행동이 남지 않는다."), AbilitySystem->IsTimedActionActive());
+		PDTestWorldUtils::DestroyTestWorld(World);
+		return false;
 	}
+	APDWorldItemActor* HeldWeapon = Body->GetHeldItemComponent()->GetHeldItem();
+	if (!TestNotNull(TEXT("손에 무기가 있다."), HeldWeapon))
+	{
+		PDTestWorldUtils::DestroyTestWorld(World);
+		return false;
+	}
+	Damage(Body, 50.0f);
+	Use = MakeCommand(*Inventory, EPDInventoryCommandType::UseItem, FindSlotOf(*Inventory, TAG_Test_Heal), INDEX_NONE);
+	TestTrue(TEXT("무기를 든 채 마지막 회복품을 사용한다."), Inventory->ServerExecuteCommand(Use).Status == EPDInventoryCommandStatus::Applied);
+	TestTrue(TEXT("사용 중 무기를 유지한다."), Body->GetHeldItemComponent()->GetHeldItem() == HeldWeapon);
+	PDTestWorldUtils::AdvanceTimers(*World, HealDuration + 0.1f);
+	TestEqual(TEXT("마지막 회복품도 회복한다."), HealthOf(Body), 80.0f, 0.01f);
+	TestEqual(TEXT("마지막 1개를 소모한다."), Inventory->CountByItemId(TAG_Test_Heal), 0);
+	TestEqual(TEXT("다른 종류는 소모하지 않는다."), Inventory->CountByItemId(TAG_Test_Bandage), 1);
+	TestTrue(TEXT("완료해도 손의 무기는 유지한다."), Body->GetHeldItemComponent()->GetHeldItem() == HeldWeapon);
+	TestFalse(TEXT("마지막 사용 후 진행 상태가 남지 않는다."), AbilitySystem->IsTimedActionActive());
 
 	PDTestWorldUtils::DestroyTestWorld(World);
 	return true;

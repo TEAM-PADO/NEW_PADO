@@ -12,6 +12,7 @@ class UPDAbilitySystemComponent;
 class UPDHealthAttributeSet;
 class UPDInventoryComponent;
 class UPDMovementAttributeSet;
+class UPDCombatAttributeSet;
 
 /**
  * 플레이어의 Ability System을 소유한다.
@@ -78,6 +79,9 @@ private:
 	/** 체력이다. 몸이 바뀌어도 플레이어 단위로 남는다. 새 몸의 체력을 채우는 것은 리스폰이 정한다. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PADO|Health", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UPDHealthAttributeSet> HealthAttributes;
+
+	UPROPERTY(VisibleAnywhere, Category = "PADO|Combat")
+	TObjectPtr<UPDCombatAttributeSet> CombatAttributes;
 
 	/** 몸이 바뀌어도 남는 개인 상태라 ASC와 같이 여기에 둔다. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PADO|Inventory", meta = (AllowPrivateAccess = "true"))

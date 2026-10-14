@@ -4,6 +4,7 @@
 #include "Engine/DataAsset.h"
 #include "GameplayTagContainer.h"
 #include "PADO/Item/Struct/PDItemPresentationStruct.h"
+#include "PADO/Item/Trait/PDItemEquipmentTrait.h"
 #include "PDItemDefinition.generated.h"
 
 class UTexture2D;
@@ -85,6 +86,12 @@ public:
 	 */
 	UFUNCTION(BlueprintPure, Category = "PD|Item")
 	bool IsWeapon() const;
+
+	UFUNCTION(BlueprintPure, Category = "PD|Item")
+	EPDEquipmentType GetEquipmentType() const;
+
+	UFUNCTION(BlueprintPure, Category = "PD|Item")
+	bool IsEquippable() const { return GetEquipmentType() != EPDEquipmentType::None; }
 
 	/**
 	 * 퀵슬롯(3~6번)에 등록할 수 있는지다. Quickslot Trait이 있으면 등록할 수 있다.

@@ -97,14 +97,14 @@ void UPDRecoilComponent::HandleLocalShotFired(APDWorldItemActor* Item)
 
 void UPDRecoilComponent::NotifyLookInput(const FVector2D& LookInput)
 {
-	// 유저가 반동을 아래로 눌러 상쇄했으면 그만큼은 복원 대상에서 뺀다.
+	// 발사 반동(-Step.Y)을 반대 방향의 최종 시점 입력(+Y)으로 상쇄했으면 복원 대상에서 뺀다.
 	// 이걸 안 하면 유저 조작과 복원이 겹쳐 조준점이 과하게 내려간다.
-	if (AppliedRecoil.Y <= 0.0f || LookInput.Y >= 0.0f)
+	if (AppliedRecoil.Y <= 0.0f || LookInput.Y <= 0.0f)
 	{
 		return;
 	}
 
-	AppliedRecoil.Y = FMath::Max(0.0f, AppliedRecoil.Y + LookInput.Y);
+	AppliedRecoil.Y = FMath::Max(0.0f, AppliedRecoil.Y - LookInput.Y);
 }
 
 bool UPDRecoilComponent::HasActiveRecoil() const
