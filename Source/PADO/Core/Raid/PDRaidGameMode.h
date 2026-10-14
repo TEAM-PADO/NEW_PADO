@@ -29,6 +29,12 @@ public:
 	/** 새 PlayerState가 구성된 뒤 서버 세션 스냅샷을 복원합니다. */
 	virtual void HandleSeamlessTravelPlayer(AController*& Controller) override;
 	virtual bool ReadyToStartMatch_Implementation() override;
+	/** Blueprint나 개발 코드의 직접 StartMatch도 출격 기록 저장 게이트를 우회하지 못하게 합니다. */
+	virtual void StartMatch() override;
+	/** 이번 출격 기록과 결과를 같은 식별자로 연결합니다. */
+	FGuid GetRaidId() const { return RaidId; }
+	/** 개발용 귀환도 미탈출자를 실패 확정하여 영속 기록을 우회하지 않습니다. */
+	bool TryEndRaidWithFailure(FString& OutError);
 	/** 본인 나가기는 개인 결과를, 호스트 나가기는 전원 결과를 확정합니다. 저장 완료는 기다리지 않습니다. */
 	bool TryLeaveRaid(APlayerController* Requester, FString& OutError);
 	/** Controller의 Super::Destroyed 전에 호출하여 Pawn의 자동 바닥 드롭을 막습니다. */
@@ -66,6 +72,9 @@ private:
 	friend class FPDRaidResultRulesTest;
 	friend class FPDRaidWipeRulesTest;
 	friend class FPDRaidDepartureTest;
+	friend class FPDRaidPersistenceGateTest;
+	/** 모든 로딩 참가자의 출격 기록 저장 성공을 확인한 뒤에만 매치를 시작합니다. */
+	bool EnsureRaidStartSaved();
 	/** 결과 판정·손실을 정상 요청과 실제 연결 종료가 공유합니다. */
 	void PrepareDepartingPlayer(APlayerController* Controller);
 	/** 스냅샷 생성 후 현재 몸과 관전자의 이전 몸을 제거합니다. */
@@ -122,6 +131,9 @@ private:
 
 	/** PostSeamlessTravel 전체 순회가 끝나기 전의 일시적인 0명 집계를 제외합니다. */
 	bool bSeamlessPlayersInitialized = false;
+	FGuid RaidId;
+	/** 최초 저장 요청만 발행하며 실패·무응답 결과는 기존 Retry 요청으로 다시 전송합니다. */
+	bool bRaidStartSaveRequested = false;
 	bool bReturnRequested = false;
 	/** 전원 결과와 실패 손실을 같은 레이드에서 두 번 반영하지 않게 합니다. */
 	bool bRaidResultFinalized = false;

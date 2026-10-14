@@ -495,6 +495,11 @@ void UPDGameFlowSubsystem::RequestLeaveSession()
 	}
 }
 
+bool UPDGameFlowSubsystem::ShouldApplyRaidDisconnectLoss(const bool bMatchStarted, const bool bHasRaidRecord, const bool bExtractionConfirmed)
+{
+	return (bMatchStarted || bHasRaidRecord) && !bExtractionConfirmed;
+}
+
 bool UPDGameFlowSubsystem::TryHandleRaidDisconnect(UWorld* FailedWorld, UNetDriver* NetDriver)
 {
 	/** 다른 PIE 월드, Pending 참가 연결, 서버의 원격 참가자 연결 오류는 처리하지 않습니다. */
@@ -513,11 +518,12 @@ bool UPDGameFlowSubsystem::TryHandleRaidDisconnect(UWorld* FailedWorld, UNetDriv
 		bRaidDisconnectHandled = true;
 		const APDPlayerController* Controller = Cast<APDPlayerController>(GetLocalPlayerController());
 		const FPDRaidParticipant* Participant = State->FindRaidParticipant(Controller ? Controller->PlayerState.Get() : nullptr);
-		/** 레이드 시작 전 로딩 실패에는 손실을 부과하지 않습니다. 진행 중 명단 미수신은 보존 승인으로 보지 않습니다. */
-		const bool bLoseCarried = State->HasMatchStarted()
-			&& !(Controller && Controller->HasConfirmedRaidExtraction())
-			&& (!Participant || Participant->State != EPDRaidParticipantState::Extracted);
 		UPDProfileSubsystem* Profile = GetGameInstance()->GetSubsystem<UPDProfileSubsystem>();
+		/** 기록이 있으면 시작 복제가 늦은 실제 단절도 미완료 출격입니다. 서버가 승인한 정상 취소만 보존합니다. */
+		const bool bExtractionConfirmed = (Controller && Controller->HasConfirmedRaidExtraction())
+			|| (Participant && Participant->State == EPDRaidParticipantState::Extracted);
+		const bool bLoseCarried = ShouldApplyRaidDisconnectLoss(State->HasMatchStarted(),
+			Profile && Profile->GetProfile().ActiveRaidId.IsValid(), bExtractionConfirmed);
 		FString Error;
 		if (bLoseCarried && (!Profile || !Profile->CommitDisconnectedRaidLoss(Error) || Profile->RequestSave(Error, true) == 0))
 		{

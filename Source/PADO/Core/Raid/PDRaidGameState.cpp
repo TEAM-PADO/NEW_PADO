@@ -13,6 +13,19 @@ void APDRaidGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(APDRaidGameState, RaidParticipants);
 	DOREPLIFETIME(APDRaidGameState, bRaidClosing);
+	DOREPLIFETIME(APDRaidGameState, bRaidStartPending);
+	DOREPLIFETIME(APDRaidGameState, RaidId);
+}
+
+void APDRaidGameState::SetRaidStartPending(const FGuid& InRaidId, const bool bPending)
+{
+	if (HasAuthority() && (RaidId != InRaidId || bRaidStartPending != bPending))
+	{
+		RaidId = InRaidId;
+		bRaidStartPending = bPending;
+		PublishRaidState();
+		PublishRaidParticipants();
+	}
 }
 
 bool APDRaidGameState::IsPlayerExiting(const APlayerState* PlayerState) const

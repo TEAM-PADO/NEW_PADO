@@ -233,7 +233,7 @@ bool APDPlayerController::CaptureSessionProfile(FString& OutError, const bool bF
 		: Profiles->CaptureRuntime(ProfileParticipantId, GetProfileInventory(), OutError);
 }
 
-bool APDPlayerController::TrySaveProfileCheckpoint(FString& OutError, const bool bRaidExtraction)
+bool APDPlayerController::TrySaveProfileCheckpoint(FString& OutError, const bool bRaidExtraction, const bool bRaidResult)
 {
 	UPDSessionProfileSubsystem* Profiles = GetServerProfileSubsystem();
 	FPDProfileCheckpoint Checkpoint;
@@ -242,11 +242,28 @@ bool APDPlayerController::TrySaveProfileCheckpoint(FString& OutError, const bool
 		OutError = TEXT("참가자의 서버 프로필 초기화가 필요합니다.");
 		return false;
 	}
-	if (!Profiles->CreateCheckpoint(ProfileParticipantId, GetProfileInventory(), Checkpoint, OutError))
+	const APDRaidGameMode* RaidMode = GetWorld() ? GetWorld()->GetAuthGameMode<APDRaidGameMode>() : nullptr;
+	const bool bCreated = RaidMode && (bRaidExtraction || bRaidResult)
+		? Profiles->CreateRaidResultCheckpoint(ProfileParticipantId, GetProfileInventory(), RaidMode->GetRaidId(), Checkpoint, OutError)
+		: Profiles->CreateCheckpoint(ProfileParticipantId, GetProfileInventory(), Checkpoint, OutError);
+	if (!bCreated)
 	{
 		return false;
 	}
 	ClientSaveProfileCheckpoint(Checkpoint, bRaidExtraction);
+	return true;
+}
+
+bool APDPlayerController::TrySaveRaidStartCheckpoint(const FGuid& RaidId, FString& OutError)
+{
+	UPDSessionProfileSubsystem* Profiles = GetServerProfileSubsystem();
+	FPDProfileCheckpoint Checkpoint;
+	if (!Profiles || !IsSessionProfileReady()
+		|| !Profiles->CreateRaidStartCheckpoint(ProfileParticipantId, GetProfileInventory(), RaidId, Checkpoint, OutError))
+	{
+		return false;
+	}
+	ClientSaveProfileCheckpoint(Checkpoint);
 	return true;
 }
 
@@ -258,9 +275,10 @@ void APDPlayerController::ClientSaveProfileCheckpoint_Implementation(const FPDPr
 		ConfirmedExtractionWorld = GetWorld();
 	}
 	BindProfileCallbacks();
-	if (PendingProfileRequestId != 0 || bIssuingProfileSave)
+	if (bIssuingProfileSave || (PendingProfileRequestId != 0
+		&& (PendingProfileResultId == Checkpoint.ResultId || !Checkpoint.ResolvedRaidId.IsValid() || Checkpoint.ActiveRaidId.IsValid())))
 	{
-		/** 같은 결과의 중복 전송은 현재 저장 완료 응답을 기다립니다. */
+		/** 중복·일반 결과는 기다리되 최신 레이드 확정 결과는 기존 큐에 추가하고 그 요청만 추적합니다. */
 		return;
 	}
 	UPDProfileSubsystem* Profile = GetLocalProfileSubsystem();
@@ -313,6 +331,10 @@ void APDPlayerController::ServerProfileCheckpointSaved_Implementation(FGuid Resu
 		*ResultId.ToString(), bAccepted, bSuccess, ProfileRevision, *Error.Left(256));
 	if (bAccepted && !bSuccess)
 	{
+		if (const APDRaidGameState* Raid = GetWorld()->GetGameState<APDRaidGameState>(); Raid && !Raid->HasMatchStarted())
+		{
+			ClientStationRequestResult(TEXT("RaidStartSave"), false, TEXT("출격 기록 저장에 실패하여 시작을 보류합니다. 저장 결과를 재시도하거나 나가기를 선택하세요."));
+		}
 		if (const APDStationGameState* State = GetWorld()->GetGameState<APDStationGameState>(); State && State->IsPlayerExiting(PlayerState))
 		{
 			ClientStationRequestResult(TEXT("ExitSave"), false, Error.Left(256));
@@ -492,6 +514,15 @@ void APDPlayerController::ClientReturnToPersonalBase_Implementation(const FPDPro
 	{
 		/** 손실 승인 후 검증 객체가 사라져도 출격 전 휴대품을 로컬 캐시에 되살리지 않습니다. */
 		bCommitted = Profile->CommitDisconnectedRaidLoss(Error);
+	}
+	else if (!bCommitted && Profile)
+	{
+		const APDRaidGameState* Raid = GetWorld() ? GetWorld()->GetGameState<APDRaidGameState>() : nullptr;
+		if (Raid && !Raid->HasMatchStarted())
+		{
+			/** 시작 전 정상 취소는 검증된 캐시의 물품을 유지하고 미완료 기록만 해제합니다. */
+			bCommitted = Profile->CancelRaidBeforeStart(Error);
+		}
 	}
 	if (!bCommitted || Profile->RequestSave(Error, true) == 0)
 	{

@@ -40,6 +40,14 @@ public:
 	UFUNCTION(BlueprintPure, Category = "PADO|Raid")
 	bool IsRaidClosing() const { return bRaidClosing; }
 
+	/** 전원 로딩 이후 출격 기록의 파일 저장·성공 ACK를 기다리는 단계인지 조회합니다. */
+	UFUNCTION(BlueprintPure, Category = "PADO|Raid")
+	bool IsRaidStartPending() const { return bRaidStartPending; }
+
+	/** 같은 파티의 이번 출격을 식별합니다. 세션·저장 파일 요청 ID와 다릅니다. */
+	UFUNCTION(BlueprintPure, Category = "PADO|Raid")
+	FGuid GetRaidId() const { return RaidId; }
+
 protected:
 	virtual void HandleMatchIsWaitingToStart() override;
 	virtual void HandleMatchHasStarted() override;
@@ -49,6 +57,7 @@ private:
 	friend class APDRaidGameMode;
 	friend class FPDRaidExtractionStateTest;
 	friend class FPDRaidDepartureTest;
+	friend class FPDRaidPersistenceGateTest;
 
 	/** 결과를 먼저 확정한 뒤 이탈 상태를 공개하여 늦은 탈출 요청을 거절합니다. */
 	void MarkParticipantLeaving(APlayerState* PlayerState);
@@ -56,6 +65,8 @@ private:
 	void RemoveRaidParticipant(APlayerState* PlayerState);
 	/** 호스트가 서버 전체 종료를 승인했음을 복제합니다. */
 	void BeginRaidClosing();
+	/** 출격 기록 저장 대기 상태를 서버와 소유 UI에 알립니다. */
+	void SetRaidStartPending(const FGuid& InRaidId, bool bPending);
 
 	/** 서버 변경과 클라이언트 복제에 같은 로컬 통지를 사용합니다. */
 	void PublishRaidState();
@@ -80,6 +91,11 @@ private:
 
 	UPROPERTY(ReplicatedUsing = OnRep_RaidParticipants)
 	bool bRaidClosing = false;
+
+	UPROPERTY(ReplicatedUsing = OnRep_RaidParticipants)
+	bool bRaidStartPending = false;
+	UPROPERTY(ReplicatedUsing = OnRep_RaidParticipants)
+	FGuid RaidId;
 
 	/** 이전 로컬 상태와 비교해 일회성 GMS 메시지의 중복 발행을 막습니다. */
 	TMap<TWeakObjectPtr<APlayerState>, FPDRaidParticipant> PublishedParticipants;

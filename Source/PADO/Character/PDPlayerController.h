@@ -51,7 +51,9 @@ public:
 	/** 출격은 기존 저장 확인을 유지하고 레이드 귀환만 미완료 저장과 독립적으로 런타임을 보관합니다. */
 	bool CaptureSessionProfile(FString& OutError, bool bForRaidReturn = false);
 	/** 서버가 확정한 결과를 기존 개인 저장 경로로 전달합니다. */
-	bool TrySaveProfileCheckpoint(FString& OutError, bool bRaidExtraction = false);
+	bool TrySaveProfileCheckpoint(FString& OutError, bool bRaidExtraction = false, bool bRaidResult = false);
+	/** 레이드 서버가 발급한 출격 기록을 기존 저장 RPC와 완료 ACK로 연결합니다. */
+	bool TrySaveRaidStartCheckpoint(const FGuid& RaidId, FString& OutError);
 	/** 탈출 저장 RPC가 GameState 복제보다 먼저 도착해도 현재 레이드의 성공 판정을 유지합니다. */
 	bool HasConfirmedRaidExtraction() const { return ConfirmedExtractionWorld.IsValid() && ConfirmedExtractionWorld.Get() == GetWorld(); }
 	/** 선택한 로컬 프로필을 소유자 RPC로 제출합니다. */

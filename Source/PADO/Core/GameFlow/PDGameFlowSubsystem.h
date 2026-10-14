@@ -120,6 +120,9 @@ public:
 private:
 	friend class APDStationGameMode;
 	friend class FPDStationJoinFailureTest;
+	friend class FPDRaidPersistenceGateTest;
+	/** 시작 상태의 복제가 늦어도 미완료 기록이 있으면 손실을 적용하며 확정된 탈출 성공은 보존합니다. */
+	static bool ShouldApplyRaidDisconnectLoss(bool bMatchStarted, bool bHasRaidRecord, bool bExtractionConfirmed);
 
 	UPROPERTY(Transient)
 	TObjectPtr<UPDSessionSubsystem> SessionSubsystem;

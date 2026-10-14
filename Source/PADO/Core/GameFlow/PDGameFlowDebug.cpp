@@ -387,7 +387,7 @@ namespace PDGameFlowDebug
 			return;
 		}
 		FString Error;
-		WriteMessage(RaidMode->TryReturnPartyToStation(Error) ? TEXT("Party return requested.") : Error);
+		WriteMessage(RaidMode->TryEndRaidWithFailure(Error) ? TEXT("Raid unresolved players failed; party return requested.") : Error);
 	}
 
 	/** 호스트 콘솔에서 로컬 플레이어 또는 지정 PlayerId를 탈출구 진입 대상으로 찾습니다. */
@@ -478,9 +478,10 @@ namespace PDGameFlowDebug
 			WriteMessage(TEXT("Usage: PD.Raid.Status (raid world only)"));
 			return;
 		}
-		WriteMessage(FString::Printf(TEXT("Raid MatchState=%s, ReplicatedPlayers=%d, Active=%s, Closing=%d, Map=%s"),
+		WriteMessage(FString::Printf(TEXT("Raid MatchState=%s, ReplicatedPlayers=%d, Active=%s, Closing=%d, StartSavePending=%d, RaidId=%s, Map=%s"),
 			*State->GetMatchState().ToString(), State->PlayerArray.Num(),
-			State->IsMatchInProgress() ? TEXT("Yes") : TEXT("No"), State->IsRaidClosing(), *World->GetMapName()));
+			State->IsMatchInProgress() ? TEXT("Yes") : TEXT("No"), State->IsRaidClosing(), State->IsRaidStartPending(),
+			*State->GetRaidId().ToString(), *World->GetMapName()));
 		if (APDRaidGameMode* Mode = World->GetAuthGameMode<APDRaidGameMode>())
 		{
 			WriteMessage(FString::Printf(TEXT("Server loaded players=%d, Travelling=%d"), Mode->GetNumPlayers() - Mode->NumTravellingPlayers, Mode->NumTravellingPlayers));
@@ -557,7 +558,7 @@ namespace PDGameFlowDebug
 		TEXT("PD.Station.ExitVote.Cancel"), TEXT("호스트 종료 투표 취소"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&CancelExitVote));
 	FAutoConsoleCommandWithWorldAndArgs RaidReturnCommand(
-		TEXT("PD.Raid.Return"), TEXT("호스트 개발 전용 파티 귀환: PD.Raid.Return"),
+		TEXT("PD.Raid.Return"), TEXT("호스트 개발 전용 귀환: 미탈출자를 실패 처리한 뒤 정거장으로 이동"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&ReturnRaidParty));
 	FAutoConsoleCommandWithWorldAndArgs RaidStatusCommand(
 		TEXT("PD.Raid.Status"), TEXT("복제된 레이드 상태와 서버 로딩 인원 확인: PD.Raid.Status"),
