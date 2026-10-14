@@ -1,0 +1,349 @@
+#if WITH_DEV_AUTOMATION_TESTS && !UE_BUILD_SHIPPING
+
+#include "Core/Profile/PDProfileSubsystem.h"
+#include "Core/Profile/PDProfileSaveGame.h"
+#include "Core/Profile/PDSessionProfileSubsystem.h"
+#include "Core/GameFlow/PDGameFlowSubsystem.h"
+#include "Core/Raid/PDRaidGameMode.h"
+#include "Core/Raid/PDRaidGameState.h"
+#include "Character/PDPlayerState.h"
+#include "Engine/GameInstance.h"
+#include "Engine/StaticMesh.h"
+#include "Inventory/PDInventoryComponent.h"
+#include "Item/Catalog/PDItemCatalog.h"
+#include "Item/Definition/PDItemDefinition.h"
+#include "Kismet/GameplayStatics.h"
+#include "Misc/AutomationTest.h"
+#include "NativeGameplayTags.h"
+#include "Tests/PDCharacterTestUtils.h"
+#include "Tests/PDTestWorldUtils.h"
+#include "UObject/StrongObjectPtr.h"
+#include "UObject/UnrealType.h"
+
+namespace PDRaidPersistenceTests
+{
+	UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_RaidMaterial, "Test.Raid.Record.Material");
+
+	/** 실제 플레이어 인벤토리와 별도 GameInstance 소유 저장 객체를 함께 유지합니다. */
+	struct FContext
+	{
+		FWorldContext* WorldContext = nullptr;
+		UWorld* World = nullptr;
+		TStrongObjectPtr<UGameInstance> WriterInstance{NewObject<UGameInstance>()};
+		TStrongObjectPtr<UGameInstance> ReaderInstance{NewObject<UGameInstance>()};
+		TStrongObjectPtr<UPDProfileSubsystem> Writer{NewObject<UPDProfileSubsystem>(WriterInstance.Get())};
+		TStrongObjectPtr<UPDProfileSubsystem> Reader{NewObject<UPDProfileSubsystem>(ReaderInstance.Get())};
+		TStrongObjectPtr<UPDSessionProfileSubsystem> Server{NewObject<UPDSessionProfileSubsystem>(WriterInstance.Get())};
+		UPDInventoryComponent* Inventory = nullptr;
+		TStrongObjectPtr<UPDItemCatalog> Catalog{NewObject<UPDItemCatalog>()};
+
+		FContext()
+		{
+			World = PDTestWorldUtils::CreateTestWorld(WorldContext);
+			APDPlayerState* State = PDCharacterTestUtils::SpawnPlayerState(World);
+			Inventory = State ? State->GetInventoryComponent() : nullptr;
+			UPDItemDefinition* Definition = NewObject<UPDItemDefinition>(Catalog.Get());
+			Definition->ItemId = TAG_RaidMaterial;
+			Definition->MaxStackSize = 20;
+			Definition->Weight = 0.5f;
+			Definition->Presentation.StaticMesh = NewObject<UStaticMesh>(Definition);
+			FString Error;
+			Catalog->Initialize({Definition}, Error);
+			if (Inventory)
+			{
+				Inventory->SetCatalogOverride(Catalog.Get());
+			}
+			Server->ResetSession();
+		}
+
+		~FContext()
+		{
+			Writer->Deinitialize();
+			Reader->Deinitialize();
+			PDTestWorldUtils::DestroyTestWorld(World);
+		}
+	};
+
+	/** 고유 슬롯으로 출격 기록·강제 종료 복구·탈출 저장·실패·구버전 호환을 실제 파일에서 시험합니다. */
+	class FRecordRoundTrip final : public IAutomationLatentCommand
+	{
+	public:
+		explicit FRecordRoundTrip(FAutomationTestBase* InTest) : Test(InTest)
+		{
+			UPDProfileSubsystem::MakeSlotName(OwnerId, SlotId, SlotName);
+			UPDProfileSubsystem::MakeSlotName(OwnerId, LegacySlotId, LegacySlotName);
+		}
+
+		virtual bool Update() override
+		{
+			if (FPlatformTime::Seconds() - StartedAt > 60.0)
+			{
+				Test->AddError(TEXT("출격 기록 시험 시간 초과. 진행 중 작업의 시험 파일은 유지합니다."));
+				return true;
+			}
+			FString Error;
+			if (Stage == 0)
+			{
+				if (!Test->TestNotNull(TEXT("시험 인벤토리"), Context.Inventory)) { return true; }
+				FPDPersonalItemSnapshot Baseline;
+				FPDItemContainerEntry Carried;
+				Carried.SlotIndex = 0;
+				Carried.Item = FPDItemInstance::MakeNew(TAG_RaidMaterial, 2);
+				Baseline.Inventory.Add(Carried);
+				FPDItemContainerEntry Stashed = Carried;
+				Stashed.Item = FPDItemInstance::MakeNew(TAG_RaidMaterial, 4);
+				StashInstanceId = Stashed.Item.InstanceId;
+				Baseline.Stash.Add(Stashed);
+				Test->TestTrue(TEXT("기존 복원 API로 휴대품·창고 구성"), Context.Inventory->ServerApplySnapshot(Baseline, Error));
+				Test->TestTrue(TEXT("고유 슬롯 생성"), Context.Writer->CreateProfile(OwnerId, SlotId, Error));
+				Test->TestTrue(TEXT("출격 전 확정 물품 반영"), Context.Writer->CommitConfirmedItems(Baseline, Context.Inventory, Error));
+				Test->TestTrue(TEXT("출격 전 파일 저장"), Context.Writer->RequestSave(Error) > 0);
+				Stage = 1;
+				return false;
+			}
+			if (Context.Writer->IsBusy() || Context.Reader->IsBusy()) { return false; }
+			if (Stage == 1)
+			{
+				Test->TestTrue(TEXT("서버 프로필 등록"), Context.Server->RegisterProfile(ParticipantId, Context.Writer->GetProfile(), Context.Inventory, Error));
+				Context.Writer->BindSession(Context.Server->GetSessionId(), Error);
+				Test->TestTrue(TEXT("출격 기록 체크포인트 생성"), Context.Server->CreateRaidStartCheckpoint(ParticipantId, Context.Inventory, RaidId, Checkpoint, Error));
+				Test->TestFalse(TEXT("RPC 생성만으로 시작 허용하지 않음"), Context.Server->IsRaidStartSaved(ParticipantId, Context.Inventory, RaidId));
+				Test->TestTrue(TEXT("출격 기록을 로컬 캐시에 반영"), Context.Writer->CommitCheckpoint(Checkpoint, Context.Inventory, Error));
+				Test->TestTrue(TEXT("출격 기록 비동기 저장"), Context.Writer->RequestSave(Error) > 0);
+				Stage = 2;
+				return false;
+			}
+			if (Stage == 2)
+			{
+				Test->TestFalse(TEXT("파일 완료라도 서버 ACK 전에는 대기"), Context.Server->IsRaidStartSaved(ParticipantId, Context.Inventory, RaidId));
+				Context.Server->AcknowledgeCheckpoint(ParticipantId, Checkpoint.ResultId, true, Context.Writer->GetProfile().ProfileRevision, TEXT(""));
+				Test->TestTrue(TEXT("실제 저장 완료 ACK 후 시작 허용"), Context.Server->IsRaidStartSaved(ParticipantId, Context.Inventory, RaidId));
+				Test->TestTrue(TEXT("재실행을 모사한 새 캐시에서 파일 로드"), Context.Reader->RequestLoadProfile(OwnerId, SlotId, Error));
+				Stage = 3;
+				return false;
+			}
+			if (Stage == 3)
+			{
+				const FPDProfileData Recovered = Context.Reader->GetProfile();
+				if (!Test->TestTrue(TEXT("복구 파일의 창고 항목 유지"), Context.Reader->HasProfile() && Recovered.Items.Stash.Num() == 1)) { return true; }
+				Test->TestTrue(TEXT("미완료 출격 감지"), Context.Reader->DidRecoverUnfinishedRaid());
+				Test->TestTrue(TEXT("미탈출 휴대품 복구 차단"), Recovered.Items.Inventory.IsEmpty() && Recovered.Items.Equipment.IsEmpty() && Recovered.Items.Quickslots.IsEmpty());
+				Test->TestFalse(TEXT("메모리 출격 기록 해제"), Recovered.ActiveRaidId.IsValid());
+				Test->TestEqual(TEXT("원래 창고 물품 유지"), Recovered.Items.Stash[0].Item.InstanceId, StashInstanceId);
+				Test->TestEqual(TEXT("복구한 출격 식별자 유지"), Recovered.ResolvedRaidId, RaidId);
+				RecoveryRevision = Recovered.ProfileRevision;
+				Test->TestFalse(TEXT("복구 결과 자동 저장 완료"), Context.Reader->IsDirty());
+				Context.Reader->RequestLoadProfile(OwnerId, SlotId, Error);
+				Stage = 4;
+				return false;
+			}
+			if (Stage == 4)
+			{
+				Test->TestFalse(TEXT("복구 완료 파일 재로드는 손실을 반복하지 않음"), Context.Reader->DidRecoverUnfinishedRaid());
+				Test->TestEqual(TEXT("재로드 Revision 유지"), Context.Reader->GetProfile().ProfileRevision, RecoveryRevision);
+				Context.Inventory->ServerCreateItem(TAG_RaidMaterial, 5);
+				Test->TestTrue(TEXT("정상 탈출 결과와 기록 해제 생성"), Context.Server->CreateRaidResultCheckpoint(ParticipantId, Context.Inventory, RaidId, Checkpoint, Error));
+				Test->TestTrue(TEXT("정상 탈출 결과 반영"), Context.Writer->CommitCheckpoint(Checkpoint, Context.Inventory, Error));
+				Context.Writer->RequestSave(Error);
+				Stage = 5;
+				return false;
+			}
+			if (Stage == 5)
+			{
+				Context.Server->AcknowledgeCheckpoint(ParticipantId, Checkpoint.ResultId, true, Context.Writer->GetProfile().ProfileRevision, TEXT(""));
+				Context.Reader->RequestLoadProfile(OwnerId, SlotId, Error);
+				Stage = 6;
+				return false;
+			}
+			if (Stage == 6)
+			{
+				if (!Test->TestTrue(TEXT("탈출 저장의 인벤토리 복원"), Context.Reader->GetProfile().Items.Inventory.Num() == 1)) { return true; }
+				Test->TestFalse(TEXT("완료된 탈출을 강제 종료 실패로 오인하지 않음"), Context.Reader->DidRecoverUnfinishedRaid());
+				Test->TestEqual(TEXT("획득품 포함 탈출 물품 보존"), Context.Reader->GetProfile().Items.Inventory[0].Item.Quantity, 7);
+				RaidId = FGuid::NewGuid();
+				Context.Server->CreateRaidStartCheckpoint(ParticipantId, Context.Inventory, RaidId, Checkpoint, Error);
+				Context.Writer->CommitCheckpoint(Checkpoint, Context.Inventory, Error);
+				Context.Writer->SetDebugSaveFailures(1);
+				Context.Writer->RequestSave(Error);
+				Stage = 7;
+				return false;
+			}
+			if (Stage == 7)
+			{
+				Context.Server->AcknowledgeCheckpoint(ParticipantId, Checkpoint.ResultId, false, 0, TEXT("출격 기록 실패 주입"));
+				Test->TestFalse(TEXT("출격 기록 파일 실패 시 시작 보류"), Context.Server->IsRaidStartSaved(ParticipantId, Context.Inventory, RaidId));
+				Test->TestTrue(TEXT("실패 후 캐시 유지"), Context.Writer->IsDirty());
+				Context.Writer->RequestSave(Error);
+				Stage = 8;
+				return false;
+			}
+			if (Stage == 8)
+			{
+				Context.Server->AcknowledgeCheckpoint(ParticipantId, Checkpoint.ResultId, true, Context.Writer->GetProfile().ProfileRevision, TEXT(""));
+				Test->TestTrue(TEXT("재시도 성공 ACK 후 시작 가능"), Context.Server->IsRaidStartSaved(ParticipantId, Context.Inventory, RaidId));
+				Context.Server->CreateRaidResultCheckpoint(ParticipantId, Context.Inventory, RaidId, Checkpoint, Error);
+				Context.Writer->CommitCheckpoint(Checkpoint, Context.Inventory, Error);
+				Context.Writer->SetDebugSaveFailures(1);
+				Context.Writer->RequestSave(Error);
+				Stage = 9;
+				return false;
+			}
+			if (Stage == 9)
+			{
+				Test->TestTrue(TEXT("탈출 파일 실패는 저장 완료 아님"), Context.Writer->IsDirty());
+				Context.Reader->RequestLoadProfile(OwnerId, SlotId, Error);
+				Stage = 10;
+				return false;
+			}
+			if (Stage == 10)
+			{
+				Test->TestTrue(TEXT("탈출 미저장 파일은 기존 미완료 출격으로 복구"), Context.Reader->DidRecoverUnfinishedRaid());
+				Test->TestTrue(TEXT("미저장 탈출로 출격 전 휴대품이 다시 살아나지 않음"), Context.Reader->GetProfile().Items.Inventory.IsEmpty());
+				UPDProfileSaveGame* Legacy = NewObject<UPDProfileSaveGame>();
+				Legacy->SaveVersion = 1;
+				Legacy->OwnerId = OwnerId;
+				Legacy->Profile = Context.Writer->GetProfile();
+				Test->TestTrue(TEXT("고유 구버전 시험 파일 생성"), UGameplayStatics::SaveGameToSlot(Legacy, LegacySlotName, 0));
+				Context.Reader->RequestLoadProfile(OwnerId, LegacySlotId, Error);
+				Stage = 11;
+				return false;
+			}
+			if (Stage == 11)
+			{
+				if (!Test->TestTrue(TEXT("구버전 인벤토리 복원"), Context.Reader->GetProfile().Items.Inventory.Num() == 1)) { return true; }
+				Test->TestFalse(TEXT("구버전 파일에 존재하지 않던 출격 기록을 추정하지 않음"), Context.Reader->DidRecoverUnfinishedRaid());
+				Test->TestEqual(TEXT("구버전 휴대품 보존"), Context.Reader->GetProfile().Items.Inventory[0].Item.Quantity, 7);
+				Context.Reader->RequestSave(Error);
+				Stage = 12;
+				return false;
+			}
+			const UPDProfileSaveGame* Updated = Cast<UPDProfileSaveGame>(UGameplayStatics::LoadGameFromSlot(LegacySlotName, 0));
+			if (Test->TestNotNull(TEXT("구버전 다음 정상 저장"), Updated))
+			{
+				Test->TestEqual(TEXT("최신 저장 형식으로 갱신"), Updated->SaveVersion, UPDProfileSaveGame::CurrentSaveVersion);
+			}
+			/** 이 시험이 만든 고유 파일만 삭제합니다. 사용자 슬롯을 대상으로 하지 않습니다. */
+			Test->TestTrue(TEXT("출격 시험 파일 정리"), UGameplayStatics::DeleteGameInSlot(SlotName, 0));
+			Test->TestTrue(TEXT("구버전 시험 파일 정리"), UGameplayStatics::DeleteGameInSlot(LegacySlotName, 0));
+			return true;
+		}
+
+	private:
+		FAutomationTestBase* Test;
+		FContext Context;
+		FString OwnerId = TEXT("PADO_Automation_Raid_Record");
+		FString ParticipantId = TEXT("RecordOwner");
+		FString SlotId = FGuid::NewGuid().ToString(EGuidFormats::Digits);
+		FString LegacySlotId = FGuid::NewGuid().ToString(EGuidFormats::Digits);
+		FString SlotName, LegacySlotName;
+		FGuid RaidId = FGuid::NewGuid();
+		FGuid StashInstanceId;
+		FPDProfileCheckpoint Checkpoint;
+		int64 RecoveryRevision = 0;
+		int32 Stage = 0;
+		double StartedAt = FPlatformTime::Seconds();
+	};
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDRaidPersistenceStorageTest, "PADO.Core.Profile.RaidPersistenceStorage",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDRaidPersistenceStorageTest::RunTest(const FString& Parameters)
+{
+	ADD_LATENT_AUTOMATION_COMMAND(PDRaidPersistenceTests::FRecordRoundTrip(this));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDRaidPersistenceGateTest, "PADO.Core.Raid.PersistenceGate",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+/** 매치 시작이 로딩·프로필·파일 ACK 조건을 생략하지 않고 종료 중에도 열리지 않는지 검증합니다. */
+bool FPDRaidPersistenceGateTest::RunTest(const FString& Parameters)
+{
+	PDRaidPersistenceTests::FContext Context;
+	APDRaidGameMode* Mode = Context.World->SpawnActor<APDRaidGameMode>();
+	APDRaidGameState* State = Context.World->SpawnActor<APDRaidGameState>();
+	if (!TestNotNull(TEXT("레이드 규칙"), Mode) || !TestNotNull(TEXT("레이드 상태"), State)) { return false; }
+	Mode->GameState = State;
+	FNameProperty* MatchProperty = FindFProperty<FNameProperty>(AGameMode::StaticClass(), TEXT("MatchState"));
+	if (!TestNotNull(TEXT("매치 단계 속성"), MatchProperty)) { return false; }
+	MatchProperty->SetPropertyValue_InContainer(Mode, MatchState::WaitingToStart);
+	Mode->NumPlayers = 1;
+	TestFalse(TEXT("Seamless 참가자 초기화 전 시작 거절"), Mode->ReadyToStartMatch_Implementation());
+	Mode->bSeamlessPlayersInitialized = true;
+	Mode->NumTravellingPlayers = 1;
+	TestFalse(TEXT("로딩 중 참가자가 남으면 기록 저장 단계 진입 거절"), Mode->ReadyToStartMatch_Implementation());
+	Mode->NumTravellingPlayers = 0;
+	TestFalse(TEXT("파일 ACK를 확인할 서버 프로필이 없으면 시작 거절"), Mode->ReadyToStartMatch_Implementation());
+	Mode->StartMatch();
+	TestEqual(TEXT("직접 StartMatch도 기록 저장 게이트를 우회하지 않음"), Mode->GetMatchState(), MatchState::WaitingToStart);
+	Mode->bHostClosing = true;
+	TestFalse(TEXT("호스트 종료 중에는 시작 거절"), Mode->ReadyToStartMatch_Implementation());
+	const FGuid RaidId = FGuid::NewGuid();
+	State->SetRaidStartPending(RaidId, true);
+	TestTrue(TEXT("UI 출격 저장 대기 상태"), State->IsRaidStartPending());
+	TestEqual(TEXT("UI 이번 출격 ID"), State->GetRaidId(), RaidId);
+	State->SetRaidStartPending(RaidId, false);
+	TestFalse(TEXT("실제 시작 뒤 대기 해제"), State->IsRaidStartPending());
+	TestFalse(TEXT("출격 기록 전 로딩 단절은 휴대품 보존"), UPDGameFlowSubsystem::ShouldApplyRaidDisconnectLoss(false, false, false));
+	TestTrue(TEXT("시작 복제가 늦어도 미완료 출격 기록의 단절은 손실"), UPDGameFlowSubsystem::ShouldApplyRaidDisconnectLoss(false, true, false));
+	TestTrue(TEXT("진행 중 미탈출자는 기존 손실 규칙 유지"), UPDGameFlowSubsystem::ShouldApplyRaidDisconnectLoss(true, false, false));
+	TestFalse(TEXT("복제보다 먼저 성공 RPC를 받은 탈출자는 보존"), UPDGameFlowSubsystem::ShouldApplyRaidDisconnectLoss(false, true, true));
+	TestFalse(TEXT("진행 중 탈출 완료자의 보존"), UPDGameFlowSubsystem::ShouldApplyRaidDisconnectLoss(true, true, true));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDRaidPersistenceIdentityTest, "PADO.Core.ProfileSync.RaidPersistenceIdentity",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+/** 참가자별 기록 ACK와 물품 변경·다른 출격·일반 저장·취소의 상호작용을 검증합니다. */
+bool FPDRaidPersistenceIdentityTest::RunTest(const FString& Parameters)
+{
+	PDRaidPersistenceTests::FContext Context;
+	FString Error;
+	Context.Writer->CreateProfile(TEXT("RaidIdentityTest"), FGuid::NewGuid().ToString(EGuidFormats::Digits), Error);
+	FPDProfileData Profile = Context.Writer->GetProfile();
+	TestTrue(TEXT("첫 참가자 등록"), Context.Server->RegisterProfile(TEXT("First"), Profile, Context.Inventory, Error));
+	APDPlayerState* Second = PDCharacterTestUtils::SpawnPlayerState(Context.World);
+	UPDInventoryComponent* OtherInventory = Second->GetInventoryComponent();
+	OtherInventory->SetCatalogOverride(Context.Catalog.Get());
+	Profile.ProfileId = FGuid::NewGuid();
+	Context.Server->RegisterProfile(TEXT("Second"), Profile, OtherInventory, Error);
+	Context.Writer->BindSession(Context.Server->GetSessionId(), Error);
+	const FGuid RaidId = FGuid::NewGuid();
+	FPDProfileCheckpoint First, Other;
+	TestTrue(TEXT("첫 참가자 기록 생성"), Context.Server->CreateRaidStartCheckpoint(TEXT("First"), Context.Inventory, RaidId, First, Error));
+	TestTrue(TEXT("두 번째 참가자 기록 생성"), Context.Server->CreateRaidStartCheckpoint(TEXT("Second"), OtherInventory, RaidId, Other, Error));
+	Context.Server->AcknowledgeCheckpoint(TEXT("First"), First.ResultId, true, 2, TEXT(""));
+	TestTrue(TEXT("성공한 본인 기록만 시작 준비 완료"), Context.Server->IsRaidStartSaved(TEXT("First"), Context.Inventory, RaidId));
+	TestFalse(TEXT("다른 참가자 ACK를 대신 사용할 수 없음"), Context.Server->IsRaidStartSaved(TEXT("Second"), OtherInventory, RaidId));
+	Context.Server->AcknowledgeCheckpoint(TEXT("Second"), Other.ResultId, true, 2, TEXT(""));
+	TestTrue(TEXT("두 번째 실제 ACK 반영"), Context.Server->IsRaidStartSaved(TEXT("Second"), OtherInventory, RaidId));
+	Context.Inventory->ServerCreateItem(PDRaidPersistenceTests::TAG_RaidMaterial, 1);
+	TestFalse(TEXT("저장 중 바뀐 물품은 이전 기록으로 시작 불가"), Context.Server->IsRaidStartSaved(TEXT("First"), Context.Inventory, RaidId));
+	FPDProfileCheckpoint Updated;
+	Context.Server->CreateRaidStartCheckpoint(TEXT("First"), Context.Inventory, RaidId, Updated, Error);
+	TestFalse(TEXT("이전 기록 ACK가 새 사본을 완료시키지 않음"), Context.Server->AcknowledgeCheckpoint(TEXT("First"), First.ResultId, true, 2, TEXT("")));
+	Context.Server->AcknowledgeCheckpoint(TEXT("First"), Updated.ResultId, true, 3, TEXT(""));
+	TestTrue(TEXT("최신 사본 저장 후 시작 가능"), Context.Server->IsRaidStartSaved(TEXT("First"), Context.Inventory, RaidId));
+	Context.Writer->CommitCheckpoint(Updated, Context.Inventory, Error);
+	FPDProfileCheckpoint Generic;
+	Context.Server->CreateCheckpoint(TEXT("First"), Context.Inventory, Generic, Error);
+	TestEqual(TEXT("일반 체크포인트도 출격 기록을 보존"), Generic.ActiveRaidId, RaidId);
+	TestTrue(TEXT("일반 결과 반영"), Context.Writer->CommitCheckpoint(Generic, Context.Inventory, Error));
+	FPDProfileCheckpoint Invalid = Generic;
+	Invalid.ResultId = FGuid::NewGuid();
+	++Invalid.Sequence;
+	Invalid.ActiveRaidId.Invalidate();
+	Invalid.ResolvedRaidId = FGuid::NewGuid();
+	TestFalse(TEXT("다른 출격 결과로 현재 기록 해제 불가"), Context.Writer->CommitCheckpoint(Invalid, Context.Inventory, Error));
+	TestFalse(TEXT("서버도 다른 출격 결과를 거절"), Context.Server->CreateRaidResultCheckpoint(TEXT("First"), Context.Inventory, FGuid::NewGuid(), Invalid, Error));
+	TestTrue(TEXT("미완료 일반 저장을 최신 출격 결과로 대체"), Context.Server->CreateRaidResultCheckpoint(TEXT("First"), Context.Inventory, RaidId, Updated, Error));
+	TestTrue(TEXT("정상 취소 결과 반영"), Context.Writer->CommitCheckpoint(Updated, Context.Inventory, Error));
+	TestFalse(TEXT("취소 결과가 현재 기록을 해제"), Context.Writer->GetProfile().ActiveRaidId.IsValid());
+	TestEqual(TEXT("시작 전 정상 취소는 휴대품 보존"), Context.Writer->GetProfile().Items.Inventory.Num(), 1);
+	TestFalse(TEXT("이미 확정한 출격 ID를 다시 시작하지 않음"), Context.Server->CreateRaidStartCheckpoint(TEXT("First"), Context.Inventory, RaidId, Invalid, Error));
+	return true;
+}
+
+#endif

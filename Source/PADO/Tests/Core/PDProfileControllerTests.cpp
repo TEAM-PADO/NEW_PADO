@@ -28,6 +28,7 @@ bool FPDProfileControllerBoundaryTest::RunTest(const FString& Parameters)
 		TestFalse(TEXT("프로필 연결 전 체크포인트 생성 거절"), First->TrySaveProfileCheckpoint(Error));
 		TestFalse(TEXT("프로필 연결 전 런타임 캡처 거절"), First->CaptureSessionProfile(Error));
 		TestFalse(TEXT("다른 Controller의 초기화 상태 유지"), Second->IsSessionProfileReady());
+		TestFalse(TEXT("탈출 결과 RPC가 없는 새 Controller는 탈출 성공 아님"), First->HasConfirmedRaidExtraction());
 	}
 	const TPair<FName, EFunctionFlags> RpcFunctions[] =
 	{
