@@ -38,6 +38,8 @@ class PADO_API APDPlayerController : public APlayerController
 public:
 	explicit APDPlayerController(const FObjectInitializer& ObjectInitializer);
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+	/** 엔진이 Pawn·PlayerState를 파괴하기 전에 레이드 연결 종료 결과를 서버에 전달합니다. */
+	virtual void Destroyed() override;
 
 	/** 코어 GameMode가 참가 및 맵 도착 후 서버 프로필 초기화를 요청합니다. */
 	void InitializeSessionProfile();
@@ -49,7 +51,9 @@ public:
 	/** 출격은 기존 저장 확인을 유지하고 레이드 귀환만 미완료 저장과 독립적으로 런타임을 보관합니다. */
 	bool CaptureSessionProfile(FString& OutError, bool bForRaidReturn = false);
 	/** 서버가 확정한 결과를 기존 개인 저장 경로로 전달합니다. */
-	bool TrySaveProfileCheckpoint(FString& OutError);
+	bool TrySaveProfileCheckpoint(FString& OutError, bool bRaidExtraction = false);
+	/** 탈출 저장 RPC가 GameState 복제보다 먼저 도착해도 현재 레이드의 성공 판정을 유지합니다. */
+	bool HasConfirmedRaidExtraction() const { return ConfirmedExtractionWorld.IsValid() && ConfirmedExtractionWorld.Get() == GetWorld(); }
 	/** 선택한 로컬 프로필을 소유자 RPC로 제출합니다. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|Profile")
 	void RequestSubmitProfile();
@@ -81,9 +85,13 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "PADO|Station")
 	void RequestLeaveStation();
 
+	/** 현재 맵의 서버 나가기를 요청합니다. 정거장은 투표, 레이드는 개인 실패·호스트 전체 종료입니다. */
+	UFUNCTION(BlueprintCallable, Category = "PADO|Session")
+	void RequestLeaveSession();
+
 	/** 최종 결과를 기존 비동기 저장 큐에 반영한 뒤 저장 완료를 기다리지 않고 개인 거점으로 복귀합니다. */
 	UFUNCTION(Client, Reliable)
-	void ClientReturnToPersonalBase(const FPDProfileCheckpoint& FinalCheckpoint);
+	void ClientReturnToPersonalBase(const FPDProfileCheckpoint& FinalCheckpoint, bool bApplyRaidLoss = false);
 
 	/** 요청자에게만 승인 또는 거절 사유를 통지합니다. 상태 표시는 GameState를 사용합니다. */
 	UPROPERTY(BlueprintAssignable, Category = "PADO|Station")
@@ -144,8 +152,11 @@ protected:
 	int32 TimedActionProgressZOrder = 10;
 
 private:
+	friend class FPDRaidDepartureTest;
 	/** 저장 연결과 요청 추적은 Controller 수명으로 관리합니다. 영구 데이터는 서브시스템에 둡니다. */
 	FString ProfileParticipantId;
+	/** 소유자에게 서버가 탈출 결과를 전달한 월드입니다. 다음 레이드 월드에는 적용하지 않습니다. */
+	TWeakObjectPtr<UWorld> ConfirmedExtractionWorld;
 	FGuid ProfileSessionId;
 	TWeakObjectPtr<APDPlayerState> LastProfilePlayerState;
 	FGuid PendingProfileResultId;
@@ -178,7 +189,7 @@ private:
 	UFUNCTION(Client, Reliable)
 	void ClientProfileSubmissionResult(bool bSuccess, const FString& Error);
 	UFUNCTION(Client, Reliable)
-	void ClientSaveProfileCheckpoint(const FPDProfileCheckpoint& Checkpoint);
+	void ClientSaveProfileCheckpoint(const FPDProfileCheckpoint& Checkpoint, bool bRaidExtraction = false);
 	UFUNCTION(Server, Reliable)
 	void ServerProfileCheckpointSaved(FGuid ResultId, bool bSuccess, int64 ProfileRevision, const FString& Error);
 	UFUNCTION(Server, Reliable)
@@ -197,6 +208,10 @@ private:
 	void ServerCancelStationExitVote(FGuid VoteId);
 	UFUNCTION(Server, Reliable)
 	void ServerLeaveStation();
+
+	/** 소유 Controller의 참가 정보로 레이드 나가기 권한을 검증합니다. */
+	UFUNCTION(Server, Reliable)
+	void ServerLeaveRaid();
 
 	UFUNCTION(Client, Reliable)
 	void ClientStationRequestResult(FName Request, bool bSuccess, const FString& Reason);

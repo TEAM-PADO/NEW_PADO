@@ -5,6 +5,8 @@
 #include "PADO.h"
 #include "Core/Station/PDStationGameMode.h"
 #include "Core/Station/PDStationGameState.h"
+#include "Core/Raid/PDRaidGameMode.h"
+#include "Core/Raid/PDRaidGameState.h"
 #include "Core/GameFlow/PDGameFlowSubsystem.h"
 #include "Core/Profile/PDProfileSubsystem.h"
 #include "Core/Profile/PDSessionProfileSubsystem.h"
@@ -48,6 +50,18 @@ void APDPlayerController::SetSessionProfileReady(bool bReady)
 	{
 		bSessionProfileReady = bReady;
 	}
+}
+
+void APDPlayerController::Destroyed()
+{
+	if (HasAuthority() && GetWorld())
+	{
+		if (APDRaidGameMode* Mode = GetWorld()->GetAuthGameMode<APDRaidGameMode>())
+		{
+			Mode->NotifyControllerDisconnecting(this);
+		}
+	}
+	Super::Destroyed();
 }
 
 FString APDPlayerController::GetSessionProfileParticipantId() const
@@ -219,7 +233,7 @@ bool APDPlayerController::CaptureSessionProfile(FString& OutError, const bool bF
 		: Profiles->CaptureRuntime(ProfileParticipantId, GetProfileInventory(), OutError);
 }
 
-bool APDPlayerController::TrySaveProfileCheckpoint(FString& OutError)
+bool APDPlayerController::TrySaveProfileCheckpoint(FString& OutError, const bool bRaidExtraction)
 {
 	UPDSessionProfileSubsystem* Profiles = GetServerProfileSubsystem();
 	FPDProfileCheckpoint Checkpoint;
@@ -232,12 +246,17 @@ bool APDPlayerController::TrySaveProfileCheckpoint(FString& OutError)
 	{
 		return false;
 	}
-	ClientSaveProfileCheckpoint(Checkpoint);
+	ClientSaveProfileCheckpoint(Checkpoint, bRaidExtraction);
 	return true;
 }
 
-void APDPlayerController::ClientSaveProfileCheckpoint_Implementation(const FPDProfileCheckpoint& Checkpoint)
+void APDPlayerController::ClientSaveProfileCheckpoint_Implementation(const FPDProfileCheckpoint& Checkpoint, const bool bRaidExtraction)
 {
+	if (bRaidExtraction && Checkpoint.SessionId.IsValid() && Checkpoint.ResultId.IsValid() && Checkpoint.SessionId == ProfileSessionId)
+	{
+		/** 저장 접수·완료와 탈출 성공은 별개입니다. 다른 Actor 채널의 GameState 도착 순서에 의존하지 않습니다. */
+		ConfirmedExtractionWorld = GetWorld();
+	}
 	BindProfileCallbacks();
 	if (PendingProfileRequestId != 0 || bIssuingProfileSave)
 	{
@@ -413,6 +432,30 @@ void APDPlayerController::RequestLeaveStation()
 	}
 }
 
+void APDPlayerController::RequestLeaveSession()
+{
+	if (!IsLocalController())
+	{
+		return;
+	}
+	if (GetWorld() && GetWorld()->GetGameState<APDRaidGameState>())
+	{
+		ServerLeaveRaid();
+	}
+	else
+	{
+		RequestLeaveStation();
+	}
+}
+
+void APDPlayerController::ServerLeaveRaid_Implementation()
+{
+	APDRaidGameMode* Mode = GetWorld() ? GetWorld()->GetAuthGameMode<APDRaidGameMode>() : nullptr;
+	FString Error;
+	const bool bSuccess = Mode && Mode->TryLeaveRaid(this, Error);
+	ClientStationRequestResult(TEXT("LeaveRaid"), bSuccess, Mode ? Error : TEXT("레이드에서만 요청할 수 있습니다."));
+}
+
 void APDPlayerController::ServerRespondStationExitVote_Implementation(const FGuid VoteId, const bool bAgree)
 {
 	APDStationGameMode* Mode = GetWorld() ? GetWorld()->GetAuthGameMode<APDStationGameMode>() : nullptr;
@@ -437,15 +480,20 @@ void APDPlayerController::ServerLeaveStation_Implementation()
 	ClientStationRequestResult(TEXT("Leave"), bSuccess, Mode ? Error : TEXT("정거장에서만 요청할 수 있습니다."));
 }
 
-void APDPlayerController::ClientReturnToPersonalBase_Implementation(const FPDProfileCheckpoint& FinalCheckpoint)
+void APDPlayerController::ClientReturnToPersonalBase_Implementation(const FPDProfileCheckpoint& FinalCheckpoint, const bool bApplyRaidLoss)
 {
 	/** 이전 파일 저장이 진행 중이어도 최종 상태를 사본으로 큐에 넣습니다. RPC 완료 응답은 종료 조건이 아닙니다. */
 	UPDProfileSubsystem* Profile = GetLocalProfileSubsystem();
 	FString Error;
-	if (!FinalCheckpoint.ResultId.IsValid() || !Profile
-		|| !UPDSessionProfileSubsystem::IsWithinTransportLimits(FinalCheckpoint.Items)
-		|| !Profile->CommitCheckpoint(FinalCheckpoint, GetProfileInventory(), Error)
-		|| Profile->RequestSave(Error, true) == 0)
+	bool bCommitted = FinalCheckpoint.ResultId.IsValid() && Profile
+		&& UPDSessionProfileSubsystem::IsWithinTransportLimits(FinalCheckpoint.Items)
+		&& Profile->CommitCheckpoint(FinalCheckpoint, GetProfileInventory(), Error);
+	if (!bCommitted && bApplyRaidLoss && Profile)
+	{
+		/** 손실 승인 후 검증 객체가 사라져도 출격 전 휴대품을 로컬 캐시에 되살리지 않습니다. */
+		bCommitted = Profile->CommitDisconnectedRaidLoss(Error);
+	}
+	if (!bCommitted || Profile->RequestSave(Error, true) == 0)
 	{
 		ClientStationRequestResult(TEXT("ExitSave"), false,
 			Error.IsEmpty() ? TEXT("최종 저장을 요청하지 못했습니다. 마지막 저장 완료 데이터만 복구할 수 있습니다.") : Error);

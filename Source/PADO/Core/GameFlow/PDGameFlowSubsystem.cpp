@@ -244,6 +244,7 @@ void UPDGameFlowSubsystem::HandlePostLoadMap(UWorld* LoadedWorld)
 	{
 		bApprovedBaseReturn = false;
 		bSessionDestroyedForBase = false;
+		bRaidDisconnectHandled = false;
 		UE_LOG(LogPDSession, Display, TEXT("PD.Session.ReturnBase: personal base loaded; selected profile cache retained."));
 	}
 	RefreshGameplayWorldState(LoadedWorld);
@@ -287,6 +288,15 @@ void UPDGameFlowSubsystem::RefreshGameplayWorldState(UWorld* LoadedWorld)
 	}
 	else if (const APDRaidGameState* RaidState = LoadedWorld->GetGameState<APDRaidGameState>())
 	{
+		if (bApprovedBaseReturn)
+		{
+			return;
+		}
+		if (RaidState->IsRaidClosing())
+		{
+			SetFlowState(EPDGameFlowState::ClosingSession);
+			return;
+		}
 		SetFlowState(RaidState->HasMatchEnded() ? EPDGameFlowState::ReturningToStation
 			: RaidState->IsMatchInProgress() ? EPDGameFlowState::RaidActive : EPDGameFlowState::RaidLoading);
 	}
@@ -467,6 +477,64 @@ void UPDGameFlowSubsystem::BeginApprovedPersonalBaseReturn()
 	}
 	bDestroyForBaseInProgress = true;
 	SessionSubsystem->DestroySession();
+}
+
+void UPDGameFlowSubsystem::RequestLeaveSession()
+{
+	if (bApprovedBaseReturn)
+	{
+		BeginApprovedPersonalBaseReturn();
+	}
+	else if (APDPlayerController* Controller = Cast<APDPlayerController>(GetLocalPlayerController()))
+	{
+		Controller->RequestLeaveSession();
+	}
+	else
+	{
+		OnFlowFailed.Broadcast(TEXT("나가기에는 소유 PDPlayerController가 필요합니다."));
+	}
+}
+
+bool UPDGameFlowSubsystem::TryHandleRaidDisconnect(UWorld* FailedWorld, UNetDriver* NetDriver)
+{
+	/** 다른 PIE 월드, Pending 참가 연결, 서버의 원격 참가자 연결 오류는 처리하지 않습니다. */
+	if (!FailedWorld || FailedWorld != GetWorld() || !NetDriver || NetDriver != FailedWorld->GetNetDriver()
+		|| FailedWorld->GetNetMode() != NM_Client)
+	{
+		return false;
+	}
+	const APDRaidGameState* State = FailedWorld->GetGameState<APDRaidGameState>();
+	if (!State)
+	{
+		return false;
+	}
+	if (!bApprovedBaseReturn && !bRaidDisconnectHandled)
+	{
+		bRaidDisconnectHandled = true;
+		const APDPlayerController* Controller = Cast<APDPlayerController>(GetLocalPlayerController());
+		const FPDRaidParticipant* Participant = State->FindRaidParticipant(Controller ? Controller->PlayerState.Get() : nullptr);
+		/** 레이드 시작 전 로딩 실패에는 손실을 부과하지 않습니다. 진행 중 명단 미수신은 보존 승인으로 보지 않습니다. */
+		const bool bLoseCarried = State->HasMatchStarted()
+			&& !(Controller && Controller->HasConfirmedRaidExtraction())
+			&& (!Participant || Participant->State != EPDRaidParticipantState::Extracted);
+		UPDProfileSubsystem* Profile = GetGameInstance()->GetSubsystem<UPDProfileSubsystem>();
+		FString Error;
+		if (bLoseCarried && (!Profile || !Profile->CommitDisconnectedRaidLoss(Error) || Profile->RequestSave(Error, true) == 0))
+		{
+			UE_LOG(LogPDSession, Error, TEXT("Raid disconnect loss save unavailable: %s"), *Error);
+		}
+		/** 뒤늦은 세션 체크포인트가 단절 후 손실 결과를 덮어쓰지 못하도록 현재 바인딩을 끝냅니다. */
+		if (Profile)
+		{
+			Profile->ReleaseSessionBinding();
+		}
+		UE_LOG(LogPDSession, Warning, TEXT("Raid host connection lost: LoseCarried=%d. Returning to personal base."), bLoseCarried);
+		OnFlowFailed.Broadcast(bLoseCarried
+			? TEXT("호스트 연결이 종료되어 개인 거점으로 돌아갑니다. 미탈출 휴대품은 손실됩니다.")
+			: TEXT("호스트 연결이 종료되어 개인 거점으로 돌아갑니다. 확정된 개인 프로필은 유지합니다."));
+	}
+	BeginApprovedPersonalBaseReturn();
+	return true;
 }
 
 void UPDGameFlowSubsystem::HandleBaseReturnDestroyComplete(bool bSuccess, const FString& Error)

@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/GameMode.h"
 #include "Core/Raid/Struct/PDRaidParticipant.h"
+#include "Core/Profile/Struct/PDProfileCheckpoint.h"
 #include "PDRaidGameMode.generated.h"
 
 class APlayerState;
@@ -28,6 +29,11 @@ public:
 	/** 새 PlayerState가 구성된 뒤 서버 세션 스냅샷을 복원합니다. */
 	virtual void HandleSeamlessTravelPlayer(AController*& Controller) override;
 	virtual bool ReadyToStartMatch_Implementation() override;
+	/** 본인 나가기는 개인 결과를, 호스트 나가기는 전원 결과를 확정합니다. 저장 완료는 기다리지 않습니다. */
+	bool TryLeaveRaid(APlayerController* Requester, FString& OutError);
+	/** Controller의 Super::Destroyed 전에 호출하여 Pawn의 자동 바닥 드롭을 막습니다. */
+	void NotifyControllerDisconnecting(APlayerController* Controller);
+	virtual void Logout(AController* Exiting) override;
 
 	/** 결과 확정 및 저장 연동 후 호출할 서버 전용 파티 귀환 진입점입니다. */
 	bool TryReturnPartyToStation(FString& OutError);
@@ -52,11 +58,26 @@ protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual void HandleMatchHasStarted() override;
+	/** 프로토타입은 재참가를 지원하지 않으므로 이탈 PlayerState의 재접속 사본을 만들지 않습니다. */
+	virtual void AddInactivePlayer(APlayerState* PlayerState, APlayerController* PC) override;
 
 private:
 	friend class FPDRaidExtractionRulesTest;
 	friend class FPDRaidResultRulesTest;
 	friend class FPDRaidWipeRulesTest;
+	friend class FPDRaidDepartureTest;
+	/** 결과 판정·손실을 정상 요청과 실제 연결 종료가 공유합니다. */
+	void PrepareDepartingPlayer(APlayerController* Controller);
+	/** 스냅샷 생성 후 현재 몸과 관전자의 이전 몸을 제거합니다. */
+	void RemoveDepartingBody(APlayerController* Controller);
+	/** 서버 검증 스냅샷으로 기존 최종 저장 RPC에 전달할 결과를 생성합니다. */
+	void QueueRaidExit(APlayerController* Controller);
+	/** 정상 호스트 요청과 호스트 Controller 단절이 전체 종료 준비를 공유합니다. */
+	void BeginHostRaidExit(APlayerController* Host, bool bIncludeHost);
+	/** 원격 참가자에게 먼저 복귀를 알리고 실제 Logout 뒤 호스트가 복귀합니다. */
+	void AdvanceRaidExits();
+	/** 손에 든 물품을 먼저 제거하여 Pawn EndPlay가 바닥 드롭을 만들지 않게 합니다. */
+	static void DestroyDepartingPawn(APawn* Pawn);
 
 	/** 월드에 배치된 서버 탈출구의 세 Delegate를 코어 판정에 연결합니다. */
 	void BindExtractionPoints();
@@ -96,8 +117,6 @@ private:
 	static bool CanApplyStayCompletion(const FPDRaidParticipant& Participant, FName ExtractionId, bool bDead);
 	/** 활동 중이거나 탈출 대기 중인 참가자가 남았는지 확인합니다. */
 	static bool HasUnresolvedParticipant(const TArray<FPDRaidParticipant>& Participants);
-	/** 미탈출 손실 규칙에 따라 휴대품만 비우고 개인 창고는 보존합니다. */
-	static FPDPersonalItemSnapshot MakeFailedRaidSnapshot(const FPDPersonalItemSnapshot& CurrentSnapshot);
 	/** Seamless Travel에서 관전자 전용 표시가 정거장까지 이어지지 않게 합니다. */
 	void ClearRaidSpectatorFlags();
 
@@ -112,4 +131,11 @@ private:
 	TMap<TWeakObjectPtr<APlayerState>, FName> PendingExtractionCompletions;
 	/** 종료 시 Delegate를 해제할 수 있도록 현재 연결된 탈출구를 보관합니다. */
 	TArray<TWeakObjectPtr<APDRaidExtractionPoint>> BoundExtractionPoints;
+	/** 서버 전체 종료가 시작되면 자동 정거장 귀환·탈출 판정을 중단합니다. */
+	bool bHostClosing = false;
+	TWeakObjectPtr<APlayerController> ClosingHost;
+	TMap<TWeakObjectPtr<APlayerController>, FPDProfileCheckpoint> ExitCheckpoints;
+	TSet<TWeakObjectPtr<APlayerController>> ReturnIssued;
+	/** 관전으로 빙의가 해제된 원래 몸도 개인 이탈 시 제거합니다. */
+	TMap<TWeakObjectPtr<APlayerState>, TWeakObjectPtr<APawn>> SpectatingBodies;
 };

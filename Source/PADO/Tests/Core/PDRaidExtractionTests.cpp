@@ -4,6 +4,7 @@
 #include "Tests/PDTestWorldUtils.h"
 #include "Core/Raid/PDRaidGameMode.h"
 #include "Core/Raid/PDRaidGameState.h"
+#include "Core/Profile/PDProfileSubsystem.h"
 #include "GameFramework/PlayerState.h"
 #include "Inventory/Struct/PDPersonalItemSnapshot.h"
 #include "Character/PDHealthComponent.h"
@@ -107,7 +108,7 @@ bool FPDRaidResultRulesTest::RunTest(const FString& Parameters)
 	Current.Equipment.SetNum(1);
 	Current.Quickslots.SetNum(4);
 	Current.Stash.SetNum(1);
-	const FPDPersonalItemSnapshot Failed = APDRaidGameMode::MakeFailedRaidSnapshot(Current);
+	const FPDPersonalItemSnapshot Failed = UPDProfileSubsystem::MakeFailedRaidSnapshot(Current);
 	TestTrue(TEXT("미탈출 실패 시 인벤토리 제거"), Failed.Inventory.IsEmpty());
 	TestTrue(TEXT("미탈출 실패 시 장비 제거"), Failed.Equipment.IsEmpty());
 	TestTrue(TEXT("미탈출 실패 시 퀵슬롯 등록 제거"), Failed.Quickslots.IsEmpty());

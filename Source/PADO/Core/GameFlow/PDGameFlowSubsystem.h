@@ -58,6 +58,8 @@ public:
 	void RetryFailedJoinCleanup();
 	/** 엔진 OnlineSession 확장 지점에서 본인 PendingNetGame의 참가 실패만 처리합니다. */
 	bool TryHandleStationJoinDisconnect(UWorld* FailedWorld, UNetDriver* NetDriver);
+	/** 본인 레이드 서버 연결의 단절만 처리하여 결과 저장 요청과 기존 거점 복귀로 연결합니다. */
+	bool TryHandleRaidDisconnect(UWorld* FailedWorld, UNetDriver* NetDriver);
 	/** UI 재입력 화면에서 마지막 서버 거절 또는 참가 오류를 읽습니다. */
 	UFUNCTION(BlueprintPure, Category = "PADO|Game Flow")
 	FString GetLastJoinError() const { return LastJoinError; }
@@ -65,6 +67,10 @@ public:
 	/** UI의 정거장 나가기 요청을 소유 Controller의 서버 판정으로 전달합니다. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|Game Flow")
 	void RequestLeaveStation();
+
+	/** UI의 맵 공통 나가기 진입점입니다. 서버가 정거장 투표 또는 레이드 결과 규칙을 선택합니다. */
+	UFUNCTION(BlueprintCallable, Category = "PADO|Game Flow")
+	void RequestLeaveSession();
 	/** 서버 승인 후에만 호출합니다. 실패 시 같은 승인으로 재시도할 수 있습니다. */
 	void BeginApprovedPersonalBaseReturn();
 	/** 맵 누락을 저장·세션 파기 이전에 검사합니다. */
@@ -131,6 +137,8 @@ private:
 	bool bApprovedBaseReturn = false;
 	bool bDestroyForBaseInProgress = false;
 	bool bSessionDestroyedForBase = false;
+	/** 같은 호스트 단절이 여러 경로에서 통지되어도 손실·저장을 한 번만 반영합니다. */
+	bool bRaidDisconnectHandled = false;
 	bool bClientStationJoin = false;
 	bool bJoinRecoveryActive = false;
 	bool bJoinCleanupInProgress = false;
