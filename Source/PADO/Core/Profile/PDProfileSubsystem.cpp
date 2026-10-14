@@ -101,7 +101,7 @@ void UPDProfileSubsystem::HandleLoadComplete(const FString& SlotName, int32 User
 	}
 	else if (Save->SaveVersion != UPDProfileSaveGame::CurrentSaveVersion || Save->OwnerId != ExpectedOwnerId
 		|| !Save->Profile.ProfileId.IsValid() || Save->Profile.ProfileRevision <= 0
-		|| (Save->Profile.bHasItemSnapshot && Save->Profile.Items.Version != FPDPersonalItemSnapshot::CurrentVersion))
+		|| (Save->Profile.bHasItemSnapshot && !FPDPersonalItemSnapshot::IsSupportedVersion(Save->Profile.Items.Version)))
 	{
 		Error = TEXT("저장 버전, 소유 계정 또는 프로필 정보가 올바르지 않습니다.");
 	}

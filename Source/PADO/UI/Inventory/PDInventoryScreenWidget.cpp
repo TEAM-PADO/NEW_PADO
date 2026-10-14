@@ -41,12 +41,6 @@ namespace PDInventoryScreen
 	/** 툴팁을 커서에서 살짝 떨어뜨린다. */
 	const FVector2D TooltipOffset(16.0f, 18.0f);
 
-	bool IsWeapon(const UObject* WorldContext, const FPDItemInstance& Item)
-	{
-		const UPDItemDefinition* Definition = PDInventoryUI::FindDefinition(WorldContext, Item);
-		return Definition && Definition->IsWeapon();
-	}
-
 	/** Source를 Target 스택에 더 합칠 수 있는가. 같은 종류이고 Target이 아직 차지 않아야 한다. */
 	bool CanMerge(const UObject* WorldContext, const FPDItemInstance& Source, const FPDItemInstance& Target)
 	{
@@ -119,6 +113,12 @@ void UPDInventoryScreenWidget::NativeOnInitialized()
 	BagGrid->SetScreen(this);
 	BagSection->SetContent(BagGrid);
 	Widget_PlayerInventory->AddSection(BagSection);
+	BackpackSection = CreateWidget<UPDInventorySectionWidget>(this, SectionClass);
+	BackpackGrid = CreateWidget<UPDInventorySlotGridWidget>(this, GridClass);
+	BackpackGrid->SetScreen(this);
+	BackpackSection->SetContent(BackpackGrid);
+	BackpackSection->SetVisibility(ESlateVisibility::Collapsed);
+	Widget_PlayerInventory->AddSection(BackpackSection);
 
 	if (Widget_ExternalInventory)
 	{
@@ -518,6 +518,18 @@ void UPDInventoryScreenWidget::RefreshAll()
 	{
 		BagGrid->Refresh(*Inventory, GetCellSize());
 	}
+	if (BackpackSection && BackpackGrid)
+	{
+		const int32 Capacity = Inventory->GetBackpackSlotCapacity();
+		BackpackSection->SetVisibility(Capacity > 0 ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+		if (Capacity > 0)
+		{
+			BackpackGrid->Refresh(*Inventory, GetCellSize(), true);
+			int32 Used = 0;
+			for (const FPDItemContainerEntry& Entry : Inventory->GetEntries()) Used += Entry.SlotIndex >= Inventory->GetBaseSlotCapacity() ? 1 : 0;
+			BackpackSection->SetSectionTitle(FText::Format(PDInventoryUI::GetText(TEXT("Backpack.Title")), FText::AsNumber(Used), FText::AsNumber(Capacity)));
+		}
+	}
 	RefreshSectionTitle();
 	RefreshExternal();
 }
@@ -529,8 +541,9 @@ void UPDInventoryScreenWidget::RefreshSectionTitle()
 		return;
 	}
 
-	const int32 UsedSlots = Inventory->GetContainer().GetUsedSlotCount();
-	const int32 Capacity = Inventory->GetSlotCapacity();
+	int32 UsedSlots = 0;
+	const int32 Capacity = Inventory->GetBaseSlotCapacity();
+	for (const FPDItemContainerEntry& Entry : Inventory->GetEntries()) UsedSlots += Capacity == 0 || Entry.SlotIndex < Capacity ? 1 : 0;
 	const FText SlotText = Capacity > 0
 		? FText::Format(PDInventoryUI::GetText(TEXT("Format.Slots")), FText::AsNumber(UsedSlots), FText::AsNumber(Capacity))
 		: FText::Format(PDInventoryUI::GetText(TEXT("Format.SlotsUnlimited")), FText::AsNumber(UsedSlots));
@@ -676,7 +689,7 @@ bool UPDInventoryScreenWidget::CanDropOnInventorySlot(
 	if (Operation.bFromEquipment)
 	{
 		// 빈 슬롯이면 해제, 무기가 있으면 그 무기와 맞바꾼다.
-		return !Target || PDInventoryScreen::IsWeapon(this, *Target);
+		return !Target || Inventory->CanEquipToSlot(*Target, Operation.SourceSlot);
 	}
 
 	// 같은 자리(그대로), 빈 슬롯(옮기기), 같은 종류(합치기), 다른 아이템(바꾸기) 모두 놓을 수 있다.
@@ -731,7 +744,7 @@ bool UPDInventoryScreenWidget::DropOnInventorySlot(
 		return Submit(Command);
 	}
 
-	if (!PDInventoryScreen::IsWeapon(this, *Target))
+	if (!Inventory->CanEquipToSlot(*Target, Operation.SourceSlot))
 	{
 		ShowStatus(PDInventoryUI::GetText(TEXT("Status.SwapNeedsWeapon")));
 		return false;
@@ -757,9 +770,11 @@ bool UPDInventoryScreenWidget::CanDropOnEquipmentSlot(
 	if (Operation.bFromContainer)
 	{
 		FPDItemInstance Current;
-		return HasExternal() && PDInventoryScreen::IsWeapon(this, Operation.Item) && !Inventory->GetEquippedItem(EquipmentSlot, Current);
+		return HasExternal() && Inventory->CanEquipToSlot(Operation.Item, EquipmentSlot) && !Inventory->GetEquippedItem(EquipmentSlot, Current);
 	}
-	return Operation.bFromEquipment || PDInventoryScreen::IsWeapon(this, Operation.Item);
+	if (!Inventory->CanEquipToSlot(Operation.Item, EquipmentSlot)) return false;
+	FPDItemInstance Other;
+	return !Operation.bFromEquipment || !Inventory->GetEquippedItem(EquipmentSlot, Other) || Inventory->CanEquipToSlot(Other, Operation.SourceSlot);
 }
 
 bool UPDInventoryScreenWidget::DropOnEquipmentSlot(
@@ -776,7 +791,7 @@ bool UPDInventoryScreenWidget::DropOnEquipmentSlot(
 
 	if (Operation.bFromContainer)
 	{
-		if (!PDInventoryScreen::IsWeapon(this, Operation.Item))
+		if (!Inventory->CanEquipToSlot(Operation.Item, EquipmentSlot))
 		{
 			ShowStatus(PDInventoryUI::GetText(TEXT("Status.EquipNeedsWeapon")));
 			return false;
@@ -808,7 +823,7 @@ bool UPDInventoryScreenWidget::DropOnEquipmentSlot(
 		return Submit(Command);
 	}
 
-	if (!PDInventoryScreen::IsWeapon(this, Operation.Item))
+	if (!Inventory->CanEquipToSlot(Operation.Item, EquipmentSlot))
 	{
 		ShowStatus(PDInventoryUI::GetText(TEXT("Status.EquipNeedsWeapon")));
 		return false;
@@ -908,14 +923,7 @@ void UPDInventoryScreenWidget::QuickMove(const FPDItemInstance& Item, const int3
 	}
 
 	// 무기는 바닥에서 주울 때처럼 빈 장착칸이 먼저다. 없으면 인벤토리로 가져온다.
-	bool bHasEmptyEquipmentSlot = false;
-	for (int32 EquipmentSlot = 0; EquipmentSlot < UPDInventoryComponent::EquipmentSlotCount; ++EquipmentSlot)
-	{
-		FPDItemInstance Equipped;
-		bHasEmptyEquipmentSlot |= !Inventory->GetEquippedItem(EquipmentSlot, Equipped);
-	}
-
-	const bool bToEquipment = bHasEmptyEquipmentSlot && PDInventoryScreen::IsWeapon(this, Item);
+	const bool bToEquipment = Inventory->FindEquipmentSlotFor(Item) != INDEX_NONE;
 	EPDInventoryCommandType Type = bToEquipment
 		? EPDInventoryCommandType::TakeFromContainerToEquipment
 		: EPDInventoryCommandType::TakeFromContainer;
@@ -1059,21 +1067,13 @@ void UPDInventoryScreenWidget::RequestEquip(const FPDItemInstance& Item, const i
 		return;
 	}
 
-	// 빈 장착칸이 먼저다. 다 찼으면 손에 든 칸, 그것도 없으면 첫 칸의 무기와 맞바꾼다.
-	int32 TargetSlot = INDEX_NONE;
-	for (int32 EquipmentSlot = 0; EquipmentSlot < UPDInventoryComponent::EquipmentSlotCount; ++EquipmentSlot)
-	{
-		FPDItemInstance Equipped;
-		if (!Inventory->GetEquippedItem(EquipmentSlot, Equipped))
-		{
-			TargetSlot = EquipmentSlot;
-			break;
-		}
-	}
+	int32 TargetSlot = Inventory->FindEquipmentSlotFor(Item);
 	if (TargetSlot == INDEX_NONE)
 	{
-		TargetSlot = Inventory->GetSelectedEquipmentSlot() != INDEX_NONE ? Inventory->GetSelectedEquipmentSlot() : 0;
+		const int32 Selected = Inventory->GetSelectedEquipmentSlot();
+		TargetSlot = Inventory->CanEquipToSlot(Item, Selected) ? Selected : Inventory->FindEquipmentSlotFor(Item, false);
 	}
+	if (TargetSlot == INDEX_NONE) return;
 
 	FPDItemInstance Current;
 	FPDInventoryCommand Command = MakeCommand(EPDInventoryCommandType::Equip, Item, InventorySlot);
@@ -1195,6 +1195,7 @@ void UPDInventoryScreenWidget::SelectItem(const FPDItemInstance& Item, const int
 	{
 		BagGrid->RefreshSelection();
 	}
+	if (BackpackGrid) BackpackGrid->RefreshSelection();
 }
 
 void UPDInventoryScreenWidget::ClearItemSelection()
@@ -1205,6 +1206,7 @@ void UPDInventoryScreenWidget::ClearItemSelection()
 	{
 		BagGrid->RefreshSelection();
 	}
+	if (BackpackGrid) BackpackGrid->RefreshSelection();
 }
 
 bool UPDInventoryScreenWidget::IsItemSelected(const FPDItemInstance& Item, const int32 SlotIndex) const
@@ -1270,6 +1272,10 @@ void UPDInventoryScreenWidget::RefreshUseProgress()
 const FPDItemInstance* UPDInventoryScreenWidget::FindHoveredBagItem(int32& OutSlot) const
 {
 	OutSlot = BagGrid && Inventory ? BagGrid->GetSlotUnderCursor() : INDEX_NONE;
+	if (OutSlot == INDEX_NONE && Inventory && BackpackGrid && BackpackSection && BackpackSection->IsVisible())
+	{
+		OutSlot = BackpackGrid->GetSlotUnderCursor();
+	}
 	return OutSlot != INDEX_NONE ? Inventory->GetContainer().FindBySlot(OutSlot) : nullptr;
 }
 

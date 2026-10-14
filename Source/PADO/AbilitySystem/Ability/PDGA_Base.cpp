@@ -580,6 +580,7 @@ FGameplayEffectSpecHandle UPDGA_Base::MakeEffectSpec(
 	}
 
 	SpecHandle.Data->DynamicGrantedTags.AppendTags(Recipe.DynamicGrantedTags);
+	SpecHandle.Data->SetSetByCallerMagnitude(TAG_PD_Data_Damage_Multiplier, DamageMultiplier);
 	// Recipe가 자기 값을 직접 들고 있으므로 같은 태그라도 GE마다 다른 값을 넣을 수 있다.
 	for (const FPDSetByCallerValueStruct& Value : Recipe.SetByCallers)
 	{

@@ -24,7 +24,9 @@ enum class EPDItemContainerResult : uint8
 	/** 무게 한도를 넘는다. */
 	OverWeight,
 	/** 요청한 수량만큼 갖고 있지 않다. */
-	NotEnoughQuantity
+	NotEnoughQuantity,
+	/** A worn container must be emptied before changing or removing it. */
+	ContainerNotEmpty
 };
 
 /** 슬롯 하나에 놓인 스택이다. */

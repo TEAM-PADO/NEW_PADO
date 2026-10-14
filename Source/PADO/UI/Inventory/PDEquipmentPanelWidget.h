@@ -19,8 +19,8 @@ class UPDInventoryScreenWidget;
  *   Slot_SecondaryWeapon (WBP_EquipmentSlot) : 장착칸 1번(2번 키)
  *   Text_PanelTitle (TextBlock, 선택) : "장비"
  *
- * 방어구 칸(Slot_Headwear·Slot_Backpack·Slot_UpperBody·Slot_LowerBody·Slot_FootWear)과
- * Button_Stats는 아직 기능이 없어 있으면 숨긴다.
+ * Slot_Headwear·Slot_UpperBody·Slot_Backpack도 WBP_EquipmentSlot을 사용하며
+ * 2~4번 착용 장비칸이다. Button_Stats는 숨긴다.
  */
 UCLASS(Abstract, Blueprintable)
 class PADO_API UPDEquipmentPanelWidget : public UPDInventoryPartWidget
@@ -45,24 +45,18 @@ protected:
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UTextBlock> Text_PanelTitle;
 
-	UPROPERTY(meta = (BindWidgetOptional))
-	TObjectPtr<UWidget> Slot_Headwear;
+	UPROPERTY(meta = (BindWidget))
+	TObjectPtr<UPDEquipmentSlotWidget> Slot_Headwear;
 
-	UPROPERTY(meta = (BindWidgetOptional))
-	TObjectPtr<UWidget> Slot_Backpack;
+	UPROPERTY(meta = (BindWidget))
+	TObjectPtr<UPDEquipmentSlotWidget> Slot_Backpack;
 
-	UPROPERTY(meta = (BindWidgetOptional))
-	TObjectPtr<UWidget> Slot_UpperBody;
-
-	UPROPERTY(meta = (BindWidgetOptional))
-	TObjectPtr<UWidget> Slot_LowerBody;
-
-	UPROPERTY(meta = (BindWidgetOptional))
-	TObjectPtr<UWidget> Slot_FootWear;
+	UPROPERTY(meta = (BindWidget))
+	TObjectPtr<UPDEquipmentSlotWidget> Slot_UpperBody;
 
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UButton> Button_Stats;
 
 private:
-	TArray<UPDEquipmentSlotWidget*, TInlineAllocator<2>> GetWeaponSlots() const;
+	TArray<UPDEquipmentSlotWidget*, TInlineAllocator<5>> GetEquipmentSlots() const;
 };

@@ -57,10 +57,12 @@ void UPDInventorySlotGridWidget::NativeConstruct()
 	EnsurePreviewWidget();
 }
 
-void UPDInventorySlotGridWidget::Refresh(const UPDInventoryComponent& Inventory, const float InCellSize)
+void UPDInventorySlotGridWidget::Refresh(const UPDInventoryComponent& Inventory, const float InCellSize, bool bBackpack)
 {
 	bContainerGrid = false;
-	const TSubclassOf<UPDInventoryItemWidget> ItemClass = PrepareRefresh(Inventory.GetContainer(), InCellSize);
+	SlotOffset = bBackpack ? Inventory.GetBaseSlotCapacity() : 0;
+	const int32 DisplayCount = bBackpack ? Inventory.GetBackpackSlotCapacity() : Inventory.GetBaseSlotCapacity();
+	const TSubclassOf<UPDInventoryItemWidget> ItemClass = PrepareRefresh(Inventory.GetContainer(), InCellSize, DisplayCount > 0 ? DisplayCount : INDEX_NONE);
 	if (!ItemClass)
 	{
 		return;
@@ -68,6 +70,7 @@ void UPDInventorySlotGridWidget::Refresh(const UPDInventoryComponent& Inventory,
 
 	for (const FPDItemContainerEntry& Entry : Inventory.GetContainer().GetEntries())
 	{
+		if (Entry.SlotIndex < SlotOffset || (DisplayCount > 0 && Entry.SlotIndex >= SlotOffset + DisplayCount)) continue;
 		UPDInventoryItemWidget* ItemWidget = AddItemTile(ItemClass, Entry.Item, Entry.SlotIndex);
 		const int32 Quickslot = Inventory.FindQuickslotFor(Entry.Item.ItemId);
 		ItemWidget->SetQuickslot(Quickslot, Quickslot != INDEX_NONE && Quickslot == Inventory.GetSelectedQuickslot());
@@ -81,6 +84,7 @@ void UPDInventorySlotGridWidget::RefreshContainer(
 	const float InCellSize)
 {
 	bContainerGrid = true;
+	SlotOffset = 0;
 	const TSubclassOf<UPDInventoryItemWidget> ItemClass = PrepareRefresh(LootContainer.GetContainer(), InCellSize);
 	if (!ItemClass)
 	{
@@ -105,6 +109,7 @@ void UPDInventorySlotGridWidget::RefreshContainer(
 void UPDInventorySlotGridWidget::RefreshStash(const UPDInventoryComponent& Inventory, const float InCellSize)
 {
 	bContainerGrid = true;
+	SlotOffset = 0;
 	const TSubclassOf<UPDInventoryItemWidget> ItemClass = PrepareRefresh(Inventory.GetStash(), InCellSize);
 	if (!ItemClass)
 	{
@@ -119,11 +124,11 @@ void UPDInventorySlotGridWidget::RefreshStash(const UPDInventoryComponent& Inven
 
 TSubclassOf<UPDInventoryItemWidget> UPDInventorySlotGridWidget::PrepareRefresh(
 	const FPDItemContainer& Container,
-	const float InCellSize)
+	const float InCellSize, const int32 DisplayCount)
 {
 	Columns = FMath::Max(GetDefault<UPDInventoryUISettings>()->GridColumns, 1);
 	CellSize = FMath::Max(InCellSize, 1.0f);
-	SlotCount = PDSlotGrid::GetDisplaySlotCount(Container, Columns);
+	SlotCount = DisplayCount != INDEX_NONE ? DisplayCount : PDSlotGrid::GetDisplaySlotCount(Container, Columns);
 
 	const int32 Rows = FMath::DivideAndRoundUp(FMath::Max(SlotCount, 1), Columns);
 	SizeBox_Grid->SetWidthOverride(Columns * CellSize);
@@ -154,7 +159,7 @@ UPDInventoryItemWidget* UPDInventorySlotGridWidget::AddItemTile(
 	ItemWidget->Setup(Screen.Get(), Item, SlotIndex, CellSize);
 
 	UCanvasPanelSlot* ItemSlot = Canvas_Items->AddChildToCanvas(ItemWidget);
-	ItemSlot->SetPosition(GetSlotPosition(SlotIndex));
+	ItemSlot->SetPosition(GetSlotPosition(SlotIndex - SlotOffset));
 	ItemSlot->SetSize(FVector2D(CellSize));
 	ItemSlot->SetZOrder(1);
 	ItemWidgets.Add(ItemWidget);
@@ -270,7 +275,7 @@ int32 UPDInventorySlotGridWidget::GetSlotAt(const FGeometry& InGeometry, const F
 	}
 
 	const int32 SlotIndex = Row * Columns + Column;
-	return SlotIndex < SlotCount ? SlotIndex : INDEX_NONE;
+	return SlotIndex < SlotCount ? SlotIndex + SlotOffset : INDEX_NONE;
 }
 
 FVector2D UPDInventorySlotGridWidget::GetSlotPosition(const int32 SlotIndex) const
@@ -294,7 +299,7 @@ void UPDInventorySlotGridWidget::UpdatePreview(
 	const bool bValid = bContainerGrid
 		? OwnerScreen->CanDropOnContainerSlot(Operation, SlotIndex, InDragDropEvent.IsControlDown())
 		: OwnerScreen->CanDropOnInventorySlot(Operation, SlotIndex, InDragDropEvent.IsControlDown());
-	PreviewSlot->SetPosition(GetSlotPosition(SlotIndex));
+	PreviewSlot->SetPosition(GetSlotPosition(SlotIndex - SlotOffset));
 	PreviewSlot->SetSize(FVector2D(CellSize));
 	Image_Preview->SetColorAndOpacity(PDInventoryUI::GetDropColor(PDInventoryUI::GetTheme(this), bValid, true));
 	Image_Preview->SetVisibility(ESlateVisibility::HitTestInvisible);
