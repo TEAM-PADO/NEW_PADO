@@ -32,6 +32,14 @@ public:
 	/** 플레이어의 현재 레이드 상태를 찾습니다. 명단에 없으면 null입니다. */
 	const FPDRaidParticipant* FindRaidParticipant(const APlayerState* PlayerState) const;
 
+	/** 실제 레이드 전체 종료 중이거나 본인 이탈 처리 중인지 조회합니다. 일반 관전 상태는 포함하지 않습니다. */
+	UFUNCTION(BlueprintPure, Category = "PADO|Raid")
+	bool IsPlayerExiting(const APlayerState* PlayerState) const;
+
+	/** 호스트 이탈로 레이드 전체가 종료 중인지 복제된 상태를 제공합니다. */
+	UFUNCTION(BlueprintPure, Category = "PADO|Raid")
+	bool IsRaidClosing() const { return bRaidClosing; }
+
 protected:
 	virtual void HandleMatchIsWaitingToStart() override;
 	virtual void HandleMatchHasStarted() override;
@@ -40,6 +48,14 @@ protected:
 private:
 	friend class APDRaidGameMode;
 	friend class FPDRaidExtractionStateTest;
+	friend class FPDRaidDepartureTest;
+
+	/** 결과를 먼저 확정한 뒤 이탈 상태를 공개하여 늦은 탈출 요청을 거절합니다. */
+	void MarkParticipantLeaving(APlayerState* PlayerState);
+	/** Logout 이후 파괴될 PlayerState를 명단과 로컬 통지 캐시에서 제거합니다. */
+	void RemoveRaidParticipant(APlayerState* PlayerState);
+	/** 호스트가 서버 전체 종료를 승인했음을 복제합니다. */
+	void BeginRaidClosing();
 
 	/** 서버 변경과 클라이언트 복제에 같은 로컬 통지를 사용합니다. */
 	void PublishRaidState();
@@ -61,6 +77,9 @@ private:
 
 	UPROPERTY(ReplicatedUsing = OnRep_RaidParticipants, BlueprintReadOnly, Category = "PADO|Raid", meta = (AllowPrivateAccess = "true"))
 	TArray<FPDRaidParticipant> RaidParticipants;
+
+	UPROPERTY(ReplicatedUsing = OnRep_RaidParticipants)
+	bool bRaidClosing = false;
 
 	/** 이전 로컬 상태와 비교해 일회성 GMS 메시지의 중복 발행을 막습니다. */
 	TMap<TWeakObjectPtr<APlayerState>, FPDRaidParticipant> PublishedParticipants;

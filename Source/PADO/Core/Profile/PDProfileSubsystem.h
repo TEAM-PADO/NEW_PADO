@@ -37,6 +37,10 @@ public:
 
 	/** 서버에서 확정된 물품만 호출자가 전달합니다. 기존 인벤토리 검증 API를 재사용합니다. */
 	bool CommitConfirmedItems(const FPDPersonalItemSnapshot& Snapshot, const UPDInventoryComponent* Validator, FString& OutError);
+	/** 미탈출 손실은 휴대품만 제거하고 스냅샷 버전과 개인 창고를 유지합니다. */
+	static FPDPersonalItemSnapshot MakeFailedRaidSnapshot(const FPDPersonalItemSnapshot& CurrentSnapshot);
+	/** 본인 레이드 연결 단절 시 이미 검증된 로컬 캐시의 휴대품만 제거합니다. 임의 스냅샷은 받지 않습니다. */
+	bool CommitDisconnectedRaidLoss(FString& OutError);
 	/** 세션 동안 선택 슬롯을 잠급니다. 맵 이동 후에도 같은 바인딩을 유지합니다. */
 	bool BindSession(const FGuid& SessionId, FString& OutError);
 	void ReleaseSessionBinding();

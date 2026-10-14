@@ -20,6 +20,10 @@ struct PADO_API FPDRaidParticipant
 	UPROPERTY(BlueprintReadOnly)
 	EPDRaidParticipantState State = EPDRaidParticipantState::Active;
 
+	/** 서버가 나가기를 승인했거나 연결 종료 처리를 시작했습니다. 탈출 성공 여부와는 별개입니다. */
+	UPROPERTY(BlueprintReadOnly)
+	bool bLeaving = false;
+
 	/** 현재 대기 중이거나 완료한 탈출구 식별자입니다. */
 	UPROPERTY(BlueprintReadOnly)
 	FName ExtractionId = NAME_None;

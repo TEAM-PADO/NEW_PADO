@@ -163,6 +163,30 @@ bool UPDProfileSubsystem::BindSession(const FGuid& SessionId, FString& OutError)
 	return true;
 }
 
+FPDPersonalItemSnapshot UPDProfileSubsystem::MakeFailedRaidSnapshot(const FPDPersonalItemSnapshot& CurrentSnapshot)
+{
+	FPDPersonalItemSnapshot FailedSnapshot = CurrentSnapshot;
+	FailedSnapshot.Inventory.Reset();
+	FailedSnapshot.Equipment.Reset();
+	FailedSnapshot.Quickslots.Reset();
+	return FailedSnapshot;
+}
+
+bool UPDProfileSubsystem::CommitDisconnectedRaidLoss(FString& OutError)
+{
+	OutError.Reset();
+	if (!bHasProfile || bLoading || !BoundSessionId.IsValid() || Profile.ProfileRevision == MAX_int64)
+	{
+		OutError = TEXT("레이드 손실을 반영할 현재 세션의 개인 프로필이 없습니다.");
+		return false;
+	}
+	/** 월드가 정리 중이어도 캐시의 기존 창고를 보존합니다. 전투·미확정 전리품을 로컬에서 채택하지 않습니다. */
+	Profile.Items = MakeFailedRaidSnapshot(Profile.Items);
+	Profile.bHasItemSnapshot = true;
+	++Profile.ProfileRevision;
+	return true;
+}
+
 void UPDProfileSubsystem::ReleaseSessionBinding()
 {
 	BoundSessionId.Invalidate();

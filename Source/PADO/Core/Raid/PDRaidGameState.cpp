@@ -12,6 +12,47 @@ void APDRaidGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(APDRaidGameState, RaidParticipants);
+	DOREPLIFETIME(APDRaidGameState, bRaidClosing);
+}
+
+bool APDRaidGameState::IsPlayerExiting(const APlayerState* PlayerState) const
+{
+	const FPDRaidParticipant* Participant = FindRaidParticipant(PlayerState);
+	return bRaidClosing || (Participant && Participant->bLeaving);
+}
+
+void APDRaidGameState::MarkParticipantLeaving(APlayerState* PlayerState)
+{
+	if (HasAuthority())
+	{
+		if (FPDRaidParticipant* Participant = RaidParticipants.FindByPredicate([PlayerState](const FPDRaidParticipant& Entry)
+		{
+			return Entry.PlayerState == PlayerState;
+		}))
+		{
+			Participant->bLeaving = true;
+			PublishRaidParticipants();
+		}
+	}
+}
+
+void APDRaidGameState::RemoveRaidParticipant(APlayerState* PlayerState)
+{
+	if (HasAuthority())
+	{
+		RaidParticipants.RemoveAll([PlayerState](const FPDRaidParticipant& Entry) { return Entry.PlayerState == PlayerState; });
+		PublishedParticipants.Remove(PlayerState);
+		PublishRaidParticipants();
+	}
+}
+
+void APDRaidGameState::BeginRaidClosing()
+{
+	if (HasAuthority() && !bRaidClosing)
+	{
+		bRaidClosing = true;
+		PublishRaidParticipants();
+	}
 }
 
 const FPDRaidParticipant* APDRaidGameState::FindRaidParticipant(const APlayerState* PlayerState) const
@@ -82,7 +123,7 @@ bool APDRaidGameState::BeginExtraction(APlayerState* PlayerState, const FName Ex
 	{
 		return Entry.PlayerState == PlayerState;
 	});
-	if (!HasAuthority() || !Participant || Participant->State != EPDRaidParticipantState::Active
+	if (!HasAuthority() || bRaidClosing || !Participant || Participant->bLeaving || Participant->State != EPDRaidParticipantState::Active
 		|| ExtractionId.IsNone() || !FMath::IsFinite(DurationSeconds) || DurationSeconds <= 0.0f
 		|| !FMath::IsFinite(EndServerTime) || EndServerTime <= 0.0)
 	{
@@ -123,7 +164,7 @@ bool APDRaidGameState::CompleteExtraction(APlayerState* PlayerState)
 	{
 		return Entry.PlayerState == PlayerState;
 	});
-	if (!HasAuthority() || !Participant || Participant->State != EPDRaidParticipantState::Extracting)
+	if (!HasAuthority() || bRaidClosing || !Participant || Participant->bLeaving || Participant->State != EPDRaidParticipantState::Extracting)
 	{
 		return false;
 	}
@@ -161,6 +202,11 @@ void APDRaidGameState::OnRep_RaidParticipants()
 
 void APDRaidGameState::PublishRaidParticipants()
 {
+	if (bRaidClosing)
+	{
+		/** 호스트 종료는 MatchState 여행과 별개이므로 서버·클라이언트의 GameFlow에도 종료 단계를 알립니다. */
+		PublishRaidState();
+	}
 	for (const FPDRaidParticipant& Participant : RaidParticipants)
 	{
 		if (!IsValid(Participant.PlayerState))
