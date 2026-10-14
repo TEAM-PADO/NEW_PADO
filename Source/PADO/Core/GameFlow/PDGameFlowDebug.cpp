@@ -478,19 +478,20 @@ namespace PDGameFlowDebug
 			WriteMessage(TEXT("Usage: PD.Raid.Status (raid world only)"));
 			return;
 		}
-		WriteMessage(FString::Printf(TEXT("Raid MatchState=%s, ReplicatedPlayers=%d, Active=%s, Map=%s"),
+		WriteMessage(FString::Printf(TEXT("Raid MatchState=%s, ReplicatedPlayers=%d, Active=%s, Closing=%d, Map=%s"),
 			*State->GetMatchState().ToString(), State->PlayerArray.Num(),
-			State->IsMatchInProgress() ? TEXT("Yes") : TEXT("No"), *World->GetMapName()));
+			State->IsMatchInProgress() ? TEXT("Yes") : TEXT("No"), State->IsRaidClosing(), *World->GetMapName()));
 		if (APDRaidGameMode* Mode = World->GetAuthGameMode<APDRaidGameMode>())
 		{
 			WriteMessage(FString::Printf(TEXT("Server loaded players=%d, Travelling=%d"), Mode->GetNumPlayers() - Mode->NumTravellingPlayers, Mode->NumTravellingPlayers));
 		}
 		for (const FPDRaidParticipant& Participant : State->GetRaidParticipants())
 		{
-			WriteMessage(FString::Printf(TEXT("Player=%s Id=%d State=%s Exit=%s Duration=%.2f End=%.3f"),
+			WriteMessage(FString::Printf(TEXT("Player=%s Id=%d State=%s Leaving=%d Exit=%s Duration=%.2f End=%.3f"),
 				*GetNameSafe(Participant.PlayerState),
 				IsValid(Participant.PlayerState) ? Participant.PlayerState->GetPlayerId() : INDEX_NONE,
 				*StaticEnum<EPDRaidParticipantState>()->GetNameStringByValue(static_cast<int64>(Participant.State)),
+				Participant.bLeaving,
 				*Participant.ExtractionId.ToString(), Participant.ExtractionDurationSeconds,
 				Participant.ExtractionEndServerTime));
 		}
@@ -506,7 +507,7 @@ namespace PDGameFlowDebug
 		}
 		if (UPDGameFlowSubsystem* Flow = GetGameFlowSubsystem(World))
 		{
-			Flow->RequestLeaveStation();
+			Flow->RequestLeaveSession();
 		}
 	}
 
@@ -547,7 +548,7 @@ namespace PDGameFlowDebug
 	}
 
 	FAutoConsoleCommandWithWorldAndArgs LeaveCommand(
-		TEXT("PD.Session.Leave"), TEXT("개인 나가기 또는 호스트 종료 투표 시작"),
+		TEXT("PD.Session.Leave"), TEXT("정거장 나가기·종료 투표 또는 레이드 개인 이탈·호스트 전체 종료"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&LeaveStation));
 	FAutoConsoleCommandWithWorldAndArgs ExitVoteCommand(
 		TEXT("PD.Station.ExitVote"), TEXT("현재 종료 투표 응답: PD.Station.ExitVote <0|1> [VoteId]"),
