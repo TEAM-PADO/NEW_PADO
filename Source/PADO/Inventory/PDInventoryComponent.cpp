@@ -1037,9 +1037,10 @@ FPDInventoryCommandResult UPDInventoryComponent::ExecuteUseCommand(
 	{
 		BagUseSource->Revoke(false);
 	}
+	// 활성화 중 조건 불충족으로 즉시 끝나도 TryActivate는 true일 수 있다. 실제 진행 상태까지 확인한다.
 	if (!BagUseSource->ConfigureAbilityDefinition(Definition->UseAction.Get()) ||
 		!BagUseSource->GrantToAbilitySystem(AbilitySystem) ||
-		!BagUseSource->TryActivate())
+		!BagUseSource->TryActivate() || !AbilitySystem->IsTimedActionActive())
 	{
 		BagUseSource->Revoke(false);
 		return Result;

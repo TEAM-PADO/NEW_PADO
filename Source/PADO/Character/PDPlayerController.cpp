@@ -25,7 +25,6 @@
 #include "PADO/Interaction/Component/PDInteractionComponent.h"
 #include "UI/Inventory/PDInventoryScreenWidget.h"
 #include "UI/Inventory/PDInventoryUISettings.h"
-#include "UI/TimedAction/PDTimedActionProgressWidget.h"
 #include "UI/PDUILog.h"
 #include "UI/PDUISubsystem.h"
 
@@ -33,7 +32,6 @@ APDPlayerController::APDPlayerController(const FObjectInitializer& ObjectInitial
 	: Super(ObjectInitializer)
 {
 	InventoryCommands = CreateDefaultSubobject<UPDInventoryCommandComponent>(TEXT("InventoryCommands"));
-	TimedActionProgressClass = UPDTimedActionProgressWidget::StaticClass();
 }
 
 void APDPlayerController::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -325,15 +323,6 @@ void APDPlayerController::BeginPlay()
 {
 	Super::BeginPlay();
 
-	if (IsLocalPlayerController() && TimedActionProgressClass && !TimedActionProgress)
-	{
-		TimedActionProgress = CreateWidget<UPDTimedActionProgressWidget>(this, TimedActionProgressClass);
-		if (TimedActionProgress)
-		{
-			TimedActionProgress->AddToPlayerScreen(TimedActionProgressZOrder);
-		}
-	}
-
 	// 상자·시체·창고를 열면 서버가 알려 온다. 그때 인벤토리 화면을 함께 연다.
 	if (IsLocalPlayerController())
 	{
@@ -535,11 +524,6 @@ void APDPlayerController::SetupInputComponent()
 void APDPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	UnbindProfileCallbacks();
-	if (TimedActionProgress)
-	{
-		TimedActionProgress->RemoveFromParent();
-		TimedActionProgress = nullptr;
-	}
 	RemoveDefaultMappingContext();
 	Super::EndPlay(EndPlayReason);
 }
