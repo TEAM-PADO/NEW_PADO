@@ -23,6 +23,9 @@ namespace PDHealth
 {
 	/** 엔진 기본 충돌 프로필 중 래그돌용이다. */
 	const FName RagdollCollisionProfile(TEXT("Ragdoll"));
+
+	/** 래그돌을 시작하고 이만큼 지나면 몸을 재운다. 쓰러지고 구르는 데 충분한 시간이다. */
+	constexpr float RagdollSleepDelay = 5.0f;
 }
 
 UPDHealthComponent::UPDHealthComponent()
@@ -458,6 +461,26 @@ void UPDHealthComponent::TryStartRagdoll()
 	Mesh->WakeAllRigidBodies();
 	Mesh->bBlendPhysics = true;
 	Mesh->SetAllPhysicsLinearVelocity(InheritedVelocity);
+
+	// 물리 에셋의 관절 위치 모터가 켜져 있으면 몸이 힘을 빼지 못하고 쓰러진 순간의 자세로
+	// 버티며 떤다. 시체는 힘을 빼고, 속도 모터는 관절 감쇠로 남긴다.
+	Mesh->SetAllMotorsAngularPositionDrive(false, false);
+
+	// 손발이 제자리에서 떨며 엔진 수면 기준을 넘지 못해 계속 깨어 있는 경우가 있다.
+	// 쓰러질 시간이 지나면 몸을 재운다.
+	FTimerHandle SleepTimerHandle;
+	GetWorld()->GetTimerManager().SetTimer(
+		SleepTimerHandle,
+		FTimerDelegate::CreateWeakLambda(this, [this]()
+		{
+			if (USkeletalMeshComponent* RagdollMesh = GetRagdollMesh();
+				RagdollMesh && RagdollMesh->IsSimulatingPhysics())
+			{
+				RagdollMesh->PutAllRigidBodiesToSleep();
+			}
+		}),
+		PDHealth::RagdollSleepDelay,
+		false);
 }
 
 void UPDHealthComponent::BroadcastLifeStateChanged(EPDLifeState PreviousState)
