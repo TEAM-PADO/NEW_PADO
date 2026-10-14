@@ -7,6 +7,7 @@
 #include "PADO/AbilitySystem/Attribute/PDMovementAttributeSet.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "PADO/Inventory/PDInventoryComponent.h"
+#include "PADO/AbilitySystem/Attribute/PDCombatAttributeSet.h"
 
 namespace PDPlayerStateDefaults
 {
@@ -33,6 +34,7 @@ APDPlayerState::APDPlayerState(const FObjectInitializer& ObjectInitializer)
 		CreateDefaultSubobject<UPDHealthAttributeSet>(TEXT("HealthAttributes"));
 
 	Inventory = CreateDefaultSubobject<UPDInventoryComponent>(TEXT("Inventory"));
+	CombatAttributes = CreateDefaultSubobject<UPDCombatAttributeSet>(TEXT("CombatAttributes"));
 }
 
 UAbilitySystemComponent* APDPlayerState::GetAbilitySystemComponent() const
@@ -50,6 +52,7 @@ void APDPlayerState::ResetForRespawn()
 	// 지난 몸에 걸려 있던 효과를 모두 지운다. 조건이 빈 Query는 모든 효과와 맞는다.
 	// 죽어도 남아야 하는 플레이어 효과가 생기면 여기서 제외 규칙을 둔다.
 	AbilitySystemComponent->RemoveActiveEffects(FGameplayEffectQuery());
+	Inventory->RefreshEquipmentEffects(true);
 
 	if (HealthAttributes)
 	{

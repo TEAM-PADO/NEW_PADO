@@ -17,5 +17,6 @@ UE_DEFINE_GAMEPLAY_TAG(TAG_PD_State_TimedAction, "State.TimedAction");
 UE_DEFINE_GAMEPLAY_TAG(TAG_PD_Data_Cooldown_Duration, "Data.Cooldown.Duration");
 UE_DEFINE_GAMEPLAY_TAG(TAG_PD_Data_MoveSpeed_Multiplier, "Data.MoveSpeed.Multiplier");
 UE_DEFINE_GAMEPLAY_TAG(TAG_PD_Data_Damage, "Data.Damage");
+UE_DEFINE_GAMEPLAY_TAG(TAG_PD_Data_Damage_Multiplier, "Data.Damage.Multiplier");
 UE_DEFINE_GAMEPLAY_TAG(TAG_PD_Data_Heal, "Data.Heal");
 UE_DEFINE_GAMEPLAY_TAG(TAG_PD_Data_TimedAction_Duration, "Data.TimedAction.Duration");

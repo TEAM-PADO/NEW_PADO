@@ -5,6 +5,7 @@
 #include "PADO/Item/Tag/PDItemGameplayTags.h"
 #include "PADO/Item/Trait/PDItemQuickslotTrait.h"
 #include "PADO/Item/Trait/PDItemTrait.h"
+#include "PADO/Item/Trait/PDItemContainerTrait.h"
 
 const FPrimaryAssetType UPDItemDefinition::PrimaryAssetType(TEXT("Item"));
 
@@ -33,7 +34,17 @@ bool UPDItemDefinition::IsUsable() const
 
 bool UPDItemDefinition::IsWeapon() const
 {
-	return ItemId.MatchesTag(TAG_PD_Item_Id_Weapon);
+	return GetEquipmentType() == EPDEquipmentType::Weapon;
+}
+
+EPDEquipmentType UPDItemDefinition::GetEquipmentType() const
+{
+	if (const UPDItemEquipmentTrait* Equipment = FindTrait<UPDItemEquipmentTrait>())
+	{
+		return Equipment->SlotType;
+	}
+	// Existing weapon assets predate the common equipment trait; keep their IDs compatible.
+	return ItemId.MatchesTag(TAG_PD_Item_Id_Weapon) ? EPDEquipmentType::Weapon : EPDEquipmentType::None;
 }
 
 bool UPDItemDefinition::CanRegisterQuickslot() const
@@ -139,13 +150,25 @@ bool UPDItemDefinition::Validate(FString& OutError) const
 		}
 	}
 
-	// 무기는 장착칸으로 손에 든다. 퀵슬롯으로도 들면 같은 무기가 두 경로로 손에 오른다.
-	if (IsWeapon() && CanRegisterQuickslot())
+	// 장착 아이템은 장비칸으로 관리하고 퀵슬롯에 중복 등록하지 않는다.
+	if (IsEquippable() && CanRegisterQuickslot())
 	{
-		OutError = TEXT("무기에는 Quickslot Trait을 넣지 않습니다. 무기는 장착칸으로 듭니다.");
+		OutError = TEXT("장착 아이템에는 Quickslot Trait을 넣지 않습니다. 장비칸으로 관리합니다.");
 		return false;
 	}
 
+	if (IsEquippable() && MaxStackSize != 1)
+	{
+		OutError = TEXT("Equipment must have MaxStackSize = 1.");
+		return false;
+	}
+	const UPDItemContainerTrait* Container = FindTrait<UPDItemContainerTrait>();
+	if ((Container && GetEquipmentType() != EPDEquipmentType::Backpack) ||
+		(GetEquipmentType() == EPDEquipmentType::Backpack && !Container))
+	{
+		OutError = TEXT("Worn Container and Backpack equipment must be configured together.");
+		return false;
+	}
 	return true;
 }
 

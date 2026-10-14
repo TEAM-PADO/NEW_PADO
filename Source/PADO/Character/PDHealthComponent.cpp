@@ -365,6 +365,25 @@ void UPDHealthComponent::RemoveStateTags()
 	AppliedStateTags.Reset();
 }
 
+USkeletalMeshComponent* UPDHealthComponent::GetRagdollMesh() const
+{
+	const APDCharacterBase* Character = Cast<APDCharacterBase>(GetOwner());
+	if (!Character)
+	{
+		return nullptr;
+	}
+
+	if (RagdollMeshComponent.ComponentProperty.IsNone() &&
+		RagdollMeshComponent.PathToComponent.IsEmpty())
+	{
+		return Character->GetMesh();
+	}
+
+	USkeletalMeshComponent* Mesh = Cast<USkeletalMeshComponent>(
+		RagdollMeshComponent.GetComponent(GetOwner()));
+	return IsValid(Mesh) && Mesh->GetOwner() == Character ? Mesh : nullptr;
+}
+
 void UPDHealthComponent::TryStartRagdoll()
 {
 	APDCharacterBase* Character = Cast<APDCharacterBase>(GetOwner());
@@ -395,10 +414,42 @@ void UPDHealthComponent::TryStartRagdoll()
 	}
 
 	// 래그돌은 연출이라 머신마다 따로 계산한다. 화면이 없는 데디케이티드 서버는 하지 않는다.
-	USkeletalMeshComponent* Mesh = Character->GetMesh();
-	if (!Mesh || IsNetMode(NM_DedicatedServer))
+	USkeletalMeshComponent* Mesh = GetRagdollMesh();
+	if (!Mesh || IsNetMode(NM_DedicatedServer) || !Mesh->GetPhysicsAsset())
 	{
 		return;
+	}
+
+	// 평가 중인 최종 포즈를 마친 뒤 그대로 물리에 넘긴다. AnimClass를 지우거나
+	// 바꾸면 레퍼런스 포즈로 초기화되므로, 갱신만 멈추고 본/물리 틱은 유지한다.
+	Mesh->HandleExistingParallelEvaluationTask(true, true);
+	Mesh->bPauseAnims = true;
+	Mesh->SetDisablePostProcessBlueprint(true);
+	Mesh->VisibilityBasedAnimTickOption =
+		EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+
+	if (USkeletalMeshComponent* DriverMesh = Character->GetMesh();
+		DriverMesh && DriverMesh != Mesh)
+	{
+		DriverMesh->SetSimulatePhysics(false);
+		DriverMesh->SetAllBodiesSimulatePhysics(false);
+		DriverMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		DriverMesh->bPauseAnims = true;
+	}
+
+	// 물리로 움직이는 몸이 캡슐이나 숨긴 애니메이션 원본을 따라가지 않게 한다.
+	Mesh->DetachFromComponent(FDetachmentTransformRules::KeepWorldTransform);
+
+	// 얼굴 등 Copy Pose를 쓰는 자식은 몸의 물리 블렌딩이 끝난 뒤 포즈를 읽는다.
+	TArray<USceneComponent*> Children;
+	Mesh->GetChildrenComponents(true, Children);
+	for (USceneComponent* Child : Children)
+	{
+		if (USkeletalMeshComponent* ChildMesh = Cast<USkeletalMeshComponent>(Child))
+		{
+			ChildMesh->SetTickGroup(TG_PostPhysics);
+			ChildMesh->AddTickPrerequisiteComponent(Mesh);
+		}
 	}
 
 	Mesh->SetCollisionProfileName(PDHealth::RagdollCollisionProfile);

@@ -107,6 +107,7 @@ bool UPDApplyGameplayEffectFragment::PrepareDeferredExecution(
 
 	DeferredEffectSpec.Data->DynamicGrantedTags.AppendTags(
 		EffectRecipe.DynamicGrantedTags);
+	DeferredEffectSpec.Data->SetSetByCallerMagnitude(TAG_PD_Data_Damage_Multiplier, Context.DamageMultiplier);
 	for (const FPDSetByCallerValueStruct& Value : EffectRecipe.SetByCallers)
 	{
 		DeferredEffectSpec.Data->SetSetByCallerMagnitude(

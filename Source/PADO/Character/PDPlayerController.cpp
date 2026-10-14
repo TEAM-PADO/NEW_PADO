@@ -5,11 +5,16 @@
 #include "PADO.h"
 #include "Core/Station/PDStationGameMode.h"
 #include "Core/Station/PDStationGameState.h"
+#include "Core/Raid/PDRaidGameMode.h"
+#include "Core/Raid/PDRaidGameState.h"
 #include "Core/GameFlow/PDGameFlowSubsystem.h"
+#include "Core/GameFlow/PDGameFlowSettings.h"
 #include "Core/Profile/PDProfileSubsystem.h"
 #include "Core/Profile/PDSessionProfileSubsystem.h"
 #include "Character/PDPlayerState.h"
 #include "Inventory/PDInventoryComponent.h"
+#include "Item/Catalog/PDItemCatalog.h"
+#include "TimerManager.h"
 #include "Engine/GameInstance.h"
 #include "Net/UnrealNetwork.h"
 #include "EnhancedInputComponent.h"
@@ -25,15 +30,21 @@
 #include "PADO/Interaction/Component/PDInteractionComponent.h"
 #include "UI/Inventory/PDInventoryScreenWidget.h"
 #include "UI/Inventory/PDInventoryUISettings.h"
-#include "UI/TimedAction/PDTimedActionProgressWidget.h"
 #include "UI/PDUILog.h"
 #include "UI/PDUISubsystem.h"
+#include "Settings/PDGameUserSettings.h"
+
+namespace PDPersonalBaseRestore
+{
+	/** 일반 복원은 한 번만 수행하고 PlayerState·카탈로그 준비가 늦은 경우에만 잠깐 기다립니다. */
+	constexpr float RetryIntervalSeconds = 0.1f;
+	constexpr int32 MaxInitializationAttempts = 100;
+}
 
 APDPlayerController::APDPlayerController(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
 {
 	InventoryCommands = CreateDefaultSubobject<UPDInventoryCommandComponent>(TEXT("InventoryCommands"));
-	TimedActionProgressClass = UPDTimedActionProgressWidget::StaticClass();
 }
 
 void APDPlayerController::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -50,9 +61,27 @@ void APDPlayerController::SetSessionProfileReady(bool bReady)
 	}
 }
 
+void APDPlayerController::Destroyed()
+{
+	if (HasAuthority() && GetWorld())
+	{
+		if (APDRaidGameMode* Mode = GetWorld()->GetAuthGameMode<APDRaidGameMode>())
+		{
+			Mode->NotifyControllerDisconnecting(this);
+		}
+	}
+	Super::Destroyed();
+}
+
 FString APDPlayerController::GetSessionProfileParticipantId() const
 {
 	return ProfileParticipantId;
+}
+
+void APDPlayerController::ReceivedPlayer()
+{
+	Super::ReceivedPlayer();
+	QueuePersonalBaseProfileRestore();
 }
 
 UPDInventoryComponent* APDPlayerController::GetProfileInventory() const
@@ -204,9 +233,109 @@ void APDPlayerController::HandleProfileLoadComplete(bool bSuccess, const FString
 	{
 		RequestSubmitProfile();
 	}
+	else if (bSuccess)
+	{
+		QueuePersonalBaseProfileRestore();
+	}
 }
 
-bool APDPlayerController::CaptureSessionProfile(FString& OutError)
+bool APDPlayerController::IsPersonalBaseProfileWorld() const
+{
+	const UWorld* World = GetWorld();
+	const FString BasePackage = GetDefault<UPDGameFlowSettings>()->PersonalBaseMap.ToSoftObjectPath().GetLongPackageName();
+	return IsLocalController() && HasAuthority() && World && World->IsGameWorld()
+		&& World->GetNetMode() == NM_Standalone && !BasePackage.IsEmpty()
+		&& UWorld::RemovePIEPrefix(World->GetOutermost()->GetName()) == BasePackage;
+}
+
+void APDPlayerController::QueuePersonalBaseProfileRestore()
+{
+	if (!IsPersonalBaseProfileWorld())
+	{
+		return;
+	}
+	BindProfileCallbacks();
+	if (!PersonalBaseRestoreTimer.IsValid())
+	{
+		PersonalBaseRestoreAttempts = 0;
+		PersonalBaseRestoreTimer = GetWorldTimerManager().SetTimerForNextTick(this, &ThisClass::HandlePersonalBaseProfileRestore);
+	}
+}
+
+void APDPlayerController::HandlePersonalBaseProfileRestore()
+{
+	PersonalBaseRestoreTimer.Invalidate();
+	if (!IsPersonalBaseProfileWorld())
+	{
+		return;
+	}
+	const UPDProfileSubsystem* Profile = GetLocalProfileSubsystem();
+	if (!Profile || (!Profile->HasProfile() && !Profile->IsLoadingProfile()))
+	{
+		/** 슬롯 선택 전에는 물품을 추정하지 않고 이후 로드·최초 저장 완료 이벤트를 기다립니다. */
+		return;
+	}
+	FString Error;
+	if (!Profile->IsLoadingProfile() && TryRestorePersonalBaseInventory(Profile->GetProfile(), Error))
+	{
+		return;
+	}
+	if (!Error.IsEmpty())
+	{
+		UE_LOG(LogPDSession, Warning, TEXT("PD.Profile.BaseRestore: Failed Error=%s"), *Error);
+		return;
+	}
+	if (++PersonalBaseRestoreAttempts >= PDPersonalBaseRestore::MaxInitializationAttempts)
+	{
+		UE_LOG(LogPDSession, Warning, TEXT("PD.Profile.BaseRestore: initialization wait expired. Check PlayerState, inventory and item catalog."));
+		return;
+	}
+	GetWorldTimerManager().SetTimer(PersonalBaseRestoreTimer, this, &ThisClass::HandlePersonalBaseProfileRestore,
+		PDPersonalBaseRestore::RetryIntervalSeconds, false);
+}
+
+bool APDPlayerController::TryRestorePersonalBaseInventory(const FPDProfileData& Profile, FString& OutError)
+{
+	OutError.Reset();
+	if (!IsPersonalBaseProfileWorld() || !Profile.ProfileId.IsValid() || Profile.ProfileRevision <= 0 || Profile.ActiveRaidId.IsValid())
+	{
+		OutError = TEXT("개인 거점의 유효한 확정 프로필만 복원할 수 있습니다.");
+		return false;
+	}
+	UPDInventoryComponent* Inventory = GetProfileInventory();
+	if (!Inventory || !Inventory->HasBeenInitialized())
+	{
+		return false;
+	}
+	if (LastBaseProfileInventory.Get() == Inventory && LastBaseProfileId == Profile.ProfileId
+		&& LastBaseProfileRevision == Profile.ProfileRevision)
+	{
+		return true;
+	}
+	if (Profile.bHasItemSnapshot)
+	{
+		const UPDItemCatalog* Catalog = Inventory->GetCatalog();
+		if (!Catalog || !Catalog->IsInitialized())
+		{
+			return false;
+		}
+		if (!Inventory->ServerApplySnapshot(Profile.Items, OutError))
+		{
+			return false;
+		}
+	}
+	/** 신규 프로필도 처리한 대상을 기록하되 기본 물품을 빈 스냅샷으로 덮어쓰지 않습니다. */
+	LastBaseProfileInventory = Inventory;
+	LastBaseProfileId = Profile.ProfileId;
+	LastBaseProfileRevision = Profile.ProfileRevision;
+	const FPDPersonalItemSnapshot RestoredItems = Inventory->MakeSnapshot();
+	UE_LOG(LogPDSession, Display, TEXT("PD.Profile.BaseRestore: Applied=%d Revision=%lld Inventory=%d Equipment=%d Stash=%d"),
+		Profile.bHasItemSnapshot, Profile.ProfileRevision, RestoredItems.Inventory.Num(),
+		RestoredItems.Equipment.Num(), RestoredItems.Stash.Num());
+	return true;
+}
+
+bool APDPlayerController::CaptureSessionProfile(FString& OutError, const bool bForRaidReturn)
 {
 	UPDSessionProfileSubsystem* Profiles = GetServerProfileSubsystem();
 	if (!Profiles || !IsSessionProfileReady())
@@ -214,10 +343,12 @@ bool APDPlayerController::CaptureSessionProfile(FString& OutError)
 		OutError = TEXT("참가자의 서버 프로필 초기화가 필요합니다.");
 		return false;
 	}
-	return Profiles->CaptureRuntime(ProfileParticipantId, GetProfileInventory(), OutError);
+	return bForRaidReturn
+		? Profiles->CaptureRuntimeForRaidReturn(ProfileParticipantId, GetProfileInventory(), OutError)
+		: Profiles->CaptureRuntime(ProfileParticipantId, GetProfileInventory(), OutError);
 }
 
-bool APDPlayerController::TrySaveProfileCheckpoint(FString& OutError)
+bool APDPlayerController::TrySaveProfileCheckpoint(FString& OutError, const bool bRaidExtraction, const bool bRaidResult)
 {
 	UPDSessionProfileSubsystem* Profiles = GetServerProfileSubsystem();
 	FPDProfileCheckpoint Checkpoint;
@@ -226,7 +357,24 @@ bool APDPlayerController::TrySaveProfileCheckpoint(FString& OutError)
 		OutError = TEXT("참가자의 서버 프로필 초기화가 필요합니다.");
 		return false;
 	}
-	if (!Profiles->CreateCheckpoint(ProfileParticipantId, GetProfileInventory(), Checkpoint, OutError))
+	const APDRaidGameMode* RaidMode = GetWorld() ? GetWorld()->GetAuthGameMode<APDRaidGameMode>() : nullptr;
+	const bool bCreated = RaidMode && (bRaidExtraction || bRaidResult)
+		? Profiles->CreateRaidResultCheckpoint(ProfileParticipantId, GetProfileInventory(), RaidMode->GetRaidId(), Checkpoint, OutError)
+		: Profiles->CreateCheckpoint(ProfileParticipantId, GetProfileInventory(), Checkpoint, OutError);
+	if (!bCreated)
+	{
+		return false;
+	}
+	ClientSaveProfileCheckpoint(Checkpoint, bRaidExtraction);
+	return true;
+}
+
+bool APDPlayerController::TrySaveRaidStartCheckpoint(const FGuid& RaidId, FString& OutError)
+{
+	UPDSessionProfileSubsystem* Profiles = GetServerProfileSubsystem();
+	FPDProfileCheckpoint Checkpoint;
+	if (!Profiles || !IsSessionProfileReady()
+		|| !Profiles->CreateRaidStartCheckpoint(ProfileParticipantId, GetProfileInventory(), RaidId, Checkpoint, OutError))
 	{
 		return false;
 	}
@@ -234,12 +382,18 @@ bool APDPlayerController::TrySaveProfileCheckpoint(FString& OutError)
 	return true;
 }
 
-void APDPlayerController::ClientSaveProfileCheckpoint_Implementation(const FPDProfileCheckpoint& Checkpoint)
+void APDPlayerController::ClientSaveProfileCheckpoint_Implementation(const FPDProfileCheckpoint& Checkpoint, const bool bRaidExtraction)
 {
-	BindProfileCallbacks();
-	if (PendingProfileRequestId != 0 || bIssuingProfileSave)
+	if (bRaidExtraction && Checkpoint.SessionId.IsValid() && Checkpoint.ResultId.IsValid() && Checkpoint.SessionId == ProfileSessionId)
 	{
-		/** 같은 결과의 중복 전송은 현재 저장 완료 응답을 기다립니다. */
+		/** 저장 접수·완료와 탈출 성공은 별개입니다. 다른 Actor 채널의 GameState 도착 순서에 의존하지 않습니다. */
+		ConfirmedExtractionWorld = GetWorld();
+	}
+	BindProfileCallbacks();
+	if (bIssuingProfileSave || (PendingProfileRequestId != 0
+		&& (PendingProfileResultId == Checkpoint.ResultId || !Checkpoint.ResolvedRaidId.IsValid() || Checkpoint.ActiveRaidId.IsValid())))
+	{
+		/** 중복·일반 결과는 기다리되 최신 레이드 확정 결과는 기존 큐에 추가하고 그 요청만 추적합니다. */
 		return;
 	}
 	UPDProfileSubsystem* Profile = GetLocalProfileSubsystem();
@@ -269,6 +423,11 @@ void APDPlayerController::ClientSaveProfileCheckpoint_Implementation(const FPDPr
 
 void APDPlayerController::HandleProfileSaveComplete(const FPDProfileSaveResult& Result)
 {
+	/** 거점에 머문 채 새 슬롯을 생성·저장하는 경우도 같은 복원 진입점을 사용합니다. 실패한 최신 캐시도 유지합니다. */
+	if (!LastBaseProfileInventory.IsValid())
+	{
+		QueuePersonalBaseProfileRestore();
+	}
 	if (bIssuingProfileSave)
 	{
 		ImmediateProfileSaveResult = Result;
@@ -292,6 +451,10 @@ void APDPlayerController::ServerProfileCheckpointSaved_Implementation(FGuid Resu
 		*ResultId.ToString(), bAccepted, bSuccess, ProfileRevision, *Error.Left(256));
 	if (bAccepted && !bSuccess)
 	{
+		if (const APDRaidGameState* Raid = GetWorld()->GetGameState<APDRaidGameState>(); Raid && !Raid->HasMatchStarted())
+		{
+			ClientStationRequestResult(TEXT("RaidStartSave"), false, TEXT("출격 기록 저장에 실패하여 시작을 보류합니다. 저장 결과를 재시도하거나 나가기를 선택하세요."));
+		}
 		if (const APDStationGameState* State = GetWorld()->GetGameState<APDStationGameState>(); State && State->IsPlayerExiting(PlayerState))
 		{
 			ClientStationRequestResult(TEXT("ExitSave"), false, Error.Left(256));
@@ -325,20 +488,18 @@ void APDPlayerController::BeginPlay()
 {
 	Super::BeginPlay();
 
-	if (IsLocalPlayerController() && TimedActionProgressClass && !TimedActionProgress)
-	{
-		TimedActionProgress = CreateWidget<UPDTimedActionProgressWidget>(this, TimedActionProgressClass);
-		if (TimedActionProgress)
-		{
-			TimedActionProgress->AddToPlayerScreen(TimedActionProgressZOrder);
-		}
-	}
-
 	// 상자·시체·창고를 열면 서버가 알려 온다. 그때 인벤토리 화면을 함께 연다.
 	if (IsLocalPlayerController())
 	{
 		InventoryCommands->OnOpenedContainerChanged.AddDynamic(this, &ThisClass::HandleOpenedContainerChanged);
 	}
+	QueuePersonalBaseProfileRestore();
+}
+
+void APDPlayerController::OnPossess(APawn* InPawn)
+{
+	Super::OnPossess(InPawn);
+	QueuePersonalBaseProfileRestore();
 }
 
 void APDPlayerController::RequestSetStationReady(const bool bReady)
@@ -383,7 +544,23 @@ void APDPlayerController::RequestConfirmStationExchange()
 {
 	if (IsLocalController())
 	{
-		ServerConfirmStationExchange();
+		ClientStationRequestResult(TEXT("ExchangeComplete"), false, TEXT("교환 완료 체크가 종료 투표로 변경됐습니다. 종료 투표 응답 API를 사용하세요."));
+	}
+}
+
+void APDPlayerController::RequestRespondStationExitVote(const FGuid VoteId, const bool bAgree)
+{
+	if (IsLocalController())
+	{
+		ServerRespondStationExitVote(VoteId, bAgree);
+	}
+}
+
+void APDPlayerController::RequestCancelStationExitVote(const FGuid VoteId)
+{
+	if (IsLocalController())
+	{
+		ServerCancelStationExitVote(VoteId);
 	}
 }
 
@@ -395,12 +572,44 @@ void APDPlayerController::RequestLeaveStation()
 	}
 }
 
-void APDPlayerController::ServerConfirmStationExchange_Implementation()
+void APDPlayerController::RequestLeaveSession()
+{
+	if (!IsLocalController())
+	{
+		return;
+	}
+	if (GetWorld() && GetWorld()->GetGameState<APDRaidGameState>())
+	{
+		ServerLeaveRaid();
+	}
+	else
+	{
+		RequestLeaveStation();
+	}
+}
+
+void APDPlayerController::ServerLeaveRaid_Implementation()
+{
+	APDRaidGameMode* Mode = GetWorld() ? GetWorld()->GetAuthGameMode<APDRaidGameMode>() : nullptr;
+	FString Error;
+	const bool bSuccess = Mode && Mode->TryLeaveRaid(this, Error);
+	ClientStationRequestResult(TEXT("LeaveRaid"), bSuccess, Mode ? Error : TEXT("레이드에서만 요청할 수 있습니다."));
+}
+
+void APDPlayerController::ServerRespondStationExitVote_Implementation(const FGuid VoteId, const bool bAgree)
 {
 	APDStationGameMode* Mode = GetWorld() ? GetWorld()->GetAuthGameMode<APDStationGameMode>() : nullptr;
 	FString Error;
-	const bool bSuccess = Mode && Mode->TryConfirmExchange(this, Error);
-	ClientStationRequestResult(TEXT("ExchangeComplete"), bSuccess, Mode ? Error : TEXT("정거장에서만 요청할 수 있습니다."));
+	const bool bSuccess = Mode && Mode->TryRespondExitVote(this, VoteId, bAgree, Error);
+	ClientStationRequestResult(TEXT("ExitVoteResponse"), bSuccess, Mode ? Error : TEXT("정거장에서만 요청할 수 있습니다."));
+}
+
+void APDPlayerController::ServerCancelStationExitVote_Implementation(const FGuid VoteId)
+{
+	APDStationGameMode* Mode = GetWorld() ? GetWorld()->GetAuthGameMode<APDStationGameMode>() : nullptr;
+	FString Error;
+	const bool bSuccess = Mode && Mode->TryCancelExitVote(this, VoteId, Error);
+	ClientStationRequestResult(TEXT("ExitVoteCancel"), bSuccess, Mode ? Error : TEXT("정거장에서만 요청할 수 있습니다."));
 }
 
 void APDPlayerController::ServerLeaveStation_Implementation()
@@ -411,8 +620,37 @@ void APDPlayerController::ServerLeaveStation_Implementation()
 	ClientStationRequestResult(TEXT("Leave"), bSuccess, Mode ? Error : TEXT("정거장에서만 요청할 수 있습니다."));
 }
 
-void APDPlayerController::ClientReturnToPersonalBase_Implementation()
+void APDPlayerController::ClientReturnToPersonalBase_Implementation(const FPDProfileCheckpoint& FinalCheckpoint, const bool bApplyRaidLoss)
 {
+	/** 이전 파일 저장이 진행 중이어도 최종 상태를 사본으로 큐에 넣습니다. RPC 완료 응답은 종료 조건이 아닙니다. */
+	UPDProfileSubsystem* Profile = GetLocalProfileSubsystem();
+	FString Error;
+	bool bCommitted = FinalCheckpoint.ResultId.IsValid() && Profile
+		&& UPDSessionProfileSubsystem::IsWithinTransportLimits(FinalCheckpoint.Items)
+		&& Profile->CommitCheckpoint(FinalCheckpoint, GetProfileInventory(), Error);
+	if (!bCommitted && bApplyRaidLoss && Profile)
+	{
+		/** 손실 승인 후 검증 객체가 사라져도 출격 전 휴대품을 로컬 캐시에 되살리지 않습니다. */
+		bCommitted = Profile->CommitDisconnectedRaidLoss(Error);
+	}
+	else if (!bCommitted && Profile)
+	{
+		const APDRaidGameState* Raid = GetWorld() ? GetWorld()->GetGameState<APDRaidGameState>() : nullptr;
+		if (Raid && !Raid->HasMatchStarted())
+		{
+			/** 시작 전 정상 취소는 검증된 캐시의 물품을 유지하고 미완료 기록만 해제합니다. */
+			bCommitted = Profile->CancelRaidBeforeStart(Error);
+		}
+	}
+	if (!bCommitted || Profile->RequestSave(Error, true) == 0)
+	{
+		ClientStationRequestResult(TEXT("ExitSave"), false,
+			Error.IsEmpty() ? TEXT("최종 저장을 요청하지 못했습니다. 마지막 저장 완료 데이터만 복구할 수 있습니다.") : Error);
+	}
+	else
+	{
+		ClientStationRequestResult(TEXT("ExitSave"), true, TEXT("저장 중에 게임을 종료하면 최신 데이터가 저장되지 않을 수 있습니다."));
+	}
 	if (UGameInstance* Instance = GetGameInstance())
 	{
 		if (UPDGameFlowSubsystem* Flow = Instance->GetSubsystem<UPDGameFlowSubsystem>())
@@ -534,12 +772,8 @@ void APDPlayerController::SetupInputComponent()
 
 void APDPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	GetWorldTimerManager().ClearTimer(PersonalBaseRestoreTimer);
 	UnbindProfileCallbacks();
-	if (TimedActionProgress)
-	{
-		TimedActionProgress->RemoveFromParent();
-		TimedActionProgress = nullptr;
-	}
 	RemoveDefaultMappingContext();
 	Super::EndPlay(EndPlayReason);
 }
@@ -603,7 +837,22 @@ void APDPlayerController::HandleLook(const FInputActionValue& Value)
 {
 	if (ATPSCharacterBase* ControlledCharacter = GetTPSCharacter())
 	{
-		ControlledCharacter->Look(Value.Get<FVector2D>());
+		FVector2D LookInput = Value.Get<FVector2D>();
+		if (const UPDGameUserSettings* Settings = UPDGameUserSettings::Get())
+		{
+			float Sensitivity = Settings->GetMouseSensitivity();
+			const EPDAimState AimState = ControlledCharacter->GetAimState();
+			if (AimState == EPDAimState::Shouldered || AimState == EPDAimState::Aiming)
+			{
+				Sensitivity *= Settings->GetAimSensitivity();
+			}
+			LookInput *= Sensitivity;
+			if (Settings->IsMouseYInverted())
+			{
+				LookInput.Y = -LookInput.Y;
+			}
+		}
+		ControlledCharacter->Look(LookInput);
 	}
 }
 

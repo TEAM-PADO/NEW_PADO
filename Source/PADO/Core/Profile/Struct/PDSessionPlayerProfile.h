@@ -23,6 +23,14 @@ struct PADO_API FPDSessionPlayerProfile
 	UPROPERTY()
 	FString LastSaveError;
 
+	UPROPERTY()
+	FGuid ActiveRaidId;
+	UPROPERTY()
+	FGuid ResolvedRaidId;
+	/** 출격 기록의 저장 도중 서버 인벤토리가 바뀌면 최신 상태를 다시 기록하기 위한 버전입니다. */
+	UPROPERTY()
+	int32 CheckpointInventoryRevision = INDEX_NONE;
+
 	/** 실패나 무응답도 미완료로 남깁니다. 새 결과와 이동은 완료 또는 명시적 정책까지 대기합니다. */
 	bool HasUnfinishedCheckpoint() const { return Checkpoint.ResultId.IsValid() && !bCheckpointSaved; }
 };

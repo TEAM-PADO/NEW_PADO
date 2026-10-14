@@ -43,7 +43,7 @@ public:
 	void SetScreen(UPDInventoryScreenWidget* InScreen);
 
 	/** 인벤토리 내용으로 칸과 타일을 다시 그린다. */
-	void Refresh(const UPDInventoryComponent& Inventory, float InCellSize);
+	void Refresh(const UPDInventoryComponent& Inventory, float InCellSize, bool bBackpack = false);
 
 	/**
 	 * 상자·시체 내용으로 다시 그린다. 이 격자는 그 뒤로 컨테이너 격자로 동작한다(놓으면 넣기).
@@ -86,7 +86,7 @@ protected:
 
 private:
 	/** 칸 수와 크기를 정하고 빈 칸을 맞춘 뒤 기존 타일을 지운다. 타일 클래스가 없으면 null이다. */
-	TSubclassOf<UPDInventoryItemWidget> PrepareRefresh(const FPDItemContainer& Container, float InCellSize);
+	TSubclassOf<UPDInventoryItemWidget> PrepareRefresh(const FPDItemContainer& Container, float InCellSize, int32 DisplayCount = INDEX_NONE);
 	UPDInventoryItemWidget* AddItemTile(TSubclassOf<UPDInventoryItemWidget> ItemClass, const FPDItemInstance& Item, int32 SlotIndex);
 
 	/** 칸 수나 크기가 바뀌었을 때만 빈 칸을 다시 만든다. */
@@ -111,6 +111,7 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UCanvasPanelSlot> PreviewSlot;
 
+	int32 SlotOffset = 0;
 	int32 SlotCount = 0;
 	int32 Columns = 1;
 

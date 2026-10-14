@@ -65,3 +65,7 @@ Desktop.ini
 $RECYCLE.BIN/
 *.lnk
 .claude/settings.local.json
+
+# Local MetaHuman authoring assets
+/Content/PADO/MHC/Character/MHC_Temp.uasset
+/Content/PADO/MHC/Character/HMCOL_Player.uasset

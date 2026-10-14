@@ -14,14 +14,14 @@ class UPDInventoryDragDropOperation;
 class UPDInventoryScreenWidget;
 
 /**
- * 장착칸 하나다. 인벤토리 무기를 놓으면 장착하고, 장착한 무기를 끌어 옮기거나 버린다.
+ * 장착칸 하나다. 종류에 맞는 인벤토리 장비를 놓으면 장착하고, 장착한 아이템을 끌어 옮기거나 버린다.
  * 손에 든 칸은 이름표 색과 문구로 표시한다.
  *
  *   Border_Slot   (Border)    : 아이템이 들어가는 칸. 끄는 동안 놓을 수 있는지에 따라 색이 바뀐다
- *   Image_Icon    (Image)     : 장착 무기 아이콘. 비었거나 아이콘이 없으면 숨는다
+ *   Image_Icon    (Image)     : 장착 아이템 아이콘. 비었거나 아이콘이 없으면 숨는다
  *   Text_SlotName (TextBlock) : 칸 이름. C++가 채운다
  *   Border_Label   (Border, 선택)    : 이름표 배경. 손에 든 칸이면 강조 색이 된다
- *   Text_ItemName  (TextBlock, 선택) : 장착 무기 이름과 장전 탄
+ *   Text_ItemName  (TextBlock, 선택) : 장착 아이템 이름, 무기에는 장전 탄도 표시
  *   Panel_Occupied (Widget, 선택)    : 장착돼 있을 때만 보인다
  */
 UCLASS(Abstract, Blueprintable)
@@ -33,7 +33,7 @@ public:
 	void Configure(int32 InEquipmentSlot, const FText& InSlotName);
 	void SetScreen(UPDInventoryScreenWidget* InScreen);
 
-	/** 장착 무기와 손에 든 칸인지를 그린다. 비었으면 InItem이 null이다. */
+	/** 장착 아이템과 손에 든 무기칸인지를 그린다. 비었으면 InItem이 null이다. */
 	void SetItem(const FPDItemInstance* InItem, bool bInHeld);
 
 	int32 GetEquipmentSlot() const { return EquipmentSlot; }

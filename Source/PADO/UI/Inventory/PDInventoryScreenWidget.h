@@ -66,7 +66,7 @@ public:
 
 	bool CanDropOnEquipmentSlot(const UPDInventoryDragDropOperation& Operation, int32 EquipmentSlot) const;
 
-	/** 장착칸에 놓는다. 인벤토리 무기는 장착하고, 다른 장착칸의 무기는 옮기거나 맞바꾼다. 상자의 무기는 빈 장착칸에 넣는다. */
+	/** 장착칸에 놓는다. 종류에 맞는 장비를 장착·이동·교환하며, 상자의 장비는 빈 호환 칸에 넣는다. */
 	bool DropOnEquipmentSlot(UPDInventoryDragDropOperation& Operation, int32 EquipmentSlot);
 
 	bool CanDropOnContainerSlot(const UPDInventoryDragDropOperation& Operation, int32 ContainerSlot, bool bForceSwap) const;
@@ -106,10 +106,10 @@ public:
 	/** 장착칸의 무기를 손에 든다. */
 	void RequestHold(int32 EquipmentSlot);
 
-	/** 인벤토리의 무기를 장착한다. 빈 장착칸, 없으면 손에 든 칸, 없으면 첫 칸과 맞바꾼다. */
+	/** 인벤토리의 장비를 종류에 맞는 칸에 장착한다. 무기는 빈 칸, 선택된 호환 칸, 첫 호환 칸 순서다. */
 	void RequestEquip(const FPDItemInstance& Item, int32 InventorySlot);
 
-	/** 장착칸의 무기를 인벤토리 첫 빈 슬롯으로 뺀다. */
+	/** 장착 아이템을 인벤토리 첫 빈 슬롯으로 뺀다. */
 	void RequestUnequip(const FPDItemInstance& Item, int32 EquipmentSlot);
 
 	/** 수량을 물어 떼어 낸다. 떼어 낸 묶음은 첫 빈 슬롯에 놓인다. */
@@ -266,6 +266,11 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UPDInventorySlotGridWidget> BagGrid;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UPDInventorySectionWidget> BackpackSection;
+	UPROPERTY(Transient)
+	TObjectPtr<UPDInventorySlotGridWidget> BackpackGrid;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UPDInventorySectionWidget> ExternalSection;

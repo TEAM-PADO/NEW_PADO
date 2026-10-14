@@ -7,6 +7,7 @@
 #include "PADO/Item/Struct/PDItemInstance.h"
 #include "PADO/Item/Trait/PDItemAmmoTrait.h"
 #include "PADO/Item/Trait/PDItemMagazineTrait.h"
+#include "PADO/Item/Trait/PDItemContainerTrait.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
 
 namespace PDItemTooltip
@@ -63,6 +64,10 @@ void UPDItemTooltipWidget::Configure(const FPDItemInstance& Item, const int32 Qu
 	{
 		Category = PDInventoryUI::GetText(TEXT("Tooltip.CategoryAmmo"));
 	}
+	else if (Definition && Definition->IsEquippable())
+	{
+		Category = PDInventoryUI::GetText(TEXT("Tooltip.CategoryEquipment"));
+	}
 	else if (Definition && Definition->CanRegisterQuickslot())
 	{
 		Category = PDInventoryUI::GetText(TEXT("Tooltip.CategoryConsumable"));
@@ -97,10 +102,31 @@ void UPDItemTooltipWidget::Configure(const FPDItemInstance& Item, const int32 Qu
 		const float UnitWeight = Definition ? Definition->Weight : 0.0f;
 		const FText WeightText = FText::Format(PDInventoryUI::GetText(TEXT("Tooltip.Weight")), FText::AsNumber(UnitWeight * Item.Quantity, &WeightFormat));
 
-		const FText Stats = Definition && Definition->MaxStackSize > 1
+		FText Stats = Definition && Definition->MaxStackSize > 1
 			? FText::Format(PDInventoryUI::GetText(TEXT("Tooltip.StackAndWeight")),
 				FText::AsNumber(Item.Quantity), FText::AsNumber(Definition->MaxStackSize), WeightText)
 			: WeightText;
+		if (const UPDItemEquipmentTrait* Equipment = Definition ? Definition->FindTrait<UPDItemEquipmentTrait>() : nullptr)
+		{
+			for (const FPDEquipmentStatModifier& Modifier : Equipment->StatModifiers)
+			{
+				const FString Key = FString(TEXT("Tooltip.Stat.")) + Modifier.Attribute.GetName();
+				FNumberFormattingOptions StatFormat;
+				StatFormat.AlwaysSign = Modifier.Operation == EGameplayModOp::Additive;
+				const FText Line = FText::Format(PDInventoryUI::GetText(Modifier.Operation == EGameplayModOp::Additive ? TEXT("Tooltip.StatAdd") : TEXT("Tooltip.StatMultiply")),
+					PDInventoryUI::GetText(*Key), FText::AsNumber(Modifier.Magnitude, &StatFormat));
+				Stats = FText::Format(PDInventoryUI::GetText(TEXT("Tooltip.Line")), Stats, Line);
+			}
+			if (!Equipment->EquippedEffects.IsEmpty() || !Equipment->PassiveAbilities.IsEmpty())
+			{
+				Stats = FText::Format(PDInventoryUI::GetText(TEXT("Tooltip.Line")), Stats, PDInventoryUI::GetText(TEXT("Tooltip.EquippedPassive")));
+			}
+		}
+		if (const UPDItemContainerTrait* Container = Definition ? Definition->FindTrait<UPDItemContainerTrait>() : nullptr)
+		{
+			const FText Line = FText::Format(PDInventoryUI::GetText(TEXT("Tooltip.Container")), FText::AsNumber(Container->SlotCapacity), FText::AsNumber(Container->AdditionalMaxWeight));
+			Stats = FText::Format(PDInventoryUI::GetText(TEXT("Tooltip.Line")), Stats, Line);
+		}
 		PDItemTooltip::SetOptionalText(Text_Stats, Stats);
 	}
 }

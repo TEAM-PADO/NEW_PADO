@@ -14,7 +14,6 @@ class UCommonActivatableWidget;
 class UInputAction;
 class UInputMappingContext;
 class UPDInventoryCommandComponent;
-class UPDTimedActionProgressWidget;
 class APDPlayerState;
 class UPDInventoryComponent;
 class UPDProfileSubsystem;
@@ -38,6 +37,10 @@ class PADO_API APDPlayerController : public APlayerController
 public:
 	explicit APDPlayerController(const FObjectInitializer& ObjectInitializer);
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+	/** 엔진이 Pawn·PlayerState를 파괴하기 전에 레이드 연결 종료 결과를 서버에 전달합니다. */
+	virtual void Destroyed() override;
+	/** BeginPlay 이후 LocalPlayer가 연결된 경우에도 개인 거점 복원을 예약합니다. */
+	virtual void ReceivedPlayer() override;
 
 	/** 코어 GameMode가 참가 및 맵 도착 후 서버 프로필 초기화를 요청합니다. */
 	void InitializeSessionProfile();
@@ -46,9 +49,14 @@ public:
 	bool IsSessionProfileReady() const { return bSessionProfileReady; }
 	/** 서버가 식별한 참가자 ID를 캐시 조회에 사용합니다. */
 	FString GetSessionProfileParticipantId() const;
-	/** 여행 직전의 런타임 보관 및 서버 확정 저장을 코어에 위임합니다. */
-	bool CaptureSessionProfile(FString& OutError);
-	bool TrySaveProfileCheckpoint(FString& OutError);
+	/** 출격은 기존 저장 확인을 유지하고 레이드 귀환만 미완료 저장과 독립적으로 런타임을 보관합니다. */
+	bool CaptureSessionProfile(FString& OutError, bool bForRaidReturn = false);
+	/** 서버가 확정한 결과를 기존 개인 저장 경로로 전달합니다. */
+	bool TrySaveProfileCheckpoint(FString& OutError, bool bRaidExtraction = false, bool bRaidResult = false);
+	/** 레이드 서버가 발급한 출격 기록을 기존 저장 RPC와 완료 ACK로 연결합니다. */
+	bool TrySaveRaidStartCheckpoint(const FGuid& RaidId, FString& OutError);
+	/** 탈출 저장 RPC가 GameState 복제보다 먼저 도착해도 현재 레이드의 성공 판정을 유지합니다. */
+	bool HasConfirmedRaidExtraction() const { return ConfirmedExtractionWorld.IsValid() && ConfirmedExtractionWorld.Get() == GetWorld(); }
 	/** 선택한 로컬 프로필을 소유자 RPC로 제출합니다. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|Profile")
 	void RequestSubmitProfile();
@@ -64,17 +72,29 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "PADO|Station")
 	void RequestStartStationRaid();
 
-	/** 정거장 교환 완료 확인을 소유자 RPC로 요청합니다. */
-	UFUNCTION(BlueprintCallable, Category = "PADO|Station")
+	/** 기존 UI 이행용이며 교환 완료 대신 종료 투표 응답을 사용하도록 거절 사유를 알립니다. */
+	UFUNCTION(BlueprintCallable, Category = "PADO|Station", meta = (DeprecatedFunction, DeprecationMessage = "Use RequestRespondStationExitVote."))
 	void RequestConfirmStationExchange();
+
+	/** 표시한 투표의 ID를 그대로 전달하여 본인의 동의·반대를 요청합니다. */
+	UFUNCTION(BlueprintCallable, Category = "PADO|Station")
+	void RequestRespondStationExitVote(FGuid VoteId, bool bAgree);
+
+	/** 호스트가 표시 중인 종료 투표를 취소합니다. */
+	UFUNCTION(BlueprintCallable, Category = "PADO|Station")
+	void RequestCancelStationExitVote(FGuid VoteId);
 
 	/** 호스트 종료 또는 본인 나가기를 요청합니다. 레이드에서는 거절됩니다. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|Station")
 	void RequestLeaveStation();
 
-	/** 서버 승인 이후 로컬 세션을 정리하고 개인 거점으로 복귀합니다. */
+	/** 현재 맵의 서버 나가기를 요청합니다. 정거장은 투표, 레이드는 개인 실패·호스트 전체 종료입니다. */
+	UFUNCTION(BlueprintCallable, Category = "PADO|Session")
+	void RequestLeaveSession();
+
+	/** 최종 결과를 기존 비동기 저장 큐에 반영한 뒤 저장 완료를 기다리지 않고 개인 거점으로 복귀합니다. */
 	UFUNCTION(Client, Reliable)
-	void ClientReturnToPersonalBase();
+	void ClientReturnToPersonalBase(const FPDProfileCheckpoint& FinalCheckpoint, bool bApplyRaidLoss = false);
 
 	/** 요청자에게만 승인 또는 거절 사유를 통지합니다. 상태 표시는 GameState를 사용합니다. */
 	UPROPERTY(BlueprintAssignable, Category = "PADO|Station")
@@ -112,6 +132,8 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
+	/** 거점에서 PlayerState와 Pawn 연결이 늦게 끝나도 기존 프로필 복원을 다시 예약합니다. */
+	virtual void OnPossess(APawn* InPawn) override;
 	virtual void SetupInputComponent() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
@@ -123,20 +145,26 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|Input", meta = (ClampMin = "0"))
 	float GamepadLookRate = 120.0f;
 
-	/**
-	 * 시간 행동(재장전, 회복품 사용) 진행 막대다. HUD를 이식하기 전까지 쓰는 임시 위젯이며,
-	 * 로컬 플레이어 화면에 붙인다. 비우면 띄우지 않는다.
-	 */
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|UI")
-	TSubclassOf<UPDTimedActionProgressWidget> TimedActionProgressClass;
-
-	/** 진행 막대의 화면 순서다. */
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|UI")
-	int32 TimedActionProgressZOrder = 10;
-
 private:
+	friend class FPDRaidDepartureTest;
+	friend class FPDPersonalBaseProfileRestoreTest;
+	/** 개인 거점의 로컬 단독 월드에만 저장 프로필을 적용합니다. 세션 월드는 기존 서버 복원을 사용합니다. */
+	bool IsPersonalBaseProfileWorld() const;
+	/** 초기화·로드 이벤트를 다음 Tick의 한 요청으로 합치며 준비 지연만 제한적으로 재시도합니다. */
+	void QueuePersonalBaseProfileRestore();
+	void HandlePersonalBaseProfileRestore();
+	/** false와 빈 오류는 초기화 대기입니다. 검증 실패는 오류를 반환하며 캐시·인벤토리를 유지합니다. */
+	bool TryRestorePersonalBaseInventory(const FPDProfileData& Profile, FString& OutError);
+	FTimerHandle PersonalBaseRestoreTimer;
+	int32 PersonalBaseRestoreAttempts = 0;
+	/** 같은 대상·프로필 버전의 반복 초기화가 플레이 중 변경을 덮어쓰지 않도록 구분합니다. */
+	TWeakObjectPtr<UPDInventoryComponent> LastBaseProfileInventory;
+	FGuid LastBaseProfileId;
+	int64 LastBaseProfileRevision = 0;
 	/** 저장 연결과 요청 추적은 Controller 수명으로 관리합니다. 영구 데이터는 서브시스템에 둡니다. */
 	FString ProfileParticipantId;
+	/** 소유자에게 서버가 탈출 결과를 전달한 월드입니다. 다음 레이드 월드에는 적용하지 않습니다. */
+	TWeakObjectPtr<UWorld> ConfirmedExtractionWorld;
 	FGuid ProfileSessionId;
 	TWeakObjectPtr<APDPlayerState> LastProfilePlayerState;
 	FGuid PendingProfileResultId;
@@ -169,7 +197,7 @@ private:
 	UFUNCTION(Client, Reliable)
 	void ClientProfileSubmissionResult(bool bSuccess, const FString& Error);
 	UFUNCTION(Client, Reliable)
-	void ClientSaveProfileCheckpoint(const FPDProfileCheckpoint& Checkpoint);
+	void ClientSaveProfileCheckpoint(const FPDProfileCheckpoint& Checkpoint, bool bRaidExtraction = false);
 	UFUNCTION(Server, Reliable)
 	void ServerProfileCheckpointSaved(FGuid ResultId, bool bSuccess, int64 ProfileRevision, const FString& Error);
 	UFUNCTION(Server, Reliable)
@@ -183,9 +211,15 @@ private:
 	void ServerStartStationRaid();
 
 	UFUNCTION(Server, Reliable)
-	void ServerConfirmStationExchange();
+	void ServerRespondStationExitVote(FGuid VoteId, bool bAgree);
+	UFUNCTION(Server, Reliable)
+	void ServerCancelStationExitVote(FGuid VoteId);
 	UFUNCTION(Server, Reliable)
 	void ServerLeaveStation();
+
+	/** 소유 Controller의 참가 정보로 레이드 나가기 권한을 검증합니다. */
+	UFUNCTION(Server, Reliable)
+	void ServerLeaveRaid();
 
 	UFUNCTION(Client, Reliable)
 	void ClientStationRequestResult(FName Request, bool bSuccess, const FString& Reason);
@@ -304,9 +338,6 @@ private:
 
 	/** 열어 둔 인벤토리 화면이다. 닫히면 레이어가 놓아 준다. */
 	TWeakObjectPtr<UCommonActivatableWidget> InventoryScreen;
-
-	UPROPERTY(Transient)
-	TObjectPtr<UPDTimedActionProgressWidget> TimedActionProgress;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PADO|Inventory", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UPDInventoryCommandComponent> InventoryCommands;
