@@ -69,7 +69,7 @@ void UPDItemTooltipWidget::Configure(const FPDItemInstance& Item, const int32 Qu
 	}
 	if (Quickslot != INDEX_NONE)
 	{
-		Category = FText::Format(PDInventoryUI::GetText(TEXT("Tooltip.CategoryWithQuickslot")), Category, PDInventoryUI::GetQuickslotKeyText(Quickslot));
+		Category = FText::Format(PDInventoryUI::GetText(TEXT("Tooltip.CategoryWithQuickslot")), Category, PDInventoryUI::GetQuickslotKeyText(Quickslot, this));
 	}
 	PDItemTooltip::SetOptionalText(Text_Rarity, Category);
 

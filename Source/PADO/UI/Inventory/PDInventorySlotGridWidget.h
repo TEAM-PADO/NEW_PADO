@@ -57,6 +57,9 @@ public:
 	/** 타일의 선택 표시만 다시 그린다. 타일을 새로 만들지 않아 누르고 있는 타일의 끌기가 끊기지 않는다. */
 	void RefreshSelection();
 
+	/** 마우스 커서 아래 슬롯이다. 타일은 갱신 때마다 새로 만들어 마우스 진입 기록 대신 좌표로 찾는다. */
+	int32 GetSlotUnderCursor() const;
+
 protected:
 	virtual void NativeConstruct() override;
 	virtual FReply NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;

@@ -10,6 +10,7 @@
 
 class APawn;
 class APDWorldItemActor;
+class UPDAbilitySourceComponent;
 class UPDHeldItemComponent;
 class UPDItemCatalog;
 class UPDItemDefinition;
@@ -433,6 +434,13 @@ private:
 
 	/** 퀵슬롯 등록·해제 요청을 처리한다. */
 	FPDInventoryCommandResult ExecuteQuickslotCommand(const FPDInventoryCommand& Command, const UPDItemCatalog& Catalog);
+
+	/** 가방의 소모품 사용을 시작한다. 원본 확인은 호출 전에 끝난 상태다. 인벤토리 내용은 바꾸지 않는다. */
+	FPDInventoryCommandResult ExecuteUseCommand(const FPDItemInstance& Source, const UPDItemCatalog& Catalog);
+
+	/** 손에 들지 않은 아이템의 사용 동작을 부여하는 공급원이다. 서버에서 처음 쓸 때 만든다. */
+	UPROPERTY(Transient)
+	TObjectPtr<UPDAbilitySourceComponent> BagUseSource;
 
 	/** 보유량이 0인 종류의 등록을 푼다. 그 칸을 들고 있었으면 선택도 푼다. */
 	static void ClearEmptyQuickslots(FPDInventoryReplicatedState& Plan);

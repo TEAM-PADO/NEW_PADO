@@ -25,8 +25,9 @@ void UPDTimedActionProgressWidget::NativeOnInitialized()
 
 	Super::NativeOnInitialized();
 
-	// 화면 위에 늘 붙어 있으므로 아무 입력도 받지 않는다. 숨길 때도 묶음만 숨겨 Tick은 계속 돈다.
-	SetVisibility(ESlateVisibility::HitTestInvisible);
+	// 진행 게이지는 맵마다 다시 만들어지는 HUD(UPDRaidHUDWidget)가 그린다. 이 위젯은 컨트롤러가 처음 한 번만
+	// 붙여 Seamless Travel 뒤 사라지므로, 생성 코드가 정리될 때까지 겹치지 않게 접어 둔다(접으면 Tick도 돌지 않는다).
+	SetVisibility(ESlateVisibility::Collapsed);
 	ShowProgress(false);
 }
 

@@ -31,6 +31,7 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE(FPDItemActionMenuDismissedSignature);
  *   Button_Quickslot, Button_QuickslotRemove (Button, 선택) : 퀵슬롯 등록·해제
  *   Panel_QuickslotNumbers (PanelWidget, 선택) : 번호 버튼(Button_Quickslot3~6)을 담는 줄
  *     셋 다 없으면 C++가 Button_Drop의 모양을 본떠 Panel_Buttons 끝에 만든다.
+ *   Button_Use (Button, 선택) : 가방의 소모품을 바로 쓴다. 없으면 Panel_Buttons 맨 앞에 만든다
  */
 UCLASS(Abstract, Blueprintable)
 class PADO_API UPDItemActionMenuWidget : public UPDInventoryPartWidget
@@ -56,6 +57,8 @@ public:
 
 	const FPDItemInstance& GetItem() const { return Item; }
 	int32 GetSlotIndex() const { return SlotIndex; }
+	/** 가방 아이템의 메뉴다. 장착칸·창고 메뉴면 false다. */
+	bool IsBagItemMenu() const { return !bEquipment && !bStash; }
 
 	UPROPERTY(BlueprintAssignable, Category = "PADO|Inventory")
 	FPDItemActionMenuDismissedSignature OnDismissed;
@@ -97,9 +100,19 @@ protected:
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UPanelWidget> Panel_QuickslotNumbers;
 
+	/** 가방의 소모품을 바로 쓴다. 없으면 C++가 Button_Drop을 본떠 Panel_Buttons 맨 앞에 만든다. */
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UButton> Button_Use;
+
 private:
 	/** WBP에 퀵슬롯 버튼이 없으면 Button_Drop을 본떠 만든다. */
 	void EnsureQuickslotButtons();
+
+	/** WBP에 사용 버튼이 없으면 Button_Drop을 본떠 맨 앞에 만든다. */
+	void EnsureUseButton();
+
+	UFUNCTION()
+	void HandleUseClicked();
 	UButton* MakeButtonLike(const UButton& Template, const FName Name, const FText& Label);
 	void PositionMenu(const FVector2D& Position);
 

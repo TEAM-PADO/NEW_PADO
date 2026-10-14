@@ -83,7 +83,7 @@ void UPDInventoryItemWidget::SetQuickslot(const int32 Quickslot, const bool bHel
 		return;
 	}
 
-	Text_Quickslot->SetText(Quickslot == INDEX_NONE ? FText::GetEmpty() : PDInventoryUI::GetQuickslotKeyText(Quickslot));
+	Text_Quickslot->SetText(Quickslot == INDEX_NONE ? FText::GetEmpty() : PDInventoryUI::GetQuickslotKeyText(Quickslot, this));
 	const UPDUITheme& Theme = PDInventoryUI::GetTheme(this);
 	Text_Quickslot->SetColorAndOpacity(FSlateColor(bHeld ? Theme.Accent : Theme.Foreground));
 	Text_Quickslot->SetVisibility(Quickslot == INDEX_NONE ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);

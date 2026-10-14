@@ -4,6 +4,9 @@
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerState.h"
 #include "Net/UnrealNetwork.h"
+#include "PADO/AbilitySystem/Component/PDAbilitySourceComponent.h"
+#include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
+#include "PADO/AbilitySystem/Definition/PDTimedActionDefinition.h"
 #include "PADO/Character/PDCharacterBase.h"
 #include "PADO/Character/PDPlayerState.h"
 #include "PADO/Inventory/Loot/PDLootContainerComponent.h"
@@ -337,6 +340,11 @@ FPDInventoryCommandResult UPDInventoryComponent::ServerExecuteCommand(
 	{
 		Result.Status = EPDInventoryCommandStatus::Stale;
 		return Result;
+	}
+
+	if (Type == EPDInventoryCommandType::UseItem)
+	{
+		return ExecuteUseCommand(*Source, *Catalog);
 	}
 
 	const bool bDrops = Type == EPDInventoryCommandType::Drop || Type == EPDInventoryCommandType::DropEquipment;
@@ -989,6 +997,56 @@ void UPDInventoryComponent::HandleQuickslotItemLeftHand(FGameplayTag ItemId)
 	FPDInventoryReplicatedState Plan = State;
 	Plan.SelectedQuickslot = INDEX_NONE;
 	CommitState(MoveTemp(Plan));
+}
+
+FPDInventoryCommandResult UPDInventoryComponent::ExecuteUseCommand(
+	const FPDItemInstance& Source,
+	const UPDItemCatalog& Catalog)
+{
+	FPDInventoryCommandResult Result;
+	Result.Revision = State.Revision;
+	Result.Status = EPDInventoryCommandStatus::NotAllowed;
+
+	// 퀵슬롯에 올릴 수 있고 시간을 들여 쓰는 소모품만 가방에서 바로 쓴다. 무기·투척물은 손에 든 뒤 쓴다.
+	const UPDItemDefinition* Definition = Catalog.FindDefinition(Source.ItemId);
+	if (!Definition || !Definition->CanRegisterQuickslot() ||
+		!Cast<UPDTimedActionDefinition>(Definition->UseAction.Get()))
+	{
+		Result.Status = EPDInventoryCommandStatus::Rejected;
+		Result.ContainerResult = EPDItemContainerResult::InvalidRequest;
+		return Result;
+	}
+
+	const UPDHeldItemComponent* Hand = FindBodyHand();
+	APDPlayerState* OwnerState = Cast<APDPlayerState>(GetOwner());
+	UPDAbilitySystemComponent* AbilitySystem = OwnerState ? OwnerState->GetPDAbilitySystemComponent() : nullptr;
+	if (!Hand || Hand->AreHandsBlocked() || !AbilitySystem || AbilitySystem->IsTimedActionActive())
+	{
+		return Result;
+	}
+
+	if (!BagUseSource)
+	{
+		BagUseSource = NewObject<UPDAbilitySourceComponent>(OwnerState, TEXT("BagUseSource"));
+		BagUseSource->SetIsReplicated(true);
+		BagUseSource->RegisterComponent();
+	}
+
+	// 지난 사용은 끝났다(시간 행동 중이면 위에서 거절했다). 다른 종류를 쓰려면 먼저 부여를 회수한다.
+	if (BagUseSource->GetGrantedAbilityHandle().IsValid())
+	{
+		BagUseSource->Revoke(false);
+	}
+	if (!BagUseSource->ConfigureAbilityDefinition(Definition->UseAction.Get()) ||
+		!BagUseSource->GrantToAbilitySystem(AbilitySystem) ||
+		!BagUseSource->TryActivate())
+	{
+		BagUseSource->Revoke(false);
+		return Result;
+	}
+
+	Result.Status = EPDInventoryCommandStatus::Applied;
+	return Result;
 }
 
 FPDInventoryCommandResult UPDInventoryComponent::ExecuteQuickslotCommand(

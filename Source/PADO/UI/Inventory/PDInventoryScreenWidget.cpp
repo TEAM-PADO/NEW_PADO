@@ -2,12 +2,15 @@
 
 #include "UI/Inventory/PDInventoryScreenWidget.h"
 
+#include "AbilitySystemGlobals.h"
 #include "Blueprint/SlateBlueprintLibrary.h"
 #include "Blueprint/WidgetLayoutLibrary.h"
 #include "Components/Border.h"
 #include "Components/TextBlock.h"
 #include "Engine/LocalPlayer.h"
 #include "GameFramework/PlayerController.h"
+#include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
+#include "PADO/AbilitySystem/Definition/PDTimedActionDefinition.h"
 #include "PADO/Character/PDPlayerState.h"
 #include "PADO/Inventory/Loot/PDLootContainerComponent.h"
 #include "PADO/Inventory/PDInventoryCommandComponent.h"
@@ -186,6 +189,7 @@ void UPDInventoryScreenWidget::NativeTick(const FGeometry& MyGeometry, const flo
 			Text_Status->SetVisibility(ESlateVisibility::Collapsed);
 		}
 	}
+	RefreshUseProgress();
 
 	if (bTooltipVisible && Tooltip)
 	{
@@ -209,8 +213,9 @@ FReply UPDInventoryScreenWidget::NativeOnKeyDown(const FGeometry& InGeometry, co
 {
 	const FKey Key = InKeyEvent.GetKey();
 
-	// 3~6번 키는 퀵슬롯 등록이다. 메뉴에서 번호를 고르는 중이면 그 아이템, 아니면 선택한 아이템이다.
-	const int32 Quickslot = Key == EKeys::Three ? 0 : Key == EKeys::Four ? 1 : Key == EKeys::Five ? 2 : Key == EKeys::Six ? 3 : INDEX_NONE;
+	// 퀵슬롯 키(기본 3~6, 재지정한 키를 따른다)는 등록이다. 우클릭 메뉴가 열려 있으면 그 아이템,
+	// 아니면 커서 아래 가방 아이템, 그것도 없으면 선택한 아이템이다.
+	const int32 Quickslot = PDInventoryUI::FindQuickslotForKey(Key, this);
 	if (Quickslot != INDEX_NONE)
 	{
 		if (InKeyEvent.IsRepeat())
@@ -218,12 +223,21 @@ FReply UPDInventoryScreenWidget::NativeOnKeyDown(const FGeometry& InGeometry, co
 			return FReply::Handled();
 		}
 
-		if (ItemMenu && ItemMenu->IsInViewport() && ItemMenu->IsPickingQuickslot())
+		int32 HoveredSlot = INDEX_NONE;
+		if (ItemMenu && ItemMenu->IsInViewport())
 		{
-			const FPDItemInstance MenuItem = ItemMenu->GetItem();
-			const int32 MenuSlot = ItemMenu->GetSlotIndex();
-			HideItemMenu();
-			RequestRegisterQuickslot(MenuItem, MenuSlot, Quickslot);
+			// 장착칸·창고 메뉴의 칸 번호는 가방 칸이 아니므로 등록하지 않는다.
+			if (ItemMenu->IsBagItemMenu())
+			{
+				const FPDItemInstance MenuItem = ItemMenu->GetItem();
+				const int32 MenuSlot = ItemMenu->GetSlotIndex();
+				HideItemMenu();
+				RequestRegisterQuickslot(MenuItem, MenuSlot, Quickslot);
+			}
+		}
+		else if (const FPDItemInstance* Hovered = FindHoveredBagItem(HoveredSlot))
+		{
+			RequestRegisterQuickslot(*Hovered, HoveredSlot, Quickslot);
 		}
 		else if (const FPDItemInstance* Selected = FindSelectedItem())
 		{
@@ -1152,7 +1166,7 @@ void UPDInventoryScreenWidget::RequestRegisterQuickslot(
 	const int32 Registered = Inventory->FindQuickslotFor(Item.ItemId);
 	if (Registered == Quickslot)
 	{
-		ShowStatus(FText::Format(PDInventoryUI::GetText(TEXT("Status.QuickslotAlreadyHere")), PDInventoryUI::GetQuickslotKeyText(Quickslot)));
+		ShowStatus(FText::Format(PDInventoryUI::GetText(TEXT("Status.QuickslotAlreadyHere")), PDInventoryUI::GetQuickslotKeyText(Quickslot, this)));
 		return;
 	}
 	FPDInventoryCommand Command = MakeCommand(EPDInventoryCommandType::RegisterQuickslot, Item, InventorySlot);
@@ -1196,6 +1210,67 @@ void UPDInventoryScreenWidget::ClearItemSelection()
 bool UPDInventoryScreenWidget::IsItemSelected(const FPDItemInstance& Item, const int32 SlotIndex) const
 {
 	return SelectedSlotIndex != INDEX_NONE && SlotIndex == SelectedSlotIndex && Item.InstanceId == SelectedItemId;
+}
+
+void UPDInventoryScreenWidget::RequestUse(const FPDItemInstance& Item, const int32 InventorySlot)
+{
+	if (!Inventory)
+	{
+		return;
+	}
+
+	const UPDItemDefinition* Definition = PDInventoryUI::FindDefinition(this, Item);
+	if (!Definition || !Definition->CanRegisterQuickslot() || !Cast<UPDTimedActionDefinition>(Definition->UseAction.Get()))
+	{
+		ShowStatus(PDInventoryUI::GetText(TEXT("Status.UseNotUsable")));
+		return;
+	}
+
+	if (Submit(MakeCommand(EPDInventoryCommandType::UseItem, Item, InventorySlot)))
+	{
+		UsingItemName = Definition->DisplayName;
+	}
+}
+
+void UPDInventoryScreenWidget::RefreshUseProgress()
+{
+	if (!Text_Status)
+	{
+		return;
+	}
+
+	const UPDAbilitySystemComponent* AbilitySystem = Cast<UPDAbilitySystemComponent>(
+		UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(GetOwningPlayerPawn()));
+	float Remaining = 0.0f;
+	float Duration = 0.0f;
+	const bool bActive = AbilitySystem && AbilitySystem->GetTimedActionProgress(Remaining, Duration) && Duration > 0.0f;
+	if (bActive && StatusRemaining <= 0.0f)
+	{
+		FNumberFormattingOptions Format;
+		Format.MinimumFractionalDigits = 1;
+		Format.MaximumFractionalDigits = 1;
+		const FText Action = UsingItemName.IsEmpty()
+			? PDInventoryUI::GetText(TEXT("TimedAction.Using"))
+			: FText::Format(PDInventoryUI::GetText(TEXT("TimedAction.UsingItem")), UsingItemName);
+		Text_Status->SetText(FText::Format(PDInventoryUI::GetText(TEXT("TimedAction.Progress")), Action, FText::AsNumber(Remaining, &Format)));
+		Text_Status->SetVisibility(ESlateVisibility::HitTestInvisible);
+		bShowingUseProgress = true;
+	}
+	else if (!bActive && bShowingUseProgress)
+	{
+		bShowingUseProgress = false;
+		UsingItemName = FText::GetEmpty();
+		if (StatusRemaining <= 0.0f)
+		{
+			Text_Status->SetVisibility(ESlateVisibility::Collapsed);
+		}
+	}
+}
+
+const FPDItemInstance* UPDInventoryScreenWidget::FindHoveredBagItem(int32& OutSlot) const
+{
+	OutSlot = BagGrid && Inventory ? BagGrid->GetSlotUnderCursor() : INDEX_NONE;
+	return OutSlot != INDEX_NONE ? Inventory->GetContainer().FindBySlot(OutSlot) : nullptr;
 }
 
 const FPDItemInstance* UPDInventoryScreenWidget::FindSelectedItem() const
