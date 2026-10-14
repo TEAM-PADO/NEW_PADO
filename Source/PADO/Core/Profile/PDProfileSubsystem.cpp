@@ -12,6 +12,16 @@ namespace PDProfileStorage
 	constexpr int32 UserIndex = 0;
 	constexpr int32 MaxSlotIdLength = 32;
 	constexpr int32 MaxPendingSaves = 64;
+	/** 최초 실패 뒤의 자동 재시도 간격입니다. 계속 실패하면 수동 재시도를 기다립니다. */
+	constexpr float SaveRetryDelays[] = {2.0f, 5.0f, 10.0f};
+}
+
+void UPDProfileSubsystem::Deinitialize()
+{
+	bDeinitializing = true;
+	bRetryFailedSaves = false;
+	CancelSaveRetry();
+	Super::Deinitialize();
 }
 
 bool UPDProfileSubsystem::MakeSlotName(const FString& OwnerId, const FString& SlotId, FString& OutSlotName)
@@ -187,13 +197,24 @@ bool UPDProfileSubsystem::CommitCheckpoint(const FPDProfileCheckpoint& Checkpoin
 	return true;
 }
 
-int64 UPDProfileSubsystem::RequestSave(FString& OutError)
+int64 UPDProfileSubsystem::RequestSave(FString& OutError, const bool bRetryOnFailure)
 {
 	OutError.Reset();
-	if (!bHasProfile || bLoading || NextRequestId == MAX_int64 || PendingSaves.Num() >= PDProfileStorage::MaxPendingSaves)
+	if (bDeinitializing || !bHasProfile || bLoading || NextRequestId == MAX_int64 || PendingSaves.Num() >= PDProfileStorage::MaxPendingSaves)
 	{
 		OutError = TEXT("프로필이 없거나 로드 중이거나 저장 요청 한도에 도달했습니다.");
 		return 0;
+	}
+	/** 수동 저장은 대기 예약을 대체하고 종료 저장의 재시도 예산을 새로 시작합니다. */
+	if (!bExecutingSaveRetry)
+	{
+		const bool bWasRetryPending = IsSaveRetryPending();
+		CancelSaveRetry();
+		if (bRetryOnFailure || bWasRetryPending)
+		{
+			bRetryFailedSaves = true;
+			SaveRetryAttempt = 0;
+		}
 	}
 	UPDProfileSaveGame* Save = NewObject<UPDProfileSaveGame>(this);
 	Save->OwnerId = SelectedOwnerId;
@@ -210,17 +231,30 @@ int64 UPDProfileSubsystem::RequestSave(FString& OutError)
 
 void UPDProfileSubsystem::BeginNextSave()
 {
-	if (PendingSaves.IsEmpty())
+	if (bDeinitializing || PendingSaves.IsEmpty())
 	{
 		return;
 	}
+#if !UE_BUILD_SHIPPING
+	if (DebugSaveFailuresRemaining > 0)
+	{
+		--DebugSaveFailuresRemaining;
+		/** 실제 비동기 완료처럼 다음 엔진 Tick에서 실패를 전달합니다. */
+		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateWeakLambda(this, [this](float)
+		{
+			HandleSaveComplete(SelectedSlotName, PDProfileStorage::UserIndex, false);
+			return false;
+		}));
+		return;
+	}
+#endif
 	UGameplayStatics::AsyncSaveGameToSlot(PendingSaves[0], SelectedSlotName, PDProfileStorage::UserIndex,
 		FAsyncSaveGameToSlotDelegate::CreateUObject(this, &ThisClass::HandleSaveComplete));
 }
 
 void UPDProfileSubsystem::HandleSaveComplete(const FString& SlotName, int32 UserIndex, bool bSuccess)
 {
-	if (PendingSaves.IsEmpty())
+	if (bDeinitializing || PendingSaves.IsEmpty())
 	{
 		return;
 	}
@@ -232,6 +266,12 @@ void UPDProfileSubsystem::HandleSaveComplete(const FString& SlotName, int32 User
 	if (bSuccess)
 	{
 		LastSavedRevision = Result.ProfileRevision;
+		SaveRetryAttempt = 0;
+		if (!IsDirty())
+		{
+			CancelSaveRetry();
+			bRetryFailedSaves = false;
+		}
 	}
 	else
 	{
@@ -257,6 +297,8 @@ void UPDProfileSubsystem::HandleSaveComplete(const FString& SlotName, int32 User
 		}
 		PendingSaves.Reset();
 		PendingRequestIds.Reset();
+		/** 완료 이벤트 구독자가 대기 상태를 즉시 읽을 수 있도록 통지 전에 예약합니다. */
+		ScheduleSaveRetry();
 		OnSaveComplete.Broadcast(Result);
 		for (const FPDProfileSaveResult& Cancellation : Cancelled)
 		{
@@ -265,8 +307,66 @@ void UPDProfileSubsystem::HandleSaveComplete(const FString& SlotName, int32 User
 	}
 	else
 	{
+		/** 이전 사본만 저장된 동안 최신 캐시가 바뀌었다면 남은 확정 상태도 다시 저장합니다. */
+		ScheduleSaveRetry();
 		OnSaveComplete.Broadcast(Result);
 	}
 	bDispatchingResults = false;
 	BeginNextSave();
+}
+
+void UPDProfileSubsystem::CancelSaveRetry()
+{
+	if (SaveRetryTicker.IsValid())
+	{
+		FTSTicker::RemoveTicker(SaveRetryTicker);
+		SaveRetryTicker.Reset();
+	}
+}
+
+void UPDProfileSubsystem::ScheduleSaveRetry()
+{
+	if (bDeinitializing || !bRetryFailedSaves || !IsDirty() || IsSaveRetryPending() || !PendingSaves.IsEmpty())
+	{
+		return;
+	}
+	if (SaveRetryAttempt >= UE_ARRAY_COUNT(PDProfileStorage::SaveRetryDelays))
+	{
+		bRetryFailedSaves = false;
+		UE_LOG(LogPDSession, Warning, TEXT("PD.Profile.AutoRetry: exhausted after %d retries. Latest cache remains dirty; manual save is available."), SaveRetryAttempt);
+		return;
+	}
+	const float Delay = PDProfileStorage::SaveRetryDelays[SaveRetryAttempt];
+	SaveRetryTicker = FTSTicker::GetCoreTicker().AddTicker(
+		FTickerDelegate::CreateUObject(this, &ThisClass::HandleSaveRetryTick), Delay);
+	UE_LOG(LogPDSession, Display, TEXT("PD.Profile.AutoRetry: scheduled Attempt=%d Delay=%.1f Revision=%lld"),
+		SaveRetryAttempt + 1, Delay, Profile.ProfileRevision);
+}
+
+bool UPDProfileSubsystem::HandleSaveRetryTick(float DeltaSeconds)
+{
+	/** 이번 일회성 예약을 해제한 뒤 새 실패가 별도의 예약을 만들 수 있게 합니다. */
+	SaveRetryTicker.Reset();
+	if (bDeinitializing || !bRetryFailedSaves || !IsDirty())
+	{
+		return false;
+	}
+	if (!PendingSaves.IsEmpty() || bDispatchingResults || bLoading)
+	{
+		/** 수동 요청이 먼저 시작됐으면 그 결과가 다음 재시도를 결정합니다. */
+		return false;
+	}
+	++SaveRetryAttempt;
+	bExecutingSaveRetry = true;
+	FString Error;
+	const int64 RequestId = RequestSave(Error);
+	bExecutingSaveRetry = false;
+	UE_LOG(LogPDSession, Display, TEXT("PD.Profile.AutoRetry: started Attempt=%d Request=%lld Revision=%lld Error=%s"),
+		SaveRetryAttempt, RequestId, Profile.ProfileRevision, *Error);
+	if (RequestId == 0)
+	{
+		/** 요청 ID 한도 등 파일 쓰기 이전 거절은 반복 예약하지 않습니다. */
+		bRetryFailedSaves = false;
+	}
+	return false;
 }

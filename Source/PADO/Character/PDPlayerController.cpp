@@ -443,7 +443,7 @@ void APDPlayerController::ClientReturnToPersonalBase_Implementation(const FPDPro
 	if (!FinalCheckpoint.ResultId.IsValid() || !Profile
 		|| !UPDSessionProfileSubsystem::IsWithinTransportLimits(FinalCheckpoint.Items)
 		|| !Profile->CommitCheckpoint(FinalCheckpoint, GetProfileInventory(), Error)
-		|| Profile->RequestSave(Error) == 0)
+		|| Profile->RequestSave(Error, true) == 0)
 	{
 		ClientStationRequestResult(TEXT("ExitSave"), false,
 			Error.IsEmpty() ? TEXT("최종 저장을 요청하지 못했습니다. 마지막 저장 완료 데이터만 복구할 수 있습니다.") : Error);
