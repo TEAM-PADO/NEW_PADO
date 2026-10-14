@@ -70,6 +70,8 @@ public:
     UFUNCTION(BlueprintPure, Category = "PD|Health")
     float GetMaxDownedHealth() const { return MaxDownedHealth; }
     UFUNCTION(BlueprintPure, Category = "PD|Health")
+    float GetDownedHealthDrainPerSecond() const { return DownedHealthDrainPerSecond; }
+    UFUNCTION(BlueprintPure, Category = "PD|Health")
     bool IsBeingRevived() const { return IsDowned() && LifeState.Reviver != nullptr; }
     UFUNCTION(BlueprintPure, Category = "PD|Health")
     bool IsReviving() const { return ReviveTarget != nullptr; }

@@ -27,6 +27,7 @@
 #include "UI/Inventory/PDInventoryUISettings.h"
 #include "UI/PDUILog.h"
 #include "UI/PDUISubsystem.h"
+#include "Settings/PDGameUserSettings.h"
 
 APDPlayerController::APDPlayerController(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
@@ -587,7 +588,22 @@ void APDPlayerController::HandleLook(const FInputActionValue& Value)
 {
 	if (ATPSCharacterBase* ControlledCharacter = GetTPSCharacter())
 	{
-		ControlledCharacter->Look(Value.Get<FVector2D>());
+		FVector2D LookInput = Value.Get<FVector2D>();
+		if (const UPDGameUserSettings* Settings = UPDGameUserSettings::Get())
+		{
+			float Sensitivity = Settings->GetMouseSensitivity();
+			const EPDAimState AimState = ControlledCharacter->GetAimState();
+			if (AimState == EPDAimState::Shouldered || AimState == EPDAimState::Aiming)
+			{
+				Sensitivity *= Settings->GetAimSensitivity();
+			}
+			LookInput *= Sensitivity;
+			if (Settings->IsMouseYInverted())
+			{
+				LookInput.Y = -LookInput.Y;
+			}
+		}
+		ControlledCharacter->Look(LookInput);
 	}
 }
 
