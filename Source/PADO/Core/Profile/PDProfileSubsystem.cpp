@@ -111,11 +111,15 @@ void UPDProfileSubsystem::HandleLoadComplete(const FString& SlotName, int32 User
 		Error = TEXT("저장 파일이 없거나 읽을 수 없는 형식입니다. 파일을 자동으로 덮어쓰지 않습니다.");
 	}
 	else if (Save->SaveVersion < UPDProfileSaveGame::MinimumSupportedSaveVersion
-		|| Save->SaveVersion > UPDProfileSaveGame::CurrentSaveVersion || Save->OwnerId != ExpectedOwnerId
-		|| !Save->Profile.ProfileId.IsValid() || Save->Profile.ProfileRevision <= 0
-		|| (Save->SaveVersion >= 2 && Save->Profile.ActiveRaidId.IsValid() && Save->Profile.ProfileRevision == MAX_int64)
-		|| (Save->Profile.bHasItemSnapshot && Save->Profile.Items.Version != FPDPersonalItemSnapshot::CurrentVersion))
-		|| (Save->Profile.bHasItemSnapshot && !FPDPersonalItemSnapshot::IsSupportedVersion(Save->Profile.Items.Version)))
+	|| Save->SaveVersion > UPDProfileSaveGame::CurrentSaveVersion
+	|| Save->OwnerId != ExpectedOwnerId
+	|| !Save->Profile.ProfileId.IsValid()
+	|| Save->Profile.ProfileRevision <= 0
+	|| (Save->SaveVersion >= 2
+		&& Save->Profile.ActiveRaidId.IsValid()
+		&& Save->Profile.ProfileRevision == MAX_int64)
+	|| (Save->Profile.bHasItemSnapshot
+		&& !FPDPersonalItemSnapshot::IsSupportedVersion(Save->Profile.Items.Version)))
 	{
 		Error = TEXT("저장 버전, 소유 계정 또는 프로필 정보가 올바르지 않습니다.");
 	}
