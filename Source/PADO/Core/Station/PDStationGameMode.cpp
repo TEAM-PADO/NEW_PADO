@@ -4,6 +4,7 @@
 #include "Core/GameFlow/PDGameFlowSubsystem.h"
 #include "Core/Station/PDStationGameState.h"
 #include "Character/PDPlayerController.h"
+#include "Character/PDPlayerState.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
 #include "GameFramework/GameSession.h"
@@ -13,6 +14,13 @@
 #include "Core/Profile/PDSessionProfileSubsystem.h"
 #include "Engine/GameInstance.h"
 #include "Kismet/GameplayStatics.h"
+
+namespace PDStationExitRules
+{
+	/** 기획의 종료 투표 제한 시간과 취소 후 재요청 대기 시간입니다. */
+	constexpr double VoteDurationSeconds = 30.0;
+	constexpr double RetryDelaySeconds = 10.0;
+}
 
 APDStationGameMode::APDStationGameMode()
 {
@@ -73,6 +81,7 @@ void APDStationGameMode::HandleStartingNewPlayer_Implementation(APlayerControlle
 void APDStationGameMode::Tick(const float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	AdvanceExitVote();
 	AdvanceStationExits();
 	APDStationGameState* State = GetGameState<APDStationGameState>();
 	if (State && State->Snapshot.Phase == EPDStationPhase::ReturningToStation
@@ -87,6 +96,7 @@ void APDStationGameMode::Tick(const float DeltaSeconds)
 
 void APDStationGameMode::MarkTravelToRaid()
 {
+	EndExitVote(EPDStationExitVoteState::Invalidated, false);
 	if (APDStationGameState* State = GetGameState<APDStationGameState>())
 	{
 		State->Snapshot.Phase = EPDStationPhase::TravellingToRaid;
@@ -209,6 +219,7 @@ void APDStationGameMode::RegisterStationParticipant(APlayerController* NewPlayer
 		return Entry.PlayerState == NewPlayer->PlayerState;
 	}))
 	{
+		EndExitVote(EPDStationExitVoteState::ParticipantJoined, true);
 		FPDStationParticipant& Participant = StationState->Snapshot.Participants.AddDefaulted_GetRef();
 		Participant.PlayerState = NewPlayer->PlayerState;
 		Participant.bHost = HostController.Get() == NewPlayer;
@@ -229,14 +240,6 @@ void APDStationGameMode::Logout(AController* Exiting)
 			}
 		}
 	}
-	if (const FExitProgress* Progress = Exits.Find(Cast<APlayerController>(Exiting)); Progress && !Progress->bReturnIssued)
-	{
-		if (const APDStationGameState* State = GetGameState<APDStationGameState>(); State && State->GetStationSnapshot().Phase == EPDStationPhase::Closing)
-		{
-			bClosingInterrupted = true;
-			UE_LOG(LogPDSession, Error, TEXT("Station closing interrupted by an unapproved disconnect. No save success is inferred."));
-		}
-	}
 	Exits.Remove(Cast<APlayerController>(Exiting));
 	APDStationGameState* StationState = GetGameState<APDStationGameState>();
 	if (StationState && Exiting)
@@ -247,6 +250,7 @@ void APDStationGameMode::Logout(AController* Exiting)
 		});
 		if (Exiting == HostController.Get())
 		{
+			EndExitVote(EPDStationExitVoteState::Invalidated, false);
 			HostController.Reset();
 			StationState->Snapshot.Phase = EPDStationPhase::Closing;
 			SetNewPlayerAdmissionOpen(false);
@@ -254,6 +258,8 @@ void APDStationGameMode::Logout(AController* Exiting)
 		StationState->PublishSnapshot();
 	}
 	Super::Logout(Exiting);
+	/** 개인 이탈·연결 종료 뒤에는 남은 명단으로 투표를 다시 판정합니다. */
+	AdvanceExitVote();
 }
 
 bool APDStationGameMode::TrySetPlayerReady(APlayerController* Requester, const bool bReady, FString& OutError)
@@ -333,10 +339,7 @@ bool APDStationGameMode::TryApproveRaidStart(APlayerController* Requester, FStri
 		return false;
 	}
 	StationState->Snapshot.Phase = EPDStationPhase::Starting;
-	for (FPDStationParticipant& Participant : StationState->Snapshot.Participants)
-	{
-		Participant.bExchangeComplete = false;
-	}
+	EndExitVote(EPDStationExitVoteState::Invalidated, false);
 	SetNewPlayerAdmissionOpen(false);
 	UE_LOG(LogPDSession, Display, TEXT("Station: raid start approved. Admission closed. Participants=%d"), ControllerCount);
 	OnRaidStartApproved.Broadcast();
@@ -348,28 +351,25 @@ bool APDStationGameMode::TryApproveRaidStart(APlayerController* Requester, FStri
 	return true;
 }
 
-bool APDStationGameMode::TryConfirmExchange(APlayerController* Requester, FString& OutError)
+bool APDStationGameMode::ValidateExitRequester(APlayerController* Requester, FString& OutError) const
 {
 	OutError.Reset();
-	APDStationGameState* State = GetGameState<APDStationGameState>();
-	const APDPlayerController* Controller = Cast<APDPlayerController>(Requester);
-	if (!HasAuthority() || !State || !IsValid(Controller) || Controller->GetWorld() != GetWorld()
-		|| !Controller->IsSessionProfileReady() || State->Snapshot.Phase != EPDStationPhase::StationOpen)
+	const APDStationGameState* State = GetGameState<APDStationGameState>();
+	if (!HasAuthority() || !State || !IsValid(Requester) || !Cast<APDPlayerController>(Requester)
+		|| Requester->GetWorld() != GetWorld() || State->Snapshot.Phase != EPDStationPhase::StationOpen)
 	{
-		OutError = TEXT("열린 정거장에서 프로필 초기화 후 교환 완료를 확인할 수 있습니다.");
+		OutError = TEXT("열린 정거장의 참가자만 종료를 요청할 수 있습니다.");
 		return false;
 	}
-	FPDStationParticipant* Participant = State->Snapshot.Participants.FindByPredicate([Requester](const FPDStationParticipant& Entry)
+	const FPDStationParticipant* Participant = State->Snapshot.Participants.FindByPredicate([Requester](const FPDStationParticipant& Entry)
 	{
-		return Entry.PlayerState == Requester->PlayerState;
+		return IsValid(Entry.PlayerState) && Entry.PlayerState == Requester->PlayerState;
 	});
 	if (!Participant || Participant->bLeaving)
 	{
 		OutError = TEXT("참가 상태가 없거나 나가기가 진행 중입니다.");
 		return false;
 	}
-	Participant->bExchangeComplete = true;
-	State->PublishSnapshot();
 	return true;
 }
 
@@ -377,43 +377,28 @@ bool APDStationGameMode::TryLeaveStation(APlayerController* Requester, FString& 
 {
 	OutError.Reset();
 	APDStationGameState* State = GetGameState<APDStationGameState>();
-	APDPlayerController* Controller = Cast<APDPlayerController>(Requester);
-	if (!HasAuthority() || !State || !IsValid(Controller) || Controller->GetWorld() != GetWorld())
+	if (!HasAuthority() || !State || !IsValid(Requester) || Requester->GetWorld() != GetWorld())
 	{
 		OutError = TEXT("정거장 참가자만 종료를 요청할 수 있습니다.");
 		return false;
 	}
 	if (Exits.Contains(Requester))
 	{
-		/** 중복 종료 요청으로 새 저장 결과를 만들지 않습니다. */
+		/** 같은 최종 스냅샷으로 복귀만 재시도하고 새 저장 결과를 중복 생성하지 않습니다. */
 		for (auto& Entry : Exits)
 		{
 			if (HostController.Get() == Requester || Entry.Key.Get() == Requester)
 			{
-				Entry.Value.bCreationFailed = false;
-				if (APDPlayerController* Target = Cast<APDPlayerController>(Entry.Key.Get()))
+				if (APDPlayerController* Target = Cast<APDPlayerController>(Entry.Key.Get()); Target && Entry.Value.bReturnIssued)
 				{
-					Target->RequestRetryProfileCheckpoint();
-					if (Entry.Value.bReturnIssued)
-					{
-						Target->ClientReturnToPersonalBase();
-					}
+					Target->ClientReturnToPersonalBase(Entry.Value.FinalCheckpoint);
 				}
 			}
 		}
 		return true;
 	}
-	if (State->Snapshot.Phase != EPDStationPhase::StationOpen || !Controller->IsSessionProfileReady())
+	if (!ValidateExitRequester(Requester, OutError))
 	{
-		OutError = TEXT("열린 정거장에서 프로필 초기화 후 나갈 수 있습니다.");
-		return false;
-	}
-	if (!State->Snapshot.Participants.ContainsByPredicate([Requester](const FPDStationParticipant& Entry)
-	{
-		return IsValid(Entry.PlayerState) && Entry.PlayerState == Requester->PlayerState;
-	}))
-	{
-		OutError = TEXT("정거장 명단에 등록된 참가자만 나갈 수 있습니다.");
 		return false;
 	}
 	UPDGameFlowSubsystem* Flow = GetGameInstance() ? GetGameInstance()->GetSubsystem<UPDGameFlowSubsystem>() : nullptr;
@@ -421,120 +406,212 @@ bool APDStationGameMode::TryLeaveStation(APlayerController* Requester, FString& 
 	{
 		return false;
 	}
-	const bool bHost = HostController.Get() == Requester;
-	if (bHost && !State->AreAllExchangesComplete())
+	if (HostController.Get() == Requester)
 	{
-		OutError = TEXT("전원 교환 완료 후 호스트가 종료할 수 있습니다.");
+		return BeginExitVote(OutError);
+	}
+	BeginStationExit(Requester, false);
+	/** 나가기 승인 직후부터 해당 플레이어를 투표 대상에서 제외합니다. */
+	AdvanceExitVote();
+	return true;
+}
+
+bool APDStationGameMode::BeginExitVote(FString& OutError)
+{
+	APDStationGameState* State = GetGameState<APDStationGameState>();
+	if (!State || State->Snapshot.ExitVoteState == EPDStationExitVoteState::Voting)
+	{
+		OutError = TEXT("종료 투표가 이미 진행 중입니다.");
 		return false;
 	}
-	TArray<APDPlayerController*> Targets;
-	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	const double Now = State->GetServerWorldTimeSeconds();
+	if (Now < State->Snapshot.NextExitVoteAllowedServerTime)
 	{
-		if (!bHost && It->Get() != Requester)
-		{
-			continue;
-		}
-		APDPlayerController* Target = Cast<APDPlayerController>(It->Get());
-		if (!Target || !Target->IsSessionProfileReady())
-		{
-			OutError = TEXT("참가자의 프로필 초기화가 진행 중입니다.");
-			return false;
-		}
-		if (bHost || Target == Requester)
-		{
-			Targets.Add(Target);
-		}
-	}
-	if (Targets.IsEmpty() || (bHost && Targets.Num() != State->Snapshot.Participants.Num()))
-	{
-		OutError = TEXT("참가자 명단이 아직 동기화되지 않았습니다.");
+		OutError = TEXT("투표 취소 후 10초가 지나야 다시 요청할 수 있습니다.");
 		return false;
 	}
-	/** 저장 시작 전에 상태를 공개합니다. 실제 변경 거절은 플레이어 담당의 후속 연결이 필요합니다. */
-	for (APDPlayerController* Target : Targets)
+	State->Snapshot.ExitVoteId = FGuid::NewGuid();
+	State->Snapshot.ExitVoteState = EPDStationExitVoteState::Voting;
+	State->Snapshot.ExitVoteEndServerTime = Now + PDStationExitRules::VoteDurationSeconds;
+	for (FPDStationParticipant& Participant : State->Snapshot.Participants)
 	{
-		Exits.Add(Target);
-		for (FPDStationParticipant& Participant : State->Snapshot.Participants)
-		{
-			if (Participant.PlayerState == Target->PlayerState)
-			{
-				Participant.bLeaving = true;
-				Participant.bReady = false;
-			}
-		}
-		/** 이전 확정 저장이 미완료이면 같은 결과의 재시도를 요청합니다. */
-		Target->RequestRetryProfileCheckpoint();
+		Participant.ExitVoteResponse = Participant.bHost
+			? EPDStationExitVoteResponse::Agree : EPDStationExitVoteResponse::Pending;
 	}
-	if (bHost)
+	State->PublishSnapshot();
+	UE_LOG(LogPDSession, Display, TEXT("Station exit vote started: Id=%s End=%.3f"),
+		*State->Snapshot.ExitVoteId.ToString(), State->Snapshot.ExitVoteEndServerTime);
+	AdvanceExitVote();
+	return true;
+}
+
+bool APDStationGameMode::TryRespondExitVote(APlayerController* Requester, const FGuid VoteId,
+	const bool bAgree, FString& OutError)
+{
+	if (!ValidateExitRequester(Requester, OutError))
+	{
+		return false;
+	}
+	AdvanceExitVote();
+	APDStationGameState* State = GetGameState<APDStationGameState>();
+	if (State->Snapshot.ExitVoteState != EPDStationExitVoteState::Voting
+		|| !VoteId.IsValid() || State->Snapshot.ExitVoteId != VoteId)
+	{
+		OutError = TEXT("현재 진행 중인 투표에 대한 응답만 허용됩니다.");
+		return false;
+	}
+	FPDStationParticipant* Participant = State->Snapshot.Participants.FindByPredicate([Requester](const FPDStationParticipant& Entry)
+	{
+		return Entry.PlayerState == Requester->PlayerState;
+	});
+	const EPDStationExitVoteResponse Response = bAgree ? EPDStationExitVoteResponse::Agree : EPDStationExitVoteResponse::Disagree;
+	if (Participant->ExitVoteResponse == Response)
+	{
+		return true;
+	}
+	Participant->ExitVoteResponse = Response;
+	if (!bAgree)
+	{
+		EndExitVote(EPDStationExitVoteState::Rejected, true);
+	}
+	else
+	{
+		State->PublishSnapshot();
+		AdvanceExitVote();
+	}
+	return true;
+}
+
+bool APDStationGameMode::TryCancelExitVote(APlayerController* Requester, const FGuid VoteId, FString& OutError)
+{
+	if (!ValidateExitRequester(Requester, OutError))
+	{
+		return false;
+	}
+	AdvanceExitVote();
+	APDStationGameState* State = GetGameState<APDStationGameState>();
+	if (HostController.Get() != Requester || !VoteId.IsValid() || State->Snapshot.ExitVoteId != VoteId
+		|| State->Snapshot.ExitVoteState != EPDStationExitVoteState::Voting)
+	{
+		OutError = TEXT("호스트만 현재 진행 중인 종료 투표를 취소할 수 있습니다.");
+		return false;
+	}
+	EndExitVote(EPDStationExitVoteState::Cancelled, true);
+	return true;
+}
+
+void APDStationGameMode::EndExitVote(const EPDStationExitVoteState Reason, const bool bApplyCooldown)
+{
+	APDStationGameState* State = GetGameState<APDStationGameState>();
+	if (!State || State->Snapshot.ExitVoteState != EPDStationExitVoteState::Voting)
+	{
+		return;
+	}
+	State->Snapshot.ExitVoteState = Reason;
+	State->Snapshot.ExitVoteEndServerTime = 0.0;
+	State->Snapshot.NextExitVoteAllowedServerTime = bApplyCooldown
+		? State->GetServerWorldTimeSeconds() + PDStationExitRules::RetryDelaySeconds : 0.0;
+	State->PublishSnapshot();
+	UE_LOG(LogPDSession, Display, TEXT("Station exit vote ended: Id=%s State=%s"),
+		*State->Snapshot.ExitVoteId.ToString(), *StaticEnum<EPDStationExitVoteState>()->GetNameStringByValue(static_cast<int64>(Reason)));
+}
+
+void APDStationGameMode::AdvanceExitVote()
+{
+	APDStationGameState* State = GetGameState<APDStationGameState>();
+	if (!State || State->Snapshot.ExitVoteState != EPDStationExitVoteState::Voting)
+	{
+		return;
+	}
+	if (State->Snapshot.Phase != EPDStationPhase::StationOpen || !HostController.IsValid())
+	{
+		EndExitVote(EPDStationExitVoteState::Invalidated, false);
+		return;
+	}
+	/** 만료 시각 이후의 늦은 응답·이탈로 이미 만료된 투표를 승인하지 않습니다. */
+	if (State->GetServerWorldTimeSeconds() >= State->Snapshot.ExitVoteEndServerTime)
+	{
+		EndExitVote(EPDStationExitVoteState::TimedOut, true);
+		return;
+	}
+	if (State->AreAllExitVotesAgreed())
+	{
+		EndExitVote(EPDStationExitVoteState::Approved, false);
+		BeginStationExit(HostController.Get(), true);
+	}
+}
+
+void APDStationGameMode::BeginStationExit(APlayerController* Requester, const bool bWholeParty)
+{
+	APDStationGameState* State = GetGameState<APDStationGameState>();
+	UPDSessionProfileSubsystem* Profiles = GetGameInstance() ? GetGameInstance()->GetSubsystem<UPDSessionProfileSubsystem>() : nullptr;
+	if (!State)
+	{
+		return;
+	}
+	/** 저장 스냅샷 생성 전에 변경 차단 상태를 공개합니다. 투표 중에는 평소 정거장 행동을 유지합니다. */
+	if (bWholeParty)
 	{
 		State->Snapshot.Phase = EPDStationPhase::Closing;
 		SetNewPlayerAdmissionOpen(false);
 	}
+	for (FPDStationParticipant& Participant : State->Snapshot.Participants)
+	{
+		if (bWholeParty || Participant.PlayerState == Requester->PlayerState)
+		{
+			Participant.bLeaving = true;
+			Participant.bReady = false;
+		}
+	}
 	State->PublishSnapshot();
-	UE_LOG(LogPDSession, Display, TEXT("Station exit approved: Host=%d Targets=%d. Waiting for final saves."), bHost, Targets.Num());
-	return true;
+	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	{
+		if (!bWholeParty && It->Get() != Requester)
+		{
+			continue;
+		}
+		APDPlayerController* Target = Cast<APDPlayerController>(It->Get());
+		if (!Target || Exits.Contains(Target))
+		{
+			continue;
+		}
+		FExitProgress& Progress = Exits.Add(Target);
+		const APDPlayerState* Player = Target->GetPlayerState<APDPlayerState>();
+		FString Error;
+		if (!Profiles || !Player || !Profiles->CreateExitCheckpoint(Target->GetSessionProfileParticipantId(),
+			Player->GetInventoryComponent(), Progress.FinalCheckpoint, Error))
+		{
+			UE_LOG(LogPDSession, Warning, TEXT("Station final checkpoint unavailable; exit continues: Player=%s Error=%s"), *Target->GetName(), *Error);
+		}
+	}
+	UE_LOG(LogPDSession, Display, TEXT("Station exit approved: WholeParty=%d. Save completion does not block return."), bWholeParty);
 }
 
 void APDStationGameMode::AdvanceStationExits()
 {
-	if (Exits.IsEmpty() || !GetGameInstance() || bClosingInterrupted)
+	if (Exits.IsEmpty())
 	{
 		return;
 	}
-	UPDSessionProfileSubsystem* Profiles = GetGameInstance()->GetSubsystem<UPDSessionProfileSubsystem>();
-	APDStationGameState* State = GetGameState<APDStationGameState>();
-	if (!Profiles || !State)
+	const APDStationGameState* State = GetGameState<APDStationGameState>();
+	if (!State)
 	{
 		return;
 	}
-	bool bAllSaved = true;
-	TArray<APDPlayerController*> SavedTargets;
+	const bool bClosing = State->GetStationSnapshot().Phase == EPDStationPhase::Closing;
 	for (auto& Entry : Exits)
 	{
 		APDPlayerController* Controller = Cast<APDPlayerController>(Entry.Key.Get());
-		if (!Controller)
-		{
-			/** 저장 미확인 연결 종료를 성공으로 간주하지 않습니다. */
-			bAllSaved = false;
-			continue;
-		}
-		const FPDSessionPlayerProfile* Profile = Profiles->FindProfile(Controller->GetSessionProfileParticipantId());
-		if (Profile && !Entry.Value.FinalResultId.IsValid() && !Entry.Value.bCreationFailed && !Profile->HasUnfinishedCheckpoint())
-		{
-			FString Error;
-			if (!Controller->TrySaveProfileCheckpoint(Error))
-			{
-				Entry.Value.bCreationFailed = true;
-				UE_LOG(LogPDSession, Warning, TEXT("Station exit checkpoint rejected: %s"), *Error);
-			}
-			else
-			{
-				Profile = Profiles->FindProfile(Controller->GetSessionProfileParticipantId());
-				Entry.Value.FinalResultId = Profile ? Profile->Checkpoint.ResultId : FGuid();
-			}
-		}
-		const bool bSaved = Profile && Entry.Value.FinalResultId.IsValid()
-			&& Profile->Checkpoint.ResultId == Entry.Value.FinalResultId && Profile->bCheckpointSaved;
-		bAllSaved &= bSaved;
-		if (bSaved && !Entry.Value.bReturnIssued)
-		{
-			SavedTargets.Add(Controller);
-		}
-	}
-	const bool bClosing = State->Snapshot.Phase == EPDStationPhase::Closing;
-	if (bClosing && !bAllSaved)
-	{
-		return;
-	}
-	for (APDPlayerController* Controller : SavedTargets)
-	{
-		/** 호스트가 먼저 맵을 닫으면 원격 복귀 RPC가 유실될 수 있으므로 실제 이탈까지 유지합니다. */
-		if (bClosing && Controller == HostController.Get() && State->Snapshot.Participants.Num() > 1)
+		if (!Controller || Entry.Value.bReturnIssued)
 		{
 			continue;
 		}
-		Exits.FindChecked(Controller).bReturnIssued = true;
-		UE_LOG(LogPDSession, Display, TEXT("Station exit: final save confirmed. Returning %s."), *Controller->GetName());
-		Controller->ClientReturnToPersonalBase();
+		/** 원격 복귀 RPC가 유실되지 않게 호스트는 원격 참가자의 실제 이탈까지 서버를 유지합니다. */
+		if (bClosing && Controller == HostController.Get() && State->GetStationSnapshot().Participants.Num() > 1)
+		{
+			continue;
+		}
+		Entry.Value.bReturnIssued = true;
+		Controller->ClientReturnToPersonalBase(Entry.Value.FinalCheckpoint);
 	}
 }

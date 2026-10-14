@@ -115,6 +115,22 @@ bool FPDProfileCheckpointAckTest::RunTest(const FString& Parameters)
 	FPDProfileCheckpoint Next;
 	TestFalse(TEXT("미완료 결과가 있으면 새 결과 거절"), Context.Server->CreateCheckpoint(TEXT("OwnerA"), Context.Inventory, Next, Error));
 	TestFalse(TEXT("미완료 저장 중 여행 캐시 갱신 거절"), Context.Server->CaptureRuntime(TEXT("OwnerA"), Context.Inventory, Error));
+	TestEqual(TEXT("귀환 직전 최신 물품 변경"), Context.Inventory->ServerCreateItem(PDProfileSyncTests::TAG_ProfileMaterial, 2), EPDItemContainerResult::Success);
+	TestTrue(TEXT("레이드 귀환은 미완료 저장 중에도 최신 런타임 보관"),
+		Context.Server->CaptureRuntimeForRaidReturn(TEXT("OwnerA"), Context.Inventory, Error));
+	const FPDSessionPlayerProfile* Returning = Context.Server->FindProfile(TEXT("OwnerA"));
+	TestTrue(TEXT("귀환 캐시 보관으로 저장 성공을 조작하지 않음"), Returning->HasUnfinishedCheckpoint());
+	TestEqual(TEXT("기존 결과 ID 유지"), Returning->Checkpoint.ResultId, Checkpoint.ResultId);
+	TestTrue(TEXT("기존 파일 저장 사본은 변경하지 않음"), Returning->Checkpoint.Items.Inventory.IsEmpty());
+	APDPlayerState* ReturnedState = PDCharacterTestUtils::SpawnPlayerState(Context.World);
+	UPDInventoryComponent* ReturnedInventory = ReturnedState ? ReturnedState->GetInventoryComponent() : nullptr;
+	if (TestNotNull(TEXT("귀환 후 새 인벤토리"), ReturnedInventory))
+	{
+		ReturnedInventory->SetCatalogOverride(Context.Catalog);
+		TestTrue(TEXT("미완료 저장 상태에서 귀환 런타임 복원"), Context.Server->RestoreRuntime(TEXT("OwnerA"), ReturnedInventory, Error));
+		TestEqual(TEXT("최신 물품 상태로 복원"), ReturnedInventory->CountByItemId(PDProfileSyncTests::TAG_ProfileMaterial), 2);
+	}
+	TestFalse(TEXT("귀환 허용이 출격 저장 게이트를 해제하지 않음"), Context.Server->CaptureRuntime(TEXT("OwnerA"), Context.Inventory, Error));
 	TestTrue(TEXT("재시도 성공 응답"), Context.Server->AcknowledgeCheckpoint(TEXT("OwnerA"), Checkpoint.ResultId, true, 5, TEXT("")));
 	TestTrue(TEXT("중복 성공 응답 허용"), Context.Server->AcknowledgeCheckpoint(TEXT("OwnerA"), Checkpoint.ResultId, true, 5, TEXT("")));
 	TestFalse(TEXT("늦은 실패가 성공을 취소하지 않음"), Context.Server->AcknowledgeCheckpoint(TEXT("OwnerA"), Checkpoint.ResultId, false, 0, TEXT("")));
@@ -156,6 +172,31 @@ bool FPDLocalCheckpointIdempotencyTest::RunTest(const FString& Parameters)
 	Context.Local->ReleaseSessionBinding();
 	Checkpoint.ProfileId = Context.Local->GetProfile().ProfileId;
 	TestFalse(TEXT("파기된 세션 결과 거절"), Context.Local->CommitCheckpoint(Checkpoint, Context.Inventory, Error));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDExitCheckpointSupersessionTest, "PADO.Core.ProfileSync.ExitCheckpointSupersession",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+/** 정거장 종료는 미완료 결과가 있어도 최신 서버 상태를 확정하며 늦은 저장 응답으로 덮어쓰지 않습니다. */
+bool FPDExitCheckpointSupersessionTest::RunTest(const FString& Parameters)
+{
+	PDProfileSyncTests::FContext Context;
+	FString Error;
+	FPDProfileData Profile;
+	Profile.ProfileId = FGuid::NewGuid();
+	Profile.ProfileRevision = 1;
+	TestTrue(TEXT("서버 프로필 등록"), Context.Server->RegisterProfile(TEXT("OwnerA"), Profile, Context.Inventory, Error));
+	FPDProfileCheckpoint Earlier;
+	TestTrue(TEXT("이전 결과 생성"), Context.Server->CreateCheckpoint(TEXT("OwnerA"), Context.Inventory, Earlier, Error));
+	TestEqual(TEXT("이전 저장 이후 아이템 변경"), Context.Inventory->ServerCreateItem(PDProfileSyncTests::TAG_ProfileMaterial, 2), EPDItemContainerResult::Success);
+	FPDProfileCheckpoint Final;
+	TestTrue(TEXT("미완료 저장 중 최종 종료 결과 생성"), Context.Server->CreateExitCheckpoint(TEXT("OwnerA"), Context.Inventory, Final, Error));
+	TestEqual(TEXT("최종 결과 순서 증가"), Final.Sequence, Earlier.Sequence + 1);
+	TestFalse(TEXT("이전 성공 응답이 최종 결과를 완료시키지 않음"), Context.Server->AcknowledgeCheckpoint(TEXT("OwnerA"), Earlier.ResultId, true, 2, TEXT("")));
+	TestFalse(TEXT("최종 저장은 성공으로 미리 표시하지 않음"), Context.Server->FindProfile(TEXT("OwnerA"))->bCheckpointSaved);
+	TestEqual(TEXT("최종 결과에 최신 물품 포함"), Final.Items.Inventory.Num(), 1);
+	TestFalse(TEXT("종료 결과도 없는 참가자에게 생성 불가"), Context.Server->CreateExitCheckpoint(TEXT("Other"), Context.Inventory, Final, Error));
 	return true;
 }
 

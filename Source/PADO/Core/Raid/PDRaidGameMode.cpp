@@ -2,15 +2,56 @@
 
 #include "PADO.h"
 #include "Core/GameFlow/PDGameFlowSubsystem.h"
+#include "Core/Raid/PDRaidExtractionPoint.h"
 #include "Core/Raid/PDRaidGameState.h"
+#include "Core/Profile/PDProfileSubsystem.h"
+#include "Core/Profile/PDSessionProfileSubsystem.h"
+#include "Character/PDCharacterBase.h"
+#include "Character/PDHealthComponent.h"
 #include "Character/PDPlayerController.h"
+#include "Character/PDPlayerState.h"
 #include "Engine/GameInstance.h"
+#include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerState.h"
+#include "Inventory/PDInventoryComponent.h"
+#include "Item/Component/PDHeldItemComponent.h"
+
+namespace PDRaidReturnRules
+{
+	/** 맵 설정·일시적 이동 실패를 매 프레임 다시 요청하지 않도록 제한합니다. */
+	constexpr double ReturnRetryDelaySeconds = 2.0;
+}
 
 APDRaidGameMode::APDRaidGameMode()
 {
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.bStartWithTickEnabled = true;
 	bUseSeamlessTravel = true;
 	GameStateClass = APDRaidGameState::StaticClass();
+}
+
+void APDRaidGameMode::BeginPlay()
+{
+	Super::BeginPlay();
+	BindExtractionPoints();
+}
+
+void APDRaidGameMode::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	PendingExtractionCompletions.Reset();
+	UnbindExtractionPoints();
+	Super::EndPlay(EndPlayReason);
+}
+
+void APDRaidGameMode::Tick(const float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	AdvanceRaidExits();
+	if (IsMatchInProgress() && !bHostClosing)
+	{
+		EvaluateRaidParticipants();
+	}
 }
 
 void APDRaidGameMode::PreLogin(const FString& Options, const FString& Address, const FUniqueNetIdRepl& UniqueId, FString& ErrorMessage)
@@ -39,6 +80,11 @@ void APDRaidGameMode::HandleSeamlessTravelPlayer(AController*& Controller)
 
 bool APDRaidGameMode::ReadyToStartMatch_Implementation()
 {
+	if (bHostClosing || !ExitCheckpoints.IsEmpty() || GetMatchState() != MatchState::WaitingToStart
+		|| !bSeamlessPlayersInitialized || NumTravellingPlayers != 0 || NumPlayers <= 0)
+	{
+		return false;
+	}
 	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
 	{
 		const APDPlayerController* PlayerController = It->IsValid() ? Cast<APDPlayerController>(It->Get()) : nullptr;
@@ -47,26 +93,101 @@ bool APDRaidGameMode::ReadyToStartMatch_Implementation()
 			return false;
 		}
 	}
-	/** 실제 도착한 클라이언트만 엔진이 NumPlayers로 옮겨 집계합니다. */
-	return GetMatchState() == MatchState::WaitingToStart && bSeamlessPlayersInitialized
-		&& NumTravellingPlayers == 0 && NumPlayers > 0;
+	/** 로딩 완료와 실제 파일 저장 완료를 분리합니다. 나가기·종료의 저장 대기 조건으로 사용하지 않습니다. */
+	return EnsureRaidStartSaved();
+}
+
+bool APDRaidGameMode::EnsureRaidStartSaved()
+{
+	UPDSessionProfileSubsystem* Profiles = GetGameInstance() ? GetGameInstance()->GetSubsystem<UPDSessionProfileSubsystem>() : nullptr;
+	APDRaidGameState* State = GetGameState<APDRaidGameState>();
+	if (!Profiles || !State)
+	{
+		return false;
+	}
+	if (!bRaidStartSaveRequested)
+	{
+		bRaidStartSaveRequested = true;
+		RaidId = FGuid::NewGuid();
+		InitializeRaidParticipants();
+		State->SetRaidStartPending(RaidId, true);
+		for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+		{
+			APDPlayerController* Controller = Cast<APDPlayerController>(It->Get());
+			FString Error;
+			if (!Controller || !Controller->TrySaveRaidStartCheckpoint(RaidId, Error))
+			{
+				UE_LOG(LogPDSession, Error, TEXT("Raid start record request failed: Player=%s Error=%s"), *GetNameSafe(Controller), *Error);
+			}
+		}
+		UE_LOG(LogPDSession, Display, TEXT("Raid start records requested: Raid=%s. Waiting for each file save ACK."), *RaidId.ToString());
+	}
+	bool bAllSaved = true;
+	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	{
+		APDPlayerController* Controller = Cast<APDPlayerController>(It->Get());
+		const APDPlayerState* Player = Controller ? Controller->GetPlayerState<APDPlayerState>() : nullptr;
+		const UPDInventoryComponent* Inventory = Player ? Player->GetInventoryComponent() : nullptr;
+		const FString ParticipantId = Controller ? Controller->GetSessionProfileParticipantId() : FString();
+		if (!Profiles->IsRaidStartSaved(ParticipantId, Inventory, RaidId))
+		{
+			bAllSaved = false;
+			const FPDSessionPlayerProfile* Profile = Profiles->FindProfile(ParticipantId);
+			/** 저장 완료 후 물품 버전이 달라졌으면 실제 출격 상태를 새 사본으로 기록합니다. 미완료 결과는 자동 중복 요청하지 않습니다. */
+			if (Controller && Inventory && Profile && Profile->ActiveRaidId == RaidId
+				&& Profile->bCheckpointSaved && Profile->CheckpointInventoryRevision != Inventory->GetRevision())
+			{
+				FString Error;
+				if (!Controller->TrySaveRaidStartCheckpoint(RaidId, Error))
+				{
+					UE_LOG(LogPDSession, Warning, TEXT("Raid start state changed; refresh failed: %s"), *Error);
+				}
+			}
+		}
+	}
+	return bAllSaved;
+}
+
+void APDRaidGameMode::StartMatch()
+{
+	if (!IsMatchInProgress() && ReadyToStartMatch_Implementation())
+	{
+		Super::StartMatch();
+	}
 }
 
 void APDRaidGameMode::HandleMatchHasStarted()
 {
 	Super::HandleMatchHasStarted();
+	if (APDRaidGameState* State = GetGameState<APDRaidGameState>())
+	{
+		State->SetRaidStartPending(RaidId, false);
+	}
+	/** BeginPlay 이후 생성된 탈출구도 한 번 더 검색하며 AddUnique로 중복 연결을 막습니다. */
+	BindExtractionPoints();
+	/** 이동 실패 복구로 매치가 재개돼도 이미 확정한 개인 결과와 손실 처리를 초기화하지 않습니다. */
+	if (!bRaidResultFinalized)
+	{
+		InitializeRaidParticipants();
+	}
 	UE_LOG(LogPDSession, Display, TEXT("Raid: all remaining players loaded. Match started. Players=%d"), NumPlayers);
 }
 
 bool APDRaidGameMode::TryReturnPartyToStation(FString& OutError)
 {
 	OutError.Reset();
-	if (!HasAuthority() || !IsMatchInProgress() || bReturnRequested)
+	if (!HasAuthority() || !IsMatchInProgress() || bReturnRequested || bHostClosing || !ExitCheckpoints.IsEmpty())
 	{
 		OutError = TEXT("Party return requires an active raid and no pending return.");
 		return false;
 	}
-	UPDGameFlowSubsystem* Flow = GetGameInstance()->GetSubsystem<UPDGameFlowSubsystem>();
+	const APDRaidGameState* State = GetGameState<APDRaidGameState>();
+	if (!State || HasUnresolvedParticipant(State->GetRaidParticipants()))
+	{
+		OutError = TEXT("미탈출 참가자의 결과를 확정한 뒤 정거장으로 귀환할 수 있습니다.");
+		return false;
+	}
+	UPDGameFlowSubsystem* Flow = GetGameInstance() ? GetGameInstance()->GetSubsystem<UPDGameFlowSubsystem>() : nullptr;
 	if (!Flow)
 	{
 		OutError = TEXT("GameFlow is unavailable.");
@@ -78,12 +199,708 @@ bool APDRaidGameMode::TryReturnPartyToStation(FString& OutError)
 		bReturnRequested = false;
 		return false;
 	}
-	UE_LOG(LogPDSession, Display, TEXT("Raid: temporary party return approved; settlement and saving are not connected."));
+	ClearRaidSpectatorFlags();
+	UE_LOG(LogPDSession, Display, TEXT("Raid: party return approved. File save completion is not required."));
 	return true;
 }
 
 void APDRaidGameMode::RestoreAfterTravelFailure()
 {
 	bReturnRequested = false;
+	const APDRaidGameState* State = GetGameState<APDRaidGameState>();
+	NextReturnRetryServerTime = (State ? State->GetServerWorldTimeSeconds() : 0.0) + PDRaidReturnRules::ReturnRetryDelaySeconds;
 	SetMatchState(MatchState::InProgress);
+}
+
+bool APDRaidGameMode::NotifyExtractionEntered(APlayerState* PlayerState, const FName ExtractionId,
+	const float DurationSeconds, const double EndServerTime)
+{
+	APDRaidGameState* State = GetGameState<APDRaidGameState>();
+	if (!HasAuthority() || !IsMatchInProgress() || bHostClosing || !State || !IsValid(PlayerState)
+		|| PlayerState->GetWorld() != GetWorld() || ExtractionId.IsNone() || IsParticipantDead(PlayerState)
+		|| !FMath::IsFinite(DurationSeconds) || DurationSeconds <= 0.0f
+		|| !FMath::IsFinite(EndServerTime) || EndServerTime <= 0.0)
+	{
+		return false;
+	}
+
+	if (const FPDRaidParticipant* Participant = State->FindRaidParticipant(PlayerState);
+		Participant && Participant->State == EPDRaidParticipantState::Extracting)
+	{
+		/** 중복 BeginOverlap은 같은 탈출구에 한해서만 멱등 성공으로 처리합니다. */
+		return Participant->ExtractionId == ExtractionId;
+	}
+
+	const bool bStarted = State->BeginExtraction(PlayerState, ExtractionId, DurationSeconds, EndServerTime);
+	if (bStarted)
+	{
+		UE_LOG(LogPDSession, Display, TEXT("Raid extraction started: Player=%s Exit=%s Duration=%.2f End=%.3f"),
+			*GetNameSafe(PlayerState), *ExtractionId.ToString(), DurationSeconds, EndServerTime);
+	}
+	return bStarted;
+}
+
+bool APDRaidGameMode::NotifyExtractionExited(APlayerState* PlayerState, const FName ExtractionId)
+{
+	APDRaidGameState* State = GetGameState<APDRaidGameState>();
+	if (!HasAuthority() || !IsMatchInProgress() || !State || !IsValid(PlayerState)
+		|| PlayerState->GetWorld() != GetWorld())
+	{
+		return false;
+	}
+
+	const bool bCancelled = State->CancelExtraction(PlayerState, ExtractionId);
+	if (bCancelled)
+	{
+		UE_LOG(LogPDSession, Display, TEXT("Raid extraction cancelled: Player=%s Exit=%s"),
+			*GetNameSafe(PlayerState), *ExtractionId.ToString());
+	}
+	return bCancelled;
+}
+
+bool APDRaidGameMode::NotifyExtractionStayCompleted(APlayerState* PlayerState, const FName ExtractionId)
+{
+	const APDRaidGameState* State = GetGameState<APDRaidGameState>();
+	const FPDRaidParticipant* Participant = State ? State->FindRaidParticipant(PlayerState) : nullptr;
+	if (!HasAuthority() || !IsMatchInProgress() || bHostClosing || !IsValid(PlayerState)
+		|| PlayerState->GetWorld() != GetWorld() || !Participant
+		|| Participant->State != EPDRaidParticipantState::Extracting
+		|| Participant->ExtractionId != ExtractionId)
+	{
+		return false;
+	}
+
+	if (const FName* PendingExit = PendingExtractionCompletions.Find(PlayerState))
+	{
+		return *PendingExit == ExtractionId;
+	}
+	PendingExtractionCompletions.Add(PlayerState, ExtractionId);
+	return true;
+}
+
+void APDRaidGameMode::BindExtractionPoints()
+{
+	if (!HasAuthority() || !GetWorld())
+	{
+		return;
+	}
+
+	for (TActorIterator<APDRaidExtractionPoint> It(GetWorld()); It; ++It)
+	{
+		APDRaidExtractionPoint* ExtractionPoint = *It;
+		if (!IsValid(ExtractionPoint) || BoundExtractionPoints.Contains(ExtractionPoint))
+		{
+			continue;
+		}
+		ExtractionPoint->OnExtractionStartRequested.AddUniqueDynamic(
+			this, &APDRaidGameMode::HandleExtractionStartRequested);
+		ExtractionPoint->OnExtractionCancelRequested.AddUniqueDynamic(
+			this, &APDRaidGameMode::HandleExtractionCancelRequested);
+		ExtractionPoint->OnExtractionStayCompleted.AddUniqueDynamic(
+			this, &APDRaidGameMode::HandleExtractionStayCompleted);
+		BoundExtractionPoints.Add(ExtractionPoint);
+	}
+}
+
+void APDRaidGameMode::UnbindExtractionPoints()
+{
+	for (const TWeakObjectPtr<APDRaidExtractionPoint>& PointPtr : BoundExtractionPoints)
+	{
+		if (APDRaidExtractionPoint* ExtractionPoint = PointPtr.Get())
+		{
+			ExtractionPoint->OnExtractionStartRequested.RemoveDynamic(
+				this, &APDRaidGameMode::HandleExtractionStartRequested);
+			ExtractionPoint->OnExtractionCancelRequested.RemoveDynamic(
+				this, &APDRaidGameMode::HandleExtractionCancelRequested);
+			ExtractionPoint->OnExtractionStayCompleted.RemoveDynamic(
+				this, &APDRaidGameMode::HandleExtractionStayCompleted);
+		}
+	}
+	BoundExtractionPoints.Reset();
+}
+
+void APDRaidGameMode::HandleExtractionStartRequested(APlayerController* PlayerController, APawn* Pawn,
+	const FName ExtractionId, const float DurationSeconds, const double EndServerTime)
+{
+	APlayerState* PlayerState = ResolveExtractionPlayerState(PlayerController, Pawn);
+	if (!PlayerState || !NotifyExtractionEntered(PlayerState, ExtractionId, DurationSeconds, EndServerTime))
+	{
+		UE_LOG(LogPDSession, Verbose,
+			TEXT("Raid extraction start rejected: Controller=%s Pawn=%s Exit=%s"),
+			*GetNameSafe(PlayerController), *GetNameSafe(Pawn), *ExtractionId.ToString());
+	}
+}
+
+void APDRaidGameMode::HandleExtractionCancelRequested(APlayerController* PlayerController, APawn* Pawn,
+	const FName ExtractionId)
+{
+	/** Pawn 파괴·빙의 해제 중 한쪽만 남아도 확인 가능한 PlayerState로 대기를 정리합니다. */
+	APlayerState* PlayerState = IsValid(PlayerController) ? PlayerController->PlayerState : nullptr;
+	if (!IsValid(PlayerState) && IsValid(Pawn))
+	{
+		PlayerState = Pawn->GetPlayerState();
+	}
+	if (IsValid(PlayerState))
+	{
+		PendingExtractionCompletions.Remove(PlayerState);
+		NotifyExtractionExited(PlayerState, ExtractionId);
+	}
+}
+
+void APDRaidGameMode::HandleExtractionStayCompleted(APlayerController* PlayerController, APawn* Pawn,
+	const FName ExtractionId)
+{
+	APlayerState* PlayerState = ResolveExtractionPlayerState(PlayerController, Pawn);
+	if (!PlayerState || !NotifyExtractionStayCompleted(PlayerState, ExtractionId))
+	{
+		UE_LOG(LogPDSession, Verbose,
+			TEXT("Raid extraction stay completion rejected: Controller=%s Pawn=%s Exit=%s"),
+			*GetNameSafe(PlayerController), *GetNameSafe(Pawn), *ExtractionId.ToString());
+	}
+}
+
+APlayerState* APDRaidGameMode::ResolveExtractionPlayerState(APlayerController* PlayerController, const APawn* Pawn) const
+{
+	if (!HasAuthority() || !IsValid(PlayerController) || !IsValid(Pawn)
+		|| PlayerController->GetWorld() != GetWorld() || Pawn->GetWorld() != GetWorld()
+		|| PlayerController->GetPawn() != Pawn || Pawn->GetController() != PlayerController)
+	{
+		return nullptr;
+	}
+	return PlayerController->PlayerState;
+}
+
+void APDRaidGameMode::InitializeRaidParticipants()
+{
+	APDRaidGameState* State = GetGameState<APDRaidGameState>();
+	if (!State)
+	{
+		return;
+	}
+
+	TArray<APlayerState*> PlayerStates;
+	for (APlayerState* PlayerState : State->PlayerArray)
+	{
+		if (IsValid(PlayerState) && !PlayerState->IsOnlyASpectator())
+		{
+			PlayerStates.Add(PlayerState);
+		}
+	}
+	State->InitializeRaidParticipants(PlayerStates);
+	bRaidResultFinalized = false;
+	NextReturnRetryServerTime = 0.0;
+}
+
+void APDRaidGameMode::EvaluateRaidParticipants()
+{
+	APDRaidGameState* State = GetGameState<APDRaidGameState>();
+	if (!State)
+	{
+		return;
+	}
+
+	/** 첫 순회에서 사망을 반영하여 같은 프레임에 탈출 시간이 끝나도 실패가 우선합니다. */
+	TArray<TObjectPtr<APlayerState>> DeadPlayers;
+	for (const FPDRaidParticipant& Participant : State->GetRaidParticipants())
+	{
+		if ((Participant.State == EPDRaidParticipantState::Active
+			|| Participant.State == EPDRaidParticipantState::Extracting)
+			&& IsParticipantDead(Participant.PlayerState))
+		{
+			DeadPlayers.Add(Participant.PlayerState);
+		}
+	}
+	for (APlayerState* PlayerState : DeadPlayers)
+	{
+		PendingExtractionCompletions.Remove(PlayerState);
+		if (State->FailParticipant(PlayerState))
+		{
+			EnterSpectating(PlayerState, false);
+			UE_LOG(LogPDSession, Display, TEXT("Raid participant failed by death: Player=%s"), *GetNameSafe(PlayerState));
+		}
+	}
+
+	/** 전원 기절·사망이면 같은 Tick의 체류 완료보다 실패가 우선합니다. 탈출 완료자는 대상에서 제외합니다. */
+	if (IsRemainingPartyWiped(State->GetRaidParticipants()))
+	{
+		TArray<TObjectPtr<APlayerState>> WipedPlayers;
+		for (const FPDRaidParticipant& Participant : State->GetRaidParticipants())
+		{
+			if (Participant.State == EPDRaidParticipantState::Active || Participant.State == EPDRaidParticipantState::Extracting)
+			{
+				WipedPlayers.Add(Participant.PlayerState);
+			}
+		}
+		for (APlayerState* PlayerState : WipedPlayers)
+		{
+			PendingExtractionCompletions.Remove(PlayerState);
+			if (State->FailParticipant(PlayerState))
+			{
+				EnterSpectating(PlayerState, false);
+			}
+		}
+		UE_LOG(LogPDSession, Display, TEXT("Raid wipe confirmed: RemainingPlayers=%d"), WipedPlayers.Num());
+	}
+
+	/** 탈출구 Timer 완료를 한 Tick 보류해 같은 판정에서 확인된 사망이 항상 우선하도록 합니다. */
+	TMap<TWeakObjectPtr<APlayerState>, FName> CompletionRequests = MoveTemp(PendingExtractionCompletions);
+	PendingExtractionCompletions.Reset();
+	for (const auto& Request : CompletionRequests)
+	{
+		APlayerState* PlayerState = Request.Key.Get();
+		const FPDRaidParticipant* Participant = State->FindRaidParticipant(PlayerState);
+		if (Participant && CanApplyStayCompletion(*Participant, Request.Value, IsParticipantDead(PlayerState)))
+		{
+			CompletePlayerExtraction(PlayerState);
+		}
+	}
+
+	FinalizeRaidIfResolved();
+}
+
+void APDRaidGameMode::CompletePlayerExtraction(APlayerState* PlayerState)
+{
+	APDRaidGameState* State = GetGameState<APDRaidGameState>();
+	APDPlayerController* Controller = PlayerState ? Cast<APDPlayerController>(PlayerState->GetPlayerController()) : nullptr;
+	if (!State || !Controller || !State->CompleteExtraction(PlayerState))
+	{
+		return;
+	}
+
+	FString SaveError;
+	/** 관전 빙의 해제 전에 손 무기의 현재 장전 탄도 기존 스냅샷 복원 API로 런타임에 확정합니다. */
+	const APDPlayerState* Player = Cast<APDPlayerState>(PlayerState);
+	UPDInventoryComponent* Inventory = Player ? Player->GetInventoryComponent() : nullptr;
+	if (Inventory && !Inventory->ServerApplySnapshot(Inventory->MakeSnapshot(), SaveError))
+	{
+		UE_LOG(LogPDSession, Error, TEXT("Raid extraction runtime capture failed: Player=%s Error=%s"), *GetNameSafe(PlayerState), *SaveError);
+	}
+	const bool bSaveRequested = Controller->TrySaveProfileCheckpoint(SaveError, true);
+	if (!bSaveRequested)
+	{
+		/** 탈출 성공은 취소하지 않습니다. 기획에 따라 저장 실패를 경고하고 종료를 막지 않습니다. */
+		UE_LOG(LogPDSession, Error, TEXT("Raid extraction save request failed: Player=%s Error=%s"),
+			*GetNameSafe(PlayerState), *SaveError);
+	}
+	EnterSpectating(PlayerState, true);
+	UE_LOG(LogPDSession, Display, TEXT("Raid extraction completed: Player=%s SaveRequested=%d"),
+		*GetNameSafe(PlayerState), bSaveRequested);
+}
+
+void APDRaidGameMode::FinalizeRaidIfResolved()
+{
+	APDRaidGameState* State = GetGameState<APDRaidGameState>();
+	if (bHostClosing || !ExitCheckpoints.IsEmpty() || !State || State->GetRaidParticipants().IsEmpty()
+		|| HasUnresolvedParticipant(State->GetRaidParticipants()))
+	{
+		return;
+	}
+
+	/** 손실·저장은 한 번만 반영하고 귀환 실패 재시도에서는 결과를 그대로 유지합니다. */
+	if (!bRaidResultFinalized)
+	{
+		bRaidResultFinalized = true;
+		for (const FPDRaidParticipant& Participant : State->GetRaidParticipants())
+		{
+			if (Participant.State != EPDRaidParticipantState::Failed)
+			{
+				continue;
+			}
+			FString SaveError;
+			if (!ApplyFailedParticipantResult(Participant.PlayerState, SaveError))
+			{
+				UE_LOG(LogPDSession, Error, TEXT("Raid failed-result save request failed: Player=%s Error=%s"),
+					*GetNameSafe(Participant.PlayerState), *SaveError);
+			}
+		}
+	}
+	if (bReturnRequested || State->GetServerWorldTimeSeconds() < NextReturnRetryServerTime)
+	{
+		return;
+	}
+
+	FString ReturnError;
+	if (!TryReturnPartyToStation(ReturnError))
+	{
+		NextReturnRetryServerTime = State->GetServerWorldTimeSeconds() + PDRaidReturnRules::ReturnRetryDelaySeconds;
+		UE_LOG(LogPDSession, Error, TEXT("Raid result finalized but station return failed: %s"), *ReturnError);
+	}
+}
+
+bool APDRaidGameMode::ApplyFailedParticipantResult(APlayerState* PlayerState, FString& OutError)
+{
+	APDPlayerState* PDPlayerState = Cast<APDPlayerState>(PlayerState);
+	UPDInventoryComponent* Inventory = PDPlayerState ? PDPlayerState->GetInventoryComponent() : nullptr;
+	if (!Inventory)
+	{
+		OutError = TEXT("실패 결과를 반영할 서버 인벤토리가 필요합니다.");
+		return false;
+	}
+
+	const FPDPersonalItemSnapshot FailedSnapshot = UPDProfileSubsystem::MakeFailedRaidSnapshot(Inventory->MakeSnapshot());
+	if (!Inventory->ServerApplySnapshot(FailedSnapshot, OutError))
+	{
+		return false;
+	}
+
+	APDPlayerController* Controller = PlayerState ? Cast<APDPlayerController>(PlayerState->GetPlayerController()) : nullptr;
+	if (!Controller)
+	{
+		/** 연결이 이미 끊겼어도 서버 런타임 손실은 유지하며 로컬 파일 저장만 실패로 보고합니다. */
+		OutError = TEXT("실패 결과를 소유 클라이언트에 저장할 플레이어 컨트롤러가 없습니다.");
+		return false;
+	}
+	return Controller->TrySaveProfileCheckpoint(OutError, false, true);
+}
+
+void APDRaidGameMode::EnterSpectating(APlayerState* PlayerState, const bool bHidePawn)
+{
+	APlayerController* Controller = PlayerState ? PlayerState->GetPlayerController() : nullptr;
+	APawn* Pawn = Controller ? Controller->GetPawn() : nullptr;
+	if (!Controller)
+	{
+		return;
+	}
+
+	if (bHidePawn && Pawn)
+	{
+		/** 추출 몸을 파괴하면 HeldItem EndPlay가 물품을 바닥에 다시 만들 수 있어 월드 수명까지만 숨깁니다. */
+		Pawn->SetActorHiddenInGame(true);
+		Pawn->SetActorEnableCollision(false);
+		Pawn->SetActorTickEnabled(false);
+	}
+	if (Pawn)
+	{
+		SpectatingBodies.Add(PlayerState, Pawn);
+	}
+	Controller->StartSpectatingOnly();
+}
+
+bool APDRaidGameMode::IsParticipantDead(const APlayerState* PlayerState)
+{
+	const UPDHealthComponent* Health = GetParticipantHealth(PlayerState);
+	return Health && Health->IsDead();
+}
+
+const UPDHealthComponent* APDRaidGameMode::GetParticipantHealth(const APlayerState* PlayerState)
+{
+	const APDCharacterBase* Character = IsValid(PlayerState) ? Cast<APDCharacterBase>(PlayerState->GetPawn()) : nullptr;
+	return IsValid(Character) ? Character->GetHealthComponent() : nullptr;
+}
+
+bool APDRaidGameMode::IsRemainingPartyWiped(const TArray<FPDRaidParticipant>& Participants)
+{
+	bool bHasRemainingPlayer = false;
+	for (const FPDRaidParticipant& Participant : Participants)
+	{
+		if (Participant.State != EPDRaidParticipantState::Active && Participant.State != EPDRaidParticipantState::Extracting)
+		{
+			continue;
+		}
+		const UPDHealthComponent* Health = GetParticipantHealth(Participant.PlayerState);
+		/** 초기화·연결 종료 등으로 생명 상태를 확인할 수 없는 참가자를 사망으로 오인하지 않습니다. */
+		if (!Health || (!Health->IsDowned() && !Health->IsDead()))
+		{
+			return false;
+		}
+		bHasRemainingPlayer = true;
+	}
+	return bHasRemainingPlayer;
+}
+
+bool APDRaidGameMode::CanApplyStayCompletion(const FPDRaidParticipant& Participant,
+	const FName ExtractionId, const bool bDead)
+{
+	return Participant.State == EPDRaidParticipantState::Extracting && !Participant.bLeaving && !bDead
+		&& !ExtractionId.IsNone() && Participant.ExtractionId == ExtractionId;
+}
+
+bool APDRaidGameMode::HasUnresolvedParticipant(const TArray<FPDRaidParticipant>& Participants)
+{
+	return Participants.ContainsByPredicate([](const FPDRaidParticipant& Participant)
+	{
+		return Participant.State == EPDRaidParticipantState::Active
+			|| Participant.State == EPDRaidParticipantState::Extracting;
+	});
+}
+
+void APDRaidGameMode::ClearRaidSpectatorFlags()
+{
+	const APDRaidGameState* State = GetGameState<APDRaidGameState>();
+	if (!State)
+	{
+		return;
+	}
+	for (const FPDRaidParticipant& Participant : State->GetRaidParticipants())
+	{
+		if (IsValid(Participant.PlayerState)
+			&& (Participant.State == EPDRaidParticipantState::Extracted
+				|| Participant.State == EPDRaidParticipantState::Failed))
+		{
+			Participant.PlayerState->SetIsSpectator(false);
+			Participant.PlayerState->SetIsOnlyASpectator(false);
+		}
+	}
+}
+
+bool APDRaidGameMode::TryLeaveRaid(APlayerController* Requester, FString& OutError)
+{
+	OutError.Reset();
+	APDRaidGameState* State = GetGameState<APDRaidGameState>();
+	if (!HasAuthority() || !IsValid(Requester) || Requester->GetWorld() != GetWorld()
+		|| !State || !State->PlayerArray.Contains(Requester->PlayerState)
+		|| (!IsMatchInProgress() && GetMatchState() != MatchState::WaitingToStart) || bReturnRequested)
+	{
+		OutError = TEXT("진행 중인 본인 레이드에서만 나가기를 요청할 수 있습니다.");
+		return false;
+	}
+	if (!State->FindRaidParticipant(Requester->PlayerState))
+	{
+		/** 최초 기록 요청 전의 로딩 중 나가기도 현재 도착한 참가자 명단으로 처리합니다. */
+		InitializeRaidParticipants();
+	}
+	/** 최종 RPC나 OSS 정리 실패 시 같은 결과로 재시도하며 손실을 다시 판정하지 않습니다. */
+	if (const FPDProfileCheckpoint* Existing = ExitCheckpoints.Find(Requester))
+	{
+		if (ReturnIssued.Contains(Requester))
+		{
+			CastChecked<APDPlayerController>(Requester)->ClientReturnToPersonalBase(*Existing,
+				IsMatchInProgress() && State->FindRaidParticipant(Requester->PlayerState)->State != EPDRaidParticipantState::Extracted);
+		}
+		return true;
+	}
+	UPDGameFlowSubsystem* Flow = GetGameInstance() ? GetGameInstance()->GetSubsystem<UPDGameFlowSubsystem>() : nullptr;
+	if (!Cast<APDPlayerController>(Requester) || !Flow || !Flow->ValidatePersonalBaseReturn(OutError))
+	{
+		if (OutError.IsEmpty())
+		{
+			OutError = TEXT("코어 Controller와 유효한 개인 거점 설정이 필요합니다.");
+		}
+		return false;
+	}
+	if (Requester->IsLocalController())
+	{
+		BeginHostRaidExit(Requester, true);
+	}
+	else
+	{
+		QueueRaidExit(Requester);
+	}
+	UE_LOG(LogPDSession, Display, TEXT("Raid leave approved: Player=%s WholeParty=%d"), *Requester->GetName(), bHostClosing);
+	return true;
+}
+
+void APDRaidGameMode::BeginHostRaidExit(APlayerController* Host, const bool bIncludeHost)
+{
+	bHostClosing = true;
+	ClosingHost = Host;
+	if (APDRaidGameState* State = GetGameState<APDRaidGameState>())
+	{
+		State->BeginRaidClosing();
+	}
+	PendingExtractionCompletions.Reset();
+	/** Pawn 파괴가 Controller 순회에 영향을 주지 않도록 대상 사본을 구성합니다. */
+	TArray<APlayerController*> Controllers;
+	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	{
+		if (APDPlayerController* Target = Cast<APDPlayerController>(It->Get()); Target && (bIncludeHost || Target != Host))
+		{
+			Controllers.Add(Target);
+		}
+	}
+	for (APlayerController* Target : Controllers)
+	{
+		QueueRaidExit(Target);
+	}
+}
+
+void APDRaidGameMode::PrepareDepartingPlayer(APlayerController* Controller)
+{
+	APDRaidGameState* State = GetGameState<APDRaidGameState>();
+	APlayerState* PlayerState = Controller ? Controller->PlayerState.Get() : nullptr;
+	const FPDRaidParticipant* Participant = State ? State->FindRaidParticipant(PlayerState) : nullptr;
+	if (!Participant || Participant->bLeaving)
+	{
+		return;
+	}
+	const bool bFailed = IsMatchInProgress() && Participant->State != EPDRaidParticipantState::Extracted;
+	PendingExtractionCompletions.Remove(PlayerState);
+	State->FailParticipant(PlayerState);
+	State->MarkParticipantLeaving(PlayerState);
+	if (bFailed)
+	{
+		APDPlayerState* Player = Cast<APDPlayerState>(PlayerState);
+		UPDInventoryComponent* Inventory = Player ? Player->GetInventoryComponent() : nullptr;
+		FString Error;
+		if (!Inventory || !Inventory->ServerApplySnapshot(UPDProfileSubsystem::MakeFailedRaidSnapshot(Inventory->MakeSnapshot()), Error))
+		{
+			UE_LOG(LogPDSession, Error, TEXT("Raid leave loss application failed: Player=%s Error=%s"), *GetNameSafe(PlayerState), *Error);
+		}
+	}
+	UE_LOG(LogPDSession, Display, TEXT("Raid departure result: Player=%s Failed=%d"), *GetNameSafe(PlayerState), bFailed);
+}
+
+void APDRaidGameMode::RemoveDepartingBody(APlayerController* Controller)
+{
+	if (!Controller)
+	{
+		return;
+	}
+	APlayerState* PlayerState = Controller->PlayerState;
+	/** 관전자의 이전 몸과 현재 빙의 몸을 모두 정리합니다. 사망 API를 호출해 시체를 만들지 않습니다. */
+	APawn* CurrentPawn = Controller->GetPawn();
+	APawn* PreviousPawn = SpectatingBodies.FindRef(PlayerState).Get();
+	DestroyDepartingPawn(CurrentPawn);
+	if (PreviousPawn != CurrentPawn)
+	{
+		DestroyDepartingPawn(PreviousPawn);
+	}
+	SpectatingBodies.Remove(PlayerState);
+}
+
+void APDRaidGameMode::DestroyDepartingPawn(APawn* Pawn)
+{
+	if (!IsValid(Pawn))
+	{
+		return;
+	}
+	if (APDCharacterBase* Character = Cast<APDCharacterBase>(Pawn))
+	{
+		if (UPDHeldItemComponent* Hand = Character->GetHeldItemComponent())
+		{
+			/** 일반 손 물품도 장비 스냅샷 밖에 존재할 수 있으므로 반드시 먼저 파괴합니다. */
+			Hand->DestroyHeldItem();
+		}
+	}
+	Pawn->Destroy();
+}
+
+void APDRaidGameMode::QueueRaidExit(APlayerController* Controller)
+{
+	APDPlayerController* Target = Cast<APDPlayerController>(Controller);
+	if (!Target || ExitCheckpoints.Contains(Target))
+	{
+		return;
+	}
+	PrepareDepartingPlayer(Target);
+	FPDProfileCheckpoint& Checkpoint = ExitCheckpoints.Add(Target);
+	UPDSessionProfileSubsystem* Profiles = GetGameInstance() ? GetGameInstance()->GetSubsystem<UPDSessionProfileSubsystem>() : nullptr;
+	const APDPlayerState* Player = Target->GetPlayerState<APDPlayerState>();
+	FString Error;
+	const FPDSessionPlayerProfile* Cached = Profiles ? Profiles->FindProfile(Target->GetSessionProfileParticipantId()) : nullptr;
+	const bool bResolveRaid = RaidId.IsValid() && Cached && (Cached->ActiveRaidId == RaidId || Cached->ResolvedRaidId == RaidId);
+	const bool bCreated = Profiles && Player && (bResolveRaid
+		? Profiles->CreateRaidResultCheckpoint(Target->GetSessionProfileParticipantId(), Player->GetInventoryComponent(), RaidId, Checkpoint, Error)
+		: Profiles->CreateExitCheckpoint(Target->GetSessionProfileParticipantId(), Player->GetInventoryComponent(), Checkpoint, Error));
+	if (!bCreated)
+	{
+		UE_LOG(LogPDSession, Warning, TEXT("Raid final checkpoint unavailable; exit continues: Player=%s Error=%s"), *Target->GetName(), *Error);
+	}
+	const APDRaidGameState* State = GetGameState<APDRaidGameState>();
+	const FPDRaidParticipant* Participant = State ? State->FindRaidParticipant(Target->PlayerState) : nullptr;
+	if (IsMatchInProgress() && Participant && Participant->State != EPDRaidParticipantState::Extracted)
+	{
+		/** 런타임 적용 오류가 발생했어도 미탈출 휴대품을 보존하는 최종 결과를 보내지 않습니다. */
+		Checkpoint.Items = UPDProfileSubsystem::MakeFailedRaidSnapshot(Checkpoint.Items);
+	}
+	RemoveDepartingBody(Target);
+}
+
+void APDRaidGameMode::AdvanceRaidExits()
+{
+	for (auto It = ExitCheckpoints.CreateIterator(); It; ++It)
+	{
+		APDPlayerController* Controller = Cast<APDPlayerController>(It.Key().Get());
+		if (!Controller)
+		{
+			ReturnIssued.Remove(It.Key());
+			It.RemoveCurrent();
+			continue;
+		}
+		if (ReturnIssued.Contains(Controller))
+		{
+			continue;
+		}
+		/** 저장 대기가 아니라 연결 수명 대기입니다. 원격이 실제 나가기 전 호스트 서버를 닫지 않습니다. */
+		if (bHostClosing && Controller == ClosingHost.Get() && ExitCheckpoints.Num() > 1)
+		{
+			continue;
+		}
+		ReturnIssued.Add(Controller);
+		const APDRaidGameState* State = GetGameState<APDRaidGameState>();
+		const FPDRaidParticipant* Participant = State ? State->FindRaidParticipant(Controller->PlayerState) : nullptr;
+		Controller->ClientReturnToPersonalBase(It.Value(), IsMatchInProgress() && Participant && Participant->State != EPDRaidParticipantState::Extracted);
+	}
+}
+
+void APDRaidGameMode::NotifyControllerDisconnecting(APlayerController* Controller)
+{
+	if (!HasAuthority() || !IsValid(Controller) || Controller->GetWorld() != GetWorld()
+		|| GetWorld()->bIsTearingDown || bReturnRequested || GetMatchState() == MatchState::LeavingMap)
+	{
+		return;
+	}
+	if (Controller->IsLocalController() && !bHostClosing
+		&& (IsMatchInProgress() || GetMatchState() == MatchState::WaitingToStart))
+	{
+		/** 정상 호스트 요청과 달리 강제 종료에는 마지막 RPC 전달을 보장할 수 없습니다. 원격의 단절 복구도 사용합니다. */
+		BeginHostRaidExit(Controller, false);
+	}
+	PrepareDepartingPlayer(Controller);
+	RemoveDepartingBody(Controller);
+}
+
+void APDRaidGameMode::Logout(AController* Exiting)
+{
+	APlayerController* Controller = Cast<APlayerController>(Exiting);
+	if (!GetWorld()->bIsTearingDown && !bReturnRequested && GetMatchState() != MatchState::LeavingMap)
+	{
+		/** 다른 Controller 형식에서 사전 훅이 없더라도 결과·명단 정리는 같은 경로로 수행합니다. */
+		NotifyControllerDisconnecting(Controller);
+		PendingExtractionCompletions.Remove(Exiting ? Exiting->PlayerState.Get() : nullptr);
+		if (APDRaidGameState* State = GetGameState<APDRaidGameState>())
+		{
+			State->RemoveRaidParticipant(Exiting ? Exiting->PlayerState.Get() : nullptr);
+		}
+		ExitCheckpoints.Remove(Controller);
+		ReturnIssued.Remove(Controller);
+		if (const APDPlayerController* Target = Cast<APDPlayerController>(Controller))
+		{
+			if (UPDSessionProfileSubsystem* Profiles = GetGameInstance() ? GetGameInstance()->GetSubsystem<UPDSessionProfileSubsystem>() : nullptr)
+			{
+				Profiles->RemoveParticipant(Target->GetSessionProfileParticipantId());
+			}
+		}
+	}
+	Super::Logout(Exiting);
+}
+
+void APDRaidGameMode::AddInactivePlayer(APlayerState* PlayerState, APlayerController* PC)
+{
+	/** 재참가를 차단한 프로토타입에서 인벤토리를 가진 비활성 PlayerState 사본을 남기지 않습니다. */
+}
+
+bool APDRaidGameMode::TryEndRaidWithFailure(FString& OutError)
+{
+	APDRaidGameState* State = GetGameState<APDRaidGameState>();
+	if (!HasAuthority() || !IsMatchInProgress() || !State || bHostClosing || bReturnRequested)
+	{
+		OutError = TEXT("진행 중인 레이드 서버에서만 실패 귀환을 요청할 수 있습니다.");
+		return false;
+	}
+	const TArray<FPDRaidParticipant> Participants = State->GetRaidParticipants();
+	for (const FPDRaidParticipant& Participant : Participants)
+	{
+		PendingExtractionCompletions.Remove(Participant.PlayerState);
+		if (State->FailParticipant(Participant.PlayerState))
+		{
+			EnterSpectating(Participant.PlayerState, false);
+		}
+	}
+	FinalizeRaidIfResolved();
+	if (!bReturnRequested)
+	{
+		OutError = TEXT("결과는 확정했지만 개인 이탈 또는 맵 이동 상태를 확인한 뒤 귀환을 재시도해야 합니다.");
+	}
+	return bReturnRequested;
 }

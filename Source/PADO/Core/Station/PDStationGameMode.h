@@ -2,6 +2,8 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/GameMode.h"
+#include "Core/Profile/Struct/PDProfileCheckpoint.h"
+#include "Core/Station/Enum/PDStationExitVoteState.h"
 #include "PDStationGameMode.generated.h"
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FPDStationRaidStartApproved);
@@ -38,10 +40,12 @@ public:
 	/** 전원 준비와 호스트 권한을 검사한 뒤 합류를 마감하고 GameFlow에 이동을 요청합니다. */
 	bool TryApproveRaidStart(APlayerController* Requester, FString& OutError);
 
-	/** 본인의 교환 완료만 확인합니다. 취소 정책은 후속 합의 대상입니다. */
-	bool TryConfirmExchange(APlayerController* Requester, FString& OutError);
-	/** 일반 참가자는 본인 이탈, 호스트는 전원 완료 후 전체 종료를 요청합니다. */
+	/** 일반 참가자는 개인 이탈, 호스트는 종료 투표를 시작합니다. */
 	bool TryLeaveStation(APlayerController* Requester, FString& OutError);
+	/** 소유자의 현재 투표 응답만 반영합니다. 이전 투표 응답은 거절하고 반대는 즉시 부결시킵니다. */
+	bool TryRespondExitVote(APlayerController* Requester, FGuid VoteId, bool bAgree, FString& OutError);
+	/** 호스트만 현재 투표를 취소할 수 있습니다. */
+	bool TryCancelExitVote(APlayerController* Requester, FGuid VoteId, FString& OutError);
 
 	/** 서버 GameFlow가 다음 단계의 맵 이동을 연결할 승인 알림입니다. */
 	UPROPERTY(BlueprintAssignable, Category = "PADO|Station")
@@ -56,22 +60,32 @@ public:
 	bool IsNewPlayerAdmissionOpen() const { return bNewPlayerAdmissionOpen; }
 
 private:
+	friend class FPDStationExitVoteRulesTest;
+	friend class FPDStationExitVoteBoundaryTest;
 	/** 클라이언트가 호스트 여부를 지정하지 못하도록 서버에서만 식별합니다. */
 	TWeakObjectPtr<APlayerController> HostController;
 	bool bNewPlayerAdmissionOpen = true;
 	bool bSeamlessPlayersInitialized = false;
 	/** 일반 입장과 Seamless 복귀 모두 같은 참가자 등록을 사용합니다. */
 	void RegisterStationParticipant(APlayerController* NewPlayer);
-	/** 현재 종료에 필요한 최종 저장 결과만 완료로 인정합니다. */
+	/** 종료 시 확정한 스냅샷과 복귀 통지 여부입니다. 저장 성공 대기는 하지 않습니다. */
 	struct FExitProgress
 	{
-		FGuid FinalResultId;
+		FPDProfileCheckpoint FinalCheckpoint;
 		bool bReturnIssued = false;
-		bool bCreationFailed = false;
 	};
 	TMap<TWeakObjectPtr<APlayerController>, FExitProgress> Exits;
-	bool bClosingInterrupted = false;
-	/** 저장 확인 후 원격 참가자부터 복귀시키며, 호스트는 실제 Logout까지 유지합니다. */
+	/** 최종 스냅샷을 전달하며 호스트는 원격 참가자의 실제 Logout까지 연결을 유지합니다. */
 	void AdvanceStationExits();
+	/** 요청자가 열린 정거장의 현재 참가자인지 확인하는 공통 검사입니다. */
+	bool ValidateExitRequester(APlayerController* Requester, FString& OutError) const;
+	/** 투표를 시작하며 호스트의 동의를 자동 반영합니다. */
+	bool BeginExitVote(FString& OutError);
+	/** 투표 ID·서버 만료 시각을 검사하고 반대·전원 동의를 판정합니다. */
+	void AdvanceExitVote();
+	/** 취소 사유를 복제하고 필요한 경우 재요청 제한 시각을 설정합니다. */
+	void EndExitVote(EPDStationExitVoteState Reason, bool bApplyCooldown);
+	/** 전원 동의 후 기존 개인 복귀 경로로 전체 종료를 시작합니다. */
+	void BeginStationExit(APlayerController* Requester, bool bWholeParty);
 
 };
