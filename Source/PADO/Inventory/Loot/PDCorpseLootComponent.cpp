@@ -5,6 +5,7 @@
 #include "GameFramework/Character.h"
 #include "Net/UnrealNetwork.h"
 #include "PADO/Character/PDCharacterBase.h"
+#include "PADO/Character/PDHealthComponent.h"
 #include "PADO/Inventory/PDInventoryCommandComponent.h"
 
 #define LOCTEXT_NAMESPACE "PDCorpseLoot"
@@ -98,6 +99,17 @@ USceneComponent* UPDCorpseLootComponent::FindBodyMesh() const
 	if (!Owner)
 	{
 		return nullptr;
+	}
+
+	if (const APDCharacterBase* Character = Cast<APDCharacterBase>(Owner))
+	{
+		if (const UPDHealthComponent* Health = Character->GetHealthComponent())
+		{
+			if (USkeletalMeshComponent* Mesh = Health->GetRagdollMesh())
+			{
+				return Mesh;
+			}
+		}
 	}
 
 	if (const ACharacter* Character = Cast<ACharacter>(Owner); Character && Character->GetMesh())

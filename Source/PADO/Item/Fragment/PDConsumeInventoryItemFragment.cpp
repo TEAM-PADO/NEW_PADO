@@ -3,6 +3,7 @@
 #include "GameFramework/Pawn.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySourceComponent.h"
 #include "PADO/Inventory/PDInventoryComponent.h"
+#include "PADO/Item/Definition/PDItemDefinition.h"
 #include "PADO/Item/PDWorldItemActor.h"
 
 UPDConsumeInventoryItemFragment::UPDConsumeInventoryItemFragment()
@@ -62,6 +63,14 @@ bool UPDConsumeInventoryItemFragment::ResolveInventoryItem(
 		: nullptr;
 	OutInventory = UPDInventoryComponent::FindForPawn(Cast<APawn>(Context.SourceActor));
 	OutItemId = Item ? Item->GetItemInstance().ItemId : FGameplayTag();
+	if (!Item)
+	{
+		// 가방 사용의 AbilitySource는 PlayerState 소유다. 사용 행동을 소유한 아이템 정의에서 종류를 읽는다.
+		if (const UPDItemDefinition* Definition = GetTypedOuter<UPDItemDefinition>())
+		{
+			OutItemId = Definition->ItemId;
+		}
+	}
 	return OutInventory && OutItemId.IsValid();
 }
 

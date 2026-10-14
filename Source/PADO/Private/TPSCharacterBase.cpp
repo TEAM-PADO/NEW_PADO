@@ -18,6 +18,7 @@
 #include "PADO/Item/Definition/PDItemDefinition.h"
 #include "PADO/Item/PDWorldItemActor.h"
 #include "TimerManager.h"
+#include "Settings/PDGameUserSettings.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogTPSCharacter, Log, All);
 
@@ -351,13 +352,15 @@ void ATPSCharacterBase::UpdateAimCamera(float DeltaSeconds)
 {
     if (!CameraBoom || !FollowCamera) return;
     const FPDAimCameraPose& TargetPose = GetAimCameraPose(GetAimState());
+    const UPDGameUserSettings* Settings = UPDGameUserSettings::Get();
+    const float TargetFieldOfView = TargetPose.FieldOfView * (Settings ? Settings->GetFieldOfViewScale() : 1.f);
     // Nothing to compute once the camera has settled.
     if (FMath::IsNearlyEqual(CameraBoom->TargetArmLength, TargetPose.ArmLength, AimCameraSettleTolerance)
         && CameraBoom->SocketOffset.Equals(TargetPose.SocketOffset, AimCameraSettleTolerance)
-        && FMath::IsNearlyEqual(FollowCamera->FieldOfView, TargetPose.FieldOfView, AimCameraSettleTolerance)) return;
+        && FMath::IsNearlyEqual(FollowCamera->FieldOfView, TargetFieldOfView, AimCameraSettleTolerance)) return;
     CameraBoom->TargetArmLength = FMath::FInterpTo(CameraBoom->TargetArmLength, TargetPose.ArmLength, DeltaSeconds, AimCameraInterpSpeed);
     CameraBoom->SocketOffset = FMath::VInterpTo(CameraBoom->SocketOffset, TargetPose.SocketOffset, DeltaSeconds, AimCameraInterpSpeed);
-    FollowCamera->SetFieldOfView(FMath::FInterpTo(FollowCamera->FieldOfView, TargetPose.FieldOfView, DeltaSeconds, AimCameraInterpSpeed));
+    FollowCamera->SetFieldOfView(FMath::FInterpTo(FollowCamera->FieldOfView, TargetFieldOfView, DeltaSeconds, AimCameraInterpSpeed));
 }
 
 bool ATPSCharacterBase::SetAnimationProfile(UTPSAnimationProfile* NewProfile)

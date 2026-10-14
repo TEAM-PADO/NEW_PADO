@@ -197,14 +197,14 @@ void UPDItemActionMenuWidget::Configure(
 	{
 		Widget->SetVisibility(bShow ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 	};
-	ShowIf(Button_Hold, bEquipment && !bInHeld);
+	ShowIf(Button_Hold, bEquipment && bWeapon && !bInHeld);
 	if (Button_Use)
 	{
 		// 서버가 다시 검사한다. 여기서는 시간을 들여 쓰는 등록 가능 소모품에만 보인다.
 		ShowIf(Button_Use, !bEquipment && Definition && Definition->CanRegisterQuickslot() &&
 			Cast<UPDTimedActionDefinition>(Definition->UseAction.Get()) != nullptr);
 	}
-	ShowIf(Button_Equip, bWeapon);
+	ShowIf(Button_Equip, Definition && Definition->IsEquippable());
 	ShowIf(Button_Split, bSplittable);
 	ShowIf(Button_Drop, true);
 	PDInventoryUI::SetButtonLabel(Button_Equip, bEquipment ? PDInventoryUI::GetText(TEXT("Action.Unequip")) : PDInventoryUI::GetText(TEXT("Action.Equip")));

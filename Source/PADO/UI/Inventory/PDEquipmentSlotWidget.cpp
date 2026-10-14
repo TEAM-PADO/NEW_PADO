@@ -1,6 +1,7 @@
 // Copyright PADO. All Rights Reserved.
 
 #include "UI/Inventory/PDEquipmentSlotWidget.h"
+#include "PADO/Inventory/PDInventoryComponent.h"
 
 #include "Components/Border.h"
 #include "Components/Image.h"
@@ -129,7 +130,7 @@ FReply UPDEquipmentSlotWidget::NativeOnMouseButtonDoubleClick(const FGeometry& I
 {
 	// 두 번 누르면 그 칸의 무기를 손에 든다. 1·2번 키와 같다.
 	UPDInventoryScreenWidget* OwnerScreen = Screen.Get();
-	if (OwnerScreen && bHasItem && !bHeld && InMouseEvent.GetEffectingButton() == EKeys::LeftMouseButton)
+	if (OwnerScreen && UPDInventoryComponent::IsWeaponSlot(EquipmentSlot) && bHasItem && !bHeld && InMouseEvent.GetEffectingButton() == EKeys::LeftMouseButton)
 	{
 		OwnerScreen->RequestHold(EquipmentSlot);
 		return FReply::Handled();

@@ -30,9 +30,9 @@
 #include "PADO/Interaction/Component/PDInteractionComponent.h"
 #include "UI/Inventory/PDInventoryScreenWidget.h"
 #include "UI/Inventory/PDInventoryUISettings.h"
-#include "UI/TimedAction/PDTimedActionProgressWidget.h"
 #include "UI/PDUILog.h"
 #include "UI/PDUISubsystem.h"
+#include "Settings/PDGameUserSettings.h"
 
 namespace PDPersonalBaseRestore
 {
@@ -45,7 +45,6 @@ APDPlayerController::APDPlayerController(const FObjectInitializer& ObjectInitial
 	: Super(ObjectInitializer)
 {
 	InventoryCommands = CreateDefaultSubobject<UPDInventoryCommandComponent>(TEXT("InventoryCommands"));
-	TimedActionProgressClass = UPDTimedActionProgressWidget::StaticClass();
 }
 
 void APDPlayerController::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -489,15 +488,6 @@ void APDPlayerController::BeginPlay()
 {
 	Super::BeginPlay();
 
-	if (IsLocalPlayerController() && TimedActionProgressClass && !TimedActionProgress)
-	{
-		TimedActionProgress = CreateWidget<UPDTimedActionProgressWidget>(this, TimedActionProgressClass);
-		if (TimedActionProgress)
-		{
-			TimedActionProgress->AddToPlayerScreen(TimedActionProgressZOrder);
-		}
-	}
-
 	// 상자·시체·창고를 열면 서버가 알려 온다. 그때 인벤토리 화면을 함께 연다.
 	if (IsLocalPlayerController())
 	{
@@ -784,11 +774,6 @@ void APDPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	GetWorldTimerManager().ClearTimer(PersonalBaseRestoreTimer);
 	UnbindProfileCallbacks();
-	if (TimedActionProgress)
-	{
-		TimedActionProgress->RemoveFromParent();
-		TimedActionProgress = nullptr;
-	}
 	RemoveDefaultMappingContext();
 	Super::EndPlay(EndPlayReason);
 }
@@ -852,7 +837,22 @@ void APDPlayerController::HandleLook(const FInputActionValue& Value)
 {
 	if (ATPSCharacterBase* ControlledCharacter = GetTPSCharacter())
 	{
-		ControlledCharacter->Look(Value.Get<FVector2D>());
+		FVector2D LookInput = Value.Get<FVector2D>();
+		if (const UPDGameUserSettings* Settings = UPDGameUserSettings::Get())
+		{
+			float Sensitivity = Settings->GetMouseSensitivity();
+			const EPDAimState AimState = ControlledCharacter->GetAimState();
+			if (AimState == EPDAimState::Shouldered || AimState == EPDAimState::Aiming)
+			{
+				Sensitivity *= Settings->GetAimSensitivity();
+			}
+			LookInput *= Sensitivity;
+			if (Settings->IsMouseYInverted())
+			{
+				LookInput.Y = -LookInput.Y;
+			}
+		}
+		ControlledCharacter->Look(LookInput);
 	}
 }
 
