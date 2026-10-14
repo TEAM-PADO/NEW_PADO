@@ -9,6 +9,7 @@ class APlayerState;
 class APlayerController;
 class APawn;
 class APDRaidExtractionPoint;
+class UPDHealthComponent;
 struct FPDPersonalItemSnapshot;
 
 /** 레이드의 전원 맵 로딩과 파티 귀환을 조율하는 서버 규칙입니다. */
@@ -55,6 +56,7 @@ protected:
 private:
 	friend class FPDRaidExtractionRulesTest;
 	friend class FPDRaidResultRulesTest;
+	friend class FPDRaidWipeRulesTest;
 
 	/** 월드에 배치된 서버 탈출구의 세 Delegate를 코어 판정에 연결합니다. */
 	void BindExtractionPoints();
@@ -74,7 +76,7 @@ private:
 	APlayerState* ResolveExtractionPlayerState(APlayerController* PlayerController, const APawn* Pawn) const;
 	/** 최종 로딩 참가자를 활동 상태로 등록합니다. */
 	void InitializeRaidParticipants();
-	/** 사망을 먼저 반영한 뒤 탈출구가 보고한 체류 완료를 확정합니다. */
+	/** 사망·전멸을 먼저 반영한 뒤 탈출구가 보고한 체류 완료를 확정합니다. */
 	void EvaluateRaidParticipants();
 	/** 정상 탈출 저장을 요청하고 플레이어를 관전 상태로 전환합니다. */
 	void CompletePlayerExtraction(APlayerState* PlayerState);
@@ -86,6 +88,10 @@ private:
 	void EnterSpectating(APlayerState* PlayerState, bool bHidePawn);
 	/** 현재 몸의 서버 생명 상태에서 사망 여부를 확인합니다. */
 	static bool IsParticipantDead(const APlayerState* PlayerState);
+	/** 기존 Pawn의 생명 컴포넌트만 조회하며 플레이어 전투 상태를 직접 변경하지 않습니다. */
+	static const UPDHealthComponent* GetParticipantHealth(const APlayerState* PlayerState);
+	/** 미탈출 참가자가 모두 기절·사망했고 활동 가능한 참가자가 없으면 전멸입니다. */
+	static bool IsRemainingPartyWiped(const TArray<FPDRaidParticipant>& Participants);
 	/** 탈출구 완료 요청과 현재 상태가 일치하며 살아 있을 때만 확정하는 순수 판정입니다. */
 	static bool CanApplyStayCompletion(const FPDRaidParticipant& Participant, FName ExtractionId, bool bDead);
 	/** 활동 중이거나 탈출 대기 중인 참가자가 남았는지 확인합니다. */
@@ -100,6 +106,8 @@ private:
 	bool bReturnRequested = false;
 	/** 전원 결과와 실패 손실을 같은 레이드에서 두 번 반영하지 않게 합니다. */
 	bool bRaidResultFinalized = false;
+	/** 결과는 유지한 채 실패한 귀환만 재시도할 수 있는 다음 서버 시각입니다. */
+	double NextReturnRetryServerTime = 0.0;
 	/** 다음 Tick에서 사망 판정 후 처리할 플레이어별 탈출구 완료 요청입니다. */
 	TMap<TWeakObjectPtr<APlayerState>, FName> PendingExtractionCompletions;
 	/** 종료 시 Delegate를 해제할 수 있도록 현재 연결된 탈출구를 보관합니다. */
