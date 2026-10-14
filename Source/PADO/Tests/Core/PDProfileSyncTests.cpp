@@ -159,4 +159,29 @@ bool FPDLocalCheckpointIdempotencyTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDExitCheckpointSupersessionTest, "PADO.Core.ProfileSync.ExitCheckpointSupersession",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+/** 정거장 종료는 미완료 결과가 있어도 최신 서버 상태를 확정하며 늦은 저장 응답으로 덮어쓰지 않습니다. */
+bool FPDExitCheckpointSupersessionTest::RunTest(const FString& Parameters)
+{
+	PDProfileSyncTests::FContext Context;
+	FString Error;
+	FPDProfileData Profile;
+	Profile.ProfileId = FGuid::NewGuid();
+	Profile.ProfileRevision = 1;
+	TestTrue(TEXT("서버 프로필 등록"), Context.Server->RegisterProfile(TEXT("OwnerA"), Profile, Context.Inventory, Error));
+	FPDProfileCheckpoint Earlier;
+	TestTrue(TEXT("이전 결과 생성"), Context.Server->CreateCheckpoint(TEXT("OwnerA"), Context.Inventory, Earlier, Error));
+	TestEqual(TEXT("이전 저장 이후 아이템 변경"), Context.Inventory->ServerCreateItem(PDProfileSyncTests::TAG_ProfileMaterial, 2), EPDItemContainerResult::Success);
+	FPDProfileCheckpoint Final;
+	TestTrue(TEXT("미완료 저장 중 최종 종료 결과 생성"), Context.Server->CreateExitCheckpoint(TEXT("OwnerA"), Context.Inventory, Final, Error));
+	TestEqual(TEXT("최종 결과 순서 증가"), Final.Sequence, Earlier.Sequence + 1);
+	TestFalse(TEXT("이전 성공 응답이 최종 결과를 완료시키지 않음"), Context.Server->AcknowledgeCheckpoint(TEXT("OwnerA"), Earlier.ResultId, true, 2, TEXT("")));
+	TestFalse(TEXT("최종 저장은 성공으로 미리 표시하지 않음"), Context.Server->FindProfile(TEXT("OwnerA"))->bCheckpointSaved);
+	TestEqual(TEXT("최종 결과에 최신 물품 포함"), Final.Items.Inventory.Num(), 1);
+	TestFalse(TEXT("종료 결과도 없는 참가자에게 생성 불가"), Context.Server->CreateExitCheckpoint(TEXT("Other"), Context.Inventory, Final, Error));
+	return true;
+}
+
 #endif
