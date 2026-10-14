@@ -21,7 +21,7 @@ namespace PDProfileDebug
 			? World->GetGameInstance()->GetSubsystem<UPDProfileSubsystem>() : nullptr;
 		if (!Profile || Args.IsEmpty())
 		{
-			UE_LOG(LogPDSession, Display, TEXT("PD.Profile <Create|Load> <OwnerId> <SlotId> / <Save|Capture|Status|Submit|Retry|SessionStatus> / Checkpoint [PlayerIndex]"));
+			UE_LOG(LogPDSession, Display, TEXT("PD.Profile <Create|Load> <OwnerId> <SlotId> / <Save|Capture|Status|Submit|Retry|SessionStatus> / Checkpoint [PlayerIndex] / FailNextSaves <0~8>"));
 			return;
 		}
 		FString Error;
@@ -90,7 +90,20 @@ namespace PDProfileDebug
 		}
 		else if (Args.Num() == 1 && Args[0].Equals(TEXT("Save"), ESearchCase::IgnoreCase))
 		{
-			bAccepted = Profile->RequestSave(Error) > 0;
+			bAccepted = Profile->RequestSave(Error, true) > 0;
+		}
+		else if (Args.Num() == 2 && Args[0].Equals(TEXT("FailNextSaves"), ESearchCase::IgnoreCase))
+		{
+			int32 Count = 0;
+			if (!LexTryParseString(Count, *Args[1]) || Count < 0 || Count > 8)
+			{
+				Error = TEXT("PD.Profile FailNextSaves <0~8>: 로컬 저장 실패 시험 횟수를 입력하세요.");
+			}
+			else
+			{
+				Profile->SetDebugSaveFailures(Count);
+				bAccepted = true;
+			}
 		}
 		else if (Args.Num() == 1 && Args[0].Equals(TEXT("Capture"), ESearchCase::IgnoreCase))
 		{
@@ -109,14 +122,15 @@ namespace PDProfileDebug
 		else if (Args.Num() == 1 && Args[0].Equals(TEXT("Status"), ESearchCase::IgnoreCase))
 		{
 			const FPDProfileData Data = Profile->GetProfile();
-			UE_LOG(LogPDSession, Display, TEXT("PD.Profile.Status: HasProfile=%d Slot=%s Revision=%lld Dirty=%d Busy=%d Items=%d Inventory=%d Equipment=%d Stash=%d"),
+			UE_LOG(LogPDSession, Display, TEXT("PD.Profile.Status: HasProfile=%d Slot=%s Revision=%lld Dirty=%d Busy=%d RetryPending=%d RetryAttempt=%d Items=%d Inventory=%d Equipment=%d Stash=%d"),
 				Profile->HasProfile(), *Profile->GetSelectedSlotName(), Data.ProfileRevision, Profile->IsDirty(), Profile->IsBusy(),
+				Profile->IsSaveRetryPending(), Profile->GetSaveRetryAttempt(),
 				Data.bHasItemSnapshot, Data.Items.Inventory.Num(), Data.Items.Equipment.Num(), Data.Items.Stash.Num());
 			return;
 		}
 		else
 		{
-			Error = TEXT("PD.Profile <Create|Load> <OwnerId> <SlotId> / <Save|Capture|Status|Submit|Retry|SessionStatus> / Checkpoint [PlayerIndex]");
+			Error = TEXT("PD.Profile <Create|Load> <OwnerId> <SlotId> / <Save|Capture|Status|Submit|Retry|SessionStatus> / Checkpoint [PlayerIndex] / FailNextSaves <0~8>");
 		}
 		UE_LOG(LogPDSession, Display, TEXT("PD.Profile: Accepted=%d Error=%s"), bAccepted, *Error);
 	}
