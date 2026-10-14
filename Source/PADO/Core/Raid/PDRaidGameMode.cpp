@@ -7,10 +7,12 @@
 #include "Character/PDCharacterBase.h"
 #include "Character/PDHealthComponent.h"
 #include "Character/PDPlayerController.h"
+#include "Character/PDPlayerState.h"
 #include "Engine/GameInstance.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
+#include "Inventory/PDInventoryComponent.h"
 
 APDRaidGameMode::APDRaidGameMode()
 {
@@ -296,6 +298,7 @@ void APDRaidGameMode::InitializeRaidParticipants()
 		}
 	}
 	State->InitializeRaidParticipants(PlayerStates);
+	bRaidResultFinalized = false;
 }
 
 void APDRaidGameMode::EvaluateRaidParticipants()
@@ -339,6 +342,8 @@ void APDRaidGameMode::EvaluateRaidParticipants()
 			CompletePlayerExtraction(PlayerState);
 		}
 	}
+
+	FinalizeRaidIfResolved();
 }
 
 void APDRaidGameMode::CompletePlayerExtraction(APlayerState* PlayerState)
@@ -361,6 +366,67 @@ void APDRaidGameMode::CompletePlayerExtraction(APlayerState* PlayerState)
 	EnterSpectating(PlayerState, true);
 	UE_LOG(LogPDSession, Display, TEXT("Raid extraction completed: Player=%s SaveRequested=%d"),
 		*GetNameSafe(PlayerState), bSaveRequested);
+}
+
+void APDRaidGameMode::FinalizeRaidIfResolved()
+{
+	APDRaidGameState* State = GetGameState<APDRaidGameState>();
+	if (bRaidResultFinalized || !State || State->GetRaidParticipants().IsEmpty()
+		|| HasUnresolvedParticipant(State->GetRaidParticipants()))
+	{
+		return;
+	}
+
+	/** 결과 플래그를 먼저 세워 저장·이동 실패에도 물품 손실을 중복 반영하지 않습니다. */
+	bRaidResultFinalized = true;
+	for (const FPDRaidParticipant& Participant : State->GetRaidParticipants())
+	{
+		if (Participant.State != EPDRaidParticipantState::Failed)
+		{
+			continue;
+		}
+
+		FString SaveError;
+		const bool bSaveRequested = ApplyFailedParticipantResult(Participant.PlayerState, SaveError);
+		if (!bSaveRequested)
+		{
+			/** 저장 실패는 귀환을 막지 않으며 마지막 저장 완료 데이터만 복구할 수 있습니다. */
+			UE_LOG(LogPDSession, Error, TEXT("Raid failed-result save request failed: Player=%s Error=%s"),
+				*GetNameSafe(Participant.PlayerState), *SaveError);
+		}
+	}
+
+	FString ReturnError;
+	if (!TryReturnPartyToStation(ReturnError))
+	{
+		UE_LOG(LogPDSession, Error, TEXT("Raid result finalized but station return failed: %s"), *ReturnError);
+	}
+}
+
+bool APDRaidGameMode::ApplyFailedParticipantResult(APlayerState* PlayerState, FString& OutError)
+{
+	APDPlayerState* PDPlayerState = Cast<APDPlayerState>(PlayerState);
+	UPDInventoryComponent* Inventory = PDPlayerState ? PDPlayerState->GetInventoryComponent() : nullptr;
+	if (!Inventory)
+	{
+		OutError = TEXT("실패 결과를 반영할 서버 인벤토리가 필요합니다.");
+		return false;
+	}
+
+	const FPDPersonalItemSnapshot FailedSnapshot = MakeFailedRaidSnapshot(Inventory->MakeSnapshot());
+	if (!Inventory->ServerApplySnapshot(FailedSnapshot, OutError))
+	{
+		return false;
+	}
+
+	APDPlayerController* Controller = PlayerState ? Cast<APDPlayerController>(PlayerState->GetPlayerController()) : nullptr;
+	if (!Controller)
+	{
+		/** 연결이 이미 끊겼어도 서버 런타임 손실은 유지하며 로컬 파일 저장만 실패로 보고합니다. */
+		OutError = TEXT("실패 결과를 소유 클라이언트에 저장할 플레이어 컨트롤러가 없습니다.");
+		return false;
+	}
+	return Controller->TrySaveProfileCheckpoint(OutError);
 }
 
 void APDRaidGameMode::EnterSpectating(APlayerState* PlayerState, const bool bHidePawn)
@@ -394,6 +460,24 @@ bool APDRaidGameMode::CanApplyStayCompletion(const FPDRaidParticipant& Participa
 {
 	return Participant.State == EPDRaidParticipantState::Extracting && !bDead
 		&& !ExtractionId.IsNone() && Participant.ExtractionId == ExtractionId;
+}
+
+bool APDRaidGameMode::HasUnresolvedParticipant(const TArray<FPDRaidParticipant>& Participants)
+{
+	return Participants.ContainsByPredicate([](const FPDRaidParticipant& Participant)
+	{
+		return Participant.State == EPDRaidParticipantState::Active
+			|| Participant.State == EPDRaidParticipantState::Extracting;
+	});
+}
+
+FPDPersonalItemSnapshot APDRaidGameMode::MakeFailedRaidSnapshot(const FPDPersonalItemSnapshot& CurrentSnapshot)
+{
+	FPDPersonalItemSnapshot FailedSnapshot = CurrentSnapshot;
+	FailedSnapshot.Inventory.Reset();
+	FailedSnapshot.Equipment.Reset();
+	FailedSnapshot.Quickslots.Reset();
+	return FailedSnapshot;
 }
 
 void APDRaidGameMode::ClearRaidSpectatorFlags()

@@ -5,6 +5,7 @@
 #include "Core/Raid/PDRaidGameMode.h"
 #include "Core/Raid/PDRaidGameState.h"
 #include "GameFramework/PlayerState.h"
+#include "Inventory/Struct/PDPersonalItemSnapshot.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDRaidExtractionStateTest, "PADO.Core.Raid.ExtractionState",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -74,6 +75,41 @@ bool FPDRaidExtractionRulesTest::RunTest(const FString& Parameters)
 	Participant.State = EPDRaidParticipantState::Failed;
 	TestFalse(TEXT("이미 실패한 결과는 완료로 바꾸지 않음"),
 		APDRaidGameMode::CanApplyStayCompletion(Participant, TEXT("Exit_A"), false));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDRaidResultRulesTest, "PADO.Core.Raid.ResultRules",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+/** 전원 결과 확정 조건과 미탈출 물품 손실 범위를 검증합니다. */
+bool FPDRaidResultRulesTest::RunTest(const FString& Parameters)
+{
+	FPDRaidParticipant First;
+	First.State = EPDRaidParticipantState::Extracted;
+	FPDRaidParticipant Second;
+	Second.State = EPDRaidParticipantState::Failed;
+	TArray<FPDRaidParticipant> Participants = {First, Second};
+	TestFalse(TEXT("탈출·실패만 남으면 전체 결과 확정 가능"),
+		APDRaidGameMode::HasUnresolvedParticipant(Participants));
+
+	Participants[1].State = EPDRaidParticipantState::Active;
+	TestTrue(TEXT("활동 참가자가 남으면 레이드 유지"),
+		APDRaidGameMode::HasUnresolvedParticipant(Participants));
+	Participants[1].State = EPDRaidParticipantState::Extracting;
+	TestTrue(TEXT("탈출 대기 참가자가 남아도 레이드 유지"),
+		APDRaidGameMode::HasUnresolvedParticipant(Participants));
+
+	FPDPersonalItemSnapshot Current;
+	Current.Inventory.SetNum(1);
+	Current.Equipment.SetNum(1);
+	Current.Quickslots.SetNum(4);
+	Current.Stash.SetNum(1);
+	const FPDPersonalItemSnapshot Failed = APDRaidGameMode::MakeFailedRaidSnapshot(Current);
+	TestTrue(TEXT("미탈출 실패 시 인벤토리 제거"), Failed.Inventory.IsEmpty());
+	TestTrue(TEXT("미탈출 실패 시 장비 제거"), Failed.Equipment.IsEmpty());
+	TestTrue(TEXT("미탈출 실패 시 퀵슬롯 등록 제거"), Failed.Quickslots.IsEmpty());
+	TestEqual(TEXT("개인 창고 데이터는 유지"), Failed.Stash.Num(), 1);
+	TestEqual(TEXT("스냅샷 버전은 유지"), Failed.Version, Current.Version);
 	return true;
 }
 

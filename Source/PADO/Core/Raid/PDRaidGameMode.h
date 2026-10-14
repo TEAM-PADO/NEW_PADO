@@ -9,6 +9,7 @@ class APlayerState;
 class APlayerController;
 class APawn;
 class APDRaidExtractionPoint;
+struct FPDPersonalItemSnapshot;
 
 /** 레이드의 전원 맵 로딩과 파티 귀환을 조율하는 서버 규칙입니다. */
 UCLASS()
@@ -53,6 +54,7 @@ protected:
 
 private:
 	friend class FPDRaidExtractionRulesTest;
+	friend class FPDRaidResultRulesTest;
 
 	/** 월드에 배치된 서버 탈출구의 세 Delegate를 코어 판정에 연결합니다. */
 	void BindExtractionPoints();
@@ -76,18 +78,28 @@ private:
 	void EvaluateRaidParticipants();
 	/** 정상 탈출 저장을 요청하고 플레이어를 관전 상태로 전환합니다. */
 	void CompletePlayerExtraction(APlayerState* PlayerState);
+	/** 모든 참가자의 개인 결과가 정해졌으면 실패 손실을 반영하고 파티 귀환을 시작합니다. */
+	void FinalizeRaidIfResolved();
+	/** 실패자의 휴대 물품을 제거한 뒤 기존 체크포인트 저장을 요청합니다. */
+	bool ApplyFailedParticipantResult(APlayerState* PlayerState, FString& OutError);
 	/** 플레이어 몸을 레이드 결과에 맞춰 남기거나 숨기고 관전 상태로 전환합니다. */
 	void EnterSpectating(APlayerState* PlayerState, bool bHidePawn);
 	/** 현재 몸의 서버 생명 상태에서 사망 여부를 확인합니다. */
 	static bool IsParticipantDead(const APlayerState* PlayerState);
 	/** 탈출구 완료 요청과 현재 상태가 일치하며 살아 있을 때만 확정하는 순수 판정입니다. */
 	static bool CanApplyStayCompletion(const FPDRaidParticipant& Participant, FName ExtractionId, bool bDead);
+	/** 활동 중이거나 탈출 대기 중인 참가자가 남았는지 확인합니다. */
+	static bool HasUnresolvedParticipant(const TArray<FPDRaidParticipant>& Participants);
+	/** 미탈출 손실 규칙에 따라 휴대품만 비우고 개인 창고는 보존합니다. */
+	static FPDPersonalItemSnapshot MakeFailedRaidSnapshot(const FPDPersonalItemSnapshot& CurrentSnapshot);
 	/** Seamless Travel에서 관전자 전용 표시가 정거장까지 이어지지 않게 합니다. */
 	void ClearRaidSpectatorFlags();
 
 	/** PostSeamlessTravel 전체 순회가 끝나기 전의 일시적인 0명 집계를 제외합니다. */
 	bool bSeamlessPlayersInitialized = false;
 	bool bReturnRequested = false;
+	/** 전원 결과와 실패 손실을 같은 레이드에서 두 번 반영하지 않게 합니다. */
+	bool bRaidResultFinalized = false;
 	/** 다음 Tick에서 사망 판정 후 처리할 플레이어별 탈출구 완료 요청입니다. */
 	TMap<TWeakObjectPtr<APlayerState>, FName> PendingExtractionCompletions;
 	/** 종료 시 Delegate를 해제할 수 있도록 현재 연결된 탈출구를 보관합니다. */
