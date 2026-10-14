@@ -31,10 +31,17 @@ public:
 	bool RestoreRuntime(const FString& ParticipantId, UPDInventoryComponent* Inventory, FString& OutError) const;
 	/** 서버 규칙에서만 호출합니다. 미완료 결과가 있으면 새 결과 대신 기존 결과를 재시도해야 합니다. */
 	bool CreateCheckpoint(const FString& ParticipantId, const UPDInventoryComponent* Inventory, FPDProfileCheckpoint& OutCheckpoint, FString& OutError);
+	/** 승인된 정거장 이탈 시에만 이전 미완료 결과를 최신 상태로 대체합니다. 저장 성공으로 간주하지 않습니다. */
+	bool CreateExitCheckpoint(const FString& ParticipantId, const UPDInventoryComponent* Inventory, FPDProfileCheckpoint& OutCheckpoint, FString& OutError);
 	/** RPC 소유자로 구한 참가자와 현재 결과 ID를 대조합니다. 실패 시 완료로 처리하지 않습니다. */
 	bool AcknowledgeCheckpoint(const FString& ParticipantId, const FGuid& ResultId, bool bSuccess, int64 ClientRevision, const FString& Error);
 
 private:
+	/** 기존 검증·스냅샷 경로를 재사용하며 종료 정책에서만 미완료 저장을 허용합니다. */
+	bool CaptureRuntimeInternal(const FString& ParticipantId, const UPDInventoryComponent* Inventory, FString& OutError, bool bAllowUnfinished);
+	/** 일반 체크포인트와 종료 체크포인트의 검증·순서 발급을 공유합니다. */
+	bool CreateCheckpointInternal(const FString& ParticipantId, const UPDInventoryComponent* Inventory,
+		FPDProfileCheckpoint& OutCheckpoint, FString& OutError, bool bAllowUnfinished);
 	UPROPERTY(Transient)
 	TMap<FString, FPDSessionPlayerProfile> Profiles;
 	FGuid SessionId;

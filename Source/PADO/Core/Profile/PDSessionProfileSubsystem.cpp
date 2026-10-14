@@ -69,9 +69,15 @@ bool UPDSessionProfileSubsystem::RegisterProfile(const FString& ParticipantId, c
 
 bool UPDSessionProfileSubsystem::CaptureRuntime(const FString& ParticipantId, const UPDInventoryComponent* Inventory, FString& OutError)
 {
+	return CaptureRuntimeInternal(ParticipantId, Inventory, OutError, false);
+}
+
+bool UPDSessionProfileSubsystem::CaptureRuntimeInternal(const FString& ParticipantId,
+	const UPDInventoryComponent* Inventory, FString& OutError, const bool bAllowUnfinished)
+{
 	OutError.Reset();
 	FPDSessionPlayerProfile* Profile = Profiles.Find(ParticipantId);
-	if (!Profile || !PDSessionProfiles::IsServerInventory(Inventory) || Profile->HasUnfinishedCheckpoint())
+	if (!Profile || !PDSessionProfiles::IsServerInventory(Inventory) || (!bAllowUnfinished && Profile->HasUnfinishedCheckpoint()))
 	{
 		OutError = TEXT("프로필 초기화와 저장 결과 확인을 완료해야 합니다.");
 		return false;
@@ -104,7 +110,19 @@ bool UPDSessionProfileSubsystem::RestoreRuntime(const FString& ParticipantId, UP
 
 bool UPDSessionProfileSubsystem::CreateCheckpoint(const FString& ParticipantId, const UPDInventoryComponent* Inventory, FPDProfileCheckpoint& OutCheckpoint, FString& OutError)
 {
-	if (!CaptureRuntime(ParticipantId, Inventory, OutError))
+	return CreateCheckpointInternal(ParticipantId, Inventory, OutCheckpoint, OutError, false);
+}
+
+bool UPDSessionProfileSubsystem::CreateExitCheckpoint(const FString& ParticipantId, const UPDInventoryComponent* Inventory,
+	FPDProfileCheckpoint& OutCheckpoint, FString& OutError)
+{
+	return CreateCheckpointInternal(ParticipantId, Inventory, OutCheckpoint, OutError, true);
+}
+
+bool UPDSessionProfileSubsystem::CreateCheckpointInternal(const FString& ParticipantId, const UPDInventoryComponent* Inventory,
+	FPDProfileCheckpoint& OutCheckpoint, FString& OutError, const bool bAllowUnfinished)
+{
+	if (!CaptureRuntimeInternal(ParticipantId, Inventory, OutError, bAllowUnfinished))
 	{
 		return false;
 	}
