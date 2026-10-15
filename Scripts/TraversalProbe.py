@@ -98,7 +98,7 @@ def start(label='Standalone',include_rejection=False,only_cases=None):
             if key in report: checks.append(report[key])
         if case['name']=='RepeatedJump': checks.append(report['sequence_count']==1)
         if case['name']=='AirCatch': checks.append(report['catch_montage_seen'])
-        if case['name']=='Death': checks.append(report['dead_on_all_peers'])
+        if case['name']=='Death': checks.extend([report['dead_on_all_peers'],report.get('death_ready',False)])
         # Falling into a cliff is compared at slightly different network presentation times.
         if case['name']!='Vault': checks.append(report['max_final_position_error_cm']<15)
         report['passed']=all(checks)
@@ -154,8 +154,17 @@ def start(label='Standalone',include_rejection=False,only_cases=None):
                 assert authority.get_component_by_class(unreal.PDKnockbackComponent).apply_knockback(request)
                 state['cancelled']=True
             if case['name']=='Death' and elapsed>0.3 and not state['cancelled']:
-                assert authority.get_component_by_class(unreal.PDHealthComponent).kill(None,None)
-                state['cancelled']=True
+                report=result['cases'][-1]
+                expected_observers={i for i,m,r,p in observations if r=='SimulatedProxy'}
+                seen_observers={v['world'] for sample in report['samples'] for v in sample['worlds'] if v['role']=='SimulatedProxy' and v['active']}
+                # Kill only after observers have seen the traversal; this tests interruption,
+                # while early death before replication is recorded separately.
+                ready=expected_observers.issubset(seen_observers) and json.loads(unreal.PDTraversalEditorLibrary.capture_traversal_state(authority))['active']
+                if ready or elapsed>2.0:
+                    report['death_ready']=ready
+                    report['death_time']=elapsed
+                    assert authority.get_component_by_class(unreal.PDHealthComponent).kill(None,None)
+                    state['cancelled']=True
             if case['name']=='ServerRejectReleased':
                 if elapsed>0.025 and not state['removed']:
                     objects=unreal.GameplayStatics.get_all_actors_of_class(authority,unreal.StaticMeshActor)

@@ -186,9 +186,12 @@ bool UPDTraversalComponent::SetWarpTargets(FPDTraversalState& Plan) const
             if (!GetWorld()->LineTraceSingleByChannel(Floor, Landing + FVector(0,0,Definition->MaxDrop), Landing - FVector(0,0,Definition->MaxDrop), Definition->TraceChannel, Query)
                 || Floor.ImpactNormal.Z < Character->GetCharacterMovement()->GetWalkableFloorZ()) return false;
             Landing.Z = Floor.ImpactPoint.Z;
-            const FVector Center = Landing + FVector(0,0,Capsule->GetScaledCapsuleHalfHeight() + Definition->Clearance);
+            FVector ExecutionCenter;
+            float Radius = 0.f, HalfHeight = 0.f;
+            if (!GetExecutionCapsule(ExecutionCenter, Radius, HalfHeight)) return false;
+            const FVector Center = Landing + FVector(0,0,HalfHeight + Definition->Clearance);
             if (GetWorld()->OverlapBlockingTestByChannel(Center, FQuat::Identity, Capsule->GetCollisionObjectType(),
-                FCollisionShape::MakeCapsule(Capsule->GetScaledCapsuleRadius(), Capsule->GetScaledCapsuleHalfHeight()), Query)) return false;
+                FCollisionShape::MakeCapsule(Radius, HalfHeight), Query)) return false;
             Plan.BackFloor = Landing;
         }
         Component->AddOrUpdateWarpTargetFromLocationAndRotation(TEXT("BackFloor"), Plan.BackFloor, FRotator::ZeroRotator);
