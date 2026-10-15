@@ -28,8 +28,16 @@ namespace PDRaidHUDViewModel
 		const float Drain = Life.GetDownedHealthDrainPerSecond();
 		return !Life.IsBeingRevived() && Drain > 0.f ? Life.GetDownedHealth() / Drain : -1.f;
 	}
+
+	/** 맵 이동 중 같은 사람의 PlayerState가 바뀌어도 PlayerId로 한 사람으로 본다. */
+	bool IsSameMember(const FPDRaidHUDMember& A, const FPDRaidHUDMember& B)
+	{
+		if (A.PlayerState && A.PlayerState == B.PlayerState) return true;
+		return A.PlayerId != 0 && A.PlayerId == B.PlayerId;
+	}
 }
 using PDRaidHUDViewModel::DownedSecondsOf;
+using PDRaidHUDViewModel::IsSameMember;
 
 FText UPDRaidHUDViewModel::Text(FName Key)
 {
@@ -117,8 +125,11 @@ void UPDRaidHUDViewModel::Refresh()
 		for (APlayerState* Other : GS->PlayerArray)
 		{
 			if (!IsValid(Other) || Other == PS) continue;
+			// 본인의 이전 PlayerState가 잠시 남아 있어도 동료로 보이지 않게 한다.
+			if (PS && Other->GetPlayerId() != 0 && Other->GetPlayerId() == PS->GetPlayerId()) continue;
 			FPDRaidHUDMember Member;
 			Member.PlayerState = Other;
+			Member.PlayerId = Other->GetPlayerId();
 			Member.Name = FText::FromString(Other->GetPlayerName());
 			if (const APDPlayerState* PDState = Cast<APDPlayerState>(Other))
 			{
@@ -160,16 +171,30 @@ void UPDRaidHUDViewModel::Refresh()
 				default: break;
 				}
 			}
+			// 이전·새 PlayerState가 함께 있으면 폰이 붙은 쪽 하나만 보여 준다.
+			if (FPDRaidHUDMember* Existing = Members.FindByPredicate([&Member](const FPDRaidHUDMember& M) { return IsSameMember(M, Member); }))
+			{
+				if (!Existing->PlayerState->GetPawn() && Other->GetPawn()) *Existing = Member;
+				continue;
+			}
 			Members.Add(Member);
 		}
 	}
+	// 연결 끊김으로 남긴 사람이 새 PlayerState로 다시 보이면(맵 이동) 남긴 칸을 지운다.
+	DepartedMembers.RemoveAll([this](const FPDRaidHUDMember& Departed)
+	{
+		return Members.ContainsByPredicate([&Departed](const FPDRaidHUDMember& M)
+		{
+			return M.PlayerState != Departed.PlayerState && IsSameMember(M, Departed);
+		});
+	});
 	if (Raid)
 	{
 		// 서버 명단에서 사라진 동료(연결 종료)는 마지막 이름으로 칸을 남긴다. 이미 탈출했으면 탈출 완료를 유지한다.
 		for (const FPDRaidHUDMember& Previous : LastRaidMembers)
 		{
-			const bool bStillListed = Members.ContainsByPredicate([&Previous](const FPDRaidHUDMember& M) { return M.PlayerState == Previous.PlayerState; });
-			const bool bAlreadyDeparted = DepartedMembers.ContainsByPredicate([&Previous](const FPDRaidHUDMember& M) { return M.PlayerState == Previous.PlayerState; });
+			const bool bStillListed = Members.ContainsByPredicate([&Previous](const FPDRaidHUDMember& M) { return IsSameMember(M, Previous); });
+			const bool bAlreadyDeparted = DepartedMembers.ContainsByPredicate([&Previous](const FPDRaidHUDMember& M) { return IsSameMember(M, Previous); });
 			if (!bStillListed && !bAlreadyDeparted)
 			{
 				FPDRaidHUDMember& Departed = DepartedMembers.Add_GetRef(Previous);
@@ -182,7 +207,7 @@ void UPDRaidHUDViewModel::Refresh()
 	// 퇴장 직전에 제공한 상태는 PlayerArray에서 빠져도 해당 칸을 유지한다.
 	for (const auto& Member : DepartedMembers)
 	{
-		if (!Members.ContainsByPredicate([&Member](const FPDRaidHUDMember& M) { return M.PlayerState == Member.PlayerState; }))
+		if (!Members.ContainsByPredicate([&Member](const FPDRaidHUDMember& M) { return IsSameMember(M, Member); }))
 		{
 			Members.Add(Member);
 		}
@@ -333,6 +358,7 @@ void UPDRaidHUDViewModel::SetMemberStatus(APlayerState* Player, EPDRaidHUDMember
 		{
 			FPDRaidHUDMember Member;
 			Member.PlayerState = Player;
+			Member.PlayerId = Player->GetPlayerId();
 			Member.Name = FText::FromString(Player->GetPlayerName());
 			Member.Status = Status;
 			DepartedMembers.Add(Member);

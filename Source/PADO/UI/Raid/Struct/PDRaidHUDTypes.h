@@ -30,6 +30,8 @@ struct FPDRaidHUDMember
 {
 	GENERATED_BODY()
 	UPROPERTY(BlueprintReadOnly) TObjectPtr<APlayerState> PlayerState;
+	/** 같은 사람 구분값이다. Seamless Travel로 PlayerState가 새로 만들어져도 이어진다. 0이면 PlayerState로 구분한다. */
+	UPROPERTY(BlueprintReadOnly) int32 PlayerId = 0;
 	UPROPERTY(BlueprintReadOnly) FText Name;
 	UPROPERTY(BlueprintReadOnly) float Health = 0.f;
 	UPROPERTY(BlueprintReadOnly) float MaxHealth = 0.f;

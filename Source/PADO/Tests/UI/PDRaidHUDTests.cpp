@@ -330,6 +330,32 @@ bool FPDRaidHUDRenderTest::RunTest(const FString&)
 		Participants.Pop();
 		TestTrue(TEXT("Teammate removed from the roster keeps a disconnected slot"), MateStatus() == EPDRaidHUDMemberStatus::Disconnected);
 		Participants.Reset();
+
+		// 맵 이동 중 같은 사람의 PlayerState가 새로 만들어져도(PlayerId 유지) 한 칸만 보인다.
+		const auto CountNamed = [&VM](const TCHAR* Name)
+		{
+			return VM->Members.FilterByPredicate([Name](const FPDRaidHUDMember& M) { return M.Name.ToString() == Name; }).Num();
+		};
+		auto* OldState = World->SpawnActor<APDPlayerState>();
+		OldState->SetPlayerName(TEXT("Traveller"));
+		OldState->SetPlayerId(4321);
+		State->PlayerArray.AddUnique(OldState);
+		VM->Refresh();
+		State->PlayerArray.Remove(OldState);
+		VM->Refresh();
+		auto* NewState = World->SpawnActor<APDPlayerState>();
+		NewState->SetPlayerName(TEXT("Traveller"));
+		NewState->SetPlayerId(4321);
+		State->PlayerArray.AddUnique(NewState);
+		VM->Refresh();
+		TestEqual(TEXT("Replaced player state of the same player is shown once"), CountNamed(TEXT("Traveller")), 1);
+		const FPDRaidHUDMember* Traveller = VM->Members.FindByPredicate([NewState](const FPDRaidHUDMember& M) { return M.PlayerState == NewState; });
+		TestTrue(TEXT("The returned player is not left as disconnected"), Traveller && Traveller->Status != EPDRaidHUDMemberStatus::Disconnected);
+		State->PlayerArray.AddUnique(OldState);
+		VM->Refresh();
+		TestEqual(TEXT("Old and new player states listed together are merged"), CountNamed(TEXT("Traveller")), 1);
+		State->PlayerArray.Remove(OldState);
+		State->PlayerArray.Remove(NewState);
 	}
 	if (UPDAbilitySystemComponent* AbilitySystem = PS->GetPDAbilitySystemComponent())
 	{
