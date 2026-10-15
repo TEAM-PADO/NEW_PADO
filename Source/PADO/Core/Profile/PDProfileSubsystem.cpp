@@ -19,6 +19,9 @@ namespace PDProfileStorage
 void UPDProfileSubsystem::Deinitialize()
 {
 	bDeinitializing = true;
+	FTSTicker::RemoveTicker(SlotOperationTicker);
+	SlotOperationTicker.Reset();
+	ActiveSlotOperation = FPDProfileOperationResult();
 	bRetryFailedSaves = false;
 	CancelSaveRetry();
 	Super::Deinitialize();
@@ -44,10 +47,27 @@ bool UPDProfileSubsystem::MakeSlotName(const FString& OwnerId, const FString& Sl
 	return true;
 }
 
-bool UPDProfileSubsystem::CanSelectProfile(FString& OutError) const
+bool UPDProfileSubsystem::CanSelectProfile(FString& OutError, EPDProfileResultCode& OutCode, const bool bAllowDirty) const
 {
 	OutError.Reset();
-	if (IsBusy() || IsDirty() || BoundSessionId.IsValid())
+	OutCode = EPDProfileResultCode::Success;
+	if (bDeinitializing)
+	{
+		OutCode = EPDProfileResultCode::ShuttingDown;
+	}
+	else if (BoundSessionId.IsValid())
+	{
+		OutCode = EPDProfileResultCode::SessionBound;
+	}
+	else if (bLoading || bDispatchingResults || PendingSaves.Num() > 0 || IsSaveRetryPending() || IsSlotOperationBlockingLegacyRequests())
+	{
+		OutCode = EPDProfileResultCode::Busy;
+	}
+	else if (!bAllowDirty && IsDirty())
+	{
+		OutCode = EPDProfileResultCode::UnsavedChanges;
+	}
+	if (OutCode != EPDProfileResultCode::Success)
 	{
 		OutError = TEXT("세션 바인딩, 진행 작업과 미저장 변경을 완료한 뒤 슬롯을 선택해야 합니다.");
 		return false;
@@ -58,17 +78,19 @@ bool UPDProfileSubsystem::CanSelectProfile(FString& OutError) const
 bool UPDProfileSubsystem::CreateProfile(const FString& OwnerId, const FString& SlotId, FString& OutError)
 {
 	FString SlotName;
-	if (!CanSelectProfile(OutError))
+	if (!CanSelectProfile(OutError, LastResultCode))
 	{
 		return false;
 	}
 	if (!MakeSlotName(OwnerId, SlotId, SlotName))
 	{
+		LastResultCode = EPDProfileResultCode::InvalidIdentifier;
 		OutError = TEXT("계정 ID 또는 슬롯 ID 형식이 올바르지 않습니다.");
 		return false;
 	}
 	if (UGameplayStatics::DoesSaveGameExist(SlotName, PDProfileStorage::UserIndex))
 	{
+		LastResultCode = EPDProfileResultCode::SlotOccupied;
 		OutError = TEXT("이미 저장 파일이 존재합니다. 기존 슬롯을 로드해야 합니다.");
 		return false;
 	}
@@ -86,12 +108,13 @@ bool UPDProfileSubsystem::CreateProfile(const FString& OwnerId, const FString& S
 bool UPDProfileSubsystem::RequestLoadProfile(const FString& OwnerId, const FString& SlotId, FString& OutError)
 {
 	FString SlotName;
-	if (!CanSelectProfile(OutError))
+	if (!CanSelectProfile(OutError, LastResultCode))
 	{
 		return false;
 	}
 	if (!MakeSlotName(OwnerId, SlotId, SlotName))
 	{
+		LastResultCode = EPDProfileResultCode::InvalidIdentifier;
 		OutError = TEXT("계정 ID 또는 슬롯 ID 형식이 올바르지 않습니다.");
 		return false;
 	}
@@ -103,25 +126,22 @@ bool UPDProfileSubsystem::RequestLoadProfile(const FString& OwnerId, const FStri
 
 void UPDProfileSubsystem::HandleLoadComplete(const FString& SlotName, int32 UserIndex, USaveGame* Loaded, FString ExpectedOwnerId)
 {
+	if (bDeinitializing)
+	{
+		return;
+	}
 	bLoading = false;
 	const UPDProfileSaveGame* Save = Cast<UPDProfileSaveGame>(Loaded);
 	FString Error;
-	if (!Save)
+	EPDProfileResultCode Code = ValidateProfileFile(Loaded, ExpectedOwnerId);
+	if (ActiveSlotOperation.Operation == EPDProfileOperation::LoadSlot && !IsSlotOperationAccountCurrent())
 	{
-		Error = TEXT("저장 파일이 없거나 읽을 수 없는 형식입니다. 파일을 자동으로 덮어쓰지 않습니다.");
+		Code = EPDProfileResultCode::AccountChanged;
 	}
-	else if (Save->SaveVersion < UPDProfileSaveGame::MinimumSupportedSaveVersion
-	|| Save->SaveVersion > UPDProfileSaveGame::CurrentSaveVersion
-	|| Save->OwnerId != ExpectedOwnerId
-	|| !Save->Profile.ProfileId.IsValid()
-	|| Save->Profile.ProfileRevision <= 0
-	|| (Save->SaveVersion >= 2
-		&& Save->Profile.ActiveRaidId.IsValid()
-		&& Save->Profile.ProfileRevision == MAX_int64)
-	|| (Save->Profile.bHasItemSnapshot
-		&& !FPDPersonalItemSnapshot::IsSupportedVersion(Save->Profile.Items.Version)))
+	LastResultCode = Code;
+	if (Code != EPDProfileResultCode::Success)
 	{
-		Error = TEXT("저장 버전, 소유 계정 또는 프로필 정보가 올바르지 않습니다.");
+		Error = DescribeResult(Code);
 	}
 	else
 	{
@@ -155,18 +175,21 @@ void UPDProfileSubsystem::HandleLoadComplete(const FString& SlotName, int32 User
 	{
 		/** 재저장 실패에도 파일의 기존 미완료 기록이 다음 로드에서 같은 손실 규칙을 다시 적용합니다. */
 		FString SaveError;
+		/** 실제 로드의 미완료 출격 복구 저장은 해당 UI 로드 요청 내부 작업입니다. */
+		TGuardValue<bool> Executing(bExecutingSlotOperation, true);
 		if (RequestSave(SaveError, true) == 0)
 		{
 			UE_LOG(LogPDSession, Error, TEXT("PD.Profile.RaidRecovery: save request failed: %s"), *SaveError);
 		}
 	}
 	OnLoadComplete.Broadcast(Error.IsEmpty(), Error);
+	CompleteSlotLoad(Code, Error);
 }
 
 bool UPDProfileSubsystem::CommitConfirmedItems(const FPDPersonalItemSnapshot& Snapshot, const UPDInventoryComponent* Validator, FString& OutError)
 {
 	OutError.Reset();
-	if (!bHasProfile || bLoading || !Validator)
+	if (!bHasProfile || bLoading || IsSlotOperationBlockingLegacyRequests() || !Validator)
 	{
 		OutError = TEXT("로드된 개인 프로필과 아이템 검증 컴포넌트가 필요합니다.");
 		return false;
@@ -189,7 +212,7 @@ bool UPDProfileSubsystem::CommitConfirmedItems(const FPDPersonalItemSnapshot& Sn
 bool UPDProfileSubsystem::BindSession(const FGuid& SessionId, FString& OutError)
 {
 	OutError.Reset();
-	if (!bHasProfile || !SessionId.IsValid() || (BoundSessionId.IsValid() && BoundSessionId != SessionId))
+	if (!bHasProfile || IsSlotOperationBlockingLegacyRequests() || !SessionId.IsValid() || (BoundSessionId.IsValid() && BoundSessionId != SessionId))
 	{
 		OutError = TEXT("선택한 프로필이 없거나 다른 세션에 바인딩되어 있습니다.");
 		return false;
@@ -289,7 +312,24 @@ bool UPDProfileSubsystem::CommitCheckpoint(const FPDProfileCheckpoint& Checkpoin
 int64 UPDProfileSubsystem::RequestSave(FString& OutError, const bool bRetryOnFailure)
 {
 	OutError.Reset();
-	if (bDeinitializing || !bHasProfile || bLoading || NextRequestId == MAX_int64 || PendingSaves.Num() >= PDProfileStorage::MaxPendingSaves)
+	LastResultCode = EPDProfileResultCode::Success;
+	if (bDeinitializing)
+	{
+		LastResultCode = EPDProfileResultCode::ShuttingDown;
+	}
+	else if (!bHasProfile)
+	{
+		LastResultCode = EPDProfileResultCode::NoProfile;
+	}
+	else if (bLoading || IsSlotOperationBlockingLegacyRequests())
+	{
+		LastResultCode = EPDProfileResultCode::Busy;
+	}
+	else if (NextRequestId == MAX_int64 || PendingSaves.Num() >= PDProfileStorage::MaxPendingSaves)
+	{
+		LastResultCode = EPDProfileResultCode::RequestLimit;
+	}
+	if (LastResultCode != EPDProfileResultCode::Success)
 	{
 		OutError = TEXT("프로필이 없거나 로드 중이거나 저장 요청 한도에 도달했습니다.");
 		return 0;
@@ -352,6 +392,7 @@ void UPDProfileSubsystem::HandleSaveComplete(const FString& SlotName, int32 User
 	Result.ProfileRevision = PendingSaves[0]->Profile.ProfileRevision;
 	Result.SlotName = SlotName;
 	Result.bSuccess = bSuccess;
+	Result.Code = bSuccess ? EPDProfileResultCode::Success : EPDProfileResultCode::SaveFailed;
 	if (bSuccess)
 	{
 		LastSavedRevision = Result.ProfileRevision;
@@ -381,6 +422,7 @@ void UPDProfileSubsystem::HandleSaveComplete(const FString& SlotName, int32 User
 			Cancellation.RequestId = PendingRequestIds[Index];
 			Cancellation.ProfileRevision = PendingSaves[Index]->Profile.ProfileRevision;
 			Cancellation.SlotName = SlotName;
+			Cancellation.Code = EPDProfileResultCode::Cancelled;
 			Cancellation.Error = TEXT("이전 저장 실패로 대기 요청이 취소되었습니다. 최신 캐시를 다시 저장해 주세요.");
 			Cancelled.Add(Cancellation);
 		}
@@ -389,6 +431,7 @@ void UPDProfileSubsystem::HandleSaveComplete(const FString& SlotName, int32 User
 		/** 완료 이벤트 구독자가 대기 상태를 즉시 읽을 수 있도록 통지 전에 예약합니다. */
 		ScheduleSaveRetry();
 		OnSaveComplete.Broadcast(Result);
+		CompleteSlotSave(Result);
 		for (const FPDProfileSaveResult& Cancellation : Cancelled)
 		{
 			OnSaveComplete.Broadcast(Cancellation);
@@ -399,6 +442,7 @@ void UPDProfileSubsystem::HandleSaveComplete(const FString& SlotName, int32 User
 		/** 이전 사본만 저장된 동안 최신 캐시가 바뀌었다면 남은 확정 상태도 다시 저장합니다. */
 		ScheduleSaveRetry();
 		OnSaveComplete.Broadcast(Result);
+		CompleteSlotSave(Result);
 	}
 	bDispatchingResults = false;
 	BeginNextSave();
