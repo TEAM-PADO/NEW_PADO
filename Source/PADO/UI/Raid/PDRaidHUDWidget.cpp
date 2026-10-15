@@ -505,8 +505,8 @@ int32 UPDRaidHUDWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Geo
 		Label({ListX+12,MenuY+38.f+Count*35.f}, FText::Format(ST(TEXT("Ammo.Hint")), GetDefault<UPDUISettings>()->AmmoListKey.GetDisplayName(false)), 11, Theme->Muted);
 	}
 
-	// 회복·소생·아이템 사용·재장전 진행. 기절 중에는 손을 쓰지 못해 그리지 않는다.
-	if (ViewModel->bTimedAction && !ViewModel->bDowned && ViewModel->TimedActionDuration > 0.f)
+	// 회복·소생·아이템 사용·재장전 진행. 기절 중에는 손을 쓰지 못하므로 소생받는 진행만 그린다.
+	if (ViewModel->bTimedAction && (!ViewModel->bDowned || ViewModel->bTimedActionIsBeingRevived) && ViewModel->TimedActionDuration > 0.f)
 	{
 		constexpr float GaugeWidth = 280.f;
 		const float Y = MiddleY + 46.f;
@@ -521,6 +521,42 @@ int32 UPDRaidHUDWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Geo
 		Label({Left+GaugeWidth-12-SecondsWidth,Y+6}, Seconds, 13, Theme->Muted);
 		Box({Left+12,Y+30}, {GaugeWidth-24,5}, Theme->Surface);
 		Box({Left+12,Y+30}, {(GaugeWidth-24) * FMath::Clamp(1.f - ViewModel->TimedActionRemaining / ViewModel->TimedActionDuration, 0.f, 1.f),5}, Theme->Accent);
+	}
+	// 동료에게도 쓸 수 있는 아이템을 들면 게이지 자리에 자신·동료 사용 키를 안내한다. 사용을 시작하면 게이지가 대신한다.
+	else if (ViewModel->bShowUseHints && !ViewModel->bDowned)
+	{
+		constexpr int32 KeyFontSize = 12;
+		constexpr int32 HintFontSize = 13;
+		constexpr float IconSize = 20.f;
+		constexpr float ChipGap = 8.f;
+		constexpr float HintGap = 26.f;
+		const float Y = MiddleY + 46.f;
+		const auto KeyLabel = [&](const FKey& Key)
+		{
+			if (Key == EKeys::LeftMouseButton) return ST(TEXT("Key.LeftMouse"));
+			if (Key == EKeys::RightMouseButton) return ST(TEXT("Key.RightMouse"));
+			return Key.GetDisplayName(false);
+		};
+		// 아이콘을 지정한 키는 아이콘, 아니면 키 칸(KeyChip과 같은 폭)이다.
+		const auto ChipWidth = [&](const FKey& Key)
+		{
+			return KeyIcons.Contains(Key) ? IconSize : FMath::Max(KeyFontSize * 1.1f, TextWidth(KeyLabel(Key), KeyFontSize)) + 8.f;
+		};
+		const TPair<FKey, FText> Hints[] = {
+			{ ViewModel->SelfUseKey, ST(TEXT("Hint.UseSelf")) },
+			{ ViewModel->TeammateUseKey, ST(TEXT("Hint.UseTeammate")) } };
+		float Total = HintGap * (UE_ARRAY_COUNT(Hints) - 1);
+		for (const auto& Hint : Hints) Total += ChipWidth(Hint.Key) + ChipGap + TextWidth(Hint.Value, HintFontSize);
+		float X = Center - Total * .5f;
+		PanelBox({X - 12.f, Y}, {Total + 24.f, 32.f}, Panel);
+		for (const auto& Hint : Hints)
+		{
+			if (const FSlateBrush* Icon = KeyIcons.Find(Hint.Key)) Box({X, Y + 6.f}, {IconSize, IconSize}, Theme->Foreground, Icon);
+			else KeyChip({X + 4.f, Y + 7.f}, KeyLabel(Hint.Key), KeyFontSize);
+			X += ChipWidth(Hint.Key) + ChipGap;
+			Label({X, Y + 6.f}, Hint.Value, HintFontSize, Theme->Foreground);
+			X += TextWidth(Hint.Value, HintFontSize) + HintGap;
+		}
 	}
 	// 탈출 대기(S15). 회복·재장전 게이지 자리 바로 아래에 고정해 둘이 함께 떠도 겹치지 않는다.
 	if (ViewModel->bExtracting && ViewModel->ExtractionDuration > 0.f)
