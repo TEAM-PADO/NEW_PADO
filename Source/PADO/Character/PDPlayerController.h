@@ -244,6 +244,8 @@ private:
 	void HandleCrouch();
 	void HandleInteract();
     void HandleInteractReleased();
+	/** 레이드 관전 중에만 기존 공격·조준 입력을 동료 대상 전환으로 해석합니다. */
+	bool IsRaidSpectating() const;
 	void HandleAttackStarted();
 	void HandleAttackCompleted();
 	void HandleReload();
