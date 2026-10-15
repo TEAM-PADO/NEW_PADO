@@ -20,10 +20,14 @@ namespace PDSessionKeys
 	const FName ProductId(TEXT("PADO_ProductId"));
 	const FName RoomName(TEXT("PADO_RoomName"));
 	const FName Visibility(TEXT("PADO_AccessType"));
+	const FName GamePlayers(TEXT("PADO_GamePlayers"));
 }
 
 namespace
 {
+	/** 온라인 목록은 주기적으로 갱신하며 실패 시 매 프레임 재요청하지 않습니다. */
+	constexpr float PopulationRefreshSeconds = 1.0f;
+	constexpr double PopulationRetrySeconds = 5.0;
 	FString CreatePasswordVerifier(const FString& Password, const FString& Salt)
 	{
 		const FString SaltedPassword = Salt + TEXT(":") + Password;
@@ -55,16 +59,23 @@ void UPDSessionSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 		FOnDestroySessionCompleteDelegate::CreateUObject(this, &ThisClass::HandleDestroyComplete));
 	FindHandle = SessionInterface->AddOnFindSessionsCompleteDelegate_Handle(
 		FOnFindSessionsCompleteDelegate::CreateUObject(this, &ThisClass::HandleFindComplete));
+	PopulationUpdateHandle = SessionInterface->AddOnUpdateSessionCompleteDelegate_Handle(
+		FOnUpdateSessionCompleteDelegate::CreateUObject(this, &ThisClass::HandlePopulationUpdateComplete));
+	PopulationTicker = FTSTicker::GetCoreTicker().AddTicker(
+		FTickerDelegate::CreateUObject(this, &ThisClass::RefreshAdvertisedPopulation), PopulationRefreshSeconds);
 }
 
 void UPDSessionSubsystem::Deinitialize()
 {
+	FTSTicker::RemoveTicker(PopulationTicker);
+	PopulationTicker.Reset();
 	if (SessionInterface.IsValid())
 	{
 		SessionInterface->ClearOnCreateSessionCompleteDelegate_Handle(CreateHandle);
 		SessionInterface->ClearOnJoinSessionCompleteDelegate_Handle(JoinHandle);
 		SessionInterface->ClearOnDestroySessionCompleteDelegate_Handle(DestroyHandle);
 		SessionInterface->ClearOnFindSessionsCompleteDelegate_Handle(FindHandle);
+		SessionInterface->ClearOnUpdateSessionCompleteDelegate_Handle(PopulationUpdateHandle);
 	}
 
 	ActiveSearch.Reset();
@@ -273,6 +284,63 @@ int32 UPDSessionSubsystem::CountGamePlayers(const UWorld* World)
 	return Count;
 }
 
+bool UPDSessionSubsystem::RefreshAdvertisedPopulation(float DeltaSeconds)
+{
+	UWorld* World = GetWorld();
+	FNamedOnlineSession* Session = SessionInterface.IsValid() ? SessionInterface->GetNamedSession(NAME_GameSession) : nullptr;
+	if (!Session || !Session->bHosting || !Session->SessionInfo.IsValid() || !World || !World->IsGameWorld()
+		|| World->GetNetMode() == NM_Client || !World->GetAuthGameMode() || World->IsInSeamlessTravel()
+		|| !World->NextURL.IsEmpty() || Operation != EOperation::None || bPopulationUpdateInFlight
+		|| FPlatformTime::Seconds() < NextPopulationRetryTime)
+	{
+		return true;
+	}
+	const int32 Current = FMath::Clamp(CountGamePlayers(World), 0, GetCurrentSessionMaxPlayers());
+	if (Current == 0 || Current == PublishedPopulation)
+	{
+		return true;
+	}
+	FOnlineSessionSettings UpdatedSettings = Session->SessionSettings;
+	UpdatedSettings.Set(PDSessionKeys::GamePlayers, Current, EOnlineDataAdvertisementType::ViaOnlineServiceAndPing);
+	UpdatingPopulation = Current;
+	UpdatingSessionId = Session->SessionInfo->GetSessionId().ToString();
+	bPopulationUpdateInFlight = true;
+	if (!SessionInterface->UpdateSession(NAME_GameSession, UpdatedSettings, true))
+	{
+		bPopulationUpdateInFlight = false;
+		NextPopulationRetryTime = FPlatformTime::Seconds() + PopulationRetrySeconds;
+		UE_LOG(LogPDSession, Warning, TEXT("PD.Session.Population: update rejected. Retrying in %.0f seconds."), PopulationRetrySeconds);
+	}
+	return true;
+}
+
+void UPDSessionSubsystem::HandlePopulationUpdateComplete(const FName SessionName, const bool bSuccess)
+{
+	if (SessionName != NAME_GameSession || !bPopulationUpdateInFlight)
+	{
+		return;
+	}
+	bPopulationUpdateInFlight = false;
+	const FNamedOnlineSession* Session = SessionInterface.IsValid() ? SessionInterface->GetNamedSession(NAME_GameSession) : nullptr;
+	/** 이전 세션의 늦은 갱신 완료를 새 방의 광고 성공으로 기록하지 않습니다. */
+	if (!Session || !Session->bHosting || !Session->SessionInfo.IsValid()
+		|| Session->SessionInfo->GetSessionId().ToString() != UpdatingSessionId)
+	{
+		return;
+	}
+	if (bSuccess)
+	{
+		PublishedPopulation = UpdatingPopulation;
+		UE_LOG(LogPDSession, Display, TEXT("PD.Session.Population: advertised %d/%d game players."),
+			PublishedPopulation, GetCurrentSessionMaxPlayers());
+	}
+	else
+	{
+		NextPopulationRetryTime = FPlatformTime::Seconds() + PopulationRetrySeconds;
+		UE_LOG(LogPDSession, Warning, TEXT("PD.Session.Population: update failed. Retrying in %.0f seconds."), PopulationRetrySeconds);
+	}
+}
+
 bool UPDSessionSubsystem::HasActiveSession() const
 {
 	return SessionInterface.IsValid() && SessionInterface->GetNamedSession(NAME_GameSession) != nullptr;
@@ -340,6 +408,8 @@ void UPDSessionSubsystem::BeginCreate(const FPDSessionSettings& Settings)
 	OnlineSettings.bAllowJoinViaPresence = true;
 	OnlineSettings.bAllowJoinViaPresenceFriendsOnly = false;
 	OnlineSettings.bUseLobbiesIfAvailable = Settings.bUseLobbiesIfAvailable;
+	/** Listen 호스트 1명으로 시작하며 실제 접속 인원은 이후 호스트가 갱신합니다. */
+	OnlineSettings.Set(PDSessionKeys::GamePlayers, 1, EOnlineDataAdvertisementType::ViaOnlineServiceAndPing);
 	OnlineSettings.Set(PDSessionKeys::ProductId, Settings.ProductId, EOnlineDataAdvertisementType::ViaOnlineServiceAndPing);
 	OnlineSettings.Set(PDSessionKeys::Visibility, static_cast<int32>(Settings.Visibility), EOnlineDataAdvertisementType::ViaOnlineServiceAndPing);
 	OnlineSettings.Set(
@@ -439,6 +509,8 @@ void UPDSessionSubsystem::ConfigurePendingSessionAccess(const FPDSessionSettings
 
 void UPDSessionSubsystem::ClearActiveSessionAccess()
 {
+	PublishedPopulation = INDEX_NONE;
+	NextPopulationRetryTime = 0.0;
 	/** 개인 프로필의 세션 바인딩과 서버 캐시는 OSS 세션 수명에서만 초기화합니다. */
 	if (UGameInstance* Instance = GetGameInstance())
 	{
@@ -499,8 +571,7 @@ void UPDSessionSubsystem::HandleFindComplete(const bool bSuccess)
 			}
 
 			Entry.HostName = Result.Session.OwningUserName;
-			Entry.MaxPlayers = Result.Session.SessionSettings.NumPublicConnections;
-			Entry.CurrentPlayers = FMath::Clamp(Entry.MaxPlayers - Result.Session.NumOpenPublicConnections, 0, Entry.MaxPlayers);
+			ReadSearchPopulation(Result.Session, Entry.CurrentPlayers, Entry.MaxPlayers);
 			Entry.PingInMs = Result.PingInMs;
 			Entry.Visibility = static_cast<EPDSessionVisibility>(VisibilityValue);
 			Entry.bRequiresPassword = Entry.Visibility == EPDSessionVisibility::PasswordProtected;
@@ -511,6 +582,16 @@ void UPDSessionSubsystem::HandleFindComplete(const bool bSuccess)
 	UE_LOG(LogPDSession, Display, TEXT("PDSessionSubsystem: Session search completed. Steam results: %d, PADO results: %d."), SearchResultCount, Entries.Num());
 	ActiveSearch.Reset();
 	OnFindComplete.Broadcast(bSuccess, Entries);
+}
+
+void UPDSessionSubsystem::ReadSearchPopulation(const FOnlineSession& Session, int32& OutCurrent, int32& OutMaximum)
+{
+	OutMaximum = FMath::Max(0, Session.SessionSettings.NumPublicConnections);
+	int32 Advertised = 0;
+	OutCurrent = Session.SessionSettings.Get(PDSessionKeys::GamePlayers, Advertised)
+		&& Advertised >= 0 && Advertised <= OutMaximum
+		? Advertised
+		: FMath::Clamp(OutMaximum - Session.NumOpenPublicConnections, 0, OutMaximum);
 }
 
 void UPDSessionSubsystem::FailCreate(const FString& Error)
