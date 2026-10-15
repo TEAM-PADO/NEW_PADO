@@ -18,7 +18,7 @@
 #include "UI/Common/PDUITheme.h"
 #include "UI/PDUISubsystem.h"
 #include "UI/Station/PDStationWidgetHelpers.h"
-#include "UI/Station/PDStationSettlementWidget.h"
+#include "UI/Station/PDStationExitVoteWidget.h"
 #include "UI/Enum/PDUILayer.h"
 #include "UI/Station/ViewModel/PDStationViewModel.h"
 
@@ -26,6 +26,21 @@ namespace PDStationPrepWidget
 {
 	const TCHAR* const DefaultButtonClass = TEXT("/Game/PADO/UI/Common/WBP_PDButton.WBP_PDButton_C");
 	constexpr float WindowWidth = 680.f;
+	/** 남은 시간 표시를 다시 쓰는 주기(초)다. */
+	constexpr float CountdownInterval = 0.25f;
+
+	void ShowIf(UWidget* Widget, bool bShow)
+	{
+		if (Widget) Widget->SetVisibility(bShow ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+	}
+
+	/** 버튼 이름 뒤에 재요청까지 남은 초를 붙인다. */
+	FText WithRetrySeconds(const FText& Label, float Seconds)
+	{
+		return Seconds > 0.f
+			? FText::Format(UPDStationViewModel::Text(TEXT("Station.Vote.RetryFormat")), Label, FText::AsNumber(FMath::CeilToInt(Seconds)))
+			: Label;
+	}
 }
 
 UPDStationPrepWidget::UPDStationPrepWidget(const FObjectInitializer& ObjectInitializer)
@@ -61,12 +76,12 @@ TSharedRef<SWidget> UPDStationPrepWidget::RebuildWidget()
 
 		UVerticalBox* Body = WidgetTree->ConstructWidget<UVerticalBox>();
 		Window->AddChild(Body);
-		PDStationUI::AddText(*WidgetTree, *Body, Theme, UPDStationViewModel::Text(IsSettlementView() ? TEXT("Station.Settlement.Title") : TEXT("Station.Prep.Title")), TEXT("Text_Title"), true);
+		PDStationUI::AddText(*WidgetTree, *Body, Theme, UPDStationViewModel::Text(IsExitVoteView() ? TEXT("Station.Vote.Title") : TEXT("Station.Prep.Title")), TEXT("Text_Title"), true);
 		const float TextWidth = PDStationPrepWidget::WindowWidth - Theme.PanelPadding.Left - Theme.PanelPadding.Right;
-		if (IsSettlementView())
+		if (IsExitVoteView())
 		{
 			UCommonTextBlock* Hint = PDStationUI::AddText(*WidgetTree, *Body, Theme,
-				UPDStationViewModel::Text(TEXT("Station.Settlement.Hint")), TEXT("Text_Hint"), false, true);
+				UPDStationViewModel::Text(TEXT("Station.Vote.Hint")), TEXT("Text_Hint"), false, true);
 			Hint->SetWrapTextAt(TextWidth);
 		}
 		StatusText = PDStationUI::AddText(*WidgetTree, *Body, Theme, FText::GetEmpty(), TEXT("Text_Status"));
@@ -79,13 +94,25 @@ TSharedRef<SWidget> UPDStationPrepWidget::RebuildWidget()
 		// 확인 쪽 버튼을 왼쪽, 닫기를 오른쪽에 둔다.
 		UHorizontalBox* Buttons = WidgetTree->ConstructWidget<UHorizontalBox>();
 		Body->AddChildToVerticalBox(Buttons)->SetPadding(FMargin(0.f, 16.f, 0.f, 0.f));
-		ReadyButton = AddButton(*Buttons, UPDStationViewModel::Text(TEXT("Station.Button.Ready")), true);
-		ExchangeButton = AddButton(*Buttons, UPDStationViewModel::Text(TEXT("Station.Button.Exchange")), false);
-		StartButton = AddButton(*Buttons, UPDStationViewModel::Text(TEXT("Station.Button.Start")), false);
+		if (IsExitVoteView())
+		{
+			AgreeButton = AddButton(*Buttons, UPDStationViewModel::Text(TEXT("Station.Vote.Agree")), true);
+			DisagreeButton = AddButton(*Buttons, UPDStationViewModel::Text(TEXT("Station.Vote.Disagree")), false);
+			HostVoteButton = AddButton(*Buttons, UPDStationViewModel::Text(TEXT("Station.Vote.Start")), false);
+			if (AgreeButton) AgreeButton->OnClicked().AddUObject(this, &ThisClass::HandleAgreeClicked);
+			if (DisagreeButton) DisagreeButton->OnClicked().AddUObject(this, &ThisClass::HandleDisagreeClicked);
+			if (HostVoteButton) HostVoteButton->OnClicked().AddUObject(this, &ThisClass::HandleHostVoteClicked);
+		}
+		else
+		{
+			ReadyButton = AddButton(*Buttons, UPDStationViewModel::Text(TEXT("Station.Button.Ready")), true);
+			VoteEntryButton = AddButton(*Buttons, UPDStationViewModel::Text(TEXT("Station.Vote.Start")), false);
+			StartButton = AddButton(*Buttons, UPDStationViewModel::Text(TEXT("Station.Button.Start")), false);
+			if (ReadyButton) ReadyButton->OnClicked().AddUObject(this, &ThisClass::HandleReadyClicked);
+			if (VoteEntryButton) VoteEntryButton->OnClicked().AddUObject(this, &ThisClass::HandleVoteEntryClicked);
+			if (StartButton) StartButton->OnClicked().AddUObject(this, &ThisClass::HandleStartClicked);
+		}
 		CloseButton = AddButton(*Buttons, UPDStationViewModel::Text(TEXT("Station.Button.Close")), false);
-		if (ReadyButton) ReadyButton->OnClicked().AddUObject(this, &ThisClass::HandleReadyClicked);
-		if (ExchangeButton) ExchangeButton->OnClicked().AddUObject(this, &ThisClass::HandleExchangeClicked);
-		if (StartButton) StartButton->OnClicked().AddUObject(this, &ThisClass::HandleStartClicked);
 		if (CloseButton) CloseButton->OnClicked().AddUObject(this, &ThisClass::HandleCloseClicked);
 	}
 	return Super::RebuildWidget();
@@ -124,7 +151,7 @@ void UPDStationPrepWidget::NativeConstruct()
 	}
 	if (ViewModel)
 	{
-		ViewChangedHandle = ViewModel->OnStationViewChanged.AddUObject(this, &ThisClass::Refresh);
+		ViewChangedHandle = ViewModel->OnStationViewChanged.AddUObject(this, &ThisClass::Refresh, true);
 	}
 	Refresh();
 }
@@ -149,6 +176,19 @@ void UPDStationPrepWidget::NativeOnActivated()
 	}
 }
 
+void UPDStationPrepWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
+{
+	Super::NativeTick(MyGeometry, InDeltaTime);
+	// 투표 남은 시간과 재요청 대기는 서버 시각으로 계산되므로 알림 없이 줄어든다. 그동안만 주기적으로 다시 그린다.
+	CountdownRemaining -= InDeltaTime;
+	if (ViewModel && CountdownRemaining <= 0.f && (ViewModel->IsExitVoteActive() || ViewModel->GetExitVoteRetrySeconds() > 0.f))
+	{
+		CountdownRemaining = PDStationPrepWidget::CountdownInterval;
+		// 참가자 줄은 상태가 바뀔 때만 다시 만들고, 여기서는 시간이 들어간 문구와 버튼만 고친다.
+		Refresh(false);
+	}
+}
+
 bool UPDStationPrepWidget::NativeOnHandleBackAction()
 {
 	DeactivateWidget();
@@ -157,53 +197,94 @@ bool UPDStationPrepWidget::NativeOnHandleBackAction()
 
 UWidget* UPDStationPrepWidget::NativeGetDesiredFocusTarget() const
 {
-	return ReadyButton;
+	if (!IsExitVoteView())
+	{
+		return ReadyButton;
+	}
+	if (ViewModel && ViewModel->IsLocalHost())
+	{
+		return HostVoteButton;
+	}
+	return ViewModel && ViewModel->CanRespondExitVote() ? AgreeButton.Get() : CloseButton.Get();
 }
 
-void UPDStationPrepWidget::Refresh()
+void UPDStationPrepWidget::Refresh(const bool bRebuildMembers)
 {
 	if (!ViewModel || !StatusText || !MemberList)
 	{
 		return;
 	}
 
-	// 출격이 시작되면 창을 닫아 HUD의 진행 표시가 보이게 한다.
+	// 출격이 시작되면 창을 닫아 HUD의 진행 표시가 보이게 한다. 투표 창은 승인 뒤 정거장을 닫는 동안 결과를 보인다.
 	const EPDStationPhase Phase = ViewModel->GetPhase();
-	if (ViewModel->IsInStation() && Phase != EPDStationPhase::StationOpen && IsActivated() &&
-		(!IsSettlementView() || (Phase != EPDStationPhase::Closing && Phase != EPDStationPhase::ReturningToStation && Phase != EPDStationPhase::Settlement)))
+	const bool bKeepOpen = Phase == EPDStationPhase::StationOpen || (IsExitVoteView() && Phase == EPDStationPhase::Closing);
+	if (ViewModel->IsInStation() && !bKeepOpen && IsActivated())
 	{
 		DeactivateWidget();
 		return;
 	}
 
 	const UPDUITheme& Theme = *UPDUITheme::Resolve(this);
-	StatusText->SetText(IsSettlementView() ? ViewModel->GetSettlementStatusText() : ViewModel->GetStatusText());
-	PDStationUI::FillMembers(*WidgetTree, *MemberList, Theme, ViewModel->GetMembers(), IsSettlementView());
+	StatusText->SetText(IsExitVoteView() ? ViewModel->GetExitVoteStatusText() : ViewModel->GetStatusText());
+	if (bRebuildMembers)
+	{
+		PDStationUI::FillMembers(*WidgetTree, *MemberList, Theme, ViewModel->GetMembers(),
+			IsExitVoteView() && ViewModel->GetExitVoteState() != EPDStationExitVoteState::Idle);
+	}
 
 	const FText& Notice = ViewModel->GetNoticeText();
 	NoticeText->SetText(Notice);
 	NoticeText->SetVisibility(Notice.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 
+	const bool bHost = ViewModel->IsLocalHost();
+	const float RetrySeconds = ViewModel->GetExitVoteRetrySeconds();
+	if (IsExitVoteView())
+	{
+		// 참가자는 진행 중인 투표에만 응답한다. 이미 고른 쪽은 "~함"으로 보여 다시 누를 필요가 없게 한다.
+		const EPDStationExitVoteResponse Response = ViewModel->GetLocalExitVoteResponse();
+		const bool bRespond = !bHost && ViewModel->IsExitVoteActive();
+		PDStationPrepWidget::ShowIf(AgreeButton, bRespond);
+		PDStationPrepWidget::ShowIf(DisagreeButton, bRespond);
+		if (AgreeButton)
+		{
+			AgreeButton->SetButtonText(UPDStationViewModel::Text(Response == EPDStationExitVoteResponse::Agree ? TEXT("Station.Vote.Agreed") : TEXT("Station.Vote.Agree")));
+			AgreeButton->SetIsEnabled(ViewModel->CanRespondExitVote() && Response != EPDStationExitVoteResponse::Agree);
+		}
+		if (DisagreeButton)
+		{
+			DisagreeButton->SetIsEnabled(ViewModel->CanRespondExitVote());
+		}
+		// 방장은 투표 중이면 취소, 아니면 (재요청 대기가 끝난 뒤) 다시 시작할 수 있다.
+		PDStationPrepWidget::ShowIf(HostVoteButton, bHost);
+		if (HostVoteButton && bHost)
+		{
+			const bool bActive = ViewModel->IsExitVoteActive();
+			HostVoteButton->SetButtonText(bActive ? UPDStationViewModel::Text(TEXT("Station.Vote.Cancel"))
+				: PDStationPrepWidget::WithRetrySeconds(UPDStationViewModel::Text(TEXT("Station.Vote.Start")), RetrySeconds));
+			HostVoteButton->SetIsEnabled(bActive ? ViewModel->CanCancelExitVote() : ViewModel->CanStartExitVote());
+		}
+		return;
+	}
+
 	if (ReadyButton)
 	{
-		ReadyButton->SetButtonText(UPDStationViewModel::Text(IsSettlementView()
-			? (ViewModel->IsLocalExchangeComplete() ? TEXT("Station.Button.ExchangeDone") : TEXT("Station.Button.Exchange"))
-			: (ViewModel->IsLocalReady() ? TEXT("Station.Button.Unready") : TEXT("Station.Button.Ready"))));
-		ReadyButton->SetIsEnabled(IsSettlementView() ? ViewModel->CanConfirmExchange() : ViewModel->CanToggleReady());
+		ReadyButton->SetButtonText(UPDStationViewModel::Text(ViewModel->IsLocalReady() ? TEXT("Station.Button.Unready") : TEXT("Station.Button.Ready")));
+		ReadyButton->SetIsEnabled(ViewModel->CanToggleReady());
 	}
-	if (ExchangeButton)
+	if (VoteEntryButton)
 	{
-		// 완료 확인은 S20에서만 한다. 출격 준비에는 귀환 후의 화면 진입 버튼만 둔다.
-		ExchangeButton->SetButtonText(UPDStationViewModel::Text(TEXT("Station.Settlement.Open")));
-		ExchangeButton->SetVisibility(!IsSettlementView() && ViewModel->IsPostRaidExchange() ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
-		ExchangeButton->SetIsEnabled(ViewModel->IsPostRaidExchange());
+		// 방장은 언제든 종료 투표를 열 수 있고, 투표 중에는 누구나 투표 창을 다시 연다.
+		const bool bActive = ViewModel->IsExitVoteActive();
+		PDStationPrepWidget::ShowIf(VoteEntryButton, bHost || bActive);
+		VoteEntryButton->SetButtonText(bActive ? UPDStationViewModel::Text(TEXT("Station.Vote.Open"))
+			: PDStationPrepWidget::WithRetrySeconds(UPDStationViewModel::Text(TEXT("Station.Vote.Start")), RetrySeconds));
+		VoteEntryButton->SetIsEnabled(bActive || ViewModel->CanStartExitVote());
 	}
 	if (StartButton)
 	{
 		// 시작 버튼은 방장에게만 보이고, 전원이 준비해야 눌린다.
-		StartButton->SetVisibility(ViewModel->IsLocalHost() ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
-		StartButton->SetButtonText(UPDStationViewModel::Text(IsSettlementView() ? TEXT("Station.Settlement.Finish") : TEXT("Station.Button.Start")));
-		StartButton->SetIsEnabled(IsSettlementView() ? ViewModel->CanFinishSession() : ViewModel->CanStartRaid());
+		PDStationPrepWidget::ShowIf(StartButton, bHost);
+		StartButton->SetIsEnabled(ViewModel->CanStartRaid());
 	}
 }
 
@@ -211,18 +292,28 @@ void UPDStationPrepWidget::HandleReadyClicked()
 {
 	if (ViewModel)
 	{
-		if (IsSettlementView()) ViewModel->RequestConfirmExchange();
-		else ViewModel->RequestToggleReady();
+		ViewModel->RequestToggleReady();
 	}
 }
 
-void UPDStationPrepWidget::HandleExchangeClicked()
+void UPDStationPrepWidget::HandleVoteEntryClicked()
 {
-	if (ViewModel && ViewModel->IsPostRaidExchange())
+	if (!ViewModel)
 	{
-		if (ULocalPlayer* Player = GetOwningLocalPlayer())
-			if (UPDUISubsystem* UI = Player->GetSubsystem<UPDUISubsystem>())
-				UI->PushWidgetToLayer(EPDUILayer::Menu, UPDStationSettlementWidget::StaticClass());
+		return;
+	}
+	// 방장이 투표를 시작하면 정거장 HUD가 투표 창을 연다. 이미 진행 중이면 여기서 바로 연다.
+	if (!ViewModel->IsExitVoteActive())
+	{
+		ViewModel->RequestStartExitVote();
+		return;
+	}
+	if (ULocalPlayer* Player = GetOwningLocalPlayer())
+	{
+		if (UPDUISubsystem* UI = Player->GetSubsystem<UPDUISubsystem>())
+		{
+			UI->PushWidgetToLayer(EPDUILayer::Menu, UPDStationExitVoteWidget::StaticClass());
+		}
 	}
 }
 
@@ -230,12 +321,34 @@ void UPDStationPrepWidget::HandleStartClicked()
 {
 	if (ViewModel)
 	{
-		if (IsSettlementView())
-		{
-			if (ViewModel->CanFinishSession()) ViewModel->RequestLeaveStation();
-		}
-		else ViewModel->RequestStartRaid();
+		ViewModel->RequestStartRaid();
 	}
+}
+
+void UPDStationPrepWidget::HandleAgreeClicked()
+{
+	if (ViewModel)
+	{
+		ViewModel->RequestRespondExitVote(true);
+	}
+}
+
+void UPDStationPrepWidget::HandleDisagreeClicked()
+{
+	if (ViewModel)
+	{
+		ViewModel->RequestRespondExitVote(false);
+	}
+}
+
+void UPDStationPrepWidget::HandleHostVoteClicked()
+{
+	if (!ViewModel)
+	{
+		return;
+	}
+	if (ViewModel->IsExitVoteActive()) ViewModel->RequestCancelExitVote();
+	else ViewModel->RequestStartExitVote();
 }
 
 void UPDStationPrepWidget::HandleCloseClicked()

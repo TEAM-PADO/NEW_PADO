@@ -4,6 +4,8 @@
 
 #include "CoreMinimal.h"
 #include "Core/Station/Enum/PDStationPhase.h"
+#include "Core/Station/Enum/PDStationExitVoteResponse.h"
+#include "Core/Station/Enum/PDStationExitVoteState.h"
 #include "Core/GameFlow/Enum/PDGameFlowState.h"
 #include "UI/ViewModel/PDViewModelBase.h"
 #include "PDStationViewModel.generated.h"
@@ -32,19 +34,19 @@ struct FPDStationMemberView
 	UPROPERTY(BlueprintReadOnly, Category = "PADO|Station")
 	bool bLocal = false;
 
-	/** 정거장 교환을 마쳤다고 확인했는지다. 방장은 전원이 확인해야 정거장을 닫을 수 있다. */
+	/** 현재 종료 투표에 대한 응답이다. 투표를 새로 시작하면 서버가 대기로 되돌린다. */
 	UPROPERTY(BlueprintReadOnly, Category = "PADO|Station")
-	bool bExchangeComplete = false;
+	EPDStationExitVoteResponse ExitVoteResponse = EPDStationExitVoteResponse::Pending;
 
-	/** 저장 후 개인 거점으로 나가는 중인지다. */
+	/** 개인 거점으로 나가는 중인지다. 나가는 참가자는 종료 투표 대상에서 빠진다. */
 	UPROPERTY(BlueprintReadOnly, Category = "PADO|Station")
 	bool bLeaving = false;
 };
 
 /**
- * 정거장 준비 화면(S03)과 출격 진행 표시(S04 정거장 쪽)의 뷰모델이다.
+ * 정거장 준비 화면(S03), 출격 진행 표시(S04 정거장 쪽), 세션 종료 투표(S20)의 뷰모델이다.
  * 네트워크 코어의 APDStationGameState 스냅샷을 읽고 변경 알림을 구독한다.
- * 준비·출격은 APDPlayerController의 요청 함수로만 보내며 결과는 서버 통지를 따른다.
+ * 준비·출격·종료 투표는 APDPlayerController의 요청 함수로만 보내며 결과는 서버 통지를 따른다.
  */
 UCLASS()
 class PADO_API UPDStationViewModel : public UPDViewModelBase
@@ -63,26 +65,39 @@ public:
 	bool IsLocalHost() const { return bLocalHost; }
 	bool AreAllReady() const;
 	bool IsRequestPending() const { return bRequestPending; }
-
-	bool IsLocalExchangeComplete() const { return bLocalExchangeComplete; }
 	bool IsLocalLeaving() const { return bLocalLeaving; }
-	bool IsPostRaidExchange() const { return bPostRaidExchange; }
-	FText GetSettlementStatusText() const;
-	bool CanFinishSession() const { return bPostRaidExchange && bLocalHost && CanLeaveStation(); }
-	/** 나가는 중이 아닌 참가자가 모두 교환 완료를 확인했는지다. */
-	bool AreAllExchangesComplete() const;
+
+	/** 종료 투표 상태다. 끝난 투표는 다음 투표 전까지 마지막 결과(부결·만료 등)로 남는다. */
+	EPDStationExitVoteState GetExitVoteState() const { return ExitVoteState; }
+	const FGuid& GetExitVoteId() const { return ExitVoteId; }
+	bool IsExitVoteActive() const { return bInStation && ExitVoteState == EPDStationExitVoteState::Voting; }
+	EPDStationExitVoteResponse GetLocalExitVoteResponse() const { return LocalExitVoteResponse; }
+	/** 투표 마감까지 남은 초다. 표시용이며 판정은 서버 시각으로 한다. */
+	float GetExitVoteRemainingSeconds() const;
+	/** 취소·부결·만료 뒤 방장이 다시 투표를 시작할 수 있을 때까지 남은 초다. */
+	float GetExitVoteRetrySeconds() const;
+	/** 나가는 중이 아닌 참가자 가운데 동의한 수와 전체 수다. */
+	int32 GetExitVoteAgreeCount() const;
+	int32 GetExitVoteVoterCount() const;
+
+	/** 방장이고 정거장이 열려 있으며 진행 중인 투표와 재요청 대기가 없을 때만 참이다. 최종 판정은 서버가 한다. */
+	bool CanStartExitVote() const;
+	/** 방장이 아닌 참가자가 진행 중인 투표에 응답할 수 있을 때 참이다. 동의 뒤 반대로 바꾸면 즉시 부결된다. */
+	bool CanRespondExitVote() const;
+	/** 방장이 진행 중인 투표를 취소할 수 있을 때 참이다. */
+	bool CanCancelExitVote() const;
 
 	/** 방장이고 전원이 준비했으며 정거장이 열려 있을 때만 참이다. 최종 판정은 서버가 한다. */
 	bool CanStartRaid() const;
 	/** 정거장이 열려 있고 응답을 기다리는 요청이 없을 때만 참이다. */
 	bool CanToggleReady() const;
-	/** 레이드 귀환 후 정거장이 열려 있고 아직 교환 완료를 확인하지 않았을 때만 참이다. 확인은 취소할 수 없다. */
-	bool CanConfirmExchange() const;
-	/** 정거장이 열려 있고 나가는 중이 아닐 때 참이다. 방장은 전원이 교환 완료를 확인해야 한다. 최종 판정은 서버가 한다. */
+	/** 일반 참가자는 정거장이 열려 있으면 바로 나갈 수 있다. 방장의 나가기는 종료 투표 시작이다. 최종 판정은 서버가 한다. */
 	bool CanLeaveStation() const;
 
-	/** 현재 단계와 준비 인원을 한 줄로 설명한다. */
+	/** 현재 단계와 준비 인원을 한 줄로 설명한다. 투표 중이면 투표 안내가 먼저다. */
 	FText GetStatusText() const;
+	/** 종료 투표 화면(S20)의 안내 문장이다. 남은 시간이 들어 있어 화면이 주기적으로 다시 읽는다. */
+	FText GetExitVoteStatusText() const;
 	/** 마지막 요청이 거절된 사유다. 비어 있으면 표시하지 않는다. */
 	const FText& GetNoticeText() const { return NoticeText; }
 	/** 지난 거절 사유를 지운다. 창을 새로 열 때 쓴다. */
@@ -90,9 +105,12 @@ public:
 
 	void RequestToggleReady();
 	void RequestStartRaid();
-	void RequestConfirmExchange();
-	/** 정거장 나가기를 요청한다. 보냈으면 참이다. 거절되면 Esc 메뉴에 실패를 알린다. */
+	/** 정거장 나가기를 요청한다. 방장은 종료 투표 시작이다. 보냈으면 참이다. 거절되면 Esc 메뉴에 실패를 알린다. */
 	bool RequestLeaveStation();
+	/** 방장의 종료 투표 시작이다. RequestLeaveStation과 같은 서버 요청을 보낸다. */
+	bool RequestStartExitVote();
+	void RequestRespondExitVote(bool bAgree);
+	void RequestCancelExitVote();
 
 	/** ST_Station String Table 문구다. */
 	static FText Text(const TCHAR* Key);
@@ -108,14 +126,13 @@ protected:
 	virtual void OnWorldChanged() override;
 
 private:
-	friend class FPDStationSettlementTest;
+	friend class FPDStationExitVoteTest;
 	UFUNCTION()
 	void HandleFlowStateChanged(EPDGameFlowState NewState);
 	UFUNCTION()
 	void HandleFlowFailed(const FString& Error);
 	TWeakObjectPtr<class UPDGameFlowSubsystem> BoundFlow;
-	bool bVisitedRaid = false;
-	bool bPostRaidExchange = false;
+	/** 일반 참가자가 개인 나가기를 보낸 뒤 이동이 끝나기 전까지 참이다. 방장의 투표 시작은 해당하지 않는다. */
 	bool bExitRequested = false;
 	EPDGameFlowState FlowState = EPDGameFlowState::PersonalBase;
 	/** 복제가 늦을 수 있어 정거장 GameState가 보일 때까지 잠시 다시 찾는다. */
@@ -139,10 +156,10 @@ private:
 	TArray<FPDStationMemberView> Members;
 	bool bLocalReady = false;
 	bool bLocalHost = false;
-	bool bLocalExchangeComplete = false;
 	bool bLocalLeaving = false;
-	/** 나가기 승인 뒤 마지막 저장이 실패해 다시 나가기를 눌러야 하는 상태다. */
-	bool bExitSaveFailed = false;
+	FGuid ExitVoteId;
+	EPDStationExitVoteState ExitVoteState = EPDStationExitVoteState::Idle;
+	EPDStationExitVoteResponse LocalExitVoteResponse = EPDStationExitVoteResponse::Pending;
 	bool bRequestPending = false;
 	FText NoticeText;
 };

@@ -36,6 +36,8 @@
 #include "Item/Trait/PDItemMagazineTrait.h"
 #include "Item/Component/PDWeaponMagazineComponent.h"
 #include "Item/PDWorldItemActor.h"
+#include "CommonTextBlock.h"
+#include "UI/Raid/PDRaidLoadingWidget.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDRaidHUDExtractionTest, "PADO.UI.RaidHUD.ExtractionSelection",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -423,6 +425,48 @@ bool FPDConfirmedHitTest::RunTest(const FString&)
 	TestFalse(TEXT("Body hit stays a body hit"), Feedback->IsConfirmedHeadshot(*Damage.Data.Get()));
 	Feedback->Deinitialize();
 	TestEqual(TEXT("World cleanup releases damage listeners"), Feedback->DamageBindings.Num(), 0);
+	Instance->Shutdown();
+	GEngine->DestroyWorldContext(World);
+	World->DestroyWorld(false);
+	Instance->RemoveFromRoot();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDRaidLoadingTest, "PADO.UI.RaidHUD.LoadingStartSave",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPDRaidLoadingTest::RunTest(const FString&)
+{
+	const auto KeyOf = [](const FText& Text)
+	{
+		FName TableId;
+		FString Key;
+		FTextInspector::GetTableIdAndKey(Text, TableId, Key);
+		return Key;
+	};
+	ICommonInputModule::GetSettings().LoadData();
+	auto* Instance = NewObject<UGameInstance>(GEngine);
+	Instance->AddToRoot();
+	Instance->InitializeStandalone();
+	UWorld* World = Instance->GetWorld();
+	auto* State = World->SpawnActor<APDRaidGameState>();
+	World->SetGameState(State);
+	auto* Screen = CreateWidget<UPDRaidLoadingWidget>(Instance, UPDRaidLoadingWidget::StaticClass());
+	Screen->AddToRoot();
+	Screen->TakeWidget();
+	Screen->RaidState = State;
+	Screen->RefreshStatus();
+	TestEqual(TEXT("Waiting for other players before the start save"), KeyOf(Screen->StatusText->GetText()), FString(TEXT("Raid.Loading.Waiting")));
+	// 전원 로딩 뒤 출격 기록 저장 대기는 복제 값으로 안내한다.
+	FindFProperty<FBoolProperty>(APDRaidGameState::StaticClass(), TEXT("bRaidStartPending"))->SetPropertyValue_InContainer(State, true);
+	Screen->RefreshStatus();
+	TestEqual(TEXT("Start save pending is announced"), KeyOf(Screen->StatusText->GetText()), FString(TEXT("Raid.Loading.Saving")));
+	// 다른 요청 결과는 무시하고, 본인 출격 기록 저장 실패만 보류 안내로 바꾼다.
+	Screen->HandleRequestResult(TEXT("LeaveRaid"), false, TEXT("other"));
+	TestFalse(TEXT("Unrelated results are ignored"), Screen->bStartSaveFailed);
+	Screen->HandleRequestResult(TEXT("RaidStartSave"), false, TEXT("출격 기록 저장에 실패하여 시작을 보류합니다."));
+	TestTrue(TEXT("Start save failure is held"), Screen->bStartSaveFailed);
+	TestEqual(TEXT("Start save failure is announced"), KeyOf(Screen->StatusText->GetText()), FString(TEXT("Raid.Loading.SaveFailed")));
+	Screen->RemoveFromRoot();
 	Instance->Shutdown();
 	GEngine->DestroyWorldContext(World);
 	World->DestroyWorld(false);

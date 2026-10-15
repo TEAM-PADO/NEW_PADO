@@ -25,6 +25,8 @@ public:
 	UPROPERTY(BlueprintReadOnly, FieldNotify) bool bSlotsKnown = false;
 	UPROPERTY(BlueprintReadOnly, FieldNotify) bool bCanCreateSession = false;
 	UPROPERTY(BlueprintReadOnly, FieldNotify) bool bAwaitingPassword = false;
+	/** 참가 실패 뒤 로컬 세션 정리가 실패했다. 다시 정리하거나 취소해야 새 참가가 가능하다. */
+	UPROPERTY(BlueprintReadOnly, FieldNotify) bool bJoinCleanupFailed = false;
 	UPROPERTY(BlueprintReadOnly, FieldNotify) FText StatusText;
 	UPROPERTY(BlueprintReadOnly, FieldNotify) TArray<FPDFrontEndSlot> Slots;
 	UPROPERTY(BlueprintReadOnly, FieldNotify) TArray<FPDFrontEndSession> Sessions;
@@ -37,6 +39,7 @@ public:
 		const TArray<FPDFrontEndSlot>& NewSlots, const TArray<FPDFrontEndSession>& NewSessions);
 	UFUNCTION(BlueprintCallable) void SetStatus(FText Message);
 	UFUNCTION(BlueprintCallable) void CancelPendingJoin();
+	UFUNCTION(BlueprintCallable) void RetryJoinCleanup();
 	static FText SessionErrorText(const FString& Error);
 	static FText Text(const TCHAR* Key);
 
@@ -62,11 +65,16 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UPDGameFlowSubsystem> GameFlow;
 	UPROPERTY(Transient) TObjectPtr<UPDProfileSubsystem> Profile;
 	int64 PendingSaveId = 0;
+	/** 새 데이터 저장이 실패해 코어의 자동 재시도를 기다린다. 재시도는 새 요청 번호로 같은 슬롯에 온다. */
+	bool bAwaitingSaveRetry = false;
+	FString ExpectedSaveSlot;
 	double PasswordRetryAllowedAt = 0.0;
 	FTimerHandle PasswordRetryHandle;
 	void HandleProfileRequest(const FPDFrontEndRequest& Request);
 	void RefreshSlots();
 	void EnterBase();
+	/** 미완료 출격 복구 안내를 띄우고, 닫히면 거점으로 들어간다. */
+	void ShowRecoveredRaidNotice();
 	void StartPasswordRetryWait();
 	void UpdatePasswordRetryStatus();
 	/** 방 참가 접속이 서버에서 거절되면(비밀번호 오류 등) 엔진 실패 알림으로 요청을 바로 마무리한다. */
@@ -81,6 +89,12 @@ private:
 	EPDFrontEndOperation BackendOperation = EPDFrontEndOperation::QuerySessions;
 	FString DeferredPassword;
 	FString PendingSessionId;
+	/** 코어가 참가 실패를 정리하는 동안(RecoveringJoin) 화면이 그 결과를 기다린다. */
+	bool bJoinRecoveryUi = false;
+	bool bJoinCancelRequested = false;
+	void BeginJoinRecoveryUi();
+	void ShowJoinCleanupFailed();
+	void EndJoinRecoveryUi(FText Message);
 	void HandleSessionRequest(const FPDFrontEndRequest& Request);
 	void CompleteSessionRequest(bool bSuccess, FText Message);
 	void ArmTimeout();

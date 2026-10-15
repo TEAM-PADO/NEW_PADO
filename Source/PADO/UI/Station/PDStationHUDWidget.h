@@ -28,9 +28,14 @@ protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual void NativeConstruct() override;
 	virtual void NativeDestruct() override;
+	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
 
 private:
 	void Refresh();
+	/** 새 종료 투표가 시작되면 투표 창(S20)을 한 번 연다. 닫아도 같은 투표에는 다시 열지 않는다. */
+	void OpenExitVoteOnce();
+	FGuid PromptedExitVoteId;
+	float CountdownRemaining = 0.f;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UPDStationViewModel> ViewModel;
