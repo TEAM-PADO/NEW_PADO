@@ -110,4 +110,12 @@ public:
 	/** 퀵슬롯 0~3번의 입력이다. 키 안내와 인벤토리의 키 등록이 재지정된 키를 따른다. 비우면 /Game/PADO/Player/Input/IA_Quickslot1~4를 쓴다. */
 	UPROPERTY(Config, EditAnywhere, Category = "Input")
 	TArray<TSoftObjectPtr<UInputAction>> QuickslotActions;
+
+	/** 손에 든 아이템을 자신에게 쓰는 입력이다. HUD 키 안내가 재지정된 키를 따른다. 비우면 /Game/PADO/Player/Input/IA_Attack을 쓴다. */
+	UPROPERTY(Config, EditAnywhere, Category = "Input")
+	TSoftObjectPtr<UInputAction> HeldItemSelfUseAction;
+
+	/** 손에 든 아이템을 동료에게 쓰는 입력이다. 비우면 /Game/PADO/Player/Input/IA_UseOnTeammate를 쓴다. */
+	UPROPERTY(Config, EditAnywhere, Category = "Input")
+	TSoftObjectPtr<UInputAction> HeldItemTeammateUseAction;
 };

@@ -45,6 +45,8 @@ private:
 	UEditableTextBox* AddInput(UVerticalBox* Parent, const TCHAR* LabelKey, bool bPassword=false);
 	void Submit(EPDFrontEndOperation Operation);
 	void ConfirmDelete();
+	/** 삭제 확인창이다. 첫 창을 확인하면 모든 데이터가 사라진다는 마지막 경고창을 띄우고, 그것까지 확인해야 삭제한다. */
+	void ShowDeleteDialog(int32 DeleteIndex, bool bFinalWarning);
 	void OpenSettings();
 	void Query(EPDFrontEndOperation Operation);
 	UPROPERTY(Transient) TObjectPtr<UVerticalBox> Content;
