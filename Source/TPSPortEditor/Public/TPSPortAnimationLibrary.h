@@ -23,6 +23,12 @@ public:
     static bool SplitGaitTransitionDatabase(UPoseSearchDatabase* Loops,
         UPoseSearchDatabase* Transitions, UChooserTable* Chooser, FString& OutReport);
 
+    /** Restore the source loop ordering and selection rules, preserving later candidate rows. Never saves. */
+    UFUNCTION(BlueprintCallable, Category="TPS Port|Editor")
+    static bool RestoreGaitTransitionDatabase(UPoseSearchDatabase* Loops,
+        UPoseSearchDatabase* Transitions, UChooserTable* Chooser,
+        const TArray<UAnimSequence*>& OriginalOrder, bool bDryRun, FString& OutReport);
+
     /** Append reviewed Neutral sequences using an existing row's search settings. Never saves. */
     UFUNCTION(BlueprintCallable, Category="TPS Port|Editor")
     static FString AppendLocomotionCandidates(UPoseSearchDatabase* Database,
