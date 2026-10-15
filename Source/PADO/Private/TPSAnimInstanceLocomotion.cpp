@@ -525,14 +525,8 @@ void UTPSAnimInstance::TPSUpdateMotionMatchingPostSelection(const FAnimNodeRefer
     CurrentSelectedAnim = Result.SelectedAnim;
     CurrentSelectedDatabase = const_cast<UPoseSearchDatabase*>(Result.SelectedDatabase.Get());
     UPoseSearchLibrary::GetDatabaseTags(CurrentSelectedDatabase, CurrentDatabaseTags);
-    // UE 5.8 does not export this struct's constructor across modules. Its
-    // registered struct operations provide the same initialization/destruction.
-    FStructOnScope BlendStorage(StaticStruct<FMotionMatchingBlueprintBlendSettings>());
-    auto& Blend = *reinterpret_cast<FMotionMatchingBlueprintBlendSettings*>(BlendStorage.GetStructMemory());
-    Blend.BlendTime = 0.2f;
-    Blend.BlendOption = EAlphaBlendOption::HermiteCubic;
-    Blend.bUseInertialBlend = false;
-    UMotionMatchingAnimNodeLibrary::OverrideMotionMatchingBlendSettings(Reference, Blend);
+    // The source graph's blend override has no execution input. Preserve the
+    // node's dynamic blend time and authored per-bone blend profile here too.
 }
 
 void UTPSAnimInstance::TPSUpdateCVarDrivenVariables()
