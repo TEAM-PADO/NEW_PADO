@@ -6,6 +6,7 @@ class UAnimBlueprint;
 class UPoseSearchDatabase;
 class UChooserTable;
 class UAnimSequence;
+class UAnimationAsset;
 
 /** Editor setup operations invoked through Narsha. Never linked into a game build. */
 UCLASS()
@@ -33,6 +34,11 @@ public:
     UFUNCTION(BlueprintCallable, Category="TPS Port|Editor")
     static FString AppendLocomotionCandidates(UPoseSearchDatabase* Database,
         const TArray<UAnimSequence*>& Sequences, int32 TemplateIndex = 0);
+
+    /** Match reviewed source candidates/order, only removing explicitly allowed extras. Never saves. */
+    UFUNCTION(BlueprintCallable, Category="TPS Port|Editor")
+    static FString MatchSourceDatabaseCandidates(UPoseSearchDatabase* Database,
+        const TArray<UAnimationAsset*>& SourceOrder, const TArray<UAnimSequence*>& RemovableExtras, bool bDryRun);
 
     /** Wait for a database's derived index and report indexed poses per animation. Read-only authored data. */
     UFUNCTION(BlueprintCallable, Category="TPS Port|Editor")

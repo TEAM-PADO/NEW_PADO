@@ -66,6 +66,58 @@ FString UTPSPortAnimationLibrary::AppendLocomotionCandidates(UPoseSearchDatabase
     return CandidateJson(Report);
 }
 
+FString UTPSPortAnimationLibrary::MatchSourceDatabaseCandidates(UPoseSearchDatabase* Database,
+    const TArray<UAnimationAsset*>& SourceOrder, const TArray<UAnimSequence*>& RemovableExtras, bool bDryRun)
+{
+    auto Report = MakeShared<FJsonObject>();
+    Report->SetBoolField(TEXT("success"), false);
+    auto Fail = [&](const TCHAR* Message) { Report->SetStringField(TEXT("error"), Message); return CandidateJson(Report); };
+    if (!IsInGameThread() || !Database || SourceOrder.IsEmpty()
+        || !Database->GetPathName().StartsWith(TEXT("/Game/PADO/GASP/Characters/UEFN_Mannequin/Animations/MotionMatchingData/")))
+        return Fail(TEXT("Expected a PADO locomotion database and source candidates."));
+    TArray<FPoseSearchDatabaseAnimationAsset> Rows;
+    TSet<int32> Used;
+    for (UAnimationAsset* Asset : SourceOrder)
+    {
+        if (!Asset) return Fail(TEXT("Missing source animation."));
+        int32 Found = INDEX_NONE;
+        for (int32 I = 0; I < Database->GetNumAnimationAssets(); ++I)
+            if (!Used.Contains(I) && Database->GetAnimationAsset(I) == Asset) { Found = I; break; }
+        if (Found == INDEX_NONE) return Fail(TEXT("Source candidate missing from current database."));
+        Used.Add(Found);
+        Rows.Add(*Database->GetDatabaseAnimationAsset(Found));
+    }
+    int32 Removed = 0;
+    bool bChanged = Rows.Num() != Database->GetNumAnimationAssets();
+    for (int32 I = 0; I < Database->GetNumAnimationAssets(); ++I)
+    {
+        if (!Used.Contains(I))
+        {
+            if (!RemovableExtras.Contains(Cast<UAnimSequence>(Database->GetAnimationAsset(I))))
+                return Fail(TEXT("Unexpected extra candidate; refusing to remove it."));
+            ++Removed;
+        }
+        if (SourceOrder.IsValidIndex(I) && SourceOrder[I] != Database->GetAnimationAsset(I)) bChanged = true;
+    }
+    const int32 Before = Database->GetNumAnimationAssets();
+    if (bChanged && !bDryRun)
+    {
+        Database->Modify();
+        for (int32 I = Before - 1; I >= 0; --I) Database->RemoveAnimationAssetAt(I);
+        for (const auto& Row : Rows) Database->AddAnimationAsset(Row);
+        Database->PostEditChange();
+        Database->MarkPackageDirty();
+    }
+    Report->SetBoolField(TEXT("success"), true);
+    Report->SetBoolField(TEXT("changed"), bChanged);
+    Report->SetBoolField(TEXT("dry_run"), bDryRun);
+    Report->SetStringField(TEXT("database"), Database->GetPathName());
+    Report->SetNumberField(TEXT("before"), Before);
+    Report->SetNumberField(TEXT("removed"), Removed);
+    Report->SetNumberField(TEXT("after"), Rows.Num());
+    return CandidateJson(Report);
+}
+
 FString UTPSPortAnimationLibrary::VerifyPoseSearchIndex(UPoseSearchDatabase* Database)
 {
     auto Report = MakeShared<FJsonObject>();
