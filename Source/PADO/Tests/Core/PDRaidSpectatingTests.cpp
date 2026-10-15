@@ -54,8 +54,11 @@ bool FPDRaidSpectatingTest::RunTest(const FString& Parameters)
 		Bodies.Add(Body);
 		States.Add(Player->PlayerState);
 	}
+	/** 엔진의 ViewNext/ViewPrev는 GameState PlayerArray 순서를 기준으로 다음 대상을 계산합니다. */
+	State->PlayerArray.Append(States);
 	State->InitializeRaidParticipants(States);
 	TestFalse(TEXT("활동 중 플레이어는 관전 요청 불가"), Mode->CanSpectate_Implementation(Players[0], States[1]));
+	TestFalse(TEXT("일반 플레이 중에는 관전 입력 분기를 사용하지 않음"), Players[0]->IsRaidSpectating());
 	State->BeginExtraction(States[0], TEXT("Exit_Test"), 5.0f, 5.0);
 	State->CompleteExtraction(States[0]);
 	Mode->EnterSpectating(States[0], true);
@@ -65,6 +68,11 @@ bool FPDRaidSpectatingTest::RunTest(const FString& Parameters)
 	TestNull(TEXT("레이드 자유 이동 관전자 생성 안 함"), Players[0]->SpawnSpectatorPawn());
 	TestEqual(TEXT("첫 진행 중 동료의 기존 Pawn 카메라 선택"), Players[0]->GetViewTarget(), static_cast<AActor*>(Bodies[1]));
 	TestTrue(TEXT("관전 대상은 원래 플레이어가 계속 조작"), Bodies[1]->GetController() == Players[1]);
+	TestTrue(TEXT("관전 중에는 입력 분기를 사용"), Players[0]->IsRaidSpectating());
+	Players[0]->HandleAttackStarted();
+	TestEqual(TEXT("좌클릭은 다음 관전 가능한 동료 선택"), Players[0]->GetViewTarget(), static_cast<AActor*>(Bodies[2]));
+	Players[0]->HandleAimToggle();
+	TestEqual(TEXT("우클릭은 이전 관전 가능한 동료 선택"), Players[0]->GetViewTarget(), static_cast<AActor*>(Bodies[1]));
 	TestFalse(TEXT("본인 관전 거절"), Mode->CanSpectate_Implementation(Players[0], States[0]));
 	TestFalse(TEXT("명단 밖 참가자 관전 거절"), Mode->CanSpectate_Implementation(Players[0], World->SpawnActor<APlayerState>()));
 	Players[0]->AutoManageActiveCameraTarget(Bodies[0]);
