@@ -236,8 +236,7 @@ private:
 	void HandleSprintCompleted();
 	void HandleWalk(const FInputActionValue& Value);
 	void HandleWalkCompleted();
-	void HandleCrouch(const FInputActionValue& Value);
-	void HandleCrouchCompleted();
+	void HandleCrouch();
 	void HandleInteract();
     void HandleInteractReleased();
 	void HandleAttackStarted();

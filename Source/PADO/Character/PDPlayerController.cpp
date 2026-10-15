@@ -26,6 +26,7 @@
 #include "InputMappingContext.h"
 #include "PADO/Inventory/PDInventoryCommandComponent.h"
 #include "TPSCharacterBase.h"
+#include "TPSCharacterMovementComponent.h"
 #include "Traversal/PDTraversalComponent.h"
 #include "PADO/Interaction/Component/PDInteractionComponent.h"
 #include "UI/Inventory/PDInventoryScreenWidget.h"
@@ -718,9 +719,8 @@ void APDPlayerController::SetupInputComponent()
 
 	if (CrouchAction)
 	{
-		EnhancedInputComponent->BindAction(CrouchAction, ETriggerEvent::Triggered, this, &ThisClass::HandleCrouch);
-		EnhancedInputComponent->BindAction(CrouchAction, ETriggerEvent::Completed, this, &ThisClass::HandleCrouchCompleted);
-		EnhancedInputComponent->BindAction(CrouchAction, ETriggerEvent::Canceled, this, &ThisClass::HandleCrouchCompleted);
+		// One physical press toggles the native crouch intent. Holding/releasing does not change it.
+		EnhancedInputComponent->BindAction(CrouchAction, ETriggerEvent::Started, this, &ThisClass::HandleCrouch);
 	}
 
 	if (DropAction)
@@ -915,19 +915,12 @@ void APDPlayerController::HandleWalkCompleted()
 	}
 }
 
-void APDPlayerController::HandleCrouch(const FInputActionValue& Value)
+void APDPlayerController::HandleCrouch()
 {
 	if (ATPSCharacterBase* ControlledCharacter = GetTPSCharacter())
 	{
-		ControlledCharacter->SetCrouchIntent(Value.Get<bool>());
-	}
-}
-
-void APDPlayerController::HandleCrouchCompleted()
-{
-	if (ATPSCharacterBase* ControlledCharacter = GetTPSCharacter())
-	{
-		ControlledCharacter->SetCrouchIntent(false);
+		// Intent survives traversal's temporary standing capsule and a blocked uncrouch.
+		ControlledCharacter->SetCrouchIntent(!ControlledCharacter->GetTPSMovement()->bWantsToCrouch);
 	}
 }
 

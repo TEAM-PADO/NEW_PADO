@@ -63,6 +63,49 @@ void UPDTraversalComponent::BindAbilitySystem()
         { AbilityHandle = Spec.Handle; break; }
 }
 
+bool UPDTraversalComponent::GetExecutionCapsule(FVector& Center, float& Radius, float& HalfHeight) const
+{
+    const APDCharacterBase* Character = Body.Get();
+    const UCapsuleComponent* Capsule = Character ? Character->GetCapsuleComponent() : nullptr;
+    const UCharacterMovementComponent* Movement = Character ? Character->GetCharacterMovement() : nullptr;
+    if (!Capsule || !Movement) return false;
+    Center = Capsule->GetComponentLocation();
+    Radius = Capsule->GetScaledCapsuleRadius();
+    HalfHeight = Capsule->GetScaledCapsuleHalfHeight();
+    if (Character->bIsCrouched)
+    {
+        const ACharacter* Defaults = Character->GetClass()->GetDefaultObject<ACharacter>();
+        const UCapsuleComponent* StandingCapsule = Defaults ? Defaults->GetCapsuleComponent() : nullptr;
+        if (!StandingCapsule) return false;
+        const float Scale = Capsule->GetShapeScale();
+        Radius = StandingCapsule->GetUnscaledCapsuleRadius() * Scale;
+        const float StandingHalfHeight = StandingCapsule->GetUnscaledCapsuleHalfHeight() * Scale;
+        // This is CMC's ground/air expansion policy. The current crouch input is untouched.
+        if (Movement->bCrouchMaintainsBaseLocation) Center.Z += StandingHalfHeight - HalfHeight;
+        HalfHeight = StandingHalfHeight;
+    }
+    return FMath::IsFinite(Radius) && FMath::IsFinite(HalfHeight) && Radius > 0.f && HalfHeight >= Radius;
+}
+
+bool UPDTraversalComponent::CanStandForTraversal() const
+{
+    const APDCharacterBase* Character = Body.Get();
+    if (!Character) return false;
+    if (!Character->bIsCrouched) return true;
+    FVector Center;
+    float Radius = 0.f, HalfHeight = 0.f;
+    if (!GetExecutionCapsule(Center, Radius, HalfHeight)) return false;
+    // CMC inflates its uncrouch query very slightly. Use the same margin so a low
+    // ceiling cannot pass planning with a short capsule and fail after Flying begins.
+    const float Inflation = UE_KINDA_SMALL_NUMBER * 10.f;
+    if (Character->GetCharacterMovement()->bCrouchMaintainsBaseLocation) Center.Z += Inflation;
+    FCollisionQueryParams Query(SCENE_QUERY_STAT(PDTraversalStand), false, Character);
+    const UCapsuleComponent* Capsule = Character->GetCapsuleComponent();
+    return !GetWorld()->OverlapBlockingTestByChannel(Center, FQuat::Identity, Capsule->GetCollisionObjectType(),
+        FCollisionShape::MakeCapsule(Radius, HalfHeight + Inflation), Query,
+        FCollisionResponseParams(Capsule->GetCollisionResponseToChannels()));
+}
+
 bool UPDTraversalComponent::BuildPlan(const FVector& RequestedDirection, FPDTraversalState& Plan) const
 {
     auto Refuse = [&](const TCHAR* Reason)
@@ -72,7 +115,7 @@ bool UPDTraversalComponent::BuildPlan(const FVector& RequestedDirection, FPDTrav
         return false;
     };
     const APDCharacterBase* Character = Body.Get();
-    if (!Character || !Character->IsAlive() || !Definition || !Warping.IsValid() || Character->bIsCrouched) return Refuse(TEXT("body"));
+    if (!Character || !Character->IsAlive() || !Definition || !Warping.IsValid()) return Refuse(TEXT("body"));
     const UCharacterMovementComponent* Movement = Character->GetCharacterMovement();
     const UCapsuleComponent* Capsule = Character->GetCapsuleComponent();
     if (!Movement || !Capsule || (!Movement->IsMovingOnGround() && !Movement->IsFalling())) return Refuse(TEXT("movement"));
@@ -81,8 +124,10 @@ bool UPDTraversalComponent::BuildPlan(const FVector& RequestedDirection, FPDTrav
         || Definition->MinHeight <= 0.f || Definition->MaxHeight < Definition->MinHeight || Definition->MaxDepth <= 0.f) return Refuse(TEXT("profile"));
     const FVector Direction = FVector(RequestedDirection.X, RequestedDirection.Y, 0).GetSafeNormal();
     if (Direction.IsNearlyZero() || FVector::DotProduct(Direction, Character->GetActorForwardVector().GetSafeNormal2D()) < 0.5f) return Refuse(TEXT("direction"));
-    const float HalfHeight = Capsule->GetScaledCapsuleHalfHeight(), Radius = Capsule->GetScaledCapsuleRadius();
-    const FVector Center = Character->GetActorLocation(), Feet = Center - FVector(0,0,HalfHeight);
+    FVector Center;
+    float Radius = 0.f, HalfHeight = 0.f;
+    if (!GetExecutionCapsule(Center, Radius, HalfHeight) || !CanStandForTraversal()) return Refuse(TEXT("standing-room"));
+    const FVector Feet = Center - FVector(0,0,HalfHeight);
     FCollisionQueryParams Query(SCENE_QUERY_STAT(PDTraversalProbe), false, Character);
     FHitResult Face;
     // Probe above the step-up band. Ordinary stairs still use CMC rather than parkour.
@@ -165,12 +210,29 @@ bool UPDTraversalComponent::BeginAbility(UPDGA_Traversal* Ability, const FPDTrav
     if (!Ability || !Body.IsValid() || !Body->IsAlive() || Plan.Sequence <= 0 || !Plan.Montage || LocalState.bActive) return false;
     if (bAuthority && Plan.Sequence <= ReplicatedState.Sequence)
     { UE_LOG(LogPDTraversal, Verbose, TEXT("Stale request seq=%d last=%d"), Plan.Sequence, ReplicatedState.Sequence); return false; }
+    // The owner's prediction and the server both recheck the standing capsule before
+    // committing posture. Planning/selection failure leaves crouch completely unchanged.
+    if (!CanStandForTraversal()) return false;
+    if (bAuthority && GetWorld()->GetTimeSeconds() - LastRequestAt < 0.12f) return false;
     FPDTraversalState CheckedPlan = Plan;
     if (!SetWarpTargets(CheckedPlan))
     { UE_LOG(LogPDTraversal, Verbose, TEXT("Warp validation refused seq=%d montage=%s"), Plan.Sequence, *GetNameSafe(Plan.Montage)); CleanupLocalState(false); return false; }
+    const bool bStartedCrouched = Body->bIsCrouched;
+    if (bStartedCrouched)
+    {
+        // UnCrouch performs CMC's final encroachment check and mesh adjustment, without
+        // clearing bWantsToCrouch until montage startup succeeds. Failed attempts
+        // preserve the toggle; a successful action finishes standing by default.
+        Body->GetCharacterMovement()->UnCrouch();
+        // Capsule expansion can synchronously trigger overlaps that kill/destroy the
+        // character or cancel this ability before traversal has taken ownership.
+        if (!Body.IsValid() || !Body->IsAlive() || Body->IsActorBeingDestroyed()
+            || !IsValid(Ability) || !Ability->IsActive())
+        { CleanupLocalState(false); return false; }
+        if (Body->bIsCrouched) { CleanupLocalState(false); return false; }
+    }
     if (bAuthority)
     {
-        if (GetWorld()->GetTimeSeconds() - LastRequestAt < 0.12f) { CleanupLocalState(false); return false; }
         LastRequestAt = GetWorld()->GetTimeSeconds();
         CheckedPlan.ServerStartTime = ServerTime();
         ReplicatedState = CheckedPlan; ReplicatedState.bActive = true;
@@ -180,7 +242,15 @@ bool UPDTraversalComponent::BeginAbility(UPDGA_Traversal* Ability, const FPDTrav
     UAbilitySystemComponent* ASC = BoundASC.Get();
     if (!ASC || ASC->PlayMontage(Ability, Ability->GetCurrentActivationInfo(), CheckedPlan.Montage,
         CheckedPlan.PlayRate, NAME_None, CheckedPlan.StartTime) <= 0.f)
-    { EndAbility(Ability, true); return false; }
+    {
+        EndAbility(Ability, true);
+        // If montage startup itself fails, honor the current input immediately. Never
+        // restore a cached intent that might overwrite a crouch release.
+        UCharacterMovementComponent* Movement = Body->GetCharacterMovement();
+        if (bStartedCrouched && Movement->bWantsToCrouch && Movement->CanCrouchInCurrentState()) Movement->Crouch();
+        return false;
+    }
+    Body->UnCrouch();
     if (bAuthority) Body->ForceNetUpdate();
     UE_LOG(LogPDTraversal, Log, TEXT("Start %s seq=%d authority=%d action=%d montage=%s height=%.1f depth=%.1f"),
         *GetOwner()->GetName(), Plan.Sequence, bAuthority, int32(Plan.Action), *Plan.Montage->GetName(), Plan.Height, Plan.Depth);
@@ -242,6 +312,12 @@ void UPDTraversalComponent::CleanupLocalState(bool bStopMontage)
             Movement->bUseControllerDesiredRotation = bPreviousControllerRotation;
             Movement->SetMovementMode(MOVE_Falling);
         }
+        // Death can stop CMC before a root-motion-blocked replicated location is applied.
+        // After stopping our montage, let the native path consume that cached server state.
+        if (bStopMontage && (LocalState.Sequence > 0 || ReplicatedState.Sequence > 0)
+            && Character->GetLocalRole() == ROLE_SimulatedProxy
+            && !Character->IsAlive() && !Movement->IsComponentTickEnabled())
+            Character->OnRep_ReplicatedMovement();
     }
     if (bHandsBlockedByUs && BoundASC.IsValid()) BoundASC->RemoveLooseGameplayTag(TAG_PD_State_HandsBlocked);
     if (Warping.IsValid())
