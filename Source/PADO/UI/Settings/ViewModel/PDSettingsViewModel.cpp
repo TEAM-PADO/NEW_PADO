@@ -404,9 +404,9 @@ void UPDSettingsViewModel::BuildItems(const TArray<FPDKeyBindingEntry>& InKeyBin
 	BuildControlsItems();
 	BuildKeyBindingItems(InKeyBindings);
 	BuildAccessibilityItems();
+	// 실제 게임에 아직 연결되지 않은 항목만 잠근다. 시야각·감도·조준 감도·상하 반전은 플레이어 담당이 연결했다(2026-10-14).
 	const TArray<FName> Unavailable = {
-		TEXT("Graphics.FieldOfView"), TEXT("Controls.MouseSensitivity"), TEXT("Controls.AimSensitivity"),
-		TEXT("Controls.InvertMouseY"), TEXT("Accessibility.CameraShake"), TEXT("General.SubtitleSize"), TEXT("General.SubtitleBackground"), TEXT("General.Language") };
+		TEXT("Accessibility.CameraShake"), TEXT("General.SubtitleSize"), TEXT("General.SubtitleBackground"), TEXT("General.Language") };
 	for (UPDSettingItemViewModel* Item : Items)
 	{
 		Item->SetDescription(PDSettingsText::GetOrFallback(Item->GetItemId().ToString() + TEXT(".Hint"), FText()));
