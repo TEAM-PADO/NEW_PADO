@@ -125,40 +125,67 @@ void APDStationGameMode::PreLogin(const FString& Options, const FString& Address
 	{
 		return;
 	}
-
-	const APDStationGameState* StationState = GetGameState<APDStationGameState>();
-	if (!bNewPlayerAdmissionOpen || !StationState || StationState->GetStationSnapshot().Phase != EPDStationPhase::StationOpen)
+	if (!ValidatePlayerAdmission(ErrorMessage))
 	{
-		ErrorMessage = TEXT("The station is no longer accepting new players.");
 		return;
 	}
-
-	UPDSessionSubsystem* SessionSubsystem = GetGameInstance() ? GetGameInstance()->GetSubsystem<UPDSessionSubsystem>() : nullptr;
-	if (!SessionSubsystem)
-	{
-		ErrorMessage = TEXT("The station session is unavailable.");
-		return;
-	}
-
-	if (SessionSubsystem->IsCurrentSessionFull())
-	{
-		ErrorMessage = TEXT("The session is full.");
-		return;
-	}
-
+	UPDSessionSubsystem* SessionSubsystem = GetGameInstance()->GetSubsystem<UPDSessionSubsystem>();
 	if (!SessionSubsystem->IsActiveSessionPasswordProtected())
 	{
 		return;
 	}
-
 	if (!UniqueId.IsValid())
 	{
 		ErrorMessage = TEXT("A valid Steam identity is required to join this room.");
 		return;
 	}
-
 	const FString Password = UGameplayStatics::ParseOption(Options, PDSessionAccess::PasswordOptionName);
 	SessionSubsystem->ValidateActiveSessionPassword(UniqueId.ToString(), Password, ErrorMessage);
+}
+
+APlayerController* APDStationGameMode::Login(UPlayer* NewPlayer, const ENetRole InRemoteRole, const FString& Portal,
+	const FString& Options, const FUniqueNetIdRepl& UniqueId, FString& ErrorMessage)
+{
+	/** 엔진은 게임 스레드에서 Login으로 Controller를 생성합니다. 먼저 생성된 접속은 다음 검사에 포함됩니다. */
+	if (!ValidatePlayerAdmission(ErrorMessage))
+	{
+		return nullptr;
+	}
+	return Super::Login(NewPlayer, InRemoteRole, Portal, Options, UniqueId, ErrorMessage);
+}
+
+bool APDStationGameMode::ValidatePlayerAdmission(FString& OutError) const
+{
+	OutError.Reset();
+
+	const APDStationGameState* StationState = GetGameState<APDStationGameState>();
+	if (!bNewPlayerAdmissionOpen || !StationState || StationState->GetStationSnapshot().Phase != EPDStationPhase::StationOpen)
+	{
+		OutError = TEXT("The station is no longer accepting new players.");
+		return false;
+	}
+
+	UPDSessionSubsystem* SessionSubsystem = GetGameInstance() ? GetGameInstance()->GetSubsystem<UPDSessionSubsystem>() : nullptr;
+	if (!SessionSubsystem || !SessionSubsystem->HasActiveSession())
+	{
+		OutError = TEXT("The station session is unavailable.");
+		return false;
+	}
+	return ValidatePlayerCapacity(SessionSubsystem->GetCurrentSessionMaxPlayers(), OutError);
+}
+
+bool APDStationGameMode::ValidatePlayerCapacity(const int32 Maximum, FString& OutError) const
+{
+	OutError.Reset();
+	const int32 Current = UPDSessionSubsystem::CountGamePlayers(GetWorld());
+	const bool bAccepted = Maximum > 0 && Current < Maximum;
+	UE_LOG(LogPDSession, Display, TEXT("Station admission capacity: GamePlayers=%d MaxPlayers=%d Accepted=%d"),
+		Current, Maximum, bAccepted);
+	if (!bAccepted)
+	{
+		OutError = Maximum > 0 ? TEXT("The session is full.") : TEXT("The station session is unavailable.");
+	}
+	return bAccepted;
 }
 
 void APDStationGameMode::SetNewPlayerAdmissionOpen(const bool bInNewPlayerAdmissionOpen)
