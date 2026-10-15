@@ -13,7 +13,6 @@ Slots.Create,새 게임 만들기
 Slots.Start,이 데이터로 시작
 Slots.Delete,데이터 삭제
 Slots.DeleteConfirm,슬롯 {0}의 데이터를 삭제하시겠습니까?
-Slots.DeletePending,데이터 삭제는 준비 중입니다.
 Multi.Title,멀티플레이
 Multi.Description,방을 만들거나 다른 플레이어의 방에 참가하면 정거장으로 이동합니다.
 Multi.Join,방 참가
@@ -45,7 +44,6 @@ Status.ProfileLoadFailed,데이터를 불러오지 못했습니다. 다시 시�
 Status.ProfileCreateFailed,새 데이터를 만들지 못했습니다. 다시 시도해 주세요.
 Status.ProfileSaveFailed,데이터를 저장하지 못했습니다. 같은 슬롯을 다시 눌러 저장을 다시 시도해 주세요.
 Status.ProfileSaving,새 데이터를 저장하는 중입니다.
-Status.ProfileSaveRetrying,저장하지 못해 잠시 뒤 자동으로 다시 저장합니다.
 Status.ProfileLoading,데이터를 불러오는 중입니다.
 Status.EnteringBase,거점으로 이동합니다.
 Status.BaseUnavailable,거점 맵 설정을 찾을 수 없습니다.
@@ -76,3 +74,16 @@ Join.Cancel,취소
 Profile.RecoveredRaidTitle,끝나지 않은 출격 정리
 Profile.RecoveredRaidBody,지난 출격이 끝나기 전에 게임이 종료되었습니다. 가지고 나간 휴대품은 잃었고 창고 물품은 그대로 남아 있습니다.
 Profile.RecoveredRaidConfirm,확인
+Slots.Unreadable,읽을 수 없는 데이터
+Slots.UnfinishedRaid,끝나지 않은 출격 기록이 있습니다. 불러오면 그때 가지고 나간 휴대품은 사라지고 창고 물품은 남습니다.
+Status.ProfileNotLoggedIn,Steam에 로그인한 뒤 다시 시도해 주세요.
+Status.ProfileAccountUnavailable,계정 정보를 아직 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.
+Status.ProfileAccountChanged,계정이 바뀌었습니다. 데이터 목록을 다시 불러와 주세요.
+Status.ProfileSessionBound,게임에 참가한 동안에는 저장 데이터를 바꿀 수 없습니다.
+Status.ProfileUnsaved,저장되지 않은 변경이 있습니다. 저장이 끝난 뒤 다시 시도해 주세요.
+Status.SlotNotFound,이 슬롯에 데이터가 없습니다. 목록을 다시 불러와 주세요.
+Status.ProfileUnsupported,지원하지 않는 버전의 데이터입니다.
+Status.ProfileOwnerMismatch,다른 계정의 데이터입니다.
+Status.ProfileDeleteFailed,데이터를 삭제하지 못했습니다. 다시 시도해 주세요.
+Status.ProfileDeleting,데이터를 삭제하는 중입니다.
+Status.ProfileDeleted,데이터를 삭제했습니다.

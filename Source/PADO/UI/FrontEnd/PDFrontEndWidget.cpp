@@ -207,10 +207,11 @@ void UPDFrontEndWidget::RenderSlots()
 	if (Selected && Selected->bOccupied)
 	{
 		AddText(Details,FText::Format(FrontEndText(TEXT("Slots.Format")),SelectedSlot+1,Selected->DisplayName),true);
-		// 시작이 왼쪽 위, 삭제는 아래에 둔다. 삭제는 코어 기능이 생길 때까지 누를 수 없다.
-		AddButton(Details,FrontEndText(TEXT("Slots.Start")),[this]{Submit(EPDFrontEndOperation::LoadSlot);});
-		AddButton(Details,FrontEndText(TEXT("Slots.Delete")),[this]{ConfirmDelete();},false);
-		AddText(Details,FrontEndText(TEXT("Slots.DeletePending")));
+		// 읽을 수 없는 이유나 끝나지 않은 출격 경고를 먼저 보인다.
+		if (!Selected->Description.IsEmpty()) AddText(Details,Selected->Description);
+		// 시작이 왼쪽 위, 삭제는 아래에 둔다. 읽을 수 없는 데이터는 덮어쓰지 않고 삭제만 할 수 있다.
+		AddButton(Details,FrontEndText(TEXT("Slots.Start")),[this]{Submit(EPDFrontEndOperation::LoadSlot);},Selected->bReadable);
+		AddButton(Details,FrontEndText(TEXT("Slots.Delete")),[this]{ConfirmDelete();});
 	}
 	else
 	{
