@@ -36,6 +36,9 @@ protected:
 	FSlateBrush BulletIcon;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Raid")
 	FSlateBrush EmptyWeaponIcon;
+	/** 키 안내에 글자 대신 그릴 아이콘이다(예: 좌클릭·우클릭). 지정하지 않은 키는 이름을 글자로 보인다. */
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Raid")
+	TMap<FKey, FSlateBrush> KeyIcons;
 	/** 비우면 테마 본문 글꼴, 또는 기본 고딕체와 엔진 한글 대체 글꼴을 쓴다. */
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Raid")
 	FSlateFontInfo HUDFont;

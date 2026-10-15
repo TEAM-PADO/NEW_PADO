@@ -2,6 +2,11 @@
 
 #include "TPSAnimInstance.h"
 #include "TPSCharacterMovementComponent.h"
+#include "Animation/AnimClassInterface.h"
+#include "Animation/BlendProfile.h"
+#include "PoseSearch/AnimNode_MotionMatching.h"
+#include "PoseSearch/MotionMatchingAnimNodeLibrary.h"
+#include "UObject/StructOnScope.h"
 
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -91,6 +96,51 @@ bool FTPSAnimInstanceHeldPoseTest::RunTest(const FString& Parameters)
 	Preview->NativeUpdateAnimation(1.f / 60.f);
 	TestEqual(TEXT("An ownerless preview clears cached pose"), Preview->HeldPose, EPDHeldPose::Default);
 	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTPSMotionMatchingBlendPreservationTest,
+    "PADO.TPS.Animation.MotionMatchingPreservesBlendSettings",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTPSMotionMatchingBlendPreservationTest::RunTest(const FString& Parameters)
+{
+    UClass* Class = LoadClass<UTPSAnimInstance>(nullptr,
+        TEXT("/Game/PADO/Player/ABP_PADOPlayer.ABP_PADOPlayer_C"));
+    if (!TestNotNull(TEXT("Player animation class"), Class)) return false;
+    auto* Anim = NewObject<UTPSAnimInstance>(NewObject<USkeletalMeshComponent>(), Class);
+    const auto* Interface = IAnimClassInterface::GetFromClass(Class);
+    if (!TestNotNull(TEXT("Animation class interface"), Interface)) return false;
+    const auto& Properties = Interface->GetAnimNodeProperties();
+    int32 Index = INDEX_NONE;
+    for (int32 I = 0; I < Properties.Num(); ++I)
+        if (Properties[I]->Struct == FAnimNode_MotionMatching::StaticStruct()) { Index = I; break; }
+    if (!TestTrue(TEXT("Motion Matching node exists"), Index != INDEX_NONE)) return false;
+    const FAnimNodeReference Node(Anim, Index);
+    EAnimNodeReferenceConversionResult Conversion;
+    const auto Reference = UMotionMatchingAnimNodeLibrary::ConvertToMotionMatchingNode(Node, Conversion);
+    FStructOnScope SettingsStorage(StaticStruct<FMotionMatchingBlueprintBlendSettings>());
+    auto& Settings = *reinterpret_cast<FMotionMatchingBlueprintBlendSettings*>(SettingsStorage.GetStructMemory());
+    bool bValid = false;
+    UMotionMatchingAnimNodeLibrary::GetMotionMatchingBlendSettings(Reference, Settings, bValid);
+    if (!TestTrue(TEXT("Readable Motion Matching settings"), bValid)) return false;
+    UBlendProfile* Profile = Settings.BlendProfile;
+    if (!TestNotNull(TEXT("Authored per-bone blend profile"), Profile)) return false;
+    const auto Option = Settings.BlendOption;
+    const bool bInertialBlend = Settings.bUseInertialBlend;
+    // Ground movement, rising, and landing each supply their own dynamic time.
+    for (float BlendTime : {0.5f, 0.15f, 0.2f})
+    {
+        Settings.BlendTime = BlendTime;
+        UMotionMatchingAnimNodeLibrary::OverrideMotionMatchingBlendSettings(Reference, Settings);
+        Anim->TPSUpdateMotionMatchingPostSelection(Node);
+        UMotionMatchingAnimNodeLibrary::GetMotionMatchingBlendSettings(Reference, Settings, bValid);
+        TestTrue(TEXT("Settings remain readable"), bValid);
+        TestEqual(TEXT("Selection preserves dynamic blend time"), Settings.BlendTime, BlendTime);
+        TestTrue(TEXT("Selection preserves per-bone profile"), Settings.BlendProfile == Profile);
+        TestTrue(TEXT("Selection preserves blend option"), Settings.BlendOption == Option);
+        TestEqual(TEXT("Selection preserves inertial setting"), Settings.bUseInertialBlend, bInertialBlend);
+    }
+    return true;
 }
 
 #endif

@@ -357,6 +357,19 @@ bool FPDRaidHUDRenderTest::RunTest(const FString&)
 		State->PlayerArray.Remove(OldState);
 		State->PlayerArray.Remove(NewState);
 	}
+	// 회복품(동료에게도 쓸 수 있는 아이템)을 들면 조준점 아래에 자신·동료 사용 키를 안내하고, 무기를 들면 숨긴다.
+	const FGameplayTag HealId = FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Consumable.Heal"));
+	if (Inventory && Inventory->GetQuickslotItemId(0) == HealId && TestTrue(TEXT("Server holds the recovery quickslot"), Inventory->ServerSelectQuickslot(0)))
+	{
+		VM->Refresh();
+		TestTrue(TEXT("Held recovery item shows self and teammate use hints"), VM->bShowUseHints);
+		TestTrue(TEXT("Use hints fall back to the default mouse keys"), VM->SelfUseKey == EKeys::LeftMouseButton && VM->TeammateUseKey == EKeys::RightMouseButton);
+		SavePNG(TEXT("HUD_UseHints.png"));
+		TestTrue(TEXT("Server holds the weapon again"), Inventory->ServerSelectEquipmentSlot(1));
+		VM->Refresh();
+		TestFalse(TEXT("Weapon hides recovery use hints"), VM->bShowUseHints);
+	}
+	else AddError(TEXT("Recovery item was not registered on quickslot 0."));
 	if (UPDAbilitySystemComponent* AbilitySystem = PS->GetPDAbilitySystemComponent())
 	{
 		FActiveGameplayEffectHandle Timed = AbilitySystem->BeginTimedActionState(4.f);
@@ -392,6 +405,30 @@ bool FPDRaidHUDRenderTest::RunTest(const FString&)
 			if (Health->GetDownedHealthDrainPerSecond() > 0.f)
 				TestEqual(TEXT("Seconds until death come from downed health and drain"), VM->DownedSeconds, VM->DownedHealth / Health->GetDownedHealthDrainPerSecond(), .05f);
 			SavePNG(TEXT("HUD_Downed.png"));
+
+			// 소생받는 쪽은 체력 컴포넌트의 복제된 소생 시작 시각(서버 시간)으로 진행 게이지를 본다.
+			// 소생 시작은 소생 Ability만 할 수 있어 복제되는 상태 값을 직접 넣는다.
+			FStructProperty* LifeProperty = FindFProperty<FStructProperty>(UPDHealthComponent::StaticClass(), TEXT("LifeState"));
+			FObjectPropertyBase* ReviverProperty = LifeProperty ? FindFProperty<FObjectPropertyBase>(LifeProperty->Struct, TEXT("Reviver")) : nullptr;
+			FFloatProperty* StartProperty = LifeProperty ? FindFProperty<FFloatProperty>(LifeProperty->Struct, TEXT("ReviveStartServerTime")) : nullptr;
+			if (TestNotNull(TEXT("Revive source field exists"), ReviverProperty) && TestNotNull(TEXT("Revive start time field exists"), StartProperty))
+			{
+				void* LifeState = LifeProperty->ContainerPtrToValuePtr<void>(Health);
+				ReviverProperty->SetObjectPropertyValue_InContainer(LifeState, Body);
+				StartProperty->SetPropertyValue_InContainer(LifeState, static_cast<float>(State->GetServerWorldTimeSeconds()));
+				VM->RefreshTimedAction();
+				TestTrue(TEXT("Being revived shows the gauge while downed"), VM->bTimedAction && VM->bTimedActionIsBeingRevived);
+				TestEqual(TEXT("Revive gauge uses the reviver's revive duration"), VM->TimedActionDuration, Health->GetReviveDuration());
+				TestEqual(TEXT("Being revived gauge label"), VM->TimedActionLabel.ToString(), UPDRaidHUDViewModel::Text(TEXT("Gauge.BeingRevived")).ToString());
+				const float RemainingBefore = VM->TimedActionRemaining;
+				World->Tick(LEVELTICK_All, .5f);
+				VM->RefreshTimedAction();
+				TestTrue(TEXT("Being revived gauge advances with server time"), VM->TimedActionRemaining < RemainingBefore);
+				SavePNG(TEXT("HUD_BeingRevived.png"));
+				ReviverProperty->SetObjectPropertyValue_InContainer(LifeState, nullptr);
+				VM->RefreshTimedAction();
+				TestFalse(TEXT("Interrupted revive hides the gauge"), VM->bTimedAction);
+			}
 		}
 	}
 	Screen->RemoveFromRoot();
