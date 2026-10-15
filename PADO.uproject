@@ -152,6 +152,10 @@
 		{
 			"Name": "MetaHumanCrowd",
 			"Enabled": true
+		},
+		{
+			"Name": "GameplayInteractions",
+			"Enabled": true
 		}
 	]
 }
