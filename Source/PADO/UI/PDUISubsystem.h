@@ -2,11 +2,14 @@
 
 #include "CoreMinimal.h"
 #include "Subsystems/LocalPlayerSubsystem.h"
+#include "UI/Common/Struct/PDConfirmDialogArgs.h"
 #include "UI/Enum/PDUILayer.h"
 #include "PDUISubsystem.generated.h"
 
+class APDPlayerController;
 class APlayerController;
 class UCommonActivatableWidget;
+class UPDConfirmDialogWidget;
 class UInputMappingContext;
 class UPDPrimaryLayoutWidget;
 class UPDViewModelBase;
@@ -14,6 +17,7 @@ class IInputProcessor;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDGameExitRequested, bool, bQuitApplication);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDGameExitFailed, const FString&, Error);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE(FPDStationExitVoteStarted);
 
 /**
  * Entry point of the UI for one local player.
@@ -50,10 +54,18 @@ public:
 	void CancelRaidHUDLists();
 	/** 정거장 맵인지다. 정거장 나가기는 네트워크 코어의 저장·개인 거점 복귀 흐름(RequestLeaveStation)을 쓴다. */
 	bool IsInStation() const;
-	/** 정거장에서는 나가기만 된다(방장은 전원 교환 완료 후). 게임 종료는 정거장을 먼저 나간 뒤에 한다. */
+	/** 이미 만든 정거장 뷰모델이다. 정거장 HUD가 만들므로 정거장에서는 있다. */
+	class UPDStationViewModel* FindStationViewModel() const;
+	/** 레이드 맵인지다. 레이드 나가기는 네트워크 코어가 탈출·손실 결과를 확정하고 개인 거점으로 보낸다. */
+	bool IsInRaid() const;
+	/** 로컬 플레이어가 지금 레이드에서 나가기를 요청할 수 있는지다. 이미 나가는 중이거나 레이드가 끝나는 중이면 거짓이다. 최종 판정은 서버가 한다. */
+	bool CanLeaveRaid() const;
+	/** 정거장·레이드에서는 나가기만 된다(정거장 방장은 종료 투표 시작). 게임 종료는 먼저 나간 뒤에 한다. */
 	bool CanRequestGameExit(bool bQuitApplication = false) const;
 	bool RequestGameExit(bool bQuitApplication);
-	bool UsesPrototypeExit() const { return !OnGameExitRequested.IsBound() && !IsInStation(); }
+	bool UsesPrototypeExit() const { return !OnGameExitRequested.IsBound() && !IsInStation() && !IsInRaid(); }
+	/** 공용 확인창을 Modal 레이어에 띄운다. 확인창 클래스가 없으면 띄우지 않고 null을 돌려준다. */
+	UPDConfirmDialogWidget* ShowConfirmDialog(FPDConfirmDialogArgs Args);
 
 	/** Network integration owns save completion, session cleanup and final travel/quit. */
 	UPROPERTY(BlueprintAssignable, Category = "PADO|UI")
@@ -65,6 +77,13 @@ public:
 
 	UPROPERTY(BlueprintAssignable, Category = "PADO|UI")
 	FPDGameExitFailed OnGameExitFailed;
+
+	/** 정거장 방장의 나가기 요청이 종료 투표로 시작됐다. 기다리던 Esc 메뉴는 닫고 투표 창이 결과를 보인다. */
+	UFUNCTION(BlueprintCallable, Category = "PADO|UI")
+	void NotifyStationExitVoteStarted() { OnStationExitVoteStarted.Broadcast(); }
+
+	UPROPERTY(BlueprintAssignable, Category = "PADO|UI")
+	FPDStationExitVoteStarted OnStationExitVoteStarted;
 
 	UFUNCTION(BlueprintPure, Category = "PADO|UI")
 	UPDPrimaryLayoutWidget* GetPrimaryLayout() const { return PrimaryLayout; }
@@ -80,8 +99,6 @@ public:
 	}
 
 private:
-	/** 이미 만든 정거장 뷰모델이다. 정거장 HUD가 만들므로 정거장에서는 있다. */
-	class UPDStationViewModel* FindStationViewModel() const;
 	void CreatePrimaryLayout(APlayerController* PlayerController);
 	void DestroyPrimaryLayout();
 	void AddUIInputMapping();
@@ -95,6 +112,13 @@ private:
 	void BindStationPrepInput(APlayerController* PlayerController);
 	void UnbindStationPrepInput();
 	void HandleStationPrepAction();
+	/** 통합 나가기(Flow.RequestLeaveSession)로 레이드 나가기를 보내고 서버 결과(LeaveRaid)를 기다린다. */
+	bool RequestLeaveRaid();
+	UFUNCTION()
+	void HandleRaidLeaveResult(FName Request, bool bSuccess, const FString& Reason);
+	TWeakObjectPtr<APDPlayerController> RaidLeaveController;
+	/** 레이드 나가기를 보냈고 아직 이동하지 않았다. 같은 요청을 다시 보내지 않게 한다. */
+	bool bRaidLeavePending = false;
 
 	FDelegateHandle PostLoadMapHandle;
 	FTimerHandle WorldScreenTimer;
@@ -104,6 +128,10 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UPDPrimaryLayoutWidget> PrimaryLayout;
+
+	/** 게임 화면 오른쪽 위 저장 상태 표시다. 메뉴·확인창 위에 그린다. */
+	UPROPERTY(Transient)
+	TObjectPtr<class UPDSaveStatusWidget> SaveStatusWidget;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UInputMappingContext> UIInputMapping;

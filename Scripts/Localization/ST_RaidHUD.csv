@@ -36,3 +36,9 @@ Compass.North,북
 Compass.East,동
 Compass.South,남
 Compass.West,서
+Extraction.Countdown,탈출까지 {0}초
+Extraction.Finishing,곧 탈출합니다
+Member.Extracting,탈출 중
+Member.Left,이탈
+Member.DownedSeconds,기절 {0}초
+Health.DownedWait,소생 대기 {0}초

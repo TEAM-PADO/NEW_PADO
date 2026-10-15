@@ -11,8 +11,12 @@
 #include "Components/VerticalBox.h"
 #include "Engine/LocalPlayer.h"
 #include "UI/Common/PDUITheme.h"
+#include "UI/Enum/PDUILayer.h"
+#include "UI/PDPrimaryLayoutWidget.h"
 #include "UI/PDUISubsystem.h"
 #include "UI/PDUISettings.h"
+#include "UI/Station/PDStationExitVoteWidget.h"
+#include "Widgets/CommonActivatableWidgetContainer.h"
 #include "UI/Raid/PDRaidHUDWidget.h"
 #include "UI/Station/PDStationWidgetHelpers.h"
 #include "UI/Station/ViewModel/PDStationViewModel.h"
@@ -103,6 +107,35 @@ void UPDStationHUDWidget::NativeDestruct()
 	Super::NativeDestruct();
 }
 
+void UPDStationHUDWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
+{
+	Super::NativeTick(MyGeometry, InDeltaTime);
+	// 투표 남은 시간은 서버 시각으로 줄어들어 변경 알림이 없다. 투표 중에만 상태 줄을 다시 쓴다.
+	CountdownRemaining -= InDeltaTime;
+	if (ViewModel && StatusText && CountdownRemaining <= 0.f && ViewModel->IsExitVoteActive())
+	{
+		CountdownRemaining = .25f;
+		StatusText->SetText(ViewModel->GetStatusText());
+	}
+}
+
+void UPDStationHUDWidget::OpenExitVoteOnce()
+{
+	if (!ViewModel || !ViewModel->IsExitVoteActive() || ViewModel->IsLocalLeaving() || ViewModel->GetExitVoteId() == PromptedExitVoteId)
+	{
+		return;
+	}
+	PromptedExitVoteId = ViewModel->GetExitVoteId();
+	ULocalPlayer* Player = GetOwningLocalPlayer();
+	UPDUISubsystem* UI = Player ? Player->GetSubsystem<UPDUISubsystem>() : nullptr;
+	const UPDPrimaryLayoutWidget* Layout = UI ? UI->GetPrimaryLayout() : nullptr;
+	const UCommonActivatableWidgetStack* Menus = Layout ? Layout->GetLayerStack(EPDUILayer::Menu) : nullptr;
+	if (UI && !(Menus && Cast<UPDStationExitVoteWidget>(Menus->GetActiveWidget())))
+	{
+		UI->PushWidgetToLayer(EPDUILayer::Menu, UPDStationExitVoteWidget::StaticClass());
+	}
+}
+
 void UPDStationHUDWidget::Refresh()
 {
 	if (!ViewModel || !StatusText || !MemberList)
@@ -112,7 +145,8 @@ void UPDStationHUDWidget::Refresh()
 
 	const UPDUITheme& Theme = *UPDUITheme::Resolve(this);
 	StatusText->SetText(ViewModel->GetStatusText());
-	PDStationUI::FillMembers(*WidgetTree, *MemberList, Theme, ViewModel->GetMembers());
+	PDStationUI::FillMembers(*WidgetTree, *MemberList, Theme, ViewModel->GetMembers(), ViewModel->IsExitVoteActive());
+	OpenExitVoteOnce();
 
 	const EPDStationPhase Phase = ViewModel->GetPhase();
 	const bool bShowBanner = ViewModel->IsInStation() &&

@@ -3,7 +3,9 @@
 #include "UI/Settings/Widget/PDSettingsScreenWidget.h"
 
 #include "CommonAnimatedSwitcher.h"
+#include "Core/Raid/PDRaidGameState.h"
 #include "Engine/LocalPlayer.h"
+#include "GameFramework/PlayerState.h"
 #include "Settings/PDGameUserSettings.h"
 #include "Settings/PDKeyBindingSubsystem.h"
 #include "UI/Common/PDButtonBase.h"
@@ -21,6 +23,8 @@
 #include "Blueprint/WidgetTree.h"
 #include "CommonTextBlock.h"
 #include "Components/HorizontalBox.h"
+#include "Components/HorizontalBoxSlot.h"
+#include "UI/Save/ViewModel/PDSaveStatusViewModel.h"
 #include "UI/PDUISubsystem.h"
 #include "UI/Station/ViewModel/PDStationViewModel.h"
 #include "Engine/World.h"
@@ -108,6 +112,7 @@ void UPDSettingsScreenWidget::NativeConstruct()
 		if (UPDUISubsystem* UI = Player->GetSubsystem<UPDUISubsystem>())
 		{
 			UI->OnGameExitFailed.AddUniqueDynamic(this, &ThisClass::HandleGameExitFailed);
+			UI->OnStationExitVoteStarted.AddUniqueDynamic(this, &ThisClass::HandleStationExitVoteStarted);
 		}
 	}
 }
@@ -119,6 +124,7 @@ void UPDSettingsScreenWidget::NativeDestruct()
 		if (UPDUISubsystem* UI = Player->GetSubsystem<UPDUISubsystem>())
 		{
 			UI->OnGameExitFailed.RemoveDynamic(this, &ThisClass::HandleGameExitFailed);
+			UI->OnStationExitVoteStarted.RemoveDynamic(this, &ThisClass::HandleStationExitVoteStarted);
 		}
 	}
 	bGameExitPending = false;
@@ -140,6 +146,12 @@ void UPDSettingsScreenWidget::NativeOnActivated()
 	RefreshButtons();
 
 	Super::NativeOnActivated();
+}
+
+void UPDSettingsScreenWidget::NativeTick(const FGeometry& MyGeometry, const float InDeltaTime)
+{
+	Super::NativeTick(MyGeometry, InDeltaTime);
+	RefreshSaveActions();
 }
 
 void UPDSettingsScreenWidget::NativeOnDeactivated()
@@ -300,8 +312,11 @@ void UPDSettingsScreenWidget::RefreshGameMenu()
 	}
 	if (Button_MainMenu)
 	{
-		// 정거장에서는 메인 메뉴가 아니라 저장 후 개인 거점으로 돌아간다.
-		Button_MainMenu->SetButtonText(PDSettingsText::Get(bGameMenu && UI->IsInStation() ? TEXT("GameMenu.LeaveStation") : TEXT("GameMenu.MainMenu")));
+		// 정거장에서는 메인 메뉴가 아니라 개인 거점으로 돌아간다. 방장은 혼자 나가지 않고 종료 투표를 연다.
+		const UPDStationViewModel* Station = bGameMenu && UI->IsInStation() ? UI->FindStationViewModel() : nullptr;
+		Button_MainMenu->SetButtonText(PDSettingsText::Get(bGameMenu && UI->IsInRaid() ? TEXT("GameMenu.LeaveRaid")
+			: !bGameMenu || !UI->IsInStation() ? TEXT("GameMenu.MainMenu")
+			: Station && Station->IsLocalHost() ? TEXT("GameMenu.StartStationVote") : TEXT("GameMenu.LeaveStation")));
 	}
 	if (Button_QuitGame)
 	{
@@ -311,6 +326,7 @@ void UPDSettingsScreenWidget::RefreshGameMenu()
 	{
 		Hint->SetText(PDSettingsText::Get(bGameMenu ? TEXT("GameMenu.Resume") : TEXT("Input.Back")));
 	}
+	RefreshSaveActions();
 }
 
 void UPDSettingsScreenWidget::RequestGameExit(bool bQuitApplication)
@@ -326,12 +342,29 @@ void UPDSettingsScreenWidget::RequestGameExit(bool bQuitApplication)
 	const UPDStationViewModel* Station = bInStation ? UI->FindOrCreateViewModel<UPDStationViewModel>() : nullptr;
 	const bool bCanExit = UI->CanRequestGameExit(bQuitApplication);
 	FPDConfirmDialogArgs Args;
-	Args.Title = PDSettingsText::Get(bQuitApplication ? TEXT("GameMenu.Quit") : bInStation ? TEXT("GameMenu.LeaveStation") : TEXT("GameMenu.MainMenu"));
+	const bool bInRaid = UI->IsInRaid();
+	Args.Title = PDSettingsText::Get(bQuitApplication ? TEXT("GameMenu.Quit")
+		: bInRaid ? TEXT("GameMenu.LeaveRaid")
+		: Station && Station->IsLocalHost() ? TEXT("GameMenu.StartStationVote")
+		: bInStation ? TEXT("GameMenu.LeaveStation") : TEXT("GameMenu.MainMenu"));
 	Args.Body = PDSettingsText::Get(!bCanExit ? TEXT("GameMenu.ExitUnavailable") :
 		(SettingsViewModel->HasPendingChanges() ? TEXT("GameMenu.ExitUnsaved") : TEXT("GameMenu.ExitConfirm")));
 	if (Station)
 	{
 		Args.Body = PDSettingsText::Get(GetStationExitBodyKey(*Station, bQuitApplication, bCanExit));
+		if (bCanExit && SettingsViewModel->HasPendingChanges())
+		{
+			Args.Body = FText::Format(PDSettingsText::Get(TEXT("GameMenu.ExitWithUnsaved")), Args.Body);
+		}
+	}
+	else if (bInRaid)
+	{
+		Args.Body = PDSettingsText::Get(GetRaidExitBodyKey(bQuitApplication, bCanExit));
+		// 방장이 나가면 서버가 레이드 전체를 끝낸다. 남은 참가자의 손실을 함께 알린다.
+		if (bCanExit && GetWorld()->GetNetMode() != NM_Client)
+		{
+			Args.Body = FText::Format(PDSettingsText::Get(TEXT("GameMenu.LeaveRaidHostWarning")), Args.Body);
+		}
 		if (bCanExit && SettingsViewModel->HasPendingChanges())
 		{
 			Args.Body = FText::Format(PDSettingsText::Get(TEXT("GameMenu.ExitWithUnsaved")), Args.Body);
@@ -348,6 +381,10 @@ void UPDSettingsScreenWidget::RequestGameExit(bool bQuitApplication)
 		{
 			Args.Body = FText::Format(PDSettingsText::Get(TEXT("GameMenu.ExitHostWarning")), Args.Body);
 		}
+	}
+	if (bCanExit)
+	{
+		Args.Body = WithSaveWarning(Args.Body);
 	}
 	Args.ConfirmText = PDSettingsText::Get(bCanExit ? TEXT("GameMenu.ExitProceed") : TEXT("GameMenu.Close"));
 	// 나갈 수 없을 때는 안내만 하므로 닫기 하나만 둔다.
@@ -372,6 +409,58 @@ void UPDSettingsScreenWidget::RequestGameExit(bool bQuitApplication)
 	ShowConfirmDialog(MoveTemp(Args));
 }
 
+void UPDSettingsScreenWidget::RefreshSaveActions()
+{
+	const ULocalPlayer* Player = GetOwningLocalPlayer();
+	UPDUISubsystem* UI = Player ? Player->GetSubsystem<UPDUISubsystem>() : nullptr;
+	const UPDSaveStatusViewModel* Save = !IsDesignTime() && UI && UI->IsGameplayWorld() ? UI->FindOrCreateViewModel<UPDSaveStatusViewModel>() : nullptr;
+	// 출격 시작 저장은 로딩 화면의 재시도를 쓰므로 레이드 중에는 개인 재저장을 보여 주지 않는다.
+	if (!Save || !Save->CanRetrySave() || UI->IsInRaid())
+	{
+		if (Button_RetrySave) Button_RetrySave->SetVisibility(ESlateVisibility::Collapsed);
+		return;
+	}
+	if (!Button_RetrySave && HBox_GameActions && Button_QuitGame)
+	{
+		// 기존 게임 버튼과 같은 모양을 쓰도록 같은 클래스로 만든다.
+		Button_RetrySave = CreateWidget<UPDButtonBase>(this, Button_QuitGame->GetClass());
+		Button_RetrySave->SetButtonText(PDSettingsText::Get(TEXT("GameMenu.RetrySave")));
+		Button_RetrySave->OnClicked().AddUObject(this, &ThisClass::HandleRetrySaveClicked);
+		UHorizontalBoxSlot* NewSlot = HBox_GameActions->AddChildToHorizontalBox(Button_RetrySave);
+		if (const UHorizontalBoxSlot* QuitSlot = Cast<UHorizontalBoxSlot>(Button_QuitGame->Slot))
+		{
+			NewSlot->SetPadding(QuitSlot->GetPadding());
+			NewSlot->SetSize(QuitSlot->GetSize());
+			NewSlot->SetHorizontalAlignment(QuitSlot->GetHorizontalAlignment());
+			NewSlot->SetVerticalAlignment(QuitSlot->GetVerticalAlignment());
+		}
+	}
+	if (Button_RetrySave)
+	{
+		Button_RetrySave->SetVisibility(ESlateVisibility::Visible);
+		Button_RetrySave->SetIsEnabled(!bGameExitPending);
+	}
+}
+
+void UPDSettingsScreenWidget::HandleRetrySaveClicked()
+{
+	const ULocalPlayer* Player = GetOwningLocalPlayer();
+	UPDUISubsystem* UI = Player ? Player->GetSubsystem<UPDUISubsystem>() : nullptr;
+	if (UPDSaveStatusViewModel* Save = UI ? UI->FindOrCreateViewModel<UPDSaveStatusViewModel>() : nullptr)
+	{
+		Save->RequestRetrySave();
+	}
+	RefreshSaveActions();
+}
+
+FText UPDSettingsScreenWidget::WithSaveWarning(FText Body) const
+{
+	const ULocalPlayer* Player = GetOwningLocalPlayer();
+	UPDUISubsystem* UI = Player ? Player->GetSubsystem<UPDUISubsystem>() : nullptr;
+	const UPDSaveStatusViewModel* Save = UI ? UI->FindOrCreateViewModel<UPDSaveStatusViewModel>() : nullptr;
+	return Save && Save->IsSaveAtRisk() ? FText::Format(PDSettingsText::Get(TEXT("GameMenu.ExitWhileSaving")), Body) : Body;
+}
+
 const TCHAR* UPDSettingsScreenWidget::GetStationExitBodyKey(const UPDStationViewModel& Station, const bool bQuitApplication, const bool bCanExit)
 {
 	if (bQuitApplication)
@@ -380,17 +469,57 @@ const TCHAR* UPDSettingsScreenWidget::GetStationExitBodyKey(const UPDStationView
 	}
 	if (bCanExit)
 	{
-		return Station.IsLocalHost() ? TEXT("GameMenu.CloseStationConfirm") : TEXT("GameMenu.LeaveStationConfirm");
+		return Station.IsLocalHost() ? TEXT("GameMenu.StartStationVoteConfirm") : TEXT("GameMenu.LeaveStationConfirm");
 	}
 	if (Station.IsLocalLeaving())
 	{
 		return TEXT("GameMenu.LeavingStation");
 	}
-	if (Station.IsLocalHost() && Station.GetPhase() == EPDStationPhase::StationOpen && !Station.AreAllExchangesComplete())
+	if (Station.IsLocalHost() && Station.GetPhase() == EPDStationPhase::StationOpen)
 	{
-		return TEXT("GameMenu.CloseStationBlocked");
+		// 방장이 나갈 수 없는 정거장 상태는 투표 진행 중이거나 취소·부결 직후의 재요청 대기다.
+		if (Station.IsExitVoteActive()) return TEXT("GameMenu.StationVoteInProgress");
+		if (Station.GetExitVoteRetrySeconds() > 0.f) return TEXT("GameMenu.StationVoteRetry");
 	}
 	return TEXT("GameMenu.StationExitUnavailable");
+}
+
+const TCHAR* UPDSettingsScreenWidget::GetRaidExitBodyKey(const bool bQuitApplication, const bool bCanExit) const
+{
+	if (bQuitApplication)
+	{
+		return TEXT("GameMenu.QuitInRaid");
+	}
+	if (!bCanExit)
+	{
+		return TEXT("GameMenu.RaidExitUnavailable");
+	}
+	// 손실 여부는 서버가 확정한 내 레이드 결과로 안내한다. 시작 전에는 손실이 없다.
+	const APDRaidGameState* Raid = GetWorld() ? GetWorld()->GetGameState<APDRaidGameState>() : nullptr;
+	const APlayerController* Owner = GetOwningPlayer();
+	const FPDRaidParticipant* Self = Raid && Owner && Owner->PlayerState ? Raid->FindRaidParticipant(Owner->PlayerState) : nullptr;
+	if (Raid && !Raid->HasMatchStarted())
+	{
+		return TEXT("GameMenu.LeaveRaidLoading");
+	}
+	if (Self && Self->State == EPDRaidParticipantState::Extracted)
+	{
+		return TEXT("GameMenu.LeaveRaidExtracted");
+	}
+	if (Self && Self->State == EPDRaidParticipantState::Failed)
+	{
+		return TEXT("GameMenu.LeaveRaidFailed");
+	}
+	return TEXT("GameMenu.LeaveRaidConfirm");
+}
+
+void UPDSettingsScreenWidget::HandleStationExitVoteStarted()
+{
+	// 방장의 나가기는 종료 투표로 시작됐다. 이동을 기다리지 않고 메뉴를 닫아 자동으로 열린 투표 창이 보이게 한다.
+	if (!bGameExitPending) return;
+	bGameExitPending = false;
+	RefreshButtons();
+	DeactivateWidget();
 }
 
 void UPDSettingsScreenWidget::HandleGameExitFailed(const FString& Error)

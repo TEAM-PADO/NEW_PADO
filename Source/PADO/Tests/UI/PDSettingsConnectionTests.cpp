@@ -23,8 +23,12 @@ bool FPDSettingsAvailabilityTest::RunTest(const FString&)
  TestTrue(TEXT("FXAA allows quality"), VM->FindItem(TEXT("Graphics.AntiAliasing"))->IsEditable());
  VM->Revert();
  TestEqual(TEXT("Cancel restores method"), VM->GetPendingValues().AntiAliasingMethod, EPDAntiAliasingMethod::TSR);
- for (const TCHAR* Key : {TEXT("Graphics.FieldOfView"), TEXT("Controls.MouseSensitivity"), TEXT("Controls.AimSensitivity"),
-  TEXT("Controls.InvertMouseY"), TEXT("Accessibility.CameraShake"), TEXT("General.SubtitleSize"), TEXT("General.SubtitleBackground"), TEXT("General.Language")})
+ // 플레이어 담당이 실제 시점 입력·카메라에 연결한 항목은 바로 조정할 수 있다.
+ for (const TCHAR* Key : {TEXT("Graphics.FieldOfView"), TEXT("Controls.MouseSensitivity"), TEXT("Controls.AimSensitivity"), TEXT("Controls.InvertMouseY")})
+ {
+  TestTrue(FString(Key) + TEXT(" is connected"), VM->FindItem(Key)->IsEditable());
+ }
+ for (const TCHAR* Key : {TEXT("Accessibility.CameraShake"), TEXT("General.SubtitleSize"), TEXT("General.SubtitleBackground"), TEXT("General.Language")})
  {
   TestFalse(FString(Key), VM->FindItem(Key)->IsEditable());
   TestFalse(TEXT("Unavailable feature has reason"), VM->FindItem(Key)->GetDisabledReason().IsEmpty());

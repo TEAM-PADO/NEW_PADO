@@ -10,6 +10,7 @@ class UInputMappingContext;
 class UPDPrimaryLayoutWidget;
 class UPDUITheme;
 class UCommonActivatableWidget;
+class UPDConfirmDialogWidget;
 class UUserWidget;
 
 /** Project-wide UI setup, shown under Project Settings > Game > PADO UI. */
@@ -44,6 +45,10 @@ public:
 
 	UPROPERTY(Config, EditAnywhere, Category = "GameMenu")
 	TSoftClassPtr<UCommonActivatableWidget> GameMenuClass;
+
+	/** 메뉴 밖(레이드 로딩 등)에서 띄우는 공용 확인창이다. 비우면 /Game/PADO/UI/Common/WBP_ConfirmDialog를 쓴다. */
+	UPROPERTY(Config, EditAnywhere, Category = "GameMenu")
+	TSoftClassPtr<UPDConfirmDialogWidget> ConfirmDialogClass;
 
 	/** 정거장 맵에서 HUD 레이어에 띄우는 화면이다. 비우면 C++ 기본 화면(UPDStationHUDWidget)을 쓴다. */
 	UPROPERTY(Config, EditAnywhere, Category = "Station")

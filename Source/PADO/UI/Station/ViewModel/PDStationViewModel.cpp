@@ -5,7 +5,6 @@
 #include "Character/PDPlayerController.h"
 #include "Core/Station/PDStationGameState.h"
 #include "Core/GameFlow/PDGameFlowSubsystem.h"
-#include "Core/Raid/PDRaidGameState.h"
 #include "Engine/GameInstance.h"
 #include "Core/Station/Struct/PDStationSnapshot.h"
 #include "Engine/World.h"
@@ -39,11 +38,16 @@ namespace PDStationViewModel
 		{ TEXT("still entering"), TEXT("Station.Reason.Entering") },
 		{ TEXT("GameFlow is unavailable"), TEXT("Station.Reason.FlowUnavailable") },
 		{ TEXT("could not be started"), TEXT("Station.Reason.TravelFailed") },
-		// 저장 연동 이후 코어가 한국어 문장으로 보내는 사유다. 교환 완료·나가기 사유에도 "프로필"이 들어가므로
+		// 저장 연동 이후 코어가 한국어 문장으로 보내는 사유다. 나가기·투표 사유에도 "프로필"이 들어갈 수 있으므로
 		// 구체적인 문장을 먼저 비교하고, 마지막 "프로필"은 출격 거절로 본다.
-		{ TEXT("교환 완료를 확인할 수"), TEXT("Station.Reason.ExchangeNotOpen") },
-		{ TEXT("전원 교환 완료 후"), TEXT("Station.Reason.HostNeedsExchange") },
+		{ TEXT("종료 투표가 이미 진행 중"), TEXT("Station.Reason.VoteInProgress") },
+		{ TEXT("지나야 다시 요청"), TEXT("Station.Reason.VoteRetryWait") },
+		{ TEXT("진행 중인 투표에 대한 응답만"), TEXT("Station.Reason.VoteExpired") },
+		{ TEXT("호스트만 현재 진행 중인 종료 투표"), TEXT("Station.Reason.NotHost") },
 		{ TEXT("나가기가 진행 중"), TEXT("Station.Reason.Leaving") },
+		{ TEXT("본인 레이드에서만"), TEXT("Station.Reason.RaidLeaveNotAllowed") },
+		{ TEXT("레이드에서만 요청"), TEXT("Station.Reason.RaidLeaveNotAllowed") },
+		{ TEXT("유효한 개인 거점 설정"), TEXT("Station.Reason.BaseUnavailable") },
 		{ TEXT("후 나갈 수 있습니다"), TEXT("Station.Reason.LeaveNotOpen") },
 		{ TEXT("명단에 등록된 참가자"), TEXT("Station.Reason.NotParticipant") },
 		{ TEXT("참가자만 종료"), TEXT("Station.Reason.NotParticipant") },
@@ -57,9 +61,14 @@ namespace PDStationViewModel
 	};
 
 	/** 서버 요청 결과의 종류다. APDPlayerController가 보내는 이름과 같다. */
-	const FName ExchangeRequest(TEXT("ExchangeComplete"));
 	const FName LeaveRequest(TEXT("Leave"));
 	const FName ExitSaveRequest(TEXT("ExitSave"));
+
+	/** 남은 초를 올림한 정수로 보인다. 0.2초가 남아도 "1초"로 보여 막 끝난 것처럼 보이지 않게 한다. */
+	FText Seconds(float Value)
+	{
+		return FText::AsNumber(FMath::Max(0, FMath::CeilToInt(Value)));
+	}
 }
 
 FText UPDStationViewModel::Text(const TCHAR* Key)
@@ -69,7 +78,7 @@ FText UPDStationViewModel::Text(const TCHAR* Key)
 
 FText UPDStationViewModel::ReasonText(const FString& Reason, const FName Request)
 {
-	// 나가기 승인 뒤의 마지막 저장 실패는 문장과 관계없이 저장 실패로 안내한다. 다시 나가기를 누르면 재시도한다.
+	// 종료 저장은 이동을 막지 않는다. 실패는 마지막으로 완료된 저장만 남는다는 뜻이라 문장과 관계없이 그렇게 안내한다.
 	if (Request == PDStationViewModel::ExitSaveRequest)
 	{
 		return Text(TEXT("Station.Reason.ExitSaveFailed"));
@@ -95,7 +104,7 @@ TArray<FPDStationMemberView> UPDStationViewModel::BuildMembers(const FPDStationS
 		Member.bReady = Participant.bReady;
 		Member.bHost = Participant.bHost;
 		Member.bLocal = LocalPlayerState && Participant.PlayerState == LocalPlayerState;
-		Member.bExchangeComplete = Participant.bExchangeComplete;
+		Member.ExitVoteResponse = Participant.ExitVoteResponse;
 		Member.bLeaving = Participant.bLeaving;
 	}
 	// 방장을 맨 앞에 두고 나머지는 입장 순서를 유지한다.
@@ -113,28 +122,58 @@ bool UPDStationViewModel::AreAllReady() const
 	return Members.Num() > 0 && GetReadyCount() == Members.Num();
 }
 
+float UPDStationViewModel::GetExitVoteRemainingSeconds() const
+{
+	const APDStationGameState* State = StationState.Get();
+	return State && IsExitVoteActive() ? FMath::Max(0.f, State->GetExitVoteRemainingSeconds()) : 0.f;
+}
+
+float UPDStationViewModel::GetExitVoteRetrySeconds() const
+{
+	const APDStationGameState* State = StationState.Get();
+	return State ? FMath::Max(0.f, State->GetExitVoteRetryRemainingSeconds()) : 0.f;
+}
+
+int32 UPDStationViewModel::GetExitVoteAgreeCount() const
+{
+	return Members.FilterByPredicate([](const FPDStationMemberView& Member)
+	{
+		return !Member.bLeaving && Member.ExitVoteResponse == EPDStationExitVoteResponse::Agree;
+	}).Num();
+}
+
+int32 UPDStationViewModel::GetExitVoteVoterCount() const
+{
+	return Members.FilterByPredicate([](const FPDStationMemberView& Member) { return !Member.bLeaving; }).Num();
+}
+
+bool UPDStationViewModel::CanStartExitVote() const
+{
+	return bInStation && Phase == EPDStationPhase::StationOpen && bLocalHost && !bRequestPending && !bLocalLeaving
+		&& !IsExitVoteActive() && GetExitVoteRetrySeconds() <= 0.f;
+}
+
+bool UPDStationViewModel::CanRespondExitVote() const
+{
+	return IsExitVoteActive() && Phase == EPDStationPhase::StationOpen && !bLocalHost && !bLocalLeaving && !bRequestPending;
+}
+
+bool UPDStationViewModel::CanCancelExitVote() const
+{
+	return IsExitVoteActive() && bLocalHost && !bRequestPending;
+}
+
 bool UPDStationViewModel::CanStartRaid() const
 {
-	return bInStation && Phase == EPDStationPhase::StationOpen && bLocalHost && AreAllReady() && !bRequestPending;
+	// 서버 판정과 같은 조건(정거장 열림·입장 가능·방장 존재·전원 준비)을 GameState에서 읽는다.
+	const APDStationGameState* State = StationState.Get();
+	const bool bServerAllows = State ? State->CanHostStartRaid() : AreAllReady();
+	return bInStation && Phase == EPDStationPhase::StationOpen && bLocalHost && bServerAllows && !bRequestPending;
 }
 
 bool UPDStationViewModel::CanToggleReady() const
 {
 	return bInStation && Phase == EPDStationPhase::StationOpen && !bRequestPending && !bLocalLeaving;
-}
-
-bool UPDStationViewModel::AreAllExchangesComplete() const
-{
-	// 서버(APDStationGameState::AreAllExchangesComplete)와 같이 나가는 중인 참가자가 있으면 아직 닫을 수 없다.
-	return Members.Num() > 0 && !Members.ContainsByPredicate([](const FPDStationMemberView& Member)
-	{
-		return !Member.bExchangeComplete || Member.bLeaving;
-	});
-}
-
-bool UPDStationViewModel::CanConfirmExchange() const
-{
-	return bPostRaidExchange && bInStation && Phase == EPDStationPhase::StationOpen && !bRequestPending && !bLocalExchangeComplete && !bLocalLeaving;
 }
 
 bool UPDStationViewModel::CanLeaveStation() const
@@ -143,12 +182,8 @@ bool UPDStationViewModel::CanLeaveStation() const
 	{
 		return false;
 	}
-	// 나가기 승인 뒤 마지막 저장이 실패했으면 같은 요청으로 저장을 다시 시도한다. 정거장을 닫는 중이어도 된다.
-	if (bExitSaveFailed)
-	{
-		return true;
-	}
-	return Phase == EPDStationPhase::StationOpen && !bLocalLeaving && (!bLocalHost || AreAllExchangesComplete());
+	// 방장의 나가기는 종료 투표 시작이다. 일반 참가자는 투표 중에도 혼자 나갈 수 있고 서버가 투표 대상에서 뺀다.
+	return bLocalHost ? CanStartExitVote() : Phase == EPDStationPhase::StationOpen && !bLocalLeaving;
 }
 
 FText UPDStationViewModel::GetStatusText() const
@@ -176,6 +211,10 @@ FText UPDStationViewModel::GetStatusText() const
 		break;
 	}
 
+	if (IsExitVoteActive())
+	{
+		return FText::Format(Text(TEXT("Station.Status.ExitVote")), PDStationViewModel::Seconds(GetExitVoteRemainingSeconds()));
+	}
 	if (AreAllReady())
 	{
 		return Text(bLocalHost ? TEXT("Station.Status.AllReadyHost") : TEXT("Station.Status.AllReady"));
@@ -184,6 +223,40 @@ FText UPDStationViewModel::GetStatusText() const
 	Args.Add(TEXT("Ready"), FText::AsNumber(GetReadyCount()));
 	Args.Add(TEXT("Total"), FText::AsNumber(Members.Num()));
 	return FText::Format(Text(TEXT("Station.Status.WaitingReady")), Args);
+}
+
+FText UPDStationViewModel::GetExitVoteStatusText() const
+{
+	if (!bInStation) return Text(TEXT("Station.Status.Unavailable"));
+	if (FlowState == EPDGameFlowState::ReturningToPersonalBase || bLocalLeaving) return Text(TEXT("Station.Vote.Returning"));
+	if (FlowState == EPDGameFlowState::ClosingSession || Phase == EPDStationPhase::Closing) return Text(TEXT("Station.Vote.Closing"));
+	if (Phase != EPDStationPhase::StationOpen) return Text(TEXT("Station.Vote.NotOpen"));
+
+	if (IsExitVoteActive())
+	{
+		FFormatNamedArguments Args;
+		Args.Add(TEXT("Agree"), FText::AsNumber(GetExitVoteAgreeCount()));
+		Args.Add(TEXT("Total"), FText::AsNumber(GetExitVoteVoterCount()));
+		Args.Add(TEXT("Seconds"), PDStationViewModel::Seconds(GetExitVoteRemainingSeconds()));
+		const TCHAR* Key = bLocalHost ? TEXT("Station.Vote.WaitingHost")
+			: LocalExitVoteResponse == EPDStationExitVoteResponse::Agree ? TEXT("Station.Vote.WaitingAgreed")
+			: TEXT("Station.Vote.Asking");
+		return FText::Format(Text(Key), Args);
+	}
+
+	switch (ExitVoteState)
+	{
+	case EPDStationExitVoteState::Approved: return Text(TEXT("Station.Vote.Approved"));
+	case EPDStationExitVoteState::Rejected: return Text(TEXT("Station.Vote.Rejected"));
+	case EPDStationExitVoteState::Cancelled: return Text(TEXT("Station.Vote.Cancelled"));
+	case EPDStationExitVoteState::TimedOut: return Text(TEXT("Station.Vote.TimedOut"));
+	case EPDStationExitVoteState::ParticipantJoined: return Text(TEXT("Station.Vote.ParticipantJoined"));
+	case EPDStationExitVoteState::Invalidated: return Text(TEXT("Station.Vote.Invalidated"));
+	case EPDStationExitVoteState::Idle:
+	case EPDStationExitVoteState::Voting:
+	default:
+		return Text(bLocalHost ? TEXT("Station.Vote.IdleHost") : TEXT("Station.Vote.Idle"));
+	}
 }
 
 void UPDStationViewModel::ClearNotice()
@@ -233,25 +306,6 @@ void UPDStationViewModel::RequestStartRaid()
 	OnStationViewChanged.Broadcast();
 }
 
-void UPDStationViewModel::RequestConfirmExchange()
-{
-	APDPlayerController* Controller = BoundController.Get();
-	if (!Controller)
-	{
-		NoticeText = Text(TEXT("Station.Reason.NoController"));
-		OnStationViewChanged.Broadcast();
-		return;
-	}
-	if (!CanConfirmExchange())
-	{
-		return;
-	}
-	bRequestPending = true;
-	NoticeText = FText::GetEmpty();
-	Controller->RequestConfirmStationExchange();
-	OnStationViewChanged.Broadcast();
-}
-
 bool UPDStationViewModel::RequestLeaveStation()
 {
 	APDPlayerController* Controller = BoundController.Get();
@@ -260,12 +314,52 @@ bool UPDStationViewModel::RequestLeaveStation()
 		return false;
 	}
 	bRequestPending = true;
-	bExitSaveFailed = false;
-	bExitRequested = true;
+	// 방장은 투표만 시작하고 아직 떠나지 않는다. 승인되면 서버가 모두를 함께 돌려보낸다.
+	bExitRequested = !bLocalHost;
 	NoticeText = FText::GetEmpty();
-	Controller->RequestLeaveStation();
+	// 가이드의 통합 나가기다. 승인 뒤 이동이 실패했으면 같은 승인으로 복귀를 다시 시도한다.
+	if (UPDGameFlowSubsystem* Flow = BoundFlow.Get())
+	{
+		Flow->RequestLeaveSession();
+	}
+	else
+	{
+		Controller->RequestLeaveStation();
+	}
 	OnStationViewChanged.Broadcast();
 	return true;
+}
+
+bool UPDStationViewModel::RequestStartExitVote()
+{
+	return CanStartExitVote() && RequestLeaveStation();
+}
+
+void UPDStationViewModel::RequestRespondExitVote(const bool bAgree)
+{
+	APDPlayerController* Controller = BoundController.Get();
+	if (!Controller || !CanRespondExitVote())
+	{
+		return;
+	}
+	bRequestPending = true;
+	NoticeText = FText::GetEmpty();
+	// 현재 투표 ID로만 응답한다. 이전 투표에 늦게 도착한 응답은 서버가 거절한다.
+	Controller->RequestRespondStationExitVote(ExitVoteId, bAgree);
+	OnStationViewChanged.Broadcast();
+}
+
+void UPDStationViewModel::RequestCancelExitVote()
+{
+	APDPlayerController* Controller = BoundController.Get();
+	if (!Controller || !CanCancelExitVote())
+	{
+		return;
+	}
+	bRequestPending = true;
+	NoticeText = FText::GetEmpty();
+	Controller->RequestCancelStationExitVote(ExitVoteId);
+	OnStationViewChanged.Broadcast();
 }
 
 void UPDStationViewModel::OnViewModelInitialized()
@@ -338,10 +432,6 @@ void UPDStationViewModel::BindToWorld()
 		Refresh();
 		return;
 	}
-	if (const APDRaidGameState* Raid = World->GetGameState<APDRaidGameState>(); Raid && Raid->HasMatchStarted())
-	{
-		bVisitedRaid = true;
-	}
 
 	// 정거장이 아닌 맵이거나 GameState가 아직 복제되지 않았다.
 	bInStation = false;
@@ -358,20 +448,7 @@ void UPDStationViewModel::HandleFlowStateChanged(EPDGameFlowState NewState)
 	FlowState = NewState;
 	if (NewState == EPDGameFlowState::PersonalBase)
 	{
-		bVisitedRaid = bPostRaidExchange = bExitRequested = false;
-	}
-	else if (NewState == EPDGameFlowState::TravelingToRaid || NewState == EPDGameFlowState::RaidLoading)
-	{
-		bVisitedRaid = bPostRaidExchange = false;
-	}
-	else if (NewState == EPDGameFlowState::RaidActive)
-	{
-		bVisitedRaid = true;
-		bPostRaidExchange = false;
-	}
-	else if (NewState == EPDGameFlowState::ReturningToStation && bVisitedRaid)
-	{
-		bPostRaidExchange = true;
+		bExitRequested = false;
 	}
 	OnStationViewChanged.Broadcast();
 }
@@ -383,17 +460,6 @@ void UPDStationViewModel::HandleFlowFailed(const FString& Error)
 	bRequestPending = false;
 	NoticeText = ReasonText(Error);
 	OnStationViewChanged.Broadcast();
-}
-
-FText UPDStationViewModel::GetSettlementStatusText() const
-{
-	if (!bPostRaidExchange) return Text(TEXT("Station.Settlement.Unavailable"));
-	if (bExitSaveFailed) return Text(TEXT("Station.Reason.ExitSaveFailed"));
-	if (FlowState == EPDGameFlowState::ReturningToPersonalBase) return Text(TEXT("Station.Settlement.Returning"));
-	if (FlowState == EPDGameFlowState::ClosingSession) return Text(TEXT("Station.Settlement.Closing"));
-	if (Phase == EPDStationPhase::Closing || bLocalLeaving || bExitRequested)
-		return Text(TEXT("Station.Settlement.Saving"));
-	return Text(AreAllExchangesComplete() ? TEXT("Station.Settlement.AllComplete") : TEXT("Station.Settlement.Waiting"));
 }
 
 void UPDStationViewModel::Unbind()
@@ -414,8 +480,10 @@ void UPDStationViewModel::Unbind()
 	BoundController.Reset();
 	RetryCount = 0;
 	bInStation = false;
-	bExitSaveFailed = false;
 	Members.Reset();
+	ExitVoteId.Invalidate();
+	ExitVoteState = EPDStationExitVoteState::Idle;
+	LocalExitVoteResponse = EPDStationExitVoteResponse::Pending;
 }
 
 void UPDStationViewModel::Refresh()
@@ -428,21 +496,21 @@ void UPDStationViewModel::Refresh()
 		const APlayerController* Controller = GetOwningPlayerController();
 		Members = BuildMembers(Snapshot, Controller ? Controller->PlayerState.Get() : nullptr);
 		Phase = Snapshot.Phase;
-		if (Phase == EPDStationPhase::ReturningToStation || Phase == EPDStationPhase::Settlement || bVisitedRaid)
-		{
-			bPostRaidExchange = true;
-		}
+		ExitVoteId = Snapshot.ExitVoteId;
+		ExitVoteState = Snapshot.ExitVoteState;
 	}
 	else
 	{
 		Members.Reset();
+		ExitVoteId.Invalidate();
+		ExitVoteState = EPDStationExitVoteState::Idle;
 	}
 
 	const FPDStationMemberView* Local = Members.FindByPredicate([](const FPDStationMemberView& Member) { return Member.bLocal; });
 	bLocalReady = Local && Local->bReady;
 	bLocalHost = Local && Local->bHost;
-	bLocalExchangeComplete = Local && Local->bExchangeComplete;
 	bLocalLeaving = Local && Local->bLeaving;
+	LocalExitVoteResponse = Local ? Local->ExitVoteResponse : EPDStationExitVoteResponse::Pending;
 	OnStationViewChanged.Broadcast();
 }
 
@@ -456,21 +524,36 @@ void UPDStationViewModel::HandleStationStateChanged()
 void UPDStationViewModel::HandleRequestResult(FName Request, bool bSuccess, const FString& Reason)
 {
 	bRequestPending = false;
+	if (Request == PDStationViewModel::ExitSaveRequest)
+	{
+		// 종료 저장은 이동을 막지 않는다. 성공도 "저장 중 종료 주의" 경고를 함께 보내므로 기록만 하고,
+		// 실패하면 마지막으로 완료된 저장만 남는다고 알린다. 저장 상태 표시는 저장 안내 작업에서 따로 한다.
+		UE_LOG(LogPDUI, Log, TEXT("Station exit save %s: %s"), bSuccess ? TEXT("queued") : TEXT("failed"), *Reason);
+		NoticeText = bSuccess ? FText::GetEmpty() : ReasonText(Reason, Request);
+		OnStationViewChanged.Broadcast();
+		return;
+	}
+
+	UPDUISubsystem* UI = GetOwningLocalPlayer() ? GetOwningLocalPlayer()->GetSubsystem<UPDUISubsystem>() : nullptr;
 	if (bSuccess)
 	{
 		NoticeText = FText::GetEmpty();
+		// 방장의 나가기 성공은 투표 시작이다. 기다리던 Esc 메뉴를 닫고 투표 창이 보이게 한다.
+		if (Request == PDStationViewModel::LeaveRequest && bLocalHost && UI)
+		{
+			UI->NotifyStationExitVoteStarted();
+		}
 	}
 	else
 	{
 		NoticeText = ReasonText(Reason, Request);
 		UE_LOG(LogPDUI, Log, TEXT("Station request %s rejected: %s"), *Request.ToString(), *Reason);
 
-		// 나가기는 Esc 메뉴에서 요청하므로 거절·저장 실패를 그 메뉴에 알려 다시 누를 수 있게 한다.
-		if (Request == PDStationViewModel::LeaveRequest || Request == PDStationViewModel::ExitSaveRequest)
+		// 나가기는 Esc 메뉴에서 요청하므로 거절을 그 메뉴에 알려 다시 누를 수 있게 한다.
+		if (Request == PDStationViewModel::LeaveRequest)
 		{
-			bExitSaveFailed = Request == PDStationViewModel::ExitSaveRequest;
 			bExitRequested = false;
-			if (UPDUISubsystem* UI = GetOwningLocalPlayer() ? GetOwningLocalPlayer()->GetSubsystem<UPDUISubsystem>() : nullptr)
+			if (UI)
 			{
 				UI->NotifyGameExitFailed(NoticeText.ToString());
 			}

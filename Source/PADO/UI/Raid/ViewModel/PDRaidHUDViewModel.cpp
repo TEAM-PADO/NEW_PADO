@@ -6,6 +6,7 @@
 #include "Character/PDCharacterBase.h"
 #include "Character/PDHealthComponent.h"
 #include "Character/PDPlayerState.h"
+#include "Core/Raid/PDRaidGameState.h"
 #include "Engine/World.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/Pawn.h"
@@ -18,6 +19,25 @@
 #include "Item/Definition/PDItemDefinition.h"
 #include "Item/PDWorldItemActor.h"
 #include "UI/PDUISettings.h"
+
+namespace PDRaidHUDViewModel
+{
+	/** 소생받지 못하면 사망까지 남은 초다. 소생 중에는 감소가 멈추고, 감소량을 모르면 -1이다. */
+	float DownedSecondsOf(const UPDHealthComponent& Life)
+	{
+		const float Drain = Life.GetDownedHealthDrainPerSecond();
+		return !Life.IsBeingRevived() && Drain > 0.f ? Life.GetDownedHealth() / Drain : -1.f;
+	}
+
+	/** 맵 이동 중 같은 사람의 PlayerState가 바뀌어도 PlayerId로 한 사람으로 본다. */
+	bool IsSameMember(const FPDRaidHUDMember& A, const FPDRaidHUDMember& B)
+	{
+		if (A.PlayerState && A.PlayerState == B.PlayerState) return true;
+		return A.PlayerId != 0 && A.PlayerId == B.PlayerId;
+	}
+}
+using PDRaidHUDViewModel::DownedSecondsOf;
+using PDRaidHUDViewModel::IsSameMember;
 
 FText UPDRaidHUDViewModel::Text(FName Key)
 {
@@ -95,16 +115,21 @@ void UPDRaidHUDViewModel::Refresh()
 	DownedHealth = bDowned ? Life->GetDownedHealth() : 0.f;
 	MaxDownedHealth = Life ? Life->GetMaxDownedHealth() : 0.f;
 	bBeingRevived = Life && Life->IsBeingRevived();
+	DownedSeconds = bDowned ? DownedSecondsOf(*Life) : -1.f;
 	RefreshTimedAction();
 	Members.Reset();
 	const AGameStateBase* GS = PC && PC->GetWorld() ? PC->GetWorld()->GetGameState() : nullptr;
+	const APDRaidGameState* Raid = Cast<APDRaidGameState>(GS);
 	if (GS)
 	{
 		for (APlayerState* Other : GS->PlayerArray)
 		{
 			if (!IsValid(Other) || Other == PS) continue;
+			// 본인의 이전 PlayerState가 잠시 남아 있어도 동료로 보이지 않게 한다.
+			if (PS && Other->GetPlayerId() != 0 && Other->GetPlayerId() == PS->GetPlayerId()) continue;
 			FPDRaidHUDMember Member;
 			Member.PlayerState = Other;
+			Member.PlayerId = Other->GetPlayerId();
 			Member.Name = FText::FromString(Other->GetPlayerName());
 			if (const APDPlayerState* PDState = Cast<APDPlayerState>(Other))
 			{
@@ -128,15 +153,61 @@ void UPDRaidHUDViewModel::Refresh()
 					Member.DownedHealth = MemberLife->GetDownedHealth();
 					Member.MaxDownedHealth = MemberLife->GetMaxDownedHealth();
 					Member.bBeingRevived = MemberLife->IsBeingRevived();
+					Member.DownedSeconds = MemberLife->IsDowned() ? DownedSecondsOf(*MemberLife) : -1.f;
 				}
+			}
+			// 레이드에서는 서버가 확정한 탈출·실패 결과가 체력 상태보다 앞선다. 진행 중이면 체력 상태를 그대로 쓴다.
+			const FPDRaidParticipant* Result = Raid && !MemberOverrides.Contains(Other) ? Raid->FindRaidParticipant(Other) : nullptr;
+			if (Result)
+			{
+				switch (Result->State)
+				{
+				case EPDRaidParticipantState::Extracting: Member.Status = EPDRaidHUDMemberStatus::Extracting; break;
+				case EPDRaidParticipantState::Extracted: Member.Status = EPDRaidHUDMemberStatus::Extracted; break;
+				case EPDRaidParticipantState::Failed:
+					Member.Status = Result->bLeaving ? EPDRaidHUDMemberStatus::Left : EPDRaidHUDMemberStatus::Dead;
+					break;
+				case EPDRaidParticipantState::Active:
+				default: break;
+				}
+			}
+			// 이전·새 PlayerState가 함께 있으면 폰이 붙은 쪽 하나만 보여 준다.
+			if (FPDRaidHUDMember* Existing = Members.FindByPredicate([&Member](const FPDRaidHUDMember& M) { return IsSameMember(M, Member); }))
+			{
+				if (!Existing->PlayerState->GetPawn() && Other->GetPawn()) *Existing = Member;
+				continue;
 			}
 			Members.Add(Member);
 		}
 	}
+	// 연결 끊김으로 남긴 사람이 새 PlayerState로 다시 보이면(맵 이동) 남긴 칸을 지운다.
+	DepartedMembers.RemoveAll([this](const FPDRaidHUDMember& Departed)
+	{
+		return Members.ContainsByPredicate([&Departed](const FPDRaidHUDMember& M)
+		{
+			return M.PlayerState != Departed.PlayerState && IsSameMember(M, Departed);
+		});
+	});
+	if (Raid)
+	{
+		// 서버 명단에서 사라진 동료(연결 종료)는 마지막 이름으로 칸을 남긴다. 이미 탈출했으면 탈출 완료를 유지한다.
+		for (const FPDRaidHUDMember& Previous : LastRaidMembers)
+		{
+			const bool bStillListed = Members.ContainsByPredicate([&Previous](const FPDRaidHUDMember& M) { return IsSameMember(M, Previous); });
+			const bool bAlreadyDeparted = DepartedMembers.ContainsByPredicate([&Previous](const FPDRaidHUDMember& M) { return IsSameMember(M, Previous); });
+			if (!bStillListed && !bAlreadyDeparted)
+			{
+				FPDRaidHUDMember& Departed = DepartedMembers.Add_GetRef(Previous);
+				Departed.Status = Previous.Status == EPDRaidHUDMemberStatus::Extracted ? EPDRaidHUDMemberStatus::Extracted : EPDRaidHUDMemberStatus::Disconnected;
+				Departed.DownedSeconds = -1.f;
+			}
+		}
+		LastRaidMembers = Members;
+	}
 	// 퇴장 직전에 제공한 상태는 PlayerArray에서 빠져도 해당 칸을 유지한다.
 	for (const auto& Member : DepartedMembers)
 	{
-		if (!Members.ContainsByPredicate([&Member](const FPDRaidHUDMember& M) { return M.PlayerState == Member.PlayerState; }))
+		if (!Members.ContainsByPredicate([&Member](const FPDRaidHUDMember& M) { return IsSameMember(M, Member); }))
 		{
 			Members.Add(Member);
 		}
@@ -287,6 +358,7 @@ void UPDRaidHUDViewModel::SetMemberStatus(APlayerState* Player, EPDRaidHUDMember
 		{
 			FPDRaidHUDMember Member;
 			Member.PlayerState = Player;
+			Member.PlayerId = Player->GetPlayerId();
 			Member.Name = FText::FromString(Player->GetPlayerName());
 			Member.Status = Status;
 			DepartedMembers.Add(Member);
@@ -302,6 +374,7 @@ void UPDRaidHUDViewModel::OnWorldChanged()
 	Extractions.Reset();
 	MemberOverrides.Reset();
 	DepartedMembers.Reset();
+	LastRaidMembers.Reset();
 	SelectedExtraction = NAME_None;
 	RaidEndServerTime = -1.;
 	LastHeldItem.Reset();
@@ -314,6 +387,18 @@ void UPDRaidHUDViewModel::NotifyConfirmedHit(bool bHeadshot)
 	bHeadshotFeedback = bHeadshot;
 	HitFeedbackRemaining = .18f;
 	OnConfirmedHit.Broadcast();
+}
+
+void UPDRaidHUDViewModel::RefreshExtraction()
+{
+	const APlayerController* PC = GetOwningPlayerController();
+	const UWorld* World = PC ? PC->GetWorld() : nullptr;
+	const APDRaidGameState* Raid = World ? World->GetGameState<APDRaidGameState>() : nullptr;
+	const FPDRaidParticipant* Self = Raid && PC->PlayerState ? Raid->FindRaidParticipant(PC->PlayerState) : nullptr;
+	UE_MVVM_SET_PROPERTY_VALUE(bExtracting, Self && Self->State == EPDRaidParticipantState::Extracting && !Self->bLeaving);
+	// 0초가 지나도 서버가 탈출을 확정하기 전까지는 대기 상태다. 화면은 0에서 멈추고 확정을 기다린다.
+	ExtractionDuration = bExtracting ? Self->ExtractionDurationSeconds : 0.f;
+	ExtractionRemaining = bExtracting ? FMath::Max(0.f, float(Self->ExtractionEndServerTime - Raid->GetServerWorldTimeSeconds())) : 0.f;
 }
 
 void UPDRaidHUDViewModel::RefreshTimedAction()

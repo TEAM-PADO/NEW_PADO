@@ -14,6 +14,7 @@ class UVerticalBox;
 
 /**
  * 출격 준비 창(S03)이다. 준비 완료·취소와 방장의 게임 시작을 요청하고 거절 사유를 보여 준다.
+ * 방장은 여기서 세션 종료 투표를 열 수 있고, 투표 중에는 투표 창(S20)을 다시 연다.
  * 열려 있는 동안 이동·전투 입력을 막는다. Esc나 닫기로 닫는다.
  */
 UCLASS()
@@ -25,11 +26,13 @@ public:
 	UPDStationPrepWidget(const FObjectInitializer& ObjectInitializer);
 
 protected:
-	virtual bool IsSettlementView() const { return false; }
+	/** 세션 종료 투표 창(S20)이면 참이다. 같은 창 구성에 버튼과 안내만 바꿔 쓴다. */
+	virtual bool IsExitVoteView() const { return false; }
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual void NativeConstruct() override;
 	virtual void NativeDestruct() override;
 	virtual void NativeOnActivated() override;
+	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
 	virtual bool NativeOnHandleBackAction() override;
 	virtual UWidget* NativeGetDesiredFocusTarget() const override;
 
@@ -38,12 +41,16 @@ protected:
 	TSubclassOf<UPDButtonBase> ButtonClass;
 
 private:
-	friend class FPDStationSettlementTest;
+	friend class FPDStationExitVoteTest;
 	UPDButtonBase* AddButton(UHorizontalBox& Row, const FText& Label, bool bFirst);
-	void Refresh();
+	/** 화면을 뷰모델에 맞춘다. bRebuildMembers가 거짓이면 참가자 줄은 두고 문구·버튼만 고친다. */
+	void Refresh(bool bRebuildMembers = true);
 	void HandleReadyClicked();
-	void HandleExchangeClicked();
+	void HandleVoteEntryClicked();
 	void HandleStartClicked();
+	void HandleAgreeClicked();
+	void HandleDisagreeClicked();
+	void HandleHostVoteClicked();
 	void HandleCloseClicked();
 
 	UPROPERTY(Transient)
@@ -58,18 +65,33 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UCommonTextBlock> NoticeText;
 
+	/** S03: 준비 완료·취소. */
 	UPROPERTY(Transient)
 	TObjectPtr<UPDButtonBase> ReadyButton;
 
-	/** 정거장 교환을 마쳤다고 확인한다. 방장이 정거장을 닫으려면 전원이 확인해야 한다. */
+	/** S03: 방장은 종료 투표 시작, 투표 중에는 누구나 투표 창 열기. */
 	UPROPERTY(Transient)
-	TObjectPtr<UPDButtonBase> ExchangeButton;
+	TObjectPtr<UPDButtonBase> VoteEntryButton;
 
+	/** S03: 방장의 게임 시작. */
 	UPROPERTY(Transient)
 	TObjectPtr<UPDButtonBase> StartButton;
+
+	/** S20: 일반 참가자의 동의·반대. */
+	UPROPERTY(Transient)
+	TObjectPtr<UPDButtonBase> AgreeButton;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UPDButtonBase> DisagreeButton;
+
+	/** S20: 방장의 투표 시작·취소. */
+	UPROPERTY(Transient)
+	TObjectPtr<UPDButtonBase> HostVoteButton;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UPDButtonBase> CloseButton;
 
 	FDelegateHandle ViewChangedHandle;
+	/** 남은 초를 다시 쓰는 주기 타이머다. 투표나 재요청 대기가 있을 때만 다시 그린다. */
+	float CountdownRemaining = 0.f;
 };

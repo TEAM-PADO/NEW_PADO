@@ -18,6 +18,9 @@ namespace PDStationUI
 	UCommonTextBlock* AddText(UWidgetTree& Tree, UPanelWidget& Parent, const UPDUITheme& Theme, const FText& Label,
 		FName Name = NAME_None, bool bTitle = false, bool bMuted = false);
 
-	/** 참가자 목록을 다시 채운다. 준비한 참가자는 기본 글자색, 준비 전은 보조색으로 표시한다. */
-	void FillMembers(UWidgetTree& Tree, UVerticalBox& List, const UPDUITheme& Theme, const TArray<FPDStationMemberView>& Members, bool bSettlement = false);
+	/**
+	 * 참가자 목록을 다시 채운다. 준비한 참가자는 기본 글자색, 준비 전은 보조색으로 표시한다.
+	 * bExitVote면 준비 대신 종료 투표 응답(동의·반대·응답 대기)을 보인다. 반대는 경고색이다.
+	 */
+	void FillMembers(UWidgetTree& Tree, UVerticalBox& List, const UPDUITheme& Theme, const TArray<FPDStationMemberView>& Members, bool bExitVote = false);
 }
