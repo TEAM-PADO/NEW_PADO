@@ -87,3 +87,6 @@ Status.ProfileOwnerMismatch,다른 계정의 데이터입니다.
 Status.ProfileDeleteFailed,데이터를 삭제하지 못했습니다. 다시 시도해 주세요.
 Status.ProfileDeleting,데이터를 삭제하는 중입니다.
 Status.ProfileDeleted,데이터를 삭제했습니다.
+Slots.DeleteFinalTitle,모든 데이터 삭제
+Slots.DeleteFinalBody,슬롯 {0}의 모든 데이터를 삭제합니다. 가진 물품과 창고 물품·진행 기록이 모두 사라지며 되돌릴 수 없습니다. 정말 삭제하시겠습니까?
+Slots.DeleteFinalConfirm,영구 삭제

@@ -308,18 +308,28 @@ void UPDFrontEndWidget::Submit(EPDFrontEndOperation Operation)
 
 void UPDFrontEndWidget::ConfirmDelete()
 {
+	ShowDeleteDialog(SelectedSlot,false);
+}
+
+void UPDFrontEndWidget::ShowDeleteDialog(const int32 DeleteIndex, const bool bFinalWarning)
+{
 	const auto Class=LoadClass<UPDConfirmDialogWidget>(nullptr,TEXT("/Game/PADO/UI/Common/WBP_ConfirmDialog.WBP_ConfirmDialog_C"));
 	if (!Class || !GetOwningLocalPlayer()) return;
 	auto* UI=GetOwningLocalPlayer()->GetSubsystem<UPDUISubsystem>();
 	auto* Dialog=Cast<UPDConfirmDialogWidget>(UI->PushWidgetToLayer(EPDUILayer::Modal,Class));
 	if (!Dialog) return;
-	const int32 DeleteIndex=SelectedSlot;
-	FPDConfirmDialogArgs Args;Args.Title=FrontEndText(TEXT("Slots.Delete"));Args.Body=FText::Format(FrontEndText(TEXT("Slots.DeleteConfirm")),DeleteIndex+1);
-	Args.ConfirmText=FrontEndText(TEXT("Slots.Delete"));Args.CancelText=FrontEndText(TEXT("Button.Cancel"));
-	Args.OnClosed=[Weak=TWeakObjectPtr<UPDFrontEndWidget>(this),DeleteIndex](EPDConfirmDialogResult Result)
+	// 되돌릴 수 없으므로 두 번 묻는다. 두 번째 창은 모든 데이터가 사라진다고 경고한다. 기본 초점·Esc는 취소다.
+	FPDConfirmDialogArgs Args;
+	Args.Title=FrontEndText(bFinalWarning?TEXT("Slots.DeleteFinalTitle"):TEXT("Slots.Delete"));
+	Args.Body=FText::Format(FrontEndText(bFinalWarning?TEXT("Slots.DeleteFinalBody"):TEXT("Slots.DeleteConfirm")),DeleteIndex+1);
+	Args.ConfirmText=FrontEndText(bFinalWarning?TEXT("Slots.DeleteFinalConfirm"):TEXT("Slots.Delete"));
+	Args.CancelText=FrontEndText(TEXT("Button.Cancel"));
+	Args.OnClosed=[Weak=TWeakObjectPtr<UPDFrontEndWidget>(this),DeleteIndex,bFinalWarning](EPDConfirmDialogResult Result)
 	{
-		if(auto* Self=Weak.Get();Self && Result==EPDConfirmDialogResult::Confirmed && Self->ViewModel)
-		{FPDFrontEndRequest Request;Request.Operation=EPDFrontEndOperation::DeleteSlot;Request.SlotIndex=DeleteIndex;Self->ViewModel->Request(Request);}
+		auto* Self=Weak.Get();
+		if (!Self || Result!=EPDConfirmDialogResult::Confirmed || !Self->ViewModel) return;
+		if (!bFinalWarning) {Self->ShowDeleteDialog(DeleteIndex,true);return;}
+		FPDFrontEndRequest Request;Request.Operation=EPDFrontEndOperation::DeleteSlot;Request.SlotIndex=DeleteIndex;Self->ViewModel->Request(Request);
 	};
 	Dialog->Setup(MoveTemp(Args));
 }
