@@ -91,6 +91,7 @@ void UPDRaidHUDWidget::NativeTick(const FGeometry& Geometry, float DeltaSeconds)
 		RefreshRemaining = .1f;
 	}
 	ViewModel->RefreshTimedAction();
+	ViewModel->RefreshExtraction();
 	if (const ULocalPlayer* Player = GetOwningLocalPlayer())
 	{
 		if (const auto* UI = Player->GetSubsystem<UPDUISubsystem>(); UI && UI->IsWindowOpen()) ViewModel->CancelLists();
@@ -312,15 +313,16 @@ int32 UPDRaidHUDWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Geo
 	// 카메라 방향에서 15도 간격의 실제 눈금을 이동시킨다. 밝은 하늘에서도 읽히게 가운데를 어둡게 깐다.
 	const float Yaw = ViewModel->GetCameraYaw();
 	{
-		const float StripWidth = 350.f;
+		// 양 끝 눈금 숫자(중심에서 약 ±265)까지 진한 바탕 안에 들어오게 넓힌다. 외곽선 없이도 밝은 하늘에서 읽힌다.
+		const float StripWidth = 640.f;
 		FLinearColor Shade = Theme->Panel;
-		Shade.A = .5f;
+		Shade.A = .62f;
 		FLinearColor Clear = Shade;
 		Clear.A = 0.f;
 		TArray<FSlateGradientStop> Stops;
 		Stops.Emplace(FVector2D(0.f, 0.f), Clear);
-		Stops.Emplace(FVector2D(StripWidth * .22f * Scale, 0.f), Shade);
-		Stops.Emplace(FVector2D(StripWidth * .78f * Scale, 0.f), Shade);
+		Stops.Emplace(FVector2D(StripWidth * .08f * Scale, 0.f), Shade);
+		Stops.Emplace(FVector2D(StripWidth * .92f * Scale, 0.f), Shade);
 		Stops.Emplace(FVector2D(StripWidth * Scale, 0.f), Clear);
 		FSlateDrawElement::MakeGradient(Out, Layer, Geometry.ToPaintGeometry(FVector2D(StripWidth, 84.f) * Scale,
 			FSlateLayoutTransform(FVector2D(Center - StripWidth * .5f, 14.f) * Scale)), MoveTemp(Stops), Orient_Vertical);
@@ -346,7 +348,8 @@ int32 UPDRaidHUDWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Geo
 	}
 	Triangle(Center, 15.f, 16.f, 11.f, OutlineColor);
 	Triangle(Center, 16.f, 12.f, 8.f, Theme->Accent);
-	Label({Center - 21,80}, FText::AsNumber(FMath::RoundToInt(Yaw) % 360), 14, Theme->Muted);
+	const FText Heading = FText::AsNumber(FMath::RoundToInt(Yaw) % 360);
+	Label({Center - TextWidth(Heading, 14) * .5f,78}, Heading, 14, Theme->Foreground);
 
 	// 임시 조준점. 2단위 굵기에 어두운 둘레를 둔다.
 	OutlinedBox({Center - 12.f, MiddleY - 1.f}, {7.f, 2.f}, Theme->Foreground);
@@ -379,12 +382,18 @@ int32 UPDRaidHUDWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Geo
 			case EPDRaidHUDMemberStatus::Dead: StatusKey = TEXT("Member.Dead"); break;
 			case EPDRaidHUDMemberStatus::Extracted: StatusKey = TEXT("Member.Extracted"); break;
 			case EPDRaidHUDMemberStatus::Disconnected: StatusKey = TEXT("Member.Disconnected"); break;
+			case EPDRaidHUDMemberStatus::Extracting: StatusKey = TEXT("Member.Extracting"); break;
+			case EPDRaidHUDMemberStatus::Left: StatusKey = TEXT("Member.Left"); break;
 			default: break;
 			}
-			Label({163,Y+9}, ST(StatusKey), 12, bDowned ? Theme->Negative : Theme->Muted);
+			// 기절한 동료는 소생받지 못하면 사망까지 남은 초를 함께 보인다.
+			const FText Status = bDowned && Member.DownedSeconds >= 0.f
+				? FText::Format(ST(TEXT("Member.DownedSeconds")), FText::AsNumber(FMath::CeilToInt(Member.DownedSeconds)))
+				: ST(StatusKey);
+			Label({163,Y+9}, Status, 12, bDowned ? Theme->Negative : Member.Status == EPDRaidHUDMemberStatus::Extracting ? Theme->Accent : Theme->Muted, 100);
 		}
 		Box({39,Y+38}, {224,5}, Theme->Surface);
-		if (Member.Status == EPDRaidHUDMemberStatus::Alive && Member.MaxHealth > 0.f)
+		if ((Member.Status == EPDRaidHUDMemberStatus::Alive || Member.Status == EPDRaidHUDMemberStatus::Extracting) && Member.MaxHealth > 0.f)
 			Box({39,Y+38}, {224 * FMath::Clamp(Member.Health / Member.MaxHealth, 0.f, 1.f),5}, Theme->Foreground);
 		else if (bDowned && Member.MaxDownedHealth > 0.f)
 			Box({39,Y+38}, {224 * FMath::Clamp(Member.DownedHealth / Member.MaxDownedHealth, 0.f, 1.f),5}, Theme->Negative);
@@ -393,7 +402,10 @@ int32 UPDRaidHUDWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Geo
 	if (ViewModel->bDowned)
 	{
 		Label({40,Bottom-58}, ST(TEXT("Health.Downed")), 14, Theme->Negative);
-		if (ViewModel->bBeingRevived) Label({86,Bottom-56}, ST(TEXT("Member.Reviving")), 11, Theme->Accent);
+		// 소생 중이면 감소가 멈춘다. 아니면 소생받지 못했을 때 사망까지 남은 초를 보인다.
+		if (ViewModel->bBeingRevived) Label({40,Bottom-37}, ST(TEXT("Member.Reviving")), 11, Theme->Accent);
+		else if (ViewModel->DownedSeconds >= 0.f)
+			Label({40,Bottom-37}, FText::Format(ST(TEXT("Health.DownedWait")), FText::AsNumber(FMath::CeilToInt(ViewModel->DownedSeconds))), 11, Theme->Foreground);
 		Label({165,Bottom-59}, FText::Format(ST(TEXT("Health.Format")), FText::AsNumber(FMath::CeilToInt(ViewModel->DownedHealth)), FText::AsNumber(FMath::CeilToInt(ViewModel->MaxDownedHealth))), 17, Theme->Foreground);
 		Box({40,Bottom-22}, {252,8}, Theme->Surface);
 		if (ViewModel->MaxDownedHealth > 0.f) Box({40,Bottom-22}, {252 * FMath::Clamp(ViewModel->DownedHealth / ViewModel->MaxDownedHealth, 0.f, 1.f),8}, Theme->Negative);
@@ -510,11 +522,28 @@ int32 UPDRaidHUDWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Geo
 		Box({Left+12,Y+30}, {GaugeWidth-24,5}, Theme->Surface);
 		Box({Left+12,Y+30}, {(GaugeWidth-24) * FMath::Clamp(1.f - ViewModel->TimedActionRemaining / ViewModel->TimedActionDuration, 0.f, 1.f),5}, Theme->Accent);
 	}
+	// 탈출 대기(S15). 회복·재장전 게이지 자리 바로 아래에 고정해 둘이 함께 떠도 겹치지 않는다.
+	if (ViewModel->bExtracting && ViewModel->ExtractionDuration > 0.f)
+	{
+		constexpr float PanelWidth = 280.f;
+		const float Y = MiddleY + 100.f;
+		const float Left = Center - PanelWidth * .5f;
+		FNumberFormattingOptions Format;
+		Format.MinimumFractionalDigits = 1;
+		Format.MaximumFractionalDigits = 1;
+		const FText Countdown = ViewModel->ExtractionRemaining > 0.f
+			? FText::Format(ST(TEXT("Extraction.Countdown")), FText::AsNumber(ViewModel->ExtractionRemaining, &Format))
+			: ST(TEXT("Extraction.Finishing"));
+		PanelBox({Left,Y}, {PanelWidth,46.f}, Panel);
+		Label({Center - TextWidth(Countdown, 15) * .5f,Y+5}, Countdown, 15, Theme->Foreground);
+		Box({Left+12,Y+31}, {PanelWidth-24,5}, Theme->Surface);
+		Box({Left+12,Y+31}, {(PanelWidth-24) * FMath::Clamp(1.f - ViewModel->ExtractionRemaining / ViewModel->ExtractionDuration, 0.f, 1.f),5}, Theme->Positive);
+	}
 	if (!ViewModel->Notice.IsEmpty())
 	{
 		const float NoticeWidth = TextWidth(ViewModel->Notice, 14);
-		PanelBox({Center - NoticeWidth * .5f - 12.f, MiddleY + 100.f}, {NoticeWidth + 24.f, 30.f}, Panel);
-		Label({Center - NoticeWidth * .5f, MiddleY + 105.f}, ViewModel->Notice, 14, Theme->Foreground);
+		PanelBox({Center - NoticeWidth * .5f - 12.f, MiddleY + 154.f}, {NoticeWidth + 24.f, 30.f}, Panel);
+		Label({Center - NoticeWidth * .5f, MiddleY + 159.f}, ViewModel->Notice, 14, Theme->Foreground);
 	}
 	if (ViewModel->HitFeedbackRemaining > 0.f)
 	{

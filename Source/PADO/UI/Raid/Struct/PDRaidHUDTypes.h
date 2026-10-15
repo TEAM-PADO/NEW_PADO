@@ -10,7 +10,8 @@ class UTexture2D;
 UENUM(BlueprintType)
 enum class EPDRaidHUDMemberStatus : uint8
 {
-	Unknown, Alive, Downed, Dead, Extracted, Disconnected
+	/** Left: 레이드 도중 스스로 나갔다. Disconnected: 서버 명단에서 사라졌다(연결 끊김). */
+	Unknown, Alive, Downed, Dead, Extracted, Disconnected, Extracting, Left
 };
 
 /** UI용 자료다. 위치와 이용 가능 여부는 탈출 기능 담당이 제공한다. */
@@ -37,6 +38,8 @@ struct FPDRaidHUDMember
 	UPROPERTY(BlueprintReadOnly) float DownedHealth = 0.f;
 	UPROPERTY(BlueprintReadOnly) float MaxDownedHealth = 0.f;
 	UPROPERTY(BlueprintReadOnly) bool bBeingRevived = false;
+	/** 소생받지 못하면 사망까지 남은 초다. 소생 중이거나 알 수 없으면 음수다. */
+	UPROPERTY(BlueprintReadOnly) float DownedSeconds = -1.f;
 };
 
 USTRUCT(BlueprintType)
