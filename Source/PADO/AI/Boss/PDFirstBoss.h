@@ -2,6 +2,8 @@
 // - 첫 피격 기상·표적 판단·접근·수색·중앙 복귀
 // - 부채꼴·돌진·도약의 목표 고정, 예고·실행·회복·재사용 대기
 // - 공격별 BP 히트박스 호출과 애니메이션·예고 표시용 상태 복제
+// - 레벨에 배치한 보스 활동 구역 참조
+// - 판단·추격 중 표적 주시와 공격 중 방향 고정
 #pragma once
 
 #include "CoreMinimal.h"
@@ -9,6 +11,7 @@
 #include "PDFirstBoss.generated.h"
 
 class APDBossAttackHitbox;
+class APDBossArena;
 class APDFirstBossAIController;
 struct FGameplayEffectSpec;
 
@@ -78,9 +81,9 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hitbox")
 	TSubclassOf<APDBossAttackHitbox> LeapHitboxClass;
 
-	/** 기본 활동 구역은 중앙 기준 원형. 도로 모양은 IsInsideArena BP에서 대체한다. */
-	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Arena", meta=(ClampMin="100.0"))
-	float ArenaRadius = 5000.0f;
+	/** 레벨에 배치한 활동 구역을 보스 인스턴스마다 지정한다. */
+	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category="PADO|Boss|Arena")
+	TObjectPtr<APDBossArena> Arena;
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Arena", meta=(ClampMin="10.0"))
 	float HomeAcceptanceRadius = 150.0f;
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Movement", meta=(ClampMin="100.0"))
@@ -93,6 +96,7 @@ private:
 		const FGameplayEffectSpec& EffectSpec, float Damage, float OldHealth, float NewHealth);
 	void FinishWake();
 	void UpdateDecision();
+	void UpdateFacing(float DeltaSeconds, const APDFirstBossAIController& AI);
 	void BeginReturn();
 	void UpdateReturn();
 	bool StartAttack(EPDFirstBossAttack Pattern, const FVector& Goal);

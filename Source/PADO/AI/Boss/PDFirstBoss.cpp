@@ -1,16 +1,26 @@
 #include "PDFirstBoss.h"
 
+#include "PDBossArena.h"
 #include "PDBossAttackHitbox.h"
 #include "PDFirstBossAIController.h"
 #include "PADO/AbilitySystem/Attribute/PDHealthAttributeSet.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Engine/World.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "Net/UnrealNetwork.h"
 #include "TimerManager.h"
 
 namespace PDFirstBossRules
 {
+	FCollisionResponseParams ObstacleQueryResponses()
+	{
+		FCollisionResponseParams Responses;
+		// 이동 경로에서는 Pawn을 무시한다. 착지 피해는 별도 히트박스가 판정한다.
+		Responses.CollisionResponse.SetResponse(ECC_Pawn, ECR_Ignore);
+		return Responses;
+	}
+
 	constexpr float Wake = 3.0f;
 	constexpr float NoActivePlayersBeforeReturn = 10.0f;
 	constexpr float LastSeenMemory = 5.0f;
@@ -36,6 +46,7 @@ namespace PDFirstBossRules
 	constexpr float FailedRecovery = 1.0f;
 	constexpr float FailedRetry = 2.0f;
 	constexpr float ImpactWindow = 0.1f;
+	constexpr float FacingTurnRate = 360.0f;
 }
 
 APDFirstBoss::APDFirstBoss(const FObjectInitializer& ObjectInitializer)
@@ -50,8 +61,19 @@ void APDFirstBoss::BeginPlay()
 {
 	Super::BeginPlay();
 	HomeLocation = GetActorLocation();
+	// 공격 방향은 보스가 직접 정한다. CharacterMovement가 이를 덮어쓰지 않게 한다.
+	bUseControllerRotationYaw = false;
+	if (UCharacterMovementComponent* Movement = GetCharacterMovement())
+	{
+		Movement->bOrientRotationToMovement = false;
+		Movement->bUseControllerDesiredRotation = false;
+	}
 	if (HasAuthority())
 	{
+		if (!IsValid(Arena))
+		{
+			UE_LOG(LogTemp, Warning, TEXT("%s: Boss Arena is not assigned."), *GetName());
+		}
 		if (const UPDAbilitySystemComponent* ASC = GetPDAbilitySystemComponent())
 		{
 			if (const UPDHealthAttributeSet* HealthSet = ASC->GetSet<UPDHealthAttributeSet>())
@@ -70,7 +92,7 @@ void APDFirstBoss::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLife
 
 bool APDFirstBoss::IsInsideArena_Implementation(const FVector& Location) const
 {
-	return FVector::DistSquared2D(HomeLocation, Location) <= FMath::Square(ArenaRadius);
+	return IsValid(Arena) && Arena->ContainsLocation2D(Location);
 }
 
 void APDFirstBoss::HandleDamaged(AActor* DamageInstigator, AActor* EffectCauser,
@@ -145,6 +167,32 @@ void APDFirstBoss::Tick(const float DeltaSeconds)
 	default:
 		break;
 	}
+	UpdateFacing(DeltaSeconds, *AI);
+}
+
+void APDFirstBoss::UpdateFacing(const float DeltaSeconds, const APDFirstBossAIController& AI)
+{
+	FVector FocusLocation;
+	if (ActionSnapshot.Action == EPDFirstBossAction::Deciding ||
+		ActionSnapshot.Action == EPDFirstBossAction::Moving)
+	{
+		if (!IsValid(AI.GetTarget())) return;
+		FocusLocation = AI.IsTargetVisible() ? AI.GetTarget()->GetActorLocation() : AI.GetLastSeenLocation();
+	}
+	else if (ActionSnapshot.Action == EPDFirstBossAction::Returning)
+	{
+		FocusLocation = HomeLocation;
+	}
+	else
+	{
+		return;
+	}
+
+	const FVector Direction = (FocusLocation - GetActorLocation()).GetSafeNormal2D();
+	if (Direction.IsNearlyZero()) return;
+	const FRotator Facing = FMath::RInterpConstantTo(GetActorRotation(), Direction.Rotation(),
+		DeltaSeconds, PDFirstBossRules::FacingTurnRate);
+	SetActorRotation(FRotator(0.0f, Facing.Yaw, 0.0f));
 }
 
 void APDFirstBoss::UpdateDecision()
@@ -330,7 +378,7 @@ void APDFirstBoss::UpdateLeap(const float DeltaSeconds)
 		return;
 	}
 	SetActorLocation(Next, false); // 플레이어 몸체는 이동을 막지 않고 착지 히트박스가 판정한다.
-	if (Alpha >= 1.0f)
+	if (Alpha >= 1.0f && !ActiveHitbox)
 	{
 		ActiveHitbox = SpawnHitbox(EPDFirstBossAttack::Leap, ActionSnapshot.LockedGoal);
 		if (!ActiveHitbox) { FinishAttack(true); return; }
@@ -374,22 +422,24 @@ bool APDFirstBoss::IsMovementBlocked(const FVector& Start, const FVector& End) c
 {
 	FHitResult Hit;
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(PDFirstBossMovement), false, this);
+	const FCollisionResponseParams Responses = PDFirstBossRules::ObstacleQueryResponses();
 	const FCollisionShape Shape = FCollisionShape::MakeCapsule(GetCapsuleComponent()->GetScaledCapsuleRadius(),
 		GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
-	return GetWorld()->SweepSingleByChannel(Hit, Start, End, FQuat::Identity, ECC_WorldStatic, Shape, Params) ||
-		GetWorld()->SweepSingleByChannel(Hit, Start, End, FQuat::Identity, ECC_WorldDynamic, Shape, Params);
+	return GetWorld()->SweepSingleByChannel(Hit, Start, End, FQuat::Identity, ECC_WorldStatic, Shape, Params, Responses) ||
+		GetWorld()->SweepSingleByChannel(Hit, Start, End, FQuat::Identity, ECC_WorldDynamic, Shape, Params, Responses);
 }
 
 bool APDFirstBoss::HasClearMovementPath(const FVector& Goal, const bool bCheckLanding) const
 {
 	if (!IsInsideArena(Goal)) return false;
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(PDFirstBossPath), false, this);
+	const FCollisionResponseParams Responses = PDFirstBossRules::ObstacleQueryResponses();
 	const FCollisionShape Shape = FCollisionShape::MakeCapsule(GetCapsuleComponent()->GetScaledCapsuleRadius(),
 		GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
 	if (bCheckLanding)
 	{
-		return !GetWorld()->OverlapBlockingTestByChannel(Goal, FQuat::Identity, ECC_WorldStatic, Shape, Params) &&
-			!GetWorld()->OverlapBlockingTestByChannel(Goal, FQuat::Identity, ECC_WorldDynamic, Shape, Params);
+		return !GetWorld()->OverlapBlockingTestByChannel(Goal, FQuat::Identity, ECC_WorldStatic, Shape, Params, Responses) &&
+			!GetWorld()->OverlapBlockingTestByChannel(Goal, FQuat::Identity, ECC_WorldDynamic, Shape, Params, Responses);
 	}
 	return !IsMovementBlocked(GetActorLocation(), Goal);
 }
