@@ -6,6 +6,8 @@
 #include "Core/Profile/PDSessionProfileSubsystem.h"
 #include "Engine/GameInstance.h"
 #include "Engine/LocalPlayer.h"
+#include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
 #include "Hash/Blake3.h"
 #include "Misc/Base64.h"
 #include "Misc/Guid.h"
@@ -184,11 +186,7 @@ void UPDSessionSubsystem::JoinSession(const FBlueprintSessionResult& SessionResu
 		return;
 	}
 
-	if (SessionResult.OnlineResult.Session.NumOpenPublicConnections <= 0)
-	{
-		FailJoin(TEXT("The session is full."));
-		return;
-	}
+	/** 검색 결과는 과거 스냅샷입니다. 최종 입장은 OSS와 서버의 현재 정원 검사에 맡깁니다. */
 
 	PendingJoinResult = SessionResult;
 	if (SessionInterface->GetNamedSession(NAME_GameSession))
@@ -247,10 +245,32 @@ bool UPDSessionSubsystem::IsOperationInProgress() const
 
 bool UPDSessionSubsystem::IsCurrentSessionFull() const
 {
+	const int32 Maximum = GetCurrentSessionMaxPlayers();
+	return Maximum > 0 && CountGamePlayers(GetWorld()) >= Maximum;
+}
+
+int32 UPDSessionSubsystem::GetCurrentSessionMaxPlayers() const
+{
 	const FNamedOnlineSession* Session = SessionInterface.IsValid()
 		? SessionInterface->GetNamedSession(NAME_GameSession)
 		: nullptr;
-	return Session && Session->NumOpenPublicConnections <= 0;
+	return Session ? FMath::Clamp(Session->SessionSettings.NumPublicConnections, 1, 4) : 0;
+}
+
+int32 UPDSessionSubsystem::CountGamePlayers(const UWorld* World)
+{
+	int32 Count = 0;
+	if (World)
+	{
+		for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+		{
+			if (IsValid(It->Get()) && !It->Get()->IsActorBeingDestroyed())
+			{
+				++Count;
+			}
+		}
+	}
+	return Count;
 }
 
 bool UPDSessionSubsystem::HasActiveSession() const

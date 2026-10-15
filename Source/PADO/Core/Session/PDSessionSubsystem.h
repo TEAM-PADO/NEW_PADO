@@ -46,7 +46,12 @@ public:
 	bool IsOperationInProgress() const;
 
 	UFUNCTION(BlueprintPure, Category = "PADO|Session")
+	/** 서버 게임 월드의 실제 접속 인원으로 검사합니다. Steam 로비 잔여 좌석은 사용하지 않습니다. */
 	bool IsCurrentSessionFull() const;
+	/** 호스트를 포함한 방 정원입니다. 활성 세션이 없으면 0입니다. */
+	int32 GetCurrentSessionMaxPlayers() const;
+	/** 이미 생성된 접속 Controller를 셉니다. 맵 로딩 중인 플레이어도 정원을 차지합니다. */
+	static int32 CountGamePlayers(const UWorld* World);
 
 	UFUNCTION(BlueprintPure, Category = "PADO|Session")
 	bool HasActiveSession() const;
