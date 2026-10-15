@@ -6,6 +6,7 @@
 #include "Core/GameFlow/Enum/PDGameFlowState.h"
 #include "Core/GameFlow/Struct/PDPendingJoin.h"
 #include "Core/Session/Struct/PDSessionEntry.h"
+#include "Core/Profile/Enum/PDProfileResultCode.h"
 #include "PDFrontEndViewModel.generated.h"
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDFrontEndRequestDelegate, const FPDFrontEndRequest&, Request);
@@ -13,7 +14,8 @@ DECLARE_MULTICAST_DELEGATE_OneParam(FPDFrontEndNativeRequest, const FPDFrontEndR
 class UPDGameFlowSubsystem;
 class UPDProfileSubsystem;
 class UNetDriver;
-struct FPDProfileSaveResult;
+struct FPDProfileOperationResult;
+struct FPDProfileSlotInfo;
 
 /** Local presentation. Uses GameFlow by default; an external request handler can replace the adapter. */
 UCLASS(Blueprintable)
@@ -47,10 +49,10 @@ public:
 	static constexpr int32 MaxSlots = 3;
 	/** 비밀번호 방 형식: 영문 대소문자와 숫자 4~16자, 대소문자 구분. 서버도 같은 조건을 다시 검사한다. */
 	static bool IsValidPasswordFormat(const FString& Password);
-	/** 저장 파일의 계정 구분값이다. 코어가 계정 조회 함수를 제공하면 그 값으로 바꾼다. */
-	static FString ResolveOwnerId(const ULocalPlayer* Player);
-	/** 슬롯 번호(0부터)를 저장 기능의 슬롯 ID로 바꾼다. */
-	static FString SlotIdOf(int32 SlotIndex);
+	/** 코어 슬롯 작업의 결과 코드를 화면 문구로 바꾼다. 오류 문장 대신 코드로 분기한다. */
+	static FText ProfileResultText(EPDProfileResultCode Code, const TCHAR* FallbackKey);
+	/** 코어 슬롯 정보를 화면 줄로 바꾼다. 읽을 수 없는 파일도 덮어쓰지 않도록 점유된 슬롯으로 둔다. */
+	static FPDFrontEndSlot MakeSlotRow(const FPDProfileSlotInfo& Info);
 	/** 비밀번호를 여러 번 틀려 다시 시도할 수 없는 남은 초다. 0이면 대기가 없다. */
 	int32 GetPasswordRetrySeconds() const;
 protected:
@@ -64,14 +66,14 @@ private:
 	TWeakObjectPtr<UWorld> TimerWorld;
 	UPROPERTY(Transient) TObjectPtr<UPDGameFlowSubsystem> GameFlow;
 	UPROPERTY(Transient) TObjectPtr<UPDProfileSubsystem> Profile;
-	int64 PendingSaveId = 0;
-	/** 새 데이터 저장이 실패해 코어의 자동 재시도를 기다린다. 재시도는 새 요청 번호로 같은 슬롯에 온다. */
-	bool bAwaitingSaveRetry = false;
-	FString ExpectedSaveSlot;
+	/** 코어 슬롯 작업의 접수 번호다. 같은 번호의 완료 통지만 이 요청의 결과로 본다. */
+	int64 PendingProfileRequestId = 0;
+	/** 새 데이터의 최초 저장이 실패한 슬롯이다. 같은 슬롯을 다시 누르면 만든 데이터를 다시 저장한다. */
+	int32 FailedCreateSlot = INDEX_NONE;
 	double PasswordRetryAllowedAt = 0.0;
 	FTimerHandle PasswordRetryHandle;
 	void HandleProfileRequest(const FPDFrontEndRequest& Request);
-	void RefreshSlots();
+	void FinishProfileOperation(const FPDProfileOperationResult& Result);
 	void EnterBase();
 	/** 미완료 출격 복구 안내를 띄우고, 닫히면 거점으로 들어간다. */
 	void ShowRecoveredRaidNotice();
@@ -82,8 +84,7 @@ private:
 	FDelegateHandle TravelFailureHandle;
 	bool IsOwnConnectionFailure(const UWorld* World, const UNetDriver* NetDriver) const;
 	void HandleConnectionFailed(const FString& Error);
-	UFUNCTION() void HandleProfileLoaded(bool bSuccess, const FString& Error);
-	UFUNCTION() void HandleProfileSaved(const FPDProfileSaveResult& Result);
+	UFUNCTION() void HandleProfileOperation(const FPDProfileOperationResult& Result);
 	TMap<FString, FPDSessionEntry> SessionEntries;
 	FGuid BackendRequestId;
 	EPDFrontEndOperation BackendOperation = EPDFrontEndOperation::QuerySessions;
