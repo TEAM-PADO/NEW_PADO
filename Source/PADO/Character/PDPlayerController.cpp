@@ -503,6 +503,24 @@ void APDPlayerController::OnPossess(APawn* InPawn)
 	QueuePersonalBaseProfileRestore();
 }
 
+ASpectatorPawn* APDPlayerController::SpawnSpectatorPawn()
+{
+	if (GetWorld() && GetWorld()->GetGameState<APDRaidGameState>())
+	{
+		return nullptr;
+	}
+	return Super::SpawnSpectatorPawn();
+}
+
+void APDPlayerController::AutoManageActiveCameraTarget(AActor* SuggestedTarget)
+{
+	if (IsInState(NAME_Spectating) && GetWorld() && GetWorld()->GetGameState<APDRaidGameState>())
+	{
+		return;
+	}
+	Super::AutoManageActiveCameraTarget(SuggestedTarget);
+}
+
 void APDPlayerController::RequestSetStationReady(const bool bReady)
 {
 	if (IsLocalController())
@@ -934,8 +952,20 @@ void APDPlayerController::HandleInteract()
 	}
 }
 
+bool APDPlayerController::IsRaidSpectating() const
+{
+	return IsInState(NAME_Spectating) && GetWorld() && GetWorld()->GetGameState<APDRaidGameState>();
+}
+
 void APDPlayerController::HandleAttackStarted()
 {
+	if (IsRaidSpectating())
+	{
+		/** 기본 좌클릭은 관전 중 다음 동료 선택으로만 사용합니다. 엔진 RPC는 서버 CanSpectate 검사를 거칩니다. */
+		ServerViewNextPlayer();
+		return;
+	}
+
 	OnAttackRequested.Broadcast();
 
 	if (ATPSCharacterBase* ControlledCharacter = GetTPSCharacter())
@@ -990,6 +1020,13 @@ void APDPlayerController::HandleAimHoldCompleted()
 
 void APDPlayerController::HandleAimToggle()
 {
+	if (IsRaidSpectating())
+	{
+		/** 기본 우클릭 탭은 관전 중 이전 동료 선택으로만 사용합니다. */
+		ServerViewPrevPlayer();
+		return;
+	}
+
 	if (ATPSCharacterBase* ControlledCharacter = GetTPSCharacter())
 	{
 		ControlledCharacter->ToggleAiming();
