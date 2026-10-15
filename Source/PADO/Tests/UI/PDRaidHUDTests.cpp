@@ -36,6 +36,8 @@
 #include "Item/Trait/PDItemMagazineTrait.h"
 #include "Item/Component/PDWeaponMagazineComponent.h"
 #include "Item/PDWorldItemActor.h"
+#include "CommonTextBlock.h"
+#include "UI/Raid/PDRaidLoadingWidget.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDRaidHUDExtractionTest, "PADO.UI.RaidHUD.ExtractionSelection",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -283,6 +285,78 @@ bool FPDRaidHUDRenderTest::RunTest(const FString&)
 				TestTrue(FString::Printf(TEXT("%s saved"), FileName), FFileHelper::SaveArrayToFile(Bytes, *(FPaths::ProjectSavedDir() / TEXT("Automation/RaidHUD") / FileName)));
 		}
 	};
+	// 탈출 대기는 레이드 GameState가 복제한 내 참가자 상태와 서버 시각으로 계산한다.
+	if (FArrayProperty* ParticipantsProperty = FindFProperty<FArrayProperty>(APDRaidGameState::StaticClass(), TEXT("RaidParticipants")))
+	{
+		World->SetGameState(State);
+		auto& Participants = *ParticipantsProperty->ContainerPtrToValuePtr<TArray<FPDRaidParticipant>>(State);
+		FPDRaidParticipant& Self = Participants.AddDefaulted_GetRef();
+		Self.PlayerState = PS;
+		Self.State = EPDRaidParticipantState::Extracting;
+		Self.ExtractionId = TEXT("Exit_01");
+		Self.ExtractionDurationSeconds = 5.f;
+		Self.ExtractionEndServerTime = State->GetServerWorldTimeSeconds() + 3.2;
+		VM->RefreshExtraction();
+		TestTrue(TEXT("Extraction countdown appears inside the exit"), VM->bExtracting);
+		TestEqual(TEXT("Remaining extraction time uses server time"), VM->ExtractionRemaining, 3.2f, .05f);
+		SavePNG(TEXT("HUD_Extraction.png"));
+		Self.ExtractionEndServerTime = State->GetServerWorldTimeSeconds() - 1.0;
+		VM->RefreshExtraction();
+		TestEqual(TEXT("Overdue extraction waits at zero for the server"), VM->ExtractionRemaining, 0.f);
+		Self.State = EPDRaidParticipantState::Active;
+		VM->RefreshExtraction();
+		TestFalse(TEXT("Leaving the exit hides the countdown"), VM->bExtracting);
+
+		// 동료 칸은 서버가 확정한 레이드 결과를 따른다. 명단에서 사라지면 마지막 이름으로 연결 끊김을 남긴다.
+		auto* Mate = World->SpawnActor<APDPlayerState>();
+		Mate->SetPlayerName(TEXT("Mate"));
+		State->PlayerArray.AddUnique(Mate);
+		FPDRaidParticipant& MateResult = Participants.AddDefaulted_GetRef();
+		MateResult.PlayerState = Mate;
+		MateResult.State = EPDRaidParticipantState::Extracting;
+		const auto MateStatus = [&VM, Mate]()
+		{
+			VM->Refresh();
+			const FPDRaidHUDMember* Found = VM->Members.FindByPredicate([Mate](const FPDRaidHUDMember& M) { return M.PlayerState == Mate; });
+			return Found ? Found->Status : EPDRaidHUDMemberStatus::Unknown;
+		};
+		TestTrue(TEXT("Extracting teammate"), MateStatus() == EPDRaidHUDMemberStatus::Extracting);
+		Participants.Last().State = EPDRaidParticipantState::Failed;
+		Participants.Last().bLeaving = true;
+		TestTrue(TEXT("Teammate who left is shown as left"), MateStatus() == EPDRaidHUDMemberStatus::Left);
+		Participants.Last().bLeaving = false;
+		TestTrue(TEXT("Failed teammate without leaving is dead"), MateStatus() == EPDRaidHUDMemberStatus::Dead);
+		State->PlayerArray.Remove(Mate);
+		Participants.Pop();
+		TestTrue(TEXT("Teammate removed from the roster keeps a disconnected slot"), MateStatus() == EPDRaidHUDMemberStatus::Disconnected);
+		Participants.Reset();
+
+		// 맵 이동 중 같은 사람의 PlayerState가 새로 만들어져도(PlayerId 유지) 한 칸만 보인다.
+		const auto CountNamed = [&VM](const TCHAR* Name)
+		{
+			return VM->Members.FilterByPredicate([Name](const FPDRaidHUDMember& M) { return M.Name.ToString() == Name; }).Num();
+		};
+		auto* OldState = World->SpawnActor<APDPlayerState>();
+		OldState->SetPlayerName(TEXT("Traveller"));
+		OldState->SetPlayerId(4321);
+		State->PlayerArray.AddUnique(OldState);
+		VM->Refresh();
+		State->PlayerArray.Remove(OldState);
+		VM->Refresh();
+		auto* NewState = World->SpawnActor<APDPlayerState>();
+		NewState->SetPlayerName(TEXT("Traveller"));
+		NewState->SetPlayerId(4321);
+		State->PlayerArray.AddUnique(NewState);
+		VM->Refresh();
+		TestEqual(TEXT("Replaced player state of the same player is shown once"), CountNamed(TEXT("Traveller")), 1);
+		const FPDRaidHUDMember* Traveller = VM->Members.FindByPredicate([NewState](const FPDRaidHUDMember& M) { return M.PlayerState == NewState; });
+		TestTrue(TEXT("The returned player is not left as disconnected"), Traveller && Traveller->Status != EPDRaidHUDMemberStatus::Disconnected);
+		State->PlayerArray.AddUnique(OldState);
+		VM->Refresh();
+		TestEqual(TEXT("Old and new player states listed together are merged"), CountNamed(TEXT("Traveller")), 1);
+		State->PlayerArray.Remove(OldState);
+		State->PlayerArray.Remove(NewState);
+	}
 	if (UPDAbilitySystemComponent* AbilitySystem = PS->GetPDAbilitySystemComponent())
 	{
 		FActiveGameplayEffectHandle Timed = AbilitySystem->BeginTimedActionState(4.f);
@@ -315,6 +389,8 @@ bool FPDRaidHUDRenderTest::RunTest(const FString&)
 			VM->Refresh();
 			TestTrue(TEXT("Downed state reaches the HUD"), VM->bDowned);
 			TestTrue(TEXT("Downed health is shown instead of zero health"), VM->DownedHealth > 0.f && VM->MaxDownedHealth >= VM->DownedHealth);
+			if (Health->GetDownedHealthDrainPerSecond() > 0.f)
+				TestEqual(TEXT("Seconds until death come from downed health and drain"), VM->DownedSeconds, VM->DownedHealth / Health->GetDownedHealthDrainPerSecond(), .05f);
 			SavePNG(TEXT("HUD_Downed.png"));
 		}
 	}
@@ -375,6 +451,48 @@ bool FPDConfirmedHitTest::RunTest(const FString&)
 	TestFalse(TEXT("Body hit stays a body hit"), Feedback->IsConfirmedHeadshot(*Damage.Data.Get()));
 	Feedback->Deinitialize();
 	TestEqual(TEXT("World cleanup releases damage listeners"), Feedback->DamageBindings.Num(), 0);
+	Instance->Shutdown();
+	GEngine->DestroyWorldContext(World);
+	World->DestroyWorld(false);
+	Instance->RemoveFromRoot();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDRaidLoadingTest, "PADO.UI.RaidHUD.LoadingStartSave",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPDRaidLoadingTest::RunTest(const FString&)
+{
+	const auto KeyOf = [](const FText& Text)
+	{
+		FName TableId;
+		FString Key;
+		FTextInspector::GetTableIdAndKey(Text, TableId, Key);
+		return Key;
+	};
+	ICommonInputModule::GetSettings().LoadData();
+	auto* Instance = NewObject<UGameInstance>(GEngine);
+	Instance->AddToRoot();
+	Instance->InitializeStandalone();
+	UWorld* World = Instance->GetWorld();
+	auto* State = World->SpawnActor<APDRaidGameState>();
+	World->SetGameState(State);
+	auto* Screen = CreateWidget<UPDRaidLoadingWidget>(Instance, UPDRaidLoadingWidget::StaticClass());
+	Screen->AddToRoot();
+	Screen->TakeWidget();
+	Screen->RaidState = State;
+	Screen->RefreshStatus();
+	TestEqual(TEXT("Waiting for other players before the start save"), KeyOf(Screen->StatusText->GetText()), FString(TEXT("Raid.Loading.Waiting")));
+	// 전원 로딩 뒤 출격 기록 저장 대기는 복제 값으로 안내한다.
+	FindFProperty<FBoolProperty>(APDRaidGameState::StaticClass(), TEXT("bRaidStartPending"))->SetPropertyValue_InContainer(State, true);
+	Screen->RefreshStatus();
+	TestEqual(TEXT("Start save pending is announced"), KeyOf(Screen->StatusText->GetText()), FString(TEXT("Raid.Loading.Saving")));
+	// 다른 요청 결과는 무시하고, 본인 출격 기록 저장 실패만 보류 안내로 바꾼다.
+	Screen->HandleRequestResult(TEXT("LeaveRaid"), false, TEXT("other"));
+	TestFalse(TEXT("Unrelated results are ignored"), Screen->bStartSaveFailed);
+	Screen->HandleRequestResult(TEXT("RaidStartSave"), false, TEXT("출격 기록 저장에 실패하여 시작을 보류합니다."));
+	TestTrue(TEXT("Start save failure is held"), Screen->bStartSaveFailed);
+	TestEqual(TEXT("Start save failure is announced"), KeyOf(Screen->StatusText->GetText()), FString(TEXT("Raid.Loading.SaveFailed")));
+	Screen->RemoveFromRoot();
 	Instance->Shutdown();
 	GEngine->DestroyWorldContext(World);
 	World->DestroyWorld(false);

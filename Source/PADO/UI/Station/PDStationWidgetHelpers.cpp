@@ -35,7 +35,7 @@ UCommonTextBlock* PDStationUI::AddText(UWidgetTree& Tree, UPanelWidget& Parent, 
 	return Text;
 }
 
-void PDStationUI::FillMembers(UWidgetTree& Tree, UVerticalBox& List, const UPDUITheme& Theme, const TArray<FPDStationMemberView>& Members, bool bSettlement)
+void PDStationUI::FillMembers(UWidgetTree& Tree, UVerticalBox& List, const UPDUITheme& Theme, const TArray<FPDStationMemberView>& Members, bool bExitVote)
 {
 	List.ClearChildren();
 	for (const FPDStationMemberView& Member : Members)
@@ -54,17 +54,32 @@ void PDStationUI::FillMembers(UWidgetTree& Tree, UVerticalBox& List, const UPDUI
 			Tags = UPDStationViewModel::Text(TEXT("Station.Member.YouTag"));
 		}
 
-		// 출격 준비와 복귀 후 교환 완료를 별도 화면 상태로 표시한다.
-		const TCHAR* StateKey = Member.bLeaving ? TEXT("Station.Member.Leaving")
-			: bSettlement ? (Member.bExchangeComplete ? TEXT("Station.Settlement.MemberDone") : TEXT("Station.Settlement.MemberWaiting"))
-			: Member.bReady ? TEXT("Station.Member.Ready") : TEXT("Station.Member.NotReady");
+		// 출격 준비와 세션 종료 투표를 별도 화면 상태로 표시한다. 나가는 참가자는 투표 대상이 아니다.
+		const TCHAR* StateKey = TEXT("Station.Member.NotReady");
+		bool bPositive = Member.bReady;
+		if (Member.bLeaving)
+		{
+			StateKey = TEXT("Station.Member.Leaving");
+			bPositive = false;
+		}
+		else if (bExitVote)
+		{
+			StateKey = Member.ExitVoteResponse == EPDStationExitVoteResponse::Agree ? TEXT("Station.Vote.MemberAgree")
+				: Member.ExitVoteResponse == EPDStationExitVoteResponse::Disagree ? TEXT("Station.Vote.MemberDisagree")
+				: TEXT("Station.Vote.MemberPending");
+			bPositive = Member.ExitVoteResponse == EPDStationExitVoteResponse::Agree;
+		}
+		else if (Member.bReady)
+		{
+			StateKey = TEXT("Station.Member.Ready");
+		}
 		FFormatNamedArguments Args;
 		Args.Add(TEXT("Name"), Member.Name);
 		Args.Add(TEXT("Tags"), Tags);
 		Args.Add(TEXT("State"), UPDStationViewModel::Text(StateKey));
-		Args.Add(TEXT("Exchange"), FText::GetEmpty());
 
 		UCommonTextBlock* Line = AddText(Tree, List, Theme, FText::Format(UPDStationViewModel::Text(TEXT("Station.Member.Format")), Args));
-		Line->SetColorAndOpacity(Member.bReady ? Theme.Foreground : Theme.Muted);
+		const bool bRejected = bExitVote && !Member.bLeaving && Member.ExitVoteResponse == EPDStationExitVoteResponse::Disagree;
+		Line->SetColorAndOpacity(bRejected ? Theme.Negative : bPositive ? Theme.Foreground : Theme.Muted);
 	}
 }

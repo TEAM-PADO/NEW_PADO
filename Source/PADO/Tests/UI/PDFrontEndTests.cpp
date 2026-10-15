@@ -163,4 +163,51 @@ bool FPDFrontEndProfileRulesTest::RunTest(const FString&)
 	VM->DeinitializeViewModel();
 	return true;
 }
+
+namespace
+{
+	template <typename TParams>
+	void CallFrontEndHandler(UPDFrontEndViewModel* VM, const TCHAR* Name, TParams Params)
+	{
+		if (UFunction* Function = VM->FindFunction(Name)) VM->ProcessEvent(Function, &Params);
+	}
+	struct FFlowStateParams { EPDGameFlowState State; };
+	struct FErrorParams { FString Error; };
+	struct FPendingJoinParams { FPDPendingJoin Join; };
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDFrontEndJoinRecoveryTest, "PADO.UI.FrontEnd.JoinRecovery",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDFrontEndJoinRecoveryTest::RunTest(const FString&)
+{
+	auto Status = [](const UPDFrontEndViewModel* VM) { return VM->StatusText.ToString(); };
+	auto Key = [](const TCHAR* InKey) { return UPDFrontEndViewModel::Text(InKey).ToString(); };
+
+	// 비밀번호가 틀리면 코어가 정리한 뒤 다시 입력을 받고, 화면은 틀린 사유를 보여 준다.
+	auto* VM = NewObject<UPDFrontEndViewModel>();
+	CallFrontEndHandler(VM, TEXT("HandleFlowState"), FFlowStateParams{EPDGameFlowState::RecoveringJoin});
+	TestTrue(TEXT("Cleanup blocks new requests"), VM->bBusy);
+	TestEqual(TEXT("Cleanup is announced"), Status(VM), Key(TEXT("Status.JoinRecovering")));
+	CallFrontEndHandler(VM, TEXT("HandleFlowState"), FFlowStateParams{EPDGameFlowState::AwaitingPassword});
+	CallFrontEndHandler(VM, TEXT("HandlePasswordRequired"), FPendingJoinParams{});
+	CallFrontEndHandler(VM, TEXT("HandlePasswordRejected"), FErrorParams{TEXT("The room password is incorrect.")});
+	TestFalse(TEXT("Re-entry releases the UI"), VM->bBusy);
+	TestTrue(TEXT("Password page opens again"), VM->bAwaitingPassword);
+	TestEqual(TEXT("Re-entry shows why it failed"), Status(VM), Key(TEXT("Status.PasswordIncorrect")));
+	VM->DeinitializeViewModel();
+
+	// 다시 입력할 수 없는 실패는 정리가 끝난 뒤 실패 사유로 마무리한다.
+	VM = NewObject<UPDFrontEndViewModel>();
+	CallFrontEndHandler(VM, TEXT("HandleFlowState"), FFlowStateParams{EPDGameFlowState::RecoveringJoin});
+	CallFrontEndHandler(VM, TEXT("HandleFlowState"), FFlowStateParams{EPDGameFlowState::PersonalBase});
+	TestTrue(TEXT("Waits for the failure reason after cleanup"), VM->bBusy);
+	CallFrontEndHandler(VM, TEXT("HandleFlowFailed"), FErrorParams{TEXT("The session is full.")});
+	TestFalse(TEXT("Failure releases the UI"), VM->bBusy);
+	TestFalse(TEXT("No password page for a non-password failure"), VM->bAwaitingPassword);
+	TestFalse(TEXT("Successful cleanup is not a cleanup failure"), VM->bJoinCleanupFailed);
+	TestEqual(TEXT("Failure reason is shown"), Status(VM), Key(TEXT("Status.SessionFull")));
+	VM->DeinitializeViewModel();
+	return true;
+}
 #endif

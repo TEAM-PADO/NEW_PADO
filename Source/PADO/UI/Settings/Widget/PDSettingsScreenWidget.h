@@ -44,6 +44,7 @@ protected:
 	virtual void NativeDestruct() override;
 	virtual void NativeOnActivated() override;
 	virtual void NativeOnDeactivated() override;
+	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
 	virtual bool NativeOnHandleBackAction() override;
 	virtual UWidget* NativeGetDesiredFocusTarget() const override;
 
@@ -84,7 +85,18 @@ private:
 	/** 정거장 나가기 확인창 문구 키다. 방장은 전원 교환 완료 전에는 닫을 수 없다는 안내를 받는다. */
 	static const TCHAR* GetStationExitBodyKey(const UPDStationViewModel& Station, bool bQuitApplication, bool bCanExit);
 	UFUNCTION() void HandleGameExitFailed(const FString& Error);
+	UFUNCTION() void HandleStationExitVoteStarted();
+	/** 레이드 나가기 확인 문구다. 내 레이드 결과(시작 전·탈출 완료·실패·진행 중)에 따라 손실 안내를 고른다. */
+	const TCHAR* GetRaidExitBodyKey(bool bQuitApplication, bool bCanExit) const;
 	bool bGameExitPending = false;
+
+	/** 자동 재시도까지 저장이 실패하면 게임 버튼 줄에 다시 저장을 보여 준다. 레이드 중에는 숨긴다. */
+	void RefreshSaveActions();
+	void HandleRetrySaveClicked();
+	/** 저장 중·실패 상태에서 나가면 최신 데이터가 저장되지 않을 수 있다는 안내를 붙인다. */
+	FText WithSaveWarning(FText Body) const;
+	UPROPERTY(Transient)
+	TObjectPtr<UPDButtonBase> Button_RetrySave;
 
 	/** 공용 확인창을 띄운다. 확인창 WBP가 없으면 확인한 것으로 보고 바로 결과를 넘긴다. */
 	void ShowConfirmDialog(FPDConfirmDialogArgs Args);

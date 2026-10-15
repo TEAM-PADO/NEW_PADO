@@ -16,6 +16,8 @@
 #include "GameFramework/OnlineReplStructs.h"
 #include "Kismet/GameplayStatics.h"
 #include "UI/PDUILog.h"
+#include "UI/PDUISubsystem.h"
+#include "UI/Common/Struct/PDConfirmDialogArgs.h"
 
 namespace PDFrontEndViewModel
 {
@@ -152,10 +154,19 @@ bool UPDFrontEndViewModel::CompleteRequest(FGuid RequestId, bool bSuccess, FText
 
 void UPDFrontEndViewModel::HandleTimeout()
 {
+	if (GameFlow && GameFlow->GetFlowState() == EPDGameFlowState::RecoveringJoin)
+	{
+		ShowJoinCleanupFailed();
+		return;
+	}
 	PendingId.Invalidate();
 	BackendRequestId.Invalidate();
 	PendingSaveId = 0;
+	bAwaitingSaveRetry = false;
+	bJoinRecoveryUi = false;
+	bJoinCancelRequested = false;
 	DeferredPassword.Reset();
+	UE_MVVM_SET_PROPERTY_VALUE(bJoinCleanupFailed, false);
 	UE_MVVM_SET_PROPERTY_VALUE(bBusy, false);
 	SetStatus(Text(TEXT("Status.Timeout")));
 }
@@ -186,6 +197,10 @@ void UPDFrontEndViewModel::OnViewModelDeinitialized()
 	}
 	Profile = nullptr;
 	PendingSaveId = 0;
+	bAwaitingSaveRetry = false;
+	bJoinRecoveryUi = false;
+	bJoinCancelRequested = false;
+	bJoinCleanupFailed = false;
 	if (const ULocalPlayer* Player = GetOwningLocalPlayer(); Player && Player->GetWorld())
 	{
 		Player->GetWorld()->GetTimerManager().ClearTimer(PasswordRetryHandle);
@@ -384,8 +399,60 @@ void UPDFrontEndViewModel::HandleSessionSearch(bool bSuccess, const TArray<FPDSe
 	CompleteRequest(Id, bSuccess, Text(bSuccess ? TEXT("Status.SearchComplete") : TEXT("Status.SearchFailed")), {}, Rows);
 }
 
+void UPDFrontEndViewModel::BeginJoinRecoveryUi()
+{
+	// 엔진 실패 알림과 코어 상태 변경 중 먼저 온 쪽이 요청을 닫고, 정리가 끝날 때까지 새 요청을 막는다.
+	if (BackendRequestId.IsValid()) CompleteSessionRequest(false, FText::GetEmpty());
+	bJoinRecoveryUi = true;
+	UE_MVVM_SET_PROPERTY_VALUE(bAwaitingPassword, false);
+	UE_MVVM_SET_PROPERTY_VALUE(bJoinCleanupFailed, false);
+	UE_MVVM_SET_PROPERTY_VALUE(bBusy, true);
+	SetStatus(Text(TEXT("Status.JoinRecovering")));
+	ArmTimeout();
+}
+
+void UPDFrontEndViewModel::ShowJoinCleanupFailed()
+{
+	if (BackendRequestId.IsValid()) CompleteSessionRequest(false, FText::GetEmpty());
+	if (TimerWorld.IsValid()) TimerWorld->GetTimerManager().ClearTimer(TimeoutHandle);
+	PendingId.Invalidate();
+	bJoinRecoveryUi = true;
+	UE_MVVM_SET_PROPERTY_VALUE(bBusy, false);
+	UE_MVVM_SET_PROPERTY_VALUE(bJoinCleanupFailed, true);
+	SetStatus(Text(TEXT("Status.JoinCleanupFailed")));
+}
+
+void UPDFrontEndViewModel::EndJoinRecoveryUi(FText Message)
+{
+	if (TimerWorld.IsValid()) TimerWorld->GetTimerManager().ClearTimer(TimeoutHandle);
+	bJoinRecoveryUi = false;
+	bJoinCancelRequested = false;
+	UE_MVVM_SET_PROPERTY_VALUE(bJoinCleanupFailed, false);
+	UE_MVVM_SET_PROPERTY_VALUE(bBusy, false);
+	SetStatus(MoveTemp(Message));
+}
+
+void UPDFrontEndViewModel::RetryJoinCleanup()
+{
+	if (!GameFlow || GameFlow->GetFlowState() != EPDGameFlowState::RecoveringJoin) return;
+	BeginJoinRecoveryUi();
+	GameFlow->RetryFailedJoinCleanup();
+}
+
 void UPDFrontEndViewModel::HandleFlowState(EPDGameFlowState State)
 {
+	if (State == EPDGameFlowState::RecoveringJoin)
+	{
+		bJoinCancelRequested = false;
+		BeginJoinRecoveryUi();
+		return;
+	}
+	// 정리 뒤 취소면 여기서 끝난다. 취소가 아니면 이어서 오는 실패 알림(HandleFlowFailed)이 사유를 보여 준다.
+	if (bJoinRecoveryUi && bJoinCancelRequested && State == EPDGameFlowState::PersonalBase)
+	{
+		EndJoinRecoveryUi(Text(TEXT("Status.JoinCancelled")));
+		return;
+	}
 	if (!BackendRequestId.IsValid()) return;
 	if (State == EPDGameFlowState::TravelingToStation)
 	{
@@ -400,6 +467,17 @@ void UPDFrontEndViewModel::HandleFlowState(EPDGameFlowState State)
 
 void UPDFrontEndViewModel::HandleFlowFailed(const FString& Error)
 {
+	if (GameFlow && GameFlow->GetFlowState() == EPDGameFlowState::RecoveringJoin)
+	{
+		ShowJoinCleanupFailed();
+		return;
+	}
+	if (bJoinRecoveryUi)
+	{
+		EndJoinRecoveryUi(SessionErrorText(Error));
+		if (Error.Contains(TEXT("Too many"))) StartPasswordRetryWait();
+		return;
+	}
 	if (!BackendRequestId.IsValid()) return;
 	UE_MVVM_SET_PROPERTY_VALUE(bAwaitingPassword, false);
 	CompleteSessionRequest(false, SessionErrorText(Error));
@@ -408,6 +486,13 @@ void UPDFrontEndViewModel::HandleFlowFailed(const FString& Error)
 
 void UPDFrontEndViewModel::HandlePasswordRequired(const FPDPendingJoin&)
 {
+	if (bJoinRecoveryUi)
+	{
+		// 비밀번호 오류로 정리가 끝나 다시 입력을 받는다. 이어서 오는 거절 알림이 오류 사유를 덮어쓴다.
+		EndJoinRecoveryUi(Text(TEXT("Status.PasswordRequired")));
+		UE_MVVM_SET_PROPERTY_VALUE(bAwaitingPassword, true);
+		return;
+	}
 	if (!BackendRequestId.IsValid() || BackendOperation != EPDFrontEndOperation::JoinSession) return;
 	UE_MVVM_SET_PROPERTY_VALUE(bAwaitingPassword, true);
 	if (!DeferredPassword.IsEmpty())
@@ -425,6 +510,7 @@ void UPDFrontEndViewModel::HandlePasswordRequired(const FPDPendingJoin&)
 void UPDFrontEndViewModel::HandlePasswordRejected(const FString& Error)
 {
 	if (BackendRequestId.IsValid()) CompleteSessionRequest(false, SessionErrorText(Error));
+	else if (bAwaitingPassword) SetStatus(SessionErrorText(Error));
 	if (Error.Contains(TEXT("Too many"))) StartPasswordRetryWait();
 }
 
@@ -541,7 +627,9 @@ void UPDFrontEndViewModel::HandleProfileRequest(const FPDFrontEndRequest& InRequ
 		CompleteSessionRequest(false, PDFrontEndViewModel::ProfileErrorText(Error, TEXT("Status.ProfileCreateFailed")));
 		return;
 	}
-	PendingSaveId = Profile->RequestSave(Error);
+	// 실패하면 코어가 2·5·10초 뒤 자동으로 다시 저장한다. 재시도는 새 요청 번호로 온다.
+	PendingSaveId = Profile->RequestSave(Error, true);
+	bAwaitingSaveRetry = false;
 	if (PendingSaveId == 0)
 	{
 		UE_LOG(LogPDUI, Log, TEXT("Profile save rejected: %s"), *Error);
@@ -571,14 +659,30 @@ void UPDFrontEndViewModel::RefreshSlots()
 
 void UPDFrontEndViewModel::HandleProfileSaved(const FPDProfileSaveResult& Result)
 {
-	if (!BackendRequestId.IsValid() || BackendOperation != EPDFrontEndOperation::CreateSlot || Result.RequestId != PendingSaveId) return;
-	PendingSaveId = 0;
+	if (!BackendRequestId.IsValid() || BackendOperation != EPDFrontEndOperation::CreateSlot) return;
+	// 자동 재시도 중이면 같은 슬롯의 더 새로운 요청 결과를 기다린다. 그 밖의 결과는 이 요청과 무관하다.
+	const bool bRetryResult = bAwaitingSaveRetry && Result.RequestId > PendingSaveId && Result.SlotName == ExpectedSaveSlot;
+	if (Result.RequestId != PendingSaveId && !bRetryResult) return;
 	if (!Result.bSuccess)
 	{
 		UE_LOG(LogPDUI, Log, TEXT("Profile save failed: %s"), *Result.Error);
+		if (Profile && Profile->IsSaveRetryPending())
+		{
+			// 첫 실패는 최종 실패가 아니다. 재시도 동안 요청 시간 초과도 다시 잰다.
+			PendingSaveId = Result.RequestId;
+			ExpectedSaveSlot = Result.SlotName;
+			bAwaitingSaveRetry = true;
+			SetStatus(Text(TEXT("Status.ProfileSaveRetrying")));
+			ArmTimeout();
+			return;
+		}
+		PendingSaveId = 0;
+		bAwaitingSaveRetry = false;
 		CompleteSessionRequest(false, Text(TEXT("Status.ProfileSaveFailed")));
 		return;
 	}
+	PendingSaveId = 0;
+	bAwaitingSaveRetry = false;
 	EnterBase();
 }
 
@@ -591,7 +695,29 @@ void UPDFrontEndViewModel::HandleProfileLoaded(const bool bSuccess, const FStrin
 		CompleteSessionRequest(false, PDFrontEndViewModel::ProfileErrorText(Error, TEXT("Status.ProfileLoadFailed")));
 		return;
 	}
+	if (Profile && Profile->DidRecoverUnfinishedRaid())
+	{
+		ShowRecoveredRaidNotice();
+		return;
+	}
 	EnterBase();
+}
+
+void UPDFrontEndViewModel::ShowRecoveredRaidNotice()
+{
+	// 재실행 전에 끝나지 않은 출격을 코어가 정리했다(휴대품 손실, 창고 유지). 확인한 뒤 거점으로 들어간다.
+	if (TimerWorld.IsValid()) TimerWorld->GetTimerManager().ClearTimer(TimeoutHandle);
+	const ULocalPlayer* Player = GetOwningLocalPlayer();
+	UPDUISubsystem* UI = Player ? Player->GetSubsystem<UPDUISubsystem>() : nullptr;
+	FPDConfirmDialogArgs Args;
+	Args.Title = Text(TEXT("Profile.RecoveredRaidTitle"));
+	Args.Body = Text(TEXT("Profile.RecoveredRaidBody"));
+	Args.ConfirmText = Text(TEXT("Profile.RecoveredRaidConfirm"));
+	Args.OnClosed = [WeakThis = TWeakObjectPtr<ThisClass>(this)](EPDConfirmDialogResult)
+	{
+		if (ThisClass* ViewModel = WeakThis.Get()) ViewModel->EnterBase();
+	};
+	if (!UI || !UI->ShowConfirmDialog(MoveTemp(Args))) EnterBase();
 }
 
 void UPDFrontEndViewModel::EnterBase()
@@ -611,7 +737,15 @@ void UPDFrontEndViewModel::EnterBase()
 
 void UPDFrontEndViewModel::CancelPendingJoin()
 {
-	if (GameFlow && bAwaitingPassword && GameFlow->GetFlowState() == EPDGameFlowState::AwaitingPassword)
+	if (GameFlow && GameFlow->GetFlowState() == EPDGameFlowState::RecoveringJoin)
+	{
+		// 코어는 정리를 마친 뒤 취소한다. 정리가 다시 실패하면 HandleFlowFailed가 정리 실패 화면을 띄운다.
+		BeginJoinRecoveryUi();
+		bJoinCancelRequested = true;
+		SetStatus(Text(TEXT("Status.JoinCancelling")));
+		GameFlow->CancelPendingJoin();
+	}
+	else if (GameFlow && bAwaitingPassword && GameFlow->GetFlowState() == EPDGameFlowState::AwaitingPassword)
 	{
 		GameFlow->CancelPendingJoin();
 	}

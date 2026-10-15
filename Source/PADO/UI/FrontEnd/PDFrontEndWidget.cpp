@@ -79,6 +79,7 @@ void UPDFrontEndWidget::NativeConstruct()
 		ViewModel->AddFieldValueChangedDelegate(UPDFrontEndViewModel::FFieldNotificationClassDescriptor::Sessions, Delegate);
 		ViewModel->AddFieldValueChangedDelegate(UPDFrontEndViewModel::FFieldNotificationClassDescriptor::bCanCreateSession, Delegate);
 		ViewModel->AddFieldValueChangedDelegate(UPDFrontEndViewModel::FFieldNotificationClassDescriptor::bAwaitingPassword, Delegate);
+		ViewModel->AddFieldValueChangedDelegate(UPDFrontEndViewModel::FFieldNotificationClassDescriptor::bJoinCleanupFailed, Delegate);
 	}
 	Page = RootPage;
 	Render();
@@ -220,7 +221,15 @@ void UPDFrontEndWidget::RenderSlots()
 
 void UPDFrontEndWidget::RenderMultiplayer()
 {
-	if (Page == RootPage)
+	if (ViewModel && ViewModel->bJoinCleanupFailed && (Page == TEXT("Join") || Page == TEXT("Password")))
+	{
+		// 참가 실패 정리가 끝나야 새 참가를 받을 수 있어 다시 정리 또는 취소만 보여 준다.
+		AddText(Content,FrontEndText(TEXT("Join.CleanupTitle")),true);
+		AddText(Content,FrontEndText(TEXT("Join.CleanupHint")));
+		AddButton(Content,FrontEndText(TEXT("Join.RetryCleanup")),[this]{if(ViewModel)ViewModel->RetryJoinCleanup();});
+		AddButton(Content,FrontEndText(TEXT("Join.Cancel")),[this]{if(ViewModel)ViewModel->CancelPendingJoin();});
+	}
+	else if (Page == RootPage)
 	{
 		AddText(Content,FrontEndText(TEXT("Multi.Title")),true);
 		AddText(Content,FrontEndText(TEXT("Multi.Description")));
