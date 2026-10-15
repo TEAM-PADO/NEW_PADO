@@ -14,6 +14,9 @@
 
 namespace PDProfileDebug
 {
+	/** UI 슬롯 명령도 기존 프로필 콘솔에 모으며 삭제는 명시적인 확인 인자를 요구합니다. */
+	const TCHAR* Usage = TEXT("PD.Profile <Create|Load> <OwnerId> <SlotId> / <Save|Capture|Status|Submit|Retry|SessionStatus|Owner|Slots|SlotSave> / <SlotCreate|SlotLoad> <0~2> / SlotDelete <0~2> CONFIRM / Checkpoint [PlayerIndex] / FailNextSaves <0~8>");
+
 	/** 개발 콘솔의 인자 검증 및 실행 결과를 기존 세션 로그로 출력합니다. */
 	void Execute(const TArray<FString>& Args, UWorld* World)
 	{
@@ -21,11 +24,66 @@ namespace PDProfileDebug
 			? World->GetGameInstance()->GetSubsystem<UPDProfileSubsystem>() : nullptr;
 		if (!Profile || Args.IsEmpty())
 		{
-			UE_LOG(LogPDSession, Display, TEXT("PD.Profile <Create|Load> <OwnerId> <SlotId> / <Save|Capture|Status|Submit|Retry|SessionStatus> / Checkpoint [PlayerIndex] / FailNextSaves <0~8>"));
+			UE_LOG(LogPDSession, Display, TEXT("%s"), Usage);
 			return;
 		}
 		FString Error;
 		bool bAccepted = false;
+		if (Args.Num() == 1 && Args[0].Equals(TEXT("Owner"), ESearchCase::IgnoreCase))
+		{
+			FString OwnerId;
+			const EPDProfileResultCode Code = Profile->GetLocalProfileOwnerId(OwnerId);
+			UE_LOG(LogPDSession, Display, TEXT("PD.Profile.Owner: Code=%s Owner=%s"), *UEnum::GetValueAsString(Code), *OwnerId);
+			return;
+		}
+		if (Args[0].Equals(TEXT("Slots"), ESearchCase::IgnoreCase)
+			|| Args[0].Equals(TEXT("SlotSave"), ESearchCase::IgnoreCase)
+			|| Args[0].Equals(TEXT("SlotCreate"), ESearchCase::IgnoreCase)
+			|| Args[0].Equals(TEXT("SlotLoad"), ESearchCase::IgnoreCase)
+			|| Args[0].Equals(TEXT("SlotDelete"), ESearchCase::IgnoreCase))
+		{
+			FPDProfileOperationResult Receipt;
+			int32 SlotIndex = INDEX_NONE;
+			if (Args.Num() == 1 && Args[0].Equals(TEXT("Slots"), ESearchCase::IgnoreCase))
+			{
+				Receipt = Profile->RequestQueryProfileSlots();
+			}
+			else if (Args.Num() == 1 && Args[0].Equals(TEXT("SlotSave"), ESearchCase::IgnoreCase))
+			{
+				Receipt = Profile->RequestSaveSelectedProfile();
+			}
+			else if (Args.Num() >= 2 && LexTryParseString(SlotIndex, *Args[1])
+				&& ((Args.Num() == 2 && !Args[0].Equals(TEXT("SlotDelete"), ESearchCase::IgnoreCase))
+					|| (Args.Num() == 3 && Args[0].Equals(TEXT("SlotDelete"), ESearchCase::IgnoreCase)
+						&& Args[2].Equals(TEXT("CONFIRM"), ESearchCase::CaseSensitive))))
+			{
+				if (Args[0].Equals(TEXT("SlotCreate"), ESearchCase::IgnoreCase))
+				{
+					Receipt = Profile->RequestCreateProfileSlot(SlotIndex);
+				}
+				else if (Args[0].Equals(TEXT("SlotLoad"), ESearchCase::IgnoreCase))
+				{
+					Receipt = Profile->RequestLoadProfileSlot(SlotIndex);
+				}
+				else if (Args[0].Equals(TEXT("SlotDelete"), ESearchCase::IgnoreCase))
+				{
+					Receipt = Profile->RequestDeleteProfileSlot(SlotIndex);
+				}
+				else
+				{
+					UE_LOG(LogPDSession, Display, TEXT("%s"), Usage);
+					return;
+				}
+			}
+			else
+			{
+				UE_LOG(LogPDSession, Display, TEXT("%s"), Usage);
+				return;
+			}
+			UE_LOG(LogPDSession, Display, TEXT("PD.Profile.UI.Accept: Request=%lld Code=%s Error=%s"),
+				Receipt.RequestId, *UEnum::GetValueAsString(Receipt.Code), *Receipt.Error);
+			return;
+		}
 		if (Args.Num() == 1 && (Args[0].Equals(TEXT("Submit"), ESearchCase::IgnoreCase) || Args[0].Equals(TEXT("Retry"), ESearchCase::IgnoreCase)))
 		{
 			APDPlayerController* Controller = Cast<APDPlayerController>(World->GetFirstPlayerController());
@@ -132,7 +190,7 @@ namespace PDProfileDebug
 		}
 		else
 		{
-			Error = TEXT("PD.Profile <Create|Load> <OwnerId> <SlotId> / <Save|Capture|Status|Submit|Retry|SessionStatus> / Checkpoint [PlayerIndex] / FailNextSaves <0~8>");
+			Error = Usage;
 		}
 		UE_LOG(LogPDSession, Display, TEXT("PD.Profile: Accepted=%d Error=%s"), bAccepted, *Error);
 	}
