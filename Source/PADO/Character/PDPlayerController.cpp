@@ -503,6 +503,24 @@ void APDPlayerController::OnPossess(APawn* InPawn)
 	QueuePersonalBaseProfileRestore();
 }
 
+ASpectatorPawn* APDPlayerController::SpawnSpectatorPawn()
+{
+	if (GetWorld() && GetWorld()->GetGameState<APDRaidGameState>())
+	{
+		return nullptr;
+	}
+	return Super::SpawnSpectatorPawn();
+}
+
+void APDPlayerController::AutoManageActiveCameraTarget(AActor* SuggestedTarget)
+{
+	if (IsInState(NAME_Spectating) && GetWorld() && GetWorld()->GetGameState<APDRaidGameState>())
+	{
+		return;
+	}
+	Super::AutoManageActiveCameraTarget(SuggestedTarget);
+}
+
 void APDPlayerController::RequestSetStationReady(const bool bReady)
 {
 	if (IsLocalController())

@@ -136,6 +136,10 @@ protected:
 	virtual void OnPossess(APawn* InPawn) override;
 	virtual void SetupInputComponent() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+	/** 레이드 관전은 동료 시점만 사용하며 자유 이동용 SpectatorPawn을 생성하지 않습니다. */
+	virtual ASpectatorPawn* SpawnSpectatorPawn() override;
+	/** 늦게 도착한 Pawn 초기화가 서버에서 지정한 레이드 관전 대상을 덮어쓰지 않게 합니다. */
+	virtual void AutoManageActiveCameraTarget(AActor* SuggestedTarget) override;
 
 	/** Priority used when registering the player mapping context with Enhanced Input. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|Input")
@@ -148,6 +152,7 @@ protected:
 private:
 	friend class FPDRaidDepartureTest;
 	friend class FPDPersonalBaseProfileRestoreTest;
+	friend class FPDRaidSpectatingTest;
 	/** 개인 거점의 로컬 단독 월드에만 저장 프로필을 적용합니다. 세션 월드는 기존 서버 복원을 사용합니다. */
 	bool IsPersonalBaseProfileWorld() const;
 	/** 초기화·로드 이벤트를 다음 Tick의 한 요청으로 합치며 준비 지연만 제한적으로 재시도합니다. */
