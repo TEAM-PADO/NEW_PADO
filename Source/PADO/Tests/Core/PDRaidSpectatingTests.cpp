@@ -8,6 +8,11 @@
 #include "Core/Raid/PDRaidGameMode.h"
 #include "Core/Raid/PDRaidGameState.h"
 #include "Camera/PlayerCameraManager.h"
+#include "Camera/CameraComponent.h"
+#include "Camera/CameraTypes.h"
+#include "Components/BoxComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Engine/LocalPlayer.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "UObject/UnrealType.h"
 
@@ -33,6 +38,14 @@ bool FPDRaidSpectatingTest::RunTest(const FString& Parameters)
 	}
 	Mode->GameState = State;
 	World->SetGameState(State);
+	/** 엔진의 다음·이전 관전 RPC도 실제 시험 GameMode의 CanSpectate를 조회해야 합니다. */
+	FObjectProperty* ModeProperty = FindFProperty<FObjectProperty>(UWorld::StaticClass(), TEXT("AuthorityGameMode"));
+	if (!TestNotNull(TEXT("엔진 관전 검증용 GameMode 속성"), ModeProperty))
+	{
+		PDTestWorldUtils::DestroyTestWorld(World);
+		return false;
+	}
+	ModeProperty->SetObjectPropertyValue_InContainer(World, Mode);
 	TArray<APDPlayerController*> Players;
 	TArray<ATPSCharacterBase*> Bodies;
 	TArray<APlayerState*> States;
@@ -55,7 +68,9 @@ bool FPDRaidSpectatingTest::RunTest(const FString& Parameters)
 		States.Add(Player->PlayerState);
 	}
 	/** 엔진의 ViewNext/ViewPrev는 GameState PlayerArray 순서를 기준으로 다음 대상을 계산합니다. */
-	State->PlayerArray.Append(States);
+	State->PlayerArray = States;
+	/** 실제 로컬 관전자처럼 표시해 연결 없는 시험 월드에서 클라이언트 RPC가 되돌아오지 않게 합니다. */
+	Players[0]->Player = NewObject<ULocalPlayer>(GEngine);
 	State->InitializeRaidParticipants(States);
 	TestFalse(TEXT("활동 중 플레이어는 관전 요청 불가"), Mode->CanSpectate_Implementation(Players[0], States[1]));
 	TestFalse(TEXT("일반 플레이 중에는 관전 입력 분기를 사용하지 않음"), Players[0]->IsRaidSpectating());
@@ -126,6 +141,112 @@ bool FPDRaidSpectatingTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("레이드 밖 기존 자동 카메라 복귀"), Players[0]->GetViewTarget(), static_cast<AActor*>(Bodies[0]));
 	PDTestWorldUtils::DestroyTestWorld(World);
 	return true;
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDRaidSpectatingCameraTest, "PADO.Core.Raid.SpectatingCamera",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+/** 이동 패킷으로 캡슐만 먼저 이동하는 상황과 호스트의 불연속 시점 회전을 재현합니다. */
+bool FPDRaidSpectatingCameraTest::RunTest(const FString& Parameters)
+{
+    FWorldContext* Context = nullptr;
+    UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(Context);
+    if (!TestNotNull(TEXT("관전 카메라 시험 월드"), World))
+    {
+        return false;
+    }
+    World->SetGameState(World->SpawnActor<APDRaidGameState>());
+    APDPlayerController* Viewer = World->SpawnActor<APDPlayerController>();
+    APDPlayerController* TargetController = World->SpawnActor<APDPlayerController>();
+    ATPSCharacterBase* Body = PDCharacterTestUtils::SpawnPlayerCharacter(World);
+    if (!Viewer || !TargetController || !Body)
+    {
+        AddError(TEXT("관전 카메라 시험 참가자 생성 실패"));
+        PDTestWorldUtils::DestroyTestWorld(World);
+        return false;
+    }
+    /** 호스트에는 로컬 관전자와 LocalPlayer가 없는 원격 참가자의 Controller가 함께 존재합니다. */
+    Viewer->Player = NewObject<ULocalPlayer>(GEngine);
+    TargetController->Possess(Body);
+    Viewer->ChangeState(NAME_Spectating);
+    Viewer->SetViewTarget(Body);
+    Body->CameraBoom->bDoCollisionTest = false;
+    Body->GetMesh()->SetRelativeLocation(Body->GetBaseTranslationOffset());
+    const float FrameSeconds = 1.f / 60.f;
+    const auto ReadCamera = [&]()
+    {
+        Body->CameraBoom->TickComponent(FrameSeconds, LEVELTICK_All, nullptr);
+        FMinimalViewInfo Camera;
+        Body->CalcCamera(FrameSeconds, Camera);
+        return Camera;
+    };
+    const FMinimalViewInfo Initial = ReadCamera();
+    TestFalse(TEXT("관전 대상은 호스트가 조작하는 몸이 아님"), Body->IsLocallyControlled());
+    Body->SetActorLocation(FVector(100.f, 0.f, 0.f));
+    const FVector BaseMeshPosition = Body->GetActorTransform().TransformPosition(Body->GetBaseTranslationOffset());
+    Body->GetMesh()->SetWorldLocation(BaseMeshPosition - FVector(90.f, 0.f, 0.f));
+    const FMinimalViewInfo FirstPacket = ReadCamera();
+    TestTrue(TEXT("캡슐이 100 이동해도 카메라는 보간된 메시의 10 이동만 반영"),
+        FirstPacket.Location.Equals(Initial.Location + FVector(10.f, 0.f, 0.f), .01f));
+    Body->GetMesh()->SetWorldLocation(BaseMeshPosition - FVector(80.f, 0.f, 0.f));
+    const FMinimalViewInfo NextFrame = ReadCamera();
+    TestTrue(TEXT("다음 프레임도 메시 이동 보간을 그대로 따라감"),
+        NextFrame.Location.Equals(Initial.Location + FVector(20.f, 0.f, 0.f), .01f));
+    TestTrue(TEXT("카메라 보정은 서버 판정 캡슐 위치를 바꾸지 않음"),
+        Body->GetActorLocation().Equals(FVector(100.f, 0.f, 0.f)));
+
+    TargetController->SetControlRotation(FRotator(0.f, 90.f, 0.f));
+    const FMinimalViewInfo Turning = ReadCamera();
+    TestTrue(TEXT("호스트 관전은 수신된 90도 회전으로 즉시 튀지 않음"), Turning.Rotation.Yaw > 0.f && Turning.Rotation.Yaw < 90.f);
+    const FVector SmoothedOrigin(20.f, 0.f, 0.f);
+    const FVector ExpectedOrbit = SmoothedOrigin + Turning.Rotation.RotateVector(Initial.Location);
+    TestTrue(TEXT("회전과 카메라 궤도 위치를 함께 보간"), Turning.Location.Equals(ExpectedOrbit, .01f));
+    TestTrue(TEXT("관전은 대상의 실제 조준 방향을 바꾸지 않음"), TargetController->GetControlRotation().Equals(FRotator(0.f, 90.f, 0.f)));
+
+    APDPlayerController* RemoteViewer = World->SpawnActor<APDPlayerController>();
+    RemoteViewer->ChangeState(NAME_Spectating);
+    RemoteViewer->SetViewTarget(Body);
+    const FMinimalViewInfo SharedTarget = ReadCamera();
+    TestTrue(TEXT("다른 원격 관전자의 대상 선택이 호스트 보간을 초기화하지 않음"),
+        SharedTarget.Rotation.Yaw > Turning.Rotation.Yaw && SharedTarget.Rotation.Yaw < 90.f);
+    RemoteViewer->SetViewTarget(RemoteViewer);
+
+    Viewer->SetViewTarget(Viewer);
+    Viewer->SetViewTarget(Body);
+    const FMinimalViewInfo Reselected = ReadCamera();
+    TestTrue(TEXT("대상 재선택은 이전 보간 회전을 재사용하지 않음"), Reselected.Rotation.Equals(FRotator(0.f, 90.f, 0.f)));
+    Body->SetRole(ROLE_SimulatedProxy);
+    TargetController->SetControlRotation(FRotator(0.f, 45.f, 0.f));
+    const FMinimalViewInfo ClientView = ReadCamera();
+    TestTrue(TEXT("원격 클라이언트는 엔진의 관전 회전을 추가 지연 없이 사용"), ClientView.Rotation.Equals(FRotator(0.f, 45.f, 0.f)));
+    Body->SetRole(ROLE_Authority);
+
+    /** 보정된 카메라 경로에 벽이 있으면 메시를 따라 이동한 뒤에도 벽 앞에 머물러야 합니다. */
+    AActor* Wall = World->SpawnActor<AActor>();
+    UBoxComponent* Blocker = NewObject<UBoxComponent>(Wall);
+    Wall->SetRootComponent(Blocker);
+    Blocker->SetBoxExtent(FVector(10.f, 500.f, 500.f));
+    Blocker->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+    Blocker->SetCollisionResponseToAllChannels(ECR_Ignore);
+    Blocker->SetCollisionResponseToChannel(ECC_Camera, ECR_Block);
+    Blocker->RegisterComponent();
+    Wall->SetActorLocation(FVector(-130.f, 0.f, 0.f));
+    Body->CameraBoom->bDoCollisionTest = true;
+    TargetController->SetControlRotation(FRotator::ZeroRotator);
+    Viewer->SetViewTarget(Viewer);
+    Viewer->SetViewTarget(Body);
+    const FMinimalViewInfo AtWall = ReadCamera();
+    TestTrue(TEXT("보간으로 이동한 관전 카메라도 벽을 통과하지 않음"), AtWall.Location.X > -120.f);
+    Blocker->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+
+    Viewer->SetViewTarget(Viewer);
+    TargetController->Player = NewObject<ULocalPlayer>(GEngine);
+    TargetController->ChangeState(NAME_Playing);
+    TargetController->SetViewTarget(Body);
+    const FMinimalViewInfo Playing = ReadCamera();
+    TestTrue(TEXT("일반 플레이어는 기존 카메라 위치 유지"), Playing.Location.Equals(Body->FollowCamera->GetComponentLocation(), .01f));
+    TestTrue(TEXT("일반 플레이어는 기존 시점 회전 유지"), Playing.Rotation.Equals(Body->FollowCamera->GetComponentRotation()));
+    PDTestWorldUtils::DestroyTestWorld(World);
+    return true;
 }
 
 #endif
