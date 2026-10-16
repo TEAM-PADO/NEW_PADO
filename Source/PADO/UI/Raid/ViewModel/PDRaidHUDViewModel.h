@@ -3,9 +3,11 @@
 #include "CoreMinimal.h"
 #include "UI/ViewModel/PDViewModelBase.h"
 #include "UI/Raid/Struct/PDRaidHUDTypes.h"
+#include "InputCoreTypes.h"
 #include "PDRaidHUDViewModel.generated.h"
 
 class APDWorldItemActor;
+class UInputAction;
 
 /** 플레이어 공개 조회 API를 화면 자료로 바꾸며, 변경은 기존 서버 요청에 위임한다. */
 UCLASS(BlueprintType)
@@ -44,6 +46,16 @@ public:
 	UPROPERTY(BlueprintReadOnly) float TimedActionRemaining = 0.f;
 	UPROPERTY(BlueprintReadOnly) float TimedActionDuration = 0.f;
 	UPROPERTY(BlueprintReadOnly) FText TimedActionLabel;
+	/** 게이지가 내가 소생받는 진행이다. 체력 컴포넌트의 복제된 소생 시작 시각과 서버 공통 시간으로 계산한다. */
+	UPROPERTY(BlueprintReadOnly) bool bTimedActionIsBeingRevived = false;
+	/** 동료에게도 쓸 수 있는 아이템(회복품 등)을 들었다. 조준점 아래에 자신·동료 사용 키를 안내한다. */
+	UPROPERTY(BlueprintReadOnly) bool bShowUseHints = false;
+	UPROPERTY(BlueprintReadOnly) FKey SelfUseKey;
+	UPROPERTY(BlueprintReadOnly) FKey TeammateUseKey;
+	/** Actual interaction target, using the same selection and permission checks as E. */
+	UPROPERTY(BlueprintReadOnly) bool bShowRevivePrompt = false;
+	UPROPERTY(BlueprintReadOnly) FText ReviveTargetName;
+	UPROPERTY(BlueprintReadOnly) FKey ReviveInteractKey;
 	/** 탈출구 안에서 서버가 탈출 완료를 기다리는 중이다. 남은 시간은 서버 공통 시각으로 계산한다. */
 	UPROPERTY(BlueprintReadOnly, FieldNotify) bool bExtracting = false;
 	UPROPERTY(BlueprintReadOnly) float ExtractionRemaining = 0.f;
@@ -53,6 +65,7 @@ public:
 	void Refresh();
 	/** 매 프레임 엔진의 실제 시간 행동 시계를 읽는다. 완료/취소를 UI가 예측하지 않는다. */
 	void RefreshTimedAction();
+	void RefreshRevivePrompt();
 	/** 매 프레임 레이드 GameState의 내 탈출 상태를 읽는다. 완료·취소는 서버 상태가 바뀔 때만 반영한다. */
 	void RefreshExtraction();
 	UFUNCTION(BlueprintCallable, Category = "PADO|UI|Combat")
@@ -85,6 +98,8 @@ protected:
 	virtual void OnPlayerControllerChanged(APlayerController* NewPlayerController) override { OnWorldChanged(); }
 private:
 	FPDRaidHUDItem MakeItem(FGameplayTag Id, int32 Count) const;
+	/** 입력에 매핑된 첫 키보드·마우스 키다. 설정이 비면 기본 입력 경로를, 매핑이 없으면 Fallback을 쓴다. */
+	FKey FindActionKey(const TSoftObjectPtr<UInputAction>& Configured, const TCHAR* DefaultPath, const FKey& Fallback) const;
 	TWeakObjectPtr<APDWorldItemActor> LastHeldItem;
 	UPROPERTY(Transient) TMap<TObjectPtr<APlayerState>, EPDRaidHUDMemberStatus> MemberOverrides;
 	UPROPERTY(Transient) TArray<FPDRaidHUDMember> DepartedMembers;

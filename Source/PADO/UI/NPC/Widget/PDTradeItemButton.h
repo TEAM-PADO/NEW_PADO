@@ -16,7 +16,8 @@ class PADO_API UPDTradeItemButton : public UPDButtonBase
 {
 	GENERATED_BODY()
 public:
-	void SetEntry(const FPDTradeItem& Item, int32 Quantity, bool bSaleSlot = false);
+	/** bPriceKnown이 거짓이면(거래 연결 전 미리보기) 가격 없이 수량만 보인다. */
+	void SetEntry(const FPDTradeItem& Item, int32 Quantity, bool bSaleSlot = false, bool bPriceKnown = true);
 	void SetEmptySlot();
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
@@ -29,6 +30,7 @@ private:
 	int32 DisplayQuantity = 0;
 	bool bEmptySlot = false;
 	bool bSale = false;
+	bool bPriceKnown = true;
 	UPROPERTY(Transient) TObjectPtr<UImage> ItemImage;
 	UPROPERTY(Transient) TObjectPtr<UCommonTextBlock> ItemName;
 	UPROPERTY(Transient) TObjectPtr<UCommonTextBlock> ItemPrice;

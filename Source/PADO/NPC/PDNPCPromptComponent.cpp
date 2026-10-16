@@ -9,6 +9,7 @@
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "PADO/Interaction/Component/PDInteractionComponent.h"
+#include "PADO/Inventory/PDInventoryCommandComponent.h"
 #include "UI/NPC/Widget/PDInteractionPromptWidget.h"
 #include "UI/PDUISubsystem.h"
 
@@ -98,7 +99,10 @@ void UPDNPCPromptComponent::TickComponent(float DeltaTime, ELevelTick TickType, 
 	ActionCard->SetVisibility(bActionVisible);
 	if (UPDInteractionPromptWidget* Card = Cast<UPDInteractionPromptWidget>(ActionCard->GetUserWidgetObject()))
 	{
-		Card->SetPrompt(ResolveAction(), bActionVisible);
+		// 정거장에서 출격 준비를 마쳤으면 서버가 이용을 거절한다. 누르기 전에 이유를 보인다.
+		const UPDInventoryCommandComponent* Commands = Player->FindComponentByClass<UPDInventoryCommandComponent>();
+		const bool bLocked = Commands && Commands->IsStationServiceLocked();
+		Card->SetPrompt(bLocked ? UPDInteractionPromptWidget::Text(TEXT("Prompt.ReadyLocked")) : ResolveAction(), bActionVisible);
 	}
 }
 
@@ -140,7 +144,11 @@ FText UPDNPCPromptComponent::ResolveName() const
 
 FText UPDNPCPromptComponent::ResolveAction() const
 {
-	return ActionText.IsEmpty() ? UPDInteractionPromptWidget::Text(TEXT("Prompt.Talk")) : ActionText;
+	if (!ActionText.IsEmpty())
+	{
+		return ActionText;
+	}
+	return UPDInteractionPromptWidget::Text(ActionKey.IsEmpty() ? TEXT("Prompt.Talk") : *ActionKey);
 }
 
 void UPDNPCPromptComponent::HideCards()

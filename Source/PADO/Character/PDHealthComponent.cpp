@@ -527,6 +527,18 @@ float UPDHealthComponent::GetDownedHealth() const
         FMath::Max(0.0f, GetServerTime() - LifeState.DownedHealthServerTime) * DownedHealthDrainPerSecond);
 }
 
+bool UPDHealthComponent::GetReviveProgress(float& OutRemaining, float& OutDuration) const
+{
+    OutRemaining = 0.0f;
+    OutDuration = 0.0f;
+    if (!IsBeingRevived()) return false;
+    // 실제 소생 Ability는 소생하는 사람의 ReviveDuration으로 끝난다. 그 몸을 못 읽으면 내 값을 쓴다.
+    const UPDHealthComponent* SourceHealth = LifeState.Reviver->GetHealthComponent();
+    OutDuration = SourceHealth ? SourceHealth->ReviveDuration : ReviveDuration;
+    OutRemaining = FMath::Clamp(OutDuration - (GetServerTime() - LifeState.ReviveStartServerTime), 0.0f, OutDuration);
+    return true;
+}
+
 void UPDHealthComponent::StartDownedDrain()
 {
     if (!IsDowned() || LifeState.Reviver || bEndingPlay) return;
@@ -586,6 +598,7 @@ bool UPDHealthComponent::BeginBeingRevived(APDCharacterBase* Source)
     LifeState.DownedHealth = GetDownedHealth();
     GetWorld()->GetTimerManager().ClearTimer(DownedTimerHandle);
     LifeState.Reviver = Source;
+    LifeState.ReviveStartServerTime = GetServerTime();
     GetOwner()->ForceNetUpdate();
     return true;
 }
@@ -594,6 +607,7 @@ void UPDHealthComponent::EndBeingRevived(APDCharacterBase* Source)
 {
     if (LifeState.Reviver != Source) return;
     LifeState.Reviver = nullptr;
+    LifeState.ReviveStartServerTime = 0.0f;
     StartDownedDrain();
     GetOwner()->ForceNetUpdate();
 }

@@ -6,6 +6,7 @@
 #include "Core/Profile/Struct/PDProfileData.h"
 #include "Core/Profile/Struct/PDProfileSaveResult.h"
 #include "Core/Profile/Struct/PDProfileCheckpoint.h"
+#include "Core/Profile/Struct/PDProfileOperationResult.h"
 #include "PDProfileSubsystem.generated.h"
 
 class UPDInventoryComponent;
@@ -14,6 +15,7 @@ class USaveGame;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FPDProfileLoadComplete, bool, bSuccess, const FString&, Error);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDProfileSaveComplete, const FPDProfileSaveResult&, Result);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDProfileOperationComplete, const FPDProfileOperationResult&, Result);
 
 /** 선택 슬롯과 로컬 프로필을 유지하며, 확정 데이터의 비동기 저장을 순서대로 처리합니다. */
 UCLASS()
@@ -22,6 +24,36 @@ class PADO_API UPDProfileSubsystem : public UGameInstanceSubsystem
 	GENERATED_BODY()
 
 public:
+	/** UI 슬롯은 기존 파일과 호환되는 slot1~slot3만 사용합니다. 임의 개발 슬롯은 기존 API로 유지합니다. */
+	static constexpr int32 MaxProfileSlots = 3;
+	/** UI의 0~2 순번을 기존 영속 슬롯 ID로 변환하며 범위를 벗어나면 빈 문자열을 반환합니다. */
+	UFUNCTION(BlueprintPure, Category = "PADO|Profile|Slots")
+	static FString GetProfileSlotId(int32 SlotIndex);
+
+	/** 현재 Steam 로그인 계정을 조회합니다. Null OSS 개발 환경만 기존 Local·Local_N 규칙을 사용합니다. */
+	UFUNCTION(BlueprintPure, Category = "PADO|Profile|Slots")
+	EPDProfileResultCode GetLocalProfileOwnerId(FString& OutOwnerId) const;
+
+	/** 소유 계정과 파일명은 내부에서 결정합니다. Pending이면 완료 이벤트를 기다립니다. */
+	UFUNCTION(BlueprintCallable, Category = "PADO|Profile|Slots")
+	FPDProfileOperationResult RequestQueryProfileSlots();
+	/** 빈 슬롯의 캐시를 생성하고 최초 파일 저장까지 요청합니다. 성공은 파일 저장 완료를 의미합니다. */
+	UFUNCTION(BlueprintCallable, Category = "PADO|Profile|Slots")
+	FPDProfileOperationResult RequestCreateProfileSlot(int32 SlotIndex);
+	/** 현재 계정의 슬롯을 비동기로 읽고 기존 미완료 출격 복구 규칙을 적용합니다. */
+	UFUNCTION(BlueprintCallable, Category = "PADO|Profile|Slots")
+	FPDProfileOperationResult RequestLoadProfileSlot(int32 SlotIndex);
+	/** 삭제 확인창을 수락한 뒤 호출합니다. 성공 시에만 해당 선택 캐시를 비웁니다. */
+	UFUNCTION(BlueprintCallable, Category = "PADO|Profile|Slots")
+	FPDProfileOperationResult RequestDeleteProfileSlot(int32 SlotIndex);
+	/** 선택 캐시를 기존 저장 큐로 저장합니다. 자동 재시도의 최종 상태는 기존 저장 이벤트로 확인합니다. */
+	UFUNCTION(BlueprintCallable, Category = "PADO|Profile|Slots")
+	FPDProfileOperationResult RequestSaveSelectedProfile(bool bRetryOnFailure = true);
+
+	/** Pending 접수 결과와 같은 RequestId로 한 번 통지합니다. 즉시 거절에는 완료 이벤트가 없습니다. */
+	UPROPERTY(BlueprintAssignable, Category = "PADO|Profile|Slots")
+	FPDProfileOperationComplete OnProfileOperationComplete;
+
 	/** 예약된 재시도가 종료된 서브시스템을 다시 호출하지 않도록 정리합니다. */
 	virtual void Deinitialize() override;
 	/** 계정별 슬롯 이름을 만듭니다. SlotId는 영문, 숫자, 밑줄, 하이픈 1~32자입니다. */
@@ -56,7 +88,7 @@ public:
 	bool IsDirty() const { return bHasProfile && Profile.ProfileRevision > LastSavedRevision; }
 
 	UFUNCTION(BlueprintPure, Category = "PADO|Profile")
-	bool IsBusy() const { return bLoading || bDispatchingResults || PendingSaves.Num() > 0 || IsSaveRetryPending(); }
+	bool IsBusy() const { return bLoading || bDispatchingResults || PendingSaves.Num() > 0 || IsSaveRetryPending() || ActiveSlotOperation.RequestId > 0; }
 	/** 파일 저장 중인 최신 캐시는 사용할 수 있지만 슬롯 로드 중에는 이전 캐시를 복원하지 않습니다. */
 	bool IsLoadingProfile() const { return bLoading; }
 
@@ -96,6 +128,41 @@ public:
 	FPDProfileSaveComplete OnSaveComplete;
 
 private:
+	friend class FPDProfileSlotRoundTrip;
+	friend class FPDProfileAccountRulesTest;
+#if WITH_DEV_AUTOMATION_TESTS
+	/** 독립 시험 계정만 주입하며 Shipping에는 존재하지 않습니다. 실제 Steam·사용자 파일을 시험하지 않습니다. */
+	FString AutomationOwnerId;
+	bool bAutomationFailNextDelete = false;
+#endif
+	FPDProfileOperationResult ActiveSlotOperation;
+	FString SlotOperationOwnerId;
+	FString SlotOperationFile;
+	int32 QuerySlotCursor = 0;
+	int64 SlotOperationSaveId = 0;
+	FTSTicker::FDelegateHandle SlotOperationTicker;
+	EPDProfileResultCode LastResultCode = EPDProfileResultCode::Success;
+	/** 슬롯 파일 검증을 실제 로드와 읽기 전용 목록 조회가 공유합니다. */
+	static EPDProfileResultCode ValidateProfileFile(const USaveGame* Loaded, const FString& ExpectedOwnerId);
+	static EPDProfileResultCode ResolveAccountRules(FName Provider, bool bLoggedIn, const FString& UniqueId,
+		int32 PIEInstance, FString& OutOwnerId);
+	static FString DescribeResult(EPDProfileResultCode Code);
+	FPDProfileOperationResult MakeSlotResult(EPDProfileOperation Operation, int32 SlotIndex, EPDProfileResultCode Code) const;
+	EPDProfileResultCode ValidateSlotRequest(EPDProfileOperation Operation, int32 SlotIndex, FString& OutOwnerId) const;
+	FPDProfileOperationResult BeginSlotOperation(EPDProfileOperation Operation, int32 SlotIndex, const FString& OwnerId);
+	void CompleteSlotOperation(EPDProfileResultCode Code, const FString& Error = FString());
+	bool IsSlotOperationAccountCurrent() const;
+	bool ExecuteSlotOperation(float DeltaSeconds);
+	void AdvanceSlotQuery();
+	void HandleSlotQueryLoaded(const FString& SlotName, int32 UserIndex, USaveGame* Loaded,
+		int64 RequestId, int32 SlotIndex);
+	void ExecuteSlotDelete();
+	void CompleteSlotLoad(EPDProfileResultCode Code, const FString& Error);
+	void CompleteSlotSave(const FPDProfileSaveResult& Result);
+	/** UI 슬롯 작업의 내부 호출을 제외한 기존 API가 같은 캐시·파일을 변경하지 않게 합니다. */
+	bool IsSlotOperationBlockingLegacyRequests() const;
+	bool bExecutingSlotOperation = false;
+	bool bSlotSaveRetryOnFailure = false;
 	/** 저장 대기 중에도 GC로 사라지지 않는 요청별 데이터 사본입니다. */
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UPDProfileSaveGame>> PendingSaves;
@@ -126,7 +193,7 @@ private:
 	FGuid LastCheckpointId;
 	int64 LastCheckpointSequence = 0;
 
-	bool CanSelectProfile(FString& OutError) const;
+	bool CanSelectProfile(FString& OutError, EPDProfileResultCode& OutCode, bool bAllowDirty = false) const;
 	void BeginNextSave();
 	/** 실패한 사본 대신 다음 시도의 최신 캐시를 기존 RequestSave 경로로 저장합니다. */
 	void ScheduleSaveRetry();

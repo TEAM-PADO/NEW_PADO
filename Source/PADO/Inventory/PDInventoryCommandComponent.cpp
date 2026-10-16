@@ -8,6 +8,9 @@
 #include "Net/UnrealNetwork.h"
 #include "PADO/Character/PDCharacterBase.h"
 #include "PADO/Character/PDPlayerState.h"
+#include "PADO/Core/Station/PDStationGameState.h"
+#include "PADO/Core/Station/Struct/PDStationParticipant.h"
+#include "PADO/Core/Station/Struct/PDStationSnapshot.h"
 #include "PADO/Interaction/Component/PDInteractionComponent.h"
 #include "PADO/Inventory/Loot/PDLootContainerComponent.h"
 #include "PADO/Inventory/PDInventoryComponent.h"
@@ -16,6 +19,12 @@
 #include "PADO/Item/Catalog/PDItemCatalog.h"
 #include "PADO/Item/Component/PDHeldItemComponent.h"
 #include "PADO/Item/PDWorldItemActor.h"
+
+namespace PDInventoryCommand
+{
+	/** 열기보다 닫기를 먼저 보냈을 때 늦게 온 "창고 열림"을 무시하는 시간이다. 왕복 지연보다 넉넉하게 둔다. */
+	constexpr double LateStashOpenIgnoreSeconds = 1.5;
+}
 
 UPDInventoryCommandComponent::UPDInventoryCommandComponent()
 {
@@ -135,6 +144,7 @@ void UPDInventoryCommandComponent::GetLifetimeReplicatedProps(TArray<FLifetimePr
 	// 무엇을 열었는지는 그 플레이어만 알면 된다.
 	DOREPLIFETIME_CONDITION(UPDInventoryCommandComponent, OpenedContainer, COND_OwnerOnly);
 	DOREPLIFETIME_CONDITION(UPDInventoryCommandComponent, OpenedStashAccess, COND_OwnerOnly);
+	DOREPLIFETIME_CONDITION(UPDInventoryCommandComponent, OpenedService, COND_OwnerOnly);
 }
 
 void UPDInventoryCommandComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -207,8 +217,13 @@ void UPDInventoryCommandComponent::CloseContainer()
 	{
 		CloseContainerAuthority();
 	}
-	else if (OpenedContainer || OpenedStashAccess)
+	else if (OpenedContainer || OpenedStashAccess || OpenedService || bInventoryStashRequested)
 	{
+		if (bInventoryStashRequested && !OpenedStashAccess)
+		{
+			IgnoreLateStashOpenUntil = FPlatformTime::Seconds() + PDInventoryCommand::LateStashOpenIgnoreSeconds;
+		}
+		bInventoryStashRequested = false;
 		ServerCloseContainer();
 	}
 }
@@ -216,6 +231,27 @@ void UPDInventoryCommandComponent::CloseContainer()
 void UPDInventoryCommandComponent::ServerCloseContainer_Implementation()
 {
 	CloseContainerAuthority();
+}
+
+void UPDInventoryCommandComponent::RequestOpenInventoryStash()
+{
+	const AActor* Owner = GetOwner();
+	if (Owner && Owner->HasAuthority())
+	{
+		ServerOpenInventoryStash_Implementation();
+		return;
+	}
+	bInventoryStashRequested = true;
+	ServerOpenInventoryStash();
+}
+
+void UPDInventoryCommandComponent::ServerOpenInventoryStash_Implementation()
+{
+	// 클라이언트가 고른 대상을 받지 않는다. 서버가 이 월드에서 그 설정의 창고를 직접 찾는다.
+	if (UPDStashAccessComponent* Access = UPDStashAccessComponent::FindInventoryStash(GetWorld()))
+	{
+		ServerOpenStash(Access);
+	}
 }
 
 void UPDInventoryCommandComponent::CloseContainerAuthority()
@@ -237,6 +273,68 @@ void UPDInventoryCommandComponent::CloseContainerAuthority()
 		SetOpenedContainer(nullptr);
 	}
 	SetOpenedStashAccess(nullptr);
+	SetOpenedService(nullptr);
+}
+
+bool UPDInventoryCommandComponent::ServerOpenService(AActor* ServiceActor)
+{
+	const AActor* Owner = GetOwner();
+	APDCharacterBase* Body = GetBody();
+	if (!Owner || !Owner->HasAuthority() || !IsValid(ServiceActor) || !Body || !CanAccessService(*ServiceActor))
+	{
+		return false;
+	}
+	if (OpenedService != ServiceActor)
+	{
+		CloseContainerAuthority();
+	}
+	// NPC 창을 여는 것도 화면을 여는 것이다. 진행 중인 시간 행동은 끝난다.
+	Body->CancelTimedActions();
+	SetOpenedService(ServiceActor);
+	StartAccessCheck();
+	return true;
+}
+
+UPDStashAccessComponent* UPDInventoryCommandComponent::FindServiceStash() const
+{
+	return IsValid(OpenedService) && CanAccessService(*OpenedService) ? UPDStashAccessComponent::FindInventoryStash(GetWorld()) : nullptr;
+}
+
+bool UPDInventoryCommandComponent::CanAccessService(const AActor& ServiceActor) const
+{
+	return !IsStationServiceLocked() && CanReach(&ServiceActor, ServiceActor.GetActorLocation(), OpenedService == &ServiceActor);
+}
+
+void UPDInventoryCommandComponent::SetOpenedService(AActor* ServiceActor)
+{
+	if (OpenedService == ServiceActor)
+	{
+		return;
+	}
+	OpenedService = ServiceActor;
+	OnOpenedServiceChanged.Broadcast();
+}
+
+void UPDInventoryCommandComponent::OnRep_OpenedService()
+{
+	OnOpenedServiceChanged.Broadcast();
+}
+
+bool UPDInventoryCommandComponent::IsReadyInStation(const FPDStationSnapshot& Snapshot, const APlayerState* PlayerState)
+{
+	const FPDStationParticipant* Participant = PlayerState
+		? Snapshot.Participants.FindByPredicate([PlayerState](const FPDStationParticipant& Entry) { return Entry.PlayerState == PlayerState; })
+		: nullptr;
+	return Participant && Participant->bReady;
+}
+
+bool UPDInventoryCommandComponent::IsStationServiceLocked() const
+{
+	// 정거장이 아니면(거점·레이드) 준비 잠금이 없다.
+	const UWorld* World = GetWorld();
+	const APDStationGameState* Station = World ? World->GetGameState<APDStationGameState>() : nullptr;
+	const AController* Controller = Cast<AController>(GetOwner());
+	return Station && Controller && IsReadyInStation(Station->GetStationSnapshot(), Controller->PlayerState);
 }
 
 void UPDInventoryCommandComponent::SetOpenedContainer(UPDLootContainerComponent* Container)
@@ -265,6 +363,11 @@ void UPDInventoryCommandComponent::SetOpenedStashAccess(UPDStashAccessComponent*
 
 void UPDInventoryCommandComponent::OnRep_OpenedContainer()
 {
+	// 이미 닫은 인벤토리의 창고 열기 결과가 늦게 와도 화면을 다시 열지 않는다. 곧 닫힘 결과가 뒤따른다.
+	if (OpenedStashAccess && !OpenedContainer && FPlatformTime::Seconds() < IgnoreLateStashOpenUntil)
+	{
+		return;
+	}
 	OnOpenedContainerChanged.Broadcast();
 }
 
@@ -272,7 +375,8 @@ void UPDInventoryCommandComponent::CheckOpenedContainer()
 {
 	const bool bContainerUsable = OpenedContainer && IsValid(OpenedContainer->GetOwner()) && CanAccessContainer(*OpenedContainer);
 	const bool bStashUsable = OpenedStashAccess && IsValid(OpenedStashAccess->GetOwner()) && CanAccessStash(*OpenedStashAccess);
-	if (!HasUsableBody() || (!bContainerUsable && !bStashUsable))
+	const bool bServiceUsable = IsValid(OpenedService) && CanAccessService(*OpenedService);
+	if (!HasUsableBody() || (!bContainerUsable && !bStashUsable && !bServiceUsable))
 	{
 		CloseContainerAuthority();
 	}
@@ -286,6 +390,17 @@ bool UPDInventoryCommandComponent::CanAccessContainer(const UPDLootContainerComp
 
 bool UPDInventoryCommandComponent::CanAccessStash(const UPDStashAccessComponent& Access) const
 {
+	// 정거장에서 출격 준비를 마쳤으면 창고를 쓸 수 없다. 열려 있었으면 다음 검사에서 닫힌다.
+	if (IsStationServiceLocked())
+	{
+		return false;
+	}
+	if (Access.IsOpenWithInventory())
+	{
+		// 거점·정거장의 창고는 인벤토리와 함께 맵 어디서나 연다. 살아 있고 손을 쓸 수 있으면 된다.
+		const APDCharacterBase* Body = GetBody();
+		return Body && Body->IsAlive() && IsValid(Access.GetOwner()) && HasUsableBody();
+	}
 	return CanReach(Access.GetOwner(), Access.GetAccessLocation(), OpenedStashAccess == &Access);
 }
 
@@ -365,7 +480,9 @@ void UPDInventoryCommandComponent::HandleCommand(int32 RequestId, const FPDInven
 	else if (UPDInventoryComponent::IsStashCommand(Command.Type))
 	{
 		// 창고는 창고지기로 열어 둔 동안만 주고받는다. 손을 쓴다.
-		if (OpenedStashAccess && HasUsableBody() && CanAccessStash(*OpenedStashAccess))
+		// NPC 창을 쓰는 동안에는 그 맵의 인벤토리 창고(정거장·거점)도 쓴다. 창고 세션은 열지 않는다(인벤토리 창이 뜨지 않게).
+		const UPDStashAccessComponent* StashAccess = OpenedStashAccess ? OpenedStashAccess.Get() : FindServiceStash();
+		if (StashAccess && HasUsableBody() && CanAccessStash(*StashAccess))
 		{
 			Result = Inventory->ServerExecuteStashCommand(Command);
 		}

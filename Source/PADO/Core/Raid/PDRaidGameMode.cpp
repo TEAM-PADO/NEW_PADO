@@ -10,6 +10,7 @@
 #include "Character/PDHealthComponent.h"
 #include "Character/PDPlayerController.h"
 #include "Character/PDPlayerState.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Engine/GameInstance.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
@@ -52,6 +53,7 @@ void APDRaidGameMode::Tick(const float DeltaSeconds)
 	{
 		EvaluateRaidParticipants();
 	}
+	RefreshRaidSpectatingTargets();
 }
 
 void APDRaidGameMode::PreLogin(const FString& Options, const FString& Address, const FUniqueNetIdRepl& UniqueId, FString& ErrorMessage)
@@ -574,6 +576,76 @@ void APDRaidGameMode::EnterSpectating(APlayerState* PlayerState, const bool bHid
 		SpectatingBodies.Add(PlayerState, Pawn);
 	}
 	Controller->StartSpectatingOnly();
+	/** StartSpectatingOnly는 서버 상태만 바꾸므로 소유 클라이언트에도 엔진 상태 전환을 명시합니다. */
+	Controller->ClientGotoState(NAME_Spectating);
+	RefreshRaidSpectatingTargets();
+}
+
+bool APDRaidGameMode::CanSpectate_Implementation(APlayerController* Viewer, APlayerState* ViewTarget)
+{
+	const APDRaidGameState* State = GetGameState<APDRaidGameState>();
+	if (!HasAuthority() || !State || State->IsRaidClosing() || bHostClosing || bReturnRequested
+		|| !IsValid(Viewer) || Viewer->IsPendingKillPending() || Viewer->GetWorld() != GetWorld() || !IsValid(ViewTarget)
+		|| Viewer->PlayerState == ViewTarget)
+	{
+		return false;
+	}
+	const FPDRaidParticipant* Observer = State->FindRaidParticipant(Viewer->PlayerState);
+	const FPDRaidParticipant* Target = State->FindRaidParticipant(ViewTarget);
+	if (!Observer || Observer->bLeaving
+		|| (Observer->State != EPDRaidParticipantState::Extracted && Observer->State != EPDRaidParticipantState::Failed)
+		|| !Target || Target->bLeaving
+		|| (Target->State != EPDRaidParticipantState::Active && Target->State != EPDRaidParticipantState::Extracting))
+	{
+		return false;
+	}
+	const APawn* Pawn = ViewTarget->GetPawn();
+	const APlayerController* TargetController = ViewTarget->GetPlayerController();
+	const UPDHealthComponent* Health = GetParticipantHealth(ViewTarget);
+	/** 전원 기절 판정과 별개로 실제 조작 가능한 동료를 우선 관전합니다. */
+	return IsValid(Pawn) && !Pawn->IsActorBeingDestroyed() && !Pawn->IsHidden()
+		&& Pawn->GetWorld() == GetWorld() && IsValid(TargetController) && TargetController->GetPawn() == Pawn
+		&& !TargetController->IsPendingKillPending() && Health && Health->IsAlive();
+}
+
+void APDRaidGameMode::RefreshRaidSpectatingTargets()
+{
+	const APDRaidGameState* State = GetGameState<APDRaidGameState>();
+	if (!HasAuthority() || !State || bHostClosing || bReturnRequested || State->IsRaidClosing())
+	{
+		return;
+	}
+	for (const FPDRaidParticipant& Participant : State->GetRaidParticipants())
+	{
+		APlayerController* Viewer = IsValid(Participant.PlayerState) ? Participant.PlayerState->GetPlayerController() : nullptr;
+		if (!IsValid(Viewer) || Viewer->IsPendingKillPending() || Participant.bLeaving || !Viewer->IsInState(NAME_Spectating)
+			|| (Participant.State != EPDRaidParticipantState::Extracted && Participant.State != EPDRaidParticipantState::Failed))
+		{
+			continue;
+		}
+		APawn* Current = Viewer->PlayerCameraManager ? Viewer->PlayerCameraManager->GetViewTargetPawn() : nullptr;
+		if (Current && CanSpectate_Implementation(Viewer, Current->GetPlayerState()))
+		{
+			continue;
+		}
+		APawn* Next = nullptr;
+		for (const FPDRaidParticipant& Candidate : State->GetRaidParticipants())
+		{
+			if (CanSpectate_Implementation(Viewer, Candidate.PlayerState))
+			{
+				Next = Candidate.PlayerState->GetPawn();
+				break;
+			}
+		}
+		AActor* Target = Next ? static_cast<AActor*>(Next) : Viewer;
+		if (Viewer->GetViewTarget() != Target)
+		{
+			/** 서버 SetViewTarget이 기존 ClientSetViewTarget과 TargetViewRotation 복제를 사용합니다. */
+			Viewer->SetViewTarget(Target);
+			UE_LOG(LogPDSession, Display, TEXT("PD.Raid.Spectating: Viewer=%s Target=%s"),
+				*GetNameSafe(Participant.PlayerState), *GetNameSafe(Next ? Next->GetPlayerState() : nullptr));
+		}
+	}
 }
 
 bool APDRaidGameMode::IsParticipantDead(const APlayerState* PlayerState)

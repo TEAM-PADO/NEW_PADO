@@ -30,9 +30,13 @@ public:
 	UPROPERTY(EditAnywhere, Category = "PADO|NPC")
 	FString NameKey;
 
-	/** 행동 안내다. 비우면 "대화"를 쓴다. */
+	/** 행동 안내다. 비우면 ActionKey의 ST_NPC 문구, 그것도 비면 "대화"를 쓴다. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PADO|NPC")
 	FText ActionText;
+
+	/** ActionText가 비었을 때 ST_NPC에서 찾을 행동 키다. */
+	UPROPERTY(EditAnywhere, Category = "PADO|NPC")
+	FString ActionKey;
 
 	/** 이름표 높이(액터 루트 기준, cm)다. */
 	UPROPERTY(EditAnywhere, Category = "PADO|NPC")
@@ -57,6 +61,10 @@ public:
 	}
 
 	bool IsPromptVisible() const;
+	/** 이름표에 쓰는 이름이다. DisplayName, NameKey 순으로 고른다. */
+	FText ResolveName() const;
+	/** 행동 카드에 쓰는 안내다. ActionText, ActionKey, "대화" 순으로 고른다. */
+	FText ResolveAction() const;
 
 protected:
 	virtual void BeginPlay() override;
@@ -66,8 +74,6 @@ private:
 	UWidgetComponent* CreateCard(const TCHAR* Name, const FVector2D& Pivot, float Height);
 	bool IsInteractionTarget(const APlayerController* Player) const;
 	bool IsAnchorVisible(const APlayerController* Player, const FVector& Anchor) const;
-	FText ResolveName() const;
-	FText ResolveAction() const;
 	void HideCards();
 
 	UPROPERTY(Transient)

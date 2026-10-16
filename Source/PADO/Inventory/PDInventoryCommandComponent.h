@@ -13,6 +13,7 @@ class APlayerState;
 class UPDInventoryComponent;
 class UPDLootContainerComponent;
 class UPDStashAccessComponent;
+struct FPDStationSnapshot;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(
 	FPDInventoryCommandCompletedSignature,
@@ -131,8 +132,36 @@ public:
 	UFUNCTION(BlueprintPure, Category = "PD|Inventory|Stash")
 	bool IsStashOpen() const { return OpenedStashAccess != nullptr; }
 
-	/** 이 플레이어의 몸이 이 창고지기로 창고를 쓸 수 있는가. 컨테이너와 같은 조건이다. */
+	/** 이 플레이어의 몸이 이 창고지기로 창고를 쓸 수 있는가. 컨테이너와 같은 조건이다. 인벤토리와 함께 여는 창고는 거리를 보지 않는다. */
 	bool CanAccessStash(const UPDStashAccessComponent& Access) const;
+
+	/**
+	 * 인벤토리를 열 때 이 월드의 "인벤토리와 함께 열기" 창고를 연다(거점·정거장). 클라이언트는 서버에 요청하고,
+	 * 서버는 그 창고가 실제로 이 설정인지 다시 확인한다. 그런 창고가 없으면 아무것도 하지 않는다.
+	 */
+	void RequestOpenInventoryStash();
+
+	// ── NPC 서비스 이용 세션 ─────────────────────────────────────
+
+	/**
+	 * 서버에서 이 플레이어가 서비스 NPC(대장장이 등)를 이용하기 시작한다. 상자·창고를 열어 두었으면 닫는다.
+	 * 손이 닿지 않거나 정거장에서 출격 준비를 마쳤으면 false다. 닫히는 경우는 창고와 같다.
+	 */
+	bool ServerOpenService(AActor* ServiceActor);
+
+	/** 이용 중인 서비스 NPC다. 서버와 이 플레이어의 머신이 안다. */
+	UFUNCTION(BlueprintPure, Category = "PD|Inventory|Service")
+	AActor* GetOpenedService() const { return OpenedService; }
+
+	/** 서비스 NPC 이용이 시작되거나 끝나면 알린다. 이 플레이어의 화면이 NPC 창을 열고 닫는다. */
+	FSimpleMulticastDelegate OnOpenedServiceChanged;
+
+	/**
+	 * 정거장에서 출격 준비를 마친 상태다. 이때는 창고와 NPC 서비스를 쓸 수 없고 준비를 취소해야 한다.
+	 * 정거장 상태는 모두에게 복제되므로 서버와 이 플레이어의 머신이 같은 답을 낸다.
+	 */
+	bool IsStationServiceLocked() const;
+	static bool IsReadyInStation(const FPDStationSnapshot& Snapshot, const APlayerState* PlayerState);
 
 protected:
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
@@ -161,6 +190,22 @@ private:
 	UFUNCTION(Server, Reliable)
 	void ServerCloseContainer();
 
+	UFUNCTION(Server, Reliable)
+	void ServerOpenInventoryStash();
+
+	UFUNCTION()
+	void OnRep_OpenedService();
+	void SetOpenedService(AActor* ServiceActor);
+	bool CanAccessService(const AActor& ServiceActor) const;
+	/** NPC 창을 쓰는 동안 명령을 받는 인벤토리 창고다(정거장·거점). NPC 창이 없거나 그런 창고가 없으면 null이다. */
+	UPDStashAccessComponent* FindServiceStash() const;
+
+	/** 인벤토리와 함께 열 창고를 요청했다. 결과가 복제되기 전에 닫아도 닫기 요청을 보내 서버에 열린 채로 남지 않게 한다. */
+	bool bInventoryStashRequested = false;
+
+	/** 열기 결과보다 닫기를 먼저 보냈으면 이 시각까지 늦게 온 "창고 열림"으로 화면을 다시 열지 않는다. */
+	double IgnoreLateStashOpenUntil = 0.0;
+
 	UFUNCTION()
 	void OnRep_OpenedContainer();
 
@@ -186,6 +231,9 @@ private:
 
 	UPROPERTY(ReplicatedUsing = OnRep_OpenedContainer)
 	TObjectPtr<UPDStashAccessComponent> OpenedStashAccess;
+
+	UPROPERTY(ReplicatedUsing = OnRep_OpenedService)
+	TObjectPtr<AActor> OpenedService;
 
 	FTimerHandle ContainerCheckTimerHandle;
 

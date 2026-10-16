@@ -4,51 +4,17 @@
 
 #include "Character/PDCharacterBase.h"
 #include "CommonActivatableWidget.h"
-#include "Components/CapsuleComponent.h"
-#include "Components/SkeletalMeshComponent.h"
-#include "Engine/CollisionProfile.h"
 #include "Engine/LocalPlayer.h"
-#include "Engine/SkeletalMesh.h"
 #include "GameFramework/PlayerController.h"
 #include "NPC/PDNPCPromptComponent.h"
 #include "UI/FrontEnd/PDMultiplayerWidget.h"
 #include "UI/PDUILog.h"
 #include "UI/PDUISettings.h"
 #include "UI/PDUISubsystem.h"
-#include "UObject/ConstructorHelpers.h"
-
-namespace PDMultiplayerNPC
-{
-	const TCHAR* const MeshPath = TEXT("/Game/PADO/GASP/Characters/UEFN_Mannequin/Meshes/SKM_UEFN_Mannequin");
-	constexpr float CapsuleRadius = 34.f;
-	constexpr float CapsuleHalfHeight = 88.f;
-}
 
 APDMultiplayerNPC::APDMultiplayerNPC()
 {
-	PrimaryActorTick.bCanEverTick = false;
-
-	Body = CreateDefaultSubobject<UCapsuleComponent>(TEXT("Body"));
-	Body->InitCapsuleSize(PDMultiplayerNPC::CapsuleRadius, PDMultiplayerNPC::CapsuleHalfHeight);
-	// 플레이어가 통과하지 않고, 상호작용 Sweep(Visibility)에도 걸리게 막는다.
-	Body->SetCollisionProfileName(UCollisionProfile::BlockAllDynamic_ProfileName);
-	RootComponent = Body;
-
-	Mesh = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("Mesh"));
-	Mesh->SetupAttachment(Body);
-	Mesh->SetRelativeLocationAndRotation(FVector(0.f, 0.f, -PDMultiplayerNPC::CapsuleHalfHeight), FRotator(0.f, -90.f, 0.f));
-	Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	static ConstructorHelpers::FObjectFinder<USkeletalMesh> MeshAsset(PDMultiplayerNPC::MeshPath);
-	if (MeshAsset.Succeeded())
-	{
-		Mesh->SetSkeletalMesh(MeshAsset.Object);
-	}
-
-	// 루트(몸통 가운데) 기준 높이다. 이름표는 머리 위, 행동 카드는 몸 옆 가슴 높이에 둔다.
-	Prompt = CreateDefaultSubobject<UPDNPCPromptComponent>(TEXT("Prompt"));
 	Prompt->NameKey = TEXT("NPC.Departure.Name");
-	Prompt->NameHeight = PDMultiplayerNPC::CapsuleHalfHeight + 22.f;
-	Prompt->ActionHeight = 25.f;
 }
 
 bool APDMultiplayerNPC::CanInteract_Implementation(const FPDInteractionContextStruct& Context) const

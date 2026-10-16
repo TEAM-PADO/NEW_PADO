@@ -40,6 +40,8 @@ public:
 	/** Controller의 Super::Destroyed 전에 호출하여 Pawn의 자동 바닥 드롭을 막습니다. */
 	void NotifyControllerDisconnecting(APlayerController* Controller);
 	virtual void Logout(AController* Exiting) override;
+	/** 엔진의 다음·이전 관전 요청도 현재 레이드에서 활동 중인 동료만 선택하게 합니다. */
+	virtual bool CanSpectate_Implementation(APlayerController* Viewer, APlayerState* ViewTarget) override;
 
 	/** 결과 확정 및 저장 연동 후 호출할 서버 전용 파티 귀환 진입점입니다. */
 	bool TryReturnPartyToStation(FString& OutError);
@@ -73,6 +75,7 @@ private:
 	friend class FPDRaidWipeRulesTest;
 	friend class FPDRaidDepartureTest;
 	friend class FPDRaidPersistenceGateTest;
+	friend class FPDRaidSpectatingTest;
 	/** 모든 로딩 참가자의 출격 기록 저장 성공을 확인한 뒤에만 매치를 시작합니다. */
 	bool EnsureRaidStartSaved();
 	/** 결과 판정·손실을 정상 요청과 실제 연결 종료가 공유합니다. */
@@ -116,6 +119,8 @@ private:
 	bool ApplyFailedParticipantResult(APlayerState* PlayerState, FString& OutError);
 	/** 플레이어 몸을 레이드 결과에 맞춰 남기거나 숨기고 관전 상태로 전환합니다. */
 	void EnterSpectating(APlayerState* PlayerState, bool bHidePawn);
+	/** 기존 대상을 유지하고 사망·탈출·이탈로 무효가 된 경우에만 다음 동료를 선택합니다. */
+	void RefreshRaidSpectatingTargets();
 	/** 현재 몸의 서버 생명 상태에서 사망 여부를 확인합니다. */
 	static bool IsParticipantDead(const APlayerState* PlayerState);
 	/** 기존 Pawn의 생명 컴포넌트만 조회하며 플레이어 전투 상태를 직접 변경하지 않습니다. */

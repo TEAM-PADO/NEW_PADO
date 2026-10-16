@@ -209,7 +209,7 @@ bool UPDTradeViewModel::GetTotalPrice(int64& Total) const
 
 bool UPDTradeViewModel::CanConfirm() const
 {
-	if (bBusy || !bSnapshotKnown || bNeedsRefresh || (!OnNativeRequest.IsBound() && !OnRequest.IsBound())) return false;
+	if (bBusy || !bSnapshotKnown || bNeedsRefresh || Snapshot.bPreviewOnly || (!OnNativeRequest.IsBound() && !OnRequest.IsBound())) return false;
 	int64 Total;
 	if (!GetTotalPrice(Total)) return false;
 	if (Mode == EPDTradeMode::Buy) return BuyQuantity >= 1 && BuyQuantity <= GetMaxBuyQuantity();

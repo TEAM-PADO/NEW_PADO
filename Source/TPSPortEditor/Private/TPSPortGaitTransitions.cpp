@@ -1,6 +1,7 @@
 #include "TPSPortAnimationLibrary.h"
 
 #include "TPSAnimInstance.h"
+#include "Animation/AnimSequence.h"
 #include "BoolColumn.h"
 #include "Chooser.h"
 #include "ObjectChooser_Asset.h"
@@ -143,6 +144,110 @@ bool UTPSPortAnimationLibrary::SplitGaitTransitionDatabase(UPoseSearchDatabase* 
     Report->SetNumberField(TEXT("transition_entries"), Transitions->GetNumAnimationAssets());
     Report->SetNumberField(TEXT("transition_row"), NewRow);
     Report->SetStringField(TEXT("gate"), Gate.ToString());
+    FJsonSerializer::Serialize(Report, TJsonWriterFactory<>::Create(&OutReport));
+    return true;
+}
+
+bool UTPSPortAnimationLibrary::RestoreGaitTransitionDatabase(UPoseSearchDatabase* Loops,
+    UPoseSearchDatabase* Transitions, UChooserTable* Chooser,
+    const TArray<UAnimSequence*>& OriginalOrder, bool bDryRun, FString& OutReport)
+{
+    OutReport.Reset();
+    const auto Fail = [&OutReport](const TCHAR* Message) { OutReport = Message; return false; };
+    if (!IsInGameThread() || !Loops || !Transitions || Loops == Transitions || !Chooser || OriginalOrder.IsEmpty())
+        return Fail(TEXT("Expected separate databases, a Chooser and reviewed source ordering."));
+    if ((!Loops->GetName().EndsWith(TEXT("_Stand_Run_Loops")) && !Loops->GetName().EndsWith(TEXT("_Stand_Sprint_Loops")))
+        || Transitions->GetName() != Loops->GetName().Replace(TEXT("_Loops"), TEXT("_Transitions"))
+        || Loops->Schema != Transitions->Schema || Loops->NormalizationSet != Transitions->NormalizationSet)
+        return Fail(TEXT("Database identity or schema/normalization mismatch."));
+    auto* Normalization = const_cast<UPoseSearchNormalizationSet*>(Loops->NormalizationSet.Get());
+    if (!Normalization || !Normalization->Databases.Contains(Loops) || !Normalization->Databases.Contains(Transitions))
+        return Fail(TEXT("Expected both databases in the shared normalization set."));
+
+    TMap<const UObject*, FPoseSearchDatabaseAnimationAsset> Entries;
+    TArray<FPoseSearchDatabaseAnimationAsset> ExistingLoops;
+    for (UPoseSearchDatabase* Database : {Loops, Transitions})
+        for (int32 Index = 0; Index < Database->GetNumAnimationAssets(); ++Index)
+        {
+            const auto* Entry = Database->GetDatabaseAnimationAsset(Index);
+            const UObject* Asset = Entry ? Entry->GetAnimationAsset() : nullptr;
+            if (!Asset || Entries.Contains(Asset)) return Fail(TEXT("Missing or duplicate animation rows."));
+            if (Database == Transitions && !Asset->GetName().StartsWith(TEXT("M_Neutral_Transition_")))
+                return Fail(TEXT("Unexpected animation in the transition database."));
+            Entries.Add(Asset, *Entry);
+            if (Database == Loops) ExistingLoops.Add(*Entry);
+        }
+    TSet<const UObject*> SourceAssets;
+    TArray<FPoseSearchDatabaseAnimationAsset> Restored;
+    for (const UAnimSequence* Asset : OriginalOrder)
+    {
+        const auto* Entry = Entries.Find(Asset);
+        if (!Asset || !Entry || SourceAssets.Contains(Asset)) return Fail(TEXT("Source ordering is incomplete or duplicated."));
+        SourceAssets.Add(Asset);
+        Restored.Add(*Entry);
+    }
+    for (int32 Index = 0; Index < Transitions->GetNumAnimationAssets(); ++Index)
+        if (!SourceAssets.Contains(Transitions->GetAnimationAsset(Index))) return Fail(TEXT("A transition is missing from the source ordering."));
+    for (const auto& Entry : ExistingLoops)
+        if (!SourceAssets.Contains(Entry.GetAnimationAsset())) Restored.Add(Entry);
+    if (Restored.Num() != Entries.Num()) return Fail(TEXT("Restoration would lose a candidate row."));
+
+    int32 LoopRow = INDEX_NONE;
+    UChooserTable* Table = FindLoopTable(Chooser, Loops, LoopRow);
+    if (!Table || Table->ResultsStructs.Num() < 2) return Fail(TEXT("Loop Chooser row not found."));
+    const int32 Row = Table->ResultsStructs.Num() - 1;
+    const auto* Result = Table->ResultsStructs[Row].GetPtr<FAssetChooser>();
+    if (!Result || Result->Asset != Transitions || Table->IsRowDisabled(LoopRow)
+        || Table->IsRowDisabled(Row) || Table->DisabledRows.Num() != Row + 1)
+        return Fail(TEXT("Expected the appended enabled transition row."));
+    int32 GateIndex = INDEX_NONE;
+    const FName Gate = GET_FUNCTION_NAME_CHECKED(UTPSAnimInstance, TPSShouldSearchGaitTransitions);
+    for (int32 Index = 0; Index < Table->ColumnsStructs.Num(); ++Index)
+    {
+        const auto* Column = Table->ColumnsStructs[Index].GetPtr<FBoolColumn>();
+        if (!Column || Column->RowValuesWithAny.Num() != Row + 1) return Fail(TEXT("Unexpected Chooser column layout."));
+        const auto* Input = Column->InputValue.GetPtr<FBoolContextProperty>();
+        if (Input && Input->Binding.PropertyBindingChain == TArray<FName>{Gate})
+        {
+            if (GateIndex != INDEX_NONE || Column->RowValuesWithAny[Row] != EBoolColumnCellValue::MatchTrue)
+                return Fail(TEXT("Unexpected transition gate."));
+            for (int32 Other = 0; Other < Row; ++Other)
+                if (Column->RowValuesWithAny[Other] != EBoolColumnCellValue::MatchAny)
+                    return Fail(TEXT("Transition gate filters another row."));
+            GateIndex = Index;
+        }
+        else if (Column->RowValuesWithAny[Row] != Column->RowValuesWithAny[LoopRow])
+            return Fail(TEXT("Transition row no longer mirrors the loop conditions."));
+    }
+    if (GateIndex == INDEX_NONE) return Fail(TEXT("Transition-only gate not found."));
+    const int32 Before = Loops->GetNumAnimationAssets();
+    const int32 Moved = Transitions->GetNumAnimationAssets();
+    if (!bDryRun)
+    {
+        const FScopedTransaction Transaction(NSLOCTEXT("TPSPort", "RestoreGaitTransitions", "Restore source gait transition selection"));
+        Loops->Modify(); Normalization->Modify(); Chooser->Modify(); Table->Modify();
+        for (int32 Index = Loops->GetNumAnimationAssets() - 1; Index >= 0; --Index) Loops->RemoveAnimationAssetAt(Index);
+        for (const auto& Entry : Restored) Loops->AddAnimationAsset(Entry);
+        Table->ColumnsStructs.RemoveAt(GateIndex);
+        for (FInstancedStruct& Data : Table->ColumnsStructs) Data.GetMutable<FChooserColumnBase>().SetNumRows(Row);
+        Table->ResultsStructs.RemoveAt(Row);
+        Table->DisabledRows.RemoveAt(Row);
+        Normalization->Databases.Remove(Transitions);
+        Table->Compile(true); Table->PopulateCookedData(false); Chooser->Compile(true);
+        Normalization->PostEditChange(); Loops->PostEditChange();
+        for (UObject* Asset : TArray<UObject*>{Loops, Normalization, Chooser}) Asset->MarkPackageDirty();
+    }
+    auto Report = MakeShared<FJsonObject>();
+    Report->SetBoolField(TEXT("dry_run"), bDryRun);
+    Report->SetStringField(TEXT("loops"), Loops->GetPathName());
+    Report->SetStringField(TEXT("transitions"), Transitions->GetPathName());
+    Report->SetStringField(TEXT("chooser"), Chooser->GetPathName());
+    Report->SetStringField(TEXT("table"), Table->GetPathName());
+    Report->SetStringField(TEXT("normalization"), Normalization->GetPathName());
+    Report->SetNumberField(TEXT("before"), Before);
+    Report->SetNumberField(TEXT("restored_transition_rows"), Moved);
+    Report->SetNumberField(TEXT("after"), Restored.Num());
+    Report->SetNumberField(TEXT("preserved_extra_rows"), Restored.Num() - OriginalOrder.Num());
     FJsonSerializer::Serialize(Report, TJsonWriterFactory<>::Create(&OutReport));
     return true;
 }

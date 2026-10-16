@@ -20,6 +20,9 @@ public:
 
 	/** 비밀번호, 세션 정원, 신규 참가 허용 상태를 서버에서 검증합니다. */
 	virtual void PreLogin(const FString& Options, const FString& Address, const FUniqueNetIdRepl& UniqueId, FString& ErrorMessage) override;
+	/** 사전 승인이 겹쳐도 실제 Controller 생성 직전에 정원과 합류 마감을 다시 검사합니다. */
+	virtual APlayerController* Login(UPlayer* NewPlayer, ENetRole InRemoteRole, const FString& Portal,
+		const FString& Options, const FUniqueNetIdRepl& UniqueId, FString& ErrorMessage) override;
 	virtual void PostLogin(APlayerController* NewPlayer) override;
 	virtual void Logout(AController* Exiting) override;
 	virtual void InitGameState() override;
@@ -60,6 +63,11 @@ public:
 	bool IsNewPlayerAdmissionOpen() const { return bNewPlayerAdmissionOpen; }
 
 private:
+	friend class FPDSessionCapacityTest;
+	/** PreLogin과 Login이 현재 정거장 단계·활성 세션·실제 접속 인원 검사를 공유합니다. */
+	bool ValidatePlayerAdmission(FString& OutError) const;
+	/** 실제 접속 중인 Controller와 방 정원을 비교하며 로비 잔여 좌석은 읽지 않습니다. */
+	bool ValidatePlayerCapacity(int32 Maximum, FString& OutError) const;
 	friend class FPDStationExitVoteRulesTest;
 	friend class FPDStationExitVoteBoundaryTest;
 	/** 클라이언트가 호스트 여부를 지정하지 못하도록 서버에서만 식별합니다. */
