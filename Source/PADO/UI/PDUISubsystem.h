@@ -133,6 +133,17 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<class UPDSaveStatusWidget> SaveStatusWidget;
 
+	/** 서버가 이 플레이어의 NPC 이용을 시작·종료하면 NPC 창(WBP_NPCTrade)을 열고 닫는다. 명령 컴포넌트는 컨트롤러에 있다. */
+	void BindServiceCommands(APlayerController* PlayerController);
+	void UnbindServiceCommands();
+	void HandleOpenedServiceChanged();
+	/** 플레이어가 Esc·닫기로 창을 닫았으면 서버의 NPC 이용도 끝낸다. */
+	void HandleServiceScreenDeactivated(TWeakObjectPtr<class UPDNPCTradeWidget> Screen);
+	TWeakObjectPtr<class UPDInventoryCommandComponent> ServiceCommands;
+	FDelegateHandle ServiceChangedHandle;
+	TWeakObjectPtr<class UPDNPCTradeWidget> ServiceScreen;
+	TWeakObjectPtr<const AActor> ServiceScreenNPC;
+
 	UPROPERTY(Transient)
 	TObjectPtr<UInputMappingContext> UIInputMapping;
 

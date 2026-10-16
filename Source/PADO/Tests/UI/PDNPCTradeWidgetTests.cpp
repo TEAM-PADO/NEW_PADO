@@ -3,12 +3,15 @@
 #include "UI/NPC/Widget/PDNPCTradeWidget.h"
 #include "UI/NPC/Widget/PDTradeItemButton.h"
 #include "UI/NPC/PDTradeViewModel.h"
+#include "UI/Common/PDButtonBase.h"
 #include "UI/Common/PDUITheme.h"
+#include "UI/PDUISettings.h"
 #include "Blueprint/WidgetTree.h"
 #include "CommonInputSettings.h"
 #include "ICommonInputModule.h"
 #include "Components/UniformGridPanel.h"
 #include "Components/HorizontalBox.h"
+#include "Components/VerticalBox.h"
 #include "Components/Border.h"
 #include "Components/ScrollBox.h"
 #include "Components/WidgetSwitcher.h"
@@ -81,7 +84,7 @@ bool FPDNPCTradeCompositionTest::RunTest(const FString&)
 	Screen->WidgetTree->GetAllWidgets(Widgets);
 	int32 TileCount = 0;
 	for (auto* Child : Widgets) if (Cast<UPDTradeItemButton>(Child)) ++TileCount;
-	TestEqual(TEXT("18 offers, 18 owned stacks and 9 sale slots composed"), TileCount, 45);
+	TestEqual(TEXT("18 offers and 18 owned stacks composed (sale slots use inventory tiles)"), TileCount, 36);
 	const auto Capture = [this, &SlateWidget](const TCHAR* Name, FVector2D DrawSize = FVector2D(1600, 900))
 	{
 		if (!FApp::CanEverRender()) return;
@@ -101,8 +104,23 @@ bool FPDNPCTradeCompositionTest::RunTest(const FString&)
 	};
 	Capture(TEXT("Buy.png"));
 	VM->SetMode(EPDTradeMode::Sell);
+	// Sale slots start at three rows and grow by a row once the last row fills (there is always a free slot).
+	Screen->ShowTradeTab();
+	const int32 Columns = Screen->GetSaleColumns();
+	const int32 StartSlots = Screen->GetSaleSlotCount();
+	TestEqual(TEXT("Sale slots start at three rows"), StartSlots, 3 * Columns);
+	const int32 FillCount = FMath::Min(StartSlots, State.SellableStacks.Num());
+	for (int32 Index = 0; Index < FillCount; ++Index) Screen->RegisterSale(State.SellableStacks[Index].EntryId, 1);
+	Screen->ShowTradeTab();
+	if (FillCount == StartSlots)
+	{
+		TestEqual(TEXT("A full last row adds one more row"), Screen->GetSaleSlotCount(), StartSlots + Columns);
+		Capture(TEXT("Sale-Grow.png"));
+	}
+	VM->ResetDraft();
 	for (int32 Index = 0; Index < 3; ++Index) Screen->RegisterSale(State.SellableStacks[Index].EntryId, Index + 1);
 	Screen->ShowTradeTab();
+	TestEqual(TEXT("Sale slots shrink back to three rows"), Screen->GetSaleSlotCount(), StartSlots);
 	TestEqual(TEXT("UI registers three distinct owned stacks"), VM->SellLines.Num(), 3);
 	Widgets.Reset();
 	Screen->WidgetTree->GetAllWidgets(Widgets);
@@ -130,22 +148,16 @@ bool FPDNPCTradeCompositionTest::RunTest(const FString&)
 		const auto& Whole = Columns->GetCachedGeometry();
 		TestTrue(TEXT("Trade column centered in the window"), FMath::IsNearlyEqual(
 			Middle.LocalToAbsolute(Middle.GetLocalSize() * .5f).X, Whole.LocalToAbsolute(Whole.GetLocalSize() * .5f).X, 1.f));
+		// The sale-removal button is gone (drag or double-click a sale tile back instead). Sale slots scroll inside their host.
+		TestNull(TEXT("Sale removal row removed"), Screen->WidgetTree->FindWidget(TEXT("SaleRemoveRow")));
 		const auto* Quantity = Screen->WidgetTree->FindWidget(TEXT("TradeQuantityRow"));
-		const auto* Remove = Screen->WidgetTree->FindWidget(TEXT("SaleRemoveRow"));
-		if (TestNotNull(TEXT("Removal row exists"), Remove) && TestNotNull(TEXT("Quantity row exists"), Quantity))
+		const auto* SaleHost = Screen->WidgetTree->FindWidget(TEXT("SaleSlotsHost"));
+		if (TestNotNull(TEXT("Sale slot host exists"), SaleHost) && TestNotNull(TEXT("Quantity row exists"), Quantity))
 		{
-			const auto& RemoveGeometry = Remove->GetCachedGeometry();
-			TestTrue(TEXT("Removal remains above quantity without scrolling"),
-				RemoveGeometry.LocalToAbsolute(RemoveGeometry.GetLocalSize()).Y <= Quantity->GetCachedGeometry().GetAbsolutePosition().Y + 1.f);
+			const auto& HostGeometry = SaleHost->GetCachedGeometry();
+			TestTrue(TEXT("Sale slots stay above quantity"),
+				HostGeometry.LocalToAbsolute(HostGeometry.GetLocalSize()).Y <= Quantity->GetCachedGeometry().GetAbsolutePosition().Y + 1.f);
 		}
-		int32 Scrolls = 0;
-		for (const UObject* Outer = Remove ? Remove->GetParent() : nullptr; Outer; )
-		{
-			const auto* Parent = Cast<UWidget>(Outer);
-			if (Cast<UScrollBox>(Parent)) ++Scrolls;
-			Outer = Parent ? Parent->GetParent() : nullptr;
-		}
-		TestEqual(TEXT("Removal button is not inside a scrolling container"), Scrolls, 0);
 	};
 	CheckLayout();
 	Capture(TEXT("Sell-720p.png"), FVector2D(1280, 720));
@@ -163,11 +175,52 @@ bool FPDNPCTradeCompositionTest::RunTest(const FString&)
 	{
 		if (const auto* Switcher = Cast<UWidgetSwitcher>(Child))
 		{
-			if (Switcher->GetChildrenCount() == 2 && Cast<UHorizontalBox>(Switcher->GetChildAt(0)))
+			if (Switcher->GetChildrenCount() >= 2 && Cast<UHorizontalBox>(Switcher->GetChildAt(0)))
 				bQuestShown = Switcher->GetActiveWidgetIndex() == 1;
 		}
 	}
 	TestTrue(TEXT("Quest tab switches to integration host"), bQuestShown);
+
+	// Station service NPCs show only their role's tabs in order; unconnected tabs share the pending page.
+	Screen->SetServiceTitle(FText::FromString(TEXT("Blacksmith")));
+	Screen->SetTabLines(EPDServiceTab::Trade, {FText::FromString(TEXT("Trade description line."))});
+	Screen->SetTabLines(EPDServiceTab::Craft, {FText::FromString(TEXT("Craft description line."))});
+	Screen->SetServiceTabs({EPDServiceTab::Trade, EPDServiceTab::Craft, EPDServiceTab::Quest});
+	TestTrue(TEXT("First service tab opens"), Screen->GetActiveTab() == EPDServiceTab::Trade);
+	const auto* TabRow = Cast<UHorizontalBox>(Screen->WidgetTree->FindWidget(TEXT("ServiceTabs")));
+	if (TestNotNull(TEXT("Tab row exists"), TabRow))
+	{
+		int32 TabCount = 0;
+		for (int32 Index = 0; Index < TabRow->GetChildrenCount(); ++Index)
+		{
+			if (Cast<UPDButtonBase>(TabRow->GetChildAt(Index))) ++TabCount;
+		}
+		TestEqual(TEXT("Only the role's tabs are shown"), TabCount, 3);
+		TestEqual(TEXT("Previous/next key hints sit at both ends"), TabRow->GetChildrenCount(), 5);
+	}
+	Capture(TEXT("Service-Trade.png"));
+	Screen->ShowServiceTab(EPDServiceTab::Upgrade);
+	TestTrue(TEXT("A tab the role lacks does not open"), Screen->GetActiveTab() == EPDServiceTab::Trade);
+	// Q/E move between the visible tabs and wrap at both ends.
+	Screen->MoveServiceTab(1);
+	TestTrue(TEXT("Next tab"), Screen->GetActiveTab() == EPDServiceTab::Craft);
+	Screen->MoveServiceTab(-1);
+	Screen->MoveServiceTab(-1);
+	TestTrue(TEXT("Previous from the first tab wraps to the last"), Screen->GetActiveTab() == EPDServiceTab::Quest);
+	Screen->MoveServiceTab(1);
+	TestTrue(TEXT("Next from the last tab wraps to the first"), Screen->GetActiveTab() == EPDServiceTab::Trade);
+	TestTrue(TEXT("Default tab keys are Q and E"), GetDefault<UPDUISettings>()->NPCPreviousTabKey == EKeys::Q &&
+		GetDefault<UPDUISettings>()->NPCNextTabKey == EKeys::E);
+	TestEqual(TEXT("Quest tab is labeled 의뢰"), UPDTradeViewModel::Text(TEXT("Tab.Quest")).ToString(), FString(TEXT("의뢰")));
+	Screen->ShowServiceTab(EPDServiceTab::Craft);
+	const auto* Pending = Cast<UVerticalBox>(Screen->WidgetTree->FindWidget(TEXT("PendingPage")));
+	if (TestNotNull(TEXT("Pending page exists"), Pending))
+	{
+		TestEqual(TEXT("Craft tab shows title, description and pending note"), Pending->GetChildrenCount(), 3);
+	}
+	Capture(TEXT("Service-Craft.png"));
+	Screen->SetServiceTabs({EPDServiceTab::Trade});
+	TestTrue(TEXT("A single tab hides the tab row"), TabRow && TabRow->GetVisibility() == ESlateVisibility::Collapsed);
 	VM->DeinitializeViewModel();
 	VM->RemoveFromRoot();
 	Screen->RemoveFromRoot();

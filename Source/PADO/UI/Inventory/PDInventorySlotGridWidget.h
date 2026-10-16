@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "UI/Inventory/PDInventoryItemWidget.h"
 #include "UI/Inventory/PDInventoryPartWidget.h"
 #include "PDInventorySlotGridWidget.generated.h"
 
@@ -16,6 +17,7 @@ class UPDInventoryCellWidget;
 class UPDInventoryComponent;
 class UPDLootContainerComponent;
 struct FPDItemContainer;
+struct FPDItemContainerEntry;
 struct FPDItemInstance;
 class UPDInventoryDragDropOperation;
 class UPDInventoryItemWidget;
@@ -42,8 +44,34 @@ class PADO_API UPDInventorySlotGridWidget : public UPDInventoryPartWidget
 public:
 	void SetScreen(UPDInventoryScreenWidget* InScreen);
 
-	/** 인벤토리 내용으로 칸과 타일을 다시 그린다. */
-	void Refresh(const UPDInventoryComponent& Inventory, float InCellSize, bool bBackpack = false);
+	/**
+	 * 인벤토리 내용으로 칸과 타일을 다시 그린다. ReservedQuantities(칸 번호 → 수량)가 있으면 그만큼 빼고 그린다
+	 * (NPC 창에서 판매 칸에 올린 수량). 다 빠지면 그 칸은 비어 보인다.
+	 */
+	void Refresh(const UPDInventoryComponent& Inventory, float InCellSize, bool bBackpack = false, const TMap<int32, int32>* ReservedQuantities = nullptr);
+
+	/** 가방과 메고 있는 배낭 칸을 한 격자에 이어 그린다. 배낭을 메면 칸 줄이 늘어난다(인벤토리 화면·NPC 창). */
+	void RefreshCarried(const UPDInventoryComponent& Inventory, float InCellSize, const TMap<int32, int32>* ReservedQuantities = nullptr);
+
+	/** 화면 없이 쓰는 격자(NPC 창)의 타일 끌기·더블클릭·누르기다. 다음 Refresh부터 타일에 붙는다. */
+	void SetExternalItemHandlers(const FPDItemTileDrag& InDrag, const FPDItemTileAction& InDoubleClick,
+		const FPDItemTileAction& InClick = FPDItemTileAction());
+
+	/**
+	 * 개인 창고의 한 구간(FirstSlot부터 Count칸, NPC 창의 창고 탭)을 그린다. 칸 번호는 실제 창고 칸이다.
+	 * ReservedQuantities(칸 번호 → 수량)만큼 빼고 그린다(판매 칸에 올린 수량).
+	 */
+	void RefreshStashPage(const UPDInventoryComponent& Inventory, float InCellSize, int32 FirstSlot, int32 Count,
+		const TMap<int32, int32>* ReservedQuantities = nullptr);
+
+	/** 화면 없이 쓰는 격자(NPC 판매 칸)에 칸 번호별 아이템을 그린다. 칸은 InSlotCount개다. */
+	void RefreshEntries(const TArray<FPDItemContainerEntry>& Entries, int32 InSlotCount, float InCellSize);
+
+	/** 화면이 없을 때 선택 표시할 칸이다. INDEX_NONE이면 없다. 타일을 다시 만들지 않는다. */
+	void SetExternalSelection(int32 InSlotIndex);
+
+	/** 화면 위치 아래의 칸 번호다. 격자 밖이면 INDEX_NONE이다. */
+	int32 GetSlotAtScreenPosition(const FVector2D& ScreenPosition) const { return GetSlotAt(GetCachedGeometry(), ScreenPosition); }
 
 	/**
 	 * 상자·시체 내용으로 다시 그린다. 이 격자는 그 뒤로 컨테이너 격자로 동작한다(놓으면 넣기).
@@ -51,8 +79,19 @@ public:
 	 */
 	void RefreshContainer(const UPDLootContainerComponent& LootContainer, const APlayerState* Viewer, float InCellSize);
 
-	/** 개인 창고 내용으로 다시 그린다. 이 격자는 그 뒤로 외부 격자로 동작한다(놓으면 넣기·창고 안 정리). */
-	void RefreshStash(const UPDInventoryComponent& Inventory, float InCellSize);
+	/**
+	 * 개인 창고 내용으로 다시 그린다. 이 격자는 그 뒤로 외부 격자로 동작한다(놓으면 넣기·창고 안 정리).
+	 * Filter가 있으면 이름이 맞는 아이템만 앞에서부터 모아 그린다(검색 보기). 타일은 실제 슬롯 번호를 갖고,
+	 * 검색 보기에서 놓으면 빈 칸에 자동으로 넣으며 창고 안 자리 옮기기는 하지 않는다. 맞은 개수를 돌려준다.
+	 */
+	int32 RefreshStash(const UPDInventoryComponent& Inventory, float InCellSize, const FString& Filter = FString());
+
+	/** 한 줄의 칸 수를 정한다. 0이면 설정(GridColumns)을 쓴다. 다음 Refresh부터 적용된다. */
+	void SetColumnOverride(int32 InColumns) { ColumnOverride = FMath::Max(InColumns, 0); }
+	int32 GetColumns() const { return Columns; }
+
+	/** 검색 보기 중이다. 화면은 이때 창고 안 자리 옮기기를 막는다. */
+	bool IsFilteredView() const { return bFilteredView; }
 
 	/** 타일의 선택 표시만 다시 그린다. 타일을 새로 만들지 않아 누르고 있는 타일의 끌기가 끊기지 않는다. */
 	void RefreshSelection();
@@ -85,9 +124,14 @@ protected:
 	TObjectPtr<UImage> Image_Preview;
 
 private:
+	/** 몸에 지닌 칸(가방·배낭) 중 FirstSlot부터 DisplayCount칸을 그린다. DisplayCount가 0이면 칸 수 제한이 없다. */
+	void RefreshCarriedRange(const UPDInventoryComponent& Inventory, float InCellSize, int32 FirstSlot, int32 DisplayCount,
+		const TMap<int32, int32>* ReservedQuantities);
+
 	/** 칸 수와 크기를 정하고 빈 칸을 맞춘 뒤 기존 타일을 지운다. 타일 클래스가 없으면 null이다. */
 	TSubclassOf<UPDInventoryItemWidget> PrepareRefresh(const FPDItemContainer& Container, float InCellSize, int32 DisplayCount = INDEX_NONE);
-	UPDInventoryItemWidget* AddItemTile(TSubclassOf<UPDInventoryItemWidget> ItemClass, const FPDItemInstance& Item, int32 SlotIndex);
+	/** DisplayIndex는 그릴 칸이다. INDEX_NONE이면 실제 슬롯 자리에 그린다. */
+	UPDInventoryItemWidget* AddItemTile(TSubclassOf<UPDInventoryItemWidget> ItemClass, const FPDItemInstance& Item, int32 SlotIndex, int32 DisplayIndex = INDEX_NONE);
 
 	/** 칸 수나 크기가 바뀌었을 때만 빈 칸을 다시 만든다. */
 	void EnsureCells(int32 InSlotCount);
@@ -114,6 +158,16 @@ private:
 	int32 SlotOffset = 0;
 	int32 SlotCount = 0;
 	int32 Columns = 1;
+	int32 ColumnOverride = 0;
+
+	/** 검색 보기에서 그린 칸 순서의 실제 슬롯 번호다. */
+	bool bFilteredView = false;
+	TArray<int32> DisplaySlots;
+
+	FPDItemTileDrag ExternalDrag;
+	FPDItemTileAction ExternalDoubleClick;
+	FPDItemTileAction ExternalClick;
+	int32 ExternalSelection = INDEX_NONE;
 
 	/** 상자·시체 내용을 그리는 격자다. 놓으면 그 컨테이너에 넣는다. */
 	bool bContainerGrid = false;

@@ -51,6 +51,84 @@ namespace PDInventory
 			: FPDItemContainer::TryTransferAll(From, FromSlot, To, Catalog);
 	}
 
+	/** 정렬할 때 앞에 둘 종류 순서다. 아이템 ID 태그의 갈래로 고르고, 목록에 없으면 맨 뒤다. */
+	int32 GetSortCategory(const FGameplayTag& ItemId)
+	{
+		static const TCHAR* const Order[] = {
+			TEXT("Item.Id.Weapon"), TEXT("Item.Id.Equipment"), TEXT("Item.Id.Ammo"), TEXT("Item.Id.Consumable"), TEXT("Item.Id.Material") };
+		for (int32 Rank = 0; Rank < UE_ARRAY_COUNT(Order); ++Rank)
+		{
+			const FGameplayTag Category = FGameplayTag::RequestGameplayTag(FName(Order[Rank]), false);
+			if (Category.IsValid() && ItemId.MatchesTag(Category))
+			{
+				return Rank;
+			}
+		}
+		return UE_ARRAY_COUNT(Order);
+	}
+
+	/**
+	 * 컨테이너를 정렬한다. 같은 아이템의 덜 찬 묶음을 앞 묶음에 최대 묶음 수량까지 합친 뒤, 종류 → 이름 →
+	 * 수량 많은 순으로 0번 칸부터 빈틈없이 다시 채운다. 아이템 ID는 바꾸지 않는다.
+	 */
+	EPDItemContainerResult SortContainer(FPDItemContainer& Container, const UPDItemCatalog& Catalog)
+	{
+		FPDItemContainer Working = Container;
+		const TArray<FPDItemContainerEntry> Snapshot = Working.GetEntries();
+		for (int32 TargetIndex = 0; TargetIndex < Snapshot.Num(); ++TargetIndex)
+		{
+			for (int32 SourceIndex = TargetIndex + 1; SourceIndex < Snapshot.Num(); ++SourceIndex)
+			{
+				const FPDItemInstance* Target = Working.FindBySlot(Snapshot[TargetIndex].SlotIndex);
+				const FPDItemInstance* Source = Working.FindBySlot(Snapshot[SourceIndex].SlotIndex);
+				if (Target && Source && Target->ItemId == Source->ItemId)
+				{
+					// 합칠 수 없는 아이템(묶음 불가·가득 참·장전 상태가 다름)은 그대로 둔다.
+					int32 MovedQuantity = 0;
+					Working.TryMerge(Snapshot[SourceIndex].SlotIndex, Snapshot[TargetIndex].SlotIndex, Catalog, MovedQuantity);
+				}
+			}
+		}
+
+		TArray<FPDItemContainerEntry> Sorted = Working.GetEntries();
+		Sorted.StableSort([&Catalog](const FPDItemContainerEntry& Left, const FPDItemContainerEntry& Right)
+		{
+			const int32 LeftCategory = GetSortCategory(Left.Item.ItemId);
+			const int32 RightCategory = GetSortCategory(Right.Item.ItemId);
+			if (LeftCategory != RightCategory)
+			{
+				return LeftCategory < RightCategory;
+			}
+			const UPDItemDefinition* LeftDefinition = Catalog.FindDefinition(Left.Item.ItemId);
+			const UPDItemDefinition* RightDefinition = Catalog.FindDefinition(Right.Item.ItemId);
+			const FString LeftName = LeftDefinition ? LeftDefinition->DisplayName.ToString() : Left.Item.ItemId.ToString();
+			const FString RightName = RightDefinition ? RightDefinition->DisplayName.ToString() : Right.Item.ItemId.ToString();
+			const int32 NameOrder = LeftName.Compare(RightName, ESearchCase::IgnoreCase);
+			if (NameOrder != 0)
+			{
+				return NameOrder < 0;
+			}
+			if (Left.Item.ItemId != Right.Item.ItemId)
+			{
+				return Left.Item.ItemId.ToString() < Right.Item.ItemId.ToString();
+			}
+			return Left.Item.Quantity > Right.Item.Quantity;
+		});
+		for (int32 Index = 0; Index < Sorted.Num(); ++Index)
+		{
+			Sorted[Index].SlotIndex = Index;
+		}
+
+		FString Error;
+		if (!Working.TryRestore(Sorted, Catalog, Error))
+		{
+			UE_LOG(LogPDInventory, Warning, TEXT("Stash sort rejected: %s"), *Error);
+			return EPDItemContainerResult::InvalidRequest;
+		}
+		Container = MoveTemp(Working);
+		return EPDItemContainerResult::Success;
+	}
+
 	/** 항목들의 ID를 모은다. 이미 본 ID가 나오면 false다. */
 	bool CollectUniqueIds(const TArray<FPDItemContainerEntry>& Entries, TSet<FGuid>& SeenIds, FString& OutError)
 	{
@@ -653,7 +731,13 @@ bool UPDInventoryComponent::IsStashCommand(EPDInventoryCommandType Type)
 		Type == EPDInventoryCommandType::MoveInStash ||
 		Type == EPDInventoryCommandType::SwapInStash ||
 		Type == EPDInventoryCommandType::MergeInStash ||
-		Type == EPDInventoryCommandType::SplitInStash;
+		Type == EPDInventoryCommandType::SplitInStash ||
+		Type == EPDInventoryCommandType::SortStash;
+}
+
+int32 UPDInventoryComponent::GetSortCategory(const FGameplayTag& ItemId)
+{
+	return PDInventory::GetSortCategory(ItemId);
 }
 
 FPDInventoryCommandResult UPDInventoryComponent::ServerExecuteStashCommand(const FPDInventoryCommand& Command)
@@ -674,6 +758,21 @@ FPDInventoryCommandResult UPDInventoryComponent::ServerExecuteStashCommand(const
 	}
 
 	const EPDInventoryCommandType Type = Command.Type;
+	if (Type == EPDInventoryCommandType::SortStash)
+	{
+		// 정렬은 원본 칸이 없다. 창고 사본을 정렬해 성공할 때만 반영한다.
+		FPDInventoryReplicatedState Plan = State;
+		Result.ContainerResult = PDInventory::SortContainer(Plan.Stash, *Catalog);
+		if (Result.ContainerResult != EPDItemContainerResult::Success)
+		{
+			Result.Status = EPDInventoryCommandStatus::Rejected;
+			return Result;
+		}
+		CommitState(MoveTemp(Plan));
+		Result.Status = EPDInventoryCommandStatus::Applied;
+		Result.Revision = State.Revision;
+		return Result;
+	}
 	const bool bFromEquipment = Type == EPDInventoryCommandType::PutEquipmentIntoStash;
 	const bool bFromInventory = Type == EPDInventoryCommandType::PutIntoStash;
 	const bool bWithinStash = Type == EPDInventoryCommandType::MoveInStash ||

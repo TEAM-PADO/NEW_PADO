@@ -11,6 +11,8 @@ class UPDPrimaryLayoutWidget;
 class UPDUITheme;
 class UCommonActivatableWidget;
 class UPDConfirmDialogWidget;
+class UPDNPCQuestWidget;
+class UPDNPCTradeWidget;
 class UUserWidget;
 
 /** Project-wide UI setup, shown under Project Settings > Game > PADO UI. */
@@ -85,6 +87,26 @@ public:
 	/** 거점 NPC가 여는 멀티플레이 창(방 만들기·참가)이다. 비우면 C++ 기본 화면(UPDMultiplayerWidget)을 쓴다. */
 	UPROPERTY(Config, EditAnywhere, Category = "Multiplayer")
 	TSoftClassPtr<UCommonActivatableWidget> MultiplayerClass;
+
+	/** 정거장 서비스 NPC(대장장이 등)의 창이다. 비우면 /Game/PADO/UI/NPC/WBP_NPCTrade를 쓴다. */
+	UPROPERTY(Config, EditAnywhere, Category = "NPC")
+	TSoftClassPtr<UPDNPCTradeWidget> NPCServiceScreenClass;
+
+	/** NPC 창의 의뢰 탭에 넣는 화면이다. 비우면 /Game/PADO/UI/NPC/WBP_NPCQuest를 쓴다. */
+	UPROPERTY(Config, EditAnywhere, Category = "NPC")
+	TSoftClassPtr<UPDNPCQuestWidget> NPCQuestWidgetClass;
+
+	/** NPC 창에서 이전 탭으로 옮기는 키다. 탭 줄 왼쪽에 안내가 보인다. */
+	UPROPERTY(Config, EditAnywhere, Category = "NPC")
+	FKey NPCPreviousTabKey = EKeys::Q;
+
+	/** NPC 창에서 다음 탭으로 옮기는 키다. 탭 줄 오른쪽에 안내가 보인다. */
+	UPROPERTY(Config, EditAnywhere, Category = "NPC")
+	FKey NPCNextTabKey = EKeys::E;
+
+	/** NPC 창을 닫는 키다(Esc도 닫는다). 인벤토리처럼 Tab으로 닫는다. */
+	UPROPERTY(Config, EditAnywhere, Category = "NPC")
+	FKey NPCCloseKey = EKeys::Tab;
 
 	/** 레이드 맵에서 전원이 로딩을 마칠 때까지 띄우는 화면이다. 비우면 C++ 기본 화면(UPDRaidLoadingWidget)을 쓴다. */
 	UPROPERTY(Config, EditAnywhere, Category = "Raid")

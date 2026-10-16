@@ -314,6 +314,9 @@ public:
 	/** 개인 창고 요청(TakeFromStash 등)인가. */
 	static bool IsStashCommand(EPDInventoryCommandType Type);
 
+	/** 창고 정렬의 종류 순서다(무기 0 → 장비 → 탄약 → 소모품 → 재료 → 기타). 아이템 ID 태그의 갈래로 정한다. */
+	static int32 GetSortCategory(const FGameplayTag& ItemId);
+
 	/**
 	 * 창고 요청을 처리한다. 명령 컴포넌트가 창고를 열어 둔 플레이어의 요청만 넘긴다. 인벤토리·장착칸·
 	 * 창고를 한 사본에서 끝까지 검사한 뒤 함께 반영하므로, 실패하면 모두 그대로다.
