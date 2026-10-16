@@ -1405,6 +1405,7 @@ void UPDInventoryComponent::CommitState(FPDInventoryReplicatedState&& NewState)
 		PutAwayStaleQuickslotItem();
 	}
 	RefreshEquipmentEffects();
+	RefreshEquipmentVisuals();
 	OnInventoryChanged.Broadcast();
 }
 

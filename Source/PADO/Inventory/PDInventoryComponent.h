@@ -126,6 +126,11 @@ public:
 	bool IsBackpackEmpty() const;
 	/** Reconcile equipped stats, effects and exact passive grants after ASC init/reset or state changes. */
 	void RefreshEquipmentEffects(bool bRestartPassives = false);
+	/**
+	 * 서버에서, 조종하는 몸의 착용 외형을 장착칸에 맞춘다. 상태를 반영할 때마다, 그리고 새 몸이 연결될 때
+	 * 부른다. 착용 목록은 몸의 Equipment Visual Component가 모두에게 복제한다.
+	 */
+	void RefreshEquipmentVisuals() const;
 	/** A passive's network-stable SourceObject is its definition; resolve its exact live instance here. */
 	UFUNCTION(BlueprintPure, Category = "PD|Inventory|Equipment")
 	bool GetEquipmentItemForAbility(const UGameplayAbility* Ability, FPDItemInstance& OutItem) const;

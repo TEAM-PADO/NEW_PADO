@@ -10,6 +10,7 @@
 class UAbilitySystemComponent;
 class UPDAbilitySystemComponent;
 class UPDCorpseLootComponent;
+class UPDEquipmentVisualComponent;
 class UPDHealthComponent;
 class UPDHeldItemComponent;
 class UPDInteractionComponent;
@@ -20,7 +21,7 @@ struct FOnAttributeChangeData;
  * PADO 캐릭터가 공유하는 몸이다.
  *
  * 플레이어와 유사한 캐릭터가 똑같이 반응해야 하는 것(Ability System 연결,
- * 이동 속도 Attribute, 넉백, 아이템 보유, 시체)을 여기에 둔다. 카메라·조준·입력처럼
+ * 이동 속도 Attribute, 넉백, 아이템 보유, 착용 장비 외형, 시체)을 여기에 둔다. 카메라·조준·입력처럼
  * 조종하는 사람에게만 의미가 있는 것은 파생 클래스가 가진다.
  *
  * ASC가 어디 있는지는 가정하지 않는다. 플레이어는 PlayerState가 소유하고,
@@ -74,6 +75,12 @@ public:
 	UPDCorpseLootComponent* GetCorpseLootComponent() const
 	{
 		return CorpseLootComponent;
+	}
+
+	UFUNCTION(BlueprintPure, Category = "PADO|Item")
+	UPDEquipmentVisualComponent* GetEquipmentVisualComponent() const
+	{
+		return EquipmentVisualComponent;
 	}
 
 	/** 살아 있는가. 빈사나 사망이면 false다. */
@@ -137,6 +144,10 @@ private:
 	/** 죽으면 소지품이 남는 시체 보관함이다. 살아 있는 동안에는 상호작용 대상이 아니다. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PADO|Loot", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UPDCorpseLootComponent> CorpseLootComponent;
+
+	/** 입은 모자·조끼·배낭을 모두에게 보인다. 시체가 되면 시체에 남은 장비만 보인다. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PADO|Item", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UPDEquipmentVisualComponent> EquipmentVisualComponent;
 
 	/** 연결된 ASC다. 이 몸이 소유하지 않을 수 있으므로 약참조로 둔다. */
 	TWeakObjectPtr<UPDAbilitySystemComponent> AbilitySystem;
