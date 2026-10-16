@@ -11,6 +11,7 @@
 #include "Engine/World.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/SpringArmComponent.h"
+#include "GameFramework/PlayerController.h"
 #include "Net/UnrealNetwork.h"
 #include "PADO/Character/PDPlayerState.h"
 #include "PADO/Character/PDRecoilComponent.h"
@@ -200,6 +201,84 @@ void ATPSCharacterBase::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
     }
     OutResult.Location = LastCameraLocation = Smoothed;
     ActionCameraOffset = Smoothed - Desired;
+    UpdateSpectatingCamera(DeltaTime, OutResult);
+}
+
+void ATPSCharacterBase::BecomeViewTarget(APlayerController* PC)
+{
+    /** 호스트에서 여러 원격 관전자가 같은 대상을 선택해도 로컬 카메라 상태를 덮어쓰지 않습니다. */
+    if (PC && PC->IsLocalController())
+    {
+        CameraViewer = PC;
+        bSpectatingCameraInitialized = false;
+    }
+    Super::BecomeViewTarget(PC);
+}
+
+void ATPSCharacterBase::EndViewTarget(APlayerController* PC)
+{
+    if (CameraViewer.Get() == PC)
+    {
+        CameraViewer.Reset();
+        bSpectatingCameraInitialized = false;
+    }
+    Super::EndViewTarget(PC);
+}
+
+void ATPSCharacterBase::UpdateSpectatingCamera(float DeltaSeconds, FMinimalViewInfo& OutResult)
+{
+    const APlayerController* Viewer = CameraViewer.Get();
+    if (!Viewer || !Viewer->IsLocalController() || !Viewer->IsInState(NAME_Spectating)
+        || IsLocallyControlled() || !CameraBoom || !FollowCamera || !FollowCamera->IsActive()
+        || FollowCamera->GetAttachParent() != CameraBoom || CameraBoom->GetAttachParent() != GetRootComponent())
+    {
+        bSpectatingCameraInitialized = false;
+        return;
+    }
+
+    const FRotator RawRotation = OutResult.Rotation;
+    /** 클라이언트는 엔진의 관전 회전 보간을 재사용하고 Controller의 원시 회전을 읽는 호스트만 추가 보간합니다. */
+    if (HasAuthority() && bSpectatingCameraInitialized)
+    {
+        SpectatingCameraRotation = FMath::RInterpTo(SpectatingCameraRotation, RawRotation,
+            DeltaSeconds, SpectatingCameraRotationInterpSpeed);
+    }
+    else
+    {
+        SpectatingCameraRotation = RawRotation;
+    }
+    bSpectatingCameraInitialized = true;
+
+    /** CMC는 캡슐 대신 메시를 보간하므로 표시 위치와 기준 위치의 차이만 카메라에 더합니다. */
+    FVector MeshOffset = FVector::ZeroVector;
+    if (GetMesh() && GetMesh()->GetAttachParent() == GetRootComponent() && !GetMesh()->IsSimulatingPhysics())
+    {
+        MeshOffset = GetMesh()->GetComponentLocation() - GetActorTransform().TransformPosition(GetBaseTranslationOffset());
+    }
+    const FVector RawOrigin = CameraBoom->GetComponentLocation() + CameraBoom->TargetOffset;
+    const FVector SmoothedOrigin = RawOrigin + MeshOffset;
+    /** 회전과 카메라의 궤도 위치를 함께 보정해 방향만 보간하고 위치는 튀는 현상을 방지합니다. */
+    const FVector SmoothedLocation = SmoothedOrigin
+        + SpectatingCameraRotation.RotateVector(RawRotation.UnrotateVector(OutResult.Location - RawOrigin));
+    if (CameraBoom->bDoCollisionTest && !SmoothedLocation.Equals(OutResult.Location))
+    {
+        FHitResult Hit;
+        FCollisionQueryParams Query(SCENE_QUERY_STAT(TPSSpectatingCamera), false, this);
+        if (GetWorld()->SweepSingleByChannel(Hit, SmoothedOrigin, SmoothedLocation, FQuat::Identity,
+            CameraBoom->ProbeChannel, FCollisionShape::MakeSphere(CameraBoom->ProbeSize), Query))
+        {
+            OutResult.Location = Hit.Location;
+        }
+        else
+        {
+            OutResult.Location = SmoothedLocation;
+        }
+    }
+    else
+    {
+        OutResult.Location = SmoothedLocation;
+    }
+    OutResult.Rotation = SpectatingCameraRotation;
 }
 
 FRotator ATPSCharacterBase::GetAimViewRotation() const
