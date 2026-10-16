@@ -7,6 +7,7 @@
 #include "PADO/Character/PDPlayerState.h"
 #include "PADO/Character/PDCharacterBase.h"
 #include "PADO/Item/Catalog/PDItemCatalog.h"
+#include "PADO/Item/Component/PDEquipmentVisualComponent.h"
 #include "PADO/Item/Definition/PDItemDefinition.h"
 #include "PADO/Item/Trait/PDItemContainerTrait.h"
 
@@ -280,6 +281,16 @@ void UPDInventoryComponent::RefreshEquipmentEffects(bool bRestartPassives)
 			else { RevokeEquipmentGrant(Grant); UE_LOG(LogPDEquipment, Error, TEXT("Equipment grants failed for %s."), *Pair.Value->ItemId.ToString()); }
 		}
 	} while (bEquipmentRefreshPending);
+}
+
+void UPDInventoryComponent::RefreshEquipmentVisuals() const
+{
+	const APDPlayerState* Player = Cast<APDPlayerState>(GetOwner());
+	const APDCharacterBase* Body = Player ? Cast<APDCharacterBase>(Player->GetPawn()) : nullptr;
+	if (UPDEquipmentVisualComponent* Visual = (HasServerAuthority() && Body) ? Body->GetEquipmentVisualComponent() : nullptr)
+	{
+		Visual->ServerShowEquipment(State.Equipment);
+	}
 }
 
 void UPDInventoryComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)

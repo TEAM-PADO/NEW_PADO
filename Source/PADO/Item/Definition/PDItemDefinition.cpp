@@ -6,6 +6,7 @@
 #include "PADO/Item/Trait/PDItemQuickslotTrait.h"
 #include "PADO/Item/Trait/PDItemTrait.h"
 #include "PADO/Item/Trait/PDItemContainerTrait.h"
+#include "PADO/Item/Trait/PDItemEquipmentVisualTrait.h"
 
 const FPrimaryAssetType UPDItemDefinition::PrimaryAssetType(TEXT("Item"));
 
@@ -167,6 +168,13 @@ bool UPDItemDefinition::Validate(FString& OutError) const
 		(GetEquipmentType() == EPDEquipmentType::Backpack && !Container))
 	{
 		OutError = TEXT("Worn Container and Backpack equipment must be configured together.");
+		return false;
+	}
+
+	// 착용 외형은 무기 외 장착칸에서만 보인다. 무기는 손의 액터로 보이고, 장착하지 않는 아이템은 입지 않는다.
+	if (FindTrait<UPDItemEquipmentVisualTrait>() && (!IsEquippable() || IsWeapon()))
+	{
+		OutError = TEXT("Equipment Visual Trait은 착용 장비(모자·조끼·배낭)에만 넣습니다.");
 		return false;
 	}
 	return true;

@@ -10,6 +10,7 @@
 #include "PADO/Interaction/Component/PDInteractionComponent.h"
 #include "PADO/Inventory/Loot/PDCorpseLootComponent.h"
 #include "PADO/Inventory/PDInventoryComponent.h"
+#include "PADO/Item/Component/PDEquipmentVisualComponent.h"
 #include "PADO/Item/Component/PDHeldItemComponent.h"
 #include "PADO/Item/PDWorldItemActor.h"
 #include "TPSCharacterMovementComponent.h"
@@ -26,6 +27,7 @@ APDCharacterBase::APDCharacterBase(const FObjectInitializer& ObjectInitializer)
 		CreateDefaultSubobject<UPDInteractionComponent>(TEXT("Interaction"));
 	HealthComponent = CreateDefaultSubobject<UPDHealthComponent>(TEXT("Health"));
 	CorpseLootComponent = CreateDefaultSubobject<UPDCorpseLootComponent>(TEXT("CorpseLoot"));
+	EquipmentVisualComponent = CreateDefaultSubobject<UPDEquipmentVisualComponent>(TEXT("EquipmentVisual"));
 }
 
 UAbilitySystemComponent* APDCharacterBase::GetAbilitySystemComponent() const
@@ -101,9 +103,19 @@ void APDCharacterBase::ReleaseBelongingsOnDeath()
 	// 몸은 시체가 된다. 조종하던 플레이어의 소지품은 손의 무기까지 시체에 남는다.
 	if (CorpseLootComponent && CorpseLootComponent->ServerBecomeCorpse())
 	{
+		// 입던 장비는 시체에 남아 있는 동안 보인다. 옮기면서 비는 장착칸을 따라 벗지 않게 먼저 붙잡는다.
+		if (EquipmentVisualComponent)
+		{
+			EquipmentVisualComponent->ServerFollowCorpse(*CorpseLootComponent);
+		}
 		if (UPDInventoryComponent* Inventory = UPDInventoryComponent::FindForPawn(this))
 		{
 			Inventory->ServerMoveAllIntoContainer(*CorpseLootComponent);
+		}
+		// 시체에 다 담지 못해 인벤토리에 남은 장비는 시체에서 보이지 않는다.
+		if (EquipmentVisualComponent)
+		{
+			EquipmentVisualComponent->ServerSyncWithCorpse();
 		}
 	}
 
@@ -155,6 +167,8 @@ void APDCharacterBase::InitializeAbilitySystem(
 		if (UPDInventoryComponent* Inventory = UPDInventoryComponent::FindForPawn(this))
 		{
 			Inventory->RefreshEquipmentEffects(true);
+			// 새 몸(스폰·리스폰·맵 이동)에도 지금 입은 장비를 입힌다.
+			Inventory->RefreshEquipmentVisuals();
 		}
 	}
 	if (HealthComponent)
