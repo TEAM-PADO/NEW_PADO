@@ -11,8 +11,10 @@
 #include "Camera/CameraComponent.h"
 #include "Camera/CameraTypes.h"
 #include "Components/BoxComponent.h"
+#include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/LocalPlayer.h"
+#include "TPSCharacterMovementComponent.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "UObject/UnrealType.h"
 
@@ -245,6 +247,125 @@ bool FPDRaidSpectatingCameraTest::RunTest(const FString& Parameters)
     const FMinimalViewInfo Playing = ReadCamera();
     TestTrue(TEXT("일반 플레이어는 기존 카메라 위치 유지"), Playing.Location.Equals(Body->FollowCamera->GetComponentLocation(), .01f));
     TestTrue(TEXT("일반 플레이어는 기존 시점 회전 유지"), Playing.Rotation.Equals(Body->FollowCamera->GetComponentRotation()));
+    PDTestWorldUtils::DestroyTestWorld(World);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDRaidSpectatingCrouchTest, "PADO.Core.Raid.SpectatingCrouch",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+/** 실제 CMC의 앉기·일어서기를 사용해 직접 조작과 관전의 높이 보간 및 수직 이동 보존을 검증합니다. */
+bool FPDRaidSpectatingCrouchTest::RunTest(const FString& Parameters)
+{
+    FWorldContext* Context = nullptr;
+    UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(Context);
+    if (!TestNotNull(TEXT("앉기 관전 시험 월드"), World))
+    {
+        return false;
+    }
+    World->SetGameState(World->SpawnActor<APDRaidGameState>());
+    APDPlayerController* Viewer = World->SpawnActor<APDPlayerController>();
+    APDPlayerController* RemoteController = World->SpawnActor<APDPlayerController>();
+    APDPlayerController* LocalController = World->SpawnActor<APDPlayerController>();
+    ATPSCharacterBase* RemoteBody = PDCharacterTestUtils::SpawnPlayerCharacter(World, FVector(0.f, 0.f, 500.f));
+    ATPSCharacterBase* LocalBody = PDCharacterTestUtils::SpawnPlayerCharacter(World, FVector(2000.f, 0.f, 500.f));
+    if (!Viewer || !RemoteController || !LocalController || !RemoteBody || !LocalBody)
+    {
+        AddError(TEXT("앉기 관전 시험 참가자 생성 실패"));
+        PDTestWorldUtils::DestroyTestWorld(World);
+        return false;
+    }
+    Viewer->Player = NewObject<ULocalPlayer>(GEngine);
+    LocalController->Player = NewObject<ULocalPlayer>(GEngine);
+    RemoteController->Possess(RemoteBody);
+    LocalController->Possess(LocalBody);
+    Viewer->ChangeState(NAME_Spectating);
+    Viewer->SetViewTarget(RemoteBody);
+    LocalController->SetViewTarget(LocalBody);
+    for (ATPSCharacterBase* Body : {RemoteBody, LocalBody})
+    {
+        Body->CameraBoom->bDoCollisionTest = false;
+        Body->GetTPSMovement()->SetMovementMode(MOVE_Walking);
+    }
+    const float FrameSeconds = 1.f / 60.f;
+    const auto ReadCamera = [&](ATPSCharacterBase* Body)
+    {
+        Body->GetMesh()->UpdateComponentToWorld();
+        Body->CameraBoom->TickComponent(FrameSeconds, LEVELTICK_All, nullptr);
+        FMinimalViewInfo Camera;
+        Body->CalcCamera(FrameSeconds, Camera);
+        return Camera;
+    };
+    const FMinimalViewInfo Standing = ReadCamera(RemoteBody);
+    ReadCamera(LocalBody);
+    RemoteBody->GetTPSMovement()->Crouch();
+    LocalBody->GetTPSMovement()->Crouch();
+    TestTrue(TEXT("원격 몸도 실제 앉기 판정 완료"), RemoteBody->bIsCrouched);
+    LocalBody->Tick(FrameSeconds);
+    const FMinimalViewInfo Crouching = ReadCamera(RemoteBody);
+    const FMinimalViewInfo LocalCrouching = ReadCamera(LocalBody);
+    TestTrue(TEXT("관전도 직접 조작 플레이어와 같은 첫 프레임 앉기 높이"),
+        FMath::IsNearlyEqual(Crouching.Location.Z, LocalCrouching.Location.Z, .01));
+    TestTrue(TEXT("앉기 높이가 즉시 최종 위치로 튀지 않음"),
+        Crouching.Location.Z > RemoteBody->FollowCamera->GetComponentLocation().Z + .01);
+
+    /** 보간 도중 즉시 일어나도 기존 잔여 높이에서 자연스럽게 방향을 바꿉니다. */
+    RemoteBody->GetTPSMovement()->UnCrouch();
+    LocalBody->GetTPSMovement()->UnCrouch();
+    LocalBody->Tick(FrameSeconds);
+    const FMinimalViewInfo Reversed = ReadCamera(RemoteBody);
+    const FMinimalViewInfo LocalReversed = ReadCamera(LocalBody);
+    TestTrue(TEXT("빠른 앉기 취소도 직접 조작과 같은 높이로 이어짐"),
+        FMath::IsNearlyEqual(Reversed.Location.Z, LocalReversed.Location.Z, .01));
+    TestTrue(TEXT("일어서기도 즉시 최종 높이로 튀지 않음"), Reversed.Location.Z < Standing.Location.Z - .01);
+
+    RemoteBody->GetTPSMovement()->Crouch();
+    const FMinimalViewInfo BeforeJump = ReadCamera(RemoteBody);
+    RemoteBody->SetActorLocation(RemoteBody->GetActorLocation() + FVector(0.f, 0.f, 100.f));
+    /** 높이 보간의 경과 시간 없이 실제 월드 수직 이동만 주어 점프를 지연시키지 않는지 확인합니다. */
+    RemoteBody->CameraBoom->TickComponent(0.f, LEVELTICK_All, nullptr);
+    FMinimalViewInfo AfterJump;
+    RemoteBody->CalcCamera(0.f, AfterJump);
+    TestTrue(TEXT("앉기 보간 중에도 실제 수직 이동 100을 그대로 반영"),
+        FMath::IsNearlyEqual(AfterJump.Location.Z - BeforeJump.Location.Z, 100.0, .01));
+
+    /** 이미 앉은 다른 동료를 처음 선택할 때는 이전 대상의 높이에서 보간하지 않습니다. */
+    Viewer->SetViewTarget(Viewer);
+    Viewer->SetViewTarget(RemoteBody);
+    const FMinimalViewInfo Reselected = ReadCamera(RemoteBody);
+    TestTrue(TEXT("앉은 대상 재선택은 해당 대상의 현재 높이로 초기화"),
+        Reselected.Location.Equals(RemoteBody->FollowCamera->GetComponentLocation(), .01));
+
+    /** 클라이언트의 복제 앉기처럼 캡슐 위치와 크기가 갱신되고 Controller가 없는 상태도 확인합니다. */
+    RemoteController->UnPossess();
+    RemoteBody->SetRole(ROLE_SimulatedProxy);
+    const float CrouchedHalfHeight = RemoteBody->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+    const float StandingHalfHeight = RemoteBody->GetClass()->GetDefaultObject<ATPSCharacterBase>()
+        ->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+    const float HeightChange = StandingHalfHeight - CrouchedHalfHeight;
+    RemoteBody->SetActorLocation(RemoteBody->GetActorLocation() + FVector(0.f, 0.f, HeightChange));
+    RemoteBody->GetTPSMovement()->UnCrouch(true);
+    const FMinimalViewInfo ClientStanding = ReadCamera(RemoteBody);
+    TestTrue(TEXT("클라이언트의 복제 일어서기도 최종 높이까지 보간"),
+        ClientStanding.Location.Z < RemoteBody->FollowCamera->GetComponentLocation().Z - .01);
+    /** 캡슐만 먼저 100 올라가고 메시는 아직 제자리에 있는 네트워크 이동도 추가 지연 없이 보존합니다. */
+    RemoteBody->SetActorLocation(RemoteBody->GetActorLocation() + FVector(0.f, 0.f, 100.f));
+    const FVector MeshBase = RemoteBody->GetActorTransform().TransformPosition(RemoteBody->GetBaseTranslationOffset());
+    RemoteBody->GetMesh()->SetWorldLocation(MeshBase - FVector(0.f, 0.f, 100.f));
+    RemoteBody->CameraBoom->TickComponent(0.f, LEVELTICK_All, nullptr);
+    FMinimalViewInfo NetworkStep;
+    RemoteBody->CalcCamera(0.f, NetworkStep);
+    TestTrue(TEXT("앉기 보간 중에도 CMC가 상쇄한 수직 패킷 이동은 화면에 튀지 않음"),
+        FMath::IsNearlyEqual(NetworkStep.Location.Z, ClientStanding.Location.Z, .01));
+    RemoteBody->GetMesh()->SetWorldLocation(MeshBase);
+    for (int32 Frame = 0; Frame < 120; ++Frame)
+    {
+        ReadCamera(RemoteBody);
+    }
+    const FMinimalViewInfo Settled = ReadCamera(RemoteBody);
+    TestTrue(TEXT("보간 완료 후 원래 카메라 높이에 정확히 수렴"),
+        Settled.Location.Equals(RemoteBody->FollowCamera->GetComponentLocation(), .01));
+    RemoteBody->SetRole(ROLE_Authority);
     PDTestWorldUtils::DestroyTestWorld(World);
     return true;
 }
