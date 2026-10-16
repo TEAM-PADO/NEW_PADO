@@ -20,6 +20,7 @@ public:
 protected:
 	virtual void NativeOnInitialized() override;
 	virtual void RefreshFromItem() override;
+	virtual int32 NativePaint(const FPaintArgs& Args, const FGeometry& Geometry, const FSlateRect& CullingRect, FSlateWindowElementList& Out, int32 LayerId, const FWidgetStyle& Style, bool bParentEnabled) const override;
 
 private:
 	void HandleKeyClicked();

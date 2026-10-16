@@ -7,11 +7,18 @@
 #include "PADO/Item/Struct/PDItemInstance.h"
 #include "PDInventoryItemWidget.generated.h"
 
+class UPDInputKeyWidget;
 class UBorder;
 class UImage;
 class USizeBox;
 class UTextBlock;
 class UPDInventoryScreenWidget;
+class UDragDropOperation;
+
+/** 인벤토리 화면 없이 쓰는 타일(NPC 창 등)의 끌기다. 끌기 작업을 만들어 돌려준다. */
+DECLARE_DELEGATE_RetVal_TwoParams(UDragDropOperation*, FPDItemTileDrag, const FPDItemInstance& /*Item*/, int32 /*SlotIndex*/);
+/** 인벤토리 화면 없이 쓰는 타일의 더블클릭이다. */
+DECLARE_DELEGATE_TwoParams(FPDItemTileAction, const FPDItemInstance& /*Item*/, int32 /*SlotIndex*/);
 
 /**
  * 인벤토리 슬롯의 아이템 타일 하나다. 끌기를 시작하는 곳이고, 끄는 동안 커서를 따라가는 모양으로도 쓴다.
@@ -54,6 +61,12 @@ public:
 	const FPDItemInstance& GetItem() const { return Item; }
 	int32 GetSlotIndex() const { return SlotIndex; }
 
+	/** 화면(Screen)이 없을 때만 쓴다. 타일이 직접 끌기를 시작해 끄는 모양이 이 칸에서 출발한다. */
+	FPDItemTileDrag OnExternalDrag;
+	FPDItemTileAction OnExternalDoubleClick;
+	/** 왼쪽 누르기다(선택). 타일을 다시 만들면 끌기가 끊기므로 받는 쪽은 선택 표시만 바꾼다. */
+	FPDItemTileAction OnExternalClick;
+
 protected:
 	virtual FReply NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
 	virtual FReply NativeOnMouseButtonDoubleClick(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
@@ -84,6 +97,7 @@ protected:
 	TObjectPtr<UTextBlock> Text_Quickslot;
 
 private:
+	UPROPERTY(Transient) TObjectPtr<UPDInputKeyWidget> QuickslotKeyIcon;
 	void EnsureQuickslotText();
 	void RefreshBackground();
 

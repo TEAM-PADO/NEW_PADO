@@ -11,6 +11,7 @@ class UTextBlock;
 class UObject;
 class UUserWidget;
 class UWidget;
+class UPDInventoryComponent;
 class UPDItemDefinition;
 class UPDItemMagazineTrait;
 class UPDUITheme;
@@ -24,6 +25,9 @@ namespace PDInventoryUI
 
 	/** ST_Inventory의 문구다. 원문은 Scripts/Localization/ST_Inventory.csv에서 고친다. */
 	FText GetText(const TCHAR* Key);
+
+	/** 가방 칸 제목이다(쓴 칸/전체 칸, 무게/최대 무게). 메고 있는 배낭 칸도 함께 센다. 인벤토리 화면과 NPC 창이 같이 쓴다. */
+	FText MakeBagTitle(const UPDInventoryComponent& Inventory);
 
 	/** 위젯이 따르는 UI 테마다. 항상 유효하다. */
 	const UPDUITheme& GetTheme(const UWidget* Widget);
@@ -60,6 +64,21 @@ namespace PDInventoryUI
 
 	/** 표시 이름이다. 정의나 이름이 없으면 ItemId를 그대로 보여 준다. */
 	FText GetDisplayName(const UPDItemDefinition* Definition, const FPDItemInstance& Item);
+
+	/** 창고 검색어가 아이템 이름에 들어 있는가. 대소문자와 앞뒤 공백은 보지 않는다. 빈 검색어는 모두 맞는다. */
+	bool MatchesSearch(const FText& ItemName, const FString& Query);
+
+	/** 남는 너비에 들어가는 칸 수다. MinColumns~MaxColumns로 자른다. */
+	int32 CalcGridColumns(float AvailableWidth, float CellSize, int32 MinColumns, int32 MaxColumns);
+
+	/**
+	 * 너비를 빈틈없이 채우는 칸 수와 칸 크기다. 칸 크기가 설정값(CellSize)에 가장 가까운 칸 수를 고르고
+	 * (GridColumns~StashMaxColumns), 남는 몇 픽셀은 칸에 고르게 나눈다. NPC 창의 가방·판매 칸이 같이 쓴다.
+	 */
+	bool FitCellsToWidth(float AvailableWidth, int32& OutColumns, float& OutCellSize);
+
+	/** Source를 Target 묶음에 더 합칠 수 있는가. 같은 종류이고 Target이 아직 차지 않아야 한다. */
+	bool CanMergeStacks(const UObject* WorldContext, const FPDItemInstance& Source, const FPDItemInstance& Target);
 
 	/** 탄 종류의 표시 이름이다. 정의가 없으면 태그 이름이다. */
 	FText GetAmmoDisplayName(const UObject* WorldContext, const FGameplayTag& AmmoItemId);

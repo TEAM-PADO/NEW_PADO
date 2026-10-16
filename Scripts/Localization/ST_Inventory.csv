@@ -7,6 +7,7 @@ Equipment.ItemFormat,{0}   {1}
 Equipment.HeldFormat,{0} · 손에 듦
 Container.Title,보관함
 Stash.Title,창고
+Stash.TradeTitle,창고    {0}
 Bag.Title,가방    {0}    {1}
 Bag.Loading,가방   불러오는 중…
 Format.Slots,{0}/{1}칸
@@ -70,7 +71,6 @@ TimedAction.Progress,{0} · {1}초
 Equipment.Headwear,헬멧
 Equipment.BodyArmor,조끼
 Equipment.Backpack,배낭
-Backpack.Title,배낭    {0}/{1}칸
 Result.ContainerNotEmpty,배낭을 비운 뒤 해제하거나 교체할 수 있습니다.
 Tooltip.CategoryEquipment,장비
 Tooltip.Stat.MaxHealth,최대 체력
@@ -82,3 +82,8 @@ Tooltip.StatMultiply,{0} ×{1}
 Tooltip.Line,"{0}\n{1}"
 Tooltip.Container,추가 수납 {0}칸 · 최대 무게 +{1}kg
 Tooltip.EquippedPassive,장착 중 특수 효과
+Stash.SearchHint,창고 검색 (아이템 이름)
+Stash.SearchCount,{0}개 찾음
+Stash.SearchMoveBlocked,검색을 지우면 창고 안에서 자리를 옮길 수 있습니다.
+Stash.Sort,정렬
+Stash.ReadyLocked,출격 준비 중에는 창고를 쓸 수 없습니다. 준비를 취소해 주세요.

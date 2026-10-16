@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Engine/DeveloperSettings.h"
+#include "InputCoreTypes.h"
 #include "PDInventoryUISettings.generated.h"
 
 class UPDInventoryCellWidget;
@@ -65,6 +66,25 @@ public:
 	/** 격자 한 줄의 칸 수다. 슬롯 수와 무관하게 표시만 정한다. */
 	UPROPERTY(Config, EditAnywhere, Category = "Layout", meta = (ClampMin = "1", ClampMax = "16"))
 	int32 GridColumns = 4;
+
+	/** 창고 격자는 화면에 남는 너비만큼 칸 수를 늘린다. 최소는 GridColumns, 최대는 이 값이다. */
+	UPROPERTY(Config, EditAnywhere, Category = "Layout", meta = (ClampMin = "1", ClampMax = "32"))
+	int32 StashMaxColumns = 14;
+
+	/** 창고 칸(인벤토리 화면·NPC 창)은 이 칸 수씩 탭으로 나눈다. 창고가 커지면 탭이 늘어난다. */
+	UPROPERTY(Config, EditAnywhere, Category = "Layout", meta = (ClampMin = "1"))
+	int32 StashPageSize = 50;
+
+	/** NPC 창 왼쪽 칸에서 가방·배낭이 차지할 수 있는 최대 높이(왼쪽 칸 높이 대비)다. 넘치면 가방 쪽이 스크롤되고 창고는 나머지를 쓴다. */
+	UPROPERTY(Config, EditAnywhere, Category = "Layout", meta = (ClampMin = "0.1", ClampMax = "0.9"))
+	float TradeInventoryMaxHeightRatio = 0.5f;
+
+	/** 인벤토리 화면에서 창고 이전·다음 탭으로 가는 키다. 끝에서는 반대쪽 끝으로 돈다. */
+	UPROPERTY(Config, EditAnywhere, Category = "Input")
+	FKey StashPreviousPageKey = EKeys::Q;
+
+	UPROPERTY(Config, EditAnywhere, Category = "Input")
+	FKey StashNextPageKey = EKeys::E;
 
 	/** 아이템 타일 배경 색이다. 종류마다 다르다. */
 	UPROPERTY(Config, EditAnywhere, Category = "Colors")

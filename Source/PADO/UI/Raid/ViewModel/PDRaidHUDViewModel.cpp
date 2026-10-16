@@ -24,6 +24,8 @@
 #include "Item/Definition/PDItemDefinition.h"
 #include "Item/PDWorldItemActor.h"
 #include "UI/PDUISettings.h"
+#include "UI/PDUISubsystem.h"
+#include "Interaction/Component/PDInteractionComponent.h"
 
 namespace PDRaidHUDViewModel
 {
@@ -148,6 +150,7 @@ void UPDRaidHUDViewModel::Refresh()
 		TeammateUseKey = FindActionKey(Settings->HeldItemTeammateUseAction, TEXT("/Game/PADO/Player/Input/IA_UseOnTeammate.IA_UseOnTeammate"), EKeys::RightMouseButton);
 	}
 	RefreshTimedAction();
+	RefreshRevivePrompt();
 	Members.Reset();
 	const AGameStateBase* GS = PC && PC->GetWorld() ? PC->GetWorld()->GetGameState() : nullptr;
 	const APDRaidGameState* Raid = Cast<APDRaidGameState>(GS);
@@ -480,4 +483,27 @@ void UPDRaidHUDViewModel::RefreshTimedAction()
 			TimedActionLabel = FText::Format(Text(TEXT("Gauge.UseItem")), HeldDefinition->DisplayName);
 		else TimedActionLabel = Text(TEXT("Gauge.Generic"));
 	}
+}
+
+void UPDRaidHUDViewModel::RefreshRevivePrompt()
+{
+ bShowRevivePrompt = false;
+ ReviveTargetName = FText::GetEmpty();
+ APlayerController* PC = GetOwningPlayerController();
+ APDCharacterBase* Body = PC ? Cast<APDCharacterBase>(PC->GetPawn()) : nullptr;
+ if (!Body || !Body->IsAlive()) return;
+ const UPDUISubsystem* UI = GetOwningLocalPlayer() ? GetOwningLocalPlayer()->GetSubsystem<UPDUISubsystem>() : nullptr;
+ if (UI && UI->IsWindowOpen()) return;
+ const UPDInteractionComponent* Interaction = Body->GetInteractionComponent();
+ AActor* Target = nullptr;
+ UPrimitiveComponent* Aimed = nullptr;
+ if (!Interaction || !Interaction->FindInteractionTarget(Target, Aimed)) return;
+ const APDCharacterBase* Ally = Cast<APDCharacterBase>(Target);
+ const UPDHealthComponent* AllyHealth = Ally ? Ally->GetHealthComponent() : nullptr;
+ if (!AllyHealth || !AllyHealth->IsDowned() || AllyHealth->IsBeingRevived()) return;
+ // FindInteractionTarget already invoked the target's CanInteract (range, wall, life and timed action).
+ const APlayerState* PlayerState = Ally->GetPlayerState();
+ ReviveTargetName = PlayerState ? FText::FromString(PlayerState->GetPlayerName()) : Text(TEXT("Member.Unknown"));
+ ReviveInteractKey = FindActionKey(TSoftObjectPtr<UInputAction>(), TEXT("/Game/PADO/GASP/Input/IA_Interact.IA_Interact"), EKeys::E);
+ bShowRevivePrompt = true;
 }

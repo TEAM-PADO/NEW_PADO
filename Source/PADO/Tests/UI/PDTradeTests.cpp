@@ -18,7 +18,7 @@ namespace
 		Offer.UnitPrice = 120;
 		Offer.AvailableQuantity = 10;
 		State.Offers.Add(Offer);
-		for (int32 Index = 0; Index < 10; ++Index)
+		for (int32 Index = 0; Index <= UPDTradeViewModel::SellSlotCount; ++Index)
 		{
 			FPDTradeItem Stack;
 			Stack.EntryId = FName(*FString::Printf(TEXT("Stack%d"), Index));
@@ -114,15 +114,17 @@ bool FPDTradeSaleTest::RunTest(const FString&)
 	TestEqual(TEXT("Stack merged into one slot"), VM->SellLines.Num(), 1);
 	TestFalse(TEXT("Cannot register more than owned stack"), VM->AddSellItem(TEXT("Stack0")));
 	TestTrue(TEXT("Distinct stack of same item uses distinct slot"), VM->AddSellItem(TEXT("Stack1")));
-	for (int32 Index = 2; Index < 9; ++Index) VM->AddSellItem(FName(*FString::Printf(TEXT("Stack%d"), Index)));
-	TestEqual(TEXT("Nine sale slots"), VM->SellLines.Num(), 9);
-	TestFalse(TEXT("Tenth distinct stack rejected"), VM->AddSellItem(TEXT("Stack9")));
+	constexpr int32 Slots = UPDTradeViewModel::SellSlotCount;
+	for (int32 Index = 2; Index < Slots; ++Index) VM->AddSellItem(FName(*FString::Printf(TEXT("Stack%d"), Index)));
+	TestEqual(TEXT("Every sale slot filled"), VM->SellLines.Num(), Slots);
+	const FName Extra(*FString::Printf(TEXT("Stack%d"), Slots));
+	TestFalse(TEXT("One more distinct stack rejected"), VM->AddSellItem(Extra));
 	int64 Total;
 	TestTrue(TEXT("Sale total valid"), VM->GetTotalPrice(Total));
-	TestEqual(TEXT("All stack quantities included"), Total, int64(360));
+	TestEqual(TEXT("All stack quantities included"), Total, int64(4 * 30 + (Slots - 1) * 30));
 	TestTrue(TEXT("Quantity can be reduced"), VM->SetSellQuantity(TEXT("Stack0"), 1));
 	TestTrue(TEXT("Slot can be removed"), VM->RemoveSellItem(TEXT("Stack1")));
-	TestTrue(TEXT("Freed slot accepts another owned stack"), VM->AddSellItem(TEXT("Stack9")));
+	TestTrue(TEXT("Freed slot accepts another owned stack"), VM->AddSellItem(Extra));
 	VM->ResetDraft();
 	TestTrue(TEXT("Reset clears draft only"), VM->SellLines.IsEmpty());
 	TestEqual(TEXT("Reset does not consume inventory"), VM->Snapshot.SellableStacks[0].AvailableQuantity, 4);
