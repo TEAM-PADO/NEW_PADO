@@ -30,6 +30,13 @@ namespace
 /** Aim camera interpolation stops once every value is this close to the target. */
 constexpr float AimCameraSettleTolerance = 0.1f;
 
+/** 직접 조작과 관전 카메라가 같은 속도와 종료 기준으로 앉기 높이 차이를 줄입니다. */
+float DecayCrouchCameraOffset(float Offset, float DeltaSeconds, float InterpSpeed)
+{
+    const float NewOffset = Offset * FMath::Exp(-FMath::Max(0.f, DeltaSeconds) * InterpSpeed);
+    return FMath::Abs(NewOffset) < 0.01f ? 0.f : NewOffset;
+}
+
 bool IsSupportedPresentationMontage(const UAnimMontage* Montage, float PlayRate)
 {
     if (!Montage || Montage->HasRootMotion() || !FMath::IsFinite(PlayRate) || PlayRate <= 0.f
@@ -166,8 +173,7 @@ void ATPSCharacterBase::AddCrouchCameraOffset(float HeightAdjustment)
 void ATPSCharacterBase::UpdateCrouchCamera(float DeltaSeconds)
 {
     if (!CameraBoom || FMath::IsNearlyZero(CrouchCameraOffset)) return;
-    float NewOffset = CrouchCameraOffset * FMath::Exp(-FMath::Max(0.f, DeltaSeconds) * CrouchCameraInterpSpeed);
-    if (FMath::Abs(NewOffset) < 0.01f) NewOffset = 0.f;
+    const float NewOffset = DecayCrouchCameraOffset(CrouchCameraOffset, DeltaSeconds, CrouchCameraInterpSpeed);
     CameraBoom->TargetOffset.Z += NewOffset - CrouchCameraOffset;
     CrouchCameraOffset = NewOffset;
 }
@@ -247,8 +253,6 @@ void ATPSCharacterBase::UpdateSpectatingCamera(float DeltaSeconds, FMinimalViewI
     {
         SpectatingCameraRotation = RawRotation;
     }
-    bSpectatingCameraInitialized = true;
-
     /** CMC는 캡슐 대신 메시를 보간하므로 표시 위치와 기준 위치의 차이만 카메라에 더합니다. */
     FVector MeshOffset = FVector::ZeroVector;
     if (GetMesh() && GetMesh()->GetAttachParent() == GetRootComponent() && !GetMesh()->IsSimulatingPhysics())
@@ -256,7 +260,47 @@ void ATPSCharacterBase::UpdateSpectatingCamera(float DeltaSeconds, FMinimalViewI
         MeshOffset = GetMesh()->GetComponentLocation() - GetActorTransform().TransformPosition(GetBaseTranslationOffset());
     }
     const FVector RawOrigin = CameraBoom->GetComponentLocation() + CameraBoom->TargetOffset;
-    const FVector SmoothedOrigin = RawOrigin + MeshOffset;
+    FVector SmoothedOrigin = RawOrigin + MeshOffset;
+    const float CapsuleHalfHeight = GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+    const float CapsuleBottomZ = GetActorLocation().Z - CapsuleHalfHeight;
+    const float DesiredHeight = SmoothedOrigin.Z - CapsuleBottomZ;
+    if (!bSpectatingCameraInitialized)
+    {
+        SpectatingCameraHeight = DesiredHeight;
+        bSpectatingCrouchTransition = false;
+    }
+    else if (!FMath::IsNearlyEqual(LastSpectatingCapsuleHalfHeight, CapsuleHalfHeight))
+    {
+        bSpectatingCrouchTransition = GetCharacterMovement()->bCrouchMaintainsBaseLocation;
+    }
+    else
+    {
+        /** 캡슐의 수직 패킷 이동을 상쇄하는 메시 보정만 즉시 반영하고 앉기 메시 오프셋의 복귀는 계속 보간합니다. */
+        const float CapsuleDeltaZ = CapsuleBottomZ - LastSpectatingCapsuleBottomZ;
+        const float MeshDeltaZ = MeshOffset.Z - LastSpectatingMeshOffsetZ;
+        if (CapsuleDeltaZ * MeshDeltaZ < 0.f)
+        {
+            SpectatingCameraHeight += FMath::Sign(MeshDeltaZ)
+                * FMath::Min(FMath::Abs(CapsuleDeltaZ), FMath::Abs(MeshDeltaZ));
+        }
+    }
+    if (bSpectatingCrouchTransition)
+    {
+        /** 발 기준 상대 높이만 보간하므로 점프·계단·낙하의 월드 이동은 지연시키지 않습니다. */
+        const float Offset = DecayCrouchCameraOffset(SpectatingCameraHeight - DesiredHeight,
+            DeltaSeconds, CrouchCameraInterpSpeed);
+        SpectatingCameraHeight = DesiredHeight + Offset;
+        SmoothedOrigin.Z = CapsuleBottomZ + SpectatingCameraHeight;
+        bSpectatingCrouchTransition = Offset != 0.f;
+    }
+    else
+    {
+        SpectatingCameraHeight = DesiredHeight;
+    }
+    LastSpectatingCapsuleHalfHeight = CapsuleHalfHeight;
+    LastSpectatingMeshOffsetZ = MeshOffset.Z;
+    LastSpectatingCapsuleBottomZ = CapsuleBottomZ;
+    bSpectatingCameraInitialized = true;
     /** 회전과 카메라의 궤도 위치를 함께 보정해 방향만 보간하고 위치는 튀는 현상을 방지합니다. */
     const FVector SmoothedLocation = SmoothedOrigin
         + SpectatingCameraRotation.RotateVector(RawRotation.UnrotateVector(OutResult.Location - RawOrigin));

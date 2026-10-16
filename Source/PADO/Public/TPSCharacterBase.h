@@ -191,6 +191,12 @@ private:
     TWeakObjectPtr<APlayerController> CameraViewer;
     FRotator SpectatingCameraRotation = FRotator::ZeroRotator;
     bool bSpectatingCameraInitialized = false;
+    /** 앉기 때만 발 기준 높이를 보간하며 실제 캐릭터의 수직 이동과 분리합니다. */
+    float SpectatingCameraHeight = 0.f;
+    float LastSpectatingCapsuleHalfHeight = 0.f;
+    float LastSpectatingMeshOffsetZ = 0.f;
+    float LastSpectatingCapsuleBottomZ = 0.f;
+    bool bSpectatingCrouchTransition = false;
     // Remember the physical sprint press even when a ceiling refuses it. Held
     // Triggered events must not repeatedly undo a later crouch press.
     bool bSprintInputDown = false;
