@@ -92,9 +92,14 @@ void APDBigOneAIController::RefreshDecision()
 	const bool bPreviousVisible = bTargetVisible;
 	const bool bPreviousRecentLastSeen = HasRecentLastSeen();
 	const bool bPreviousShouldReturn = ShouldReturnHome();
+	const bool bPreviousCanAttack = bCanAttack;
 
 	RefreshTarget();
 	RefreshActivePlayerInArena();
+	bool bTargetDowned = false;
+	bCanAttack = Phase == EPDBossEncounterPhase::Engaged && bTargetVisible &&
+		IsEligiblePlayer(CurrentTarget.Get(), bTargetDowned) && !bTargetDowned &&
+		BigOne->CanStartAttack(CurrentTarget.Get());
 	// 교전 중에만 부재 시간을 센다. 기상·복귀 후 재개로 교전에 들어오면 0부터 다시 센다.
 	if (Phase != EPDBossEncounterPhase::Engaged || bHasActivePlayerInArena)
 	{
@@ -107,7 +112,7 @@ void APDBigOneAIController::RefreshDecision()
 
 	const bool bChanged = PreviousTarget != CurrentTarget.Get() || bPreviousVisible != bTargetVisible ||
 		bPreviousRecentLastSeen != HasRecentLastSeen() || bPreviousShouldReturn != ShouldReturnHome() ||
-		LastPhase != Phase;
+		bPreviousCanAttack != bCanAttack || LastPhase != Phase;
 	LastPhase = Phase;
 	if (bChanged) OnDecisionChanged.Broadcast();
 }

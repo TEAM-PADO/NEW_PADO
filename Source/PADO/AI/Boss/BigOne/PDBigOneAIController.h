@@ -3,6 +3,7 @@
 // - 시야 기반 표적 선택(활동 가능 가시자 → 최근 목격 활동 가능자 → 가시 기절자)
 // - 활동 가능 플레이어별 마지막 목격 위치의 5초 기억
 // - 이동 요청 ID별 경로 이동 실패 기록
+// - 보이는 활동 가능 표적에 대한 공격 가능 여부
 // - 활동 구역 내 활동 가능 플레이어 부재 시간과 복귀 조건
 #pragma once
 
@@ -35,11 +36,13 @@ public:
 	/** 교전 중 활동 구역에 활동 가능한 플레이어가 복귀 대기 시간 동안 없었다. */
 	bool ShouldReturnHome() const;
 	EPDBossEncounterPhase GetEncounterPhase() const;
+	/** 교전 중 보이는 활동 가능 표적에게 보스가 지금 공격을 시작할 수 있다. */
+	bool CanAttack() const { return bCanAttack; }
 	/** 해당 이동 요청이 경로 이동 중 실패했으면 실패 시각을 돌려준다. 중단·새 요청 교체는 실패로 보지 않는다. */
 	bool GetMoveFailureTime(FAIRequestID RequestID, float& OutFailureTime) const;
 	virtual void OnMoveCompleted(FAIRequestID RequestID, const FPathFollowingResult& Result) override;
 
-	/** 표적·시야·기억·복귀 조건·교전 단계가 바뀌면 서버에서 발신한다. */
+	/** 표적·시야·기억·복귀 조건·공격 가능 여부·교전 단계가 바뀌면 서버에서 발신한다. */
 	FPDBigOneDecisionChanged OnDecisionChanged;
 
 protected:
@@ -74,6 +77,7 @@ private:
 	float LastSeenTime = -1.0f;
 	bool bTargetVisible = false;
 	bool bHasActivePlayerInArena = false;
+	bool bCanAttack = false;
 	float NoActivePlayerSeconds = 0.0f;
 	/** 활동 가능 플레이어별 마지막 목격 위치와 시각. 기억 시간이 지나거나 활동 불가가 되면 제거한다. */
 	struct FSeenRecord

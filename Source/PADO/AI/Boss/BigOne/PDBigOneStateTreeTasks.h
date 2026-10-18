@@ -2,6 +2,7 @@
 // - Controller의 표적·시야·기억·복귀 조건·교전 단계를 StateTree에 전달
 // - 보이는 표적 추격과 마지막 목격 위치 수색, 이동 실패 시 재시도 대기
 // - 중앙 복귀, 복귀 중 전투 재개, 도착 후에만 전투 초기화
+// - 보스에 공격을 요청하고 실행 완료 후 회복 시간까지 대기
 #pragma once
 
 #include "CoreMinimal.h"
@@ -23,6 +24,7 @@ struct FPDBigOneObserveData
 	UPROPERTY(EditAnywhere, Category="Output") bool bHasRecentLastSeen = false;
 	UPROPERTY(EditAnywhere, Category="Output") FVector LastSeenLocation = FVector::ZeroVector;
 	UPROPERTY(EditAnywhere, Category="Output") bool bShouldReturnHome = false;
+	UPROPERTY(EditAnywhere, Category="Output") bool bCanAttack = false;
 	UPROPERTY(EditAnywhere) FStateTreeDelegateDispatcher OnDecisionChanged;
 	FDelegateHandle ListenerHandle;
 };
@@ -95,4 +97,28 @@ struct FPDBigOneReturnTask : public FStateTreeTaskCommonBase
 	virtual EStateTreeRunStatus EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
 	virtual EStateTreeRunStatus Tick(FStateTreeExecutionContext& Context, const float DeltaTime) const override;
 	virtual void ExitState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
+};
+
+USTRUCT()
+struct FPDBigOneAttackData
+{
+	GENERATED_BODY()
+	UPROPERTY(EditAnywhere, Category="Context") TObjectPtr<APDBigOneAIController> Controller;
+	bool bRecovering = false;
+	float RecoveryEndTime = 0.0f;
+};
+
+/**
+ * 보스에 공격을 요청하고 예고·실행이 끝날 때까지 기다린 뒤, 보스가 알려준 회복 시간만큼 더 기다린다.
+ * 시작하지 못하면 Failed, 회복까지 끝나면 Succeeded. 상태를 벗어나도 이미 결정한 공격을 취소하지 않는다.
+ */
+USTRUCT(meta=(DisplayName="BigOne Attack", Category="PADO|Boss"))
+struct FPDBigOneAttackTask : public FStateTreeTaskCommonBase
+{
+	GENERATED_BODY()
+	using FInstanceDataType = FPDBigOneAttackData;
+	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
+	FPDBigOneAttackTask() { bShouldStateChangeOnReselect = false; }
+	virtual EStateTreeRunStatus EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
+	virtual EStateTreeRunStatus Tick(FStateTreeExecutionContext& Context, const float DeltaTime) const override;
 };
