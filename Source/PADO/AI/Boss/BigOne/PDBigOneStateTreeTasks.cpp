@@ -55,6 +55,7 @@ void FPDBigOneObserveTask::CopyDecision(FInstanceDataType& Data)
 	Data.bHasRecentLastSeen = Controller->HasRecentLastSeen();
 	Data.LastSeenLocation = Controller->GetLastSeenLocation();
 	Data.bShouldReturnHome = Controller->ShouldReturnHome();
+	Data.bCanAttack = Controller->CanAttack();
 }
 
 EStateTreeRunStatus FPDBigOneObserveTask::EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
@@ -219,4 +220,37 @@ void FPDBigOneReturnTask::ExitState(FStateTreeExecutionContext& Context, const F
 {
 	FInstanceDataType& Data = Context.GetInstanceData(*this);
 	if (IsValid(Data.Controller) && !Data.bArrived) Data.Controller->StopMovement();
+}
+
+EStateTreeRunStatus FPDBigOneAttackTask::EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
+{
+	FInstanceDataType& Data = Context.GetInstanceData(*this);
+	APDBigOneAIController* Controller = Data.Controller.Get();
+	APDBigOne* BigOne = IsValid(Controller) ? Controller->GetBigOne() : nullptr;
+	Data.bRecovering = false;
+	Data.RecoveryEndTime = 0.0f;
+	// 공격 가능 여부는 Controller가 보이는 활동 가능 표적 기준으로 판정한다. 보스가 시작 순간 다시 확인한다.
+	if (!BigOne || !Controller->HasAuthority() || !Controller->CanAttack() || !BigOne->StartAttack(Controller->GetTarget()))
+	{
+		return EStateTreeRunStatus::Failed;
+	}
+	return EStateTreeRunStatus::Running;
+}
+
+EStateTreeRunStatus FPDBigOneAttackTask::Tick(FStateTreeExecutionContext& Context, const float DeltaTime) const
+{
+	FInstanceDataType& Data = Context.GetInstanceData(*this);
+	APDBigOneAIController* Controller = Data.Controller.Get();
+	const APDBigOne* BigOne = IsValid(Controller) ? Controller->GetBigOne() : nullptr;
+	if (!BigOne) return EStateTreeRunStatus::Failed;
+	if (BigOne->IsAttacking()) return EStateTreeRunStatus::Running;
+
+	const float Now = Controller->GetWorld()->GetTimeSeconds();
+	if (!Data.bRecovering)
+	{
+		// 보스가 예고·실행을 마쳤다. 회복 동안 공격하지 않고 반격할 틈을 준다.
+		Data.bRecovering = true;
+		Data.RecoveryEndTime = Now + BigOne->GetLastAttackRecoverySeconds();
+	}
+	return Now >= Data.RecoveryEndTime ? EStateTreeRunStatus::Succeeded : EStateTreeRunStatus::Running;
 }
