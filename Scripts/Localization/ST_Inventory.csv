@@ -7,6 +7,7 @@ Equipment.ItemFormat,{0}   {1}
 Equipment.HeldFormat,{0} · 손에 듦
 Container.Title,보관함
 Stash.Title,창고
+Stash.TradeTitle,창고    {0}
 Bag.Title,가방    {0}    {1}
 Bag.Loading,가방   불러오는 중…
 Format.Slots,{0}/{1}칸
@@ -46,8 +47,8 @@ Dialog.Confirm,확인
 Dialog.Cancel,취소
 Status.NotReady,인벤토리가 아직 준비되지 않았습니다.
 Status.Pending,이전 요청을 처리하는 중입니다.
-Status.SwapNeedsWeapon,장착칸의 무기는 빈 칸이나 다른 무기 자리에만 놓을 수 있습니다.
-Status.EquipNeedsWeapon,장착칸에는 무기만 넣을 수 있습니다.
+Status.SwapNeedsWeapon,이 장착칸에 맞는 장비와만 교체할 수 있습니다.
+Status.EquipNeedsWeapon,이 장착칸에 맞지 않는 아이템입니다.
 Status.TakeNeedsEmptyEquipment,상자·창고의 무기는 빈 장착칸에만 넣을 수 있습니다.
 Status.QuickslotNotUsable,퀵슬롯에 등록할 수 없는 아이템입니다.
 Status.QuickslotAlreadyHere,이미 {0}번에 등록돼 있습니다.
@@ -66,3 +67,23 @@ TimedAction.Remaining,{0}초
 TimedAction.Using,사용 중
 TimedAction.UsingItem,{0} 사용 중
 TimedAction.Progress,{0} · {1}초
+
+Equipment.Headwear,헬멧
+Equipment.BodyArmor,조끼
+Equipment.Backpack,배낭
+Result.ContainerNotEmpty,배낭을 비운 뒤 해제하거나 교체할 수 있습니다.
+Tooltip.CategoryEquipment,장비
+Tooltip.Stat.MaxHealth,최대 체력
+Tooltip.Stat.MoveSpeed,이동 속도
+Tooltip.Stat.AttackPower,공격력
+Tooltip.Stat.Defense,방어력
+Tooltip.StatAdd,{0} {1}
+Tooltip.StatMultiply,{0} ×{1}
+Tooltip.Line,"{0}\n{1}"
+Tooltip.Container,추가 수납 {0}칸 · 최대 무게 +{1}kg
+Tooltip.EquippedPassive,장착 중 특수 효과
+Stash.SearchHint,창고 검색 (아이템 이름)
+Stash.SearchCount,{0}개 찾음
+Stash.SearchMoveBlocked,검색을 지우면 창고 안에서 자리를 옮길 수 있습니다.
+Stash.Sort,정렬
+Stash.ReadyLocked,출격 준비 중에는 창고를 쓸 수 없습니다. 준비를 취소해 주세요.

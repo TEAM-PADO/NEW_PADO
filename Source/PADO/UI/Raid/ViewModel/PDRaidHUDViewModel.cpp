@@ -3,9 +3,15 @@
 #include "AbilitySystemGlobals.h"
 #include "AbilitySystem/Attribute/PDHealthAttributeSet.h"
 #include "AbilitySystem/Component/PDAbilitySystemComponent.h"
+#include "AbilitySystem/Definition/PDAbilityDefinition.h"
+#include "AbilitySystem/Targeting/PDActionTargeting.h"
+#include "Engine/LocalPlayer.h"
+#include "EnhancedInputSubsystems.h"
+#include "InputAction.h"
 #include "Character/PDCharacterBase.h"
 #include "Character/PDHealthComponent.h"
 #include "Character/PDPlayerState.h"
+#include "Core/Raid/PDRaidGameState.h"
 #include "Engine/World.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/Pawn.h"
@@ -18,6 +24,27 @@
 #include "Item/Definition/PDItemDefinition.h"
 #include "Item/PDWorldItemActor.h"
 #include "UI/PDUISettings.h"
+#include "UI/PDUISubsystem.h"
+#include "Interaction/Component/PDInteractionComponent.h"
+
+namespace PDRaidHUDViewModel
+{
+	/** 소생받지 못하면 사망까지 남은 초다. 소생 중에는 감소가 멈추고, 감소량을 모르면 -1이다. */
+	float DownedSecondsOf(const UPDHealthComponent& Life)
+	{
+		const float Drain = Life.GetDownedHealthDrainPerSecond();
+		return !Life.IsBeingRevived() && Drain > 0.f ? Life.GetDownedHealth() / Drain : -1.f;
+	}
+
+	/** 맵 이동 중 같은 사람의 PlayerState가 바뀌어도 PlayerId로 한 사람으로 본다. */
+	bool IsSameMember(const FPDRaidHUDMember& A, const FPDRaidHUDMember& B)
+	{
+		if (A.PlayerState && A.PlayerState == B.PlayerState) return true;
+		return A.PlayerId != 0 && A.PlayerId == B.PlayerId;
+	}
+}
+using PDRaidHUDViewModel::DownedSecondsOf;
+using PDRaidHUDViewModel::IsSameMember;
 
 FText UPDRaidHUDViewModel::Text(FName Key)
 {
@@ -39,6 +66,21 @@ FPDRaidHUDItem UPDRaidHUDViewModel::MakeItem(FGameplayTag Id, int32 Count) const
 	}
 	if (Id.IsValid() && Result.Name.IsEmpty()) Result.Name = Text(TEXT("Item.Unknown"));
 	return Result;
+}
+
+FKey UPDRaidHUDViewModel::FindActionKey(const TSoftObjectPtr<UInputAction>& Configured, const TCHAR* DefaultPath, const FKey& Fallback) const
+{
+	const ULocalPlayer* Player = GetOwningLocalPlayer();
+	const UEnhancedInputLocalPlayerSubsystem* Input = Player ? Player->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>() : nullptr;
+	const UInputAction* Action = Configured.IsNull() ? LoadObject<UInputAction>(nullptr, DefaultPath) : Configured.LoadSynchronous();
+	if (Input && Action)
+	{
+		for (const FKey& Key : Input->QueryKeysMappedToAction(Action))
+		{
+			if (Key.IsValid() && !Key.IsGamepadKey()) return Key;
+		}
+	}
+	return Fallback;
 }
 
 void UPDRaidHUDViewModel::Refresh()
@@ -95,16 +137,33 @@ void UPDRaidHUDViewModel::Refresh()
 	DownedHealth = bDowned ? Life->GetDownedHealth() : 0.f;
 	MaxDownedHealth = Life ? Life->GetMaxDownedHealth() : 0.f;
 	bBeingRevived = Life && Life->IsBeingRevived();
+	DownedSeconds = bDowned ? DownedSecondsOf(*Life) : -1.f;
+	// 동료에게도 쓸 수 있는 아이템(회복품 등)이면 자신·동료 사용 키를 안내한다. 코어의 동료 사용 판정과 같은 기준이다.
+	const UPDItemDefinition* HeldDefinition = Held ? Held->GetItemDefinition() : nullptr;
+	const UPDAbilityDefinition* UseAction = HeldDefinition ? HeldDefinition->UseAction.Get() : nullptr;
+	const UPDActionTargeting* UseTargeting = UseAction ? UseAction->ActionTargeting.Get() : nullptr;
+	bShowUseHints = UseTargeting && UseTargeting->AcceptsActivationTarget() && Life && Life->IsAlive();
+	if (bShowUseHints)
+	{
+		const UPDUISettings* Settings = GetDefault<UPDUISettings>();
+		SelfUseKey = FindActionKey(Settings->HeldItemSelfUseAction, TEXT("/Game/PADO/Player/Input/IA_Attack.IA_Attack"), EKeys::LeftMouseButton);
+		TeammateUseKey = FindActionKey(Settings->HeldItemTeammateUseAction, TEXT("/Game/PADO/Player/Input/IA_UseOnTeammate.IA_UseOnTeammate"), EKeys::RightMouseButton);
+	}
 	RefreshTimedAction();
+	RefreshRevivePrompt();
 	Members.Reset();
 	const AGameStateBase* GS = PC && PC->GetWorld() ? PC->GetWorld()->GetGameState() : nullptr;
+	const APDRaidGameState* Raid = Cast<APDRaidGameState>(GS);
 	if (GS)
 	{
 		for (APlayerState* Other : GS->PlayerArray)
 		{
 			if (!IsValid(Other) || Other == PS) continue;
+			// 본인의 이전 PlayerState가 잠시 남아 있어도 동료로 보이지 않게 한다.
+			if (PS && Other->GetPlayerId() != 0 && Other->GetPlayerId() == PS->GetPlayerId()) continue;
 			FPDRaidHUDMember Member;
 			Member.PlayerState = Other;
+			Member.PlayerId = Other->GetPlayerId();
 			Member.Name = FText::FromString(Other->GetPlayerName());
 			if (const APDPlayerState* PDState = Cast<APDPlayerState>(Other))
 			{
@@ -128,15 +187,61 @@ void UPDRaidHUDViewModel::Refresh()
 					Member.DownedHealth = MemberLife->GetDownedHealth();
 					Member.MaxDownedHealth = MemberLife->GetMaxDownedHealth();
 					Member.bBeingRevived = MemberLife->IsBeingRevived();
+					Member.DownedSeconds = MemberLife->IsDowned() ? DownedSecondsOf(*MemberLife) : -1.f;
 				}
+			}
+			// 레이드에서는 서버가 확정한 탈출·실패 결과가 체력 상태보다 앞선다. 진행 중이면 체력 상태를 그대로 쓴다.
+			const FPDRaidParticipant* Result = Raid && !MemberOverrides.Contains(Other) ? Raid->FindRaidParticipant(Other) : nullptr;
+			if (Result)
+			{
+				switch (Result->State)
+				{
+				case EPDRaidParticipantState::Extracting: Member.Status = EPDRaidHUDMemberStatus::Extracting; break;
+				case EPDRaidParticipantState::Extracted: Member.Status = EPDRaidHUDMemberStatus::Extracted; break;
+				case EPDRaidParticipantState::Failed:
+					Member.Status = Result->bLeaving ? EPDRaidHUDMemberStatus::Left : EPDRaidHUDMemberStatus::Dead;
+					break;
+				case EPDRaidParticipantState::Active:
+				default: break;
+				}
+			}
+			// 이전·새 PlayerState가 함께 있으면 폰이 붙은 쪽 하나만 보여 준다.
+			if (FPDRaidHUDMember* Existing = Members.FindByPredicate([&Member](const FPDRaidHUDMember& M) { return IsSameMember(M, Member); }))
+			{
+				if (!Existing->PlayerState->GetPawn() && Other->GetPawn()) *Existing = Member;
+				continue;
 			}
 			Members.Add(Member);
 		}
 	}
+	// 연결 끊김으로 남긴 사람이 새 PlayerState로 다시 보이면(맵 이동) 남긴 칸을 지운다.
+	DepartedMembers.RemoveAll([this](const FPDRaidHUDMember& Departed)
+	{
+		return Members.ContainsByPredicate([&Departed](const FPDRaidHUDMember& M)
+		{
+			return M.PlayerState != Departed.PlayerState && IsSameMember(M, Departed);
+		});
+	});
+	if (Raid)
+	{
+		// 서버 명단에서 사라진 동료(연결 종료)는 마지막 이름으로 칸을 남긴다. 이미 탈출했으면 탈출 완료를 유지한다.
+		for (const FPDRaidHUDMember& Previous : LastRaidMembers)
+		{
+			const bool bStillListed = Members.ContainsByPredicate([&Previous](const FPDRaidHUDMember& M) { return IsSameMember(M, Previous); });
+			const bool bAlreadyDeparted = DepartedMembers.ContainsByPredicate([&Previous](const FPDRaidHUDMember& M) { return IsSameMember(M, Previous); });
+			if (!bStillListed && !bAlreadyDeparted)
+			{
+				FPDRaidHUDMember& Departed = DepartedMembers.Add_GetRef(Previous);
+				Departed.Status = Previous.Status == EPDRaidHUDMemberStatus::Extracted ? EPDRaidHUDMemberStatus::Extracted : EPDRaidHUDMemberStatus::Disconnected;
+				Departed.DownedSeconds = -1.f;
+			}
+		}
+		LastRaidMembers = Members;
+	}
 	// 퇴장 직전에 제공한 상태는 PlayerArray에서 빠져도 해당 칸을 유지한다.
 	for (const auto& Member : DepartedMembers)
 	{
-		if (!Members.ContainsByPredicate([&Member](const FPDRaidHUDMember& M) { return M.PlayerState == Member.PlayerState; }))
+		if (!Members.ContainsByPredicate([&Member](const FPDRaidHUDMember& M) { return IsSameMember(M, Member); }))
 		{
 			Members.Add(Member);
 		}
@@ -287,6 +392,7 @@ void UPDRaidHUDViewModel::SetMemberStatus(APlayerState* Player, EPDRaidHUDMember
 		{
 			FPDRaidHUDMember Member;
 			Member.PlayerState = Player;
+			Member.PlayerId = Player->GetPlayerId();
 			Member.Name = FText::FromString(Player->GetPlayerName());
 			Member.Status = Status;
 			DepartedMembers.Add(Member);
@@ -302,6 +408,7 @@ void UPDRaidHUDViewModel::OnWorldChanged()
 	Extractions.Reset();
 	MemberOverrides.Reset();
 	DepartedMembers.Reset();
+	LastRaidMembers.Reset();
 	SelectedExtraction = NAME_None;
 	RaidEndServerTime = -1.;
 	LastHeldItem.Reset();
@@ -316,6 +423,18 @@ void UPDRaidHUDViewModel::NotifyConfirmedHit(bool bHeadshot)
 	OnConfirmedHit.Broadcast();
 }
 
+void UPDRaidHUDViewModel::RefreshExtraction()
+{
+	const APlayerController* PC = GetOwningPlayerController();
+	const UWorld* World = PC ? PC->GetWorld() : nullptr;
+	const APDRaidGameState* Raid = World ? World->GetGameState<APDRaidGameState>() : nullptr;
+	const FPDRaidParticipant* Self = Raid && PC->PlayerState ? Raid->FindRaidParticipant(PC->PlayerState) : nullptr;
+	UE_MVVM_SET_PROPERTY_VALUE(bExtracting, Self && Self->State == EPDRaidParticipantState::Extracting && !Self->bLeaving);
+	// 0초가 지나도 서버가 탈출을 확정하기 전까지는 대기 상태다. 화면은 0에서 멈추고 확정을 기다린다.
+	ExtractionDuration = bExtracting ? Self->ExtractionDurationSeconds : 0.f;
+	ExtractionRemaining = bExtracting ? FMath::Max(0.f, float(Self->ExtractionEndServerTime - Raid->GetServerWorldTimeSeconds())) : 0.f;
+}
+
 void UPDRaidHUDViewModel::RefreshTimedAction()
 {
 	APlayerController* PC = GetOwningPlayerController();
@@ -328,11 +447,29 @@ void UPDRaidHUDViewModel::RefreshTimedAction()
 	float Remaining = 0.f;
 	float Duration = 0.f;
 	const UPDAbilitySystemComponent* AbilitySystem = Cast<UPDAbilitySystemComponent>(UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(SelfPawn));
-	UE_MVVM_SET_PROPERTY_VALUE(bTimedAction, AbilitySystem && AbilitySystem->GetTimedActionProgress(Remaining, Duration) && Duration > 0.f);
+	bool bAction = AbilitySystem && AbilitySystem->GetTimedActionProgress(Remaining, Duration) && Duration > 0.f;
+
+	// 소생받는 쪽은 소생하는 사람의 시간 행동을 받지 못하므로 체력 컴포넌트의 복제된 소생 시작 시각으로 계산한다.
+	// 0초가 지나도 서버 확정 전이면 0초에서 기다리고, 소생이 끝나거나 끊기면 상태가 바뀌어 게이지가 사라진다.
+	float ReviveRemaining = 0.f;
+	float ReviveDuration = 0.f;
+	bTimedActionIsBeingRevived = !bAction && Life && Life->GetReviveProgress(ReviveRemaining, ReviveDuration) && ReviveDuration > 0.f;
+	if (bTimedActionIsBeingRevived)
+	{
+		bAction = true;
+		Remaining = ReviveRemaining;
+		Duration = ReviveDuration;
+	}
+
+	UE_MVVM_SET_PROPERTY_VALUE(bTimedAction, bAction);
 	TimedActionRemaining = bTimedAction ? Remaining : 0.f;
 	TimedActionDuration = bTimedAction ? Duration : 0.f;
 	TimedActionLabel = FText::GetEmpty();
-	if (bTimedAction)
+	if (bTimedActionIsBeingRevived)
+	{
+		TimedActionLabel = Text(TEXT("Gauge.BeingRevived"));
+	}
+	else if (bTimedAction)
 	{
 		// 시간 행동은 남은 시간만 알려 준다. 무엇인지는 지금 상태에서 고른다.
 		if (Life && Life->IsReviving())
@@ -346,4 +483,27 @@ void UPDRaidHUDViewModel::RefreshTimedAction()
 			TimedActionLabel = FText::Format(Text(TEXT("Gauge.UseItem")), HeldDefinition->DisplayName);
 		else TimedActionLabel = Text(TEXT("Gauge.Generic"));
 	}
+}
+
+void UPDRaidHUDViewModel::RefreshRevivePrompt()
+{
+ bShowRevivePrompt = false;
+ ReviveTargetName = FText::GetEmpty();
+ APlayerController* PC = GetOwningPlayerController();
+ APDCharacterBase* Body = PC ? Cast<APDCharacterBase>(PC->GetPawn()) : nullptr;
+ if (!Body || !Body->IsAlive()) return;
+ const UPDUISubsystem* UI = GetOwningLocalPlayer() ? GetOwningLocalPlayer()->GetSubsystem<UPDUISubsystem>() : nullptr;
+ if (UI && UI->IsWindowOpen()) return;
+ const UPDInteractionComponent* Interaction = Body->GetInteractionComponent();
+ AActor* Target = nullptr;
+ UPrimitiveComponent* Aimed = nullptr;
+ if (!Interaction || !Interaction->FindInteractionTarget(Target, Aimed)) return;
+ const APDCharacterBase* Ally = Cast<APDCharacterBase>(Target);
+ const UPDHealthComponent* AllyHealth = Ally ? Ally->GetHealthComponent() : nullptr;
+ if (!AllyHealth || !AllyHealth->IsDowned() || AllyHealth->IsBeingRevived()) return;
+ // FindInteractionTarget already invoked the target's CanInteract (range, wall, life and timed action).
+ const APlayerState* PlayerState = Ally->GetPlayerState();
+ ReviveTargetName = PlayerState ? FText::FromString(PlayerState->GetPlayerName()) : Text(TEXT("Member.Unknown"));
+ ReviveInteractKey = FindActionKey(TSoftObjectPtr<UInputAction>(), TEXT("/Game/PADO/GASP/Input/IA_Interact.IA_Interact"), EKeys::E);
+ bShowRevivePrompt = true;
 }

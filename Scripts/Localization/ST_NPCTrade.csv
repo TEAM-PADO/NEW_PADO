@@ -1,7 +1,7 @@
 Key,SourceString
 Title.Shop,정거장 · 보급 담당
 Tab.Trade,거래
-Tab.Quest,퀘스트
+Tab.Quest,의뢰
 Tab.Buy,구매
 Tab.Sell,판매
 Button.Close,닫기
@@ -16,10 +16,11 @@ Shop.Empty,상점 목록을 전달받으면 아이템 설명이 표시됩니다.
 Item.Select,아이템 선택
 Item.OfferFormat,◈ {0} · 재고 {1}
 Item.SaleFormat,◈ {0} · ×{1}
+Item.QuantityFormat,×{0}
 Sell.Title,판매할 아이템
-Sell.Hint,아이템을 판매 슬롯에 등록하세요. 선택한 슬롯의 수량을 조절하거나 목록에서 뺄 수 있습니다.
+Sell.Hint,왼쪽 가방·창고에서 아이템을 끌어 놓거나 더블클릭해 판매 칸에 올리세요. 판매 칸의 아이템을 가방·창고로 끌어 놓거나 더블클릭하면 판매에서 뺍니다.
 Sell.EmptySlot,빈 슬롯
-Sell.Remove,판매 목록에서 빼기
+Sell.PricePending,판매 가격은 거래 기능을 연결하면 표시됩니다.
 Quantity.Buy,구매 수량
 Quantity.Sell,선택한 판매 아이템 수량
 Quantity.Minus,−
@@ -40,4 +41,8 @@ Status.Failed,거래에 실패했습니다. 아이템과 크레딧을 다시 확
 Status.Timeout,거래 결과가 지연되고 있습니다. 최신 정보 확인 후 다시 거래해주세요.
 Status.RefreshRequired,거래 결과와 최신 정보를 먼저 확인해주세요.
 Quest.Pending,퀘스트 화면 연결 예정
-Hint.Close,Esc · 닫기
+Hint.Close,Tab · Esc  닫기
+Tab.Craft,제작
+Tab.CoreCraft,코어 제작
+Tab.Upgrade,강화
+Service.Pending,재화·해금 저장을 연결한 뒤 이용할 수 있습니다.

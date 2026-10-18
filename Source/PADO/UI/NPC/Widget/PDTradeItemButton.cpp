@@ -66,11 +66,12 @@ void UPDTradeItemButton::NativePreConstruct()
 	RefreshEntry();
 }
 
-void UPDTradeItemButton::SetEntry(const FPDTradeItem& Item, int32 Quantity, bool bSaleSlot)
+void UPDTradeItemButton::SetEntry(const FPDTradeItem& Item, int32 Quantity, bool bSaleSlot, bool bInPriceKnown)
 {
 	Entry = Item;
 	DisplayQuantity = Quantity;
 	bSale = bSaleSlot;
+	bPriceKnown = bInPriceKnown;
 	bEmptySlot = false;
 	SetIsSelectable(true);
 	SetIsToggleable(true);
@@ -108,9 +109,11 @@ void UPDTradeItemButton::RefreshEntry()
 	ItemName->SetJustification(bEmptySlot ? ETextJustify::Center : ETextJustify::Left);
 	SetToolTipText(bEmptySlot ? FText::GetEmpty() : Entry.DisplayName);
 	ItemName->SetText(bEmptySlot ? UPDTradeViewModel::Text(TEXT("Sell.EmptySlot")) : Entry.DisplayName);
-	ItemPrice->SetText(bEmptySlot ? FText::GetEmpty() : FText::Format(
-		UPDTradeViewModel::Text(bSale ? TEXT("Item.SaleFormat") : TEXT("Item.OfferFormat")),
-		FText::AsNumber(Entry.UnitPrice), FText::AsNumber(DisplayQuantity)));
+	// 가격을 모르는 미리보기(거래 연결 전)는 0 대신 수량만 보인다.
+	ItemPrice->SetText(bEmptySlot ? FText::GetEmpty() : !bPriceKnown
+		? FText::Format(UPDTradeViewModel::Text(TEXT("Item.QuantityFormat")), FText::AsNumber(DisplayQuantity))
+		: FText::Format(UPDTradeViewModel::Text(bSale ? TEXT("Item.SaleFormat") : TEXT("Item.OfferFormat")),
+			FText::AsNumber(Entry.UnitPrice), FText::AsNumber(DisplayQuantity)));
 	if (auto* Texture = bEmptySlot ? nullptr : Entry.Icon.LoadSynchronous())
 	{
 		ItemImage->SetBrushFromTexture(Texture);

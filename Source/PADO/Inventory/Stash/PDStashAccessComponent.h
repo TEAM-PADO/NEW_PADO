@@ -30,7 +30,18 @@ public:
 	/** 서버가 가림을 볼 때 겨누는 지점이다. 주인 액터 위치다. */
 	FVector GetAccessLocation() const;
 
+	/** 인벤토리(Tab)를 열면 거리와 관계없이 이 창고가 함께 열린다. 거점·정거장의 창고에서 켠다. */
+	bool IsOpenWithInventory() const { return bOpenWithInventory; }
+	void SetOpenWithInventory(bool bInOpenWithInventory) { bOpenWithInventory = bInOpenWithInventory; }
+
+	/** 이 월드에서 인벤토리와 함께 열리는 창고다. 없으면(레이드 등) null이다. */
+	static UPDStashAccessComponent* FindInventoryStash(const UWorld* World);
+
 protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "PD|Inventory|Stash")
 	FText DisplayName;
+
+	/** 켜면 인벤토리를 열 때 맵 어디서나 함께 열린다(타르코프식 거점·정거장). 끄면 다가가서 상호작용해야 열린다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "PD|Inventory|Stash")
+	bool bOpenWithInventory = false;
 };

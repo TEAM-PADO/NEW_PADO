@@ -66,6 +66,9 @@ private:
     bool bPreviousControllerRotation = false;
     float ExecutionStartedAt = 0.f;
     float LastRequestAt = -100.f;
+    // Geometry is checked for the capsule used by the standing root-motion montage.
+    bool GetExecutionCapsule(FVector& Center, float& Radius, float& HalfHeight) const;
+    bool CanStandForTraversal() const;
     bool SelectMontage(FPDTraversalState& Plan) const;
     bool SetWarpTargets(FPDTraversalState& Plan) const;
     void BindAbilitySystem();

@@ -12,6 +12,7 @@ class UTPSAnimationProfile;
 class UTPSCharacterMovementComponent;
 class UAnimMontage;
 class UPDRecoilComponent;
+struct FMinimalViewInfo;
 
 /** Camera placement for one aim state. */
 USTRUCT(BlueprintType)
@@ -55,8 +56,15 @@ class PADO_API ATPSCharacterBase : public APDCharacterBase, public IPDAimStatePr
 public:
     ATPSCharacterBase(const FObjectInitializer& ObjectInitializer = FObjectInitializer::Get());
     virtual void Tick(float DeltaSeconds) override;
+    virtual void CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult) override;
+    /** 관전 대상이 바뀔 때 이전 대상의 카메라 보간 상태를 초기화합니다. */
+    virtual void BecomeViewTarget(APlayerController* PC) override;
+    virtual void EndViewTarget(APlayerController* PC) override;
     virtual void Jump() override;
+    virtual void CheckJumpInput(float DeltaTime) override;
     virtual void NotifyControllerChanged() override;
+    virtual void OnStartCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust) override;
+    virtual void OnEndCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust) override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
     UFUNCTION(BlueprintCallable, Category="TPS|Input") void Move(FVector2D Input);
@@ -65,6 +73,8 @@ public:
     UFUNCTION(BlueprintCallable, Category="TPS|Input") void SetSprintIntent(bool bEnabled);
     UFUNCTION(BlueprintCallable, Category="TPS|Input") void SetWalkIntent(bool bEnabled);
     UFUNCTION(BlueprintCallable, Category="TPS|Input") void SetCrouchIntent(bool bEnabled);
+    /** Stand using CMC's collision check; only clear the toggle after standing succeeds. */
+    UFUNCTION(BlueprintCallable, Category="TPS|Input") bool TryExitCrouchForAction();
     UFUNCTION(BlueprintPure, Category="TPS|Movement") UTPSCharacterMovementComponent* GetTPSMovement() const;
     UFUNCTION(BlueprintPure, Category="TPS|Animation") FRotator GetAimViewRotation() const;
     UFUNCTION(BlueprintPure, Category="TPS|Animation") FTPSAnimationState GetAnimationState() const;
@@ -149,6 +159,13 @@ protected:
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="PADO|Aim") FPDAimCameraPose AimingCameraPose;
     /** Higher is faster. 12 settles in about 0.2-0.3 seconds. */
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="PADO|Aim", meta=(ClampMin="0.1")) float AimCameraInterpSpeed = 12.f;
+    /** Smooth only the capsule height step, preserving jump motion and authored aim camera offsets. */
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="TPS|Camera", meta=(ClampMin="0.1")) float CrouchCameraInterpSpeed = 12.f;
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="TPS|Camera", meta=(ClampMin="0.1")) float ActionCameraInterpSpeed = 12.f;
+    /** 호스트가 원격 동료를 관전할 때 수신된 시점 회전을 부드럽게 따라가는 속도입니다. */
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="TPS|Camera", meta=(ClampMin="0.1")) float SpectatingCameraRotationInterpSpeed = 12.f;
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="TPS|Camera") FVector TraversalCameraSocketOffset = FVector(0.f, 0.f, 20.f);
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="TPS|Camera", meta=(ClampMin="0")) float TraversalCameraArmExtension = 35.f;
     /** Turn off to shoulder and aim empty-handed, e.g. to check the camera. */
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="PADO|Aim") bool bRequireHeldItemToAim = true;
 
@@ -166,6 +183,24 @@ private:
     int32 LastPresentedRevision = 0;
     TWeakObjectPtr<UAnimMontage> PresentedMontage;
     TWeakObjectPtr<UAnimInstance> PresentationAnimInstance;
+    float CrouchCameraOffset = 0.f;
+    FVector LastCameraLocation = FVector::ZeroVector;
+    FVector ActionCameraOffset = FVector::ZeroVector;
+    bool bCameraLocationInitialized = false;
+    /** 로컬 관전자에게 표시할 때만 사용하는 상태이며 서버 판정과 복제에는 사용하지 않습니다. */
+    TWeakObjectPtr<APlayerController> CameraViewer;
+    FRotator SpectatingCameraRotation = FRotator::ZeroRotator;
+    bool bSpectatingCameraInitialized = false;
+    /** 앉기 때만 발 기준 높이를 보간하며 실제 캐릭터의 수직 이동과 분리합니다. */
+    float SpectatingCameraHeight = 0.f;
+    float LastSpectatingCapsuleHalfHeight = 0.f;
+    float LastSpectatingMeshOffsetZ = 0.f;
+    float LastSpectatingCapsuleBottomZ = 0.f;
+    bool bSpectatingCrouchTransition = false;
+    // Remember the physical sprint press even when a ceiling refuses it. Held
+    // Triggered events must not repeatedly undo a later crouch press.
+    bool bSprintInputDown = false;
+    bool bSprintPressAccepted = false;
 
     UFUNCTION() void OnRep_AnimationProfile();
     UFUNCTION() void OnRep_AnimationAction();
@@ -176,4 +211,8 @@ private:
     void UpdateAimState();
     const FPDAimCameraPose& GetAimCameraPose(EPDAimState State) const;
     void UpdateAimCamera(float DeltaSeconds);
+    void AddCrouchCameraOffset(float HeightAdjustment);
+    void UpdateCrouchCamera(float DeltaSeconds);
+    /** 메시의 기존 이동 보간과 호스트 관전 회전 보간을 최종 카메라에 반영하고 벽 충돌을 재검사합니다. */
+    void UpdateSpectatingCamera(float DeltaSeconds, FMinimalViewInfo& OutResult);
 };

@@ -22,4 +22,12 @@ struct PADO_API FPDProfileData
 
 	UPROPERTY(BlueprintReadOnly)
 	FPDPersonalItemSnapshot Items;
+
+	/** 결과가 디스크에 확정되지 않은 출격입니다. 유효한 기록을 로드하면 휴대품 손실을 적용합니다. */
+	UPROPERTY(BlueprintReadOnly)
+	FGuid ActiveRaidId;
+
+	/** 마지막으로 탈출·실패·시작 전 취소 결과를 반영한 출격입니다. 늦은 결과와 구분합니다. */
+	UPROPERTY(BlueprintReadOnly)
+	FGuid ResolvedRaidId;
 };

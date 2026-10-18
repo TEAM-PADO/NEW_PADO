@@ -1,10 +1,16 @@
 #include "UI/NPC/Widget/PDNPCTradeWidget.h"
 
+#include "UI/Common/PDInputKeyWidget.h"
+#include "UI/Inventory/PDInventoryItemWidget.h"
+#include "UI/Inventory/PDInventorySlotGridWidget.h"
+#include "UI/Inventory/PDInventoryUISettings.h"
+#include "UI/Inventory/PDInventoryUIUtils.h"
 #include "UI/NPC/PDTradeViewModel.h"
 #include "UI/NPC/PDTradeDragDropOperation.h"
 #include "UI/NPC/Widget/PDTradeItemButton.h"
 #include "UI/Common/PDButtonBase.h"
 #include "UI/Common/PDUITheme.h"
+#include "UI/PDUISettings.h"
 #include "UI/PDUISubsystem.h"
 #include "Blueprint/WidgetTree.h"
 #include "CommonTextBlock.h"
@@ -25,6 +31,27 @@
 #include "Engine/LocalPlayer.h"
 #include "Engine/Texture2D.h"
 
+namespace PDNPCTrade
+{
+	/** 판매 칸이 처음 보이는 줄 수다. 다 차면 한 줄씩 늘고, 넘치는 줄은 스크롤한다. */
+	constexpr int32 SaleVisibleRows = 3;
+
+	/** 판매 칸에 그린 내용(칸·묶음·수량)이 같은지다. 같으면 타일을 다시 만들지 않는다. */
+	bool SameEntries(const TArray<FPDItemContainerEntry>& A, const TArray<FPDItemContainerEntry>& B)
+	{
+		if (A.Num() != B.Num()) return false;
+		for (int32 Index = 0; Index < A.Num(); ++Index)
+		{
+			if (A[Index].SlotIndex != B[Index].SlotIndex || A[Index].Item.InstanceId != B[Index].Item.InstanceId ||
+				A[Index].Item.ItemId != B[Index].Item.ItemId || A[Index].Item.Quantity != B[Index].Item.Quantity)
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+}
+
 namespace
 {
 	FText TradeText(const TCHAR* Key) { return UPDTradeViewModel::Text(Key); }
@@ -35,6 +62,31 @@ namespace
 		Slot->SetSize(Size);
 		Slot->SetPadding(Padding);
 	}
+
+	const EPDServiceTab AllServiceTabs[] = {
+		EPDServiceTab::Trade, EPDServiceTab::Craft, EPDServiceTab::Quest, EPDServiceTab::CoreCraft, EPDServiceTab::Upgrade};
+
+	/** 화면 전환기 순서다. 제작·코어 제작·강화는 연결 전까지 준비 중 화면 하나를 같이 쓴다. */
+	constexpr int32 TradePageIndex = 0;
+	constexpr int32 QuestPageIndex = 1;
+	constexpr int32 PendingPageIndex = 2;
+
+	const TCHAR* TabKey(const EPDServiceTab Tab)
+	{
+		switch (Tab)
+		{
+		case EPDServiceTab::Craft:
+			return TEXT("Tab.Craft");
+		case EPDServiceTab::Quest:
+			return TEXT("Tab.Quest");
+		case EPDServiceTab::CoreCraft:
+			return TEXT("Tab.CoreCraft");
+		case EPDServiceTab::Upgrade:
+			return TEXT("Tab.Upgrade");
+		default:
+			return TEXT("Tab.Trade");
+		}
+	}
 }
 
 UPDNPCTradeWidget::UPDNPCTradeWidget(const FObjectInitializer& Initializer) : Super(Initializer)
@@ -42,9 +94,18 @@ UPDNPCTradeWidget::UPDNPCTradeWidget(const FObjectInitializer& Initializer) : Su
 	bIsBackHandler = true;
 	InputMode = EPDUIInputMode::Menu;
 	ViewModelClass = UPDTradeViewModel::StaticClass();
+	// 빈 곳을 눌러도 초점이 창에 남아야 Q·E 탭 이동이 여기로 온다.
+	SetIsFocusable(true);
 }
 
 UCommonTextBlock* UPDNPCTradeWidget::AddText(UVerticalBox* Parent, FText Label, bool bMuted, bool bTitle)
+{
+	UCommonTextBlock* Text = MakeText(MoveTemp(Label), bMuted, bTitle);
+	Parent->AddChildToVerticalBox(Text)->SetPadding(FMargin(0, 0, 0, 6));
+	return Text;
+}
+
+UCommonTextBlock* UPDNPCTradeWidget::MakeText(FText Label, bool bMuted, bool bTitle)
 {
 	const FName BaseName = bMuted ? FName(TEXT("Text_Sub")) : NAME_None;
 	auto* Text = WidgetTree->ConstructWidget<UCommonTextBlock>(UCommonTextBlock::StaticClass(),
@@ -62,7 +123,6 @@ UCommonTextBlock* UPDNPCTradeWidget::AddText(UVerticalBox* Parent, FText Label, 
 	Font.Size = bTitle ? Theme->TitleFontSize : Theme->BodyFontSize;
 	Text->SetFont(Font);
 	Text->SetColorAndOpacity(bMuted ? Theme->Muted : Theme->Foreground);
-	Parent->AddChildToVerticalBox(Text)->SetPadding(FMargin(0, 0, 0, 6));
 	return Text;
 }
 
@@ -120,22 +180,38 @@ TSharedRef<SWidget> UPDNPCTradeWidget::RebuildWidget()
 		auto* Identity = WidgetTree->ConstructWidget<UVerticalBox>();
 		FillTradeSlot(Header->AddChildToHorizontalBox(Identity), .8f);
 		ShopNameText = AddText(Identity, TradeText(TEXT("Title.Shop")), false, true);
-		TradeTab = AddButton(Header, TEXT("Tab.Trade"), [this] { ShowTradeTab(); });
-		QuestTab = AddButton(Header, TEXT("Tab.Quest"), [this] { ShowQuestTab(); });
+		TabRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("ServiceTabs"));
+		Header->AddChildToHorizontalBox(TabRow);
+		const auto* Settings = GetDefault<UPDUISettings>();
+		PreviousTabHint = WidgetTree->ConstructWidget<UPDInputKeyWidget>();
+		PreviousTabHint->IconHeight = 28.f;
+		PreviousTabHint->SetKey(Settings->NPCPreviousTabKey);
+		NextTabHint = WidgetTree->ConstructWidget<UPDInputKeyWidget>();
+		NextTabHint->IconHeight = 28.f;
+		NextTabHint->SetKey(Settings->NPCNextTabKey);
+		TabButtons.Reset();
+		for (const EPDServiceTab Tab : AllServiceTabs)
+		{
+			TabButtons.Add(AddButton(TabRow, TabKey(Tab), [this, Tab] { ShowServiceTab(Tab); }));
+		}
 		auto* Wallet = WidgetTree->ConstructWidget<UVerticalBox>();
 		FillTradeSlot(Header->AddChildToHorizontalBox(Wallet), .8f, FMargin(24, 0));
 		CreditsText = AddText(Wallet, TradeText(TEXT("Credits.Unknown")));
 		CloseButton = AddButton(Header, TEXT("Button.Close"), [this] { CloseScreen(); });
 		ServiceSwitcher = WidgetTree->ConstructWidget<UWidgetSwitcher>();
-		Body->AddChildToVerticalBox(ServiceSwitcher)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+		UVerticalBoxSlot* SwitcherSlot = Body->AddChildToVerticalBox(ServiceSwitcher);
+		SwitcherSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+		// 스크롤에 반쯤 걸린 마지막 줄이 아래 안내 문구에 붙어 보이지 않게 띄운다.
+		SwitcherSlot->SetPadding(FMargin(0, 0, 0, 12));
 		auto* Columns = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("TradeColumns"));
 		ServiceSwitcher->AddChild(Columns);
 		InventoryHost = WidgetTree->ConstructWidget<USizeBox>();
 		FillTradeSlot(Columns->AddChildToHorizontalBox(InventoryHost), 1.f, FMargin(12, 0));
 		InventoryFallback = WidgetTree->ConstructWidget<UVerticalBox>();
 		InventoryHost->AddChild(InventoryFallback);
-		auto* Detail = WidgetTree->ConstructWidget<UVerticalBox>();
+		auto* Detail = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("TradeDetail"));
 		FillTradeSlot(Columns->AddChildToHorizontalBox(Detail), 1.f, FMargin(12, 0));
+		DetailColumn = Detail;
 		auto* ModeTabs = WidgetTree->ConstructWidget<UHorizontalBox>();
 		Detail->AddChildToVerticalBox(ModeTabs)->SetPadding(FMargin(0, 0, 0, 12));
 		BuyTab = AddButton(ModeTabs, TEXT("Tab.Buy"), [this] { if (ViewModel) ViewModel->SetMode(EPDTradeMode::Buy); });
@@ -153,9 +229,27 @@ TSharedRef<SWidget> UPDNPCTradeWidget::RebuildWidget()
 		IconSize->AddChild(IconScale);
 		IconScale->AddChild(SelectedImage);
 		SelectedImage->SetDesiredSizeOverride(FVector2D(140));
-		SaleGrid = WidgetTree->ConstructWidget<UUniformGridPanel>(UUniformGridPanel::StaticClass(), TEXT("SaleSlots"));
-		SaleGrid->SetSlotPadding(FMargin(4));
-		TradeSwitcher->AddChild(SaleGrid);
+		// 판매 칸은 가방과 같은 인벤토리 격자·타일이다(Project Settings > Game > PADO Inventory UI).
+		if (const TSubclassOf<UPDInventorySlotGridWidget> GridClass = GetDefault<UPDInventoryUISettings>()->SlotGridWidgetClass.LoadSynchronous())
+		{
+			SaleGrid = CreateWidget<UPDInventorySlotGridWidget>(this, GridClass);
+			SaleGrid->SetExternalItemHandlers(
+				FPDItemTileDrag::CreateUObject(this, &ThisClass::MakeSaleDrag),
+				FPDItemTileAction::CreateUObject(this, &ThisClass::HandleSaleDoubleClick),
+				FPDItemTileAction::CreateUObject(this, &ThisClass::HandleSaleClick));
+			// 처음 보이는 줄 수만큼의 높이에 두고, 칸이 늘면 스크롤한다.
+			SaleHost = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("SaleSlotsHost"));
+			UScrollBox* SaleScroll = WidgetTree->ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("SaleSlotsScroll"));
+			SaleScroll->SetAlwaysShowScrollbar(true);
+			SaleHost->AddChild(SaleScroll);
+			SaleScroll->AddChild(SaleGrid);
+			TradeSwitcher->AddChild(SaleHost);
+		}
+		else
+		{
+			// 판매 화면 자리(전환기 1번)는 비워 둔다.
+			TradeSwitcher->AddChild(WidgetTree->ConstructWidget<USizeBox>());
+		}
 		SelectedName = AddText(DetailTop, TradeText(TEXT("Item.Select")), false, true);
 		// Only unusually long item descriptions scroll; slots and removal stay in view.
 		auto* DescriptionSize = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("ItemDescriptionHost"));
@@ -166,12 +260,7 @@ TSharedRef<SWidget> UPDNPCTradeWidget::RebuildWidget()
 		auto* DescriptionBox = WidgetTree->ConstructWidget<UVerticalBox>();
 		DescriptionScroll->AddChild(DescriptionBox);
 		SelectedDescription = AddText(DescriptionBox, TradeText(TEXT("Status.BackendPending")), true);
-		auto* RemoveRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("SaleRemoveRow"));
-		DetailTop->AddChildToVerticalBox(RemoveRow)->SetPadding(FMargin(0, 0, 0, 6));
-		RemoveButton = AddButton(RemoveRow, TEXT("Sell.Remove"), [this]
-		{
-			if (ViewModel) ViewModel->RemoveSellItem(SelectedSaleId);
-		});
+		// 판매에서 빼기는 판매 타일을 가방·창고로 끌어 놓거나 더블클릭해서 한다(버튼 없음).
 		QuantityLabel = AddText(Detail, TradeText(TEXT("Quantity.Buy")), true);
 		auto* QuantityRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("TradeQuantityRow"));
 		Detail->AddChildToVerticalBox(QuantityRow)->SetPadding(FMargin(0, 0, 0, 8));
@@ -199,8 +288,11 @@ TSharedRef<SWidget> UPDNPCTradeWidget::RebuildWidget()
 		QuestHost->AddChild(QuestFallback);
 		AddText(QuestFallback, TradeText(TEXT("Tab.Quest")), false, true);
 		AddText(QuestFallback, TradeText(TEXT("Quest.Pending")), true);
+		PendingPage = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("PendingPage"));
+		ServiceSwitcher->AddChild(PendingPage);
 		StatusLabel = AddText(Body, FText::GetEmpty(), true);
 		AddText(Body, TradeText(TEXT("Hint.Close")), true);
+		ApplyServiceTabs();
 	}
 	return Super::RebuildWidget();
 }
@@ -266,6 +358,42 @@ bool UPDNPCTradeWidget::RegisterSale(FName StackId, int32 Quantity)
 	return ViewModel->AddSellItem(StackId, Quantity);
 }
 
+bool UPDNPCTradeWidget::SellFromInventory(FName StackId, int32 Quantity, int32 TargetSlot)
+{
+	if (!ViewModel || ViewModel->bBusy || !ServiceTabs.Contains(EPDServiceTab::Trade)) return false;
+	if (ActiveTab != EPDServiceTab::Trade) ShowServiceTab(EPDServiceTab::Trade);
+	if (ViewModel->Mode != EPDTradeMode::Sell) ViewModel->SetMode(EPDTradeMode::Sell);
+	// 놓은 판매 칸이 비어 있으면 그 칸에 둔다. 다른 묶음이 있으면 앞의 빈 칸이다.
+	const FName* Occupant = TargetSlot != INDEX_NONE ? SaleSlots.FindKey(TargetSlot) : nullptr;
+	if (TargetSlot >= 0 && TargetSlot < UPDTradeViewModel::SellSlotCount && (!Occupant || *Occupant == StackId))
+	{
+		SaleSlots.Add(StackId, TargetSlot);
+	}
+	// 이미 판매 칸에 있으면 남은 수량만 더한다. 다 올렸으면 그 칸을 고르기만 한다.
+	const auto* Stack = ViewModel->FindStack(StackId);
+	const auto* Line = ViewModel->SellLines.FindByPredicate([StackId](const auto& Entry) { return Entry.EntryId == StackId; });
+	const int32 Remaining = Stack ? Stack->AvailableQuantity - (Line ? Line->Quantity : 0) : Quantity;
+	const int32 ToAdd = FMath::Min(Quantity, Remaining);
+	if (Line && ToAdd <= 0)
+	{
+		SelectedSaleId = StackId;
+		Render();
+		return true;
+	}
+	return RegisterSale(StackId, FMath::Max(ToAdd, 1));
+}
+
+void UPDNPCTradeWidget::NativeOnDragEnter(const FGeometry& Geometry, const FDragDropEvent& Event, UDragDropOperation* Operation)
+{
+	Super::NativeOnDragEnter(Geometry, Event, Operation);
+	// 가방에서 끌기 시작하면 판매 칸이 보이게 판매로 바꾼다.
+	if (Cast<UPDTradeDragDropOperation>(Operation) && ActiveTab == EPDServiceTab::Trade && ViewModel && !ViewModel->bBusy &&
+		ViewModel->Mode != EPDTradeMode::Sell)
+	{
+		ViewModel->SetMode(EPDTradeMode::Sell);
+	}
+}
+
 void UPDNPCTradeWidget::BuildInventoryFallback()
 {
 	if (!InventoryFallback || InventoryWidget) return;
@@ -294,7 +422,7 @@ void UPDNPCTradeWidget::BuildInventoryFallback()
 
 void UPDNPCTradeWidget::BuildItemLists()
 {
-	if (!OfferGrid || !SaleGrid) return;
+	if (!OfferGrid) return;
 	if (!ViewModel || !ViewModel->bSnapshotKnown)
 	{
 		OfferGrid->ClearChildren();
@@ -326,26 +454,168 @@ void UPDNPCTradeWidget::BuildItemLists()
 		Tile->SetIsSelected(Offer.EntryId == ViewModel->SelectedOfferId, false);
 		Tile->SetIsEnabled(!ViewModel->bBusy && ViewModel->Mode == EPDTradeMode::Buy);
 	}
-	// Quantity/selection changes only rebuild the small sale grid, not the whole catalog.
-	SaleGrid->ClearChildren();
 	if (ViewModel && !ViewModel->SellLines.ContainsByPredicate([this](const auto& Line) { return Line.EntryId == SelectedSaleId; }))
 	{
 		SelectedSaleId = ViewModel->SellLines.IsEmpty() ? NAME_None : ViewModel->SellLines[0].EntryId;
 	}
-	for (int32 Index = 0; Index < UPDTradeViewModel::SellSlotCount; ++Index)
+	// 판매 줄은 놓은 칸에 그린다. 칸을 고르지 않은 줄은 앞의 빈 칸이다.
+	AssignSaleSlots();
+	if (!SaleGrid) return;
+	TArray<FPDItemContainerEntry> SaleEntries;
+	if (ViewModel)
 	{
-		auto* Tile = CreateWidget<UPDTradeItemButton>(this);
-		if (ViewModel && ViewModel->SellLines.IsValidIndex(Index))
+		for (const TPair<FName, int32>& Pair : SaleSlots)
 		{
-			const auto& Line = ViewModel->SellLines[Index];
-			if (const auto* Stack = ViewModel->FindStack(Line.EntryId)) Tile->SetEntry(*Stack, Line.Quantity, true);
-			Tile->SetIsSelected(Line.EntryId == SelectedSaleId, false);
-			Tile->SetIsEnabled(!ViewModel->bBusy);
-			Tile->OnClicked().AddWeakLambda(this, [this, Id = Line.EntryId] { SelectedSaleId = Id; Render(); });
+			const FName StackId = Pair.Key;
+			const FPDTradeLine* Line = ViewModel->SellLines.FindByPredicate([StackId](const FPDTradeLine& Entry) { return Entry.EntryId == StackId; });
+			const FPDTradeItem* Stack = ViewModel->FindStack(StackId);
+			if (!Line || !Stack) continue;
+			FPDItemContainerEntry& Entry = SaleEntries.AddDefaulted_GetRef();
+			Entry.SlotIndex = Pair.Value;
+			Entry.Item = Stack->Item;
+			if (!Entry.Item.ItemId.IsValid())
+			{
+				Entry.Item.ItemId = FGameplayTag::RequestGameplayTag(Stack->ItemId, false);
+			}
+			Entry.Item.Quantity = Line->Quantity;
 		}
-		else Tile->SetEmptySlot();
-		SaleGrid->AddChildToUniformGrid(Tile, Index / 3, Index % 3);
+		SaleEntries.Sort([](const FPDItemContainerEntry& A, const FPDItemContainerEntry& B) { return A.SlotIndex < B.SlotIndex; });
 	}
+	// 처음에는 SaleVisibleRows줄이고, 마지막 줄까지 차면 한 줄씩 늘린다(늘 빈 칸이 하나 이상 있다). 넘치면 스크롤한다.
+	const float CellSize = SaleCellSize > 0.f ? SaleCellSize : GetDefault<UPDInventoryUISettings>()->CellSize;
+	const int32 Columns = FMath::Max(SaleColumns > 0 ? SaleColumns : GetDefault<UPDInventoryUISettings>()->GridColumns, 1);
+	const int32 HighestSlot = SaleEntries.IsEmpty() ? INDEX_NONE : SaleEntries.Last().SlotIndex;
+	const int32 Rows = FMath::Max(PDNPCTrade::SaleVisibleRows, FMath::DivideAndRoundUp(HighestSlot + 2, Columns));
+	const int32 DisplaySlots = FMath::Min(Rows * Columns, UPDTradeViewModel::SellSlotCount);
+	// 판매 줄·칸 크기·칸 수가 바뀔 때만 타일을 다시 만든다. 누르는 동안 다시 만들면 끌기가 끊긴다.
+	if (!PDNPCTrade::SameEntries(SaleEntries, RenderedSaleEntries) || !FMath::IsNearlyEqual(CellSize, RenderedSaleCellSize) ||
+		DisplaySlots != RenderedSaleSlots)
+	{
+		RenderedSaleEntries = SaleEntries;
+		RenderedSaleCellSize = CellSize;
+		RenderedSaleSlots = DisplaySlots;
+		SaleGrid->SetColumnOverride(Columns);
+		SaleGrid->RefreshEntries(SaleEntries, DisplaySlots, CellSize);
+		if (SaleHost) SaleHost->SetHeightOverride(PDNPCTrade::SaleVisibleRows * CellSize);
+	}
+	const int32* SelectedSlot = SaleSlots.Find(SelectedSaleId);
+	SaleGrid->SetExternalSelection(SelectedSlot ? *SelectedSlot : INDEX_NONE);
+}
+
+int32 UPDNPCTradeWidget::GetSaleColumns() const
+{
+	return FMath::Max(SaleColumns > 0 ? SaleColumns : GetDefault<UPDInventoryUISettings>()->GridColumns, 1);
+}
+
+void UPDNPCTradeWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
+{
+	Super::NativeTick(MyGeometry, InDeltaTime);
+	// 판매 칸을 가방과 같은 규칙(설정 칸 크기에 가까운 칸으로 빈틈없이)으로 가운데 칸 너비에 맞춘다. 너비가 바뀔 때만 다시 잰다.
+	// 스크롤 막대는 늘 자리를 차지하므로 그 너비를 뺀다.
+	const UScrollBox* SaleScroll = SaleHost ? Cast<UScrollBox>(SaleHost->GetContent()) : nullptr;
+	const float ScrollbarWidth = SaleScroll
+		? SaleScroll->GetScrollbarThickness().X + SaleScroll->GetScrollbarPadding().Left + SaleScroll->GetScrollbarPadding().Right : 0.f;
+	const float Width = DetailColumn ? DetailColumn->GetCachedGeometry().GetLocalSize().X - ScrollbarWidth : 0.f;
+	int32 Columns = 0;
+	float Cell = 0.f;
+	if (Width > 1.f && !FMath::IsNearlyEqual(Width, SaleFittedWidth, 1.f) && PDInventoryUI::FitCellsToWidth(Width, Columns, Cell))
+	{
+		SaleFittedWidth = Width;
+		SaleColumns = Columns;
+		SaleCellSize = Cell;
+		Render();
+	}
+}
+
+UDragDropOperation* UPDNPCTradeWidget::MakeSaleDrag(const FPDItemInstance& Item, const int32 SaleSlot)
+{
+	const FName* StackId = SaleSlots.FindKey(SaleSlot);
+	if (!StackId || !ViewModel || ViewModel->bBusy) return nullptr;
+	auto* Operation = NewObject<UPDTradeDragDropOperation>(this);
+	Operation->StackId = *StackId;
+	Operation->Quantity = FMath::Max(Item.Quantity, 1);
+	Operation->Source = EPDTradeDragSource::Sale;
+	Operation->Pivot = EDragPivot::CenterCenter;
+	if (const TSubclassOf<UPDInventoryItemWidget> ItemClass = GetDefault<UPDInventoryUISettings>()->ItemWidgetClass.LoadSynchronous())
+	{
+		auto* Visual = CreateWidget<UPDInventoryItemWidget>(this, ItemClass);
+		Visual->Setup(nullptr, Item, SaleSlot, RenderedSaleCellSize > 0.f ? RenderedSaleCellSize : GetDefault<UPDInventoryUISettings>()->CellSize);
+		Visual->MakeHitTestInvisibleRecursive();
+		Operation->DefaultDragVisual = Visual;
+	}
+	return Operation;
+}
+
+void UPDNPCTradeWidget::HandleSaleClick(const FPDItemInstance& Item, const int32 SaleSlot)
+{
+	// 타일은 그대로 두고 선택과 설명만 바꾼다(판매 줄이 같으면 Render가 타일을 다시 만들지 않는다).
+	if (const FName* StackId = SaleSlots.FindKey(SaleSlot))
+	{
+		SelectedSaleId = *StackId;
+		Render();
+	}
+}
+
+void UPDNPCTradeWidget::HandleSaleDoubleClick(const FPDItemInstance& Item, const int32 SaleSlot)
+{
+	if (const FName* StackId = SaleSlots.FindKey(SaleSlot))
+	{
+		ReturnSaleToInventory(*StackId);
+	}
+}
+
+bool UPDNPCTradeWidget::ReturnSaleToInventory(const FName StackId)
+{
+	// 판매 목록에서만 뺀다. 가방에서 빠져 보이던 수량이 돌아온다.
+	return ViewModel && !ViewModel->bBusy && ViewModel->RemoveSellItem(StackId);
+}
+
+bool UPDNPCTradeWidget::MoveSaleSlot(const FName StackId, const int32 TargetSlot)
+{
+	const int32* From = SaleSlots.Find(StackId);
+	if (!From || !ViewModel || ViewModel->bBusy || TargetSlot < 0 || TargetSlot >= UPDTradeViewModel::SellSlotCount) return false;
+	const int32 FromSlot = *From;
+	// 다른 묶음이 있으면 서로 자리를 바꾼다.
+	if (const FName* Occupant = SaleSlots.FindKey(TargetSlot); Occupant && *Occupant != StackId)
+	{
+		const FName Other = *Occupant;
+		SaleSlots.Add(Other, FromSlot);
+	}
+	SaleSlots.Add(StackId, TargetSlot);
+	SelectedSaleId = StackId;
+	Render();
+	return true;
+}
+
+void UPDNPCTradeWidget::AssignSaleSlots()
+{
+	// 화면에서만 쓰는 칸 번호다. 판매 목록에서 빠진 줄과 겹친 칸은 지우고, 새 줄은 앞의 빈 칸에 둔다.
+	TSet<int32> Used;
+	for (auto It = SaleSlots.CreateIterator(); It; ++It)
+	{
+		const FName StackId = It.Key();
+		const bool bListed = ViewModel && ViewModel->SellLines.ContainsByPredicate([StackId](const FPDTradeLine& Line) { return Line.EntryId == StackId; });
+		if (!bListed || It.Value() < 0 || It.Value() >= UPDTradeViewModel::SellSlotCount || Used.Contains(It.Value()))
+		{
+			It.RemoveCurrent();
+			continue;
+		}
+		Used.Add(It.Value());
+	}
+	if (!ViewModel) return;
+	for (const FPDTradeLine& Line : ViewModel->SellLines)
+	{
+		if (SaleSlots.Contains(Line.EntryId)) continue;
+		int32 Free = 0;
+		while (Used.Contains(Free)) ++Free;
+		SaleSlots.Add(Line.EntryId, Free);
+		Used.Add(Free);
+	}
+}
+
+int32 UPDNPCTradeWidget::FindSaleSlotAt(const FVector2D& ScreenPosition) const
+{
+	return SaleGrid && SaleGrid->IsVisible() ? SaleGrid->GetSlotAtScreenPosition(ScreenPosition) : INDEX_NONE;
 }
 
 void UPDNPCTradeWidget::Render()
@@ -354,12 +624,18 @@ void UPDNPCTradeWidget::Render()
 	const bool bBusy = ViewModel && ViewModel->bBusy;
 	const bool bSell = ViewModel && ViewModel->Mode == EPDTradeMode::Sell;
 	BuildItemLists();
-	ServiceSwitcher->SetActiveWidgetIndex(bQuestTab ? 1 : 0);
+	const int32 PageIndex = ActiveTab == EPDServiceTab::Trade ? TradePageIndex :
+		ActiveTab == EPDServiceTab::Quest ? QuestPageIndex : PendingPageIndex;
+	ServiceSwitcher->SetActiveWidgetIndex(PageIndex);
+	if (PageIndex == PendingPageIndex) BuildPendingPage();
 	TradeSwitcher->SetActiveWidgetIndex(bSell ? 1 : 0);
 	UpdateTabSelection();
 	const auto* Item = ViewModel ? (bSell ? ViewModel->FindStack(SelectedSaleId) : ViewModel->FindOffer(ViewModel->SelectedOfferId)) : nullptr;
 	SelectedName->SetText(Item ? Item->DisplayName : TradeText(bSell ? TEXT("Sell.Title") : TEXT("Item.Select")));
-	SelectedDescription->SetText(Item ? Item->Description : TradeText(bSell ? TEXT("Sell.Hint") : TEXT("Shop.Empty")));
+	// 아이템을 고르기 전에는 NPC가 무엇을 파는지 설명한다.
+	const TArray<FText>* TradeLines = TabLines.Find(EPDServiceTab::Trade);
+	SelectedDescription->SetText(Item ? Item->Description : bSell ? TradeText(TEXT("Sell.Hint")) :
+		TradeLines && !TradeLines->IsEmpty() ? FText::Join(FText::FromString(TEXT("\n")), *TradeLines) : TradeText(TEXT("Shop.Empty")));
 	if (!bSell)
 	{
 		if (auto* Texture = Item ? Item->Icon.LoadSynchronous() : nullptr)
@@ -380,21 +656,19 @@ void UPDNPCTradeWidget::Render()
 	QuantityLabel->SetText(TradeText(bSell ? TEXT("Quantity.Sell") : TEXT("Quantity.Buy")));
 	QuantityText->SetText(FText::AsNumber(Quantity));
 	int64 Total = 0;
-	const bool bHasTotal = ViewModel && ViewModel->GetTotalPrice(Total);
+	// 미리보기(거래 연결 전)는 가격·크레딧이 없다. 0으로 보이지 않게 "확인 필요"로 둔다.
+	const bool bPricesKnown = ViewModel && ViewModel->bSnapshotKnown && !ViewModel->Snapshot.bPreviewOnly;
+	const bool bHasTotal = bPricesKnown && ViewModel->GetTotalPrice(Total);
 	TotalText->SetText(bHasTotal ? FText::Format(TradeText(bSell ? TEXT("Price.Sell") : TEXT("Price.Buy")), FText::AsNumber(Total)) : TradeText(TEXT("Price.Unknown")));
-	CreditsText->SetText(ViewModel && ViewModel->bSnapshotKnown ? FText::Format(TradeText(TEXT("Credits.Format")), FText::AsNumber(ViewModel->Snapshot.Credits)) : TradeText(TEXT("Credits.Unknown")));
-	ShopNameText->SetText(ViewModel && ViewModel->bSnapshotKnown && !ViewModel->Snapshot.ShopName.IsEmpty() ? ViewModel->Snapshot.ShopName : TradeText(TEXT("Title.Shop")));
+	CreditsText->SetText(bPricesKnown ? FText::Format(TradeText(TEXT("Credits.Format")), FText::AsNumber(ViewModel->Snapshot.Credits)) : TradeText(TEXT("Credits.Unknown")));
+	ShopNameText->SetText(ViewModel && ViewModel->bSnapshotKnown && !ViewModel->Snapshot.ShopName.IsEmpty() ? ViewModel->Snapshot.ShopName :
+		!ServiceTitle.IsEmpty() ? ServiceTitle : TradeText(TEXT("Title.Shop")));
 	const bool bBackendConnected = ViewModel && (ViewModel->OnNativeRequest.IsBound() || ViewModel->OnRequest.IsBound());
 	StatusLabel->SetText(ViewModel && !ViewModel->StatusText.IsEmpty() ? ViewModel->StatusText :
 		(ViewModel && ViewModel->bSnapshotKnown && bBackendConnected ? FText::GetEmpty() : TradeText(TEXT("Status.BackendPending"))));
 	StatusLabel->SetVisibility(StatusLabel->GetText().IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 	if (MinusButton) MinusButton->SetIsEnabled(!bBusy && Quantity > 1);
 	if (PlusButton) PlusButton->SetIsEnabled(!bBusy && Quantity < MaxQuantity);
-	if (RemoveButton)
-	{
-		RemoveButton->SetVisibility(bSell ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
-		RemoveButton->SetIsEnabled(!bBusy && !SelectedSaleId.IsNone());
-	}
 	if (ConfirmButton)
 	{
 		ConfirmButton->SetButtonText(TradeText(bSell ? TEXT("Button.SellConfirm") : TEXT("Button.BuyConfirm")));
@@ -403,8 +677,10 @@ void UPDNPCTradeWidget::Render()
 	}
 	if (ResetButton) ResetButton->SetIsEnabled(!bBusy);
 	if (CloseButton) CloseButton->SetIsEnabled(!bBusy);
-	if (TradeTab) TradeTab->SetIsEnabled(!bBusy);
-	if (QuestTab) QuestTab->SetIsEnabled(!bBusy);
+	for (UPDButtonBase* Tab : TabButtons)
+	{
+		if (Tab) Tab->SetIsEnabled(!bBusy);
+	}
 	if (BuyTab) BuyTab->SetIsEnabled(!bBusy);
 	if (SellTab) SellTab->SetIsEnabled(!bBusy);
 	// The temporary inventory list must also lock while a request is in flight.
@@ -430,7 +706,7 @@ void UPDNPCTradeWidget::ChangeQuantity(int32 Delta)
 
 void UPDNPCTradeWidget::UpdateTabSelection()
 {
-	for (auto* Button : {TradeTab.Get(), QuestTab.Get(), BuyTab.Get(), SellTab.Get()})
+	for (auto* Button : {BuyTab.Get(), SellTab.Get()})
 	{
 		if (Button)
 		{
@@ -438,34 +714,151 @@ void UPDNPCTradeWidget::UpdateTabSelection()
 			Button->SetIsToggleable(true);
 		}
 	}
-	if (TradeTab) TradeTab->SetIsSelected(!bQuestTab, false);
-	if (QuestTab) QuestTab->SetIsSelected(bQuestTab, false);
+	for (int32 Index = 0; Index < TabButtons.Num(); ++Index)
+	{
+		if (UPDButtonBase* Button = TabButtons[Index])
+		{
+			Button->SetIsSelectable(true);
+			Button->SetIsToggleable(true);
+			Button->SetIsSelected(Index == static_cast<int32>(ActiveTab), false);
+		}
+	}
 	if (BuyTab) BuyTab->SetIsSelected(!ViewModel || ViewModel->Mode == EPDTradeMode::Buy, false);
 	if (SellTab) SellTab->SetIsSelected(ViewModel && ViewModel->Mode == EPDTradeMode::Sell, false);
 }
 
 void UPDNPCTradeWidget::ShowTradeTab()
 {
-	if (ViewModel && ViewModel->bBusy) return;
-	bQuestTab = false;
-	Render();
+	ShowServiceTab(EPDServiceTab::Trade);
 }
 
 void UPDNPCTradeWidget::ShowQuestTab()
 {
-	if (ViewModel && ViewModel->bBusy) return;
-	bQuestTab = true;
-	OnQuestTabRequested();
+	ShowServiceTab(EPDServiceTab::Quest);
+}
+
+void UPDNPCTradeWidget::ShowServiceTab(const EPDServiceTab Tab)
+{
+	if ((ViewModel && ViewModel->bBusy) || !ServiceTabs.Contains(Tab)) return;
+	ActiveTab = Tab;
+	if (Tab == EPDServiceTab::Quest) OnQuestTabRequested();
 	Render();
+	// 숨겨진 탭 안의 버튼에 초점이 남으면 키 입력이 창에 오지 않는다. 창 자신이 초점을 받는다.
+	if (IsActivated()) SetFocus();
+}
+
+void UPDNPCTradeWidget::MoveServiceTab(const int32 Step)
+{
+	const int32 Count = ServiceTabs.Num();
+	const int32 Index = ServiceTabs.IndexOfByKey(ActiveTab);
+	if (Count < 2 || Index == INDEX_NONE || Step == 0) return;
+	ShowServiceTab(ServiceTabs[((Index + Step) % Count + Count) % Count]);
+}
+
+FReply UPDNPCTradeWidget::NativeOnPreviewKeyDown(const FGeometry& Geometry, const FKeyEvent& Event)
+{
+	// 버튼에 초점이 있으면 Tab은 초점 이동으로 먼저 쓰인다. 창의 키는 버튼까지 내려가기 전에 받는다.
+	// 메뉴 입력 모드라 게임 입력(E 상호작용·Tab 인벤토리)은 오지 않는다. 키를 누르고 있어도 한 번만 처리한다.
+	const auto* Settings = GetDefault<UPDUISettings>();
+	const FKey Key = Event.GetKey();
+	if (Key == Settings->NPCCloseKey)
+	{
+		if (!Event.IsRepeat()) CloseScreen();
+		return FReply::Handled();
+	}
+	const int32 Step = Key == Settings->NPCPreviousTabKey ? -1 : Key == Settings->NPCNextTabKey ? 1 : 0;
+	if (Step != 0)
+	{
+		if (!Event.IsRepeat()) MoveServiceTab(Step);
+		return FReply::Handled();
+	}
+	return Super::NativeOnPreviewKeyDown(Geometry, Event);
+}
+
+void UPDNPCTradeWidget::SetServiceTabs(const TArray<EPDServiceTab>& Tabs)
+{
+	if (Tabs.IsEmpty() || (ViewModel && ViewModel->bBusy)) return;
+	ServiceTabs = Tabs;
+	ApplyServiceTabs();
+	ShowServiceTab(ServiceTabs[0]);
+}
+
+void UPDNPCTradeWidget::SetServiceTitle(FText Title)
+{
+	ServiceTitle = MoveTemp(Title);
+	Render();
+}
+
+void UPDNPCTradeWidget::SetTabLines(const EPDServiceTab Tab, TArray<FText> Lines)
+{
+	TabLines.Add(Tab, MoveTemp(Lines));
+	Render();
+}
+
+UPDButtonBase* UPDNPCTradeWidget::FindTabButton(const EPDServiceTab Tab) const
+{
+	const int32 Index = static_cast<int32>(Tab);
+	return TabButtons.IsValidIndex(Index) ? TabButtons[Index].Get() : nullptr;
+}
+
+void UPDNPCTradeWidget::ApplyServiceTabs()
+{
+	if (!TabRow) return;
+	// 버튼은 TabButtons가 붙잡고 있다. 탭 줄에는 보일 탭만 순서대로 다시 붙인다. 양끝은 Q·E 안내다.
+	TabRow->ClearChildren();
+	const auto AddHint = [this](UWidget* Hint, const FMargin& HintPadding)
+	{
+		if (!Hint) return;
+		UHorizontalBoxSlot* HintSlot = TabRow->AddChildToHorizontalBox(Hint);
+		HintSlot->SetVerticalAlignment(VAlign_Center);
+		HintSlot->SetPadding(HintPadding);
+	};
+	AddHint(PreviousTabHint, FMargin(0, 0, 12, 0));
+	for (const EPDServiceTab Tab : ServiceTabs)
+	{
+		if (UPDButtonBase* Button = FindTabButton(Tab))
+		{
+			TabRow->AddChildToHorizontalBox(Button)->SetPadding(FMargin(0, 0, 8, 0));
+		}
+	}
+	AddHint(NextTabHint, FMargin(4, 0, 0, 0));
+	TabRow->SetVisibility(ServiceTabs.Num() > 1 ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+}
+
+void UPDNPCTradeWidget::BuildPendingPage()
+{
+	if (!PendingPage) return;
+	PendingPage->ClearChildren();
+	AddText(PendingPage, TradeText(TabKey(ActiveTab)), false, true);
+	if (const TArray<FText>* Lines = TabLines.Find(ActiveTab))
+	{
+		for (const FText& Line : *Lines) AddText(PendingPage, Line);
+	}
+	AddText(PendingPage, TradeText(TEXT("Service.Pending")), true);
 }
 
 bool UPDNPCTradeWidget::NativeOnDrop(const FGeometry& Geometry, const FDragDropEvent& Event, UDragDropOperation* Operation)
 {
 	const auto* TradeDrag = Cast<UPDTradeDragDropOperation>(Operation);
-	if (!bQuestTab && ViewModel && ViewModel->Mode == EPDTradeMode::Sell && TradeDrag && SaleGrid &&
-		SaleGrid->GetCachedGeometry().IsUnderLocation(Event.GetScreenSpacePosition()))
+	const FVector2D Position = Event.GetScreenSpacePosition();
+	if (ActiveTab == EPDServiceTab::Trade && ViewModel && TradeDrag)
 	{
-		return RegisterSale(TradeDrag->StackId, TradeDrag->Quantity);
+		if (TradeDrag->Source == EPDTradeDragSource::Sale)
+		{
+			// 판매 칸에서 끌었다. 가방·창고 칸 위는 왼쪽 칸(UPDTradeInventoryPanel)이 받는다. 왼쪽 칸 빈 곳이면 판매에서만 빼고,
+			// 다른 판매 칸에 놓으면 자리를 옮긴다.
+			if (InventoryHost && InventoryHost->GetCachedGeometry().IsUnderLocation(Position))
+			{
+				return ReturnSaleToInventory(TradeDrag->StackId);
+			}
+			const int32 TargetSlot = FindSaleSlotAt(Position);
+			return TargetSlot != INDEX_NONE && MoveSaleSlot(TradeDrag->StackId, TargetSlot);
+		}
+		// 가방·창고에서 끌었다. 판매 칸이나 가운데 상세 칸 어디에 놓아도 판매 칸에 올린다.
+		if (DetailColumn && DetailColumn->GetCachedGeometry().IsUnderLocation(Position))
+		{
+			return SellFromInventory(TradeDrag->StackId, TradeDrag->Quantity, FindSaleSlotAt(Position));
+		}
 	}
 	return Super::NativeOnDrop(Geometry, Event, Operation);
 }

@@ -1,0 +1,513 @@
+{
+  "source_commit": "47176fec14beae839352fad764f3c07eab7ce4a5",
+  "scope": "Local editor and dedicated IP server with 100ms latency, 2 percent packet loss; recorded on full local source tree before delivery selection.",
+  "regression": {
+    "succeeded": 54,
+    "succeededWithWarnings": 6,
+    "failed": 0,
+    "notRun": 0
+  },
+  "player_input": {
+    "passed": true,
+    "case_count": 46,
+    "cases": [
+      {
+        "name": "Idle",
+        "passed": true,
+        "failures": []
+      },
+      {
+        "name": "WalkStart",
+        "passed": true,
+        "failures": []
+      },
+      {
+        "name": "WalkArc",
+        "passed": true,
+        "failures": []
+      },
+      {
+        "name": "WalkReverse",
+        "passed": true,
+        "failures": []
+      },
+      {
+        "name": "WalkStop",
+        "passed": true,
+        "failures": []
+      },
+      {
+        "name": "RunStart",
+        "passed": true,
+        "failures": []
+      },
+      {
+        "name": "RunTurn",
+        "passed": true,
+        "failures": []
+      },
+      {
+        "name": "RunReverse",
+        "passed": true,
+        "failures": []
+      },
+      {
+        "name": "RunStop",
+        "passed": true,
+        "failures": []
+      },
+      {
+        "name": "SprintStart",
+        "passed": true,
+        "failures": []
+      },
+      {
+        "name": "SprintTurn",
+        "passed": true,
+        "failures": []
+      },
+      {
+        "name": "SprintToRun",
+        "passed": true,
+        "failures": []
+      },
+      {
+        "name": "RunToWalk",
+        "passed": true,
+        "failures": []
+      },
+      {
+        "name": "WalkToRun",
+        "passed": true,
+        "failures": []
+      },
+      {
+        "name": "StopBeforeCrouch",
+        "passed": true,
+        "failures": []
+      },
+      {
+        "name": "CrouchPressHold",
+        "passed": true,
+        "failures": []
+      },
+      {
+        "name": "CrouchReleasedRetained",
+        "passed": true,
+        "failures": []
+      },
+      {
+        "name": "CrouchMove",
+        "passed": true,
+        "failures": []
+      },
+      {
+        "name": "CrouchPrism",
+        "passed": true,
+        "failures": []
+      },
+      {
+        "name": "CrouchReverse",
+        "passed": true,
+        "failures": []
+      },
+      {
+        "name": "CrouchStop",
+        "passed": true,
+        "failures": []
+      },
+      {
+        "name": "StandPress",
+        "passed": true,
+        "failures": []
+      },
+      {
+        "name": "StandReleased",
+        "passed": true,
+        "failures": []
+      },
+      {
+        "name": "JumpPress",
+        "passed": true,
+        "failures": []
+      },
+      {
+        "name": "JumpAir",
+        "passed": true,
+        "failures": []
+      },
+      {
+        "name": "Landed",
+        "passed": true,
+        "failures": []
+      },
+      {
+        "name": "SprintCrouchApproach",
+        "passed": true,
+        "failures": []
+      },
+      {
+        "name": "SprintCrouchToggleOn",
+        "passed": true,
+        "failures": []
+      },
+      {
+        "name": "SprintCrouchReleasedRetained",
+        "passed": true,
+        "failures": []
+      },
+      {
+        "name": "SprintCrouchStop",
+        "passed": true,
+        "failures": []
+      },
+      {
+        "name": "CrouchToSprint",
+        "passed": true,
+        "failures": []
+      },
+      {
+        "name": "SprintAutoExitReleased",
+        "passed": true,
+        "failures": []
+      },
+      {
+        "name": "RecrouchForJump",
+        "passed": true,
+        "failures": []
+      },
+      {
+        "name": "RecrouchForJumpSettled",
+        "passed": true,
+        "failures": []
+      },
+      {
+        "name": "JumpFromCrouchPress",
+        "passed": true,
+        "failures": []
+      },
+      {
+        "name": "JumpFromCrouchAir",
+        "passed": true,
+        "failures": []
+      },
+      {
+        "name": "JumpFromCrouchLanded",
+        "passed": true,
+        "failures": []
+      },
+      {
+        "name": "RapidCrouchOn",
+        "passed": true,
+        "failures": []
+      },
+      {
+        "name": "RapidCrouchReleased",
+        "passed": true,
+        "failures": []
+      },
+      {
+        "name": "RapidSprintOn",
+        "passed": true,
+        "failures": []
+      },
+      {
+        "name": "RapidSprintReleased",
+        "passed": true,
+        "failures": []
+      },
+      {
+        "name": "RapidRecrouch",
+        "passed": true,
+        "failures": []
+      },
+      {
+        "name": "RapidRecrouchReleased",
+        "passed": true,
+        "failures": []
+      },
+      {
+        "name": "RapidSprintRepress",
+        "passed": true,
+        "failures": []
+      },
+      {
+        "name": "RapidFinalSettled",
+        "passed": true,
+        "failures": []
+      },
+      {
+        "name": "FinalStop",
+        "passed": true,
+        "failures": []
+      }
+    ]
+  },
+  "player_network": {
+    "passed": true,
+    "max_settled_position_error_cm": 0.8742800000571888,
+    "checks": [
+      {
+        "case": "Idle",
+        "position_error_cm": 0.0,
+        "same_posture_and_slide": true,
+        "passed": true
+      },
+      {
+        "case": "WalkStop",
+        "position_error_cm": 0.003076312727917586,
+        "same_posture_and_slide": true,
+        "passed": true
+      },
+      {
+        "case": "RunStop",
+        "position_error_cm": 0.10911961235267191,
+        "same_posture_and_slide": true,
+        "passed": true
+      },
+      {
+        "case": "StopBeforeCrouch",
+        "position_error_cm": 0.1826315211018549,
+        "same_posture_and_slide": true,
+        "passed": true
+      },
+      {
+        "case": "CrouchReleasedRetained",
+        "position_error_cm": 0.1826315211018549,
+        "same_posture_and_slide": true,
+        "passed": true
+      },
+      {
+        "case": "CrouchStop",
+        "position_error_cm": 0.17824000028070777,
+        "same_posture_and_slide": true,
+        "passed": true
+      },
+      {
+        "case": "StandReleased",
+        "position_error_cm": 0.17824000028070777,
+        "same_posture_and_slide": true,
+        "passed": true
+      },
+      {
+        "case": "Landed",
+        "position_error_cm": 0.17824000028070777,
+        "same_posture_and_slide": true,
+        "passed": true
+      },
+      {
+        "case": "SprintCrouchStop",
+        "position_error_cm": 0.8742800000571888,
+        "same_posture_and_slide": true,
+        "passed": true
+      },
+      {
+        "case": "SprintAutoExitReleased",
+        "position_error_cm": 0.874270000057442,
+        "same_posture_and_slide": true,
+        "passed": true
+      },
+      {
+        "case": "JumpFromCrouchLanded",
+        "position_error_cm": 0.874270000057442,
+        "same_posture_and_slide": true,
+        "passed": true
+      },
+      {
+        "case": "RapidFinalSettled",
+        "position_error_cm": 0.874270000057442,
+        "same_posture_and_slide": true,
+        "passed": true
+      },
+      {
+        "case": "FinalStop",
+        "position_error_cm": 0.874270000057442,
+        "same_posture_and_slide": true,
+        "passed": true
+      }
+    ],
+    "action_checks": {
+      "held_sprint_does_not_undo_later_crouch": true,
+      "new_sprint_press_clears_toggle": true,
+      "crouch_jump_starts_in_air": true
+    },
+    "custom_mode_samples": 0,
+    "removed_db_samples": 0
+  },
+  "parkour": {
+    "passed": true,
+    "case_count": 14,
+    "cases": [
+      {
+        "name": "Hurdle",
+        "passed": true
+      },
+      {
+        "name": "Mantle",
+        "passed": true
+      },
+      {
+        "name": "Climb",
+        "passed": true
+      },
+      {
+        "name": "Vault",
+        "passed": true
+      },
+      {
+        "name": "MovableFallback",
+        "passed": true
+      },
+      {
+        "name": "BlockedFallback",
+        "passed": true
+      },
+      {
+        "name": "EmptyFallback",
+        "passed": true
+      },
+      {
+        "name": "RepeatedJump",
+        "passed": true
+      },
+      {
+        "name": "Knockback",
+        "passed": true
+      },
+      {
+        "name": "AfterKnockback",
+        "passed": true
+      },
+      {
+        "name": "AirCatch",
+        "passed": true
+      },
+      {
+        "name": "ServerRejectReleased",
+        "passed": true
+      },
+      {
+        "name": "AfterRejection",
+        "passed": true
+      },
+      {
+        "name": "Death",
+        "passed": true
+      }
+    ]
+  },
+  "dedicated_server": {
+    "Passed": true,
+    "Cases": [
+      {
+        "Case": "Case_0_ClimbLateJoin",
+        "Passed": true,
+        "Peers": 4,
+        "Failures": []
+      },
+      {
+        "Case": "Case_1_Hurdle",
+        "Passed": true,
+        "Peers": 4,
+        "Failures": []
+      },
+      {
+        "Case": "Case_10_CrouchKnockback",
+        "Passed": true,
+        "Peers": 4,
+        "Failures": []
+      },
+      {
+        "Case": "Case_11_Death",
+        "Passed": true,
+        "Peers": 4,
+        "Failures": []
+      },
+      {
+        "Case": "Case_2_Knockback",
+        "Passed": true,
+        "Peers": 4,
+        "Failures": []
+      },
+      {
+        "Case": "Case_3_AfterKnockback",
+        "Passed": true,
+        "Peers": 4,
+        "Failures": []
+      },
+      {
+        "Case": "Case_4_DestroyRespawn",
+        "Passed": true,
+        "Peers": 4,
+        "Failures": []
+      },
+      {
+        "Case": "Case_5_AfterRespawn",
+        "Passed": true,
+        "Peers": 4,
+        "Failures": []
+      },
+      {
+        "Case": "Case_6_EmptyFallback",
+        "Passed": true,
+        "Peers": 4,
+        "Failures": []
+      },
+      {
+        "Case": "Case_7_CrouchAutoExitHurdle",
+        "Passed": true,
+        "Peers": 4,
+        "Failures": []
+      },
+      {
+        "Case": "Case_8_CrouchReenterDuringHurdle",
+        "Passed": true,
+        "Peers": 4,
+        "Failures": []
+      },
+      {
+        "Case": "Case_9_CrouchLowCeiling",
+        "Passed": true,
+        "Peers": 4,
+        "Failures": []
+      }
+    ],
+    "LatencyMs": 100,
+    "PacketLossPct": 2
+  },
+  "delivery_dependency_audit": {
+    "missing_packages": [],
+    "audited_package_count": 1677,
+    "selected_added_asset_count": 60
+  },
+  "selected_player_audit": {
+    "passed": true,
+    "active_game_packages": 1569,
+    "missing_packages": [],
+    "original_active_clips": 822,
+    "new_connected_clips": 58,
+    "active_clips": 880,
+    "other_active_clips": [
+      "/Game/PADO/GASP/TPS/Tests/A_ExampleOnly_Idle",
+      "/Game/PADO/Player/Anims/UEFN/HitReact/UEFN_Ninja_HitReact_Kunai",
+      "/Game/PADO/Player/Anims/UEFN/Pistol/Jog/UEFN_MF_Pistol_Jog_Fwd",
+      "/Game/PADO/Player/Anims/UEFN/Pistol/UEFN_MF_Pistol_Idle_ADS",
+      "/Game/PADO/Player/Anims/UEFN/Pistol/UEFN_MF_Pistol_Idle_ADS1",
+      "/Game/PADO/Player/Anims/UEFN/Pistol/UEFN_MF_Pistol_Idle_ADS_AO_CD",
+      "/Game/PADO/Player/Anims/UEFN/Pistol/UEFN_MF_Pistol_Idle_ADS_AO_CU",
+      "/Game/PADO/Player/Anims/UEFN/Rifle/Jog/UEFN_MF_Rifle_Jog_Fwd",
+      "/Game/PADO/Player/Anims/UEFN/Rifle/UEFN_MF_Rifle_Idle_ADS",
+      "/Game/PADO/Player/Anims/UEFN/Rifle/UEFN_MM_Rifle_Idle_ADS_AO_CC",
+      "/Game/PADO/Player/Anims/UEFN/Rifle/UEFN_MM_Rifle_Idle_ADS_AO_CD",
+      "/Game/PADO/Player/Anims/UEFN/Rifle/UEFN_MM_Rifle_Idle_ADS_AO_CU"
+    ],
+    "expected_not_reachable": [],
+    "crouch_action": "/Game/PADO/Player/Input/IA_Crouch_Toggle.IA_Crouch_Toggle",
+    "player_movement_speed_defaults": {
+      "WalkingSpeed": 150.0,
+      "RunningSpeed": 350.0,
+      "SprintingSpeed": 500.0,
+      "MaxWalkSpeedCrouched": 150.0
+    }
+  }
+}

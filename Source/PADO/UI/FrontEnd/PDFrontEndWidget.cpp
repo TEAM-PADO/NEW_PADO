@@ -79,6 +79,7 @@ void UPDFrontEndWidget::NativeConstruct()
 		ViewModel->AddFieldValueChangedDelegate(UPDFrontEndViewModel::FFieldNotificationClassDescriptor::Sessions, Delegate);
 		ViewModel->AddFieldValueChangedDelegate(UPDFrontEndViewModel::FFieldNotificationClassDescriptor::bCanCreateSession, Delegate);
 		ViewModel->AddFieldValueChangedDelegate(UPDFrontEndViewModel::FFieldNotificationClassDescriptor::bAwaitingPassword, Delegate);
+		ViewModel->AddFieldValueChangedDelegate(UPDFrontEndViewModel::FFieldNotificationClassDescriptor::bJoinCleanupFailed, Delegate);
 	}
 	Page = RootPage;
 	Render();
@@ -206,10 +207,11 @@ void UPDFrontEndWidget::RenderSlots()
 	if (Selected && Selected->bOccupied)
 	{
 		AddText(Details,FText::Format(FrontEndText(TEXT("Slots.Format")),SelectedSlot+1,Selected->DisplayName),true);
-		// 시작이 왼쪽 위, 삭제는 아래에 둔다. 삭제는 코어 기능이 생길 때까지 누를 수 없다.
-		AddButton(Details,FrontEndText(TEXT("Slots.Start")),[this]{Submit(EPDFrontEndOperation::LoadSlot);});
-		AddButton(Details,FrontEndText(TEXT("Slots.Delete")),[this]{ConfirmDelete();},false);
-		AddText(Details,FrontEndText(TEXT("Slots.DeletePending")));
+		// 읽을 수 없는 이유나 끝나지 않은 출격 경고를 먼저 보인다.
+		if (!Selected->Description.IsEmpty()) AddText(Details,Selected->Description);
+		// 시작이 왼쪽 위, 삭제는 아래에 둔다. 읽을 수 없는 데이터는 덮어쓰지 않고 삭제만 할 수 있다.
+		AddButton(Details,FrontEndText(TEXT("Slots.Start")),[this]{Submit(EPDFrontEndOperation::LoadSlot);},Selected->bReadable);
+		AddButton(Details,FrontEndText(TEXT("Slots.Delete")),[this]{ConfirmDelete();});
 	}
 	else
 	{
@@ -220,7 +222,15 @@ void UPDFrontEndWidget::RenderSlots()
 
 void UPDFrontEndWidget::RenderMultiplayer()
 {
-	if (Page == RootPage)
+	if (ViewModel && ViewModel->bJoinCleanupFailed && (Page == TEXT("Join") || Page == TEXT("Password")))
+	{
+		// 참가 실패 정리가 끝나야 새 참가를 받을 수 있어 다시 정리 또는 취소만 보여 준다.
+		AddText(Content,FrontEndText(TEXT("Join.CleanupTitle")),true);
+		AddText(Content,FrontEndText(TEXT("Join.CleanupHint")));
+		AddButton(Content,FrontEndText(TEXT("Join.RetryCleanup")),[this]{if(ViewModel)ViewModel->RetryJoinCleanup();});
+		AddButton(Content,FrontEndText(TEXT("Join.Cancel")),[this]{if(ViewModel)ViewModel->CancelPendingJoin();});
+	}
+	else if (Page == RootPage)
 	{
 		AddText(Content,FrontEndText(TEXT("Multi.Title")),true);
 		AddText(Content,FrontEndText(TEXT("Multi.Description")));
@@ -298,18 +308,28 @@ void UPDFrontEndWidget::Submit(EPDFrontEndOperation Operation)
 
 void UPDFrontEndWidget::ConfirmDelete()
 {
+	ShowDeleteDialog(SelectedSlot,false);
+}
+
+void UPDFrontEndWidget::ShowDeleteDialog(const int32 DeleteIndex, const bool bFinalWarning)
+{
 	const auto Class=LoadClass<UPDConfirmDialogWidget>(nullptr,TEXT("/Game/PADO/UI/Common/WBP_ConfirmDialog.WBP_ConfirmDialog_C"));
 	if (!Class || !GetOwningLocalPlayer()) return;
 	auto* UI=GetOwningLocalPlayer()->GetSubsystem<UPDUISubsystem>();
 	auto* Dialog=Cast<UPDConfirmDialogWidget>(UI->PushWidgetToLayer(EPDUILayer::Modal,Class));
 	if (!Dialog) return;
-	const int32 DeleteIndex=SelectedSlot;
-	FPDConfirmDialogArgs Args;Args.Title=FrontEndText(TEXT("Slots.Delete"));Args.Body=FText::Format(FrontEndText(TEXT("Slots.DeleteConfirm")),DeleteIndex+1);
-	Args.ConfirmText=FrontEndText(TEXT("Slots.Delete"));Args.CancelText=FrontEndText(TEXT("Button.Cancel"));
-	Args.OnClosed=[Weak=TWeakObjectPtr<UPDFrontEndWidget>(this),DeleteIndex](EPDConfirmDialogResult Result)
+	// 되돌릴 수 없으므로 두 번 묻는다. 두 번째 창은 모든 데이터가 사라진다고 경고한다. 기본 초점·Esc는 취소다.
+	FPDConfirmDialogArgs Args;
+	Args.Title=FrontEndText(bFinalWarning?TEXT("Slots.DeleteFinalTitle"):TEXT("Slots.Delete"));
+	Args.Body=FText::Format(FrontEndText(bFinalWarning?TEXT("Slots.DeleteFinalBody"):TEXT("Slots.DeleteConfirm")),DeleteIndex+1);
+	Args.ConfirmText=FrontEndText(bFinalWarning?TEXT("Slots.DeleteFinalConfirm"):TEXT("Slots.Delete"));
+	Args.CancelText=FrontEndText(TEXT("Button.Cancel"));
+	Args.OnClosed=[Weak=TWeakObjectPtr<UPDFrontEndWidget>(this),DeleteIndex,bFinalWarning](EPDConfirmDialogResult Result)
 	{
-		if(auto* Self=Weak.Get();Self && Result==EPDConfirmDialogResult::Confirmed && Self->ViewModel)
-		{FPDFrontEndRequest Request;Request.Operation=EPDFrontEndOperation::DeleteSlot;Request.SlotIndex=DeleteIndex;Self->ViewModel->Request(Request);}
+		auto* Self=Weak.Get();
+		if (!Self || Result!=EPDConfirmDialogResult::Confirmed || !Self->ViewModel) return;
+		if (!bFinalWarning) {Self->ShowDeleteDialog(DeleteIndex,true);return;}
+		FPDFrontEndRequest Request;Request.Operation=EPDFrontEndOperation::DeleteSlot;Request.SlotIndex=DeleteIndex;Self->ViewModel->Request(Request);
 	};
 	Dialog->Setup(MoveTemp(Args));
 }

@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
+#include "Engine/EngineTypes.h"
 #include "Engine/NetSerialization.h"
 #include "GameplayAbilitySpecHandle.h"
 #include "GameplayTagContainer.h"
@@ -13,6 +14,7 @@ class APDCharacterBase;
 class UAbilitySystemComponent;
 class UPDHealthAttributeSet;
 class UPDGA_Revive;
+class USkeletalMeshComponent;
 struct FGameplayEffectSpec;
 
 /** 생명 상태와 빈사 체력 기준점을 함께 복제한다. 자연 감소는 서버 타이머가 확정한다. */
@@ -29,6 +31,8 @@ struct FPDLifeStateStruct
     UPROPERTY() float DownedHealthServerTime = 0.0f;
     /** 이 사람이 소생하는 동안 자연 감소만 멈춘다. 공격 피해는 계속 받는다. */
     UPROPERTY() TObjectPtr<APDCharacterBase> Reviver = nullptr;
+    /** 소생을 시작한 서버 시각이다. Reviver가 있을 때만 의미가 있다. */
+    UPROPERTY() float ReviveStartServerTime = 0.0f;
 };
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(
@@ -58,13 +62,27 @@ public:
     UFUNCTION(BlueprintPure, Category = "PD|Health")
     bool IsDead() const { return LifeState.State == EPDLifeState::Dead; }
 
+    /** 사망 시 물리를 맡는 몸이다. 별도 지정이 없으면 Character의 기본 메시다. */
+    UFUNCTION(BlueprintPure, Category = "PD|Health")
+    USkeletalMeshComponent* GetRagdollMesh() const;
+
     /** 서버는 타이머 잔여 시간, 클라이언트는 복제된 기준점과 공통 시간으로 현재 값을 읽는다. */
     UFUNCTION(BlueprintPure, Category = "PD|Health")
     float GetDownedHealth() const;
     UFUNCTION(BlueprintPure, Category = "PD|Health")
     float GetMaxDownedHealth() const { return MaxDownedHealth; }
     UFUNCTION(BlueprintPure, Category = "PD|Health")
+    float GetDownedHealthDrainPerSecond() const { return DownedHealthDrainPerSecond; }
+    UFUNCTION(BlueprintPure, Category = "PD|Health")
     bool IsBeingRevived() const { return IsDowned() && LifeState.Reviver != nullptr; }
+    UFUNCTION(BlueprintPure, Category = "PD|Health")
+    float GetReviveDuration() const { return ReviveDuration; }
+    /**
+     * 소생받는 중이면 남은 시간과 전체 시간이다. 전체 시간은 소생하는 사람의 ReviveDuration이다.
+     * 클라이언트도 복제된 시작 시각과 서버 공통 시간으로 계산한다. 소생받는 중이 아니면 false다.
+     */
+    UFUNCTION(BlueprintPure, Category = "PD|Health")
+    bool GetReviveProgress(float& OutRemaining, float& OutDuration) const;
     UFUNCTION(BlueprintPure, Category = "PD|Health")
     bool IsReviving() const { return ReviveTarget != nullptr; }
     UFUNCTION(BlueprintPure, Category = "PD|Health")
@@ -90,6 +108,11 @@ protected:
     virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
     UFUNCTION() void OnRep_LifeState(const FPDLifeStateStruct& PreviousLifeState);
+
+    /** 애니메이션 원본과 보이는 몸이 다르면 보이는 SkeletalMeshComponent를 지정한다. */
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "PD|Health|Ragdoll",
+        meta = (UseComponentPicker, AllowedClasses = "/Script/Engine.SkeletalMeshComponent"))
+    FComponentReference RagdollMeshComponent;
 
     /** 플레이어에서 켠다. 주민 등은 체력 0에서 바로 사망한다. */
     UPROPERTY(EditDefaultsOnly, Category = "PD|Health")

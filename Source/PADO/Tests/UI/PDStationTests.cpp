@@ -6,7 +6,7 @@
 #include "Internationalization/Text.h"
 #include "Misc/AutomationTest.h"
 #include "UI/Station/ViewModel/PDStationViewModel.h"
-#include "UI/Station/PDStationSettlementWidget.h"
+#include "UI/Station/PDStationExitVoteWidget.h"
 #include "UI/Common/PDButtonBase.h"
 #include "ICommonInputModule.h"
 #include "CommonInputSettings.h"
@@ -29,6 +29,14 @@ namespace PDStationTests
 		FTextInspector::GetTableIdAndKey(Text, TableId, Key);
 		return Key;
 	}
+
+	/** 값을 끼운 문구는 끼우기 전 원문의 키다. 끼우지 않은 문구는 KeyOf와 같다. */
+	FString FormatKeyOf(const FText& Text)
+	{
+		TArray<FHistoricTextFormatData> Formats;
+		FTextInspector::GetHistoricFormatData(Text, Formats);
+		return Formats.Num() > 0 ? KeyOf(Formats[0].SourceFmt.GetSourceText()) : KeyOf(Text);
+	}
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDStationReasonTextTest, "PADO.UI.Station.ReasonText",
@@ -49,10 +57,14 @@ bool FPDStationReasonTextTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Party profile missing"), KeyOf(UPDStationViewModel::ReasonText(TEXT("참가자의 서버 프로필 초기화가 필요합니다."))), FString(TEXT("Station.Reason.PartyProfileNotReady")));
 	TestEqual(TEXT("Unknown reason"), KeyOf(UPDStationViewModel::ReasonText(TEXT("Something new happened."))), FString(TEXT("Station.Reason.Unknown")));
 
-	// 정거장 교환 완료·나가기 사유는 "프로필"이 들어가도 출격 거절 문구로 바뀌면 안 된다.
-	TestEqual(TEXT("Exchange needs an open station"), KeyOf(UPDStationViewModel::ReasonText(TEXT("열린 정거장에서 프로필 초기화 후 교환 완료를 확인할 수 있습니다."))), FString(TEXT("Station.Reason.ExchangeNotOpen")));
+	// 정거장 나가기·종료 투표 사유는 "프로필"이 들어가도 출격 거절 문구로 바뀌면 안 된다.
 	TestEqual(TEXT("Leave needs an open station"), KeyOf(UPDStationViewModel::ReasonText(TEXT("열린 정거장에서 프로필 초기화 후 나갈 수 있습니다."))), FString(TEXT("Station.Reason.LeaveNotOpen")));
-	TestEqual(TEXT("Host needs every exchange"), KeyOf(UPDStationViewModel::ReasonText(TEXT("전원 교환 완료 후 호스트가 종료할 수 있습니다."))), FString(TEXT("Station.Reason.HostNeedsExchange")));
+	TestEqual(TEXT("Vote already running"), KeyOf(UPDStationViewModel::ReasonText(TEXT("종료 투표가 이미 진행 중입니다."))), FString(TEXT("Station.Reason.VoteInProgress")));
+	TestEqual(TEXT("Vote retry wait"), KeyOf(UPDStationViewModel::ReasonText(TEXT("투표 취소 후 10초가 지나야 다시 요청할 수 있습니다."))), FString(TEXT("Station.Reason.VoteRetryWait")));
+	TestEqual(TEXT("Late vote response"), KeyOf(UPDStationViewModel::ReasonText(TEXT("현재 진행 중인 투표에 대한 응답만 허용됩니다."))), FString(TEXT("Station.Reason.VoteExpired")));
+	TestEqual(TEXT("Only host cancels"), KeyOf(UPDStationViewModel::ReasonText(TEXT("호스트만 현재 진행 중인 종료 투표를 취소할 수 있습니다."))), FString(TEXT("Station.Reason.NotHost")));
+	TestEqual(TEXT("Raid leave outside an active raid"), KeyOf(UPDStationViewModel::ReasonText(TEXT("진행 중인 본인 레이드에서만 나가기를 요청할 수 있습니다."), TEXT("LeaveRaid"))), FString(TEXT("Station.Reason.RaidLeaveNotAllowed")));
+	TestEqual(TEXT("Raid leave without a base map"), KeyOf(UPDStationViewModel::ReasonText(TEXT("코어 Controller와 유효한 개인 거점 설정이 필요합니다."), TEXT("LeaveRaid"))), FString(TEXT("Station.Reason.BaseUnavailable")));
 	TestEqual(TEXT("Already leaving"), KeyOf(UPDStationViewModel::ReasonText(TEXT("참가 상태가 없거나 나가기가 진행 중입니다."))), FString(TEXT("Station.Reason.Leaving")));
 	TestEqual(TEXT("Leave by non-member"), KeyOf(UPDStationViewModel::ReasonText(TEXT("정거장 명단에 등록된 참가자만 나갈 수 있습니다."))), FString(TEXT("Station.Reason.NotParticipant")));
 	TestEqual(TEXT("Close by non-member"), KeyOf(UPDStationViewModel::ReasonText(TEXT("정거장 참가자만 종료를 요청할 수 있습니다."))), FString(TEXT("Station.Reason.NotParticipant")));
@@ -73,7 +85,7 @@ bool FPDStationMembersTest::RunTest(const FString& Parameters)
 	FPDStationSnapshot Snapshot;
 	FPDStationParticipant& Guest = Snapshot.Participants.AddDefaulted_GetRef();
 	Guest.bReady = true;
-	Guest.bExchangeComplete = true;
+	Guest.ExitVoteResponse = EPDStationExitVoteResponse::Agree;
 	Guest.bLeaving = true;
 	FPDStationParticipant& Host = Snapshot.Participants.AddDefaulted_GetRef();
 	Host.bHost = true;
@@ -86,76 +98,119 @@ bool FPDStationMembersTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Host is listed first"), Members[0].bHost);
 	TestFalse(TEXT("Host is not ready"), Members[0].bReady);
 	TestTrue(TEXT("Guest keeps ready state"), Members[1].bReady);
-	TestTrue(TEXT("Guest keeps exchange state"), Members[1].bExchangeComplete && !Members[0].bExchangeComplete);
+	TestTrue(TEXT("Guest keeps exit vote response"), Members[1].ExitVoteResponse == EPDStationExitVoteResponse::Agree
+		&& Members[0].ExitVoteResponse == EPDStationExitVoteResponse::Pending);
 	TestTrue(TEXT("Guest keeps leaving state"), Members[1].bLeaving && !Members[0].bLeaving);
 	TestFalse(TEXT("No local member without a local player state"), Members[0].bLocal || Members[1].bLocal);
 	TestEqual(TEXT("Missing player state uses the fallback name"), PDStationTests::KeyOf(Members[1].Name), FString(TEXT("Station.Member.Unknown")));
 	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDStationSettlementTest, "PADO.UI.Station.Settlement",
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDStationExitVoteTest, "PADO.UI.Station.ExitVote",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
-bool FPDStationSettlementTest::RunTest(const FString&)
+bool FPDStationExitVoteTest::RunTest(const FString&)
 {
+	using PDStationTests::KeyOf;
 	auto* VM = NewObject<UPDStationViewModel>();
 	VM->AddToRoot();
 	VM->bInStation = true;
 	VM->bLocalHost = true;
-	VM->Members.AddDefaulted();
+	VM->Phase = EPDStationPhase::StationOpen;
+	VM->Members.SetNum(2);
 	VM->Members[0].Name = FText::FromString(TEXT("Host"));
 	VM->Members[0].bHost = VM->Members[0].bLocal = true;
-	TestFalse(TEXT("Exchange cannot be confirmed before the first raid"), VM->CanConfirmExchange());
-	VM->HandleFlowStateChanged(EPDGameFlowState::RaidLoading);
-	VM->HandleFlowStateChanged(EPDGameFlowState::Station);
-	TestFalse(TEXT("Failed initial loading does not count as a completed raid"), VM->IsPostRaidExchange());
-	VM->HandleFlowStateChanged(EPDGameFlowState::RaidActive);
-	VM->HandleFlowStateChanged(EPDGameFlowState::ReturningToStation);
-	VM->HandleFlowStateChanged(EPDGameFlowState::Station);
-	TestTrue(TEXT("Actual raid return enables confirmation"), VM->CanConfirmExchange());
-	TestFalse(TEXT("Host cannot finish before every participant confirms"), VM->CanFinishSession());
-	VM->Members[0].bExchangeComplete = true;
-	TestTrue(TEXT("Host can finish after everyone confirms"), VM->CanFinishSession());
+	VM->Members[1].Name = FText::FromString(TEXT("Guest"));
+
+	// 교환 완료 없이도 방장은 열린 정거장에서 종료 투표를 시작할 수 있다(예전에는 영원히 막혔다).
+	TestTrue(TEXT("Host can start the exit vote without any exchange check"), VM->CanStartExitVote());
+	TestTrue(TEXT("Host leave means starting the vote"), VM->CanLeaveStation());
+	TestEqual(TEXT("Idle host guidance"), KeyOf(VM->GetExitVoteStatusText()), FString(TEXT("Station.Vote.IdleHost")));
+
+	// 투표 중: 방장은 다시 시작하지 못하고 취소만 한다. 동의 수는 나가는 참가자를 빼고 센다.
+	VM->ExitVoteId = FGuid::NewGuid();
+	VM->ExitVoteState = EPDStationExitVoteState::Voting;
+	VM->Members[0].ExitVoteResponse = EPDStationExitVoteResponse::Agree;
+	TestFalse(TEXT("Host cannot start a second vote"), VM->CanStartExitVote());
+	TestFalse(TEXT("Host cannot leave alone during the vote"), VM->CanLeaveStation());
+	TestTrue(TEXT("Host can cancel the running vote"), VM->CanCancelExitVote());
+	TestFalse(TEXT("Host does not answer its own vote"), VM->CanRespondExitVote());
+	TestEqual(TEXT("Agree count"), VM->GetExitVoteAgreeCount(), 1);
+	TestEqual(TEXT("Voter count"), VM->GetExitVoteVoterCount(), 2);
+	TestEqual(TEXT("Host waits for answers"), PDStationTests::FormatKeyOf(VM->GetExitVoteStatusText()), FString(TEXT("Station.Vote.WaitingHost")));
+	TestEqual(TEXT("HUD status shows the vote"), PDStationTests::FormatKeyOf(VM->GetStatusText()), FString(TEXT("Station.Status.ExitVote")));
+
+	// 참가자: 응답할 수 있고, 혼자 나가기도 막지 않는다(서버가 투표 대상에서 뺀다).
 	VM->bLocalHost = false;
-	TestFalse(TEXT("Guest cannot finish the session"), VM->CanFinishSession());
-	VM->bLocalHost = true;
-	VM->bExitRequested = true;
+	TestTrue(TEXT("Guest can answer"), VM->CanRespondExitVote());
+	TestFalse(TEXT("Guest cannot cancel"), VM->CanCancelExitVote());
+	TestTrue(TEXT("Guest can still leave alone"), VM->CanLeaveStation());
+	TestEqual(TEXT("Guest is asked"), PDStationTests::FormatKeyOf(VM->GetExitVoteStatusText()), FString(TEXT("Station.Vote.Asking")));
+	VM->LocalExitVoteResponse = EPDStationExitVoteResponse::Agree;
+	TestEqual(TEXT("Agreed guest waits"), PDStationTests::FormatKeyOf(VM->GetExitVoteStatusText()), FString(TEXT("Station.Vote.WaitingAgreed")));
+	VM->bLocalLeaving = true;
+	TestFalse(TEXT("Leaving guest cannot answer"), VM->CanRespondExitVote());
+	VM->bLocalLeaving = false;
+
+	// 끝난 투표는 마지막 결과를 남기고, 출격으로 정거장이 닫히면 투표하지 않는다.
+	VM->ExitVoteState = EPDStationExitVoteState::Rejected;
+	TestFalse(TEXT("Ended vote is not active"), VM->IsExitVoteActive());
+	TestEqual(TEXT("Rejected result"), KeyOf(VM->GetExitVoteStatusText()), FString(TEXT("Station.Vote.Rejected")));
+	VM->ExitVoteState = EPDStationExitVoteState::TimedOut;
+	TestEqual(TEXT("Timed out result"), KeyOf(VM->GetExitVoteStatusText()), FString(TEXT("Station.Vote.TimedOut")));
 	VM->Phase = EPDStationPhase::Closing;
-	TestEqual(TEXT("Closing does not falsely report save success"), PDStationTests::KeyOf(VM->GetSettlementStatusText()), FString(TEXT("Station.Settlement.Saving")));
+	TestEqual(TEXT("Approved vote closes the session"), KeyOf(VM->GetExitVoteStatusText()), FString(TEXT("Station.Vote.Closing")));
+	VM->Phase = EPDStationPhase::TravellingToRaid;
+	VM->bLocalHost = true;
+	TestFalse(TEXT("No vote while travelling to the raid"), VM->CanStartExitVote());
+
+	// 종료 저장은 이동을 막지 않는다. 성공 경고는 안내로 남기지 않고, 실패는 마지막 완료 저장 안내로 바꾼다.
+	VM->HandleRequestResult(TEXT("ExitSave"), true, TEXT("저장 중에 게임을 종료하면 최신 데이터가 저장되지 않을 수 있습니다."));
+	TestTrue(TEXT("Exit save warning is not a rejection"), VM->GetNoticeText().IsEmpty());
 	VM->HandleRequestResult(TEXT("ExitSave"), false, TEXT("Save failed"));
-	TestTrue(TEXT("Final save failure allows the existing server retry"), VM->CanFinishSession());
-	VM->bExitSaveFailed = false;
-	VM->bLocalExchangeComplete = true;
+	TestEqual(TEXT("Exit save failure notice"), KeyOf(VM->GetNoticeText()), FString(TEXT("Station.Reason.ExitSaveFailed")));
 	VM->ClearNotice();
+
+	// S20 화면: 참가자는 동의·반대, 방장은 취소 버튼만 본다.
 	VM->Phase = EPDStationPhase::StationOpen;
+	VM->ExitVoteState = EPDStationExitVoteState::Voting;
+	VM->bLocalHost = false;
+	VM->LocalExitVoteResponse = EPDStationExitVoteResponse::Pending;
+	VM->Members[1].bLocal = true;
+	VM->Members[0].bLocal = false;
 	ICommonInputModule::GetSettings().LoadData();
 	auto* Instance = NewObject<UGameInstance>(GEngine);
 	Instance->AddToRoot();
 	Instance->InitializeStandalone();
-	auto* Screen = CreateWidget<UPDStationSettlementWidget>(Instance, UPDStationSettlementWidget::StaticClass());
+	auto* Screen = CreateWidget<UPDStationExitVoteWidget>(Instance, UPDStationExitVoteWidget::StaticClass());
 	Screen->AddToRoot();
 	const auto SlateWidget = Screen->TakeWidget();
 	Screen->ViewModel = VM;
 	Screen->Refresh();
-	TestTrue(TEXT("S20 hides the departure screen's exchange entry"), Screen->ExchangeButton && Screen->ExchangeButton->GetVisibility() == ESlateVisibility::Collapsed);
-	TestTrue(TEXT("Host finish button is available"), Screen->StartButton && Screen->StartButton->GetIsEnabled());
+	TestTrue(TEXT("Guest sees agree"), Screen->AgreeButton && Screen->AgreeButton->GetVisibility() == ESlateVisibility::Visible && Screen->AgreeButton->GetIsEnabled());
+	TestTrue(TEXT("Guest sees disagree"), Screen->DisagreeButton && Screen->DisagreeButton->GetVisibility() == ESlateVisibility::Visible);
+	TestTrue(TEXT("Guest has no host vote button"), Screen->HostVoteButton && Screen->HostVoteButton->GetVisibility() == ESlateVisibility::Collapsed);
 	if (FApp::CanEverRender())
 	{
 		FWidgetRenderer Renderer(false);
+		// 새로 만든 참가자 줄은 첫 그리기에서 크기가 정해진다. 실제 화면처럼 한 프레임 뒤를 저장한다.
+		Renderer.DrawWidget(SlateWidget, FVector2D(1280,720));
 		if (auto* Target = Renderer.DrawWidget(SlateWidget, FVector2D(1280,720)))
 		{
 			FBufferArchive Bytes;
 			if (FImageUtils::ExportRenderTarget2DAsPNG(Target, Bytes))
-				TestTrue(TEXT("S20 screenshot saved"), FFileHelper::SaveArrayToFile(Bytes, *(FPaths::ProjectSavedDir() / TEXT("Automation/StationSettlement.png"))));
+				TestTrue(TEXT("S20 screenshot saved"), FFileHelper::SaveArrayToFile(Bytes, *(FPaths::ProjectSavedDir() / TEXT("Automation/StationExitVote.png"))));
 		}
 	}
+	VM->bLocalHost = true;
+	Screen->Refresh();
+	TestTrue(TEXT("Host does not answer"), Screen->AgreeButton && Screen->AgreeButton->GetVisibility() == ESlateVisibility::Collapsed);
+	TestTrue(TEXT("Host can cancel from S20"), Screen->HostVoteButton && Screen->HostVoteButton->GetVisibility() == ESlateVisibility::Visible && Screen->HostVoteButton->GetIsEnabled());
 	Screen->RemoveFromRoot();
 	UWorld* World = Instance->GetWorld();
 	Instance->Shutdown();
 	GEngine->DestroyWorldContext(World);
 	World->DestroyWorld(false);
 	Instance->RemoveFromRoot();
-	VM->HandleFlowStateChanged(EPDGameFlowState::PersonalBase);
-	TestFalse(TEXT("A new session clears previous return eligibility"), VM->IsPostRaidExchange());
 	VM->RemoveFromRoot();
 	return true;
 }

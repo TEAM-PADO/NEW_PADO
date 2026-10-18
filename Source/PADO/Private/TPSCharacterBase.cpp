@@ -5,11 +5,13 @@
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
 #include "Camera/CameraComponent.h"
+#include "Camera/CameraTypes.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/SpringArmComponent.h"
+#include "GameFramework/PlayerController.h"
 #include "Net/UnrealNetwork.h"
 #include "PADO/Character/PDPlayerState.h"
 #include "PADO/Character/PDRecoilComponent.h"
@@ -18,6 +20,8 @@
 #include "PADO/Item/Definition/PDItemDefinition.h"
 #include "PADO/Item/PDWorldItemActor.h"
 #include "TimerManager.h"
+#include "Settings/PDGameUserSettings.h"
+#include "Traversal/PDTraversalComponent.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogTPSCharacter, Log, All);
 
@@ -25,6 +29,13 @@ namespace
 {
 /** Aim camera interpolation stops once every value is this close to the target. */
 constexpr float AimCameraSettleTolerance = 0.1f;
+
+/** 직접 조작과 관전 카메라가 같은 속도와 종료 기준으로 앉기 높이 차이를 줄입니다. */
+float DecayCrouchCameraOffset(float Offset, float DeltaSeconds, float InterpSpeed)
+{
+    const float NewOffset = Offset * FMath::Exp(-FMath::Max(0.f, DeltaSeconds) * InterpSpeed);
+    return FMath::Abs(NewOffset) < 0.01f ? 0.f : NewOffset;
+}
 
 bool IsSupportedPresentationMontage(const UAnimMontage* Montage, float PlayRate)
 {
@@ -69,6 +80,7 @@ ATPSCharacterBase::ATPSCharacterBase(const FObjectInitializer& ObjectInitializer
     CameraBoom->TargetArmLength = IdleCameraPose.ArmLength;
     CameraBoom->SocketOffset = IdleCameraPose.SocketOffset;
     CameraBoom->bUsePawnControlRotation = true;
+    CameraBoom->AddTickPrerequisiteComponent(GetCharacterMovement());
     FollowCamera = CreateDefaultSubobject<UCameraComponent>(TEXT("FollowCamera"));
     FollowCamera->SetupAttachment(CameraBoom, USpringArmComponent::SocketName);
     FollowCamera->bUsePawnControlRotation = false;
@@ -131,7 +143,186 @@ void ATPSCharacterBase::Tick(float DeltaSeconds)
         ReplicatedAimRotation = GetBaseAimRotation().GetNormalized();
     }
     UpdateAimState();
+    UpdateCrouchCamera(DeltaSeconds);
     UpdateAimCamera(DeltaSeconds);
+}
+
+void ATPSCharacterBase::OnStartCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust)
+{
+    Super::OnStartCrouch(HalfHeightAdjust, ScaledHalfHeightAdjust);
+    if (IsLocallyControlled() && GetCharacterMovement()->bCrouchMaintainsBaseLocation)
+        AddCrouchCameraOffset(ScaledHalfHeightAdjust);
+}
+
+void ATPSCharacterBase::OnEndCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust)
+{
+    Super::OnEndCrouch(HalfHeightAdjust, ScaledHalfHeightAdjust);
+    if (IsLocallyControlled() && GetCharacterMovement()->bCrouchMaintainsBaseLocation)
+        AddCrouchCameraOffset(-ScaledHalfHeightAdjust);
+}
+
+void ATPSCharacterBase::AddCrouchCameraOffset(float HeightAdjustment)
+{
+    if (!CameraBoom) return;
+    // CMC moves the capsule immediately; cancel that step in world space before the
+    // spring arm updates. Aim's socket offset and collision probe remain independent.
+    CrouchCameraOffset += HeightAdjustment;
+    CameraBoom->TargetOffset.Z += HeightAdjustment;
+}
+
+void ATPSCharacterBase::UpdateCrouchCamera(float DeltaSeconds)
+{
+    if (!CameraBoom || FMath::IsNearlyZero(CrouchCameraOffset)) return;
+    const float NewOffset = DecayCrouchCameraOffset(CrouchCameraOffset, DeltaSeconds, CrouchCameraInterpSpeed);
+    CameraBoom->TargetOffset.Z += NewOffset - CrouchCameraOffset;
+    CrouchCameraOffset = NewOffset;
+}
+
+void ATPSCharacterBase::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
+{
+    Super::CalcCamera(DeltaTime, OutResult);
+    const UPDTraversalComponent* Traversal = FindComponentByClass<UPDTraversalComponent>();
+    const bool bAction = Traversal && Traversal->IsTraversing();
+    const FVector Desired = OutResult.Location;
+    const float Alpha = 1.f - FMath::Exp(-FMath::Max(0.f, DeltaTime) * ActionCameraInterpSpeed);
+    if (!bCameraLocationInitialized || FVector::DistSquared(LastCameraLocation, Desired) > FMath::Square(2000.f))
+    {
+        LastCameraLocation = Desired;
+        ActionCameraOffset = FVector::ZeroVector;
+        bCameraLocationInitialized = true;
+    }
+    if (bAction)
+        ActionCameraOffset = FMath::Lerp(LastCameraLocation, Desired, Alpha) - Desired;
+    else
+        ActionCameraOffset *= 1.f - Alpha;
+    FVector Smoothed = Desired + ActionCameraOffset;
+    // Smooth the actual view after the boom's collision test, then check the residual
+    // segment as well so the delayed camera cannot linger behind a wall.
+    if (CameraBoom && CameraBoom->bDoCollisionTest && !ActionCameraOffset.IsNearlyZero())
+    {
+        FHitResult Hit;
+        FCollisionQueryParams Query(SCENE_QUERY_STAT(TPSActionCamera), false, this);
+        if (GetWorld()->SweepSingleByChannel(Hit, Desired, Smoothed, FQuat::Identity, CameraBoom->ProbeChannel,
+            FCollisionShape::MakeSphere(CameraBoom->ProbeSize), Query)) Smoothed = Hit.Location;
+    }
+    OutResult.Location = LastCameraLocation = Smoothed;
+    ActionCameraOffset = Smoothed - Desired;
+    UpdateSpectatingCamera(DeltaTime, OutResult);
+}
+
+void ATPSCharacterBase::BecomeViewTarget(APlayerController* PC)
+{
+    /** 호스트에서 여러 원격 관전자가 같은 대상을 선택해도 로컬 카메라 상태를 덮어쓰지 않습니다. */
+    if (PC && PC->IsLocalController())
+    {
+        CameraViewer = PC;
+        bSpectatingCameraInitialized = false;
+    }
+    Super::BecomeViewTarget(PC);
+}
+
+void ATPSCharacterBase::EndViewTarget(APlayerController* PC)
+{
+    if (CameraViewer.Get() == PC)
+    {
+        CameraViewer.Reset();
+        bSpectatingCameraInitialized = false;
+    }
+    Super::EndViewTarget(PC);
+}
+
+void ATPSCharacterBase::UpdateSpectatingCamera(float DeltaSeconds, FMinimalViewInfo& OutResult)
+{
+    const APlayerController* Viewer = CameraViewer.Get();
+    if (!Viewer || !Viewer->IsLocalController() || !Viewer->IsInState(NAME_Spectating)
+        || IsLocallyControlled() || !CameraBoom || !FollowCamera || !FollowCamera->IsActive()
+        || FollowCamera->GetAttachParent() != CameraBoom || CameraBoom->GetAttachParent() != GetRootComponent())
+    {
+        bSpectatingCameraInitialized = false;
+        return;
+    }
+
+    const FRotator RawRotation = OutResult.Rotation;
+    /** 클라이언트는 엔진의 관전 회전 보간을 재사용하고 Controller의 원시 회전을 읽는 호스트만 추가 보간합니다. */
+    if (HasAuthority() && bSpectatingCameraInitialized)
+    {
+        SpectatingCameraRotation = FMath::RInterpTo(SpectatingCameraRotation, RawRotation,
+            DeltaSeconds, SpectatingCameraRotationInterpSpeed);
+    }
+    else
+    {
+        SpectatingCameraRotation = RawRotation;
+    }
+    /** CMC는 캡슐 대신 메시를 보간하므로 표시 위치와 기준 위치의 차이만 카메라에 더합니다. */
+    FVector MeshOffset = FVector::ZeroVector;
+    if (GetMesh() && GetMesh()->GetAttachParent() == GetRootComponent() && !GetMesh()->IsSimulatingPhysics())
+    {
+        MeshOffset = GetMesh()->GetComponentLocation() - GetActorTransform().TransformPosition(GetBaseTranslationOffset());
+    }
+    const FVector RawOrigin = CameraBoom->GetComponentLocation() + CameraBoom->TargetOffset;
+    FVector SmoothedOrigin = RawOrigin + MeshOffset;
+    const float CapsuleHalfHeight = GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+    const float CapsuleBottomZ = GetActorLocation().Z - CapsuleHalfHeight;
+    const float DesiredHeight = SmoothedOrigin.Z - CapsuleBottomZ;
+    if (!bSpectatingCameraInitialized)
+    {
+        SpectatingCameraHeight = DesiredHeight;
+        bSpectatingCrouchTransition = false;
+    }
+    else if (!FMath::IsNearlyEqual(LastSpectatingCapsuleHalfHeight, CapsuleHalfHeight))
+    {
+        bSpectatingCrouchTransition = GetCharacterMovement()->bCrouchMaintainsBaseLocation;
+    }
+    else
+    {
+        /** 캡슐의 수직 패킷 이동을 상쇄하는 메시 보정만 즉시 반영하고 앉기 메시 오프셋의 복귀는 계속 보간합니다. */
+        const float CapsuleDeltaZ = CapsuleBottomZ - LastSpectatingCapsuleBottomZ;
+        const float MeshDeltaZ = MeshOffset.Z - LastSpectatingMeshOffsetZ;
+        if (CapsuleDeltaZ * MeshDeltaZ < 0.f)
+        {
+            SpectatingCameraHeight += FMath::Sign(MeshDeltaZ)
+                * FMath::Min(FMath::Abs(CapsuleDeltaZ), FMath::Abs(MeshDeltaZ));
+        }
+    }
+    if (bSpectatingCrouchTransition)
+    {
+        /** 발 기준 상대 높이만 보간하므로 점프·계단·낙하의 월드 이동은 지연시키지 않습니다. */
+        const float Offset = DecayCrouchCameraOffset(SpectatingCameraHeight - DesiredHeight,
+            DeltaSeconds, CrouchCameraInterpSpeed);
+        SpectatingCameraHeight = DesiredHeight + Offset;
+        SmoothedOrigin.Z = CapsuleBottomZ + SpectatingCameraHeight;
+        bSpectatingCrouchTransition = Offset != 0.f;
+    }
+    else
+    {
+        SpectatingCameraHeight = DesiredHeight;
+    }
+    LastSpectatingCapsuleHalfHeight = CapsuleHalfHeight;
+    LastSpectatingMeshOffsetZ = MeshOffset.Z;
+    LastSpectatingCapsuleBottomZ = CapsuleBottomZ;
+    bSpectatingCameraInitialized = true;
+    /** 회전과 카메라의 궤도 위치를 함께 보정해 방향만 보간하고 위치는 튀는 현상을 방지합니다. */
+    const FVector SmoothedLocation = SmoothedOrigin
+        + SpectatingCameraRotation.RotateVector(RawRotation.UnrotateVector(OutResult.Location - RawOrigin));
+    if (CameraBoom->bDoCollisionTest && !SmoothedLocation.Equals(OutResult.Location))
+    {
+        FHitResult Hit;
+        FCollisionQueryParams Query(SCENE_QUERY_STAT(TPSSpectatingCamera), false, this);
+        if (GetWorld()->SweepSingleByChannel(Hit, SmoothedOrigin, SmoothedLocation, FQuat::Identity,
+            CameraBoom->ProbeChannel, FCollisionShape::MakeSphere(CameraBoom->ProbeSize), Query))
+        {
+            OutResult.Location = Hit.Location;
+        }
+        else
+        {
+            OutResult.Location = SmoothedLocation;
+        }
+    }
+    else
+    {
+        OutResult.Location = SmoothedLocation;
+    }
+    OutResult.Rotation = SpectatingCameraRotation;
 }
 
 FRotator ATPSCharacterBase::GetAimViewRotation() const
@@ -166,9 +357,37 @@ void ATPSCharacterBase::Look(FVector2D Input)
 }
 
 void ATPSCharacterBase::SetAimIntent(bool bEnabled) { GetTPSMovement()->SetWantsToAim(bEnabled && IsAlive()); }
-void ATPSCharacterBase::SetSprintIntent(bool bEnabled) { GetTPSMovement()->SetWantsToSprint(bEnabled && IsAlive()); }
+void ATPSCharacterBase::SetSprintIntent(bool bEnabled)
+{
+    if (!bEnabled || !IsAlive())
+    {
+        bSprintInputDown = bSprintPressAccepted = false;
+        GetTPSMovement()->SetWantsToSprint(false);
+        return;
+    }
+    if (!bSprintInputDown)
+    {
+        bSprintInputDown = true;
+        bSprintPressAccepted = TryExitCrouchForAction();
+    }
+    GetTPSMovement()->SetWantsToSprint(bSprintPressAccepted);
+}
 void ATPSCharacterBase::SetWalkIntent(bool bEnabled) { GetTPSMovement()->SetWantsToWalk(bEnabled && IsAlive()); }
 void ATPSCharacterBase::SetCrouchIntent(bool bEnabled) { if (!IsAlive()) return; if (bEnabled) Crouch(); else UnCrouch(); }
+
+bool ATPSCharacterBase::TryExitCrouchForAction()
+{
+    if (!IsAlive() || IsActorBeingDestroyed()) return false;
+    if (bIsCrouched)
+    {
+        // Do not clear bWantsToCrouch before CMC's encroachment test. A blocked
+        // press stays crouched and does not leave a delayed uncrouch request.
+        GetTPSMovement()->UnCrouch();
+        if (!IsAlive() || IsActorBeingDestroyed() || bIsCrouched) return false;
+    }
+    UnCrouch();
+    return true;
+}
 
 void ATPSCharacterBase::PossessedBy(AController* NewController)
 {
@@ -351,13 +570,23 @@ void ATPSCharacterBase::UpdateAimCamera(float DeltaSeconds)
 {
     if (!CameraBoom || !FollowCamera) return;
     const FPDAimCameraPose& TargetPose = GetAimCameraPose(GetAimState());
+    FVector TargetSocketOffset = TargetPose.SocketOffset;
+    float TargetArmLength = TargetPose.ArmLength;
+    const UPDTraversalComponent* Traversal = FindComponentByClass<UPDTraversalComponent>();
+    if (Traversal && Traversal->IsTraversing())
+    {
+        TargetSocketOffset += TraversalCameraSocketOffset;
+        TargetArmLength += TraversalCameraArmExtension;
+    }
+    const UPDGameUserSettings* Settings = UPDGameUserSettings::Get();
+    const float TargetFieldOfView = TargetPose.FieldOfView * (Settings ? Settings->GetFieldOfViewScale() : 1.f);
     // Nothing to compute once the camera has settled.
-    if (FMath::IsNearlyEqual(CameraBoom->TargetArmLength, TargetPose.ArmLength, AimCameraSettleTolerance)
-        && CameraBoom->SocketOffset.Equals(TargetPose.SocketOffset, AimCameraSettleTolerance)
-        && FMath::IsNearlyEqual(FollowCamera->FieldOfView, TargetPose.FieldOfView, AimCameraSettleTolerance)) return;
-    CameraBoom->TargetArmLength = FMath::FInterpTo(CameraBoom->TargetArmLength, TargetPose.ArmLength, DeltaSeconds, AimCameraInterpSpeed);
-    CameraBoom->SocketOffset = FMath::VInterpTo(CameraBoom->SocketOffset, TargetPose.SocketOffset, DeltaSeconds, AimCameraInterpSpeed);
-    FollowCamera->SetFieldOfView(FMath::FInterpTo(FollowCamera->FieldOfView, TargetPose.FieldOfView, DeltaSeconds, AimCameraInterpSpeed));
+    if (FMath::IsNearlyEqual(CameraBoom->TargetArmLength, TargetArmLength, AimCameraSettleTolerance)
+        && CameraBoom->SocketOffset.Equals(TargetSocketOffset, AimCameraSettleTolerance)
+        && FMath::IsNearlyEqual(FollowCamera->FieldOfView, TargetFieldOfView, AimCameraSettleTolerance)) return;
+    CameraBoom->TargetArmLength = FMath::FInterpTo(CameraBoom->TargetArmLength, TargetArmLength, DeltaSeconds, AimCameraInterpSpeed);
+    CameraBoom->SocketOffset = FMath::VInterpTo(CameraBoom->SocketOffset, TargetSocketOffset, DeltaSeconds, AimCameraInterpSpeed);
+    FollowCamera->SetFieldOfView(FMath::FInterpTo(FollowCamera->FieldOfView, TargetFieldOfView, DeltaSeconds, AimCameraInterpSpeed));
 }
 
 bool ATPSCharacterBase::SetAnimationProfile(UTPSAnimationProfile* NewProfile)
@@ -487,5 +716,19 @@ void ATPSCharacterBase::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Ou
 
 void ATPSCharacterBase::Jump()
 {
-    if (IsAlive()) Super::Jump();
+    if (TryExitCrouchForAction()) Super::Jump();
+    else StopJumping();
+}
+
+void ATPSCharacterBase::CheckJumpInput(float DeltaTime)
+{
+    // Autonomous/server move replay checks jumping before PerformMovement's
+    // posture update. Apply the already-requested uncrouch before that check.
+    if (bPressedJump && bIsCrouched && !GetTPSMovement()->bWantsToCrouch
+        && !TryExitCrouchForAction())
+    {
+        StopJumping();
+        return;
+    }
+    Super::CheckJumpInput(DeltaTime);
 }

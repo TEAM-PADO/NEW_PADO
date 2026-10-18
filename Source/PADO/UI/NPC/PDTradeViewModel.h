@@ -17,7 +17,8 @@ class PADO_API UPDTradeViewModel : public UPDViewModelBase
 	GENERATED_BODY()
 
 public:
-	static constexpr int32 SellSlotCount = 9;
+	/** 판매 칸에 올릴 수 있는 최대 묶음 수다(사실상 제한 없음: 가방+창고보다 크다). NPC 창은 18칸부터 다 차면 한 줄씩 늘린다. */
+	static constexpr int32 SellSlotCount = 240;
 	static constexpr float RequestTimeoutSeconds = 20.f;
 	UPROPERTY(BlueprintReadOnly, FieldNotify) FPDTradeSnapshot Snapshot;
 	UPROPERTY(BlueprintReadOnly, FieldNotify) EPDTradeMode Mode = EPDTradeMode::Buy;

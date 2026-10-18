@@ -160,6 +160,28 @@ namespace PDInventoryUI
 		return FText::FromStringTable(TextTableId, Key, EStringTableLoadingPolicy::FindOrFullyLoad);
 	}
 
+	FText MakeBagTitle(const UPDInventoryComponent& Inventory)
+	{
+		// 메고 있는 배낭 칸은 가방 칸에 이어 붙어 한 묶음으로 센다.
+		int32 UsedSlots = 0;
+		const int32 BaseCapacity = Inventory.GetBaseSlotCapacity();
+		const int32 Capacity = BaseCapacity > 0 ? BaseCapacity + Inventory.GetBackpackSlotCapacity() : 0;
+		for (const FPDItemContainerEntry& Entry : Inventory.GetContainer().GetEntries()) UsedSlots += Capacity == 0 || Entry.SlotIndex < Capacity ? 1 : 0;
+		const FText SlotText = Capacity > 0
+			? FText::Format(GetText(TEXT("Format.Slots")), FText::AsNumber(UsedSlots), FText::AsNumber(Capacity))
+			: FText::Format(GetText(TEXT("Format.SlotsUnlimited")), FText::AsNumber(UsedSlots));
+
+		FNumberFormattingOptions WeightFormat;
+		WeightFormat.MinimumFractionalDigits = 1;
+		WeightFormat.MaximumFractionalDigits = 1;
+		const float MaxWeight = Inventory.GetMaxWeight();
+		const FText WeightText = MaxWeight > 0.0f
+			? FText::Format(GetText(TEXT("Format.Weight")), FText::AsNumber(Inventory.GetTotalWeight(), &WeightFormat), FText::AsNumber(MaxWeight, &WeightFormat))
+			: FText::Format(GetText(TEXT("Format.WeightUnlimited")), FText::AsNumber(Inventory.GetTotalWeight(), &WeightFormat));
+
+		return FText::Format(GetText(TEXT("Bag.Title")), SlotText, WeightText);
+	}
+
 	const UPDUITheme& GetTheme(const UWidget* Widget)
 	{
 		return *UPDUITheme::Resolve(Widget);
@@ -258,6 +280,45 @@ namespace PDInventoryUI
 		return FText::FromName(Item.ItemId.GetTagName());
 	}
 
+	bool MatchesSearch(const FText& ItemName, const FString& Query)
+	{
+		const FString Trimmed = Query.TrimStartAndEnd();
+		return Trimmed.IsEmpty() || ItemName.ToString().Contains(Trimmed, ESearchCase::IgnoreCase);
+	}
+
+	int32 CalcGridColumns(const float AvailableWidth, const float CellSize, const int32 MinColumns, const int32 MaxColumns)
+	{
+		const int32 Low = FMath::Max(MinColumns, 1);
+		const int32 High = FMath::Max(MaxColumns, Low);
+		const int32 Fit = CellSize > 0.f ? FMath::FloorToInt32(AvailableWidth / CellSize) : Low;
+		return FMath::Clamp(Fit, Low, High);
+	}
+
+	bool CanMergeStacks(const UObject* WorldContext, const FPDItemInstance& Source, const FPDItemInstance& Target)
+	{
+		if (Source.ItemId != Target.ItemId)
+		{
+			return false;
+		}
+		const UPDItemDefinition* Definition = FindDefinition(WorldContext, Target);
+		return Definition && Definition->MaxStackSize > 1 && Target.Quantity < Definition->MaxStackSize;
+	}
+
+	bool FitCellsToWidth(const float AvailableWidth, int32& OutColumns, float& OutCellSize)
+	{
+		const UPDInventoryUISettings* Settings = GetDefault<UPDInventoryUISettings>();
+		if (AvailableWidth <= 1.0f)
+		{
+			return false;
+		}
+		// 내림으로 고르면 칸이 많이 커질 수 있어 가장 가까운 칸 수를 쓴다.
+		const int32 Low = FMath::Max(Settings->GridColumns, 1);
+		const int32 High = FMath::Max(Settings->StashMaxColumns, Low);
+		OutColumns = FMath::Clamp(FMath::RoundToInt32(AvailableWidth / FMath::Max(Settings->CellSize, 1.0f)), Low, High);
+		OutCellSize = AvailableWidth / OutColumns;
+		return true;
+	}
+
 	FText GetAmmoDisplayName(const UObject* WorldContext, const FGameplayTag& AmmoItemId)
 	{
 		const UPDItemCatalog* Catalog = UPDItemCatalogSubsystem::GetCatalog(WorldContext);
@@ -322,6 +383,8 @@ namespace PDInventoryUI
 
 		switch (Result.ContainerResult)
 		{
+		case EPDItemContainerResult::ContainerNotEmpty:
+			return GetText(TEXT("Result.ContainerNotEmpty"));
 		case EPDItemContainerResult::NotEnoughSlots:
 			return GetText(TEXT("Result.NotEnoughSlots"));
 		case EPDItemContainerResult::OverWeight:

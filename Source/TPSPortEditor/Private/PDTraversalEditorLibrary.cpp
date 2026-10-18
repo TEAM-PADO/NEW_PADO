@@ -14,6 +14,8 @@
 #include "EnhancedInputSubsystems.h"
 #include "InputAction.h"
 #include "Animation/AnimMontage.h"
+#include "Animation/AnimInstance.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Chooser.h"
 #include "PoseSearch/PoseSearchDatabase.h"
 #include "PoseSearch/PoseSearchDerivedData.h"
@@ -142,6 +144,17 @@ FString UPDTraversalEditorLibrary::CaptureTraversalState(ACharacter* Character)
         const FVector Location = Character->GetActorLocation(), Velocity = Character->GetVelocity();
         Result->SetNumberField(TEXT("x"), Location.X); Result->SetNumberField(TEXT("y"), Location.Y); Result->SetNumberField(TEXT("z"), Location.Z);
         Result->SetNumberField(TEXT("vz"), Velocity.Z);
+        const FVector Received = Character->GetReplicatedMovement().Location;
+        Result->SetNumberField(TEXT("replicated_x"), Received.X); Result->SetNumberField(TEXT("replicated_y"), Received.Y); Result->SetNumberField(TEXT("replicated_z"), Received.Z);
+        Result->SetBoolField(TEXT("movement_tick"), Character->GetCharacterMovement()->IsComponentTickEnabled());
+        Result->SetBoolField(TEXT("animation_paused"), Character->GetMesh()->bPauseAnims);
+        Result->SetBoolField(TEXT("network_root_motion"), Character->IsPlayingNetworkedRootMotionMontage());
+        Result->SetBoolField(TEXT("was_simulating_root_motion"), Character->GetCharacterMovement()->bWasSimulatingRootMotion);
+        const UAnimInstance* Anim = Character->GetMesh()->GetAnimInstance();
+        Result->SetStringField(TEXT("current_montage"), GetNameSafe(Anim ? Anim->GetCurrentActiveMontage() : nullptr));
+        const FStructProperty* RepStateProperty = Component ? FindFProperty<FStructProperty>(Component->GetClass(), TEXT("ReplicatedState")) : nullptr;
+        const FPDTraversalState* RepState = RepStateProperty ? RepStateProperty->ContainerPtrToValuePtr<FPDTraversalState>(Component) : nullptr;
+        Result->SetBoolField(TEXT("replicated_active"), RepState && RepState->bActive);
         if (APDCharacterBase* Body = Cast<APDCharacterBase>(Character))
         {
             Result->SetBoolField(TEXT("alive"), Body->IsAlive());

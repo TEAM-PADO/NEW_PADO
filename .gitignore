@@ -65,3 +65,16 @@ Desktop.ini
 $RECYCLE.BIN/
 *.lnk
 .claude/settings.local.json
+
+# Local MetaHuman authoring assets
+# MetaHuman Character sources (MHC_<Name> directly in a character folder) exceed
+# GitHub's 100 MB limit. Only that level is ignored: assembly output such as
+# Clothing/MHC_<Name>_Outfits is what the game uses and stays tracked.
+/Content/PADO/MHC/*/MHC_*.uasset
+/Content/PADO/MHC/Quantum/Source/MHC_PADO_Quantum.uasset
+/Content/PADO/MHC/Character/HMCOL_Player.uasset
+# Resizable equipment Outfits and their resize results are authoring sources
+# (OA_Vest exceeds 100 MB). The game uses Outfit/Meshes/SKM_*; rebuild these
+# with Scripts/BuildEquipmentOutfits.py.
+/Content/PADO/Item/Equipment/Outfit/OA_*.uasset
+/Content/PADO/Item/Equipment/Outfit/Resized/

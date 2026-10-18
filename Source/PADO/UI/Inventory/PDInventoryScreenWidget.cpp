@@ -5,8 +5,16 @@
 #include "AbilitySystemGlobals.h"
 #include "Blueprint/SlateBlueprintLibrary.h"
 #include "Blueprint/WidgetLayoutLibrary.h"
+#include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
+#include "Components/Button.h"
+#include "Components/EditableTextBox.h"
+#include "Components/HorizontalBox.h"
+#include "Components/HorizontalBoxSlot.h"
 #include "Components/TextBlock.h"
+#include "Components/VerticalBox.h"
+#include "Components/VerticalBoxSlot.h"
+#include "UI/Common/PDUITheme.h"
 #include "Engine/LocalPlayer.h"
 #include "GameFramework/PlayerController.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
@@ -29,6 +37,7 @@
 #include "UI/Inventory/PDItemActionMenuWidget.h"
 #include "UI/Inventory/PDItemTooltipWidget.h"
 #include "UI/Inventory/PDQuantityDialogWidget.h"
+#include "UI/Inventory/PDStashPageTabsWidget.h"
 #include "UI/PDUILog.h"
 #include "UI/PDUISubsystem.h"
 
@@ -38,24 +47,16 @@ namespace PDInventoryScreen
 	constexpr int32 ItemMenuZOrder = 50;
 	constexpr int32 TooltipZOrder = 60;
 
+	/** 창고 칸 수를 정할 때 패널 오른쪽에 남겨 두는 세로 스크롤바 자리다(격자 좌표). */
+	constexpr float StashScrollbarAllowance = 16.0f;
+
 	/** 툴팁을 커서에서 살짝 떨어뜨린다. */
 	const FVector2D TooltipOffset(16.0f, 18.0f);
-
-	bool IsWeapon(const UObject* WorldContext, const FPDItemInstance& Item)
-	{
-		const UPDItemDefinition* Definition = PDInventoryUI::FindDefinition(WorldContext, Item);
-		return Definition && Definition->IsWeapon();
-	}
 
 	/** Source를 Target 스택에 더 합칠 수 있는가. 같은 종류이고 Target이 아직 차지 않아야 한다. */
 	bool CanMerge(const UObject* WorldContext, const FPDItemInstance& Source, const FPDItemInstance& Target)
 	{
-		if (Source.ItemId != Target.ItemId)
-		{
-			return false;
-		}
-		const UPDItemDefinition* Definition = PDInventoryUI::FindDefinition(WorldContext, Target);
-		return Definition && Definition->MaxStackSize > 1 && Target.Quantity < Definition->MaxStackSize;
+		return PDInventoryUI::CanMergeStacks(WorldContext, Source, Target);
 	}
 }
 
@@ -125,7 +126,17 @@ void UPDInventoryScreenWidget::NativeOnInitialized()
 		ExternalSection = CreateWidget<UPDInventorySectionWidget>(this, SectionClass);
 		ExternalGrid = CreateWidget<UPDInventorySlotGridWidget>(this, GridClass);
 		ExternalGrid->SetScreen(this);
-		ExternalSection->SetContent(ExternalGrid);
+		// 창고일 때만 격자 위에 검색 줄과 탭 줄을 보인다. 상자·시체에서는 접어 둔다.
+		BuildStashSearch();
+		StashTabs = CreateWidget<UPDStashPageTabsWidget>(this, UPDStashPageTabsWidget::StaticClass());
+		StashTabs->SetKeyHints(Settings->StashPreviousPageKey, Settings->StashNextPageKey);
+		StashTabs->OnPageChosen.AddUObject(this, &ThisClass::SetStashPage);
+		StashTabs->SetVisibility(ESlateVisibility::Collapsed);
+		UVerticalBox* ExternalContent = WidgetTree->ConstructWidget<UVerticalBox>();
+		ExternalContent->AddChildToVerticalBox(StashSearchRow)->SetPadding(FMargin(0.0f, 0.0f, 0.0f, 8.0f));
+		ExternalContent->AddChildToVerticalBox(StashTabs)->SetPadding(FMargin(0.0f, 0.0f, 0.0f, 8.0f));
+		ExternalContent->AddChildToVerticalBox(ExternalGrid);
+		ExternalSection->SetContent(ExternalContent);
 		Widget_ExternalInventory->AddSection(ExternalSection);
 	}
 }
@@ -136,6 +147,7 @@ void UPDInventoryScreenWidget::NativeOnActivated()
 
 	TryBindInventory();
 	RefreshAll();
+	bInventoryStashPending = true;
 }
 
 void UPDInventoryScreenWidget::NativeOnDeactivated()
@@ -149,9 +161,11 @@ void UPDInventoryScreenWidget::NativeOnDeactivated()
 		Tooltip->RemoveFromParent();
 	}
 	CloseQuantityDialog();
+	ResetStashSearch();
+	bInventoryStashPending = false;
 
-	// 화면을 닫으면 연 상자·시체·창고도 닫는다. 서버가 정체 확인을 멈춘다.
-	if (Commands && (Commands->GetOpenedContainer() || Commands->IsStashOpen()))
+	// 화면을 닫으면 연 상자·시체·창고도 닫는다. 서버가 정체 확인을 멈춘다. 결과가 오기 전인 창고 요청도 닫는다.
+	if (Commands)
 	{
 		Commands->CloseContainer();
 	}
@@ -170,6 +184,12 @@ void UPDInventoryScreenWidget::NativeTick(const FGeometry& MyGeometry, const flo
 	{
 		RefreshAll();
 	}
+	if (bInventoryStashPending && IsActivated() && Commands)
+	{
+		bInventoryStashPending = false;
+		TryOpenInventoryStash();
+	}
+	UpdateStashColumns(MyGeometry);
 
 	if (IsRequestPending())
 	{
@@ -209,6 +229,34 @@ UWidget* UPDInventoryScreenWidget::NativeGetDesiredFocusTarget() const
 	return const_cast<ThisClass*>(this);
 }
 
+FReply UPDInventoryScreenWidget::NativeOnPreviewKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent)
+{
+	// 버튼(창고 정렬 등)에 초점이 있으면 Tab은 초점 이동으로 먼저 쓰여 화면까지 오지 않는다.
+	// 닫기 키는 버튼까지 내려가기 전에 받는다. 검색칸에 입력하는 동안에는 글자로 둔다.
+	const FKey Key = InKeyEvent.GetKey();
+	const bool bTyping = StashSearchBox && (StashSearchBox->HasKeyboardFocus() || StashSearchBox->HasFocusedDescendants());
+	if ((Key == EKeys::Tab || Key == EKeys::I) && !bTyping)
+	{
+		if (!InKeyEvent.IsRepeat())
+		{
+			DeactivateWidget();
+		}
+		return FReply::Handled();
+	}
+	// 창고 탭 이동(Q·E)도 같은 이유로 먼저 받는다.
+	const UPDInventoryUISettings* Settings = GetDefault<UPDInventoryUISettings>();
+	const int32 PageStep = Key == Settings->StashPreviousPageKey ? -1 : Key == Settings->StashNextPageKey ? 1 : 0;
+	if (PageStep != 0 && !bTyping && IsStashOpen())
+	{
+		if (!InKeyEvent.IsRepeat())
+		{
+			MoveStashPage(PageStep);
+		}
+		return FReply::Handled();
+	}
+	return Super::NativeOnPreviewKeyDown(InGeometry, InKeyEvent);
+}
+
 FReply UPDInventoryScreenWidget::NativeOnKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent)
 {
 	const FKey Key = InKeyEvent.GetKey();
@@ -246,7 +294,7 @@ FReply UPDInventoryScreenWidget::NativeOnKeyDown(const FGeometry& InGeometry, co
 		return FReply::Handled();
 	}
 
-	// 메뉴 입력 모드라 게임의 열기 입력은 오지 않는다. 연 키로 닫을 수 있게 여기서 받는다.
+	// 메뉴 입력 모드라 게임의 열기 입력은 오지 않는다. 연 키로 닫을 수 있게 여기서 받는다(Tab·I는 미리 받기에서도 받는다).
 	if (Key == EKeys::Tab || Key == EKeys::I || Key == EKeys::Escape)
 	{
 		if (!InKeyEvent.IsRepeat())
@@ -394,6 +442,13 @@ void UPDInventoryScreenWidget::RefreshExternal()
 		return;
 	}
 
+	// 상자·시체는 기본 칸 수로 그리고 창고 검색을 쓰지 않는다.
+	ResetStashSearch();
+	if (ExternalGrid)
+	{
+		ExternalGrid->SetColumnOverride(0);
+	}
+
 	if (!BoundContainer || !ExternalGrid)
 	{
 		Widget_ExternalInventory->SetVisibility(ESlateVisibility::Collapsed);
@@ -451,7 +506,229 @@ void UPDInventoryScreenWidget::RefreshStashPanel()
 			FText::AsNumber(Stash.GetUsedSlotCount()),
 			FText::AsNumber(Stash.GetSlotCapacity())));
 	}
-	ExternalGrid->RefreshStash(*Inventory, GetCellSize());
+	if (StashSearchRow)
+	{
+		StashSearchRow->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+	}
+
+	// 검색 중에는 모든 탭에서 찾아 앞에 모아 그린다. 아니면 고른 탭의 칸만 그린다.
+	const bool bSearching = !StashFilter.TrimStartAndEnd().IsEmpty();
+	const int32 PageCount = UPDStashPageTabsWidget::GetPageCount(*Inventory);
+	StashPage = FMath::Clamp(StashPage, 0, PageCount - 1);
+	if (StashTabs)
+	{
+		StashTabs->SetPages(PageCount, StashPage);
+		StashTabs->SetTabsEnabled(!bSearching);
+	}
+	if (bSearching)
+	{
+		const int32 Matches = ExternalGrid->RefreshStash(*Inventory, GetCellSize(), StashFilter);
+		if (StashSearchCount)
+		{
+			StashSearchCount->SetText(FText::Format(PDInventoryUI::GetText(TEXT("Stash.SearchCount")), FText::AsNumber(Matches)));
+		}
+		return;
+	}
+	int32 First = 0;
+	int32 Count = 0;
+	UPDStashPageTabsWidget::GetPageRange(*Inventory, StashPage, First, Count);
+	ExternalGrid->RefreshStashPage(*Inventory, GetCellSize(), First, Count);
+	if (StashSearchCount)
+	{
+		StashSearchCount->SetText(FText::GetEmpty());
+	}
+}
+
+void UPDInventoryScreenWidget::SetStashPage(const int32 Page)
+{
+	const int32 PageCount = Inventory ? UPDStashPageTabsWidget::GetPageCount(*Inventory) : 1;
+	const int32 Clamped = FMath::Clamp(Page, 0, PageCount - 1);
+	if (Clamped == StashPage)
+	{
+		return;
+	}
+	StashPage = Clamped;
+	HideItemMenu();
+	if (IsStashOpen())
+	{
+		RefreshStashPanel();
+	}
+}
+
+bool UPDInventoryScreenWidget::MoveStashPage(const int32 Step)
+{
+	if (!Inventory || !IsStashOpen() || Step == 0 || !StashFilter.TrimStartAndEnd().IsEmpty())
+	{
+		return false;
+	}
+	const int32 PageCount = UPDStashPageTabsWidget::GetPageCount(*Inventory);
+	if (PageCount <= 1)
+	{
+		return false;
+	}
+	// 끝에서는 반대쪽 끝으로 돈다(NPC 창 탭과 같다).
+	SetStashPage(((StashPage + Step) % PageCount + PageCount) % PageCount);
+	return true;
+}
+
+void UPDInventoryScreenWidget::BuildStashSearch()
+{
+	const UPDUITheme* Theme = UPDUITheme::Resolve(this);
+	UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>();
+
+	StashSearchBox = WidgetTree->ConstructWidget<UEditableTextBox>();
+	StashSearchBox->SetHintText(PDInventoryUI::GetText(TEXT("Stash.SearchHint")));
+	FEditableTextBoxStyle Style = StashSearchBox->GetWidgetStyle();
+	Style.BackgroundImageNormal.TintColor = Theme->Surface;
+	Style.BackgroundImageHovered.TintColor = Theme->Surface;
+	Style.BackgroundImageFocused.TintColor = Theme->Surface;
+	Style.ForegroundColor = Theme->Foreground;
+	Style.TextStyle.Font.Size = PDInventoryUI::GetLabelFontSize(*Theme);
+	StashSearchBox->SetWidgetStyle(Style);
+	StashSearchBox->OnTextChanged.AddDynamic(this, &ThisClass::HandleStashSearchChanged);
+	Row->AddChildToHorizontalBox(StashSearchBox)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+
+	StashSearchCount = WidgetTree->ConstructWidget<UTextBlock>();
+	FSlateFontInfo CountFont = StashSearchCount->GetFont();
+	CountFont.Size = PDInventoryUI::GetSmallFontSize(*Theme);
+	StashSearchCount->SetFont(CountFont);
+	StashSearchCount->SetColorAndOpacity(Theme->Muted);
+	UHorizontalBoxSlot* CountSlot = Row->AddChildToHorizontalBox(StashSearchCount);
+	CountSlot->SetPadding(FMargin(8.0f, 0.0f, 0.0f, 0.0f));
+	CountSlot->SetVerticalAlignment(VAlign_Center);
+
+	StashSortButton = WidgetTree->ConstructWidget<UButton>();
+	FButtonStyle ButtonStyle = StashSortButton->GetStyle();
+	ButtonStyle.Normal.TintColor = FSlateColor(Theme->Surface);
+	ButtonStyle.Hovered.TintColor = FSlateColor(Theme->Accent);
+	ButtonStyle.Pressed.TintColor = FSlateColor(Theme->Accent);
+	StashSortButton->SetStyle(ButtonStyle);
+	UTextBlock* SortLabel = WidgetTree->ConstructWidget<UTextBlock>();
+	SortLabel->SetText(PDInventoryUI::GetText(TEXT("Stash.Sort")));
+	FSlateFontInfo SortFont = SortLabel->GetFont();
+	SortFont.Size = PDInventoryUI::GetLabelFontSize(*Theme);
+	SortLabel->SetFont(SortFont);
+	SortLabel->SetColorAndOpacity(Theme->Foreground);
+	StashSortButton->SetContent(SortLabel);
+	StashSortButton->OnClicked.AddDynamic(this, &ThisClass::HandleStashSortClicked);
+	UHorizontalBoxSlot* SortSlot = Row->AddChildToHorizontalBox(StashSortButton);
+	SortSlot->SetPadding(FMargin(8.0f, 0.0f, 0.0f, 0.0f));
+	SortSlot->SetVerticalAlignment(VAlign_Center);
+
+	Row->SetVisibility(ESlateVisibility::Collapsed);
+	StashSearchRow = Row;
+}
+
+void UPDInventoryScreenWidget::HandleStashSearchChanged(const FText& Text)
+{
+	StashFilter = Text.ToString();
+	if (IsStashOpen())
+	{
+		RefreshStashPanel();
+	}
+}
+
+void UPDInventoryScreenWidget::HandleStashSortClicked()
+{
+	if (!Inventory || !IsStashOpen() || Inventory->GetStash().IsEmpty())
+	{
+		return;
+	}
+	HideItemMenu();
+	Submit(MakeCommand(EPDInventoryCommandType::SortStash, FPDItemInstance(), INDEX_NONE));
+}
+
+void UPDInventoryScreenWidget::ResetStashSearch()
+{
+	StashColumnsScreenWidth = -1.0f;
+	if (StashSearchRow)
+	{
+		StashSearchRow->SetVisibility(ESlateVisibility::Collapsed);
+	}
+	if (StashTabs)
+	{
+		StashTabs->SetVisibility(ESlateVisibility::Collapsed);
+	}
+	if (!StashFilter.IsEmpty())
+	{
+		StashFilter.Reset();
+		if (StashSearchBox)
+		{
+			StashSearchBox->SetText(FText::GetEmpty());
+		}
+	}
+}
+
+void UPDInventoryScreenWidget::UpdateStashColumns(const FGeometry& ScreenGeometry)
+{
+	if (!IsStashOpen() || !ExternalGrid || !Widget_ExternalInventory || !Widget_ExternalInventory->IsVisible())
+	{
+		return;
+	}
+	const float ScreenWidth = ScreenGeometry.GetLocalSize().X;
+	if (FMath::IsNearlyEqual(ScreenWidth, StashColumnsScreenWidth, 1.0f))
+	{
+		return;
+	}
+	// 배치가 끝나 실제 크기를 알 때만 계산한다. 화면 크기가 바뀔 때만 다시 계산해 칸 수가 흔들리지 않는다.
+	const FGeometry& PanelGeometry = Widget_ExternalInventory->GetCachedGeometry();
+	const FGeometry& GridGeometry = ExternalGrid->GetCachedGeometry();
+	if (GridGeometry.Scale <= 0.0f || PanelGeometry.GetAbsoluteSize().X <= 0.0f || GridGeometry.GetAbsoluteSize().X <= 0.0f)
+	{
+		return;
+	}
+	// 창고 패널은 화면 오른쪽 남는 공간을 채운다. 격자는 패널 안에서 왼쪽 여백과 같은 오른쪽 여백,
+	// 세로 스크롤바 자리를 남기고 패널 오른쪽 끝까지 쓸 수 있다.
+	const float PanelLeft = PanelGeometry.GetAbsolutePosition().X;
+	const float PanelRight = PanelLeft + PanelGeometry.GetAbsoluteSize().X;
+	const float GridLeft = GridGeometry.GetAbsolutePosition().X;
+	const float Inset = FMath::Max(0.0f, GridLeft - PanelLeft);
+	const float Available = (PanelRight - GridLeft - Inset) / GridGeometry.Scale - PDInventoryScreen::StashScrollbarAllowance;
+	const UPDInventoryUISettings* Settings = GetDefault<UPDInventoryUISettings>();
+	const int32 Columns = PDInventoryUI::CalcGridColumns(Available, GetCellSize(), Settings->GridColumns, Settings->StashMaxColumns);
+	StashColumnsScreenWidth = ScreenWidth;
+	if (Columns != ExternalGrid->GetColumns())
+	{
+		UE_LOG(LogPDUI, Log, TEXT("Stash grid columns %d -> %d (available %.0f, cell %.0f)."), ExternalGrid->GetColumns(), Columns, Available, GetCellSize());
+		ExternalGrid->SetColumnOverride(Columns);
+		RefreshStashPanel();
+	}
+}
+
+bool UPDInventoryScreenWidget::DropOnFilteredStash(UPDInventoryDragDropOperation& Operation)
+{
+	if (!Inventory || !IsStashOpen())
+	{
+		return false;
+	}
+	if (Operation.bFromContainer)
+	{
+		// 검색 보기의 칸은 실제 자리가 아니다. 창고 안 정리는 검색을 지운 뒤에 한다.
+		ShowStatus(PDInventoryUI::GetText(TEXT("Stash.SearchMoveBlocked")));
+		return true;
+	}
+	FPDInventoryCommand Command = MakeCommand(
+		Operation.bFromEquipment ? EPDInventoryCommandType::PutEquipmentIntoStash : EPDInventoryCommandType::PutIntoStash,
+		Operation.Item,
+		Operation.SourceSlot);
+	Command.TargetSlot = INDEX_NONE;
+	return Submit(Command);
+}
+
+void UPDInventoryScreenWidget::TryOpenInventoryStash()
+{
+	// 거점·정거장에는 인벤토리와 함께 여는 창고가 있다. 상자·시체를 열어 둔 상태면 그것이 먼저다.
+	if (Commands && !Commands->GetOpenedContainer() && !Commands->IsStashOpen() &&
+		UPDStashAccessComponent::FindInventoryStash(GetWorld()))
+	{
+		// 정거장에서 출격 준비를 마쳤으면 서버가 창고를 열지 않는다. 요청 대신 이유를 보인다.
+		if (Commands->IsStationServiceLocked())
+		{
+			ShowStatus(PDInventoryUI::GetText(TEXT("Stash.ReadyLocked")));
+			return;
+		}
+		Commands->RequestOpenInventoryStash();
+	}
 }
 
 void UPDInventoryScreenWidget::HandleInventoryChanged()
@@ -516,7 +793,8 @@ void UPDInventoryScreenWidget::RefreshAll()
 	Widget_EquipmentPanel->Refresh(*Inventory);
 	if (BagGrid)
 	{
-		BagGrid->Refresh(*Inventory, GetCellSize());
+		// 메고 있는 배낭 칸은 가방 격자에 줄로 이어 붙는다.
+		BagGrid->RefreshCarried(*Inventory, GetCellSize());
 	}
 	RefreshSectionTitle();
 	RefreshExternal();
@@ -528,22 +806,7 @@ void UPDInventoryScreenWidget::RefreshSectionTitle()
 	{
 		return;
 	}
-
-	const int32 UsedSlots = Inventory->GetContainer().GetUsedSlotCount();
-	const int32 Capacity = Inventory->GetSlotCapacity();
-	const FText SlotText = Capacity > 0
-		? FText::Format(PDInventoryUI::GetText(TEXT("Format.Slots")), FText::AsNumber(UsedSlots), FText::AsNumber(Capacity))
-		: FText::Format(PDInventoryUI::GetText(TEXT("Format.SlotsUnlimited")), FText::AsNumber(UsedSlots));
-
-	FNumberFormattingOptions WeightFormat;
-	WeightFormat.MinimumFractionalDigits = 1;
-	WeightFormat.MaximumFractionalDigits = 1;
-	const float MaxWeight = Inventory->GetMaxWeight();
-	const FText WeightText = MaxWeight > 0.0f
-		? FText::Format(PDInventoryUI::GetText(TEXT("Format.Weight")), FText::AsNumber(Inventory->GetTotalWeight(), &WeightFormat), FText::AsNumber(MaxWeight, &WeightFormat))
-		: FText::Format(PDInventoryUI::GetText(TEXT("Format.WeightUnlimited")), FText::AsNumber(Inventory->GetTotalWeight(), &WeightFormat));
-
-	BagSection->SetSectionTitle(FText::Format(PDInventoryUI::GetText(TEXT("Bag.Title")), SlotText, WeightText));
+	BagSection->SetSectionTitle(PDInventoryUI::MakeBagTitle(*Inventory));
 }
 
 bool UPDInventoryScreenWidget::Submit(const FPDInventoryCommand& Command)
@@ -676,7 +939,7 @@ bool UPDInventoryScreenWidget::CanDropOnInventorySlot(
 	if (Operation.bFromEquipment)
 	{
 		// 빈 슬롯이면 해제, 무기가 있으면 그 무기와 맞바꾼다.
-		return !Target || PDInventoryScreen::IsWeapon(this, *Target);
+		return !Target || Inventory->CanEquipToSlot(*Target, Operation.SourceSlot);
 	}
 
 	// 같은 자리(그대로), 빈 슬롯(옮기기), 같은 종류(합치기), 다른 아이템(바꾸기) 모두 놓을 수 있다.
@@ -731,7 +994,7 @@ bool UPDInventoryScreenWidget::DropOnInventorySlot(
 		return Submit(Command);
 	}
 
-	if (!PDInventoryScreen::IsWeapon(this, *Target))
+	if (!Inventory->CanEquipToSlot(*Target, Operation.SourceSlot))
 	{
 		ShowStatus(PDInventoryUI::GetText(TEXT("Status.SwapNeedsWeapon")));
 		return false;
@@ -757,9 +1020,11 @@ bool UPDInventoryScreenWidget::CanDropOnEquipmentSlot(
 	if (Operation.bFromContainer)
 	{
 		FPDItemInstance Current;
-		return HasExternal() && PDInventoryScreen::IsWeapon(this, Operation.Item) && !Inventory->GetEquippedItem(EquipmentSlot, Current);
+		return HasExternal() && Inventory->CanEquipToSlot(Operation.Item, EquipmentSlot) && !Inventory->GetEquippedItem(EquipmentSlot, Current);
 	}
-	return Operation.bFromEquipment || PDInventoryScreen::IsWeapon(this, Operation.Item);
+	if (!Inventory->CanEquipToSlot(Operation.Item, EquipmentSlot)) return false;
+	FPDItemInstance Other;
+	return !Operation.bFromEquipment || !Inventory->GetEquippedItem(EquipmentSlot, Other) || Inventory->CanEquipToSlot(Other, Operation.SourceSlot);
 }
 
 bool UPDInventoryScreenWidget::DropOnEquipmentSlot(
@@ -776,7 +1041,7 @@ bool UPDInventoryScreenWidget::DropOnEquipmentSlot(
 
 	if (Operation.bFromContainer)
 	{
-		if (!PDInventoryScreen::IsWeapon(this, Operation.Item))
+		if (!Inventory->CanEquipToSlot(Operation.Item, EquipmentSlot))
 		{
 			ShowStatus(PDInventoryUI::GetText(TEXT("Status.EquipNeedsWeapon")));
 			return false;
@@ -808,7 +1073,7 @@ bool UPDInventoryScreenWidget::DropOnEquipmentSlot(
 		return Submit(Command);
 	}
 
-	if (!PDInventoryScreen::IsWeapon(this, Operation.Item))
+	if (!Inventory->CanEquipToSlot(Operation.Item, EquipmentSlot))
 	{
 		ShowStatus(PDInventoryUI::GetText(TEXT("Status.EquipNeedsWeapon")));
 		return false;
@@ -908,14 +1173,7 @@ void UPDInventoryScreenWidget::QuickMove(const FPDItemInstance& Item, const int3
 	}
 
 	// 무기는 바닥에서 주울 때처럼 빈 장착칸이 먼저다. 없으면 인벤토리로 가져온다.
-	bool bHasEmptyEquipmentSlot = false;
-	for (int32 EquipmentSlot = 0; EquipmentSlot < UPDInventoryComponent::EquipmentSlotCount; ++EquipmentSlot)
-	{
-		FPDItemInstance Equipped;
-		bHasEmptyEquipmentSlot |= !Inventory->GetEquippedItem(EquipmentSlot, Equipped);
-	}
-
-	const bool bToEquipment = bHasEmptyEquipmentSlot && PDInventoryScreen::IsWeapon(this, Item);
+	const bool bToEquipment = Inventory->FindEquipmentSlotFor(Item) != INDEX_NONE;
 	EPDInventoryCommandType Type = bToEquipment
 		? EPDInventoryCommandType::TakeFromContainerToEquipment
 		: EPDInventoryCommandType::TakeFromContainer;
@@ -1059,21 +1317,13 @@ void UPDInventoryScreenWidget::RequestEquip(const FPDItemInstance& Item, const i
 		return;
 	}
 
-	// 빈 장착칸이 먼저다. 다 찼으면 손에 든 칸, 그것도 없으면 첫 칸의 무기와 맞바꾼다.
-	int32 TargetSlot = INDEX_NONE;
-	for (int32 EquipmentSlot = 0; EquipmentSlot < UPDInventoryComponent::EquipmentSlotCount; ++EquipmentSlot)
-	{
-		FPDItemInstance Equipped;
-		if (!Inventory->GetEquippedItem(EquipmentSlot, Equipped))
-		{
-			TargetSlot = EquipmentSlot;
-			break;
-		}
-	}
+	int32 TargetSlot = Inventory->FindEquipmentSlotFor(Item);
 	if (TargetSlot == INDEX_NONE)
 	{
-		TargetSlot = Inventory->GetSelectedEquipmentSlot() != INDEX_NONE ? Inventory->GetSelectedEquipmentSlot() : 0;
+		const int32 Selected = Inventory->GetSelectedEquipmentSlot();
+		TargetSlot = Inventory->CanEquipToSlot(Item, Selected) ? Selected : Inventory->FindEquipmentSlotFor(Item, false);
 	}
+	if (TargetSlot == INDEX_NONE) return;
 
 	FPDItemInstance Current;
 	FPDInventoryCommand Command = MakeCommand(EPDInventoryCommandType::Equip, Item, InventorySlot);

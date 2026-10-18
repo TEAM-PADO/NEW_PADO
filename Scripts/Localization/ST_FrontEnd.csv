@@ -13,7 +13,6 @@ Slots.Create,새 게임 만들기
 Slots.Start,이 데이터로 시작
 Slots.Delete,데이터 삭제
 Slots.DeleteConfirm,슬롯 {0}의 데이터를 삭제하시겠습니까?
-Slots.DeletePending,데이터 삭제는 준비 중입니다.
 Multi.Title,멀티플레이
 Multi.Description,방을 만들거나 다른 플레이어의 방에 참가하면 정거장으로 이동합니다.
 Multi.Join,방 참가
@@ -55,7 +54,7 @@ Status.SessionExpired,선택한 게임을 찾을 수 없습니다. 목록을 새
 Status.SessionFull,방의 정원이 가득 찼습니다.
 Status.JoinClosed,이미 게임이 시작되어 새로 참가할 수 없습니다.
 Status.PasswordFormat,비밀번호는 영문 대소문자와 숫자로 4~16자를 입력해 주세요. 대소문자를 구분합니다.
-Status.PasswordIncorrect,비밀번호가 올바르지 않습니다. 목록에서 게임을 다시 선택해 주세요.
+Status.PasswordIncorrect,비밀번호가 올바르지 않습니다. 다시 입력해 주세요.
 Status.PasswordRetry,비밀번호 입력 시도가 너무 많습니다. 잠시 후 다시 시도해 주세요.
 Status.PasswordRetryWait,비밀번호를 여러 번 틀렸습니다. {0}초 후 다시 시도해 주세요.
 Status.PasswordRetryReady,다시 시도할 수 있습니다.
@@ -64,3 +63,30 @@ Status.SearchComplete,참가 가능한 게임 목록을 갱신했습니다.
 Status.SearchFailed,게임 목록을 조회하지 못했습니다. Steam 연결 상태를 확인해 주세요.
 Status.Traveling,정거장으로 이동 중입니다.
 Status.Connected,정거장에 연결되었습니다.
+Status.JoinRecovering,참가에 실패해 연결을 정리하고 있습니다...
+Status.JoinCleanupFailed,연결 정리에 실패했습니다. 다시 정리하거나 취소해 주세요.
+Status.JoinCancelling,참가를 취소하고 있습니다...
+Status.JoinCancelled,참가를 취소했습니다.
+Join.CleanupTitle,연결 정리 필요
+Join.CleanupHint,이전 참가 시도가 정리되지 않아 새 게임에 참가할 수 없습니다.
+Join.RetryCleanup,다시 정리
+Join.Cancel,취소
+Profile.RecoveredRaidTitle,끝나지 않은 출격 정리
+Profile.RecoveredRaidBody,지난 출격이 끝나기 전에 게임이 종료되었습니다. 가지고 나간 휴대품은 잃었고 창고 물품은 그대로 남아 있습니다.
+Profile.RecoveredRaidConfirm,확인
+Slots.Unreadable,읽을 수 없는 데이터
+Slots.UnfinishedRaid,끝나지 않은 출격 기록이 있습니다. 불러오면 그때 가지고 나간 휴대품은 사라지고 창고 물품은 남습니다.
+Status.ProfileNotLoggedIn,Steam에 로그인한 뒤 다시 시도해 주세요.
+Status.ProfileAccountUnavailable,계정 정보를 아직 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.
+Status.ProfileAccountChanged,계정이 바뀌었습니다. 데이터 목록을 다시 불러와 주세요.
+Status.ProfileSessionBound,게임에 참가한 동안에는 저장 데이터를 바꿀 수 없습니다.
+Status.ProfileUnsaved,저장되지 않은 변경이 있습니다. 저장이 끝난 뒤 다시 시도해 주세요.
+Status.SlotNotFound,이 슬롯에 데이터가 없습니다. 목록을 다시 불러와 주세요.
+Status.ProfileUnsupported,지원하지 않는 버전의 데이터입니다.
+Status.ProfileOwnerMismatch,다른 계정의 데이터입니다.
+Status.ProfileDeleteFailed,데이터를 삭제하지 못했습니다. 다시 시도해 주세요.
+Status.ProfileDeleting,데이터를 삭제하는 중입니다.
+Status.ProfileDeleted,데이터를 삭제했습니다.
+Slots.DeleteFinalTitle,모든 데이터 삭제
+Slots.DeleteFinalBody,슬롯 {0}의 모든 데이터를 삭제합니다. 가진 물품과 창고 물품·진행 기록이 모두 사라지며 되돌릴 수 없습니다. 정말 삭제하시겠습니까?
+Slots.DeleteFinalConfirm,영구 삭제

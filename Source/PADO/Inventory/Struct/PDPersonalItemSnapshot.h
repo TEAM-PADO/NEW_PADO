@@ -10,7 +10,7 @@
  *
  * `UPDInventoryComponent::MakeSnapshot`이 만들고 `ServerApplySnapshot`이 되살린다. 손에 든 장착칸·퀵슬롯
  * 선택은 담지 않는다(되살리면 빈손이다). 퀵슬롯 등록은 담는다. 칸 수·무게 한도는 저장하지 않고 되살릴
- * 때의 컴포넌트 설정을 따른다.
+ * 때의 컴포넌트 기본 설정과 장착된 배낭의 수납 설정을 따른다.
  *
  * 모든 필드가 UPROPERTY라서 USaveGame의 UPROPERTY로 그대로 저장할 수 있다. 바이트 형식으로 바꿀지,
  * 플레이어를 무엇으로 구별할지는 저장하는 쪽이 정한다.
@@ -21,7 +21,8 @@ struct PADO_API FPDPersonalItemSnapshot
 	GENERATED_BODY()
 
 	/** 형식이 바뀌면 올린다. 되살릴 때 모르는 버전은 거절한다. */
-	static constexpr int32 CurrentVersion = 1;
+	static constexpr int32 CurrentVersion = 2;
+	static bool IsSupportedVersion(int32 InVersion) { return InVersion == 1 || InVersion == CurrentVersion; }
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PD|Inventory|Snapshot")
 	int32 Version = CurrentVersion;
@@ -30,7 +31,7 @@ struct PADO_API FPDPersonalItemSnapshot
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PD|Inventory|Snapshot")
 	TArray<FPDItemContainerEntry> Inventory;
 
-	/** 장착칸 항목이다. 무기만 들어간다. 무기의 장전 탄 수와 탄종도 함께 있다. */
+	/** 무기와 착용 장비의 장착칸 항목이다. 무기의 장전 탄 수와 탄종도 함께 있다. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PD|Inventory|Snapshot")
 	TArray<FPDItemContainerEntry> Equipment;
 

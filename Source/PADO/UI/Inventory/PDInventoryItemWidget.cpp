@@ -12,6 +12,7 @@
 #include "Engine/Texture2D.h"
 #include "PADO/Item/Definition/PDItemDefinition.h"
 #include "UI/Common/PDUITheme.h"
+#include "UI/Common/PDInputKeyWidget.h"
 #include "UI/Inventory/PDInventoryDragDropOperation.h"
 #include "UI/Inventory/PDInventoryScreenWidget.h"
 #include "UI/Inventory/PDInventoryUISettings.h"
@@ -84,9 +85,24 @@ void UPDInventoryItemWidget::SetQuickslot(const int32 Quickslot, const bool bHel
 	}
 
 	Text_Quickslot->SetText(Quickslot == INDEX_NONE ? FText::GetEmpty() : PDInventoryUI::GetQuickslotKeyText(Quickslot, this));
-	const UPDUITheme& Theme = PDInventoryUI::GetTheme(this);
-	Text_Quickslot->SetColorAndOpacity(FSlateColor(bHeld ? Theme.Accent : Theme.Foreground));
-	Text_Quickslot->SetVisibility(Quickslot == INDEX_NONE ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+	Text_Quickslot->SetVisibility(ESlateVisibility::Collapsed);
+	if (!QuickslotKeyIcon)
+	{
+		if (UOverlay* Overlay = Cast<UOverlay>(SizeBox_Root->GetContent()))
+		{
+			QuickslotKeyIcon = WidgetTree->ConstructWidget<UPDInputKeyWidget>();
+			QuickslotKeyIcon->IconHeight = 22.f;
+			UOverlaySlot* KeySlot = Overlay->AddChildToOverlay(QuickslotKeyIcon);
+			KeySlot->SetHorizontalAlignment(HAlign_Right);
+			KeySlot->SetVerticalAlignment(VAlign_Top);
+			KeySlot->SetPadding(FMargin(3.f));
+		}
+	}
+	if (QuickslotKeyIcon)
+	{
+		QuickslotKeyIcon->SetKey(PDInventoryUI::GetQuickslotKey(Quickslot, this));
+		QuickslotKeyIcon->SetVisibility(Quickslot == INDEX_NONE ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+	}
 }
 
 void UPDInventoryItemWidget::SetSelected(const bool bInSelected)
@@ -185,6 +201,13 @@ FReply UPDInventoryItemWidget::NativeOnMouseButtonDown(const FGeometry& InGeomet
 	UPDInventoryScreenWidget* OwnerScreen = Screen.Get();
 	if (!OwnerScreen)
 	{
+		// 화면 밖(NPC 창)의 타일은 바깥에서 준 선택·끌기만 한다.
+		if (!bUnrevealed && InMouseEvent.GetEffectingButton() == EKeys::LeftMouseButton &&
+			(OnExternalDrag.IsBound() || OnExternalClick.IsBound()))
+		{
+			OnExternalClick.ExecuteIfBound(Item, SlotIndex);
+			return OnExternalDrag.IsBound() ? FReply::Handled().DetectDrag(TakeWidget(), EKeys::LeftMouseButton) : FReply::Handled();
+		}
 		return FReply::Unhandled();
 	}
 
@@ -232,6 +255,11 @@ FReply UPDInventoryItemWidget::NativeOnMouseButtonDoubleClick(const FGeometry& I
 		OwnerScreen->QuickMove(Item, SlotIndex, bFromContainer);
 		return FReply::Handled();
 	}
+	if (!OwnerScreen && OnExternalDoubleClick.IsBound() && !bUnrevealed && InMouseEvent.GetEffectingButton() == EKeys::LeftMouseButton)
+	{
+		OnExternalDoubleClick.Execute(Item, SlotIndex);
+		return FReply::Handled();
+	}
 	return Super::NativeOnMouseButtonDoubleClick(InGeometry, InMouseEvent);
 }
 
@@ -241,8 +269,13 @@ void UPDInventoryItemWidget::NativeOnDragDetected(
 	UDragDropOperation*& OutOperation)
 {
 	UPDInventoryScreenWidget* OwnerScreen = Screen.Get();
-	OutOperation = OwnerScreen && !bUnrevealed ? OwnerScreen->BeginDrag(Item, SlotIndex, false, bFromContainer) : nullptr;
-}
+	if (bUnrevealed)
+	{
+		OutOperation = nullptr;
+		return;
+	}
+	OutOperation = OwnerScreen ? OwnerScreen->BeginDrag(Item, SlotIndex, false, bFromContainer)
+		: OnExternalDrag.IsBound() ? OnExternalDrag.Execute(Item, SlotIndex) : nullptr;}
 
 void UPDInventoryItemWidget::NativeOnMouseEnter(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
 {

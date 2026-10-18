@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Containers/Ticker.h"
 #include "Interfaces/OnlineSessionInterface.h"
 #include "Subsystems/GameInstanceSubsystem.h"
 #include "Core/Session/Struct/PDSessionEntry.h"
@@ -46,7 +47,12 @@ public:
 	bool IsOperationInProgress() const;
 
 	UFUNCTION(BlueprintPure, Category = "PADO|Session")
+	/** 서버 게임 월드의 실제 접속 인원으로 검사합니다. Steam 로비 잔여 좌석은 사용하지 않습니다. */
 	bool IsCurrentSessionFull() const;
+	/** 호스트를 포함한 방 정원입니다. 활성 세션이 없으면 0입니다. */
+	int32 GetCurrentSessionMaxPlayers() const;
+	/** 이미 생성된 접속 Controller를 셉니다. 맵 로딩 중인 플레이어도 정원을 차지합니다. */
+	static int32 CountGamePlayers(const UWorld* World);
 
 	UFUNCTION(BlueprintPure, Category = "PADO|Session")
 	bool HasActiveSession() const;
@@ -73,6 +79,21 @@ public:
 	FPDSessionSearchComplete OnFindComplete;
 
 private:
+	friend class FPDSessionCapacityTest;
+	friend class FPDSessionSearchPopulationTest;
+	/** 새 광고 키가 없는 기존 방은 OSS의 이전 인원 계산을 유지합니다. */
+	static void ReadSearchPopulation(const FOnlineSession& Session, int32& OutCurrent, int32& OutMaximum);
+	/** 호스트만 실제 인원을 광고하며 이동 중 일시적인 0명은 내보내지 않습니다. */
+	bool RefreshAdvertisedPopulation(float DeltaSeconds);
+	void HandlePopulationUpdateComplete(FName SessionName, bool bSuccess);
+	FTSTicker::FDelegateHandle PopulationTicker;
+	FDelegateHandle PopulationUpdateHandle;
+	int32 PublishedPopulation = INDEX_NONE;
+	int32 UpdatingPopulation = INDEX_NONE;
+	FString UpdatingSessionId;
+	bool bPopulationUpdateInFlight = false;
+	double NextPopulationRetryTime = 0.0;
+
 	struct FPasswordAttemptState
 	{
 		int32 FailureCount = 0;

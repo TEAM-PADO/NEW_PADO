@@ -51,6 +51,84 @@ namespace PDInventory
 			: FPDItemContainer::TryTransferAll(From, FromSlot, To, Catalog);
 	}
 
+	/** 정렬할 때 앞에 둘 종류 순서다. 아이템 ID 태그의 갈래로 고르고, 목록에 없으면 맨 뒤다. */
+	int32 GetSortCategory(const FGameplayTag& ItemId)
+	{
+		static const TCHAR* const Order[] = {
+			TEXT("Item.Id.Weapon"), TEXT("Item.Id.Equipment"), TEXT("Item.Id.Ammo"), TEXT("Item.Id.Consumable"), TEXT("Item.Id.Material") };
+		for (int32 Rank = 0; Rank < UE_ARRAY_COUNT(Order); ++Rank)
+		{
+			const FGameplayTag Category = FGameplayTag::RequestGameplayTag(FName(Order[Rank]), false);
+			if (Category.IsValid() && ItemId.MatchesTag(Category))
+			{
+				return Rank;
+			}
+		}
+		return UE_ARRAY_COUNT(Order);
+	}
+
+	/**
+	 * 컨테이너를 정렬한다. 같은 아이템의 덜 찬 묶음을 앞 묶음에 최대 묶음 수량까지 합친 뒤, 종류 → 이름 →
+	 * 수량 많은 순으로 0번 칸부터 빈틈없이 다시 채운다. 아이템 ID는 바꾸지 않는다.
+	 */
+	EPDItemContainerResult SortContainer(FPDItemContainer& Container, const UPDItemCatalog& Catalog)
+	{
+		FPDItemContainer Working = Container;
+		const TArray<FPDItemContainerEntry> Snapshot = Working.GetEntries();
+		for (int32 TargetIndex = 0; TargetIndex < Snapshot.Num(); ++TargetIndex)
+		{
+			for (int32 SourceIndex = TargetIndex + 1; SourceIndex < Snapshot.Num(); ++SourceIndex)
+			{
+				const FPDItemInstance* Target = Working.FindBySlot(Snapshot[TargetIndex].SlotIndex);
+				const FPDItemInstance* Source = Working.FindBySlot(Snapshot[SourceIndex].SlotIndex);
+				if (Target && Source && Target->ItemId == Source->ItemId)
+				{
+					// 합칠 수 없는 아이템(묶음 불가·가득 참·장전 상태가 다름)은 그대로 둔다.
+					int32 MovedQuantity = 0;
+					Working.TryMerge(Snapshot[SourceIndex].SlotIndex, Snapshot[TargetIndex].SlotIndex, Catalog, MovedQuantity);
+				}
+			}
+		}
+
+		TArray<FPDItemContainerEntry> Sorted = Working.GetEntries();
+		Sorted.StableSort([&Catalog](const FPDItemContainerEntry& Left, const FPDItemContainerEntry& Right)
+		{
+			const int32 LeftCategory = GetSortCategory(Left.Item.ItemId);
+			const int32 RightCategory = GetSortCategory(Right.Item.ItemId);
+			if (LeftCategory != RightCategory)
+			{
+				return LeftCategory < RightCategory;
+			}
+			const UPDItemDefinition* LeftDefinition = Catalog.FindDefinition(Left.Item.ItemId);
+			const UPDItemDefinition* RightDefinition = Catalog.FindDefinition(Right.Item.ItemId);
+			const FString LeftName = LeftDefinition ? LeftDefinition->DisplayName.ToString() : Left.Item.ItemId.ToString();
+			const FString RightName = RightDefinition ? RightDefinition->DisplayName.ToString() : Right.Item.ItemId.ToString();
+			const int32 NameOrder = LeftName.Compare(RightName, ESearchCase::IgnoreCase);
+			if (NameOrder != 0)
+			{
+				return NameOrder < 0;
+			}
+			if (Left.Item.ItemId != Right.Item.ItemId)
+			{
+				return Left.Item.ItemId.ToString() < Right.Item.ItemId.ToString();
+			}
+			return Left.Item.Quantity > Right.Item.Quantity;
+		});
+		for (int32 Index = 0; Index < Sorted.Num(); ++Index)
+		{
+			Sorted[Index].SlotIndex = Index;
+		}
+
+		FString Error;
+		if (!Working.TryRestore(Sorted, Catalog, Error))
+		{
+			UE_LOG(LogPDInventory, Warning, TEXT("Stash sort rejected: %s"), *Error);
+			return EPDItemContainerResult::InvalidRequest;
+		}
+		Container = MoveTemp(Working);
+		return EPDItemContainerResult::Success;
+	}
+
 	/** 항목들의 ID를 모은다. 이미 본 ID가 나오면 false다. */
 	bool CollectUniqueIds(const TArray<FPDItemContainerEntry>& Entries, TSet<FGuid>& SeenIds, FString& OutError)
 	{
@@ -84,6 +162,8 @@ void UPDInventoryComponent::InitializeComponent()
 	if (HasServerAuthority())
 	{
 		State.Container = FPDItemContainer(SlotCapacity, MaxWeight);
+		State.BaseSlotCapacity = SlotCapacity;
+		State.BaseMaxWeight = MaxWeight;
 		State.Equipment = FPDItemContainer(EquipmentSlotCount, FPDItemContainer::UnlimitedWeight);
 		State.Quickslots.Init(FGameplayTag(), QuickslotCount);
 		State.Stash = FPDItemContainer(StashSlotCapacity, FPDItemContainer::UnlimitedWeight);
@@ -413,8 +493,17 @@ FPDInventoryCommandResult UPDInventoryComponent::ServerExecuteCommand(
 	case EPDInventoryCommandType::Unequip:
 	case EPDInventoryCommandType::MoveEquipment:
 	case EPDInventoryCommandType::DropEquipment:
-		ContainerResult = PlanEquipmentCommand(Command, *Catalog, Plan, DropHandler, bDropFailed);
+		ContainerResult = PlanEquipmentCommand(Command, *Catalog, Plan);
 		break;
+	}
+
+	if (ContainerResult == EPDItemContainerResult::Success && PDInventory::IsEquipmentCommand(Type))
+	{
+		ContainerResult = PlanEquipmentStorage(Plan, *Catalog);
+		if (ContainerResult == EPDItemContainerResult::Success && Type == EPDInventoryCommandType::DropEquipment)
+		{
+			bDropFailed = !DropHandler.Execute(*Source);
+		}
 	}
 
 	if (bDropFailed)
@@ -430,6 +519,7 @@ FPDInventoryCommandResult UPDInventoryComponent::ServerExecuteCommand(
 		return Result;
 	}
 
+	if (PDInventory::IsEquipmentCommand(Type)) InterruptEquipmentChange();
 	CommitState(MoveTemp(Plan));
 	if (PDInventory::IsEquipmentCommand(Type))
 	{
@@ -506,7 +596,7 @@ FPDInventoryCommandResult UPDInventoryComponent::ServerExecuteContainerCommand(
 	}
 	else if (bToEquipment)
 	{
-		ContainerResult = PlanTakeWeaponToEquipment(LootPlan, Command.SourceSlot, Command.TargetSlot, Plan, *Catalog);
+		ContainerResult = PlanTakeEquipmentToSlot(LootPlan, Command.SourceSlot, Command.TargetSlot, Plan, *Catalog);
 	}
 	else
 	{
@@ -519,6 +609,11 @@ FPDInventoryCommandResult UPDInventoryComponent::ServerExecuteContainerCommand(
 		}
 	}
 
+	if (ContainerResult == EPDItemContainerResult::Success && (bToEquipment || bFromEquipment))
+	{
+		ContainerResult = PlanEquipmentStorage(Plan, *Catalog);
+	}
+
 	Result.ContainerResult = ContainerResult;
 	if (ContainerResult != EPDItemContainerResult::Success)
 	{
@@ -526,6 +621,7 @@ FPDInventoryCommandResult UPDInventoryComponent::ServerExecuteContainerCommand(
 		return Result;
 	}
 
+	if (bToEquipment || bFromEquipment) InterruptEquipmentChange();
 	CommitState(MoveTemp(Plan));
 	LootContainer.ServerCommitContainer(MoveTemp(LootPlan));
 	if (!bTake)
@@ -576,6 +672,22 @@ int32 UPDInventoryComponent::ServerMoveAllIntoContainer(UPDLootContainerComponen
 	};
 	MoveAll(Plan.Equipment);
 	MoveAll(Plan.Container);
+	if (PlanEquipmentStorage(Plan, *Catalog, false) != EPDItemContainerResult::Success)
+	{
+		const FPDItemInstance* OriginalBag = State.Equipment.FindBySlot(BackpackSlot);
+		int32 LootSlot = INDEX_NONE;
+		if (OriginalBag && LootPlan.FindByInstanceId(OriginalBag->InstanceId, &LootSlot))
+		{
+			FPDItemContainer::TryTransferToSlot(LootPlan, LootSlot, Plan.Equipment, BackpackSlot, *Catalog);
+			--Moved;
+			++Left;
+		}
+		if (PlanEquipmentStorage(Plan, *Catalog, false) != EPDItemContainerResult::Success)
+		{
+			UE_LOG(LogPDInventory, Error, TEXT("Corpse transfer rejected: remaining contents require their backpack."));
+			return 0;
+		}
+	}
 
 	for (FGameplayTag& Quickslot : Plan.Quickslots)
 	{
@@ -619,7 +731,13 @@ bool UPDInventoryComponent::IsStashCommand(EPDInventoryCommandType Type)
 		Type == EPDInventoryCommandType::MoveInStash ||
 		Type == EPDInventoryCommandType::SwapInStash ||
 		Type == EPDInventoryCommandType::MergeInStash ||
-		Type == EPDInventoryCommandType::SplitInStash;
+		Type == EPDInventoryCommandType::SplitInStash ||
+		Type == EPDInventoryCommandType::SortStash;
+}
+
+int32 UPDInventoryComponent::GetSortCategory(const FGameplayTag& ItemId)
+{
+	return PDInventory::GetSortCategory(ItemId);
 }
 
 FPDInventoryCommandResult UPDInventoryComponent::ServerExecuteStashCommand(const FPDInventoryCommand& Command)
@@ -640,6 +758,21 @@ FPDInventoryCommandResult UPDInventoryComponent::ServerExecuteStashCommand(const
 	}
 
 	const EPDInventoryCommandType Type = Command.Type;
+	if (Type == EPDInventoryCommandType::SortStash)
+	{
+		// 정렬은 원본 칸이 없다. 창고 사본을 정렬해 성공할 때만 반영한다.
+		FPDInventoryReplicatedState Plan = State;
+		Result.ContainerResult = PDInventory::SortContainer(Plan.Stash, *Catalog);
+		if (Result.ContainerResult != EPDItemContainerResult::Success)
+		{
+			Result.Status = EPDInventoryCommandStatus::Rejected;
+			return Result;
+		}
+		CommitState(MoveTemp(Plan));
+		Result.Status = EPDInventoryCommandStatus::Applied;
+		Result.Revision = State.Revision;
+		return Result;
+	}
 	const bool bFromEquipment = Type == EPDInventoryCommandType::PutEquipmentIntoStash;
 	const bool bFromInventory = Type == EPDInventoryCommandType::PutIntoStash;
 	const bool bWithinStash = Type == EPDInventoryCommandType::MoveInStash ||
@@ -677,7 +810,7 @@ FPDInventoryCommandResult UPDInventoryComponent::ServerExecuteStashCommand(const
 		break;
 
 	case EPDInventoryCommandType::TakeFromStashToEquipment:
-		ContainerResult = PlanTakeWeaponToEquipment(Plan.Stash, Command.SourceSlot, Command.TargetSlot, Plan, *Catalog);
+		ContainerResult = PlanTakeEquipmentToSlot(Plan.Stash, Command.SourceSlot, Command.TargetSlot, Plan, *Catalog);
 		break;
 
 	case EPDInventoryCommandType::PutIntoStash:
@@ -718,6 +851,12 @@ FPDInventoryCommandResult UPDInventoryComponent::ServerExecuteStashCommand(const
 		break;
 	}
 
+	if (ContainerResult == EPDItemContainerResult::Success &&
+		(bFromEquipment || Type == EPDInventoryCommandType::TakeFromStashToEquipment))
+	{
+		ContainerResult = PlanEquipmentStorage(Plan, *Catalog);
+	}
+
 	Result.ContainerResult = ContainerResult;
 	if (ContainerResult != EPDItemContainerResult::Success)
 	{
@@ -725,6 +864,7 @@ FPDInventoryCommandResult UPDInventoryComponent::ServerExecuteStashCommand(const
 		return Result;
 	}
 
+	if (bFromEquipment || Type == EPDInventoryCommandType::TakeFromStashToEquipment) InterruptEquipmentChange();
 	CommitState(MoveTemp(Plan));
 	if (bFromEquipment || Type == EPDInventoryCommandType::TakeFromStashToEquipment)
 	{
@@ -813,49 +953,12 @@ FPDPersonalItemSnapshot UPDInventoryComponent::MakeSnapshot() const
 
 bool UPDInventoryComponent::ValidateSnapshot(const FPDPersonalItemSnapshot& Snapshot, FString& OutError) const
 {
-	OutError.Reset();
-	if (Snapshot.Version != FPDPersonalItemSnapshot::CurrentVersion)
-	{
-		OutError = FString::Printf(TEXT("스냅샷 버전 %d을 모릅니다(지금 %d)."), Snapshot.Version, FPDPersonalItemSnapshot::CurrentVersion);
-		return false;
-	}
-
+	FPDInventoryReplicatedState Plan = State;
+	if (!RestoreSnapshotPlan(Snapshot, Plan, OutError)) return false;
 	const UPDItemCatalog* Catalog = GetCatalog();
-	if (!Catalog)
-	{
-		OutError = TEXT("아이템 카탈로그가 없습니다.");
-		return false;
-	}
-
-	// 칸 수와 무게 한도는 지금 설정을 쓴다. 각 부분을 그 한도의 빈 컨테이너에 되살려 본다.
-	FPDItemContainer Inventory = State.Container;
-	FPDItemContainer Equipment = State.Equipment;
-	FPDItemContainer Stash = State.Stash;
-	FString PartError;
-	if (!Inventory.TryRestore(Snapshot.Inventory, *Catalog, PartError))
-	{
-		OutError = FString::Printf(TEXT("인벤토리: %s"), *PartError);
-		return false;
-	}
-	if (!Equipment.TryRestore(Snapshot.Equipment, *Catalog, PartError))
-	{
-		OutError = FString::Printf(TEXT("장착칸: %s"), *PartError);
-		return false;
-	}
-	if (!Stash.TryRestore(Snapshot.Stash, *Catalog, PartError))
-	{
-		OutError = FString::Printf(TEXT("창고: %s"), *PartError);
-		return false;
-	}
-
-	for (const FPDItemContainerEntry& Entry : Equipment.GetEntries())
-	{
-		if (!PDInventory::IsWeapon(Entry.Item, *Catalog))
-		{
-			OutError = FString::Printf(TEXT("장착칸 %d: 무기가 아닌 %s가 있습니다."), Entry.SlotIndex, *Entry.Item.ItemId.ToString());
-			return false;
-		}
-	}
+	const FPDItemContainer& Inventory = Plan.Container;
+	const FPDItemContainer& Equipment = Plan.Equipment;
+	const FPDItemContainer& Stash = Plan.Stash;
 
 	// 같은 아이템이 두 곳에 있으면 복제된 것이다.
 	TSet<FGuid> SeenIds;
@@ -920,11 +1023,7 @@ bool UPDInventoryComponent::ServerApplySnapshot(const FPDPersonalItemSnapshot& S
 	}
 
 	FPDInventoryReplicatedState Plan = State;
-	FString Unused;
-	const UPDItemCatalog& Catalog = *GetCatalog();
-	Plan.Container.TryRestore(Snapshot.Inventory, Catalog, Unused);
-	Plan.Equipment.TryRestore(Snapshot.Equipment, Catalog, Unused);
-	Plan.Stash.TryRestore(Snapshot.Stash, Catalog, Unused);
+	if (!RestoreSnapshotPlan(Snapshot, Plan, OutError)) return false;
 	Plan.Quickslots = Snapshot.Quickslots;
 	Plan.Quickslots.SetNum(QuickslotCount);
 	Plan.SelectedEquipmentSlot = INDEX_NONE;
@@ -939,7 +1038,7 @@ bool UPDInventoryComponent::ServerSelectEquipmentSlot(int32 EquipmentSlot)
 {
 	const UPDItemCatalog* Catalog = GetCatalog();
 	UPDHeldItemComponent* Hand = FindBodyHand();
-	if (!HasServerAuthority() || !Catalog || !Hand || Hand->AreHandsBlocked() ||
+	if (!HasServerAuthority() || !IsWeaponSlot(EquipmentSlot) || !Catalog || !Hand || Hand->AreHandsBlocked() ||
 		IsHandHoldingOtherItem(*Hand))
 	{
 		return false;
@@ -1037,9 +1136,10 @@ FPDInventoryCommandResult UPDInventoryComponent::ExecuteUseCommand(
 	{
 		BagUseSource->Revoke(false);
 	}
+	// 활성화 중 조건 불충족으로 즉시 끝나도 TryActivate는 true일 수 있다. 실제 진행 상태까지 확인한다.
 	if (!BagUseSource->ConfigureAbilityDefinition(Definition->UseAction.Get()) ||
 		!BagUseSource->GrantToAbilitySystem(AbilitySystem) ||
-		!BagUseSource->TryActivate())
+		!BagUseSource->TryActivate() || !AbilitySystem->IsTimedActionActive())
 	{
 		BagUseSource->Revoke(false);
 		return Result;
@@ -1136,7 +1236,7 @@ EPDItemContainerResult UPDInventoryComponent::ServerPickUpWeapon(
 	}
 
 	const FPDItemInstance Instance = Weapon.GetItemInstance();
-	if (!PDInventory::IsWeapon(Instance, *Catalog) || State.Equipment.FindFirstEmptySlot() == INDEX_NONE)
+	if (!PDInventory::IsWeapon(Instance, *Catalog) || FindEquipmentSlotFor(Instance) == INDEX_NONE)
 	{
 		// 빈 장착칸이 없으면 인벤토리에 담는다.
 		return ServerAddItem(Instance);
@@ -1304,6 +1404,8 @@ void UPDInventoryComponent::CommitState(FPDInventoryReplicatedState&& NewState)
 	{
 		PutAwayStaleQuickslotItem();
 	}
+	RefreshEquipmentEffects();
+	RefreshEquipmentVisuals();
 	OnInventoryChanged.Broadcast();
 }
 
@@ -1345,7 +1447,7 @@ void UPDInventoryComponent::CommitContainer(FPDItemContainer&& NewContainer)
 	CommitState(MoveTemp(Plan));
 }
 
-EPDItemContainerResult UPDInventoryComponent::PlanTakeWeaponToEquipment(
+EPDItemContainerResult UPDInventoryComponent::PlanTakeEquipmentToSlot(
 	FPDItemContainer& From,
 	int32 FromSlot,
 	int32 EquipmentSlot,
@@ -1353,8 +1455,8 @@ EPDItemContainerResult UPDInventoryComponent::PlanTakeWeaponToEquipment(
 	const UPDItemCatalog& Catalog) const
 {
 	const FPDItemInstance* Incoming = From.FindBySlot(FromSlot);
-	const int32 TargetSlot = EquipmentSlot != INDEX_NONE ? EquipmentSlot : Plan.Equipment.FindFirstEmptySlot();
-	if (!Incoming || !PDInventory::IsWeapon(*Incoming, Catalog) || !Plan.Equipment.IsValidSlotIndex(TargetSlot) ||
+	const int32 TargetSlot = EquipmentSlot != INDEX_NONE ? EquipmentSlot : (Incoming ? FindEquipmentSlotFor(*Incoming) : INDEX_NONE);
+	if (!Incoming || !CanEquipToSlot(*Incoming, TargetSlot) || !Plan.Equipment.IsValidSlotIndex(TargetSlot) ||
 		Plan.Equipment.FindBySlot(TargetSlot))
 	{
 		return EPDItemContainerResult::InvalidRequest;
@@ -1364,7 +1466,7 @@ EPDItemContainerResult UPDInventoryComponent::PlanTakeWeaponToEquipment(
 
 	// 손이 비어 있으면 넣은 무기를 바로 든다. 장착과 같은 규칙이다.
 	const UPDHeldItemComponent* Hand = FindBodyHand();
-	if (Result == EPDItemContainerResult::Success && Plan.SelectedEquipmentSlot == INDEX_NONE &&
+	if (Result == EPDItemContainerResult::Success && IsWeaponSlot(TargetSlot) && Plan.SelectedEquipmentSlot == INDEX_NONE &&
 		Hand && !Hand->HasHeldItem() && !Hand->AreHandsBlocked())
 	{
 		Plan.SelectedEquipmentSlot = TargetSlot;
@@ -1376,14 +1478,19 @@ EPDItemContainerResult UPDInventoryComponent::PlanTakeWeaponToEquipment(
 EPDItemContainerResult UPDInventoryComponent::PlanEquipmentCommand(
 	const FPDInventoryCommand& Command,
 	const UPDItemCatalog& Catalog,
-	FPDInventoryReplicatedState& Plan,
-	const FPDInventoryDropHandler& DropHandler,
-	bool& bOutDropFailed) const
+	FPDInventoryReplicatedState& Plan) const
 {
-	bOutDropFailed = false;
-
 	// 손에 든 무기가 옮겨질 수 있으므로 지금 장전 탄부터 적어 둔다.
 	RecordHeldWeaponAmmo(Plan, Catalog);
+
+	// Validate the final carried state, not an intermediate state during a backpack swap.
+	FPDItemContainer UnboundedInventory;
+	FString RestoreError;
+	if (!UnboundedInventory.TryRestore(Plan.Container.GetEntries(), Catalog, RestoreError))
+	{
+		return EPDItemContainerResult::InvalidRequest;
+	}
+	Plan.Container = MoveTemp(UnboundedInventory);
 
 	const int32 SourceSlot = Command.SourceSlot;
 	const int32 TargetSlot = Command.TargetSlot;
@@ -1392,13 +1499,13 @@ EPDItemContainerResult UPDInventoryComponent::PlanEquipmentCommand(
 	case EPDInventoryCommandType::Equip:
 		{
 			const FPDItemInstance* Incoming = Plan.Container.FindBySlot(SourceSlot);
-			if (!Incoming || !PDInventory::IsWeapon(*Incoming, Catalog) ||
+			if (!Incoming || !CanEquipToSlot(*Incoming, TargetSlot) ||
 				!Plan.Equipment.IsValidSlotIndex(TargetSlot))
 			{
 				return EPDItemContainerResult::InvalidRequest;
 			}
 
-			// 넣을 무기를 잠시 빼 두고, 장착칸에 있던 무기를 비게 된 인벤토리 슬롯으로 보낸 뒤 넣는다.
+			// 새 장비를 잠시 빼 두고 기존 장비를 비게 된 인벤토리 슬롯으로 보낸 뒤 넣는다.
 			FPDItemContainer Carried(1, FPDItemContainer::UnlimitedWeight);
 			EPDItemContainerResult Result =
 				FPDItemContainer::TryTransferToSlot(Plan.Container, SourceSlot, Carried, 0, Catalog);
@@ -1413,7 +1520,7 @@ EPDItemContainerResult UPDInventoryComponent::PlanEquipmentCommand(
 
 			// 손이 비어 있으면 넣은 무기를 바로 든다. 줍기와 같은 규칙이다.
 			const UPDHeldItemComponent* Hand = FindBodyHand();
-			if (Result == EPDItemContainerResult::Success && Plan.SelectedEquipmentSlot == INDEX_NONE &&
+			if (Result == EPDItemContainerResult::Success && IsWeaponSlot(TargetSlot) && Plan.SelectedEquipmentSlot == INDEX_NONE &&
 				Hand && !Hand->HasHeldItem() && !Hand->AreHandsBlocked())
 			{
 				Plan.SelectedEquipmentSlot = TargetSlot;
@@ -1436,7 +1543,10 @@ EPDItemContainerResult UPDInventoryComponent::PlanEquipmentCommand(
 
 	case EPDInventoryCommandType::MoveEquipment:
 		{
-			if (SourceSlot == TargetSlot || !Plan.Equipment.IsValidSlotIndex(TargetSlot))
+			const FPDItemInstance* Moving = Plan.Equipment.FindBySlot(SourceSlot);
+			const FPDItemInstance* Other = Plan.Equipment.FindBySlot(TargetSlot);
+			if (SourceSlot == TargetSlot || !Moving || !CanEquipToSlot(*Moving, TargetSlot) ||
+				(Other && !CanEquipToSlot(*Other, SourceSlot)))
 			{
 				return EPDItemContainerResult::InvalidRequest;
 			}
@@ -1468,7 +1578,7 @@ EPDItemContainerResult UPDInventoryComponent::PlanEquipmentCommand(
 			const EPDItemContainerResult Result = Stored
 				? Plan.Equipment.TryRemove(SourceSlot, Stored->Quantity, Removed)
 				: EPDItemContainerResult::InvalidRequest;
-			bOutDropFailed = Result == EPDItemContainerResult::Success && !DropHandler.Execute(Removed);
+			// Caller creates the world item only after final storage validation.
 			return Result;
 		}
 

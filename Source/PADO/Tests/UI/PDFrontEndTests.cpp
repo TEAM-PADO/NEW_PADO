@@ -2,6 +2,7 @@
 #include "Misc/AutomationTest.h"
 #include "UI/FrontEnd/PDFrontEndViewModel.h"
 #include "Core/Profile/PDProfileSubsystem.h"
+#include "Core/Profile/Struct/PDProfileSlotInfo.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
 #include "Engine/GameViewportClient.h"
@@ -27,6 +28,15 @@ namespace
 			Instance->RemoveFromRoot();
 		}
 	};
+}
+
+/** 슬롯 작업은 코어가 다음 틱 이후 완료를 알린다. 끝나면 이어서 확인한다. */
+DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FWaitForPDFrontEndIdle, TSharedPtr<FSessionBridgeTestContext>, Context, TFunction<void()>, Then);
+bool FWaitForPDFrontEndIdle::Update()
+{
+	if (Context->ViewModel->bBusy && FPlatformTime::Seconds() - Context->StartedAt < 12.0) return false;
+	Then();
+	return true;
 }
 
 DEFINE_LATENT_AUTOMATION_COMMAND_ONE_PARAMETER(FWaitForPDSessionSearch, TSharedPtr<FSessionBridgeTestContext>, Context);
@@ -65,23 +75,45 @@ bool FPDFrontEndSessionBridgeTest::RunTest(const FString&)
 	TestTrue(TEXT("Password access is wired to the real game flow"), Context->ViewModel->bSupportsFriendsPassword);
 	FPDFrontEndRequest Request;
 	Request.Operation = EPDFrontEndOperation::QuerySlots;
-	Context->ViewModel->Request(Request);
-	// 저장 기능의 파일 존재 확인으로 세 슬롯을 모두 알려 준다. 실제 저장 파일 유무는 개발 PC마다 다르다.
-	TestTrue(TEXT("Profile API reports slot occupancy"), Context->ViewModel->bSlotsKnown);
-	TestEqual(TEXT("Every planned slot is listed"), Context->ViewModel->Slots.Num(), UPDFrontEndViewModel::MaxSlots);
-	TestFalse(TEXT("Slot query does not leave the UI busy"), Context->ViewModel->bBusy);
-	Request.Operation = EPDFrontEndOperation::DeleteSlot;
-	Request.SlotIndex = 0;
-	Context->ViewModel->Request(Request);
-	TestEqual(TEXT("Delete stays unavailable until the core provides it"), Context->ViewModel->StatusText.ToString(),
-		UPDFrontEndViewModel::Text(TEXT("Slots.DeletePending")).ToString());
-	Request.Operation = EPDFrontEndOperation::StartGame;
-	Context->ViewModel->Request(Request);
-	TestEqual(TEXT("Missing room name is reported without starting travel"), Context->ViewModel->StatusText.ToString(),
-		UPDFrontEndViewModel::Text(TEXT("Status.InputRequired")).ToString());
-	Request.Operation = EPDFrontEndOperation::QuerySessions;
 	Context->StartedAt = FPlatformTime::Seconds();
-	TestTrue(TEXT("UI dispatches to the actual session search API"), Context->ViewModel->Request(Request));
+	TestTrue(TEXT("UI dispatches to the core slot query"), Context->ViewModel->Request(Request));
+	ADD_LATENT_AUTOMATION_COMMAND(FWaitForPDFrontEndIdle(Context, [Context]()
+	{
+		FAutomationTestBase* Test = Context->Test;
+		UPDFrontEndViewModel* ViewModel = Context->ViewModel;
+		Test->TestFalse(TEXT("Slot query completes and releases the UI"), ViewModel->bBusy);
+		// 코어 슬롯 조회로 세 슬롯을 모두 알려 준다. 실제 저장 파일 유무는 개발 PC마다 다르다.
+		// 시험용 게임 인스턴스는 다음 틱에 로컬 플레이어가 사라져 코어가 계정을 확인하지 못할 수 있다. 그때는 계정 안내를 보여야 한다.
+		if (ViewModel->bSlotsKnown)
+		{
+			Test->TestEqual(TEXT("Every planned slot is listed"), ViewModel->Slots.Num(), UPDFrontEndViewModel::MaxSlots);
+		}
+		else
+		{
+			const FString Status = ViewModel->StatusText.ToString();
+			Test->AddInfo(TEXT("Slot query ended with an account result in the test game instance."));
+			Test->TestTrue(TEXT("Account problem is explained instead of hanging"),
+				Status == UPDFrontEndViewModel::Text(TEXT("Status.ProfileAccountUnavailable")).ToString() ||
+				Status == UPDFrontEndViewModel::Text(TEXT("Status.ProfileAccountChanged")).ToString());
+		}
+		// 범위 밖 삭제는 코어가 바로 거절한다. 개발 PC의 실제 파일은 지우지 않는다.
+		FPDFrontEndRequest Delete;
+		Delete.Operation = EPDFrontEndOperation::DeleteSlot;
+		Delete.SlotIndex = UPDFrontEndViewModel::MaxSlots;
+		ViewModel->Request(Delete);
+		Test->TestFalse(TEXT("Rejected delete releases the UI"), ViewModel->bBusy);
+		Test->TestEqual(TEXT("Rejected delete is reported"), ViewModel->StatusText.ToString(),
+			UPDFrontEndViewModel::Text(TEXT("Status.ProfileDeleteFailed")).ToString());
+		FPDFrontEndRequest Start;
+		Start.Operation = EPDFrontEndOperation::StartGame;
+		ViewModel->Request(Start);
+		Test->TestEqual(TEXT("Missing room name is reported without starting travel"), ViewModel->StatusText.ToString(),
+			UPDFrontEndViewModel::Text(TEXT("Status.InputRequired")).ToString());
+		FPDFrontEndRequest Search;
+		Search.Operation = EPDFrontEndOperation::QuerySessions;
+		Context->StartedAt = FPlatformTime::Seconds();
+		Test->TestTrue(TEXT("UI dispatches to the actual session search API"), ViewModel->Request(Search));
+	}));
 	ADD_LATENT_AUTOMATION_COMMAND(FWaitForPDSessionSearch(Context));
 	return true;
 }
@@ -145,12 +177,27 @@ bool FPDFrontEndProfileRulesTest::RunTest(const FString&)
 	TestFalse(TEXT("Korean rejected"), UPDFrontEndViewModel::IsValidPasswordFormat(TEXT("비밀번호1")));
 	TestFalse(TEXT("Symbols rejected"), UPDFrontEndViewModel::IsValidPasswordFormat(TEXT("Ab12!")));
 
-	// 슬롯 ID는 저장 기능의 형식(영문·숫자)을 지키고 번호마다 다르다.
-	FString First, Second;
-	TestTrue(TEXT("Slot id accepted by the profile API"), UPDProfileSubsystem::MakeSlotName(UPDFrontEndViewModel::ResolveOwnerId(nullptr), UPDFrontEndViewModel::SlotIdOf(0), First));
-	UPDProfileSubsystem::MakeSlotName(UPDFrontEndViewModel::ResolveOwnerId(nullptr), UPDFrontEndViewModel::SlotIdOf(1), Second);
-	TestNotEqual(TEXT("Slots map to different files"), First, Second);
-	TestFalse(TEXT("Offline owner id is never empty"), UPDFrontEndViewModel::ResolveOwnerId(nullptr).IsEmpty());
+	// 계정과 파일 이름은 코어가 정한다. 화면은 코어 슬롯 정보를 그대로 줄로 바꾼다.
+	FPDProfileSlotInfo Info;
+	Info.SlotIndex = 1;
+	Info.bExists = true;
+	Info.Code = EPDProfileResultCode::UnsupportedVersion;
+	FPDFrontEndSlot Row = UPDFrontEndViewModel::MakeSlotRow(Info);
+	TestTrue(TEXT("Unreadable file still occupies the slot"), Row.bOccupied && !Row.bReadable);
+	TestEqual(TEXT("Unreadable reason is shown"), Row.Description.ToString(), UPDFrontEndViewModel::Text(TEXT("Status.ProfileUnsupported")).ToString());
+	Info.Code = EPDProfileResultCode::Success;
+	Info.bHasUnfinishedRaid = true;
+	Row = UPDFrontEndViewModel::MakeSlotRow(Info);
+	TestTrue(TEXT("Readable slot warns about an unfinished raid"), Row.bReadable && Row.bHasUnfinishedRaid);
+	TestEqual(TEXT("Unfinished raid warning text"), Row.Description.ToString(), UPDFrontEndViewModel::Text(TEXT("Slots.UnfinishedRaid")).ToString());
+	Info = FPDProfileSlotInfo();
+	Info.SlotIndex = 2;
+	Row = UPDFrontEndViewModel::MakeSlotRow(Info);
+	TestTrue(TEXT("Missing file is an empty slot"), !Row.bOccupied && Row.bReadable && Row.Description.IsEmpty());
+	TestEqual(TEXT("Steam login is required"), UPDFrontEndViewModel::ProfileResultText(EPDProfileResultCode::NotLoggedIn, TEXT("Status.ProfileLoadFailed")).ToString(),
+		UPDFrontEndViewModel::Text(TEXT("Status.ProfileNotLoggedIn")).ToString());
+	TestEqual(TEXT("Unmapped codes use the fallback"), UPDFrontEndViewModel::ProfileResultText(EPDProfileResultCode::ShuttingDown, TEXT("Status.ProfileLoadFailed")).ToString(),
+		UPDFrontEndViewModel::Text(TEXT("Status.ProfileLoadFailed")).ToString());
 
 	// 비밀번호 형식이 틀리면 서버로 보내지 않는다.
 	auto* VM = NewObject<UPDFrontEndViewModel>();
@@ -160,6 +207,53 @@ bool FPDFrontEndProfileRulesTest::RunTest(const FString&)
 	TestFalse(TEXT("Malformed password is not sent"), VM->Request(Create));
 	TestEqual(TEXT("Format rule is shown"), VM->StatusText.ToString(), UPDFrontEndViewModel::Text(TEXT("Status.PasswordFormat")).ToString());
 	TestEqual(TEXT("No retry wait before a lockout"), VM->GetPasswordRetrySeconds(), 0);
+	VM->DeinitializeViewModel();
+	return true;
+}
+
+namespace
+{
+	template <typename TParams>
+	void CallFrontEndHandler(UPDFrontEndViewModel* VM, const TCHAR* Name, TParams Params)
+	{
+		if (UFunction* Function = VM->FindFunction(Name)) VM->ProcessEvent(Function, &Params);
+	}
+	struct FFlowStateParams { EPDGameFlowState State; };
+	struct FErrorParams { FString Error; };
+	struct FPendingJoinParams { FPDPendingJoin Join; };
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDFrontEndJoinRecoveryTest, "PADO.UI.FrontEnd.JoinRecovery",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDFrontEndJoinRecoveryTest::RunTest(const FString&)
+{
+	auto Status = [](const UPDFrontEndViewModel* VM) { return VM->StatusText.ToString(); };
+	auto Key = [](const TCHAR* InKey) { return UPDFrontEndViewModel::Text(InKey).ToString(); };
+
+	// 비밀번호가 틀리면 코어가 정리한 뒤 다시 입력을 받고, 화면은 틀린 사유를 보여 준다.
+	auto* VM = NewObject<UPDFrontEndViewModel>();
+	CallFrontEndHandler(VM, TEXT("HandleFlowState"), FFlowStateParams{EPDGameFlowState::RecoveringJoin});
+	TestTrue(TEXT("Cleanup blocks new requests"), VM->bBusy);
+	TestEqual(TEXT("Cleanup is announced"), Status(VM), Key(TEXT("Status.JoinRecovering")));
+	CallFrontEndHandler(VM, TEXT("HandleFlowState"), FFlowStateParams{EPDGameFlowState::AwaitingPassword});
+	CallFrontEndHandler(VM, TEXT("HandlePasswordRequired"), FPendingJoinParams{});
+	CallFrontEndHandler(VM, TEXT("HandlePasswordRejected"), FErrorParams{TEXT("The room password is incorrect.")});
+	TestFalse(TEXT("Re-entry releases the UI"), VM->bBusy);
+	TestTrue(TEXT("Password page opens again"), VM->bAwaitingPassword);
+	TestEqual(TEXT("Re-entry shows why it failed"), Status(VM), Key(TEXT("Status.PasswordIncorrect")));
+	VM->DeinitializeViewModel();
+
+	// 다시 입력할 수 없는 실패는 정리가 끝난 뒤 실패 사유로 마무리한다.
+	VM = NewObject<UPDFrontEndViewModel>();
+	CallFrontEndHandler(VM, TEXT("HandleFlowState"), FFlowStateParams{EPDGameFlowState::RecoveringJoin});
+	CallFrontEndHandler(VM, TEXT("HandleFlowState"), FFlowStateParams{EPDGameFlowState::PersonalBase});
+	TestTrue(TEXT("Waits for the failure reason after cleanup"), VM->bBusy);
+	CallFrontEndHandler(VM, TEXT("HandleFlowFailed"), FErrorParams{TEXT("The session is full.")});
+	TestFalse(TEXT("Failure releases the UI"), VM->bBusy);
+	TestFalse(TEXT("No password page for a non-password failure"), VM->bAwaitingPassword);
+	TestFalse(TEXT("Successful cleanup is not a cleanup failure"), VM->bJoinCleanupFailed);
+	TestEqual(TEXT("Failure reason is shown"), Status(VM), Key(TEXT("Status.SessionFull")));
 	VM->DeinitializeViewModel();
 	return true;
 }

@@ -6,6 +6,8 @@
 #include "PADO/Inventory/PDItemContainer.h"
 #include "PADO/Inventory/Struct/PDInventoryCommandStruct.h"
 #include "PADO/Inventory/Struct/PDPersonalItemSnapshot.h"
+#include "PADO/Inventory/Struct/PDEquipmentGrant.h"
+#include "PADO/Item/Trait/PDItemEquipmentTrait.h"
 #include "PDInventoryComponent.generated.h"
 
 class APawn;
@@ -16,6 +18,7 @@ class UPDItemCatalog;
 class UPDItemDefinition;
 class UPDItemMagazineTrait;
 class UPDLootContainerComponent;
+class UPDAbilitySystemComponent;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FPDInventoryChangedSignature);
 
@@ -48,9 +51,15 @@ struct FPDInventoryReplicatedState
 	UPROPERTY()
 	FPDItemContainer Container;
 
-	/** 장착칸이다. 무기만 들어가고 인벤토리의 슬롯·무게 계산에서 빠진다. */
+	/** 무기와 착용 장비의 장착칸이다. 보관 슬롯·무게 계산에서는 빠진다. */
 	UPROPERTY()
 	FPDItemContainer Equipment;
+
+	/** Server-authored boundary between base storage and the worn-container section. */
+	UPROPERTY()
+	int32 BaseSlotCapacity = 8;
+	UPROPERTY()
+	float BaseMaxWeight = 20.0f;
 
 	/** 손에 든 장착칸이다. 없으면 INDEX_NONE이다. 이 칸의 무기만 손에 액터로 있다. */
 	UPROPERTY()
@@ -100,8 +109,31 @@ class PADO_API UPDInventoryComponent : public UActorComponent
 public:
 	UPDInventoryComponent();
 
-	/** 장착칸 수다. 1·2번 키가 고른다. */
-	static constexpr int32 EquipmentSlotCount = 2;
+	/** 손의 선택은 무기 2칸이며 전체 장착칸은 5칸이다. */
+	static constexpr int32 WeaponSlotCount = 2;
+	static constexpr int32 EquipmentSlotCount = 5;
+	static constexpr int32 BackpackSlot = 4;
+	static EPDEquipmentType GetEquipmentSlotType(int32 Slot);
+	static bool IsWeaponSlot(int32 Slot) { return Slot >= 0 && Slot < WeaponSlotCount; }
+	bool CanEquipToSlot(const FPDItemInstance& Item, int32 Slot) const;
+	int32 FindEquipmentSlotFor(const FPDItemInstance& Item, bool bRequireEmpty = true) const;
+
+	UFUNCTION(BlueprintPure, Category = "PD|Inventory|Backpack")
+	int32 GetBaseSlotCapacity() const { return State.BaseSlotCapacity; }
+	UFUNCTION(BlueprintPure, Category = "PD|Inventory|Backpack")
+	int32 GetBackpackSlotCapacity() const;
+	UFUNCTION(BlueprintPure, Category = "PD|Inventory|Backpack")
+	bool IsBackpackEmpty() const;
+	/** Reconcile equipped stats, effects and exact passive grants after ASC init/reset or state changes. */
+	void RefreshEquipmentEffects(bool bRestartPassives = false);
+	/**
+	 * 서버에서, 조종하는 몸의 착용 외형을 장착칸에 맞춘다. 상태를 반영할 때마다, 그리고 새 몸이 연결될 때
+	 * 부른다. 착용 목록은 몸의 Equipment Visual Component가 모두에게 복제한다.
+	 */
+	void RefreshEquipmentVisuals() const;
+	/** A passive's network-stable SourceObject is its definition; resolve its exact live instance here. */
+	UFUNCTION(BlueprintPure, Category = "PD|Inventory|Equipment")
+	bool GetEquipmentItemForAbility(const UGameplayAbility* Ability, FPDItemInstance& OutItem) const;
 
 	/** 퀵슬롯 수다. 3~6번 키가 고른다. */
 	static constexpr int32 QuickslotCount = 4;
@@ -287,6 +319,9 @@ public:
 	/** 개인 창고 요청(TakeFromStash 등)인가. */
 	static bool IsStashCommand(EPDInventoryCommandType Type);
 
+	/** 창고 정렬의 종류 순서다(무기 0 → 장비 → 탄약 → 소모품 → 재료 → 기타). 아이템 ID 태그의 갈래로 정한다. */
+	static int32 GetSortCategory(const FGameplayTag& ItemId);
+
 	/**
 	 * 창고 요청을 처리한다. 명령 컴포넌트가 창고를 열어 둔 플레이어의 요청만 넘긴다. 인벤토리·장착칸·
 	 * 창고를 한 사본에서 끝까지 검사한 뒤 함께 반영하므로, 실패하면 모두 그대로다.
@@ -383,6 +418,20 @@ protected:
 	int32 StashSlotCapacity = 200;
 
 private:
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+	EPDItemContainerResult PlanEquipmentStorage(FPDInventoryReplicatedState& Plan, const UPDItemCatalog& Catalog, bool bCheckRemoval = true) const;
+	bool RestoreSnapshotPlan(const FPDPersonalItemSnapshot& Snapshot, FPDInventoryReplicatedState& Plan, FString& OutError) const;
+	void InterruptEquipmentChange();
+	void RevokeEquipmentGrant(FPDEquipmentGrant& Grant);
+	void ClearEquipmentEffects();
+	UPROPERTY(Transient)
+	TArray<FPDEquipmentGrant> EquipmentGrants;
+	TWeakObjectPtr<UPDAbilitySystemComponent> EquipmentAbilitySystem;
+	FActiveGameplayEffectHandle EquipmentStatHandle;
+	TArray<FPDEquipmentStatModifier> AppliedEquipmentStats;
+	bool bRefreshingEquipment = false;
+	bool bEquipmentRefreshPending = false;
+
 	UPROPERTY(ReplicatedUsing = OnRep_State)
 	FPDInventoryReplicatedState State;
 
@@ -402,10 +451,10 @@ private:
 	void CommitContainer(FPDItemContainer&& NewContainer);
 
 	/**
-	 * From(상자·창고)의 무기를 장착칸으로 옮긴다. EquipmentSlot이 INDEX_NONE이면 첫 빈 칸이다. 빈 장착칸만
+	 * From(상자·창고)의 장비를 장착칸으로 옮긴다. EquipmentSlot이 INDEX_NONE이면 종류에 맞는 첫 빈 칸이다. 빈 장착칸만
 	 * 되고, 손이 비어 있으면 그 칸을 골라 바로 든다(장착과 같은 규칙).
 	 */
-	EPDItemContainerResult PlanTakeWeaponToEquipment(
+	EPDItemContainerResult PlanTakeEquipmentToSlot(
 		FPDItemContainer& From,
 		int32 FromSlot,
 		int32 EquipmentSlot,
@@ -416,9 +465,7 @@ private:
 	EPDItemContainerResult PlanEquipmentCommand(
 		const FPDInventoryCommand& Command,
 		const UPDItemCatalog& Catalog,
-		FPDInventoryReplicatedState& Plan,
-		const FPDInventoryDropHandler& DropHandler,
-		bool& bOutDropFailed) const;
+		FPDInventoryReplicatedState& Plan) const;
 
 	/** 이 플레이어가 지금 조종하는 몸의 손이다. 몸이 없으면 null이다. */
 	UPDHeldItemComponent* FindBodyHand() const;

@@ -58,10 +58,40 @@ bool APDStationGameState::IsPlayerExiting(APlayerState* Player) const
 
 bool APDStationGameState::AreAllExchangesComplete() const
 {
-	return !Snapshot.Participants.IsEmpty() && !Snapshot.Participants.ContainsByPredicate([](const FPDStationParticipant& Entry)
+	return false;
+}
+
+bool APDStationGameState::AreAllExitVotesAgreed() const
+{
+	if (Snapshot.ExitVoteState != EPDStationExitVoteState::Voting || !Snapshot.ExitVoteId.IsValid())
 	{
-		return !IsValid(Entry.PlayerState) || !Entry.bExchangeComplete || Entry.bLeaving;
-	});
+		return false;
+	}
+	bool bHasVoter = false;
+	for (const FPDStationParticipant& Entry : Snapshot.Participants)
+	{
+		if (Entry.bLeaving)
+		{
+			continue;
+		}
+		if (!IsValid(Entry.PlayerState) || Entry.ExitVoteResponse != EPDStationExitVoteResponse::Agree)
+		{
+			return false;
+		}
+		bHasVoter = true;
+	}
+	return bHasVoter;
+}
+
+float APDStationGameState::GetExitVoteRemainingSeconds() const
+{
+	return Snapshot.ExitVoteState == EPDStationExitVoteState::Voting
+		? static_cast<float>(FMath::Max(0.0, Snapshot.ExitVoteEndServerTime - GetServerWorldTimeSeconds())) : 0.0f;
+}
+
+float APDStationGameState::GetExitVoteRetryRemainingSeconds() const
+{
+	return static_cast<float>(FMath::Max(0.0, Snapshot.NextExitVoteAllowedServerTime - GetServerWorldTimeSeconds()));
 }
 
 void APDStationGameState::PublishSnapshot()

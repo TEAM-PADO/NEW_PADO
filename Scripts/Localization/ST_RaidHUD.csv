@@ -36,3 +36,15 @@ Compass.North,북
 Compass.East,동
 Compass.South,남
 Compass.West,서
+Extraction.Countdown,탈출까지 {0}초
+Extraction.Finishing,곧 탈출합니다
+Member.Extracting,탈출 중
+Member.Left,이탈
+Member.DownedSeconds,기절 {0}초
+Health.DownedWait,소생 대기 {0}초
+Gauge.BeingRevived,소생받는 중
+Hint.UseSelf,자신에게 사용
+Hint.UseTeammate,아군에게 사용
+Key.LeftMouse,좌클릭
+Key.RightMouse,우클릭
+Hint.ReviveHold,소생 · {0} · 길게 누르기

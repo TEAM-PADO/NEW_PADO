@@ -13,9 +13,12 @@
 #include "GameFramework/PlayerController.h"
 #include "Core/GameFlow/PDGameFlowSettings.h"
 #include "Core/Profile/PDProfileSubsystem.h"
-#include "GameFramework/OnlineReplStructs.h"
+#include "Core/Profile/Struct/PDProfileOperationResult.h"
+#include "Core/Profile/Struct/PDProfileSlotInfo.h"
 #include "Kismet/GameplayStatics.h"
 #include "UI/PDUILog.h"
+#include "UI/PDUISubsystem.h"
+#include "UI/Common/Struct/PDConfirmDialogArgs.h"
 
 namespace PDFrontEndViewModel
 {
@@ -23,20 +26,6 @@ namespace PDFrontEndViewModel
 	constexpr double PasswordRetryDelaySeconds = 60.0;
 	constexpr int32 MinPasswordLength = 4;
 	constexpr int32 MaxPasswordLength = 16;
-	/** 저장 기능의 슬롯 위치다. 파일 이름은 계정 ID와 함께 만들어진다. */
-	constexpr int32 SaveUserIndex = 0;
-	/** Steam 계정이 없을 때(오프라인, PIE)의 계정 구분값이다. */
-	const TCHAR* const LocalOwnerId = TEXT("Local");
-	const FName SteamIdType(TEXT("STEAM"));
-
-	/** 저장 기능의 실패 문장을 화면 문구로 바꾼다. 코어가 사유 코드를 제공하면 코드 비교로 바꾼다. */
-	FText ProfileErrorText(const FString& Error, const TCHAR* FallbackKey)
-	{
-		if (Error.Contains(TEXT("이미 저장 파일"))) return UPDFrontEndViewModel::Text(TEXT("Status.SlotOccupied"));
-		if (Error.Contains(TEXT("미저장 변경")) || Error.Contains(TEXT("진행 작업"))) return UPDFrontEndViewModel::Text(TEXT("Status.ProfileBusy"));
-		if (Error.Contains(TEXT("올바르지 않습니다")) && !Error.Contains(TEXT("형식"))) return UPDFrontEndViewModel::Text(TEXT("Status.ProfileInvalid"));
-		return UPDFrontEndViewModel::Text(FallbackKey);
-	}
 }
 
 FText UPDFrontEndViewModel::Text(const TCHAR* Key)
@@ -152,10 +141,18 @@ bool UPDFrontEndViewModel::CompleteRequest(FGuid RequestId, bool bSuccess, FText
 
 void UPDFrontEndViewModel::HandleTimeout()
 {
+	if (GameFlow && GameFlow->GetFlowState() == EPDGameFlowState::RecoveringJoin)
+	{
+		ShowJoinCleanupFailed();
+		return;
+	}
 	PendingId.Invalidate();
 	BackendRequestId.Invalidate();
-	PendingSaveId = 0;
+	PendingProfileRequestId = 0;
+	bJoinRecoveryUi = false;
+	bJoinCancelRequested = false;
 	DeferredPassword.Reset();
+	UE_MVVM_SET_PROPERTY_VALUE(bJoinCleanupFailed, false);
 	UE_MVVM_SET_PROPERTY_VALUE(bBusy, false);
 	SetStatus(Text(TEXT("Status.Timeout")));
 }
@@ -181,11 +178,14 @@ void UPDFrontEndViewModel::OnViewModelDeinitialized()
 	TravelFailureHandle.Reset();
 	if (Profile)
 	{
-		Profile->OnLoadComplete.RemoveDynamic(this, &ThisClass::HandleProfileLoaded);
-		Profile->OnSaveComplete.RemoveDynamic(this, &ThisClass::HandleProfileSaved);
+		Profile->OnProfileOperationComplete.RemoveDynamic(this, &ThisClass::HandleProfileOperation);
 	}
 	Profile = nullptr;
-	PendingSaveId = 0;
+	PendingProfileRequestId = 0;
+	FailedCreateSlot = INDEX_NONE;
+	bJoinRecoveryUi = false;
+	bJoinCancelRequested = false;
+	bJoinCleanupFailed = false;
 	if (const ULocalPlayer* Player = GetOwningLocalPlayer(); Player && Player->GetWorld())
 	{
 		Player->GetWorld()->GetTimerManager().ClearTimer(PasswordRetryHandle);
@@ -209,8 +209,7 @@ void UPDFrontEndViewModel::OnViewModelInitialized()
 	Profile = bFirstPlayer ? Instance->GetSubsystem<UPDProfileSubsystem>() : nullptr;
 	if (Profile)
 	{
-		Profile->OnLoadComplete.AddDynamic(this, &ThisClass::HandleProfileLoaded);
-		Profile->OnSaveComplete.AddDynamic(this, &ThisClass::HandleProfileSaved);
+		Profile->OnProfileOperationComplete.AddDynamic(this, &ThisClass::HandleProfileOperation);
 	}
 	GameFlow = bFirstPlayer ? Instance->GetSubsystem<UPDGameFlowSubsystem>() : nullptr;
 	if (!GameFlow) return;
@@ -384,8 +383,60 @@ void UPDFrontEndViewModel::HandleSessionSearch(bool bSuccess, const TArray<FPDSe
 	CompleteRequest(Id, bSuccess, Text(bSuccess ? TEXT("Status.SearchComplete") : TEXT("Status.SearchFailed")), {}, Rows);
 }
 
+void UPDFrontEndViewModel::BeginJoinRecoveryUi()
+{
+	// 엔진 실패 알림과 코어 상태 변경 중 먼저 온 쪽이 요청을 닫고, 정리가 끝날 때까지 새 요청을 막는다.
+	if (BackendRequestId.IsValid()) CompleteSessionRequest(false, FText::GetEmpty());
+	bJoinRecoveryUi = true;
+	UE_MVVM_SET_PROPERTY_VALUE(bAwaitingPassword, false);
+	UE_MVVM_SET_PROPERTY_VALUE(bJoinCleanupFailed, false);
+	UE_MVVM_SET_PROPERTY_VALUE(bBusy, true);
+	SetStatus(Text(TEXT("Status.JoinRecovering")));
+	ArmTimeout();
+}
+
+void UPDFrontEndViewModel::ShowJoinCleanupFailed()
+{
+	if (BackendRequestId.IsValid()) CompleteSessionRequest(false, FText::GetEmpty());
+	if (TimerWorld.IsValid()) TimerWorld->GetTimerManager().ClearTimer(TimeoutHandle);
+	PendingId.Invalidate();
+	bJoinRecoveryUi = true;
+	UE_MVVM_SET_PROPERTY_VALUE(bBusy, false);
+	UE_MVVM_SET_PROPERTY_VALUE(bJoinCleanupFailed, true);
+	SetStatus(Text(TEXT("Status.JoinCleanupFailed")));
+}
+
+void UPDFrontEndViewModel::EndJoinRecoveryUi(FText Message)
+{
+	if (TimerWorld.IsValid()) TimerWorld->GetTimerManager().ClearTimer(TimeoutHandle);
+	bJoinRecoveryUi = false;
+	bJoinCancelRequested = false;
+	UE_MVVM_SET_PROPERTY_VALUE(bJoinCleanupFailed, false);
+	UE_MVVM_SET_PROPERTY_VALUE(bBusy, false);
+	SetStatus(MoveTemp(Message));
+}
+
+void UPDFrontEndViewModel::RetryJoinCleanup()
+{
+	if (!GameFlow || GameFlow->GetFlowState() != EPDGameFlowState::RecoveringJoin) return;
+	BeginJoinRecoveryUi();
+	GameFlow->RetryFailedJoinCleanup();
+}
+
 void UPDFrontEndViewModel::HandleFlowState(EPDGameFlowState State)
 {
+	if (State == EPDGameFlowState::RecoveringJoin)
+	{
+		bJoinCancelRequested = false;
+		BeginJoinRecoveryUi();
+		return;
+	}
+	// 정리 뒤 취소면 여기서 끝난다. 취소가 아니면 이어서 오는 실패 알림(HandleFlowFailed)이 사유를 보여 준다.
+	if (bJoinRecoveryUi && bJoinCancelRequested && State == EPDGameFlowState::PersonalBase)
+	{
+		EndJoinRecoveryUi(Text(TEXT("Status.JoinCancelled")));
+		return;
+	}
 	if (!BackendRequestId.IsValid()) return;
 	if (State == EPDGameFlowState::TravelingToStation)
 	{
@@ -400,6 +451,17 @@ void UPDFrontEndViewModel::HandleFlowState(EPDGameFlowState State)
 
 void UPDFrontEndViewModel::HandleFlowFailed(const FString& Error)
 {
+	if (GameFlow && GameFlow->GetFlowState() == EPDGameFlowState::RecoveringJoin)
+	{
+		ShowJoinCleanupFailed();
+		return;
+	}
+	if (bJoinRecoveryUi)
+	{
+		EndJoinRecoveryUi(SessionErrorText(Error));
+		if (Error.Contains(TEXT("Too many"))) StartPasswordRetryWait();
+		return;
+	}
 	if (!BackendRequestId.IsValid()) return;
 	UE_MVVM_SET_PROPERTY_VALUE(bAwaitingPassword, false);
 	CompleteSessionRequest(false, SessionErrorText(Error));
@@ -408,6 +470,13 @@ void UPDFrontEndViewModel::HandleFlowFailed(const FString& Error)
 
 void UPDFrontEndViewModel::HandlePasswordRequired(const FPDPendingJoin&)
 {
+	if (bJoinRecoveryUi)
+	{
+		// 비밀번호 오류로 정리가 끝나 다시 입력을 받는다. 이어서 오는 거절 알림이 오류 사유를 덮어쓴다.
+		EndJoinRecoveryUi(Text(TEXT("Status.PasswordRequired")));
+		UE_MVVM_SET_PROPERTY_VALUE(bAwaitingPassword, true);
+		return;
+	}
 	if (!BackendRequestId.IsValid() || BackendOperation != EPDFrontEndOperation::JoinSession) return;
 	UE_MVVM_SET_PROPERTY_VALUE(bAwaitingPassword, true);
 	if (!DeferredPassword.IsEmpty())
@@ -425,6 +494,7 @@ void UPDFrontEndViewModel::HandlePasswordRequired(const FPDPendingJoin&)
 void UPDFrontEndViewModel::HandlePasswordRejected(const FString& Error)
 {
 	if (BackendRequestId.IsValid()) CompleteSessionRequest(false, SessionErrorText(Error));
+	else if (bAwaitingPassword) SetStatus(SessionErrorText(Error));
 	if (Error.Contains(TEXT("Too many"))) StartPasswordRetryWait();
 }
 
@@ -438,26 +508,42 @@ bool UPDFrontEndViewModel::IsValidPasswordFormat(const FString& Password)
 	return true;
 }
 
-FString UPDFrontEndViewModel::ResolveOwnerId(const ULocalPlayer* Player)
+FText UPDFrontEndViewModel::ProfileResultText(const EPDProfileResultCode Code, const TCHAR* FallbackKey)
 {
-	// Steam 계정만 실행마다 같은 값을 보장한다. 다른 온라인 ID는 실행마다 바뀔 수 있어 쓰지 않는다.
-	if (Player)
+	switch (Code)
 	{
-		const FUniqueNetIdRepl NetId = Player->GetPreferredUniqueNetId();
-		if (NetId.IsValid() && NetId.GetType() == PDFrontEndViewModel::SteamIdType)
-		{
-			return NetId.ToString();
-		}
+	case EPDProfileResultCode::NotLoggedIn: return Text(TEXT("Status.ProfileNotLoggedIn"));
+	case EPDProfileResultCode::AccountUnavailable: return Text(TEXT("Status.ProfileAccountUnavailable"));
+	case EPDProfileResultCode::AccountChanged: return Text(TEXT("Status.ProfileAccountChanged"));
+	case EPDProfileResultCode::Busy:
+	case EPDProfileResultCode::RequestLimit: return Text(TEXT("Status.ProfileBusy"));
+	case EPDProfileResultCode::SessionBound: return Text(TEXT("Status.ProfileSessionBound"));
+	case EPDProfileResultCode::UnsavedChanges: return Text(TEXT("Status.ProfileUnsaved"));
+	case EPDProfileResultCode::SlotOccupied: return Text(TEXT("Status.SlotOccupied"));
+	case EPDProfileResultCode::SlotNotFound: return Text(TEXT("Status.SlotNotFound"));
+	case EPDProfileResultCode::ReadFailed:
+	case EPDProfileResultCode::InvalidProfile: return Text(TEXT("Status.ProfileInvalid"));
+	case EPDProfileResultCode::UnsupportedVersion: return Text(TEXT("Status.ProfileUnsupported"));
+	case EPDProfileResultCode::OwnerMismatch: return Text(TEXT("Status.ProfileOwnerMismatch"));
+	case EPDProfileResultCode::SaveFailed:
+	case EPDProfileResultCode::Cancelled: return Text(TEXT("Status.ProfileSaveFailed"));
+	case EPDProfileResultCode::DeleteFailed: return Text(TEXT("Status.ProfileDeleteFailed"));
+	default: return Text(FallbackKey);
 	}
-	// PIE 창은 같은 디스크를 쓰므로 두 번째 창부터 번호를 붙여 저장이 섞이지 않게 한다.
-	const UWorld* World = Player ? Player->GetWorld() : nullptr;
-	const int32 PIEInstance = World && World->WorldType == EWorldType::PIE ? World->GetOutermost()->GetPIEInstanceID() : INDEX_NONE;
-	return PIEInstance > 0 ? FString::Printf(TEXT("%s_%d"), PDFrontEndViewModel::LocalOwnerId, PIEInstance) : FString(PDFrontEndViewModel::LocalOwnerId);
 }
 
-FString UPDFrontEndViewModel::SlotIdOf(const int32 SlotIndex)
+FPDFrontEndSlot UPDFrontEndViewModel::MakeSlotRow(const FPDProfileSlotInfo& Info)
 {
-	return FString::Printf(TEXT("slot%d"), SlotIndex + 1);
+	FPDFrontEndSlot Row;
+	Row.SlotIndex = Info.SlotIndex;
+	// 손상·다른 버전·다른 계정 파일도 점유된 슬롯이다. 새 데이터로 덮어쓰지 않고 삭제만 허용한다.
+	Row.bOccupied = Info.bExists;
+	Row.bReadable = !Info.bExists || Info.Code == EPDProfileResultCode::Success;
+	Row.bHasUnfinishedRaid = Row.bReadable && Info.bHasUnfinishedRaid;
+	Row.DisplayName = Text(!Row.bOccupied ? TEXT("Slots.Empty") : Row.bReadable ? TEXT("Slots.Saved") : TEXT("Slots.Unreadable"));
+	if (!Row.bReadable) Row.Description = ProfileResultText(Info.Code, TEXT("Status.ProfileInvalid"));
+	else if (Row.bHasUnfinishedRaid) Row.Description = Text(TEXT("Slots.UnfinishedRaid"));
+	return Row;
 }
 
 int32 UPDFrontEndViewModel::GetPasswordRetrySeconds() const
@@ -499,99 +585,137 @@ void UPDFrontEndViewModel::HandleProfileRequest(const FPDFrontEndRequest& InRequ
 {
 	BackendRequestId = InRequest.RequestId;
 	BackendOperation = InRequest.Operation;
-	if (InRequest.Operation == EPDFrontEndOperation::QuerySlots)
+	// 계정 확인·파일 이름·덮어쓰기 방지는 코어가 한다. 화면은 접수 번호의 완료 통지만 기다린다.
+	FPDProfileOperationResult Result;
+	switch (InRequest.Operation)
 	{
-		RefreshSlots();
-		return;
-	}
-	if (InRequest.Operation == EPDFrontEndOperation::DeleteSlot)
-	{
-		// 코어에 슬롯 삭제 함수가 생기면 연결한다. 그 전에는 파일을 직접 지우지 않는다.
-		CompleteSessionRequest(false, Text(TEXT("Slots.DeletePending")));
-		return;
-	}
-	if (InRequest.SlotIndex < 0 || InRequest.SlotIndex >= MaxSlots || !Profile)
-	{
+	case EPDFrontEndOperation::QuerySlots:
+		Result = Profile->RequestQueryProfileSlots();
+		break;
+	case EPDFrontEndOperation::LoadSlot:
+		Result = Profile->RequestLoadProfileSlot(InRequest.SlotIndex);
+		break;
+	case EPDFrontEndOperation::DeleteSlot:
+		Result = Profile->RequestDeleteProfileSlot(InRequest.SlotIndex);
+		break;
+	case EPDFrontEndOperation::CreateSlot:
+		// 최초 저장이 실패한 새 데이터가 남아 있으면 같은 슬롯을 다시 눌렀을 때 그 데이터를 다시 저장한다.
+		Result = FailedCreateSlot == InRequest.SlotIndex && Profile->IsDirty()
+			? Profile->RequestSaveSelectedProfile(false)
+			: Profile->RequestCreateProfileSlot(InRequest.SlotIndex);
+		break;
+	default:
 		CompleteSessionRequest(false, Text(TEXT("Status.InvalidData")));
 		return;
 	}
-
-	const FString OwnerId = ResolveOwnerId(GetOwningLocalPlayer());
-	const FString SlotId = SlotIdOf(InRequest.SlotIndex);
-	FString Error;
-	if (InRequest.Operation == EPDFrontEndOperation::LoadSlot)
+	if (Result.Code != EPDProfileResultCode::Pending)
 	{
-		if (!Profile->RequestLoadProfile(OwnerId, SlotId, Error))
+		// 즉시 거절에는 완료 통지가 없다.
+		FinishProfileOperation(Result);
+		return;
+	}
+	PendingProfileRequestId = Result.RequestId;
+	const TCHAR* WorkingKey = InRequest.Operation == EPDFrontEndOperation::LoadSlot ? TEXT("Status.ProfileLoading")
+		: InRequest.Operation == EPDFrontEndOperation::CreateSlot ? TEXT("Status.ProfileSaving")
+		: InRequest.Operation == EPDFrontEndOperation::DeleteSlot ? TEXT("Status.ProfileDeleting") : TEXT("Status.Working");
+	SetStatus(Text(WorkingKey));
+}
+
+void UPDFrontEndViewModel::HandleProfileOperation(const FPDProfileOperationResult& Result)
+{
+	if (!BackendRequestId.IsValid() || PendingProfileRequestId == 0 || Result.RequestId != PendingProfileRequestId) return;
+	PendingProfileRequestId = 0;
+	FinishProfileOperation(Result);
+}
+
+void UPDFrontEndViewModel::FinishProfileOperation(const FPDProfileOperationResult& Result)
+{
+	const bool bSuccess = Result.Code == EPDProfileResultCode::Success;
+	if (!bSuccess) UE_LOG(LogPDUI, Log, TEXT("Profile operation %s failed: %s"), *UEnum::GetValueAsString(BackendOperation), *Result.Error);
+	switch (BackendOperation)
+	{
+	case EPDFrontEndOperation::QuerySlots:
+	{
+		if (!bSuccess)
 		{
-			UE_LOG(LogPDUI, Log, TEXT("Profile load rejected: %s"), *Error);
-			CompleteSessionRequest(false, PDFrontEndViewModel::ProfileErrorText(Error, TEXT("Status.ProfileLoadFailed")));
+			CompleteSessionRequest(false, ProfileResultText(Result.Code, TEXT("Status.InvalidData")));
 			return;
 		}
-		SetStatus(Text(TEXT("Status.ProfileLoading")));
+		TArray<FPDFrontEndSlot> Rows;
+		for (const FPDProfileSlotInfo& Info : Result.Slots) Rows.Add(MakeSlotRow(Info));
+		const FGuid Id = BackendRequestId;
+		BackendRequestId.Invalidate();
+		CompleteRequest(Id, true, FText::GetEmpty(), Rows, {});
 		return;
 	}
-
-	// 저장에 실패한 새 데이터가 남아 있으면 같은 슬롯을 다시 눌렀을 때 그 데이터를 다시 저장한다.
-	FString SlotName;
-	UPDProfileSubsystem::MakeSlotName(OwnerId, SlotId, SlotName);
-	const bool bRetrySave = Profile->HasProfile() && Profile->IsDirty() && Profile->GetSelectedSlotName() == SlotName;
-	if (!bRetrySave && !Profile->CreateProfile(OwnerId, SlotId, Error))
+	case EPDFrontEndOperation::DeleteSlot:
 	{
-		UE_LOG(LogPDUI, Log, TEXT("Profile creation rejected: %s"), *Error);
-		CompleteSessionRequest(false, PDFrontEndViewModel::ProfileErrorText(Error, TEXT("Status.ProfileCreateFailed")));
+		if (!bSuccess)
+		{
+			CompleteSessionRequest(false, ProfileResultText(Result.Code, TEXT("Status.ProfileDeleteFailed")));
+			return;
+		}
+		// 삭제가 끝난 슬롯만 빈 슬롯으로 바꾼다. 완료 통지 안에서는 새 목록 조회를 시작할 수 없다.
+		TArray<FPDFrontEndSlot> Rows = Slots;
+		for (FPDFrontEndSlot& Row : Rows)
+		{
+			if (Row.SlotIndex != Result.SlotIndex) continue;
+			Row = FPDFrontEndSlot();
+			Row.SlotIndex = Result.SlotIndex;
+			Row.DisplayName = Text(TEXT("Slots.Empty"));
+		}
+		if (FailedCreateSlot == Result.SlotIndex) FailedCreateSlot = INDEX_NONE;
+		const FGuid Id = BackendRequestId;
+		BackendRequestId.Invalidate();
+		CompleteRequest(Id, true, Text(TEXT("Status.ProfileDeleted")), Rows, {});
 		return;
 	}
-	PendingSaveId = Profile->RequestSave(Error);
-	if (PendingSaveId == 0)
-	{
-		UE_LOG(LogPDUI, Log, TEXT("Profile save rejected: %s"), *Error);
-		CompleteSessionRequest(false, Text(TEXT("Status.ProfileSaveFailed")));
+	case EPDFrontEndOperation::CreateSlot:
+		if (!bSuccess)
+		{
+			// 캐시는 만들었지만 파일 저장이 실패했으면 같은 슬롯을 다시 눌러 다시 저장할 수 있다.
+			if (Result.Code == EPDProfileResultCode::SaveFailed) FailedCreateSlot = Result.SlotIndex;
+			CompleteSessionRequest(false, ProfileResultText(Result.Code, TEXT("Status.ProfileCreateFailed")));
+			return;
+		}
+		FailedCreateSlot = INDEX_NONE;
+		EnterBase();
+		return;
+	case EPDFrontEndOperation::LoadSlot:
+		if (!bSuccess)
+		{
+			CompleteSessionRequest(false, ProfileResultText(Result.Code, TEXT("Status.ProfileLoadFailed")));
+			return;
+		}
+		FailedCreateSlot = INDEX_NONE;
+		if (Profile && Profile->DidRecoverUnfinishedRaid())
+		{
+			ShowRecoveredRaidNotice();
+			return;
+		}
+		EnterBase();
+		return;
+	default:
+		CompleteSessionRequest(false, Text(TEXT("Status.InvalidData")));
 		return;
 	}
-	SetStatus(Text(TEXT("Status.ProfileSaving")));
 }
 
-void UPDFrontEndViewModel::RefreshSlots()
+void UPDFrontEndViewModel::ShowRecoveredRaidNotice()
 {
-	const FString OwnerId = ResolveOwnerId(GetOwningLocalPlayer());
-	TArray<FPDFrontEndSlot> Rows;
-	for (int32 Index = 0; Index < MaxSlots; ++Index)
+	// 재실행 전에 끝나지 않은 출격을 코어가 정리했다(휴대품 손실, 창고 유지). 확인한 뒤 거점으로 들어간다.
+	if (TimerWorld.IsValid()) TimerWorld->GetTimerManager().ClearTimer(TimeoutHandle);
+	const ULocalPlayer* Player = GetOwningLocalPlayer();
+	UPDUISubsystem* UI = Player ? Player->GetSubsystem<UPDUISubsystem>() : nullptr;
+	FPDConfirmDialogArgs Args;
+	Args.Title = Text(TEXT("Profile.RecoveredRaidTitle"));
+	Args.Body = Text(TEXT("Profile.RecoveredRaidBody"));
+	Args.ConfirmText = Text(TEXT("Profile.RecoveredRaidConfirm"));
+	Args.OnClosed = [WeakThis = TWeakObjectPtr<ThisClass>(this)](EPDConfirmDialogResult)
 	{
-		FPDFrontEndSlot& Row = Rows.AddDefaulted_GetRef();
-		Row.SlotIndex = Index;
-		FString SlotName;
-		Row.bOccupied = UPDProfileSubsystem::MakeSlotName(OwnerId, SlotIdOf(Index), SlotName)
-			&& UGameplayStatics::DoesSaveGameExist(SlotName, PDFrontEndViewModel::SaveUserIndex);
-		Row.DisplayName = Text(Row.bOccupied ? TEXT("Slots.Saved") : TEXT("Slots.Empty"));
-	}
-	const FGuid Id = BackendRequestId;
-	BackendRequestId.Invalidate();
-	CompleteRequest(Id, true, FText::GetEmpty(), Rows, {});
-}
-
-void UPDFrontEndViewModel::HandleProfileSaved(const FPDProfileSaveResult& Result)
-{
-	if (!BackendRequestId.IsValid() || BackendOperation != EPDFrontEndOperation::CreateSlot || Result.RequestId != PendingSaveId) return;
-	PendingSaveId = 0;
-	if (!Result.bSuccess)
-	{
-		UE_LOG(LogPDUI, Log, TEXT("Profile save failed: %s"), *Result.Error);
-		CompleteSessionRequest(false, Text(TEXT("Status.ProfileSaveFailed")));
-		return;
-	}
-	EnterBase();
-}
-
-void UPDFrontEndViewModel::HandleProfileLoaded(const bool bSuccess, const FString& Error)
-{
-	if (!BackendRequestId.IsValid() || BackendOperation != EPDFrontEndOperation::LoadSlot) return;
-	if (!bSuccess)
-	{
-		UE_LOG(LogPDUI, Log, TEXT("Profile load failed: %s"), *Error);
-		CompleteSessionRequest(false, PDFrontEndViewModel::ProfileErrorText(Error, TEXT("Status.ProfileLoadFailed")));
-		return;
-	}
-	EnterBase();
+		if (ThisClass* ViewModel = WeakThis.Get()) ViewModel->EnterBase();
+	};
+	if (!UI || !UI->ShowConfirmDialog(MoveTemp(Args))) EnterBase();
 }
 
 void UPDFrontEndViewModel::EnterBase()
@@ -611,7 +735,15 @@ void UPDFrontEndViewModel::EnterBase()
 
 void UPDFrontEndViewModel::CancelPendingJoin()
 {
-	if (GameFlow && bAwaitingPassword && GameFlow->GetFlowState() == EPDGameFlowState::AwaitingPassword)
+	if (GameFlow && GameFlow->GetFlowState() == EPDGameFlowState::RecoveringJoin)
+	{
+		// 코어는 정리를 마친 뒤 취소한다. 정리가 다시 실패하면 HandleFlowFailed가 정리 실패 화면을 띄운다.
+		BeginJoinRecoveryUi();
+		bJoinCancelRequested = true;
+		SetStatus(Text(TEXT("Status.JoinCancelling")));
+		GameFlow->CancelPendingJoin();
+	}
+	else if (GameFlow && bAwaitingPassword && GameFlow->GetFlowState() == EPDGameFlowState::AwaitingPassword)
 	{
 		GameFlow->CancelPendingJoin();
 	}

@@ -364,12 +364,16 @@ namespace PDGameFlowDebug
 			*StaticEnum<EPDStationPhase>()->GetNameStringByValue(static_cast<int64>(Snapshot.Phase)),
 			Snapshot.Participants.Num(), StationState->AreAllPlayersReady() ? TEXT("Yes") : TEXT("No"),
 			StationState->CanHostStartRaid() ? TEXT("Yes") : TEXT("No"), Snapshot.bAdmissionOpen ? TEXT("Open") : TEXT("Closed")));
+		WriteMessage(FString::Printf(TEXT("ExitVote Id=%s State=%s Remaining=%.1f RetryRemaining=%.1f"),
+			*Snapshot.ExitVoteId.ToString(), *StaticEnum<EPDStationExitVoteState>()->GetNameStringByValue(static_cast<int64>(Snapshot.ExitVoteState)),
+			StationState->GetExitVoteRemainingSeconds(), StationState->GetExitVoteRetryRemainingSeconds()));
 		for (const FPDStationParticipant& Participant : Snapshot.Participants)
 		{
-			WriteMessage(FString::Printf(TEXT("Player=%s, Host=%s, Ready=%s, ExchangeComplete=%s, Leaving=%s"),
+			WriteMessage(FString::Printf(TEXT("Player=%s, Host=%s, Ready=%s, ExitVoteResponse=%s, Leaving=%s"),
 				IsValid(Participant.PlayerState) ? *Participant.PlayerState->GetPlayerName() : TEXT("Awaiting PlayerState replication"),
 				Participant.bHost ? TEXT("Yes") : TEXT("No"), Participant.bReady ? TEXT("Yes") : TEXT("No"),
-				Participant.bExchangeComplete ? TEXT("Yes") : TEXT("No"), Participant.bLeaving ? TEXT("Yes") : TEXT("No")));
+				*StaticEnum<EPDStationExitVoteResponse>()->GetNameStringByValue(static_cast<int64>(Participant.ExitVoteResponse)),
+				Participant.bLeaving ? TEXT("Yes") : TEXT("No")));
 		}
 	}
 
@@ -383,7 +387,86 @@ namespace PDGameFlowDebug
 			return;
 		}
 		FString Error;
-		WriteMessage(RaidMode->TryReturnPartyToStation(Error) ? TEXT("Party return requested.") : Error);
+		WriteMessage(RaidMode->TryEndRaidWithFailure(Error) ? TEXT("Raid unresolved players failed; party return requested.") : Error);
+	}
+
+	/** 호스트 콘솔에서 로컬 플레이어 또는 지정 PlayerId를 탈출구 진입 대상으로 찾습니다. */
+	APlayerState* FindRaidDebugPlayer(UWorld* World, const TArray<FString>& Args, const int32 PlayerIdArgument)
+	{
+		if (!World)
+		{
+			return nullptr;
+		}
+		if (Args.IsValidIndex(PlayerIdArgument))
+		{
+			if (!Args[PlayerIdArgument].IsNumeric())
+			{
+				return nullptr;
+			}
+			const int32 PlayerId = FCString::Atoi(*Args[PlayerIdArgument]);
+			const AGameStateBase* GameState = World->GetGameState();
+			const TObjectPtr<APlayerState>* Found = GameState
+				? GameState->PlayerArray.FindByPredicate([PlayerId](const APlayerState* PlayerState)
+			{
+				return IsValid(PlayerState) && PlayerState->GetPlayerId() == PlayerId;
+			}) : nullptr;
+			return Found ? Found->Get() : nullptr;
+		}
+		const APDPlayerController* Controller = GetLocalRequestController(World);
+		return Controller ? Controller->PlayerState : nullptr;
+	}
+
+	/** 레벨 탈출구 연결 전 서버 권한 진입 판정을 시험합니다. */
+	void EnterRaidExtraction(const TArray<FString>& Args, UWorld* World)
+	{
+		APDRaidGameMode* RaidMode = World ? World->GetAuthGameMode<APDRaidGameMode>() : nullptr;
+		APlayerState* PlayerState = FindRaidDebugPlayer(World, Args, 1);
+		if (!RaidMode || Args.IsEmpty() || Args.Num() > 2 || !PlayerState)
+		{
+			WriteMessage(TEXT("Usage: PD.Raid.Extraction.Enter <ExitId> [PlayerId] (active raid host only)"));
+			return;
+		}
+		const FName ExitId(*Args[0]);
+		constexpr float DebugDurationSeconds = 5.0f;
+		const APDRaidGameState* RaidState = World->GetGameState<APDRaidGameState>();
+		const double EndServerTime = RaidState
+			? RaidState->GetServerWorldTimeSeconds() + DebugDurationSeconds : 0.0;
+		WriteMessage(RaidMode->NotifyExtractionEntered(
+			PlayerState, ExitId, DebugDurationSeconds, EndServerTime)
+			? FString::Printf(TEXT("Extraction wait started: Player=%d Exit=%s"), PlayerState->GetPlayerId(), *ExitId.ToString())
+			: TEXT("Extraction enter was rejected. Check raid status and server log."));
+	}
+
+	/** 레벨 탈출구 연결 전 서버 권한 이탈·초기화 판정을 시험합니다. */
+	void ExitRaidExtraction(const TArray<FString>& Args, UWorld* World)
+	{
+		APDRaidGameMode* RaidMode = World ? World->GetAuthGameMode<APDRaidGameMode>() : nullptr;
+		APlayerState* PlayerState = FindRaidDebugPlayer(World, Args, 1);
+		if (!RaidMode || Args.IsEmpty() || Args.Num() > 2 || !PlayerState)
+		{
+			WriteMessage(TEXT("Usage: PD.Raid.Extraction.Exit <ExitId> [PlayerId] (active raid host only)"));
+			return;
+		}
+		const FName ExitId(*Args[0]);
+		WriteMessage(RaidMode->NotifyExtractionExited(PlayerState, ExitId)
+			? FString::Printf(TEXT("Extraction wait cancelled: Player=%d Exit=%s"), PlayerState->GetPlayerId(), *ExitId.ToString())
+			: TEXT("Extraction exit was rejected. Check the active ExitId."));
+	}
+
+	/** 실제 탈출구 Delegate 없이 서버 권한 체류 완료 판정을 시험합니다. */
+	void CompleteRaidExtractionStay(const TArray<FString>& Args, UWorld* World)
+	{
+		APDRaidGameMode* RaidMode = World ? World->GetAuthGameMode<APDRaidGameMode>() : nullptr;
+		APlayerState* PlayerState = FindRaidDebugPlayer(World, Args, 1);
+		if (!RaidMode || Args.IsEmpty() || Args.Num() > 2 || !PlayerState)
+		{
+			WriteMessage(TEXT("Usage: PD.Raid.Extraction.Complete <ExitId> [PlayerId] (active raid host only)"));
+			return;
+		}
+		const FName ExitId(*Args[0]);
+		WriteMessage(RaidMode->NotifyExtractionStayCompleted(PlayerState, ExitId)
+			? FString::Printf(TEXT("Extraction stay completed: Player=%d Exit=%s"), PlayerState->GetPlayerId(), *ExitId.ToString())
+			: TEXT("Extraction completion was rejected. Check the active ExitId."));
 	}
 
 	/** 복제된 매치 단계와 서버 로딩 집계를 확인합니다. */
@@ -395,12 +478,23 @@ namespace PDGameFlowDebug
 			WriteMessage(TEXT("Usage: PD.Raid.Status (raid world only)"));
 			return;
 		}
-		WriteMessage(FString::Printf(TEXT("Raid MatchState=%s, ReplicatedPlayers=%d, Active=%s, Map=%s"),
+		WriteMessage(FString::Printf(TEXT("Raid MatchState=%s, ReplicatedPlayers=%d, Active=%s, Closing=%d, StartSavePending=%d, RaidId=%s, Map=%s"),
 			*State->GetMatchState().ToString(), State->PlayerArray.Num(),
-			State->IsMatchInProgress() ? TEXT("Yes") : TEXT("No"), *World->GetMapName()));
+			State->IsMatchInProgress() ? TEXT("Yes") : TEXT("No"), State->IsRaidClosing(), State->IsRaidStartPending(),
+			*State->GetRaidId().ToString(), *World->GetMapName()));
 		if (APDRaidGameMode* Mode = World->GetAuthGameMode<APDRaidGameMode>())
 		{
 			WriteMessage(FString::Printf(TEXT("Server loaded players=%d, Travelling=%d"), Mode->GetNumPlayers() - Mode->NumTravellingPlayers, Mode->NumTravellingPlayers));
+		}
+		for (const FPDRaidParticipant& Participant : State->GetRaidParticipants())
+		{
+			WriteMessage(FString::Printf(TEXT("Player=%s Id=%d State=%s Leaving=%d Exit=%s Duration=%.2f End=%.3f"),
+				*GetNameSafe(Participant.PlayerState),
+				IsValid(Participant.PlayerState) ? Participant.PlayerState->GetPlayerId() : INDEX_NONE,
+				*StaticEnum<EPDRaidParticipantState>()->GetNameStringByValue(static_cast<int64>(Participant.State)),
+				Participant.bLeaving,
+				*Participant.ExtractionId.ToString(), Participant.ExtractionDurationSeconds,
+				Participant.ExtractionEndServerTime));
 		}
 	}
 
@@ -414,36 +508,70 @@ namespace PDGameFlowDebug
 		}
 		if (UPDGameFlowSubsystem* Flow = GetGameFlowSubsystem(World))
 		{
-			Flow->RequestLeaveStation();
+			Flow->RequestLeaveSession();
 		}
 	}
 
-	/** 완료 확인만 제공합니다. 취소 정책은 후속 합의 대상입니다. */
-	void ConfirmExchange(const TArray<FString>& Args, UWorld* World)
+	/** UI와 같은 현재 투표 ID로 응답하며 선택한 과거 ID의 거절도 시험합니다. */
+	void RespondExitVote(const TArray<FString>& Args, UWorld* World)
 	{
-		if (!Args.IsEmpty())
+		const APDStationGameState* State = World ? World->GetGameState<APDStationGameState>() : nullptr;
+		if (!State || Args.IsEmpty() || Args.Num() > 2 || (Args[0] != TEXT("0") && Args[0] != TEXT("1")))
 		{
-			WriteMessage(TEXT("Usage: PD.Station.ExchangeComplete"));
+			WriteMessage(TEXT("Usage: PD.Station.ExitVote <0|1> [VoteId]"));
+			return;
+		}
+		FGuid VoteId = State->GetStationSnapshot().ExitVoteId;
+		if (Args.Num() == 2 && !FGuid::Parse(Args[1], VoteId))
+		{
+			WriteMessage(TEXT("Invalid VoteId."));
 			return;
 		}
 		if (APDPlayerController* Controller = GetLocalRequestController(World))
 		{
-			Controller->RequestConfirmStationExchange();
+			Controller->RequestRespondStationExitVote(VoteId, Args[0] == TEXT("1"));
+		}
+	}
+
+	/** 호스트의 현재 투표 취소를 실제 소유자 RPC로 요청합니다. */
+	void CancelExitVote(const TArray<FString>& Args, UWorld* World)
+	{
+		const APDStationGameState* State = World ? World->GetGameState<APDStationGameState>() : nullptr;
+		if (!Args.IsEmpty() || !State)
+		{
+			WriteMessage(TEXT("Usage: PD.Station.ExitVote.Cancel"));
+			return;
+		}
+		if (APDPlayerController* Controller = GetLocalRequestController(World))
+		{
+			Controller->RequestCancelStationExitVote(State->GetStationSnapshot().ExitVoteId);
 		}
 	}
 
 	FAutoConsoleCommandWithWorldAndArgs LeaveCommand(
-		TEXT("PD.Session.Leave"), TEXT("저장 확인 후 정거장 나가기 또는 호스트 정상 종료"),
+		TEXT("PD.Session.Leave"), TEXT("정거장 나가기·종료 투표 또는 레이드 개인 이탈·호스트 전체 종료"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&LeaveStation));
-	FAutoConsoleCommandWithWorldAndArgs ExchangeCompleteCommand(
-		TEXT("PD.Station.ExchangeComplete"), TEXT("본인의 정거장 교환 완료 확인"),
-		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&ConfirmExchange));
+	FAutoConsoleCommandWithWorldAndArgs ExitVoteCommand(
+		TEXT("PD.Station.ExitVote"), TEXT("현재 종료 투표 응답: PD.Station.ExitVote <0|1> [VoteId]"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&RespondExitVote));
+	FAutoConsoleCommandWithWorldAndArgs CancelExitVoteCommand(
+		TEXT("PD.Station.ExitVote.Cancel"), TEXT("호스트 종료 투표 취소"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&CancelExitVote));
 	FAutoConsoleCommandWithWorldAndArgs RaidReturnCommand(
-		TEXT("PD.Raid.Return"), TEXT("호스트 개발 전용 파티 귀환: PD.Raid.Return"),
+		TEXT("PD.Raid.Return"), TEXT("호스트 개발 전용 귀환: 미탈출자를 실패 처리한 뒤 정거장으로 이동"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&ReturnRaidParty));
 	FAutoConsoleCommandWithWorldAndArgs RaidStatusCommand(
 		TEXT("PD.Raid.Status"), TEXT("복제된 레이드 상태와 서버 로딩 인원 확인: PD.Raid.Status"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&PrintRaidStatus));
+	FAutoConsoleCommandWithWorldAndArgs RaidExtractionEnterCommand(
+		TEXT("PD.Raid.Extraction.Enter"), TEXT("탈출구 진입 시험: PD.Raid.Extraction.Enter <ExitId> [PlayerId]"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&EnterRaidExtraction));
+	FAutoConsoleCommandWithWorldAndArgs RaidExtractionExitCommand(
+		TEXT("PD.Raid.Extraction.Exit"), TEXT("탈출구 이탈 시험: PD.Raid.Extraction.Exit <ExitId> [PlayerId]"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&ExitRaidExtraction));
+	FAutoConsoleCommandWithWorldAndArgs RaidExtractionCompleteCommand(
+		TEXT("PD.Raid.Extraction.Complete"), TEXT("탈출구 체류 완료 시험: PD.Raid.Extraction.Complete <ExitId> [PlayerId]"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&CompleteRaidExtractionStay));
 	FAutoConsoleCommandWithWorldAndArgs StationReadyCommand(
 		TEXT("PD.Station.Ready"), TEXT("준비 또는 준비 취소 요청: PD.Station.Ready <0|1>"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&SetStationReady));

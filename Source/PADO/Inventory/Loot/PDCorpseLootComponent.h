@@ -74,7 +74,7 @@ private:
 	UFUNCTION()
 	void OnRep_Corpse();
 
-	/** 몸 메시다. 캐릭터면 그 메시, 아니면 첫 스켈레탈 메시, 그것도 없으면 루트다. */
+	/** Health의 래그돌 몸을 우선한다. 그 밖에는 캐릭터 메시, 첫 스켈레탈 메시, 루트 순이다. */
 	USceneComponent* FindBodyMesh() const;
 	void EnsureInteractionVolume();
 };

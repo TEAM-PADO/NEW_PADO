@@ -23,6 +23,9 @@ namespace PDHealth
 {
 	/** 엔진 기본 충돌 프로필 중 래그돌용이다. */
 	const FName RagdollCollisionProfile(TEXT("Ragdoll"));
+
+	/** 래그돌을 시작하고 이만큼 지나면 몸을 재운다. 쓰러지고 구르는 데 충분한 시간이다. */
+	constexpr float RagdollSleepDelay = 5.0f;
 }
 
 UPDHealthComponent::UPDHealthComponent()
@@ -365,6 +368,25 @@ void UPDHealthComponent::RemoveStateTags()
 	AppliedStateTags.Reset();
 }
 
+USkeletalMeshComponent* UPDHealthComponent::GetRagdollMesh() const
+{
+	const APDCharacterBase* Character = Cast<APDCharacterBase>(GetOwner());
+	if (!Character)
+	{
+		return nullptr;
+	}
+
+	if (RagdollMeshComponent.ComponentProperty.IsNone() &&
+		RagdollMeshComponent.PathToComponent.IsEmpty())
+	{
+		return Character->GetMesh();
+	}
+
+	USkeletalMeshComponent* Mesh = Cast<USkeletalMeshComponent>(
+		RagdollMeshComponent.GetComponent(GetOwner()));
+	return IsValid(Mesh) && Mesh->GetOwner() == Character ? Mesh : nullptr;
+}
+
 void UPDHealthComponent::TryStartRagdoll()
 {
 	APDCharacterBase* Character = Cast<APDCharacterBase>(GetOwner());
@@ -395,10 +417,42 @@ void UPDHealthComponent::TryStartRagdoll()
 	}
 
 	// 래그돌은 연출이라 머신마다 따로 계산한다. 화면이 없는 데디케이티드 서버는 하지 않는다.
-	USkeletalMeshComponent* Mesh = Character->GetMesh();
-	if (!Mesh || IsNetMode(NM_DedicatedServer))
+	USkeletalMeshComponent* Mesh = GetRagdollMesh();
+	if (!Mesh || IsNetMode(NM_DedicatedServer) || !Mesh->GetPhysicsAsset())
 	{
 		return;
+	}
+
+	// 평가 중인 최종 포즈를 마친 뒤 그대로 물리에 넘긴다. AnimClass를 지우거나
+	// 바꾸면 레퍼런스 포즈로 초기화되므로, 갱신만 멈추고 본/물리 틱은 유지한다.
+	Mesh->HandleExistingParallelEvaluationTask(true, true);
+	Mesh->bPauseAnims = true;
+	Mesh->SetDisablePostProcessBlueprint(true);
+	Mesh->VisibilityBasedAnimTickOption =
+		EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+
+	if (USkeletalMeshComponent* DriverMesh = Character->GetMesh();
+		DriverMesh && DriverMesh != Mesh)
+	{
+		DriverMesh->SetSimulatePhysics(false);
+		DriverMesh->SetAllBodiesSimulatePhysics(false);
+		DriverMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		DriverMesh->bPauseAnims = true;
+	}
+
+	// 물리로 움직이는 몸이 캡슐이나 숨긴 애니메이션 원본을 따라가지 않게 한다.
+	Mesh->DetachFromComponent(FDetachmentTransformRules::KeepWorldTransform);
+
+	// 얼굴 등 Copy Pose를 쓰는 자식은 몸의 물리 블렌딩이 끝난 뒤 포즈를 읽는다.
+	TArray<USceneComponent*> Children;
+	Mesh->GetChildrenComponents(true, Children);
+	for (USceneComponent* Child : Children)
+	{
+		if (USkeletalMeshComponent* ChildMesh = Cast<USkeletalMeshComponent>(Child))
+		{
+			ChildMesh->SetTickGroup(TG_PostPhysics);
+			ChildMesh->AddTickPrerequisiteComponent(Mesh);
+		}
 	}
 
 	Mesh->SetCollisionProfileName(PDHealth::RagdollCollisionProfile);
@@ -407,6 +461,26 @@ void UPDHealthComponent::TryStartRagdoll()
 	Mesh->WakeAllRigidBodies();
 	Mesh->bBlendPhysics = true;
 	Mesh->SetAllPhysicsLinearVelocity(InheritedVelocity);
+
+	// 물리 에셋의 관절 위치 모터가 켜져 있으면 몸이 힘을 빼지 못하고 쓰러진 순간의 자세로
+	// 버티며 떤다. 시체는 힘을 빼고, 속도 모터는 관절 감쇠로 남긴다.
+	Mesh->SetAllMotorsAngularPositionDrive(false, false);
+
+	// 손발이 제자리에서 떨며 엔진 수면 기준을 넘지 못해 계속 깨어 있는 경우가 있다.
+	// 쓰러질 시간이 지나면 몸을 재운다.
+	FTimerHandle SleepTimerHandle;
+	GetWorld()->GetTimerManager().SetTimer(
+		SleepTimerHandle,
+		FTimerDelegate::CreateWeakLambda(this, [this]()
+		{
+			if (USkeletalMeshComponent* RagdollMesh = GetRagdollMesh();
+				RagdollMesh && RagdollMesh->IsSimulatingPhysics())
+			{
+				RagdollMesh->PutAllRigidBodiesToSleep();
+			}
+		}),
+		PDHealth::RagdollSleepDelay,
+		false);
 }
 
 void UPDHealthComponent::BroadcastLifeStateChanged(EPDLifeState PreviousState)
@@ -451,6 +525,18 @@ float UPDHealthComponent::GetDownedHealth() const
     }
     return FMath::Max(0.0f, LifeState.DownedHealth -
         FMath::Max(0.0f, GetServerTime() - LifeState.DownedHealthServerTime) * DownedHealthDrainPerSecond);
+}
+
+bool UPDHealthComponent::GetReviveProgress(float& OutRemaining, float& OutDuration) const
+{
+    OutRemaining = 0.0f;
+    OutDuration = 0.0f;
+    if (!IsBeingRevived()) return false;
+    // 실제 소생 Ability는 소생하는 사람의 ReviveDuration으로 끝난다. 그 몸을 못 읽으면 내 값을 쓴다.
+    const UPDHealthComponent* SourceHealth = LifeState.Reviver->GetHealthComponent();
+    OutDuration = SourceHealth ? SourceHealth->ReviveDuration : ReviveDuration;
+    OutRemaining = FMath::Clamp(OutDuration - (GetServerTime() - LifeState.ReviveStartServerTime), 0.0f, OutDuration);
+    return true;
 }
 
 void UPDHealthComponent::StartDownedDrain()
@@ -512,6 +598,7 @@ bool UPDHealthComponent::BeginBeingRevived(APDCharacterBase* Source)
     LifeState.DownedHealth = GetDownedHealth();
     GetWorld()->GetTimerManager().ClearTimer(DownedTimerHandle);
     LifeState.Reviver = Source;
+    LifeState.ReviveStartServerTime = GetServerTime();
     GetOwner()->ForceNetUpdate();
     return true;
 }
@@ -520,6 +607,7 @@ void UPDHealthComponent::EndBeingRevived(APDCharacterBase* Source)
 {
     if (LifeState.Reviver != Source) return;
     LifeState.Reviver = nullptr;
+    LifeState.ReviveStartServerTime = 0.0f;
     StartDownedDrain();
     GetOwner()->ForceNetUpdate();
 }

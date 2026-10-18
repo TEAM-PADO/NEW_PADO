@@ -3,18 +3,14 @@
 #include "AbilitySystemComponent.h"
 #include "PADO/AbilitySystem/Attribute/PDHealthAttributeSet.h"
 #include "PADO/AbilitySystem/Tag/PDAbilityGameplayTags.h"
+#include "PADO/AbilitySystem/Effect/PDExecCalc_Damage.h"
 
 UPDGE_Damage::UPDGE_Damage()
 {
 	DurationPolicy = EGameplayEffectDurationType::Instant;
 
-	FGameplayModifierInfo& DamageModifier = Modifiers.AddDefaulted_GetRef();
-	DamageModifier.Attribute = UPDHealthAttributeSet::GetDamageAttribute();
-	DamageModifier.ModifierOp = EGameplayModOp::Additive;
-
-	FSetByCallerFloat DamageAmount;
-	DamageAmount.DataTag = TAG_PD_Data_Damage;
-	DamageModifier.ModifierMagnitude = FGameplayEffectModifierMagnitude(DamageAmount);
+	FGameplayEffectExecutionDefinition& Execution = Executions.AddDefaulted_GetRef();
+	Execution.CalculationClass = UPDExecCalc_Damage::StaticClass();
 }
 
 bool UPDGE_Damage::ApplyDamage(

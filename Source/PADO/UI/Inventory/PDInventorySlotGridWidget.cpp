@@ -57,10 +57,60 @@ void UPDInventorySlotGridWidget::NativeConstruct()
 	EnsurePreviewWidget();
 }
 
-void UPDInventorySlotGridWidget::Refresh(const UPDInventoryComponent& Inventory, const float InCellSize)
+void UPDInventorySlotGridWidget::SetExternalItemHandlers(const FPDItemTileDrag& InDrag, const FPDItemTileAction& InDoubleClick,
+	const FPDItemTileAction& InClick)
+{
+	ExternalDrag = InDrag;
+	ExternalDoubleClick = InDoubleClick;
+	ExternalClick = InClick;
+}
+
+void UPDInventorySlotGridWidget::RefreshEntries(const TArray<FPDItemContainerEntry>& Entries, const int32 InSlotCount, const float InCellSize)
 {
 	bContainerGrid = false;
-	const TSubclassOf<UPDInventoryItemWidget> ItemClass = PrepareRefresh(Inventory.GetContainer(), InCellSize);
+	SlotOffset = 0;
+	const TSubclassOf<UPDInventoryItemWidget> ItemClass = PrepareRefresh(FPDItemContainer(), InCellSize, FMath::Max(InSlotCount, 1));
+	if (!ItemClass)
+	{
+		return;
+	}
+	for (const FPDItemContainerEntry& Entry : Entries)
+	{
+		if (Entry.SlotIndex >= 0 && Entry.SlotIndex < SlotCount)
+		{
+			AddItemTile(ItemClass, Entry.Item, Entry.SlotIndex);
+		}
+	}
+	RefreshSelection();
+}
+
+void UPDInventorySlotGridWidget::SetExternalSelection(const int32 InSlotIndex)
+{
+	ExternalSelection = InSlotIndex;
+	RefreshSelection();
+}
+
+void UPDInventorySlotGridWidget::Refresh(const UPDInventoryComponent& Inventory, const float InCellSize, bool bBackpack, const TMap<int32, int32>* ReservedQuantities)
+{
+	RefreshCarriedRange(Inventory, InCellSize,
+		bBackpack ? Inventory.GetBaseSlotCapacity() : 0,
+		bBackpack ? Inventory.GetBackpackSlotCapacity() : Inventory.GetBaseSlotCapacity(),
+		ReservedQuantities);
+}
+
+void UPDInventorySlotGridWidget::RefreshCarried(const UPDInventoryComponent& Inventory, const float InCellSize, const TMap<int32, int32>* ReservedQuantities)
+{
+	// 배낭 칸은 가방 칸 바로 뒤 번호다. 한 격자에 이어 그리면 배낭을 멘 만큼 줄이 늘어난다.
+	const int32 BaseCount = Inventory.GetBaseSlotCapacity();
+	RefreshCarriedRange(Inventory, InCellSize, 0, BaseCount > 0 ? BaseCount + Inventory.GetBackpackSlotCapacity() : 0, ReservedQuantities);
+}
+
+void UPDInventorySlotGridWidget::RefreshCarriedRange(const UPDInventoryComponent& Inventory, const float InCellSize,
+	const int32 FirstSlot, const int32 DisplayCount, const TMap<int32, int32>* ReservedQuantities)
+{
+	bContainerGrid = false;
+	SlotOffset = FirstSlot;
+	const TSubclassOf<UPDInventoryItemWidget> ItemClass = PrepareRefresh(Inventory.GetContainer(), InCellSize, DisplayCount > 0 ? DisplayCount : INDEX_NONE);
 	if (!ItemClass)
 	{
 		return;
@@ -68,7 +118,15 @@ void UPDInventorySlotGridWidget::Refresh(const UPDInventoryComponent& Inventory,
 
 	for (const FPDItemContainerEntry& Entry : Inventory.GetContainer().GetEntries())
 	{
-		UPDInventoryItemWidget* ItemWidget = AddItemTile(ItemClass, Entry.Item, Entry.SlotIndex);
+		if (Entry.SlotIndex < SlotOffset || (DisplayCount > 0 && Entry.SlotIndex >= SlotOffset + DisplayCount)) continue;
+		const int32 Reserved = ReservedQuantities ? ReservedQuantities->FindRef(Entry.SlotIndex) : 0;
+		FPDItemInstance Shown = Entry.Item;
+		if (Reserved > 0)
+		{
+			if (Reserved >= FMath::Max(Shown.Quantity, 1)) continue;
+			Shown.Quantity -= Reserved;
+		}
+		UPDInventoryItemWidget* ItemWidget = AddItemTile(ItemClass, Shown, Entry.SlotIndex);
 		const int32 Quickslot = Inventory.FindQuickslotFor(Entry.Item.ItemId);
 		ItemWidget->SetQuickslot(Quickslot, Quickslot != INDEX_NONE && Quickslot == Inventory.GetSelectedQuickslot());
 	}
@@ -81,6 +139,7 @@ void UPDInventorySlotGridWidget::RefreshContainer(
 	const float InCellSize)
 {
 	bContainerGrid = true;
+	SlotOffset = 0;
 	const TSubclassOf<UPDInventoryItemWidget> ItemClass = PrepareRefresh(LootContainer.GetContainer(), InCellSize);
 	if (!ItemClass)
 	{
@@ -102,28 +161,82 @@ void UPDInventorySlotGridWidget::RefreshContainer(
 	}
 }
 
-void UPDInventorySlotGridWidget::RefreshStash(const UPDInventoryComponent& Inventory, const float InCellSize)
+int32 UPDInventorySlotGridWidget::RefreshStash(const UPDInventoryComponent& Inventory, const float InCellSize, const FString& Filter)
 {
 	bContainerGrid = true;
-	const TSubclassOf<UPDInventoryItemWidget> ItemClass = PrepareRefresh(Inventory.GetStash(), InCellSize);
+	SlotOffset = 0;
+	const FPDItemContainer& Stash = Inventory.GetStash();
+	if (Filter.TrimStartAndEnd().IsEmpty())
+	{
+		const TSubclassOf<UPDInventoryItemWidget> ItemClass = PrepareRefresh(Stash, InCellSize);
+		if (ItemClass)
+		{
+			for (const FPDItemContainerEntry& Entry : Stash.GetEntries())
+			{
+				AddItemTile(ItemClass, Entry.Item, Entry.SlotIndex)->SetStashState();
+			}
+		}
+		return Stash.GetEntries().Num();
+	}
+
+	// 검색 보기: 이름이 맞는 아이템만 슬롯 순서대로 앞에서부터 모은다. 빈 결과도 한 줄은 그린다.
+	TArray<const FPDItemContainerEntry*> Matches;
+	for (const FPDItemContainerEntry& Entry : Stash.GetEntries())
+	{
+		if (PDInventoryUI::MatchesSearch(PDInventoryUI::GetDisplayName(PDInventoryUI::FindDefinition(this, Entry.Item), Entry.Item), Filter))
+		{
+			Matches.Add(&Entry);
+		}
+	}
+	Matches.Sort([](const FPDItemContainerEntry& A, const FPDItemContainerEntry& B) { return A.SlotIndex < B.SlotIndex; });
+	const TSubclassOf<UPDInventoryItemWidget> ItemClass = PrepareRefresh(Stash, InCellSize, FMath::Max(Matches.Num(), 1));
+	bFilteredView = true;
+	if (ItemClass)
+	{
+		for (int32 Index = 0; Index < Matches.Num(); ++Index)
+		{
+			DisplaySlots.Add(Matches[Index]->SlotIndex);
+			AddItemTile(ItemClass, Matches[Index]->Item, Matches[Index]->SlotIndex, Index)->SetStashState();
+		}
+	}
+	return Matches.Num();
+}
+
+void UPDInventorySlotGridWidget::RefreshStashPage(const UPDInventoryComponent& Inventory, const float InCellSize,
+	const int32 FirstSlot, const int32 Count, const TMap<int32, int32>* ReservedQuantities)
+{
+	bContainerGrid = true;
+	SlotOffset = FMath::Max(FirstSlot, 0);
+	const FPDItemContainer& Stash = Inventory.GetStash();
+	const TSubclassOf<UPDInventoryItemWidget> ItemClass = PrepareRefresh(Stash, InCellSize, FMath::Max(Count, 1));
 	if (!ItemClass)
 	{
 		return;
 	}
-
-	for (const FPDItemContainerEntry& Entry : Inventory.GetStash().GetEntries())
+	for (const FPDItemContainerEntry& Entry : Stash.GetEntries())
 	{
-		AddItemTile(ItemClass, Entry.Item, Entry.SlotIndex)->SetStashState();
+		if (Entry.SlotIndex < SlotOffset || Entry.SlotIndex >= SlotOffset + Count) continue;
+		const int32 Reserved = ReservedQuantities ? ReservedQuantities->FindRef(Entry.SlotIndex) : 0;
+		FPDItemInstance Shown = Entry.Item;
+		if (Reserved > 0)
+		{
+			if (Reserved >= FMath::Max(Shown.Quantity, 1)) continue;
+			Shown.Quantity -= Reserved;
+		}
+		AddItemTile(ItemClass, Shown, Entry.SlotIndex)->SetStashState();
 	}
+	RefreshSelection();
 }
 
 TSubclassOf<UPDInventoryItemWidget> UPDInventorySlotGridWidget::PrepareRefresh(
 	const FPDItemContainer& Container,
-	const float InCellSize)
+	const float InCellSize, const int32 DisplayCount)
 {
-	Columns = FMath::Max(GetDefault<UPDInventoryUISettings>()->GridColumns, 1);
+	Columns = ColumnOverride > 0 ? ColumnOverride : FMath::Max(GetDefault<UPDInventoryUISettings>()->GridColumns, 1);
 	CellSize = FMath::Max(InCellSize, 1.0f);
-	SlotCount = PDSlotGrid::GetDisplaySlotCount(Container, Columns);
+	bFilteredView = false;
+	DisplaySlots.Reset();
+	SlotCount = DisplayCount != INDEX_NONE ? DisplayCount : PDSlotGrid::GetDisplaySlotCount(Container, Columns);
 
 	const int32 Rows = FMath::DivideAndRoundUp(FMath::Max(SlotCount, 1), Columns);
 	SizeBox_Grid->SetWidthOverride(Columns * CellSize);
@@ -148,13 +261,17 @@ TSubclassOf<UPDInventoryItemWidget> UPDInventorySlotGridWidget::PrepareRefresh(
 UPDInventoryItemWidget* UPDInventorySlotGridWidget::AddItemTile(
 	const TSubclassOf<UPDInventoryItemWidget> ItemClass,
 	const FPDItemInstance& Item,
-	const int32 SlotIndex)
+	const int32 SlotIndex,
+	const int32 DisplayIndex)
 {
 	UPDInventoryItemWidget* ItemWidget = CreateWidget<UPDInventoryItemWidget>(this, ItemClass);
 	ItemWidget->Setup(Screen.Get(), Item, SlotIndex, CellSize);
+	ItemWidget->OnExternalDrag = ExternalDrag;
+	ItemWidget->OnExternalDoubleClick = ExternalDoubleClick;
+	ItemWidget->OnExternalClick = ExternalClick;
 
 	UCanvasPanelSlot* ItemSlot = Canvas_Items->AddChildToCanvas(ItemWidget);
-	ItemSlot->SetPosition(GetSlotPosition(SlotIndex));
+	ItemSlot->SetPosition(GetSlotPosition(DisplayIndex != INDEX_NONE ? DisplayIndex : SlotIndex - SlotOffset));
 	ItemSlot->SetSize(FVector2D(CellSize));
 	ItemSlot->SetZOrder(1);
 	ItemWidgets.Add(ItemWidget);
@@ -166,7 +283,8 @@ void UPDInventorySlotGridWidget::RefreshSelection()
 	const UPDInventoryScreenWidget* OwnerScreen = Screen.Get();
 	for (UPDInventoryItemWidget* ItemWidget : ItemWidgets)
 	{
-		ItemWidget->SetSelected(OwnerScreen && OwnerScreen->IsItemSelected(ItemWidget->GetItem(), ItemWidget->GetSlotIndex()));
+		ItemWidget->SetSelected(OwnerScreen ? OwnerScreen->IsItemSelected(ItemWidget->GetItem(), ItemWidget->GetSlotIndex())
+			: ItemWidget->GetSlotIndex() == ExternalSelection && ExternalSelection != INDEX_NONE);
 	}
 }
 
@@ -270,7 +388,12 @@ int32 UPDInventorySlotGridWidget::GetSlotAt(const FGeometry& InGeometry, const F
 	}
 
 	const int32 SlotIndex = Row * Columns + Column;
-	return SlotIndex < SlotCount ? SlotIndex : INDEX_NONE;
+	if (bFilteredView)
+	{
+		// 검색 보기의 칸은 실제 슬롯 순서가 아니다. 그린 아이템의 실제 슬롯을 돌려준다.
+		return DisplaySlots.IsValidIndex(SlotIndex) ? DisplaySlots[SlotIndex] : INDEX_NONE;
+	}
+	return SlotIndex < SlotCount ? SlotIndex + SlotOffset : INDEX_NONE;
 }
 
 FVector2D UPDInventorySlotGridWidget::GetSlotPosition(const int32 SlotIndex) const
@@ -294,7 +417,7 @@ void UPDInventorySlotGridWidget::UpdatePreview(
 	const bool bValid = bContainerGrid
 		? OwnerScreen->CanDropOnContainerSlot(Operation, SlotIndex, InDragDropEvent.IsControlDown())
 		: OwnerScreen->CanDropOnInventorySlot(Operation, SlotIndex, InDragDropEvent.IsControlDown());
-	PreviewSlot->SetPosition(GetSlotPosition(SlotIndex));
+	PreviewSlot->SetPosition(GetSlotPosition(SlotIndex - SlotOffset));
 	PreviewSlot->SetSize(FVector2D(CellSize));
 	Image_Preview->SetColorAndOpacity(PDInventoryUI::GetDropColor(PDInventoryUI::GetTheme(this), bValid, true));
 	Image_Preview->SetVisibility(ESlateVisibility::HitTestInvisible);
@@ -340,6 +463,12 @@ bool UPDInventorySlotGridWidget::NativeOnDragOver(
 		return false;
 	}
 
+	// 검색 보기에서는 놓을 칸을 고르지 않는다(빈 칸에 자동으로 넣는다). 칸 미리보기를 띄우지 않는다.
+	if (bFilteredView)
+	{
+		HidePreview();
+		return true;
+	}
 	UpdatePreview(InGeometry, InDragDropEvent, *Operation);
 	return true;
 }
@@ -360,6 +489,11 @@ bool UPDInventorySlotGridWidget::NativeOnDrop(
 
 	// 격자 위에 놓았으면 놓을 수 없는 칸이어도 바닥에 버리지 않고 제자리에 둔다.
 	Operation->bDroppedInsideScreen = true;
+
+	if (bFilteredView && bContainerGrid)
+	{
+		return OwnerScreen->DropOnFilteredStash(*Operation);
+	}
 
 	const int32 SlotIndex = GetSlotAt(InGeometry, InDragDropEvent.GetScreenSpacePosition());
 	if (SlotIndex == INDEX_NONE)

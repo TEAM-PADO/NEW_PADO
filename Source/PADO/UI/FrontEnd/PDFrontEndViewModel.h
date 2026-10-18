@@ -6,6 +6,7 @@
 #include "Core/GameFlow/Enum/PDGameFlowState.h"
 #include "Core/GameFlow/Struct/PDPendingJoin.h"
 #include "Core/Session/Struct/PDSessionEntry.h"
+#include "Core/Profile/Enum/PDProfileResultCode.h"
 #include "PDFrontEndViewModel.generated.h"
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDFrontEndRequestDelegate, const FPDFrontEndRequest&, Request);
@@ -13,7 +14,8 @@ DECLARE_MULTICAST_DELEGATE_OneParam(FPDFrontEndNativeRequest, const FPDFrontEndR
 class UPDGameFlowSubsystem;
 class UPDProfileSubsystem;
 class UNetDriver;
-struct FPDProfileSaveResult;
+struct FPDProfileOperationResult;
+struct FPDProfileSlotInfo;
 
 /** Local presentation. Uses GameFlow by default; an external request handler can replace the adapter. */
 UCLASS(Blueprintable)
@@ -25,6 +27,8 @@ public:
 	UPROPERTY(BlueprintReadOnly, FieldNotify) bool bSlotsKnown = false;
 	UPROPERTY(BlueprintReadOnly, FieldNotify) bool bCanCreateSession = false;
 	UPROPERTY(BlueprintReadOnly, FieldNotify) bool bAwaitingPassword = false;
+	/** 참가 실패 뒤 로컬 세션 정리가 실패했다. 다시 정리하거나 취소해야 새 참가가 가능하다. */
+	UPROPERTY(BlueprintReadOnly, FieldNotify) bool bJoinCleanupFailed = false;
 	UPROPERTY(BlueprintReadOnly, FieldNotify) FText StatusText;
 	UPROPERTY(BlueprintReadOnly, FieldNotify) TArray<FPDFrontEndSlot> Slots;
 	UPROPERTY(BlueprintReadOnly, FieldNotify) TArray<FPDFrontEndSession> Sessions;
@@ -37,6 +41,7 @@ public:
 		const TArray<FPDFrontEndSlot>& NewSlots, const TArray<FPDFrontEndSession>& NewSessions);
 	UFUNCTION(BlueprintCallable) void SetStatus(FText Message);
 	UFUNCTION(BlueprintCallable) void CancelPendingJoin();
+	UFUNCTION(BlueprintCallable) void RetryJoinCleanup();
 	static FText SessionErrorText(const FString& Error);
 	static FText Text(const TCHAR* Key);
 
@@ -44,10 +49,10 @@ public:
 	static constexpr int32 MaxSlots = 3;
 	/** 비밀번호 방 형식: 영문 대소문자와 숫자 4~16자, 대소문자 구분. 서버도 같은 조건을 다시 검사한다. */
 	static bool IsValidPasswordFormat(const FString& Password);
-	/** 저장 파일의 계정 구분값이다. 코어가 계정 조회 함수를 제공하면 그 값으로 바꾼다. */
-	static FString ResolveOwnerId(const ULocalPlayer* Player);
-	/** 슬롯 번호(0부터)를 저장 기능의 슬롯 ID로 바꾼다. */
-	static FString SlotIdOf(int32 SlotIndex);
+	/** 코어 슬롯 작업의 결과 코드를 화면 문구로 바꾼다. 오류 문장 대신 코드로 분기한다. */
+	static FText ProfileResultText(EPDProfileResultCode Code, const TCHAR* FallbackKey);
+	/** 코어 슬롯 정보를 화면 줄로 바꾼다. 읽을 수 없는 파일도 덮어쓰지 않도록 점유된 슬롯으로 둔다. */
+	static FPDFrontEndSlot MakeSlotRow(const FPDProfileSlotInfo& Info);
 	/** 비밀번호를 여러 번 틀려 다시 시도할 수 없는 남은 초다. 0이면 대기가 없다. */
 	int32 GetPasswordRetrySeconds() const;
 protected:
@@ -61,12 +66,17 @@ private:
 	TWeakObjectPtr<UWorld> TimerWorld;
 	UPROPERTY(Transient) TObjectPtr<UPDGameFlowSubsystem> GameFlow;
 	UPROPERTY(Transient) TObjectPtr<UPDProfileSubsystem> Profile;
-	int64 PendingSaveId = 0;
+	/** 코어 슬롯 작업의 접수 번호다. 같은 번호의 완료 통지만 이 요청의 결과로 본다. */
+	int64 PendingProfileRequestId = 0;
+	/** 새 데이터의 최초 저장이 실패한 슬롯이다. 같은 슬롯을 다시 누르면 만든 데이터를 다시 저장한다. */
+	int32 FailedCreateSlot = INDEX_NONE;
 	double PasswordRetryAllowedAt = 0.0;
 	FTimerHandle PasswordRetryHandle;
 	void HandleProfileRequest(const FPDFrontEndRequest& Request);
-	void RefreshSlots();
+	void FinishProfileOperation(const FPDProfileOperationResult& Result);
 	void EnterBase();
+	/** 미완료 출격 복구 안내를 띄우고, 닫히면 거점으로 들어간다. */
+	void ShowRecoveredRaidNotice();
 	void StartPasswordRetryWait();
 	void UpdatePasswordRetryStatus();
 	/** 방 참가 접속이 서버에서 거절되면(비밀번호 오류 등) 엔진 실패 알림으로 요청을 바로 마무리한다. */
@@ -74,13 +84,18 @@ private:
 	FDelegateHandle TravelFailureHandle;
 	bool IsOwnConnectionFailure(const UWorld* World, const UNetDriver* NetDriver) const;
 	void HandleConnectionFailed(const FString& Error);
-	UFUNCTION() void HandleProfileLoaded(bool bSuccess, const FString& Error);
-	UFUNCTION() void HandleProfileSaved(const FPDProfileSaveResult& Result);
+	UFUNCTION() void HandleProfileOperation(const FPDProfileOperationResult& Result);
 	TMap<FString, FPDSessionEntry> SessionEntries;
 	FGuid BackendRequestId;
 	EPDFrontEndOperation BackendOperation = EPDFrontEndOperation::QuerySessions;
 	FString DeferredPassword;
 	FString PendingSessionId;
+	/** 코어가 참가 실패를 정리하는 동안(RecoveringJoin) 화면이 그 결과를 기다린다. */
+	bool bJoinRecoveryUi = false;
+	bool bJoinCancelRequested = false;
+	void BeginJoinRecoveryUi();
+	void ShowJoinCleanupFailed();
+	void EndJoinRecoveryUi(FText Message);
 	void HandleSessionRequest(const FPDFrontEndRequest& Request);
 	void CompleteSessionRequest(bool bSuccess, FText Message);
 	void ArmTimeout();
