@@ -30,6 +30,7 @@ Status.RuntimeOnly,시험 상태 · 진행 저장 미연결
 Craft.Output,{0} × {1}
 Craft.Material,{0}: 인벤토리 {1} + 창고 {2} / 필요 {3}
 Craft.Unavailable,아이템 정의가 준비된 제작법이 아직 없습니다
+Craft.UnlockBy,{0} 의뢰를 완료하면 열립니다
 Craft.Confirm,제작
 Status.Pending,처리 중…
 Status.Done,완료했습니다

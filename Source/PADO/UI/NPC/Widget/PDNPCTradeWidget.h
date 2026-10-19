@@ -4,6 +4,7 @@
 #include "UI/PDActivatableWidget.h"
 #include "UI/NPC/Enum/PDServiceTab.h"
 #include "UI/NPC/Enum/PDTradeMode.h"
+#include "NPC/Service/Enum/PDShopTab.h"
 #include "PADO/Inventory/PDItemContainer.h"
 #include "PDNPCTradeWidget.generated.h"
 
@@ -70,6 +71,11 @@ public:
 	bool IsTabLocked(EPDServiceTab Tab) const;
 	/** 거래 요청이나 NPC 서비스 요청을 기다리는 중이다. */
 	bool IsBusy() const;
+	/** 구매 목록 탭(무기·탄약·장비·소모품)을 고른다. 분류 없는 상점이면 무시한다. */
+	void ShowShopTab(EPDShopTab Tab);
+	EPDShopTab GetActiveShopTab() const { return ActiveShopTab; }
+	/** 지금 구매 목록에 분류된 품목이 있어 탭 줄이 보이는지다. */
+	bool HasShopTabs() const;
 	/** 탭 설명이다. 거래 탭은 아이템을 고르기 전 설명 칸에, 제작·강화 탭은 준비 중 화면에 보인다. */
 	void SetTabLines(EPDServiceTab Tab, TArray<FText> Lines);
 	EPDServiceTab GetActiveTab() const { return ActiveTab; }
@@ -126,6 +132,9 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UWidgetSwitcher> ServiceSwitcher;
 	UPROPERTY(Transient) TObjectPtr<UWidgetSwitcher> TradeSwitcher;
 	UPROPERTY(Transient) TObjectPtr<UUniformGridPanel> OfferGrid;
+	UPROPERTY(Transient) TObjectPtr<UHorizontalBox> ShopTabRow;
+	UPROPERTY(Transient) TArray<TObjectPtr<UPDButtonBase>> ShopTabButtons;
+	UPROPERTY(Transient) TObjectPtr<UCommonTextBlock> ShopEmptyText;
 	/** 판매 칸이다. 가방과 같은 인벤토리 격자·타일로 그린다. */
 	UPROPERTY(Transient) TObjectPtr<UPDInventorySlotGridWidget> SaleGrid;
 	UPROPERTY(Transient) TObjectPtr<UImage> SelectedImage;
@@ -169,6 +178,11 @@ private:
 	int64 RenderedSnapshotRevision = -1;
 	FName RenderedShopId;
 	EPDTradeMode RenderedMode = EPDTradeMode::Buy;
+	EPDShopTab ActiveShopTab = EPDShopTab::Weapon;
+	EPDShopTab RenderedShopTab = EPDShopTab::Other;
+	/** 격자의 칸 순서 → 스냅샷 구매 품목 번호(탭으로 거른 뒤의 대응)다. */
+	TArray<int32> RenderedOfferIndices;
+	bool bReconcilingShopSelection = false;
 	TArray<EPDServiceTab> ServiceTabs = {EPDServiceTab::Trade, EPDServiceTab::Quest};
 	EPDServiceTab ActiveTab = EPDServiceTab::Trade;
 	TMap<EPDServiceTab, TArray<FText>> TabLines;

@@ -18,6 +18,8 @@ namespace PDInteractionPromptWidget
 	const FMargin PanelPadding(8.f, 6.f);
 	const FMargin KeyPadding(8.f, 4.f);
 	const FMargin ActionPadding(10.f, 0.f, 4.f, 0.f);
+	/** 의뢰 표시 색이다(노랑). */
+	const FLinearColor MarkerColor(1.f, .8f, .25f);
 }
 
 UPDInteractionPromptWidget::UPDInteractionPromptWidget(const FObjectInitializer& ObjectInitializer)
@@ -49,6 +51,17 @@ TSharedRef<SWidget> UPDInteractionPromptWidget::RebuildWidget()
 
 		UVerticalBox* Body = WidgetTree->ConstructWidget<UVerticalBox>();
 		Panel->AddChild(Body);
+		// 의뢰 표시는 이름보다 크고 눈에 띄는 색으로 이름 위에 둔다.
+		MarkerText = WidgetTree->ConstructWidget<UCommonTextBlock>();
+		MarkerText->SetJustification(ETextJustify::Center);
+		{
+			FSlateFontInfo Font = Theme.TitleFont.FontObject ? Theme.TitleFont : MarkerText->GetFont();
+			Font.Size = Theme.TitleFontSize;
+			MarkerText->SetFont(Font);
+			MarkerText->SetColorAndOpacity(PDInteractionPromptWidget::MarkerColor);
+		}
+		MarkerText->SetVisibility(ESlateVisibility::Collapsed);
+		Body->AddChildToVerticalBox(MarkerText)->SetHorizontalAlignment(HAlign_Center);
 		NameText = WidgetTree->ConstructWidget<UCommonTextBlock>();
 		NameText->SetJustification(ETextJustify::Center);
 		Body->AddChildToVerticalBox(NameText);
@@ -84,6 +97,20 @@ void UPDInteractionPromptWidget::SetName(const FText& Name)
 		NameText->SetText(Name);
 		NameText->SetVisibility(Name.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 	}
+}
+
+void UPDInteractionPromptWidget::SetMarker(const FText& Marker)
+{
+	if (MarkerText)
+	{
+		MarkerText->SetText(Marker);
+		MarkerText->SetVisibility(Marker.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+	}
+}
+
+FText UPDInteractionPromptWidget::GetMarker() const
+{
+	return MarkerText && MarkerText->GetVisibility() != ESlateVisibility::Collapsed ? MarkerText->GetText() : FText::GetEmpty();
 }
 
 void UPDInteractionPromptWidget::SetPrompt(const FText& Action, bool bShow)

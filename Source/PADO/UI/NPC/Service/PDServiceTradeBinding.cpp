@@ -88,6 +88,7 @@ FPDTradeSnapshot UPDServiceTradeBinding::MakeSnapshot()
 		Offer.DisplayName = Definition->DisplayName;
 		Offer.Icon = Definition->Icon;
 		Offer.UnitPrice = Row->BuyPrice;
+		Offer.ShopTab = Row->ShopTab;
 		Offer.AvailableQuantity = static_cast<int32>(FMath::Min<int64>(MAX_int32, static_cast<int64>(Definition->MaxStackSize) * 256));
 		Offer.bCanTrade = !bLocked;
 	}

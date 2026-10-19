@@ -13,6 +13,7 @@
 #include "Core/Station/PDStationGameState.h"
 #include "Tests/PDTestWorldUtils.h"
 #include "Tests/PDCharacterTestUtils.h"
+#include "UI/NPC/PDServiceNPCUIUtils.h"
 #include "UObject/UnrealType.h"
 
 namespace PDServiceProgressTests
@@ -110,6 +111,7 @@ bool FPDServiceProgressTest::RunTest(const FString&)
 	Request.DefinitionId = TEXT("Q_OR");
 	TestTrue(TEXT("OR prerequisite requires one completed quest"), Send().Code == EPDServiceResultCode::PrerequisiteMissing);
 	Request.DefinitionId = TEXT("Q_A");
+	TestTrue(TEXT("Name tag shows ! while a quest can be accepted"), PDServiceNPCUI::GetQuestMarker(*NPC, *Service, Inventory) == EPDQuestMarker::Available);
 	const int32 BeforeAccept = Inventory->GetRevision();
 	TestTrue(TEXT("Accept succeeds without material possession"), Send().IsSuccess());
 	TestEqual(TEXT("Accept does not consume/grant inventory"), Inventory->GetRevision(), BeforeAccept);
@@ -117,11 +119,13 @@ bool FPDServiceProgressTest::RunTest(const FString&)
 	TestTrue(TEXT("Same ID replays accept"), Service->HandleRequest(Request).IsSuccess());
 	TestEqual(TEXT("Accept replay does not advance"), Service->RuntimeState.Revision, AcceptedRevision);
 	TestTrue(TEXT("Different ID cannot accept twice"), Send().Code == EPDServiceResultCode::InvalidRequest);
+	TestTrue(TEXT("No marker while the accepted quest lacks materials and nothing else is open"), PDServiceNPCUI::GetQuestMarker(*NPC, *Service, Inventory) == EPDQuestMarker::None);
 	Request.Service = EPDServiceType::QuestSubmit;
 	const FPDServiceResult Missing = Send();
 	TestTrue(TEXT("Submission reports missing materials"), Missing.Code == EPDServiceResultCode::NotEnoughItems && Missing.Missing.Num() == 1 && Missing.Missing[0].Count == 3);
 	Inventory->ServerCreateItem(Material, 1);
 	Inventory->ServerCreateInStash(Material, 2);
+	TestTrue(TEXT("Name tag shows ? once bag + stash cover the materials"), PDServiceNPCUI::GetQuestMarker(*NPC, *Service, Inventory) == EPDQuestMarker::Ready);
 	const int32 BeforeSubmit = Inventory->GetRevision();
 	const FPDServiceResult Submitted = Send();
 	TestTrue(TEXT("Submit commits materials and reward"), Submitted.IsSuccess());

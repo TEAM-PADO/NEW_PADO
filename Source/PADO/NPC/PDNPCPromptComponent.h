@@ -82,6 +82,12 @@ private:
 	bool IsInteractionTarget(const APlayerController* Player) const;
 	bool IsAnchorVisible(const APlayerController* Player, const FVector& Anchor) const;
 	void HideCards();
+	/** 서비스 NPC면 이름표 위 의뢰 표시("!"·"?")를 맞춘다. 진행·인벤토리 개정이 바뀔 때만 다시 계산한다. */
+	void RefreshQuestMarker(const APlayerController* Player);
+
+	bool bMarkerKnown = false;
+	int64 MarkerProgressRevision = -1;
+	int64 MarkerInventoryRevision = -1;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UWidgetComponent> NameCard;

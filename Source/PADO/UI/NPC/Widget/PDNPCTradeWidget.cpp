@@ -1,6 +1,7 @@
 #include "UI/NPC/Widget/PDNPCTradeWidget.h"
 #include "UI/NPC/Service/PDServiceTradeBinding.h"
 #include "NPC/Service/PDServiceComponent.h"
+#include "NPC/Service/Struct/PDServiceQuestData.h"
 #include "NPC/PDServiceNPC.h"
 #include "Inventory/PDInventoryComponent.h"
 #include "Item/Catalog/PDItemCatalog.h"
@@ -94,6 +95,42 @@ namespace
 			return TEXT("Tab.Upgrade");
 		default:
 			return TEXT("Tab.Trade");
+		}
+	}
+
+	/** 잠긴 제작법을 흐리게 보이는 불투명도다. */
+	constexpr float LockedRecipeOpacity = .45f;
+
+	/** 이 결과물을 해금하는 의뢰 이름들로 만든 조건 문구다. 해금하는 의뢰가 없으면 "아직 잠겨 있습니다". */
+	FText MakeUnlockCondition(const FPDServiceItemData& Row, const UDataTable* Quests)
+	{
+		TArray<FText> Names;
+		if (Quests)
+		{
+			for (const FName Id : Quests->GetRowNames())
+			{
+				const FPDServiceQuestData* Quest = Quests->FindRow<FPDServiceQuestData>(Id, TEXT("Craft unlock"), false);
+				if (Quest && Quest->UnlockItems.Contains(Row.ItemId.GetTagName()))
+				{
+					Names.Add(UPDServiceViewModel::Text(*Quest->TitleKey.ToString()));
+				}
+			}
+		}
+		return Names.IsEmpty() ? UPDServiceViewModel::Text(TEXT("Reject.Locked"))
+			: FText::Format(UPDServiceViewModel::Text(TEXT("Craft.UnlockBy")), FText::Join(UPDServiceViewModel::Text(TEXT("Quest.Or")), Names));
+	}
+
+	/** 구매 목록 탭 순서다(UI 문서 §5). */
+	const EPDShopTab ShopTabs[] = {EPDShopTab::Weapon, EPDShopTab::Ammo, EPDShopTab::Gear, EPDShopTab::Consumable};
+
+	const TCHAR* ShopTabKey(const EPDShopTab Tab)
+	{
+		switch (Tab)
+		{
+		case EPDShopTab::Ammo: return TEXT("Shop.Tab.Ammo");
+		case EPDShopTab::Gear: return TEXT("Shop.Tab.Gear");
+		case EPDShopTab::Consumable: return TEXT("Shop.Tab.Consumable");
+		default: return TEXT("Shop.Tab.Weapon");
 		}
 	}
 }
@@ -286,6 +323,22 @@ TSharedRef<SWidget> UPDNPCTradeWidget::RebuildWidget()
 		auto* Shop = WidgetTree->ConstructWidget<UVerticalBox>();
 		FillTradeSlot(Columns->AddChildToHorizontalBox(Shop), 1.f, FMargin(12, 0));
 		AddText(Shop, TradeText(TEXT("Shop.Items")));
+		// 구매 목록 탭: 무기·탄약·장비·소모품. 분류된 품목이 없는 상점에서는 숨긴다.
+		ShopTabRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("ShopTabs"));
+		Shop->AddChildToVerticalBox(ShopTabRow)->SetPadding(FMargin(0, 0, 0, 8));
+		ShopTabButtons.Reset();
+		for (const EPDShopTab Tab : ShopTabs)
+		{
+			UPDButtonBase* Button = AddButton(ShopTabRow, ShopTabKey(Tab), [this, Tab] { ShowShopTab(Tab); });
+			if (auto* ButtonSlot = Button ? Cast<UHorizontalBoxSlot>(Button->Slot) : nullptr)
+			{
+				// 네 탭이 상점 칸 너비를 나눠 쓴다.
+				ButtonSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+				ButtonSlot->SetPadding(FMargin(0, 0, 4, 0));
+			}
+			ShopTabButtons.Add(Button);
+		}
+		ShopEmptyText = AddText(Shop, TradeText(TEXT("Shop.TabEmpty")), true);
 		auto* Scroll = WidgetTree->ConstructWidget<UScrollBox>();
 		Shop->AddChildToVerticalBox(Scroll)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 		OfferGrid = WidgetTree->ConstructWidget<UUniformGridPanel>();
@@ -479,31 +532,59 @@ void UPDNPCTradeWidget::BuildItemLists()
 	if (!ViewModel || !ViewModel->bSnapshotKnown)
 	{
 		OfferGrid->ClearChildren();
+		RenderedOfferIndices.Reset();
 		RenderedSnapshotRevision = -1;
 		BuildInventoryFallback();
 	}
-	else if (RenderedSnapshotRevision != ViewModel->Snapshot.Revision || RenderedShopId != ViewModel->Snapshot.ShopId || RenderedMode != ViewModel->Mode)
+	else if (RenderedSnapshotRevision != ViewModel->Snapshot.Revision || RenderedShopId != ViewModel->Snapshot.ShopId || RenderedMode != ViewModel->Mode
+		|| RenderedShopTab != ActiveShopTab)
 	{
-		OfferGrid->ClearChildren();
-		int32 Index = 0;
-		for (const auto& Offer : ViewModel->Snapshot.Offers)
+		const TArray<FPDTradeItem>& Offers = ViewModel->Snapshot.Offers;
+		const bool bTabs = HasShopTabs();
+		const auto HasTab = [&Offers](EPDShopTab Tab) { return Offers.ContainsByPredicate([Tab](const FPDTradeItem& Offer) { return Offer.ShopTab == Tab; }); };
+		if (bTabs && RenderedShopId != ViewModel->Snapshot.ShopId && !HasTab(ActiveShopTab))
 		{
+			// 상점을 처음 열 때 고른 탭이 비어 있으면 품목이 있는 첫 탭을 연다. 직접 고른 빈 탭은 그대로 둔다.
+			for (const EPDShopTab Tab : ShopTabs) if (HasTab(Tab)) { ActiveShopTab = Tab; break; }
+		}
+		OfferGrid->ClearChildren();
+		RenderedOfferIndices.Reset();
+		for (int32 OfferIndex = 0; OfferIndex < Offers.Num(); ++OfferIndex)
+		{
+			const FPDTradeItem& Offer = Offers[OfferIndex];
+			if (bTabs && Offer.ShopTab != ActiveShopTab) continue;
 			auto* Tile = CreateWidget<UPDTradeItemButton>(this);
 			Tile->SetEntry(Offer, Offer.AvailableQuantity);
 			Tile->OnClicked().AddWeakLambda(this, [this, Id = Offer.EntryId] { if (ViewModel) ViewModel->SelectOffer(Id); });
+			const int32 Index = RenderedOfferIndices.Add(OfferIndex);
 			OfferGrid->AddChildToUniformGrid(Tile, Index / 3, Index % 3);
-			++Index;
 		}
 		RenderedSnapshotRevision = ViewModel->Snapshot.Revision;
 		RenderedShopId = ViewModel->Snapshot.ShopId;
 		RenderedMode = ViewModel->Mode;
+		RenderedShopTab = ActiveShopTab;
 		BuildInventoryFallback();
 	}
+	const bool bShopTabs = HasShopTabs();
+	if (bShopTabs && !bReconcilingShopSelection && ViewModel && !IsBusy())
+	{
+		// 고른 품목이 지금 탭에 없으면 탭의 첫 품목을 고르고, 빈 탭이면 비운다. 보이지 않는 품목을 사지 않게 한다.
+		const FPDTradeItem* Selected = ViewModel->FindOffer(ViewModel->SelectedOfferId);
+		if (!Selected || Selected->ShopTab != ActiveShopTab)
+		{
+			TGuardValue<bool> Guard(bReconcilingShopSelection, true);
+			if (RenderedOfferIndices.IsEmpty()) ViewModel->ClearSelectedOffer();
+			else ViewModel->SelectOffer(ViewModel->Snapshot.Offers[RenderedOfferIndices[0]].EntryId);
+		}
+	}
+	if (ShopTabRow) ShopTabRow->SetVisibility(bShopTabs ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+	if (ShopEmptyText) ShopEmptyText->SetVisibility(bShopTabs && RenderedOfferIndices.IsEmpty() ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	for (int32 Index = 0; Index < OfferGrid->GetChildrenCount(); ++Index)
 	{
 		auto* Tile = Cast<UPDTradeItemButton>(OfferGrid->GetChildAt(Index));
-		if (!Tile || !ViewModel || !ViewModel->Snapshot.Offers.IsValidIndex(Index)) continue;
-		const auto& Offer = ViewModel->Snapshot.Offers[Index];
+		const int32 OfferIndex = RenderedOfferIndices.IsValidIndex(Index) ? RenderedOfferIndices[Index] : INDEX_NONE;
+		if (!Tile || !ViewModel || !ViewModel->Snapshot.Offers.IsValidIndex(OfferIndex)) continue;
+		const auto& Offer = ViewModel->Snapshot.Offers[OfferIndex];
 		Tile->SetIsSelected(Offer.EntryId == ViewModel->SelectedOfferId, false);
 		Tile->SetIsEnabled(!IsBusy() && ViewModel->Mode == EPDTradeMode::Buy);
 	}
@@ -808,6 +889,31 @@ void UPDNPCTradeWidget::UpdateTabSelection()
 	}
 	if (BuyTab) BuyTab->SetIsSelected(!ViewModel || ViewModel->Mode == EPDTradeMode::Buy, false);
 	if (SellTab) SellTab->SetIsSelected(ViewModel && ViewModel->Mode == EPDTradeMode::Sell, false);
+	// 탭 줄이 숨겨진 상점(분류 없음)에서는 어떤 상점 탭도 선택 상태로 두지 않는다.
+	const bool bShopTabs = HasShopTabs();
+	for (int32 Index = 0; Index < ShopTabButtons.Num(); ++Index)
+	{
+		if (UPDButtonBase* Button = ShopTabButtons[Index])
+		{
+			Button->SetIsSelectable(true);
+			Button->SetIsToggleable(true);
+			Button->SetIsSelected(bShopTabs && ShopTabs[Index] == ActiveShopTab, false);
+			Button->SetIsEnabled(!IsBusy());
+		}
+	}
+}
+
+void UPDNPCTradeWidget::ShowShopTab(const EPDShopTab Tab)
+{
+	if (IsBusy() || Tab == EPDShopTab::Other || !HasShopTabs()) return;
+	ActiveShopTab = Tab;
+	Render();
+}
+
+bool UPDNPCTradeWidget::HasShopTabs() const
+{
+	return ViewModel && ViewModel->bSnapshotKnown
+		&& ViewModel->Snapshot.Offers.ContainsByPredicate([](const FPDTradeItem& Offer) { return Offer.ShopTab != EPDShopTab::Other; });
 }
 
 void UPDNPCTradeWidget::ShowTradeTab()
@@ -990,26 +1096,38 @@ void UPDNPCTradeWidget::BuildPendingPage()
 		int32 Recipes = 0;
 		if (Items && Catalog && ServiceBinding->GetNPC())
 		{
+			// 해금된 제작법을 위에, 잠긴 제작법은 아래에 흐리게 두고 해금 조건을 보인다(UI 문서 §6).
+			TArray<const FPDServiceItemData*> Rows;
 			for (const FName Name : Items->GetRowNames())
 			{
 				const FPDServiceItemData* Row = Items->FindRow<FPDServiceItemData>(Name, TEXT("Craft UI"), false);
-				const UPDItemDefinition* Definition = Row ? Catalog->FindDefinition(Row->ItemId) : nullptr;
-				if (!Row || !Definition || Row->CraftYield <= 0 || Row->CraftNPC != ServiceBinding->GetNPC()->GetDataHandle().RowName) continue;
+				if (!Row || !Catalog->FindDefinition(Row->ItemId) || Row->CraftYield <= 0 || Row->CraftNPC != ServiceBinding->GetNPC()->GetDataHandle().RowName) continue;
+				Rows.Add(Row);
+			}
+			Rows.StableSort([this](const FPDServiceItemData& A, const FPDServiceItemData& B) { return ServiceBinding->IsUnlocked(A) && !ServiceBinding->IsUnlocked(B); });
+			const UDataTable* Quests = Service ? Service->GetServiceQuests() : nullptr;
+			for (const FPDServiceItemData* Row : Rows)
+			{
+				const UPDItemDefinition* Definition = Catalog->FindDefinition(Row->ItemId);
+				const bool bUnlocked = ServiceBinding->IsUnlocked(*Row);
 				++Recipes;
-				AddText(PendingPage, FText::Format(UPDServiceViewModel::Text(TEXT("Craft.Output")), Definition->DisplayName, FText::AsNumber(Row->CraftYield)), false, true);
-				bool bCanCraft = ServiceBinding->IsUnlocked(*Row) && !IsBusy();
-				if (!ServiceBinding->IsUnlocked(*Row)) AddText(PendingPage, UPDServiceViewModel::Text(TEXT("Reject.Locked")), true);
+				UVerticalBox* Recipe = WidgetTree->ConstructWidget<UVerticalBox>();
+				PendingPage->AddChildToVerticalBox(Recipe)->SetPadding(FMargin(0, 0, 0, 10));
+				if (!bUnlocked) Recipe->SetRenderOpacity(LockedRecipeOpacity);
+				AddText(Recipe, FText::Format(UPDServiceViewModel::Text(TEXT("Craft.Output")), Definition->DisplayName, FText::AsNumber(Row->CraftYield)), false, true);
+				bool bCanCraft = bUnlocked && !IsBusy();
+				if (!bUnlocked) AddText(Recipe, MakeUnlockCondition(*Row, Quests), true);
 				for (const FPDServiceIngredient& Material : Row->Materials)
 				{
 					const UPDItemDefinition* MaterialDef = Catalog->FindDefinition(Material.ItemId);
 					const int32 Bag = Inventory->CountByItemId(Material.ItemId);
 					const int32 Stash = Inventory->CountInStash(Material.ItemId);
 					bCanCraft &= MaterialDef && static_cast<int64>(Bag) + Stash >= Material.Count;
-					AddText(PendingPage, FText::Format(UPDServiceViewModel::Text(TEXT("Craft.Material")), MaterialDef ? MaterialDef->DisplayName : FText::FromName(Material.ItemId.GetTagName()),
+					AddText(Recipe, FText::Format(UPDServiceViewModel::Text(TEXT("Craft.Material")), MaterialDef ? MaterialDef->DisplayName : FText::FromName(Material.ItemId.GetTagName()),
 						FText::AsNumber(Bag), FText::AsNumber(Stash), FText::AsNumber(Material.Count)), true);
 				}
 				UHorizontalBox* Buttons = WidgetTree->ConstructWidget<UHorizontalBox>();
-				PendingPage->AddChild(Buttons);
+				Recipe->AddChild(Buttons);
 				const FGameplayTag ItemId = Row->ItemId;
 				const bool bCore = ActiveTab == EPDServiceTab::CoreCraft;
 				UPDButtonBase* Button = AddButton(Buttons, TEXT("Button.BuyConfirm"), [this, ItemId, bCore] { if (ServiceBinding) ServiceBinding->Craft(ItemId, bCore); });

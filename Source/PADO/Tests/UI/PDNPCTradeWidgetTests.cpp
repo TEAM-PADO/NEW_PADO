@@ -7,6 +7,7 @@
 #include "UI/Common/PDUITheme.h"
 #include "UI/PDUISettings.h"
 #include "Blueprint/WidgetTree.h"
+#include "CommonTextBlock.h"
 #include "CommonInputSettings.h"
 #include "ICommonInputModule.h"
 #include "Components/UniformGridPanel.h"
@@ -162,6 +163,51 @@ bool FPDNPCTradeCompositionTest::RunTest(const FString&)
 	CheckLayout();
 	Capture(TEXT("Sell-720p.png"), FVector2D(1280, 720));
 	CheckLayout();
+
+	// 분류된 상점: 무기·탄약·장비·소모품 탭으로 나뉘고 고른 탭의 품목만 보인다. 분류 없는 상점(위)은 탭 없이 모두 보인다.
+	const auto CountTiles = [&Screen]()
+	{
+		TArray<UWidget*> All;
+		Screen->WidgetTree->GetAllWidgets(All);
+		int32 Count = 0;
+		for (auto* Child : All) if (Cast<UPDTradeItemButton>(Child)) ++Count;
+		return Count;
+	};
+	TestFalse(TEXT("Unclassified offers show without shop tabs"), Screen->HasShopTabs());
+	FPDTradeSnapshot Classified = State;
+	Classified.ShopId = TEXT("ClassifiedShop");
+	Classified.Offers.Reset();
+	Classified.SellableStacks.Reset();
+	for (const EPDShopTab Tab : {EPDShopTab::Weapon, EPDShopTab::Weapon, EPDShopTab::Ammo, EPDShopTab::Consumable})
+	{
+		FPDTradeItem Item = State.Offers[0];
+		Item.EntryId = FName(*FString::Printf(TEXT("Classified%d"), Classified.Offers.Num()));
+		Item.ShopTab = Tab;
+		Classified.Offers.Add(Item);
+	}
+	VM->SetMode(EPDTradeMode::Buy);
+	VM->SetSnapshot(Classified);
+	Screen->ShowTradeTab();
+	TestTrue(TEXT("Classified offers show shop tabs"), Screen->HasShopTabs());
+	TestTrue(TEXT("Weapon tab opens first"), Screen->GetActiveShopTab() == EPDShopTab::Weapon);
+	TestEqual(TEXT("Weapon tab lists only weapons"), CountTiles(), 2);
+	Capture(TEXT("Shop-Tabs.png"));
+	Screen->ShowShopTab(EPDShopTab::Ammo);
+	TestEqual(TEXT("Ammo tab lists only ammo"), CountTiles(), 1);
+	TestTrue(TEXT("Switching tabs selects an item of that tab"), VM->SelectedOfferId == FName(TEXT("Classified2")));
+	Screen->ShowShopTab(EPDShopTab::Gear);
+	TestEqual(TEXT("Chosen empty tab stays open and lists nothing"), CountTiles(), 0);
+	TestTrue(TEXT("An empty tab leaves nothing selected to buy"), VM->SelectedOfferId.IsNone());
+	TArray<UWidget*> TextWidgets;
+	Screen->WidgetTree->GetAllWidgets(TextWidgets);
+	const FString EmptyNotice = UPDTradeViewModel::Text(TEXT("Shop.TabEmpty")).ToString();
+	TestTrue(TEXT("Empty tab explains itself"), TextWidgets.ContainsByPredicate([&EmptyNotice](const UWidget* Child)
+	{
+		const auto* Text = Cast<UCommonTextBlock>(Child);
+		return Text && Text->GetText().ToString() == EmptyNotice && Text->GetVisibility() != ESlateVisibility::Collapsed;
+	}));
+	Screen->ShowShopTab(EPDShopTab::Weapon);
+
 	VM->ClearShop();
 	VM->SetMode(EPDTradeMode::Sell);
 	Screen->ShowTradeTab();

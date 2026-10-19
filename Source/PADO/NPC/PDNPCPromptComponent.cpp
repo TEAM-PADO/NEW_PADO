@@ -8,6 +8,11 @@
 #include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerState.h"
+#include "Inventory/PDInventoryComponent.h"
+#include "NPC/PDServiceNPC.h"
+#include "NPC/Service/PDServiceComponent.h"
+#include "UI/NPC/PDServiceNPCUIUtils.h"
 #include "PADO/Interaction/Component/PDInteractionComponent.h"
 #include "UI/NPC/Widget/PDInteractionPromptWidget.h"
 #include "UI/PDUISettings.h"
@@ -100,6 +105,10 @@ void UPDNPCPromptComponent::TickComponent(float DeltaTime, ELevelTick TickType, 
 	const bool bActionVisible = ShouldShow(bTarget, bWindowOpen, IsAnchorVisible(Player, ActionCard->GetComponentLocation()));
 	NameCard->SetVisibility(bNameVisible);
 	ActionCard->SetVisibility(bActionVisible);
+	if (bNameVisible)
+	{
+		RefreshQuestMarker(Player);
+	}
 	if (UPDInteractionPromptWidget* Card = Cast<UPDInteractionPromptWidget>(ActionCard->GetUserWidgetObject()))
 	{
 		// 출격 준비 중에도 대화는 열린다. 서비스를 못 쓰는 이유는 대화 창이 보인다.
@@ -132,6 +141,31 @@ bool UPDNPCPromptComponent::IsAnchorVisible(const APlayerController* Player, con
 	Params.AddIgnoredActor(Player->GetPawn());
 	FHitResult Hit;
 	return !GetWorld()->LineTraceSingleByChannel(Hit, Player->PlayerCameraManager->GetCameraLocation(), Anchor, ECC_Visibility, Params);
+}
+
+void UPDNPCPromptComponent::RefreshQuestMarker(const APlayerController* Player)
+{
+	UPDInteractionPromptWidget* Card = NameCard ? Cast<UPDInteractionPromptWidget>(NameCard->GetUserWidgetObject()) : nullptr;
+	const APDServiceNPC* NPC = Cast<APDServiceNPC>(GetOwner());
+	if (!Card || !NPC)
+	{
+		return;
+	}
+	// 의뢰 진행은 내 서비스 컴포넌트(본인에게만 복제), 제출 가능 여부는 내 인벤토리 보유 수로 정한다.
+	const UPDServiceComponent* Service = Player ? Player->FindComponentByClass<UPDServiceComponent>() : nullptr;
+	const UPDInventoryComponent* Inventory = Player && Player->PlayerState ? Player->PlayerState->FindComponentByClass<UPDInventoryComponent>() : nullptr;
+	const int64 ProgressRevision = Service ? Service->GetRuntimeState().Revision : INDEX_NONE;
+	const int64 InventoryRevision = Inventory ? Inventory->GetRevision() : INDEX_NONE;
+	if (bMarkerKnown && ProgressRevision == MarkerProgressRevision && InventoryRevision == MarkerInventoryRevision)
+	{
+		return;
+	}
+	bMarkerKnown = true;
+	MarkerProgressRevision = ProgressRevision;
+	MarkerInventoryRevision = InventoryRevision;
+	const EPDQuestMarker Marker = Service ? PDServiceNPCUI::GetQuestMarker(*NPC, *Service, Inventory) : EPDQuestMarker::None;
+	Card->SetMarker(Marker == EPDQuestMarker::Ready ? UPDInteractionPromptWidget::Text(TEXT("Quest.Marker.Ready"))
+		: Marker == EPDQuestMarker::Available ? UPDInteractionPromptWidget::Text(TEXT("Quest.Marker.Available")) : FText::GetEmpty());
 }
 
 FText UPDNPCPromptComponent::ResolveName() const

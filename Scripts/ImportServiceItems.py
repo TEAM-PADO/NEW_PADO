@@ -39,12 +39,16 @@ def import_items():
         if unresolved:
             disabled.append({'Name': row['Name'], 'MissingMaterials': unresolved})
         npc = {'Blacksmith': 'NPC_Blacksmith', 'CoreSpecialist': 'NPC_CoreSpecialist'}.get(row['ServiceNPC'], 'None')
+        # Shop tabs (UI doc 5): Weapon, Ammo, Armor/Helmet/Backpack -> Gear, Consumable. Anything else is not sold.
+        shop_tab = {'Weapon': 'Weapon', 'Ammo': 'Ammo', 'Armor': 'Gear', 'Helmet': 'Gear', 'Backpack': 'Gear',
+                    'Consumable': 'Consumable'}.get(row['Category'], 'Other')
         imported.append({
             'Name': row['Name'], 'ItemId': {'TagName': row['ItemId']},
             'bBuyable': row['Buyable'].lower() == 'true', 'BuyPrice': int(row['BuyPrice']),
             'SellPrice': int(row['SellPrice']), 'SupplySellPrice': int(row['SupplySellPrice']),
             'bInitiallyUnlocked': row['Unlock'] == '처음부터', 'CraftNPC': npc,
             'CraftYield': 0 if unresolved else int(row['CraftYield']), 'Materials': [] if unresolved else materials,
+            'ShopTab': shop_tab,
         })
     path = FOLDER + '/' + NAME
     table = unreal.load_asset(path) if unreal.EditorAssetLibrary.does_asset_exist(path) else None

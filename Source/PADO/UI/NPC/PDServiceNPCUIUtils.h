@@ -4,11 +4,14 @@
 
 #include "CoreMinimal.h"
 #include "NPC/Enum/PDServiceNPCRole.h"
+#include "UI/NPC/Enum/PDQuestMarker.h"
 #include "UI/NPC/Enum/PDServiceTab.h"
 #include "UI/NPC/Struct/PDTradeSnapshot.h"
 
 class APDServiceNPC;
 class UPDInventoryComponent;
+class UPDServiceComponent;
+struct FPDServiceQuestData;
 class UPDNPCTradeWidget;
 class UPDTradeInventoryPanel;
 struct FPDNPCData;
@@ -53,4 +56,12 @@ namespace PDServiceNPCUI
 
 	/** NPC 창 왼쪽 칸에 인벤토리를 붙이고, 끌어 놓기·더블클릭을 판매 칸 등록에, 인벤토리 변화를 판매 목록에 잇는다. */
 	void ConnectInventory(UPDNPCTradeWidget& Screen, UPDTradeInventoryPanel& Panel, const APDServiceNPC& NPC);
+
+	/**
+	 * 의뢰를 지금 제출할 수 있는지다. 재료가 인벤토리+창고에 충분하고 재료·보상·해금 아이템 정의가 모두 있어야 한다
+	 * (정의가 없으면 서버가 제출을 거절하므로 화면도 제출 가능으로 보이지 않는다).
+	 */
+	bool CanSubmitQuest(const FPDServiceQuestData& Quest, const UPDInventoryComponent* Inventory);
+	/** 이 NPC 이름표의 의뢰 표시다. 제출 가능한 수락 의뢰가 있으면 "?", 아니면 수락할 수 있는 의뢰가 있으면 "!"다. 보스(자동) 의뢰는 제외한다. */
+	EPDQuestMarker GetQuestMarker(const APDServiceNPC& NPC, const UPDServiceComponent& Service, const UPDInventoryComponent* Inventory);
 }

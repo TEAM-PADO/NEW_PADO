@@ -2,6 +2,7 @@
 #include "CoreMinimal.h"
 #include "Engine/DataTable.h"
 #include "GameplayTagContainer.h"
+#include "NPC/Service/Enum/PDShopTab.h"
 #include "NPC/Service/Struct/PDServiceIngredient.h"
 #include "PDServiceItemData.generated.h"
 
@@ -21,4 +22,6 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) FName CraftNPC;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) int32 CraftYield = 0;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) TArray<FPDServiceIngredient> Materials;
+	/** Shop tab from Items.csv Category. New rows land in the right tab without code changes. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) EPDShopTab ShopTab = EPDShopTab::Other;
 };

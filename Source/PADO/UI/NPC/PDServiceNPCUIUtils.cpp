@@ -6,6 +6,9 @@
 #include "Internationalization/StringTableCore.h"
 #include "Internationalization/StringTableRegistry.h"
 #include "NPC/PDServiceNPC.h"
+#include "NPC/Service/PDServiceComponent.h"
+#include "NPC/Service/Struct/PDServiceQuestData.h"
+#include "PADO/Item/Catalog/PDItemCatalog.h"
 #include "PADO/Inventory/PDInventoryComponent.h"
 #include "PADO/Item/Definition/PDItemDefinition.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
@@ -180,6 +183,55 @@ namespace PDServiceNPCUI
 			}
 		}
 		return Snapshot;
+	}
+
+	bool CanSubmitQuest(const FPDServiceQuestData& Quest, const UPDInventoryComponent* Inventory)
+	{
+		const UPDItemCatalog* Catalog = Inventory ? Inventory->GetCatalog() : nullptr;
+		if (!Catalog) return false;
+		const auto Defined = [Catalog](FName Id, FGameplayTag& OutTag)
+		{
+			OutTag = FGameplayTag::RequestGameplayTag(Id, false);
+			return OutTag.IsValid() && Catalog->FindDefinition(OutTag);
+		};
+		for (const FPDServiceQuestItem& Item : Quest.Materials)
+		{
+			FGameplayTag Tag;
+			if (!Defined(Item.ItemId, Tag) || static_cast<int64>(Inventory->CountByItemId(Tag)) + Inventory->CountInStash(Tag) < Item.Count) return false;
+		}
+		for (const FPDServiceQuestItem& Item : Quest.Rewards)
+		{
+			FGameplayTag Tag;
+			if (!Defined(Item.ItemId, Tag)) return false;
+		}
+		for (const FName Item : Quest.UnlockItems)
+		{
+			if (!FGameplayTag::RequestGameplayTag(Item, false).IsValid()) return false;
+		}
+		return true;
+	}
+
+	EPDQuestMarker GetQuestMarker(const APDServiceNPC& NPC, const UPDServiceComponent& Service, const UPDInventoryComponent* Inventory)
+	{
+		const FPDNPCData* Data = NPC.GetData();
+		const UDataTable* Quests = Service.GetServiceQuests();
+		if (!Data || !Quests) return EPDQuestMarker::None;
+		const FPDServiceRuntimeState& State = Service.GetRuntimeState();
+		EPDQuestMarker Marker = EPDQuestMarker::None;
+		for (const FName Id : Data->Quests)
+		{
+			const FPDServiceQuestData* Quest = Quests->FindRow<FPDServiceQuestData>(Id, TEXT("Quest marker"), false);
+			if (!Quest || Quest->bAutoAccept || State.CompletedQuests.Contains(Id)) continue;
+			if (State.AcceptedQuests.Contains(Id))
+			{
+				if (CanSubmitQuest(*Quest, Inventory)) return EPDQuestMarker::Ready;
+			}
+			else if (Service.HasQuestPrerequisite(*Quest))
+			{
+				Marker = EPDQuestMarker::Available;
+			}
+		}
+		return Marker;
 	}
 
 	void ConnectInventory(UPDNPCTradeWidget& Screen, UPDTradeInventoryPanel& Panel, const APDServiceNPC& NPC)

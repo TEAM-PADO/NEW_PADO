@@ -6,6 +6,8 @@ NPC.Blacksmith.Name,대장장이
 NPC.Supplier.Name,보급상인
 NPC.CoreSpecialist.Name,코어 전문가
 NPC.NameFormat,{0} · {1}
+Quest.Marker.Available,!
+Quest.Marker.Ready,?
 Greeting.Default,무엇을 도와드릴까요?
 Greeting.NPC_Blacksmith,필요한 게 있으면 말해. 재료만 있으면 뭐든 만들어 주지.
 Greeting.NPC_Supplier,어서 와요. 오늘은 사러 왔어요 팔러 왔어요? 값은 제가 제일 잘 쳐 드려요.

@@ -71,6 +71,7 @@ private:
 	friend class FPDServiceEconomyTest;
 	friend class FPDServiceProgressTest;
 	friend class FPDServicePersistenceTest;
+	friend class FPDNPCProgressPageTest;
 	static constexpr int32 ResultCacheCapacity = 64;
 	static constexpr int32 ReceiptCapacity = 128;
 
