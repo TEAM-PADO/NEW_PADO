@@ -1,0 +1,6 @@
+﻿Name,DisplayName,Zone,MaxHealth,ShotDamage,AimTime,FireInterval,PlacementCount,GroupSize,Notes,VestGrade,HelmetGrade,Penetration
+Resident_Tutorial,학습 구역 주민,1_Tutorial,100,20,1.5,2,2,1,서로 떨어진 1명씩. 첫 교전에 순찰 합류 없음,0,0,0
+Resident_South,남쪽 성장 구역 주민,2_South,120,20,1.5,2,4,2,"2명씩 두 지점, 한 명씩 유인 가능",0,0,0
+Resident_Middle,중간 돌파 구역 주민,3_Middle,120,25,1.3,2,6,2,"2명씩 세 지점, 선택 위험 상자에 순찰 접근",1,0,0
+Resident_North,시청 준비 구역 주민,4_North,140,30,1.2,1.8,6,2,"2명씩 세 지점, 노출 상자·후퇴 경로 공존",1,1,1
+Monster_Melee,근접 괴물,2_South;3_Middle,150,25,0.6,1.5,4,1,"2026-10-18 추가. 근접 할퀴기(ShotDamage=할퀴기 피해, AimTime=예고, FireInterval=재사용). ② 2마리·③ 2마리. 주민 공격 여부는 연구",0,0,0
