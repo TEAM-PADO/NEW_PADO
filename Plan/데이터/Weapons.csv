@@ -1,0 +1,5 @@
+﻿Name,ItemId,DisplayName,BaseDamage,Pellets,FireMode,MinFireInterval,MagazineSize,ReloadTime,Caliber,HeadMultiplier,EngageRange,Notes
+Weapon_Pistol,Item.Id.Weapon.Pistol,보급 권총,20,1,Semi,0.2,12,2,Item.Caliber.Pistol,2.5,5~20m,한 입력 한 발
+Weapon_Shotgun,Item.Id.Weapon.Shotgun,샷건,12,8,Semi,0.8,6,2.6,Item.Caliber.Shotgun,1.5,3~10m,BaseDamage는 산탄 1개 기준. 산탄별 부위 배율 후 합산. 퍼짐 견착 반각 5도·조준 3.5도
+Weapon_Rifle,Item.Id.Weapon.AssaultRifle,라이플,22,1,Auto,0.15,24,2.4,Item.Caliber.Rifle,2,10~35m,자동 사격
+Weapon_Sniper,Item.Id.Weapon.SniperRifle,스나이퍼,100,1,Semi,1.5,4,3.2,Item.Caliber.Sniper,2,20~60m,
