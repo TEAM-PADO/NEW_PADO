@@ -2,7 +2,7 @@
 .SYNOPSIS
   다음 개발 문서를 갱신합니다.
   1) Docs/PADO_데이터.xlsx(대표님 원본)가 있으면 시트마다 Plan/데이터/<시트>.csv로 내보냅니다.
-  2) 기획_PM/19_다음_개발_공통.md의 공통 장을 담당별 00_다음_개발_작업문서.md에 복사합니다.
+  2) 담당별 00_다음_개발_작업문서.md의 공통 문서 참조 링크를 갱신합니다. 공통 장 전체는 복사하지 않습니다.
 
 .DESCRIPTION
   - 내보내지 않는 것: 이름이 '#'으로 시작하는 시트·열, '안내' 시트, Name이 '#'으로 시작하는 행, #상태가 '제외'인 행.
@@ -145,30 +145,27 @@ if (Test-Path -LiteralPath $Workbook) {
     Write-Host "엑셀 원본이 없어 데이터 내보내기는 건너뜁니다 ($Workbook)"
 }
 
-# ---------------------------------------------------------------- 2) 공통 장 복사
-$startMark = '<!-- 공통장:시작 (기획_PM/19_다음_개발_공통.md에서 자동 복사. 여기서 고치지 마세요) -->'
-$endMark = '<!-- 공통장:끝 -->'
+# ---------------------------------------------------------------- 2) 공통 문서 참조 링크
+$startMark = '<!-- 공통참조:시작 -->'
+$endMark = '<!-- 공통참조:끝 -->'
 $commonPath = Join-Path $PlanRoot '기획_PM/19_다음_개발_공통.md'
-if (-not (Test-Path -LiteralPath $commonPath)) { Write-Host "공통 장 원본이 없어 복사를 건너뜁니다 ($commonPath)"; $roles = @() } else {
-$common = [IO.File]::ReadAllText($commonPath).Replace("`r`n", "`n")
-$i = $common.IndexOf('<!-- 공통장:시작')
-$j = $common.IndexOf($endMark)
-if ($i -lt 0 -or $j -lt 0) { throw "공통 장 표시가 없습니다: $commonPath" }
-$i = $common.IndexOf("`n", $i) + 1
-$body = $common.Substring($i, $j - $i).Trim("`n")
+if (-not (Test-Path -LiteralPath $commonPath)) { throw "공통 기준 문서가 없습니다: $commonPath" }
+$body = @(
+    '> 공통 기준은 [기획 PM의 다음 개발 공통](../기획_PM/19_다음_개발_공통.md)에서 확인합니다. 담당 문서에는 공통 장을 복사하지 않습니다.',
+    '> [담당 구분](../기획_PM/19_다음_개발_공통.md#a-2-기능별-담당) · [연결 약속](../기획_PM/19_다음_개발_공통.md#a-3-연결-약속-l-번호) · [연결 날짜](../기획_PM/19_다음_개발_공통.md#a-4-연결-날짜) · [통합 완료 기준](../기획_PM/19_다음_개발_공통.md#a-5-통합-완료-기준)'
+) -join "`n"
 $roles = @('네트워크_코어', 'UI_클라이언트_시스템', '플레이어_전투', 'AI_프로그래머', '레벨디자이너')
 foreach ($role in $roles) {
     $doc = Join-Path $PlanRoot "$role/00_다음_개발_작업문서.md"
-    if (-not (Test-Path -LiteralPath $doc)) { Write-Host "없음    $doc"; continue }
+    if (-not (Test-Path -LiteralPath $doc)) { throw "담당 문서가 없습니다: $doc" }
     $raw = [IO.File]::ReadAllText($doc)
     $crlf = $raw.Contains("`r`n")
     $t = $raw.Replace("`r`n", "`n")
-    $a = $t.IndexOf('<!-- 공통장:시작'); $b = $t.IndexOf($endMark)
-    if ($a -lt 0 -or $b -lt 0) { Write-Host "표시 없음 $doc"; continue }
+    $a = $t.IndexOf($startMark); $b = $t.IndexOf($endMark)
+    if ($a -lt 0 -or $b -lt $a) { throw "공통 참조 표시가 없습니다: $doc" }
     $new = $t.Substring(0, $a) + $startMark + "`n" + $body + "`n" + $t.Substring($b)
     if ($crlf) { $new = $new.Replace("`n", "`r`n") }
     Write-IfChanged $doc $new $utf8
-}
 }
 
 if ($Check) {

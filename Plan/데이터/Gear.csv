@@ -1,7 +1,10 @@
 ﻿Name,ItemId,DisplayName,SlotType,ArmorGrade,ProtectedPart,InventorySlots,CarryWeight,Notes
-Armor_T1,Item.Id.Equipment.Vest.Basic,1단계 조끼,Armor,1,Torso,0,0,교체형. 1·2단계 합산 없음
-Armor_T2,Item.Id.Equipment.Vest.Advanced,2단계 조끼,Armor,2,Torso,0,0,교체형. 1·2단계 합산 없음
+Armor_T1,Item.Id.Equipment.Vest.Basic,1단계 조끼,Armor,1,Torso,2,0,교체형. 조끼 칸 2(가방과 별도로 더함). 1·2·3단계 합산 없음
+Armor_T2,Item.Id.Equipment.Vest.Advanced,2단계 조끼,Armor,2,Torso,4,0,교체형. 조끼 칸 4(가방과 별도로 더함). 1·2·3단계 합산 없음
+Armor_T3,Item.Id.Equipment.Vest.Elite,3단계 조끼,Armor,3,Torso,6,0,교체형. 조끼 칸 6(가방과 별도로 더함). 2026-10-19 추가
 Helmet_T1,Item.Id.Equipment.Helmet.Basic,1단계 헬멧,Helmet,1,Head,0,0,머리·얼굴 판정. 2026-10-18 추가
 Helmet_T2,Item.Id.Equipment.Helmet.Advanced,2단계 헬멧,Helmet,2,Head,0,0,머리·얼굴 판정. 2026-10-18 추가
-Backpack_T1,Item.Id.Equipment.Backpack.Basic,1단계 가방,Backpack,0,None,12,25,가방 없는 기본 8칸·20kg 대신 적용. 영구 강화는 따로 더함
-Backpack_T2,Item.Id.Equipment.Backpack.Advanced,2단계 가방,Backpack,0,None,16,30,가방 없는 기본 8칸·20kg 대신 적용. 영구 강화는 따로 더함
+Helmet_T3,Item.Id.Equipment.Helmet.Elite,3단계 헬멧,Helmet,3,Head,0,0,머리·얼굴 판정. 2026-10-19 추가
+Backpack_T1,Item.Id.Equipment.Backpack.Basic,1단계 가방,Backpack,0,None,12,25,가방 없는 기본 8칸·20kg 대신 적용. 연구 성장은 따로 더함
+Backpack_T2,Item.Id.Equipment.Backpack.Advanced,2단계 가방,Backpack,0,None,16,30,가방 없는 기본 8칸·20kg 대신 적용. 연구 성장은 따로 더함
+Backpack_T3,Item.Id.Equipment.Backpack.Elite,3단계 가방,Backpack,0,None,20,35,가방 없는 기본 8칸·20kg 대신 적용. 연구 성장은 따로 더함. 2026-10-19 추가
