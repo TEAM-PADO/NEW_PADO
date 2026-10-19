@@ -62,6 +62,11 @@ foreach ($table in @('Weapons','Ammo','Gear','Consumables')) {
         Assert-Data ($itemIds.ContainsKey($row.ItemId)) "${table}: ItemId 없음 $($row.ItemId)"
     }
 }
+function Get-PrerequisiteReferences([string]$Expression) {
+    foreach ($token in @($Expression -split '[|&]' | Where-Object { $_ })) {
+        ($token -split ':', 2)[0]
+    }
+}
 $questIds = @{}
 foreach ($row in $tables.Quests) {
     Assert-Data ([bool]$row.QuestId -and -not $questIds.ContainsKey($row.QuestId)) "Quests: 빈/중복 QuestId $($row.QuestId)"
@@ -70,9 +75,9 @@ foreach ($row in $tables.Quests) {
     $null = @(Read-ItemCounts $row.Rewards "$($row.Name).Rewards")
     Assert-Data ($roles -contains $row.NPC) "$($row.Name): NPC 역할 없음 $($row.NPC)"
     if ($row.Prerequisite) {
-        Assert-Data ($row.Prerequisite -match '^[A-Za-z_][A-Za-z0-9_]*(?:[|&][A-Za-z_][A-Za-z0-9_]*)*$') "$($row.Name): 선행 조건 문법 오류 $($row.Prerequisite)"
+        Assert-Data ($row.Prerequisite -cmatch '^[A-Za-z_][A-Za-z0-9_]*(?::(?:Accepted|Completed))?(?:[|&][A-Za-z_][A-Za-z0-9_]*(?::(?:Accepted|Completed))?)*$') "$($row.Name): 선행 조건 문법 오류 $($row.Prerequisite)"
     }
-    foreach ($key in @($row.Prerequisite -split '[|&]' | Where-Object { $_ })) {
+    foreach ($key in @(Get-PrerequisiteReferences $row.Prerequisite)) {
         Assert-Data ($quests.ContainsKey($key)) "$($row.Name): 선행 의뢰 없음 $key"
     }
     foreach ($key in @($row.Unlocks -split ';' | Where-Object { $_ })) {
@@ -80,12 +85,19 @@ foreach ($row in $tables.Quests) {
     }
 }
 # '&'를 먼저 묶고 각 AND 묶음을 '|'로 선택합니다. 괄호는 지원하지 않습니다.
-function Test-Prerequisite([string]$Expression, [hashtable]$Completed) {
+function Test-Prerequisite([string]$Expression, [hashtable]$Completed, [hashtable]$Accepted = @{}) {
     if (-not $Expression) { return $true }
     foreach ($group in ($Expression -split '\|')) {
         $all = $true
-        foreach ($key in ($group -split '&')) {
-            if (-not $Completed.ContainsKey($key)) { $all = $false; break }
+        foreach ($token in ($group -split '&')) {
+            $parts = $token -split ':', 2
+            $key = $parts[0]
+            $state = if ($parts.Count -eq 2) { $parts[1] } else { 'Completed' }
+            # 완료 이력도 수락 이력을 충족합니다. 수락만으로 완료 조건을 충족하지는 않습니다.
+            $satisfied = $Completed.ContainsKey($key)
+            if ($state -ceq 'Accepted') { $satisfied = $satisfied -or $Accepted.ContainsKey($key) }
+            elseif ($state -cne 'Completed') { $satisfied = $false }
+            if (-not $satisfied) { $all = $false; break }
         }
         if ($all) { return $true }
     }
@@ -97,7 +109,7 @@ function Visit-Quest([string]$Key) {
     if ($script:questVisit[$Key] -eq 1) { Assert-Data $false "$Key : 선행 순환"; return }
     if ($script:questVisit[$Key] -eq 2) { return }
     $script:questVisit[$Key] = 1
-    foreach ($parent in @($quests[$Key].Prerequisite -split '[|&]' | Where-Object { $_ })) {
+    foreach ($parent in @(Get-PrerequisiteReferences $quests[$Key].Prerequisite)) {
         if ($quests.ContainsKey($parent)) { Visit-Quest $parent }
     }
     $script:questVisit[$Key] = 2
@@ -108,7 +120,8 @@ $reachable = @{}
 do {
     $before = $reachable.Count
     foreach ($row in $tables.Quests) {
-        if (Test-Prerequisite $row.Prerequisite $reachable) {
+        # 구조적 도달성 검사: 도달한 의뢰는 수락/완료 가능하다고 보고 다음 조건을 검사합니다.
+        if (Test-Prerequisite $row.Prerequisite $reachable $reachable) {
             $reachable[$row.Name] = $true
         }
     }
