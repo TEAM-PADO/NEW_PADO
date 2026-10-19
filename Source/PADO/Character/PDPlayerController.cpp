@@ -1,6 +1,7 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "PDPlayerController.h"
+#include "NPC/Service/PDServiceComponent.h"
 
 #include "PADO.h"
 #include "Core/Station/PDStationGameMode.h"
@@ -46,6 +47,7 @@ APDPlayerController::APDPlayerController(const FObjectInitializer& ObjectInitial
 	: Super(ObjectInitializer)
 {
 	InventoryCommands = CreateDefaultSubobject<UPDInventoryCommandComponent>(TEXT("InventoryCommands"));
+	NPCServices = CreateDefaultSubobject<UPDServiceComponent>(TEXT("NPCServices"));
 }
 
 void APDPlayerController::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const

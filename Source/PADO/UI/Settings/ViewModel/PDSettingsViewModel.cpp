@@ -462,6 +462,11 @@ void UPDSettingsViewModel::BuildGeneralItems()
 			}
 		});
 
+	// 레이드에서 내 명중 피해 숫자를 띄운다(기본 꺼짐, 기획 15번 5-4).
+	AddToggle(Tab, GeneralDamageNumbers,
+		[this]() { return PendingValues.bDamageNumbers; },
+		[this](const bool bIsOn) { PendingValues.bDamageNumbers = bIsOn; });
+
 	AddItem<UPDSettingHeaderViewModel>(Tab, GeneralSubtitlesHeader);
 
 	AddToggle(Tab, GeneralSubtitles,

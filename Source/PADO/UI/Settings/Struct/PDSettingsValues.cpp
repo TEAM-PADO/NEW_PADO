@@ -53,6 +53,7 @@ FPDSettingsValues FPDSettingsValues::FromSettings(const UPDGameUserSettings& Set
 	Values.bSubtitlesEnabled = Settings.AreSubtitlesEnabled();
 	Values.SubtitleSize = Settings.GetSubtitleSize();
 	Values.bSubtitleBackground = Settings.IsSubtitleBackgroundEnabled();
+	Values.bDamageNumbers = Settings.IsDamageNumbersEnabled();
 	Values.Culture = Settings.GetCulture();
 
 	Values.ColorVisionDeficiency = Settings.GetColorVisionDeficiency();
@@ -114,6 +115,7 @@ void FPDSettingsValues::ApplyTo(UPDGameUserSettings& Settings) const
 	Settings.SetSubtitlesEnabled(bSubtitlesEnabled);
 	Settings.SetSubtitleSize(SubtitleSize);
 	Settings.SetSubtitleBackgroundEnabled(bSubtitleBackground);
+	Settings.SetDamageNumbersEnabled(bDamageNumbers);
 	Settings.SetCulture(Culture);
 
 	Settings.SetColorVisionDeficiency(ColorVisionDeficiency);
@@ -132,6 +134,7 @@ void FPDSettingsValues::CopyTab(const EPDSettingsTab Tab, const FPDSettingsValue
 		bSubtitlesEnabled = Source.bSubtitlesEnabled;
 		SubtitleSize = Source.SubtitleSize;
 		bSubtitleBackground = Source.bSubtitleBackground;
+		bDamageNumbers = Source.bDamageNumbers;
 		break;
 
 	case EPDSettingsTab::Display:
@@ -242,6 +245,7 @@ bool FPDSettingsValues::operator==(const FPDSettingsValues& Other) const
 		|| bSubtitlesEnabled != Other.bSubtitlesEnabled
 		|| SubtitleSize != Other.SubtitleSize
 		|| bSubtitleBackground != Other.bSubtitleBackground
+		|| bDamageNumbers != Other.bDamageNumbers
 		|| Culture != Other.Culture
 		|| ColorVisionDeficiency != Other.ColorVisionDeficiency
 		|| ColorVisionSeverity != Other.ColorVisionSeverity

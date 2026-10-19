@@ -23,6 +23,7 @@
 #include "Item/Component/PDWeaponMagazineComponent.h"
 #include "Item/Definition/PDItemDefinition.h"
 #include "Item/PDWorldItemActor.h"
+#include "Settings/PDGameUserSettings.h"
 #include "UI/PDUISettings.h"
 #include "UI/PDUISubsystem.h"
 #include "Interaction/Component/PDInteractionComponent.h"
@@ -256,6 +257,8 @@ void UPDRaidHUDViewModel::Refresh()
 void UPDRaidHUDViewModel::AdvanceUI(float DeltaSeconds)
 {
 	HitFeedbackRemaining = FMath::Max(0.f, HitFeedbackRemaining - DeltaSeconds);
+	for (FDamageNumber& Number : DamageNumbers) Number.Remaining -= DeltaSeconds;
+	DamageNumbers.RemoveAll([](const FDamageNumber& Number) { return Number.Remaining <= 0.f; });
 	ExtractionFoldRemaining -= DeltaSeconds;
 	if (ExtractionFoldRemaining <= 0.f) bExtractionListOpen = false;
 	NoticeRemaining -= DeltaSeconds;
@@ -403,7 +406,8 @@ void UPDRaidHUDViewModel::SetMemberStatus(APlayerState* Player, EPDRaidHUDMember
 void UPDRaidHUDViewModel::OnWorldChanged()
 {
 	HitFeedbackRemaining = 0.f;
-	bHeadshotFeedback = false;
+	HitMarkerKind = EPDHitMarkerKind::Penetrated;
+	DamageNumbers.Reset();
 	CancelLists();
 	Extractions.Reset();
 	MemberOverrides.Reset();
@@ -416,10 +420,27 @@ void UPDRaidHUDViewModel::OnWorldChanged()
 	Refresh();
 }
 
-void UPDRaidHUDViewModel::NotifyConfirmedHit(bool bHeadshot)
+float UPDRaidHUDViewModel::GetHitMarkerSeconds(const EPDHitMarkerKind Kind)
 {
-	bHeadshotFeedback = bHeadshot;
-	HitFeedbackRemaining = .18f;
+	switch (Kind)
+	{
+	case EPDHitMarkerKind::Blocked: return .3f;
+	case EPDHitMarkerKind::Head: return .2f;
+	default: return .15f;
+	}
+}
+
+void UPDRaidHUDViewModel::NotifyConfirmedHit(const EPDHitMarkerKind Kind, const float Damage, const FVector WorldLocation)
+{
+	HitMarkerKind = Kind;
+	HitFeedbackRemaining = GetHitMarkerSeconds(Kind);
+	// 피해 숫자는 기본 꺼짐. 서버가 이 플레이어에게만 보낸 확정 피해라 동료의 숫자는 오지 않는다.
+	const UPDGameUserSettings* Settings = UPDGameUserSettings::Get();
+	if (Settings && Settings->IsDamageNumbersEnabled() && FMath::IsFinite(Damage) && Damage > 0.f)
+	{
+		if (DamageNumbers.Num() >= MaxDamageNumbers) DamageNumbers.RemoveAt(0);
+		DamageNumbers.Add({WorldLocation, Damage, Kind, DamageNumberSeconds});
+	}
 	OnConfirmedHit.Broadcast();
 }
 

@@ -1,0 +1,23 @@
+#pragma once
+#include "CoreMinimal.h"
+#include "Engine/DataTable.h"
+#include "NPC/Service/Struct/PDServiceQuestItem.h"
+#include "PDServiceQuestData.generated.h"
+
+/** Row name is the quest ID, independent of gameplay-tag registration. */
+USTRUCT(BlueprintType)
+struct PADO_API FPDServiceQuestData : public FTableRowBase
+{
+	GENERATED_BODY()
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) FName NpcId;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) FName TitleKey;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) FName AcceptLineKey;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) FName CompleteLineKey;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) TArray<FName> PrerequisiteAny;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) TArray<FPDServiceQuestItem> Materials;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) TArray<FPDServiceQuestItem> Rewards;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) TArray<FName> UnlockItems;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) TArray<FName> UnlockServices;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) TArray<FName> UnlockRegions;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) bool bAutoAccept = false;
+};

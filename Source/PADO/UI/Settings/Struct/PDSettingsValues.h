@@ -25,6 +25,8 @@ struct PADO_API FPDSettingsValues
 	bool bSubtitlesEnabled = true;
 	EPDSubtitleSize SubtitleSize = EPDSubtitleSize::Medium;
 	bool bSubtitleBackground = true;
+	/** 레이드의 내 명중 피해 숫자다. 기본 꺼짐. */
+	bool bDamageNumbers = false;
 
 	// 화면 (그래픽 포함)
 	EWindowMode::Type WindowMode = EWindowMode::WindowedFullscreen;

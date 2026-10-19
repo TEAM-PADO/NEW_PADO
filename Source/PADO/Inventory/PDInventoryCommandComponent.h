@@ -145,13 +145,18 @@ public:
 
 	/**
 	 * 서버에서 이 플레이어가 서비스 NPC(대장장이 등)를 이용하기 시작한다. 상자·창고를 열어 두었으면 닫는다.
-	 * 손이 닿지 않거나 정거장에서 출격 준비를 마쳤으면 false다. 닫히는 경우는 창고와 같다.
+	 * 손이 닿지 않으면 false다. 출격 준비 중에도 대화 창은 열리고, 서비스 요청은 서버가 거절한다. 닫히는 경우는 창고와 같다.
 	 */
 	bool ServerOpenService(AActor* ServiceActor);
 
 	/** 이용 중인 서비스 NPC다. 서버와 이 플레이어의 머신이 안다. */
 	UFUNCTION(BlueprintPure, Category = "PD|Inventory|Service")
 	AActor* GetOpenedService() const { return OpenedService; }
+	/** Close only the NPC session this screen owns; late close requests cannot close a newer NPC. */
+	void CloseService(const AActor* ExpectedService);
+
+	/** Read-only reach, line-of-sight and life-state check for NPC service requests. */
+	bool CanAccessService(const AActor& ServiceActor) const;
 
 	/** 서비스 NPC 이용이 시작되거나 끝나면 알린다. 이 플레이어의 화면이 NPC 창을 열고 닫는다. */
 	FSimpleMulticastDelegate OnOpenedServiceChanged;
@@ -189,6 +194,8 @@ private:
 
 	UFUNCTION(Server, Reliable)
 	void ServerCloseContainer();
+	UFUNCTION(Server, Reliable)
+	void ServerCloseService(AActor* ExpectedService);
 
 	UFUNCTION(Server, Reliable)
 	void ServerOpenInventoryStash();
@@ -196,7 +203,6 @@ private:
 	UFUNCTION()
 	void OnRep_OpenedService();
 	void SetOpenedService(AActor* ServiceActor);
-	bool CanAccessService(const AActor& ServiceActor) const;
 	/** NPC 창을 쓰는 동안 명령을 받는 인벤토리 창고다(정거장·거점). NPC 창이 없거나 그런 창고가 없으면 null이다. */
 	UPDStashAccessComponent* FindServiceStash() const;
 
