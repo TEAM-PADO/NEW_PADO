@@ -1,0 +1,7 @@
+﻿Name,Item,Count,Weight
+Bundle_RifleAdvanced,Ammo_Rifle_Advanced,60,1
+Bundle_SniperAdvanced,Ammo_Sniper_Advanced,6,1
+Bundle_PrecisionWarhead,Material_PrecisionWarhead,2,1
+Bundle_PrecisionParts,Material_PrecisionParts,1,1
+Bundle_ReinforcedFiber,Material_ReinforcedFiber,3,1
+Bundle_Grenade,Consumable_Grenade,1,1

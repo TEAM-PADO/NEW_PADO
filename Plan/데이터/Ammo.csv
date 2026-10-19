@@ -1,0 +1,9 @@
+﻿Name,ItemId,DisplayName,Caliber,Grade,DamageMultiplier,Penetration
+Ammo_Pistol_Basic,Item.Id.Ammo.Pistol.Basic,권총 일반탄,Item.Caliber.Pistol,Basic,1,0
+Ammo_Pistol_Advanced,Item.Id.Ammo.Pistol.Advanced,권총 고급탄,Item.Caliber.Pistol,Advanced,1.2,1
+Ammo_Shotgun_Basic,Item.Id.Ammo.Shotgun.Basic,샷건 일반탄,Item.Caliber.Shotgun,Basic,1,0
+Ammo_Shotgun_Advanced,Item.Id.Ammo.Shotgun.Advanced,샷건 고급탄,Item.Caliber.Shotgun,Advanced,1.2,1
+Ammo_Rifle_Basic,Item.Id.Ammo.Rifle.Basic,라이플 일반탄,Item.Caliber.Rifle,Basic,1,0
+Ammo_Rifle_Advanced,Item.Id.Ammo.Rifle.Advanced,라이플 고급탄,Item.Caliber.Rifle,Advanced,1.2,1
+Ammo_Sniper_Basic,Item.Id.Ammo.Sniper.Basic,스나이퍼 일반탄,Item.Caliber.Sniper,Basic,1,1
+Ammo_Sniper_Advanced,Item.Id.Ammo.Sniper.Advanced,스나이퍼 고급탄,Item.Caliber.Sniper,Advanced,1.25,2

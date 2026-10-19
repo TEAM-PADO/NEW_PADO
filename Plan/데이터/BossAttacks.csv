@@ -1,0 +1,4 @@
+﻿Name,DisplayName,Condition,MinRange,MaxRange,AngleDeg,Radius,TelegraphTime,FlightTime,Damage,Penetration,RecoveryTime,Cooldown,DestroysBuildings,Notes
+BossAttack_Fan,전방 부채꼴,보임,0,8,100,0,1.2,0,25,2,2,4,False,동작·소리·바닥 범위 표시. 벽 뒤 피해 없음
+BossAttack_Charge,돌진,0.5초 이상 가려짐,4,25,0,0,2,0,40,2,3,10,True,마지막 목격 위치로 직선. 비파괴 장애물에 닿으면 종료
+BossAttack_Leap,도약 내려찍기,보임,8,30,0,6,2,1.5,40,2,3,14,True,착지 지점 고정. 그림자 또는 빨간 원 예고
