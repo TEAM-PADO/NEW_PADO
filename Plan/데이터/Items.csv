@@ -34,8 +34,3 @@ Material_ReinforcedFiber,Item.Id.Material.ReinforcedFiber,강화 섬유,Material
 Material_FrameParts,Item.Id.Material.FrameParts,프레임 부품,Material,20,0.6,False,0,48,-1,,,0,None,주차장·정비 보관함,NPC 구매 불가
 Material_CoreFragment,Item.Id.Material.CoreFragment,코어 조각,Material,20,0.2,False,0,20,-1,,,0,None,"남쪽부터 중간·북쪽 코어 보관함, 주민 전리품",NPC 구매 불가
 Core_Lesser,Item.Id.Core.Lesser,하급 코어,Core,20,0.2,False,0,100,-1,첫 코어 의뢰,Material_CoreFragment:4,1,CoreSpecialist,"첫 코어 의뢰 보상, 제작, 보스 공용 전리품",연구 성장에 직접 소비. 환급 없음
-Trophy_BossStatue,Item.Id.Trophy.BossStatue,시청 보스 조각상,Trophy,5,0.5,False,0,200,-1,,,0,None,첫 지역 보스 공용 전리품(매 처치 1개),정상 탈출해야 보존. 캠프에서 판매. 전시는 다음 범위
-Trophy_OldCamera,Item.Id.Trophy.OldCamera,오래된 카메라,Trophy,5,0.5,False,0,120,-1,,,0,None,주택·상점·사무실,정상 탈출해야 보존. 캠프에서 판매. 전시는 다음 범위
-Trophy_DeskClock,Item.Id.Trophy.DeskClock,탁상 시계,Trophy,5,0.5,False,0,80,-1,,,0,None,주택·업무동,정상 탈출해야 보존. 캠프에서 판매. 전시는 다음 범위
-Trophy_CityHallPlaque,Item.Id.Trophy.CityHallPlaque,시청 기념패,Trophy,5,0.5,False,0,200,-1,,,0,None,시청 부속건물·관련 업무 공간,정상 탈출해야 보존. 캠프에서 판매. 전시는 다음 범위
-Trophy_CityscapeFrame,Item.Id.Trophy.CityscapeFrame,도시 풍경 액자,Trophy,5,0.5,False,0,100,-1,,,0,None,주택·문화시설,정상 탈출해야 보존. 캠프에서 판매. 전시는 다음 범위

@@ -62,24 +62,53 @@ foreach ($table in @('Weapons','Ammo','Gear','Consumables')) {
         Assert-Data ($itemIds.ContainsKey($row.ItemId)) "${table}: ItemId 없음 $($row.ItemId)"
     }
 }
+$questIds = @{}
 foreach ($row in $tables.Quests) {
+    Assert-Data ([bool]$row.QuestId -and -not $questIds.ContainsKey($row.QuestId)) "Quests: 빈/중복 QuestId $($row.QuestId)"
+    if ($row.QuestId) { $questIds[$row.QuestId] = $true }
     $null = @(Read-ItemCounts $row.Materials "$($row.Name).Materials")
     $null = @(Read-ItemCounts $row.Rewards "$($row.Name).Rewards")
     Assert-Data ($roles -contains $row.NPC) "$($row.Name): NPC 역할 없음 $($row.NPC)"
-    foreach ($key in @($row.Prerequisite -split '\|' | Where-Object { $_ })) {
+    if ($row.Prerequisite) {
+        Assert-Data ($row.Prerequisite -match '^[A-Za-z_][A-Za-z0-9_]*(?:[|&][A-Za-z_][A-Za-z0-9_]*)*$') "$($row.Name): 선행 조건 문법 오류 $($row.Prerequisite)"
+    }
+    foreach ($key in @($row.Prerequisite -split '[|&]' | Where-Object { $_ })) {
         Assert-Data ($quests.ContainsKey($key)) "$($row.Name): 선행 의뢰 없음 $key"
     }
     foreach ($key in @($row.Unlocks -split ';' | Where-Object { $_ })) {
         Assert-Data ($items.ContainsKey($key) -or $key -in @('Research','Region_Next')) "$($row.Name): 해금 대상 없음 $key"
     }
 }
-# 선행 의뢰의 OR 조건으로 실제 도달 가능한지 확인합니다. 자기 참조·막힌 순환도 검출합니다.
+# '&'를 먼저 묶고 각 AND 묶음을 '|'로 선택합니다. 괄호는 지원하지 않습니다.
+function Test-Prerequisite([string]$Expression, [hashtable]$Completed) {
+    if (-not $Expression) { return $true }
+    foreach ($group in ($Expression -split '\|')) {
+        $all = $true
+        foreach ($key in ($group -split '&')) {
+            if (-not $Completed.ContainsKey($key)) { $all = $false; break }
+        }
+        if ($all) { return $true }
+    }
+    return $false
+}
+# OR 우회 경로가 있어도 모든 선행 간선의 순환/자기 참조를 거절합니다.
+$script:questVisit = @{}
+function Visit-Quest([string]$Key) {
+    if ($script:questVisit[$Key] -eq 1) { Assert-Data $false "$Key : 선행 순환"; return }
+    if ($script:questVisit[$Key] -eq 2) { return }
+    $script:questVisit[$Key] = 1
+    foreach ($parent in @($quests[$Key].Prerequisite -split '[|&]' | Where-Object { $_ })) {
+        if ($quests.ContainsKey($parent)) { Visit-Quest $parent }
+    }
+    $script:questVisit[$Key] = 2
+}
+foreach ($key in $quests.Keys) { Visit-Quest $key }
+# AND/OR 선행을 실제로 충족하면서 모든 의뢰에 도달 가능한지 검사합니다.
 $reachable = @{}
 do {
     $before = $reachable.Count
     foreach ($row in $tables.Quests) {
-        $prereqs = @($row.Prerequisite -split '\|' | Where-Object { $_ })
-        if (-not $prereqs.Count -or @($prereqs | Where-Object { $reachable.ContainsKey($_) }).Count) {
+        if (Test-Prerequisite $row.Prerequisite $reachable) {
             $reachable[$row.Name] = $true
         }
     }
