@@ -1,0 +1,131 @@
+﻿<#
+.SYNOPSIS
+  다음 개발 CSV의 참조·수량·경제식과 작업문서의 로컬 링크를 읽기 전용으로 검사합니다.
+  원본 동기화 검사는 Update-NextDev.ps1 -Check를 별도로 실행합니다.
+#>
+[CmdletBinding()]
+param([string]$PlanRoot = '')
+
+$ErrorActionPreference = 'Stop'
+if (-not $PlanRoot) { $PlanRoot = $PSScriptRoot }
+$PlanRoot = (Resolve-Path -LiteralPath $PlanRoot).Path
+$script:issues = [Collections.Generic.List[string]]::new()
+$tables = @{}
+function Assert-Data([bool]$Condition, [string]$Message) {
+    if (-not $Condition) { $script:issues.Add($Message) }
+}
+foreach ($file in Get-ChildItem -LiteralPath (Join-Path $PlanRoot '데이터') -Filter '*.csv') {
+    $rows = @(Import-Csv -LiteralPath $file.FullName -Encoding UTF8)
+    $tables[$file.BaseName] = $rows
+    $names = @{}
+    foreach ($row in $rows) {
+        Assert-Data ([bool]$row.Name) "$($file.Name): 빈 Name"
+        Assert-Data (-not $names.ContainsKey($row.Name)) "$($file.Name): 중복 Name $($row.Name)"
+        $names[$row.Name] = $true
+    }
+}
+foreach ($name in @('Items','Weapons','Ammo','Gear','Consumables','Enemies','EnemyLoot','Boss','BossAttacks','BossRandomBundles','Quests','Research','ResearchCost','Placement','NPCs')) {
+    if (-not $tables.ContainsKey($name)) { throw "필수 CSV 없음: $name" }
+}
+$items = @{}; foreach ($row in $tables.Items) { $items[$row.Name] = $row }
+$quests = @{}; foreach ($row in $tables.Quests) { $quests[$row.Name] = $row }
+$enemies = @{}; foreach ($row in $tables.Enemies) { $enemies[$row.Name] = $row }
+$roles = @($tables.NPCs | ForEach-Object { $_.Role })
+
+function Read-ItemCounts([string]$Value, [string]$Context) {
+    foreach ($token in @($Value -split ';' | Where-Object { $_ })) {
+        if ($token -notmatch '^([^:;]+):([1-9][0-9]*)$') {
+            Assert-Data $false "${Context}: 수량 형식 오류 $token"
+            continue
+        }
+        $key = $Matches[1]; $count = [int]$Matches[2]
+        Assert-Data ($items.ContainsKey($key)) "${Context}: 아이템 없음 $key"
+        if ($items.ContainsKey($key)) { [pscustomobject]@{ Item = $key; Count = $count } }
+    }
+}
+$itemIds = @{}
+foreach ($row in $tables.Items) {
+    Assert-Data (-not $itemIds.ContainsKey($row.ItemId)) "Items: 중복 ItemId $($row.ItemId)"
+    $itemIds[$row.ItemId] = $true
+    $recipe = @(Read-ItemCounts $row.CraftRecipe "$($row.Name).CraftRecipe")
+    if ($row.Buyable -eq 'True') {
+        Assert-Data ([decimal]$row.SellPrice -eq [decimal]$row.BuyPrice / 2) "$($row.Name): 판매가가 구매가의 50%가 아님"
+        if ($recipe.Count) {
+            $cost = [decimal]0
+            foreach ($part in $recipe) { $cost += [decimal]$items[$part.Item].SellPrice * $part.Count }
+            Assert-Data ($cost -le [decimal]$row.BuyPrice * [int]$row.CraftYield / 2) "$($row.Name): 제작 재료 매입가 합이 생산량 구매가의 50% 초과"
+        }
+    }
+}
+foreach ($table in @('Weapons','Ammo','Gear','Consumables')) {
+    foreach ($row in $tables[$table]) {
+        Assert-Data ($itemIds.ContainsKey($row.ItemId)) "${table}: ItemId 없음 $($row.ItemId)"
+    }
+}
+foreach ($row in $tables.Quests) {
+    $null = @(Read-ItemCounts $row.Materials "$($row.Name).Materials")
+    $null = @(Read-ItemCounts $row.Rewards "$($row.Name).Rewards")
+    Assert-Data ($roles -contains $row.NPC) "$($row.Name): NPC 역할 없음 $($row.NPC)"
+    foreach ($key in @($row.Prerequisite -split '\|' | Where-Object { $_ })) {
+        Assert-Data ($quests.ContainsKey($key)) "$($row.Name): 선행 의뢰 없음 $key"
+    }
+    foreach ($key in @($row.Unlocks -split ';' | Where-Object { $_ })) {
+        Assert-Data ($items.ContainsKey($key) -or $key -in @('Research','Region_Next')) "$($row.Name): 해금 대상 없음 $key"
+    }
+}
+# 선행 의뢰의 OR 조건으로 실제 도달 가능한지 확인합니다. 자기 참조·막힌 순환도 검출합니다.
+$reachable = @{}
+do {
+    $before = $reachable.Count
+    foreach ($row in $tables.Quests) {
+        $prereqs = @($row.Prerequisite -split '\|' | Where-Object { $_ })
+        if (-not $prereqs.Count -or @($prereqs | Where-Object { $reachable.ContainsKey($_) }).Count) {
+            $reachable[$row.Name] = $true
+        }
+    }
+} while ($reachable.Count -gt $before)
+foreach ($row in $tables.Quests) { Assert-Data ($reachable.ContainsKey($row.Name)) "$($row.Name): 선행 조건으로 도달 불가" }
+$assigned = @{}
+foreach ($row in $tables.NPCs) {
+    foreach ($key in @($row.Quests -split ';' | Where-Object { $_ })) {
+        Assert-Data ($quests.ContainsKey($key) -and $quests[$key].NPC -eq $row.Role) "$($row.Name): 의뢰 담당 불일치 $key"
+        Assert-Data (-not $assigned.ContainsKey($key)) "$key 의뢰가 NPC 목록에 중복 등록됨"
+        $assigned[$key] = $true
+    }
+}
+foreach ($row in $tables.Quests) { Assert-Data ($assigned.ContainsKey($row.Name)) "$($row.Name): NPC 목록에 없음" }
+foreach ($row in $tables.EnemyLoot) {
+    Assert-Data ($enemies.ContainsKey($row.Enemy)) "$($row.Name): 적 없음 $($row.Enemy)"
+    Assert-Data ($items.ContainsKey($row.Item)) "$($row.Name): 아이템 없음 $($row.Item)"
+    Assert-Data ([decimal]$row.Chance -ge 0 -and [decimal]$row.Chance -le 1) "$($row.Name): 확률 범위 오류"
+    Assert-Data ([int]$row.MinCount -gt 0 -and [int]$row.MaxCount -ge [int]$row.MinCount) "$($row.Name): 전리품 수량 범위 오류"
+}
+foreach ($row in $tables.BossRandomBundles) {
+    Assert-Data ($items.ContainsKey($row.Item)) "$($row.Name): 아이템 없음 $($row.Item)"
+}
+foreach ($row in $tables.Placement) {
+    Assert-Data ($items.ContainsKey($row.Item)) "$($row.Name): 아이템 없음 $($row.Item)"
+    foreach ($n in 1..4) {
+        Assert-Data ([int]$row."Count$($n)P" -eq [math]::Ceiling([decimal]$row.GoalPerPlayer * 1.5 * $n)) "$($row.Name): Count$($n)P 배치량 식 불일치"
+    }
+}
+$docs = @((Join-Path $PlanRoot 'README.md'), (Join-Path $PlanRoot '데이터/README.md'),
+    (Join-Path $PlanRoot '기획_PM/15_다음_개발범위.md'), (Join-Path $PlanRoot '기획_PM/19_다음_개발_공통.md'))
+$docs += @(Get-ChildItem -LiteralPath $PlanRoot -Directory | ForEach-Object {
+    $p = Join-Path $_.FullName '00_다음_개발_작업문서.md'
+    if (Test-Path -LiteralPath $p) { $p }
+})
+foreach ($doc in $docs) {
+    foreach ($match in [regex]::Matches([IO.File]::ReadAllText($doc), '(?<!!)\[[^\]]*\]\(([^\r\n]+?)\)')) {
+        $target = $match.Groups[1].Value
+        if ($target -match '^(https?:|#)') { continue }
+        $target = ($target -split '#', 2)[0]
+        Assert-Data (Test-Path -LiteralPath (Join-Path (Split-Path $doc -Parent) $target)) "${doc}: 링크 대상 없음 $target"
+    }
+}
+if ($script:issues.Count) {
+    $script:issues | ForEach-Object { Write-Host "오류: $_" }
+    Write-Host "실패: $($script:issues.Count)건"
+    exit 1
+}
+Write-Host "통과: CSV $($tables.Count)개, 아이템 $($items.Count)종, 의뢰 $($quests.Count)개, 문서 $($docs.Count)개. 참조·수량·경제식·선행 조건·파일 링크 검사."

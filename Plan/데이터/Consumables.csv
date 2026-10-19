@@ -1,0 +1,3 @@
+﻿Name,ItemId,DisplayName,UseTime,HealAmount,CenterDamage,FullDamageRadius,MaxRadius,EdgeDamage,FuseTime,Notes
+Consumable_Heal,Item.Id.Consumable.Heal,회복품,3,40,0,0,0,0,0,최대 체력까지만 회복. 좌클릭 본인·우클릭 동료. 강화로 회복량·사용 시간 변화
+Consumable_Grenade,Item.Id.Consumable.Grenade,일반 폭발 수류탄,0.6,0,120,1.5,5,30,3,"UseTime=투척 준비. 퀵슬롯 선택 후 좌클릭 투척, 실제 투척 때 1개 소모, 쿠킹 없음. 본인·동료·기절자 피해, 방어구 적용, 벽·바닥 차폐, 건물 파괴 없음, 총기 피해 강화 미적용"

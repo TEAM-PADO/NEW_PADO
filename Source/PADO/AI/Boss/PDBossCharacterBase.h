@@ -1,0 +1,99 @@
+// 포함 기능
+// - 보스 전투 생명 주기와 레이드 종료 시 행동 정리
+// - 레이드 시작 인원에 따른 최대 체력 설정
+// - 현재 전투의 플레이어별 실제 피해 참여 기록과 사망 결과
+#pragma once
+
+#include "CoreMinimal.h"
+#include "PADO/AI/PDAICharacterBase.h"
+#include "PADO/Character/Enum/PDLifeState.h"
+#include "PDBossCharacterBase.generated.h"
+
+class APlayerState;
+class APDBossCharacterBase;
+struct FGameplayEffectSpec;
+
+UENUM(BlueprintType)
+enum class EPDBossEncounterPhase : uint8
+{
+	Dormant,
+	Engaged,
+	Returning,
+	Dead,
+	RaidEnded
+};
+
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDBossDiedSignature, APDBossCharacterBase*, Boss);
+
+/** 보스 종류와 무관한 서버 전투 결과만 소유한다. 공격 패턴과 복귀 조건은 파생 클래스가 정한다. */
+UCLASS(Abstract)
+class PADO_API APDBossCharacterBase : public APDAICharacterBase
+{
+	GENERATED_BODY()
+
+public:
+	explicit APDBossCharacterBase(const FObjectInitializer& ObjectInitializer);
+
+	/** 레이드 시작 시 서버에서 한 번 호출한다. 중도 인원 변동으로 체력을 다시 계산하지 않는다. */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category="PADO|Boss")
+	bool InitializeForRaid(int32 StartingPlayerCount);
+
+	UFUNCTION(BlueprintPure, Category="PADO|Boss")
+	EPDBossEncounterPhase GetEncounterPhase() const { return EncounterPhase; }
+
+	UFUNCTION(BlueprintPure, Category="PADO|Boss")
+	int32 GetStartingPlayerCount() const { return StartingPlayerCount; }
+
+	/** 해당 전투에서 서버가 확정한 실제 체력 피해량. */
+	float GetDamageContribution(const APlayerState* Contributor) const;
+	void GetDamageContributors(TArray<APlayerState*>& OutPlayers) const;
+
+	/** 파생 보스가 기상·교전·복귀를 시작할 때 호출한다. */
+	bool SetEncounterPhase(EPDBossEncounterPhase NewPhase);
+
+	/** 중앙 복귀를 마친 뒤에만 호출한다. 체력과 이번 전투 참여 기록을 초기화한다. */
+	bool ResetEncounterAtHome();
+
+	/** 레이드 종료 시 서버에서 호출한다. */
+	void EndBossRaid();
+
+	UPROPERTY(BlueprintAssignable, Category="PADO|Boss")
+	FPDBossDiedSignature OnBossDied;
+
+protected:
+	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
+	/** 파생 클래스 또는 Blueprint에서 공격·타이머·예고 표시를 정리한다. 서버에서 호출된다. */
+	UFUNCTION(BlueprintNativeEvent, Category="PADO|Boss")
+	void StopBossActions();
+	virtual void StopBossActions_Implementation() {}
+
+	UFUNCTION(BlueprintImplementableEvent, Category="PADO|Boss")
+	void BP_EncounterPhaseChanged(EPDBossEncounterPhase PreviousPhase, EPDBossEncounterPhase NewPhase);
+
+	/** 1~4인 시험값. 다른 보스는 Blueprint에서 각각 조절할 수 있다. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Health")
+	TArray<float> MaxHealthByStartingPlayerCount = {1200.0f, 1800.0f, 2400.0f, 3000.0f};
+
+private:
+	void HandleDamaged(AActor* DamageInstigator, AActor* EffectCauser,
+		const FGameplayEffectSpec& EffectSpec, float Damage, float OldHealth, float NewHealth);
+	UFUNCTION()
+	void HandleLifeStateChanged(EPDLifeState PreviousState, EPDLifeState NewState);
+	void FinalizeDeath();
+	UFUNCTION()
+	void OnRep_EncounterPhase(EPDBossEncounterPhase PreviousPhase);
+	void NotifyPhaseChanged(EPDBossEncounterPhase PreviousPhase);
+
+	UPROPERTY(ReplicatedUsing=OnRep_EncounterPhase, VisibleInstanceOnly, Category="PADO|Boss")
+	EPDBossEncounterPhase EncounterPhase = EPDBossEncounterPhase::Dormant;
+	UPROPERTY(Replicated, VisibleInstanceOnly, Category="PADO|Boss")
+	int32 StartingPlayerCount = 0;
+
+	TMap<TWeakObjectPtr<APlayerState>, float> DamageContributions;
+	FDelegateHandle DamagedHandle;
+	bool bRaidInitialized = false;
+	bool bDeathProcessed = false;
+};

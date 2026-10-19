@@ -59,6 +59,7 @@ private:
 	friend class FPDRaidDepartureTest;
 	friend class FPDRaidPersistenceGateTest;
 	friend class FPDRaidSpectatingTest;
+	friend class FPDRaidBossLifecycleTest;
 
 	/** 결과를 먼저 확정한 뒤 이탈 상태를 공개하여 늦은 탈출 요청을 거절합니다. */
 	void MarkParticipantLeaving(APlayerState* PlayerState);
