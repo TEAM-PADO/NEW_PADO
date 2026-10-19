@@ -46,6 +46,7 @@
 #include "PADO/UI/NPC/Widget/PDNPCTradeWidget.h"
 #include "PADO/UI/NPC/Widget/PDTradeInventoryPanel.h"
 #include "PADO/UI/Inventory/PDStashPageTabsWidget.h"
+#include "PADO/UI/PDUISettings.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "HAL/FileManager.h"
 #include "ImageUtils.h"
@@ -3340,6 +3341,8 @@ bool FPDInventoryServiceSessionTest::RunTest(const FString& Parameters)
 	UPDInventoryCommandComponent* Commands = Controller ? Controller->GetInventoryCommandComponent() : nullptr;
 	APDServiceNPC* Near = World ? World->SpawnActor<APDServiceNPC>(FVector(150.0f, 0.0f, 0.0f), FRotator::ZeroRotator) : nullptr;
 	APDServiceNPC* Far = World ? World->SpawnActor<APDServiceNPC>(FVector(5000.0f, 0.0f, 0.0f), FRotator::ZeroRotator) : nullptr;
+	// 몸 겉면까지 약 2.26m: 공통 손 닿는 거리(2.5m) 안이지만 NPC 대화 거리(2m) 밖이다.
+	APDServiceNPC* Beyond = World ? World->SpawnActor<APDServiceNPC>(FVector(0.0f, 260.0f, 0.0f), FRotator::ZeroRotator) : nullptr;
 	UPDStashAccessComponent* Access = SpawnStashKeeper(World, FVector(5000.0f, 300.0f, 0.0f));
 	if (!TestNotNull(TEXT("인벤토리를 가진 몸을 만든다."), Body) ||
 		!TestNotNull(TEXT("명령 컴포넌트를 가진 컨트롤러를 만든다."), Commands) ||
@@ -3362,6 +3365,7 @@ bool FPDInventoryServiceSessionTest::RunTest(const FString& Parameters)
 	FPDInteractionContextStruct Context;
 	Context.Instigator = Body;
 	TestTrue(TEXT("살아 있는 플레이어는 NPC와 상호작용할 수 있다."), IPDInteractable::Execute_CanInteract(Near, Context));
+	TestFalse(TEXT("NPC 대화 거리 밖이면 상호작용할 수 없다."), Beyond && IPDInteractable::Execute_CanInteract(Beyond, Context));
 	TestFalse(TEXT("먼 NPC는 열리지 않는다."), IPDInteractable::Execute_Interact(Far, Context));
 	TestTrue(TEXT("가까운 NPC는 상호작용으로 열린다."), IPDInteractable::Execute_Interact(Near, Context));
 	TestTrue(TEXT("연 NPC가 이 플레이어의 서비스로 기록된다."), Commands->GetOpenedService() == Near);
@@ -3393,7 +3397,7 @@ bool FPDInventoryServiceSessionTest::RunTest(const FString& Parameters)
 	TestNull(TEXT("멀어지면 NPC 창이 닫힌다."), Commands->GetOpenedService());
 	Near->SetActorLocation(FVector(150.0f, 0.0f, 0.0f));
 
-	// 정거장: 출격 준비를 마치면 NPC와 창고를 쓸 수 없고, 열려 있던 창은 다음 검사에서 닫힌다.
+	// 정거장: 출격 준비를 마치면 서비스와 창고를 쓸 수 없다. NPC 대화 창은 열린 채 남고(이유를 보인다), 창고 명령은 거절된다.
 	APDStationGameState* Station = World->SpawnActor<APDStationGameState>();
 	if (TestNotNull(TEXT("정거장 상태를 만든다."), Station))
 	{
@@ -3405,8 +3409,13 @@ bool FPDInventoryServiceSessionTest::RunTest(const FString& Parameters)
 		SetStationReady(*Station, Body->GetPlayerState(), true);
 		TestTrue(TEXT("준비를 마치면 잠긴다."), Commands->IsStationServiceLocked());
 		AdvanceWorldTime(*World, 0.3f);
-		TestNull(TEXT("준비를 마치면 열려 있던 NPC 창이 닫힌다."), Commands->GetOpenedService());
-		TestFalse(TEXT("준비 중에는 NPC를 열지 않는다."), IPDInteractable::Execute_Interact(Near, Context));
+		TestTrue(TEXT("준비를 마쳐도 NPC 대화 창은 열린 채 남는다."), Commands->GetOpenedService() == Near);
+		const int32 StashWhileReady = Inventory->CountInStash(TAG_Test_Material);
+		Commands->SubmitCommand(MakeStashCommand(*Inventory, EPDInventoryCommandType::TakeFromStash, FindStashSlotOf(*Inventory, TAG_Test_Material)));
+		TestEqual(TEXT("준비 중에는 NPC 창으로도 창고 명령을 받지 않는다."), Inventory->CountInStash(TAG_Test_Material), StashWhileReady);
+		Commands->CloseContainer();
+		TestTrue(TEXT("준비 중에도 NPC 대화 창은 연다."), IPDInteractable::Execute_Interact(Near, Context));
+		Commands->CloseContainer();
 		TestFalse(TEXT("준비 중에는 창고에 접근할 수 없다."), Commands->CanAccessStash(*Access));
 		Commands->RequestOpenInventoryStash();
 		TestFalse(TEXT("준비 중에는 Tab 창고도 열리지 않는다."), Commands->IsStashOpen());
@@ -3591,7 +3600,7 @@ bool FPDInventoryTradePanelTest::RunTest(const FString& Parameters)
 	APDServiceNPC* Supplier = World->SpawnActor<APDServiceNPC>();
 	if (TestNotNull(TEXT("보급상인을 만든다."), Supplier))
 	{
-		Supplier->SetServiceRole(EPDServiceNPCRole::Supplier);
+		Supplier->SetData(GetDefault<UPDUISettings>()->LoadNPCDataTable(), TEXT("NPC_Supplier"));
 		const FPDTradeSnapshot Preview = PDServiceNPCUI::MakeSellPreview(*Inventory, *Supplier, 1, World);
 		TestTrue(TEXT("판매 미리보기는 올바른 상점 상태다."), UPDTradeViewModel::IsValidSnapshot(Preview) && Preview.bPreviewOnly);
 		TestEqual(TEXT("가방·창고 묶음마다 판매 항목이 있다."), Preview.SellableStacks.Num(),

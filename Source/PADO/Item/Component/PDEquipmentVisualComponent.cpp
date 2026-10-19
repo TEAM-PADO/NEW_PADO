@@ -201,7 +201,8 @@ void UPDEquipmentVisualComponent::ApplyWornItems()
 		Visual.ItemId = Worn.ItemId;
 
 		// 이미 메모리에 있으면 바로 붙인다. 없으면 불러온 뒤 다음 틱 이후에 붙는다.
-		const FSoftObjectPath MeshPath = Trait->GetMeshPath();
+		// 캐릭터마다 체형이 달라, 몸 메시에 맞춘 메시가 따로 있으면 그것을 입는다.
+		const FSoftObjectPath MeshPath = Trait->GetMeshPath(Body->GetSkeletalMeshAsset());
 		if (MeshPath.ResolveObject())
 		{
 			CreateMesh(Visual, *Trait, *Body);
@@ -240,7 +241,8 @@ void UPDEquipmentVisualComponent::CreateMesh(
 	USkeletalMeshComponent& Body)
 {
 	AActor* Owner = GetOwner();
-	UObject* Asset = Trait.GetMeshPath().ResolveObject();
+	const FSoftObjectPath MeshPath = Trait.GetMeshPath(Body.GetSkeletalMeshAsset());
+	UObject* Asset = MeshPath.ResolveObject();
 	if (!Owner)
 	{
 		return;
@@ -264,7 +266,7 @@ void UPDEquipmentVisualComponent::CreateMesh(
 	else
 	{
 		UE_LOG(LogPDEquipmentVisual, Warning, TEXT("'%s': %s의 착용 메시 '%s'를 불러오지 못했습니다."),
-			*GetNameSafe(Owner), *Visual.ItemId.ToString(), *Trait.GetMeshPath().ToString());
+			*GetNameSafe(Owner), *Visual.ItemId.ToString(), *MeshPath.ToString());
 		return;
 	}
 

@@ -23,8 +23,11 @@ L = unreal.PDOutfitAuthoringLibrary
 ROOT = '/Game/PADO/Item/Equipment/Outfit'
 REPORT_DIR = Path(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_saved_dir())) / 'QuantumMigration/Outfit'
 SOURCE_BODY = ROOT + '/Bodies/SKM_Body_Quantum'
+# Bodies the vendor garments were authored on, as MetaHuman merged meshes: Quantum for the
+# female vendor body, QuantumMale for the male one (BuildMaleSourceBody.py).
+SOURCE_BODIES = {'Quantum': SOURCE_BODY, 'QuantumMale': ROOT + '/Bodies/SKM_Body_QuantumMale'}
 # Merged head+body meshes of the characters (UPDOutfitAuthoringLibrary.create_combined_face_and_body_mesh).
-TARGET_BODIES = {'Echo': ROOT + '/Bodies/SKM_Body_Echo'}
+TARGET_BODIES = {'Echo': ROOT + '/Bodies/SKM_Body_Echo', 'Frigate': ROOT + '/Bodies/SKM_Body_Frigate'}
 OUTPUT_SKELETON = '/Game/MetaHumans/Common/Female/Medium/NormalWeight/Body/metahuman_base_skel'
 ITEMS = {
     'Vest': ROOT + '/Source/SKM_F_VestDrops_2_Drops_1_Bege_Src',
@@ -111,10 +114,10 @@ def sized_source(cloth_path, size, body_path):
 
 def outfit(item, cloth_paths, root=ROOT):
     """Resizable Outfit with one size per (size name -> cloth path)."""
-    bodies = {'Quantum': SOURCE_BODY, **TARGET_BODIES}
-    # Hand-fitted (character) sizes first: our merged bodies carry no outfit body
-    # measurements, and size selection then falls back to the first size.
-    order = [size for size in cloth_paths if size != 'Quantum'] + ['Quantum']
+    bodies = {**SOURCE_BODIES, **TARGET_BODIES}
+    # Resizing picks the size whose body measurements are closest to the target body.
+    # Hand-fitted (character) sizes go first, vendor-body sizes last.
+    order = [size for size in cloth_paths if size not in SOURCE_BODIES] + [size for size in cloth_paths if size in SOURCE_BODIES]
     sources = [sized_source(cloth_paths[size], size, bodies[size]) for size in order]
     path = root + '/OA_%s' % item
     asset = fresh(path, True)

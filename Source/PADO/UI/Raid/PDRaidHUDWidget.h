@@ -51,13 +51,19 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat")
 	FLinearColor HitMarkerColor = FLinearColor::White;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat")
-	FLinearColor HeadshotMarkerColor = FLinearColor(1.f, .32f, .16f);
+	FLinearColor HeadshotMarkerColor = FLinearColor(1.f, .16f, .12f);
+	/** 막힘(◇)은 회색이다. 관통 흰색, 머리 빨강(기획 15번 5-4). */
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat")
+	FLinearColor BlockedMarkerColor = FLinearColor(.62f, .64f, .66f);
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat", meta = (ClampMin = "0", ClampMax = "1"))
 	float HitSoundVolume = .2f;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat")
 	TObjectPtr<class USoundBase> HitSound;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat")
 	TObjectPtr<class USoundBase> HeadshotSound;
+	/** 비우면 높은 "팅" 소리를 직접 합성한다. */
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat")
+	TObjectPtr<class USoundBase> BlockedSound;
 	/** 밝은 배경에서도 읽히도록 글자와 가는 선 둘레에 두르는 색이다. */
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Raid")
 	FLinearColor OutlineColor = FLinearColor(0.f, .003f, .004f, .85f);

@@ -11,7 +11,8 @@ class UWidgetComponent;
 
 /**
  * NPC에 붙이면 머리 위 이름표와 몸 옆 "[E] 대화" 카드를 띄운다.
- * 로컬 플레이어의 상호작용 컴포넌트가 실제로 이 NPC를 고를 때만 보이므로, 안내가 뜬 NPC와 E로 상호작용되는 NPC가 같다.
+ * 이름표는 `UPDUISettings::NPCNameTagDistance` 안에서 보인다. "[E] 대화"는 로컬 플레이어의 상호작용 컴포넌트가 실제로
+ * 이 NPC를 고를 때만 보이므로, 안내가 뜬 NPC와 E로 상호작용되는 NPC가 같다.
  * 창이 열려 있거나 벽에 가리거나 화면 밖이면 숨긴다. 표시만 하며 서버에는 아무것도 보내지 않는다.
  */
 UCLASS(ClassGroup = (PD), meta = (BlueprintSpawnableComponent))
@@ -60,6 +61,12 @@ public:
 		return bIsInteractionTarget && !bWindowOpen && bAnchorVisible;
 	}
 
+	/** 이름표는 표시 거리 안이고, 열린 창이 없고, 화면에 보이는 위치일 때 띄운다. */
+	static bool ShouldShowName(float Distance, float MaxDistance, bool bWindowOpen, bool bAnchorVisible)
+	{
+		return Distance <= MaxDistance && !bWindowOpen && bAnchorVisible;
+	}
+
 	bool IsPromptVisible() const;
 	/** 이름표에 쓰는 이름이다. DisplayName, NameKey 순으로 고른다. */
 	FText ResolveName() const;
@@ -75,6 +82,12 @@ private:
 	bool IsInteractionTarget(const APlayerController* Player) const;
 	bool IsAnchorVisible(const APlayerController* Player, const FVector& Anchor) const;
 	void HideCards();
+	/** 서비스 NPC면 이름표 위 의뢰 표시("!"·"?")를 맞춘다. 진행·인벤토리 개정이 바뀔 때만 다시 계산한다. */
+	void RefreshQuestMarker(const APlayerController* Player);
+
+	bool bMarkerKnown = false;
+	int64 MarkerProgressRevision = -1;
+	int64 MarkerInventoryRevision = -1;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UWidgetComponent> NameCard;

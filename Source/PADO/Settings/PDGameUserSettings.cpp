@@ -94,6 +94,7 @@ void UPDGameUserSettings::SetToDefaults()
 	bSubtitlesEnabled = true;
 	SubtitleSize = EPDSubtitleSize::Medium;
 	bSubtitleBackground = true;
+	bDamageNumbers = false;
 	Culture.Reset();
 	ColorVisionDeficiency = EColorVisionDeficiency::NormalVision;
 	ColorVisionSeverity = DefaultColorVisionSeverity;

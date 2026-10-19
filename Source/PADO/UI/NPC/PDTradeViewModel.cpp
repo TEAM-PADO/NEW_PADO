@@ -111,6 +111,14 @@ bool UPDTradeViewModel::SelectOffer(FName EntryId)
 	return true;
 }
 
+void UPDTradeViewModel::ClearSelectedOffer()
+{
+	if (bBusy || SelectedOfferId.IsNone()) return;
+	SelectedOfferId = NAME_None;
+	BuyQuantity = 1;
+	NotifyState();
+}
+
 int32 UPDTradeViewModel::GetMaxBuyQuantity() const
 {
 	const auto* Offer = FindOffer(SelectedOfferId);

@@ -5,6 +5,7 @@
 #include "AbilitySystem/Attribute/PDHealthAttributeSet.h"
 #include "AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "AbilitySystem/Definition/PDFireActionDefinition.h"
+#include "AI/Boss/PDBossCharacterBase.h"
 #include "AI/PDAICharacterBase.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
@@ -24,12 +25,12 @@ APDHitFeedbackRelay::APDHitFeedbackRelay()
 	PrimaryActorTick.bCanEverTick = false;
 }
 
-void APDHitFeedbackRelay::ClientShowConfirmedHit_Implementation(bool bHeadshot)
+void APDHitFeedbackRelay::ClientShowConfirmedHit_Implementation(EPDHitMarkerKind Kind, float Damage, FVector_NetQuantize Location)
 {
 	APlayerController* Controller = Cast<APlayerController>(GetOwner());
 	ULocalPlayer* Player = Controller ? Controller->GetLocalPlayer() : nullptr;
 	if (UPDUISubsystem* UI = Player ? Player->GetSubsystem<UPDUISubsystem>() : nullptr)
-		UI->FindOrCreateViewModel<UPDRaidHUDViewModel>()->NotifyConfirmedHit(bHeadshot);
+		UI->FindOrCreateViewModel<UPDRaidHUDViewModel>()->NotifyConfirmedHit(Kind, Damage, Location);
 }
 
 void UPDHitFeedbackSubsystem::OnWorldBeginPlay(UWorld& World)
@@ -89,20 +90,39 @@ bool UPDHitFeedbackSubsystem::IsConfirmedHeadshot(const FGameplayEffectSpec& Spe
 	return Fire && !Hit->BoneName.IsNone() && Fire->HeadshotBones.Contains(Hit->BoneName);
 }
 
+EPDHitMarkerKind UPDHitFeedbackSubsystem::ClassifyHit(const FGameplayEffectSpec& Spec, const AActor* Target)
+{
+	// 보스는 머리 배율이 없어 유효 명중이면 항상 X다(10-19). 막힘 판정은 아직 전투 결과가 없어 만들지 않는다.
+	if (Target && Target->IsA<APDBossCharacterBase>()) return EPDHitMarkerKind::Penetrated;
+	return IsConfirmedHeadshot(Spec) ? EPDHitMarkerKind::Head : EPDHitMarkerKind::Penetrated;
+}
+
+FVector UPDHitFeedbackSubsystem::GetHitLocation(const FGameplayEffectSpec& Spec, const AActor* Target)
+{
+	const FHitResult* Hit = Spec.GetEffectContext().GetHitResult();
+	if (Hit && Hit->bBlockingHit) return Hit->ImpactPoint;
+	return Target ? Target->GetActorLocation() : FVector::ZeroVector;
+}
+
 void UPDHitFeedbackSubsystem::BindEnemy(AActor* Actor)
 {
 	UAbilitySystemComponent* ASC = UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(Actor);
 	const UPDHealthAttributeSet* Health = ASC ? ASC->GetSet<UPDHealthAttributeSet>() : nullptr;
 	if (!Health || DamageBindings.Contains(Health)) return;
+	const TWeakObjectPtr<AActor> WeakTarget(Actor);
 	DamageBindings.Add(Health, Health->OnDamaged.AddWeakLambda(this,
-		[this](AActor* Instigator, AActor*, const FGameplayEffectSpec& Spec, float Damage, float OldHealth, float NewHealth)
+		[this, WeakTarget](AActor* Instigator, AActor*, const FGameplayEffectSpec& Spec, float Damage, float OldHealth, float NewHealth)
 		{
 			if (!FMath::IsFinite(Damage) || Damage <= 0.f || NewHealth >= OldHealth) return;
 			APlayerController* Controller = nullptr;
 			if (auto* State = Cast<APlayerState>(Instigator)) Controller = State->GetPlayerController();
 			else if (auto* Pawn = Cast<APawn>(Instigator)) Controller = Cast<APlayerController>(Pawn->GetController());
 			else Controller = Cast<APlayerController>(Instigator);
-			if (APDHitFeedbackRelay* Relay = GetRelay(Controller)) Relay->ClientShowConfirmedHit(IsConfirmedHeadshot(Spec));
+			if (APDHitFeedbackRelay* Relay = GetRelay(Controller))
+			{
+				const AActor* Target = WeakTarget.Get();
+				Relay->ClientShowConfirmedHit(ClassifyHit(Spec, Target), Damage, GetHitLocation(Spec, Target));
+			}
 		}));
 }
 

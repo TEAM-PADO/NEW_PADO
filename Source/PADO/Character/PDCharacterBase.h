@@ -39,6 +39,7 @@ public:
 	explicit APDCharacterBase(const FObjectInitializer& ObjectInitializer);
 
 	virtual UAbilitySystemComponent* GetAbilitySystemComponent() const override;
+	virtual void Landed(const FHitResult& Hit) override;
 
 	/**
 	 * 이 몸을 아바타로 ASC에 연결한다.
@@ -114,7 +115,22 @@ public:
 protected:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|Health|Fall Damage")
+	bool bEnableFallDamage = true;
+
+	/** 이 속도 이하의 착지는 안전하다. 중력 방향 속도만 사용한다(cm/s). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|Health|Fall Damage",
+		meta = (ClampMin = "0.0", Units = "cm/s", EditCondition = "bEnableFallDamage"))
+	float SafeLandingSpeed = 900.0f;
+
+	/** 이 속도 이상이면 최대 체력만큼 피해를 준다. 사이 구간은 선형으로 증가한다(cm/s). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|Health|Fall Damage",
+		meta = (ClampMin = "0.0", Units = "cm/s", EditCondition = "bEnableFallDamage"))
+	float MaxDamageLandingSpeed = 1600.0f;
+
 private:
+	void ApplyFallDamage(float LandingSpeed);
+
 	/**
 	 * 이 몸과 ASC의 연결을 푼다. 아직 이 몸이 아바타면 활성 실행을 끝내고
 	 * 아바타를 비운다. 다른 몸이 이미 넘겨받았다면 그쪽 연결은 건드리지 않는다.

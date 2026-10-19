@@ -4,29 +4,54 @@
 
 #include "Misc/AutomationTest.h"
 #include "Components/CapsuleComponent.h"
+#include "Engine/DataTable.h"
 #include "Engine/World.h"
+#include "Misc/PackageName.h"
 #include "NPC/PDMultiplayerNPC.h"
 #include "NPC/PDNPCPromptComponent.h"
 #include "NPC/PDServiceNPC.h"
-#include "NPC/PDStashKeeperNPC.h"
-#include "PADO/Inventory/Stash/PDStashAccessComponent.h"
 #include "PADO/Tests/PDTestWorldUtils.h"
 #include "UI/NPC/Widget/PDInteractionPromptWidget.h"
 #include "UI/NPC/PDServiceNPCUIUtils.h"
 #include "UI/NPC/PDTradeViewModel.h"
 #include "UI/NPC/Quest/PDQuestSnapshot.h"
 #include "UI/NPC/Quest/PDQuestViewModel.h"
+#include "UI/PDUISettings.h"
+
+namespace PDNPCPromptTests
+{
+	/** 캠프 NPC 셋의 데이터 행과 BP다. 행은 `Plan/데이터/NPCs.csv`에서 가져온다. */
+	struct FCampNPC
+	{
+		const TCHAR* Row;
+		EPDServiceNPCRole Role;
+		const TCHAR* BlueprintPath;
+	};
+
+	const FCampNPC CampNPCs[] = {
+		{TEXT("NPC_Blacksmith"), EPDServiceNPCRole::Blacksmith, TEXT("/Game/PADO/NPC/BP_BlacksmithNPC.BP_BlacksmithNPC_C")},
+		{TEXT("NPC_Supplier"), EPDServiceNPCRole::Supplier, TEXT("/Game/PADO/NPC/BP_SupplierNPC.BP_SupplierNPC_C")},
+		{TEXT("NPC_CoreSpecialist"), EPDServiceNPCRole::CoreSpecialist, TEXT("/Game/PADO/NPC/BP_CoreSpecialistNPC.BP_CoreSpecialistNPC_C")},
+	};
+}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDNPCPromptRulesTest, "PADO.UI.NPC.PromptRules",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
 bool FPDNPCPromptRulesTest::RunTest(const FString& Parameters)
 {
-	// 실제 E 대상이고, 창이 닫혀 있고, 화면에 보일 때만 안내를 띄운다.
+	// "[E] 대화"는 실제 E 대상이고, 창이 닫혀 있고, 화면에 보일 때만 띄운다.
 	TestTrue(TEXT("Shown for the interaction target"), UPDNPCPromptComponent::ShouldShow(true, false, true));
 	TestFalse(TEXT("Hidden when another NPC is the target"), UPDNPCPromptComponent::ShouldShow(false, false, true));
 	TestFalse(TEXT("Hidden while a window is open"), UPDNPCPromptComponent::ShouldShow(true, true, true));
 	TestFalse(TEXT("Hidden when blocked or off screen"), UPDNPCPromptComponent::ShouldShow(true, false, false));
+
+	// 이름표는 상호작용 대상이 아니어도 표시 거리 안이면 보인다.
+	const float NameDistance = GetDefault<UPDUISettings>()->NPCNameTagDistance;
+	TestTrue(TEXT("Name tag within range"), UPDNPCPromptComponent::ShouldShowName(NameDistance - 1.f, NameDistance, false, true));
+	TestFalse(TEXT("Name tag hidden beyond range"), UPDNPCPromptComponent::ShouldShowName(NameDistance + 1.f, NameDistance, false, true));
+	TestFalse(TEXT("Name tag hidden while a window is open"), UPDNPCPromptComponent::ShouldShowName(0.f, NameDistance, true, true));
+	TestFalse(TEXT("Name tag hidden when blocked"), UPDNPCPromptComponent::ShouldShowName(0.f, NameDistance, false, false));
 
 	// 안내 문구는 String Table에서 온다.
 	TestEqual(TEXT("Key label"), UPDInteractionPromptWidget::Text(TEXT("Prompt.Key")).ToString(), FString(TEXT("[E]")));
@@ -34,35 +59,57 @@ bool FPDNPCPromptRulesTest::RunTest(const FString& Parameters)
 	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDStationNPCTest, "PADO.UI.NPC.StationNPC",
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDCampNPCDataTest, "PADO.UI.NPC.CampNPC",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
-bool FPDStationNPCTest::RunTest(const FString& Parameters)
+bool FPDCampNPCDataTest::RunTest(const FString& Parameters)
 {
+	using namespace PDNPCPromptTests;
+
+	// 캠프 NPC는 데이터 표의 세 행이고, 각 BP가 자기 행을 고른다. 창고지기·가구 상인은 없다.
+	const UDataTable* Table = GetDefault<UPDUISettings>()->LoadNPCDataTable();
+	if (!TestNotNull(TEXT("NPC data table loads"), Table))
+	{
+		return false;
+	}
+	TestEqual(TEXT("Camp has three NPCs"), Table->GetRowNames().Num(), static_cast<int32>(UE_ARRAY_COUNT(CampNPCs)));
+	for (const FCampNPC& Expected : CampNPCs)
+	{
+		const FPDNPCData* Row = Table->FindRow<FPDNPCData>(Expected.Row, TEXT("CampNPC"), false);
+		if (!TestNotNull(FString::Printf(TEXT("%s row exists"), Expected.Row), Row))
+		{
+			continue;
+		}
+		TestTrue(FString::Printf(TEXT("%s role"), Expected.Row), Row->Role == Expected.Role);
+		TestFalse(FString::Printf(TEXT("%s has a name"), Expected.Row), Row->DisplayName.IsEmpty());
+		TestTrue(FString::Printf(TEXT("%s offers a service"), Expected.Row), Row->Services.Num() > 0);
+
+		UClass* Class = LoadClass<APDServiceNPC>(nullptr, Expected.BlueprintPath);
+		const APDServiceNPC* Defaults = Class ? GetDefault<APDServiceNPC>(Class) : nullptr;
+		TestTrue(FString::Printf(TEXT("%s blueprint uses its row"), Expected.BlueprintPath),
+			Defaults && Defaults->GetDataHandle().RowName == FName(Expected.Row) && Defaults->GetData() != nullptr);
+	}
+	for (const TCHAR* Removed : {TEXT("/Game/PADO/NPC/BP_StashKeeperNPC.BP_StashKeeperNPC_C"), TEXT("/Game/PADO/NPC/BP_FurnitureMerchantNPC.BP_FurnitureMerchantNPC_C")})
+	{
+		TestNull(FString::Printf(TEXT("%s is removed"), Removed), FindObject<UClass>(nullptr, Removed));
+		TestFalse(FString::Printf(TEXT("%s package is gone"), Removed), FPackageName::DoesPackageExist(FPackageName::ObjectPathToPackageName(FString(Removed))));
+	}
+
+	// 출격 NPC는 메인 메뉴 방 참가가 생길 때까지 남는다. 같은 몸을 쓰며 이름표·안내는 그대로다.
 	FWorldContext* WorldContext = nullptr;
 	UWorld* World = PDTestWorldUtils::CreateTestWorld(WorldContext);
-	if (!TestNotNull(TEXT("Test world"), World)) return false;
-
-	// 창고지기는 공통 NPC 몸에 창고 컴포넌트를 붙인다. 창고 열기 판정은 창고 컴포넌트가 서버에서 한다.
-	const APDStashKeeperNPC* Keeper = World->SpawnActor<APDStashKeeperNPC>();
-	if (TestNotNull(TEXT("Stash keeper spawns"), Keeper))
+	if (TestNotNull(TEXT("Test world"), World))
 	{
-		TestNotNull(TEXT("Stash keeper opens the personal stash"), Keeper->GetStashAccess());
-		TestEqual(TEXT("Stash keeper name tag"), Keeper->GetPrompt()->ResolveName().ToString(), FString(TEXT("창고지기")));
-		TestEqual(TEXT("Stash keeper action"), Keeper->GetPrompt()->ResolveAction().ToString(), FString(TEXT("창고")));
-		const UCapsuleComponent* Body = Keeper->FindComponentByClass<UCapsuleComponent>();
-		TestTrue(TEXT("Body blocks the interaction trace"), Body && Body->GetCollisionResponseToChannel(ECC_Visibility) == ECR_Block);
+		const APDMultiplayerNPC* Departure = World->SpawnActor<APDMultiplayerNPC>();
+		if (TestNotNull(TEXT("Departure NPC spawns"), Departure))
+		{
+			TestEqual(TEXT("Departure NPC name tag"), Departure->GetPrompt()->ResolveName().ToString(), FString(TEXT("출격 NPC")));
+			TestEqual(TEXT("Departure NPC keeps the talk action"), Departure->GetPrompt()->ResolveAction().ToString(), FString(TEXT("대화")));
+			const UCapsuleComponent* Body = Departure->FindComponentByClass<UCapsuleComponent>();
+			TestTrue(TEXT("Body blocks the interaction trace"), Body && Body->GetCollisionResponseToChannel(ECC_Visibility) == ECR_Block);
+		}
+		PDTestWorldUtils::DestroyTestWorld(World);
 	}
-
-	// 출격 NPC도 같은 몸을 쓰며 이름표·안내는 그대로다.
-	const APDMultiplayerNPC* Departure = World->SpawnActor<APDMultiplayerNPC>();
-	if (TestNotNull(TEXT("Departure NPC spawns"), Departure))
-	{
-		TestEqual(TEXT("Departure NPC name tag"), Departure->GetPrompt()->ResolveName().ToString(), FString(TEXT("출격 NPC")));
-		TestEqual(TEXT("Departure NPC keeps the talk action"), Departure->GetPrompt()->ResolveAction().ToString(), FString(TEXT("대화")));
-	}
-
-	PDTestWorldUtils::DestroyTestWorld(World);
 	return true;
 }
 
@@ -71,66 +118,91 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDServiceNPCTest, "PADO.UI.NPC.ServiceNPC",
 
 bool FPDServiceNPCTest::RunTest(const FString& Parameters)
 {
-	FWorldContext* WorldContext = nullptr;
-	UWorld* World = PDTestWorldUtils::CreateTestWorld(WorldContext);
-	if (!TestNotNull(TEXT("Test world"), World)) return false;
+	using namespace PDNPCPromptTests;
 
-	// 서비스 NPC 넷은 한 클래스이고 역할만 다르다. 이름표는 역할을 따른다.
-	const TPair<EPDServiceNPCRole, const TCHAR*> Names[] = {
-		{EPDServiceNPCRole::Blacksmith, TEXT("대장장이")},
-		{EPDServiceNPCRole::Supplier, TEXT("보급상인")},
-		{EPDServiceNPCRole::CoreSpecialist, TEXT("코어 전문가")},
-		{EPDServiceNPCRole::FurnitureMerchant, TEXT("가구 상인")},
-	};
-	APDServiceNPC* NPC = World->SpawnActor<APDServiceNPC>();
-	if (TestNotNull(TEXT("Service NPC spawns"), NPC))
-	{
-		for (const TPair<EPDServiceNPCRole, const TCHAR*>& Name : Names)
-		{
-			NPC->SetServiceRole(Name.Key);
-			TestEqual(TEXT("Name tag follows the role"), NPC->GetPrompt()->ResolveName().ToString(), FString(Name.Value));
-		}
-		TestEqual(TEXT("Service NPC talks"), NPC->GetPrompt()->ResolveAction().ToString(), FString(TEXT("대화")));
-	}
+	// 이름표는 "{이름} · {역할}"이다. 이름이 없으면 역할만 보인다.
+	FPDNPCData Sample;
+	Sample.Role = EPDServiceNPCRole::Supplier;
+	Sample.DisplayName = FText::FromString(TEXT("테스트"));
+	TestEqual(TEXT("Name tag format"), APDServiceNPC::MakeNameTag(Sample).ToString(), FString(TEXT("테스트 · 보급상인")));
+	Sample.DisplayName = FText::GetEmpty();
+	TestEqual(TEXT("Name tag without a name"), APDServiceNPC::MakeNameTag(Sample).ToString(), FString(TEXT("보급상인")));
 
-	// 역할별 탭: 대장장이 거래·제작·의뢰, 코어 전문가 의뢰·코어 제작·강화, 보급상인·가구 상인 거래.
+	// 탭은 데이터의 서비스 순서를 따르고, 맡은 의뢰가 있으면 의뢰 탭이 끝에 붙는다. 구매·판매는 거래 탭 하나다.
 	using Tabs = TArray<EPDServiceTab>;
-	TestTrue(TEXT("Blacksmith tabs"), PDServiceNPCUI::GetTabs(EPDServiceNPCRole::Blacksmith) ==
-		Tabs({EPDServiceTab::Trade, EPDServiceTab::Craft, EPDServiceTab::Quest}));
-	TestTrue(TEXT("Core specialist tabs"), PDServiceNPCUI::GetTabs(EPDServiceNPCRole::CoreSpecialist) ==
-		Tabs({EPDServiceTab::Quest, EPDServiceTab::CoreCraft, EPDServiceTab::Upgrade}));
-	TestTrue(TEXT("Supplier tabs"), PDServiceNPCUI::GetTabs(EPDServiceNPCRole::Supplier) == Tabs({EPDServiceTab::Trade}));
-	TestTrue(TEXT("Furniture tabs"), PDServiceNPCUI::GetTabs(EPDServiceNPCRole::FurnitureMerchant) == Tabs({EPDServiceTab::Trade}));
+	FPDNPCData Craft;
+	Craft.Services = {EPDNPCService::Craft};
+	Craft.Quests = {TEXT("Quest_Any")};
+	TestTrue(TEXT("Craft + quests"), PDServiceNPCUI::GetTabs(Craft) == Tabs({EPDServiceTab::Craft, EPDServiceTab::Quest}));
+	FPDNPCData Trade;
+	Trade.Services = {EPDNPCService::Buy, EPDNPCService::Sell};
+	TestTrue(TEXT("Buy and sell share the trade tab"), PDServiceNPCUI::GetTabs(Trade) == Tabs({EPDServiceTab::Trade}));
+	FPDNPCData Core;
+	Core.Services = {EPDNPCService::CoreCraft, EPDNPCService::Research};
+	Core.Quests = {TEXT("Quest_Any")};
+	TestTrue(TEXT("Core craft, research, quests"), PDServiceNPCUI::GetTabs(Core) == Tabs({EPDServiceTab::CoreCraft, EPDServiceTab::Upgrade, EPDServiceTab::Quest}));
 
 	// 탭 이름(ST_NPCTrade)과 의뢰 외 탭 설명(ST_NPC)은 문자열 표에 있다. 키가 빠지면 키 이름이 화면에 보인다.
 	for (const TCHAR* Key : {TEXT("Tab.Craft"), TEXT("Tab.CoreCraft"), TEXT("Tab.Upgrade"), TEXT("Service.Pending")})
 	{
 		TestNotEqual(TEXT("Tab label exists"), UPDTradeViewModel::Text(Key).ToString(), FString(Key));
 	}
-	for (const TPair<EPDServiceNPCRole, const TCHAR*>& Name : Names)
+	TestEqual(TEXT("Research tab label"), UPDTradeViewModel::Text(TEXT("Tab.Upgrade")).ToString(), FString(TEXT("복제 패턴 강화")));
+
+	// 실제 캠프 NPC: 행을 고르면 이름표가 따라가고, 서비스 탭마다 설명이 있다.
+	FWorldContext* WorldContext = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateTestWorld(WorldContext);
+	if (!TestNotNull(TEXT("Test world"), World)) return false;
+	const UDataTable* Table = GetDefault<UPDUISettings>()->LoadNPCDataTable();
+	APDServiceNPC* NPC = World->SpawnActor<APDServiceNPC>();
+	if (TestNotNull(TEXT("Service NPC spawns"), NPC) && TestNotNull(TEXT("NPC data table loads"), Table))
 	{
-		for (const EPDServiceTab Tab : PDServiceNPCUI::GetTabs(Name.Key))
+		for (const FCampNPC& Expected : CampNPCs)
 		{
-			const TArray<const TCHAR*> Keys = PDServiceNPCUI::GetTabLineKeys(Name.Key, Tab);
-			TestTrue(TEXT("Each non-quest tab has text"), Tab == EPDServiceTab::Quest ? Keys.IsEmpty() : Keys.Num() > 0);
-			for (const TCHAR* Key : Keys)
+			NPC->SetData(Table, Expected.Row);
+			const FPDNPCData* Row = NPC->GetData();
+			if (!TestNotNull(FString::Printf(TEXT("%s row"), Expected.Row), Row))
 			{
-				TestNotEqual(TEXT("Tab text exists"), UPDInteractionPromptWidget::Text(Key).ToString(), FString(Key));
+				continue;
+			}
+			TestEqual(TEXT("Name tag follows the row"), NPC->GetPrompt()->ResolveName().ToString(), APDServiceNPC::MakeNameTag(*Row).ToString());
+			TestTrue(TEXT("Role follows the row"), NPC->GetServiceRole() == Expected.Role);
+			for (const EPDServiceTab Tab : PDServiceNPCUI::GetTabs(*NPC))
+			{
+				const TArray<const TCHAR*> Keys = PDServiceNPCUI::GetTabLineKeys(Expected.Role, Tab);
+				TestTrue(TEXT("Each non-quest tab has text"), Tab == EPDServiceTab::Quest ? Keys.IsEmpty() : Keys.Num() > 0);
+				for (const TCHAR* Key : Keys)
+				{
+					TestNotEqual(TEXT("Tab text exists"), UPDInteractionPromptWidget::Text(Key).ToString(), FString(Key));
+				}
 			}
 		}
+		TestEqual(TEXT("Service NPC talks"), NPC->GetPrompt()->ResolveAction().ToString(), FString(TEXT("대화")));
 	}
 
-	// 의뢰 탭이 있는 NPC는 BP 기본값에 의뢰 행을 가진다. 진행 저장 전이라 항상 수락 전이다.
-	for (const TCHAR* Path : {TEXT("/Game/PADO/NPC/BP_BlacksmithNPC.BP_BlacksmithNPC_C"), TEXT("/Game/PADO/NPC/BP_CoreSpecialistNPC.BP_CoreSpecialistNPC_C")})
+	// 대장장이·코어 전문가의 첫 의뢰는 의뢰 표에 있다. 진행 저장 전이라 항상 수락 전이다.
+	for (const FCampNPC& Expected : {CampNPCs[0], CampNPCs[2]})
 	{
-		UClass* Class = LoadClass<APDServiceNPC>(nullptr, Path);
+		UClass* Class = LoadClass<APDServiceNPC>(nullptr, Expected.BlueprintPath);
 		const APDServiceNPC* Defaults = Class ? GetDefault<APDServiceNPC>(Class) : nullptr;
 		FPDQuestSnapshot Quest;
-		TestTrue(FString::Printf(TEXT("%s has a valid quest"), Path),
+		TestTrue(FString::Printf(TEXT("%s has a valid first quest"), Expected.Row),
 			Defaults && PDServiceNPCUI::MakeQuestSnapshot(*Defaults, Quest) && UPDQuestViewModel::IsValidSnapshot(Quest) && !Quest.bAccepted);
 	}
-	TestEqual(TEXT("Ready lock prompt"), UPDInteractionPromptWidget::Text(TEXT("Prompt.ReadyLocked")).ToString(),
-		FString(TEXT("출격 준비 중 · 이용 불가")));
+	// 대화 화면 인사: 캠프 NPC마다 자기 인사가 있고, 행이 없으면 공통 인사다.
+	if (NPC && Table)
+	{
+		const FString Default = UPDInteractionPromptWidget::Text(TEXT("Greeting.Default")).ToString();
+		TestFalse(TEXT("Default greeting exists"), Default.IsEmpty() || Default.Contains(TEXT("MISSING")));
+		for (const FCampNPC& Expected : CampNPCs)
+		{
+			NPC->SetData(Table, Expected.Row);
+			const FString Greeting = PDServiceNPCUI::GetGreeting(*NPC).ToString();
+			TestTrue(FString::Printf(TEXT("%s has its own greeting"), Expected.Row), !Greeting.IsEmpty() && Greeting != Default);
+		}
+		NPC->SetData(nullptr, NAME_None);
+		TestEqual(TEXT("NPC without data uses the default greeting"), PDServiceNPCUI::GetGreeting(*NPC).ToString(), Default);
+	}
 
 	PDTestWorldUtils::DestroyTestWorld(World);
 	return true;

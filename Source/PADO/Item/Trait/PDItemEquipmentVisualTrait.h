@@ -27,6 +27,13 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Equipment Visual")
 	TSoftObjectPtr<USkeletalMesh> SkeletalMesh;
 
+	/**
+	 * 몸 메시별로 따로 맞춘 의상 메시다(키: 캐릭터의 몸 메시, 값: 그 몸에 맞춘 메시).
+	 * 체형이 다른 캐릭터는 같은 장비도 맞춘 메시가 다르다. 입은 캐릭터의 몸 메시가 여기 없으면 SkeletalMesh를 쓴다.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Equipment Visual")
+	TMap<TSoftObjectPtr<USkeletalMesh>, TSoftObjectPtr<USkeletalMesh>> BodySkeletalMeshes;
+
 	/** 뼈 없이 소켓에 고정하는 메시다. SkeletalMesh와 둘 중 하나만 지정한다. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Equipment Visual")
 	TSoftObjectPtr<UStaticMesh> StaticMesh;
@@ -46,8 +53,8 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Equipment Visual", meta = (EditCondition = "!bUseLeaderPose"))
 	FTransform RelativeTransform = FTransform::Identity;
 
-	/** 지정한 메시의 경로다. 둘 다 비었으면 빈 경로다. */
-	FSoftObjectPath GetMeshPath() const;
+	/** 이 몸 메시를 입은 캐릭터에게 보일 메시의 경로다. 몸별 메시가 없으면 기본 메시, 둘 다 비었으면 빈 경로다. */
+	FSoftObjectPath GetMeshPath(const USkeletalMesh* BodyMesh = nullptr) const;
 
 	/** 몸의 포즈를 따라가는가. SkeletalMesh이고 bUseLeaderPose일 때만이다. */
 	bool UsesLeaderPose() const { return bUseLeaderPose && !SkeletalMesh.IsNull(); }

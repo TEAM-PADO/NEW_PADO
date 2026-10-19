@@ -1392,7 +1392,7 @@ bool UPDInventoryComponent::HasServerAuthority() const
 	return Owner && Owner->HasAuthority() && GetNetMode() != NM_Client;
 }
 
-void UPDInventoryComponent::CommitState(FPDInventoryReplicatedState&& NewState)
+void UPDInventoryComponent::CommitState(FPDInventoryReplicatedState&& NewState, TFunction<void()> BeforeNotify)
 {
 	// 보유량이 0이 된 종류는 등록을 푼다. 그 칸을 들고 있었으면 빈손이 된다.
 	ClearEmptyQuickslots(NewState);
@@ -1400,6 +1400,7 @@ void UPDInventoryComponent::CommitState(FPDInventoryReplicatedState&& NewState)
 	const FGameplayTag PreviousHeldQuickslotItem = GetQuickslotItemId(State.SelectedQuickslot);
 	NewState.Revision = State.Revision + 1;
 	State = MoveTemp(NewState);
+	if (BeforeNotify) BeforeNotify();
 	if (GetQuickslotItemId(State.SelectedQuickslot) != PreviousHeldQuickslotItem)
 	{
 		PutAwayStaleQuickslotItem();

@@ -14,6 +14,7 @@ class UCommonActivatableWidget;
 class UInputAction;
 class UInputMappingContext;
 class UPDInventoryCommandComponent;
+class UPDServiceComponent;
 class APDPlayerState;
 class UPDInventoryComponent;
 class UPDProfileSubsystem;
@@ -347,6 +348,10 @@ private:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PADO|Inventory", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UPDInventoryCommandComponent> InventoryCommands;
+
+	/** NPC service transport; no profile or inventory ownership changes. */
+	UPROPERTY(VisibleAnywhere, Category = "PADO|NPC")
+	TObjectPtr<UPDServiceComponent> NPCServices;
 
 	bool bDefaultMappingContextAdded = false;
 };

@@ -1,0 +1,128 @@
+// Copyright PADO. All Rights Reserved.
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Components/ActorComponent.h"
+#include "NPC/Service/PDServiceTransport.h"
+#include "NPC/Service/Struct/PDServiceResult.h"
+#include "NPC/Service/Struct/PDServiceRuntimeState.h"
+#include "NPC/Service/Struct/PDServiceItemData.h"
+#include "NPC/Service/Struct/PDServiceCommittedSnapshot.h"
+#include "NPC/Service/Struct/PDServiceRestoreResult.h"
+#include "NPC/Service/Struct/PDServiceSaveNotification.h"
+#include "PDServiceComponent.generated.h"
+
+DECLARE_MULTICAST_DELEGATE(FPDServiceRuntimeChanged);
+/** Server-local hand-off of a committed value copy to core. Not a file-save event. */
+DECLARE_MULTICAST_DELEGATE_OneParam(FPDServiceProgressCommitted, const FPDServiceCommittedSnapshot&);
+
+/** Owning-player NPC service endpoint. Persistence follows contract v1; core connects the save path later. */
+UCLASS()
+class PADO_API UPDServiceComponent : public UActorComponent, public IPDServiceTransport
+{
+	GENERATED_BODY()
+public:
+	UPDServiceComponent();
+	virtual bool SendServiceRequest(const FPDServiceRequest& Request) override;
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+	const FPDServiceRuntimeState& GetRuntimeState() const { return RuntimeState; }
+	const UDataTable* GetServiceItems() const;
+	const UDataTable* GetServiceQuests() const { return ServiceQuests.LoadSynchronous(); }
+	const UDataTable* GetServiceResearch() const { return ServiceResearch.LoadSynchronous(); }
+	bool HasQuestPrerequisite(const struct FPDServiceQuestData& Quest) const;
+	FPDServiceRuntimeChanged OnRuntimeChanged;
+
+	// ── Persistence contract v1 (server only; core drives the calls, see Docs/NPC 저장 연동 헤더안.md) ──
+	// Until core calls Begin once, services keep the session-only behaviour. After Begin, state-changing
+	// services stay blocked until Complete succeeds.
+
+	/** Binds the session/profile and closes the service gate. Keeps RequestContextId for the same session/profile. */
+	FPDServiceRestoreResult BeginProgressRestore(const FPDServicePersistenceContext& Context);
+	/** Validates a value copy without changing runtime state. */
+	FPDServiceRestoreResult PrepareProgressRestore(const FPDServicePersistenceContext& Context, const FPDServiceProgressData& Progress);
+	/** Applies only the copy validated by Prepare. No costs, rewards, revision bump or commit notification. */
+	FPDServiceRestoreResult ApplyPreparedProgressRestore(const FPDServicePersistenceContext& Context, const FGuid& PreparationId);
+	/** Opens the service gate. Requires an applied copy and a bound OnProgressCommitted subscriber. */
+	FPDServiceRestoreResult CompleteProgressRestore(const FPDServicePersistenceContext& Context, const FGuid& PreparationId);
+	/** Drops a prepared copy and keeps services blocked. Does not roll back items. */
+	void AbortProgressRestore(const FPDServicePersistenceContext& Context);
+	bool IsProgressRestored() const { return bProgressRestored; }
+	/** Restored runtime progress as a value copy. False before Complete or off authority. */
+	bool TryMakeProgressSnapshot(FPDServiceProgressData& OutProgress) const;
+	const FPDServicePersistenceContext& GetPersistenceContext() const { return BoundContext; }
+
+	/** Fired once per state-changing successful request, after the result is cached and before the request guard ends. */
+	FPDServiceProgressCommitted OnProgressCommitted;
+
+	/** Core accepted a committed copy into session state. False means ignored (context/order mismatch), not a failed trade. */
+	bool NotifyCheckpointAccepted(const FPDServiceCheckpointReceipt& Receipt);
+	/** File-save state for an accepted receipt. Late notifications of finished attempts are ignored. */
+	bool NotifyFileSaveState(const FPDServiceSaveNotification& Notification);
+	/** Latest file-save state recorded for an accepted request, or null. */
+	const FPDServiceSaveNotification* FindSaveNotification(int64 NpcRequestId) const;
+
+#if !UE_BUILD_SHIPPING
+	/** Local authority only, for testing until profile restore/quest rewards are connected. */
+	bool SetDebugRuntimeState(int64 Money, FGameplayTag UnlockItem = FGameplayTag());
+#endif
+
+private:
+	friend class FPDServiceServerBoundaryTest;
+	friend class FPDServiceEconomyTest;
+	friend class FPDServiceProgressTest;
+	friend class FPDServicePersistenceTest;
+	friend class FPDNPCProgressPageTest;
+	static constexpr int32 ResultCacheCapacity = 64;
+	static constexpr int32 ReceiptCapacity = 128;
+
+	enum class ERestorePhase : uint8 { None, Begun, Prepared, Applied, Completed };
+
+	struct FReceiptRecord
+	{
+		FPDServiceCheckpointReceipt Receipt;
+		FPDServiceSaveNotification Latest;
+		TArray<int64> FinishedAttempts;
+	};
+
+	EPDServiceRestoreCode CheckContext(const FPDServicePersistenceContext& Context) const;
+	EPDServiceRestoreCode ValidateProgress(const FPDServiceProgressData& Progress, FString& OutError) const;
+	FPDServiceProgressData MakeProgressData() const;
+	bool AllowsServiceByPersistence() const { return !bPersistenceBound || bProgressRestored; }
+	/** Captures the committed copy while inventory callbacks have not run yet. No-op without subscribers. */
+	void CaptureCommit(const FPDServiceRequest& Request, const class UPDInventoryComponent* Inventory);
+
+	bool bPersistenceBound = false;
+	bool bProgressRestored = false;
+	/** A restore completed for the bound session/profile; later restores may not roll back to an older revision. */
+	bool bHasRestoredProgress = false;
+	ERestorePhase RestorePhase = ERestorePhase::None;
+	FPDServicePersistenceContext BoundContext;
+	FGuid PreparationId;
+	FPDServiceProgressData PreparedProgress;
+	TOptional<FPDServiceCommittedSnapshot> PendingCommit;
+	TArray<FReceiptRecord> Receipts;
+	UFUNCTION(Server, Reliable)
+	void ServerServiceRequest(const FPDServiceRequest& Request);
+	UFUNCTION(Client, Reliable)
+	void ClientServiceResult(const FPDServiceResult& Result);
+
+	FPDServiceResult HandleRequest(const FPDServiceRequest& Request);
+	FPDServiceResult ValidateAndPlan(const FPDServiceRequest& Request);
+	FPDServiceResult ExecuteEconomy(const FPDServiceRequest& Request, const class APDServiceNPC& NPC);
+	FPDServiceResult ExecuteProgress(const FPDServiceRequest& Request, const class APDServiceNPC& NPC);
+	static bool SupportsRequest(const FPDServiceRequest& Request, const struct FPDNPCData& Data);
+
+	// Controller lifetime, not NPC-window lifetime. Never reset when a window closes.
+	int64 HighestRequestId = 0;
+	TArray<FPDServiceResult> RecentResults;
+	bool bExecuting = false;
+	UPROPERTY(ReplicatedUsing = OnRep_RuntimeState)
+	FPDServiceRuntimeState RuntimeState;
+	UFUNCTION() void OnRep_RuntimeState();
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC")
+	TSoftObjectPtr<UDataTable> ServiceItems = TSoftObjectPtr<UDataTable>(FSoftObjectPath(TEXT("/Game/PADO/NPC/DT_ServiceItems.DT_ServiceItems")));
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC")
+	TSoftObjectPtr<UDataTable> ServiceQuests = TSoftObjectPtr<UDataTable>(FSoftObjectPath(TEXT("/Game/PADO/NPC/DT_ServiceQuests.DT_ServiceQuests")));
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC")
+	TSoftObjectPtr<UDataTable> ServiceResearch = TSoftObjectPtr<UDataTable>(FSoftObjectPath(TEXT("/Game/PADO/NPC/DT_ServiceResearch.DT_ServiceResearch")));
+};

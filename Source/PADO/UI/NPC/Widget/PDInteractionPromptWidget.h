@@ -23,17 +23,25 @@ public:
 
 	/** 이름을 표시한다. 비우면 이름 줄을 숨긴다. */
 	void SetName(const FText& Name);
+	/** 이름 위에 의뢰 표시("!" 수락 가능, "?" 제출 가능)를 보인다. 비우면 숨긴다. */
+	void SetMarker(const FText& Marker);
+	FText GetMarker() const;
 	/** 행동 안내(키 + 행동)를 보이거나 숨긴다. */
 	void SetPrompt(const FText& Action, bool bShow);
 	bool IsPromptVisible() const;
 
 	/** ST_NPC String Table 문구다. */
 	static FText Text(const TCHAR* Key);
+	/** NPC 문구표(ST_NPC)의 ID다. 키가 있는지 확인할 때 쓴다. */
+	static FName GetTableId();
 
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 
 private:
+	UPROPERTY(Transient)
+	TObjectPtr<UCommonTextBlock> MarkerText;
+
 	UPROPERTY(Transient)
 	TObjectPtr<UCommonTextBlock> NameText;
 

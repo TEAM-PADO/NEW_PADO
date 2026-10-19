@@ -1,6 +1,7 @@
 #include "UI/Raid/PDRaidHUDWidget.h"
 #include "UI/Common/PDInputKeyWidget.h"
 
+#include "Blueprint/SlateBlueprintLibrary.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/CanvasPanel.h"
 #include "Core/Raid/PDRaidGameState.h"
@@ -115,13 +116,19 @@ void UPDRaidHUDWidget::NativeDestruct()
 void UPDRaidHUDWidget::HandleConfirmedHit()
 {
 	if (!ViewModel || HitSoundVolume <= 0.f) return;
-	USoundBase* Sound = ViewModel->bHeadshotFeedback && HeadshotSound ? HeadshotSound.Get() : HitSound.Get();
+	const EPDHitMarkerKind Kind = ViewModel->HitMarkerKind;
+	USoundBase* Sound = Kind == EPDHitMarkerKind::Head && HeadshotSound ? HeadshotSound.Get()
+		: Kind == EPDHitMarkerKind::Blocked && BlockedSound ? BlockedSound.Get() : HitSound.Get();
 	if (!Sound)
 	{
-		// 임시 명중음: 직접 합성한 짧고 부드러운 클릭. 실제 사운드 자산으로 교체할 수 있다.
+		// 임시 명중음: 직접 합성한다(외부 자산 없음). 관통은 둔탁, 막힘은 높은 "팅", 머리는 묵직하게. 실제 사운드 자산으로 교체할 수 있다.
+		struct FTone { float Frequency; float Low; float Decay; float Seconds; float Gain; };
+		const FTone Tone = Kind == EPDHitMarkerKind::Blocked ? FTone{2800.f, 0.f, 32.f, .12f, 11000.f}
+			: Kind == EPDHitMarkerKind::Head ? FTone{360.f, 180.f, 60.f, .09f, 20000.f}
+			: FTone{520.f, 260.f, 120.f, .05f, 16000.f};
 		auto* Click = NewObject<USoundWaveProcedural>(this);
 		constexpr int32 Rate = 48000;
-		constexpr int32 Samples = 1920;
+		const int32 Samples = FMath::RoundToInt(Tone.Seconds * Rate);
 		Click->SetSampleRate(Rate);
 		Click->NumChannels = 1;
 		Click->Duration = float(Samples) / Rate;
@@ -130,12 +137,12 @@ void UPDRaidHUDWidget::HandleConfirmedHit()
 		if (Category) Click->SoundClassObject = Category->LoadSynchronous();
 		TArray<int16> PCM;
 		PCM.SetNumUninitialized(Samples);
-		const float Frequency = ViewModel->bHeadshotFeedback ? 1700.f : 1100.f;
 		for (int32 I = 0; I < Samples; ++I)
 		{
 			const float T = float(I) / Rate;
-			const float Envelope = FMath::Min(T / .002f, 1.f) * FMath::Exp(-T * 180.f) * (1.f - float(I) / Samples);
-			PCM[I] = int16(FMath::Sin(2.f * PI * Frequency * T) * Envelope * 18000.f);
+			const float Envelope = FMath::Min(T / .002f, 1.f) * FMath::Exp(-T * Tone.Decay) * (1.f - float(I) / Samples);
+			const float Wave = FMath::Sin(2.f * PI * Tone.Frequency * T) + .6f * FMath::Sin(2.f * PI * Tone.Low * T);
+			PCM[I] = int16(FMath::Clamp(Wave * Envelope * Tone.Gain, -32000.f, 32000.f));
 		}
 		Click->QueueAudio(reinterpret_cast<const uint8*>(PCM.GetData()), PCM.Num() * sizeof(int16));
 		Sound = Click;
@@ -600,19 +607,62 @@ int32 UPDRaidHUDWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Geo
 		PanelBox({Center - NoticeWidth * .5f - 12.f, MiddleY + 154.f}, {NoticeWidth + 24.f, 30.f}, Panel);
 		Label({Center - NoticeWidth * .5f, MiddleY + 159.f}, ViewModel->Notice, 14, Theme->Foreground);
 	}
+	const auto MarkerColor = [this](EPDHitMarkerKind Kind)
+	{
+		return Kind == EPDHitMarkerKind::Head ? HeadshotMarkerColor : Kind == EPDHitMarkerKind::Blocked ? BlockedMarkerColor : HitMarkerColor;
+	};
 	if (ViewModel->HitFeedbackRemaining > 0.f)
 	{
-		FLinearColor Color = ViewModel->bHeadshotFeedback ? HeadshotMarkerColor : HitMarkerColor;
+		// 색이 아니라 모양과 움직임으로 구분한다(기획 15번 5-4). 밝은 배경에서도 보이게 어두운 둘레를 먼저 깐다.
+		const EPDHitMarkerKind Kind = ViewModel->HitMarkerKind;
+		const float Progress = 1.f - ViewModel->HitFeedbackRemaining / UPDRaidHUDViewModel::GetHitMarkerSeconds(Kind);
+		FLinearColor Color = MarkerColor(Kind);
 		Color.A *= FMath::Min(1.f, ViewModel->HitFeedbackRemaining / .06f);
-		const float Outer = ViewModel->bHeadshotFeedback ? 17.f : 13.f;
-		for (int32 X : { -1, 1 }) for (int32 Y : { -1, 1 })
+		const auto Stroke = [&](FVector2D From, FVector2D To, float Thickness)
 		{
-			TArray<FVector2D> Points = { FVector2D(Center + X * 7.f, MiddleY + Y * 7.f) * Scale,
-				FVector2D(Center + X * Outer, MiddleY + Y * Outer) * Scale };
+			TArray<FVector2D> Points = { From * Scale, To * Scale };
 			FSlateDrawElement::MakeLines(Out, Layer + 3, Geometry.ToPaintGeometry(), Points, ESlateDrawEffect::None,
-				FLinearColor(0.f, 0.f, 0.f, Color.A), true, 3.5f);
+				FLinearColor(0.f, 0.f, 0.f, Color.A), true, Thickness + 2.f);
 			FSlateDrawElement::MakeLines(Out, Layer + 4, Geometry.ToPaintGeometry(), Points, ESlateDrawEffect::None,
-				Color, true, 1.5f);
+				Color, true, Thickness);
+		};
+		if (Kind == EPDHitMarkerKind::Blocked)
+		{
+			// 막힘: 속이 빈 마름모. 커지지 않고 그대로 남는다.
+			constexpr float Radius = 10.f;
+			const FVector2D Corners[] = { {Center, MiddleY - Radius}, {Center + Radius, MiddleY}, {Center, MiddleY + Radius}, {Center - Radius, MiddleY} };
+			for (int32 I = 0; I < 4; ++I) Stroke(Corners[I], Corners[(I + 1) % 4], 1.5f);
+		}
+		else
+		{
+			// 관통: 짧게 커졌다 사라지는 X. 머리: 더 굵고 더 크게 튀는 X.
+			const bool bHead = Kind == EPDHitMarkerKind::Head;
+			const float Pop = 1.f + (bHead ? .45f : .25f) * FMath::Sin(PI * FMath::Clamp(Progress, 0.f, 1.f));
+			const float Inner = 6.f * Pop;
+			const float Outer = (bHead ? 15.f : 12.f) * Pop;
+			for (int32 X : { -1, 1 }) for (int32 Y : { -1, 1 })
+				Stroke({Center + X * Inner, MiddleY + Y * Inner}, {Center + X * Outer, MiddleY + Y * Outer}, bHead ? 3.f : 1.5f);
+		}
+	}
+	if (APlayerController* Owner = GetOwningPlayer(); Owner && !ViewModel->DamageNumbers.IsEmpty())
+	{
+		// 피해 숫자: 서버가 확정한 내 명중 피해만, 맞은 자리 위로 떠오르며 사라진다. 색·크기는 히트마커 결과를 따른다.
+		FNumberFormattingOptions OneDecimal;
+		OneDecimal.MinimumFractionalDigits = 1;
+		OneDecimal.MaximumFractionalDigits = 1;
+		for (const UPDRaidHUDViewModel::FDamageNumber& Number : ViewModel->DamageNumbers)
+		{
+			FVector2D ScreenPosition;
+			if (!UGameplayStatics::ProjectWorldToScreen(Owner, Number.WorldLocation, ScreenPosition)) continue;
+			FVector2D LocalPosition;
+			USlateBlueprintLibrary::ScreenToWidgetLocal(GetWorld(), Geometry, ScreenPosition, LocalPosition);
+			const float Age = 1.f - Number.Remaining / UPDRaidHUDViewModel::DamageNumberSeconds;
+			FLinearColor Color = MarkerColor(Number.Kind);
+			Color.A *= FMath::Clamp(Number.Remaining / .25f, 0.f, 1.f);
+			const int32 FontSize = Number.Kind == EPDHitMarkerKind::Head ? 20 : Number.Kind == EPDHitMarkerKind::Blocked ? 14 : 16;
+			const FText Value = FText::AsNumber(Number.Damage, &OneDecimal);
+			const FVector2D Extent = TextSize(Value, FontSize);
+			Label(LocalPosition / Scale - FVector2D(Extent.X * .5f, Extent.Y + 18.f * Age), Value, FontSize, Color);
 		}
 	}
 	return Layer+4;
