@@ -47,3 +47,4 @@ Hint.UseSelf,자신에게 사용
 Hint.UseTeammate,아군에게 사용
 Key.LeftMouse,좌클릭
 Key.RightMouse,우클릭
+Hint.ReviveHold,소생 · {0} · 길게 누르기

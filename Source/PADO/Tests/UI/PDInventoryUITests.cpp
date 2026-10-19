@@ -47,4 +47,25 @@ bool FPDInventoryUITextTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDInventoryStashSearchTest, "PADO.UI.Inventory.StashSearch",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDInventoryStashSearchTest::RunTest(const FString& Parameters)
+{
+	// 창고 검색은 이름에 검색어가 들어 있으면 맞는다. 대소문자와 앞뒤 공백은 보지 않는다.
+	TestTrue(TEXT("Empty query shows everything"), PDInventoryUI::MatchesSearch(FText::FromString(TEXT("회복약")), TEXT("")));
+	TestTrue(TEXT("Partial name matches"), PDInventoryUI::MatchesSearch(FText::FromString(TEXT("권총 고급탄")), TEXT("고급")));
+	TestTrue(TEXT("Case-insensitive"), PDInventoryUI::MatchesSearch(FText::FromString(TEXT("Rifle Ammo")), TEXT("rifle")));
+	TestTrue(TEXT("Surrounding spaces are ignored"), PDInventoryUI::MatchesSearch(FText::FromString(TEXT("회복약")), TEXT("  회복 ")));
+	TestFalse(TEXT("Other names do not match"), PDInventoryUI::MatchesSearch(FText::FromString(TEXT("회복약")), TEXT("탄")));
+
+	// 창고 칸 수는 남는 너비를 채우되 최소·최대를 넘지 않는다.
+	TestEqual(TEXT("Columns fill the width"), PDInventoryUI::CalcGridColumns(800.0f, 80.0f, 4, 14), 10);
+	TestEqual(TEXT("Never below the minimum"), PDInventoryUI::CalcGridColumns(100.0f, 80.0f, 4, 14), 4);
+	TestEqual(TEXT("Capped at the maximum"), PDInventoryUI::CalcGridColumns(5000.0f, 80.0f, 4, 14), 14);
+
+	TestEqual(TEXT("Search count text"), PDInventoryUI::GetText(TEXT("Stash.SearchCount")).ToString(), FString(TEXT("{0}개 찾음")));
+	return true;
+}
+
 #endif

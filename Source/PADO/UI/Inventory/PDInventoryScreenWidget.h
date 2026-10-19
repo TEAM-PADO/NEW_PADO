@@ -19,7 +19,10 @@ class UPDItemActionMenuWidget;
 class UPDItemTooltipWidget;
 class UPDLootContainerComponent;
 class UPDQuantityDialogWidget;
+class UPDStashPageTabsWidget;
 class UTextBlock;
+class UEditableTextBox;
+class UButton;
 
 /**
  * 인벤토리 화면 전체다. Tab·I로 GameMenu 레이어에 열고 Tab·I·Esc로 닫는다.
@@ -78,6 +81,12 @@ public:
 	bool DropOnContainerSlot(UPDInventoryDragDropOperation& Operation, int32 ContainerSlot, bool bForceSwap);
 
 	/**
+	 * 창고 검색 보기에 놓는다. 인벤토리·장착칸의 아이템은 창고 빈 칸에 자동으로 넣고, 창고 안에서 끈 것은
+	 * 자리를 옮기지 않고 "검색을 지우면 옮길 수 있다"고 알린다.
+	 */
+	bool DropOnFilteredStash(UPDInventoryDragDropOperation& Operation);
+
+	/**
 	 * 더블클릭으로 반대쪽 보관함에 스택 전체를 옮긴다. 상자·창고의 아이템은 가져오고(무기는 빈 장착칸이
 	 * 먼저), 인벤토리 아이템은 열어 둔 상자·창고에 넣는다. 반대쪽이 열려 있지 않으면 아무것도 하지 않는다.
 	 */
@@ -88,6 +97,15 @@ public:
 
 	/** 창고지기로 창고를 열어 두었다. */
 	bool IsStashOpen() const;
+
+	/**
+	 * 창고 탭이다. 창고를 StashPageSize칸씩 나눈 한 쪽만 그린다. Q·E(StashPreviousPageKey/StashNextPageKey)로
+	 * 옮기고 끝에서는 반대쪽 끝으로 돈다. 검색 중에는 모든 탭에서 찾고 탭은 고를 수 없다.
+	 */
+	int32 GetStashPage() const { return StashPage; }
+	void SetStashPage(int32 Page);
+	/** 이전(-1)·다음(+1) 탭으로 간다. 창고가 열려 있고 검색 중이 아닐 때만 옮겼으면 참이다. */
+	bool MoveStashPage(int32 Step);
 
 	// ── 메뉴·툴팁 ───────────────────────────────────────────────
 
@@ -148,6 +166,7 @@ protected:
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
 	virtual bool NativeOnHandleBackAction() override;
 	virtual UWidget* NativeGetDesiredFocusTarget() const override;
+	virtual FReply NativeOnPreviewKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent) override;
 	virtual FReply NativeOnKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent) override;
 	virtual bool NativeOnDrop(const FGeometry& InGeometry, const FDragDropEvent& InDragDropEvent, UDragDropOperation* InOperation) override;
 
@@ -211,6 +230,22 @@ private:
 	/** 외부 패널에 창고를 그린다. 창고는 개인 물품 상태라 인벤토리가 바뀔 때 함께 다시 그린다. */
 	void RefreshStashPanel();
 
+	/** 창고 검색창과 결과 수를 만든다. 외부 패널 섹션 안에서 격자 위에 둔다. */
+	void BuildStashSearch();
+	UFUNCTION()
+	void HandleStashSearchChanged(const FText& Text);
+	/** 창고 전체를 정렬한다(종류 → 이름 → 수량, 같은 아이템 묶음 합치기). 서버가 처리한다. */
+	UFUNCTION()
+	void HandleStashSortClicked();
+	/** 창고가 닫히면 검색어를 지우고 검색창을 숨긴다. */
+	void ResetStashSearch();
+
+	/** 외부 패널이 화면 오른쪽 끝까지 쓸 수 있는 너비로 창고 칸 수를 정한다. 바뀌면 다시 그린다. */
+	void UpdateStashColumns(const FGeometry& ScreenGeometry);
+
+	/** 이 월드에 인벤토리와 함께 여는 창고가 있으면(거점·정거장) 서버에 연다. */
+	void TryOpenInventoryStash();
+
 	/** 우클릭 메뉴를 만들어 화면에 올리고, 누른 위치를 메뉴가 쓰는 뷰포트 좌표로 바꾼다. 메뉴 클래스가 없으면 false다. */
 	bool PrepareItemMenu(const FVector2D& ScreenPosition, FVector2D& OutViewportPosition);
 
@@ -267,16 +302,39 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UPDInventorySlotGridWidget> BagGrid;
 
-	UPROPERTY(Transient)
-	TObjectPtr<UPDInventorySectionWidget> BackpackSection;
-	UPROPERTY(Transient)
-	TObjectPtr<UPDInventorySlotGridWidget> BackpackGrid;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UPDInventorySectionWidget> ExternalSection;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UPDInventorySlotGridWidget> ExternalGrid;
+
+	/** 창고일 때만 보이는 검색 줄이다(검색창 + 결과 수). */
+	UPROPERTY(Transient)
+	TObjectPtr<UWidget> StashSearchRow;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UEditableTextBox> StashSearchBox;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTextBlock> StashSearchCount;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UButton> StashSortButton;
+
+	/** 창고일 때만 보이는 탭 줄이다(검색 줄 아래, 양끝에 이전·다음 탭 키 안내). */
+	UPROPERTY(Transient)
+	TObjectPtr<UPDStashPageTabsWidget> StashTabs;
+
+	int32 StashPage = 0;
+	FString StashFilter;
+	/**
+	 * 인벤토리와 함께 여는 창고를 다음 Tick에 요청한다. 화면이 활성화되는 순간에는 컨트롤러가 아직 이 화면을
+	 * 기억하기 전이라, 그때 창고가 열리면(호스트·혼자는 즉시 열린다) 컨트롤러가 인벤토리를 한 번 더 연다.
+	 */
+	bool bInventoryStashPending = false;
+	/** 창고 칸 수를 마지막으로 정한 화면 너비다. 화면 크기가 바뀔 때만 다시 계산한다. */
+	float StashColumnsScreenWidth = -1.0f;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UPDLootContainerComponent> BoundContainer;

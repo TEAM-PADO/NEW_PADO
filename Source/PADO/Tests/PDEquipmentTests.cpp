@@ -33,6 +33,11 @@ UPDEquipmentTestEffect::UPDEquipmentTestEffect()
 #include "PADO/Inventory/PDInventoryComponent.h"
 #include "PADO/Item/Definition/PDItemDefinition.h"
 #include "PADO/Item/Trait/PDItemContainerTrait.h"
+#include "PADO/Item/Trait/PDItemEquipmentVisualTrait.h"
+#include "PADO/Item/Component/PDEquipmentVisualComponent.h"
+#include "PADO/Inventory/Loot/PDCorpseLootComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Engine/SkeletalMesh.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
@@ -328,6 +333,178 @@ bool FPDEquipmentGridTest::RunTest(const FString& Parameters)
 			TestEqual(TEXT("Backpack tile begins at its own grid origin"), CastChecked<UCanvasPanelSlot>(Tile->Slot)->GetPosition(), FVector2D::ZeroVector);
 		}
 	}
+	return true;
+}
+
+namespace PDEquipmentTests
+{
+	const TCHAR* VisualSkeletalMeshPath = TEXT("/Engine/EngineMeshes/SkeletalCube.SkeletalCube");
+	const TCHAR* VisualStaticMeshPath = TEXT("/Engine/BasicShapes/Cube.Cube");
+
+	UPDItemEquipmentVisualTrait* AddVisual(UPDItemDefinition* Def, bool bSkeletal)
+	{
+		UPDItemEquipmentVisualTrait* Visual = NewObject<UPDItemEquipmentVisualTrait>(Def);
+		if (bSkeletal)
+		{
+			Visual->SkeletalMesh = TSoftObjectPtr<USkeletalMesh>(FSoftObjectPath(VisualSkeletalMeshPath));
+		}
+		else
+		{
+			Visual->StaticMesh = TSoftObjectPtr<UStaticMesh>(FSoftObjectPath(VisualStaticMeshPath));
+			Visual->bUseLeaderPose = false;
+			Visual->RelativeTransform = FTransform(FVector(0.0f, 0.0f, 20.0f));
+		}
+		Def->Traits.Add(Visual);
+		return Visual;
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDEquipmentVisualTraitTest, "PADO.Inventory.Equipment.VisualTraitValidation",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPDEquipmentVisualTraitTest::RunTest(const FString& Parameters)
+{
+	using namespace PDEquipmentTests;
+	FString Error;
+	UPDItemDefinition* Helmet = Definition(HelmetId, EPDEquipmentType::Headwear);
+	UPDItemEquipmentVisualTrait* Visual = AddVisual(Helmet, true);
+	TestTrue(TEXT("Skeletal leader-pose visual on a wearable is valid"), Helmet->Validate(Error));
+	Visual->StaticMesh = TSoftObjectPtr<UStaticMesh>(FSoftObjectPath(VisualStaticMeshPath));
+	TestFalse(TEXT("Both meshes rejected"), Visual->Validate(Error));
+	Visual->SkeletalMesh.Reset();
+	TestFalse(TEXT("Static mesh cannot use leader pose"), Visual->Validate(Error));
+	Visual->bUseLeaderPose = false;
+	TestTrue(TEXT("Socketed static mesh is valid"), Visual->Validate(Error));
+	Visual->RelativeTransform.SetScale3D(FVector(1.0f, 0.0f, 1.0f));
+	TestFalse(TEXT("Zero scale rejected"), Visual->Validate(Error));
+	Visual->StaticMesh.Reset();
+	TestFalse(TEXT("Missing mesh rejected"), Visual->Validate(Error));
+
+	UPDItemDefinition* Weapon = Definition(WeaponId, EPDEquipmentType::Weapon);
+	AddVisual(Weapon, true);
+	TestFalse(TEXT("Weapons are shown by the hand actor, not as worn visuals"), Weapon->Validate(Error));
+	UPDItemDefinition* Cargo = Definition(CargoId, EPDEquipmentType::None);
+	AddVisual(Cargo, true);
+	TestFalse(TEXT("Non-equipment cannot be worn"), Cargo->Validate(Error));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDEquipmentVisualTest, "PADO.Inventory.Equipment.WornVisuals",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPDEquipmentVisualTest::RunTest(const FString& Parameters)
+{
+	using namespace PDEquipmentTests;
+	if (!TestNotNull(TEXT("Engine skeletal mesh loads"), LoadObject<USkeletalMesh>(nullptr, VisualSkeletalMeshPath)) ||
+		!TestNotNull(TEXT("Engine static mesh loads"), LoadObject<UStaticMesh>(nullptr, VisualStaticMeshPath)))
+	{
+		return false;
+	}
+	FFixture F;
+	AddVisual(F.Helmet, true);
+	AddVisual(F.Vest, false);
+	UPDEquipmentVisualComponent* Visuals = F.Body->GetEquipmentVisualComponent();
+	if (!TestNotNull(TEXT("Every PADO body has an equipment visual component"), Visuals)) return false;
+	Visuals->SetCatalogOverride(F.Catalog);
+	USkeletalMeshComponent* BodyMesh = F.Body->GetMesh();
+
+	TestEqual(TEXT("Helmet equipped"), F.Equip(F.Add(HelmetId), 2).Status, EPDInventoryCommandStatus::Applied);
+	TestEqual(TEXT("Vest equipped"), F.Equip(F.Add(VestId), 3).Status, EPDInventoryCommandStatus::Applied);
+	TestEqual(TEXT("Backpack equipped"), F.Equip(F.Add(BagId), UPDInventoryComponent::BackpackSlot).Status, EPDInventoryCommandStatus::Applied);
+	const TArray<FPDWornEquipmentVisual> Worn = Visuals->GetWornItems();
+	if (TestEqual(TEXT("All three wearables are listed"), Worn.Num(), 3))
+	{
+		TestEqual(TEXT("Listed in slot order"), Worn[0].Slot, 2);
+		TestEqual(TEXT("Helmet listed by item id"), Worn[0].ItemId, FGameplayTag(HelmetId));
+	}
+
+	const USkeletalMeshComponent* HelmetMesh = Cast<USkeletalMeshComponent>(Visuals->GetVisualMesh(2));
+	if (TestNotNull(TEXT("Helmet mesh created"), HelmetMesh))
+	{
+		TestTrue(TEXT("Helmet follows the body pose"), HelmetMesh->LeaderPoseComponent.Get() == BodyMesh);
+		TestTrue(TEXT("Helmet attached to the body"), HelmetMesh->GetAttachParent() == BodyMesh);
+		TestTrue(TEXT("Helmet never collides"), HelmetMesh->GetCollisionEnabled() == ECollisionEnabled::NoCollision);
+	}
+	const UStaticMeshComponent* VestMesh = Cast<UStaticMeshComponent>(Visuals->GetVisualMesh(3));
+	if (TestNotNull(TEXT("Static vest mesh created"), VestMesh))
+	{
+		TestEqual(TEXT("Static vest uses its offset"), VestMesh->GetRelativeLocation(), FVector(0.0f, 0.0f, 20.0f));
+		TestTrue(TEXT("Static vest attached to the body"), VestMesh->GetAttachParent() == BodyMesh);
+	}
+	TestNull(TEXT("Wearable without a visual trait shows nothing"), Visuals->GetVisualMesh(UPDInventoryComponent::BackpackSlot));
+
+	F.Add(CargoId);
+	TestTrue(TEXT("Unrelated inventory changes keep the same mesh"), Visuals->GetVisualMesh(2) == HelmetMesh);
+
+	TestEqual(TEXT("Helmet unequipped"), F.Inventory->ServerExecuteCommand(F.FromEquipment(EPDInventoryCommandType::Unequip, 2)).Status, EPDInventoryCommandStatus::Applied);
+	TestNull(TEXT("Unequipped helmet mesh removed"), Visuals->GetVisualMesh(2));
+	TestTrue(TEXT("Removed helmet mesh destroyed"), !IsValid(HelmetMesh) || HelmetMesh->IsBeingDestroyed());
+	TestEqual(TEXT("Remaining wearables listed"), Visuals->GetWornItems().Num(), 2);
+
+	// 같은 플레이어가 새 몸을 받으면 지금 입은 장비를 그대로 입는다.
+	ATPSCharacterBase* NewBody = F.World->SpawnActor<ATPSCharacterBase>(FVector(500, 0, 0), FRotator::ZeroRotator);
+	APDPlayerState* Player = Cast<APDPlayerState>(F.Inventory->GetOwner());
+	F.Body->SetPlayerState(nullptr);
+	NewBody->SetPlayerState(Player);
+	NewBody->GetEquipmentVisualComponent()->SetCatalogOverride(F.Catalog);
+	NewBody->InitializeAbilitySystem(Player->GetPDAbilitySystemComponent(), Player);
+	TestEqual(TEXT("New body wears the current equipment"), NewBody->GetEquipmentVisualComponent()->GetWornItems().Num(), 2);
+	TestNotNull(TEXT("New body creates the vest mesh"), NewBody->GetEquipmentVisualComponent()->GetVisualMesh(3));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDEquipmentCorpseVisualTest, "PADO.Inventory.Equipment.CorpseVisuals",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPDEquipmentCorpseVisualTest::RunTest(const FString& Parameters)
+{
+	using namespace PDEquipmentTests;
+	if (!TestNotNull(TEXT("Engine skeletal mesh loads"), LoadObject<USkeletalMesh>(nullptr, VisualSkeletalMeshPath)))
+	{
+		return false;
+	}
+	FFixture F;
+	AddVisual(F.Helmet, true);
+	AddVisual(F.Vest, true);
+	UPDEquipmentVisualComponent* Visuals = F.Body->GetEquipmentVisualComponent();
+	UPDCorpseLootComponent* Corpse = F.Body->GetCorpseLootComponent();
+	Visuals->SetCatalogOverride(F.Catalog);
+	Corpse->SetCatalogOverride(F.Catalog);
+	F.Equip(F.Add(HelmetId), 2);
+	F.Equip(F.Add(VestId), 3);
+
+	F.Body->ReleaseBelongingsOnDeath();
+	TestTrue(TEXT("Equipment moved into the corpse"), F.Inventory->GetEquipment().IsEmpty());
+	TestTrue(TEXT("Visuals follow the corpse"), Visuals->IsFollowingCorpse());
+	TestEqual(TEXT("Corpse still wears both items"), Visuals->GetWornItems().Num(), 2);
+	TestNotNull(TEXT("Corpse helmet mesh kept"), Visuals->GetVisualMesh(2));
+
+	// 죽은 뒤 인벤토리가 바뀌어도 시체 모습은 그대로다.
+	FPDItemContainer NewEquipment(UPDInventoryComponent::EquipmentSlotCount, FPDItemContainer::UnlimitedWeight);
+	Visuals->ServerShowEquipment(NewEquipment);
+	TestEqual(TEXT("Later inventory changes do not undress the corpse"), Visuals->GetWornItems().Num(), 2);
+
+	// 루팅으로 시체에서 모자를 꺼낸다.
+	int32 HelmetSlot = INDEX_NONE;
+	for (const FPDItemContainerEntry& Entry : Corpse->GetEntries())
+	{
+		if (Entry.Item.ItemId == FGameplayTag(HelmetId))
+		{
+			HelmetSlot = Entry.SlotIndex;
+		}
+	}
+	if (!TestNotEqual(TEXT("Helmet is in the corpse"), HelmetSlot, int32(INDEX_NONE))) return false;
+	FPDItemContainer Looted = Corpse->GetContainer();
+	FPDItemInstance Removed;
+	TestEqual(TEXT("Helmet taken out"), Looted.TryRemove(HelmetSlot, 1, Removed), EPDItemContainerResult::Success);
+	Corpse->ServerCommitContainer(MoveTemp(Looted));
+	const TArray<FPDWornEquipmentVisual> Remaining = Visuals->GetWornItems();
+	if (TestEqual(TEXT("Looted helmet disappears from the corpse"), Remaining.Num(), 1))
+	{
+		TestEqual(TEXT("Vest stays on the corpse"), Remaining[0].ItemId, FGameplayTag(VestId));
+	}
+	TestNull(TEXT("Looted helmet mesh removed"), Visuals->GetVisualMesh(2));
+
+	// 꺼낸 장비를 시체에 다시 넣어도 다시 입히지 않는다.
+	TestEqual(TEXT("Helmet put back into the corpse"), Corpse->ServerAddItem(Removed), EPDItemContainerResult::Success);
+	TestEqual(TEXT("Put-in items are not worn by the corpse"), Visuals->GetWornItems().Num(), 1);
 	return true;
 }
 #endif

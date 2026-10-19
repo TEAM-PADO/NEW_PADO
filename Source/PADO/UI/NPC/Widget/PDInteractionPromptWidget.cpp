@@ -10,6 +10,7 @@
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
 #include "UI/Common/PDUITheme.h"
+#include "UI/Common/PDInputKeyWidget.h"
 
 namespace PDInteractionPromptWidget
 {
@@ -49,19 +50,16 @@ TSharedRef<SWidget> UPDInteractionPromptWidget::RebuildWidget()
 
 		PromptRow = WidgetTree->ConstructWidget<UHorizontalBox>();
 		Body->AddChildToVerticalBox(PromptRow)->SetHorizontalAlignment(HAlign_Center);
-		UBorder* KeyBox = WidgetTree->ConstructWidget<UBorder>();
-		KeyBox->SetBrushColor(Theme.Accent);
-		KeyBox->SetPadding(PDInteractionPromptWidget::KeyPadding);
-		PromptRow->AddChildToHorizontalBox(KeyBox);
-		UCommonTextBlock* KeyText = WidgetTree->ConstructWidget<UCommonTextBlock>();
-		KeyText->SetText(Text(TEXT("Prompt.Key")));
-		KeyBox->AddChild(KeyText);
+		UPDInputKeyWidget* KeyIcon = WidgetTree->ConstructWidget<UPDInputKeyWidget>();
+		KeyIcon->IconHeight = 28.f;
+		KeyIcon->SetKey(EKeys::E);
+		PromptRow->AddChildToHorizontalBox(KeyIcon)->SetVerticalAlignment(VAlign_Center);
 		ActionText = WidgetTree->ConstructWidget<UCommonTextBlock>();
 		UHorizontalBoxSlot* ActionSlot = PromptRow->AddChildToHorizontalBox(ActionText);
 		ActionSlot->SetPadding(PDInteractionPromptWidget::ActionPadding);
 		ActionSlot->SetVerticalAlignment(VAlign_Center);
 
-		for (UCommonTextBlock* Line : { KeyText, ActionText.Get(), NameText.Get() })
+		for (UCommonTextBlock* Line : { ActionText.Get(), NameText.Get() })
 		{
 			FSlateFontInfo Font = Theme.BodyFont.FontObject ? Theme.BodyFont : Line->GetFont();
 			Font.Size = Theme.BodyFontSize;

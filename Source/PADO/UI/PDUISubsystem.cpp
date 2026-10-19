@@ -35,12 +35,28 @@
 #include "InputAction.h"
 #include "UI/Raid/PDRaidLoadingWidget.h"
 #include "UI/Save/PDSaveStatusWidget.h"
+#include "NPC/PDServiceNPC.h"
+#include "PADO/Inventory/PDInventoryCommandComponent.h"
+#include "UI/NPC/PDServiceNPCUIUtils.h"
+#include "UI/NPC/PDTradeViewModel.h"
+#include "UI/NPC/Quest/PDNPCQuestWidget.h"
+#include "UI/NPC/Quest/PDQuestSnapshot.h"
+#include "UI/NPC/Quest/PDQuestViewModel.h"
+#include "UI/NPC/Widget/PDNPCTradeWidget.h"
+#include "UI/NPC/Widget/PDTradeInventoryPanel.h"
 #include "UI/Raid/PDRaidHUDWidget.h"
 #include "UI/Raid/ViewModel/PDRaidHUDViewModel.h"
 #include "UI/Station/PDStationHUDWidget.h"
 #include "UI/Station/PDStationPrepWidget.h"
 #include "UI/Station/ViewModel/PDStationViewModel.h"
 #include "UObject/UObjectGlobals.h"
+
+namespace PDUISubsystem
+{
+	/** 설정에서 NPC 창을 비웠을 때 쓰는 기본 창이다. 테스트 NPC와 같은 창이다. */
+	const TCHAR* const DefaultNPCScreenPath = TEXT("/Game/PADO/UI/NPC/WBP_NPCTrade.WBP_NPCTrade_C");
+	const TCHAR* const DefaultNPCQuestPath = TEXT("/Game/PADO/UI/NPC/WBP_NPCQuest.WBP_NPCQuest_C");
+}
 
 namespace
 {
@@ -322,6 +338,7 @@ void UPDUISubsystem::CreatePrimaryLayout(APlayerController* PlayerController)
 			OpenWorldScreens();
 			SaveStatusWidget = CreateWidget<UPDSaveStatusWidget>(PlayerController, UPDSaveStatusWidget::StaticClass());
 			if (SaveStatusWidget) SaveStatusWidget->AddToPlayerScreen(100);
+			BindServiceCommands(PlayerController);
 		}
 		UE_LOG(LogPDUI, Log, TEXT("Created primary layout %s for %s (net mode %d)."),
 			*GetNameSafe(PrimaryLayout), *GetNameSafe(PlayerController), static_cast<int32>(PlayerController->GetNetMode()));
@@ -580,6 +597,121 @@ void UPDUISubsystem::HandleStationPrepAction()
 	PushWidgetToLayer(EPDUILayer::Menu, PrepClass ? PrepClass : TSubclassOf<UCommonActivatableWidget>(UPDStationPrepWidget::StaticClass()));
 }
 
+void UPDUISubsystem::BindServiceCommands(APlayerController* PlayerController)
+{
+	UnbindServiceCommands();
+	UPDInventoryCommandComponent* Commands = PlayerController ? PlayerController->FindComponentByClass<UPDInventoryCommandComponent>() : nullptr;
+	if (!Commands)
+	{
+		return;
+	}
+	ServiceCommands = Commands;
+	ServiceChangedHandle = Commands->OnOpenedServiceChanged.AddUObject(this, &ThisClass::HandleOpenedServiceChanged);
+	HandleOpenedServiceChanged();
+}
+
+void UPDUISubsystem::UnbindServiceCommands()
+{
+	if (UPDInventoryCommandComponent* Commands = ServiceCommands.Get())
+	{
+		Commands->OnOpenedServiceChanged.Remove(ServiceChangedHandle);
+	}
+	ServiceChangedHandle.Reset();
+	ServiceCommands.Reset();
+	ServiceScreen.Reset();
+	ServiceScreenNPC.Reset();
+}
+
+void UPDUISubsystem::HandleOpenedServiceChanged()
+{
+	UPDInventoryCommandComponent* Commands = ServiceCommands.Get();
+	const APDServiceNPC* NPC = Commands ? Cast<APDServiceNPC>(Commands->GetOpenedService()) : nullptr;
+	UPDNPCTradeWidget* Screen = ServiceScreen.Get();
+	if (Screen && Screen->IsActivated() && ServiceScreenNPC.Get() == NPC)
+	{
+		return;
+	}
+
+	// 서버가 이용을 끝냈거나(거리를 벗어남·출격 준비) 다른 NPC로 바뀌었다. 먼저 비워서 이 닫힘이 서버로 다시 가지 않게 한다.
+	ServiceScreen.Reset();
+	ServiceScreenNPC.Reset();
+	if (Screen && Screen->IsActivated())
+	{
+		RemoveWidget(Screen);
+	}
+	if (!NPC)
+	{
+		return;
+	}
+
+	const UPDUISettings* Settings = GetDefault<UPDUISettings>();
+	TSubclassOf<UPDNPCTradeWidget> ScreenClass = Settings->NPCServiceScreenClass.LoadSynchronous();
+	if (!ScreenClass)
+	{
+		ScreenClass = LoadClass<UPDNPCTradeWidget>(nullptr, PDUISubsystem::DefaultNPCScreenPath);
+	}
+	Screen = ScreenClass ? Cast<UPDNPCTradeWidget>(PushWidgetToLayer(EPDUILayer::Menu, ScreenClass)) : nullptr;
+	if (!Screen)
+	{
+		UE_LOG(LogPDUI, Warning, TEXT("NPC screen could not be opened (class %s)."), *GetNameSafe(ScreenClass));
+		Commands->CloseContainer();
+		return;
+	}
+	ServiceScreen = Screen;
+	ServiceScreenNPC = NPC;
+	// 창은 다시 쓰일 수 있다(CommonUI 풀). 이전 연결을 지우고 이번 창에만 묶는다.
+	Screen->OnDeactivated().RemoveAll(this);
+	Screen->OnDeactivated().AddUObject(this, &ThisClass::HandleServiceScreenDeactivated, TWeakObjectPtr<UPDNPCTradeWidget>(Screen));
+
+	// 거래는 아직 연결 전이다. 이전 NPC의 상품을 지워서 "연결 중"으로 보이게 한다.
+	if (Screen->ViewModel)
+	{
+		Screen->ViewModel->ClearShop();
+	}
+	PDServiceNPCUI::ConfigureScreen(*Screen, *NPC);
+	// 거래 탭의 왼쪽 칸은 내 가방·배낭이다. 끌어 놓기·더블클릭으로 판매 칸에 올린다(확정은 거래 연결 후).
+	UPDTradeInventoryPanel* Panel = PDServiceNPCUI::GetTabs(NPC->GetServiceRole()).Contains(EPDServiceTab::Trade)
+		? CreateWidget<UPDTradeInventoryPanel>(Screen->GetOwningPlayer(), UPDTradeInventoryPanel::StaticClass()) : nullptr;
+	if (Panel)
+	{
+		PDServiceNPCUI::ConnectInventory(*Screen, *Panel, *NPC);
+	}
+	else
+	{
+		Screen->SetInventoryWidget(nullptr);
+	}
+
+	UPDQuestViewModel* Quest = FindOrCreateViewModel<UPDQuestViewModel>();
+	FPDQuestSnapshot QuestState;
+	TSubclassOf<UPDNPCQuestWidget> QuestClass;
+	if (Quest && PDServiceNPCUI::MakeQuestSnapshot(*NPC, QuestState))
+	{
+		Quest->ClearContext();
+		Quest->SetSnapshot(QuestState);
+		QuestClass = Settings->NPCQuestWidgetClass.LoadSynchronous();
+		if (!QuestClass)
+		{
+			QuestClass = LoadClass<UPDNPCQuestWidget>(nullptr, PDUISubsystem::DefaultNPCQuestPath);
+		}
+	}
+	Screen->SetQuestWidget(QuestClass ? CreateWidget<UPDNPCQuestWidget>(Screen->GetOwningPlayer(), QuestClass) : nullptr);
+}
+
+void UPDUISubsystem::HandleServiceScreenDeactivated(TWeakObjectPtr<UPDNPCTradeWidget> Screen)
+{
+	if (!Screen.IsValid() || ServiceScreen != Screen)
+	{
+		return;
+	}
+	ServiceScreen.Reset();
+	ServiceScreenNPC.Reset();
+	UPDInventoryCommandComponent* Commands = ServiceCommands.Get();
+	if (Commands && Commands->GetOpenedService())
+	{
+		Commands->CloseContainer();
+	}
+}
+
 void UPDUISubsystem::DestroyPrimaryLayout()
 {
 	if (GameMenuInputProcessor && FSlateApplication::IsInitialized())
@@ -588,6 +720,7 @@ void UPDUISubsystem::DestroyPrimaryLayout()
 	}
 	GameMenuInputProcessor.Reset();
 	UnbindStationPrepInput();
+	UnbindServiceCommands();
 	if (SaveStatusWidget)
 	{
 		SaveStatusWidget->RemoveFromParent();

@@ -1,4 +1,5 @@
 #include "UI/Raid/PDRaidHUDWidget.h"
+#include "UI/Common/PDInputKeyWidget.h"
 
 #include "Blueprint/WidgetTree.h"
 #include "Components/CanvasPanel.h"
@@ -235,20 +236,9 @@ int32 UPDRaidHUDWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Geo
 		FSlateDrawElement::MakeText(Out, Layer + 2, Geometry.ToPaintGeometry(FVector2D(1.f), FSlateLayoutTransform(Position * Scale)),
 			Display, Sized, ESlateDrawEffect::None, Color);
 	};
-	const auto KeyChip = [&](FVector2D Position, const FText& Key, int32 FontSize)
+	const auto KeyChip = [&](FVector2D Position, const FKey& Key, int32 FontSize)
 	{
-		// 키 이름을 테두리 칸에 넣어 다른 숫자와 구분한다. 칸은 글꼴의 실제 줄 높이를 감싼다.
-		const FVector2D Measured = TextSize(Key, FontSize);
-		const FVector2D Origin = Position - FVector2D(4.f, 1.f);
-		const FVector2D Extent(FMath::Max(FontSize * 1.1f, Measured.X) + 8.f, Measured.Y + 2.f);
-		FLinearColor Border = Theme->Foreground;
-		Border.A = .55f;
-		Box(Origin, Extent, FLinearColor(0.f, 0.f, 0.f, .35f));
-		Box(Origin, { Extent.X, Px }, Border);
-		Box({ Origin.X, Origin.Y + Extent.Y - Px }, { Extent.X, Px }, Border);
-		Box(Origin, { Px, Extent.Y }, Border);
-		Box({ Origin.X + Extent.X - Px, Origin.Y }, { Px, Extent.Y }, Border);
-		Label(Position, Key, FontSize, Theme->Foreground);
+		PDInputKey::Draw(Out, Layer + 3, Geometry, Position - FVector2D(4.f, 2.f), Key.GetDisplayName(false), FontSize * 1.85f, Scale, Key);
 	};
 	const auto Triangle = [&](float CenterX, float Top, float Width, float Height, FLinearColor Color)
 	{
@@ -282,7 +272,7 @@ int32 UPDRaidHUDWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Geo
 		// 제목·탈출구 이름·남은 시간 안내·시각을 한 줄씩 둔다. 숫자 폭이 넓은 글꼴에서도 겹치지 않는다.
 		PanelBox({26,26}, {240,126}, Panel);
 		Label({42,36}, ST(TEXT("Extraction.Title")), 13, Theme->Muted);
-		KeyChip({231,36}, GetDefault<UPDUISettings>()->ExtractionListKey.GetDisplayName(false), 12);
+		KeyChip({231,36}, GetDefault<UPDUISettings>()->ExtractionListKey, 12);
 		const FPDRaidHUDExtraction* Exit = ViewModel->GetSelectedExtraction();
 		Label({42,56}, Exit ? Exit->Name : ST(TEXT("Extraction.UnavailableData")), 18, Theme->Foreground, 208);
 		Label({42,84}, ST(TEXT("Time.Remaining")), 11, Theme->Muted, 120);
@@ -420,14 +410,16 @@ int32 UPDRaidHUDWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Geo
 
 	// 무기 번호는 장착칸을 따라간다. 선택 상태의 복제만 애니메이션 목표로 삼는다.
 	const float Right = Bounds.X - 26.f;
+	constexpr float WeaponWidth = 250.f;
+	constexpr float WeaponHeight = 88.f;
 	for (int32 I = 0; I < 2; ++I)
 	{
 		const float Blend = FMath::SmoothStep(0.f,1.f,WeaponBlend[I]);
-		const float Width = FMath::Lerp(174.f,250.f,Blend);
-		const float Height = FMath::Lerp(55.f,88.f,Blend);
-		const float Y = FMath::Lerp(Bottom-154.f,Bottom-88.f,Blend);
+		const float Width = FMath::Lerp(174.f,WeaponWidth,Blend);
+		const float Height = FMath::Lerp(55.f,WeaponHeight,Blend);
+		const float Y = FMath::Lerp(Bottom-154.f,Bottom-WeaponHeight,Blend);
 		PanelBox({Right-Width,Y}, {Width,Height}, FMath::Lerp(Panel,Theme->Surface,Blend));
-		Label({Right-Width+9,Y+6}, FText::AsNumber(I+1), 12, Theme->Foreground);
+		PDInputKey::Draw(Out, Layer + 3, Geometry, {Right-Width+7,Y+5}, FText::AsNumber(I+1), 22.f, Scale);
 		if (ViewModel->Weapons.IsValidIndex(I))
 		{
 			const auto& Weapon = ViewModel->Weapons[I];
@@ -447,34 +439,48 @@ int32 UPDRaidHUDWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Geo
 		}
 	}
 
-	// 탄약은 바탕 패널 위에 둔다. 패널은 큰 무기 칸 왼쪽에 오른쪽 끝을 맞추고 글자 폭만큼 왼쪽으로 늘어난다.
-	const float QuickX = Right - 485.f;
-	constexpr float AmmoPanelTop = 132.f;
+	// 퀵슬롯은 선택된 무기 칸과 높이가 같은 정사각형이다. 무기 칸 왼쪽에 간격을 두고 오른쪽 끝을 맞춘다.
+	constexpr float QuickSize = WeaponHeight;
+	constexpr float QuickGap = 6.f;
+	constexpr float WeaponGap = 8.f;
+	const float QuickRight = Right - WeaponWidth - WeaponGap;
+	const float QuickX = QuickRight - 4.f * QuickSize - 3.f * QuickGap;
+
+	// 탄약은 퀵슬롯 바로 위 바탕 패널에 둔다. 오른쪽 끝을 퀵슬롯에 맞추고 글자 폭만큼 왼쪽으로 늘어난다.
+	constexpr float AmmoPanelHeight = 60.f;
+	constexpr float AmmoPanelTop = QuickSize + WeaponGap + AmmoPanelHeight;
 	if (ViewModel->bHasMagazine)
 	{
 		const FText AmmoCount = FText::Format(ST(TEXT("Ammo.Count")), FText::AsNumber(ViewModel->LoadedAmmo), FText::AsNumber(ViewModel->ReserveAmmo));
-		const float AmmoWidth = FMath::Max(190.f, 69.f + TextWidth(AmmoCount, 26));
-		const float AmmoLeft = Right - 258.f - AmmoWidth;
-		PanelBox({AmmoLeft,Bottom-AmmoPanelTop}, {AmmoWidth, 60.f}, Panel);
-		KeyChip({AmmoLeft+9,Bottom-111}, GetDefault<UPDUISettings>()->AmmoListKey.GetDisplayName(false), 12);
-		if (BulletIcon.GetResourceObject()) Box({AmmoLeft+31,Bottom-122}, {12,28}, Theme->Foreground, &BulletIcon);
-		else { OutlinedBox({AmmoLeft+34,Bottom-119}, {7,19}, Theme->Foreground); Box({AmmoLeft+33,Bottom-99}, {9,6}, Theme->Muted); }
-		Label({AmmoLeft+57,Bottom-126}, AmmoCount, 26, Theme->Foreground);
-		if (ViewModel->bReloading) Label({AmmoLeft+12,Bottom-89}, ST(TEXT("Ammo.Reloading")), 11, Theme->Muted);
+		const float ExtraKeyWidth = FMath::Max(0.f, float(PDInputKey::Measure(GetDefault<UPDUISettings>()->AmmoListKey, 22.2f).X) - 22.2f);
+		const float AmmoWidth = FMath::Max(190.f, 69.f + ExtraKeyWidth + TextWidth(AmmoCount, 26));
+		const float AmmoLeft = QuickRight - AmmoWidth;
+		const float AmmoTop = Bottom - AmmoPanelTop;
+		PanelBox({AmmoLeft,AmmoTop}, {AmmoWidth, AmmoPanelHeight}, Panel);
+		KeyChip({AmmoLeft+9,AmmoTop+21}, GetDefault<UPDUISettings>()->AmmoListKey, 12);
+		if (BulletIcon.GetResourceObject()) Box({AmmoLeft+31+ExtraKeyWidth,AmmoTop+10}, {12,28}, Theme->Foreground, &BulletIcon);
+		else { OutlinedBox({AmmoLeft+34+ExtraKeyWidth,AmmoTop+13}, {7,19}, Theme->Foreground); Box({AmmoLeft+33+ExtraKeyWidth,AmmoTop+33}, {9,6}, Theme->Muted); }
+		Label({AmmoLeft+57+ExtraKeyWidth,AmmoTop+6}, AmmoCount, 26, Theme->Foreground);
+		if (ViewModel->bReloading) Label({AmmoLeft+12,AmmoTop+43}, ST(TEXT("Ammo.Reloading")), 11, Theme->Muted);
 	}
 	for (int32 I = 0; I < 4; ++I)
 	{
-		const float X = QuickX + I*54.f;
-		PanelBox({X,Bottom-60}, {49,60}, ViewModel->SelectedQuickslot == I ? Theme->Surface : Panel);
-		if (ViewModel->SelectedQuickslot == I) Box({X,Bottom-3}, {49,3}, Theme->Accent);
-		// 키 재지정을 따르는 실제 퀵슬롯 키 이름이다.
-		Label({X+6,Bottom-57}, PDInventoryUI::GetQuickslotKeyText(I, this), 11, Theme->Muted, 37);
+		const float X = QuickX + I * (QuickSize + QuickGap);
+		const float Y = Bottom - QuickSize;
+		PanelBox({X,Y}, {QuickSize,QuickSize}, ViewModel->SelectedQuickslot == I ? Theme->Surface : Panel);
+		if (ViewModel->SelectedQuickslot == I) Box({X,Bottom-3}, {QuickSize,3}, Theme->Accent);
+		// 키 재지정을 따르는 실제 퀵슬롯 키 이름이다. 아이콘은 가운데, 개수는 오른쪽 아래다.
+		PDInputKey::Draw(Out, Layer + 3, Geometry, {X+7,Y+5}, PDInventoryUI::GetQuickslotKeyText(I, this), 22.f, Scale, PDInventoryUI::GetQuickslotKey(I, this));
 		if (ViewModel->Quickslots.IsValidIndex(I))
 		{
 			const auto& Item = ViewModel->Quickslots[I];
-			ItemIcon({X+12,Bottom-44}, {27,27}, Item.Icon);
-			if (!Item.Icon) Label({X+6,Bottom-39}, ST(Item.ItemId.IsValid() ? TEXT("Quick.Item") : TEXT("Quick.Empty")), 11, Theme->Foreground, 37);
-			if (Item.ItemId.IsValid()) Label({X+30,Bottom-17}, FText::AsNumber(Item.Count), 11, Theme->Foreground);
+			ItemIcon({X+18,Y+20}, {52,52}, Item.Icon);
+			if (!Item.Icon) Label({X+8,Y+36}, ST(Item.ItemId.IsValid() ? TEXT("Quick.Item") : TEXT("Quick.Empty")), 12, Theme->Foreground, QuickSize-16);
+			if (Item.ItemId.IsValid())
+			{
+				const FText Count = FText::AsNumber(Item.Count);
+				Label({X+QuickSize-8-TextWidth(Count, 13),Y+QuickSize-22}, Count, 13, Theme->Foreground);
+			}
 		}
 	}
 	if (ViewModel->bAmmoListOpen)
@@ -484,8 +490,8 @@ int32 UPDRaidHUDWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Geo
 		const int32 Candidate = ViewModel->AmmoChoices.IndexOfByPredicate([this](const auto& C) { return C.ItemId == ViewModel->CandidateAmmo; });
 		const int32 First = FMath::Clamp(Candidate - 2, 0, ViewModel->AmmoChoices.Num() - Count);
 		const float MenuHeight = Count * 35.f + 60.f;
-		const float MenuY = Bottom - AmmoPanelTop - 8.f - MenuHeight;
-		const float ListX = Right - 258.f - 255.f;
+		const float MenuY = Bottom - AmmoPanelTop - WeaponGap - MenuHeight;
+		const float ListX = QuickRight - 255.f;
 		PanelBox({ListX,MenuY}, {255,MenuHeight}, Panel);
 		Label({ListX+12,MenuY+8}, ST(TEXT("Ammo.Title")), 13, Theme->Muted);
 		for (int32 Row = 0; Row < Count; ++Row)
@@ -522,14 +528,27 @@ int32 UPDRaidHUDWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Geo
 		Box({Left+12,Y+30}, {GaugeWidth-24,5}, Theme->Surface);
 		Box({Left+12,Y+30}, {(GaugeWidth-24) * FMath::Clamp(1.f - ViewModel->TimedActionRemaining / ViewModel->TimedActionDuration, 0.f, 1.f),5}, Theme->Accent);
 	}
+ else if (ViewModel->bShowRevivePrompt && !ViewModel->bDowned)
+ {
+  constexpr float IconHeight = 28.f;
+  const float Y = MiddleY + 46.f;
+  const FText Hint = FText::Format(ST(TEXT("Hint.ReviveHold")), ViewModel->ReviveTargetName);
+  const float KeyWidth = PDInputKey::Measure(ViewModel->ReviveInteractKey, IconHeight).X;
+  const float Total = KeyWidth + 10.f + TextWidth(Hint, 13);
+  const float X = Center - Total * .5f;
+  PanelBox({X-12.f,Y}, {Total+24.f,36.f}, Panel);
+  PDInputKey::Draw(Out, Layer+3, Geometry, {X,Y+4.f}, ViewModel->ReviveInteractKey.GetDisplayName(false), IconHeight, Scale, ViewModel->ReviveInteractKey);
+  Label({X+KeyWidth+10.f,Y+8.f}, Hint, 13, Theme->Foreground);
+ }
+
 	// 동료에게도 쓸 수 있는 아이템을 들면 게이지 자리에 자신·동료 사용 키를 안내한다. 사용을 시작하면 게이지가 대신한다.
 	else if (ViewModel->bShowUseHints && !ViewModel->bDowned)
 	{
 		constexpr int32 KeyFontSize = 12;
-		constexpr int32 HintFontSize = 13;
-		constexpr float IconSize = 20.f;
-		constexpr float ChipGap = 8.f;
-		constexpr float HintGap = 26.f;
+		constexpr int32 HintFontSize = 15;
+		constexpr float IconSize = 32.f;
+		constexpr float ChipGap = 10.f;
+		constexpr float HintGap = 30.f;
 		const float Y = MiddleY + 46.f;
 		const auto KeyLabel = [&](const FKey& Key)
 		{
@@ -540,7 +559,7 @@ int32 UPDRaidHUDWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Geo
 		// 아이콘을 지정한 키는 아이콘, 아니면 키 칸(KeyChip과 같은 폭)이다.
 		const auto ChipWidth = [&](const FKey& Key)
 		{
-			return KeyIcons.Contains(Key) ? IconSize : FMath::Max(KeyFontSize * 1.1f, TextWidth(KeyLabel(Key), KeyFontSize)) + 8.f;
+			return KeyIcons.Contains(Key) ? IconSize : PDInputKey::Measure(Key, IconSize).X;
 		};
 		const TPair<FKey, FText> Hints[] = {
 			{ ViewModel->SelfUseKey, ST(TEXT("Hint.UseSelf")) },
@@ -548,13 +567,13 @@ int32 UPDRaidHUDWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Geo
 		float Total = HintGap * (UE_ARRAY_COUNT(Hints) - 1);
 		for (const auto& Hint : Hints) Total += ChipWidth(Hint.Key) + ChipGap + TextWidth(Hint.Value, HintFontSize);
 		float X = Center - Total * .5f;
-		PanelBox({X - 12.f, Y}, {Total + 24.f, 32.f}, Panel);
+		PanelBox({X - 14.f, Y}, {Total + 28.f, 42.f}, Panel);
 		for (const auto& Hint : Hints)
 		{
-			if (const FSlateBrush* Icon = KeyIcons.Find(Hint.Key)) Box({X, Y + 6.f}, {IconSize, IconSize}, Theme->Foreground, Icon);
-			else KeyChip({X + 4.f, Y + 7.f}, KeyLabel(Hint.Key), KeyFontSize);
+			if (const FSlateBrush* Icon = KeyIcons.Find(Hint.Key)) Box({X, Y + 5.f}, {IconSize, IconSize}, Theme->Foreground, Icon);
+			else PDInputKey::Draw(Out, Layer + 3, Geometry, {X, Y + 5.f}, KeyLabel(Hint.Key), IconSize, Scale, Hint.Key);
 			X += ChipWidth(Hint.Key) + ChipGap;
-			Label({X, Y + 6.f}, Hint.Value, HintFontSize, Theme->Foreground);
+			Label({X, Y + 10.f}, Hint.Value, HintFontSize, Theme->Foreground);
 			X += TextWidth(Hint.Value, HintFontSize) + HintGap;
 		}
 	}

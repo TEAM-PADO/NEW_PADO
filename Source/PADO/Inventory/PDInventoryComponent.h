@@ -126,6 +126,11 @@ public:
 	bool IsBackpackEmpty() const;
 	/** Reconcile equipped stats, effects and exact passive grants after ASC init/reset or state changes. */
 	void RefreshEquipmentEffects(bool bRestartPassives = false);
+	/**
+	 * 서버에서, 조종하는 몸의 착용 외형을 장착칸에 맞춘다. 상태를 반영할 때마다, 그리고 새 몸이 연결될 때
+	 * 부른다. 착용 목록은 몸의 Equipment Visual Component가 모두에게 복제한다.
+	 */
+	void RefreshEquipmentVisuals() const;
 	/** A passive's network-stable SourceObject is its definition; resolve its exact live instance here. */
 	UFUNCTION(BlueprintPure, Category = "PD|Inventory|Equipment")
 	bool GetEquipmentItemForAbility(const UGameplayAbility* Ability, FPDItemInstance& OutItem) const;
@@ -313,6 +318,9 @@ public:
 
 	/** 개인 창고 요청(TakeFromStash 등)인가. */
 	static bool IsStashCommand(EPDInventoryCommandType Type);
+
+	/** 창고 정렬의 종류 순서다(무기 0 → 장비 → 탄약 → 소모품 → 재료 → 기타). 아이템 ID 태그의 갈래로 정한다. */
+	static int32 GetSortCategory(const FGameplayTag& ItemId);
 
 	/**
 	 * 창고 요청을 처리한다. 명령 컴포넌트가 창고를 열어 둔 플레이어의 요청만 넘긴다. 인벤토리·장착칸·

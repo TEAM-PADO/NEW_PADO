@@ -5,6 +5,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "PADO/Core/Raid/PDRaidGameState.h"
 #include "PADO/Core/Station/PDStationGameState.h"
+#include "PADO/Core/Station/Struct/PDStationParticipant.h"
 #include "EngineUtils.h"
 #include "Misc/AutomationTest.h"
 #include "NativeGameplayTags.h"
@@ -37,6 +38,23 @@
 #include "PADO/Item/Trait/PDItemAmmoTrait.h"
 #include "PADO/Item/Trait/PDItemMagazineTrait.h"
 #include "PADO/Item/Trait/PDItemQuickslotTrait.h"
+#include "PADO/NPC/PDServiceNPC.h"
+#include "PADO/UI/Inventory/PDInventoryItemWidget.h"
+#include "PADO/UI/Inventory/PDInventoryUISettings.h"
+#include "PADO/UI/NPC/PDServiceNPCUIUtils.h"
+#include "PADO/UI/NPC/PDTradeViewModel.h"
+#include "PADO/UI/NPC/Widget/PDNPCTradeWidget.h"
+#include "PADO/UI/NPC/Widget/PDTradeInventoryPanel.h"
+#include "PADO/UI/Inventory/PDStashPageTabsWidget.h"
+#include "Engine/TextureRenderTarget2D.h"
+#include "HAL/FileManager.h"
+#include "ImageUtils.h"
+#include "Misc/App.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "Serialization/BufferArchive.h"
+#include "Slate/WidgetRenderer.h"
+#include "UObject/UObjectIterator.h"
 #include "PADO/Character/PDHealthComponent.h"
 #include "PADO/Tests/PDCharacterTestUtils.h"
 #include "PADO/Tests/PDTestWorldUtils.h"
@@ -3200,6 +3218,415 @@ bool FPDInventoryStashCommandsTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("인벤토리는 시체로 간다."), Inventory->GetContainer().GetUsedSlotCount(), 0);
 	AdvanceWorldTime(*World, 0.3f);
 	TestNull(TEXT("죽으면 다음 검사에서 창고가 닫힌다."), Commands->GetOpenedStashAccess());
+
+	PDTestWorldUtils::DestroyTestWorld(World);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDInventoryStashWithInventoryTest,
+	"PADO.Inventory.Stash.OpenWithInventory",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDInventoryStashWithInventoryTest::RunTest(const FString& Parameters)
+{
+	using namespace PDInventoryTests;
+	FWorldContext* WorldContext = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(WorldContext);
+	const FQuickslotItemSet Items = MakeQuickslotItemSet();
+	UPDInventoryComponent* Inventory = nullptr;
+	ATPSCharacterBase* Body = World ? SpawnPicker(World, Items.World.Catalog, Inventory) : nullptr;
+	APDPlayerController* Controller = World ? World->SpawnActor<APDPlayerController>() : nullptr;
+	UPDInventoryCommandComponent* Commands = Controller ? Controller->GetInventoryCommandComponent() : nullptr;
+	// 손이 닿지 않는 먼 곳에 둔다. 인벤토리와 함께 여는 창고(거점·정거장)는 거리를 보지 않는다.
+	UPDStashAccessComponent* Access = SpawnStashKeeper(World, FVector(5000.0f, 0.0f, 0.0f));
+	if (!TestNotNull(TEXT("인벤토리를 가진 몸을 만든다."), Body) ||
+		!TestNotNull(TEXT("명령 컴포넌트를 가진 컨트롤러를 만든다."), Commands) ||
+		!TestNotNull(TEXT("창고지기를 만든다."), Access))
+	{
+		PDTestWorldUtils::DestroyTestWorld(World);
+		return false;
+	}
+	Controller->PlayerState = Body->GetPlayerState();
+	Controller->SetPawn(Body);
+	Body->Controller = Controller;
+
+	// 설정이 꺼진 창고만 있으면(레이드 등) 인벤토리를 열어도 창고는 열리지 않는다.
+	TestNull(TEXT("인벤토리와 함께 여는 창고가 없다."), UPDStashAccessComponent::FindInventoryStash(World));
+	Commands->RequestOpenInventoryStash();
+	TestFalse(TEXT("설정이 없으면 창고를 열지 않는다."), Commands->IsStashOpen());
+	TestFalse(TEXT("멀리 있는 일반 창고는 거리 검사에 걸린다."), Commands->CanAccessStash(*Access));
+
+	// 거점·정거장 창고는 인벤토리와 함께 멀리서도 열리고, 거리 검사로 닫히지 않는다.
+	Access->SetOpenWithInventory(true);
+	TestTrue(TEXT("이 월드의 인벤토리 창고를 찾는다."), UPDStashAccessComponent::FindInventoryStash(World) == Access);
+	Commands->RequestOpenInventoryStash();
+	TestTrue(TEXT("멀리서도 인벤토리와 함께 창고가 열린다."), Commands->GetOpenedStashAccess() == Access);
+	AdvanceWorldTime(*World, 0.3f);
+	TestTrue(TEXT("거리 검사로 닫히지 않는다."), Commands->IsStashOpen());
+
+	// 열린 창고에는 명령 컴포넌트로 넣을 수 있다. 칸을 고르지 않으면 빈 칸에 자동으로 넣는다(검색 보기에서 놓기).
+	Inventory->ServerCreateItem(TAG_Test_Material, 3);
+	Commands->SubmitCommand(MakeStashCommand(*Inventory, EPDInventoryCommandType::PutIntoStash, 0));
+	TestEqual(TEXT("빈 칸에 자동으로 넣는다."), Inventory->CountInStash(TAG_Test_Material), 3);
+
+	// 정렬: 나뉜 같은 아이템 묶음을 합치고 0번 칸부터 빈틈없이 다시 채운다.
+	Commands->SubmitCommand(MakeStashCommand(*Inventory, EPDInventoryCommandType::SplitInStash, FindStashSlotOf(*Inventory, TAG_Test_Material), INDEX_NONE, 1));
+	const FPDItemContainerEntry* LooseStack = Inventory->GetStash().GetEntries().FindByPredicate(
+		[](const FPDItemContainerEntry& Entry) { return Entry.Item.ItemId == TAG_Test_Material && Entry.Item.Quantity == 1; });
+	if (TestNotNull(TEXT("나뉜 묶음이 생긴다."), LooseStack))
+	{
+		Commands->SubmitCommand(MakeStashCommand(*Inventory, EPDInventoryCommandType::MoveInStash, LooseStack->SlotIndex, 20));
+	}
+	Inventory->ServerCreateInStash(TAG_Test_Rare, 1);
+	FPDInventoryCommand Sort;
+	Sort.Type = EPDInventoryCommandType::SortStash;
+	Commands->SubmitCommand(Sort);
+	const TArray<FPDItemContainerEntry>& Sorted = Inventory->GetStash().GetEntries();
+	TestEqual(TEXT("같은 아이템 묶음을 합친다."), Sorted.Num(), 2);
+	TestTrue(TEXT("앞칸부터 빈틈없이 채운다."), Inventory->GetStash().FindBySlot(0) && Inventory->GetStash().FindBySlot(1) && !Inventory->GetStash().FindBySlot(20));
+	TestEqual(TEXT("합친 재료 수량은 그대로다."), Inventory->CountInStash(TAG_Test_Material), 3);
+	TestTrue(TEXT("종류 순서: 무기 → 장비 → 탄약 → 소모품 → 재료 → 기타"),
+		UPDInventoryComponent::GetSortCategory(FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Weapon"), false)) <
+		UPDInventoryComponent::GetSortCategory(FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Ammo"), false)) &&
+		UPDInventoryComponent::GetSortCategory(FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Ammo"), false)) <
+		UPDInventoryComponent::GetSortCategory(FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Consumable"), false)) &&
+		UPDInventoryComponent::GetSortCategory(FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Consumable"), false)) <
+		UPDInventoryComponent::GetSortCategory(FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Material"), false)) &&
+		UPDInventoryComponent::GetSortCategory(FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Material"), false)) <
+		UPDInventoryComponent::GetSortCategory(TAG_Test_Material));
+
+	Commands->CloseContainer();
+	Sort.Type = EPDInventoryCommandType::SortStash;
+	const int32 RevisionBeforeClosedSort = Inventory->GetRevision();
+	Commands->SubmitCommand(Sort);
+	TestEqual(TEXT("창고가 닫혀 있으면 정렬하지 않는다."), Inventory->GetRevision(), RevisionBeforeClosedSort);
+	TestFalse(TEXT("인벤토리를 닫으면 창고도 닫힌다."), Commands->IsStashOpen());
+
+	PDTestWorldUtils::DestroyTestWorld(World);
+	return true;
+}
+
+namespace PDInventoryTests
+{
+	/** 정거장 준비 상태를 재현한다. 실제 준비 전환은 정거장 코어가 한다. */
+	void SetStationReady(APDStationGameState& Station, APlayerState* Player, const bool bReady)
+	{
+		const FStructProperty* Property = FindFProperty<FStructProperty>(
+			APDStationGameState::StaticClass(), TEXT("Snapshot"));
+		check(Property);
+		FPDStationSnapshot* Snapshot = Property->ContainerPtrToValuePtr<FPDStationSnapshot>(&Station);
+		Snapshot->Participants.Reset();
+		FPDStationParticipant& Participant = Snapshot->Participants.AddDefaulted_GetRef();
+		Participant.PlayerState = Player;
+		Participant.bReady = bReady;
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDInventoryServiceSessionTest,
+	"PADO.Inventory.Service.Session",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDInventoryServiceSessionTest::RunTest(const FString& Parameters)
+{
+	using namespace PDInventoryTests;
+	FWorldContext* WorldContext = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(WorldContext);
+	const FQuickslotItemSet Items = MakeQuickslotItemSet();
+	UPDInventoryComponent* Inventory = nullptr;
+	ATPSCharacterBase* Body = World ? SpawnPicker(World, Items.World.Catalog, Inventory) : nullptr;
+	APDPlayerController* Controller = World ? World->SpawnActor<APDPlayerController>() : nullptr;
+	UPDInventoryCommandComponent* Commands = Controller ? Controller->GetInventoryCommandComponent() : nullptr;
+	APDServiceNPC* Near = World ? World->SpawnActor<APDServiceNPC>(FVector(150.0f, 0.0f, 0.0f), FRotator::ZeroRotator) : nullptr;
+	APDServiceNPC* Far = World ? World->SpawnActor<APDServiceNPC>(FVector(5000.0f, 0.0f, 0.0f), FRotator::ZeroRotator) : nullptr;
+	UPDStashAccessComponent* Access = SpawnStashKeeper(World, FVector(5000.0f, 300.0f, 0.0f));
+	if (!TestNotNull(TEXT("인벤토리를 가진 몸을 만든다."), Body) ||
+		!TestNotNull(TEXT("명령 컴포넌트를 가진 컨트롤러를 만든다."), Commands) ||
+		!TestNotNull(TEXT("서비스 NPC를 만든다."), Near) ||
+		!TestNotNull(TEXT("먼 서비스 NPC를 만든다."), Far) ||
+		!TestNotNull(TEXT("창고지기를 만든다."), Access))
+	{
+		PDTestWorldUtils::DestroyTestWorld(World);
+		return false;
+	}
+	Controller->PlayerState = Body->GetPlayerState();
+	Controller->SetPawn(Body);
+	Body->Controller = Controller;
+	Access->SetOpenWithInventory(true);
+	int32 ServiceChanges = 0;
+	Commands->OnOpenedServiceChanged.AddLambda([&ServiceChanges]() { ++ServiceChanges; });
+
+	// 거점·레이드(정거장이 아님)에서는 준비 잠금이 없다. NPC는 손이 닿는 거리에서 상호작용으로 연다.
+	TestFalse(TEXT("정거장이 아니면 잠기지 않는다."), Commands->IsStationServiceLocked());
+	FPDInteractionContextStruct Context;
+	Context.Instigator = Body;
+	TestTrue(TEXT("살아 있는 플레이어는 NPC와 상호작용할 수 있다."), IPDInteractable::Execute_CanInteract(Near, Context));
+	TestFalse(TEXT("먼 NPC는 열리지 않는다."), IPDInteractable::Execute_Interact(Far, Context));
+	TestTrue(TEXT("가까운 NPC는 상호작용으로 열린다."), IPDInteractable::Execute_Interact(Near, Context));
+	TestTrue(TEXT("연 NPC가 이 플레이어의 서비스로 기록된다."), Commands->GetOpenedService() == Near);
+	TestEqual(TEXT("열림을 화면에 알린다."), ServiceChanges, 1);
+
+	// 창고를 열면 NPC 창은 닫힌다. 한 번에 화면 하나다.
+	Commands->RequestOpenInventoryStash();
+	TestTrue(TEXT("창고가 열린다."), Commands->IsStashOpen());
+	TestNull(TEXT("창고를 열면 NPC 창이 닫힌다."), Commands->GetOpenedService());
+	Commands->CloseContainer();
+
+	// NPC 창을 쓰는 동안에는 창고 세션을 열지 않아도 인벤토리 창고(정거장·거점)에 넣고 꺼낸다. 창고 세션은 열리지 않는다.
+	Inventory->ServerCreateItem(TAG_Test_Material, 2);
+	TestTrue(TEXT("다시 연다."), Commands->ServerOpenService(Near));
+	const int32 StashBefore = Inventory->CountInStash(TAG_Test_Material);
+	Commands->SubmitCommand(MakeStashCommand(*Inventory, EPDInventoryCommandType::PutIntoStash, FindSlotOf(*Inventory, TAG_Test_Material)));
+	TestEqual(TEXT("NPC 창을 쓰는 동안 창고에 넣는다."), Inventory->CountInStash(TAG_Test_Material), StashBefore + 2);
+	TestFalse(TEXT("창고 세션은 열지 않는다(인벤토리 창이 뜨지 않게)."), Commands->IsStashOpen());
+	TestTrue(TEXT("NPC 창은 그대로다."), Commands->GetOpenedService() == Near);
+	Commands->CloseContainer();
+	const int32 StashAfterClose = Inventory->CountInStash(TAG_Test_Material);
+	Commands->SubmitCommand(MakeStashCommand(*Inventory, EPDInventoryCommandType::TakeFromStash, FindStashSlotOf(*Inventory, TAG_Test_Material)));
+	TestEqual(TEXT("NPC 창을 닫으면 창고 명령을 받지 않는다."), Inventory->CountInStash(TAG_Test_Material), StashAfterClose);
+
+	// 멀어지면 접근 검사에서 닫힌다.
+	TestTrue(TEXT("다시 연다."), Commands->ServerOpenService(Near));
+	Near->SetActorLocation(FVector(3000.0f, 0.0f, 0.0f));
+	AdvanceWorldTime(*World, 0.3f);
+	TestNull(TEXT("멀어지면 NPC 창이 닫힌다."), Commands->GetOpenedService());
+	Near->SetActorLocation(FVector(150.0f, 0.0f, 0.0f));
+
+	// 정거장: 출격 준비를 마치면 NPC와 창고를 쓸 수 없고, 열려 있던 창은 다음 검사에서 닫힌다.
+	APDStationGameState* Station = World->SpawnActor<APDStationGameState>();
+	if (TestNotNull(TEXT("정거장 상태를 만든다."), Station))
+	{
+		World->SetGameState(Station);
+		SetStationReady(*Station, Body->GetPlayerState(), false);
+		TestFalse(TEXT("준비 전에는 잠기지 않는다."), Commands->IsStationServiceLocked());
+		TestTrue(TEXT("준비 전에는 NPC를 연다."), Commands->ServerOpenService(Near));
+
+		SetStationReady(*Station, Body->GetPlayerState(), true);
+		TestTrue(TEXT("준비를 마치면 잠긴다."), Commands->IsStationServiceLocked());
+		AdvanceWorldTime(*World, 0.3f);
+		TestNull(TEXT("준비를 마치면 열려 있던 NPC 창이 닫힌다."), Commands->GetOpenedService());
+		TestFalse(TEXT("준비 중에는 NPC를 열지 않는다."), IPDInteractable::Execute_Interact(Near, Context));
+		TestFalse(TEXT("준비 중에는 창고에 접근할 수 없다."), Commands->CanAccessStash(*Access));
+		Commands->RequestOpenInventoryStash();
+		TestFalse(TEXT("준비 중에는 Tab 창고도 열리지 않는다."), Commands->IsStashOpen());
+		TestFalse(TEXT("다른 플레이어의 준비는 나를 잠그지 않는다."),
+			UPDInventoryCommandComponent::IsReadyInStation(Station->GetStationSnapshot(), nullptr));
+
+		SetStationReady(*Station, Body->GetPlayerState(), false);
+		TestTrue(TEXT("준비를 취소하면 다시 연다."), Commands->ServerOpenService(Near));
+	}
+
+	PDTestWorldUtils::DestroyTestWorld(World);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDInventoryTradePanelTest,
+	"PADO.Inventory.Service.TradeInventoryPanel",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDInventoryTradePanelTest::RunTest(const FString& Parameters)
+{
+	using namespace PDInventoryTests;
+	FWorldContext* WorldContext = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(WorldContext);
+	const FQuickslotItemSet Items = MakeQuickslotItemSet();
+	UPDInventoryComponent* Inventory = nullptr;
+	ATPSCharacterBase* Body = World ? SpawnPicker(World, Items.World.Catalog, Inventory) : nullptr;
+	if (!TestNotNull(TEXT("인벤토리를 가진 몸을 만든다."), Body) || !TestNotNull(TEXT("인벤토리가 있다."), Inventory))
+	{
+		PDTestWorldUtils::DestroyTestWorld(World);
+		return false;
+	}
+
+	// NPC 창 왼쪽 칸은 인벤토리 화면과 같은 격자로 내 가방을 보여 주고, 인벤토리가 바뀌면 다시 그린다.
+	UPDTradeInventoryPanel* Panel = CreateWidget<UPDTradeInventoryPanel>(World, UPDTradeInventoryPanel::StaticClass());
+	if (!TestNotNull(TEXT("NPC 창 인벤토리 칸을 만든다."), Panel))
+	{
+		PDTestWorldUtils::DestroyTestWorld(World);
+		return false;
+	}
+	Panel->SetInventory(Inventory);
+	const TSharedRef<SWidget> Slate = Panel->TakeWidget();
+	const auto CountTiles = [Panel]()
+	{
+		int32 Count = 0;
+		for (TObjectIterator<UPDInventoryItemWidget> It; It; ++It)
+		{
+			Count += It->IsIn(Panel) && It->GetParent() ? 1 : 0;
+		}
+		return Count;
+	};
+	TestTrue(TEXT("이 인벤토리를 그린다."), Panel->GetInventory() == Inventory);
+	const int32 Before = Inventory->GetEntries().Num();
+	TestEqual(TEXT("가방 아이템마다 타일이 있다."), CountTiles(), Before);
+	Inventory->ServerCreateItem(TAG_Test_Material, 3);
+	TestEqual(TEXT("아이템이 늘면 다시 그린다."), CountTiles(), Inventory->GetEntries().Num());
+	TestTrue(TEXT("새 아이템이 칸을 하나 쓴다."), Inventory->GetEntries().Num() == Before + 1);
+
+	// 칸 크기는 설정값에 가깝게 두고 한 줄 칸 수를 늘려 칸 너비를 남김없이 채운다.
+	if (FApp::CanEverRender())
+	{
+		const FVector2D DrawSize(480.0f, 640.0f);
+		FWidgetRenderer Renderer(false);
+		// 첫 그리기로 배치를 정하고, 다음 그리기(틱)에서 칸 너비에 맞춘 뒤 다시 그린다.
+		UTextureRenderTarget2D* Target = Renderer.DrawWidget(Slate, DrawSize);
+		for (int32 Pass = 0; Target && Pass < 3; ++Pass)
+		{
+			Renderer.DrawWidget(Target, Slate, DrawSize, 0.016f);
+		}
+		const UPDInventoryUISettings* UISettings = GetDefault<UPDInventoryUISettings>();
+		const float Cell = Panel->GetCellSize();
+		const int32 Columns = Panel->GetColumns();
+		TestTrue(FString::Printf(TEXT("한 줄 칸 수가 늘어난다(%d > %d)."), Columns, UISettings->GridColumns), Columns > UISettings->GridColumns);
+		TestTrue(FString::Printf(TEXT("칸 크기는 설정값에 가깝다(%.1f, 설정 %.1f)."), Cell, UISettings->CellSize),
+			FMath::Abs(Cell - UISettings->CellSize) <= UISettings->CellSize * 0.5f / Columns + 0.5f);
+		const auto SavePng = [](UTextureRenderTarget2D* RenderTarget, const TCHAR* FileName)
+		{
+			FBufferArchive Bytes;
+			if (RenderTarget && FImageUtils::ExportRenderTarget2DAsPNG(RenderTarget, Bytes))
+			{
+				const FString Directory = FPaths::ProjectSavedDir() / TEXT("Automation/NPCTradeScreens");
+				IFileManager::Get().MakeDirectory(*Directory, true);
+				FFileHelper::SaveArrayToFile(Bytes, *(Directory / FileName));
+			}
+		};
+		SavePng(Target, TEXT("TradeInventoryPanel.png"));
+
+		// 위 가방 쪽은 왼쪽 칸 높이의 TradeInventoryMaxHeightRatio(절반)까지만 커지고 넘치면 스크롤된다.
+		// 창고는 그 아래에서 시작해 남은 높이를 쓴다.
+		const float Ratio = UISettings->TradeInventoryMaxHeightRatio;
+		const auto CheckSplit = [this, Panel, Ratio](const TCHAR* Label, const bool bExpectCapped)
+		{
+			const UWidget* InventoryView = Panel->GetInventoryArea();
+			const UWidget* StashView = Panel->GetStashArea();
+			if (!TestTrue(FString::Printf(TEXT("%s: 가방 쪽·창고 쪽 영역이 있다."), Label), InventoryView && StashView))
+			{
+				return;
+			}
+			const float PanelHeight = Panel->GetCachedGeometry().GetLocalSize().Y;
+			const FGeometry& InventoryGeometry = InventoryView->GetCachedGeometry();
+			const FGeometry& StashGeometry = StashView->GetCachedGeometry();
+			const float InventoryHeight = InventoryGeometry.GetLocalSize().Y;
+			const float Cap = PanelHeight * Ratio;
+			const float InventoryBottom = InventoryGeometry.GetAbsolutePosition().Y + InventoryGeometry.GetAbsoluteSize().Y;
+			TestTrue(FString::Printf(TEXT("%s: 가방 쪽은 최대 높이를 넘지 않는다(%.0f, 최대 %.0f)."), Label, InventoryHeight, Cap), InventoryHeight <= Cap + 1.0f);
+			TestTrue(FString::Printf(TEXT("%s: 창고는 가방 쪽 아래에서 시작한다."), Label), StashGeometry.GetAbsolutePosition().Y >= InventoryBottom - 1.0f);
+			TestTrue(FString::Printf(TEXT("%s: 창고 쪽에 남은 높이가 있다(%.0f)."), Label, StashGeometry.GetLocalSize().Y), StashGeometry.GetLocalSize().Y > 0.0f);
+			if (bExpectCapped)
+			{
+				TestTrue(FString::Printf(TEXT("%s: 넘치면 최대 높이에서 멈춘다(%.0f, 최대 %.0f)."), Label, InventoryHeight, Cap), FMath::IsNearlyEqual(InventoryHeight, Cap, 1.5f));
+			}
+			else
+			{
+				TestTrue(FString::Printf(TEXT("%s: 가방 쪽은 내용만큼만 차지한다(%.0f < %.0f)."), Label, InventoryHeight, Cap), InventoryHeight < Cap - 1.0f);
+			}
+		};
+		CheckSplit(TEXT("긴 칸"), false);
+		const FVector2D ShortSize(DrawSize.X, 300.0f);
+		UTextureRenderTarget2D* ShortTarget = Renderer.DrawWidget(Slate, ShortSize);
+		for (int32 Pass = 0; ShortTarget && Pass < 3; ++Pass)
+		{
+			Renderer.DrawWidget(ShortTarget, Slate, ShortSize, 0.016f);
+		}
+		CheckSplit(TEXT("짧은 칸"), true);
+		SavePng(ShortTarget, TEXT("TradeInventoryPanel-Short.png"));
+	}
+
+	// 묶음마다 다른 판매 ID다. 같은 종류를 나눠 들어도 섞이지 않는다.
+	TSet<FName> StackIds;
+	for (const FPDItemContainerEntry& Entry : Inventory->GetEntries())
+	{
+		StackIds.Add(UPDTradeInventoryPanel::MakeStackId(Entry.Item, Entry.SlotIndex));
+	}
+	TestEqual(TEXT("묶음마다 판매 ID가 다르다."), StackIds.Num(), Inventory->GetEntries().Num());
+
+	// 창고는 StashPageSize칸씩 탭으로 나눠 한 탭만 그린다. 창고가 커지면 탭이 늘어난다.
+	const int32 PageSize = GetDefault<UPDInventoryUISettings>()->StashPageSize;
+	TestEqual(TEXT("창고 탭 수는 창고 칸 ÷ 탭 칸(올림)이다."), Panel->GetStashPageCount(),
+		FMath::DivideAndRoundUp(Inventory->GetStashSlotCapacity(), PageSize));
+	// 탭 범위는 인벤토리 화면과 NPC 창이 같이 쓴다. 범위 밖 탭은 끝 탭으로 맞춘다.
+	const int32 PageCount = UPDStashPageTabsWidget::GetPageCount(*Inventory);
+	int32 PageFirst = 0;
+	int32 PageSlots = 0;
+	UPDStashPageTabsWidget::GetPageRange(*Inventory, PageCount - 1, PageFirst, PageSlots);
+	TestTrue(TEXT("마지막 탭은 창고 끝까지다."), PageFirst == (PageCount - 1) * PageSize && PageFirst + PageSlots == Inventory->GetStashSlotCapacity());
+	int32 ClampedFirst = 0;
+	UPDStashPageTabsWidget::GetPageRange(*Inventory, PageCount + 5, ClampedFirst, PageSlots);
+	TestEqual(TEXT("범위 밖 탭은 마지막 탭이다."), ClampedFirst, PageFirst);
+	const int32 TilesBeforeStash = CountTiles();
+	Inventory->ServerCreateInStash(TAG_Test_Rare, 1);
+	TestEqual(TEXT("창고 아이템도 첫 탭에 그린다."), CountTiles(), TilesBeforeStash + 1);
+	Panel->SetStashPage(1);
+	TestEqual(TEXT("다른 탭에는 그 칸이 없다."), CountTiles(), TilesBeforeStash);
+	Panel->SetStashPage(0);
+
+	// 끌어 놓은 칸으로 실제로 옮긴다: 가방 빈 칸, 가방 → 창고 지정 칸, 창고 → 가방 지정 칸.
+	APDPlayerController* Controller = World->SpawnActor<APDPlayerController>();
+	UPDInventoryCommandComponent* Commands = Controller ? Controller->GetInventoryCommandComponent() : nullptr;
+	UPDStashAccessComponent* Access = SpawnStashKeeper(World, FVector(150.0f, 0.0f, 0.0f));
+	if (TestNotNull(TEXT("명령 컴포넌트가 있다."), Commands) && TestNotNull(TEXT("창고지기가 있다."), Access))
+	{
+		Controller->PlayerState = Body->GetPlayerState();
+		Controller->SetPawn(Body);
+		Body->Controller = Controller;
+		Access->SetOpenWithInventory(true);
+		Commands->ServerOpenStash(Access);
+		Panel->SetCommands(Commands);
+		const int32 MaterialSlot = FindSlotOf(*Inventory, TAG_Test_Material);
+		const int32 BagTarget = Inventory->GetBaseSlotCapacity() - 1;
+		TestTrue(TEXT("가방 빈 칸으로 옮긴다."), Panel->SubmitMove(EPDTradeDragSource::Inventory, MaterialSlot, EPDTradeDragSource::Inventory, BagTarget));
+		TestEqual(TEXT("놓은 가방 칸에 있다."), FindSlotOf(*Inventory, TAG_Test_Material), BagTarget);
+		constexpr int32 StashTarget = 37;
+		TestTrue(TEXT("가방에서 창고 지정 칸으로 넣는다."), Panel->SubmitMove(EPDTradeDragSource::Inventory, BagTarget, EPDTradeDragSource::Stash, StashTarget));
+		TestEqual(TEXT("놓은 창고 칸에 있다."), FindStashSlotOf(*Inventory, TAG_Test_Material), StashTarget);
+		constexpr int32 BagReturn = 2;
+		TestTrue(TEXT("창고에서 가방 지정 칸으로 꺼낸다."), Panel->SubmitMove(EPDTradeDragSource::Stash, StashTarget, EPDTradeDragSource::Inventory, BagReturn));
+		TestEqual(TEXT("놓은 가방 칸에 있다."), FindSlotOf(*Inventory, TAG_Test_Material), BagReturn);
+		Commands->CloseContainer();
+	}
+
+	// 판매 미리보기: 가방 묶음이 판매 항목이 되고, 가격·크레딧이 없어 확정할 수 없다.
+	APDServiceNPC* Supplier = World->SpawnActor<APDServiceNPC>();
+	if (TestNotNull(TEXT("보급상인을 만든다."), Supplier))
+	{
+		Supplier->SetServiceRole(EPDServiceNPCRole::Supplier);
+		const FPDTradeSnapshot Preview = PDServiceNPCUI::MakeSellPreview(*Inventory, *Supplier, 1, World);
+		TestTrue(TEXT("판매 미리보기는 올바른 상점 상태다."), UPDTradeViewModel::IsValidSnapshot(Preview) && Preview.bPreviewOnly);
+		TestEqual(TEXT("가방·창고 묶음마다 판매 항목이 있다."), Preview.SellableStacks.Num(),
+			Inventory->GetEntries().Num() + Inventory->GetStashEntries().Num());
+
+		UPDNPCTradeWidget* Screen = CreateWidget<UPDNPCTradeWidget>(World, UPDNPCTradeWidget::StaticClass());
+		UPDTradeViewModel* Model = NewObject<UPDTradeViewModel>(Screen);
+		Model->OnNativeRequest.AddLambda([](const FPDTradeRequest&) {});
+		Screen->ViewModel = Model;
+		Model->SetSnapshot(Preview);
+		Panel->SetTradeViewModel(Model);
+		const int32 TilesBefore = CountTiles();
+		const FPDTradeItem& First = Preview.SellableStacks[0];
+		TestTrue(TEXT("더블클릭하면 판매 칸에 올린다."), Screen->SellFromInventory(First.EntryId, First.AvailableQuantity));
+		TestTrue(TEXT("판매로 바뀐다."), Model->Mode == EPDTradeMode::Sell);
+		TestTrue(TEXT("묶음 전체 수량이 올라간다."), Model->SellLines.Num() == 1 && Model->SellLines[0].Quantity == First.AvailableQuantity);
+		TestEqual(TEXT("판매 칸에 다 올린 묶음은 가방에서 빠져 보인다."), CountTiles(), TilesBefore - 1);
+		TestTrue(TEXT("다시 올려도 수량이 넘치지 않는다."), Screen->SellFromInventory(First.EntryId, First.AvailableQuantity) &&
+			Model->SellLines[0].Quantity == First.AvailableQuantity);
+		TestFalse(TEXT("가격이 없는 미리보기는 확정할 수 없다."), Model->CanConfirm());
+		if (Preview.SellableStacks.IsValidIndex(1))
+		{
+			// 끌어 놓은 판매 칸 번호는 화면이 지킨다(앞 칸이 비어도 그 칸에 둔다).
+			const FPDTradeItem& Second = Preview.SellableStacks[1];
+			TestTrue(TEXT("놓은 판매 칸에 올린다."), Screen->SellFromInventory(Second.EntryId, Second.AvailableQuantity, 5));
+			TestEqual(TEXT("판매 줄이 둘이다."), Model->SellLines.Num(), 2);
+			TestTrue(TEXT("판매 칸끼리 자리를 바꾼다."), Screen->MoveSaleSlot(Second.EntryId, 0));
+			// 판매 칸을 가방에 끌어 놓거나 더블클릭하면 판매 목록에서 빠지고 가방에 돌아온다.
+			TestTrue(TEXT("판매 칸에서 가방으로 돌린다."), Screen->ReturnSaleToInventory(Second.EntryId));
+			TestEqual(TEXT("판매 줄이 하나 남는다."), Model->SellLines.Num(), 1);
+		}
+		Model->RemoveSellItem(First.EntryId);
+		TestEqual(TEXT("판매 칸에서 빼면 가방에 돌아온다."), CountTiles(), TilesBefore);
+		TestTrue(TEXT("빠져 보이는 수량이 없다."), Panel->GetReservedQuantities().IsEmpty());
+	}
 
 	PDTestWorldUtils::DestroyTestWorld(World);
 	return true;
