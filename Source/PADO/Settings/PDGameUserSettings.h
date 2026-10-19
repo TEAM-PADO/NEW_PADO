@@ -150,6 +150,12 @@ public:
 
 	void SetSubtitleBackgroundEnabled(bool bInEnabled);
 
+	/** 레이드에서 내 명중 피해 숫자를 띄운다. 기본 꺼짐(기획 15번 5-4). */
+	UFUNCTION(BlueprintPure, Category = "PADO|Settings")
+	bool IsDamageNumbersEnabled() const { return bDamageNumbers; }
+
+	void SetDamageNumbersEnabled(bool bInEnabled) { bDamageNumbers = bInEnabled; }
+
 	/** 표시 언어 문화권 코드(ko, en)다. 비어 있으면 실행할 때의 언어를 그대로 쓴다. */
 	const FString& GetCulture() const { return Culture; }
 	void SetCulture(const FString& InCulture);
@@ -239,6 +245,9 @@ private:
 
 	UPROPERTY(Config)
 	bool bSubtitleBackground = true;
+
+	UPROPERTY(Config)
+	bool bDamageNumbers = false;
 
 	UPROPERTY(Config)
 	FString Culture;

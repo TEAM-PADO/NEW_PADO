@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "UI/ViewModel/PDViewModelBase.h"
 #include "UI/Raid/Struct/PDRaidHUDTypes.h"
+#include "UI/Combat/Enum/PDHitMarkerKind.h"
 #include "InputCoreTypes.h"
 #include "PDRaidHUDViewModel.generated.h"
 
@@ -68,11 +69,26 @@ public:
 	void RefreshRevivePrompt();
 	/** 매 프레임 레이드 GameState의 내 탈출 상태를 읽는다. 완료·취소는 서버 상태가 바뀔 때만 반영한다. */
 	void RefreshExtraction();
+	/** 서버가 확정한 명중입니다. 피해 숫자는 설정 "피해 숫자 표시"가 켜져 있을 때만 쌓입니다. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|UI|Combat")
-	void NotifyConfirmedHit(bool bHeadshot);
+	void NotifyConfirmedHit(EPDHitMarkerKind Kind, float Damage, FVector WorldLocation);
 	FSimpleMulticastDelegate OnConfirmedHit;
+	/** 히트마커 종류별 표시 시간(초)입니다. 관통·머리는 짧게 튀고, 막힘은 커지지 않고 남습니다. 시험값입니다. */
+	static float GetHitMarkerSeconds(EPDHitMarkerKind Kind);
 	float HitFeedbackRemaining = 0.f;
-	bool bHeadshotFeedback = false;
+	EPDHitMarkerKind HitMarkerKind = EPDHitMarkerKind::Penetrated;
+
+	struct FDamageNumber
+	{
+		FVector WorldLocation = FVector::ZeroVector;
+		float Damage = 0.f;
+		EPDHitMarkerKind Kind = EPDHitMarkerKind::Penetrated;
+		float Remaining = 0.f;
+	};
+	/** 피해 숫자가 떠 있는 시간(초)과 한 번에 남기는 최대 개수입니다. 시험값입니다. */
+	static constexpr float DamageNumberSeconds = .8f;
+	static constexpr int32 MaxDamageNumbers = 16;
+	TArray<FDamageNumber> DamageNumbers;
 	void AdvanceUI(float DeltaSeconds);
 	void ToggleExtractionList();
 	void ToggleAmmoList();

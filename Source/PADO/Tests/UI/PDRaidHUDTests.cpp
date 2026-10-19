@@ -6,7 +6,9 @@
 #include "AbilitySystem/Definition/PDFireActionDefinition.h"
 #include "AbilitySystem/Component/PDAbilitySourceComponent.h"
 #include "AbilitySystemGlobals.h"
+#include "AI/Boss/BigOne/PDBigOne.h"
 #include "AI/RangedEnemy/PDRangedEnemy.h"
+#include "Settings/PDGameUserSettings.h"
 #include "UI/PDUISettings.h"
 #include "UI/Raid/PDRaidHUDWidget.h"
 #include "AbilitySystem/Attribute/PDHealthAttributeSet.h"
@@ -385,12 +387,29 @@ bool FPDRaidHUDRenderTest::RunTest(const FString&)
 		AbilitySystem->EndTimedActionState(Timed);
 		Screen->NativeTick(FGeometry::MakeRoot(FVector2D(1280,720), FSlateLayoutTransform()), 1.f / 60.f);
 		TestFalse(TEXT("Ended timed action hides the gauge"), VM->bTimedAction);
-		VM->NotifyConfirmedHit(false);
+		UPDGameUserSettings* UserSettings = UPDGameUserSettings::Get();
+		const bool bPreviousDamageNumbers = UserSettings && UserSettings->IsDamageNumbersEnabled();
+		if (UserSettings) UserSettings->SetDamageNumbersEnabled(false);
+		VM->NotifyConfirmedHit(EPDHitMarkerKind::Penetrated, 12.5f, FVector::ZeroVector);
+		TestTrue(TEXT("Damage numbers stay off by default"), VM->DamageNumbers.IsEmpty());
 		SavePNG(TEXT("HUD_Hit.png"));
-		VM->NotifyConfirmedHit(true);
+		VM->NotifyConfirmedHit(EPDHitMarkerKind::Head, 30.f, FVector::ZeroVector);
 		SavePNG(TEXT("HUD_Headshot.png"));
-		VM->AdvanceUI(.2f);
+		VM->NotifyConfirmedHit(EPDHitMarkerKind::Blocked, 4.f, FVector::ZeroVector);
+		SavePNG(TEXT("HUD_Blocked.png"));
+		TestEqual(TEXT("Blocked diamond stays longer than a penetrating X"), VM->HitFeedbackRemaining, UPDRaidHUDViewModel::GetHitMarkerSeconds(EPDHitMarkerKind::Blocked));
+		TestTrue(TEXT("Penetrating X is the shortest"), UPDRaidHUDViewModel::GetHitMarkerSeconds(EPDHitMarkerKind::Penetrated) < UPDRaidHUDViewModel::GetHitMarkerSeconds(EPDHitMarkerKind::Blocked));
+		if (UserSettings)
+		{
+			UserSettings->SetDamageNumbersEnabled(true);
+			VM->NotifyConfirmedHit(EPDHitMarkerKind::Head, 30.f, FVector::ZeroVector);
+			TestTrue(TEXT("Enabled option queues my confirmed damage"), VM->DamageNumbers.Num() == 1 && VM->DamageNumbers[0].Damage == 30.f
+				&& VM->DamageNumbers[0].Kind == EPDHitMarkerKind::Head);
+			UserSettings->SetDamageNumbersEnabled(bPreviousDamageNumbers);
+		}
+		VM->AdvanceUI(1.f);
 		TestEqual(TEXT("Hit confirmation fades and clears"), VM->HitFeedbackRemaining, 0.f);
+		TestTrue(TEXT("Damage numbers expire"), VM->DamageNumbers.IsEmpty());
 
 		UPDHealthComponent* Health = Body->FindComponentByClass<UPDHealthComponent>();
 		if (TestNotNull(TEXT("Test pawn has a health component"), Health))
@@ -483,6 +502,14 @@ bool FPDConfirmedHitTest::RunTest(const FString&)
 	Hit.BoneName = TEXT("head");
 	Damage.Data->GetContext().AddHitResult(Hit, true);
 	TestTrue(TEXT("Confirmed bone uses the fire definition's head list"), Feedback->IsConfirmedHeadshot(*Damage.Data.Get()));
+	TestTrue(TEXT("Head hit uses the thick X"), UPDHitFeedbackSubsystem::ClassifyHit(*Damage.Data.Get(), Enemy) == EPDHitMarkerKind::Head);
+	auto* Boss = World->SpawnActor<APDBigOne>();
+	TestTrue(TEXT("Boss hits are always the plain X (no head multiplier)"), Boss && UPDHitFeedbackSubsystem::ClassifyHit(*Damage.Data.Get(), Boss) == EPDHitMarkerKind::Penetrated);
+	TestTrue(TEXT("No hit point falls back to the target"), UPDHitFeedbackSubsystem::GetHitLocation(*Damage.Data.Get(), Enemy).Equals(Enemy->GetActorLocation()));
+	Hit.bBlockingHit = true;
+	Hit.ImpactPoint = FVector(10.f, 20.f, 30.f);
+	Damage.Data->GetContext().AddHitResult(Hit, true);
+	TestTrue(TEXT("Damage number sits at the confirmed impact"), UPDHitFeedbackSubsystem::GetHitLocation(*Damage.Data.Get(), Enemy).Equals(FVector(10.f, 20.f, 30.f)));
 	Hit.BoneName = TEXT("spine_01");
 	Damage.Data->GetContext().AddHitResult(Hit, true);
 	TestFalse(TEXT("Body hit stays a body hit"), Feedback->IsConfirmedHeadshot(*Damage.Data.Get()));
