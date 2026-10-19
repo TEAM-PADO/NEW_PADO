@@ -219,6 +219,36 @@ bool FPDNPCTradeCompositionTest::RunTest(const FString&)
 		TestEqual(TEXT("Craft tab shows title, description and pending note"), Pending->GetChildrenCount(), 3);
 	}
 	Capture(TEXT("Service-Craft.png"));
+
+	// NPC 대화 화면: 인사와 탭과 같은 순서의 버튼(끝은 닫기). Q/E로 탭에 들어간다.
+	Screen->SetGreeting(FText::FromString(TEXT("필요한 게 있으면 말해.")));
+	Screen->ShowDialog();
+	TestTrue(TEXT("Dialog page is shown"), Screen->IsDialogShown());
+	const auto* DialogButtons = Cast<UHorizontalBox>(Screen->WidgetTree->FindWidget(TEXT("DialogButtons")));
+	if (TestNotNull(TEXT("Dialog buttons exist"), DialogButtons))
+	{
+		TestEqual(TEXT("One button per tab plus close"), DialogButtons->GetChildrenCount(), 4);
+	}
+	Capture(TEXT("Service-Dialog.png"));
+	Screen->MoveServiceTab(1);
+	TestTrue(TEXT("Next from the dialog opens the first tab"), !Screen->IsDialogShown() && Screen->GetActiveTab() == EPDServiceTab::Trade);
+	Screen->ShowDialog();
+	Screen->MoveServiceTab(-1);
+	TestTrue(TEXT("Previous from the dialog opens the last tab"), !Screen->IsDialogShown() && Screen->GetActiveTab() == EPDServiceTab::Quest);
+
+	// 출격 준비 중: 거래·제작은 잠기고(대화 화면으로 돌아가 이유를 보인다) 의뢰만 볼 수 있다.
+	Screen->ShowServiceTab(EPDServiceTab::Trade);
+	Screen->SetServiceLocked(true);
+	TestTrue(TEXT("Locking while on a service tab returns to the dialog"), Screen->IsDialogShown());
+	TestTrue(TEXT("Service tabs lock"), Screen->IsTabLocked(EPDServiceTab::Trade) && Screen->IsTabLocked(EPDServiceTab::Craft));
+	TestFalse(TEXT("Quests stay viewable"), Screen->IsTabLocked(EPDServiceTab::Quest));
+	Screen->ShowServiceTab(EPDServiceTab::Trade);
+	TestTrue(TEXT("A locked tab does not open"), Screen->IsDialogShown());
+	Screen->MoveServiceTab(1);
+	TestTrue(TEXT("Q/E skip locked tabs"), !Screen->IsDialogShown() && Screen->GetActiveTab() == EPDServiceTab::Quest);
+	Screen->ShowDialog();
+	Capture(TEXT("Service-DialogLocked.png"));
+	Screen->SetServiceLocked(false);
 	Screen->SetServiceTabs({EPDServiceTab::Trade});
 	TestTrue(TEXT("A single tab hides the tab row"), TabRow && TabRow->GetVisibility() == ESlateVisibility::Collapsed);
 	VM->DeinitializeViewModel();

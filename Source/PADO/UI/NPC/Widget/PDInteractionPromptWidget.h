@@ -29,6 +29,8 @@ public:
 
 	/** ST_NPC String Table 문구다. */
 	static FText Text(const TCHAR* Key);
+	/** NPC 문구표(ST_NPC)의 ID다. 키가 있는지 확인할 때 쓴다. */
+	static FName GetTableId();
 
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;

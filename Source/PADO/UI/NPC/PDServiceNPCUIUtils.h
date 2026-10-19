@@ -11,21 +11,35 @@ class APDServiceNPC;
 class UPDInventoryComponent;
 class UPDNPCTradeWidget;
 class UPDTradeInventoryPanel;
+struct FPDNPCData;
+struct FPDQuestDefinition;
 struct FPDQuestSnapshot;
 
-/** 정거장 서비스 NPC를 NPC 창(WBP_NPCTrade)에 보여 주는 규칙이다. 실제 거래·제작·의뢰·강화는 아직 연결 전이다. */
+/** 캠프 서비스 NPC를 NPC 창(WBP_NPCTrade)에 보여 주는 규칙이다. 실제 거래·제작·의뢰·연구는 아직 연결 전이다. */
 namespace PDServiceNPCUI
 {
-	/** 기획(다음 개발 범위)의 네 NPC 기능이다. 보급상인·가구 상인은 거래만 한다. */
-	TArray<EPDServiceTab> GetTabs(EPDServiceNPCRole Role);
+	/**
+	 * NPC 데이터의 서비스를 순서대로 탭으로 바꾼다. Buy·Sell → 거래(하나), Craft → 제작, CoreCraft → 코어 제작,
+	 * Research → 연구. 맡은 의뢰가 있으면 끝에 의뢰 탭을 붙인다.
+	 */
+	TArray<EPDServiceTab> GetTabs(const FPDNPCData& Data);
+
+	/** 이 NPC의 탭이다. 데이터 행이 없으면 거래 탭 하나다(설정 오류, 경고를 남긴다). */
+	TArray<EPDServiceTab> GetTabs(const APDServiceNPC& NPC);
 
 	/** 탭 설명 문구 키다(ST_NPC). 의뢰 탭은 의뢰 화면이 그리므로 없다. */
 	TArray<const TCHAR*> GetTabLineKeys(EPDServiceNPCRole Role, EPDServiceTab Tab);
 
-	/** 창의 제목·탭·설명을 NPC 역할에 맞춘다. 첫 탭을 연다. */
+	/** 창의 제목(이름표 문구)·탭·설명·인사를 NPC 데이터에 맞추고 대화 화면을 연다. */
 	void ConfigureScreen(UPDNPCTradeWidget& Screen, const APDServiceNPC& NPC);
 
-	/** NPC 의뢰 표의 행을 의뢰 화면 상태로 만든다. 진행 저장 전이라 항상 수락 전이다. 의뢰가 없으면 거짓이다. */
+	/** NPC의 인사 대사다(ST_NPC Greeting.<NPC 행>, 없으면 Greeting.Default). */
+	FText GetGreeting(const APDServiceNPC& NPC);
+
+	/** NPC 데이터의 의뢰 중 의뢰 표(`UPDUISettings::NPCQuestTable`)에 있는 첫 의뢰다. 없으면 null이다. 여러 의뢰 목록은 의뢰 화면 작업에서 붙인다. */
+	const FPDQuestDefinition* FindFirstQuest(const APDServiceNPC& NPC);
+
+	/** NPC의 첫 의뢰를 의뢰 화면 상태로 만든다. 진행 저장 전이라 항상 수락 전이다. 의뢰가 없으면 거짓이다. */
 	bool MakeQuestSnapshot(const APDServiceNPC& NPC, FPDQuestSnapshot& OutSnapshot);
 
 	/** 이 NPC 상점의 ID다(역할마다 하나). */

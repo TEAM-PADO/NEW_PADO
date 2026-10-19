@@ -1,0 +1,24 @@
+#pragma once
+#include "CoreMinimal.h"
+#include "Engine/DataTable.h"
+#include "GameplayTagContainer.h"
+#include "NPC/Service/Struct/PDServiceIngredient.h"
+#include "PDServiceItemData.generated.h"
+
+/** Temporary NPC-owned projection of PM Items.csv until the shared item service trait is supplied. */
+USTRUCT(BlueprintType)
+struct PADO_API FPDServiceItemData : public FTableRowBase
+{
+	GENERATED_BODY()
+public:
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) FGameplayTag ItemId;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) bool bBuyable = false;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) int32 BuyPrice = 0;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) int32 SellPrice = -1;
+	/** Nonnegative means provenance is required; until L-10 exists these sales are rejected. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) int32 SupplySellPrice = -1;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) bool bInitiallyUnlocked = false;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) FName CraftNPC;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) int32 CraftYield = 0;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) TArray<FPDServiceIngredient> Materials;
+};

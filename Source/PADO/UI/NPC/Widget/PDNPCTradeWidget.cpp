@@ -1,4 +1,10 @@
 #include "UI/NPC/Widget/PDNPCTradeWidget.h"
+#include "UI/NPC/Service/PDServiceTradeBinding.h"
+#include "NPC/Service/PDServiceComponent.h"
+#include "NPC/PDServiceNPC.h"
+#include "Inventory/PDInventoryComponent.h"
+#include "Item/Catalog/PDItemCatalog.h"
+#include "Item/Definition/PDItemDefinition.h"
 
 #include "UI/Common/PDInputKeyWidget.h"
 #include "UI/Inventory/PDInventoryItemWidget.h"
@@ -7,6 +13,8 @@
 #include "UI/Inventory/PDInventoryUIUtils.h"
 #include "UI/NPC/PDTradeViewModel.h"
 #include "UI/NPC/PDTradeDragDropOperation.h"
+#include "UI/NPC/Service/PDServiceViewModel.h"
+#include "PADO/Inventory/PDInventoryCommandComponent.h"
 #include "UI/NPC/Widget/PDTradeItemButton.h"
 #include "UI/Common/PDButtonBase.h"
 #include "UI/Common/PDUITheme.h"
@@ -66,10 +74,11 @@ namespace
 	const EPDServiceTab AllServiceTabs[] = {
 		EPDServiceTab::Trade, EPDServiceTab::Craft, EPDServiceTab::Quest, EPDServiceTab::CoreCraft, EPDServiceTab::Upgrade};
 
-	/** 화면 전환기 순서다. 제작·코어 제작·강화는 연결 전까지 준비 중 화면 하나를 같이 쓴다. */
+	/** 화면 전환기 순서다. 제작·코어 제작·연구는 연결 전까지 준비 중 화면 하나를 같이 쓴다. 대화는 NPC를 처음 열 때의 화면이다. */
 	constexpr int32 TradePageIndex = 0;
 	constexpr int32 QuestPageIndex = 1;
 	constexpr int32 PendingPageIndex = 2;
+	constexpr int32 DialogPageIndex = 3;
 
 	const TCHAR* TabKey(const EPDServiceTab Tab)
 	{
@@ -289,8 +298,25 @@ TSharedRef<SWidget> UPDNPCTradeWidget::RebuildWidget()
 		AddText(QuestFallback, TradeText(TEXT("Tab.Quest")), false, true);
 		AddText(QuestFallback, TradeText(TEXT("Quest.Pending")), true);
 		PendingPage = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("PendingPage"));
-		ServiceSwitcher->AddChild(PendingPage);
-		StatusLabel = AddText(Body, FText::GetEmpty(), true);
+		UScrollBox* RecipeScroll = WidgetTree->ConstructWidget<UScrollBox>();
+		RecipeScroll->AddChild(PendingPage);
+		ServiceSwitcher->AddChild(RecipeScroll);
+		// 대화 화면: 인사, 준비 중 안내, 서비스·의뢰·닫기 버튼(ApplyServiceTabs가 채움).
+		DialogPage = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("DialogPage"));
+		ServiceSwitcher->AddChild(DialogPage);
+		GreetingText = AddText(DialogPage, FText::GetEmpty());
+		DialogLockText = AddText(DialogPage, UPDServiceViewModel::Text(TEXT("Reject.ReadyLocked")), true);
+		DialogButtonRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("DialogButtons"));
+		DialogPage->AddChildToVerticalBox(DialogButtonRow)->SetPadding(FMargin(0, 12, 0, 0));
+		// 상태 줄: 요청 결과·거절 사유·저장 상태. 응답이 없으면 오른쪽에 다시 시도 버튼이 보인다.
+		auto* StatusRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("ServiceStatusRow"));
+		Body->AddChildToVerticalBox(StatusRow)->SetPadding(FMargin(0, 0, 0, 6));
+		StatusLabel = MakeText(FText::GetEmpty(), true, false);
+		UHorizontalBoxSlot* StatusSlot = StatusRow->AddChildToHorizontalBox(StatusLabel);
+		StatusSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+		StatusSlot->SetVerticalAlignment(VAlign_Center);
+		RetryButton = AddButton(StatusRow, TEXT("Button.Close"), [this] { if (ServiceViewModel) ServiceViewModel->Retry(); });
+		if (RetryButton) RetryButton->SetButtonText(UPDServiceViewModel::Text(TEXT("Button.Retry")));
 		AddText(Body, TradeText(TEXT("Hint.Close")), true);
 		ApplyServiceTabs();
 	}
@@ -320,6 +346,21 @@ void UPDNPCTradeWidget::NativeConstruct()
 		ViewModel->AddFieldValueChangedDelegate(UPDTradeViewModel::FFieldNotificationClassDescriptor::PresentationRevision,
 			INotifyFieldValueChanged::FFieldValueChangedDelegate::CreateUObject(this, &ThisClass::HandleStateChanged));
 	}
+	if (auto* Player = GetOwningLocalPlayer())
+	{
+		if (auto* UI = Player->GetSubsystem<UPDUISubsystem>())
+		{
+			ServiceViewModel = UI->FindOrCreateViewModel<UPDServiceViewModel>();
+		}
+	}
+	if (ServiceViewModel)
+	{
+		// 창을 새로 열면 앞선 NPC의 결과 문구는 지운다(처리 중이면 남는다).
+		ServiceViewModel->ClearStatus();
+		ServiceViewModel->AddFieldValueChangedDelegate(UPDServiceViewModel::FFieldNotificationClassDescriptor::PresentationRevision,
+			INotifyFieldValueChanged::FFieldValueChangedDelegate::CreateUObject(this, &ThisClass::HandleStateChanged));
+	}
+	bServiceLocked = false;
 	RenderedSnapshotRevision = -1;
 	if (InventoryWidget) InventoryHost->SetContent(InventoryWidget);
 	if (QuestWidget) QuestHost->SetContent(QuestWidget);
@@ -328,8 +369,20 @@ void UPDNPCTradeWidget::NativeConstruct()
 
 void UPDNPCTradeWidget::NativeDestruct()
 {
+	if (ServiceBinding) ServiceBinding->Shutdown();
+	ServiceBinding = nullptr;
 	if (ViewModel) ViewModel->RemoveAllFieldValueChangedDelegates(this);
+	if (ServiceViewModel) ServiceViewModel->RemoveAllFieldValueChangedDelegates(this);
 	Super::NativeDestruct();
+}
+
+void UPDNPCTradeWidget::NativeOnDeactivated()
+{
+	// CommonUI may keep a deactivated widget's Slate tree alive in its pool.
+	// Release the local draft before external OnDeactivated handlers can reuse the screen.
+	if (ServiceBinding) ServiceBinding->Shutdown();
+	ServiceBinding = nullptr;
+	Super::NativeOnDeactivated();
 }
 
 void UPDNPCTradeWidget::HandleStateChanged(UObject*, UE::FieldNotification::FFieldId)
@@ -353,14 +406,14 @@ void UPDNPCTradeWidget::SetQuestWidget(UUserWidget* Widget)
 
 bool UPDNPCTradeWidget::RegisterSale(FName StackId, int32 Quantity)
 {
-	if (!ViewModel || ViewModel->bBusy) return false;
+	if (!ViewModel || IsBusy()) return false;
 	SelectedSaleId = StackId;
 	return ViewModel->AddSellItem(StackId, Quantity);
 }
 
 bool UPDNPCTradeWidget::SellFromInventory(FName StackId, int32 Quantity, int32 TargetSlot)
 {
-	if (!ViewModel || ViewModel->bBusy || !ServiceTabs.Contains(EPDServiceTab::Trade)) return false;
+	if (!ViewModel || IsBusy() || !ServiceTabs.Contains(EPDServiceTab::Trade)) return false;
 	if (ActiveTab != EPDServiceTab::Trade) ShowServiceTab(EPDServiceTab::Trade);
 	if (ViewModel->Mode != EPDTradeMode::Sell) ViewModel->SetMode(EPDTradeMode::Sell);
 	// 놓은 판매 칸이 비어 있으면 그 칸에 둔다. 다른 묶음이 있으면 앞의 빈 칸이다.
@@ -387,7 +440,7 @@ void UPDNPCTradeWidget::NativeOnDragEnter(const FGeometry& Geometry, const FDrag
 {
 	Super::NativeOnDragEnter(Geometry, Event, Operation);
 	// 가방에서 끌기 시작하면 판매 칸이 보이게 판매로 바꾼다.
-	if (Cast<UPDTradeDragDropOperation>(Operation) && ActiveTab == EPDServiceTab::Trade && ViewModel && !ViewModel->bBusy &&
+	if (Cast<UPDTradeDragDropOperation>(Operation) && ActiveTab == EPDServiceTab::Trade && ViewModel && !IsBusy() &&
 		ViewModel->Mode != EPDTradeMode::Sell)
 	{
 		ViewModel->SetMode(EPDTradeMode::Sell);
@@ -413,7 +466,7 @@ void UPDNPCTradeWidget::BuildInventoryFallback()
 	{
 		auto* Tile = CreateWidget<UPDTradeItemButton>(this);
 		Tile->SetEntry(Stack, Stack.AvailableQuantity, true);
-		Tile->SetIsEnabled(!ViewModel->bBusy && ViewModel->Mode == EPDTradeMode::Sell && Stack.bCanTrade && Stack.AvailableQuantity > 0);
+		Tile->SetIsEnabled(!IsBusy() && ViewModel->Mode == EPDTradeMode::Sell && Stack.bCanTrade && Stack.AvailableQuantity > 0);
 		Tile->OnClicked().AddWeakLambda(this, [this, Id = Stack.EntryId] { RegisterSale(Id); });
 		Grid->AddChildToUniformGrid(Tile, Index / 2, Index % 2);
 		++Index;
@@ -452,7 +505,7 @@ void UPDNPCTradeWidget::BuildItemLists()
 		if (!Tile || !ViewModel || !ViewModel->Snapshot.Offers.IsValidIndex(Index)) continue;
 		const auto& Offer = ViewModel->Snapshot.Offers[Index];
 		Tile->SetIsSelected(Offer.EntryId == ViewModel->SelectedOfferId, false);
-		Tile->SetIsEnabled(!ViewModel->bBusy && ViewModel->Mode == EPDTradeMode::Buy);
+		Tile->SetIsEnabled(!IsBusy() && ViewModel->Mode == EPDTradeMode::Buy);
 	}
 	if (ViewModel && !ViewModel->SellLines.ContainsByPredicate([this](const auto& Line) { return Line.EntryId == SelectedSaleId; }))
 	{
@@ -510,6 +563,13 @@ int32 UPDNPCTradeWidget::GetSaleColumns() const
 void UPDNPCTradeWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 {
 	Super::NativeTick(MyGeometry, InDeltaTime);
+	RefreshServiceTrade();
+	// 출격 준비 상태는 정거장 상태로 모두에게 복제된다. 바뀌면 서비스 버튼을 잠그거나 푼다.
+	const APlayerController* Owner = GetOwningPlayer();
+	if (const UPDInventoryCommandComponent* Commands = Owner ? Owner->FindComponentByClass<UPDInventoryCommandComponent>() : nullptr)
+	{
+		SetServiceLocked(Commands->IsStationServiceLocked());
+	}
 	// 판매 칸을 가방과 같은 규칙(설정 칸 크기에 가까운 칸으로 빈틈없이)으로 가운데 칸 너비에 맞춘다. 너비가 바뀔 때만 다시 잰다.
 	// 스크롤 막대는 늘 자리를 차지하므로 그 너비를 뺀다.
 	const UScrollBox* SaleScroll = SaleHost ? Cast<UScrollBox>(SaleHost->GetContent()) : nullptr;
@@ -530,7 +590,7 @@ void UPDNPCTradeWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTim
 UDragDropOperation* UPDNPCTradeWidget::MakeSaleDrag(const FPDItemInstance& Item, const int32 SaleSlot)
 {
 	const FName* StackId = SaleSlots.FindKey(SaleSlot);
-	if (!StackId || !ViewModel || ViewModel->bBusy) return nullptr;
+	if (!StackId || !ViewModel || IsBusy()) return nullptr;
 	auto* Operation = NewObject<UPDTradeDragDropOperation>(this);
 	Operation->StackId = *StackId;
 	Operation->Quantity = FMath::Max(Item.Quantity, 1);
@@ -567,13 +627,13 @@ void UPDNPCTradeWidget::HandleSaleDoubleClick(const FPDItemInstance& Item, const
 bool UPDNPCTradeWidget::ReturnSaleToInventory(const FName StackId)
 {
 	// 판매 목록에서만 뺀다. 가방에서 빠져 보이던 수량이 돌아온다.
-	return ViewModel && !ViewModel->bBusy && ViewModel->RemoveSellItem(StackId);
+	return ViewModel && !IsBusy() && ViewModel->RemoveSellItem(StackId);
 }
 
 bool UPDNPCTradeWidget::MoveSaleSlot(const FName StackId, const int32 TargetSlot)
 {
 	const int32* From = SaleSlots.Find(StackId);
-	if (!From || !ViewModel || ViewModel->bBusy || TargetSlot < 0 || TargetSlot >= UPDTradeViewModel::SellSlotCount) return false;
+	if (!From || !ViewModel || IsBusy() || TargetSlot < 0 || TargetSlot >= UPDTradeViewModel::SellSlotCount) return false;
 	const int32 FromSlot = *From;
 	// 다른 묶음이 있으면 서로 자리를 바꾼다.
 	if (const FName* Occupant = SaleSlots.FindKey(TargetSlot); Occupant && *Occupant != StackId)
@@ -621,11 +681,11 @@ int32 UPDNPCTradeWidget::FindSaleSlotAt(const FVector2D& ScreenPosition) const
 void UPDNPCTradeWidget::Render()
 {
 	if (!ServiceSwitcher || !TradeSwitcher) return;
-	const bool bBusy = ViewModel && ViewModel->bBusy;
+	const bool bBusy = IsBusy();
 	const bool bSell = ViewModel && ViewModel->Mode == EPDTradeMode::Sell;
 	BuildItemLists();
-	const int32 PageIndex = ActiveTab == EPDServiceTab::Trade ? TradePageIndex :
-		ActiveTab == EPDServiceTab::Quest ? QuestPageIndex : PendingPageIndex;
+	const int32 PageIndex = bDialogShown ? DialogPageIndex : ActiveTab == EPDServiceTab::Trade ? TradePageIndex :
+		ActiveTab == EPDServiceTab::Quest && !ServiceBinding ? QuestPageIndex : PendingPageIndex;
 	ServiceSwitcher->SetActiveWidgetIndex(PageIndex);
 	if (PageIndex == PendingPageIndex) BuildPendingPage();
 	TradeSwitcher->SetActiveWidgetIndex(bSell ? 1 : 0);
@@ -664,9 +724,32 @@ void UPDNPCTradeWidget::Render()
 	ShopNameText->SetText(ViewModel && ViewModel->bSnapshotKnown && !ViewModel->Snapshot.ShopName.IsEmpty() ? ViewModel->Snapshot.ShopName :
 		!ServiceTitle.IsEmpty() ? ServiceTitle : TradeText(TEXT("Title.Shop")));
 	const bool bBackendConnected = ViewModel && (ViewModel->OnNativeRequest.IsBound() || ViewModel->OnRequest.IsBound());
-	StatusLabel->SetText(ViewModel && !ViewModel->StatusText.IsEmpty() ? ViewModel->StatusText :
+	// 서비스 요청 결과(거절 사유·들어간 곳·저장 상태)가 있으면 그것을 먼저 보인다. 대화 화면에는 서비스 결과만 보인다.
+	const FText ServiceStatus = ServiceViewModel ? ServiceViewModel->StatusText : FText::GetEmpty();
+	StatusLabel->SetText(!ServiceStatus.IsEmpty() || bDialogShown ? ServiceStatus : ViewModel && !ViewModel->StatusText.IsEmpty() ? ViewModel->StatusText :
 		(ViewModel && ViewModel->bSnapshotKnown && bBackendConnected ? FText::GetEmpty() : TradeText(TEXT("Status.BackendPending"))));
 	StatusLabel->SetVisibility(StatusLabel->GetText().IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+	if (RetryButton)
+	{
+		RetryButton->SetVisibility(ServiceViewModel && ServiceViewModel->bCanRetry ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+	}
+	if (GreetingText)
+	{
+		GreetingText->SetText(Greeting);
+		GreetingText->SetVisibility(Greeting.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+	}
+	if (DialogLockText)
+	{
+		DialogLockText->SetVisibility(bServiceLocked ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	}
+	for (int32 Index = 0; Index < DialogButtons.Num(); ++Index)
+	{
+		// 마지막 버튼은 닫기다.
+		if (UPDButtonBase* Button = DialogButtons[Index])
+		{
+			Button->SetIsEnabled(!bBusy && (!ServiceTabs.IsValidIndex(Index) || !IsTabLocked(ServiceTabs[Index])));
+		}
+	}
 	if (MinusButton) MinusButton->SetIsEnabled(!bBusy && Quantity > 1);
 	if (PlusButton) PlusButton->SetIsEnabled(!bBusy && Quantity < MaxQuantity);
 	if (ConfirmButton)
@@ -677,9 +760,9 @@ void UPDNPCTradeWidget::Render()
 	}
 	if (ResetButton) ResetButton->SetIsEnabled(!bBusy);
 	if (CloseButton) CloseButton->SetIsEnabled(!bBusy);
-	for (UPDButtonBase* Tab : TabButtons)
+	for (int32 Index = 0; Index < TabButtons.Num(); ++Index)
 	{
-		if (Tab) Tab->SetIsEnabled(!bBusy);
+		if (UPDButtonBase* Tab = TabButtons[Index]) Tab->SetIsEnabled(!bBusy && !IsTabLocked(static_cast<EPDServiceTab>(Index)));
 	}
 	if (BuyTab) BuyTab->SetIsEnabled(!bBusy);
 	if (SellTab) SellTab->SetIsEnabled(!bBusy);
@@ -690,7 +773,7 @@ void UPDNPCTradeWidget::Render()
 
 void UPDNPCTradeWidget::ChangeQuantity(int32 Delta)
 {
-	if (!ViewModel || ViewModel->bBusy) return;
+	if (!ViewModel || IsBusy()) return;
 	if (ViewModel->Mode == EPDTradeMode::Buy)
 	{
 		if (Delta > 0 && ViewModel->BuyQuantity >= ViewModel->GetMaxBuyQuantity()) return;
@@ -720,7 +803,7 @@ void UPDNPCTradeWidget::UpdateTabSelection()
 		{
 			Button->SetIsSelectable(true);
 			Button->SetIsToggleable(true);
-			Button->SetIsSelected(Index == static_cast<int32>(ActiveTab), false);
+			Button->SetIsSelected(!bDialogShown && Index == static_cast<int32>(ActiveTab), false);
 		}
 	}
 	if (BuyTab) BuyTab->SetIsSelected(!ViewModel || ViewModel->Mode == EPDTradeMode::Buy, false);
@@ -739,7 +822,8 @@ void UPDNPCTradeWidget::ShowQuestTab()
 
 void UPDNPCTradeWidget::ShowServiceTab(const EPDServiceTab Tab)
 {
-	if ((ViewModel && ViewModel->bBusy) || !ServiceTabs.Contains(Tab)) return;
+	if (IsBusy() || !ServiceTabs.Contains(Tab) || IsTabLocked(Tab)) return;
+	bDialogShown = false;
 	ActiveTab = Tab;
 	if (Tab == EPDServiceTab::Quest) OnQuestTabRequested();
 	Render();
@@ -750,9 +834,59 @@ void UPDNPCTradeWidget::ShowServiceTab(const EPDServiceTab Tab)
 void UPDNPCTradeWidget::MoveServiceTab(const int32 Step)
 {
 	const int32 Count = ServiceTabs.Num();
-	const int32 Index = ServiceTabs.IndexOfByKey(ActiveTab);
-	if (Count < 2 || Index == INDEX_NONE || Step == 0) return;
-	ShowServiceTab(ServiceTabs[((Index + Step) % Count + Count) % Count]);
+	if (Count == 0 || Step == 0) return;
+	// 대화 화면에서는 다음이 첫 탭, 이전이 마지막 탭이다. 출격 준비 중 잠긴 탭은 건너뛴다.
+	int32 Index = bDialogShown ? (Step > 0 ? Count - 1 : 0) : ServiceTabs.IndexOfByKey(ActiveTab);
+	if (!bDialogShown && (Index == INDEX_NONE || Count < 2)) return;
+	const int32 Direction = Step > 0 ? 1 : -1;
+	for (int32 Tried = 0; Tried < Count; ++Tried)
+	{
+		Index = ((Index + Direction) % Count + Count) % Count;
+		if (!IsTabLocked(ServiceTabs[Index]))
+		{
+			ShowServiceTab(ServiceTabs[Index]);
+			return;
+		}
+	}
+}
+
+void UPDNPCTradeWidget::ShowDialog()
+{
+	if (IsBusy()) return;
+	bDialogShown = true;
+	Render();
+	if (IsActivated()) SetFocus();
+}
+
+void UPDNPCTradeWidget::SetGreeting(FText InGreeting)
+{
+	Greeting = MoveTemp(InGreeting);
+	Render();
+}
+
+void UPDNPCTradeWidget::SetServiceLocked(const bool bLocked)
+{
+	if (bServiceLocked == bLocked) return;
+	bServiceLocked = bLocked;
+	// 잠긴 서비스 탭을 보고 있었으면 대화 화면으로 돌아가 이유를 보인다.
+	if (bServiceLocked && !bDialogShown && IsTabLocked(ActiveTab))
+	{
+		ShowDialog();
+		return;
+	}
+	Render();
+}
+
+bool UPDNPCTradeWidget::IsBusy() const
+{
+	// 거래 요청이나 NPC 서비스 요청을 기다리는 동안은 탭과 버튼을 잠근다.
+	return (ViewModel && ViewModel->bBusy) || (ServiceViewModel && ServiceViewModel->bBusy);
+}
+
+bool UPDNPCTradeWidget::IsTabLocked(const EPDServiceTab Tab) const
+{
+	// 출격 준비 중에는 의뢰를 보는 것만 된다. 거래·제작·코어 제작·연구는 서버가 거절하므로 미리 막는다.
+	return bServiceLocked && Tab != EPDServiceTab::Quest;
 }
 
 FReply UPDNPCTradeWidget::NativeOnPreviewKeyDown(const FGeometry& Geometry, const FKeyEvent& Event)
@@ -777,7 +911,7 @@ FReply UPDNPCTradeWidget::NativeOnPreviewKeyDown(const FGeometry& Geometry, cons
 
 void UPDNPCTradeWidget::SetServiceTabs(const TArray<EPDServiceTab>& Tabs)
 {
-	if (Tabs.IsEmpty() || (ViewModel && ViewModel->bBusy)) return;
+	if (Tabs.IsEmpty() || IsBusy()) return;
 	ServiceTabs = Tabs;
 	ApplyServiceTabs();
 	ShowServiceTab(ServiceTabs[0]);
@@ -823,18 +957,87 @@ void UPDNPCTradeWidget::ApplyServiceTabs()
 	}
 	AddHint(NextTabHint, FMargin(4, 0, 0, 0));
 	TabRow->SetVisibility(ServiceTabs.Num() > 1 ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+	// 대화 화면 버튼은 탭과 같은 순서다. 끝은 닫기다.
+	if (DialogButtonRow)
+	{
+		DialogButtonRow->ClearChildren();
+		DialogButtons.Reset();
+		for (const EPDServiceTab Tab : ServiceTabs)
+		{
+			DialogButtons.Add(AddButton(DialogButtonRow, TabKey(Tab), [this, Tab] { ShowServiceTab(Tab); }));
+		}
+		DialogButtons.Add(AddButton(DialogButtonRow, TEXT("Button.Close"), [this] { CloseScreen(); }));
+	}
 }
 
 void UPDNPCTradeWidget::BuildPendingPage()
 {
 	if (!PendingPage) return;
+	if (ServiceBinding && ActiveTab == EPDServiceTab::Quest) { BuildQuestPage(); return; }
+	if (ServiceBinding && ActiveTab == EPDServiceTab::Upgrade) { BuildResearchPage(); return; }
 	PendingPage->ClearChildren();
 	AddText(PendingPage, TradeText(TabKey(ActiveTab)), false, true);
 	if (const TArray<FText>* Lines = TabLines.Find(ActiveTab))
 	{
 		for (const FText& Line : *Lines) AddText(PendingPage, Line);
 	}
-	AddText(PendingPage, TradeText(TEXT("Service.Pending")), true);
+	if (ServiceBinding && (ActiveTab == EPDServiceTab::Craft || ActiveTab == EPDServiceTab::CoreCraft))
+	{
+		UPDServiceComponent* Service = ServiceBinding->GetService();
+		UPDInventoryComponent* Inventory = ServiceBinding->GetInventory();
+		const UDataTable* Items = Service ? Service->GetServiceItems() : nullptr;
+		const UPDItemCatalog* Catalog = Inventory ? Inventory->GetCatalog() : nullptr;
+		int32 Recipes = 0;
+		if (Items && Catalog && ServiceBinding->GetNPC())
+		{
+			for (const FName Name : Items->GetRowNames())
+			{
+				const FPDServiceItemData* Row = Items->FindRow<FPDServiceItemData>(Name, TEXT("Craft UI"), false);
+				const UPDItemDefinition* Definition = Row ? Catalog->FindDefinition(Row->ItemId) : nullptr;
+				if (!Row || !Definition || Row->CraftYield <= 0 || Row->CraftNPC != ServiceBinding->GetNPC()->GetDataHandle().RowName) continue;
+				++Recipes;
+				AddText(PendingPage, FText::Format(UPDServiceViewModel::Text(TEXT("Craft.Output")), Definition->DisplayName, FText::AsNumber(Row->CraftYield)), false, true);
+				bool bCanCraft = ServiceBinding->IsUnlocked(*Row) && !IsBusy();
+				if (!ServiceBinding->IsUnlocked(*Row)) AddText(PendingPage, UPDServiceViewModel::Text(TEXT("Reject.Locked")), true);
+				for (const FPDServiceIngredient& Material : Row->Materials)
+				{
+					const UPDItemDefinition* MaterialDef = Catalog->FindDefinition(Material.ItemId);
+					const int32 Bag = Inventory->CountByItemId(Material.ItemId);
+					const int32 Stash = Inventory->CountInStash(Material.ItemId);
+					bCanCraft &= MaterialDef && static_cast<int64>(Bag) + Stash >= Material.Count;
+					AddText(PendingPage, FText::Format(UPDServiceViewModel::Text(TEXT("Craft.Material")), MaterialDef ? MaterialDef->DisplayName : FText::FromName(Material.ItemId.GetTagName()),
+						FText::AsNumber(Bag), FText::AsNumber(Stash), FText::AsNumber(Material.Count)), true);
+				}
+				UHorizontalBox* Buttons = WidgetTree->ConstructWidget<UHorizontalBox>();
+				PendingPage->AddChild(Buttons);
+				const FGameplayTag ItemId = Row->ItemId;
+				const bool bCore = ActiveTab == EPDServiceTab::CoreCraft;
+				UPDButtonBase* Button = AddButton(Buttons, TEXT("Button.BuyConfirm"), [this, ItemId, bCore] { if (ServiceBinding) ServiceBinding->Craft(ItemId, bCore); });
+				if (Button)
+				{
+					Button->SetButtonText(UPDServiceViewModel::Text(TEXT("Craft.Confirm")));
+					Button->SetIsEnabled(bCanCraft);
+				}
+			}
+		}
+		if (Recipes == 0) AddText(PendingPage, UPDServiceViewModel::Text(TEXT("Craft.Unavailable")), true);
+		AddText(PendingPage, UPDServiceViewModel::Text(TEXT("Status.RuntimeOnly")), true);
+	}
+	else AddText(PendingPage, TradeText(TEXT("Service.Pending")), true);
+}
+
+void UPDNPCTradeWidget::BindNPCService(const APDServiceNPC& NPC)
+{
+	SelectedServiceQuest = NAME_None;
+	ConfirmResearch = NAME_None;
+	if (ServiceBinding) ServiceBinding->Shutdown();
+	ServiceBinding = NewObject<UPDServiceTradeBinding>(this);
+	if (!ServiceBinding->Initialize(const_cast<APDServiceNPC*>(&NPC), GetOwningPlayer(), ViewModel)) ServiceBinding = nullptr;
+}
+
+bool UPDNPCTradeWidget::RefreshServiceTrade()
+{
+	return ServiceBinding && ServiceBinding->Refresh();
 }
 
 bool UPDNPCTradeWidget::NativeOnDrop(const FGeometry& Geometry, const FDragDropEvent& Event, UDragDropOperation* Operation)
@@ -865,7 +1068,7 @@ bool UPDNPCTradeWidget::NativeOnDrop(const FGeometry& Geometry, const FDragDropE
 
 void UPDNPCTradeWidget::CloseScreen()
 {
-	if (ViewModel && ViewModel->bBusy) return;
+	if (IsBusy()) return;
 	if (auto* Player = GetOwningLocalPlayer())
 	{
 		if (auto* UI = Player->GetSubsystem<UPDUISubsystem>())

@@ -9,8 +9,8 @@
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "PADO/Interaction/Component/PDInteractionComponent.h"
-#include "PADO/Inventory/PDInventoryCommandComponent.h"
 #include "UI/NPC/Widget/PDInteractionPromptWidget.h"
+#include "UI/PDUISettings.h"
 #include "UI/PDUISubsystem.h"
 
 namespace PDNPCPrompt
@@ -93,16 +93,17 @@ void UPDNPCPromptComponent::TickComponent(float DeltaTime, ELevelTick TickType, 
 	const FVector Side = Player->PlayerCameraManager->GetCameraRotation().RotateVector(FVector::RightVector).GetSafeNormal2D() * ActionSideOffset;
 	ActionCard->SetWorldLocation(GetOwner()->GetActorLocation() + FVector(0.f, 0.f, ActionHeight) + Side);
 
-	const bool bNameVisible = ShouldShow(bTarget, bWindowOpen, IsAnchorVisible(Player, NameCard->GetComponentLocation()));
+	const APawn* Viewer = Player->GetPawn();
+	const float Distance = Viewer ? FVector::Dist(Viewer->GetActorLocation(), GetOwner()->GetActorLocation()) : TNumericLimits<float>::Max();
+	const bool bNameVisible = ShouldShowName(Distance, GetDefault<UPDUISettings>()->NPCNameTagDistance, bWindowOpen,
+		IsAnchorVisible(Player, NameCard->GetComponentLocation()));
 	const bool bActionVisible = ShouldShow(bTarget, bWindowOpen, IsAnchorVisible(Player, ActionCard->GetComponentLocation()));
 	NameCard->SetVisibility(bNameVisible);
 	ActionCard->SetVisibility(bActionVisible);
 	if (UPDInteractionPromptWidget* Card = Cast<UPDInteractionPromptWidget>(ActionCard->GetUserWidgetObject()))
 	{
-		// 정거장에서 출격 준비를 마쳤으면 서버가 이용을 거절한다. 누르기 전에 이유를 보인다.
-		const UPDInventoryCommandComponent* Commands = Player->FindComponentByClass<UPDInventoryCommandComponent>();
-		const bool bLocked = Commands && Commands->IsStationServiceLocked();
-		Card->SetPrompt(bLocked ? UPDInteractionPromptWidget::Text(TEXT("Prompt.ReadyLocked")) : ResolveAction(), bActionVisible);
+		// 출격 준비 중에도 대화는 열린다. 서비스를 못 쓰는 이유는 대화 창이 보인다.
+		Card->SetPrompt(ResolveAction(), bActionVisible);
 	}
 }
 

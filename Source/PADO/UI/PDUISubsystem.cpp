@@ -654,14 +654,14 @@ void UPDUISubsystem::HandleOpenedServiceChanged()
 	if (!Screen)
 	{
 		UE_LOG(LogPDUI, Warning, TEXT("NPC screen could not be opened (class %s)."), *GetNameSafe(ScreenClass));
-		Commands->CloseContainer();
+		Commands->CloseService(NPC);
 		return;
 	}
 	ServiceScreen = Screen;
 	ServiceScreenNPC = NPC;
 	// 창은 다시 쓰일 수 있다(CommonUI 풀). 이전 연결을 지우고 이번 창에만 묶는다.
 	Screen->OnDeactivated().RemoveAll(this);
-	Screen->OnDeactivated().AddUObject(this, &ThisClass::HandleServiceScreenDeactivated, TWeakObjectPtr<UPDNPCTradeWidget>(Screen));
+	Screen->OnDeactivated().AddUObject(this, &ThisClass::HandleServiceScreenDeactivated, TWeakObjectPtr<UPDNPCTradeWidget>(Screen), TWeakObjectPtr<const APDServiceNPC>(NPC));
 
 	// 거래는 아직 연결 전이다. 이전 NPC의 상품을 지워서 "연결 중"으로 보이게 한다.
 	if (Screen->ViewModel)
@@ -670,7 +670,7 @@ void UPDUISubsystem::HandleOpenedServiceChanged()
 	}
 	PDServiceNPCUI::ConfigureScreen(*Screen, *NPC);
 	// 거래 탭의 왼쪽 칸은 내 가방·배낭이다. 끌어 놓기·더블클릭으로 판매 칸에 올린다(확정은 거래 연결 후).
-	UPDTradeInventoryPanel* Panel = PDServiceNPCUI::GetTabs(NPC->GetServiceRole()).Contains(EPDServiceTab::Trade)
+	UPDTradeInventoryPanel* Panel = PDServiceNPCUI::GetTabs(*NPC).Contains(EPDServiceTab::Trade)
 		? CreateWidget<UPDTradeInventoryPanel>(Screen->GetOwningPlayer(), UPDTradeInventoryPanel::StaticClass()) : nullptr;
 	if (Panel)
 	{
@@ -697,9 +697,9 @@ void UPDUISubsystem::HandleOpenedServiceChanged()
 	Screen->SetQuestWidget(QuestClass ? CreateWidget<UPDNPCQuestWidget>(Screen->GetOwningPlayer(), QuestClass) : nullptr);
 }
 
-void UPDUISubsystem::HandleServiceScreenDeactivated(TWeakObjectPtr<UPDNPCTradeWidget> Screen)
+void UPDUISubsystem::HandleServiceScreenDeactivated(TWeakObjectPtr<UPDNPCTradeWidget> Screen, TWeakObjectPtr<const APDServiceNPC> ExpectedNPC)
 {
-	if (!Screen.IsValid() || ServiceScreen != Screen)
+	if (!Screen.IsValid() || ServiceScreen != Screen || ServiceScreenNPC != ExpectedNPC)
 	{
 		return;
 	}
@@ -708,7 +708,7 @@ void UPDUISubsystem::HandleServiceScreenDeactivated(TWeakObjectPtr<UPDNPCTradeWi
 	UPDInventoryCommandComponent* Commands = ServiceCommands.Get();
 	if (Commands && Commands->GetOpenedService())
 	{
-		Commands->CloseContainer();
+		Commands->CloseService(ExpectedNPC.Get());
 	}
 }
 

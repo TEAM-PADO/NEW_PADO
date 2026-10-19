@@ -32,6 +32,11 @@ FText UPDInteractionPromptWidget::Text(const TCHAR* Key)
 	return FText::FromStringTable(PDInteractionPromptWidget::TableId, Key, EStringTableLoadingPolicy::FindOrFullyLoad);
 }
 
+FName UPDInteractionPromptWidget::GetTableId()
+{
+	return FName(PDInteractionPromptWidget::TableId);
+}
+
 TSharedRef<SWidget> UPDInteractionPromptWidget::RebuildWidget()
 {
 	if (!WidgetTree->RootWidget)

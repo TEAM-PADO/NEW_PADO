@@ -19,6 +19,7 @@ class UPDItemDefinition;
 class UPDItemMagazineTrait;
 class UPDLootContainerComponent;
 class UPDAbilitySystemComponent;
+struct FPDInventoryServiceTransaction;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FPDInventoryChangedSignature);
 
@@ -399,6 +400,9 @@ public:
 	void SetCatalogOverride(UPDItemCatalog* InCatalog) { CatalogOverride = InCatalog; }
 
 	const UPDItemCatalog* GetCatalog() const;
+	/** NPC server only: validate copies, update both stores once, then notify. No RPC or equipment changes. */
+	EPDItemContainerResult ServerApplyServiceTransaction(const FPDInventoryServiceTransaction& Transaction,
+		bool& bOutDeliveredToStash, TFunction<void()> BeforeNotify = {});
 
 protected:
 	/** 슬롯 수다. 0이면 제한 없음. 기본값은 가방 없는 기본 휴대량 시험값(8슬롯)이다. */
@@ -445,7 +449,7 @@ private:
 	bool HasServerAuthority() const;
 
 	/** 바뀐 상태를 반영하고 Revision을 올려 알린다. */
-	void CommitState(FPDInventoryReplicatedState&& NewState);
+	void CommitState(FPDInventoryReplicatedState&& NewState, TFunction<void()> BeforeNotify = {});
 
 	/** 바뀐 인벤토리 컨테이너만 반영한다. */
 	void CommitContainer(FPDItemContainer&& NewContainer);

@@ -9,6 +9,9 @@
 
 class UPDInputKeyWidget;
 class UPDInventorySlotGridWidget;
+class UPDServiceViewModel;
+class UPDServiceTradeBinding;
+class APDServiceNPC;
 class UDragDropOperation;
 class UPDTradeViewModel;
 class UPDButtonBase;
@@ -29,6 +32,8 @@ class PADO_API UPDNPCTradeWidget : public UPDActivatableWidget
 	GENERATED_BODY()
 public:
 	UPDNPCTradeWidget(const FObjectInitializer& Initializer);
+	void BindNPCService(const APDServiceNPC& NPC);
+	bool RefreshServiceTrade();
 	virtual TOptional<FUIInputConfig> GetDesiredInputConfig() const override;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC") TSubclassOf<UPDTradeViewModel> ViewModelClass;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC") TSubclassOf<UPDButtonBase> ButtonClass;
@@ -54,6 +59,17 @@ public:
 	UFUNCTION(BlueprintCallable) void MoveServiceTab(int32 Step);
 	/** 상점 정보가 오기 전 제목이다(NPC 이름). */
 	UFUNCTION(BlueprintCallable) void SetServiceTitle(FText Title);
+	/** NPC 대화 화면을 연다(인사·서비스 버튼·의뢰 버튼·닫기). 서비스 NPC는 이 화면에서 시작한다. Q·E로 탭에 들어간다. */
+	UFUNCTION(BlueprintCallable) void ShowDialog();
+	/** 대화 화면의 인사 대사다. */
+	UFUNCTION(BlueprintCallable) void SetGreeting(FText InGreeting);
+	/** 출격 준비 중이면 거래·제작·코어 제작·연구 버튼을 잠그고 대화 화면에 이유를 보인다(의뢰는 볼 수 있다). 창이 직접 정거장 상태를 확인한다. */
+	void SetServiceLocked(bool bLocked);
+	bool IsServiceLocked() const { return bServiceLocked; }
+	bool IsDialogShown() const { return bDialogShown; }
+	bool IsTabLocked(EPDServiceTab Tab) const;
+	/** 거래 요청이나 NPC 서비스 요청을 기다리는 중이다. */
+	bool IsBusy() const;
 	/** 탭 설명이다. 거래 탭은 아이템을 고르기 전 설명 칸에, 제작·강화 탭은 준비 중 화면에 보인다. */
 	void SetTabLines(EPDServiceTab Tab, TArray<FText> Lines);
 	EPDServiceTab GetActiveTab() const { return ActiveTab; }
@@ -63,6 +79,7 @@ public:
 	const TArray<EPDServiceTab>& GetServiceTabs() const { return ServiceTabs; }
 	UFUNCTION(BlueprintCallable) void CloseScreen();
 protected:
+	virtual void NativeOnDeactivated() override;
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual void NativeConstruct() override;
 	virtual void NativeDestruct() override;
@@ -93,6 +110,10 @@ private:
 	void HandleSaleClick(const FPDItemInstance& Item, int32 SaleSlot);
 	void HandleSaleDoubleClick(const FPDItemInstance& Item, int32 SaleSlot);
 	void BuildPendingPage();
+	void BuildQuestPage();
+	void BuildResearchPage();
+	FName SelectedServiceQuest;
+	FName ConfirmResearch;
 	UPDButtonBase* FindTabButton(EPDServiceTab Tab) const;
 	UPROPERTY(Transient) TObjectPtr<UVerticalBox> InventoryFallback;
 	UPROPERTY(Transient) TObjectPtr<USizeBox> InventoryHost;
@@ -122,8 +143,19 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UPDInputKeyWidget> NextTabHint;
 	/** EPDServiceTab 순서대로 만든 탭 버튼이다. 보일 탭만 탭 줄에 붙인다. */
 	UPROPERTY(Transient) TArray<TObjectPtr<UPDButtonBase>> TabButtons;
-	/** 아직 연결하지 않은 탭(제작·코어 제작·강화)의 화면이다. */
+	/** 아직 연결하지 않은 탭(제작·코어 제작·연구)의 화면이다. */
 	UPROPERTY(Transient) TObjectPtr<UVerticalBox> PendingPage;
+	/** NPC 대화 화면이다. 인사, 준비 중 안내, 탭과 같은 순서의 버튼(끝은 닫기). */
+	UPROPERTY(Transient) TObjectPtr<UVerticalBox> DialogPage;
+	UPROPERTY(Transient) TObjectPtr<UCommonTextBlock> GreetingText;
+	UPROPERTY(Transient) TObjectPtr<UCommonTextBlock> DialogLockText;
+	UPROPERTY(Transient) TObjectPtr<UHorizontalBox> DialogButtonRow;
+	UPROPERTY(Transient) TArray<TObjectPtr<UPDButtonBase>> DialogButtons;
+	/** 상태 줄 오른쪽의 다시 시도 버튼이다. 서비스 요청에 응답이 없을 때만 보인다. */
+	UPROPERTY(Transient) TObjectPtr<UPDButtonBase> RetryButton;
+	/** 서비스 요청 결과 문구를 주는 뷰모델이다(로컬 플레이어 공용). */
+	UPROPERTY(Transient) TObjectPtr<UPDServiceViewModel> ServiceViewModel;
+	UPROPERTY(Transient) TObjectPtr<UPDServiceTradeBinding> ServiceBinding;
 	UPROPERTY(Transient) TObjectPtr<UPDButtonBase> BuyTab;
 	UPROPERTY(Transient) TObjectPtr<UPDButtonBase> SellTab;
 	UPROPERTY(Transient) TObjectPtr<UPDButtonBase> MinusButton;
@@ -141,6 +173,9 @@ private:
 	EPDServiceTab ActiveTab = EPDServiceTab::Trade;
 	TMap<EPDServiceTab, TArray<FText>> TabLines;
 	FText ServiceTitle;
+	FText Greeting;
+	bool bDialogShown = false;
+	bool bServiceLocked = false;
 	/** 판매 줄(묶음 ID) → 판매 칸 번호다. 놓은 칸을 지킨다. */
 	TMap<FName, int32> SaleSlots;
 	/** 판매 칸 격자 크기다. 가운데 칸 너비에 맞춘다(0이면 아직 맞추지 않음). */
