@@ -64,13 +64,25 @@ def bvh(dm):
 
 
 class Body:
-    def __init__(self, asset):
+    def __init__(self, asset, mesh=None):
         self.asset = asset
-        self.mesh = load_mesh(asset)
+        self.mesh = mesh or load_mesh(asset)
         self.p = positions(self.mesh)
         self.n = normals(self.mesh)
         self.tris = triangles(self.mesh)
         self.bvh = bvh(self.mesh)
+
+
+def layered_surface(paths):
+    """One surface from several meshes in the same pose (body plus worn clothing).
+
+    Gear fitted with this rests on the outermost layer under it, e.g. a vest on the
+    shirt instead of on the skin under the shirt.
+    """
+    combined = unreal.DynamicMesh()
+    for path in paths:
+        G.GeometryScript_MeshEdits.append_mesh(combined, load_mesh(unreal.load_asset(path)), unreal.Transform())
+    return Body(None, combined)
 
 
 def unit(v):
@@ -345,19 +357,21 @@ def rest_rigid(gear, gp, groups, transforms, body, clearance, contact_max):
 
 def fit(gear_path, clearance=0.25, contact_max=6.0, rest_radius=4.0, sigma=4.0, passes=2,
         flexible_min_diagonal=40.0, blend_radius=4.0, rigid_mode='components', save=False, suffix='_' + CHARACTER_NAME,
-        target_body=TARGET_BODY, output_path=OUTPUT_PATH):
+        target_body=TARGET_BODY, output_path=OUTPUT_PATH, rest_on=None):
+    """rest_on: meshes the gear rests on (e.g. body + worn clothing); default is the target body."""
     gear_asset = unreal.load_asset(gear_path)
     source = Body(unreal.load_asset(SOURCE_BODY))
     target = Body(unreal.load_asset(target_body))
     require_same = len(source.p) == len(target.p)
     if not require_same:
         raise RuntimeError('Source and target bodies do not share MetaHuman topology')
+    surface = layered_surface(rest_on) if rest_on else target
     gear = load_mesh(gear_asset)
     original = positions(gear)
     gp = transfer(original, source, target)
-    stats = {'gear': gear_path, 'vertices': len(gp), 'passes': []}
+    stats = {'gear': gear_path, 'vertices': len(gp), 'rest_on': rest_on or [target_body], 'passes': []}
     for _ in range(passes):
-        gp, pass_stats = tighten(gear, gp, target, clearance, contact_max, rest_radius, sigma)
+        gp, pass_stats = tighten(gear, gp, surface, clearance, contact_max, rest_radius, sigma)
         stats['passes'].append(pass_stats)
 
     # Rigid units keep their authored shape: best rigid motion of the free-form
@@ -371,7 +385,7 @@ def fit(gear_path, clearance=0.25, contact_max=6.0, rest_radius=4.0, sigma=4.0, 
     for g, (rot, t) in zip(groups, transforms):
         for i in g:
             gp[i] = rotate(rot, original[i]) + t
-    shifts = rest_rigid(gear, gp, groups, transforms, target, clearance, contact_max)
+    shifts = rest_rigid(gear, gp, groups, transforms, surface, clearance, contact_max)
     owner = {}
     for n, g in enumerate(groups):
         for i in g:
@@ -393,7 +407,7 @@ def fit(gear_path, clearance=0.25, contact_max=6.0, rest_radius=4.0, sigma=4.0, 
             gp[j] = gp[j] * (1.0 - w) + rigid_pos * w
     stats['rigid_units'] = [{'vertices': len(g), 'rest_shift_cm': round(s.length(), 2)} for g, s in zip(groups, shifts)]
     set_positions(gear, gp)
-    _, final = contact_gaps(gear, gp, target, contact_max)
+    _, final = contact_gaps(gear, gp, surface, contact_max)
     stats['final_gap_cm'] = summary(sorted(final.values()))
     return finish(gear, gear_asset, target, stats, save, suffix, output_path)
 

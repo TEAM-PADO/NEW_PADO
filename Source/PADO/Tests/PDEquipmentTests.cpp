@@ -379,6 +379,18 @@ bool FPDEquipmentVisualTraitTest::RunTest(const FString& Parameters)
 	Visual->StaticMesh.Reset();
 	TestFalse(TEXT("Missing mesh rejected"), Visual->Validate(Error));
 
+	UPDItemDefinition* Vest = Definition(VestId, EPDEquipmentType::BodyArmor);
+	UPDItemEquipmentVisualTrait* PerBody = AddVisual(Vest, true);
+	const USkeletalMesh* BodyMesh = LoadObject<USkeletalMesh>(nullptr, VisualSkeletalMeshPath);
+	if (!TestNotNull(TEXT("Engine skeletal mesh loads"), BodyMesh)) return false;
+	const FSoftObjectPath FittedPath(TEXT("/Game/PADOTest/SKM_Vest_ForCube.SKM_Vest_ForCube"));
+	PerBody->BodySkeletalMeshes.Add(TSoftObjectPtr<USkeletalMesh>(FSoftObjectPath(BodyMesh)), TSoftObjectPtr<USkeletalMesh>(FittedPath));
+	TestTrue(TEXT("Per-body mesh is valid"), PerBody->Validate(Error));
+	TestEqual(TEXT("A listed body wears its own fitted mesh"), PerBody->GetMeshPath(BodyMesh), FittedPath);
+	TestEqual(TEXT("Other bodies wear the default mesh"), PerBody->GetMeshPath(nullptr), FSoftObjectPath(VisualSkeletalMeshPath));
+	PerBody->BodySkeletalMeshes.Add(TSoftObjectPtr<USkeletalMesh>(FSoftObjectPath(TEXT("/Game/PADOTest/SKM_OtherBody.SKM_OtherBody"))), TSoftObjectPtr<USkeletalMesh>());
+	TestFalse(TEXT("Per-body entry without a mesh rejected"), PerBody->Validate(Error));
+
 	UPDItemDefinition* Weapon = Definition(WeaponId, EPDEquipmentType::Weapon);
 	AddVisual(Weapon, true);
 	TestFalse(TEXT("Weapons are shown by the hand actor, not as worn visuals"), Weapon->Validate(Error));
