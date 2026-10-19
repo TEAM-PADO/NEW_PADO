@@ -10,6 +10,7 @@ class APlayerState;
 class APlayerController;
 class APawn;
 class APDRaidExtractionPoint;
+class APDBossCharacterBase;
 class UPDHealthComponent;
 struct FPDPersonalItemSnapshot;
 
@@ -76,6 +77,11 @@ private:
 	friend class FPDRaidDepartureTest;
 	friend class FPDRaidPersistenceGateTest;
 	friend class FPDRaidSpectatingTest;
+	friend class FPDRaidBossLifecycleTest;
+	/** 실제 시작 참가자 수로 배치된 보스를 한 번 초기화하고 종료할 인스턴스를 보관합니다. */
+	void InitializeRaidBosses();
+	/** 전원 결과 확정과 호스트 전체 종료가 동일한 보스 정리 경로를 사용합니다. */
+	void EndRaidBosses();
 	/** 모든 로딩 참가자의 출격 기록 저장 성공을 확인한 뒤에만 매치를 시작합니다. */
 	bool EnsureRaidStartSaved();
 	/** 결과 판정·손실을 정상 요청과 실제 연결 종료가 공유합니다. */
@@ -142,6 +148,12 @@ private:
 	bool bReturnRequested = false;
 	/** 전원 결과와 실패 손실을 같은 레이드에서 두 번 반영하지 않게 합니다. */
 	bool bRaidResultFinalized = false;
+	/** 실제 시작 때 확정한 인원입니다. 중도 탈출·사망·귀환 재시도로 바꾸지 않습니다. */
+	int32 RaidStartingPlayerCount = 0;
+	/** 초기화 실패 보스도 종료 대상에 포함하며 파괴된 인스턴스는 건너뜁니다. */
+	TArray<TWeakObjectPtr<APDBossCharacterBase>> RaidBosses;
+	/** 결과 확정 뒤 귀환 실패가 매치를 재개해도 보스를 다시 시작하지 않습니다. */
+	bool bRaidBossesEnded = false;
 	/** 결과는 유지한 채 실패한 귀환만 재시도할 수 있는 다음 서버 시각입니다. */
 	double NextReturnRetryServerTime = 0.0;
 	/** 다음 Tick에서 사망 판정 후 처리할 플레이어별 탈출구 완료 요청입니다. */
