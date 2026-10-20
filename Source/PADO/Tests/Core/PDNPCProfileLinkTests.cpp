@@ -174,6 +174,38 @@ bool FPDNPCProfileLinkTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("기존 저장 사본에 최신 NPC 진행 포함"), Checkpoint.NPCProgress.Revision, int64(9));
 	TestEqual(TEXT("기존 저장 사본의 물품 시점 일치"), Checkpoint.Items.Inventory[0].Item.Quantity, 3);
 	TestTrue(TEXT("기존 파일 완료 ACK 유지"), Context.Server->AcknowledgeCheckpoint(TEXT("OwnerA"), Checkpoint.ResultId, true, 2, Error));
+	FPDServiceSaveNotification FileState;
+	FileState.Receipt = Cached->NPCReceipts[0].Receipt;
+	FileState.SaveRequestId = 10;
+	FileState.State = EPDServiceFileSaveState::Pending;
+	TestTrue(TEXT("알려진 포함 결과의 저장 대기 연결"), Context.Server->ApplyNPCFileSaveState(TEXT("OwnerA"), FileState));
+	FileState.SaveRequestId = 11;
+	TestTrue(TEXT("새 파일 시도로 교체"), Context.Server->ApplyNPCFileSaveState(TEXT("OwnerA"), FileState));
+	FileState.SaveRequestId = 10;
+	FileState.State = EPDServiceFileSaveState::Saved;
+	TestFalse(TEXT("옛 파일 성공은 최신 시도를 종료하지 않음"), Context.Server->ApplyNPCFileSaveState(TEXT("OwnerA"), FileState));
+	TestTrue(TEXT("NPC 기존 알림 API에 최신 Pending 반영"), Context.Services->FindSaveNotification(1)->State == EPDServiceFileSaveState::Pending);
+	FileState.SaveRequestId = 11;
+	FileState.State = EPDServiceFileSaveState::Failed;
+	FileState.Failure = EPDServiceFileSaveFailure::WriteFailed;
+	TestTrue(TEXT("기존 NPC API에 실패 연결"), Context.Server->ApplyNPCFileSaveState(TEXT("OwnerA"), FileState));
+	FileState.SaveRequestId = 12;
+	FileState.State = EPDServiceFileSaveState::Pending;
+	FileState.Failure = EPDServiceFileSaveFailure::None;
+	TestTrue(TEXT("파일 재시도 Pending"), Context.Server->ApplyNPCFileSaveState(TEXT("OwnerA"), FileState));
+	FileState.State = EPDServiceFileSaveState::Saved;
+	TestTrue(TEXT("파일 재시도 Saved"), Context.Server->ApplyNPCFileSaveState(TEXT("OwnerA"), FileState));
+	TestFalse(TEXT("다른 참가자의 파일 상태 거절"), Context.Server->ApplyNPCFileSaveState(TEXT("OwnerB"), FileState));
+	FPDServiceSaveNotification MissedRetry = FileState;
+	MissedRetry.Receipt = Cached->NPCReceipts[1].Receipt;
+	MissedRetry.SaveRequestId = 20;
+	MissedRetry.State = EPDServiceFileSaveState::Pending;
+	TestTrue(TEXT("두 번째 결과의 옛 Pending"), Context.Server->ApplyNPCFileSaveState(TEXT("OwnerA"), MissedRetry));
+	MissedRetry.SaveRequestId = 21;
+	MissedRetry.State = EPDServiceFileSaveState::Saved;
+	TestTrue(TEXT("수신자 부재 중 끝난 새 시도 재전달"), Context.Server->ApplyNPCFileSaveState(TEXT("OwnerA"), MissedRetry));
+	TestTrue(TEXT("기존 NPC API에도 새 완료가 반영됨"), Context.Services->FindSaveNotification(2)->State == EPDServiceFileSaveState::Saved
+		&& Context.Services->FindSaveNotification(2)->SaveRequestId == 21);
 
 	APDPlayerState* NextState = PDCharacterTestUtils::SpawnPlayerState(Context.World);
 	UPDInventoryComponent* NextInventory = NextState->GetInventoryComponent();
@@ -185,6 +217,13 @@ bool FPDNPCProfileLinkTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("같은 세션·프로필의 NPC 요청 문맥 유지"), Context.Services->GetPersistenceContext().RequestContextId, RequestContext);
 	TestTrue(TEXT("새 인벤토리 복원은 새 복원 세대"), Context.Services->GetPersistenceContext().RestoreGenerationId != FirstGeneration);
 	TestEqual(TEXT("맵 이동으로 접수 순번을 다시 만들지 않음"), Cached->LastResultSequence, int64(3));
+	const FPDServiceSaveNotification* Replayed = Context.Services->FindSaveNotification(1);
+	if (TestNotNull(TEXT("복원 후 접수·파일 상태 재전달"), Replayed))
+	{
+		TestTrue(TEXT("복원 후 이전 Saved 유지"), Replayed->State == EPDServiceFileSaveState::Saved && Replayed->SaveRequestId == 12);
+		TestEqual(TEXT("파일 상태는 현재 복원 세대 사용"), Replayed->Receipt.Context.RestoreGenerationId, Context.Services->GetPersistenceContext().RestoreGenerationId);
+	}
+	TestFalse(TEXT("옛 세대의 파일 완료 거절"), Context.Server->ApplyNPCFileSaveState(TEXT("OwnerA"), FileState));
 	const UFunction* Failure = APDPlayerController::StaticClass()->FindFunctionByName(TEXT("ClientProfileInitializationFailed"));
 	if (TestNotNull(TEXT("초기화 실패는 소유자 통지"), Failure))
 	{
