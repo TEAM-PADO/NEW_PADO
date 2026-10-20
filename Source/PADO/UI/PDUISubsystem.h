@@ -138,7 +138,7 @@ private:
 	void UnbindServiceCommands();
 	void HandleOpenedServiceChanged();
 	/** 플레이어가 Esc·닫기로 창을 닫았으면 서버의 NPC 이용도 끝낸다. */
-	void HandleServiceScreenDeactivated(TWeakObjectPtr<class UPDNPCTradeWidget> Screen);
+	void HandleServiceScreenDeactivated(TWeakObjectPtr<class UPDNPCTradeWidget> Screen, TWeakObjectPtr<const class APDServiceNPC> ExpectedNPC);
 	TWeakObjectPtr<class UPDInventoryCommandComponent> ServiceCommands;
 	FDelegateHandle ServiceChangedHandle;
 	TWeakObjectPtr<class UPDNPCTradeWidget> ServiceScreen;

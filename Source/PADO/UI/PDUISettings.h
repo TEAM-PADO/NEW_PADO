@@ -13,6 +13,7 @@ class UCommonActivatableWidget;
 class UPDConfirmDialogWidget;
 class UPDNPCQuestWidget;
 class UPDNPCTradeWidget;
+class UDataTable;
 class UUserWidget;
 
 /** Project-wide UI setup, shown under Project Settings > Game > PADO UI. */
@@ -107,6 +108,26 @@ public:
 	/** NPC 창을 닫는 키다(Esc도 닫는다). 인벤토리처럼 Tab으로 닫는다. */
 	UPROPERTY(Config, EditAnywhere, Category = "NPC")
 	FKey NPCCloseKey = EKeys::Tab;
+
+	/** 캠프 NPC 데이터(`FPDNPCData`, `Plan/데이터/NPCs.csv`에서 가져옴)다. 비우면 /Game/PADO/NPC/DT_NPCs를 쓴다. */
+	UPROPERTY(Config, EditAnywhere, Category = "NPC", meta = (RequiredAssetDataTags = "RowStructure=/Script/PADO.PDNPCData"))
+	TSoftObjectPtr<UDataTable> NPCDataTable;
+
+	/** NPC 의뢰 표(`FPDQuestDefinition`)다. NPC 데이터의 의뢰 이름으로 행을 찾는다. 비우면 /Game/PADO/NPC/DT_ServiceNPCQuests를 쓴다. */
+	UPROPERTY(Config, EditAnywhere, Category = "NPC", meta = (RequiredAssetDataTags = "RowStructure=/Script/PADO.PDQuestDefinition"))
+	TSoftObjectPtr<UDataTable> NPCQuestTable;
+
+	/** NPC 이름표가 보이는 거리(cm)다. 가려지지 않아야 보인다. */
+	UPROPERTY(Config, EditAnywhere, Category = "NPC", meta = (ClampMin = "0", Units = "cm"))
+	float NPCNameTagDistance = 1000.f;
+
+	/** NPC와 상호작용("[E] 대화")할 수 있는 거리(cm)다. 시험값이다. */
+	UPROPERTY(Config, EditAnywhere, Category = "NPC", meta = (ClampMin = "0", Units = "cm"))
+	float NPCInteractDistance = 200.f;
+
+	/** NPC 데이터 표다. 설정이 비었으면 기본 경로를 불러온다. 없으면 null이다. */
+	const UDataTable* LoadNPCDataTable() const;
+	const UDataTable* LoadNPCQuestTable() const;
 
 	/** 레이드 맵에서 전원이 로딩을 마칠 때까지 띄우는 화면이다. 비우면 C++ 기본 화면(UPDRaidLoadingWidget)을 쓴다. */
 	UPROPERTY(Config, EditAnywhere, Category = "Raid")

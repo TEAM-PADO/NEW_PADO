@@ -1,0 +1,154 @@
+Key,SourceString
+Progress.Unavailable,현재 준비 중인 항목입니다
+Quest.ListRow,{0} · {1}
+Quest.Completed,완료
+Quest.Automatic,자동 진행
+Quest.Locked,잠김
+Quest.Ready,제출 가능
+Quest.Accepted,진행 중
+Quest.Available,수락 가능
+Quest.BossManaged,출격 중 조건을 달성하면 자동으로 진행됩니다
+Quest.Prerequisite,선행 의뢰: {0}
+Quest.Or, 또는 
+Quest.Reward,보상: {0} × {1}
+Quest.Unlock,해금: {0}
+Quest.Accept,의뢰 수락
+Quest.Submit,재료 제출
+Service.Research,복제 패턴 강화
+Research.Locked,첫 코어 의뢰를 완료하면 복제 패턴 강화가 열립니다
+Research.EffectsPending,시험 기능 · 강화 효과 적용은 아직 연결되지 않았습니다
+Research.Level,{0} · {1}/{2}단계
+Research.ValueUnit,{0} {1}
+Research.Maximum,현재 {0} · 최고 단계
+Research.Next,현재 {0} → 다음 {1}
+Research.Cost,{0}: 보유 {1} / 필요 {2}
+Research.Irreversible,진행하면 되돌릴 수 없습니다
+Research.Confirm,확인
+Research.Upgrade,강화
+Research.Cancel,취소
+Status.RuntimeOnly,시험 상태 · 진행 저장 미연결
+Craft.Output,{0} × {1}
+Craft.Material,{0}: 인벤토리 {1} + 창고 {2} / 필요 {3}
+Craft.Unavailable,아이템 정의가 준비된 제작법이 아직 없습니다
+Craft.UnlockBy,{0} 의뢰를 완료하면 열립니다
+Craft.Confirm,제작
+Status.Pending,처리 중…
+Status.Done,완료했습니다
+Done.QuestAccept,의뢰를 수락했습니다
+Done.Research,강화 단계를 올렸습니다
+Status.WithSave,{0} · {1}
+Status.WithDetail,{0} · {1}
+Delivered.Inventory,인벤토리에 넣었습니다
+Delivered.Stash,인벤토리에 자리가 없어 창고에 넣었습니다
+Save.Pending,저장 중…
+Save.Saved,저장됨
+Save.Failed,저장 실패 · 결과는 반영됐습니다
+Save.Retrying,저장 실패 · 다시 저장하는 중
+Missing.Format,{0} {1}개 부족
+Missing.Separator,", "
+Reject.Format,{0} · 아무것도 바뀌지 않았습니다
+Reject.NotInCamp,캠프에서만 이용할 수 있습니다
+Reject.ReadyLocked,준비를 취소해야 이용할 수 있습니다
+Reject.Locked,아직 잠겨 있습니다
+Reject.PrerequisiteMissing,먼저 끝내야 할 의뢰가 있습니다
+Reject.NotEnoughMoney,재화가 부족합니다
+Reject.NotEnoughItems,재료가 부족합니다
+Reject.NoSpace,인벤토리와 창고에 자리가 없습니다
+Reject.AlreadyCompleted,이미 완료한 의뢰입니다
+Reject.NotAccepted,수락하지 않은 의뢰입니다
+Reject.MaxLevel,최고 단계입니다
+Reject.NotForSale,상점에서 팔지 않는 물품입니다
+Reject.NotSellable,팔 수 없는 물품입니다
+Reject.NotOwned,내 물품이 아닙니다
+Reject.StaleRevision,목록이 바뀌었습니다. 다시 확인해 주세요
+Reject.InvalidRequest,요청을 처리할 수 없습니다
+Client.Busy,앞선 요청을 처리하는 중입니다
+Client.NoConnection,서비스 서버와 아직 연결되지 않았습니다
+Client.TimedOut,응답이 없습니다 · 다시 시도할 수 있습니다
+Button.Retry,다시 시도
+Item.Item.Id.Weapon.Pistol,보급 권총
+Item.Item.Id.Weapon.Shotgun,샷건
+Item.Item.Id.Weapon.AssaultRifle,라이플
+Item.Item.Id.Weapon.SniperRifle,스나이퍼
+Item.Item.Id.Ammo.Pistol.Basic,권총 일반탄
+Item.Item.Id.Ammo.Pistol.Advanced,권총 고급탄
+Item.Item.Id.Ammo.Shotgun.Basic,샷건 일반탄
+Item.Item.Id.Ammo.Shotgun.Advanced,샷건 고급탄
+Item.Item.Id.Ammo.Rifle.Basic,라이플 일반탄
+Item.Item.Id.Ammo.Rifle.Advanced,라이플 고급탄
+Item.Item.Id.Ammo.Sniper.Basic,스나이퍼 일반탄
+Item.Item.Id.Ammo.Sniper.Advanced,스나이퍼 고급탄
+Item.Item.Id.Equipment.Vest.Basic,경량 조끼
+Item.Item.Id.Equipment.Vest.Advanced,전술 조끼
+Item.Item.Id.Equipment.Vest.Elite,중장갑 조끼
+Item.Item.Id.Equipment.Helmet.Basic,경량 헬멧
+Item.Item.Id.Equipment.Helmet.Advanced,전술 헬멧
+Item.Item.Id.Equipment.Helmet.Elite,강습 헬멧
+Item.Item.Id.Equipment.Backpack.Basic,수색 가방
+Item.Item.Id.Equipment.Backpack.Advanced,전술 가방
+Item.Item.Id.Equipment.Backpack.Elite,원정 가방
+Item.Item.Id.Consumable.Heal,회복품
+Item.Item.Id.Consumable.Grenade,일반 폭발 수류탄
+Item.Item.Id.Material.Gunpowder,화약
+Item.Item.Id.Material.ScrapMetal,금속 조각
+Item.Item.Id.Material.AdvancedWarhead,고급 탄두
+Item.Item.Id.Material.PrecisionWarhead,정밀 탄두
+Item.Item.Id.Material.EquipmentParts,장비 부품
+Item.Item.Id.Material.PrecisionParts,정밀 부품
+Item.Item.Id.Material.Fabric,직물
+Item.Item.Id.Material.ArmorPlate,보강판
+Item.Item.Id.Material.ReinforcedFiber,강화 섬유
+Item.Item.Id.Material.FrameParts,프레임 부품
+Item.Item.Id.Material.CoreFragment,코어 조각
+Item.Item.Id.Core.Lesser,하급 코어
+Item.Item.Id.Trophy.BossStatue,시청 보스 조각상
+Item.Item.Id.Trophy.OldCamera,오래된 카메라
+Item.Item.Id.Trophy.DeskClock,탁상 시계
+Item.Item.Id.Trophy.CityHallPlaque,시청 기념패
+Item.Item.Id.Trophy.CityscapeFrame,도시 풍경 액자
+Quest.Quest_FirstAmmo.Title,첫 탄약
+Quest.Quest_FirstAmmo.Accept,빈손으로 나가면 빈손으로 못 돌아와. 화약 좀 구해 와.
+Quest.Quest_FirstAmmo.Complete,몸은 또 찍으면 되지만 장비는 아니다. 이제 탄은 직접 만들어 써.
+Quest.Quest_FirstCore.Title,첫 코어
+Quest.Quest_FirstCore.Accept,조각 넷이면 코어 하나예요. 당신 복제체를 찍는 것과 같은 물질이죠.
+Quest.Quest_FirstCore.Complete,다음에 찍히는 당신은 조금 더 튼튼할 거예요.
+Quest.Quest_Shotgun.Title,샷건
+Quest.Quest_Shotgun.Accept,시청 쪽은 권총으로 안 돼.
+Quest.Quest_Shotgun.Complete,하나 끝냈으면 수류탄도 만들어 주지.
+Quest.Quest_Rifle.Title,라이플
+Quest.Quest_Rifle.Accept,시청 쪽은 권총으로 안 돼.
+Quest.Quest_Rifle.Complete,하나 끝냈으면 수류탄도 만들어 주지.
+Quest.Quest_Sniper.Title,스나이퍼
+Quest.Quest_Sniper.Accept,북쪽 놈들은 멀리서 쏜다. 너도 멀리서 쏴.
+Quest.Quest_Sniper.Complete,아껴 쏴. 탄이 비싸.
+Quest.Quest_ArmorT2.Title,2단계 방어구
+Quest.Quest_ArmorT2.Accept,새 거래처를 뚫으려면 견본이 필요해.
+Quest.Quest_ArmorT2.Complete,"좋아, 이제 2단계 방어구가 들어와."
+Quest.Quest_BackpackT2.Title,2단계 가방
+Quest.Quest_BackpackT2.Accept,더 담아 와야 더 벌지.
+Quest.Quest_BackpackT2.Complete,두고 온 몸이 어떻게 되냐고? 그건 내 장사가 아니라서.
+Quest.Quest_ArmorT3.Title,3단계 방어구
+Quest.Quest_ArmorT3.Accept,시청 북쪽 놈들 탄은 조끼를 뚫어. 더 두꺼운 걸 받으려면 재료부터 가져와.
+Quest.Quest_ArmorT3.Complete,"3단계가 들어왔어. 비싸다고 투덜대지 마, 살아 돌아오는 값이니까."
+Quest.Quest_BackpackT3.Title,3단계 가방
+Quest.Quest_BackpackT3.Accept,북쪽까지 갔다 오면서 반은 버리고 오더라. 큰 가방 견본 재료 좀 모아 와.
+Quest.Quest_BackpackT3.Complete,이 정도면 시청 바닥을 통째로 담아 오겠네.
+Quest.Quest_Boss_CityHall.Title,시청 보스
+Quest.Quest_Boss_CityHall.Accept,시청 한가운데 코어 반응이 비정상적으로 많이 쌓여 있어요. 다음 좌표로 가는 길이 거기서 막혀요.
+Quest.Quest_Boss_CityHall.Complete,길이 열렸어요. 그런데 이 반응… 어디서 본 패턴인데요.
+Research.Research_MaxHealth.Title,최대 체력
+Research.Research_MaxHealth.Unit,HP
+Research.Research_HealAmount.Title,회복 아이템 회복량
+Research.Research_HealAmount.Unit,HP
+Research.Research_HealTime.Title,회복 아이템 사용 시간
+Research.Research_HealTime.Unit,s
+Research.Research_GunDamage.Title,총기 피해
+Research.Research_GunDamage.Unit,비율
+Research.Research_ReloadTime.Title,재장전 시간
+Research.Research_ReloadTime.Unit,s
+Research.Research_InventorySlots.Title,기본 인벤토리 칸
+Research.Research_InventorySlots.Unit,칸
+Research.Research_CarryWeight.Title,휴대 무게 한도
+Research.Research_CarryWeight.Unit,kg
+Research.Research_RunNoise.Title,달리기 소리 반경
+Research.Research_RunNoise.Unit,m

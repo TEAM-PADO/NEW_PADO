@@ -2,9 +2,12 @@
 
 #include "PDCharacterBase.h"
 
+#include "GameFramework/CharacterMovementComponent.h"
+#include "PADO/AbilitySystem/Attribute/PDHealthAttributeSet.h"
 #include "PADO/AbilitySystem/Attribute/PDMovementAttributeSet.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "PADO/AbilitySystem/Component/PDKnockbackComponent.h"
+#include "PADO/AbilitySystem/Effect/PDGE_FallDamage.h"
 #include "PADO/AbilitySystem/Tag/PDAbilityGameplayTags.h"
 #include "PADO/Character/PDHealthComponent.h"
 #include "PADO/Interaction/Component/PDInteractionComponent.h"
@@ -38,6 +41,55 @@ UAbilitySystemComponent* APDCharacterBase::GetAbilitySystemComponent() const
 UPDAbilitySystemComponent* APDCharacterBase::GetPDAbilitySystemComponent() const
 {
 	return AbilitySystem.Get();
+}
+
+void APDCharacterBase::Landed(const FHitResult& Hit)
+{
+	// CMC가 착지 후 수직 속도를 지우기 전이다. Blueprint 착지 이벤트도 속도를 바꿀 수 있다.
+	const UCharacterMovementComponent* Movement = GetCharacterMovement();
+	const float LandingSpeed = Movement
+		? static_cast<float>(FVector::DotProduct(Movement->Velocity, Movement->GetGravityDirection()))
+		: 0.0f;
+
+	Super::Landed(Hit);
+	ApplyFallDamage(LandingSpeed);
+}
+
+void APDCharacterBase::ApplyFallDamage(float LandingSpeed)
+{
+	UPDAbilitySystemComponent* CurrentAbilitySystem = AbilitySystem.Get();
+	if (!HasAuthority() || !bEnableFallDamage || !IsAlive() || !CurrentAbilitySystem ||
+		!FMath::IsFinite(LandingSpeed) || !FMath::IsFinite(SafeLandingSpeed) ||
+		!FMath::IsFinite(MaxDamageLandingSpeed))
+	{
+		return;
+	}
+
+	const float SafeSpeed = FMath::Max(0.0f, SafeLandingSpeed);
+	if (LandingSpeed <= SafeSpeed)
+	{
+		return;
+	}
+
+	const UPDHealthAttributeSet* HealthSet = CurrentAbilitySystem->GetSet<UPDHealthAttributeSet>();
+	if (!HealthSet)
+	{
+		return;
+	}
+
+	// 최대 피해 속도가 안전 속도 이하로 잘못 설정되면 안전 구간을 넘는 순간 최대 피해다.
+	const float DamageFraction = MaxDamageLandingSpeed > SafeSpeed
+		? FMath::Clamp((LandingSpeed - SafeSpeed) / (MaxDamageLandingSpeed - SafeSpeed), 0.0f, 1.0f)
+		: 1.0f;
+	FGameplayEffectContextHandle Context = CurrentAbilitySystem->MakeEffectContext();
+	Context.AddInstigator(CurrentAbilitySystem->GetOwnerActor(), this);
+	const FGameplayEffectSpecHandle Spec = CurrentAbilitySystem->MakeOutgoingSpec(
+		UPDGE_FallDamage::StaticClass(), 1.0f, Context);
+	if (Spec.IsValid())
+	{
+		Spec.Data->SetSetByCallerMagnitude(TAG_PD_Data_Damage, HealthSet->GetMaxHealth() * DamageFraction);
+		CurrentAbilitySystem->ApplyGameplayEffectSpecToSelf(*Spec.Data.Get());
+	}
 }
 
 bool APDCharacterBase::IsAlive() const

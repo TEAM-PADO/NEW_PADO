@@ -1,0 +1,129 @@
+#include "NPC/Service/PDServiceComponent.h"
+#include "Character/PDPlayerController.h"
+#include "GameFramework/PlayerState.h"
+#include "Inventory/PDInventoryComponent.h"
+#include "Inventory/Struct/PDInventoryServiceTransaction.h"
+#include "Item/Catalog/PDItemCatalog.h"
+#include "Item/Definition/PDItemDefinition.h"
+#include "NPC/PDServiceNPC.h"
+
+FPDServiceResult UPDServiceComponent::ExecuteEconomy(const FPDServiceRequest& Request, const APDServiceNPC& NPC)
+{
+	FPDServiceResult Result;
+	Result.RequestId = Request.RequestId;
+	Result.Service = Request.Service;
+	Result.Code = EPDServiceResultCode::InvalidRequest;
+	Result.NewRevision = RuntimeState.Revision;
+	const auto Fail = [&Result](EPDServiceResultCode Code, const TCHAR* Error)
+	{
+		Result.Code = Code;
+		Result.Error = Error;
+		return Result;
+	};
+	const APDPlayerController* Controller = Cast<APDPlayerController>(GetOwner());
+	UPDInventoryComponent* Inventory = Controller && Controller->PlayerState ? Controller->PlayerState->FindComponentByClass<UPDInventoryComponent>() : nullptr;
+	const UPDItemCatalog* Catalog = Inventory ? Inventory->GetCatalog() : nullptr;
+	const UDataTable* Table = GetServiceItems();
+	if (!Catalog || !Table || RuntimeState.Revision == MAX_int64)
+	{
+		return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Service definition or inventory unavailable"));
+	}
+	if (Request.ViewRevision != RuntimeState.Revision) return Fail(EPDServiceResultCode::StaleRevision, TEXT("Runtime progress changed"));
+	TMap<FGameplayTag, const FPDServiceItemData*> Definitions;
+	for (const FName Name : Table->GetRowNames())
+	{
+		const FPDServiceItemData* Row = Table->FindRow<FPDServiceItemData>(Name, TEXT("NPC economy"), false);
+		if (!Row || !Row->ItemId.IsValid() || Definitions.Contains(Row->ItemId))
+			return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Invalid or duplicate service definition"));
+		Definitions.Add(Row->ItemId, Row);
+	}
+	FPDInventoryServiceTransaction Transaction;
+	Transaction.ExpectedRevision = Inventory->GetRevision();
+	int64 MoneyDelta = 0;
+	if (Request.Service == EPDServiceType::Sell)
+	{
+		TSet<int64> Slots;
+		for (const FPDServiceSlot& Slot : Request.SourceSlots)
+		{
+			const FPDItemInstance* Item = (Slot.bStash ? Inventory->GetStash() : Inventory->GetContainer()).FindBySlot(Slot.SlotIndex);
+			const int64 Key = static_cast<int64>(Slot.SlotIndex) * 2 + (Slot.bStash ? 1 : 0);
+			if (Slots.Contains(Key) || !Item || Item->InstanceId != Slot.InstanceId || Slot.Quantity <= 0 || Item->Quantity < Slot.Quantity)
+				return Fail(EPDServiceResultCode::NotOwned, TEXT("Sale slot identity/quantity changed"));
+			Slots.Add(Key);
+			const FPDServiceItemData* Row = Definitions.FindRef(Item->ItemId);
+			// Unknown/training items, zero-value items (#20), loaded weapons and provenance-dependent items fail closed.
+			if (!Row || !Catalog->FindDefinition(Item->ItemId) || Row->SellPrice <= 0 || Row->SupplySellPrice >= 0 || Item->LoadedAmmo > 0)
+				return Fail(EPDServiceResultCode::NotSellable, TEXT("Sale definition, provenance or loaded-weapon policy unavailable"));
+			const int64 Value = static_cast<int64>(Row->SellPrice) * Slot.Quantity;
+			if (MoneyDelta > MAX_int64 - Value) return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Price overflow"));
+			MoneyDelta += Value;
+			FPDInventoryServiceRemoval& Removal = Transaction.Remove.AddDefaulted_GetRef();
+			Removal.bStash = Slot.bStash;
+			Removal.SlotIndex = Slot.SlotIndex;
+			Removal.InstanceId = Item->InstanceId;
+			Removal.ItemId = Item->ItemId;
+			Removal.Quantity = Slot.Quantity;
+		}
+		if (RuntimeState.Money > MAX_int64 - MoneyDelta) return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Wallet overflow"));
+	}
+	else if (Request.Service == EPDServiceType::Buy || Request.Service == EPDServiceType::Craft || Request.Service == EPDServiceType::CoreCraft)
+	{
+		const FPDServiceItemData* Row = Definitions.FindRef(Request.TargetId);
+		if (!Row || !Catalog->FindDefinition(Request.TargetId)) return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Unknown service item"));
+		if (Request.Service == EPDServiceType::Buy && !Row->bBuyable) return Fail(EPDServiceResultCode::NotForSale, TEXT("Item is not sold"));
+		if (!Row->bInitiallyUnlocked && !RuntimeState.UnlockedItems.HasTagExact(Row->ItemId)) return Fail(EPDServiceResultCode::Locked, TEXT("Item has not been unlocked"));
+		int64 GrantCount = Request.Quantity;
+		if (Request.Service == EPDServiceType::Buy)
+		{
+			if (Row->BuyPrice <= 0) return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Invalid purchase price"));
+			const int64 Cost = static_cast<int64>(Row->BuyPrice) * Request.Quantity;
+			if (RuntimeState.Money < Cost) return Fail(EPDServiceResultCode::NotEnoughMoney, TEXT("Not enough money"));
+			MoneyDelta = -Cost;
+		}
+		else
+		{
+			if (Request.Quantity != 1 || Row->CraftYield <= 0 || Row->Materials.IsEmpty() || Row->CraftNPC != NPC.GetDataHandle().RowName)
+				return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Recipe unavailable or wrong crafting NPC"));
+			GrantCount = Row->CraftYield;
+			for (const FPDServiceIngredient& Material : Row->Materials)
+			{
+				if (Material.Count <= 0 || !Catalog->FindDefinition(Material.ItemId) || Transaction.Consume.Contains(Material.ItemId)) return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Missing or duplicate material definition"));
+				const int64 Owned = static_cast<int64>(Inventory->CountByItemId(Material.ItemId)) + Inventory->CountInStash(Material.ItemId);
+				if (Owned < Material.Count) Result.Missing.Add({Material.ItemId, static_cast<int32>(Material.Count - Owned)});
+				Transaction.Consume.Add(Material.ItemId, Material.Count);
+			}
+			if (!Result.Missing.IsEmpty()) return Fail(EPDServiceResultCode::NotEnoughItems, TEXT("Materials missing"));
+		}
+		if (GrantCount <= 0 || GrantCount > MAX_int32) return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Grant overflow"));
+		const int32 StackSize = Catalog->FindDefinition(Row->ItemId)->MaxStackSize;
+		if (StackSize <= 0 || (GrantCount + StackSize - 1) / StackSize > 256)
+			return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Grant batch exceeds stack limit"));
+		while (GrantCount > 0)
+		{
+			const int32 Count = static_cast<int32>(FMath::Min<int64>(GrantCount, StackSize));
+			Transaction.Grant.Add(FPDItemInstance::MakeNew(Row->ItemId, Count));
+			GrantCount -= Count;
+		}
+	}
+	else return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Service planner is not implemented for this service"));
+	bool bStash = false;
+	const EPDItemContainerResult Applied = Inventory->ServerApplyServiceTransaction(Transaction, bStash, [this, MoneyDelta, &Request, Inventory]
+	{
+		// Inventory state is already assigned, but no callbacks have run. Observers see the complete transaction.
+		RuntimeState.Money += MoneyDelta;
+		++RuntimeState.Revision;
+		CaptureCommit(Request, Inventory);
+	});
+	if (Applied != EPDItemContainerResult::Success)
+	{
+		const bool bNoSpace = Applied == EPDItemContainerResult::OverWeight || Applied == EPDItemContainerResult::NotEnoughSlots;
+		return Fail(bNoSpace ? EPDServiceResultCode::NoSpace : EPDServiceResultCode::InvalidRequest, TEXT("Inventory transaction rejected without changes"));
+	}
+	Result.Code = EPDServiceResultCode::Success;
+	Result.DeliveredTo = Transaction.Grant.IsEmpty() ? EPDServiceDelivery::None : bStash ? EPDServiceDelivery::Stash : EPDServiceDelivery::Inventory;
+	Result.NewRevision = RuntimeState.Revision;
+	Result.InventoryRevision = Inventory->GetRevision();
+	// SaveState=None: this is session-only, no save operation has been requested or acknowledged.
+	OnRuntimeChanged.Broadcast();
+	return Result;
+}

@@ -89,6 +89,7 @@ namespace PDSettingsText
 		inline constexpr const TCHAR* GeneralPerformanceInfo = TEXT("General.PerformanceInfo");
 		inline constexpr const TCHAR* GeneralPerformanceInfoFps = TEXT("General.PerformanceInfo.Fps");
 		inline constexpr const TCHAR* GeneralPerformanceInfoFpsAndPing = TEXT("General.PerformanceInfo.FpsAndPing");
+		inline constexpr const TCHAR* GeneralDamageNumbers = TEXT("General.DamageNumbers");
 		inline constexpr const TCHAR* GeneralSubtitlesHeader = TEXT("General.SubtitlesHeader");
 		inline constexpr const TCHAR* GeneralSubtitles = TEXT("General.Subtitles");
 		inline constexpr const TCHAR* GeneralSubtitleSize = TEXT("General.SubtitleSize");

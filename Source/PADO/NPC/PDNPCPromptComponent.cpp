@@ -8,9 +8,14 @@
 #include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerState.h"
+#include "Inventory/PDInventoryComponent.h"
+#include "NPC/PDServiceNPC.h"
+#include "NPC/Service/PDServiceComponent.h"
+#include "UI/NPC/PDServiceNPCUIUtils.h"
 #include "PADO/Interaction/Component/PDInteractionComponent.h"
-#include "PADO/Inventory/PDInventoryCommandComponent.h"
 #include "UI/NPC/Widget/PDInteractionPromptWidget.h"
+#include "UI/PDUISettings.h"
 #include "UI/PDUISubsystem.h"
 
 namespace PDNPCPrompt
@@ -93,16 +98,21 @@ void UPDNPCPromptComponent::TickComponent(float DeltaTime, ELevelTick TickType, 
 	const FVector Side = Player->PlayerCameraManager->GetCameraRotation().RotateVector(FVector::RightVector).GetSafeNormal2D() * ActionSideOffset;
 	ActionCard->SetWorldLocation(GetOwner()->GetActorLocation() + FVector(0.f, 0.f, ActionHeight) + Side);
 
-	const bool bNameVisible = ShouldShow(bTarget, bWindowOpen, IsAnchorVisible(Player, NameCard->GetComponentLocation()));
+	const APawn* Viewer = Player->GetPawn();
+	const float Distance = Viewer ? FVector::Dist(Viewer->GetActorLocation(), GetOwner()->GetActorLocation()) : TNumericLimits<float>::Max();
+	const bool bNameVisible = ShouldShowName(Distance, GetDefault<UPDUISettings>()->NPCNameTagDistance, bWindowOpen,
+		IsAnchorVisible(Player, NameCard->GetComponentLocation()));
 	const bool bActionVisible = ShouldShow(bTarget, bWindowOpen, IsAnchorVisible(Player, ActionCard->GetComponentLocation()));
 	NameCard->SetVisibility(bNameVisible);
 	ActionCard->SetVisibility(bActionVisible);
+	if (bNameVisible)
+	{
+		RefreshQuestMarker(Player);
+	}
 	if (UPDInteractionPromptWidget* Card = Cast<UPDInteractionPromptWidget>(ActionCard->GetUserWidgetObject()))
 	{
-		// 정거장에서 출격 준비를 마쳤으면 서버가 이용을 거절한다. 누르기 전에 이유를 보인다.
-		const UPDInventoryCommandComponent* Commands = Player->FindComponentByClass<UPDInventoryCommandComponent>();
-		const bool bLocked = Commands && Commands->IsStationServiceLocked();
-		Card->SetPrompt(bLocked ? UPDInteractionPromptWidget::Text(TEXT("Prompt.ReadyLocked")) : ResolveAction(), bActionVisible);
+		// 출격 준비 중에도 대화는 열린다. 서비스를 못 쓰는 이유는 대화 창이 보인다.
+		Card->SetPrompt(ResolveAction(), bActionVisible);
 	}
 }
 
@@ -131,6 +141,31 @@ bool UPDNPCPromptComponent::IsAnchorVisible(const APlayerController* Player, con
 	Params.AddIgnoredActor(Player->GetPawn());
 	FHitResult Hit;
 	return !GetWorld()->LineTraceSingleByChannel(Hit, Player->PlayerCameraManager->GetCameraLocation(), Anchor, ECC_Visibility, Params);
+}
+
+void UPDNPCPromptComponent::RefreshQuestMarker(const APlayerController* Player)
+{
+	UPDInteractionPromptWidget* Card = NameCard ? Cast<UPDInteractionPromptWidget>(NameCard->GetUserWidgetObject()) : nullptr;
+	const APDServiceNPC* NPC = Cast<APDServiceNPC>(GetOwner());
+	if (!Card || !NPC)
+	{
+		return;
+	}
+	// 의뢰 진행은 내 서비스 컴포넌트(본인에게만 복제), 제출 가능 여부는 내 인벤토리 보유 수로 정한다.
+	const UPDServiceComponent* Service = Player ? Player->FindComponentByClass<UPDServiceComponent>() : nullptr;
+	const UPDInventoryComponent* Inventory = Player && Player->PlayerState ? Player->PlayerState->FindComponentByClass<UPDInventoryComponent>() : nullptr;
+	const int64 ProgressRevision = Service ? Service->GetRuntimeState().Revision : INDEX_NONE;
+	const int64 InventoryRevision = Inventory ? Inventory->GetRevision() : INDEX_NONE;
+	if (bMarkerKnown && ProgressRevision == MarkerProgressRevision && InventoryRevision == MarkerInventoryRevision)
+	{
+		return;
+	}
+	bMarkerKnown = true;
+	MarkerProgressRevision = ProgressRevision;
+	MarkerInventoryRevision = InventoryRevision;
+	const EPDQuestMarker Marker = Service ? PDServiceNPCUI::GetQuestMarker(*NPC, *Service, Inventory) : EPDQuestMarker::None;
+	Card->SetMarker(Marker == EPDQuestMarker::Ready ? UPDInteractionPromptWidget::Text(TEXT("Quest.Marker.Ready"))
+		: Marker == EPDQuestMarker::Available ? UPDInteractionPromptWidget::Text(TEXT("Quest.Marker.Available")) : FText::GetEmpty());
 }
 
 FText UPDNPCPromptComponent::ResolveName() const

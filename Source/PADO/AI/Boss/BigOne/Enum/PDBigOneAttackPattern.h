@@ -9,5 +9,6 @@ UENUM(BlueprintType)
 enum class EPDBigOneAttackPattern : uint8
 {
 	None,
-	Cone
+	Cone,
+	Leap
 };

@@ -13,6 +13,11 @@ Inventory.Pending,인벤토리 UI 연결 예정
 Inventory.SellHint,판매 탭에서 보유 아이템을 선택해 등록하세요.
 Shop.Items,상점 아이템
 Shop.Empty,상점 목록을 전달받으면 아이템 설명이 표시됩니다.
+Shop.Tab.Weapon,무기
+Shop.Tab.Ammo,탄약
+Shop.Tab.Gear,장비
+Shop.Tab.Consumable,소모품
+Shop.TabEmpty,이 분류에서 살 수 있는 물품이 아직 없습니다
 Item.Select,아이템 선택
 Item.OfferFormat,◈ {0} · 재고 {1}
 Item.SaleFormat,◈ {0} · ×{1}
@@ -44,5 +49,5 @@ Quest.Pending,퀘스트 화면 연결 예정
 Hint.Close,Tab · Esc  닫기
 Tab.Craft,제작
 Tab.CoreCraft,코어 제작
-Tab.Upgrade,강화
+Tab.Upgrade,복제 패턴 강화
 Service.Pending,재화·해금 저장을 연결한 뒤 이용할 수 있습니다.

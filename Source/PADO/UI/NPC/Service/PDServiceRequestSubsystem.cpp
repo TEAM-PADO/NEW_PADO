@@ -1,0 +1,205 @@
+// Copyright PADO. All Rights Reserved.
+
+#include "UI/NPC/Service/PDServiceRequestSubsystem.h"
+
+#include "Engine/LocalPlayer.h"
+#include "GameFramework/PlayerController.h"
+#include "NPC/Service/PDServiceTransport.h"
+#include "UI/PDUILog.h"
+
+#if !UE_BUILD_SHIPPING
+UPDServiceRequestSubsystem::FFakeResponse UPDServiceRequestSubsystem::FakeResponse;
+#endif
+
+void UPDServiceRequestSubsystem::Deinitialize()
+{
+	StopTimeout();
+	StopFake();
+	PendingRequest = FPDServiceRequest();
+	RetryRequest = FPDServiceRequest();
+	Super::Deinitialize();
+}
+
+FPDServiceResult UPDServiceRequestSubsystem::MakeResult(const FPDServiceRequest& Request, const EPDServiceResultCode Code)
+{
+	FPDServiceResult Result;
+	Result.RequestId = Request.RequestId;
+	Result.Service = Request.Service;
+	Result.Code = Code;
+	Result.NewRevision = Request.ViewRevision;
+	Result.Error = UEnum::GetValueAsString(Code);
+	return Result;
+}
+
+IPDServiceTransport* UPDServiceRequestSubsystem::FindTransport() const
+{
+	const ULocalPlayer* Player = GetLocalPlayer();
+	APlayerController* Controller = Player ? Player->PlayerController.Get() : nullptr;
+	if (!Controller)
+	{
+		return nullptr;
+	}
+	if (IPDServiceTransport* Transport = Cast<IPDServiceTransport>(Controller))
+	{
+		return Transport;
+	}
+	return Cast<IPDServiceTransport>(Controller->FindComponentByInterface(UPDServiceTransport::StaticClass()));
+}
+
+FPDServiceResult UPDServiceRequestSubsystem::RequestService(const FPDServiceRequest& Request)
+{
+	FPDServiceRequest Accepted = Request;
+	Accepted.RequestId = 0;
+	if (IsBusy())
+	{
+		return MakeResult(Accepted, EPDServiceResultCode::Busy);
+	}
+	if (Request.Service == EPDServiceType::None || Request.Quantity <= 0)
+	{
+		return MakeResult(Accepted, EPDServiceResultCode::InvalidRequest);
+	}
+	if (NextRequestId == MAX_int64)
+	{
+		return MakeResult(Accepted, EPDServiceResultCode::InvalidRequest);
+	}
+	Accepted.RequestId = ++NextRequestId;
+	RetryRequest = FPDServiceRequest();
+	PendingRequest = Accepted;
+	if (!Send(Accepted))
+	{
+		PendingRequest = FPDServiceRequest();
+		FPDServiceResult Rejected = MakeResult(Accepted, EPDServiceResultCode::NoConnection);
+		Rejected.RequestId = 0;
+		return Rejected;
+	}
+	if (LastCompletedResult.RequestId == Accepted.RequestId)
+	{
+		return LastCompletedResult;
+	}
+	StartTimeout();
+	return MakeResult(Accepted, EPDServiceResultCode::Pending);
+}
+
+FPDServiceResult UPDServiceRequestSubsystem::RetryLastRequest()
+{
+	if (!CanRetry())
+	{
+		return MakeResult(FPDServiceRequest(), IsBusy() ? EPDServiceResultCode::Busy : EPDServiceResultCode::InvalidRequest);
+	}
+	PendingRequest = RetryRequest;
+	RetryRequest = FPDServiceRequest();
+	const FPDServiceRequest Accepted = PendingRequest;
+	if (!Send(Accepted))
+	{
+		// 보내지 못해도 다시 시도할 수 있게 남겨 둔다.
+		RetryRequest = PendingRequest;
+		PendingRequest = FPDServiceRequest();
+		FPDServiceResult Rejected = MakeResult(RetryRequest, EPDServiceResultCode::NoConnection);
+		Rejected.RequestId = 0;
+		return Rejected;
+	}
+	if (LastCompletedResult.RequestId == Accepted.RequestId)
+	{
+		return LastCompletedResult;
+	}
+	StartTimeout();
+	return MakeResult(Accepted, EPDServiceResultCode::Pending);
+}
+
+bool UPDServiceRequestSubsystem::Send(const FPDServiceRequest& Request)
+{
+#if !UE_BUILD_SHIPPING
+	if (FakeResponse.bEnabled)
+	{
+		StopFake();
+		if (!FakeResponse.bSilent)
+		{
+			FakeHandle = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateWeakLambda(this, [this, Request](float)
+			{
+				FakeHandle.Reset();
+				FPDServiceResult Result = MakeResult(Request, FakeResponse.Code);
+				if (Result.IsSuccess())
+				{
+					const bool bGrants = Request.Service != EPDServiceType::QuestAccept && Request.Service != EPDServiceType::ResearchUpgrade
+						&& Request.Service != EPDServiceType::SaveRetry;
+					Result.DeliveredTo = bGrants ? FakeResponse.Delivery : EPDServiceDelivery::None;
+					Result.SaveState = FakeResponse.SaveState;
+					Result.NewRevision = Request.ViewRevision + 1;
+				}
+				else if (Result.Code == EPDServiceResultCode::NotEnoughItems && Request.TargetId.IsValid())
+				{
+					Result.Missing.Add({Request.TargetId, 2});
+				}
+				NotifyResult(Result);
+				return false;
+			}), FMath::Max(FakeResponse.Delay, 0.f));
+		}
+		UE_LOG(LogPDUI, Log, TEXT("Service request %lld (%s) answered by the fake responder."), Request.RequestId, *UEnum::GetValueAsString(Request.Service));
+		return true;
+	}
+#endif
+	IPDServiceTransport* Transport = FindTransport();
+	return Transport && Transport->SendServiceRequest(Request);
+}
+
+bool UPDServiceRequestSubsystem::NotifyResult(const FPDServiceResult& Result)
+{
+	const bool bPending = Result.RequestId != 0 && Result.RequestId == PendingRequest.RequestId;
+	// 시간이 지난 뒤 늦게 온 결과도 받는다. 서버는 이미 처리했으므로 다시 보낼 필요가 없다.
+	const bool bLate = !bPending && Result.RequestId != 0 && Result.RequestId == RetryRequest.RequestId;
+	if (!bPending && !bLate)
+	{
+		UE_LOG(LogPDUI, Verbose, TEXT("Ignored service result %lld (pending %lld)."), Result.RequestId, PendingRequest.RequestId);
+		return false;
+	}
+	StopTimeout();
+	PendingRequest = FPDServiceRequest();
+	RetryRequest = FPDServiceRequest();
+	LastCompletedResult = Result;
+	OnServiceRequestComplete.Broadcast(Result);
+	return true;
+}
+
+bool UPDServiceRequestSubsystem::NotifyResultFor(const APlayerController* PlayerController, const FPDServiceResult& Result)
+{
+	const ULocalPlayer* Player = PlayerController ? PlayerController->GetLocalPlayer() : nullptr;
+	UPDServiceRequestSubsystem* Requests = Player ? Player->GetSubsystem<UPDServiceRequestSubsystem>() : nullptr;
+	return Requests && Requests->NotifyResult(Result);
+}
+
+void UPDServiceRequestSubsystem::StartTimeout()
+{
+	StopTimeout();
+	TimeoutHandle = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateWeakLambda(this, [this](float)
+	{
+		TimeoutHandle.Reset();
+		if (!IsBusy())
+		{
+			return false;
+		}
+		RetryRequest = PendingRequest;
+		PendingRequest = FPDServiceRequest();
+		UE_LOG(LogPDUI, Warning, TEXT("Service request %lld (%s) got no result in %.1fs."), RetryRequest.RequestId,
+			*UEnum::GetValueAsString(RetryRequest.Service), ResponseTimeout);
+		OnServiceRequestComplete.Broadcast(MakeResult(RetryRequest, EPDServiceResultCode::TimedOut));
+		return false;
+	}), ResponseTimeout);
+}
+
+void UPDServiceRequestSubsystem::StopTimeout()
+{
+	if (TimeoutHandle.IsValid())
+	{
+		FTSTicker::GetCoreTicker().RemoveTicker(TimeoutHandle);
+	}
+	TimeoutHandle.Reset();
+}
+
+void UPDServiceRequestSubsystem::StopFake()
+{
+	if (FakeHandle.IsValid())
+	{
+		FTSTicker::GetCoreTicker().RemoveTicker(FakeHandle);
+	}
+	FakeHandle.Reset();
+}

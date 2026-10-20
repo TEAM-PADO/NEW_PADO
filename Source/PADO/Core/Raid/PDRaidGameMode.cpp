@@ -1,6 +1,7 @@
 #include "Core/Raid/PDRaidGameMode.h"
 
 #include "PADO.h"
+#include "AI/Boss/PDBossCharacterBase.h"
 #include "Core/GameFlow/PDGameFlowSubsystem.h"
 #include "Core/Raid/PDRaidExtractionPoint.h"
 #include "Core/Raid/PDRaidGameState.h"
@@ -172,7 +173,62 @@ void APDRaidGameMode::HandleMatchHasStarted()
 	{
 		InitializeRaidParticipants();
 	}
+	InitializeRaidBosses();
 	UE_LOG(LogPDSession, Display, TEXT("Raid: all remaining players loaded. Match started. Players=%d"), NumPlayers);
+}
+
+void APDRaidGameMode::InitializeRaidBosses()
+{
+	const APDRaidGameState* State = GetGameState<APDRaidGameState>();
+	if (!HasAuthority() || !State || RaidStartingPlayerCount > 0 || bRaidBossesEnded
+		|| bRaidResultFinalized || bHostClosing)
+	{
+		return;
+	}
+	RaidStartingPlayerCount = State->GetRaidParticipants().Num();
+	if (RaidStartingPlayerCount <= 0)
+	{
+		UE_LOG(LogPDSession, Warning, TEXT("Raid bosses: no confirmed starting participants."));
+		return;
+	}
+	for (TActorIterator<APDBossCharacterBase> It(GetWorld()); It; ++It)
+	{
+		APDBossCharacterBase* Boss = *It;
+		if (!IsValid(Boss))
+		{
+			continue;
+		}
+		RaidBosses.Add(Boss);
+		const bool bInitialized = Boss->InitializeForRaid(RaidStartingPlayerCount);
+		if (bInitialized)
+		{
+			UE_LOG(LogPDSession, Display, TEXT("Raid boss initialized: Boss=%s Players=%d"),
+				*GetNameSafe(Boss), RaidStartingPlayerCount);
+		}
+		else
+		{
+			UE_LOG(LogPDSession, Warning, TEXT("Raid boss initialization rejected: Boss=%s Players=%d. Check boss setup and remove temporary level initialization."),
+				*GetNameSafe(Boss), RaidStartingPlayerCount);
+		}
+	}
+}
+
+void APDRaidGameMode::EndRaidBosses()
+{
+	if (!HasAuthority() || bRaidBossesEnded)
+	{
+		return;
+	}
+	bRaidBossesEnded = true;
+	for (const TWeakObjectPtr<APDBossCharacterBase>& Boss : RaidBosses)
+	{
+		if (Boss.IsValid())
+		{
+			Boss->EndBossRaid();
+			UE_LOG(LogPDSession, Display, TEXT("Raid boss ended: Boss=%s StartingPlayers=%d"),
+				*GetNameSafe(Boss.Get()), RaidStartingPlayerCount);
+		}
+	}
 }
 
 bool APDRaidGameMode::TryReturnPartyToStation(FString& OutError)
@@ -502,6 +558,7 @@ void APDRaidGameMode::FinalizeRaidIfResolved()
 	if (!bRaidResultFinalized)
 	{
 		bRaidResultFinalized = true;
+		EndRaidBosses();
 		for (const FPDRaidParticipant& Participant : State->GetRaidParticipants())
 		{
 			if (Participant.State != EPDRaidParticipantState::Failed)
@@ -765,6 +822,7 @@ bool APDRaidGameMode::TryLeaveRaid(APlayerController* Requester, FString& OutErr
 void APDRaidGameMode::BeginHostRaidExit(APlayerController* Host, const bool bIncludeHost)
 {
 	bHostClosing = true;
+	EndRaidBosses();
 	ClosingHost = Host;
 	if (APDRaidGameState* State = GetGameState<APDRaidGameState>())
 	{

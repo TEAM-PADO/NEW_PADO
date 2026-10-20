@@ -3,8 +3,15 @@
 #include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
 
-FSoftObjectPath UPDItemEquipmentVisualTrait::GetMeshPath() const
+FSoftObjectPath UPDItemEquipmentVisualTrait::GetMeshPath(const USkeletalMesh* BodyMesh) const
 {
+	if (BodyMesh)
+	{
+		if (const TSoftObjectPtr<USkeletalMesh>* ForBody = BodySkeletalMeshes.Find(TSoftObjectPtr<USkeletalMesh>(FSoftObjectPath(BodyMesh))))
+		{
+			return ForBody->ToSoftObjectPath();
+		}
+	}
 	return !SkeletalMesh.IsNull() ? SkeletalMesh.ToSoftObjectPath() : StaticMesh.ToSoftObjectPath();
 }
 
@@ -21,6 +28,21 @@ bool UPDItemEquipmentVisualTrait::Validate(FString& OutError) const
 	if (bUseLeaderPose && SkeletalMesh.IsNull())
 	{
 		OutError = TEXT("Leader Pose는 SkeletalMesh에서만 쓸 수 있습니다. StaticMesh는 bUseLeaderPose를 끄고 소켓에 붙입니다.");
+		return false;
+	}
+
+	// 빈 칸이 있으면 그 몸을 가진 캐릭터에게만 장비가 조용히 안 보인다.
+	for (const TPair<TSoftObjectPtr<USkeletalMesh>, TSoftObjectPtr<USkeletalMesh>>& Pair : BodySkeletalMeshes)
+	{
+		if (Pair.Key.IsNull() || Pair.Value.IsNull())
+		{
+			OutError = TEXT("BodySkeletalMeshes의 몸 메시와 의상 메시는 비울 수 없습니다.");
+			return false;
+		}
+	}
+	if (!BodySkeletalMeshes.IsEmpty() && SkeletalMesh.IsNull())
+	{
+		OutError = TEXT("BodySkeletalMeshes는 SkeletalMesh와 함께 씁니다. 목록에 없는 몸은 SkeletalMesh를 입습니다.");
 		return false;
 	}
 

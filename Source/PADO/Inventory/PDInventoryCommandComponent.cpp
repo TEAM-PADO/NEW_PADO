@@ -233,6 +233,21 @@ void UPDInventoryCommandComponent::ServerCloseContainer_Implementation()
 	CloseContainerAuthority();
 }
 
+void UPDInventoryCommandComponent::CloseService(const AActor* ExpectedService)
+{
+	if (!ExpectedService || !GetOwner()) return;
+	if (GetOwner()->HasAuthority())
+	{
+		if (OpenedService == ExpectedService) CloseContainerAuthority();
+	}
+	else ServerCloseService(const_cast<AActor*>(ExpectedService));
+}
+
+void UPDInventoryCommandComponent::ServerCloseService_Implementation(AActor* ExpectedService)
+{
+	if (ExpectedService && OpenedService == ExpectedService) CloseContainerAuthority();
+}
+
 void UPDInventoryCommandComponent::RequestOpenInventoryStash()
 {
 	const AActor* Owner = GetOwner();
@@ -302,7 +317,8 @@ UPDStashAccessComponent* UPDInventoryCommandComponent::FindServiceStash() const
 
 bool UPDInventoryCommandComponent::CanAccessService(const AActor& ServiceActor) const
 {
-	return !IsStationServiceLocked() && CanReach(&ServiceActor, ServiceActor.GetActorLocation(), OpenedService == &ServiceActor);
+	// 출격 준비 중에도 NPC 대화 창은 연다. 서비스 요청은 서버가 ReadyLocked로 거절하고, 창고는 CanAccessStash가 막는다.
+	return CanReach(&ServiceActor, ServiceActor.GetActorLocation(), OpenedService == &ServiceActor);
 }
 
 void UPDInventoryCommandComponent::SetOpenedService(AActor* ServiceActor)

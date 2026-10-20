@@ -95,6 +95,7 @@
 "General.PerformanceInfo","성능 정보 표시",""
 "General.PerformanceInfo.Fps","FPS",""
 "General.PerformanceInfo.FpsAndPing","FPS + 핑",""
+"General.DamageNumbers","피해 숫자 표시",""
 "General.SubtitlesHeader","자막",""
 "General.Subtitles","자막 표시",""
 "General.SubtitleSize","자막 크기",""

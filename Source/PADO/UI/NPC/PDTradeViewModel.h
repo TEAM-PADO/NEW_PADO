@@ -37,6 +37,8 @@ public:
 	UFUNCTION(BlueprintCallable) bool SetSnapshot(const FPDTradeSnapshot& NewSnapshot);
 	UFUNCTION(BlueprintCallable) bool SetMode(EPDTradeMode NewMode);
 	UFUNCTION(BlueprintCallable) bool SelectOffer(FName EntryId);
+	/** 고른 구매 품목을 비운다(보이지 않는 탭의 품목을 실수로 사지 않게). */
+	UFUNCTION(BlueprintCallable) void ClearSelectedOffer();
 	UFUNCTION(BlueprintCallable) bool SetBuyQuantity(int32 Quantity);
 	UFUNCTION(BlueprintCallable) bool AddSellItem(FName StackId, int32 Quantity = 1);
 	UFUNCTION(BlueprintCallable) bool SetSellQuantity(FName StackId, int32 Quantity);

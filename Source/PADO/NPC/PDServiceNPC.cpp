@@ -4,42 +4,83 @@
 
 #include "Character/PDCharacterBase.h"
 #include "NPC/PDNPCPromptComponent.h"
+#include "PADO/Interaction/Component/PDInteractionComponent.h"
 #include "PADO/Inventory/PDInventoryCommandComponent.h"
+#include "UI/NPC/Widget/PDInteractionPromptWidget.h"
+#include "UI/PDUISettings.h"
 
 APDServiceNPC::APDServiceNPC()
 {
-	Prompt->NameKey = GetNameKey(ServiceRole);
+	Prompt->NameKey = GetRoleNameKey(EPDServiceNPCRole::Blacksmith);
 }
 
 void APDServiceNPC::OnConstruction(const FTransform& Transform)
 {
 	Super::OnConstruction(Transform);
-	// 맵에 놓은 뒤 역할을 바꿔도 이름표가 따라간다.
-	Prompt->NameKey = GetNameKey(ServiceRole);
+	// 맵에 놓은 뒤 데이터 행을 바꿔도 이름표가 따라간다.
+	RefreshNameTag();
 }
 
-void APDServiceNPC::SetServiceRole(const EPDServiceNPCRole InRole)
+const FPDNPCData* APDServiceNPC::GetData() const
 {
-	ServiceRole = InRole;
-	Prompt->NameKey = GetNameKey(ServiceRole);
+	return Data.DataTable && !Data.RowName.IsNone() ? Data.DataTable->FindRow<FPDNPCData>(Data.RowName, TEXT("APDServiceNPC"), false) : nullptr;
 }
 
-const TCHAR* APDServiceNPC::GetNameKey(const EPDServiceNPCRole InRole)
+void APDServiceNPC::SetData(const UDataTable* Table, const FName RowName)
+{
+	Data.DataTable = Table;
+	Data.RowName = RowName;
+	RefreshNameTag();
+}
+
+EPDServiceNPCRole APDServiceNPC::GetServiceRole() const
+{
+	const FPDNPCData* Row = GetData();
+	return Row ? Row->Role : EPDServiceNPCRole::Blacksmith;
+}
+
+const TCHAR* APDServiceNPC::GetRoleNameKey(const EPDServiceNPCRole InRole)
 {
 	switch (InRole)
 	{
 	case EPDServiceNPCRole::Supplier: return TEXT("NPC.Supplier.Name");
 	case EPDServiceNPCRole::CoreSpecialist: return TEXT("NPC.CoreSpecialist.Name");
-	case EPDServiceNPCRole::FurnitureMerchant: return TEXT("NPC.FurnitureMerchant.Name");
 	case EPDServiceNPCRole::Blacksmith:
 	default: return TEXT("NPC.Blacksmith.Name");
 	}
 }
 
+FText APDServiceNPC::MakeNameTag(const FPDNPCData& InData)
+{
+	const FText RoleName = UPDInteractionPromptWidget::Text(GetRoleNameKey(InData.Role));
+	return InData.DisplayName.IsEmpty()
+		? RoleName
+		: FText::Format(UPDInteractionPromptWidget::Text(TEXT("NPC.NameFormat")), InData.DisplayName, RoleName);
+}
+
+FText APDServiceNPC::GetNameTag() const
+{
+	const FPDNPCData* Row = GetData();
+	return Row ? MakeNameTag(*Row) : UPDInteractionPromptWidget::Text(GetRoleNameKey(GetServiceRole()));
+}
+
+void APDServiceNPC::RefreshNameTag()
+{
+	Prompt->NameKey = GetRoleNameKey(GetServiceRole());
+	const FPDNPCData* Row = GetData();
+	Prompt->DisplayName = Row ? MakeNameTag(*Row) : FText::GetEmpty();
+}
+
 bool APDServiceNPC::CanInteract_Implementation(const FPDInteractionContextStruct& Context) const
 {
-	return Context.Instigator && Context.Instigator->IsAlive() &&
-		UPDInventoryCommandComponent::FindForPawn(Context.Instigator) != nullptr;
+	if (!Context.Instigator || !Context.Instigator->IsAlive() || !UPDInventoryCommandComponent::FindForPawn(Context.Instigator))
+	{
+		return false;
+	}
+	// NPC는 공통 손 닿는 거리보다 가까이(설정값) 와야 대화할 수 있다.
+	const UPDInteractionComponent* Interaction = Context.Instigator->GetInteractionComponent();
+	const float Distance = Interaction ? Interaction->GetDistanceToTarget(this) : FVector::Dist(Context.Instigator->GetActorLocation(), GetActorLocation());
+	return Distance <= GetDefault<UPDUISettings>()->NPCInteractDistance;
 }
 
 bool APDServiceNPC::Interact_Implementation(const FPDInteractionContextStruct& Context)
