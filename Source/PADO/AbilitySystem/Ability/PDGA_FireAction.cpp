@@ -27,7 +27,7 @@ namespace PDFireAction
 	FPDActionExecutionContext MakeTargetContext(
 		const UPDAbilityDefinition& Definition,
 		const FPDActionExecutionContext& BaseContext,
-		const FPDFireShotStruct& Shot,
+		const FPDFireShotTraceStruct& Trace,
 		const FPDFireShotHitStruct& Hit)
 	{
 		FPDActionExecutionContext Context = BaseContext;
@@ -36,7 +36,7 @@ namespace PDFireAction
 			UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(Context.TargetActor);
 		if (Hit.bHasHitResult)
 		{
-			Context.HitResult = Hit.ToHitResult(Shot.TraceStart, Shot.ShotEnd);
+			Context.HitResult = Hit.ToHitResult(Trace.TraceStart, Trace.ShotEnd);
 			Context.bHasHitResult = true;
 			const UPDFireActionDefinition* FireDefinition = Cast<UPDFireActionDefinition>(&Definition);
 			// 머리인지는 맞은 몸의 골격이 정한다. 머리 판정이 없는 캐릭터는 목록이 비어 있다.
@@ -50,48 +50,45 @@ namespace PDFireAction
 		return Context;
 	}
 
+	/** 사수 자신을 대상으로 하는 문맥이다. 발 시작과 판정 선의 Hook이 쓴다. */
+	FPDActionExecutionContext MakeSourceContext(
+		const FPDActionExecutionContext& BaseContext,
+		const FPDFireShotTraceStruct* Trace)
+	{
+		FPDActionExecutionContext Context = BaseContext;
+		Context.TargetAbilitySystem = BaseContext.SourceAbilitySystem;
+		Context.TargetActor = BaseContext.SourceActor;
+		if (Trace && Trace->bHasShotResult)
+		{
+			Context.ShotResult = Trace->MakeShotResult();
+			Context.bHasShotResult = true;
+		}
+		return Context;
+	}
+
 	/**
-	 * 한 발의 Hook을 순서대로 실행한다. 쏜 머신의 연출, 서버의 결과, 관찰자의
-	 * 연출이 모두 이 순서를 지난다. 어떤 Fragment를 돌릴지는 문맥의 실행 범위가
-	 * 정한다. OnExecuteStart의 필수 Fragment가 실패하면 대상 Hook을 실행하지 않고
-	 * false를 돌려준다.
+	 * 이 발에서 실행할 판정 선 수다. Definition의 산탄 수보다 많이 온 선은 버린다.
+	 * 쏜 머신이 판정하는 구조라, 잘못 만들어진 기록이 피해를 부풀리지 않게 하는 상한이다.
 	 */
-	bool ExecuteShotHooks(
+	int32 GetExecutedTraceCount(
+		const UPDAbilityDefinition& Definition,
+		const FPDFireShotStruct& Shot)
+	{
+		const UPDFireActionDefinition* FireDefinition = Cast<UPDFireActionDefinition>(&Definition);
+		const int32 PelletsPerShot = FireDefinition ? FMath::Max(1, FireDefinition->PelletsPerShot) : 1;
+		return FMath::Min(Shot.Traces.Num(), PelletsPerShot);
+	}
+
+	/** 판정 선 하나의 대상 Hook을 실행한다. 첫 명중은 그 선에서 처음 맞은 대상이다. */
+	void ExecuteTraceTargetHooks(
 		const UPDAbilityDefinition& Definition,
 		const FPDActionExecutionContext& BaseContext,
-		const FPDFireShotStruct& Shot,
-		bool bExecuteTargetHooks)
+		const FPDFireShotTraceStruct& Trace,
+		const FPDActionHookStruct* ExecuteHook,
+		const FPDActionHookStruct* FirstHitHook)
 	{
-		if (const FPDActionHookStruct* StartHook =
-			Definition.FindActionHook(TAG_PD_ActionHook_OnExecuteStart))
-		{
-			FPDActionExecutionContext Context = BaseContext;
-			Context.TargetAbilitySystem = BaseContext.SourceAbilitySystem;
-			Context.TargetActor = BaseContext.SourceActor;
-			if (Shot.bHasShotResult)
-			{
-				Context.ShotResult = Shot.MakeShotResult();
-				Context.bHasShotResult = true;
-			}
-
-			if (!UPDGA_Base::ExecuteHookFragments(
-				TAG_PD_ActionHook_OnExecuteStart,
-				*StartHook,
-				Context))
-			{
-				return false;
-			}
-		}
-
-		if (!bExecuteTargetHooks)
-		{
-			return true;
-		}
-
-		const FPDActionHookStruct* ExecuteHook =
-			Definition.FindActionHook(TAG_PD_ActionHook_OnExecute);
 		const FPDFireShotHitStruct* FirstHit = nullptr;
-		for (const FPDFireShotHitStruct& Hit : Shot.Hits)
+		for (const FPDFireShotHitStruct& Hit : Trace.Hits)
 		{
 			// 그사이 사라진 대상은 그 대상만 건너뛴다.
 			if (!IsValid(Hit.Actor.Get()))
@@ -109,18 +106,73 @@ namespace PDFireAction
 				UPDGA_Base::ExecuteHookFragments(
 					TAG_PD_ActionHook_OnExecute,
 					*ExecuteHook,
-					MakeTargetContext(Definition, BaseContext, Shot, Hit));
+					MakeTargetContext(Definition, BaseContext, Trace, Hit));
 			}
 		}
 
-		const FPDActionHookStruct* FirstHitHook =
-			Definition.FindActionHook(TAG_PD_ActionHook_OnFirstHit);
 		if (FirstHitHook && FirstHit)
 		{
 			UPDGA_Base::ExecuteHookFragments(
 				TAG_PD_ActionHook_OnFirstHit,
 				*FirstHitHook,
-				MakeTargetContext(Definition, BaseContext, Shot, *FirstHit));
+				MakeTargetContext(Definition, BaseContext, Trace, *FirstHit));
+		}
+	}
+
+	/**
+	 * 한 발의 Hook을 순서대로 실행한다. 쏜 머신의 연출, 서버의 결과, 관찰자의
+	 * 연출이 모두 이 순서를 지난다. 어떤 Fragment를 돌릴지는 문맥의 실행 범위가
+	 * 정한다.
+	 *
+	 * OnExecuteStart는 발마다 한 번이다(탄약 소비, 발사 연출, 소음). 필수 Fragment가
+	 * 실패하면 나머지를 실행하지 않고 false를 돌려준다. 그 뒤 판정 선마다 OnTrace를
+	 * 실행하고, 명중을 인정하면 그 선의 대상마다 OnExecute, 첫 명중에 OnFirstHit을
+	 * 실행한다. 산탄 피해와 방어 계산은 그래서 산탄마다 따로다.
+	 */
+	bool ExecuteShotHooks(
+		const UPDAbilityDefinition& Definition,
+		const FPDActionExecutionContext& BaseContext,
+		const FPDFireShotStruct& Shot,
+		bool bExecuteTargetHooks)
+	{
+		const int32 TraceCount = GetExecutedTraceCount(Definition, Shot);
+		if (const FPDActionHookStruct* StartHook =
+			Definition.FindActionHook(TAG_PD_ActionHook_OnExecuteStart))
+		{
+			// 이번 발 결과는 판정 선이 하나일 때만 정해진다. 산탄은 OnTrace가 선마다 받는다.
+			const FPDFireShotTraceStruct* OnlyTrace = TraceCount == 1 ? &Shot.Traces[0] : nullptr;
+			if (!UPDGA_Base::ExecuteHookFragments(
+				TAG_PD_ActionHook_OnExecuteStart,
+				*StartHook,
+				MakeSourceContext(BaseContext, OnlyTrace)))
+			{
+				return false;
+			}
+		}
+
+		const FPDActionHookStruct* TraceHook =
+			Definition.FindActionHook(TAG_PD_ActionHook_OnTrace);
+		const FPDActionHookStruct* ExecuteHook =
+			Definition.FindActionHook(TAG_PD_ActionHook_OnExecute);
+		const FPDActionHookStruct* FirstHitHook =
+			Definition.FindActionHook(TAG_PD_ActionHook_OnFirstHit);
+		for (int32 TraceIndex = 0; TraceIndex < TraceCount; ++TraceIndex)
+		{
+			const FPDFireShotTraceStruct& Trace = Shot.Traces[TraceIndex];
+
+			// 판정 선은 명중이 아니라 쏜 사실이다. 지연 한계를 넘어도 실행한다.
+			if (TraceHook)
+			{
+				UPDGA_Base::ExecuteHookFragments(
+					TAG_PD_ActionHook_OnTrace,
+					*TraceHook,
+					MakeSourceContext(BaseContext, &Trace));
+			}
+
+			if (bExecuteTargetHooks)
+			{
+				ExecuteTraceTargetHooks(Definition, BaseContext, Trace, ExecuteHook, FirstHitHook);
+			}
 		}
 
 		return true;
@@ -136,6 +188,7 @@ UPDGA_FireAction::UPDGA_FireAction()
 	// 무기를 드는 순간과 놓는 순간은 발사와 무관하다. 발 단위 Hook만 받는다.
 	ResetActionHookContract();
 	AddSupportedActionHook(TAG_PD_ActionHook_OnExecuteStart);
+	AddSupportedActionHook(TAG_PD_ActionHook_OnTrace);
 	AddSupportedActionHook(TAG_PD_ActionHook_OnExecute);
 	AddSupportedActionHook(TAG_PD_ActionHook_OnFirstHit);
 }
@@ -329,22 +382,32 @@ EPDFireShotOutcome UPDGA_FireAction::TryFireLocalShot()
 		return EPDFireShotOutcome::Exhausted;
 	}
 
-	FPDActionTargetingResult Result;
-	Targeting->GatherTargets(BuildTargetingContext(), Result);
+	const UPDFireActionDefinition* FireDefinition = Cast<UPDFireActionDefinition>(Definition);
+	const int32 PelletsPerShot = FireDefinition ? FMath::Max(1, FireDefinition->PelletsPerShot) : 1;
+	const FPDActionTargetingContext TargetingContext = BuildTargetingContext();
 
 	FPDFireShotStruct Shot;
 	Shot.ShotIndex = ++LastShotIndex;
-	if (Result.bHasShotResult)
+	Shot.Traces.Reserve(PelletsPerShot);
+	// 산탄마다 판정을 따로 한다. Targeting이 판정마다 퍼짐 방향을 새로 뽑는다.
+	for (int32 Pellet = 0; Pellet < PelletsPerShot; ++Pellet)
 	{
-		Shot.SetShotResult(Result.ShotResult);
-	}
-	for (const FPDActionTarget& Target : Result.Targets)
-	{
-		if (IsValid(Target.Actor))
+		FPDActionTargetingResult Result;
+		Targeting->GatherTargets(TargetingContext, Result);
+
+		FPDFireShotTraceStruct& Trace = Shot.Traces.AddDefaulted_GetRef();
+		if (Result.bHasShotResult)
 		{
-			Shot.Hits.Add(FPDFireShotHitStruct::Make(
-				Target.Actor,
-				Target.bHasHitResult ? &Target.HitResult : nullptr));
+			Trace.SetShotResult(Result.ShotResult);
+		}
+		for (const FPDActionTarget& Target : Result.Targets)
+		{
+			if (IsValid(Target.Actor))
+			{
+				Trace.Hits.Add(FPDFireShotHitStruct::Make(
+					Target.Actor,
+					Target.bHasHitResult ? &Target.HitResult : nullptr));
+			}
 		}
 	}
 

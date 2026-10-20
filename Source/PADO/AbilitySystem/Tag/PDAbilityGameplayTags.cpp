@@ -3,6 +3,7 @@
 UE_DEFINE_GAMEPLAY_TAG(TAG_PD_ActionHook_OnStart, "ActionHook.OnStart");
 UE_DEFINE_GAMEPLAY_TAG(TAG_PD_ActionHook_OnExecuteStart, "ActionHook.OnExecuteStart");
 UE_DEFINE_GAMEPLAY_TAG(TAG_PD_ActionHook_OnExecute, "ActionHook.OnExecute");
+UE_DEFINE_GAMEPLAY_TAG(TAG_PD_ActionHook_OnTrace, "ActionHook.OnTrace");
 UE_DEFINE_GAMEPLAY_TAG(TAG_PD_ActionHook_OnFirstHit, "ActionHook.OnFirstHit");
 UE_DEFINE_GAMEPLAY_TAG(TAG_PD_ActionHook_OnComplete, "ActionHook.OnComplete");
 

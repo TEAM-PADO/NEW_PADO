@@ -2,6 +2,9 @@
 
 #include "PADO/AbilitySystem/Ability/PDGA_FireAction.h"
 #include "Engine/HitResult.h"
+#include "PADO/AbilitySystem/Fragment/PDActionFragment.h"
+#include "PADO/AbilitySystem/Struct/PDActionHookStruct.h"
+#include "PADO/AbilitySystem/Tag/PDAbilityGameplayTags.h"
 #include "PADO/AbilitySystem/Targeting/PDActionTargeting.h"
 
 TSubclassOf<UPDGA_Base> UPDFireActionDefinition::GetAbilityClass() const
@@ -44,6 +47,30 @@ bool UPDFireActionDefinition::ValidateLifecycle(FString& OutError) const
 	{
 		OutError = TEXT("HeadshotDamageMultiplier는 0보다 큰 유한한 값이어야 합니다.");
 		return false;
+	}
+
+	if (PelletsPerShot < 1)
+	{
+		OutError = TEXT("PelletsPerShot은 1 이상이어야 합니다.");
+		return false;
+	}
+
+	// 판정 선이 여럿이면 OnExecuteStart가 받을 이번 발 결과가 하나로 정해지지 않는다.
+	// 그 자리의 탄착 연출은 조용히 재생되지 않으므로 OnTrace로 옮기게 한다.
+	if (PelletsPerShot > 1)
+	{
+		if (const FPDActionHookStruct* StartHook = FindActionHook(TAG_PD_ActionHook_OnExecuteStart))
+		{
+			for (const UPDActionFragment* Fragment : StartHook->Fragments)
+			{
+				if (Fragment && Fragment->RequiresShotResult())
+				{
+					OutError = TEXT(
+						"산탄 무기(PelletsPerShot 2 이상)에서 이번 발 결과를 쓰는 Fragment는 OnTrace Hook에 두어야 합니다.");
+					return false;
+				}
+			}
+		}
 	}
 
 	if (FireMode == EPDFireMode::Burst)

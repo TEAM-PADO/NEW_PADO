@@ -190,8 +190,9 @@ bool FPDItemMagazineDefinitionValidationTest::RunTest(const FString& Parameters)
 			AssaultAsset->FindTrait<UPDItemMagazineTrait>();
 		if (TestNotNull(TEXT("Assault Item DA에 탄창 Trait이 있다."), AssaultMagazine))
 		{
-			TestEqual(TEXT("실제 Assault Item DA 탄창은 30발이다."),
-				AssaultMagazine->Capacity, 30);
+			// 값은 Plan/데이터/Weapons.csv(Weapon_Rifle)다. 바뀐 내역은 Docs/PatchNotes.md에 있다.
+			TestEqual(TEXT("실제 Assault Item DA 탄창은 24발이다."),
+				AssaultMagazine->Capacity, 24);
 		}
 
 		// 방아쇠로 쏘는 무기는 Fire Action이다. 실패하면 DA 이전이 남았다는 신호다.
@@ -210,8 +211,9 @@ bool FPDItemMagazineDefinitionValidationTest::RunTest(const FString& Parameters)
 			SniperAsset->FindTrait<UPDItemMagazineTrait>();
 		if (TestNotNull(TEXT("Sniper Item DA에 탄창 Trait이 있다."), SniperAssetMagazine))
 		{
-			TestEqual(TEXT("실제 Sniper Item DA 탄창은 5발이다."),
-				SniperAssetMagazine->Capacity, 5);
+			// 값은 Plan/데이터/Weapons.csv(Weapon_Sniper)다.
+			TestEqual(TEXT("실제 Sniper Item DA 탄창은 4발이다."),
+				SniperAssetMagazine->Capacity, 4);
 		}
 
 		const UPDFireActionDefinition* SniperFire =
@@ -220,6 +222,28 @@ bool FPDItemMagazineDefinitionValidationTest::RunTest(const FString& Parameters)
 		{
 			TestTrue(TEXT("실제 Sniper Item DA는 반자동 사격이다."),
 				SniperFire->FireMode == EPDFireMode::SemiAutomatic);
+		}
+	}
+	const UPDItemDefinition* ShotgunAsset = LoadObject<UPDItemDefinition>(
+		nullptr,
+		TEXT("/Game/PADO/Item/Definition/DA_Item_Shotgun.DA_Item_Shotgun"));
+	if (TestNotNull(TEXT("Shotgun Item DA를 로드한다."), ShotgunAsset))
+	{
+		TestTrue(TEXT("실제 Shotgun Item DA가 유효하다."), ShotgunAsset->Validate(Error));
+		const UPDItemMagazineTrait* ShotgunMagazine = ShotgunAsset->FindTrait<UPDItemMagazineTrait>();
+		const UPDFireActionDefinition* ShotgunFire = Cast<UPDFireActionDefinition>(ShotgunAsset->UseAction);
+		// 값은 Plan/데이터/Weapons.csv(Weapon_Shotgun)다.
+		if (TestNotNull(TEXT("Shotgun Item DA에 탄창 Trait이 있다."), ShotgunMagazine))
+		{
+			TestEqual(TEXT("실제 Shotgun Item DA 탄창은 6발이다."), ShotgunMagazine->Capacity, 6);
+		}
+		if (TestNotNull(TEXT("실제 Shotgun Item DA는 Fire Action을 쓴다."), ShotgunFire))
+		{
+			TestEqual(TEXT("실제 Shotgun Item DA는 한 발에 산탄 8개다."), ShotgunFire->PelletsPerShot, 8);
+			TestTrue(TEXT("실제 Shotgun Item DA는 반자동 사격이다."),
+				ShotgunFire->FireMode == EPDFireMode::SemiAutomatic);
+			TestTrue(TEXT("산탄 트레이서는 판정 선마다 도는 OnTrace에 있다."),
+				ShotgunFire->FindActionHook(TAG_PD_ActionHook_OnTrace) != nullptr);
 		}
 	}
 
@@ -1649,6 +1673,8 @@ namespace PDFireActionTests
 			{
 				FPDFireShotStruct& Shot = Batch.Shots.AddDefaulted_GetRef();
 				Shot.ShotIndex = FirstShotIndex + Offset;
+				// 산탄이 아닌 총기의 발은 판정 선이 하나다.
+				FPDFireShotTraceStruct& Trace = Shot.Traces.AddDefaulted_GetRef();
 				if (HitTarget)
 				{
 					const FHitResult Hit(
@@ -1656,7 +1682,7 @@ namespace PDFireActionTests
 						nullptr,
 						HitTarget->GetActorLocation(),
 						FVector::BackwardVector);
-					Shot.Hits.Add(FPDFireShotHitStruct::Make(HitTarget, &Hit));
+					Trace.Hits.Add(FPDFireShotHitStruct::Make(HitTarget, &Hit));
 				}
 			}
 			return Batch;
@@ -3106,8 +3132,8 @@ bool FPDHeadshotServerDamageTest::RunTest(const FString& Parameters)
 					TestNotNull(TEXT("대상이 자기 ASC에 연결된다."), Target->GetPDAbilitySystemComponent()))
 				{
 					FPDFireShotBatchStruct Batch = Rig.MakeBatch(ShotIndex++, 1, Target);
-					Batch.Shots[0].Hits[0].BoneName = Bone;
-					Batch.Shots[0].Hits[0].bHasHitResult = bHasHitResult;
+					Batch.Shots[0].Traces[0].Hits[0].BoneName = Bone;
+					Batch.Shots[0].Traces[0].Hits[0].bHasHitResult = bHasHitResult;
 					Fire->ProcessShotBatch(Batch);
 					TestEqual(TEXT("탄종·명중 부위·대상 유형에 맞는 피해를 적용한다."),
 						Target->GetPDAbilitySystemComponent()->GetNumericAttribute(UPDHealthAttributeSet::GetHealthAttribute()), ExpectedHealth);
@@ -3126,9 +3152,9 @@ bool FPDHeadshotServerDamageTest::RunTest(const FString& Parameters)
 					TestNotNull(TEXT("복수 명중의 몸통 대상을 만든다."), BodyTarget))
 				{
 					FPDFireShotBatchStruct Batch = Rig.MakeBatch(ShotIndex++, 1, HeadTarget);
-					Batch.Shots[0].Hits[0].BoneName = TEXT("head");
+					Batch.Shots[0].Traces[0].Hits[0].BoneName = TEXT("head");
 					const FHitResult BodyHit(BodyTarget, nullptr, BodyTarget->GetActorLocation(), FVector::BackwardVector);
-					Batch.Shots[0].Hits.Add(FPDFireShotHitStruct::Make(BodyTarget, &BodyHit));
+					Batch.Shots[0].Traces[0].Hits.Add(FPDFireShotHitStruct::Make(BodyTarget, &BodyHit));
 					Fire->ProcessShotBatch(Batch);
 					TestEqual(TEXT("복수 대상의 머리 피해는 50이다."), HeadTarget->GetPDAbilitySystemComponent()->GetNumericAttribute(
 						UPDHealthAttributeSet::GetHealthAttribute()), 50.0f);
@@ -3219,7 +3245,7 @@ bool FPDArmorServerDamageTest::RunTest(const FString& Parameters)
 		TargetASC->SetNumericAttributeBase(UPDCombatAttributeSet::GetHeadArmorGradeAttribute(), 1.0f);
 		TargetASC->SetNumericAttributeBase(UPDCombatAttributeSet::GetBodyArmorGradeAttribute(), 2.0f);
 		FPDFireShotBatchStruct Batch = Rig.MakeBatch(ShotIndex++, 1, Target);
-		Batch.Shots[0].Hits[0].BoneName = Bone;
+		Batch.Shots[0].Traces[0].Hits[0].BoneName = Bone;
 		Fire->ProcessShotBatch(Batch);
 		return 100.0f - TargetASC->GetNumericAttribute(UPDHealthAttributeSet::GetHealthAttribute());
 	};
@@ -3256,7 +3282,7 @@ bool FPDArmorServerDamageTest::RunTest(const FString& Parameters)
 		BossASC->SetNumericAttributeBase(UPDHealthAttributeSet::GetHealthAttribute(), 1000.0f);
 		// BP_PDBigOne처럼 머리 바디 이름(head_x)이 목록(기본 head)에 없으면 머리 배율이 붙지 않는다.
 		FPDFireShotBatchStruct Batch = Rig.MakeBatch(ShotIndex++, 1, Boss);
-		Batch.Shots[0].Hits[0].BoneName = TEXT("head_x");
+		Batch.Shots[0].Traces[0].Hits[0].BoneName = TEXT("head_x");
 		Fire->ProcessShotBatch(Batch);
 		TestEqual(TEXT("목록에 없는 머리 바디는 머리 배율이 없다(20×2×1.5)."),
 			BossASC->GetNumericAttribute(UPDHealthAttributeSet::GetHealthAttribute()), 940.0f);
@@ -3264,7 +3290,7 @@ bool FPDArmorServerDamageTest::RunTest(const FString& Parameters)
 		FArrayProperty* Bones = FindFProperty<FArrayProperty>(APDCharacterBase::StaticClass(), TEXT("HeadHitBones"));
 		*Bones->ContainerPtrToValuePtr<TArray<FName>>(Boss) = { FName(TEXT("head_x")) };
 		Batch = Rig.MakeBatch(ShotIndex++, 1, Boss);
-		Batch.Shots[0].Hits[0].BoneName = TEXT("head_x");
+		Batch.Shots[0].Traces[0].Hits[0].BoneName = TEXT("head_x");
 		Fire->ProcessShotBatch(Batch);
 		TestEqual(TEXT("목록에 넣은 보스의 머리는 머리 배율을 받는다(20×2×1.5×2.5)."),
 			BossASC->GetNumericAttribute(UPDHealthAttributeSet::GetHealthAttribute()), 790.0f);
@@ -3439,7 +3465,7 @@ bool FPDSpreadCollisionAndRecordTest::RunTest(const FString& Parameters)
 			TestTrue(TEXT("몸을 비껴간 발은 뒤의 벽에 맞는다."), Result.ShotResult.GetActor() == Wall);
 			TestEqual(TEXT("몸을 빗나간 발은 피해 대상을 수집하지 않는다."), Result.Targets.Num(), 0);
 		}
-		FPDFireShotStruct Record;
+		FPDFireShotTraceStruct Record;
 		Record.SetShotResult(Result.ShotResult);
 		const FHitResult Restored = Record.MakeShotResult();
 		TestEqual(TEXT("서버와 관찰자에게 전달하는 발 기록이 시작점을 유지한다."), Restored.TraceStart, Result.ShotResult.TraceStart);
@@ -3626,8 +3652,8 @@ bool FPDNoiseFragmentFireUsageTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("빗나간 발도 소음을 하나 낸다."), Events->Num(), 1);
 		TestEqual(TEXT("실제 발사 비용을 소비한다."), Rig.Magazine->GetCurrentMagazineAmmo(), 1);
 		FPDFireShotBatchStruct WallShot = Rig.MakeBatch(2, 1, nullptr);
-		WallShot.Shots[0].bHasShotResult = true;
-		WallShot.Shots[0].bBlockingHit = true;
+		WallShot.Shots[0].Traces[0].bHasShotResult = true;
+		WallShot.Shots[0].Traces[0].bBlockingHit = true;
 		Fire->ProcessShotBatch(WallShot);
 		TestEqual(TEXT("벽에 맞은 발도 소음을 낸다."), Events->Num(), 2);
 		TestEqual(TEXT("마지막 탄을 소비했다."), Rig.Magazine->GetCurrentMagazineAmmo(), 0);
@@ -3638,6 +3664,223 @@ bool FPDNoiseFragmentFireUsageTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("탄약 부족으로 음수가 되지 않는다."), Rig.Magazine->GetCurrentMagazineAmmo(), 0);
 	}
 	Rig.TearDown();
+	return true;
+}
+
+namespace PDFireActionTests
+{
+	/**
+	 * 샷건처럼 한 발에 판정 선 8개를 긋는 무기다. 발 시작과 판정 선 단계에 소음을 하나씩
+	 * 넣어, 엔진 청각 큐에 쌓인 수로 각 단계가 몇 번 돌았는지 센다.
+	 */
+	UPDItemDefinition* MakePelletItemDefinition(UObject* Outer, float PelletDamage)
+	{
+		UPDItemDefinition* Weapon = MakeFireItemDefinition(Outer, 6, EPDFireMode::SemiAutomatic, 0.8f);
+		UPDFireActionDefinition* Action = CastChecked<UPDFireActionDefinition>(Weapon->UseAction);
+		Action->PelletsPerShot = 8;
+		Action->HeadshotDamageMultiplier = 1.5f;
+
+		UPDReportNoiseFragment* ShotNoise = NewObject<UPDReportNoiseFragment>(Action);
+		ShotNoise->NoiseTag = TEXT("Gunshot");
+		Action->ActionHooks[0].Fragments.Add(ShotNoise);
+
+		UPDReportNoiseFragment* TraceNoise = NewObject<UPDReportNoiseFragment>(Action);
+		TraceNoise->NoiseTag = TEXT("Gunshot");
+		FPDActionHookStruct TraceHook;
+		TraceHook.HookTag = TAG_PD_ActionHook_OnTrace;
+		TraceHook.Fragments.Add(TraceNoise);
+		Action->ActionHooks.Add(MoveTemp(TraceHook));
+
+		if (PelletDamage > 0.0f)
+		{
+			UPDApplyGameplayEffectFragment* Damage = NewObject<UPDApplyGameplayEffectFragment>(Action);
+			Damage->EffectRecipe.EffectClass = UPDGE_Damage::StaticClass();
+			FPDSetByCallerValueStruct& Value = Damage->EffectRecipe.SetByCallers.AddDefaulted_GetRef();
+			Value.DataTag = TAG_PD_Data_Damage;
+			Value.Magnitude = PelletDamage;
+			FPDActionHookStruct HitHook;
+			HitHook.HookTag = TAG_PD_ActionHook_OnExecute;
+			HitHook.Fragments.Add(Damage);
+			Action->ActionHooks.Add(MoveTemp(HitHook));
+		}
+		return Weapon;
+	}
+
+	/** 판정 선 하나를 대상에 맞힌다. 대상이 없으면 빗나간 선이다. */
+	FPDFireShotTraceStruct MakePelletTrace(AActor* Target, FName Bone)
+	{
+		FPDFireShotTraceStruct Trace;
+		if (Target)
+		{
+			FHitResult Hit(Target, nullptr, Target->GetActorLocation(), FVector::BackwardVector);
+			Hit.BoneName = Bone;
+			Trace.Hits.Add(FPDFireShotHitStruct::Make(Target, &Hit));
+		}
+		return Trace;
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDFireActionPelletLocalTest,
+	"PADO.Item.Weapon.FireAction.Pellets.LocalShot",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDFireActionPelletLocalTest::RunTest(const FString& Parameters)
+{
+	using namespace PDFireActionTests;
+	FFireRig Rig;
+	if (!TestTrue(TEXT("산탄 8개 무기를 든다."), Rig.SetUp([](UObject* Outer)
+		{
+			return MakePelletItemDefinition(Outer, 0.0f);
+		})))
+	{
+		Rig.TearDown();
+		return false;
+	}
+
+	TArray<FAINoiseEvent>* Events = PDNoiseTests::GetNoiseEvents(*Rig.World);
+	if (TestNotNull(TEXT("엔진 청각 큐가 있다."), Events))
+	{
+		// 서버가 조종하는 사수라 쏜 자리에서 바로 서버 처리까지 한다.
+		Rig.HeldItems->PressHeldItemUse();
+		Rig.HeldItems->ReleaseHeldItemUse();
+		TestEqual(TEXT("방아쇠 한 번은 발사 신호(반동) 한 번이다."), Rig.ShotCount, 1);
+		TestEqual(TEXT("산탄 8개를 쏴도 탄창에서는 1발만 준다."), Rig.Magazine->GetCurrentMagazineAmmo(), 5);
+		TestEqual(TEXT("발 시작은 한 번, 판정 선 단계는 산탄마다 돈다(1+8)."), Events->Num(), 9);
+	}
+	Rig.TearDown();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDFireActionPelletServerTest,
+	"PADO.Item.Weapon.FireAction.Pellets.ServerDamage",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDFireActionPelletServerTest::RunTest(const FString& Parameters)
+{
+	using namespace PDFireActionTests;
+	FFireRig Rig;
+	if (!TestTrue(TEXT("산탄당 피해 12인 산탄 8개 무기를 든다."), Rig.SetUp([](UObject* Outer)
+		{
+			return MakePelletItemDefinition(Outer, 12.0f);
+		})))
+	{
+		Rig.TearDown();
+		return false;
+	}
+
+	TArray<FAINoiseEvent>* Events = PDNoiseTests::GetNoiseEvents(*Rig.World);
+	UPDGA_FireAction* Fire = Rig.FindFireAction();
+	if (!TestNotNull(TEXT("엔진 청각 큐가 있다."), Events) || !TestNotNull(TEXT("서버 사격을 찾는다."), Fire))
+	{
+		Rig.TearDown();
+		return false;
+	}
+
+	int32 ShotIndex = 1;
+	int32 TargetIndex = 0;
+	auto SpawnTarget = [&](float BodyArmorGrade) -> UAbilitySystemComponent*
+	{
+		ATPSCharacterBase* Target = PDCharacterTestUtils::SpawnPlayerCharacter(
+			Rig.World, FVector(300.0f + 150.0f * TargetIndex++, 0, 0));
+		if (!Target)
+		{
+			return nullptr;
+		}
+		Target->GetAbilitySystemComponent()->SetNumericAttributeBase(
+			UPDCombatAttributeSet::GetBodyArmorGradeAttribute(), BodyArmorGrade);
+		return Target->GetAbilitySystemComponent();
+	};
+	auto MakeShot = [&](TArray<FPDFireShotTraceStruct>&& Traces)
+	{
+		FPDFireShotBatchStruct Batch = Rig.MakeBatch(ShotIndex++, 1, nullptr);
+		Batch.Shots[0].Traces = MoveTemp(Traces);
+		return Batch;
+	};
+	auto Health = [](const UAbilitySystemComponent* ASC)
+	{
+		return ASC->GetNumericAttribute(UPDHealthAttributeSet::GetHealthAttribute());
+	};
+
+	// 몸통 2개, 머리 1개, 빗나감 5개다.
+	if (UAbilitySystemComponent* Target = SpawnTarget(0.0f))
+	{
+		AActor* Actor = Target->GetAvatarActor();
+		TArray<FPDFireShotTraceStruct> Traces = {
+			MakePelletTrace(Actor, TEXT("spine_03")), MakePelletTrace(Actor, TEXT("upperarm_l")),
+			MakePelletTrace(Actor, TEXT("head")) };
+		for (int32 Miss = 0; Miss < 5; ++Miss)
+		{
+			Traces.Add(MakePelletTrace(nullptr, NAME_None));
+		}
+		Fire->ProcessShotBatch(MakeShot(MoveTemp(Traces)));
+		TestEqual(TEXT("산탄마다 부위 배율로 따로 피해를 준다(12+12+12×1.5)."), Health(Target), 58.0f);
+		TestEqual(TEXT("서버도 한 발에 탄 1발만 쓴다."), Rig.Magazine->GetCurrentMagazineAmmo(), 5);
+		TestEqual(TEXT("서버의 발 시작은 한 번, 판정 선 단계는 8번이다."), Events->Num(), 9);
+	}
+
+	if (UAbilitySystemComponent* Target = SpawnTarget(1.0f))
+	{
+		AActor* Actor = Target->GetAvatarActor();
+		Fire->ProcessShotBatch(MakeShot({
+			MakePelletTrace(Actor, TEXT("spine_03")), MakePelletTrace(Actor, TEXT("spine_03")),
+			MakePelletTrace(Actor, TEXT("thigh_r")) }));
+		TestEqual(TEXT("산탄마다 조끼 1단계로 절반이 된다(12/2×3)."), Health(Target), 82.0f);
+	}
+
+	if (UAbilitySystemComponent* Target = SpawnTarget(0.0f))
+	{
+		AActor* Actor = Target->GetAvatarActor();
+		TArray<FPDFireShotTraceStruct> Traces;
+		for (int32 Pellet = 0; Pellet < 10; ++Pellet)
+		{
+			Traces.Add(MakePelletTrace(Actor, TEXT("spine_03")));
+		}
+		Fire->ProcessShotBatch(MakeShot(MoveTemp(Traces)));
+		TestEqual(TEXT("정의의 산탄 수(8)보다 많이 온 판정 선은 버린다(12×8)."), Health(Target), 4.0f);
+	}
+
+	Rig.TearDown();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDFireActionPelletValidationTest,
+	"PADO.Item.Weapon.FireAction.Pellets.Validation",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDFireActionPelletValidationTest::RunTest(const FString& Parameters)
+{
+	UPDFireActionDefinition* Action = NewObject<UPDFireActionDefinition>();
+	Action->ActionTargeting = NewObject<UPDAimLineTraceTargeting>(Action);
+	UPDExecuteGameplayCueFragment* Tracer = NewObject<UPDExecuteGameplayCueFragment>(Action);
+	Tracer->CueTag = FGameplayTag::RequestGameplayTag(TEXT("GameplayCue.Weapon.AssaultRifle.Tracer"), false);
+	Tracer->ApplicationScope = EPDActionScope::Source;
+	Tracer->bPlayAtShotEnd = true;
+	FPDActionHookStruct Hook;
+	Hook.HookTag = TAG_PD_ActionHook_OnExecuteStart;
+	Hook.Fragments.Add(Tracer);
+	Action->ActionHooks.Add(MoveTemp(Hook));
+
+	FString Error;
+	TestTrue(TEXT("산탄 1개면 OnExecuteStart가 이번 발 결과를 받는다."), Action->ValidateWithActionContract(Error));
+	Action->PelletsPerShot = 8;
+	TestFalse(TEXT("산탄 2개 이상이면 OnExecuteStart의 탄착 연출을 거부한다."), Action->ValidateWithActionContract(Error));
+	Action->ActionHooks[0].HookTag = TAG_PD_ActionHook_OnTrace;
+	TestTrue(TEXT("산탄의 탄착 연출은 OnTrace에 둔다."), Action->ValidateWithActionContract(Error));
+	Action->PelletsPerShot = 0;
+	TestFalse(TEXT("산탄 수는 1 이상이다."), Action->ValidateWithActionContract(Error));
+
+	UPDSingleActionDefinition* Single = NewObject<UPDSingleActionDefinition>();
+	Single->ActionTargeting = NewObject<UPDAimLineTraceTargeting>(Single);
+	UPDExecuteGameplayCueFragment* SingleTracer = NewObject<UPDExecuteGameplayCueFragment>(Single);
+	SingleTracer->CueTag = Tracer->CueTag;
+	SingleTracer->ApplicationScope = EPDActionScope::Source;
+	FPDActionHookStruct SingleHook;
+	SingleHook.HookTag = TAG_PD_ActionHook_OnExecuteStart;
+	SingleHook.Fragments.Add(SingleTracer);
+	Single->ActionHooks.Add(MoveTemp(SingleHook));
+	TestTrue(TEXT("단발 행동은 OnExecuteStart에서 이번 발 결과를 쓴다."), Single->ValidateWithActionContract(Error));
+	Single->ActionHooks[0].HookTag = TAG_PD_ActionHook_OnTrace;
+	TestFalse(TEXT("OnTrace는 Fire Action에만 있다."), Single->ValidateWithActionContract(Error));
 	return true;
 }
 

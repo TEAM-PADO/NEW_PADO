@@ -36,7 +36,7 @@ FHitResult FPDFireShotHitStruct::ToHitResult(
 	return Hit;
 }
 
-void FPDFireShotStruct::SetShotResult(const FHitResult& ShotResult)
+void FPDFireShotTraceStruct::SetShotResult(const FHitResult& ShotResult)
 {
 	TraceStart = ShotResult.TraceStart;
 	ShotEnd = ShotResult.ImpactPoint;
@@ -46,7 +46,7 @@ void FPDFireShotStruct::SetShotResult(const FHitResult& ShotResult)
 	bHasShotResult = true;
 }
 
-FHitResult FPDFireShotStruct::MakeShotResult() const
+FHitResult FPDFireShotTraceStruct::MakeShotResult() const
 {
 	FHitResult Shot(TraceStart, ShotEnd);
 	Shot.Location = ShotEnd;

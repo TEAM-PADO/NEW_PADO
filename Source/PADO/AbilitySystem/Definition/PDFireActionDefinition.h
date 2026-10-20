@@ -69,6 +69,19 @@ public:
 		meta = (ClampMin = "0.001", UIMin = "0.02", UIMax = "2.0", Units = "s"))
 	float ShotInterval = 0.1f;
 
+	/**
+	 * 한 발에 나가는 판정 선 수다. 샷건은 산탄 수, 나머지 총기는 1이다.
+	 * 산탄마다 퍼짐 방향을 따로 뽑고 맞은 대상과 부위를 따로 판정한다. 탄약 소비와
+	 * OnExecuteStart는 발마다 한 번이고, OnTrace는 선마다, OnExecute는 선의 대상마다다.
+	 * 2 이상이면 탄착 연출처럼 이번 발 결과를 쓰는 Fragment는 OnTrace에 둔다.
+	 */
+	UPROPERTY(
+		EditDefaultsOnly,
+		BlueprintReadOnly,
+		Category = "Fire",
+		meta = (ClampMin = "1", UIMax = "16"))
+	int32 PelletsPerShot = 1;
+
 	/** 점사 한 번에 나가는 발 수다. */
 	UPROPERTY(
 		EditDefaultsOnly,
