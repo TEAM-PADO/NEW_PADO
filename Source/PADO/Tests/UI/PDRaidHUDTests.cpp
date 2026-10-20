@@ -501,10 +501,13 @@ bool FPDConfirmedHitTest::RunTest(const FString&)
 	FHitResult Hit;
 	Hit.BoneName = TEXT("head");
 	Damage.Data->GetContext().AddHitResult(Hit, true);
-	TestTrue(TEXT("Confirmed bone uses the fire definition's head list"), Feedback->IsConfirmedHeadshot(*Damage.Data.Get()));
-	TestTrue(TEXT("Head hit uses the thick X"), UPDHitFeedbackSubsystem::ClassifyHit(*Damage.Data.Get(), Enemy) == EPDHitMarkerKind::Head);
+	TestFalse(TEXT("A head bone alone is not a headshot; the server damage result decides"), Feedback->IsConfirmedHeadshot(*Damage.Data.Get()));
+	auto HeadDamage = SourceASC->MakeOutgoingSpec(UPDGE_Damage::StaticClass(), 1.f, Context);
+	HeadDamage.Data->AddDynamicAssetTag(TAG_PD_Damage_Part_Head);
+	TestTrue(TEXT("Server head result is a headshot"), Feedback->IsConfirmedHeadshot(*HeadDamage.Data.Get()));
+	TestTrue(TEXT("Head hit uses the thick X"), UPDHitFeedbackSubsystem::ClassifyHit(*HeadDamage.Data.Get(), Enemy) == EPDHitMarkerKind::Head);
 	auto* Boss = World->SpawnActor<APDBigOne>();
-	TestTrue(TEXT("Boss hits are always the plain X (no head multiplier)"), Boss && UPDHitFeedbackSubsystem::ClassifyHit(*Damage.Data.Get(), Boss) == EPDHitMarkerKind::Penetrated);
+	TestTrue(TEXT("Boss hits are always the plain X (no head multiplier)"), Boss && UPDHitFeedbackSubsystem::ClassifyHit(*HeadDamage.Data.Get(), Boss) == EPDHitMarkerKind::Penetrated);
 	TestTrue(TEXT("No hit point falls back to the target"), UPDHitFeedbackSubsystem::GetHitLocation(*Damage.Data.Get(), Enemy).Equals(Enemy->GetActorLocation()));
 	Hit.bBlockingHit = true;
 	Hit.ImpactPoint = FVector(10.f, 20.f, 30.f);

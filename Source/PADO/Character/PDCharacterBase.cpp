@@ -38,6 +38,12 @@ UAbilitySystemComponent* APDCharacterBase::GetAbilitySystemComponent() const
 	return AbilitySystem.Get();
 }
 
+bool APDCharacterBase::IsHeadHit(const AActor* Target, const FHitResult& Hit)
+{
+	const APDCharacterBase* Character = Cast<APDCharacterBase>(Target);
+	return Character && !Hit.BoneName.IsNone() && Character->HeadHitBones.Contains(Hit.BoneName);
+}
+
 UPDAbilitySystemComponent* APDCharacterBase::GetPDAbilitySystemComponent() const
 {
 	return AbilitySystem.Get();

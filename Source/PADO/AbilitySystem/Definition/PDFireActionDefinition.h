@@ -45,17 +45,13 @@ public:
 
 	virtual TSubclassOf<UPDGA_Base> GetAbilityClass() const override;
 
-	/** 명중한 뼈가 머리 목록에 있는가. 머리 배율과 헬멧 방어가 같은 판정을 쓴다. */
-	bool IsHeadHit(const FHitResult& Hit) const;
+	/** 머리 명중에 곱할 배율이다. 잘못된 값이면 1이다. */
+	float GetHeadshotDamageMultiplier() const;
 
-	/** 명중한 뼈가 머리 목록에 있으면 헤드샷 배율, 그 외에는 1을 반환한다. */
-	float GetHitDamageMultiplier(const FHitResult& Hit) const;
-
-	/** 정확히 일치하는 뼈만 머리로 취급한다. 빈 목록이면 헤드샷을 사용하지 않는다. */
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Fire|Damage")
-	TArray<FName> HeadshotBones = { FName(TEXT("head")) };
-
-	/** 탄약 배율이 적용된 피해에 추가로 곱한다. 기획 시험값은 2.5배다. */
+	/**
+	 * 머리 명중이면 탄약 배율이 적용된 피해에 추가로 곱한다. 기획 시험값은 2.5배다.
+	 * 머리인지는 맞은 캐릭터가 정한다(APDCharacterBase::IsHeadHit).
+	 */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Fire|Damage", meta = (ClampMin = "0.01"))
 	float HeadshotDamageMultiplier = 2.5f;
 

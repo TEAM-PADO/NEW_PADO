@@ -9,8 +9,12 @@
 #include "PADO/AbilitySystem/Effect/PDExecCalc_Damage.h"
 #include "PADO/AbilitySystem/Effect/PDGE_Damage.h"
 #include "PADO/AbilitySystem/Tag/PDAbilityGameplayTags.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "PADO/Character/PDHealthComponent.h"
+#include "PADO/Core/PDCollisionChannels.h"
 #include "PADO/Tests/PDCharacterTestUtils.h"
 #include "PADO/Tests/PDTestWorldUtils.h"
+#include "PhysicsEngine/PhysicsAsset.h"
 
 namespace PDArmorDamageTests
 {
@@ -95,6 +99,57 @@ bool FPDArmorPartAndPenetrationTest::RunTest(const FString& Parameters)
 	UPDGE_Damage::ApplyDamage(Source, Target, 40.0f, Attacker);
 	TestEqual(TEXT("관통력을 주지 않으면 0이다."),
 		Target.GetNumericAttribute(UPDHealthAttributeSet::GetHealthAttribute()), 90.0f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDVisibleBodyTakesBulletsTest,
+	"PADO.Combat.HitZone.VisibleBodyTakesBullets",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDVisibleBodyTakesBulletsTest::RunTest(const FString& Parameters)
+{
+	using namespace PDArmorDamageTests;
+	FWorldScope Scope;
+	ATPSCharacterBase* Character = PDCharacterTestUtils::SpawnPlayerCharacter(Scope.World);
+	ATPSCharacterBase* Plain = PDCharacterTestUtils::SpawnPlayerCharacter(Scope.World, FVector(300, 0, 0));
+	if (!TestNotNull(TEXT("보이는 몸이 따로 있는 캐릭터를 만든다."), Character) || !TestNotNull(TEXT("보이는 몸이 원본인 캐릭터를 만든다."), Plain))
+	{
+		return false;
+	}
+
+	// BP_PADOPlayer처럼 애니메이션 원본 아래에 보이는 몸을 두고 Health가 그 몸을 가리키게 한다.
+	USkeletalMeshComponent* Driver = Character->GetMesh();
+	USkeletalMeshComponent* Body = NewObject<USkeletalMeshComponent>(Character, TEXT("Body"));
+	Body->SetupAttachment(Driver);
+	Body->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Body->SetPhysicsAsset(NewObject<UPhysicsAsset>(Body));
+	Character->AddInstanceComponent(Body);
+	Body->RegisterComponent();
+	UPDHealthComponent* Health = Character->GetHealthComponent();
+	FStructProperty* Reference = FindFProperty<FStructProperty>(UPDHealthComponent::StaticClass(), TEXT("RagdollMeshComponent"));
+	Reference->ContainerPtrToValuePtr<FComponentReference>(Health)->PathToComponent = TEXT("Body");
+	if (!TestTrue(TEXT("Health가 보이는 몸을 가리킨다."), Health->GetRagdollMesh() == Body))
+	{
+		return false;
+	}
+
+	const ECollisionResponse DriverVisibility = Driver->GetCollisionResponseToChannel(ECC_Visibility);
+	const ECollisionEnabled::Type DriverEnabled = Driver->GetCollisionEnabled();
+	Character->DispatchBeginPlay();
+	TestEqual(TEXT("숨긴 원본은 총알을 통과시킨다."), Driver->GetCollisionResponseToChannel(PDCollisionChannel::Weapon), ECR_Ignore);
+	TestEqual(TEXT("원본의 다른 채널 반응은 그대로다."), Driver->GetCollisionResponseToChannel(ECC_Visibility), DriverVisibility);
+	TestEqual(TEXT("원본의 충돌 켜짐 상태는 그대로다."), Driver->GetCollisionEnabled(), DriverEnabled);
+	TestEqual(TEXT("보이는 몸은 질의 충돌만 켠다."), Body->GetCollisionEnabled(), ECollisionEnabled::QueryOnly);
+	TestEqual(TEXT("보이는 몸은 총알을 막는다."), Body->GetCollisionResponseToChannel(PDCollisionChannel::Weapon), ECR_Block);
+	TestEqual(TEXT("보이는 몸은 시야를 막지 않는다."), Body->GetCollisionResponseToChannel(ECC_Visibility), ECR_Ignore);
+	TestEqual(TEXT("보이는 몸은 카메라를 막지 않는다."), Body->GetCollisionResponseToChannel(ECC_Camera), ECR_Ignore);
+	TestEqual(TEXT("보이는 몸은 다른 몸과 부딪히지 않는다."), Body->GetCollisionResponseToChannel(ECC_Pawn), ECR_Ignore);
+	TestTrue(TEXT("서버는 화면 밖에서도 보이는 몸의 자세를 갱신한다."),
+		Body->VisibilityBasedAnimTickOption == EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones);
+
+	Plain->DispatchBeginPlay();
+	TestEqual(TEXT("보이는 몸이 원본과 같으면 원본이 계속 총알을 받는다."),
+		Plain->GetMesh()->GetCollisionResponseToChannel(PDCollisionChannel::Weapon), ECR_Block);
 	return true;
 }
 

@@ -2970,32 +2970,51 @@ bool FPDHeadshotConfigurationTest::RunTest(const FString& Parameters)
 	Action->ActionTargeting = NewObject<UPDSelfTargeting>(Action);
 	FString Error;
 	TestTrue(TEXT("기본 헤드샷 설정은 유효하다."), Action->Validate(Error));
-	TestEqual(TEXT("기본 머리 뼈는 head다."), Action->HeadshotBones.Num(), 1);
-	TestTrue(TEXT("head를 머리 목록에 둔다."), Action->HeadshotBones.Contains(FName(TEXT("head"))));
+	TestEqual(TEXT("기본 머리 피해는 2.5배다."), Action->GetHeadshotDamageMultiplier(), 2.5f);
 	FHitResult Hit;
 	Hit.BoneName = TEXT("head");
 	const FPDFireShotHitStruct Record = FPDFireShotHitStruct::Make(nullptr, &Hit);
 	const FHitResult Restored = Record.ToHitResult(FVector::ZeroVector, FVector(100, 0, 0));
 	TestEqual(TEXT("발 기록 복원 뒤에도 명중 뼈를 보존한다."), Restored.BoneName, Hit.BoneName);
-	TestEqual(TEXT("기본 머리 피해는 2.5배다."), Action->GetHitDamageMultiplier(Restored), 2.5f);
+
+	// 머리 판정은 맞은 캐릭터의 골격 목록이 정한다. 플레이어·주민 기본값은 head다.
+	const ATPSCharacterBase* Player = GetDefault<ATPSCharacterBase>();
+	TestTrue(TEXT("플레이어의 head 뼈는 머리다."), APDCharacterBase::IsHeadHit(Player, Restored));
 	for (FName Bone : TArray<FName>{ NAME_None, FName(TEXT("spine_03")), FName(TEXT("neck_01")), FName(TEXT("head_socket")) })
 	{
 		Hit.BoneName = Bone;
-		TestEqual(TEXT("목·몸통·접두사가 비슷한 뼈·빈 이름은 1배다."), Action->GetHitDamageMultiplier(Hit), 1.0f);
+		TestFalse(TEXT("목·몸통·접두사가 비슷한 뼈·빈 이름은 머리가 아니다."), APDCharacterBase::IsHeadHit(Player, Hit));
 	}
-	Action->HeadshotBones = { FName(TEXT("skull")), NAME_None };
-	Action->HeadshotDamageMultiplier = 3.0f;
-	Hit.BoneName = TEXT("skull");
-	TestEqual(TEXT("다른 스켈레톤의 머리와 배율을 설정할 수 있다."), Action->GetHitDamageMultiplier(Hit), 3.0f);
-	Hit.BoneName = NAME_None;
-	TestEqual(TEXT("목록에 빈 이름이 있어도 뼈 없는 명중은 1배다."), Action->GetHitDamageMultiplier(Hit), 1.0f);
-	Action->HeadshotBones.Reset();
-	Hit.BoneName = TEXT("skull");
-	TestEqual(TEXT("머리 목록을 비우면 헤드샷을 끈다."), Action->GetHitDamageMultiplier(Hit), 1.0f);
+	Hit.BoneName = TEXT("head");
+	TestFalse(TEXT("PADO 캐릭터가 아닌 대상에는 머리가 없다."), APDCharacterBase::IsHeadHit(nullptr, Hit));
+
+	FWorldContext* WorldContext = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateTestWorld(WorldContext);
+	ATPSCharacterBase* Monster = PDCharacterTestUtils::SpawnPlayerCharacter(World);
+	if (TestNotNull(TEXT("다른 골격의 캐릭터를 만든다."), Monster))
+	{
+		FArrayProperty* Bones = FindFProperty<FArrayProperty>(APDCharacterBase::StaticClass(), TEXT("HeadHitBones"));
+		*Bones->ContainerPtrToValuePtr<TArray<FName>>(Monster) = { FName(TEXT("head_x")), NAME_None };
+		Hit.BoneName = TEXT("head_x");
+		TestTrue(TEXT("다른 골격의 머리 뼈는 그 캐릭터의 목록으로 정한다."), APDCharacterBase::IsHeadHit(Monster, Hit));
+		Hit.BoneName = TEXT("head");
+		TestFalse(TEXT("목록에 없는 head는 그 골격에서 머리가 아니다."), APDCharacterBase::IsHeadHit(Monster, Hit));
+		Hit.BoneName = NAME_None;
+		TestFalse(TEXT("목록에 빈 이름이 있어도 뼈 없는 명중은 머리가 아니다."), APDCharacterBase::IsHeadHit(Monster, Hit));
+		// 머리 판정이 없는 캐릭터는 BP에서 목록을 비우거나 None만 둔다. 둘 다 머리가 없다.
+		Hit.BoneName = TEXT("head");
+		*Bones->ContainerPtrToValuePtr<TArray<FName>>(Monster) = { NAME_None };
+		TestFalse(TEXT("None만 있는 목록은 머리가 없다."), APDCharacterBase::IsHeadHit(Monster, Hit));
+		Bones->ContainerPtrToValuePtr<TArray<FName>>(Monster)->Reset();
+		TestFalse(TEXT("빈 목록은 머리가 없다."), APDCharacterBase::IsHeadHit(Monster, Hit));
+	}
+	PDTestWorldUtils::DestroyTestWorld(World);
+
 	for (float Invalid : { 0.0f, -1.0f, std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN() })
 	{
 		Action->HeadshotDamageMultiplier = Invalid;
 		TestFalse(TEXT("잘못된 배율은 데이터 검증에서 거부한다."), Action->Validate(Error));
+		TestEqual(TEXT("잘못된 배율은 실행 중 1배로 쓴다."), Action->GetHeadshotDamageMultiplier(), 1.0f);
 	}
 	return true;
 }
@@ -3235,11 +3254,20 @@ bool FPDArmorServerDamageTest::RunTest(const FString& Parameters)
 		Boss->InitializeAbilitySystem(BossASC, Boss);
 		BossASC->SetNumericAttributeBase(UPDHealthAttributeSet::GetMaxHealthAttribute(), 1000.0f);
 		BossASC->SetNumericAttributeBase(UPDHealthAttributeSet::GetHealthAttribute(), 1000.0f);
+		// BP_PDBigOne처럼 머리 바디 이름(head_x)이 목록(기본 head)에 없으면 머리 배율이 붙지 않는다.
 		FPDFireShotBatchStruct Batch = Rig.MakeBatch(ShotIndex++, 1, Boss);
-		Batch.Shots[0].Hits[0].BoneName = TEXT("head");
+		Batch.Shots[0].Hits[0].BoneName = TEXT("head_x");
 		Fire->ProcessShotBatch(Batch);
-		TestEqual(TEXT("보스는 머리 뼈를 맞혀도 머리 배율이 없다(20×2×1.5)."),
+		TestEqual(TEXT("목록에 없는 머리 바디는 머리 배율이 없다(20×2×1.5)."),
 			BossASC->GetNumericAttribute(UPDHealthAttributeSet::GetHealthAttribute()), 940.0f);
+		// 보스도 목록을 채우면 머리 판정을 쓸 수 있다.
+		FArrayProperty* Bones = FindFProperty<FArrayProperty>(APDCharacterBase::StaticClass(), TEXT("HeadHitBones"));
+		*Bones->ContainerPtrToValuePtr<TArray<FName>>(Boss) = { FName(TEXT("head_x")) };
+		Batch = Rig.MakeBatch(ShotIndex++, 1, Boss);
+		Batch.Shots[0].Hits[0].BoneName = TEXT("head_x");
+		Fire->ProcessShotBatch(Batch);
+		TestEqual(TEXT("목록에 넣은 보스의 머리는 머리 배율을 받는다(20×2×1.5×2.5)."),
+			BossASC->GetNumericAttribute(UPDHealthAttributeSet::GetHealthAttribute()), 790.0f);
 	}
 	Rig.TearDown();
 	return true;

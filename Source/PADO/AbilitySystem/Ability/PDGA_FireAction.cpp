@@ -6,8 +6,8 @@
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerState.h"
 #include "GameplayAbilitySpec.h"
-#include "PADO/AI/Boss/PDBossCharacterBase.h"
 #include "PADO/AbilitySystem/Attribute/PDCombatAttributeSet.h"
+#include "PADO/Character/PDCharacterBase.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "PADO/AbilitySystem/Definition/PDFireActionDefinition.h"
 #include "PADO/AbilitySystem/Fragment/PDActionExecutionContext.h"
@@ -39,12 +39,12 @@ namespace PDFireAction
 			Context.HitResult = Hit.ToHitResult(Shot.TraceStart, Shot.ShotEnd);
 			Context.bHasHitResult = true;
 			const UPDFireActionDefinition* FireDefinition = Cast<UPDFireActionDefinition>(&Definition);
-			// 보스는 전 부위 같은 피해라 머리 배율과 헬멧 판정을 쓰지 않는다.
-			if (FireDefinition && !Context.TargetActor->IsA<APDBossCharacterBase>())
+			// 머리인지는 맞은 몸의 골격이 정한다. 머리 판정이 없는 캐릭터는 목록이 비어 있다.
+			if (FireDefinition && APDCharacterBase::IsHeadHit(Context.TargetActor, Context.HitResult))
 			{
 				// 대상마다 원래 탄약 배율에서 계산한다. 첫 명중 Hook도 같은 값을 쓴다.
-				Context.DamageMultiplier *= FireDefinition->GetHitDamageMultiplier(Context.HitResult);
-				Context.bHeadHit = FireDefinition->IsHeadHit(Context.HitResult);
+				Context.DamageMultiplier *= FireDefinition->GetHeadshotDamageMultiplier();
+				Context.bHeadHit = true;
 			}
 		}
 		return Context;
