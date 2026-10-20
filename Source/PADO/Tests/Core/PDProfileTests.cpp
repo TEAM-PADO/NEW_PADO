@@ -7,7 +7,54 @@
 #include "Item/Catalog/PDItemCatalog.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/AutomationTest.h"
+#include "NativeGameplayTags.h"
 #include "UObject/StrongObjectPtr.h"
+
+UE_DEFINE_GAMEPLAY_TAG_STATIC(TAG_ProfileProgressUnlock, "Item.Id.Test.ProfileProgressUnlock");
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDProfilePersistenceFormatTest, "PADO.Core.Profile.PersistentFormat",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+/** 현재 형식만 허용하고 파일·서버·체크포인트가 공유하는 진행 형식 검사를 검증합니다. */
+bool FPDProfilePersistenceFormatTest::RunTest(const FString& Parameters)
+{
+	UPDProfileSaveGame* Save = NewObject<UPDProfileSaveGame>();
+	Save->OwnerId = TEXT("FormatTest");
+	Save->Profile.ProfileId = FGuid::NewGuid();
+	Save->Profile.ProfileRevision = 1;
+	TestEqual(TEXT("현재 형식과 기본 진행 허용"), UPDProfileSubsystem::ValidateProfileFile(Save, Save->OwnerId), EPDProfileResultCode::Success);
+	for (const int32 Version : {1, 2, UPDProfileSaveGame::CurrentSaveVersion + 1})
+	{
+		Save->SaveVersion = Version;
+		TestEqual(TEXT("구형·미래 형식 자동 변환 없이 거절"), UPDProfileSubsystem::ValidateProfileFile(Save, Save->OwnerId), EPDProfileResultCode::UnsupportedVersion);
+	}
+	Save->SaveVersion = UPDProfileSaveGame::CurrentSaveVersion;
+	Save->Profile.NPCProgress.SchemaVersion = 0;
+	TestEqual(TEXT("NPC 버전 0을 필드 부재로 기본화하지 않음"), UPDProfileSubsystem::ValidateProfileFile(Save, Save->OwnerId), EPDProfileResultCode::UnsupportedVersion);
+	Save->Profile.NPCProgress.SchemaVersion = FPDServiceProgressData::CurrentSchemaVersion + 1;
+	TestEqual(TEXT("미지원 NPC 상위 형식 거절"), UPDProfileSubsystem::ValidateProfileFile(Save, Save->OwnerId), EPDProfileResultCode::UnsupportedVersion);
+	Save->Profile.NPCProgress = FPDServiceProgressData();
+	Save->Profile.NPCProgress.Money = -1;
+	TestEqual(TEXT("음수 재화는 손상 데이터로 거절"), UPDProfileSubsystem::ValidateProfileFile(Save, Save->OwnerId), EPDProfileResultCode::InvalidProfile);
+	Save->Profile.NPCProgress.Money = 0;
+	Save->Profile.NPCProgress.AcceptedQuests = {TEXT("Quest_Test"), TEXT("Quest_Test")};
+	TestEqual(TEXT("중복 의뢰 거절"), UPDProfileSubsystem::ValidateProfileFile(Save, Save->OwnerId), EPDProfileResultCode::InvalidProfile);
+	Save->Profile.NPCProgress.AcceptedQuests.Pop();
+	Save->Profile.NPCProgress.CompletedQuests = {TEXT("Quest_Test")};
+	TestEqual(TEXT("동시 수락·완료 충돌 거절"), UPDProfileSubsystem::ValidateProfileFile(Save, Save->OwnerId), EPDProfileResultCode::InvalidProfile);
+	Save->Profile.NPCProgress = FPDServiceProgressData();
+	Save->Profile.NPCProgress.UnlockedRegions = {TEXT("Region_Next")};
+	TestEqual(TEXT("미제공 지역 권한은 파일에서 보존"), UPDProfileSubsystem::ValidateProfileFile(Save, Save->OwnerId), EPDProfileResultCode::Success);
+	FPDServiceResearchLevel Research;
+	Research.ResearchId = TEXT("Research_Test");
+	Research.Level = -1;
+	Save->Profile.NPCProgress.ResearchLevels.Add(Research);
+	TestEqual(TEXT("음수 연구 단계 거절"), UPDProfileSubsystem::ValidateProfileFile(Save, Save->OwnerId), EPDProfileResultCode::InvalidProfile);
+	Save->Profile.NPCProgress = FPDServiceProgressData();
+	Save->Profile.NPCProgress.AcceptedQuests.SetNum(513);
+	TestEqual(TEXT("과도한 진행 전송량 거절"), UPDProfileSubsystem::ValidateProfileFile(Save, Save->OwnerId), EPDProfileResultCode::InvalidProfile);
+	return true;
+}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDProfileSlotTest, "PADO.Core.Profile.SlotIdentity",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -37,6 +84,19 @@ bool FPDProfileSerializationTest::RunTest(const FString& Parameters)
 	Save->Profile.ProfileId = FGuid::NewGuid();
 	Save->Profile.ProfileRevision = 7;
 	Save->Profile.bHasItemSnapshot = true;
+	Save->Profile.NPCProgress.Money = 1250;
+	Save->Profile.NPCProgress.Revision = 6;
+	Save->Profile.NPCProgress.AcceptedQuests = {TEXT("Quest_Accepted")};
+	Save->Profile.NPCProgress.CompletedQuests = {TEXT("Quest_Completed")};
+	Save->Profile.NPCProgress.UnlockedItems.AddTag(TAG_ProfileProgressUnlock);
+	Save->Profile.NPCProgress.UnlockedServices = {TEXT("Research")};
+	Save->Profile.NPCProgress.UnlockedRegions = {TEXT("Region_Next")};
+	FPDServiceResearchLevel Research;
+	Research.ResearchId = TEXT("Research_MaxHealth");
+	Research.Level = 3;
+	Save->Profile.NPCProgress.ResearchLevels.Add(Research);
+	Save->Profile.LastSelectedAbility = TEXT("Ability_TestSelection");
+	Save->LastSavedAtUtc = FDateTime(2026, 10, 20, 1, 2, 3);
 	FPDItemContainerEntry Entry;
 	Entry.SlotIndex = 3;
 	Entry.Item.InstanceId = FGuid::NewGuid();
@@ -55,6 +115,19 @@ bool FPDProfileSerializationTest::RunTest(const FString& Parameters)
 	}
 	TestEqual(TEXT("프로필 식별자 유지"), Loaded->Profile.ProfileId, Save->Profile.ProfileId);
 	TestEqual(TEXT("버전 유지"), Loaded->Profile.ProfileRevision, int64(7));
+	TestEqual(TEXT("NPC 재화 유지"), Loaded->Profile.NPCProgress.Money, int64(1250));
+	TestEqual(TEXT("NPC 개정은 프로필 개정과 독립"), Loaded->Profile.NPCProgress.Revision, int64(6));
+	TestTrue(TEXT("수락 의뢰 유지"), Loaded->Profile.NPCProgress.AcceptedQuests.Contains(TEXT("Quest_Accepted")));
+	TestTrue(TEXT("완료 의뢰 유지"), Loaded->Profile.NPCProgress.CompletedQuests.Contains(TEXT("Quest_Completed")));
+	TestTrue(TEXT("추가 아이템 해금 유지"), Loaded->Profile.NPCProgress.UnlockedItems.HasTagExact(TAG_ProfileProgressUnlock));
+	TestTrue(TEXT("서비스 해금 유지"), Loaded->Profile.NPCProgress.UnlockedServices.Contains(TEXT("Research")));
+	TestTrue(TEXT("미제공 지역 해금 유지"), Loaded->Profile.NPCProgress.UnlockedRegions.Contains(TEXT("Region_Next")));
+	if (TestEqual(TEXT("연구 단계 항목 유지"), Loaded->Profile.NPCProgress.ResearchLevels.Num(), 1))
+	{
+		TestEqual(TEXT("연구 단계 유지"), Loaded->Profile.NPCProgress.ResearchLevels[0].Level, 3);
+	}
+	TestEqual(TEXT("마지막 능력 선택 유지"), Loaded->Profile.LastSelectedAbility, Save->Profile.LastSelectedAbility);
+	TestEqual(TEXT("성공 파일 UTC 시각 직렬화"), Loaded->LastSavedAtUtc, Save->LastSavedAtUtc);
 	TestEqual(TEXT("창고 항목 유지"), Loaded->Profile.Items.Stash.Num(), 1);
 	TestEqual(TEXT("장비 항목 유지"), Loaded->Profile.Items.Equipment.Num(), 1);
 	TestEqual(TEXT("퀵슬롯 길이 유지"), Loaded->Profile.Items.Quickslots.Num(), 4);
@@ -96,12 +169,29 @@ namespace PDProfileTests
 			{
 				Test->TestTrue(TEXT("신규 프로필 생성"), Writer->CreateProfile(OwnerId, SlotId, Error));
 				Test->TestFalse(TEXT("신규 프로필은 아이템 적용 대상이 아님"), Writer->GetProfile().bHasItemSnapshot);
+				Test->TestEqual(TEXT("신규 프로필 재화 0"), Writer->GetProfile().NPCProgress.Money, int64(0));
+				Test->TestTrue(TEXT("신규 프로필은 추가 지역 해금 없음"), Writer->GetProfile().NPCProgress.UnlockedRegions.IsEmpty());
+				Test->TestEqual(TEXT("저장 전 성공 시각 없음"), Writer->GetLastSavedAtUtc(), FDateTime());
 				Test->TestFalse(TEXT("미저장 슬롯 교체 거절"), Writer->RequestLoadProfile(OwnerId, SlotId, Error));
 				Test->TestEqual(TEXT("첫 저장 요청 ID"), Writer->RequestSave(Error), int64(1));
-				Test->TestTrue(TEXT("기존 API로 빈 확정 스냅샷 검증"), Writer->CommitConfirmedItems(FPDPersonalItemSnapshot(), Validator.Get(), Error));
+				FPDProfileCheckpoint Checkpoint;
+				Checkpoint.SessionId = FGuid::NewGuid();
+				Checkpoint.ProfileId = Writer->GetProfile().ProfileId;
+				Checkpoint.ResultId = FGuid::NewGuid();
+				Checkpoint.Sequence = 1;
+				Checkpoint.NPCProgress.Money = 500;
+				Checkpoint.NPCProgress.Revision = 1;
+				Checkpoint.LastSelectedAbility = TEXT("Ability_TestSelection");
+				Writer->BindSession(Checkpoint.SessionId, Error);
+				Test->TestTrue(TEXT("물품·개인 진행을 같은 결과로 적용"), Writer->CommitCheckpoint(Checkpoint, Validator.Get(), Error));
+				Test->TestTrue(TEXT("중복 확정은 다시 변경하지 않음"), Writer->CommitCheckpoint(Checkpoint, Validator.Get(), Error));
 				Test->TestEqual(TEXT("변경 버전 증가"), Writer->GetProfile().ProfileRevision, int64(2));
 				Test->TestEqual(TEXT("두 번째 요청 큐 접수"), Writer->RequestSave(Error), int64(2));
-				Test->TestTrue(TEXT("미저장 최신 변경 반영"), Writer->CommitConfirmedItems(FPDPersonalItemSnapshot(), Validator.Get(), Error));
+				Checkpoint.ResultId = FGuid::NewGuid();
+				Checkpoint.Sequence = 2;
+				Checkpoint.NPCProgress.Money = 750;
+				Checkpoint.NPCProgress.Revision = 2;
+				Test->TestTrue(TEXT("미저장 최신 진행 반영"), Writer->CommitCheckpoint(Checkpoint, Validator.Get(), Error));
 				Stage = 1;
 				return false;
 			}
@@ -121,6 +211,11 @@ namespace PDProfileTests
 				Test->TestTrue(TEXT("로드 완료"), Reader->HasProfile());
 				Test->TestEqual(TEXT("큐 마지막 저장 사본은 버전 2"), Reader->GetProfile().ProfileRevision, int64(2));
 				Test->TestTrue(TEXT("확정 스냅샷 표시 복원"), Reader->GetProfile().bHasItemSnapshot);
+				Test->TestEqual(TEXT("저장 사본의 NPC 진행 복원"), Reader->GetProfile().NPCProgress.Money, int64(500));
+				Test->TestEqual(TEXT("이전 저장은 최신 NPC 진행을 덮지 않음"), Writer->GetProfile().NPCProgress.Money, int64(750));
+				Test->TestEqual(TEXT("능력 선택 파일 복원"), Reader->GetProfile().LastSelectedAbility, FName(TEXT("Ability_TestSelection")));
+				Test->TestTrue(TEXT("실제 저장 성공 시각 존재"), Reader->GetLastSavedAtUtc() > FDateTime());
+				Test->TestEqual(TEXT("마지막 저장 성공 캐시와 파일 시각 일치"), Reader->GetLastSavedAtUtc(), Writer->GetLastSavedAtUtc());
 				Test->TestFalse(TEXT("기존 슬롯 생성으로 덮어쓰기 거절"), Reader->CreateProfile(OwnerId, SlotId, Error));
 				FPDPersonalItemSnapshot Invalid;
 				Invalid.Version = -1;

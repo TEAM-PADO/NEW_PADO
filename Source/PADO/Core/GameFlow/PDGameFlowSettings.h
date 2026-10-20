@@ -17,8 +17,12 @@ class PADO_API UPDGameFlowSettings : public UDeveloperSettings
 public:
 	virtual FName GetCategoryName() const override;
 
-	/** 멀티플레이 세션 밖에서 여는 개인 거점 맵입니다. */
+	/** 세션 종료 후 각자가 돌아오며 방 생성·참가를 시작하는 로컬 메뉴 맵입니다. */
 	UPROPERTY(Config, EditAnywhere, Category = "Maps")
+	TSoftObjectPtr<UWorld> MainMenuMap;
+
+	/** 기존 UI 소스의 이행용 선언입니다. 코어 이동·복원에서는 더 이상 사용하지 않습니다. */
+	UPROPERTY(Config, meta = (DeprecatedProperty, DeprecationMessage = "Use MainMenuMap. Personal bases are no longer used."))
 	TSoftObjectPtr<UWorld> PersonalBaseMap;
 
 	/** 세션 생성 또는 참가 후 여는 Listen Server 정거장 맵입니다. */

@@ -13,9 +13,9 @@ class PADO_API UPDProfileSaveGame : public USaveGame
 
 public:
 	/** 저장 파일 형식의 버전입니다. 프로필의 변경 순서와 별개입니다. */
-	static constexpr int32 CurrentSaveVersion = 2;
-	/** 출격 메타데이터가 없는 기존 파일도 읽고 다음 정상 저장에서 최신 형식으로 기록합니다. */
-	static constexpr int32 MinimumSupportedSaveVersion = 1;
+	static constexpr int32 CurrentSaveVersion = 3;
+	/** 최신 기획에 따라 현재 형식만 읽으며 구버전 파일을 변환하거나 덮어쓰지 않습니다. */
+	static constexpr int32 MinimumSupportedSaveVersion = CurrentSaveVersion;
 
 	UPROPERTY()
 	int32 SaveVersion = CurrentSaveVersion;
@@ -25,4 +25,8 @@ public:
 
 	UPROPERTY()
 	FPDProfileData Profile;
+
+	/** 성공한 파일의 쓰기 시작 UTC 시각입니다. 실패 시 현재 캐시의 성공 시각을 갱신하지 않습니다. */
+	UPROPERTY()
+	FDateTime LastSavedAtUtc;
 };

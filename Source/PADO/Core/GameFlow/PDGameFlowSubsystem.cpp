@@ -27,6 +27,7 @@ void UPDGameFlowSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	Super::Initialize(Collection);
 
 	Collection.InitializeDependency<UPDSessionSubsystem>();
+	Collection.InitializeDependency<UPDProfileSubsystem>();
 	SessionSubsystem = GetGameInstance() ? GetGameInstance()->GetSubsystem<UPDSessionSubsystem>() : nullptr;
 	if (!SessionSubsystem)
 	{
@@ -37,7 +38,7 @@ void UPDGameFlowSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	SessionSubsystem->OnCreateComplete.AddDynamic(this, &ThisClass::HandleCreateSessionComplete);
 	SessionSubsystem->OnJoinComplete.AddDynamic(this, &ThisClass::HandleJoinSessionComplete);
 	SessionSubsystem->OnFindComplete.AddDynamic(this, &ThisClass::HandleFindSessionsComplete);
-	SessionSubsystem->OnDestroyComplete.AddDynamic(this, &ThisClass::HandleBaseReturnDestroyComplete);
+	SessionSubsystem->OnDestroyComplete.AddDynamic(this, &ThisClass::HandleMenuReturnDestroyComplete);
 	SessionSubsystem->OnDestroyComplete.AddDynamic(this, &ThisClass::HandleFailedJoinDestroyComplete);
 	PostLoadMapHandle = FCoreUObjectDelegates::PostLoadMapWithWorld.AddUObject(this, &ThisClass::HandlePostLoadMap);
 	if (GEngine)
@@ -54,7 +55,7 @@ void UPDGameFlowSubsystem::Deinitialize()
 		SessionSubsystem->OnCreateComplete.RemoveDynamic(this, &ThisClass::HandleCreateSessionComplete);
 		SessionSubsystem->OnJoinComplete.RemoveDynamic(this, &ThisClass::HandleJoinSessionComplete);
 		SessionSubsystem->OnFindComplete.RemoveDynamic(this, &ThisClass::HandleFindSessionsComplete);
-		SessionSubsystem->OnDestroyComplete.RemoveDynamic(this, &ThisClass::HandleBaseReturnDestroyComplete);
+		SessionSubsystem->OnDestroyComplete.RemoveDynamic(this, &ThisClass::HandleMenuReturnDestroyComplete);
 		SessionSubsystem->OnDestroyComplete.RemoveDynamic(this, &ThisClass::HandleFailedJoinDestroyComplete);
 	}
 
@@ -82,15 +83,18 @@ void UPDGameFlowSubsystem::Deinitialize()
 
 void UPDGameFlowSubsystem::RequestCreateStationSession(const FPDSessionSettings& Settings, const FString& Password)
 {
-	if (!CanBeginSessionOperation())
+	FString Error;
+	if (!CanEnterStationSession(Error))
 	{
-		OnFlowFailed.Broadcast(TEXT("A session flow operation is already in progress."));
+		OnFlowFailed.Broadcast(Error);
 		return;
 	}
 
-	if (GetConfiguredMapPackageName(true).IsEmpty())
+	const FString Station = GetConfiguredMapPackageName(true);
+	if (Station.IsEmpty() || !FPackageName::DoesPackageExist(Station)
+		|| Station == GetConfiguredMapPackageName(false) || !ValidateMainMenuReturn(Error))
 	{
-		FailFlow(TEXT("Station map is not configured. Set Project Settings > Game > PADO Game Flow."));
+		FailFlow(Error.IsEmpty() ? TEXT("메뉴와 다른 유효한 캠프 맵을 설정해 주세요.") : Error);
 		return;
 	}
 
@@ -124,11 +128,47 @@ void UPDGameFlowSubsystem::RequestJoinStation(const FPDSessionEntry& Session)
 		return;
 	}
 	LastJoinError.Reset();
-
-	if (Session.bRequiresPassword)
+	PendingJoin.Session = Session;
+	bHasPendingJoin = true;
+	FString Error;
+	const UPDProfileSubsystem* Profile = GetGameInstance() ? GetGameInstance()->GetSubsystem<UPDProfileSubsystem>() : nullptr;
+	if (!Profile || !Profile->CanUseSelectedProfileForSession(Error))
 	{
-		PendingJoin.Session = Session;
-		bHasPendingJoin = true;
+		SetFlowState(EPDGameFlowState::AwaitingProfile);
+		OnProfileSelectionRequired.Broadcast(PendingJoin);
+		return;
+	}
+	BeginPendingJoin();
+}
+
+void UPDGameFlowSubsystem::ContinuePendingJoin()
+{
+	if (!bHasPendingJoin || !CanBeginSessionOperation(EPDGameFlowState::AwaitingProfile))
+	{
+		OnFlowFailed.Broadcast(TEXT("메뉴에서 데이터를 선택 중인 참가 요청만 계속할 수 있습니다."));
+		return;
+	}
+	FString Error;
+	const UPDProfileSubsystem* Profile = GetGameInstance() ? GetGameInstance()->GetSubsystem<UPDProfileSubsystem>() : nullptr;
+	if (!Profile || !Profile->CanUseSelectedProfileForSession(Error))
+	{
+		OnFlowFailed.Broadcast(Error.IsEmpty() ? TEXT("선택 프로필이 준비되지 않았습니다.") : Error);
+		return;
+	}
+	BeginPendingJoin();
+}
+
+void UPDGameFlowSubsystem::BeginPendingJoin()
+{
+	if (!PendingJoin.Session.SessionResult.OnlineResult.IsValid())
+	{
+		ClearPendingJoin();
+		FailFlow(TEXT("참가 대상이 만료되었습니다. 목록에서 다시 선택해 주세요."));
+		return;
+	}
+
+	if (PendingJoin.Session.bRequiresPassword)
+	{
 		SetFlowState(EPDGameFlowState::AwaitingPassword);
 		OnPasswordRequired.Broadcast(PendingJoin);
 		return;
@@ -136,7 +176,7 @@ void UPDGameFlowSubsystem::RequestJoinStation(const FPDSessionEntry& Session)
 
 	bClientStationJoin = true;
 	SetFlowState(EPDGameFlowState::JoiningSession);
-	SessionSubsystem->JoinSession(Session.SessionResult);
+	SessionSubsystem->JoinSession(PendingJoin.Session.SessionResult);
 }
 
 void UPDGameFlowSubsystem::SubmitPendingJoinPassword(const FString& Password)
@@ -144,6 +184,14 @@ void UPDGameFlowSubsystem::SubmitPendingJoinPassword(const FString& Password)
 	if (!bHasPendingJoin || FlowState != EPDGameFlowState::AwaitingPassword)
 	{
 		OnPasswordRejected.Broadcast(TEXT("There is no pending password-protected session to join."));
+		return;
+	}
+	FString Error;
+	const UPDProfileSubsystem* Profile = GetGameInstance() ? GetGameInstance()->GetSubsystem<UPDProfileSubsystem>() : nullptr;
+	if (!CanBeginSessionOperation(EPDGameFlowState::AwaitingPassword)
+		|| !Profile || !Profile->CanUseSelectedProfileForSession(Error))
+	{
+		OnPasswordRejected.Broadcast(Error.IsEmpty() ? TEXT("메뉴의 선택 프로필과 세션 상태를 확인해 주세요.") : Error);
 		return;
 	}
 
@@ -168,13 +216,13 @@ void UPDGameFlowSubsystem::CancelPendingJoin()
 		BeginFailedJoinCleanup();
 		return;
 	}
-	if (!bHasPendingJoin || FlowState != EPDGameFlowState::AwaitingPassword)
+	if (!bHasPendingJoin || (FlowState != EPDGameFlowState::AwaitingPassword && FlowState != EPDGameFlowState::AwaitingProfile))
 	{
 		return;
 	}
 
 	ClearPendingJoin();
-	SetFlowState(EPDGameFlowState::PersonalBase);
+	SetFlowState(EPDGameFlowState::MainMenu);
 }
 
 void UPDGameFlowSubsystem::HandleCreateSessionComplete(const bool bSuccess, const FString& Error)
@@ -217,7 +265,7 @@ void UPDGameFlowSubsystem::HandleFindSessionsComplete(const bool bSuccess, const
 		return;
 	}
 
-	SetFlowState(EPDGameFlowState::PersonalBase);
+	SetFlowState(EPDGameFlowState::MainMenu);
 
 #if !UE_BUILD_SHIPPING
 	DebugLastFoundSessions = Sessions;
@@ -240,12 +288,12 @@ void UPDGameFlowSubsystem::HandleFindSessionsComplete(const bool bSuccess, const
 
 void UPDGameFlowSubsystem::HandlePostLoadMap(UWorld* LoadedWorld)
 {
-	if (LoadedWorld && LoadedWorld == GetWorld() && LoadedWorld->GetOutermost()->GetName() == GetConfiguredMapPackageName(false))
+	if (LoadedWorld && LoadedWorld == GetWorld() && IsMainMenuWorld(LoadedWorld))
 	{
-		bApprovedBaseReturn = false;
-		bSessionDestroyedForBase = false;
+		bApprovedMenuReturn = false;
+		bSessionDestroyedForMenu = false;
 		bRaidDisconnectHandled = false;
-		UE_LOG(LogPDSession, Display, TEXT("PD.Session.ReturnBase: personal base loaded; selected profile cache retained."));
+		UE_LOG(LogPDSession, Display, TEXT("PD.Session.ReturnMenu: main menu loaded; selected profile cache and save retries retained."));
 	}
 	RefreshGameplayWorldState(LoadedWorld);
 }
@@ -257,11 +305,10 @@ void UPDGameFlowSubsystem::RefreshGameplayWorldState(UWorld* LoadedWorld)
 		return;
 	}
 
-	const FString LoadedMapPackage = LoadedWorld->GetOutermost()->GetName();
 	if (const APDStationGameState* StationState = LoadedWorld->GetGameState<APDStationGameState>())
 	{
 		const EPDStationPhase Phase = StationState->GetStationSnapshot().Phase;
-		if (bApprovedBaseReturn)
+		if (bApprovedMenuReturn)
 		{
 			return;
 		}
@@ -288,7 +335,7 @@ void UPDGameFlowSubsystem::RefreshGameplayWorldState(UWorld* LoadedWorld)
 	}
 	else if (const APDRaidGameState* RaidState = LoadedWorld->GetGameState<APDRaidGameState>())
 	{
-		if (bApprovedBaseReturn)
+		if (bApprovedMenuReturn)
 		{
 			return;
 		}
@@ -300,12 +347,13 @@ void UPDGameFlowSubsystem::RefreshGameplayWorldState(UWorld* LoadedWorld)
 		SetFlowState(RaidState->HasMatchEnded() ? EPDGameFlowState::ReturningToStation
 			: RaidState->IsMatchInProgress() ? EPDGameFlowState::RaidActive : EPDGameFlowState::RaidLoading);
 	}
-	else if (LoadedMapPackage == GetConfiguredMapPackageName(false))
+	else if (IsMainMenuWorld(LoadedWorld))
 	{
-		/** 참가 또는 실패 정리 중 원래 거점의 상태 알림으로 흐름을 덮어쓰지 않습니다. */
-		if (!bClientStationJoin && !bJoinRecoveryActive && FlowState != EPDGameFlowState::AwaitingPassword)
+		/** 메뉴의 상태 알림이 검색·생성·데이터 선택·비밀번호 입력을 취소하지 않도록 합니다. */
+		if (!bClientStationJoin && !bJoinRecoveryActive
+			&& (FlowState == EPDGameFlowState::MainMenu || FlowState == EPDGameFlowState::ReturningToMainMenu))
 		{
-			SetFlowState(EPDGameFlowState::PersonalBase);
+			SetFlowState(EPDGameFlowState::MainMenu);
 		}
 	}
 }
@@ -330,13 +378,13 @@ void UPDGameFlowSubsystem::HandleTravelFailure(UWorld* FailedWorld, ETravelFailu
 			return;
 		}
 	}
-	if (FailedWorld == GetWorld() && bApprovedBaseReturn)
+	if (FailedWorld == GetWorld() && bApprovedMenuReturn)
 	{
 		SetFlowState(EPDGameFlowState::ClosingSession);
 		OnFlowFailed.Broadcast(Error);
 		return;
 	}
-	if (FailedWorld == GetWorld() && (FlowState == EPDGameFlowState::TravelingToRaid
+	if (FailedWorld && FailedWorld == GetWorld() && (FlowState == EPDGameFlowState::TravelingToRaid
 		|| FlowState == EPDGameFlowState::ReturningToStation))
 	{
 		/** 원래 서버 월드가 남아 있는 경우에만 재시도 가능한 상태로 복구합니다. */
@@ -356,7 +404,7 @@ void UPDGameFlowSubsystem::HandleTravelFailure(UWorld* FailedWorld, ETravelFailu
 	}
 	if (!bClientStationJoin && FlowState == EPDGameFlowState::TravelingToStation && FailedWorld == GetWorld())
 	{
-		FailFlow(Error.IsEmpty() ? TEXT("Travel to the station failed.") : Error);
+		BeginJoinRecovery(Error.IsEmpty() ? TEXT("Travel to the station failed.") : Error);
 	}
 }
 
@@ -368,10 +416,10 @@ void UPDGameFlowSubsystem::HandleNetworkFailure(UWorld* FailedWorld, UNetDriver*
 		/** 이벤트 실행 순서에 의존해 Pending을 먼저 파괴하지 않습니다. 실제 취소는 OnlineSession 훅이 담당합니다. */
 		return;
 	}
-	if (FailedWorld == GetWorld() && bApprovedBaseReturn)
+	if (FailedWorld == GetWorld() && bApprovedMenuReturn)
 	{
 		/** 승인된 복귀의 연결 종료를 레이드 실패나 미저장 결과로 오인하지 않습니다. */
-		UE_LOG(LogPDSession, Display, TEXT("Approved personal base return disconnected: %s"), *Error);
+		UE_LOG(LogPDSession, Display, TEXT("Approved main menu return disconnected: %s"), *Error);
 		return;
 	}
 	if (FailedWorld == GetWorld() && (FlowState == EPDGameFlowState::TravelingToRaid
@@ -388,11 +436,44 @@ void UPDGameFlowSubsystem::HandleNetworkFailure(UWorld* FailedWorld, UNetDriver*
 	}
 }
 
-bool UPDGameFlowSubsystem::CanBeginSessionOperation() const
+bool UPDGameFlowSubsystem::IsMainMenuWorld(const UWorld* World)
 {
+	const FString Menu = GetDefault<UPDGameFlowSettings>()->MainMenuMap.ToSoftObjectPath().GetLongPackageName();
+	return World && World->IsGameWorld() && World->GetNetMode() == NM_Standalone && !Menu.IsEmpty()
+		&& !World->GetGameState<APDStationGameState>() && !World->GetGameState<APDRaidGameState>()
+		&& UWorld::RemovePIEPrefix(World->GetOutermost()->GetName()) == Menu;
+}
+
+bool UPDGameFlowSubsystem::IsInMainMenu() const
+{
+	return IsMainMenuWorld(GetWorld());
+}
+
+bool UPDGameFlowSubsystem::CanEnterStationSession(FString& OutError) const
+{
+	OutError.Reset();
+	if (!CanBeginSessionOperation())
+	{
+		OutError = TEXT("방 생성·참가는 세션 정리가 끝난 메인 메뉴에서만 가능합니다.");
+		return false;
+	}
+	const UPDProfileSubsystem* Profile = GetGameInstance() ? GetGameInstance()->GetSubsystem<UPDProfileSubsystem>() : nullptr;
+	if (!Profile)
+	{
+		OutError = TEXT("개인 프로필 서브시스템이 준비되지 않았습니다.");
+		return false;
+	}
+	return Profile->CanUseSelectedProfileForSession(OutError);
+}
+
+bool UPDGameFlowSubsystem::CanBeginSessionOperation(const EPDGameFlowState ExpectedState) const
+{
+	const UWorld* World = GetWorld();
+	const FWorldContext* Context = GetGameInstance() ? GetGameInstance()->GetWorldContext() : nullptr;
 	return SessionSubsystem && !SessionSubsystem->IsOperationInProgress()
-		&& !bClientStationJoin && !bJoinRecoveryActive
-		&& FlowState == EPDGameFlowState::PersonalBase;
+		&& !SessionSubsystem->HasActiveSession() && !bClientStationJoin && !bJoinRecoveryActive
+		&& !bApprovedMenuReturn && IsInMainMenu() && FlowState == ExpectedState
+		&& World && World->NextURL.IsEmpty() && !World->IsInSeamlessTravel() && (!Context || !Context->PendingNetGame);
 }
 
 APlayerController* UPDGameFlowSubsystem::GetLocalPlayerController() const
@@ -406,25 +487,25 @@ FString UPDGameFlowSubsystem::GetConfiguredMapPackageName(const bool bStation) c
 {
 	const TSoftObjectPtr<UWorld>& Map = bStation
 		? GetDefault<UPDGameFlowSettings>()->StationMap
-		: GetDefault<UPDGameFlowSettings>()->PersonalBaseMap;
+		: GetDefault<UPDGameFlowSettings>()->MainMenuMap;
 	return Map.IsNull() ? FString() : Map.ToSoftObjectPath().GetLongPackageName();
 }
 
 void UPDGameFlowSubsystem::FailFlow(const FString& Error)
 {
 	UE_LOG(LogPDSession, Warning, TEXT("PDGameFlowSubsystem: %s"), *Error);
-	SetFlowState(EPDGameFlowState::PersonalBase);
+	SetFlowState(EPDGameFlowState::MainMenu);
 	OnFlowFailed.Broadcast(Error);
 }
 
-bool UPDGameFlowSubsystem::ValidatePersonalBaseReturn(FString& OutError) const
+bool UPDGameFlowSubsystem::ValidateMainMenuReturn(FString& OutError) const
 {
 	OutError.Reset();
-	const FString Base = GetConfiguredMapPackageName(false);
-	if (!SessionSubsystem || Base.IsEmpty() || !FPackageName::DoesPackageExist(Base)
-		|| Base == GetConfiguredMapPackageName(true) || Base == GetDefault<UPDGameFlowSettings>()->RaidMap.ToSoftObjectPath().GetLongPackageName())
+	const FString Menu = GetConfiguredMapPackageName(false);
+	if (!SessionSubsystem || Menu.IsEmpty() || !FPackageName::DoesPackageExist(Menu)
+		|| Menu == GetConfiguredMapPackageName(true) || Menu == GetDefault<UPDGameFlowSettings>()->RaidMap.ToSoftObjectPath().GetLongPackageName())
 	{
-		OutError = TEXT("유효한 별도 개인 거점 맵과 세션 서브시스템이 필요합니다.");
+		OutError = TEXT("캠프·레이드와 다른 유효한 메인 메뉴 맵과 세션 서브시스템이 필요합니다.");
 		return false;
 	}
 	return true;
@@ -432,9 +513,9 @@ bool UPDGameFlowSubsystem::ValidatePersonalBaseReturn(FString& OutError) const
 
 void UPDGameFlowSubsystem::RequestLeaveStation()
 {
-	if (bApprovedBaseReturn)
+	if (bApprovedMenuReturn)
 	{
-		BeginApprovedPersonalBaseReturn();
+		BeginApprovedMainMenuReturn();
 	}
 	else if (APDPlayerController* Controller = Cast<APDPlayerController>(GetLocalPlayerController()))
 	{
@@ -446,28 +527,28 @@ void UPDGameFlowSubsystem::RequestLeaveStation()
 	}
 }
 
-void UPDGameFlowSubsystem::BeginApprovedPersonalBaseReturn()
+void UPDGameFlowSubsystem::BeginApprovedMainMenuReturn()
 {
-	bApprovedBaseReturn = true;
-	if (bDestroyForBaseInProgress || FlowState == EPDGameFlowState::ReturningToPersonalBase)
+	bApprovedMenuReturn = true;
+	if (bDestroyForMenuInProgress || FlowState == EPDGameFlowState::ReturningToMainMenu)
 	{
 		return;
 	}
 	SetFlowState(EPDGameFlowState::ClosingSession);
 	FString Error;
 	const UPDProfileSubsystem* Profile = GetGameInstance() ? GetGameInstance()->GetSubsystem<UPDProfileSubsystem>() : nullptr;
-	if (!ValidatePersonalBaseReturn(Error))
+	if (!ValidateMainMenuReturn(Error))
 	{
 		OnFlowFailed.Broadcast(Error);
 		return;
 	}
 	if (Profile && (Profile->IsBusy() || Profile->IsDirty()))
 	{
-		UE_LOG(LogPDSession, Warning, TEXT("ReturnBase continues while profile save is pending or failed. Only completed saves are recoverable."));
+		UE_LOG(LogPDSession, Warning, TEXT("ReturnMenu continues while profile save is pending or failed. Only completed saves are recoverable."));
 	}
-	if (bSessionDestroyedForBase)
+	if (bSessionDestroyedForMenu)
 	{
-		OpenPersonalBase();
+		OpenMainMenu();
 		return;
 	}
 	if (SessionSubsystem->IsOperationInProgress())
@@ -475,15 +556,15 @@ void UPDGameFlowSubsystem::BeginApprovedPersonalBaseReturn()
 		OnFlowFailed.Broadcast(TEXT("다른 세션 작업이 진행 중입니다. 나가기를 다시 요청하세요."));
 		return;
 	}
-	bDestroyForBaseInProgress = true;
+	bDestroyForMenuInProgress = true;
 	SessionSubsystem->DestroySession();
 }
 
 void UPDGameFlowSubsystem::RequestLeaveSession()
 {
-	if (bApprovedBaseReturn)
+	if (bApprovedMenuReturn)
 	{
-		BeginApprovedPersonalBaseReturn();
+		BeginApprovedMainMenuReturn();
 	}
 	else if (APDPlayerController* Controller = Cast<APDPlayerController>(GetLocalPlayerController()))
 	{
@@ -500,7 +581,7 @@ bool UPDGameFlowSubsystem::ShouldApplyRaidDisconnectLoss(const bool bMatchStarte
 	return (bMatchStarted || bHasRaidRecord) && !bExtractionConfirmed;
 }
 
-bool UPDGameFlowSubsystem::TryHandleRaidDisconnect(UWorld* FailedWorld, UNetDriver* NetDriver)
+bool UPDGameFlowSubsystem::TryHandleSessionDisconnect(UWorld* FailedWorld, UNetDriver* NetDriver)
 {
 	/** 다른 PIE 월드, Pending 참가 연결, 서버의 원격 참가자 연결 오류는 처리하지 않습니다. */
 	if (!FailedWorld || FailedWorld != GetWorld() || !NetDriver || NetDriver != FailedWorld->GetNetDriver()
@@ -509,20 +590,20 @@ bool UPDGameFlowSubsystem::TryHandleRaidDisconnect(UWorld* FailedWorld, UNetDriv
 		return false;
 	}
 	const APDRaidGameState* State = FailedWorld->GetGameState<APDRaidGameState>();
-	if (!State)
+	if (!State && !FailedWorld->GetGameState<APDStationGameState>())
 	{
 		return false;
 	}
-	if (!bApprovedBaseReturn && !bRaidDisconnectHandled)
+	if (!bApprovedMenuReturn && !bRaidDisconnectHandled)
 	{
 		bRaidDisconnectHandled = true;
 		const APDPlayerController* Controller = Cast<APDPlayerController>(GetLocalPlayerController());
-		const FPDRaidParticipant* Participant = State->FindRaidParticipant(Controller ? Controller->PlayerState.Get() : nullptr);
+		const FPDRaidParticipant* Participant = State ? State->FindRaidParticipant(Controller ? Controller->PlayerState.Get() : nullptr) : nullptr;
 		UPDProfileSubsystem* Profile = GetGameInstance()->GetSubsystem<UPDProfileSubsystem>();
 		/** 기록이 있으면 시작 복제가 늦은 실제 단절도 미완료 출격입니다. 서버가 승인한 정상 취소만 보존합니다. */
 		const bool bExtractionConfirmed = (Controller && Controller->HasConfirmedRaidExtraction())
 			|| (Participant && Participant->State == EPDRaidParticipantState::Extracted);
-		const bool bLoseCarried = ShouldApplyRaidDisconnectLoss(State->HasMatchStarted(),
+		const bool bLoseCarried = State && ShouldApplyRaidDisconnectLoss(State->HasMatchStarted(),
 			Profile && Profile->GetProfile().ActiveRaidId.IsValid(), bExtractionConfirmed);
 		FString Error;
 		if (bLoseCarried && (!Profile || !Profile->CommitDisconnectedRaidLoss(Error) || Profile->RequestSave(Error, true) == 0))
@@ -534,43 +615,43 @@ bool UPDGameFlowSubsystem::TryHandleRaidDisconnect(UWorld* FailedWorld, UNetDriv
 		{
 			Profile->ReleaseSessionBinding();
 		}
-		UE_LOG(LogPDSession, Warning, TEXT("Raid host connection lost: LoseCarried=%d. Returning to personal base."), bLoseCarried);
+		UE_LOG(LogPDSession, Warning, TEXT("Session host connection lost: LoseCarried=%d. Returning to main menu."), bLoseCarried);
 		OnFlowFailed.Broadcast(bLoseCarried
-			? TEXT("호스트 연결이 종료되어 개인 거점으로 돌아갑니다. 미탈출 휴대품은 손실됩니다.")
-			: TEXT("호스트 연결이 종료되어 개인 거점으로 돌아갑니다. 확정된 개인 프로필은 유지합니다."));
+			? TEXT("호스트 연결이 종료되어 메인 메뉴로 돌아갑니다. 미탈출 휴대품은 손실됩니다.")
+			: TEXT("호스트 연결이 종료되어 메인 메뉴로 돌아갑니다. 이미 전달받은 확정 프로필은 유지하며 미저장 변경의 복구는 보장하지 않습니다."));
 	}
-	BeginApprovedPersonalBaseReturn();
+	BeginApprovedMainMenuReturn();
 	return true;
 }
 
-void UPDGameFlowSubsystem::HandleBaseReturnDestroyComplete(bool bSuccess, const FString& Error)
+void UPDGameFlowSubsystem::HandleMenuReturnDestroyComplete(bool bSuccess, const FString& Error)
 {
-	if (!bDestroyForBaseInProgress)
+	if (!bDestroyForMenuInProgress)
 	{
 		return;
 	}
-	bDestroyForBaseInProgress = false;
-	UE_LOG(LogPDSession, Display, TEXT("PD.Session.ReturnBase: local session destroy Success=%d Error=%s"), bSuccess, *Error);
+	bDestroyForMenuInProgress = false;
+	UE_LOG(LogPDSession, Display, TEXT("PD.Session.ReturnMenu: local session destroy Success=%d Error=%s"), bSuccess, *Error);
 	if (!bSuccess)
 	{
 		OnFlowFailed.Broadcast(Error);
 		return;
 	}
-	bSessionDestroyedForBase = true;
-	OpenPersonalBase();
+	bSessionDestroyedForMenu = true;
+	OpenMainMenu();
 }
 
-void UPDGameFlowSubsystem::OpenPersonalBase()
+void UPDGameFlowSubsystem::OpenMainMenu()
 {
 	FString Error;
-	if (!ValidatePersonalBaseReturn(Error))
+	if (!ValidateMainMenuReturn(Error))
 	{
 		OnFlowFailed.Broadcast(Error);
 		return;
 	}
 	bReturningParty = false;
 	ClearPendingJoin();
-	SetFlowState(EPDGameFlowState::ReturningToPersonalBase);
+	SetFlowState(EPDGameFlowState::ReturningToMainMenu);
 	/** 각자의 로컬 맵을 절대 이동으로 열어 이전 listen 옵션과 서버 연결을 제거합니다. */
 	UGameplayStatics::OpenLevel(GetGameInstance(), FName(*GetConfiguredMapPackageName(false)), true);
 }
@@ -679,11 +760,17 @@ void UPDGameFlowSubsystem::HandleFailedJoinDestroyComplete(bool bSuccess, const 
 		ClearPendingJoin();
 		if (bCancelled)
 		{
-			SetFlowState(EPDGameFlowState::PersonalBase);
+			SetFlowState(EPDGameFlowState::MainMenu);
 		}
 		else
 		{
 			FailFlow(Failure);
+		}
+		if (GetWorld() && !IsInMainMenu())
+		{
+			/** 생성 직후 이동에 실패해 메뉴 밖에 남아도 정리한 방을 다시 만들지 않고 메뉴만 엽니다. */
+			bSessionDestroyedForMenu = true;
+			BeginApprovedMainMenuReturn();
 		}
 	}
 }
@@ -711,19 +798,22 @@ void UPDGameFlowSubsystem::TravelHostToStation()
 	UWorld* World = GetWorld();
 	if (!World || World->GetNetMode() == NM_Client)
 	{
-		FailFlow(TEXT("Only the host can travel a created session to the station."));
+		BeginJoinRecovery(TEXT("Only the host can travel a created session to the station."));
 		return;
 	}
 
 	const FString StationMap = GetConfiguredMapPackageName(true);
 	if (StationMap.IsEmpty())
 	{
-		FailFlow(TEXT("Station map is not configured."));
+		BeginJoinRecovery(TEXT("Station map is not configured."));
 		return;
 	}
 
 	SetFlowState(EPDGameFlowState::TravelingToStation);
-	World->ServerTravel(FString::Printf(TEXT("%s?listen"), *StationMap));
+	if (!World->ServerTravel(FString::Printf(TEXT("%s?listen"), *StationMap), true))
+	{
+		BeginJoinRecovery(TEXT("캠프 이동이 거절되어 생성한 세션을 정리합니다."));
+	}
 }
 
 void UPDGameFlowSubsystem::TravelClientToStation(const FString& ConnectString, const FString& Password)

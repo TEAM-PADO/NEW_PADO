@@ -66,7 +66,7 @@ bool FPDStationJoinFailureTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("중복 완료는 현재 상태 유지"), Flow->GetFlowState() == EPDGameFlowState::AwaitingPassword);
 	Flow->CancelPendingJoin();
 	TestFalse(TEXT("재입력 취소 시 후보 제거"), Flow->HasPendingJoin());
-	TestTrue(TEXT("취소 후 기본 흐름"), Flow->GetFlowState() == EPDGameFlowState::PersonalBase);
+	TestTrue(TEXT("취소 후 기본 흐름"), Flow->GetFlowState() == EPDGameFlowState::MainMenu);
 	Flow->bHasPendingJoin = true;
 	Flow->PendingJoin.Session.bRequiresPassword = true;
 	Flow->BeginJoinRecovery(PDSessionAccess::PasswordCooldownError);
@@ -74,13 +74,13 @@ bool FPDStationJoinFailureTest::RunTest(const FString& Parameters)
 	Flow->bJoinCleanupInProgress = true;
 	Flow->HandleFailedJoinDestroyComplete(true, FString());
 	TestFalse(TEXT("정리 중 취소도 성공 후 후보 제거"), Flow->HasPendingJoin());
-	TestTrue(TEXT("대기 중 취소 후 재입력 창을 열지 않음"), Flow->GetFlowState() == EPDGameFlowState::PersonalBase);
+	TestTrue(TEXT("대기 중 취소 후 재입력 창을 열지 않음"), Flow->GetFlowState() == EPDGameFlowState::MainMenu);
 	Flow->bHasPendingJoin = true;
 	Flow->PendingJoin.Session.bRequiresPassword = true;
 	Flow->BeginJoinRecovery(TEXT("The session is full."));
 	Flow->bJoinCleanupInProgress = true;
 	Flow->HandleFailedJoinDestroyComplete(true, FString());
-	TestTrue(TEXT("정원 초과를 비밀번호 오류로 재입력하지 않음"), Flow->GetFlowState() == EPDGameFlowState::PersonalBase);
+	TestTrue(TEXT("정원 초과를 비밀번호 오류로 재입력하지 않음"), Flow->GetFlowState() == EPDGameFlowState::MainMenu);
 	TestFalse(TEXT("일반 참가 실패 후 후보 제거"), Flow->HasPendingJoin());
 	return true;
 }
