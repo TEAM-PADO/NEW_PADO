@@ -34,6 +34,12 @@
 #include "UI/PDUISubsystem.h"
 #include "Settings/PDGameUserSettings.h"
 
+namespace PDProfileConnection
+{
+	/** 최근 서버 접수 이력과 같은 전송 상한이며 클라이언트·서버 양쪽에서 검사합니다. */
+	constexpr int32 MaxNPCReceiptsPerMessage = 128;
+}
+
 APDPlayerController::APDPlayerController(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
 {
@@ -136,7 +142,58 @@ bool APDPlayerController::InitializeNPCSessionProfile(UPDSessionProfileSubsystem
 	const bool bReady = Profiles->InitializeNPCProfile(ProfileParticipantId, Submitted, GetProfileInventory(), NPCServices, OutError)
 		&& !bProfileInitializationFailed;
 	SetSessionProfileReady(bReady);
+	if (bReady)
+	{
+		TArray<FPDServiceCheckpointReceipt> Receipts;
+		for (const FPDSessionNPCReceipt& Entry : Profiles->FindProfile(ProfileParticipantId)->NPCReceipts) { Receipts.Add(Entry.Receipt); }
+		ClientSyncNPCProfileReceipts(Profiles->GetSessionId(), Receipts);
+	}
 	return bReady;
+}
+
+void APDPlayerController::ClientSyncNPCProfileReceipts_Implementation(FGuid SessionId, const TArray<FPDServiceCheckpointReceipt>& Receipts)
+{
+	UPDProfileSubsystem* Profile = GetLocalProfileSubsystem();
+	FString Error;
+	if (!Profile || Receipts.Num() > PDProfileConnection::MaxNPCReceiptsPerMessage || !Profile->BindSession(SessionId, Error)) { return; }
+	ProfileSessionId = SessionId;
+	BindProfileCallbacks();
+	if (!Profile->SynchronizeNPCReceipts(SessionId, Receipts)) { return; }
+	TArray<FPDServiceSaveNotification> Current;
+	for (const FPDServiceSaveNotification& Notice : Profile->GetNPCFileSaveStates())
+	{
+		if (Receipts.ContainsByPredicate([&](const FPDServiceCheckpointReceipt& Receipt) { return Receipt.ResultId == Notice.Receipt.ResultId; }))
+		{
+			Current.Add(Notice);
+		}
+	}
+	if (!Current.IsEmpty()) { ServerNPCFileSaveStates(Current); }
+}
+
+void APDPlayerController::HandleNPCFileSaveStateChanged(const FPDServiceSaveNotification& Notification)
+{
+	if (!IsLocalController() || !GetWorld() || Notification.Receipt.Context.SessionId != ProfileSessionId
+		|| Notification.State == EPDServiceFileSaveState::NotScheduled || GetWorldTimerManager().TimerExists(NPCFileStateReportTimer)) { return; }
+	NPCFileStateReportTimer = GetWorldTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(this, [this]
+	{
+		const UPDProfileSubsystem* Profile = GetLocalProfileSubsystem();
+		if (!Profile) { return; }
+		TArray<FPDServiceSaveNotification> Batch;
+		for (const FPDServiceSaveNotification& Notice : Profile->GetNPCFileSaveStates())
+		{
+			if (Notice.Receipt.Context.SessionId != ProfileSessionId || Notice.State == EPDServiceFileSaveState::NotScheduled) { continue; }
+			Batch.Add(Notice);
+			if (Batch.Num() == PDProfileConnection::MaxNPCReceiptsPerMessage) { ServerNPCFileSaveStates(Batch); Batch.Reset(); }
+		}
+		if (!Batch.IsEmpty()) { ServerNPCFileSaveStates(Batch); }
+	}));
+}
+
+void APDPlayerController::ServerNPCFileSaveStates_Implementation(const TArray<FPDServiceSaveNotification>& Notifications)
+{
+	UPDSessionProfileSubsystem* Profiles = GetServerProfileSubsystem();
+	if (!Profiles || !IsSessionProfileReady() || bProfileInitializationFailed || Notifications.Num() > PDProfileConnection::MaxNPCReceiptsPerMessage) { return; }
+	for (const FPDServiceSaveNotification& Notice : Notifications) { Profiles->ApplyNPCFileSaveState(ProfileParticipantId, Notice); }
 }
 
 void APDPlayerController::HandleNPCProgressCommitted(const FPDServiceCommittedSnapshot& Snapshot)
@@ -168,8 +225,8 @@ void APDPlayerController::HandleNPCProgressCommitted(const FPDServiceCommittedSn
 		FailSessionProfileInitialization(TEXT("NPC 확정 결과의 코어 접수 알림을 연결하지 못했습니다."));
 		return;
 	}
-	/** 접수만 확정합니다. 파일 예약·완료·실패와 Receipt별 저장 추적은 후속 단계에서 연결합니다. */
-	UE_LOG(LogPDSession, Display, TEXT("PD.Profile.NPCCommit: Request=%lld NPCRevision=%lld Result=%s FileTracking=NotLinked"),
+	ClientSyncNPCProfileReceipts(Profiles->GetSessionId(), {Receipt});
+	UE_LOG(LogPDSession, Display, TEXT("PD.Profile.NPCCommit: Request=%lld NPCRevision=%lld Result=%s FileState=NotScheduled"),
 		Receipt.NpcRequestId, Receipt.NpcRevision, *Receipt.ResultId.ToString());
 }
 
@@ -209,6 +266,7 @@ void APDPlayerController::BindProfileCallbacks()
 	{
 		Profile->OnSaveComplete.AddUniqueDynamic(this, &ThisClass::HandleProfileSaveComplete);
 		Profile->OnLoadComplete.AddUniqueDynamic(this, &ThisClass::HandleProfileLoadComplete);
+		Profile->OnNPCFileSaveStateChanged.AddUniqueDynamic(this, &ThisClass::HandleNPCFileSaveStateChanged);
 	}
 }
 
@@ -218,6 +276,7 @@ void APDPlayerController::UnbindProfileCallbacks()
 	{
 		Profile->OnSaveComplete.RemoveDynamic(this, &ThisClass::HandleProfileSaveComplete);
 		Profile->OnLoadComplete.RemoveDynamic(this, &ThisClass::HandleProfileLoadComplete);
+		Profile->OnNPCFileSaveStateChanged.RemoveDynamic(this, &ThisClass::HandleNPCFileSaveStateChanged);
 	}
 }
 
@@ -760,6 +819,7 @@ void APDPlayerController::SetupInputComponent()
 void APDPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	GetWorldTimerManager().ClearTimer(ProfileInitializationFailureTimer);
+	GetWorldTimerManager().ClearTimer(NPCFileStateReportTimer);
 	if (NPCServices)
 	{
 		NPCServices->OnProgressCommitted.Remove(NPCProgressCommittedHandle);
