@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "NPC/Service/Struct/PDServiceSaveNotification.h"
 #include "GameFramework/PlayerController.h"
 #include "Core/Profile/Struct/PDProfileCheckpoint.h"
 #include "Core/Profile/Struct/PDProfileData.h"
@@ -20,6 +21,7 @@ class UPDInventoryComponent;
 class UPDProfileSubsystem;
 class UPDSessionProfileSubsystem;
 struct FInputActionValue;
+struct FPDServiceCommittedSnapshot;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FPDInputRequestedSignature);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FPDStationRequestResult, FName, Request, bool, bSuccess, const FString&, Reason);
@@ -149,12 +151,37 @@ protected:
 private:
 	friend class FPDRaidDepartureTest;
 	friend class FPDRaidSpectatingTest;
+	friend class FPDNPCProfileLinkTest;
+	/** NPC 내부 이벤트를 현재 Controller의 서버 프로필로 연결하며 맵 종료 시 구독을 해제합니다. */
+	FDelegateHandle NPCProgressCommittedHandle;
+	TWeakObjectPtr<UPDSessionProfileSubsystem> NPCProfileSubsystem;
+	FTimerHandle ProfileInitializationFailureTimer;
+	/** 같은 틱에 바뀐 여러 결과를 한 번에 보고해 Reliable RPC가 결과 수만큼 몰리지 않게 합니다. */
+	FTimerHandle NPCFileStateReportTimer;
+	bool bProfileInitializationFailed = false;
+	/** 최초 제출·맵 복원이 같은 NPC 구독과 복원 조율 진입점을 사용합니다. */
+	bool InitializeNPCSessionProfile(UPDSessionProfileSubsystem* Profiles, const FPDProfileData* Submitted, FString& OutError);
+	/** NPC가 확정한 사본만 서버 캐시에 접수하며 거래나 파일 저장을 다시 실행하지 않습니다. */
+	void HandleNPCProgressCommitted(const FPDServiceCommittedSnapshot& Snapshot);
+	/** 로컬 파일 추적 상태를 소유자 RPC로 현재 서버에 전달합니다. */
+	UFUNCTION()
+	void HandleNPCFileSaveStateChanged(const FPDServiceSaveNotification& Notification);
+	/** 새 복원 문맥의 최근 접수를 소유자 캐시에 동기화합니다. 파일 저장은 시작하지 않습니다. */
+	UFUNCTION(Client, Reliable)
+	void ClientSyncNPCProfileReceipts(FGuid SessionId, const TArray<FPDServiceCheckpointReceipt>& Receipts);
+	/** 참가자 ID는 인자로 받지 않고 이 Controller의 서버 식별자만 사용합니다. */
+	UFUNCTION(Server, Reliable)
+	void ServerNPCFileSaveStates(const TArray<FPDServiceSaveNotification>& Notifications);
+	/** 부분 적용은 성공으로 표시하거나 저장하지 않고 NPC·준비를 차단한 뒤 입장을 중단합니다. */
+	void FailSessionProfileInitialization(const FString& Error);
+	/** 부분 복원 상태를 저장하지 않고 소유자 실패 통지와 기존 메뉴 복귀를 연결합니다. */
+	UFUNCTION(Client, Reliable)
+	void ClientProfileInitializationFailed(const FString& Error);
 	/** 저장 연결과 요청 추적은 Controller 수명으로 관리합니다. 영구 데이터는 서브시스템에 둡니다. */
 	FString ProfileParticipantId;
 	/** 소유자에게 서버가 탈출 결과를 전달한 월드입니다. 다음 레이드 월드에는 적용하지 않습니다. */
 	TWeakObjectPtr<UWorld> ConfirmedExtractionWorld;
 	FGuid ProfileSessionId;
-	TWeakObjectPtr<APDPlayerState> LastProfilePlayerState;
 	FGuid PendingProfileResultId;
 	int64 PendingProfileRequestId = 0;
 	bool bIssuingProfileSave = false;

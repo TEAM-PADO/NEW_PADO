@@ -7,6 +7,7 @@
 #include "Core/Profile/Struct/PDProfileSaveResult.h"
 #include "Core/Profile/Struct/PDProfileCheckpoint.h"
 #include "Core/Profile/Struct/PDProfileOperationResult.h"
+#include "Core/Profile/Struct/PDProfileNPCSaveTrack.h"
 #include "PDProfileSubsystem.generated.h"
 
 class UPDInventoryComponent;
@@ -16,6 +17,7 @@ class USaveGame;
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FPDProfileLoadComplete, bool, bSuccess, const FString&, Error);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDProfileSaveComplete, const FPDProfileSaveResult&, Result);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDProfileOperationComplete, const FPDProfileOperationResult&, Result);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDProfileNPCSaveStateChanged, const FPDServiceSaveNotification&, Notification);
 
 /** 선택 슬롯과 로컬 프로필을 유지하며, 확정 데이터의 비동기 저장을 순서대로 처리합니다. */
 UCLASS()
@@ -78,6 +80,14 @@ public:
 	void ReleaseSessionBinding();
 	/** 같은 서버 결과는 한 번만 반영하며, 오래된 결과와 다른 프로필 결과를 거절합니다. */
 	bool CommitCheckpoint(const FPDProfileCheckpoint& Checkpoint, const UPDInventoryComponent* Validator, FString& OutError);
+	/** 서버 접수를 복사하거나 같은 요청 문맥의 복원 세대만 갱신합니다. 파일 저장·프로필 값 변경은 하지 않습니다. */
+	bool SynchronizeNPCReceipts(const FGuid& SessionId, const TArray<FPDServiceCheckpointReceipt>& Receipts);
+	/** 선택 프로필의 최근 결과 상태입니다. 메뉴 복귀 후에도 실행 중인 저장 추적을 조회할 수 있습니다. */
+	UFUNCTION(BlueprintPure, Category = "PADO|Profile|NPC")
+	TArray<FPDServiceSaveNotification> GetNPCFileSaveStates() const;
+	/** NPC의 거래 성공과 별개인 실제 파일 접수·완료 이벤트입니다. 서버 전용 NPC API를 클라이언트 UI에서 대신 호출하지 않습니다. */
+	UPROPERTY(BlueprintAssignable, Category = "PADO|Profile|NPC")
+	FPDProfileNPCSaveStateChanged OnNPCFileSaveStateChanged;
 
 	/** 현재 캐시의 사본을 큐에 넣습니다. 종료 저장은 bRetryOnFailure로 맵 이동 이후 재시도를 허용합니다. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|Profile")
@@ -135,6 +145,13 @@ public:
 	FPDProfileSaveComplete OnSaveComplete;
 
 private:
+	/** 파일에 넣지 않는 최근 결과만 보관하며 Controller가 없어도 저장 큐와 함께 유지합니다. */
+	UPROPERTY(Transient)
+	TArray<FPDProfileNPCSaveTrack> NPCSaveTracks;
+	bool ValidateNPCReceipts(const FGuid& SessionId, const TArray<FPDServiceCheckpointReceipt>& Receipts, int64 MaxNPCRevision) const;
+	void IncludeNPCReceipts(const FPDProfileCheckpoint& Checkpoint);
+	void NotifyNPCSaveQueued(int64 RequestId, const FPDProfileData& Snapshot);
+	void NotifyNPCSaveCompleted(const FPDProfileSaveResult& Result);
 	friend class FPDProfileSlotRoundTrip;
 	friend class FPDProfileAccountRulesTest;
 	friend class FPDProfilePersistenceFormatTest;
