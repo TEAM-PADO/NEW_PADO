@@ -32,6 +32,8 @@ UPDEquipmentTestEffect::UPDEquipmentTestEffect()
 #include "PADO/Inventory/Loot/PDLootContainerComponent.h"
 #include "PADO/Inventory/PDInventoryComponent.h"
 #include "PADO/Item/Definition/PDItemDefinition.h"
+#include "PADO/Item/PDWorldItemActor.h"
+#include "EngineUtils.h"
 #include "PADO/Item/Trait/PDItemContainerTrait.h"
 #include "PADO/Item/Trait/PDItemEquipmentVisualTrait.h"
 #include "PADO/Item/Component/PDEquipmentVisualComponent.h"
@@ -54,6 +56,7 @@ namespace PDEquipmentTests
 	UE_DEFINE_GAMEPLAY_TAG_STATIC(HelmetId, "Item.Id.Test.Equipment.Helmet");
 	UE_DEFINE_GAMEPLAY_TAG_STATIC(VestId, "Item.Id.Test.Equipment.Vest");
 	UE_DEFINE_GAMEPLAY_TAG_STATIC(BagId, "Item.Id.Test.Equipment.Backpack");
+	UE_DEFINE_GAMEPLAY_TAG_STATIC(SmallBagId, "Item.Id.Test.Equipment.SmallBackpack");
 	UE_DEFINE_GAMEPLAY_TAG_STATIC(WeaponId, "Item.Id.Weapon.EquipmentTest");
 	UE_DEFINE_GAMEPLAY_TAG_STATIC(CargoId, "Item.Id.Test.Equipment.Cargo");
 	UPDItemDefinition* Definition(FGameplayTag Id, EPDEquipmentType Type)
@@ -222,15 +225,7 @@ bool FPDEquipmentContainerTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Backpack holds overflow item"), F.Inventory->IsBackpackEmpty());
 	const FPDPersonalItemSnapshot Snapshot = F.Inventory->MakeSnapshot();
 	TestTrue(TEXT("Expanded snapshot valid"), F.Inventory->ValidateSnapshot(Snapshot, F.Error));
-	const int32 Revision = F.Inventory->GetRevision();
 	const FPDInventoryCommand Remove = F.FromEquipment(EPDInventoryCommandType::Unequip, UPDInventoryComponent::BackpackSlot);
-	TestEqual(TEXT("Filled backpack cannot be removed"), F.Inventory->ServerExecuteCommand(Remove).ContainerResult, EPDItemContainerResult::ContainerNotEmpty);
-	TestEqual(TEXT("Rejected removal preserves revision"), F.Inventory->GetRevision(), Revision);
-	TestEqual(TEXT("Filled backpack cannot enter stash"), F.Inventory->ServerExecuteStashCommand(F.FromEquipment(EPDInventoryCommandType::PutEquipmentIntoStash, UPDInventoryComponent::BackpackSlot)).ContainerResult, EPDItemContainerResult::ContainerNotEmpty);
-	int32 Drops = 0;
-	const FPDInventoryDropHandler Drop = FPDInventoryDropHandler::CreateLambda([&Drops](const FPDItemInstance&) { ++Drops; return true; });
-	TestEqual(TEXT("Filled backpack cannot be dropped"), F.Inventory->ServerExecuteCommand(F.FromEquipment(EPDInventoryCommandType::DropEquipment, UPDInventoryComponent::BackpackSlot), Drop).ContainerResult, EPDItemContainerResult::ContainerNotEmpty);
-	TestEqual(TEXT("Rejected drop creates no world item"), Drops, 0);
 	ATPSCharacterBase* Other = PDCharacterTestUtils::SpawnPlayerCharacter(F.World, FVector(500, 0, 0));
 	UPDInventoryComponent* Restored = UPDInventoryComponent::FindForPawn(Other);
 	Restored->SetCatalogOverride(F.Catalog);
@@ -250,6 +245,141 @@ bool FPDEquipmentContainerTest::RunTest(const FString& Parameters)
 	Legacy.Version = 1;
 	TestTrue(TEXT("Legacy weapon-only snapshot accepted"), Restored->ServerApplySnapshot(Legacy, F.Error));
 	TestEqual(TEXT("New snapshots use v2"), Restored->MakeSnapshot().Version, 2);
+	return true;
+}
+
+/** Real world drops, stable IDs, compaction, swaps and rollback at the bag-drop failure boundary. */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDBackpackOverflowTest, "PADO.Inventory.Equipment.BackpackOverflow",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPDBackpackOverflowTest::RunTest(const FString&)
+{
+	using namespace PDEquipmentTests;
+	const auto WorldItems = [](UWorld* World)
+	{
+		TArray<APDWorldItemActor*> Items;
+		for (TActorIterator<APDWorldItemActor> It(World); It; ++It)
+			if (IsValid(*It) && !It->IsActorBeingDestroyed()) Items.Add(*It);
+		return Items;
+	};
+	{
+		FFixture F;
+		F.Equip(F.Add(BagId), UPDInventoryComponent::BackpackSlot);
+		for (int32 Index = 0; Index < 12; ++Index) F.Add(CargoId);
+		const FPDPersonalItemSnapshot Before = F.Inventory->MakeSnapshot();
+		const FGuid BagGuid = F.Inventory->GetEquipment().FindBySlot(UPDInventoryComponent::BackpackSlot)->InstanceId;
+		const int32 Revision = F.Inventory->GetRevision();
+		const FPDInventoryCommand Remove = F.FromEquipment(EPDInventoryCommandType::Unequip, UPDInventoryComponent::BackpackSlot);
+		TestEqual(TEXT("Full bag unequips and spills excess"), F.Inventory->ServerExecuteCommand(Remove).Status, EPDInventoryCommandStatus::Applied);
+		TestEqual(TEXT("One atomic inventory revision"), F.Inventory->GetRevision(), Revision + 1);
+		TestEqual(TEXT("Bag itself occupies a remaining slot"), F.Inventory->GetContainer().GetUsedSlotCount(), 8);
+		TestNotNull(TEXT("Removed bag stays in inventory"), F.Inventory->GetContainer().FindByInstanceId(BagGuid));
+		TestEqual(TEXT("Seven cargo stacks retained"), F.Inventory->CountByItemId(CargoId), 7);
+		const TArray<APDWorldItemActor*> Drops = WorldItems(F.World);
+		TestEqual(TEXT("Five excess stacks appear on the ground"), Drops.Num(), 5);
+		TSet<FGuid> DroppedIds;
+		for (APDWorldItemActor* Drop : Drops) DroppedIds.Add(Drop->GetItemInstance().InstanceId);
+		for (int32 Index = 0; Index < Before.Inventory.Num(); ++Index)
+		{
+			const FGuid Id = Before.Inventory[Index].Item.InstanceId;
+			TestTrue(TEXT("Every original instance is kept or dropped exactly once"),
+				(F.Inventory->GetContainer().FindByInstanceId(Id) != nullptr) != DroppedIds.Contains(Id));
+			TestEqual(TEXT("Highest original slots spill first"), DroppedIds.Contains(Id), Index >= 7);
+		}
+		TestTrue(TEXT("Post-spill snapshot remains valid"), F.Inventory->ValidateSnapshot(F.Inventory->MakeSnapshot(), F.Error));
+	}
+	{
+		FFixture F;
+		F.Equip(F.Add(BagId), UPDInventoryComponent::BackpackSlot);
+		for (int32 Index = 0; Index < 9; ++Index) F.Add(CargoId);
+		FPDItemInstance Removed;
+		F.Inventory->ServerRemoveFromSlot(0, 1, Removed);
+		F.Inventory->ServerRemoveFromSlot(1, 1, Removed);
+		TestEqual(TEXT("High slot item compacts into holes without a drop"), F.Inventory->ServerExecuteCommand(
+			F.FromEquipment(EPDInventoryCommandType::Unequip, UPDInventoryComponent::BackpackSlot)).Status, EPDInventoryCommandStatus::Applied);
+		TestEqual(TEXT("Holes prevent unnecessary spills"), WorldItems(F.World).Num(), 0);
+		TestEqual(TEXT("All seven cargo stacks remain"), F.Inventory->CountByItemId(CargoId), 7);
+	}
+	{
+		FFixture F;
+		F.Equip(F.Add(BagId), UPDInventoryComponent::BackpackSlot);
+		for (int32 Index = 0; Index < 12; ++Index) F.Add(CargoId);
+		const int32 Revision = F.Inventory->GetRevision();
+		const FPDInventoryDropHandler Fail = FPDInventoryDropHandler::CreateLambda([](const FPDItemInstance&) { return false; });
+		TestEqual(TEXT("Bag drop failure rejects the entire spill"), F.Inventory->ServerExecuteCommand(
+			F.FromEquipment(EPDInventoryCommandType::DropEquipment, UPDInventoryComponent::BackpackSlot), Fail).Status, EPDInventoryCommandStatus::DropFailed);
+		TestEqual(TEXT("Rollback removes already spawned cargo"), WorldItems(F.World).Num(), 0);
+		TestEqual(TEXT("Failure preserves all cargo"), F.Inventory->CountByItemId(CargoId), 12);
+		TestEqual(TEXT("Failure preserves revision"), F.Inventory->GetRevision(), Revision);
+		TestNotNull(TEXT("Failure preserves worn bag"), F.Inventory->GetEquipment().FindBySlot(UPDInventoryComponent::BackpackSlot));
+
+	}
+	{
+		FFixture F;
+		F.Equip(F.Add(BagId), UPDInventoryComponent::BackpackSlot);
+		for (int32 Index = 0; Index < 12; ++Index) F.Add(CargoId);
+		TestEqual(TEXT("Moving a full worn bag into stash spills cargo"), F.Inventory->ServerExecuteStashCommand(
+			F.FromEquipment(EPDInventoryCommandType::PutEquipmentIntoStash, UPDInventoryComponent::BackpackSlot)).Status, EPDInventoryCommandStatus::Applied);
+		TestEqual(TEXT("Stash receives the bag"), F.Inventory->GetStash().CountByItemId(BagId), 1);
+		TestEqual(TEXT("Stash path keeps eight cargo stacks"), F.Inventory->CountByItemId(CargoId), 8);
+		TestEqual(TEXT("Stash path drops four cargo stacks"), WorldItems(F.World).Num(), 4);
+	}
+	{
+		FFixture F;
+		UPDItemDefinition* SmallBag = Definition(SmallBagId, EPDEquipmentType::Backpack);
+		UPDItemContainerTrait* SmallContainer = NewObject<UPDItemContainerTrait>(SmallBag);
+		SmallContainer->SlotCapacity = 2;
+		SmallBag->Traits.Add(SmallContainer);
+		F.Catalog = NewObject<UPDItemCatalog>();
+		check(F.Catalog->Initialize({F.Helmet, F.Vest, F.Bag, SmallBag, Definition(CargoId, EPDEquipmentType::None)}, F.Error));
+		F.Inventory->SetCatalogOverride(F.Catalog);
+		F.Equip(F.Add(BagId), UPDInventoryComponent::BackpackSlot);
+		for (int32 Index = 0; Index < 11; ++Index) F.Add(CargoId);
+		const int32 SmallSlot = F.Add(SmallBagId);
+		TestEqual(TEXT("Full larger bag swaps to smaller bag"), F.Equip(SmallSlot, UPDInventoryComponent::BackpackSlot).Status, EPDInventoryCommandStatus::Applied);
+		TestEqual(TEXT("Smaller bag gives ten slots"), F.Inventory->GetSlotCapacity(), 10);
+		TestEqual(TEXT("Old bag kept instead of cargo"), F.Inventory->CountByItemId(BagId), 1);
+		TestEqual(TEXT("Nine cargo stacks remain after swap"), F.Inventory->CountByItemId(CargoId), 9);
+		TestEqual(TEXT("Only two excess stacks dropped"), WorldItems(F.World).Num(), 2);
+	}
+	{
+		FFixture F;
+		F.Equip(F.Add(BagId), UPDInventoryComponent::BackpackSlot);
+		for (int32 Index = 0; Index < 12; ++Index) F.Add(CargoId);
+		const FPDInventoryDropHandler Drop = FPDInventoryDropHandler::CreateLambda([&F](const FPDItemInstance& Item)
+		{
+			return APDWorldItemActor::SpawnFromInstance(F.World, APDWorldItemActor::StaticClass(),
+				F.Catalog->FindDefinition(Item.ItemId), Item, FTransform::Identity) != nullptr;
+		});
+		TestEqual(TEXT("Full bag drops successfully"), F.Inventory->ServerExecuteCommand(
+			F.FromEquipment(EPDInventoryCommandType::DropEquipment, UPDInventoryComponent::BackpackSlot), Drop).Status, EPDInventoryCommandStatus::Applied);
+		TestEqual(TEXT("Bag and four excess stacks on the ground"), WorldItems(F.World).Num(), 5);
+		TestEqual(TEXT("Eight cargo stacks remain when bag itself is dropped"), F.Inventory->CountByItemId(CargoId), 8);
+	}
+	{
+		FFixture F;
+		F.Equip(F.Add(BagId), UPDInventoryComponent::BackpackSlot);
+		for (int32 Index = 0; Index < 10; ++Index) F.Add(CargoId);
+		F.Add(HelmetId);
+		F.Add(HelmetId);
+		const int32 Revision = F.Inventory->GetRevision();
+		UPDItemDefinition* Cargo = const_cast<UPDItemDefinition*>(F.Catalog->FindDefinition(CargoId));
+		// Invalidate a later spawn only after the first helmet actor has started spawning.
+		const FDelegateHandle SpawnHandle = F.World->AddOnActorSpawnedHandler(FOnActorSpawned::FDelegate::CreateLambda([Cargo](AActor* Actor)
+		{
+			if (Cast<APDWorldItemActor>(Actor)) Cargo->ItemId = FGameplayTag();
+		}));
+		int32 BagDrops = 0;
+		const FPDInventoryDropHandler Drop = FPDInventoryDropHandler::CreateLambda([&BagDrops](const FPDItemInstance&) { ++BagDrops; return true; });
+		const FPDInventoryCommandResult Result = F.Inventory->ServerExecuteCommand(
+			F.FromEquipment(EPDInventoryCommandType::DropEquipment, UPDInventoryComponent::BackpackSlot), Drop);
+		F.World->RemoveOnActorSpawnedHandler(SpawnHandle);
+		Cargo->ItemId = CargoId;
+		TestEqual(TEXT("Later overflow spawn failure rejects command"), Result.Status, EPDInventoryCommandStatus::DropFailed);
+		TestEqual(TEXT("Partial batch actors are rolled back"), WorldItems(F.World).Num(), 0);
+		TestEqual(TEXT("Bag spawn not attempted after overflow failure"), BagDrops, 0);
+		TestEqual(TEXT("Partial batch failure preserves revision"), F.Inventory->GetRevision(), Revision);
+		TestEqual(TEXT("Partial batch failure preserves inventory"), F.Inventory->GetContainer().GetUsedSlotCount(), 12);
+	}
 	return true;
 }
 

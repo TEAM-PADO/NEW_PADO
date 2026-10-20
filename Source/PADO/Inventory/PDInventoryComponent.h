@@ -423,7 +423,9 @@ protected:
 
 private:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
-	EPDItemContainerResult PlanEquipmentStorage(FPDInventoryReplicatedState& Plan, const UPDItemCatalog& Catalog, bool bCheckRemoval = true) const;
+	EPDItemContainerResult PlanEquipmentStorage(FPDInventoryReplicatedState& Plan, const UPDItemCatalog& Catalog, bool bCheckRemoval = true, TArray<FPDItemInstance>* OutOverflow = nullptr) const;
+	/** Spawn a complete overflow batch; destroy every created actor if any spawn fails. */
+	bool SpawnStorageOverflow(const TArray<FPDItemInstance>& Items, TArray<APDWorldItemActor*>& OutSpawned) const;
 	bool RestoreSnapshotPlan(const FPDPersonalItemSnapshot& Snapshot, FPDInventoryReplicatedState& Plan, FString& OutError) const;
 	void InterruptEquipmentChange();
 	void RevokeEquipmentGrant(FPDEquipmentGrant& Grant);
