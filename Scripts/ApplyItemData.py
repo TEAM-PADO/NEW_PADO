@@ -1,11 +1,18 @@
-"""Create the shotgun items and apply Plan/데이터/Weapons.csv to the weapon definitions.
+"""Apply Plan/데이터/Weapons.csv, Ammo.csv and Items.csv to the item definitions.
 
-Shotgun: weapon definition, basic/advanced ammo and its own fire/tracer cues. Missing assets are
-duplicated from the assault rifle ones; existing assets keep their authored values except the fields
-listed here, so the script can be re-run when the plan data changes. Values come from Weapons.csv,
-Ammo.csv and Items.csv. The shotgun spread follows the Weapons.csv note and is a test value.
+- Weapons.csv / Ammo.csv: weapon and ammo function values. Creates the weapon/ammo definitions those
+  tables need and do not exist yet (shotgun, shotgun ammo, sniper advanced ammo, the shotgun's own
+  fire/tracer cues) by duplicating the closest existing asset.
+- Items.csv: DisplayName, MaxStackSize and Weight of every definition under /Game/PADO/Item/Definition,
+  matched by ItemId. Items.csv rows without a definition and definitions without a row are reported,
+  not created. Prices, unlocks and recipes are not item definition fields and are not touched.
+
+A created asset is set up once; later runs only re-apply the table values, so values fitted in the
+editor (presentation, sockets) are kept. Assets whose values did not change are not re-saved, so the
+whole script can be re-run whenever the plan data changes.
+The shotgun spread follows the Weapons.csv note and is a test value.
 The shotgun holds on Socket_Shotgun (SKM_UEFN_Mannequin hand_r) and fires from the Muzzle socket of
-SKM_Shotgun_87. Both are placed in the editor; the report says whether they exist yet.
+SKM_Shotgun_87. Both are placed in the editor; the report says whether they exist.
 Run through Unreal's PythonScript commandlet after building PADOEditor.
 """
 import csv
@@ -28,11 +35,14 @@ WEAPONS = {
     'Weapon_Rifle': 'DA_Item_AssaultRifle',
     'Weapon_Sniper': 'DA_Item_SniperRifle',
 }
-# Ammo.csv Name -> (new definition, rifle definition it starts from).
-SHOTGUN_AMMO = {
-    'Ammo_Shotgun_Basic': ('DA_Item_Ammo_Shotgun_Basic', 'DA_Item_Ammo_Rifle_Basic'),
-    'Ammo_Shotgun_Advanced': ('DA_Item_Ammo_Shotgun_Advanced', 'DA_Item_Ammo_Rifle_Advanced'),
+# Ammo definitions are named DA_Item_<Ammo.csv Name>. Missing ones start from the listed row's asset.
+NEW_AMMO_SOURCES = {
+    'Ammo_Shotgun_Basic': 'Ammo_Rifle_Basic',
+    'Ammo_Shotgun_Advanced': 'Ammo_Rifle_Advanced',
+    'Ammo_Sniper_Advanced': 'Ammo_Sniper_Basic',
 }
+# Basic is chosen before advanced when loading, as in the existing ammo definitions.
+SELECTION_ORDER = {'Basic': 0, 'Advanced': 1}
 # New cue -> (rifle cue it starts from, cue tag).
 SHOTGUN_CUES = {
     'Shotgun/GCN_ShotgunFire': ('AssaultRifle/GCN_AssaultRifleFire', 'GameplayCue.Weapon.Shotgun.Fire'),
@@ -145,6 +155,17 @@ def weapon_values(asset):
     }
 
 
+def ammo_values(asset):
+    trait = trait_of(asset, unreal.PDItemAmmoTrait)
+    return {
+        'item_id': tag_name(asset.get_editor_property('item_id')),
+        'caliber': tag_name(trait.get_editor_property('caliber')),
+        'damage_multiplier': round(trait.get_editor_property('damage_multiplier'), 4),
+        'penetration': trait.get_editor_property('penetration'),
+        'selection_order': trait.get_editor_property('selection_order'),
+    }
+
+
 def ensure_cues():
     for target, (source, cue_tag) in SHOTGUN_CUES.items():
         blueprint, created = duplicate(FX + source, FX + target)
@@ -157,53 +178,47 @@ def ensure_cues():
         report.append({'asset': target, 'created': created, 'cue_tag': {'before': before, 'after': cue_tag}})
 
 
-def ensure_shotgun_ammo(ammo_rows, item_rows):
-    for name, (asset_name, source) in SHOTGUN_AMMO.items():
-        ammo_row, item_row = ammo_rows[name], item_rows[name]
-        asset, created = duplicate(AMMO + source, AMMO + asset_name)
+def apply_ammo(ammo_rows):
+    for name, row in ammo_rows.items():
+        path = AMMO + 'DA_Item_' + name
+        if name in NEW_AMMO_SOURCES:
+            asset, created = duplicate(AMMO + 'DA_Item_' + NEW_AMMO_SOURCES[name], path)
+        elif unreal.EditorAssetLibrary.does_asset_exist(path):
+            asset, created = unreal.load_asset(path), False
+        else:
+            raise RuntimeError(path + ' does not exist for Ammo.csv row ' + name)
         trait = trait_of(asset, unreal.PDItemAmmoTrait)
-
-        def values():
-            return {'item_id': tag_name(asset.get_editor_property('item_id')),
-                    'display_name': str(asset.get_editor_property('display_name')),
-                    'stack': asset.get_editor_property('max_stack_size'),
-                    'weight': round(asset.get_editor_property('weight'), 4),
-                    'caliber': tag_name(trait.get_editor_property('caliber')),
-                    'damage_multiplier': round(trait.get_editor_property('damage_multiplier'), 4),
-                    'penetration': trait.get_editor_property('penetration')}
-
-        before = values()
+        before = ammo_values(asset)
         asset.modify()
-        asset.set_editor_property('item_id', tag(ammo_row['ItemId']))
-        asset.set_editor_property('display_name', item_row['DisplayName'])
-        asset.set_editor_property('max_stack_size', int(item_row['MaxStackSize']))
-        asset.set_editor_property('weight', float(item_row['Weight']))
-        trait.set_editor_property('caliber', tag(ammo_row['Caliber']))
-        trait.set_editor_property('damage_multiplier', float(ammo_row['DamageMultiplier']))
-        trait.set_editor_property('penetration', int(ammo_row['Penetration']))
+        if created:
+            asset.set_editor_property('item_id', tag(row['ItemId']))
+            trait.set_editor_property('selection_order', SELECTION_ORDER[row['Grade']])
+        elif before['item_id'] != row['ItemId']:
+            raise RuntimeError(path + ': ItemId does not match Ammo.csv ' + row['ItemId'])
+        trait.set_editor_property('caliber', tag(row['Caliber']))
+        trait.set_editor_property('damage_multiplier', float(row['DamageMultiplier']))
+        trait.set_editor_property('penetration', int(row['Penetration']))
         validate(asset)
-        after = values()
+        after = ammo_values(asset)
         if created or after != before:
             save(asset)
-        report.append({'asset': asset_name, 'created': created, 'before': before, 'after': after})
+        report.append({'asset': 'DA_Item_' + name, 'created': created, 'before': before, 'after': after,
+                       'saved': created or after != before})
 
 
 def report_editor_sockets():
-    """Sockets are placed in the editor. Report the ones the shotgun needs and does not have yet."""
+    """Sockets are placed in the editor. Report whether the ones the shotgun needs exist."""
     hand = unreal.load_asset(MANNEQUIN)
     shotgun = unreal.load_asset(SHOTGUN_MESH)
     report.append({'editor_sockets': {
-        'SKM_UEFN_Mannequin hand_r Socket_Shotgun': bool(hand.find_socket('Socket_Shotgun')),
+        'SKM_UEFN_Mannequin Socket_Shotgun': bool(hand.find_socket('Socket_Shotgun')),
         'SKM_Shotgun_87 Muzzle': bool(shotgun.find_socket('Muzzle')),
     }})
 
 
-def ensure_shotgun(weapon_row, item_row):
-    asset, created = duplicate(DEFINITIONS + 'DA_Item_AssaultRifle', DEFINITIONS + 'DA_Item_Shotgun')
-    asset.modify()
+def setup_new_shotgun(asset, weapon_row):
+    """One-time setup of a shotgun duplicated from the assault rifle."""
     asset.set_editor_property('item_id', tag(weapon_row['ItemId']))
-    asset.set_editor_property('display_name', item_row['DisplayName'])
-    asset.set_editor_property('weight', float(item_row['Weight']))
     # The rifle's placeholder icon would show the shotgun as something it is not.
     asset.set_editor_property('icon', None)
 
@@ -226,11 +241,7 @@ def ensure_shotgun(weapon_row, item_row):
                if isinstance(f, unreal.PDExecuteGameplayCueFragment) and f.get_editor_property('play_at_shot_end')]
     if tracers:
         layout[start_index] = ('ActionHook.OnExecuteStart', [f for f in layout[start_index][1] if f not in tracers])
-        trace_index = next((i for i, (name, _) in enumerate(layout) if name == 'ActionHook.OnTrace'), None)
-        if trace_index is None:
-            layout.insert(start_index + 1, ('ActionHook.OnTrace', tracers))
-        else:
-            layout[trace_index] = ('ActionHook.OnTrace', layout[trace_index][1] + tracers)
+        layout.insert(start_index + 1, ('ActionHook.OnTrace', tracers))
     for _, fragments in layout:
         for fragment in fragments:
             if isinstance(fragment, unreal.PDExecuteGameplayCueFragment):
@@ -243,10 +254,6 @@ def ensure_shotgun(weapon_row, item_row):
     magazine = trait_of(asset, unreal.PDItemMagazineTrait)
     magazine.set_editor_property('caliber', tag(weapon_row['Caliber']))
     magazine.set_editor_property('starting_ammo_item_id', tag('Item.Id.Ammo.Shotgun.Basic'))
-    report.append({'asset': 'DA_Item_Shotgun', 'created': created, 'mesh': SHOTGUN_MESH,
-                   'holder_socket': 'Socket_Shotgun', 'spread': SHOTGUN_SPREAD,
-                   'reload_montage': str(magazine.get_editor_property('reload_montage').get_path_name())})
-    return asset
 
 
 def apply_weapon_row(asset, row):
@@ -256,7 +263,6 @@ def apply_weapon_row(asset, row):
         raise RuntimeError(asset.get_path_name() + ': ItemId does not match Weapons.csv ' + row['ItemId'])
     if tag_name(magazine.get_editor_property('caliber')) != row['Caliber']:
         raise RuntimeError(asset.get_path_name() + ': caliber does not match Weapons.csv ' + row['Caliber'])
-    asset.modify()
     set_damage(action, float(row['BaseDamage']))
     action.set_editor_property('pellets_per_shot', int(row['Pellets']))
     action.set_editor_property('fire_mode', FIRE_MODES[row['FireMode']])
@@ -270,22 +276,72 @@ def apply_weapon_row(asset, row):
     magazine.set_editor_property('reload_speed', complete_time / float(row['ReloadTime']))
 
 
-def apply_weapons(weapon_rows, item_rows):
-    ensure_cues()
-    ensure_shotgun_ammo(rows('Ammo.csv'), item_rows)
-    shotgun = ensure_shotgun(weapon_rows['Weapon_Shotgun'], item_rows['Weapon_Shotgun'])
+def apply_weapons(weapon_rows):
     for name, asset_name in WEAPONS.items():
-        asset = shotgun if asset_name == 'DA_Item_Shotgun' else unreal.load_asset(DEFINITIONS + asset_name)
+        if asset_name == 'DA_Item_Shotgun':
+            asset, created = duplicate(DEFINITIONS + 'DA_Item_AssaultRifle', DEFINITIONS + asset_name)
+        else:
+            asset, created = unreal.load_asset(DEFINITIONS + asset_name), False
+        asset.modify()
+        if created:
+            setup_new_shotgun(asset, weapon_rows[name])
         before = weapon_values(asset)
         apply_weapon_row(asset, weapon_rows[name])
         validate(asset)
         after = weapon_values(asset)
         # Re-saving an unchanged binary asset only adds a diff nobody made.
-        if asset_name == 'DA_Item_Shotgun' or after != before:
+        if created or after != before:
             save(asset)
-        report.append({'asset': asset_name, 'row': name, 'before': before, 'after': after, 'saved': after != before})
-    report_editor_sockets()
+        report.append({'asset': asset_name, 'row': name, 'created': created, 'before': before, 'after': after,
+                       'saved': created or after != before})
 
 
-apply_weapons(rows('Weapons.csv'), rows('Items.csv'))
-print('WEAPON_DATA=' + json.dumps(report, ensure_ascii=False))
+def common_values(asset):
+    return {
+        'display_name': str(asset.get_editor_property('display_name')),
+        'max_stack_size': asset.get_editor_property('max_stack_size'),
+        'weight': round(asset.get_editor_property('weight'), 4),
+    }
+
+
+def definitions_by_item_id():
+    registry = unreal.AssetRegistryHelpers.get_asset_registry()
+    result = {}
+    for data in registry.get_assets_by_path(DEFINITIONS.rstrip('/'), recursive=True):
+        asset = data.get_asset()
+        if isinstance(asset, unreal.PDItemDefinition):
+            item_id = tag_name(asset.get_editor_property('item_id'))
+            if item_id in result:
+                raise RuntimeError('Two definitions share ' + item_id)
+            result[item_id] = asset
+    return result
+
+
+def apply_items(item_rows):
+    definitions = definitions_by_item_id()
+    for name, row in item_rows.items():
+        asset = definitions.pop(row['ItemId'], None)
+        if asset is None:
+            report.append({'items_row_without_definition': name})
+            continue
+        before = common_values(asset)
+        asset.modify()
+        asset.set_editor_property('display_name', row['DisplayName'])
+        asset.set_editor_property('max_stack_size', int(row['MaxStackSize']))
+        asset.set_editor_property('weight', float(row['Weight']))
+        validate(asset)
+        after = common_values(asset)
+        if after != before:
+            save(asset)
+        report.append({'asset': asset.get_name(), 'row': name, 'before': before, 'after': after,
+                       'saved': after != before})
+    for asset in definitions.values():
+        report.append({'definition_without_items_row': asset.get_name()})
+
+
+ensure_cues()
+apply_ammo(rows('Ammo.csv'))
+apply_weapons(rows('Weapons.csv'))
+apply_items(rows('Items.csv'))
+report_editor_sockets()
+print('ITEM_DATA=' + json.dumps(report, ensure_ascii=False))
