@@ -162,5 +162,6 @@
 "Save.Failed","저장 실패",""
 "Save.FailedRetryHint","저장 실패 · Esc 메뉴에서 다시 저장할 수 있습니다",""
 "Save.Saved","저장됨",""
+"Save.Waiting","거래 저장 대기",""
 "GameMenu.RetrySave","다시 저장",""
 "GameMenu.ExitWhileSaving","{0}\n\n저장 중 종료하면 최신 데이터가 저장되지 않을 수 있습니다.",""

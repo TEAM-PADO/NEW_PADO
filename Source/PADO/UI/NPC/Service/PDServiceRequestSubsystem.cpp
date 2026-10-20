@@ -4,6 +4,7 @@
 
 #include "Engine/LocalPlayer.h"
 #include "GameFramework/PlayerController.h"
+#include "HAL/PlatformTime.h"
 #include "NPC/Service/PDServiceTransport.h"
 #include "UI/PDUILog.h"
 
@@ -17,6 +18,8 @@ void UPDServiceRequestSubsystem::Deinitialize()
 	StopFake();
 	PendingRequest = FPDServiceRequest();
 	RetryRequest = FPDServiceRequest();
+	LatestSave = FPDServiceSaveNotification();
+	LatestSaveChangedAt = -1.0;
 	Super::Deinitialize();
 }
 
@@ -165,6 +168,35 @@ bool UPDServiceRequestSubsystem::NotifyResultFor(const APlayerController* Player
 	const ULocalPlayer* Player = PlayerController ? PlayerController->GetLocalPlayer() : nullptr;
 	UPDServiceRequestSubsystem* Requests = Player ? Player->GetSubsystem<UPDServiceRequestSubsystem>() : nullptr;
 	return Requests && Requests->NotifyResult(Result);
+}
+
+bool UPDServiceRequestSubsystem::NotifySaveState(const FPDServiceSaveNotification& Notification)
+{
+	const FPDServiceCheckpointReceipt& Receipt = Notification.Receipt;
+	if (Receipt.NpcRequestId <= 0)
+	{
+		return false;
+	}
+	const FPDServicePersistenceContext& Current = LatestSave.Receipt.Context;
+	const bool bSameContext = HasSaveState() && Receipt.Context.SessionId == Current.SessionId && Receipt.Context.ProfileId == Current.ProfileId
+		&& Receipt.Context.RequestContextId == Current.RequestContextId;
+	// 저장은 요청마다 따로 알려 온다. 앞선 요청의 저장 결과가 최근 진행의 저장 표시를 바꾸면 안 된다.
+	if (bSameContext && Receipt.NpcRequestId < LatestSave.Receipt.NpcRequestId)
+	{
+		UE_LOG(LogPDUI, Verbose, TEXT("Ignored save state of older request %lld (shown %lld)."), Receipt.NpcRequestId, LatestSave.Receipt.NpcRequestId);
+		return false;
+	}
+	LatestSave = Notification;
+	LatestSaveChangedAt = FPlatformTime::Seconds();
+	OnSaveStateChanged.Broadcast();
+	return true;
+}
+
+bool UPDServiceRequestSubsystem::NotifySaveStateFor(const APlayerController* PlayerController, const FPDServiceSaveNotification& Notification)
+{
+	const ULocalPlayer* Player = PlayerController ? PlayerController->GetLocalPlayer() : nullptr;
+	UPDServiceRequestSubsystem* Requests = Player ? Player->GetSubsystem<UPDServiceRequestSubsystem>() : nullptr;
+	return Requests && Requests->NotifySaveState(Notification);
 }
 
 void UPDServiceRequestSubsystem::StartTimeout()

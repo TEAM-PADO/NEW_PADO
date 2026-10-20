@@ -7,12 +7,14 @@
 #include "Subsystems/LocalPlayerSubsystem.h"
 #include "NPC/Service/Struct/PDServiceRequest.h"
 #include "NPC/Service/Struct/PDServiceResult.h"
+#include "NPC/Service/Struct/PDServiceSaveNotification.h"
 #include "PDServiceRequestSubsystem.generated.h"
 
 class APlayerController;
 class IPDServiceTransport;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDServiceRequestComplete, const FPDServiceResult&, Result);
+DECLARE_MULTICAST_DELEGATE(FPDServiceSaveStateChanged);
 
 /**
  * 로컬 플레이어의 NPC 서비스 요청 창구입니다(프로필 요청 `UPDProfileSubsystem`과 같은 방식).
@@ -55,6 +57,23 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "PADO|Service")
 	FPDServiceRequestComplete OnServiceRequestComplete;
 
+	/**
+	 * 서버가 보낸 거래 결과의 파일 저장 상태입니다. 가장 최근 요청의 상태만 보관하고, 같은 세션·프로필에서 더 오래된 요청의 알림은 무시합니다.
+	 * 다른 세션·프로필의 알림이면 그 알림으로 새로 시작합니다. 창을 닫거나 맵을 옮겨도 남습니다.
+	 */
+	bool NotifySaveState(const FPDServiceSaveNotification& Notification);
+
+	/** 그 플레이어 컨트롤러의 로컬 플레이어에 저장 상태를 넘깁니다. */
+	static bool NotifySaveStateFor(const APlayerController* PlayerController, const FPDServiceSaveNotification& Notification);
+
+	/** 표시할 저장 상태가 있는지입니다. 코어가 저장을 연결하기 전(세션 전용)에는 없습니다. */
+	bool HasSaveState() const { return LatestSave.Receipt.NpcRequestId > 0; }
+	const FPDServiceSaveNotification& GetLatestSave() const { return LatestSave; }
+	/** 저장 상태가 마지막으로 바뀐 시각(FPlatformTime::Seconds)입니다. 없으면 음수입니다. */
+	double GetLatestSaveChangedAt() const { return LatestSaveChangedAt; }
+
+	FPDServiceSaveStateChanged OnSaveStateChanged;
+
 #if !UE_BUILD_SHIPPING
 	/** 개발용 가짜 응답입니다(`PD.Service.Fake`). 켜면 전송 쪽 대신 이 내용으로 답합니다. bSilent면 답하지 않아 시간 초과를 확인합니다. */
 	struct FFakeResponse
@@ -90,4 +109,7 @@ private:
 
 	FTSTicker::FDelegateHandle TimeoutHandle;
 	FTSTicker::FDelegateHandle FakeHandle;
+
+	FPDServiceSaveNotification LatestSave;
+	double LatestSaveChangedAt = -1.0;
 };

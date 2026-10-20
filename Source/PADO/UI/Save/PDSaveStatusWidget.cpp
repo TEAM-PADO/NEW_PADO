@@ -22,6 +22,7 @@ FText UPDSaveStatusWidget::GetStatusText(const EPDSaveStatus Status, const bool 
 	// 레이드 중에는 수동 재저장을 제공하지 않는다. 출격 시작 저장은 로딩 화면이 따로 처리한다.
 	case EPDSaveStatus::Failed: return PDSettingsText::Get(bInRaid ? TEXT("Save.Failed") : TEXT("Save.FailedRetryHint"));
 	case EPDSaveStatus::Saved: return PDSettingsText::Get(TEXT("Save.Saved"));
+	case EPDSaveStatus::Waiting: return PDSettingsText::Get(TEXT("Save.Waiting"));
 	default: return FText::GetEmpty();
 	}
 }

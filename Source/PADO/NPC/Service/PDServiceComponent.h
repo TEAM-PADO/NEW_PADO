@@ -82,6 +82,10 @@ public:
 #if !UE_BUILD_SHIPPING
 	/** Local authority only, for testing until profile restore/quest rewards are connected. */
 	bool SetDebugRuntimeState(int64 Money, FGameplayTag UnlockItem = FGameplayTag());
+	/** Debug stand-in for core (`PD.Service.FakeCore`): restores the current progress and accepts every committed copy. */
+	bool SetDebugFakeCore(bool bEnable);
+	/** Debug file-save state for the newest receipt. Pending starts a new attempt; Saved/Failed finish the active one. */
+	bool SendDebugFileSaveState(EPDServiceFileSaveState State);
 #endif
 
 private:
@@ -90,6 +94,7 @@ private:
 	friend class FPDServiceProgressTest;
 	friend class FPDServicePersistenceTest;
 	friend class FPDNPCProgressPageTest;
+	friend class FPDServiceSaveStateTest;
 	static constexpr int32 ResultCacheCapacity = 64;
 	static constexpr int32 ReceiptCapacity = 128;
 
@@ -112,6 +117,8 @@ private:
 	void NotifyRegionUnlocksIfChanged(const TArray<FName>& Before);
 	/** Captures the committed copy while inventory callbacks have not run yet. No-op without subscribers. */
 	void CaptureCommit(const FPDServiceRequest& Request, const class UPDInventoryComponent* Inventory);
+	/** Sends an accepted save state to the owning player's UI. The diagnostic Error stays on the server. */
+	void SendSaveStateToOwner(const FPDServiceSaveNotification& Notification);
 
 	bool bPersistenceBound = false;
 	bool bProgressRestored = false;
@@ -123,10 +130,17 @@ private:
 	FPDServiceProgressData PreparedProgress;
 	TOptional<FPDServiceCommittedSnapshot> PendingCommit;
 	TArray<FReceiptRecord> Receipts;
+#if !UE_BUILD_SHIPPING
+	FDelegateHandle DebugCoreHandle;
+	int64 DebugSaveAttempt = 0;
+#endif
 	UFUNCTION(Server, Reliable)
 	void ServerServiceRequest(const FPDServiceRequest& Request);
 	UFUNCTION(Client, Reliable)
 	void ClientServiceResult(const FPDServiceResult& Result);
+	/** Separate from ClientServiceResult: a finished trade is never re-sent for a save update. */
+	UFUNCTION(Client, Reliable)
+	void ClientServiceSaveState(const FPDServiceSaveNotification& Notification);
 
 	FPDServiceResult HandleRequest(const FPDServiceRequest& Request);
 	FPDServiceResult ValidateAndPlan(const FPDServiceRequest& Request);

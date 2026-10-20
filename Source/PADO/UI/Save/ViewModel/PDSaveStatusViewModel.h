@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "UI/ViewModel/PDViewModelBase.h"
 #include "UI/Save/Enum/PDSaveStatus.h"
+#include "NPC/Service/Enum/PDServiceFileSaveState.h"
 #include "PDSaveStatusViewModel.generated.h"
 
 class UPDProfileSubsystem;
@@ -30,6 +31,9 @@ public:
 
 	static EPDSaveStatus ComputeStatus(bool bHasProfile, bool bRetryPending, bool bSaving, bool bLastSaveFailed,
 		bool bDirty, double SecondsSinceSaved);
+	/** 개인 저장 상태에 가장 최근 NPC 거래의 파일 저장 상태를 합친다. 다시 저장 중 > 실패 > 저장 중 > 저장 대기 > 저장됨 순으로 보인다. */
+	static EPDSaveStatus MergeServiceSave(EPDSaveStatus ProfileStatus, bool bHasServiceSave, EPDServiceFileSaveState ServiceState,
+		double SecondsSinceServiceChange);
 
 protected:
 	virtual void OnViewModelInitialized() override;

@@ -7,6 +7,8 @@
 #include "PADO/Item/Catalog/PDItemCatalogSubsystem.h"
 #include "PADO/Item/Definition/PDItemDefinition.h"
 #include "UI/NPC/Service/PDServiceRequestSubsystem.h"
+#include "UI/PDUISubsystem.h"
+#include "UI/Save/ViewModel/PDSaveStatusViewModel.h"
 
 namespace PDServiceText
 {
@@ -46,6 +48,17 @@ namespace PDServiceText
 FText UPDServiceViewModel::Text(const TCHAR* Key)
 {
 	return FText::FromStringTable(PDServiceText::TableId, Key, EStringTableLoadingPolicy::FindOrFullyLoad);
+}
+
+FText UPDServiceViewModel::DescribeSave(const EPDServiceFileSaveState State)
+{
+	switch (State)
+	{
+	case EPDServiceFileSaveState::Pending: return Text(TEXT("Save.Pending"));
+	case EPDServiceFileSaveState::Saved: return Text(TEXT("Save.Saved"));
+	case EPDServiceFileSaveState::Failed: return Text(TEXT("Save.Failed"));
+	default: return Text(TEXT("Save.NotScheduled"));
+	}
 }
 
 FText UPDServiceViewModel::DescribeResult(const FPDServiceResult& Result, const UObject* WorldContext)
@@ -100,7 +113,9 @@ void UPDServiceViewModel::OnViewModelInitialized()
 	if (UPDServiceRequestSubsystem* Requests = GetRequests())
 	{
 		Requests->OnServiceRequestComplete.AddUniqueDynamic(this, &ThisClass::HandleRequestComplete);
+		SaveStateHandle = Requests->OnSaveStateChanged.AddUObject(this, &ThisClass::HandleSaveStateChanged);
 	}
+	ApplySave();
 }
 
 void UPDServiceViewModel::OnViewModelDeinitialized()
@@ -108,7 +123,9 @@ void UPDServiceViewModel::OnViewModelDeinitialized()
 	if (UPDServiceRequestSubsystem* Requests = GetRequests())
 	{
 		Requests->OnServiceRequestComplete.RemoveDynamic(this, &ThisClass::HandleRequestComplete);
+		Requests->OnSaveStateChanged.Remove(SaveStateHandle);
 	}
+	SaveStateHandle.Reset();
 }
 
 void UPDServiceViewModel::OnPlayerControllerChanged(APlayerController* NewPlayerController)
@@ -160,9 +177,51 @@ void UPDServiceViewModel::ClearStatus()
 	Notify();
 }
 
+bool UPDServiceViewModel::RetrySave()
+{
+	if (!bCanRetrySave)
+	{
+		return false;
+	}
+	const ULocalPlayer* Player = GetOwningLocalPlayer();
+	UPDUISubsystem* UI = Player ? Player->GetSubsystem<UPDUISubsystem>() : nullptr;
+	UPDSaveStatusViewModel* Save = UI ? UI->FindOrCreateViewModel<UPDSaveStatusViewModel>() : nullptr;
+	if (!Save || !Save->RequestRetrySave())
+	{
+		return false;
+	}
+	bSaveRetryRequested = true;
+	ApplySave();
+	Notify();
+	return true;
+}
+
 void UPDServiceViewModel::HandleRequestComplete(const FPDServiceResult& Result)
 {
 	Apply(Result);
+}
+
+void UPDServiceViewModel::HandleSaveStateChanged()
+{
+	// 새 저장 상태가 왔다(재시도의 새 시도 포함). 다시 저장하는 중 표시는 이 상태로 바뀐다.
+	bSaveRetryRequested = false;
+	ApplySave();
+	Notify();
+}
+
+void UPDServiceViewModel::ApplySave()
+{
+	const UPDServiceRequestSubsystem* Requests = GetRequests();
+	if (!Requests || !Requests->HasSaveState())
+	{
+		SaveText = FText::GetEmpty();
+		bCanRetrySave = false;
+		return;
+	}
+	const EPDServiceFileSaveState State = Requests->GetLatestSave().State;
+	const bool bRetrying = bSaveRetryRequested && State == EPDServiceFileSaveState::Failed;
+	SaveText = FText::Format(Text(TEXT("Save.Line")), bRetrying ? Text(TEXT("Save.Retrying")) : DescribeSave(State));
+	bCanRetrySave = State == EPDServiceFileSaveState::Failed && !bRetrying;
 }
 
 void UPDServiceViewModel::Apply(const FPDServiceResult& Result)
@@ -193,5 +252,7 @@ void UPDServiceViewModel::Notify()
 	UE_MVVM_BROADCAST_FIELD_VALUE_CHANGED(StatusText);
 	UE_MVVM_BROADCAST_FIELD_VALUE_CHANGED(bBusy);
 	UE_MVVM_BROADCAST_FIELD_VALUE_CHANGED(bCanRetry);
+	UE_MVVM_BROADCAST_FIELD_VALUE_CHANGED(SaveText);
+	UE_MVVM_BROADCAST_FIELD_VALUE_CHANGED(bCanRetrySave);
 	UE_MVVM_SET_PROPERTY_VALUE(PresentationRevision, PresentationRevision == MAX_int32 ? 0 : PresentationRevision + 1);
 }
