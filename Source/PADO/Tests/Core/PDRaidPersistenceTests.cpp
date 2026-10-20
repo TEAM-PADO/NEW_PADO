@@ -64,7 +64,7 @@ namespace PDRaidPersistenceTests
 		}
 	};
 
-	/** 고유 슬롯으로 출격 기록·강제 종료 복구·탈출 저장·실패·구버전 호환을 실제 파일에서 시험합니다. */
+	/** 고유 슬롯으로 출격 기록·강제 종료 복구·탈출 저장·실패·구버전 거절을 실제 파일에서 시험합니다. */
 	class FRecordRoundTrip final : public IAutomationLatentCommand
 	{
 	public:
@@ -96,7 +96,20 @@ namespace PDRaidPersistenceTests
 				Baseline.Stash.Add(Stashed);
 				Test->TestTrue(TEXT("기존 복원 API로 휴대품·창고 구성"), Context.Inventory->ServerApplySnapshot(Baseline, Error));
 				Test->TestTrue(TEXT("고유 슬롯 생성"), Context.Writer->CreateProfile(OwnerId, SlotId, Error));
-				Test->TestTrue(TEXT("출격 전 확정 물품 반영"), Context.Writer->CommitConfirmedItems(Baseline, Context.Inventory, Error));
+				FPDProfileCheckpoint Seed;
+				Seed.SessionId = FGuid::NewGuid();
+				Seed.ProfileId = Context.Writer->GetProfile().ProfileId;
+				Seed.ResultId = FGuid::NewGuid();
+				Seed.Sequence = 1;
+				Seed.Items = Baseline;
+				Seed.NPCProgress.Money = 600;
+				Seed.NPCProgress.Revision = 10;
+				Seed.NPCProgress.CompletedQuests = {TEXT("Quest_FirstCore")};
+				Seed.NPCProgress.UnlockedRegions = {TEXT("Region_Next")};
+				Seed.LastSelectedAbility = TEXT("Ability_TestSelection");
+				Context.Writer->BindSession(Seed.SessionId, Error);
+				Test->TestTrue(TEXT("출격 전 물품과 진행 반영"), Context.Writer->CommitCheckpoint(Seed, Context.Inventory, Error));
+				Context.Writer->ReleaseSessionBinding();
 				Test->TestTrue(TEXT("출격 전 파일 저장"), Context.Writer->RequestSave(Error) > 0);
 				Stage = 1;
 				return false;
@@ -131,6 +144,10 @@ namespace PDRaidPersistenceTests
 				Test->TestFalse(TEXT("메모리 출격 기록 해제"), Recovered.ActiveRaidId.IsValid());
 				Test->TestEqual(TEXT("원래 창고 물품 유지"), Recovered.Items.Stash[0].Item.InstanceId, StashInstanceId);
 				Test->TestEqual(TEXT("복구한 출격 식별자 유지"), Recovered.ResolvedRaidId, RaidId);
+				Test->TestEqual(TEXT("미완료 출격 손실은 NPC 재화를 지우지 않음"), Recovered.NPCProgress.Money, int64(600));
+				Test->TestEqual(TEXT("손실 복구는 NPC 개정을 증가시키지 않음"), Recovered.NPCProgress.Revision, int64(10));
+				Test->TestTrue(TEXT("탈출 실패에도 개인 해금 유지"), Recovered.NPCProgress.UnlockedRegions.Contains(TEXT("Region_Next")));
+				Test->TestEqual(TEXT("손실 복구 후 능력 선택 유지"), Recovered.LastSelectedAbility, FName(TEXT("Ability_TestSelection")));
 				RecoveryRevision = Recovered.ProfileRevision;
 				Test->TestFalse(TEXT("복구 결과 자동 저장 완료"), Context.Reader->IsDirty());
 				Context.Reader->RequestLoadProfile(OwnerId, SlotId, Error);
@@ -210,17 +227,13 @@ namespace PDRaidPersistenceTests
 			}
 			if (Stage == 11)
 			{
-				if (!Test->TestTrue(TEXT("구버전 인벤토리 복원"), Context.Reader->GetProfile().Items.Inventory.Num() == 1)) { return true; }
-				Test->TestFalse(TEXT("구버전 파일에 존재하지 않던 출격 기록을 추정하지 않음"), Context.Reader->DidRecoverUnfinishedRaid());
-				Test->TestEqual(TEXT("구버전 휴대품 보존"), Context.Reader->GetProfile().Items.Inventory[0].Item.Quantity, 7);
-				Context.Reader->RequestSave(Error);
-				Stage = 12;
-				return false;
+				Test->TestTrue(TEXT("구버전 거절 후 기존 복구 캐시 유지"), Context.Reader->GetProfile().Items.Inventory.IsEmpty());
+				Test->TestTrue(TEXT("구버전 파일은 현재 선택 슬롯으로 바꾸지 않음"), Context.Reader->GetSelectedSlotName() != LegacySlotName);
 			}
 			const UPDProfileSaveGame* Updated = Cast<UPDProfileSaveGame>(UGameplayStatics::LoadGameFromSlot(LegacySlotName, 0));
-			if (Test->TestNotNull(TEXT("구버전 다음 정상 저장"), Updated))
+			if (Test->TestNotNull(TEXT("거절된 구버전 파일 보존"), Updated))
 			{
-				Test->TestEqual(TEXT("최신 저장 형식으로 갱신"), Updated->SaveVersion, UPDProfileSaveGame::CurrentSaveVersion);
+				Test->TestEqual(TEXT("구버전 자동 변환 없음"), Updated->SaveVersion, 1);
 			}
 			/** 이 시험이 만든 고유 파일만 삭제합니다. 사용자 슬롯을 대상으로 하지 않습니다. */
 			Test->TestTrue(TEXT("출격 시험 파일 정리"), UGameplayStatics::DeleteGameInSlot(SlotName, 0));

@@ -38,10 +38,11 @@ namespace PDProfileSaveRetryTests
 			if (Stage == 0)
 			{
 				Test->TestTrue(TEXT("고유 시험 프로필 생성"), Writer->CreateProfile(OwnerId, SlotId, Error));
-				Test->TestTrue(TEXT("세션 바인딩"), Writer->BindSession(FGuid::NewGuid(), Error));
+				SessionId = FGuid::NewGuid();
+				Test->TestTrue(TEXT("세션 바인딩"), Writer->BindSession(SessionId, Error));
 				Writer->SetDebugSaveFailures(1);
 				Test->TestTrue(TEXT("앞선 일반 저장 접수"), Writer->RequestSave(Error) > 0);
-				Writer->CommitConfirmedItems(FPDPersonalItemSnapshot(), Validator.Get(), Error);
+				ApplyProgress(1, 100, Error);
 				Test->TestTrue(TEXT("최종 종료 저장을 큐에 추가"), Writer->RequestSave(Error, true) > 0);
 				Stage = 1;
 				return false;
@@ -55,9 +56,10 @@ namespace PDProfileSaveRetryTests
 				Test->TestTrue(TEXT("실패 뒤에도 최신 캐시 유지"), Writer->IsDirty());
 				Test->TestTrue(TEXT("대기 중 UI Busy 유지"), Writer->IsBusy());
 				Test->TestEqual(TEXT("최초 실패는 재시도 횟수에 포함하지 않음"), Writer->GetSaveRetryAttempt(), 0);
+				Test->TestEqual(TEXT("실패·취소 시 저장 성공 시각 없음"), Writer->GetLastSavedAtUtc(), FDateTime());
+				ApplyProgress(2, 200, Error);
 				/** 개인 거점 복귀처럼 세션 바인딩을 해제해도 예약은 유지돼야 합니다. */
 				Writer->ReleaseSessionBinding();
-				Writer->CommitConfirmedItems(FPDPersonalItemSnapshot(), Validator.Get(), Error);
 				Test->TestEqual(TEXT("재시도 대기 중 최신 Revision 변경"), Writer->GetProfile().ProfileRevision, int64(3));
 				Stage = 2;
 				return false;
@@ -80,6 +82,10 @@ namespace PDProfileSaveRetryTests
 			{
 				Test->TestTrue(TEXT("재시도로 생성된 파일 존재"), Reader->HasProfile());
 				Test->TestEqual(TEXT("취소된 옛 큐 대신 최신 캐시 저장"), Reader->GetProfile().ProfileRevision, int64(3));
+				Test->TestEqual(TEXT("최신 NPC 진행이 재시도 파일에 유지"), Reader->GetProfile().NPCProgress.Money, int64(200));
+				Test->TestEqual(TEXT("재시도는 NPC 변경을 재실행하지 않음"), Reader->GetProfile().NPCProgress.Revision, int64(2));
+				LastSuccessfulTime = Writer->GetLastSavedAtUtc();
+				Test->TestTrue(TEXT("재시도 성공은 실제 성공 시각 기록"), LastSuccessfulTime > FDateTime());
 				Writer->CommitConfirmedItems(FPDPersonalItemSnapshot(), Validator.Get(), Error);
 				Writer->SetDebugSaveFailures(1);
 				Writer->RequestSave(Error, true);
@@ -92,6 +98,7 @@ namespace PDProfileSaveRetryTests
 				{
 					return false;
 				}
+				Test->TestEqual(TEXT("새 저장 실패는 직전 성공 시각 유지"), Writer->GetLastSavedAtUtc(), LastSuccessfulTime);
 				Test->TestTrue(TEXT("대기 중 수동 저장 접수"), Writer->RequestSave(Error, true) > 0);
 				Test->TestFalse(TEXT("수동 저장이 자동 예약을 대체하여 중복 방지"), Writer->IsSaveRetryPending());
 				Stage = 5;
@@ -137,6 +144,20 @@ namespace PDProfileSaveRetryTests
 		}
 
 	private:
+		/** 거래 재실행 없이 테스트용 서버 확정 사본만 기존 체크포인트 API에 전달합니다. */
+		void ApplyProgress(int64 Sequence, int64 Money, FString& Error)
+		{
+			FPDProfileCheckpoint Checkpoint;
+			Checkpoint.SessionId = SessionId;
+			Checkpoint.ProfileId = Writer->GetProfile().ProfileId;
+			Checkpoint.ResultId = FGuid::NewGuid();
+			Checkpoint.Sequence = Sequence;
+			Checkpoint.NPCProgress.Money = Money;
+			Checkpoint.NPCProgress.Revision = Sequence;
+			Test->TestTrue(TEXT("재시도 중 최신 진행 확정"), Writer->CommitCheckpoint(Checkpoint, Validator.Get(), Error));
+		}
+		FGuid SessionId;
+		FDateTime LastSuccessfulTime;
 		FAutomationTestBase* Test;
 		TStrongObjectPtr<UGameInstance> Instance;
 		TStrongObjectPtr<UGameInstance> ReaderInstance;

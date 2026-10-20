@@ -186,6 +186,11 @@ namespace PDProfileDebug
 				Profile->IsSaveRetryPending(), Profile->GetSaveRetryAttempt(),
 				Data.bHasItemSnapshot, Data.Items.Inventory.Num(), Data.Items.Equipment.Num(), Data.Items.Stash.Num(),
 				*Data.ActiveRaidId.ToString(), *Data.ResolvedRaidId.ToString(), Profile->DidRecoverUnfinishedRaid());
+			UE_LOG(LogPDSession, Display, TEXT("PD.Profile.Progress: Schema=%d Money=%lld NPCRevision=%lld Accepted=%d Completed=%d ItemUnlocks=%d Services=%d Regions=%d Research=%d LastAbility=%s LastSavedAtUtc=%s"),
+				Data.NPCProgress.SchemaVersion, Data.NPCProgress.Money, Data.NPCProgress.Revision,
+				Data.NPCProgress.AcceptedQuests.Num(), Data.NPCProgress.CompletedQuests.Num(), Data.NPCProgress.UnlockedItems.Num(),
+				Data.NPCProgress.UnlockedServices.Num(), Data.NPCProgress.UnlockedRegions.Num(), Data.NPCProgress.ResearchLevels.Num(),
+				*Data.LastSelectedAbility.ToString(), *Profile->GetLastSavedAtUtc().ToIso8601());
 			return;
 		}
 		else
