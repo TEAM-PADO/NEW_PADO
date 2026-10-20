@@ -1,0 +1,302 @@
+#if WITH_DEV_AUTOMATION_TESTS && !UE_BUILD_SHIPPING
+
+#include "Character/PDPlayerController.h"
+#include "Algo/Reverse.h"
+#include "Core/Profile/PDProfileSubsystem.h"
+#include "Core/Profile/PDSessionProfileSubsystem.h"
+#include "Core/Station/PDStationGameMode.h"
+#include "Core/Station/PDStationGameState.h"
+#include "Engine/GameInstance.h"
+#include "Engine/LocalPlayer.h"
+#include "Inventory/PDInventoryCommandComponent.h"
+#include "Item/Definition/PDItemDefinition.h"
+#include "Misc/AutomationTest.h"
+#include "NativeGameplayTags.h"
+#include "NPC/PDServiceNPC.h"
+#include "NPC/Service/PDServiceComponent.h"
+#include "NPC/Service/Struct/PDServiceQuestData.h"
+#include "NPC/Service/Struct/PDServiceResearchData.h"
+#include "Tests/PDCharacterTestUtils.h"
+#include "Tests/PDTestWorldUtils.h"
+#include "UObject/StrongObjectPtr.h"
+#include "UObject/UnrealType.h"
+
+namespace PDNPCProfileLinkTests
+{
+	UE_DEFINE_GAMEPLAY_TAG_STATIC(Material, "Item.Id.Test.NPCProfileMaterial");
+
+	/** 사용자 파일·NPC 소스 수정 없이 기존 월드·인벤토리 API와 시험용 정의 테이블만 사용합니다. */
+	struct FContext
+	{
+		FWorldContext* WorldContext = nullptr;
+		UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(WorldContext);
+		APDPlayerController* Controller = World->SpawnActor<APDPlayerController>();
+		ATPSCharacterBase* Body = PDCharacterTestUtils::SpawnPlayerCharacter(World);
+		UPDInventoryComponent* Inventory = UPDInventoryComponent::FindForPawn(Body);
+		UPDServiceComponent* Services = Controller->FindComponentByClass<UPDServiceComponent>();
+		APDStationGameState* Station = World->SpawnActor<APDStationGameState>();
+		TStrongObjectPtr<UGameInstance> Instance{NewObject<UGameInstance>()};
+		TStrongObjectPtr<UPDSessionProfileSubsystem> Server{NewObject<UPDSessionProfileSubsystem>(Instance.Get())};
+		TStrongObjectPtr<UDataTable> Quests{NewObject<UDataTable>()};
+		TStrongObjectPtr<UDataTable> Research{NewObject<UDataTable>()};
+		TStrongObjectPtr<UDataTable> NPCs{NewObject<UDataTable>()};
+		FPDProfileData Profile;
+		bool bValid = false;
+
+		FContext()
+		{
+			if (!World || !Controller || !Body || !Inventory || !Services || !Station) { return; }
+			Controller->PlayerState = Body->GetPlayerState();
+			Controller->Player = NewObject<ULocalPlayer>(GEngine);
+			Controller->Possess(Body);
+			World->SetGameState(Station);
+			FPDStationSnapshot* State = FindFProperty<FStructProperty>(APDStationGameState::StaticClass(), TEXT("Snapshot"))
+				->ContainerPtrToValuePtr<FPDStationSnapshot>(Station);
+			State->Participants.AddDefaulted_GetRef().PlayerState = Controller->PlayerState;
+			UPDItemDefinition* Definition = NewObject<UPDItemDefinition>();
+			Definition->ItemId = Material;
+			Definition->MaxStackSize = 20;
+			Definition->Presentation.StaticMesh = NewObject<UStaticMesh>(Definition);
+			if (!PDCharacterTestUtils::GiveItemCatalog(Body, {Definition})) { return; }
+			Inventory->ServerCreateItem(Material, 2);
+			if (Inventory->GetEntries().IsEmpty()) { return; }
+			Quests->RowStruct = FPDServiceQuestData::StaticStruct();
+			for (FName Id : {FName(TEXT("Q_A")), FName(TEXT("Q_B")), FName(TEXT("Q_C"))})
+			{
+				FPDServiceQuestData Quest;
+				Quest.NpcId = TEXT("NPC_Test");
+				Quest.UnlockServices = {FName(TEXT("Research"))};
+				Quest.UnlockRegions = {FName(TEXT("Region_Next"))};
+				Quests->AddRow(Id, Quest);
+			}
+			Research->RowStruct = FPDServiceResearchData::StaticStruct();
+			FPDServiceResearchData ResearchRow;
+			ResearchRow.Costs.Init(1, 5);
+			Research->AddRow(TEXT("R"), ResearchRow);
+			/** NPC private 구현을 변경하지 않고 직렬화 설정 속성에 시험 테이블을 주입합니다. */
+			FindFProperty<FSoftObjectProperty>(UPDServiceComponent::StaticClass(), TEXT("ServiceQuests"))
+				->SetPropertyValue_InContainer(Services, FSoftObjectPtr(Quests.Get()));
+			FindFProperty<FSoftObjectProperty>(UPDServiceComponent::StaticClass(), TEXT("ServiceResearch"))
+				->SetPropertyValue_InContainer(Services, FSoftObjectPtr(Research.Get()));
+			NPCs->RowStruct = FPDNPCData::StaticStruct();
+			FPDNPCData NPC;
+			NPC.Quests = {TEXT("Q_A"), TEXT("Q_B"), TEXT("Q_C")};
+			NPCs->AddRow(TEXT("NPC_Test"), NPC);
+			APDServiceNPC* Actor = World->SpawnActor<APDServiceNPC>(FVector(100.f, 0.f, 0.f), FRotator::ZeroRotator);
+			Actor->SetData(NPCs.Get(), TEXT("NPC_Test"));
+			Controller->GetInventoryCommandComponent()->ServerOpenService(Actor);
+			Profile.ProfileId = FGuid::NewGuid();
+			Profile.ProfileRevision = 1;
+			Profile.bHasItemSnapshot = true;
+			Profile.Items = Inventory->MakeSnapshot();
+			Profile.NPCProgress.Money = 100;
+			Profile.NPCProgress.Revision = 7;
+			Profile.NPCProgress.CompletedQuests = {TEXT("Q_A")};
+			Profile.NPCProgress.UnlockedServices = {TEXT("Research")};
+			Profile.NPCProgress.UnlockedRegions = {TEXT("Region_Next")};
+			Server->ResetSession();
+			bValid = true;
+		}
+
+		~FContext() { PDTestWorldUtils::DestroyTestWorld(World); }
+	};
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDNPCProfileLinkTest, "PADO.Core.ProfileSync.NPCLink",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+/** 실제 의뢰 요청에서 Controller 구독·접수·동기 콜백 차단·기존 체크포인트·맵 복원까지 연결합니다. */
+bool FPDNPCProfileLinkTest::RunTest(const FString& Parameters)
+{
+	using namespace PDNPCProfileLinkTests;
+	FContext Context;
+	if (!TestTrue(TEXT("NPC 연결 시험 환경"), Context.bValid)) { return false; }
+	FString Error;
+	Context.Controller->ProfileParticipantId = TEXT("OwnerA");
+	if (!TestTrue(TEXT("기존 Controller에서 물품·NPC 복원 연결: ") + Error,
+		Context.Controller->InitializeNPCSessionProfile(Context.Server.Get(), &Context.Profile, Error))) { return false; }
+	TestTrue(TEXT("양쪽 완료 후에만 준비 상태 허용"), Context.Controller->IsSessionProfileReady() && Context.Services->IsProgressRestored());
+	TestEqual(TEXT("재화 복원"), Context.Services->GetRuntimeState().Money, int64(100));
+	TestEqual(TEXT("복원으로 NPC 개정 증가 없음"), Context.Services->GetRuntimeState().Revision, int64(7));
+	TestTrue(TEXT("맵 없는 예약 지역 해금 복원"), Context.Services->GetRuntimeState().UnlockedRegions.Contains(TEXT("Region_Next")));
+	TestTrue(TEXT("복원 자체를 거래 접수로 기록하지 않음"), Context.Server->FindProfile(TEXT("OwnerA"))->NPCReceipts.IsEmpty());
+	const FGuid FirstGeneration = Context.Services->GetPersistenceContext().RestoreGenerationId;
+	const FGuid RequestContext = Context.Services->GetPersistenceContext().RequestContextId;
+	Context.Inventory->ServerCreateItem(Material, 1);
+	const int32 BeforeRepeat = Context.Inventory->GetRevision();
+	TestTrue(TEXT("반복 초기화 성공"), Context.Controller->InitializeNPCSessionProfile(Context.Server.Get(), &Context.Profile, Error));
+	TestEqual(TEXT("반복 초기화로 현재 물품을 되돌리지 않음"), Context.Inventory->CountByItemId(Material), 3);
+	TestEqual(TEXT("반복 초기화로 물품 개정 증가 없음"), Context.Inventory->GetRevision(), BeforeRepeat);
+	TestEqual(TEXT("같은 초기화는 복원 세대 유지"), Context.Services->GetPersistenceContext().RestoreGenerationId, FirstGeneration);
+
+	bool bMixedSaveRejected = false;
+	const FDelegateHandle RuntimeHandle = Context.Services->OnRuntimeChanged.AddLambda([&]
+	{
+		FPDProfileCheckpoint DuringCommit;
+		FString Rejection;
+		bMixedSaveRejected = !Context.Server->CreateExitCheckpoint(TEXT("OwnerA"), Context.Inventory, DuringCommit, Rejection);
+	});
+	FPDServiceRequest Request;
+	Request.RequestId = 1;
+	Request.Service = EPDServiceType::QuestAccept;
+	Request.NpcId = TEXT("NPC_Test");
+	Request.DefinitionId = TEXT("Q_B");
+	Request.ViewRevision = 7;
+	TestTrue(TEXT("기존 서버 요청 진입점으로 의뢰 수락"), Context.Services->SendServiceRequest(Request));
+	TestTrue(TEXT("확정 통지 전 새 물품·옛 진행 혼합 저장 차단"), bMixedSaveRejected);
+	const FPDSessionPlayerProfile* Cached = Context.Server->FindProfile(TEXT("OwnerA"));
+	if (!TestNotNull(TEXT("거래 후 서버 프로필"), Cached) ||
+		!TestTrue(TEXT("거래 후 물품 사본 존재"), Cached && !Cached->RuntimeItems.Inventory.IsEmpty())) { return false; }
+	TestEqual(TEXT("실제 NPC 확정 이벤트가 서버 캐시에 연결"), Cached->RuntimeNPCProgress.Revision, int64(8));
+	TestTrue(TEXT("수락 의뢰 반영"), Cached->RuntimeNPCProgress.AcceptedQuests.Contains(TEXT("Q_B")));
+	TestEqual(TEXT("최신 물품도 같은 사본에 반영"), Cached->RuntimeItems.Inventory[0].Item.Quantity, 3);
+	TestEqual(TEXT("확정 접수는 한 건"), Cached->NPCReceipts.Num(), 1);
+	TestFalse(TEXT("접수만으로 파일 저장 대기·출격 차단 상태를 만들지 않음"), Cached->HasUnfinishedCheckpoint());
+	const FPDServiceSaveNotification* Notice = Context.Services->FindSaveNotification(1);
+	if (TestNotNull(TEXT("기존 NPC 접수 알림 수신"), Notice))
+	{
+		TestTrue(TEXT("접수는 저장 성공이 아님"), Notice->State == EPDServiceFileSaveState::NotScheduled && Notice->SaveRequestId == 0);
+	}
+	Context.Services->SendServiceRequest(Request);
+	TestEqual(TEXT("NPC 요청 재전달은 중복 거래·접수 없음"), Cached->NPCReceipts.Num(), 1);
+	TestEqual(TEXT("중복 요청은 진행 개정 유지"), Cached->RuntimeNPCProgress.Revision, int64(8));
+	Request.RequestId = 2;
+	Request.DefinitionId = TEXT("Q_C");
+	Request.ViewRevision = 8;
+	Context.Services->SendServiceRequest(Request);
+	TestEqual(TEXT("연속 거래 진행 보관"), Cached->RuntimeNPCProgress.Revision, int64(9));
+	TestEqual(TEXT("연속 거래별 접수 보관"), Cached->NPCReceipts.Num(), 2);
+	Context.Services->OnRuntimeChanged.Remove(RuntimeHandle);
+	FPDProfileCheckpoint Checkpoint;
+	if (!TestTrue(TEXT("기존 체크포인트 생성"), Context.Server->CreateCheckpoint(TEXT("OwnerA"), Context.Inventory, Checkpoint, Error)) ||
+		!TestTrue(TEXT("체크포인트 물품 존재"), !Checkpoint.Items.Inventory.IsEmpty())) { return false; }
+	TestEqual(TEXT("NPC 접수와 일반 저장은 같은 순번 공간"), Checkpoint.Sequence, int64(3));
+	TestEqual(TEXT("기존 저장 사본에 최신 NPC 진행 포함"), Checkpoint.NPCProgress.Revision, int64(9));
+	TestEqual(TEXT("기존 저장 사본의 물품 시점 일치"), Checkpoint.Items.Inventory[0].Item.Quantity, 3);
+	TestTrue(TEXT("기존 파일 완료 ACK 유지"), Context.Server->AcknowledgeCheckpoint(TEXT("OwnerA"), Checkpoint.ResultId, true, 2, Error));
+
+	APDPlayerState* NextState = PDCharacterTestUtils::SpawnPlayerState(Context.World);
+	UPDInventoryComponent* NextInventory = NextState->GetInventoryComponent();
+	NextInventory->SetCatalogOverride(const_cast<UPDItemCatalog*>(Context.Inventory->GetCatalog()));
+	Context.Controller->PlayerState = NextState;
+	TestTrue(TEXT("새 PlayerState로 물품·진행 함께 복원"), Context.Controller->InitializeNPCSessionProfile(Context.Server.Get(), nullptr, Error));
+	TestEqual(TEXT("맵 이동 후 최신 휴대품"), NextInventory->CountByItemId(Material), 3);
+	TestEqual(TEXT("맵 이동 후 최신 NPC 진행"), Context.Services->GetRuntimeState().Revision, int64(9));
+	TestEqual(TEXT("같은 세션·프로필의 NPC 요청 문맥 유지"), Context.Services->GetPersistenceContext().RequestContextId, RequestContext);
+	TestTrue(TEXT("새 인벤토리 복원은 새 복원 세대"), Context.Services->GetPersistenceContext().RestoreGenerationId != FirstGeneration);
+	TestEqual(TEXT("맵 이동으로 접수 순번을 다시 만들지 않음"), Cached->LastResultSequence, int64(3));
+	const UFunction* Failure = APDPlayerController::StaticClass()->FindFunctionByName(TEXT("ClientProfileInitializationFailed"));
+	if (TestNotNull(TEXT("초기화 실패는 소유자 통지"), Failure))
+	{
+		TestTrue(TEXT("실패 통지는 Reliable Client RPC"), Failure->HasAllFunctionFlags(static_cast<EFunctionFlags>(FUNC_Net | FUNC_NetReliable | FUNC_NetClient)));
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDNPCCommitBoundaryTest, "PADO.Core.ProfileSync.NPCCommitBoundary",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+/** 다른 소유자·세대·옛 개정·중복 충돌을 거절하며 접수는 인벤토리 명령을 재실행하지 않음을 검증합니다. */
+bool FPDNPCCommitBoundaryTest::RunTest(const FString& Parameters)
+{
+	using namespace PDNPCProfileLinkTests;
+	FContext Context;
+	if (!TestTrue(TEXT("NPC 접수 시험 환경"), Context.bValid)) { return false; }
+	FString Error;
+	Context.Services->OnProgressCommitted.AddLambda([](const FPDServiceCommittedSnapshot&) {});
+	if (!TestTrue(TEXT("서버 NPC 초기화"), Context.Server->InitializeNPCProfile(TEXT("OwnerA"), &Context.Profile, Context.Inventory, Context.Services, Error))) { return false; }
+	FPDServiceCommittedSnapshot Snapshot;
+	Snapshot.Context = Context.Services->GetPersistenceContext();
+	Snapshot.NpcRequestId = 1;
+	Snapshot.NpcId = TEXT("NPC_Test");
+	Snapshot.Service = EPDServiceType::Buy;
+	Snapshot.Progress = Context.Profile.NPCProgress;
+	Snapshot.Progress.Revision = 8;
+	Snapshot.Progress.Money = 90;
+	Snapshot.Progress.UnlockedServices = {TEXT("Research"), TEXT("Trade")};
+	Snapshot.Items = Context.Inventory->MakeSnapshot();
+	FPDServiceCheckpointReceipt Receipt;
+	const int32 InventoryRevision = Context.Inventory->GetRevision();
+	TestTrue(TEXT("동일 시점 사본 접수"), Context.Server->AcceptNPCCommittedSnapshot(TEXT("OwnerA"), Snapshot, Context.Inventory, Receipt, Error));
+	const FGuid Result = Receipt.ResultId;
+	TestEqual(TEXT("접수는 물품 명령을 다시 실행하지 않음"), Context.Inventory->GetRevision(), InventoryRevision);
+	TestTrue(TEXT("동일 사본 재전달은 같은 접수"), Context.Server->AcceptNPCCommittedSnapshot(TEXT("OwnerA"), Snapshot, Context.Inventory, Receipt, Error));
+	TestEqual(TEXT("중복 접수의 ResultId 유지"), Receipt.ResultId, Result);
+	FPDServiceCommittedSnapshot Reordered = Snapshot;
+	Algo::Reverse(Reordered.Progress.UnlockedServices);
+	TestTrue(TEXT("집합 순서만 다른 재전달은 같은 접수"), Context.Server->AcceptNPCCommittedSnapshot(TEXT("OwnerA"), Reordered, Context.Inventory, Receipt, Error));
+	TestEqual(TEXT("집합 순서 변경은 ResultId 유지"), Receipt.ResultId, Result);
+	FPDServiceCommittedSnapshot Invalid = Snapshot;
+	Invalid.Progress.Money = 5000;
+	TestFalse(TEXT("같은 요청의 다른 값 거절"), Context.Server->AcceptNPCCommittedSnapshot(TEXT("OwnerA"), Invalid, Context.Inventory, Receipt, Error));
+	Invalid = Snapshot;
+	Invalid.Context.RestoreGenerationId = FGuid::NewGuid();
+	TestFalse(TEXT("옛·다른 복원 세대 거절"), Context.Server->AcceptNPCCommittedSnapshot(TEXT("OwnerA"), Invalid, Context.Inventory, Receipt, Error));
+	TestFalse(TEXT("다른 참가자 이름으로 접수 불가"), Context.Server->AcceptNPCCommittedSnapshot(TEXT("OwnerB"), Snapshot, Context.Inventory, Receipt, Error));
+	Invalid = Snapshot;
+	Invalid.NpcRequestId = 2;
+	TestFalse(TEXT("새 요청 번호의 같은 진행 개정 거절"), Context.Server->AcceptNPCCommittedSnapshot(TEXT("OwnerA"), Invalid, Context.Inventory, Receipt, Error));
+	Invalid.Progress.Revision = 9;
+	Invalid.Items.Version = -1;
+	TestFalse(TEXT("물품 검증 실패는 NPC만 부분 반영하지 않음"), Context.Server->AcceptNPCCommittedSnapshot(TEXT("OwnerA"), Invalid, Context.Inventory, Receipt, Error));
+	const FPDSessionPlayerProfile* Cached = Context.Server->FindProfile(TEXT("OwnerA"));
+	TestEqual(TEXT("거절 후 마지막 정상 진행 유지"), Cached->RuntimeNPCProgress.Money, int64(90));
+	TestEqual(TEXT("거절은 결과 순서를 올리지 않음"), Cached->LastResultSequence, int64(1));
+	for (int64 RequestId = 2; RequestId <= 130; ++RequestId)
+	{
+		FPDServiceCommittedSnapshot Next = Snapshot;
+		Next.NpcRequestId = RequestId;
+		Next.Progress.Revision = 7 + RequestId;
+		if (!TestTrue(TEXT("연속 접수"), Context.Server->AcceptNPCCommittedSnapshot(TEXT("OwnerA"), Next, Context.Inventory, Receipt, Error))) { return false; }
+	}
+	TestEqual(TEXT("접수 이력 상한 128개"), Cached->NPCReceipts.Num(), 128);
+	TestFalse(TEXT("이력 만료 요청을 다시 적용하지 않음"), Context.Server->AcceptNPCCommittedSnapshot(TEXT("OwnerA"), Snapshot, Context.Inventory, Receipt, Error));
+	TestEqual(TEXT("만료 재전달 뒤 최신 진행 유지"), Cached->RuntimeNPCProgress.Revision, int64(137));
+	Context.Server->ResetSession();
+	TestFalse(TEXT("세션 파기 후 이전 결과 거절"), Context.Server->AcceptNPCCommittedSnapshot(TEXT("OwnerA"), Snapshot, Context.Inventory, Receipt, Error));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDNPCProfileRestoreFailureTest, "PADO.Core.ProfileSync.NPCRestoreFailure",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+/** 정의 오류는 물품 적용 전에 거절하고, 적용 중 구독 손실은 Complete 실패와 서비스 차단으로 남깁니다. */
+bool FPDNPCProfileRestoreFailureTest::RunTest(const FString& Parameters)
+{
+	using namespace PDNPCProfileLinkTests;
+	FContext Context;
+	if (!TestTrue(TEXT("NPC 복원 실패 시험 환경"), Context.bValid)) { return false; }
+	FString Error;
+	Context.Services->OnProgressCommitted.AddLambda([](const FPDServiceCommittedSnapshot&) {});
+	FPDProfileData Invalid = Context.Profile;
+	Invalid.NPCProgress.AcceptedQuests = {TEXT("Q_Removed")};
+	Invalid.Items.Inventory[0].Item.Quantity = 1;
+	const int32 Before = Context.Inventory->GetRevision();
+	TestFalse(TEXT("없는 정의는 복원 실패"), Context.Server->InitializeNPCProfile(TEXT("OwnerA"), &Invalid, Context.Inventory, Context.Services, Error));
+	TestEqual(TEXT("NPC 사전 검증 실패는 물품 적용 전 거절"), Context.Inventory->GetRevision(), Before);
+	TestFalse(TEXT("복원 실패는 서비스 차단"), Context.Services->IsProgressRestored());
+	TestNull(TEXT("사전 검증 실패는 서버 프로필도 등록하지 않음"), Context.Server->FindProfile(TEXT("OwnerA")));
+	TestEqual(TEXT("원본 제출 사본 유지"), Invalid.Items.Inventory[0].Item.Quantity, 1);
+	const FDelegateHandle Interrupt = Context.Services->OnRuntimeChanged.AddLambda([&]
+	{
+		Context.Services->OnProgressCommitted.Clear();
+	});
+	TestFalse(TEXT("부분 적용 뒤 구독이 사라지면 Complete 실패"),
+		Context.Server->InitializeNPCProfile(TEXT("OwnerA"), &Context.Profile, Context.Inventory, Context.Services, Error));
+	TestFalse(TEXT("부분 적용은 서비스 완료로 표시하지 않음"), Context.Services->IsProgressRestored());
+	FPDProfileCheckpoint Checkpoint;
+	TestFalse(TEXT("부분 복원 상태로 종료 저장 사본 생성 금지"), Context.Server->CreateExitCheckpoint(TEXT("OwnerA"), Context.Inventory, Checkpoint, Error));
+	Context.Services->OnRuntimeChanged.Remove(Interrupt);
+	Context.Services->OnProgressCommitted.AddLambda([](const FPDServiceCommittedSnapshot&) {});
+	TestTrue(TEXT("실패한 적용을 완료로 기록하지 않아 새 복원 가능"),
+		Context.Server->InitializeNPCProfile(TEXT("OwnerA"), nullptr, Context.Inventory, Context.Services, Error));
+	TestTrue(TEXT("신규 프로필은 시작 물품 유지"), Context.Inventory->CountByItemId(Material) == 2);
+	APDStationGameMode* Mode = Context.World->SpawnActor<APDStationGameMode>();
+	Mode->GameState = Context.Station;
+	Mode->RejectProfileInitialization(Context.Controller);
+	TestTrue(TEXT("복원 실패자는 기존 나가기 판정으로 차단"), Context.Station->IsPlayerExiting(Context.Controller->PlayerState));
+	TestFalse(TEXT("복원 실패자의 버리기·줍기도 기존 검사로 차단"), Context.Station->CanExchangeItems(Context.Controller->PlayerState));
+	return true;
+}
+
+#endif
