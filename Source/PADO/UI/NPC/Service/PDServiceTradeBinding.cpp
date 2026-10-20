@@ -95,7 +95,8 @@ FPDTradeSnapshot UPDServiceTradeBinding::MakeSnapshot()
 	for (FPDTradeItem& Stack : Snapshot.SellableStacks)
 	{
 		const FPDServiceItemData* Row = Rows.FindRef(Stack.Item.ItemId);
-		Stack.bCanTrade = !bLocked && Row && Row->SellPrice >= 0 && Row->SupplySellPrice < 0 && Stack.Item.LoadedAmmo == 0;
+		// Same rule as the server sale check: positive SellPrice, not loaded.
+		Stack.bCanTrade = !bLocked && Row && Row->SellPrice > 0 && Stack.Item.LoadedAmmo == 0;
 		Stack.UnitPrice = Row ? FMath::Max(Row->SellPrice, 0) : 0;
 		Stack.Description = UPDServiceViewModel::Text(Stack.bCanTrade ? TEXT("Status.RuntimeOnly") : TEXT("Reject.NotSellable"));
 	}

@@ -90,8 +90,13 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	if (!TestNotNull(TEXT("Real quest definitions"), Quests) || !TestNotNull(TEXT("Real research definitions"), Research)) return false;
 	TestEqual(TEXT("All ten planning quests imported"), Quests->GetRowNames().Num(), 10);
 	TestEqual(TEXT("All eight research entries imported"), Research->GetRowNames().Num(), 8);
-	const FPDServiceQuestData* Sniper = Quests->FindRow<FPDServiceQuestData>(TEXT("Quest_Sniper"), TEXT("UI test"));
-	TestTrue(TEXT("OR prerequisites preserved"), Sniper && Sniper->PrerequisiteAny.Num() == 2);
+	const FPDServiceQuestData* Shotgun = Quests->FindRow<FPDServiceQuestData>(TEXT("Quest_Shotgun"), TEXT("UI test"));
+	TestTrue(TEXT("AND prerequisite imported as one group"), Shotgun && Shotgun->Prerequisites.Num() == 1 && Shotgun->Prerequisites[0].AllOf.Num() == 2);
+	const FPDServiceQuestData* Backpack = Quests->FindRow<FPDServiceQuestData>(TEXT("Quest_BackpackT2"), TEXT("UI test"));
+	TestTrue(TEXT("OR prerequisite imported as groups"), Backpack && Backpack->Prerequisites.Num() == 2);
+	const FPDServiceQuestData* Boss = Quests->FindRow<FPDServiceQuestData>(TEXT("Quest_Boss_CityHall"), TEXT("UI test"));
+	TestTrue(TEXT("Accepted prerequisite state imported"), Boss && Boss->Prerequisites.Num() == 3
+		&& Boss->Prerequisites[0].AllOf.Num() == 1 && Boss->Prerequisites[0].AllOf[0].State == EPDServiceQuestState::Accepted);
 	TArray<UWidget*> Widgets;
 	Screen->WidgetTree->GetAllWidgets(Widgets);
 	const FTextProperty* ButtonText = FindFProperty<FTextProperty>(UPDButtonBase::StaticClass(), TEXT("ButtonText"));
@@ -129,6 +134,43 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		const UWidget* Detail = Screen->WidgetTree->FindWidget(TEXT("QuestDetail"));
 		TestTrue(TEXT("Quest page has a list column and a detail column"), ListHost && Detail && ListHost->GetParent() == Detail->GetParent());
 	}
+	// 선행 조건 문구: `&` 묶음은 "그리고", 묶음 사이는 "또는", `:Accepted`는 "수락"(통합 #60).
+	const auto QuestTitle = [Quests](const TCHAR* Id)
+	{
+		const FPDServiceQuestData* Row = Quests->FindRow<FPDServiceQuestData>(Id, TEXT("UI test"), false);
+		return Row ? UPDServiceViewModel::Text(*Row->TitleKey.ToString()) : FText::GetEmpty();
+	};
+	const auto SelectQuest = [&](const TCHAR* Id)
+	{
+		const FString Prefix = QuestTitle(Id).ToString() + TEXT(" ");
+		TArray<UWidget*> All;
+		Screen->WidgetTree->GetAllWidgets(All);
+		for (UWidget* Widget : All)
+		{
+			UPDButtonBase* Button = Cast<UPDButtonBase>(Widget);
+			if (Button && ButtonText->GetPropertyValue_InContainer(Button).ToString().StartsWith(Prefix))
+			{
+				Button->OnClicked().Broadcast();
+				return true;
+			}
+		}
+		return false;
+	};
+	const auto HasText = [&](const FText& Expected)
+	{
+		TArray<UWidget*> All;
+		Screen->WidgetTree->GetAllWidgets(All);
+		return All.ContainsByPredicate([&Expected](const UWidget* Widget)
+		{
+			const UCommonTextBlock* Block = Cast<UCommonTextBlock>(Widget);
+			return Block && Block->GetText().EqualTo(Expected);
+		});
+	};
+	const FText PrerequisiteFormat = UPDServiceViewModel::Text(TEXT("Quest.Prerequisite"));
+	TestTrue(TEXT("Shotgun quest selectable"), SelectQuest(TEXT("Quest_Shotgun")));
+	TestTrue(TEXT("AND prerequisite reads 'A and B'"), HasText(FText::Format(PrerequisiteFormat, FText::Join(UPDServiceViewModel::Text(TEXT("Quest.And")),
+		TArray<FText>{QuestTitle(TEXT("Quest_FirstCore")), QuestTitle(TEXT("Quest_ArmorT2"))}))));
+	Capture(TEXT("QuestPrerequisite.png"));
 
 	// 제작: 해금된 제작법이 위, 잠긴 제작법은 아래에 흐리게 두고 해금 조건(그 물건을 여는 의뢰)을 보인다.
 	UDataTable* Items = NewObject<UDataTable>();
@@ -171,6 +213,14 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	Screen->ShowServiceTab(EPDServiceTab::Upgrade);
 	Capture(TEXT("Research.png"));
 	TestEqual(TEXT("Viewing research never upgrades it"), Service->GetRuntimeState().ResearchLevels.Num(), 0);
+	// The boss quest belongs to the core specialist.
+	Screen->ShowQuestTab();
+	TestTrue(TEXT("Boss quest selectable"), SelectQuest(TEXT("Quest_Boss_CityHall")));
+	const FText AcceptedFormat = UPDServiceViewModel::Text(TEXT("Quest.RequirementAccepted"));
+	TestTrue(TEXT("Accepted OR prerequisite reads 'A accepted or B accepted'"), HasText(FText::Format(PrerequisiteFormat, FText::Join(UPDServiceViewModel::Text(TEXT("Quest.Or")),
+		TArray<FText>{FText::Format(AcceptedFormat, QuestTitle(TEXT("Quest_Sniper"))), FText::Format(AcceptedFormat, QuestTitle(TEXT("Quest_ArmorT3"))),
+			FText::Format(AcceptedFormat, QuestTitle(TEXT("Quest_BackpackT3")))}))));
+	Capture(TEXT("QuestBossPrerequisite.png"));
 	return true;
 }
 #endif

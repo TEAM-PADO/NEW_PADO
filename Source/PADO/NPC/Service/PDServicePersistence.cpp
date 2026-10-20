@@ -193,7 +193,8 @@ FPDServiceRestoreResult UPDServiceComponent::BeginProgressRestore(const FPDServi
 		return Make(EPDServiceRestoreCode::InvalidContext, TEXT("Session, profile and restore generation are required"));
 	}
 	if (bExecuting) return Make(EPDServiceRestoreCode::Busy, TEXT("A service request is executing"));
-	const bool bSameOwner = bPersistenceBound && Context.SessionId == BoundContext.SessionId && Context.ProfileId == BoundContext.ProfileId;
+	const TArray<FName> RegionsBefore = GetEffectiveUnlockedRegions();
+	const bool bSameOwner =bPersistenceBound && Context.SessionId == BoundContext.SessionId && Context.ProfileId == BoundContext.ProfileId;
 	const FGuid RequestContextId = bSameOwner ? BoundContext.RequestContextId : FGuid::NewGuid();
 	if (!bSameOwner)
 	{
@@ -213,6 +214,7 @@ FPDServiceRestoreResult UPDServiceComponent::BeginProgressRestore(const FPDServi
 	PreparedProgress = FPDServiceProgressData();
 	FPDServiceRestoreResult Result = Make(EPDServiceRestoreCode::Success);
 	Result.RequestContextId = RequestContextId;
+	NotifyRegionUnlocksIfChanged(RegionsBefore);
 	return Result;
 }
 
@@ -295,12 +297,14 @@ FPDServiceRestoreResult UPDServiceComponent::CompleteProgressRestore(const FPDSe
 		// Services may only open once core receives every committed copy.
 		return Make(EPDServiceRestoreCode::NotPrepared, TEXT("Core has not subscribed to OnProgressCommitted"));
 	}
+	const TArray<FName> RegionsBefore = GetEffectiveUnlockedRegions();
 	bProgressRestored = true;
 	bHasRestoredProgress = true;
 	RestorePhase = ERestorePhase::Completed;
 	FPDServiceRestoreResult Result = Make(EPDServiceRestoreCode::Success);
 	Result.PreparationId = PreparationId;
 	Result.RequestContextId = BoundContext.RequestContextId;
+	NotifyRegionUnlocksIfChanged(RegionsBefore);
 	return Result;
 }
 
@@ -308,10 +312,12 @@ void UPDServiceComponent::AbortProgressRestore(const FPDServicePersistenceContex
 {
 	if (!GetOwner() || !GetOwner()->HasAuthority() || CheckContext(Context) != EPDServiceRestoreCode::Success) return;
 	// Services stay blocked until a new Begin…Complete. Items are not rolled back here; core coordinates that.
+	const TArray<FName> RegionsBefore = GetEffectiveUnlockedRegions();
 	bProgressRestored = false;
 	RestorePhase = ERestorePhase::None;
 	PreparationId.Invalidate();
 	PreparedProgress = FPDServiceProgressData();
+	NotifyRegionUnlocksIfChanged(RegionsBefore);
 }
 
 bool UPDServiceComponent::TryMakeProgressSnapshot(FPDServiceProgressData& OutProgress) const

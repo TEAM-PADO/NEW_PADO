@@ -9,12 +9,56 @@
 #include "Item/Catalog/PDItemCatalog.h"
 #include "Item/Definition/PDItemDefinition.h"
 
+bool UPDServiceComponent::IsQuestRequirementMet(const FPDServiceQuestRequirement& Requirement) const
+{
+	// A completed quest leaves AcceptedQuests, so Accepted also checks CompletedQuests.
+	return RuntimeState.CompletedQuests.Contains(Requirement.QuestId)
+		|| (Requirement.State == EPDServiceQuestState::Accepted && RuntimeState.AcceptedQuests.Contains(Requirement.QuestId));
+}
+
 bool UPDServiceComponent::HasQuestPrerequisite(const FPDServiceQuestData& Quest) const
 {
-	return Quest.PrerequisiteAny.IsEmpty() || Quest.PrerequisiteAny.ContainsByPredicate([this](FName Id)
+	return Quest.Prerequisites.IsEmpty() || Quest.Prerequisites.ContainsByPredicate([this](const FPDServiceQuestPrerequisite& Group)
 	{
-		return RuntimeState.CompletedQuests.Contains(Id);
+		return !Group.AllOf.IsEmpty() && !Group.AllOf.ContainsByPredicate([this](const FPDServiceQuestRequirement& Requirement)
+		{
+			return !IsQuestRequirementMet(Requirement);
+		});
 	});
+}
+
+bool UPDServiceComponent::HasUnlockedRegion(FName RegionId) const
+{
+	return !RegionId.IsNone() && AllowsServiceByPersistence() && RuntimeState.UnlockedRegions.Contains(RegionId);
+}
+
+void UPDServiceComponent::FindQuestsUnlockingRegion(FName RegionId, TArray<FName>& OutQuestIds) const
+{
+	OutQuestIds.Reset();
+	const UDataTable* Quests = GetServiceQuests();
+	if (!Quests || RegionId.IsNone()) return;
+	Quests->ForeachRow<FPDServiceQuestData>(TEXT("Region unlock"), [RegionId, &OutQuestIds](const FName& Id, const FPDServiceQuestData& Quest)
+	{
+		if (Quest.UnlockRegions.Contains(RegionId)) OutQuestIds.Add(Id);
+	});
+}
+
+UPDServiceComponent* UPDServiceComponent::Find(const APlayerState* PlayerState)
+{
+	const APlayerController* Controller = PlayerState ? PlayerState->GetPlayerController() : nullptr;
+	return Controller ? Controller->FindComponentByClass<UPDServiceComponent>() : nullptr;
+}
+
+TArray<FName> UPDServiceComponent::GetEffectiveUnlockedRegions() const
+{
+	return AllowsServiceByPersistence() ? RuntimeState.UnlockedRegions : TArray<FName>();
+}
+
+void UPDServiceComponent::NotifyRegionUnlocksIfChanged(const TArray<FName>& Before)
+{
+	const TArray<FName> After = GetEffectiveUnlockedRegions();
+	const bool bSame = Before.Num() == After.Num() && !After.ContainsByPredicate([&Before](FName Id) { return !Before.Contains(Id); });
+	if (!bSame) OnUnlockedRegionsChanged.Broadcast(*this);
 }
 
 FPDServiceResult UPDServiceComponent::ExecuteProgress(const FPDServiceRequest& Request, const APDServiceNPC& NPC)
@@ -30,6 +74,7 @@ FPDServiceResult UPDServiceComponent::ExecuteProgress(const FPDServiceRequest& R
 		Result.Error = Error;
 		return Result;
 	};
+	const TArray<FName> RegionsBefore = GetEffectiveUnlockedRegions();
 	if (RuntimeState.Revision == MAX_int64) return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Progress revision exhausted"));
 	if (Request.ViewRevision != RuntimeState.Revision) return Fail(EPDServiceResultCode::StaleRevision, TEXT("NPC progress changed"));
 	const APDPlayerController* Controller = Cast<APDPlayerController>(GetOwner());
@@ -136,5 +181,6 @@ FPDServiceResult UPDServiceComponent::ExecuteProgress(const FPDServiceRequest& R
 	Result.NewRevision = RuntimeState.Revision;
 	Result.InventoryRevision = Inventory->GetRevision();
 	OnRuntimeChanged.Broadcast();
+	NotifyRegionUnlocksIfChanged(RegionsBefore);
 	return Result;
 }

@@ -10,6 +10,8 @@ Quest.Available,수락 가능
 Quest.BossManaged,출격 중 조건을 달성하면 자동으로 진행됩니다
 Quest.Prerequisite,선행 의뢰: {0}
 Quest.Or, 또는 
+Quest.And, 그리고 
+Quest.RequirementAccepted,{0} 수락
 Quest.Reward,보상: {0} × {1}
 Quest.Unlock,해금: {0}
 Quest.Accept,의뢰 수락

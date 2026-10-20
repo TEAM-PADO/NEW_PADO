@@ -16,7 +16,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) bool bBuyable = false;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) int32 BuyPrice = 0;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) int32 SellPrice = -1;
-	/** Nonnegative means provenance is required; until L-10 exists these sales are rejected. */
+	/** Kept as imported from Items.csv; not used for sales since provenance tracking was dropped (data README 10-20). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) int32 SupplySellPrice = -1;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) bool bInitiallyUnlocked = false;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) FName CraftNPC;
