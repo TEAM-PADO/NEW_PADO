@@ -99,7 +99,8 @@ bool FPDFallDamageCombatAndContextTest::RunTest(const FString& Parameters)
 	ASC->SetNumericAttributeBase(UPDHealthAttributeSet::GetMaxHealthAttribute(), 200.0f);
 	ASC->SetNumericAttributeBase(UPDHealthAttributeSet::GetHealthAttribute(), 200.0f);
 	ASC->SetNumericAttributeBase(UPDCombatAttributeSet::GetAttackPowerAttribute(), 500.0f);
-	ASC->SetNumericAttributeBase(UPDCombatAttributeSet::GetDefenseAttribute(), 1000.0f);
+	ASC->SetNumericAttributeBase(UPDCombatAttributeSet::GetHeadArmorGradeAttribute(), 3.0f);
+	ASC->SetNumericAttributeBase(UPDCombatAttributeSet::GetBodyArmorGradeAttribute(), 3.0f);
 
 	AActor* Instigator = nullptr;
 	AActor* Causer = nullptr;

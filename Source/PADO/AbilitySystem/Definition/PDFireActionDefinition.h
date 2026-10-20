@@ -45,6 +45,9 @@ public:
 
 	virtual TSubclassOf<UPDGA_Base> GetAbilityClass() const override;
 
+	/** 명중한 뼈가 머리 목록에 있는가. 머리 배율과 헬멧 방어가 같은 판정을 쓴다. */
+	bool IsHeadHit(const FHitResult& Hit) const;
+
 	/** 명중한 뼈가 머리 목록에 있으면 헤드샷 배율, 그 외에는 1을 반환한다. */
 	float GetHitDamageMultiplier(const FHitResult& Hit) const;
 

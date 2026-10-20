@@ -6,6 +6,8 @@
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerState.h"
 #include "GameplayAbilitySpec.h"
+#include "PADO/AI/Boss/PDBossCharacterBase.h"
+#include "PADO/AbilitySystem/Attribute/PDCombatAttributeSet.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "PADO/AbilitySystem/Definition/PDFireActionDefinition.h"
 #include "PADO/AbilitySystem/Fragment/PDActionExecutionContext.h"
@@ -36,10 +38,13 @@ namespace PDFireAction
 		{
 			Context.HitResult = Hit.ToHitResult(Shot.TraceStart, Shot.ShotEnd);
 			Context.bHasHitResult = true;
-			if (const UPDFireActionDefinition* FireDefinition = Cast<UPDFireActionDefinition>(&Definition))
+			const UPDFireActionDefinition* FireDefinition = Cast<UPDFireActionDefinition>(&Definition);
+			// 보스는 전 부위 같은 피해라 머리 배율과 헬멧 판정을 쓰지 않는다.
+			if (FireDefinition && !Context.TargetActor->IsA<APDBossCharacterBase>())
 			{
 				// 대상마다 원래 탄약 배율에서 계산한다. 첫 명중 Hook도 같은 값을 쓴다.
 				Context.DamageMultiplier *= FireDefinition->GetHitDamageMultiplier(Context.HitResult);
+				Context.bHeadHit = FireDefinition->IsHeadHit(Context.HitResult);
 			}
 		}
 		return Context;
@@ -548,7 +553,11 @@ bool UPDGA_FireAction::ProcessShot(
 	if (const UPDWeaponMagazineComponent* Magazine = SourceMagazine.Get())
 	{
 		BaseContext.DamageMultiplier = Magazine->GetLoadedAmmoDamageMultiplier();
+		BaseContext.ArmorPenetration = Magazine->GetLoadedAmmoPenetration();
 	}
+	// 연구 총기 피해는 방어 계산 전 원피해에 곱한다. 사격 경로에만 있어 수류탄에는 적용되지 않는다.
+	BaseContext.DamageMultiplier *= 1.0f + FMath::Max(0.0f,
+		AbilitySystem->GetNumericAttribute(UPDCombatAttributeSet::GetGunDamageBonusAttribute()));
 
 	// 받은 판정을 다시 추적하지 않는다. 지연 한계를 넘으면 명중만 인정하지 않는다.
 	// 쏜 것 자체는 사실이므로 탄약 소비는 그대로 한다.

@@ -151,7 +151,7 @@ private:
 
 	FGameplayEffectSpecHandle MakeEffectSpec(
 		const FPDGameplayEffectRecipeStruct& Recipe,
-		float DamageMultiplier) const;
+		const FPDActionExecutionContext& Context) const;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UPDAbilityDefinition> ActiveDefinition;

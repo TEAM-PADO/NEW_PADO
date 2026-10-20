@@ -9,9 +9,14 @@ TSubclassOf<UPDGA_Base> UPDFireActionDefinition::GetAbilityClass() const
 	return UPDGA_FireAction::StaticClass();
 }
 
+bool UPDFireActionDefinition::IsHeadHit(const FHitResult& Hit) const
+{
+	return !Hit.BoneName.IsNone() && HeadshotBones.Contains(Hit.BoneName);
+}
+
 float UPDFireActionDefinition::GetHitDamageMultiplier(const FHitResult& Hit) const
 {
-	return !Hit.BoneName.IsNone() && HeadshotBones.Contains(Hit.BoneName) &&
+	return IsHeadHit(Hit) &&
 		FMath::IsFinite(HeadshotDamageMultiplier) && HeadshotDamageMultiplier > 0.0f
 		? HeadshotDamageMultiplier : 1.0f;
 }

@@ -7,7 +7,8 @@ const TArray<FGameplayAttribute>& UPDGE_EquipmentStats::GetSupportedAttributes()
 {
 	static const TArray<FGameplayAttribute> Attributes = {
 		UPDHealthAttributeSet::GetMaxHealthAttribute(), UPDMovementAttributeSet::GetMoveSpeedAttribute(),
-		UPDCombatAttributeSet::GetAttackPowerAttribute(), UPDCombatAttributeSet::GetDefenseAttribute()
+		UPDCombatAttributeSet::GetAttackPowerAttribute(), UPDCombatAttributeSet::GetHeadArmorGradeAttribute(),
+		UPDCombatAttributeSet::GetBodyArmorGradeAttribute()
 	};
 	return Attributes;
 }

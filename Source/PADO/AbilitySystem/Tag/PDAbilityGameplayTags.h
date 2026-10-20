@@ -49,6 +49,13 @@ PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_Data_Effect_Duration);
 PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_Data_Damage);
 /** Existing ammo/hit multiplier also scales additive equipment attack power. */
 PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_Data_Damage_Multiplier);
+/** 피해 GE가 공격의 관통력을 받는 SetByCaller 태그다. 없으면 0이다. */
+PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_Data_Damage_Penetration);
+
+/** 피해 Spec의 Asset 태그다. 머리·얼굴 명중이면 헬멧 등급, 없으면 조끼 등급으로 계산한다. */
+PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_Damage_Part_Head);
+/** 피해 Spec의 Asset 태그다. 붙어 있으면 방어 등급을 적용하지 않는다. */
+PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_Damage_IgnoreArmor);
 
 /** 회복 GE가 회복량을 받는 SetByCaller 태그다. */
 PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_Data_Heal);

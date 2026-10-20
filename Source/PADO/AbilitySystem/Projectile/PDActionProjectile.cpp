@@ -463,6 +463,8 @@ bool APDActionProjectile::InitializeExplosionFragments(
 	PrepareContext.SourceActor = SourceActor;
 	PrepareContext.EffectSourceObject = EffectSourceObject;
 	PrepareContext.DamageMultiplier = DamageMultiplier;
+	// 폭발 피해는 방어 등급을 적용하지 않는다(플레이어 전투 작업문서 1·6절, 10-20 확정).
+	PrepareContext.bIgnoreArmor = true;
 
 	for (int32 Index = 0; Index < SourceFragments.Num(); ++Index)
 	{

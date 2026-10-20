@@ -93,8 +93,8 @@ namespace PDEquipmentTests
 		FFixture(float MaxHealthBonus = 25.0f)
 		{
 			Stat(Helmet, UPDHealthAttributeSet::GetMaxHealthAttribute(), MaxHealthBonus);
-			Stat(Helmet, UPDCombatAttributeSet::GetDefenseAttribute(), 5.0f);
-			Stat(Vest, UPDCombatAttributeSet::GetDefenseAttribute(), 10.0f);
+			Stat(Helmet, UPDCombatAttributeSet::GetHeadArmorGradeAttribute(), 1.0f);
+			Stat(Vest, UPDCombatAttributeSet::GetBodyArmorGradeAttribute(), 1.0f);
 			UPDItemEquipmentTrait* HelmetTrait = const_cast<UPDItemEquipmentTrait*>(Helmet->FindTrait<UPDItemEquipmentTrait>());
 			HelmetTrait->PassiveAbilities.Add(UPDEquipmentTestPassive::StaticClass());
 			HelmetTrait->EquippedEffects.AddDefaulted_GetRef().EffectClass = UPDEquipmentTestEffect::StaticClass();
@@ -152,7 +152,7 @@ bool FPDEquipmentStatsTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Wearable does not select the hand"), F.Inventory->GetSelectedEquipmentSlot(), INDEX_NONE);
 	TestFalse(TEXT("Wearable cannot be drawn through selection RPC"), F.Inventory->ServerSelectEquipmentSlot(2));
 	TestEqual(TEXT("MaxHealth bonus applies"), F.ASC->GetNumericAttribute(UPDHealthAttributeSet::GetMaxHealthAttribute()), 125.0f);
-	TestEqual(TEXT("Helmet defense applies"), F.ASC->GetNumericAttribute(UPDCombatAttributeSet::GetDefenseAttribute()), 5.0f);
+	TestEqual(TEXT("Helmet grade applies"), F.ASC->GetNumericAttribute(UPDCombatAttributeSet::GetHeadArmorGradeAttribute()), 1.0f);
 	FGameplayAbilitySpecHandle PassiveHandle;
 	for (const FGameplayAbilitySpec& Spec : F.ASC->GetActivatableAbilities())
 	{
@@ -175,10 +175,11 @@ bool FPDEquipmentStatsTest::RunTest(const FString& Parameters)
 	const FGameplayAbilitySpec* EndedPassive = F.ASC->FindAbilitySpecFromHandle(PassiveHandle);
 	TestTrue(TEXT("Ended passive keeps its original grant without restarting on cargo changes"), EndedPassive && !EndedPassive->IsActive());
 	TestEqual(TEXT("Vest equipped through same operation"), F.Equip(F.Add(VestId), 3).Status, EPDInventoryCommandStatus::Applied);
-	TestEqual(TEXT("Equipment defense sums"), F.ASC->GetNumericAttribute(UPDCombatAttributeSet::GetDefenseAttribute()), 15.0f);
+	TestEqual(TEXT("Vest grade applies to the body only"), F.ASC->GetNumericAttribute(UPDCombatAttributeSet::GetBodyArmorGradeAttribute()), 1.0f);
+	TestEqual(TEXT("Vest does not add to the helmet grade"), F.ASC->GetNumericAttribute(UPDCombatAttributeSet::GetHeadArmorGradeAttribute()), 1.0f);
 	ATPSCharacterBase* Attacker = PDCharacterTestUtils::SpawnPlayerCharacter(F.World, FVector(500, 0, 0));
 	UPDGE_Damage::ApplyDamage(*Attacker->GetAbilitySystemComponent(), *F.ASC, 20.0f, Attacker);
-	TestEqual(TEXT("Defense changes real damage"), F.ASC->GetNumericAttribute(UPDHealthAttributeSet::GetHealthAttribute()), 95.0f);
+	TestEqual(TEXT("Partless damage uses the vest grade (20 / 2^1)"), F.ASC->GetNumericAttribute(UPDHealthAttributeSet::GetHealthAttribute()), 90.0f);
 	Cast<APDPlayerState>(F.Inventory->GetOwner())->ResetForRespawn();
 	bool bPassiveRestarted = false;
 	for (const FGameplayAbilitySpec& Spec : F.ASC->GetActivatableAbilities())
@@ -187,11 +188,12 @@ bool FPDEquipmentStatsTest::RunTest(const FString& Parameters)
 	}
 	TestTrue(TEXT("Lifecycle reset restarts the equipped passive"), bPassiveRestarted);
 	TestEqual(TEXT("Unequip removes only the helmet"), F.Inventory->ServerExecuteCommand(F.FromEquipment(EPDInventoryCommandType::Unequip, 2)).Status, EPDInventoryCommandStatus::Applied);
-	TestEqual(TEXT("Vest bonus remains"), F.ASC->GetNumericAttribute(UPDCombatAttributeSet::GetDefenseAttribute()), 10.0f);
+	TestEqual(TEXT("Vest grade remains"), F.ASC->GetNumericAttribute(UPDCombatAttributeSet::GetBodyArmorGradeAttribute()), 1.0f);
+	TestEqual(TEXT("Helmet grade removed"), F.ASC->GetNumericAttribute(UPDCombatAttributeSet::GetHeadArmorGradeAttribute()), 0.0f);
 	TestEqual(TEXT("Helmet passive revoked"), F.ASC->GetActivatableAbilities().Num(), Abilities - 1);
 	TestEqual(TEXT("Helmet direct effect removed"), F.ASC->GetNumericAttribute(UPDMovementAttributeSet::GetMoveSpeedAttribute()), 500.0f);
 	Cast<APDPlayerState>(F.Inventory->GetOwner())->ResetForRespawn();
-	TestEqual(TEXT("Remaining equipment restored after effect reset"), F.ASC->GetNumericAttribute(UPDCombatAttributeSet::GetDefenseAttribute()), 10.0f);
+	TestEqual(TEXT("Remaining equipment restored after effect reset"), F.ASC->GetNumericAttribute(UPDCombatAttributeSet::GetBodyArmorGradeAttribute()), 1.0f);
 	return true;
 }
 
@@ -271,7 +273,7 @@ bool FPDEquipmentDeathTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Inventory emptied"), F.Inventory->GetContainer().IsEmpty());
 	TestTrue(TEXT("Equipment emptied"), F.Inventory->GetEquipment().IsEmpty());
 	TestEqual(TEXT("Backpack section deactivated"), F.Inventory->GetBackpackSlotCapacity(), 0);
-	TestEqual(TEXT("Equipment effects removed"), F.ASC->GetNumericAttribute(UPDCombatAttributeSet::GetDefenseAttribute()), 0.0f);
+	TestEqual(TEXT("Equipment effects removed"), F.ASC->GetNumericAttribute(UPDCombatAttributeSet::GetHeadArmorGradeAttribute()), 0.0f);
 	TestEqual(TEXT("Loot preserves all instances"), Loot->GetContainer().GetUsedSlotCount(), 11);
 	return true;
 }
