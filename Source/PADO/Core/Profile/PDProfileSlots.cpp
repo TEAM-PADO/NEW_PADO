@@ -69,6 +69,34 @@ EPDProfileResultCode UPDProfileSubsystem::GetLocalProfileOwnerId(FString& OutOwn
 	return ResolveAccountRules(Online->GetSubsystemName(), bLoggedIn, Id.IsValid() ? Id->ToString() : FString(), PIEInstance, OutOwnerId);
 }
 
+bool UPDProfileSubsystem::CanUseSelectedProfileForSession(FString& OutError) const
+{
+	EPDProfileResultCode Code;
+	if (!CanSelectProfile(OutError, Code))
+	{
+		OutError = DescribeResult(Code);
+		return false;
+	}
+	if (!bHasProfile || SelectedSlotName.IsEmpty() || !Profile.ProfileId.IsValid() || Profile.ProfileRevision <= 0)
+	{
+		OutError = DescribeResult(EPDProfileResultCode::NoProfile);
+		return false;
+	}
+	FString OwnerId;
+	Code = GetLocalProfileOwnerId(OwnerId);
+	if (Code != EPDProfileResultCode::Success || OwnerId != SelectedOwnerId)
+	{
+		OutError = DescribeResult(Code == EPDProfileResultCode::Success ? EPDProfileResultCode::AccountChanged : Code);
+		return false;
+	}
+	if (Profile.ActiveRaidId.IsValid())
+	{
+		OutError = TEXT("미완료 출격 복구와 저장을 완료한 뒤 참가해 주세요.");
+		return false;
+	}
+	return FPDProfileData::ValidatePersistentProgress(Profile.NPCProgress, Profile.LastSelectedAbility, OutError);
+}
+
 FString UPDProfileSubsystem::DescribeResult(const EPDProfileResultCode Code)
 {
 	switch (Code)

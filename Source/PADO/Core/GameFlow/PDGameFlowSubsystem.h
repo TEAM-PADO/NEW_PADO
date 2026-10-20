@@ -16,6 +16,7 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDGameFlowStateChanged, EPDGameFlow
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDGameFlowFailed, const FString&, Error);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDGameFlowPasswordRequired, const FPDPendingJoin&, PendingJoin);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDGameFlowPasswordRejected, const FString&, Error);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDGameFlowProfileSelectionRequired, const FPDPendingJoin&, PendingJoin);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FPDGameFlowSessionSearchComplete, bool, bSuccess, const TArray<FPDSessionEntry>&, Sessions);
 
 /**
@@ -45,6 +46,16 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "PADO|Game Flow")
 	void RequestJoinStation(const FPDSessionEntry& Session);
 
+	/** 참가 대상이 데이터 선택을 기다릴 때 UI가 슬롯 준비·확인 후 명시적으로 호출합니다. 자동 접속하지 않습니다. */
+	UFUNCTION(BlueprintCallable, Category = "PADO|Game Flow")
+	void ContinuePendingJoin();
+	/** 메뉴의 실제 월드·세션·작업 상태와 선택 프로필을 함께 검사하여 생성·참가 버튼에 사용합니다. */
+	UFUNCTION(BlueprintPure, Category = "PADO|Game Flow")
+	bool CanEnterStationSession(FString& OutError) const;
+	/** 설정된 로컬 메뉴 월드인지 확인합니다. 상태 열거형만으로 참가를 허용하지 않습니다. */
+	UFUNCTION(BlueprintPure, Category = "PADO|Game Flow")
+	bool IsInMainMenu() const;
+
 	/** PendingJoin 비밀번호를 제출하고 세션 참가를 요청합니다. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|Game Flow")
 	void SubmitPendingJoinPassword(const FString& Password);
@@ -58,8 +69,8 @@ public:
 	void RetryFailedJoinCleanup();
 	/** 엔진 OnlineSession 확장 지점에서 본인 PendingNetGame의 참가 실패만 처리합니다. */
 	bool TryHandleStationJoinDisconnect(UWorld* FailedWorld, UNetDriver* NetDriver);
-	/** 본인 레이드 서버 연결의 단절만 처리하여 결과 저장 요청과 기존 거점 복귀로 연결합니다. */
-	bool TryHandleRaidDisconnect(UWorld* FailedWorld, UNetDriver* NetDriver);
+	/** 본인 캠프·레이드 서버 연결 단절만 처리하며 기존 손실·저장 정책 후 메뉴로 연결합니다. */
+	bool TryHandleSessionDisconnect(UWorld* FailedWorld, UNetDriver* NetDriver);
 	/** UI 재입력 화면에서 마지막 서버 거절 또는 참가 오류를 읽습니다. */
 	UFUNCTION(BlueprintPure, Category = "PADO|Game Flow")
 	FString GetLastJoinError() const { return LastJoinError; }
@@ -72,9 +83,9 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "PADO|Game Flow")
 	void RequestLeaveSession();
 	/** 서버 승인 후에만 호출합니다. 실패 시 같은 승인으로 재시도할 수 있습니다. */
-	void BeginApprovedPersonalBaseReturn();
+	void BeginApprovedMainMenuReturn();
 	/** 맵 누락을 저장·세션 파기 이전에 검사합니다. */
-	bool ValidatePersonalBaseReturn(FString& OutError) const;
+	bool ValidateMainMenuReturn(FString& OutError) const;
 
 	/** 서버 규칙 승인 전에 목적지 설정과 진행 중인 맵 이동을 검사합니다. */
 	bool ValidatePartyTravel(bool bToRaid, FString& OutError) const;
@@ -114,6 +125,10 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "PADO|Game Flow")
 	FPDGameFlowPasswordRejected OnPasswordRejected;
 
+	/** 참가 후보는 유지하되 선택 프로필이 준비되지 않았을 때 데이터 선택 UI를 요청합니다. */
+	UPROPERTY(BlueprintAssignable, Category = "PADO|Game Flow")
+	FPDGameFlowProfileSelectionRequired OnProfileSelectionRequired;
+
 	UPROPERTY(BlueprintAssignable, Category = "PADO|Game Flow")
 	FPDGameFlowSessionSearchComplete OnSessionSearchComplete;
 
@@ -121,6 +136,10 @@ private:
 	friend class APDStationGameMode;
 	friend class FPDStationJoinFailureTest;
 	friend class FPDRaidPersistenceGateTest;
+	friend class FPDMainMenuFlowTest;
+	/** PIE 접두사·서버 연결·게임 모드를 함께 검사하는 메뉴 경계입니다. */
+	static bool IsMainMenuWorld(const UWorld* World);
+	void BeginPendingJoin();
 	/** 시작 상태의 복제가 늦어도 미완료 기록이 있으면 손실을 적용하며 확정된 탈출 성공은 보존합니다. */
 	static bool ShouldApplyRaidDisconnectLoss(bool bMatchStarted, bool bHasRaidRecord, bool bExtractionConfirmed);
 
@@ -131,15 +150,15 @@ private:
 	FPDPendingJoin PendingJoin;
 	FString PendingJoinPassword;
 
-	EPDGameFlowState FlowState = EPDGameFlowState::PersonalBase;
+	EPDGameFlowState FlowState = EPDGameFlowState::MainMenu;
 	FDelegateHandle PostLoadMapHandle;
 	FDelegateHandle TravelFailureHandle;
 	FDelegateHandle NetworkFailureHandle;
 	bool bHasPendingJoin = false;
 	bool bReturningParty = false;
-	bool bApprovedBaseReturn = false;
-	bool bDestroyForBaseInProgress = false;
-	bool bSessionDestroyedForBase = false;
+	bool bApprovedMenuReturn = false;
+	bool bDestroyForMenuInProgress = false;
+	bool bSessionDestroyedForMenu = false;
 	/** 같은 호스트 단절이 여러 경로에서 통지되어도 손실·저장을 한 번만 반영합니다. */
 	bool bRaidDisconnectHandled = false;
 	bool bClientStationJoin = false;
@@ -163,8 +182,8 @@ private:
 	void HandleFindSessionsComplete(bool bSuccess, const TArray<FPDSessionEntry>& Sessions);
 
 	UFUNCTION()
-	void HandleBaseReturnDestroyComplete(bool bSuccess, const FString& Error);
-	void OpenPersonalBase();
+	void HandleMenuReturnDestroyComplete(bool bSuccess, const FString& Error);
+	void OpenMainMenu();
 	UFUNCTION()
 	void HandleFailedJoinDestroyComplete(bool bSuccess, const FString& Error);
 	/** 정리는 한 번에 한 요청만 수행하고 성공 후에만 다음 참가를 허용합니다. */
@@ -181,7 +200,7 @@ private:
 	void HandlePostLoadMap(UWorld* LoadedWorld);
 	void HandleTravelFailure(UWorld* FailedWorld, ETravelFailure::Type FailureType, const FString& Error);
 	void HandleNetworkFailure(UWorld* FailedWorld, UNetDriver* NetDriver, ENetworkFailure::Type FailureType, const FString& Error);
-	bool CanBeginSessionOperation() const;
+	bool CanBeginSessionOperation(EPDGameFlowState ExpectedState = EPDGameFlowState::MainMenu) const;
 	APlayerController* GetLocalPlayerController() const;
 	FString GetConfiguredMapPackageName(bool bStation) const;
 	void FailFlow(const FString& Error);

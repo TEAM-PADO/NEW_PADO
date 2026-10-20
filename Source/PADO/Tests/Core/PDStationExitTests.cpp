@@ -84,7 +84,7 @@ bool FPDStationExitBoundaryTest::RunTest(const FString& Parameters)
 		TestFalse(TEXT("초기화 전 나가기 거절"), Mode->TryLeaveStation(Controller, Error));
 	}
 	const UFunction* Server = APDPlayerController::StaticClass()->FindFunctionByName(TEXT("ServerLeaveStation"));
-	const UFunction* Client = APDPlayerController::StaticClass()->FindFunctionByName(TEXT("ClientReturnToPersonalBase"));
+	const UFunction* Client = APDPlayerController::StaticClass()->FindFunctionByName(TEXT("ClientReturnToMainMenu"));
 	if (TestNotNull(TEXT("서버 종료 요청 RPC"), Server) && TestNotNull(TEXT("소유자 복귀 RPC"), Client))
 	{
 		TestTrue(TEXT("종료 요청은 서버 Reliable"), Server->HasAllFunctionFlags(static_cast<EFunctionFlags>(FUNC_Net | FUNC_NetReliable | FUNC_NetServer)));

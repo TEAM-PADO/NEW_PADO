@@ -237,6 +237,8 @@ void UPDSessionSubsystem::DestroySession()
 
 	if (!SessionInterface->GetNamedSession(NAME_GameSession))
 	{
+		/** 실제 세션이 없어도 이전 바인딩·서버 캐시가 다음 메뉴 참가로 넘어가지 않게 정리합니다. */
+		ClearActiveSessionAccess();
 		OnDestroyComplete.Broadcast(true, FString());
 		return;
 	}

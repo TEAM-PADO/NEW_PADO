@@ -793,17 +793,17 @@ bool APDRaidGameMode::TryLeaveRaid(APlayerController* Requester, FString& OutErr
 	{
 		if (ReturnIssued.Contains(Requester))
 		{
-			CastChecked<APDPlayerController>(Requester)->ClientReturnToPersonalBase(*Existing,
+			CastChecked<APDPlayerController>(Requester)->ClientReturnToMainMenu(*Existing,
 				IsMatchInProgress() && State->FindRaidParticipant(Requester->PlayerState)->State != EPDRaidParticipantState::Extracted);
 		}
 		return true;
 	}
 	UPDGameFlowSubsystem* Flow = GetGameInstance() ? GetGameInstance()->GetSubsystem<UPDGameFlowSubsystem>() : nullptr;
-	if (!Cast<APDPlayerController>(Requester) || !Flow || !Flow->ValidatePersonalBaseReturn(OutError))
+	if (!Cast<APDPlayerController>(Requester) || !Flow || !Flow->ValidateMainMenuReturn(OutError))
 	{
 		if (OutError.IsEmpty())
 		{
-			OutError = TEXT("코어 Controller와 유효한 개인 거점 설정이 필요합니다.");
+			OutError = TEXT("코어 Controller와 유효한 메인 메뉴 설정이 필요합니다.");
 		}
 		return false;
 	}
@@ -959,7 +959,7 @@ void APDRaidGameMode::AdvanceRaidExits()
 		ReturnIssued.Add(Controller);
 		const APDRaidGameState* State = GetGameState<APDRaidGameState>();
 		const FPDRaidParticipant* Participant = State ? State->FindRaidParticipant(Controller->PlayerState) : nullptr;
-		Controller->ClientReturnToPersonalBase(It.Value(), IsMatchInProgress() && Participant && Participant->State != EPDRaidParticipantState::Extracted);
+		Controller->ClientReturnToMainMenu(It.Value(), IsMatchInProgress() && Participant && Participant->State != EPDRaidParticipantState::Extracted);
 	}
 }
 
