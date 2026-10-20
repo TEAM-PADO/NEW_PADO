@@ -16,6 +16,26 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogPDActionHook, Log, All);
 
+namespace
+{
+	/**
+	 * 서버 쿨다운 확인에서 끝난 것으로 보는 남은 시간이다(초). 서버의 쿨다운 GE는 요청이
+	 * 도착한 시점에 시작하므로, 조종하는 머신이 자기 쿨다운이 끝나 다시 보낸 요청이 도착할
+	 * 때 서버 쪽에는 지연의 흔들림만큼 남아 있을 수 있다.
+	 */
+	constexpr float ServerCooldownLatencyAllowance = 0.5f;
+
+	void AddCooldownFailureTag(FGameplayTagContainer* OptionalRelevantTags)
+	{
+		const FGameplayTag& FailCooldownTag =
+			UAbilitySystemGlobals::Get().ActivateFailCooldownTag;
+		if (OptionalRelevantTags && FailCooldownTag.IsValid())
+		{
+			OptionalRelevantTags->AddTag(FailCooldownTag);
+		}
+	}
+}
+
 UPDGA_Base::UPDGA_Base()
 {
 	InstancingPolicy = EGameplayAbilityInstancingPolicy::InstancedPerActor;
@@ -158,16 +178,34 @@ bool UPDGA_Base::CheckCooldown(
 	// 다른 머신이 조종하는 요청은 그 머신이 자기 시계로 이미 판정했다. 서버의
 	// 쿨다운은 요청이 도착한 시점에 시작해 한 박자 늦게 끝나므로, 여기서 다시
 	// 막으면 지연만큼 정상 요청을 거부하게 된다.
+	// 서버 확인을 켠 Action(캐릭터 능력 등)만 예외로, 서버가 자기 쿨다운 GE로 다시 본다.
+	const FGameplayTag& CooldownTag = Definition->ActionCooldown.CooldownTag;
 	if (!ActorInfo || !ActorInfo->IsLocallyControlled())
 	{
-		return true;
+		if (!ActorInfo || !ActorInfo->IsNetAuthority() ||
+			!Definition->ActionCooldown.bEnforceOnServer)
+		{
+			return true;
+		}
+
+		const UPDAbilitySystemComponent* ServerAbilitySystem =
+			Cast<UPDAbilitySystemComponent>(ActorInfo->AbilitySystemComponent.Get());
+		const float Remaining = ServerAbilitySystem
+			? ServerAbilitySystem->GetActionCooldownRemaining(CooldownTag)
+			: 0.0f;
+		if (Remaining <= ServerCooldownLatencyAllowance)
+		{
+			return true;
+		}
+
+		AddCooldownFailureTag(OptionalRelevantTags);
+		return false;
 	}
 
 	const UAbilitySystemComponent* AbilitySystem =
 		ActorInfo->AbilitySystemComponent.Get();
 	const UPDAbilitySystemComponent* PDAbilitySystem =
 		Cast<UPDAbilitySystemComponent>(AbilitySystem);
-	const FGameplayTag& CooldownTag = Definition->ActionCooldown.CooldownTag;
 	const bool bCoolingDown = PDAbilitySystem
 		? PDAbilitySystem->IsLocalActionCooldownActive(CooldownTag)
 		: AbilitySystem && AbilitySystem->HasMatchingGameplayTag(CooldownTag);
@@ -176,12 +214,7 @@ bool UPDGA_Base::CheckCooldown(
 		return true;
 	}
 
-	const FGameplayTag& FailCooldownTag =
-		UAbilitySystemGlobals::Get().ActivateFailCooldownTag;
-	if (OptionalRelevantTags && FailCooldownTag.IsValid())
-	{
-		OptionalRelevantTags->AddTag(FailCooldownTag);
-	}
+	AddCooldownFailureTag(OptionalRelevantTags);
 	return false;
 }
 
@@ -230,9 +263,29 @@ void UPDGA_Base::ApplyCooldown(
 		: nullptr;
 	if (PDAbilitySystem && ActorInfo->IsLocallyControlled())
 	{
+		const FGameplayTag CooldownTag = Definition->ActionCooldown.CooldownTag;
 		PDAbilitySystem->BeginLocalActionCooldown(
-			Definition->ActionCooldown.CooldownTag,
+			CooldownTag,
 			Definition->ActionCooldown.Duration);
+
+		// 서버 확인을 켠 Action은 서버가 이 활성화를 거부할 수 있다. 거부되면 먼저 시작한
+		// 쿨다운도 되돌린다. 그대로 두면 실제로 쓰지 못한 능력이 쿨다운에 묶인다.
+		FPredictionKey ActivationKey = ActivationInfo.GetActivationPredictionKey();
+		if (Definition->ActionCooldown.bEnforceOnServer &&
+			!ActorInfo->IsNetAuthority() &&
+			ActivationKey.IsValidKey())
+		{
+			TWeakObjectPtr<UPDAbilitySystemComponent> WeakAbilitySystem(PDAbilitySystem);
+			ActivationKey.NewRejectedDelegate().BindLambda(
+				[WeakAbilitySystem, CooldownTag]()
+				{
+					if (UPDAbilitySystemComponent* RejectedAbilitySystem =
+						WeakAbilitySystem.Get())
+					{
+						RejectedAbilitySystem->ClearLocalActionCooldown(CooldownTag);
+					}
+				});
+		}
 	}
 }
 

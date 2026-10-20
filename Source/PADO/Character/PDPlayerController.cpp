@@ -660,6 +660,13 @@ void APDPlayerController::SetupInputComponent()
 	{
 		EnhancedInputComponent->BindAction(TeammateUseAction, ETriggerEvent::Started, this, &ThisClass::HandleTeammateUse);
 	}
+
+	if (CharacterAbilityAction)
+	{
+		EnhancedInputComponent->BindAction(CharacterAbilityAction, ETriggerEvent::Started, this, &ThisClass::HandleCharacterAbilityPressed);
+		EnhancedInputComponent->BindAction(CharacterAbilityAction, ETriggerEvent::Completed, this, &ThisClass::HandleCharacterAbilityReleased);
+		EnhancedInputComponent->BindAction(CharacterAbilityAction, ETriggerEvent::Canceled, this, &ThisClass::HandleCharacterAbilityReleased);
+	}
 }
 
 void APDPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -926,6 +933,22 @@ void APDPlayerController::HandleTeammateUse()
 	if (ATPSCharacterBase* ControlledCharacter = GetTPSCharacter())
 	{
 		ControlledCharacter->UseHeldItemOnTeammate();
+	}
+}
+
+void APDPlayerController::HandleCharacterAbilityPressed()
+{
+	if (ATPSCharacterBase* ControlledCharacter = GetTPSCharacter())
+	{
+		ControlledCharacter->PressCharacterAbility();
+	}
+}
+
+void APDPlayerController::HandleCharacterAbilityReleased()
+{
+	if (ATPSCharacterBase* ControlledCharacter = GetTPSCharacter())
+	{
+		ControlledCharacter->ReleaseCharacterAbility();
 	}
 }
 

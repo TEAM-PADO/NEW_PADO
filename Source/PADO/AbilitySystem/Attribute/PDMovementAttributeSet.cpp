@@ -5,6 +5,7 @@
 
 UPDMovementAttributeSet::UPDMovementAttributeSet()
 	: MoveSpeed(DefaultMoveSpeed)
+	, UnaimedMoveSpeedScale(1.0f)
 {
 }
 
@@ -19,6 +20,11 @@ void UPDMovementAttributeSet::GetLifetimeReplicatedProps(
 		MoveSpeed,
 		COND_None,
 		REPNOTIFY_Always);
+	DOREPLIFETIME_CONDITION_NOTIFY(
+		UPDMovementAttributeSet,
+		UnaimedMoveSpeedScale,
+		COND_None,
+		REPNOTIFY_Always);
 }
 
 void UPDMovementAttributeSet::PreAttributeChange(
@@ -28,7 +34,8 @@ void UPDMovementAttributeSet::PreAttributeChange(
 	Super::PreAttributeChange(Attribute, NewValue);
 
 	// 음수 속도는 뒤로 걷는 것이 아니라 이동 자체를 망가뜨린다.
-	if (Attribute == GetMoveSpeedAttribute())
+	if (Attribute == GetMoveSpeedAttribute() ||
+		Attribute == GetUnaimedMoveSpeedScaleAttribute())
 	{
 		NewValue = FMath::Max(0.0f, NewValue);
 	}
@@ -40,7 +47,8 @@ void UPDMovementAttributeSet::PreAttributeBaseChange(
 {
 	Super::PreAttributeBaseChange(Attribute, NewValue);
 
-	if (Attribute == GetMoveSpeedAttribute())
+	if (Attribute == GetMoveSpeedAttribute() ||
+		Attribute == GetUnaimedMoveSpeedScaleAttribute())
 	{
 		NewValue = FMath::Max(0.0f, NewValue);
 	}
@@ -50,4 +58,10 @@ void UPDMovementAttributeSet::OnRep_MoveSpeed(
 	const FGameplayAttributeData& OldMoveSpeed)
 {
 	GAMEPLAYATTRIBUTE_REPNOTIFY(UPDMovementAttributeSet, MoveSpeed, OldMoveSpeed);
+}
+
+void UPDMovementAttributeSet::OnRep_UnaimedMoveSpeedScale(
+	const FGameplayAttributeData& OldScale)
+{
+	GAMEPLAYATTRIBUTE_REPNOTIFY(UPDMovementAttributeSet, UnaimedMoveSpeedScale, OldScale);
 }

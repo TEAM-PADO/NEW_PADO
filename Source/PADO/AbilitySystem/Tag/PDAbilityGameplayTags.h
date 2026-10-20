@@ -40,6 +40,10 @@ PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_Data_Cooldown_Duration);
 
 /** 이동 속도 배율 GE가 배율을 받는 SetByCaller 태그다. */
 PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_Data_MoveSpeed_Multiplier);
+/** 비조준 이동 속도 배율 GE가 배율을 받는 SetByCaller 태그다. */
+PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_Data_MoveSpeed_UnaimedMultiplier);
+/** 지속시간이 있는 효과 GE가 지속시간을 받는 SetByCaller 태그다. */
+PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_Data_Effect_Duration);
 
 /** 피해 GE가 피해량을 받는 SetByCaller 태그다. */
 PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_Data_Damage);

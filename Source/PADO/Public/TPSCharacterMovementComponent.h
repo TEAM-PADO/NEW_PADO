@@ -67,6 +67,16 @@ public:
 	UFUNCTION(BlueprintPure, Category = "TPS|Movement")
 	float GetExternalSpeedScale() const { return ExternalSpeedScale; }
 
+	/**
+	 * Like the external scale, but applied only while not aiming. The aim intent is
+	 * predicted with the move, so this component decides when it applies.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "TPS|Movement")
+	void SetUnaimedSpeedScale(float NewScale);
+
+	UFUNCTION(BlueprintPure, Category = "TPS|Movement")
+	float GetUnaimedSpeedScale() const { return UnaimedSpeedScale; }
+
 	virtual float GetMaxSpeed() const override;
 	virtual FNetworkPredictionData_Client* GetPredictionData_Client() const override;
 	virtual void UpdateFromCompressedFlags(uint8 Flags) override;
@@ -89,6 +99,7 @@ private:
 	bool bUsingAimRotationRate = false;
 	double NonAimingRotationRateYaw = 540.0;
 	float ExternalSpeedScale = 1.f;
+	float UnaimedSpeedScale = 1.f;
 
 	/** Speed chosen by the predicted intents, before external effects. */
 	float GetIntentSpeed() const;
