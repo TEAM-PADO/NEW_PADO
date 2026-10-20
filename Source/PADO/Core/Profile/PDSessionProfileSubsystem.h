@@ -34,6 +34,10 @@ public:
 	/** 서버 내부 NPC 확정 사본만 접수합니다. 물품·진행을 함께 반영하며 파일 저장은 예약하지 않습니다. */
 	bool AcceptNPCCommittedSnapshot(const FString& ParticipantId, const FPDServiceCommittedSnapshot& Snapshot,
 		const UPDInventoryComponent* Inventory, FPDServiceCheckpointReceipt& OutReceipt, FString& OutError);
+	/** 해당 소유자의 알려진 접수에만 파일 상태를 반영하고 현재 NPC API에 전달합니다. */
+	bool ApplyNPCFileSaveState(const FString& ParticipantId, const FPDServiceSaveNotification& Notification);
+	/** 완료된 현재 NPC 문맥에 접수·파일 상태를 재전달합니다. 프로필이나 거래를 다시 적용하지 않습니다. */
+	void ReplayNPCFileSaveStates(const FString& ParticipantId);
 	/** 여행 직전 서버의 실제 값을 읽습니다. 이 캐시 갱신은 영구 저장을 확정하지 않습니다. */
 	bool CaptureRuntime(const FString& ParticipantId, const UPDInventoryComponent* Inventory, FString& OutError);
 	/** 레이드 귀환에서만 미완료 저장과 독립적으로 최신 서버 상태를 보관합니다. 저장 성공 표시는 바꾸지 않습니다. */
