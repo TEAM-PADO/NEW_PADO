@@ -14,6 +14,11 @@ struct PADO_API FPDSessionPlayerProfile
 	FGuid ProfileId;
 	UPROPERTY()
 	FPDPersonalItemSnapshot RuntimeItems;
+	/** 맵 이동·출격·결과 저장에서도 유지하는 개인 진행입니다. NPC 이벤트 연결은 별도 단계입니다. */
+	UPROPERTY()
+	FPDServiceProgressData RuntimeNPCProgress;
+	UPROPERTY()
+	FName LastSelectedAbility;
 	UPROPERTY()
 	FPDProfileCheckpoint Checkpoint;
 	UPROPERTY()

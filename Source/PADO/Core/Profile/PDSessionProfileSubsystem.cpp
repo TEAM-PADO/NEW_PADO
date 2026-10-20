@@ -41,6 +41,10 @@ bool UPDSessionProfileSubsystem::RegisterProfile(const FString& ParticipantId, c
 		OutError = TEXT("참가자, 프로필 식별자와 서버 인벤토리가 필요합니다.");
 		return false;
 	}
+	if (!FPDProfileData::ValidatePersistentProgress(Submitted.NPCProgress, Submitted.LastSelectedAbility, OutError))
+	{
+		return false;
+	}
 	if (const FPDSessionPlayerProfile* Existing = Profiles.Find(ParticipantId))
 	{
 		if (Existing->ProfileId != Submitted.ProfileId)
@@ -58,6 +62,8 @@ bool UPDSessionProfileSubsystem::RegisterProfile(const FString& ParticipantId, c
 	NewProfile.ProfileId = Submitted.ProfileId;
 	NewProfile.LastSavedClientRevision = Submitted.ProfileRevision;
 	NewProfile.ResolvedRaidId = Submitted.ResolvedRaidId;
+	NewProfile.RuntimeNPCProgress = Submitted.NPCProgress;
+	NewProfile.LastSelectedAbility = Submitted.LastSelectedAbility;
 	/** 신규 프로필은 시작 인벤토리를 유지하고, 서버가 현재 값을 읽어 세션 사본을 만듭니다. */
 	NewProfile.RuntimeItems = Inventory->MakeSnapshot();
 	if (!Inventory->ValidateSnapshot(NewProfile.RuntimeItems, OutError))
@@ -155,6 +161,8 @@ bool UPDSessionProfileSubsystem::CreateCheckpointInternal(const FString& Partici
 	Profile.Checkpoint.ResultId = FGuid::NewGuid();
 	++Profile.Checkpoint.Sequence;
 	Profile.Checkpoint.Items = Profile.RuntimeItems;
+	Profile.Checkpoint.NPCProgress = Profile.RuntimeNPCProgress;
+	Profile.Checkpoint.LastSelectedAbility = Profile.LastSelectedAbility;
 	if (BeginRaidId.IsValid())
 	{
 		Profile.ActiveRaidId = BeginRaidId;

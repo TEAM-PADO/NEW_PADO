@@ -114,6 +114,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "PADO|Profile")
 	FString GetSelectedSlotName() const { return SelectedSlotName; }
 
+	/** 마지막으로 파일 저장에 성공한 사본의 UTC 시각입니다. 새 프로필은 기본값입니다. */
+	UFUNCTION(BlueprintPure, Category = "PADO|Profile")
+	FDateTime GetLastSavedAtUtc() const { return LastSavedAtUtc; }
+
 	/** 마지막 슬롯 로드에서 미완료 출격을 감지해 휴대품을 제거했는지 UI가 조회합니다. */
 	UFUNCTION(BlueprintPure, Category = "PADO|Profile")
 	bool DidRecoverUnfinishedRaid() const { return bRecoveredUnfinishedRaid; }
@@ -130,6 +134,7 @@ public:
 private:
 	friend class FPDProfileSlotRoundTrip;
 	friend class FPDProfileAccountRulesTest;
+	friend class FPDProfilePersistenceFormatTest;
 #if WITH_DEV_AUTOMATION_TESTS
 	/** 독립 시험 계정만 주입하며 Shipping에는 존재하지 않습니다. 실제 Steam·사용자 파일을 시험하지 않습니다. */
 	FString AutomationOwnerId;
@@ -175,6 +180,7 @@ private:
 	FString SelectedSlotName;
 	FString SelectedOwnerId;
 	int64 LastSavedRevision = 0;
+	FDateTime LastSavedAtUtc;
 	int64 NextRequestId = 0;
 	bool bHasProfile = false;
 	bool bRecoveredUnfinishedRaid = false;

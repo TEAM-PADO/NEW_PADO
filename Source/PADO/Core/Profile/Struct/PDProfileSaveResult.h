@@ -16,6 +16,10 @@ struct PADO_API FPDProfileSaveResult
 	UPROPERTY(BlueprintReadOnly)
 	int64 ProfileRevision = 0;
 
+	/** 성공한 저장 사본의 UTC 시각입니다. 실패·취소에는 기본값을 반환합니다. */
+	UPROPERTY(BlueprintReadOnly)
+	FDateTime LastSavedAtUtc;
+
 	UPROPERTY(BlueprintReadOnly)
 	FString SlotName;
 
