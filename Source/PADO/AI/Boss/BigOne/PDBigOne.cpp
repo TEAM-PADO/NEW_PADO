@@ -19,7 +19,7 @@
 APDBigOne::APDBigOne(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
 {
-	// 도약 비행 중에만 Tick을 켠다.
+	// 도약 비행·돌진 중에만 Tick을 켠다.
 	PrimaryActorTick.bCanEverTick = true;
 	PrimaryActorTick.bStartWithTickEnabled = false;
 	AIControllerClass = APDBigOneAIController::StaticClass();
@@ -65,7 +65,9 @@ void APDBigOne::EndPlay(const EEndPlayReason::Type EndPlayReason)
 void APDBigOne::Tick(const float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
-	if (HasAuthority() && bLeapFlying) UpdateLeapFlight(DeltaSeconds);
+	if (!HasAuthority()) return;
+	if (bLeapFlying) UpdateLeapFlight(DeltaSeconds);
+	else if (bCharging) UpdateCharge(DeltaSeconds);
 }
 
 bool APDBigOne::IsInsideArena(const FVector& Location) const
@@ -103,10 +105,30 @@ float APDBigOne::GetSurfaceDistance2D(const AActor* Target) const
 		GetSimpleCollisionRadius() - Target->GetSimpleCollisionRadius();
 }
 
-EPDBigOneAttackPattern APDBigOne::SelectAttack(const AActor* Target, FVector& OutLeapGoal)
+EPDBigOneAttackPattern APDBigOne::SelectAttack(const FPDBigOneAttackContext& Context, FVector& OutGoal)
 {
+	const AActor* Target = Context.Target;
 	if (!HasAuthority() || !IsValid(Target) || IsAttacking()) return EPDBigOneAttackPattern::None;
 	const float Now = GetWorld()->GetTimeSeconds();
+
+	if (!Context.bTargetVisible)
+	{
+		// 가려진 표적: 일정 시간 이상 가려졌고 기억이 남아 있을 때만 돌진을 검토한다. 보이는 표적에게는 돌진하지 않는다.
+		if (!Context.bHasRecentLastSeen || Context.SecondsSinceLastSeen < ChargeHiddenSeconds ||
+			Now < NextChargeTime || Now < NextChargeRetryTime) return EPDBigOneAttackPattern::None;
+		// 거리 기준은 보스 중심부터 저장된 마지막 목격 위치까지의 수평 거리다. 범위 밖은 경로 실패가 아니므로 제한을 걸지 않는다.
+		const float CenterDistance = FVector::Dist2D(GetActorLocation(), Context.LastSeenLocation);
+		if (CenterDistance <= GetSimpleCollisionRadius() || CenterDistance < ChargeMinRange ||
+			CenterDistance > ChargeMaxRange) return EPDBigOneAttackPattern::None;
+		// 결정 시점 검사가 실패하면 공격하지 않고 돌진 검사만 잠시 쉰다.
+		if (!FindChargeGoal(Context.LastSeenLocation, OutGoal) || !IsChargePathClear(GetActorLocation(), OutGoal))
+		{
+			NextChargeRetryTime = Now + ChargeRetryBlockSeconds;
+			return EPDBigOneAttackPattern::None;
+		}
+		return EPDBigOneAttackPattern::Charge;
+	}
+
 	const float Distance = GetSurfaceDistance2D(Target);
 
 	// 가까운 표적은 부채꼴만 고른다. 재사용 대기 중이면 다른 패턴으로 바꾸지 않는다.
@@ -117,8 +139,8 @@ EPDBigOneAttackPattern APDBigOne::SelectAttack(const AActor* Target, FVector& Ou
 	if (Distance > LeapMaxRange || Now < NextLeapTime || Now < NextLeapRetryTime) return EPDBigOneAttackPattern::None;
 
 	// 결정 시점 검사가 실패하면 공격하지 않고 도약 검사만 잠시 쉰다.
-	if (!FindGroundBelow(Target, OutLeapGoal) || !IsLeapGoalValid(OutLeapGoal) ||
-		!HasClearLeapPath(GetActorLocation(), OutLeapGoal))
+	if (!FindGroundBelow(Target, OutGoal) || !IsLeapGoalValid(OutGoal) ||
+		!HasClearLeapPath(GetActorLocation(), OutGoal))
 	{
 		NextLeapRetryTime = Now + LeapRetryBlockSeconds;
 		return EPDBigOneAttackPattern::None;
@@ -126,29 +148,36 @@ EPDBigOneAttackPattern APDBigOne::SelectAttack(const AActor* Target, FVector& Ou
 	return EPDBigOneAttackPattern::Leap;
 }
 
-bool APDBigOne::CanStartAttack(const AActor* Target)
+bool APDBigOne::CanStartAttack(const FPDBigOneAttackContext& Context)
 {
-	FVector LeapGoal;
-	return SelectAttack(Target, LeapGoal) != EPDBigOneAttackPattern::None;
+	FVector Goal;
+	return SelectAttack(Context, Goal) != EPDBigOneAttackPattern::None;
 }
 
-bool APDBigOne::StartAttack(AActor* Target)
+bool APDBigOne::StartAttack(const FPDBigOneAttackContext& Context)
 {
 	if (!IsAlive() || GetEncounterPhase() != EPDBossEncounterPhase::Engaged) return false;
 
-	FVector LeapGoal = FVector::ZeroVector;
-	switch (SelectAttack(Target, LeapGoal))
+	// 공격을 실제로 시작하는 순간 표적·기억·경로 조건을 다시 검증한다.
+	FVector Goal = FVector::ZeroVector;
+	switch (SelectAttack(Context, Goal))
 	{
 	case EPDBigOneAttackPattern::Cone:
-		BeginTelegraph(EPDBigOneAttackPattern::Cone, Target->GetActorLocation(), FVector::ZeroVector, ConeTelegraphSeconds);
+		BeginTelegraph(EPDBigOneAttackPattern::Cone, Context.Target->GetActorLocation(), FVector::ZeroVector, ConeTelegraphSeconds);
 		GetWorldTimerManager().SetTimer(AttackTimer, this, &ThisClass::ExecuteCone,
 			FMath::Max(ConeTelegraphSeconds, KINDA_SMALL_NUMBER), false);
 		return true;
 	case EPDBigOneAttackPattern::Leap:
 		// 결정 순간 찾은 지면 위치를 그대로 착지점으로 고정한다. 이후 표적을 추적하거나 옮기지 않는다.
-		BeginTelegraph(EPDBigOneAttackPattern::Leap, LeapGoal, LeapGoal, LeapTelegraphSeconds);
+		BeginTelegraph(EPDBigOneAttackPattern::Leap, Goal, Goal, LeapTelegraphSeconds);
 		GetWorldTimerManager().SetTimer(AttackTimer, this, &ThisClass::ExecuteLeap,
 			FMath::Max(LeapTelegraphSeconds, KINDA_SMALL_NUMBER), false);
+		return true;
+	case EPDBigOneAttackPattern::Charge:
+		// 결정 순간 마지막 목격 위치로 방향·종료점을 고정한다. 표적이 다시 보여도 바꾸지 않는다.
+		BeginTelegraph(EPDBigOneAttackPattern::Charge, Goal, Goal, ChargeTelegraphSeconds);
+		GetWorldTimerManager().SetTimer(AttackTimer, this, &ThisClass::ExecuteCharge,
+			FMath::Max(ChargeTelegraphSeconds, KINDA_SMALL_NUMBER), false);
 		return true;
 	default:
 		return false;
@@ -267,18 +296,10 @@ void APDBigOne::StopBossActions_Implementation()
 	// 사망·레이드 종료는 즉시 중단하고, 중앙 도착 초기화는 공격 타이머까지 초기화한다.
 	GetWorldTimerManager().ClearTimer(AttackTimer);
 	NextConeTime = 0.0f;
-	NextLeapTime = 0.0f;
-	NextLeapRetryTime = 0.0f;
 	LastAttackRecoverySeconds = 0.0f;
-	bWaitingForAbortLanding = false;
 	const bool bDead = IsDead();
-	if (bLeapFlying)
-	{
-		bLeapFlying = false;
-		SetActorTickEnabled(false);
-		// 레이드 종료는 중력을 복귀시킨다. 사망은 체력 컴포넌트가 이동을 이미 멈췄으므로 이동 모드를 바꾸지 않는다.
-		if (!bDead) GetCharacterMovement()->SetMovementMode(MOVE_Falling);
-	}
+	StopLeap(bDead);
+	StopCharge();
 	if (bDead)
 	{
 		// 사망 시 캡슐 충돌이 꺼지므로 겹침 확인을 끝내고 타이머를 정리한다.

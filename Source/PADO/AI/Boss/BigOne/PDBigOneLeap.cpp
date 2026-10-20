@@ -217,6 +217,20 @@ void APDBigOne::Landed(const FHitResult& Hit)
 	BeginPawnOverlapGraceCheck();
 }
 
+void APDBigOne::StopLeap(const bool bDead)
+{
+	NextLeapTime = 0.0f;
+	NextLeapRetryTime = 0.0f;
+	bWaitingForAbortLanding = false;
+	if (bLeapFlying)
+	{
+		bLeapFlying = false;
+		SetActorTickEnabled(false);
+		// 레이드 종료는 중력을 복귀시킨다. 사망은 체력 컴포넌트가 이동을 이미 멈췄으므로 이동 모드를 바꾸지 않는다.
+		if (!bDead) GetCharacterMovement()->SetMovementMode(MOVE_Falling);
+	}
+}
+
 void APDBigOne::ApplyLeapDamage()
 {
 	UPDAbilitySystemComponent* SourceASC = GetPDAbilitySystemComponent();

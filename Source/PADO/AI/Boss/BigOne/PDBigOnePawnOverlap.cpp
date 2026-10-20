@@ -1,4 +1,4 @@
-// APDBigOne 구현 중 도약 중·착지 후 Pawn 겹침 완화: 응답 전환·복제·겹침 확인·복구
+// APDBigOne 구현 중 도약·돌진 중과 종료 후 Pawn 겹침 완화: 응답 전환·복제·겹침 확인·복구
 #include "PDBigOne.h"
 
 #include "Components/CapsuleComponent.h"
@@ -52,9 +52,9 @@ void APDBigOne::CheckPawnOverlapGrace()
 		EndPawnOverlapGrace();
 		return;
 	}
-	// 비행·낙하 중에는 복구하지 않는다. 공중에서 복구하면 내려오면서 플레이어 위에 겹칠 수 있다.
-	// Landed가 오지 않아도 낙하가 끝나면 이 확인이 이어서 복구한다.
-	if (bLeapFlying || GetCharacterMovement()->IsFalling() || GetCharacterMovement()->IsFlying()) return;
+	// 비행·낙하·돌진 중에는 복구하지 않는다. 공중에서 복구하면 내려오면서 플레이어 위에 겹칠 수 있고,
+	// 돌진 중 복구하면 플레이어가 보스 몸에 막힌다. Landed가 오지 않아도 낙하가 끝나면 이 확인이 이어서 복구한다.
+	if (bLeapFlying || bCharging || GetCharacterMovement()->IsFalling() || GetCharacterMovement()->IsFlying()) return;
 	if (IsOverlappingAnyPlayer()) return;
 	EndPawnOverlapGrace();
 }
