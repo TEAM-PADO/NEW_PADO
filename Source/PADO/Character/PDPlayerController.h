@@ -40,8 +40,6 @@ public:
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	/** 엔진이 Pawn·PlayerState를 파괴하기 전에 레이드 연결 종료 결과를 서버에 전달합니다. */
 	virtual void Destroyed() override;
-	/** BeginPlay 이후 LocalPlayer가 연결된 경우에도 개인 거점 복원을 예약합니다. */
-	virtual void ReceivedPlayer() override;
 
 	/** 코어 GameMode가 참가 및 맵 도착 후 서버 프로필 초기화를 요청합니다. */
 	void InitializeSessionProfile();
@@ -93,9 +91,9 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "PADO|Session")
 	void RequestLeaveSession();
 
-	/** 최종 결과를 기존 비동기 저장 큐에 반영한 뒤 저장 완료를 기다리지 않고 개인 거점으로 복귀합니다. */
+	/** 최종 결과를 기존 비동기 저장 큐에 반영한 뒤 저장 완료를 기다리지 않고 메인 메뉴로 복귀합니다. */
 	UFUNCTION(Client, Reliable)
-	void ClientReturnToPersonalBase(const FPDProfileCheckpoint& FinalCheckpoint, bool bApplyRaidLoss = false);
+	void ClientReturnToMainMenu(const FPDProfileCheckpoint& FinalCheckpoint, bool bApplyRaidLoss = false);
 
 	/** 요청자에게만 승인 또는 거절 사유를 통지합니다. 상태 표시는 GameState를 사용합니다. */
 	UPROPERTY(BlueprintAssignable, Category = "PADO|Station")
@@ -133,8 +131,6 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
-	/** 거점에서 PlayerState와 Pawn 연결이 늦게 끝나도 기존 프로필 복원을 다시 예약합니다. */
-	virtual void OnPossess(APawn* InPawn) override;
 	virtual void SetupInputComponent() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	/** 레이드 관전은 동료 시점만 사용하며 자유 이동용 SpectatorPawn을 생성하지 않습니다. */
@@ -152,21 +148,7 @@ protected:
 
 private:
 	friend class FPDRaidDepartureTest;
-	friend class FPDPersonalBaseProfileRestoreTest;
 	friend class FPDRaidSpectatingTest;
-	/** 개인 거점의 로컬 단독 월드에만 저장 프로필을 적용합니다. 세션 월드는 기존 서버 복원을 사용합니다. */
-	bool IsPersonalBaseProfileWorld() const;
-	/** 초기화·로드 이벤트를 다음 Tick의 한 요청으로 합치며 준비 지연만 제한적으로 재시도합니다. */
-	void QueuePersonalBaseProfileRestore();
-	void HandlePersonalBaseProfileRestore();
-	/** false와 빈 오류는 초기화 대기입니다. 검증 실패는 오류를 반환하며 캐시·인벤토리를 유지합니다. */
-	bool TryRestorePersonalBaseInventory(const FPDProfileData& Profile, FString& OutError);
-	FTimerHandle PersonalBaseRestoreTimer;
-	int32 PersonalBaseRestoreAttempts = 0;
-	/** 같은 대상·프로필 버전의 반복 초기화가 플레이 중 변경을 덮어쓰지 않도록 구분합니다. */
-	TWeakObjectPtr<UPDInventoryComponent> LastBaseProfileInventory;
-	FGuid LastBaseProfileId;
-	int64 LastBaseProfileRevision = 0;
 	/** 저장 연결과 요청 추적은 Controller 수명으로 관리합니다. 영구 데이터는 서브시스템에 둡니다. */
 	FString ProfileParticipantId;
 	/** 소유자에게 서버가 탈출 결과를 전달한 월드입니다. 다음 레이드 월드에는 적용하지 않습니다. */
@@ -265,6 +247,8 @@ private:
 	void HandleOpenedContainerChanged();
 	void HandleQuickslot(int32 Quickslot);
 	void HandleTeammateUse();
+	void HandleCharacterAbilityPressed();
+	void HandleCharacterAbilityReleased();
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|Input", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UInputMappingContext> DefaultMappingContext;
@@ -342,6 +326,10 @@ private:
 	 */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|Input", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UInputAction> TeammateUseAction;
+
+	/** 선택 입력이다. 조종하는 캐릭터의 고유 능력을 쓴다(Started 누름, Completed 뗌). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|Input", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UInputAction> CharacterAbilityAction;
 
 	/** 열어 둔 인벤토리 화면이다. 닫히면 레이어가 놓아 준다. */
 	TWeakObjectPtr<UCommonActivatableWidget> InventoryScreen;

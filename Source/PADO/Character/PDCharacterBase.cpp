@@ -236,6 +236,13 @@ void APDCharacterBase::InitializeAbilitySystem(
 				UPDMovementAttributeSet::GetMoveSpeedAttribute())
 			.AddUObject(this, &APDCharacterBase::HandleMoveSpeedChanged);
 	}
+	if (!UnaimedSpeedScaleChangedHandle.IsValid())
+	{
+		UnaimedSpeedScaleChangedHandle = InAbilitySystem
+			->GetGameplayAttributeValueChangeDelegate(
+				UPDMovementAttributeSet::GetUnaimedMoveSpeedScaleAttribute())
+			.AddUObject(this, &APDCharacterBase::HandleUnaimedSpeedScaleChanged);
+	}
 
 	PushMoveSpeedToMovement();
 }
@@ -260,6 +267,7 @@ void APDCharacterBase::UninitializeAbilitySystem()
 	if (!CurrentAbilitySystem)
 	{
 		MoveSpeedChangedHandle.Reset();
+		UnaimedSpeedScaleChangedHandle.Reset();
 		return;
 	}
 
@@ -270,6 +278,14 @@ void APDCharacterBase::UninitializeAbilitySystem()
 				UPDMovementAttributeSet::GetMoveSpeedAttribute())
 			.Remove(MoveSpeedChangedHandle);
 		MoveSpeedChangedHandle.Reset();
+	}
+	if (UnaimedSpeedScaleChangedHandle.IsValid())
+	{
+		CurrentAbilitySystem
+			->GetGameplayAttributeValueChangeDelegate(
+				UPDMovementAttributeSet::GetUnaimedMoveSpeedScaleAttribute())
+			.Remove(UnaimedSpeedScaleChangedHandle);
+		UnaimedSpeedScaleChangedHandle.Reset();
 	}
 
 	if (CurrentAbilitySystem->GetAvatarActor() != this)
@@ -308,12 +324,36 @@ void APDCharacterBase::PushMoveSpeedToMovement()
 	{
 		ApplyMoveSpeedToMovement(MoveSpeed);
 	}
+
+	const float UnaimedScale = CurrentAbilitySystem->GetGameplayAttributeValue(
+		UPDMovementAttributeSet::GetUnaimedMoveSpeedScaleAttribute(),
+		bFound);
+	if (bFound)
+	{
+		ApplyUnaimedSpeedScaleToMovement(UnaimedScale);
+	}
 }
 
 void APDCharacterBase::HandleMoveSpeedChanged(
 	const FOnAttributeChangeData& ChangeData)
 {
 	ApplyMoveSpeedToMovement(ChangeData.NewValue);
+}
+
+void APDCharacterBase::HandleUnaimedSpeedScaleChanged(
+	const FOnAttributeChangeData& ChangeData)
+{
+	ApplyUnaimedSpeedScaleToMovement(ChangeData.NewValue);
+}
+
+void APDCharacterBase::ApplyUnaimedSpeedScaleToMovement(float Scale)
+{
+	// 조준 중인지는 무브먼트가 이동 예측과 함께 판단하므로 배율만 넘긴다.
+	if (UTPSCharacterMovementComponent* Movement =
+		Cast<UTPSCharacterMovementComponent>(GetCharacterMovement()))
+	{
+		Movement->SetUnaimedSpeedScale(Scale);
+	}
 }
 
 void APDCharacterBase::ApplyMoveSpeedToMovement(float MoveSpeed)

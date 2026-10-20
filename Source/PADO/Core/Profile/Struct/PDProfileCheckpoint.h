@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Inventory/Struct/PDPersonalItemSnapshot.h"
+#include "NPC/Service/Struct/PDServiceProgressData.h"
 #include "PDProfileCheckpoint.generated.h"
 
 /** 서버가 확정한 개인 저장 결과입니다. 로컬 파일 요청 ID와 별개의 결과 ID를 사용합니다. */
@@ -20,6 +21,11 @@ struct PADO_API FPDProfileCheckpoint
 	int64 Sequence = 0;
 	UPROPERTY()
 	FPDPersonalItemSnapshot Items;
+	/** 물품과 동일한 서버 확정 사본으로 전달할 NPC 진행과 마지막 능력 선택입니다. */
+	UPROPERTY()
+	FPDServiceProgressData NPCProgress;
+	UPROPERTY()
+	FName LastSelectedAbility;
 
 	/** 이 결과와 함께 영구 저장할 현재 미완료 출격입니다. 일반 저장에서도 기록을 보존합니다. */
 	UPROPERTY()

@@ -223,7 +223,7 @@ namespace PDGameFlowDebug
 		}
 	}
 
-	/** 비밀번호 후보를 취소합니다. 정리 중이면 정리 성공 이후 취소를 완료합니다. */
+	/** 데이터 선택·비밀번호 후보를 취소합니다. 정리 중이면 정리 성공 이후 취소를 완료합니다. */
 	void CancelJoin(const TArray<FString>& Args, UWorld* World)
 	{
 		if (UPDGameFlowSubsystem* Flow = GetGameFlowSubsystem(World); Flow && Args.IsEmpty())
@@ -233,6 +233,19 @@ namespace PDGameFlowDebug
 		else
 		{
 			WriteMessage(TEXT("Usage: PD.Session.CancelJoin"));
+		}
+	}
+
+	/** UI 연결 전에도 데이터 선택을 기다리는 기존 참가 요청을 명시적으로 계속합니다. */
+	void ContinueJoin(const TArray<FString>& Args, UWorld* World)
+	{
+		if (UPDGameFlowSubsystem* Flow = GetGameFlowSubsystem(World); Flow && Args.IsEmpty())
+		{
+			Flow->ContinuePendingJoin();
+		}
+		else
+		{
+			WriteMessage(TEXT("Usage: PD.Session.ContinueJoin"));
 		}
 	}
 
@@ -606,8 +619,11 @@ namespace PDGameFlowDebug
 		TEXT("PD.Session.RetryJoinCleanup"), TEXT("참가 실패 후 로컬 세션 정리 재시도"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&RetryJoinCleanup));
 	FAutoConsoleCommandWithWorldAndArgs CancelJoinCommand(
-		TEXT("PD.Session.CancelJoin"), TEXT("비밀번호 재입력 후보 취소"),
+		TEXT("PD.Session.CancelJoin"), TEXT("데이터 선택·비밀번호 재입력 후보 취소"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&CancelJoin));
+	FAutoConsoleCommandWithWorldAndArgs ContinueJoinCommand(
+		TEXT("PD.Session.ContinueJoin"), TEXT("데이터 선택 완료 후 참가 계속: PD.Session.ContinueJoin"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&ContinueJoin));
 	FAutoConsoleCommandWithWorldAndArgs LockCommand(
 		TEXT("PD.Session.Lock"),
 		TEXT("Locks new station admissions. Usage: PD.Session.Lock"),

@@ -91,6 +91,9 @@ public:
 	bool IsBusy() const { return bLoading || bDispatchingResults || PendingSaves.Num() > 0 || IsSaveRetryPending() || ActiveSlotOperation.RequestId > 0; }
 	/** 파일 저장 중인 최신 캐시는 사용할 수 있지만 슬롯 로드 중에는 이전 캐시를 복원하지 않습니다. */
 	bool IsLoadingProfile() const { return bLoading; }
+	/** 메뉴의 생성·참가 직전에 현재 계정의 선택 캐시와 저장·복구 완료 여부를 검사합니다. 파일을 다시 읽지 않습니다. */
+	UFUNCTION(BlueprintPure, Category = "PADO|Profile")
+	bool CanUseSelectedProfileForSession(FString& OutError) const;
 
 	/** 파일 쓰기 사이의 자동 재시도 대기 상태를 UI에 제공합니다. 종료 차단 조건은 아닙니다. */
 	UFUNCTION(BlueprintPure, Category = "PADO|Profile")
@@ -114,6 +117,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "PADO|Profile")
 	FString GetSelectedSlotName() const { return SelectedSlotName; }
 
+	/** 마지막으로 파일 저장에 성공한 사본의 UTC 시각입니다. 새 프로필은 기본값입니다. */
+	UFUNCTION(BlueprintPure, Category = "PADO|Profile")
+	FDateTime GetLastSavedAtUtc() const { return LastSavedAtUtc; }
+
 	/** 마지막 슬롯 로드에서 미완료 출격을 감지해 휴대품을 제거했는지 UI가 조회합니다. */
 	UFUNCTION(BlueprintPure, Category = "PADO|Profile")
 	bool DidRecoverUnfinishedRaid() const { return bRecoveredUnfinishedRaid; }
@@ -130,6 +137,8 @@ public:
 private:
 	friend class FPDProfileSlotRoundTrip;
 	friend class FPDProfileAccountRulesTest;
+	friend class FPDProfilePersistenceFormatTest;
+	friend class FPDMainMenuFlowTest;
 #if WITH_DEV_AUTOMATION_TESTS
 	/** 독립 시험 계정만 주입하며 Shipping에는 존재하지 않습니다. 실제 Steam·사용자 파일을 시험하지 않습니다. */
 	FString AutomationOwnerId;
@@ -175,6 +184,7 @@ private:
 	FString SelectedSlotName;
 	FString SelectedOwnerId;
 	int64 LastSavedRevision = 0;
+	FDateTime LastSavedAtUtc;
 	int64 NextRequestId = 0;
 	bool bHasProfile = false;
 	bool bRecoveredUnfinishedRaid = false;

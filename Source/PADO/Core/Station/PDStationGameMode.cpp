@@ -418,7 +418,7 @@ bool APDStationGameMode::TryLeaveStation(APlayerController* Requester, FString& 
 			{
 				if (APDPlayerController* Target = Cast<APDPlayerController>(Entry.Key.Get()); Target && Entry.Value.bReturnIssued)
 				{
-					Target->ClientReturnToPersonalBase(Entry.Value.FinalCheckpoint);
+					Target->ClientReturnToMainMenu(Entry.Value.FinalCheckpoint);
 				}
 			}
 		}
@@ -429,7 +429,7 @@ bool APDStationGameMode::TryLeaveStation(APlayerController* Requester, FString& 
 		return false;
 	}
 	UPDGameFlowSubsystem* Flow = GetGameInstance() ? GetGameInstance()->GetSubsystem<UPDGameFlowSubsystem>() : nullptr;
-	if (!Flow || !Flow->ValidatePersonalBaseReturn(OutError))
+	if (!Flow || !Flow->ValidateMainMenuReturn(OutError))
 	{
 		return false;
 	}
@@ -639,6 +639,6 @@ void APDStationGameMode::AdvanceStationExits()
 			continue;
 		}
 		Entry.Value.bReturnIssued = true;
-		Controller->ClientReturnToPersonalBase(Entry.Value.FinalCheckpoint);
+		Controller->ClientReturnToMainMenu(Entry.Value.FinalCheckpoint);
 	}
 }

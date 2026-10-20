@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "GameplayAbilitySpecHandle.h"
 #include "PADO/AbilitySystem/Interface/PDAimStateProvider.h"
 #include "PADO/Character/PDCharacterBase.h"
 #include "TPSAnimationTypes.h"
@@ -12,6 +13,8 @@ class UTPSAnimationProfile;
 class UTPSCharacterMovementComponent;
 class UAnimMontage;
 class UPDRecoilComponent;
+class UPDAbilitySourceComponent;
+class UPDCharacterAbilityData;
 struct FMinimalViewInfo;
 
 /** Camera placement for one aim state. */
@@ -130,6 +133,12 @@ public:
     UFUNCTION(BlueprintCallable, Category="PADO|Input") void StopShouldering();
     /** A short aim press toggles aiming. */
     UFUNCTION(BlueprintCallable, Category="PADO|Input") void ToggleAiming();
+    /** Press this character's own ability. The server confirms it, including its cooldown. */
+    UFUNCTION(BlueprintCallable, Category="PADO|Input") bool PressCharacterAbility();
+    /** Release goes to the same Ability Spec that received the press. */
+    UFUNCTION(BlueprintCallable, Category="PADO|Input") void ReleaseCharacterAbility();
+    UFUNCTION(BlueprintPure, Category="PADO|Ability") UPDCharacterAbilityData* GetCharacterAbility() const { return CharacterAbility; }
+    UFUNCTION(BlueprintPure, Category="PADO|Ability") UPDAbilitySourceComponent* GetCharacterAbilitySource() const { return CharacterAbilitySource; }
 
     /** Shouldered and Aiming share the movement aim intent, so they move at the same speed. */
     UFUNCTION(BlueprintCallable, Category="PADO|Aim") void SetAimState(EPDAimState NewAimState);
@@ -142,6 +151,7 @@ public:
     UFUNCTION(BlueprintPure, Category="PADO|Recoil") UPDRecoilComponent* GetRecoilComponent() const { return RecoilComponent; }
 
 protected:
+    virtual void PostInitializeComponents() override;
     virtual void BeginPlay() override;
     virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
     virtual void PossessedBy(AController* NewController) override;
@@ -168,9 +178,17 @@ protected:
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="TPS|Camera", meta=(ClampMin="0")) float TraversalCameraArmExtension = 35.f;
     /** Turn off to shoulder and aim empty-handed, e.g. to check the camera. */
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="PADO|Aim") bool bRequireHeldItemToAim = true;
+    /**
+     * This character's own ability. Each character Blueprint picks one; empty means none.
+     * The body grants it to the PlayerState's ASC, so the cooldown outlives a body change.
+     */
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="PADO|Ability") TObjectPtr<UPDCharacterAbilityData> CharacterAbility;
 
 private:
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="PADO|Recoil", meta=(AllowPrivateAccess="true")) TObjectPtr<UPDRecoilComponent> RecoilComponent;
+    /** Grants CharacterAbility to the PlayerState's ASC and revokes it when this body ends. */
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="PADO|Ability", meta=(AllowPrivateAccess="true")) TObjectPtr<UPDAbilitySourceComponent> CharacterAbilitySource;
+    FGameplayAbilitySpecHandle CharacterAbilityPressedHandle;
     UPROPERTY(Replicated) FRotator ReplicatedAimRotation;
     /** Chosen on the machine that sets it; other machines derive the state from the movement aim intent. */
     EPDAimState AimState = EPDAimState::Idle;

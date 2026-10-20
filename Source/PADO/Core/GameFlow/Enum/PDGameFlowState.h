@@ -10,7 +10,8 @@
 UENUM(BlueprintType)
 enum class EPDGameFlowState : uint8
 {
-	PersonalBase UMETA(DisplayName = "Personal Base"),
+	/** 기존 UI의 컴파일·직렬화 호환용이며 코어에서 발행하지 않습니다. */
+	PersonalBase UMETA(Hidden),
 	SearchingSessions UMETA(DisplayName = "Searching Sessions"),
 	CreatingSession UMETA(DisplayName = "Creating Session"),
 	AwaitingPassword UMETA(DisplayName = "Awaiting Password"),
@@ -22,6 +23,12 @@ enum class EPDGameFlowState : uint8
 	RaidActive UMETA(DisplayName = "Raid Active"),
 	ReturningToStation UMETA(DisplayName = "Returning To Station"),
 	ClosingSession UMETA(DisplayName = "Closing Session"),
-	ReturningToPersonalBase UMETA(DisplayName = "Returning To Personal Base"),
-	RecoveringJoin UMETA(DisplayName = "Recovering Join")
+	ReturningToPersonalBase UMETA(Hidden),
+	RecoveringJoin UMETA(DisplayName = "Recovering Join"),
+	/** 로컬 메뉴에서 데이터 선택과 방 생성·참가를 기다립니다. */
+	MainMenu UMETA(DisplayName = "Main Menu"),
+	/** 기존 세션 정리 후 로컬 메뉴 맵을 여는 중입니다. */
+	ReturningToMainMenu UMETA(DisplayName = "Returning To Main Menu"),
+	/** 참가 대상만 보관하며 UI의 데이터 선택과 명시적인 계속 요청을 기다립니다. */
+	AwaitingProfile UMETA(DisplayName = "Awaiting Profile")
 };

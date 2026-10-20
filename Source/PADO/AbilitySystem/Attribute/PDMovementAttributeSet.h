@@ -42,7 +42,22 @@ public:
 	FGameplayAttributeData MoveSpeed;
 	PD_ATTRIBUTE_ACCESSORS(UPDMovementAttributeSet, MoveSpeed)
 
+	/**
+	 * 조준하지 않을 때만 곱하는 이동 속도 배율이다. 1이면 효과가 없다.
+	 * 조준 여부는 무브먼트가 이동 예측과 함께 알고 있으므로, 여기서는 배율만 들고 있고
+	 * 곱할지는 무브먼트가 정한다.
+	 */
+	UPROPERTY(
+		BlueprintReadOnly,
+		ReplicatedUsing = OnRep_UnaimedMoveSpeedScale,
+		Category = "PD|Movement")
+	FGameplayAttributeData UnaimedMoveSpeedScale;
+	PD_ATTRIBUTE_ACCESSORS(UPDMovementAttributeSet, UnaimedMoveSpeedScale)
+
 protected:
 	UFUNCTION()
 	void OnRep_MoveSpeed(const FGameplayAttributeData& OldMoveSpeed);
+
+	UFUNCTION()
+	void OnRep_UnaimedMoveSpeedScale(const FGameplayAttributeData& OldScale);
 };

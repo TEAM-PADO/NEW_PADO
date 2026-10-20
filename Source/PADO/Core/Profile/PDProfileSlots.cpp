@@ -69,6 +69,34 @@ EPDProfileResultCode UPDProfileSubsystem::GetLocalProfileOwnerId(FString& OutOwn
 	return ResolveAccountRules(Online->GetSubsystemName(), bLoggedIn, Id.IsValid() ? Id->ToString() : FString(), PIEInstance, OutOwnerId);
 }
 
+bool UPDProfileSubsystem::CanUseSelectedProfileForSession(FString& OutError) const
+{
+	EPDProfileResultCode Code;
+	if (!CanSelectProfile(OutError, Code))
+	{
+		OutError = DescribeResult(Code);
+		return false;
+	}
+	if (!bHasProfile || SelectedSlotName.IsEmpty() || !Profile.ProfileId.IsValid() || Profile.ProfileRevision <= 0)
+	{
+		OutError = DescribeResult(EPDProfileResultCode::NoProfile);
+		return false;
+	}
+	FString OwnerId;
+	Code = GetLocalProfileOwnerId(OwnerId);
+	if (Code != EPDProfileResultCode::Success || OwnerId != SelectedOwnerId)
+	{
+		OutError = DescribeResult(Code == EPDProfileResultCode::Success ? EPDProfileResultCode::AccountChanged : Code);
+		return false;
+	}
+	if (Profile.ActiveRaidId.IsValid())
+	{
+		OutError = TEXT("미완료 출격 복구와 저장을 완료한 뒤 참가해 주세요.");
+		return false;
+	}
+	return FPDProfileData::ValidatePersistentProgress(Profile.NPCProgress, Profile.LastSelectedAbility, OutError);
+}
+
 FString UPDProfileSubsystem::DescribeResult(const EPDProfileResultCode Code)
 {
 	switch (Code)
@@ -85,7 +113,7 @@ FString UPDProfileSubsystem::DescribeResult(const EPDProfileResultCode Code)
 	case EPDProfileResultCode::SlotOccupied: return TEXT("이미 저장 파일이 존재합니다. 기존 슬롯을 로드해야 합니다.");
 	case EPDProfileResultCode::SlotNotFound: return TEXT("해당 슬롯에 저장 파일이 없습니다.");
 	case EPDProfileResultCode::ReadFailed: return TEXT("저장 파일을 읽을 수 없습니다. 기존 파일은 유지합니다.");
-	case EPDProfileResultCode::UnsupportedVersion: return TEXT("지원하지 않는 저장 또는 아이템 스냅샷 버전입니다.");
+	case EPDProfileResultCode::UnsupportedVersion: return TEXT("지원하지 않는 저장·아이템 스냅샷·NPC 진행 형식입니다.");
 	case EPDProfileResultCode::OwnerMismatch: return TEXT("저장 파일의 소유 계정이 일치하지 않습니다.");
 	case EPDProfileResultCode::InvalidProfile: return TEXT("저장된 프로필 식별자 또는 변경 버전이 유효하지 않습니다.");
 	case EPDProfileResultCode::InvalidIdentifier: return TEXT("계정 ID 또는 슬롯 ID 형식이 올바르지 않습니다.");
@@ -108,6 +136,7 @@ EPDProfileResultCode UPDProfileSubsystem::ValidateProfileFile(const USaveGame* L
 	}
 	if (Save->SaveVersion < UPDProfileSaveGame::MinimumSupportedSaveVersion
 		|| Save->SaveVersion > UPDProfileSaveGame::CurrentSaveVersion
+		|| Save->Profile.NPCProgress.SchemaVersion != FPDServiceProgressData::CurrentSchemaVersion
 		|| (Save->Profile.bHasItemSnapshot && !FPDPersonalItemSnapshot::IsSupportedVersion(Save->Profile.Items.Version)))
 	{
 		return EPDProfileResultCode::UnsupportedVersion;
@@ -118,6 +147,11 @@ EPDProfileResultCode UPDProfileSubsystem::ValidateProfileFile(const USaveGame* L
 	}
 	if (!Save->Profile.ProfileId.IsValid() || Save->Profile.ProfileRevision <= 0
 		|| (Save->SaveVersion >= 2 && Save->Profile.ActiveRaidId.IsValid() && Save->Profile.ProfileRevision == MAX_int64))
+	{
+		return EPDProfileResultCode::InvalidProfile;
+	}
+	FString Error;
+	if (!FPDProfileData::ValidatePersistentProgress(Save->Profile.NPCProgress, Save->Profile.LastSelectedAbility, Error))
 	{
 		return EPDProfileResultCode::InvalidProfile;
 	}
@@ -369,6 +403,7 @@ void UPDProfileSubsystem::HandleSlotQueryLoaded(const FString& SlotName, int32 U
 		const UPDProfileSaveGame* Save = CastChecked<UPDProfileSaveGame>(Loaded);
 		Info.ProfileId = Save->Profile.ProfileId;
 		Info.ProfileRevision = Save->Profile.ProfileRevision;
+		Info.LastSavedAtUtc = Save->LastSavedAtUtc;
 		Info.bHasUnfinishedRaid = Save->SaveVersion >= 2 && Save->Profile.ActiveRaidId.IsValid();
 	}
 	++QuerySlotCursor;
@@ -402,6 +437,7 @@ void UPDProfileSubsystem::ExecuteSlotDelete()
 		SelectedSlotName.Reset();
 		SelectedOwnerId.Reset();
 		LastSavedRevision = 0;
+		LastSavedAtUtc = FDateTime();
 		bHasProfile = false;
 		bRecoveredUnfinishedRaid = false;
 		ReleaseSessionBinding();
@@ -437,9 +473,9 @@ void UPDProfileSubsystem::CompleteSlotOperation(const EPDProfileResultCode Code,
 		Result.RequestId, *UEnum::GetValueAsString(Result.Operation), *UEnum::GetValueAsString(Code), Result.SlotIndex, *Result.Error);
 	for (const FPDProfileSlotInfo& Slot : Result.Slots)
 	{
-		UE_LOG(LogPDSession, Display, TEXT("PD.Profile.Slot: Index=%d Id=%s Exists=%d Code=%s Profile=%s Revision=%lld UnfinishedRaid=%d"),
+		UE_LOG(LogPDSession, Display, TEXT("PD.Profile.Slot: Index=%d Id=%s Exists=%d Code=%s Profile=%s Revision=%lld UnfinishedRaid=%d LastSavedAtUtc=%s"),
 			Slot.SlotIndex, *Slot.SlotId, Slot.bExists, *UEnum::GetValueAsString(Slot.Code),
-			*Slot.ProfileId.ToString(), Slot.ProfileRevision, Slot.bHasUnfinishedRaid);
+			*Slot.ProfileId.ToString(), Slot.ProfileRevision, Slot.bHasUnfinishedRaid, *Slot.LastSavedAtUtc.ToIso8601());
 	}
 	OnProfileOperationComplete.Broadcast(Result);
 }
