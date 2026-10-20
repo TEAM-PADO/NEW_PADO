@@ -97,6 +97,13 @@ public:
 	bool IsLocalActionCooldownActive(FGameplayTag CooldownTag) const;
 
 	/**
+	 * 조종하는 머신이 먼저 시작한 쿨다운 기록을 지운다. 서버가 예측 활성화를 거부했을 때
+	 * 쓴다. 서버 쿨다운 GE는 건드리지 않으므로, 서버 확인을 켠 Action은 서버가 다시 막는다.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "PD|Ability|Cooldown")
+	void ClearLocalActionCooldown(FGameplayTag CooldownTag);
+
+	/**
 	 * 쿨다운 UI가 볼 남은 시간이다. 조종하는 머신은 판정과 같은 로컬 기록을,
 	 * 다른 머신은 서버가 복제한 쿨다운 GE를 본다.
 	 */

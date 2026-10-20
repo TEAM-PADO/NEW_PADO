@@ -13,6 +13,9 @@
 #include "GameFramework/SpringArmComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Net/UnrealNetwork.h"
+#include "PADO/AbilitySystem/Component/PDAbilitySourceComponent.h"
+#include "PADO/AbilitySystem/Definition/PDAbilityDefinition.h"
+#include "PADO/Character/PDCharacterAbilityData.h"
 #include "PADO/Character/PDPlayerState.h"
 #include "PADO/Character/PDRecoilComponent.h"
 #include "PADO/Interaction/Component/PDInteractionComponent.h"
@@ -87,6 +90,15 @@ ATPSCharacterBase::ATPSCharacterBase(const FObjectInitializer& ObjectInitializer
     FollowCamera->SetFieldOfView(IdleCameraPose.FieldOfView);
     // Subobject names are the keys of values saved in derived Blueprints. Do not rename.
     RecoilComponent = CreateDefaultSubobject<UPDRecoilComponent>(TEXT("Recoil"));
+    CharacterAbilitySource = CreateDefaultSubobject<UPDAbilitySourceComponent>(TEXT("CharacterAbilitySource"));
+}
+
+void ATPSCharacterBase::PostInitializeComponents()
+{
+    Super::PostInitializeComponents();
+    // Every machine resolves the same definition from the class default, so the client can
+    // predict the activation the server grants. This runs before possession grants it.
+    CharacterAbilitySource->ConfigureAbilityDefinition(CharacterAbility ? CharacterAbility->Ability.Get() : nullptr);
 }
 
 void ATPSCharacterBase::BeginPlay()
@@ -433,6 +445,11 @@ void ATPSCharacterBase::InitializePlayerAbilitySystem()
         return;
     }
     InitializeAbilitySystem(PDPlayerState->GetPDAbilitySystemComponent(), PDPlayerState);
+    // Granting the same source again is a no-op, so every server boundary may try.
+    if (HasAuthority() && CharacterAbilitySource->HasAbilityDefinition())
+    {
+        CharacterAbilitySource->GrantToAbilitySystem(PDPlayerState->GetPDAbilitySystemComponent());
+    }
 }
 
 void ATPSCharacterBase::Interact_Implementation()
@@ -487,6 +504,20 @@ bool ATPSCharacterBase::UseHeldItemOnTeammate()
 {
     UPDHeldItemComponent* HeldItems = GetHeldItemComponent();
     return HeldItems && HeldItems->TryUseHeldItemOnTeammate();
+}
+
+bool ATPSCharacterBase::PressCharacterAbility()
+{
+    if (!IsAlive()) return false;
+    return CharacterAbilitySource->PressInput(CharacterAbilityPressedHandle);
+}
+
+void ATPSCharacterBase::ReleaseCharacterAbility()
+{
+    if (!CharacterAbilityPressedHandle.IsValid()) return;
+    const FGameplayAbilitySpecHandle PressedHandle = CharacterAbilityPressedHandle;
+    CharacterAbilityPressedHandle = FGameplayAbilitySpecHandle();
+    CharacterAbilitySource->ReleaseInput(PressedHandle);
 }
 
 void ATPSCharacterBase::StartShouldering()
