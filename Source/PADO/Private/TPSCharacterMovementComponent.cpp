@@ -116,7 +116,8 @@ float UTPSCharacterMovementComponent::GetMaxSpeed() const
 		return Super::GetMaxSpeed();
 	}
 
-	return FMath::Max(0.f, GetIntentSpeed() * ExternalSpeedScale);
+	const float AimScale = bWantsToAim ? 1.f : UnaimedSpeedScale;
+	return FMath::Max(0.f, GetIntentSpeed() * ExternalSpeedScale * AimScale);
 }
 
 float UTPSCharacterMovementComponent::GetIntentSpeed() const
@@ -140,6 +141,11 @@ float UTPSCharacterMovementComponent::GetIntentSpeed() const
 void UTPSCharacterMovementComponent::SetExternalSpeedScale(float NewScale)
 {
 	ExternalSpeedScale = FMath::IsFinite(NewScale) ? FMath::Max(0.f, NewScale) : 1.f;
+}
+
+void UTPSCharacterMovementComponent::SetUnaimedSpeedScale(float NewScale)
+{
+	UnaimedSpeedScale = FMath::IsFinite(NewScale) ? FMath::Max(0.f, NewScale) : 1.f;
 }
 
 FNetworkPredictionData_Client* UTPSCharacterMovementComponent::GetPredictionData_Client() const

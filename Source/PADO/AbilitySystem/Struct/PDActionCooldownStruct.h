@@ -34,6 +34,17 @@ struct PADO_API FPDActionCooldownStruct
 		meta = (ClampMin = "0.0", UIMin = "0.0", UIMax = "10.0", Units = "s"))
 	float Duration = 0.0f;
 
+	/**
+	 * 서버도 쿨다운을 확인해 아직 남았으면 요청을 거부한다.
+	 *
+	 * 기본은 조종하는 머신만 확인한다. 발사 간격처럼 짧은 쿨다운을 서버가 다시 막으면
+	 * 지연만큼 정상 요청이 거부되기 때문이다. 캐릭터 능력처럼 기획이 서버 기준 쿨다운과
+	 * 중복 요청 방지를 요구하는 Action만 켠다. 지연 때문에 막히지 않도록 남은 시간이 아주
+	 * 짧으면 끝난 것으로 본다.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Cooldown")
+	bool bEnforceOnServer = false;
+
 	bool IsEnabled() const;
 	bool Validate(FString& OutError) const;
 };
