@@ -129,15 +129,26 @@ protected:
 	int32 LeapPathCheckSegments = 10;
 
 private:
+	// --- 공통: 피격 기상, 공격 선택·시작·종료·상태, 공통 판정 (PDBigOne.cpp) ---
 	void HandleDamaged(AActor* DamageInstigator, AActor* EffectCauser,
 		const FGameplayEffectSpec& EffectSpec, float Damage, float OldHealth, float NewHealth);
 	float GetSurfaceDistance2D(const AActor* Target) const;
 	EPDBigOneAttackPattern SelectAttack(const AActor* Target, FVector& OutLeapGoal);
 	void BeginTelegraph(EPDBigOneAttackPattern Pattern, const FVector& FacingPoint, const FVector& LockedGoal, float TelegraphSeconds);
+	void FinishAttack(float RecoverySeconds);
+	void SetAttackState(EPDBigOneAttackPattern Pattern, EPDBigOneAttackPhase Phase, const FVector& LockedDirection, const FVector& LockedGoal);
+	UFUNCTION()
+	void OnRep_AttackState();
+	/** 이동 충돌 검사에 쓸 보스 캡슐의 채널·응답. 플레이어 Pawn만 장애물에서 제외하고 다른 Pawn은 장애물로 본다. */
+	void GetObstacleQuery(ECollisionChannel& OutChannel, FCollisionQueryParams& OutParams, FCollisionResponseParams& OutResponses) const;
+	void GatherDamageCandidates(TArray<APDCharacterBase*>& OutCandidates, TArray<AActor*>& OutIgnoredActors) const;
+	bool HasClearLine(const FVector& Start, const AActor* Target, const TArray<AActor*>& IgnoredActors) const;
 
+	// --- 전방 부채꼴 (PDBigOne.cpp) ---
 	void ExecuteCone();
 	void ApplyConeDamage();
 
+	// --- 도약 내려찍기 (PDBigOneLeap.cpp) ---
 	bool FindGroundBelow(const AActor* Target, FVector& OutGround) const;
 	bool IsLeapGoalValid(const FVector& Goal) const;
 	bool HasClearLeapPath(const FVector& StartCenter, const FVector& Goal) const;
@@ -148,15 +159,7 @@ private:
 	void AbortLeapInFlight();
 	void ApplyLeapDamage();
 
-	void GatherDamageCandidates(TArray<APDCharacterBase*>& OutCandidates, TArray<AActor*>& OutIgnoredActors) const;
-	bool HasClearLine(const FVector& Start, const AActor* Target, const TArray<AActor*>& IgnoredActors) const;
-	void FinishAttack(float RecoverySeconds);
-	void SetAttackState(EPDBigOneAttackPattern Pattern, EPDBigOneAttackPhase Phase, const FVector& LockedDirection, const FVector& LockedGoal);
-	UFUNCTION()
-	void OnRep_AttackState();
-
-	/** 이동 충돌 검사에 쓸 보스 캡슐의 채널·응답. 플레이어 Pawn만 장애물에서 제외하고 다른 Pawn은 장애물로 본다. */
-	void GetObstacleQuery(ECollisionChannel& OutChannel, FCollisionQueryParams& OutParams, FCollisionResponseParams& OutResponses) const;
+	// --- Pawn 겹침 완화 (PDBigOnePawnOverlap.cpp) ---
 	void SetPawnOverlapGrace(bool bEnable);
 	void ApplyPawnCollisionResponse();
 	/** 겹친 플레이어가 모두 빠져나갈 때까지 주기적으로 확인한 뒤 원래 응답으로 복구한다. */
