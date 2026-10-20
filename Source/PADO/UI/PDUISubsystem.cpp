@@ -34,6 +34,7 @@
 #include "EnhancedInputComponent.h"
 #include "InputAction.h"
 #include "UI/Raid/PDRaidLoadingWidget.h"
+#include "UI/Map/PDMapScreenWidget.h"
 #include "UI/Save/PDSaveStatusWidget.h"
 #include "NPC/PDServiceNPC.h"
 #include "PADO/Inventory/PDInventoryCommandComponent.h"
@@ -512,6 +513,13 @@ bool UPDUISubsystem::HandleRaidHUDKey(FKey Key)
 	const UPDUISettings* Settings = GetDefault<UPDUISettings>();
 	UPDRaidHUDViewModel* VM = FindOrCreateViewModel<UPDRaidHUDViewModel>();
 	if (Key == Settings->ExtractionListKey && State) { VM->ToggleExtractionList(); return true; }
+	// 지도는 레이드에만 있다. 열린 지도는 M·Tab·Esc를 스스로 받아 닫는다.
+	if (Key == Settings->MapKey && State)
+	{
+		VM->CancelLists();
+		PushWidgetToLayer(EPDUILayer::Menu, UPDMapScreenWidget::StaticClass());
+		return true;
+	}
 	if (Key == Settings->AmmoListKey) { VM->ToggleAmmoList(); return true; }
 	if (Key == EKeys::Escape) return VM->CancelLists();
 	if (Key == EKeys::E || Key == EKeys::One || Key == EKeys::Two || Key == EKeys::Three ||

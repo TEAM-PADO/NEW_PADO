@@ -2,6 +2,7 @@
 
 #include "PDPlayerController.h"
 #include "NPC/Service/PDServiceComponent.h"
+#include "Map/PDMapPingComponent.h"
 
 #include "PADO.h"
 #include "Core/Station/PDStationGameMode.h"
@@ -38,6 +39,7 @@ APDPlayerController::APDPlayerController(const FObjectInitializer& ObjectInitial
 {
 	InventoryCommands = CreateDefaultSubobject<UPDInventoryCommandComponent>(TEXT("InventoryCommands"));
 	NPCServices = CreateDefaultSubobject<UPDServiceComponent>(TEXT("NPCServices"));
+	MapPings = CreateDefaultSubobject<UPDMapPingComponent>(TEXT("MapPings"));
 }
 
 void APDPlayerController::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
