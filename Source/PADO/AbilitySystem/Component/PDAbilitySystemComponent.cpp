@@ -366,6 +366,11 @@ bool UPDAbilitySystemComponent::IsLocalActionCooldownActive(
 		World->GetTimeSeconds() + TimeTolerance < *EndTime;
 }
 
+void UPDAbilitySystemComponent::ClearLocalActionCooldown(FGameplayTag CooldownTag)
+{
+	LocalActionCooldownEndTimes.Remove(CooldownTag);
+}
+
 float UPDAbilitySystemComponent::GetActionCooldownRemaining(
 	FGameplayTag CooldownTag) const
 {

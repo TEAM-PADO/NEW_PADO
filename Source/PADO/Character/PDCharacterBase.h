@@ -143,6 +143,11 @@ private:
 	/** MoveSpeed Attribute를 기본값에 대한 비율로 바꿔 무브먼트에 전달한다. */
 	void ApplyMoveSpeedToMovement(float MoveSpeed);
 
+	void HandleUnaimedSpeedScaleChanged(const FOnAttributeChangeData& ChangeData);
+
+	/** 조준하지 않을 때만 곱하는 배율을 무브먼트에 전달한다. */
+	void ApplyUnaimedSpeedScaleToMovement(float Scale);
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PADO|Item", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UPDHeldItemComponent> HeldItemComponent;
 
@@ -169,4 +174,5 @@ private:
 	TWeakObjectPtr<UPDAbilitySystemComponent> AbilitySystem;
 
 	FDelegateHandle MoveSpeedChangedHandle;
+	FDelegateHandle UnaimedSpeedScaleChangedHandle;
 };

@@ -265,6 +265,8 @@ private:
 	void HandleOpenedContainerChanged();
 	void HandleQuickslot(int32 Quickslot);
 	void HandleTeammateUse();
+	void HandleCharacterAbilityPressed();
+	void HandleCharacterAbilityReleased();
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|Input", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UInputMappingContext> DefaultMappingContext;
@@ -342,6 +344,10 @@ private:
 	 */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|Input", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UInputAction> TeammateUseAction;
+
+	/** 선택 입력이다. 조종하는 캐릭터의 고유 능력을 쓴다(Started 누름, Completed 뗌). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|Input", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UInputAction> CharacterAbilityAction;
 
 	/** 열어 둔 인벤토리 화면이다. 닫히면 레이어가 놓아 준다. */
 	TWeakObjectPtr<UCommonActivatableWidget> InventoryScreen;
