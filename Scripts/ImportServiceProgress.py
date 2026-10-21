@@ -60,16 +60,60 @@ def item_list(value):
     return result
 
 
+def parse_prerequisites(owner, value, known_quests):
+    """`A&B|C:Accepted` -> OR of AND groups. `A` = A:Completed; `&` binds before `|`.
+    No parentheses, spaces or empty tokens. Unknown quest, bad state or self reference fails."""
+    if not value:
+        return []
+    if any(char.isspace() or char in '()' for char in value):
+        raise RuntimeError('%s: spaces/parentheses are not allowed in prerequisite "%s"' % (owner, value))
+    groups = []
+    for group in value.split('|'):
+        requirements = []
+        for token in group.split('&'):
+            name, separator, state = token.partition(':')
+            if not separator:
+                state = 'Completed'
+            if not name or state not in ('Completed', 'Accepted'):
+                raise RuntimeError('%s: invalid prerequisite token "%s" in "%s"' % (owner, token, value))
+            if name not in known_quests:
+                raise RuntimeError('%s: unknown prerequisite quest "%s"' % (owner, name))
+            if name == owner:
+                raise RuntimeError('%s: quest cannot require itself' % owner)
+            requirements.append({'QuestId': name, 'State': state})
+        groups.append({'AllOf': requirements})
+    return groups
+
+
+def check_prerequisite_cycles(groups_by_quest):
+    """Any reference (completed or accepted) counts as an edge; a cycle can never open."""
+    visiting, done = set(), set()
+
+    def visit(quest, path):
+        if quest in done:
+            return
+        if quest in visiting:
+            raise RuntimeError('Prerequisite cycle: ' + ' -> '.join(path[path.index(quest):] + [quest]))
+        visiting.add(quest)
+        for group in groups_by_quest.get(quest, []):
+            for requirement in group['AllOf']:
+                visit(requirement['QuestId'], path + [quest])
+        visiting.discard(quest)
+        done.add(quest)
+
+    for quest in groups_by_quest:
+        visit(quest, [])
+
+
 quest_rows = []
 known_quests = {row['Name'] for row in quests}
+prerequisites_by_quest = {row['Name']: parse_prerequisites(row['Name'], row['Prerequisite'], known_quests) for row in quests}
+check_prerequisite_cycles(prerequisites_by_quest)
 for row in quests:
     key = 'Quest.' + row['Name']
     strings[key + '.Title'] = titles.get(row['Name'], row['Name'])
     strings[key + '.Accept'] = row['AcceptLine']
     strings[key + '.Complete'] = row['CompleteLine']
-    prerequisites = [name for name in row['Prerequisite'].split('|') if name]
-    if any(name not in known_quests for name in prerequisites):
-        raise RuntimeError('Unknown prerequisite: ' + row['Name'])
     unlock_items, services, regions = [], [], []
     for name in filter(None, row['Unlocks'].split(';')):
         if name in items:
@@ -83,7 +127,7 @@ for row in quests:
     quest_rows.append({
         'Name': row['Name'], 'NpcId': 'NPC_' + row['NPC'], 'TitleKey': key + '.Title',
         'AcceptLineKey': key + '.Accept', 'CompleteLineKey': key + '.Complete',
-        'PrerequisiteAny': prerequisites, 'Materials': item_list(row['Materials']), 'Rewards': item_list(row['Rewards']),
+        'Prerequisites': prerequisites_by_quest[row['Name']], 'Materials': item_list(row['Materials']), 'Rewards': item_list(row['Rewards']),
         'UnlockItems': unlock_items, 'UnlockServices': services, 'UnlockRegions': regions,
         'bAutoAccept': row['AutoAccept'].lower() == 'true',
     })

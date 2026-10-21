@@ -7,12 +7,17 @@
 #include "Subsystems/LocalPlayerSubsystem.h"
 #include "NPC/Service/Struct/PDServiceRequest.h"
 #include "NPC/Service/Struct/PDServiceResult.h"
+#include "NPC/Service/Struct/PDServiceSaveNotification.h"
 #include "PDServiceRequestSubsystem.generated.h"
 
 class APlayerController;
 class IPDServiceTransport;
+class UPDProfileSubsystem;
+struct FPDProfileOperationResult;
+struct FPDProfileSaveResult;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDServiceRequestComplete, const FPDServiceResult&, Result);
+DECLARE_MULTICAST_DELEGATE(FPDServiceSaveStateChanged);
 
 /**
  * 로컬 플레이어의 NPC 서비스 요청 창구입니다(프로필 요청 `UPDProfileSubsystem`과 같은 방식).
@@ -30,7 +35,11 @@ public:
 	/** 결과를 기다리는 시간(초)입니다. 시험값입니다. */
 	static constexpr float ResponseTimeout = 5.f;
 
+	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
 	virtual void Deinitialize() override;
+	virtual void PlayerControllerChanged(APlayerController* NewPlayerController) override;
+	/** 선택 프로필의 현재 파일 상태를 읽습니다. 저장·거래 요청은 만들지 않습니다. */
+	void RefreshProfileSaveStates();
 
 	/** RequestId를 발급해 보냅니다. 원격 요청은 Pending, 호스트 동기 완료는 실제 결과를 반환합니다. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|Service")
@@ -55,6 +64,23 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "PADO|Service")
 	FPDServiceRequestComplete OnServiceRequestComplete;
 
+	/**
+	 * 선택 프로필이 있으면 로컬 프로필 API를 다시 조회합니다. 서버의 왕복 알림으로 파일 상태를 덮어쓰지 않습니다.
+	 * 프로필을 선택하지 않은 개발용 서비스 시험에서만 기존 알림을 사용합니다.
+	 */
+	bool NotifySaveState(const FPDServiceSaveNotification& Notification);
+
+	/** 그 플레이어 컨트롤러의 로컬 플레이어에 저장 상태를 넘깁니다. */
+	static bool NotifySaveStateFor(const APlayerController* PlayerController, const FPDServiceSaveNotification& Notification);
+
+	/** 표시할 저장 상태가 있는지입니다. 코어가 저장을 연결하기 전(세션 전용)에는 없습니다. */
+	bool HasSaveState() const { return LatestSave.Receipt.NpcRequestId > 0; }
+	const FPDServiceSaveNotification& GetLatestSave() const { return LatestSave; }
+	/** 저장 상태가 마지막으로 바뀐 시각(FPlatformTime::Seconds)입니다. 없으면 음수입니다. */
+	double GetLatestSaveChangedAt() const { return LatestSaveChangedAt; }
+
+	FPDServiceSaveStateChanged OnSaveStateChanged;
+
 #if !UE_BUILD_SHIPPING
 	/** 개발용 가짜 응답입니다(`PD.Service.Fake`). 켜면 전송 쪽 대신 이 내용으로 답합니다. bSilent면 답하지 않아 시간 초과를 확인합니다. */
 	struct FFakeResponse
@@ -70,6 +96,15 @@ public:
 #endif
 
 private:
+	void BindProfile();
+	void SetDisplayedSave(const FPDServiceSaveNotification* Notification);
+	UFUNCTION() void HandleProfileSaveStateChanged(const FPDServiceSaveNotification& Notification);
+	UFUNCTION() void HandleProfileOperationComplete(const FPDProfileOperationResult& Result);
+	UFUNCTION() void HandleProfileLoaded(bool bSuccess, const FString& Error);
+	UFUNCTION() void HandleProfileSaved(const FPDProfileSaveResult& Result);
+	UPROPERTY(Transient) TObjectPtr<UPDProfileSubsystem> Profile;
+	bool bUsesProfileSaveState = false;
+
 	IPDServiceTransport* FindTransport() const;
 	bool Send(const FPDServiceRequest& Request);
 	void StartTimeout();
@@ -90,4 +125,7 @@ private:
 
 	FTSTicker::FDelegateHandle TimeoutHandle;
 	FTSTicker::FDelegateHandle FakeHandle;
+
+	FPDServiceSaveNotification LatestSave;
+	double LatestSaveChangedAt = -1.0;
 };

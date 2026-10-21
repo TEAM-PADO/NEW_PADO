@@ -10,6 +10,8 @@ Quest.Available,수락 가능
 Quest.BossManaged,출격 중 조건을 달성하면 자동으로 진행됩니다
 Quest.Prerequisite,선행 의뢰: {0}
 Quest.Or, 또는 
+Quest.And, 그리고 
+Quest.RequirementAccepted,{0} 수락
 Quest.Reward,보상: {0} × {1}
 Quest.Unlock,해금: {0}
 Quest.Accept,의뢰 수락
@@ -41,9 +43,12 @@ Status.WithDetail,{0} · {1}
 Delivered.Inventory,인벤토리에 넣었습니다
 Delivered.Stash,인벤토리에 자리가 없어 창고에 넣었습니다
 Save.Pending,저장 중…
-Save.Saved,저장됨
+Save.Saved,저장 완료
 Save.Failed,저장 실패 · 결과는 반영됐습니다
 Save.Retrying,저장 실패 · 다시 저장하는 중
+Save.NotScheduled,저장 대기
+Save.Line,최근 거래 · {0}
+Button.SaveRetry,저장 다시 시도
 Missing.Format,{0} {1}개 부족
 Missing.Separator,", "
 Reject.Format,{0} · 아무것도 바뀌지 않았습니다

@@ -26,6 +26,9 @@ public:
 	UPROPERTY(BlueprintReadOnly, FieldNotify) bool bBusy = false;
 	UPROPERTY(BlueprintReadOnly, FieldNotify) bool bSlotsKnown = false;
 	UPROPERTY(BlueprintReadOnly, FieldNotify) bool bCanCreateSession = false;
+	UPROPERTY(BlueprintReadOnly, FieldNotify) bool bProfileSelected = false;
+	UPROPERTY(BlueprintReadOnly, FieldNotify) bool bAwaitingProfile = false;
+	UPROPERTY(BlueprintReadOnly, FieldNotify) bool bPendingJoinReady = false;
 	UPROPERTY(BlueprintReadOnly, FieldNotify) bool bAwaitingPassword = false;
 	/** 참가 실패 뒤 로컬 세션 정리가 실패했다. 다시 정리하거나 취소해야 새 참가가 가능하다. */
 	UPROPERTY(BlueprintReadOnly, FieldNotify) bool bJoinCleanupFailed = false;
@@ -42,6 +45,9 @@ public:
 	UFUNCTION(BlueprintCallable) void SetStatus(FText Message);
 	UFUNCTION(BlueprintCallable) void CancelPendingJoin();
 	UFUNCTION(BlueprintCallable) void RetryJoinCleanup();
+	UFUNCTION(BlueprintCallable) void ContinueSelectedJoin();
+	void RefreshCapabilities();
+	void BeginProfileSelection();
 	static FText SessionErrorText(const FString& Error);
 	static FText Text(const TCHAR* Key);
 
@@ -60,6 +66,7 @@ protected:
 	virtual void OnViewModelDeinitialized() override;
 	virtual void OnPlayerControllerChanged(APlayerController* NewPlayerController) override;
 private:
+	friend class FPDFrontEndMenuSelectionTest;
 	FGuid PendingId;
 	EPDFrontEndOperation PendingOperation = EPDFrontEndOperation::QuerySlots;
 	FTimerHandle TimeoutHandle;
@@ -74,8 +81,8 @@ private:
 	FTimerHandle PasswordRetryHandle;
 	void HandleProfileRequest(const FPDFrontEndRequest& Request);
 	void FinishProfileOperation(const FPDProfileOperationResult& Result);
-	void EnterBase();
-	/** 미완료 출격 복구 안내를 띄우고, 닫히면 거점으로 들어간다. */
+	void SelectProfile();
+	/** 미완료 출격 복구 안내를 띄우고, 닫히면 방 생성·참가를 선택한다. */
 	void ShowRecoveredRaidNotice();
 	void StartPasswordRetryWait();
 	void UpdatePasswordRetryStatus();
@@ -104,5 +111,6 @@ private:
 	UFUNCTION() void HandleFlowFailed(const FString& Error);
 	UFUNCTION() void HandlePasswordRequired(const FPDPendingJoin& Join);
 	UFUNCTION() void HandlePasswordRejected(const FString& Error);
+	UFUNCTION() void HandleProfileSelectionRequired(const FPDPendingJoin& Join);
 	void HandleTimeout();
 };

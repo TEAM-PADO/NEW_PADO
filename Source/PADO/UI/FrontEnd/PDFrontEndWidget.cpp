@@ -80,9 +80,20 @@ void UPDFrontEndWidget::NativeConstruct()
 		ViewModel->AddFieldValueChangedDelegate(UPDFrontEndViewModel::FFieldNotificationClassDescriptor::bCanCreateSession, Delegate);
 		ViewModel->AddFieldValueChangedDelegate(UPDFrontEndViewModel::FFieldNotificationClassDescriptor::bAwaitingPassword, Delegate);
 		ViewModel->AddFieldValueChangedDelegate(UPDFrontEndViewModel::FFieldNotificationClassDescriptor::bJoinCleanupFailed, Delegate);
+		ViewModel->AddFieldValueChangedDelegate(UPDFrontEndViewModel::FFieldNotificationClassDescriptor::bProfileSelected, Delegate);
+		ViewModel->AddFieldValueChangedDelegate(UPDFrontEndViewModel::FFieldNotificationClassDescriptor::bAwaitingProfile, Delegate);
+		ViewModel->AddFieldValueChangedDelegate(UPDFrontEndViewModel::FFieldNotificationClassDescriptor::bPendingJoinReady, Delegate);
 	}
 	Page = RootPage;
+	if (ViewModel && ViewModel->bAwaitingPassword) Page = TEXT("Password");
+	if (ViewModel && ViewModel->bAwaitingProfile) { ShowStartGame(); return; }
 	Render();
+}
+
+void UPDFrontEndWidget::NativeTick(const FGeometry& Geometry, float DeltaTime)
+{
+	Super::NativeTick(Geometry, DeltaTime);
+	if (ViewModel) ViewModel->RefreshCapabilities();
 }
 
 void UPDFrontEndWidget::NativeDestruct()
@@ -101,7 +112,9 @@ void UPDFrontEndWidget::RememberInputs()
 
 void UPDFrontEndWidget::HandleStateChanged(UObject*, UE::FieldNotification::FFieldId)
 {
-	if (ViewModel && ViewModel->bAwaitingPassword && Page == TEXT("Join")) Page = TEXT("Password");
+	if (ViewModel && ViewModel->bAwaitingProfile && Page != TEXT("Start")) { ShowStartGame(); return; }
+	if (ViewModel && ViewModel->bAwaitingPassword) Page = TEXT("Password");
+	else if (ViewModel && ViewModel->bProfileSelected && !ViewModel->bBusy && Page == TEXT("Start")) Page = TEXT("Multi");
 	Render();
 }
 
@@ -209,6 +222,13 @@ void UPDFrontEndWidget::RenderSlots()
 		AddText(Details,FText::Format(FrontEndText(TEXT("Slots.Format")),SelectedSlot+1,Selected->DisplayName),true);
 		// 읽을 수 없는 이유나 끝나지 않은 출격 경고를 먼저 보인다.
 		if (!Selected->Description.IsEmpty()) AddText(Details,Selected->Description);
+		if (Selected->bReadable)
+		{
+			const FText Time = Selected->LastSavedAtUtc > FDateTime::MinValue()
+				? FText::AsDateTime(Selected->LastSavedAtUtc, EDateTimeStyle::Medium, EDateTimeStyle::Short)
+				: FrontEndText(TEXT("Slots.NeverSaved"));
+			AddText(Details, FText::Format(FrontEndText(TEXT("Slots.LastSaved")), Time));
+		}
 		// 시작이 왼쪽 위, 삭제는 아래에 둔다. 읽을 수 없는 데이터는 덮어쓰지 않고 삭제만 할 수 있다.
 		AddButton(Details,FrontEndText(TEXT("Slots.Start")),[this]{Submit(EPDFrontEndOperation::LoadSlot);},Selected->bReadable);
 		AddButton(Details,FrontEndText(TEXT("Slots.Delete")),[this]{ConfirmDelete();});
@@ -230,12 +250,20 @@ void UPDFrontEndWidget::RenderMultiplayer()
 		AddButton(Content,FrontEndText(TEXT("Join.RetryCleanup")),[this]{if(ViewModel)ViewModel->RetryJoinCleanup();});
 		AddButton(Content,FrontEndText(TEXT("Join.Cancel")),[this]{if(ViewModel)ViewModel->CancelPendingJoin();});
 	}
-	else if (Page == RootPage)
+	else if (Page == TEXT("Multi") || Page == RootPage)
 	{
 		AddText(Content,FrontEndText(TEXT("Multi.Title")),true);
 		AddText(Content,FrontEndText(TEXT("Multi.Description")));
-		AddButton(Content,FrontEndText(TEXT("Room.Create")),[this]{Page=TEXT("Create");Render();},ViewModel && ViewModel->bCanCreateSession);
-		AddButton(Content,FrontEndText(TEXT("Multi.Join")),[this]{ShowJoinGame();});
+		if (ViewModel && ViewModel->bPendingJoinReady)
+		{
+			AddButton(Content,FrontEndText(TEXT("Join.Continue")),[this]{ViewModel->ContinueSelectedJoin();});
+			AddButton(Content,FrontEndText(TEXT("Join.Cancel")),[this]{ViewModel->CancelPendingJoin();Render();});
+		}
+		else
+		{
+			AddButton(Content,FrontEndText(TEXT("Room.Create")),[this]{Page=TEXT("Create");Render();},ViewModel && ViewModel->bCanCreateSession);
+			AddButton(Content,FrontEndText(TEXT("Multi.Join")),[this]{ShowJoinGame();},ViewModel && ViewModel->bCanCreateSession);
+		}
 	}
 	else if (Page == TEXT("Create"))
 	{
@@ -282,12 +310,13 @@ void UPDFrontEndWidget::Close()
 }
 
 void UPDFrontEndWidget::ShowMainMenu() {if(Password)Password->SetText(FText::GetEmpty());DraftPassword.Reset();Page=RootPage;if(ViewModel)ViewModel->CancelPendingJoin();Render();}
-void UPDFrontEndWidget::ShowStartGame() {Page=TEXT("Start");Render();Query(EPDFrontEndOperation::QuerySlots);}
+void UPDFrontEndWidget::ShowStartGame() {Page=TEXT("Start");if(ViewModel)ViewModel->BeginProfileSelection();Render();Query(EPDFrontEndOperation::QuerySlots);}
 void UPDFrontEndWidget::ShowJoinGame() {Page=TEXT("Join");Render();Query(EPDFrontEndOperation::QuerySessions);}
 bool UPDFrontEndWidget::NativeOnHandleBackAction()
 {
 	if (ViewModel && ViewModel->bBusy) return true;
 	if(Page==TEXT("Password")) {if(Password)Password->SetText(FText::GetEmpty());DraftPassword.Reset();Page=TEXT("Join");if(ViewModel)ViewModel->CancelPendingJoin();Render();}
+	else if (Page==TEXT("Create") || Page==TEXT("Join")) {Page=TEXT("Multi");Render();}
 	else if (Page==RootPage && RootPage!=TEXT("Main")) Close();
 	else ShowMainMenu();
 	return true;

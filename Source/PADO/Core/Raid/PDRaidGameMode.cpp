@@ -74,6 +74,7 @@ void APDRaidGameMode::PostSeamlessTravel()
 
 void APDRaidGameMode::HandleSeamlessTravelPlayer(AController*& Controller)
 {
+	TGuardValue<bool> InitializationGuard(bInitializingSeamlessPlayer, true);
 	Super::HandleSeamlessTravelPlayer(Controller);
 	if (APDPlayerController* PlayerController = Cast<APDPlayerController>(Controller); PlayerController && GetGameInstance())
 	{
@@ -83,7 +84,7 @@ void APDRaidGameMode::HandleSeamlessTravelPlayer(AController*& Controller)
 
 bool APDRaidGameMode::ReadyToStartMatch_Implementation()
 {
-	if (bHostClosing || !ExitCheckpoints.IsEmpty() || GetMatchState() != MatchState::WaitingToStart
+	if (bInitializingSeamlessPlayer || bHostClosing || !ExitCheckpoints.IsEmpty() || GetMatchState() != MatchState::WaitingToStart
 		|| !bSeamlessPlayersInitialized || NumTravellingPlayers != 0 || NumPlayers <= 0)
 	{
 		return false;

@@ -1,0 +1,381 @@
+// Copyright PADO. All Rights Reserved.
+#include "UI/Map/PDMapScreenWidget.h"
+
+#include "Blueprint/WidgetTree.h"
+#include "Components/CanvasPanel.h"
+#include "Core/Raid/PDRaidGameState.h"
+#include "Engine/Texture2D.h"
+#include "Engine/World.h"
+#include "Fonts/FontMeasure.h"
+#include "Framework/Application/SlateApplication.h"
+#include "Framework/Application/SlateUser.h"
+#include "GameFramework/PlayerController.h"
+#include "GameFramework/Pawn.h"
+#include "GameFramework/PlayerState.h"
+#include "Map/PDMapData.h"
+#include "Map/PDMapPingComponent.h"
+#include "Map/PDMapPingState.h"
+#include "Rendering/DrawElements.h"
+#include "Rendering/SlateRenderer.h"
+#include "Styling/CoreStyle.h"
+#include "UI/Common/PDUITheme.h"
+#include "UI/Map/PDMapUIUtils.h"
+#include "UI/PDUISettings.h"
+
+namespace PDMapScreen
+{
+	/** Zoom 1 leaves this share of the screen around the image. */
+	constexpr float FitMargin = .9f;
+	constexpr float PingSize = 24.f;
+	constexpr float GridStep = 256.f;
+	/** Vertical reach of the ground trace around the viewer, in cm. */
+	constexpr float GroundTraceReach = 100000.f;
+}
+
+UPDMapScreenWidget::UPDMapScreenWidget(const FObjectInitializer& ObjectInitializer)
+	: Super(ObjectInitializer)
+{
+	InputMode = EPDUIInputMode::Menu;
+	bIsBackHandler = true;
+	SetIsFocusable(true);
+	SetClipping(EWidgetClipping::ClipToBounds);
+}
+
+TSharedRef<SWidget> UPDMapScreenWidget::RebuildWidget()
+{
+	if (WidgetTree && !WidgetTree->RootWidget) WidgetTree->RootWidget = WidgetTree->ConstructWidget<UCanvasPanel>();
+	return Super::RebuildWidget();
+}
+
+void UPDMapScreenWidget::NativeConstruct()
+{
+	Super::NativeConstruct();
+	// 내 화살표와 핑은 매 프레임 움직일 수 있다.
+	ForceVolatile(true);
+	SetVisibility(ESlateVisibility::Visible);
+	SetMap(UPDMapData::FindForWorld(GetWorld()));
+}
+
+void UPDMapScreenWidget::NativeOnDeactivated()
+{
+	bDragging = false;
+	const TSharedPtr<SWidget> Slate = GetCachedWidget();
+	// Release only this map's capture; another screen or local player may already own it.
+	if (DragUserIndex != INDEX_NONE && Slate.IsValid() && Slate->HasMouseCaptureByUser(DragUserIndex)
+		&& FSlateApplication::IsInitialized())
+	{
+		if (const TSharedPtr<FSlateUser> User = FSlateApplication::Get().GetUser(DragUserIndex)) User->ReleaseCursorCapture();
+	}
+	DragUserIndex = INDEX_NONE;
+	Super::NativeOnDeactivated();
+}
+
+void UPDMapScreenWidget::SetMap(const UPDMapData* InMap)
+{
+	Map = InMap && InMap->IsValidMap() ? InMap : nullptr;
+	Image = Map ? Map->Image.LoadSynchronous() : nullptr;
+	ImageBrush = FSlateBrush();
+	if (Image)
+	{
+		ImageBrush.SetResourceObject(Image);
+		ImageBrush.ImageSize = FVector2D(Map->ImageSize);
+		ImageBrush.DrawAs = ESlateBrushDrawType::Image;
+	}
+	Zoom = 1.f;
+	ViewCenter = Map ? FVector2D(Map->ImageSize) * .5f : FVector2D::ZeroVector;
+	bDragging = false;
+}
+
+void UPDMapScreenWidget::NativeTick(const FGeometry& MyGeometry, const float InDeltaTime)
+{
+	Super::NativeTick(MyGeometry, InDeltaTime);
+	const FVector2D Size = MyGeometry.GetLocalSize();
+	if (Size.X > 0.f && Size.Y > 0.f && !Size.Equals(ViewSize))
+	{
+		ViewSize = Size;
+		ClampView();
+	}
+	// 레이드가 끝나면 지도도 닫는다(캠프에는 지도가 없다).
+	const APDRaidGameState* Raid = GetWorld() ? GetWorld()->GetGameState<APDRaidGameState>() : nullptr;
+	if (IsActivated() && (!Raid || Raid->HasMatchEnded())) DeactivateWidget();
+}
+
+float UPDMapScreenWidget::GetScale() const
+{
+	if (!Map || Map->ImageSize.X <= 0 || Map->ImageSize.Y <= 0) return 1.f;
+	const float Fit = FMath::Min(ViewSize.X / Map->ImageSize.X, ViewSize.Y / Map->ImageSize.Y) * PDMapScreen::FitMargin;
+	return FMath::Max(Fit * Zoom, UE_KINDA_SMALL_NUMBER);
+}
+
+FVector2D UPDMapScreenWidget::LocalToImage(const FVector2D& Local) const
+{
+	return ViewCenter + (Local - ViewSize * .5f) / GetScale();
+}
+
+FVector2D UPDMapScreenWidget::ImageToLocal(const FVector2D& Pixel) const
+{
+	return ViewSize * .5f + (Pixel - ViewCenter) * GetScale();
+}
+
+void UPDMapScreenWidget::ClampView()
+{
+	if (!Map) return;
+	// 확대하지 않으면 지도 전체가 가운데에 보이고, 확대하면 지도 밖으로 끌려 나가지 않는다.
+	const FVector2D Half = ViewSize * .5f / GetScale();
+	const FVector2D Image2D(Map->ImageSize);
+	for (int32 Axis = 0; Axis < 2; ++Axis)
+	{
+		ViewCenter[Axis] = Half[Axis] * 2.f >= Image2D[Axis] ? Image2D[Axis] * .5f : FMath::Clamp(ViewCenter[Axis], Half[Axis], Image2D[Axis] - Half[Axis]);
+	}
+}
+
+void UPDMapScreenWidget::ZoomAt(const FVector2D& Local, const float Steps)
+{
+	if (!Map) return;
+	const FVector2D Anchor = LocalToImage(Local);
+	Zoom = FMath::Clamp(Zoom * FMath::Pow(ZoomStep, Steps), 1.f, FMath::Max(1.f, GetDefault<UPDUISettings>()->MapMaxZoom));
+	ViewCenter = Anchor - (Local - ViewSize * .5f) / GetScale();
+	ClampView();
+}
+
+void UPDMapScreenWidget::PanBy(const FVector2D& LocalDelta)
+{
+	ViewCenter -= LocalDelta / GetScale();
+	ClampView();
+}
+
+float UPDMapScreenWidget::FindGroundZ(const FVector2D& World, const float FallbackZ) const
+{
+	FHitResult Hit;
+	const FVector Start(World.X, World.Y, FallbackZ + PDMapScreen::GroundTraceReach);
+	const FVector End(World.X, World.Y, FallbackZ - PDMapScreen::GroundTraceReach);
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(PDMapPingGround), false, GetOwningPlayerPawn());
+	return GetWorld() && GetWorld()->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Params) ? Hit.ImpactPoint.Z : FallbackZ;
+}
+
+void UPDMapScreenWidget::HandleRightClick(const FVector2D& Local)
+{
+	APlayerController* Controller = GetOwningPlayer();
+	UPDMapPingComponent* Pings = UPDMapPingComponent::Find(Controller);
+	if (!Map || !Pings) return;
+	// 내 핑 자리를 다시 우클릭하면 취소한다. 다른 사람의 핑은 건드리지 않는다.
+	if (const APDMapPingState* State = APDMapPingState::Find(GetWorld()))
+	{
+		const FPDMapPing* Own = State->FindPing(Controller->PlayerState);
+		FVector2D Pixel;
+		if (Own && Map->WorldToImage(FVector2D(Own->Location), Pixel)
+			&& FVector2D::Distance(ImageToLocal(Pixel), Local) <= GetDefault<UPDUISettings>()->MapPingCancelRadius)
+		{
+			Pings->RequestClearPing();
+			return;
+		}
+	}
+	FVector2D World;
+	if (!Map->ImageToWorld(LocalToImage(Local), World) || !Map->ContainsWorld(World)) return;
+	FVector ViewLocation = FVector::ZeroVector;
+	FRotator ViewRotation = FRotator::ZeroRotator;
+	Controller->GetPlayerViewPoint(ViewLocation, ViewRotation);
+	Pings->RequestPing(FVector(World.X, World.Y, FindGroundZ(World, ViewLocation.Z)));
+}
+
+FReply UPDMapScreenWidget::NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
+{
+	ViewSize = InGeometry.GetLocalSize();
+	const FVector2D Local = InGeometry.AbsoluteToLocal(InMouseEvent.GetScreenSpacePosition());
+	if (InMouseEvent.GetEffectingButton() == EKeys::LeftMouseButton && GetCachedWidget().IsValid())
+	{
+		bDragging = true;
+		DragUserIndex = InMouseEvent.GetUserIndex();
+		LastDragPosition = Local;
+		return FReply::Handled().CaptureMouse(GetCachedWidget().ToSharedRef());
+	}
+	if (InMouseEvent.GetEffectingButton() == EKeys::RightMouseButton)
+	{
+		HandleRightClick(Local);
+		return FReply::Handled();
+	}
+	return FReply::Handled();
+}
+
+FReply UPDMapScreenWidget::NativeOnMouseButtonDoubleClick(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
+{
+	return NativeOnMouseButtonDown(InGeometry, InMouseEvent);
+}
+
+FReply UPDMapScreenWidget::NativeOnMouseMove(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
+{
+	if (!bDragging) return FReply::Handled();
+	if (!InMouseEvent.IsMouseButtonDown(EKeys::LeftMouseButton))
+	{
+		bDragging = false;
+		DragUserIndex = INDEX_NONE;
+		return FReply::Handled().ReleaseMouseCapture();
+	}
+	const FVector2D Local = InGeometry.AbsoluteToLocal(InMouseEvent.GetScreenSpacePosition());
+	PanBy(Local - LastDragPosition);
+	LastDragPosition = Local;
+	return FReply::Handled();
+}
+
+FReply UPDMapScreenWidget::NativeOnMouseButtonUp(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
+{
+	if (InMouseEvent.GetEffectingButton() == EKeys::LeftMouseButton && bDragging)
+	{
+		bDragging = false;
+		DragUserIndex = INDEX_NONE;
+		return FReply::Handled().ReleaseMouseCapture();
+	}
+	return FReply::Handled();
+}
+
+FReply UPDMapScreenWidget::NativeOnMouseWheel(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
+{
+	ViewSize = InGeometry.GetLocalSize();
+	const FVector2D Local = InGeometry.AbsoluteToLocal(InMouseEvent.GetScreenSpacePosition());
+	ZoomAt(Local, InMouseEvent.GetWheelDelta());
+	if (bDragging) LastDragPosition = Local;
+	return FReply::Handled();
+}
+
+void UPDMapScreenWidget::NativeOnMouseCaptureLost(const FCaptureLostEvent& CaptureLostEvent)
+{
+	bDragging = false;
+	DragUserIndex = INDEX_NONE;
+	Super::NativeOnMouseCaptureLost(CaptureLostEvent);
+}
+
+FReply UPDMapScreenWidget::NativeOnKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent)
+{
+	const FKey Key = InKeyEvent.GetKey();
+	if (Key == GetDefault<UPDUISettings>()->MapKey || Key == EKeys::Tab || Key == EKeys::Escape)
+	{
+		if (!InKeyEvent.IsRepeat()) DeactivateWidget();
+		return FReply::Handled();
+	}
+	return Super::NativeOnKeyDown(InGeometry, InKeyEvent);
+}
+
+bool UPDMapScreenWidget::NativeOnHandleBackAction()
+{
+	DeactivateWidget();
+	return true;
+}
+
+int32 UPDMapScreenWidget::NativePaint(const FPaintArgs& Args, const FGeometry& AllottedGeometry, const FSlateRect& MyCullingRect,
+	FSlateWindowElementList& OutDrawElements, int32 LayerId, const FWidgetStyle& InWidgetStyle, bool bParentEnabled) const
+{
+	const int32 BaseLayer = Super::NativePaint(Args, AllottedGeometry, MyCullingRect, OutDrawElements, LayerId, InWidgetStyle, bParentEnabled);
+	const UPDUITheme* Theme = UPDUITheme::Resolve(this);
+	const FSlateBrush* White = FCoreStyle::Get().GetBrush(TEXT("WhiteBrush"));
+	const FVector2D Size = AllottedGeometry.GetLocalSize();
+	const FLinearColor Shadow(0.f, 0.f, 0.f, .85f);
+	const auto Box = [&](int32 Layer, const FVector2D& Position, const FVector2D& Extent, const FLinearColor& Color, const FSlateBrush* Brush = nullptr)
+	{
+		FSlateDrawElement::MakeBox(OutDrawElements, Layer, AllottedGeometry.ToPaintGeometry(Extent, FSlateLayoutTransform(Position)),
+			Brush ? Brush : White, ESlateDrawEffect::None, Color);
+	};
+	const auto Lines = [&](int32 Layer, const TArray<FVector2D>& Points, const FLinearColor& Color, float Thickness)
+	{
+		FSlateDrawElement::MakeLines(OutDrawElements, Layer, AllottedGeometry.ToPaintGeometry(), Points, ESlateDrawEffect::None, Color, true, Thickness);
+	};
+	FSlateFontInfo BaseFont = Theme->BodyFont.FontObject ? Theme->BodyFont : FCoreStyle::GetDefaultFontStyle("Regular", 14);
+	const auto Font = [&](int32 FontSize)
+	{
+		FSlateFontInfo Sized = BaseFont;
+		Sized.Size = FontSize;
+		return Sized;
+	};
+	TSharedPtr<FSlateFontMeasure> Measure;
+	if (FSlateApplication::IsInitialized() && FSlateApplication::Get().GetRenderer()) Measure = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+	const auto TextSize = [&](const FText& Value, int32 FontSize)
+	{
+		return Measure.IsValid() ? Measure->Measure(Value, Font(FontSize)) : FVector2D(FontSize * .6f * Value.ToString().Len(), FontSize * 1.3f);
+	};
+	const auto Label = [&](int32 Layer, const FVector2D& Position, const FText& Value, int32 FontSize, const FLinearColor& Color)
+	{
+		FSlateDrawElement::MakeText(OutDrawElements, Layer, AllottedGeometry.ToPaintGeometry(FVector2D(1.f), FSlateLayoutTransform(Position + FVector2D(1.f))),
+			Value, Font(FontSize), ESlateDrawEffect::None, Shadow);
+		FSlateDrawElement::MakeText(OutDrawElements, Layer + 1, AllottedGeometry.ToPaintGeometry(FVector2D(1.f), FSlateLayoutTransform(Position)),
+			Value, Font(FontSize), ESlateDrawEffect::None, Color);
+	};
+	const int32 Background = BaseLayer + 1;
+	const int32 MapLayer = BaseLayer + 2;
+	const int32 MarkerLayer = BaseLayer + 4;
+	const int32 TextLayer = BaseLayer + 8;
+	FLinearColor Dim = Theme->Panel;
+	Dim.A = .94f;
+	Box(Background, FVector2D::ZeroVector, Size, Dim);
+
+	if (Map)
+	{
+		const FVector2D Origin = ImageToLocal(FVector2D::ZeroVector);
+		const FVector2D Extent = FVector2D(Map->ImageSize) * GetScale();
+		if (Image)
+		{
+			Box(MapLayer, Origin, Extent, FLinearColor::White, &ImageBrush);
+		}
+		else
+		{
+			// 이미지가 아직 없으면(L-20 전) 지도 범위와 격자만 그린다.
+			Box(MapLayer, Origin, Extent, Theme->Surface);
+			for (float Step = 0.f; Step <= Map->ImageSize.X; Step += PDMapScreen::GridStep)
+			{
+				Lines(MapLayer + 1, {ImageToLocal({Step, 0.f}), ImageToLocal({Step, float(Map->ImageSize.Y)})}, Theme->Muted, 1.f);
+			}
+			for (float Step = 0.f; Step <= Map->ImageSize.Y; Step += PDMapScreen::GridStep)
+			{
+				Lines(MapLayer + 1, {ImageToLocal({0.f, Step}), ImageToLocal({float(Map->ImageSize.X), Step})}, Theme->Muted, 1.f);
+			}
+		}
+
+		// 파티 핑: 찍은 사람 색·이니셜. 내 핑은 흰 테두리로 구분한다.
+		const APlayerController* Controller = GetOwningPlayer();
+		TArray<FPDMapPing> Pings;
+		if (const APDMapPingState* State = APDMapPingState::Find(GetWorld())) State->GetCurrentPings(Pings);
+		for (const FPDMapPing& Ping : Pings)
+		{
+			FVector2D Pixel;
+			if (!Map->WorldToImage(FVector2D(Ping.Location), Pixel)) continue;
+			const FVector2D Center = ImageToLocal(Pixel);
+			const float Half = PDMapScreen::PingSize * .5f;
+			const bool bMine = Controller && Ping.Owner == Controller->PlayerState;
+			Box(MarkerLayer, Center - FVector2D(Half + 3.f), FVector2D(PDMapScreen::PingSize + 6.f), bMine ? FLinearColor::White : Shadow);
+			Box(MarkerLayer + 1, Center - FVector2D(Half), FVector2D(PDMapScreen::PingSize), PDMapUI::PingColor(GetWorld(), Ping.Owner));
+			const FText Initial = PDMapUI::Initial(Ping.Owner);
+			Label(MarkerLayer + 2, Center - TextSize(Initial, 13) * .5f, Initial, 13, FLinearColor::White);
+		}
+
+		// 내 위치·방향(관전 중이면 보고 있는 시점).
+		FVector ViewLocation = FVector::ZeroVector;
+		FRotator ViewRotation = FRotator::ZeroRotator;
+		if (Controller) Controller->GetPlayerViewPoint(ViewLocation, ViewRotation);
+		if (const APawn* Pawn = Controller ? Controller->GetPawn() : nullptr) ViewLocation = Pawn->GetActorLocation();
+		FVector2D Pixel;
+		if (Controller && Map->WorldToImage(FVector2D(ViewLocation), Pixel))
+		{
+			const FVector2D Center = ImageToLocal(Pixel);
+			const FVector2D Forward = Map->WorldDirectionToImage(FVector2D(FMath::Cos(FMath::DegreesToRadians(ViewRotation.Yaw)), FMath::Sin(FMath::DegreesToRadians(ViewRotation.Yaw))));
+			const FVector2D Side(-Forward.Y, Forward.X);
+			const TArray<FVector2D> Arrow = {Center + Forward * 15.f, Center - Forward * 9.f + Side * 9.f, Center - Forward * 4.f, Center - Forward * 9.f - Side * 9.f, Center + Forward * 15.f};
+			Lines(MarkerLayer + 3, Arrow, Shadow, 6.f);
+			Lines(MarkerLayer + 4, Arrow, Theme->Accent, 3.f);
+		}
+	}
+	else
+	{
+		const FText NoMap = PDMapUI::Text(TEXT("Map.NoMap"));
+		Label(TextLayer, (Size - TextSize(NoMap, 18)) * .5f, NoMap, 18, Theme->Foreground);
+	}
+
+	// 제목과 조작 안내.
+	const FText Title = PDMapUI::Text(TEXT("Map.Title"));
+	const FVector2D TitleSize = TextSize(Title, 22);
+	Box(TextLayer - 1, {24.f, 20.f}, TitleSize + FVector2D(28.f, 14.f), Dim);
+	Label(TextLayer, {38.f, 27.f}, Title, 22, Theme->Foreground);
+	const FText Hint = PDMapUI::Text(TEXT("Map.Hint"));
+	const FVector2D HintSize = TextSize(Hint, 14);
+	const FVector2D HintPosition((Size.X - HintSize.X) * .5f, Size.Y - HintSize.Y - 28.f);
+	Box(TextLayer - 1, HintPosition - FVector2D(14.f, 7.f), HintSize + FVector2D(28.f, 14.f), Dim);
+	Label(TextLayer, HintPosition, Hint, 14, Theme->Muted);
+	return TextLayer + 2;
+}

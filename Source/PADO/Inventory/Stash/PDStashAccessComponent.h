@@ -10,7 +10,7 @@
  * 인벤토리 화면에 창고 컬럼이 함께 뜬다.
  *
  * 창고 내용은 각 플레이어의 개인 물품 상태(`UPDInventoryComponent`)에 있고 본인에게만 복제된다. 이
- * 컴포넌트는 열 수 있는 자리와 거리만 정한다. 창고지기 NPC가 생기면 그 NPC에 붙인다.
+ * 컴포넌트는 접근만 관리한다. 캠프의 기본 접근점은 PDStationGameState가 소유하며 NPC 배치가 필요 없다.
  */
 UCLASS(ClassGroup = (PD), meta = (BlueprintSpawnableComponent))
 class PADO_API UPDStashAccessComponent : public UActorComponent, public IPDInteractable
@@ -30,7 +30,7 @@ public:
 	/** 서버가 가림을 볼 때 겨누는 지점이다. 주인 액터 위치다. */
 	FVector GetAccessLocation() const;
 
-	/** 인벤토리(Tab)를 열면 거리와 관계없이 이 창고가 함께 열린다. 거점·정거장의 창고에서 켠다. */
+	/** 인벤토리(Tab)를 열면 거리와 관계없이 이 창고가 함께 열린다. 캠프의 기본 접근점에서 켠다. */
 	bool IsOpenWithInventory() const { return bOpenWithInventory; }
 	void SetOpenWithInventory(bool bInOpenWithInventory) { bOpenWithInventory = bInOpenWithInventory; }
 

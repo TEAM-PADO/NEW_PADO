@@ -134,7 +134,7 @@ private:
 	TWeakObjectPtr<class UPDGameFlowSubsystem> BoundFlow;
 	/** 일반 참가자가 개인 나가기를 보낸 뒤 이동이 끝나기 전까지 참이다. 방장의 투표 시작은 해당하지 않는다. */
 	bool bExitRequested = false;
-	EPDGameFlowState FlowState = EPDGameFlowState::PersonalBase;
+	EPDGameFlowState FlowState = EPDGameFlowState::MainMenu;
 	/** 복제가 늦을 수 있어 정거장 GameState가 보일 때까지 잠시 다시 찾는다. */
 	void BindToWorld();
 	void Unbind();

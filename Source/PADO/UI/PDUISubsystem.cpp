@@ -34,6 +34,7 @@
 #include "EnhancedInputComponent.h"
 #include "InputAction.h"
 #include "UI/Raid/PDRaidLoadingWidget.h"
+#include "UI/Map/PDMapScreenWidget.h"
 #include "UI/Save/PDSaveStatusWidget.h"
 #include "NPC/PDServiceNPC.h"
 #include "PADO/Inventory/PDInventoryCommandComponent.h"
@@ -336,10 +337,11 @@ void UPDUISubsystem::CreatePrimaryLayout(APlayerController* PlayerController)
 				FTimerDelegate::CreateWeakLambda(this, [this] { RestoreGameplayInput(); }));
 			WorldScreenAttempts = 0;
 			OpenWorldScreens();
-			SaveStatusWidget = CreateWidget<UPDSaveStatusWidget>(PlayerController, UPDSaveStatusWidget::StaticClass());
-			if (SaveStatusWidget) SaveStatusWidget->AddToPlayerScreen(100);
 			BindServiceCommands(PlayerController);
 		}
+		// 메뉴 복귀 후에도 로컬 프로필의 저장·재시도 상태를 표시합니다.
+		SaveStatusWidget = CreateWidget<UPDSaveStatusWidget>(PlayerController, UPDSaveStatusWidget::StaticClass());
+		if (SaveStatusWidget) SaveStatusWidget->AddToPlayerScreen(100);
 		UE_LOG(LogPDUI, Log, TEXT("Created primary layout %s for %s (net mode %d)."),
 			*GetNameSafe(PrimaryLayout), *GetNameSafe(PlayerController), static_cast<int32>(PlayerController->GetNetMode()));
 	}
@@ -348,6 +350,9 @@ void UPDUISubsystem::CreatePrimaryLayout(APlayerController* PlayerController)
 void UPDUISubsystem::RestoreGameplayInput()
 {
 	if (!PrimaryLayout || !IsGameplayWorld()) return;
+	// 원격 참가자의 임시 컨트롤러는 아직 Enhanced Input을 만들지 않았을 수 있습니다.
+	const APlayerController* Controller = PrimaryLayout->GetOwningPlayer();
+	if (!Controller || !Controller->PlayerInput) return;
 	for (const EPDUILayer Layer : { EPDUILayer::GameMenu, EPDUILayer::Menu, EPDUILayer::Modal })
 	{
 		const auto* Stack = PrimaryLayout->GetLayerStack(Layer);
@@ -464,9 +469,9 @@ void UPDUISubsystem::OpenWorldScreens()
 	}
 
 	AGameStateBase* GameState = World->GetGameState();
-	if (!GameState)
+	if (!GameState || !PlayerController->PlayerInput)
 	{
-		// 클라이언트는 GameState 복제가 늦을 수 있다.
+		// 클라이언트는 GameState 복제와 실제 컨트롤러의 입력 초기화가 늦을 수 있다.
 		if (++WorldScreenAttempts < 40)
 		{
 			World->GetTimerManager().SetTimer(WorldScreenTimer, FTimerDelegate::CreateUObject(this, &ThisClass::OpenWorldScreens), 0.25f, false);
@@ -512,6 +517,13 @@ bool UPDUISubsystem::HandleRaidHUDKey(FKey Key)
 	const UPDUISettings* Settings = GetDefault<UPDUISettings>();
 	UPDRaidHUDViewModel* VM = FindOrCreateViewModel<UPDRaidHUDViewModel>();
 	if (Key == Settings->ExtractionListKey && State) { VM->ToggleExtractionList(); return true; }
+	// 지도는 레이드에만 있다. 열린 지도는 M·Tab·Esc를 스스로 받아 닫는다.
+	if (Key == Settings->MapKey && State)
+	{
+		VM->CancelLists();
+		PushWidgetToLayer(EPDUILayer::Menu, UPDMapScreenWidget::StaticClass());
+		return true;
+	}
 	if (Key == Settings->AmmoListKey) { VM->ToggleAmmoList(); return true; }
 	if (Key == EKeys::Escape) return VM->CancelLists();
 	if (Key == EKeys::E || Key == EKeys::One || Key == EKeys::Two || Key == EKeys::Three ||

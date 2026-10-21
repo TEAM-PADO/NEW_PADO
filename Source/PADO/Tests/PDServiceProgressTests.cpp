@@ -70,11 +70,24 @@ bool FPDServiceProgressTest::RunTest(const FString&)
 	Quest.UnlockServices = {FName(TEXT("Research"))};
 	Quest.UnlockRegions = {FName(TEXT("Region_Next"))};
 	Quests->AddRow(TEXT("Q_A"), Quest);
-	Quest.PrerequisiteAny = {FName(TEXT("Q_A"))};
+	const auto Requirement = [](const TCHAR* Id, EPDServiceQuestState State = EPDServiceQuestState::Completed)
+	{
+		FPDServiceQuestRequirement Out;
+		Out.QuestId = Id;
+		Out.State = State;
+		return Out;
+	};
+	const auto Group = [](TArray<FPDServiceQuestRequirement> AllOf)
+	{
+		FPDServiceQuestPrerequisite Out;
+		Out.AllOf = MoveTemp(AllOf);
+		return Out;
+	};
+	Quest.Prerequisites = {Group({Requirement(TEXT("Q_A"))})};
 	Quest.Materials[0].Count = 1;
 	Quest.Rewards[0].Count = 3;
 	Quests->AddRow(TEXT("Q_B"), Quest);
-	Quest.PrerequisiteAny = {FName(TEXT("Q_A")), FName(TEXT("Q_B"))};
+	Quest.Prerequisites = {Group({Requirement(TEXT("Q_A"))}), Group({Requirement(TEXT("Q_B"))})};
 	Quests->AddRow(TEXT("Q_OR"), Quest);
 	Quest.bAutoAccept = true;
 	Quests->AddRow(TEXT("Q_Boss"), Quest);
@@ -106,6 +119,41 @@ bool FPDServiceProgressTest::RunTest(const FString&)
 		Request.ViewRevision = Service->RuntimeState.Revision;
 		return Service->HandleRequest(Request);
 	};
+	// Prerequisite grammar (통합 #60): `&` binds before `|`; `:Accepted` = accepted or completed; empty group never met.
+	{
+		const FName X(TEXT("Q_X")), Y(TEXT("Q_Y")), Z(TEXT("Q_Z"));
+		FPDServiceQuestData Check;
+		Check.Prerequisites = {Group({Requirement(TEXT("Q_X")), Requirement(TEXT("Q_Y"))}), Group({Requirement(TEXT("Q_Z"), EPDServiceQuestState::Accepted)})};
+		TestFalse(TEXT("Nothing met"), Service->HasQuestPrerequisite(Check));
+		Service->RuntimeState.CompletedQuests = {X};
+		TestFalse(TEXT("AND group needs every requirement"), Service->HasQuestPrerequisite(Check));
+		Service->RuntimeState.CompletedQuests.Add(Y);
+		TestTrue(TEXT("Full AND group satisfies the OR"), Service->HasQuestPrerequisite(Check));
+		Service->RuntimeState.CompletedQuests = {Y};
+		Service->RuntimeState.AcceptedQuests = {Z};
+		TestTrue(TEXT("Accepted requirement is met by an accepted quest"), Service->HasQuestPrerequisite(Check));
+		Service->RuntimeState.AcceptedQuests.Reset();
+		Service->RuntimeState.CompletedQuests = {Z};
+		TestTrue(TEXT("Accepted requirement is met by a completed quest"), Service->HasQuestPrerequisite(Check));
+		Service->RuntimeState.CompletedQuests.Reset();
+		Service->RuntimeState.AcceptedQuests = {X, Y};
+		TestFalse(TEXT("Completed requirement is not met by acceptance"), Service->HasQuestPrerequisite(Check));
+		Check.Prerequisites = {Group({})};
+		TestFalse(TEXT("Empty group is never met"), Service->HasQuestPrerequisite(Check));
+		Service->RuntimeState = FPDServiceRuntimeState();
+	}
+	const FName NextRegion(TEXT("Region_Next"));
+	int32 RegionNotices = 0;
+	Service->OnUnlockedRegionsChanged.AddLambda([&RegionNotices](UPDServiceComponent&) { ++RegionNotices; });
+	Controller->PlayerState->SetOwner(Controller); // As APlayerController::InitPlayerState does in game.
+	TestTrue(TEXT("Find resolves the player's service component"),UPDServiceComponent::Find(Controller->PlayerState) == Service);
+	TestNull(TEXT("Find without a player state"), UPDServiceComponent::Find(nullptr));
+	TestFalse(TEXT("Region starts locked"), Service->HasUnlockedRegion(NextRegion));
+	TArray<FName> UnlockingQuests;
+	Service->FindQuestsUnlockingRegion(NextRegion, UnlockingQuests);
+	TestTrue(TEXT("Region unlock is traced back to quest rows"), UnlockingQuests.Num() == 4 && UnlockingQuests.Contains(FName(TEXT("Q_A"))));
+	Service->FindQuestsUnlockingRegion(TEXT("Region_Unknown"), UnlockingQuests);
+	TestTrue(TEXT("Unknown region has no unlocking quest"), UnlockingQuests.IsEmpty());
 	TestTrue(TEXT("Research starts locked"), Send().Code == EPDServiceResultCode::Locked);
 	Request.Service = EPDServiceType::QuestAccept;
 	Request.DefinitionId = TEXT("Q_OR");
@@ -134,11 +182,14 @@ bool FPDServiceProgressTest::RunTest(const FString&)
 	TestEqual(TEXT("Reward granted once"), Inventory->CountIncludingStash(Product), 2);
 	TestTrue(TEXT("Completion and unlocks committed together"), Service->RuntimeState.CompletedQuests.Contains(FName(TEXT("Q_A"))) && !Service->RuntimeState.AcceptedQuests.Contains(FName(TEXT("Q_A")))
 		&& Service->RuntimeState.UnlockedItems.HasTagExact(Product) && Service->RuntimeState.UnlockedServices.Contains(FName(TEXT("Research"))) && Service->RuntimeState.UnlockedRegions.Contains(FName(TEXT("Region_Next"))));
+	TestTrue(TEXT("Completed quest unlocks the region for this player"), Service->HasUnlockedRegion(NextRegion));
+	TestEqual(TEXT("Region unlock notifies once"), RegionNotices, 1);
 	TestTrue(TEXT("Completed quest cannot grant again"), Send().Code == EPDServiceResultCode::AlreadyCompleted);
 	TestEqual(TEXT("No duplicate reward"), Inventory->CountIncludingStash(Product), 2);
 	Request.Service = EPDServiceType::QuestAccept;
 	Request.DefinitionId = TEXT("Q_OR");
 	TestTrue(TEXT("One OR prerequisite suffices"), Send().IsSuccess());
+	TestEqual(TEXT("Accepting without a new region does not notify"), RegionNotices, 1);
 	Request.DefinitionId = TEXT("Q_Boss");
 	TestTrue(TEXT("Boss quest cannot be manually accepted"), Send().Code == EPDServiceResultCode::InvalidRequest);
 	Request.DefinitionId = TEXT("Q_B");
@@ -179,6 +230,7 @@ bool FPDServiceProgressTest::RunTest(const FString&)
 	TestTrue(TEXT("Leaving NPC actions reject"), Send().Code == EPDServiceResultCode::NotInCamp);
 	APDPlayerController* Other = World->SpawnActor<APDPlayerController>();
 	TestTrue(TEXT("Other player's progress remains private and empty"), Other->FindComponentByClass<UPDServiceComponent>()->RuntimeState.CompletedQuests.IsEmpty());
+	TestFalse(TEXT("Region unlock is per player, not shared"), Other->FindComponentByClass<UPDServiceComponent>()->HasUnlockedRegion(NextRegion));
 	UPDInventoryCommandComponent* Commands = Controller->GetInventoryCommandComponent();
 	APDServiceNPC* NewNPC = World->SpawnActor<APDServiceNPC>(FVector(0, 100, 0), FRotator::ZeroRotator);
 	TestTrue(TEXT("Another NPC session opens"), Commands->ServerOpenService(NewNPC));

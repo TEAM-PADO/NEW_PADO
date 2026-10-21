@@ -16,6 +16,7 @@ class UInputAction;
 class UInputMappingContext;
 class UPDInventoryCommandComponent;
 class UPDServiceComponent;
+class UPDMapPingComponent;
 class APDPlayerState;
 class UPDInventoryComponent;
 class UPDProfileSubsystem;
@@ -367,6 +368,10 @@ private:
 	/** NPC service transport; no profile or inventory ownership changes. */
 	UPROPERTY(VisibleAnywhere, Category = "PADO|NPC")
 	TObjectPtr<UPDServiceComponent> NPCServices;
+
+	/** Map ping requests (UI 문서 §11); pings themselves live in APDMapPingState. */
+	UPROPERTY(VisibleAnywhere, Category = "PADO|Map")
+	TObjectPtr<UPDMapPingComponent> MapPings;
 
 	bool bDefaultMappingContextAdded = false;
 };

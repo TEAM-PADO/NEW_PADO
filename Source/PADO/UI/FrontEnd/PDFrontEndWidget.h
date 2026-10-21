@@ -32,12 +32,14 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category="PADO|FrontEnd") bool bUseMenuBackground = true;
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual void NativeConstruct() override;
+	virtual void NativeTick(const FGeometry& Geometry, float DeltaTime) override;
 	virtual void NativeDestruct() override;
 	virtual bool NativeOnHandleBackAction() override;
 	virtual UWidget* NativeGetDesiredFocusTarget() const override;
 	/** A redesigned WBP can implement its own view and call the same viewmodel. */
 	UFUNCTION(BlueprintImplementableEvent) void OnPresentationChanged();
 private:
+	friend class FPDFrontEndMenuSelectionTest;
 	void Render();
 	void HandleStateChanged(UObject*, UE::FieldNotification::FFieldId);
 	UPDButtonBase* AddButton(UVerticalBox* Parent, FText Label, TFunction<void()> Action, bool bEnabled=true);

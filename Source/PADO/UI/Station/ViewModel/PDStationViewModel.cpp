@@ -47,12 +47,12 @@ namespace PDStationViewModel
 		{ TEXT("나가기가 진행 중"), TEXT("Station.Reason.Leaving") },
 		{ TEXT("본인 레이드에서만"), TEXT("Station.Reason.RaidLeaveNotAllowed") },
 		{ TEXT("레이드에서만 요청"), TEXT("Station.Reason.RaidLeaveNotAllowed") },
-		{ TEXT("유효한 개인 거점 설정"), TEXT("Station.Reason.BaseUnavailable") },
+		{ TEXT("유효한 메인 메뉴 설정"), TEXT("Station.Reason.BaseUnavailable") },
 		{ TEXT("후 나갈 수 있습니다"), TEXT("Station.Reason.LeaveNotOpen") },
 		{ TEXT("명단에 등록된 참가자"), TEXT("Station.Reason.NotParticipant") },
 		{ TEXT("참가자만 종료"), TEXT("Station.Reason.NotParticipant") },
 		{ TEXT("명단이 아직 동기화"), TEXT("Station.Reason.Syncing") },
-		{ TEXT("개인 거점 맵"), TEXT("Station.Reason.BaseUnavailable") },
+		{ TEXT("메뉴 맵"), TEXT("Station.Reason.BaseUnavailable") },
 		{ TEXT("다른 세션 작업"), TEXT("Station.Reason.SessionBusy") },
 		{ TEXT("정거장에서만 요청"), TEXT("Station.Reason.NotStation") },
 		{ TEXT("개인 저장"), TEXT("Station.Reason.ExitSaveFailed") },
@@ -228,7 +228,7 @@ FText UPDStationViewModel::GetStatusText() const
 FText UPDStationViewModel::GetExitVoteStatusText() const
 {
 	if (!bInStation) return Text(TEXT("Station.Status.Unavailable"));
-	if (FlowState == EPDGameFlowState::ReturningToPersonalBase || bLocalLeaving) return Text(TEXT("Station.Vote.Returning"));
+	if (FlowState == EPDGameFlowState::ReturningToMainMenu || bLocalLeaving) return Text(TEXT("Station.Vote.Returning"));
 	if (FlowState == EPDGameFlowState::ClosingSession || Phase == EPDStationPhase::Closing) return Text(TEXT("Station.Vote.Closing"));
 	if (Phase != EPDStationPhase::StationOpen) return Text(TEXT("Station.Vote.NotOpen"));
 
@@ -446,7 +446,7 @@ void UPDStationViewModel::BindToWorld()
 void UPDStationViewModel::HandleFlowStateChanged(EPDGameFlowState NewState)
 {
 	FlowState = NewState;
-	if (NewState == EPDGameFlowState::PersonalBase)
+	if (NewState == EPDGameFlowState::MainMenu)
 	{
 		bExitRequested = false;
 	}
