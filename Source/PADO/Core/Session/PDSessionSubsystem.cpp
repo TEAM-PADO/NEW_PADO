@@ -59,6 +59,8 @@ void UPDSessionSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 		FOnDestroySessionCompleteDelegate::CreateUObject(this, &ThisClass::HandleDestroyComplete));
 	FindHandle = SessionInterface->AddOnFindSessionsCompleteDelegate_Handle(
 		FOnFindSessionsCompleteDelegate::CreateUObject(this, &ThisClass::HandleFindComplete));
+	ExternalInviteHandle = SessionInterface->AddOnSessionUserInviteAcceptedDelegate_Handle(
+		FOnSessionUserInviteAcceptedDelegate::CreateUObject(this, &ThisClass::HandleExternalInviteAccepted));
 	PopulationUpdateHandle = SessionInterface->AddOnUpdateSessionCompleteDelegate_Handle(
 		FOnUpdateSessionCompleteDelegate::CreateUObject(this, &ThisClass::HandlePopulationUpdateComplete));
 	PopulationTicker = FTSTicker::GetCoreTicker().AddTicker(
@@ -75,6 +77,7 @@ void UPDSessionSubsystem::Deinitialize()
 		SessionInterface->ClearOnJoinSessionCompleteDelegate_Handle(JoinHandle);
 		SessionInterface->ClearOnDestroySessionCompleteDelegate_Handle(DestroyHandle);
 		SessionInterface->ClearOnFindSessionsCompleteDelegate_Handle(FindHandle);
+		SessionInterface->ClearOnSessionUserInviteAcceptedDelegate_Handle(ExternalInviteHandle);
 		SessionInterface->ClearOnUpdateSessionCompleteDelegate_Handle(PopulationUpdateHandle);
 	}
 
@@ -400,14 +403,27 @@ void UPDSessionSubsystem::BeginCreate(const FPDSessionSettings& Settings)
 	ActivePasswordVerifier = MoveTemp(PendingPasswordVerifier);
 	ClearPendingSessionAccess();
 
+	const FOnlineSessionSettings OnlineSettings = BuildOnlineSettings(Settings);
+	Operation = EOperation::Creating;
+	if (!SessionInterface->CreateSession(GetLocalPlayer()->GetControllerId(), NAME_GameSession, OnlineSettings))
+	{
+		Operation = EOperation::None;
+		ClearActiveSessionAccess();
+		FailCreate(TEXT("CreateSession was rejected immediately by the online subsystem."));
+	}
+}
+
+FOnlineSessionSettings UPDSessionSubsystem::BuildOnlineSettings(const FPDSessionSettings& Settings)
+{
 	FOnlineSessionSettings OnlineSettings;
 	OnlineSettings.bIsLANMatch = Settings.bIsLANMatch;
 	OnlineSettings.NumPublicConnections = Settings.MaxConnections;
 	OnlineSettings.bAllowJoinInProgress = Settings.bAllowJoinInProgress;
-	OnlineSettings.bAllowInvites = true;
+	OnlineSettings.bAllowInvites = false;
 	OnlineSettings.bShouldAdvertise = true;
+	/** 기존 Steam 로비 검색·참가에 사용하는 Presence는 유지하고 외부 참가 허용만 해제합니다. */
 	OnlineSettings.bUsesPresence = true;
-	OnlineSettings.bAllowJoinViaPresence = true;
+	OnlineSettings.bAllowJoinViaPresence = false;
 	OnlineSettings.bAllowJoinViaPresenceFriendsOnly = false;
 	OnlineSettings.bUseLobbiesIfAvailable = Settings.bUseLobbiesIfAvailable;
 	/** Listen 호스트 1명으로 시작하며 실제 접속 인원은 이후 호스트가 갱신합니다. */
@@ -419,13 +435,13 @@ void UPDSessionSubsystem::BeginCreate(const FPDSessionSettings& Settings)
 		FString::Printf(TEXT("B64:%s"), *FBase64::Encode(Settings.RoomName)),
 		EOnlineDataAdvertisementType::ViaOnlineServiceAndPing);
 
-	Operation = EOperation::Creating;
-	if (!SessionInterface->CreateSession(GetLocalPlayer()->GetControllerId(), NAME_GameSession, OnlineSettings))
-	{
-		Operation = EOperation::None;
-		ClearActiveSessionAccess();
-		FailCreate(TEXT("CreateSession was rejected immediately by the online subsystem."));
-	}
+	return OnlineSettings;
+}
+
+void UPDSessionSubsystem::HandleExternalInviteAccepted(bool, int32, FUniqueNetIdPtr, const FOnlineSessionSearchResult&)
+{
+	/** 외부 요청에는 JoinSession·세션 파기·GameFlow 전달을 하지 않아 목록 참가와 현재 파티를 보존합니다. */
+	UE_LOG(LogPDSession, Display, TEXT("PD.Session.ExternalJoin: ignored Steam invite/friend join. Use the in-game room list."));
 }
 
 void UPDSessionSubsystem::HandleCreateComplete(FName, const bool bSuccess)

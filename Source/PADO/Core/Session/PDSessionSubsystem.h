@@ -81,6 +81,12 @@ public:
 private:
 	friend class FPDSessionCapacityTest;
 	friend class FPDSessionSearchPopulationTest;
+	friend class FPDSessionExternalJoinTest;
+	/** 검색 가능한 로비·Presence는 유지하고 외부 초대·친구 참가 허용만 해제합니다. */
+	static FOnlineSessionSettings BuildOnlineSettings(const FPDSessionSettings& Settings);
+	/** 실행 중 수락과 Steam 실행 인자에서 전달된 외부 참가를 무시하며 기존 작업·참가 후보를 바꾸지 않습니다. */
+	void HandleExternalInviteAccepted(bool bSuccess, int32 LocalUserNum, FUniqueNetIdPtr UserId,
+		const FOnlineSessionSearchResult& InviteResult);
 	/** 새 광고 키가 없는 기존 방은 OSS의 이전 인원 계산을 유지합니다. */
 	static void ReadSearchPopulation(const FOnlineSession& Session, int32& OutCurrent, int32& OutMaximum);
 	/** 호스트만 실제 인원을 광고하며 이동 중 일시적인 0명은 내보내지 않습니다. */
@@ -128,6 +134,7 @@ private:
 	FDelegateHandle JoinHandle;
 	FDelegateHandle DestroyHandle;
 	FDelegateHandle FindHandle;
+	FDelegateHandle ExternalInviteHandle;
 
 	void BeginCreate(const FPDSessionSettings& Settings);
 	void ConfigurePendingSessionAccess(const FPDSessionSettings& Settings, const FString& Password);
