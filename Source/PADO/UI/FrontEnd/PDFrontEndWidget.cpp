@@ -108,6 +108,7 @@ void UPDFrontEndWidget::RememberInputs()
 {
 	if (RoomName) DraftRoomName = RoomName->GetText().ToString();
 	if (Password) DraftPassword = Password->GetText().ToString();
+	if (SessionSearch) DraftSessionSearch = SessionSearch->GetText().ToString();
 }
 
 void UPDFrontEndWidget::HandleStateChanged(UObject*, UE::FieldNotification::FFieldId)
@@ -161,6 +162,7 @@ void UPDFrontEndWidget::Render()
 {
 	if (!Content || !StatusArea) return;
 	RememberInputs(); RoomName=nullptr; Password=nullptr; FocusButton=nullptr;
+	SessionSearch=nullptr; SessionResults=nullptr;
 	Content->ClearChildren(); StatusArea->ClearChildren();
 	if (WindowBorder) WindowBorder->SetBrushColor(Page==TEXT("Main")?FLinearColor::Transparent:UPDUITheme::Resolve(this)->Panel);
 	if (WindowSize)
@@ -284,13 +286,16 @@ void UPDFrontEndWidget::RenderMultiplayer()
 	else if (Page == TEXT("Join"))
 	{
 		AddText(Content,FrontEndText(TEXT("Multi.Join")),true);
+		SessionSearch=AddInput(Content,TEXT("Session.SearchLabel"));
+		SessionSearch->SetIsReadOnly(false);
+		SessionSearch->SetText(FText::AsCultureInvariant(DraftSessionSearch));
+		SessionSearch->OnTextChanged.AddDynamic(this,&ThisClass::HandleSessionSearchChanged);
+		SessionSearch->OnTextCommitted.AddDynamic(this,&ThisClass::HandleSessionSearchCommitted);
+		AddButton(Content,FrontEndText(TEXT("Session.Search")),[this]{if(SessionSearch)HandleSessionSearchChanged(SessionSearch->GetText());});
 		AddButton(Content,FrontEndText(TEXT("Button.Refresh")),[this]{Query(EPDFrontEndOperation::QuerySessions);});
-		if (!ViewModel || ViewModel->Sessions.IsEmpty()) AddText(Content,FrontEndText(TEXT("Session.Empty")));
-		if (ViewModel) for (const auto& Entry : ViewModel->Sessions)
-		{
-			const auto Label=FText::Format(FrontEndText(Entry.bRequiresPassword?TEXT("Session.ProtectedFormat"):TEXT("Session.Format")),Entry.DisplayName,Entry.Players,Entry.Capacity);
-			AddButton(Content,Label,[this,Entry]{SelectedSession=Entry.SessionId;Submit(EPDFrontEndOperation::JoinSession);},Entry.bCanJoin && Entry.Players<Entry.Capacity);
-		}
+		SessionResults=WidgetTree->ConstructWidget<UVerticalBox>();
+		Content->AddChildToVerticalBox(SessionResults);
+		RenderSessionResults();
 	}
 	else if (Page == TEXT("Password"))
 	{
@@ -298,6 +303,33 @@ void UPDFrontEndWidget::RenderMultiplayer()
 		Password=AddInput(Content,TEXT("Room.Password"),true);Password->SetText(FText::AsCultureInvariant(DraftPassword));
 		AddText(Content,FrontEndText(TEXT("Room.PasswordHint")));
 		AddButton(Content,FrontEndText(TEXT("Session.Join")),[this]{Submit(EPDFrontEndOperation::JoinSession);},!ViewModel || ViewModel->GetPasswordRetrySeconds()<=0);
+	}
+}
+
+void UPDFrontEndWidget::HandleSessionSearchChanged(const FText& Text)
+{
+	DraftSessionSearch=Text.ToString();
+	// 입력창을 다시 만들지 않아 한글 조합과 커서를 유지한다.
+	RenderSessionResults();
+}
+
+void UPDFrontEndWidget::HandleSessionSearchCommitted(const FText& Text, ETextCommit::Type CommitMethod)
+{
+	if (CommitMethod==ETextCommit::OnEnter) HandleSessionSearchChanged(Text);
+}
+
+void UPDFrontEndWidget::RenderSessionResults()
+{
+	if (!SessionResults) return;
+	SessionResults->ClearChildren();
+	if (!ViewModel || ViewModel->bBusy) return;
+	const auto Rows=ViewModel->GetFilteredSessions(DraftSessionSearch);
+	if (Rows.IsEmpty() && ViewModel->bSessionsKnown)
+		AddText(SessionResults,FrontEndText(ViewModel->Sessions.IsEmpty()?TEXT("Session.Empty"):TEXT("Session.NoMatches")));
+	for (const auto& Entry : Rows)
+	{
+		const auto Label=FText::Format(FrontEndText(Entry.bRequiresPassword?TEXT("Session.ProtectedFormat"):TEXT("Session.Format")),Entry.DisplayName,Entry.Players,Entry.Capacity);
+		AddButton(SessionResults,Label,[this,Id=Entry.SessionId]{SelectedSession=Id;Submit(EPDFrontEndOperation::JoinSession);},Entry.bCanJoin && Entry.Players<Entry.Capacity);
 	}
 }
 
