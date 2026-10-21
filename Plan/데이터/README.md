@@ -46,8 +46,8 @@
 | `MaxStackSize` | 한 칸에 쌓는 최대 수. 장비는 1 |
 | `Weight` | 개당 무게 |
 | `Buyable`, `BuyPrice` | 보급상인에게 살 수 있는지와 구매가. 탄약은 발당 |
-| `SellPrice` | 보급상인 매입가. 구매 가능 품목은 구매가의 50% |
-| `SupplySellPrice` | 출격 보급으로 받은 분량의 매입가. `-1`은 보급 대상이 아님 |
+| `SellPrice` | 보급상인 매입가. 기본 권총·권총 일반탄은 획득 경로와 관계없이 0이며, 나머지 구매 가능 품목은 구매가의 50% |
+| `SupplySellPrice` | 기존 표 형식을 유지하는 참고 열. `-1`은 보급 대상이 아님. 실제 판매는 출처를 구분하지 않고 `SellPrice`를 사용하며, 기본 권총·권총 일반탄은 0, 보급에서 제외된 회복품은 이 열을 `-1`로 표기 |
 | `Unlock` | 제작·구매가 열리는 조건(설명). 실제 해금 목록은 `Quests.csv`의 `Unlocks` |
 | `CraftRecipe`, `CraftYield` | 제작 재료와 1회 생산량. 제작은 즉시·수수료 없음 |
 | `ServiceNPC` | 제작 담당: Blacksmith(대장장이), CoreSpecialist(코어 전문가). 제작법이 없는 구매 품목(회복품)은 Supplier. 구매·판매는 `Buyable`인 품목 모두 보급상인 |
