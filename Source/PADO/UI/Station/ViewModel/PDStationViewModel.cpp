@@ -99,6 +99,7 @@ TArray<FPDStationMemberView> UPDStationViewModel::BuildMembers(const FPDStationS
 	for (const FPDStationParticipant& Participant : Snapshot.Participants)
 	{
 		FPDStationMemberView& Member = Result.AddDefaulted_GetRef();
+		Member.PlayerState = Participant.PlayerState;
 		const FString PlayerName = Participant.PlayerState ? Participant.PlayerState->GetPlayerName() : FString();
 		Member.Name = PlayerName.IsEmpty() ? Text(TEXT("Station.Member.Unknown")) : FText::FromString(PlayerName);
 		Member.bReady = Participant.bReady;
@@ -168,12 +169,12 @@ bool UPDStationViewModel::CanStartRaid() const
 	// 서버 판정과 같은 조건(정거장 열림·입장 가능·방장 존재·전원 준비)을 GameState에서 읽는다.
 	const APDStationGameState* State = StationState.Get();
 	const bool bServerAllows = State ? State->CanHostStartRaid() : AreAllReady();
-	return bInStation && Phase == EPDStationPhase::StationOpen && bLocalHost && bServerAllows && !bRequestPending;
+	return bInStation && Phase == EPDStationPhase::StationOpen && bLocalHost && bServerAllows && !bRequestPending && !IsSelectionPending();
 }
 
 bool UPDStationViewModel::CanToggleReady() const
 {
-	return bInStation && Phase == EPDStationPhase::StationOpen && !bRequestPending && !bLocalLeaving;
+	return bInStation && Phase == EPDStationPhase::StationOpen && !bRequestPending && !bLocalLeaving && !IsSelectionPending();
 }
 
 bool UPDStationViewModel::CanLeaveStation() const
@@ -422,6 +423,7 @@ void UPDStationViewModel::BindToWorld()
 	{
 		BoundController = StationController;
 		StationController->OnStationRequestResult.AddUniqueDynamic(this, &ThisClass::HandleRequestResult);
+		StationController->OnStationRegionResult.AddUniqueDynamic(this, &ThisClass::HandleRegionResult);
 	}
 
 	if (APDStationGameState* State = World->GetGameState<APDStationGameState>())
@@ -464,6 +466,7 @@ void UPDStationViewModel::HandleFlowFailed(const FString& Error)
 
 void UPDStationViewModel::Unbind()
 {
+	ResetSelection();
 	if (APDStationGameState* State = StationState.Get())
 	{
 		State->OnStationStateChanged.RemoveDynamic(this, &ThisClass::HandleStationStateChanged);
@@ -471,6 +474,7 @@ void UPDStationViewModel::Unbind()
 	if (APDPlayerController* Controller = BoundController.Get())
 	{
 		Controller->OnStationRequestResult.RemoveDynamic(this, &ThisClass::HandleRequestResult);
+		Controller->OnStationRegionResult.RemoveDynamic(this, &ThisClass::HandleRegionResult);
 		if (UWorld* World = Controller->GetWorld())
 		{
 			World->GetTimerManager().ClearTimer(RetryHandle);
@@ -493,7 +497,7 @@ void UPDStationViewModel::Refresh()
 	if (State)
 	{
 		const FPDStationSnapshot Snapshot = State->GetStationSnapshot();
-		const APlayerController* Controller = GetOwningPlayerController();
+		const APlayerController* Controller = BoundController.Get();
 		Members = BuildMembers(Snapshot, Controller ? Controller->PlayerState.Get() : nullptr);
 		Phase = Snapshot.Phase;
 		ExitVoteId = Snapshot.ExitVoteId;
@@ -511,6 +515,7 @@ void UPDStationViewModel::Refresh()
 	bLocalHost = Local && Local->bHost;
 	bLocalLeaving = Local && Local->bLeaving;
 	LocalExitVoteResponse = Local ? Local->ExitVoteResponse : EPDStationExitVoteResponse::Pending;
+	if (State) RefreshRegions(State->GetStationSnapshot());
 	OnStationViewChanged.Broadcast();
 }
 
@@ -523,6 +528,8 @@ void UPDStationViewModel::HandleStationStateChanged()
 
 void UPDStationViewModel::HandleRequestResult(FName Request, bool bSuccess, const FString& Reason)
 {
+	// 지역 결과는 코드형 이벤트에서 처리한다. 뒤따르는 호환 이벤트로 안내를 덮지 않는다.
+	if (Request == TEXT("SelectRegion")) return;
 	bRequestPending = false;
 	if (Request == PDStationViewModel::ExitSaveRequest)
 	{

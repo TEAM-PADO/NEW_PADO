@@ -71,6 +71,9 @@ public:
 	/** UI와 개발 콘솔이 본인의 준비 또는 준비 취소를 서버에 요청합니다. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|Station")
 	void RequestSetStationReady(bool bReady);
+	/** 검증된 문 상호작용의 본인 클라이언트에서 준비 화면만 연다. */
+	UFUNCTION(Client, Reliable)
+	void ClientOpenStationPreparation(class APDStationPreparationDoor* Door);
 
 	/** 방장의 출격 승인을 서버에 요청합니다. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|Station")

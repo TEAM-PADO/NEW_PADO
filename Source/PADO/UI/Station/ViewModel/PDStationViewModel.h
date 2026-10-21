@@ -8,6 +8,8 @@
 #include "Core/Station/Enum/PDStationExitVoteState.h"
 #include "Core/GameFlow/Enum/PDGameFlowState.h"
 #include "UI/ViewModel/PDViewModelBase.h"
+#include "UI/Station/PDStationSelectionTypes.h"
+#include "Core/Station/Struct/PDStationRegionState.h"
 #include "PDStationViewModel.generated.h"
 
 class APDPlayerController;
@@ -15,12 +17,16 @@ class APDStationGameState;
 class APlayerState;
 struct FPDStationSnapshot;
 
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDStationSelectionRequested, const FPDStationSelectionRequest&, Request);
+DECLARE_MULTICAST_DELEGATE_OneParam(FPDStationNativeSelectionRequested, const FPDStationSelectionRequest&);
+
 /** 정거장 화면에 보여 줄 참가자 한 명의 상태다. */
 USTRUCT(BlueprintType)
 struct FPDStationMemberView
 {
 	GENERATED_BODY()
 
+	UPROPERTY(BlueprintReadOnly) TObjectPtr<APlayerState> PlayerState = nullptr;
 	UPROPERTY(BlueprintReadOnly, Category = "PADO|Station")
 	FText Name;
 
@@ -56,6 +62,22 @@ class PADO_API UPDStationViewModel : public UPDViewModelBase
 public:
 	/** 정거장 상태, 요청 결과, 연결 상태가 바뀌면 알린다. 위젯은 이 알림에서 다시 그린다. */
 	FSimpleMulticastDelegate OnStationViewChanged;
+	/** 코어 어댑터는 요청을 기존 서버 API로 전달하고 결과/스냅샷을 아래 함수로 되돌린다. */
+	UPROPERTY(BlueprintAssignable) FPDStationSelectionRequested OnSelectionRequested;
+	FPDStationNativeSelectionRequested OnNativeSelectionRequested;
+	UFUNCTION(BlueprintCallable) bool ApplySelectionSnapshot(UWorld* SourceWorld, const FPDStationSelectionSnapshot& Snapshot);
+	UFUNCTION(BlueprintCallable) bool CompleteSelectionRequest(FGuid RequestId, bool bSuccess, FText Reason);
+	UFUNCTION(BlueprintCallable) bool RequestSelection(EPDStationSelectionKind Kind, FName OptionId);
+	bool CanSelectCharacter() const;
+	bool CanSelectRegion() const;
+	bool IsSelectionPending() const { return PendingSelectionId.IsValid(); }
+	int64 GetSelectionRevision() const { return SelectionRevision; }
+	const FPDStationSelectionSnapshot& GetSelectionSnapshot() const { return Selection; }
+	const TArray<FPDStationRegionOption>& GetRegions() const { return Regions; }
+	FName GetSelectedRegionId() const { return SelectedRegionId; }
+	int64 GetRegionRevision() const { return RegionRevision; }
+	static FText RegionAccessText(const FPDRegionAccessResult& Result, bool bContentAvailable);
+	FName GetCharacterId(const APlayerState* Player) const;
 
 	bool IsInStation() const { return bInStation; }
 	EPDStationPhase GetPhase() const { return Phase; }
@@ -127,6 +149,22 @@ protected:
 
 private:
 	friend class FPDStationExitVoteTest;
+	friend class FPDStationPrepTest;
+	friend class FPDStationRegionUITest;
+	UPROPERTY(Transient) TArray<FPDStationRegionOption> Regions;
+	UPROPERTY(Transient) TArray<FPDStationRegionState> LastRegions;
+	FName SelectedRegionId;
+	FName PendingRegionId;
+	int64 RegionRevision = 0;
+	void RefreshRegions(const FPDStationSnapshot& Snapshot);
+	bool RequestRegion(FName RegionId);
+	UFUNCTION() void HandleRegionResult(const FPDRegionAccessResult& Result);
+	UPROPERTY(Transient) FPDStationSelectionSnapshot Selection;
+	FGuid PendingSelectionId;
+	int64 SelectionRevision = -1;
+	FTimerHandle SelectionTimeout;
+	void ResetSelection();
+	void HandleSelectionTimeout();
 	UFUNCTION()
 	void HandleFlowStateChanged(EPDGameFlowState NewState);
 	UFUNCTION()

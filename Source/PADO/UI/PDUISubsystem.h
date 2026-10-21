@@ -44,6 +44,9 @@ public:
 	/** Opens settings on the gameplay menu layer; existing menus keep their own Back handling. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|UI")
 	bool OpenGameMenu();
+	/** 문과 준비 키가 공유하는 진입점. 캠프의 열린 준비 단계에서 한 번만 연다. */
+	UFUNCTION(BlueprintCallable, Category = "PADO|UI")
+	bool OpenStationPreparation();
 
 	bool IsGameplayWorld() const;
 	/** GameMenu·Menu·Modal 레이어에 열린 창이 있는지다. 새 창을 열거나 월드 안내를 숨길 때 쓴다. HUD는 창으로 보지 않는다. */

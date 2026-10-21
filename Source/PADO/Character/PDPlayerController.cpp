@@ -33,7 +33,17 @@
 #include "UI/Inventory/PDInventoryUISettings.h"
 #include "UI/PDUILog.h"
 #include "UI/PDUISubsystem.h"
+#include "UI/Station/PDStationPreparationDoor.h"
 #include "Settings/PDGameUserSettings.h"
+
+void APDPlayerController::ClientOpenStationPreparation_Implementation(APDStationPreparationDoor* Door)
+{
+	FPDInteractionContextStruct Context;
+	Context.Instigator = Cast<APDCharacterBase>(GetPawn());
+	if (!IsLocalController() || !IsValid(Door) || Door->GetWorld() != GetWorld() || !Door->CanInteract_Implementation(Context)) return;
+	if (ULocalPlayer* LocalPlayer = GetLocalPlayer())
+		if (UPDUISubsystem* UI = LocalPlayer->GetSubsystem<UPDUISubsystem>()) UI->OpenStationPreparation();
+}
 
 namespace PDProfileConnection
 {

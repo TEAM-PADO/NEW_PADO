@@ -61,6 +61,9 @@ public:
 	/** 정거장에서 출격 준비 키로 여는 창이다. 비우면 C++ 기본 화면(UPDStationPrepWidget)을 쓴다. */
 	UPROPERTY(Config, EditAnywhere, Category = "Station")
 	TSoftClassPtr<UCommonActivatableWidget> StationPrepClass;
+	/** 코어 Regions의 실제 RegionId → 썸네일. 지역 추가 시 이 목록에 이미지 연결만 추가한다. */
+	UPROPERTY(Config, EditAnywhere, Category = "Station")
+	TMap<FName, TSoftObjectPtr<class UTexture2D>> StationRegionThumbnails;
 
 	/** 출격 준비 창을 여는 입력이다. 비우면 /Game/PADO/UI/Input/IA_UI_StationPrep을 쓴다. */
 	UPROPERTY(Config, EditAnywhere, Category = "Station")

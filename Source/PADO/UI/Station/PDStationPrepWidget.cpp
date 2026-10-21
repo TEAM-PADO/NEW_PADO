@@ -21,6 +21,8 @@
 #include "UI/Station/PDStationExitVoteWidget.h"
 #include "UI/Enum/PDUILayer.h"
 #include "UI/Station/ViewModel/PDStationViewModel.h"
+#include "Engine/Texture2D.h"
+#include "UObject/ConstructorHelpers.h"
 
 namespace PDStationPrepWidget
 {
@@ -48,10 +50,13 @@ UPDStationPrepWidget::UPDStationPrepWidget(const FObjectInitializer& ObjectIniti
 {
 	InputMode = EPDUIInputMode::Menu;
 	bIsBackHandler = true;
+	static ConstructorHelpers::FObjectFinder<UTexture2D> Atlas(TEXT("/Game/PADO/UI/Station/T_StationPrepAtlas.T_StationPrepAtlas"));
+	if (Atlas.Succeeded()) PreparationAtlas = Atlas.Object;
 }
 
 TSharedRef<SWidget> UPDStationPrepWidget::RebuildWidget()
 {
+	if (!IsExitVoteView() && !WidgetTree->RootWidget) BuildPreparationLayout();
 	if (!WidgetTree->RootWidget)
 	{
 		const UPDUITheme& Theme = *UPDUITheme::Resolve(this);
@@ -158,6 +163,7 @@ void UPDStationPrepWidget::NativeConstruct()
 
 void UPDStationPrepWidget::NativeDestruct()
 {
+	CloseRegionPicker();
 	if (ViewModel)
 	{
 		ViewModel->OnStationViewChanged.Remove(ViewChangedHandle);
@@ -191,6 +197,7 @@ void UPDStationPrepWidget::NativeTick(const FGeometry& MyGeometry, float InDelta
 
 bool UPDStationPrepWidget::NativeOnHandleBackAction()
 {
+	if (RegionPicker) { CloseRegionPicker(); return true; }
 	DeactivateWidget();
 	return true;
 }
@@ -228,8 +235,9 @@ void UPDStationPrepWidget::Refresh(const bool bRebuildMembers)
 	StatusText->SetText(IsExitVoteView() ? ViewModel->GetExitVoteStatusText() : ViewModel->GetStatusText());
 	if (bRebuildMembers)
 	{
-		PDStationUI::FillMembers(*WidgetTree, *MemberList, Theme, ViewModel->GetMembers(),
-			IsExitVoteView() && ViewModel->GetExitVoteState() != EPDStationExitVoteState::Idle);
+		if (IsExitVoteView()) PDStationUI::FillMembers(*WidgetTree, *MemberList, Theme, ViewModel->GetMembers(),
+			ViewModel->GetExitVoteState() != EPDStationExitVoteState::Idle);
+		else FillPreparationMembers();
 	}
 
 	const FText& Notice = ViewModel->GetNoticeText();
@@ -286,12 +294,14 @@ void UPDStationPrepWidget::Refresh(const bool bRebuildMembers)
 		PDStationPrepWidget::ShowIf(StartButton, bHost);
 		StartButton->SetIsEnabled(ViewModel->CanStartRaid());
 	}
+	if (!IsExitVoteView()) RefreshPreparation();
 }
 
 void UPDStationPrepWidget::HandleReadyClicked()
 {
 	if (ViewModel)
 	{
+		if (!IsExitVoteView() && ViewModel->IsLocalHost() && ViewModel->AreAllReady()) { ViewModel->RequestStartRaid(); return; }
 		ViewModel->RequestToggleReady();
 	}
 }
