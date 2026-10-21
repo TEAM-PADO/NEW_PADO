@@ -15,6 +15,13 @@
 #include "OnlineSessionSettings.h"
 #include "OnlineSubsystem.h"
 
+#if WITH_PD_STEAM_LOBBY_VISIBILITY
+#include "SteamSharedModule.h"
+THIRD_PARTY_INCLUDES_START
+#include "steam/steam_api.h"
+THIRD_PARTY_INCLUDES_END
+#endif
+
 namespace PDSessionKeys
 {
 	const FName ProductId(TEXT("PADO_ProductId"));
@@ -28,6 +35,7 @@ namespace
 	/** 온라인 목록은 주기적으로 갱신하며 실패 시 매 프레임 재요청하지 않습니다. */
 	constexpr float PopulationRefreshSeconds = 1.0f;
 	constexpr double PopulationRetrySeconds = 5.0;
+	constexpr double InvisibleRetrySeconds = 5.0;
 	FString CreatePasswordVerifier(const FString& Password, const FString& Salt)
 	{
 		const FString SaltedPassword = Salt + TEXT(":") + Password;
@@ -42,7 +50,9 @@ void UPDSessionSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 
 	if (IOnlineSubsystem* OnlineSubsystem = IOnlineSubsystem::Get())
 	{
+		SessionProvider = OnlineSubsystem->GetSubsystemName();
 		SessionInterface = OnlineSubsystem->GetSessionInterface();
+		IdentityInterface = OnlineSubsystem->GetIdentityInterface();
 	}
 
 	if (!SessionInterface.IsValid())
@@ -59,6 +69,8 @@ void UPDSessionSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 		FOnDestroySessionCompleteDelegate::CreateUObject(this, &ThisClass::HandleDestroyComplete));
 	FindHandle = SessionInterface->AddOnFindSessionsCompleteDelegate_Handle(
 		FOnFindSessionsCompleteDelegate::CreateUObject(this, &ThisClass::HandleFindComplete));
+	ExternalInviteHandle = SessionInterface->AddOnSessionUserInviteAcceptedDelegate_Handle(
+		FOnSessionUserInviteAcceptedDelegate::CreateUObject(this, &ThisClass::HandleExternalInviteAccepted));
 	PopulationUpdateHandle = SessionInterface->AddOnUpdateSessionCompleteDelegate_Handle(
 		FOnUpdateSessionCompleteDelegate::CreateUObject(this, &ThisClass::HandlePopulationUpdateComplete));
 	PopulationTicker = FTSTicker::GetCoreTicker().AddTicker(
@@ -75,6 +87,7 @@ void UPDSessionSubsystem::Deinitialize()
 		SessionInterface->ClearOnJoinSessionCompleteDelegate_Handle(JoinHandle);
 		SessionInterface->ClearOnDestroySessionCompleteDelegate_Handle(DestroyHandle);
 		SessionInterface->ClearOnFindSessionsCompleteDelegate_Handle(FindHandle);
+		SessionInterface->ClearOnSessionUserInviteAcceptedDelegate_Handle(ExternalInviteHandle);
 		SessionInterface->ClearOnUpdateSessionCompleteDelegate_Handle(PopulationUpdateHandle);
 	}
 
@@ -82,6 +95,7 @@ void UPDSessionSubsystem::Deinitialize()
 	ClearActiveSessionAccess();
 	ClearPendingSessionAccess();
 	SessionInterface.Reset();
+	IdentityInterface.Reset();
 	Super::Deinitialize();
 }
 
@@ -290,17 +304,29 @@ bool UPDSessionSubsystem::RefreshAdvertisedPopulation(float DeltaSeconds)
 {
 	UWorld* World = GetWorld();
 	FNamedOnlineSession* Session = SessionInterface.IsValid() ? SessionInterface->GetNamedSession(NAME_GameSession) : nullptr;
-	if (!Session || !Session->bHosting || !Session->SessionInfo.IsValid() || !World || !World->IsGameWorld()
+	RetryInvisibleLobby(Session);
+	if (!World || !World->IsGameWorld()
 		|| World->GetNetMode() == NM_Client || !World->GetAuthGameMode() || World->IsInSeamlessTravel()
-		|| !World->NextURL.IsEmpty() || Operation != EOperation::None || bPopulationUpdateInFlight
-		|| FPlatformTime::Seconds() < NextPopulationRetryTime)
+		|| !World->NextURL.IsEmpty())
 	{
 		return true;
 	}
-	const int32 Current = FMath::Clamp(CountGamePlayers(World), 0, GetCurrentSessionMaxPlayers());
+	UpdateAdvertisedPopulation(Session, CountGamePlayers(World));
+	return true;
+}
+
+void UPDSessionSubsystem::UpdateAdvertisedPopulation(const FNamedOnlineSession* Session, const int32 PlayerCount)
+{
+	if (!SessionInterface.IsValid() || !IsLocalSessionHost(Session) || !Session->SessionInfo.IsValid()
+		|| !Session->SessionInfo->IsValid() || Operation != EOperation::None || bPopulationUpdateInFlight
+		|| FPlatformTime::Seconds() < NextPopulationRetryTime)
+	{
+		return;
+	}
+	const int32 Current = FMath::Clamp(PlayerCount, 0, GetCurrentSessionMaxPlayers());
 	if (Current == 0 || Current == PublishedPopulation)
 	{
-		return true;
+		return;
 	}
 	FOnlineSessionSettings UpdatedSettings = Session->SessionSettings;
 	UpdatedSettings.Set(PDSessionKeys::GamePlayers, Current, EOnlineDataAdvertisementType::ViaOnlineServiceAndPing);
@@ -313,7 +339,6 @@ bool UPDSessionSubsystem::RefreshAdvertisedPopulation(float DeltaSeconds)
 		NextPopulationRetryTime = FPlatformTime::Seconds() + PopulationRetrySeconds;
 		UE_LOG(LogPDSession, Warning, TEXT("PD.Session.Population: update rejected. Retrying in %.0f seconds."), PopulationRetrySeconds);
 	}
-	return true;
 }
 
 void UPDSessionSubsystem::HandlePopulationUpdateComplete(const FName SessionName, const bool bSuccess)
@@ -325,11 +350,13 @@ void UPDSessionSubsystem::HandlePopulationUpdateComplete(const FName SessionName
 	bPopulationUpdateInFlight = false;
 	const FNamedOnlineSession* Session = SessionInterface.IsValid() ? SessionInterface->GetNamedSession(NAME_GameSession) : nullptr;
 	/** 이전 세션의 늦은 갱신 완료를 새 방의 광고 성공으로 기록하지 않습니다. */
-	if (!Session || !Session->bHosting || !Session->SessionInfo.IsValid()
+	if (!IsLocalSessionHost(Session) || !Session->SessionInfo.IsValid()
 		|| Session->SessionInfo->GetSessionId().ToString() != UpdatingSessionId)
 	{
 		return;
 	}
+	/** UpdateSession은 실패 전에도 Public 유형을 적용할 수 있으므로 성공·실패 모두 복구합니다. */
+	ApplyInvisibleLobby(Session, TEXT("PopulationUpdate"));
 	if (bSuccess)
 	{
 		PublishedPopulation = UpdatingPopulation;
@@ -340,6 +367,110 @@ void UPDSessionSubsystem::HandlePopulationUpdateComplete(const FName SessionName
 	{
 		NextPopulationRetryTime = FPlatformTime::Seconds() + PopulationRetrySeconds;
 		UE_LOG(LogPDSession, Warning, TEXT("PD.Session.Population: update failed. Retrying in %.0f seconds."), PopulationRetrySeconds);
+	}
+}
+
+bool UPDSessionSubsystem::IsLocalSessionHost(const FNamedOnlineSession* Session) const
+{
+	if (!Session || Session->SessionName != NAME_GameSession || !IdentityInterface.IsValid()
+		|| Session->SessionState == EOnlineSessionState::NoSession || Session->SessionState == EOnlineSessionState::Destroying
+		|| Session->HostingPlayerNum < 0 || Session->HostingPlayerNum >= MAX_LOCAL_PLAYERS
+		|| !Session->OwningUserId.IsValid() || !Session->OwningUserId->IsValid())
+	{
+		return false;
+	}
+	const FUniqueNetIdPtr LocalUserId = IdentityInterface->GetUniquePlayerId(Session->HostingPlayerNum);
+	return LocalUserId.IsValid() && LocalUserId->IsValid()
+		&& LocalUserId->GetType() == Session->OwningUserId->GetType() && *LocalUserId == *Session->OwningUserId;
+}
+
+uint64 UPDSessionSubsystem::GetInvisibleLobbyTarget(const FNamedOnlineSession* Session) const
+{
+	if (SessionProvider != FName(TEXT("STEAM")) || !IsLocalSessionHost(Session)
+		|| Session->SessionSettings.bIsLANMatch || !Session->SessionSettings.bUseLobbiesIfAvailable
+		|| !Session->SessionInfo.IsValid()
+		|| !Session->SessionInfo->IsValid())
+	{
+		return 0;
+	}
+	uint64 LobbyId = 0;
+	const FString Id = Session->SessionInfo->GetSessionId().ToString();
+	/** Steam 이외의 ID나 숫자 뒤에 다른 문자가 붙은 값을 SDK에 넘기지 않습니다. */
+	if (Id.IsEmpty() || !LexTryParseString(LobbyId, *Id) || LobbyId == 0 || LexToString(LobbyId) != Id)
+	{
+		return 0;
+	}
+	return LobbyId;
+}
+
+bool UPDSessionSubsystem::ApplyInvisibleLobby(const FNamedOnlineSession* Session, const TCHAR* Reason)
+{
+	const uint64 LobbyId = Operation != EOperation::Destroying ? GetInvisibleLobbyTarget(Session) : 0;
+	if (LobbyId == 0)
+	{
+		UE_LOG(LogPDSession, Verbose, TEXT("PD.Session.LobbyVisibility: skipped. Reason=%s Provider=%s LocalOwner=%d."),
+			Reason, *SessionProvider.ToString(), IsLocalSessionHost(Session));
+		return false;
+	}
+	bool bApplied = false;
+#if WITH_DEV_AUTOMATION_TESTS
+	if (AutomationSetInvisibleLobby)
+	{
+		bApplied = AutomationSetInvisibleLobby(LobbyId);
+	}
+	else
+#endif
+	{
+#if WITH_PD_STEAM_LOBBY_VISIBILITY
+		/** OSS의 기존 SDK 수명을 사용하며 별도의 SteamAPI_Init/Shutdown을 호출하지 않습니다. */
+		if (FSteamSharedModule::IsAvailable() && FSteamSharedModule::Get().AreSteamDllsLoaded())
+		{
+			ISteamMatchmaking* Matchmaking = SteamMatchmaking();
+			ISteamUser* User = SteamUser();
+			ISteamFriends* Friends = SteamFriends();
+			const CSteamID Lobby(LobbyId);
+			if (Matchmaking && User && Friends && Lobby.IsValid() && Lobby.IsLobby()
+				&& Matchmaking->GetLobbyOwner(Lobby) == User->GetSteamID())
+			{
+				const bool bInvisible = Matchmaking->SetLobbyType(Lobby, k_ELobbyTypeInvisible);
+				/** 다른 상태·파티 표시는 건드리지 않고 남아 있을 수 있는 접속 키만 지웁니다. */
+				const bool bConnectCleared = Friends->SetRichPresence("connect", nullptr);
+				bApplied = bInvisible && bConnectCleared;
+			}
+		}
+#endif
+	}
+	if (bApplied)
+	{
+		PendingInvisibleLobbyId = 0;
+		NextInvisibleRetryTime = 0.0;
+		UE_LOG(LogPDSession, Display, TEXT("PD.Session.LobbyVisibility: Invisible applied. Reason=%s Lobby=%llu. In-game search/join unchanged."), Reason, LobbyId);
+	}
+	else
+	{
+		PendingInvisibleLobbyId = LobbyId;
+		NextInvisibleRetryTime = FPlatformTime::Seconds() + InvisibleRetrySeconds;
+		UE_LOG(LogPDSession, Warning, TEXT("PD.Session.LobbyVisibility: Invisible apply failed. Reason=%s Lobby=%llu. Retrying in %.0f seconds; external joins remain blocked."),
+			Reason, LobbyId, InvisibleRetrySeconds);
+	}
+	return bApplied;
+}
+
+void UPDSessionSubsystem::RetryInvisibleLobby(const FNamedOnlineSession* Session)
+{
+	if (PendingInvisibleLobbyId == 0 || Operation == EOperation::Destroying)
+	{
+		return;
+	}
+	if (GetInvisibleLobbyTarget(Session) != PendingInvisibleLobbyId)
+	{
+		PendingInvisibleLobbyId = 0;
+		NextInvisibleRetryTime = 0.0;
+		return;
+	}
+	if (!bPopulationUpdateInFlight && FPlatformTime::Seconds() >= NextInvisibleRetryTime)
+	{
+		ApplyInvisibleLobby(Session, TEXT("Retry"));
 	}
 }
 
@@ -400,14 +531,27 @@ void UPDSessionSubsystem::BeginCreate(const FPDSessionSettings& Settings)
 	ActivePasswordVerifier = MoveTemp(PendingPasswordVerifier);
 	ClearPendingSessionAccess();
 
+	const FOnlineSessionSettings OnlineSettings = BuildOnlineSettings(Settings);
+	Operation = EOperation::Creating;
+	if (!SessionInterface->CreateSession(GetLocalPlayer()->GetControllerId(), NAME_GameSession, OnlineSettings))
+	{
+		Operation = EOperation::None;
+		ClearActiveSessionAccess();
+		FailCreate(TEXT("CreateSession was rejected immediately by the online subsystem."));
+	}
+}
+
+FOnlineSessionSettings UPDSessionSubsystem::BuildOnlineSettings(const FPDSessionSettings& Settings)
+{
 	FOnlineSessionSettings OnlineSettings;
 	OnlineSettings.bIsLANMatch = Settings.bIsLANMatch;
 	OnlineSettings.NumPublicConnections = Settings.MaxConnections;
 	OnlineSettings.bAllowJoinInProgress = Settings.bAllowJoinInProgress;
-	OnlineSettings.bAllowInvites = true;
+	OnlineSettings.bAllowInvites = false;
 	OnlineSettings.bShouldAdvertise = true;
+	/** 기존 Steam 로비 검색·참가에 사용하는 Presence는 유지하고 외부 참가 허용만 해제합니다. */
 	OnlineSettings.bUsesPresence = true;
-	OnlineSettings.bAllowJoinViaPresence = true;
+	OnlineSettings.bAllowJoinViaPresence = false;
 	OnlineSettings.bAllowJoinViaPresenceFriendsOnly = false;
 	OnlineSettings.bUseLobbiesIfAvailable = Settings.bUseLobbiesIfAvailable;
 	/** Listen 호스트 1명으로 시작하며 실제 접속 인원은 이후 호스트가 갱신합니다. */
@@ -419,21 +563,29 @@ void UPDSessionSubsystem::BeginCreate(const FPDSessionSettings& Settings)
 		FString::Printf(TEXT("B64:%s"), *FBase64::Encode(Settings.RoomName)),
 		EOnlineDataAdvertisementType::ViaOnlineServiceAndPing);
 
-	Operation = EOperation::Creating;
-	if (!SessionInterface->CreateSession(GetLocalPlayer()->GetControllerId(), NAME_GameSession, OnlineSettings))
-	{
-		Operation = EOperation::None;
-		ClearActiveSessionAccess();
-		FailCreate(TEXT("CreateSession was rejected immediately by the online subsystem."));
-	}
+	return OnlineSettings;
 }
 
-void UPDSessionSubsystem::HandleCreateComplete(FName, const bool bSuccess)
+void UPDSessionSubsystem::HandleExternalInviteAccepted(bool, int32, FUniqueNetIdPtr, const FOnlineSessionSearchResult&)
 {
+	/** 외부 요청에는 JoinSession·세션 파기·GameFlow 전달을 하지 않아 목록 참가와 현재 파티를 보존합니다. */
+	UE_LOG(LogPDSession, Display, TEXT("PD.Session.ExternalJoin: ignored Steam invite/friend join. Use the in-game room list."));
+}
+
+void UPDSessionSubsystem::HandleCreateComplete(const FName SessionName, const bool bSuccess)
+{
+	if (SessionName != NAME_GameSession || Operation != EOperation::Creating)
+	{
+		return;
+	}
 	Operation = EOperation::None;
 	if (!bSuccess)
 	{
 		ClearActiveSessionAccess();
+	}
+	else
+	{
+		ApplyInvisibleLobby(SessionInterface.IsValid() ? SessionInterface->GetNamedSession(NAME_GameSession) : nullptr, TEXT("Create"));
 	}
 	OnCreateComplete.Broadcast(bSuccess, bSuccess ? FString() : TEXT("The online subsystem failed to create the session."));
 }
@@ -511,6 +663,8 @@ void UPDSessionSubsystem::ConfigurePendingSessionAccess(const FPDSessionSettings
 
 void UPDSessionSubsystem::ClearActiveSessionAccess()
 {
+	PendingInvisibleLobbyId = 0;
+	NextInvisibleRetryTime = 0.0;
 	PublishedPopulation = INDEX_NONE;
 	NextPopulationRetryTime = 0.0;
 	/** 개인 프로필의 세션 바인딩과 서버 캐시는 OSS 세션 수명에서만 초기화합니다. */
