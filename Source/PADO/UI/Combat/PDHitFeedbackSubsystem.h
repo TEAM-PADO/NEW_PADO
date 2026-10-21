@@ -31,7 +31,6 @@ class PADO_API UPDHitFeedbackSubsystem : public UWorldSubsystem
 public:
 	virtual void OnWorldBeginPlay(UWorld& World) override;
 	virtual void Deinitialize() override;
-	/** 서버 피해 Spec의 PD.Damage.Part.Head만 읽는다. 뼈 이름이나 무기 설정을 UI에서 재판정하지 않는다. */
 	static bool IsConfirmedHeadshot(const FGameplayEffectSpec& Spec);
 	/** 보스는 머리 배율이 없어 항상 관통 X입니다. 막힘은 전투의 명중 결과(L-11)가 생기면 그 값을 따릅니다. */
 	static EPDHitMarkerKind ClassifyHit(const FGameplayEffectSpec& Spec, const AActor* Target);

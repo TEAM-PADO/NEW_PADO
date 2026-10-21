@@ -3,7 +3,8 @@
 
 #include "AbilitySystemGlobals.h"
 #include "AbilitySystem/Attribute/PDHealthAttributeSet.h"
-#include "AbilitySystem/Tag/PDAbilityGameplayTags.h"
+#include "AbilitySystem/Component/PDAbilitySystemComponent.h"
+#include "AbilitySystem/Definition/PDFireActionDefinition.h"
 #include "AI/Boss/PDBossCharacterBase.h"
 #include "AI/PDAICharacterBase.h"
 #include "Engine/LocalPlayer.h"
@@ -81,9 +82,12 @@ void UPDHitFeedbackSubsystem::HandleActorSpawned(AActor* Actor)
 
 bool UPDHitFeedbackSubsystem::IsConfirmedHeadshot(const FGameplayEffectSpec& Spec)
 {
-	FGameplayTagContainer DamageTags;
-	Spec.GetAllAssetTags(DamageTags);
-	return DamageTags.HasTagExact(TAG_PD_Damage_Part_Head);
+	const FGameplayEffectContextHandle& Context = Spec.GetEffectContext();
+	const FHitResult* Hit = Context.GetHitResult();
+	const UPDAbilityDefinition* Definition = nullptr;
+	if (!Hit || !UPDAbilitySystemComponent::GetDefinitionFromSource(Context.GetSourceObject(), Definition)) return false;
+	const UPDFireActionDefinition* Fire = Cast<UPDFireActionDefinition>(Definition);
+	return Fire && !Hit->BoneName.IsNone() && Fire->HeadshotBones.Contains(Hit->BoneName);
 }
 
 EPDHitMarkerKind UPDHitFeedbackSubsystem::ClassifyHit(const FGameplayEffectSpec& Spec, const AActor* Target)
