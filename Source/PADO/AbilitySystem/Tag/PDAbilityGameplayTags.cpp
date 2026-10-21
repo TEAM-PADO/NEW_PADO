@@ -20,5 +20,7 @@ UE_DEFINE_GAMEPLAY_TAG(TAG_PD_Data_MoveSpeed_UnaimedMultiplier, "Data.MoveSpeed.
 UE_DEFINE_GAMEPLAY_TAG(TAG_PD_Data_Effect_Duration, "Data.Effect.Duration");
 UE_DEFINE_GAMEPLAY_TAG(TAG_PD_Data_Damage, "Data.Damage");
 UE_DEFINE_GAMEPLAY_TAG(TAG_PD_Data_Damage_Multiplier, "Data.Damage.Multiplier");
+
+UE_DEFINE_GAMEPLAY_TAG(TAG_PD_Damage_Part_Head, "PD.Damage.Part.Head");
 UE_DEFINE_GAMEPLAY_TAG(TAG_PD_Data_Heal, "Data.Heal");
 UE_DEFINE_GAMEPLAY_TAG(TAG_PD_Data_TimedAction_Duration, "Data.TimedAction.Duration");

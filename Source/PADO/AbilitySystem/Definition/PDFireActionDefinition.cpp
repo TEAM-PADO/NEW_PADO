@@ -1,6 +1,7 @@
 #include "PADO/AbilitySystem/Definition/PDFireActionDefinition.h"
 
 #include "PADO/AbilitySystem/Ability/PDGA_FireAction.h"
+#include "PADO/AbilitySystem/Tag/PDAbilityGameplayTags.h"
 #include "Engine/HitResult.h"
 #include "PADO/AbilitySystem/Targeting/PDActionTargeting.h"
 
@@ -9,11 +10,22 @@ TSubclassOf<UPDGA_Base> UPDFireActionDefinition::GetAbilityClass() const
 	return UPDGA_FireAction::StaticClass();
 }
 
-float UPDFireActionDefinition::GetHitDamageMultiplier(const FHitResult& Hit) const
+FGameplayTag UPDFireActionDefinition::GetHitPartTag(const FHitResult& Hit) const
 {
-	return !Hit.BoneName.IsNone() && HeadshotBones.Contains(Hit.BoneName) &&
+	return !Hit.BoneName.IsNone() && HeadshotBones.Contains(Hit.BoneName)
+		? FGameplayTag(TAG_PD_Damage_Part_Head) : FGameplayTag();
+}
+
+float UPDFireActionDefinition::GetHitDamageMultiplier(FGameplayTag DamagePart) const
+{
+	return DamagePart == TAG_PD_Damage_Part_Head &&
 		FMath::IsFinite(HeadshotDamageMultiplier) && HeadshotDamageMultiplier > 0.0f
 		? HeadshotDamageMultiplier : 1.0f;
+}
+
+float UPDFireActionDefinition::GetHitDamageMultiplier(const FHitResult& Hit) const
+{
+	return GetHitDamageMultiplier(GetHitPartTag(Hit));
 }
 
 bool UPDFireActionDefinition::ValidateLifecycle(FString& OutError) const

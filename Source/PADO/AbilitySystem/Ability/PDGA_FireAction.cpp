@@ -29,6 +29,7 @@ namespace PDFireAction
 		const FPDFireShotHitStruct& Hit)
 	{
 		FPDActionExecutionContext Context = BaseContext;
+		Context.DamagePart = FGameplayTag();
 		Context.TargetActor = Hit.Actor.Get();
 		Context.TargetAbilitySystem =
 			UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(Context.TargetActor);
@@ -39,7 +40,8 @@ namespace PDFireAction
 			if (const UPDFireActionDefinition* FireDefinition = Cast<UPDFireActionDefinition>(&Definition))
 			{
 				// 대상마다 원래 탄약 배율에서 계산한다. 첫 명중 Hook도 같은 값을 쓴다.
-				Context.DamageMultiplier *= FireDefinition->GetHitDamageMultiplier(Context.HitResult);
+				Context.DamagePart = FireDefinition->GetHitPartTag(Context.HitResult);
+				Context.DamageMultiplier *= FireDefinition->GetHitDamageMultiplier(Context.DamagePart);
 			}
 		}
 		return Context;

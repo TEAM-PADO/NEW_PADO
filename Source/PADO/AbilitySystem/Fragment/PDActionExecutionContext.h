@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "GameplayTagContainer.h"
 #include "PDActionExecutionContext.generated.h"
 
 class AActor;
@@ -55,6 +56,8 @@ struct PADO_API FPDActionExecutionContext
 	float InputChargeAlpha = 1.0f;
 	/** Data.Damage에만 적용하는 배율이다. 서버 사격은 탄약 배율에 대상의 명중 부위 배율을 곱한다. */
 	float DamageMultiplier = 1.0f;
+	/** 한 대상·한 펠릿의 확정 부위. 머리는 PD.Damage.Part.Head, 그 외에는 비어 있다. */
+	FGameplayTag DamagePart;
 	FHitResult HitResult;
 	bool bHasHitResult = false;
 

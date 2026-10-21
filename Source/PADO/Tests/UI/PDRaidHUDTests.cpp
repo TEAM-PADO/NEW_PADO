@@ -493,7 +493,7 @@ bool FPDConfirmedHitTest::RunTest(const FString&)
 	Context.AddSourceObject(Source);
 	auto Damage = SourceASC->MakeOutgoingSpec(UPDGE_Damage::StaticClass(), 1.f, Context);
 	Damage.Data->SetSetByCallerMagnitude(TAG_PD_Data_Damage, 10.f);
-	TestFalse(TEXT("Missing hit bone never invents a headshot"), Feedback->IsConfirmedHeadshot(*Damage.Data.Get()));
+	TestFalse(TEXT("Untagged damage never invents a headshot"), Feedback->IsConfirmedHeadshot(*Damage.Data.Get()));
 	TargetASC->ApplyGameplayEffectSpecToSelf(*Damage.Data.Get());
 	TestEqual(TEXT("Confirmed enemy damage routes only to its attacker"), Feedback->Relays.Num(), 1);
 	auto* Relay = Feedback->GetRelay(PC);
@@ -501,7 +501,10 @@ bool FPDConfirmedHitTest::RunTest(const FString&)
 	FHitResult Hit;
 	Hit.BoneName = TEXT("head");
 	Damage.Data->GetContext().AddHitResult(Hit, true);
-	TestTrue(TEXT("Confirmed bone uses the fire definition's head list"), Feedback->IsConfirmedHeadshot(*Damage.Data.Get()));
+	TestFalse(TEXT("Head bone alone does not override the server part tag"), Feedback->IsConfirmedHeadshot(*Damage.Data.Get()));
+	Damage.Data->AddDynamicAssetTag(TAG_PD_Damage_Part_Head);
+	Definition->HeadshotBones.Reset();
+	TestTrue(TEXT("Server head tag is authoritative even if the weapon setting changes"), Feedback->IsConfirmedHeadshot(*Damage.Data.Get()));
 	TestTrue(TEXT("Head hit uses the thick X"), UPDHitFeedbackSubsystem::ClassifyHit(*Damage.Data.Get(), Enemy) == EPDHitMarkerKind::Head);
 	auto* Boss = World->SpawnActor<APDBigOne>();
 	TestTrue(TEXT("Boss hits are always the plain X (no head multiplier)"), Boss && UPDHitFeedbackSubsystem::ClassifyHit(*Damage.Data.Get(), Boss) == EPDHitMarkerKind::Penetrated);
@@ -512,7 +515,16 @@ bool FPDConfirmedHitTest::RunTest(const FString&)
 	TestTrue(TEXT("Damage number sits at the confirmed impact"), UPDHitFeedbackSubsystem::GetHitLocation(*Damage.Data.Get(), Enemy).Equals(FVector(10.f, 20.f, 30.f)));
 	Hit.BoneName = TEXT("spine_01");
 	Damage.Data->GetContext().AddHitResult(Hit, true);
-	TestFalse(TEXT("Body hit stays a body hit"), Feedback->IsConfirmedHeadshot(*Damage.Data.Get()));
+	TestTrue(TEXT("UI does not reinterpret hit bones when a confirmed head tag exists"), Feedback->IsConfirmedHeadshot(*Damage.Data.Get()));
+	SourceASC->AddLooseGameplayTag(TAG_PD_Damage_Part_Head);
+	auto BodyDamage = SourceASC->MakeOutgoingSpec(UPDGE_Damage::StaticClass(), 1.f, Context);
+	BodyDamage.Data->GetContext().AddHitResult(Hit, true);
+	TestFalse(TEXT("Attacker ASC head tag cannot leak into another pellet"), Feedback->IsConfirmedHeadshot(*BodyDamage.Data.Get()));
+	SourceASC->RemoveLooseGameplayTag(TAG_PD_Damage_Part_Head);
+	TestTrue(TEXT("Untagged body uses the plain X"), UPDHitFeedbackSubsystem::ClassifyHit(*BodyDamage.Data.Get(), Enemy) == EPDHitMarkerKind::Penetrated);
+	auto TaggedDamage = SourceASC->MakeOutgoingSpec(UPDGE_Damage::StaticClass(), 1.f, SourceASC->MakeEffectContext());
+	TaggedDamage.Data->AddDynamicAssetTag(TAG_PD_Damage_Part_Head);
+	TestTrue(TEXT("Head feedback needs no weapon source object or bone lookup"), Feedback->IsConfirmedHeadshot(*TaggedDamage.Data.Get()));
 	Feedback->Deinitialize();
 	TestEqual(TEXT("World cleanup releases damage listeners"), Feedback->DamageBindings.Num(), 0);
 	Instance->Shutdown();
