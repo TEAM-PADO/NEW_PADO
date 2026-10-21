@@ -19,7 +19,8 @@ namespace PDBigOneAIRules
 
 APDBigOneAIController::APDBigOneAIController()
 {
-	PrimaryActorTick.bCanEverTick = false;
+	// AAIController::Tick이 Focus를 ControlRotation에 반영한다.
+	PrimaryActorTick.bCanEverTick = true;
 	StateTreeAI = CreateDefaultSubobject<UStateTreeAIComponent>(TEXT("StateTreeAI"));
 	StateTreeAI->SetStartLogicAutomatically(false);
 
@@ -44,6 +45,7 @@ void APDBigOneAIController::OnPossess(APawn* InPawn)
 	BigOne->OnBossDied.AddUniqueDynamic(this, &ThisClass::HandleBossDied);
 	LastPhase = BigOne->GetEncounterPhase();
 	bBehaviorStopped = false;
+	bAttackFocusLocked = false;
 	// 레이드 초기화 전에는 공통 기반이 교전 전환을 거부하므로 StateTree는 잠듦에 머문다.
 	StateTreeAI->StartLogic();
 	GetWorldTimerManager().SetTimer(RefreshTimer, this, &ThisClass::RefreshDecision,
@@ -95,6 +97,15 @@ void APDBigOneAIController::RefreshDecision()
 	const bool bPreviousCanAttack = bCanAttack;
 
 	RefreshTarget();
+	if (!bAttackFocusLocked && !BigOne->IsAttacking() && Phase == EPDBossEncounterPhase::Engaged &&
+		bTargetVisible && CurrentTarget.IsValid())
+	{
+		if (GetFocusActorForPriority(EAIFocusPriority::Gameplay) != CurrentTarget.Get()) SetFocus(CurrentTarget.Get());
+	}
+	else
+	{
+		ClearFocus(EAIFocusPriority::Gameplay);
+	}
 	RefreshActivePlayerInArena();
 	FPDBigOneAttackContext AttackContext;
 	bCanAttack = Phase == EPDBossEncounterPhase::Engaged && GetAttackContext(AttackContext) &&
@@ -114,6 +125,12 @@ void APDBigOneAIController::RefreshDecision()
 		bPreviousCanAttack != bCanAttack || LastPhase != Phase;
 	LastPhase = Phase;
 	if (bChanged) OnDecisionChanged.Broadcast();
+}
+
+void APDBigOneAIController::SetAttackFocusLocked(const bool bLocked)
+{
+	bAttackFocusLocked = bLocked;
+	if (bLocked) ClearFocus(EAIFocusPriority::Gameplay);
 }
 
 bool APDBigOneAIController::GetAttackContext(FPDBigOneAttackContext& OutContext) const
@@ -257,6 +274,7 @@ void APDBigOneAIController::StopBehavior()
 	if (bBehaviorStopped) return;
 	bBehaviorStopped = true;
 	GetWorldTimerManager().ClearTimer(RefreshTimer);
+	ClearFocus(EAIFocusPriority::Gameplay);
 	StopMovement();
 	StateTreeAI->StopLogic(TEXT("BigOne stopped"));
 }
