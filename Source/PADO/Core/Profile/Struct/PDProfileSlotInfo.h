@@ -31,6 +31,10 @@ struct PADO_API FPDProfileSlotInfo
 	UPROPERTY(BlueprintReadOnly)
 	int64 ProfileRevision = 0;
 
+	/** 성공한 파일에 기록된 UTC 시각입니다. 미저장·잘못된 파일은 기본값을 유지합니다. */
+	UPROPERTY(BlueprintReadOnly)
+	FDateTime LastSavedAtUtc;
+
 	/** 실제 로드 시 손실 복구 대상인지 미리 알립니다. 조회만으로 기록을 변경하지 않습니다. */
 	UPROPERTY(BlueprintReadOnly)
 	bool bHasUnfinishedRaid = false;

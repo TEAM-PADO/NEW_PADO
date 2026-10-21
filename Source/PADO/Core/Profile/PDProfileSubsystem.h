@@ -7,6 +7,7 @@
 #include "Core/Profile/Struct/PDProfileSaveResult.h"
 #include "Core/Profile/Struct/PDProfileCheckpoint.h"
 #include "Core/Profile/Struct/PDProfileOperationResult.h"
+#include "Core/Profile/Struct/PDProfileNPCSaveTrack.h"
 #include "PDProfileSubsystem.generated.h"
 
 class UPDInventoryComponent;
@@ -16,6 +17,7 @@ class USaveGame;
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FPDProfileLoadComplete, bool, bSuccess, const FString&, Error);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDProfileSaveComplete, const FPDProfileSaveResult&, Result);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDProfileOperationComplete, const FPDProfileOperationResult&, Result);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDProfileNPCSaveStateChanged, const FPDServiceSaveNotification&, Notification);
 
 /** 선택 슬롯과 로컬 프로필을 유지하며, 확정 데이터의 비동기 저장을 순서대로 처리합니다. */
 UCLASS()
@@ -78,6 +80,14 @@ public:
 	void ReleaseSessionBinding();
 	/** 같은 서버 결과는 한 번만 반영하며, 오래된 결과와 다른 프로필 결과를 거절합니다. */
 	bool CommitCheckpoint(const FPDProfileCheckpoint& Checkpoint, const UPDInventoryComponent* Validator, FString& OutError);
+	/** 서버 접수를 복사하거나 같은 요청 문맥의 복원 세대만 갱신합니다. 파일 저장·프로필 값 변경은 하지 않습니다. */
+	bool SynchronizeNPCReceipts(const FGuid& SessionId, const TArray<FPDServiceCheckpointReceipt>& Receipts);
+	/** 선택 프로필의 최근 결과 상태입니다. 메뉴 복귀 후에도 실행 중인 저장 추적을 조회할 수 있습니다. */
+	UFUNCTION(BlueprintPure, Category = "PADO|Profile|NPC")
+	TArray<FPDServiceSaveNotification> GetNPCFileSaveStates() const;
+	/** NPC의 거래 성공과 별개인 실제 파일 접수·완료 이벤트입니다. 서버 전용 NPC API를 클라이언트 UI에서 대신 호출하지 않습니다. */
+	UPROPERTY(BlueprintAssignable, Category = "PADO|Profile|NPC")
+	FPDProfileNPCSaveStateChanged OnNPCFileSaveStateChanged;
 
 	/** 현재 캐시의 사본을 큐에 넣습니다. 종료 저장은 bRetryOnFailure로 맵 이동 이후 재시도를 허용합니다. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|Profile")
@@ -91,6 +101,9 @@ public:
 	bool IsBusy() const { return bLoading || bDispatchingResults || PendingSaves.Num() > 0 || IsSaveRetryPending() || ActiveSlotOperation.RequestId > 0; }
 	/** 파일 저장 중인 최신 캐시는 사용할 수 있지만 슬롯 로드 중에는 이전 캐시를 복원하지 않습니다. */
 	bool IsLoadingProfile() const { return bLoading; }
+	/** 메뉴의 생성·참가 직전에 현재 계정의 선택 캐시와 저장·복구 완료 여부를 검사합니다. 파일을 다시 읽지 않습니다. */
+	UFUNCTION(BlueprintPure, Category = "PADO|Profile")
+	bool CanUseSelectedProfileForSession(FString& OutError) const;
 
 	/** 파일 쓰기 사이의 자동 재시도 대기 상태를 UI에 제공합니다. 종료 차단 조건은 아닙니다. */
 	UFUNCTION(BlueprintPure, Category = "PADO|Profile")
@@ -114,6 +127,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "PADO|Profile")
 	FString GetSelectedSlotName() const { return SelectedSlotName; }
 
+	/** 마지막으로 파일 저장에 성공한 사본의 UTC 시각입니다. 새 프로필은 기본값입니다. */
+	UFUNCTION(BlueprintPure, Category = "PADO|Profile")
+	FDateTime GetLastSavedAtUtc() const { return LastSavedAtUtc; }
+
 	/** 마지막 슬롯 로드에서 미완료 출격을 감지해 휴대품을 제거했는지 UI가 조회합니다. */
 	UFUNCTION(BlueprintPure, Category = "PADO|Profile")
 	bool DidRecoverUnfinishedRaid() const { return bRecoveredUnfinishedRaid; }
@@ -128,8 +145,17 @@ public:
 	FPDProfileSaveComplete OnSaveComplete;
 
 private:
+	/** 파일에 넣지 않는 최근 결과만 보관하며 Controller가 없어도 저장 큐와 함께 유지합니다. */
+	UPROPERTY(Transient)
+	TArray<FPDProfileNPCSaveTrack> NPCSaveTracks;
+	bool ValidateNPCReceipts(const FGuid& SessionId, const TArray<FPDServiceCheckpointReceipt>& Receipts, int64 MaxNPCRevision) const;
+	void IncludeNPCReceipts(const FPDProfileCheckpoint& Checkpoint);
+	void NotifyNPCSaveQueued(int64 RequestId, const FPDProfileData& Snapshot);
+	void NotifyNPCSaveCompleted(const FPDProfileSaveResult& Result);
 	friend class FPDProfileSlotRoundTrip;
 	friend class FPDProfileAccountRulesTest;
+	friend class FPDProfilePersistenceFormatTest;
+	friend class FPDMainMenuFlowTest;
 #if WITH_DEV_AUTOMATION_TESTS
 	/** 독립 시험 계정만 주입하며 Shipping에는 존재하지 않습니다. 실제 Steam·사용자 파일을 시험하지 않습니다. */
 	FString AutomationOwnerId;
@@ -175,6 +201,7 @@ private:
 	FString SelectedSlotName;
 	FString SelectedOwnerId;
 	int64 LastSavedRevision = 0;
+	FDateTime LastSavedAtUtc;
 	int64 NextRequestId = 0;
 	bool bHasProfile = false;
 	bool bRecoveredUnfinishedRaid = false;

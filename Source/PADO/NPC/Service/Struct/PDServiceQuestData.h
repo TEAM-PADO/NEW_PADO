@@ -2,6 +2,7 @@
 #include "CoreMinimal.h"
 #include "Engine/DataTable.h"
 #include "NPC/Service/Struct/PDServiceQuestItem.h"
+#include "NPC/Service/Struct/PDServiceQuestPrerequisite.h"
 #include "PDServiceQuestData.generated.h"
 
 /** Row name is the quest ID, independent of gameplay-tag registration. */
@@ -13,7 +14,8 @@ struct PADO_API FPDServiceQuestData : public FTableRowBase
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) FName TitleKey;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) FName AcceptLineKey;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) FName CompleteLineKey;
-	UPROPERTY(EditAnywhere, BlueprintReadOnly) TArray<FName> PrerequisiteAny;
+	/** OR of `&` groups (`&` binds before `|`). Empty means no prerequisite. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) TArray<FPDServiceQuestPrerequisite> Prerequisites;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) TArray<FPDServiceQuestItem> Materials;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) TArray<FPDServiceQuestItem> Rewards;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) TArray<FName> UnlockItems;

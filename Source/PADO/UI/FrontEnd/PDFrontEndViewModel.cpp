@@ -11,11 +11,9 @@
 #include "Engine/GameInstance.h"
 #include "Engine/PendingNetGame.h"
 #include "GameFramework/PlayerController.h"
-#include "Core/GameFlow/PDGameFlowSettings.h"
 #include "Core/Profile/PDProfileSubsystem.h"
 #include "Core/Profile/Struct/PDProfileOperationResult.h"
 #include "Core/Profile/Struct/PDProfileSlotInfo.h"
-#include "Kismet/GameplayStatics.h"
 #include "UI/PDUILog.h"
 #include "UI/PDUISubsystem.h"
 #include "UI/Common/Struct/PDConfirmDialogArgs.h"
@@ -46,15 +44,24 @@ bool UPDFrontEndViewModel::Request(FPDFrontEndRequest InRequest)
 	const bool bExternalBackend = OnRequest.IsBound() || OnNativeRequest.IsBound();
 	const bool bProfileOperation = InRequest.Operation == EPDFrontEndOperation::QuerySlots || InRequest.Operation == EPDFrontEndOperation::DeleteSlot
 		|| InRequest.Operation == EPDFrontEndOperation::CreateSlot || InRequest.Operation == EPDFrontEndOperation::LoadSlot;
-	// 저장 슬롯은 세션 흐름과 무관하다. 세션 요청만 개인 거점 상태를 확인한다.
+	// 저장 슬롯은 세션 흐름과 무관하다. 세션 요청은 메뉴 상태를 확인한다.
 	if (!bExternalBackend && GameFlow && !bProfileOperation)
 	{
 		const EPDGameFlowState State = GameFlow->GetFlowState();
 		const bool bSubmittingPassword = InRequest.Operation == EPDFrontEndOperation::JoinSession &&
-			State == EPDGameFlowState::AwaitingPassword && PendingSessionId == InRequest.Destination;
-		if (State != EPDGameFlowState::PersonalBase && !bSubmittingPassword)
+			State == EPDGameFlowState::AwaitingPassword && GameFlow->HasPendingJoin();
+		if (State != EPDGameFlowState::MainMenu && !bSubmittingPassword)
 		{
 			SetStatus(Text(TEXT("Status.SessionBusy")));
+			return false;
+		}
+	}
+	if (!bExternalBackend && InRequest.Operation == EPDFrontEndOperation::StartGame)
+	{
+		FString Error;
+		if (!GameFlow || !GameFlow->CanEnterStationSession(Error))
+		{
+			SetStatus(Text(TEXT("Status.ProfileNotReady")));
 			return false;
 		}
 	}
@@ -110,6 +117,10 @@ bool UPDFrontEndViewModel::CompleteRequest(FGuid RequestId, bool bSuccess, FText
 	PendingId.Invalidate();
 	if (bSuccess)
 	{
+		if (PendingOperation == EPDFrontEndOperation::CreateSlot || PendingOperation == EPDFrontEndOperation::LoadSlot)
+		{
+			UE_MVVM_SET_PROPERTY_VALUE(bProfileSelected, true);
+		}
 		if (PendingOperation == EPDFrontEndOperation::QuerySlots || PendingOperation == EPDFrontEndOperation::DeleteSlot)
 		{
 			// Reject duplicate/out-of-range slot indices instead of presenting another player's data.
@@ -167,6 +178,7 @@ void UPDFrontEndViewModel::OnViewModelDeinitialized()
 		GameFlow->OnFlowFailed.RemoveDynamic(this, &ThisClass::HandleFlowFailed);
 		GameFlow->OnPasswordRequired.RemoveDynamic(this, &ThisClass::HandlePasswordRequired);
 		GameFlow->OnPasswordRejected.RemoveDynamic(this, &ThisClass::HandlePasswordRejected);
+		GameFlow->OnProfileSelectionRequired.RemoveDynamic(this, &ThisClass::HandleProfileSelectionRequired);
 	}
 	GameFlow = nullptr;
 	if (GEngine)
@@ -218,6 +230,7 @@ void UPDFrontEndViewModel::OnViewModelInitialized()
 	GameFlow->OnFlowFailed.AddDynamic(this, &ThisClass::HandleFlowFailed);
 	GameFlow->OnPasswordRequired.AddDynamic(this, &ThisClass::HandlePasswordRequired);
 	GameFlow->OnPasswordRejected.AddDynamic(this, &ThisClass::HandlePasswordRejected);
+	GameFlow->OnProfileSelectionRequired.AddDynamic(this, &ThisClass::HandleProfileSelectionRequired);
 	// 서버가 접속을 거절하면 엔진이 월드 없이 실패를 알려 코어 흐름이 받지 못한다. 화면 요청은 여기서 바로 마무리한다.
 	if (GEngine)
 	{
@@ -233,7 +246,9 @@ void UPDFrontEndViewModel::OnViewModelInitialized()
 			});
 	}
 	bSupportsFriendsPassword = true;
-	UE_MVVM_SET_PROPERTY_VALUE(bCanCreateSession, true);
+	RefreshCapabilities();
+	if (GameFlow->GetFlowState() == EPDGameFlowState::AwaitingProfile) HandleProfileSelectionRequired(FPDPendingJoin());
+	else if (GameFlow->GetFlowState() == EPDGameFlowState::AwaitingPassword) HandlePasswordRequired(FPDPendingJoin());
 }
 
 bool UPDFrontEndViewModel::IsOwnConnectionFailure(const UWorld* World, const UNetDriver* NetDriver) const
@@ -326,6 +341,11 @@ void UPDFrontEndViewModel::HandleSessionRequest(const FPDFrontEndRequest& InRequ
 	}
 	case EPDFrontEndOperation::JoinSession:
 	{
+		if (GameFlow->HasPendingJoin() && GameFlow->GetFlowState() == EPDGameFlowState::AwaitingPassword)
+		{
+			GameFlow->SubmitPendingJoinPassword(InRequest.Password);
+			break;
+		}
 		const FPDSessionEntry* Entry = SessionEntries.Find(InRequest.Destination);
 		if (!Entry || Entry->CurrentPlayers >= Entry->MaxPlayers)
 		{
@@ -425,6 +445,7 @@ void UPDFrontEndViewModel::RetryJoinCleanup()
 
 void UPDFrontEndViewModel::HandleFlowState(EPDGameFlowState State)
 {
+	RefreshCapabilities();
 	if (State == EPDGameFlowState::RecoveringJoin)
 	{
 		bJoinCancelRequested = false;
@@ -432,7 +453,7 @@ void UPDFrontEndViewModel::HandleFlowState(EPDGameFlowState State)
 		return;
 	}
 	// 정리 뒤 취소면 여기서 끝난다. 취소가 아니면 이어서 오는 실패 알림(HandleFlowFailed)이 사유를 보여 준다.
-	if (bJoinRecoveryUi && bJoinCancelRequested && State == EPDGameFlowState::PersonalBase)
+	if (bJoinRecoveryUi && bJoinCancelRequested && State == EPDGameFlowState::MainMenu)
 	{
 		EndJoinRecoveryUi(Text(TEXT("Status.JoinCancelled")));
 		return;
@@ -451,6 +472,8 @@ void UPDFrontEndViewModel::HandleFlowState(EPDGameFlowState State)
 
 void UPDFrontEndViewModel::HandleFlowFailed(const FString& Error)
 {
+	// An invitation can fail while a slot operation is still running; its completion is separate.
+	if (PendingProfileRequestId > 0 && !bJoinRecoveryUi) return;
 	if (GameFlow && GameFlow->GetFlowState() == EPDGameFlowState::RecoveringJoin)
 	{
 		ShowJoinCleanupFailed();
@@ -475,6 +498,12 @@ void UPDFrontEndViewModel::HandlePasswordRequired(const FPDPendingJoin&)
 		// 비밀번호 오류로 정리가 끝나 다시 입력을 받는다. 이어서 오는 거절 알림이 오류 사유를 덮어쓴다.
 		EndJoinRecoveryUi(Text(TEXT("Status.PasswordRequired")));
 		UE_MVVM_SET_PROPERTY_VALUE(bAwaitingPassword, true);
+		return;
+	}
+	if (!BackendRequestId.IsValid() && GameFlow && GameFlow->HasPendingJoin())
+	{
+		UE_MVVM_SET_PROPERTY_VALUE(bAwaitingPassword, true);
+		SetStatus(Text(TEXT("Status.PasswordRequired")));
 		return;
 	}
 	if (!BackendRequestId.IsValid() || BackendOperation != EPDFrontEndOperation::JoinSession) return;
@@ -540,6 +569,7 @@ FPDFrontEndSlot UPDFrontEndViewModel::MakeSlotRow(const FPDProfileSlotInfo& Info
 	Row.bOccupied = Info.bExists;
 	Row.bReadable = !Info.bExists || Info.Code == EPDProfileResultCode::Success;
 	Row.bHasUnfinishedRaid = Row.bReadable && Info.bHasUnfinishedRaid;
+	if (Row.bOccupied && Row.bReadable) Row.LastSavedAtUtc = Info.LastSavedAtUtc;
 	Row.DisplayName = Text(!Row.bOccupied ? TEXT("Slots.Empty") : Row.bReadable ? TEXT("Slots.Saved") : TEXT("Slots.Unreadable"));
 	if (!Row.bReadable) Row.Description = ProfileResultText(Info.Code, TEXT("Status.ProfileInvalid"));
 	else if (Row.bHasUnfinishedRaid) Row.Description = Text(TEXT("Slots.UnfinishedRaid"));
@@ -679,7 +709,7 @@ void UPDFrontEndViewModel::FinishProfileOperation(const FPDProfileOperationResul
 			return;
 		}
 		FailedCreateSlot = INDEX_NONE;
-		EnterBase();
+		SelectProfile();
 		return;
 	case EPDFrontEndOperation::LoadSlot:
 		if (!bSuccess)
@@ -693,7 +723,7 @@ void UPDFrontEndViewModel::FinishProfileOperation(const FPDProfileOperationResul
 			ShowRecoveredRaidNotice();
 			return;
 		}
-		EnterBase();
+		SelectProfile();
 		return;
 	default:
 		CompleteSessionRequest(false, Text(TEXT("Status.InvalidData")));
@@ -703,7 +733,7 @@ void UPDFrontEndViewModel::FinishProfileOperation(const FPDProfileOperationResul
 
 void UPDFrontEndViewModel::ShowRecoveredRaidNotice()
 {
-	// 재실행 전에 끝나지 않은 출격을 코어가 정리했다(휴대품 손실, 창고 유지). 확인한 뒤 거점으로 들어간다.
+	// 재실행 전에 끝나지 않은 출격을 코어가 정리했다(휴대품 손실, 창고 유지). 확인한 뒤 방 생성·참가를 선택한다.
 	if (TimerWorld.IsValid()) TimerWorld->GetTimerManager().ClearTimer(TimeoutHandle);
 	const ULocalPlayer* Player = GetOwningLocalPlayer();
 	UPDUISubsystem* UI = Player ? Player->GetSubsystem<UPDUISubsystem>() : nullptr;
@@ -713,28 +743,67 @@ void UPDFrontEndViewModel::ShowRecoveredRaidNotice()
 	Args.ConfirmText = Text(TEXT("Profile.RecoveredRaidConfirm"));
 	Args.OnClosed = [WeakThis = TWeakObjectPtr<ThisClass>(this)](EPDConfirmDialogResult)
 	{
-		if (ThisClass* ViewModel = WeakThis.Get()) ViewModel->EnterBase();
+		if (ThisClass* ViewModel = WeakThis.Get()) ViewModel->SelectProfile();
 	};
-	if (!UI || !UI->ShowConfirmDialog(MoveTemp(Args))) EnterBase();
+	if (!UI || !UI->ShowConfirmDialog(MoveTemp(Args))) SelectProfile();
 }
 
-void UPDFrontEndViewModel::EnterBase()
+void UPDFrontEndViewModel::SelectProfile()
 {
-	// 코어에 거점 입장 함수가 생기면 그 함수로 바꾼다. 거점 상태 전환은 코어가 맵 로드에서 처리한다.
-	const TSoftObjectPtr<UWorld> BaseMap = GetDefault<UPDGameFlowSettings>()->PersonalBaseMap;
-	const ULocalPlayer* Player = GetOwningLocalPlayer();
-	UWorld* World = Player ? Player->GetWorld() : nullptr;
-	if (BaseMap.IsNull() || !World)
+	// Selecting data never creates a session or travels. Continuing an invitation is explicit.
+	UE_MVVM_SET_PROPERTY_VALUE(bAwaitingProfile, false);
+	RefreshCapabilities();
+	CompleteSessionRequest(true, Text(TEXT("Status.ProfileSelected")));
+	UE_MVVM_SET_PROPERTY_VALUE(bProfileSelected, true);
+	UE_MVVM_SET_PROPERTY_VALUE(bPendingJoinReady, GameFlow && GameFlow->HasPendingJoin());
+}
+
+void UPDFrontEndViewModel::RefreshCapabilities()
+{
+	if (!GameFlow || !Profile) return;
+	FString Error;
+	UE_MVVM_SET_PROPERTY_VALUE(bCanCreateSession, GameFlow->CanEnterStationSession(Error));
+	if (!Profile->HasProfile()) UE_MVVM_SET_PROPERTY_VALUE(bProfileSelected, false);
+}
+
+void UPDFrontEndViewModel::HandleProfileSelectionRequired(const FPDPendingJoin&)
+{
+	if (BackendRequestId.IsValid() && PendingProfileRequestId == 0) CompleteSessionRequest(true, Text(TEXT("Status.SelectProfileForJoin")));
+	UE_MVVM_SET_PROPERTY_VALUE(bPendingJoinReady, false);
+	UE_MVVM_SET_PROPERTY_VALUE(bProfileSelected, false);
+	UE_MVVM_SET_PROPERTY_VALUE(bAwaitingPassword, false);
+	UE_MVVM_SET_PROPERTY_VALUE(bAwaitingProfile, true);
+	SetStatus(Text(TEXT("Status.SelectProfileForJoin")));
+}
+
+void UPDFrontEndViewModel::BeginProfileSelection()
+{
+	UE_MVVM_SET_PROPERTY_VALUE(bProfileSelected, false);
+}
+
+void UPDFrontEndViewModel::ContinueSelectedJoin()
+{
+	if (!GameFlow || !Profile || bBusy || !bPendingJoinReady) return;
+	FString Error;
+	if (!Profile->CanUseSelectedProfileForSession(Error))
 	{
-		CompleteSessionRequest(false, Text(TEXT("Status.BaseUnavailable")));
+		SetStatus(Text(TEXT("Status.ProfileNotReady")));
 		return;
 	}
-	CompleteSessionRequest(true, Text(TEXT("Status.EnteringBase")));
-	UGameplayStatics::OpenLevelBySoftObjectPtr(World, BaseMap);
+	PendingId = FGuid::NewGuid();
+	BackendRequestId = PendingId;
+	PendingOperation = BackendOperation = EPDFrontEndOperation::JoinSession;
+	UE_MVVM_SET_PROPERTY_VALUE(bBusy, true);
+	UE_MVVM_SET_PROPERTY_VALUE(bPendingJoinReady, false);
+	ArmTimeout();
+	GameFlow->ContinuePendingJoin();
 }
 
 void UPDFrontEndViewModel::CancelPendingJoin()
 {
+	UE_MVVM_SET_PROPERTY_VALUE(bAwaitingProfile, false);
+	UE_MVVM_SET_PROPERTY_VALUE(bPendingJoinReady, false);
+	UE_MVVM_SET_PROPERTY_VALUE(bAwaitingPassword, false);
 	if (GameFlow && GameFlow->GetFlowState() == EPDGameFlowState::RecoveringJoin)
 	{
 		// 코어는 정리를 마친 뒤 취소한다. 정리가 다시 실패하면 HandleFlowFailed가 정리 실패 화면을 띄운다.
@@ -743,11 +812,13 @@ void UPDFrontEndViewModel::CancelPendingJoin()
 		SetStatus(Text(TEXT("Status.JoinCancelling")));
 		GameFlow->CancelPendingJoin();
 	}
-	else if (GameFlow && bAwaitingPassword && GameFlow->GetFlowState() == EPDGameFlowState::AwaitingPassword)
+	else if (GameFlow && (GameFlow->GetFlowState() == EPDGameFlowState::AwaitingPassword || GameFlow->GetFlowState() == EPDGameFlowState::AwaitingProfile))
 	{
 		GameFlow->CancelPendingJoin();
 	}
 	PendingSessionId.Reset();
 	DeferredPassword.Reset();
 	UE_MVVM_SET_PROPERTY_VALUE(bAwaitingPassword, false);
+	UE_MVVM_SET_PROPERTY_VALUE(bAwaitingProfile, false);
+	UE_MVVM_SET_PROPERTY_VALUE(bPendingJoinReady, false);
 }

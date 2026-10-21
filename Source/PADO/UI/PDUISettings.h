@@ -15,6 +15,7 @@ class UPDNPCQuestWidget;
 class UPDNPCTradeWidget;
 class UDataTable;
 class UUserWidget;
+class UPDMapData;
 
 /** Project-wide UI setup, shown under Project Settings > Game > PADO UI. */
 UCLASS(Config = Game, DefaultConfig, meta = (DisplayName = "PADO UI"))
@@ -149,6 +150,22 @@ public:
 	/** 1080p에서 720p 배치를 1.5배로 키운 크기에 곱하는 HUD 배율이다. 설정의 UI 크기가 한 번 더 곱해진다. */
 	UPROPERTY(Config, EditAnywhere, Category = "Raid|HUD", meta = (ClampMin = "0.4", ClampMax = "1.5"))
 	float RaidHUDScale = 0.73f;
+
+	/** 레이드 지도(UI 문서 §12)를 열고 닫는 키입니다. 캠프에는 지도가 없습니다. */
+	UPROPERTY(Config, EditAnywhere, Category = "Raid|Map")
+	FKey MapKey = EKeys::M;
+	/** 레이드 맵별 지도입니다. 레벨 담당의 이미지·기준점(L-20)이 오면 같은 에셋을 갱신합니다. */
+	UPROPERTY(Config, EditAnywhere, Category = "Raid|Map")
+	TArray<TSoftObjectPtr<UPDMapData>> Maps = {TSoftObjectPtr<UPDMapData>(FSoftObjectPath(TEXT("/Game/PADO/UI/Map/DA_Map_TestBlockOut.DA_Map_TestBlockOut")))};
+	/** 핑 색입니다. 레이드 참가자 순서대로 씁니다. */
+	UPROPERTY(Config, EditAnywhere, Category = "Raid|Map")
+	TArray<FLinearColor> MapPingColors = {FLinearColor(1.f, .72f, .16f), FLinearColor(.25f, .82f, 1.f), FLinearColor(.96f, .38f, .78f), FLinearColor(.52f, .9f, .36f)};
+	/** 지도 최대 확대 배율입니다. 1은 지도 전체가 화면에 들어오는 크기입니다. */
+	UPROPERTY(Config, EditAnywhere, Category = "Raid|Map", meta = (ClampMin = "1"))
+	float MapMaxZoom = 4.f;
+	/** 자기 핑에서 이 거리(화면 픽셀) 안을 우클릭하면 핑을 취소합니다. */
+	UPROPERTY(Config, EditAnywhere, Category = "Raid|Map", meta = (ClampMin = "4"))
+	float MapPingCancelRadius = 18.f;
 
 	/** 퀵슬롯 0~3번의 입력이다. 키 안내와 인벤토리의 키 등록이 재지정된 키를 따른다. 비우면 /Game/PADO/Player/Input/IA_Quickslot1~4를 쓴다. */
 	UPROPERTY(Config, EditAnywhere, Category = "Input")

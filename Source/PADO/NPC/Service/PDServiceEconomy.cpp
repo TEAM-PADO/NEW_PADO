@@ -51,9 +51,10 @@ FPDServiceResult UPDServiceComponent::ExecuteEconomy(const FPDServiceRequest& Re
 				return Fail(EPDServiceResultCode::NotOwned, TEXT("Sale slot identity/quantity changed"));
 			Slots.Add(Key);
 			const FPDServiceItemData* Row = Definitions.FindRef(Item->ItemId);
-			// Unknown/training items, zero-value items (#20), loaded weapons and provenance-dependent items fail closed.
-			if (!Row || !Catalog->FindDefinition(Item->ItemId) || Row->SellPrice <= 0 || Row->SupplySellPrice >= 0 || Item->LoadedAmmo > 0)
-				return Fail(EPDServiceResultCode::NotSellable, TEXT("Sale definition, provenance or loaded-weapon policy unavailable"));
+			// Sale uses the item's SellPrice only (provenance dropped, data README 10-20).
+			// Unknown/training items, zero-value items (#20) and loaded weapons fail closed.
+			if (!Row || !Catalog->FindDefinition(Item->ItemId) || Row->SellPrice <= 0 || Item->LoadedAmmo > 0)
+				return Fail(EPDServiceResultCode::NotSellable, TEXT("Sale definition, price or loaded-weapon policy unavailable"));
 			const int64 Value = static_cast<int64>(Row->SellPrice) * Slot.Quantity;
 			if (MoneyDelta > MAX_int64 - Value) return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Price overflow"));
 			MoneyDelta += Value;

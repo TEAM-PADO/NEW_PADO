@@ -155,7 +155,11 @@ bool FPDServicePersistenceTest::RunTest(const FString&)
 	TestTrue(TEXT("Reserved IDs prepare"), Prepared.Code == EPDServiceRestoreCode::Success && Prepared.PreparationId.IsValid());
 	TestEqual(TEXT("Prepare does not change runtime"), Service->RuntimeState.Money, int64(0));
 	TestTrue(TEXT("Complete cannot precede Apply"), Service->CompleteProgressRestore(Context, Prepared.PreparationId).Code == EPDServiceRestoreCode::NotPrepared);
+	int32 RegionNotices = 0;
+	Service->OnUnlockedRegionsChanged.AddLambda([&RegionNotices](UPDServiceComponent&) { ++RegionNotices; });
 	TestTrue(TEXT("Apply succeeds"), Service->ApplyPreparedProgressRestore(Context, Prepared.PreparationId).Code == EPDServiceRestoreCode::Success);
+	TestFalse(TEXT("Restored region stays locked until Complete"), Service->HasUnlockedRegion(TEXT("Region_Next")));
+	TestEqual(TEXT("Apply sends no region notice"), RegionNotices, 0);
 	TestTrue(TEXT("Applied values are plain replacements"), Service->RuntimeState.Money == 500 && Service->RuntimeState.Revision == 7
 		&& Service->RuntimeState.GetResearchLevel(TEXT("R")) == 2 && Service->RuntimeState.UnlockedRegions.Contains(TEXT("Region_Next")));
 	TestFalse(TEXT("Still blocked after Apply"), Service->AllowsServiceByPersistence());
@@ -164,6 +168,8 @@ bool FPDServicePersistenceTest::RunTest(const FString&)
 	Service->OnProgressCommitted.AddLambda([&Commits](const FPDServiceCommittedSnapshot& Committed) { Commits.Add(Committed); });
 	TestTrue(TEXT("Complete succeeds"), Service->CompleteProgressRestore(Context, Prepared.PreparationId).Code == EPDServiceRestoreCode::Success);
 	TestTrue(TEXT("Services open after Complete"), Service->IsProgressRestored() && Service->AllowsServiceByPersistence());
+	TestTrue(TEXT("Restored region unlocks on Complete"), Service->HasUnlockedRegion(TEXT("Region_Next")));
+	TestEqual(TEXT("Complete notifies the region change once"), RegionNotices, 1);
 	TestTrue(TEXT("Snapshot after restore"), Service->TryMakeProgressSnapshot(Snapshot) && Snapshot.Money == 500 && Snapshot.Revision == 7);
 	TestTrue(TEXT("Restore itself sends no commit"), Commits.IsEmpty());
 

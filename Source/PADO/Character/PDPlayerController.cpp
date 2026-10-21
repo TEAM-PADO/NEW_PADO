@@ -2,6 +2,7 @@
 
 #include "PDPlayerController.h"
 #include "NPC/Service/PDServiceComponent.h"
+#include "Map/PDMapPingComponent.h"
 
 #include "PADO.h"
 #include "Core/Station/PDStationGameMode.h"
@@ -9,13 +10,11 @@
 #include "Core/Raid/PDRaidGameMode.h"
 #include "Core/Raid/PDRaidGameState.h"
 #include "Core/GameFlow/PDGameFlowSubsystem.h"
-#include "Core/GameFlow/PDGameFlowSettings.h"
 #include "Core/Profile/PDProfileSubsystem.h"
 #include "Core/Profile/PDSessionProfileSubsystem.h"
+#include "TimerManager.h"
 #include "Character/PDPlayerState.h"
 #include "Inventory/PDInventoryComponent.h"
-#include "Item/Catalog/PDItemCatalog.h"
-#include "TimerManager.h"
 #include "Engine/GameInstance.h"
 #include "Net/UnrealNetwork.h"
 #include "EnhancedInputComponent.h"
@@ -36,11 +35,10 @@
 #include "UI/PDUISubsystem.h"
 #include "Settings/PDGameUserSettings.h"
 
-namespace PDPersonalBaseRestore
+namespace PDProfileConnection
 {
-	/** 일반 복원은 한 번만 수행하고 PlayerState·카탈로그 준비가 늦은 경우에만 잠깐 기다립니다. */
-	constexpr float RetryIntervalSeconds = 0.1f;
-	constexpr int32 MaxInitializationAttempts = 100;
+	/** 최근 서버 접수 이력과 같은 전송 상한이며 클라이언트·서버 양쪽에서 검사합니다. */
+	constexpr int32 MaxNPCReceiptsPerMessage = 128;
 }
 
 APDPlayerController::APDPlayerController(const FObjectInitializer& ObjectInitializer)
@@ -48,6 +46,7 @@ APDPlayerController::APDPlayerController(const FObjectInitializer& ObjectInitial
 {
 	InventoryCommands = CreateDefaultSubobject<UPDInventoryCommandComponent>(TEXT("InventoryCommands"));
 	NPCServices = CreateDefaultSubobject<UPDServiceComponent>(TEXT("NPCServices"));
+	MapPings = CreateDefaultSubobject<UPDMapPingComponent>(TEXT("MapPings"));
 }
 
 void APDPlayerController::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -81,12 +80,6 @@ FString APDPlayerController::GetSessionProfileParticipantId() const
 	return ProfileParticipantId;
 }
 
-void APDPlayerController::ReceivedPlayer()
-{
-	Super::ReceivedPlayer();
-	QueuePersonalBaseProfileRestore();
-}
-
 UPDInventoryComponent* APDPlayerController::GetProfileInventory() const
 {
 	const APDPlayerState* State = GetPlayerState<APDPlayerState>();
@@ -109,7 +102,7 @@ void APDPlayerController::InitializeSessionProfile()
 {
 	UPDSessionProfileSubsystem* Profiles = GetServerProfileSubsystem();
 	APDPlayerState* State = GetPlayerState<APDPlayerState>();
-	if (!Profiles || !State)
+	if (!Profiles || !State || bProfileInitializationFailed)
 	{
 		return;
 	}
@@ -122,12 +115,8 @@ void APDPlayerController::InitializeSessionProfile()
 	if (Profiles->FindProfile(ProfileParticipantId))
 	{
 		FString Error;
-		const bool bReady = LastProfilePlayerState.Get() == State || Profiles->RestoreRuntime(ProfileParticipantId, GetProfileInventory(), Error);
-		SetSessionProfileReady(bReady);
-		if (bReady)
-		{
-			LastProfilePlayerState = State;
-		}
+		const bool bReady = InitializeNPCSessionProfile(Profiles, nullptr, Error);
+		if (!bReady) { FailSessionProfileInitialization(Error); }
 		UE_LOG(LogPDSession, Display, TEXT("PD.Profile.SessionRestore: Ready=%d Error=%s"), bReady, *Error);
 	}
 	else
@@ -137,12 +126,149 @@ void APDPlayerController::InitializeSessionProfile()
 	}
 }
 
+bool APDPlayerController::InitializeNPCSessionProfile(UPDSessionProfileSubsystem* Profiles,
+	const FPDProfileData* Submitted, FString& OutError)
+{
+	OutError.Reset();
+	if (!HasAuthority() || !Profiles || !PlayerState || !NPCServices || bProfileInitializationFailed)
+	{
+		OutError = TEXT("현재 서버 참가자의 물품·NPC 프로필을 초기화할 수 없습니다.");
+		return false;
+	}
+	NPCProfileSubsystem = Profiles;
+	if (!NPCProgressCommittedHandle.IsValid())
+	{
+		NPCProgressCommittedHandle = NPCServices->OnProgressCommitted.AddUObject(this, &ThisClass::HandleNPCProgressCommitted);
+	}
+	SetSessionProfileReady(false);
+	const bool bReady = Profiles->InitializeNPCProfile(ProfileParticipantId, Submitted, GetProfileInventory(), NPCServices, OutError)
+		&& !bProfileInitializationFailed;
+	SetSessionProfileReady(bReady);
+	if (bReady)
+	{
+		TArray<FPDServiceCheckpointReceipt> Receipts;
+		for (const FPDSessionNPCReceipt& Entry : Profiles->FindProfile(ProfileParticipantId)->NPCReceipts) { Receipts.Add(Entry.Receipt); }
+		ClientSyncNPCProfileReceipts(Profiles->GetSessionId(), Receipts);
+	}
+	return bReady;
+}
+
+void APDPlayerController::ClientSyncNPCProfileReceipts_Implementation(FGuid SessionId, const TArray<FPDServiceCheckpointReceipt>& Receipts)
+{
+	UPDProfileSubsystem* Profile = GetLocalProfileSubsystem();
+	FString Error;
+	if (!Profile || Receipts.Num() > PDProfileConnection::MaxNPCReceiptsPerMessage || !Profile->BindSession(SessionId, Error)) { return; }
+	ProfileSessionId = SessionId;
+	BindProfileCallbacks();
+	if (!Profile->SynchronizeNPCReceipts(SessionId, Receipts)) { return; }
+	TArray<FPDServiceSaveNotification> Current;
+	for (const FPDServiceSaveNotification& Notice : Profile->GetNPCFileSaveStates())
+	{
+		if (Receipts.ContainsByPredicate([&](const FPDServiceCheckpointReceipt& Receipt) { return Receipt.ResultId == Notice.Receipt.ResultId; }))
+		{
+			Current.Add(Notice);
+		}
+	}
+	if (!Current.IsEmpty()) { ServerNPCFileSaveStates(Current); }
+}
+
+void APDPlayerController::HandleNPCFileSaveStateChanged(const FPDServiceSaveNotification& Notification)
+{
+	if (!IsLocalController() || !GetWorld() || Notification.Receipt.Context.SessionId != ProfileSessionId
+		|| Notification.State == EPDServiceFileSaveState::NotScheduled || GetWorldTimerManager().TimerExists(NPCFileStateReportTimer)) { return; }
+	NPCFileStateReportTimer = GetWorldTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(this, [this]
+	{
+		const UPDProfileSubsystem* Profile = GetLocalProfileSubsystem();
+		if (!Profile) { return; }
+		TArray<FPDServiceSaveNotification> Batch;
+		for (const FPDServiceSaveNotification& Notice : Profile->GetNPCFileSaveStates())
+		{
+			if (Notice.Receipt.Context.SessionId != ProfileSessionId || Notice.State == EPDServiceFileSaveState::NotScheduled) { continue; }
+			Batch.Add(Notice);
+			if (Batch.Num() == PDProfileConnection::MaxNPCReceiptsPerMessage) { ServerNPCFileSaveStates(Batch); Batch.Reset(); }
+		}
+		if (!Batch.IsEmpty()) { ServerNPCFileSaveStates(Batch); }
+	}));
+}
+
+void APDPlayerController::ServerNPCFileSaveStates_Implementation(const TArray<FPDServiceSaveNotification>& Notifications)
+{
+	UPDSessionProfileSubsystem* Profiles = GetServerProfileSubsystem();
+	if (!Profiles || !IsSessionProfileReady() || bProfileInitializationFailed || Notifications.Num() > PDProfileConnection::MaxNPCReceiptsPerMessage) { return; }
+	for (const FPDServiceSaveNotification& Notice : Notifications) { Profiles->ApplyNPCFileSaveState(ProfileParticipantId, Notice); }
+}
+
+void APDPlayerController::HandleNPCProgressCommitted(const FPDServiceCommittedSnapshot& Snapshot)
+{
+	UPDSessionProfileSubsystem* Profiles = NPCProfileSubsystem.Get();
+	const FPDSessionPlayerProfile* Profile = Profiles ? Profiles->FindProfile(ProfileParticipantId) : nullptr;
+	/** 옛 복원 세대·다른 소유자의 이벤트로 현재 준비 상태를 내리거나 데이터를 바꾸지 않습니다. */
+	if (!HasAuthority() || !IsSessionProfileReady() || bProfileInitializationFailed || !NPCServices || !Profile
+		|| !NPCServices->IsProgressRestored() || Snapshot.Context != NPCServices->GetPersistenceContext()
+		|| Snapshot.Context != Profile->NPCContext)
+	{
+		return;
+	}
+	FPDServiceCheckpointReceipt Receipt;
+	FString Error;
+	if (!Profiles->AcceptNPCCommittedSnapshot(ProfileParticipantId, Snapshot, GetProfileInventory(), Receipt, Error))
+	{
+		/** 보관 범위를 지난 중복·옛 통지는 무시하지만 새 거래의 접수 실패는 서비스 이용을 중단합니다. */
+		if (Snapshot.NpcRequestId <= Profile->LastNPCRequestId && Snapshot.Progress.Revision <= Profile->RuntimeNPCProgress.Revision)
+		{
+			UE_LOG(LogPDSession, Warning, TEXT("PD.Profile.NPCCommit: old or conflicting result ignored. %s"), *Error);
+			return;
+		}
+		FailSessionProfileInitialization(Error);
+		return;
+	}
+	if (!NPCServices->NotifyCheckpointAccepted(Receipt))
+	{
+		FailSessionProfileInitialization(TEXT("NPC 확정 결과의 코어 접수 알림을 연결하지 못했습니다."));
+		return;
+	}
+	ClientSyncNPCProfileReceipts(Profiles->GetSessionId(), {Receipt});
+	UE_LOG(LogPDSession, Display, TEXT("PD.Profile.NPCCommit: Request=%lld NPCRevision=%lld Result=%s FileState=NotScheduled"),
+		Receipt.NpcRequestId, Receipt.NpcRevision, *Receipt.ResultId.ToString());
+}
+
+void APDPlayerController::FailSessionProfileInitialization(const FString& Error)
+{
+	if (!HasAuthority() || bProfileInitializationFailed) { return; }
+	bProfileInitializationFailed = true;
+	SetSessionProfileReady(false);
+	if (NPCServices) { NPCServices->AbortProgressRestore(NPCServices->GetPersistenceContext()); }
+	if (APDStationGameMode* Station = GetWorld() ? GetWorld()->GetAuthGameMode<APDStationGameMode>() : nullptr)
+	{
+		Station->RejectProfileInitialization(this);
+	}
+	UE_LOG(LogPDSession, Warning, TEXT("PD.Profile.NPCRestore: admission aborted; original profile retained. %s"), *Error);
+	if (GetWorld() && GetGameInstance())
+	{
+		/** NPC·인벤토리 동기 콜백이 끝난 뒤 기존 세션 정리·메뉴 복귀만 요청합니다. 부분 상태를 저장하지 않습니다. */
+		ProfileInitializationFailureTimer = GetWorldTimerManager().SetTimerForNextTick(
+			FTimerDelegate::CreateWeakLambda(this, [this, Failure = Error.Left(512)] { ClientProfileInitializationFailed(Failure); }));
+	}
+}
+
+void APDPlayerController::ClientProfileInitializationFailed_Implementation(const FString& Error)
+{
+	bProfileInitializationFailed = true;
+	ClientStationRequestResult(TEXT("ProfileRestore"), false, Error);
+	if (UPDProfileSubsystem* Profile = GetLocalProfileSubsystem()) { Profile->ReleaseSessionBinding(); }
+	if (UGameInstance* Instance = GetGameInstance())
+	{
+		if (UPDGameFlowSubsystem* Flow = Instance->GetSubsystem<UPDGameFlowSubsystem>()) { Flow->BeginApprovedMainMenuReturn(); }
+	}
+}
+
 void APDPlayerController::BindProfileCallbacks()
 {
 	if (UPDProfileSubsystem* Profile = GetLocalProfileSubsystem())
 	{
 		Profile->OnSaveComplete.AddUniqueDynamic(this, &ThisClass::HandleProfileSaveComplete);
 		Profile->OnLoadComplete.AddUniqueDynamic(this, &ThisClass::HandleProfileLoadComplete);
+		Profile->OnNPCFileSaveStateChanged.AddUniqueDynamic(this, &ThisClass::HandleNPCFileSaveStateChanged);
 	}
 }
 
@@ -152,6 +278,7 @@ void APDPlayerController::UnbindProfileCallbacks()
 	{
 		Profile->OnSaveComplete.RemoveDynamic(this, &ThisClass::HandleProfileSaveComplete);
 		Profile->OnLoadComplete.RemoveDynamic(this, &ThisClass::HandleProfileLoadComplete);
+		Profile->OnNPCFileSaveStateChanged.RemoveDynamic(this, &ThisClass::HandleNPCFileSaveStateChanged);
 	}
 }
 
@@ -165,6 +292,8 @@ void APDPlayerController::RequestSubmitProfile()
 
 void APDPlayerController::ServerRequestProfileSubmission_Implementation()
 {
+	if (bProfileInitializationFailed || ProfileParticipantId.IsEmpty() || !GetWorld()
+		|| (!GetWorld()->GetAuthGameMode<APDStationGameMode>() && !GetWorld()->GetAuthGameMode<APDRaidGameMode>())) { return; }
 	if (const UPDSessionProfileSubsystem* Profiles = GetServerProfileSubsystem())
 	{
 		ClientRequestProfileSubmission(Profiles->GetSessionId());
@@ -204,13 +333,17 @@ void APDPlayerController::ServerSubmitProfile_Implementation(const FPDProfileDat
 {
 	UPDSessionProfileSubsystem* Profiles = GetServerProfileSubsystem();
 	FString Error = TEXT("서버 프로필 또는 전송 상태가 올바르지 않습니다.");
-	const bool bSuccess = Profiles && UPDSessionProfileSubsystem::IsWithinTransportLimits(Submitted.Items)
-		&& Profiles->RegisterProfile(ProfileParticipantId, Submitted, GetProfileInventory(), Error);
-	if (bSuccess)
+	if (IsSessionProfileReady())
 	{
-		SetSessionProfileReady(true);
-		LastProfilePlayerState = GetPlayerState<APDPlayerState>();
+		const FPDSessionPlayerProfile* Existing = Profiles ? Profiles->FindProfile(ProfileParticipantId) : nullptr;
+		const bool bSameProfile = Existing && Existing->ProfileId == Submitted.ProfileId;
+		ClientProfileSubmissionResult(bSameProfile, bSameProfile ? FString() : TEXT("세션 중 개인 프로필을 교체할 수 없습니다."));
+		return;
 	}
+	const bool bSuccess = Profiles && !ProfileParticipantId.IsEmpty() && !bProfileInitializationFailed
+		&& UPDSessionProfileSubsystem::IsWithinTransportLimits(Submitted.Items)
+		&& InitializeNPCSessionProfile(Profiles, &Submitted, Error);
+	if (!bSuccess && !bProfileInitializationFailed) { FailSessionProfileInitialization(Error); }
 	ClientProfileSubmissionResult(bSuccess, Error);
 }
 
@@ -236,106 +369,6 @@ void APDPlayerController::HandleProfileLoadComplete(bool bSuccess, const FString
 	{
 		RequestSubmitProfile();
 	}
-	else if (bSuccess)
-	{
-		QueuePersonalBaseProfileRestore();
-	}
-}
-
-bool APDPlayerController::IsPersonalBaseProfileWorld() const
-{
-	const UWorld* World = GetWorld();
-	const FString BasePackage = GetDefault<UPDGameFlowSettings>()->PersonalBaseMap.ToSoftObjectPath().GetLongPackageName();
-	return IsLocalController() && HasAuthority() && World && World->IsGameWorld()
-		&& World->GetNetMode() == NM_Standalone && !BasePackage.IsEmpty()
-		&& UWorld::RemovePIEPrefix(World->GetOutermost()->GetName()) == BasePackage;
-}
-
-void APDPlayerController::QueuePersonalBaseProfileRestore()
-{
-	if (!IsPersonalBaseProfileWorld())
-	{
-		return;
-	}
-	BindProfileCallbacks();
-	if (!PersonalBaseRestoreTimer.IsValid())
-	{
-		PersonalBaseRestoreAttempts = 0;
-		PersonalBaseRestoreTimer = GetWorldTimerManager().SetTimerForNextTick(this, &ThisClass::HandlePersonalBaseProfileRestore);
-	}
-}
-
-void APDPlayerController::HandlePersonalBaseProfileRestore()
-{
-	PersonalBaseRestoreTimer.Invalidate();
-	if (!IsPersonalBaseProfileWorld())
-	{
-		return;
-	}
-	const UPDProfileSubsystem* Profile = GetLocalProfileSubsystem();
-	if (!Profile || (!Profile->HasProfile() && !Profile->IsLoadingProfile()))
-	{
-		/** 슬롯 선택 전에는 물품을 추정하지 않고 이후 로드·최초 저장 완료 이벤트를 기다립니다. */
-		return;
-	}
-	FString Error;
-	if (!Profile->IsLoadingProfile() && TryRestorePersonalBaseInventory(Profile->GetProfile(), Error))
-	{
-		return;
-	}
-	if (!Error.IsEmpty())
-	{
-		UE_LOG(LogPDSession, Warning, TEXT("PD.Profile.BaseRestore: Failed Error=%s"), *Error);
-		return;
-	}
-	if (++PersonalBaseRestoreAttempts >= PDPersonalBaseRestore::MaxInitializationAttempts)
-	{
-		UE_LOG(LogPDSession, Warning, TEXT("PD.Profile.BaseRestore: initialization wait expired. Check PlayerState, inventory and item catalog."));
-		return;
-	}
-	GetWorldTimerManager().SetTimer(PersonalBaseRestoreTimer, this, &ThisClass::HandlePersonalBaseProfileRestore,
-		PDPersonalBaseRestore::RetryIntervalSeconds, false);
-}
-
-bool APDPlayerController::TryRestorePersonalBaseInventory(const FPDProfileData& Profile, FString& OutError)
-{
-	OutError.Reset();
-	if (!IsPersonalBaseProfileWorld() || !Profile.ProfileId.IsValid() || Profile.ProfileRevision <= 0 || Profile.ActiveRaidId.IsValid())
-	{
-		OutError = TEXT("개인 거점의 유효한 확정 프로필만 복원할 수 있습니다.");
-		return false;
-	}
-	UPDInventoryComponent* Inventory = GetProfileInventory();
-	if (!Inventory || !Inventory->HasBeenInitialized())
-	{
-		return false;
-	}
-	if (LastBaseProfileInventory.Get() == Inventory && LastBaseProfileId == Profile.ProfileId
-		&& LastBaseProfileRevision == Profile.ProfileRevision)
-	{
-		return true;
-	}
-	if (Profile.bHasItemSnapshot)
-	{
-		const UPDItemCatalog* Catalog = Inventory->GetCatalog();
-		if (!Catalog || !Catalog->IsInitialized())
-		{
-			return false;
-		}
-		if (!Inventory->ServerApplySnapshot(Profile.Items, OutError))
-		{
-			return false;
-		}
-	}
-	/** 신규 프로필도 처리한 대상을 기록하되 기본 물품을 빈 스냅샷으로 덮어쓰지 않습니다. */
-	LastBaseProfileInventory = Inventory;
-	LastBaseProfileId = Profile.ProfileId;
-	LastBaseProfileRevision = Profile.ProfileRevision;
-	const FPDPersonalItemSnapshot RestoredItems = Inventory->MakeSnapshot();
-	UE_LOG(LogPDSession, Display, TEXT("PD.Profile.BaseRestore: Applied=%d Revision=%lld Inventory=%d Equipment=%d Stash=%d"),
-		Profile.bHasItemSnapshot, Profile.ProfileRevision, RestoredItems.Inventory.Num(),
-		RestoredItems.Equipment.Num(), RestoredItems.Stash.Num());
-	return true;
 }
 
 bool APDPlayerController::CaptureSessionProfile(FString& OutError, const bool bForRaidReturn)
@@ -426,11 +459,6 @@ void APDPlayerController::ClientSaveProfileCheckpoint_Implementation(const FPDPr
 
 void APDPlayerController::HandleProfileSaveComplete(const FPDProfileSaveResult& Result)
 {
-	/** 거점에 머문 채 새 슬롯을 생성·저장하는 경우도 같은 복원 진입점을 사용합니다. 실패한 최신 캐시도 유지합니다. */
-	if (!LastBaseProfileInventory.IsValid())
-	{
-		QueuePersonalBaseProfileRestore();
-	}
 	if (bIssuingProfileSave)
 	{
 		ImmediateProfileSaveResult = Result;
@@ -496,13 +524,6 @@ void APDPlayerController::BeginPlay()
 	{
 		InventoryCommands->OnOpenedContainerChanged.AddDynamic(this, &ThisClass::HandleOpenedContainerChanged);
 	}
-	QueuePersonalBaseProfileRestore();
-}
-
-void APDPlayerController::OnPossess(APawn* InPawn)
-{
-	Super::OnPossess(InPawn);
-	QueuePersonalBaseProfileRestore();
 }
 
 ASpectatorPawn* APDPlayerController::SpawnSpectatorPawn()
@@ -641,7 +662,7 @@ void APDPlayerController::ServerLeaveStation_Implementation()
 	ClientStationRequestResult(TEXT("Leave"), bSuccess, Mode ? Error : TEXT("정거장에서만 요청할 수 있습니다."));
 }
 
-void APDPlayerController::ClientReturnToPersonalBase_Implementation(const FPDProfileCheckpoint& FinalCheckpoint, const bool bApplyRaidLoss)
+void APDPlayerController::ClientReturnToMainMenu_Implementation(const FPDProfileCheckpoint& FinalCheckpoint, const bool bApplyRaidLoss)
 {
 	/** 이전 파일 저장이 진행 중이어도 최종 상태를 사본으로 큐에 넣습니다. RPC 완료 응답은 종료 조건이 아닙니다. */
 	UPDProfileSubsystem* Profile = GetLocalProfileSubsystem();
@@ -676,7 +697,7 @@ void APDPlayerController::ClientReturnToPersonalBase_Implementation(const FPDPro
 	{
 		if (UPDGameFlowSubsystem* Flow = Instance->GetSubsystem<UPDGameFlowSubsystem>())
 		{
-			Flow->BeginApprovedPersonalBaseReturn();
+			Flow->BeginApprovedMainMenuReturn();
 		}
 	}
 }
@@ -799,7 +820,15 @@ void APDPlayerController::SetupInputComponent()
 
 void APDPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
-	GetWorldTimerManager().ClearTimer(PersonalBaseRestoreTimer);
+	GetWorldTimerManager().ClearTimer(ProfileInitializationFailureTimer);
+	GetWorldTimerManager().ClearTimer(NPCFileStateReportTimer);
+	if (NPCServices)
+	{
+		NPCServices->OnProgressCommitted.Remove(NPCProgressCommittedHandle);
+		NPCProgressCommittedHandle.Reset();
+		NPCServices->AbortProgressRestore(NPCServices->GetPersistenceContext());
+	}
+	NPCProfileSubsystem.Reset();
 	UnbindProfileCallbacks();
 	RemoveDefaultMappingContext();
 	Super::EndPlay(EndPlayReason);

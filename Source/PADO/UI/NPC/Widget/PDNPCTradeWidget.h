@@ -162,6 +162,9 @@ private:
 	UPROPERTY(Transient) TArray<TObjectPtr<UPDButtonBase>> DialogButtons;
 	/** 상태 줄 오른쪽의 다시 시도 버튼이다. 서비스 요청에 응답이 없을 때만 보인다. */
 	UPROPERTY(Transient) TObjectPtr<UPDButtonBase> RetryButton;
+	/** 가장 최근 거래의 파일 저장 상태 줄과 저장 다시 시도 버튼(거래 다시 보내기 RetryButton과 별개). */
+	UPROPERTY(Transient) TObjectPtr<UCommonTextBlock> SaveLabel;
+	UPROPERTY(Transient) TObjectPtr<UPDButtonBase> SaveRetryButton;
 	/** 서비스 요청 결과 문구를 주는 뷰모델이다(로컬 플레이어 공용). */
 	UPROPERTY(Transient) TObjectPtr<UPDServiceViewModel> ServiceViewModel;
 	UPROPERTY(Transient) TObjectPtr<UPDServiceTradeBinding> ServiceBinding;

@@ -30,9 +30,9 @@ bool FPDLoadingScreenDestinationTest::RunTest(const FString& Parameters)
 	{
 		TestEqual(TEXT("Raid map"), KeyOf(Flow->RaidMap.ToSoftObjectPath().GetLongPackageName()), FString(TEXT("Loading.ToRaid")));
 	}
-	if (!Flow->PersonalBaseMap.IsNull())
+	if (!Flow->MainMenuMap.IsNull())
 	{
-		TestEqual(TEXT("Personal base map"), KeyOf(Flow->PersonalBaseMap.ToSoftObjectPath().GetLongPackageName()), FString(TEXT("Loading.ToBase")));
+		TestEqual(TEXT("Configured main menu map"), KeyOf(Flow->MainMenuMap.ToSoftObjectPath().GetLongPackageName()), FString(TEXT("Loading.ToMainMenu")));
 	}
 	TestEqual(TEXT("Main menu map"), KeyOf(TEXT("/Game/PADO/Levels/L_MainMenu")), FString(TEXT("Loading.ToMainMenu")));
 	TestEqual(TEXT("Unknown map uses the default text"), KeyOf(TEXT("/Game/Unknown/L_Somewhere")), FString(TEXT("Loading.Default")));
@@ -42,9 +42,9 @@ bool FPDLoadingScreenDestinationTest::RunTest(const FString& Parameters)
 	const FString StationPath = UPDLoadingScreenSubsystem::StationMapName();
 	TestEqual(TEXT("Steam address joins the station"), UPDLoadingScreenSubsystem::DestinationFromTravelURL(TEXT("steam.76561198000000000:7777?PDPassword=Ab12")), StationPath);
 	TestEqual(TEXT("IP address joins the station"), UPDLoadingScreenSubsystem::DestinationFromTravelURL(TEXT("127.0.0.1:7777")), StationPath);
-	if (!Flow->PersonalBaseMap.IsNull())
+	if (!Flow->MainMenuMap.IsNull())
 	{
-		const FString Base = Flow->PersonalBaseMap.ToSoftObjectPath().GetLongPackageName();
+		const FString Base = Flow->MainMenuMap.ToSoftObjectPath().GetLongPackageName();
 		TestEqual(TEXT("Local map travel keeps its map"), UPDLoadingScreenSubsystem::DestinationFromTravelURL(Base + TEXT("?listen")), Base);
 	}
 

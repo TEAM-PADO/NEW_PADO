@@ -117,14 +117,17 @@ bool FPDServiceEconomyTest::RunTest(const FString&)
 	TestEqual(TEXT("Failed sale leaves wallet untouched"), Service->RuntimeState.Money, static_cast<int64>(80));
 	Request.SourceSlots = {Slot};
 	Request.SourceSlots[0].Quantity = 1;
-	ProductRow.SupplySellPrice = 0;
-	Items->AddRow(TEXT("Product"), ProductRow);
-	TestTrue(TEXT("Unknown supply provenance is not sold for ordinary value"), Send().Code == EPDServiceResultCode::NotSellable);
-	ProductRow.SupplySellPrice = -1;
 	ProductRow.SellPrice = 0;
 	Items->AddRow(TEXT("Product"), ProductRow);
 	TestTrue(TEXT("Zero-value item sale rejects (#20)"), Send().Code == EPDServiceResultCode::NotSellable);
 	ProductRow.SellPrice = 5;
+	ProductRow.SupplySellPrice = 0;
+	Items->AddRow(TEXT("Product"), ProductRow);
+	TestTrue(TEXT("Sale ignores supply provenance and uses SellPrice"), Send().IsSuccess());
+	TestEqual(TEXT("Provenance-free sale credits SellPrice"), Service->RuntimeState.Money, static_cast<int64>(85));
+	ProductRow.SupplySellPrice = -1;
+	// Keep one product in the bag for the craft yield checks below.
+	Inventory->ServerCreateItem(Product, 1);
 	ProductRow.bInitiallyUnlocked = false;
 	Items->AddRow(TEXT("Product"), ProductRow);
 	Request.Service = EPDServiceType::Buy;
@@ -138,7 +141,7 @@ bool FPDServiceEconomyTest::RunTest(const FString&)
 	TestTrue(TEXT("Craft uses bag then stash"), Crafted.IsSuccess());
 	TestEqual(TEXT("Craft consumes all requested material"), Inventory->CountIncludingStash(Material), 0);
 	TestEqual(TEXT("Craft grants yield"), Inventory->CountByItemId(Product), 3);
-	TestEqual(TEXT("Craft does not charge money"), Service->RuntimeState.Money, static_cast<int64>(80));
+	TestEqual(TEXT("Craft does not charge money"), Service->RuntimeState.Money, static_cast<int64>(85));
 	const FPDServiceResult Missing = Send();
 	TestTrue(TEXT("Missing materials report exact deficit"), Missing.Code == EPDServiceResultCode::NotEnoughItems && Missing.Missing.Num() == 1 && Missing.Missing[0].Count == 3);
 	Inventory->ServerCreateInStash(Material, 3);

@@ -39,7 +39,7 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "PADO|Session")
 	void JoinSession(const FBlueprintSessionResult& SessionResult);
 
-	/** 로컬 게임 세션을 파기합니다. GameFlow의 저장 완료 뒤에만 호출해야 합니다. */
+	/** 로컬 게임 세션을 파기합니다. 정상 이탈은 서버 승인·최종 저장 요청 후 호출하며 파일 완료를 기다리지 않습니다. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|Session")
 	void DestroySession();
 

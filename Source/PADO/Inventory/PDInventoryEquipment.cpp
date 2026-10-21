@@ -10,6 +10,9 @@
 #include "PADO/Item/Component/PDEquipmentVisualComponent.h"
 #include "PADO/Item/Definition/PDItemDefinition.h"
 #include "PADO/Item/Trait/PDItemContainerTrait.h"
+#include "PADO/Item/Component/PDHeldItemComponent.h"
+#include "PADO/Item/PDWorldItemActor.h"
+#include "PADO/Inventory/PDItemExchangePolicy.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogPDEquipment, Log, All);
 
@@ -59,7 +62,7 @@ bool UPDInventoryComponent::IsBackpackEmpty() const
 }
 
 EPDItemContainerResult UPDInventoryComponent::PlanEquipmentStorage(
-	FPDInventoryReplicatedState& Plan, const UPDItemCatalog& Catalog, bool bCheckRemoval) const
+	FPDInventoryReplicatedState& Plan, const UPDItemCatalog& Catalog, bool bCheckRemoval, TArray<FPDItemInstance>* OutOverflow) const
 {
 	for (const FPDItemContainerEntry& Entry : Plan.Equipment.GetEntries())
 	{
@@ -68,7 +71,7 @@ EPDItemContainerResult UPDInventoryComponent::PlanEquipmentStorage(
 	const FPDItemInstance* OldBag = State.Equipment.FindBySlot(BackpackSlot);
 	const FPDItemInstance* NewBag = Plan.Equipment.FindBySlot(BackpackSlot);
 	const bool bChanged = (OldBag ? OldBag->InstanceId : FGuid()) != (NewBag ? NewBag->InstanceId : FGuid());
-	if (bCheckRemoval && bChanged && OldBag && !IsBackpackEmpty()) return EPDItemContainerResult::ContainerNotEmpty;
+	if (bCheckRemoval && !OutOverflow && bChanged && OldBag && !IsBackpackEmpty()) return EPDItemContainerResult::ContainerNotEmpty;
 	const UPDItemDefinition* Definition = NewBag ? Catalog.FindDefinition(NewBag->ItemId) : nullptr;
 	const UPDItemContainerTrait* Container = Definition ? Definition->FindTrait<UPDItemContainerTrait>() : nullptr;
 	const int32 AddedSlots = Container ? Container->SlotCapacity : 0;
@@ -78,14 +81,58 @@ EPDItemContainerResult UPDInventoryComponent::PlanEquipmentStorage(
 	if (Slots > MAX_int32 || !FMath::IsFinite(Weight)) return EPDItemContainerResult::InvalidRequest;
 	FPDItemContainer Resized(int32(Slots), Weight);
 	FString Error;
-	if (!Resized.TryRestore(Plan.Container.GetEntries(), Catalog, Error)) return EPDItemContainerResult::NotEnoughSlots;
+	TArray<FPDItemContainerEntry> Kept = Plan.Container.GetEntries();
+	TArray<FPDItemInstance> Overflow;
+	if (OutOverflow && bCheckRemoval && bChanged && Slots > 0 && Slots < State.Container.GetSlotCapacity())
+	{
+		Kept.Sort([](const FPDItemContainerEntry& A, const FPDItemContainerEntry& B) { return A.SlotIndex < B.SlotIndex; });
+		// Keep an unequipped/swapped-out bag itself in the inventory, reserving one slot for it.
+		const int32 BagIndex = OldBag ? Kept.IndexOfByPredicate([OldBag](const FPDItemContainerEntry& Entry)
+			{ return Entry.Item.InstanceId == OldBag->InstanceId; }) : INDEX_NONE;
+		if (BagIndex >= Slots)
+		{
+			const FPDItemContainerEntry BagEntry = Kept[BagIndex];
+			Kept.RemoveAt(BagIndex);
+			Kept.Insert(BagEntry, int32(Slots) - 1);
+		}
+		for (int32 Index = Kept.Num() - 1; Index >= Slots; --Index) Overflow.Add(Kept[Index].Item);
+		Kept.SetNum(FMath::Min(Kept.Num(), int32(Slots)));
+		// Compact holes before discarding anything. Each stack retains its instance and loaded ammo.
+		for (int32 Index = 0; Index < Kept.Num(); ++Index) Kept[Index].SlotIndex = Index;
+	}
+	if (!Resized.TryRestore(Kept, Catalog, Error)) return EPDItemContainerResult::NotEnoughSlots;
 	// Restore intentionally preserves overweight saved items; live equipment mutations must fit.
 	if (bCheckRemoval && Weight > 0.0f && Resized.GetTotalWeight(Catalog) > Weight + KINDA_SMALL_NUMBER)
 	{
 		return EPDItemContainerResult::OverWeight;
 	}
+	if (OutOverflow) *OutOverflow = MoveTemp(Overflow);
 	Plan.Container = MoveTemp(Resized);
 	return EPDItemContainerResult::Success;
+}
+
+bool UPDInventoryComponent::SpawnStorageOverflow(const TArray<FPDItemInstance>& Items, TArray<APDWorldItemActor*>& OutSpawned) const
+{
+	OutSpawned.Reset();
+	if (Items.IsEmpty()) return true;
+	const UPDHeldItemComponent* Hand = FindBodyHand();
+	const UPDItemCatalog* Catalog = GetCatalog();
+	if (!HasServerAuthority() || !Hand || Hand->AreHandsBlocked() || !Catalog || !GetWorldItemClass()
+		|| !PDItemExchangePolicy::CanExchangeItems(GetOwner())) return false;
+	const FTransform DropTransform = Hand->MakeDropTransform();
+	for (const FPDItemInstance& Item : Items)
+	{
+		APDWorldItemActor* Spawned = APDWorldItemActor::SpawnFromInstance(GetWorld(), GetWorldItemClass(),
+			Catalog->FindDefinition(Item.ItemId), Item, DropTransform);
+		if (!IsValid(Spawned))
+		{
+			for (APDWorldItemActor* Previous : OutSpawned) if (IsValid(Previous)) Previous->Destroy();
+			OutSpawned.Reset();
+			return false;
+		}
+		OutSpawned.Add(Spawned);
+	}
+	return true;
 }
 
 bool UPDInventoryComponent::RestoreSnapshotPlan(

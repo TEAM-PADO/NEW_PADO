@@ -114,6 +114,7 @@ public:
 				UPDProfileSaveGame* Unfinished = NewObject<UPDProfileSaveGame>();
 				Unfinished->OwnerId = OwnerA;
 				Unfinished->Profile = Profile->GetProfile();
+				Unfinished->LastSavedAtUtc = Profile->GetLastSavedAtUtc();
 				Unfinished->Profile.ActiveRaidId = FGuid::NewGuid();
 				Test->TestTrue(TEXT("미완료 출격 시험 파일 기록"), UGameplayStatics::SaveGameToSlot(Unfinished, Files[0], 0));
 			}
@@ -124,6 +125,7 @@ public:
 			if (Test->TestEqual(TEXT("문제 파일도 목록에 유지"), Last().Slots.Num(), 3))
 			{
 				Test->TestTrue(TEXT("미완료 기록은 요약만 제공"), Last().Slots[0].bHasUnfinishedRaid);
+				Test->TestEqual(TEXT("슬롯 요약은 성공 파일 시각 제공"), Last().Slots[0].LastSavedAtUtc, Profile->GetLastSavedAtUtc());
 				Test->TestEqual(TEXT("파일 버전 문제 구분"), Last().Slots[1].Code, EPDProfileResultCode::UnsupportedVersion);
 				Test->TestTrue(TEXT("미지원 파일도 점유 상태"), Last().Slots[1].bExists);
 				Test->TestEqual(TEXT("파일 내부 소유자 구분"), Last().Slots[2].Code, EPDProfileResultCode::OwnerMismatch);

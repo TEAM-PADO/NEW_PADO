@@ -120,6 +120,29 @@ namespace PDServiceDebug
 			UE_LOG(LogPDUI, Display, TEXT("PD.Service.Runtime applied=%d (session-only, not saved)"), bApplied);
 		}));
 
+	FAutoConsoleCommandWithWorldAndArgs FakeCoreCommand(TEXT("PD.Service.FakeCore"),
+		TEXT("Authority-only stand-in for core saving: <1|0>. 1 restores the current values and accepts every committed trade (저장 대기)."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			APlayerController* Controller = World ? World->GetFirstPlayerController() : nullptr;
+			UPDServiceComponent* Service = Controller ? Controller->FindComponentByClass<UPDServiceComponent>() : nullptr;
+			const bool bEnable = Args.IsEmpty() || Args[0] != TEXT("0");
+			const bool bApplied = Service && Service->SetDebugFakeCore(bEnable);
+			UE_LOG(LogPDUI, Display, TEXT("PD.Service.FakeCore %d applied=%d"), bEnable, bApplied);
+		}));
+
+	FAutoConsoleCommandWithWorldAndArgs SaveStateCommand(TEXT("PD.Service.SaveState"),
+		TEXT("Authority-only fake file-save state for the newest accepted trade: <Pending|Saved|Failed>. Needs PD.Service.FakeCore 1."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			APlayerController* Controller = World ? World->GetFirstPlayerController() : nullptr;
+			UPDServiceComponent* Service = Controller ? Controller->FindComponentByClass<UPDServiceComponent>() : nullptr;
+			EPDServiceFileSaveState State = EPDServiceFileSaveState::NotScheduled;
+			const bool bParsed = !Args.IsEmpty() && ParseEnum(Args[0], State);
+			const bool bApplied = Service && bParsed && Service->SendDebugFileSaveState(State);
+			UE_LOG(LogPDUI, Display, TEXT("PD.Service.SaveState %s applied=%d"), Args.IsEmpty() ? TEXT("") : *Args[0], bApplied);
+		}));
+
 	FAutoConsoleCommandWithWorldAndArgs RequestCommand(TEXT("PD.Service.Request"),
 		TEXT("첫 로컬 플레이어로 NPC 서비스 요청을 보냅니다(개발용). Retry는 시간이 지난 요청을 다시 보냅니다."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&Request));

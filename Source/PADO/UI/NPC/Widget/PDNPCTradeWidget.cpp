@@ -370,6 +370,15 @@ TSharedRef<SWidget> UPDNPCTradeWidget::RebuildWidget()
 		StatusSlot->SetVerticalAlignment(VAlign_Center);
 		RetryButton = AddButton(StatusRow, TEXT("Button.Close"), [this] { if (ServiceViewModel) ServiceViewModel->Retry(); });
 		if (RetryButton) RetryButton->SetButtonText(UPDServiceViewModel::Text(TEXT("Button.Retry")));
+		// 저장 줄: 가장 최근 거래의 파일 저장 상태. 저장에 실패하면 오른쪽에 저장 다시 시도(거래는 다시 보내지 않는다).
+		auto* SaveRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("ServiceSaveRow"));
+		Body->AddChildToVerticalBox(SaveRow)->SetPadding(FMargin(0, 0, 0, 6));
+		SaveLabel = MakeText(FText::GetEmpty(), true, false);
+		UHorizontalBoxSlot* SaveSlot = SaveRow->AddChildToHorizontalBox(SaveLabel);
+		SaveSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+		SaveSlot->SetVerticalAlignment(VAlign_Center);
+		SaveRetryButton = AddButton(SaveRow, TEXT("Button.Close"), [this] { if (ServiceViewModel) ServiceViewModel->RetrySave(); });
+		if (SaveRetryButton) SaveRetryButton->SetButtonText(UPDServiceViewModel::Text(TEXT("Button.SaveRetry")));
 		AddText(Body, TradeText(TEXT("Hint.Close")), true);
 		ApplyServiceTabs();
 	}
@@ -813,6 +822,16 @@ void UPDNPCTradeWidget::Render()
 	if (RetryButton)
 	{
 		RetryButton->SetVisibility(ServiceViewModel && ServiceViewModel->bCanRetry ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+	}
+	if (SaveLabel)
+	{
+		const FText Save = ServiceViewModel ? ServiceViewModel->SaveText : FText::GetEmpty();
+		SaveLabel->SetText(Save);
+		SaveLabel->SetVisibility(Save.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+	}
+	if (SaveRetryButton)
+	{
+		SaveRetryButton->SetVisibility(ServiceViewModel && ServiceViewModel->bCanRetrySave ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 	}
 	if (GreetingText)
 	{

@@ -3,11 +3,25 @@
 #include "UI/FrontEnd/PDFrontEndViewModel.h"
 #include "Core/Profile/PDProfileSubsystem.h"
 #include "Core/Profile/Struct/PDProfileSlotInfo.h"
+#include "Core/GameFlow/PDGameFlowSettings.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
+#include "UI/FrontEnd/PDFrontEndWidget.h"
+#include "Tests/PDTestWorldUtils.h"
+#include "CommonInputSettings.h"
+#include "ICommonInputModule.h"
+#include "UObject/UnrealType.h"
+#include "Slate/WidgetRenderer.h"
+#include "Engine/TextureRenderTarget2D.h"
+#include "ImageUtils.h"
+#include "Serialization/BufferArchive.h"
+#include "Misc/FileHelper.h"
+#include "HAL/FileManager.h"
+#include "Misc/Paths.h"
+#include "Misc/App.h"
 
 namespace
 {
@@ -17,8 +31,10 @@ namespace
 		UPDFrontEndViewModel* ViewModel = nullptr;
 		FAutomationTestBase* Test = nullptr;
 		double StartedAt = 0;
+		TSoftObjectPtr<UWorld> PreviousMenu;
 		void Cleanup()
 		{
+			GetMutableDefault<UPDGameFlowSettings>()->MainMenuMap = PreviousMenu;
 			ViewModel->DeinitializeViewModel();
 			ViewModel->RemoveFromRoot();
 			UWorld* World = Instance->GetWorld();
@@ -63,6 +79,8 @@ bool FPDFrontEndSessionBridgeTest::RunTest(const FString&)
 	Context->Instance = NewObject<UGameInstance>(GEngine);
 	Context->Instance->AddToRoot();
 	Context->Instance->InitializeStandalone();
+	Context->PreviousMenu = GetDefault<UPDGameFlowSettings>()->MainMenuMap;
+	GetMutableDefault<UPDGameFlowSettings>()->MainMenuMap = Context->Instance->GetWorld();
 	UGameViewportClient* Viewport = NewObject<UGameViewportClient>(GEngine);
 	Context->Instance->GetWorldContext()->GameViewport = Viewport;
 	Viewport->Init(*Context->Instance->GetWorldContext(), Context->Instance, false);
@@ -71,7 +89,7 @@ bool FPDFrontEndSessionBridgeTest::RunTest(const FString&)
 	Context->ViewModel = NewObject<UPDFrontEndViewModel>();
 	Context->ViewModel->AddToRoot();
 	Context->ViewModel->InitializeViewModel(Player);
-	TestTrue(TEXT("Session creation is available without save slots"), Context->ViewModel->bCanCreateSession);
+	TestFalse(TEXT("Session creation requires a selected ready profile"), Context->ViewModel->bCanCreateSession);
 	TestTrue(TEXT("Password access is wired to the real game flow"), Context->ViewModel->bSupportsFriendsPassword);
 	FPDFrontEndRequest Request;
 	Request.Operation = EPDFrontEndOperation::QuerySlots;
@@ -107,8 +125,8 @@ bool FPDFrontEndSessionBridgeTest::RunTest(const FString&)
 		FPDFrontEndRequest Start;
 		Start.Operation = EPDFrontEndOperation::StartGame;
 		ViewModel->Request(Start);
-		Test->TestEqual(TEXT("Missing room name is reported without starting travel"), ViewModel->StatusText.ToString(),
-			UPDFrontEndViewModel::Text(TEXT("Status.InputRequired")).ToString());
+		Test->TestEqual(TEXT("Unselected profile blocks creation before room validation"), ViewModel->StatusText.ToString(),
+			UPDFrontEndViewModel::Text(TEXT("Status.ProfileNotReady")).ToString());
 		FPDFrontEndRequest Search;
 		Search.Operation = EPDFrontEndOperation::QuerySessions;
 		Context->StartedAt = FPlatformTime::Seconds();
@@ -182,13 +200,16 @@ bool FPDFrontEndProfileRulesTest::RunTest(const FString&)
 	Info.SlotIndex = 1;
 	Info.bExists = true;
 	Info.Code = EPDProfileResultCode::UnsupportedVersion;
+	Info.LastSavedAtUtc = FDateTime(2026, 10, 20, 5, 0, 0);
 	FPDFrontEndSlot Row = UPDFrontEndViewModel::MakeSlotRow(Info);
 	TestTrue(TEXT("Unreadable file still occupies the slot"), Row.bOccupied && !Row.bReadable);
+	TestTrue(TEXT("Unreadable slots do not show a saved timestamp"), Row.LastSavedAtUtc == FDateTime::MinValue());
 	TestEqual(TEXT("Unreadable reason is shown"), Row.Description.ToString(), UPDFrontEndViewModel::Text(TEXT("Status.ProfileUnsupported")).ToString());
 	Info.Code = EPDProfileResultCode::Success;
 	Info.bHasUnfinishedRaid = true;
 	Row = UPDFrontEndViewModel::MakeSlotRow(Info);
 	TestTrue(TEXT("Readable slot warns about an unfinished raid"), Row.bReadable && Row.bHasUnfinishedRaid);
+	TestTrue(TEXT("Readable slot keeps the successful file timestamp"), Row.LastSavedAtUtc == Info.LastSavedAtUtc);
 	TestEqual(TEXT("Unfinished raid warning text"), Row.Description.ToString(), UPDFrontEndViewModel::Text(TEXT("Slots.UnfinishedRaid")).ToString());
 	Info = FPDProfileSlotInfo();
 	Info.SlotIndex = 2;
@@ -247,7 +268,7 @@ bool FPDFrontEndJoinRecoveryTest::RunTest(const FString&)
 	// 다시 입력할 수 없는 실패는 정리가 끝난 뒤 실패 사유로 마무리한다.
 	VM = NewObject<UPDFrontEndViewModel>();
 	CallFrontEndHandler(VM, TEXT("HandleFlowState"), FFlowStateParams{EPDGameFlowState::RecoveringJoin});
-	CallFrontEndHandler(VM, TEXT("HandleFlowState"), FFlowStateParams{EPDGameFlowState::PersonalBase});
+	CallFrontEndHandler(VM, TEXT("HandleFlowState"), FFlowStateParams{EPDGameFlowState::MainMenu});
 	TestTrue(TEXT("Waits for the failure reason after cleanup"), VM->bBusy);
 	CallFrontEndHandler(VM, TEXT("HandleFlowFailed"), FErrorParams{TEXT("The session is full.")});
 	TestFalse(TEXT("Failure releases the UI"), VM->bBusy);
@@ -255,6 +276,71 @@ bool FPDFrontEndJoinRecoveryTest::RunTest(const FString&)
 	TestFalse(TEXT("Successful cleanup is not a cleanup failure"), VM->bJoinCleanupFailed);
 	TestEqual(TEXT("Failure reason is shown"), Status(VM), Key(TEXT("Status.SessionFull")));
 	VM->DeinitializeViewModel();
+	return true;
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDFrontEndMenuSelectionTest, "PADO.UI.FrontEnd.MenuSelection",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPDFrontEndMenuSelectionTest::RunTest(const FString&)
+{
+	ICommonInputModule::GetSettings().LoadData();
+	FWorldContext* Context = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(Context);
+	if (!TestNotNull(TEXT("Menu fixture"), World)) return false;
+	UPDFrontEndViewModel* VM = NewObject<UPDFrontEndViewModel>();
+	FGuid RequestId;
+	VM->OnNativeRequest.AddLambda([&RequestId](const FPDFrontEndRequest& Request) { RequestId = Request.RequestId; });
+	UPDFrontEndWidget* Screen = CreateWidget<UPDFrontEndWidget>(World);
+	Screen->ViewModel = VM;
+	// This offscreen world has no Slate input user; actual input routing is covered separately.
+	FindFProperty<FBoolProperty>(UCommonActivatableWidget::StaticClass(), TEXT("bIsBackHandler"))->SetPropertyValue_InContainer(Screen, false);
+	const TSharedRef<SWidget> Slate = Screen->TakeWidget();
+	Screen->ShowStartGame();
+	FPDFrontEndSlot Slot;
+	Slot.bOccupied = true;
+	Slot.DisplayName = FText::AsCultureInvariant(TEXT("Fixture"));
+	Slot.LastSavedAtUtc = FDateTime(2026, 10, 20, 5, 0, 0);
+	VM->CompleteRequest(RequestId, true, FText::GetEmpty(), {Slot}, {});
+	const auto Capture = [&](const TCHAR* Name)
+	{
+		if (!FApp::CanEverRender()) return;
+		FWidgetRenderer Renderer(false);
+		UTextureRenderTarget2D* Target = Renderer.DrawWidget(Slate, FVector2D(1600, 900));
+		if (!Target) return;
+		Renderer.DrawWidget(Target, Slate, FVector2D(1600, 900), 0.f);
+		FBufferArchive Bytes;
+		if (TestTrue(TEXT("Menu renders"), FImageUtils::ExportRenderTarget2DAsPNG(Target, Bytes)))
+		{
+			const FString Folder = FPaths::ProjectSavedDir() / TEXT("Automation/MenuFlow");
+			IFileManager::Get().MakeDirectory(*Folder, true);
+			TestTrue(TEXT("Menu capture saved"), FFileHelper::SaveArrayToFile(Bytes, *(Folder / Name)));
+		}
+	};
+	Capture(TEXT("Slots.png"));
+	Screen->Submit(EPDFrontEndOperation::LoadSlot);
+	VM->BackendRequestId = RequestId;
+	VM->SelectProfile();
+	TestTrue(TEXT("Selection releases the pending slot operation"), !VM->bBusy && VM->bProfileSelected);
+	TestTrue(TEXT("Selecting data opens session choices instead of traveling"), Screen->Page == FName(TEXT("Multi")) && World == Screen->GetWorld());
+	Capture(TEXT("SessionChoices.png"));
+	Screen->NativeOnHandleBackAction();
+	TestTrue(TEXT("Back returns to the main page"), Screen->Page == FName(TEXT("Main")));
+	VM->HandleProfileSelectionRequired(FPDPendingJoin());
+	TestTrue(TEXT("Invitation asks for data from any page"), VM->bAwaitingProfile && Screen->Page == FName(TEXT("Start")));
+	VM->CompleteRequest(RequestId, true, FText::GetEmpty(), {Slot}, {});
+	VM->CancelPendingJoin();
+	TestFalse(TEXT("Cancellation clears the profile selection invitation"), VM->bAwaitingProfile || VM->bPendingJoinReady);
+	FPDFrontEndRequest Loading; Loading.Operation = EPDFrontEndOperation::LoadSlot;
+	VM->Request(Loading);
+	VM->BackendRequestId = RequestId;
+	VM->PendingProfileRequestId = 42;
+	VM->HandleProfileSelectionRequired(FPDPendingJoin());
+	VM->HandleFlowFailed(TEXT("Invitation expired"));
+	TestTrue(TEXT("Invitation events do not finish an in-flight profile load"), VM->bBusy && VM->PendingProfileRequestId == 42);
+	VM->PendingProfileRequestId = 0;
+	VM->SelectProfile();
+	Screen->ViewModel = nullptr;
+	VM->DeinitializeViewModel();
+	PDTestWorldUtils::DestroyTestWorld(World);
 	return true;
 }
 #endif

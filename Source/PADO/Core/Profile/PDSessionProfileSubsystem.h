@@ -7,6 +7,8 @@
 #include "PDSessionProfileSubsystem.generated.h"
 
 class UPDInventoryComponent;
+class UPDServiceComponent;
+struct FPDServiceCommittedSnapshot;
 
 /** 맵 이동을 넘어 서버 참가자별 아이템 상태와 저장 확인 결과를 유지합니다. */
 UCLASS()
@@ -26,6 +28,16 @@ public:
 	const FPDSessionPlayerProfile* FindProfile(const FString& ParticipantId) const { return Profiles.Find(ParticipantId); }
 	/** 최초 제출만 서버 인벤토리에 적용합니다. 중복 제출은 기존 런타임 상태를 덮어쓰지 않습니다. */
 	bool RegisterProfile(const FString& ParticipantId, const FPDProfileData& Submitted, UPDInventoryComponent* Inventory, FString& OutError);
+	/** 기존 등록·물품 복원과 NPC 복원 4단계를 조율합니다. Submitted가 null이면 현재 서버 캐시를 복원합니다. */
+	bool InitializeNPCProfile(const FString& ParticipantId, const FPDProfileData* Submitted,
+		UPDInventoryComponent* Inventory, UPDServiceComponent* Services, FString& OutError);
+	/** 서버 내부 NPC 확정 사본만 접수합니다. 물품·진행을 함께 반영하며 파일 저장은 예약하지 않습니다. */
+	bool AcceptNPCCommittedSnapshot(const FString& ParticipantId, const FPDServiceCommittedSnapshot& Snapshot,
+		const UPDInventoryComponent* Inventory, FPDServiceCheckpointReceipt& OutReceipt, FString& OutError);
+	/** 해당 소유자의 알려진 접수에만 파일 상태를 반영하고 현재 NPC API에 전달합니다. */
+	bool ApplyNPCFileSaveState(const FString& ParticipantId, const FPDServiceSaveNotification& Notification);
+	/** 완료된 현재 NPC 문맥에 접수·파일 상태를 재전달합니다. 프로필이나 거래를 다시 적용하지 않습니다. */
+	void ReplayNPCFileSaveStates(const FString& ParticipantId);
 	/** 여행 직전 서버의 실제 값을 읽습니다. 이 캐시 갱신은 영구 저장을 확정하지 않습니다. */
 	bool CaptureRuntime(const FString& ParticipantId, const UPDInventoryComponent* Inventory, FString& OutError);
 	/** 레이드 귀환에서만 미완료 저장과 독립적으로 최신 서버 상태를 보관합니다. 저장 성공 표시는 바꾸지 않습니다. */
@@ -47,6 +59,8 @@ public:
 	bool AcknowledgeCheckpoint(const FString& ParticipantId, const FGuid& ResultId, bool bSuccess, int64 ClientRevision, const FString& Error);
 
 private:
+	/** 복원 알림에서 같은 참가자의 초기화를 재진입하지 않도록 차단합니다. */
+	TSet<FString> InitializingNPCParticipants;
 	/** 기존 검증·스냅샷 경로를 재사용하며 종료 정책에서만 미완료 저장을 허용합니다. */
 	bool CaptureRuntimeInternal(const FString& ParticipantId, const UPDInventoryComponent* Inventory, FString& OutError, bool bAllowUnfinished);
 	/** 일반 체크포인트와 종료 체크포인트의 검증·순서 발급을 공유합니다. */

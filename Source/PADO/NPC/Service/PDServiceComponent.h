@@ -15,6 +15,9 @@
 DECLARE_MULTICAST_DELEGATE(FPDServiceRuntimeChanged);
 /** Server-local hand-off of a committed value copy to core. Not a file-save event. */
 DECLARE_MULTICAST_DELEGATE_OneParam(FPDServiceProgressCommitted, const FPDServiceCommittedSnapshot&);
+class UPDServiceComponent;
+/** Server-local: HasUnlockedRegion answers may have changed for this player. Re-query; no added/removed list. */
+DECLARE_MULTICAST_DELEGATE_OneParam(FPDServiceRegionUnlocksChanged, UPDServiceComponent&);
 
 /** Owning-player NPC service endpoint. Persistence follows contract v1; core connects the save path later. */
 UCLASS()
@@ -29,8 +32,23 @@ public:
 	const UDataTable* GetServiceItems() const;
 	const UDataTable* GetServiceQuests() const { return ServiceQuests.LoadSynchronous(); }
 	const UDataTable* GetServiceResearch() const { return ServiceResearch.LoadSynchronous(); }
+	/** Any `|` group whose requirements are all met. Unknown quest IDs and empty groups are never met. */
 	bool HasQuestPrerequisite(const struct FPDServiceQuestData& Quest) const;
+	/** Accepted is met by an accepted or completed quest. */
+	bool IsQuestRequirementMet(const struct FPDServiceQuestRequirement& Requirement) const;
 	FPDServiceRuntimeChanged OnRuntimeChanged;
+
+	// ── Region unlocks (server; core judges raid entry per participant, see UI 문서 §15 / 코어 문서 4절) ──
+
+	/** This player's own unlock. The starting region is never listed; core always allows it.
+	 *  False while a bound restore has not completed, so core re-checks after OnUnlockedRegionsChanged. */
+	bool HasUnlockedRegion(FName RegionId) const;
+	/** Quests whose completion unlocks RegionId (quest table `UnlockRegions`), for "missing quest" texts. */
+	void FindQuestsUnlockingRegion(FName RegionId, TArray<FName>& OutQuestIds) const;
+	/** Service component on the controller owning PlayerState. Null without a controller (e.g. still joining). */
+	static UPDServiceComponent* Find(const class APlayerState* PlayerState);
+	/** Fired on the server after quest completion or restore Begin/Complete/Abort changed HasUnlockedRegion answers. */
+	FPDServiceRegionUnlocksChanged OnUnlockedRegionsChanged;
 
 	// ── Persistence contract v1 (server only; core drives the calls, see Docs/NPC 저장 연동 헤더안.md) ──
 	// Until core calls Begin once, services keep the session-only behaviour. After Begin, state-changing
@@ -64,6 +82,10 @@ public:
 #if !UE_BUILD_SHIPPING
 	/** Local authority only, for testing until profile restore/quest rewards are connected. */
 	bool SetDebugRuntimeState(int64 Money, FGameplayTag UnlockItem = FGameplayTag());
+	/** Debug stand-in for core (`PD.Service.FakeCore`): restores the current progress and accepts every committed copy. */
+	bool SetDebugFakeCore(bool bEnable);
+	/** Debug file-save state for the newest receipt. Pending starts a new attempt; Saved/Failed finish the active one. */
+	bool SendDebugFileSaveState(EPDServiceFileSaveState State);
 #endif
 
 private:
@@ -72,6 +94,7 @@ private:
 	friend class FPDServiceProgressTest;
 	friend class FPDServicePersistenceTest;
 	friend class FPDNPCProgressPageTest;
+	friend class FPDServiceSaveStateTest;
 	static constexpr int32 ResultCacheCapacity = 64;
 	static constexpr int32 ReceiptCapacity = 128;
 
@@ -88,8 +111,14 @@ private:
 	EPDServiceRestoreCode ValidateProgress(const FPDServiceProgressData& Progress, FString& OutError) const;
 	FPDServiceProgressData MakeProgressData() const;
 	bool AllowsServiceByPersistence() const { return !bPersistenceBound || bProgressRestored; }
+	/** Regions HasUnlockedRegion answers true for. */
+	TArray<FName> GetEffectiveUnlockedRegions() const;
+	/** Broadcasts OnUnlockedRegionsChanged when the effective set differs from Before (order ignored). */
+	void NotifyRegionUnlocksIfChanged(const TArray<FName>& Before);
 	/** Captures the committed copy while inventory callbacks have not run yet. No-op without subscribers. */
 	void CaptureCommit(const FPDServiceRequest& Request, const class UPDInventoryComponent* Inventory);
+	/** Sends an accepted save state to the owning player's UI. The diagnostic Error stays on the server. */
+	void SendSaveStateToOwner(const FPDServiceSaveNotification& Notification);
 
 	bool bPersistenceBound = false;
 	bool bProgressRestored = false;
@@ -101,10 +130,17 @@ private:
 	FPDServiceProgressData PreparedProgress;
 	TOptional<FPDServiceCommittedSnapshot> PendingCommit;
 	TArray<FReceiptRecord> Receipts;
+#if !UE_BUILD_SHIPPING
+	FDelegateHandle DebugCoreHandle;
+	int64 DebugSaveAttempt = 0;
+#endif
 	UFUNCTION(Server, Reliable)
 	void ServerServiceRequest(const FPDServiceRequest& Request);
 	UFUNCTION(Client, Reliable)
 	void ClientServiceResult(const FPDServiceResult& Result);
+	/** Separate from ClientServiceResult: a finished trade is never re-sent for a save update. */
+	UFUNCTION(Client, Reliable)
+	void ClientServiceSaveState(const FPDServiceSaveNotification& Notification);
 
 	FPDServiceResult HandleRequest(const FPDServiceRequest& Request);
 	FPDServiceResult ValidateAndPlan(const FPDServiceRequest& Request);

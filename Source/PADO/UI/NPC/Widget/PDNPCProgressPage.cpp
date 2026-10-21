@@ -106,15 +106,23 @@ void UPDNPCTradeWidget::BuildQuestPage()
 	AddText(Detail, Text(Quest->TitleKey), false, true);
 	AddText(Detail, Text(bCompleted ? Quest->CompleteLineKey : Quest->AcceptLineKey));
 	if (Quest->bAutoAccept) AddText(Detail, UPDServiceViewModel::Text(TEXT("Quest.BossManaged")), true);
-	if (!Quest->PrerequisiteAny.IsEmpty())
+	if (!Quest->Prerequisites.IsEmpty())
 	{
-		TArray<FText> Names;
-		for (FName Id : Quest->PrerequisiteAny)
+		// "A 그리고 B 또는 C 수락": `&` 묶음 안은 "그리고", 묶음 사이는 "또는"(`&`가 먼저 묶임).
+		TArray<FText> Groups;
+		for (const FPDServiceQuestPrerequisite& Group : Quest->Prerequisites)
 		{
-			const FPDServiceQuestData* Previous = Table->FindRow<FPDServiceQuestData>(Id, TEXT("Quest prerequisite"), false);
-			if (Previous) Names.Add(Text(Previous->TitleKey));
+			TArray<FText> Names;
+			for (const FPDServiceQuestRequirement& Requirement : Group.AllOf)
+			{
+				const FPDServiceQuestData* Previous = Table->FindRow<FPDServiceQuestData>(Requirement.QuestId, TEXT("Quest prerequisite"), false);
+				if (!Previous) continue;
+				Names.Add(Requirement.State == EPDServiceQuestState::Accepted
+					? FText::Format(UPDServiceViewModel::Text(TEXT("Quest.RequirementAccepted")), Text(Previous->TitleKey)) : Text(Previous->TitleKey));
+			}
+			if (!Names.IsEmpty()) Groups.Add(FText::Join(UPDServiceViewModel::Text(TEXT("Quest.And")), Names));
 		}
-		AddText(Detail, FText::Format(UPDServiceViewModel::Text(TEXT("Quest.Prerequisite")), FText::Join(UPDServiceViewModel::Text(TEXT("Quest.Or")), Names)), true);
+		AddText(Detail, FText::Format(UPDServiceViewModel::Text(TEXT("Quest.Prerequisite")), FText::Join(UPDServiceViewModel::Text(TEXT("Quest.Or")), Groups)), true);
 	}
 	bool bDefinitions = Catalog != nullptr;
 	for (const FPDServiceQuestItem& Item : Quest->Materials)
