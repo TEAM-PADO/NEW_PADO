@@ -9,6 +9,7 @@
 #include "PADO/Character/PDCharacterBase.h"
 #include "PADO/Character/PDPlayerState.h"
 #include "PADO/Core/Station/PDStationGameState.h"
+#include "Core/Raid/PDRaidGameState.h"
 #include "PADO/Core/Station/Struct/PDStationParticipant.h"
 #include "PADO/Core/Station/Struct/PDStationSnapshot.h"
 #include "PADO/Interaction/Component/PDInteractionComponent.h"
@@ -406,6 +407,13 @@ bool UPDInventoryCommandComponent::CanAccessContainer(const UPDLootContainerComp
 
 bool UPDInventoryCommandComponent::CanAccessStash(const UPDStashAccessComponent& Access) const
 {
+	const UWorld* World = GetWorld();
+	if (!World || Access.GetWorld() != World || World->GetGameState<APDRaidGameState>()) return false;
+	if (const APDStationGameState* Station = World->GetGameState<APDStationGameState>())
+	{
+		const AController* Controller = Cast<AController>(GetOwner());
+		if (!Controller || !Station->CanExchangeItems(Controller->PlayerState)) return false;
+	}
 	// 정거장에서 출격 준비를 마쳤으면 창고를 쓸 수 없다. 열려 있었으면 다음 검사에서 닫힌다.
 	if (IsStationServiceLocked())
 	{

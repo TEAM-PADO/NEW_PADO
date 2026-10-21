@@ -349,6 +349,9 @@ void UPDUISubsystem::CreatePrimaryLayout(APlayerController* PlayerController)
 void UPDUISubsystem::RestoreGameplayInput()
 {
 	if (!PrimaryLayout || !IsGameplayWorld()) return;
+	// 원격 참가자의 임시 컨트롤러는 아직 Enhanced Input을 만들지 않았을 수 있습니다.
+	const APlayerController* Controller = PrimaryLayout->GetOwningPlayer();
+	if (!Controller || !Controller->PlayerInput) return;
 	for (const EPDUILayer Layer : { EPDUILayer::GameMenu, EPDUILayer::Menu, EPDUILayer::Modal })
 	{
 		const auto* Stack = PrimaryLayout->GetLayerStack(Layer);
@@ -465,9 +468,9 @@ void UPDUISubsystem::OpenWorldScreens()
 	}
 
 	AGameStateBase* GameState = World->GetGameState();
-	if (!GameState)
+	if (!GameState || !PlayerController->PlayerInput)
 	{
-		// 클라이언트는 GameState 복제가 늦을 수 있다.
+		// 클라이언트는 GameState 복제와 실제 컨트롤러의 입력 초기화가 늦을 수 있다.
 		if (++WorldScreenAttempts < 40)
 		{
 			World->GetTimerManager().SetTimer(WorldScreenTimer, FTimerDelegate::CreateUObject(this, &ThisClass::OpenWorldScreens), 0.25f, false);
