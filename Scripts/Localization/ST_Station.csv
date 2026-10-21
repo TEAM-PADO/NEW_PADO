@@ -1,4 +1,47 @@
 Key,SourceString
+Station.Region.Browse,지역 목록 보기 >
+Station.Region.Waiting,지역 정보를 기다리는 중입니다.
+Station.Region.ComingSoon,추후 제공
+Station.Region.UnlockedComingSoon,해금됨 · 추후 제공
+Station.Region.Unknown,지역을 찾을 수 없습니다. 목록을 다시 확인해 주세요.
+Station.Region.InvalidConfiguration,지역 정보를 확인할 수 없습니다.
+Station.Region.ProfileNotReady,개인 프로필·진행 복원을 기다리는 중입니다.
+Station.Region.Locked,지역 해금이 필요한 참가자가 있습니다.
+Station.Region.InvalidState,지금은 지역을 변경할 수 없습니다.
+Station.Region.BlockedPlayers,{0} 대상: {1}
+Station.Prep.Header,PADO / 출격 준비
+Station.Button.Depart,출격
+Station.Team.Title,팀원
+Station.Team.Count,팀원 {0}명 · 준비 {1}명
+Station.Character.Slot,캐릭터 슬롯
+Station.Character.Unknown,선택 정보 대기
+Station.Character.Unavailable,캐릭터 변경은 현재 사용할 수 없습니다. 카드에 마우스를 올려 능력을 확인하세요.
+Station.Character.Locked,준비를 취소하면 캐릭터를 변경할 수 있습니다.
+Station.Character.Hover,캐릭터를 선택하세요. 마우스를 올리면 능력을 확인할 수 있습니다.
+Station.Character.Usage,시간·유효 적 피해로 충전 · 레이드에서 Q 사용
+Station.Character.Disruption.Name,교란형
+Station.Character.Disruption.Ability,잔향 투사
+Station.Character.Disruption.Description,지정한 지면에 가짜 인기척을 만들어 적의 조사를 유도합니다.
+Station.Character.Mobility.Name,기동형
+Station.Character.Mobility.Ability,긴급 가속
+Station.Character.Mobility.Description,비조준 이동·달리기를 빠르게 하고 무기 꺼내기·교체 준비시간을 줄입니다.
+Station.Character.Detection.Name,감지형
+Station.Character.Detection.Ability,감각 증폭
+Station.Character.Detection.Description,실제 적 소리의 대략적인 방향과 거리감을 본인 HUD에 강조합니다.
+Station.Character.Support.Name,응급지원형
+Station.Character.Support.Ability,응급 안정화
+Station.Character.Support.Description,일반 회복 아이템의 다음 1회 사용시간을 줄입니다.
+Station.Region.Title,선택된 레이드
+Station.Region.Current,현재 출격 지역
+Station.Region.CityHall,시청맵
+Station.Region.Change,지역 변경 >
+Station.Region.HostOnly,방장만 지역을 변경할 수 있습니다.
+Station.Region.Picker,출격 지역 선택
+Station.Region.Select,이 지역 선택
+Station.Region.Unavailable,현재 지역 변경을 사용할 수 없습니다.
+Station.Selection.Pending,선택 결과를 기다리는 중입니다.
+Station.Selection.Failed,선택을 변경하지 못했습니다. 다시 시도해 주세요.
+Station.Selection.Timeout,선택 응답이 지연되고 있습니다. 현재 상태를 확인한 뒤 다시 시도해 주세요.
 Station.Title,정거장
 Station.Prep.Title,출격 준비
 Station.Hint.OpenPrep,[P] 출격 준비
