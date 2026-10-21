@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Containers/Ticker.h"
+#include "Interfaces/OnlineIdentityInterface.h"
 #include "Interfaces/OnlineSessionInterface.h"
 #include "Subsystems/GameInstanceSubsystem.h"
 #include "Core/Session/Struct/PDSessionEntry.h"
@@ -83,8 +84,10 @@ private:
 	friend class FPDSessionSearchPopulationTest;
 	friend class FPDSessionExternalJoinTest;
 	friend class FPDSessionInvisibleLobbyTest;
+	/** bHosting 대신 OSS가 제공한 로컬 사용자 ID와 세션 소유자 ID의 일치 여부로 호스트를 판정합니다. */
+	bool IsLocalSessionHost(const FNamedOnlineSession* Session) const;
 	/** Steam 호스트의 유효한 게임 로비만 대상으로 하며 NULL·LAN·참가자는 제외합니다. */
-	static uint64 GetInvisibleLobbyTarget(FName Provider, const FNamedOnlineSession* Session);
+	uint64 GetInvisibleLobbyTarget(const FNamedOnlineSession* Session) const;
 	/** 실제 로비 소유권을 확인한 뒤 Invisible 적용과 참가용 Presence 키 제거를 수행합니다. 인증은 초기화하지 않습니다. */
 	bool ApplyInvisibleLobby(const FNamedOnlineSession* Session, const TCHAR* Reason);
 	/** 실패한 동일 로비만 기존 세션 갱신 주기로 재시도하며 파기·다른 방 전환 시 취소합니다. */
@@ -105,6 +108,8 @@ private:
 	static void ReadSearchPopulation(const FOnlineSession& Session, int32& OutCurrent, int32& OutMaximum);
 	/** 호스트만 실제 인원을 광고하며 이동 중 일시적인 0명은 내보내지 않습니다. */
 	bool RefreshAdvertisedPopulation(float DeltaSeconds);
+	/** 월드에서 센 인원을 기존 OSS에 광고합니다. 호스트 판정·중복·실패 재시도 검사는 이 경로에 모읍니다. */
+	void UpdateAdvertisedPopulation(const FNamedOnlineSession* Session, int32 PlayerCount);
 	void HandlePopulationUpdateComplete(FName SessionName, bool bSuccess);
 	FTSTicker::FDelegateHandle PopulationTicker;
 	FDelegateHandle PopulationUpdateHandle;
@@ -131,6 +136,8 @@ private:
 	};
 
 	IOnlineSessionPtr SessionInterface;
+	/** 세션 인터페이스와 같은 OSS의 계정 정보를 사용하며 사용자 ID를 문자열로 비교하지 않습니다. */
+	IOnlineIdentityPtr IdentityInterface;
 	TSharedPtr<FOnlineSessionSearch> ActiveSearch;
 	FPDSessionSettings PendingCreateSettings;
 	FBlueprintSessionResult PendingJoinResult;

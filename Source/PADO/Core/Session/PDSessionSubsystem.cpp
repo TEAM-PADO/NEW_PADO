@@ -52,6 +52,7 @@ void UPDSessionSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	{
 		SessionProvider = OnlineSubsystem->GetSubsystemName();
 		SessionInterface = OnlineSubsystem->GetSessionInterface();
+		IdentityInterface = OnlineSubsystem->GetIdentityInterface();
 	}
 
 	if (!SessionInterface.IsValid())
@@ -94,6 +95,7 @@ void UPDSessionSubsystem::Deinitialize()
 	ClearActiveSessionAccess();
 	ClearPendingSessionAccess();
 	SessionInterface.Reset();
+	IdentityInterface.Reset();
 	Super::Deinitialize();
 }
 
@@ -303,17 +305,28 @@ bool UPDSessionSubsystem::RefreshAdvertisedPopulation(float DeltaSeconds)
 	UWorld* World = GetWorld();
 	FNamedOnlineSession* Session = SessionInterface.IsValid() ? SessionInterface->GetNamedSession(NAME_GameSession) : nullptr;
 	RetryInvisibleLobby(Session);
-	if (!Session || !Session->bHosting || !Session->SessionInfo.IsValid() || !World || !World->IsGameWorld()
+	if (!World || !World->IsGameWorld()
 		|| World->GetNetMode() == NM_Client || !World->GetAuthGameMode() || World->IsInSeamlessTravel()
-		|| !World->NextURL.IsEmpty() || Operation != EOperation::None || bPopulationUpdateInFlight
-		|| FPlatformTime::Seconds() < NextPopulationRetryTime)
+		|| !World->NextURL.IsEmpty())
 	{
 		return true;
 	}
-	const int32 Current = FMath::Clamp(CountGamePlayers(World), 0, GetCurrentSessionMaxPlayers());
+	UpdateAdvertisedPopulation(Session, CountGamePlayers(World));
+	return true;
+}
+
+void UPDSessionSubsystem::UpdateAdvertisedPopulation(const FNamedOnlineSession* Session, const int32 PlayerCount)
+{
+	if (!SessionInterface.IsValid() || !IsLocalSessionHost(Session) || !Session->SessionInfo.IsValid()
+		|| !Session->SessionInfo->IsValid() || Operation != EOperation::None || bPopulationUpdateInFlight
+		|| FPlatformTime::Seconds() < NextPopulationRetryTime)
+	{
+		return;
+	}
+	const int32 Current = FMath::Clamp(PlayerCount, 0, GetCurrentSessionMaxPlayers());
 	if (Current == 0 || Current == PublishedPopulation)
 	{
-		return true;
+		return;
 	}
 	FOnlineSessionSettings UpdatedSettings = Session->SessionSettings;
 	UpdatedSettings.Set(PDSessionKeys::GamePlayers, Current, EOnlineDataAdvertisementType::ViaOnlineServiceAndPing);
@@ -326,7 +339,6 @@ bool UPDSessionSubsystem::RefreshAdvertisedPopulation(float DeltaSeconds)
 		NextPopulationRetryTime = FPlatformTime::Seconds() + PopulationRetrySeconds;
 		UE_LOG(LogPDSession, Warning, TEXT("PD.Session.Population: update rejected. Retrying in %.0f seconds."), PopulationRetrySeconds);
 	}
-	return true;
 }
 
 void UPDSessionSubsystem::HandlePopulationUpdateComplete(const FName SessionName, const bool bSuccess)
@@ -338,7 +350,7 @@ void UPDSessionSubsystem::HandlePopulationUpdateComplete(const FName SessionName
 	bPopulationUpdateInFlight = false;
 	const FNamedOnlineSession* Session = SessionInterface.IsValid() ? SessionInterface->GetNamedSession(NAME_GameSession) : nullptr;
 	/** 이전 세션의 늦은 갱신 완료를 새 방의 광고 성공으로 기록하지 않습니다. */
-	if (!Session || !Session->bHosting || !Session->SessionInfo.IsValid()
+	if (!IsLocalSessionHost(Session) || !Session->SessionInfo.IsValid()
 		|| Session->SessionInfo->GetSessionId().ToString() != UpdatingSessionId)
 	{
 		return;
@@ -358,11 +370,25 @@ void UPDSessionSubsystem::HandlePopulationUpdateComplete(const FName SessionName
 	}
 }
 
-uint64 UPDSessionSubsystem::GetInvisibleLobbyTarget(const FName Provider, const FNamedOnlineSession* Session)
+bool UPDSessionSubsystem::IsLocalSessionHost(const FNamedOnlineSession* Session) const
 {
-	if (Provider != FName(TEXT("STEAM")) || !Session || Session->SessionName != NAME_GameSession || !Session->bHosting
+	if (!Session || Session->SessionName != NAME_GameSession || !IdentityInterface.IsValid()
+		|| Session->SessionState == EOnlineSessionState::NoSession || Session->SessionState == EOnlineSessionState::Destroying
+		|| Session->HostingPlayerNum < 0 || Session->HostingPlayerNum >= MAX_LOCAL_PLAYERS
+		|| !Session->OwningUserId.IsValid() || !Session->OwningUserId->IsValid())
+	{
+		return false;
+	}
+	const FUniqueNetIdPtr LocalUserId = IdentityInterface->GetUniquePlayerId(Session->HostingPlayerNum);
+	return LocalUserId.IsValid() && LocalUserId->IsValid()
+		&& LocalUserId->GetType() == Session->OwningUserId->GetType() && *LocalUserId == *Session->OwningUserId;
+}
+
+uint64 UPDSessionSubsystem::GetInvisibleLobbyTarget(const FNamedOnlineSession* Session) const
+{
+	if (SessionProvider != FName(TEXT("STEAM")) || !IsLocalSessionHost(Session)
 		|| Session->SessionSettings.bIsLANMatch || !Session->SessionSettings.bUseLobbiesIfAvailable
-		|| Session->SessionState == EOnlineSessionState::NoSession || Session->SessionState == EOnlineSessionState::Destroying || !Session->SessionInfo.IsValid()
+		|| !Session->SessionInfo.IsValid()
 		|| !Session->SessionInfo->IsValid())
 	{
 		return 0;
@@ -379,9 +405,11 @@ uint64 UPDSessionSubsystem::GetInvisibleLobbyTarget(const FName Provider, const 
 
 bool UPDSessionSubsystem::ApplyInvisibleLobby(const FNamedOnlineSession* Session, const TCHAR* Reason)
 {
-	const uint64 LobbyId = Operation != EOperation::Destroying ? GetInvisibleLobbyTarget(SessionProvider, Session) : 0;
+	const uint64 LobbyId = Operation != EOperation::Destroying ? GetInvisibleLobbyTarget(Session) : 0;
 	if (LobbyId == 0)
 	{
+		UE_LOG(LogPDSession, Verbose, TEXT("PD.Session.LobbyVisibility: skipped. Reason=%s Provider=%s LocalOwner=%d."),
+			Reason, *SessionProvider.ToString(), IsLocalSessionHost(Session));
 		return false;
 	}
 	bool bApplied = false;
@@ -434,13 +462,13 @@ void UPDSessionSubsystem::RetryInvisibleLobby(const FNamedOnlineSession* Session
 	{
 		return;
 	}
-	if (GetInvisibleLobbyTarget(SessionProvider, Session) != PendingInvisibleLobbyId)
+	if (GetInvisibleLobbyTarget(Session) != PendingInvisibleLobbyId)
 	{
 		PendingInvisibleLobbyId = 0;
 		NextInvisibleRetryTime = 0.0;
 		return;
 	}
-	if (Operation != EOperation::Destroying && !bPopulationUpdateInFlight && FPlatformTime::Seconds() >= NextInvisibleRetryTime)
+	if (!bPopulationUpdateInFlight && FPlatformTime::Seconds() >= NextInvisibleRetryTime)
 	{
 		ApplyInvisibleLobby(Session, TEXT("Retry"));
 	}

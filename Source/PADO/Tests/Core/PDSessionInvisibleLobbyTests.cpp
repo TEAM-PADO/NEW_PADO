@@ -67,6 +67,7 @@ bool FPDSessionInvisibleLobbyTest::RunTest(const FString& Parameters)
 	TStrongObjectPtr<UGameInstance> Instance(NewObject<UGameInstance>());
 	TStrongObjectPtr<UPDSessionSubsystem> Subsystem(NewObject<UPDSessionSubsystem>(Instance.Get()));
 	Subsystem->SessionInterface = Sessions;
+	Subsystem->IdentityInterface = Online->GetIdentityInterface();
 	Subsystem->SessionProvider = FName(TEXT("STEAM"));
 	int32 Calls = 0;
 	bool bSDKSuccess = true;
@@ -85,21 +86,56 @@ bool FPDSessionInvisibleLobbyTest::RunTest(const FString& Parameters)
 	if (!TestNotNull(TEXT("호스트 시험 세션"), Session))
 	{
 		Subsystem->SessionInterface.Reset();
+		Subsystem->IdentityInterface.Reset();
 		Sessions.Reset();
 		IOnlineSubsystem::Destroy(ProviderInstance);
 		return false;
 	}
-	Session->bHosting = true;
+	/** Steam OSS가 bHosting을 설정하지 않는 실제 호스트 조건을 재현합니다. */
+	Session->bHosting = false;
 	Session->SessionState = EOnlineSessionState::Pending;
+	const FUniqueNetIdPtr OwnerId = Session->OwningUserId;
+	if (!TestTrue(TEXT("시험용 로컬 사용자와 소유자 ID 준비"), Subsystem->IdentityInterface.IsValid()
+		&& OwnerId.IsValid() && OwnerId->IsValid()))
+	{
+		Sessions->RemoveNamedSession(NAME_GameSession);
+		Subsystem->SessionInterface.Reset();
+		Subsystem->IdentityInterface.Reset();
+		Sessions.Reset();
+		IOnlineSubsystem::Destroy(ProviderInstance);
+		return false;
+	}
 	const FString LobbyId(TEXT("109775242112233445"));
 	const uint64 ExpectedLobby = 109775242112233445ULL;
 	Session->SessionInfo = MakeShared<PDInvisibleLobbyTest::FLobbyInfo>(LobbyId);
-	TestEqual(TEXT("Steam 호스트의 게임 로비만 대상"), UPDSessionSubsystem::GetInvisibleLobbyTarget(FName(TEXT("STEAM")), Session), ExpectedLobby);
-	TestEqual(TEXT("NULL은 변경 대상 아님"), UPDSessionSubsystem::GetInvisibleLobbyTarget(FName(TEXT("NULL")), Session), uint64(0));
-	TestEqual(TEXT("파기된 방은 변경 대상 아님"), UPDSessionSubsystem::GetInvisibleLobbyTarget(FName(TEXT("STEAM")), nullptr), uint64(0));
-	Session->bHosting = false;
-	TestFalse(TEXT("참가자는 SDK 변경 요청을 보내지 않음"), Subsystem->ApplyInvisibleLobby(Session, TEXT("ClientTest")));
+	TestTrue(TEXT("bHosting이 false여도 로컬 ID와 소유자 ID가 같으면 호스트"), Subsystem->IsLocalSessionHost(Session));
+	TestEqual(TEXT("bHosting이 false인 Steam 호스트의 게임 로비 대상"), Subsystem->GetInvisibleLobbyTarget(Session), ExpectedLobby);
+	Subsystem->SessionProvider = FName(TEXT("NULL"));
+	TestTrue(TEXT("NULL도 실제 소유자는 동일한 ID 기준으로 판정"), Subsystem->IsLocalSessionHost(Session));
+	TestEqual(TEXT("NULL은 SDK 변경 대상 아님"), Subsystem->GetInvisibleLobbyTarget(Session), uint64(0));
+	Subsystem->SessionProvider = FName(TEXT("STEAM"));
+	TestEqual(TEXT("파기된 방은 변경 대상 아님"), Subsystem->GetInvisibleLobbyTarget(nullptr), uint64(0));
+	Session->OwningUserId = FUniqueNetIdString::Create(TEXT("OtherOwner"), OwnerId->GetType());
+	Session->LocalOwnerId = OwnerId;
 	Session->bHosting = true;
+	TestFalse(TEXT("bHosting이 true여도 다른 소유자면 참가자이며 LocalOwnerId로 오인하지 않음"), Subsystem->IsLocalSessionHost(Session));
+	TestFalse(TEXT("참가자는 SDK 변경 요청을 보내지 않음"), Subsystem->ApplyInvisibleLobby(Session, TEXT("ClientTest")));
+	Session->OwningUserId = FUniqueNetIdString::Create(OwnerId->ToString(), FName(TEXT("OtherProvider")));
+	TestFalse(TEXT("ID 문자열이 같아도 공급자 타입이 다르면 거절"), Subsystem->IsLocalSessionHost(Session));
+	Session->OwningUserId.Reset();
+	TestFalse(TEXT("세션 소유자 누락은 호스트로 간주하지 않음"), Subsystem->ApplyInvisibleLobby(Session, TEXT("MissingOwnerTest")));
+	Session->OwningUserId = OwnerId;
+	Session->HostingPlayerNum = INDEX_NONE;
+	TestFalse(TEXT("초기화 전 로컬 사용자 번호 거절"), Subsystem->IsLocalSessionHost(Session));
+	Session->HostingPlayerNum = MAX_LOCAL_PLAYERS;
+	TestFalse(TEXT("범위 밖 로컬 사용자 번호 거절"), Subsystem->IsLocalSessionHost(Session));
+	Session->HostingPlayerNum = 1;
+	TestFalse(TEXT("번호만 있고 로컬 계정 ID가 없으면 거절"), Subsystem->IsLocalSessionHost(Session));
+	Session->HostingPlayerNum = 0;
+	Subsystem->IdentityInterface.Reset();
+	TestFalse(TEXT("Identity 인터페이스 누락은 bHosting으로 우회하지 않음"), Subsystem->IsLocalSessionHost(Session));
+	Subsystem->IdentityInterface = Online->GetIdentityInterface();
+	Session->bHosting = false;
 	Session->SessionSettings.bIsLANMatch = true;
 	TestFalse(TEXT("LAN은 변경하지 않음"), Subsystem->ApplyInvisibleLobby(Session, TEXT("LANTest")));
 	Session->SessionSettings.bIsLANMatch = false;
@@ -171,8 +207,67 @@ bool FPDSessionInvisibleLobbyTest::RunTest(const FString& Parameters)
 	Subsystem->ClearActiveSessionAccess();
 	TestEqual(TEXT("일반 세션 정리도 재시도 ID 제거"), Subsystem->PendingInvisibleLobbyId, uint64(0));
 	TestEqual(TEXT("일반 세션 정리도 예약 시각 제거"), Subsystem->NextInvisibleRetryTime, 0.0);
+
+	/** 인원 갱신도 대역 함수가 아니라 독립 OSS의 실제 UpdateSession과 완료 Delegate를 통과시킵니다. */
+	bSDKSuccess = true;
+	int32 AdvertisementUpdates = 0;
+	FDelegateHandle PopulationHandle = Sessions->AddOnUpdateSessionCompleteDelegate_Handle(
+		FOnUpdateSessionCompleteDelegate::CreateUObject(Subsystem.Get(), &UPDSessionSubsystem::HandlePopulationUpdateComplete));
+	FDelegateHandle ObserveHandle = Sessions->AddOnUpdateSessionCompleteDelegate_Handle(
+		FOnUpdateSessionCompleteDelegate::CreateLambda([&](FName SessionName, bool bSuccess)
+		{
+			if (SessionName == NAME_GameSession)
+			{
+				++AdvertisementUpdates;
+			}
+		}));
+	const int32 BeforePopulation = Calls;
+	Subsystem->UpdateAdvertisedPopulation(Session, 3);
+	int32 Advertised = 0;
+	Session->SessionSettings.Get(FName(TEXT("PADO_GamePlayers")), Advertised);
+	TestEqual(TEXT("bHosting false 호스트도 실제 OSS에 3명 광고"), Advertised, 3);
+	TestEqual(TEXT("실제 완료 콜백이 광고 성공 인원을 기록"), Subsystem->PublishedPopulation, 3);
+	TestEqual(TEXT("실제 인원 갱신 완료 뒤 Invisible 재적용"), Calls, BeforePopulation + 1);
+	Subsystem->UpdateAdvertisedPopulation(Session, 3);
+	Subsystem->UpdateAdvertisedPopulation(Session, 0);
+	TestEqual(TEXT("같은 인원과 여행 중 0명은 중복 광고하지 않음"), AdvertisementUpdates, 1);
+	Subsystem->UpdateAdvertisedPopulation(Session, 4);
+	TestEqual(TEXT("네 번째 입장 시 4명 광고"), Subsystem->PublishedPopulation, 4);
+	Subsystem->UpdateAdvertisedPopulation(Session, 2);
+	TestEqual(TEXT("이탈 뒤 2명으로 광고 갱신"), Subsystem->PublishedPopulation, 2);
+	Session->bHosting = true;
+	Session->OwningUserId = FUniqueNetIdString::Create(TEXT("OtherOwner"), OwnerId->GetType());
+	Subsystem->UpdateAdvertisedPopulation(Session, 1);
+	TestEqual(TEXT("다른 세션 소유자는 bHosting true여도 광고를 바꾸지 않음"), AdvertisementUpdates, 3);
+	Session->OwningUserId = OwnerId;
+	Session->bHosting = false;
+	Subsystem->bPopulationUpdateInFlight = true;
+	Subsystem->UpdateAdvertisedPopulation(Session, 1);
+	TestEqual(TEXT("기존 광고 요청 진행 중에는 추가 요청 없음"), AdvertisementUpdates, 3);
+	Subsystem->bPopulationUpdateInFlight = false;
+	Subsystem->NextPopulationRetryTime = FPlatformTime::Seconds() + 5.0;
+	Subsystem->UpdateAdvertisedPopulation(Session, 1);
+	TestEqual(TEXT("실패 재시도 대기 중에는 추가 광고 없음"), AdvertisementUpdates, 3);
+	Subsystem->NextPopulationRetryTime = 0.0;
+	Session->SessionState = EOnlineSessionState::Destroying;
+	Subsystem->UpdateAdvertisedPopulation(Session, 1);
+	TestEqual(TEXT("파기 중에는 광고하지 않음"), AdvertisementUpdates, 3);
+	Session->SessionState = EOnlineSessionState::Pending;
+	Subsystem->SessionProvider = FName(TEXT("NULL"));
+	const int32 BeforeLocalAdvertisement = Calls;
+	Subsystem->UpdateAdvertisedPopulation(Session, 1);
+	TestEqual(TEXT("NULL 호스트도 실제 인원 광고는 유지"), Subsystem->PublishedPopulation, 1);
+	TestEqual(TEXT("NULL 광고 갱신은 Steam SDK를 호출하지 않음"), Calls, BeforeLocalAdvertisement);
+	Subsystem->SessionProvider = FName(TEXT("STEAM"));
+	Session->SessionSettings.bIsLANMatch = true;
+	Subsystem->UpdateAdvertisedPopulation(Session, 2);
+	TestEqual(TEXT("LAN 호스트도 실제 인원 광고는 유지"), Subsystem->PublishedPopulation, 2);
+	TestEqual(TEXT("LAN 광고 갱신은 Steam SDK를 호출하지 않음"), Calls, BeforeLocalAdvertisement);
+	Sessions->ClearOnUpdateSessionCompleteDelegate_Handle(PopulationHandle);
+	Sessions->ClearOnUpdateSessionCompleteDelegate_Handle(ObserveHandle);
 	Sessions->RemoveNamedSession(NAME_GameSession);
 	Subsystem->SessionInterface.Reset();
+	Subsystem->IdentityInterface.Reset();
 	/** NULL 인스턴스 종료 전에 시험에서 빌린 인터페이스 참조를 모두 반환합니다. */
 	Sessions.Reset();
 	IOnlineSubsystem::Destroy(ProviderInstance);
