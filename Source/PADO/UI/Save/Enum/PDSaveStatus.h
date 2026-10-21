@@ -13,5 +13,7 @@ enum class EPDSaveStatus : uint8
 	Saving		UMETA(DisplayName = "Saving"),
 	Retrying	UMETA(DisplayName = "Retrying"),
 	Failed		UMETA(DisplayName = "Failed"),
-	Saved		UMETA(DisplayName = "Saved")
+	Saved		UMETA(DisplayName = "Saved"),
+	/** NPC 거래가 코어에 접수됐지만 파일 저장은 아직 예약되지 않았다. */
+	Waiting		UMETA(DisplayName = "Waiting")
 };

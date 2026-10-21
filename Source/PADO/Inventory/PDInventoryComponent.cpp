@@ -453,8 +453,10 @@ FPDInventoryCommandResult UPDInventoryComponent::ServerExecuteCommand(
 	}
 
 	FPDInventoryReplicatedState Plan = State;
+	TArray<FPDItemInstance> StorageOverflow;
 	EPDItemContainerResult ContainerResult = EPDItemContainerResult::InvalidRequest;
 	bool bDropFailed = false;
+	TArray<APDWorldItemActor*> SpawnedOverflow;
 	switch (Type)
 	{
 	case EPDInventoryCommandType::Move:
@@ -499,8 +501,12 @@ FPDInventoryCommandResult UPDInventoryComponent::ServerExecuteCommand(
 
 	if (ContainerResult == EPDItemContainerResult::Success && PDInventory::IsEquipmentCommand(Type))
 	{
-		ContainerResult = PlanEquipmentStorage(Plan, *Catalog);
-		if (ContainerResult == EPDItemContainerResult::Success && Type == EPDInventoryCommandType::DropEquipment)
+		ContainerResult = PlanEquipmentStorage(Plan, *Catalog, true, &StorageOverflow);
+		if (ContainerResult == EPDItemContainerResult::Success)
+		{
+			bDropFailed = !SpawnStorageOverflow(StorageOverflow, SpawnedOverflow);
+		}
+		if (!bDropFailed && ContainerResult == EPDItemContainerResult::Success && Type == EPDInventoryCommandType::DropEquipment)
 		{
 			bDropFailed = !DropHandler.Execute(*Source);
 		}
@@ -508,6 +514,7 @@ FPDInventoryCommandResult UPDInventoryComponent::ServerExecuteCommand(
 
 	if (bDropFailed)
 	{
+		for (APDWorldItemActor* Spawned : SpawnedOverflow) if (IsValid(Spawned)) Spawned->Destroy();
 		Result.Status = EPDInventoryCommandStatus::DropFailed;
 		return Result;
 	}
@@ -589,6 +596,7 @@ FPDInventoryCommandResult UPDInventoryComponent::ServerExecuteContainerCommand(
 	// 손에 든 무기가 옮겨질 수 있으므로 지금 장전 탄부터 적어 둔다.
 	RecordHeldWeaponAmmo(Plan, *Catalog);
 
+	TArray<FPDItemInstance> StorageOverflow;
 	EPDItemContainerResult ContainerResult = EPDItemContainerResult::InvalidRequest;
 	if (Type == EPDInventoryCommandType::TakeFromContainer)
 	{
@@ -611,7 +619,7 @@ FPDInventoryCommandResult UPDInventoryComponent::ServerExecuteContainerCommand(
 
 	if (ContainerResult == EPDItemContainerResult::Success && (bToEquipment || bFromEquipment))
 	{
-		ContainerResult = PlanEquipmentStorage(Plan, *Catalog);
+		ContainerResult = PlanEquipmentStorage(Plan, *Catalog, true, &StorageOverflow);
 	}
 
 	Result.ContainerResult = ContainerResult;
@@ -621,6 +629,12 @@ FPDInventoryCommandResult UPDInventoryComponent::ServerExecuteContainerCommand(
 		return Result;
 	}
 
+	TArray<APDWorldItemActor*> SpawnedOverflow;
+	if (!SpawnStorageOverflow(StorageOverflow, SpawnedOverflow))
+	{
+		Result.Status = EPDInventoryCommandStatus::DropFailed;
+		return Result;
+	}
 	if (bToEquipment || bFromEquipment) InterruptEquipmentChange();
 	CommitState(MoveTemp(Plan));
 	LootContainer.ServerCommitContainer(MoveTemp(LootPlan));
@@ -802,6 +816,7 @@ FPDInventoryCommandResult UPDInventoryComponent::ServerExecuteStashCommand(const
 	// 손에 든 무기가 옮겨질 수 있으므로 지금 장전 탄부터 적어 둔다.
 	RecordHeldWeaponAmmo(Plan, *Catalog);
 
+	TArray<FPDItemInstance> StorageOverflow;
 	EPDItemContainerResult ContainerResult = EPDItemContainerResult::InvalidRequest;
 	switch (Type)
 	{
@@ -854,7 +869,7 @@ FPDInventoryCommandResult UPDInventoryComponent::ServerExecuteStashCommand(const
 	if (ContainerResult == EPDItemContainerResult::Success &&
 		(bFromEquipment || Type == EPDInventoryCommandType::TakeFromStashToEquipment))
 	{
-		ContainerResult = PlanEquipmentStorage(Plan, *Catalog);
+		ContainerResult = PlanEquipmentStorage(Plan, *Catalog, true, &StorageOverflow);
 	}
 
 	Result.ContainerResult = ContainerResult;
@@ -864,6 +879,12 @@ FPDInventoryCommandResult UPDInventoryComponent::ServerExecuteStashCommand(const
 		return Result;
 	}
 
+	TArray<APDWorldItemActor*> SpawnedOverflow;
+	if (!SpawnStorageOverflow(StorageOverflow, SpawnedOverflow))
+	{
+		Result.Status = EPDInventoryCommandStatus::DropFailed;
+		return Result;
+	}
 	if (bFromEquipment || Type == EPDInventoryCommandType::TakeFromStashToEquipment) InterruptEquipmentChange();
 	CommitState(MoveTemp(Plan));
 	if (bFromEquipment || Type == EPDInventoryCommandType::TakeFromStashToEquipment)

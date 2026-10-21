@@ -37,9 +37,9 @@ Station.Reason.NoController,이 화면에서는 요청을 보낼 수 없습니�
 Station.Reason.Leaving,이미 정거장을 나가는 중입니다.
 Station.Reason.LeaveNotOpen,정거장이 열려 있고 저장 데이터가 준비된 뒤에 나갈 수 있습니다.
 Station.Reason.Syncing,참가자 정보를 맞추는 중입니다. 잠시 후 다시 시도해 주세요.
-Station.Reason.BaseUnavailable,개인 거점으로 돌아갈 수 없습니다. 거점 맵 설정을 확인해 주세요.
+Station.Reason.BaseUnavailable,메인 메뉴로 돌아갈 수 없습니다. 메인 메뉴 맵 설정을 확인해 주세요.
 Station.Reason.SessionBusy,다른 세션 작업이 진행 중입니다. 잠시 후 다시 시도해 주세요.
-Station.Reason.ExitSaveFailed,마지막 저장을 예약하지 못했습니다. 개인 거점에서는 마지막으로 완료된 저장 상태로 이어집니다.
+Station.Reason.ExitSaveFailed,마지막 저장을 예약하지 못했습니다. 메인 메뉴에서는 마지막으로 완료된 저장 상태로 이어집니다.
 Station.Reason.Unknown,요청을 처리하지 못했습니다.
 Raid.Loading.Title,레이드 준비 중
 Raid.Loading.Waiting,다른 참가자를 기다리는 중입니다.
@@ -48,7 +48,7 @@ Station.Reason.VoteInProgress,이미 세션 종료 투표가 진행 중입니다
 Station.Reason.VoteRetryWait,투표가 끝난 직후에는 잠시 기다린 뒤 다시 시작할 수 있습니다.
 Station.Reason.VoteExpired,이미 끝난 투표입니다. 현재 투표에만 응답할 수 있습니다.
 Station.Vote.Title,세션 종료 투표
-Station.Vote.Hint,모두 동의하면 함께 개인 거점으로 돌아갑니다. 한 명이라도 반대하거나 30초 안에 모두 동의하지 않으면 투표가 끝납니다. 진행 상황은 나갈 때 저장됩니다.
+Station.Vote.Hint,모두 동의하면 함께 메인 메뉴로 돌아갑니다. 한 명이라도 반대하거나 30초 안에 모두 동의하지 않으면 투표가 끝납니다. 진행 상황은 나갈 때 저장됩니다.
 Station.Vote.Start,종료 투표
 Station.Vote.Cancel,투표 취소
 Station.Vote.Open,종료 투표 보기
@@ -56,10 +56,10 @@ Station.Vote.Agree,동의
 Station.Vote.Agreed,동의함
 Station.Vote.Disagree,반대
 Station.Vote.RetryFormat,{0} ({1}초)
-Station.Vote.IdleHost,세션을 끝내려면 종료 투표를 시작하세요. 모두 동의하면 함께 개인 거점으로 돌아갑니다.
+Station.Vote.IdleHost,세션을 끝내려면 종료 투표를 시작하세요. 모두 동의하면 함께 메인 메뉴로 돌아갑니다.
 Station.Vote.Idle,방장이 종료 투표를 시작하면 여기서 응답할 수 있습니다.
 Station.Vote.WaitingHost,참가자들의 동의를 기다리고 있습니다. 동의 {Agree}/{Total} · 남은 시간 {Seconds}초
-Station.Vote.Asking,방장이 세션 종료를 제안했습니다. 동의하면 모두 함께 개인 거점으로 돌아갑니다. 남은 시간 {Seconds}초
+Station.Vote.Asking,방장이 세션 종료를 제안했습니다. 동의하면 모두 함께 메인 메뉴로 돌아갑니다. 남은 시간 {Seconds}초
 Station.Vote.WaitingAgreed,동의했습니다. 다른 참가자를 기다리고 있습니다. 동의 {Agree}/{Total} · 남은 시간 {Seconds}초
 Station.Vote.Approved,모두 동의했습니다. 세션을 종료합니다.
 Station.Vote.Rejected,참가자가 반대해 종료 투표가 부결됐습니다.
@@ -68,8 +68,8 @@ Station.Vote.TimedOut,시간 안에 모두 동의하지 않아 종료 투표가 
 Station.Vote.ParticipantJoined,새 참가자가 들어와 종료 투표가 끝났습니다. 다시 투표해야 합니다.
 Station.Vote.Invalidated,정거장 상태가 바뀌어 종료 투표가 끝났습니다.
 Station.Vote.NotOpen,출격 중에는 세션 종료 투표를 할 수 없습니다.
-Station.Vote.Closing,세션을 종료하고 개인 거점으로 돌아가는 중입니다.
-Station.Vote.Returning,개인 거점으로 돌아가는 중입니다.
+Station.Vote.Closing,세션을 종료하고 메인 메뉴로 돌아가는 중입니다.
+Station.Vote.Returning,메인 메뉴로 돌아가는 중입니다.
 Station.Vote.MemberAgree,동의
 Station.Vote.MemberDisagree,반대
 Station.Vote.MemberPending,응답 대기
@@ -77,6 +77,6 @@ Station.Reason.RaidLeaveNotAllowed,지금은 레이드에서 나갈 수 없습�
 Raid.Loading.Saving,출격 정보를 저장하고 있습니다. 저장이 끝나면 레이드가 시작됩니다.
 Raid.Loading.SaveFailed,출격 기록을 저장하지 못해 시작이 보류됐습니다.
 Raid.Loading.SaveFailedTitle,출격 기록 저장 실패
-Raid.Loading.SaveFailedBody,출격 기록을 저장하지 못해 레이드 시작이 보류됐습니다. 다시 저장하거나 레이드에서 나가 개인 거점으로 돌아갈 수 있습니다.
+Raid.Loading.SaveFailedBody,출격 기록을 저장하지 못해 레이드 시작이 보류됐습니다. 다시 저장하거나 레이드에서 나가 메인 메뉴로 돌아갈 수 있습니다.
 Raid.Loading.RetrySave,다시 저장
 Raid.Loading.Leave,나가기
