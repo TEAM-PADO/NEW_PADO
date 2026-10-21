@@ -175,6 +175,7 @@ bool FPDStationExitVoteBoundaryTest::RunTest(const FString& Parameters)
 	Host->PlayerState = World->SpawnActor<APlayerState>();
 	Guest->PlayerState = World->SpawnActor<APlayerState>();
 	Mode->GameState = State;
+	World->SetGameState(State);
 	Mode->HostController = Host;
 	FPDStationParticipant First;
 	First.PlayerState = Host->PlayerState;
@@ -193,14 +194,19 @@ bool FPDStationExitVoteBoundaryTest::RunTest(const FString& Parameters)
 	State->Snapshot.Participants.Pop();
 	State->Snapshot.NextExitVoteAllowedServerTime = 0.0;
 	Mode->BeginExitVote(Error);
+	TestTrue(TEXT("투표 중에는 캠프 상태 유지"), State->IsPlayerInCamp(Host->PlayerState));
 	Mode->MarkTravelToRaid();
 	TestEqual(TEXT("출격 시 투표 무효화"), State->Snapshot.ExitVoteState, EPDStationExitVoteState::Invalidated);
-	State->Snapshot.Phase = EPDStationPhase::StationOpen;
+	TestFalse(TEXT("실제 이동 요청 전 캠프 상태 해제"), State->IsPlayerInCamp(Host->PlayerState));
+	Mode->RestoreAfterTravelFailure();
+	TestTrue(TEXT("이동 실패 복구 시 캠프 상태 재진입"), State->IsPlayerInCamp(Host->PlayerState));
 	Mode->BeginExitVote(Error);
 	TestTrue(TEXT("참가자 동의 승인"), Mode->TryRespondExitVote(Guest, State->Snapshot.ExitVoteId, true, Error));
 	TestEqual(TEXT("전원 동의 시 승인"), State->Snapshot.ExitVoteState, EPDStationExitVoteState::Approved);
 	TestEqual(TEXT("저장 완료 없이 Closing 진입"), State->Snapshot.Phase, EPDStationPhase::Closing);
 	TestTrue(TEXT("실제 종료 승인 후 행동 차단"), State->IsPlayerExiting(Host->PlayerState));
+	TestFalse(TEXT("전체 종료 승인 시 호스트 캠프 상태 해제"), State->IsPlayerInCamp(Host->PlayerState));
+	TestFalse(TEXT("전체 종료 승인 시 참가자 캠프 상태 해제"), State->IsPlayerInCamp(Guest->PlayerState));
 	State->Snapshot.Phase = EPDStationPhase::StationOpen;
 	State->Snapshot.Participants[0].bLeaving = false;
 	State->Snapshot.Participants[1].bLeaving = false;
@@ -208,6 +214,8 @@ bool FPDStationExitVoteBoundaryTest::RunTest(const FString& Parameters)
 	Mode->BeginExitVote(Error);
 	Mode->BeginStationExit(Guest, false);
 	TestEqual(TEXT("개인 이탈 승인 직후에도 투표는 진행 중"), State->Snapshot.ExitVoteState, EPDStationExitVoteState::Voting);
+	TestFalse(TEXT("개인 이탈자의 캠프 상태만 해제"), State->IsPlayerInCamp(Guest->PlayerState));
+	TestTrue(TEXT("남은 플레이어의 캠프 상태는 유지"), State->IsPlayerInCamp(Host->PlayerState));
 	Mode->AdvanceExitVote();
 	TestEqual(TEXT("이탈자 제외 후 남은 호스트 동의로 승인"), State->Snapshot.ExitVoteState, EPDStationExitVoteState::Approved);
 	State->Snapshot.Phase = EPDStationPhase::StationOpen;

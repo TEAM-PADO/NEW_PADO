@@ -99,6 +99,7 @@ public:
 			}
 			Services = PC->FindComponentByClass<UPDServiceComponent>();
 			if (!Services.IsValid() || !Services->IsProgressRestored()) return false;
+			Test->TestTrue(TEXT("캠프 입장 후 기존 스냅샷으로 캠프 상태 조회"), World->GetGameState<APDStationGameState>()->IsPlayerInCamp(PC->PlayerState));
 			int32 Count = 0;
 			APDServiceNPC* Blacksmith = nullptr;
 			for (TActorIterator<APDServiceNPC> It(World); It; ++It)
@@ -186,10 +187,12 @@ public:
 			CheckSavedUI(Instance, TEXT("After actual retry"));
 			APDStationGameMode* Mode = World->GetAuthGameMode<APDStationGameMode>();
 			if (!Mode || !Mode->TrySetPlayerReady(PC, true, Error)) return Fail(Error);
+			Test->TestTrue(TEXT("준비 완료도 캠프 상태 유지"), World->GetGameState<APDStationGameState>()->IsPlayerInCamp(PC->PlayerState));
 			PC->GetInventoryCommandComponent()->RequestOpenInventoryStash();
 			Test->TestFalse(TEXT("Ready blocks stash"), PC->GetInventoryCommandComponent()->IsStashOpen());
 			if (!World->GetGameState<APDStationGameState>()->AreAllPlayersReady()) return false;
 			if (!Mode->TryApproveRaidStart(PC, Error)) return Fail(Error);
+			Test->TestFalse(TEXT("출격 승인 후 이전 캠프 상태 해제"), World->GetGameState<APDStationGameState>()->IsPlayerInCamp(PC->PlayerState));
 			Next(TEXT("Ready and raid departure approved"));
 		}
 		else if (Step == 4 && PC && World->GetGameState<APDRaidGameState>() && World->GetGameState<APDRaidGameState>()->HasMatchStarted())
@@ -215,6 +218,7 @@ public:
 		else if (Step == 6 && PC && PC->IsSessionProfileReady() && World->GetGameState<APDStationGameState>()
 			&& World->GetGameState<APDStationGameState>()->GetStationSnapshot().Phase == EPDStationPhase::StationOpen && !Profile->IsBusy())
 		{
+			Test->TestTrue(TEXT("레이드 귀환 시 새 캠프 상태 재조회"), World->GetGameState<APDStationGameState>()->IsPlayerInCamp(PC->PlayerState));
 			Test->TestEqual(TEXT("Extracted items returned to camp"), PC->GetInventoryCommandComponent()->GetTargetInventory()->CountByItemId(Item), Carried);
 			Test->TestEqual(TEXT("Private stash returned to camp"), PC->GetInventoryCommandComponent()->GetTargetInventory()->CountInStash(Item), Stored);
 			UPDServiceComponent* Restored = PC->FindComponentByClass<UPDServiceComponent>();
@@ -324,6 +328,9 @@ public:
 		{
 			UPDInventoryComponent* Inventory = PC->GetInventoryCommandComponent()->GetTargetInventory();
 			if (Inventory->CountInStash(Item) != 11) return false;
+			/** 프로필 준비 복제보다 명단이 늦으면 다음 갱신에서 현재 값을 다시 읽습니다. */
+			if (!World->GetGameState<APDStationGameState>()->IsPlayerInCamp(PC->PlayerState)) return false;
+			Test->TestTrue(TEXT("참가자도 복제된 명단으로 캠프 상태 확인"), World->GetGameState<APDStationGameState>()->IsPlayerInCamp(PC->PlayerState));
 			PC->GetInventoryCommandComponent()->RequestOpenInventoryStash();
 			++Step;
 		}
@@ -343,6 +350,8 @@ public:
 		}
 		else if (Step == 5 && PC->IsSessionProfileReady() && World->GetGameState<APDStationGameState>())
 		{
+			if (!World->GetGameState<APDStationGameState>()->IsPlayerInCamp(PC->PlayerState)) return false;
+			Test->TestTrue(TEXT("참가자 귀환 후 새 캠프 문맥 재조회"), World->GetGameState<APDStationGameState>()->IsPlayerInCamp(PC->PlayerState));
 			PC->GetInventoryCommandComponent()->RequestOpenInventoryStash();
 			++Step;
 		}
