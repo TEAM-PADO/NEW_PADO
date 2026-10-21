@@ -82,6 +82,20 @@ private:
 	friend class FPDSessionCapacityTest;
 	friend class FPDSessionSearchPopulationTest;
 	friend class FPDSessionExternalJoinTest;
+	friend class FPDSessionInvisibleLobbyTest;
+	/** Steam 호스트의 유효한 게임 로비만 대상으로 하며 NULL·LAN·참가자는 제외합니다. */
+	static uint64 GetInvisibleLobbyTarget(FName Provider, const FNamedOnlineSession* Session);
+	/** 실제 로비 소유권을 확인한 뒤 Invisible 적용과 참가용 Presence 키 제거를 수행합니다. 인증은 초기화하지 않습니다. */
+	bool ApplyInvisibleLobby(const FNamedOnlineSession* Session, const TCHAR* Reason);
+	/** 실패한 동일 로비만 기존 세션 갱신 주기로 재시도하며 파기·다른 방 전환 시 취소합니다. */
+	void RetryInvisibleLobby(const FNamedOnlineSession* Session);
+	FName SessionProvider;
+	uint64 PendingInvisibleLobbyId = 0;
+	double NextInvisibleRetryTime = 0.0;
+#if WITH_DEV_AUTOMATION_TESTS
+	/** 실제 Steam 계정·로비 변경 없이 SDK 접수 성공·실패를 재현합니다. */
+	TFunction<bool(uint64)> AutomationSetInvisibleLobby;
+#endif
 	/** 검색 가능한 로비·Presence는 유지하고 외부 초대·친구 참가 허용만 해제합니다. */
 	static FOnlineSessionSettings BuildOnlineSettings(const FPDSessionSettings& Settings);
 	/** 실행 중 수락과 Steam 실행 인자에서 전달된 외부 참가를 무시하며 기존 작업·참가 후보를 바꾸지 않습니다. */
