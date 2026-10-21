@@ -65,6 +65,7 @@ private:
 	TObjectPtr<UPDStashAccessComponent> InventoryStashAccess;
 
 	friend class APDStationGameMode;
+	friend class FPDStationRegionsTest;
 	friend class FPDStationExitVoteRulesTest;
 	friend class FPDStationExitVoteBoundaryTest;
 

@@ -339,6 +339,20 @@ namespace PDGameFlowDebug
 		}
 	}
 
+	/** 새 UI 없이도 같은 소유자 RPC로 지역 ID 선택과 서버 거절을 시험합니다. */
+	void SelectStationRegion(const TArray<FString>& Args, UWorld* World)
+	{
+		if (Args.Num() != 1)
+		{
+			WriteMessage(TEXT("Usage: PD.Station.Region <RegionId>"));
+			return;
+		}
+		if (APDPlayerController* Controller = GetLocalRequestController(World))
+		{
+			Controller->RequestSelectStationRegion(FName(*Args[0]));
+		}
+	}
+
 	/** UI와 같은 출격 요청으로 전원 준비 검증 후 레이드 이동을 진행합니다. */
 	void StartStationRaid(const TArray<FString>& Args, UWorld* World)
 	{
@@ -373,6 +387,13 @@ namespace PDGameFlowDebug
 			return;
 		}
 		const FPDStationSnapshot Snapshot = StationState->GetStationSnapshot();
+		WriteMessage(FString::Printf(TEXT("SelectedRegion=%s"), *Snapshot.SelectedRegionId.ToString()));
+		for (const FPDStationRegionState& Region : Snapshot.Regions)
+		{
+			WriteMessage(FString::Printf(TEXT("Region=%s Name=%s Available=%d Access=%s Blocked=%d"),
+				*Region.Access.RegionId.ToString(), *Region.DisplayName.ToString(), Region.bIsAvailable,
+				*StaticEnum<EPDRegionAccessCode>()->GetNameStringByValue(static_cast<int64>(Region.Access.Code)), Region.Access.BlockedPlayers.Num()));
+		}
 		WriteMessage(FString::Printf(TEXT("Station Phase=%s, Players=%d, AllReady=%s, CanStart=%s, Admission=%s"),
 			*StaticEnum<EPDStationPhase>()->GetNameStringByValue(static_cast<int64>(Snapshot.Phase)),
 			Snapshot.Participants.Num(), StationState->AreAllPlayersReady() ? TEXT("Yes") : TEXT("No"),
@@ -591,6 +612,9 @@ namespace PDGameFlowDebug
 	FAutoConsoleCommandWithWorldAndArgs StationStartCommand(
 		TEXT("PD.Station.Start"), TEXT("호스트 출격 승인 요청: PD.Station.Start"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&StartStationRaid));
+	FAutoConsoleCommandWithWorldAndArgs StationRegionCommand(
+		TEXT("PD.Station.Region"), TEXT("호스트 지역 선택 요청: PD.Station.Region <RegionId>"),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&SelectStationRegion));
 	FAutoConsoleCommandWithWorldAndArgs StationStatusCommand(
 		TEXT("PD.Station.Status"), TEXT("복제된 정거장 상태 확인: PD.Station.Status"),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&PrintStationStatus));
