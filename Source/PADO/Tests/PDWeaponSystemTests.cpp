@@ -2969,6 +2969,7 @@ bool FPDHeadshotConfigurationTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("head를 머리 목록에 둔다."), Action->HeadshotBones.Contains(FName(TEXT("head"))));
 	FHitResult Hit;
 	Hit.BoneName = TEXT("head");
+	TestEqual(TEXT("머리 부위의 공용 태그 이름이다."), Action->GetHitPartTag(Hit).ToString(), FString(TEXT("PD.Damage.Part.Head")));
 	const FPDFireShotHitStruct Record = FPDFireShotHitStruct::Make(nullptr, &Hit);
 	const FHitResult Restored = Record.ToHitResult(FVector::ZeroVector, FVector(100, 0, 0));
 	TestEqual(TEXT("발 기록 복원 뒤에도 명중 뼈를 보존한다."), Restored.BoneName, Hit.BoneName);
@@ -2976,6 +2977,7 @@ bool FPDHeadshotConfigurationTest::RunTest(const FString& Parameters)
 	for (FName Bone : TArray<FName>{ NAME_None, FName(TEXT("spine_03")), FName(TEXT("neck_01")), FName(TEXT("head_socket")) })
 	{
 		Hit.BoneName = Bone;
+		TestFalse(TEXT("머리가 아닌 명중에는 머리 태그가 없다."), Action->GetHitPartTag(Hit).IsValid());
 		TestEqual(TEXT("목·몸통·접두사가 비슷한 뼈·빈 이름은 1배다."), Action->GetHitDamageMultiplier(Hit), 1.0f);
 	}
 	Action->HeadshotBones = { FName(TEXT("skull")), NAME_None };
@@ -3081,10 +3083,27 @@ bool FPDHeadshotServerDamageTest::RunTest(const FString& Parameters)
 				if (TestNotNull(TEXT("플레이어나 주민 대상을 만든다."), Target) &&
 					TestNotNull(TEXT("대상이 자기 ASC에 연결된다."), Target->GetPDAbilitySystemComponent()))
 				{
+					const UPDHealthAttributeSet* TargetHealth = Target->GetPDAbilitySystemComponent()->GetSet<UPDHealthAttributeSet>();
+					int32 ConfirmedEvents = 0;
+					const FDelegateHandle HitHandle = TargetHealth->OnDamaged.AddLambda(
+						[&, Bone, bHasHitResult](AActor*, AActor*, const FGameplayEffectSpec& Spec, float, float, float)
+						{
+							++ConfirmedEvents;
+							FGameplayTagContainer Tags;
+							Spec.GetAllAssetTags(Tags);
+							TestEqual(TEXT("실제 피해 Spec의 부위 태그가 이번 명중과 일치한다."),
+								Tags.HasTagExact(TAG_PD_Damage_Part_Head), bHasHitResult && Bone == FName(TEXT("head")));
+							const FHitResult* ConfirmedHit = Spec.GetContext().GetHitResult();
+							TestEqual(TEXT("명중 위치·뼈가 피해 이벤트까지 전달된다."), ConfirmedHit != nullptr, bHasHitResult);
+							if (ConfirmedHit) TestEqual(TEXT("이번 명중의 뼈를 보존한다."), ConfirmedHit->BoneName, Bone);
+						});
 					FPDFireShotBatchStruct Batch = Rig.MakeBatch(ShotIndex++, 1, Target);
 					Batch.Shots[0].Hits[0].BoneName = Bone;
 					Batch.Shots[0].Hits[0].bHasHitResult = bHasHitResult;
 					Fire->ProcessShotBatch(Batch);
+					TargetHealth->OnDamaged.Remove(HitHandle);
+					TestEqual(TEXT("대상 Hook별 확정 피해는 한 번만 발생한다."), ConfirmedEvents,
+						!bHasHitResult && DamageHook == TAG_PD_ActionHook_OnFirstHit ? 0 : 1);
 					TestEqual(TEXT("탄종·명중 부위·대상 유형에 맞는 피해를 적용한다."),
 						Target->GetPDAbilitySystemComponent()->GetNumericAttribute(UPDHealthAttributeSet::GetHealthAttribute()), ExpectedHealth);
 				}
@@ -3101,11 +3120,28 @@ bool FPDHeadshotServerDamageTest::RunTest(const FString& Parameters)
 				if (TestNotNull(TEXT("복수 명중의 머리 대상을 만든다."), HeadTarget) &&
 					TestNotNull(TEXT("복수 명중의 몸통 대상을 만든다."), BodyTarget))
 				{
+					bool bHeadTagged = false, bBodyTagged = true;
+					const UPDHealthAttributeSet* HeadHealth = HeadTarget->GetPDAbilitySystemComponent()->GetSet<UPDHealthAttributeSet>();
+					const UPDHealthAttributeSet* BodyHealth = BodyTarget->GetPDAbilitySystemComponent()->GetSet<UPDHealthAttributeSet>();
+					const FDelegateHandle HeadHandle = HeadHealth->OnDamaged.AddLambda(
+						[&](AActor*, AActor*, const FGameplayEffectSpec& Spec, float, float, float)
+						{
+							bHeadTagged = Spec.GetDynamicAssetTags().HasTagExact(TAG_PD_Damage_Part_Head);
+						});
+					const FDelegateHandle BodyHandle = BodyHealth->OnDamaged.AddLambda(
+						[&](AActor*, AActor*, const FGameplayEffectSpec& Spec, float, float, float)
+						{
+							bBodyTagged = Spec.GetDynamicAssetTags().HasTagExact(TAG_PD_Damage_Part_Head);
+						});
 					FPDFireShotBatchStruct Batch = Rig.MakeBatch(ShotIndex++, 1, HeadTarget);
 					Batch.Shots[0].Hits[0].BoneName = TEXT("head");
 					const FHitResult BodyHit(BodyTarget, nullptr, BodyTarget->GetActorLocation(), FVector::BackwardVector);
 					Batch.Shots[0].Hits.Add(FPDFireShotHitStruct::Make(BodyTarget, &BodyHit));
 					Fire->ProcessShotBatch(Batch);
+					HeadHealth->OnDamaged.Remove(HeadHandle);
+					BodyHealth->OnDamaged.Remove(BodyHandle);
+					TestTrue(TEXT("복수 명중의 머리는 머리 태그를 받는다."), bHeadTagged);
+					TestFalse(TEXT("같은 발의 다음 몸통에는 머리 태그가 누적되지 않는다."), bBodyTagged);
 					TestEqual(TEXT("복수 대상의 머리 피해는 50이다."), HeadTarget->GetPDAbilitySystemComponent()->GetNumericAttribute(
 						UPDHealthAttributeSet::GetHealthAttribute()), 50.0f);
 					TestEqual(TEXT("앞 대상의 헤드샷 배율이 다음 몸통 대상에 누적되지 않는다."), BodyTarget->GetPDAbilitySystemComponent()->GetNumericAttribute(

@@ -22,6 +22,10 @@
 #include "HAL/FileManager.h"
 #include "Misc/Paths.h"
 #include "Misc/App.h"
+#include "Components/EditableTextBox.h"
+#include "Components/VerticalBox.h"
+#include "CommonTextBlock.h"
+#include "UI/Common/PDButtonBase.h"
 
 namespace
 {
@@ -339,6 +343,74 @@ bool FPDFrontEndMenuSelectionTest::RunTest(const FString&)
 	VM->PendingProfileRequestId = 0;
 	VM->SelectProfile();
 	Screen->ViewModel = nullptr;
+	VM->DeinitializeViewModel();
+	PDTestWorldUtils::DestroyTestWorld(World);
+	return true;
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDFrontEndSessionSearchTest, "PADO.UI.FrontEnd.SessionSearch",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPDFrontEndSessionSearchTest::RunTest(const FString&)
+{
+	ICommonInputModule::GetSettings().LoadData();
+	FWorldContext* Context = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(Context);
+	if (!TestNotNull(TEXT("Search fixture"), World)) return false;
+	auto* VM = NewObject<UPDFrontEndViewModel>();
+	TArray<FPDFrontEndRequest> Requests;
+	VM->OnNativeRequest.AddLambda([&Requests](const FPDFrontEndRequest& Request){Requests.Add(Request);});
+	auto* Screen = CreateWidget<UPDFrontEndWidget>(World);
+	Screen->ViewModel = VM;
+	FindFProperty<FBoolProperty>(UCommonActivatableWidget::StaticClass(), TEXT("bIsBackHandler"))->SetPropertyValue_InContainer(Screen, false);
+	const TSharedRef<SWidget> Slate = Screen->TakeWidget();
+	Screen->ShowJoinGame();
+	TestEqual(TEXT("Opening the browser queries once"), Requests.Num(), 1);
+	TestEqual(TEXT("Loading does not claim the list is empty"), Screen->SessionResults->GetChildrenCount(), 0);
+	FPDFrontEndSession First; First.SessionId=TEXT("original-1"); First.DisplayName=FText::FromString(TEXT("PADO 함께")); First.Players=1;
+	FPDFrontEndSession Second=First; Second.SessionId=TEXT("original-2"); Second.bRequiresPassword=true; Second.Players=2;
+	FPDFrontEndSession Full=First; Full.SessionId=TEXT("original-full"); Full.Players=Full.Capacity;
+	FPDFrontEndSession Other=First; Other.SessionId=TEXT("other"); Other.DisplayName=FText::FromString(TEXT("다른 방")); Other.bCanJoin=false;
+	VM->CompleteRequest(Requests.Last().RequestId,true,UPDFrontEndViewModel::Text(TEXT("Status.SearchComplete")),{},{First,Second,Full,Other});
+	auto* Input = Screen->SessionSearch.Get();
+	Input->SetText(FText::FromString(TEXT("  pAdO  ")));
+	// Offscreen SetText does not emit the user-edit event until Slate is laid out.
+	Input->OnTextChanged.Broadcast(Input->GetText());
+	TestTrue(TEXT("Typing keeps the same input widget"), Input==Screen->SessionSearch);
+	TestEqual(TEXT("Trimmed case-insensitive search keeps duplicate room titles"), Screen->SessionResults->GetChildrenCount(), 3);
+	TestFalse(TEXT("Full rooms remain disabled after filtering"), Screen->SessionResults->GetChildAt(2)->GetIsEnabled());
+	Input->OnTextCommitted.Broadcast(Input->GetText(),ETextCommit::OnEnter);
+	CastChecked<UPDButtonBase>(Screen->Content->GetChildAt(3))->OnClicked().Broadcast();
+	TestEqual(TEXT("Typing, Enter and search button never query the backend"), Requests.Num(), 1);
+	TestEqual(TEXT("Filtering preserves the cached source list"), VM->Sessions.Num(), 4);
+	const auto Rows=VM->GetFilteredSessions(TEXT("함께"));
+	TestEqual(TEXT("Korean substring matches"),Rows.Num(),3);
+	TestTrue(TEXT("Protected room metadata and original identifier survive"),Rows[1].SessionId==Second.SessionId && Rows[1].bRequiresPassword && Rows[1].Players==2);
+	CastChecked<UPDButtonBase>(Screen->SessionResults->GetChildAt(1))->OnClicked().Broadcast();
+	TestTrue(TEXT("Filtered duplicate sends its original ID to the existing join request"),Requests.Last().Operation==EPDFrontEndOperation::JoinSession && Requests.Last().Destination==Second.SessionId);
+	VM->CompleteRequest(Requests.Last().RequestId,false,UPDFrontEndViewModel::Text(TEXT("Status.SessionExpired")),{},{});
+	TestEqual(TEXT("Join failure preserves search text"),Screen->SessionSearch->GetText().ToString(),FString(TEXT("  pAdO  ")));
+	VM->bAwaitingPassword=true;
+	Screen->HandleStateChanged(nullptr,UPDFrontEndViewModel::FFieldNotificationClassDescriptor::bAwaitingPassword);
+	VM->bAwaitingPassword=false;
+	Screen->NativeOnHandleBackAction();
+	TestEqual(TEXT("Password cancellation preserves the filter"),Screen->SessionResults->GetChildrenCount(),3);
+	CastChecked<UPDButtonBase>(Screen->Content->GetChildAt(4))->OnClicked().Broadcast();
+	TestTrue(TEXT("Refresh uses the original query operation"),Requests.Last().Operation==EPDFrontEndOperation::QuerySessions);
+	Other.DisplayName=FText::FromString(TEXT("새 방"));
+	VM->CompleteRequest(Requests.Last().RequestId,true,UPDFrontEndViewModel::Text(TEXT("Status.SearchComplete")),{},{Other});
+	TestEqual(TEXT("Refresh retains the search term"),Screen->SessionSearch->GetText().ToString(),FString(TEXT("  pAdO  ")));
+	TestEqual(TEXT("No matches has distinct localized text"),CastChecked<UCommonTextBlock>(Screen->SessionResults->GetChildAt(0))->GetText().ToString(),UPDFrontEndViewModel::Text(TEXT("Session.NoMatches")).ToString());
+	Screen->SessionSearch->SetText(FText::FromString(TEXT("   ")));
+	Screen->SessionSearch->OnTextChanged.Broadcast(Screen->SessionSearch->GetText());
+	TestEqual(TEXT("Whitespace shows every latest result"),Screen->SessionResults->GetChildrenCount(),1);
+	TestFalse(TEXT("Core unjoinable rooms stay disabled"),Screen->SessionResults->GetChildAt(0)->GetIsEnabled());
+	Screen->Query(EPDFrontEndOperation::QuerySessions);
+	VM->CompleteRequest(Requests.Last().RequestId,false,UPDFrontEndViewModel::Text(TEXT("Status.SearchFailed")),{},{});
+	TestEqual(TEXT("Query failure keeps the previous source snapshot"),VM->Sessions[0].SessionId,Other.SessionId);
+	TestEqual(TEXT("Query failure reports the core error"),VM->StatusText.ToString(),UPDFrontEndViewModel::Text(TEXT("Status.SearchFailed")).ToString());
+	Screen->Query(EPDFrontEndOperation::QuerySessions);
+	VM->CompleteRequest(Requests.Last().RequestId,true,UPDFrontEndViewModel::Text(TEXT("Status.SearchComplete")),{},{});
+	TestEqual(TEXT("Empty successful lookup differs from filtered no matches"),CastChecked<UCommonTextBlock>(Screen->SessionResults->GetChildAt(0))->GetText().ToString(),UPDFrontEndViewModel::Text(TEXT("Session.Empty")).ToString());
+	Screen->ViewModel=nullptr;
 	VM->DeinitializeViewModel();
 	PDTestWorldUtils::DestroyTestWorld(World);
 	return true;

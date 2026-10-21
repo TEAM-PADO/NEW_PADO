@@ -45,7 +45,11 @@ public:
 
 	virtual TSubclassOf<UPDGA_Base> GetAbilityClass() const override;
 
-	/** 명중한 뼈가 머리 목록에 있으면 헤드샷 배율, 그 외에는 1을 반환한다. */
+	/** 무기의 뼈 설정을 공용 부위 태그로 변환한다. 피해·방어·UI에는 이 결과를 전달한다. */
+	FGameplayTag GetHitPartTag(const FHitResult& Hit) const;
+	/** 부위 태그로 피해 배율을 결정한다. */
+	float GetHitDamageMultiplier(FGameplayTag DamagePart) const;
+	/** 기존 호출자도 같은 부위 태그 판정을 사용한다. */
 	float GetHitDamageMultiplier(const FHitResult& Hit) const;
 
 	/** 정확히 일치하는 뼈만 머리로 취급한다. 빈 목록이면 헤드샷을 사용하지 않는다. */

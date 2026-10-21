@@ -523,6 +523,9 @@ bool UPDGA_Base::ApplyGameplayEffectRecipe(
 	{
 		return false;
 	}
+	// 새 Spec마다 이번 대상·펠릿의 부위와 명중 위치만 복사한다. 사수 ASC에는 태그를 남기지 않는다.
+	if (Context.DamagePart.IsValid()) SpecHandle.Data->AddDynamicAssetTag(Context.DamagePart);
+	if (Context.bHasHitResult) SpecHandle.Data->GetContext().AddHitResult(Context.HitResult, true);
 
 	FActiveGameplayEffectHandle ActiveHandle;
 	if (TargetAbilitySystem == SourceAbilitySystem)
