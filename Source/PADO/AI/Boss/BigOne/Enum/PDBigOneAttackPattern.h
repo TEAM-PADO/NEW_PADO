@@ -10,5 +10,6 @@ enum class EPDBigOneAttackPattern : uint8
 {
 	None,
 	Cone,
-	Leap
+	Leap,
+	Charge
 };
