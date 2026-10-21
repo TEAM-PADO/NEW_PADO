@@ -102,6 +102,81 @@ bool FPDArmorPartAndPenetrationTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDArmorDamageEventTest,
+	"PADO.Combat.Armor.DamageEvent",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDArmorDamageEventTest::RunTest(const FString& Parameters)
+{
+	using namespace PDArmorDamageTests;
+	// 피해 알림이 서버 피해 계산의 방어 횟수와 처치 여부를 그대로 담는지 본다. 명중 표시의 "막힘"이 이 값을 쓴다.
+	FWorldScope Scope;
+	ATPSCharacterBase* Attacker = PDCharacterTestUtils::SpawnPlayerCharacter(Scope.World);
+	ATPSCharacterBase* Victim = PDCharacterTestUtils::SpawnPlayerCharacter(Scope.World, FVector(500, 0, 0));
+	if (!TestNotNull(TEXT("공격자를 만든다."), Attacker) || !TestNotNull(TEXT("피해자를 만든다."), Victim))
+	{
+		return false;
+	}
+	UAbilitySystemComponent& Source = *Attacker->GetAbilitySystemComponent();
+	UAbilitySystemComponent& Target = *Victim->GetAbilitySystemComponent();
+	const UPDHealthAttributeSet* HealthSet = Target.GetSet<UPDHealthAttributeSet>();
+	if (!TestNotNull(TEXT("피해자에게 체력 세트가 있다."), HealthSet))
+	{
+		return false;
+	}
+
+	int32 Events = 0;
+	int32 Steps = -1;
+	float EventDamage = 0.0f;
+	bool bDepleted = false;
+	const FDelegateHandle Handle = HealthSet->OnDamaged.AddLambda([&](const FPDDamageEvent& Event)
+	{
+		++Events;
+		Steps = Event.ArmorReductionSteps;
+		EventDamage = Event.Damage;
+		bDepleted = Event.DepletedHealth();
+	});
+
+	// 헬멧 1단계, 조끼 2단계다.
+	Target.SetNumericAttributeBase(UPDCombatAttributeSet::GetHeadArmorGradeAttribute(), 1.0f);
+	Target.SetNumericAttributeBase(UPDCombatAttributeSet::GetBodyArmorGradeAttribute(), 2.0f);
+	DealDamage(Source, Target, 40.0f, 0.0f, TAG_PD_Damage_Part_Head);
+	TestEqual(TEXT("헬멧 1단계에 막힌 머리 명중은 방어 1회다."), Steps, 1);
+	TestEqual(TEXT("알림의 피해량은 방어 후 피해다."), EventDamage, 20.0f);
+	DealDamage(Source, Target, 40.0f, 0.0f);
+	TestEqual(TEXT("조끼 2단계에 막힌 몸통 명중은 방어 2회다."), Steps, 2);
+	DealDamage(Source, Target, 40.0f, 1.0f);
+	TestEqual(TEXT("관통력 1은 조끼 방어를 1회로 줄인다."), Steps, 1);
+	DealDamage(Source, Target, 40.0f, 1.0f, TAG_PD_Damage_Part_Head);
+	TestEqual(TEXT("관통력이 헬멧 등급과 같으면 막히지 않는다."), Steps, 0);
+	DealDamage(Source, Target, 40.0f, 0.0f, TAG_PD_Damage_IgnoreArmor);
+	TestEqual(TEXT("방어 무시 피해는 막히지 않는다."), Steps, 0);
+	TestFalse(TEXT("체력이 남으면 처치가 아니다."), bDepleted);
+
+	// 죽은 대상은 피해를 받지 않는다. 그때 방어 횟수가 남아 다음 알림에 섞이면 안 된다.
+	Target.AddLooseGameplayTag(TAG_PD_State_Dead);
+	const int32 EventsBeforeDead = Events;
+	DealDamage(Source, Target, 40.0f, 0.0f);
+	TestEqual(TEXT("죽은 대상은 피해 알림을 내지 않는다."), Events, EventsBeforeDead);
+	TestEqual(TEXT("죽은 대상에게 막힌 방어 횟수는 남지 않는다."),
+		Target.GetNumericAttribute(UPDHealthAttributeSet::GetArmorReductionStepsAttribute()), 0.0f);
+	Target.RemoveLooseGameplayTag(TAG_PD_State_Dead);
+	DealDamage(Source, Target, 40.0f, 0.0f, TAG_PD_Damage_IgnoreArmor);
+	TestEqual(TEXT("다음 피해 알림에 앞의 방어 횟수가 섞이지 않는다."), Steps, 0);
+
+	Target.SetNumericAttributeBase(UPDHealthAttributeSet::GetHealthAttribute(), 100.0f);
+	const FGameplayEffectSpecHandle Lethal = Source.MakeOutgoingSpec(UPDGE_Damage::StaticClass(), 1.0f, Source.MakeEffectContext());
+	Lethal.Data->SetSetByCallerMagnitude(TAG_PD_Data_Damage, 1000.0f);
+	Lethal.Data->AddDynamicAssetTag(TAG_PD_Damage_IgnoreArmor);
+	Source.ApplyGameplayEffectSpecToTarget(*Lethal.Data.Get(), &Target);
+	TestTrue(TEXT("체력을 0으로 만든 피해는 처치다."), bDepleted);
+	bDepleted = false;
+	Source.ApplyGameplayEffectSpecToTarget(*Lethal.Data.Get(), &Target);
+	TestFalse(TEXT("이미 체력이 0인 대상에게 다시 처치가 나가지 않는다."), bDepleted);
+	HealthSet->OnDamaged.Remove(Handle);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDVisibleBodyTakesBulletsTest,
 	"PADO.Combat.HitZone.VisibleBodyTakesBullets",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)

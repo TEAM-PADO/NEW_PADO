@@ -58,13 +58,12 @@ void APDRangedEnemy::BeginPlay()
 	}
 }
 
-void APDRangedEnemy::HandleDamaged(AActor* DamageInstigator, AActor* EffectCauser,
-	const FGameplayEffectSpec& EffectSpec, float Damage, float OldHealth, float NewHealth)
+void APDRangedEnemy::HandleDamaged(const FPDDamageEvent& Event)
 {
-	if (!HasAuthority() || !IsAlive() || Damage <= 0.0f || NewHealth <= 0.0f) return;
-	const APlayerState* AttackerPlayerState = Cast<APlayerState>(DamageInstigator);
-	AActor* Attacker = AttackerPlayerState ? AttackerPlayerState->GetPawn() : Cast<APawn>(DamageInstigator);
-	if (!IsValid(Attacker) && IsValid(EffectCauser)) Attacker = EffectCauser->GetOwner();
+	if (!HasAuthority() || !IsAlive() || Event.Damage <= 0.0f || Event.NewHealth <= 0.0f) return;
+	const APlayerState* AttackerPlayerState = Cast<APlayerState>(Event.Instigator);
+	AActor* Attacker = AttackerPlayerState ? AttackerPlayerState->GetPawn() : Cast<APawn>(Event.Instigator);
+	if (!IsValid(Attacker) && IsValid(Event.EffectCauser)) Attacker = Event.EffectCauser->GetOwner();
 	if (APDRangedEnemyController* AIController = Cast<APDRangedEnemyController>(GetController()))
 	{
 		AIController->RecordHitDirection(Attacker);

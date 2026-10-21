@@ -195,13 +195,7 @@ void UPDHealthComponent::OnRep_LifeState(const FPDLifeStateStruct& PreviousLifeS
 	ApplyLifeState();
 }
 
-void UPDHealthComponent::HandleDamaged(
-	AActor* Instigator,
-	AActor* EffectCauser,
-	const FGameplayEffectSpec& EffectSpec,
-	float Damage,
-	float OldHealth,
-	float NewHealth)
+void UPDHealthComponent::HandleDamaged(const FPDDamageEvent& Event)
 {
 	AActor* Owner = GetOwner();
 	if (!Owner || !Owner->HasAuthority())
@@ -209,21 +203,21 @@ void UPDHealthComponent::HandleDamaged(
 		return;
 	}
 
-	if (LifeState.State == EPDLifeState::Alive && NewHealth <= 0.0f)
+	if (LifeState.State == EPDLifeState::Alive && Event.NewHealth <= 0.0f)
 	{
 		SetLifeState(
 			bCanBeDowned ? EPDLifeState::Downed : EPDLifeState::Dead,
-			Instigator,
-			EffectCauser);
+			Event.Instigator,
+			Event.EffectCauser);
 	}
 	else if (LifeState.State == EPDLifeState::Downed)
 	{
-        LifeState.DownedHealth = FMath::Max(0.0f, GetDownedHealth() - Damage);
+        LifeState.DownedHealth = FMath::Max(0.0f, GetDownedHealth() - Event.Damage);
         LifeState.DownedHealthServerTime = GetServerTime();
         Owner->ForceNetUpdate();
         if (LifeState.DownedHealth <= 0.0f)
         {
-            SetLifeState(EPDLifeState::Dead, Instigator, EffectCauser);
+            SetLifeState(EPDLifeState::Dead, Event.Instigator, Event.EffectCauser);
         }
         else if (!LifeState.Reviver)
         {

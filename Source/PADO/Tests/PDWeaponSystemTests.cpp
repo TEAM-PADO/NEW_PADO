@@ -3821,10 +3821,24 @@ bool FPDFireActionPelletServerTest::RunTest(const FString& Parameters)
 	if (UAbilitySystemComponent* Target = SpawnTarget(1.0f))
 	{
 		AActor* Actor = Target->GetAvatarActor();
+		// 명중 결과는 펠릿마다 하나다. 피해 알림도 펠릿마다 자기 피해량과 방어 횟수를 담는다.
+		TArray<TPair<float, int32>> PelletEvents;
+		const UPDHealthAttributeSet* HealthSet = Target->GetSet<UPDHealthAttributeSet>();
+		const FDelegateHandle Handle = HealthSet->OnDamaged.AddLambda([&PelletEvents](const FPDDamageEvent& Event)
+		{
+			PelletEvents.Emplace(Event.Damage, Event.ArmorReductionSteps);
+		});
 		Fire->ProcessShotBatch(MakeShot({
 			MakePelletTrace(Actor, TEXT("spine_03")), MakePelletTrace(Actor, TEXT("spine_03")),
 			MakePelletTrace(Actor, TEXT("thigh_r")) }));
+		HealthSet->OnDamaged.Remove(Handle);
 		TestEqual(TEXT("산탄마다 조끼 1단계로 절반이 된다(12/2×3)."), Health(Target), 82.0f);
+		TestEqual(TEXT("맞은 펠릿마다 피해 알림이 하나씩 나간다."), PelletEvents.Num(), 3);
+		for (const TPair<float, int32>& PelletEvent : PelletEvents)
+		{
+			TestEqual(TEXT("펠릿 피해 알림은 그 펠릿의 방어 후 피해다."), PelletEvent.Key, 6.0f);
+			TestEqual(TEXT("펠릿마다 방어구에 막힌 것으로 알린다."), PelletEvent.Value, 1);
+		}
 	}
 
 	if (UAbilitySystemComponent* Target = SpawnTarget(0.0f))

@@ -106,17 +106,20 @@ bool FPDFallDamageCombatAndContextTest::RunTest(const FString& Parameters)
 	AActor* Causer = nullptr;
 	int32 DamageEvents = 0;
 	const UPDHealthAttributeSet* HealthSet = ASC->GetSet<UPDHealthAttributeSet>();
+	int32 ArmorReductionSteps = -1;
 	const FDelegateHandle Handle = HealthSet->OnDamaged.AddLambda(
-		[&](AActor* InInstigator, AActor* InCauser, const FGameplayEffectSpec&, float, float, float)
+		[&](const FPDDamageEvent& Event)
 		{
-			Instigator = InInstigator;
-			Causer = InCauser;
+			Instigator = Event.Instigator;
+			Causer = Event.EffectCauser;
+			ArmorReductionSteps = Event.ArmorReductionSteps;
 			++DamageEvents;
 		});
 	Land(*Body, FVector(0.0f, 0.0f, -1250.0f));
 	HealthSet->OnDamaged.Remove(Handle);
 	TestEqual(TEXT("Damage scales with maximum health and ignores combat stats"), Health(*Body), 100.0f);
 	TestEqual(TEXT("One landing emits one damage event"), DamageEvents, 1);
+	TestEqual(TEXT("Fall damage is never reported as blocked by armor"), ArmorReductionSteps, 0);
 	TestEqual(TEXT("The player's ASC owner is the logical instigator"), Instigator, ASC->GetOwnerActor());
 	TestEqual(TEXT("The falling body is the effect causer"), Causer, static_cast<AActor*>(Body));
 	return true;

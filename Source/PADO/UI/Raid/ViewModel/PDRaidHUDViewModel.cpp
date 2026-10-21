@@ -430,9 +430,10 @@ float UPDRaidHUDViewModel::GetHitMarkerSeconds(const EPDHitMarkerKind Kind)
 	}
 }
 
-void UPDRaidHUDViewModel::NotifyConfirmedHit(const EPDHitMarkerKind Kind, const float Damage, const FVector WorldLocation)
+void UPDRaidHUDViewModel::NotifyConfirmedHit(const EPDHitMarkerKind Kind, const float Damage, const FVector WorldLocation, const bool bKilled)
 {
 	HitMarkerKind = Kind;
+	bLastConfirmedHitKilled = bKilled;
 	HitFeedbackRemaining = GetHitMarkerSeconds(Kind);
 	// 피해 숫자는 기본 꺼짐. 서버가 이 플레이어에게만 보낸 확정 피해라 동료의 숫자는 오지 않는다.
 	const UPDGameUserSettings* Settings = UPDGameUserSettings::Get();

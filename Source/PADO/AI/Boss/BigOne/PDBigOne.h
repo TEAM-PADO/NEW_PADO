@@ -17,7 +17,7 @@
 
 class APDBossArena;
 class APDCharacterBase;
-struct FGameplayEffectSpec;
+struct FPDDamageEvent;
 
 UCLASS()
 class PADO_API APDBigOne : public APDBossCharacterBase
@@ -129,8 +129,7 @@ protected:
 	int32 LeapPathCheckSegments = 10;
 
 private:
-	void HandleDamaged(AActor* DamageInstigator, AActor* EffectCauser,
-		const FGameplayEffectSpec& EffectSpec, float Damage, float OldHealth, float NewHealth);
+	void HandleDamaged(const FPDDamageEvent& Event);
 	float GetSurfaceDistance2D(const AActor* Target) const;
 	EPDBigOneAttackPattern SelectAttack(const AActor* Target, FVector& OutLeapGoal);
 	void BeginTelegraph(EPDBigOneAttackPattern Pattern, const FVector& FacingPoint, const FVector& LockedGoal, float TelegraphSeconds);

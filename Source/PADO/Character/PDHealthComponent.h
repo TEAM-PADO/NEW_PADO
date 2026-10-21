@@ -15,7 +15,7 @@ class UAbilitySystemComponent;
 class UPDHealthAttributeSet;
 class UPDGA_Revive;
 class USkeletalMeshComponent;
-struct FGameplayEffectSpec;
+struct FPDDamageEvent;
 
 /** 생명 상태와 빈사 체력 기준점을 함께 복제한다. 자연 감소는 서버 타이머가 확정한다. */
 USTRUCT()
@@ -138,8 +138,7 @@ private:
     void EndBeingRevived(APDCharacterBase* Source);
     void StartDownedDrain();
     float GetServerTime() const;
-    void HandleDamaged(AActor* Instigator, AActor* EffectCauser,
-        const FGameplayEffectSpec& EffectSpec, float Damage, float OldHealth, float NewHealth);
+    void HandleDamaged(const FPDDamageEvent& Event);
     void HandleDownedExpired();
     void SetLifeState(EPDLifeState NewState, AActor* Instigator, AActor* EffectCauser);
     void ApplyLifeState();
