@@ -24,6 +24,9 @@ Room.Create,방 만들기
 Room.Password,비밀번호
 Room.PasswordHint,영문 대소문자와 숫자 4~16자 · 대소문자를 구분합니다.
 Session.Empty,표시할 게임이 없습니다. 새로고침으로 참가 가능한 게임을 확인해 주세요.
+Session.SearchLabel,방 이름 검색
+Session.Search,검색
+Session.NoMatches,검색어와 일치하는 방이 없습니다.
 Session.Format,{0} · {1} / {2}
 Session.ProtectedFormat,{0} · {1} / {2} · 비밀번호 필요
 Session.Join,참가
