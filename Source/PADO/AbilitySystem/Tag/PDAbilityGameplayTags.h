@@ -50,9 +50,6 @@ PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_Data_Damage);
 /** Existing ammo/hit multiplier also scales additive equipment attack power. */
 PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_Data_Damage_Multiplier);
 
-/** 이번 명중의 부위다. 피해 Spec의 AssetTag로 전달하며 ASC의 지속 상태로 부여하지 않는다. */
-PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_Damage_Part_Head);
-
 /** 회복 GE가 회복량을 받는 SetByCaller 태그다. */
 PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_Data_Heal);
 
