@@ -337,10 +337,11 @@ void UPDUISubsystem::CreatePrimaryLayout(APlayerController* PlayerController)
 				FTimerDelegate::CreateWeakLambda(this, [this] { RestoreGameplayInput(); }));
 			WorldScreenAttempts = 0;
 			OpenWorldScreens();
-			SaveStatusWidget = CreateWidget<UPDSaveStatusWidget>(PlayerController, UPDSaveStatusWidget::StaticClass());
-			if (SaveStatusWidget) SaveStatusWidget->AddToPlayerScreen(100);
 			BindServiceCommands(PlayerController);
 		}
+		// 메뉴 복귀 후에도 로컬 프로필의 저장·재시도 상태를 표시합니다.
+		SaveStatusWidget = CreateWidget<UPDSaveStatusWidget>(PlayerController, UPDSaveStatusWidget::StaticClass());
+		if (SaveStatusWidget) SaveStatusWidget->AddToPlayerScreen(100);
 		UE_LOG(LogPDUI, Log, TEXT("Created primary layout %s for %s (net mode %d)."),
 			*GetNameSafe(PrimaryLayout), *GetNameSafe(PlayerController), static_cast<int32>(PlayerController->GetNetMode()));
 	}

@@ -69,7 +69,7 @@ EPDSaveStatus UPDSaveStatusViewModel::GetStatus() const
 bool UPDSaveStatusViewModel::IsSaveAtRisk() const
 {
 	const EPDSaveStatus Status = GetStatus();
-	return Status == EPDSaveStatus::Saving || Status == EPDSaveStatus::Retrying || Status == EPDSaveStatus::Failed;
+	return Status == EPDSaveStatus::Waiting || Status == EPDSaveStatus::Saving || Status == EPDSaveStatus::Retrying || Status == EPDSaveStatus::Failed;
 }
 
 bool UPDSaveStatusViewModel::RequestRetrySave()

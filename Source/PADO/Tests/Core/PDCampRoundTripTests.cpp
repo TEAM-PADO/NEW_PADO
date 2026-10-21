@@ -3,6 +3,7 @@
 #include "Misc/AutomationTest.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
+#include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Character/PDPlayerController.h"
@@ -19,6 +20,13 @@
 #include "NPC/PDMultiplayerNPC.h"
 #include "NPC/Service/PDServiceComponent.h"
 #include "NPC/Service/Struct/PDServiceRequest.h"
+#include "NPC/Service/Struct/PDServiceQuestData.h"
+#include "UI/NPC/Service/PDServiceRequestSubsystem.h"
+#include "UI/NPC/Service/PDServiceViewModel.h"
+#include "UI/PDUISubsystem.h"
+#include "UI/Save/PDSaveStatusWidget.h"
+#include "UI/Save/ViewModel/PDSaveStatusViewModel.h"
+#include "UObject/UnrealType.h"
 #include "OnlineSubsystem.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
@@ -43,6 +51,21 @@ public:
 		APDPlayerController* PC = Cast<APDPlayerController>(World->GetFirstPlayerController());
 		FString Error;
 		if (!Profile || !Flow) return Fail(TEXT("Missing profile/game flow"));
+		if (Step == 3 && !Profile->IsBusy() && Profile->IsDirty() && !bRequestedManualSave)
+		{
+			bRequestedManualSave = true;
+			UPDServiceViewModel* Model = Instance->GetFirstGamePlayer()->GetSubsystem<UPDUISubsystem>()->FindOrCreateViewModel<UPDServiceViewModel>();
+			Test->TestTrue(TEXT("Real checkpoint failure offers existing file retry"), Model->bCanRetrySave);
+			if (!Model->RetrySave()) return Fail(TEXT("File retry button failed"));
+		}
+		if (Step == 3 && Profile->IsSaveRetryPending() && !bSawSaveFailure)
+		{
+			bSawSaveFailure = true;
+			UPDUISubsystem* UI = Instance->GetFirstGamePlayer()->GetSubsystem<UPDUISubsystem>();
+			Test->TestEqual(TEXT("Real failed save uses existing retry corner"), UI->FindOrCreateViewModel<UPDSaveStatusViewModel>()->GetStatus(), EPDSaveStatus::Retrying);
+			Test->TestFalse(TEXT("Save failure never offers trade replay"), UI->FindOrCreateViewModel<UPDServiceViewModel>()->bCanRetry);
+			Test->TestEqual(TEXT("Failure has not granted the reward again"), PC->GetInventoryCommandComponent()->GetTargetInventory()->CountByItemId(Item), Carried);
+		}
 		if (Step == 0)
 		{
 			IOnlineSubsystem* Online = IOnlineSubsystem::Get();
@@ -110,19 +133,57 @@ public:
 			PC->GetPawn()->SetActorLocation(Blacksmith->GetActorLocation() + FVector(120, 0, 0));
 			if (!Commands->ServerOpenService(Blacksmith)) return Fail(TEXT("NPC service did not open"));
 			FPDServiceRequest Request;
-			Request.RequestId = 1;
 			Request.ViewRevision = Services->GetRuntimeState().Revision;
 			Request.Service = EPDServiceType::QuestAccept;
 			Request.NpcId = TEXT("NPC_Blacksmith");
 			Request.DefinitionId = TEXT("Quest_FirstAmmo");
-			Services->SendServiceRequest(Request);
+			UPDUISubsystem* UI = PC->GetLocalPlayer()->GetSubsystem<UPDUISubsystem>();
+			UPDServiceViewModel* Model = UI->FindOrCreateViewModel<UPDServiceViewModel>();
+			Model->Request(Request);
 			if (!Services->GetRuntimeState().AcceptedQuests.Contains(Request.DefinitionId)) return Fail(TEXT("Actual NPC quest accept failed"));
+			// 시험용 테이블 사본에 보상 4개만 지정합니다. 원본 콘텐츠·사용자 슬롯은 변경하지 않습니다.
+			const UDataTable* OriginalQuests = Services->GetServiceQuests();
+			UDataTable* Quests = DuplicateObject<UDataTable>(OriginalQuests, Services.Get());
+			FPDServiceQuestData* Quest = Quests->FindRow<FPDServiceQuestData>(Request.DefinitionId, TEXT("Camp reward retry test"));
+			if (!Quest) return Fail(TEXT("Quest row missing"));
+			Quest->Materials.Reset();
+			Quest->Rewards = {{Item.GetTagName(), 4}};
+			FindFProperty<FSoftObjectProperty>(UPDServiceComponent::StaticClass(), TEXT("ServiceQuests"))
+				->SetPropertyValue_InContainer(Services.Get(), FSoftObjectPtr(Quests));
+			Request.Service = EPDServiceType::QuestSubmit;
+			Request.ViewRevision = Services->GetRuntimeState().Revision;
+			if (!Model->Request(Request).IsSuccess()) return Fail(TEXT("Actual NPC reward transaction failed"));
+			FindFProperty<FSoftObjectProperty>(UPDServiceComponent::StaticClass(), TEXT("ServiceQuests"))
+				->SetPropertyValue_InContainer(Services.Get(), FSoftObjectPtr(OriginalQuests));
+			Test->TestEqual(TEXT("Actual NPC reward granted exactly once"), Inventory->CountByItemId(Item), Carried + 4);
+			Carried = Inventory->CountByItemId(Item);
+			RewardInventoryRevision = Inventory->GetRevision();
+			RewardNPCRevision = Services->GetRuntimeState().Revision;
+			UPDServiceRequestSubsystem* Requests = PC->GetLocalPlayer()->GetSubsystem<UPDServiceRequestSubsystem>();
+			if (!Requests->HasSaveState()) return Fail(TEXT("Local profile receipt not displayed"));
+			RewardResult = Requests->GetLatestSave().Receipt.ResultId;
+			Test->TestTrue(TEXT("Transaction success is still waiting for disk save"), Requests->GetLatestSave().State == EPDServiceFileSaveState::NotScheduled);
+			const FString BeforeClose = Model->SaveText.ToString();
 			Commands->CloseContainer();
+			Model->ClearStatus();
+			Test->TestEqual(TEXT("Closing actual NPC window retains save line"), Model->SaveText.ToString(), BeforeClose);
+			Profile->SetDebugSaveFailures(2);
 			if (!PC->TrySaveProfileCheckpoint(Error)) return Fail(Error);
 			Next(TEXT("Camp stash and actual NPC quest connected; checkpoint requested"));
 		}
 		else if (Step == 3 && !Profile->IsBusy() && !Profile->IsDirty())
 		{
+			if (!bRecoveredCheckpoint)
+			{
+				bRecoveredCheckpoint = true;
+				// 일반 체크포인트의 서버 ACK도 기존 별도 경로로 마무리합니다. 거래 재요청은 하지 않습니다.
+				PC->RequestRetryProfileCheckpoint();
+				return false;
+			}
+			Test->TestTrue(TEXT("Observed actual file failure before retry"), bSawSaveFailure);
+			Test->TestEqual(TEXT("Automatic file retry does not mutate inventory"), PC->GetInventoryCommandComponent()->GetTargetInventory()->GetRevision(), RewardInventoryRevision);
+			Test->TestEqual(TEXT("Automatic file retry does not replay NPC progress"), Services->GetRuntimeState().Revision, RewardNPCRevision);
+			CheckSavedUI(Instance, TEXT("After actual retry"));
 			APDStationGameMode* Mode = World->GetAuthGameMode<APDStationGameMode>();
 			if (!Mode || !Mode->TrySetPlayerReady(PC, true, Error)) return Fail(Error);
 			PC->GetInventoryCommandComponent()->RequestOpenInventoryStash();
@@ -133,6 +194,7 @@ public:
 		}
 		else if (Step == 4 && PC && World->GetGameState<APDRaidGameState>() && World->GetGameState<APDRaidGameState>()->HasMatchStarted())
 		{
+			CheckSavedUI(Instance, TEXT("After departure"));
 			Test->TestNull(TEXT("Raid has no personal stash"), UPDStashAccessComponent::FindInventoryStash(World));
 			Test->TestEqual(TEXT("Carried quantity survived departure"), PC->GetInventoryCommandComponent()->GetTargetInventory()->CountByItemId(Item), Carried);
 			Test->TestEqual(TEXT("Private stash survived departure"), PC->GetInventoryCommandComponent()->GetTargetInventory()->CountInStash(Item), Stored);
@@ -156,7 +218,8 @@ public:
 			Test->TestEqual(TEXT("Extracted items returned to camp"), PC->GetInventoryCommandComponent()->GetTargetInventory()->CountByItemId(Item), Carried);
 			Test->TestEqual(TEXT("Private stash returned to camp"), PC->GetInventoryCommandComponent()->GetTargetInventory()->CountInStash(Item), Stored);
 			UPDServiceComponent* Restored = PC->FindComponentByClass<UPDServiceComponent>();
-			Test->TestTrue(TEXT("NPC quest restored after real map travel"), Restored && Restored->GetRuntimeState().AcceptedQuests.Contains(TEXT("Quest_FirstAmmo")));
+			Test->TestTrue(TEXT("Completed NPC quest restored after real map travel"), Restored && Restored->GetRuntimeState().CompletedQuests.Contains(TEXT("Quest_FirstAmmo")));
+			CheckSavedUI(Instance, TEXT("After return to camp"));
 			PC->GetInventoryCommandComponent()->RequestOpenInventoryStash();
 			Test->TestTrue(TEXT("Returned camp stash opens without keeper"), PC->GetInventoryCommandComponent()->IsStashOpen());
 			PC->GetInventoryCommandComponent()->CloseContainer();
@@ -165,6 +228,10 @@ public:
 		}
 		else if (Step == 7 && Flow->IsInMainMenu() && !Profile->IsBusy() && !Profile->IsDirty())
 		{
+			CheckSavedUI(Instance, TEXT("After returning to main menu"));
+			UPDUISubsystem* UI = Instance->GetFirstGamePlayer()->GetSubsystem<UPDUISubsystem>();
+			UPDSaveStatusWidget* Indicator = Cast<UPDSaveStatusWidget>(FindFProperty<FObjectProperty>(UPDUISubsystem::StaticClass(), TEXT("SaveStatusWidget"))->GetObjectPropertyValue_InContainer(UI));
+			Test->TestTrue(TEXT("Main menu has existing save indicator in viewport"), Indicator && Indicator->IsInViewport());
 			if (!Profile->RequestLoadProfile(Owner, Slot, Error)) return Fail(Error);
 			Next(TEXT("Exited to menu; reading actual saved file"));
 		}
@@ -172,7 +239,8 @@ public:
 		{
 			const FPDProfileData Data = Profile->GetProfile();
 			Test->TestFalse(TEXT("Resolved raid is not marked unfinished on disk"), Data.ActiveRaidId.IsValid());
-			Test->TestTrue(TEXT("NPC quest survived file reload"), Data.NPCProgress.AcceptedQuests.Contains(TEXT("Quest_FirstAmmo")));
+			Test->TestTrue(TEXT("Completed NPC quest survived file reload"), Data.NPCProgress.CompletedQuests.Contains(TEXT("Quest_FirstAmmo")));
+			Test->TestFalse(TEXT("File reload clears transient receipt display"), Instance->GetFirstGamePlayer()->GetSubsystem<UPDServiceRequestSubsystem>()->HasSaveState());
 			int32 DiskCarry = 0, DiskStash = 0;
 			for (const FPDItemContainerEntry& Entry : Data.Items.Inventory) if (Entry.Item.ItemId == Item) DiskCarry += Entry.Item.Quantity;
 			for (const FPDItemContainerEntry& Entry : Data.Items.Stash) if (Entry.Item.ItemId == Item) DiskStash += Entry.Item.Quantity;
@@ -184,10 +252,24 @@ public:
 		return false;
 	}
 private:
+	void CheckSavedUI(UGameInstance* Instance, const TCHAR* Phase)
+	{
+		UPDServiceRequestSubsystem* Requests = Instance->GetFirstGamePlayer()->GetSubsystem<UPDServiceRequestSubsystem>();
+		Test->TestTrue(FString(Phase) + TEXT(": same result remains Saved"), Requests->HasSaveState()
+			&& Requests->GetLatestSave().Receipt.ResultId == RewardResult && Requests->GetLatestSave().State == EPDServiceFileSaveState::Saved);
+		UPDServiceViewModel* Model = Instance->GetFirstGamePlayer()->GetSubsystem<UPDUISubsystem>()->FindOrCreateViewModel<UPDServiceViewModel>();
+		const FString Saved = FText::Format(UPDServiceViewModel::Text(TEXT("Save.Line")), UPDServiceViewModel::Text(TEXT("Save.Saved"))).ToString();
+		Test->TestEqual(FString(Phase) + TEXT(": existing save text"), Model->SaveText.ToString(), Saved);
+	}
 	bool Fail(const FString& Error) { Test->AddError(FString::Printf(TEXT("Camp round trip step %d: %s"), Step, *Error)); return true; }
 	void Next(const TCHAR* Message) { Test->AddInfo(Message); UE_LOG(LogTemp, Display, TEXT("CampAudit: %s"), Message); ++Step; }
 	FAutomationTestBase* Test;
 	int32 Step = 0, Carried = 0, Stored = 0;
+	int32 RewardInventoryRevision = 0;
+	int64 RewardNPCRevision = 0;
+	FGuid RewardResult;
+	bool bSawSaveFailure = false;
+	bool bRequestedManualSave = false, bRecoveredCheckpoint = false;
 	double Started = FPlatformTime::Seconds(), ExtractionEnd = 0;
 	FString Owner, Slot;
 	FGameplayTag Item;

@@ -3,6 +3,8 @@
 #include "UI/NPC/Service/PDServiceRequestSubsystem.h"
 
 #include "Engine/LocalPlayer.h"
+#include "Engine/GameInstance.h"
+#include "Core/Profile/PDProfileSubsystem.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/PlatformTime.h"
 #include "NPC/Service/PDServiceTransport.h"
@@ -12,8 +14,100 @@
 UPDServiceRequestSubsystem::FFakeResponse UPDServiceRequestSubsystem::FakeResponse;
 #endif
 
+void UPDServiceRequestSubsystem::Initialize(FSubsystemCollectionBase& Collection)
+{
+	Super::Initialize(Collection);
+	BindProfile();
+	RefreshProfileSaveStates();
+}
+
+void UPDServiceRequestSubsystem::BindProfile()
+{
+	ULocalPlayer* Player = GetLocalPlayer();
+	UGameInstance* Instance = Player ? Player->GetGameInstance() : nullptr;
+	if (!Instance || (Instance->GetFirstGamePlayer() && Instance->GetFirstGamePlayer() != Player)) return;
+	if (Profile) return;
+	Profile = Instance->GetSubsystem<UPDProfileSubsystem>();
+	if (!Profile) return;
+	// 먼저 구독하고 현재 값을 읽어 창을 열기 전의 알림도 놓치지 않습니다.
+	Profile->OnNPCFileSaveStateChanged.AddUniqueDynamic(this, &ThisClass::HandleProfileSaveStateChanged);
+	Profile->OnProfileOperationComplete.AddUniqueDynamic(this, &ThisClass::HandleProfileOperationComplete);
+	Profile->OnLoadComplete.AddUniqueDynamic(this, &ThisClass::HandleProfileLoaded);
+	Profile->OnSaveComplete.AddUniqueDynamic(this, &ThisClass::HandleProfileSaved);
+}
+
+void UPDServiceRequestSubsystem::PlayerControllerChanged(APlayerController* NewPlayerController)
+{
+	Super::PlayerControllerChanged(NewPlayerController);
+	BindProfile();
+	RefreshProfileSaveStates();
+}
+
+void UPDServiceRequestSubsystem::RefreshProfileSaveStates()
+{
+	BindProfile();
+	if (!Profile) return;
+	if (!Profile->HasProfile())
+	{
+		if (bUsesProfileSaveState) SetDisplayedSave(nullptr);
+		return;
+	}
+	bUsesProfileSaveState = true;
+	const TArray<FPDServiceSaveNotification> States = Profile->GetNPCFileSaveStates();
+	const FPDServiceSaveNotification* Latest = nullptr;
+	for (const FPDServiceSaveNotification& State : States)
+	{
+		// 요청 번호는 문맥마다 다시 시작합니다. 영구 NPC 개정으로 최신 거래를 고릅니다.
+		if (!Latest || State.Receipt.NpcRevision >= Latest->Receipt.NpcRevision) Latest = &State;
+	}
+	SetDisplayedSave(Latest);
+}
+
+void UPDServiceRequestSubsystem::SetDisplayedSave(const FPDServiceSaveNotification* Notification)
+{
+	const bool bHadState = HasSaveState();
+	const bool bHasState = Notification && Notification->Receipt.NpcRequestId > 0;
+	const bool bChanged = bHadState != bHasState || (bHasState &&
+		(LatestSave.Receipt.ResultId != Notification->Receipt.ResultId || LatestSave.State != Notification->State
+		|| LatestSave.SaveRequestId != Notification->SaveRequestId || LatestSave.Failure != Notification->Failure));
+	LatestSave = Notification ? *Notification : FPDServiceSaveNotification();
+	LatestSave.Error.Reset(); // 진단 내용은 기존과 같이 화면 문구에 넣지 않습니다.
+	if (!bChanged) return;
+	LatestSaveChangedAt = bHasState ? FPlatformTime::Seconds() : -1.0;
+	OnSaveStateChanged.Broadcast();
+}
+
+void UPDServiceRequestSubsystem::HandleProfileSaveStateChanged(const FPDServiceSaveNotification& Notification)
+{
+	// 늦은 알림의 값 대신 선택 프로필의 최신 사본을 읽습니다.
+	RefreshProfileSaveStates();
+}
+
+void UPDServiceRequestSubsystem::HandleProfileOperationComplete(const FPDProfileOperationResult& Result)
+{
+	RefreshProfileSaveStates();
+}
+
+void UPDServiceRequestSubsystem::HandleProfileLoaded(bool bSuccess, const FString& Error)
+{
+	RefreshProfileSaveStates();
+}
+
+void UPDServiceRequestSubsystem::HandleProfileSaved(const FPDProfileSaveResult& Result)
+{
+	RefreshProfileSaveStates();
+}
+
 void UPDServiceRequestSubsystem::Deinitialize()
 {
+	if (Profile)
+	{
+		Profile->OnNPCFileSaveStateChanged.RemoveDynamic(this, &ThisClass::HandleProfileSaveStateChanged);
+		Profile->OnProfileOperationComplete.RemoveDynamic(this, &ThisClass::HandleProfileOperationComplete);
+		Profile->OnLoadComplete.RemoveDynamic(this, &ThisClass::HandleProfileLoaded);
+		Profile->OnSaveComplete.RemoveDynamic(this, &ThisClass::HandleProfileSaved);
+	}
+	Profile = nullptr;
 	StopTimeout();
 	StopFake();
 	PendingRequest = FPDServiceRequest();
@@ -172,6 +266,11 @@ bool UPDServiceRequestSubsystem::NotifyResultFor(const APlayerController* Player
 
 bool UPDServiceRequestSubsystem::NotifySaveState(const FPDServiceSaveNotification& Notification)
 {
+	if (bUsesProfileSaveState || (Profile && Profile->HasProfile()))
+	{
+		RefreshProfileSaveStates();
+		return HasSaveState() && LatestSave.Receipt.ResultId == Notification.Receipt.ResultId;
+	}
 	const FPDServiceCheckpointReceipt& Receipt = Notification.Receipt;
 	if (Receipt.NpcRequestId <= 0)
 	{
