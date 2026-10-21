@@ -41,6 +41,8 @@ public:
 	bool CanAttack() const { return bCanAttack; }
 	/** 현재 활동 가능 표적의 시야·마지막 목격 정보를 채운다. 표적이 없거나 기절·사망·이탈이면 false. */
 	bool GetAttackContext(FPDBigOneAttackContext& OutContext) const;
+	/** 공격 예고부터 회복 종료까지 표적 주시를 멈추고 공격 방향을 유지한다. */
+	void SetAttackFocusLocked(bool bLocked);
 	/** 해당 이동 요청이 경로 이동 중 실패했으면 실패 시각을 돌려준다. 중단·새 요청 교체는 실패로 보지 않는다. */
 	bool GetMoveFailureTime(FAIRequestID RequestID, float& OutFailureTime) const;
 	virtual void OnMoveCompleted(FAIRequestID RequestID, const FPathFollowingResult& Result) override;
@@ -79,6 +81,7 @@ private:
 	FVector LastSeenLocation = FVector::ZeroVector;
 	float LastSeenTime = -1.0f;
 	bool bTargetVisible = false;
+	bool bAttackFocusLocked = false;
 	bool bHasActivePlayerInArena = false;
 	bool bCanAttack = false;
 	float NoActivePlayerSeconds = 0.0f;
