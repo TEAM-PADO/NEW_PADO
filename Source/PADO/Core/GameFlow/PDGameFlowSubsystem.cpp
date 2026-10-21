@@ -99,6 +99,7 @@ void UPDGameFlowSubsystem::RequestCreateStationSession(const FPDSessionSettings&
 	}
 
 	SetFlowState(EPDGameFlowState::CreatingSession);
+	PartyRegionId = NAME_None;
 	SessionSubsystem->CreateSession(Settings, Password);
 }
 
@@ -502,8 +503,12 @@ bool UPDGameFlowSubsystem::ValidateMainMenuReturn(FString& OutError) const
 {
 	OutError.Reset();
 	const FString Menu = GetConfiguredMapPackageName(false);
+	const bool bMenuIsRaid = GetDefault<UPDGameFlowSettings>()->Regions.ContainsByPredicate([&Menu](const FPDRegionDefinition& Region)
+	{
+		return Region.Level.ToSoftObjectPath().GetLongPackageName() == Menu;
+	});
 	if (!SessionSubsystem || Menu.IsEmpty() || !FPackageName::DoesPackageExist(Menu)
-		|| Menu == GetConfiguredMapPackageName(true) || Menu == GetDefault<UPDGameFlowSettings>()->RaidMap.ToSoftObjectPath().GetLongPackageName())
+		|| Menu == GetConfiguredMapPackageName(true) || bMenuIsRaid)
 	{
 		OutError = TEXT("캠프·레이드와 다른 유효한 메인 메뉴 맵과 세션 서브시스템이 필요합니다.");
 		return false;
@@ -649,6 +654,7 @@ void UPDGameFlowSubsystem::OpenMainMenu()
 		OnFlowFailed.Broadcast(Error);
 		return;
 	}
+	PartyRegionId = NAME_None;
 	bReturningParty = false;
 	ClearPendingJoin();
 	SetFlowState(EPDGameFlowState::ReturningToMainMenu);
@@ -849,19 +855,37 @@ bool UPDGameFlowSubsystem::ValidatePartyTravel(const bool bToRaid, FString& OutE
 		OutError = TEXT("A map transition is already in progress.");
 		return false;
 	}
-	const UPDGameFlowSettings* Settings = GetDefault<UPDGameFlowSettings>();
-	const FString RaidMap = Settings->RaidMap.ToSoftObjectPath().GetLongPackageName();
-	const FString StationMap = GetConfiguredMapPackageName(true);
-	if (RaidMap.IsEmpty() || StationMap.IsEmpty() || RaidMap == StationMap
-		|| !FPackageName::DoesPackageExist(RaidMap) || !FPackageName::DoesPackageExist(StationMap))
+	FString Destination;
+	if (!ResolvePartyDestination(bToRaid, Destination, OutError))
 	{
-		OutError = TEXT("Configure distinct existing Station Map and Raid Map in PADO Game Flow settings.");
 		return false;
 	}
-	const FString& Destination = bToRaid ? RaidMap : StationMap;
 	if (!World->GetAuthGameMode()->bUseSeamlessTravel || !World->GetAuthGameMode()->CanServerTravel(Destination, true))
 	{
 		OutError = TEXT("The current GameMode must allow Seamless Travel to the destination.");
+		return false;
+	}
+	return true;
+}
+
+bool UPDGameFlowSubsystem::ResolvePartyDestination(const bool bToRaid, FString& OutMap, FString& OutError) const
+{
+	OutMap.Reset();
+	if (bToRaid)
+	{
+		const APDStationGameMode* Mode = GetWorld() ? GetWorld()->GetAuthGameMode<APDStationGameMode>() : nullptr;
+		if (!Mode)
+		{
+			OutError = TEXT("지역 선택이 확정된 정거장 서버에서만 출격할 수 있습니다.");
+			return false;
+		}
+		return Mode->GetSelectedRaidMap(OutMap, OutError);
+	}
+	OutMap = GetConfiguredMapPackageName(true);
+	if (OutMap.IsEmpty() || OutMap == GetConfiguredMapPackageName(false) || !FPackageName::DoesPackageExist(OutMap))
+	{
+		OutError = TEXT("유효한 캠프 맵 설정이 필요합니다.");
+		OutMap.Reset();
 		return false;
 	}
 	return true;
@@ -916,8 +940,11 @@ bool UPDGameFlowSubsystem::TravelParty(const bool bToRaid, FString& OutError)
 			return false;
 		}
 	}
-	const FString Destination = bToRaid ? GetDefault<UPDGameFlowSettings>()->RaidMap.ToSoftObjectPath().GetLongPackageName()
-		: GetConfiguredMapPackageName(true);
+	FString Destination;
+	if (!ResolvePartyDestination(bToRaid, Destination, OutError))
+	{
+		return false;
+	}
 	const EPDGameFlowState PreviousState = FlowState;
 	bReturningParty = !bToRaid;
 	const EPDGameFlowState ExpectedState = bToRaid ? EPDGameFlowState::TravelingToRaid : EPDGameFlowState::ReturningToStation;

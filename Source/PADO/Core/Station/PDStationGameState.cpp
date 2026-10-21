@@ -37,12 +37,16 @@ bool APDStationGameState::AreAllPlayersReady() const
 
 bool APDStationGameState::CanHostStartRaid() const
 {
+	const FPDStationRegionState* Region = Snapshot.Regions.FindByPredicate([this](const FPDStationRegionState& Entry)
+	{
+		return Entry.Access.RegionId == Snapshot.SelectedRegionId;
+	});
 	const bool bHasHost = Snapshot.Participants.ContainsByPredicate([](const FPDStationParticipant& Participant)
 	{
 		return Participant.bHost && IsValid(Participant.PlayerState);
 	});
 	return Snapshot.Phase == EPDStationPhase::StationOpen && Snapshot.bAdmissionOpen
-		&& bHasHost && AreAllPlayersReady();
+		&& bHasHost && AreAllPlayersReady() && Region && Region->Access.Code == EPDRegionAccessCode::Allowed;
 }
 
 bool APDStationGameState::CanExchangeItems(APlayerState* Player) const

@@ -156,6 +156,8 @@ private:
 	FDelegateHandle NetworkFailureHandle;
 	bool bHasPendingJoin = false;
 	bool bReturningParty = false;
+	/** 같은 파티의 캠프 귀환에서 선택을 복구하는 서버 문맥입니다. 메뉴·새 세션에서 제거합니다. */
+	FName PartyRegionId;
 	bool bApprovedMenuReturn = false;
 	bool bDestroyForMenuInProgress = false;
 	bool bSessionDestroyedForMenu = false;
@@ -210,4 +212,6 @@ private:
 	void TravelClientToStation(const FString& ConnectString, const FString& Password);
 	/** 왕복 이동의 중복 검사와 ServerTravel 호출을 공통 처리합니다. */
 	bool TravelParty(bool bToRaid, FString& OutError);
+	/** 출격은 서버 정거장의 선택 지역, 귀환은 기존 캠프 설정으로 해석합니다. */
+	bool ResolvePartyDestination(bool bToRaid, FString& OutMap, FString& OutError) const;
 };
