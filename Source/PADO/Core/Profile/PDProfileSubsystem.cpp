@@ -97,6 +97,7 @@ bool UPDProfileSubsystem::CreateProfile(const FString& OwnerId, const FString& S
 	SelectedSlotName = SlotName;
 	SelectedOwnerId = OwnerId;
 	Profile = FPDProfileData();
+	NPCSaveTracks.Reset();
 	Profile.ProfileId = FGuid::NewGuid();
 	Profile.ProfileRevision = 1;
 	LastSavedRevision = 0;
@@ -149,6 +150,7 @@ void UPDProfileSubsystem::HandleLoadComplete(const FString& SlotName, int32 User
 		SelectedSlotName = SlotName;
 		SelectedOwnerId = ExpectedOwnerId;
 		Profile = Save->Profile;
+		NPCSaveTracks.Reset();
 		LastSavedRevision = Profile.ProfileRevision;
 		LastSavedAtUtc = Save->LastSavedAtUtc;
 		bHasProfile = true;
@@ -279,8 +281,14 @@ bool UPDProfileSubsystem::CommitCheckpoint(const FPDProfileCheckpoint& Checkpoin
 		OutError = TEXT("현재 프로필과 세션에 해당하는 저장 결과가 아닙니다.");
 		return false;
 	}
+	if (!ValidateNPCReceipts(Checkpoint.SessionId, Checkpoint.NPCReceipts, Checkpoint.NPCProgress.Revision))
+	{
+		OutError = TEXT("저장 사본의 NPC 접수 목록이 현재 프로필 또는 진행과 일치하지 않습니다.");
+		return false;
+	}
 	if (Checkpoint.ResultId == LastCheckpointId && Checkpoint.Sequence == LastCheckpointSequence)
 	{
+		IncludeNPCReceipts(Checkpoint);
 		return true;
 	}
 	if (Checkpoint.Sequence <= LastCheckpointSequence)
@@ -314,6 +322,7 @@ bool UPDProfileSubsystem::CommitCheckpoint(const FPDProfileCheckpoint& Checkpoin
 	Profile.ResolvedRaidId = Checkpoint.ResolvedRaidId;
 	LastCheckpointId = Checkpoint.ResultId;
 	LastCheckpointSequence = Checkpoint.Sequence;
+	IncludeNPCReceipts(Checkpoint);
 	return true;
 }
 
@@ -364,7 +373,13 @@ int64 UPDProfileSubsystem::RequestSave(FString& OutError, const bool bRetryOnFai
 	const int64 RequestId = ++NextRequestId;
 	PendingSaves.Add(Save);
 	PendingRequestIds.Add(RequestId);
-	if (PendingSaves.Num() == 1 && !bDispatchingResults)
+	const bool bStartQueue = PendingSaves.Num() == 1 && !bDispatchingResults;
+	{
+		/** 상태 구독자가 저장을 추가해도 최초 파일 쓰기를 누락하거나 중복 시작하지 않습니다. */
+		TGuardValue<bool> Dispatching(bDispatchingResults, true);
+		NotifyNPCSaveQueued(RequestId, Save->Profile);
+	}
+	if (bStartQueue)
 	{
 		BeginNextSave();
 	}
@@ -447,10 +462,12 @@ void UPDProfileSubsystem::HandleSaveComplete(const FString& SlotName, int32 User
 		PendingRequestIds.Reset();
 		/** 완료 이벤트 구독자가 대기 상태를 즉시 읽을 수 있도록 통지 전에 예약합니다. */
 		ScheduleSaveRetry();
+		NotifyNPCSaveCompleted(Result);
 		OnSaveComplete.Broadcast(Result);
 		CompleteSlotSave(Result);
 		for (const FPDProfileSaveResult& Cancellation : Cancelled)
 		{
+			NotifyNPCSaveCompleted(Cancellation);
 			OnSaveComplete.Broadcast(Cancellation);
 		}
 	}
@@ -458,6 +475,7 @@ void UPDProfileSubsystem::HandleSaveComplete(const FString& SlotName, int32 User
 	{
 		/** 이전 사본만 저장된 동안 최신 캐시가 바뀌었다면 남은 확정 상태도 다시 저장합니다. */
 		ScheduleSaveRetry();
+		NotifyNPCSaveCompleted(Result);
 		OnSaveComplete.Broadcast(Result);
 		CompleteSlotSave(Result);
 	}

@@ -18,7 +18,7 @@ bool FPDSaveStatusRulesTest::RunTest(const FString&)
 	TestEqual(TEXT("Saved hides after the display time"), VM::ComputeStatus(true, false, false, false, false, VM::SavedDisplaySeconds + 0.1), EPDSaveStatus::Hidden);
 	TestEqual(TEXT("Newer unsaved data hides saved"), VM::ComputeStatus(true, false, false, false, true, 0.5), EPDSaveStatus::Hidden);
 
-	TestEqual(TEXT("Raid failure has no Esc retry hint"), UPDSaveStatusWidget::GetStatusText(EPDSaveStatus::Failed, true).ToString(),
+	TestEqual(TEXT("Raid and main menu failure reuse text without an unavailable Esc action"), UPDSaveStatusWidget::GetStatusText(EPDSaveStatus::Failed, true).ToString(),
 		PDSettingsText::Get(TEXT("Save.Failed")).ToString());
 	TestEqual(TEXT("Base failure points to the Esc retry"), UPDSaveStatusWidget::GetStatusText(EPDSaveStatus::Failed, false).ToString(),
 		PDSettingsText::Get(TEXT("Save.FailedRetryHint")).ToString());

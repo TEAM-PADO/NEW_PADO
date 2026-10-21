@@ -96,10 +96,9 @@ void APDBigOneAIController::RefreshDecision()
 
 	RefreshTarget();
 	RefreshActivePlayerInArena();
-	bool bTargetDowned = false;
-	bCanAttack = Phase == EPDBossEncounterPhase::Engaged && bTargetVisible &&
-		IsEligiblePlayer(CurrentTarget.Get(), bTargetDowned) && !bTargetDowned &&
-		BigOne->CanStartAttack(CurrentTarget.Get());
+	FPDBigOneAttackContext AttackContext;
+	bCanAttack = Phase == EPDBossEncounterPhase::Engaged && GetAttackContext(AttackContext) &&
+		BigOne->CanStartAttack(AttackContext);
 	// 교전 중에만 부재 시간을 센다. 기상·복귀 후 재개로 교전에 들어오면 0부터 다시 센다.
 	if (Phase != EPDBossEncounterPhase::Engaged || bHasActivePlayerInArena)
 	{
@@ -115,6 +114,20 @@ void APDBigOneAIController::RefreshDecision()
 		bPreviousCanAttack != bCanAttack || LastPhase != Phase;
 	LastPhase = Phase;
 	if (bChanged) OnDecisionChanged.Broadcast();
+}
+
+bool APDBigOneAIController::GetAttackContext(FPDBigOneAttackContext& OutContext) const
+{
+	// 공격 선택은 활동 가능 표적만 대상으로 한다. 보이는 기절자에게는 공격을 시작하지 않는다.
+	bool bTargetDowned = false;
+	if (!IsEligiblePlayer(CurrentTarget.Get(), bTargetDowned) || bTargetDowned) return false;
+	OutContext.Target = CurrentTarget.Get();
+	OutContext.bTargetVisible = bTargetVisible;
+	OutContext.bHasRecentLastSeen = HasRecentLastSeen();
+	// 실제 마지막 목격 시각부터 지난 시간. 0.25초 갱신마다 다시 계산되어 0.5초 경계를 넘으면 공격 가능 여부가 바뀐다.
+	OutContext.SecondsSinceLastSeen = GetSecondsSinceLastSeen();
+	OutContext.LastSeenLocation = LastSeenLocation;
+	return true;
 }
 
 bool APDBigOneAIController::IsEligiblePlayer(const AActor* Candidate, bool& bOutDowned) const

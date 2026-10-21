@@ -1,0 +1,5 @@
+Key,SourceString
+Map.Title,지도
+Map.Hint,우클릭 핑 · 내 핑 다시 우클릭 취소 · 좌클릭 드래그 이동 · 휠 확대/축소 · M/Tab/Esc 닫기
+Map.NoMap,이 지역의 지도가 아직 없습니다
+Map.Distance,{0}m

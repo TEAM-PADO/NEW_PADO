@@ -312,7 +312,7 @@ void UPDSettingsScreenWidget::RefreshGameMenu()
 	}
 	if (Button_MainMenu)
 	{
-		// 정거장에서는 메인 메뉴가 아니라 개인 거점으로 돌아간다. 방장은 혼자 나가지 않고 종료 투표를 연다.
+		// 정거장에서 나가면 메인 메뉴로 돌아간다. 방장은 혼자 나가지 않고 종료 투표를 연다.
 		const UPDStationViewModel* Station = bGameMenu && UI->IsInStation() ? UI->FindStationViewModel() : nullptr;
 		Button_MainMenu->SetButtonText(PDSettingsText::Get(bGameMenu && UI->IsInRaid() ? TEXT("GameMenu.LeaveRaid")
 			: !bGameMenu || !UI->IsInStation() ? TEXT("GameMenu.MainMenu")

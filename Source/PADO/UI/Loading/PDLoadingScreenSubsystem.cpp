@@ -159,9 +159,9 @@ const TCHAR* UPDLoadingScreenSubsystem::DestinationKey(const FString& MapName, b
 	{
 		return TEXT("Loading.ToRaid");
 	}
-	if (Matches(Flow->PersonalBaseMap))
+	if (Matches(Flow->MainMenuMap))
 	{
-		return TEXT("Loading.ToBase");
+		return TEXT("Loading.ToMainMenu");
 	}
 	const FString MainMenuMap = GetDefault<UPDUISettings>()->MainMenuMap.ToString();
 	if (!MainMenuMap.IsEmpty() && ShortName.Equals(FPackageName::GetShortName(MainMenuMap), ESearchCase::IgnoreCase))

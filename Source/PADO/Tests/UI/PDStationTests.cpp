@@ -64,12 +64,12 @@ bool FPDStationReasonTextTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Late vote response"), KeyOf(UPDStationViewModel::ReasonText(TEXT("현재 진행 중인 투표에 대한 응답만 허용됩니다."))), FString(TEXT("Station.Reason.VoteExpired")));
 	TestEqual(TEXT("Only host cancels"), KeyOf(UPDStationViewModel::ReasonText(TEXT("호스트만 현재 진행 중인 종료 투표를 취소할 수 있습니다."))), FString(TEXT("Station.Reason.NotHost")));
 	TestEqual(TEXT("Raid leave outside an active raid"), KeyOf(UPDStationViewModel::ReasonText(TEXT("진행 중인 본인 레이드에서만 나가기를 요청할 수 있습니다."), TEXT("LeaveRaid"))), FString(TEXT("Station.Reason.RaidLeaveNotAllowed")));
-	TestEqual(TEXT("Raid leave without a base map"), KeyOf(UPDStationViewModel::ReasonText(TEXT("코어 Controller와 유효한 개인 거점 설정이 필요합니다."), TEXT("LeaveRaid"))), FString(TEXT("Station.Reason.BaseUnavailable")));
+	TestEqual(TEXT("Raid leave without a menu map"), KeyOf(UPDStationViewModel::ReasonText(TEXT("코어 Controller와 유효한 메인 메뉴 설정이 필요합니다."), TEXT("LeaveRaid"))), FString(TEXT("Station.Reason.BaseUnavailable")));
 	TestEqual(TEXT("Already leaving"), KeyOf(UPDStationViewModel::ReasonText(TEXT("참가 상태가 없거나 나가기가 진행 중입니다."))), FString(TEXT("Station.Reason.Leaving")));
 	TestEqual(TEXT("Leave by non-member"), KeyOf(UPDStationViewModel::ReasonText(TEXT("정거장 명단에 등록된 참가자만 나갈 수 있습니다."))), FString(TEXT("Station.Reason.NotParticipant")));
 	TestEqual(TEXT("Close by non-member"), KeyOf(UPDStationViewModel::ReasonText(TEXT("정거장 참가자만 종료를 요청할 수 있습니다."))), FString(TEXT("Station.Reason.NotParticipant")));
 	TestEqual(TEXT("Roster not synced"), KeyOf(UPDStationViewModel::ReasonText(TEXT("참가자 명단이 아직 동기화되지 않았습니다."))), FString(TEXT("Station.Reason.Syncing")));
-	TestEqual(TEXT("Base map missing"), KeyOf(UPDStationViewModel::ReasonText(TEXT("유효한 별도 개인 거점 맵과 세션 서브시스템이 필요합니다."))), FString(TEXT("Station.Reason.BaseUnavailable")));
+	TestEqual(TEXT("Menu map missing"), KeyOf(UPDStationViewModel::ReasonText(TEXT("캠프·레이드와 다른 유효한 메인 메뉴 맵과 세션 서브시스템이 필요합니다."))), FString(TEXT("Station.Reason.BaseUnavailable")));
 	TestEqual(TEXT("Session busy"), KeyOf(UPDStationViewModel::ReasonText(TEXT("다른 세션 작업이 진행 중입니다. 나가기를 다시 요청하세요."))), FString(TEXT("Station.Reason.SessionBusy")));
 	TestEqual(TEXT("Party profile still initializing"), KeyOf(UPDStationViewModel::ReasonText(TEXT("참가자의 프로필 초기화가 진행 중입니다."))), FString(TEXT("Station.Reason.PartyProfileNotReady")));
 	TestEqual(TEXT("Station-only request"), KeyOf(UPDStationViewModel::ReasonText(TEXT("정거장에서만 요청할 수 있습니다."))), FString(TEXT("Station.Reason.NotStation")));

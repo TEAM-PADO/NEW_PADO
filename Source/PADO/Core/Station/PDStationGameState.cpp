@@ -4,6 +4,14 @@
 #include "Net/UnrealNetwork.h"
 #include "Core/GameFlow/PDGameFlowSubsystem.h"
 #include "Engine/GameInstance.h"
+#include "Inventory/Stash/PDStashAccessComponent.h"
+
+APDStationGameState::APDStationGameState()
+{
+	InventoryStashAccess = CreateDefaultSubobject<UPDStashAccessComponent>(TEXT("InventoryStashAccess"));
+	InventoryStashAccess->SetOpenWithInventory(true);
+	InventoryStashAccess->SetIsReplicated(true);
+}
 
 void APDStationGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {

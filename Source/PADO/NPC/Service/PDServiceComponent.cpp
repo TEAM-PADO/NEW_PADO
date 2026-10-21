@@ -68,6 +68,13 @@ void UPDServiceComponent::ClientServiceResult_Implementation(const FPDServiceRes
 	UE_LOG(LogPDService, Log, TEXT("Client result #%lld %s delivered=%d"), Result.RequestId, *UEnum::GetValueAsString(Result.Code), bDelivered);
 }
 
+void UPDServiceComponent::ClientServiceSaveState_Implementation(const FPDServiceSaveNotification& Notification)
+{
+	const bool bDelivered = UPDServiceRequestSubsystem::NotifySaveStateFor(Cast<APDPlayerController>(GetOwner()), Notification);
+	UE_LOG(LogPDService, Log, TEXT("Client save state #%lld %s attempt %lld delivered=%d"), Notification.Receipt.NpcRequestId,
+		*UEnum::GetValueAsString(Notification.State), Notification.SaveRequestId, bDelivered);
+}
+
 FPDServiceResult UPDServiceComponent::HandleRequest(const FPDServiceRequest& Request)
 {
 	using namespace PDServiceServer;

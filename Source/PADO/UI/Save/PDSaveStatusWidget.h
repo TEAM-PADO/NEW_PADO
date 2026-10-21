@@ -18,7 +18,8 @@ class PADO_API UPDSaveStatusWidget : public UUserWidget
 	GENERATED_BODY()
 
 public:
-	static FText GetStatusText(EPDSaveStatus Status, bool bInRaid);
+	/** 레이드·메인 메뉴처럼 Esc 재저장 버튼이 없는 화면은 기존 실패 문구만 표시합니다. */
+	static FText GetStatusText(EPDSaveStatus Status, bool bHideRetryHint);
 
 protected:
 	virtual void NativeOnInitialized() override;
@@ -33,5 +34,5 @@ private:
 
 	TWeakObjectPtr<UPDSaveStatusViewModel> ViewModel;
 	EPDSaveStatus ShownStatus = EPDSaveStatus::Hidden;
-	bool bShownInRaid = false;
+	bool bShownRetryHintHidden = false;
 };

@@ -193,7 +193,8 @@ FPDServiceRestoreResult UPDServiceComponent::BeginProgressRestore(const FPDServi
 		return Make(EPDServiceRestoreCode::InvalidContext, TEXT("Session, profile and restore generation are required"));
 	}
 	if (bExecuting) return Make(EPDServiceRestoreCode::Busy, TEXT("A service request is executing"));
-	const bool bSameOwner = bPersistenceBound && Context.SessionId == BoundContext.SessionId && Context.ProfileId == BoundContext.ProfileId;
+	const TArray<FName> RegionsBefore = GetEffectiveUnlockedRegions();
+	const bool bSameOwner =bPersistenceBound && Context.SessionId == BoundContext.SessionId && Context.ProfileId == BoundContext.ProfileId;
 	const FGuid RequestContextId = bSameOwner ? BoundContext.RequestContextId : FGuid::NewGuid();
 	if (!bSameOwner)
 	{
@@ -213,6 +214,7 @@ FPDServiceRestoreResult UPDServiceComponent::BeginProgressRestore(const FPDServi
 	PreparedProgress = FPDServiceProgressData();
 	FPDServiceRestoreResult Result = Make(EPDServiceRestoreCode::Success);
 	Result.RequestContextId = RequestContextId;
+	NotifyRegionUnlocksIfChanged(RegionsBefore);
 	return Result;
 }
 
@@ -295,12 +297,14 @@ FPDServiceRestoreResult UPDServiceComponent::CompleteProgressRestore(const FPDSe
 		// Services may only open once core receives every committed copy.
 		return Make(EPDServiceRestoreCode::NotPrepared, TEXT("Core has not subscribed to OnProgressCommitted"));
 	}
+	const TArray<FName> RegionsBefore = GetEffectiveUnlockedRegions();
 	bProgressRestored = true;
 	bHasRestoredProgress = true;
 	RestorePhase = ERestorePhase::Completed;
 	FPDServiceRestoreResult Result = Make(EPDServiceRestoreCode::Success);
 	Result.PreparationId = PreparationId;
 	Result.RequestContextId = BoundContext.RequestContextId;
+	NotifyRegionUnlocksIfChanged(RegionsBefore);
 	return Result;
 }
 
@@ -308,10 +312,12 @@ void UPDServiceComponent::AbortProgressRestore(const FPDServicePersistenceContex
 {
 	if (!GetOwner() || !GetOwner()->HasAuthority() || CheckContext(Context) != EPDServiceRestoreCode::Success) return;
 	// Services stay blocked until a new Begin…Complete. Items are not rolled back here; core coordinates that.
+	const TArray<FName> RegionsBefore = GetEffectiveUnlockedRegions();
 	bProgressRestored = false;
 	RestorePhase = ERestorePhase::None;
 	PreparationId.Invalidate();
 	PreparedProgress = FPDServiceProgressData();
+	NotifyRegionUnlocksIfChanged(RegionsBefore);
 }
 
 bool UPDServiceComponent::TryMakeProgressSnapshot(FPDServiceProgressData& OutProgress) const
@@ -353,6 +359,8 @@ bool UPDServiceComponent::NotifyCheckpointAccepted(const FPDServiceCheckpointRec
 	FReceiptRecord& Record = Receipts.AddDefaulted_GetRef();
 	Record.Receipt = Receipt;
 	Record.Latest.Receipt = Receipt;
+	// Accepted but not scheduled yet: the owner sees "저장 대기", never "저장 완료".
+	SendSaveStateToOwner(Record.Latest);
 	return true;
 }
 
@@ -370,6 +378,7 @@ bool UPDServiceComponent::NotifyFileSaveState(const FPDServiceSaveNotification& 
 	{
 		if (Notification.SaveRequestId != 0 || Latest.SaveRequestId != 0) return false;
 		Latest = Notification;
+		SendSaveStateToOwner(Latest);
 		return true;
 	}
 	// A finished attempt never changes again (a late Pending after Saved/Failed is ignored).
@@ -378,6 +387,7 @@ bool UPDServiceComponent::NotifyFileSaveState(const FPDServiceSaveNotification& 
 	{
 		// A retry starts as a new attempt and supersedes an unfinished one.
 		Latest = Notification;
+		SendSaveStateToOwner(Latest);
 		return true;
 	}
 	// Saved/Failed of an older, superseded attempt must not finish the newest one.
@@ -386,7 +396,15 @@ bool UPDServiceComponent::NotifyFileSaveState(const FPDServiceSaveNotification& 
 	Latest = Notification;
 	if (Record->FinishedAttempts.Num() == FinishedAttemptCapacity) Record->FinishedAttempts.RemoveAt(0);
 	Record->FinishedAttempts.Add(Notification.SaveRequestId);
+	SendSaveStateToOwner(Latest);
 	return true;
+}
+
+void UPDServiceComponent::SendSaveStateToOwner(const FPDServiceSaveNotification& Notification)
+{
+	FPDServiceSaveNotification ForOwner = Notification;
+	ForOwner.Error.Reset();
+	ClientServiceSaveState(ForOwner);
 }
 
 const FPDServiceSaveNotification* UPDServiceComponent::FindSaveNotification(const int64 NpcRequestId) const
@@ -394,3 +412,64 @@ const FPDServiceSaveNotification* UPDServiceComponent::FindSaveNotification(cons
 	const FReceiptRecord* Record = Receipts.FindByPredicate([NpcRequestId](const FReceiptRecord& Entry) { return Entry.Receipt.NpcRequestId == NpcRequestId; });
 	return Record ? &Record->Latest : nullptr;
 }
+
+#if !UE_BUILD_SHIPPING
+bool UPDServiceComponent::SetDebugFakeCore(const bool bEnable)
+{
+	using namespace PDServicePersistence;
+	if (!GetOwner() || !GetOwner()->HasAuthority() || bExecuting) return false;
+	if (!bEnable)
+	{
+		// The restored state stays; only the automatic acceptance stops.
+		OnProgressCommitted.Remove(DebugCoreHandle);
+		DebugCoreHandle.Reset();
+		return true;
+	}
+	if (DebugCoreHandle.IsValid()) return true;
+	DebugCoreHandle = OnProgressCommitted.AddWeakLambda(this, [this](const FPDServiceCommittedSnapshot& Snapshot)
+	{
+		// Like core: accept every committed copy into session state right away. File saves come from SendDebugFileSaveState.
+		FPDServiceCheckpointReceipt Receipt;
+		Receipt.Context = Snapshot.Context;
+		Receipt.NpcRequestId = Snapshot.NpcRequestId;
+		Receipt.NpcRevision = Snapshot.Progress.Revision;
+		Receipt.ResultId = FGuid::NewGuid();
+		NotifyCheckpointAccepted(Receipt);
+	});
+	FPDServicePersistenceContext Context = BoundContext;
+	if (!bPersistenceBound)
+	{
+		Context.SessionId = FGuid::NewGuid();
+		Context.ProfileId = FGuid::NewGuid();
+	}
+	Context.RestoreGenerationId = FGuid::NewGuid();
+	// Restore the current session values so nothing changes except that the save path is now bound.
+	FPDServiceRestoreResult Result = BeginProgressRestore(Context);
+	Context.RequestContextId = Result.RequestContextId;
+	if (Result.Code == EPDServiceRestoreCode::Success) Result = PrepareProgressRestore(Context, MakeProgressData());
+	const FGuid Preparation = Result.PreparationId;
+	if (Result.Code == EPDServiceRestoreCode::Success) Result = ApplyPreparedProgressRestore(Context, Preparation);
+	if (Result.Code == EPDServiceRestoreCode::Success || Result.Code == EPDServiceRestoreCode::NoChange) Result = CompleteProgressRestore(Context, Preparation);
+	if (Result.Code == EPDServiceRestoreCode::Success) return true;
+	OnProgressCommitted.Remove(DebugCoreHandle);
+	DebugCoreHandle.Reset();
+	return false;
+}
+
+bool UPDServiceComponent::SendDebugFileSaveState(const EPDServiceFileSaveState State)
+{
+	if (Receipts.IsEmpty() || State == EPDServiceFileSaveState::NotScheduled) return false;
+	const FReceiptRecord& Record = Receipts.Last();
+	FPDServiceSaveNotification Notification;
+	Notification.Receipt = Record.Receipt;
+	Notification.State = State;
+	const bool bActive = Record.Latest.State == EPDServiceFileSaveState::Pending;
+	Notification.SaveRequestId = State == EPDServiceFileSaveState::Pending || !bActive ? ++DebugSaveAttempt : Record.Latest.SaveRequestId;
+	if (State == EPDServiceFileSaveState::Failed)
+	{
+		Notification.Failure = EPDServiceFileSaveFailure::WriteFailed;
+		Notification.Error = TEXT("Debug save failure");
+	}
+	return NotifyFileSaveState(Notification);
+}
+#endif

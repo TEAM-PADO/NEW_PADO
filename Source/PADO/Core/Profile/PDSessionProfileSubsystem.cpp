@@ -2,9 +2,71 @@
 
 #include "Inventory/PDInventoryComponent.h"
 #include "GameFramework/Actor.h"
+#include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerState.h"
+#include "NPC/Service/PDServiceComponent.h"
+#include "Misc/ScopeExit.h"
+#include "Misc/SecureHash.h"
+#include "Serialization/MemoryWriter.h"
+#include "Serialization/ObjectAndNameAsStringProxyArchive.h"
 
 namespace PDSessionProfiles
 {
+	/** NPC 자체의 접수 이력과 같은 규모로 제한하며, 제거된 요청은 상한 ID로 재접수를 막습니다. */
+	constexpr int32 MaxNPCReceipts = 128;
+
+	/** 수신 끝점이 옛 Pending에 머문 동안 끝난 새 시도는 기존 API의 Pending→완료 순서로 재전달합니다. */
+	void DeliverNPCFileState(UPDServiceComponent* Services, const FPDSessionNPCReceipt& Entry)
+	{
+		if (!Services->NotifyCheckpointAccepted(Entry.Receipt) || Entry.FileSave.State == EPDServiceFileSaveState::NotScheduled) { return; }
+		const FPDServiceSaveNotification* Current = Services->FindSaveNotification(Entry.Receipt.NpcRequestId);
+		if (Current && Current->State == EPDServiceFileSaveState::Pending && Current->SaveRequestId != Entry.FileSave.SaveRequestId
+			&& Entry.FileSave.State != EPDServiceFileSaveState::Pending)
+		{
+			FPDServiceSaveNotification Pending = Entry.FileSave;
+			Pending.State = EPDServiceFileSaveState::Pending;
+			Pending.Failure = EPDServiceFileSaveFailure::None;
+			Pending.Error.Reset();
+			Services->NotifyFileSaveState(Pending);
+		}
+		Services->NotifyFileSaveState(Entry.FileSave);
+	}
+
+	/** 값 사본을 정규화해 집합 순서 차이는 허용하고 같은 요청의 다른 내용만 구분합니다. */
+	FString MakeNPCFingerprint(FPDServiceCommittedSnapshot Snapshot)
+	{
+		Snapshot.Context.RestoreGenerationId.Invalidate();
+		const auto SortNames = [](TArray<FName>& Names)
+		{
+			Names.Sort([](FName A, FName B) { return A.LexicalLess(B); });
+		};
+		SortNames(Snapshot.Progress.AcceptedQuests);
+		SortNames(Snapshot.Progress.CompletedQuests);
+		SortNames(Snapshot.Progress.UnlockedServices);
+		SortNames(Snapshot.Progress.UnlockedRegions);
+		Snapshot.Progress.ResearchLevels.RemoveAll([](const FPDServiceResearchLevel& Entry) { return Entry.Level == 0; });
+		Snapshot.Progress.ResearchLevels.Sort([](const FPDServiceResearchLevel& A, const FPDServiceResearchLevel& B)
+		{
+			return A.ResearchId.LexicalLess(B.ResearchId);
+		});
+		TArray<FGameplayTag> Tags;
+		Snapshot.Progress.UnlockedItems.GetGameplayTagArray(Tags);
+		Tags.Sort([](const FGameplayTag& A, const FGameplayTag& B) { return A.GetTagName().LexicalLess(B.GetTagName()); });
+		Snapshot.Progress.UnlockedItems.Reset();
+		for (FGameplayTag Tag : Tags) { Snapshot.Progress.UnlockedItems.AddTag(Tag); }
+		const auto SortItems = [](TArray<FPDItemContainerEntry>& Entries)
+		{
+			Entries.Sort([](const FPDItemContainerEntry& A, const FPDItemContainerEntry& B) { return A.SlotIndex < B.SlotIndex; });
+		};
+		SortItems(Snapshot.Items.Inventory);
+		SortItems(Snapshot.Items.Equipment);
+		SortItems(Snapshot.Items.Stash);
+		TArray<uint8> Bytes;
+		FMemoryWriter Writer(Bytes);
+		FObjectAndNameAsStringProxyArchive Archive(Writer, false);
+		FPDServiceCommittedSnapshot::StaticStruct()->SerializeItem(Archive, &Snapshot, nullptr);
+		return FMD5::HashBytes(Bytes.GetData(), Bytes.Num());
+	}
 	/** 서버 전용 API가 소유 클라이언트의 복제 사본을 상태 원본으로 사용하지 않도록 검사합니다. */
 	bool IsServerInventory(const UPDInventoryComponent* Inventory)
 	{
@@ -74,6 +136,229 @@ bool UPDSessionProfileSubsystem::RegisterProfile(const FString& ParticipantId, c
 	return true;
 }
 
+bool UPDSessionProfileSubsystem::InitializeNPCProfile(const FString& ParticipantId, const FPDProfileData* Submitted,
+	UPDInventoryComponent* Inventory, UPDServiceComponent* Services, FString& OutError)
+{
+	OutError.Reset();
+	const APlayerController* Owner = Services ? Cast<APlayerController>(Services->GetOwner()) : nullptr;
+	const FPDSessionPlayerProfile* Existing = Profiles.Find(ParticipantId);
+	if (ParticipantId.IsEmpty() || !SessionId.IsValid() || !PDSessionProfiles::IsServerInventory(Inventory)
+		|| !Owner || Owner->PlayerState.Get() != Inventory->GetOwner() || !Services->OnProgressCommitted.IsBound()
+		|| InitializingNPCParticipants.Contains(ParticipantId) || (!Existing && !Submitted)
+		|| (Existing && Submitted && Existing->ProfileId != Submitted->ProfileId))
+	{
+		OutError = TEXT("같은 소유자의 서버 물품·NPC·프로필과 확정 결과 구독이 필요합니다.");
+		return false;
+	}
+	if (Existing && Existing->LastRestoredNPCInventory.Get() == Inventory && Existing->LastNPCRestoreWorld.Get() == Services->GetWorld()
+		&& Services->IsProgressRestored()
+		&& Existing->NPCContext == Services->GetPersistenceContext())
+	{
+		return true;
+	}
+	InitializingNPCParticipants.Add(ParticipantId);
+	ON_SCOPE_EXIT { InitializingNPCParticipants.Remove(ParticipantId); };
+	const FPDServiceProgressData Progress = Existing ? Existing->RuntimeNPCProgress : Submitted->NPCProgress;
+	const FName Ability = Existing ? Existing->LastSelectedAbility : Submitted->LastSelectedAbility;
+	const bool bApplyItems = Existing ? Existing->LastRestoredNPCInventory.Get() != Inventory : Submitted->bHasItemSnapshot;
+	const FPDPersonalItemSnapshot Items = Existing ? Existing->RuntimeItems
+		: Submitted->bHasItemSnapshot ? Submitted->Items : Inventory->MakeSnapshot();
+	const FGuid ProfileId = Existing ? Existing->ProfileId : Submitted->ProfileId;
+	if (!ProfileId.IsValid() || (!Existing && (Submitted->ProfileRevision <= 0 || Submitted->ActiveRaidId.IsValid()))
+		|| !IsWithinTransportLimits(Items) || !FPDProfileData::ValidatePersistentProgress(Progress, Ability, OutError)
+		|| !Inventory->ValidateSnapshot(Items, OutError))
+	{
+		if (OutError.IsEmpty()) { OutError = TEXT("복원할 개인 진행·물품 형식이 올바르지 않습니다."); }
+		return false;
+	}
+	FPDServicePersistenceContext Context;
+	Context.SessionId = SessionId;
+	Context.ProfileId = ProfileId;
+	Context.RestoreGenerationId = FGuid::NewGuid();
+	FPDServiceRestoreResult Result = Services->BeginProgressRestore(Context);
+	if (!Result.IsSuccess())
+	{
+		OutError = Result.Error;
+		return false;
+	}
+	Context.RequestContextId = Result.RequestContextId;
+	bool bCompleted = false;
+	ON_SCOPE_EXIT { if (!bCompleted) { Services->AbortProgressRestore(Context); } };
+	Result = Services->PrepareProgressRestore(Context, Progress);
+	if (!Result.IsSuccess())
+	{
+		OutError = Result.Error;
+		return false;
+	}
+	if (Existing)
+	{
+		if (bApplyItems && !RestoreRuntime(ParticipantId, Inventory, OutError)) { return false; }
+	}
+	else if (!RegisterProfile(ParticipantId, *Submitted, Inventory, OutError))
+	{
+		return false;
+	}
+	Result = Services->ApplyPreparedProgressRestore(Context, Result.PreparationId);
+	if (!Result.IsSuccess())
+	{
+		OutError = Result.Error;
+		return false;
+	}
+	FPDSessionPlayerProfile* Profile = Profiles.Find(ParticipantId);
+	if (!Profile || SessionId != Context.SessionId || Profile->ProfileId != Context.ProfileId)
+	{
+		OutError = TEXT("복원 도중 세션 또는 프로필이 변경됐습니다.");
+		return false;
+	}
+	if (Profile->NPCContext.RequestContextId != Context.RequestContextId)
+	{
+		Profile->LastNPCRequestId = 0;
+	}
+	Profile->NPCContext = Context;
+	for (FPDSessionNPCReceipt& Entry : Profile->NPCReceipts)
+	{
+		/** 새 컴포넌트의 다른 요청 문맥에 옛 요청 번호를 이식하지 않습니다. */
+		if (Entry.Receipt.Context.RequestContextId == Context.RequestContextId)
+		{
+			Entry.Receipt.Context = Context;
+			Entry.FileSave.Receipt = Entry.Receipt;
+		}
+	}
+	for (FPDServiceCheckpointReceipt& Receipt : Profile->Checkpoint.NPCReceipts)
+	{
+		if (Receipt.Context.RequestContextId == Context.RequestContextId) { Receipt.Context = Context; }
+	}
+	Result = Services->CompleteProgressRestore(Context, Result.PreparationId);
+	if (!Result.IsSuccess())
+	{
+		OutError = Result.Error;
+		return false;
+	}
+	Profile->LastRestoredNPCInventory = Inventory;
+	Profile->LastNPCRestoreWorld = Services->GetWorld();
+	Profile->NPCServiceEndpoint = Services;
+	bCompleted = true;
+	ReplayNPCFileSaveStates(ParticipantId);
+	return true;
+}
+
+bool UPDSessionProfileSubsystem::AcceptNPCCommittedSnapshot(const FString& ParticipantId, const FPDServiceCommittedSnapshot& Snapshot,
+	const UPDInventoryComponent* Inventory, FPDServiceCheckpointReceipt& OutReceipt, FString& OutError)
+{
+	OutReceipt = FPDServiceCheckpointReceipt();
+	OutError.Reset();
+	FPDSessionPlayerProfile* Profile = Profiles.Find(ParticipantId);
+	if (!Profile || !PDSessionProfiles::IsServerInventory(Inventory) || InitializingNPCParticipants.Contains(ParticipantId)
+		|| Profile->LastRestoredNPCInventory.Get() != Inventory || Profile->LastNPCRestoreWorld.Get() != Inventory->GetWorld()
+		|| !Profile->NPCContext.RequestContextId.IsValid() || Snapshot.Context != Profile->NPCContext
+		|| Snapshot.Context.SessionId != SessionId || Snapshot.Context.ProfileId != Profile->ProfileId
+		|| Snapshot.NpcRequestId <= 0 || Snapshot.NpcId.IsNone()
+		|| Snapshot.Service <= EPDServiceType::None || Snapshot.Service >= EPDServiceType::SaveRetry
+		|| !IsWithinTransportLimits(Snapshot.Items)
+		|| !FPDProfileData::ValidatePersistentProgress(Snapshot.Progress, Profile->LastSelectedAbility, OutError)
+		|| !Inventory->ValidateSnapshot(Snapshot.Items, OutError))
+	{
+		if (OutError.IsEmpty()) { OutError = TEXT("현재 소유자·문맥의 유효한 NPC 확정 사본이 아닙니다."); }
+		return false;
+	}
+	const FString Fingerprint = PDSessionProfiles::MakeNPCFingerprint(Snapshot);
+	if (const FPDSessionNPCReceipt* Previous = Profile->NPCReceipts.FindByPredicate([&Snapshot](const FPDSessionNPCReceipt& Entry)
+	{
+		return Entry.Receipt.NpcRequestId == Snapshot.NpcRequestId
+			&& Entry.Receipt.Context.RequestContextId == Snapshot.Context.RequestContextId;
+	}))
+	{
+		if (Previous->Fingerprint != Fingerprint)
+		{
+			OutError = TEXT("같은 NPC 요청 번호에 다른 확정 결과가 전달됐습니다.");
+			return false;
+		}
+		OutReceipt = Previous->Receipt;
+		return true;
+	}
+	const int64 Sequence = FMath::Max(Profile->LastResultSequence, Profile->Checkpoint.Sequence);
+	if (Snapshot.NpcRequestId <= Profile->LastNPCRequestId || Snapshot.Progress.Revision <= Profile->RuntimeNPCProgress.Revision
+		|| Sequence == MAX_int64)
+	{
+		OutError = TEXT("오래된 NPC 요청·진행 또는 서버 결과 순서 한도입니다.");
+		return false;
+	}
+	FPDSessionNPCReceipt Entry;
+	Entry.Receipt.Context = Snapshot.Context;
+	Entry.Receipt.NpcRequestId = Snapshot.NpcRequestId;
+	Entry.Receipt.NpcRevision = Snapshot.Progress.Revision;
+	Entry.Receipt.ResultId = FGuid::NewGuid();
+	Entry.Sequence = Sequence + 1;
+	Entry.Fingerprint = Fingerprint;
+	Entry.FileSave.Receipt = Entry.Receipt;
+	Profile->RuntimeItems = Snapshot.Items;
+	Profile->RuntimeNPCProgress = Snapshot.Progress;
+	Profile->LastNPCRequestId = Snapshot.NpcRequestId;
+	Profile->LastResultSequence = Entry.Sequence;
+	if (Profile->NPCReceipts.Num() == PDSessionProfiles::MaxNPCReceipts) { Profile->NPCReceipts.RemoveAt(0); }
+	OutReceipt = Entry.Receipt;
+	Profile->NPCReceipts.Add(MoveTemp(Entry));
+	return true;
+}
+
+void UPDSessionProfileSubsystem::ReplayNPCFileSaveStates(const FString& ParticipantId)
+{
+	const FPDSessionPlayerProfile* Profile = Profiles.Find(ParticipantId);
+	UPDServiceComponent* Services = Profile ? Profile->NPCServiceEndpoint.Get() : nullptr;
+	if (!Services || !Services->IsProgressRestored() || Services->GetPersistenceContext() != Profile->NPCContext) { return; }
+	for (const FPDSessionNPCReceipt& Entry : Profile->NPCReceipts)
+	{
+		if (Entry.Receipt.Context == Profile->NPCContext)
+		{
+			PDSessionProfiles::DeliverNPCFileState(Services, Entry);
+		}
+	}
+}
+
+bool UPDSessionProfileSubsystem::ApplyNPCFileSaveState(const FString& ParticipantId, const FPDServiceSaveNotification& Notification)
+{
+	FPDSessionPlayerProfile* Profile = Profiles.Find(ParticipantId);
+	if (!Profile || Notification.Receipt.Context.SessionId != SessionId || Notification.Receipt.Context.ProfileId != Profile->ProfileId
+		|| Notification.State < EPDServiceFileSaveState::NotScheduled || Notification.State > EPDServiceFileSaveState::Failed
+		|| Notification.Failure > EPDServiceFileSaveFailure::Other || Notification.SaveRequestId < 0
+		|| (Notification.State == EPDServiceFileSaveState::NotScheduled ? Notification.SaveRequestId != 0 : Notification.SaveRequestId == 0)
+		|| (Notification.State != EPDServiceFileSaveState::Failed && Notification.Failure != EPDServiceFileSaveFailure::None)) { return false; }
+	FPDSessionNPCReceipt* Entry = Profile->NPCReceipts.FindByPredicate([&](const FPDSessionNPCReceipt& Candidate)
+	{
+		return Candidate.Receipt.ResultId == Notification.Receipt.ResultId;
+	});
+	if (!Entry || Entry->Receipt.Context != Notification.Receipt.Context || Entry->Receipt.NpcRequestId != Notification.Receipt.NpcRequestId
+		|| Entry->Receipt.NpcRevision != Notification.Receipt.NpcRevision) { return false; }
+	if (Notification.State != EPDServiceFileSaveState::NotScheduled
+		&& (!Profile->Checkpoint.ResultId.IsValid() || Entry->Sequence >= Profile->Checkpoint.Sequence
+			|| Entry->Receipt.NpcRevision > Profile->Checkpoint.NPCProgress.Revision)) { return false; }
+	const FPDServiceSaveNotification& Previous = Entry->FileSave;
+	if (Previous.State == EPDServiceFileSaveState::Saved)
+	{
+		return Previous.SaveRequestId == Notification.SaveRequestId && Notification.State == EPDServiceFileSaveState::Saved;
+	}
+	if (Notification.SaveRequestId < Previous.SaveRequestId) { return false; }
+	if (Notification.SaveRequestId == Previous.SaveRequestId)
+	{
+		if (Notification.State == Previous.State) { return true; }
+		if (Previous.State != EPDServiceFileSaveState::Pending || Notification.State == EPDServiceFileSaveState::Pending
+			|| Notification.State == EPDServiceFileSaveState::NotScheduled) { return false; }
+	}
+	else if (Notification.State != EPDServiceFileSaveState::Pending)
+	{
+		/** 이동 중 이미 끝난 시도의 재전달도 허용하되 새 시도 번호의 완료만 수용합니다. */
+		if (Notification.State != EPDServiceFileSaveState::Saved && Notification.State != EPDServiceFileSaveState::Failed) { return false; }
+	}
+	Entry->FileSave = Notification;
+	Entry->FileSave.Error = Notification.Error.Left(512);
+	UPDServiceComponent* Services = Profile->NPCServiceEndpoint.Get();
+	if (Services && Services->IsProgressRestored() && Services->GetPersistenceContext() == Entry->Receipt.Context)
+	{
+		PDSessionProfiles::DeliverNPCFileState(Services, *Entry);
+	}
+	return true;
+}
+
 bool UPDSessionProfileSubsystem::CaptureRuntime(const FString& ParticipantId, const UPDInventoryComponent* Inventory, FString& OutError)
 {
 	return CaptureRuntimeInternal(ParticipantId, Inventory, OutError, false);
@@ -90,10 +375,23 @@ bool UPDSessionProfileSubsystem::CaptureRuntimeInternal(const FString& Participa
 {
 	OutError.Reset();
 	FPDSessionPlayerProfile* Profile = Profiles.Find(ParticipantId);
-	if (!Profile || !PDSessionProfiles::IsServerInventory(Inventory) || (!bAllowUnfinished && Profile->HasUnfinishedCheckpoint()))
+	if (!Profile || !PDSessionProfiles::IsServerInventory(Inventory) || InitializingNPCParticipants.Contains(ParticipantId)
+		|| (!bAllowUnfinished && Profile->HasUnfinishedCheckpoint()))
 	{
 		OutError = TEXT("프로필 초기화와 저장 결과 확인을 완료해야 합니다.");
 		return false;
+	}
+	if (Profile->NPCContext.RequestContextId.IsValid())
+	{
+		const UPDServiceComponent* Services = Profile->NPCServiceEndpoint.Get();
+		if (!Services || !Services->IsProgressRestored()
+			|| Profile->LastRestoredNPCInventory.Get() != Inventory || Profile->LastNPCRestoreWorld.Get() != Inventory->GetWorld()
+			|| Services->GetPersistenceContext() != Profile->NPCContext
+			|| Services->GetRuntimeState().Revision != Profile->RuntimeNPCProgress.Revision)
+		{
+			OutError = TEXT("NPC 복원 또는 확정 결과 전달이 끝난 뒤 물품·진행을 함께 보관해야 합니다.");
+			return false;
+		}
 	}
 	const FPDPersonalItemSnapshot Snapshot = Inventory->MakeSnapshot();
 	if (!IsWithinTransportLimits(Snapshot))
@@ -151,7 +449,8 @@ bool UPDSessionProfileSubsystem::CreateCheckpointInternal(const FString& Partici
 		return false;
 	}
 	FPDSessionPlayerProfile& Profile = Profiles.FindChecked(ParticipantId);
-	if (Profile.Checkpoint.Sequence == MAX_int64)
+	const int64 Sequence = FMath::Max(Profile.LastResultSequence, Profile.Checkpoint.Sequence);
+	if (Sequence == MAX_int64)
 	{
 		OutError = TEXT("세션 결과 순서의 한도에 도달했습니다.");
 		return false;
@@ -159,9 +458,18 @@ bool UPDSessionProfileSubsystem::CreateCheckpointInternal(const FString& Partici
 	Profile.Checkpoint.SessionId = SessionId;
 	Profile.Checkpoint.ProfileId = Profile.ProfileId;
 	Profile.Checkpoint.ResultId = FGuid::NewGuid();
-	++Profile.Checkpoint.Sequence;
+	Profile.LastResultSequence = Sequence + 1;
+	Profile.Checkpoint.Sequence = Profile.LastResultSequence;
 	Profile.Checkpoint.Items = Profile.RuntimeItems;
 	Profile.Checkpoint.NPCProgress = Profile.RuntimeNPCProgress;
+	Profile.Checkpoint.NPCReceipts.Reset();
+	for (const FPDSessionNPCReceipt& Entry : Profile.NPCReceipts)
+	{
+		if (Entry.Sequence < Profile.Checkpoint.Sequence && Entry.Receipt.NpcRevision <= Profile.RuntimeNPCProgress.Revision)
+		{
+			Profile.Checkpoint.NPCReceipts.Add(Entry.Receipt);
+		}
+	}
 	Profile.Checkpoint.LastSelectedAbility = Profile.LastSelectedAbility;
 	if (BeginRaidId.IsValid())
 	{
@@ -208,6 +516,7 @@ bool UPDSessionProfileSubsystem::IsRaidStartSaved(const FString& ParticipantId, 
 	const FPDSessionPlayerProfile* Profile = Profiles.Find(ParticipantId);
 	return RaidId.IsValid() && Profile && PDSessionProfiles::IsServerInventory(Inventory)
 		&& Profile->ActiveRaidId == RaidId && Profile->Checkpoint.ActiveRaidId == RaidId
+		&& Profile->Checkpoint.NPCProgress.Revision == Profile->RuntimeNPCProgress.Revision
 		&& Profile->bCheckpointSaved && Profile->CheckpointInventoryRevision == Inventory->GetRevision();
 }
 

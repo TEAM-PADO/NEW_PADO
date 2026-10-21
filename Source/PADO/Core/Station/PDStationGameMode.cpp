@@ -232,11 +232,6 @@ void APDStationGameMode::RegisterStationParticipant(APlayerController* NewPlayer
 	{
 		return;
 	}
-	/** 기존 Controller의 RPC와 비복제 코어 객체로 개인 프로필을 연결합니다. */
-	if (APDPlayerController* PlayerController = Cast<APDPlayerController>(NewPlayer); PlayerController && GetGameInstance())
-	{
-		PlayerController->InitializeSessionProfile();
-	}
 	if (NewPlayer->IsLocalController() && !HostController.IsValid())
 	{
 		HostController = NewPlayer;
@@ -252,12 +247,19 @@ void APDStationGameMode::RegisterStationParticipant(APlayerController* NewPlayer
 		Participant.bHost = HostController.Get() == NewPlayer;
 		StationState->PublishSnapshot();
 	}
+	/** 명단·호스트를 먼저 확정해 초기 복원 실패도 기존 나가기 상태로 차단할 수 있게 합니다. */
+	if (APDPlayerController* PlayerController = Cast<APDPlayerController>(NewPlayer); PlayerController && GetGameInstance())
+	{
+		PlayerController->InitializeSessionProfile();
+	}
 }
 
 void APDStationGameMode::Logout(AController* Exiting)
 {
-	/** 이미 승인된 개인 복귀는 서버 기록을 정리하되 다른 참가자의 프로필은 유지합니다. */
-	if (const FExitProgress* Progress = Exits.Find(Cast<APlayerController>(Exiting)); Progress && Progress->bReturnIssued)
+	/** 승인된 복귀와 초기화 미완료 이탈은 본인 서버 캐시만 정리합니다. 저장 파일은 변경하지 않습니다. */
+	const APDPlayerController* ExitingPlayer = Cast<APDPlayerController>(Exiting);
+	const FExitProgress* Progress = Exits.Find(Cast<APlayerController>(Exiting));
+	if ((Progress && Progress->bReturnIssued) || (ExitingPlayer && !ExitingPlayer->IsSessionProfileReady()))
 	{
 		if (const APDPlayerController* Controller = Cast<APDPlayerController>(Exiting); Controller && GetGameInstance())
 		{
@@ -287,6 +289,27 @@ void APDStationGameMode::Logout(AController* Exiting)
 	Super::Logout(Exiting);
 	/** 개인 이탈·연결 종료 뒤에는 남은 명단으로 투표를 다시 판정합니다. */
 	AdvanceExitVote();
+}
+
+void APDStationGameMode::RejectProfileInitialization(APlayerController* Requester)
+{
+	APDStationGameState* State = GetGameState<APDStationGameState>();
+	if (!HasAuthority() || !State || !Requester || Requester->GetWorld() != GetWorld()) { return; }
+	for (FPDStationParticipant& Entry : State->Snapshot.Participants)
+	{
+		if (Entry.PlayerState == Requester->PlayerState)
+		{
+			Entry.bReady = false;
+			Entry.bLeaving = true;
+		}
+	}
+	EndExitVote(EPDStationExitVoteState::Invalidated, false);
+	if (HostController.Get() == Requester)
+	{
+		State->Snapshot.Phase = EPDStationPhase::Closing;
+		SetNewPlayerAdmissionOpen(false);
+	}
+	State->PublishSnapshot();
 }
 
 bool APDStationGameMode::TrySetPlayerReady(APlayerController* Requester, const bool bReady, FString& OutError)

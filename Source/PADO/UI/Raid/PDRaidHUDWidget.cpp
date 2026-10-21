@@ -18,6 +18,8 @@
 #include "Settings/PDGameUserSettings.h"
 #include "Settings/PDAudioSettings.h"
 #include "Kismet/GameplayStatics.h"
+#include "Map/PDMapPingState.h"
+#include "UI/Map/PDMapUIUtils.h"
 #include "Sound/SoundWaveProcedural.h"
 #include "Sound/SoundClass.h"
 #include "Styling/CoreStyle.h"
@@ -347,6 +349,30 @@ int32 UPDRaidHUDWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Geo
 	Triangle(Center, 16.f, 12.f, 8.f, Theme->Accent);
 	const FText Heading = FText::AsNumber(FMath::RoundToInt(Yaw) % 360);
 	Label({Center - TextWidth(Heading, 14) * .5f,78}, Heading, 14, Theme->Foreground);
+
+	// 지도 핑: 찍은 사람 색·이니셜과 대략 거리. 방위 표시줄 범위를 벗어나면 끝에 붙인다.
+	if (const APDMapPingState* PingState = APDMapPingState::Find(GetWorld()))
+	{
+		// 끝 눈금 숫자 안쪽(어두운 바탕 안)까지만 움직인다.
+		constexpr float CompassPingReach = 250.f;
+		TArray<FPDMapPing> Pings;
+		PingState->GetCurrentPings(Pings);
+		FVector ViewLocation = FVector::ZeroVector;
+		FRotator ViewRotation = FRotator::ZeroRotator;
+		if (const APlayerController* Controller = GetOwningPlayer()) Controller->GetPlayerViewPoint(ViewLocation, ViewRotation);
+		for (const FPDMapPing& Ping : Pings)
+		{
+			float Offset = 0.f;
+			float Meters = 0.f;
+			PDMapUI::BearingTo(ViewLocation, Yaw, Ping.Location, Offset, Meters);
+			const float X = Center + FMath::Clamp(Offset * 4.2f, -CompassPingReach, CompassPingReach);
+			const FLinearColor Color = PDMapUI::PingColor(GetWorld(), Ping.Owner);
+			OutlinedBox({X - 7.f, 15.f}, {14.f, 14.f}, Color);
+			const FText Initial = PDMapUI::Initial(Ping.Owner);
+			Label({X - TextWidth(Initial, 10) * .5f, 15.f}, Initial, 10, Theme->Foreground);
+			Label({X + 10.f, 15.f}, PDMapUI::DistanceText(Meters), 10, Color);
+		}
+	}
 
 	// 임시 조준점. 2단위 굵기에 어두운 둘레를 둔다.
 	OutlinedBox({Center - 12.f, MiddleY - 1.f}, {7.f, 2.f}, Theme->Foreground);

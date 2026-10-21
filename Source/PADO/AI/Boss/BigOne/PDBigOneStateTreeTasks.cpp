@@ -229,8 +229,10 @@ EStateTreeRunStatus FPDBigOneAttackTask::EnterState(FStateTreeExecutionContext& 
 	APDBigOne* BigOne = IsValid(Controller) ? Controller->GetBigOne() : nullptr;
 	Data.bRecovering = false;
 	Data.RecoveryEndTime = 0.0f;
-	// 공격 가능 여부는 Controller가 보이는 활동 가능 표적 기준으로 판정한다. 보스가 시작 순간 다시 확인한다.
-	if (!BigOne || !Controller->HasAuthority() || !Controller->CanAttack() || !BigOne->StartAttack(Controller->GetTarget()))
+	// 공격 가능 여부는 Controller가 활동 가능 표적의 시야·마지막 목격 정보로 판정한다. 보스가 시작 순간 다시 검증한다.
+	FPDBigOneAttackContext AttackContext;
+	if (!BigOne || !Controller->HasAuthority() || !Controller->CanAttack() ||
+		!Controller->GetAttackContext(AttackContext) || !BigOne->StartAttack(AttackContext))
 	{
 		return EStateTreeRunStatus::Failed;
 	}
