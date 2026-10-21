@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Types/SlateEnums.h"
 #include "UI/PDActivatableWidget.h"
 #include "UI/FrontEnd/Struct/PDFrontEndTypes.h"
 #include "PDFrontEndWidget.generated.h"
@@ -40,6 +41,7 @@ protected:
 	UFUNCTION(BlueprintImplementableEvent) void OnPresentationChanged();
 private:
 	friend class FPDFrontEndMenuSelectionTest;
+	friend class FPDFrontEndSessionSearchTest;
 	void Render();
 	void HandleStateChanged(UObject*, UE::FieldNotification::FFieldId);
 	UPDButtonBase* AddButton(UVerticalBox* Parent, FText Label, TFunction<void()> Action, bool bEnabled=true);
@@ -58,6 +60,12 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UPDButtonBase> FocusButton;
 	UPROPERTY(Transient) TObjectPtr<UEditableTextBox> RoomName;
 	UPROPERTY(Transient) TObjectPtr<UEditableTextBox> Password;
+	UPROPERTY(Transient) TObjectPtr<UEditableTextBox> SessionSearch;
+	UPROPERTY(Transient) TObjectPtr<UVerticalBox> SessionResults;
+	FString DraftSessionSearch;
+	UFUNCTION() void HandleSessionSearchChanged(const FText& Text);
+	UFUNCTION() void HandleSessionSearchCommitted(const FText& Text, ETextCommit::Type CommitMethod);
+	void RenderSessionResults();
 	FName Page = TEXT("Main");
 	int32 SelectedSlot = 0;
 	FString SelectedSession;

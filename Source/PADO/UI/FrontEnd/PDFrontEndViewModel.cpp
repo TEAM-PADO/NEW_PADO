@@ -38,6 +38,15 @@ void UPDFrontEndViewModel::SetStatus(FText Message)
 	UE_MVVM_SET_PROPERTY_VALUE(StatusText, Message);
 }
 
+TArray<FPDFrontEndSession> UPDFrontEndViewModel::GetFilteredSessions(const FString& SearchText) const
+{
+	const FString Query = SearchText.TrimStartAndEnd();
+	return Sessions.FilterByPredicate([&Query](const FPDFrontEndSession& Entry)
+	{
+		return Query.IsEmpty() || Entry.DisplayName.ToString().Contains(Query, ESearchCase::IgnoreCase);
+	});
+}
+
 bool UPDFrontEndViewModel::Request(FPDFrontEndRequest InRequest)
 {
 	if (bBusy) return false;
@@ -142,6 +151,7 @@ bool UPDFrontEndViewModel::CompleteRequest(FGuid RequestId, bool bSuccess, FText
 		if (PendingOperation == EPDFrontEndOperation::QuerySessions)
 		{
 			Sessions = NewSessions;
+			bSessionsKnown = true;
 			UE_MVVM_BROADCAST_FIELD_VALUE_CHANGED(Sessions);
 		}
 	}

@@ -35,6 +35,9 @@ public:
 	UPROPERTY(BlueprintReadOnly, FieldNotify) FText StatusText;
 	UPROPERTY(BlueprintReadOnly, FieldNotify) TArray<FPDFrontEndSlot> Slots;
 	UPROPERTY(BlueprintReadOnly, FieldNotify) TArray<FPDFrontEndSession> Sessions;
+	UPROPERTY(BlueprintReadOnly) bool bSessionsKnown = false;
+	/** 조회 원본과 참가 식별자를 유지한 채 방 제목만 부분 일치로 거른다. 서버 조회는 하지 않는다. */
+	UFUNCTION(BlueprintPure) TArray<FPDFrontEndSession> GetFilteredSessions(const FString& SearchText) const;
 	UPROPERTY(BlueprintAssignable) FPDFrontEndRequestDelegate OnRequest;
 	FPDFrontEndNativeRequest OnNativeRequest;
 	/** Explicit capability: do not equate friends/password UI with implemented access control. */
