@@ -15,7 +15,7 @@ class UAbilitySystemComponent;
 class UPDHealthAttributeSet;
 class UPDGA_Revive;
 class USkeletalMeshComponent;
-struct FGameplayEffectSpec;
+struct FPDDamageEvent;
 
 /** 생명 상태와 빈사 체력 기준점을 함께 복제한다. 자연 감소는 서버 타이머가 확정한다. */
 USTRUCT()
@@ -105,11 +105,15 @@ public:
     FPDLifeStateChangedSignature OnLifeStateChanged;
 
 protected:
+    virtual void BeginPlay() override;
     virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
     UFUNCTION() void OnRep_LifeState(const FPDLifeStateStruct& PreviousLifeState);
 
-    /** 애니메이션 원본과 보이는 몸이 다르면 보이는 SkeletalMeshComponent를 지정한다. */
+    /**
+     * 애니메이션 원본과 보이는 몸이 다르면 보이는 SkeletalMeshComponent를 지정한다.
+     * 살아 있는 동안 총알(Weapon 채널)도 이 몸의 물리 에셋에 맞는다(ConfigureHitBody).
+     */
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "PD|Health|Ragdoll",
         meta = (UseComponentPicker, AllowedClasses = "/Script/Engine.SkeletalMeshComponent"))
     FComponentReference RagdollMeshComponent;
@@ -134,14 +138,15 @@ private:
     void EndBeingRevived(APDCharacterBase* Source);
     void StartDownedDrain();
     float GetServerTime() const;
-    void HandleDamaged(AActor* Instigator, AActor* EffectCauser,
-        const FGameplayEffectSpec& EffectSpec, float Damage, float OldHealth, float NewHealth);
+    void HandleDamaged(const FPDDamageEvent& Event);
     void HandleDownedExpired();
     void SetLifeState(EPDLifeState NewState, AActor* Instigator, AActor* EffectCauser);
     void ApplyLifeState();
     void ApplyStateTags();
     void RemoveStateTags();
     void TryStartRagdoll();
+    /** 보이는 몸이 따로 있으면 총알을 그 몸이 받게 한다. 다른 채널은 애니메이션 원본이 그대로 맡는다. */
+    void ConfigureHitBody();
     void BroadcastLifeStateChanged(EPDLifeState PreviousState);
 
     UPROPERTY(ReplicatedUsing = OnRep_LifeState) FPDLifeStateStruct LifeState;

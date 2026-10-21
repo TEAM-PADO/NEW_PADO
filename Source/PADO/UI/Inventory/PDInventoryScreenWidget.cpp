@@ -120,6 +120,12 @@ void UPDInventoryScreenWidget::NativeOnInitialized()
 	BagGrid->SetScreen(this);
 	BagSection->SetContent(BagGrid);
 	Widget_PlayerInventory->AddSection(BagSection);
+	BodyArmorSection = CreateWidget<UPDInventorySectionWidget>(this, SectionClass);
+	BodyArmorGrid = CreateWidget<UPDInventorySlotGridWidget>(this, GridClass);
+	BodyArmorGrid->SetScreen(this);
+	BodyArmorSection->SetContent(BodyArmorGrid);
+	BodyArmorSection->SetVisibility(ESlateVisibility::Collapsed);
+	Widget_PlayerInventory->AddSection(BodyArmorSection);
 
 	if (Widget_ExternalInventory)
 	{
@@ -796,6 +802,21 @@ void UPDInventoryScreenWidget::RefreshAll()
 		// 메고 있는 배낭 칸은 가방 격자에 줄로 이어 붙는다.
 		BagGrid->RefreshCarried(*Inventory, GetCellSize());
 	}
+	if (BodyArmorSection && BodyArmorGrid)
+	{
+		const int32 Capacity = Inventory->GetStorageSlotCapacity(UPDInventoryComponent::BodyArmorSlot);
+		BodyArmorSection->SetVisibility(Capacity > 0 ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+		if (Capacity > 0)
+		{
+			BodyArmorGrid->Refresh(*Inventory, GetCellSize(), UPDInventoryComponent::BodyArmorSlot);
+			int32 Used = 0;
+			for (const FPDItemContainerEntry& Entry : Inventory->GetEntries())
+			{
+				Used += Inventory->FindStorageEquipmentSlot(Entry.SlotIndex) == UPDInventoryComponent::BodyArmorSlot ? 1 : 0;
+			}
+			BodyArmorSection->SetSectionTitle(FText::Format(PDInventoryUI::GetText(TEXT("BodyArmor.Title")), FText::AsNumber(Used), FText::AsNumber(Capacity)));
+		}
+	}
 	RefreshSectionTitle();
 	RefreshExternal();
 }
@@ -1445,6 +1466,7 @@ void UPDInventoryScreenWidget::SelectItem(const FPDItemInstance& Item, const int
 	{
 		BagGrid->RefreshSelection();
 	}
+	if (BodyArmorGrid) BodyArmorGrid->RefreshSelection();
 }
 
 void UPDInventoryScreenWidget::ClearItemSelection()
@@ -1455,6 +1477,7 @@ void UPDInventoryScreenWidget::ClearItemSelection()
 	{
 		BagGrid->RefreshSelection();
 	}
+	if (BodyArmorGrid) BodyArmorGrid->RefreshSelection();
 }
 
 bool UPDInventoryScreenWidget::IsItemSelected(const FPDItemInstance& Item, const int32 SlotIndex) const
@@ -1520,6 +1543,10 @@ void UPDInventoryScreenWidget::RefreshUseProgress()
 const FPDItemInstance* UPDInventoryScreenWidget::FindHoveredBagItem(int32& OutSlot) const
 {
 	OutSlot = BagGrid && Inventory ? BagGrid->GetSlotUnderCursor() : INDEX_NONE;
+	if (OutSlot == INDEX_NONE && Inventory && BodyArmorGrid && BodyArmorSection && BodyArmorSection->IsVisible())
+	{
+		OutSlot = BodyArmorGrid->GetSlotUnderCursor();
+	}
 	return OutSlot != INDEX_NONE ? Inventory->GetContainer().FindBySlot(OutSlot) : nullptr;
 }
 

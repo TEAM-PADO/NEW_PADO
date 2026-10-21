@@ -518,14 +518,11 @@ bool UPDGA_Base::ApplyGameplayEffectRecipe(
 		return false;
 	}
 
-	const FGameplayEffectSpecHandle SpecHandle = MakeEffectSpec(Recipe, Context.DamageMultiplier);
+	const FGameplayEffectSpecHandle SpecHandle = MakeEffectSpec(Recipe, Context);
 	if (!SpecHandle.IsValid())
 	{
 		return false;
 	}
-	// 새 Spec마다 이번 대상·펠릿의 부위와 명중 위치만 복사한다. 사수 ASC에는 태그를 남기지 않는다.
-	if (Context.DamagePart.IsValid()) SpecHandle.Data->AddDynamicAssetTag(Context.DamagePart);
-	if (Context.bHasHitResult) SpecHandle.Data->GetContext().AddHitResult(Context.HitResult, true);
 
 	FActiveGameplayEffectHandle ActiveHandle;
 	if (TargetAbilitySystem == SourceAbilitySystem)
@@ -601,8 +598,9 @@ bool UPDGA_Base::ResolveDefinitionForSpec(
 
 FGameplayEffectSpecHandle UPDGA_Base::MakeEffectSpec(
 	const FPDGameplayEffectRecipeStruct& Recipe,
-	float DamageMultiplier) const
+	const FPDActionExecutionContext& ExecutionContext) const
 {
+	const float DamageMultiplier = ExecutionContext.DamageMultiplier;
 	UAbilitySystemComponent* AbilitySystem =
 		GetAbilitySystemComponentFromActorInfo();
 	if (!AbilitySystem || !Recipe.EffectClass)
@@ -637,6 +635,15 @@ FGameplayEffectSpecHandle UPDGA_Base::MakeEffectSpec(
 
 	SpecHandle.Data->DynamicGrantedTags.AppendTags(Recipe.DynamicGrantedTags);
 	SpecHandle.Data->SetSetByCallerMagnitude(TAG_PD_Data_Damage_Multiplier, DamageMultiplier);
+	SpecHandle.Data->SetSetByCallerMagnitude(TAG_PD_Data_Damage_Penetration, ExecutionContext.ArmorPenetration);
+	if (ExecutionContext.bHeadHit)
+	{
+		SpecHandle.Data->AddDynamicAssetTag(TAG_PD_Damage_Part_Head);
+	}
+	if (ExecutionContext.bIgnoreArmor)
+	{
+		SpecHandle.Data->AddDynamicAssetTag(TAG_PD_Damage_IgnoreArmor);
+	}
 	// Recipe가 자기 값을 직접 들고 있으므로 같은 태그라도 GE마다 다른 값을 넣을 수 있다.
 	for (const FPDSetByCallerValueStruct& Value : Recipe.SetByCallers)
 	{

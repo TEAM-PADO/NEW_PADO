@@ -1,7 +1,6 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "GameplayTagContainer.h"
 #include "PDActionExecutionContext.generated.h"
 
 class AActor;
@@ -56,8 +55,12 @@ struct PADO_API FPDActionExecutionContext
 	float InputChargeAlpha = 1.0f;
 	/** Data.Damage에만 적용하는 배율이다. 서버 사격은 탄약 배율에 대상의 명중 부위 배율을 곱한다. */
 	float DamageMultiplier = 1.0f;
-	/** 한 대상·한 펠릿의 확정 부위. 머리는 PD.Damage.Part.Head, 그 외에는 비어 있다. */
-	FGameplayTag DamagePart;
+	/** 피해 Spec의 Data.Damage.Penetration이다. 서버 사격은 장전 탄종의 관통력이다. */
+	float ArmorPenetration = 0.0f;
+	/** 머리·얼굴 명중이다. 피해 Spec에 Damage.Part.Head를 붙여 헬멧 등급으로 계산한다. */
+	bool bHeadHit = false;
+	/** 방어 등급을 적용하지 않는 피해다(수류탄 폭발). 피해 Spec에 Damage.IgnoreArmor를 붙인다. */
+	bool bIgnoreArmor = false;
 	FHitResult HitResult;
 	bool bHasHitResult = false;
 

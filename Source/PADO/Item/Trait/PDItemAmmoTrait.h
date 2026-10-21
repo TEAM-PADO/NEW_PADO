@@ -27,6 +27,10 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Settings", meta = (ClampMin = "0.01"))
 	float DamageMultiplier = 1.0f;
 
+	/** 관통력이다. 맞은 부위의 방어 등급에서 빼고, 남은 차이만큼 피해를 절반씩 줄인다. 일반탄 0이 시험값이다. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Settings", meta = (ClampMin = "0"))
+	int32 Penetration = 0;
+
 	/**
 	 * 한 번도 장전하지 않은 무기를 R로 장전할 때 가진 탄종 중 고르는 순서다.
 	 * 작을수록 먼저 고른다(기본탄 0). 탄종 교체 목록도 이 순서로 보인다.

@@ -6,7 +6,6 @@
 #include "AbilitySystem/Definition/PDFireActionDefinition.h"
 #include "AbilitySystem/Component/PDAbilitySourceComponent.h"
 #include "AbilitySystemGlobals.h"
-#include "AI/Boss/BigOne/PDBigOne.h"
 #include "AI/RangedEnemy/PDRangedEnemy.h"
 #include "Settings/PDGameUserSettings.h"
 #include "UI/PDUISettings.h"
@@ -398,6 +397,10 @@ bool FPDRaidHUDRenderTest::RunTest(const FString&)
 		VM->NotifyConfirmedHit(EPDHitMarkerKind::Blocked, 4.f, FVector::ZeroVector);
 		SavePNG(TEXT("HUD_Blocked.png"));
 		TestEqual(TEXT("Blocked diamond stays longer than a penetrating X"), VM->HitFeedbackRemaining, UPDRaidHUDViewModel::GetHitMarkerSeconds(EPDHitMarkerKind::Blocked));
+		TestFalse(TEXT("A hit without a kill does not report a kill"), VM->bLastConfirmedHitKilled);
+		VM->NotifyConfirmedHit(EPDHitMarkerKind::Blocked, 4.f, FVector::ZeroVector, true);
+		TestTrue(TEXT("The killing hit reports the kill"), VM->bLastConfirmedHitKilled);
+		VM->NotifyConfirmedHit(EPDHitMarkerKind::Blocked, 4.f, FVector::ZeroVector);
 		TestTrue(TEXT("Penetrating X is the shortest"), UPDRaidHUDViewModel::GetHitMarkerSeconds(EPDHitMarkerKind::Penetrated) < UPDRaidHUDViewModel::GetHitMarkerSeconds(EPDHitMarkerKind::Blocked));
 		if (UserSettings)
 		{
@@ -493,7 +496,7 @@ bool FPDConfirmedHitTest::RunTest(const FString&)
 	Context.AddSourceObject(Source);
 	auto Damage = SourceASC->MakeOutgoingSpec(UPDGE_Damage::StaticClass(), 1.f, Context);
 	Damage.Data->SetSetByCallerMagnitude(TAG_PD_Data_Damage, 10.f);
-	TestFalse(TEXT("Untagged damage never invents a headshot"), Feedback->IsConfirmedHeadshot(*Damage.Data.Get()));
+	TestFalse(TEXT("Missing hit bone never invents a headshot"), Feedback->IsConfirmedHeadshot(*Damage.Data.Get()));
 	TargetASC->ApplyGameplayEffectSpecToSelf(*Damage.Data.Get());
 	TestEqual(TEXT("Confirmed enemy damage routes only to its attacker"), Feedback->Relays.Num(), 1);
 	auto* Relay = Feedback->GetRelay(PC);
@@ -501,13 +504,20 @@ bool FPDConfirmedHitTest::RunTest(const FString&)
 	FHitResult Hit;
 	Hit.BoneName = TEXT("head");
 	Damage.Data->GetContext().AddHitResult(Hit, true);
-	TestFalse(TEXT("Head bone alone does not override the server part tag"), Feedback->IsConfirmedHeadshot(*Damage.Data.Get()));
-	Damage.Data->AddDynamicAssetTag(TAG_PD_Damage_Part_Head);
-	Definition->HeadshotBones.Reset();
-	TestTrue(TEXT("Server head tag is authoritative even if the weapon setting changes"), Feedback->IsConfirmedHeadshot(*Damage.Data.Get()));
-	TestTrue(TEXT("Head hit uses the thick X"), UPDHitFeedbackSubsystem::ClassifyHit(*Damage.Data.Get(), Enemy) == EPDHitMarkerKind::Head);
-	auto* Boss = World->SpawnActor<APDBigOne>();
-	TestTrue(TEXT("Boss hits are always the plain X (no head multiplier)"), Boss && UPDHitFeedbackSubsystem::ClassifyHit(*Damage.Data.Get(), Boss) == EPDHitMarkerKind::Penetrated);
+	TestFalse(TEXT("A head bone alone is not a headshot; the server damage result decides"), Feedback->IsConfirmedHeadshot(*Damage.Data.Get()));
+	auto HeadDamage = SourceASC->MakeOutgoingSpec(UPDGE_Damage::StaticClass(), 1.f, Context);
+	HeadDamage.Data->AddDynamicAssetTag(TAG_PD_Damage_Part_Head);
+	TestTrue(TEXT("Server head result is a headshot"), Feedback->IsConfirmedHeadshot(*HeadDamage.Data.Get()));
+	FPDDamageEvent HeadEvent(*HeadDamage.Data.Get());
+	TestTrue(TEXT("Head hit uses the thick X"), UPDHitFeedbackSubsystem::ClassifyHit(HeadEvent) == EPDHitMarkerKind::Head);
+	FPDDamageEvent BodyEvent(*Damage.Data.Get());
+	TestTrue(TEXT("A body hit, or any hit on a target without a head, is the plain X"), UPDHitFeedbackSubsystem::ClassifyHit(BodyEvent) == EPDHitMarkerKind::Penetrated);
+	FPDDamageEvent BlockedHeadEvent(*HeadDamage.Data.Get());
+	BlockedHeadEvent.ArmorReductionSteps = 1;
+	TestTrue(TEXT("A head hit stopped by the helmet is a blocked diamond"), UPDHitFeedbackSubsystem::ClassifyHit(BlockedHeadEvent) == EPDHitMarkerKind::Blocked);
+	FPDDamageEvent BlockedBodyEvent(*Damage.Data.Get());
+	BlockedBodyEvent.ArmorReductionSteps = 2;
+	TestTrue(TEXT("A body hit stopped by the vest is a blocked diamond"), UPDHitFeedbackSubsystem::ClassifyHit(BlockedBodyEvent) == EPDHitMarkerKind::Blocked);
 	TestTrue(TEXT("No hit point falls back to the target"), UPDHitFeedbackSubsystem::GetHitLocation(*Damage.Data.Get(), Enemy).Equals(Enemy->GetActorLocation()));
 	Hit.bBlockingHit = true;
 	Hit.ImpactPoint = FVector(10.f, 20.f, 30.f);
@@ -515,16 +525,7 @@ bool FPDConfirmedHitTest::RunTest(const FString&)
 	TestTrue(TEXT("Damage number sits at the confirmed impact"), UPDHitFeedbackSubsystem::GetHitLocation(*Damage.Data.Get(), Enemy).Equals(FVector(10.f, 20.f, 30.f)));
 	Hit.BoneName = TEXT("spine_01");
 	Damage.Data->GetContext().AddHitResult(Hit, true);
-	TestTrue(TEXT("UI does not reinterpret hit bones when a confirmed head tag exists"), Feedback->IsConfirmedHeadshot(*Damage.Data.Get()));
-	SourceASC->AddLooseGameplayTag(TAG_PD_Damage_Part_Head);
-	auto BodyDamage = SourceASC->MakeOutgoingSpec(UPDGE_Damage::StaticClass(), 1.f, Context);
-	BodyDamage.Data->GetContext().AddHitResult(Hit, true);
-	TestFalse(TEXT("Attacker ASC head tag cannot leak into another pellet"), Feedback->IsConfirmedHeadshot(*BodyDamage.Data.Get()));
-	SourceASC->RemoveLooseGameplayTag(TAG_PD_Damage_Part_Head);
-	TestTrue(TEXT("Untagged body uses the plain X"), UPDHitFeedbackSubsystem::ClassifyHit(*BodyDamage.Data.Get(), Enemy) == EPDHitMarkerKind::Penetrated);
-	auto TaggedDamage = SourceASC->MakeOutgoingSpec(UPDGE_Damage::StaticClass(), 1.f, SourceASC->MakeEffectContext());
-	TaggedDamage.Data->AddDynamicAssetTag(TAG_PD_Damage_Part_Head);
-	TestTrue(TEXT("Head feedback needs no weapon source object or bone lookup"), Feedback->IsConfirmedHeadshot(*TaggedDamage.Data.Get()));
+	TestFalse(TEXT("Body hit stays a body hit"), Feedback->IsConfirmedHeadshot(*Damage.Data.Get()));
 	Feedback->Deinitialize();
 	TestEqual(TEXT("World cleanup releases damage listeners"), Feedback->DamageBindings.Num(), 0);
 	Instance->Shutdown();

@@ -3,8 +3,8 @@
 
 #include "AbilitySystemGlobals.h"
 #include "AbilitySystem/Attribute/PDHealthAttributeSet.h"
+#include "AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "AbilitySystem/Tag/PDAbilityGameplayTags.h"
-#include "AI/Boss/PDBossCharacterBase.h"
 #include "AI/PDAICharacterBase.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
@@ -24,12 +24,12 @@ APDHitFeedbackRelay::APDHitFeedbackRelay()
 	PrimaryActorTick.bCanEverTick = false;
 }
 
-void APDHitFeedbackRelay::ClientShowConfirmedHit_Implementation(EPDHitMarkerKind Kind, float Damage, FVector_NetQuantize Location)
+void APDHitFeedbackRelay::ClientShowConfirmedHit_Implementation(EPDHitMarkerKind Kind, float Damage, FVector_NetQuantize Location, bool bKilled)
 {
 	APlayerController* Controller = Cast<APlayerController>(GetOwner());
 	ULocalPlayer* Player = Controller ? Controller->GetLocalPlayer() : nullptr;
 	if (UPDUISubsystem* UI = Player ? Player->GetSubsystem<UPDUISubsystem>() : nullptr)
-		UI->FindOrCreateViewModel<UPDRaidHUDViewModel>()->NotifyConfirmedHit(Kind, Damage, Location);
+		UI->FindOrCreateViewModel<UPDRaidHUDViewModel>()->NotifyConfirmedHit(Kind, Damage, Location, bKilled);
 }
 
 void UPDHitFeedbackSubsystem::OnWorldBeginPlay(UWorld& World)
@@ -81,16 +81,18 @@ void UPDHitFeedbackSubsystem::HandleActorSpawned(AActor* Actor)
 
 bool UPDHitFeedbackSubsystem::IsConfirmedHeadshot(const FGameplayEffectSpec& Spec)
 {
-	FGameplayTagContainer DamageTags;
-	Spec.GetAllAssetTags(DamageTags);
-	return DamageTags.HasTagExact(TAG_PD_Damage_Part_Head);
+	// 서버 피해 계산과 같은 판정이다. 사격이 머리 명중이면 피해 Spec에 Damage.Part.Head를 붙인다.
+	FGameplayTagContainer AssetTags;
+	Spec.GetAllAssetTags(AssetTags);
+	return AssetTags.HasTagExact(TAG_PD_Damage_Part_Head);
 }
 
-EPDHitMarkerKind UPDHitFeedbackSubsystem::ClassifyHit(const FGameplayEffectSpec& Spec, const AActor* Target)
+EPDHitMarkerKind UPDHitFeedbackSubsystem::ClassifyHit(const FPDDamageEvent& Event)
 {
-	// 보스는 머리 배율이 없어 유효 명중이면 항상 X다(10-19). 막힘 판정은 아직 전투 결과가 없어 만들지 않는다.
-	if (Target && Target->IsA<APDBossCharacterBase>()) return EPDHitMarkerKind::Penetrated;
-	return IsConfirmedHeadshot(Spec) ? EPDHitMarkerKind::Head : EPDHitMarkerKind::Penetrated;
+	// 방어구에 막힌 명중은 머리를 맞혔어도 막힘이다. 막힘과 머리 여부는 모두 서버 피해 계산이 정한 값이다.
+	// 머리는 맞은 캐릭터의 머리 뼈 목록이 정하므로 머리가 없는 대상은 막힘 아니면 관통이다.
+	if (Event.WasBlockedByArmor()) return EPDHitMarkerKind::Blocked;
+	return IsConfirmedHeadshot(Event.EffectSpec) ? EPDHitMarkerKind::Head : EPDHitMarkerKind::Penetrated;
 }
 
 FVector UPDHitFeedbackSubsystem::GetHitLocation(const FGameplayEffectSpec& Spec, const AActor* Target)
@@ -107,17 +109,19 @@ void UPDHitFeedbackSubsystem::BindEnemy(AActor* Actor)
 	if (!Health || DamageBindings.Contains(Health)) return;
 	const TWeakObjectPtr<AActor> WeakTarget(Actor);
 	DamageBindings.Add(Health, Health->OnDamaged.AddWeakLambda(this,
-		[this, WeakTarget](AActor* Instigator, AActor*, const FGameplayEffectSpec& Spec, float Damage, float OldHealth, float NewHealth)
+		[this, WeakTarget](const FPDDamageEvent& Event)
 		{
-			if (!FMath::IsFinite(Damage) || Damage <= 0.f || NewHealth >= OldHealth) return;
+			if (!FMath::IsFinite(Event.Damage) || Event.Damage <= 0.f || Event.NewHealth >= Event.OldHealth) return;
 			APlayerController* Controller = nullptr;
-			if (auto* State = Cast<APlayerState>(Instigator)) Controller = State->GetPlayerController();
-			else if (auto* Pawn = Cast<APawn>(Instigator)) Controller = Cast<APlayerController>(Pawn->GetController());
-			else Controller = Cast<APlayerController>(Instigator);
+			if (auto* State = Cast<APlayerState>(Event.Instigator)) Controller = State->GetPlayerController();
+			else if (auto* Pawn = Cast<APawn>(Event.Instigator)) Controller = Cast<APlayerController>(Pawn->GetController());
+			else Controller = Cast<APlayerController>(Event.Instigator);
 			if (APDHitFeedbackRelay* Relay = GetRelay(Controller))
 			{
 				const AActor* Target = WeakTarget.Get();
-				Relay->ClientShowConfirmedHit(ClassifyHit(Spec, Target), Damage, GetHitLocation(Spec, Target));
+				// 샷건은 펠릿마다 피해가 따로 들어오므로 결과도 펠릿마다 하나다.
+				Relay->ClientShowConfirmedHit(ClassifyHit(Event), Event.Damage,
+					GetHitLocation(Event.EffectSpec, Target), Event.DepletedHealth());
 			}
 		}));
 }

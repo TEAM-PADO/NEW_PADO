@@ -47,8 +47,9 @@ public:
 	/**
 	 * 인벤토리 내용으로 칸과 타일을 다시 그린다. ReservedQuantities(칸 번호 → 수량)가 있으면 그만큼 빼고 그린다
 	 * (NPC 창에서 판매 칸에 올린 수량). 다 빠지면 그 칸은 비어 보인다.
+	 * StorageEquipmentSlot이 INDEX_NONE이면 기본 칸을, 배낭·조끼 장착칸이면 그 장비가 더한 칸을 그린다.
 	 */
-	void Refresh(const UPDInventoryComponent& Inventory, float InCellSize, bool bBackpack = false, const TMap<int32, int32>* ReservedQuantities = nullptr);
+	void Refresh(const UPDInventoryComponent& Inventory, float InCellSize, int32 StorageEquipmentSlot = INDEX_NONE, const TMap<int32, int32>* ReservedQuantities = nullptr);
 
 	/** 가방과 메고 있는 배낭 칸을 한 격자에 이어 그린다. 배낭을 메면 칸 줄이 늘어난다(인벤토리 화면·NPC 창). */
 	void RefreshCarried(const UPDInventoryComponent& Inventory, float InCellSize, const TMap<int32, int32>* ReservedQuantities = nullptr);

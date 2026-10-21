@@ -92,6 +92,12 @@ public:
 	bool IsDead() const;
 
 	/**
+	 * 공용 머리 판정이다. Target이 PADO 캐릭터이고 맞은 뼈가 그 캐릭터의 HeadHitBones에 있으면 true다.
+	 * 무기의 머리 배율과 헬멧 등급이 이 판정을 함께 쓴다. 골격마다 머리 뼈 이름이 달라서 맞은 쪽이 정한다.
+	 */
+	static bool IsHeadHit(const AActor* Target, const FHitResult& Hit);
+
+	/**
 	 * 손으로 하던 행동을 끊는다. 진행 중인 Action은 실행하지 않고 취소하고,
 	 * 누르고 있던 방아쇠를 놓고, 서버에서는 재장전을 취소한다. 서버와 이 몸을
 	 * 조종하는 머신에서 부른다.
@@ -127,6 +133,14 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|Health|Fall Damage",
 		meta = (ClampMin = "0.0", Units = "cm/s", EditCondition = "bEnableFallDamage"))
 	float MaxDamageLandingSpeed = 1600.0f;
+
+	/**
+	 * 머리·얼굴로 판정할 뼈다. 총알이 맞는 몸의 물리 에셋 바디 이름과 정확히 같아야 한다.
+	 * 보이는 몸이 따로 있으면(Health의 RagdollMeshComponent) 그 몸의 물리 에셋을 기준으로 한다.
+	 * 비우거나 물리 에셋에 없는 이름만 있으면 머리 판정이 없다. 머리 배율이 없는 보스는 BP에서 비운다.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|Combat")
+	TArray<FName> HeadHitBones = { FName(TEXT("head")) };
 
 private:
 	void ApplyFallDamage(float LandingSpeed);

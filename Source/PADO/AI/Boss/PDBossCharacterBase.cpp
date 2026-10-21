@@ -119,20 +119,19 @@ void APDBossCharacterBase::EndBossRaid()
 	NotifyPhaseChanged(PreviousPhase);
 }
 
-void APDBossCharacterBase::HandleDamaged(AActor* DamageInstigator, AActor* EffectCauser,
-	const FGameplayEffectSpec& EffectSpec, const float Damage, const float OldHealth, const float NewHealth)
+void APDBossCharacterBase::HandleDamaged(const FPDDamageEvent& Event)
 {
 	if (!HasAuthority() || !bRaidInitialized || bDeathProcessed ||
 		EncounterPhase == EPDBossEncounterPhase::RaidEnded) return;
-	APlayerState* Contributor = Cast<APlayerState>(DamageInstigator);
+	APlayerState* Contributor = Cast<APlayerState>(Event.Instigator);
 	if (!Contributor)
 	{
-		const APawn* Pawn = Cast<APawn>(DamageInstigator);
-		if (!Pawn) Pawn = Cast<APawn>(EffectCauser ? EffectCauser->GetOwner() : nullptr);
+		const APawn* Pawn = Cast<APawn>(Event.Instigator);
+		if (!Pawn) Pawn = Cast<APawn>(Event.EffectCauser ? Event.EffectCauser->GetOwner() : nullptr);
 		Contributor = Pawn ? Pawn->GetPlayerState() : nullptr;
 	}
 	if (!Contributor) return;
-	const float AppliedDamage = FMath::Min(Damage, FMath::Max(0.0f, OldHealth - NewHealth));
+	const float AppliedDamage = FMath::Min(Event.Damage, FMath::Max(0.0f, Event.OldHealth - Event.NewHealth));
 	if (AppliedDamage > 0.0f)
 	{
 		DamageContributions.FindOrAdd(Contributor) += AppliedDamage;

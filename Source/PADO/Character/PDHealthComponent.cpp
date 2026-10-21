@@ -17,6 +17,7 @@
 #include "TPSCharacterBase.h"
 #include "PADO/Character/Struct/PDLifeStateChangedMessage.h"
 #include "PADO/Character/Tag/PDCharacterGameplayTags.h"
+#include "PADO/Core/PDCollisionChannels.h"
 #include "TimerManager.h"
 
 namespace PDHealth
@@ -128,6 +129,42 @@ bool UPDHealthComponent::Kill(AActor* Instigator, AActor* EffectCauser)
 	return true;
 }
 
+void UPDHealthComponent::BeginPlay()
+{
+    Super::BeginPlay();
+    ConfigureHitBody();
+}
+
+void UPDHealthComponent::ConfigureHitBody()
+{
+    const APDCharacterBase* Character = Cast<APDCharacterBase>(GetOwner());
+    USkeletalMeshComponent* DriverMesh = Character ? Character->GetMesh() : nullptr;
+    USkeletalMeshComponent* Body = GetRagdollMesh();
+    if (!DriverMesh || !Body || Body == DriverMesh || !Body->GetPhysicsAsset())
+    {
+        return;
+    }
+
+    // 숨긴 애니메이션 원본은 보이는 몸과 체형이 달라 보이는 머리의 22~30%를 놓쳤다(10-20 실측).
+    // 총알만 보이는 몸의 물리 에셋으로 옮기고 다른 채널의 반응은 그대로 둔다.
+    // 시체가 되면 TryStartRagdoll이 두 메시의 충돌을 다시 정한다.
+    DriverMesh->SetCollisionResponseToChannel(PDCollisionChannel::Weapon, ECR_Ignore);
+    Body->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+    // 조준 판정은 탄을 막은 컴포넌트의 오브젝트 타입(Pawn)으로 대상인지 가린다. 몸이 원본의 역할을
+    // 넘겨받으므로 같은 타입이어야 한다. 다르면 총알이 몸에서 벽처럼 멈추고 피해가 들어가지 않는다.
+    Body->SetCollisionObjectType(DriverMesh->GetCollisionObjectType());
+    Body->SetCollisionResponseToAllChannels(ECR_Ignore);
+    Body->SetCollisionResponseToChannel(PDCollisionChannel::Weapon, ECR_Block);
+
+    // AI 사격은 서버가 판정한다. 호스트 화면에 없는 몸도 자세와 물리 바디를 갱신해야
+    // 맞는 자리가 실제 자세와 같다. 클라이언트는 보이는 대상만 쏘므로 기존 설정을 둔다.
+    if (GetOwner()->HasAuthority())
+    {
+        Body->VisibilityBasedAnimTickOption =
+            EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+    }
+}
+
 void UPDHealthComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
     bEndingPlay = true;
@@ -161,13 +198,7 @@ void UPDHealthComponent::OnRep_LifeState(const FPDLifeStateStruct& PreviousLifeS
 	ApplyLifeState();
 }
 
-void UPDHealthComponent::HandleDamaged(
-	AActor* Instigator,
-	AActor* EffectCauser,
-	const FGameplayEffectSpec& EffectSpec,
-	float Damage,
-	float OldHealth,
-	float NewHealth)
+void UPDHealthComponent::HandleDamaged(const FPDDamageEvent& Event)
 {
 	AActor* Owner = GetOwner();
 	if (!Owner || !Owner->HasAuthority())
@@ -175,21 +206,21 @@ void UPDHealthComponent::HandleDamaged(
 		return;
 	}
 
-	if (LifeState.State == EPDLifeState::Alive && NewHealth <= 0.0f)
+	if (LifeState.State == EPDLifeState::Alive && Event.NewHealth <= 0.0f)
 	{
 		SetLifeState(
 			bCanBeDowned ? EPDLifeState::Downed : EPDLifeState::Dead,
-			Instigator,
-			EffectCauser);
+			Event.Instigator,
+			Event.EffectCauser);
 	}
 	else if (LifeState.State == EPDLifeState::Downed)
 	{
-        LifeState.DownedHealth = FMath::Max(0.0f, GetDownedHealth() - Damage);
+        LifeState.DownedHealth = FMath::Max(0.0f, GetDownedHealth() - Event.Damage);
         LifeState.DownedHealthServerTime = GetServerTime();
         Owner->ForceNetUpdate();
         if (LifeState.DownedHealth <= 0.0f)
         {
-            SetLifeState(EPDLifeState::Dead, Instigator, EffectCauser);
+            SetLifeState(EPDLifeState::Dead, Event.Instigator, Event.EffectCauser);
         }
         else if (!LifeState.Reviver)
         {

@@ -16,4 +16,7 @@ public:
 	static FGameplayAttribute MakeGameplayAttribute(TSubclassOf<UAttributeSet> AttributeSetClass, FName AttributeName);
 	UFUNCTION(BlueprintCallable, Category = "PD|Item|Authoring")
 	static bool ValidateItemDefinition(UPDItemDefinition* Definition, FString& OutError);
+	/** 탄창 특성의 재장전 몽타주에서 충전이 일어나는 시각(재생 속도 1 기준)이다. 탄창이나 몽타주가 없으면 0이다. */
+	UFUNCTION(BlueprintPure, Category = "PD|Item|Authoring")
+	static float GetReloadCompleteTime(const UPDItemDefinition* Definition);
 };

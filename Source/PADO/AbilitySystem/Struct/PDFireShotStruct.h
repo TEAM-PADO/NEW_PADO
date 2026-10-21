@@ -43,7 +43,46 @@ struct PADO_API FPDFireShotHitStruct
 };
 
 /**
+ * 한 발이 그은 판정 선 하나다. 산탄 무기는 한 발에 산탄 수만큼 있고, 나머지
+ * 총기는 하나다. 맞은 대상과 머리/몸통은 선마다 따로 판정한다.
+ */
+USTRUCT()
+struct PADO_API FPDFireShotTraceStruct
+{
+	GENERATED_BODY()
+
+	/** 판정 선분의 시작점이다. */
+	UPROPERTY()
+	FVector_NetQuantize TraceStart = FVector::ZeroVector;
+
+	/** 이 선이 멈춘 곳이다. 막혔으면 표면, 빗나갔으면 사거리 끝이다. */
+	UPROPERTY()
+	FVector_NetQuantize ShotEnd = FVector::ZeroVector;
+
+	UPROPERTY()
+	FVector_NetQuantizeNormal ImpactNormal = FVector::ZeroVector;
+
+	UPROPERTY()
+	TObjectPtr<UPhysicalMaterial> PhysMaterial;
+
+	UPROPERTY()
+	bool bBlockingHit = false;
+
+	/** Targeting이 이 선이 멈춘 곳을 만들었는가. 선을 긋는 방식만 만든다. */
+	UPROPERTY()
+	bool bHasShotResult = false;
+
+	/** 이 선에 관여한 대상이다. 수집 순서 그대로이며, 충돌 결과가 있는 첫 항목이 첫 명중이다. */
+	UPROPERTY()
+	TArray<FPDFireShotHitStruct> Hits;
+
+	void SetShotResult(const FHitResult& ShotResult);
+	FHitResult MakeShotResult() const;
+};
+
+/**
  * 쏜 머신이 판정한 한 발이다. 서버는 이것을 그대로 적용하고 관찰자에게 전달한다.
+ * 탄약 소비, 막힘, 지연 한계는 발 단위로 한 번 판단해 모든 판정 선에 같이 적용한다.
  *
  * 발사 시각은 싣지 않는다. 받는 쪽이 쓸 곳이 없다. 명중 인정 한계는 서버가 잰
  * 핑으로 판단하고, 관찰자는 도착하는 대로 보여 준다.
@@ -60,33 +99,9 @@ struct PADO_API FPDFireShotStruct
 	UPROPERTY()
 	int32 ShotIndex = 0;
 
-	/** 판정 선분의 시작점이다. */
+	/** 이 발의 판정 선이다. 산탄 수(PelletsPerShot)만큼 있다. */
 	UPROPERTY()
-	FVector_NetQuantize TraceStart = FVector::ZeroVector;
-
-	/** 이번 발이 멈춘 곳이다. 막혔으면 표면, 빗나갔으면 사거리 끝이다. */
-	UPROPERTY()
-	FVector_NetQuantize ShotEnd = FVector::ZeroVector;
-
-	UPROPERTY()
-	FVector_NetQuantizeNormal ImpactNormal = FVector::ZeroVector;
-
-	UPROPERTY()
-	TObjectPtr<UPhysicalMaterial> PhysMaterial;
-
-	UPROPERTY()
-	bool bBlockingHit = false;
-
-	/** Targeting이 이번 발이 멈춘 곳을 만들었는가. 선을 긋는 방식만 만든다. */
-	UPROPERTY()
-	bool bHasShotResult = false;
-
-	/** 관여한 대상이다. 수집 순서 그대로이며, 충돌 결과가 있는 첫 항목이 첫 명중이다. */
-	UPROPERTY()
-	TArray<FPDFireShotHitStruct> Hits;
-
-	void SetShotResult(const FHitResult& ShotResult);
-	FHitResult MakeShotResult() const;
+	TArray<FPDFireShotTraceStruct> Traces;
 };
 
 /** 한 번에 보내는 발 묶음이다. 한 묶음은 한 Ability Spec에서만 나온다. */

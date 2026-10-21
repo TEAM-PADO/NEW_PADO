@@ -5,7 +5,9 @@ void UPDCombatAttributeSet::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME_CONDITION_NOTIFY(UPDCombatAttributeSet, AttackPower, COND_None, REPNOTIFY_Always);
-	DOREPLIFETIME_CONDITION_NOTIFY(UPDCombatAttributeSet, Defense, COND_None, REPNOTIFY_Always);
+	DOREPLIFETIME_CONDITION_NOTIFY(UPDCombatAttributeSet, HeadArmorGrade, COND_None, REPNOTIFY_Always);
+	DOREPLIFETIME_CONDITION_NOTIFY(UPDCombatAttributeSet, BodyArmorGrade, COND_None, REPNOTIFY_Always);
+	DOREPLIFETIME_CONDITION_NOTIFY(UPDCombatAttributeSet, GunDamageBonus, COND_None, REPNOTIFY_Always);
 }
 void UPDCombatAttributeSet::PreAttributeChange(const FGameplayAttribute& Attribute, float& Value)
 {
@@ -21,7 +23,15 @@ void UPDCombatAttributeSet::OnRep_AttackPower(const FGameplayAttributeData& OldV
 {
 	GAMEPLAYATTRIBUTE_REPNOTIFY(UPDCombatAttributeSet, AttackPower, OldValue);
 }
-void UPDCombatAttributeSet::OnRep_Defense(const FGameplayAttributeData& OldValue)
+void UPDCombatAttributeSet::OnRep_HeadArmorGrade(const FGameplayAttributeData& OldValue)
 {
-	GAMEPLAYATTRIBUTE_REPNOTIFY(UPDCombatAttributeSet, Defense, OldValue);
+	GAMEPLAYATTRIBUTE_REPNOTIFY(UPDCombatAttributeSet, HeadArmorGrade, OldValue);
+}
+void UPDCombatAttributeSet::OnRep_BodyArmorGrade(const FGameplayAttributeData& OldValue)
+{
+	GAMEPLAYATTRIBUTE_REPNOTIFY(UPDCombatAttributeSet, BodyArmorGrade, OldValue);
+}
+void UPDCombatAttributeSet::OnRep_GunDamageBonus(const FGameplayAttributeData& OldValue)
+{
+	GAMEPLAYATTRIBUTE_REPNOTIFY(UPDCombatAttributeSet, GunDamageBonus, OldValue);
 }

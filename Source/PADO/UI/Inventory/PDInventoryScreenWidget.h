@@ -302,6 +302,13 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UPDInventorySlotGridWidget> BagGrid;
 
+	/** 조끼가 더한 칸이다. 조끼 칸이 없으면 숨긴다. */
+	UPROPERTY(Transient)
+	TObjectPtr<UPDInventorySectionWidget> BodyArmorSection;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UPDInventorySlotGridWidget> BodyArmorGrid;
+
 
 	UPROPERTY(Transient)
 	TObjectPtr<UPDInventorySectionWidget> ExternalSection;

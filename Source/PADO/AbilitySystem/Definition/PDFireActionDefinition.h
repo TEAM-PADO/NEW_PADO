@@ -45,18 +45,13 @@ public:
 
 	virtual TSubclassOf<UPDGA_Base> GetAbilityClass() const override;
 
-	/** 무기의 뼈 설정을 공용 부위 태그로 변환한다. 피해·방어·UI에는 이 결과를 전달한다. */
-	FGameplayTag GetHitPartTag(const FHitResult& Hit) const;
-	/** 부위 태그로 피해 배율을 결정한다. */
-	float GetHitDamageMultiplier(FGameplayTag DamagePart) const;
-	/** 기존 호출자도 같은 부위 태그 판정을 사용한다. */
-	float GetHitDamageMultiplier(const FHitResult& Hit) const;
+	/** 머리 명중에 곱할 배율이다. 잘못된 값이면 1이다. */
+	float GetHeadshotDamageMultiplier() const;
 
-	/** 정확히 일치하는 뼈만 머리로 취급한다. 빈 목록이면 헤드샷을 사용하지 않는다. */
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Fire|Damage")
-	TArray<FName> HeadshotBones = { FName(TEXT("head")) };
-
-	/** 탄약 배율이 적용된 피해에 추가로 곱한다. 기획 시험값은 2.5배다. */
+	/**
+	 * 머리 명중이면 탄약 배율이 적용된 피해에 추가로 곱한다. 기획 시험값은 2.5배다.
+	 * 머리인지는 맞은 캐릭터가 정한다(APDCharacterBase::IsHeadHit).
+	 */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Fire|Damage", meta = (ClampMin = "0.01"))
 	float HeadshotDamageMultiplier = 2.5f;
 
@@ -73,6 +68,19 @@ public:
 		Category = "Fire",
 		meta = (ClampMin = "0.001", UIMin = "0.02", UIMax = "2.0", Units = "s"))
 	float ShotInterval = 0.1f;
+
+	/**
+	 * 한 발에 나가는 판정 선 수다. 샷건은 산탄 수, 나머지 총기는 1이다.
+	 * 산탄마다 퍼짐 방향을 따로 뽑고 맞은 대상과 부위를 따로 판정한다. 탄약 소비와
+	 * OnExecuteStart는 발마다 한 번이고, OnTrace는 선마다, OnExecute는 선의 대상마다다.
+	 * 2 이상이면 탄착 연출처럼 이번 발 결과를 쓰는 Fragment는 OnTrace에 둔다.
+	 */
+	UPROPERTY(
+		EditDefaultsOnly,
+		BlueprintReadOnly,
+		Category = "Fire",
+		meta = (ClampMin = "1", UIMax = "16"))
+	int32 PelletsPerShot = 1;
 
 	/** 점사 한 번에 나가는 발 수다. */
 	UPROPERTY(

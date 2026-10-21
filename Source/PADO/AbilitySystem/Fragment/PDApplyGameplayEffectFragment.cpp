@@ -108,6 +108,15 @@ bool UPDApplyGameplayEffectFragment::PrepareDeferredExecution(
 	DeferredEffectSpec.Data->DynamicGrantedTags.AppendTags(
 		EffectRecipe.DynamicGrantedTags);
 	DeferredEffectSpec.Data->SetSetByCallerMagnitude(TAG_PD_Data_Damage_Multiplier, Context.DamageMultiplier);
+	DeferredEffectSpec.Data->SetSetByCallerMagnitude(TAG_PD_Data_Damage_Penetration, Context.ArmorPenetration);
+	if (Context.bHeadHit)
+	{
+		DeferredEffectSpec.Data->AddDynamicAssetTag(TAG_PD_Damage_Part_Head);
+	}
+	if (Context.bIgnoreArmor)
+	{
+		DeferredEffectSpec.Data->AddDynamicAssetTag(TAG_PD_Damage_IgnoreArmor);
+	}
 	for (const FPDSetByCallerValueStruct& Value : EffectRecipe.SetByCallers)
 	{
 		DeferredEffectSpec.Data->SetSetByCallerMagnitude(

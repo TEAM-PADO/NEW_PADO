@@ -10,6 +10,7 @@
 class APlayerController;
 class UPDHealthAttributeSet;
 struct FGameplayEffectSpec;
+struct FPDDamageEvent;
 
 /** 서버의 확정 결과만 소유 클라이언트에 전달하는 UI 연출용 채널. 게임 판정은 변경하지 않는다. */
 UCLASS(NotPlaceable, Transient)
@@ -18,9 +19,12 @@ class PADO_API APDHitFeedbackRelay : public AActor
 	GENERATED_BODY()
 public:
 	APDHitFeedbackRelay();
-	/** 서버가 확정한 피해량과 맞은 자리를 함께 보냅니다. 피해 숫자는 화면에서 다시 계산하지 않습니다. */
+	/**
+	 * 서버가 확정한 명중 종류·피해량·맞은 자리와, 이 명중으로 대상의 체력이 0이 됐는지(처치)를 함께 보냅니다.
+	 * 피해 숫자는 화면에서 다시 계산하지 않습니다.
+	 */
 	UFUNCTION(Client, Unreliable)
-	void ClientShowConfirmedHit(EPDHitMarkerKind Kind, float Damage, FVector_NetQuantize Location);
+	void ClientShowConfirmedHit(EPDHitMarkerKind Kind, float Damage, FVector_NetQuantize Location, bool bKilled);
 };
 
 /** 기존 AI 체력의 확정 피해 이벤트를 구독한다. 빗나감·벽·예측 사격에는 반응하지 않는다. */
@@ -31,10 +35,10 @@ class PADO_API UPDHitFeedbackSubsystem : public UWorldSubsystem
 public:
 	virtual void OnWorldBeginPlay(UWorld& World) override;
 	virtual void Deinitialize() override;
-	/** 서버 피해 Spec의 PD.Damage.Part.Head만 읽는다. 뼈 이름이나 무기 설정을 UI에서 재판정하지 않는다. */
+	/** 서버가 피해 Spec에 남긴 머리 명중 표시(Damage.Part.Head)를 읽습니다. */
 	static bool IsConfirmedHeadshot(const FGameplayEffectSpec& Spec);
-	/** 보스는 머리 배율이 없어 항상 관통 X입니다. 막힘은 전투의 명중 결과(L-11)가 생기면 그 값을 따릅니다. */
-	static EPDHitMarkerKind ClassifyHit(const FGameplayEffectSpec& Spec, const AActor* Target);
+	/** 방어구에 막혔으면 머리여도 막힘, 아니면 머리·관통입니다. 대상 종류로 따로 나누지 않습니다. */
+	static EPDHitMarkerKind ClassifyHit(const FPDDamageEvent& Event);
 	/** 맞은 자리입니다. 명중 정보가 없으면 대상 위치입니다. */
 	static FVector GetHitLocation(const FGameplayEffectSpec& Spec, const AActor* Target);
 private:
