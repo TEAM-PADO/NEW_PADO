@@ -3,13 +3,14 @@
 // - 시야 기반 표적 선택(활동 가능 가시자 → 최근 목격 활동 가능자 → 가시 기절자)
 // - 활동 가능 플레이어별 마지막 목격 위치의 5초 기억
 // - 이동 요청 ID별 경로 이동 실패 기록
-// - 보이는 활동 가능 표적에 대한 공격 가능 여부
+// - 활동 가능 표적의 시야·마지막 목격 정보로 공격 선택 정보 구성과 공격 가능 여부
 // - 활동 구역 내 활동 가능 플레이어 부재 시간과 복귀 조건
 #pragma once
 
 #include "CoreMinimal.h"
 #include "AIController.h"
 #include "PADO/AI/Boss/PDBossCharacterBase.h"
+#include "PADO/AI/Boss/BigOne/Struct/PDBigOneAttackContext.h"
 #include "PDBigOneAIController.generated.h"
 
 class APDBigOne;
@@ -36,8 +37,10 @@ public:
 	/** 교전 중 활동 구역에 활동 가능한 플레이어가 복귀 대기 시간 동안 없었다. */
 	bool ShouldReturnHome() const;
 	EPDBossEncounterPhase GetEncounterPhase() const;
-	/** 교전 중 보이는 활동 가능 표적에게 보스가 지금 공격을 시작할 수 있다. */
+	/** 교전 중 활동 가능 표적에게 보스가 지금 공격을 시작할 수 있다. 보이면 부채꼴·도약, 가려졌으면 돌진. */
 	bool CanAttack() const { return bCanAttack; }
+	/** 현재 활동 가능 표적의 시야·마지막 목격 정보를 채운다. 표적이 없거나 기절·사망·이탈이면 false. */
+	bool GetAttackContext(FPDBigOneAttackContext& OutContext) const;
 	/** 해당 이동 요청이 경로 이동 중 실패했으면 실패 시각을 돌려준다. 중단·새 요청 교체는 실패로 보지 않는다. */
 	bool GetMoveFailureTime(FAIRequestID RequestID, float& OutFailureTime) const;
 	virtual void OnMoveCompleted(FAIRequestID RequestID, const FPathFollowingResult& Result) override;
