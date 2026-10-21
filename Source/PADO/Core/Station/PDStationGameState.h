@@ -31,6 +31,14 @@ public:
 	UFUNCTION(BlueprintPure, Category = "PADO|Station")
 	bool CanHostStartRaid() const;
 
+	/**
+	 * 현재 캠프 플레이 문맥에 속한 참가자인지 기존 복제 상태로 조회합니다.
+	 * 준비 여부와 무관하며 출격·나가기 승인부터 false입니다. 물품·서비스 사용 허가를 대신하지 않습니다.
+	 * 최초 연결·Pawn 교체 때 직접 조회하고, 이후 OnStationStateChanged에서 다시 조회합니다.
+	 */
+	UFUNCTION(BlueprintPure, Category = "PADO|Station")
+	bool IsPlayerInCamp(const APlayerState* Player) const;
+
 	/** 전달용 버리기 및 줍기를 연결할 때 서버에서 호출하는 준비 상태 검사입니다. */
 	UFUNCTION(BlueprintPure, Category = "PADO|Station")
 	bool CanExchangeItems(APlayerState* Player) const;

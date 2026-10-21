@@ -403,11 +403,12 @@ namespace PDGameFlowDebug
 			StationState->GetExitVoteRemainingSeconds(), StationState->GetExitVoteRetryRemainingSeconds()));
 		for (const FPDStationParticipant& Participant : Snapshot.Participants)
 		{
-			WriteMessage(FString::Printf(TEXT("Player=%s, Host=%s, Ready=%s, ExitVoteResponse=%s, Leaving=%s"),
+			WriteMessage(FString::Printf(TEXT("Player=%s, Host=%s, Ready=%s, ExitVoteResponse=%s, Leaving=%s, InCamp=%s"),
 				IsValid(Participant.PlayerState) ? *Participant.PlayerState->GetPlayerName() : TEXT("Awaiting PlayerState replication"),
 				Participant.bHost ? TEXT("Yes") : TEXT("No"), Participant.bReady ? TEXT("Yes") : TEXT("No"),
 				*StaticEnum<EPDStationExitVoteResponse>()->GetNameStringByValue(static_cast<int64>(Participant.ExitVoteResponse)),
-				Participant.bLeaving ? TEXT("Yes") : TEXT("No")));
+				Participant.bLeaving ? TEXT("Yes") : TEXT("No"),
+				StationState->IsPlayerInCamp(Participant.PlayerState) ? TEXT("Yes") : TEXT("No")));
 		}
 	}
 
