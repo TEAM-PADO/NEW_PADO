@@ -150,6 +150,9 @@ void UPDHealthComponent::ConfigureHitBody()
     // 시체가 되면 TryStartRagdoll이 두 메시의 충돌을 다시 정한다.
     DriverMesh->SetCollisionResponseToChannel(PDCollisionChannel::Weapon, ECR_Ignore);
     Body->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+    // 조준 판정은 탄을 막은 컴포넌트의 오브젝트 타입(Pawn)으로 대상인지 가린다. 몸이 원본의 역할을
+    // 넘겨받으므로 같은 타입이어야 한다. 다르면 총알이 몸에서 벽처럼 멈추고 피해가 들어가지 않는다.
+    Body->SetCollisionObjectType(DriverMesh->GetCollisionObjectType());
     Body->SetCollisionResponseToAllChannels(ECR_Ignore);
     Body->SetCollisionResponseToChannel(PDCollisionChannel::Weapon, ECR_Block);
 

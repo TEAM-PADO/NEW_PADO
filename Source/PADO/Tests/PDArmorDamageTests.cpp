@@ -9,6 +9,7 @@
 #include "PADO/AbilitySystem/Effect/PDExecCalc_Damage.h"
 #include "PADO/AbilitySystem/Effect/PDGE_Damage.h"
 #include "PADO/AbilitySystem/Tag/PDAbilityGameplayTags.h"
+#include "PADO/AbilitySystem/Targeting/PDTargetingCollision.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "PADO/Character/PDHealthComponent.h"
 #include "PADO/Core/PDCollisionChannels.h"
@@ -216,6 +217,10 @@ bool FPDVisibleBodyTakesBulletsTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("원본의 충돌 켜짐 상태는 그대로다."), Driver->GetCollisionEnabled(), DriverEnabled);
 	TestEqual(TEXT("보이는 몸은 질의 충돌만 켠다."), Body->GetCollisionEnabled(), ECollisionEnabled::QueryOnly);
 	TestEqual(TEXT("보이는 몸은 총알을 막는다."), Body->GetCollisionResponseToChannel(PDCollisionChannel::Weapon), ECR_Block);
+	// 총기 판정은 막은 컴포넌트의 오브젝트 타입으로 대상을 가린다. 다르면 몸이 벽처럼 탄을 멈춘다.
+	TestEqual(TEXT("보이는 몸은 원본과 같은 오브젝트 타입이다."), Body->GetCollisionObjectType(), Driver->GetCollisionObjectType());
+	TestTrue(TEXT("총기 판정(Pawn 대상)이 보이는 몸에 맞은 탄을 명중으로 본다."), PDTargetingCollision::IsTargetObjectType(
+		Body, FCollisionObjectQueryParams(TArray<TEnumAsByte<EObjectTypeQuery>>{ UEngineTypes::ConvertToObjectType(ECC_Pawn) })));
 	TestEqual(TEXT("보이는 몸은 시야를 막지 않는다."), Body->GetCollisionResponseToChannel(ECC_Visibility), ECR_Ignore);
 	TestEqual(TEXT("보이는 몸은 카메라를 막지 않는다."), Body->GetCollisionResponseToChannel(ECC_Camera), ECR_Ignore);
 	TestEqual(TEXT("보이는 몸은 다른 몸과 부딪히지 않는다."), Body->GetCollisionResponseToChannel(ECC_Pawn), ECR_Ignore);
