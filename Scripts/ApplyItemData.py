@@ -1,8 +1,13 @@
-"""Apply Plan/데이터/Weapons.csv, Ammo.csv and Items.csv to the item definitions.
+"""Apply Plan/데이터/Weapons.csv, Ammo.csv, Gear.csv and Items.csv to the item definitions.
 
 - Weapons.csv / Ammo.csv: weapon and ammo function values. Creates the weapon/ammo definitions those
   tables need and do not exist yet (shotgun, shotgun ammo, sniper advanced ammo, the shotgun's own
   fire/tracer cues) by duplicating the closest existing asset.
+- Gear.csv: armor grade of vests and helmets, and the slots/weight a backpack or vest adds. Creates the
+  tier 2/3 definitions from the tier 1 one of the same kind (same worn meshes; each tier wears its own
+  mesh copies, see ConfigureEquipmentVisuals.py). Both use the same Worn Container trait. Gear.csv gives a
+  backpack's totals that replace the base inventory (InventorySlots, CarryWeight), so its trait stores
+  total − base; a vest's InventorySlots/CarryWeight are already what it adds and go in as they are.
 - Items.csv: DisplayName, MaxStackSize and Weight of every definition under /Game/PADO/Item/Definition,
   matched by ItemId. Items.csv rows without a definition and definitions without a row are reported,
   not created. Prices, unlocks and recipes are not item definition fields and are not touched.
@@ -296,6 +301,89 @@ def apply_weapons(weapon_rows):
                        'saved': created or after != before})
 
 
+EQUIPMENT = DEFINITIONS + 'Equipment/'
+# Gear.csv SlotType -> combat attribute its ArmorGrade goes to. Backpacks protect nothing.
+ARMOR_ATTRIBUTES = {'Armor': 'BodyArmorGrade', 'Helmet': 'HeadArmorGrade', 'Backpack': None}
+
+
+def gear_asset_name(item_id):
+    """Item.Id.Equipment.Vest.Advanced -> DA_Item_Vest_Advanced, as the tier 1 definitions are named."""
+    parts = item_id.split('.')
+    return 'DA_Item_' + parts[-2] + '_' + parts[-1]
+
+
+def gear_values(asset):
+    equipment = trait_of(asset, unreal.PDItemEquipmentTrait)
+    values = {'item_id': tag_name(asset.get_editor_property('item_id')),
+              'stats': sorted((str(m.get_editor_property('attribute').get_editor_property('attribute_name')),
+                               round(m.get_editor_property('magnitude'), 4))
+                              for m in equipment.get_editor_property('stat_modifiers'))}
+    containers = [t for t in asset.get_editor_property('traits') if isinstance(t, unreal.PDItemContainerTrait)]
+    if containers:
+        values['added_slots'] = containers[0].get_editor_property('slot_capacity')
+        values['added_weight'] = round(containers[0].get_editor_property('additional_max_weight'), 4)
+    return values
+
+
+def set_container(asset, slots, weight):
+    """Gives the definition one Worn Container trait with these added slots/weight, or none for 0 slots."""
+    traits = [t for t in asset.get_editor_property('traits') if not isinstance(t, unreal.PDItemContainerTrait)]
+    containers = [t for t in asset.get_editor_property('traits') if isinstance(t, unreal.PDItemContainerTrait)]
+    if slots > 0:
+        container = containers[0] if containers else unreal.new_object(unreal.PDItemContainerTrait, outer=asset)
+        container.set_editor_property('slot_capacity', slots)
+        container.set_editor_property('additional_max_weight', weight)
+        traits.append(container)
+    asset.set_editor_property('traits', traits)
+
+
+def apply_gear(gear_rows):
+    inventory = unreal.get_default_object(unreal.PDInventoryComponent)
+    base_slots = inventory.get_editor_property('slot_capacity')
+    base_weight = inventory.get_editor_property('max_weight')
+    for name, row in gear_rows.items():
+        asset_name = gear_asset_name(row['ItemId'])
+        tier1_name = gear_asset_name(row['ItemId'].rsplit('.', 1)[0] + '.Basic')
+        if asset_name == tier1_name:
+            asset, created = unreal.load_asset(EQUIPMENT + asset_name), False
+        else:
+            asset, created = duplicate(EQUIPMENT + tier1_name, EQUIPMENT + asset_name)
+        before = gear_values(asset)
+        asset.modify()
+        if created:
+            asset.set_editor_property('item_id', tag(row['ItemId']))
+        elif before['item_id'] != row['ItemId']:
+            raise RuntimeError(asset.get_path_name() + ': ItemId does not match Gear.csv ' + row['ItemId'])
+
+        # Armor grade replaces the grade modifiers; other stats are kept. Python cannot edit structs
+        # inside arrays, so the list is rebuilt.
+        equipment = trait_of(asset, unreal.PDItemEquipmentTrait)
+        modifiers = [unreal.PDEquipmentStatModifier(attribute=m.get_editor_property('attribute'),
+                                                    operation=m.get_editor_property('operation'),
+                                                    magnitude=m.get_editor_property('magnitude'))
+                     for m in equipment.get_editor_property('stat_modifiers')
+                     if str(m.get_editor_property('attribute').get_editor_property('attribute_name'))
+                     not in ('HeadArmorGrade', 'BodyArmorGrade')]
+        attribute_name, grade = ARMOR_ATTRIBUTES[row['SlotType']], float(row['ArmorGrade'])
+        if attribute_name and grade > 0.0:
+            modifiers.append(unreal.PDEquipmentStatModifier(
+                attribute=unreal.PDItemAuthoringLibrary.make_gameplay_attribute(unreal.PDCombatAttributeSet, attribute_name),
+                magnitude=grade))
+        equipment.set_editor_property('stat_modifiers', modifiers)
+
+        if row['SlotType'] == 'Backpack':
+            set_container(asset, int(row['InventorySlots']) - base_slots, float(row['CarryWeight']) - base_weight)
+        elif row['SlotType'] == 'Armor':
+            set_container(asset, int(row['InventorySlots']), float(row['CarryWeight']))
+
+        validate(asset)
+        after = gear_values(asset)
+        if created or after != before:
+            save(asset)
+        report.append({'asset': asset_name, 'row': name, 'created': created, 'before': before, 'after': after,
+                       'saved': created or after != before})
+
+
 def common_values(asset):
     return {
         'display_name': str(asset.get_editor_property('display_name')),
@@ -342,6 +430,7 @@ def apply_items(item_rows):
 ensure_cues()
 apply_ammo(rows('Ammo.csv'))
 apply_weapons(rows('Weapons.csv'))
+apply_gear(rows('Gear.csv'))
 apply_items(rows('Items.csv'))
 report_editor_sockets()
 print('ITEM_DATA=' + json.dumps(report, ensure_ascii=False))

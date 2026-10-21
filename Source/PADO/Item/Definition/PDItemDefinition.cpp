@@ -163,11 +163,12 @@ bool UPDItemDefinition::Validate(FString& OutError) const
 		OutError = TEXT("Equipment must have MaxStackSize = 1.");
 		return false;
 	}
+	// 배낭과 조끼가 수납을 더한다. 배낭에는 반드시 있고, 조끼는 있을 때만 칸을 더한다.
 	const UPDItemContainerTrait* Container = FindTrait<UPDItemContainerTrait>();
-	if ((Container && GetEquipmentType() != EPDEquipmentType::Backpack) ||
-		(GetEquipmentType() == EPDEquipmentType::Backpack && !Container))
+	const bool bCanStore = GetEquipmentType() == EPDEquipmentType::Backpack || GetEquipmentType() == EPDEquipmentType::BodyArmor;
+	if ((Container && !bCanStore) || (GetEquipmentType() == EPDEquipmentType::Backpack && !Container))
 	{
-		OutError = TEXT("Worn Container and Backpack equipment must be configured together.");
+		OutError = TEXT("Worn Container goes on Backpack (required) or BodyArmor equipment only.");
 		return false;
 	}
 
