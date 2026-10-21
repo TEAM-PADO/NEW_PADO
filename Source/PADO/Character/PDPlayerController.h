@@ -8,6 +8,7 @@
 #include "Core/Profile/Struct/PDProfileCheckpoint.h"
 #include "Core/Profile/Struct/PDProfileData.h"
 #include "Core/Profile/Struct/PDProfileSaveResult.h"
+#include "Core/Station/Struct/PDRegionAccessResult.h"
 #include "PDPlayerController.generated.h"
 
 class ATPSCharacterBase;
@@ -26,6 +27,7 @@ struct FPDServiceCommittedSnapshot;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FPDInputRequestedSignature);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FPDStationRequestResult, FName, Request, bool, bSuccess, const FString&, Reason);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDStationRegionResult, const FPDRegionAccessResult&, Result);
 
 /**
  * 플레이어 입력을 받아 지금 빙의한 ATPSCharacterBase에 의도로 전달한다.
@@ -73,6 +75,14 @@ public:
 	/** 방장의 출격 승인을 서버에 요청합니다. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|Station")
 	void RequestStartStationRaid();
+
+	/** UI가 선택한 ID만 전달합니다. 임의 맵 경로나 개인 해금 값은 받지 않습니다. */
+	UFUNCTION(BlueprintCallable, Category = "PADO|Station")
+	void RequestSelectStationRegion(FName RegionId);
+
+	/** 지역 선택 결과의 코드·미해금 대상 통지입니다. 확정 선택은 GameState 복제를 읽습니다. */
+	UPROPERTY(BlueprintAssignable, Category = "PADO|Station")
+	FPDStationRegionResult OnStationRegionResult;
 
 	/** 기존 UI 이행용이며 교환 완료 대신 종료 투표 응답을 사용하도록 거절 사유를 알립니다. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|Station", meta = (DeprecatedFunction, DeprecationMessage = "Use RequestRespondStationExitVote."))
@@ -153,6 +163,7 @@ private:
 	friend class FPDRaidDepartureTest;
 	friend class FPDRaidSpectatingTest;
 	friend class FPDNPCProfileLinkTest;
+	friend class FPDStationRegionsTest;
 	/** NPC 내부 이벤트를 현재 Controller의 서버 프로필로 연결하며 맵 종료 시 구독을 해제합니다. */
 	FDelegateHandle NPCProgressCommittedHandle;
 	TWeakObjectPtr<UPDSessionProfileSubsystem> NPCProfileSubsystem;
@@ -225,6 +236,12 @@ private:
 
 	UFUNCTION(Server, Reliable)
 	void ServerStartStationRaid();
+
+	UFUNCTION(Server, Reliable)
+	void ServerSelectStationRegion(FName RegionId);
+
+	UFUNCTION(Client, Reliable)
+	void ClientStationRegionResult(const FPDRegionAccessResult& Result);
 
 	UFUNCTION(Server, Reliable)
 	void ServerRespondStationExitVote(FGuid VoteId, bool bAgree);

@@ -178,6 +178,7 @@ private:
 	/** 공격 패턴을 고르고 도약 착지점·돌진 종료점을 OutGoal에 넣는다. 사전 검사 실패 시 해당 패턴 재검사를 제한한다. */
 	EPDBigOneAttackPattern SelectAttack(const FPDBigOneAttackContext& Context, FVector& OutGoal);
 	void BeginTelegraph(EPDBigOneAttackPattern Pattern, const FVector& FacingPoint, const FVector& LockedGoal, float TelegraphSeconds);
+	void UpdateTelegraphFacing(float DeltaSeconds);
 	void FinishAttack(float RecoverySeconds);
 	void SetAttackState(EPDBigOneAttackPattern Pattern, EPDBigOneAttackPhase Phase, const FVector& LockedDirection, const FVector& LockedGoal);
 	UFUNCTION()
@@ -248,6 +249,7 @@ private:
 	FDelegateHandle DamagedHandle;
 	FTimerHandle AttackTimer;
 	FTimerHandle OverlapGraceTimer;
+	float TelegraphTurnRate = 0.0f;
 	float NextConeTime = 0.0f;
 	float NextLeapTime = 0.0f;
 	float NextLeapRetryTime = 0.0f;

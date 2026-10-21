@@ -39,6 +39,10 @@ bool FPDStationExitStateTest::RunTest(const FString& Parameters)
 		Second.PlayerState = Guest;
 		Second.bReady = true;
 		Snapshot.Participants = {First, Second};
+		Snapshot.SelectedRegionId = TEXT("TestRegion");
+		FPDStationRegionState& Region = Snapshot.Regions.AddDefaulted_GetRef();
+		Region.Access.RegionId = Snapshot.SelectedRegionId;
+		Region.Access.Code = EPDRegionAccessCode::Allowed;
 		Snapshot.ExitVoteId = FGuid::NewGuid();
 		Snapshot.ExitVoteState = EPDStationExitVoteState::Voting;
 		TestFalse(TEXT("한 명만 동의하면 종료 조건 미충족"), State->AreAllExitVotesAgreed());

@@ -60,6 +60,10 @@ void APDPlayerController::SetSessionProfileReady(bool bReady)
 	if (HasAuthority())
 	{
 		bSessionProfileReady = bReady;
+		if (APDStationGameMode* Mode = GetWorld() ? GetWorld()->GetAuthGameMode<APDStationGameMode>() : nullptr)
+		{
+			Mode->RefreshRegionAccess();
+		}
 	}
 }
 
@@ -574,6 +578,33 @@ void APDPlayerController::ServerStartStationRaid_Implementation()
 	FString Reason = TEXT("The current world is not a station.");
 	const bool bSuccess = StationMode && StationMode->TryApproveRaidStart(this, Reason);
 	ClientStationRequestResult(TEXT("Start"), bSuccess, Reason);
+}
+
+void APDPlayerController::RequestSelectStationRegion(const FName RegionId)
+{
+	if (IsLocalController())
+	{
+		ServerSelectStationRegion(RegionId);
+	}
+}
+
+void APDPlayerController::ServerSelectStationRegion_Implementation(const FName RegionId)
+{
+	APDStationGameMode* Mode = GetWorld() ? GetWorld()->GetAuthGameMode<APDStationGameMode>() : nullptr;
+	FPDRegionAccessResult Result;
+	Result.RegionId = RegionId;
+	Result.Reason = TEXT("현재 월드가 정거장이 아닙니다.");
+	if (Mode)
+	{
+		Result = Mode->TrySelectRegion(this, RegionId);
+	}
+	ClientStationRegionResult(Result);
+}
+
+void APDPlayerController::ClientStationRegionResult_Implementation(const FPDRegionAccessResult& Result)
+{
+	OnStationRegionResult.Broadcast(Result);
+	ClientStationRequestResult(TEXT("SelectRegion"), Result.Code == EPDRegionAccessCode::Allowed, Result.Reason);
 }
 
 void APDPlayerController::ClientStationRequestResult_Implementation(const FName Request, const bool bSuccess, const FString& Reason)
