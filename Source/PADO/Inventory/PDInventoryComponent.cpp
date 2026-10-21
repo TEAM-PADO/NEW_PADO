@@ -501,6 +501,12 @@ FPDInventoryCommandResult UPDInventoryComponent::ServerExecuteCommand(
 
 	if (ContainerResult == EPDItemContainerResult::Success && PDInventory::IsEquipmentCommand(Type))
 	{
+		// 착용한 배낭·조끼를 버리면 그 장비 칸의 물품을 모두 하나씩 따로 바닥에 내려놓고 장비는 빈 채로 떨어진다.
+		// 다른 칸의 물품은 그대로 둔다.
+		if (Type == EPDInventoryCommandType::DropEquipment)
+		{
+			TakeStoredItems(Plan, Command.SourceSlot, StorageOverflow);
+		}
 		ContainerResult = PlanEquipmentStorage(Plan, *Catalog, true, &StorageOverflow);
 		if (ContainerResult == EPDItemContainerResult::Success)
 		{
@@ -686,21 +692,27 @@ int32 UPDInventoryComponent::ServerMoveAllIntoContainer(UPDLootContainerComponen
 	};
 	MoveAll(Plan.Equipment);
 	MoveAll(Plan.Container);
-	if (PlanEquipmentStorage(Plan, *Catalog, false) != EPDItemContainerResult::Success)
+
+	// 다 담지 못한 물품이 가방·조끼 칸에 남았으면 그 칸의 장비도 몸에 남긴다.
+	for (const int32 EquipmentSlot : StorageEquipmentSlots)
 	{
-		const FPDItemInstance* OriginalBag = State.Equipment.FindBySlot(BackpackSlot);
-		int32 LootSlot = INDEX_NONE;
-		if (OriginalBag && LootPlan.FindByInstanceId(OriginalBag->InstanceId, &LootSlot))
+		const bool bHoldsLeftovers = Plan.Container.GetEntries().ContainsByPredicate([this, EquipmentSlot](const FPDItemContainerEntry& Entry)
 		{
-			FPDItemContainer::TryTransferToSlot(LootPlan, LootSlot, Plan.Equipment, BackpackSlot, *Catalog);
+			return FindStorageEquipmentSlot(Entry.SlotIndex) == EquipmentSlot;
+		});
+		const FPDItemInstance* Worn = State.Equipment.FindBySlot(EquipmentSlot);
+		int32 LootSlot = INDEX_NONE;
+		if (bHoldsLeftovers && Worn && LootPlan.FindByInstanceId(Worn->InstanceId, &LootSlot) &&
+			FPDItemContainer::TryTransferToSlot(LootPlan, LootSlot, Plan.Equipment, EquipmentSlot, *Catalog) == EPDItemContainerResult::Success)
+		{
 			--Moved;
 			++Left;
 		}
-		if (PlanEquipmentStorage(Plan, *Catalog, false) != EPDItemContainerResult::Success)
-		{
-			UE_LOG(LogPDInventory, Error, TEXT("Corpse transfer rejected: remaining contents require their backpack."));
-			return 0;
-		}
+	}
+	if (PlanEquipmentStorage(Plan, *Catalog, false) != EPDItemContainerResult::Success)
+	{
+		UE_LOG(LogPDInventory, Error, TEXT("Corpse transfer rejected: remaining contents require their worn containers."));
+		return 0;
 	}
 
 	for (FGameplayTag& Quickslot : Plan.Quickslots)

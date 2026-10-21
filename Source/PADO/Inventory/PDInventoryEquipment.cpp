@@ -48,66 +48,221 @@ int32 UPDInventoryComponent::FindEquipmentSlotFor(const FPDItemInstance& Item, b
 	return INDEX_NONE;
 }
 
-int32 UPDInventoryComponent::GetBackpackSlotCapacity() const
+namespace PDInventoryStorage
 {
-	return State.BaseSlotCapacity > 0 ? FMath::Max(0, GetSlotCapacity() - State.BaseSlotCapacity) : 0;
+	/** One section of the carried container. Base storage has no equipment slot. */
+	struct FSection
+	{
+		int32 EquipmentSlot = INDEX_NONE;
+		int32 FirstSlot = 0;
+		int32 SlotCount = 0;
+
+		bool Contains(int32 SlotIndex) const { return SlotIndex >= FirstSlot && SlotIndex < FirstSlot + SlotCount; }
+	};
+
+	/** Base storage first, then each worn container in StorageEquipmentSlots order. Empty when storage is unlimited. */
+	TArray<FSection> MakeSections(int32 BaseSlots, const TArray<int32>& WornSlots)
+	{
+		TArray<FSection> Sections;
+		if (BaseSlots <= 0) return Sections;
+		Sections.Add({INDEX_NONE, 0, BaseSlots});
+		int32 NextSlot = BaseSlots;
+		for (int32 Index = 0; Index < UE_ARRAY_COUNT(UPDInventoryComponent::StorageEquipmentSlots); ++Index)
+		{
+			const int32 Count = WornSlots.IsValidIndex(Index) ? WornSlots[Index] : 0;
+			Sections.Add({UPDInventoryComponent::StorageEquipmentSlots[Index], NextSlot, Count});
+			NextSlot += Count;
+		}
+		return Sections;
+	}
+
+	int32 FindSection(const TArray<FSection>& Sections, int32 SlotIndex)
+	{
+		return Sections.IndexOfByPredicate([SlotIndex](const FSection& Section) { return Section.Contains(SlotIndex); });
+	}
+}
+
+int32 UPDInventoryComponent::GetStorageSlotCapacity(int32 EquipmentSlot) const
+{
+	for (const PDInventoryStorage::FSection& Section : PDInventoryStorage::MakeSections(State.BaseSlotCapacity, State.WornStorageSlots))
+	{
+		if (Section.EquipmentSlot != INDEX_NONE && Section.EquipmentSlot == EquipmentSlot) return Section.SlotCount;
+	}
+	return 0;
+}
+
+int32 UPDInventoryComponent::GetStorageFirstSlot(int32 EquipmentSlot) const
+{
+	for (const PDInventoryStorage::FSection& Section : PDInventoryStorage::MakeSections(State.BaseSlotCapacity, State.WornStorageSlots))
+	{
+		if (Section.EquipmentSlot != INDEX_NONE && Section.EquipmentSlot == EquipmentSlot && Section.SlotCount > 0) return Section.FirstSlot;
+	}
+	return INDEX_NONE;
+}
+
+int32 UPDInventoryComponent::FindStorageEquipmentSlot(int32 InventorySlot) const
+{
+	const TArray<PDInventoryStorage::FSection> Sections = PDInventoryStorage::MakeSections(State.BaseSlotCapacity, State.WornStorageSlots);
+	const int32 Index = PDInventoryStorage::FindSection(Sections, InventorySlot);
+	return Index != INDEX_NONE ? Sections[Index].EquipmentSlot : INDEX_NONE;
 }
 
 bool UPDInventoryComponent::IsBackpackEmpty() const
 {
-	return State.BaseSlotCapacity <= 0 || !State.Container.GetEntries().ContainsByPredicate([this](const FPDItemContainerEntry& Entry)
+	return !State.Container.GetEntries().ContainsByPredicate([this](const FPDItemContainerEntry& Entry)
 	{
-		return Entry.SlotIndex >= State.BaseSlotCapacity;
+		return FindStorageEquipmentSlot(Entry.SlotIndex) == BackpackSlot;
 	});
+}
+
+void UPDInventoryComponent::TakeStoredItems(FPDInventoryReplicatedState& Plan, int32 EquipmentSlot, TArray<FPDItemInstance>& OutItems) const
+{
+	for (const PDInventoryStorage::FSection& Section : PDInventoryStorage::MakeSections(Plan.BaseSlotCapacity, Plan.WornStorageSlots))
+	{
+		if (Section.EquipmentSlot == INDEX_NONE || Section.EquipmentSlot != EquipmentSlot) continue;
+		for (int32 SlotIndex = Section.FirstSlot + Section.SlotCount - 1; SlotIndex >= Section.FirstSlot; --SlotIndex)
+		{
+			const FPDItemInstance* Stored = Plan.Container.FindBySlot(SlotIndex);
+			FPDItemInstance Removed;
+			if (Stored && Plan.Container.TryRemove(SlotIndex, Stored->Quantity, Removed) == EPDItemContainerResult::Success)
+			{
+				OutItems.Add(MoveTemp(Removed));
+			}
+		}
+	}
 }
 
 EPDItemContainerResult UPDInventoryComponent::PlanEquipmentStorage(
 	FPDInventoryReplicatedState& Plan, const UPDItemCatalog& Catalog, bool bCheckRemoval, TArray<FPDItemInstance>* OutOverflow) const
 {
+	using namespace PDInventoryStorage;
 	for (const FPDItemContainerEntry& Entry : Plan.Equipment.GetEntries())
 	{
 		if (!CanEquipToSlot(Entry.Item, Entry.SlotIndex)) return EPDItemContainerResult::InvalidRequest;
 	}
-	const FPDItemInstance* OldBag = State.Equipment.FindBySlot(BackpackSlot);
-	const FPDItemInstance* NewBag = Plan.Equipment.FindBySlot(BackpackSlot);
-	const bool bChanged = (OldBag ? OldBag->InstanceId : FGuid()) != (NewBag ? NewBag->InstanceId : FGuid());
-	if (bCheckRemoval && !OutOverflow && bChanged && OldBag && !IsBackpackEmpty()) return EPDItemContainerResult::ContainerNotEmpty;
-	const UPDItemDefinition* Definition = NewBag ? Catalog.FindDefinition(NewBag->ItemId) : nullptr;
-	const UPDItemContainerTrait* Container = Definition ? Definition->FindTrait<UPDItemContainerTrait>() : nullptr;
-	const int32 AddedSlots = Container ? Container->SlotCapacity : 0;
-	const float AddedWeight = Container ? Container->AdditionalMaxWeight : 0.0f;
-	const int64 Slots = Plan.BaseSlotCapacity > 0 ? int64(Plan.BaseSlotCapacity) + AddedSlots : 0;
+	// Each worn container adds its own section and weight bonus, all the same way.
+	TArray<int32> WornSlots;
+	float AddedWeight = 0.0f;
+	for (const int32 EquipmentSlot : StorageEquipmentSlots)
+	{
+		const FPDItemInstance* Old = State.Equipment.FindBySlot(EquipmentSlot);
+		const FPDItemInstance* Worn = Plan.Equipment.FindBySlot(EquipmentSlot);
+		const bool bChanged = (Old ? Old->InstanceId : FGuid()) != (Worn ? Worn->InstanceId : FGuid());
+		const bool bHoldsItems = State.Container.GetEntries().ContainsByPredicate([this, EquipmentSlot](const FPDItemContainerEntry& Entry)
+		{
+			return FindStorageEquipmentSlot(Entry.SlotIndex) == EquipmentSlot;
+		});
+		if (bCheckRemoval && !OutOverflow && bChanged && Old && bHoldsItems) return EPDItemContainerResult::ContainerNotEmpty;
+		const UPDItemDefinition* Definition = Worn ? Catalog.FindDefinition(Worn->ItemId) : nullptr;
+		const UPDItemContainerTrait* Container = Definition ? Definition->FindTrait<UPDItemContainerTrait>() : nullptr;
+		WornSlots.Add(Container ? Container->SlotCapacity : 0);
+		AddedWeight += Container ? Container->AdditionalMaxWeight : 0.0f;
+	}
+	int64 Slots = 0;
+	if (Plan.BaseSlotCapacity > 0)
+	{
+		Slots = Plan.BaseSlotCapacity;
+		for (const int32 Count : WornSlots) Slots += Count;
+	}
 	const float Weight = Plan.BaseMaxWeight > 0.0f ? Plan.BaseMaxWeight + AddedWeight : 0.0f;
 	if (Slots > MAX_int32 || !FMath::IsFinite(Weight)) return EPDItemContainerResult::InvalidRequest;
+
+	// An item keeps its place within its section; sections after a resized one move with it.
+	// Plan.WornStorageSlots still describes Plan.Container here.
+	const TArray<FSection> OldSections = MakeSections(Plan.BaseSlotCapacity, Plan.WornStorageSlots);
+	const TArray<FSection> NewSections = MakeSections(Plan.BaseSlotCapacity, WornSlots);
+	struct FDisplaced
+	{
+		FPDItemContainerEntry Entry;
+		bool bTakenOff = false;
+		bool bOutsideStorage = false;
+	};
+	TArray<FPDItemContainerEntry> Kept;
+	TArray<FDisplaced> Displaced;
+	for (FPDItemContainerEntry Entry : Plan.Container.GetEntries())
+	{
+		if (NewSections.IsEmpty())
+		{
+			Kept.Add(MoveTemp(Entry));
+			continue;
+		}
+		const int32 Section = FindSection(OldSections, Entry.SlotIndex);
+		const int32 Local = Section != INDEX_NONE ? Entry.SlotIndex - OldSections[Section].FirstSlot : INDEX_NONE;
+		if (Section != INDEX_NONE && Local < NewSections[Section].SlotCount)
+		{
+			Entry.SlotIndex = NewSections[Section].FirstSlot + Local;
+			Kept.Add(MoveTemp(Entry));
+			continue;
+		}
+		bool bTakenOff = false;
+		for (const int32 EquipmentSlot : StorageEquipmentSlots)
+		{
+			const FPDItemInstance* Old = State.Equipment.FindBySlot(EquipmentSlot);
+			bTakenOff |= Old && Old->InstanceId == Entry.Item.InstanceId;
+		}
+		Displaced.Add({MoveTemp(Entry), bTakenOff, Section == INDEX_NONE});
+	}
+
+	// Overflow rule for live changes: a taken-off bag or vest keeps a slot in the inventory, the items of a
+	// shrunk or removed section fill empty slots in their original order, and what still does not fit spills.
+	// Restores and corpse transfers never move items; they fail instead. Spills go out highest original slot first.
+	TArray<TPair<int32, FPDItemInstance>> Overflow;
+	if (!Displaced.IsEmpty())
+	{
+		if (!OutOverflow) return EPDItemContainerResult::NotEnoughSlots;
+		Displaced.StableSort([](const FDisplaced& A, const FDisplaced& B)
+		{
+			return A.bTakenOff != B.bTakenOff ? A.bTakenOff : A.Entry.SlotIndex < B.Entry.SlotIndex;
+		});
+		TSet<int32> UsedSlots;
+		for (const FPDItemContainerEntry& Entry : Kept) UsedSlots.Add(Entry.SlotIndex);
+		int32 NextFree = 0;
+		for (FDisplaced& Item : Displaced)
+		{
+			while (NextFree < Slots && UsedSlots.Contains(NextFree)) ++NextFree;
+			if (NextFree < Slots)
+			{
+				Item.Entry.SlotIndex = NextFree;
+				UsedSlots.Add(NextFree);
+				Kept.Add(MoveTemp(Item.Entry));
+			}
+			else if (Item.bTakenOff)
+			{
+				// No empty slot: the taken-off container replaces the item in the last base slot, which spills.
+				const int32 LastBaseSlot = Plan.BaseSlotCapacity - 1;
+				const int32 Evicted = Kept.IndexOfByPredicate([LastBaseSlot](const FPDItemContainerEntry& Entry) { return Entry.SlotIndex == LastBaseSlot; });
+				if (Evicted == INDEX_NONE) return EPDItemContainerResult::NotEnoughSlots;
+				Overflow.Emplace(LastBaseSlot, Kept[Evicted].Item);
+				Item.Entry.SlotIndex = LastBaseSlot;
+				Kept[Evicted] = MoveTemp(Item.Entry);
+			}
+			else if (!Item.bOutsideStorage)
+			{
+				Overflow.Emplace(Item.Entry.SlotIndex, Item.Entry.Item);
+			}
+			else
+			{
+				// Anything else placed beyond storage (an unequipped helmet into a full inventory) is rejected as before.
+				return EPDItemContainerResult::NotEnoughSlots;
+			}
+		}
+	}
+
 	FPDItemContainer Resized(int32(Slots), Weight);
 	FString Error;
-	TArray<FPDItemContainerEntry> Kept = Plan.Container.GetEntries();
-	TArray<FPDItemInstance> Overflow;
-	if (OutOverflow && bCheckRemoval && bChanged && Slots > 0 && Slots < State.Container.GetSlotCapacity())
-	{
-		Kept.Sort([](const FPDItemContainerEntry& A, const FPDItemContainerEntry& B) { return A.SlotIndex < B.SlotIndex; });
-		// Keep an unequipped/swapped-out bag itself in the inventory, reserving one slot for it.
-		const int32 BagIndex = OldBag ? Kept.IndexOfByPredicate([OldBag](const FPDItemContainerEntry& Entry)
-			{ return Entry.Item.InstanceId == OldBag->InstanceId; }) : INDEX_NONE;
-		if (BagIndex >= Slots)
-		{
-			const FPDItemContainerEntry BagEntry = Kept[BagIndex];
-			Kept.RemoveAt(BagIndex);
-			Kept.Insert(BagEntry, int32(Slots) - 1);
-		}
-		for (int32 Index = Kept.Num() - 1; Index >= Slots; --Index) Overflow.Add(Kept[Index].Item);
-		Kept.SetNum(FMath::Min(Kept.Num(), int32(Slots)));
-		// Compact holes before discarding anything. Each stack retains its instance and loaded ammo.
-		for (int32 Index = 0; Index < Kept.Num(); ++Index) Kept[Index].SlotIndex = Index;
-	}
 	if (!Resized.TryRestore(Kept, Catalog, Error)) return EPDItemContainerResult::NotEnoughSlots;
 	// Restore intentionally preserves overweight saved items; live equipment mutations must fit.
 	if (bCheckRemoval && Weight > 0.0f && Resized.GetTotalWeight(Catalog) > Weight + KINDA_SMALL_NUMBER)
 	{
 		return EPDItemContainerResult::OverWeight;
 	}
-	if (OutOverflow) *OutOverflow = MoveTemp(Overflow);
+	if (OutOverflow)
+	{
+		Overflow.StableSort([](const TPair<int32, FPDItemInstance>& A, const TPair<int32, FPDItemInstance>& B) { return A.Key > B.Key; });
+		for (TPair<int32, FPDItemInstance>& Spilled : Overflow) OutOverflow->Add(MoveTemp(Spilled.Value));
+	}
 	Plan.Container = MoveTemp(Resized);
+	Plan.WornStorageSlots = MoveTemp(WornSlots);
 	return EPDItemContainerResult::Success;
 }
 

@@ -81,10 +81,9 @@ bool APDBigOne::IsInsideArena(const FVector& Location) const
 	return IsValid(Arena) && Arena->ContainsLocation2D(Location);
 }
 
-void APDBigOne::HandleDamaged(AActor* DamageInstigator, AActor* EffectCauser,
-	const FGameplayEffectSpec& EffectSpec, const float Damage, const float OldHealth, const float NewHealth)
+void APDBigOne::HandleDamaged(const FPDDamageEvent& Event)
 {
-	if (!HasAuthority() || Damage <= 0.0f || NewHealth <= 0.0f || !IsAlive()) return;
+	if (!HasAuthority() || Event.Damage <= 0.0f || Event.NewHealth <= 0.0f || !IsAlive()) return;
 	// 잠듦: 첫 유효 피격으로 기상한다. 기상 3초 대기는 StateTree가 맡고, 추가 피격은 다시 시작하지 않는다.
 	// 복귀 중: 기존 체력과 참여 기록으로 전투를 재개한다.
 	const EPDBossEncounterPhase Phase = GetEncounterPhase();

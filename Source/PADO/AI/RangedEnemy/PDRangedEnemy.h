@@ -6,7 +6,7 @@
 #include "PDRangedEnemy.generated.h"
 
 class UGameplayAbility;
-struct FGameplayEffectSpec;
+struct FPDDamageEvent;
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FPDAIEnemyDamaged, AActor*, DamageSource, float, AppliedDamage);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDAIEnemyDied, AActor*, Killer);
 
@@ -51,8 +51,7 @@ protected:
 	TWeakObjectPtr<AActor> LastDamageSource;
 	UFUNCTION()
 	void HandleLifeStateChanged(EPDLifeState PreviousState, EPDLifeState NewState);
-	void HandleDamaged(AActor* DamageInstigator, AActor* EffectCauser, const FGameplayEffectSpec& EffectSpec,
-		float Damage, float OldHealth, float NewHealth);
+	void HandleDamaged(const FPDDamageEvent& Event);
 	UFUNCTION(BlueprintImplementableEvent, Category="AI Test|Signals") void BP_AimTargetChanged(AActor* NewTarget);
 	UFUNCTION(BlueprintImplementableEvent, Category="AI Test|Signals") void BP_FirstEngagement();
 	UFUNCTION(BlueprintImplementableEvent, Category="AI Test|Combat") void BP_OnDied();

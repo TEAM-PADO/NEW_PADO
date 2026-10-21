@@ -12,6 +12,7 @@ class UAnimMontage;
 class UPDAbilitySystemComponent;
 class UPDInventoryComponent;
 class UPDItemDefinition;
+class UPDItemAmmoTrait;
 class UPDItemMagazineTrait;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(
@@ -70,6 +71,10 @@ public:
 	/** 현재 장전 탄종의 피해 배율이다. 탄종을 쓰지 않는 기존 무기는 1배다. */
 	UFUNCTION(BlueprintPure, Category = "PD|Item|Weapon")
 	float GetLoadedAmmoDamageMultiplier() const;
+
+	/** 현재 장전 탄종의 관통력이다. 탄종을 쓰지 않는 기존 무기는 0이다. */
+	UFUNCTION(BlueprintPure, Category = "PD|Item|Weapon")
+	int32 GetLoadedAmmoPenetration() const;
 
 	/**
 	 * 복제된 상태만으로 판정한다. 서버와 소유 클라이언트가 같은 함수를 본다.
@@ -196,6 +201,9 @@ protected:
 private:
 	/** 탄창 Trait이 없으면 nullptr. Definition 교체를 따라가야 해서 매번 조회한다. */
 	const UPDItemMagazineTrait* ResolveMagazineTrait() const;
+
+	/** 장전된 탄종의 Ammo Trait이다. 장전하지 않았거나 이 탄창 규격이 아니면 nullptr. */
+	const UPDItemAmmoTrait* ResolveLoadedAmmoTrait() const;
 
 	/** LoadedAmmo가 있으면 그 값과 탄종으로, 없으면 bResetToFull 규칙으로 탄창을 맞춘다. */
 	bool SetUpMagazine(bool bResetToFull, TOptional<int32> LoadedAmmo, FGameplayTag LoadedKind);

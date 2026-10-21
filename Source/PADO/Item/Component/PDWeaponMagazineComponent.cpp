@@ -23,12 +23,12 @@ UPDWeaponMagazineComponent::UPDWeaponMagazineComponent()
 	SetIsReplicatedByDefault(true);
 }
 
-float UPDWeaponMagazineComponent::GetLoadedAmmoDamageMultiplier() const
+const UPDItemAmmoTrait* UPDWeaponMagazineComponent::ResolveLoadedAmmoTrait() const
 {
 	const UPDItemMagazineTrait* MagazineTrait = ResolveMagazineTrait();
 	if (!MagazineTrait || !LoadedAmmoItemId.IsValid())
 	{
-		return 1.0f;
+		return nullptr;
 	}
 
 	const UPDInventoryComponent* Inventory = ResolveHolderInventory();
@@ -37,14 +37,25 @@ float UPDWeaponMagazineComponent::GetLoadedAmmoDamageMultiplier() const
 		: UPDItemCatalogSubsystem::GetCatalog(this);
 	if (!Catalog || !Catalog->IsAmmoFor(LoadedAmmoItemId, *MagazineTrait))
 	{
-		return 1.0f;
+		return nullptr;
 	}
 
 	const UPDItemDefinition* Ammo = Catalog->FindDefinition(LoadedAmmoItemId);
-	const UPDItemAmmoTrait* AmmoTrait = Ammo ? Ammo->FindTrait<UPDItemAmmoTrait>() : nullptr;
+	return Ammo ? Ammo->FindTrait<UPDItemAmmoTrait>() : nullptr;
+}
+
+float UPDWeaponMagazineComponent::GetLoadedAmmoDamageMultiplier() const
+{
+	const UPDItemAmmoTrait* AmmoTrait = ResolveLoadedAmmoTrait();
 	return AmmoTrait && FMath::IsFinite(AmmoTrait->DamageMultiplier) && AmmoTrait->DamageMultiplier > 0.0f
 		? AmmoTrait->DamageMultiplier
 		: 1.0f;
+}
+
+int32 UPDWeaponMagazineComponent::GetLoadedAmmoPenetration() const
+{
+	const UPDItemAmmoTrait* AmmoTrait = ResolveLoadedAmmoTrait();
+	return AmmoTrait ? FMath::Max(0, AmmoTrait->Penetration) : 0;
 }
 
 bool UPDWeaponMagazineComponent::InitializeMagazine(bool bResetToFull)

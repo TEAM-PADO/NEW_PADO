@@ -69,14 +69,19 @@ public:
 	void RefreshRevivePrompt();
 	/** 매 프레임 레이드 GameState의 내 탈출 상태를 읽는다. 완료·취소는 서버 상태가 바뀔 때만 반영한다. */
 	void RefreshExtraction();
-	/** 서버가 확정한 명중입니다. 피해 숫자는 설정 "피해 숫자 표시"가 켜져 있을 때만 쌓입니다. */
+	/**
+	 * 서버가 확정한 명중입니다. 피해 숫자는 설정 "피해 숫자 표시"가 켜져 있을 때만 쌓입니다.
+	 * bKilled는 이 명중으로 대상의 체력이 0이 됐다는 뜻이며 대상마다 한 번만 옵니다.
+	 */
 	UFUNCTION(BlueprintCallable, Category = "PADO|UI|Combat")
-	void NotifyConfirmedHit(EPDHitMarkerKind Kind, float Damage, FVector WorldLocation);
+	void NotifyConfirmedHit(EPDHitMarkerKind Kind, float Damage, FVector WorldLocation, bool bKilled = false);
 	FSimpleMulticastDelegate OnConfirmedHit;
 	/** 히트마커 종류별 표시 시간(초)입니다. 관통·머리는 짧게 튀고, 막힘은 커지지 않고 남습니다. 시험값입니다. */
 	static float GetHitMarkerSeconds(EPDHitMarkerKind Kind);
 	float HitFeedbackRemaining = 0.f;
 	EPDHitMarkerKind HitMarkerKind = EPDHitMarkerKind::Penetrated;
+	/** 마지막 확정 명중이 처치였는가입니다. 처치 표시는 이 값을 읽어 그립니다. */
+	bool bLastConfirmedHitKilled = false;
 
 	struct FDamageNumber
 	{
