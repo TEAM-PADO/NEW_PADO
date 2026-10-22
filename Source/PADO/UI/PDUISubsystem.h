@@ -44,7 +44,7 @@ public:
 	/** Opens settings on the gameplay menu layer; existing menus keep their own Back handling. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|UI")
 	bool OpenGameMenu();
-	/** 문과 준비 키가 공유하는 진입점. 캠프의 열린 준비 단계에서 한 번만 연다. */
+	/** 문 상호작용 진입점. 캠프의 열린 준비 단계에서 한 번만 연다. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|UI")
 	bool OpenStationPreparation();
 
@@ -102,6 +102,7 @@ public:
 	}
 
 private:
+	friend class FPDStationDoorUITest;
 	void CreatePrimaryLayout(APlayerController* PlayerController);
 	void DestroyPrimaryLayout();
 	void AddUIInputMapping();

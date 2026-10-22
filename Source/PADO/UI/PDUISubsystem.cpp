@@ -600,7 +600,9 @@ bool UPDUISubsystem::IsWindowOpen() const
 
 void UPDUISubsystem::HandleStationPrepAction()
 {
-	OpenStationPreparation();
+	if (!PrimaryLayout || IsWindowOpen() || !IsInStation()) return;
+	if (auto* Station=FindOrCreateViewModel<UPDStationViewModel>(); Station && !Station->IsLocalHost() && !Station->IsExitVoteActive())
+		Station->RequestToggleReady();
 }
 
 bool UPDUISubsystem::OpenStationPreparation()

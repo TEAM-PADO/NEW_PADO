@@ -169,12 +169,12 @@ bool UPDStationViewModel::CanStartRaid() const
 	// 서버 판정과 같은 조건(정거장 열림·입장 가능·방장 존재·전원 준비)을 GameState에서 읽는다.
 	const APDStationGameState* State = StationState.Get();
 	const bool bServerAllows = State ? State->CanHostStartRaid() : AreAllReady();
-	return bInStation && Phase == EPDStationPhase::StationOpen && bLocalHost && bServerAllows && !bRequestPending && !IsSelectionPending();
+	return bInStation && Phase == EPDStationPhase::StationOpen && bLocalHost && bServerAllows && !bRequestPending && !bDepartureStartPending && !IsExitVoteActive() && !IsSelectionPending();
 }
 
 bool UPDStationViewModel::CanToggleReady() const
 {
-	return bInStation && Phase == EPDStationPhase::StationOpen && !bRequestPending && !bLocalLeaving && !IsSelectionPending();
+	return bInStation && Phase == EPDStationPhase::StationOpen && !bRequestPending && !bDepartureStartPending && !bLocalLeaving && !IsSelectionPending();
 }
 
 bool UPDStationViewModel::CanLeaveStation() const
@@ -223,7 +223,7 @@ FText UPDStationViewModel::GetStatusText() const
 	FFormatNamedArguments Args;
 	Args.Add(TEXT("Ready"), FText::AsNumber(GetReadyCount()));
 	Args.Add(TEXT("Total"), FText::AsNumber(Members.Num()));
-	return FText::Format(Text(TEXT("Station.Status.WaitingReady")), Args);
+	return FText::Format(Text(bDepartureWaiting ? TEXT("Station.Departure.Waiting") : TEXT("Station.Status.WaitingReady")), Args);
 }
 
 FText UPDStationViewModel::GetExitVoteStatusText() const
@@ -282,6 +282,7 @@ void UPDStationViewModel::RequestToggleReady()
 	{
 		return;
 	}
+	if (bLocalReady) ResetDeparture();
 	bRequestPending = true;
 	NoticeText = FText::GetEmpty();
 	Controller->RequestSetStationReady(!bLocalReady);
@@ -301,6 +302,7 @@ void UPDStationViewModel::RequestStartRaid()
 	{
 		return;
 	}
+	bDepartureStartPending = true;
 	bRequestPending = true;
 	NoticeText = FText::GetEmpty();
 	Controller->RequestStartStationRaid();
@@ -466,6 +468,8 @@ void UPDStationViewModel::HandleFlowFailed(const FString& Error)
 
 void UPDStationViewModel::Unbind()
 {
+	ResetDeparture();
+	bDepartureStartPending = false;
 	ResetSelection();
 	if (APDStationGameState* State = StationState.Get())
 	{
@@ -516,6 +520,7 @@ void UPDStationViewModel::Refresh()
 	bLocalLeaving = Local && Local->bLeaving;
 	LocalExitVoteResponse = Local ? Local->ExitVoteResponse : EPDStationExitVoteResponse::Pending;
 	if (State) RefreshRegions(State->GetStationSnapshot());
+	RefreshDeparture();
 	OnStationViewChanged.Broadcast();
 }
 
@@ -530,6 +535,8 @@ void UPDStationViewModel::HandleRequestResult(FName Request, bool bSuccess, cons
 {
 	// 지역 결과는 코드형 이벤트에서 처리한다. 뒤따르는 호환 이벤트로 안내를 덮지 않는다.
 	if (Request == TEXT("SelectRegion")) return;
+	if (Request == TEXT("Start")) bDepartureStartPending = false;
+	if ((Request == TEXT("Ready") && !bSuccess) || Request == TEXT("Start")) ResetDeparture();
 	bRequestPending = false;
 	if (Request == PDStationViewModel::ExitSaveRequest)
 	{
@@ -566,5 +573,6 @@ void UPDStationViewModel::HandleRequestResult(FName Request, bool bSuccess, cons
 			}
 		}
 	}
+	RefreshDeparture();
 	OnStationViewChanged.Broadcast();
 }

@@ -5,12 +5,13 @@
 #include "UI/Station/PDStationPreparationDoor.h"
 #include "UI/Station/PDStationChoiceButton.h"
 #include "UI/Station/ViewModel/PDStationViewModel.h"
+#include "Blueprint/WidgetTree.h"
 #include "UI/Common/PDButtonBase.h"
 #include "Tests/PDTestWorldUtils.h"
 #include "Tests/PDCharacterTestUtils.h"
 #include "Character/PDPlayerController.h"
 #include "Core/Station/PDStationGameState.h"
-#include "Components/UniformGridPanel.h"
+#include "CommonTextBlock.h"
 #include "Components/Border.h"
 #include "CommonInputSettings.h"
 #include "ICommonInputModule.h"
@@ -30,6 +31,8 @@
 #include "UI/PDUISubsystem.h"
 #include "UI/PDPrimaryLayoutWidget.h"
 #include "Widgets/CommonActivatableWidgetContainer.h"
+#include "EnhancedPlayerInput.h"
+#include "EnhancedInputComponent.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDStationPrepTest,"PADO.UI.Station.Preparation",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
 bool FPDStationPrepTest::RunTest(const FString&)
@@ -54,52 +57,22 @@ bool FPDStationPrepTest::RunTest(const FString&)
 	auto* Screen=CreateWidget<UPDStationPrepWidget>(World); Screen->ViewModel=VM;
 	FindFProperty<FBoolProperty>(UCommonActivatableWidget::StaticClass(),TEXT("bIsBackHandler"))->SetPropertyValue_InContainer(Screen,false);
 	const auto Slate=Screen->TakeWidget(); Screen->Refresh();
-	TestEqual(TEXT("Approved six-slot grid"),Screen->CharacterGrid->GetChildrenCount(),6);
-	TestNotNull(TEXT("Portrait atlas is included"),Screen->PreparationAtlas.Get());
-	TestNotNull(TEXT("Ability tooltip exists without a selection API"),Screen->CharacterCards[0]->GetToolTip());
-	TestFalse(TEXT("Disconnected character selection cannot submit"),VM->RequestSelection(EPDStationSelectionKind::Character,TEXT("anything")));
-	TestTrue(TEXT("Existing ready remains available"),Screen->ReadyButton->GetIsEnabled());
-	Screen->OpenRegionPicker(); TestNotNull(TEXT("Host can browse region panel"),Screen->RegionPicker.Get());
-	TestFalse(TEXT("Preview never fabricates selectable region IDs"),Screen->RegionCards[0]->GetIsEnabled());
-	TestFalse(TEXT("Picker blocks underlying ready interaction"),Screen->MainPanel->GetIsEnabled());
+	TArray<UWidget*> Children; Screen->WidgetTree->GetAllWidgets(Children);
+	TestEqual(TEXT("Only the map card remains; character cards are absent"),Children.FilterByPredicate([](const auto* Child){return Child->template IsA<UPDStationChoiceButton>();}).Num(),1);
+	TestNotNull(TEXT("Map atlas remains included"),Screen->PreparationAtlas.Get());
+	TestFalse(TEXT("Unavailable region prevents departure"),Screen->ReadyButton->GetIsEnabled());
+	TestEqual(TEXT("Host uses departure rather than a ready button"),FindFProperty<FTextProperty>(UPDButtonBase::StaticClass(),TEXT("ButtonText"))->GetPropertyValue_InContainer(Screen->ReadyButton).ToString(),UPDStationViewModel::Text(TEXT("Station.Button.Depart")).ToString());
+	Screen->OpenRegionPicker(); TestNotNull(TEXT("Host can browse regions"),Screen->RegionPicker.Get());
+	TestFalse(TEXT("Unavailable region remains disabled"),Screen->RegionCards[0]->GetIsEnabled());
+	TestFalse(TEXT("Picker blocks underlying departure interaction"),Screen->MainPanel->GetIsEnabled());
 	Screen->NativeOnHandleBackAction(); TestNull(TEXT("Back closes picker first"),Screen->RegionPicker.Get());
-	TestTrue(TEXT("Picker close restores preparation input"),Screen->MainPanel->GetIsEnabled());
-	FPDStationSelectionSnapshot Selection;
-	Selection.Characters=Screen->CharacterOptions();
-	for(int32 Index=0;Index<Selection.Characters.Num();++Index)Selection.Characters[Index].Id=FName(*FString::Printf(TEXT("TestCharacter%d"),Index));
-	Selection.bCanSelectCharacter=true;
-	FPDStationMemberSelection Pick; Pick.PlayerState=Player; Pick.CharacterId=Selection.Characters[0].Id; Selection.Members.Add(Pick);
-	Pick.PlayerState=Guest; Pick.CharacterId=Selection.Characters[2].Id; Selection.Members.Add(Pick);
-	TArray<FPDStationSelectionRequest> Requests;
-	VM->OnNativeSelectionRequested.AddLambda([&Requests](const auto& Request){Requests.Add(Request);});
-	TestTrue(TEXT("Adapter snapshot accepted in current camp"),VM->ApplySelectionSnapshot(World,Selection));
-	TestFalse(TEXT("Duplicate/stale revision ignored"),VM->ApplySelectionSnapshot(World,Selection));
-	TestEqual(TEXT("Guest character resolved by PlayerState identity"),VM->GetCharacterId(Guest),Selection.Characters[2].Id);
-	Screen->CharacterCards[1]->OnClicked().Broadcast();
-	TestEqual(TEXT("Card forwards one real option ID"),Requests.Num(),1);
-	TestTrue(TEXT("Second selection blocked while pending"),VM->IsSelectionPending()&&!VM->RequestSelection(EPDStationSelectionKind::Character,Selection.Characters[3].Id));
-	TestEqual(TEXT("No optimistic character change"),VM->GetCharacterId(Player),Selection.Characters[0].Id);
-	TestFalse(TEXT("Pending selection blocks ready/start"),Screen->ReadyButton->GetIsEnabled());
-	TestFalse(TEXT("Old response cannot release new request"),VM->CompleteSelectionRequest(FGuid::NewGuid(),true,FText::GetEmpty()));
-	VM->CompleteSelectionRequest(Requests.Last().RequestId,false,FText::FromString(TEXT("선택 거절")));
-	TestEqual(TEXT("Failure keeps confirmed character"),VM->GetCharacterId(Player),Selection.Characters[0].Id);
-	Screen->CharacterCards[1]->OnClicked().Broadcast();
-	VM->CompleteSelectionRequest(Requests.Last().RequestId,true,FText::GetEmpty());
-	TestEqual(TEXT("Success acknowledgement alone never changes selection"),VM->GetCharacterId(Player),Selection.Characters[0].Id);
-	Selection.Revision++; Selection.Members[0].CharacterId=Selection.Characters[1].Id;
-	VM->ApplySelectionSnapshot(World,Selection);
-	TestEqual(TEXT("Confirmed snapshot updates character"),VM->GetCharacterId(Player),Selection.Characters[1].Id);
-	VM->bLocalReady=true; Screen->Refresh();
-	TestFalse(TEXT("Ready locks character choice"),VM->CanSelectCharacter());
-	VM->bLocalReady=false; Screen->Refresh(); TestTrue(TEXT("Unready permits character choice"),VM->CanSelectCharacter());
-	VM->bLocalHost=false; Screen->Refresh(); Screen->OpenRegionPicker();
-	TestNotNull(TEXT("Guest can inspect the replicated region list"),Screen->RegionPicker.Get());
-	TestFalse(TEXT("Guest has no active selection buttons"),Screen->RegionCards[0]->GetIsEnabled());
-	Screen->CloseRegionPicker();
-	TestFalse(TEXT("Guest cannot submit region selection"),VM->RequestSelection(EPDStationSelectionKind::Region,TEXT("TestRegion")));
-	VM->bLocalHost=true;
-	TestFalse(TEXT("Unavailable region is rejected"),VM->RequestSelection(EPDStationSelectionKind::Region,TEXT("TestRegion")));
-	Screen->Refresh();
+	TestTrue(TEXT("Picker close restores input"),Screen->MainPanel->GetIsEnabled());
+	VM->bLocalHost=false; Screen->Refresh();
+	TestTrue(TEXT("Guest has no ready window button"),Screen->ReadyButton->GetVisibility()==ESlateVisibility::Collapsed);
+	TestEqual(TEXT("Guest sees region access failure before preparing"),Screen->SelectionHint->GetText().ToString(),VM->GetRegions()[0].UnavailableReason.ToString());
+	Screen->OpenRegionPicker(); TestNotNull(TEXT("Guest can browse regions"),Screen->RegionPicker.Get());
+	for(const auto& Card:Screen->RegionCards)TestFalse(TEXT("Guest cannot change region"),Card->GetIsEnabled());
+	Screen->CloseRegionPicker(); VM->bLocalHost=true; Screen->Refresh();
 	const auto Capture=[&](FVector2D Size,const TCHAR* File)
 	{
 		if(!FApp::CanEverRender())return;
@@ -116,12 +89,7 @@ bool FPDStationPrepTest::RunTest(const FString&)
 	auto* Reopened=CreateWidget<UPDStationPrepWidget>(World); Reopened->ViewModel=VM;
 	FindFProperty<FBoolProperty>(UCommonActivatableWidget::StaticClass(),TEXT("bIsBackHandler"))->SetPropertyValue_InContainer(Reopened,false);
 	const auto ReopenedSlate=Reopened->TakeWidget(); Reopened->Refresh();
-	TestEqual(TEXT("Reopening reads current confirmed snapshot"),Reopened->CharacterOptions()[1].Id,VM->GetCharacterId(Player));
-	VM->RequestSelection(EPDStationSelectionKind::Character,Selection.Characters[0].Id); const FGuid BeforeTravel=Requests.Last().RequestId;
-	VM->Unbind();
-	TestTrue(TEXT("Travel resets selection and pending state"),VM->GetCharacterId(Player).IsNone()&&!VM->IsSelectionPending());
-	TestFalse(TEXT("Response from previous world ignored"),VM->CompleteSelectionRequest(BeforeTravel,true,FText::GetEmpty()));
-	TestFalse(TEXT("Old camp snapshot ignored after unbind"),VM->ApplySelectionSnapshot(World,Selection));
+	TestEqual(TEXT("Reopening reads current core region"),Reopened->RegionOptions()[0].Id,CoreRegion.Access.RegionId);
 	Reopened->ViewModel=nullptr;
 	// Real common interaction checks: range, membership, ready cancellation access and phase.
 	auto* Pawn=PDCharacterTestUtils::SpawnPlayerCharacter(World);
@@ -145,7 +113,8 @@ bool FPDStationDoorUITest::RunTest(const FString&)
 	UWorld* World=Instance->GetWorld();
 	auto* Viewport=NewObject<UGameViewportClient>(GEngine); Instance->GetWorldContext()->GameViewport=Viewport;
 	Viewport->Init(*Instance->GetWorldContext(),Instance,false);
-	TSharedPtr<FSceneViewport> Scene=MakeShared<FSceneViewport>(Viewport,SNew(SViewport)); Viewport->Viewport=Scene.Get();
+	const TSharedRef<SViewport> ViewportWidget=SNew(SViewport);
+	TSharedPtr<FSceneViewport> Scene=Viewport->CreateViewport(ViewportWidget); Viewport->Viewport=Scene.Get();
 	ON_SCOPE_EXIT {Instance->Shutdown(); Viewport->Viewport=nullptr; Scene.Reset(); GEngine->DestroyWorldContext(World); World->DestroyWorld(false); Instance->RemoveFromRoot();};
 	FString Error; ULocalPlayer* Player=Instance->CreateLocalPlayer(0,Error,false);
 	if(!TestNotNull(TEXT("Local player"),Player))return false;
@@ -153,12 +122,16 @@ bool FPDStationDoorUITest::RunTest(const FString&)
 	auto* Pawn=PDCharacterTestUtils::SpawnPlayerCharacter(World);
 	auto* Controller=World->SpawnActor<APDPlayerController>();
 	Controller->Player=Player; Player->PlayerController=Controller; Controller->SetAsLocalPlayerController();
+	Controller->PlayerInput=NewObject<UEnhancedPlayerInput>(Controller);
+	Controller->InputComponent=NewObject<UEnhancedInputComponent>(Controller);
 	Controller->PlayerState=Pawn->GetPlayerState(); Controller->Possess(Pawn);
 	auto* State=World->SpawnActor<APDStationGameState>(); World->SetGameState(State);
 	auto* Snapshot=FindFProperty<FStructProperty>(APDStationGameState::StaticClass(),TEXT("Snapshot"))->ContainerPtrToValuePtr<FPDStationSnapshot>(State);
 	auto& Member=Snapshot->Participants.AddDefaulted_GetRef(); Member.PlayerState=Controller->PlayerState; Member.bHost=true;
 	auto* UI=Player->GetSubsystem<UPDUISubsystem>(); UI->PlayerControllerChanged(Controller);
 	if(!TestNotNull(TEXT("Real primary layout"),UI->GetPrimaryLayout()))return false;
+	TestTrue(TEXT("Existing P action is bound to the real input component"),UI->StationPrepBindingHandle!=0);
+	UI->GetPrimaryLayout()->GetLayerStack(EPDUILayer::Menu)->SetTransitionDuration(0.f);
 	auto* Door=World->SpawnActor<APDStationPreparationDoor>(FVector(0,120,0),FRotator::ZeroRotator);
 	FPDInteractionContextStruct Interaction; Interaction.Instigator=Pawn;
 	TestTrue(TEXT("Door interaction accepted"),Door->Interact_Implementation(Interaction));
@@ -170,7 +143,14 @@ bool FPDStationDoorUITest::RunTest(const FString&)
 	TestFalse(TEXT("Preparation key shares duplicate-window guard"),UI->OpenStationPreparation());
 	TestEqual(TEXT("Existing menu input config is retained"),FindFProperty<FEnumProperty>(UPDActivatableWidget::StaticClass(),TEXT("InputMode"))->GetUnderlyingProperty()->GetSignedIntPropertyValue(FindFProperty<FEnumProperty>(UPDActivatableWidget::StaticClass(),TEXT("InputMode"))->ContainerPtrToValuePtr<void>(Screen)),static_cast<int64>(EPDUIInputMode::Menu));
 	UI->RemoveWidget(Screen);
+	UI->HandleStationPrepAction();
+	TestNull(TEXT("Host P never opens another preparation window"),Stack->GetActiveWidget());
+	Snapshot->Participants[0].bHost=false; State->OnStationStateChanged.Broadcast();
+	UI->HandleStationPrepAction();
+	TestNull(TEXT("Guest P never opens a ready window"),Stack->GetActiveWidget());
+	TestFalse(TEXT("Rejected P request reports a HUD notice"),UI->FindOrCreateViewModel<UPDStationViewModel>()->GetNoticeText().IsEmpty());
 	Snapshot->Phase=EPDStationPhase::TravellingToRaid;
+	State->OnStationStateChanged.Broadcast();
 	TestFalse(TEXT("Opening rejected after camp starts traveling"),UI->OpenStationPreparation());
 	UI->PlayerControllerChanged(nullptr);
 	return true;

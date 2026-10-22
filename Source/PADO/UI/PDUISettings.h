@@ -65,7 +65,7 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Station")
 	TMap<FName, TSoftObjectPtr<class UTexture2D>> StationRegionThumbnails;
 
-	/** 출격 준비 창을 여는 입력이다. 비우면 /Game/PADO/UI/Input/IA_UI_StationPrep을 쓴다. */
+	/** 참가자의 준비/취소 입력이다. 비우면 /Game/PADO/UI/Input/IA_UI_StationPrep을 쓴다. */
 	UPROPERTY(Config, EditAnywhere, Category = "Station")
 	TSoftObjectPtr<UInputAction> StationPrepAction;
 

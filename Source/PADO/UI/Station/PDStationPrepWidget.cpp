@@ -19,6 +19,7 @@
 #include "UI/PDUISubsystem.h"
 #include "UI/Station/PDStationWidgetHelpers.h"
 #include "UI/Station/PDStationExitVoteWidget.h"
+#include "UI/Station/PDStationChoiceButton.h"
 #include "UI/Enum/PDUILayer.h"
 #include "UI/Station/ViewModel/PDStationViewModel.h"
 #include "Engine/Texture2D.h"
@@ -206,7 +207,7 @@ UWidget* UPDStationPrepWidget::NativeGetDesiredFocusTarget() const
 {
 	if (!IsExitVoteView())
 	{
-		return ReadyButton;
+		return ViewModel && ViewModel->IsLocalHost() ? ReadyButton.Get() : MapButton.Get();
 	}
 	if (ViewModel && ViewModel->IsLocalHost())
 	{
@@ -301,8 +302,7 @@ void UPDStationPrepWidget::HandleReadyClicked()
 {
 	if (ViewModel)
 	{
-		if (!IsExitVoteView() && ViewModel->IsLocalHost() && ViewModel->AreAllReady()) { ViewModel->RequestStartRaid(); return; }
-		ViewModel->RequestToggleReady();
+		if (!IsExitVoteView()) ViewModel->RequestHostDeparture();
 	}
 }
 

@@ -12,8 +12,13 @@
 #include "UI/Station/ViewModel/PDStationViewModel.h"
 #include "UI/Station/PDStationPrepWidget.h"
 #include "UI/Station/PDStationChoiceButton.h"
+#include "UI/Station/PDStationHUDWidget.h"
 #include "Components/Border.h"
 #include "Components/ScrollBox.h"
+#include "Components/Image.h"
+#include "Components/SizeBox.h"
+#include "Components/VerticalBox.h"
+#include "CommonTextBlock.h"
 #include "GameFramework/PlayerState.h"
 #include "UObject/UnrealType.h"
 #include "ICommonInputModule.h"
@@ -25,6 +30,9 @@
 #include "Misc/Paths.h"
 #include "Misc/App.h"
 #include "HAL/FileManager.h"
+#include "Engine/GameInstance.h"
+#include "UI/Common/PDButtonBase.h"
+#include "Tests/UI/PDStationDepartureTestReceiver.h"
 
 namespace
 {
@@ -52,11 +60,12 @@ bool FPDStationRegionUITest::RunTest(const FString&)
 {
 	ICommonInputModule::GetSettings().LoadData();
 	auto* Settings=GetMutableDefault<UPDGameFlowSettings>(); const auto Previous=Settings->Regions; const FName PreviousDefault=Settings->DefaultRegionId;
-	FWorldContext* Context=nullptr; UWorld* World=PDTestWorldUtils::CreateInitializedTestWorld(Context);
+	auto* Instance=NewObject<UGameInstance>(GEngine); Instance->AddToRoot(); Instance->InitializeStandalone();
+	UWorld* World=Instance->GetWorld(); World->InitializeActorsForPlay(FURL());
 	if(!TestNotNull(TEXT("World"),World))return false;
 	auto* HostVM=NewObject<UPDStationViewModel>(); auto* GuestVM=NewObject<UPDStationViewModel>(); HostVM->AddToRoot(); GuestVM->AddToRoot();
-	ON_SCOPE_EXIT {HostVM->DeinitializeViewModel(); GuestVM->DeinitializeViewModel(); HostVM->RemoveFromRoot(); GuestVM->RemoveFromRoot(); PDTestWorldUtils::DestroyTestWorld(World); Settings->Regions=Previous; Settings->DefaultRegionId=PreviousDefault;};
-	FPDRegionDefinition First; First.RegionId=TEXT("Test_UI_First"); First.DisplayName=FText::FromString(TEXT("첫 지역")); First.Level=TSoftObjectPtr<UWorld>(FSoftObjectPath(TEXT("/Engine/Maps/Entry.Entry"))); First.bDefaultUnlocked=First.bIsAvailable=true;
+	ON_SCOPE_EXIT {HostVM->DeinitializeViewModel(); GuestVM->DeinitializeViewModel(); HostVM->RemoveFromRoot(); GuestVM->RemoveFromRoot(); World->EndPlay(EEndPlayReason::Quit); Instance->Shutdown(); PDTestWorldUtils::DestroyTestWorld(World); Instance->RemoveFromRoot(); Settings->Regions=Previous; Settings->DefaultRegionId=PreviousDefault;};
+	FPDRegionDefinition First; First.RegionId=TEXT("CityHall"); First.DisplayName=FText::FromString(TEXT("폐허 도시의 시청")); First.Level=TSoftObjectPtr<UWorld>(FSoftObjectPath(TEXT("/Engine/Maps/Entry.Entry"))); First.bDefaultUnlocked=First.bIsAvailable=true;
 	auto Second=First; Second.RegionId=TEXT("Test_UI_Second"); Second.DisplayName=FText::FromString(TEXT("두 번째 지역"));
 	auto Locked=First; Locked.RegionId=TEXT("Test_UI_Locked"); Locked.bDefaultUnlocked=false;
 	auto Future=First; Future.RegionId=TEXT("Test_UI_Future"); Future.bIsAvailable=false; Future.Level.Reset();
@@ -81,6 +90,38 @@ bool FPDStationRegionUITest::RunTest(const FString&)
 	}
 	TestEqual(TEXT("Host and guest read same core list"),GuestVM->GetRegions().Num(),4);
 	TestEqual(TEXT("Initial confirmed region"),HostVM->GetSelectedRegionId(),First.RegionId);
+	auto* HostHUD=CreateWidget<UPDStationHUDWidget>(World); HostHUD->ViewModel=HostVM;
+	auto* GuestHUD=CreateWidget<UPDStationHUDWidget>(World); GuestHUD->ViewModel=GuestVM;
+	const auto HostHUDSlate=HostHUD->TakeWidget(); const auto GuestHUDSlate=GuestHUD->TakeWidget();
+	TestEqual(TEXT("Host HUD shows confirmed map name"),HostHUD->RegionNameText->GetText().ToString(),First.DisplayName.ToString());
+	TestEqual(TEXT("Guest HUD shows the same confirmed map name"),GuestHUD->RegionNameText->GetText().ToString(),First.DisplayName.ToString());
+	TestNotNull(TEXT("Guest sees the CityHall thumbnail without opening the door"),GuestHUD->RegionImage->GetBrush().GetResourceObject());
+	TestTrue(TEXT("Host and guest resolve the same thumbnail"),HostHUD->RegionImage->GetBrush().GetResourceObject()==GuestHUD->RegionImage->GetBrush().GetResourceObject());
+	TestEqual(TEXT("HUD lists all participants"),GuestHUD->MemberList->GetChildrenCount(),2);
+	TestTrue(TEXT("Guest HUD explains direct P ready"),GuestHUD->ReadyHintText->GetText().ToString().Contains(TEXT("[P]")));
+	TestFalse(TEXT("Host HUD directs to the door rather than P"),HostHUD->ReadyHintText->GetText().ToString().Contains(TEXT("[P]")));
+	const auto CaptureHUD=[&](const TSharedRef<SWidget>& Widget,FVector2D Size,const TCHAR* File)
+	{
+		if(!FApp::CanEverRender())return;
+		FWidgetRenderer Renderer(false); Renderer.DrawWidget(Widget,Size);
+		if(auto* Target=Renderer.DrawWidget(Widget,Size))
+		{
+			FBufferArchive Bytes; IFileManager::Get().MakeDirectory(*(FPaths::ProjectSavedDir()/TEXT("CampHUD")),true);
+			if(FImageUtils::ExportRenderTarget2DAsPNG(Target,Bytes)) FFileHelper::SaveArrayToFile(Bytes,*(FPaths::ProjectSavedDir()/TEXT("CampHUD")/File));
+		}
+	};
+	CaptureHUD(HostHUDSlate,FVector2D(1600,900),TEXT("Host-900p.png"));
+	CaptureHUD(GuestHUDSlate,FVector2D(1280,720),TEXT("Guest-720p.png"));
+	// 배치 확인용 4인 표시는 UI 자료만 복사한다. 실제 서버 참가자·준비 상태는 바꾸지 않는다.
+	const auto PreviousHUDMembers=GuestVM->Members;
+	for(int32 Index=0;Index<2;++Index)
+	{
+		FPDStationMemberView Member; Member.Name=FText::FromString(Index==0?TEXT("세 번째 팀원"):TEXT("네 번째 팀원")); Member.bReady=Index==0;
+		GuestVM->Members.Add(Member);
+	}
+	GuestHUD->Refresh();
+	CaptureHUD(GuestHUDSlate,FVector2D(1280,720),TEXT("Guest-FourMembers-720p.png"));
+	GuestVM->Members=PreviousHUDMembers; GuestHUD->Refresh();
 	TestTrue(TEXT("Host-only selection controls"),HostVM->CanSelectRegion()&&!GuestVM->CanSelectRegion());
 	TestFalse(TEXT("Locked cannot submit"),HostVM->RequestSelection(EPDStationSelectionKind::Region,Locked.RegionId));
 	TestTrue(TEXT("Locked player name shown"),HostVM->GetRegions()[2].UnavailableReason.ToString().Contains(TEXT("동료")));
@@ -111,11 +152,16 @@ bool FPDStationRegionUITest::RunTest(const FString&)
 	Screen->RegionCards[1]->OnClicked().Broadcast();
 	TestEqual(TEXT("UI card calls actual Controller/server API"),State->GetStationSnapshot().SelectedRegionId,Second.RegionId);
 	TestEqual(TEXT("Guest sees confirmed region"),GuestVM->GetSelectedRegionId(),Second.RegionId);
+	TestEqual(TEXT("Server region change refreshes host HUD"),HostHUD->RegionNameText->GetText().ToString(),Second.DisplayName.ToString());
+	TestEqual(TEXT("Server region change refreshes guest HUD"),GuestHUD->RegionNameText->GetText().ToString(),Second.DisplayName.ToString());
+	TestNull(TEXT("Missing thumbnail clears previous map image"),GuestHUD->RegionImage->GetBrush().GetResourceObject());
+	TestTrue(TEXT("Missing thumbnail never shows a white block"),GuestHUD->RegionImageSize->GetVisibility()==ESlateVisibility::Collapsed);
 	TestFalse(TEXT("Real region change resets all ready"),HostVM->IsLocalReady()||GuestVM->IsLocalReady());
 	TestFalse(TEXT("Coded response releases selection pending"),HostVM->IsSelectionPending());
 	Screen->OpenRegionPicker(); Screen->CloseRegionPicker();
 	TestEqual(TEXT("Reopening retains server-confirmed region"),Screen->RegionOptions()[1].Id,HostVM->GetSelectedRegionId());
 	Mode->TrySetPlayerReady(Host,true,Error); Mode->TrySetPlayerReady(Guest,true,Error);
+	TestEqual(TEXT("Guest HUD changes P hint after ready"),GuestHUD->ReadyHintText->GetText().ToString(),UPDStationViewModel::Text(TEXT("Station.Hint.Unready")).ToString());
 	HostVM->RequestSelection(EPDStationSelectionKind::Region,Second.RegionId);
 	TestTrue(TEXT("Same region keeps server readiness"),State->AreAllPlayersReady());
 	// A stale allowed UI row is revalidated by the server; generic compatibility response must not overwrite Code text.
@@ -131,8 +177,77 @@ bool FPDStationRegionUITest::RunTest(const FString&)
 	TestNotNull(TEXT("Guest can inspect list"),Screen->RegionPicker.Get());
 	for(const auto& Card:Screen->RegionCards)TestFalse(TEXT("Guest choices disabled"),Card->GetIsEnabled());
 	Capture(TEXT("GuestRegionPicker.png"));
-	Screen->CloseRegionPicker(); Screen->ViewModel=nullptr;
+	Screen->CloseRegionPicker();
+	TestFalse(TEXT("Restore-incomplete party blocks departure before requesting ready"),HostVM->CanRequestHostDeparture());
+	FindFProperty<FBoolProperty>(APDPlayerController::StaticClass(),TEXT("bSessionProfileReady"))->SetPropertyValue_InContainer(Guest,true);
+	Settings->Regions[0].bIsAvailable=true; Mode->RefreshRegionAccess();
+	auto* Receiver=NewObject<UPDStationDepartureTestReceiver>(Instance); Receiver->Mode=Mode;
+	// 서버 승인까지 실제 경로를 사용한다. 이동 수신부만 시험용으로 대체해 월드를 유지한다.
+	Mode->OnRaidStartApproved.Clear();
+	Mode->OnRaidStartApproved.AddDynamic(Receiver,&UPDStationDepartureTestReceiver::HandleApproved);
+	Host->OnStationRequestResult.AddDynamic(Receiver,&UPDStationDepartureTestReceiver::HandleResult);
+	Screen->ViewModel=HostVM; Screen->Refresh();
+	Screen->ReadyButton->OnClicked().Broadcast();
+	TestTrue(TEXT("Host departure sets actual server ready"),HostVM->IsLocalReady()&&State->GetStationSnapshot().Participants[0].bReady);
+	TestTrue(TEXT("Host waits for the guest"),HostVM->IsDepartureWaiting());
+	HostVM->RequestHostDeparture();
+	HostVM->RequestToggleReady();
+	TestFalse(TEXT("Host cancellation clears departure intent and ready"),HostVM->IsDepartureWaiting()||HostVM->IsLocalReady());
+	HostVM->RequestHostDeparture();
+	HostVM->RequestSelection(EPDStationSelectionKind::Region,First.RegionId);
+	TestFalse(TEXT("Region change cancels departure wait"),HostVM->IsDepartureWaiting());
+	HostVM->RequestHostDeparture();
+	auto* MutableSnapshot=FindFProperty<FStructProperty>(APDStationGameState::StaticClass(),TEXT("Snapshot"))->ContainerPtrToValuePtr<FPDStationSnapshot>(State);
+	const auto OriginalPlayers=MutableSnapshot->Participants;
+	MutableSnapshot->Participants.AddDefaulted(); State->OnStationStateChanged.Broadcast();
+	TestFalse(TEXT("Roster change cancels departure wait"),HostVM->IsDepartureWaiting());
+	MutableSnapshot->Participants=OriginalPlayers; State->OnStationStateChanged.Broadcast();
+	Mode->TrySetPlayerReady(Host,false,Error);
+	HostVM->RequestHostDeparture(); HostVM->Unbind();
+	TestFalse(TEXT("World/controller unbind cancels queued departure"),HostVM->IsDepartureWaiting());
+	HostVM->StationState=State; HostVM->BoundController=Host;
+	Host->OnStationRegionResult.AddUniqueDynamic(HostVM,&UPDStationViewModel::HandleRegionResult);
+	Host->OnStationRequestResult.AddUniqueDynamic(HostVM,&UPDStationViewModel::HandleRequestResult);
+	State->OnStationStateChanged.AddUniqueDynamic(HostVM,&UPDStationViewModel::HandleStationStateChanged); HostVM->Refresh();
+	// 이동 검증 실패는 안내 후 멈추고 자동 재요청하지 않는다.
+	Mode->bUseSeamlessTravel=false;
+	HostVM->RequestHostDeparture(); GuestVM->RequestToggleReady();
+	PDTestWorldUtils::AdvanceTimers(*World,.05f);
+	TestFalse(TEXT("Server rejection ends departure intent"),HostVM->IsDepartureWaiting()||HostVM->IsRequestPending());
+	TestFalse(TEXT("Travel rejection is visible without an open window"),HostVM->GetNoticeText().IsEmpty());
+	TestEqual(TEXT("Rejected request never approves travel"),Receiver->ApprovedStarts,0);
+	TestEqual(TEXT("Server rejection is requested once"),Receiver->StartResults,1);
+	Mode->bUseSeamlessTravel=true; Mode->TrySetPlayerReady(Guest,false,Error);
+	HostVM->RequestSelection(EPDStationSelectionKind::Region,Second.RegionId);
+	HostVM->RequestSelection(EPDStationSelectionKind::Region,First.RegionId);
+	Screen->ViewModel=HostVM; Screen->Refresh(); Capture(TEXT("DepartureHost.png"));
+	Screen->Refresh(); Screen->ReadyButton->OnClicked().Broadcast(); Screen->ViewModel=nullptr;
+	TestTrue(TEXT("Closing the door window preserves explicit departure intent"),HostVM->IsDepartureWaiting());
+	GuestVM->RequestToggleReady(); GuestVM->RequestToggleReady();
+	PDTestWorldUtils::AdvanceTimers(*World,.05f);
+	TestEqual(TEXT("Guest cancellation before dispatch prevents departure"),Receiver->ApprovedStarts,0);
+	TestTrue(TEXT("Host continues waiting after a guest cancels ready"),HostVM->IsDepartureWaiting());
+	GuestVM->RequestToggleReady(); PDTestWorldUtils::AdvanceTimers(*World,.05f);
+	TestEqual(TEXT("Last guest ready uses actual server departure approval once"),Receiver->ApprovedStarts,1);
+	TestTrue(TEXT("Server enters the existing travel phase"),State->GetStationSnapshot().Phase==EPDStationPhase::TravellingToRaid);
+	PDTestWorldUtils::AdvanceTimers(*World,.05f);
+	TestEqual(TEXT("Repeated state/timer updates do not send another departure"),Receiver->ApprovedStarts,1);
+	TestEqual(TEXT("No automatic retry after approval"),Receiver->StartResults,2);
+	Mode->RestoreAfterTravelFailure();
+	Mode->TrySetPlayerReady(Host,false,Error); Mode->TrySetPlayerReady(Guest,false,Error);
+	GuestVM->RequestToggleReady(); HostVM->RequestHostDeparture(); PDTestWorldUtils::AdvanceTimers(*World,.05f);
+	TestEqual(TEXT("Host last: one click readies host and approves departure"),Receiver->ApprovedStarts,2);
+	Mode->RestoreAfterTravelFailure(); Mode->TrySetPlayerReady(Host,false,Error);
+	const auto* GuestState=Guest->PlayerState.Get(); Guest->Destroy();
+	MutableSnapshot->Participants.RemoveAll([GuestState](const auto& Entry){return Entry.PlayerState==GuestState;});
+	State->OnStationStateChanged.Broadcast(); Mode->RefreshRegionAccess();
+	HostVM->RequestHostDeparture(); PDTestWorldUtils::AdvanceTimers(*World,.05f);
+	TestEqual(TEXT("Solo departure needs no extra ready button"),Receiver->ApprovedStarts,3);
 	HostVM->Unbind(); GuestVM->Unbind();
+	HostHUD->Refresh(); GuestHUD->Refresh();
+	TestEqual(TEXT("World change removes the previous map name"),GuestHUD->RegionNameText->GetText().ToString(),UPDStationViewModel::Text(TEXT("Station.Region.Waiting")).ToString());
+	TestNull(TEXT("World change removes the previous thumbnail"),GuestHUD->RegionImage->GetBrush().GetResourceObject());
+	HostHUD->ViewModel=nullptr; GuestHUD->ViewModel=nullptr;
 	TestTrue(TEXT("World change clears region presentation"),HostVM->GetRegions().IsEmpty()&&HostVM->GetSelectedRegionId().IsNone());
 	return true;
 }

@@ -9,6 +9,23 @@
 #include "Components/VerticalBoxSlot.h"
 #include "UI/Common/PDUITheme.h"
 #include "UI/Station/ViewModel/PDStationViewModel.h"
+#include "Engine/Texture2D.h"
+
+FSlateBrush PDStationUI::RegionThumbnail(const FPDStationRegionOption& Region)
+{
+	FSlateBrush Brush=Region.Thumbnail;
+	if (!Brush.GetResourceObject() && Region.Id==TEXT("CityHall"))
+	{
+		if (auto* Texture=LoadObject<UTexture2D>(nullptr,TEXT("/Game/PADO/UI/Station/T_StationPrepAtlas.T_StationPrepAtlas")))
+		{
+			Brush.SetResourceObject(Texture); Brush.ImageSize=FVector2D(512,512);
+			Brush.DrawAs=ESlateBrushDrawType::Image;
+			Brush.SetUVRegion(FBox2D(FVector2D(1.0/3.0,.5),FVector2D(2.0/3.0,1)));
+		}
+	}
+	if (!Brush.GetResourceObject()) Brush.DrawAs=ESlateBrushDrawType::NoDrawType;
+	return Brush;
+}
 
 UCommonTextBlock* PDStationUI::AddText(UWidgetTree& Tree, UPanelWidget& Parent, const UPDUITheme& Theme, const FText& Label,
 	FName Name, bool bTitle, bool bMuted)

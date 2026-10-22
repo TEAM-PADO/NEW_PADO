@@ -127,6 +127,10 @@ public:
 
 	void RequestToggleReady();
 	void RequestStartRaid();
+	/** 방장의 명시적인 출격 의도다. 기존 준비 요청 후 전원 준비가 확인되면 기존 출격 요청을 한 번 보낸다. */
+	void RequestHostDeparture();
+	bool CanRequestHostDeparture() const;
+	bool IsDepartureWaiting() const { return bDepartureWaiting; }
 	/** 정거장 나가기를 요청한다. 방장은 종료 투표 시작이다. 보냈으면 참이다. 거절되면 Esc 메뉴에 실패를 알린다. */
 	bool RequestLeaveStation();
 	/** 방장의 종료 투표 시작이다. RequestLeaveStation과 같은 서버 요청을 보낸다. */
@@ -177,6 +181,17 @@ private:
 	void BindToWorld();
 	void Unbind();
 	void Refresh();
+	void RefreshDeparture();
+	void AdvanceDeparture();
+	void ResetDeparture();
+	void HandleDepartureReadyTimeout();
+	bool bDepartureWaiting = false;
+	bool bDepartureReadyConfirmed = false;
+	bool bDepartureStartPending = false;
+	FName DepartureRegionId;
+	TArray<TWeakObjectPtr<APlayerState>> DeparturePlayers;
+	FTimerHandle DepartureAdvanceHandle;
+	FTimerHandle DepartureReadyTimeout;
 
 	UFUNCTION()
 	void HandleStationStateChanged();
