@@ -4,6 +4,7 @@
 #include "Core/Profile/PDProfileSubsystem.h"
 #include "Core/Profile/Struct/PDProfileSlotInfo.h"
 #include "Core/GameFlow/PDGameFlowSettings.h"
+#include "Core/GameFlow/PDGameFlowSubsystem.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
 #include "Engine/GameViewportClient.h"
@@ -65,9 +66,12 @@ bool FWaitForPDSessionSearch::Update()
 	if (Context->ViewModel->bBusy && FPlatformTime::Seconds() - Context->StartedAt < 12.0) return false;
 	Context->Test->TestFalse(TEXT("Actual session search completion releases the UI"), Context->ViewModel->bBusy);
 	const FString Status = Context->ViewModel->StatusText.ToString();
+	const auto Failure = Context->Instance->GetSubsystem<UPDGameFlowSubsystem>()->GetLastFlowFailure();
 	Context->Test->TestTrue(TEXT("Search completion or failure uses localized text"),
 		Status == UPDFrontEndViewModel::Text(TEXT("Status.SearchComplete")).ToString() ||
-		Status == UPDFrontEndViewModel::Text(TEXT("Status.SearchFailed")).ToString());
+		(Failure.Code == EPDSessionResultCode::SearchFailed && Status == UPDFrontEndViewModel::Text(TEXT("Status.SearchFailed")).ToString()) ||
+		(Failure.Code == EPDSessionResultCode::LocalPlayerUnavailable && Status == UPDFrontEndViewModel::Text(TEXT("Status.BackendUnavailable")).ToString()) ||
+		(Failure.Code == EPDSessionResultCode::ServiceUnavailable && Status == UPDFrontEndViewModel::Text(TEXT("Status.SessionUnavailable")).ToString()));
 	Context->Cleanup();
 	return true;
 }
@@ -144,11 +148,11 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDFrontEndSessionErrorTest, "PADO.UI.FrontEnd.
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FPDFrontEndSessionErrorTest::RunTest(const FString&)
 {
-	TestEqual(TEXT("Server password rejection is translated"), UPDFrontEndViewModel::SessionErrorText(TEXT("The room password is incorrect.")).ToString(),
+	TestEqual(TEXT("Server password rejection is translated"), UPDFrontEndViewModel::SessionResultText(EPDSessionResultCode::PasswordIncorrect).ToString(),
 		UPDFrontEndViewModel::Text(TEXT("Status.PasswordIncorrect")).ToString());
-	TestEqual(TEXT("Server admission closure is translated"), UPDFrontEndViewModel::SessionErrorText(TEXT("The station is no longer accepting new players.")).ToString(),
+	TestEqual(TEXT("Server admission closure is translated"), UPDFrontEndViewModel::SessionResultText(EPDSessionResultCode::JoinClosed).ToString(),
 		UPDFrontEndViewModel::Text(TEXT("Status.JoinClosed")).ToString());
-	TestEqual(TEXT("Unknown errors do not expose raw connection URLs or passwords"), UPDFrontEndViewModel::SessionErrorText(TEXT("steam.example?PDPassword=secret")).ToString(),
+	TestEqual(TEXT("Unknown errors do not expose raw connection URLs or passwords"), UPDFrontEndViewModel::SessionResultText(EPDSessionResultCode::UnknownFailure).ToString(),
 		UPDFrontEndViewModel::Text(TEXT("Status.SessionFailed")).ToString());
 	return true;
 }
@@ -244,7 +248,7 @@ namespace
 		if (UFunction* Function = VM->FindFunction(Name)) VM->ProcessEvent(Function, &Params);
 	}
 	struct FFlowStateParams { EPDGameFlowState State; };
-	struct FErrorParams { FString Error; };
+	struct FFailureParams { FPDSessionOperationResult Result; };
 	struct FPendingJoinParams { FPDPendingJoin Join; };
 }
 
@@ -258,12 +262,14 @@ bool FPDFrontEndJoinRecoveryTest::RunTest(const FString&)
 
 	// 비밀번호가 틀리면 코어가 정리한 뒤 다시 입력을 받고, 화면은 틀린 사유를 보여 준다.
 	auto* VM = NewObject<UPDFrontEndViewModel>();
+	FPDSessionOperationResult Failure; Failure.RequestId=FGuid::NewGuid(); Failure.Operation=EPDSessionOperation::Join; Failure.Code=EPDSessionResultCode::PasswordIncorrect;
+	VM->TrackedFlowRequestId=Failure.RequestId; VM->TrackedFlowOperation=EPDSessionOperation::Join;
 	CallFrontEndHandler(VM, TEXT("HandleFlowState"), FFlowStateParams{EPDGameFlowState::RecoveringJoin});
 	TestTrue(TEXT("Cleanup blocks new requests"), VM->bBusy);
 	TestEqual(TEXT("Cleanup is announced"), Status(VM), Key(TEXT("Status.JoinRecovering")));
 	CallFrontEndHandler(VM, TEXT("HandleFlowState"), FFlowStateParams{EPDGameFlowState::AwaitingPassword});
 	CallFrontEndHandler(VM, TEXT("HandlePasswordRequired"), FPendingJoinParams{});
-	CallFrontEndHandler(VM, TEXT("HandlePasswordRejected"), FErrorParams{TEXT("The room password is incorrect.")});
+	CallFrontEndHandler(VM, TEXT("HandleFlowFailureDetailed"), FFailureParams{Failure});
 	TestFalse(TEXT("Re-entry releases the UI"), VM->bBusy);
 	TestTrue(TEXT("Password page opens again"), VM->bAwaitingPassword);
 	TestEqual(TEXT("Re-entry shows why it failed"), Status(VM), Key(TEXT("Status.PasswordIncorrect")));
@@ -271,10 +277,12 @@ bool FPDFrontEndJoinRecoveryTest::RunTest(const FString&)
 
 	// 다시 입력할 수 없는 실패는 정리가 끝난 뒤 실패 사유로 마무리한다.
 	VM = NewObject<UPDFrontEndViewModel>();
+	Failure.RequestId=FGuid::NewGuid(); Failure.Code=EPDSessionResultCode::SessionFull;
+	VM->TrackedFlowRequestId=Failure.RequestId; VM->TrackedFlowOperation=EPDSessionOperation::Join;
 	CallFrontEndHandler(VM, TEXT("HandleFlowState"), FFlowStateParams{EPDGameFlowState::RecoveringJoin});
 	CallFrontEndHandler(VM, TEXT("HandleFlowState"), FFlowStateParams{EPDGameFlowState::MainMenu});
 	TestTrue(TEXT("Waits for the failure reason after cleanup"), VM->bBusy);
-	CallFrontEndHandler(VM, TEXT("HandleFlowFailed"), FErrorParams{TEXT("The session is full.")});
+	CallFrontEndHandler(VM, TEXT("HandleFlowFailureDetailed"), FFailureParams{Failure});
 	TestFalse(TEXT("Failure releases the UI"), VM->bBusy);
 	TestFalse(TEXT("No password page for a non-password failure"), VM->bAwaitingPassword);
 	TestFalse(TEXT("Successful cleanup is not a cleanup failure"), VM->bJoinCleanupFailed);
@@ -338,7 +346,8 @@ bool FPDFrontEndMenuSelectionTest::RunTest(const FString&)
 	VM->BackendRequestId = RequestId;
 	VM->PendingProfileRequestId = 42;
 	VM->HandleProfileSelectionRequired(FPDPendingJoin());
-	VM->HandleFlowFailed(TEXT("Invitation expired"));
+	FPDSessionOperationResult Failure; Failure.RequestId=FGuid::NewGuid(); Failure.Operation=EPDSessionOperation::Join; Failure.Code=EPDSessionResultCode::SessionUnavailable;
+	VM->HandleFlowFailureDetailed(Failure);
 	TestTrue(TEXT("Invitation events do not finish an in-flight profile load"), VM->bBusy && VM->PendingProfileRequestId == 42);
 	VM->PendingProfileRequestId = 0;
 	VM->SelectProfile();

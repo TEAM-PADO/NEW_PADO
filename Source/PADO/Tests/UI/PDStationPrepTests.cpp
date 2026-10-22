@@ -13,6 +13,7 @@
 #include "Core/Station/PDStationGameState.h"
 #include "CommonTextBlock.h"
 #include "Components/Border.h"
+#include "Components/Button.h"
 #include "CommonInputSettings.h"
 #include "ICommonInputModule.h"
 #include "UObject/UnrealType.h"
@@ -63,7 +64,10 @@ bool FPDStationPrepTest::RunTest(const FString&)
 	TestNotNull(TEXT("Map atlas remains included"),Screen->PreparationAtlas.Get());
 	TestFalse(TEXT("Unavailable region prevents departure"),Screen->ReadyButton->GetIsEnabled());
 	TestEqual(TEXT("Host uses departure rather than a ready button"),FindFProperty<FTextProperty>(UPDButtonBase::StaticClass(),TEXT("ButtonText"))->GetPropertyValue_InContainer(Screen->ReadyButton).ToString(),UPDStationViewModel::Text(TEXT("Station.Button.Depart")).ToString());
-	Screen->OpenRegionPicker(); TestNotNull(TEXT("Host can browse regions"),Screen->RegionPicker.Get());
+	auto* MapInput=Cast<UButton>(Screen->MapButton->WidgetTree->RootWidget);
+	if(!TestNotNull(TEXT("Map card has a real CommonUI input button"),MapInput))return false;
+	MapInput->OnClicked.Broadcast();
+	if(!TestNotNull(TEXT("Map button input opens the region picker"),Screen->RegionPicker.Get()))return false;
 	TestFalse(TEXT("Unavailable region remains disabled"),Screen->RegionCards[0]->GetIsEnabled());
 	TestFalse(TEXT("Picker blocks underlying departure interaction"),Screen->MainPanel->GetIsEnabled());
 	Screen->NativeOnHandleBackAction(); TestNull(TEXT("Back closes picker first"),Screen->RegionPicker.Get());
@@ -71,7 +75,7 @@ bool FPDStationPrepTest::RunTest(const FString&)
 	VM->bLocalHost=false; Screen->Refresh();
 	TestTrue(TEXT("Guest has no ready window button"),Screen->ReadyButton->GetVisibility()==ESlateVisibility::Collapsed);
 	TestEqual(TEXT("Guest sees region access failure before preparing"),Screen->SelectionHint->GetText().ToString(),VM->GetRegions()[0].UnavailableReason.ToString());
-	Screen->OpenRegionPicker(); TestNotNull(TEXT("Guest can browse regions"),Screen->RegionPicker.Get());
+	MapInput->OnClicked.Broadcast(); TestNotNull(TEXT("Guest can browse regions through map button input"),Screen->RegionPicker.Get());
 	for(const auto& Card:Screen->RegionCards)TestFalse(TEXT("Guest cannot change region"),Card->GetIsEnabled());
 	Screen->CloseRegionPicker(); VM->bLocalHost=true; Screen->Refresh();
 	const auto Capture=[&](FVector2D Size,const TCHAR* File)

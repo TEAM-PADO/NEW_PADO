@@ -14,6 +14,8 @@
 #include "UI/Station/PDStationChoiceButton.h"
 #include "UI/Station/PDStationHUDWidget.h"
 #include "Components/Border.h"
+#include "Components/Button.h"
+#include "Blueprint/WidgetTree.h"
 #include "Components/ScrollBox.h"
 #include "Components/Image.h"
 #include "Components/SizeBox.h"
@@ -129,7 +131,11 @@ bool FPDStationRegionUITest::RunTest(const FString&)
 	TestEqual(TEXT("Unlocked but not provided text"),HostVM->GetRegions()[3].UnavailableReason.ToString(),UPDStationViewModel::Text(TEXT("Station.Region.UnlockedComingSoon")).ToString());
 	auto* Screen=CreateWidget<UPDStationPrepWidget>(World); Screen->ViewModel=HostVM;
 	FindFProperty<FBoolProperty>(UCommonActivatableWidget::StaticClass(),TEXT("bIsBackHandler"))->SetPropertyValue_InContainer(Screen,false);
-	const auto Slate=Screen->TakeWidget(); Screen->Refresh(); Screen->OpenRegionPicker();
+	const auto Slate=Screen->TakeWidget(); Screen->Refresh();
+	auto* MapInput=Cast<UButton>(Screen->MapButton->WidgetTree->RootWidget);
+	if(!TestNotNull(TEXT("Map card exposes its CommonUI input button"),MapInput))return false;
+	MapInput->OnClicked.Broadcast();
+	if(!TestNotNull(TEXT("Map input opens the core region list"),Screen->RegionPicker.Get()))return false;
 	const auto Capture=[&](const TCHAR* File)
 	{
 		if(!FApp::CanEverRender())return;
@@ -149,7 +155,10 @@ bool FPDStationRegionUITest::RunTest(const FString&)
 		Scroll->ScrollToEnd(); Capture(TEXT("RegionAccessReasons.png"));
 	}
 	FString Error; Mode->TrySetPlayerReady(Host,true,Error); Mode->TrySetPlayerReady(Guest,true,Error);
-	Screen->RegionCards[1]->OnClicked().Broadcast();
+	auto* RegionInput=Cast<UButton>(Screen->RegionCards[1]->WidgetTree->RootWidget);
+	if(!TestNotNull(TEXT("Region card exposes its CommonUI input button"),RegionInput))return false;
+	RegionInput->OnClicked.Broadcast();
+	TestNull(TEXT("Successful region input closes picker"),Screen->RegionPicker.Get());
 	TestEqual(TEXT("UI card calls actual Controller/server API"),State->GetStationSnapshot().SelectedRegionId,Second.RegionId);
 	TestEqual(TEXT("Guest sees confirmed region"),GuestVM->GetSelectedRegionId(),Second.RegionId);
 	TestEqual(TEXT("Server region change refreshes host HUD"),HostHUD->RegionNameText->GetText().ToString(),Second.DisplayName.ToString());

@@ -9,8 +9,10 @@
 #include "UI/Common/PDUITheme.h"
 #include "UI/Station/PDStationWidgetHelpers.h"
 
-TSharedRef<SWidget> UPDStationChoiceButton::RebuildWidget()
+UCommonButtonInternalBase* UPDStationChoiceButton::ConstructInternalButton()
 {
+	// CommonUI가 Initialize에서 내부 버튼으로 감싸고 클릭을 연결하기 전에 내용을 만든다.
+	// RebuildWidget에서 만들면 초기화 시 루트가 없어 클릭 델리게이트가 연결되지 않는다.
 	if (!WidgetTree->RootWidget)
 	{
 		const auto& Theme = *UPDUITheme::Resolve(this);
@@ -28,7 +30,7 @@ TSharedRef<SWidget> UPDStationChoiceButton::RebuildWidget()
 		TitleText = PDStationUI::AddText(*WidgetTree,*Captions,Theme,TitleLabel);
 		SubtitleText = PDStationUI::AddText(*WidgetTree,*Captions,Theme,SubtitleLabel,NAME_None,false,true);
 	}
-	return Super::RebuildWidget();
+	return Super::ConstructInternalButton();
 }
 
 void UPDStationChoiceButton::NativePreConstruct()

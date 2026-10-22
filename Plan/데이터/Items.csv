@@ -20,7 +20,7 @@ Helmet_T3,Item.Id.Equipment.Helmet.Elite,강습 헬멧,Helmet,1,2,True,1440,720,
 Backpack_T1,Item.Id.Equipment.Backpack.Basic,수색 가방,Backpack,1,0.8,True,320,160,-1,처음부터,Material_Fabric:4;Material_EquipmentParts:2;Material_ScrapMetal:2,1,Blacksmith,"제작, 구매",별도 해금 의뢰 없음
 Backpack_T2,Item.Id.Equipment.Backpack.Advanced,전술 가방,Backpack,1,1.2,True,760,380,-1,2단계 가방 의뢰,Material_Fabric:4;Material_ReinforcedFiber:3;Material_FrameParts:2;Material_EquipmentParts:2,1,Blacksmith,"2단계 가방 의뢰 보상, 제작, 구매",1단계 실물을 소비하지 않음
 Backpack_T3,Item.Id.Equipment.Backpack.Elite,원정 가방,Backpack,1,1.6,True,1400,700,-1,3단계 가방 의뢰,Material_Fabric:5;Material_ReinforcedFiber:5;Material_FrameParts:4;Material_EquipmentParts:3,1,Blacksmith,"3단계 가방 의뢰 보상, 제작, 구매",2026-10-19 추가. 2단계 실물을 소비하지 않음
-Consumable_Heal,Item.Id.Consumable.Heal,회복품,Consumable,5,0.5,True,60,30,-1,처음부터,,0,Supplier,"보급상인 구매, 레이드 획득, 주민 전리품",시작·출격 보급 없음. 획득 경로와 관계없이 판매가 30. 제작 없음
+Consumable_Heal,Item.Id.Consumable.Heal,붕대,Consumable,5,0.5,True,60,30,-1,처음부터,,0,Supplier,"보급상인 구매, 레이드 획득, 주민 전리품",시작·출격 보급 없음. 획득 경로와 관계없이 판매가 30. 제작 없음
 Consumable_Grenade,Item.Id.Consumable.Grenade,일반 폭발 수류탄,Consumable,3,0.5,True,240,120,-1,샷건 또는 라이플 의뢰,Material_Gunpowder:3;Material_ScrapMetal:2;Material_EquipmentParts:1,1,Blacksmith,"제작, 구매, 레이드 상자, 보스 랜덤 묶음",전용 재료·전용 의뢰 없음
 Material_Gunpowder,Item.Id.Material.Gunpowder,화약,Material,20,0.1,False,0,12,-1,,,0,None,남쪽 공원 관리소·창고·공방부터 전 구역,NPC 구매 불가
 Material_ScrapMetal,Item.Id.Material.ScrapMetal,금속 조각,Material,20,0.3,False,0,12,-1,,,0,None,"공방·창고·정비 지점, 주민 전리품",NPC 구매 불가
@@ -34,3 +34,4 @@ Material_ReinforcedFiber,Item.Id.Material.ReinforcedFiber,강화 섬유,Material
 Material_FrameParts,Item.Id.Material.FrameParts,프레임 부품,Material,20,0.6,False,0,48,-1,,,0,None,주차장·정비 보관함,NPC 구매 불가
 Material_CoreFragment,Item.Id.Material.CoreFragment,코어 조각,Material,20,0.2,False,0,20,-1,,,0,None,"남쪽부터 중간·북쪽 코어 보관함, 주민 전리품",NPC 구매 불가
 Core_Lesser,Item.Id.Core.Lesser,하급 코어,Core,20,0.2,False,0,100,-1,첫 코어 의뢰,Material_CoreFragment:4,1,CoreSpecialist,"첫 코어 의뢰 보상, 제작, 보스 공용 전리품",연구 성장에 직접 소비. 환급 없음
+Consumable_Medkit,Item.Id.Consumable.Medkit,구급상자,Consumable,2,0.8,True,180,90,-1,처음부터,,0,Supplier,"보급상인 구매, 레이드 획득",80 회복·6초. 시작·출격 보급 없음. 제작 없음. 사용자 승인 시험값
