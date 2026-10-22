@@ -1,9 +1,14 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "GameplayEffect.h"
+#include "GameplayTagContainer.h"
 #include "PDGE_EquipmentStats.generated.h"
 
-/** A single aggregate effect: additive entries sum, multiplicative entries multiply before GAS. */
+/**
+ * A single aggregate effect: additive entries sum, multiplicative entries multiply before GAS.
+ * Each supported attribute and operation has its own SetByCaller tag, so equipment changes update the
+ * applied effect in place instead of replacing it.
+ */
 UCLASS()
 class PADO_API UPDGE_EquipmentStats : public UGameplayEffect
 {
@@ -11,5 +16,6 @@ class PADO_API UPDGE_EquipmentStats : public UGameplayEffect
 public:
 	UPDGE_EquipmentStats();
 	static const TArray<FGameplayAttribute>& GetSupportedAttributes();
-	static FName MakeMagnitudeName(const FGameplayAttribute& Attribute, EGameplayModOp::Type Operation);
+	/** Invalid for an attribute or operation this effect does not carry. */
+	static FGameplayTag GetMagnitudeTag(const FGameplayAttribute& Attribute, EGameplayModOp::Type Operation);
 };

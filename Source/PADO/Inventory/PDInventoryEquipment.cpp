@@ -132,8 +132,53 @@ void UPDInventoryComponent::TakeStoredItems(FPDInventoryReplicatedState& Plan, i
 	}
 }
 
+bool UPDInventoryComponent::ServerSetBaseCapacityBonus(FName Source, int32 BonusSlots, float BonusWeight)
+{
+	const UPDItemCatalog* Catalog = GetCatalog();
+	if (!HasServerAuthority() || !Catalog || Source.IsNone() || BonusSlots < 0 || !FMath::IsFinite(BonusWeight) || BonusWeight < 0.0f)
+	{
+		return false;
+	}
+
+	TMap<FName, FBaseCapacityBonus> Bonuses = BaseCapacityBonuses;
+	if (BonusSlots == 0 && BonusWeight == 0.0f)
+	{
+		Bonuses.Remove(Source);
+	}
+	else
+	{
+		Bonuses.Add(Source, { BonusSlots, BonusWeight });
+	}
+	int32 TotalSlots = 0;
+	float TotalWeight = 0.0f;
+	for (const TPair<FName, FBaseCapacityBonus>& Bonus : Bonuses)
+	{
+		TotalSlots += Bonus.Value.Slots;
+		TotalWeight += Bonus.Value.Weight;
+	}
+
+	// 칸·무게 제한이 없는 인벤토리(0)는 그대로 둔다.
+	FPDInventoryReplicatedState Plan = State;
+	const int32 PreviousBaseSlots = Plan.BaseSlotCapacity;
+	Plan.BaseSlotCapacity = SlotCapacity > 0 ? SlotCapacity + TotalSlots : 0;
+	Plan.BaseMaxWeight = MaxWeight > 0.0f ? MaxWeight + TotalWeight : 0.0f;
+	if (Plan.BaseSlotCapacity != PreviousBaseSlots || Plan.BaseMaxWeight != State.BaseMaxWeight)
+	{
+		if (PlanEquipmentStorage(Plan, *Catalog, false, nullptr, PreviousBaseSlots) != EPDItemContainerResult::Success)
+		{
+			UE_LOG(LogPDEquipment, Warning, TEXT("기본 칸 보너스(%s) 변경으로 칸 밖에 놓이는 물품이 있어 바꾸지 않았습니다: %d → %d칸."),
+				*Source.ToString(), PreviousBaseSlots, Plan.BaseSlotCapacity);
+			return false;
+		}
+		CommitState(MoveTemp(Plan));
+	}
+	BaseCapacityBonuses = MoveTemp(Bonuses);
+	return true;
+}
+
 EPDItemContainerResult UPDInventoryComponent::PlanEquipmentStorage(
-	FPDInventoryReplicatedState& Plan, const UPDItemCatalog& Catalog, bool bCheckRemoval, TArray<FPDItemInstance>* OutOverflow) const
+	FPDInventoryReplicatedState& Plan, const UPDItemCatalog& Catalog, bool bCheckRemoval, TArray<FPDItemInstance>* OutOverflow,
+	int32 PreviousBaseSlotCapacity) const
 {
 	using namespace PDInventoryStorage;
 	for (const FPDItemContainerEntry& Entry : Plan.Equipment.GetEntries())
@@ -168,8 +213,9 @@ EPDItemContainerResult UPDInventoryComponent::PlanEquipmentStorage(
 	if (Slots > MAX_int32 || !FMath::IsFinite(Weight)) return EPDItemContainerResult::InvalidRequest;
 
 	// An item keeps its place within its section; sections after a resized one move with it.
-	// Plan.WornStorageSlots still describes Plan.Container here.
-	const TArray<FSection> OldSections = MakeSections(Plan.BaseSlotCapacity, Plan.WornStorageSlots);
+	// Plan.WornStorageSlots (and the previous base when it changes) still describe Plan.Container here.
+	const TArray<FSection> OldSections = MakeSections(
+		PreviousBaseSlotCapacity != INDEX_NONE ? PreviousBaseSlotCapacity : Plan.BaseSlotCapacity, Plan.WornStorageSlots);
 	const TArray<FSection> NewSections = MakeSections(Plan.BaseSlotCapacity, WornSlots);
 	struct FDisplaced
 	{
@@ -404,31 +450,42 @@ void UPDInventoryComponent::RefreshEquipmentEffects(bool bRestartPassives)
 				else Existing->Magnitude *= Mod.Magnitude;
 			}
 		}
-		if (Stats != AppliedEquipmentStats || (!Stats.IsEmpty() && !ASC->GetActiveGameplayEffect(EquipmentStatHandle)))
+		const bool bStatEffectActive = ASC->GetActiveGameplayEffect(EquipmentStatHandle) != nullptr;
+		if (Stats != AppliedEquipmentStats || (!Stats.IsEmpty() && !bStatEffectActive))
 		{
-			const float PreviousBaseHealth = ASC->GetNumericAttributeBase(UPDHealthAttributeSet::GetHealthAttribute());
-			FActiveGameplayEffectHandle NewHandle;
-			if (!Stats.IsEmpty())
+			// Identity values first, then the worn totals. An applied effect only gets new values, so two
+			// effects never coexist and MaxHealth changes once.
+			TMap<FGameplayTag, float> Magnitudes;
+			for (const FGameplayAttribute& Attribute : UPDGE_EquipmentStats::GetSupportedAttributes())
+			{
+				Magnitudes.Add(UPDGE_EquipmentStats::GetMagnitudeTag(Attribute, EGameplayModOp::Additive), 0.0f);
+				Magnitudes.Add(UPDGE_EquipmentStats::GetMagnitudeTag(Attribute, EGameplayModOp::Multiplicitive), 1.0f);
+			}
+			for (const FPDEquipmentStatModifier& Mod : Stats)
+			{
+				const FGameplayTag Tag = UPDGE_EquipmentStats::GetMagnitudeTag(Mod.Attribute, Mod.Operation);
+				if (Tag.IsValid()) Magnitudes.Add(Tag, Mod.Magnitude);
+			}
+			if (Stats.IsEmpty())
+			{
+				ASC->RemoveActiveGameplayEffect(EquipmentStatHandle);
+				EquipmentStatHandle.Invalidate();
+			}
+			else if (bStatEffectActive)
+			{
+				ASC->UpdateActiveGameplayEffectSetByCallerMagnitudes(EquipmentStatHandle, Magnitudes);
+			}
+			else
 			{
 				FGameplayEffectContextHandle Context = ASC->MakeEffectContext();
 				Context.AddSourceObject(this);
 				FGameplayEffectSpecHandle Spec = ASC->MakeOutgoingSpec(UPDGE_EquipmentStats::StaticClass(), 1.0f, Context);
 				if (!Spec.IsValid()) { UE_LOG(LogPDEquipment, Error, TEXT("Equipment stat spec creation failed.")); return; }
-				for (const FGameplayAttribute& Attribute : UPDGE_EquipmentStats::GetSupportedAttributes())
-				{
-					Spec.Data->SetSetByCallerMagnitude(UPDGE_EquipmentStats::MakeMagnitudeName(Attribute, EGameplayModOp::Additive), 0.0f);
-					Spec.Data->SetSetByCallerMagnitude(UPDGE_EquipmentStats::MakeMagnitudeName(Attribute, EGameplayModOp::Multiplicitive), 1.0f);
-				}
-				for (const FPDEquipmentStatModifier& Mod : Stats) Spec.Data->SetSetByCallerMagnitude(UPDGE_EquipmentStats::MakeMagnitudeName(Mod.Attribute, Mod.Operation), Mod.Magnitude);
-				// Install the replacement first so MaxHealth does not transiently lose all equipment bonuses.
-				NewHandle = ASC->ApplyGameplayEffectSpecToSelf(*Spec.Data.Get());
-				if (!NewHandle.IsValid()) { UE_LOG(LogPDEquipment, Error, TEXT("Equipment stat effect was rejected.")); return; }
+				for (const TPair<FGameplayTag, float>& Magnitude : Magnitudes) Spec.Data->SetSetByCallerMagnitude(Magnitude.Key, Magnitude.Value);
+				EquipmentStatHandle = ASC->ApplyGameplayEffectSpecToSelf(*Spec.Data.Get());
+				if (!EquipmentStatHandle.IsValid()) { UE_LOG(LogPDEquipment, Error, TEXT("Equipment stat effect was rejected.")); return; }
 			}
-			ASC->RemoveActiveGameplayEffect(EquipmentStatHandle);
-			EquipmentStatHandle = NewHandle;
 			AppliedEquipmentStats = Stats;
-			// Two aggregate effects coexist briefly during replacement. Preserve health against that temporary clamp.
-			ASC->SetNumericAttributeBase(UPDHealthAttributeSet::GetHealthAttribute(), PreviousBaseHealth);
 		}
 		for (int32 Index = EquipmentGrants.Num() - 1; Index >= 0; --Index)
 		{

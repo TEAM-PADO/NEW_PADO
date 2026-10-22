@@ -8,6 +8,7 @@
 #include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "PADO/Inventory/PDInventoryComponent.h"
 #include "PADO/AbilitySystem/Attribute/PDCombatAttributeSet.h"
+#include "PADO/Character/PDResearchComponent.h"
 
 namespace PDPlayerStateDefaults
 {
@@ -35,11 +36,21 @@ APDPlayerState::APDPlayerState(const FObjectInitializer& ObjectInitializer)
 
 	Inventory = CreateDefaultSubobject<UPDInventoryComponent>(TEXT("Inventory"));
 	CombatAttributes = CreateDefaultSubobject<UPDCombatAttributeSet>(TEXT("CombatAttributes"));
+	Research = CreateDefaultSubobject<UPDResearchComponent>(TEXT("Research"));
 }
 
 UAbilitySystemComponent* APDPlayerState::GetAbilitySystemComponent() const
 {
 	return AbilitySystemComponent;
+}
+
+void APDPlayerState::SetOwner(AActor* NewOwner)
+{
+	Super::SetOwner(NewOwner);
+	if (Research)
+	{
+		Research->RefreshServiceBinding();
+	}
 }
 
 void APDPlayerState::ResetForRespawn()
@@ -53,6 +64,7 @@ void APDPlayerState::ResetForRespawn()
 	// 죽어도 남아야 하는 플레이어 효과가 생기면 여기서 제외 규칙을 둔다.
 	AbilitySystemComponent->RemoveActiveEffects(FGameplayEffectQuery());
 	Inventory->RefreshEquipmentEffects(true);
+	Research->RefreshEffects();
 
 	if (HealthAttributes)
 	{

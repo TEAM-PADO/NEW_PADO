@@ -136,18 +136,18 @@ protected:
 	void SetExecutionChargeAlpha(float ChargeAlpha);
 	float GetExecutionChargeAlpha() const;
 
+	bool ResolveDefinitionForSpec(
+		const FGameplayAbilitySpecHandle Handle,
+		const FGameplayAbilityActorInfo* ActorInfo,
+		const UPDAbilityDefinition*& OutDefinition,
+		FString* OutError = nullptr) const;
+
 private:
 	struct FPDTrackedActiveEffect
 	{
 		TWeakObjectPtr<UAbilitySystemComponent> TargetAbilitySystem;
 		FActiveGameplayEffectHandle EffectHandle;
 	};
-
-	bool ResolveDefinitionForSpec(
-		const FGameplayAbilitySpecHandle Handle,
-		const FGameplayAbilityActorInfo* ActorInfo,
-		const UPDAbilityDefinition*& OutDefinition,
-		FString* OutError = nullptr) const;
 
 	FGameplayEffectSpecHandle MakeEffectSpec(
 		const FPDGameplayEffectRecipeStruct& Recipe,

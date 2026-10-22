@@ -1,5 +1,6 @@
 #include "TPSCharacterBase.h"
 #include "TPSCharacterMovementComponent.h"
+#include "AbilitySystemComponent.h"
 #include "TPSAnimationProfile.h"
 #include "TPSAnimInstance.h"
 #include "Animation/AnimInstance.h"
@@ -15,9 +16,11 @@
 #include "Net/UnrealNetwork.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySourceComponent.h"
 #include "PADO/AbilitySystem/Definition/PDAbilityDefinition.h"
+#include "PADO/AbilitySystem/Tag/PDAbilityGameplayTags.h"
 #include "PADO/Character/PDCharacterAbilityData.h"
 #include "PADO/Character/PDPlayerState.h"
 #include "PADO/Character/PDRecoilComponent.h"
+#include "PADO/Character/PDRunNoiseComponent.h"
 #include "PADO/Interaction/Component/PDInteractionComponent.h"
 #include "PADO/Item/Component/PDHeldItemComponent.h"
 #include "PADO/Item/Definition/PDItemDefinition.h"
@@ -90,6 +93,7 @@ ATPSCharacterBase::ATPSCharacterBase(const FObjectInitializer& ObjectInitializer
     FollowCamera->SetFieldOfView(IdleCameraPose.FieldOfView);
     // Subobject names are the keys of values saved in derived Blueprints. Do not rename.
     RecoilComponent = CreateDefaultSubobject<UPDRecoilComponent>(TEXT("Recoil"));
+    RunNoiseComponent = CreateDefaultSubobject<UPDRunNoiseComponent>(TEXT("RunNoise"));
     CharacterAbilitySource = CreateDefaultSubobject<UPDAbilitySourceComponent>(TEXT("CharacterAbilitySource"));
 }
 
@@ -547,13 +551,21 @@ void ATPSCharacterBase::SetAimState(EPDAimState NewAimState)
     }
     AimState = NewAimState;
     // Both raised states share the predicted aim intent, so the server replays the same speed.
-    SetAimIntent(NewAimState != EPDAimState::Idle);
+    // A throw in progress keeps it raised after the input lets go.
+    SetAimIntent(NewAimState != EPDAimState::Idle || IsAimHeldByAction());
 }
 
 EPDAimState ATPSCharacterBase::GetAimState() const
 {
     if (AimState != EPDAimState::Idle) return AimState;
+    if (IsAimHeldByAction()) return EPDAimState::Shouldered;
     return GetTPSMovement()->IsAiming() ? EPDAimState::Aiming : EPDAimState::Idle;
+}
+
+bool ATPSCharacterBase::IsAimHeldByAction() const
+{
+    const UAbilitySystemComponent* Abilities = GetAbilitySystemComponent();
+    return Abilities && Abilities->HasMatchingGameplayTag(TAG_PD_State_Action_AimHeld) && CanEnterAimState();
 }
 
 bool ATPSCharacterBase::CanEnterAimState() const
@@ -561,9 +573,8 @@ bool ATPSCharacterBase::CanEnterAimState() const
     if (!IsAlive()) return false;
     const UPDHeldItemComponent* HeldItems = GetHeldItemComponent();
     const APDWorldItemActor* HeldItem = HeldItems ? HeldItems->GetHeldItem() : nullptr;
-    const UPDItemDefinition* HeldDefinition = HeldItem ? HeldItem->GetItemDefinition() : nullptr;
-    // The right click of a held quickslot item is the teammate use, not aiming.
-    if (HeldDefinition && HeldDefinition->CanRegisterQuickslot())
+    // The right click of an item used on a teammate (heal) is that use, not aiming. Others aim like a gun.
+    if (HeldItems && HeldItems->CanUseHeldItemOnTeammate())
     {
         return false;
     }
@@ -577,6 +588,13 @@ void ATPSCharacterBase::UpdateAimState()
     if (AimState != EPDAimState::Idle && !CanEnterAimState())
     {
         SetAimState(EPDAimState::Idle);
+    }
+    // When a throw takes or releases the hold, the intent follows: on while held, the input's own state after.
+    const bool bAimHeld = IsAimHeldByAction();
+    if (bAimHeld != bAimHeldByActionLastFrame && IPDAimStateProvider::IsAimChosenHere(this))
+    {
+        bAimHeldByActionLastFrame = bAimHeld;
+        SetAimIntent(AimState != EPDAimState::Idle || bAimHeld);
     }
     const EPDAimState CurrentAimState = GetAimState();
     if (LastBroadcastAimState != CurrentAimState)

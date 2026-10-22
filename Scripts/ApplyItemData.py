@@ -8,6 +8,9 @@
   mesh copies, see ConfigureEquipmentVisuals.py). Both use the same Worn Container trait. Gear.csv gives a
   backpack's totals that replace the base inventory (InventorySlots, CarryWeight), so its trait stores
   total − base; a vest's InventorySlots/CarryWeight are already what it adds and go in as they are.
+- Consumables.csv: the grenade's explosion (fuse, center/edge damage, full-damage and maximum radius).
+  Creates DA_Item_Grenade (a quickslot consumable laid out like DA_Item_Heal) and its explosion cue
+  the first time. UseTime is not used: the throw happens at the throw montage's execute event.
 - Items.csv: DisplayName, MaxStackSize and Weight of every definition under /Game/PADO/Item/Definition,
   matched by ItemId. Items.csv rows without a definition and definitions without a row are reported,
   not created. Prices, unlocks and recipes are not item definition fields and are not touched.
@@ -56,6 +59,16 @@ SHOTGUN_CUES = {
 # Weapons.csv Weapon_Shotgun note: 퍼짐 견착 반각 5도·조준 3.5도 (test values).
 SHOTGUN_SPREAD = {'shouldered_spread_half_angle': 5.0, 'aiming_spread_half_angle': 3.5}
 FIRE_MODES = {'Semi': unreal.PDFireMode.SEMI_AUTOMATIC, 'Auto': unreal.PDFireMode.AUTOMATIC}
+CONSUMABLES = DEFINITIONS + 'Consumable/'
+GRENADE = CONSUMABLES + 'DA_Item_Grenade'
+GRENADE_MESH = '/Game/MF_Military_MegaBundle/Mesh/Weapon/Hand_Granate/SM_Hand_Granate'
+# Explosion cue: created empty; its VFX/SFX are set in the editor when the assets exist.
+GRENADE_CUE = ('Grenade', 'GCN_GrenadeExplosion', 'GameplayCue.Weapon.Grenade.Explosion')
+# AI hears the explosion like a gunshot (test values) under its own tag so it can score it separately.
+EXPLOSION_NOISE = {'loudness': 1.0, 'max_range': 1000.0, 'noise_tag': 'Explosion'}
+# Test values: rolls as it moves instead of facing its flight; low bounce and high friction so it lands
+# near the aimed spot. Set once at creation; tuning done later in the editor is kept.
+GRENADE_LAUNCH = {'spin_mesh': True, 'bounciness': 0.3, 'friction': 0.6}
 
 report = []
 
@@ -405,6 +418,141 @@ def definitions_by_item_id():
     return result
 
 
+def ensure_explosion_cue():
+    folder, name, cue_tag = GRENADE_CUE
+    path = FX + folder + '/' + name
+    created = not unreal.EditorAssetLibrary.does_asset_exist(path)
+    if created:
+        factory = unreal.BlueprintFactory()
+        factory.set_editor_property('parent_class', unreal.GameplayCueNotify_Burst)
+        blueprint = unreal.AssetToolsHelpers.get_asset_tools().create_asset(name, FX + folder, unreal.Blueprint, factory)
+        if blueprint is None:
+            raise RuntimeError('Could not create ' + path)
+    else:
+        blueprint = unreal.load_asset(path)
+    cdo = unreal.get_default_object(blueprint.generated_class())
+    before = tag_name(cdo.get_editor_property('gameplay_cue_tag'))
+    if created or before != cue_tag:
+        cdo.set_editor_property('gameplay_cue_tag', tag(cue_tag))
+        unreal.BlueprintEditorLibrary.compile_blueprint(blueprint)
+        save(blueprint)
+    report.append({'asset': folder + '/' + name, 'created': created, 'cue_tag': {'before': before, 'after': cue_tag}})
+
+
+def make_throw_action(asset, mesh):
+    """Single Action: at the throw montage's execute event, take one grenade, then throw it."""
+    action = unreal.new_object(unreal.PDSingleActionDefinition, outer=asset)
+    action.set_editor_property('action_targeting', unreal.new_object(unreal.PDSelfTargeting, outer=action))
+    # Thrown like a gun is fired: right-click shoulder/aim, then left-click (the body faces the aim).
+    action.set_editor_property('require_aim', True)
+    consume = unreal.new_object(unreal.PDConsumeInventoryItemFragment, outer=action)
+    throw = unreal.new_object(unreal.PDThrowProjectileFragment, outer=action)
+    launch = throw.get_editor_property('launch_config')
+    launch.set_editor_property('projectile_mesh', mesh)
+    # Fixed throw speed (work doc 6-1); forward/upward speed keep the class defaults as test values.
+    launch.set_editor_property('enable_charge', False)
+    for key, value in GRENADE_LAUNCH.items():
+        launch.set_editor_property(key, value)
+    extent = mesh.get_bounds().box_extent
+    launch.set_editor_property('collision_radius', max(1.0, round(max(extent.x, extent.y, extent.z), 1)))
+    throw.set_editor_property('launch_config', launch)
+    explosion = throw.get_editor_property('explosion_config')
+    explosion.set_editor_property('detonation_mode', unreal.PDProjectileDetonationMode.ON_FUSE)
+    # Work doc 6-1: the thrower too, every target, blocked by walls.
+    explosion.set_editor_property('affect_instigator', True)
+    explosion.set_editor_property('maximum_targets', 0)
+    explosion.set_editor_property('require_line_of_sight', True)
+    throw.set_editor_property('explosion_config', explosion)
+    damage = unreal.new_object(unreal.PDApplyGameplayEffectFragment, outer=throw)
+    damage.set_editor_property('application_scope', unreal.PDActionScope.TARGET)
+    recipe = damage.get_editor_property('effect_recipe')
+    recipe.set_editor_property('effect_class', unreal.PDGE_Damage)
+    damage.set_editor_property('effect_recipe', recipe)
+    throw.set_editor_property('explosion_target_fragments', [damage])
+    cue = unreal.new_object(unreal.PDExecuteGameplayCueFragment, outer=throw)
+    cue.set_editor_property('application_scope', unreal.PDActionScope.SOURCE)
+    cue.set_editor_property('cue_tag', tag(GRENADE_CUE[2]))
+    noise = unreal.new_object(unreal.PDReportNoiseFragment, outer=throw)
+    noise.set_editor_property('application_scope', unreal.PDActionScope.SOURCE)
+    noise.set_editor_property('location_mode', unreal.PDNoiseLocationMode.ACTOR)
+    for key, value in EXPLOSION_NOISE.items():
+        noise.set_editor_property(key, value)
+    throw.set_editor_property('explosion_presentation_fragments', [cue, noise])
+    action.set_editor_property('action_hooks', [
+        unreal.PDActionHookStruct(hook_tag=tag('ActionHook.OnExecute'), fragments=[consume, throw])])
+    return action
+
+
+def grenade_throw(asset):
+    action = asset.get_editor_property('use_action')
+    hook = find_hook(action.get_editor_property('action_hooks'), 'ActionHook.OnExecute')
+    for fragment in hook.get_editor_property('fragments'):
+        if isinstance(fragment, unreal.PDThrowProjectileFragment):
+            return fragment
+    raise RuntimeError(asset.get_path_name() + ': no Throw Projectile fragment in OnExecute')
+
+
+def grenade_values(asset):
+    throw = grenade_throw(asset)
+    explosion = throw.get_editor_property('explosion_config')
+    recipe = throw.get_editor_property('explosion_target_fragments')[0].get_editor_property('effect_recipe')
+    damage = [v.get_editor_property('magnitude') for v in recipe.get_editor_property('set_by_callers')
+              if tag_name(v.get_editor_property('data_tag')) == 'Data.Damage']
+    return {
+        'damage': round(damage[0], 4) if damage else None,
+        'fuse': round(explosion.get_editor_property('fuse_duration'), 4),
+        'full_damage_radius': round(explosion.get_editor_property('full_damage_radius'), 4),
+        'explosion_radius': round(explosion.get_editor_property('explosion_radius'), 4),
+        'edge_damage_scale': round(explosion.get_editor_property('edge_damage_scale'), 4),
+    }
+
+
+def apply_consumables(consumable_rows):
+    row = consumable_rows['Consumable_Grenade']
+    asset, created = duplicate(CONSUMABLES + 'DA_Item_Heal', GRENADE)
+    if created:
+        mesh = unreal.load_asset(GRENADE_MESH)
+        if mesh is None:
+            raise RuntimeError('Missing grenade mesh ' + GRENADE_MESH)
+        asset.modify()
+        asset.set_editor_property('item_id', tag(row['ItemId']))
+        presentation = asset.get_editor_property('presentation')
+        presentation.set_editor_property('static_mesh', mesh)
+        presentation.set_editor_property('skeletal_mesh', None)
+        presentation.set_editor_property('mesh_relative_transform', unreal.Transform())
+        asset.set_editor_property('presentation', presentation)
+        asset.set_editor_property('use_action', make_throw_action(asset, mesh))
+    elif tag_name(asset.get_editor_property('item_id')) != row['ItemId']:
+        raise RuntimeError(asset.get_path_name() + ': ItemId does not match Consumables.csv ' + row['ItemId'])
+    before = None if created else grenade_values(asset)
+    asset.modify()
+    throw = grenade_throw(asset)
+    explosion = throw.get_editor_property('explosion_config')
+    # Consumables.csv radii are meters. The edge damage is a share of the center damage.
+    center, edge = float(row['CenterDamage']), float(row['EdgeDamage'])
+    explosion.set_editor_property('fuse_duration', float(row['FuseTime']))
+    explosion.set_editor_property('explosion_radius', float(row['MaxRadius']) * 100.0)
+    explosion.set_editor_property('full_damage_radius', float(row['FullDamageRadius']) * 100.0)
+    explosion.set_editor_property('edge_damage_scale', edge / center)
+    throw.set_editor_property('explosion_config', explosion)
+    damage = throw.get_editor_property('explosion_target_fragments')[0]
+    recipe = damage.get_editor_property('effect_recipe')
+    # Python cannot edit structs inside arrays, so the SetByCaller list is rebuilt.
+    values = [unreal.PDSetByCallerValueStruct(data_tag=v.get_editor_property('data_tag'),
+                                              magnitude=v.get_editor_property('magnitude'))
+              for v in recipe.get_editor_property('set_by_callers')
+              if tag_name(v.get_editor_property('data_tag')) != 'Data.Damage']
+    values.append(unreal.PDSetByCallerValueStruct(data_tag=tag('Data.Damage'), magnitude=center))
+    recipe.set_editor_property('set_by_callers', values)
+    damage.set_editor_property('effect_recipe', recipe)
+    validate(asset)
+    after = grenade_values(asset)
+    if created or after != before:
+        save(asset)
+    report.append({'asset': 'DA_Item_Grenade', 'row': 'Consumable_Grenade', 'created': created,
+                   'before': before, 'after': after, 'saved': created or after != before})
+
+
 def apply_items(item_rows):
     definitions = definitions_by_item_id()
     for name, row in item_rows.items():
@@ -428,9 +576,11 @@ def apply_items(item_rows):
 
 
 ensure_cues()
+ensure_explosion_cue()
 apply_ammo(rows('Ammo.csv'))
 apply_weapons(rows('Weapons.csv'))
 apply_gear(rows('Gear.csv'))
+apply_consumables(rows('Consumables.csv'))
 apply_items(rows('Items.csv'))
 report_editor_sockets()
 print('ITEM_DATA=' + json.dumps(report, ensure_ascii=False))

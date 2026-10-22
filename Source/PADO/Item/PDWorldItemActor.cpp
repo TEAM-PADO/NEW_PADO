@@ -439,6 +439,14 @@ UPDItemDefinition* APDWorldItemActor::GetItemDefinition() const
 	return ItemDefinition;
 }
 
+void APDWorldItemActor::GetOwnedGameplayTags(FGameplayTagContainer& TagContainer) const
+{
+	if (ItemDefinition)
+	{
+		ItemDefinition->GetOwnedGameplayTags(TagContainer);
+	}
+}
+
 FPDItemInstance APDWorldItemActor::GetItemInstance() const
 {
 	FPDItemInstance Instance = ItemInstance;

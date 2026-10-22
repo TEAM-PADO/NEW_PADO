@@ -116,6 +116,12 @@ bool FPDProjectileLaunchConfigStruct::Validate(FString& OutError) const
 		return false;
 	}
 
+	if (bSpinMesh && (!FMath::IsFinite(MaxSpinSpeed) || MaxSpinSpeed <= 0.0f))
+	{
+		OutError = TEXT("메시를 굴릴 때 MaxSpinSpeed는 0보다 큰 유한한 수여야 합니다.");
+		return false;
+	}
+
 	return true;
 }
 
@@ -129,6 +135,17 @@ bool FPDProjectileExplosionConfigStruct::ExplodesOnImpact() const
 {
 	return DetonationMode == EPDProjectileDetonationMode::OnImpact ||
 		DetonationMode == EPDProjectileDetonationMode::OnImpactOrFuse;
+}
+
+float FPDProjectileExplosionConfigStruct::ResolveDamageScale(float Distance) const
+{
+	if (Distance <= FullDamageRadius || ExplosionRadius <= FullDamageRadius)
+	{
+		return 1.0f;
+	}
+	const float Alpha = FMath::Clamp(
+		(Distance - FullDamageRadius) / (ExplosionRadius - FullDamageRadius), 0.0f, 1.0f);
+	return FMath::Lerp(1.0f, EdgeDamageScale, Alpha);
 }
 
 bool FPDProjectileExplosionConfigStruct::Validate(FString& OutError) const
@@ -151,6 +168,18 @@ bool FPDProjectileExplosionConfigStruct::Validate(FString& OutError) const
 	if (!FMath::IsFinite(ExplosionRadius) || ExplosionRadius <= 0.0f)
 	{
 		OutError = TEXT("ExplosionRadius는 0보다 큰 유한한 수여야 합니다.");
+		return false;
+	}
+
+	if (!FMath::IsFinite(FullDamageRadius) || FullDamageRadius < 0.0f || FullDamageRadius > ExplosionRadius)
+	{
+		OutError = TEXT("FullDamageRadius는 0 이상, ExplosionRadius 이하여야 합니다.");
+		return false;
+	}
+
+	if (!FMath::IsFinite(EdgeDamageScale) || EdgeDamageScale < 0.0f || EdgeDamageScale > 1.0f)
+	{
+		OutError = TEXT("EdgeDamageScale은 0~1이어야 합니다.");
 		return false;
 	}
 

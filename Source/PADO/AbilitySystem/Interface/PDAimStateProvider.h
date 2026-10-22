@@ -1,6 +1,8 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "GameFramework/Controller.h"
+#include "GameFramework/Pawn.h"
 #include "UObject/Interface.h"
 #include "PDAimStateProvider.generated.h"
 
@@ -32,4 +34,15 @@ class PADO_API IPDAimStateProvider
 
 public:
 	virtual EPDAimState GetAimState() const = 0;
+
+	/**
+	 * 이 머신이 그 몸의 조준 단계를 고르는가. 조준은 조종하는 머신이 입력으로 고르고, 서버는 그 머신의
+	 * 이동 데이터를 따른다. 원격 플레이어가 조종하는 몸(컨트롤러가 이 머신 것이 아님)을 서버가 돌리는 경우만 아니다.
+	 */
+	static bool IsAimChosenHere(const AActor* Avatar)
+	{
+		const APawn* Pawn = Cast<APawn>(Avatar);
+		const AController* Controller = Pawn ? Pawn->GetController() : nullptr;
+		return !Controller || Controller->IsLocalController();
+	}
 };

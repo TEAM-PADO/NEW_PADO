@@ -2,6 +2,7 @@
 
 #include "AbilitySystemComponent.h"
 #include "PADO/AbilitySystem/Attribute/PDHealthAttributeSet.h"
+#include "PADO/AbilitySystem/Rules/PDUserValueRules.h"
 #include "PADO/AbilitySystem/Effect/PDGE_Heal.h"
 #include "PADO/AbilitySystem/Tag/PDAbilityGameplayTags.h"
 
@@ -61,6 +62,7 @@ bool UPDRestoreHealthFragment::Execute(const FPDActionExecutionContext& Context)
 	return UPDGE_Heal::ApplyHeal(
 		*Context.SourceAbilitySystem,
 		*Context.TargetAbilitySystem,
-		Amount,
+		// 쓰는 사람의 속성으로 보정한다. 동료에게 써도 쓰는 사람 기준이다.
+		UPDUserValueRules::Resolve(TAG_PD_Value_HealAmount, Amount, Context.EffectSourceObject, Context.SourceAbilitySystem),
 		Context.SourceActor);
 }

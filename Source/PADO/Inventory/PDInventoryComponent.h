@@ -142,6 +142,13 @@ public:
 	int32 FindStorageEquipmentSlot(int32 InventorySlot) const;
 	UFUNCTION(BlueprintPure, Category = "PD|Inventory|Backpack")
 	int32 GetBackpackSlotCapacity() const { return GetStorageSlotCapacity(BackpackSlot); }
+
+	/**
+	 * 서버에서, 출처(Source)가 주는 기본 칸·휴대 무게 보너스를 정한다. 출처마다 따로 두고 모두 더한다. 0이면 그
+	 * 출처를 지운다. 기본 칸 뒤의 배낭·조끼 칸 물품은 같은 구역의 같은 자리를 지킨다. 줄어서 물품이 칸 밖으로
+	 * 밀리면 바꾸지 않고 false다.
+	 */
+	bool ServerSetBaseCapacityBonus(FName Source, int32 BonusSlots, float BonusWeight);
 	UFUNCTION(BlueprintPure, Category = "PD|Inventory|Backpack")
 	bool IsBackpackEmpty() const;
 	/** Reconcile equipped stats, effects and exact passive grants after ASC init/reset or state changes. */
@@ -442,7 +449,9 @@ protected:
 
 private:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
-	EPDItemContainerResult PlanEquipmentStorage(FPDInventoryReplicatedState& Plan, const UPDItemCatalog& Catalog, bool bCheckRemoval = true, TArray<FPDItemInstance>* OutOverflow = nullptr) const;
+	/** PreviousBaseSlotCapacity: Plan.Container를 만든 기본 칸 수. 기본 칸이 바뀔 때만 준다. */
+	EPDItemContainerResult PlanEquipmentStorage(FPDInventoryReplicatedState& Plan, const UPDItemCatalog& Catalog, bool bCheckRemoval = true,
+		TArray<FPDItemInstance>* OutOverflow = nullptr, int32 PreviousBaseSlotCapacity = INDEX_NONE) const;
 	/** Moves every item stored in the worn container of EquipmentSlot out of Plan.Container, highest slot first. */
 	void TakeStoredItems(FPDInventoryReplicatedState& Plan, int32 EquipmentSlot, TArray<FPDItemInstance>& OutItems) const;
 	/** Spawn a complete overflow batch; destroy every created actor if any spawn fails. */
@@ -461,6 +470,14 @@ private:
 
 	UPROPERTY(ReplicatedUsing = OnRep_State)
 	FPDInventoryReplicatedState State;
+
+	/** 서버 전용. 출처별 기본 칸·휴대 무게 보너스다. State의 기본 칸·무게는 이것의 합을 더한 값이다. */
+	struct FBaseCapacityBonus
+	{
+		int32 Slots = 0;
+		float Weight = 0.0f;
+	};
+	TMap<FName, FBaseCapacityBonus> BaseCapacityBonuses;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UPDItemCatalog> CatalogOverride;

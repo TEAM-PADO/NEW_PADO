@@ -164,6 +164,21 @@ struct PADO_API FPDProjectileLaunchConfigStruct
 		meta = (EditCondition = "bShouldBounce", ClampMin = "0.0", ClampMax = "1.0"))
 	float Friction = 0.2f;
 
+	/**
+	 * 메시를 움직인 만큼 구르듯 돌린다(연출). 켜면 진행 방향 바라보기를 끈다.
+	 * 위치·충돌·판정은 바뀌지 않는다. 각 머신이 보이는 메시의 이동으로 회전을 정하므로 회전은 복제하지 않는다.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Movement|Spin")
+	bool bSpinMesh = false;
+
+	/** 구르는 회전의 최대 속도(도/초)다. 공중에서 빠르게 날 때도 이보다 빨리 돌지 않는다. */
+	UPROPERTY(
+		EditDefaultsOnly,
+		BlueprintReadOnly,
+		Category = "Movement|Spin",
+		meta = (EditCondition = "bSpinMesh", EditConditionHides, ClampMin = "0.0"))
+	float MaxSpinSpeed = 1080.0f;
+
 	float CalculateChargeAlpha(float HeldDuration) const;
 	float ResolveForwardSpeed(float ChargeAlpha) const;
 	bool Validate(FString& OutError) const;
@@ -204,6 +219,25 @@ struct PADO_API FPDProjectileExplosionConfigStruct
 		meta = (ClampMin = "1.0", UIMin = "1.0"))
 	float ExplosionRadius = 300.0f;
 
+	/** 폭발 지점에서 대상 중심까지 이 거리 안이면 피해를 그대로 준다. */
+	UPROPERTY(
+		EditDefaultsOnly,
+		BlueprintReadOnly,
+		Category = "Explosion|Falloff",
+		meta = (ClampMin = "0.0", Units = "cm"))
+	float FullDamageRadius = 0.0f;
+
+	/**
+	 * ExplosionRadius 경계에서의 피해 배율이다. FullDamageRadius부터 경계까지 1에서 이 값으로
+	 * 선형으로 줄어든다. 1이면 거리와 관계없이 같은 피해다.
+	 */
+	UPROPERTY(
+		EditDefaultsOnly,
+		BlueprintReadOnly,
+		Category = "Explosion|Falloff",
+		meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float EdgeDamageScale = 1.0f;
+
 	/** 0이면 반경 안의 모든 유효한 ASC 대상을 처리한다. */
 	UPROPERTY(
 		EditDefaultsOnly,
@@ -238,5 +272,7 @@ struct PADO_API FPDProjectileExplosionConfigStruct
 
 	bool UsesFuse() const;
 	bool ExplodesOnImpact() const;
+	/** 폭발 지점에서 대상 중심까지의 거리에 따른 피해 배율이다. */
+	float ResolveDamageScale(float Distance) const;
 	bool Validate(FString& OutError) const;
 };

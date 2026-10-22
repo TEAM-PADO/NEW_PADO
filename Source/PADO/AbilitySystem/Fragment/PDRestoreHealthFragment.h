@@ -23,7 +23,7 @@ public:
 		FString& OutError) const override;
 	virtual bool Execute(const FPDActionExecutionContext& Context) const override;
 
-	/** 회복량이다. 기획 시험값은 40이다. */
+	/** 회복량이다. 기획 시험값은 40이다. 쓰는 사람 기준 사용자 값 규칙(Value.HealAmount)으로 보정한다. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Settings", meta = (ClampMin = "0.01"))
 	float Amount = 40.0f;
 };
