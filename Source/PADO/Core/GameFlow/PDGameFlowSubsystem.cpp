@@ -35,11 +35,7 @@ void UPDGameFlowSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 		return;
 	}
 
-	SessionSubsystem->OnCreateComplete.AddDynamic(this, &ThisClass::HandleCreateSessionComplete);
-	SessionSubsystem->OnJoinComplete.AddDynamic(this, &ThisClass::HandleJoinSessionComplete);
-	SessionSubsystem->OnFindComplete.AddDynamic(this, &ThisClass::HandleFindSessionsComplete);
-	SessionSubsystem->OnDestroyComplete.AddDynamic(this, &ThisClass::HandleMenuReturnDestroyComplete);
-	SessionSubsystem->OnDestroyComplete.AddDynamic(this, &ThisClass::HandleFailedJoinDestroyComplete);
+	SessionSubsystem->OnOperationCompleteDetailed.AddDynamic(this, &ThisClass::HandleSessionOperationResult);
 	PostLoadMapHandle = FCoreUObjectDelegates::PostLoadMapWithWorld.AddUObject(this, &ThisClass::HandlePostLoadMap);
 	if (GEngine)
 	{
@@ -52,11 +48,7 @@ void UPDGameFlowSubsystem::Deinitialize()
 {
 	if (SessionSubsystem)
 	{
-		SessionSubsystem->OnCreateComplete.RemoveDynamic(this, &ThisClass::HandleCreateSessionComplete);
-		SessionSubsystem->OnJoinComplete.RemoveDynamic(this, &ThisClass::HandleJoinSessionComplete);
-		SessionSubsystem->OnFindComplete.RemoveDynamic(this, &ThisClass::HandleFindSessionsComplete);
-		SessionSubsystem->OnDestroyComplete.RemoveDynamic(this, &ThisClass::HandleMenuReturnDestroyComplete);
-		SessionSubsystem->OnDestroyComplete.RemoveDynamic(this, &ThisClass::HandleFailedJoinDestroyComplete);
+		SessionSubsystem->OnOperationCompleteDetailed.RemoveDynamic(this, &ThisClass::HandleSessionOperationResult);
 	}
 
 	if (PostLoadMapHandle.IsValid())
@@ -86,20 +78,26 @@ void UPDGameFlowSubsystem::RequestCreateStationSession(const FPDSessionSettings&
 	FString Error;
 	if (!CanEnterStationSession(Error))
 	{
-		OnFlowFailed.Broadcast(Error);
+		const bool bBusy = SessionSubsystem && (SessionSubsystem->IsOperationInProgress() || bJoinRecoveryActive || bClientStationJoin
+			|| FlowState == EPDGameFlowState::CreatingSession || FlowState == EPDGameFlowState::SearchingSessions);
+		PublishFailure(bBusy ? EPDSessionResultCode::OperationInProgress
+			: CanBeginSessionOperation() ? EPDSessionResultCode::ProfileNotReady : EPDSessionResultCode::InvalidState,
+			Error, EPDSessionOperation::Create, false, true);
 		return;
 	}
+	BeginFlowRequest(EPDSessionOperation::Create);
 
 	const FString Station = GetConfiguredMapPackageName(true);
 	if (Station.IsEmpty() || !FPackageName::DoesPackageExist(Station)
 		|| Station == GetConfiguredMapPackageName(false) || !ValidateMainMenuReturn(Error))
 	{
-		FailFlow(Error.IsEmpty() ? TEXT("메뉴와 다른 유효한 캠프 맵을 설정해 주세요.") : Error);
+		FailFlow(Error.IsEmpty() ? TEXT("메뉴와 다른 유효한 캠프 맵을 설정해 주세요.") : Error, EPDSessionResultCode::InvalidMapConfiguration);
 		return;
 	}
 
 	SetFlowState(EPDGameFlowState::CreatingSession);
 	PartyRegionId = NAME_None;
+	TGuardValue<EPDSessionOperation> SubmissionGuard(SubmittingSessionOperation, EPDSessionOperation::Create);
 	SessionSubsystem->CreateSession(Settings, Password);
 }
 
@@ -107,11 +105,14 @@ void UPDGameFlowSubsystem::RequestFindSessions(const FString& ProductId, const i
 {
 	if (!CanBeginSessionOperation())
 	{
-		OnFlowFailed.Broadcast(TEXT("A session flow operation is already in progress."));
+		PublishFailure(EPDSessionResultCode::OperationInProgress, TEXT("A session flow operation is already in progress."),
+			EPDSessionOperation::Search, false, true);
 		return;
 	}
+	BeginFlowRequest(EPDSessionOperation::Search);
 
 	SetFlowState(EPDGameFlowState::SearchingSessions);
+	TGuardValue<EPDSessionOperation> SubmissionGuard(SubmittingSessionOperation, EPDSessionOperation::Search);
 	SessionSubsystem->FindSessions(ProductId, MaxResults);
 }
 
@@ -119,16 +120,20 @@ void UPDGameFlowSubsystem::RequestJoinStation(const FPDSessionEntry& Session)
 {
 	if (!CanBeginSessionOperation())
 	{
-		OnFlowFailed.Broadcast(TEXT("A session flow operation is already in progress."));
+		PublishFailure(EPDSessionResultCode::OperationInProgress, TEXT("A session flow operation is already in progress."),
+			EPDSessionOperation::Join, false, true);
 		return;
 	}
+	BeginFlowRequest(EPDSessionOperation::Join);
 
 	if (!Session.SessionResult.OnlineResult.IsValid())
 	{
-		FailFlow(TEXT("The selected session is invalid or has expired."));
+		FailFlow(TEXT("The selected session is invalid or has expired."), EPDSessionResultCode::SessionUnavailable);
 		return;
 	}
 	LastJoinError.Reset();
+	LastJoinFailure = {};
+	PendingJoinFailureCode = EPDSessionResultCode::None;
 	PendingJoin.Session = Session;
 	bHasPendingJoin = true;
 	FString Error;
@@ -146,14 +151,15 @@ void UPDGameFlowSubsystem::ContinuePendingJoin()
 {
 	if (!bHasPendingJoin || !CanBeginSessionOperation(EPDGameFlowState::AwaitingProfile))
 	{
-		OnFlowFailed.Broadcast(TEXT("메뉴에서 데이터를 선택 중인 참가 요청만 계속할 수 있습니다."));
+		PublishFailure(EPDSessionResultCode::InvalidState, TEXT("메뉴에서 데이터를 선택 중인 참가 요청만 계속할 수 있습니다."),
+			EPDSessionOperation::Join, false, true);
 		return;
 	}
 	FString Error;
 	const UPDProfileSubsystem* Profile = GetGameInstance() ? GetGameInstance()->GetSubsystem<UPDProfileSubsystem>() : nullptr;
 	if (!Profile || !Profile->CanUseSelectedProfileForSession(Error))
 	{
-		OnFlowFailed.Broadcast(Error.IsEmpty() ? TEXT("선택 프로필이 준비되지 않았습니다.") : Error);
+		PublishFailure(EPDSessionResultCode::ProfileNotReady, Error.IsEmpty() ? TEXT("선택 프로필이 준비되지 않았습니다.") : Error);
 		return;
 	}
 	BeginPendingJoin();
@@ -164,7 +170,7 @@ void UPDGameFlowSubsystem::BeginPendingJoin()
 	if (!PendingJoin.Session.SessionResult.OnlineResult.IsValid())
 	{
 		ClearPendingJoin();
-		FailFlow(TEXT("참가 대상이 만료되었습니다. 목록에서 다시 선택해 주세요."));
+		FailFlow(TEXT("참가 대상이 만료되었습니다. 목록에서 다시 선택해 주세요."), EPDSessionResultCode::SessionUnavailable);
 		return;
 	}
 
@@ -177,6 +183,7 @@ void UPDGameFlowSubsystem::BeginPendingJoin()
 
 	bClientStationJoin = true;
 	SetFlowState(EPDGameFlowState::JoiningSession);
+	TGuardValue<EPDSessionOperation> SubmissionGuard(SubmittingSessionOperation, EPDSessionOperation::Join);
 	SessionSubsystem->JoinSession(PendingJoin.Session.SessionResult);
 }
 
@@ -184,7 +191,8 @@ void UPDGameFlowSubsystem::SubmitPendingJoinPassword(const FString& Password)
 {
 	if (!bHasPendingJoin || FlowState != EPDGameFlowState::AwaitingPassword)
 	{
-		OnPasswordRejected.Broadcast(TEXT("There is no pending password-protected session to join."));
+		PublishFailure(EPDSessionResultCode::InvalidState, TEXT("There is no pending password-protected session to join."),
+			EPDSessionOperation::Password, true, true);
 		return;
 	}
 	FString Error;
@@ -192,20 +200,27 @@ void UPDGameFlowSubsystem::SubmitPendingJoinPassword(const FString& Password)
 	if (!CanBeginSessionOperation(EPDGameFlowState::AwaitingPassword)
 		|| !Profile || !Profile->CanUseSelectedProfileForSession(Error))
 	{
-		OnPasswordRejected.Broadcast(Error.IsEmpty() ? TEXT("메뉴의 선택 프로필과 세션 상태를 확인해 주세요.") : Error);
+		PublishFailure(Error.IsEmpty() ? EPDSessionResultCode::InvalidState : EPDSessionResultCode::ProfileNotReady,
+			Error.IsEmpty() ? TEXT("메뉴의 선택 프로필과 세션 상태를 확인해 주세요.") : Error,
+			EPDSessionOperation::Password, true, true);
 		return;
 	}
 
 	if (!PDSessionAccess::IsValidPasswordFormat(Password))
 	{
-		OnPasswordRejected.Broadcast(TEXT("Password must be 4-16 alphanumeric characters."));
+		PublishFailure(EPDSessionResultCode::PasswordFormatInvalid, TEXT("Password must be 4-16 alphanumeric characters."),
+			EPDSessionOperation::Password, true, true);
 		return;
 	}
 
+	BeginFlowRequest(EPDSessionOperation::Join);
 	PendingJoinPassword = Password;
 	bClientStationJoin = true;
 	LastJoinError.Reset();
+	LastJoinFailure = {};
+	PendingJoinFailureCode = EPDSessionResultCode::None;
 	SetFlowState(EPDGameFlowState::JoiningSession);
+	TGuardValue<EPDSessionOperation> SubmissionGuard(SubmittingSessionOperation, EPDSessionOperation::Join);
 	SessionSubsystem->JoinSession(PendingJoin.Session.SessionResult);
 }
 
@@ -235,7 +250,8 @@ void UPDGameFlowSubsystem::HandleCreateSessionComplete(const bool bSuccess, cons
 
 	if (!bSuccess)
 	{
-		FailFlow(Error.IsEmpty() ? TEXT("Unable to create the session.") : Error);
+		FailFlow(Error.IsEmpty() ? TEXT("Unable to create the session.") : Error,
+			SessionCallbackCode == EPDSessionResultCode::None ? EPDSessionResultCode::CreateFailed : SessionCallbackCode);
 		return;
 	}
 
@@ -251,7 +267,8 @@ void UPDGameFlowSubsystem::HandleJoinSessionComplete(const bool bSuccess, const 
 
 	if (!bSuccess)
 	{
-		BeginJoinRecovery(ConnectString.IsEmpty() ? TEXT("Unable to join the session.") : ConnectString);
+		BeginJoinRecovery(ConnectString.IsEmpty() ? TEXT("Unable to join the session.") : ConnectString,
+			SessionCallbackCode == EPDSessionResultCode::None ? EPDSessionResultCode::JoinFailed : SessionCallbackCode);
 		return;
 	}
 
@@ -266,6 +283,7 @@ void UPDGameFlowSubsystem::HandleFindSessionsComplete(const bool bSuccess, const
 		return;
 	}
 
+	const FGuid CompletedRequestId = ActiveFlowRequestId;
 	SetFlowState(EPDGameFlowState::MainMenu);
 
 #if !UE_BUILD_SHIPPING
@@ -285,6 +303,12 @@ void UPDGameFlowSubsystem::HandleFindSessionsComplete(const bool bSuccess, const
 #endif
 
 	OnSessionSearchComplete.Broadcast(bSuccess, Sessions);
+	if (!bSuccess)
+	{
+		/** 기존 검색 실패 이벤트는 그대로 두고 코드형 구독자에게만 상세 실패를 추가합니다. */
+		PublishFailure(SessionCallbackCode == EPDSessionResultCode::None ? EPDSessionResultCode::SearchFailed : SessionCallbackCode,
+			TEXT("Session search failed."), EPDSessionOperation::Search, false, false, false, CompletedRequestId);
+	}
 }
 
 void UPDGameFlowSubsystem::HandlePostLoadMap(UWorld* LoadedWorld)
@@ -359,7 +383,7 @@ void UPDGameFlowSubsystem::RefreshGameplayWorldState(UWorld* LoadedWorld)
 	}
 }
 
-void UPDGameFlowSubsystem::HandleTravelFailure(UWorld* FailedWorld, ETravelFailure::Type, const FString& Error)
+void UPDGameFlowSubsystem::HandleTravelFailure(UWorld* FailedWorld, ETravelFailure::Type Type, const FString& Error)
 {
 	if (bClientStationJoin && FlowState == EPDGameFlowState::TravelingToStation)
 	{
@@ -371,6 +395,10 @@ void UPDGameFlowSubsystem::HandleTravelFailure(UWorld* FailedWorld, ETravelFailu
 		if (bOwnFailure)
 		{
 			LastJoinError = Error;
+			if (PendingJoinFailureCode == EPDSessionResultCode::None)
+			{
+				PendingJoinFailureCode = ClassifyTravelFailure(Type, Error);
+			}
 			if (Pending && Pending->NetDriver && TryHandleStationJoinDisconnect(FailedWorld, Pending->NetDriver))
 			{
 				return;
@@ -382,12 +410,14 @@ void UPDGameFlowSubsystem::HandleTravelFailure(UWorld* FailedWorld, ETravelFailu
 	if (FailedWorld == GetWorld() && bApprovedMenuReturn)
 	{
 		SetFlowState(EPDGameFlowState::ClosingSession);
-		OnFlowFailed.Broadcast(Error);
+		PublishFailure(ClassifyTravelFailure(Type, Error), Error, EPDSessionOperation::ReturnToMenu);
 		return;
 	}
 	if (FailedWorld && FailedWorld == GetWorld() && (FlowState == EPDGameFlowState::TravelingToRaid
 		|| FlowState == EPDGameFlowState::ReturningToStation))
 	{
+		const EPDSessionOperation FailedOperation = FlowState == EPDGameFlowState::ReturningToStation
+			? EPDSessionOperation::ReturnToStation : EPDSessionOperation::TravelToRaid;
 		/** 원래 서버 월드가 남아 있는 경우에만 재시도 가능한 상태로 복구합니다. */
 		if (APDStationGameMode* StationMode = FailedWorld->GetAuthGameMode<APDStationGameMode>())
 		{
@@ -400,20 +430,21 @@ void UPDGameFlowSubsystem::HandleTravelFailure(UWorld* FailedWorld, ETravelFailu
 		}
 		RefreshGameplayWorldState(FailedWorld);
 		UE_LOG(LogPDSession, Error, TEXT("Party travel failed: %s"), *Error);
-		OnFlowFailed.Broadcast(Error);
+		PublishFailure(ClassifyTravelFailure(Type, Error), Error, FailedOperation);
 		return;
 	}
 	if (!bClientStationJoin && FlowState == EPDGameFlowState::TravelingToStation && FailedWorld == GetWorld())
 	{
-		BeginJoinRecovery(Error.IsEmpty() ? TEXT("Travel to the station failed.") : Error);
+		BeginJoinRecovery(Error.IsEmpty() ? TEXT("Travel to the station failed.") : Error, ClassifyTravelFailure(Type, Error));
 	}
 }
 
-void UPDGameFlowSubsystem::HandleNetworkFailure(UWorld* FailedWorld, UNetDriver* NetDriver, ENetworkFailure::Type, const FString& Error)
+void UPDGameFlowSubsystem::HandleNetworkFailure(UWorld* FailedWorld, UNetDriver* NetDriver, ENetworkFailure::Type Type, const FString& Error)
 {
 	if (IsOwnPendingJoinFailure(FailedWorld, NetDriver))
 	{
 		LastJoinError = Error;
+		PendingJoinFailureCode = ClassifyNetworkFailure(Type, Error);
 		/** 이벤트 실행 순서에 의존해 Pending을 먼저 파괴하지 않습니다. 실제 취소는 OnlineSession 훅이 담당합니다. */
 		return;
 	}
@@ -428,12 +459,12 @@ void UPDGameFlowSubsystem::HandleNetworkFailure(UWorld* FailedWorld, UNetDriver*
 		|| FlowState == EPDGameFlowState::ReturningToStation))
 	{
 		UE_LOG(LogPDSession, Error, TEXT("Party connection failed: %s"), *Error);
-		OnFlowFailed.Broadcast(Error);
+		PublishFailure(ClassifyNetworkFailure(Type, Error), Error, EPDSessionOperation::Connection);
 		return;
 	}
 	if (!bClientStationJoin && FlowState == EPDGameFlowState::TravelingToStation && FailedWorld == GetWorld())
 	{
-		FailFlow(Error.IsEmpty() ? TEXT("Connection to the station failed.") : Error);
+		FailFlow(Error.IsEmpty() ? TEXT("Connection to the station failed.") : Error, ClassifyNetworkFailure(Type, Error));
 	}
 }
 
@@ -492,11 +523,13 @@ FString UPDGameFlowSubsystem::GetConfiguredMapPackageName(const bool bStation) c
 	return Map.IsNull() ? FString() : Map.ToSoftObjectPath().GetLongPackageName();
 }
 
-void UPDGameFlowSubsystem::FailFlow(const FString& Error)
+void UPDGameFlowSubsystem::FailFlow(const FString& Error, const EPDSessionResultCode Code)
 {
 	UE_LOG(LogPDSession, Warning, TEXT("PDGameFlowSubsystem: %s"), *Error);
+	const FGuid FailedRequestId = ActiveFlowRequestId;
+	const EPDSessionOperation FailedOperation = ActiveFlowOperation;
 	SetFlowState(EPDGameFlowState::MainMenu);
-	OnFlowFailed.Broadcast(Error);
+	PublishFailure(Code, Error, FailedOperation, false, false, true, FailedRequestId);
 }
 
 bool UPDGameFlowSubsystem::ValidateMainMenuReturn(FString& OutError) const
@@ -518,6 +551,10 @@ bool UPDGameFlowSubsystem::ValidateMainMenuReturn(FString& OutError) const
 
 void UPDGameFlowSubsystem::RequestLeaveStation()
 {
+	if (!bApprovedMenuReturn)
+	{
+		BeginFlowRequest(EPDSessionOperation::Leave);
+	}
 	if (bApprovedMenuReturn)
 	{
 		BeginApprovedMainMenuReturn();
@@ -528,12 +565,16 @@ void UPDGameFlowSubsystem::RequestLeaveStation()
 	}
 	else
 	{
-		OnFlowFailed.Broadcast(TEXT("나가기에는 소유 PDPlayerController가 필요합니다."));
+		PublishFailure(EPDSessionResultCode::LocalPlayerUnavailable, TEXT("나가기에는 소유 PDPlayerController가 필요합니다."));
 	}
 }
 
 void UPDGameFlowSubsystem::BeginApprovedMainMenuReturn()
 {
+	if (!bApprovedMenuReturn && !bJoinRecoveryActive)
+	{
+		BeginFlowRequest(EPDSessionOperation::ReturnToMenu);
+	}
 	bApprovedMenuReturn = true;
 	if (bDestroyForMenuInProgress || FlowState == EPDGameFlowState::ReturningToMainMenu)
 	{
@@ -544,7 +585,7 @@ void UPDGameFlowSubsystem::BeginApprovedMainMenuReturn()
 	const UPDProfileSubsystem* Profile = GetGameInstance() ? GetGameInstance()->GetSubsystem<UPDProfileSubsystem>() : nullptr;
 	if (!ValidateMainMenuReturn(Error))
 	{
-		OnFlowFailed.Broadcast(Error);
+		PublishFailure(EPDSessionResultCode::InvalidMapConfiguration, Error, EPDSessionOperation::ReturnToMenu);
 		return;
 	}
 	if (Profile && (Profile->IsBusy() || Profile->IsDirty()))
@@ -558,15 +599,21 @@ void UPDGameFlowSubsystem::BeginApprovedMainMenuReturn()
 	}
 	if (SessionSubsystem->IsOperationInProgress())
 	{
-		OnFlowFailed.Broadcast(TEXT("다른 세션 작업이 진행 중입니다. 나가기를 다시 요청하세요."));
+		PublishFailure(EPDSessionResultCode::OperationInProgress, TEXT("다른 세션 작업이 진행 중입니다. 나가기를 다시 요청하세요."),
+			EPDSessionOperation::ReturnToMenu);
 		return;
 	}
 	bDestroyForMenuInProgress = true;
+	TGuardValue<EPDSessionOperation> SubmissionGuard(SubmittingSessionOperation, EPDSessionOperation::Destroy);
 	SessionSubsystem->DestroySession();
 }
 
 void UPDGameFlowSubsystem::RequestLeaveSession()
 {
+	if (!bApprovedMenuReturn)
+	{
+		BeginFlowRequest(EPDSessionOperation::Leave);
+	}
 	if (bApprovedMenuReturn)
 	{
 		BeginApprovedMainMenuReturn();
@@ -577,7 +624,7 @@ void UPDGameFlowSubsystem::RequestLeaveSession()
 	}
 	else
 	{
-		OnFlowFailed.Broadcast(TEXT("나가기에는 소유 PDPlayerController가 필요합니다."));
+		PublishFailure(EPDSessionResultCode::LocalPlayerUnavailable, TEXT("나가기에는 소유 PDPlayerController가 필요합니다."));
 	}
 }
 
@@ -621,7 +668,8 @@ bool UPDGameFlowSubsystem::TryHandleSessionDisconnect(UWorld* FailedWorld, UNetD
 			Profile->ReleaseSessionBinding();
 		}
 		UE_LOG(LogPDSession, Warning, TEXT("Session host connection lost: LoseCarried=%d. Returning to main menu."), bLoseCarried);
-		OnFlowFailed.Broadcast(bLoseCarried
+		BeginFlowRequest(EPDSessionOperation::Connection);
+		PublishFailure(EPDSessionResultCode::ConnectionLost, bLoseCarried
 			? TEXT("호스트 연결이 종료되어 메인 메뉴로 돌아갑니다. 미탈출 휴대품은 손실됩니다.")
 			: TEXT("호스트 연결이 종료되어 메인 메뉴로 돌아갑니다. 이미 전달받은 확정 프로필은 유지하며 미저장 변경의 복구는 보장하지 않습니다."));
 	}
@@ -639,7 +687,8 @@ void UPDGameFlowSubsystem::HandleMenuReturnDestroyComplete(bool bSuccess, const 
 	UE_LOG(LogPDSession, Display, TEXT("PD.Session.ReturnMenu: local session destroy Success=%d Error=%s"), bSuccess, *Error);
 	if (!bSuccess)
 	{
-		OnFlowFailed.Broadcast(Error);
+		PublishFailure(SessionCallbackCode == EPDSessionResultCode::None ? EPDSessionResultCode::DestroyFailed : SessionCallbackCode,
+			Error, EPDSessionOperation::ReturnToMenu);
 		return;
 	}
 	bSessionDestroyedForMenu = true;
@@ -651,7 +700,7 @@ void UPDGameFlowSubsystem::OpenMainMenu()
 	FString Error;
 	if (!ValidateMainMenuReturn(Error))
 	{
-		OnFlowFailed.Broadcast(Error);
+		PublishFailure(EPDSessionResultCode::InvalidMapConfiguration, Error, EPDSessionOperation::ReturnToMenu);
 		return;
 	}
 	PartyRegionId = NAME_None;
@@ -694,19 +743,36 @@ bool UPDGameFlowSubsystem::TryHandleStationJoinDisconnect(UWorld* FailedWorld, U
 	return true;
 }
 
-void UPDGameFlowSubsystem::BeginJoinRecovery(const FString& Error)
+void UPDGameFlowSubsystem::BeginJoinRecovery(const FString& Error, EPDSessionResultCode Code)
 {
 	if (bJoinRecoveryActive)
 	{
 		return;
 	}
 	LastJoinError = Error;
+	if (!ActiveFlowRequestId.IsValid())
+	{
+		BeginFlowRequest(EPDSessionOperation::Join);
+	}
+	if (Code == EPDSessionResultCode::UnknownFailure)
+	{
+		Code = PDSessionAccess::ClassifyServerRejection(Error);
+		if (Code == EPDSessionResultCode::UnknownFailure && PendingJoinFailureCode != EPDSessionResultCode::None)
+		{
+			Code = PendingJoinFailureCode;
+		}
+	}
+	LastJoinFailure = {};
+	LastJoinFailure.RequestId = ActiveFlowRequestId;
+	LastJoinFailure.Operation = ActiveFlowOperation;
+	LastJoinFailure.Code = Code;
+	LastJoinFailure.Error = PDSessionAccess::SanitizeError(Error);
 	bClientStationJoin = false;
 	PendingJoinPassword.Reset();
 	bJoinRecoveryActive = true;
 	bCancelJoinAfterCleanup = false;
 	bPasswordReentryAfterCleanup = bHasPendingJoin && PendingJoin.Session.bRequiresPassword
-		&& (Error.Contains(PDSessionAccess::IncorrectPasswordError) || Error.Contains(PDSessionAccess::PasswordCooldownError));
+		&& (Code == EPDSessionResultCode::PasswordIncorrect || Code == EPDSessionResultCode::PasswordCooldown);
 	SetFlowState(EPDGameFlowState::RecoveringJoin);
 	UE_LOG(LogPDSession, Display, TEXT("PD.Session.JoinRecovery: cleaning local session. PasswordRetry=%d"), bPasswordReentryAfterCleanup);
 	BeginFailedJoinCleanup();
@@ -720,10 +786,12 @@ void UPDGameFlowSubsystem::BeginFailedJoinCleanup()
 	}
 	if (!SessionSubsystem || SessionSubsystem->IsOperationInProgress())
 	{
-		OnFlowFailed.Broadcast(TEXT("Failed join cleanup is unavailable or busy. Retry cleanup before joining again."));
+		PublishFailure(EPDSessionResultCode::JoinCleanupFailed,
+			TEXT("Failed join cleanup is unavailable or busy. Retry cleanup before joining again."), EPDSessionOperation::JoinCleanup);
 		return;
 	}
 	bJoinCleanupInProgress = true;
+	TGuardValue<EPDSessionOperation> SubmissionGuard(SubmittingSessionOperation, EPDSessionOperation::Destroy);
 	SessionSubsystem->DestroySession();
 }
 
@@ -742,10 +810,13 @@ void UPDGameFlowSubsystem::HandleFailedJoinDestroyComplete(bool bSuccess, const 
 	UE_LOG(LogPDSession, Display, TEXT("PD.Session.JoinRecovery: destroy Success=%d Error=%s"), bSuccess, *Error);
 	if (!bSuccess)
 	{
-		OnFlowFailed.Broadcast(Error.IsEmpty() ? TEXT("Failed to clean up the joined session. Retry cleanup.") : Error);
+		PublishFailure(EPDSessionResultCode::JoinCleanupFailed,
+			Error.IsEmpty() ? TEXT("Failed to clean up the joined session. Retry cleanup.") : Error, EPDSessionOperation::JoinCleanup);
 		return;
 	}
 	const FString Failure = LastJoinError;
+	const EPDSessionResultCode FailureCode = LastJoinFailure.Code;
+	const FGuid FailureRequestId = LastJoinFailure.RequestId;
 	const bool bCancelled = bCancelJoinAfterCleanup;
 	const bool bReenter = bPasswordReentryAfterCleanup && bHasPendingJoin && !bCancelJoinAfterCleanup;
 	bJoinRecoveryActive = false;
@@ -756,9 +827,9 @@ void UPDGameFlowSubsystem::HandleFailedJoinDestroyComplete(bool bSuccess, const 
 		SetFlowState(EPDGameFlowState::AwaitingPassword);
 		OnPasswordRequired.Broadcast(PendingJoin);
 		/** 콜백에서 새 참가나 취소가 시작됐으면 이전 오류를 새 요청에 통지하지 않습니다. */
-		if (FlowState == EPDGameFlowState::AwaitingPassword && bHasPendingJoin)
+		if (FlowState == EPDGameFlowState::AwaitingPassword && bHasPendingJoin && ActiveFlowRequestId == FailureRequestId)
 		{
-			OnPasswordRejected.Broadcast(Failure);
+			PublishFailure(FailureCode, Failure, EPDSessionOperation::Join, true, false, true, FailureRequestId);
 		}
 	}
 	else
@@ -770,7 +841,7 @@ void UPDGameFlowSubsystem::HandleFailedJoinDestroyComplete(bool bSuccess, const 
 		}
 		else
 		{
-			FailFlow(Failure);
+			FailFlow(Failure, FailureCode);
 		}
 		if (GetWorld() && !IsInMainMenu())
 		{
@@ -804,21 +875,21 @@ void UPDGameFlowSubsystem::TravelHostToStation()
 	UWorld* World = GetWorld();
 	if (!World || World->GetNetMode() == NM_Client)
 	{
-		BeginJoinRecovery(TEXT("Only the host can travel a created session to the station."));
+		BeginJoinRecovery(TEXT("Only the host can travel a created session to the station."), EPDSessionResultCode::NotHost);
 		return;
 	}
 
 	const FString StationMap = GetConfiguredMapPackageName(true);
 	if (StationMap.IsEmpty())
 	{
-		BeginJoinRecovery(TEXT("Station map is not configured."));
+		BeginJoinRecovery(TEXT("Station map is not configured."), EPDSessionResultCode::InvalidMapConfiguration);
 		return;
 	}
 
 	SetFlowState(EPDGameFlowState::TravelingToStation);
 	if (!World->ServerTravel(FString::Printf(TEXT("%s?listen"), *StationMap), true))
 	{
-		BeginJoinRecovery(TEXT("캠프 이동이 거절되어 생성한 세션을 정리합니다."));
+		BeginJoinRecovery(TEXT("캠프 이동이 거절되어 생성한 세션을 정리합니다."), EPDSessionResultCode::TravelFailed);
 	}
 }
 
@@ -827,7 +898,8 @@ void UPDGameFlowSubsystem::TravelClientToStation(const FString& ConnectString, c
 	APlayerController* PlayerController = GetLocalPlayerController();
 	if (!PlayerController || ConnectString.IsEmpty())
 	{
-		BeginJoinRecovery(TEXT("Unable to find a local player controller or station connection address."));
+		BeginJoinRecovery(TEXT("Unable to find a local player controller or station connection address."),
+			PlayerController ? EPDSessionResultCode::AddressUnavailable : EPDSessionResultCode::LocalPlayerUnavailable);
 		return;
 	}
 
@@ -901,12 +973,13 @@ void UPDGameFlowSubsystem::HandleRaidStartApproved()
 		return;
 	}
 	StationMode->MarkTravelToRaid();
+	BeginFlowRequest(EPDSessionOperation::TravelToRaid);
 	FString Error;
 	if (!TravelParty(true, Error))
 	{
 		StationMode->RestoreAfterTravelFailure();
 		UE_LOG(LogPDSession, Error, TEXT("Raid travel rejected: %s"), *Error);
-		OnFlowFailed.Broadcast(Error);
+		PublishFailure(EPDSessionResultCode::TravelFailed, Error, EPDSessionOperation::TravelToRaid);
 	}
 }
 
@@ -918,6 +991,7 @@ bool UPDGameFlowSubsystem::TravelPartyToStation(FString& OutError)
 		OutError = TEXT("Party return requires an active raid server.");
 		return false;
 	}
+	BeginFlowRequest(EPDSessionOperation::ReturnToStation);
 	return TravelParty(false, OutError);
 }
 
