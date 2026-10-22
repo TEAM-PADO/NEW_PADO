@@ -299,37 +299,20 @@ int32 UPDRaidHUDWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Geo
 	const float Center = Bounds.X * .5f;
 	const float MiddleY = Bounds.Y * .5f;
 
-	// 탈출구·공통 남은 시간. 자료가 없으면 이름과 시각을 만들어 넣지 않는다.
-	if (State)
+	// 시간 제한이 없는 기획에 맞춰 상시 패널은 표시하지 않는다. 탈출구 목록은 기존 입력으로만 연다.
+	if (State && ViewModel->bExtractionListOpen)
 	{
-		// 제목·탈출구 이름·남은 시간 안내·시각을 한 줄씩 둔다. 숫자 폭이 넓은 글꼴에서도 겹치지 않는다.
-		PanelBox({26,26}, {240,126}, Panel);
-		Label({42,36}, ST(TEXT("Extraction.Title")), 13, Theme->Muted);
-		KeyChip({231,36}, GetDefault<UPDUISettings>()->ExtractionListKey, 12);
-		const FPDRaidHUDExtraction* Exit = ViewModel->GetSelectedExtraction();
-		Label({42,56}, Exit ? Exit->Name : ST(TEXT("Extraction.UnavailableData")), 18, Theme->Foreground, 208);
-		Label({42,84}, ST(TEXT("Time.Remaining")), 11, Theme->Muted, 120);
-		if (!ViewModel->SelectedExtraction.IsNone() && (!Exit || !Exit->bAvailable))
+		const int32 Count = FMath::Min(6, ViewModel->Extractions.Num());
+		const int32 Selected = ViewModel->Extractions.IndexOfByPredicate([this](const auto& P) { return P.Id == ViewModel->SelectedExtraction; });
+		const int32 First = FMath::Clamp(Selected - 2, 0, ViewModel->Extractions.Num() - Count);
+		PanelBox({26,160}, {265,40.f * Count + 12.f}, Panel);
+		for (int32 Row = 0; Row < Count; ++Row)
 		{
-			const FText Unavailable = ST(TEXT("Extraction.Unavailable"));
-			Label({254.f - TextWidth(Unavailable, 11), 84}, Unavailable, 11, Theme->Negative);
-		}
-		const int32 Remaining = ViewModel->GetRemainingSeconds();
-		Label({42,100}, ViewModel->HasRaidClock() ? FText::FromString(FString::Printf(TEXT("%02d:%02d"), Remaining / 60, Remaining % 60)) : ST(TEXT("Time.Unknown")), 26, Theme->Foreground);
-		if (ViewModel->bExtractionListOpen)
-		{
-			const int32 Count = FMath::Min(6, ViewModel->Extractions.Num());
-			const int32 Selected = ViewModel->Extractions.IndexOfByPredicate([this](const auto& P) { return P.Id == ViewModel->SelectedExtraction; });
-			const int32 First = FMath::Clamp(Selected - 2, 0, ViewModel->Extractions.Num() - Count);
-			PanelBox({26,160}, {265,40.f * Count + 12.f}, Panel);
-			for (int32 Row = 0; Row < Count; ++Row)
-			{
-				const int32 I = First + Row;
-				const auto& Point = ViewModel->Extractions[I];
-				if (Point.Id == ViewModel->SelectedExtraction) Box({32,166.f + Row * 40}, {253,36}, Theme->Surface);
-				Label({42,174.f + Row * 40}, Point.Name, 16, Theme->Foreground, 155);
-				if (!Point.bAvailable) Label({210,179.f + Row * 40}, ST(TEXT("Extraction.Unavailable")), 11, Theme->Muted);
-			}
+			const int32 I = First + Row;
+			const auto& Point = ViewModel->Extractions[I];
+			if (Point.Id == ViewModel->SelectedExtraction) Box({32,166.f + Row * 40}, {253,36}, Theme->Surface);
+			Label({42,174.f + Row * 40}, Point.Name, 16, Theme->Foreground, 155);
+			if (!Point.bAvailable) Label({210,179.f + Row * 40}, ST(TEXT("Extraction.Unavailable")), 11, Theme->Muted);
 		}
 	}
 
