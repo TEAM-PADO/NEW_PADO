@@ -47,10 +47,6 @@ public:
 	UFUNCTION(BlueprintPure, Category = "PADO|Station")
 	bool IsPlayerExiting(APlayerState* Player) const;
 
-	/** 기존 UI 이행용입니다. 교환 완료 체크는 폐기됐으며 항상 false를 반환합니다. */
-	UFUNCTION(BlueprintPure, Category = "PADO|Station", meta = (DeprecatedFunction, DeprecationMessage = "Use exit vote state and AreAllExitVotesAgreed."))
-	bool AreAllExchangesComplete() const;
-
 	/** 나가기 승인된 참가자를 제외한 현재 유효 인원이 모두 종료에 동의했는지 조회합니다. */
 	UFUNCTION(BlueprintPure, Category = "PADO|Station")
 	bool AreAllExitVotesAgreed() const;

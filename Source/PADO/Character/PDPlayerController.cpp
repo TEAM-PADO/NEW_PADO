@@ -623,14 +623,6 @@ void APDPlayerController::ClientStationRequestResult_Implementation(const FName 
 	OnStationRequestResult.Broadcast(Request, bSuccess, Reason);
 }
 
-void APDPlayerController::RequestConfirmStationExchange()
-{
-	if (IsLocalController())
-	{
-		ClientStationRequestResult(TEXT("ExchangeComplete"), false, TEXT("교환 완료 체크가 종료 투표로 변경됐습니다. 종료 투표 응답 API를 사용하세요."));
-	}
-}
-
 void APDPlayerController::RequestRespondStationExitVote(const FGuid VoteId, const bool bAgree)
 {
 	if (IsLocalController())

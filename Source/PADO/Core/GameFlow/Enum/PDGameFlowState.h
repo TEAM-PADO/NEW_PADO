@@ -10,25 +10,26 @@
 UENUM(BlueprintType)
 enum class EPDGameFlowState : uint8
 {
-	/** 기존 UI의 컴파일·직렬화 호환용이며 코어에서 발행하지 않습니다. */
-	PersonalBase UMETA(Hidden),
-	SearchingSessions UMETA(DisplayName = "Searching Sessions"),
-	CreatingSession UMETA(DisplayName = "Creating Session"),
-	AwaitingPassword UMETA(DisplayName = "Awaiting Password"),
-	JoiningSession UMETA(DisplayName = "Joining Session"),
-	TravelingToStation UMETA(DisplayName = "Traveling To Station"),
-	Station UMETA(DisplayName = "Station"),
-	TravelingToRaid UMETA(DisplayName = "Traveling To Raid"),
-	RaidLoading UMETA(DisplayName = "Raid Loading"),
-	RaidActive UMETA(DisplayName = "Raid Active"),
-	ReturningToStation UMETA(DisplayName = "Returning To Station"),
-	ClosingSession UMETA(DisplayName = "Closing Session"),
-	ReturningToPersonalBase UMETA(Hidden),
-	RecoveringJoin UMETA(DisplayName = "Recovering Join"),
+	/** @brief 폐기된 개인 거점의 예약 값입니다. 기존 에셋의 이름·숫자 보존용이며 발행하거나 재사용하지 않습니다. */
+	PersonalBase = 0 UMETA(Hidden),
+	SearchingSessions = 1 UMETA(DisplayName = "Searching Sessions"),
+	CreatingSession = 2 UMETA(DisplayName = "Creating Session"),
+	AwaitingPassword = 3 UMETA(DisplayName = "Awaiting Password"),
+	JoiningSession = 4 UMETA(DisplayName = "Joining Session"),
+	TravelingToStation = 5 UMETA(DisplayName = "Traveling To Station"),
+	Station = 6 UMETA(DisplayName = "Station"),
+	TravelingToRaid = 7 UMETA(DisplayName = "Traveling To Raid"),
+	RaidLoading = 8 UMETA(DisplayName = "Raid Loading"),
+	RaidActive = 9 UMETA(DisplayName = "Raid Active"),
+	ReturningToStation = 10 UMETA(DisplayName = "Returning To Station"),
+	ClosingSession = 11 UMETA(DisplayName = "Closing Session"),
+	/** @brief 폐기된 거점 복귀의 예약 값입니다. 다른 상태에 12를 할당하지 않습니다. */
+	ReturningToPersonalBase = 12 UMETA(Hidden),
+	RecoveringJoin = 13 UMETA(DisplayName = "Recovering Join"),
 	/** 로컬 메뉴에서 데이터 선택과 방 생성·참가를 기다립니다. */
-	MainMenu UMETA(DisplayName = "Main Menu"),
+	MainMenu = 14 UMETA(DisplayName = "Main Menu"),
 	/** 기존 세션 정리 후 로컬 메뉴 맵을 여는 중입니다. */
-	ReturningToMainMenu UMETA(DisplayName = "Returning To Main Menu"),
+	ReturningToMainMenu = 15 UMETA(DisplayName = "Returning To Main Menu"),
 	/** 참가 대상만 보관하며 UI의 데이터 선택과 명시적인 계속 요청을 기다립니다. */
-	AwaitingProfile UMETA(DisplayName = "Awaiting Profile")
+	AwaitingProfile = 16 UMETA(DisplayName = "Awaiting Profile")
 };

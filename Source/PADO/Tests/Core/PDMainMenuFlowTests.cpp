@@ -10,6 +10,7 @@
 #include "Misc/AutomationTest.h"
 #include "Tests/PDTestWorldUtils.h"
 #include "UObject/StrongObjectPtr.h"
+#include "UObject/UnrealType.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDMainMenuFlowTest, "PADO.Core.GameFlow.MainMenuEntry",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -23,7 +24,6 @@ bool FPDMainMenuFlowTest::RunTest(const FString& Parameters)
 	TStrongObjectPtr<UPDSessionSubsystem> Session(NewObject<UPDSessionSubsystem>(Instance.Get()));
 	UPDGameFlowSettings* Settings = GetMutableDefault<UPDGameFlowSettings>();
 	const TSoftObjectPtr<UWorld> PreviousMenu = Settings->MainMenuMap;
-	const TSoftObjectPtr<UWorld> PreviousBase = Settings->PersonalBaseMap;
 	const TSoftObjectPtr<UWorld> PreviousStation = Settings->StationMap;
 	FWorldContext* Context = nullptr;
 	UWorld* World = PDTestWorldUtils::CreateTestWorld(Context);
@@ -41,18 +41,31 @@ bool FPDMainMenuFlowTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("맵 경로가 같아도 레이드 GameState는 메뉴가 아님"), Flow->IsMainMenuWorld(World));
 	World->SetGameState(nullptr);
 	Settings->MainMenuMap.Reset();
-	Settings->PersonalBaseMap = TSoftObjectPtr<UWorld>(World);
-	TestFalse(TEXT("이행용 개인 거점 설정으로 메뉴를 추정하지 않음"), Flow->IsMainMenuWorld(World));
+	TestFalse(TEXT("메뉴 설정이 없으면 현재 월드를 메뉴로 추정하지 않음"), Flow->IsMainMenuWorld(World));
+	TestNull(TEXT("폐기된 개인 거점 설정 속성 제거"), FindFProperty<FProperty>(UPDGameFlowSettings::StaticClass(), TEXT("PersonalBaseMap")));
 	Settings->MainMenuMap = PreviousMenu;
-	Settings->PersonalBaseMap.Reset();
 	Flow->SessionSubsystem = Session.Get();
-	TestTrue(TEXT("개인 거점 설정 없이 실제 메뉴 복귀 목적지 검증"), Flow->ValidateMainMenuReturn(Error));
+	TestTrue(TEXT("실제 메뉴 복귀 목적지 검증"), Flow->ValidateMainMenuReturn(Error));
 	Settings->MainMenuMap = Settings->StationMap;
 	TestFalse(TEXT("캠프와 같은 메뉴 목적지는 종료 전에 거절"), Flow->ValidateMainMenuReturn(Error));
 	Settings->MainMenuMap = PreviousMenu;
 	Settings->StationMap = PreviousStation;
-	Settings->PersonalBaseMap = PreviousBase;
 	PDTestWorldUtils::DestroyTestWorld(World);
+	/** @brief 옛 예약 값을 포함해 에셋에 직렬화된 모든 흐름 상태의 이름·숫자를 고정합니다. */
+	const TCHAR* StableStateNames[] = {
+		TEXT("PersonalBase"), TEXT("SearchingSessions"), TEXT("CreatingSession"), TEXT("AwaitingPassword"),
+		TEXT("JoiningSession"), TEXT("TravelingToStation"), TEXT("Station"), TEXT("TravelingToRaid"),
+		TEXT("RaidLoading"), TEXT("RaidActive"), TEXT("ReturningToStation"), TEXT("ClosingSession"),
+		TEXT("ReturningToPersonalBase"), TEXT("RecoveringJoin"), TEXT("MainMenu"),
+		TEXT("ReturningToMainMenu"), TEXT("AwaitingProfile")};
+	const UEnum* StateEnum = StaticEnum<EPDGameFlowState>();
+	for (int32 Index = 0; Index < UE_ARRAY_COUNT(StableStateNames); ++Index)
+	{
+		TestEqual(FString::Printf(TEXT("흐름 숫자 보존: %s"), StableStateNames[Index]),
+			StateEnum->GetValueByNameString(StableStateNames[Index]), int64(Index));
+	}
+	TestTrue(TEXT("옛 거점 상태는 선택 목록에서 숨김"), StateEnum->HasMetaData(TEXT("Hidden"), StateEnum->GetIndexByNameString(TEXT("PersonalBase"))));
+	TestTrue(TEXT("옛 거점 복귀 상태는 선택 목록에서 숨김"), StateEnum->HasMetaData(TEXT("Hidden"), StateEnum->GetIndexByNameString(TEXT("ReturningToPersonalBase"))));
 
 	TestTrue(TEXT("기본 상위 흐름은 개인 거점이 아닌 메뉴"), Flow->GetFlowState() == EPDGameFlowState::MainMenu);
 	TestFalse(TEXT("실제 메뉴 월드가 없으면 상태만 메뉴여도 새 참가 불가"), Flow->CanEnterStationSession(Error));
