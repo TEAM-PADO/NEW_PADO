@@ -78,6 +78,7 @@ private:
 	friend class FPDRaidPersistenceGateTest;
 	friend class FPDRaidSpectatingTest;
 	friend class FPDRaidBossLifecycleTest;
+	friend class FPDRaidStartInfoTest;
 	/** 실제 시작 참가자 수로 배치된 보스를 한 번 초기화하고 종료할 인스턴스를 보관합니다. */
 	void InitializeRaidBosses();
 	/** 전원 결과 확정과 호스트 전체 종료가 동일한 보스 정리 경로를 사용합니다. */
@@ -150,8 +151,8 @@ private:
 	bool bReturnRequested = false;
 	/** 전원 결과와 실패 손실을 같은 레이드에서 두 번 반영하지 않게 합니다. */
 	bool bRaidResultFinalized = false;
-	/** 실제 시작 때 확정한 인원입니다. 중도 탈출·사망·귀환 재시도로 바꾸지 않습니다. */
-	int32 RaidStartingPlayerCount = 0;
+	/** 시작 정보는 GameState가 보관하고 보스 호출 중복 여부만 따로 관리합니다. */
+	bool bRaidBossesInitialized = false;
 	/** 초기화 실패 보스도 종료 대상에 포함하며 파괴된 인스턴스는 건너뜁니다. */
 	TArray<TWeakObjectPtr<APDBossCharacterBase>> RaidBosses;
 	/** 결과 확정 뒤 귀환 실패가 매치를 재개해도 보스를 다시 시작하지 않습니다. */

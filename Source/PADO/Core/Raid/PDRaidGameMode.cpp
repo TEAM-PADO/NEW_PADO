@@ -170,9 +170,17 @@ void APDRaidGameMode::HandleMatchHasStarted()
 	/** BeginPlay 이후 생성된 탈출구도 한 번 더 검색하며 AddUnique로 중복 연결을 막습니다. */
 	BindExtractionPoints();
 	/** 이동 실패 복구로 매치가 재개돼도 이미 확정한 개인 결과와 손실 처리를 초기화하지 않습니다. */
-	if (!bRaidResultFinalized)
+	APDRaidGameState* State = GetGameState<APDRaidGameState>();
+	FGuid StartedRaidId;
+	int32 StartingPlayerCount = 0;
+	if (State && !bRaidResultFinalized && !bHostClosing && !State->TryGetRaidStartInfo(StartedRaidId, StartingPlayerCount))
 	{
 		InitializeRaidParticipants();
+		if (State->ConfirmRaidStart(RaidId, State->GetRaidParticipants().Num()))
+		{
+			UE_LOG(LogPDSession, Display, TEXT("Raid start confirmed: Raid=%s StartingPlayers=%d"),
+				*RaidId.ToString(), State->GetRaidParticipants().Num());
+		}
 	}
 	InitializeRaidBosses();
 	UE_LOG(LogPDSession, Display, TEXT("Raid: all remaining players loaded. Match started. Players=%d"), NumPlayers);
@@ -181,17 +189,18 @@ void APDRaidGameMode::HandleMatchHasStarted()
 void APDRaidGameMode::InitializeRaidBosses()
 {
 	const APDRaidGameState* State = GetGameState<APDRaidGameState>();
-	if (!HasAuthority() || !State || RaidStartingPlayerCount > 0 || bRaidBossesEnded
+	FGuid StartedRaidId;
+	int32 StartingPlayerCount = 0;
+	if (!HasAuthority() || !State || bRaidBossesInitialized || bRaidBossesEnded
 		|| bRaidResultFinalized || bHostClosing)
 	{
 		return;
 	}
-	RaidStartingPlayerCount = State->GetRaidParticipants().Num();
-	if (RaidStartingPlayerCount <= 0)
+	if (!State->TryGetRaidStartInfo(StartedRaidId, StartingPlayerCount))
 	{
-		UE_LOG(LogPDSession, Warning, TEXT("Raid bosses: no confirmed starting participants."));
 		return;
 	}
+	bRaidBossesInitialized = true;
 	for (TActorIterator<APDBossCharacterBase> It(GetWorld()); It; ++It)
 	{
 		APDBossCharacterBase* Boss = *It;
@@ -200,16 +209,16 @@ void APDRaidGameMode::InitializeRaidBosses()
 			continue;
 		}
 		RaidBosses.Add(Boss);
-		const bool bInitialized = Boss->InitializeForRaid(RaidStartingPlayerCount);
+		const bool bInitialized = Boss->InitializeForRaid(StartingPlayerCount);
 		if (bInitialized)
 		{
 			UE_LOG(LogPDSession, Display, TEXT("Raid boss initialized: Boss=%s Players=%d"),
-				*GetNameSafe(Boss), RaidStartingPlayerCount);
+				*GetNameSafe(Boss), StartingPlayerCount);
 		}
 		else
 		{
 			UE_LOG(LogPDSession, Warning, TEXT("Raid boss initialization rejected: Boss=%s Players=%d. Check boss setup and remove temporary level initialization."),
-				*GetNameSafe(Boss), RaidStartingPlayerCount);
+				*GetNameSafe(Boss), StartingPlayerCount);
 		}
 	}
 }
@@ -221,13 +230,19 @@ void APDRaidGameMode::EndRaidBosses()
 		return;
 	}
 	bRaidBossesEnded = true;
+	FGuid StartedRaidId;
+	int32 StartingPlayerCount = 0;
+	if (const APDRaidGameState* State = GetGameState<APDRaidGameState>())
+	{
+		State->TryGetRaidStartInfo(StartedRaidId, StartingPlayerCount);
+	}
 	for (const TWeakObjectPtr<APDBossCharacterBase>& Boss : RaidBosses)
 	{
 		if (Boss.IsValid())
 		{
 			Boss->EndBossRaid();
 			UE_LOG(LogPDSession, Display, TEXT("Raid boss ended: Boss=%s StartingPlayers=%d"),
-				*GetNameSafe(Boss.Get()), RaidStartingPlayerCount);
+				*GetNameSafe(Boss.Get()), StartingPlayerCount);
 		}
 	}
 }
