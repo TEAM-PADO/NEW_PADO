@@ -103,19 +103,20 @@ void UPDSessionSubsystem::CreateSession(const FPDSessionSettings& Settings, cons
 {
 	if (Operation != EOperation::None)
 	{
-		FailCreate(TEXT("Another session operation is already in progress."));
+		FailCreate(TEXT("Another session operation is already in progress."), EPDSessionResultCode::OperationInProgress, true);
 		return;
 	}
+	ActiveRequestId = FGuid::NewGuid();
 
 	if (!SessionInterface.IsValid())
 	{
-		FailCreate(TEXT("Online session interface is unavailable."));
+		FailCreate(TEXT("Online session interface is unavailable."), EPDSessionResultCode::ServiceUnavailable);
 		return;
 	}
 
 	if (!GetLocalPlayer())
 	{
-		FailCreate(TEXT("No local player is available."));
+		FailCreate(TEXT("No local player is available."), EPDSessionResultCode::LocalPlayerUnavailable);
 		return;
 	}
 
@@ -126,20 +127,20 @@ void UPDSessionSubsystem::CreateSession(const FPDSessionSettings& Settings, cons
 
 	if (PendingCreateSettings.ProductId.IsEmpty())
 	{
-		FailCreate(TEXT("ProductId must not be empty."));
+		FailCreate(TEXT("ProductId must not be empty."), EPDSessionResultCode::InvalidArgument);
 		return;
 	}
 
 	if (PendingCreateSettings.Visibility == EPDSessionVisibility::PasswordProtected
 		&& !PDSessionAccess::IsValidPasswordFormat(Password))
 	{
-		FailCreate(TEXT("Password-protected sessions require a 4-16 character alphanumeric password."));
+		FailCreate(TEXT("Password-protected sessions require a 4-16 character alphanumeric password."), EPDSessionResultCode::PasswordFormatInvalid);
 		return;
 	}
 
 	if (PendingCreateSettings.Visibility == EPDSessionVisibility::Public && !Password.IsEmpty())
 	{
-		FailCreate(TEXT("Public sessions must not specify a password."));
+		FailCreate(TEXT("Public sessions must not specify a password."), EPDSessionResultCode::InvalidArgument);
 		return;
 	}
 
@@ -154,7 +155,7 @@ void UPDSessionSubsystem::CreateSession(const FPDSessionSettings& Settings, cons
 			bCreateAfterDestroy = false;
 			Operation = EOperation::None;
 			ClearPendingSessionAccess();
-			FailCreate(TEXT("Could not destroy the existing session before creation."));
+			FailCreate(TEXT("Could not destroy the existing session before creation."), EPDSessionResultCode::DestroyFailed);
 		}
 		return;
 	}
@@ -164,16 +165,25 @@ void UPDSessionSubsystem::CreateSession(const FPDSessionSettings& Settings, cons
 
 void UPDSessionSubsystem::FindSessions(const FString& ProductId, const int32 MaxResults)
 {
-	if (Operation != EOperation::None || !SessionInterface.IsValid() || !GetLocalPlayer())
+	if (Operation != EOperation::None)
 	{
-		OnFindComplete.Broadcast(false, {});
+		PublishOperationResult(EPDSessionOperation::Search, EPDSessionResultCode::OperationInProgress,
+			TEXT("Another session operation is already in progress."), {}, {}, true);
+		return;
+	}
+	ActiveRequestId = FGuid::NewGuid();
+	if (!SessionInterface.IsValid() || !GetLocalPlayer())
+	{
+		PublishOperationResult(EPDSessionOperation::Search, !SessionInterface.IsValid()
+			? EPDSessionResultCode::ServiceUnavailable : EPDSessionResultCode::LocalPlayerUnavailable,
+			TEXT("Online session interface or local player is unavailable."));
 		return;
 	}
 
 	PendingSearchProductId = ProductId.TrimStartAndEnd();
 	if (PendingSearchProductId.IsEmpty())
 	{
-		OnFindComplete.Broadcast(false, {});
+		PublishOperationResult(EPDSessionOperation::Search, EPDSessionResultCode::InvalidArgument, TEXT("ProductId must not be empty."));
 		return;
 	}
 
@@ -187,7 +197,8 @@ void UPDSessionSubsystem::FindSessions(const FString& ProductId, const int32 Max
 	if (!SessionInterface->FindSessions(GetLocalPlayer()->GetControllerId(), ActiveSearch.ToSharedRef()))
 	{
 		Operation = EOperation::None;
-		OnFindComplete.Broadcast(false, {});
+		PublishOperationResult(EPDSessionOperation::Search, EPDSessionResultCode::SearchFailed,
+			TEXT("FindSessions was rejected immediately by the online subsystem."));
 	}
 }
 
@@ -195,19 +206,21 @@ void UPDSessionSubsystem::JoinSession(const FBlueprintSessionResult& SessionResu
 {
 	if (Operation != EOperation::None)
 	{
-		FailJoin(TEXT("Another session operation is already in progress."));
+		FailJoin(TEXT("Another session operation is already in progress."), EPDSessionResultCode::OperationInProgress, true);
 		return;
 	}
+	ActiveRequestId = FGuid::NewGuid();
 
 	if (!SessionInterface.IsValid() || !GetLocalPlayer())
 	{
-		FailJoin(TEXT("Online session interface or local player is unavailable."));
+		FailJoin(TEXT("Online session interface or local player is unavailable."), !SessionInterface.IsValid()
+			? EPDSessionResultCode::ServiceUnavailable : EPDSessionResultCode::LocalPlayerUnavailable);
 		return;
 	}
 
 	if (!SessionResult.OnlineResult.IsValid())
 	{
-		FailJoin(TEXT("The selected session result is invalid or expired."));
+		FailJoin(TEXT("The selected session result is invalid or expired."), EPDSessionResultCode::SessionUnavailable);
 		return;
 	}
 
@@ -222,13 +235,27 @@ void UPDSessionSubsystem::JoinSession(const FBlueprintSessionResult& SessionResu
 		{
 			bJoinAfterDestroy = false;
 			Operation = EOperation::None;
-			FailJoin(TEXT("Could not leave the existing session before joining."));
+			FailJoin(TEXT("Could not leave the existing session before joining."), EPDSessionResultCode::DestroyFailed);
 		}
 		return;
 	}
 
+	BeginJoin();
+}
+
+void UPDSessionSubsystem::BeginJoin()
+{
+	/** 기존 방 정리 중 플레이어가 사라졌거나 검색 결과가 무효가 된 경우도 다시 검사합니다. */
+	if (!SessionInterface.IsValid() || !GetLocalPlayer() || !PendingJoinResult.OnlineResult.IsValid())
+	{
+		Operation = EOperation::None;
+		FailJoin(TEXT("Online session interface, local player or selected session is unavailable."),
+			!SessionInterface.IsValid() ? EPDSessionResultCode::ServiceUnavailable
+			: !GetLocalPlayer() ? EPDSessionResultCode::LocalPlayerUnavailable : EPDSessionResultCode::SessionUnavailable);
+		return;
+	}
 	Operation = EOperation::Joining;
-	if (!SessionInterface->JoinSession(GetLocalPlayer()->GetControllerId(), NAME_GameSession, SessionResult.OnlineResult))
+	if (!SessionInterface->JoinSession(GetLocalPlayer()->GetControllerId(), NAME_GameSession, PendingJoinResult.OnlineResult))
 	{
 		Operation = EOperation::None;
 		FailJoin(TEXT("JoinSession was rejected immediately by the online subsystem."));
@@ -239,13 +266,16 @@ void UPDSessionSubsystem::DestroySession()
 {
 	if (Operation != EOperation::None)
 	{
-		OnDestroyComplete.Broadcast(false, TEXT("Another session operation is already in progress."));
+		PublishOperationResult(EPDSessionOperation::Destroy, EPDSessionResultCode::OperationInProgress,
+			TEXT("Another session operation is already in progress."), {}, {}, true);
 		return;
 	}
+	ActiveRequestId = FGuid::NewGuid();
 
 	if (!SessionInterface.IsValid())
 	{
-		OnDestroyComplete.Broadcast(false, TEXT("Online session interface is unavailable."));
+		PublishOperationResult(EPDSessionOperation::Destroy, EPDSessionResultCode::ServiceUnavailable,
+			TEXT("Online session interface is unavailable."));
 		return;
 	}
 
@@ -253,7 +283,7 @@ void UPDSessionSubsystem::DestroySession()
 	{
 		/** 실제 세션이 없어도 이전 바인딩·서버 캐시가 다음 메뉴 참가로 넘어가지 않게 정리합니다. */
 		ClearActiveSessionAccess();
-		OnDestroyComplete.Broadcast(true, FString());
+		PublishOperationResult(EPDSessionOperation::Destroy, EPDSessionResultCode::Success);
 		return;
 	}
 
@@ -261,7 +291,8 @@ void UPDSessionSubsystem::DestroySession()
 	if (!SessionInterface->DestroySession(NAME_GameSession))
 	{
 		Operation = EOperation::None;
-		OnDestroyComplete.Broadcast(false, TEXT("DestroySession was rejected immediately by the online subsystem."));
+		PublishOperationResult(EPDSessionOperation::Destroy, EPDSessionResultCode::DestroyFailed,
+			TEXT("DestroySession was rejected immediately by the online subsystem."));
 	}
 }
 
@@ -496,7 +527,7 @@ bool UPDSessionSubsystem::ValidateActiveSessionPassword(const FString& SteamId, 
 	OutError.Reset();
 	if (SteamId.IsEmpty())
 	{
-		OutError = TEXT("A valid Steam identity is required to join this room.");
+		OutError = PDSessionAccess::IdentityRequiredError;
 		return false;
 	}
 	const FDateTime Now = FDateTime::UtcNow();
@@ -587,28 +618,48 @@ void UPDSessionSubsystem::HandleCreateComplete(const FName SessionName, const bo
 	{
 		ApplyInvisibleLobby(SessionInterface.IsValid() ? SessionInterface->GetNamedSession(NAME_GameSession) : nullptr, TEXT("Create"));
 	}
-	OnCreateComplete.Broadcast(bSuccess, bSuccess ? FString() : TEXT("The online subsystem failed to create the session."));
+	PublishOperationResult(EPDSessionOperation::Create, bSuccess ? EPDSessionResultCode::Success : EPDSessionResultCode::CreateFailed,
+		bSuccess ? FString() : TEXT("The online subsystem failed to create the session."));
 }
 
 void UPDSessionSubsystem::HandleJoinComplete(FName SessionName, const EOnJoinSessionCompleteResult::Type Result)
 {
+	if (SessionName != NAME_GameSession || Operation != EOperation::Joining)
+	{
+		return;
+	}
 	Operation = EOperation::None;
 
 	FString ConnectString;
-	if (Result == EOnJoinSessionCompleteResult::Success && SessionInterface->GetResolvedConnectString(SessionName, ConnectString))
+	if (Result == EOnJoinSessionCompleteResult::Success && SessionInterface.IsValid()
+		&& SessionInterface->GetResolvedConnectString(SessionName, ConnectString))
 	{
-		OnJoinComplete.Broadcast(true, ConnectString);
+		PublishOperationResult(EPDSessionOperation::Join, EPDSessionResultCode::Success, {}, ConnectString);
 		return;
+	}
+	EPDSessionResultCode Code = EPDSessionResultCode::JoinFailed;
+	switch (Result)
+	{
+	case EOnJoinSessionCompleteResult::SessionIsFull: Code = EPDSessionResultCode::SessionFull; break;
+	case EOnJoinSessionCompleteResult::SessionDoesNotExist: Code = EPDSessionResultCode::SessionUnavailable; break;
+	case EOnJoinSessionCompleteResult::AlreadyInSession: Code = EPDSessionResultCode::AlreadyInSession; break;
+	case EOnJoinSessionCompleteResult::CouldNotRetrieveAddress:
+	case EOnJoinSessionCompleteResult::Success: Code = EPDSessionResultCode::AddressUnavailable; break;
+	default: break;
 	}
 
 	const FString Error = Result == EOnJoinSessionCompleteResult::SessionIsFull
-		? TEXT("The session is full.")
+		? PDSessionAccess::SessionFullError
 		: TEXT("Unable to resolve or join the session.");
-	FailJoin(Error);
+	FailJoin(Error, Code);
 }
 
-void UPDSessionSubsystem::HandleDestroyComplete(FName, const bool bSuccess)
+void UPDSessionSubsystem::HandleDestroyComplete(FName SessionName, const bool bSuccess)
 {
+	if (SessionName != NAME_GameSession || Operation != EOperation::Destroying)
+	{
+		return;
+	}
 	Operation = EOperation::None;
 
 	if (bCreateAfterDestroy)
@@ -622,7 +673,7 @@ void UPDSessionSubsystem::HandleDestroyComplete(FName, const bool bSuccess)
 		else
 		{
 			ClearPendingSessionAccess();
-			FailCreate(TEXT("Could not destroy the existing session before creation."));
+			FailCreate(TEXT("Could not destroy the existing session before creation."), EPDSessionResultCode::DestroyFailed);
 		}
 		return;
 	}
@@ -633,11 +684,11 @@ void UPDSessionSubsystem::HandleDestroyComplete(FName, const bool bSuccess)
 		if (bSuccess)
 		{
 			ClearActiveSessionAccess();
-			JoinSession(PendingJoinResult);
+			BeginJoin();
 		}
 		else
 		{
-			FailJoin(TEXT("Could not leave the existing session before joining."));
+			FailJoin(TEXT("Could not leave the existing session before joining."), EPDSessionResultCode::DestroyFailed);
 		}
 		return;
 	}
@@ -647,7 +698,8 @@ void UPDSessionSubsystem::HandleDestroyComplete(FName, const bool bSuccess)
 		ClearActiveSessionAccess();
 	}
 
-	OnDestroyComplete.Broadcast(bSuccess, bSuccess ? FString() : TEXT("The online subsystem failed to destroy the session."));
+	PublishOperationResult(EPDSessionOperation::Destroy, bSuccess ? EPDSessionResultCode::Success : EPDSessionResultCode::DestroyFailed,
+		bSuccess ? FString() : TEXT("The online subsystem failed to destroy the session."));
 }
 
 void UPDSessionSubsystem::ConfigurePendingSessionAccess(const FPDSessionSettings& Settings, const FString& Password)
@@ -694,6 +746,10 @@ void UPDSessionSubsystem::ClearPendingSessionAccess()
 
 void UPDSessionSubsystem::HandleFindComplete(const bool bSuccess)
 {
+	if (Operation != EOperation::Finding)
+	{
+		return;
+	}
 	Operation = EOperation::None;
 	TArray<FPDSessionEntry> Entries;
 	const int32 SearchResultCount = ActiveSearch.IsValid() ? ActiveSearch->SearchResults.Num() : 0;
@@ -737,7 +793,8 @@ void UPDSessionSubsystem::HandleFindComplete(const bool bSuccess)
 
 	UE_LOG(LogPDSession, Display, TEXT("PDSessionSubsystem: Session search completed. Steam results: %d, PADO results: %d."), SearchResultCount, Entries.Num());
 	ActiveSearch.Reset();
-	OnFindComplete.Broadcast(bSuccess, Entries);
+	PublishOperationResult(EPDSessionOperation::Search, bSuccess ? EPDSessionResultCode::Success : EPDSessionResultCode::SearchFailed,
+		bSuccess ? FString() : TEXT("The online subsystem failed to find sessions."), {}, Entries);
 }
 
 void UPDSessionSubsystem::ReadSearchPopulation(const FOnlineSession& Session, int32& OutCurrent, int32& OutMaximum)
@@ -750,14 +807,38 @@ void UPDSessionSubsystem::ReadSearchPopulation(const FOnlineSession& Session, in
 		: FMath::Clamp(OutMaximum - Session.NumOpenPublicConnections, 0, OutMaximum);
 }
 
-void UPDSessionSubsystem::FailCreate(const FString& Error)
+void UPDSessionSubsystem::PublishOperationResult(const EPDSessionOperation RequestOperation, const EPDSessionResultCode Code,
+	const FString& Error, const FString& ConnectString, const TArray<FPDSessionEntry>& Sessions, const bool bRejectedRequest)
 {
-	OnCreateComplete.Broadcast(false, Error);
+	FPDSessionOperationResult Result;
+	Result.RequestId = bRejectedRequest || !ActiveRequestId.IsValid() ? FGuid::NewGuid() : ActiveRequestId;
+	Result.Operation = RequestOperation;
+	Result.Code = Code;
+	Result.Error = PDSessionAccess::SanitizeError(Error);
+	Result.ConnectString = ConnectString;
+	Result.Sessions = Sessions;
+	LastOperationResult = Result;
+	/** 새 경로는 원본 코드와 요청 ID를 받습니다. 이후 기존 이벤트도 같은 값 사본으로 유지합니다. */
+	OnOperationCompleteDetailed.Broadcast(Result);
+	const bool bSuccess = Code == EPDSessionResultCode::Success;
+	switch (RequestOperation)
+	{
+	case EPDSessionOperation::Create: OnCreateComplete.Broadcast(bSuccess, Error); break;
+	case EPDSessionOperation::Join: OnJoinComplete.Broadcast(bSuccess, bSuccess ? ConnectString : Error); break;
+	case EPDSessionOperation::Search: OnFindComplete.Broadcast(bSuccess, Sessions); break;
+	case EPDSessionOperation::Destroy: OnDestroyComplete.Broadcast(bSuccess, Error); break;
+	default: break;
+	}
 }
 
-void UPDSessionSubsystem::FailJoin(const FString& Error)
+void UPDSessionSubsystem::FailCreate(const FString& Error, const EPDSessionResultCode Code, const bool bRejectedRequest)
 {
-	OnJoinComplete.Broadcast(false, Error);
+	PublishOperationResult(EPDSessionOperation::Create, Code, Error, {}, {}, bRejectedRequest);
+}
+
+void UPDSessionSubsystem::FailJoin(const FString& Error, const EPDSessionResultCode Code, const bool bRejectedRequest)
+{
+	PublishOperationResult(EPDSessionOperation::Join, Code, Error, {}, {}, bRejectedRequest);
 }
 
 ULocalPlayer* UPDSessionSubsystem::GetLocalPlayer() const
