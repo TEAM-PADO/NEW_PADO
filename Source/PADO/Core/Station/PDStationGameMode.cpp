@@ -152,7 +152,7 @@ void APDStationGameMode::PreLogin(const FString& Options, const FString& Address
 	}
 	if (!UniqueId.IsValid())
 	{
-		ErrorMessage = TEXT("A valid Steam identity is required to join this room.");
+		ErrorMessage = PDSessionAccess::IdentityRequiredError;
 		return;
 	}
 	const FString Password = UGameplayStatics::ParseOption(Options, PDSessionAccess::PasswordOptionName);
@@ -177,14 +177,14 @@ bool APDStationGameMode::ValidatePlayerAdmission(FString& OutError) const
 	const APDStationGameState* StationState = GetGameState<APDStationGameState>();
 	if (!bNewPlayerAdmissionOpen || !StationState || StationState->GetStationSnapshot().Phase != EPDStationPhase::StationOpen)
 	{
-		OutError = TEXT("The station is no longer accepting new players.");
+		OutError = PDSessionAccess::JoinClosedError;
 		return false;
 	}
 
 	UPDSessionSubsystem* SessionSubsystem = GetGameInstance() ? GetGameInstance()->GetSubsystem<UPDSessionSubsystem>() : nullptr;
 	if (!SessionSubsystem || !SessionSubsystem->HasActiveSession())
 	{
-		OutError = TEXT("The station session is unavailable.");
+		OutError = PDSessionAccess::SessionUnavailableError;
 		return false;
 	}
 	return ValidatePlayerCapacity(SessionSubsystem->GetCurrentSessionMaxPlayers(), OutError);
@@ -199,7 +199,7 @@ bool APDStationGameMode::ValidatePlayerCapacity(const int32 Maximum, FString& Ou
 		Current, Maximum, bAccepted);
 	if (!bAccepted)
 	{
-		OutError = Maximum > 0 ? TEXT("The session is full.") : TEXT("The station session is unavailable.");
+		OutError = Maximum > 0 ? PDSessionAccess::SessionFullError : PDSessionAccess::SessionUnavailableError;
 	}
 	return bAccepted;
 }

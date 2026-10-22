@@ -7,11 +7,13 @@
 #include "Subsystems/GameInstanceSubsystem.h"
 #include "Core/Session/Struct/PDSessionEntry.h"
 #include "Core/Session/Struct/PDSessionSettings.h"
+#include "Core/Session/Struct/PDSessionOperationResult.h"
 #include "PDSessionSubsystem.generated.h"
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FPDSessionOperationComplete, bool, bSuccess, const FString&, Error);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FPDSessionJoinComplete, bool, bSuccess, const FString&, ConnectString);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FPDSessionSearchComplete, bool, bSuccess, const TArray<FPDSessionEntry>&, Sessions);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDSessionOperationCompleted, const FPDSessionOperationResult&, Result);
 
 /**
  * PADO의 비동기 OnlineSubsystem 세션 작업을 담당합니다.
@@ -46,6 +48,15 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "PADO|Session")
 	bool IsOperationInProgress() const;
+	/** @brief 코드형 결과의 현재 요청 ID입니다. 즉시 거절은 진행 중 요청 ID를 바꾸지 않습니다. */
+	UFUNCTION(BlueprintPure, Category = "PADO|Session")
+	FGuid GetActiveRequestId() const { return ActiveRequestId; }
+	/** @brief 늦게 연결한 UI가 마지막 OSS 결과를 조회합니다. 캠프 입장 완료 결과는 아닙니다. */
+	UFUNCTION(BlueprintPure, Category = "PADO|Session")
+	FPDSessionOperationResult GetLastOperationResult() const { return LastOperationResult; }
+	/** @brief 기존 완료 Delegate와 같은 결과를 코드·요청 ID와 함께 제공합니다. */
+	UPROPERTY(BlueprintAssignable, Category = "PADO|Session")
+	FPDSessionOperationCompleted OnOperationCompleteDetailed;
 
 	UFUNCTION(BlueprintPure, Category = "PADO|Session")
 	/** 서버 게임 월드의 실제 접속 인원으로 검사합니다. Steam 로비 잔여 좌석은 사용하지 않습니다. */
@@ -80,6 +91,16 @@ public:
 	FPDSessionSearchComplete OnFindComplete;
 
 private:
+	friend class FPDSessionFailureCodeTest;
+	/** @brief 기존 OSS 단일 작업 수명을 사용하며 새 작업 관리자나 네트워크 요청은 만들지 않습니다. */
+	FGuid ActiveRequestId;
+	UPROPERTY(Transient)
+	FPDSessionOperationResult LastOperationResult;
+	/** @brief 결과를 값 사본으로 발행한 후 기존 Delegate도 그대로 호출합니다. */
+	void PublishOperationResult(EPDSessionOperation RequestOperation, EPDSessionResultCode Code, const FString& Error = FString(),
+		const FString& ConnectString = FString(), const TArray<FPDSessionEntry>& Sessions = {}, bool bRejectedRequest = false);
+	/** @brief 기존 세션 정리 후에도 최초 참가 요청 ID를 유지하여 실제 참가를 시작합니다. */
+	void BeginJoin();
 	friend class FPDSessionCapacityTest;
 	friend class FPDSessionSearchPopulationTest;
 	friend class FPDSessionExternalJoinTest;
@@ -161,8 +182,8 @@ private:
 	void ConfigurePendingSessionAccess(const FPDSessionSettings& Settings, const FString& Password);
 	void ClearActiveSessionAccess();
 	void ClearPendingSessionAccess();
-	void FailCreate(const FString& Error);
-	void FailJoin(const FString& Error);
+	void FailCreate(const FString& Error, EPDSessionResultCode Code = EPDSessionResultCode::CreateFailed, bool bRejectedRequest = false);
+	void FailJoin(const FString& Error, EPDSessionResultCode Code = EPDSessionResultCode::JoinFailed, bool bRejectedRequest = false);
 	ULocalPlayer* GetLocalPlayer() const;
 	void HandleCreateComplete(FName SessionName, bool bSuccess);
 	void HandleJoinComplete(FName SessionName, EOnJoinSessionCompleteResult::Type Result);
