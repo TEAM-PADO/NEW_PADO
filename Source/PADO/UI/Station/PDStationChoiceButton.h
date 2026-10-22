@@ -14,7 +14,7 @@ public:
 	void SetPresentation(const FSlateBrush& Brush, const FText& Title, const FText& Subtitle);
 	void SetConfirmed(bool bConfirmed);
 protected:
-	virtual TSharedRef<SWidget> RebuildWidget() override;
+	virtual UCommonButtonInternalBase* ConstructInternalButton() override;
 	virtual void NativePreConstruct() override;
 private:
 	UPROPERTY(Transient) TObjectPtr<class UBorder> Outline;
