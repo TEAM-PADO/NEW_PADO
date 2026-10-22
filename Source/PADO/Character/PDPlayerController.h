@@ -87,10 +87,6 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "PADO|Station")
 	FPDStationRegionResult OnStationRegionResult;
 
-	/** 기존 UI 이행용이며 교환 완료 대신 종료 투표 응답을 사용하도록 거절 사유를 알립니다. */
-	UFUNCTION(BlueprintCallable, Category = "PADO|Station", meta = (DeprecatedFunction, DeprecationMessage = "Use RequestRespondStationExitVote."))
-	void RequestConfirmStationExchange();
-
 	/** 표시한 투표의 ID를 그대로 전달하여 본인의 동의·반대를 요청합니다. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|Station")
 	void RequestRespondStationExitVote(FGuid VoteId, bool bAgree);

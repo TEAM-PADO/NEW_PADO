@@ -89,11 +89,6 @@ bool APDStationGameState::IsPlayerExiting(APlayerState* Player) const
 	return Snapshot.Phase == EPDStationPhase::Closing || (Participant && Participant->bLeaving);
 }
 
-bool APDStationGameState::AreAllExchangesComplete() const
-{
-	return false;
-}
-
 bool APDStationGameState::AreAllExitVotesAgreed() const
 {
 	if (Snapshot.ExitVoteState != EPDStationExitVoteState::Voting || !Snapshot.ExitVoteId.IsValid())
