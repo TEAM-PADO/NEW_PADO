@@ -48,8 +48,14 @@ foreach ($row in $tables.Items) {
     Assert-Data (-not $itemIds.ContainsKey($row.ItemId)) "Items: 중복 ItemId $($row.ItemId)"
     $itemIds[$row.ItemId] = $true
     $recipe = @(Read-ItemCounts $row.CraftRecipe "$($row.Name).CraftRecipe")
+    $zeroSellPriceItem = $row.Name -in @('Weapon_Pistol', 'Ammo_Pistol_Basic')
+    if ($zeroSellPriceItem) {
+        Assert-Data ([decimal]$row.SellPrice -eq 0) "$($row.Name): 획득 경로와 관계없이 판매가 0이어야 함"
+    }
     if ($row.Buyable -eq 'True') {
-        Assert-Data ([decimal]$row.SellPrice -eq [decimal]$row.BuyPrice / 2) "$($row.Name): 판매가가 구매가의 50%가 아님"
+        if (-not $zeroSellPriceItem) {
+            Assert-Data ([decimal]$row.SellPrice -eq [decimal]$row.BuyPrice / 2) "$($row.Name): 판매가가 구매가의 50%가 아님"
+        }
         if ($recipe.Count) {
             $cost = [decimal]0
             foreach ($part in $recipe) { $cost += [decimal]$items[$part.Item].SellPrice * $part.Count }

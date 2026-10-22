@@ -74,6 +74,12 @@ protected:
 	UPROPERTY() TObjectPtr<UFontFace> FallbackFontFace;
 	UPROPERTY(Transient) TObjectPtr<UPDRaidHUDViewModel> ViewModel;
 private:
+	/** 기존 E 대상 조회만 사용한다. 상호작용 요청이나 아이템 상태를 변경하지 않는다. */
+	void RefreshLootPrompt(const FGeometry& Geometry);
+	void HideLootPrompt();
+	UPROPERTY(Transient) TObjectPtr<class UPDInteractionPromptWidget> LootPrompt;
+	TWeakObjectPtr<AActor> LootPromptTarget;
+	friend class FPDLootInteractionPromptTest;
 	void HandleConfirmedHit();
 	FDelegateHandle HitFeedbackHandle;
 	FSlateFontInfo ResolveFont(const UPDUITheme& Theme) const;

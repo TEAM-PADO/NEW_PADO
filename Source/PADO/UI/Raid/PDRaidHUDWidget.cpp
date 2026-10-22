@@ -4,6 +4,8 @@
 #include "Blueprint/SlateBlueprintLibrary.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/CanvasPanel.h"
+#include "Components/CanvasPanelSlot.h"
+#include "UI/NPC/Widget/PDInteractionPromptWidget.h"
 #include "Core/Raid/PDRaidGameState.h"
 #include "Engine/FontFace.h"
 #include "Engine/LocalPlayer.h"
@@ -46,6 +48,26 @@ UPDRaidHUDWidget::UPDRaidHUDWidget(const FObjectInitializer& ObjectInitializer) 
 TSharedRef<SWidget> UPDRaidHUDWidget::RebuildWidget()
 {
 	if (!WidgetTree->RootWidget) WidgetTree->RootWidget = WidgetTree->ConstructWidget<UCanvasPanel>();
+	if (!LootPrompt)
+	{
+		auto* Canvas = Cast<UCanvasPanel>(WidgetTree->RootWidget);
+		if (!Canvas)
+		{
+			// 커스텀 HUD의 기존 루트도 보존하면서 화면 전체에 안내를 얹는다.
+			UWidget* PreviousRoot = WidgetTree->RootWidget;
+			Canvas = WidgetTree->ConstructWidget<UCanvasPanel>();
+			WidgetTree->RootWidget = Canvas;
+			auto* PreviousSlot = Canvas->AddChildToCanvas(PreviousRoot);
+			PreviousSlot->SetAnchors(FAnchors(0.f, 0.f, 1.f, 1.f));
+			PreviousSlot->SetOffsets(FMargin(0.f));
+		}
+		LootPrompt = WidgetTree->ConstructWidget<UPDInteractionPromptWidget>();
+		auto* PromptSlot = Canvas->AddChildToCanvas(LootPrompt);
+		PromptSlot->SetAutoSize(true);
+		PromptSlot->SetAlignment(FVector2D(.5f, 1.f));
+		PromptSlot->SetZOrder(20);
+		LootPrompt->SetVisibility(ESlateVisibility::Collapsed);
+	}
 	return Super::RebuildWidget();
 }
 
@@ -86,6 +108,7 @@ void UPDRaidHUDWidget::NativeConstruct()
 void UPDRaidHUDWidget::NativeTick(const FGeometry& Geometry, float DeltaSeconds)
 {
 	Super::NativeTick(Geometry, DeltaSeconds);
+	RefreshLootPrompt(Geometry);
 	if (!ViewModel) return;
 	ViewModel->AdvanceUI(DeltaSeconds);
 	RefreshRemaining -= DeltaSeconds;
@@ -110,6 +133,7 @@ void UPDRaidHUDWidget::NativeTick(const FGeometry& Geometry, float DeltaSeconds)
 
 void UPDRaidHUDWidget::NativeDestruct()
 {
+	HideLootPrompt();
 	if (ViewModel) ViewModel->OnConfirmedHit.Remove(HitFeedbackHandle);
 	HitFeedbackHandle.Reset();
 	Super::NativeDestruct();

@@ -6,7 +6,7 @@ import unreal
 
 def run(manifest_path=None):
     root=Path(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir())).resolve()
-    source=Path(manifest_path) if manifest_path else root/'Plan/기획_PM/GASP포팅/12_검증요약/PlayerAssetSelection.json'
+    source=Path(manifest_path) if manifest_path else root/'Docs/GASP포팅/12_검증요약/PlayerAssetSelection.json'
     manifest=json.loads(source.read_text(encoding='utf-8'))
     registry=unreal.AssetRegistryHelpers.get_asset_registry()
     options=unreal.AssetRegistryDependencyOptions(include_soft_package_references=True,
