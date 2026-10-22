@@ -4,7 +4,7 @@
 #include "PADO/AbilitySystem/Fragment/PDActionFragment.h"
 #include "PDReportNoiseFragment.generated.h"
 
-/** AI 소음의 발생 위치다. 발생자는 항상 행동한 SourceActor다. */
+/** AI 소음의 발생 위치다. 발생자는 행동한 SourceActor이고, 투사체처럼 Pawn이 아니면 그 Instigator다. */
 UENUM(BlueprintType)
 enum class EPDNoiseLocationMode : uint8
 {

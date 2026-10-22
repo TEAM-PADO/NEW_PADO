@@ -72,9 +72,10 @@ public:
 	/**
 	 * 서버가 확정한 명중입니다. 피해 숫자는 설정 "피해 숫자 표시"가 켜져 있을 때만 쌓입니다.
 	 * bKilled는 이 명중으로 대상의 체력이 0이 됐다는 뜻이며 대상마다 한 번만 옵니다.
+	 * bExplosion은 투사체 폭발(수류탄) 피해라는 뜻입니다.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "PADO|UI|Combat")
-	void NotifyConfirmedHit(EPDHitMarkerKind Kind, float Damage, FVector WorldLocation, bool bKilled = false);
+	void NotifyConfirmedHit(EPDHitMarkerKind Kind, float Damage, FVector WorldLocation, bool bKilled = false, bool bExplosion = false);
 	FSimpleMulticastDelegate OnConfirmedHit;
 	/** 히트마커 종류별 표시 시간(초)입니다. 관통·머리는 짧게 튀고, 막힘은 커지지 않고 남습니다. 시험값입니다. */
 	static float GetHitMarkerSeconds(EPDHitMarkerKind Kind);
@@ -82,6 +83,8 @@ public:
 	EPDHitMarkerKind HitMarkerKind = EPDHitMarkerKind::Penetrated;
 	/** 마지막 확정 명중이 처치였는가입니다. 처치 표시는 이 값을 읽어 그립니다. */
 	bool bLastConfirmedHitKilled = false;
+	/** 마지막 확정 명중이 투사체 폭발(수류탄) 피해였는가입니다. */
+	bool bLastConfirmedHitExplosion = false;
 
 	struct FDamageNumber
 	{

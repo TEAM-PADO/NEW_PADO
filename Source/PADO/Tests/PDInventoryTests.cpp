@@ -16,6 +16,10 @@
 #include "PADO/AbilitySystem/Fragment/PDRestoreHealthFragment.h"
 #include "PADO/AbilitySystem/Tag/PDAbilityGameplayTags.h"
 #include "PADO/AbilitySystem/Targeting/PDEventOrSelfTargeting.h"
+#include "PADO/AbilitySystem/Definition/PDSingleActionDefinition.h"
+#include "PADO/AbilitySystem/Fragment/PDThrowProjectileFragment.h"
+#include "PADO/AbilitySystem/Projectile/PDActionProjectile.h"
+#include "PADO/AbilitySystem/Targeting/PDSelfTargeting.h"
 #include "PADO/Character/PDPlayerController.h"
 #include "PADO/Character/PDPlayerState.h"
 #include "PADO/Interaction/Component/PDInteractionComponent.h"
@@ -3750,6 +3754,62 @@ bool FPDInventoryStashSnapshotTest::RunTest(const FString& Parameters)
 	HealOnlyInStash.Inventory.RemoveAll([](const FPDItemContainerEntry& Entry) { return Entry.Item.ItemId == TAG_Test_Heal; });
 	TestTrue(TEXT("회복품이 창고에만 있는 스냅샷을 되살린다."), Inventory->ServerApplySnapshot(HealOnlyInStash, Error));
 	TestFalse(TEXT("인벤토리에 없으니 등록이 풀린다."), Inventory->GetQuickslotItemId(1).IsValid());
+
+	PDTestWorldUtils::DestroyTestWorld(World);
+	return true;
+}
+
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDInventoryQuickslotThrowTest,
+	"PADO.Inventory.Quickslot.ThrowConsumesOne",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDInventoryQuickslotThrowTest::RunTest(const FString& Parameters)
+{
+	using namespace PDInventoryTests;
+	FWorldContext* WorldContext = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(WorldContext);
+	FQuickslotItemSet Items = MakeQuickslotItemSet();
+
+	// 수류탄과 같은 사용 행동이다. 실행 순간 1개를 쓰고 던진다. 몽타주가 없어 누르는 즉시 실행한다.
+	UPDSingleActionDefinition* ThrowAction = NewObject<UPDSingleActionDefinition>(Items.Bandage);
+	ThrowAction->ActionTargeting = NewObject<UPDSelfTargeting>(ThrowAction);
+	UPDThrowProjectileFragment* Throw = NewObject<UPDThrowProjectileFragment>(ThrowAction);
+	Throw->LaunchConfig.ProjectileMesh = NewObject<UStaticMesh>(ThrowAction);
+	Throw->ExplosionConfig.FuseDuration = 3.0f;
+	FPDActionHookStruct& Execute = ThrowAction->ActionHooks.AddDefaulted_GetRef();
+	Execute.HookTag = TAG_PD_ActionHook_OnExecute;
+	Execute.Fragments.Add(NewObject<UPDConsumeInventoryItemFragment>(ThrowAction));
+	Execute.Fragments.Add(Throw);
+	Items.Bandage->UseAction = ThrowAction;
+
+	UPDInventoryComponent* Inventory = nullptr;
+	ATPSCharacterBase* Body = World ? SpawnPicker(World, Items.World.Catalog, Inventory) : nullptr;
+	UPDAbilitySystemComponent* AbilitySystem = AbilitySystemOf(Body);
+	if (!TestNotNull(TEXT("인벤토리를 가진 몸을 만든다."), Body) ||
+		!TestNotNull(TEXT("ASC가 있다."), AbilitySystem))
+	{
+		PDTestWorldUtils::DestroyTestWorld(World);
+		return false;
+	}
+	UPDHeldItemComponent* Hand = Body->GetHeldItemComponent();
+	const auto CountProjectiles = [World]()
+	{
+		int32 Count = 0;
+		for (TActorIterator<APDActionProjectile> It(World); It; ++It) Count += IsValid(*It) ? 1 : 0;
+		return Count;
+	};
+
+	Inventory->ServerCreateItem(TAG_Test_Bandage, 2);
+	Inventory->ServerExecuteCommand(MakeRegister(*Inventory, TAG_Test_Bandage, 0));
+	TestTrue(TEXT("3번으로 투척물을 든다."), Inventory->ServerSelectQuickslot(0));
+	TestEqual(TEXT("들기만 하면 쓰지 않는다."), Inventory->CountByItemId(TAG_Test_Bandage), 2);
+
+	TestTrue(TEXT("좌클릭으로 던진다."), PressUse(*Hand));
+	TestEqual(TEXT("던질 때 1개를 쓴다."), Inventory->CountByItemId(TAG_Test_Bandage), 1);
+	TestEqual(TEXT("투사체 하나가 날아간다."), CountProjectiles(), 1);
+	TestFalse(TEXT("실행했으면 준비 상태가 남지 않는다."), AbilitySystem->HasMatchingGameplayTag(TAG_PD_State_Action_Preparing));
 
 	PDTestWorldUtils::DestroyTestWorld(World);
 	return true;

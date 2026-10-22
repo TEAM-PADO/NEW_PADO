@@ -600,7 +600,7 @@ FGameplayEffectSpecHandle UPDGA_Base::MakeEffectSpec(
 	const FPDGameplayEffectRecipeStruct& Recipe,
 	const FPDActionExecutionContext& ExecutionContext) const
 {
-	const float DamageMultiplier = ExecutionContext.DamageMultiplier;
+	const float DamageMultiplier = ExecutionContext.DamageMultiplier * ExecutionContext.TargetDamageScale;
 	UAbilitySystemComponent* AbilitySystem =
 		GetAbilitySystemComponentFromActorInfo();
 	if (!AbilitySystem || !Recipe.EffectClass)
@@ -643,6 +643,10 @@ FGameplayEffectSpecHandle UPDGA_Base::MakeEffectSpec(
 	if (ExecutionContext.bIgnoreArmor)
 	{
 		SpecHandle.Data->AddDynamicAssetTag(TAG_PD_Damage_IgnoreArmor);
+	}
+	if (ExecutionContext.bExplosion)
+	{
+		SpecHandle.Data->AddDynamicAssetTag(TAG_PD_Damage_Type_Explosion);
 	}
 	// Recipe가 자기 값을 직접 들고 있으므로 같은 태그라도 GE마다 다른 값을 넣을 수 있다.
 	for (const FPDSetByCallerValueStruct& Value : Recipe.SetByCallers)

@@ -6,6 +6,13 @@
 #include "Net/UnrealNetwork.h"
 #include "PADO/AbilitySystem/Tag/PDAbilityGameplayTags.h"
 
+bool FPDDamageEvent::IsExplosion() const
+{
+	FGameplayTagContainer AssetTags;
+	EffectSpec.GetAllAssetTags(AssetTags);
+	return AssetTags.HasTagExact(TAG_PD_Damage_Type_Explosion);
+}
+
 namespace PDHealthAttributeDefaults
 {
 	constexpr float MaxHealth = 100.0f;

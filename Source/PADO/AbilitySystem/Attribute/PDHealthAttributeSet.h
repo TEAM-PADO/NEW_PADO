@@ -44,6 +44,9 @@ struct FPDDamageEvent
 
 	/** 이 피해로 체력이 0이 됐다. 죽은 대상은 피해를 받지 않으므로 대상마다 한 번이다. */
 	bool DepletedHealth() const { return OldHealth > 0.0f && NewHealth <= 0.0f; }
+
+	/** 투사체 폭발 피해다(Damage.Type.Explosion). */
+	bool IsExplosion() const;
 };
 
 /** 피해가 체력에 반영됐다. 서버에서만 발생한다. */

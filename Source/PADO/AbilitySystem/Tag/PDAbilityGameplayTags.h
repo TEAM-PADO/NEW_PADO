@@ -37,6 +37,12 @@ PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_State_Dead);
  */
 PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_State_TimedAction);
 
+/**
+ * Single Action이 시작했지만 아직 실행 시점(몽타주 알림·입력 해제)에 이르지 않았다. 투척 준비 등.
+ * 행동이 ASC에 루즈 태그로 붙이고, 실행하거나 끝나면 뗀다. 소유 클라이언트에서도 붙어 UI가 읽는다.
+ */
+PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_State_Action_Preparing);
+
 /** 공용 Action 쿨다운 GE가 지속시간을 받는 SetByCaller 태그다. */
 PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_Data_Cooldown_Duration);
 
@@ -58,6 +64,8 @@ PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_Data_Damage_Penetration);
 PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_Damage_Part_Head);
 /** 피해 Spec의 Asset 태그다. 붙어 있으면 방어 등급을 적용하지 않는다. */
 PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_Damage_IgnoreArmor);
+/** 피해 Spec의 Asset 태그다. 투사체 폭발 피해다. 명중 결과에서 폭발을 구분하는 데 쓴다. */
+PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_Damage_Type_Explosion);
 
 /** 회복 GE가 회복량을 받는 SetByCaller 태그다. */
 PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_Data_Heal);

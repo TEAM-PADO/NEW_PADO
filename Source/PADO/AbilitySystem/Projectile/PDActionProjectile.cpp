@@ -355,6 +355,9 @@ void APDActionProjectile::ApplyExplosionToTarget(AActor* TargetActor) const
 	Context.SourceActor = const_cast<APDActionProjectile*>(this);
 	Context.TargetActor = TargetActor;
 	Context.EffectSourceObject = ActiveEffectSourceObject;
+	// 반경 판정·가림 검사와 같은 기준(대상 중심)으로 거리를 잰다.
+	Context.TargetDamageScale = ActiveExplosionConfig.ResolveDamageScale(
+		FVector::Dist(GetActorLocation(), TargetActor->GetActorLocation()));
 	ExecuteExplosionFragments(ActiveExplosionTargetFragments, Context);
 }
 
@@ -465,6 +468,7 @@ bool APDActionProjectile::InitializeExplosionFragments(
 	PrepareContext.DamageMultiplier = DamageMultiplier;
 	// 폭발 피해는 방어 등급을 적용하지 않는다(플레이어 전투 작업문서 1·6절, 10-20 확정).
 	PrepareContext.bIgnoreArmor = true;
+	PrepareContext.bExplosion = true;
 
 	for (int32 Index = 0; Index < SourceFragments.Num(); ++Index)
 	{

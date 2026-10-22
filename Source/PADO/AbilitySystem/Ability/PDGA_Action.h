@@ -41,10 +41,19 @@ protected:
 
 	virtual bool TryBeginExecutionWindow() override;
 	virtual bool ShouldDeferActionExecutionStart() const override;
+	virtual void EndAbility(
+		const FGameplayAbilitySpecHandle Handle,
+		const FGameplayAbilityActorInfo* ActorInfo,
+		const FGameplayAbilityActivationInfo ActivationInfo,
+		bool bReplicateEndAbility,
+		bool bWasCancelled) override;
 
 private:
 	void BeginExecutionSequence();
+	/** 시작부터 실행 시점(몽타주 알림·입력 해제)까지 State.Action.Preparing을 붙인다. */
+	void SetPreparing(bool bPreparing);
 
+	bool bPreparingTagged = false;
 	bool bExecuteAttempted = false;
 	bool bWaitingForInputRelease = false;
 	double ChargeStartTimeSeconds = 0.0;

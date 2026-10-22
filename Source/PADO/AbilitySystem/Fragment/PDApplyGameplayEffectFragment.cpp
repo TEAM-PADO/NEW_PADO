@@ -117,6 +117,10 @@ bool UPDApplyGameplayEffectFragment::PrepareDeferredExecution(
 	{
 		DeferredEffectSpec.Data->AddDynamicAssetTag(TAG_PD_Damage_IgnoreArmor);
 	}
+	if (Context.bExplosion)
+	{
+		DeferredEffectSpec.Data->AddDynamicAssetTag(TAG_PD_Damage_Type_Explosion);
+	}
 	for (const FPDSetByCallerValueStruct& Value : EffectRecipe.SetByCallers)
 	{
 		DeferredEffectSpec.Data->SetSetByCallerMagnitude(
@@ -176,16 +180,26 @@ bool UPDApplyGameplayEffectFragment::Execute(
 		return false;
 	}
 
+	// 준비한 Spec은 모든 대상이 함께 쓴다. 대상별 배율은 이 대상에게 줄 사본에만 곱한다.
+	FGameplayEffectSpec Spec(*DeferredEffectSpec.Data.Get());
+	if (Context.TargetDamageScale != 1.0f)
+	{
+		// 장비 공격력 몫(Data.Damage.Multiplier)도 같이 줄여 이 대상의 피해 전체에 배율이 걸리게 한다.
+		const auto Scale = [&Spec, &Context](FGameplayTag DamageTag)
+		{
+			Spec.SetSetByCallerMagnitude(DamageTag,
+				Spec.GetSetByCallerMagnitude(DamageTag, false, 0.0f) * Context.TargetDamageScale);
+		};
+		Scale(TAG_PD_Data_Damage);
+		Scale(TAG_PD_Data_Damage_Multiplier);
+	}
 	if (TargetAbilitySystem == Context.SourceAbilitySystem)
 	{
-		Context.SourceAbilitySystem->ApplyGameplayEffectSpecToSelf(
-			*DeferredEffectSpec.Data.Get());
+		Context.SourceAbilitySystem->ApplyGameplayEffectSpecToSelf(Spec);
 	}
 	else
 	{
-		Context.SourceAbilitySystem->ApplyGameplayEffectSpecToTarget(
-			*DeferredEffectSpec.Data.Get(),
-			TargetAbilitySystem);
+		Context.SourceAbilitySystem->ApplyGameplayEffectSpecToTarget(Spec, TargetAbilitySystem);
 	}
 	return true;
 }

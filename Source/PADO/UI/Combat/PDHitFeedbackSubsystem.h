@@ -20,11 +20,11 @@ class PADO_API APDHitFeedbackRelay : public AActor
 public:
 	APDHitFeedbackRelay();
 	/**
-	 * 서버가 확정한 명중 종류·피해량·맞은 자리와, 이 명중으로 대상의 체력이 0이 됐는지(처치)를 함께 보냅니다.
-	 * 피해 숫자는 화면에서 다시 계산하지 않습니다.
+	 * 서버가 확정한 명중 종류·피해량·맞은 자리와, 이 명중으로 대상의 체력이 0이 됐는지(처치),
+	 * 투사체 폭발(수류탄) 피해인지를 함께 보냅니다. 피해 숫자는 화면에서 다시 계산하지 않습니다.
 	 */
 	UFUNCTION(Client, Unreliable)
-	void ClientShowConfirmedHit(EPDHitMarkerKind Kind, float Damage, FVector_NetQuantize Location, bool bKilled);
+	void ClientShowConfirmedHit(EPDHitMarkerKind Kind, float Damage, FVector_NetQuantize Location, bool bKilled, bool bExplosion);
 };
 
 /** 기존 AI 체력의 확정 피해 이벤트를 구독한다. 빗나감·벽·예측 사격에는 반응하지 않는다. */

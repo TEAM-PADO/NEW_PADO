@@ -24,12 +24,12 @@ APDHitFeedbackRelay::APDHitFeedbackRelay()
 	PrimaryActorTick.bCanEverTick = false;
 }
 
-void APDHitFeedbackRelay::ClientShowConfirmedHit_Implementation(EPDHitMarkerKind Kind, float Damage, FVector_NetQuantize Location, bool bKilled)
+void APDHitFeedbackRelay::ClientShowConfirmedHit_Implementation(EPDHitMarkerKind Kind, float Damage, FVector_NetQuantize Location, bool bKilled, bool bExplosion)
 {
 	APlayerController* Controller = Cast<APlayerController>(GetOwner());
 	ULocalPlayer* Player = Controller ? Controller->GetLocalPlayer() : nullptr;
 	if (UPDUISubsystem* UI = Player ? Player->GetSubsystem<UPDUISubsystem>() : nullptr)
-		UI->FindOrCreateViewModel<UPDRaidHUDViewModel>()->NotifyConfirmedHit(Kind, Damage, Location, bKilled);
+		UI->FindOrCreateViewModel<UPDRaidHUDViewModel>()->NotifyConfirmedHit(Kind, Damage, Location, bKilled, bExplosion);
 }
 
 void UPDHitFeedbackSubsystem::OnWorldBeginPlay(UWorld& World)
@@ -121,7 +121,7 @@ void UPDHitFeedbackSubsystem::BindEnemy(AActor* Actor)
 				const AActor* Target = WeakTarget.Get();
 				// 샷건은 펠릿마다 피해가 따로 들어오므로 결과도 펠릿마다 하나다.
 				Relay->ClientShowConfirmedHit(ClassifyHit(Event), Event.Damage,
-					GetHitLocation(Event.EffectSpec, Target), Event.DepletedHealth());
+					GetHitLocation(Event.EffectSpec, Target), Event.DepletedHealth(), Event.IsExplosion());
 			}
 		}));
 }

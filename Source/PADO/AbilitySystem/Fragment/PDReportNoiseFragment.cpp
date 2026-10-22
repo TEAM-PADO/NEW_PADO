@@ -3,6 +3,7 @@
 #include "Components/ActorComponent.h"
 #include "Components/SceneComponent.h"
 #include "GameFramework/Actor.h"
+#include "GameFramework/Pawn.h"
 #include "Perception/AIPerceptionSystem.h"
 #include "Perception/AISense_Hearing.h"
 
@@ -79,8 +80,14 @@ bool UPDReportNoiseFragment::Execute(const FPDActionExecutionContext& Context) c
 	{
 		return false;
 	}
+	// 발생자는 소리를 낸 행동의 주체다. 행동한 액터가 투사체 같은 Pawn이 아닌 액터면 그 Instigator(던진 사람)다.
+	AActor* NoiseInstigator = Context.SourceActor;
+	if (!Context.SourceActor->IsA<APawn>() && Context.SourceActor->GetInstigator())
+	{
+		NoiseInstigator = Context.SourceActor->GetInstigator();
+	}
 	UAISense_Hearing::ReportNoiseEvent(
-		Context.SourceActor, Location, Loudness, Context.SourceActor, MaxRange, NoiseTag);
+		Context.SourceActor, Location, Loudness, NoiseInstigator, MaxRange, NoiseTag);
 	return true;
 }
 

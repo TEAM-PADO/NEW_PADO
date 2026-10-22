@@ -61,6 +61,10 @@ struct PADO_API FPDActionExecutionContext
 	bool bHeadHit = false;
 	/** 방어 등급을 적용하지 않는 피해다(수류탄 폭발). 피해 Spec에 Damage.IgnoreArmor를 붙인다. */
 	bool bIgnoreArmor = false;
+	/** 투사체 폭발 피해다. 피해 Spec에 Damage.Type.Explosion을 붙여 명중 결과에서 구분하게 한다. */
+	bool bExplosion = false;
+	/** 이 대상에게만 Data.Damage에 더 곱하는 배율이다. 폭발은 거리에 따라 줄인다. */
+	float TargetDamageScale = 1.0f;
 	FHitResult HitResult;
 	bool bHasHitResult = false;
 

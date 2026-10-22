@@ -1,5 +1,6 @@
 #include "PADO/AbilitySystem/Ability/PDGA_Action.h"
 
+#include "AbilitySystemComponent.h"
 #include "PADO/AbilitySystem/Definition/PDAbilityDefinition.h"
 #include "PADO/AbilitySystem/Definition/PDSingleActionDefinition.h"
 #include "PADO/AbilitySystem/Fragment/PDThrowProjectileFragment.h"
@@ -31,6 +32,7 @@ void UPDGA_Action::ActivateAbility(
 		return;
 	}
 
+	SetPreparing(true);
 	if (ShouldDeferActionExecutionStart())
 	{
 		bWaitingForInputRelease = true;
@@ -173,5 +175,36 @@ bool UPDGA_Action::TryBeginExecutionWindow()
 	}
 
 	bExecuteAttempted = true;
+	SetPreparing(false);
 	return true;
+}
+
+void UPDGA_Action::EndAbility(
+	const FGameplayAbilitySpecHandle Handle,
+	const FGameplayAbilityActorInfo* ActorInfo,
+	const FGameplayAbilityActivationInfo ActivationInfo,
+	bool bReplicateEndAbility,
+	bool bWasCancelled)
+{
+	SetPreparing(false);
+	Super::EndAbility(Handle, ActorInfo, ActivationInfo, bReplicateEndAbility, bWasCancelled);
+}
+
+void UPDGA_Action::SetPreparing(bool bPreparing)
+{
+	UAbilitySystemComponent* AbilitySystem = GetAbilitySystemComponentFromActorInfo();
+	if (bPreparingTagged == bPreparing || !AbilitySystem)
+	{
+		return;
+	}
+
+	bPreparingTagged = bPreparing;
+	if (bPreparing)
+	{
+		AbilitySystem->AddLooseGameplayTag(TAG_PD_State_Action_Preparing);
+	}
+	else
+	{
+		AbilitySystem->RemoveLooseGameplayTag(TAG_PD_State_Action_Preparing);
+	}
 }
