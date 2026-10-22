@@ -6,6 +6,7 @@
 #include "Core/GameFlow/Enum/PDGameFlowState.h"
 #include "Core/GameFlow/Struct/PDPendingJoin.h"
 #include "Core/Session/Struct/PDSessionEntry.h"
+#include "Core/Session/Struct/PDSessionOperationResult.h"
 #include "Core/Profile/Enum/PDProfileResultCode.h"
 #include "PDFrontEndViewModel.generated.h"
 
@@ -13,7 +14,6 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDFrontEndRequestDelegate, const FP
 DECLARE_MULTICAST_DELEGATE_OneParam(FPDFrontEndNativeRequest, const FPDFrontEndRequest&);
 class UPDGameFlowSubsystem;
 class UPDProfileSubsystem;
-class UNetDriver;
 struct FPDProfileOperationResult;
 struct FPDProfileSlotInfo;
 
@@ -51,7 +51,7 @@ public:
 	UFUNCTION(BlueprintCallable) void ContinueSelectedJoin();
 	void RefreshCapabilities();
 	void BeginProfileSelection();
-	static FText SessionErrorText(const FString& Error);
+	static FText SessionResultText(EPDSessionResultCode Code);
 	static FText Text(const TCHAR* Key);
 
 	/** 기획의 1인당 저장 슬롯 수다. */
@@ -62,14 +62,18 @@ public:
 	static FText ProfileResultText(EPDProfileResultCode Code, const TCHAR* FallbackKey);
 	/** 코어 슬롯 정보를 화면 줄로 바꾼다. 읽을 수 없는 파일도 덮어쓰지 않도록 점유된 슬롯으로 둔다. */
 	static FPDFrontEndSlot MakeSlotRow(const FPDProfileSlotInfo& Info);
-	/** 비밀번호를 여러 번 틀려 다시 시도할 수 없는 남은 초다. 0이면 대기가 없다. */
+	/** 서버 시간 수신 전 대기는 -1, 대기 없음은 0이다. UI에서 임의의 60초를 만들지 않는다. */
 	int32 GetPasswordRetrySeconds() const;
+	/** UI 수신 지점. 코어 시간 API가 제공되면 해당 참가 요청의 남은 초를 전달한다. 미제공은 unset이다. */
+	void ApplyPasswordRetryTime(FGuid FlowRequestId, TOptional<double> RemainingSeconds);
 protected:
 	virtual void OnViewModelInitialized() override;
 	virtual void OnViewModelDeinitialized() override;
 	virtual void OnPlayerControllerChanged(APlayerController* NewPlayerController) override;
 private:
 	friend class FPDFrontEndMenuSelectionTest;
+	friend class FPDFrontEndFailureCodesTest;
+	friend class FPDFrontEndJoinRecoveryTest;
 	FGuid PendingId;
 	EPDFrontEndOperation PendingOperation = EPDFrontEndOperation::QuerySlots;
 	FTimerHandle TimeoutHandle;
@@ -80,26 +84,29 @@ private:
 	int64 PendingProfileRequestId = 0;
 	/** 새 데이터의 최초 저장이 실패한 슬롯이다. 같은 슬롯을 다시 누르면 만든 데이터를 다시 저장한다. */
 	int32 FailedCreateSlot = INDEX_NONE;
-	double PasswordRetryAllowedAt = 0.0;
+	TOptional<double> PasswordRetryAllowedAt;
+	FGuid PasswordRetryRequestId;
+	TWeakObjectPtr<UWorld> PasswordRetryWorld;
 	FTimerHandle PasswordRetryHandle;
 	void HandleProfileRequest(const FPDFrontEndRequest& Request);
 	void FinishProfileOperation(const FPDProfileOperationResult& Result);
 	void SelectProfile();
 	/** 미완료 출격 복구 안내를 띄우고, 닫히면 방 생성·참가를 선택한다. */
 	void ShowRecoveredRaidNotice();
-	void StartPasswordRetryWait();
+	void ResetPasswordRetryWait();
 	void UpdatePasswordRetryStatus();
-	/** 방 참가 접속이 서버에서 거절되면(비밀번호 오류 등) 엔진 실패 알림으로 요청을 바로 마무리한다. */
-	FDelegateHandle NetworkFailureHandle;
-	FDelegateHandle TravelFailureHandle;
-	bool IsOwnConnectionFailure(const UWorld* World, const UNetDriver* NetDriver) const;
-	void HandleConnectionFailed(const FString& Error);
 	UFUNCTION() void HandleProfileOperation(const FPDProfileOperationResult& Result);
 	TMap<FString, FPDSessionEntry> SessionEntries;
 	FGuid BackendRequestId;
 	EPDFrontEndOperation BackendOperation = EPDFrontEndOperation::QuerySessions;
 	FString DeferredPassword;
 	FString PendingSessionId;
+	/** GameFlow ID는 UI PendingId·프로필 ID·OSS ID와 비교하지 않는다. */
+	FGuid TrackedFlowRequestId;
+	EPDSessionOperation TrackedFlowOperation = EPDSessionOperation::None;
+	EPDSessionOperation SubmittingFlowOperation = EPDSessionOperation::None;
+	EPDSessionResultCode OriginalJoinFailureCode = EPDSessionResultCode::None;
+	void SubmitFlowRequest(EPDSessionOperation Operation, TFunctionRef<void()> Submit);
 	/** 코어가 참가 실패를 정리하는 동안(RecoveringJoin) 화면이 그 결과를 기다린다. */
 	bool bJoinRecoveryUi = false;
 	bool bJoinCancelRequested = false;
@@ -111,9 +118,8 @@ private:
 	void ArmTimeout();
 	UFUNCTION() void HandleSessionSearch(bool bSuccess, const TArray<FPDSessionEntry>& Entries);
 	UFUNCTION() void HandleFlowState(EPDGameFlowState State);
-	UFUNCTION() void HandleFlowFailed(const FString& Error);
+	UFUNCTION() void HandleFlowFailureDetailed(const FPDSessionOperationResult& Result);
 	UFUNCTION() void HandlePasswordRequired(const FPDPendingJoin& Join);
-	UFUNCTION() void HandlePasswordRejected(const FString& Error);
 	UFUNCTION() void HandleProfileSelectionRequired(const FPDPendingJoin& Join);
 	void HandleTimeout();
 };
