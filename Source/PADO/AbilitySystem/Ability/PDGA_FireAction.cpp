@@ -13,6 +13,7 @@
 #include "PADO/AbilitySystem/Fragment/PDActionExecutionContext.h"
 #include "PADO/AbilitySystem/Interface/PDAimStateProvider.h"
 #include "PADO/AbilitySystem/Struct/PDActionHookStruct.h"
+#include "PADO/AbilitySystem/Rules/PDUserValueRules.h"
 #include "PADO/AbilitySystem/Tag/PDAbilityGameplayTags.h"
 #include "PADO/AbilitySystem/Targeting/PDActionTargeting.h"
 #include "PADO/AbilitySystem/Task/PDAbilityTask_FireLoop.h"
@@ -618,9 +619,9 @@ bool UPDGA_FireAction::ProcessShot(
 		BaseContext.DamageMultiplier = Magazine->GetLoadedAmmoDamageMultiplier();
 		BaseContext.ArmorPenetration = Magazine->GetLoadedAmmoPenetration();
 	}
-	// 연구 총기 피해는 방어 계산 전 원피해에 곱한다. 사격 경로에만 있어 수류탄에는 적용되지 않는다.
-	BaseContext.DamageMultiplier *= 1.0f + FMath::Max(0.0f,
-		AbilitySystem->GetNumericAttribute(UPDCombatAttributeSet::GetGunDamageBonusAttribute()));
+	// 쏜 사람의 총기 피해 배율(Value.GunDamageScale, 총 분류면 총기 피해 연구)을 방어 계산 전 원피해에 곱한다.
+	BaseContext.DamageMultiplier *= UPDUserValueRules::Resolve(
+		TAG_PD_Value_GunDamageScale, 1.0f, GetCurrentSourceObject(), AbilitySystem);
 
 	// 받은 판정을 다시 추적하지 않는다. 지연 한계를 넘으면 명중만 인정하지 않는다.
 	// 쏜 것 자체는 사실이므로 탄약 소비는 그대로 한다.

@@ -9,6 +9,7 @@
 #include "PADO/AbilitySystem/Definition/PDTimedActionDefinition.h"
 #include "PADO/AbilitySystem/Fragment/PDActionExecutionContext.h"
 #include "PADO/AbilitySystem/Fragment/PDActionFragment.h"
+#include "PADO/AbilitySystem/Rules/PDUserValueRules.h"
 #include "PADO/AbilitySystem/Tag/PDAbilityGameplayTags.h"
 #include "PADO/AbilitySystem/Targeting/PDActionTargeting.h"
 #include "TimerManager.h"
@@ -63,10 +64,14 @@ void UPDGA_TimedAction::ActivateAbility(
 		return;
 	}
 
+	// 사용 시간(Value.UseTime)을 사용자 값 규칙으로 보정한다(회복품이면 회복 시간 연구). 진행 막대와 완료 시각이
+	// 같은 값을 쓴다. 0 이하 시간은 타이머가 돌지 않으므로 아주 짧은 시간으로 둔다.
+	const float Duration = FMath::Max(UE_KINDA_SMALL_NUMBER, UPDUserValueRules::Resolve(
+		TAG_PD_Value_UseTime, Definition->Duration, GetCurrentSourceObject(), GetAbilitySystemComponentFromActorInfo()));
 	if (UPDAbilitySystemComponent* AbilitySystem =
 		Cast<UPDAbilitySystemComponent>(GetAbilitySystemComponentFromActorInfo()))
 	{
-		TimedStateHandle = AbilitySystem->BeginTimedActionState(Definition->Duration);
+		TimedStateHandle = AbilitySystem->BeginTimedActionState(Duration);
 	}
 
 	FTimerManager& Timers = World->GetTimerManager();
@@ -80,7 +85,7 @@ void UPDGA_TimedAction::ActivateAbility(
 		DurationTimerHandle,
 		this,
 		&UPDGA_TimedAction::HandleDurationElapsed,
-		Definition->Duration,
+		Duration,
 		false);
 }
 

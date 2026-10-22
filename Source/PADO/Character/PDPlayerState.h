@@ -13,6 +13,7 @@ class UPDHealthAttributeSet;
 class UPDInventoryComponent;
 class UPDMovementAttributeSet;
 class UPDCombatAttributeSet;
+class UPDResearchComponent;
 
 /**
  * 플레이어의 Ability System을 소유한다.
@@ -33,6 +34,9 @@ public:
 	explicit APDPlayerState(const FObjectInitializer& ObjectInitializer);
 
 	virtual UAbilitySystemComponent* GetAbilitySystemComponent() const override;
+
+	/** 컨트롤러가 바뀌면 연구 컴포넌트가 새 컨트롤러의 NPC 서비스를 구독한다. */
+	virtual void SetOwner(AActor* NewOwner) override;
 
 	UFUNCTION(BlueprintPure, Category = "PADO|Ability")
 	UPDAbilitySystemComponent* GetPDAbilitySystemComponent() const
@@ -59,13 +63,21 @@ public:
 		return Inventory;
 	}
 
+	/** 개인 연구 효과다. */
+	UFUNCTION(BlueprintPure, Category = "PADO|Research")
+	UPDResearchComponent* GetResearchComponent() const
+	{
+		return Research;
+	}
+
 	/**
 	 * 서버에서 새 몸으로 다시 시작할 때 부른다. 걸려 있던 Gameplay Effect(슬로우·헤이스트,
-	 * 쿨다운 등)를 모두 지우고 체력을 최대로 채운다.
+	 * 쿨다운 등)를 모두 지우고, 장비·연구 효과를 다시 건 뒤 체력을 최대로 채운다.
 	 */
 	void ResetForRespawn();
 
 private:
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PADO|Ability", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UPDAbilitySystemComponent> AbilitySystemComponent;
 
@@ -86,4 +98,7 @@ private:
 	/** 몸이 바뀌어도 남는 개인 상태라 ASC와 같이 여기에 둔다. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PADO|Inventory", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UPDInventoryComponent> Inventory;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PADO|Research", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UPDResearchComponent> Research;
 };

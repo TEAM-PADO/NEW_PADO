@@ -1,6 +1,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "Animation/AnimMontage.h"
+#include "PADO/Item/Animation/PDAnimNotify_ReloadComplete.h"
 #include "PADO/Character/PDRecoilComponent.h"
 #include "PADO/Item/Trait/PDItemRecoilTrait.h"
 #include "Misc/AutomationTest.h"
@@ -3184,6 +3185,7 @@ bool FPDArmorServerDamageTest::RunTest(const FString& Parameters)
 	if (!TestTrue(TEXT("기본 피해 20인 무기를 준비한다."), Rig.SetUp([](UObject* Outer)
 	{
 		UPDItemDefinition* Weapon = MakeFireItemDefinition(Outer, 12, EPDFireMode::SemiAutomatic, 0.2f);
+		Weapon->ItemTags.AddTag(FGameplayTag::RequestGameplayTag(TEXT("Item.Category.Gun")));
 		UPDItemMagazineTrait* Magazine = const_cast<UPDItemMagazineTrait*>(Weapon->FindTrait<UPDItemMagazineTrait>());
 		Magazine->Caliber = TAG_DamageAmmo_Caliber;
 		Magazine->StartingAmmoItemId = TAG_DamageAmmo_Basic;
@@ -3264,6 +3266,11 @@ bool FPDArmorServerDamageTest::RunTest(const FString& Parameters)
 	UAbilitySystemComponent* ShooterASC = Rig.Holder->GetAbilitySystemComponent();
 	ShooterASC->SetNumericAttributeBase(UPDCombatAttributeSet::GetGunDamageBonusAttribute(), 0.5f);
 	TestEqual(TEXT("연구 총기 피해는 방어 계산 전 원피해에 곱한다(40×1.5/2)."), FireAtArmored(TEXT("spine_03")), 30.0f);
+	UPDItemDefinition* WeaponDefinition = const_cast<UPDItemDefinition*>(Rig.Weapon->GetItemDefinition());
+	const FGameplayTag GunCategory = FGameplayTag::RequestGameplayTag(TEXT("Item.Category.Gun"));
+	WeaponDefinition->ItemTags.RemoveTag(GunCategory);
+	TestEqual(TEXT("총 분류가 없는 무기는 총기 피해 연구를 받지 않는다(40/2)."), FireAtArmored(TEXT("spine_03")), 20.0f);
+	WeaponDefinition->ItemTags.AddTag(GunCategory);
 	ATPSCharacterBase* Bystander = PDCharacterTestUtils::SpawnPlayerCharacter(Rig.World, FVector(-500, 0, 0));
 	if (TestNotNull(TEXT("사격이 아닌 피해 대상을 만든다."), Bystander))
 	{
@@ -3895,6 +3902,61 @@ bool FPDFireActionPelletValidationTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("단발 행동은 OnExecuteStart에서 이번 발 결과를 쓴다."), Single->ValidateWithActionContract(Error));
 	Single->ActionHooks[0].HookTag = TAG_PD_ActionHook_OnTrace;
 	TestFalse(TEXT("OnTrace는 Fire Action에만 있다."), Single->ValidateWithActionContract(Error));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDWeaponReloadResearchTest,
+	"PADO.Item.Weapon.Magazine.ReloadResearch",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDWeaponReloadResearchTest::RunTest(const FString& Parameters)
+{
+	using namespace PDWeaponSystemTests;
+	FWorldContext* WorldContext = nullptr;
+	UWorld* TestWorld = CreateTestWorld(WorldContext);
+	ATPSCharacterBase* Holder = TestWorld ? PDCharacterTestUtils::SpawnPlayerCharacter(TestWorld) : nullptr;
+	APDWorldItemActor* Weapon = TestWorld ? TestWorld->SpawnActor<APDWorldItemActor>() : nullptr;
+	if (!TestNotNull(TEXT("Holder를 스폰한다."), Holder) || !TestNotNull(TEXT("Weapon을 스폰한다."), Weapon))
+	{
+		DestroyTestWorld(TestWorld);
+		return false;
+	}
+	TestTrue(TEXT("Holder 손 소켓을 구성한다."), ConfigureHolderSocket(Holder));
+	UPDItemDefinition* Definition = MakeMagazineItemDefinition(Weapon, 5, false);
+	const FGameplayTag GunCategory = FGameplayTag::RequestGameplayTag(TEXT("Item.Category.Gun"));
+	Definition->ItemTags.AddTag(GunCategory);
+	TestTrue(TEXT("Weapon을 초기화한다."), Weapon->InitializeItem(Definition));
+	Weapon->DispatchBeginPlay();
+	TestTrue(TEXT("Holder가 Weapon을 줍는다."), Holder->GetHeldItemComponent()->TryPickUp(Weapon));
+
+	// 충전 알림 2초, 재생 속도 2배인 몽타주다. 연구가 없으면 1초 걸린다.
+	UPDItemMagazineTrait* MagazineTrait = const_cast<UPDItemMagazineTrait*>(Definition->FindTrait<UPDItemMagazineTrait>());
+	UAnimMontage* Montage = NewObject<UAnimMontage>(Definition);
+	FAnimNotifyEvent& Complete = Montage->Notifies.AddDefaulted_GetRef();
+	Complete.Notify = NewObject<UPDAnimNotify_ReloadComplete>(Montage);
+	Complete.SetTime(2.0f);
+	MagazineTrait->ReloadMontage = Montage;
+	MagazineTrait->ReloadSpeed = 2.0f;
+	UPDWeaponMagazineComponent* Magazine = Weapon->GetMagazineComponent();
+	UAbilitySystemComponent* AbilitySystem = Holder->GetAbilitySystemComponent();
+	if (!TestNotNull(TEXT("Magazine Component가 있다."), Magazine) || !TestNotNull(TEXT("Holder ASC가 있다."), AbilitySystem))
+	{
+		DestroyTestWorld(TestWorld);
+		return false;
+	}
+	TestEqual(TEXT("연구가 없으면 충전 시각 ÷ 재생 속도다."), Magazine->ResolveReloadDuration(*MagazineTrait), 1.0f, 0.001f);
+	// 재장전 연구 5단계(-0.35초)다. 든 사람의 속성을 읽는다.
+	AbilitySystem->SetNumericAttributeBase(UPDCombatAttributeSet::GetReloadTimeReductionAttribute(), 0.35f);
+	TestEqual(TEXT("든 사람의 연구만큼 짧아진다."), Magazine->ResolveReloadDuration(*MagazineTrait), 0.65f, 0.001f);
+	AbilitySystem->SetNumericAttributeBase(UPDCombatAttributeSet::GetReloadTimeReductionAttribute(), 5.0f);
+	TestEqual(TEXT("아무리 줄어도 규칙 에셋 하한 0.1초다."), Magazine->ResolveReloadDuration(*MagazineTrait), 0.1f, 0.001f);
+	Definition->ItemTags.RemoveTag(GunCategory);
+	TestEqual(TEXT("총 분류가 없으면 재장전 연구를 받지 않는다."), Magazine->ResolveReloadDuration(*MagazineTrait), 1.0f, 0.001f);
+	Definition->ItemTags.AddTag(GunCategory);
+	TestTrue(TEXT("Weapon을 드롭한다."), Holder->GetHeldItemComponent()->DropHeldItem(FTransform::Identity));
+	TestEqual(TEXT("든 사람이 없으면 연구를 받지 않는다."), Magazine->ResolveReloadDuration(*MagazineTrait), 1.0f, 0.001f);
+	DestroyTestWorld(TestWorld);
 	return true;
 }
 

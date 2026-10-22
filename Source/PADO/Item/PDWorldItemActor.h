@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Engine/NetSerialization.h"
 #include "GameFramework/Actor.h"
+#include "GameplayTagAssetInterface.h"
 #include "GameplayAbilitySpecHandle.h"
 #include "PADO/Interaction/Interface/PDInteractable.h"
 #include "PADO/Item/Interface/PDReloadableItem.h"
@@ -66,11 +67,15 @@ class PADO_API APDWorldItemActor
 	: public AActor
 	, public IPDReloadableItem
 	, public IPDInteractable
+	, public IGameplayTagAssetInterface
 {
 	GENERATED_BODY()
 
 public:
 	APDWorldItemActor();
+
+	/** 정의의 분류 태그(ItemTags)를 내놓는다. */
+	virtual void GetOwnedGameplayTags(FGameplayTagContainer& TagContainer) const override;
 
 	virtual void OnConstruction(const FTransform& Transform) override;
 

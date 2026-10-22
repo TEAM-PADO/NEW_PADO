@@ -1,4 +1,6 @@
 #include "PADO/Item/Component/PDWeaponMagazineComponent.h"
+#include "PADO/AbilitySystem/Rules/PDUserValueRules.h"
+#include "PADO/AbilitySystem/Tag/PDAbilityGameplayTags.h"
 
 #include "AbilitySystemGlobals.h"
 #include "Animation/AnimInstance.h"
@@ -349,7 +351,7 @@ bool UPDWeaponMagazineComponent::TryStartReloadWithAmmo(FGameplayTag RequestedAm
 		return true;
 	}
 
-	const float ReloadDuration = MagazineTrait->GetReloadCompleteTime() / MagazineTrait->ReloadSpeed;
+	const float ReloadDuration = ResolveReloadDuration(*MagazineTrait);
 	PendingReloadAmmoItemId = Target;
 	bIsReloading = true;
 	ReloadEndServerTime = GetSynchronizedWorldTime() + ReloadDuration;
@@ -556,7 +558,12 @@ bool UPDWeaponMagazineComponent::PlayReloadMontage()
 		return false;
 	}
 
-	if (AnimInstance->Montage_Play(Montage, MagazineTrait->ReloadSpeed) <= 0.0f)
+	// 재장전 시간 연구로 짧아진 만큼 빨리 재생해 충전 알림이 줄어든 시각에 오게 한다.
+	const float CompleteTime = MagazineTrait->GetReloadCompleteTime();
+	const float PlayRate = CompleteTime > 0.0f
+		? CompleteTime / ResolveReloadDuration(*MagazineTrait)
+		: MagazineTrait->ReloadSpeed;
+	if (AnimInstance->Montage_Play(Montage, PlayRate) <= 0.0f)
 	{
 		return false;
 	}
@@ -712,4 +719,11 @@ void UPDWeaponMagazineComponent::ForceOwnerNetUpdate() const
 	{
 		Owner->ForceNetUpdate();
 	}
+}
+
+float UPDWeaponMagazineComponent::ResolveReloadDuration(const UPDItemMagazineTrait& MagazineTrait) const
+{
+	// 0 이하 시간은 몽타주 배속을 낼 수 없으므로 아주 짧은 시간으로 둔다. 하한 값은 규칙 에셋이 정한다.
+	return FMath::Max(UE_KINDA_SMALL_NUMBER, UPDUserValueRules::Resolve(TAG_PD_Value_ReloadTime,
+		MagazineTrait.GetReloadCompleteTime() / MagazineTrait.ReloadSpeed, GetOwner(), ResolveHolderAbilitySystem()));
 }

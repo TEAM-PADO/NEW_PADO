@@ -20,6 +20,7 @@
 #include "PADO/Character/PDCharacterAbilityData.h"
 #include "PADO/Character/PDPlayerState.h"
 #include "PADO/Character/PDRecoilComponent.h"
+#include "PADO/Character/PDRunNoiseComponent.h"
 #include "PADO/Interaction/Component/PDInteractionComponent.h"
 #include "PADO/Item/Component/PDHeldItemComponent.h"
 #include "PADO/Item/Definition/PDItemDefinition.h"
@@ -92,6 +93,7 @@ ATPSCharacterBase::ATPSCharacterBase(const FObjectInitializer& ObjectInitializer
     FollowCamera->SetFieldOfView(IdleCameraPose.FieldOfView);
     // Subobject names are the keys of values saved in derived Blueprints. Do not rename.
     RecoilComponent = CreateDefaultSubobject<UPDRecoilComponent>(TEXT("Recoil"));
+    RunNoiseComponent = CreateDefaultSubobject<UPDRunNoiseComponent>(TEXT("RunNoise"));
     CharacterAbilitySource = CreateDefaultSubobject<UPDAbilitySourceComponent>(TEXT("CharacterAbilitySource"));
 }
 

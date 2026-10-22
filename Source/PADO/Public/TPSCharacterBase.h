@@ -13,6 +13,7 @@ class UTPSAnimationProfile;
 class UTPSCharacterMovementComponent;
 class UAnimMontage;
 class UPDRecoilComponent;
+class UPDRunNoiseComponent;
 class UPDAbilitySourceComponent;
 class UPDCharacterAbilityData;
 struct FMinimalViewInfo;
@@ -149,6 +150,7 @@ public:
     /** Fires only when the state actually changes. The AnimBP binds here. */
     UPROPERTY(BlueprintAssignable, Category="PADO|Aim") FPDAimStateChangedSignature OnAimStateChanged;
     UFUNCTION(BlueprintPure, Category="PADO|Recoil") UPDRecoilComponent* GetRecoilComponent() const { return RecoilComponent; }
+    UFUNCTION(BlueprintPure, Category="PADO|Noise") UPDRunNoiseComponent* GetRunNoiseComponent() const { return RunNoiseComponent; }
 
 protected:
     virtual void PostInitializeComponents() override;
@@ -186,6 +188,8 @@ protected:
 
 private:
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="PADO|Recoil", meta=(AllowPrivateAccess="true")) TObjectPtr<UPDRecoilComponent> RecoilComponent;
+    /** Reports this player's running to AI hearing. */
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="PADO|Noise", meta=(AllowPrivateAccess="true")) TObjectPtr<UPDRunNoiseComponent> RunNoiseComponent;
     /** Grants CharacterAbility to the PlayerState's ASC and revokes it when this body ends. */
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="PADO|Ability", meta=(AllowPrivateAccess="true")) TObjectPtr<UPDAbilitySourceComponent> CharacterAbilitySource;
     FGameplayAbilitySpecHandle CharacterAbilityPressedHandle;

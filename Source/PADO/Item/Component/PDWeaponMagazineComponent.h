@@ -76,6 +76,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "PD|Item|Weapon")
 	int32 GetLoadedAmmoPenetration() const;
 
+	/** 재장전 시간이다. 몽타주 충전 시각 ÷ ReloadSpeed를 든 사람 기준 사용자 값 규칙(Value.ReloadTime)으로 보정한다. */
+	float ResolveReloadDuration(const UPDItemMagazineTrait& MagazineTrait) const;
+
 	/**
 	 * 복제된 상태만으로 판정한다. 서버와 소유 클라이언트가 같은 함수를 본다.
 	 *

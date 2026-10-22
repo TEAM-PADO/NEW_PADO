@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Engine/DataAsset.h"
+#include "GameplayTagAssetInterface.h"
 #include "GameplayTagContainer.h"
 #include "PADO/Item/Struct/PDItemPresentationStruct.h"
 #include "PADO/Item/Trait/PDItemEquipmentTrait.h"
@@ -13,11 +14,14 @@ class UPDItemTrait;
 
 /** 모든 월드 아이템의 불변 구성 데이터다. 기능은 선택 설정과 Action으로 조립한다. */
 UCLASS(BlueprintType)
-class PADO_API UPDItemDefinition : public UPrimaryDataAsset
+class PADO_API UPDItemDefinition : public UPrimaryDataAsset, public IGameplayTagAssetInterface
 {
 	GENERATED_BODY()
 
 public:
+	/** 분류 태그(ItemTags)를 내놓는다. */
+	virtual void GetOwnedGameplayTags(FGameplayTagContainer& TagContainer) const override;
+
 #if WITH_EDITOR
 	virtual EDataValidationResult IsDataValid(
 		FDataValidationContext& Context) const override;
@@ -36,6 +40,13 @@ public:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Item")
 	TObjectPtr<UTexture2D> Icon;
+
+	/**
+	 * 이 아이템의 분류다(Item.Category.*). 분류끼리 묶지 않고 해당하는 것을 모두 단다(예: 회복품이면 Heal,
+	 * 총이면 Gun). 사용자 값 규칙처럼 분류로 나누는 기능은 이것만 본다.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Item", meta = (Categories = "Item.Category"))
+	FGameplayTagContainer ItemTags;
 
 	/**
 	 * 한 슬롯에 쌓을 수 있는 최대 수량이다. 1이면 쌓지 않는다.

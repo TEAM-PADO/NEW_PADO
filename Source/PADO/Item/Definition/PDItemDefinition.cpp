@@ -199,3 +199,8 @@ const UPDItemTrait* UPDItemDefinition::FindTrait(
 
 	return nullptr;
 }
+
+void UPDItemDefinition::GetOwnedGameplayTags(FGameplayTagContainer& TagContainer) const
+{
+	TagContainer.AppendTags(ItemTags);
+}

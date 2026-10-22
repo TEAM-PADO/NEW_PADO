@@ -11,7 +11,9 @@
 #include "NativeGameplayTags.h"
 #include "PADO/AbilitySystem/Attribute/PDHealthAttributeSet.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
+#include "PADO/AbilitySystem/Attribute/PDCombatAttributeSet.h"
 #include "PADO/AbilitySystem/Definition/PDTimedActionDefinition.h"
+#include "PADO/AbilitySystem/Rules/PDUserValueRules.h"
 #include "PADO/AbilitySystem/Effect/PDGE_Damage.h"
 #include "PADO/AbilitySystem/Fragment/PDRestoreHealthFragment.h"
 #include "PADO/AbilitySystem/Tag/PDAbilityGameplayTags.h"
@@ -3848,6 +3850,65 @@ bool FPDInventoryQuickslotThrowTest::RunTest(const FString& Parameters)
 	BodyActor->Tick(0.0f);
 	TestTrue(TEXT("끝날 때도 누르고 있으면 견착이 그대로다."), Body->GetAimState() == EPDAimState::Shouldered);
 	TestTrue(TEXT("몸도 조준 방향을 유지한다."), Movement->IsAimingRequested());
+
+	PDTestWorldUtils::DestroyTestWorld(World);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDInventoryQuickslotHealResearchTest,
+	"PADO.Inventory.Quickslot.HealResearch",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDInventoryQuickslotHealResearchTest::RunTest(const FString& Parameters)
+{
+	using namespace PDInventoryTests;
+	FWorldContext* WorldContext = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(WorldContext);
+	const FQuickslotItemSet Items = MakeHealItemSet();
+	UPDTimedActionDefinition* UseAction = Cast<UPDTimedActionDefinition>(Items.Heal->UseAction);
+	UPDInventoryComponent* Inventory = nullptr;
+	ATPSCharacterBase* Body = World ? SpawnPicker(World, Items.World.Catalog, Inventory) : nullptr;
+	UPDAbilitySystemComponent* AbilitySystem = AbilitySystemOf(Body);
+	if (!TestNotNull(TEXT("인벤토리를 가진 몸을 만든다."), Body) ||
+		!TestNotNull(TEXT("ASC가 있다."), AbilitySystem) ||
+		!TestNotNull(TEXT("회복품은 시간 행동이다."), UseAction))
+	{
+		PDTestWorldUtils::DestroyTestWorld(World);
+		return false;
+	}
+	UPDHeldItemComponent* Hand = Body->GetHeldItemComponent();
+	StandStill(Body);
+
+	// 실제 회복품(DA_Item_Heal)처럼 회복품 분류만 단다. 연구 5단계(-0.5초)·회복량 2단계(+6)다.
+	const FGameplayTag HealCategory = FGameplayTag::RequestGameplayTag(TEXT("Item.Category.Heal"));
+	Items.Heal->ItemTags.AddTag(HealCategory);
+	TestEqual(TEXT("연구가 없으면 정의의 시간이다."),
+		UPDUserValueRules::Resolve(TAG_PD_Value_UseTime, HealDuration, Items.Heal, AbilitySystem), HealDuration, 0.001f);
+	AbilitySystem->SetNumericAttributeBase(UPDCombatAttributeSet::GetHealTimeReductionAttribute(), 0.5f);
+	AbilitySystem->SetNumericAttributeBase(UPDCombatAttributeSet::GetHealAmountBonusAttribute(), 6.0f);
+
+	Inventory->ServerCreateItem(TAG_Test_Heal, 3);
+	Inventory->ServerExecuteCommand(MakeRegister(*Inventory, TAG_Test_Heal, 0));
+	TestTrue(TEXT("3번으로 회복품을 든다."), Inventory->ServerSelectQuickslot(0));
+	Damage(Body, 50.0f);
+	TestTrue(TEXT("좌클릭으로 시작한다."), PressUse(*Hand));
+	float Remaining = 0.0f;
+	float Duration = 0.0f;
+	TestTrue(TEXT("진행 상태를 읽는다."), AbilitySystem->GetTimedActionProgress(Remaining, Duration));
+	TestEqual(TEXT("진행 시간은 연구만큼 짧다."), Duration, HealDuration - 0.5f, 0.01f);
+	PDTestWorldUtils::AdvanceTimers(*World, 2.4f);
+	TestEqual(TEXT("줄어든 시간 전에는 회복하지 않는다."), HealthOf(Body), 50.0f, 0.01f);
+	PDTestWorldUtils::AdvanceTimers(*World, 0.2f);
+	TestEqual(TEXT("줄어든 시간에 끝나고 연구 회복량을 더한다."), HealthOf(Body), 96.0f, 0.01f);
+	TestEqual(TEXT("완료하면 1개를 쓴다."), Inventory->CountByItemId(TAG_Test_Heal), 2);
+
+	AbilitySystem->SetNumericAttributeBase(UPDCombatAttributeSet::GetHealTimeReductionAttribute(), 10.0f);
+	TestEqual(TEXT("아무리 줄어도 규칙 에셋 하한 0.05초다."),
+		UPDUserValueRules::Resolve(TAG_PD_Value_UseTime, HealDuration, Items.Heal, AbilitySystem), 0.05f, 0.001f);
+	Items.Heal->ItemTags.RemoveTag(HealCategory);
+	TestEqual(TEXT("회복품 분류가 없으면 줄이지 않는다."),
+		UPDUserValueRules::Resolve(TAG_PD_Value_UseTime, HealDuration, Items.Heal, AbilitySystem), HealDuration, 0.001f);
 
 	PDTestWorldUtils::DestroyTestWorld(World);
 	return true;
