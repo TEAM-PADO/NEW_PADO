@@ -158,6 +158,62 @@ bool FPDSessionFailureCodeTest::RunTest(const FString& Parameters)
 	Flow->HandleFailedJoinDestroyComplete(true, FString());
 	TestEqual(TEXT("일반 참가 실패는 메뉴로 복구"), Flow->GetFlowState(), EPDGameFlowState::MainMenu);
 	TestFalse(TEXT("일반 실패는 후보 제거"), Flow->HasPendingJoin());
+
+	/** @brief 실제 서버 검증의 다섯 번째 응답과 기존 복구 경로를 연결하며 60초를 실제로 기다리지 않습니다. */
+	TStrongObjectPtr<UPDSessionSubsystem> PasswordSession(NewObject<UPDSessionSubsystem>(Instance.Get()));
+	FPDSessionSettings ProtectedSettings;
+	ProtectedSettings.Visibility = EPDSessionVisibility::PasswordProtected;
+	const FString CorrectPassword = TEXT("Ab12");
+	const FString SteamId = TEXT("PasswordAttemptOwner");
+	FString PasswordError;
+	PasswordSession->ConfigurePendingSessionAccess(ProtectedSettings, CorrectPassword);
+	PasswordSession->bActiveSessionPasswordProtected = PasswordSession->bPendingSessionPasswordProtected;
+	PasswordSession->ActivePasswordSalt = MoveTemp(PasswordSession->PendingPasswordSalt);
+	PasswordSession->ActivePasswordVerifier = MoveTemp(PasswordSession->PendingPasswordVerifier);
+	PasswordSession->ClearPendingSessionAccess();
+	for (int32 Attempt = 1; Attempt <= 4; ++Attempt)
+	{
+		TestFalse(TEXT("1~4회 오답은 입장 거절"), PasswordSession->ValidateActiveSessionPassword(SteamId, TEXT("Wrong1"), PasswordError));
+		TestEqual(TEXT("1~4회 실패는 오답 코드"), PDSessionAccess::ClassifyServerRejection(PasswordError), EPDSessionResultCode::PasswordIncorrect);
+	}
+	const FDateTime BeforeFifth = FDateTime::UtcNow();
+	TestFalse(TEXT("다섯 번째 오답도 입장 거절"), PasswordSession->ValidateActiveSessionPassword(SteamId, TEXT("Wrong1"), PasswordError));
+	const FDateTime AfterFifth = FDateTime::UtcNow();
+	const FString FifthError = PasswordError;
+	TestEqual(TEXT("다섯 번째부터 기존 UI용 대기 문구 반환"), FifthError, FString(PDSessionAccess::PasswordCooldownError));
+	TestEqual(TEXT("다섯 번째부터 대기 코드 반환"), PDSessionAccess::ClassifyServerRejection(FifthError), EPDSessionResultCode::PasswordCooldown);
+	const FDateTime RetryAllowedAt = PasswordSession->PasswordAttemptsBySteamId.FindChecked(SteamId).RetryAllowedAt;
+	TestTrue(TEXT("제한은 다섯 번째 서버 처리 시각부터 60초"), RetryAllowedAt >= BeforeFifth + FTimespan::FromSeconds(60)
+		&& RetryAllowedAt <= AfterFifth + FTimespan::FromSeconds(60));
+	TestFalse(TEXT("대기 중 정답도 거절"), PasswordSession->ValidateActiveSessionPassword(SteamId, CorrectPassword, PasswordError));
+	TestEqual(TEXT("대기 중 정답도 대기 코드"), PDSessionAccess::ClassifyServerRejection(PasswordError), EPDSessionResultCode::PasswordCooldown);
+	TestFalse(TEXT("대기 중 반복 오답도 거절"), PasswordSession->ValidateActiveSessionPassword(SteamId, TEXT("Wrong1"), PasswordError));
+	TestTrue(TEXT("대기 중 재시도는 종료 시각을 연장하지 않음"), PasswordSession->PasswordAttemptsBySteamId.FindChecked(SteamId).RetryAllowedAt == RetryAllowedAt);
+	TestTrue(TEXT("다른 Steam ID의 정답은 허용"), PasswordSession->ValidateActiveSessionPassword(TEXT("OtherPasswordOwner"), CorrectPassword, PasswordError));
+	TestTrue(TEXT("다른 ID의 성공으로 본인 제한은 해제되지 않음"), PasswordSession->PasswordAttemptsBySteamId.Contains(SteamId));
+	TestFalse(TEXT("빈 Steam ID 거절"), PasswordSession->ValidateActiveSessionPassword(FString(), CorrectPassword, PasswordError));
+	TestEqual(TEXT("빈 ID는 인증 코드 유지"), PDSessionAccess::ClassifyServerRejection(PasswordError), EPDSessionResultCode::IdentityRequired);
+
+	Flow->BeginFlowRequest(EPDSessionOperation::Join);
+	Flow->bHasPendingJoin = true;
+	Flow->PendingJoin.Session.bRequiresPassword = true;
+	Flow->BeginJoinRecovery(FifthError);
+	TestEqual(TEXT("실제 다섯 번째 응답의 복구 원인 보존"), Flow->GetLastJoinFailure().Code, EPDSessionResultCode::PasswordCooldown);
+	Flow->bJoinCleanupInProgress = true;
+	Flow->HandleFailedJoinDestroyComplete(true, FString());
+	TestEqual(TEXT("다섯 번째 실패도 기존 재입력 상태로 복구"), Flow->GetFlowState(), EPDGameFlowState::AwaitingPassword);
+	TestEqual(TEXT("UI용 새 결과에 다섯 번째 대기 코드 전달"), Receiver->FlowResults.Last().Code, EPDSessionResultCode::PasswordCooldown);
+	TestEqual(TEXT("기존 문자열 이벤트도 다섯 번째 대기 문구 유지"), Receiver->LegacyErrors.Last(), FifthError);
+	Flow->CancelPendingJoin();
+
+	/** @brief 실제 서버 시계를 바꾸지 않고 이 시험 객체의 만료 시각만 과거로 설정합니다. */
+	PasswordSession->PasswordAttemptsBySteamId.FindChecked(SteamId).RetryAllowedAt = FDateTime::UtcNow() - FTimespan::FromSeconds(1);
+	TestFalse(TEXT("만료 후 첫 오답은 새 실패로 처리"), PasswordSession->ValidateActiveSessionPassword(SteamId, TEXT("Wrong1"), PasswordError));
+	TestEqual(TEXT("만료 후 영구 차단 없이 오답 코드 반환"), PDSessionAccess::ClassifyServerRejection(PasswordError), EPDSessionResultCode::PasswordIncorrect);
+	TestEqual(TEXT("만료 후 실패 횟수는 1부터"), PasswordSession->PasswordAttemptsBySteamId.FindChecked(SteamId).FailureCount, 1);
+	TestTrue(TEXT("만료 후 정답 입장 허용"), PasswordSession->ValidateActiveSessionPassword(SteamId, CorrectPassword, PasswordError));
+	TestTrue(TEXT("정답 성공 시 오류 설명 비움"), PasswordError.IsEmpty());
+	TestFalse(TEXT("정답 성공 시 해당 ID 실패 기록 제거"), PasswordSession->PasswordAttemptsBySteamId.Contains(SteamId));
 	return true;
 }
 
