@@ -35,10 +35,6 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Maps")
 	TSoftObjectPtr<UWorld> MainMenuMap;
 
-	/** 기존 UI 소스의 이행용 선언입니다. 코어 이동·복원에서는 더 이상 사용하지 않습니다. */
-	UPROPERTY(Config, meta = (DeprecatedProperty, DeprecationMessage = "Use MainMenuMap. Personal bases are no longer used."))
-	TSoftObjectPtr<UWorld> PersonalBaseMap;
-
 	/** 세션 생성 또는 참가 후 여는 Listen Server 정거장 맵입니다. */
 	UPROPERTY(Config, EditAnywhere, Category = "Maps")
 	TSoftObjectPtr<UWorld> StationMap;

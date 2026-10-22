@@ -4,6 +4,7 @@
 #include "Core/Profile/PDProfileSubsystem.h"
 #include "Core/Profile/Struct/PDProfileSlotInfo.h"
 #include "Core/GameFlow/PDGameFlowSettings.h"
+#include "Core/GameFlow/PDGameFlowSubsystem.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
 #include "Engine/GameViewportClient.h"
@@ -22,6 +23,10 @@
 #include "HAL/FileManager.h"
 #include "Misc/Paths.h"
 #include "Misc/App.h"
+#include "Components/EditableTextBox.h"
+#include "Components/VerticalBox.h"
+#include "CommonTextBlock.h"
+#include "UI/Common/PDButtonBase.h"
 
 namespace
 {
@@ -61,9 +66,12 @@ bool FWaitForPDSessionSearch::Update()
 	if (Context->ViewModel->bBusy && FPlatformTime::Seconds() - Context->StartedAt < 12.0) return false;
 	Context->Test->TestFalse(TEXT("Actual session search completion releases the UI"), Context->ViewModel->bBusy);
 	const FString Status = Context->ViewModel->StatusText.ToString();
+	const auto Failure = Context->Instance->GetSubsystem<UPDGameFlowSubsystem>()->GetLastFlowFailure();
 	Context->Test->TestTrue(TEXT("Search completion or failure uses localized text"),
 		Status == UPDFrontEndViewModel::Text(TEXT("Status.SearchComplete")).ToString() ||
-		Status == UPDFrontEndViewModel::Text(TEXT("Status.SearchFailed")).ToString());
+		(Failure.Code == EPDSessionResultCode::SearchFailed && Status == UPDFrontEndViewModel::Text(TEXT("Status.SearchFailed")).ToString()) ||
+		(Failure.Code == EPDSessionResultCode::LocalPlayerUnavailable && Status == UPDFrontEndViewModel::Text(TEXT("Status.BackendUnavailable")).ToString()) ||
+		(Failure.Code == EPDSessionResultCode::ServiceUnavailable && Status == UPDFrontEndViewModel::Text(TEXT("Status.SessionUnavailable")).ToString()));
 	Context->Cleanup();
 	return true;
 }
@@ -140,11 +148,11 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDFrontEndSessionErrorTest, "PADO.UI.FrontEnd.
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FPDFrontEndSessionErrorTest::RunTest(const FString&)
 {
-	TestEqual(TEXT("Server password rejection is translated"), UPDFrontEndViewModel::SessionErrorText(TEXT("The room password is incorrect.")).ToString(),
+	TestEqual(TEXT("Server password rejection is translated"), UPDFrontEndViewModel::SessionResultText(EPDSessionResultCode::PasswordIncorrect).ToString(),
 		UPDFrontEndViewModel::Text(TEXT("Status.PasswordIncorrect")).ToString());
-	TestEqual(TEXT("Server admission closure is translated"), UPDFrontEndViewModel::SessionErrorText(TEXT("The station is no longer accepting new players.")).ToString(),
+	TestEqual(TEXT("Server admission closure is translated"), UPDFrontEndViewModel::SessionResultText(EPDSessionResultCode::JoinClosed).ToString(),
 		UPDFrontEndViewModel::Text(TEXT("Status.JoinClosed")).ToString());
-	TestEqual(TEXT("Unknown errors do not expose raw connection URLs or passwords"), UPDFrontEndViewModel::SessionErrorText(TEXT("steam.example?PDPassword=secret")).ToString(),
+	TestEqual(TEXT("Unknown errors do not expose raw connection URLs or passwords"), UPDFrontEndViewModel::SessionResultText(EPDSessionResultCode::UnknownFailure).ToString(),
 		UPDFrontEndViewModel::Text(TEXT("Status.SessionFailed")).ToString());
 	return true;
 }
@@ -240,7 +248,7 @@ namespace
 		if (UFunction* Function = VM->FindFunction(Name)) VM->ProcessEvent(Function, &Params);
 	}
 	struct FFlowStateParams { EPDGameFlowState State; };
-	struct FErrorParams { FString Error; };
+	struct FFailureParams { FPDSessionOperationResult Result; };
 	struct FPendingJoinParams { FPDPendingJoin Join; };
 }
 
@@ -254,12 +262,14 @@ bool FPDFrontEndJoinRecoveryTest::RunTest(const FString&)
 
 	// 비밀번호가 틀리면 코어가 정리한 뒤 다시 입력을 받고, 화면은 틀린 사유를 보여 준다.
 	auto* VM = NewObject<UPDFrontEndViewModel>();
+	FPDSessionOperationResult Failure; Failure.RequestId=FGuid::NewGuid(); Failure.Operation=EPDSessionOperation::Join; Failure.Code=EPDSessionResultCode::PasswordIncorrect;
+	VM->TrackedFlowRequestId=Failure.RequestId; VM->TrackedFlowOperation=EPDSessionOperation::Join;
 	CallFrontEndHandler(VM, TEXT("HandleFlowState"), FFlowStateParams{EPDGameFlowState::RecoveringJoin});
 	TestTrue(TEXT("Cleanup blocks new requests"), VM->bBusy);
 	TestEqual(TEXT("Cleanup is announced"), Status(VM), Key(TEXT("Status.JoinRecovering")));
 	CallFrontEndHandler(VM, TEXT("HandleFlowState"), FFlowStateParams{EPDGameFlowState::AwaitingPassword});
 	CallFrontEndHandler(VM, TEXT("HandlePasswordRequired"), FPendingJoinParams{});
-	CallFrontEndHandler(VM, TEXT("HandlePasswordRejected"), FErrorParams{TEXT("The room password is incorrect.")});
+	CallFrontEndHandler(VM, TEXT("HandleFlowFailureDetailed"), FFailureParams{Failure});
 	TestFalse(TEXT("Re-entry releases the UI"), VM->bBusy);
 	TestTrue(TEXT("Password page opens again"), VM->bAwaitingPassword);
 	TestEqual(TEXT("Re-entry shows why it failed"), Status(VM), Key(TEXT("Status.PasswordIncorrect")));
@@ -267,10 +277,12 @@ bool FPDFrontEndJoinRecoveryTest::RunTest(const FString&)
 
 	// 다시 입력할 수 없는 실패는 정리가 끝난 뒤 실패 사유로 마무리한다.
 	VM = NewObject<UPDFrontEndViewModel>();
+	Failure.RequestId=FGuid::NewGuid(); Failure.Code=EPDSessionResultCode::SessionFull;
+	VM->TrackedFlowRequestId=Failure.RequestId; VM->TrackedFlowOperation=EPDSessionOperation::Join;
 	CallFrontEndHandler(VM, TEXT("HandleFlowState"), FFlowStateParams{EPDGameFlowState::RecoveringJoin});
 	CallFrontEndHandler(VM, TEXT("HandleFlowState"), FFlowStateParams{EPDGameFlowState::MainMenu});
 	TestTrue(TEXT("Waits for the failure reason after cleanup"), VM->bBusy);
-	CallFrontEndHandler(VM, TEXT("HandleFlowFailed"), FErrorParams{TEXT("The session is full.")});
+	CallFrontEndHandler(VM, TEXT("HandleFlowFailureDetailed"), FFailureParams{Failure});
 	TestFalse(TEXT("Failure releases the UI"), VM->bBusy);
 	TestFalse(TEXT("No password page for a non-password failure"), VM->bAwaitingPassword);
 	TestFalse(TEXT("Successful cleanup is not a cleanup failure"), VM->bJoinCleanupFailed);
@@ -334,11 +346,80 @@ bool FPDFrontEndMenuSelectionTest::RunTest(const FString&)
 	VM->BackendRequestId = RequestId;
 	VM->PendingProfileRequestId = 42;
 	VM->HandleProfileSelectionRequired(FPDPendingJoin());
-	VM->HandleFlowFailed(TEXT("Invitation expired"));
+	FPDSessionOperationResult Failure; Failure.RequestId=FGuid::NewGuid(); Failure.Operation=EPDSessionOperation::Join; Failure.Code=EPDSessionResultCode::SessionUnavailable;
+	VM->HandleFlowFailureDetailed(Failure);
 	TestTrue(TEXT("Invitation events do not finish an in-flight profile load"), VM->bBusy && VM->PendingProfileRequestId == 42);
 	VM->PendingProfileRequestId = 0;
 	VM->SelectProfile();
 	Screen->ViewModel = nullptr;
+	VM->DeinitializeViewModel();
+	PDTestWorldUtils::DestroyTestWorld(World);
+	return true;
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDFrontEndSessionSearchTest, "PADO.UI.FrontEnd.SessionSearch",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPDFrontEndSessionSearchTest::RunTest(const FString&)
+{
+	ICommonInputModule::GetSettings().LoadData();
+	FWorldContext* Context = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(Context);
+	if (!TestNotNull(TEXT("Search fixture"), World)) return false;
+	auto* VM = NewObject<UPDFrontEndViewModel>();
+	TArray<FPDFrontEndRequest> Requests;
+	VM->OnNativeRequest.AddLambda([&Requests](const FPDFrontEndRequest& Request){Requests.Add(Request);});
+	auto* Screen = CreateWidget<UPDFrontEndWidget>(World);
+	Screen->ViewModel = VM;
+	FindFProperty<FBoolProperty>(UCommonActivatableWidget::StaticClass(), TEXT("bIsBackHandler"))->SetPropertyValue_InContainer(Screen, false);
+	const TSharedRef<SWidget> Slate = Screen->TakeWidget();
+	Screen->ShowJoinGame();
+	TestEqual(TEXT("Opening the browser queries once"), Requests.Num(), 1);
+	TestEqual(TEXT("Loading does not claim the list is empty"), Screen->SessionResults->GetChildrenCount(), 0);
+	FPDFrontEndSession First; First.SessionId=TEXT("original-1"); First.DisplayName=FText::FromString(TEXT("PADO 함께")); First.Players=1;
+	FPDFrontEndSession Second=First; Second.SessionId=TEXT("original-2"); Second.bRequiresPassword=true; Second.Players=2;
+	FPDFrontEndSession Full=First; Full.SessionId=TEXT("original-full"); Full.Players=Full.Capacity;
+	FPDFrontEndSession Other=First; Other.SessionId=TEXT("other"); Other.DisplayName=FText::FromString(TEXT("다른 방")); Other.bCanJoin=false;
+	VM->CompleteRequest(Requests.Last().RequestId,true,UPDFrontEndViewModel::Text(TEXT("Status.SearchComplete")),{},{First,Second,Full,Other});
+	auto* Input = Screen->SessionSearch.Get();
+	Input->SetText(FText::FromString(TEXT("  pAdO  ")));
+	// Offscreen SetText does not emit the user-edit event until Slate is laid out.
+	Input->OnTextChanged.Broadcast(Input->GetText());
+	TestTrue(TEXT("Typing keeps the same input widget"), Input==Screen->SessionSearch);
+	TestEqual(TEXT("Trimmed case-insensitive search keeps duplicate room titles"), Screen->SessionResults->GetChildrenCount(), 3);
+	TestFalse(TEXT("Full rooms remain disabled after filtering"), Screen->SessionResults->GetChildAt(2)->GetIsEnabled());
+	Input->OnTextCommitted.Broadcast(Input->GetText(),ETextCommit::OnEnter);
+	CastChecked<UPDButtonBase>(Screen->Content->GetChildAt(3))->OnClicked().Broadcast();
+	TestEqual(TEXT("Typing, Enter and search button never query the backend"), Requests.Num(), 1);
+	TestEqual(TEXT("Filtering preserves the cached source list"), VM->Sessions.Num(), 4);
+	const auto Rows=VM->GetFilteredSessions(TEXT("함께"));
+	TestEqual(TEXT("Korean substring matches"),Rows.Num(),3);
+	TestTrue(TEXT("Protected room metadata and original identifier survive"),Rows[1].SessionId==Second.SessionId && Rows[1].bRequiresPassword && Rows[1].Players==2);
+	CastChecked<UPDButtonBase>(Screen->SessionResults->GetChildAt(1))->OnClicked().Broadcast();
+	TestTrue(TEXT("Filtered duplicate sends its original ID to the existing join request"),Requests.Last().Operation==EPDFrontEndOperation::JoinSession && Requests.Last().Destination==Second.SessionId);
+	VM->CompleteRequest(Requests.Last().RequestId,false,UPDFrontEndViewModel::Text(TEXT("Status.SessionExpired")),{},{});
+	TestEqual(TEXT("Join failure preserves search text"),Screen->SessionSearch->GetText().ToString(),FString(TEXT("  pAdO  ")));
+	VM->bAwaitingPassword=true;
+	Screen->HandleStateChanged(nullptr,UPDFrontEndViewModel::FFieldNotificationClassDescriptor::bAwaitingPassword);
+	VM->bAwaitingPassword=false;
+	Screen->NativeOnHandleBackAction();
+	TestEqual(TEXT("Password cancellation preserves the filter"),Screen->SessionResults->GetChildrenCount(),3);
+	CastChecked<UPDButtonBase>(Screen->Content->GetChildAt(4))->OnClicked().Broadcast();
+	TestTrue(TEXT("Refresh uses the original query operation"),Requests.Last().Operation==EPDFrontEndOperation::QuerySessions);
+	Other.DisplayName=FText::FromString(TEXT("새 방"));
+	VM->CompleteRequest(Requests.Last().RequestId,true,UPDFrontEndViewModel::Text(TEXT("Status.SearchComplete")),{},{Other});
+	TestEqual(TEXT("Refresh retains the search term"),Screen->SessionSearch->GetText().ToString(),FString(TEXT("  pAdO  ")));
+	TestEqual(TEXT("No matches has distinct localized text"),CastChecked<UCommonTextBlock>(Screen->SessionResults->GetChildAt(0))->GetText().ToString(),UPDFrontEndViewModel::Text(TEXT("Session.NoMatches")).ToString());
+	Screen->SessionSearch->SetText(FText::FromString(TEXT("   ")));
+	Screen->SessionSearch->OnTextChanged.Broadcast(Screen->SessionSearch->GetText());
+	TestEqual(TEXT("Whitespace shows every latest result"),Screen->SessionResults->GetChildrenCount(),1);
+	TestFalse(TEXT("Core unjoinable rooms stay disabled"),Screen->SessionResults->GetChildAt(0)->GetIsEnabled());
+	Screen->Query(EPDFrontEndOperation::QuerySessions);
+	VM->CompleteRequest(Requests.Last().RequestId,false,UPDFrontEndViewModel::Text(TEXT("Status.SearchFailed")),{},{});
+	TestEqual(TEXT("Query failure keeps the previous source snapshot"),VM->Sessions[0].SessionId,Other.SessionId);
+	TestEqual(TEXT("Query failure reports the core error"),VM->StatusText.ToString(),UPDFrontEndViewModel::Text(TEXT("Status.SearchFailed")).ToString());
+	Screen->Query(EPDFrontEndOperation::QuerySessions);
+	VM->CompleteRequest(Requests.Last().RequestId,true,UPDFrontEndViewModel::Text(TEXT("Status.SearchComplete")),{},{});
+	TestEqual(TEXT("Empty successful lookup differs from filtered no matches"),CastChecked<UCommonTextBlock>(Screen->SessionResults->GetChildAt(0))->GetText().ToString(),UPDFrontEndViewModel::Text(TEXT("Session.Empty")).ToString());
+	Screen->ViewModel=nullptr;
 	VM->DeinitializeViewModel();
 	PDTestWorldUtils::DestroyTestWorld(World);
 	return true;

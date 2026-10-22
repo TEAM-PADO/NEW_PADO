@@ -71,6 +71,9 @@ public:
 	/** UI와 개발 콘솔이 본인의 준비 또는 준비 취소를 서버에 요청합니다. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|Station")
 	void RequestSetStationReady(bool bReady);
+	/** 검증된 문 상호작용의 본인 클라이언트에서 준비 화면만 연다. */
+	UFUNCTION(Client, Reliable)
+	void ClientOpenStationPreparation(class APDStationPreparationDoor* Door);
 
 	/** 방장의 출격 승인을 서버에 요청합니다. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|Station")
@@ -83,10 +86,6 @@ public:
 	/** 지역 선택 결과의 코드·미해금 대상 통지입니다. 확정 선택은 GameState 복제를 읽습니다. */
 	UPROPERTY(BlueprintAssignable, Category = "PADO|Station")
 	FPDStationRegionResult OnStationRegionResult;
-
-	/** 기존 UI 이행용이며 교환 완료 대신 종료 투표 응답을 사용하도록 거절 사유를 알립니다. */
-	UFUNCTION(BlueprintCallable, Category = "PADO|Station", meta = (DeprecatedFunction, DeprecationMessage = "Use RequestRespondStationExitVote."))
-	void RequestConfirmStationExchange();
 
 	/** 표시한 투표의 ID를 그대로 전달하여 본인의 동의·반대를 요청합니다. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|Station")

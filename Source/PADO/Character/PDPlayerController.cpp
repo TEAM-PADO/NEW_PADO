@@ -33,7 +33,17 @@
 #include "UI/Inventory/PDInventoryUISettings.h"
 #include "UI/PDUILog.h"
 #include "UI/PDUISubsystem.h"
+#include "UI/Station/PDStationPreparationDoor.h"
 #include "Settings/PDGameUserSettings.h"
+
+void APDPlayerController::ClientOpenStationPreparation_Implementation(APDStationPreparationDoor* Door)
+{
+	FPDInteractionContextStruct Context;
+	Context.Instigator = Cast<APDCharacterBase>(GetPawn());
+	if (!IsLocalController() || !IsValid(Door) || Door->GetWorld() != GetWorld() || !Door->CanInteract_Implementation(Context)) return;
+	if (ULocalPlayer* LocalPlayer = GetLocalPlayer())
+		if (UPDUISubsystem* UI = LocalPlayer->GetSubsystem<UPDUISubsystem>()) UI->OpenStationPreparation();
+}
 
 namespace PDProfileConnection
 {
@@ -611,14 +621,6 @@ void APDPlayerController::ClientStationRequestResult_Implementation(const FName 
 {
 	UE_LOG(LogPDSession, Display, TEXT("Station request %s: %s %s"), *Request.ToString(), bSuccess ? TEXT("Accepted") : TEXT("Rejected"), *Reason);
 	OnStationRequestResult.Broadcast(Request, bSuccess, Reason);
-}
-
-void APDPlayerController::RequestConfirmStationExchange()
-{
-	if (IsLocalController())
-	{
-		ClientStationRequestResult(TEXT("ExchangeComplete"), false, TEXT("교환 완료 체크가 종료 투표로 변경됐습니다. 종료 투표 응답 API를 사용하세요."));
-	}
 }
 
 void APDPlayerController::RequestRespondStationExitVote(const FGuid VoteId, const bool bAgree)

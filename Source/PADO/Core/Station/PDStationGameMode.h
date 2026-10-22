@@ -83,6 +83,7 @@ private:
 	void HandleRegionUnlocksChanged(UPDServiceComponent& Services);
 	TMap<TWeakObjectPtr<UPDServiceComponent>, FDelegateHandle> RegionUnlockHandles;
 	friend class FPDSessionCapacityTest;
+	friend class FPDStationRegionUITest;
 	/** PreLogin과 Login이 현재 정거장 단계·활성 세션·실제 접속 인원 검사를 공유합니다. */
 	bool ValidatePlayerAdmission(FString& OutError) const;
 	/** 실제 접속 중인 Controller와 방 정원을 비교하며 로비 잔여 좌석은 읽지 않습니다. */

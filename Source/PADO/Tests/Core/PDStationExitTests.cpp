@@ -14,6 +14,11 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDStationExitStateTest, "PADO.Core.Station.Exi
 /** 종료 상태의 조회와 준비·교환 판정을 검증합니다. 실제 Steam 이탈은 별도 시험합니다. */
 bool FPDStationExitStateTest::RunTest(const FString& Parameters)
 {
+	/** @brief 옛 교환 완료 계약은 노출하지 않고 현재 종료 투표 계약만 유지합니다. */
+	TestNull(TEXT("옛 교환 완료 상태 필드 제거"), FindFProperty<FProperty>(FPDStationParticipant::StaticStruct(), TEXT("bExchangeComplete")));
+	TestNull(TEXT("옛 전원 교환 완료 조회 제거"), APDStationGameState::StaticClass()->FindFunctionByName(TEXT("AreAllExchangesComplete")));
+	TestNull(TEXT("옛 교환 완료 요청 제거"), APDPlayerController::StaticClass()->FindFunctionByName(TEXT("RequestConfirmStationExchange")));
+	TestNotNull(TEXT("현재 종료 투표 요청 유지"), APDPlayerController::StaticClass()->FindFunctionByName(TEXT("RequestRespondStationExitVote")));
 	FWorldContext* Context = nullptr;
 	UWorld* World = PDTestWorldUtils::CreateTestWorld(Context);
 	if (!TestNotNull(TEXT("시험 월드"), World))
