@@ -116,6 +116,12 @@ bool FPDProjectileLaunchConfigStruct::Validate(FString& OutError) const
 		return false;
 	}
 
+	if (bSpinMesh && (!FMath::IsFinite(MaxSpinSpeed) || MaxSpinSpeed <= 0.0f))
+	{
+		OutError = TEXT("메시를 굴릴 때 MaxSpinSpeed는 0보다 큰 유한한 수여야 합니다.");
+		return false;
+	}
+
 	return true;
 }
 

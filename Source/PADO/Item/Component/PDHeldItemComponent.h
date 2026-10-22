@@ -129,6 +129,9 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "PD|Item")
 	bool TryUseHeldItemOnTeammate();
 
+	/** 손에 든 아이템을 우클릭으로 동료에게 쓸 수 있는가. 사용 행동이 이벤트 대상을 받는 아이템(회복품)이다. */
+	bool CanUseHeldItemOnTeammate() const { return ResolveTeammateTargeting() != nullptr; }
+
 	/** 이 액터가 손 아이템을 받을 수 있는 동료인가. 살아 있는 다른 플레이어 캐릭터다. */
 	UFUNCTION(BlueprintPure, Category = "PD|Item")
 	bool IsUsableTeammate(const AActor* Candidate) const;

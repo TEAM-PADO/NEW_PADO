@@ -4,11 +4,32 @@
 #include "PADO/AbilitySystem/Definition/PDAbilityDefinition.h"
 #include "PADO/AbilitySystem/Definition/PDSingleActionDefinition.h"
 #include "PADO/AbilitySystem/Fragment/PDThrowProjectileFragment.h"
+#include "PADO/AbilitySystem/Interface/PDAimStateProvider.h"
 #include "PADO/AbilitySystem/Tag/PDAbilityGameplayTags.h"
 #include "PADO/AbilitySystem/Targeting/PDActionTargeting.h"
 #include "PADO/AbilitySystem/Task/PDAbilityTask_PlayActionMontage.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogPDSingleAction, Log, All);
+
+namespace PDSingleAction
+{
+	bool RequiresAim(const UPDAbilityDefinition* Definition)
+	{
+		const UPDSingleActionDefinition* Single = Cast<UPDSingleActionDefinition>(Definition);
+		return Single && Single->bRequireAim;
+	}
+
+	/**
+	 * 조준이 필요한 행동을 시작할 수 있는가. 총처럼 조준을 고르는 머신만 견착·조준을 보고, 서버는 그 머신의
+	 * 예측 시작을 따른다. 조준 단계가 없는 사수(AI)는 늘 된다.
+	 */
+	bool IsAimSatisfied(const UPDAbilityDefinition* Definition, const AActor* Avatar)
+	{
+		const IPDAimStateProvider* AimProvider = Cast<IPDAimStateProvider>(Avatar);
+		return !RequiresAim(Definition) || !AimProvider || !IPDAimStateProvider::IsAimChosenHere(Avatar) ||
+			AimProvider->GetAimState() != EPDAimState::Idle;
+	}
+}
 
 UPDGA_Action::UPDGA_Action()
 {
@@ -32,7 +53,8 @@ void UPDGA_Action::ActivateAbility(
 		return;
 	}
 
-	SetPreparing(true);
+	SetActionTag(TAG_PD_State_Action_Preparing, bPreparingTagged, true);
+	SetActionTag(TAG_PD_State_Action_AimHeld, bAimHeldTagged, PDSingleAction::RequiresAim(GetActiveDefinition()));
 	if (ShouldDeferActionExecutionStart())
 	{
 		bWaitingForInputRelease = true;
@@ -167,6 +189,19 @@ void UPDGA_Action::HandleMontageInterrupted()
 	FinishAction(true, false);
 }
 
+bool UPDGA_Action::CanActivateAbility(
+	const FGameplayAbilitySpecHandle Handle,
+	const FGameplayAbilityActorInfo* ActorInfo,
+	const FGameplayTagContainer* SourceTags,
+	const FGameplayTagContainer* TargetTags,
+	FGameplayTagContainer* OptionalRelevantTags) const
+{
+	const UPDAbilityDefinition* Definition = nullptr;
+	return Super::CanActivateAbility(Handle, ActorInfo, SourceTags, TargetTags, OptionalRelevantTags) &&
+		ResolveDefinitionForSpec(Handle, ActorInfo, Definition) &&
+		PDSingleAction::IsAimSatisfied(Definition, ActorInfo ? ActorInfo->AvatarActor.Get() : nullptr);
+}
+
 bool UPDGA_Action::TryBeginExecutionWindow()
 {
 	if (IsFinishingAction() || bExecuteAttempted)
@@ -175,7 +210,7 @@ bool UPDGA_Action::TryBeginExecutionWindow()
 	}
 
 	bExecuteAttempted = true;
-	SetPreparing(false);
+	SetActionTag(TAG_PD_State_Action_Preparing, bPreparingTagged, false);
 	return true;
 }
 
@@ -186,25 +221,26 @@ void UPDGA_Action::EndAbility(
 	bool bReplicateEndAbility,
 	bool bWasCancelled)
 {
-	SetPreparing(false);
+	SetActionTag(TAG_PD_State_Action_Preparing, bPreparingTagged, false);
+	SetActionTag(TAG_PD_State_Action_AimHeld, bAimHeldTagged, false);
 	Super::EndAbility(Handle, ActorInfo, ActivationInfo, bReplicateEndAbility, bWasCancelled);
 }
 
-void UPDGA_Action::SetPreparing(bool bPreparing)
+void UPDGA_Action::SetActionTag(const FGameplayTag& Tag, bool& bTagged, bool bOn)
 {
 	UAbilitySystemComponent* AbilitySystem = GetAbilitySystemComponentFromActorInfo();
-	if (bPreparingTagged == bPreparing || !AbilitySystem)
+	if (bTagged == bOn || !AbilitySystem)
 	{
 		return;
 	}
 
-	bPreparingTagged = bPreparing;
-	if (bPreparing)
+	bTagged = bOn;
+	if (bOn)
 	{
-		AbilitySystem->AddLooseGameplayTag(TAG_PD_State_Action_Preparing);
+		AbilitySystem->AddLooseGameplayTag(Tag);
 	}
 	else
 	{
-		AbilitySystem->RemoveLooseGameplayTag(TAG_PD_State_Action_Preparing);
+		AbilitySystem->RemoveLooseGameplayTag(Tag);
 	}
 }

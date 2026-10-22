@@ -16,6 +16,7 @@ UE_DEFINE_GAMEPLAY_TAG(TAG_PD_State_Downed, "State.Downed");
 UE_DEFINE_GAMEPLAY_TAG(TAG_PD_State_Dead, "State.Dead");
 UE_DEFINE_GAMEPLAY_TAG(TAG_PD_State_TimedAction, "State.TimedAction");
 UE_DEFINE_GAMEPLAY_TAG(TAG_PD_State_Action_Preparing, "State.Action.Preparing");
+UE_DEFINE_GAMEPLAY_TAG(TAG_PD_State_Action_AimHeld, "State.Action.AimHeld");
 UE_DEFINE_GAMEPLAY_TAG(TAG_PD_Data_Cooldown_Duration, "Data.Cooldown.Duration");
 UE_DEFINE_GAMEPLAY_TAG(TAG_PD_Data_MoveSpeed_Multiplier, "Data.MoveSpeed.Multiplier");
 UE_DEFINE_GAMEPLAY_TAG(TAG_PD_Data_MoveSpeed_UnaimedMultiplier, "Data.MoveSpeed.UnaimedMultiplier");

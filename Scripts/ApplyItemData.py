@@ -66,6 +66,9 @@ GRENADE_MESH = '/Game/MF_Military_MegaBundle/Mesh/Weapon/Hand_Granate/SM_Hand_Gr
 GRENADE_CUE = ('Grenade', 'GCN_GrenadeExplosion', 'GameplayCue.Weapon.Grenade.Explosion')
 # AI hears the explosion like a gunshot (test values) under its own tag so it can score it separately.
 EXPLOSION_NOISE = {'loudness': 1.0, 'max_range': 1000.0, 'noise_tag': 'Explosion'}
+# Test values: rolls as it moves instead of facing its flight; low bounce and high friction so it lands
+# near the aimed spot. Set once at creation; tuning done later in the editor is kept.
+GRENADE_LAUNCH = {'spin_mesh': True, 'bounciness': 0.3, 'friction': 0.6}
 
 report = []
 
@@ -440,12 +443,16 @@ def make_throw_action(asset, mesh):
     """Single Action: at the throw montage's execute event, take one grenade, then throw it."""
     action = unreal.new_object(unreal.PDSingleActionDefinition, outer=asset)
     action.set_editor_property('action_targeting', unreal.new_object(unreal.PDSelfTargeting, outer=action))
+    # Thrown like a gun is fired: right-click shoulder/aim, then left-click (the body faces the aim).
+    action.set_editor_property('require_aim', True)
     consume = unreal.new_object(unreal.PDConsumeInventoryItemFragment, outer=action)
     throw = unreal.new_object(unreal.PDThrowProjectileFragment, outer=action)
     launch = throw.get_editor_property('launch_config')
     launch.set_editor_property('projectile_mesh', mesh)
     # Fixed throw speed (work doc 6-1); forward/upward speed keep the class defaults as test values.
     launch.set_editor_property('enable_charge', False)
+    for key, value in GRENADE_LAUNCH.items():
+        launch.set_editor_property(key, value)
     extent = mesh.get_bounds().box_extent
     launch.set_editor_property('collision_radius', max(1.0, round(max(extent.x, extent.y, extent.z), 1)))
     throw.set_editor_property('launch_config', launch)

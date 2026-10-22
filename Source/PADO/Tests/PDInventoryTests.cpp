@@ -20,6 +20,7 @@
 #include "PADO/AbilitySystem/Fragment/PDThrowProjectileFragment.h"
 #include "PADO/AbilitySystem/Projectile/PDActionProjectile.h"
 #include "PADO/AbilitySystem/Targeting/PDSelfTargeting.h"
+#include "TPSCharacterMovementComponent.h"
 #include "PADO/Character/PDPlayerController.h"
 #include "PADO/Character/PDPlayerState.h"
 #include "PADO/Interaction/Component/PDInteractionComponent.h"
@@ -3770,11 +3771,12 @@ bool FPDInventoryQuickslotThrowTest::RunTest(const FString& Parameters)
 	using namespace PDInventoryTests;
 	FWorldContext* WorldContext = nullptr;
 	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(WorldContext);
-	FQuickslotItemSet Items = MakeQuickslotItemSet();
+	FQuickslotItemSet Items = MakeHealItemSet();
 
-	// 수류탄과 같은 사용 행동이다. 실행 순간 1개를 쓰고 던진다. 몽타주가 없어 누르는 즉시 실행한다.
+	// 수류탄과 같은 사용 행동이다. 총처럼 조준 중에만 실행 순간 1개를 쓰고 던진다. 몽타주가 없어 누르는 즉시 실행한다.
 	UPDSingleActionDefinition* ThrowAction = NewObject<UPDSingleActionDefinition>(Items.Bandage);
 	ThrowAction->ActionTargeting = NewObject<UPDSelfTargeting>(ThrowAction);
+	ThrowAction->bRequireAim = true;
 	UPDThrowProjectileFragment* Throw = NewObject<UPDThrowProjectileFragment>(ThrowAction);
 	Throw->LaunchConfig.ProjectileMesh = NewObject<UStaticMesh>(ThrowAction);
 	Throw->ExplosionConfig.FuseDuration = 3.0f;
@@ -3801,15 +3803,51 @@ bool FPDInventoryQuickslotThrowTest::RunTest(const FString& Parameters)
 		return Count;
 	};
 
+	Inventory->ServerCreateItem(TAG_Test_Heal, 1);
+	Inventory->ServerExecuteCommand(MakeRegister(*Inventory, TAG_Test_Heal, 0));
 	Inventory->ServerCreateItem(TAG_Test_Bandage, 2);
-	Inventory->ServerExecuteCommand(MakeRegister(*Inventory, TAG_Test_Bandage, 0));
-	TestTrue(TEXT("3번으로 투척물을 든다."), Inventory->ServerSelectQuickslot(0));
-	TestEqual(TEXT("들기만 하면 쓰지 않는다."), Inventory->CountByItemId(TAG_Test_Bandage), 2);
+	Inventory->ServerExecuteCommand(MakeRegister(*Inventory, TAG_Test_Bandage, 1));
 
-	TestTrue(TEXT("좌클릭으로 던진다."), PressUse(*Hand));
+	// 회복품의 우클릭은 동료에게 쓰기라 조준하지 않는다.
+	TestTrue(TEXT("3번으로 회복품을 든다."), Inventory->ServerSelectQuickslot(0));
+	Body->StartShouldering();
+	TestTrue(TEXT("회복품을 들면 우클릭 조준이 되지 않는다."), Body->GetAimState() == EPDAimState::Idle);
+	Body->StopShouldering();
+
+	TestTrue(TEXT("4번으로 투척물을 든다."), Inventory->ServerSelectQuickslot(1));
+	TestEqual(TEXT("들기만 하면 쓰지 않는다."), Inventory->CountByItemId(TAG_Test_Bandage), 2);
+	PressUse(*Hand);
+	TestEqual(TEXT("조준하지 않으면 던지지 않는다."), Inventory->CountByItemId(TAG_Test_Bandage), 2);
+	TestEqual(TEXT("조준하지 않으면 투사체가 없다."), CountProjectiles(), 0);
+
+	Body->StartShouldering();
+	TestTrue(TEXT("투척물은 총처럼 견착한다."), Body->GetAimState() == EPDAimState::Shouldered);
+	TestTrue(TEXT("견착 중 좌클릭으로 던진다."), PressUse(*Hand));
 	TestEqual(TEXT("던질 때 1개를 쓴다."), Inventory->CountByItemId(TAG_Test_Bandage), 1);
 	TestEqual(TEXT("투사체 하나가 날아간다."), CountProjectiles(), 1);
 	TestFalse(TEXT("실행했으면 준비 상태가 남지 않는다."), AbilitySystem->HasMatchingGameplayTag(TAG_PD_State_Action_Preparing));
+	TestFalse(TEXT("행동이 끝나면 조준 유지도 풀린다."), AbilitySystem->HasMatchingGameplayTag(TAG_PD_State_Action_AimHeld));
+
+	// 투척이 조준을 붙잡는 동안은 우클릭을 떼도 견착이 유지되고, 끝나면 그때의 입력을 따른다.
+	UTPSCharacterMovementComponent* Movement = Body->GetTPSMovement();
+	AActor* BodyActor = Body;
+	AbilitySystem->AddLooseGameplayTag(TAG_PD_State_Action_AimHeld);
+	BodyActor->Tick(0.0f);
+	Body->StopShouldering();
+	TestTrue(TEXT("붙잡는 동안 우클릭을 떼도 견착이다."), Body->GetAimState() == EPDAimState::Shouldered);
+	TestTrue(TEXT("몸은 계속 조준 방향을 본다."), Movement->IsAimingRequested());
+	AbilitySystem->RemoveLooseGameplayTag(TAG_PD_State_Action_AimHeld);
+	BodyActor->Tick(0.0f);
+	TestTrue(TEXT("끝나면 뗀 입력대로 조준이 풀린다."), Body->GetAimState() == EPDAimState::Idle);
+	TestFalse(TEXT("몸도 이동 방향으로 돌아간다."), Movement->IsAimingRequested());
+
+	Body->StartShouldering();
+	AbilitySystem->AddLooseGameplayTag(TAG_PD_State_Action_AimHeld);
+	BodyActor->Tick(0.0f);
+	AbilitySystem->RemoveLooseGameplayTag(TAG_PD_State_Action_AimHeld);
+	BodyActor->Tick(0.0f);
+	TestTrue(TEXT("끝날 때도 누르고 있으면 견착이 그대로다."), Body->GetAimState() == EPDAimState::Shouldered);
+	TestTrue(TEXT("몸도 조준 방향을 유지한다."), Movement->IsAimingRequested());
 
 	PDTestWorldUtils::DestroyTestWorld(World);
 	return true;

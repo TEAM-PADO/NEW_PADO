@@ -5,6 +5,7 @@
 #include "Engine/StaticMeshActor.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/CollisionProfile.h"
+#include "GameFramework/ProjectileMovementComponent.h"
 #include "Perception/AISense_Hearing.h"
 #include "TPSCharacterBase.h"
 #include "PADO/AbilitySystem/Attribute/PDHealthAttributeSet.h"
@@ -131,6 +132,63 @@ bool FPDExplosionDistanceDamageTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDProjectileMeshSpinTest,
+	"PADO.Item.Grenade.MeshSpin",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDProjectileMeshSpinTest::RunTest(const FString& Parameters)
+{
+	FWorldContext* WorldContext = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(WorldContext);
+	ATPSCharacterBase* Thrower = World ? PDCharacterTestUtils::SpawnPlayerCharacter(World, FVector(-300, 0, 0)) : nullptr;
+	APDActionProjectile* Spinning = World ? World->SpawnActor<APDActionProjectile>(FVector::ZeroVector, FRotator::ZeroRotator) : nullptr;
+	APDActionProjectile* Facing = World ? World->SpawnActor<APDActionProjectile>(FVector(0, 300, 0), FRotator::ZeroRotator) : nullptr;
+	if (!TestTrue(TEXT("던진 사람과 투사체를 만든다."), Thrower && Spinning && Facing))
+	{
+		PDTestWorldUtils::DestroyTestWorld(World);
+		return false;
+	}
+	FPDProjectileLaunchConfigStruct Launch;
+	Launch.ProjectileClass = APDActionProjectile::StaticClass();
+	Launch.ProjectileMesh = NewObject<UStaticMesh>(Spinning);
+	Launch.CollisionRadius = 5.0f;
+	FPDProjectileExplosionConfigStruct Explosion;
+	UPDAbilitySystemComponent* AbilitySystem = Thrower->GetPDAbilitySystemComponent();
+	TestTrue(TEXT("기본 투사체를 준비한다."), Facing->InitializeProjectile(
+		Launch, Explosion, {}, {}, AbilitySystem, Thrower, Thrower, Thrower, FVector::ZeroVector, 1.0f));
+	TestFalse(TEXT("기본 투사체는 틱하지 않는다."), Facing->IsActorTickEnabled());
+	TestTrue(TEXT("기본 투사체는 진행 방향을 바라본다."), Facing->GetProjectileMovement()->bRotationFollowsVelocity);
+
+	Launch.bSpinMesh = true;
+	Launch.MaxSpinSpeed = 1080.0f;
+	TestTrue(TEXT("구르는 투사체를 준비한다."), Spinning->InitializeProjectile(
+		Launch, Explosion, {}, {}, AbilitySystem, Thrower, Thrower, Thrower, FVector::ZeroVector, 1.0f));
+	TestTrue(TEXT("구르는 투사체는 틱한다."), Spinning->IsActorTickEnabled());
+	TestFalse(TEXT("진행 방향 바라보기를 끈다."), Spinning->GetProjectileMovement()->bRotationFollowsVelocity);
+	TestFalse(TEXT("회전 보간을 끈다(보간이 메시 회전을 덮지 않게)."), Spinning->GetProjectileMovement()->bInterpRotation);
+
+	const UStaticMeshComponent* Mesh = Spinning->FindComponentByClass<UStaticMeshComponent>();
+	AActor* SpinningActor = Spinning;
+	SpinningActor->Tick(0.1f);
+	const FQuat Start = Mesh->GetComponentQuat();
+	Spinning->SetActorLocation(FVector(1, 0, 0));
+	SpinningActor->Tick(0.1f);
+	TestEqual(TEXT("1cm를 굴러가면 1/5 라디안 돈다."), static_cast<float>(Start.AngularDistance(Mesh->GetComponentQuat())), 0.2f, 0.001f);
+
+	const FQuat BeforeFast = Mesh->GetComponentQuat();
+	Spinning->SetActorLocation(FVector(101, 0, 0));
+	SpinningActor->Tick(0.01f);
+	TestEqual(TEXT("빨리 움직여도 최대 회전 속도(1080도/초)를 넘지 않는다."),
+		static_cast<float>(BeforeFast.AngularDistance(Mesh->GetComponentQuat())), FMath::DegreesToRadians(10.8f), 0.001f);
+
+	const FQuat BeforeFall = Mesh->GetComponentQuat();
+	Spinning->SetActorLocation(FVector(101, 0, -50));
+	SpinningActor->Tick(0.1f);
+	TestTrue(TEXT("수직으로만 움직이면 돌지 않는다."), BeforeFall.Equals(Mesh->GetComponentQuat(), 1e-4f));
+	PDTestWorldUtils::DestroyTestWorld(World);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDExplosionNoiseInstigatorTest,
 	"PADO.GAS.Fragment.Noise.ProjectileInstigator",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -205,6 +263,8 @@ bool FPDGrenadeDefinitionTest::RunTest(const FString& Parameters)
 		return false;
 	}
 	TestFalse(TEXT("투척 속도는 고정이다."), Throw->LaunchConfig.bEnableCharge);
+	TestTrue(TEXT("총처럼 조준 중에만 던진다."), Action->bRequireAim);
+	TestTrue(TEXT("움직인 만큼 구르며 돈다."), Throw->LaunchConfig.bSpinMesh);
 	const FPDProjectileExplosionConfigStruct& Explosion = Throw->ExplosionConfig;
 	TestTrue(TEXT("신관으로 터진다."), Explosion.DetonationMode == EPDProjectileDetonationMode::OnFuse);
 	TestEqual(TEXT("신관 3초"), Explosion.FuseDuration, 3.0f, 0.001f);

@@ -43,6 +43,12 @@ PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_State_TimedAction);
  */
 PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_State_Action_Preparing);
 
+/**
+ * 조준이 필요한 Single Action(수류탄 투척)이 진행 중이다. 캐릭터는 이 태그가 있는 동안 조준 입력이 풀려도
+ * 견착을 유지하고, 행동이 끝나 태그가 떨어지면 그때의 입력 상태를 따른다. 행동이 루즈 태그로 붙이고 뗀다.
+ */
+PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_State_Action_AimHeld);
+
 /** 공용 Action 쿨다운 GE가 지속시간을 받는 SetByCaller 태그다. */
 PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_Data_Cooldown_Duration);
 

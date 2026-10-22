@@ -36,6 +36,14 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Execution")
 	bool bAutomatic = false;
 
+	/**
+	 * 총처럼 견착·조준 중에만 시작한다. 시작하면 끝날 때까지 조준을 유지해(State.Action.AimHeld) 도중에 조준
+	 * 입력을 풀어도 그대로 실행한다. 조준은 총처럼 조종하는 머신만 본다. 조준 단계가 없는 사수(AI)는 막지 않는다.
+	 * 수류탄 투척이 쓴다.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Execution")
+	bool bRequireAim = false;
+
 	/** 조종하는 머신이 입력을 반복하는 간격이다. 자동이 아니면 0이다. */
 	float GetAutomaticFireInterval() const;
 

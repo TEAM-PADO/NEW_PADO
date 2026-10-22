@@ -227,6 +227,9 @@ private:
     float GetPresentationTime() const;
     void InitializePlayerAbilitySystem();
     void UpdateAimState();
+    /** 조준이 필요한 행동(수류탄 투척)이 진행 중이라 조준 입력과 관계없이 견착을 유지한다. */
+    bool IsAimHeldByAction() const;
+    bool bAimHeldByActionLastFrame = false;
     const FPDAimCameraPose& GetAimCameraPose(EPDAimState State) const;
     void UpdateAimCamera(float DeltaSeconds);
     void AddCrouchCameraOffset(float HeightAdjustment);

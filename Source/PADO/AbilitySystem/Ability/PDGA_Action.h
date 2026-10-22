@@ -39,6 +39,12 @@ protected:
 		const FGameplayAbilityActorInfo* ActorInfo,
 		const FGameplayAbilityActivationInfo ActivationInfo) override;
 
+	virtual bool CanActivateAbility(
+		const FGameplayAbilitySpecHandle Handle,
+		const FGameplayAbilityActorInfo* ActorInfo,
+		const FGameplayTagContainer* SourceTags = nullptr,
+		const FGameplayTagContainer* TargetTags = nullptr,
+		FGameplayTagContainer* OptionalRelevantTags = nullptr) const override;
 	virtual bool TryBeginExecutionWindow() override;
 	virtual bool ShouldDeferActionExecutionStart() const override;
 	virtual void EndAbility(
@@ -50,10 +56,13 @@ protected:
 
 private:
 	void BeginExecutionSequence();
-	/** 시작부터 실행 시점(몽타주 알림·입력 해제)까지 State.Action.Preparing을 붙인다. */
-	void SetPreparing(bool bPreparing);
+	/** 이 행동이 ASC에 붙인 루즈 태그를 켜고 끈다. 같은 태그를 두 번 붙이거나 떼지 않는다. */
+	void SetActionTag(const FGameplayTag& Tag, bool& bTagged, bool bOn);
 
+	/** 시작부터 실행 시점(몽타주 알림·입력 해제)까지 State.Action.Preparing을 붙인다. */
 	bool bPreparingTagged = false;
+	/** 조준이 필요한 행동은 시작부터 끝까지 State.Action.AimHeld를 붙인다. */
+	bool bAimHeldTagged = false;
 	bool bExecuteAttempted = false;
 	bool bWaitingForInputRelease = false;
 	double ChargeStartTimeSeconds = 0.0;

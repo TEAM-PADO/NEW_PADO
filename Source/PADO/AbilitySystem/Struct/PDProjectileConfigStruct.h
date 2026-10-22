@@ -164,6 +164,21 @@ struct PADO_API FPDProjectileLaunchConfigStruct
 		meta = (EditCondition = "bShouldBounce", ClampMin = "0.0", ClampMax = "1.0"))
 	float Friction = 0.2f;
 
+	/**
+	 * 메시를 움직인 만큼 구르듯 돌린다(연출). 켜면 진행 방향 바라보기를 끈다.
+	 * 위치·충돌·판정은 바뀌지 않는다. 각 머신이 보이는 메시의 이동으로 회전을 정하므로 회전은 복제하지 않는다.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Movement|Spin")
+	bool bSpinMesh = false;
+
+	/** 구르는 회전의 최대 속도(도/초)다. 공중에서 빠르게 날 때도 이보다 빨리 돌지 않는다. */
+	UPROPERTY(
+		EditDefaultsOnly,
+		BlueprintReadOnly,
+		Category = "Movement|Spin",
+		meta = (EditCondition = "bSpinMesh", EditConditionHides, ClampMin = "0.0"))
+	float MaxSpinSpeed = 1080.0f;
+
 	float CalculateChargeAlpha(float HeldDuration) const;
 	float ResolveForwardSpeed(float ChargeAlpha) const;
 	bool Validate(FString& OutError) const;
