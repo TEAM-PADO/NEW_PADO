@@ -70,14 +70,34 @@ protected:
 	virtual void OnViewModelInitialized() override;
 	virtual void OnViewModelDeinitialized() override;
 	virtual void OnPlayerControllerChanged(APlayerController* NewPlayerController) override;
+	virtual void OnWorldChanged() override;
 private:
 	friend class FPDFrontEndMenuSelectionTest;
 	friend class FPDFrontEndFailureCodesTest;
 	friend class FPDFrontEndJoinRecoveryTest;
+	friend class FPDFrontEndTimeoutTest;
+	friend class FPDFrontEndMenuReturnTest;
 	FGuid PendingId;
 	EPDFrontEndOperation PendingOperation = EPDFrontEndOperation::QuerySlots;
 	FTimerHandle TimeoutHandle;
 	TWeakObjectPtr<UWorld> TimerWorld;
+	struct FRequestTimeoutContext
+	{
+		uint64 Generation = 0;
+		FGuid RequestId;
+		EPDFrontEndOperation Operation = EPDFrontEndOperation::QuerySlots;
+		FGuid RecoveryId;
+		bool bRecovery = false;
+	};
+	uint64 TimeoutGeneration = 0;
+	FRequestTimeoutContext ArmedTimeout;
+	bool bMenuReturnPending = false;
+	FGuid MenuReturnRequestId;
+	bool bPreserveReturnFailure = false;
+	void ClearRequestTimeout();
+	void LogRequest(const TCHAR* Event, FGuid RequestId, EPDFrontEndOperation Operation) const;
+	void ObserveMenuReturn(EPDGameFlowState State);
+	void FinishMenuReturn();
 	UPROPERTY(Transient) TObjectPtr<UPDGameFlowSubsystem> GameFlow;
 	UPROPERTY(Transient) TObjectPtr<UPDProfileSubsystem> Profile;
 	/** 코어 슬롯 작업의 접수 번호다. 같은 번호의 완료 통지만 이 요청의 결과로 본다. */
@@ -121,5 +141,5 @@ private:
 	UFUNCTION() void HandleFlowFailureDetailed(const FPDSessionOperationResult& Result);
 	UFUNCTION() void HandlePasswordRequired(const FPDPendingJoin& Join);
 	UFUNCTION() void HandleProfileSelectionRequired(const FPDPendingJoin& Join);
-	void HandleTimeout();
+	void HandleTimeout(const FRequestTimeoutContext& Context);
 };

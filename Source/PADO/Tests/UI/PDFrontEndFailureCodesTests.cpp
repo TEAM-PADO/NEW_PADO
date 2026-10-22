@@ -106,7 +106,7 @@ bool FPDFrontEndFailureCodesTest::RunTest(const FString&)
 	VM->GameFlow = nullptr;
 	Result = Begin(EPDSessionOperation::Join);
 	Flow->OnFlowStateChanged.Broadcast(EPDGameFlowState::RecoveringJoin);
-	VM->HandleTimeout();
+	VM->HandleTimeout(VM->ArmedTimeout);
 	TestTrue(TEXT("UI timeout never invents a core cleanup failure"), VM->bBusy && !VM->bJoinCleanupFailed);
 	Result.Operation = EPDSessionOperation::JoinCleanup; Result.Code = EPDSessionResultCode::JoinCleanupFailed;
 	Result.OriginalCode = EPDSessionResultCode::PasswordIncorrect; Flow->OnFlowFailureDetailed.Broadcast(Result);

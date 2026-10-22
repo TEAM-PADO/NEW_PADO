@@ -72,6 +72,7 @@ void UPDFrontEndViewModel::HandleFlowFailureDetailed(const FPDSessionOperationRe
 			|| Result.Operation == EPDSessionOperation::ReturnToStation || Result.Operation == EPDSessionOperation::ReturnToMenu
 			|| Result.Operation == EPDSessionOperation::Leave);
 	if (!bInlineResult && !bTrackedResult && !bSystemResult) return;
+	bPreserveReturnFailure = true;
 	UE_LOG(LogPDUI, Log, TEXT("GameFlow failure %s/%s Request=%s: %s"),
 		*UEnum::GetValueAsString(Result.Operation), *UEnum::GetValueAsString(Result.Code),
 		*Result.RequestId.ToString(), *Result.Error);

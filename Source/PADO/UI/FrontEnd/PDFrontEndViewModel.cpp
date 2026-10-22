@@ -32,7 +32,9 @@ FText UPDFrontEndViewModel::Text(const TCHAR* Key)
 
 void UPDFrontEndViewModel::SetStatus(FText Message)
 {
+	const bool bChanged = !StatusText.IdenticalTo(Message);
 	UE_MVVM_SET_PROPERTY_VALUE(StatusText, Message);
+	if (bChanged) LogRequest(TEXT("StatusChanged"), PendingId, PendingOperation);
 }
 
 TArray<FPDFrontEndSession> UPDFrontEndViewModel::GetFilteredSessions(const FString& SearchText) const
@@ -96,7 +98,9 @@ bool UPDFrontEndViewModel::Request(FPDFrontEndRequest InRequest)
 	InRequest.RequestId = FGuid::NewGuid();
 	PendingId = InRequest.RequestId;
 	PendingOperation = InRequest.Operation;
+	bPreserveReturnFailure = false;
 	UE_MVVM_SET_PROPERTY_VALUE(bBusy, true);
+	LogRequest(TEXT("RequestStart"), PendingId, PendingOperation);
 	SetStatus(Text(TEXT("Status.Working")));
 	ArmTimeout();
 	if (bExternalBackend)
@@ -118,8 +122,14 @@ bool UPDFrontEndViewModel::Request(FPDFrontEndRequest InRequest)
 bool UPDFrontEndViewModel::CompleteRequest(FGuid RequestId, bool bSuccess, FText Message,
 	const TArray<FPDFrontEndSlot>& NewSlots, const TArray<FPDFrontEndSession>& NewSessions)
 {
-	if (!bBusy || RequestId != PendingId) return false;
-	if (TimerWorld.IsValid()) TimerWorld->GetTimerManager().ClearTimer(TimeoutHandle);
+	if (!bBusy || !RequestId.IsValid() || RequestId != PendingId)
+	{
+		LogRequest(TEXT("CompletionIgnored"), RequestId, PendingOperation);
+		return false;
+	}
+	LogRequest(bSuccess ? TEXT("RequestCompleteSuccess") : TEXT("RequestCompleteFailure"), RequestId, PendingOperation);
+	if (!bSuccess && !Message.IsEmpty()) bPreserveReturnFailure = true;
+	ClearRequestTimeout();
 	PendingId.Invalidate();
 	if (bSuccess)
 	{
@@ -157,27 +167,6 @@ bool UPDFrontEndViewModel::CompleteRequest(FGuid RequestId, bool bSuccess, FText
 	return true;
 }
 
-void UPDFrontEndViewModel::HandleTimeout()
-{
-	if (bJoinRecoveryUi || (GameFlow && GameFlow->GetFlowState() == EPDGameFlowState::RecoveringJoin))
-	{
-		// 화면 대기 시간이 지났다는 이유로 코어의 정리 실패를 만들어 내지 않는다.
-		SetStatus(Text(TEXT("Status.Timeout")));
-		return;
-	}
-	PendingId.Invalidate();
-	BackendRequestId.Invalidate();
-	PendingProfileRequestId = 0;
-	TrackedFlowRequestId.Invalidate();
-	TrackedFlowOperation = EPDSessionOperation::None;
-	bJoinRecoveryUi = false;
-	bJoinCancelRequested = false;
-	DeferredPassword.Reset();
-	UE_MVVM_SET_PROPERTY_VALUE(bJoinCleanupFailed, false);
-	UE_MVVM_SET_PROPERTY_VALUE(bBusy, false);
-	SetStatus(Text(TEXT("Status.Timeout")));
-}
-
 void UPDFrontEndViewModel::OnViewModelDeinitialized()
 {
 	CancelPendingJoin();
@@ -190,6 +179,9 @@ void UPDFrontEndViewModel::OnViewModelDeinitialized()
 		GameFlow->OnProfileSelectionRequired.RemoveDynamic(this, &ThisClass::HandleProfileSelectionRequired);
 	}
 	GameFlow = nullptr;
+	bMenuReturnPending = false;
+	MenuReturnRequestId.Invalidate();
+	bPreserveReturnFailure = false;
 	if (Profile)
 	{
 		Profile->OnProfileOperationComplete.RemoveDynamic(this, &ThisClass::HandleProfileOperation);
@@ -207,7 +199,7 @@ void UPDFrontEndViewModel::OnViewModelDeinitialized()
 	SessionEntries.Empty();
 	BackendRequestId.Invalidate();
 	DeferredPassword.Reset();
-	if (TimerWorld.IsValid()) TimerWorld->GetTimerManager().ClearTimer(TimeoutHandle);
+	ClearRequestTimeout();
 	TimerWorld.Reset();
 	PendingId.Invalidate();
 	OnRequest.Clear();
@@ -235,6 +227,7 @@ void UPDFrontEndViewModel::OnViewModelInitialized()
 	bSupportsFriendsPassword = true;
 	RefreshCapabilities();
 	const auto State = GameFlow->GetFlowState();
+	ObserveMenuReturn(State);
 	if (State == EPDGameFlowState::RecoveringJoin || State == EPDGameFlowState::AwaitingProfile
 		|| State == EPDGameFlowState::AwaitingPassword)
 	{
@@ -254,22 +247,6 @@ void UPDFrontEndViewModel::OnViewModelInitialized()
 	{
 		HandleFlowFailureDetailed(Last);
 	}
-}
-
-void UPDFrontEndViewModel::ArmTimeout()
-{
-	if (TimerWorld.IsValid()) TimerWorld->GetTimerManager().ClearTimer(TimeoutHandle);
-	const ULocalPlayer* Player = GetOwningLocalPlayer();
-	TimerWorld = Player ? Player->GetWorld() : nullptr;
-	if (TimerWorld.IsValid())
-	{
-		TimerWorld->GetTimerManager().SetTimer(TimeoutHandle, this, &ThisClass::HandleTimeout, 20.f, false);
-	}
-}
-
-void UPDFrontEndViewModel::OnPlayerControllerChanged(APlayerController*)
-{
-	if (bBusy) ArmTimeout();
 }
 
 void UPDFrontEndViewModel::HandleSessionRequest(const FPDFrontEndRequest& InRequest)
@@ -386,7 +363,7 @@ void UPDFrontEndViewModel::BeginJoinRecoveryUi()
 void UPDFrontEndViewModel::ShowJoinCleanupFailed()
 {
 	if (BackendRequestId.IsValid()) CompleteSessionRequest(false, FText::GetEmpty());
-	if (TimerWorld.IsValid()) TimerWorld->GetTimerManager().ClearTimer(TimeoutHandle);
+	ClearRequestTimeout();
 	PendingId.Invalidate();
 	bJoinRecoveryUi = true;
 	UE_MVVM_SET_PROPERTY_VALUE(bBusy, false);
@@ -398,7 +375,7 @@ void UPDFrontEndViewModel::ShowJoinCleanupFailed()
 
 void UPDFrontEndViewModel::EndJoinRecoveryUi(FText Message)
 {
-	if (TimerWorld.IsValid()) TimerWorld->GetTimerManager().ClearTimer(TimeoutHandle);
+	ClearRequestTimeout();
 	bJoinRecoveryUi = false;
 	bJoinCancelRequested = false;
 	UE_MVVM_SET_PROPERTY_VALUE(bJoinCleanupFailed, false);
@@ -415,6 +392,8 @@ void UPDFrontEndViewModel::RetryJoinCleanup()
 
 void UPDFrontEndViewModel::HandleFlowState(EPDGameFlowState State)
 {
+	LogRequest(TEXT("FlowStateChanged"), PendingId, PendingOperation);
+	ObserveMenuReturn(State);
 	RefreshCapabilities();
 	if (PendingProfileRequestId > 0) return;
 	if (GameFlow)
@@ -672,7 +651,7 @@ void UPDFrontEndViewModel::FinishProfileOperation(const FPDProfileOperationResul
 void UPDFrontEndViewModel::ShowRecoveredRaidNotice()
 {
 	// 재실행 전에 끝나지 않은 출격을 코어가 정리했다(휴대품 손실, 창고 유지). 확인한 뒤 방 생성·참가를 선택한다.
-	if (TimerWorld.IsValid()) TimerWorld->GetTimerManager().ClearTimer(TimeoutHandle);
+	ClearRequestTimeout();
 	const ULocalPlayer* Player = GetOwningLocalPlayer();
 	UPDUISubsystem* UI = Player ? Player->GetSubsystem<UPDUISubsystem>() : nullptr;
 	FPDConfirmDialogArgs Args;
@@ -736,6 +715,8 @@ void UPDFrontEndViewModel::ContinueSelectedJoin()
 	PendingId = FGuid::NewGuid();
 	BackendRequestId = PendingId;
 	PendingOperation = BackendOperation = EPDFrontEndOperation::JoinSession;
+	bPreserveReturnFailure = false;
+	LogRequest(TEXT("ContinueJoinStart"), PendingId, PendingOperation);
 	UE_MVVM_SET_PROPERTY_VALUE(bBusy, true);
 	UE_MVVM_SET_PROPERTY_VALUE(bPendingJoinReady, false);
 	ArmTimeout();
