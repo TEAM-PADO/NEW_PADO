@@ -1,6 +1,9 @@
 Key,SourceString
 Prompt.Key,[E]
 Prompt.Talk,대화
+Prompt.Pickup,줍기 ({Count}개)
+Prompt.Open,열기
+Prompt.LootBoxName,파밍 상자
 NPC.Departure.Name,출격 NPC
 NPC.Blacksmith.Name,대장장이
 NPC.Supplier.Name,보급상인

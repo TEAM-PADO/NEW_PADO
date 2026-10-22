@@ -1,4 +1,6 @@
 Key,SourceString
+Station.Door.Name,출격문
+Station.Door.Action,출격 준비
 Station.Region.Browse,지역 목록 보기 >
 Station.Region.Waiting,지역 정보를 기다리는 중입니다.
 Station.Region.ComingSoon,추후 제공

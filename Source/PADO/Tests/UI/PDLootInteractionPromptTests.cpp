@@ -44,6 +44,7 @@
 #include "Misc/Paths.h"
 #include "Serialization/BufferArchive.h"
 #include "HAL/FileManager.h"
+#include "UObject/UnrealType.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDLootInteractionPromptTest, "PADO.UI.Interaction.LootPrompt",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -105,6 +106,7 @@ bool FPDLootInteractionPromptTest::RunTest(const FString&)
 	BoxMesh->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"))); BoxMesh->SetWorldScale3D(FVector(.5f));
 	auto* Definition = PDItemTestUtils::MakeHeldItemDefinition(GetTransientPackage(), 0);
 	Definition->ItemId = FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Consumable.Heal")); Definition->DisplayName = FText::FromString(TEXT("회복 아이템"));
+	Definition->MaxStackSize = 10;
 	Definition->Presentation.StaticMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
 	TestTrue(TEXT("Pickup catalog configured"), PDCharacterTestUtils::GiveItemCatalog(Pawn, {Definition}));
 	auto* Item = PDItemTestUtils::SpawnHeldItem(*World, *Definition);
@@ -136,7 +138,13 @@ bool FPDLootInteractionPromptTest::RunTest(const FString&)
 	TestTrue(TEXT("Nearby fallback chooses the item"), Selected() == Item);
 	TestTrue(TEXT("Only the newly selected item has a prompt"), HUD->LootPromptTarget.Get() == Item && HUD->LootPrompt->IsPromptVisible());
 	TestEqual(TEXT("Item name updates with the E target"), HUD->LootPrompt->NameText->GetText().ToString(), Definition->DisplayName.ToString());
-	TestEqual(TEXT("Item action updates to pickup"), HUD->LootPrompt->ActionText->GetText().ToString(), FString(TEXT("줍기")));
+	TestEqual(TEXT("Single item pickup shows its quantity"), HUD->LootPrompt->ActionText->GetText().ToString(), FString(TEXT("줍기 (1개)")));
+	// 에디터의 초기 수량 설정을 실제 초기화 API에 전달한다. UI가 같은 액터의 최신 묶음 수량을 읽는다.
+	FindFProperty<FIntProperty>(APDWorldItemActor::StaticClass(), TEXT("InitialQuantity"))->SetPropertyValue_InContainer(Item, 5);
+	TestTrue(TEXT("Real item initialization applies stack quantity"), Item->InitializeItem(Definition));
+	Item->SetActorLocation(FVector(160, 120, 100)); Refresh();
+	TestEqual(TEXT("Stack instance really contains five items"), Item->GetItemInstance().Quantity, 5);
+	TestEqual(TEXT("Pickup prompt refreshes actual stack quantity"), HUD->LootPrompt->ActionText->GetText().ToString(), FString(TEXT("줍기 (5개)")));
 	Capture(TEXT("Item-720p.png"));
 	// 실제 카메라 가림을 만들어 안내가 벽 뒤로 비치지 않는지 검사한다.
 	auto* Wall = World->SpawnActor<AActor>(); auto* WallBody = NewObject<UBoxComponent>(Wall);
@@ -149,7 +157,7 @@ bool FPDLootInteractionPromptTest::RunTest(const FString&)
 	Refresh(); TestTrue(TEXT("Prompt returns when visible"), HUD->LootPrompt->IsVisible());
 	const int32 BeforeCount = UPDInventoryComponent::FindForPawn(Pawn)->CountByItemId(Definition->ItemId);
 	TestTrue(TEXT("Existing E interaction picks up displayed item"), Interaction->TryInteract());
-	TestEqual(TEXT("Pickup grants exactly one item"), UPDInventoryComponent::FindForPawn(Pawn)->CountByItemId(Definition->ItemId), BeforeCount + 1);
+	TestEqual(TEXT("Pickup grants the displayed stack exactly once"), UPDInventoryComponent::FindForPawn(Pawn)->CountByItemId(Definition->ItemId), BeforeCount + 5);
 	Refresh(); TestFalse(TEXT("Picked up or destroyed item clears prompt"), HUD->LootPrompt->IsVisible());
 	Box->SetActorLocation(FVector(150, 0, 100));
 	Refresh(); TestTrue(TEXT("Remaining box prompt can return"), HUD->LootPrompt->IsVisible());

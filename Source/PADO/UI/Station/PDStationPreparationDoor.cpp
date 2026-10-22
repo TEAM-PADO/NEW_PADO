@@ -18,8 +18,8 @@ APDStationPreparationDoor::APDStationPreparationDoor()
 	DoorMesh->SetRelativeScale3D(FVector(4.f, .4f, 4.f));
 	DoorMesh->SetCollisionProfileName(TEXT("BlockAll"));
 	Prompt = CreateDefaultSubobject<UPDNPCPromptComponent>(TEXT("PreparationPrompt"));
-	Prompt->DisplayName = NSLOCTEXT("PDStationPreparation", "DoorName", "출격문");
-	Prompt->ActionText = NSLOCTEXT("PDStationPreparation", "DoorAction", "출격 준비");
+	Prompt->DisplayName = UPDStationViewModel::Text(TEXT("Station.Door.Name"));
+	Prompt->ActionText = UPDStationViewModel::Text(TEXT("Station.Door.Action"));
 	Prompt->NameHeight = 250.f; Prompt->ActionHeight = 40.f;
 }
 

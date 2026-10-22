@@ -20,8 +20,6 @@
 #include "UI/PDUISubsystem.h"
 #include "UI/PDUISettings.h"
 
-#define LOCTEXT_NAMESPACE "PDLootInteractionPrompt"
-
 void UPDRaidHUDWidget::HideLootPrompt()
 {
 	LootPromptTarget.Reset();
@@ -61,14 +59,17 @@ void UPDRaidHUDWidget::RefreshLootPrompt(const FGeometry& Geometry)
 	FText Name, Action;
 	if (const auto* Item = Cast<APDWorldItemActor>(Target))
 	{
-		Name = PDInventoryUI::GetDisplayName(Item->GetItemDefinition(), Item->GetItemInstance());
-		Action = LOCTEXT("Pickup", "줍기");
+		const auto Instance = Item->GetItemInstance();
+		Name = PDInventoryUI::GetDisplayName(Item->GetItemDefinition(), Instance);
+		FFormatNamedArguments Args;
+		Args.Add(TEXT("Count"), FText::AsNumber(Instance.Quantity));
+		Action = FText::Format(UPDInteractionPromptWidget::Text(TEXT("Prompt.Pickup")), Args);
 	}
 	else if (const auto* Box = Cast<APDLootBoxActor>(Target))
 	{
 		Name = Box->GetLootContainer() ? Box->GetLootContainer()->GetDisplayName() : FText::GetEmpty();
-		if (Name.IsEmpty()) Name = LOCTEXT("Box", "파밍 상자");
-		Action = LOCTEXT("Open", "열기");
+		if (Name.IsEmpty()) Name = UPDInteractionPromptWidget::Text(TEXT("Prompt.LootBoxName"));
+		Action = UPDInteractionPromptWidget::Text(TEXT("Prompt.Open"));
 	}
 	else
 	{
@@ -118,5 +119,3 @@ void UPDRaidHUDWidget::RefreshLootPrompt(const FGeometry& Geometry)
 	Position.Y = FMath::Clamp(Position.Y, FMath::Min(CardSize.Y + 8.f, Size.Y), FMath::Max(Size.Y - 8.f, CardSize.Y + 8.f));
 	if (auto* PromptSlot = Cast<UCanvasPanelSlot>(LootPrompt->Slot)) PromptSlot->SetPosition(Position);
 }
-
-#undef LOCTEXT_NAMESPACE

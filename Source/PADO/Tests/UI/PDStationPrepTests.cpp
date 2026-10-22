@@ -16,6 +16,7 @@
 #include "CommonInputSettings.h"
 #include "ICommonInputModule.h"
 #include "UObject/UnrealType.h"
+#include "NPC/PDNPCPromptComponent.h"
 #include "Slate/WidgetRenderer.h"
 #include "ImageUtils.h"
 #include "Serialization/BufferArchive.h"
@@ -97,6 +98,13 @@ bool FPDStationPrepTest::RunTest(const FString&)
 	auto* Snapshot=FindFProperty<FStructProperty>(APDStationGameState::StaticClass(),TEXT("Snapshot"))->ContainerPtrToValuePtr<FPDStationSnapshot>(State);
 	Snapshot->Participants.AddDefaulted_GetRef().PlayerState=Controller->PlayerState;
 	auto* Door=World->SpawnActor<APDStationPreparationDoor>(FVector(0,120,0),FRotator::ZeroRotator);
+	for (const auto& Entry : {TPair<FText,FString>(Door->Prompt->ResolveName(),TEXT("Station.Door.Name")), TPair<FText,FString>(Door->Prompt->ResolveAction(),TEXT("Station.Door.Action"))})
+	{
+		FName TableId; FString Key;
+		TestTrue(TEXT("Door prompt is a string-table reference"),FTextInspector::GetTableIdAndKey(Entry.Key,TableId,Key));
+		TestEqual(TEXT("Door prompt comes from ST_Station"),TableId,FName(TEXT("/Game/PADO/UI/Localization/ST_Station.ST_Station")));
+		TestEqual(TEXT("Door prompt keeps its translation key"),Key,Entry.Value);
+	}
 	FPDInteractionContextStruct Interaction; Interaction.Instigator=Pawn;
 	TestTrue(TEXT("Nearby camp member can interact with door"),Door->CanInteract_Implementation(Interaction));
 	TestTrue(TEXT("Door dispatches existing client opening RPC"),Door->Interact_Implementation(Interaction));
