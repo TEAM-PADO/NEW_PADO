@@ -7,6 +7,7 @@
 #include "Core/Station/Enum/PDStationExitVoteResponse.h"
 #include "Core/Station/Enum/PDStationExitVoteState.h"
 #include "Core/GameFlow/Enum/PDGameFlowState.h"
+#include "Core/Session/Struct/PDSessionOperationResult.h"
 #include "UI/ViewModel/PDViewModelBase.h"
 #include "UI/Station/PDStationSelectionTypes.h"
 #include "Core/Station/Struct/PDStationRegionState.h"
@@ -152,6 +153,7 @@ protected:
 	virtual void OnWorldChanged() override;
 
 private:
+	friend class FPDStationFlowFailureTest;
 	friend class FPDStationExitVoteTest;
 	friend class FPDStationPrepTest;
 	friend class FPDStationRegionUITest;
@@ -172,7 +174,7 @@ private:
 	UFUNCTION()
 	void HandleFlowStateChanged(EPDGameFlowState NewState);
 	UFUNCTION()
-	void HandleFlowFailed(const FString& Error);
+	void HandleFlowFailureDetailed(const FPDSessionOperationResult& Result);
 	TWeakObjectPtr<class UPDGameFlowSubsystem> BoundFlow;
 	/** 일반 참가자가 개인 나가기를 보낸 뒤 이동이 끝나기 전까지 참이다. 방장의 투표 시작은 해당하지 않는다. */
 	bool bExitRequested = false;
