@@ -534,21 +534,21 @@ bool UPDSessionSubsystem::ValidateActiveSessionPassword(const FString& SteamId, 
 	const FPasswordAttemptState* Existing = PasswordAttemptsBySteamId.Find(SteamId);
 	if (Existing && Existing->RetryAllowedAt > Now)
 	{
-		OutError = PDSessionAccess::PasswordCooldownError;
+		OutError = PDSessionAccess::MakePasswordCooldownError(
+			FMath::Min((Existing->RetryAllowedAt - Now).GetTotalSeconds(), PDSessionAccess::PasswordRetryDelaySeconds));
 		return false;
 	}
 	if (!VerifyActiveSessionPassword(Password))
 	{
 		FPasswordAttemptState& Attempt = PasswordAttemptsBySteamId.FindOrAdd(SteamId);
 		constexpr int32 MaxFailures = 5;
-		constexpr double RetryDelaySeconds = 60.0;
 		OutError = PDSessionAccess::IncorrectPasswordError;
 		if (++Attempt.FailureCount >= MaxFailures)
 		{
 			Attempt.FailureCount = 0;
-			Attempt.RetryAllowedAt = Now + FTimespan::FromSeconds(RetryDelaySeconds);
-			/** @brief 제한을 시작한 다섯 번째 응답부터 기존 UI와 코드형 결과에 대기를 알립니다. */
-			OutError = PDSessionAccess::PasswordCooldownError;
+			Attempt.RetryAllowedAt = Now + FTimespan::FromSeconds(PDSessionAccess::PasswordRetryDelaySeconds);
+			/** @brief 제한을 시작한 다섯 번째 응답부터 대기 코드와 서버의 남은 시간을 알립니다. */
+			OutError = PDSessionAccess::MakePasswordCooldownError(PDSessionAccess::PasswordRetryDelaySeconds);
 		}
 		return false;
 	}
