@@ -82,7 +82,7 @@ void UPDGameFlowSubsystem::RequestCreateStationSession(const FPDSessionSettings&
 			|| FlowState == EPDGameFlowState::CreatingSession || FlowState == EPDGameFlowState::SearchingSessions);
 		PublishFailure(bBusy ? EPDSessionResultCode::OperationInProgress
 			: CanBeginSessionOperation() ? EPDSessionResultCode::ProfileNotReady : EPDSessionResultCode::InvalidState,
-			Error, EPDSessionOperation::Create, false, true);
+			Error, EPDSessionOperation::Create, true);
 		return;
 	}
 	BeginFlowRequest(EPDSessionOperation::Create);
@@ -106,7 +106,7 @@ void UPDGameFlowSubsystem::RequestFindSessions(const FString& ProductId, const i
 	if (!CanBeginSessionOperation())
 	{
 		PublishFailure(EPDSessionResultCode::OperationInProgress, TEXT("A session flow operation is already in progress."),
-			EPDSessionOperation::Search, false, true);
+			EPDSessionOperation::Search, true);
 		return;
 	}
 	BeginFlowRequest(EPDSessionOperation::Search);
@@ -121,7 +121,7 @@ void UPDGameFlowSubsystem::RequestJoinStation(const FPDSessionEntry& Session)
 	if (!CanBeginSessionOperation())
 	{
 		PublishFailure(EPDSessionResultCode::OperationInProgress, TEXT("A session flow operation is already in progress."),
-			EPDSessionOperation::Join, false, true);
+			EPDSessionOperation::Join, true);
 		return;
 	}
 	BeginFlowRequest(EPDSessionOperation::Join);
@@ -152,7 +152,7 @@ void UPDGameFlowSubsystem::ContinuePendingJoin()
 	if (!bHasPendingJoin || !CanBeginSessionOperation(EPDGameFlowState::AwaitingProfile))
 	{
 		PublishFailure(EPDSessionResultCode::InvalidState, TEXT("메뉴에서 데이터를 선택 중인 참가 요청만 계속할 수 있습니다."),
-			EPDSessionOperation::Join, false, true);
+			EPDSessionOperation::Join, true);
 		return;
 	}
 	FString Error;
@@ -192,7 +192,7 @@ void UPDGameFlowSubsystem::SubmitPendingJoinPassword(const FString& Password)
 	if (!bHasPendingJoin || FlowState != EPDGameFlowState::AwaitingPassword)
 	{
 		PublishFailure(EPDSessionResultCode::InvalidState, TEXT("There is no pending password-protected session to join."),
-			EPDSessionOperation::Password, true, true);
+			EPDSessionOperation::Password, true, false);
 		return;
 	}
 	FString Error;
@@ -202,14 +202,14 @@ void UPDGameFlowSubsystem::SubmitPendingJoinPassword(const FString& Password)
 	{
 		PublishFailure(Error.IsEmpty() ? EPDSessionResultCode::InvalidState : EPDSessionResultCode::ProfileNotReady,
 			Error.IsEmpty() ? TEXT("메뉴의 선택 프로필과 세션 상태를 확인해 주세요.") : Error,
-			EPDSessionOperation::Password, true, true);
+			EPDSessionOperation::Password, true, false);
 		return;
 	}
 
 	if (!PDSessionAccess::IsValidPasswordFormat(Password))
 	{
 		PublishFailure(EPDSessionResultCode::PasswordFormatInvalid, TEXT("Password must be 4-16 alphanumeric characters."),
-			EPDSessionOperation::Password, true, true);
+			EPDSessionOperation::Password, true, false);
 		return;
 	}
 
@@ -307,7 +307,7 @@ void UPDGameFlowSubsystem::HandleFindSessionsComplete(const bool bSuccess, const
 	{
 		/** 기존 검색 실패 이벤트는 그대로 두고 코드형 구독자에게만 상세 실패를 추가합니다. */
 		PublishFailure(SessionCallbackCode == EPDSessionResultCode::None ? EPDSessionResultCode::SearchFailed : SessionCallbackCode,
-			TEXT("Session search failed."), EPDSessionOperation::Search, false, false, false, CompletedRequestId);
+			TEXT("Session search failed."), EPDSessionOperation::Search, false, false, CompletedRequestId);
 	}
 }
 
@@ -395,6 +395,7 @@ void UPDGameFlowSubsystem::HandleTravelFailure(UWorld* FailedWorld, ETravelFailu
 		if (bOwnFailure)
 		{
 			LastJoinError = Error;
+			CapturePasswordRetryTime(Error);
 			if (PendingJoinFailureCode == EPDSessionResultCode::None)
 			{
 				PendingJoinFailureCode = ClassifyTravelFailure(Type, Error);
@@ -444,6 +445,7 @@ void UPDGameFlowSubsystem::HandleNetworkFailure(UWorld* FailedWorld, UNetDriver*
 	if (IsOwnPendingJoinFailure(FailedWorld, NetDriver))
 	{
 		LastJoinError = Error;
+		CapturePasswordRetryTime(Error);
 		PendingJoinFailureCode = ClassifyNetworkFailure(Type, Error);
 		/** 이벤트 실행 순서에 의존해 Pending을 먼저 파괴하지 않습니다. 실제 취소는 OnlineSession 훅이 담당합니다. */
 		return;
@@ -529,7 +531,7 @@ void UPDGameFlowSubsystem::FailFlow(const FString& Error, const EPDSessionResult
 	const FGuid FailedRequestId = ActiveFlowRequestId;
 	const EPDSessionOperation FailedOperation = ActiveFlowOperation;
 	SetFlowState(EPDGameFlowState::MainMenu);
-	PublishFailure(Code, Error, FailedOperation, false, false, true, FailedRequestId);
+	PublishFailure(Code, Error, FailedOperation, false, true, FailedRequestId);
 }
 
 bool UPDGameFlowSubsystem::ValidateMainMenuReturn(FString& OutError) const
@@ -754,6 +756,7 @@ void UPDGameFlowSubsystem::BeginJoinRecovery(const FString& Error, EPDSessionRes
 	{
 		BeginFlowRequest(EPDSessionOperation::Join);
 	}
+	CapturePasswordRetryTime(Error);
 	if (Code == EPDSessionResultCode::UnknownFailure)
 	{
 		Code = PDSessionAccess::ClassifyServerRejection(Error);
@@ -767,6 +770,10 @@ void UPDGameFlowSubsystem::BeginJoinRecovery(const FString& Error, EPDSessionRes
 	LastJoinFailure.Operation = ActiveFlowOperation;
 	LastJoinFailure.Code = Code;
 	LastJoinFailure.Error = PDSessionAccess::SanitizeError(Error);
+	if (Code == EPDSessionResultCode::PasswordCooldown)
+	{
+		GetPasswordRetryRemainingSeconds(ActiveFlowRequestId, LastJoinFailure.PasswordRetryRemainingSeconds);
+	}
 	bClientStationJoin = false;
 	PendingJoinPassword.Reset();
 	bJoinRecoveryActive = true;
@@ -829,7 +836,8 @@ void UPDGameFlowSubsystem::HandleFailedJoinDestroyComplete(bool bSuccess, const 
 		/** 콜백에서 새 참가나 취소가 시작됐으면 이전 오류를 새 요청에 통지하지 않습니다. */
 		if (FlowState == EPDGameFlowState::AwaitingPassword && bHasPendingJoin && ActiveFlowRequestId == FailureRequestId)
 		{
-			PublishFailure(FailureCode, Failure, EPDSessionOperation::Join, true, false, true, FailureRequestId);
+			/** 비밀번호 거절은 코드형으로만 통지하며 일반 실패 이벤트로 바꾸지 않습니다. */
+			PublishFailure(FailureCode, Failure, EPDSessionOperation::Join, false, false, FailureRequestId);
 		}
 	}
 	else
@@ -854,6 +862,8 @@ void UPDGameFlowSubsystem::HandleFailedJoinDestroyComplete(bool bSuccess, const 
 
 void UPDGameFlowSubsystem::ClearPendingJoin()
 {
+	PasswordRetryRequestId.Invalidate();
+	PasswordRetryDeadlineSeconds = -1.0;
 	PendingJoin = {};
 	PendingJoinPassword.Reset();
 	bHasPendingJoin = false;
