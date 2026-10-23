@@ -19,6 +19,10 @@
 #include "UI/Common/PDButtonBase.h"
 #include "UI/NPC/Widget/PDNPCTradeWidget.h"
 #include "UI/NPC/Service/PDServiceViewModel.h"
+#include "UI/NPC/Widget/PDResearchStageButton.h"
+#include "Inventory/PDInventoryComponent.h"
+#include "Item/Catalog/PDItemCatalog.h"
+#include "Item/Definition/PDItemDefinition.h"
 #include "Blueprint/WidgetTree.h"
 #include "CommonTextBlock.h"
 #include "Components/VerticalBox.h"
@@ -31,6 +35,10 @@
 #include "Misc/Paths.h"
 #include "Serialization/BufferArchive.h"
 #include "Slate/WidgetRenderer.h"
+#include "Framework/Application/SlateApplication.h"
+#include "Widgets/SVirtualWindow.h"
+#include "Widgets/SNullWidget.h"
+#include "Layout/WidgetPath.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDNPCProgressPageTest, "PADO.UI.NPC.ProgressPage",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -112,13 +120,13 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		Accept->OnClicked().Broadcast();
 		TestTrue(TEXT("Actual UI button sends a real authoritative acceptance"), Service->GetRuntimeState().AcceptedQuests.Contains(FName(TEXT("Quest_FirstAmmo"))));
 	}
-	const auto Capture = [&](const TCHAR* File)
+	const auto Capture = [&](const TCHAR* File, FVector2D Resolution = FVector2D(1600, 900))
 	{
 		if (!FApp::CanEverRender()) return;
 		FWidgetRenderer Renderer(false);
-		UTextureRenderTarget2D* Target = Renderer.DrawWidget(Slate, FVector2D(1600, 900));
+		UTextureRenderTarget2D* Target = Renderer.DrawWidget(Slate, Resolution);
 		if (!Target) return;
-		Renderer.DrawWidget(Target, Slate, FVector2D(1600, 900), 0.f);
+		Renderer.DrawWidget(Target, Slate, Resolution, 0.f);
 		FBufferArchive Bytes;
 		if (TestTrue(TEXT("Progress screen renders"), FImageUtils::ExportRenderTarget2DAsPNG(Target, Bytes)))
 		{
@@ -213,6 +221,103 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	Screen->ShowServiceTab(EPDServiceTab::Upgrade);
 	Capture(TEXT("Research.png"));
 	TestEqual(TEXT("Viewing research never upgrades it"), Service->GetRuntimeState().ResearchLevels.Num(), 0);
+	const auto Nodes = [&]
+	{
+		TArray<UWidget*> All; Screen->WidgetTree->GetAllWidgets(All);
+		TArray<UPDResearchStageButton*> Result;
+		for (UWidget* Widget : All) if (auto* Node = Cast<UPDResearchStageButton>(Widget)) Result.Add(Node);
+		return Result;
+	};
+	const auto PurchaseButton = [&]() -> UPDButtonBase*
+	{
+		TArray<UWidget*> All; Screen->WidgetTree->GetAllWidgets(All);
+		for (UWidget* Widget : All) if (Widget->GetName().StartsWith(TEXT("ResearchPurchase"))) return Cast<UPDButtonBase>(Widget);
+		return nullptr;
+	};
+	// Route a real down/up pair through Slate and the internal CommonUI button.
+	// Broadcasting OnClicked directly cannot detect an unbound/missing input root.
+	const auto ClickResearchNode = [&](UPDResearchStageButton* Node)
+	{
+		auto* InputRoot = Cast<UCommonButtonInternalBase>(Node->GetRootWidget());
+		if (!TestNotNull(TEXT("Stage has a real CommonUI input root"), InputRoot)) return;
+		TestTrue(TEXT("Internal pointer click is bound"), InputRoot->OnClicked.IsBound());
+		TSharedRef<SVirtualWindow> Window = SNew(SVirtualWindow).Size(FVector2D(1600, 900));
+		Window->SetContent(Slate);
+		FSlateApplication::Get().RegisterVirtualWindow(Window);
+		ON_SCOPE_EXIT { FSlateApplication::Get().UnregisterVirtualWindow(Window); Window->SetContent(SNullWidget::NullWidget); };
+		Window->SlatePrepass(1.f);
+		FArrangedChildren Arranged(EVisibility::Visible);
+		Arranged.AddWidget(FArrangedWidget(Window, FGeometry::MakeRoot(FVector2D(1600, 900), FSlateLayoutTransform())));
+		FWidgetPath Path(Window, Arranged);
+		// The internal widget returns an outer SBox; route to its content so the
+		// path also includes the SCommonButton that actually handles the mouse.
+		if (!TestTrue(TEXT("Pointer path reaches stage content"), Path.ExtendPathTo(FWidgetMatcher(InputRoot->GetContent()->TakeWidget()), EVisibility::Visible))) return;
+		// UE 5.8 pointer routing requires a position entry for every arranged widget.
+		TArray<FWidgetAndPointer> PointerPath;
+		for (int32 I = 0; I < Path.Widgets.Num(); ++I) PointerPath.Emplace(Path.Widgets[I]);
+		Path = FWidgetPath(PointerPath);
+		const FVector2D Point = Path.Widgets.Last().Geometry.GetAbsolutePositionAtCoordinates(FVector2D(.5f));
+		FPointerEvent Down(0, Point, Point, TSet<FKey>{EKeys::LeftMouseButton}, EKeys::LeftMouseButton, 0.f, FModifierKeysState());
+		FPointerEvent Up(0, Point, Point, TSet<FKey>{}, EKeys::LeftMouseButton, 0.f, FModifierKeysState());
+		for (int32 I = 0; I < Path.Widgets.Num(); ++I) Path.Widgets[I].Widget->OnMouseEnter(Path.Widgets[I].Geometry, Down);
+		TestTrue(TEXT("Stage handles mouse down"), FSlateApplication::Get().RoutePointerDownEvent(Path, Down).IsEventHandled());
+		TestTrue(TEXT("Stage handles mouse up"), FSlateApplication::Get().RoutePointerUpEvent(Path, Up).IsEventHandled());
+	};
+	TestEqual(TEXT("Eight independent five-stage tracks"), Nodes().Num(), 40);
+	TestFalse(TEXT("Research does not show stale effect-disconnected warning"), HasText(UPDServiceViewModel::Text(TEXT("Research.EffectsPending"))));
+	TestFalse(TEXT("Research does not show stale persistence-disconnected warning"), HasText(UPDServiceViewModel::Text(TEXT("Status.RuntimeOnly"))));
+	if (auto* Buy = PurchaseButton()) TestFalse(TEXT("Locked research cannot be purchased"), Buy->GetIsEnabled());
+	// Isolate UI purchase states with an existing catalog item; production definitions stay unchanged.
+	UPDInventoryComponent* Inventory = UPDInventoryComponent::FindForPawn(Body);
+	UDataTable* UIResearch = NewObject<UDataTable>(); UIResearch->RowStruct = FPDServiceResearchData::StaticStruct();
+	const FGameplayTag CostTag = FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Consumable.Heal"));
+	for (FName Id : Research->GetRowNames())
+	{
+		FPDServiceResearchData Row = *Research->FindRow<FPDServiceResearchData>(Id, TEXT("Research UI test"));
+		Row.CostItemId = CostTag.GetTagName();
+		UIResearch->AddRow(Id, Row);
+	}
+	FindFProperty<FSoftObjectProperty>(UPDServiceComponent::StaticClass(), TEXT("ServiceResearch"))->SetPropertyValue_InContainer(Service, FSoftObjectPtr(UIResearch));
+	FPDServiceRuntimeState* Runtime = FindFProperty<FStructProperty>(UPDServiceComponent::StaticClass(), TEXT("RuntimeState"))->ContainerPtrToValuePtr<FPDServiceRuntimeState>(Service);
+	Runtime->UnlockedServices.AddUnique(TEXT("Research"));
+	Screen->ShowServiceTab(EPDServiceTab::Upgrade);
+	if (auto* Buy = PurchaseButton()) TestFalse(TEXT("Missing materials disable purchase"), Buy->GetIsEnabled());
+	TestTrue(TEXT("Research fixture materials"), Inventory->ServerCreateInStash(CostTag, 4) == EPDItemContainerResult::Success);
+	Screen->RefreshServiceTrade();
+	Screen->ShowServiceTab(EPDServiceTab::Upgrade);
+	// Selecting a completed or future node only changes the inspector.
+	bool bFoundFutureStage = false;
+	for (auto* Node : Nodes()) if (Node->GetName().StartsWith(TEXT("ResearchNode_Research_MaxHealth_Stage3_Node"))) { bFoundFutureStage = true; ClickResearchNode(Node); break; }
+	TestTrue(TEXT("Future stage selector exists"), bFoundFutureStage);
+	TestEqual(TEXT("Stage selection never purchases"), Runtime->GetResearchLevel(TEXT("Research_MaxHealth")), 0);
+	if (auto* Buy = PurchaseButton()) TestFalse(TEXT("Later stage requires the preceding stage"), Buy->GetIsEnabled());
+	bool bFoundNextStage = false;
+	for (auto* Node : Nodes()) if (Node->GetName().StartsWith(TEXT("ResearchNode_Research_MaxHealth_Stage1_Node"))) { bFoundNextStage = true; ClickResearchNode(Node); break; }
+	TestTrue(TEXT("Next stage selector exists"), bFoundNextStage);
+	if (auto* Buy = PurchaseButton())
+	{
+		TestTrue(TEXT("Next stage affordable"), Buy->GetIsEnabled());
+		Buy->OnClicked().Broadcast();
+	}
+	TestEqual(TEXT("Opening confirmation never purchases"), Runtime->GetResearchLevel(TEXT("Research_MaxHealth")), 0);
+	const int32 Before = Inventory->CountInStash(CostTag);
+	// Cancel the two-step confirmation.
+	{
+		TArray<UWidget*> All; Screen->WidgetTree->GetAllWidgets(All);
+		for (UWidget* Widget : All)
+			if (auto* Button = Cast<UPDButtonBase>(Widget); Button && ButtonText->GetPropertyValue_InContainer(Button).EqualTo(UPDServiceViewModel::Text(TEXT("Research.Cancel"))))
+			{ Button->OnClicked().Broadcast(); break; }
+	}
+	TestEqual(TEXT("Cancel preserves materials"), Inventory->CountInStash(CostTag), Before);
+	if (auto* Buy = PurchaseButton()) Buy->OnClicked().Broadcast();
+	if (auto* Buy = PurchaseButton()) { Buy->OnClicked().Broadcast(); Buy->OnClicked().Broadcast(); }
+	TestEqual(TEXT("Confirmed UI purchase uses existing service"), Runtime->GetResearchLevel(TEXT("Research_MaxHealth")), 1);
+	TestEqual(TEXT("Exactly one stage cost consumed"), Inventory->CountInStash(CostTag), Before - UIResearch->FindRow<FPDServiceResearchData>(TEXT("Research_MaxHealth"), TEXT("Test"))->Costs[0]);
+	Screen->ShowDialog(); Screen->ShowServiceTab(EPDServiceTab::Upgrade);
+	TestTrue(TEXT("Reopened UI shows confirmed level"), HasText(FText::Format(UPDServiceViewModel::Text(TEXT("Research.UI.Count")), FText::AsNumber(1), FText::AsNumber(5))));
+	Capture(TEXT("Research-Unlocked.png"));
+	Capture(TEXT("Research-1280x720.png"), FVector2D(1280, 720));
+	Capture(TEXT("Research-1024x768.png"), FVector2D(1024, 768));
 	// The boss quest belongs to the core specialist.
 	Screen->ShowQuestTab();
 	TestTrue(TEXT("Boss quest selectable"), SelectQuest(TEXT("Quest_Boss_CityHall")));
