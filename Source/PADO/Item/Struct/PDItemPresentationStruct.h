@@ -17,6 +17,34 @@ enum class EPDHeldPose : uint8
 	ThrowReady
 };
 
+/** Weapon-specific targets. Disabled items leave the authored animation untouched. */
+USTRUCT(BlueprintType)
+struct PADO_API FPDWeaponHandIKSettings
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Hand IK")
+	bool bEnabled = false;
+
+	/** Serialized legacy setting. Runtime selection now belongs to UTPSAnimInstance::SelectLeftHandGrip. */
+	UPROPERTY(meta = (DeprecatedProperty, DeprecationMessage = "Use named weapon sockets selected by SelectLeftHandGrip."))
+	FName LeftHandSocket = NAME_None;
+
+	/** Optional wrist-frame correction in the currently selected grip socket's local space. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Hand IK")
+	FTransform LeftHandTarget = FTransform::Identity;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Hand IK", meta = (ClampMin = "0", ClampMax = "1"))
+	float LeftHandWeight = 1.0f;
+
+	/** Additive transform in the animated right hand's local space. The weapon follows it. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Hand IK")
+	FTransform RightHandOffset = FTransform::Identity;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Hand IK", meta = (ClampMin = "0", ClampMax = "1"))
+	float RightHandWeight = 0.0f;
+};
+
 /** 월드와 손에서 아이템을 표현하는 불변 데이터다. */
 USTRUCT(BlueprintType)
 struct PADO_API FPDItemPresentationStruct
@@ -49,6 +77,9 @@ struct PADO_API FPDItemPresentationStruct
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Presentation|Animation")
 	EPDHeldPose HeldPose = EPDHeldPose::Default;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Presentation|Animation")
+	FPDWeaponHandIKSettings HandIK;
 
 	/** 기존 에셋 호환용이다. 월드 아이템은 상호작용용 Query 충돌만 사용한다. */
 	UPROPERTY(

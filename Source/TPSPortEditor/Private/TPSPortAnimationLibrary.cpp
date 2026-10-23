@@ -21,6 +21,39 @@
 #include "Misc/ScopeExit.h"
 #include "UObject/UnrealType.h"
 
+bool UTPSPortAnimationLibrary::RemoveAnimGraphNodes(UAnimBlueprint* Blueprint, const TArray<FName>& NodeNames, FString& OutError)
+{
+    OutError.Reset();
+    UEdGraph* Graph = nullptr;
+    if (Blueprint)
+        for (UEdGraph* Candidate : Blueprint->FunctionGraphs)
+            if (Candidate && Candidate->GetFName() == TEXT("AnimGraph")) { Graph = Candidate; break; }
+    if (!Graph) { OutError = TEXT("Main AnimGraph not found."); return false; }
+    TArray<UEdGraphNode*> Nodes;
+    for (FName Name : NodeNames)
+    {
+        const auto* Found = Graph->Nodes.FindByPredicate([Name](UEdGraphNode* Node)
+            { return Node && Node->GetFName() == Name; });
+        if (!Found || Nodes.Contains(*Found))
+        {
+            OutError = FString::Printf(TEXT("Missing or duplicate node: %s"), *Name.ToString());
+            return false;
+        }
+        Nodes.Add(*Found);
+    }
+    const FScopedTransaction Transaction(NSLOCTEXT("TPSPort", "RemoveReviewedAnimNodes", "Remove reviewed animation nodes"));
+    Blueprint->Modify();
+    Graph->Modify();
+    for (UEdGraphNode* Node : Nodes)
+    {
+        Node->Modify();
+        Node->BreakAllNodeLinks();
+        Graph->RemoveNode(Node);
+    }
+    FBlueprintEditorUtils::MarkBlueprintAsModified(Blueprint);
+    return true;
+}
+
 namespace TPSPort
 {
 template<class T> T* Node(UEdGraph* Graph, int32 X, int32 Y)

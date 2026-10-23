@@ -2,6 +2,9 @@
 #include "Traversal/PDTraversalComponent.h"
 
 #include "Components/CapsuleComponent.h"
+#include "Components/MeshComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Engine/SkeletalMesh.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Character/PDCharacterBase.h"
@@ -28,6 +31,10 @@ void UTPSAnimInstance::NativeInitializeAnimation()
 	TPSAnimationProfile = nullptr;
 	TPSAimWeight = 0.0f;
 	TPSLeftHandIKWeight = 0.0f;
+	TPSRightHandIKWeight = 0.0f;
+	TPSLeftHandTargetRelative = FTransform::Identity;
+	TPSRightHandOffset = FTransform::Identity;
+	ResetHandGripState();
 	PreviousCharacter.Reset();
 	bHasPreviousState = false;
     InitializeLocomotion();
@@ -54,6 +61,10 @@ void UTPSAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 		TPSAnimationProfile = nullptr;
 		TPSAimWeight = 0.0f;
 		TPSLeftHandIKWeight = 0.0f;
+		TPSRightHandIKWeight = 0.0f;
+		TPSLeftHandTargetRelative = FTransform::Identity;
+		TPSRightHandOffset = FTransform::Identity;
+		ResetHandGripState();
 		PreviousCharacter.Reset();
 		bHasPreviousState = false;
         HasOwningActor = false;
@@ -152,10 +163,6 @@ void UTPSAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	TPSAimWeight = NewState.bAiming && !bFullBodyAction
 		? (TPSAnimationProfile ? FMath::Clamp(TPSAnimationProfile->AimWeight, 0.0f, 1.0f) : 1.0f)
 		: 0.0f;
-	TPSLeftHandIKWeight = TPSAnimationProfile && !bFullBodyAction
-		? FMath::Clamp(TPSAnimationProfile->LeftHandIKWeight, 0.0f, 1.0f)
-		: 0.0f;
-
 	TPSState = NewState;
 	AimState = TPSCharacter ? TPSCharacter->GetAimState() : EPDAimState::Idle;
 	bAiming = NewState.bAiming;
@@ -163,6 +170,10 @@ void UTPSAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	AimRotation = NewState.AimRotation;
 	AimYaw = NewState.AimYaw;
 	AimPitch = NewState.AimPitch;
+	// Resolve after publishing this frame's aim/state, so Blueprint selection sees current values.
+	const USkeletalMeshComponent* AttachmentMesh = HeldItems && ItemDefinition
+		? Cast<USkeletalMeshComponent>(HeldItems->GetAttachmentComponentForItem(ItemDefinition)) : nullptr;
+	UpdateWeaponHandIK(DeltaSeconds, HeldItem, AttachmentMesh, bFullBodyAction);
 	PreviousCharacter = Character;
 	bHasPreviousState = true;
     TPSUpdatePropertiesFromCharacter();
@@ -174,4 +185,116 @@ void UTPSAnimInstance::NativeThreadSafeUpdateAnimation(float DeltaSeconds)
 {
     Super::NativeThreadSafeUpdateAnimation(DeltaSeconds);
     if (HasOwningActor && UseThreadSafeUpdateAnimation) TPSUpdateLogic();
+}
+
+FName UTPSAnimInstance::SelectLeftHandGrip_Implementation() const
+{
+	static const FName DefaultGrip(TEXT("LH_Default"));
+	static const FName AimGrip(TEXT("LH_Aim"));
+	return bLeftHandGripOverridden ? LeftHandGripOverride : (bAiming ? AimGrip : DefaultGrip);
+}
+
+void UTPSAnimInstance::SetLeftHandGripOverride(FName GripName)
+{
+	// An action may start in the same frame as pickup, before the first animation update.
+	// Synchronize first so that update does not mistake this request for the previous item's override.
+	const APDCharacterBase* Character = Cast<APDCharacterBase>(TryGetPawnOwner());
+	const UPDHeldItemComponent* Hand = Character ? Character->GetHeldItemComponent() : nullptr;
+	const APDWorldItemActor* Item = Hand ? Hand->GetHeldItem() : nullptr;
+	const USkeletalMeshComponent* AttachmentMesh = Item
+		? Cast<USkeletalMeshComponent>(Hand->GetAttachmentComponentForItem(Item->GetItemDefinition())) : nullptr;
+	SynchronizeHandGripContext(Item, AttachmentMesh);
+	bLeftHandGripOverridden = true;
+	LeftHandGripOverride = GripName;
+}
+
+void UTPSAnimInstance::ClearLeftHandGripOverride()
+{
+	bLeftHandGripOverridden = false;
+	LeftHandGripOverride = NAME_None;
+}
+
+void UTPSAnimInstance::ResetHandGripState()
+{
+	ClearLeftHandGripOverride();
+	PreviousGripItem.Reset();
+	PreviousGripBody.Reset();
+	PreviousGripBodyAsset.Reset();
+	ActiveLeftHandGrip = NAME_None;
+	TPSLeftHandIKWeight = 0.0f;
+	TPSLeftHandTargetRelative = LeftHandBlendStart = FTransform::Identity;
+	LeftHandBlendElapsed = 0.0f;
+	bHasLeftHandTarget = false;
+}
+
+void UTPSAnimInstance::SynchronizeHandGripContext(const APDWorldItemActor* Item,
+	const USkeletalMeshComponent* AttachmentMesh)
+{
+	USkeletalMesh* BodyAsset = IsValid(AttachmentMesh) ? AttachmentMesh->GetSkeletalMeshAsset() : nullptr;
+	if (PreviousGripItem.Get() != Item || PreviousGripBody.Get() != AttachmentMesh || PreviousGripBodyAsset.Get() != BodyAsset)
+	{
+		// A new item/body must never inherit an action override or blend from the old item/body.
+		ResetHandGripState();
+		PreviousGripItem = Item;
+		PreviousGripBody = AttachmentMesh;
+		PreviousGripBodyAsset = BodyAsset;
+	}
+}
+
+void UTPSAnimInstance::UpdateWeaponHandIK(float DeltaSeconds, const APDWorldItemActor* Item,
+	const USkeletalMeshComponent* AttachmentMesh, bool bFullBodyAction)
+{
+	SynchronizeHandGripContext(Item, AttachmentMesh);
+	TPSRightHandIKWeight = 0.0f;
+	TPSRightHandOffset = FTransform::Identity;
+	const UPDItemDefinition* Definition = IsValid(Item) ? Item->GetItemDefinition() : nullptr;
+	const UMeshComponent* ItemMesh = IsValid(Item) ? Item->GetItemMesh() : nullptr;
+	if (bFullBodyAction || !IsValid(Definition) || !Definition->Presentation.HandIK.bEnabled ||
+		!IsValid(AttachmentMesh) || AttachmentMesh->GetBoneIndex(TEXT("hand_r")) == INDEX_NONE ||
+		!IsValid(ItemMesh) || !ItemMesh->IsAttachedTo(AttachmentMesh))
+	{
+		ActiveLeftHandGrip = NAME_None;
+		TPSLeftHandIKWeight = 0.0f;
+		bHasLeftHandTarget = false;
+		return;
+	}
+
+	const FPDWeaponHandIKSettings& IK = Definition->Presentation.HandIK;
+	TPSRightHandOffset = IK.RightHandOffset;
+	TPSRightHandIKWeight = FMath::Clamp(IK.RightHandWeight, 0.0f, 1.0f);
+	const FName SelectedGrip = SelectLeftHandGrip();
+	const float BlendTime = FMath::IsFinite(LeftHandGripBlendTime) ? FMath::Max(0.0f, LeftHandGripBlendTime) : 0.15f;
+	const float Step = FMath::Max(0.0f, DeltaSeconds);
+	float DesiredWeight = 0.0f;
+	if (!SelectedGrip.IsNone() && ItemMesh->DoesSocketExist(SelectedGrip))
+	{
+		// No mesh-origin or other-grip fallback: the chosen name is the complete contract.
+		const FTransform DesiredTarget = (IK.LeftHandTarget * ItemMesh->GetSocketTransform(SelectedGrip))
+			.GetRelativeTransform(AttachmentMesh->GetSocketTransform(TEXT("hand_r")));
+		if (!bHasLeftHandTarget)
+		{
+			TPSLeftHandTargetRelative = DesiredTarget;
+			LeftHandBlendElapsed = BlendTime;
+			bHasLeftHandTarget = true;
+		}
+		else if (SelectedGrip != ActiveLeftHandGrip)
+		{
+			LeftHandBlendStart = TPSLeftHandTargetRelative;
+			LeftHandBlendElapsed = 0.0f;
+		}
+		LeftHandBlendElapsed += Step;
+		const float Alpha = BlendTime > UE_SMALL_NUMBER ? FMath::Clamp(LeftHandBlendElapsed / BlendTime, 0.0f, 1.0f) : 1.0f;
+		// Re-read the destination every frame so sockets on animated weapon bones keep moving.
+		TPSLeftHandTargetRelative.Blend(LeftHandBlendStart, DesiredTarget, Alpha);
+		const float ProfileWeight = TPSAnimationProfile ? TPSAnimationProfile->LeftHandIKWeight : 1.0f;
+		DesiredWeight = FMath::Clamp(IK.LeftHandWeight, 0.0f, 1.0f) * FMath::Clamp(ProfileWeight, 0.0f, 1.0f);
+	}
+	ActiveLeftHandGrip = SelectedGrip;
+	TPSLeftHandIKWeight = BlendTime > UE_SMALL_NUMBER
+		? FMath::FInterpConstantTo(TPSLeftHandIKWeight, DesiredWeight, Step, 1.0f / BlendTime) : DesiredWeight;
+	// Keep the previous target while fading out; never pull a releasing hand toward the origin.
+	if (DesiredWeight == 0.0f && TPSLeftHandIKWeight <= UE_SMALL_NUMBER)
+	{
+		bHasLeftHandTarget = false;
+	}
 }

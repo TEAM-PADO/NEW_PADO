@@ -14,6 +14,10 @@ class TPSPORTEDITOR_API UTPSPortAnimationLibrary : public UBlueprintFunctionLibr
 {
     GENERATED_BODY()
 public:
+    /** Remove an explicitly reviewed set from the main AnimGraph. Never compiles or saves. */
+    UFUNCTION(BlueprintCallable, Category="TPS Port|Editor")
+    static bool RemoveAnimGraphNodes(UAnimBlueprint* Blueprint, const TArray<FName>& NodeNames, FString& OutError);
+
     UFUNCTION(BlueprintCallable, Category="TPS Port|Editor")
     static bool BuildPresentationGraph(UAnimBlueprint* Blueprint, FName UpperBodyBone,
         FName UpperBodySlot, FName PulseSlot, FName FullBodySlot, FString& OutError);
