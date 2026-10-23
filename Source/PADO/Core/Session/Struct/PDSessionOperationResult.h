@@ -6,7 +6,7 @@
 #include "Core/Session/Struct/PDSessionEntry.h"
 #include "PDSessionOperationResult.generated.h"
 
-/** @brief 세션 결과의 값 사본입니다. 기존 문자열 Delegate를 대체하지 않고 병행 제공합니다. */
+/** @brief 세션 코드형 결과의 값 사본입니다. 상태 원본이나 서버 입장 승인은 아닙니다. */
 USTRUCT(BlueprintType)
 struct PADO_API FPDSessionOperationResult
 {
@@ -24,6 +24,9 @@ struct PADO_API FPDSessionOperationResult
 	/** 정리 실패 때 보존한 최초 참가 거절 코드입니다. 그 외에는 None입니다. */
 	UPROPERTY(BlueprintReadOnly)
 	EPDSessionResultCode OriginalCode = EPDSessionResultCode::None;
+	/** @brief PasswordCooldown 발행 시점의 남은 초입니다. -1은 시간 불명, 0은 수신한 제한의 만료입니다. */
+	UPROPERTY(BlueprintReadOnly)
+	double PasswordRetryRemainingSeconds = -1.0;
 	/** 로그용 설명입니다. 새 API는 PDPassword URL 값은 가려서 전달합니다. */
 	UPROPERTY(BlueprintReadOnly)
 	FString Error;

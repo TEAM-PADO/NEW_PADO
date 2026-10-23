@@ -78,6 +78,9 @@ public:
 	/** @brief 정리 실패로 덮어쓰지 않는 최초 참가 실패입니다. 새 실제 참가 시도 때 비웁니다. */
 	UFUNCTION(BlueprintPure, Category = "PADO|Game Flow")
 	FPDSessionOperationResult GetLastJoinFailure() const { return LastJoinFailure; }
+	/** @brief 같은 참가 요청의 현재 남은 초를 반환합니다. 불명·취소·다른 요청이면 false와 -1입니다. */
+	UFUNCTION(BlueprintPure, Category = "PADO|Game Flow")
+	bool GetPasswordRetryRemainingSeconds(FGuid RequestId, double& OutRemainingSeconds) const;
 	/** @brief GameFlow 요청의 ID입니다. OSS·프로필·UI 자체 요청 ID와는 독립적입니다. */
 	UFUNCTION(BlueprintPure, Category = "PADO|Game Flow")
 	FGuid GetActiveRequestId() const { return ActiveFlowRequestId; }
@@ -149,6 +152,10 @@ private:
 	UFUNCTION()
 	void HandleSessionOperationResult(const FPDSessionOperationResult& Result);
 	void BeginFlowRequest(EPDSessionOperation Operation);
+	/** @brief 최초 수신 이후 단조 시계로 감소시키며 중복 실패가 같은 대기를 연장하지 않게 합니다. */
+	void CapturePasswordRetryTime(const FString& Error);
+	FGuid PasswordRetryRequestId;
+	double PasswordRetryDeadlineSeconds = -1.0;
 	/** @brief 코드형 실패를 발행하고 필요한 경로에만 기존 OnFlowFailed도 통지합니다. */
 	void PublishFailure(EPDSessionResultCode Code, const FString& Error, EPDSessionOperation Operation = EPDSessionOperation::None,
 		bool bRejectedRequest = false, bool bNotifyLegacy = true, const FGuid& RequestId = FGuid());

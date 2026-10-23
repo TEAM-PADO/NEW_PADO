@@ -395,6 +395,7 @@ void UPDGameFlowSubsystem::HandleTravelFailure(UWorld* FailedWorld, ETravelFailu
 		if (bOwnFailure)
 		{
 			LastJoinError = Error;
+			CapturePasswordRetryTime(Error);
 			if (PendingJoinFailureCode == EPDSessionResultCode::None)
 			{
 				PendingJoinFailureCode = ClassifyTravelFailure(Type, Error);
@@ -444,6 +445,7 @@ void UPDGameFlowSubsystem::HandleNetworkFailure(UWorld* FailedWorld, UNetDriver*
 	if (IsOwnPendingJoinFailure(FailedWorld, NetDriver))
 	{
 		LastJoinError = Error;
+		CapturePasswordRetryTime(Error);
 		PendingJoinFailureCode = ClassifyNetworkFailure(Type, Error);
 		/** 이벤트 실행 순서에 의존해 Pending을 먼저 파괴하지 않습니다. 실제 취소는 OnlineSession 훅이 담당합니다. */
 		return;
@@ -754,6 +756,7 @@ void UPDGameFlowSubsystem::BeginJoinRecovery(const FString& Error, EPDSessionRes
 	{
 		BeginFlowRequest(EPDSessionOperation::Join);
 	}
+	CapturePasswordRetryTime(Error);
 	if (Code == EPDSessionResultCode::UnknownFailure)
 	{
 		Code = PDSessionAccess::ClassifyServerRejection(Error);
@@ -767,6 +770,10 @@ void UPDGameFlowSubsystem::BeginJoinRecovery(const FString& Error, EPDSessionRes
 	LastJoinFailure.Operation = ActiveFlowOperation;
 	LastJoinFailure.Code = Code;
 	LastJoinFailure.Error = PDSessionAccess::SanitizeError(Error);
+	if (Code == EPDSessionResultCode::PasswordCooldown)
+	{
+		GetPasswordRetryRemainingSeconds(ActiveFlowRequestId, LastJoinFailure.PasswordRetryRemainingSeconds);
+	}
 	bClientStationJoin = false;
 	PendingJoinPassword.Reset();
 	bJoinRecoveryActive = true;
@@ -855,6 +862,8 @@ void UPDGameFlowSubsystem::HandleFailedJoinDestroyComplete(bool bSuccess, const 
 
 void UPDGameFlowSubsystem::ClearPendingJoin()
 {
+	PasswordRetryRequestId.Invalidate();
+	PasswordRetryDeadlineSeconds = -1.0;
 	PendingJoin = {};
 	PendingJoinPassword.Reset();
 	bHasPendingJoin = false;

@@ -3,6 +3,7 @@
 #include "Core/Session/PDSessionAccess.h"
 #include "Core/Session/PDSessionSubsystem.h"
 #include "Engine/Engine.h"
+#include "HAL/PlatformTime.h"
 
 EPDSessionResultCode UPDGameFlowSubsystem::ClassifyNetworkFailure(const ENetworkFailure::Type Type, const FString& Error)
 {
@@ -41,6 +42,33 @@ void UPDGameFlowSubsystem::BeginFlowRequest(const EPDSessionOperation Operation)
 {
 	ActiveFlowRequestId = FGuid::NewGuid();
 	ActiveFlowOperation = Operation;
+	PasswordRetryRequestId.Invalidate();
+	PasswordRetryDeadlineSeconds = -1.0;
+}
+
+void UPDGameFlowSubsystem::CapturePasswordRetryTime(const FString& Error)
+{
+	double RemainingSeconds = -1.0;
+	if (!ActiveFlowRequestId.IsValid() || !PDSessionAccess::TryGetPasswordRetrySeconds(Error, RemainingSeconds))
+	{
+		return;
+	}
+	const double Deadline = FPlatformTime::Seconds() + RemainingSeconds;
+	PasswordRetryDeadlineSeconds = PasswordRetryRequestId == ActiveFlowRequestId && PasswordRetryDeadlineSeconds >= 0.0
+		? FMath::Min(PasswordRetryDeadlineSeconds, Deadline) : Deadline;
+	PasswordRetryRequestId = ActiveFlowRequestId;
+}
+
+bool UPDGameFlowSubsystem::GetPasswordRetryRemainingSeconds(const FGuid RequestId, double& OutRemainingSeconds) const
+{
+	OutRemainingSeconds = -1.0;
+	if (!RequestId.IsValid() || RequestId != ActiveFlowRequestId || RequestId != PasswordRetryRequestId
+		|| PasswordRetryDeadlineSeconds < 0.0 || !bHasPendingJoin || !PendingJoin.Session.bRequiresPassword || bCancelJoinAfterCleanup)
+	{
+		return false;
+	}
+	OutRemainingSeconds = FMath::Max(0.0, PasswordRetryDeadlineSeconds - FPlatformTime::Seconds());
+	return true;
 }
 
 void UPDGameFlowSubsystem::HandleSessionOperationResult(const FPDSessionOperationResult& Result)
@@ -85,6 +113,10 @@ void UPDGameFlowSubsystem::PublishFailure(const EPDSessionResultCode Code, const
 	Result.Operation = Operation == EPDSessionOperation::None ? ActiveFlowOperation : Operation;
 	Result.Code = Code;
 	Result.Error = PDSessionAccess::SanitizeError(Error);
+	if (Code == EPDSessionResultCode::PasswordCooldown)
+	{
+		GetPasswordRetryRemainingSeconds(Result.RequestId, Result.PasswordRetryRemainingSeconds);
+	}
 	if (Result.Operation == EPDSessionOperation::JoinCleanup)
 	{
 		Result.OriginalCode = LastJoinFailure.Code;
