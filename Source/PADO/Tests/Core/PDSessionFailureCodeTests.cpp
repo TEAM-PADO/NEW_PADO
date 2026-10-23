@@ -9,11 +9,12 @@
 #include "OnlineSessionSettings.h"
 #include "Tests/Core/PDSessionFailureTestReceiver.h"
 #include "UObject/StrongObjectPtr.h"
+#include "UObject/UnrealType.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDSessionFailureCodeTest, "PADO.Core.Session.FailureCodes",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
-/** @brief 실제 Steam·사용자 저장 없이 코드 보존·구형 이벤트 호환·기존 참가 복구 경계를 검증합니다. */
+/** @brief 실제 Steam·사용자 저장 없이 코드 보존·폐기 API 제거·기존 참가 복구 경계를 검증합니다. */
 bool FPDSessionFailureCodeTest::RunTest(const FString& Parameters)
 {
 	TestEqual(TEXT("서버 비밀번호 오답"), PDSessionAccess::ClassifyServerRejection(PDSessionAccess::IncorrectPasswordError),
@@ -38,17 +39,37 @@ bool FPDSessionFailureCodeTest::RunTest(const FString& Parameters)
 	TStrongObjectPtr<UGameInstance> Instance(NewObject<UGameInstance>());
 	TStrongObjectPtr<UPDSessionSubsystem> Session(NewObject<UPDSessionSubsystem>(Instance.Get()));
 	TStrongObjectPtr<UPDGameFlowSubsystem> Flow(NewObject<UPDGameFlowSubsystem>(Instance.Get()));
+	/** @brief C++ 직접 호출인 완료 함수는 반영하지 않고 실제 동적 이벤트 수신 함수만 유지합니다. */
+	const FName DirectCompletionFunctions[] =
+	{
+		TEXT("HandleCreateSessionComplete"), TEXT("HandleJoinSessionComplete"), TEXT("HandleFindSessionsComplete"),
+		TEXT("HandleMenuReturnDestroyComplete"), TEXT("HandleFailedJoinDestroyComplete")
+	};
+	for (const FName Function : DirectCompletionFunctions)
+	{
+		TestNull(FString::Printf(TEXT("직접 완료 함수 반영 제거: %s"), *Function.ToString()), Flow->FindFunction(Function));
+	}
+	TestNotNull(TEXT("동적 OSS 결과 수신 함수 반영 유지"), Flow->FindFunction(TEXT("HandleSessionOperationResult")));
+	TestNotNull(TEXT("동적 출격 승인 수신 함수 반영 유지"), Flow->FindFunction(TEXT("HandleRaidStartApproved")));
+	/** @brief 폐기한 공개 API만 제거되고 현재 UI가 쓰는 결과 이벤트는 유지되는지 검사합니다. */
+	for (const FName Property : { FName(TEXT("OnCreateComplete")), FName(TEXT("OnJoinComplete")),
+		FName(TEXT("OnDestroyComplete")), FName(TEXT("OnFindComplete")) })
+	{
+		TestNull(FString::Printf(TEXT("구형 세션 완료 이벤트 제거: %s"), *Property.ToString()),
+			FindFProperty<FProperty>(Session->GetClass(), Property));
+	}
+	TestNull(TEXT("구형 비밀번호 이벤트 제거"), FindFProperty<FProperty>(Flow->GetClass(), TEXT("OnPasswordRejected")));
+	TestNull(TEXT("구형 참가 오류 조회 제거"), Flow->FindFunction(TEXT("GetLastJoinError")));
+	TestNotNull(TEXT("정거장 UI의 일반 실패 이벤트 유지"), FindFProperty<FProperty>(Flow->GetClass(), TEXT("OnFlowFailed")));
+	TestNotNull(TEXT("코드형 세션 완료 이벤트 유지"), FindFProperty<FProperty>(Session->GetClass(), TEXT("OnOperationCompleteDetailed")));
+	TestNotNull(TEXT("코드형 흐름 실패 이벤트 유지"), FindFProperty<FProperty>(Flow->GetClass(), TEXT("OnFlowFailureDetailed")));
 	TStrongObjectPtr<UPDSessionFailureTestReceiver> Receiver(NewObject<UPDSessionFailureTestReceiver>());
 	Session->OnOperationCompleteDetailed.AddDynamic(Receiver.Get(), &UPDSessionFailureTestReceiver::HandleSession);
-	Session->OnCreateComplete.AddDynamic(Receiver.Get(), &UPDSessionFailureTestReceiver::HandleLegacyOperation);
-	Session->OnJoinComplete.AddDynamic(Receiver.Get(), &UPDSessionFailureTestReceiver::HandleLegacyOperation);
-	Session->OnFindComplete.AddDynamic(Receiver.Get(), &UPDSessionFailureTestReceiver::HandleLegacySearch);
 	Flow->OnFlowFailureDetailed.AddDynamic(Receiver.Get(), &UPDSessionFailureTestReceiver::HandleFlow);
 	Flow->OnFlowFailed.AddDynamic(Receiver.Get(), &UPDSessionFailureTestReceiver::HandleLegacyFlow);
-	Flow->OnPasswordRejected.AddDynamic(Receiver.Get(), &UPDSessionFailureTestReceiver::HandleLegacyFlow);
 	Session->CreateSession(FPDSessionSettings());
-	TestEqual(TEXT("신형·구형 생성 실패 각 1회"), Receiver->SessionResults.Num(), 1);
-	TestEqual(TEXT("구형 생성 실패 유지"), Receiver->LegacyErrors.Num(), 1);
+	TestEqual(TEXT("생성 실패는 코드형 결과로 한 번 통지"), Receiver->SessionResults.Num(), 1);
+	TestEqual(TEXT("하위 세션 실패가 일반 흐름 실패로 직접 발행되지 않음"), Receiver->LegacyErrors.Num(), 0);
 	TestEqual(TEXT("문자열 추측 없이 OSS 미준비 코드"), Receiver->SessionResults.Last().Code, EPDSessionResultCode::ServiceUnavailable);
 	TestTrue(TEXT("즉시 실패에도 식별자 있음"), Receiver->SessionResults.Last().RequestId.IsValid());
 
@@ -72,7 +93,9 @@ bool FPDSessionFailureCodeTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("중복 생성 거절로 원래 흐름 단계 유지"), Flow->GetFlowState(), EPDGameFlowState::CreatingSession);
 	Session->HandleJoinComplete(TEXT("UnrelatedSession"), EOnJoinSessionCompleteResult::SessionIsFull);
 	TestTrue(TEXT("다른 세션 콜백은 현재 작업 유지"), Session->IsOperationInProgress());
+	const int32 GeneralFailuresBeforeCreate = Receiver->LegacyErrors.Num();
 	Session->HandleCreateComplete(NAME_GameSession, false);
+	TestEqual(TEXT("일반 생성 실패의 OnFlowFailed 통지 유지"), Receiver->LegacyErrors.Num(), GeneralFailuresBeforeCreate + 1);
 	TestEqual(TEXT("원래 생성 요청 실패 코드 보존"), Flow->GetLastFlowFailure().Code, EPDSessionResultCode::CreateFailed);
 	TestEqual(TEXT("상위 흐름 요청 ID 유지"), Flow->GetLastFlowFailure().RequestId, ActiveFlowId);
 	FPDSessionOperationResult Stale = Session->GetLastOperationResult();
@@ -108,10 +131,11 @@ bool FPDSessionFailureCodeTest::RunTest(const FString& Parameters)
 	Session->Operation = UPDSessionSubsystem::EOperation::Finding;
 	Session->ActiveSearch = MakeShared<FOnlineSessionSearch>();
 	Session->ActiveRequestId = FGuid::NewGuid();
+	const int32 ResultsBeforeSearch = Receiver->SessionResults.Num();
 	Session->HandleFindComplete(true);
 	TestEqual(TEXT("검색 결과 0개는 성공"), Session->GetLastOperationResult().Code, EPDSessionResultCode::Success);
 	TestTrue(TEXT("빈 검색 목록 유지"), Session->GetLastOperationResult().Sessions.IsEmpty());
-	TestEqual(TEXT("구형 검색 완료도 한 번"), Receiver->LegacySearchResults, 1);
+	TestEqual(TEXT("검색 완료는 코드형 결과로 한 번 통지"), Receiver->SessionResults.Num(), ResultsBeforeSearch + 1);
 	Flow->BeginFlowRequest(EPDSessionOperation::Search);
 	Flow->FlowState = EPDGameFlowState::SearchingSessions;
 	const int32 PreviousLegacyFailures = Receiver->LegacyErrors.Num();
@@ -138,8 +162,10 @@ bool FPDSessionFailureCodeTest::RunTest(const FString& Parameters)
 		Flow->RequestJoinStation(FPDSessionEntry());
 		TestEqual(TEXT("복구 중 거절은 상위 요청 ID를 바꾸지 않음"), Flow->GetActiveRequestId(), JoinId);
 		TestEqual(TEXT("복구 중 새 참가 거절 코드"), Flow->GetLastFlowFailure().Code, EPDSessionResultCode::OperationInProgress);
+		const int32 GeneralFailuresBeforePassword = Receiver->LegacyErrors.Num();
 		Flow->bJoinCleanupInProgress = true;
 		Flow->HandleFailedJoinDestroyComplete(true, FString());
+		TestEqual(TEXT("비밀번호 재입력 거절을 일반 실패로 중복 발행하지 않음"), Receiver->LegacyErrors.Num(), GeneralFailuresBeforePassword);
 		TestEqual(TEXT("정리 성공 뒤에만 비밀번호 재입력"), Flow->GetFlowState(), EPDGameFlowState::AwaitingPassword);
 		TestEqual(TEXT("재입력 실패 결과는 원래 참가 코드"), Flow->GetLastFlowFailure().Code, PasswordCode);
 		TestEqual(TEXT("재입력 안내는 원래 참가 ID"), Flow->GetLastFlowFailure().RequestId, JoinId);
@@ -180,7 +206,7 @@ bool FPDSessionFailureCodeTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("다섯 번째 오답도 입장 거절"), PasswordSession->ValidateActiveSessionPassword(SteamId, TEXT("Wrong1"), PasswordError));
 	const FDateTime AfterFifth = FDateTime::UtcNow();
 	const FString FifthError = PasswordError;
-	TestEqual(TEXT("다섯 번째부터 기존 UI용 대기 문구 반환"), FifthError, FString(PDSessionAccess::PasswordCooldownError));
+	TestEqual(TEXT("다섯 번째부터 엔진 경계의 대기 문구 반환"), FifthError, FString(PDSessionAccess::PasswordCooldownError));
 	TestEqual(TEXT("다섯 번째부터 대기 코드 반환"), PDSessionAccess::ClassifyServerRejection(FifthError), EPDSessionResultCode::PasswordCooldown);
 	const FDateTime RetryAllowedAt = PasswordSession->PasswordAttemptsBySteamId.FindChecked(SteamId).RetryAllowedAt;
 	TestTrue(TEXT("제한은 다섯 번째 서버 처리 시각부터 60초"), RetryAllowedAt >= BeforeFifth + FTimespan::FromSeconds(60)
@@ -199,11 +225,14 @@ bool FPDSessionFailureCodeTest::RunTest(const FString& Parameters)
 	Flow->PendingJoin.Session.bRequiresPassword = true;
 	Flow->BeginJoinRecovery(FifthError);
 	TestEqual(TEXT("실제 다섯 번째 응답의 복구 원인 보존"), Flow->GetLastJoinFailure().Code, EPDSessionResultCode::PasswordCooldown);
+	const int32 GeneralFailuresBeforeCooldown = Receiver->LegacyErrors.Num();
 	Flow->bJoinCleanupInProgress = true;
 	Flow->HandleFailedJoinDestroyComplete(true, FString());
 	TestEqual(TEXT("다섯 번째 실패도 기존 재입력 상태로 복구"), Flow->GetFlowState(), EPDGameFlowState::AwaitingPassword);
 	TestEqual(TEXT("UI용 새 결과에 다섯 번째 대기 코드 전달"), Receiver->FlowResults.Last().Code, EPDSessionResultCode::PasswordCooldown);
-	TestEqual(TEXT("기존 문자열 이벤트도 다섯 번째 대기 문구 유지"), Receiver->LegacyErrors.Last(), FifthError);
+	TestEqual(TEXT("코드형 결과의 진단 설명 유지"), Receiver->FlowResults.Last().Error, FifthError);
+	TestEqual(TEXT("내부 참가 실패 원문 유지"), Flow->LastJoinError, FifthError);
+	TestEqual(TEXT("대기 코드는 일반 실패 이벤트로 바꾸지 않음"), Receiver->LegacyErrors.Num(), GeneralFailuresBeforeCooldown);
 	Flow->CancelPendingJoin();
 
 	/** @brief 실제 서버 시계를 바꾸지 않고 이 시험 객체의 만료 시각만 과거로 설정합니다. */
