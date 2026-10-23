@@ -15,8 +15,18 @@ import unreal
 ASSET = '/Game/PADO/Player/ABP_PADOPlayer'
 GRAPH = 'AnimGraph'
 PREFIX = 'PDLayer_'
-ARMS = '((BranchFilters=((BoneName="clavicle_r",BlendDepth=3),(BoneName="clavicle_l",BlendDepth=3))))'
-UPPER = '((BranchFilters=((BoneName="spine_03",BlendDepth=3))))'
+ARMS = 'LayerSetup=((BranchFilters=((BoneName="clavicle_r",BlendDepth=3),(BoneName="clavicle_l",BlendDepth=3))))'
+UPPER = 'LayerSetup=((BranchFilters=((BoneName="spine_03",BlendDepth=3))))'
+# Aim spreads the stand-up over the whole spine with a skeleton blend mask (created by ConfigureUpperBlendCompare.py,
+# tuned in the Skeleton Editor). An empty LayerSetup entry keeps one layer for the single blend pose.
+AIM = ('BlendMode=BlendMask,BlendMasks=("/Script/Engine.BlendProfile\'/Game/PADO/GASP/Characters/UEFN_Mannequin/'
+       'Meshes/SK_UEFN_Mannequin.SK_UEFN_Mannequin:PD_AimUpperSpread\'"),LayerSetup=(())')
+AIM_COMMENT = '02 Aim: PD_AimUpperSpread mask (spine ramp), head and arms in mesh space'
+
+
+def layer_node(scope, base_curves=False):
+    extra = ',CurveBlendOption=UseBasePose' if base_curves else ''
+    return '(' + scope + ',bMeshSpaceRotationBlend=True,bBlendRootMotionBasedOnRootBone=True' + extra + ')'
 
 
 def checked(result):
@@ -93,9 +103,7 @@ def prepare(backup_dir):
 
     def blend(name, scope, x, y, comment, base_curves=False):
         clone('AnimGraphNode_LayeredBoneBlend_1', name, x, y, comment)
-        extra = ',CurveBlendOption=UseBasePose' if base_curves else ''
-        created[name] = property_line(created[name], 'Node',
-            '(LayerSetup=' + scope + ',bMeshSpaceRotationBlend=True,bBlendRootMotionBasedOnRootBone=True' + extra + ')')
+        created[name] = property_line(created[name], 'Node', layer_node(scope, base_curves))
         return name
 
     # Each stage caches its result before the base/slot branches share it.
@@ -103,7 +111,7 @@ def prepare(backup_dir):
     use('PDLayer_UseHoldBase', 'PDLayer_CacheHold', 900, -2800)
     use('PDLayer_UseHoldAim', 'PDLayer_CacheHold', 900, -2530)
     use('PDLayer_UseWeaponAim', 'AnimGraphNode_SaveCachedPose_2', 900, -2330)
-    blend('PDLayer_AimUpper', UPPER, 1200, -2530, '02 Aim: spine_03, head and arms', True)
+    blend('PDLayer_AimUpper', AIM, 1200, -2530, AIM_COMMENT, True)
     clone('AnimGraphNode_TwoWayBlend_2', 'PDLayer_AimBlend', 1550, -2800,
           'TPSAimWeight: profile strength; full-body suppression; smooth in/out')
     created['PDLayer_AimBlend'] = property_line(created['PDLayer_AimBlend'], 'BlendNode',
@@ -168,7 +176,7 @@ def prepare(backup_dir):
     (folder / 'NewBodyLayers.t3d').write_text(draft, encoding='utf-8')
     (folder / 'LayerPlan.json').write_text(json.dumps({
         'new_nodes': list(created), 'internal_edges': edges,
-        'scopes': {'Arms': ['clavicle_l', 'clavicle_r'], 'UpperBody': ['spine_03']},
+        'scopes': {'Arms': ['clavicle_l', 'clavicle_r'], 'Aim': 'PD_AimUpperSpread', 'UpperBody': ['spine_03']},
         'aim_input': 'TPSAimWeight', 'interpolation_speed': 10.0,
         'slots': {'Arms': 'arms', 'TPSUpperBody': 'upper_body', 'TPSPulse': 'arms', 'TPSFullBody': 'full_body'},
     }, indent=2), encoding='utf-8')
@@ -247,9 +255,10 @@ def verify(backup_dir):
     assert pin_links('AnimGraphNode_Slot_1', 'Source') == ['PDLayer_UseArmsUpper']
     assert pin_links('AnimGraphNode_Slot_2', 'Source') == ['PDLayer_UseUpperPulse']
     assert pin_links('AnimGraphNode_SaveCachedPose_4', 'Pose') == ['PDLayer_PulseAction']
-    for name in ['PDLayer_AimUpper', 'PDLayer_UpperAction']:
-        assert 'BoneName="spine_03"' in after[name]
-        assert 'BoneName="clavicle' not in after[name]
+    assert 'BoneName="spine_03"' in after['PDLayer_UpperAction']
+    assert 'BoneName="clavicle' not in after['PDLayer_UpperAction']
+    aim = ''.join(re.findall(r'(?m)^   Node=.*$', after['PDLayer_AimUpper']))
+    assert 'BlendMode=BlendMask' in aim and ':PD_AimUpperSpread' in aim and 'bMeshSpaceRotationBlend=True' in aim
     for name in ['AnimGraphNode_LayeredBoneBlend_1', 'PDLayer_ArmsAction', 'PDLayer_PulseAction']:
         assert all('BoneName="' + b + '"' in after[name] for b in ['clavicle_l', 'clavicle_r'])
         assert 'BoneName="spine_03"' not in after[name]

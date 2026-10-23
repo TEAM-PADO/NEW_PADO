@@ -19,6 +19,9 @@ def validate_assets():
         current = config.socket_state(mesh)
         assert all(current[k] == v for k, v in row['existing_sockets'].items())
         for name in config.GRIPS:
+            if row['weapon'] == 'Pistol' and name == 'LH_Default':
+                assert not mesh.find_socket(name), 'Pistol idle deliberately has no support-hand grip.'
+                continue
             socket = mesh.find_socket(name)
             assert str(socket.bone_name) == row['parent']
             expected = unreal.Transform()
