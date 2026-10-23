@@ -10,9 +10,6 @@
 #include "Core/Session/Struct/PDSessionOperationResult.h"
 #include "PDSessionSubsystem.generated.h"
 
-DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FPDSessionOperationComplete, bool, bSuccess, const FString&, Error);
-DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FPDSessionJoinComplete, bool, bSuccess, const FString&, ConnectString);
-DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FPDSessionSearchComplete, bool, bSuccess, const TArray<FPDSessionEntry>&, Sessions);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDSessionOperationCompleted, const FPDSessionOperationResult&, Result);
 
 /**
@@ -38,7 +35,7 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "PADO|Session")
 	void FindSessions(const FString& ProductId, int32 MaxResults = 50);
 
-	/** OnFindComplete에서 받은 세션 항목 중 하나에 참가합니다. */
+	/** 코드형 검색 완료 결과의 세션 항목 중 하나에 참가합니다. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|Session")
 	void JoinSession(const FBlueprintSessionResult& SessionResult);
 
@@ -54,7 +51,7 @@ public:
 	/** @brief 늦게 연결한 UI가 마지막 OSS 결과를 조회합니다. 캠프 입장 완료 결과는 아닙니다. */
 	UFUNCTION(BlueprintPure, Category = "PADO|Session")
 	FPDSessionOperationResult GetLastOperationResult() const { return LastOperationResult; }
-	/** @brief 기존 완료 Delegate와 같은 결과를 코드·요청 ID와 함께 제공합니다. */
+	/** @brief 세션 작업의 완료 결과를 코드·요청 ID와 함께 한 번 통지합니다. */
 	UPROPERTY(BlueprintAssignable, Category = "PADO|Session")
 	FPDSessionOperationCompleted OnOperationCompleteDetailed;
 
@@ -78,25 +75,13 @@ public:
 	/** 맵 왕복에도 유지되는 세션 단위 비밀번호 실패 제한을 적용합니다. 서버 PreLogin에서 호출합니다. */
 	bool ValidateActiveSessionPassword(const FString& SteamId, const FString& Password, FString& OutError);
 
-	UPROPERTY(BlueprintAssignable, Category = "PADO|Session")
-	FPDSessionOperationComplete OnCreateComplete;
-
-	UPROPERTY(BlueprintAssignable, Category = "PADO|Session")
-	FPDSessionJoinComplete OnJoinComplete;
-
-	UPROPERTY(BlueprintAssignable, Category = "PADO|Session")
-	FPDSessionOperationComplete OnDestroyComplete;
-
-	UPROPERTY(BlueprintAssignable, Category = "PADO|Session")
-	FPDSessionSearchComplete OnFindComplete;
-
 private:
 	friend class FPDSessionFailureCodeTest;
 	/** @brief 기존 OSS 단일 작업 수명을 사용하며 새 작업 관리자나 네트워크 요청은 만들지 않습니다. */
 	FGuid ActiveRequestId;
 	UPROPERTY(Transient)
 	FPDSessionOperationResult LastOperationResult;
-	/** @brief 결과를 값 사본으로 발행한 후 기존 Delegate도 그대로 호출합니다. */
+	/** @brief 요청별 결과를 값 사본으로 발행합니다. */
 	void PublishOperationResult(EPDSessionOperation RequestOperation, EPDSessionResultCode Code, const FString& Error = FString(),
 		const FString& ConnectString = FString(), const TArray<FPDSessionEntry>& Sessions = {}, bool bRejectedRequest = false);
 	/** @brief 기존 세션 정리 후에도 최초 참가 요청 ID를 유지하여 실제 참가를 시작합니다. */

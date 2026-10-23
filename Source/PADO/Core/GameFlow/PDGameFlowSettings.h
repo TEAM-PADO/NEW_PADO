@@ -39,7 +39,4 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Maps")
 	TSoftObjectPtr<UWorld> StationMap;
 
-	/** 기존 UI의 로딩 표시 호환용입니다. 실제 서버 출격은 선택 지역의 Level을 사용합니다. */
-	UPROPERTY(Config, EditAnywhere, Category = "Maps")
-	TSoftObjectPtr<UWorld> RaidMap;
 };

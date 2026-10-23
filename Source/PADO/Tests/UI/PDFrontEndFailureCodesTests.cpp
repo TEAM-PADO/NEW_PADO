@@ -66,7 +66,7 @@ bool FPDFrontEndFailureCodesTest::RunTest(const FString&)
 	// 구형 알림·다른 요청·프로필 작업 결과와 섞이지 않는다.
 	auto Result = Begin(EPDSessionOperation::Join);
 	VM->SetStatus(UPDFrontEndViewModel::Text(TEXT("Status.Working")));
-	Flow->OnFlowFailed.Broadcast(TEXT("The session is full.")); Flow->OnPasswordRejected.Broadcast(TEXT("incorrect"));
+	Flow->OnFlowFailed.Broadcast(TEXT("The session is full."));
 	TestTrue(TEXT("Legacy errors never complete a new subscriber request"), VM->bBusy);
 	TestEqual(TEXT("Legacy errors do not duplicate display"), VM->StatusText.ToString(), Key(TEXT("Status.Working")));
 	auto Stale = Result; Stale.RequestId = FGuid::NewGuid(); Flow->OnFlowFailureDetailed.Broadcast(Stale);

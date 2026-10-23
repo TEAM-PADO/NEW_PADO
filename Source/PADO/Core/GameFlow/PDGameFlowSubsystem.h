@@ -16,7 +16,6 @@ struct FWorldContext;
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDGameFlowStateChanged, EPDGameFlowState, NewState);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDGameFlowFailed, const FString&, Error);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDGameFlowPasswordRequired, const FPDPendingJoin&, PendingJoin);
-DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDGameFlowPasswordRejected, const FString&, Error);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDGameFlowProfileSelectionRequired, const FPDPendingJoin&, PendingJoin);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FPDGameFlowSessionSearchComplete, bool, bSuccess, const TArray<FPDSessionEntry>&, Sessions);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDGameFlowFailureDetailed, const FPDSessionOperationResult&, Result);
@@ -73,15 +72,15 @@ public:
 	bool TryHandleStationJoinDisconnect(UWorld* FailedWorld, UNetDriver* NetDriver);
 	/** 본인 캠프·레이드 서버 연결 단절만 처리하며 기존 손실·저장 정책 후 메뉴로 연결합니다. */
 	bool TryHandleSessionDisconnect(UWorld* FailedWorld, UNetDriver* NetDriver);
-	/** UI 재입력 화면에서 마지막 서버 거절 또는 참가 오류를 읽습니다. */
-	UFUNCTION(BlueprintPure, Category = "PADO|Game Flow")
-	FString GetLastJoinError() const { return LastJoinError; }
-	/** @brief 기존 문자열 API와 함께 제공하는 마지막 실패 사본입니다. */
+	/** @brief 마지막 흐름 실패의 코드·요청 ID·진단 설명을 반환합니다. */
 	UFUNCTION(BlueprintPure, Category = "PADO|Game Flow")
 	FPDSessionOperationResult GetLastFlowFailure() const { return LastFlowFailure; }
 	/** @brief 정리 실패로 덮어쓰지 않는 최초 참가 실패입니다. 새 실제 참가 시도 때 비웁니다. */
 	UFUNCTION(BlueprintPure, Category = "PADO|Game Flow")
 	FPDSessionOperationResult GetLastJoinFailure() const { return LastJoinFailure; }
+	/** @brief 같은 참가 요청의 현재 남은 초를 반환합니다. 불명·취소·다른 요청이면 false와 -1입니다. */
+	UFUNCTION(BlueprintPure, Category = "PADO|Game Flow")
+	bool GetPasswordRetryRemainingSeconds(FGuid RequestId, double& OutRemainingSeconds) const;
 	/** @brief GameFlow 요청의 ID입니다. OSS·프로필·UI 자체 요청 ID와는 독립적입니다. */
 	UFUNCTION(BlueprintPure, Category = "PADO|Game Flow")
 	FGuid GetActiveRequestId() const { return ActiveFlowRequestId; }
@@ -136,9 +135,6 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "PADO|Game Flow")
 	FPDGameFlowPasswordRequired OnPasswordRequired;
 
-	UPROPERTY(BlueprintAssignable, Category = "PADO|Game Flow")
-	FPDGameFlowPasswordRejected OnPasswordRejected;
-
 	/** 참가 후보는 유지하되 선택 프로필이 준비되지 않았을 때 데이터 선택 UI를 요청합니다. */
 	UPROPERTY(BlueprintAssignable, Category = "PADO|Game Flow")
 	FPDGameFlowProfileSelectionRequired OnProfileSelectionRequired;
@@ -156,9 +152,13 @@ private:
 	UFUNCTION()
 	void HandleSessionOperationResult(const FPDSessionOperationResult& Result);
 	void BeginFlowRequest(EPDSessionOperation Operation);
-	/** @brief 기존 실패 알림을 보존하고 새 결과는 요청별 값 사본으로 발행합니다. */
+	/** @brief 최초 수신 이후 단조 시계로 감소시키며 중복 실패가 같은 대기를 연장하지 않게 합니다. */
+	void CapturePasswordRetryTime(const FString& Error);
+	FGuid PasswordRetryRequestId;
+	double PasswordRetryDeadlineSeconds = -1.0;
+	/** @brief 코드형 실패를 발행하고 필요한 경로에만 기존 OnFlowFailed도 통지합니다. */
 	void PublishFailure(EPDSessionResultCode Code, const FString& Error, EPDSessionOperation Operation = EPDSessionOperation::None,
-		bool bPasswordEvent = false, bool bRejectedRequest = false, bool bNotifyLegacy = true, const FGuid& RequestId = FGuid());
+		bool bRejectedRequest = false, bool bNotifyLegacy = true, const FGuid& RequestId = FGuid());
 	static EPDSessionResultCode ClassifyNetworkFailure(ENetworkFailure::Type Type, const FString& Error);
 	static EPDSessionResultCode ClassifyTravelFailure(ETravelFailure::Type Type, const FString& Error);
 	FGuid ActiveFlowRequestId;
@@ -210,19 +210,14 @@ private:
 	TArray<FPDSessionEntry> DebugLastFoundSessions;
 #endif
 
-	UFUNCTION()
 	void HandleCreateSessionComplete(bool bSuccess, const FString& Error);
 
-	UFUNCTION()
 	void HandleJoinSessionComplete(bool bSuccess, const FString& ConnectString);
 
-	UFUNCTION()
 	void HandleFindSessionsComplete(bool bSuccess, const TArray<FPDSessionEntry>& Sessions);
 
-	UFUNCTION()
 	void HandleMenuReturnDestroyComplete(bool bSuccess, const FString& Error);
 	void OpenMainMenu();
-	UFUNCTION()
 	void HandleFailedJoinDestroyComplete(bool bSuccess, const FString& Error);
 	/** 정리는 한 번에 한 요청만 수행하고 성공 후에만 다음 참가를 허용합니다. */
 	void BeginJoinRecovery(const FString& Error, EPDSessionResultCode Code = EPDSessionResultCode::UnknownFailure);
