@@ -56,7 +56,7 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat")
 	FLinearColor BlockedMarkerColor = FLinearColor(.62f, .64f, .66f);
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat", meta = (ClampMin = "0", ClampMax = "1"))
-	float HitSoundVolume = .2f;
+	float HitSoundVolume = .5f;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat")
 	TObjectPtr<class USoundBase> HitSound;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat")
