@@ -106,7 +106,11 @@ void UPDFrontEndViewModel::HandleFlowFailureDetailed(const FPDSessionOperationRe
 	{
 		ResetPasswordRetryWait();
 		PasswordRetryRequestId = Result.RequestId;
-		UpdatePasswordRetryStatus();
+		double RemainingSeconds = -1.0;
+		const bool bKnown = GameFlow
+			&& GameFlow->GetPasswordRetryRemainingSeconds(Result.RequestId, RemainingSeconds);
+		ApplyPasswordRetryTime(Result.RequestId,
+			bKnown ? TOptional<double>(RemainingSeconds) : TOptional<double>());
 	}
 	if (!bAwaitingPassword && !bJoinRecoveryUi && !bSystemResult)
 	{
@@ -132,7 +136,7 @@ void UPDFrontEndViewModel::ResetPasswordRetryWait()
 
 void UPDFrontEndViewModel::ApplyPasswordRetryTime(FGuid FlowRequestId, TOptional<double> RemainingSeconds)
 {
-	// 향후 코어 시간 알림을 이 지점에 연결한다. 현 API의 코드만으로 시간을 추측하지 않는다.
+	// 같은 참가 요청에서 조회한 현재 남은 시간만 사용한다. 불명이면 시간을 추측하지 않는다.
 	if (!FlowRequestId.IsValid() || FlowRequestId != PasswordRetryRequestId || FlowRequestId != TrackedFlowRequestId
 		|| !bAwaitingPassword || bBusy || (RemainingSeconds.IsSet() && !FMath::IsFinite(RemainingSeconds.GetValue()))) return;
 	if (PasswordRetryWorld.IsValid()) PasswordRetryWorld->GetTimerManager().ClearTimer(PasswordRetryHandle);

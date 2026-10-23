@@ -19,6 +19,10 @@
 #include "Serialization/BufferArchive.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "Misc/ScopeExit.h"
+#include "Core/GameFlow/PDGameFlowSubsystem.h"
+#include "Engine/GameViewportClient.h"
+#include "Engine/LocalPlayer.h"
 
 namespace PDStationTests
 {
@@ -74,6 +78,73 @@ bool FPDStationReasonTextTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Party profile still initializing"), KeyOf(UPDStationViewModel::ReasonText(TEXT("참가자의 프로필 초기화가 진행 중입니다."))), FString(TEXT("Station.Reason.PartyProfileNotReady")));
 	TestEqual(TEXT("Station-only request"), KeyOf(UPDStationViewModel::ReasonText(TEXT("정거장에서만 요청할 수 있습니다."))), FString(TEXT("Station.Reason.NotStation")));
 	TestEqual(TEXT("Exit save failure ignores the sentence"), KeyOf(UPDStationViewModel::ReasonText(TEXT("프로필 저장에 실패했습니다."), TEXT("ExitSave"))), FString(TEXT("Station.Reason.ExitSaveFailed")));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDStationFlowFailureTest, "PADO.UI.Station.FlowFailureCodes",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPDStationFlowFailureTest::RunTest(const FString&)
+{
+	auto* Instance = NewObject<UGameInstance>(GEngine); Instance->AddToRoot(); Instance->InitializeStandalone();
+	auto* World = Instance->GetWorld();
+	auto* Viewport = NewObject<UGameViewportClient>(GEngine); Instance->GetWorldContext()->GameViewport = Viewport;
+	Viewport->Init(*Instance->GetWorldContext(), Instance, false);
+	FString Error; auto* Player = Instance->CreateLocalPlayer(0, Error, false);
+	auto* VM = NewObject<UPDStationViewModel>(); VM->AddToRoot(); VM->InitializeViewModel(Player);
+	auto* Flow = Instance->GetSubsystem<UPDGameFlowSubsystem>();
+	ON_SCOPE_EXIT { VM->DeinitializeViewModel(); VM->RemoveFromRoot(); Instance->Shutdown();
+		GEngine->DestroyWorldContext(World); World->DestroyWorld(false); Instance->RemoveFromRoot(); };
+	if (!TestNotNull(TEXT("Local GameFlow"), Flow)) return false;
+	// 소유 Controller가 없는 실제 동기 거절도 구독한 수신부가 처리한다.
+	VM->bExitRequested = VM->bRequestPending = true;
+	Flow->RequestLeaveSession();
+	TestFalse(TEXT("Synchronous leave failure releases pending UI"), VM->bRequestPending);
+	TestEqual(TEXT("Missing controller uses result code"), PDStationTests::KeyOf(VM->GetNoticeText()), FString(TEXT("Station.Reason.FlowUnavailable")));
+	FPDSessionOperationResult Result;
+	Result.RequestId = Flow->GetActiveRequestId(); Result.Operation = EPDSessionOperation::ReturnToMenu;
+	Result.Error = TEXT("Only the station host can start the raid.");
+	for (const auto& Mapping : TArray<TPair<EPDSessionResultCode, const TCHAR*>>{
+		{EPDSessionResultCode::OperationInProgress, TEXT("Station.Reason.SessionBusy")},
+		{EPDSessionResultCode::InvalidMapConfiguration, TEXT("Station.Reason.BaseUnavailable")},
+		{EPDSessionResultCode::TravelFailed, TEXT("Station.Reason.TravelFailed")},
+		{EPDSessionResultCode::ConnectionLost, TEXT("Station.Reason.Unknown")}})
+	{
+		VM->bExitRequested = VM->bRequestPending = true; Result.Code = Mapping.Key;
+		Flow->OnFlowFailureDetailed.Broadcast(Result);
+		TestEqual(TEXT("Code selects notice regardless of Error"), PDStationTests::KeyOf(VM->GetNoticeText()), FString(Mapping.Value));
+		TestTrue(TEXT("Leave failure releases both pending flags"), !VM->bExitRequested && !VM->bRequestPending);
+	}
+	VM->bExitRequested = VM->bRequestPending = true;
+	Flow->OnFlowFailed.Broadcast(TEXT("Only the station host"));
+	TestTrue(TEXT("Legacy event is no longer subscribed"), VM->bRequestPending);
+	auto Unrelated = Result; Unrelated.RequestId = FGuid::NewGuid(); Flow->OnFlowFailureDetailed.Broadcast(Unrelated);
+	TestTrue(TEXT("Stale request cannot release leave UI"), VM->bRequestPending);
+	for (const auto Operation : {EPDSessionOperation::Search, EPDSessionOperation::Join, EPDSessionOperation::Password, EPDSessionOperation::JoinCleanup})
+	{
+		Unrelated = Result; Unrelated.Operation = Operation; Flow->OnFlowFailureDetailed.Broadcast(Unrelated);
+		TestTrue(TEXT("Unrelated operation cannot release leave UI"), VM->bRequestPending);
+	}
+	// 승인 후 복귀 요청 ID가 바뀌어도 최초 Leave ID에 고정되지 않는다.
+	const auto PreviousReturn = Result;
+	VM->bExitRequested = false;
+	Flow->RequestLeaveSession();
+	Result.RequestId = Flow->GetActiveRequestId();
+	TestTrue(TEXT("Core request context changed"), Result.RequestId != PreviousReturn.RequestId);
+	VM->bExitRequested = VM->bRequestPending = true;
+	Flow->OnFlowFailureDetailed.Broadcast(PreviousReturn);
+	TestTrue(TEXT("Previous leave context cannot release current return"), VM->bRequestPending);
+	Flow->OnFlowFailureDetailed.Broadcast(Result);
+	TestFalse(TEXT("ReturnToMenu accepts the current changed request ID"), VM->bRequestPending);
+	VM->bExitRequested = VM->bRequestPending = true;
+	Unrelated = Result; Unrelated.Code = EPDSessionResultCode::Success; Flow->OnFlowFailureDetailed.Broadcast(Unrelated);
+	TestTrue(TEXT("Success is not a failure"), VM->bRequestPending);
+	Result.Operation = EPDSessionOperation::Connection; Flow->OnFlowFailureDetailed.Broadcast(Result);
+	TestFalse(TEXT("Current connection failure releases leave UI"), VM->bRequestPending);
+	VM->NoticeText = FText::GetEmpty(); Flow->OnFlowFailureDetailed.Broadcast(Result);
+	TestTrue(TEXT("Completed leave ignores duplicate failure"), VM->GetNoticeText().IsEmpty());
+	VM->DeinitializeViewModel(); VM->bExitRequested = VM->bRequestPending = true;
+	Flow->OnFlowFailureDetailed.Broadcast(Result);
+	TestTrue(TEXT("Teardown removes detailed subscription"), VM->bRequestPending);
 	return true;
 }
 

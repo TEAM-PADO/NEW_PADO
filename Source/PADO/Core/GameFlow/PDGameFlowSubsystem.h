@@ -148,6 +148,7 @@ private:
 	friend class FPDRaidPersistenceGateTest;
 	friend class FPDMainMenuFlowTest;
 	friend class FPDSessionFailureCodeTest;
+	friend class FPDFrontEndFailureCodesTest;
 	/** @brief OSS의 원본 코드를 받아 기존 완료·복구 함수를 호출합니다. UI 문자열에서 역추론하지 않습니다. */
 	UFUNCTION()
 	void HandleSessionOperationResult(const FPDSessionOperationResult& Result);
