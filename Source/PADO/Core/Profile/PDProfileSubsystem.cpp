@@ -222,6 +222,7 @@ bool UPDProfileSubsystem::BindSession(const FGuid& SessionId, FString& OutError)
 FPDPersonalItemSnapshot UPDProfileSubsystem::MakeFailedRaidSnapshot(const FPDPersonalItemSnapshot& CurrentSnapshot)
 {
 	FPDPersonalItemSnapshot FailedSnapshot = CurrentSnapshot;
+	// 창고와 안전주머니는 현재 내용 그대로 보존한다. 출격 전 내용으로 되돌리지 않는다.
 	FailedSnapshot.Inventory.Reset();
 	FailedSnapshot.Equipment.Reset();
 	FailedSnapshot.Quickslots.Reset();

@@ -61,6 +61,7 @@ namespace PDSessionProfiles
 		SortItems(Snapshot.Items.Inventory);
 		SortItems(Snapshot.Items.Equipment);
 		SortItems(Snapshot.Items.Stash);
+		SortItems(Snapshot.Items.SafePocket);
 		TArray<uint8> Bytes;
 		FMemoryWriter Writer(Bytes);
 		FObjectAndNameAsStringProxyArchive Archive(Writer, false);
@@ -79,7 +80,7 @@ bool UPDSessionProfileSubsystem::IsWithinTransportLimits(const FPDPersonalItemSn
 {
 	/** 프로토타입 창고 200칸을 포함하는 전송 상한이며 실제 슬롯 규칙은 기존 검증 API가 담당합니다. */
 	constexpr int32 MaxEntries = 512;
-	return int64(Snapshot.Inventory.Num()) + Snapshot.Equipment.Num() + Snapshot.Stash.Num() + Snapshot.Quickslots.Num() <= MaxEntries;
+	return int64(Snapshot.Inventory.Num()) + Snapshot.Equipment.Num() + Snapshot.Stash.Num() + Snapshot.SafePocket.Num() + Snapshot.Quickslots.Num() <= MaxEntries;
 }
 
 void UPDSessionProfileSubsystem::Initialize(FSubsystemCollectionBase& Collection)

@@ -91,6 +91,10 @@ struct FPDInventoryReplicatedState
 	UPROPERTY()
 	FPDItemContainer Stash;
 
+	/** 개인별 1칸 안전주머니. 휴대 무게와 사망 손실에서 제외한다. */
+	UPROPERTY()
+	FPDItemContainer SafePocket;
+
 	/** 서버가 내용을 바꿀 때마다 1씩 늘린다. 요청 결과와 화면 반영 시점을 맞추는 데 쓴다. */
 	UPROPERTY()
 	int32 Revision = 0;
@@ -248,6 +252,15 @@ public:
 	// ── 개인 창고 조회 (서버·소유 클라이언트) ─────────────────────
 
 	const FPDItemContainer& GetStash() const { return State.Stash; }
+
+	const FPDItemContainer& GetSafePocket() const { return State.SafePocket; }
+
+	UFUNCTION(BlueprintPure, Category = "PD|Inventory|SafePocket")
+	TArray<FPDItemContainerEntry> GetSafePocketEntries() const { return State.SafePocket.GetEntries(); }
+
+	/** 안전주머니와 다른 공간 사이의 이동·합치기·교환. 외부 접근 권한은 명령 컴포넌트가 검사한다. */
+	FPDInventoryCommandResult ServerExecuteSafePocketCommand(
+		const FPDInventoryCommand& Command, UPDLootContainerComponent* LootContainer = nullptr);
 
 	UFUNCTION(BlueprintPure, Category = "PD|Inventory|Stash")
 	TArray<FPDItemContainerEntry> GetStashEntries() const { return State.Stash.GetEntries(); }

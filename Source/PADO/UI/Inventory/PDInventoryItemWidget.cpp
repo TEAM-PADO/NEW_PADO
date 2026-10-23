@@ -222,7 +222,7 @@ FReply UPDInventoryItemWidget::NativeOnMouseButtonDown(const FGeometry& InGeomet
 		// 누르면 선택한다. 선택한 채 3~6번 키를 누르면 퀵슬롯에 등록한다. 끌기도 여기서 시작한다.
 		// 상자·시체의 아이템은 등록 대상이 아니라 끌기만 한다.
 		OwnerScreen->HideItemMenu();
-		if (!bFromContainer)
+		if (!bFromContainer && !bFromSafePocket)
 		{
 			OwnerScreen->SelectItem(Item, SlotIndex);
 		}
@@ -230,6 +230,11 @@ FReply UPDInventoryItemWidget::NativeOnMouseButtonDown(const FGeometry& InGeomet
 	}
 
 	// 상자·시체의 아이템에는 메뉴가 없다. 가져와서 정리한다. 창고의 아이템은 나누기만 있다.
+	if (InMouseEvent.GetEffectingButton() == EKeys::RightMouseButton && bFromSafePocket)
+	{
+		OwnerScreen->WithdrawSafePocket(Item, true);
+		return FReply::Handled();
+	}
 	if (InMouseEvent.GetEffectingButton() == EKeys::RightMouseButton && (!bFromContainer || bStashTile))
 	{
 		if (bStashTile)
@@ -252,6 +257,11 @@ FReply UPDInventoryItemWidget::NativeOnMouseButtonDoubleClick(const FGeometry& I
 	UPDInventoryScreenWidget* OwnerScreen = Screen.Get();
 	if (OwnerScreen && !bUnrevealed && InMouseEvent.GetEffectingButton() == EKeys::LeftMouseButton)
 	{
+		if (bFromSafePocket)
+		{
+			OwnerScreen->WithdrawSafePocket(Item, InMouseEvent.IsShiftDown());
+			return FReply::Handled();
+		}
 		OwnerScreen->QuickMove(Item, SlotIndex, bFromContainer);
 		return FReply::Handled();
 	}
@@ -275,7 +285,13 @@ void UPDInventoryItemWidget::NativeOnDragDetected(
 		return;
 	}
 	OutOperation = OwnerScreen ? OwnerScreen->BeginDrag(Item, SlotIndex, false, bFromContainer)
-		: OnExternalDrag.IsBound() ? OnExternalDrag.Execute(Item, SlotIndex) : nullptr;}
+		: OnExternalDrag.IsBound() ? OnExternalDrag.Execute(Item, SlotIndex) : nullptr;
+	if (UPDInventoryDragDropOperation* Drag = Cast<UPDInventoryDragDropOperation>(OutOperation))
+	{
+		Drag->bFromSafePocket = bFromSafePocket;
+		Drag->bChooseQuantity = InMouseEvent.IsShiftDown();
+	}
+}
 
 void UPDInventoryItemWidget::NativeOnMouseEnter(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
 {

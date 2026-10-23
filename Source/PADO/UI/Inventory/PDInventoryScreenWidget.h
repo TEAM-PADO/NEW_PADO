@@ -66,6 +66,9 @@ public:
 
 	/** 인벤토리 슬롯에 놓는다. 옮기기·합치기·바꾸기·해제·장착 맞바꾸기 중 맞는 요청을 보낸다. */
 	bool DropOnInventorySlot(UPDInventoryDragDropOperation& Operation, int32 TargetSlot, bool bForceSwap);
+	bool CanDropOnSafePocket(const UPDInventoryDragDropOperation& Operation) const;
+	bool DropOnSafePocket(UPDInventoryDragDropOperation& Operation, bool bForceSwap);
+	void WithdrawSafePocket(const FPDItemInstance& Item, bool bChooseQuantity = false);
 
 	bool CanDropOnEquipmentSlot(const UPDInventoryDragDropOperation& Operation, int32 EquipmentSlot) const;
 
@@ -261,6 +264,7 @@ private:
 
 	/** 요청을 보낸다. 다른 요청을 기다리는 중이면 보내지 않고 false다. */
 	bool Submit(const FPDInventoryCommand& Command);
+	bool TransferSafePocket(const UPDInventoryDragDropOperation& Operation, EPDInventoryLocation Target, int32 TargetSlot, bool bForceSwap);
 	void ClearPending();
 
 	void ShowStatus(const FText& Message);
@@ -298,6 +302,11 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UPDInventorySectionWidget> BagSection;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UPDInventorySectionWidget> SafePocketSection;
+	UPROPERTY(Transient)
+	TObjectPtr<UPDInventorySlotGridWidget> SafePocketGrid;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UPDInventorySlotGridWidget> BagGrid;

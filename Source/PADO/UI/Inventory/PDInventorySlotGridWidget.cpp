@@ -48,6 +48,20 @@ void UPDInventorySlotGridWidget::SetScreen(UPDInventoryScreenWidget* InScreen)
 	Screen = InScreen;
 }
 
+void UPDInventorySlotGridWidget::RefreshSafePocket(const UPDInventoryComponent& Inventory, float InCellSize)
+{
+	bSafePocketGrid = true;
+	bContainerGrid = false;
+	SlotOffset = 0;
+	SetColumnOverride(1);
+	const TSubclassOf<UPDInventoryItemWidget> ItemClass = PrepareRefresh(Inventory.GetSafePocket(), InCellSize, 1);
+	if (!ItemClass) return;
+	for (const FPDItemContainerEntry& Entry : Inventory.GetSafePocketEntries())
+	{
+		AddItemTile(ItemClass, Entry.Item, Entry.SlotIndex)->SetSafePocketState();
+	}
+}
+
 void UPDInventorySlotGridWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
@@ -415,7 +429,7 @@ void UPDInventorySlotGridWidget::UpdatePreview(
 		return;
 	}
 
-	const bool bValid = bContainerGrid
+	const bool bValid = bSafePocketGrid ? OwnerScreen->CanDropOnSafePocket(Operation) : bContainerGrid
 		? OwnerScreen->CanDropOnContainerSlot(Operation, SlotIndex, InDragDropEvent.IsControlDown())
 		: OwnerScreen->CanDropOnInventorySlot(Operation, SlotIndex, InDragDropEvent.IsControlDown());
 	PreviewSlot->SetPosition(GetSlotPosition(SlotIndex - SlotOffset));
@@ -501,7 +515,7 @@ bool UPDInventorySlotGridWidget::NativeOnDrop(
 	{
 		return false;
 	}
-	return bContainerGrid
+	return bSafePocketGrid ? OwnerScreen->DropOnSafePocket(*Operation, InDragDropEvent.IsControlDown()) : bContainerGrid
 		? OwnerScreen->DropOnContainerSlot(*Operation, SlotIndex, InDragDropEvent.IsControlDown())
 		: OwnerScreen->DropOnInventorySlot(*Operation, SlotIndex, InDragDropEvent.IsControlDown());
 }

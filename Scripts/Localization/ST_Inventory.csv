@@ -1,5 +1,8 @@
 Key,SourceString
 Inventory.Title,인벤토리
+SafePocket.Title,안전주머니  {0}/1칸
+SafePocket.Hint,무게 제외 · 사망 시 보존. 드래그로 이동·교환하며 Shift+드래그로 수량을 선택합니다. 우클릭으로 꺼낼 수량을 선택합니다.
+SafePocket.TransferTitle,안전주머니 아이템 이동
 Equipment.Title,장비
 Equipment.Primary,주무기 [1]
 Equipment.Secondary,보조무기 [2]

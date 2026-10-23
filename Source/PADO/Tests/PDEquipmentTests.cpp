@@ -246,7 +246,7 @@ bool FPDEquipmentContainerTest::RunTest(const FString& Parameters)
 	FPDPersonalItemSnapshot Legacy;
 	Legacy.Version = 1;
 	TestTrue(TEXT("Legacy weapon-only snapshot accepted"), Restored->ServerApplySnapshot(Legacy, F.Error));
-	TestEqual(TEXT("New snapshots use v2"), Restored->MakeSnapshot().Version, 2);
+	TestEqual(TEXT("New snapshots use current version"), Restored->MakeSnapshot().Version, FPDPersonalItemSnapshot::CurrentVersion);
 	return true;
 }
 

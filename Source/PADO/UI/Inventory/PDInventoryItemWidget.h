@@ -57,6 +57,7 @@ public:
 
 	/** 창고 컬럼의 타일로 쓴다. 내 물건이라 다 보이고, 끌기·더블클릭과 우클릭 나누기가 된다. */
 	void SetStashState();
+	void SetSafePocketState() { bFromSafePocket = true; }
 
 	const FPDItemInstance& GetItem() const { return Item; }
 	int32 GetSlotIndex() const { return SlotIndex; }
@@ -109,6 +110,7 @@ private:
 
 	/** 창고 컬럼의 타일이다. */
 	bool bStashTile = false;
+	bool bFromSafePocket = false;
 
 	/** 정체를 아직 모른다. */
 	bool bUnrevealed = false;
