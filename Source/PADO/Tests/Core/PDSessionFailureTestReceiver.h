@@ -4,7 +4,7 @@
 #include "Core/Session/Struct/PDSessionOperationResult.h"
 #include "PDSessionFailureTestReceiver.generated.h"
 
-/** @brief 기존 Blueprint Delegate와 코드형 결과가 같은 요청을 통지하는지 관찰합니다. */
+/** @brief 코드형 결과와 유지 중인 일반 흐름 실패 이벤트의 통지를 관찰합니다. */
 UCLASS()
 class UPDSessionFailureTestReceiver : public UObject
 {
@@ -14,16 +14,11 @@ public:
 	TArray<FPDSessionOperationResult> SessionResults;
 	TArray<FPDSessionOperationResult> FlowResults;
 	TArray<FString> LegacyErrors;
-	int32 LegacySearchResults = 0;
 
 	UFUNCTION()
 	void HandleSession(const FPDSessionOperationResult& Result) { SessionResults.Add(Result); }
 	UFUNCTION()
 	void HandleFlow(const FPDSessionOperationResult& Result) { FlowResults.Add(Result); }
 	UFUNCTION()
-	void HandleLegacyOperation(bool bSuccess, const FString& Error) { LegacyErrors.Add(Error); }
-	UFUNCTION()
 	void HandleLegacyFlow(const FString& Error) { LegacyErrors.Add(Error); }
-	UFUNCTION()
-	void HandleLegacySearch(bool bSuccess, const TArray<FPDSessionEntry>& Results) { ++LegacySearchResults; }
 };

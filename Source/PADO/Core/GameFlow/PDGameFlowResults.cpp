@@ -76,7 +76,7 @@ void UPDGameFlowSubsystem::HandleSessionOperationResult(const FPDSessionOperatio
 }
 
 void UPDGameFlowSubsystem::PublishFailure(const EPDSessionResultCode Code, const FString& Error,
-	const EPDSessionOperation Operation, const bool bPasswordEvent, const bool bRejectedRequest, const bool bNotifyLegacy,
+	const EPDSessionOperation Operation, const bool bRejectedRequest, const bool bNotifyLegacy,
 	const FGuid& RequestId)
 {
 	FPDSessionOperationResult Result;
@@ -90,12 +90,8 @@ void UPDGameFlowSubsystem::PublishFailure(const EPDSessionResultCode Code, const
 		Result.OriginalCode = LastJoinFailure.Code;
 	}
 	LastFlowFailure = Result;
-	/** 기존 구독자의 문장·시점은 유지하고 새 구독자는 이 결과 사본만 처리합니다. */
-	if (bNotifyLegacy && bPasswordEvent)
-	{
-		OnPasswordRejected.Broadcast(Error);
-	}
-	else if (bNotifyLegacy)
+	/** 정거장 UI가 사용하는 기존 일반 실패 알림의 문장·시점을 유지합니다. */
+	if (bNotifyLegacy)
 	{
 		OnFlowFailed.Broadcast(Error);
 	}

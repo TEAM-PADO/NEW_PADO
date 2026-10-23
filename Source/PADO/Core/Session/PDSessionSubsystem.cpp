@@ -820,17 +820,8 @@ void UPDSessionSubsystem::PublishOperationResult(const EPDSessionOperation Reque
 	Result.ConnectString = ConnectString;
 	Result.Sessions = Sessions;
 	LastOperationResult = Result;
-	/** 새 경로는 원본 코드와 요청 ID를 받습니다. 이후 기존 이벤트도 같은 값 사본으로 유지합니다. */
+	/** 원본 코드와 요청 ID를 포함한 결과 사본을 한 번 전달합니다. */
 	OnOperationCompleteDetailed.Broadcast(Result);
-	const bool bSuccess = Code == EPDSessionResultCode::Success;
-	switch (RequestOperation)
-	{
-	case EPDSessionOperation::Create: OnCreateComplete.Broadcast(bSuccess, Error); break;
-	case EPDSessionOperation::Join: OnJoinComplete.Broadcast(bSuccess, bSuccess ? ConnectString : Error); break;
-	case EPDSessionOperation::Search: OnFindComplete.Broadcast(bSuccess, Sessions); break;
-	case EPDSessionOperation::Destroy: OnDestroyComplete.Broadcast(bSuccess, Error); break;
-	default: break;
-	}
 }
 
 void UPDSessionSubsystem::FailCreate(const FString& Error, const EPDSessionResultCode Code, const bool bRejectedRequest)
