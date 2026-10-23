@@ -10,6 +10,7 @@
 #include "Tests/Core/PDSessionFailureTestReceiver.h"
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/UnrealType.h"
+#include "HAL/PlatformTime.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDSessionFailureCodeTest, "PADO.Core.Session.FailureCodes",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -28,6 +29,28 @@ bool FPDSessionFailureCodeTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("일반 단어를 서버 오류로 오분류하지 않음"), PDSessionAccess::ClassifyServerRejection(TEXT("A full texture cache or incorrect file is unrelated.")),
 		EPDSessionResultCode::UnknownFailure);
 	TestEqual(TEXT("알 수 없는 서버 문자열"), PDSessionAccess::ClassifyServerRejection(TEXT("Unrecognized remote failure")), EPDSessionResultCode::UnknownFailure);
+	/** @brief 접속 전 거절 메시지의 시간 필드는 서버와 클라이언트가 같은 형식으로 검증합니다. */
+	double RemainingSeconds = 123.0;
+	const FString TimedCooldown = PDSessionAccess::MakePasswordCooldownError(12.345);
+	TestEqual(TEXT("시간이 있는 대기도 같은 코드"), PDSessionAccess::ClassifyServerRejection(TimedCooldown), EPDSessionResultCode::PasswordCooldown);
+	TestTrue(TEXT("엔진 접두사가 있는 시간 해석"), PDSessionAccess::TryGetPasswordRetrySeconds(
+		FString(TEXT("PreLogin failure: ")) + TimedCooldown, RemainingSeconds));
+	TestTrue(TEXT("남은 밀리초의 왕복 보존"), FMath::IsNearlyEqual(RemainingSeconds, 12.345, 0.0011));
+	TestFalse(TEXT("시간 없는 기존 서버 응답은 추정하지 않음"), PDSessionAccess::TryGetPasswordRetrySeconds(PDSessionAccess::PasswordCooldownError, RemainingSeconds));
+	TestEqual(TEXT("시간 불명은 -1"), RemainingSeconds, -1.0);
+	for (const TCHAR* InvalidValue : { TEXT(""), TEXT("-1"), TEXT("+1"), TEXT("NaN"), TEXT("inf"), TEXT("1.5"),
+		TEXT("60001"), TEXT("99999999999999"), TEXT("1000 PDRetryAfterMs=2000"), TEXT("1000x") })
+	{
+		const FString InvalidError = FString(PDSessionAccess::PasswordCooldownError) + PDSessionAccess::PasswordRetryMetadata + InvalidValue;
+		TestFalse(FString::Printf(TEXT("손상된 시간 거절: %s"), InvalidValue), PDSessionAccess::TryGetPasswordRetrySeconds(InvalidError, RemainingSeconds));
+		TestEqual(TEXT("손상된 시간도 불명 처리"), RemainingSeconds, -1.0);
+		TestEqual(TEXT("시간 손상으로 서버 대기 안내를 잃지 않음"), PDSessionAccess::ClassifyServerRejection(InvalidError), EPDSessionResultCode::PasswordCooldown);
+	}
+	TestFalse(TEXT("다른 거절의 가짜 시간은 무시"), PDSessionAccess::TryGetPasswordRetrySeconds(
+		FString(PDSessionAccess::IncorrectPasswordError) + PDSessionAccess::PasswordRetryMetadata + TEXT("1000"), RemainingSeconds));
+	TestTrue(TEXT("0초 필드 허용"), PDSessionAccess::TryGetPasswordRetrySeconds(PDSessionAccess::MakePasswordCooldownError(0.0), RemainingSeconds));
+	TestEqual(TEXT("0초는 시간 불명이 아닌 만료"), RemainingSeconds, 0.0);
+	TestEqual(TEXT("범위 밖 생성 요청은 기존 문구만 반환"), PDSessionAccess::MakePasswordCooldownError(61.0), FString(PDSessionAccess::PasswordCooldownError));
 	TestEqual(TEXT("연결 시간 초과는 엔진 코드로 분류"), UPDGameFlowSubsystem::ClassifyNetworkFailure(ENetworkFailure::ConnectionTimeout, TEXT("localized")),
 		EPDSessionResultCode::ConnectionTimeout);
 	TestEqual(TEXT("서버 정원 거절은 포괄 네트워크 오류보다 우선"), UPDGameFlowSubsystem::ClassifyNetworkFailure(ENetworkFailure::PendingConnectionFailure, TEXT("The session is full.")),
@@ -206,7 +229,8 @@ bool FPDSessionFailureCodeTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("다섯 번째 오답도 입장 거절"), PasswordSession->ValidateActiveSessionPassword(SteamId, TEXT("Wrong1"), PasswordError));
 	const FDateTime AfterFifth = FDateTime::UtcNow();
 	const FString FifthError = PasswordError;
-	TestEqual(TEXT("다섯 번째부터 엔진 경계의 대기 문구 반환"), FifthError, FString(PDSessionAccess::PasswordCooldownError));
+	TestTrue(TEXT("다섯 번째부터 서버 시간 전달"), PDSessionAccess::TryGetPasswordRetrySeconds(FifthError, RemainingSeconds));
+	TestEqual(TEXT("다섯 번째 제한은 60초"), RemainingSeconds, PDSessionAccess::PasswordRetryDelaySeconds);
 	TestEqual(TEXT("다섯 번째부터 대기 코드 반환"), PDSessionAccess::ClassifyServerRejection(FifthError), EPDSessionResultCode::PasswordCooldown);
 	const FDateTime RetryAllowedAt = PasswordSession->PasswordAttemptsBySteamId.FindChecked(SteamId).RetryAllowedAt;
 	TestTrue(TEXT("제한은 다섯 번째 서버 처리 시각부터 60초"), RetryAllowedAt >= BeforeFifth + FTimespan::FromSeconds(60)
@@ -215,6 +239,10 @@ bool FPDSessionFailureCodeTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("대기 중 정답도 대기 코드"), PDSessionAccess::ClassifyServerRejection(PasswordError), EPDSessionResultCode::PasswordCooldown);
 	TestFalse(TEXT("대기 중 반복 오답도 거절"), PasswordSession->ValidateActiveSessionPassword(SteamId, TEXT("Wrong1"), PasswordError));
 	TestTrue(TEXT("대기 중 재시도는 종료 시각을 연장하지 않음"), PasswordSession->PasswordAttemptsBySteamId.FindChecked(SteamId).RetryAllowedAt == RetryAllowedAt);
+	PasswordSession->PasswordAttemptsBySteamId.FindChecked(SteamId).RetryAllowedAt = FDateTime::UtcNow() + FTimespan::FromSeconds(19);
+	TestFalse(TEXT("남은 대기 중 정답도 계속 거절"), PasswordSession->ValidateActiveSessionPassword(SteamId, CorrectPassword, PasswordError));
+	TestTrue(TEXT("재시도 응답도 남은 시간 제공"), PDSessionAccess::TryGetPasswordRetrySeconds(PasswordError, RemainingSeconds));
+	TestTrue(TEXT("재시도가 60초로 시간을 되돌리지 않음"), RemainingSeconds > 0.0 && RemainingSeconds <= 19.001);
 	TestTrue(TEXT("다른 Steam ID의 정답은 허용"), PasswordSession->ValidateActiveSessionPassword(TEXT("OtherPasswordOwner"), CorrectPassword, PasswordError));
 	TestTrue(TEXT("다른 ID의 성공으로 본인 제한은 해제되지 않음"), PasswordSession->PasswordAttemptsBySteamId.Contains(SteamId));
 	TestFalse(TEXT("빈 Steam ID 거절"), PasswordSession->ValidateActiveSessionPassword(FString(), CorrectPassword, PasswordError));
@@ -230,9 +258,43 @@ bool FPDSessionFailureCodeTest::RunTest(const FString& Parameters)
 	Flow->HandleFailedJoinDestroyComplete(true, FString());
 	TestEqual(TEXT("다섯 번째 실패도 기존 재입력 상태로 복구"), Flow->GetFlowState(), EPDGameFlowState::AwaitingPassword);
 	TestEqual(TEXT("UI용 새 결과에 다섯 번째 대기 코드 전달"), Receiver->FlowResults.Last().Code, EPDSessionResultCode::PasswordCooldown);
+	TestTrue(TEXT("같은 코드형 알림에 남은 시간 포함"), Receiver->FlowResults.Last().PasswordRetryRemainingSeconds > 0.0
+		&& Receiver->FlowResults.Last().PasswordRetryRemainingSeconds <= 60.0);
+	const FGuid CooldownRequestId = Flow->GetActiveRequestId();
+	TestTrue(TEXT("수신 요청 ID로 시간 조회"), Flow->GetPasswordRetryRemainingSeconds(CooldownRequestId, RemainingSeconds));
+	const double InitialRemainingSeconds = RemainingSeconds;
+	Flow->CapturePasswordRetryTime(FifthError);
+	TestTrue(TEXT("중복 엔진 실패 수신 뒤 조회"), Flow->GetPasswordRetryRemainingSeconds(CooldownRequestId, RemainingSeconds));
+	TestTrue(TEXT("중복 수신이 대기를 연장하지 않음"), RemainingSeconds <= InitialRemainingSeconds);
+	Flow->PasswordRetryDeadlineSeconds -= 7.0;
+	Flow->bJoinRecoveryActive = true;
+	Flow->bJoinCleanupInProgress = true;
+	Flow->HandleFailedJoinDestroyComplete(false, TEXT("cleanup retry"));
+	TestTrue(TEXT("정리 실패 후에도 기존 대기 유지"), Flow->GetPasswordRetryRemainingSeconds(CooldownRequestId, RemainingSeconds));
+	TestTrue(TEXT("정리 지연 차감"), RemainingSeconds <= InitialRemainingSeconds - 7.0);
+	Flow->bPasswordReentryAfterCleanup = true;
+	Flow->bJoinCleanupInProgress = true;
+	Flow->HandleFailedJoinDestroyComplete(true, FString());
+	TestTrue(TEXT("정리 재시도 성공 시 줄어든 시간을 통지"), Receiver->FlowResults.Last().PasswordRetryRemainingSeconds > 0.0
+		&& Receiver->FlowResults.Last().PasswordRetryRemainingSeconds <= InitialRemainingSeconds - 7.0);
 	TestEqual(TEXT("코드형 결과의 진단 설명 유지"), Receiver->FlowResults.Last().Error, FifthError);
 	TestEqual(TEXT("내부 참가 실패 원문 유지"), Flow->LastJoinError, FifthError);
-	TestEqual(TEXT("대기 코드는 일반 실패 이벤트로 바꾸지 않음"), Receiver->LegacyErrors.Num(), GeneralFailuresBeforeCooldown);
+	TestEqual(TEXT("정리 실패만 일반 실패로 통지"), Receiver->LegacyErrors.Num(), GeneralFailuresBeforeCooldown + 1);
+	TestFalse(TEXT("다른 요청의 시간 조회 거절"), Flow->GetPasswordRetryRemainingSeconds(FGuid::NewGuid(), RemainingSeconds));
+	TestEqual(TEXT("잘못된 요청 조회는 -1"), RemainingSeconds, -1.0);
+	Flow->PasswordRetryDeadlineSeconds = FPlatformTime::Seconds() - 1.0;
+	TestTrue(TEXT("만료도 같은 요청에서 조회 가능"), Flow->GetPasswordRetryRemainingSeconds(CooldownRequestId, RemainingSeconds));
+	TestEqual(TEXT("만료는 0초"), RemainingSeconds, 0.0);
+	Flow->CancelPendingJoin();
+	TestFalse(TEXT("취소 후 늦은 조회 거절"), Flow->GetPasswordRetryRemainingSeconds(CooldownRequestId, RemainingSeconds));
+	Flow->bHasPendingJoin = true;
+	Flow->PendingJoin.Session.bRequiresPassword = true;
+	Flow->BeginFlowRequest(EPDSessionOperation::Join);
+	TestFalse(TEXT("새 시도에 이전 시간 누출 없음"), Flow->GetPasswordRetryRemainingSeconds(Flow->GetActiveRequestId(), RemainingSeconds));
+	Flow->BeginJoinRecovery(PDSessionAccess::PasswordCooldownError);
+	Flow->bJoinCleanupInProgress = true;
+	Flow->HandleFailedJoinDestroyComplete(true, FString());
+	TestEqual(TEXT("구형 응답은 코드형 결과에서도 시간 불명"), Receiver->FlowResults.Last().PasswordRetryRemainingSeconds, -1.0);
 	Flow->CancelPendingJoin();
 
 	/** @brief 실제 서버 시계를 바꾸지 않고 이 시험 객체의 만료 시각만 과거로 설정합니다. */
