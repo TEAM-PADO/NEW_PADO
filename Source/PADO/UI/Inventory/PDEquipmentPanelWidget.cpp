@@ -7,6 +7,12 @@
 #include "PADO/Inventory/PDInventoryComponent.h"
 #include "UI/Inventory/PDEquipmentSlotWidget.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
+#include "Blueprint/WidgetTree.h"
+#include "Components/Border.h"
+#include "Components/ScrollBox.h"
+#include "Components/ScrollBoxSlot.h"
+#include "UI/Inventory/PDInventoryLayout.h"
+#include "UI/Inventory/PDInventoryUISettings.h"
 
 void UPDEquipmentPanelWidget::NativeOnInitialized()
 {
@@ -28,6 +34,34 @@ void UPDEquipmentPanelWidget::NativeOnInitialized()
 
 	Slot_PrimaryWeapon->Configure(0, PDInventoryUI::GetText(TEXT("Equipment.Primary")));
 	Slot_SecondaryWeapon->Configure(1, PDInventoryUI::GetText(TEXT("Equipment.Secondary")));
+
+	UScrollBox* Slots = WidgetTree->ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("EquipmentSlotsScroll"));
+	Slots->SetConsumeMouseWheel(EConsumeMouseWheel::WhenScrollingPossible);
+	Slots->SetAllowOverscroll(false);
+	const TArray<UPDEquipmentSlotWidget*> OrderedSlots = {Slot_Headwear, Slot_Backpack, Slot_UpperBody, Slot_PrimaryWeapon, Slot_SecondaryWeapon};
+	for (UPDEquipmentSlotWidget* SlotWidget : OrderedSlots)
+	{
+		SlotWidget->RemoveFromParent();
+		UScrollBoxSlot* Entry = Cast<UScrollBoxSlot>(Slots->AddChild(SlotWidget));
+		Entry->SetHorizontalAlignment(HAlign_Left);
+		Entry->SetPadding(FMargin(0, 0, 0, GetDefault<UPDInventoryUISettings>()->SectionSpacing));
+	}
+	if (Text_PanelTitle)
+		WidgetTree->RootWidget = PDInventoryLayout::MakePanel(*WidgetTree, *Text_PanelTitle, *Slots, PDInventoryUI::GetTheme(this));
+	SetCellSize(GetDefault<UPDInventoryUISettings>()->CellSize);
+}
+
+void UPDEquipmentPanelWidget::NativePreConstruct()
+{
+	Super::NativePreConstruct();
+	if (Text_PanelTitle)
+		if (UBorder* Frame = Cast<UBorder>(WidgetTree->RootWidget))
+			PDInventoryLayout::ApplyPanelTheme(*Frame, *Text_PanelTitle, PDInventoryUI::GetTheme(this));
+}
+
+void UPDEquipmentPanelWidget::SetCellSize(const float CellSize)
+{
+	for (UPDEquipmentSlotWidget* SlotWidget : GetEquipmentSlots()) SlotWidget->SetCellSize(CellSize);
 }
 
 void UPDEquipmentPanelWidget::SetScreen(UPDInventoryScreenWidget* InScreen)

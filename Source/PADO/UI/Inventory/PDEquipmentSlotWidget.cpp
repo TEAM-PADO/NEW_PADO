@@ -6,6 +6,14 @@
 #include "Components/Border.h"
 #include "Components/Image.h"
 #include "Components/TextBlock.h"
+#include "Blueprint/WidgetTree.h"
+#include "Components/Overlay.h"
+#include "Components/OverlaySlot.h"
+#include "Components/ScaleBox.h"
+#include "Components/SizeBox.h"
+#include "Components/VerticalBox.h"
+#include "Components/VerticalBoxSlot.h"
+#include "UI/Inventory/PDInventoryUISettings.h"
 #include "Engine/Texture2D.h"
 #include "PADO/Item/Definition/PDItemDefinition.h"
 #include "UI/Inventory/PDInventoryDragDropOperation.h"
@@ -16,6 +24,33 @@
 void UPDEquipmentSlotWidget::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
+	Text_SlotName->RemoveFromParent();
+	Border_Slot->RemoveFromParent();
+	Image_Icon->RemoveFromParent();
+	UVerticalBox* Layout = WidgetTree->ConstructWidget<UVerticalBox>();
+	Layout->AddChildToVerticalBox(Text_SlotName)->SetPadding(FMargin(0, 0, 0, 6));
+	SlotSize = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("EquipmentSlotSize"));
+	Layout->AddChildToVerticalBox(SlotSize)->SetHorizontalAlignment(HAlign_Left);
+	SlotSize->SetContent(Border_Slot);
+	Border_Slot->SetPadding(FMargin(0));
+	Border_Slot->SetVisibility(ESlateVisibility::Visible);
+	UOverlay* Occupied = WidgetTree->ConstructWidget<UOverlay>();
+	Border_Slot->SetContent(Occupied);
+	Panel_Occupied = Occupied;
+	UScaleBox* IconScale = WidgetTree->ConstructWidget<UScaleBox>();
+	IconScale->SetStretch(EStretch::ScaleToFit);
+	Occupied->AddChildToOverlay(IconScale)->SetPadding(FMargin(6));
+	IconScale->SetContent(Image_Icon);
+	if (Text_ItemName)
+	{
+		Text_ItemName->RemoveFromParent();
+		Text_ItemName->SetAutoWrapText(true);
+		UOverlaySlot* NameSlot = Occupied->AddChildToOverlay(Text_ItemName);
+		NameSlot->SetVerticalAlignment(VAlign_Bottom);
+		NameSlot->SetPadding(FMargin(4));
+	}
+	WidgetTree->RootWidget = Layout;
+	SetCellSize(GetDefault<UPDInventoryUISettings>()->CellSize);
 	SetItem(nullptr, false);
 }
 
@@ -23,7 +58,38 @@ void UPDEquipmentSlotWidget::NativePreConstruct()
 {
 	// 테마가 이름표를 기본 색으로 칠하므로 손에 든 칸 강조를 다시 얹는다.
 	Super::NativePreConstruct();
+	const UPDUITheme& Theme = PDInventoryUI::GetTheme(this);
+	FSlateBrush CellBrush;
+	CellBrush.DrawAs = ESlateBrushDrawType::RoundedBox;
+	CellBrush.OutlineSettings.RoundingType = ESlateBrushRoundingType::FixedRadius;
+	CellBrush.OutlineSettings.CornerRadii = FVector4(2);
+	CellBrush.OutlineSettings.Width = 1;
+	CellBrush.OutlineSettings.Color = Theme.Line;
+	Border_Slot->SetBrush(CellBrush);
+	RestoreSlotColor();
+	if (Text_SlotName)
+	{
+		auto Font = Text_SlotName->GetFont();
+		Font.Size = PDInventoryUI::GetTheme(this).BodyFontSize;
+		Text_SlotName->SetFont(Font);
+		Text_SlotName->SetColorAndOpacity(PDInventoryUI::GetTheme(this).Foreground);
+	}
 	RefreshLabelColor();
+}
+
+void UPDEquipmentSlotWidget::SetCellSize(const float CellSize)
+{
+	LayoutCellSize = CellSize;
+	if (SlotSize)
+	{
+		const bool bWeapon = UPDInventoryComponent::IsWeaponSlot(EquipmentSlot);
+		SlotSize->SetWidthOverride(PDInventoryUI::GetSlotPaintSize(CellSize * (bWeapon ? 3.0f : 1.0f)));
+		SlotSize->SetHeightOverride(PDInventoryUI::GetSlotPaintSize(CellSize));
+		if (Text_ItemName)
+		{
+			Text_ItemName->SetWrapTextAt(PDInventoryUI::GetSlotPaintSize(CellSize * (bWeapon ? 3.f : 1.f)) - 8.f);
+		}
+	}
 }
 
 void UPDEquipmentSlotWidget::SetScreen(UPDInventoryScreenWidget* InScreen)
@@ -35,6 +101,7 @@ void UPDEquipmentSlotWidget::Configure(const int32 InEquipmentSlot, const FText&
 {
 	EquipmentSlot = InEquipmentSlot;
 	SlotName = InSlotName;
+	SetCellSize(LayoutCellSize);
 	RefreshLabel();
 }
 
@@ -66,6 +133,9 @@ void UPDEquipmentSlotWidget::SetItem(const FPDItemInstance* InItem, const bool b
 				: FText::Format(PDInventoryUI::GetText(TEXT("Equipment.ItemFormat")), PDInventoryUI::GetDisplayName(Definition, Item), CornerText);
 		}
 		Text_ItemName->SetText(ItemText);
+		// 아이콘이 아직 없는 장비도 이름으로 착용 상태를 읽을 수 있다.
+		Text_ItemName->SetVisibility(UPDInventoryComponent::IsWeaponSlot(EquipmentSlot) || !Definition || !Definition->Icon.Get()
+			? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	}
 
 	if (Panel_Occupied)
@@ -100,7 +170,7 @@ void UPDEquipmentSlotWidget::RefreshLabel()
 
 void UPDEquipmentSlotWidget::RestoreSlotColor()
 {
-	Border_Slot->SetBrushColor(PDInventoryUI::GetBodyColor(PDInventoryUI::GetTheme(this)));
+	Border_Slot->SetBrushColor(PDInventoryUI::GetCellColor(PDInventoryUI::GetTheme(this)));
 }
 
 FReply UPDEquipmentSlotWidget::NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
