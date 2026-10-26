@@ -236,6 +236,7 @@ EStateTreeRunStatus FPDBigOneAttackTask::EnterState(FStateTreeExecutionContext& 
 	{
 		return EStateTreeRunStatus::Failed;
 	}
+	Controller->SetAttackFocusLocked(true);
 	return EStateTreeRunStatus::Running;
 }
 
@@ -255,4 +256,10 @@ EStateTreeRunStatus FPDBigOneAttackTask::Tick(FStateTreeExecutionContext& Contex
 		Data.RecoveryEndTime = Now + BigOne->GetLastAttackRecoverySeconds();
 	}
 	return Now >= Data.RecoveryEndTime ? EStateTreeRunStatus::Succeeded : EStateTreeRunStatus::Running;
+}
+
+void FPDBigOneAttackTask::ExitState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
+{
+	FInstanceDataType& Data = Context.GetInstanceData(*this);
+	if (IsValid(Data.Controller)) Data.Controller->SetAttackFocusLocked(false);
 }

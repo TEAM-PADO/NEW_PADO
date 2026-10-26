@@ -17,7 +17,8 @@ DEFINE_LOG_CATEGORY_STATIC(LogPDActionProjectile, Log, All);
 
 APDActionProjectile::APDActionProjectile()
 {
-	PrimaryActorTick.bCanEverTick = false;
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.bStartWithTickEnabled = false;
 	bReplicates = true;
 	SetReplicateMovement(true);
 
@@ -176,6 +177,7 @@ bool APDActionProjectile::InitializeProjectile(
 	ReplicatedProjectileMesh = LaunchConfig.ProjectileMesh;
 	ReplicatedProjectileMeshScale = LaunchConfig.ProjectileMeshScale;
 	ReplicatedCollisionRadius = LaunchConfig.CollisionRadius;
+	ReplicatedMaxSpinSpeed = LaunchConfig.bSpinMesh ? LaunchConfig.MaxSpinSpeed : 0.0f;
 	ApplyPresentation();
 
 	CollisionComponent->SetCollisionProfileName(TEXT("PDProjectile"));
@@ -283,6 +285,31 @@ void APDActionProjectile::ApplyPresentation()
 	ProjectileMeshComponent->SetStaticMesh(ReplicatedProjectileMesh);
 	ProjectileMeshComponent->SetRelativeScale3D(ReplicatedProjectileMeshScale);
 	CollisionComponent->SetSphereRadius(ReplicatedCollisionRadius, true);
+
+	// 메시를 굴릴 때는 진행 방향 바라보기와 회전 보간을 끈다. 보간은 위치만 맞추고 메시 회전은 그대로 둔다.
+	const bool bSpinMesh = ReplicatedMaxSpinSpeed > 0.0f;
+	ProjectileMovementComponent->bRotationFollowsVelocity = !bSpinMesh;
+	ProjectileMovementComponent->bInterpRotation = !bSpinMesh;
+	SetActorTickEnabled(bSpinMesh && GetNetMode() != NM_DedicatedServer);
+}
+
+void APDActionProjectile::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+
+	// 보이는 메시가 수평으로 움직인 거리만큼 구른다(호 길이 ÷ 반지름). 서버와 클라이언트가 같은 규칙으로 각자 돌린다.
+	const FVector MeshLocation = ProjectileMeshComponent->GetComponentLocation();
+	const FVector Moved(MeshLocation.X - LastSpinMeshLocation.X, MeshLocation.Y - LastSpinMeshLocation.Y, 0.0f);
+	const float Distance = Moved.Size();
+	if (bHasLastSpinMeshLocation && DeltaSeconds > 0.0f && Distance > KINDA_SMALL_NUMBER)
+	{
+		const float Radius = FMath::Max(CollisionComponent->GetScaledSphereRadius(), 1.0f);
+		const float MaxAngle = FMath::DegreesToRadians(ReplicatedMaxSpinSpeed) * DeltaSeconds;
+		const FVector Axis = FVector::CrossProduct(FVector::UpVector, Moved / Distance);
+		ProjectileMeshComponent->AddWorldRotation(FQuat(Axis, FMath::Min(Distance / Radius, MaxAngle)));
+	}
+	LastSpinMeshLocation = MeshLocation;
+	bHasLastSpinMeshLocation = true;
 }
 
 void APDActionProjectile::GatherExplosionTargets(
@@ -355,6 +382,9 @@ void APDActionProjectile::ApplyExplosionToTarget(AActor* TargetActor) const
 	Context.SourceActor = const_cast<APDActionProjectile*>(this);
 	Context.TargetActor = TargetActor;
 	Context.EffectSourceObject = ActiveEffectSourceObject;
+	// 반경 판정·가림 검사와 같은 기준(대상 중심)으로 거리를 잰다.
+	Context.TargetDamageScale = ActiveExplosionConfig.ResolveDamageScale(
+		FVector::Dist(GetActorLocation(), TargetActor->GetActorLocation()));
 	ExecuteExplosionFragments(ActiveExplosionTargetFragments, Context);
 }
 
@@ -463,6 +493,9 @@ bool APDActionProjectile::InitializeExplosionFragments(
 	PrepareContext.SourceActor = SourceActor;
 	PrepareContext.EffectSourceObject = EffectSourceObject;
 	PrepareContext.DamageMultiplier = DamageMultiplier;
+	// 폭발 피해는 방어 등급을 적용하지 않는다(플레이어 전투 작업문서 1·6절, 10-20 확정).
+	PrepareContext.bIgnoreArmor = true;
+	PrepareContext.bExplosion = true;
 
 	for (int32 Index = 0; Index < SourceFragments.Num(); ++Index)
 	{
@@ -630,4 +663,5 @@ void APDActionProjectile::GetLifetimeReplicatedProps(
 	DOREPLIFETIME(APDActionProjectile, ReplicatedProjectileMesh);
 	DOREPLIFETIME(APDActionProjectile, ReplicatedProjectileMeshScale);
 	DOREPLIFETIME(APDActionProjectile, ReplicatedCollisionRadius);
+	DOREPLIFETIME(APDActionProjectile, ReplicatedMaxSpinSpeed);
 }

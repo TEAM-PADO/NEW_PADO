@@ -19,7 +19,7 @@
 
 class APDBossArena;
 class APDCharacterBase;
-struct FGameplayEffectSpec;
+struct FPDDamageEvent;
 
 UCLASS()
 class PADO_API APDBigOne : public APDBossCharacterBase
@@ -173,12 +173,12 @@ protected:
 
 private:
 	// --- 공통: 피격 기상, 공격 선택·시작·종료·상태, 공통 판정 (PDBigOne.cpp) ---
-	void HandleDamaged(AActor* DamageInstigator, AActor* EffectCauser,
-		const FGameplayEffectSpec& EffectSpec, float Damage, float OldHealth, float NewHealth);
+	void HandleDamaged(const FPDDamageEvent& Event);
 	float GetSurfaceDistance2D(const AActor* Target) const;
 	/** 공격 패턴을 고르고 도약 착지점·돌진 종료점을 OutGoal에 넣는다. 사전 검사 실패 시 해당 패턴 재검사를 제한한다. */
 	EPDBigOneAttackPattern SelectAttack(const FPDBigOneAttackContext& Context, FVector& OutGoal);
 	void BeginTelegraph(EPDBigOneAttackPattern Pattern, const FVector& FacingPoint, const FVector& LockedGoal, float TelegraphSeconds);
+	void UpdateTelegraphFacing(float DeltaSeconds);
 	void FinishAttack(float RecoverySeconds);
 	void SetAttackState(EPDBigOneAttackPattern Pattern, EPDBigOneAttackPhase Phase, const FVector& LockedDirection, const FVector& LockedGoal);
 	UFUNCTION()
@@ -249,6 +249,7 @@ private:
 	FDelegateHandle DamagedHandle;
 	FTimerHandle AttackTimer;
 	FTimerHandle OverlapGraceTimer;
+	float TelegraphTurnRate = 0.0f;
 	float NextConeTime = 0.0f;
 	float NextLeapTime = 0.0f;
 	float NextLeapRetryTime = 0.0f;

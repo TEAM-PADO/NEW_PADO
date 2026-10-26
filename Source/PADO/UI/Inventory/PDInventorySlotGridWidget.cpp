@@ -90,11 +90,12 @@ void UPDInventorySlotGridWidget::SetExternalSelection(const int32 InSlotIndex)
 	RefreshSelection();
 }
 
-void UPDInventorySlotGridWidget::Refresh(const UPDInventoryComponent& Inventory, const float InCellSize, bool bBackpack, const TMap<int32, int32>* ReservedQuantities)
+void UPDInventorySlotGridWidget::Refresh(const UPDInventoryComponent& Inventory, const float InCellSize, const int32 StorageEquipmentSlot, const TMap<int32, int32>* ReservedQuantities)
 {
+	const bool bStorage = StorageEquipmentSlot != INDEX_NONE;
 	RefreshCarriedRange(Inventory, InCellSize,
-		bBackpack ? Inventory.GetBaseSlotCapacity() : 0,
-		bBackpack ? Inventory.GetBackpackSlotCapacity() : Inventory.GetBaseSlotCapacity(),
+		bStorage ? Inventory.GetStorageFirstSlot(StorageEquipmentSlot) : 0,
+		bStorage ? Inventory.GetStorageSlotCapacity(StorageEquipmentSlot) : Inventory.GetBaseSlotCapacity(),
 		ReservedQuantities);
 }
 

@@ -2,6 +2,8 @@
 
 #include "PADO.h"
 #include "Core/GameFlow/PDGameFlowSubsystem.h"
+#include "Core/GameFlow/PDGameFlowSettings.h"
+#include "NPC/Service/PDServiceComponent.h"
 #include "Core/Station/PDStationGameState.h"
 #include "Character/PDPlayerController.h"
 #include "Character/PDPlayerState.h"
@@ -52,6 +54,20 @@ void APDStationGameMode::InitGameState()
 			}
 		}
 	}
+	RefreshRegionAccess();
+}
+
+void APDStationGameMode::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	for (auto& Entry : RegionUnlockHandles)
+	{
+		if (UPDServiceComponent* Services = Entry.Key.Get())
+		{
+			Services->OnUnlockedRegionsChanged.Remove(Entry.Value);
+		}
+	}
+	RegionUnlockHandles.Reset();
+	Super::EndPlay(EndPlayReason);
 }
 
 void APDStationGameMode::PostSeamlessTravel()
@@ -136,7 +152,7 @@ void APDStationGameMode::PreLogin(const FString& Options, const FString& Address
 	}
 	if (!UniqueId.IsValid())
 	{
-		ErrorMessage = TEXT("A valid Steam identity is required to join this room.");
+		ErrorMessage = PDSessionAccess::IdentityRequiredError;
 		return;
 	}
 	const FString Password = UGameplayStatics::ParseOption(Options, PDSessionAccess::PasswordOptionName);
@@ -161,14 +177,14 @@ bool APDStationGameMode::ValidatePlayerAdmission(FString& OutError) const
 	const APDStationGameState* StationState = GetGameState<APDStationGameState>();
 	if (!bNewPlayerAdmissionOpen || !StationState || StationState->GetStationSnapshot().Phase != EPDStationPhase::StationOpen)
 	{
-		OutError = TEXT("The station is no longer accepting new players.");
+		OutError = PDSessionAccess::JoinClosedError;
 		return false;
 	}
 
 	UPDSessionSubsystem* SessionSubsystem = GetGameInstance() ? GetGameInstance()->GetSubsystem<UPDSessionSubsystem>() : nullptr;
 	if (!SessionSubsystem || !SessionSubsystem->HasActiveSession())
 	{
-		OutError = TEXT("The station session is unavailable.");
+		OutError = PDSessionAccess::SessionUnavailableError;
 		return false;
 	}
 	return ValidatePlayerCapacity(SessionSubsystem->GetCurrentSessionMaxPlayers(), OutError);
@@ -183,7 +199,7 @@ bool APDStationGameMode::ValidatePlayerCapacity(const int32 Maximum, FString& Ou
 		Current, Maximum, bAccepted);
 	if (!bAccepted)
 	{
-		OutError = Maximum > 0 ? TEXT("The session is full.") : TEXT("The station session is unavailable.");
+		OutError = Maximum > 0 ? PDSessionAccess::SessionFullError : PDSessionAccess::SessionUnavailableError;
 	}
 	return bAccepted;
 }
@@ -245,8 +261,14 @@ void APDStationGameMode::RegisterStationParticipant(APlayerController* NewPlayer
 		FPDStationParticipant& Participant = StationState->Snapshot.Participants.AddDefaulted_GetRef();
 		Participant.PlayerState = NewPlayer->PlayerState;
 		Participant.bHost = HostController.Get() == NewPlayer;
+		ResetStationReady();
 		StationState->PublishSnapshot();
 	}
+	if (UPDServiceComponent* Services = NewPlayer->FindComponentByClass<UPDServiceComponent>(); Services && !RegionUnlockHandles.Contains(Services))
+	{
+		RegionUnlockHandles.Add(Services, Services->OnUnlockedRegionsChanged.AddUObject(this, &ThisClass::HandleRegionUnlocksChanged));
+	}
+	RefreshRegionAccess();
 	/** 명단·호스트를 먼저 확정해 초기 복원 실패도 기존 나가기 상태로 차단할 수 있게 합니다. */
 	if (APDPlayerController* PlayerController = Cast<APDPlayerController>(NewPlayer); PlayerController && GetGameInstance())
 	{
@@ -256,6 +278,14 @@ void APDStationGameMode::RegisterStationParticipant(APlayerController* NewPlayer
 
 void APDStationGameMode::Logout(AController* Exiting)
 {
+	if (UPDServiceComponent* Services = Exiting ? Exiting->FindComponentByClass<UPDServiceComponent>() : nullptr)
+	{
+		if (FDelegateHandle* Handle = RegionUnlockHandles.Find(Services))
+		{
+			Services->OnUnlockedRegionsChanged.Remove(*Handle);
+			RegionUnlockHandles.Remove(Services);
+		}
+	}
 	/** 승인된 복귀와 초기화 미완료 이탈은 본인 서버 캐시만 정리합니다. 저장 파일은 변경하지 않습니다. */
 	const APDPlayerController* ExitingPlayer = Cast<APDPlayerController>(Exiting);
 	const FExitProgress* Progress = Exits.Find(Cast<APlayerController>(Exiting));
@@ -277,6 +307,8 @@ void APDStationGameMode::Logout(AController* Exiting)
 		{
 			return Entry.PlayerState == Exiting->PlayerState;
 		});
+		ResetStationReady();
+		RefreshRegionAccess();
 		if (Exiting == HostController.Get())
 		{
 			EndExitVote(EPDStationExitVoteState::Invalidated, false);
@@ -337,6 +369,16 @@ bool APDStationGameMode::TrySetPlayerReady(APlayerController* Requester, const b
 		OutError = TEXT("개인 프로필을 제출하고 서버 초기화를 완료한 뒤 준비할 수 있습니다.");
 		return false;
 	}
+	if (bReady)
+	{
+		RefreshRegionAccess();
+		const FPDRegionAccessResult Access = CheckRegionAccess(StationState->Snapshot.SelectedRegionId);
+		if (Access.Code != EPDRegionAccessCode::Allowed)
+		{
+			OutError = Access.Reason;
+			return false;
+		}
+	}
 	if (Participant->bReady != bReady)
 	{
 		Participant->bReady = bReady;
@@ -352,6 +394,13 @@ bool APDStationGameMode::TryApproveRaidStart(APlayerController* Requester, FStri
 	if (!HasAuthority() || !IsValid(Requester) || HostController.Get() != Requester)
 	{
 		OutError = TEXT("Only the station host can start the raid.");
+		return false;
+	}
+	RefreshRegionAccess();
+	const FPDRegionAccessResult Access = CheckRegionAccess(StationState ? StationState->Snapshot.SelectedRegionId : NAME_None);
+	if (Access.Code != EPDRegionAccessCode::Allowed)
+	{
+		OutError = Access.Reason;
 		return false;
 	}
 	if (!StationState || !StationState->CanHostStartRaid())

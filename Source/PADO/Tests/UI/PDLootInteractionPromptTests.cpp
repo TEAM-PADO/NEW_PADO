@@ -1,0 +1,177 @@
+#if WITH_DEV_AUTOMATION_TESTS
+
+#include "Misc/AutomationTest.h"
+#include "Misc/ScopeExit.h"
+#include "Tests/PDTestWorldUtils.h"
+#include "Tests/PDCharacterTestUtils.h"
+#include "Tests/PDItemTestUtils.h"
+#include "UI/Raid/PDRaidHUDWidget.h"
+#include "UI/Common/PDUITheme.h"
+#include "UI/NPC/Widget/PDInteractionPromptWidget.h"
+#include "UI/PDUISubsystem.h"
+#include "UI/PDPrimaryLayoutWidget.h"
+#include "UI/Map/PDMapScreenWidget.h"
+#include "Widgets/CommonActivatableWidgetContainer.h"
+#include "Character/PDPlayerController.h"
+#include "Core/Raid/PDRaidGameState.h"
+#include "Interaction/Component/PDInteractionComponent.h"
+#include "Inventory/Loot/PDLootBoxActor.h"
+#include "Inventory/Loot/PDLootContainerComponent.h"
+#include "Inventory/PDInventoryCommandComponent.h"
+#include "NPC/PDServiceNPC.h"
+#include "Components/BoxComponent.h"
+#include "Components/CanvasPanelSlot.h"
+#include "Camera/CameraActor.h"
+#include "Camera/PlayerCameraManager.h"
+#include "Engine/GameInstance.h"
+#include "Engine/GameViewportClient.h"
+#include "Engine/LocalPlayer.h"
+#include "EnhancedPlayerInput.h"
+#include "EnhancedInputComponent.h"
+#include "CommonInputSettings.h"
+#include "CommonTextBlock.h"
+#include "ICommonInputModule.h"
+#include "GameFramework/GameMode.h"
+#include "Slate/SceneViewport.h"
+#include "Slate/SGameLayerManager.h"
+#include "Slate/WidgetRenderer.h"
+#include "Widgets/SViewport.h"
+#include "Widgets/SVirtualWindow.h"
+#include "Input/HittestGrid.h"
+#include "ImageUtils.h"
+#include "Misc/App.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "Serialization/BufferArchive.h"
+#include "HAL/FileManager.h"
+#include "UObject/UnrealType.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDLootInteractionPromptTest, "PADO.UI.Interaction.LootPrompt",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDLootInteractionPromptTest::RunTest(const FString&)
+{
+	if (!FApp::CanEverRender()) { AddInfo(TEXT("Viewport projection requires rendering; run without NullRHI.")); return true; }
+	ICommonInputModule::GetSettings().LoadData();
+	auto* Instance = NewObject<UGameInstance>(GEngine); Instance->AddToRoot(); Instance->InitializeStandalone();
+	UWorld* World = Instance->GetWorld();
+	auto* Viewport = NewObject<UGameViewportClient>(GEngine); Instance->GetWorldContext()->GameViewport = Viewport;
+	Viewport->Init(*Instance->GetWorldContext(), Instance, false);
+	const TSharedRef<SViewport> ViewportWidget = SNew(SViewport);
+	TSharedPtr<FSceneViewport> Scene = Viewport->CreateViewport(ViewportWidget); Viewport->Viewport = Scene.Get();
+	// SetViewportSize는 실제 SWindow가 있을 때만 동작하므로 숨겨진 검사에는 초기 크기를 지정한다.
+	Scene->SetInitialSize(FIntPoint(1280, 720));
+	TestEqual(TEXT("Offscreen viewport has a real projection size"), Scene->GetSizeXY(), FIntPoint(1280, 720));
+	const TSharedRef<SGameLayerManager> Layers = SNew(SGameLayerManager).SceneViewport(Scene.Get());
+	Viewport->SetGameLayerManager(Layers);
+	ON_SCOPE_EXIT { World->EndPlay(EEndPlayReason::Quit); Instance->Shutdown(); Viewport->SetGameLayerManager(nullptr); Viewport->Viewport = nullptr; Scene.Reset(); PDTestWorldUtils::DestroyTestWorld(World); Instance->RemoveFromRoot(); };
+	FString Error; auto* Player = Instance->CreateLocalPlayer(0, Error, false);
+	if (!TestNotNull(TEXT("Local player"), Player)) return false;
+	World->InitializeActorsForPlay(FURL());
+	auto* Controller = World->SpawnActor<APDPlayerController>();
+	Controller->Player = Player; Player->PlayerController = Controller; Controller->SetAsLocalPlayerController();
+	Controller->PlayerInput = NewObject<UEnhancedPlayerInput>(Controller);
+	Controller->InputComponent = NewObject<UEnhancedInputComponent>(Controller);
+	auto* Pawn = PDCharacterTestUtils::SpawnPlayerCharacter(World, FVector(0, 0, 100));
+	Controller->PlayerState = Pawn->GetPlayerState(); Controller->Possess(Pawn);
+	auto* Raid = World->SpawnActor<APDRaidGameState>(); World->SetGameState(Raid); Raid->SetMatchState(MatchState::InProgress);
+	auto* Camera = World->SpawnActor<ACameraActor>(FVector(-300, 0, 170), FRotator(-5, 0, 0));
+	Controller->SetViewTarget(Camera); Controller->PlayerCameraManager->UpdateCamera(0.f);
+	auto* UI = Player->GetSubsystem<UPDUISubsystem>(); UI->PlayerControllerChanged(Controller);
+	if (!TestNotNull(TEXT("Real gameplay layout"), UI->GetPrimaryLayout())) return false;
+	for (const auto Layer : {EPDUILayer::Menu, EPDUILayer::GameMenu, EPDUILayer::Modal}) UI->GetPrimaryLayout()->GetLayerStack(Layer)->SetTransitionDuration(0.f);
+	auto* HUD = Cast<UPDRaidHUDWidget>(UI->GetPrimaryLayout()->GetLayerStack(EPDUILayer::HUD)->GetActiveWidget());
+	if (!TestNotNull(TEXT("Common HUD owns the prompt"), HUD)) return false;
+	if (!TestNotNull(TEXT("Reuses NPC prompt widget"), HUD->LootPrompt.Get())) return false;
+	FWidgetRenderer Renderer(false);
+	// 실제 화면처럼 같은 창과 렌더 대상을 유지하면서 갱신한다.
+	const TSharedRef<SVirtualWindow> RenderWindow = SNew(SVirtualWindow).Size(FVector2D(1280, 720));
+	RenderWindow->SetContent(Layers);
+	FHittestGrid HitTestGrid;
+	auto* RenderTarget = FWidgetRenderer::CreateTargetFor(FVector2D(1280, 720), TF_Bilinear, false);
+	const auto Refresh = [&]()
+	{
+		++GFrameCounter;
+		Renderer.DrawWindow(RenderTarget, HitTestGrid, RenderWindow, 1.f, FVector2D(1280, 720), 1.f/60.f);
+		HUD->RefreshLootPrompt(HUD->GetPaintSpaceGeometry());
+	};
+	const auto Capture = [&](const TCHAR* Name)
+	{
+		Refresh(); ++GFrameCounter; Renderer.DrawWindow(RenderTarget, HitTestGrid, RenderWindow, 1.f, FVector2D(1280, 720), 1.f/60.f);
+		FBufferArchive Bytes; const FString Folder = FPaths::ProjectSavedDir() / TEXT("LootPrompt"); IFileManager::Get().MakeDirectory(*Folder, true);
+		if (RenderTarget && FImageUtils::ExportRenderTarget2DAsPNG(RenderTarget, Bytes)) FFileHelper::SaveArrayToFile(Bytes, *(Folder / Name));
+	};
+	auto* Box = World->SpawnActor<APDLootBoxActor>(FVector(150, 0, 100), FRotator::ZeroRotator);
+	auto* BoxMesh = Box->FindComponentByClass<UStaticMeshComponent>();
+	BoxMesh->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"))); BoxMesh->SetWorldScale3D(FVector(.5f));
+	auto* Definition = PDItemTestUtils::MakeHeldItemDefinition(GetTransientPackage(), 0);
+	Definition->ItemId = FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Consumable.Heal")); Definition->DisplayName = FText::FromString(TEXT("회복 아이템"));
+	Definition->MaxStackSize = 10;
+	Definition->Presentation.StaticMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+	TestTrue(TEXT("Pickup catalog configured"), PDCharacterTestUtils::GiveItemCatalog(Pawn, {Definition}));
+	auto* Item = PDItemTestUtils::SpawnHeldItem(*World, *Definition);
+	if (!TestNotNull(TEXT("World item"), Item)) return false;
+	Item->SetActorLocation(FVector(160, 120, 100));
+	auto* Interaction = Pawn->GetInteractionComponent();
+	const auto Selected = [&]() { AActor* Target = nullptr; UPrimitiveComponent* Aimed = nullptr; Interaction->FindInteractionTarget(Target, Aimed); return Target; };
+	Refresh();
+	TestTrue(TEXT("Aimed box has precedence over other nearby loot"), Selected() == Box);
+	TestTrue(TEXT("Prompt belongs to the exact E target"), HUD->LootPromptTarget.Get() == Selected());
+	TestTrue(TEXT("Selected box shows the shared E card"), HUD->LootPrompt->IsPromptVisible());
+	TestEqual(TEXT("Box name is visible on the card"), HUD->LootPrompt->NameText->GetText().ToString(), FString(TEXT("파밍 상자")));
+	TestEqual(TEXT("Box action is visible on the card"), HUD->LootPrompt->ActionText->GetText().ToString(), FString(TEXT("열기")));
+	TestTrue(TEXT("Shared card keeps readable theme text after CommonUI initialization"), HUD->LootPrompt->ActionText->GetColorAndOpacity().GetSpecifiedColor().Equals(UPDUITheme::Resolve(HUD->LootPrompt)->Foreground));
+	TestTrue(TEXT("Shared card has a real font even when the theme leaves its font empty"), HUD->LootPrompt->ActionText->GetFont().HasValidFont());
+	const FVector2D PromptPosition = CastChecked<UCanvasPanelSlot>(HUD->LootPrompt->Slot)->GetPosition();
+	TestTrue(TEXT("Card follows the projected object rather than the viewport origin"), PromptPosition.X > 200.f && PromptPosition.Y > 100.f);
+	Capture(TEXT("Box-720p.png"));
+	TestTrue(TEXT("Existing E interaction opens that box"), Interaction->TryInteract());
+	auto* Commands = Controller->FindComponentByClass<UPDInventoryCommandComponent>();
+	TestTrue(TEXT("Server opened the displayed box"), Commands->GetOpenedContainer() == Box->GetLootContainer());
+	Commands->CloseContainer();
+	auto* Window = UI->PushWidgetToLayer(EPDUILayer::Menu, UPDMapScreenWidget::StaticClass());
+	if (!TestNotNull(TEXT("Menu window"), Window)) return false;
+	Refresh(); TestFalse(TEXT("Open windows hide the entire card"), HUD->LootPrompt->IsVisible());
+	UI->RemoveWidget(Window);
+	Box->SetActorLocation(FVector(5000, 0, 100));
+	Refresh();
+	TestTrue(TEXT("Nearby fallback chooses the item"), Selected() == Item);
+	TestTrue(TEXT("Only the newly selected item has a prompt"), HUD->LootPromptTarget.Get() == Item && HUD->LootPrompt->IsPromptVisible());
+	TestEqual(TEXT("Item name updates with the E target"), HUD->LootPrompt->NameText->GetText().ToString(), Definition->DisplayName.ToString());
+	TestEqual(TEXT("Single item pickup shows its quantity"), HUD->LootPrompt->ActionText->GetText().ToString(), FString(TEXT("줍기 (1개)")));
+	// 에디터의 초기 수량 설정을 실제 초기화 API에 전달한다. UI가 같은 액터의 최신 묶음 수량을 읽는다.
+	FindFProperty<FIntProperty>(APDWorldItemActor::StaticClass(), TEXT("InitialQuantity"))->SetPropertyValue_InContainer(Item, 5);
+	TestTrue(TEXT("Real item initialization applies stack quantity"), Item->InitializeItem(Definition));
+	Item->SetActorLocation(FVector(160, 120, 100)); Refresh();
+	TestEqual(TEXT("Stack instance really contains five items"), Item->GetItemInstance().Quantity, 5);
+	TestEqual(TEXT("Pickup prompt refreshes actual stack quantity"), HUD->LootPrompt->ActionText->GetText().ToString(), FString(TEXT("줍기 (5개)")));
+	Capture(TEXT("Item-720p.png"));
+	// 실제 카메라 가림을 만들어 안내가 벽 뒤로 비치지 않는지 검사한다.
+	auto* Wall = World->SpawnActor<AActor>(); auto* WallBody = NewObject<UBoxComponent>(Wall);
+	Wall->SetRootComponent(WallBody); WallBody->SetBoxExtent(FVector(10, 1000, 1000)); WallBody->SetCollisionProfileName(TEXT("BlockAll")); WallBody->RegisterComponent(); Wall->SetActorLocation(FVector(80, 0, 100));
+	Refresh(); TestFalse(TEXT("Wall hides prompt"), HUD->LootPrompt->IsVisible());
+	Wall->Destroy();
+	Camera->SetActorRotation(FRotator(0, 180, 0)); Controller->PlayerCameraManager->UpdateCamera(0.f);
+	Refresh(); TestFalse(TEXT("Offscreen item hides prompt"), HUD->LootPrompt->IsVisible());
+	Camera->SetActorRotation(FRotator(-5, 0, 0)); Controller->PlayerCameraManager->UpdateCamera(0.f);
+	Refresh(); TestTrue(TEXT("Prompt returns when visible"), HUD->LootPrompt->IsVisible());
+	const int32 BeforeCount = UPDInventoryComponent::FindForPawn(Pawn)->CountByItemId(Definition->ItemId);
+	TestTrue(TEXT("Existing E interaction picks up displayed item"), Interaction->TryInteract());
+	TestEqual(TEXT("Pickup grants the displayed stack exactly once"), UPDInventoryComponent::FindForPawn(Pawn)->CountByItemId(Definition->ItemId), BeforeCount + 5);
+	Refresh(); TestFalse(TEXT("Picked up or destroyed item clears prompt"), HUD->LootPrompt->IsVisible());
+	Box->SetActorLocation(FVector(150, 0, 100));
+	Refresh(); TestTrue(TEXT("Remaining box prompt can return"), HUD->LootPrompt->IsVisible());
+	Pawn->SetActorLocation(FVector(5000, 0, 100));
+	Refresh(); TestFalse(TEXT("Moving out of reach clears prompt"), HUD->LootPrompt->IsVisible());
+	Pawn->SetActorLocation(FVector(0, 0, 100));
+	auto* NPC = World->SpawnActor<APDServiceNPC>(FVector(80, 0, 100), FRotator::ZeroRotator);
+	Refresh(); TestTrue(TEXT("NPC becomes actual E target"), Selected() == NPC);
+	TestFalse(TEXT("HUD does not duplicate NPC prompt or choose loot behind it"), HUD->LootPrompt->IsVisible());
+	NPC->Destroy(); Box->Destroy();
+	Refresh(); TestFalse(TEXT("No stale target after destruction"), HUD->LootPromptTarget.IsValid());
+	Controller->UnPossess(); Refresh(); TestFalse(TEXT("No pawn clears prompt"), HUD->LootPrompt->IsVisible());
+	UI->PlayerControllerChanged(nullptr);
+	return true;
+}
+
+#endif

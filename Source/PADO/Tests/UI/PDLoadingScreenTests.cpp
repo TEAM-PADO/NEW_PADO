@@ -4,6 +4,7 @@
 
 #include "Core/GameFlow/PDGameFlowSettings.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/ScopeExit.h"
 #include "UI/Loading/PDLoadingScreenSubsystem.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDLoadingScreenDestinationTest, "PADO.UI.Loading.Destination",
@@ -26,9 +27,19 @@ bool FPDLoadingScreenDestinationTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("PIE prefix is ignored"), KeyOf(FString::Printf(TEXT("UEDPIE_1_%s"), *Flow->StationMap.GetAssetName())), FString(TEXT("Loading.ToStation")));
 		TestEqual(TEXT("Travel options are ignored"), KeyOf(Station + TEXT("?listen")), FString(TEXT("Loading.ToStation")));
 	}
-	if (!Flow->RaidMap.IsNull())
+	for (const auto& Region:Flow->Regions)
 	{
-		TestEqual(TEXT("Raid map"), KeyOf(Flow->RaidMap.ToSoftObjectPath().GetLongPackageName()), FString(TEXT("Loading.ToRaid")));
+		if(!Region.Level.IsNull()) TestEqual(TEXT("Registered region map"), KeyOf(Region.Level.ToSoftObjectPath().GetLongPackageName()), FString(TEXT("Loading.ToRaid")));
+	}
+	// 추가 지역이 레거시 RaidMap과 달라도 같은 레이드 로딩 문구를 사용한다.
+	{
+		auto* MutableFlow=GetMutableDefault<UPDGameFlowSettings>();
+		const auto Previous=MutableFlow->Regions;
+		ON_SCOPE_EXIT { MutableFlow->Regions=Previous; };
+		FPDRegionDefinition Added; Added.RegionId=TEXT("LoadingTestRegion");
+		Added.Level=TSoftObjectPtr<UWorld>(FSoftObjectPath(TEXT("/Game/Test/L_AdditionalRegion.L_AdditionalRegion")));
+		MutableFlow->Regions.Add(Added);
+		TestEqual(TEXT("Additional region map"),KeyOf(TEXT("/Game/Test/L_AdditionalRegion?listen")),FString(TEXT("Loading.ToRaid")));
 	}
 	if (!Flow->MainMenuMap.IsNull())
 	{

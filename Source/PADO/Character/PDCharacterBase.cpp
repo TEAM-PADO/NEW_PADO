@@ -10,6 +10,8 @@
 #include "PADO/AbilitySystem/Effect/PDGE_FallDamage.h"
 #include "PADO/AbilitySystem/Tag/PDAbilityGameplayTags.h"
 #include "PADO/Character/PDHealthComponent.h"
+#include "PADO/Character/PDPlayerState.h"
+#include "PADO/Character/PDResearchComponent.h"
 #include "PADO/Interaction/Component/PDInteractionComponent.h"
 #include "PADO/Inventory/Loot/PDCorpseLootComponent.h"
 #include "PADO/Inventory/PDInventoryComponent.h"
@@ -36,6 +38,12 @@ APDCharacterBase::APDCharacterBase(const FObjectInitializer& ObjectInitializer)
 UAbilitySystemComponent* APDCharacterBase::GetAbilitySystemComponent() const
 {
 	return AbilitySystem.Get();
+}
+
+bool APDCharacterBase::IsHeadHit(const AActor* Target, const FHitResult& Hit)
+{
+	const APDCharacterBase* Character = Cast<APDCharacterBase>(Target);
+	return Character && !Hit.BoneName.IsNone() && Character->HeadHitBones.Contains(Hit.BoneName);
 }
 
 UPDAbilitySystemComponent* APDCharacterBase::GetPDAbilitySystemComponent() const
@@ -221,6 +229,11 @@ void APDCharacterBase::InitializeAbilitySystem(
 			Inventory->RefreshEquipmentEffects(true);
 			// 새 몸(스폰·리스폰·맵 이동)에도 지금 입은 장비를 입힌다.
 			Inventory->RefreshEquipmentVisuals();
+		}
+		// 장비 효과와 같이 연구 효과도 준비된 ASC에 건다.
+		if (const APDPlayerState* Player = Cast<APDPlayerState>(InOwnerActor))
+		{
+			Player->GetResearchComponent()->RefreshEffects();
 		}
 	}
 	if (HealthComponent)

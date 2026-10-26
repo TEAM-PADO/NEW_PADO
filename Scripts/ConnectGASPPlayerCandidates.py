@@ -24,7 +24,7 @@ def start():
     assert not (OUT / 'ConnectionResult.json').exists(), 'Already connected; inspect receipts before rerunning'
     plan_path = OUT / 'ConnectionPlan.json'
     if not plan_path.exists():
-        plan_path = ROOT / 'Plan/기획_PM/GASP포팅/09_검증자료/ConnectionPlan.json'
+        plan_path = ROOT / 'Docs/GASP포팅/09_검증자료/ConnectionPlan.json'
     plan = json.loads(plan_path.read_text(encoding='utf-8'))
     queue, shared = [], []
     for layout in plan['layouts']:

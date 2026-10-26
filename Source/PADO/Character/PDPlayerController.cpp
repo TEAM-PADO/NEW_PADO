@@ -33,7 +33,17 @@
 #include "UI/Inventory/PDInventoryUISettings.h"
 #include "UI/PDUILog.h"
 #include "UI/PDUISubsystem.h"
+#include "UI/Station/PDStationPreparationDoor.h"
 #include "Settings/PDGameUserSettings.h"
+
+void APDPlayerController::ClientOpenStationPreparation_Implementation(APDStationPreparationDoor* Door)
+{
+	FPDInteractionContextStruct Context;
+	Context.Instigator = Cast<APDCharacterBase>(GetPawn());
+	if (!IsLocalController() || !IsValid(Door) || Door->GetWorld() != GetWorld() || !Door->CanInteract_Implementation(Context)) return;
+	if (ULocalPlayer* LocalPlayer = GetLocalPlayer())
+		if (UPDUISubsystem* UI = LocalPlayer->GetSubsystem<UPDUISubsystem>()) UI->OpenStationPreparation();
+}
 
 namespace PDProfileConnection
 {
@@ -60,6 +70,10 @@ void APDPlayerController::SetSessionProfileReady(bool bReady)
 	if (HasAuthority())
 	{
 		bSessionProfileReady = bReady;
+		if (APDStationGameMode* Mode = GetWorld() ? GetWorld()->GetAuthGameMode<APDStationGameMode>() : nullptr)
+		{
+			Mode->RefreshRegionAccess();
+		}
 	}
 }
 
@@ -576,18 +590,37 @@ void APDPlayerController::ServerStartStationRaid_Implementation()
 	ClientStationRequestResult(TEXT("Start"), bSuccess, Reason);
 }
 
+void APDPlayerController::RequestSelectStationRegion(const FName RegionId)
+{
+	if (IsLocalController())
+	{
+		ServerSelectStationRegion(RegionId);
+	}
+}
+
+void APDPlayerController::ServerSelectStationRegion_Implementation(const FName RegionId)
+{
+	APDStationGameMode* Mode = GetWorld() ? GetWorld()->GetAuthGameMode<APDStationGameMode>() : nullptr;
+	FPDRegionAccessResult Result;
+	Result.RegionId = RegionId;
+	Result.Reason = TEXT("현재 월드가 정거장이 아닙니다.");
+	if (Mode)
+	{
+		Result = Mode->TrySelectRegion(this, RegionId);
+	}
+	ClientStationRegionResult(Result);
+}
+
+void APDPlayerController::ClientStationRegionResult_Implementation(const FPDRegionAccessResult& Result)
+{
+	OnStationRegionResult.Broadcast(Result);
+	ClientStationRequestResult(TEXT("SelectRegion"), Result.Code == EPDRegionAccessCode::Allowed, Result.Reason);
+}
+
 void APDPlayerController::ClientStationRequestResult_Implementation(const FName Request, const bool bSuccess, const FString& Reason)
 {
 	UE_LOG(LogPDSession, Display, TEXT("Station request %s: %s %s"), *Request.ToString(), bSuccess ? TEXT("Accepted") : TEXT("Rejected"), *Reason);
 	OnStationRequestResult.Broadcast(Request, bSuccess, Reason);
-}
-
-void APDPlayerController::RequestConfirmStationExchange()
-{
-	if (IsLocalController())
-	{
-		ClientStationRequestResult(TEXT("ExchangeComplete"), false, TEXT("교환 완료 체크가 종료 투표로 변경됐습니다. 종료 투표 응답 API를 사용하세요."));
-	}
 }
 
 void APDPlayerController::RequestRespondStationExitVote(const FGuid VoteId, const bool bAgree)

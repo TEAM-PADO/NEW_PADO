@@ -96,8 +96,8 @@ namespace PDEquipmentTests
 		FFixture(float MaxHealthBonus = 25.0f)
 		{
 			Stat(Helmet, UPDHealthAttributeSet::GetMaxHealthAttribute(), MaxHealthBonus);
-			Stat(Helmet, UPDCombatAttributeSet::GetDefenseAttribute(), 5.0f);
-			Stat(Vest, UPDCombatAttributeSet::GetDefenseAttribute(), 10.0f);
+			Stat(Helmet, UPDCombatAttributeSet::GetHeadArmorGradeAttribute(), 1.0f);
+			Stat(Vest, UPDCombatAttributeSet::GetBodyArmorGradeAttribute(), 1.0f);
 			UPDItemEquipmentTrait* HelmetTrait = const_cast<UPDItemEquipmentTrait*>(Helmet->FindTrait<UPDItemEquipmentTrait>());
 			HelmetTrait->PassiveAbilities.Add(UPDEquipmentTestPassive::StaticClass());
 			HelmetTrait->EquippedEffects.AddDefaulted_GetRef().EffectClass = UPDEquipmentTestEffect::StaticClass();
@@ -155,7 +155,7 @@ bool FPDEquipmentStatsTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Wearable does not select the hand"), F.Inventory->GetSelectedEquipmentSlot(), INDEX_NONE);
 	TestFalse(TEXT("Wearable cannot be drawn through selection RPC"), F.Inventory->ServerSelectEquipmentSlot(2));
 	TestEqual(TEXT("MaxHealth bonus applies"), F.ASC->GetNumericAttribute(UPDHealthAttributeSet::GetMaxHealthAttribute()), 125.0f);
-	TestEqual(TEXT("Helmet defense applies"), F.ASC->GetNumericAttribute(UPDCombatAttributeSet::GetDefenseAttribute()), 5.0f);
+	TestEqual(TEXT("Helmet grade applies"), F.ASC->GetNumericAttribute(UPDCombatAttributeSet::GetHeadArmorGradeAttribute()), 1.0f);
 	FGameplayAbilitySpecHandle PassiveHandle;
 	for (const FGameplayAbilitySpec& Spec : F.ASC->GetActivatableAbilities())
 	{
@@ -178,10 +178,11 @@ bool FPDEquipmentStatsTest::RunTest(const FString& Parameters)
 	const FGameplayAbilitySpec* EndedPassive = F.ASC->FindAbilitySpecFromHandle(PassiveHandle);
 	TestTrue(TEXT("Ended passive keeps its original grant without restarting on cargo changes"), EndedPassive && !EndedPassive->IsActive());
 	TestEqual(TEXT("Vest equipped through same operation"), F.Equip(F.Add(VestId), 3).Status, EPDInventoryCommandStatus::Applied);
-	TestEqual(TEXT("Equipment defense sums"), F.ASC->GetNumericAttribute(UPDCombatAttributeSet::GetDefenseAttribute()), 15.0f);
+	TestEqual(TEXT("Vest grade applies to the body only"), F.ASC->GetNumericAttribute(UPDCombatAttributeSet::GetBodyArmorGradeAttribute()), 1.0f);
+	TestEqual(TEXT("Vest does not add to the helmet grade"), F.ASC->GetNumericAttribute(UPDCombatAttributeSet::GetHeadArmorGradeAttribute()), 1.0f);
 	ATPSCharacterBase* Attacker = PDCharacterTestUtils::SpawnPlayerCharacter(F.World, FVector(500, 0, 0));
 	UPDGE_Damage::ApplyDamage(*Attacker->GetAbilitySystemComponent(), *F.ASC, 20.0f, Attacker);
-	TestEqual(TEXT("Defense changes real damage"), F.ASC->GetNumericAttribute(UPDHealthAttributeSet::GetHealthAttribute()), 95.0f);
+	TestEqual(TEXT("Partless damage uses the vest grade (20 / 2^1)"), F.ASC->GetNumericAttribute(UPDHealthAttributeSet::GetHealthAttribute()), 90.0f);
 	Cast<APDPlayerState>(F.Inventory->GetOwner())->ResetForRespawn();
 	bool bPassiveRestarted = false;
 	for (const FGameplayAbilitySpec& Spec : F.ASC->GetActivatableAbilities())
@@ -190,11 +191,12 @@ bool FPDEquipmentStatsTest::RunTest(const FString& Parameters)
 	}
 	TestTrue(TEXT("Lifecycle reset restarts the equipped passive"), bPassiveRestarted);
 	TestEqual(TEXT("Unequip removes only the helmet"), F.Inventory->ServerExecuteCommand(F.FromEquipment(EPDInventoryCommandType::Unequip, 2)).Status, EPDInventoryCommandStatus::Applied);
-	TestEqual(TEXT("Vest bonus remains"), F.ASC->GetNumericAttribute(UPDCombatAttributeSet::GetDefenseAttribute()), 10.0f);
+	TestEqual(TEXT("Vest grade remains"), F.ASC->GetNumericAttribute(UPDCombatAttributeSet::GetBodyArmorGradeAttribute()), 1.0f);
+	TestEqual(TEXT("Helmet grade removed"), F.ASC->GetNumericAttribute(UPDCombatAttributeSet::GetHeadArmorGradeAttribute()), 0.0f);
 	TestEqual(TEXT("Helmet passive revoked"), F.ASC->GetActivatableAbilities().Num(), Abilities - 1);
 	TestEqual(TEXT("Helmet direct effect removed"), F.ASC->GetNumericAttribute(UPDMovementAttributeSet::GetMoveSpeedAttribute()), 500.0f);
 	Cast<APDPlayerState>(F.Inventory->GetOwner())->ResetForRespawn();
-	TestEqual(TEXT("Remaining equipment restored after effect reset"), F.ASC->GetNumericAttribute(UPDCombatAttributeSet::GetDefenseAttribute()), 10.0f);
+	TestEqual(TEXT("Remaining equipment restored after effect reset"), F.ASC->GetNumericAttribute(UPDCombatAttributeSet::GetBodyArmorGradeAttribute()), 1.0f);
 	return true;
 }
 
@@ -401,8 +403,122 @@ bool FPDEquipmentDeathTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Inventory emptied"), F.Inventory->GetContainer().IsEmpty());
 	TestTrue(TEXT("Equipment emptied"), F.Inventory->GetEquipment().IsEmpty());
 	TestEqual(TEXT("Backpack section deactivated"), F.Inventory->GetBackpackSlotCapacity(), 0);
-	TestEqual(TEXT("Equipment effects removed"), F.ASC->GetNumericAttribute(UPDCombatAttributeSet::GetDefenseAttribute()), 0.0f);
+	TestEqual(TEXT("Equipment effects removed"), F.ASC->GetNumericAttribute(UPDCombatAttributeSet::GetHeadArmorGradeAttribute()), 0.0f);
 	TestEqual(TEXT("Loot preserves all instances"), Loot->GetContainer().GetUsedSlotCount(), 11);
+	return true;
+}
+
+/** A vest adds storage exactly like the backpack. Each worn container affects only the items in its own slots. */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDWornStorageTest, "PADO.Inventory.Equipment.WornStorageSections",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPDWornStorageTest::RunTest(const FString&)
+{
+	using namespace PDEquipmentTests;
+	const auto WorldItems = [](UWorld* World)
+	{
+		int32 Count = 0;
+		for (TActorIterator<APDWorldItemActor> It(World); It; ++It) Count += IsValid(*It) && !It->IsActorBeingDestroyed() ? 1 : 0;
+		return Count;
+	};
+	// Backpack 4 and vest 2 on top of base 8, all full: base 0-7, backpack 8-11, vest 12-13.
+	const auto Setup = [](FFixture& F)
+	{
+		UPDItemContainerTrait* Pockets = NewObject<UPDItemContainerTrait>(F.Vest);
+		Pockets->SlotCapacity = 2;
+		Pockets->AdditionalMaxWeight = 5.0f;
+		F.Vest->Traits.Add(Pockets);
+		F.Equip(F.Add(BagId), UPDInventoryComponent::BackpackSlot);
+		F.Equip(F.Add(VestId), UPDInventoryComponent::BodyArmorSlot);
+		for (int32 Index = 0; Index < 14; ++Index) F.Add(CargoId);
+	};
+	const auto IdAt = [](const FFixture& F, int32 Slot)
+	{
+		const FPDItemInstance* Item = F.Inventory->GetContainer().FindBySlot(Slot);
+		return Item ? Item->InstanceId : FGuid();
+	};
+	const auto SpawnDrop = [](FFixture& F)
+	{
+		return FPDInventoryDropHandler::CreateLambda([&F](const FPDItemInstance& Item)
+		{
+			return APDWorldItemActor::SpawnFromInstance(F.World, APDWorldItemActor::StaticClass(),
+				F.Catalog->FindDefinition(Item.ItemId), Item, FTransform::Identity) != nullptr;
+		});
+	};
+	{
+		FFixture F;
+		UPDItemDefinition* StoringVest = Definition(VestId, EPDEquipmentType::BodyArmor);
+		StoringVest->Traits.Add(NewObject<UPDItemContainerTrait>(StoringVest));
+		TestTrue(TEXT("Vest may add storage"), StoringVest->Validate(F.Error));
+		UPDItemDefinition* StoringHelmet = Definition(HelmetId, EPDEquipmentType::Headwear);
+		StoringHelmet->Traits.Add(NewObject<UPDItemContainerTrait>(StoringHelmet));
+		TestFalse(TEXT("Helmet may not add storage"), StoringHelmet->Validate(F.Error));
+
+		Setup(F);
+		TestEqual(TEXT("Vest slots follow the backpack slots"), F.Inventory->GetSlotCapacity(), 14);
+		TestEqual(TEXT("Vest section size"), F.Inventory->GetStorageSlotCapacity(UPDInventoryComponent::BodyArmorSlot), 2);
+		TestEqual(TEXT("Backpack section size"), F.Inventory->GetBackpackSlotCapacity(), 4);
+		TestEqual(TEXT("Weight bonuses add up"), F.Inventory->GetMaxWeight(), 35.0f);
+		TestEqual(TEXT("Base slot has no owner"), F.Inventory->FindStorageEquipmentSlot(7), INDEX_NONE);
+		TestEqual(TEXT("Slot 8 belongs to the backpack"), F.Inventory->FindStorageEquipmentSlot(8), UPDInventoryComponent::BackpackSlot);
+		TestEqual(TEXT("Slot 12 belongs to the vest"), F.Inventory->FindStorageEquipmentSlot(12), UPDInventoryComponent::BodyArmorSlot);
+
+		const FGuid FirstVestItem = IdAt(F, 12);
+		const FGuid SecondVestItem = IdAt(F, 13);
+		const FPDPersonalItemSnapshot Snapshot = F.Inventory->MakeSnapshot();
+		ATPSCharacterBase* Other = PDCharacterTestUtils::SpawnPlayerCharacter(F.World, FVector(500, 0, 0));
+		UPDInventoryComponent* Restored = UPDInventoryComponent::FindForPawn(Other);
+		Restored->SetCatalogOverride(F.Catalog);
+		TestTrue(TEXT("Snapshot with vest contents restores"), Restored->ServerApplySnapshot(Snapshot, F.Error));
+		const FPDItemInstance* RestoredVestItem = Restored->GetContainer().FindBySlot(12);
+		TestTrue(TEXT("Vest contents return to the vest slots"), RestoredVestItem && RestoredVestItem->InstanceId == FirstVestItem);
+		TestEqual(TEXT("Restored vest section"), Restored->GetStorageSlotCapacity(UPDInventoryComponent::BodyArmorSlot), 2);
+
+		TestEqual(TEXT("Full backpack unequips under the overflow rule"), F.Inventory->ServerExecuteCommand(
+			F.FromEquipment(EPDInventoryCommandType::Unequip, UPDInventoryComponent::BackpackSlot)).Status, EPDInventoryCommandStatus::Applied);
+		TestEqual(TEXT("Backpack contents and the last base item spill"), WorldItems(F.World), 5);
+		const FPDItemInstance* LastBase = F.Inventory->GetContainer().FindBySlot(7);
+		TestTrue(TEXT("Taken-off backpack keeps the last base slot"), LastBase && LastBase->ItemId == FGameplayTag(BagId));
+		TestEqual(TEXT("Vest slots move up behind base storage"), IdAt(F, 8), FirstVestItem);
+		TestEqual(TEXT("Vest items keep their order"), IdAt(F, 9), SecondVestItem);
+		TestEqual(TEXT("Slot 8 now belongs to the vest"), F.Inventory->FindStorageEquipmentSlot(8), UPDInventoryComponent::BodyArmorSlot);
+	}
+	for (const int32 Dropped : UPDInventoryComponent::StorageEquipmentSlots)
+	{
+		// Dropping a worn container spills exactly its own slots; empty base slots stay empty and the
+		// other worn container's items stay in their own slots.
+		FFixture F;
+		Setup(F);
+		FPDItemInstance Removed;
+		F.Inventory->ServerRemoveFromSlot(0, 1, Removed);
+		F.Inventory->ServerRemoveFromSlot(1, 1, Removed);
+		const bool bBackpack = Dropped == UPDInventoryComponent::BackpackSlot;
+		const int32 DroppedCount = bBackpack ? 4 : 2;
+		const FGuid KeptItem = IdAt(F, bBackpack ? 12 : 8);
+		TestEqual(TEXT("Full worn container drops"), F.Inventory->ServerExecuteCommand(
+			F.FromEquipment(EPDInventoryCommandType::DropEquipment, Dropped), SpawnDrop(F)).Status, EPDInventoryCommandStatus::Applied);
+		TestEqual(TEXT("Container and each of its items on the ground"), WorldItems(F.World), DroppedCount + 1);
+		TestNull(TEXT("Its items do not move into empty base slots"), F.Inventory->GetContainer().FindBySlot(0));
+		TestNull(TEXT("Second empty base slot stays empty"), F.Inventory->GetContainer().FindBySlot(1));
+		TestEqual(TEXT("The other container's item stays in its slots"), IdAt(F, 8), KeptItem);
+		TestEqual(TEXT("Its section closes"), F.Inventory->GetSlotCapacity(), 14 - DroppedCount);
+		TestEqual(TEXT("Only its items left the inventory"), F.Inventory->CountByItemId(CargoId), 12 - DroppedCount);
+	}
+	{
+		// A full corpse keeps each worn container whose slots still hold leftovers.
+		FFixture F;
+		Setup(F);
+		AActor* Corpse = F.World->SpawnActor<AActor>();
+		UPDLootContainerComponent* Loot = NewObject<UPDLootContainerComponent>(Corpse);
+		Corpse->AddInstanceComponent(Loot);
+		Loot->RegisterComponent();
+		Loot->SetCatalogOverride(F.Catalog);
+		Loot->ServerCommitContainer(FPDItemContainer(3, FPDItemContainer::UnlimitedWeight));
+		const FGuid VestItem = IdAt(F, 12);
+		TestEqual(TEXT("Only one cargo moves once both worn containers are kept"), F.Inventory->ServerMoveAllIntoContainer(*Loot), 1);
+		TestNotNull(TEXT("Backpack kept for its leftovers"), F.Inventory->GetEquipment().FindBySlot(UPDInventoryComponent::BackpackSlot));
+		TestNotNull(TEXT("Vest kept for its leftovers"), F.Inventory->GetEquipment().FindBySlot(UPDInventoryComponent::BodyArmorSlot));
+		TestEqual(TEXT("Vest leftovers keep their slot"), IdAt(F, 12), VestItem);
+	}
 	return true;
 }
 
@@ -444,7 +560,7 @@ bool FPDEquipmentGridTest::RunTest(const FString& Parameters)
 	UPDInventorySlotGridWidget* BaseGrid = CreateWidget<UPDInventorySlotGridWidget>(PC, GridClass);
 	UPDInventorySlotGridWidget* BackpackGrid = CreateWidget<UPDInventorySlotGridWidget>(PC, GridClass);
 	BaseGrid->Refresh(*F.Inventory, 80.0f);
-	BackpackGrid->Refresh(*F.Inventory, 80.0f, true);
+	BackpackGrid->Refresh(*F.Inventory, 80.0f, UPDInventoryComponent::BackpackSlot);
 	auto CountTiles = [](UPDInventorySlotGridWidget* Grid)
 	{
 		int32 Count = 0;

@@ -48,6 +48,19 @@ public:
 	UFUNCTION(BlueprintPure, Category = "PADO|Raid")
 	FGuid GetRaidId() const { return RaidId; }
 
+	/**
+	 * @brief 서버에서 실제 시작이 확정된 레이드 ID와 고정 인원을 조회합니다.
+	 * @return 시작 전·클라이언트·종료 중 월드에서는 false이며 출력값도 비웁니다.
+	 * @note 현재 참가자 수나 MatchState가 아니라 이번 출격의 최초 확정값입니다.
+	 */
+	UFUNCTION(BlueprintPure, BlueprintAuthorityOnly, Category = "PADO|Raid")
+	bool TryGetRaidStartInfo(FGuid& OutRaidId, int32& OutStartingPlayerCount) const;
+
+	/** @brief 실제 새 레이드가 시작될 때 서버에서 한 번만 발행하는 C++ 이벤트입니다. */
+	DECLARE_EVENT_TwoParams(APDRaidGameState, FPDRaidStarted, const FGuid&, int32);
+	/** @brief 구독 후 TryGetRaidStartInfo도 조회하여 늦은 연결을 보완합니다. */
+	FPDRaidStarted& OnRaidStarted() { return RaidStarted; }
+
 protected:
 	virtual void HandleMatchIsWaitingToStart() override;
 	virtual void HandleMatchHasStarted() override;
@@ -60,6 +73,14 @@ private:
 	friend class FPDRaidPersistenceGateTest;
 	friend class FPDRaidSpectatingTest;
 	friend class FPDRaidBossLifecycleTest;
+	friend class FPDRaidStartInfoTest;
+
+	/** @brief 기존 시작 게이트를 통과한 GameMode만 최초 시작 정보를 확정합니다. */
+	bool ConfirmRaidStart(const FGuid& InRaidId, int32 StartingPlayerCount);
+	/** @brief 서버 전용 고정값이며 사망·탈출·이탈로 갱신하지 않습니다. */
+	int32 RaidStartingPlayerCount = 0;
+	/** @brief 외부에서는 구독·해제만 가능하고 발행은 GameState가 담당합니다. */
+	FPDRaidStarted RaidStarted;
 
 	/** 결과를 먼저 확정한 뒤 이탈 상태를 공개하여 늦은 탈출 요청을 거절합니다. */
 	void MarkParticipantLeaving(APlayerState* PlayerState);

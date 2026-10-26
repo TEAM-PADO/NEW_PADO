@@ -95,6 +95,7 @@ private:
 	friend class FPDServicePersistenceTest;
 	friend class FPDNPCProgressPageTest;
 	friend class FPDServiceSaveStateTest;
+	friend struct FPDResearchTestAccess;
 	static constexpr int32 ResultCacheCapacity = 64;
 	static constexpr int32 ReceiptCapacity = 128;
 

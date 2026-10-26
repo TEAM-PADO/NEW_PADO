@@ -17,7 +17,8 @@ bool UPDGE_Damage::ApplyDamage(
 	UAbilitySystemComponent& Source,
 	UAbilitySystemComponent& Target,
 	float Damage,
-	AActor* EffectCauser)
+	AActor* EffectCauser,
+	float Penetration)
 {
 	const AActor* SourceOwner = Source.GetOwnerActor();
 	if (Damage <= 0.0f || !SourceOwner || !SourceOwner->HasAuthority())
@@ -37,6 +38,7 @@ bool UPDGE_Damage::ApplyDamage(
 	}
 
 	Spec.Data->SetSetByCallerMagnitude(TAG_PD_Data_Damage, Damage);
+	Spec.Data->SetSetByCallerMagnitude(TAG_PD_Data_Damage_Penetration, Penetration);
 	const FActiveGameplayEffectHandle Handle = &Source == &Target
 		? Source.ApplyGameplayEffectSpecToSelf(*Spec.Data.Get())
 		: Source.ApplyGameplayEffectSpecToTarget(*Spec.Data.Get(), &Target);

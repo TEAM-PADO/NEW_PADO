@@ -11,7 +11,7 @@
 
 class APlayerState;
 class APDBossCharacterBase;
-struct FGameplayEffectSpec;
+struct FPDDamageEvent;
 
 UENUM(BlueprintType)
 enum class EPDBossEncounterPhase : uint8
@@ -78,8 +78,7 @@ protected:
 	TArray<float> MaxHealthByStartingPlayerCount = {1200.0f, 1800.0f, 2400.0f, 3000.0f};
 
 private:
-	void HandleDamaged(AActor* DamageInstigator, AActor* EffectCauser,
-		const FGameplayEffectSpec& EffectSpec, float Damage, float OldHealth, float NewHealth);
+	void HandleDamaged(const FPDDamageEvent& Event);
 	UFUNCTION()
 	void HandleLifeStateChanged(EPDLifeState PreviousState, EPDLifeState NewState);
 	void FinalizeDeath();

@@ -600,13 +600,24 @@ bool UPDUISubsystem::IsWindowOpen() const
 
 void UPDUISubsystem::HandleStationPrepAction()
 {
+	if (!PrimaryLayout || IsWindowOpen() || !IsInStation()) return;
+	if (auto* Station=FindOrCreateViewModel<UPDStationViewModel>(); Station && !Station->IsLocalHost() && !Station->IsExitVoteActive())
+		Station->RequestToggleReady();
+}
+
+bool UPDUISubsystem::OpenStationPreparation()
+{
 	// 다른 창이 열려 있으면 그 창을 먼저 닫게 둔다.
-	if (!PrimaryLayout || IsWindowOpen())
+	if (!PrimaryLayout || IsWindowOpen() || !IsInStation()) return false;
+	// 문은 HUD 입력 초기화보다 먼저 도착할 수 있다. 현재 캠프 뷰모델을 직접 준비한다.
+	const UPDStationViewModel* Station = FindOrCreateViewModel<UPDStationViewModel>();
+	if (!Station || Station->IsLocalLeaving()
+		|| Station->GetPhase() != EPDStationPhase::StationOpen)
 	{
-		return;
+		return false;
 	}
 	TSubclassOf<UCommonActivatableWidget> PrepClass = GetDefault<UPDUISettings>()->StationPrepClass.LoadSynchronous();
-	PushWidgetToLayer(EPDUILayer::Menu, PrepClass ? PrepClass : TSubclassOf<UCommonActivatableWidget>(UPDStationPrepWidget::StaticClass()));
+	return PushWidgetToLayer(EPDUILayer::Menu, PrepClass ? PrepClass : TSubclassOf<UCommonActivatableWidget>(UPDStationPrepWidget::StaticClass())) != nullptr;
 }
 
 void UPDUISubsystem::BindServiceCommands(APlayerController* PlayerController)

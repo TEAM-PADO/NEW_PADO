@@ -56,11 +56,15 @@ struct FPDInventoryReplicatedState
 	UPROPERTY()
 	FPDItemContainer Equipment;
 
-	/** Server-authored boundary between base storage and the worn-container section. */
+	/** Server-authored boundary between base storage and the worn-container sections. */
 	UPROPERTY()
 	int32 BaseSlotCapacity = 8;
 	UPROPERTY()
 	float BaseMaxWeight = 20.0f;
+
+	/** Server-authored slot count of each worn container, in StorageEquipmentSlots order after base storage. */
+	UPROPERTY()
+	TArray<int32> WornStorageSlots;
 
 	/** 손에 든 장착칸이다. 없으면 INDEX_NONE이다. 이 칸의 무기만 손에 액터로 있다. */
 	UPROPERTY()
@@ -113,7 +117,13 @@ public:
 	/** 손의 선택은 무기 2칸이며 전체 장착칸은 5칸이다. */
 	static constexpr int32 WeaponSlotCount = 2;
 	static constexpr int32 EquipmentSlotCount = 5;
+	static constexpr int32 BodyArmorSlot = 3;
 	static constexpr int32 BackpackSlot = 4;
+	/**
+	 * 착용한 Worn Container가 수납 칸을 더하는 장착칸이다. 더한 칸은 기본 칸 뒤에 이 순서로 이어진다.
+	 * 칸마다 어느 장착칸 장비의 것인지 정해져 있고, 장비를 바꾸면 그 장비 칸의 물품만 영향을 받는다.
+	 */
+	static constexpr int32 StorageEquipmentSlots[] = { BackpackSlot, BodyArmorSlot };
 	static EPDEquipmentType GetEquipmentSlotType(int32 Slot);
 	static bool IsWeaponSlot(int32 Slot) { return Slot >= 0 && Slot < WeaponSlotCount; }
 	bool CanEquipToSlot(const FPDItemInstance& Item, int32 Slot) const;
@@ -121,8 +131,24 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "PD|Inventory|Backpack")
 	int32 GetBaseSlotCapacity() const { return State.BaseSlotCapacity; }
+	/** EquipmentSlot에 착용한 장비가 더한 칸 수다. 수납을 더하지 않으면 0이다. */
 	UFUNCTION(BlueprintPure, Category = "PD|Inventory|Backpack")
-	int32 GetBackpackSlotCapacity() const;
+	int32 GetStorageSlotCapacity(int32 EquipmentSlot) const;
+	/** EquipmentSlot에 착용한 장비가 더한 칸의 첫 칸 번호다. 더한 칸이 없으면 INDEX_NONE이다. */
+	UFUNCTION(BlueprintPure, Category = "PD|Inventory|Backpack")
+	int32 GetStorageFirstSlot(int32 EquipmentSlot) const;
+	/** InventorySlot이 속한 칸을 더한 장착칸이다. 기본 칸이거나 칸 밖이면 INDEX_NONE이다. */
+	UFUNCTION(BlueprintPure, Category = "PD|Inventory|Backpack")
+	int32 FindStorageEquipmentSlot(int32 InventorySlot) const;
+	UFUNCTION(BlueprintPure, Category = "PD|Inventory|Backpack")
+	int32 GetBackpackSlotCapacity() const { return GetStorageSlotCapacity(BackpackSlot); }
+
+	/**
+	 * 서버에서, 출처(Source)가 주는 기본 칸·휴대 무게 보너스를 정한다. 출처마다 따로 두고 모두 더한다. 0이면 그
+	 * 출처를 지운다. 기본 칸 뒤의 배낭·조끼 칸 물품은 같은 구역의 같은 자리를 지킨다. 줄어서 물품이 칸 밖으로
+	 * 밀리면 바꾸지 않고 false다.
+	 */
+	bool ServerSetBaseCapacityBonus(FName Source, int32 BonusSlots, float BonusWeight);
 	UFUNCTION(BlueprintPure, Category = "PD|Inventory|Backpack")
 	bool IsBackpackEmpty() const;
 	/** Reconcile equipped stats, effects and exact passive grants after ASC init/reset or state changes. */
@@ -423,7 +449,11 @@ protected:
 
 private:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
-	EPDItemContainerResult PlanEquipmentStorage(FPDInventoryReplicatedState& Plan, const UPDItemCatalog& Catalog, bool bCheckRemoval = true, TArray<FPDItemInstance>* OutOverflow = nullptr) const;
+	/** PreviousBaseSlotCapacity: Plan.Container를 만든 기본 칸 수. 기본 칸이 바뀔 때만 준다. */
+	EPDItemContainerResult PlanEquipmentStorage(FPDInventoryReplicatedState& Plan, const UPDItemCatalog& Catalog, bool bCheckRemoval = true,
+		TArray<FPDItemInstance>* OutOverflow = nullptr, int32 PreviousBaseSlotCapacity = INDEX_NONE) const;
+	/** Moves every item stored in the worn container of EquipmentSlot out of Plan.Container, highest slot first. */
+	void TakeStoredItems(FPDInventoryReplicatedState& Plan, int32 EquipmentSlot, TArray<FPDItemInstance>& OutItems) const;
 	/** Spawn a complete overflow batch; destroy every created actor if any spawn fails. */
 	bool SpawnStorageOverflow(const TArray<FPDItemInstance>& Items, TArray<APDWorldItemActor*>& OutSpawned) const;
 	bool RestoreSnapshotPlan(const FPDPersonalItemSnapshot& Snapshot, FPDInventoryReplicatedState& Plan, FString& OutError) const;
@@ -440,6 +470,14 @@ private:
 
 	UPROPERTY(ReplicatedUsing = OnRep_State)
 	FPDInventoryReplicatedState State;
+
+	/** 서버 전용. 출처별 기본 칸·휴대 무게 보너스다. State의 기본 칸·무게는 이것의 합을 더한 값이다. */
+	struct FBaseCapacityBonus
+	{
+		int32 Slots = 0;
+		float Weight = 0.0f;
+	};
+	TMap<FName, FBaseCapacityBonus> BaseCapacityBonuses;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UPDItemCatalog> CatalogOverride;

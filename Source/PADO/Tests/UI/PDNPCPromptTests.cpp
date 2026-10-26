@@ -56,6 +56,13 @@ bool FPDNPCPromptRulesTest::RunTest(const FString& Parameters)
 	// 안내 문구는 String Table에서 온다.
 	TestEqual(TEXT("Key label"), UPDInteractionPromptWidget::Text(TEXT("Prompt.Key")).ToString(), FString(TEXT("[E]")));
 	TestEqual(TEXT("Departure NPC name"), UPDInteractionPromptWidget::Text(TEXT("NPC.Departure.Name")).ToString(), FString(TEXT("출격 NPC")));
+	for (const TCHAR* Key : {TEXT("Prompt.Pickup"), TEXT("Prompt.Open"), TEXT("Prompt.LootBoxName")})
+	{
+		FName TableId; FString EntryKey;
+		TestTrue(TEXT("Loot prompt uses an existing string-table entry"), FTextInspector::GetTableIdAndKey(UPDInteractionPromptWidget::Text(Key), TableId, EntryKey));
+		TestEqual(TEXT("Loot entry comes from ST_NPC"), TableId, UPDInteractionPromptWidget::GetTableId());
+		TestEqual(TEXT("Loot entry preserves localization key"), EntryKey, FString(Key));
+	}
 	return true;
 }
 

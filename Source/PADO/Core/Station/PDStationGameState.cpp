@@ -4,6 +4,7 @@
 #include "Net/UnrealNetwork.h"
 #include "Core/GameFlow/PDGameFlowSubsystem.h"
 #include "Engine/GameInstance.h"
+#include "Engine/World.h"
 #include "Inventory/Stash/PDStashAccessComponent.h"
 
 APDStationGameState::APDStationGameState()
@@ -37,12 +38,16 @@ bool APDStationGameState::AreAllPlayersReady() const
 
 bool APDStationGameState::CanHostStartRaid() const
 {
+	const FPDStationRegionState* Region = Snapshot.Regions.FindByPredicate([this](const FPDStationRegionState& Entry)
+	{
+		return Entry.Access.RegionId == Snapshot.SelectedRegionId;
+	});
 	const bool bHasHost = Snapshot.Participants.ContainsByPredicate([](const FPDStationParticipant& Participant)
 	{
 		return Participant.bHost && IsValid(Participant.PlayerState);
 	});
 	return Snapshot.Phase == EPDStationPhase::StationOpen && Snapshot.bAdmissionOpen
-		&& bHasHost && AreAllPlayersReady();
+		&& bHasHost && AreAllPlayersReady() && Region && Region->Access.Code == EPDRegionAccessCode::Allowed;
 }
 
 bool APDStationGameState::CanExchangeItems(APlayerState* Player) const
@@ -55,6 +60,26 @@ bool APDStationGameState::CanExchangeItems(APlayerState* Player) const
 		&& (Snapshot.Phase == EPDStationPhase::StationOpen || Snapshot.Phase == EPDStationPhase::Settlement);
 }
 
+bool APDStationGameState::IsPlayerInCamp(const APlayerState* Player) const
+{
+	const UWorld* World = GetWorld();
+	if (!IsValid(Player) || !World || World->bIsTearingDown || World->GetGameState() != this
+		|| Player->GetWorld() != World)
+	{
+		return false;
+	}
+	/** 맵이 아직 캠프여도 출격·종료 승인 후에는 시험 상태를 저장 전에 정리해야 합니다. */
+	if (Snapshot.Phase != EPDStationPhase::StationOpen && Snapshot.Phase != EPDStationPhase::ReturningToStation
+		&& Snapshot.Phase != EPDStationPhase::Settlement)
+	{
+		return false;
+	}
+	return Snapshot.Participants.ContainsByPredicate([Player](const FPDStationParticipant& Participant)
+	{
+		return Participant.PlayerState == Player && !Participant.bLeaving;
+	});
+}
+
 bool APDStationGameState::IsPlayerExiting(APlayerState* Player) const
 {
 	const FPDStationParticipant* Participant = Snapshot.Participants.FindByPredicate([Player](const FPDStationParticipant& Entry)
@@ -62,11 +87,6 @@ bool APDStationGameState::IsPlayerExiting(APlayerState* Player) const
 		return Entry.PlayerState == Player;
 	});
 	return Snapshot.Phase == EPDStationPhase::Closing || (Participant && Participant->bLeaving);
-}
-
-bool APDStationGameState::AreAllExchangesComplete() const
-{
-	return false;
 }
 
 bool APDStationGameState::AreAllExitVotesAgreed() const

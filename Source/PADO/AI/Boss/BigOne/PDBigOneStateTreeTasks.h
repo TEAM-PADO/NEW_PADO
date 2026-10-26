@@ -121,4 +121,5 @@ struct FPDBigOneAttackTask : public FStateTreeTaskCommonBase
 	FPDBigOneAttackTask() { bShouldStateChangeOnReselect = false; }
 	virtual EStateTreeRunStatus EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
 	virtual EStateTreeRunStatus Tick(FStateTreeExecutionContext& Context, const float DeltaTime) const override;
+	virtual void ExitState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
 };

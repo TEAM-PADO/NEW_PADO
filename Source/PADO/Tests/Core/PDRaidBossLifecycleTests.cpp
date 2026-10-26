@@ -60,6 +60,7 @@ bool FPDRaidBossLifecycleTest::RunTest(const FString& Parameters)
 		}
 		Boss->InitializeAbilitySystem(ASC, Boss);
 		TestEqual(TEXT("실제 시작 전에는 보스 인원 미설정"), Boss->GetStartingPlayerCount(), 0);
+		Mode->RaidId = FGuid::NewGuid();
 		Mode->HandleMatchHasStarted();
 		TestEqual(TEXT("최종 시작 참가자 수 전달"), Boss->GetStartingPlayerCount(), PlayerCount);
 		TestEqual(TEXT("동일 인스턴스를 종료 대상으로 보관"), Mode->RaidBosses.Num(), 1);
@@ -86,7 +87,10 @@ bool FPDRaidBossLifecycleTest::RunTest(const FString& Parameters)
 		Mode->RestoreAfterTravelFailure();
 		Mode->HandleMatchHasStarted();
 		TestEqual(TEXT("귀환 실패 뒤에도 보스는 종료 상태 유지"), Boss->GetEncounterPhase(), EPDBossEncounterPhase::RaidEnded);
-		TestEqual(TEXT("귀환 재시도는 시작 인원을 변경하지 않음"), Mode->RaidStartingPlayerCount, PlayerCount);
+		FGuid StartedRaidId;
+		int32 StartingPlayerCount = 0;
+		TestTrue(TEXT("귀환 재시도에도 시작 정보 유지"), State->TryGetRaidStartInfo(StartedRaidId, StartingPlayerCount));
+		TestEqual(TEXT("귀환 재시도는 시작 인원을 변경하지 않음"), StartingPlayerCount, PlayerCount);
 
 		/** 별도 전체 종료 경로도 같은 인스턴스를 정리하며 파괴된 보스는 안전하게 건너뜁니다. */
 		Boss->Destroy();
@@ -111,7 +115,7 @@ bool FPDRaidBossLifecycleTest::RunTest(const FString& Parameters)
 		{
 			EmptyMode->GameState = State;
 			EmptyMode->InitializeRaidBosses();
-			TestEqual(TEXT("보스 없는 맵도 시작 인원 확정"), EmptyMode->RaidStartingPlayerCount, PlayerCount);
+			TestTrue(TEXT("보스 없는 맵도 기존 시작 정보 사용"), EmptyMode->bRaidBossesInitialized);
 			TestTrue(TEXT("보스 없는 맵은 빈 종료 목록"), EmptyMode->RaidBosses.IsEmpty());
 			EmptyMode->EndRaidBosses();
 		}

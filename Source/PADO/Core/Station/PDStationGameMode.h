@@ -4,9 +4,11 @@
 #include "GameFramework/GameMode.h"
 #include "Core/Profile/Struct/PDProfileCheckpoint.h"
 #include "Core/Station/Enum/PDStationExitVoteState.h"
+#include "Core/Station/Struct/PDRegionAccessResult.h"
 #include "PDStationGameMode.generated.h"
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FPDStationRaidStartApproved);
+class UPDServiceComponent;
 
 /** 정거장 입장 검증과 이후 정거장 서버 규칙을 담당하는 GameMode입니다. */
 UCLASS()
@@ -30,6 +32,16 @@ public:
 	virtual void HandleSeamlessTravelPlayer(AController*& Controller) override;
 	virtual void HandleStartingNewPlayer_Implementation(APlayerController* NewPlayer) override;
 	virtual void Tick(float DeltaSeconds) override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
+	/** 소유자 RPC가 전달한 지역 ID만 받으며 해금·제공·방장 권한은 서버에서 다시 확인합니다. */
+	FPDRegionAccessResult TrySelectRegion(APlayerController* Requester, FName RegionId);
+	/** 현재 명단의 기존 NPC API로 판정합니다. UI는 복제된 Regions를 읽습니다. */
+	FPDRegionAccessResult CheckRegionAccess(FName RegionId) const;
+	/** 프로필 준비·NPC 해금 변경 시에만 목록을 재평가하고 변경분만 복제합니다. */
+	void RefreshRegionAccess();
+	/** 선택 지역과 전원 입장 조건을 재검사해 서버 이동에 사용할 맵을 반환합니다. */
+	bool GetSelectedRaidMap(FString& OutMap, FString& OutError) const;
 
 	/** 이동 실패 시 정거장 준비를 초기화하고 재시도를 허용합니다. */
 	void RestoreAfterTravelFailure();
@@ -65,7 +77,13 @@ public:
 	bool IsNewPlayerAdmissionOpen() const { return bNewPlayerAdmissionOpen; }
 
 private:
+	friend class FPDStationRegionsTest;
+	/** 참가자·선택 지역이 바뀌면 전원 준비를 해제합니다. 최신 기획은 신규 합류 시 준비 유지 규칙을 대체합니다. */
+	void ResetStationReady();
+	void HandleRegionUnlocksChanged(UPDServiceComponent& Services);
+	TMap<TWeakObjectPtr<UPDServiceComponent>, FDelegateHandle> RegionUnlockHandles;
 	friend class FPDSessionCapacityTest;
+	friend class FPDStationRegionUITest;
 	/** PreLogin과 Login이 현재 정거장 단계·활성 세션·실제 접속 인원 검사를 공유합니다. */
 	bool ValidatePlayerAdmission(FString& OutError) const;
 	/** 실제 접속 중인 Controller와 방 정원을 비교하며 로비 잔여 좌석은 읽지 않습니다. */

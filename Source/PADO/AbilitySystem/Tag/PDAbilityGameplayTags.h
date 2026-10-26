@@ -6,6 +6,8 @@
 PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_ActionHook_OnStart);
 PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_ActionHook_OnExecuteStart);
 PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_ActionHook_OnExecute);
+/** Fire Action 한 발의 판정 선마다다. 산탄 무기의 트레이서·탄착 연출을 둔다. */
+PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_ActionHook_OnTrace);
 PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_ActionHook_OnFirstHit);
 PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_ActionHook_OnComplete);
 
@@ -35,6 +37,18 @@ PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_State_Dead);
  */
 PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_State_TimedAction);
 
+/**
+ * Single Action이 시작했지만 아직 실행 시점(몽타주 알림·입력 해제)에 이르지 않았다. 투척 준비 등.
+ * 행동이 ASC에 루즈 태그로 붙이고, 실행하거나 끝나면 뗀다. 소유 클라이언트에서도 붙어 UI가 읽는다.
+ */
+PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_State_Action_Preparing);
+
+/**
+ * 조준이 필요한 Single Action(수류탄 투척)이 진행 중이다. 캐릭터는 이 태그가 있는 동안 조준 입력이 풀려도
+ * 견착을 유지하고, 행동이 끝나 태그가 떨어지면 그때의 입력 상태를 따른다. 행동이 루즈 태그로 붙이고 뗀다.
+ */
+PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_State_Action_AimHeld);
+
 /** 공용 Action 쿨다운 GE가 지속시간을 받는 SetByCaller 태그다. */
 PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_Data_Cooldown_Duration);
 
@@ -49,9 +63,33 @@ PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_Data_Effect_Duration);
 PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_Data_Damage);
 /** Existing ammo/hit multiplier also scales additive equipment attack power. */
 PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_Data_Damage_Multiplier);
+/** 피해 GE가 공격의 관통력을 받는 SetByCaller 태그다. 없으면 0이다. */
+PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_Data_Damage_Penetration);
+
+/** 피해 Spec의 Asset 태그다. 머리·얼굴 명중이면 헬멧 등급, 없으면 조끼 등급으로 계산한다. */
+PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_Damage_Part_Head);
+/** 피해 Spec의 Asset 태그다. 붙어 있으면 방어 등급을 적용하지 않는다. */
+PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_Damage_IgnoreArmor);
+/** 피해 Spec의 Asset 태그다. 투사체 폭발 피해다. 명중 결과에서 폭발을 구분하는 데 쓴다. */
+PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_Damage_Type_Explosion);
 
 /** 회복 GE가 회복량을 받는 SetByCaller 태그다. */
 PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_Data_Heal);
 
 /** 시간 행동 GE가 진행 시간을 받는 SetByCaller 태그다. */
 PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_Data_TimedAction_Duration);
+
+/** 사용자 값 규칙(UPDUserValueRules)의 값 이름이다. 값을 쓰는 부품이 자기 값을 이 이름으로 묻는다. */
+PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_Value_HealAmount);
+PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_Value_UseTime);
+PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_Value_ReloadTime);
+PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_Value_GunDamageScale);
+PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_Value_RunNoiseRadius);
+
+/** 연구 GE(UPDGE_ResearchStats)가 연구 항목별 값을 받는 SetByCaller 태그다. */
+PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_Data_Research_MaxHealth);
+PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_Data_Research_HealAmount);
+PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_Data_Research_HealTime);
+PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_Data_Research_GunDamage);
+PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_Data_Research_ReloadTime);
+PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_Data_Research_RunNoise);

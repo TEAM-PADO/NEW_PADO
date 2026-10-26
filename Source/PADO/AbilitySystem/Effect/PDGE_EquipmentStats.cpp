@@ -1,20 +1,66 @@
 #include "PADO/AbilitySystem/Effect/PDGE_EquipmentStats.h"
+#include "NativeGameplayTags.h"
 #include "PADO/AbilitySystem/Attribute/PDCombatAttributeSet.h"
 #include "PADO/AbilitySystem/Attribute/PDHealthAttributeSet.h"
 #include "PADO/AbilitySystem/Attribute/PDMovementAttributeSet.h"
 
+namespace PDEquipmentStats
+{
+	UE_DEFINE_GAMEPLAY_TAG_STATIC(AddMaxHealth, "Data.Equipment.Add.MaxHealth");
+	UE_DEFINE_GAMEPLAY_TAG_STATIC(MulMaxHealth, "Data.Equipment.Mul.MaxHealth");
+	UE_DEFINE_GAMEPLAY_TAG_STATIC(AddMoveSpeed, "Data.Equipment.Add.MoveSpeed");
+	UE_DEFINE_GAMEPLAY_TAG_STATIC(MulMoveSpeed, "Data.Equipment.Mul.MoveSpeed");
+	UE_DEFINE_GAMEPLAY_TAG_STATIC(AddAttackPower, "Data.Equipment.Add.AttackPower");
+	UE_DEFINE_GAMEPLAY_TAG_STATIC(MulAttackPower, "Data.Equipment.Mul.AttackPower");
+	UE_DEFINE_GAMEPLAY_TAG_STATIC(AddHeadArmorGrade, "Data.Equipment.Add.HeadArmorGrade");
+	UE_DEFINE_GAMEPLAY_TAG_STATIC(MulHeadArmorGrade, "Data.Equipment.Mul.HeadArmorGrade");
+	UE_DEFINE_GAMEPLAY_TAG_STATIC(AddBodyArmorGrade, "Data.Equipment.Add.BodyArmorGrade");
+	UE_DEFINE_GAMEPLAY_TAG_STATIC(MulBodyArmorGrade, "Data.Equipment.Mul.BodyArmorGrade");
+
+	struct FEntry
+	{
+		FGameplayAttribute Attribute;
+		FGameplayTag AddTag;
+		FGameplayTag MulTag;
+	};
+
+	const TArray<FEntry>& Entries()
+	{
+		static const TArray<FEntry> Table = {
+			{ UPDHealthAttributeSet::GetMaxHealthAttribute(), AddMaxHealth, MulMaxHealth },
+			{ UPDMovementAttributeSet::GetMoveSpeedAttribute(), AddMoveSpeed, MulMoveSpeed },
+			{ UPDCombatAttributeSet::GetAttackPowerAttribute(), AddAttackPower, MulAttackPower },
+			{ UPDCombatAttributeSet::GetHeadArmorGradeAttribute(), AddHeadArmorGrade, MulHeadArmorGrade },
+			{ UPDCombatAttributeSet::GetBodyArmorGradeAttribute(), AddBodyArmorGrade, MulBodyArmorGrade },
+		};
+		return Table;
+	}
+}
+
 const TArray<FGameplayAttribute>& UPDGE_EquipmentStats::GetSupportedAttributes()
 {
-	static const TArray<FGameplayAttribute> Attributes = {
-		UPDHealthAttributeSet::GetMaxHealthAttribute(), UPDMovementAttributeSet::GetMoveSpeedAttribute(),
-		UPDCombatAttributeSet::GetAttackPowerAttribute(), UPDCombatAttributeSet::GetDefenseAttribute()
-	};
+	static const TArray<FGameplayAttribute> Attributes = []
+	{
+		TArray<FGameplayAttribute> Result;
+		for (const PDEquipmentStats::FEntry& Entry : PDEquipmentStats::Entries()) Result.Add(Entry.Attribute);
+		return Result;
+	}();
 	return Attributes;
 }
-FName UPDGE_EquipmentStats::MakeMagnitudeName(const FGameplayAttribute& Attribute, EGameplayModOp::Type Operation)
+
+FGameplayTag UPDGE_EquipmentStats::GetMagnitudeTag(const FGameplayAttribute& Attribute, EGameplayModOp::Type Operation)
 {
-	return FName(*FString::Printf(TEXT("Equip.%s.%s"), Operation == EGameplayModOp::Additive ? TEXT("Add") : TEXT("Mul"), *Attribute.GetName()));
+	for (const PDEquipmentStats::FEntry& Entry : PDEquipmentStats::Entries())
+	{
+		if (Entry.Attribute == Attribute)
+		{
+			return Operation == EGameplayModOp::Additive ? Entry.AddTag
+				: Operation == EGameplayModOp::Multiplicitive ? Entry.MulTag : FGameplayTag();
+		}
+	}
+	return FGameplayTag();
 }
+
 UPDGE_EquipmentStats::UPDGE_EquipmentStats()
 {
 	DurationPolicy = EGameplayEffectDurationType::Infinite;
@@ -26,7 +72,7 @@ UPDGE_EquipmentStats::UPDGE_EquipmentStats()
 			Modifier.Attribute = Attribute;
 			Modifier.ModifierOp = Op;
 			FSetByCallerFloat Magnitude;
-			Magnitude.DataName = MakeMagnitudeName(Attribute, Op);
+			Magnitude.DataTag = GetMagnitudeTag(Attribute, Op);
 			Modifier.ModifierMagnitude = FGameplayEffectModifierMagnitude(Magnitude);
 		}
 	}

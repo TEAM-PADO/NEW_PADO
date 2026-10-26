@@ -10,8 +10,8 @@ class UCommonTextBlock;
 class UHorizontalBox;
 
 /**
- * NPC 머리 위 이름표와 몸 옆 "[E] 대화" 카드에 쓰는 월드 안내 위젯이다. 입력을 받지 않는다.
- * 화면 공간 WidgetComponent에 올리므로 테마 글꼴 크기를 그대로 쓴다.
+ * NPC 이름·대화 안내와 상자·바닥 아이템의 E 안내가 공유하는 카드다. 입력을 받지 않는다.
+ * 화면 공간에 올리므로 테마 글꼴 크기를 그대로 쓴다.
  */
 UCLASS(Blueprintable)
 class PADO_API UPDInteractionPromptWidget : public UPDUserWidget
@@ -37,8 +37,10 @@ public:
 
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
+	virtual void NativePreConstruct() override;
 
 private:
+	friend class FPDLootInteractionPromptTest;
 	UPROPERTY(Transient)
 	TObjectPtr<UCommonTextBlock> MarkerText;
 

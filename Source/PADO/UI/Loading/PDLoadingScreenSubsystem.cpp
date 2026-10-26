@@ -155,7 +155,7 @@ const TCHAR* UPDLoadingScreenSubsystem::DestinationKey(const FString& MapName, b
 	{
 		return bReturningToStation ? TEXT("Loading.ReturnToStation") : TEXT("Loading.ToStation");
 	}
-	if (Matches(Flow->RaidMap))
+	if (Flow->Regions.ContainsByPredicate([&Matches](const FPDRegionDefinition& Region){return Matches(Region.Level);}))
 	{
 		return TEXT("Loading.ToRaid");
 	}

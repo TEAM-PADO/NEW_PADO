@@ -99,6 +99,7 @@ TArray<FPDStationMemberView> UPDStationViewModel::BuildMembers(const FPDStationS
 	for (const FPDStationParticipant& Participant : Snapshot.Participants)
 	{
 		FPDStationMemberView& Member = Result.AddDefaulted_GetRef();
+		Member.PlayerState = Participant.PlayerState;
 		const FString PlayerName = Participant.PlayerState ? Participant.PlayerState->GetPlayerName() : FString();
 		Member.Name = PlayerName.IsEmpty() ? Text(TEXT("Station.Member.Unknown")) : FText::FromString(PlayerName);
 		Member.bReady = Participant.bReady;
@@ -168,12 +169,12 @@ bool UPDStationViewModel::CanStartRaid() const
 	// 서버 판정과 같은 조건(정거장 열림·입장 가능·방장 존재·전원 준비)을 GameState에서 읽는다.
 	const APDStationGameState* State = StationState.Get();
 	const bool bServerAllows = State ? State->CanHostStartRaid() : AreAllReady();
-	return bInStation && Phase == EPDStationPhase::StationOpen && bLocalHost && bServerAllows && !bRequestPending;
+	return bInStation && Phase == EPDStationPhase::StationOpen && bLocalHost && bServerAllows && !bRequestPending && !bDepartureStartPending && !IsExitVoteActive() && !IsSelectionPending();
 }
 
 bool UPDStationViewModel::CanToggleReady() const
 {
-	return bInStation && Phase == EPDStationPhase::StationOpen && !bRequestPending && !bLocalLeaving;
+	return bInStation && Phase == EPDStationPhase::StationOpen && !bRequestPending && !bDepartureStartPending && !bLocalLeaving && !IsSelectionPending();
 }
 
 bool UPDStationViewModel::CanLeaveStation() const
@@ -222,7 +223,7 @@ FText UPDStationViewModel::GetStatusText() const
 	FFormatNamedArguments Args;
 	Args.Add(TEXT("Ready"), FText::AsNumber(GetReadyCount()));
 	Args.Add(TEXT("Total"), FText::AsNumber(Members.Num()));
-	return FText::Format(Text(TEXT("Station.Status.WaitingReady")), Args);
+	return FText::Format(Text(bDepartureWaiting ? TEXT("Station.Departure.Waiting") : TEXT("Station.Status.WaitingReady")), Args);
 }
 
 FText UPDStationViewModel::GetExitVoteStatusText() const
@@ -281,6 +282,7 @@ void UPDStationViewModel::RequestToggleReady()
 	{
 		return;
 	}
+	if (bLocalReady) ResetDeparture();
 	bRequestPending = true;
 	NoticeText = FText::GetEmpty();
 	Controller->RequestSetStationReady(!bLocalReady);
@@ -300,6 +302,7 @@ void UPDStationViewModel::RequestStartRaid()
 	{
 		return;
 	}
+	bDepartureStartPending = true;
 	bRequestPending = true;
 	NoticeText = FText::GetEmpty();
 	Controller->RequestStartStationRaid();
@@ -372,7 +375,7 @@ void UPDStationViewModel::OnViewModelInitialized()
 			if (BoundFlow.IsValid())
 			{
 				BoundFlow->OnFlowStateChanged.AddUniqueDynamic(this, &ThisClass::HandleFlowStateChanged);
-				BoundFlow->OnFlowFailed.AddUniqueDynamic(this, &ThisClass::HandleFlowFailed);
+				BoundFlow->OnFlowFailureDetailed.AddUniqueDynamic(this, &ThisClass::HandleFlowFailureDetailed);
 				HandleFlowStateChanged(BoundFlow->GetFlowState());
 			}
 		}
@@ -385,7 +388,7 @@ void UPDStationViewModel::OnViewModelDeinitialized()
 	if (BoundFlow.IsValid())
 	{
 		BoundFlow->OnFlowStateChanged.RemoveDynamic(this, &ThisClass::HandleFlowStateChanged);
-		BoundFlow->OnFlowFailed.RemoveDynamic(this, &ThisClass::HandleFlowFailed);
+		BoundFlow->OnFlowFailureDetailed.RemoveDynamic(this, &ThisClass::HandleFlowFailureDetailed);
 	}
 	BoundFlow.Reset();
 	Unbind();
@@ -422,6 +425,7 @@ void UPDStationViewModel::BindToWorld()
 	{
 		BoundController = StationController;
 		StationController->OnStationRequestResult.AddUniqueDynamic(this, &ThisClass::HandleRequestResult);
+		StationController->OnStationRegionResult.AddUniqueDynamic(this, &ThisClass::HandleRegionResult);
 	}
 
 	if (APDStationGameState* State = World->GetGameState<APDStationGameState>())
@@ -453,17 +457,40 @@ void UPDStationViewModel::HandleFlowStateChanged(EPDGameFlowState NewState)
 	OnStationViewChanged.Broadcast();
 }
 
-void UPDStationViewModel::HandleFlowFailed(const FString& Error)
+void UPDStationViewModel::HandleFlowFailureDetailed(const FPDSessionOperationResult& Result)
 {
-	if (!bExitRequested) return;
+	// 상세 이벤트에는 검색·참가 실패도 포함된다. 현재 개인 나가기 문맥만 처리한다.
+	if (!bExitRequested || !BoundFlow.IsValid() || !Result.RequestId.IsValid()
+		|| Result.RequestId != BoundFlow->GetActiveRequestId()
+		|| (Result.Operation != EPDSessionOperation::Leave && Result.Operation != EPDSessionOperation::ReturnToMenu
+			&& Result.Operation != EPDSessionOperation::Connection)
+		|| Result.Code == EPDSessionResultCode::None || Result.Code == EPDSessionResultCode::Success) return;
 	bExitRequested = false;
 	bRequestPending = false;
-	NoticeText = ReasonText(Error);
+	const TCHAR* Key = TEXT("Station.Reason.Unknown");
+	switch (Result.Code)
+	{
+	case EPDSessionResultCode::OperationInProgress: Key = TEXT("Station.Reason.SessionBusy"); break;
+	case EPDSessionResultCode::InvalidMapConfiguration: Key = TEXT("Station.Reason.BaseUnavailable"); break;
+	case EPDSessionResultCode::TravelFailed: Key = TEXT("Station.Reason.TravelFailed"); break;
+	case EPDSessionResultCode::ServiceUnavailable:
+	case EPDSessionResultCode::LocalPlayerUnavailable: Key = TEXT("Station.Reason.FlowUnavailable"); break;
+	case EPDSessionResultCode::ProfileNotReady: Key = TEXT("Station.Reason.ProfileNotReady"); break;
+	case EPDSessionResultCode::NotHost: Key = TEXT("Station.Reason.NotHost"); break;
+	default: break;
+	}
+	NoticeText = Text(Key);
+	UE_LOG(LogPDUI, Log, TEXT("Station GameFlow failure %s/%s Request=%s: %s"),
+		*UEnum::GetValueAsString(Result.Operation), *UEnum::GetValueAsString(Result.Code),
+		*Result.RequestId.ToString(), *Result.Error);
 	OnStationViewChanged.Broadcast();
 }
 
 void UPDStationViewModel::Unbind()
 {
+	ResetDeparture();
+	bDepartureStartPending = false;
+	ResetSelection();
 	if (APDStationGameState* State = StationState.Get())
 	{
 		State->OnStationStateChanged.RemoveDynamic(this, &ThisClass::HandleStationStateChanged);
@@ -471,6 +498,7 @@ void UPDStationViewModel::Unbind()
 	if (APDPlayerController* Controller = BoundController.Get())
 	{
 		Controller->OnStationRequestResult.RemoveDynamic(this, &ThisClass::HandleRequestResult);
+		Controller->OnStationRegionResult.RemoveDynamic(this, &ThisClass::HandleRegionResult);
 		if (UWorld* World = Controller->GetWorld())
 		{
 			World->GetTimerManager().ClearTimer(RetryHandle);
@@ -493,7 +521,7 @@ void UPDStationViewModel::Refresh()
 	if (State)
 	{
 		const FPDStationSnapshot Snapshot = State->GetStationSnapshot();
-		const APlayerController* Controller = GetOwningPlayerController();
+		const APlayerController* Controller = BoundController.Get();
 		Members = BuildMembers(Snapshot, Controller ? Controller->PlayerState.Get() : nullptr);
 		Phase = Snapshot.Phase;
 		ExitVoteId = Snapshot.ExitVoteId;
@@ -511,6 +539,8 @@ void UPDStationViewModel::Refresh()
 	bLocalHost = Local && Local->bHost;
 	bLocalLeaving = Local && Local->bLeaving;
 	LocalExitVoteResponse = Local ? Local->ExitVoteResponse : EPDStationExitVoteResponse::Pending;
+	if (State) RefreshRegions(State->GetStationSnapshot());
+	RefreshDeparture();
 	OnStationViewChanged.Broadcast();
 }
 
@@ -523,6 +553,10 @@ void UPDStationViewModel::HandleStationStateChanged()
 
 void UPDStationViewModel::HandleRequestResult(FName Request, bool bSuccess, const FString& Reason)
 {
+	// 지역 결과는 코드형 이벤트에서 처리한다. 뒤따르는 호환 이벤트로 안내를 덮지 않는다.
+	if (Request == TEXT("SelectRegion")) return;
+	if (Request == TEXT("Start")) bDepartureStartPending = false;
+	if ((Request == TEXT("Ready") && !bSuccess) || Request == TEXT("Start")) ResetDeparture();
 	bRequestPending = false;
 	if (Request == PDStationViewModel::ExitSaveRequest)
 	{
@@ -559,5 +593,6 @@ void UPDStationViewModel::HandleRequestResult(FName Request, bool bSuccess, cons
 			}
 		}
 	}
+	RefreshDeparture();
 	OnStationViewChanged.Broadcast();
 }

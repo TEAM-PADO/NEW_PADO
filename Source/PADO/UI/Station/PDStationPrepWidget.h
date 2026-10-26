@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "UI/PDActivatableWidget.h"
+#include "UI/Station/PDStationSelectionTypes.h"
 #include "PDStationPrepWidget.generated.h"
 
 class UCommonTextBlock;
@@ -42,6 +43,25 @@ protected:
 
 private:
 	friend class FPDStationExitVoteTest;
+	friend class FPDStationPrepTest;
+	friend class FPDStationRegionUITest;
+	void BuildPreparationLayout();
+	void RefreshPreparation();
+	void FillPreparationMembers();
+	void OpenRegionPicker();
+	void CloseRegionPicker();
+	TArray<FPDStationRegionOption> RegionOptions() const;
+	UPROPERTY(Transient) TObjectPtr<class UOverlay> PreparationRoot;
+	UPROPERTY(Transient) TObjectPtr<class UBorder> MainPanel;
+	UPROPERTY(Transient) TObjectPtr<class UBorder> RegionPicker;
+	UPROPERTY(Transient) TObjectPtr<class UPDStationChoiceButton> MapButton;
+	UPROPERTY(Transient) TObjectPtr<UCommonTextBlock> SelectionHint;
+	UPROPERTY(Transient) TObjectPtr<UCommonTextBlock> TeamCount;
+	UPROPERTY(Transient) TArray<TObjectPtr<class UPDStationChoiceButton>> RegionCards;
+	UPROPERTY(Transient) TObjectPtr<UPDButtonBase> CancelReadyButton;
+	/** 하드 참조로 패키징에 포함하며 시안용 초상·맵 이미지를 제공한다. */
+	UPROPERTY() TObjectPtr<class UTexture2D> PreparationAtlas;
+	int64 RenderedRegionRevision = MIN_int64;
 	UPDButtonBase* AddButton(UHorizontalBox& Row, const FText& Label, bool bFirst);
 	/** 화면을 뷰모델에 맞춘다. bRebuildMembers가 거짓이면 참가자 줄은 두고 문구·버튼만 고친다. */
 	void Refresh(bool bRebuildMembers = true);

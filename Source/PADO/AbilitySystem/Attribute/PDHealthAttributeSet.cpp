@@ -6,6 +6,13 @@
 #include "Net/UnrealNetwork.h"
 #include "PADO/AbilitySystem/Tag/PDAbilityGameplayTags.h"
 
+bool FPDDamageEvent::IsExplosion() const
+{
+	FGameplayTagContainer AssetTags;
+	EffectSpec.GetAllAssetTags(AssetTags);
+	return AssetTags.HasTagExact(TAG_PD_Damage_Type_Explosion);
+}
+
 namespace PDHealthAttributeDefaults
 {
 	constexpr float MaxHealth = 100.0f;
@@ -18,6 +25,7 @@ UPDHealthAttributeSet::UPDHealthAttributeSet()
 	: Health(PDHealthAttributeDefaults::MaxHealth)
 	, MaxHealth(PDHealthAttributeDefaults::MaxHealth)
 	, Damage(0.0f)
+	, ArmorReductionSteps(0.0f)
 {
 }
 
@@ -39,21 +47,26 @@ bool UPDHealthAttributeSet::PreGameplayEffectExecute(FGameplayEffectModCallbackD
 	}
 
 	// 죽은 몸은 더 다치지 않는다. 시체를 쏘거나 폭발에 휘말려도 사망 처리가 다시 일어나지 않는다.
-	return Data.EvaluatedData.Attribute != GetDamageAttribute() ||
-		!Data.Target.HasMatchingGameplayTag(TAG_PD_State_Dead);
+	// 방어 횟수도 같이 막아야 다음 피해 알림에 남지 않는다.
+	const bool bDamageValue = Data.EvaluatedData.Attribute == GetDamageAttribute() ||
+		Data.EvaluatedData.Attribute == GetArmorReductionStepsAttribute();
+	return !bDamageValue || !Data.Target.HasMatchingGameplayTag(TAG_PD_State_Dead);
 }
 
 void UPDHealthAttributeSet::PostGameplayEffectExecute(const FGameplayEffectModCallbackData& Data)
 {
 	Super::PostGameplayEffectExecute(Data);
 
+	// 방어 횟수는 같은 실행의 Damage보다 먼저 온다. Damage를 처리할 때 함께 읽는다.
 	if (Data.EvaluatedData.Attribute != GetDamageAttribute())
 	{
 		return;
 	}
 
 	const float DamageDone = GetDamage();
+	const int32 ReductionSteps = FMath::Max(0, FMath::RoundToInt(GetArmorReductionSteps()));
 	SetDamage(0.0f);
+	SetArmorReductionSteps(0.0f);
 	if (DamageDone <= 0.0f)
 	{
 		return;
@@ -65,13 +78,14 @@ void UPDHealthAttributeSet::PostGameplayEffectExecute(const FGameplayEffectModCa
 
 	// Instigator는 논리적 주체(플레이어면 PlayerState), EffectCauser는 아이템·투사체다.
 	const FGameplayEffectContextHandle& Context = Data.EffectSpec.GetEffectContext();
-	OnDamaged.Broadcast(
-		Context.GetOriginalInstigator(),
-		Context.GetEffectCauser(),
-		Data.EffectSpec,
-		DamageDone,
-		OldHealth,
-		NewHealth);
+	FPDDamageEvent Event(Data.EffectSpec);
+	Event.Instigator = Context.GetOriginalInstigator();
+	Event.EffectCauser = Context.GetEffectCauser();
+	Event.Damage = DamageDone;
+	Event.OldHealth = OldHealth;
+	Event.NewHealth = NewHealth;
+	Event.ArmorReductionSteps = ReductionSteps;
+	OnDamaged.Broadcast(Event);
 }
 
 void UPDHealthAttributeSet::PreAttributeChange(const FGameplayAttribute& Attribute, float& NewValue)

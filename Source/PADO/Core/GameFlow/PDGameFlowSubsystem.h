@@ -5,6 +5,7 @@
 #include "Core/GameFlow/Enum/PDGameFlowState.h"
 #include "Core/GameFlow/Struct/PDPendingJoin.h"
 #include "Core/Session/Struct/PDSessionSettings.h"
+#include "Core/Session/Struct/PDSessionOperationResult.h"
 #include "PDGameFlowSubsystem.generated.h"
 
 class APlayerController;
@@ -15,9 +16,9 @@ struct FWorldContext;
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDGameFlowStateChanged, EPDGameFlowState, NewState);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDGameFlowFailed, const FString&, Error);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDGameFlowPasswordRequired, const FPDPendingJoin&, PendingJoin);
-DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDGameFlowPasswordRejected, const FString&, Error);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDGameFlowProfileSelectionRequired, const FPDPendingJoin&, PendingJoin);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FPDGameFlowSessionSearchComplete, bool, bSuccess, const TArray<FPDSessionEntry>&, Sessions);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDGameFlowFailureDetailed, const FPDSessionOperationResult&, Result);
 
 /**
  * 로컬 세션 흐름과 맵 이동을 조율합니다.
@@ -71,9 +72,21 @@ public:
 	bool TryHandleStationJoinDisconnect(UWorld* FailedWorld, UNetDriver* NetDriver);
 	/** 본인 캠프·레이드 서버 연결 단절만 처리하며 기존 손실·저장 정책 후 메뉴로 연결합니다. */
 	bool TryHandleSessionDisconnect(UWorld* FailedWorld, UNetDriver* NetDriver);
-	/** UI 재입력 화면에서 마지막 서버 거절 또는 참가 오류를 읽습니다. */
+	/** @brief 마지막 흐름 실패의 코드·요청 ID·진단 설명을 반환합니다. */
 	UFUNCTION(BlueprintPure, Category = "PADO|Game Flow")
-	FString GetLastJoinError() const { return LastJoinError; }
+	FPDSessionOperationResult GetLastFlowFailure() const { return LastFlowFailure; }
+	/** @brief 정리 실패로 덮어쓰지 않는 최초 참가 실패입니다. 새 실제 참가 시도 때 비웁니다. */
+	UFUNCTION(BlueprintPure, Category = "PADO|Game Flow")
+	FPDSessionOperationResult GetLastJoinFailure() const { return LastJoinFailure; }
+	/** @brief 같은 참가 요청의 현재 남은 초를 반환합니다. 불명·취소·다른 요청이면 false와 -1입니다. */
+	UFUNCTION(BlueprintPure, Category = "PADO|Game Flow")
+	bool GetPasswordRetryRemainingSeconds(FGuid RequestId, double& OutRemainingSeconds) const;
+	/** @brief GameFlow 요청의 ID입니다. OSS·프로필·UI 자체 요청 ID와는 독립적입니다. */
+	UFUNCTION(BlueprintPure, Category = "PADO|Game Flow")
+	FGuid GetActiveRequestId() const { return ActiveFlowRequestId; }
+	/** @brief 모든 로컬 흐름 실패를 코드로 통지합니다. 성공·정상 취소·승인 나가기는 실패로 발행하지 않습니다. */
+	UPROPERTY(BlueprintAssignable, Category = "PADO|Game Flow")
+	FPDGameFlowFailureDetailed OnFlowFailureDetailed;
 
 	/** UI의 정거장 나가기 요청을 소유 Controller의 서버 판정으로 전달합니다. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|Game Flow")
@@ -122,9 +135,6 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "PADO|Game Flow")
 	FPDGameFlowPasswordRequired OnPasswordRequired;
 
-	UPROPERTY(BlueprintAssignable, Category = "PADO|Game Flow")
-	FPDGameFlowPasswordRejected OnPasswordRejected;
-
 	/** 참가 후보는 유지하되 선택 프로필이 준비되지 않았을 때 데이터 선택 UI를 요청합니다. */
 	UPROPERTY(BlueprintAssignable, Category = "PADO|Game Flow")
 	FPDGameFlowProfileSelectionRequired OnProfileSelectionRequired;
@@ -137,6 +147,33 @@ private:
 	friend class FPDStationJoinFailureTest;
 	friend class FPDRaidPersistenceGateTest;
 	friend class FPDMainMenuFlowTest;
+	friend class FPDSessionFailureCodeTest;
+	friend class FPDFrontEndFailureCodesTest;
+	/** @brief OSS의 원본 코드를 받아 기존 완료·복구 함수를 호출합니다. UI 문자열에서 역추론하지 않습니다. */
+	UFUNCTION()
+	void HandleSessionOperationResult(const FPDSessionOperationResult& Result);
+	void BeginFlowRequest(EPDSessionOperation Operation);
+	/** @brief 최초 수신 이후 단조 시계로 감소시키며 중복 실패가 같은 대기를 연장하지 않게 합니다. */
+	void CapturePasswordRetryTime(const FString& Error);
+	FGuid PasswordRetryRequestId;
+	double PasswordRetryDeadlineSeconds = -1.0;
+	/** @brief 코드형 실패를 발행하고 필요한 경로에만 기존 OnFlowFailed도 통지합니다. */
+	void PublishFailure(EPDSessionResultCode Code, const FString& Error, EPDSessionOperation Operation = EPDSessionOperation::None,
+		bool bRejectedRequest = false, bool bNotifyLegacy = true, const FGuid& RequestId = FGuid());
+	static EPDSessionResultCode ClassifyNetworkFailure(ENetworkFailure::Type Type, const FString& Error);
+	static EPDSessionResultCode ClassifyTravelFailure(ETravelFailure::Type Type, const FString& Error);
+	FGuid ActiveFlowRequestId;
+	EPDSessionOperation ActiveFlowOperation = EPDSessionOperation::None;
+	/** @brief OSS 콜백의 동기 처리 범위에서만 유효하며 다른 요청의 코드가 섞이지 않게 복원합니다. */
+	EPDSessionResultCode SessionCallbackCode = EPDSessionResultCode::None;
+	/** @brief 이 호출 스택에서 GameFlow가 직접 제출한 OSS 요청의 즉시 거절을 구분합니다. */
+	EPDSessionOperation SubmittingSessionOperation = EPDSessionOperation::None;
+	UPROPERTY(Transient)
+	FPDSessionOperationResult LastFlowFailure;
+	UPROPERTY(Transient)
+	FPDSessionOperationResult LastJoinFailure;
+	/** @brief 본인 Pending 연결의 엔진 실패 코드를 정리 시작까지 보관합니다. */
+	EPDSessionResultCode PendingJoinFailureCode = EPDSessionResultCode::None;
 	/** PIE 접두사·서버 연결·게임 모드를 함께 검사하는 메뉴 경계입니다. */
 	static bool IsMainMenuWorld(const UWorld* World);
 	void BeginPendingJoin();
@@ -156,6 +193,8 @@ private:
 	FDelegateHandle NetworkFailureHandle;
 	bool bHasPendingJoin = false;
 	bool bReturningParty = false;
+	/** 같은 파티의 캠프 귀환에서 선택을 복구하는 서버 문맥입니다. 메뉴·새 세션에서 제거합니다. */
+	FName PartyRegionId;
 	bool bApprovedMenuReturn = false;
 	bool bDestroyForMenuInProgress = false;
 	bool bSessionDestroyedForMenu = false;
@@ -172,22 +211,17 @@ private:
 	TArray<FPDSessionEntry> DebugLastFoundSessions;
 #endif
 
-	UFUNCTION()
 	void HandleCreateSessionComplete(bool bSuccess, const FString& Error);
 
-	UFUNCTION()
 	void HandleJoinSessionComplete(bool bSuccess, const FString& ConnectString);
 
-	UFUNCTION()
 	void HandleFindSessionsComplete(bool bSuccess, const TArray<FPDSessionEntry>& Sessions);
 
-	UFUNCTION()
 	void HandleMenuReturnDestroyComplete(bool bSuccess, const FString& Error);
 	void OpenMainMenu();
-	UFUNCTION()
 	void HandleFailedJoinDestroyComplete(bool bSuccess, const FString& Error);
 	/** 정리는 한 번에 한 요청만 수행하고 성공 후에만 다음 참가를 허용합니다. */
-	void BeginJoinRecovery(const FString& Error);
+	void BeginJoinRecovery(const FString& Error, EPDSessionResultCode Code = EPDSessionResultCode::UnknownFailure);
 	void BeginFailedJoinCleanup();
 	bool IsOwnPendingJoinFailure(UWorld* FailedWorld, UNetDriver* NetDriver) const;
 	/** null World에서도 소유 GameInstance와 Pending Driver를 함께 대조합니다. */
@@ -203,11 +237,13 @@ private:
 	bool CanBeginSessionOperation(EPDGameFlowState ExpectedState = EPDGameFlowState::MainMenu) const;
 	APlayerController* GetLocalPlayerController() const;
 	FString GetConfiguredMapPackageName(bool bStation) const;
-	void FailFlow(const FString& Error);
+	void FailFlow(const FString& Error, EPDSessionResultCode Code = EPDSessionResultCode::UnknownFailure);
 	void ClearPendingJoin();
 	void SetFlowState(EPDGameFlowState NewState);
 	void TravelHostToStation();
 	void TravelClientToStation(const FString& ConnectString, const FString& Password);
 	/** 왕복 이동의 중복 검사와 ServerTravel 호출을 공통 처리합니다. */
 	bool TravelParty(bool bToRaid, FString& OutError);
+	/** 출격은 서버 정거장의 선택 지역, 귀환은 기존 캠프 설정으로 해석합니다. */
+	bool ResolvePartyDestination(bool bToRaid, FString& OutMap, FString& OutError) const;
 };

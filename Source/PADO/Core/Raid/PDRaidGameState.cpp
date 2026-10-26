@@ -4,6 +4,7 @@
 #include "Core/GameFlow/PDGameFlowSubsystem.h"
 #include "Core/Raid/Struct/PDRaidExtractionMessage.h"
 #include "Engine/GameInstance.h"
+#include "Engine/World.h"
 #include "GameFramework/GameplayMessageSubsystem.h"
 #include "GameFramework/PlayerState.h"
 #include "Net/UnrealNetwork.h"
@@ -19,6 +20,11 @@ void APDRaidGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
 
 void APDRaidGameState::SetRaidStartPending(const FGuid& InRaidId, const bool bPending)
 {
+	/** 시작 이후의 이동 실패 복구가 이미 확정한 ID나 시작 상태를 덮어쓰지 않게 합니다. */
+	if (RaidStartingPlayerCount > 0 && (RaidId != InRaidId || bPending))
+	{
+		return;
+	}
 	if (HasAuthority() && (RaidId != InRaidId || bRaidStartPending != bPending))
 	{
 		RaidId = InRaidId;
@@ -26,6 +32,34 @@ void APDRaidGameState::SetRaidStartPending(const FGuid& InRaidId, const bool bPe
 		PublishRaidState();
 		PublishRaidParticipants();
 	}
+}
+
+bool APDRaidGameState::TryGetRaidStartInfo(FGuid& OutRaidId, int32& OutStartingPlayerCount) const
+{
+	OutRaidId.Invalidate();
+	OutStartingPlayerCount = 0;
+	const UWorld* World = GetWorld();
+	if (!HasAuthority() || !World || World->bIsTearingDown || !RaidId.IsValid() || RaidStartingPlayerCount <= 0)
+	{
+		return false;
+	}
+	OutRaidId = RaidId;
+	OutStartingPlayerCount = RaidStartingPlayerCount;
+	return true;
+}
+
+bool APDRaidGameState::ConfirmRaidStart(const FGuid& InRaidId, const int32 StartingPlayerCount)
+{
+	const UWorld* World = GetWorld();
+	if (!HasAuthority() || !World || World->bIsTearingDown || !InRaidId.IsValid() || RaidId != InRaidId
+		|| StartingPlayerCount <= 0 || RaidStartingPlayerCount > 0 || bRaidStartPending || bRaidClosing)
+	{
+		return false;
+	}
+	/** 콜백 안에서 조회하거나 재진입해도 확정값과 중복 방지가 먼저 적용됩니다. */
+	RaidStartingPlayerCount = StartingPlayerCount;
+	RaidStarted.Broadcast(RaidId, RaidStartingPlayerCount);
+	return true;
 }
 
 bool APDRaidGameState::IsPlayerExiting(const APlayerState* PlayerState) const

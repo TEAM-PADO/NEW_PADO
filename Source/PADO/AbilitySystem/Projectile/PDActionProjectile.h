@@ -54,6 +54,8 @@ public:
 protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+	/** 메시를 굴리는 투사체만 틱한다. 보이는 메시가 움직인 만큼 돌린다. */
+	virtual void Tick(float DeltaSeconds) override;
 	virtual void OnRep_Owner() override;
 	virtual void OnRep_Instigator() override;
 	virtual void PostNetReceiveLocationAndRotation() override;
@@ -115,6 +117,13 @@ private:
 
 	UPROPERTY(ReplicatedUsing = OnRep_Presentation)
 	float ReplicatedCollisionRadius = 18.0f;
+
+	/** 구르는 회전의 최대 속도(도/초)다. 0이면 메시를 돌리지 않고 진행 방향을 바라본다. */
+	UPROPERTY(ReplicatedUsing = OnRep_Presentation)
+	float ReplicatedMaxSpinSpeed = 0.0f;
+
+	FVector LastSpinMeshLocation = FVector::ZeroVector;
+	bool bHasLastSpinMeshLocation = false;
 
 	UPROPERTY(Transient)
 	FPDProjectileExplosionConfigStruct ActiveExplosionConfig;

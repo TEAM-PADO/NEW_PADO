@@ -115,6 +115,10 @@
 			"Enabled": true
 		},
 		{
+			"Name": "SteamShared",
+			"Enabled": true
+		},
+		{
 			"Name": "SteamSockets",
 			"Enabled": true
 		},
@@ -155,6 +159,10 @@
 		},
 		{
 			"Name": "GameplayInteractions",
+			"Enabled": true
+		},
+		{
+			"Name": "CascadeToNiagaraConverter",
 			"Enabled": true
 		}
 	]

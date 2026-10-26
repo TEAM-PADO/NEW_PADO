@@ -25,10 +25,6 @@ struct FPDStationParticipant
 	UPROPERTY(BlueprintReadOnly, Category = "PADO|Station")
 	EPDStationExitVoteResponse ExitVoteResponse = EPDStationExitVoteResponse::Pending;
 
-	/** 기존 UI의 이행용 필드입니다. 서버는 값을 설정하거나 종료 조건으로 사용하지 않습니다. */
-	UPROPERTY(BlueprintReadOnly, Category = "PADO|Station")
-	bool bExchangeComplete = false;
-
 	/** 플레이어 담당이 서버 변경 요청을 차단할 때 조회하는 종료 상태입니다. */
 	UPROPERTY(BlueprintReadOnly, Category = "PADO|Station")
 	bool bLeaving = false;

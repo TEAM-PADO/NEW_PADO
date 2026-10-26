@@ -19,7 +19,7 @@
 APDBigOne::APDBigOne(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
 {
-	// 도약 비행·돌진 중에만 Tick을 켠다.
+	// 공격 예고 회전·도약 비행·돌진 중에만 Tick을 켠다.
 	PrimaryActorTick.bCanEverTick = true;
 	PrimaryActorTick.bStartWithTickEnabled = false;
 	AIControllerClass = APDBigOneAIController::StaticClass();
@@ -68,6 +68,12 @@ void APDBigOne::Tick(const float DeltaSeconds)
 	if (!HasAuthority()) return;
 	if (bLeapFlying) UpdateLeapFlight(DeltaSeconds);
 	else if (bCharging) UpdateCharge(DeltaSeconds);
+	else if (AttackState.Pattern != EPDBigOneAttackPattern::None &&
+		AttackState.Phase == EPDBigOneAttackPhase::Telegraph)
+	{
+		if (!IsAlive()) SetActorTickEnabled(false);
+		else UpdateTelegraphFacing(DeltaSeconds);
+	}
 }
 
 bool APDBigOne::IsInsideArena(const FVector& Location) const
@@ -75,10 +81,9 @@ bool APDBigOne::IsInsideArena(const FVector& Location) const
 	return IsValid(Arena) && Arena->ContainsLocation2D(Location);
 }
 
-void APDBigOne::HandleDamaged(AActor* DamageInstigator, AActor* EffectCauser,
-	const FGameplayEffectSpec& EffectSpec, const float Damage, const float OldHealth, const float NewHealth)
+void APDBigOne::HandleDamaged(const FPDDamageEvent& Event)
 {
-	if (!HasAuthority() || Damage <= 0.0f || NewHealth <= 0.0f || !IsAlive()) return;
+	if (!HasAuthority() || Event.Damage <= 0.0f || Event.NewHealth <= 0.0f || !IsAlive()) return;
 	// 잠듦: 첫 유효 피격으로 기상한다. 기상 3초 대기는 StateTree가 맡고, 추가 피격은 다시 시작하지 않는다.
 	// 복귀 중: 기존 체력과 참여 기록으로 전투를 재개한다.
 	const EPDBossEncounterPhase Phase = GetEncounterPhase();
@@ -187,17 +192,37 @@ bool APDBigOne::StartAttack(const FPDBigOneAttackContext& Context)
 void APDBigOne::BeginTelegraph(const EPDBigOneAttackPattern Pattern, const FVector& FacingPoint,
 	const FVector& LockedGoal, const float TelegraphSeconds)
 {
-	// 결정 순간 한 번 회전하고 방향을 고정한다. 이후 표적을 따라 돌지 않는다.
+	// 방향만 결정 순간 고정한다. 몸과 시야는 예고 중 그 방향으로 함께 회전한다.
 	FVector Direction = (FacingPoint - GetActorLocation()).GetSafeNormal2D();
 	if (Direction.IsNearlyZero()) Direction = GetActorForwardVector().GetSafeNormal2D();
 	const FRotator LockedRotation(0.0f, Direction.Rotation().Yaw, 0.0f);
+	const float TurnAngle = FMath::Abs(FMath::FindDeltaAngleDegrees(GetActorRotation().Yaw, LockedRotation.Yaw));
+	// 타이머보다 앞서 회전을 마치도록 예고 시간의 80% 안에 도달한다. Rotation Rate는 최소 속도로 쓴다.
+	TelegraphTurnRate = FMath::Max(FMath::Max(0.0f, GetCharacterMovement()->RotationRate.Yaw),
+		TurnAngle / FMath::Max(TelegraphSeconds * 0.8f, KINDA_SMALL_NUMBER));
 	if (AController* BossController = GetController())
 	{
 		if (AAIController* AI = Cast<AAIController>(BossController)) AI->StopMovement();
-		BossController->SetControlRotation(LockedRotation);
+		BossController->SetControlRotation(FRotator(0.0f, GetActorRotation().Yaw, 0.0f));
 	}
-	SetActorRotation(LockedRotation);
 	SetAttackState(Pattern, EPDBigOneAttackPhase::Telegraph, Direction, LockedGoal);
+	if (TurnAngle > KINDA_SMALL_NUMBER) SetActorTickEnabled(true);
+}
+
+void APDBigOne::UpdateTelegraphFacing(const float DeltaSeconds)
+{
+	FRotator Rotation = GetActorRotation();
+	const float GoalYaw = AttackState.LockedDirection.Rotation().Yaw;
+	Rotation.Yaw = FMath::FixedTurn(Rotation.Yaw, GoalYaw, TelegraphTurnRate * DeltaSeconds);
+	SetActorRotation(Rotation);
+	if (AController* BossController = GetController())
+	{
+		BossController->SetControlRotation(FRotator(0.0f, Rotation.Yaw, 0.0f));
+	}
+	if (FMath::Abs(FMath::FindDeltaAngleDegrees(Rotation.Yaw, GoalYaw)) <= KINDA_SMALL_NUMBER)
+	{
+		SetActorTickEnabled(false);
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -286,6 +311,7 @@ bool APDBigOne::HasClearLine(const FVector& Start, const AActor* Target, const T
 void APDBigOne::FinishAttack(const float RecoverySeconds)
 {
 	GetWorldTimerManager().ClearTimer(AttackTimer);
+	SetActorTickEnabled(false);
 	LastAttackRecoverySeconds = RecoverySeconds;
 	SetAttackState(EPDBigOneAttackPattern::None, EPDBigOneAttackPhase::Telegraph,
 		AttackState.LockedDirection, AttackState.LockedGoal);
@@ -300,6 +326,7 @@ void APDBigOne::StopBossActions_Implementation()
 	const bool bDead = IsDead();
 	StopLeap(bDead);
 	StopCharge();
+	SetActorTickEnabled(false);
 	if (bDead)
 	{
 		// 사망 시 캡슐 충돌이 꺼지므로 겹침 확인을 끝내고 타이머를 정리한다.

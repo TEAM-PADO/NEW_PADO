@@ -1,6 +1,7 @@
 #include "PDItemAuthoringLibrary.h"
 #include "UObject/UnrealType.h"
 #include "PADO/Item/Definition/PDItemDefinition.h"
+#include "PADO/Item/Trait/PDItemMagazineTrait.h"
 
 FGameplayAttribute UPDItemAuthoringLibrary::MakeGameplayAttribute(TSubclassOf<UAttributeSet> AttributeSetClass, FName AttributeName)
 {
@@ -13,4 +14,10 @@ bool UPDItemAuthoringLibrary::ValidateItemDefinition(UPDItemDefinition* Definiti
 {
 	OutError.Reset();
 	return IsValid(Definition) && Definition->Validate(OutError);
+}
+
+float UPDItemAuthoringLibrary::GetReloadCompleteTime(const UPDItemDefinition* Definition)
+{
+	const UPDItemMagazineTrait* Magazine = IsValid(Definition) ? Definition->FindTrait<UPDItemMagazineTrait>() : nullptr;
+	return Magazine ? Magazine->GetReloadCompleteTime() : 0.0f;
 }

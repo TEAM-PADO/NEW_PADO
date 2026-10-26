@@ -31,6 +31,14 @@ public:
 	UFUNCTION(BlueprintPure, Category = "PADO|Station")
 	bool CanHostStartRaid() const;
 
+	/**
+	 * 현재 캠프 플레이 문맥에 속한 참가자인지 기존 복제 상태로 조회합니다.
+	 * 준비 여부와 무관하며 출격·나가기 승인부터 false입니다. 물품·서비스 사용 허가를 대신하지 않습니다.
+	 * 최초 연결·Pawn 교체 때 직접 조회하고, 이후 OnStationStateChanged에서 다시 조회합니다.
+	 */
+	UFUNCTION(BlueprintPure, Category = "PADO|Station")
+	bool IsPlayerInCamp(const APlayerState* Player) const;
+
 	/** 전달용 버리기 및 줍기를 연결할 때 서버에서 호출하는 준비 상태 검사입니다. */
 	UFUNCTION(BlueprintPure, Category = "PADO|Station")
 	bool CanExchangeItems(APlayerState* Player) const;
@@ -38,10 +46,6 @@ public:
 	/** 전체 Closing 또는 본인 나가기 동안 영구 데이터 변경을 막아야 합니다. */
 	UFUNCTION(BlueprintPure, Category = "PADO|Station")
 	bool IsPlayerExiting(APlayerState* Player) const;
-
-	/** 기존 UI 이행용입니다. 교환 완료 체크는 폐기됐으며 항상 false를 반환합니다. */
-	UFUNCTION(BlueprintPure, Category = "PADO|Station", meta = (DeprecatedFunction, DeprecationMessage = "Use exit vote state and AreAllExitVotesAgreed."))
-	bool AreAllExchangesComplete() const;
 
 	/** 나가기 승인된 참가자를 제외한 현재 유효 인원이 모두 종료에 동의했는지 조회합니다. */
 	UFUNCTION(BlueprintPure, Category = "PADO|Station")
@@ -65,6 +69,7 @@ private:
 	TObjectPtr<UPDStashAccessComponent> InventoryStashAccess;
 
 	friend class APDStationGameMode;
+	friend class FPDStationRegionsTest;
 	friend class FPDStationExitVoteRulesTest;
 	friend class FPDStationExitVoteBoundaryTest;
 
