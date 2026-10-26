@@ -1,6 +1,8 @@
 #include "PDRangedEnemy.h"
 #include "PDAIRangedAttackAbility.h"
 #include "PDRangedEnemyController.h"
+#include "Equipment/PDAIEquipmentComponent.h"
+#include "PADO/AbilitySystem/Attribute/PDCombatAttributeSet.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "PADO/AbilitySystem/Attribute/PDHealthAttributeSet.h"
 #include "PADO/Character/PDHealthComponent.h"
@@ -13,6 +15,8 @@ APDRangedEnemy::APDRangedEnemy(const FObjectInitializer& ObjectInitializer)
 {
 	bReplicates = true;
 	AttackAbilityClass = UPDAIRangedAttackAbility::StaticClass();
+	CombatAttributes = CreateDefaultSubobject<UPDCombatAttributeSet>(TEXT("CombatAttributes"));
+	AIEquipment = CreateDefaultSubobject<UPDAIEquipmentComponent>(TEXT("AIEquipment"));
 }
 
 void APDRangedEnemy::GetActorEyesViewPoint(FVector& OutLocation, FRotator& OutRotation) const
@@ -55,6 +59,8 @@ void APDRangedEnemy::BeginPlay()
 				HealthSet->OnDamaged.AddUObject(this, &ThisClass::HandleDamaged);
 			}
 		}
+		// 기반 클래스가 ASC Avatar를 초기화한 뒤 장비를 맞춘다. 이미 맞춰져 있으면 바뀌지 않는다.
+		AIEquipment->RefreshEquipment();
 	}
 }
 
@@ -78,6 +84,7 @@ void APDRangedEnemy::PossessedBy(AController* NewController)
 	{
 		PDAbilitySystem->GiveAbility(FGameplayAbilitySpec(AttackAbilityClass, 1));
 	}
+	if (HasAuthority()) AIEquipment->RefreshEquipment();
 }
 
 bool APDRangedEnemy::StartAttack(AActor* NewTarget)
