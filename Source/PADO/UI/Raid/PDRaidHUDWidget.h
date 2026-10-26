@@ -61,7 +61,7 @@ protected:
 	TObjectPtr<class USoundBase> HitSound;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat")
 	TObjectPtr<class USoundBase> HeadshotSound;
-	/** 비우면 높은 "팅" 소리를 직접 합성한다. */
+	/** 막힘 확정 결과에 재생할 명중음이다. 비우면 일반 명중음을 사용한다. */
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat")
 	TObjectPtr<class USoundBase> BlockedSound;
 	/** 밝은 배경에서도 읽히도록 글자와 가는 선 둘레에 두르는 색이다. */

@@ -18,12 +18,10 @@
 #include "Fonts/FontMeasure.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Settings/PDGameUserSettings.h"
-#include "Settings/PDAudioSettings.h"
 #include "Kismet/GameplayStatics.h"
 #include "Map/PDMapPingState.h"
 #include "UI/Map/PDMapUIUtils.h"
-#include "Sound/SoundWaveProcedural.h"
-#include "Sound/SoundClass.h"
+#include "Sound/SoundBase.h"
 #include "Styling/CoreStyle.h"
 #include "UI/Common/PDUITheme.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
@@ -43,6 +41,13 @@ UPDRaidHUDWidget::UPDRaidHUDWidget(const FObjectInitializer& ObjectInitializer) 
 	DefaultFontFace = DefaultFace.Object;
 	static ConstructorHelpers::FObjectFinder<UFontFace> Fallback(TEXT("/Engine/EngineFonts/Faces/DroidSansFallback.DroidSansFallback"));
 	FallbackFontFace = Fallback.Object;
+	// 선택한 일반·머리·막힘 음원을 기본값과 쿠킹 참조로 유지한다.
+	static ConstructorHelpers::FObjectFinder<USoundBase> DefaultHit(TEXT("/Game/PADO/Audio/HitFeedback/SW_Hit_Normal.SW_Hit_Normal"));
+	static ConstructorHelpers::FObjectFinder<USoundBase> DefaultHead(TEXT("/Game/PADO/Audio/HitFeedback/SW_Hit_Headshot.SW_Hit_Headshot"));
+	static ConstructorHelpers::FObjectFinder<USoundBase> DefaultBlocked(TEXT("/Game/PADO/Audio/HitFeedback/SW_Hit_Blocked.SW_Hit_Blocked"));
+	HitSound = DefaultHit.Object;
+	HeadshotSound = DefaultHead.Object;
+	BlockedSound = DefaultBlocked.Object;
 }
 
 TSharedRef<SWidget> UPDRaidHUDWidget::RebuildWidget()
@@ -145,39 +150,7 @@ void UPDRaidHUDWidget::HandleConfirmedHit()
 	const EPDHitMarkerKind Kind = ViewModel->HitMarkerKind;
 	USoundBase* Sound = Kind == EPDHitMarkerKind::Head && HeadshotSound ? HeadshotSound.Get()
 		: Kind == EPDHitMarkerKind::Blocked && BlockedSound ? BlockedSound.Get() : HitSound.Get();
-	if (!Sound)
-	{
-		// 임시 명중음: 관통은 짧은 클릭, 막힘은 높은 "팅", 머리는 낮고 긴 톤으로 구분한다. 실제 사운드 자산으로 교체할 수 있다.
-		struct FTone { float Frequency; float Low; float Decay; float Seconds; float Gain; };
-		// 발사음에 묻히지 않도록 명중음은 높은 대역과 충분한 여운을 남긴다.
-		const FTone Tone = Kind == EPDHitMarkerKind::Blocked ? FTone{3200.f, 1600.f, 22.f, .14f, 20000.f}
-			: Kind == EPDHitMarkerKind::Head ? FTone{1400.f, 700.f, 18.f, .16f, 22000.f}
-			: FTone{2200.f, 1100.f, 24.f, .12f, 22000.f};
-		auto* Click = NewObject<USoundWaveProcedural>(this);
-		constexpr int32 Rate = 48000;
-		const int32 Samples = FMath::RoundToInt(Tone.Seconds * Rate);
-		Click->SetSampleRate(Rate);
-		Click->NumChannels = 1;
-		Click->Duration = float(Samples) / Rate;
-		Click->bLooping = false;
-		// 새 합성음을 재생하기 전에 UE 5.8 오디오 프록시의 채널 수·길이도 초기화한다.
-		const TSharedRef<FSoundWaveData> WaveData = ConstCastSharedRef<FSoundWaveData>(Click->GetSoundWaveProxy()->GetSoundWaveDataRef());
-		WaveData->InitializeDataFromSoundWave(*Click);
-		const auto* Category = GetDefault<UPDAudioSettings>()->VolumeSoundClasses.Find(EPDVolumeCategory::UI);
-		if (Category) Click->SoundClassObject = Category->LoadSynchronous();
-		TArray<int16> PCM;
-		PCM.SetNumUninitialized(Samples);
-		for (int32 I = 0; I < Samples; ++I)
-		{
-			const float T = float(I) / Rate;
-			const float Envelope = FMath::Min(T / .002f, 1.f) * FMath::Exp(-T * Tone.Decay) * (1.f - float(I) / Samples);
-			const float Wave = FMath::Sin(2.f * PI * Tone.Frequency * T) + .6f * FMath::Sin(2.f * PI * Tone.Low * T);
-			PCM[I] = int16(FMath::Clamp(Wave * Envelope * Tone.Gain, -32000.f, 32000.f));
-		}
-		Click->QueueAudio(reinterpret_cast<const uint8*>(PCM.GetData()), PCM.Num() * sizeof(int16));
-		Sound = Click;
-	}
-	UGameplayStatics::PlaySound2D(this, Sound, HitSoundVolume);
+	if (Sound) UGameplayStatics::PlaySound2D(this, Sound, HitSoundVolume);
 }
 
 FSlateFontInfo UPDRaidHUDWidget::ResolveFont(const UPDUITheme& Theme) const
