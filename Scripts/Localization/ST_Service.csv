@@ -28,6 +28,25 @@ Research.Irreversible,진행하면 되돌릴 수 없습니다
 Research.Confirm,확인
 Research.Upgrade,강화
 Research.Cancel,취소
+Research.UI.Title,연구
+Research.UI.Purchase,연구하기
+Research.UI.NoRefund,사용한 코어는 환급되지 않습니다.
+Research.UI.Count,{0}/{1}
+Research.UI.Stage,{0}단계 → {1}단계
+Research.UI.Effect,{0} → {1}
+Research.UI.Positive,+{0}
+Research.UI.Node,{0} · {1}단계 · {2}
+Research.UI.Completed,연구 완료
+Research.UI.Previous,이전 단계를 먼저 연구해야 합니다
+Research.UI.Material,연구 재료
+Research.UI.Research_MaxHealth,최대 체력
+Research.UI.Research_HealAmount,회복량
+Research.UI.Research_HealTime,회복 시간
+Research.UI.Research_GunDamage,총기 피해
+Research.UI.Research_ReloadTime,재장전
+Research.UI.Research_InventorySlots,기본 칸
+Research.UI.Research_CarryWeight,휴대 무게
+Research.UI.Research_RunNoise,달리기 소리
 Status.RuntimeOnly,시험 상태 · 진행 저장 미연결
 Craft.Output,{0} × {1}
 Craft.Material,{0}: 인벤토리 {1} + 창고 {2} / 필요 {3}

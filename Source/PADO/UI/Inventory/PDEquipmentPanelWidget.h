@@ -32,9 +32,11 @@ public:
 
 	/** 장착칸 내용과 손에 든 칸을 다시 그린다. */
 	void Refresh(const UPDInventoryComponent& Inventory);
+	void SetCellSize(float CellSize);
 
 protected:
 	virtual void NativeOnInitialized() override;
+	virtual void NativePreConstruct() override;
 
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UPDEquipmentSlotWidget> Slot_PrimaryWeapon;

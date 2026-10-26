@@ -623,6 +623,10 @@ FGameplayEffectSpecHandle UPDGA_Base::MakeEffectSpec(
 	FGameplayEffectContextHandle Context = AbilitySystem->MakeEffectContext();
 	Context.AddInstigator(AbilitySystem->GetOwnerActor(), EffectCauser);
 	Context.AddSourceObject(SourceObject);
+	if (ExecutionContext.bHasHitResult)
+	{
+		Context.AddHitResult(ExecutionContext.HitResult, true);
+	}
 
 	FGameplayEffectSpecHandle SpecHandle = AbilitySystem->MakeOutgoingSpec(
 		Recipe.EffectClass,

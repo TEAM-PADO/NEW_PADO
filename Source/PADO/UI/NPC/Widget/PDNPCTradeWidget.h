@@ -119,6 +119,12 @@ private:
 	void BuildQuestPage();
 	void BuildResearchPage();
 	FName SelectedServiceQuest;
+	FName SelectedResearch;
+	int32 SelectedResearchStage = 0;
+	bool bResearchFollowNext = true;
+	UPROPERTY(Transient) TObjectPtr<UWidget> ResearchFocusTarget;
+	int64 ResearchProgressRevision = -1;
+	int64 ResearchInventoryRevision = -1;
 	FName ConfirmResearch;
 	UPDButtonBase* FindTabButton(EPDServiceTab Tab) const;
 	UPROPERTY(Transient) TObjectPtr<UVerticalBox> InventoryFallback;
