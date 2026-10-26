@@ -10,8 +10,8 @@
 class UCommonActivatableWidget;
 
 /**
- * 개인 거점에서 멀티플레이로 전환하는 NPC다. 상호작용하면 멀티플레이 창(방 만들기·참가)을 연다.
- * 거점은 혼자 쓰는 공간이라 상호작용한 플레이어가 이 머신의 로컬 플레이어일 때만 창을 연다.
+ * 개인 거점 폐지 전 에셋 참조를 읽기 위한 이행용 클래스다. 상호작용은 항상 거절한다.
+ * 방 생성·참가는 메인 메뉴에서 데이터 선택 후에만 제공한다.
  */
 UCLASS(Blueprintable)
 class PADO_API APDMultiplayerNPC : public APDNPCBase, public IPDInteractable

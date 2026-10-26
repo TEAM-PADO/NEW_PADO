@@ -142,6 +142,8 @@ private:
 
 	/** PostSeamlessTravel 전체 순회가 끝나기 전의 일시적인 0명 집계를 제외합니다. */
 	bool bSeamlessPlayersInitialized = false;
+	/** Super의 참가자 교체 도중 호출되는 시작 판정은 NPC/물품 복원이 끝날 때까지 보류합니다. */
+	bool bInitializingSeamlessPlayer = false;
 	FGuid RaidId;
 	/** 최초 저장 요청만 발행하며 실패·무응답 결과는 기존 Retry 요청으로 다시 전송합니다. */
 	bool bRaidStartSaveRequested = false;

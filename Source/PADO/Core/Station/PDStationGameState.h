@@ -7,6 +7,8 @@
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FPDStationStateChanged);
 
+class UPDStashAccessComponent;
+
 /** 서버 정거장 판정 결과를 복제하고 UI에 읽기 API를 제공합니다. */
 UCLASS()
 class PADO_API APDStationGameState : public AGameState
@@ -14,6 +16,9 @@ class PADO_API APDStationGameState : public AGameState
 	GENERATED_BODY()
 
 public:
+	APDStationGameState();
+	/** 캠프 공용 접근점입니다. 내용물은 각 참가자의 개인 인벤토리에만 있습니다. */
+	UPDStashAccessComponent* GetInventoryStashAccess() const { return InventoryStashAccess; }
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 	/** UI는 현재 상태를 먼저 읽은 뒤 변경 알림을 구독합니다. */
@@ -55,6 +60,10 @@ public:
 	FPDStationStateChanged OnStationStateChanged;
 
 private:
+	/** 창고지기 NPC나 맵 배치 없이도 호스트와 참가자에 같은 기본 컴포넌트가 생깁니다. */
+	UPROPERTY(VisibleAnywhere, Category = "PADO|Station")
+	TObjectPtr<UPDStashAccessComponent> InventoryStashAccess;
+
 	friend class APDStationGameMode;
 	friend class FPDStationExitVoteRulesTest;
 	friend class FPDStationExitVoteBoundaryTest;

@@ -13,14 +13,13 @@
 #include "UI/Save/ViewModel/PDSaveStatusViewModel.h"
 #include "UI/Settings/PDSettingsText.h"
 
-FText UPDSaveStatusWidget::GetStatusText(const EPDSaveStatus Status, const bool bInRaid)
+FText UPDSaveStatusWidget::GetStatusText(const EPDSaveStatus Status, const bool bHideRetryHint)
 {
 	switch (Status)
 	{
 	case EPDSaveStatus::Saving: return PDSettingsText::Get(TEXT("Save.Saving"));
 	case EPDSaveStatus::Retrying: return PDSettingsText::Get(TEXT("Save.Retrying"));
-	// 레이드 중에는 수동 재저장을 제공하지 않는다. 출격 시작 저장은 로딩 화면이 따로 처리한다.
-	case EPDSaveStatus::Failed: return PDSettingsText::Get(bInRaid ? TEXT("Save.Failed") : TEXT("Save.FailedRetryHint"));
+	case EPDSaveStatus::Failed: return PDSettingsText::Get(bHideRetryHint ? TEXT("Save.Failed") : TEXT("Save.FailedRetryHint"));
 	case EPDSaveStatus::Saved: return PDSettingsText::Get(TEXT("Save.Saved"));
 	case EPDSaveStatus::Waiting: return PDSettingsText::Get(TEXT("Save.Waiting"));
 	default: return FText::GetEmpty();
@@ -62,14 +61,14 @@ void UPDSaveStatusWidget::NativeTick(const FGeometry& MyGeometry, const float In
 	UPDUISubsystem* UI = Player ? Player->GetSubsystem<UPDUISubsystem>() : nullptr;
 	if (!ViewModel.IsValid() && UI) ViewModel = UI->FindOrCreateViewModel<UPDSaveStatusViewModel>();
 	const EPDSaveStatus Status = ViewModel.IsValid() ? ViewModel->GetStatus() : EPDSaveStatus::Hidden;
-	const bool bInRaid = UI && UI->IsInRaid();
-	if (Status == ShownStatus && bInRaid == bShownInRaid) return;
+	const bool bHideRetryHint = !UI || !UI->IsGameplayWorld() || UI->IsInRaid();
+	if (Status == ShownStatus && bHideRetryHint == bShownRetryHintHidden) return;
 
 	ShownStatus = Status;
-	bShownInRaid = bInRaid;
+	bShownRetryHintHidden = bHideRetryHint;
 	Panel->SetVisibility(Status == EPDSaveStatus::Hidden ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 	const UPDUITheme* Theme = UPDUITheme::Resolve(this);
 	const bool bProblem = Status == EPDSaveStatus::Retrying || Status == EPDSaveStatus::Failed;
 	Label->SetColorAndOpacity(bProblem ? Theme->Negative : Status == EPDSaveStatus::Saved ? Theme->Positive : Theme->Foreground);
-	Label->SetText(GetStatusText(Status, bInRaid));
+	Label->SetText(GetStatusText(Status, bHideRetryHint));
 }

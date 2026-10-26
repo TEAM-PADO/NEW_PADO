@@ -12,6 +12,9 @@
 
 class APlayerController;
 class IPDServiceTransport;
+class UPDProfileSubsystem;
+struct FPDProfileOperationResult;
+struct FPDProfileSaveResult;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDServiceRequestComplete, const FPDServiceResult&, Result);
 DECLARE_MULTICAST_DELEGATE(FPDServiceSaveStateChanged);
@@ -32,7 +35,11 @@ public:
 	/** 결과를 기다리는 시간(초)입니다. 시험값입니다. */
 	static constexpr float ResponseTimeout = 5.f;
 
+	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
 	virtual void Deinitialize() override;
+	virtual void PlayerControllerChanged(APlayerController* NewPlayerController) override;
+	/** 선택 프로필의 현재 파일 상태를 읽습니다. 저장·거래 요청은 만들지 않습니다. */
+	void RefreshProfileSaveStates();
 
 	/** RequestId를 발급해 보냅니다. 원격 요청은 Pending, 호스트 동기 완료는 실제 결과를 반환합니다. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|Service")
@@ -58,8 +65,8 @@ public:
 	FPDServiceRequestComplete OnServiceRequestComplete;
 
 	/**
-	 * 서버가 보낸 거래 결과의 파일 저장 상태입니다. 가장 최근 요청의 상태만 보관하고, 같은 세션·프로필에서 더 오래된 요청의 알림은 무시합니다.
-	 * 다른 세션·프로필의 알림이면 그 알림으로 새로 시작합니다. 창을 닫거나 맵을 옮겨도 남습니다.
+	 * 선택 프로필이 있으면 로컬 프로필 API를 다시 조회합니다. 서버의 왕복 알림으로 파일 상태를 덮어쓰지 않습니다.
+	 * 프로필을 선택하지 않은 개발용 서비스 시험에서만 기존 알림을 사용합니다.
 	 */
 	bool NotifySaveState(const FPDServiceSaveNotification& Notification);
 
@@ -89,6 +96,15 @@ public:
 #endif
 
 private:
+	void BindProfile();
+	void SetDisplayedSave(const FPDServiceSaveNotification* Notification);
+	UFUNCTION() void HandleProfileSaveStateChanged(const FPDServiceSaveNotification& Notification);
+	UFUNCTION() void HandleProfileOperationComplete(const FPDProfileOperationResult& Result);
+	UFUNCTION() void HandleProfileLoaded(bool bSuccess, const FString& Error);
+	UFUNCTION() void HandleProfileSaved(const FPDProfileSaveResult& Result);
+	UPROPERTY(Transient) TObjectPtr<UPDProfileSubsystem> Profile;
+	bool bUsesProfileSaveState = false;
+
 	IPDServiceTransport* FindTransport() const;
 	bool Send(const FPDServiceRequest& Request);
 	void StartTimeout();

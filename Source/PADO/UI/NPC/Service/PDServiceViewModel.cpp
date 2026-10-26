@@ -9,6 +9,8 @@
 #include "UI/NPC/Service/PDServiceRequestSubsystem.h"
 #include "UI/PDUISubsystem.h"
 #include "UI/Save/ViewModel/PDSaveStatusViewModel.h"
+#include "Core/Profile/PDProfileSubsystem.h"
+#include "Engine/GameInstance.h"
 
 namespace PDServiceText
 {
@@ -114,6 +116,7 @@ void UPDServiceViewModel::OnViewModelInitialized()
 	{
 		Requests->OnServiceRequestComplete.AddUniqueDynamic(this, &ThisClass::HandleRequestComplete);
 		SaveStateHandle = Requests->OnSaveStateChanged.AddUObject(this, &ThisClass::HandleSaveStateChanged);
+		Requests->RefreshProfileSaveStates();
 	}
 	ApplySave();
 }
@@ -165,7 +168,8 @@ FPDServiceResult UPDServiceViewModel::Retry()
 
 void UPDServiceViewModel::ClearStatus()
 {
-	const UPDServiceRequestSubsystem* Requests = GetRequests();
+	UPDServiceRequestSubsystem* Requests = GetRequests();
+	if (Requests) Requests->RefreshProfileSaveStates();
 	if (Requests && Requests->IsBusy())
 	{
 		return;
@@ -219,7 +223,11 @@ void UPDServiceViewModel::ApplySave()
 		return;
 	}
 	const EPDServiceFileSaveState State = Requests->GetLatestSave().State;
-	const bool bRetrying = bSaveRetryRequested && State == EPDServiceFileSaveState::Failed;
+	const ULocalPlayer* Player = GetOwningLocalPlayer();
+	const UGameInstance* Instance = Player ? Player->GetGameInstance() : nullptr;
+	const UPDProfileSubsystem* Profile = Instance ? Instance->GetSubsystem<UPDProfileSubsystem>() : nullptr;
+	const bool bRetrying = State == EPDServiceFileSaveState::Failed
+		&& (bSaveRetryRequested || (Profile && Profile->IsSaveRetryPending()));
 	SaveText = FText::Format(Text(TEXT("Save.Line")), bRetrying ? Text(TEXT("Save.Retrying")) : DescribeSave(State));
 	bCanRetrySave = State == EPDServiceFileSaveState::Failed && !bRetrying;
 }
