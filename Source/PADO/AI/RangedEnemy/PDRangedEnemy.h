@@ -6,6 +6,8 @@
 #include "PDRangedEnemy.generated.h"
 
 class UGameplayAbility;
+class UPDAIEquipmentComponent;
+class UPDCombatAttributeSet;
 struct FPDDamageEvent;
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FPDAIEnemyDamaged, AActor*, DamageSource, float, AppliedDamage);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDAIEnemyDied, AActor*, Killer);
@@ -28,6 +30,7 @@ public:
 	void SetCombatAiming(bool bEnabled) { bCombatAiming = bEnabled; }
 	virtual EPDAimState GetAimState() const override { return bCombatAiming ? EPDAimState::Shouldered : EPDAimState::Idle; }
 	AActor* GetAttackTarget() const { return AttackTarget; }
+	UPDAIEquipmentComponent* GetAIEquipmentComponent() const { return AIEquipment; }
 	/** 별도 피해 참여 집계가 확정한 피해량을 서버에서 전달한다. */
 	void RecordDamage(AActor* DamageSource, float AppliedDamage);
 	/** 테스트나 별도 즉사 규칙에서 공용 Health 경로로 사망시킨다. */
@@ -40,6 +43,10 @@ protected:
 	TObjectPtr<AActor> PatrolRoute = nullptr;
 
 	UPROPERTY(EditDefaultsOnly, Category="AI Test|GAS") TSubclassOf<UGameplayAbility> AttackAbilityClass;
+	/** 장비 방어 등급(머리·몸통)을 받는다. 공격력 기본값이 0이라 원거리 공격 피해는 그대로다. */
+	UPROPERTY() TObjectPtr<UPDCombatAttributeSet> CombatAttributes;
+	/** 장비 프리셋. BP 기본값과 배치 개체별로 지정한다. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="AI Test|Equipment") TObjectPtr<UPDAIEquipmentComponent> AIEquipment;
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="AI Test|Combat") TObjectPtr<AActor> AttackTarget;
 	bool bDeathProcessed = false;
 	bool bHasAnnouncedFirstEngagement = false;
