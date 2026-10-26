@@ -811,8 +811,11 @@ void UPDNPCTradeWidget::Render()
 	const bool bHasTotal = bPricesKnown && ViewModel->GetTotalPrice(Total);
 	TotalText->SetText(bHasTotal ? FText::Format(TradeText(bSell ? TEXT("Price.Sell") : TEXT("Price.Buy")), FText::AsNumber(Total)) : TradeText(TEXT("Price.Unknown")));
 	CreditsText->SetText(bPricesKnown ? FText::Format(TradeText(TEXT("Credits.Format")), FText::AsNumber(ViewModel->Snapshot.Credits)) : TradeText(TEXT("Credits.Unknown")));
+	const bool bResearchPage = ServiceBinding && !bDialogShown && ActiveTab == EPDServiceTab::Upgrade;
+	CreditsText->SetVisibility(bResearchPage ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 	ShopNameText->SetText(ViewModel && ViewModel->bSnapshotKnown && !ViewModel->Snapshot.ShopName.IsEmpty() ? ViewModel->Snapshot.ShopName :
 		!ServiceTitle.IsEmpty() ? ServiceTitle : TradeText(TEXT("Title.Shop")));
+	if (bResearchPage) ShopNameText->SetText(UPDServiceViewModel::Text(TEXT("Research.UI.Title")));
 	const bool bBackendConnected = ViewModel && (ViewModel->OnNativeRequest.IsBound() || ViewModel->OnRequest.IsBound());
 	// 서비스 요청 결과(거절 사유·들어간 곳·저장 상태)가 있으면 그것을 먼저 보인다. 대화 화면에는 서비스 결과만 보인다.
 	const FText ServiceStatus = ServiceViewModel ? ServiceViewModel->StatusText : FText::GetEmpty();
@@ -950,6 +953,7 @@ void UPDNPCTradeWidget::ShowServiceTab(const EPDServiceTab Tab)
 	if (IsBusy() || !ServiceTabs.Contains(Tab) || IsTabLocked(Tab)) return;
 	bDialogShown = false;
 	ActiveTab = Tab;
+	ConfirmResearch = NAME_None;
 	if (Tab == EPDServiceTab::Quest) OnQuestTabRequested();
 	Render();
 	// 숨겨진 탭 안의 버튼에 초점이 남으면 키 입력이 창에 오지 않는다. 창 자신이 초점을 받는다.
@@ -1166,6 +1170,11 @@ void UPDNPCTradeWidget::BuildPendingPage()
 void UPDNPCTradeWidget::BindNPCService(const APDServiceNPC& NPC)
 {
 	SelectedServiceQuest = NAME_None;
+	SelectedResearch = NAME_None;
+	SelectedResearchStage = 0;
+	bResearchFollowNext = true;
+	ResearchProgressRevision = -1;
+	ResearchInventoryRevision = -1;
 	ConfirmResearch = NAME_None;
 	if (ServiceBinding) ServiceBinding->Shutdown();
 	ServiceBinding = NewObject<UPDServiceTradeBinding>(this);
@@ -1225,5 +1234,6 @@ bool UPDNPCTradeWidget::NativeOnHandleBackAction()
 
 UWidget* UPDNPCTradeWidget::NativeGetDesiredFocusTarget() const
 {
+	if (ServiceBinding && !bDialogShown && ActiveTab == EPDServiceTab::Upgrade && ResearchFocusTarget) return ResearchFocusTarget;
 	return ConfirmButton && ConfirmButton->GetIsEnabled() ? static_cast<UWidget*>(ConfirmButton.Get()) : CloseButton.Get();
 }

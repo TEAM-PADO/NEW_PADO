@@ -29,6 +29,12 @@ namespace PDInventoryUI
 	/** 가방 칸 제목이다(쓴 칸/전체 칸, 무게/최대 무게). 메고 있는 배낭 칸도 함께 센다. 인벤토리 화면과 NPC 창이 같이 쓴다. */
 	FText MakeBagTitle(const UPDInventoryComponent& Inventory);
 
+	/** 격자 한 칸 안에서 실제 배경·아이템·장비가 차지하는 공통 정사각형 크기다. */
+	float GetSlotPaintSize(float CellSize);
+
+	/** 현재 휴대 무게와 한도다. */
+	FText MakeWeightText(const UPDInventoryComponent& Inventory);
+
 	/** 위젯이 따르는 UI 테마다. 항상 유효하다. */
 	const UPDUITheme& GetTheme(const UWidget* Widget);
 

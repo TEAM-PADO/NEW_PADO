@@ -266,14 +266,14 @@ UPDInventoryItemWidget* UPDInventorySlotGridWidget::AddItemTile(
 	const int32 DisplayIndex)
 {
 	UPDInventoryItemWidget* ItemWidget = CreateWidget<UPDInventoryItemWidget>(this, ItemClass);
-	ItemWidget->Setup(Screen.Get(), Item, SlotIndex, CellSize);
+	ItemWidget->Setup(Screen.Get(), Item, SlotIndex, PDInventoryUI::GetSlotPaintSize(CellSize));
 	ItemWidget->OnExternalDrag = ExternalDrag;
 	ItemWidget->OnExternalDoubleClick = ExternalDoubleClick;
 	ItemWidget->OnExternalClick = ExternalClick;
 
 	UCanvasPanelSlot* ItemSlot = Canvas_Items->AddChildToCanvas(ItemWidget);
 	ItemSlot->SetPosition(GetSlotPosition(DisplayIndex != INDEX_NONE ? DisplayIndex : SlotIndex - SlotOffset));
-	ItemSlot->SetSize(FVector2D(CellSize));
+	ItemSlot->SetSize(FVector2D(PDInventoryUI::GetSlotPaintSize(CellSize)));
 	ItemSlot->SetZOrder(1);
 	ItemWidgets.Add(ItemWidget);
 	return ItemWidget;
@@ -321,8 +321,7 @@ void UPDInventorySlotGridWidget::EnsureCells(const int32 InSlotCount)
 		return;
 	}
 
-	// 칸 사이에 1px 틈을 둔다.
-	const FVector2D CellPaintSize(FMath::Max(CellSize - 1.0f, 1.0f));
+	const FVector2D CellPaintSize(PDInventoryUI::GetSlotPaintSize(CellSize));
 	for (int32 SlotIndex = 0; SlotIndex < InSlotCount; ++SlotIndex)
 	{
 		UPDInventoryCellWidget* Cell = CreateWidget<UPDInventoryCellWidget>(this, CellClass);
@@ -419,7 +418,7 @@ void UPDInventorySlotGridWidget::UpdatePreview(
 		? OwnerScreen->CanDropOnContainerSlot(Operation, SlotIndex, InDragDropEvent.IsControlDown())
 		: OwnerScreen->CanDropOnInventorySlot(Operation, SlotIndex, InDragDropEvent.IsControlDown());
 	PreviewSlot->SetPosition(GetSlotPosition(SlotIndex - SlotOffset));
-	PreviewSlot->SetSize(FVector2D(CellSize));
+	PreviewSlot->SetSize(FVector2D(PDInventoryUI::GetSlotPaintSize(CellSize)));
 	Image_Preview->SetColorAndOpacity(PDInventoryUI::GetDropColor(PDInventoryUI::GetTheme(this), bValid, true));
 	Image_Preview->SetVisibility(ESlateVisibility::HitTestInvisible);
 }
