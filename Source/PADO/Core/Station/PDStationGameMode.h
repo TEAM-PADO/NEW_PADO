@@ -39,6 +39,8 @@ public:
 
 	/** 소유 컨트롤러의 서버 RPC에서 호출하며 본인 준비 상태만 변경합니다. */
 	bool TrySetPlayerReady(APlayerController* Requester, bool bReady, FString& OutError);
+	/** 복원 실패자는 기존 나가기 상태로 조작을 차단합니다. 부분 복원 물품으로 종료 저장을 만들지 않습니다. */
+	void RejectProfileInitialization(APlayerController* Requester);
 
 	/** 전원 준비와 호스트 권한을 검사한 뒤 합류를 마감하고 GameFlow에 이동을 요청합니다. */
 	bool TryApproveRaidStart(APlayerController* Requester, FString& OutError);
