@@ -50,5 +50,13 @@ public class PADO : ModuleRules
 		PublicDependencyModuleNames.AddRange(new string[] { "UMG", "CommonUI", "CommonInput", "ModelViewViewModel", "FieldNotification", "DeveloperSettings" });
 		PrivateDependencyModuleNames.AddRange(new string[] { "Slate", "SlateCore" });
 		
+		if (Target.bBuildEditor)
+		{
+			PrivateDependencyModuleNames.AddRange(new string[]
+			{
+				"MeshDescription",
+				"StaticMeshDescription"
+			});
+		}
 	}
 }
