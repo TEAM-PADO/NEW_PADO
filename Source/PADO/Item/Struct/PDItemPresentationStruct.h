@@ -6,15 +6,18 @@
 class USkeletalMesh;
 class UStaticMesh;
 
-/** 아이템을 들고 있는 동안 AnimBP가 선택할 공용 자세 키다. */
+/** 아이템을 들고 있는 동안 AnimBP가 선택할 무기별 자세 키다. */
 UENUM(BlueprintType)
 enum class EPDHeldPose : uint8
 {
-	Default,
-	OneHanded,
-	TwoHanded,
-	Heavy,
-	ThrowReady
+	Default = 0,
+	Pistol = 1,
+	AssaultRifle = 2,
+	// Preserve serialized values for legacy non-firearm poses without offering them for new items.
+	Heavy = 3 UMETA(Hidden),
+	ThrowReady = 4 UMETA(Hidden),
+	Shotgun = 5,
+	SniperRifle = 6
 };
 
 /** Weapon-specific targets. Disabled items leave the authored animation untouched. */

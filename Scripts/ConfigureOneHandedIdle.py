@@ -1,4 +1,4 @@
-"""Keep the locomotion left arm for one-handed holds; aim/action layers stay above it."""
+"""Keep the locomotion left arm for pistol holds; aim/action layers stay above it."""
 import json
 import re
 import shutil
@@ -58,7 +58,7 @@ def apply():
         created[name] = text
 
     clone(old['AnimGraphNode_LayeredBoneBlend_1'], 'PDLayer_HoldRightArm', 300, -3500,
-        '01 OneHanded hold: right arm only; locomotion retains the left arm')
+        '01 Pistol hold: right arm only; locomotion retains the left arm')
     created['PDLayer_HoldRightArm'] = layers.property_line(created['PDLayer_HoldRightArm'], 'Node',
         '(LayerSetup=((BranchFilters=((BoneName="clavicle_r",BlendDepth=3)))),bMeshSpaceRotationBlend=True)')
     for template, name, saved, y in [
@@ -69,11 +69,11 @@ def apply():
             '"/Script/AnimGraph.AnimGraphNode_SaveCachedPose\'' + ASSET + '.ABP_PADOPlayer:AnimGraph.' + saved + '\'"')
     getter = nested_template(before['t3d_text'], 'K2Node_VariableGet', lambda t: 'MemberName="HeldPose"' in t)
     equality = nested_template(before['t3d_text'], 'K2Node_EnumEquality',
-        lambda t: 'EPDHeldPose' in t and 'DefaultValue="OneHanded"' in t)
+        lambda t: 'EPDHeldPose' in t and 'DefaultValue="Pistol"' in t)
     clone(getter, 'PDLayer_HeldPose', 0, -3900)
     clone(equality, 'PDLayer_IsOneHanded', 300, -3900)
     clone(old['AnimGraphNode_BlendListByBool_0'], 'PDLayer_SelectHoldArms', 680, -3300,
-        'OneHanded uses the right arm; other held poses use both arms. Aim is applied after this.')
+        'Pistol uses the right arm; other held poses use both arms. Aim is applied after this.')
     created['PDLayer_SelectHoldArms'] = layers.property_line(created['PDLayer_SelectHoldArms'], 'Node',
         '(BlendTime=(0.15,0.15))')
     created['PDLayer_SelectHoldArms'] = re.sub(r'(PinName="BlendTime_[01]"[^\n]*?DefaultValue=")[^"]*',
@@ -113,7 +113,7 @@ def apply():
     assert unreal.EditorAssetLibrary.save_loaded_asset(mesh, False)
     assert unreal.EditorAssetLibrary.save_asset(ASSET, False)
     report = {'success': True, 'compile': compile_result, 'new_nodes': list(created),
-        'pistol_default_socket_absent': True, 'pistol_aim_socket_preserved': True, 'held_pose_rule': 'OneHanded'}
+        'pistol_default_socket_absent': True, 'pistol_aim_socket_preserved': True, 'held_pose_rule': 'Pistol'}
     (FOLDER/'Applied.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
     print('ONE_HANDED_IDLE_APPLIED', json.dumps(report))
 

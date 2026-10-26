@@ -60,9 +60,9 @@ bool FTPSAnimInstanceHeldPoseTest::RunTest(const FString& Parameters)
 		return Item;
 	};
 
-	APDWorldItemActor* First = PickUp(EPDHeldPose::TwoHanded);
+	APDWorldItemActor* First = PickUp(EPDHeldPose::AssaultRifle);
 	if (!First) return false;
-	TestEqual(TEXT("Pickup supplies the item's pose"), Anim->HeldPose, EPDHeldPose::TwoHanded);
+	TestEqual(TEXT("Pickup supplies the item's pose"), Anim->HeldPose, EPDHeldPose::AssaultRifle);
 	Character->StartShouldering();
 	Anim->NativeUpdateAnimation(1.f / 60.f);
 	TestTrue(TEXT("Shouldering releases the root rotation offset"), Anim->TPSGetOffsetRootRotationMode() == EOffsetRootBoneMode::Release);
@@ -80,21 +80,31 @@ bool FTPSAnimInstanceHeldPoseTest::RunTest(const FString& Parameters)
 	Anim->NativeUpdateAnimation(1.f / 60.f);
 	TestEqual(TEXT("Drop clears the previous pose"), Anim->HeldPose, EPDHeldPose::Default);
 
-	APDWorldItemActor* Second = PickUp(EPDHeldPose::Heavy);
+	APDWorldItemActor* Second = PickUp(EPDHeldPose::SniperRifle);
 	if (!Second) return false;
-	TestEqual(TEXT("A different item replaces the previous pose"), Anim->HeldPose, EPDHeldPose::Heavy);
+	TestEqual(TEXT("A different item replaces the previous pose"), Anim->HeldPose, EPDHeldPose::SniperRifle);
 	Anim->NativeInitializeAnimation();
 	TestEqual(TEXT("Reinitialization clears cached pose"), Anim->HeldPose, EPDHeldPose::Default);
 	Anim->NativeUpdateAnimation(1.f / 60.f);
-	TestEqual(TEXT("Update restores the current item's pose"), Anim->HeldPose, EPDHeldPose::Heavy);
+	TestEqual(TEXT("Update restores the current item's pose"), Anim->HeldPose, EPDHeldPose::SniperRifle);
 	Second->Destroy();
 	Anim->NativeUpdateAnimation(1.f / 60.f);
 	TestEqual(TEXT("Item destruction clears the pose"), Anim->HeldPose, EPDHeldPose::Default);
 
 	UTPSAnimInstance* Preview = NewObject<UTPSAnimInstance>(NewObject<USkeletalMeshComponent>());
-	Preview->HeldPose = EPDHeldPose::Heavy;
+	Preview->HeldPose = EPDHeldPose::SniperRifle;
 	Preview->NativeUpdateAnimation(1.f / 60.f);
 	TestEqual(TEXT("An ownerless preview clears cached pose"), Preview->HeldPose, EPDHeldPose::Default);
+	for (const EPDHeldPose Pose : {EPDHeldPose::Pistol, EPDHeldPose::AssaultRifle,
+		EPDHeldPose::Shotgun, EPDHeldPose::SniperRifle})
+	{
+		APDWorldItemActor* Item = PickUp(Pose);
+		if (!Item) return false;
+		TestEqual(TEXT("Equipping preserves each weapon's distinct pose"), Anim->HeldPose, Pose);
+		if (!Hand->DropHeldItem(Item->GetActorTransform(), FVector::ZeroVector)) return false;
+		Anim->NativeUpdateAnimation(1.f / 60.f);
+		TestEqual(TEXT("Dropping each weapon restores the unarmed pose"), Anim->HeldPose, EPDHeldPose::Default);
+	}
 	return true;
 }
 
