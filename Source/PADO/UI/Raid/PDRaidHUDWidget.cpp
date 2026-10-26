@@ -1,7 +1,7 @@
 #include "UI/Raid/PDRaidHUDWidget.h"
 #include "UI/Common/PDInputKeyWidget.h"
 
-#include "Blueprint/SlateBlueprintLibrary.h"
+#include "Blueprint/WidgetLayoutLibrary.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
@@ -18,12 +18,10 @@
 #include "Fonts/FontMeasure.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Settings/PDGameUserSettings.h"
-#include "Settings/PDAudioSettings.h"
 #include "Kismet/GameplayStatics.h"
 #include "Map/PDMapPingState.h"
 #include "UI/Map/PDMapUIUtils.h"
-#include "Sound/SoundWaveProcedural.h"
-#include "Sound/SoundClass.h"
+#include "Sound/SoundBase.h"
 #include "Styling/CoreStyle.h"
 #include "UI/Common/PDUITheme.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
@@ -43,6 +41,13 @@ UPDRaidHUDWidget::UPDRaidHUDWidget(const FObjectInitializer& ObjectInitializer) 
 	DefaultFontFace = DefaultFace.Object;
 	static ConstructorHelpers::FObjectFinder<UFontFace> Fallback(TEXT("/Engine/EngineFonts/Faces/DroidSansFallback.DroidSansFallback"));
 	FallbackFontFace = Fallback.Object;
+	// 선택한 일반·머리·막힘 음원을 기본값과 쿠킹 참조로 유지한다.
+	static ConstructorHelpers::FObjectFinder<USoundBase> DefaultHit(TEXT("/Game/PADO/Audio/HitFeedback/SW_Hit_Normal.SW_Hit_Normal"));
+	static ConstructorHelpers::FObjectFinder<USoundBase> DefaultHead(TEXT("/Game/PADO/Audio/HitFeedback/SW_Hit_Headshot.SW_Hit_Headshot"));
+	static ConstructorHelpers::FObjectFinder<USoundBase> DefaultBlocked(TEXT("/Game/PADO/Audio/HitFeedback/SW_Hit_Blocked.SW_Hit_Blocked"));
+	HitSound = DefaultHit.Object;
+	HeadshotSound = DefaultHead.Object;
+	BlockedSound = DefaultBlocked.Object;
 }
 
 TSharedRef<SWidget> UPDRaidHUDWidget::RebuildWidget()
@@ -145,35 +150,7 @@ void UPDRaidHUDWidget::HandleConfirmedHit()
 	const EPDHitMarkerKind Kind = ViewModel->HitMarkerKind;
 	USoundBase* Sound = Kind == EPDHitMarkerKind::Head && HeadshotSound ? HeadshotSound.Get()
 		: Kind == EPDHitMarkerKind::Blocked && BlockedSound ? BlockedSound.Get() : HitSound.Get();
-	if (!Sound)
-	{
-		// 임시 명중음: 직접 합성한다(외부 자산 없음). 관통은 둔탁, 막힘은 높은 "팅", 머리는 묵직하게. 실제 사운드 자산으로 교체할 수 있다.
-		struct FTone { float Frequency; float Low; float Decay; float Seconds; float Gain; };
-		const FTone Tone = Kind == EPDHitMarkerKind::Blocked ? FTone{2800.f, 0.f, 32.f, .12f, 11000.f}
-			: Kind == EPDHitMarkerKind::Head ? FTone{360.f, 180.f, 60.f, .09f, 20000.f}
-			: FTone{520.f, 260.f, 120.f, .05f, 16000.f};
-		auto* Click = NewObject<USoundWaveProcedural>(this);
-		constexpr int32 Rate = 48000;
-		const int32 Samples = FMath::RoundToInt(Tone.Seconds * Rate);
-		Click->SetSampleRate(Rate);
-		Click->NumChannels = 1;
-		Click->Duration = float(Samples) / Rate;
-		Click->bLooping = false;
-		const auto* Category = GetDefault<UPDAudioSettings>()->VolumeSoundClasses.Find(EPDVolumeCategory::UI);
-		if (Category) Click->SoundClassObject = Category->LoadSynchronous();
-		TArray<int16> PCM;
-		PCM.SetNumUninitialized(Samples);
-		for (int32 I = 0; I < Samples; ++I)
-		{
-			const float T = float(I) / Rate;
-			const float Envelope = FMath::Min(T / .002f, 1.f) * FMath::Exp(-T * Tone.Decay) * (1.f - float(I) / Samples);
-			const float Wave = FMath::Sin(2.f * PI * Tone.Frequency * T) + .6f * FMath::Sin(2.f * PI * Tone.Low * T);
-			PCM[I] = int16(FMath::Clamp(Wave * Envelope * Tone.Gain, -32000.f, 32000.f));
-		}
-		Click->QueueAudio(reinterpret_cast<const uint8*>(PCM.GetData()), PCM.Num() * sizeof(int16));
-		Sound = Click;
-	}
-	UGameplayStatics::PlaySound2D(this, Sound, HitSoundVolume);
+	if (Sound) UGameplayStatics::PlaySound2D(this, Sound, HitSoundVolume);
 }
 
 FSlateFontInfo UPDRaidHUDWidget::ResolveFont(const UPDUITheme& Theme) const
@@ -683,12 +660,14 @@ int32 UPDRaidHUDWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Geo
 		FNumberFormattingOptions OneDecimal;
 		OneDecimal.MinimumFractionalDigits = 1;
 		OneDecimal.MaximumFractionalDigits = 1;
+		const FVector2D ViewportSize = UWidgetLayoutLibrary::GetViewportSize(GetWorld());
 		for (const UPDRaidHUDViewModel::FDamageNumber& Number : ViewModel->DamageNumbers)
 		{
 			FVector2D ScreenPosition;
-			if (!UGameplayStatics::ProjectWorldToScreen(Owner, Number.WorldLocation, ScreenPosition)) continue;
-			FVector2D LocalPosition;
-			USlateBlueprintLibrary::ScreenToWidgetLocal(GetWorld(), Geometry, ScreenPosition, LocalPosition);
+			if (ViewportSize.X <= 0.f || ViewportSize.Y <= 0.f ||
+				!UGameplayStatics::ProjectWorldToScreen(Owner, Number.WorldLocation, ScreenPosition)) continue;
+			// 전체 화면 HUD에 뷰포트 비율로 배치한다. 창 위치와 DPI가 달라도 적중점에 맞춘다.
+			const FVector2D LocalPosition = ScreenPosition / ViewportSize * Size;
 			const float Age = 1.f - Number.Remaining / UPDRaidHUDViewModel::DamageNumberSeconds;
 			FLinearColor Color = MarkerColor(Number.Kind);
 			Color.A *= FMath::Clamp(Number.Remaining / .25f, 0.f, 1.f);

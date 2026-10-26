@@ -10,6 +10,7 @@
 class UBorder;
 class UImage;
 class UTextBlock;
+class USizeBox;
 class UPDInventoryDragDropOperation;
 class UPDInventoryScreenWidget;
 
@@ -37,6 +38,8 @@ public:
 	void SetItem(const FPDItemInstance* InItem, bool bInHeld);
 
 	int32 GetEquipmentSlot() const { return EquipmentSlot; }
+	/** 일반 장비는 수납과 같은 정사각형, 무기는 같은 높이의 긴 칸으로 표시한다. */
+	void SetCellSize(float CellSize);
 
 protected:
 	virtual void NativeOnInitialized() override;
@@ -69,6 +72,9 @@ protected:
 	TObjectPtr<UWidget> Panel_Occupied;
 
 private:
+	UPROPERTY(Transient)
+	TObjectPtr<USizeBox> SlotSize;
+	float LayoutCellSize = 80.0f;
 	/** 끌기 표시를 지우고 테마의 칸 색으로 돌린다. 놓을 수 있는지는 테마의 Positive·Negative 색으로 보인다. */
 	void RestoreSlotColor();
 	void RefreshLabel();

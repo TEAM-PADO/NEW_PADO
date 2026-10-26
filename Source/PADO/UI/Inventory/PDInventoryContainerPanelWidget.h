@@ -24,8 +24,13 @@ public:
 	void SetPanelTitle(const FText& InTitle);
 	void AddSection(UWidget* Section);
 	void ClearSections();
+	/** 제목 아래를 고정 영역으로 사용한다. 스크롤은 전달한 내용 안에서 처리한다. */
+	void SetFixedContent(UWidget* Content);
 
 protected:
+	virtual void NativeOnInitialized() override;
+	virtual void NativePreConstruct() override;
+
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UTextBlock> Text_PanelTitle;
 
