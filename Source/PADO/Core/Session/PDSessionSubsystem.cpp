@@ -534,21 +534,21 @@ bool UPDSessionSubsystem::ValidateActiveSessionPassword(const FString& SteamId, 
 	const FPasswordAttemptState* Existing = PasswordAttemptsBySteamId.Find(SteamId);
 	if (Existing && Existing->RetryAllowedAt > Now)
 	{
-		OutError = PDSessionAccess::PasswordCooldownError;
+		OutError = PDSessionAccess::MakePasswordCooldownError(
+			FMath::Min((Existing->RetryAllowedAt - Now).GetTotalSeconds(), PDSessionAccess::PasswordRetryDelaySeconds));
 		return false;
 	}
 	if (!VerifyActiveSessionPassword(Password))
 	{
 		FPasswordAttemptState& Attempt = PasswordAttemptsBySteamId.FindOrAdd(SteamId);
 		constexpr int32 MaxFailures = 5;
-		constexpr double RetryDelaySeconds = 60.0;
 		OutError = PDSessionAccess::IncorrectPasswordError;
 		if (++Attempt.FailureCount >= MaxFailures)
 		{
 			Attempt.FailureCount = 0;
-			Attempt.RetryAllowedAt = Now + FTimespan::FromSeconds(RetryDelaySeconds);
-			/** @brief 제한을 시작한 다섯 번째 응답부터 기존 UI와 코드형 결과에 대기를 알립니다. */
-			OutError = PDSessionAccess::PasswordCooldownError;
+			Attempt.RetryAllowedAt = Now + FTimespan::FromSeconds(PDSessionAccess::PasswordRetryDelaySeconds);
+			/** @brief 제한을 시작한 다섯 번째 응답부터 대기 코드와 서버의 남은 시간을 알립니다. */
+			OutError = PDSessionAccess::MakePasswordCooldownError(PDSessionAccess::PasswordRetryDelaySeconds);
 		}
 		return false;
 	}
@@ -820,17 +820,8 @@ void UPDSessionSubsystem::PublishOperationResult(const EPDSessionOperation Reque
 	Result.ConnectString = ConnectString;
 	Result.Sessions = Sessions;
 	LastOperationResult = Result;
-	/** 새 경로는 원본 코드와 요청 ID를 받습니다. 이후 기존 이벤트도 같은 값 사본으로 유지합니다. */
+	/** 원본 코드와 요청 ID를 포함한 결과 사본을 한 번 전달합니다. */
 	OnOperationCompleteDetailed.Broadcast(Result);
-	const bool bSuccess = Code == EPDSessionResultCode::Success;
-	switch (RequestOperation)
-	{
-	case EPDSessionOperation::Create: OnCreateComplete.Broadcast(bSuccess, Error); break;
-	case EPDSessionOperation::Join: OnJoinComplete.Broadcast(bSuccess, bSuccess ? ConnectString : Error); break;
-	case EPDSessionOperation::Search: OnFindComplete.Broadcast(bSuccess, Sessions); break;
-	case EPDSessionOperation::Destroy: OnDestroyComplete.Broadcast(bSuccess, Error); break;
-	default: break;
-	}
 }
 
 void UPDSessionSubsystem::FailCreate(const FString& Error, const EPDSessionResultCode Code, const bool bRejectedRequest)

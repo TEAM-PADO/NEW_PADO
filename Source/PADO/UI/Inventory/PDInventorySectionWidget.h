@@ -24,9 +24,12 @@ class PADO_API UPDInventorySectionWidget : public UPDInventoryPartWidget
 
 public:
 	void SetSectionTitle(const FText& InTitle);
-	void SetContent(UWidget* InContent);
+	void SetContent(UWidget* InContent, bool bFillAvailableHeight = false);
 
 protected:
+	virtual void NativeOnInitialized() override;
+	virtual void NativePreConstruct() override;
+
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UTextBlock> Text_SectionName;
 

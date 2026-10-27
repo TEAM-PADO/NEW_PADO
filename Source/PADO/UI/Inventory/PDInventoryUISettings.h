@@ -16,7 +16,7 @@ class UPDQuantityDialogWidget;
 
 /**
  * 인벤토리 화면이 쓰는 위젯 클래스와 표시 값이다.
- * Project Settings → Game → "PADO Inventory UI"에서 바꾼다. 배치는 각 WBP가 갖고,
+ * Project Settings → Game → "PADO Inventory UI"에서 바꾼다. 인벤토리 화면 배치는 공통 크기 설정을 따르고,
  * 패널·칸·글자·선택 강조 색은 UI 테마(PADO UI > Theme)를 따른다. 여기의 색은 아이템 종류별 타일 색만이다.
  */
 UCLASS(Config = Game, DefaultConfig, meta = (DisplayName = "PADO Inventory UI"))
@@ -63,6 +63,18 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Layout", meta = (ClampMin = "16.0"))
 	float CellSize = 80.0f;
 
+	/** 같은 칸 간격 안에서 남겨 두는 시각적 여백이다. 장비·수납·창고가 같이 쓴다. */
+	UPROPERTY(Config, EditAnywhere, Category = "Layout", meta = (ClampMin = "0.0", ClampMax = "16.0"))
+	float SlotGap = 6.0f;
+
+	/** 인벤토리 화면의 기본·가방 격자 열 수다. NPC 거래 화면은 GridColumns를 사용한다. */
+	UPROPERTY(Config, EditAnywhere, Category = "Layout", meta = (ClampMin = "4", ClampMax = "12"))
+	int32 ScreenGridColumns = 8;
+
+	/** 인벤토리 화면의 수납 구역 사이 간격이다. */
+	UPROPERTY(Config, EditAnywhere, Category = "Layout", meta = (ClampMin = "0.0"))
+	float SectionSpacing = 16.0f;
+
 	/** 격자 한 줄의 칸 수다. 슬롯 수와 무관하게 표시만 정한다. */
 	UPROPERTY(Config, EditAnywhere, Category = "Layout", meta = (ClampMin = "1", ClampMax = "16"))
 	int32 GridColumns = 4;
@@ -71,7 +83,7 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Layout", meta = (ClampMin = "1", ClampMax = "32"))
 	int32 StashMaxColumns = 14;
 
-	/** 창고 칸(인벤토리 화면·NPC 창)은 이 칸 수씩 탭으로 나눈다. 창고가 커지면 탭이 늘어난다. */
+	/** NPC 거래 창의 창고 탭 한 쪽에 표시할 칸 수다. */
 	UPROPERTY(Config, EditAnywhere, Category = "Layout", meta = (ClampMin = "1"))
 	int32 StashPageSize = 50;
 
@@ -79,7 +91,7 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Layout", meta = (ClampMin = "0.1", ClampMax = "0.9"))
 	float TradeInventoryMaxHeightRatio = 0.5f;
 
-	/** 인벤토리 화면에서 창고 이전·다음 탭으로 가는 키다. 끝에서는 반대쪽 끝으로 돈다. */
+	/** NPC 거래 창의 창고 이전·다음 탭으로 가는 키다. */
 	UPROPERTY(Config, EditAnywhere, Category = "Input")
 	FKey StashPreviousPageKey = EKeys::Q;
 

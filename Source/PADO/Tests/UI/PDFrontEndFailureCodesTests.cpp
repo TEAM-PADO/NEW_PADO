@@ -3,6 +3,7 @@
 #include "Misc/ScopeExit.h"
 #include "UI/FrontEnd/PDFrontEndViewModel.h"
 #include "Core/GameFlow/PDGameFlowSubsystem.h"
+#include "Core/Session/PDSessionAccess.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
 #include "Engine/GameViewportClient.h"
@@ -66,7 +67,7 @@ bool FPDFrontEndFailureCodesTest::RunTest(const FString&)
 	// 구형 알림·다른 요청·프로필 작업 결과와 섞이지 않는다.
 	auto Result = Begin(EPDSessionOperation::Join);
 	VM->SetStatus(UPDFrontEndViewModel::Text(TEXT("Status.Working")));
-	Flow->OnFlowFailed.Broadcast(TEXT("The session is full.")); Flow->OnPasswordRejected.Broadcast(TEXT("incorrect"));
+	Flow->OnFlowFailed.Broadcast(TEXT("The session is full."));
 	TestTrue(TEXT("Legacy errors never complete a new subscriber request"), VM->bBusy);
 	TestEqual(TEXT("Legacy errors do not duplicate display"), VM->StatusText.ToString(), Key(TEXT("Status.Working")));
 	auto Stale = Result; Stale.RequestId = FGuid::NewGuid(); Flow->OnFlowFailureDetailed.Broadcast(Stale);
@@ -100,6 +101,37 @@ bool FPDFrontEndFailureCodesTest::RunTest(const FString&)
 	Result = Begin(EPDSessionOperation::Search, EPDFrontEndOperation::QuerySessions);
 	Flow->OnSessionSearchComplete.Broadcast(true, {});
 	TestTrue(TEXT("Empty search is successful data"), !VM->bBusy && VM->bSessionsKnown && VM->Sessions.IsEmpty());
+
+	// 코어의 현재 시간 조회부터 기존 UI 타이머까지 실제 수신 경로를 연결한다.
+	Result = Begin(EPDSessionOperation::Join);
+	Flow->BeginFlowRequest(EPDSessionOperation::Join);
+	Result.RequestId = VM->TrackedFlowRequestId = Flow->GetActiveRequestId();
+	Result.Code = EPDSessionResultCode::PasswordCooldown;
+	Flow->bHasPendingJoin = true;
+	Flow->PendingJoin.Session.bRequiresPassword = true;
+	Flow->FlowState = EPDGameFlowState::AwaitingPassword;
+	Flow->CapturePasswordRetryTime(PDSessionAccess::MakePasswordCooldownError(20.));
+	// 정리에 소비한 시간이 있고 결과 사본은 오래된 값이어도 현재 조회를 사용한다.
+	Flow->PasswordRetryDeadlineSeconds -= 7.;
+	Result.PasswordRetryRemainingSeconds = 60.;
+	Flow->OnPasswordRequired.Broadcast(Flow->PendingJoin);
+	Flow->OnFlowFailureDetailed.Broadcast(Result);
+	TestTrue(TEXT("Core remaining time reaches the existing UI countdown"), VM->GetPasswordRetrySeconds() > 0 && VM->GetPasswordRetrySeconds() <= 13);
+	TestTrue(TEXT("Existing one-second timer is scheduled"), World->GetTimerManager().TimerExists(VM->PasswordRetryHandle));
+	const double FirstDeadline = VM->PasswordRetryAllowedAt.GetValue();
+	Flow->OnFlowFailureDetailed.Broadcast(Result);
+	TestTrue(TEXT("Duplicate result never restarts a full wait"), VM->PasswordRetryAllowedAt.GetValue() <= FirstDeadline + 0.01);
+	Flow->PasswordRetryDeadlineSeconds = FPlatformTime::Seconds() - 1.;
+	Flow->OnFlowFailureDetailed.Broadcast(Result);
+	TestEqual(TEXT("Expired core time releases the UI countdown"), VM->GetPasswordRetrySeconds(), 0);
+	TestFalse(TEXT("Expiry removes the UI timer"), World->GetTimerManager().TimerExists(VM->PasswordRetryHandle));
+	Flow->PasswordRetryRequestId.Invalidate();
+	Flow->OnFlowFailureDetailed.Broadcast(Result);
+	TestEqual(TEXT("Failed current lookup never falls back to the stale result time"), VM->GetPasswordRetrySeconds(), -1);
+	VM->CancelPendingJoin();
+	Flow->OnFlowFailureDetailed.Broadcast(Result);
+	TestEqual(TEXT("Cancelled request ignores late timed result"), VM->GetPasswordRetrySeconds(), 0);
+	Flow->FlowState = EPDGameFlowState::MainMenu;
 
 	// 같은 참가 ID의 정리 실패·재시도·비밀번호 재입력은 서로 다른 단계다.
 	// 이후는 코어 상태를 조작하지 않고 상태/결과 알림 순서를 UI 수신부에 재현한다.

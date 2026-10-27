@@ -52,7 +52,7 @@ public:
 	 */
 	void Refresh(const UPDInventoryComponent& Inventory, float InCellSize, int32 StorageEquipmentSlot = INDEX_NONE, const TMap<int32, int32>* ReservedQuantities = nullptr);
 
-	/** 가방과 메고 있는 배낭 칸을 한 격자에 이어 그린다. 배낭을 메면 칸 줄이 늘어난다(인벤토리 화면·NPC 창). */
+	/** 기본 칸과 메고 있는 배낭 칸을 한 격자에 이어 그린다. NPC 창에서 통합 휴대품 표시에 사용한다. */
 	void RefreshCarried(const UPDInventoryComponent& Inventory, float InCellSize, const TMap<int32, int32>* ReservedQuantities = nullptr);
 
 	/** 화면 없이 쓰는 격자(NPC 창)의 타일 끌기·더블클릭·누르기다. 다음 Refresh부터 타일에 붙는다. */

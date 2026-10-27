@@ -375,7 +375,7 @@ void UPDStationViewModel::OnViewModelInitialized()
 			if (BoundFlow.IsValid())
 			{
 				BoundFlow->OnFlowStateChanged.AddUniqueDynamic(this, &ThisClass::HandleFlowStateChanged);
-				BoundFlow->OnFlowFailed.AddUniqueDynamic(this, &ThisClass::HandleFlowFailed);
+				BoundFlow->OnFlowFailureDetailed.AddUniqueDynamic(this, &ThisClass::HandleFlowFailureDetailed);
 				HandleFlowStateChanged(BoundFlow->GetFlowState());
 			}
 		}
@@ -388,7 +388,7 @@ void UPDStationViewModel::OnViewModelDeinitialized()
 	if (BoundFlow.IsValid())
 	{
 		BoundFlow->OnFlowStateChanged.RemoveDynamic(this, &ThisClass::HandleFlowStateChanged);
-		BoundFlow->OnFlowFailed.RemoveDynamic(this, &ThisClass::HandleFlowFailed);
+		BoundFlow->OnFlowFailureDetailed.RemoveDynamic(this, &ThisClass::HandleFlowFailureDetailed);
 	}
 	BoundFlow.Reset();
 	Unbind();
@@ -457,12 +457,32 @@ void UPDStationViewModel::HandleFlowStateChanged(EPDGameFlowState NewState)
 	OnStationViewChanged.Broadcast();
 }
 
-void UPDStationViewModel::HandleFlowFailed(const FString& Error)
+void UPDStationViewModel::HandleFlowFailureDetailed(const FPDSessionOperationResult& Result)
 {
-	if (!bExitRequested) return;
+	// 상세 이벤트에는 검색·참가 실패도 포함된다. 현재 개인 나가기 문맥만 처리한다.
+	if (!bExitRequested || !BoundFlow.IsValid() || !Result.RequestId.IsValid()
+		|| Result.RequestId != BoundFlow->GetActiveRequestId()
+		|| (Result.Operation != EPDSessionOperation::Leave && Result.Operation != EPDSessionOperation::ReturnToMenu
+			&& Result.Operation != EPDSessionOperation::Connection)
+		|| Result.Code == EPDSessionResultCode::None || Result.Code == EPDSessionResultCode::Success) return;
 	bExitRequested = false;
 	bRequestPending = false;
-	NoticeText = ReasonText(Error);
+	const TCHAR* Key = TEXT("Station.Reason.Unknown");
+	switch (Result.Code)
+	{
+	case EPDSessionResultCode::OperationInProgress: Key = TEXT("Station.Reason.SessionBusy"); break;
+	case EPDSessionResultCode::InvalidMapConfiguration: Key = TEXT("Station.Reason.BaseUnavailable"); break;
+	case EPDSessionResultCode::TravelFailed: Key = TEXT("Station.Reason.TravelFailed"); break;
+	case EPDSessionResultCode::ServiceUnavailable:
+	case EPDSessionResultCode::LocalPlayerUnavailable: Key = TEXT("Station.Reason.FlowUnavailable"); break;
+	case EPDSessionResultCode::ProfileNotReady: Key = TEXT("Station.Reason.ProfileNotReady"); break;
+	case EPDSessionResultCode::NotHost: Key = TEXT("Station.Reason.NotHost"); break;
+	default: break;
+	}
+	NoticeText = Text(Key);
+	UE_LOG(LogPDUI, Log, TEXT("Station GameFlow failure %s/%s Request=%s: %s"),
+		*UEnum::GetValueAsString(Result.Operation), *UEnum::GetValueAsString(Result.Code),
+		*Result.RequestId.ToString(), *Result.Error);
 	OnStationViewChanged.Broadcast();
 }
 

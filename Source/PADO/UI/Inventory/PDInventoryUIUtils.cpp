@@ -182,6 +182,20 @@ namespace PDInventoryUI
 		return FText::Format(GetText(TEXT("Bag.Title")), SlotText, WeightText);
 	}
 
+	float GetSlotPaintSize(const float CellSize)
+	{
+		return FMath::Max(1.0f, CellSize - GetDefault<UPDInventoryUISettings>()->SlotGap);
+	}
+
+	FText MakeWeightText(const UPDInventoryComponent& Inventory)
+	{
+		FNumberFormattingOptions Format;
+		Format.MinimumFractionalDigits = Format.MaximumFractionalDigits = 1;
+		return Inventory.GetMaxWeight() > 0.0f
+			? FText::Format(GetText(TEXT("Format.Weight")), FText::AsNumber(Inventory.GetTotalWeight(), &Format), FText::AsNumber(Inventory.GetMaxWeight(), &Format))
+			: FText::Format(GetText(TEXT("Format.WeightUnlimited")), FText::AsNumber(Inventory.GetTotalWeight(), &Format));
+	}
+
 	const UPDUITheme& GetTheme(const UWidget* Widget)
 	{
 		return *UPDUITheme::Resolve(Widget);

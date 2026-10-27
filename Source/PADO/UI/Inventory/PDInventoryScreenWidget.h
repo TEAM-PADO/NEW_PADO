@@ -19,7 +19,7 @@ class UPDItemActionMenuWidget;
 class UPDItemTooltipWidget;
 class UPDLootContainerComponent;
 class UPDQuantityDialogWidget;
-class UPDStashPageTabsWidget;
+class UScrollBox;
 class UTextBlock;
 class UEditableTextBox;
 class UButton;
@@ -27,7 +27,7 @@ class UButton;
 /**
  * 인벤토리 화면 전체다. Tab·I로 GameMenu 레이어에 열고 Tab·I·Esc로 닫는다.
  * 아이템을 눌러 선택한 뒤 3~6번 키를 누르면 그 종류를 퀵슬롯에 등록한다.
- * 배치: [장비 패널] | [인벤토리(가방)] | [외부 패널(연 상자·시체)]
+ * 배치: [장비 패널] | [기본·연구 / 가방 / 조끼 / 안전주머니] | [외부 패널(연 상자·시체·창고)]
  * 상자·시체를 열면 서버가 알려 오고 외부 패널에 그 내용을 그린다. 끌어 놓기·더블클릭으로 가져오고 넣는다.
  *
  * 화면은 소유 클라이언트에 복제된 인벤토리를 그대로 그리고, 조작은 모두 명령 컴포넌트로
@@ -100,15 +100,6 @@ public:
 
 	/** 창고지기로 창고를 열어 두었다. */
 	bool IsStashOpen() const;
-
-	/**
-	 * 창고 탭이다. 창고를 StashPageSize칸씩 나눈 한 쪽만 그린다. Q·E(StashPreviousPageKey/StashNextPageKey)로
-	 * 옮기고 끝에서는 반대쪽 끝으로 돈다. 검색 중에는 모든 탭에서 찾고 탭은 고를 수 없다.
-	 */
-	int32 GetStashPage() const { return StashPage; }
-	void SetStashPage(int32 Page);
-	/** 이전(-1)·다음(+1) 탭으로 간다. 창고가 열려 있고 검색 중이 아닐 때만 옮겼으면 참이다. */
-	bool MoveStashPage(int32 Step);
 
 	// ── 메뉴·툴팁 ───────────────────────────────────────────────
 
@@ -207,6 +198,14 @@ protected:
 	float PendingTimeout = 3.0f;
 
 private:
+	friend class FPDInventorySectionsTest;
+	void BuildScreenLayout();
+	void ApplyScreenLayoutTheme();
+	UFUNCTION()
+	void HandleCloseClicked();
+
+	UPROPERTY(Transient) TObjectPtr<UTextBlock> InventoryTitle;
+	UPROPERTY(Transient) TObjectPtr<UTextBlock> InventoryFooter;
 	/** 인벤토리와 명령 컴포넌트를 찾아 연결한다. PlayerState 복제 전이면 false고 Tick에서 다시 시도한다. */
 	bool TryBindInventory();
 	void UnbindInventory();
@@ -311,6 +310,12 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UPDInventorySlotGridWidget> BagGrid;
 
+	UPROPERTY(Transient)
+	TObjectPtr<UPDInventorySectionWidget> BackpackSection;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UPDInventorySlotGridWidget> BackpackGrid;
+
 	/** 조끼가 더한 칸이다. 조끼 칸이 없으면 숨긴다. */
 	UPROPERTY(Transient)
 	TObjectPtr<UPDInventorySectionWidget> BodyArmorSection;
@@ -338,11 +343,10 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UButton> StashSortButton;
 
-	/** 창고일 때만 보이는 탭 줄이다(검색 줄 아래, 양끝에 이전·다음 탭 키 안내). */
+	/** 사용 칸 수·검색·정렬 아래에서 아이템 격자만 스크롤한다. */
 	UPROPERTY(Transient)
-	TObjectPtr<UPDStashPageTabsWidget> StashTabs;
+	TObjectPtr<UScrollBox> ExternalItemsScroll;
 
-	int32 StashPage = 0;
 	FString StashFilter;
 	/**
 	 * 인벤토리와 함께 여는 창고를 다음 Tick에 요청한다. 화면이 활성화되는 순간에는 컨트롤러가 아직 이 화면을

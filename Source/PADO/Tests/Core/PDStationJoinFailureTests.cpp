@@ -61,7 +61,9 @@ bool FPDStationJoinFailureTest::RunTest(const FString& Parameters)
 	Flow->bJoinCleanupInProgress = true;
 	Flow->HandleFailedJoinDestroyComplete(true, FString());
 	TestTrue(TEXT("정리 성공 뒤 비밀번호 재입력"), Flow->GetFlowState() == EPDGameFlowState::AwaitingPassword);
-	TestTrue(TEXT("마지막 거절 사유 보존"), Flow->GetLastJoinError() == PDSessionAccess::IncorrectPasswordError);
+	TestTrue(TEXT("마지막 거절 코드 보존"), Flow->GetLastJoinFailure().Code == EPDSessionResultCode::PasswordIncorrect);
+	TestTrue(TEXT("마지막 거절 진단 설명 보존"), Flow->GetLastJoinFailure().Error == PDSessionAccess::IncorrectPasswordError);
+	TestTrue(TEXT("내부 참가 실패 원문 유지"), Flow->LastJoinError == PDSessionAccess::IncorrectPasswordError);
 	Flow->HandleFailedJoinDestroyComplete(true, FString());
 	TestTrue(TEXT("중복 완료는 현재 상태 유지"), Flow->GetFlowState() == EPDGameFlowState::AwaitingPassword);
 	Flow->CancelPendingJoin();

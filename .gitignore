@@ -78,3 +78,8 @@ $RECYCLE.BIN/
 # with Scripts/BuildEquipmentOutfits.py.
 /Content/PADO/Item/Equipment/Outfit/OA_*.uasset
 /Content/PADO/Item/Equipment/Outfit/Resized/
+
+# GitHub 파일 크기 제한을 넘는 환경 텍스처는 원래 경로를 유지해 별도로 공유한다.
+/Content/CitySample/Road/Resources/Textures/tlomaeady_8K_Albedo.uasset
+/Content/CitySample/Road/Resources/Textures/Sidewalks/T_sidewalk_largeSquareTile_pebble_Color.uasset
+/Content/CitySample/Shared/Megascans/Surfaces/Tile_Sidewalk_ug4kbdus/ug4kbdus_8K_Albedo.uasset

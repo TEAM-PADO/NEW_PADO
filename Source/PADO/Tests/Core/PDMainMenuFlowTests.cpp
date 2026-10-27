@@ -43,6 +43,7 @@ bool FPDMainMenuFlowTest::RunTest(const FString& Parameters)
 	Settings->MainMenuMap.Reset();
 	TestFalse(TEXT("메뉴 설정이 없으면 현재 월드를 메뉴로 추정하지 않음"), Flow->IsMainMenuWorld(World));
 	TestNull(TEXT("폐기된 개인 거점 설정 속성 제거"), FindFProperty<FProperty>(UPDGameFlowSettings::StaticClass(), TEXT("PersonalBaseMap")));
+	TestNull(TEXT("지역 정의로 대체된 단일 레이드 맵 설정 제거"), FindFProperty<FProperty>(UPDGameFlowSettings::StaticClass(), TEXT("RaidMap")));
 	Settings->MainMenuMap = PreviousMenu;
 	Flow->SessionSubsystem = Session.Get();
 	TestTrue(TEXT("실제 메뉴 복귀 목적지 검증"), Flow->ValidateMainMenuReturn(Error));
