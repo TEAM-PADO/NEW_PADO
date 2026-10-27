@@ -5,6 +5,7 @@
 #include "Core/Raid/PDRaidGameMode.h"
 #include "Character/PDPlayerController.h"
 #include "Engine/GameInstance.h"
+#include "Engine/World.h"
 #include "Misc/AutomationTest.h"
 #include "Tests/PDTestWorldUtils.h"
 #include "UObject/StrongObjectPtr.h"
@@ -166,6 +167,38 @@ bool FPDRegionLoadingGateTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("서버 실패는 전체 종료 대상"), Mode->bRegionPreparationServerFailed);
 	TestTrue(TEXT("제한 시간 초과 사유 보관"), Mode->RegionPreparationTimeouts.Contains(Player));
 	PDTestWorldUtils::DestroyTestWorld(World);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDRegionMeasurementTest, "PADO.Core.RegionLoading.Measurement",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+/** @brief 빈 목록·비동기 요청·실패·취소의 계측을 검사하며 사용자 자원과 파일은 변경하지 않습니다. */
+bool FPDRegionMeasurementTest::RunTest(const FString& Parameters)
+{
+	PDRegionLoadingTests::FContext Context;
+	if (!TestNotNull(TEXT("계측 시험 월드"), Context.World)) { return false; }
+	const FName Region = Context.Settings->DefaultRegionId;
+	Context.Flow->PrepareRegionAssets(Context.World, Region);
+	TestEqual(TEXT("빈 목록은 로딩 성공과 구분"), Context.Flow->RegionAssetOutcome, FString(TEXT("Empty")));
+	TestFalse(TEXT("빈 목록은 비동기 호출 없음"), Context.Flow->bRegionAsyncLoadRequested);
+	TestFalse(TEXT("즉시 결과도 계측 종료"), Context.Flow->bRegionAssetMeasurementOpen);
+	TestTrue(TEXT("경과 시간은 음수가 아님"), Context.Flow->RegionAssetElapsedMs >= 0.0);
+	const double Elapsed = Context.Flow->RegionAssetElapsedMs;
+	Context.Flow->FinishRegionAssetMeasurement(TEXT("Cancelled"));
+	TestEqual(TEXT("중복 종료는 최초 결과 유지"), Context.Flow->RegionAssetOutcome, FString(TEXT("Empty")));
+	TestEqual(TEXT("완료 후 계측 시간이 늘지 않음"), Context.Flow->RegionAssetElapsedMs, Elapsed);
+	Context.Flow->CancelRegionAssetPreparation();
+	Context.Settings->Regions[0].RequiredAssets = {TSoftObjectPtr<UObject>(FSoftObjectPath(TEXT("/Engine/BasicShapes/Cube.Cube")))};
+	Context.Flow->PrepareRegionAssets(Context.World, Region);
+	TestTrue(TEXT("다음 요청은 기본 비동기 실행"), Context.Flow->bRegionAsyncLoadRequested);
+	Context.Flow->CancelRegionAssetPreparation();
+	TestFalse(TEXT("취소는 Insights 구간도 닫음"), Context.Flow->bRegionAssetMeasurementOpen);
+	TestFalse(TEXT("취소 후 준비 성공 상태 없음"), Context.Flow->bRegionAssetsReady);
+	Context.Settings->Regions[0].RequiredAssets = {TSoftObjectPtr<UObject>()};
+	Context.Flow->PrepareRegionAssets(Context.World, Region);
+	TestEqual(TEXT("설정 오류를 성공으로 표시하지 않음"), Context.Flow->RegionAssetOutcome, FString(TEXT("Failed")));
+	TestFalse(TEXT("실패 구간도 종료"), Context.Flow->bRegionAssetMeasurementOpen);
 	return true;
 }
 
