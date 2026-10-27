@@ -12,6 +12,7 @@ class APlayerController;
 class UPDSessionSubsystem;
 struct FPDSessionEntry;
 struct FWorldContext;
+struct FStreamableHandle;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDGameFlowStateChanged, EPDGameFlowState, NewState);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDGameFlowFailed, const FString&, Error);
@@ -34,6 +35,13 @@ class PADO_API UPDGameFlowSubsystem : public UGameInstanceSubsystem
 public:
 	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
 	virtual void Deinitialize() override;
+
+	/** 현재 GameInstance의 지역 필수 자원을 비동기로 준비합니다. 같은 월드·지역의 중복 요청은 기존 ID를 반환합니다. */
+	FGuid PrepareRegionAssets(UWorld* RequestWorld, FName RegionId);
+	/** 알려진 요청만 조회합니다. 미완료이면 완료=false이며 성공은 모든 필수 객체를 찾았을 때만 true입니다. */
+	bool GetRegionAssetPreparation(FGuid RequestId, bool& bOutComplete, bool& bOutSuccess, FString& OutError) const;
+	/** 이전 콜백을 무효화하고 로딩 핸들을 해제합니다. 실제 메모리 회수 시점은 엔진이 결정합니다. */
+	void CancelRegionAssetPreparation();
 
 	/** Listen 세션을 생성한 뒤 호스트를 설정된 정거장 맵으로 이동시킵니다. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|Game Flow")
@@ -144,6 +152,22 @@ public:
 
 private:
 	friend class APDStationGameMode;
+	friend class APDRaidGameMode;
+	friend class APDPlayerController;
+	friend class FPDRegionLoadingTest;
+	/** 월드와 요청 세대가 같은 완료만 반영하고 실패를 성공으로 대체하지 않습니다. */
+	void CompleteRegionAssetPreparation(FGuid RequestId);
+	/** 다른 PIE·GameInstance의 월드 정리가 현재 로딩을 취소하지 않도록 소유 월드를 대조합니다. */
+	void HandleRegionWorldCleanup(UWorld* World, bool bSessionEnded, bool bCleanupResources);
+	FGuid RegionAssetRequestId;
+	FName LoadingRegionId;
+	TWeakObjectPtr<UWorld> RegionAssetWorld;
+	TSharedPtr<FStreamableHandle> RegionAssetHandle;
+	TArray<FSoftObjectPath> RegionAssetPaths;
+	bool bRegionAssetsPending = false;
+	bool bRegionAssetsReady = false;
+	FString RegionAssetError;
+	FDelegateHandle RegionWorldCleanupHandle;
 	friend class FPDStationJoinFailureTest;
 	friend class FPDRaidPersistenceGateTest;
 	friend class FPDMainMenuFlowTest;
