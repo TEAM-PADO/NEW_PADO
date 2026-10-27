@@ -4,6 +4,7 @@
 #include "StateTreeExecutionContext.h"
 #include "StateTreeAsyncExecutionContext.h"
 #include "Components/SplineComponent.h"
+#include "NavigationSystem.h"
 #include "Navigation/PathFollowingComponent.h"
 
 EStateTreeRunStatus FPDAIObserveTask::EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
@@ -50,6 +51,15 @@ EStateTreeRunStatus FPDAIPatrolTask::EnterState(FStateTreeExecutionContext& Cont
 	}
 
 	AActor* Route = Data.Enemy->GetPatrolRoute();
+	Data.bWandering = !IsValid(Route);
+	if (Data.bWandering)
+	{
+		// 경로가 없는 적은 배치 위치 주변에서 쉬고 이동하기를 반복한다.
+		Data.Controller->StopMovement();
+		StartWanderWait(Data);
+		return EStateTreeRunStatus::Running;
+	}
+
 	USplineComponent* Spline = IsValid(Route) ? Route->FindComponentByClass<USplineComponent>() : nullptr;
 	if (!IsValid(Spline) || Spline->GetNumberOfSplinePoints() < 2)
 	{
@@ -83,7 +93,31 @@ EStateTreeRunStatus FPDAIPatrolTask::EnterState(FStateTreeExecutionContext& Cont
 EStateTreeRunStatus FPDAIPatrolTask::Tick(FStateTreeExecutionContext& Context, const float DeltaTime) const
 {
 	FInstanceDataType& Data = Context.GetInstanceData(*this);
-	if (!IsValid(Data.Controller) || !IsValid(Data.Enemy) || !Data.PatrolSpline.IsValid() || Data.Controller->GetPawn() != Data.Enemy.Get())
+	if (!IsValid(Data.Controller) || !IsValid(Data.Enemy) || Data.Controller->GetPawn() != Data.Enemy.Get())
+	{
+		return EStateTreeRunStatus::Failed;
+	}
+	if (Data.bWandering)
+	{
+		if (Data.bWaitingToWander)
+		{
+			Data.WanderWaitRemaining -= DeltaTime;
+			if (Data.WanderWaitRemaining <= 0.0f)
+			{
+				return RequestWanderMove(Data);
+			}
+			return EStateTreeRunStatus::Running;
+		}
+		if (FVector::DistSquared(Data.Enemy->GetActorLocation(), Data.GoalLocation)
+			<= FMath::Square(FMath::Max(Data.AcceptanceRadius, 1.0f))
+			|| Data.Controller->GetMoveStatus() == EPathFollowingStatus::Idle)
+		{
+			Data.Controller->StopMovement();
+			StartWanderWait(Data);
+		}
+		return EStateTreeRunStatus::Running;
+	}
+	if (!Data.PatrolSpline.IsValid())
 	{
 		return EStateTreeRunStatus::Failed;
 	}
@@ -139,6 +173,7 @@ void FPDAIPatrolTask::ExitState(FStateTreeExecutionContext& Context, const FStat
 		Data.Controller->StopMovement();
 	}
 	Data.PatrolSpline.Reset();
+	Data.bWandering = false;
 }
 
 void FPDAIPatrolTask::AdvancePoint(FInstanceDataType& Data, const int32 PointCount)
@@ -171,6 +206,46 @@ EStateTreeRunStatus FPDAIPatrolTask::RequestMove(FInstanceDataType& Data)
 		AdvancePoint(Data, PointCount);
 	}
 	return EStateTreeRunStatus::Failed;
+}
+
+void FPDAIPatrolTask::StartWanderWait(FInstanceDataType& Data)
+{
+	Data.bWaitingToWander = true;
+	Data.WanderWaitRemaining = FMath::FRandRange(
+		FMath::Max(0.0f, Data.MinWanderWaitSeconds),
+		FMath::Max(Data.MinWanderWaitSeconds, Data.MaxWanderWaitSeconds));
+}
+
+EStateTreeRunStatus FPDAIPatrolTask::RequestWanderMove(FInstanceDataType& Data)
+{
+	Data.bWaitingToWander = false;
+	const UNavigationSystemV1* NavigationSystem = UNavigationSystemV1::GetCurrent(Data.Enemy->GetWorld());
+	if (NavigationSystem)
+	{
+		const float Radius = FMath::Max(Data.WanderRadius, 100.0f);
+		const float MinimumDistance = FMath::Min(
+			FMath::Max(Data.MinWanderDistance, Data.AcceptanceRadius * 2.0f), Radius * 0.75f);
+		for (int32 Attempt = 0; Attempt < 6; ++Attempt)
+		{
+			FNavLocation Candidate;
+			if (!NavigationSystem->GetRandomReachablePointInRadius(Data.Enemy->GetPatrolOrigin(), Radius, Candidate)
+				|| FVector::DistSquared2D(Data.Enemy->GetActorLocation(), Candidate.Location) < FMath::Square(MinimumDistance))
+			{
+				continue;
+			}
+			const EPathFollowingRequestResult::Type Result = Data.Controller->MoveToLocation(
+				Candidate.Location, FMath::Max(Data.AcceptanceRadius, 1.0f), false, true, false, true, {}, false);
+			if (Result == EPathFollowingRequestResult::RequestSuccessful)
+			{
+				Data.GoalLocation = Candidate.Location;
+				return EStateTreeRunStatus::Running;
+			}
+		}
+	}
+	// NavMesh가 없거나 목적지 이동에 실패해도 매 프레임 재시도하지 않는다.
+	StartWanderWait(Data);
+	Data.WanderWaitRemaining = FMath::Max(Data.WanderWaitRemaining, 2.0f);
+	return EStateTreeRunStatus::Running;
 }
 
 EStateTreeRunStatus FPDAIAttackTask::EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
