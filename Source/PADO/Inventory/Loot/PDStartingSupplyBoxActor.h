@@ -2,20 +2,10 @@
 
 #include "CoreMinimal.h"
 #include "Inventory/Loot/PDLootBoxActor.h"
-#include "Inventory/Loot/PDLootContainerComponent.h"
 #include "PDStartingSupplyBoxActor.generated.h"
 
 class APDRaidGameState;
 class UPDStartingSupplyDefinition;
-
-/** 출발지 보급은 랜덤 굴림·순차 검색 없이 즉시 확인한다. */
-UCLASS()
-class PADO_API UPDStartingSupplyContainerComponent : public UPDLootContainerComponent
-{
-	GENERATED_BODY()
-public:
-	UPDStartingSupplyContainerComponent();
-};
 
 /** 시작점에 한 개 배치하는 공용 상자. 실제 레이드 시작 확정 이벤트에 한 번만 채운다. */
 UCLASS(Blueprintable)
@@ -24,7 +14,7 @@ class PADO_API APDStartingSupplyBoxActor : public APDLootBoxActor
 	GENERATED_BODY()
 
 public:
-	APDStartingSupplyBoxActor(const FObjectInitializer& ObjectInitializer = FObjectInitializer::Get());
+	APDStartingSupplyBoxActor();
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	virtual bool CanInteract_Implementation(const FPDInteractionContextStruct& Context) const override;
 	virtual bool Interact_Implementation(const FPDInteractionContextStruct& Context) override;

@@ -20,7 +20,7 @@ class PADO_API APDLootBoxActor : public AActor, public IPDInteractable
 	GENERATED_BODY()
 
 public:
-	APDLootBoxActor(const FObjectInitializer& ObjectInitializer = FObjectInitializer::Get());
+	APDLootBoxActor();
 
 	virtual bool CanInteract_Implementation(const FPDInteractionContextStruct& Context) const override;
 	virtual bool Interact_Implementation(const FPDInteractionContextStruct& Context) override;

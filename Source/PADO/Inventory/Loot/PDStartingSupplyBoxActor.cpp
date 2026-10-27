@@ -3,23 +3,18 @@
 #include "Core/Raid/PDRaidGameState.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "Inventory/Loot/PDLootContainerComponent.h"
 #include "Inventory/Loot/PDStartingSupplyDefinition.h"
 #include "Item/Catalog/PDItemCatalog.h"
 #include "Net/UnrealNetwork.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogPDStartingSupply, Log, All);
 
-UPDStartingSupplyContainerComponent::UPDStartingSupplyContainerComponent()
+APDStartingSupplyBoxActor::APDStartingSupplyBoxActor()
 {
-	bRollLootAtBeginPlay = false;
-	RevealSecondsPerItem = 0.0f;
-	SlotCapacity = 12;
-	DisplayName = NSLOCTEXT("PADO", "StartingSupply.ContainerName", "출격 보급 상자");
-}
-
-APDStartingSupplyBoxActor::APDStartingSupplyBoxActor(const FObjectInitializer& ObjectInitializer)
-	: Super(ObjectInitializer.SetDefaultSubobjectClass<UPDStartingSupplyContainerComponent>(TEXT("LootContainer")))
-{
+	LootContainer->SetRollLootAtBeginPlay(false);
+	LootContainer->SetRevealSecondsPerItem(0.0f);
+	LootContainer->SetDisplayName(NSLOCTEXT("PADO", "StartingSupply.ContainerName", "출격 보급 상자"));
 }
 
 void APDStartingSupplyBoxActor::BeginPlay()

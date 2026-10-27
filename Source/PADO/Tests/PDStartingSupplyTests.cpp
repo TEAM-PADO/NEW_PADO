@@ -4,12 +4,11 @@
 #include "NativeGameplayTags.h"
 #include "Tests/PDTestWorldUtils.h"
 #include "Inventory/Loot/PDStartingSupplyBoxActor.h"
+#include "Inventory/Loot/PDLootContainerComponent.h"
 #include "Inventory/Loot/PDStartingSupplyDefinition.h"
 #include "Item/Catalog/PDItemCatalog.h"
 #include "Item/Definition/PDItemDefinition.h"
-#include "Core/Raid/PDRaidGameMode.h"
 #include "Core/Raid/PDRaidGameState.h"
-#include "GameFramework/GameSession.h"
 #include "GameFramework/PlayerState.h"
 
 namespace PDStartingSupplyTests
@@ -74,54 +73,63 @@ bool FPDStartingSupplyAtomicTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Duplicate configuration rejected"), Supply->TryPopulate(1, *Catalog, Empty, Error));
 	Supply->Entries.Pop();Supply->Entries[1].QuantityPerPlayer = MAX_int32;
 	TestFalse(TEXT("Quantity multiplication cannot overflow"), Supply->TryPopulate(4, *Catalog, Empty, Error));
+	TestFalse(TEXT("Oversized valid integer quantity rejects without allocating every stack"), Supply->TryPopulate(1, *Catalog, Empty, Error));
 	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDStartingSupplyLifecycleTest, "PADO.Inventory.StartingSupply.RaidLifecycle",
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDStartingSupplyLifecycleTest, "PADO.Inventory.StartingSupply.ContainerLifecycle",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
 bool FPDStartingSupplyLifecycleTest::RunTest(const FString& Parameters)
 {
 	using namespace PDStartingSupplyTests;
+	// 실제 레이드의 시작 정보가 없으면 공개 초기화 API도 보급을 지급하지 않는다.
+	{
+		FWorldContext* Context = nullptr;
+		UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(Context);
+		if (!TestNotNull(TEXT("Unconfirmed raid world"), World)) return false;
+		World->SetGameState(World->SpawnActor<APDRaidGameState>());
+		APDStartingSupplyBoxActor* Box = World->SpawnActor<APDStartingSupplyBoxActor>();
+		Box->SupplyDefinition = MakeSupply();
+		Box->GetLootContainer()->SetCatalogOverride(MakeCatalog());
+		Box->DispatchBeginPlay();
+		TestTrue(TEXT("No supplies before confirmed raid start"), Box->GetLootContainer()->GetEntries().IsEmpty());
+		TestFalse(TEXT("Public initialization cannot bypass the actual start gate"), Box->InitializeForRaid(FGuid::NewGuid(), 1));
+		PDTestWorldUtils::DestroyTestWorld(World);
+	}
+	// 인벤토리 수명주기는 레이드 GameState 없는 독립 월드에서 공개 API로 검사한다.
+	// 실제 시작 이벤트/고정 인원 계약은 기존 PADO.Core.Raid.StartInfo 테스트가 검사한다.
 	for (int32 Count = 1; Count <= 4; ++Count)
 	{
 		FWorldContext* Context = nullptr;
 		UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(Context);
 		if (!TestNotNull(TEXT("Raid supply world"), World)) return false;
-		APDRaidGameMode* Mode = World->SpawnActor<APDRaidGameMode>();
-		APDRaidGameState* State = World->SpawnActor<APDRaidGameState>();
-		Mode->GameState = State;Mode->GameSession = World->SpawnActor<AGameSession>();
-		World->SetGameState(State);
-		State->PlayerArray.Reset();
-		for (int32 I = 0; I < Count; ++I) State->PlayerArray.AddUnique(World->SpawnActor<APlayerState>());
 		APDStartingSupplyBoxActor* Box = World->SpawnActor<APDStartingSupplyBoxActor>();
 		Box->SupplyDefinition = MakeSupply();
 		UPDLootContainerComponent* Loot = Box->GetLootContainer();
 		Loot->SetCatalogOverride(MakeCatalog());
 		Box->DispatchBeginPlay();
-		TestTrue(TEXT("No supplies before confirmed raid start"), Loot->GetEntries().IsEmpty());
-		TestFalse(TEXT("Temporary level initialization cannot bypass the actual start gate"), Box->InitializeForRaid(FGuid::NewGuid(), Count));
+		TestTrue(TEXT("No automatic random supply at BeginPlay"), Loot->GetEntries().IsEmpty());
 		TestEqual(TEXT("Supply is immediately identifiable"), Loot->GetRevealSecondsPerItem(), 0.f);
-		Mode->RaidId = FGuid::NewGuid();
-		Mode->HandleMatchHasStarted();
-		TestEqual(TEXT("Actual start event initializes fixed count"), Box->GetInitializedPlayerCount(), Count);
+		const FGuid RaidId = FGuid::NewGuid();
+		TestTrue(TEXT("Public server API initializes supply"), Box->InitializeForRaid(RaidId, Count));
+		TestEqual(TEXT("Initialized count is fixed"), Box->GetInitializedPlayerCount(), Count);
 		TestEqual(TEXT("Pistols for confirmed participants"), Loot->GetContainer().CountByItemId(Weapon), Count);
 		TestEqual(TEXT("Ammo for confirmed participants"), Loot->GetContainer().CountByItemId(Ammo), Count * 60);
-		APlayerState* Viewer = State->PlayerArray[0];Loot->ServerBeginViewing(Viewer);
+		APlayerState* Viewer = World->SpawnActor<APlayerState>();Loot->ServerBeginViewing(Viewer);
 		for (const FPDItemContainerEntry& Entry : Loot->GetEntries())
 			TestTrue(TEXT("All supplies visible without waiting"), Loot->IsRevealedFor(Viewer, Entry.Item.InstanceId));
 		Loot->ServerEndViewing(Viewer);
 		FPDItemContainer Remaining = Loot->GetContainer();
 		TestEqual(TEXT("Take one pistol"), Remaining.TryConsumeByItemId(Weapon, 1), EPDItemContainerResult::Success);
 		Loot->ServerCommitContainer(MoveTemp(Remaining));
-		State->PlayerArray.Pop();Mode->HandleMatchHasStarted();
-		TestFalse(TEXT("Duplicate start callback cannot refill"), Box->InitializeForRaid(Mode->RaidId, Count));
+		TestFalse(TEXT("Repeated initialization cannot refill"), Box->InitializeForRaid(RaidId, Count));
 		TestFalse(TEXT("Different ID cannot reset same crate"), Box->InitializeForRaid(FGuid::NewGuid(), Count));
 		Loot->ServerBeginViewing(Viewer);Loot->ServerEndViewing(Viewer);
-		TestEqual(TEXT("Departure/reopen cannot regenerate taken supplies"), Loot->GetContainer().CountByItemId(Weapon), Count - 1);
+		TestEqual(TEXT("Reopen cannot regenerate taken supplies"), Loot->GetContainer().CountByItemId(Weapon), Count - 1);
 		APDStartingSupplyBoxActor* Duplicate = World->SpawnActor<APDStartingSupplyBoxActor>();
 		Duplicate->SupplyDefinition = Box->SupplyDefinition;Duplicate->GetLootContainer()->SetCatalogOverride(Loot->GetCatalog() ? const_cast<UPDItemCatalog*>(Loot->GetCatalog()) : nullptr);
-		TestFalse(TEXT("Second crate cannot duplicate the same raid's full supplies"), Duplicate->InitializeForRaid(Mode->RaidId, Count));
+		TestFalse(TEXT("Second crate cannot duplicate the same raid's full supplies"), Duplicate->InitializeForRaid(RaidId, Count));
 		PDTestWorldUtils::DestroyTestWorld(World);
 	}
 	return true;

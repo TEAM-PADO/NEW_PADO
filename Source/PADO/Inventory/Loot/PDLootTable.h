@@ -89,6 +89,10 @@ public:
 	 */
 	void Roll(const UPDItemCatalog& Catalog, FRandomStream& Random, TArray<FPDItemInstance>& OutItems) const;
 
+	/** 확정 수량을 아이템 정의의 최대 스택에 맞춰 새 인스턴스로 만든다. 루트·보급 공용이다. */
+	static void CreateItemStacks(FGameplayTag ItemId, int32 Quantity,
+		const UPDItemCatalog& Catalog, TArray<FPDItemInstance>& OutItems);
+
 #if WITH_EDITOR
 	virtual EDataValidationResult IsDataValid(class FDataValidationContext& Context) const override;
 #endif

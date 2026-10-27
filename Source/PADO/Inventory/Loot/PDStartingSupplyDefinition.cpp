@@ -1,6 +1,7 @@
 #include "Inventory/Loot/PDStartingSupplyDefinition.h"
 
 #include "Inventory/PDItemContainer.h"
+#include "Inventory/Loot/PDLootTable.h"
 #include "Item/Catalog/PDItemCatalog.h"
 #include "Item/Definition/PDItemDefinition.h"
 #if WITH_EDITOR
@@ -28,16 +29,21 @@ bool UPDStartingSupplyDefinition::TryPopulate(const int32 StartingPlayerCount,
 			return false;
 		}
 		Seen.Add(Entry.ItemId);
-		const int32 StackSize = FMath::Max(Definition->MaxStackSize, 1);
-		for (int32 Remaining = static_cast<int32>(Total); Remaining > 0;)
+		// 칸 제한 상자에 절대 들어갈 수 없는 수량은 스택 배열을 만들기 전에 거절한다.
+		if (!Plan.HasUnlimitedSlots() && Total > static_cast<int64>(Plan.GetSlotCapacity()) * FMath::Max(Definition->MaxStackSize, 1))
 		{
-			const int32 Quantity = FMath::Min(Remaining, StackSize);
-			if (Plan.TryAddAll(FPDItemInstance::MakeNew(Entry.ItemId, Quantity), Catalog) != EPDItemContainerResult::Success)
+			OutError = TEXT("Supply exceeds its container's total stack capacity.");
+			return false;
+		}
+		TArray<FPDItemInstance> Stacks;
+		UPDLootTable::CreateItemStacks(Entry.ItemId, static_cast<int32>(Total), Catalog, Stacks);
+		for (const FPDItemInstance& Stack : Stacks)
+		{
+			if (Plan.TryAddAll(Stack, Catalog) != EPDItemContainerResult::Success)
 			{
 				OutError = TEXT("Supply does not fit its container or item definition.");
 				return false;
 			}
-			Remaining -= Quantity;
 		}
 	}
 	InOutContainer = MoveTemp(Plan);
