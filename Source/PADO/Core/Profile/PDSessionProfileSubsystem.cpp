@@ -1,5 +1,7 @@
 #include "Core/Profile/PDSessionProfileSubsystem.h"
 
+#include "Character/PDPlayerState.h"
+#include "Character/PDResearchComponent.h"
 #include "Inventory/PDInventoryComponent.h"
 #include "GameFramework/Actor.h"
 #include "GameFramework/PlayerController.h"
@@ -165,8 +167,7 @@ bool UPDSessionProfileSubsystem::InitializeNPCProfile(const FString& Participant
 		: Submitted->bHasItemSnapshot ? Submitted->Items : Inventory->MakeSnapshot();
 	const FGuid ProfileId = Existing ? Existing->ProfileId : Submitted->ProfileId;
 	if (!ProfileId.IsValid() || (!Existing && (Submitted->ProfileRevision <= 0 || Submitted->ActiveRaidId.IsValid()))
-		|| !IsWithinTransportLimits(Items) || !FPDProfileData::ValidatePersistentProgress(Progress, Ability, OutError)
-		|| !Inventory->ValidateSnapshot(Items, OutError))
+		|| !IsWithinTransportLimits(Items) || !FPDProfileData::ValidatePersistentProgress(Progress, Ability, OutError))
 	{
 		if (OutError.IsEmpty()) { OutError = TEXT("복원할 개인 진행·물품 형식이 올바르지 않습니다."); }
 		return false;
@@ -190,18 +191,27 @@ bool UPDSessionProfileSubsystem::InitializeNPCProfile(const FString& Participant
 		OutError = Result.Error;
 		return false;
 	}
+	Result = Services->ApplyPreparedProgressRestore(Context, Result.PreparationId);
+	if (!Result.IsSuccess())
+	{
+		OutError = Result.Error;
+		return false;
+	}
+	/** 같은 진행의 재적용은 변경 알림이 없으므로 기존 연구 API로 구독·용량을 명시적으로 갱신합니다. */
+	if (const APDPlayerState* PlayerState = Cast<APDPlayerState>(Inventory->GetOwner()))
+	{
+		UPDResearchComponent* Research = PlayerState->GetResearchComponent();
+		Research->RefreshServiceBinding();
+		Research->RefreshEffects();
+	}
+	/** 연구 기본 용량을 먼저 확정하고, 저장된 가방·조끼 용량은 기존 스냅샷 검사가 계산합니다. */
+	if (!Inventory->ValidateSnapshot(Items, OutError)) { return false; }
 	if (Existing)
 	{
 		if (bApplyItems && !RestoreRuntime(ParticipantId, Inventory, OutError)) { return false; }
 	}
 	else if (!RegisterProfile(ParticipantId, *Submitted, Inventory, OutError))
 	{
-		return false;
-	}
-	Result = Services->ApplyPreparedProgressRestore(Context, Result.PreparationId);
-	if (!Result.IsSuccess())
-	{
-		OutError = Result.Error;
 		return false;
 	}
 	FPDSessionPlayerProfile* Profile = Profiles.Find(ParticipantId);

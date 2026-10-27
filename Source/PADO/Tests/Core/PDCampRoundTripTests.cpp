@@ -186,10 +186,15 @@ public:
 			Test->TestEqual(TEXT("Automatic file retry does not replay NPC progress"), Services->GetRuntimeState().Revision, RewardNPCRevision);
 			CheckSavedUI(Instance, TEXT("After actual retry"));
 			APDStationGameMode* Mode = World->GetAuthGameMode<APDStationGameMode>();
+			/** @brief 렌더링 UI가 이전 NPC/창고를 열었을 수 있으므로 닫힌 상태에서 새 열기 거절을 검사합니다. */
+			UPDInventoryCommandComponent* Commands = PC->GetInventoryCommandComponent();
+			Commands->CloseContainer();
+			Test->TestFalse(TEXT("준비 검사 전 기존 창고 접근 정리"), Commands->IsStashOpen());
 			if (!Mode || !Mode->TrySetPlayerReady(PC, true, Error)) return Fail(Error);
 			Test->TestTrue(TEXT("준비 완료도 캠프 상태 유지"), World->GetGameState<APDStationGameState>()->IsPlayerInCamp(PC->PlayerState));
-			PC->GetInventoryCommandComponent()->RequestOpenInventoryStash();
-			Test->TestFalse(TEXT("Ready blocks stash"), PC->GetInventoryCommandComponent()->IsStashOpen());
+			Test->TestFalse(TEXT("준비 완료 시 서버가 새 창고 열기를 거절"), Commands->ServerOpenStash(World->GetGameState<APDStationGameState>()->GetInventoryStashAccess()));
+			Commands->RequestOpenInventoryStash();
+			Test->TestFalse(TEXT("Ready blocks stash"), Commands->IsStashOpen());
 			if (!World->GetGameState<APDStationGameState>()->AreAllPlayersReady()) return false;
 			if (!Mode->TryApproveRaidStart(PC, Error)) return Fail(Error);
 			Test->TestFalse(TEXT("출격 승인 후 이전 캠프 상태 해제"), World->GetGameState<APDStationGameState>()->IsPlayerInCamp(PC->PlayerState));
