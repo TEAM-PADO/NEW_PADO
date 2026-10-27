@@ -156,6 +156,7 @@ private:
 	friend class FPDProfileAccountRulesTest;
 	friend class FPDProfilePersistenceFormatTest;
 	friend class FPDMainMenuFlowTest;
+	friend class FPDStationAdmissionRoundTripTest;
 #if WITH_DEV_AUTOMATION_TESTS
 	/** 독립 시험 계정만 주입하며 Shipping에는 존재하지 않습니다. 실제 Steam·사용자 파일을 시험하지 않습니다. */
 	FString AutomationOwnerId;

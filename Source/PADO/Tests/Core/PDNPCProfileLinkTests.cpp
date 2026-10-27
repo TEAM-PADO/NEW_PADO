@@ -1,6 +1,8 @@
 #if WITH_DEV_AUTOMATION_TESTS && !UE_BUILD_SHIPPING
 
 #include "Character/PDPlayerController.h"
+#include "Character/PDResearchComponent.h"
+#include "AbilitySystem/Effect/PDGE_ResearchStats.h"
 #include "Algo/Reverse.h"
 #include "Core/Profile/PDProfileSubsystem.h"
 #include "Core/Profile/PDSessionProfileSubsystem.h"
@@ -10,6 +12,8 @@
 #include "Engine/LocalPlayer.h"
 #include "Inventory/PDInventoryCommandComponent.h"
 #include "Item/Definition/PDItemDefinition.h"
+#include "Item/Trait/PDItemContainerTrait.h"
+#include "Item/Trait/PDItemEquipmentTrait.h"
 #include "Misc/AutomationTest.h"
 #include "NativeGameplayTags.h"
 #include "NPC/PDServiceNPC.h"
@@ -24,6 +28,7 @@
 namespace PDNPCProfileLinkTests
 {
 	UE_DEFINE_GAMEPLAY_TAG_STATIC(Material, "Item.Id.Test.NPCProfileMaterial");
+	UE_DEFINE_GAMEPLAY_TAG_STATIC(Backpack, "Item.Id.Test.NPCProfileBackpack");
 
 	/** 사용자 파일·NPC 소스 수정 없이 기존 월드·인벤토리 API와 시험용 정의 테이블만 사용합니다. */
 	struct FContext
@@ -47,6 +52,7 @@ namespace PDNPCProfileLinkTests
 		{
 			if (!World || !Controller || !Body || !Inventory || !Services || !Station) { return; }
 			Controller->PlayerState = Body->GetPlayerState();
+			Controller->PlayerState->SetOwner(Controller);
 			Controller->Player = NewObject<ULocalPlayer>(GEngine);
 			Controller->Possess(Body);
 			World->SetGameState(Station);
@@ -57,7 +63,16 @@ namespace PDNPCProfileLinkTests
 			Definition->ItemId = Material;
 			Definition->MaxStackSize = 20;
 			Definition->Presentation.StaticMesh = NewObject<UStaticMesh>(Definition);
-			if (!PDCharacterTestUtils::GiveItemCatalog(Body, {Definition})) { return; }
+			UPDItemDefinition* Bag = NewObject<UPDItemDefinition>();
+			Bag->ItemId = Backpack;
+			Bag->Presentation.StaticMesh = NewObject<UStaticMesh>(Bag);
+			UPDItemEquipmentTrait* Equipment = NewObject<UPDItemEquipmentTrait>(Bag);
+			Equipment->SlotType = EPDEquipmentType::Backpack;
+			Bag->Traits.Add(Equipment);
+			UPDItemContainerTrait* Storage = NewObject<UPDItemContainerTrait>(Bag);
+			Storage->SlotCapacity = 4;
+			Bag->Traits.Add(Storage);
+			if (!PDCharacterTestUtils::GiveItemCatalog(Body, {Definition, Bag})) { return; }
 			Inventory->ServerCreateItem(Material, 2);
 			if (Inventory->GetEntries().IsEmpty()) { return; }
 			Quests->RowStruct = FPDServiceQuestData::StaticStruct();
@@ -73,6 +88,9 @@ namespace PDNPCProfileLinkTests
 			FPDServiceResearchData ResearchRow;
 			ResearchRow.Costs.Init(1, 5);
 			Research->AddRow(TEXT("R"), ResearchRow);
+			ResearchRow.Values = {2.f, 4.f};
+			ResearchRow.Costs = {1, 1};
+			Research->AddRow(TEXT("Research_InventorySlots"), ResearchRow);
 			/** NPC private 구현을 변경하지 않고 직렬화 설정 속성에 시험 테이블을 주입합니다. */
 			FindFProperty<FSoftObjectProperty>(UPDServiceComponent::StaticClass(), TEXT("ServiceQuests"))
 				->SetPropertyValue_InContainer(Services, FSoftObjectPtr(Quests.Get()));
@@ -335,6 +353,87 @@ bool FPDNPCProfileRestoreFailureTest::RunTest(const FString& Parameters)
 	Mode->RejectProfileInitialization(Context.Controller);
 	TestTrue(TEXT("복원 실패자는 기존 나가기 판정으로 차단"), Context.Station->IsPlayerExiting(Context.Controller->PlayerState));
 	TestFalse(TEXT("복원 실패자의 버리기·줍기도 기존 검사로 차단"), Context.Station->CanExchangeItems(Context.Controller->PlayerState));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDNPCResearchCapacityRestoreTest, "PADO.Core.ProfileSync.NPCResearchCapacityRestore",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+/** 연구 확장 칸·저장 장비 용량을 함께 복원하고 같은 값 재적용·새 PlayerState·실패 경계를 검사합니다. */
+bool FPDNPCResearchCapacityRestoreTest::RunTest(const FString& Parameters)
+{
+	using namespace PDNPCProfileLinkTests;
+	FContext Context;
+	if (!TestTrue(TEXT("연구 용량 복원 환경"), Context.bValid)) { return false; }
+	Context.Services->OnProgressCommitted.AddLambda([](const FPDServiceCommittedSnapshot&) {});
+	FPDServiceResearchLevel Level;
+	Level.ResearchId = TEXT("Research_InventorySlots");
+	Level.Level = 1;
+	Context.Profile.NPCProgress.ResearchLevels.Add(Level);
+	for (int32 Slot : {8, 9})
+	{
+		FPDItemContainerEntry& Entry = Context.Profile.Items.Inventory.AddDefaulted_GetRef();
+		Entry.SlotIndex = Slot;
+		Entry.Item = FPDItemInstance::MakeNew(Material, Slot - 5);
+	}
+	const FPDPersonalItemSnapshot Original = Context.Profile.Items;
+	FString Error;
+	TestEqual(TEXT("실제 기본 용량은 8칸 유지"), Context.Inventory->GetBaseSlotCapacity(), 8);
+	TestFalse(TEXT("연구 전 기본 용량 검사는 재현 데이터의 8번 칸을 거절"), Context.Inventory->ValidateSnapshot(Original, Error));
+	/** 초기 변경 구독을 놓친 경우에도 코어의 명시적 연구 갱신이 용량을 적용해야 합니다. */
+	UPDResearchComponent* Research = Context.Body->GetPlayerState<APDPlayerState>()->GetResearchComponent();
+	Context.Services->OnRuntimeChanged.RemoveAll(Research);
+	if (!TestTrue(TEXT("확장 칸이 찬 프로필 입장: ") + Error,
+		Context.Server->InitializeNPCProfile(TEXT("Expanded"), &Context.Profile, Context.Inventory, Context.Services, Error))) { return false; }
+	TestEqual(TEXT("연구 1단계는 기본 10칸"), Context.Inventory->GetBaseSlotCapacity(), 10);
+	const FPDPersonalItemSnapshot Restored = Context.Inventory->MakeSnapshot();
+	TestTrue(TEXT("확장 칸의 개체·수량 포함 전체 물품 보존"),
+		FPDPersonalItemSnapshot::StaticStruct()->CompareScriptStruct(&Original, &Restored, 0));
+	const int32 Revision = Context.Inventory->GetRevision();
+	TestTrue(TEXT("동일 초기화 재요청"), Context.Server->InitializeNPCProfile(TEXT("Expanded"), &Context.Profile, Context.Inventory, Context.Services, Error));
+	TestEqual(TEXT("중복 초기화가 용량·물품 개정을 늘리지 않음"), Context.Inventory->GetRevision(), Revision);
+	TestEqual(TEXT("중복 초기화로 연구 슬롯을 중첩하지 않음"), Context.Inventory->GetBaseSlotCapacity(), 10);
+	TestEqual(TEXT("연구 효과를 중복 생성하지 않음"), Context.Body->GetPlayerState<APDPlayerState>()->GetPDAbilitySystemComponent()
+		->GetGameplayEffectCount(UPDGE_ResearchStats::StaticClass(), nullptr), 1);
+
+	ATPSCharacterBase* NextBody = PDCharacterTestUtils::SpawnPlayerCharacter(Context.World);
+	APDPlayerState* NextState = NextBody->GetPlayerState<APDPlayerState>();
+	UPDInventoryComponent* NextInventory = NextState->GetInventoryComponent();
+	NextInventory->SetCatalogOverride(const_cast<UPDItemCatalog*>(Context.Inventory->GetCatalog()));
+	NextState->SetOwner(Context.Controller);
+	Context.Controller->PlayerState = NextState;
+	Context.Controller->Possess(NextBody);
+	/** 새 몸 생성 당시의 연구 반영을 제거해, 같은 진행값의 NoChange 복원 경로를 독립적으로 확인합니다. */
+	NextInventory->ServerSetBaseCapacityBonus(UPDResearchComponent::CapacityBonusSource, 0, 0.f);
+	TestEqual(TEXT("새 인벤토리는 연구 반영 전 기본 8칸"), NextInventory->GetBaseSlotCapacity(), 8);
+	TestTrue(TEXT("같은 NPC 진행·새 PlayerState 복원"), Context.Server->InitializeNPCProfile(TEXT("Expanded"), nullptr, NextInventory, Context.Services, Error));
+	TestEqual(TEXT("NoChange에도 연구 용량 갱신"), NextInventory->GetBaseSlotCapacity(), 10);
+	TestEqual(TEXT("복원으로 NPC Revision을 증가시키지 않음"), Context.Services->GetRuntimeState().Revision, Context.Profile.NPCProgress.Revision);
+	const FPDPersonalItemSnapshot NextItems = NextInventory->MakeSnapshot();
+	TestTrue(TEXT("새 인벤토리에 전체 물품 그대로 복원"), FPDPersonalItemSnapshot::StaticStruct()->CompareScriptStruct(&Original, &NextItems, 0));
+
+	FContext Equipped;
+	Equipped.Services->OnProgressCommitted.AddLambda([](const FPDServiceCommittedSnapshot&) {});
+	Equipped.Profile.NPCProgress.ResearchLevels.Add(Level);
+	Equipped.Profile.Items = Original;
+	FPDItemContainerEntry& Bag = Equipped.Profile.Items.Equipment.AddDefaulted_GetRef();
+	Bag.SlotIndex = UPDInventoryComponent::BackpackSlot;
+	Bag.Item = FPDItemInstance::MakeNew(Backpack, 1);
+	FPDItemContainerEntry& Cargo = Equipped.Profile.Items.Inventory.AddDefaulted_GetRef();
+	Cargo.SlotIndex = 13;
+	Cargo.Item = FPDItemInstance::MakeNew(Material, 1);
+	TestTrue(TEXT("연구 2칸과 저장 배낭 4칸 합산 복원"), Equipped.Server->InitializeNPCProfile(TEXT("Equipped"), &Equipped.Profile, Equipped.Inventory, Equipped.Services, Error));
+	TestEqual(TEXT("연구와 배낭 총 14칸"), Equipped.Inventory->GetSlotCapacity(), 14);
+
+	FContext Invalid;
+	Invalid.Services->OnProgressCommitted.AddLambda([](const FPDServiceCommittedSnapshot&) {});
+	Invalid.Profile.NPCProgress.ResearchLevels.Add(Level);
+	Invalid.Profile.Items = Original;
+	Invalid.Profile.Items.Inventory.Last().SlotIndex = 10;
+	TestFalse(TEXT("확정 용량 밖의 10번 칸은 계속 거절"), Invalid.Server->InitializeNPCProfile(TEXT("Invalid"), &Invalid.Profile, Invalid.Inventory, Invalid.Services, Error));
+	TestFalse(TEXT("부분 적용 실패는 서비스 이용 금지"), Invalid.Services->IsProgressRestored());
+	TestNull(TEXT("실패한 물품은 서버 프로필로 등록하지 않음"), Invalid.Server->FindProfile(TEXT("Invalid")));
+	TestEqual(TEXT("실패해도 제출 물품을 임의 수정하지 않음"), Invalid.Profile.Items.Inventory.Last().SlotIndex, 10);
 	return true;
 }
 

@@ -64,5 +64,9 @@ enum class EPDSessionResultCode : uint8
 	/** 참가 실패 뒤 로컬 세션 정리에 실패했습니다. OriginalCode로 최초 원인을 제공합니다. */
 	JoinCleanupFailed,
 	/** 호스트 권한이 없는 맵 이동 요청입니다. */
-	NotHost
+	NotHost,
+	/** 출격 전에 필수 자원 준비가 실패했습니다. 기존 숫자 값을 유지하기 위해 끝에 추가합니다. */
+	RegionAssetLoadFailed,
+	/** 서버가 정한 필수 자원 준비·응답 제한 시간을 초과했습니다. */
+	RegionAssetLoadTimeout
 };

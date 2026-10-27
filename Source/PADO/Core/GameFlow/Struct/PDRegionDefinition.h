@@ -22,6 +22,14 @@ struct PADO_API FPDRegionDefinition
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
 	TSoftObjectPtr<UWorld> Level;
 
+	/** 출격 전에 서버와 소유 클라이언트가 준비할 필수 자원입니다. 월드 자체나 전체 지역 에셋을 넣지 않습니다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Loading")
+	TArray<TSoftObjectPtr<UObject>> RequiredAssets;
+
+	/** @brief Git 외부 공유본이 필요한 배포 자원입니다. 제공 지역의 쿠킹 전에 원본을 검사하며 사전 로딩하지 않습니다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Packaging")
+	TArray<TSoftObjectPtr<UObject>> ExternallySharedAssets;
+
 	/** 시작 지역처럼 별도 개인 해금 목록에 없어도 입장할 수 있는 지역입니다. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
 	bool bDefaultUnlocked = false;

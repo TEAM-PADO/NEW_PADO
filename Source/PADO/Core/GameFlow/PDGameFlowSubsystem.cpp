@@ -37,6 +37,13 @@ void UPDGameFlowSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 
 	SessionSubsystem->OnOperationCompleteDetailed.AddDynamic(this, &ThisClass::HandleSessionOperationResult);
 	PostLoadMapHandle = FCoreUObjectDelegates::PostLoadMapWithWorld.AddUObject(this, &ThisClass::HandlePostLoadMap);
+	RegionWorldCleanupHandle = FWorldDelegates::OnWorldCleanup.AddUObject(this, &ThisClass::HandleRegionWorldCleanup);
+	TArray<FText> ConfigurationErrors;
+	GetDefault<UPDGameFlowSettings>()->ValidateConfiguration(ConfigurationErrors);
+	for (const FText& Error : ConfigurationErrors)
+	{
+		UE_LOG(LogPDSession, Warning, TEXT("PD.Region.Configuration: %s"), *Error.ToString());
+	}
 	if (GEngine)
 	{
 		TravelFailureHandle = GEngine->OnTravelFailure().AddUObject(this, &ThisClass::HandleTravelFailure);
@@ -46,6 +53,9 @@ void UPDGameFlowSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 
 void UPDGameFlowSubsystem::Deinitialize()
 {
+	CancelRegionAssetPreparation();
+	FWorldDelegates::OnWorldCleanup.Remove(RegionWorldCleanupHandle);
+	RegionWorldCleanupHandle.Reset();
 	if (SessionSubsystem)
 	{
 		SessionSubsystem->OnOperationCompleteDetailed.RemoveDynamic(this, &ThisClass::HandleSessionOperationResult);
@@ -573,6 +583,7 @@ void UPDGameFlowSubsystem::RequestLeaveStation()
 
 void UPDGameFlowSubsystem::BeginApprovedMainMenuReturn()
 {
+	CancelRegionAssetPreparation();
 	if (!bApprovedMenuReturn && !bJoinRecoveryActive)
 	{
 		BeginFlowRequest(EPDSessionOperation::ReturnToMenu);

@@ -55,7 +55,9 @@ public class PADO : ModuleRules
 			PrivateDependencyModuleNames.AddRange(new string[]
 			{
 				"MeshDescription",
-				"StaticMeshDescription"
+				"StaticMeshDescription",
+				/** @brief 에디터 쿠킹 사전 검사에서 기본 Packaging 설정만 조회합니다. */
+				"DeveloperToolSettings"
 			});
 		}
 	}
