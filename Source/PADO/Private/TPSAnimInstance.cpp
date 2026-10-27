@@ -30,6 +30,8 @@ void UTPSAnimInstance::NativeInitializeAnimation()
 	bTPSCharacterOwner = false;
 	TPSAnimationProfile = nullptr;
 	TPSAimWeight = 0.0f;
+	TPSHoldArmsWeight = 1.0f;
+	SearchedHeldPose = EPDHeldPose::Default;
 	TPSLeftHandIKWeight = 0.0f;
 	TPSRightHandIKWeight = 0.0f;
 	TPSLeftHandTargetRelative = FTransform::Identity;
@@ -60,6 +62,8 @@ void UTPSAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 		AimYaw = AimPitch = 0.0f;
 		TPSAnimationProfile = nullptr;
 		TPSAimWeight = 0.0f;
+		TPSHoldArmsWeight = 1.0f;
+		SearchedHeldPose = EPDHeldPose::Default;
 		TPSLeftHandIKWeight = 0.0f;
 		TPSRightHandIKWeight = 0.0f;
 		TPSLeftHandTargetRelative = FTransform::Identity;
@@ -163,6 +167,8 @@ void UTPSAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	TPSAimWeight = NewState.bAiming && !bFullBodyAction
 		? (TPSAnimationProfile ? FMath::Clamp(TPSAnimationProfile->AimWeight, 0.0f, 1.0f) : 1.0f)
 		: 0.0f;
+	// The last Motion Matching update selected the database; its tag says whether the clip already holds the weapon.
+	TPSHoldArmsWeight = CurrentDatabaseTags.Contains(GetWeaponBodyDatabaseTag()) ? 0.0f : 1.0f;
 	TPSState = NewState;
 	AimState = TPSCharacter ? TPSCharacter->GetAimState() : EPDAimState::Idle;
 	bAiming = NewState.bAiming;
@@ -192,6 +198,12 @@ FName UTPSAnimInstance::SelectLeftHandGrip_Implementation() const
 	static const FName DefaultGrip(TEXT("LH_Default"));
 	static const FName AimGrip(TEXT("LH_Aim"));
 	return bLeftHandGripOverridden ? LeftHandGripOverride : (bAiming ? AimGrip : DefaultGrip);
+}
+
+FName UTPSAnimInstance::GetWeaponBodyDatabaseTag()
+{
+	static const FName Tag(TEXT("WeaponBody"));
+	return Tag;
 }
 
 void UTPSAnimInstance::SetLeftHandGripOverride(FName GripName)

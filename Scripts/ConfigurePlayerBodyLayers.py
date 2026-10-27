@@ -220,6 +220,8 @@ def apply(backup_dir):
         'NodeComment', '01 Hold: arms only; locomotion owns the spine and head'))
     checked(unreal.CURemoteLibrary.set_blueprint_node_property(ASSET, nodes['AnimGraphNode_LayeredBoneBlend_1'],
         'bCommentBubbleVisible', 'True'))
+    # Clipboard templates can predate UE's binding subobjects or retain a binding on a wired pin.
+    unreal.TPSPortAnimationLibrary.repair_animation_node_bindings(unreal.load_asset(ASSET))
     # This is the only explicit compile; the Narsha import helper also compiles once internally.
     compile_result = checked(unreal.CURemoteLibrary.compile_blueprint(ASSET))
     bp = unreal.load_asset(ASSET)

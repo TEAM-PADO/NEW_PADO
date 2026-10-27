@@ -94,6 +94,14 @@ public:
 	UPROPERTY(Transient, BlueprintReadOnly, Category = "TPS|Animation")
 	float TPSAimWeight = 0.0f;
 
+	/** Weight of the Hold layers' weapon arms: 0 while the playing clip's database already holds the weapon, otherwise 1. */
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "TPS|Animation")
+	float TPSHoldArmsWeight = 1.0f;
+
+	/** Database tag declaring that its clips already hold the weapon, so the Hold layers leave their arms. */
+	UFUNCTION(BlueprintPure, Category="TPS|Animation")
+	static FName GetWeaponBodyDatabaseTag();
+
 	/** Cached profile weight; the graph additionally applies its reload/hand-release curves. */
 	UPROPERTY(Transient, BlueprintReadOnly, Category = "TPS|Animation")
 	float TPSLeftHandIKWeight = 0.0f;
@@ -321,4 +329,5 @@ private:
     void InitializeLocomotion();
 	TWeakObjectPtr<ACharacter> PreviousCharacter;
 	bool bHasPreviousState = false;
+	EPDHeldPose SearchedHeldPose = EPDHeldPose::Default;
 };

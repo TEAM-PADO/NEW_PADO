@@ -1,8 +1,15 @@
 #include "PDAnimationAuthoringLibrary.h"
+#include "Chooser.h"
+#include "ChooserPropertyAccess.h"
+#include "EnumColumn.h"
+#include "ObjectChooser_Asset.h"
+
 #include "Animation/BlendProfile.h"
 #include "Animation/Skeleton.h"
 #include "Animation/MirrorDataTable.h"
 #include "Animation/AnimSequence.h"
+#include "Animation/AnimNotifies/AnimNotify.h"
+#include "Animation/AnimNotifies/AnimNotifyState.h"
 #include "Animation/AnimData/IAnimationDataModel.h"
 #include "Animation/AnimData/CurveIdentifier.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -17,6 +24,21 @@
 #include "PoseSearch/PoseSearchDerivedData.h"
 #include "Serialization/ArchiveReplaceObjectRef.h"
 #include "UObject/UObjectHash.h"
+
+int32 UPDAnimationAuthoringLibrary::SynchronizeRifleBranchInDatabase(UPoseSearchDatabase* Database,
+	const TArray<UAnimSequence*>& Sequences)
+{
+	const FString Root(TEXT("/Game/PADO/Player/Anims/MHC/RifleLocomotion/"));
+	if (!Database || !Database->GetOutermost()->GetName().StartsWith(Root) || Sequences.IsEmpty()) return -1;
+	TArray<UAnimSequenceBase*> Assets;
+	for (UAnimSequence* Sequence : Sequences)
+	{
+		if (!Sequence || !Sequence->GetOutermost()->GetName().StartsWith(Root)) return -1;
+		Assets.Add(Sequence);
+	}
+	Database->SynchronizeWithExternalDependencies(Assets);
+	return Database->GetNumAnimationAssets();
+}
 
 bool UPDAnimationAuthoringLibrary::AssignNativeSkeleton(USkeletalMesh* Mesh, USkeleton* Skeleton)
 {
@@ -112,6 +134,87 @@ int32 UPDAnimationAuthoringLibrary::RescaleNativeSpeedCurve(UAnimSequence* Sourc
 	const bool bSet = Target->GetController().SetCurveKeys(Id, Keys, false);
 	if (bSet) Target->MarkPackageDirty();
 	return bSet ? 1 : -1;
+}
+
+bool UPDAnimationAuthoringLibrary::CopyRetimedAnimationMetadata(UAnimSequence* Source, UAnimSequence* Target,
+	float SourceStartTime, float DistanceScale)
+{
+	if (!Source || !Target || Source == Target || !Source->GetDataModel() || !Target->GetDataModel()
+		|| !Target->GetOutermost()->GetName().StartsWith(TEXT("/Game/PADO/Player/Anims/MHC/RifleLocomotion/"))
+		|| !FMath::IsFinite(SourceStartTime) || !FMath::IsFinite(DistanceScale) || DistanceScale <= 0.f) return false;
+	for (const FFloatCurve& Curve : Source->GetDataModel()->GetFloatCurves())
+		if (!Target->GetDataModel()->FindFloatCurve(FAnimationCurveIdentifier(Curve.GetName(), ERawCurveTrackTypes::RCT_Float)))
+			return false;
+	Target->Modify();
+	IAnimationDataController& Controller = Target->GetController();
+	Controller.OpenBracket(FText::FromString(TEXT("Align rifle metadata with imported bone timing")), false);
+	bool bSuccess = true;
+	for (const FFloatCurve& Curve : Source->GetDataModel()->GetFloatCurves())
+	{
+		TArray<FRichCurveKey> Keys = Curve.FloatCurve.GetCopyOfKeys();
+		const float Scale = Curve.GetName() == FName(TEXT("MoveData_Speed")) ? DistanceScale : 1.f;
+		for (FRichCurveKey& Key : Keys)
+		{
+			Key.Time -= SourceStartTime;
+			auto ScaleWeight = [Scale](float Tangent)
+			{
+				const double Squared = double(Tangent) * double(Tangent);
+				return float(FMath::Sqrt((1.0 + Squared * double(Scale) * double(Scale)) / (1.0 + Squared)));
+			};
+			if (Key.TangentWeightMode == RCTWM_WeightedArrive || Key.TangentWeightMode == RCTWM_WeightedBoth)
+				Key.ArriveTangentWeight *= ScaleWeight(Key.ArriveTangent);
+			if (Key.TangentWeightMode == RCTWM_WeightedLeave || Key.TangentWeightMode == RCTWM_WeightedBoth)
+				Key.LeaveTangentWeight *= ScaleWeight(Key.LeaveTangent);
+			Key.Value *= Scale;
+			Key.ArriveTangent *= Scale;
+			Key.LeaveTangent *= Scale;
+		}
+		// Retain neighboring keys outside the trimmed range: they define interpolation at the clip boundaries.
+		bSuccess &= Controller.SetCurveKeys(FAnimationCurveIdentifier(Curve.GetName(), ERawCurveTrackTypes::RCT_Float), Keys, false);
+	}
+	Controller.CloseBracket(false);
+	const float Length = Target->GetPlayLength();
+	// Frame-aligned times may differ by a few float ULPs after subtracting the import origin.
+	constexpr float BoundaryTolerance = 0.00001f;
+	Target->AuthoredSyncMarkers.Reset();
+	for (FAnimSyncMarker Marker : Source->AuthoredSyncMarkers)
+	{
+		Marker.Time -= SourceStartTime;
+		if (Marker.Time >= -BoundaryTolerance && Marker.Time <= Length + BoundaryTolerance)
+		{
+			Marker.Time = FMath::Clamp(Marker.Time, 0.f, Length);
+			Target->AuthoredSyncMarkers.Add(Marker);
+		}
+	}
+	Target->Notifies.Reset();
+	for (const FAnimNotifyEvent& Original : Source->Notifies)
+	{
+		const float Begin = Original.GetTime() - SourceStartTime;
+		const float End = Begin + Original.GetDuration();
+		const bool bState = Original.NotifyStateClass != nullptr;
+		if (bState ? (End <= BoundaryTolerance || Begin >= Length - BoundaryTolerance)
+			: (Begin < -BoundaryTolerance || Begin > Length + BoundaryTolerance)) continue;
+		FAnimNotifyEvent Event = Original;
+		if (Original.Notify)
+			Event.Notify = DuplicateObject<UAnimNotify>(Original.Notify, Target,
+				MakeUniqueObjectName(Target, Original.Notify->GetClass(), Original.Notify->GetFName()));
+		if (Original.NotifyStateClass)
+			Event.NotifyStateClass = DuplicateObject<UAnimNotifyState>(Original.NotifyStateClass, Target,
+				MakeUniqueObjectName(Target, Original.NotifyStateClass->GetClass(), Original.NotifyStateClass->GetFName()));
+		const float NewBegin = FMath::Clamp(Begin, 0.f, Length);
+		const float NewEnd = FMath::Clamp(End, 0.f, Length);
+		Event.Link(Target, NewBegin);
+		Event.EndLink.Link(Target, bState ? NewEnd : NewBegin);
+		Event.SetDuration(bState ? NewEnd - NewBegin : 0.f);
+		Event.TriggerTimeOffset = GetTriggerTimeOffsetForType(Target->CalculateOffsetForNotify(NewBegin));
+		Event.EndTriggerTimeOffset = bState ? GetTriggerTimeOffsetForType(Target->CalculateOffsetForNotify(NewEnd)) : 0.f;
+		Event.Guid = FGuid::NewGuid();
+		Target->Notifies.Add(Event);
+	}
+	Target->SortNotifies();
+	Target->RefreshCacheData();
+	Target->MarkPackageDirty();
+	return bSuccess;
 }
 
 int32 UPDAnimationAuthoringLibrary::CopyTraversalAttachmentTrack(UAnimSequence* Source, UAnimSequence* Target)
@@ -338,4 +441,89 @@ TMap<FName, float> UPDAnimationAuthoringLibrary::GetBlendProfileWeights(USkeleto
 		Weights.Add(Entry.BoneReference.BoneName, Entry.BlendScale);
 	}
 	return Weights;
+}
+
+
+TArray<UObject*> UPDAnimationAuthoringLibrary::GetDatabaseAnimationAssets(UPoseSearchDatabase* Database)
+{
+	TArray<UObject*> Assets;
+	if (Database)
+	{
+		for (int32 Index = 0; Index < Database->GetNumAnimationAssets(); ++Index)
+		{
+			Assets.Add(Database->GetAnimationAsset(Index));
+		}
+	}
+	return Assets;
+}
+
+FString UPDAnimationAuthoringLibrary::SetEnumBranchChooser(UChooserTable* Chooser, FName EnumProperty,
+	const TMap<FName, UChooserTable*>& Branches, UChooserTable* Fallback)
+{
+	if (!IsValid(Chooser) || Chooser->GetRootChooser() != Chooser || EnumProperty.IsNone() || Branches.IsEmpty()
+		|| !IsValid(Fallback) || Fallback == Chooser)
+	{
+		return TEXT("Expected a root chooser, an enum property, branches and a separate fallback chooser.");
+	}
+	for (const FInstancedStruct& Result : Chooser->ResultsStructs)
+	{
+		if (Result.GetPtr<FNestedChooser>())
+		{
+			return TEXT("The chooser has nested tables; rebuilding it would orphan them.");
+		}
+	}
+	const TConstArrayView<FInstancedStruct> ContextData = Chooser->GetContextData();
+	const FContextObjectTypeClass* Context = ContextData.Num() > 0 ? ContextData[0].GetPtr<FContextObjectTypeClass>() : nullptr;
+	const FEnumProperty* Property = Context && Context->Class ? FindFProperty<FEnumProperty>(Context->Class, EnumProperty) : nullptr;
+	UEnum* Enum = Property ? Property->GetEnum() : nullptr;
+	if (!Enum)
+	{
+		return FString::Printf(TEXT("The chooser's context object has no enum property %s."), *EnumProperty.ToString());
+	}
+
+	TArray<TPair<int64, UChooserTable*>> Rows;
+	for (const TPair<FName, UChooserTable*>& Branch : Branches)
+	{
+		const int64 Value = Enum->GetValueByName(FName(Enum->GenerateFullEnumName(*Branch.Key.ToString())));
+		if (Value == INDEX_NONE || !IsValid(Branch.Value) || Branch.Value == Chooser)
+		{
+			return FString::Printf(TEXT("Branch %s is not a %s value or has no separate chooser."), *Branch.Key.ToString(), *Enum->GetName());
+		}
+		Rows.Emplace(Value, Branch.Value);
+	}
+	Rows.Sort([](const TPair<int64, UChooserTable*>& A, const TPair<int64, UChooserTable*>& B) { return A.Key < B.Key; });
+
+	FEnumContextProperty Input;
+	Input.Binding.PropertyBindingChain = { EnumProperty };
+	Input.Binding.ContextIndex = 0;
+	Input.Binding.DisplayName = EnumProperty.ToString();
+	Input.Binding.Enum = Enum;
+	FInstancedStruct ColumnData;
+	ColumnData.InitializeAs<FEnumColumn>();
+	FEnumColumn& Column = ColumnData.GetMutable<FEnumColumn>();
+	Column.InputValue.InitializeAs<FEnumContextProperty>(Input);
+	TArray<FInstancedStruct> Results;
+	for (const TPair<int64, UChooserTable*>& Row : Rows)
+	{
+		FChooserEnumRowData Cell;
+		Cell.ValueName = FName(*Enum->GetNameStringByValue(Row.Key));
+		Cell.Comparison = EEnumColumnCellValueComparison::MatchEqual;
+		Cell.Value = static_cast<uint8>(Row.Key);
+		Column.RowValues.Add(Cell);
+		FInstancedStruct& Result = Results.AddDefaulted_GetRef();
+		Result.InitializeAs<FEvaluateChooser>();
+		Result.GetMutable<FEvaluateChooser>().Chooser = Row.Value;
+	}
+
+	Chooser->Modify();
+	Chooser->ColumnsStructs.Reset();
+	Chooser->ColumnsStructs.Add(MoveTemp(ColumnData));
+	Chooser->ResultsStructs = MoveTemp(Results);
+	Chooser->DisabledRows.Init(false, Rows.Num());
+	Chooser->FallbackResult.InitializeAs<FEvaluateChooser>();
+	Chooser->FallbackResult.GetMutable<FEvaluateChooser>().Chooser = Fallback;
+	Chooser->Compile(true);
+	Chooser->PopulateCookedData(false);
+	Chooser->MarkPackageDirty();
+	return FString();
 }

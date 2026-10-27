@@ -8,6 +8,7 @@ class USkeletalMesh;
 class UBlueprint;
 class UPoseSearchDatabase;
 class UAnimSequence;
+class UChooserTable;
 
 /** Editor scripting bridge for skeleton blend masks, whose creation and per-bone weights are C++-only engine APIs. */
 UCLASS()
@@ -39,6 +40,11 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "PD|Animation|Authoring")
 	static int32 RescaleNativeSpeedCurve(UAnimSequence* Source, UAnimSequence* Target, float DistanceScale);
 
+	/** Align original authored curves/events with an imported clip's source-time origin. Never changes bone tracks. */
+	UFUNCTION(BlueprintCallable, Category = "PD|Animation|Authoring")
+	static bool CopyRetimedAnimationMetadata(UAnimSequence* Source, UAnimSequence* Target,
+		float SourceStartTime, float DistanceScale);
+
 	/** Promote the existing visible Body to ACharacter's native Mesh and reparent its children. Does not compile/save. */
 	UFUNCTION(BlueprintCallable, Category = "PD|Animation|Authoring")
 	static FString PromoteMetaHumanBody(UBlueprint* Blueprint);
@@ -46,6 +52,19 @@ public:
 	/** Wait for the migrated Motion Matching index and return its number of searchable poses, or -1 on failure. */
 	UFUNCTION(BlueprintCallable, Category = "PD|Animation|Authoring")
 	static int32 BuildPoseSearchIndex(UPoseSearchDatabase* Database);
+
+	/** Authored animation rows, without evaluating a pose search or advancing runtime state. */
+	UFUNCTION(BlueprintPure, Category = "PD|Animation|Authoring")
+	static TArray<UObject*> GetDatabaseAnimationAssets(UPoseSearchDatabase* Database);
+
+	/** Synchronize Branch In rows only from the supplied native rifle clips, without scanning unrelated assets. */
+	UFUNCTION(BlueprintCallable, Category = "PD|Animation|Authoring")
+	static int32 SynchronizeRifleBranchInDatabase(UPoseSearchDatabase* Database, const TArray<UAnimSequence*>& Sequences);
+
+	/** Build an enum router with a separate fallback. Leaves the referenced tables unchanged. */
+	UFUNCTION(BlueprintCallable, Category = "PD|Animation|Authoring")
+	static FString SetEnumBranchChooser(UChooserTable* Chooser, FName EnumProperty,
+		const TMap<FName, UChooserTable*>& Branches, UChooserTable* Fallback);
 	/**
 	 * Create a skeleton blend mask, or replace every weight of an existing one. Each entry gives its bone and all
 	 * descendants that weight; deeper entries override their ancestors. Refuses a same-named profile that is not a mask.

@@ -6,6 +6,7 @@
 #include "Animation/BlendProfile.h"
 #include "PoseSearch/AnimNode_MotionMatching.h"
 #include "PoseSearch/MotionMatchingAnimNodeLibrary.h"
+#include "PoseSearch/PoseSearchDatabase.h"
 #include "UObject/StructOnScope.h"
 
 #include "Components/SkeletalMeshComponent.h"
@@ -108,6 +109,36 @@ bool FTPSAnimInstanceHeldPoseTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTPSHoldArmsWeightTest,
+	"PADO.TPS.Animation.WeaponBodySkipsHoldOverlay",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTPSHoldArmsWeightTest::RunTest(const FString& Parameters)
+{
+	FWorldContext* Context = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(Context);
+	if (!TestNotNull(TEXT("Create test world"), World)) return false;
+	ON_SCOPE_EXIT { PDTestWorldUtils::DestroyTestWorld(World); };
+	ATPSCharacterBase* Character = PDCharacterTestUtils::SpawnPlayerCharacter(World);
+	if (!TestNotNull(TEXT("Spawn character"), Character)) return false;
+
+	UTPSAnimInstance* Anim = NewObject<UTPSAnimInstance>(Character->GetMesh());
+	Anim->NativeInitializeAnimation();
+	Anim->NativeUpdateAnimation(1.f / 60.f);
+	TestEqual(TEXT("Clips without weapon arms receive the Hold layer"), Anim->TPSHoldArmsWeight, 1.0f);
+	Anim->CurrentDatabaseTags = { TEXT("Lands"), UTPSAnimInstance::GetWeaponBodyDatabaseTag() };
+	Anim->NativeUpdateAnimation(1.f / 60.f);
+	TestEqual(TEXT("Clips holding the weapon keep their own arms"), Anim->TPSHoldArmsWeight, 0.0f);
+	Anim->CurrentDatabaseTags = { TEXT("Lands") };
+	Anim->NativeUpdateAnimation(1.f / 60.f);
+	TestEqual(TEXT("Clips without weapon arms restore the Hold layer"), Anim->TPSHoldArmsWeight, 1.0f);
+	Anim->CurrentDatabaseTags = { UTPSAnimInstance::GetWeaponBodyDatabaseTag() };
+	Anim->NativeUpdateAnimation(1.f / 60.f);
+	Anim->NativeInitializeAnimation();
+	TestEqual(TEXT("Reinitialization restores the Hold layer"), Anim->TPSHoldArmsWeight, 1.0f);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTPSMotionMatchingBlendPreservationTest,
     "PADO.TPS.Animation.MotionMatchingPreservesBlendSettings",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -149,6 +180,108 @@ bool FTPSMotionMatchingBlendPreservationTest::RunTest(const FString& Parameters)
         TestTrue(TEXT("Selection preserves per-bone profile"), Settings.BlendProfile == Profile);
         TestTrue(TEXT("Selection preserves blend option"), Settings.BlendOption == Option);
         TestEqual(TEXT("Selection preserves inertial setting"), Settings.bUseInertialBlend, bInertialBlend);
+    }
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTPSRifleLocomotionRoutingTest,
+    "PADO.TPS.Animation.RifleLocomotionRouting",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTPSRifleLocomotionRoutingTest::RunTest(const FString& Parameters)
+{
+    UClass* Class = LoadClass<UTPSAnimInstance>(nullptr,
+        TEXT("/Game/PADO/Player/ABP_PADOPlayer.ABP_PADOPlayer_C"));
+    if (!TestNotNull(TEXT("Player animation class"), Class)) return false;
+    auto* Anim = NewObject<UTPSAnimInstance>(NewObject<USkeletalMeshComponent>(), Class);
+    Anim->NativeInitializeAnimation();
+    // The sample BP's preview CharacterProperties has JustLanded enabled. A real
+    // character publishes fresh properties before searching; this fixture must do so too.
+    auto* CharacterProperties = FindFProperty<FStructProperty>(Class, TEXT("CharacterProperties"));
+    if (!TestNotNull(TEXT("Character snapshot"), CharacterProperties)) return false;
+    FBoolProperty* JustLanded = nullptr;
+    for (TFieldIterator<FBoolProperty> It(CharacterProperties->Struct); It; ++It)
+        if (It->GetName() == TEXT("JustLanded") || It->GetName().StartsWith(TEXT("JustLanded_")))
+            JustLanded = *It;
+    if (!TestNotNull(TEXT("Landing flag in character snapshot"), JustLanded)) return false;
+    JustLanded->SetPropertyValue_InContainer(CharacterProperties->ContainerPtrToValuePtr<void>(Anim), false);
+    TestFalse(TEXT("Ground fixture is not a landing"), Anim->TPSJustLandedLight() || Anim->TPSJustLandedHeavy());
+    auto SetEnum = [this, Anim, Class](const TCHAR* Name, const TCHAR* Label)
+    {
+        FProperty* Property = Class->FindPropertyByName(Name);
+        auto* Byte = CastField<FByteProperty>(Property);
+        auto* Enum = CastField<FEnumProperty>(Property);
+        UEnum* Type = Byte ? Byte->Enum.Get() : Enum ? Enum->GetEnum() : nullptr;
+        if (!TestNotNull(Name, Type)) return false;
+        int64 Value = Type->GetValueByNameString(Label);
+        // GASP user-defined enums serialize NewEnumeratorN, while their labels are OnGround/Run/etc.
+        for (int32 I = 0; Value == INDEX_NONE && I < Type->NumEnums(); ++I)
+        {
+            FString Display = Type->GetDisplayNameTextByIndex(I).ToString();
+            Display.ReplaceInline(TEXT(" "), TEXT(""));
+            Display.ReplaceInline(TEXT("_"), TEXT(""));
+            if (Display.Equals(Label, ESearchCase::IgnoreCase)) Value = Type->GetValueByIndex(I);
+        }
+        if (!TestTrue(Name, Value != INDEX_NONE)) return false;
+        if (Byte) Byte->SetPropertyValue_InContainer(Anim, uint8(Value));
+        else Enum->GetUnderlyingProperty()->SetIntPropertyValue(Enum->ContainerPtrToValuePtr<void>(Anim), Value);
+        return true;
+    };
+    for (const auto& State : {TPair<const TCHAR*, const TCHAR*>(TEXT("MovementMode"), TEXT("OnGround")),
+        {TEXT("MovementMode_LastFrame"), TEXT("OnGround")}, {TEXT("MovementState"), TEXT("Moving")},
+        {TEXT("MovementState_LastFrame"), TEXT("Moving")}, {TEXT("Stance"), TEXT("Stand")},
+        {TEXT("Stance_LastFrame"), TEXT("Stand")}, {TEXT("Gait"), TEXT("Run")}, {TEXT("Gait_LastFrame"), TEXT("Run")}})
+    {
+        if (!SetEnum(State.Key, State.Value)) return false;
+    }
+    const auto* Interface = IAnimClassInterface::GetFromClass(Class);
+    if (!TestNotNull(TEXT("Animation class interface"), Interface)) return false;
+    int32 Index = INDEX_NONE;
+    const auto& Properties = Interface->GetAnimNodeProperties();
+    for (int32 I = 0; I < Properties.Num(); ++I)
+        if (Properties[I]->Struct == FAnimNode_MotionMatching::StaticStruct()) { Index = I; break; }
+    if (!TestTrue(TEXT("Motion Matching node"), Index != INDEX_NONE)) return false;
+    const FAnimNodeReference Node(Anim, Index);
+    const FString RifleRoot(TEXT("/Game/PADO/Player/Anims/MHC/RifleLocomotion/"));
+    // The long guns share the rifle set's non-aim motion; their aim poses stay per weapon.
+    const TArray<EPDHeldPose> RifleSet{EPDHeldPose::AssaultRifle, EPDHeldPose::Shotgun, EPDHeldPose::SniperRifle};
+    for (const EPDHeldPose Pose : {EPDHeldPose::Default, EPDHeldPose::AssaultRifle, EPDHeldPose::Pistol,
+        EPDHeldPose::Shotgun, EPDHeldPose::SniperRifle, EPDHeldPose::Default})
+    {
+        const bool bChanged = Anim->HeldPose != Pose;
+        Anim->HeldPose = Pose;
+        if (bChanged)
+            TestTrue(TEXT("Item change interrupts the previous database"), Anim->TPSGetMMInterruptMode() == EPoseSearchInterruptMode::InterruptOnDatabaseChange);
+        Anim->TPSUpdateMotionMatching(Node);
+        TestFalse(TEXT("Chooser returns databases"), Anim->ValidDatabases.IsEmpty());
+        for (const UPoseSearchDatabase* Database : Anim->ValidDatabases)
+        {
+            TestNotNull(TEXT("Selected database"), Database);
+            if (!Database) continue;
+            const bool bRifle = Database->GetPathName().StartsWith(RifleRoot);
+            TestEqual(FString::Printf(TEXT("Pose %d routes %s"), int32(Pose), *Database->GetPathName()), bRifle, RifleSet.Contains(Pose));
+            if (bRifle)
+                TestTrue(TEXT("Rifle database declares its own arms"), Database->Tags.Contains(UTPSAnimInstance::GetWeaponBodyDatabaseTag()));
+        }
+        TestTrue(TEXT("The next unchanged search resumes ordinary continuation"), Anim->TPSGetMMInterruptMode() == EPoseSearchInterruptMode::DoNotInterrupt);
+    }
+    // Jumps and landings belong to the rifle set too, so the Hold layer never switches inside it.
+    for (const EPDHeldPose Pose : RifleSet)
+    {
+        Anim->HeldPose = Pose;
+        for (const bool bLanding : {false, true})
+        {
+            JustLanded->SetPropertyValue_InContainer(CharacterProperties->ContainerPtrToValuePtr<void>(Anim), bLanding);
+            const TCHAR* Mode = bLanding ? TEXT("OnGround") : TEXT("InAir");
+            if (!SetEnum(TEXT("MovementMode"), Mode) || !SetEnum(TEXT("MovementMode_LastFrame"), Mode)) return false;
+            Anim->TPSUpdateMotionMatching(Node);
+            const TCHAR* Kind = bLanding ? TEXT("Lands") : TEXT("Jumps");
+            TestTrue(FString::Printf(TEXT("Pose %d %s state searches %s"), int32(Pose), Mode, Kind), Anim->ValidDatabases.ContainsByPredicate(
+                [Kind](const UPoseSearchDatabase* Database) { return Database && Database->GetName().Contains(Kind); }));
+            for (const UPoseSearchDatabase* Database : Anim->ValidDatabases)
+                TestTrue(FString::Printf(TEXT("Pose %d %s database holds the weapon: %s"), int32(Pose), Mode, *GetPathNameSafe(Database)),
+                    Database && Database->GetPathName().StartsWith(RifleRoot) && Database->Tags.Contains(UTPSAnimInstance::GetWeaponBodyDatabaseTag()));
+        }
     }
     return true;
 }

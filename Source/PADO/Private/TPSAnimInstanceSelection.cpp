@@ -151,6 +151,7 @@ void UTPSAnimInstance::TPSUpdateMotionMatching(const FAnimNodeReference& Node)
         TArray<UPoseSearchDatabase*> Databases;
         for (UPoseSearchDatabase* Database : ValidDatabases) Databases.Add(Database);
         UMotionMatchingAnimNodeLibrary::SetDatabasesToSearch(Reference, Databases, TPSGetMMInterruptMode());
+        SearchedHeldPose = HeldPose;
     }
 }
 
