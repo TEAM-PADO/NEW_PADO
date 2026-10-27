@@ -130,6 +130,8 @@ public:
 	FPDPendingJoin GetPendingJoin() const { return PendingJoin; }
 
 #if !UE_BUILD_SHIPPING
+	/** @brief 마지막 지역 준비의 실제 실행 여부·완료 결과·경과 시간을 개발 콘솔에 출력합니다. */
+	void LogRegionAssetPreparation() const;
 	/** 개발 전용 콘솔 명령에서 최근 세션 검색 결과를 번호로 참가할 수 있게 반환합니다. */
 	const TArray<FPDSessionEntry>& GetDebugLastFoundSessions() const { return DebugLastFoundSessions; }
 #endif
@@ -155,8 +157,11 @@ private:
 	friend class APDRaidGameMode;
 	friend class APDPlayerController;
 	friend class FPDRegionLoadingTest;
+	friend class FPDRegionMeasurementTest;
 	/** 월드와 요청 세대가 같은 완료만 반영하고 실패를 성공으로 대체하지 않습니다. */
 	void CompleteRegionAssetPreparation(FGuid RequestId);
+	/** @brief 비동기 대기를 포함한 요청 시간을 한 번 확정하고 Insights 구간을 닫습니다. 취소는 성공으로 기록하지 않습니다. */
+	void FinishRegionAssetMeasurement(const TCHAR* Outcome);
 	/** 다른 PIE·GameInstance의 월드 정리가 현재 로딩을 취소하지 않도록 소유 월드를 대조합니다. */
 	void HandleRegionWorldCleanup(UWorld* World, bool bSessionEnded, bool bCleanupResources);
 	FGuid RegionAssetRequestId;
@@ -167,6 +172,15 @@ private:
 	bool bRegionAssetsPending = false;
 	bool bRegionAssetsReady = false;
 	FString RegionAssetError;
+	/** @brief 시간은 단조 시계의 요청 시작~완료이며 맵 이동·저장·GPU 준비 시간은 포함하지 않습니다. */
+	double RegionAssetStartedAt = 0.0;
+	double RegionAssetElapsedMs = 0.0;
+	uint64 RegionAssetTraceId = 0;
+	int32 RegionAssetsAlreadyLoaded = 0;
+	bool bRegionAssetMeasurementOpen = false;
+	bool bRegionAsyncLoadRequested = false;
+	/** @brief 마지막 요청의 실제 완료·실패·취소 결과이며 개발용 생략 성공은 제공하지 않습니다. */
+	FString RegionAssetOutcome;
 	FDelegateHandle RegionWorldCleanupHandle;
 	friend class FPDStationJoinFailureTest;
 	friend class FPDRaidPersistenceGateTest;
