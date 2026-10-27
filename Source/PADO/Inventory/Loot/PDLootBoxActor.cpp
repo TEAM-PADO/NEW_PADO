@@ -6,7 +6,8 @@
 #include "PADO/Inventory/Loot/PDLootContainerComponent.h"
 #include "PADO/Inventory/PDInventoryCommandComponent.h"
 
-APDLootBoxActor::APDLootBoxActor()
+APDLootBoxActor::APDLootBoxActor(const FObjectInitializer& ObjectInitializer)
+	: Super(ObjectInitializer)
 {
 	PrimaryActorTick.bCanEverTick = false;
 	bReplicates = true;
