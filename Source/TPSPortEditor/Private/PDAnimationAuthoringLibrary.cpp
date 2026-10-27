@@ -1,6 +1,285 @@
 #include "PDAnimationAuthoringLibrary.h"
 #include "Animation/BlendProfile.h"
 #include "Animation/Skeleton.h"
+#include "Animation/MirrorDataTable.h"
+#include "Animation/AnimSequence.h"
+#include "Animation/AnimData/IAnimationDataModel.h"
+#include "Animation/AnimData/CurveIdentifier.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Engine/Blueprint.h"
+#include "Engine/SkeletalMesh.h"
+#include "Engine/SCS_Node.h"
+#include "Engine/SimpleConstructionScript.h"
+#include "GameFramework/Character.h"
+#include "K2Node_VariableGet.h"
+#include "Kismet2/BlueprintEditorUtils.h"
+#include "PoseSearch/PoseSearchDatabase.h"
+#include "PoseSearch/PoseSearchDerivedData.h"
+#include "Serialization/ArchiveReplaceObjectRef.h"
+#include "UObject/UObjectHash.h"
+
+bool UPDAnimationAuthoringLibrary::AssignNativeSkeleton(USkeletalMesh* Mesh, USkeleton* Skeleton)
+{
+	if (!Mesh || !Skeleton || !Mesh->GetOutermost()->GetName().StartsWith(TEXT("/Game/PADO/"))) return false;
+	Mesh->Modify();
+	Mesh->SetSkeleton(Skeleton);
+	Mesh->PostEditChange();
+	Mesh->MarkPackageDirty();
+	return Mesh->GetSkeleton() == Skeleton;
+}
+
+int32 UPDAnimationAuthoringLibrary::CopyRetargetedBoneTracks(UAnimSequence* Source, UAnimSequence* Target)
+{
+	const FString Root(TEXT("/Game/PADO/Player/Anims/MHC/"));
+	if (!Source || !Target || Source == Target || !Source->GetDataModel() || !Target->GetDataModel()
+		|| !Source->GetOutermost()->GetName().StartsWith(Root + TEXT("_RebakeStage/"))
+		|| !Target->GetOutermost()->GetName().StartsWith(Root)
+		|| Target->GetOutermost()->GetName().StartsWith(Root + TEXT("_RebakeStage/"))
+		|| Source->GetSkeleton() != Target->GetSkeleton()
+		|| Source->GetDataModel()->GetNumberOfKeys() != Target->GetDataModel()->GetNumberOfKeys()
+		|| Source->GetDataModel()->GetFrameRate() != Target->GetDataModel()->GetFrameRate()) return -1;
+	TArray<FName> Names;
+	Source->GetDataModel()->GetBoneTrackNames(Names);
+	TMap<FName, TArray<FTransform>> Tracks;
+	for (FName Name : Names)
+	{
+		TArray<FTransform>& Keys = Tracks.Add(Name);
+		Source->GetDataModel()->GetBoneTrackTransforms(Name, Keys);
+		if (Keys.Num() != Target->GetDataModel()->GetNumberOfKeys()) return -1;
+	}
+	if (Tracks.IsEmpty()) return -1;
+	Target->Modify();
+	IAnimationDataController& Controller = Target->GetController();
+	Controller.OpenBracket(FText::FromString(TEXT("Apply calibrated MetaHuman bone tracks")), false);
+	Controller.RemoveAllBoneTracks(false);
+	bool bSuccess = true;
+	// Compressed root extraction requires the root track to be first.
+	Names.Sort([Target](FName A, FName B)
+	{
+		return Target->GetSkeleton()->GetReferenceSkeleton().FindBoneIndex(A)
+			< Target->GetSkeleton()->GetReferenceSkeleton().FindBoneIndex(B);
+	});
+	for (FName Name : Names)
+	{
+		TArray<FVector3f> Positions, Scales;
+		TArray<FQuat4f> Rotations;
+		for (const FTransform& Key : Tracks.FindChecked(Name))
+		{
+			Positions.Add(FVector3f(Key.GetTranslation()));
+			Rotations.Add(FQuat4f(Key.GetRotation()));
+			Scales.Add(FVector3f(Key.GetScale3D()));
+		}
+		bSuccess &= Controller.AddBoneCurve(Name, false);
+		bSuccess &= Controller.SetBoneTrackKeys(Name, Positions, Rotations, Scales, false);
+	}
+	Controller.CloseBracket(false);
+	Target->UpdateRetargetSourceAssetData();
+	Target->MarkPackageDirty();
+	// These scratch assets have no persisted consumers. Allow batch GC to release them.
+	Source->ClearFlags(RF_Standalone);
+	Source->GetOutermost()->SetDirtyFlag(false);
+	Source->GetOutermost()->ClearFlags(RF_Standalone);
+	return bSuccess ? Tracks.Num() : -1;
+}
+
+int32 UPDAnimationAuthoringLibrary::RescaleNativeSpeedCurve(UAnimSequence* Source, UAnimSequence* Target, float DistanceScale)
+{
+	if (!Source || !Target || Source == Target || !Source->GetDataModel() || !Target->GetDataModel()
+		|| !Target->GetOutermost()->GetName().StartsWith(TEXT("/Game/PADO/Player/Anims/MHC/"))
+		|| !FMath::IsFinite(DistanceScale) || DistanceScale <= 0.f) return -1;
+	const FAnimationCurveIdentifier Id(TEXT("MoveData_Speed"), ERawCurveTrackTypes::RCT_Float);
+	const FFloatCurve* Curve = Source->GetDataModel()->FindFloatCurve(Id);
+	if (!Curve) return 0;
+	if (!Target->GetDataModel()->FindFloatCurve(Id)) return -1;
+	TArray<FRichCurveKey> Keys = Curve->FloatCurve.GetCopyOfKeys();
+	for (FRichCurveKey& Key : Keys)
+	{
+		// Keep the Bezier handle's time coordinate when scaling its value axis.
+		auto WeightScale = [DistanceScale](float Tangent)
+		{
+			const double Squared = double(Tangent) * double(Tangent);
+			return float(FMath::Sqrt((1.0 + Squared * double(DistanceScale) * double(DistanceScale)) / (1.0 + Squared)));
+		};
+		if (Key.TangentWeightMode == RCTWM_WeightedArrive || Key.TangentWeightMode == RCTWM_WeightedBoth)
+			Key.ArriveTangentWeight *= WeightScale(Key.ArriveTangent);
+		if (Key.TangentWeightMode == RCTWM_WeightedLeave || Key.TangentWeightMode == RCTWM_WeightedBoth)
+			Key.LeaveTangentWeight *= WeightScale(Key.LeaveTangent);
+		Key.Value *= DistanceScale;
+		Key.ArriveTangent *= DistanceScale;
+		Key.LeaveTangent *= DistanceScale;
+	}
+	Target->Modify();
+	const bool bSet = Target->GetController().SetCurveKeys(Id, Keys, false);
+	if (bSet) Target->MarkPackageDirty();
+	return bSet ? 1 : -1;
+}
+
+int32 UPDAnimationAuthoringLibrary::CopyTraversalAttachmentTrack(UAnimSequence* Source, UAnimSequence* Target)
+{
+	if (!Source || !Target || !Source->GetDataModel() || !Target->GetDataModel()) return -1;
+	const FName Bone(TEXT("attach"));
+	if (!Source->GetDataModel()->IsValidBoneTrackName(Bone)) return 0;
+	const int32 SourceBone = Source->GetSkeleton()->GetReferenceSkeleton().FindBoneIndex(Bone);
+	if (SourceBone == INDEX_NONE || Target->GetSkeleton()->GetReferenceSkeleton().FindBoneIndex(Bone) == INDEX_NONE) return -1;
+	TArray<FTransform> Keys;
+	Source->GetDataModel()->GetBoneTrackTransforms(Bone, Keys);
+	const FTransform Ref = Source->GetSkeleton()->GetReferenceSkeleton().GetRefBonePose()[SourceBone];
+	if (!Keys.ContainsByPredicate([&Ref](const FTransform& Key) { return !Key.Equals(Ref, 0.0001); })) return 0;
+	if (Keys.Num() != Target->GetDataModel()->GetNumberOfKeys()) return -1;
+	TArray<FVector3f> Positions, Scales;
+	TArray<FQuat4f> Rotations;
+	for (const FTransform& Key : Keys)
+	{
+		Positions.Add(FVector3f(Key.GetTranslation()));
+		Rotations.Add(FQuat4f(Key.GetRotation()));
+		Scales.Add(FVector3f(Key.GetScale3D()));
+	}
+	IAnimationDataController& Controller = Target->GetController();
+	Controller.OpenBracket(FText::FromString(TEXT("Preserve GASP attachment marker")), false);
+	if (!Target->GetDataModel()->IsValidBoneTrackName(Bone)) Controller.AddBoneCurve(Bone, false);
+	const bool bSet = Controller.SetBoneTrackKeys(Bone, Positions, Rotations, Scales, false);
+	Controller.CloseBracket(false);
+	Target->UpdateRetargetSourceAssetData();
+	return bSet ? 1 : -1;
+}
+
+int32 UPDAnimationAuthoringLibrary::RemapAssetReferences(UObject* Asset, const TMap<UObject*, UObject*>& Replacements)
+{
+	if (!IsValid(Asset) || !IsInGameThread() || !Asset->GetOutermost()->GetName().StartsWith(TEXT("/Game/PADO/"))) return -1;
+	TArray<UObject*> Objects;
+	GetObjectsWithOuter(Asset->GetOutermost(), Objects, true);
+	int32 Count = 0;
+	for (UObject* Object : Objects)
+	{
+		FArchiveReplaceObjectRef<UObject> Archive(Object, Replacements,
+			EArchiveReplaceObjectFlags::IgnoreOuterRef | EArchiveReplaceObjectFlags::IgnoreArchetypeRef);
+		Count += Archive.GetCount();
+	}
+	if (Count) Asset->MarkPackageDirty();
+	if (UMirrorDataTable* Mirror = Cast<UMirrorDataTable>(Asset))
+	{
+		// Source rows do not cover MetaHuman corrective bones or the new IK helpers.
+		// Retain authored curve/notify pairs and add target bone pairs using its existing rules.
+		Mirror->UpdateFromFindReplaceExpressions(UMirrorDataTable::FFindReplaceOptions::AddMissingOnly().WithNotification(false));
+	}
+	return Count;
+}
+
+FString UPDAnimationAuthoringLibrary::ConfigureNativeSkeleton(USkeleton* Source, USkeleton* Target)
+{
+	if (!Source || !Target || Source == Target) return TEXT("Distinct source and target skeletons are required.");
+	TArray<FName> InvalidVirtualBones;
+	for (const FVirtualBone& Bone : Target->GetVirtualBones())
+		if (Target->GetReferenceSkeleton().FindBoneIndex(Bone.SourceBoneName) == INDEX_NONE
+			|| Target->GetReferenceSkeleton().FindBoneIndex(Bone.TargetBoneName) == INDEX_NONE)
+			InvalidVirtualBones.Add(Bone.VirtualBoneName);
+	if (!InvalidVirtualBones.IsEmpty()) Target->RemoveVirtualBones(InvalidVirtualBones);
+	// MetaHuman has deforming feet/hands but no mannequin IK helper bones. Virtual
+	// helpers follow the final target pose and retain the GASP foot-placement stage.
+	const TPair<FName, FName> Helpers[] = {
+		{TEXT("ik_foot_root"), TEXT("root")}, {TEXT("ik_foot_l"), TEXT("foot_l")},
+		{TEXT("ik_foot_r"), TEXT("foot_r")}, {TEXT("ik_hand_root"), TEXT("root")},
+		{TEXT("ik_hand_gun"), TEXT("hand_r")}, {TEXT("ik_hand_l"), TEXT("hand_l")},
+		{TEXT("ik_hand_r"), TEXT("hand_r")}};
+	for (const auto& Helper : Helpers)
+	{
+		const FName Name(*(TEXT("VB ") + Helper.Key.ToString()));
+		if (Target->GetReferenceSkeleton().FindBoneIndex(Name) == INDEX_NONE)
+			if (!Target->AddNewNamedVirtualBone(
+				Helper.Key == TEXT("ik_hand_root") || Helper.Key == TEXT("ik_hand_gun") ? FName(TEXT("pelvis")) : FName(TEXT("root")), Helper.Value, Name))
+				return TEXT("Cannot create MetaHuman IK helper: ") + Name.ToString();
+	}
+	for (const FVirtualBone& Bone : Source->GetVirtualBones())
+	{
+		if (Target->GetReferenceSkeleton().FindBoneIndex(Bone.SourceBoneName) == INDEX_NONE
+			|| Target->GetReferenceSkeleton().FindBoneIndex(Bone.TargetBoneName) == INDEX_NONE) continue;
+		if (Target->GetReferenceSkeleton().FindBoneIndex(Bone.VirtualBoneName) != INDEX_NONE) continue;
+		if (!Target->AddNewNamedVirtualBone(Bone.SourceBoneName, Bone.TargetBoneName, Bone.VirtualBoneName))
+			return TEXT("Cannot create virtual bone: ") + Bone.VirtualBoneName.ToString();
+	}
+	for (const FAnimSlotGroup& Group : Source->GetSlotGroups())
+		for (FName Slot : Group.SlotNames) Target->SetSlotGroupName(Slot, Group.GroupName);
+	for (const UBlendProfile* Profile : Source->BlendProfiles)
+	{
+		if (!Profile) continue;
+		UBlendProfile* Copy = Target->GetBlendProfile(Profile->GetFName());
+		if (!Copy) Copy = Target->CreateNewBlendProfile(Profile->GetFName());
+		Copy->Mode = Profile->Mode;
+		Copy->ProfileEntries.Reset();
+		for (const FBlendProfileBoneEntry& Entry : Profile->ProfileEntries)
+		{
+			int32 Bone = Target->GetReferenceSkeleton().FindBoneIndex(Entry.BoneReference.BoneName);
+			if (Bone == INDEX_NONE && Entry.BoneReference.BoneName.ToString().StartsWith(TEXT("ik_")))
+				Bone = Target->GetReferenceSkeleton().FindBoneIndex(FName(*(TEXT("VB ") + Entry.BoneReference.BoneName.ToString())));
+			// Mannequin-only attachment bones (for example weapon_r) have no
+			// deforming counterpart on MetaHuman and therefore no target weight.
+			if (Bone == INDEX_NONE) continue;
+			Copy->SetBoneBlendScale(Bone, Entry.BlendScale, false, true);
+		}
+	}
+	Target->MarkPackageDirty();
+	return FString();
+}
+
+FString UPDAnimationAuthoringLibrary::PromoteMetaHumanBody(UBlueprint* Blueprint)
+{
+	if (!Blueprint || !Blueprint->GeneratedClass || !Blueprint->SimpleConstructionScript) return TEXT("Player Blueprint is required.");
+	ACharacter* Defaults = Cast<ACharacter>(Blueprint->GeneratedClass->GetDefaultObject());
+	USkeletalMeshComponent* Mesh = Defaults ? Defaults->GetMesh() : nullptr;
+	USimpleConstructionScript* SCS = Blueprint->SimpleConstructionScript;
+	USCS_Node* BodyNode = nullptr;
+	for (USCS_Node* Node : SCS->GetAllNodes())
+		if (Node->GetVariableName() == TEXT("Body")) BodyNode = Node;
+	USkeletalMeshComponent* Body = BodyNode ? Cast<USkeletalMeshComponent>(BodyNode->ComponentTemplate) : nullptr;
+	if (!Mesh || !Body || !Body->GetSkeletalMeshAsset()) return TEXT("Native Mesh and authored Body are required.");
+	if (!Body->GetRelativeTransform().Equals(FTransform::Identity)) return TEXT("Review non-identity Body transform before promotion.");
+	Blueprint->Modify();
+	Mesh->Modify();
+	Mesh->SetSkeletalMeshAsset(Body->GetSkeletalMeshAsset());
+	Mesh->SetAnimInstanceClass(Body->GetAnimClass());
+	Mesh->SetPhysicsAsset(Body->GetPhysicsAsset());
+	Mesh->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+	Mesh->SetCollisionObjectType(ECC_Pawn);
+	Mesh->SetCollisionResponseToAllChannels(ECR_Ignore);
+	Mesh->SetCollisionResponseToChannel(ECC_GameTraceChannel1, ECR_Block);
+	Mesh->SetVisibility(true);
+	Mesh->SetHiddenInGame(false);
+	Mesh->SetDisablePostProcessBlueprint(false);
+	Mesh->OverrideMaterials = Body->OverrideMaterials;
+	Mesh->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+	// Each former direct child becomes a root SCS node attached to the inherited Mesh.
+	const TArray<USCS_Node*> Children = BodyNode->GetChildNodes();
+	for (USCS_Node* Child : Children)
+	{
+		BodyNode->RemoveChildNode(Child, false);
+		Child->SetParent(Mesh);
+		SCS->AddNode(Child);
+	}
+	TArray<UEdGraph*> Graphs;
+	Blueprint->GetAllGraphs(Graphs);
+	for (UEdGraph* Graph : Graphs)
+		for (UEdGraphNode* Node : Graph->Nodes)
+			if (UK2Node_VariableGet* Get = Cast<UK2Node_VariableGet>(Node);
+				Get && Get->VariableReference.IsSelfContext() && Get->GetVarName() == TEXT("Body"))
+			{
+				// Preserve existing links and pin identity while rebinding the component member.
+				Get->VariableReference.SetSelfMember(TEXT("Mesh"));
+				for (UEdGraphPin* Pin : Get->Pins) if (Pin && Pin->PinName == TEXT("Body")) Pin->PinName = TEXT("Mesh");
+				Get->ReconstructNode();
+			}
+	SCS->RemoveNode(BodyNode);
+	FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Blueprint);
+	return FString();
+}
+
+int32 UPDAnimationAuthoringLibrary::BuildPoseSearchIndex(UPoseSearchDatabase* Database)
+{
+	if (!Database) return -1;
+	using namespace UE::PoseSearch;
+	const EAsyncBuildIndexResult Result = FAsyncPoseSearchDatabasesManagement::RequestAsyncBuildIndex(Database,
+		ERequestAsyncBuildFlag::NewRequest | ERequestAsyncBuildFlag::WaitForCompletion);
+	return Result == EAsyncBuildIndexResult::Success ? Database->GetSearchIndex().GetNumPoses() : -1;
+}
 
 bool UPDAnimationAuthoringLibrary::SetBlendMask(USkeleton* Skeleton, FName MaskName, const TMap<FName, float>& SubtreeWeights, FString& OutError)
 {

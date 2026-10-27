@@ -4,6 +4,10 @@
 #include "PDAnimationAuthoringLibrary.generated.h"
 
 class USkeleton;
+class USkeletalMesh;
+class UBlueprint;
+class UPoseSearchDatabase;
+class UAnimSequence;
 
 /** Editor scripting bridge for skeleton blend masks, whose creation and per-bone weights are C++-only engine APIs. */
 UCLASS()
@@ -11,6 +15,37 @@ class TPSPORTEDITOR_API UPDAnimationAuthoringLibrary : public UBlueprintFunction
 {
 	GENERATED_BODY()
 public:
+	/** Remap hard and soft references throughout one project asset's owned objects. Does not save or compile. */
+	UFUNCTION(BlueprintCallable, Category = "PD|Animation|Authoring")
+	static int32 RemapAssetReferences(UObject* Asset, const TMap<UObject*, UObject*>& Replacements);
+
+	/** Copy GASP virtual bones, slots and per-bone blend profiles by bone name onto the target skeleton. */
+	UFUNCTION(BlueprintCallable, Category = "PD|Animation|Authoring")
+	static FString ConfigureNativeSkeleton(USkeleton* Source, USkeleton* Target);
+
+	/** UE 5.8's SkeletalMesh skeleton setter is not exported to Python. Preserves mesh/socket data. */
+	UFUNCTION(BlueprintCallable, Category = "PD|Animation|Authoring")
+	static bool AssignNativeSkeleton(USkeletalMesh* Mesh, USkeleton* Skeleton);
+
+	/** Preserve the animated, non-deforming GASP traversal attachment marker. Returns 1 changed, 0 unnecessary, -1 failure. */
+	UFUNCTION(BlueprintCallable, Category = "PD|Animation|Authoring")
+	static int32 CopyTraversalAttachmentTrack(UAnimSequence* Source, UAnimSequence* Target);
+
+	/** Copy corrected retargeted tracks from a temporary bake into the existing native asset, preserving all event/curve references. */
+	UFUNCTION(BlueprintCallable, Category = "PD|Animation|Authoring")
+	static int32 CopyRetargetedBoneTracks(UAnimSequence* Source, UAnimSequence* Target);
+
+	/** Rebuild only MoveData_Speed from source keys in the retargeted distance units; preserves key timing and interpolation. */
+	UFUNCTION(BlueprintCallable, Category = "PD|Animation|Authoring")
+	static int32 RescaleNativeSpeedCurve(UAnimSequence* Source, UAnimSequence* Target, float DistanceScale);
+
+	/** Promote the existing visible Body to ACharacter's native Mesh and reparent its children. Does not compile/save. */
+	UFUNCTION(BlueprintCallable, Category = "PD|Animation|Authoring")
+	static FString PromoteMetaHumanBody(UBlueprint* Blueprint);
+
+	/** Wait for the migrated Motion Matching index and return its number of searchable poses, or -1 on failure. */
+	UFUNCTION(BlueprintCallable, Category = "PD|Animation|Authoring")
+	static int32 BuildPoseSearchIndex(UPoseSearchDatabase* Database);
 	/**
 	 * Create a skeleton blend mask, or replace every weight of an existing one. Each entry gives its bone and all
 	 * descendants that weight; deeper entries override their ancestors. Refuses a same-named profile that is not a mask.
