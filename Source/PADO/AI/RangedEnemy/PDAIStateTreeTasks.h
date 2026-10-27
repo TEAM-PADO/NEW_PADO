@@ -44,7 +44,14 @@ struct FPDAIPatrolData
 	UPROPERTY(EditAnywhere, Category="Context") TObjectPtr<APDRangedEnemy> Enemy;
 	UPROPERTY(EditAnywhere, Category="Patrol", meta=(ClampMin="1.0")) float AcceptanceRadius = 100.0f;
 	UPROPERTY(EditAnywhere, Category="Patrol", meta=(ClampMin="0.0")) float EndpointWaitSeconds = 1.0f;
+	UPROPERTY(EditAnywhere, Category="Wander", meta=(ClampMin="100.0")) float WanderRadius = 900.0f;
+	UPROPERTY(EditAnywhere, Category="Wander", meta=(ClampMin="0.0")) float MinWanderDistance = 250.0f;
+	UPROPERTY(EditAnywhere, Category="Wander", meta=(ClampMin="0.0")) float MinWanderWaitSeconds = 2.0f;
+	UPROPERTY(EditAnywhere, Category="Wander", meta=(ClampMin="0.0")) float MaxWanderWaitSeconds = 5.0f;
 	TWeakObjectPtr<USplineComponent> PatrolSpline;
+	bool bWandering = false;
+	bool bWaitingToWander = false;
+	float WanderWaitRemaining = 0.0f;
 	int32 PointIndex = INDEX_NONE;
 	int32 Direction = 1;
 	int32 ConsecutiveMoveFailures = 0;
@@ -68,6 +75,8 @@ struct FPDAIPatrolTask : public FStateTreeTaskCommonBase
 private:
 	static void AdvancePoint(FInstanceDataType& Data, int32 PointCount);
 	static EStateTreeRunStatus RequestMove(FInstanceDataType& Data);
+	static EStateTreeRunStatus RequestWanderMove(FInstanceDataType& Data);
+	static void StartWanderWait(FInstanceDataType& Data);
 };
 
 USTRUCT()
