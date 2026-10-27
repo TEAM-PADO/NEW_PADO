@@ -132,6 +132,13 @@ protected:
     UPROPERTY(EditDefaultsOnly, Category = "PD|Health", meta = (ClampMin = "1.0", Units = "cm"))
     float ReviveReach = 200.0f;
 
+    /** 캠프에서 마지막 피격 뒤 회복을 시작하기까지 기다리는 시간이다. 맞을 때마다 처음부터 다시 센다. */
+    UPROPERTY(EditDefaultsOnly, Category = "PD|Health|Camp", meta = (ClampMin = "0.0", Units = "s"))
+    float CampRecoveryDelay = 3.0f;
+    /** 캠프 회복 속도다. 초당 최대 체력에 곱하는 비율이다(0.25 = 초당 25%). */
+    UPROPERTY(EditDefaultsOnly, Category = "PD|Health|Camp", meta = (ClampMin = "0.01"))
+    float CampRecoveryMaxHealthPerSecond = 0.25f;
+
 private:
     friend class UPDGA_Revive;
     bool BeginBeingRevived(APDCharacterBase* Source);
@@ -140,6 +147,8 @@ private:
     float GetServerTime() const;
     void HandleDamaged(const FPDDamageEvent& Event);
     void HandleDownedExpired();
+    void RestartCampRecovery();
+    void TickCampRecovery();
     void SetLifeState(EPDLifeState NewState, AActor* Instigator, AActor* EffectCauser);
     void ApplyLifeState();
     void ApplyStateTags();
@@ -162,6 +171,7 @@ private:
     TWeakObjectPtr<UAbilitySystemComponent> TaggedAbilitySystem;
     FGameplayTagContainer AppliedStateTags;
     FTimerHandle DownedTimerHandle;
+    FTimerHandle CampRecoveryTimerHandle;
     bool bRagdollStarted = false;
     bool bEndingPlay = false;
 };

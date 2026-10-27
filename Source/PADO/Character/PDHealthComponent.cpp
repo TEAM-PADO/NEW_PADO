@@ -8,6 +8,7 @@
 #include "GameFramework/GameplayMessageSubsystem.h"
 #include "Net/UnrealNetwork.h"
 #include "PADO/AbilitySystem/Attribute/PDHealthAttributeSet.h"
+#include "PADO/AbilitySystem/Rules/PDCampRules.h"
 #include "PADO/AbilitySystem/Tag/PDAbilityGameplayTags.h"
 #include "PADO/Character/PDCharacterBase.h"
 #include "PADO/Character/PDPlayerController.h"
@@ -27,6 +28,9 @@ namespace PDHealth
 
 	/** 래그돌을 시작하고 이만큼 지나면 몸을 재운다. 쓰러지고 구르는 데 충분한 시간이다. */
 	constexpr float RagdollSleepDelay = 5.0f;
+
+	/** 캠프 회복을 나눠 올리는 간격이다. 체력 표시가 끊겨 보이지 않을 만큼 잘다. */
+	constexpr float CampRecoveryInterval = 0.1f;
 }
 
 UPDHealthComponent::UPDHealthComponent()
@@ -176,6 +180,7 @@ void UPDHealthComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	if (UWorld* World = GetWorld())
 	{
 		World->GetTimerManager().ClearTimer(DownedTimerHandle);
+		World->GetTimerManager().ClearTimer(CampRecoveryTimerHandle);
 	}
 
 	// ASC는 몸보다 오래 살 수 있다. 이 몸이 붙인 상태 태그를 떼야 다음 몸이 살아 있는 상태로 시작한다.
@@ -227,6 +232,41 @@ void UPDHealthComponent::HandleDamaged(const FPDDamageEvent& Event)
             StartDownedDrain();
         }
 	}
+
+	if (LifeState.State == EPDLifeState::Alive && PDCampRules::IsInCamp(Owner))
+	{
+		RestartCampRecovery();
+	}
+}
+
+void UPDHealthComponent::RestartCampRecovery()
+{
+	// 맞는 동안에는 차지 않는다. 마지막 피격부터 다시 센다.
+	GetWorld()->GetTimerManager().SetTimer(
+		CampRecoveryTimerHandle,
+		this,
+		&UPDHealthComponent::TickCampRecovery,
+		PDHealth::CampRecoveryInterval,
+		true,
+		CampRecoveryDelay);
+}
+
+void UPDHealthComponent::TickCampRecovery()
+{
+	UAbilitySystemComponent* CurrentAbilitySystem = AbilitySystem.Get();
+	const UPDHealthAttributeSet* Set = HealthSet.Get();
+	if (!CurrentAbilitySystem || !Set || LifeState.State != EPDLifeState::Alive ||
+		!PDCampRules::IsInCamp(GetOwner()) || Set->GetHealth() >= Set->GetMaxHealth())
+	{
+		GetWorld()->GetTimerManager().ClearTimer(CampRecoveryTimerHandle);
+		return;
+	}
+
+	CurrentAbilitySystem->SetNumericAttributeBase(
+		UPDHealthAttributeSet::GetHealthAttribute(),
+		FMath::Min(
+			Set->GetMaxHealth(),
+			Set->GetHealth() + Set->GetMaxHealth() * CampRecoveryMaxHealthPerSecond * PDHealth::CampRecoveryInterval));
 }
 
 void UPDHealthComponent::HandleDownedExpired()
