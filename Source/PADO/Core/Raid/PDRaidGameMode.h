@@ -84,6 +84,10 @@ private:
 	FGuid ServerRegionAssetRequestId;
 	FName PreparingRegionId;
 	double RegionPreparationStartedAt = 0.0;
+	/** @brief 매 프레임 같은 완료 로그를 만들지 않으며 로딩 게이트 시간과 저장 대기를 구분합니다. */
+	bool bRegionPreparationMeasured = false;
+	/** @brief 검증된 빈 목록은 월드 수명 동안 로더·준비 RPC·응답 타이머 없이 통과합니다. */
+	bool bRegionAssetsNotRequired = false;
 	TMap<TWeakObjectPtr<class APDPlayerController>, bool> RegionPreparedPlayers;
 	TMap<TWeakObjectPtr<class APDPlayerController>, FString> RegionPreparationFailures;
 	TSet<TWeakObjectPtr<class APDPlayerController>> RegionPreparationTimeouts;

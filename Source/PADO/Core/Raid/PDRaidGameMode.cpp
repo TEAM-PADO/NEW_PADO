@@ -19,6 +19,7 @@
 #include "GameFramework/PlayerState.h"
 #include "Inventory/PDInventoryComponent.h"
 #include "Item/Component/PDHeldItemComponent.h"
+#include "ProfilingDebugging/MiscTrace.h"
 
 namespace PDRaidReturnRules
 {
@@ -113,18 +114,30 @@ bool APDRaidGameMode::EnsureRegionAssetsReady()
 	UPDGameFlowSubsystem* Flow = GetGameInstance() ? GetGameInstance()->GetSubsystem<UPDGameFlowSubsystem>() : nullptr;
 	const UPDGameFlowSettings* Settings = GetDefault<UPDGameFlowSettings>();
 	if (bRegionPreparationServerFailed || !RegionPreparationFailures.IsEmpty()) { return false; }
+	if (bRegionAssetsNotRequired) { return true; }
 	if (!RegionPreparationId.IsValid())
 	{
-		RegionPreparationId = FGuid::NewGuid();
-		RegionPreparationStartedAt = FPlatformTime::Seconds();
 		FString Error;
+		TArray<FSoftObjectPath> Assets;
 		if (!Flow || !Settings->ResolveWorldRegion(GetWorld(), Flow->PartyRegionId, PreparingRegionId, Error)
+			|| !Settings->ResolveRegionAssets(PreparingRegionId, Assets, Error)
 			|| !FMath::IsFinite(Settings->RegionLoadTimeoutSeconds) || Settings->RegionLoadTimeoutSeconds < 1.0f
 			|| Settings->RegionLoadTimeoutSeconds > 600.0f)
 		{
 			QueueRegionPreparationFailure(nullptr, Error.IsEmpty() ? TEXT("지역 로딩 설정이 잘못됐습니다.") : Error, false);
 			return false;
 		}
+		if (Assets.IsEmpty())
+		{
+			bRegionAssetsNotRequired = true;
+			UE_LOG(LogPDSession, Display, TEXT("PD.Region.Gate.NotRequired: Region=%s World=%s Assets=0 (no loader request, preparation RPC or ACK timer)"),
+				*PreparingRegionId.ToString(), *GetNameSafe(GetWorld()));
+			TRACE_BOOKMARK(TEXT("PD.Region.Gate.NotRequired Region=%s World=%s"), *PreparingRegionId.ToString(), *GetNameSafe(GetWorld()));
+			return true;
+		}
+		RegionPreparationId = FGuid::NewGuid();
+		RegionPreparationStartedAt = FPlatformTime::Seconds();
+		TRACE_BOOKMARK(TEXT("PD.Region.Gate.Begin Preparation=%s World=%s"), *RegionPreparationId.ToString(), *GetNameSafe(GetWorld()));
 		ServerRegionAssetRequestId = Flow->PrepareRegionAssets(GetWorld(), PreparingRegionId);
 	}
 	bool bServerComplete = false, bServerReady = false;
@@ -163,6 +176,14 @@ bool APDRaidGameMode::EnsureRegionAssetsReady()
 			}
 		}
 	}
+	if (bAllReady && !bRegionPreparationMeasured)
+	{
+		bRegionPreparationMeasured = true;
+		const double ElapsedMs = (FPlatformTime::Seconds() - RegionPreparationStartedAt) * 1000.0;
+		UE_LOG(LogPDSession, Display, TEXT("PD.Region.Gate.Ready: Preparation=%s Region=%s Players=%d ElapsedMs=%.3f (assets and ACK only; excludes travel and save)"),
+			*RegionPreparationId.ToString(), *PreparingRegionId.ToString(), Players.Num(), ElapsedMs);
+		TRACE_BOOKMARK(TEXT("PD.Region.Gate.Ready Preparation=%s ElapsedMs=%.3f"), *RegionPreparationId.ToString(), ElapsedMs);
+	}
 	return bAllReady;
 }
 
@@ -198,6 +219,7 @@ void APDRaidGameMode::QueueRegionPreparationFailure(APDPlayerController* Control
 		if (bTimedOut) { RegionPreparationTimeouts.Add(Controller); }
 	}
 	UE_LOG(LogPDSession, Warning, TEXT("PD.Region.GateFailed: Player=%s Timeout=%d Error=%s"), *GetNameSafe(Controller), bTimedOut, *Error);
+	TRACE_BOOKMARK(TEXT("PD.Region.Gate.Failed Preparation=%s Player=%s Timeout=%d"), *RegionPreparationId.ToString(), *GetNameSafe(Controller), bTimedOut);
 }
 
 void APDRaidGameMode::AdvanceRegionPreparationFailures()
@@ -253,6 +275,7 @@ bool APDRaidGameMode::EnsureRaidStartSaved()
 			}
 		}
 		UE_LOG(LogPDSession, Display, TEXT("Raid start records requested: Raid=%s. Waiting for each file save ACK."), *RaidId.ToString());
+		TRACE_BOOKMARK(TEXT("PD.Raid.StartSave.Requested Raid=%s"), *RaidId.ToString());
 	}
 	bool bAllSaved = true;
 	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
@@ -308,6 +331,7 @@ void APDRaidGameMode::HandleMatchHasStarted()
 		{
 			UE_LOG(LogPDSession, Display, TEXT("Raid start confirmed: Raid=%s StartingPlayers=%d"),
 				*RaidId.ToString(), State->GetRaidParticipants().Num());
+			TRACE_BOOKMARK(TEXT("PD.Raid.Started Raid=%s Players=%d"), *RaidId.ToString(), State->GetRaidParticipants().Num());
 		}
 	}
 	InitializeRaidBosses();
