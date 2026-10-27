@@ -3,6 +3,7 @@
 #include "PADO.h"
 #include "AI/Boss/PDBossCharacterBase.h"
 #include "Core/GameFlow/PDGameFlowSubsystem.h"
+#include "Core/GameFlow/PDGameFlowSettings.h"
 #include "Core/Raid/PDRaidExtractionPoint.h"
 #include "Core/Raid/PDRaidGameState.h"
 #include "Core/Profile/PDProfileSubsystem.h"
@@ -48,6 +49,12 @@ void APDRaidGameMode::EndPlay(const EEndPlayReason::Type EndPlayReason)
 
 void APDRaidGameMode::Tick(const float DeltaSeconds)
 {
+	/** 준비를 시작한 뒤 프로필 상태가 달라져도 이미 정한 응답 제한 시간은 계속 집계합니다. */
+	if (RegionPreparationId.IsValid() && GetMatchState() == MatchState::WaitingToStart && !bHostClosing && ExitCheckpoints.IsEmpty())
+	{
+		EnsureRegionAssetsReady();
+	}
+	AdvanceRegionPreparationFailures();
 	Super::Tick(DeltaSeconds);
 	AdvanceRaidExits();
 	if (IsMatchInProgress() && !bHostClosing)
@@ -98,7 +105,128 @@ bool APDRaidGameMode::ReadyToStartMatch_Implementation()
 		}
 	}
 	/** 로딩 완료와 실제 파일 저장 완료를 분리합니다. 나가기·종료의 저장 대기 조건으로 사용하지 않습니다. */
-	return EnsureRaidStartSaved();
+	return EnsureRegionAssetsReady() && EnsureRaidStartSaved();
+}
+
+bool APDRaidGameMode::EnsureRegionAssetsReady()
+{
+	UPDGameFlowSubsystem* Flow = GetGameInstance() ? GetGameInstance()->GetSubsystem<UPDGameFlowSubsystem>() : nullptr;
+	const UPDGameFlowSettings* Settings = GetDefault<UPDGameFlowSettings>();
+	if (bRegionPreparationServerFailed || !RegionPreparationFailures.IsEmpty()) { return false; }
+	if (!RegionPreparationId.IsValid())
+	{
+		RegionPreparationId = FGuid::NewGuid();
+		RegionPreparationStartedAt = FPlatformTime::Seconds();
+		FString Error;
+		if (!Flow || !Settings->ResolveWorldRegion(GetWorld(), Flow->PartyRegionId, PreparingRegionId, Error)
+			|| !FMath::IsFinite(Settings->RegionLoadTimeoutSeconds) || Settings->RegionLoadTimeoutSeconds < 1.0f
+			|| Settings->RegionLoadTimeoutSeconds > 600.0f)
+		{
+			QueueRegionPreparationFailure(nullptr, Error.IsEmpty() ? TEXT("지역 로딩 설정이 잘못됐습니다.") : Error, false);
+			return false;
+		}
+		ServerRegionAssetRequestId = Flow->PrepareRegionAssets(GetWorld(), PreparingRegionId);
+	}
+	bool bServerComplete = false, bServerReady = false;
+	FString Error;
+	if (!Flow || !Flow->GetRegionAssetPreparation(ServerRegionAssetRequestId, bServerComplete, bServerReady, Error)
+		|| (bServerComplete && !bServerReady))
+	{
+		QueueRegionPreparationFailure(nullptr, Error.IsEmpty() ? TEXT("서버의 지역 자원 준비가 무효화됐습니다.") : Error, false);
+		return false;
+	}
+	TArray<APDPlayerController*> Players;
+	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	{
+		if (APDPlayerController* Player = Cast<APDPlayerController>(It->Get())) { Players.Add(Player); }
+	}
+	bool bAllReady = bServerComplete && bServerReady && !Players.IsEmpty();
+	for (APDPlayerController* Player : Players)
+	{
+		if (!RegionPreparedPlayers.Contains(Player))
+		{
+			/** 로컬 Listen Controller의 RPC는 같은 호출 스택에서 응답할 수 있으므로 먼저 명단에 넣습니다. */
+			RegionPreparedPlayers.Add(Player, false);
+			Player->ClientPrepareRegionAssets(RegionPreparationId, PreparingRegionId);
+		}
+		if (!RegionPreparedPlayers.FindRef(Player)) { bAllReady = false; }
+	}
+	if (!RegionPreparationFailures.IsEmpty() || bRegionPreparationServerFailed) { return false; }
+	if (!bAllReady && FPlatformTime::Seconds() - RegionPreparationStartedAt >= Settings->RegionLoadTimeoutSeconds)
+	{
+		if (!bServerReady) { QueueRegionPreparationFailure(nullptr, TEXT("서버의 지역 자원 준비 제한 시간을 초과했습니다."), true); }
+		for (APDPlayerController* Player : Players)
+		{
+			if (!RegionPreparedPlayers.FindRef(Player))
+			{
+				QueueRegionPreparationFailure(Player, TEXT("클라이언트의 지역 자원 준비 응답 제한 시간을 초과했습니다."), true);
+			}
+		}
+	}
+	return bAllReady;
+}
+
+void APDRaidGameMode::NotifyRegionAssetsPrepared(APDPlayerController* Controller, const FGuid PreparationId,
+	const bool bSuccess, const FString& Error)
+{
+	bool* Ready = RegionPreparedPlayers.Find(Controller);
+	if (!HasAuthority() || bHostClosing || GetMatchState() != MatchState::WaitingToStart
+		|| PreparationId != RegionPreparationId || !PreparationId.IsValid() || !IsValid(Controller)
+		|| Controller->GetWorld() != GetWorld() || !Controller->IsSessionProfileReady()
+		|| !Ready || *Ready || RegionPreparationFailures.Contains(Controller) || ExitCheckpoints.Contains(Controller)) { return; }
+	if (bSuccess) { *Ready = true; }
+	else { QueueRegionPreparationFailure(Controller, Error.IsEmpty() ? TEXT("클라이언트의 지역 자원 준비가 실패했습니다.") : Error.Left(512), false); }
+}
+
+void APDRaidGameMode::QueueRegionPreparationFailure(APDPlayerController* Controller, const FString& Error, const bool bTimedOut)
+{
+	if (!Controller)
+	{
+		bRegionPreparationServerFailed = true;
+		for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+		{
+			if (APDPlayerController* Player = Cast<APDPlayerController>(It->Get()))
+			{
+				RegionPreparationFailures.FindOrAdd(Player) = Error.Left(512);
+				if (bTimedOut) { RegionPreparationTimeouts.Add(Player); }
+			}
+		}
+	}
+	else if (!RegionPreparationFailures.Contains(Controller))
+	{
+		RegionPreparationFailures.Add(Controller, Error.Left(512));
+		if (bTimedOut) { RegionPreparationTimeouts.Add(Controller); }
+	}
+	UE_LOG(LogPDSession, Warning, TEXT("PD.Region.GateFailed: Player=%s Timeout=%d Error=%s"), *GetNameSafe(Controller), bTimedOut, *Error);
+}
+
+void APDRaidGameMode::AdvanceRegionPreparationFailures()
+{
+	if (bHostClosing || GetMatchState() != MatchState::WaitingToStart || RegionPreparationFailures.IsEmpty()) { return; }
+	/** 최초 출격 기록 전이므로 정상 로딩 취소의 보존 결과를 기존 이탈 경로로 저장합니다. */
+	InitializeRaidParticipants();
+	APDPlayerController* Host = nullptr;
+	for (const auto& Failure : RegionPreparationFailures)
+	{
+		if (APDPlayerController* Player = Failure.Key.Get(); Player && Player->IsLocalController()) { Host = Player; break; }
+	}
+	const bool bCloseAll = bRegionPreparationServerFailed || Host != nullptr;
+	TArray<TWeakObjectPtr<APDPlayerController>> FailedPlayers;
+	RegionPreparationFailures.GetKeys(FailedPlayers);
+	for (const TWeakObjectPtr<APDPlayerController>& PlayerPtr : FailedPlayers)
+	{
+		APDPlayerController* Player = PlayerPtr.Get();
+		if (!Player || ExitCheckpoints.Contains(Player)) { continue; }
+		Player->ClientRegionPreparationFailed(RegionPreparationFailures.FindRef(PlayerPtr), RegionPreparationTimeouts.Contains(PlayerPtr));
+		if (!bCloseAll)
+		{
+			FString Error;
+			if (!TryLeaveRaid(Player, Error)) { UE_LOG(LogPDSession, Error, TEXT("PD.Region.LeaveFailed: %s"), *Error); }
+		}
+	}
+	if (bCloseAll) { BeginHostRaidExit(Host, true); }
+	RegionPreparationFailures.Reset();
+	RegionPreparationTimeouts.Reset();
 }
 
 bool APDRaidGameMode::EnsureRaidStartSaved()
@@ -998,6 +1126,12 @@ void APDRaidGameMode::NotifyControllerDisconnecting(APlayerController* Controlle
 
 void APDRaidGameMode::Logout(AController* Exiting)
 {
+	if (APDPlayerController* Player = Cast<APDPlayerController>(Exiting))
+	{
+		RegionPreparedPlayers.Remove(Player);
+		RegionPreparationFailures.Remove(Player);
+		RegionPreparationTimeouts.Remove(Player);
+	}
 	APlayerController* Controller = Cast<APlayerController>(Exiting);
 	if (!GetWorld()->bIsTearingDown && !bReturnRequested && GetMatchState() != MatchState::LeavingMap)
 	{

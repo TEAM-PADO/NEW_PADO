@@ -32,6 +32,8 @@ public:
 	virtual bool ReadyToStartMatch_Implementation() override;
 	/** Blueprint나 개발 코드의 직접 StartMatch도 출격 기록 저장 게이트를 우회하지 못하게 합니다. */
 	virtual void StartMatch() override;
+	/** 소유 Controller의 준비 응답을 현재 월드·세대·대기 명단과 대조하며 중복·오래된 응답을 무시합니다. */
+	void NotifyRegionAssetsPrepared(class APDPlayerController* Controller, FGuid PreparationId, bool bSuccess, const FString& Error);
 	/** 이번 출격 기록과 결과를 같은 식별자로 연결합니다. */
 	FGuid GetRaidId() const { return RaidId; }
 	/** 개발용 귀환도 미탈출자를 실패 확정하여 영속 기록을 우회하지 않습니다. */
@@ -71,6 +73,21 @@ protected:
 	virtual void AddInactivePlayer(APlayerState* PlayerState, APlayerController* PC) override;
 
 private:
+	friend class FPDRegionLoadingGateTest;
+	/** 서버와 현재 참가자 전원의 필수 자원 준비가 끝나기 전 출격 기록을 생성하지 않습니다. */
+	bool EnsureRegionAssetsReady();
+	/** 로딩 콜백·시작 판정 안에서 이탈시키지 않고 다음 서버 Tick에 기존 이탈 흐름으로 처리합니다. */
+	void AdvanceRegionPreparationFailures();
+	/** 실패한 원격 참가자는 본인만, 호스트 또는 서버 실패는 전체 종료 대상으로 등록합니다. */
+	void QueueRegionPreparationFailure(class APDPlayerController* Controller, const FString& Error, bool bTimedOut);
+	FGuid RegionPreparationId;
+	FGuid ServerRegionAssetRequestId;
+	FName PreparingRegionId;
+	double RegionPreparationStartedAt = 0.0;
+	TMap<TWeakObjectPtr<class APDPlayerController>, bool> RegionPreparedPlayers;
+	TMap<TWeakObjectPtr<class APDPlayerController>, FString> RegionPreparationFailures;
+	TSet<TWeakObjectPtr<class APDPlayerController>> RegionPreparationTimeouts;
+	bool bRegionPreparationServerFailed = false;
 	friend class FPDRaidExtractionRulesTest;
 	friend class FPDRaidResultRulesTest;
 	friend class FPDRaidWipeRulesTest;
