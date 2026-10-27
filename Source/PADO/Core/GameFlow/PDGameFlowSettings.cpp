@@ -75,14 +75,21 @@ bool UPDGameFlowSettings::ResolveRegionAssets(const FName RegionId, TArray<FSoft
 	OutAssets.Reset();
 	FString Map;
 	if (!ResolveRegionMap(RegionId, Map, OutError)) { return false; }
-	const FPDRegionDefinition& Region = *FindRegion(RegionId);
+	return ResolveAssetList(RegionId, FindRegion(RegionId)->RequiredAssets, OutAssets, OutError);
+}
+
+bool UPDGameFlowSettings::ResolveAssetList(const FName ContextId, TConstArrayView<TSoftObjectPtr<UObject>> Assets,
+	TArray<FSoftObjectPath>& OutAssets, FString& OutError) const
+{
+	OutAssets.Reset();
+	OutError.Reset();
 	constexpr int32 MaxRequiredAssets = 128;
-	if (Region.RequiredAssets.Num() > MaxRequiredAssets)
+	if (Assets.Num() > MaxRequiredAssets)
 	{
-		OutError = TEXT("지역의 필수 사전 로딩 자원은 128개 이하여야 합니다.");
+		OutError = TEXT("지역의 자원 목록은 각각 128개 이하여야 합니다.");
 		return false;
 	}
-	for (const TSoftObjectPtr<UObject>& Asset : Region.RequiredAssets)
+	for (const TSoftObjectPtr<UObject>& Asset : Assets)
 	{
 		const FSoftObjectPath Path = Asset.ToSoftObjectPath();
 		const FString Package = Path.GetLongPackageName();
@@ -93,7 +100,7 @@ bool UPDGameFlowSettings::ResolveRegionAssets(const FName RegionId, TArray<FSoft
 				{ return Entry.Level.ToSoftObjectPath().GetLongPackageName() == Package; }))
 		{
 			OutAssets.Reset();
-			OutError = FString::Printf(TEXT("지역 %s의 필수 자원 경로가 잘못됐거나 월드입니다: %s"), *RegionId.ToString(), *Path.ToString());
+			OutError = FString::Printf(TEXT("자원 목록 %s의 경로가 잘못됐거나 패키지가 없거나 월드입니다: %s"), *ContextId.ToString(), *Path.ToString());
 			return false;
 		}
 		OutAssets.AddUnique(Path);
@@ -155,7 +162,8 @@ EDataValidationResult UPDGameFlowSettings::IsDataValid(FDataValidationContext& C
 {
 	const EDataValidationResult ParentResult = Super::IsDataValid(Context);
 	TArray<FText> Errors;
-	ValidateConfiguration(Errors);
+	TArray<FName> Packages;
+	GetCookPackages(Packages, Errors);
 	for (const FText& Error : Errors) { Context.AddError(Error); }
 	return !Errors.IsEmpty() || ParentResult == EDataValidationResult::Invalid
 		? EDataValidationResult::Invalid : EDataValidationResult::Valid;
