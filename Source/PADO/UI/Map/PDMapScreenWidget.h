@@ -7,10 +7,20 @@
 
 class UPDMapData;
 class UTexture2D;
+class UPDServiceComponent;
+class UDataTable;
+struct FPDServiceRuntimeState;
+
+struct FPDMapQuestEntry
+{
+	FText Title;
+	TArray<FText> Objectives;
+};
 
 /**
  * 레이드 지도 화면입니다(UI 문서 §11·12). 내 위치·방향과 파티 핑(찍은 사람 색·이니셜)을 실제 좌표에 맞춰 그립니다.
  * 우클릭으로 내 핑을 찍고, 내 핑 자리를 다시 우클릭하면 취소합니다. 좌클릭 드래그로 옮기고 휠로 확대·축소합니다.
+ * 상단 퀘스트 탭은 본인이 수락하고 아직 완료하지 않은 의뢰 이름과 목표를 보여 줍니다.
  * M·Tab·Esc로 닫습니다. 열려 있는 동안 UI 전용 입력으로 캐릭터 이동·사격·조준·상호작용을 막습니다.
  */
 UCLASS()
@@ -54,6 +64,17 @@ protected:
 
 private:
 	friend class FPDMapPingServerTest;
+	friend class FPDMapQuestTabsTest;
+	void SelectTab(bool bQuests);
+	void RefreshQuests();
+	static TArray<FPDMapQuestEntry> BuildQuestEntries(const FPDServiceRuntimeState& State, const UDataTable* Table);
+	float GetQuestMaxScroll() const;
+	bool bQuestTab = false;
+	bool bQuestsAvailable = false;
+	float QuestScroll = 0.f;
+	int64 QuestRevision = INDEX_NONE;
+	TWeakObjectPtr<UPDServiceComponent> QuestService;
+	TArray<FPDMapQuestEntry> QuestEntries;
 
 	/** Image pixels → local units at the current zoom. Zoom 1 fits the whole image with a margin. */
 	float GetScale() const;

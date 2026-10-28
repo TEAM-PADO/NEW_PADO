@@ -1,0 +1,157 @@
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Misc/AutomationTest.h"
+#include "Engine/DataTable.h"
+#include "Engine/World.h"
+#include "Engine/TextureRenderTarget2D.h"
+#include "ImageUtils.h"
+#include "Misc/App.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "HAL/FileManager.h"
+#include "Serialization/BufferArchive.h"
+#include "Slate/WidgetRenderer.h"
+#if WITH_EDITOR
+#include "TextureCompiler.h"
+#endif
+#include "Map/PDMapData.h"
+#include "NPC/Service/Struct/PDServiceQuestData.h"
+#include "NPC/Service/Struct/PDServiceRuntimeState.h"
+#include "NPC/Service/PDServiceComponent.h"
+#include "Engine/LocalPlayer.h"
+#include "GameFramework/PlayerController.h"
+#include "UObject/UnrealType.h"
+#include "Tests/PDTestWorldUtils.h"
+#include "UI/Map/PDMapScreenWidget.h"
+#include "UI/NPC/Service/PDServiceViewModel.h"
+#include "UI/PDUISettings.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDMapQuestTabsTest, "PADO.UI.Map.QuestTabs",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPDMapQuestTabsTest::RunTest(const FString&)
+{
+	UDataTable* Table = NewObject<UDataTable>();
+	Table->RowStruct = FPDServiceQuestData::StaticStruct();
+	FPDServiceQuestData Row;
+	Row.TitleKey = TEXT("Quest.Quest_FirstAmmo.Title");
+	FPDServiceQuestItem Material;
+	Material.ItemId = TEXT("Item.Id.Material.Gunpowder");
+	Material.Count = 5;
+	Row.Materials.Add(Material);
+	Table->AddRow(TEXT("Active"), Row);
+	Row.TitleKey = TEXT("Quest.Quest_FirstCore.Title");
+	Table->AddRow(TEXT("Completed"), Row);
+	Table->AddRow(TEXT("NotAccepted"), Row);
+	FPDServiceRuntimeState State;
+	State.AcceptedQuests = {TEXT("Completed"), TEXT("Active"), TEXT("Unknown"), TEXT("Active")};
+	State.CompletedQuests = {TEXT("Completed")};
+	const TArray<FPDMapQuestEntry> Names = UPDMapScreenWidget::BuildQuestEntries(State, Table);
+	TestEqual(TEXT("Only accepted, unfinished, defined quests; no duplicates"), Names.Num(), 1);
+	if (Names.Num() == 1)
+	{
+		TestEqual(TEXT("Uses the existing quest title"), Names[0].Title.ToString(), UPDServiceViewModel::Text(TEXT("Quest.Quest_FirstAmmo.Title")).ToString());
+		TestEqual(TEXT("The required material is shown below the title"), Names[0].Objectives.Num(), 1);
+		if (Names[0].Objectives.Num() == 1)
+		{
+			const FString Goal = Names[0].Objectives[0].ToString();
+			TestTrue(TEXT("Goal includes the existing item name"), Goal.Contains(UPDServiceViewModel::Text(TEXT("Item.Item.Id.Material.Gunpowder")).ToString()));
+			TestTrue(TEXT("Goal includes the required quantity"), Goal.Contains(FText::AsNumber(5).ToString()));
+		}
+	}
+	FPDServiceQuestData MultiRow = Row;
+	Material.ItemId = TEXT("Item.Id.Material.ScrapMetal");
+	Material.Count = 4;
+	MultiRow.Materials.Add(Material);
+	Table->AddRow(TEXT("MultipleMaterials"), MultiRow);
+	FPDServiceRuntimeState MultiState;
+	MultiState.AcceptedQuests = {TEXT("MultipleMaterials")};
+	const TArray<FPDMapQuestEntry> MultiEntries = UPDMapScreenWidget::BuildQuestEntries(MultiState, Table);
+	if (TestEqual(TEXT("Multiple-material quest is included"), MultiEntries.Num(), 1))
+		TestEqual(TEXT("Every required material has its own goal line"), MultiEntries[0].Objectives.Num(), 2);
+	MultiRow.Materials.Reset();
+	MultiRow.AcceptLineKey = TEXT("Quest.Quest_FirstCore.Accept");
+	Table->AddRow(TEXT("DescriptionGoal"), MultiRow);
+	MultiState.AcceptedQuests = {TEXT("DescriptionGoal")};
+	const TArray<FPDMapQuestEntry> DescriptionEntries = UPDMapScreenWidget::BuildQuestEntries(MultiState, Table);
+	if (TestEqual(TEXT("Non-material quest is included"), DescriptionEntries.Num(), 1))
+		TestTrue(TEXT("Non-material quest retains its authored instruction"), DescriptionEntries[0].Objectives[0].ToString().Contains(
+			UPDServiceViewModel::Text(TEXT("Quest.Quest_FirstCore.Accept")).ToString()));
+	TestTrue(TEXT("No quest table is safe"), UPDMapScreenWidget::BuildQuestEntries(State, nullptr).IsEmpty());
+	TestTrue(TEXT("No accepted quests is empty"), UPDMapScreenWidget::BuildQuestEntries(FPDServiceRuntimeState(), Table).IsEmpty());
+
+	FWorldContext* Context = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateTestWorld(Context);
+	if (!TestNotNull(TEXT("World"), World)) return false;
+	APlayerController* Controller = World->SpawnActor<APlayerController>();
+	// This lightweight world skips PostInitializeComponents, which normally registers controllers.
+	World->AddController(Controller);
+	ULocalPlayer* Player = NewObject<ULocalPlayer>(GEngine);
+	Player->PlayerController = Controller;
+	Controller->Player = Player;
+	Controller->SetAsLocalPlayerController();
+	UPDServiceComponent* Service = NewObject<UPDServiceComponent>(Controller);
+	Controller->AddInstanceComponent(Service);
+	Service->RegisterComponent();
+	auto* Runtime = FindFProperty<FStructProperty>(UPDServiceComponent::StaticClass(), TEXT("RuntimeState"))->ContainerPtrToValuePtr<FPDServiceRuntimeState>(Service);
+	*Runtime = State;
+	Runtime->Revision = 1;
+	*FindFProperty<FSoftObjectProperty>(UPDServiceComponent::StaticClass(), TEXT("ServiceQuests"))->ContainerPtrToValuePtr<TSoftObjectPtr<UDataTable>>(Service) = Table;
+	UPDMapScreenWidget* Screen = CreateWidget<UPDMapScreenWidget>(Controller);
+	if (!TestNotNull(TEXT("Screen"), Screen)) { PDTestWorldUtils::DestroyTestWorld(World); return false; }
+	TestEqual(TEXT("Widget resolves its local owning controller"), Screen->GetOwningPlayer(), Controller);
+	const TSharedRef<SWidget> Slate = Screen->TakeWidget();
+	const FGeometry Geometry = FGeometry::MakeRoot(FVector2D(1600, 900), FSlateLayoutTransform());
+	const auto Click = [&](FVector2D Position)
+	{
+		Screen->NativeOnMouseButtonDown(Geometry, FPointerEvent(0, Position, Position,
+			{EKeys::LeftMouseButton}, EKeys::LeftMouseButton, 0.f, FModifierKeysState()));
+	};
+	Click({220, 40});
+	TestTrue(TEXT("Quest tab works even without a map asset"), Screen->bQuestTab);
+	TestEqual(TEXT("Quest tab reads the owning player's accepted quests"), Screen->QuestEntries.Num(), 1);
+	Click({800, 450});
+	TestFalse(TEXT("Quest list cannot start a map drag"), Screen->bDragging);
+	const float Zoom = Screen->GetZoom();
+	Screen->NativeOnMouseWheel(Geometry, FPointerEvent(0, FVector2D(800, 450), FVector2D(800, 450),
+		TSet<FKey>(), EKeys::Invalid, 2.f, FModifierKeysState()));
+	TestEqual(TEXT("Quest scrolling does not zoom the map"), Screen->GetZoom(), Zoom);
+	Click({80, 40});
+	TestFalse(TEXT("Map tab restores map view"), Screen->bQuestTab);
+	TestFalse(TEXT("Tab selection does not start a map drag"), Screen->bDragging);
+	const UPDMapData* CityMap = LoadObject<UPDMapData>(nullptr, TEXT("/Game/PADO/UI/Map/DA_Map_RuinedCity.DA_Map_RuinedCity"));
+	if (TestNotNull(TEXT("Ruined city map data"), CityMap))
+	{
+		TestTrue(TEXT("City map has valid coordinate calibration"), CityMap->IsValidMap());
+		TestEqual(TEXT("City map targets the raid level"), CityMap->Level.ToSoftObjectPath().GetLongPackageName(), FString(TEXT("/Game/PADO/Levels/L_Raid_RuinedCity")));
+		TestNotNull(TEXT("City map image"), CityMap->Image.LoadSynchronous());
+#if WITH_EDITOR
+		if (UTexture2D* Texture = CityMap->Image.LoadSynchronous()) FTextureCompilingManager::Get().FinishCompilation({Texture});
+#endif
+		TestTrue(TEXT("City map is registered for runtime lookup"), GetDefault<UPDUISettings>()->Maps.ContainsByPredicate(
+			[CityMap](const TSoftObjectPtr<UPDMapData>& Entry) { return Entry.ToSoftObjectPath() == FSoftObjectPath(CityMap); }));
+		Screen->SetMap(CityMap);
+	}
+	if (FApp::CanEverRender())
+	{
+		const FString Directory = FPaths::ProjectSavedDir() / TEXT("Automation/Map");
+		IFileManager::Get().MakeDirectory(*Directory, true);
+		FWidgetRenderer Renderer(false);
+		const auto Capture = [&](const TCHAR* Filename)
+		{
+			FBufferArchive Bytes;
+			UTextureRenderTarget2D* Target = Renderer.DrawWidget(Slate, FVector2D(1600, 900));
+			TestTrue(TEXT("Tab screenshot saved"), Target && FImageUtils::ExportRenderTarget2DAsPNG(Target, Bytes)
+				&& FFileHelper::SaveArrayToFile(Bytes, *(Directory / Filename)));
+		};
+		Capture(TEXT("RuinedCityMapScreen.png"));
+		Screen->SelectTab(true);
+		Capture(TEXT("QuestTab.png"));
+		Runtime->AcceptedQuests.Reset();
+		++Runtime->Revision;
+		Screen->RefreshQuests();
+		TestTrue(TEXT("A newer owner state removes finished quests from the open tab"), Screen->QuestEntries.IsEmpty());
+		Capture(TEXT("QuestTabEmpty.png"));
+	}
+	PDTestWorldUtils::DestroyTestWorld(World);
+	return true;
+}
+#endif
