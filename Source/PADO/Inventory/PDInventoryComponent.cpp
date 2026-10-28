@@ -167,6 +167,7 @@ void UPDInventoryComponent::InitializeComponent()
 		State.Equipment = FPDItemContainer(EquipmentSlotCount, FPDItemContainer::UnlimitedWeight);
 		State.Quickslots.Init(FGameplayTag(), QuickslotCount);
 		State.Stash = FPDItemContainer(StashSlotCapacity, FPDItemContainer::UnlimitedWeight);
+		State.SafePocket = FPDItemContainer(1, FPDItemContainer::UnlimitedWeight);
 	}
 }
 
@@ -981,6 +982,7 @@ FPDPersonalItemSnapshot UPDInventoryComponent::MakeSnapshot() const
 	Snapshot.Equipment = Current.Equipment.GetEntries();
 	Snapshot.Quickslots = Current.Quickslots;
 	Snapshot.Stash = Current.Stash.GetEntries();
+	Snapshot.SafePocket = Current.SafePocket.GetEntries();
 	return Snapshot;
 }
 
@@ -997,7 +999,8 @@ bool UPDInventoryComponent::ValidateSnapshot(const FPDPersonalItemSnapshot& Snap
 	TSet<FGuid> SeenIds;
 	if (!PDInventory::CollectUniqueIds(Inventory.GetEntries(), SeenIds, OutError) ||
 		!PDInventory::CollectUniqueIds(Equipment.GetEntries(), SeenIds, OutError) ||
-		!PDInventory::CollectUniqueIds(Stash.GetEntries(), SeenIds, OutError))
+		!PDInventory::CollectUniqueIds(Stash.GetEntries(), SeenIds, OutError) ||
+		!PDInventory::CollectUniqueIds(Plan.SafePocket.GetEntries(), SeenIds, OutError))
 	{
 		return false;
 	}

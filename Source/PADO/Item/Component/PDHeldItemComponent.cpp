@@ -42,6 +42,7 @@ bool UPDHeldItemComponent::ConfigureAttachment(
 	}
 
 	RuntimeAttachmentComponent = NewAttachmentComponent;
+	AttachmentComponent.OverrideComponent = NewAttachmentComponent;
 	HandSocketName = NewHandSocketName;
 	return true;
 }
@@ -547,28 +548,24 @@ USceneComponent* UPDHeldItemComponent::ResolveAttachmentComponent(
 		return nullptr;
 	}
 
-	// 아이템이 소켓을 덮어쓰면 캐시된 컴포넌트가 그 소켓을 갖고 있지 않을 수 있다.
-	if (IsValid(RuntimeAttachmentComponent) &&
-		RuntimeAttachmentComponent->DoesSocketExist(SocketName))
-	{
-		return RuntimeAttachmentComponent;
-	}
-
 	AActor* Holder = GetOwner();
 	if (!Holder)
 	{
 		return nullptr;
 	}
 
-	if (USceneComponent* ExplicitComponent =
-		Cast<USceneComponent>(AttachmentComponent.GetComponent(Holder)))
+	// An explicit Body selection is authoritative. A missing socket must not
+	// silently attach the weapon to the hidden mannequin or an equipment mesh.
+	if (!AttachmentComponent.ComponentProperty.IsNone() || !AttachmentComponent.PathToComponent.IsEmpty() ||
+		AttachmentComponent.OtherActor.IsValid() || AttachmentComponent.OverrideComponent.IsValid())
 	{
-		// 비어 있는 FComponentReference는 Owner의 RootComponent를 반환할 수 있다.
-		// 실제 소켓을 제공할 때만 명시적 설정으로 채택한다.
-		if (ExplicitComponent->DoesSocketExist(SocketName))
-		{
-			return ExplicitComponent;
-		}
+		USceneComponent* ExplicitComponent = Cast<USceneComponent>(AttachmentComponent.GetComponent(Holder));
+		return IsValid(ExplicitComponent) && ExplicitComponent->DoesSocketExist(SocketName) ? ExplicitComponent : nullptr;
+	}
+
+	if (IsValid(RuntimeAttachmentComponent) && RuntimeAttachmentComponent->DoesSocketExist(SocketName))
+	{
+		return RuntimeAttachmentComponent;
 	}
 
 	// 별도 Configure 호출 없이 컴포넌트만 붙여도 동작하도록, 같은 이름의

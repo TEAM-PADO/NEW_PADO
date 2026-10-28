@@ -43,6 +43,7 @@ class PADO_API UPDInventorySlotGridWidget : public UPDInventoryPartWidget
 
 public:
 	void SetScreen(UPDInventoryScreenWidget* InScreen);
+	void RefreshSafePocket(const UPDInventoryComponent& Inventory, float InCellSize);
 
 	/**
 	 * 인벤토리 내용으로 칸과 타일을 다시 그린다. ReservedQuantities(칸 번호 → 수량)가 있으면 그만큼 빼고 그린다
@@ -172,6 +173,7 @@ private:
 
 	/** 상자·시체 내용을 그리는 격자다. 놓으면 그 컨테이너에 넣는다. */
 	bool bContainerGrid = false;
+	bool bSafePocketGrid = false;
 	float CellSize = 64.0f;
 	int32 BuiltSlotCount = INDEX_NONE;
 	int32 BuiltColumns = INDEX_NONE;

@@ -2,7 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameplayTagContainer.h"
-#include "PADO/AbilitySystem/Fragment/PDActionFragment.h"
+#include "PADO/Item/Fragment/PDConsumeFragment.h"
 #include "PDConsumeInventoryItemFragment.generated.h"
 
 class UPDInventoryComponent;
@@ -15,7 +15,7 @@ class UPDInventoryComponent;
  * 퀵슬롯의 마지막 아이템은 손을 비우며 Ability도 회수하므로 완료 Hook(OnComplete)의 마지막에 둔다.
  */
 UCLASS(EditInlineNew, DefaultToInstanced, meta = (DisplayName = "Consume Inventory Item"))
-class PADO_API UPDConsumeInventoryItemFragment : public UPDActionFragment
+class PADO_API UPDConsumeInventoryItemFragment : public UPDConsumeFragment
 {
 	GENERATED_BODY()
 
@@ -29,11 +29,13 @@ public:
 	virtual bool CanExecute(
 		const FPDActionExecutionContext& Context,
 		FString& OutError) const override;
-	virtual bool Execute(const FPDActionExecutionContext& Context) const override;
 
 	/** 한 번에 쓰는 개수다. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Settings", meta = (ClampMin = "1"))
 	int32 Quantity = 1;
+
+protected:
+	virtual bool Consume(const FPDActionExecutionContext& Context) const override;
 
 private:
 	/** 사용자의 인벤토리와 쓸 종류다. 찾지 못하면 false다. */

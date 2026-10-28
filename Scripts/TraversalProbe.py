@@ -6,16 +6,23 @@ import unreal
 BASE=Path(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_saved_dir()))/'ParkourPort'
 BASE.mkdir(parents=True,exist_ok=True)
 
-def start(label='Standalone',include_rejection=False,only_cases=None):
+def start(label='Standalone',include_rejection=False,only_cases=None,sample_interval=0.04,owner_mode=None):
     assert getattr(unreal,'_pd_suite_handle',None) is None,'Probe already running'
     # Uncooked editor databases build asynchronously on first use. Prepare them without running a pose query.
-    chooser=unreal.load_asset('/Game/PADO/GASP/Characters/UEFN_Mannequin/Animations/Traversal/CHT_TraversalMontages_CMC')
+    definition=unreal.load_asset('/Game/PADO/GASP/Traversal/DA_PDTraversal_Default')
+    chooser=definition.get_editor_property('MontageChooser')
     assert unreal.PDTraversalEditorLibrary.prepare_traversal_chooser(chooser)>0,'Traversal search indexes failed to build'
     initial=json.loads(unreal.TPSPortTestLibrary.capture_pie_state())
     worlds=initial['worlds']
-    client_world=next((w for w in worlds if w['net_mode']=='Client'),worlds[0])
+    client_world=next(w for w in worlds if w['net_mode']==owner_mode) if owner_mode else next((w for w in worlds if w['net_mode']=='Client'),worlds[0])
     owner_info=next(p for p in client_world['pawns'] if p['locally_controlled'])
     owner=unreal.find_object(None,owner_info['path'])
+    controller=owner.get_controller()
+    controller.reset_ignore_input_flags()
+    controller.set_control_rotation(unreal.Rotator())
+    input_subsystem=unreal.get_default_object(unreal.load_class(None,'/Script/Engine.SubsystemBlueprintLibrary')).call_method(
+        'GetLocalPlayerSubsystem',args=(controller,unreal.EnhancedInputLocalPlayerSubsystem.static_class()))
+    move_action=controller.get_editor_property('MoveAction')
     identity=int(owner.get_editor_property('player_state').get_editor_property('player_id'))
     def player_identity(info):
         pawn=unreal.find_object(None,info['path'])
@@ -38,6 +45,9 @@ def start(label='Standalone',include_rejection=False,only_cases=None):
     cases=[{'name':'Hurdle','lane':0,'depth':50,'expected':'Hurdle','duration':3.8},
            {'name':'Mantle','lane':1,'depth':220,'expected':'Mantle','duration':3.8},
            {'name':'Climb','lane':2,'depth':220,'expected':'Mantle','duration':5.8},
+           {'name':'MantleInputBlendOut','lane':1,'depth':220,'expected':'Mantle','duration':3.8,'move_during':True},
+           {'name':'ClimbInputBlendOut','lane':2,'depth':220,'expected':'Mantle','duration':5.8,'move_during':True},
+           {'name':'CancelClimb','lane':2,'depth':220,'expected':'Mantle','duration':4.8},
            {'name':'Vault','lane':3,'depth':50,'expected':'Vault','duration':3.8},
            {'name':'MovableFallback','lane':4,'depth':50,'expected':None,'duration':2.8},
            {'name':'BlockedFallback','lane':5,'depth':50,'expected':None,'duration':2.8},
@@ -53,6 +63,7 @@ def start(label='Standalone',include_rejection=False,only_cases=None):
     if only_cases: cases=[c for c in cases if c['name'] in only_cases]
     result={'label':label,'initial_worlds':[{'mode':w['net_mode'],'id':w['pie_instance']} for w in worlds],'cases':[],'errors':[]}
     state={'index':-1,'phase':'next','started':0,'sample_at':0,'pressed':False,'repeated':False,'cancelled':False,'removed':False,'restored':False}
+    unreal._pd_traversal_probe_state=state
 
     def snapshot():
         values=[]
@@ -87,6 +98,25 @@ def start(label='Standalone',include_rejection=False,only_cases=None):
         report['max_final_position_error_cm']=round(max(errors),3)
         if case['name'] in ('Hurdle','Vault'): report['crossed_obstacle']=server_final['x']>case['depth']/2
         if case['name'] in ('Mantle','Climb'): report['on_top']=server_final['z']>(250 if case['name']=='Climb' else 100)+80
+        normal_grounded=case['name'] in ('Hurdle','Mantle','Climb','MantleInputBlendOut','ClimbInputBlendOut','RepeatedJump','AfterKnockback','AfterRejection','AirCatch')
+        if normal_grounded:
+            exits=[]
+            for ident,mode,role,pawn in observations:
+                if role=='SimulatedProxy': continue
+                peer=[(s['t'],v) for s in samples for v in s['worlds'] if v['world']==ident]
+                first=next((i for i,(_,v) in enumerate(peer) if v['active']),None)
+                tail=peer[first:] if first is not None else []
+                exits.append({'world':ident,'role':role,
+                    'first_exit_mode':next((v['movement_mode'] for _,v in tail if not v['active']),None),
+                    'falling_samples':sum(v['movement_mode']==3 for _,v in tail),
+                    'landing_samples':sum(v.get('just_landed',False) for _,v in tail),
+                    'max_grounded_floor_distance':max((v.get('floor_distance',0) for _,v in tail if not v['active'] and v['movement_mode']==1),default=0)})
+            report['grounded_exits']=exits
+            report['no_extra_fall_or_landing']=bool(exits) and all(e['first_exit_mode']==1 and e['falling_samples']==0 and e['landing_samples']==0 for e in exits)
+        if case['name']=='CancelClimb':
+            report['cancelled_in_air']=state['cancelled'] and any(not v['active'] and v['movement_mode']==3 for v in own)
+        if case['name']=='Vault':
+            report['airborne_exit_preserved']=any(not v['active'] and v['movement_mode']==3 for v in own)
         if case['name']=='RepeatedJump': report['sequence_count']=len({v['sequence'] for v in own if v['active']})
         if case['name']=='AirCatch': report['catch_montage_seen']=any(v['active'] and 'Catch' in v['montage'] for v in auth)
         if case['name']=='Death': report['dead_on_all_peers']=all(not v['alive'] for v in final)
@@ -95,6 +125,8 @@ def start(label='Standalone',include_rejection=False,only_cases=None):
         if case['expected']: checks.append(report['observer_saw_traversal'])
         else: checks.extend([report['ordinary_jump_seen'],not report['server_started_traversal']])
         for key in ('crossed_obstacle','on_top'): 
+            if key in report: checks.append(report[key])
+        for key in ('no_extra_fall_or_landing','cancelled_in_air','airborne_exit_preserved'):
             if key in report: checks.append(report[key])
         if case['name']=='RepeatedJump': checks.append(report['sequence_count']==1)
         if case['name']=='AirCatch': checks.append(report['catch_montage_seen'])
@@ -107,8 +139,9 @@ def start(label='Standalone',include_rejection=False,only_cases=None):
 
     def tick(delta):
         try:
-            now=time.monotonic()
+            now=owner.get_game_time_since_creation()
             if state['phase']=='next':
+                input_subsystem.inject_input_vector_for_action(move_action,unreal.Vector(),[],[])
                 state['index']+=1
                 if state['index']>=len(cases):
                     result['passed']=all(c['passed'] for c in result['cases']) and not result['errors']
@@ -116,6 +149,7 @@ def start(label='Standalone',include_rejection=False,only_cases=None):
                     unreal.unregister_slate_post_tick_callback(unreal._pd_suite_handle);unreal._pd_suite_handle=None
                     print('PARKOUR_SUITE_FINISHED',label,result['passed']);return
                 case=cases[state['index']]
+                state['case']=case['name']
                 for _,_,_,pawn in observations:
                     pawn.get_component_by_class(unreal.PDTraversalComponent).cancel_traversal()
                     pawn.get_component_by_class(unreal.PDTraversalComponent).release_jump()
@@ -133,6 +167,10 @@ def start(label='Standalone',include_rejection=False,only_cases=None):
                 write();return
             case=cases[state['index']]
             elapsed=now-state['started']
+            # Hold actual movement only until the authored blend-out starts; do not
+            # run off the far edge and mistake that later fall for the traversal exit.
+            moving=case.get('move_during',False) and owner.get_component_by_class(unreal.PDTraversalComponent).is_traversing()
+            input_subsystem.inject_input_vector_for_action(move_action,unreal.Vector(0,1 if moving else 0,0),[],[])
             if state['phase']=='settle':
                 if elapsed<0.9:return
                 if case['name']=='AirCatch':
@@ -153,6 +191,9 @@ def start(label='Standalone',include_rejection=False,only_cases=None):
                 request=unreal.PDKnockbackRequest(direction=unreal.Vector(-1,0,0),horizontal_speed=300,vertical_speed=300)
                 assert authority.get_component_by_class(unreal.PDKnockbackComponent).apply_knockback(request)
                 state['cancelled']=True
+            if case['name']=='CancelClimb' and elapsed>0.9 and not state['cancelled']:
+                authority.get_component_by_class(unreal.PDTraversalComponent).cancel_traversal()
+                state['cancelled']=True
             if case['name']=='Death' and elapsed>0.3 and not state['cancelled']:
                 report=result['cases'][-1]
                 expected_observers={i for i,m,r,p in observations if r=='SimulatedProxy'}
@@ -172,7 +213,7 @@ def start(label='Standalone',include_rejection=False,only_cases=None):
                     state['obstacle']=obstacle;obstacle.set_actor_enable_collision(False);state['removed']=True
                 if elapsed>0.8 and state['removed'] and not state['restored']:
                     state['obstacle'].set_actor_enable_collision(True);state['restored']=True
-            if elapsed-state['sample_at']>=0.04:
+            if elapsed-state['sample_at']>=sample_interval:
                 result['cases'][-1]['samples'].append({'t':round(elapsed,3),'worlds':snapshot()});state['sample_at']=elapsed
             if elapsed>=case['duration']:
                 if state['pressed']:press(False)

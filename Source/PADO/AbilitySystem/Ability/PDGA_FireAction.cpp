@@ -13,6 +13,7 @@
 #include "PADO/AbilitySystem/Fragment/PDActionExecutionContext.h"
 #include "PADO/AbilitySystem/Interface/PDAimStateProvider.h"
 #include "PADO/AbilitySystem/Struct/PDActionHookStruct.h"
+#include "PADO/AbilitySystem/Rules/PDCampRules.h"
 #include "PADO/AbilitySystem/Rules/PDUserValueRules.h"
 #include "PADO/AbilitySystem/Tag/PDAbilityGameplayTags.h"
 #include "PADO/AbilitySystem/Targeting/PDActionTargeting.h"
@@ -438,8 +439,9 @@ EPDFireShotOutcome UPDGA_FireAction::TryFireLocalShot()
 		return EPDFireShotOutcome::Fired;
 	}
 
-	// 서버가 처리할 때까지 이 발만큼 탄약을 빼고 보여 주고 판정한다.
-	if (UPDWeaponMagazineComponent* Magazine = SourceMagazine.Get())
+	// 서버가 처리할 때까지 이 발만큼 탄약을 빼고 보여 주고 판정한다. 비용을 면제받으면(캠프) 서버도 빼지 않는다.
+	UPDWeaponMagazineComponent* Magazine = SourceMagazine.Get();
+	if (Magazine && !PDCampRules::WaivesConsumption(GetAvatarActorFromActorInfo()))
 	{
 		Magazine->RecordLocalShot(GetCurrentAbilitySpecHandle(), Shot.ShotIndex);
 	}
