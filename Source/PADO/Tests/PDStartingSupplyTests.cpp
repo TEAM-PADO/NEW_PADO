@@ -60,6 +60,18 @@ bool FPDStartingSupplyAtomicTest::RunTest(const FString& Parameters)
 	FPDItemContainer Small(1, 0);
 	TestFalse(TEXT("Not enough slots rejects whole supply"), Supply->TryPopulate(4, *Catalog, Small, Error));
 	TestTrue(TEXT("No partial supply on slot failure"), Small.IsEmpty());
+	FPDItemContainer PartiallyFull(2, 0);
+	const FPDItemInstance ExistingAmmo = FPDItemInstance::MakeNew(Ammo, 30);
+	TestEqual(TEXT("Existing ammo fits"), PartiallyFull.TryAddAll(ExistingAmmo, *Catalog), EPDItemContainerResult::Success);
+	TestFalse(TEXT("Partial ammo refill cannot commit any supply"), Supply->TryPopulate(1, *Catalog, PartiallyFull, Error));
+	TestEqual(TEXT("Existing ammo quantity survives failed supply"), PartiallyFull.CountByItemId(Ammo), 30);
+	TestEqual(TEXT("Earlier weapon grant is rolled back"), PartiallyFull.CountByItemId(Weapon), 0);
+	TestEqual(TEXT("Existing slots survive failed supply"), PartiallyFull.GetUsedSlotCount(), 1);
+	TestTrue(TEXT("Existing item identity and state survive failed supply"),
+		PartiallyFull.GetEntries()[0].Item == ExistingAmmo);
+	FPDItemContainer WeightLimited(12, 1.5f);
+	TestFalse(TEXT("Partial addition due to weight rejects whole supply"), Supply->TryPopulate(1, *Catalog, WeightLimited, Error));
+	TestTrue(TEXT("No partial supply on weight failure"), WeightLimited.IsEmpty());
 	TestFalse(TEXT("Zero participants rejected"), Supply->TryPopulate(0, *Catalog, Small, Error));
 	TestFalse(TEXT("Five participants rejected"), Supply->TryPopulate(5, *Catalog, Small, Error));
 	FPDItemContainer Empty(12, 0);

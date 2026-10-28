@@ -95,28 +95,21 @@ void UPDLootTable::AddEntryResult(
 		return;
 	}
 
-	// 빈 종류/미등록 종류는 추출 난수도 소비하지 않는다.
-	if (!Entry.ItemId.IsValid() || !Catalog.FindDefinition(Entry.ItemId)) return;
-	const int32 MinCount = FMath::Max(Entry.MinCount, 1);
-	const int32 Count = Random.RandRange(MinCount, FMath::Max(Entry.MaxCount, MinCount));
-	CreateItemStacks(Entry.ItemId, Count, Catalog, OutItems);
-}
-
-void UPDLootTable::CreateItemStacks(const FGameplayTag ItemId, const int32 Quantity,
-	const UPDItemCatalog& Catalog, TArray<FPDItemInstance>& OutItems)
-{
 	// 빈 종류는 꽝이다.
-	const UPDItemDefinition* Definition = ItemId.IsValid() ? Catalog.FindDefinition(ItemId) : nullptr;
+	const UPDItemDefinition* Definition = Entry.ItemId.IsValid() ? Catalog.FindDefinition(Entry.ItemId) : nullptr;
 	if (!Definition)
 	{
 		return;
 	}
 
+	const int32 MinCount = FMath::Max(Entry.MinCount, 1);
+	const int32 Count = Random.RandRange(MinCount, FMath::Max(Entry.MaxCount, MinCount));
+
 	// 한 스택에 다 들어가지 않으면 최대 스택씩 나눠 만든다. 쌓지 않는 아이템은 하나씩이다.
 	const int32 StackSize = FMath::Max(Definition->MaxStackSize, 1);
-	for (int32 Remaining = Quantity; Remaining > 0; Remaining -= StackSize)
+	for (int32 Remaining = Count; Remaining > 0; Remaining -= StackSize)
 	{
-		OutItems.Add(FPDItemInstance::MakeNew(ItemId, FMath::Min(Remaining, StackSize)));
+		OutItems.Add(FPDItemInstance::MakeNew(Entry.ItemId, FMath::Min(Remaining, StackSize)));
 	}
 }
 
