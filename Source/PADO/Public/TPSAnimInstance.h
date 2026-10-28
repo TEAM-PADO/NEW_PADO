@@ -23,6 +23,9 @@ class UAnimSequenceBase;
 class ACharacter;
 class UTPSAnimationProfile;
 class UChooserTable;
+class APDWorldItemActor;
+class USkeletalMeshComponent;
+class USkeletalMesh;
 
 /** Game animation instance: input snapshot, locomotion calculations and weapon presentation. */
 UCLASS(Blueprintable, BlueprintType, Transient)
@@ -91,9 +94,47 @@ public:
 	UPROPERTY(Transient, BlueprintReadOnly, Category = "TPS|Animation")
 	float TPSAimWeight = 0.0f;
 
+	/** Weight of the Hold layers' weapon arms: 0 while the playing clip's database already holds the weapon, otherwise 1. */
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "TPS|Animation")
+	float TPSHoldArmsWeight = 1.0f;
+
+	/** Database tag declaring that its clips already hold the weapon, so the Hold layers leave their arms. */
+	UFUNCTION(BlueprintPure, Category="TPS|Animation")
+	static FName GetWeaponBodyDatabaseTag();
+
 	/** Cached profile weight; the graph additionally applies its reload/hand-release curves. */
 	UPROPERTY(Transient, BlueprintReadOnly, Category = "TPS|Animation")
 	float TPSLeftHandIKWeight = 0.0f;
+
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "TPS|Animation|Hand IK")
+	float TPSRightHandIKWeight = 0.0f;
+
+	/** Cached in right-hand space; the rig uses the current evaluated hand_r pose. */
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "TPS|Animation|Hand IK")
+	FTransform TPSLeftHandTargetRelative = FTransform::Identity;
+
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "TPS|Animation|Hand IK")
+	FTransform TPSRightHandOffset = FTransform::Identity;
+
+	/** Socket selected by presentation logic. None releases the left hand. */
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "TPS|Animation|Hand IK")
+	FName ActiveLeftHandGrip = NAME_None;
+
+	/** Override this on the source AnimBP to select other named weapon grips. Game thread only. */
+	UFUNCTION(BlueprintNativeEvent, BlueprintPure, Category = "TPS|Animation|Hand IK")
+	FName SelectLeftHandGrip() const;
+	virtual FName SelectLeftHandGrip_Implementation() const;
+
+	/** Action logic may select any socket name, including None to release. Clear when the action ends/cancels. */
+	UFUNCTION(BlueprintCallable, Category = "TPS|Animation|Hand IK")
+	void SetLeftHandGripOverride(FName GripName);
+
+	UFUNCTION(BlueprintCallable, Category = "TPS|Animation|Hand IK")
+	void ClearLeftHandGripOverride();
+
+	/** Duration for a grip change and for acquiring/releasing a grip. Zero switches immediately. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "TPS|Animation|Hand IK", meta = (ClampMin = "0", Units = "s"))
+	float LeftHandGripBlendTime = 0.15f;
 
     // Names and types intentionally match the sample's serialized property bindings.
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="TPS|Locomotion") FTransform CharacterTransform;
@@ -225,6 +266,19 @@ public:
     UFUNCTION(BlueprintPure, Category="TPS|AnimGraph", meta=(BlueprintThreadSafe)) bool TPSIsCurrentAnimationAlmostComplete() const;
 
 private:
+	void ResetHandGripState();
+	void SynchronizeHandGripContext(const APDWorldItemActor* Item, const USkeletalMeshComponent* AttachmentMesh);
+	void UpdateWeaponHandIK(float DeltaSeconds, const APDWorldItemActor* Item,
+		const USkeletalMeshComponent* AttachmentMesh, bool bFullBodyAction);
+	TWeakObjectPtr<const APDWorldItemActor> PreviousGripItem;
+	TWeakObjectPtr<const USkeletalMeshComponent> PreviousGripBody;
+	TWeakObjectPtr<USkeletalMesh> PreviousGripBodyAsset;
+	FTransform LeftHandBlendStart = FTransform::Identity;
+	float LeftHandBlendElapsed = 0.0f;
+	bool bHasLeftHandTarget = false;
+	bool bLeftHandGripOverridden = false;
+	FName LeftHandGripOverride = NAME_None;
+
     // Only the sample's asset enum/UDS schema is reflected. All arithmetic above is native.
     // Bindings are rebuilt on initialization/reinstancing; workers only access this instance's values.
     struct FEnumBinding
@@ -275,4 +329,5 @@ private:
     void InitializeLocomotion();
 	TWeakObjectPtr<ACharacter> PreviousCharacter;
 	bool bHasPreviousState = false;
+	EPDHeldPose SearchedHeldPose = EPDHeldPose::Default;
 };

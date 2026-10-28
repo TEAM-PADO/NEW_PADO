@@ -43,7 +43,7 @@ bool UPDConsumeInventoryItemFragment::CanExecute(
 	return HasEnough(Context, OutError);
 }
 
-bool UPDConsumeInventoryItemFragment::Execute(const FPDActionExecutionContext& Context) const
+bool UPDConsumeInventoryItemFragment::Consume(const FPDActionExecutionContext& Context) const
 {
 	UPDInventoryComponent* Inventory = nullptr;
 	FGameplayTag ItemId;

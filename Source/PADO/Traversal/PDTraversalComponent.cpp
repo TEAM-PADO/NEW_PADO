@@ -250,6 +250,7 @@ bool UPDTraversalComponent::BeginAbility(UPDGA_Traversal* Ability, const FPDTrav
         if (bStartedCrouched && Movement->bWantsToCrouch && Movement->CanCrouchInCurrentState()) Movement->Crouch();
         return false;
     }
+    BindMontageBlendingOut(Body->GetMesh()->GetAnimInstance());
     Body->UnCrouch();
     if (bAuthority) Body->ForceNetUpdate();
     UE_LOG(LogPDTraversal, Log, TEXT("Start %s seq=%d authority=%d action=%d montage=%s height=%.1f depth=%.1f"),
@@ -294,8 +295,52 @@ void UPDTraversalComponent::ApplyLocalState(const FPDTraversalState& State)
     SetComponentTickInterval(0.f);
 }
 
-void UPDTraversalComponent::CleanupLocalState(bool bStopMontage)
+void UPDTraversalComponent::BindMontageBlendingOut(UAnimInstance* Anim)
 {
+    if (TraversalAnim.IsValid())
+        if (FAnimMontageInstance* Instance = TraversalAnim->GetMontageInstanceForID(TraversalMontageInstanceId))
+            if (Instance->OnMontageBlendingOutStarted.IsBoundToObject(this)) Instance->OnMontageBlendingOutStarted.Unbind();
+    TraversalMontageInstanceId = INDEX_NONE;
+    TraversalAnim = Anim;
+    if (Anim && LocalState.bActive)
+        if (FAnimMontageInstance* Instance = Anim->GetActiveInstanceForMontage(LocalState.Montage))
+        {
+            TraversalMontageInstanceId = Instance->GetInstanceID();
+            FOnMontageBlendingOutStarted Delegate;
+            Delegate.BindUObject(this, &ThisClass::OnMontageBlendingOut, TraversalMontageInstanceId, LocalState.Sequence);
+            Anim->Montage_SetBlendingOutDelegate(Delegate, LocalState.Montage);
+        }
+}
+
+void UPDTraversalComponent::OnMontageBlendingOut(UAnimMontage* Montage, bool bInterrupted, int32 InstanceId, int32 Sequence)
+{
+    // Root-motion replication can replace a playing instance of the same asset.
+    // A queued blend-out from that old instance must not terminate its replacement.
+    if (!LocalState.bActive || LocalState.Montage != Montage
+        || LocalState.Sequence != Sequence || TraversalMontageInstanceId != InstanceId) return;
+    if (TraversalAnim.IsValid())
+        if (const FAnimMontageInstance* Current = TraversalAnim->GetActiveInstanceForMontage(Montage);
+            Current && Current->GetInstanceID() != InstanceId)
+        {
+            BindMontageBlendingOut(TraversalAnim.Get());
+            return;
+        }
+    // CMC root-motion replication may stop/replace the observer's local instance
+    // before the durable traversal state arrives. Only the server ends that action.
+    if (GetOwner()->GetLocalRole() == ROLE_SimulatedProxy && ReplicatedState.bActive) return;
+    // GASP hands movement back on OnBlendOut, including authored input/force blend-outs.
+    // Montage_Stop reports those as interrupted too. Explicit cancellation unbinds us first.
+    if (RunningAbility.IsValid()) RunningAbility->FinishTraversal(false);
+    else CleanupLocalState(false, true);
+}
+
+void UPDTraversalComponent::CleanupLocalState(bool bStopMontage, bool bCompleted)
+{
+    if (LocalState.bActive)
+        UE_LOG(LogPDTraversal, Verbose, TEXT("Cleanup %s seq=%d completed=%d stop=%d role=%d replicated_active=%d"),
+            *GetOwner()->GetName(), LocalState.Sequence, bCompleted, bStopMontage, int32(GetOwner()->GetLocalRole()), ReplicatedState.bActive);
+    if (bCompleted) LastLocallyCompletedSequence = FMath::Max(LastLocallyCompletedSequence, LocalState.Sequence);
+    BindMontageBlendingOut(nullptr);
     APDCharacterBase* Character = Body.Get();
     if (Character)
     {
@@ -310,7 +355,12 @@ void UPDTraversalComponent::CleanupLocalState(bool bStopMontage)
         {
             Movement->bOrientRotationToMovement = bPreviousOrientRotation;
             Movement->bUseControllerDesiredRotation = bPreviousControllerRotation;
-            Movement->SetMovementMode(MOVE_Falling);
+            // Original AC_TraversalLogic: Hurdle/Mantle (including Climb) finish on
+            // the floor; Vault leaves the obstacle in the air. CMC restores the
+            // walking floor/base without manufacturing a falling/landing event.
+            const bool bGroundedExit = bCompleted
+                && (LocalState.Action == EPDTraversalAction::Hurdle || LocalState.Action == EPDTraversalAction::Mantle);
+            Movement->SetMovementMode(bGroundedExit ? MOVE_Walking : MOVE_Falling);
         }
         // Death can stop CMC before a root-motion-blocked replicated location is applied.
         // After stopping our montage, let the native path consume that cached server state.
@@ -334,8 +384,8 @@ void UPDTraversalComponent::EndAbility(UPDGA_Traversal* Ability, bool bCancelled
     const bool bUnconfirmedPrediction = bCancelled && GetOwner()->GetLocalRole() == ROLE_AutonomousProxy
         && ReplicatedState.Sequence != Sequence;
     if (GetOwner()->HasAuthority() && ReplicatedState.bActive)
-    { ReplicatedState.bActive = false; if (Body.IsValid()) Body->ForceNetUpdate(); }
-    CleanupLocalState(bCancelled);
+    { ReplicatedState.bActive = false; ReplicatedState.bCompleted = !bCancelled; if (Body.IsValid()) Body->ForceNetUpdate(); }
+    CleanupLocalState(bCancelled, !bCancelled);
     if (bUnconfirmedPrediction) FallbackJump(Sequence);
     UE_LOG(LogPDTraversal, Log, TEXT("End %s seq=%d cancelled=%d"), *GetOwner()->GetName(), Sequence, bCancelled);
 }
@@ -392,10 +442,11 @@ void UPDTraversalComponent::OnRep_State()
     {
         if (LocalState.bActive && LocalState.Sequence <= ReplicatedState.Sequence)
         {
-            // Actor state and GAS RPCs use different channels. Finish the owner's instance
-            // before dropping its reference, even if the GAS cancellation arrives later.
-            if (RunningAbility.IsValid()) RunningAbility->FinishTraversal(true);
-            CleanupLocalState(true);
+            // Actor state and GAS RPCs use different channels. Retain the server's
+            // normal/cancelled exit even when its state arrives before the GAS end.
+            UPDGA_Traversal* Ability = RunningAbility.Get();
+            CleanupLocalState(true, ReplicatedState.bCompleted);
+            if (Ability) Ability->FinishTraversal(!ReplicatedState.bCompleted);
         }
         return;
     }
@@ -416,6 +467,7 @@ void UPDTraversalComponent::OnRep_State()
     }
     else if (FMath::Abs(Anim->Montage_GetPosition(State.Montage) - Position) > 0.2f)
         Anim->Montage_SetPosition(State.Montage, Position);
+    BindMontageBlendingOut(Anim);
 }
 float UPDTraversalComponent::ServerTime() const
 {
@@ -427,6 +479,12 @@ void UPDTraversalComponent::TickComponent(float Delta, ELevelTick Type, FActorCo
     Super::TickComponent(Delta, Type, Function);
     BindAbilitySystem();
     TryDeferredFallbackJump();
+    // Referenced montage/obstacle objects and the PlayerState ASC can become ready
+    // after the initial state notification. Retry an unapplied authoritative action
+    // on observers, but never replay an instance that already finished locally.
+    if (GetOwner()->GetLocalRole() == ROLE_SimulatedProxy && ReplicatedState.bActive
+        && !LocalState.bActive && ReplicatedState.Sequence > LastLocallyCompletedSequence)
+        OnRep_State();
     if (!LocalState.bActive || !Body.IsValid()) return;
     UAnimInstance* Anim = Body->GetMesh()->GetAnimInstance();
     const EMovementMode Mode = Body->GetCharacterMovement()->MovementMode;
@@ -442,9 +500,14 @@ void UPDTraversalComponent::TickComponent(float Delta, ELevelTick Type, FActorCo
         Body->GetCharacterMovement()->SetMovementMode(MOVE_Flying);
     if (!Anim->Montage_IsPlaying(LocalState.Montage))
     {
-        if (RunningAbility.IsValid()) RunningAbility->FinishTraversal(false);
-        else CleanupLocalState(false);
+        if (GetOwner()->GetLocalRole() == ROLE_SimulatedProxy && ReplicatedState.bActive)
+            return;
+        else if (RunningAbility.IsValid()) RunningAbility->FinishTraversal(false);
+        else CleanupLocalState(false, true);
     }
+    else if (const FAnimMontageInstance* Instance = Anim->GetActiveInstanceForMontage(LocalState.Montage);
+        Instance && Instance->GetInstanceID() != TraversalMontageInstanceId)
+        BindMontageBlendingOut(Anim);
 }
 void UPDTraversalComponent::OnLifeStateChanged(EPDLifeState, EPDLifeState NewState)
 { if (NewState != EPDLifeState::Alive) { PendingFallbackSequence = 0; bJumpHeld = bJumpConsumed = false; CancelTraversal(); } }

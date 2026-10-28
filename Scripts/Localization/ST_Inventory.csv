@@ -5,6 +5,9 @@ Carried.WeightTitle,휴대품    {0}
 Base.Title,기본 인벤토리 · 기본 + 연구    {0}/{1}칸
 Base.UnlimitedTitle,기본 인벤토리 · 기본 + 연구    {0}칸
 Backpack.Title,가방    {0}/{1}칸
+SafePocket.Title,안전주머니  {0}/1칸
+SafePocket.Hint,무게 제외 · 사망 시 보존. 드래그로 이동·교환하며 Shift+드래그로 수량을 선택합니다. 우클릭으로 꺼낼 수량을 선택합니다.
+SafePocket.TransferTitle,안전주머니 아이템 이동
 Screen.Close,Esc 닫기
 Screen.Controls,드래그 이동    ·    더블클릭 빠른 이동    ·    우클릭 메뉴    ·    3–6 퀵슬롯 등록
 Equipment.Title,장비

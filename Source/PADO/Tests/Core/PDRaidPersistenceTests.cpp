@@ -94,6 +94,10 @@ namespace PDRaidPersistenceTests
 				Stashed.Item = FPDItemInstance::MakeNew(TAG_RaidMaterial, 4);
 				StashInstanceId = Stashed.Item.InstanceId;
 				Baseline.Stash.Add(Stashed);
+				FPDItemContainerEntry Protected = Carried;
+				Protected.Item = FPDItemInstance::MakeNew(TAG_RaidMaterial, 5);
+				SafePocketItem = Protected.Item;
+				Baseline.SafePocket.Add(Protected);
 				Test->TestTrue(TEXT("기존 복원 API로 휴대품·창고 구성"), Context.Inventory->ServerApplySnapshot(Baseline, Error));
 				Test->TestTrue(TEXT("고유 슬롯 생성"), Context.Writer->CreateProfile(OwnerId, SlotId, Error));
 				FPDProfileCheckpoint Seed;
@@ -143,6 +147,8 @@ namespace PDRaidPersistenceTests
 				Test->TestTrue(TEXT("미탈출 휴대품 복구 차단"), Recovered.Items.Inventory.IsEmpty() && Recovered.Items.Equipment.IsEmpty() && Recovered.Items.Quickslots.IsEmpty());
 				Test->TestFalse(TEXT("메모리 출격 기록 해제"), Recovered.ActiveRaidId.IsValid());
 				Test->TestEqual(TEXT("원래 창고 물품 유지"), Recovered.Items.Stash[0].Item.InstanceId, StashInstanceId);
+				Test->TestTrue(TEXT("미완료 출격 복구 파일에도 안전주머니 ID·수량 보존"),
+					Recovered.Items.SafePocket.Num() == 1 && Recovered.Items.SafePocket[0].Item == SafePocketItem);
 				Test->TestEqual(TEXT("복구한 출격 식별자 유지"), Recovered.ResolvedRaidId, RaidId);
 				Test->TestEqual(TEXT("미완료 출격 손실은 NPC 재화를 지우지 않음"), Recovered.NPCProgress.Money, int64(600));
 				Test->TestEqual(TEXT("손실 복구는 NPC 개정을 증가시키지 않음"), Recovered.NPCProgress.Revision, int64(10));
@@ -177,6 +183,8 @@ namespace PDRaidPersistenceTests
 				if (!Test->TestTrue(TEXT("탈출 저장의 인벤토리 복원"), Context.Reader->GetProfile().Items.Inventory.Num() == 1)) { return true; }
 				Test->TestFalse(TEXT("완료된 탈출을 강제 종료 실패로 오인하지 않음"), Context.Reader->DidRecoverUnfinishedRaid());
 				Test->TestEqual(TEXT("획득품 포함 탈출 물품 보존"), Context.Reader->GetProfile().Items.Inventory[0].Item.Quantity, 7);
+				Test->TestTrue(TEXT("탈출 파일에도 안전주머니 보존"), Context.Reader->GetProfile().Items.SafePocket.Num() == 1 &&
+					Context.Reader->GetProfile().Items.SafePocket[0].Item == SafePocketItem);
 				RaidId = FGuid::NewGuid();
 				Context.Server->CreateRaidStartCheckpoint(ParticipantId, Context.Inventory, RaidId, Checkpoint, Error);
 				Context.Writer->CommitCheckpoint(Checkpoint, Context.Inventory, Error);
@@ -244,6 +252,7 @@ namespace PDRaidPersistenceTests
 	private:
 		FAutomationTestBase* Test;
 		FContext Context;
+		FPDItemInstance SafePocketItem;
 		FString OwnerId = TEXT("PADO_Automation_Raid_Record");
 		FString ParticipantId = TEXT("RecordOwner");
 		FString SlotId = FGuid::NewGuid().ToString(EGuidFormats::Digits);
