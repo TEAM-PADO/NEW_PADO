@@ -19,6 +19,7 @@ class PADO_API APDRangedEnemy : public APDAICharacterBase, public IPDAimStatePro
 public:
 	explicit APDRangedEnemy(const FObjectInitializer& ObjectInitializer);
 	AActor* GetPatrolRoute() const { return PatrolRoute; }
+	FVector GetPatrolOrigin() const { return bPatrolOriginSet ? PatrolOrigin : GetActorLocation(); }
 	virtual void PossessedBy(AController* NewController) override;
 	virtual void BeginPlay() override;
 	virtual void GetActorEyesViewPoint(FVector& OutLocation, FRotator& OutRotation) const override;
@@ -41,6 +42,8 @@ protected:
 	/** 레벨에 배치한 순찰 경로. Spline Component를 포함해야 한다. */
 	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category="AI Test|Patrol")
 	TObjectPtr<AActor> PatrolRoute = nullptr;
+	FVector PatrolOrigin = FVector::ZeroVector;
+	bool bPatrolOriginSet = false;
 
 	UPROPERTY(EditDefaultsOnly, Category="AI Test|GAS") TSubclassOf<UGameplayAbility> AttackAbilityClass;
 	/** 장비 방어 등급(머리·몸통)을 받는다. 공격력 기본값이 0이라 원거리 공격 피해는 그대로다. */
