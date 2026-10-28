@@ -88,7 +88,8 @@ void UPDNPCTradeWidget::BuildQuestPage()
 			!Service->HasQuestPrerequisite(*Quest) ? TEXT("Quest.Locked") : State.AcceptedQuests.Contains(Id) ? (CanSubmit(*Quest) ? TEXT("Quest.Ready") : TEXT("Quest.Accepted")) : TEXT("Quest.Available");
 		UPDButtonBase* Button = AddListEntry(List,
 			FText::Format(UPDServiceViewModel::Text(TEXT("Quest.ListRow")), Text(Quest->TitleKey), UPDServiceViewModel::Text(StateKey)),
-			FText::GetEmpty(), [this, Id] { SelectedServiceQuest = Id; Render(); });
+			FText::GetEmpty(), [this, Id] { SelectedServiceQuest = Id; Render(); },
+			!State.CompletedQuests.Contains(Id) && !Service->HasQuestPrerequisite(*Quest), State.CompletedQuests.Contains(Id));
 		if (Button)
 		{
 			Button->SetIsSelectable(true);
@@ -127,7 +128,8 @@ void UPDNPCTradeWidget::BuildQuestPage()
 	{
 		bDefinitions &= HasItem(Item.ItemId, Catalog);
 		AddText(Materials, FText::Format(UPDServiceViewModel::Text(TEXT("Craft.Material")), ItemName(Item.ItemId, Catalog),
-			FText::AsNumber(Count(Item.ItemId, Inventory, false)), FText::AsNumber(Count(Item.ItemId, Inventory, true)), FText::AsNumber(Item.Count)), true);
+			FText::AsNumber(Count(Item.ItemId, Inventory, false)), FText::AsNumber(Count(Item.ItemId, Inventory, true)), FText::AsNumber(Item.Count)), false, false,
+			static_cast<int64>(Count(Item.ItemId, Inventory, false)) + Count(Item.ItemId, Inventory, true) < Item.Count ? FName(TEXT("RowNegative")) : NAME_None);
 	}
 	for (const FPDServiceQuestItem& Item : Quest->Rewards)
 	{
@@ -144,6 +146,8 @@ void UPDNPCTradeWidget::BuildQuestPage()
 	if (!bDefinitions && !bCompleted && !Quest->bAutoAccept) Label(TEXT("QuestNotice"), UPDServiceViewModel::Text(TEXT("Progress.Unavailable")));
 	if (!Quest->bAutoAccept && !bCompleted)
 	{
+		if (bAccepted && !CanSubmit(*Quest)) Label(TEXT("QuestNotice"), UPDServiceViewModel::Text(TEXT("Reject.NotEnoughItems")));
+		if (IsBusy()) Label(TEXT("QuestNotice"), UPDServiceViewModel::Text(TEXT("Status.Pending")));
 		if (bServiceLocked) Label(TEXT("QuestNotice"), UPDServiceViewModel::Text(TEXT("Reject.ReadyLocked")));
 		UPDButtonBase* Button = Action;
 		Button->SetVisibility(ESlateVisibility::Visible);

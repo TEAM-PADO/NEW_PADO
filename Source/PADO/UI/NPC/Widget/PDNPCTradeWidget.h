@@ -121,9 +121,9 @@ protected:
 private:
 	void Render();
 	void HandleStateChanged(UObject*, UE::FieldNotification::FFieldId);
-	UCommonTextBlock* AddText(UVerticalBox* Parent, FText Label, bool bMuted = false, bool bTitle = false);
+	UCommonTextBlock* AddText(UVerticalBox* Parent, FText Label, bool bMuted = false, bool bTitle = false, FName Variant = NAME_None);
 	UUserWidget* MountView(TObjectPtr<UUserWidget>& View, TSubclassOf<UUserWidget> Class);
-	UPDButtonBase* AddListEntry(UVerticalBox* Parent, FText Label, FText Hint, TFunction<void()> Action);
+	UPDButtonBase* AddListEntry(UVerticalBox* Parent, FText Label, FText Hint, TFunction<void()> Action, bool bLocked = false, bool bCompleted = false);
 	void BuildInventoryFallback();
 	void BuildItemLists();
 	void ChangeQuantity(int32 Delta);

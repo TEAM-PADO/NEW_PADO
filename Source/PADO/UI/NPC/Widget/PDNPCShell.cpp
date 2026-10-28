@@ -19,9 +19,9 @@
 #include "Components/VerticalBox.h"
 #include "Components/WidgetSwitcher.h"
 
-UCommonTextBlock* UPDNPCTradeWidget::AddText(UVerticalBox* Parent, FText Label, bool bMuted, bool bTitle)
+UCommonTextBlock* UPDNPCTradeWidget::AddText(UVerticalBox* Parent, FText Label, bool bMuted, bool bTitle, FName Variant)
 {
-	return PDNPCDesigner::AddText(this, Parent, TextRowClass, Label, bMuted, bTitle);
+	return PDNPCDesigner::AddText(this, Parent, TextRowClass, Label, bMuted, bTitle, Variant);
 }
 
 UUserWidget* UPDNPCTradeWidget::MountView(TObjectPtr<UUserWidget>& View, TSubclassOf<UUserWidget> Class)
@@ -36,7 +36,7 @@ UUserWidget* UPDNPCTradeWidget::MountView(TObjectPtr<UUserWidget>& View, TSubcla
 	return View;
 }
 
-UPDButtonBase* UPDNPCTradeWidget::AddListEntry(UVerticalBox* Parent, FText Label, FText Hint, TFunction<void()> Action)
+UPDButtonBase* UPDNPCTradeWidget::AddListEntry(UVerticalBox* Parent, FText Label, FText Hint, TFunction<void()> Action, bool bLocked, bool bCompleted)
 {
 	UUserWidget* Row = ListEntryClass ? CreateWidget<UUserWidget>(this, ListEntryClass) : nullptr;
 	if (!Row || !Parent) return nullptr;
@@ -47,6 +47,8 @@ UPDButtonBase* UPDNPCTradeWidget::AddListEntry(UVerticalBox* Parent, FText Label
 	Button->OnClicked().AddWeakLambda(this, [Action = MoveTemp(Action)] { Action(); });
 	HintText->SetText(Hint);
 	HintText->SetVisibility(Hint.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+	if (UWidget* Icon = Row->GetWidgetFromName(TEXT("EntryLockIcon"))) Icon->SetVisibility(bLocked ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	if (UWidget* Icon = Row->GetWidgetFromName(TEXT("EntryCompleteIcon"))) Icon->SetVisibility(bCompleted ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	Parent->AddChildToVerticalBox(Row);
 	return Button;
 }

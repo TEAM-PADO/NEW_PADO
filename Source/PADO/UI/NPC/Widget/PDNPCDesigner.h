@@ -11,5 +11,5 @@ namespace PDNPCDesigner
 {
 	PADO_API bool InstallLayout(UUserWidget* Owner, TSubclassOf<UUserWidget> LayoutClass);
 	PADO_API UCommonTextBlock* AddText(UUserWidget* Owner, UVerticalBox* Parent, TSubclassOf<UUserWidget> RowClass,
-		const FText& Text, bool bMuted = false, bool bTitle = false);
+		const FText& Text, bool bMuted = false, bool bTitle = false, FName Variant = NAME_None);
 }

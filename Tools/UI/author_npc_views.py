@@ -95,7 +95,7 @@ def panel(bp, parent, name, fill=None, pad=None):
 
 def finish(bp):
     u.BlueprintEditorLibrary.compile_blueprint(bp)
-    if str(bp.get_editor_property('Status')).endswith('BS_ERROR'):
+    if 'BS_ERROR' in str(bp.get_editor_property('Status')):
         raise RuntimeError('Compile failed: ' + bp.get_name())
     if hasattr(u,'PDNPCDesignerLibrary'):
         u.PDNPCDesignerLibrary.prepare_npc_asset_for_save(bp)
@@ -330,8 +330,8 @@ def craft_buttons():
     probe = get(bp, 'MigrationProbe')
     if probe:
         probe.remove_from_parent()
-    for name in ('CraftMinus','CraftPlus','CraftMax','CraftConfirm'):
-        get(bp,name).set_editor_property('bApplyUITheme',False)
+    for name in ('CraftMinus','CraftPlus','CraftMax','CraftConfirm','CraftMinusButton','CraftPlusButton','CraftMaxButton','CraftConfirmButton'):
+        if get(bp,name): get(bp,name).set_editor_property('bApplyUITheme',False)
     finish(bp)
 
 def extra_views():

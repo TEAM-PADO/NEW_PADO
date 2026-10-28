@@ -38,6 +38,7 @@ private:
 	bool bComplete = false;
 	bool bHighlighted = false;
 	bool bAvailable = false;
+	bool bPointerHovered = false;
 	UPROPERTY(Transient) TObjectPtr<UBorder> Outline;
 	UPROPERTY(Transient) TObjectPtr<UBorder> Fill;
 	UPROPERTY(Transient) TObjectPtr<UPDResearchIcon> Check;

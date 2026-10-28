@@ -9,6 +9,8 @@
 #include "Components/SceneComponent.h"
 #include "Components/TextBlock.h"
 #include "Components/EditableTextBox.h"
+#include "Components/SizeBox.h"
+#include "Components/WidgetSwitcher.h"
 #include "Camera/CameraActor.h"
 #include "Character/PDPlayerController.h"
 #include "NPC/PDServiceNPC.h"
@@ -229,7 +231,7 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		TArray<FText>{QuestTitle(TEXT("Quest_FirstCore")), QuestTitle(TEXT("Quest_ArmorT2"))}))));
 	Capture(TEXT("QuestPrerequisite.png"));
 
-	// 제작: 해금된 제작법이 위, 잠긴 제작법은 아래에 흐리게 두고 해금 조건(그 물건을 여는 의뢰)을 보인다.
+	// Locked recipes remain readable/selectable and explain which quest unlocks them.
 	UDataTable* Items = NewObject<UDataTable>();
 	Items->RowStruct = FPDServiceItemData::StaticStruct();
 	FPDServiceItemData LockedRecipe;
@@ -276,6 +278,28 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		const UTextBlock* Text = Cast<UTextBlock>(Widget);
 		return Text && Text->GetText().ToString().Contains(UnlockName);
 	}));
+	if (auto* Reason = Cast<UCommonTextBlock>(CraftLayout->GetWidgetFromName(TEXT("CraftActionReason"))))
+	{
+		TestTrue(TEXT("Disabled crafting explains missing materials beside the action"), Reason->GetText().EqualTo(UPDServiceViewModel::Text(TEXT("Reject.NotEnoughItems"))));
+		TestTrue(TEXT("Disabled action does not disable its explanation"), Reason->GetIsEnabled() && Reason->IsVisible());
+	}
+	auto* Entries = Cast<UVerticalBox>(CraftLayout->GetWidgetFromName(TEXT("CraftEntries")));
+	if (Entries && TestEqual(TEXT("Both recipe states are inspectable"), Entries->GetChildrenCount(), 2))
+	{
+		auto* LockedRow = Cast<UUserWidget>(Entries->GetChildAt(1));
+		auto* LockedButton = LockedRow ? Cast<UPDButtonBase>(LockedRow->GetWidgetFromName(TEXT("EntryButton"))) : nullptr;
+		if (TestNotNull(TEXT("Locked recipe has a real selection button"), LockedButton))
+		{
+			TestTrue(TEXT("Locked recipe can be selected"), LockedButton->GetIsEnabled());
+			TestTrue(TEXT("Locked recipe displays a lock glyph"), LockedRow->GetWidgetFromName(TEXT("EntryLockIcon"))->IsVisible());
+			const auto* Style = LockedButton->GetStyle();
+			TestTrue(TEXT("Hover border and selected border are visually distinct"), Style && !Style->NormalHovered.OutlineSettings.Color.GetSpecifiedColor().Equals(Style->SelectedBase.OutlineSettings.Color.GetSpecifiedColor()));
+			LockedButton->OnClicked().Broadcast();
+			const auto* Reason = Cast<UCommonTextBlock>(CraftLayout->GetWidgetFromName(TEXT("CraftActionReason")));
+			TestTrue(TEXT("Inspecting locked recipe explains the disabled action"), Reason && Reason->GetText().EqualTo(UPDServiceViewModel::Text(TEXT("Reject.Locked"))));
+			Capture(TEXT("Craft-Locked.png"));
+		}
+	}
 	NPC->SetData(NPCs, TEXT("NPC_CoreSpecialist"));
 	Screen->BindNPCService(*NPC);
 	Screen->ShowServiceTab(EPDServiceTab::Upgrade);
@@ -320,6 +344,9 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		FPointerEvent Down(0, Point, Point, TSet<FKey>{EKeys::LeftMouseButton}, EKeys::LeftMouseButton, 0.f, FModifierKeysState());
 		FPointerEvent Up(0, Point, Point, TSet<FKey>{}, EKeys::LeftMouseButton, 0.f, FModifierKeysState());
 		for (int32 I = 0; I < Path.Widgets.Num(); ++I) Path.Widgets[I].Widget->OnMouseEnter(Path.Widgets[I].Geometry, Down);
+		const auto* States = Cast<UWidgetSwitcher>(Node->GetWidgetFromName(TEXT("StageStates")));
+		TestTrue(TEXT("Stage WBP has a distinct hover presentation"), States && States->GetNumWidgets() == 5);
+		TestTrue(TEXT("Hover uses the gray or already-selected amber state"), States && (States->GetActiveWidgetIndex() == 4 || States->GetActiveWidgetIndex() == 3));
 		TestTrue(TEXT("Stage handles mouse down"), FSlateApplication::Get().RoutePointerDownEvent(Path, Down).IsEventHandled());
 		TestTrue(TEXT("Stage handles mouse up"), FSlateApplication::Get().RoutePointerUpEvent(Path, Up).IsEventHandled());
 	};

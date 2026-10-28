@@ -149,7 +149,7 @@ bool FPDNPCCompositionTest::RunTest(const FString&)
 		{
 			const auto* Host=Cast<UVerticalBox>(Screen->GetWidgetFromName(TEXT("PendingPage")));
 			const auto* View=Host && Host->GetChildrenCount() ? Cast<UUserWidget>(Host->GetChildAt(0)) : nullptr;
-			const UWidget* Action=View ? View->GetWidgetFromName(TEXT("CraftConfirm")) : nullptr;
+			const UWidget* Action=View ? View->GetWidgetFromName(TEXT("CraftConfirmButton")) : nullptr;
 			const UWidget* Clip=Screen->GetWidgetFromName(TEXT("RecipeScroll"));
 			if (TestNotNull(TEXT("Craft action exists"),Action) && TestNotNull(TEXT("Craft content viewport exists"),Clip))
 			{
@@ -168,6 +168,27 @@ bool FPDNPCCompositionTest::RunTest(const FString&)
 	Capture(TEXT("Craft"),FIntPoint(1920,1080));
 	Capture(TEXT("Craft"),FIntPoint(1280,720));
 	Capture(TEXT("Craft"),FIntPoint(1024,768));
+	Screen->ShowQuestTab();
+	Capture(TEXT("Quest"),FIntPoint(1920,1080));
+	Capture(TEXT("Quest"),FIntPoint(1280,720));
+	APDServiceNPC* CoreNPC = nullptr;
+	for (TActorIterator<APDServiceNPC> It(World); It; ++It)
+		if (It->GetServiceRole() == EPDServiceNPCRole::CoreSpecialist) { CoreNPC = *It; break; }
+	if (TestNotNull(TEXT("Actual core specialist from the station level"),CoreNPC))
+	{
+		Screen->DeactivateWidget();
+		NPC = CoreNPC;
+		Pawn->SetActorLocation(NPC->GetActorLocation()+NPC->GetActorForwardVector()*100.f);
+		TestTrue(TEXT("Core specialist uses the real service binding"),Controller->GetInventoryCommandComponent()->ServerOpenService(NPC));
+		Screen->ActivateWidget();
+		PDServiceNPCUI::ConfigureScreen(*Screen,*NPC);
+		Controller->PlayerCameraManager->UpdateCamera(1.f);
+		Screen->ShowServiceTab(EPDServiceTab::CoreCraft);
+		Capture(TEXT("CoreCraft"),FIntPoint(1920,1080));
+		Screen->ShowServiceTab(EPDServiceTab::Upgrade);
+		Capture(TEXT("Research"),FIntPoint(1920,1080));
+		Capture(TEXT("Research"),FIntPoint(1280,720));
+	}
 	FFileHelper::SaveStringArrayToFile(Metrics,*(Directory/TEXT("CompositionMetrics.txt")));
 	return true;
 }

@@ -61,10 +61,11 @@ void UPDNPCTradeWidget::BuildCraftPage()
 	UTextBlock* RowTemplate = Cast<UTextBlock>(Find(TEXT("CraftRowTemplate")));
 	UImage* Icon = Cast<UImage>(Find(TEXT("CraftIcon")));
 	UEditableTextBox* Quantity = Cast<UEditableTextBox>(Find(TEXT("CraftQuantity")));
-	UPDButtonBase* Minus = Cast<UPDButtonBase>(Find(TEXT("CraftMinus")));
-	UPDButtonBase* Plus = Cast<UPDButtonBase>(Find(TEXT("CraftPlus")));
-	UPDButtonBase* MaxButton = Cast<UPDButtonBase>(Find(TEXT("CraftMax")));
-	UPDButtonBase* Confirm = Cast<UPDButtonBase>(Find(TEXT("CraftConfirm")));
+	UPDButtonBase* Minus = Cast<UPDButtonBase>(Find(TEXT("CraftMinusButton")));
+	UPDButtonBase* Plus = Cast<UPDButtonBase>(Find(TEXT("CraftPlusButton")));
+	UPDButtonBase* MaxButton = Cast<UPDButtonBase>(Find(TEXT("CraftMaxButton")));
+	UPDButtonBase* Confirm = Cast<UPDButtonBase>(Find(TEXT("CraftConfirmButton")));
+	UCommonTextBlock* Reason = Cast<UCommonTextBlock>(Find(TEXT("CraftActionReason")));
 	if (!Entries || !Materials || !Name || !Unlock || !Output || !Maximum || !RowTemplate || !Icon || !Quantity || !Minus || !Plus || !MaxButton || !Confirm)
 	{
 		UE_LOG(LogPDUI, Error, TEXT("CraftViewClass is missing required named widgets. Check WBP_NPCCraftView."));
@@ -80,7 +81,7 @@ void UPDNPCTradeWidget::BuildCraftPage()
 		Confirm->OnClicked().AddWeakLambda(this, [this] { if (ServiceBinding && !IsBusy() && !bServiceLocked && CraftQuantity <= CraftMaximum) ServiceBinding->Craft(SelectedCraftItem, ActiveTab == EPDServiceTab::CoreCraft); });
 		Quantity->OnTextCommitted.AddDynamic(this, &ThisClass::HandleCraftQuantityCommitted);
 	}
-	const auto AddRow = [this](UVerticalBox* Parent, const FText& Value) { AddText(Parent, Value, true); };
+	if (Reason) { Reason->SetText(FText::GetEmpty()); Reason->SetVisibility(ESlateVisibility::Collapsed); }
 	TArray<const FPDServiceItemData*> Recipes;
 	for (FName Id : Items->GetRowNames())
 	{
@@ -107,7 +108,7 @@ void UPDNPCTradeWidget::BuildCraftPage()
 		const FGameplayTag Id = Row->ItemId;
 		UPDButtonBase* Button = AddListEntry(Entries, Catalog->FindDefinition(Id)->DisplayName,
 			ServiceBinding->IsUnlocked(*Row) ? FText::GetEmpty() : UnlockText(*Row, Service->GetServiceQuests()),
-			[this, Id] { SelectedCraftItem = Id; CraftQuantity = 1; Render(); });
+			[this, Id] { SelectedCraftItem = Id; CraftQuantity = 1; Render(); }, !ServiceBinding->IsUnlocked(*Row));
 		if (Button)
 		{
 			Button->SetIsSelectable(true); Button->SetIsToggleable(true); Button->SetIsSelected(Id == SelectedCraftItem, false); Button->SetIsEnabled(!IsBusy());
@@ -131,12 +132,15 @@ void UPDNPCTradeWidget::BuildCraftPage()
 	Name->SetText(Definition->DisplayName);
 	Icon->SetBrushFromTexture(Definition->Icon);
 	Icon->SetVisibility(Definition->Icon ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	if (UWidget* IconHost = Find(TEXT("CraftIconSize"))) IconHost->SetVisibility(Definition->Icon ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	Unlock->SetText(bUnlocked ? FText::GetEmpty() : UnlockText(*Selected, Service->GetServiceQuests()));
 	Unlock->SetVisibility(bUnlocked ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 	for (const auto& Ingredient : Selected->Materials)
 	{
 		const auto* Material = Catalog->FindDefinition(Ingredient.ItemId);
-		AddRow(Materials, FText::Format(UPDServiceViewModel::Text(TEXT("Craft.Material")), Material ? Material->DisplayName : FText::FromName(Ingredient.ItemId.GetTagName()), FText::AsNumber(Inventory->CountByItemId(Ingredient.ItemId)), FText::AsNumber(Inventory->CountInStash(Ingredient.ItemId)), FText::AsNumber(static_cast<int64>(Ingredient.Count) * CraftQuantity)));
+		const int64 Required = static_cast<int64>(Ingredient.Count) * CraftQuantity;
+		const int64 Owned = static_cast<int64>(Inventory->CountByItemId(Ingredient.ItemId)) + Inventory->CountInStash(Ingredient.ItemId);
+		AddText(Materials, FText::Format(UPDServiceViewModel::Text(TEXT("Craft.Material")), Material ? Material->DisplayName : FText::FromName(Ingredient.ItemId.GetTagName()), FText::AsNumber(Inventory->CountByItemId(Ingredient.ItemId)), FText::AsNumber(Inventory->CountInStash(Ingredient.ItemId)), FText::AsNumber(Required)), false, false, Owned < Required ? FName(TEXT("RowNegative")) : NAME_None);
 	}
 	Output->SetText(FText::Format(NSLOCTEXT("PADO.NPC", "CraftBatchOutput", "제작 {0}회 · 결과 {1}개"), FText::AsNumber(CraftQuantity), FText::AsNumber(static_cast<int64>(Selected->CraftYield) * CraftQuantity)));
 	Maximum->SetText(FText::Format(NSLOCTEXT("PADO.NPC", "CraftMaterialMaximum", "재료 기준 최대 {0}회 · 결과물 공간은 제작 시 확인"), FText::AsNumber(CraftMaximum)));
@@ -146,4 +150,10 @@ void UPDNPCTradeWidget::BuildCraftPage()
 	Plus->SetIsEnabled(!IsBusy() && CraftQuantity < CraftMaximum);
 	MaxButton->SetIsEnabled(!IsBusy() && CraftMaximum > 0);
 	Confirm->SetIsEnabled(!IsBusy() && !bServiceLocked && bUnlocked && CraftMaximum >= CraftQuantity);
+	if (Reason)
+	{
+		const TCHAR* ReasonKey = IsBusy() ? TEXT("Status.Pending") : bServiceLocked ? TEXT("Reject.ReadyLocked") : !bUnlocked ? TEXT("Reject.Locked") : CraftMaximum < CraftQuantity ? TEXT("Reject.NotEnoughItems") : nullptr;
+		Reason->SetText(ReasonKey ? UPDServiceViewModel::Text(ReasonKey) : FText::GetEmpty());
+		Reason->SetVisibility(ReasonKey ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	}
 }

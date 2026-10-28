@@ -41,6 +41,7 @@ namespace
 			case 6: Line({{8,10},{24,10},{29,28},{3,28},{8,10}}); Line({{12,10},{12,4},{20,4},{20,10}}); break;
 			case 7: Line({{7,27},{11,18},{18,21},{16,28},{7,27}}); Line({{12,15},{13,7},{18,3},{22,5},{22,11},{18,17},{12,15}}); Line({{26,11},{29,16},{26,21}}); break;
 			case 8: Line({{4,16},{12,24},{28,6}}); break;
+			case 9: Line({{8,14},{8,9},{10,4},{16,2},{22,4},{24,9},{24,14}}); Line({{5,14},{27,14},{27,29},{5,29},{5,14}}); Line({{16,19},{16,24}}); break;
 			}
 			return Layer;
 		}
@@ -64,12 +65,16 @@ void UPDResearchStageButton::NativePreConstruct()
 
 void UPDResearchStageButton::NativeOnHovered()
 {
+	// CommonUI dispatches this on the outer widget before the internal Slate
+	// button's IsHovered() updates. Use the event state for the authored switcher.
+	bPointerHovered = true;
 	Super::NativeOnHovered();
 	RefreshStage();
 }
 
 void UPDResearchStageButton::NativeOnUnhovered()
 {
+	bPointerHovered = false;
 	Super::NativeOnUnhovered();
 	RefreshStage();
 }
@@ -85,7 +90,12 @@ void UPDResearchStageButton::SetStageState(bool bCompleted, bool bInSelected, bo
 void UPDResearchStageButton::RefreshStage()
 {
 	if (!StageStates) return;
-	StageStates->SetActiveWidgetIndex(bHighlighted || IsHovered() ? 3 : bComplete ? 2 : bAvailable ? 1 : 0);
-	for (const TCHAR* Name : {TEXT("StageLockedCheck"),TEXT("StageAvailableCheck"),TEXT("StageCompleteCheck"),TEXT("StageSelectedCheck")})
-		if (UWidget* Icon = GetWidgetFromName(Name)) Icon->SetVisibility(bComplete ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Hidden);
+	StageStates->SetActiveWidgetIndex(bHighlighted ? 3 : bPointerHovered ? 4 : bComplete ? 2 : bAvailable ? 1 : 0);
+	for (const TCHAR* State : {TEXT("Locked"),TEXT("Available"),TEXT("Complete"),TEXT("Selected"),TEXT("Hovered")})
+	{
+		if (UWidget* Icon = GetWidgetFromName(FName(*FString::Printf(TEXT("Stage%sCheck"), State))))
+			Icon->SetVisibility(bComplete ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Hidden);
+		if (UWidget* Icon = GetWidgetFromName(FName(*FString::Printf(TEXT("Stage%sLock"), State))))
+			Icon->SetVisibility(!bComplete && !bAvailable ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Hidden);
+	}
 }

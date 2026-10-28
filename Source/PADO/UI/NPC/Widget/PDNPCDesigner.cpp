@@ -18,13 +18,13 @@ bool PDNPCDesigner::InstallLayout(UUserWidget* Owner, TSubclassOf<UUserWidget> L
 }
 
 UCommonTextBlock* PDNPCDesigner::AddText(UUserWidget* Owner, UVerticalBox* Parent, TSubclassOf<UUserWidget> RowClass,
-	const FText& Text, bool bMuted, bool bTitle)
+	const FText& Text, bool bMuted, bool bTitle, FName Variant)
 {
 	UUserWidget* Row = RowClass ? CreateWidget<UUserWidget>(Owner, RowClass) : nullptr;
 	if (!Row || !Parent) return nullptr;
 	UCommonTextBlock* Selected = nullptr;
-	const FName SelectedName = bTitle ? TEXT("RowTitle") : bMuted ? TEXT("RowMuted") : TEXT("RowText");
-	for (FName Name : { FName(TEXT("RowText")), FName(TEXT("RowTitle")), FName(TEXT("RowMuted")) })
+	const FName SelectedName = !Variant.IsNone() ? Variant : bTitle ? TEXT("RowTitle") : bMuted ? TEXT("RowMuted") : TEXT("RowText");
+	for (FName Name : { FName(TEXT("RowText")), FName(TEXT("RowTitle")), FName(TEXT("RowMuted")), FName(TEXT("RowNegative")), FName(TEXT("RowPositive")) })
 	{
 		if (auto* Block = Cast<UCommonTextBlock>(Row->GetWidgetFromName(Name)))
 		{

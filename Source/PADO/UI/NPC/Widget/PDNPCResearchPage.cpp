@@ -55,7 +55,7 @@ void UPDNPCTradeWidget::BuildResearchPage()
 	Tracks->ClearChildren();
 	Purchase->SetIsEnabled(false); Cancel->SetVisibility(ESlateVisibility::Collapsed);
 	ResearchFocusTarget = nullptr;
-	for (const TCHAR* Name : {TEXT("ResearchNotice"),TEXT("ResearchTitle"),TEXT("ResearchStage"),TEXT("ResearchEffect"),TEXT("ResearchCost"),TEXT("ResearchReason")}) Label(Name,FText::GetEmpty());
+	for (const TCHAR* Name : {TEXT("ResearchNotice"),TEXT("ResearchTitle"),TEXT("ResearchStage"),TEXT("ResearchEffect"),TEXT("ResearchCost"),TEXT("ResearchReason"),TEXT("ResearchShortage"),TEXT("ResearchCompleted")}) Label(Name,FText::GetEmpty());
 	Label(TEXT("ResearchRefund"), Text(TEXT("Research.UI.NoRefund")));
 	UPDServiceComponent* Service = ServiceBinding ? ServiceBinding->GetService() : nullptr;
 	UPDInventoryComponent* Inventory = ServiceBinding ? ServiceBinding->GetInventory() : nullptr;
@@ -105,7 +105,7 @@ void UPDNPCTradeWidget::BuildResearchPage()
 			if (!Node) continue;
 			Node->Rename(*MakeUniqueObjectName(Node->GetOuter(),Node->GetClass(),FName(*FString::Printf(TEXT("ResearchNode_%s_Stage%d_Node"),*Id.ToString(),Stage))).ToString());
 			if (UWidget* Line = StageRow->GetWidgetFromName(TEXT("StageConnectorSize"))) Line->SetVisibility(Stage > 1 ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
-			Node->SetStageState(Stage <= CurrentLevel,Id == SelectedResearch && Stage == SelectedResearchStage,Stage == CurrentLevel + 1);
+			Node->SetStageState(Stage <= CurrentLevel,Id == SelectedResearch && Stage == SelectedResearchStage,Stage == CurrentLevel + 1 && bUnlocked && !bServiceLocked);
 			if (Id == SelectedResearch && Stage == SelectedResearchStage) ResearchFocusTarget = Node;
 			Node->SetToolTipText(FText::Format(Text(TEXT("Research.UI.Node")),Text(*Row->TitleKey.ToString()),FText::AsNumber(Stage),ValueText(*Row,Row->Values[Stage-1])));
 			Node->SetIsEnabled(!bWaiting);
@@ -129,13 +129,13 @@ void UPDNPCTradeWidget::BuildResearchPage()
 	const bool bCompleted = SelectedResearchStage <= Level;
 	const bool bNext = SelectedResearchStage == Level + 1;
 	const bool bAvailable = bUnlocked && !bServiceLocked && !bWaiting && CostItem && Owned >= Cost && bNext;
-	if (bCompleted) Label(TEXT("ResearchReason"),Text(Level == Selected->Values.Num() ? TEXT("Reject.MaxLevel") : TEXT("Research.UI.Completed")));
+	if (bCompleted) Label(TEXT("ResearchCompleted"),Text(Level == Selected->Values.Num() ? TEXT("Reject.MaxLevel") : TEXT("Research.UI.Completed")));
 	else
 	{
 		Label(TEXT("ResearchCost"),FText::Format(Text(TEXT("Research.Cost")),CostItem ? CostItem->DisplayName : Text(TEXT("Research.UI.Material")),FText::AsNumber(Owned),FText::AsNumber(Cost)));
 		if (!bNext) Label(TEXT("ResearchReason"),Text(TEXT("Research.UI.Previous")));
 		else if (!CostItem) Label(TEXT("ResearchReason"),Text(TEXT("Progress.Unavailable")));
-		else if (Owned < Cost) Label(TEXT("ResearchReason"),Text(TEXT("Reject.NotEnoughItems")));
+		else if (Owned < Cost) Label(TEXT("ResearchShortage"),Text(TEXT("Reject.NotEnoughItems")));
 	}
 	const bool bConfirm = ConfirmResearch == SelectedResearch;
 	Purchase->SetButtonText(Text(bConfirm ? TEXT("Research.Confirm") : TEXT("Research.UI.Purchase")));
