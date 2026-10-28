@@ -1,6 +1,7 @@
 #include "PADO/Character/PDHealthComponent.h"
 
 #include "AbilitySystemComponent.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/World.h"
@@ -31,6 +32,11 @@ namespace PDHealth
 
 	/** 캠프 회복을 나눠 올리는 간격이다. 체력 표시가 끊겨 보이지 않을 만큼 잘다. */
 	constexpr float CampRecoveryInterval = 0.1f;
+
+	/** 맞았을 때 화면을 덮는 색, 시작 진하기, 사라지기까지의 시간이다. 시험값이다. */
+	const FLinearColor DamageFlashColor(1.0f, 0.0f, 0.0f);
+	constexpr float DamageFlashStartAlpha = 0.3f;
+	constexpr float DamageFlashSeconds = 0.35f;
 }
 
 UPDHealthComponent::UPDHealthComponent()
@@ -237,6 +243,30 @@ void UPDHealthComponent::HandleDamaged(const FPDDamageEvent& Event)
 	{
 		RestartCampRecovery();
 	}
+
+	if (LastDamageNoticeFrame != GFrameCounter)
+	{
+		LastDamageNoticeFrame = GFrameCounter;
+		ClientNotifyDamageTaken();
+	}
+}
+
+void UPDHealthComponent::ClientNotifyDamageTaken_Implementation()
+{
+	// 화면은 이 몸을 조종하는 로컬 플레이어에게만 있다. 서버에서 실행되는 AI 몸은 여기서 끝난다.
+	const APawn* Pawn = Cast<APawn>(GetOwner());
+	const APlayerController* Controller = Pawn ? Cast<APlayerController>(Pawn->GetController()) : nullptr;
+	if (!Controller || !Controller->IsLocalController() || !Controller->PlayerCameraManager)
+	{
+		return;
+	}
+
+	// 시험용 표시다. 진짜 연출로 바꿀 때 이 호출만 바꾼다.
+	Controller->PlayerCameraManager->StartCameraFade(
+		PDHealth::DamageFlashStartAlpha,
+		0.0f,
+		PDHealth::DamageFlashSeconds,
+		PDHealth::DamageFlashColor);
 }
 
 void UPDHealthComponent::RestartCampRecovery()
