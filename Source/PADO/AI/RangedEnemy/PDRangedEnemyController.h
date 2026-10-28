@@ -36,6 +36,19 @@ public:
 	UFUNCTION(BlueprintCallable, Category="AI Test|Investigation") void BeginInvestigationScan();
 	UFUNCTION(BlueprintCallable, Category="AI Test|Investigation") void EndInvestigationScan();
 
+	/**
+	 * 사격 판정이 읽는 시점(GetPlayerViewPoint)의 방향만 바꾼다. AI Perception은 눈 시점을 따로 읽으므로 영향이 없다.
+	 * 일반 연발: 발마다 원뿔 안에서 방향을 새로 뽑는다(0이면 퍼짐 없음).
+	 */
+	void SetShotSpread(float HalfAngleDegrees);
+	/**
+	 * 경고사격: 표적의 머리 위를 겨눈다. 판정마다 표적의 현재 위치로 다시 계산한다.
+	 * MissAngleDegrees는 무기 퍼짐보다 커야 하고, ClearanceCm는 총구가 눈보다 낮아 생기는 차이를 덮는다.
+	 */
+	void SetWarningShotAim(AActor* Target, float MissAngleDegrees, float ClearanceCm);
+	void ClearShotAim();
+	virtual void GetPlayerViewPoint(FVector& OutLocation, FRotator& OutRotation) const override;
+
 	UFUNCTION(BlueprintNativeEvent, Category="AI Test")
 	bool IsHostile(AActor* Candidate) const;
 	virtual bool IsHostile_Implementation(AActor* Candidate) const;
@@ -92,4 +105,9 @@ protected:
 	bool bPreviousUseControllerDesiredRotation = false;
 	FTimerHandle InvestigationScanTimer;
 	float InvestigationScanStartTime = 0.0f;
+
+	float ShotSpreadHalfAngle = 0.0f;
+	TWeakObjectPtr<AActor> WarningShotTarget;
+	float WarningShotMissAngle = 0.0f;
+	float WarningShotClearance = 0.0f;
 };

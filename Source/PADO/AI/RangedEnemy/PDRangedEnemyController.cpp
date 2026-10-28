@@ -19,6 +19,49 @@ APDRangedEnemyController::APDRangedEnemyController()
 	Perception->OnTargetPerceptionUpdated.AddDynamic(this, &APDRangedEnemyController::OnTargetPerceptionUpdated);
 }
 
+void APDRangedEnemyController::SetShotSpread(const float HalfAngleDegrees)
+{
+	WarningShotTarget.Reset();
+	ShotSpreadHalfAngle = FMath::Clamp(HalfAngleDegrees, 0.0f, 45.0f);
+}
+
+void APDRangedEnemyController::SetWarningShotAim(AActor* Target, const float MissAngleDegrees, const float ClearanceCm)
+{
+	ShotSpreadHalfAngle = 0.0f;
+	WarningShotTarget = Target;
+	WarningShotMissAngle = FMath::Clamp(MissAngleDegrees, 0.0f, 89.0f);
+	WarningShotClearance = FMath::Max(0.0f, ClearanceCm);
+}
+
+void APDRangedEnemyController::ClearShotAim()
+{
+	ShotSpreadHalfAngle = 0.0f;
+	WarningShotTarget.Reset();
+}
+
+void APDRangedEnemyController::GetPlayerViewPoint(FVector& OutLocation, FRotator& OutRotation) const
+{
+	Super::GetPlayerViewPoint(OutLocation, OutRotation);
+	if (const AActor* Target = WarningShotTarget.Get())
+	{
+		// 머리 꼭대기 위로, 거리에 비례한 각도 여유(무기 퍼짐 포함)와 총구 높이 차이만큼 띄운 점을 겨눈다.
+		float Radius = 0.0f;
+		float HalfHeight = 0.0f;
+		Target->GetSimpleCollisionCylinder(Radius, HalfHeight);
+		const FVector Center = Target->GetActorLocation();
+		const float Distance = FVector::Dist(OutLocation, Center);
+		const float Lift = HalfHeight + Radius + WarningShotClearance +
+			Distance * FMath::Tan(FMath::DegreesToRadians(WarningShotMissAngle));
+		OutRotation = (Center + FVector::UpVector * Lift - OutLocation).Rotation();
+		return;
+	}
+	if (ShotSpreadHalfAngle > 0.0f)
+	{
+		// 판정마다 새로 뽑는다. 무기 자체의 퍼짐은 이 방향 위에 한 번 더 적용된다.
+		OutRotation = FMath::VRandCone(OutRotation.Vector(), FMath::DegreesToRadians(ShotSpreadHalfAngle)).Rotation();
+	}
+}
+
 void APDRangedEnemyController::OnPossess(APawn* InPawn)
 {
 	Super::OnPossess(InPawn);

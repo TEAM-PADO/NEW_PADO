@@ -1,8 +1,11 @@
 #include "PDAIRangedAttackAbility.h"
 #include "PDRangedEnemy.h"
 #include "PDRangedEnemyController.h"
+#include "PADO/AbilitySystem/Definition/PDFireActionDefinition.h"
+#include "PADO/AbilitySystem/Targeting/PDAimLineTraceTargeting.h"
 #include "PADO/Item/Component/PDHeldItemComponent.h"
 #include "PADO/Item/Component/PDWeaponMagazineComponent.h"
+#include "PADO/Item/Definition/PDItemDefinition.h"
 #include "PADO/Item/PDWorldItemActor.h"
 #include "Engine/World.h"
 #include "Perception/AISense_Hearing.h"
@@ -62,17 +65,139 @@ void UPDAIRangedAttackAbility::FireOnce()
 
 	// 준비 중에 무기를 내려놓았으면 능력을 끝내지 않고 다시 들 때까지 기다린다.
 	if (TryWaitForWeapon()) return;
-	UPDHeldItemComponent* HeldItems = ShotHeldItems.Get();
 	// 준비 중에 탄창이 비었으면(무기 교체 등) 빈 방아쇠를 당기지 않는다. Press 반환값은 발사 여부가 아니다.
 	if (TryHandleEmptyMagazine()) return;
-	// 자동 발사 무기도 방아쇠를 바로 떼어 한 번의 준비에 한 발만 쏜다.
-	if (HeldItems->PressHeldItemUse()) HeldItems->ReleaseHeldItemUse();
-	if (!IsActive()) return;
+	const APDWorldItemActor* Item = ShotHeldItems->GetHeldItem();
+	const UPDItemDefinition* ItemDefinition = IsValid(Item) ? Item->GetItemDefinition() : nullptr;
+	const UPDFireActionDefinition* FireDefinition = ItemDefinition ? Cast<UPDFireActionDefinition>(ItemDefinition->UseAction) : nullptr;
+	if (!FireDefinition || FireDefinition->FireMode != EPDFireMode::Automatic)
+	{
+		ScheduleRecheck(TEXT("원거리 적은 Automatic Fire Action 무기만 지원합니다"), WeaponRecheckSeconds);
+		return;
+	}
 
-	// 2초는 발사 시점 사이의 간격이다. 남은 간격 후 다음 1.5초 준비를 시작한다.
-	// 마지막 발로 탄창이 비었으면 그 시점의 BeginPreparation이 준비 대신 재장전을 요청한다.
-	const float BetweenPreparations = FMath::Max(0.01f, ShotIntervalSeconds - PreparationSeconds);
-	GetWorld()->GetTimerManager().SetTimer(AttackTimer, this, &UPDAIRangedAttackAbility::BeginPreparation, BetweenPreparations, false);
+	// 이번 교전에서 아직 경고하지 않았으면 일반 연발 대신 경고사격을 한다.
+	const bool bWarning = !Enemy->HasFiredWarningShot();
+	if (bWarning)
+	{
+		const float MissAngle = GetWeaponSpreadHalfAngle(*Enemy) + WarningShotMissMarginDegrees;
+		Controller->SetWarningShotAim(Target, MissAngle, WarningShotClearanceCm);
+		ShotsRemaining = FMath::Max(1, WarningShotCount);
+	}
+	else
+	{
+		Controller->SetShotSpread(BurstSpreadHalfAngle);
+		ShotsRemaining = 0;
+	}
+	VolleyPhase = bWarning ? EPDAIVolleyPhase::Warning : EPDAIVolleyPhase::Burst;
+	bTriggerReleasedForVolley = false;
+	PressTrigger();
+}
+
+void UPDAIRangedAttackAbility::PressTrigger()
+{
+	UPDHeldItemComponent* HeldItems = ShotHeldItems.Get();
+	if (VolleyPhase == EPDAIVolleyPhase::None || !HeldItems) return;
+	// 자동 무기는 누르고 있는 동안 무기 정의의 발사 간격대로 쏜다. 경고 발수는 OnLocalShotFired로 센다.
+	// 첫 발은 Press 안에서 바로 나갈 수 있으므로 발 처리 상태를 먼저 맞춘 뒤 누른다.
+	bPressingTrigger = true;
+	const bool bPressed = HeldItems->PressHeldItemUse();
+	bPressingTrigger = false;
+	if (bReleasePendingAfterPress)
+	{
+		bReleasePendingAfterPress = false;
+		ReleaseTriggerAfterShot();
+	}
+	if (!bPressed)
+	{
+		EndVolley();
+		return;
+	}
+	if (!IsActive() || VolleyPhase == EPDAIVolleyPhase::None || bTriggerReleasedForVolley) return;
+	if (VolleyPhase == EPDAIVolleyPhase::Warning)
+	{
+		// 발사가 막혀 경고 탄이 나오지 않아도 방아쇠를 계속 누르고 있지 않는다.
+		GetWorld()->GetTimerManager().SetTimer(AttackTimer, this, &UPDAIRangedAttackAbility::EndVolley,
+			GetWeaponShotInterval() + 0.3f, false);
+	}
+	else
+	{
+		const float MinDuration = FMath::Max(0.01f, BurstDurationMinSeconds);
+		const float MaxDuration = FMath::Max(MinDuration, BurstDurationMaxSeconds);
+		GetWorld()->GetTimerManager().SetTimer(AttackTimer, this, &UPDAIRangedAttackAbility::EndVolley,
+			FMath::FRandRange(MinDuration, MaxDuration), false);
+	}
+}
+
+void UPDAIRangedAttackAbility::HandleTriggerShotsDone()
+{
+	if (!IsActive() || VolleyPhase == EPDAIVolleyPhase::None) return;
+	if (VolleyPhase == EPDAIVolleyPhase::Warning && ShotsRemaining > 0)
+	{
+		bTriggerReleasedForVolley = false;
+		// 경고 연발은 발마다 방아쇠를 따로 당겨 간격을 무기 발사 간격과 별도로 맞춘다.
+		GetWorld()->GetTimerManager().SetTimer(AttackTimer, this, &UPDAIRangedAttackAbility::PressTrigger,
+			FMath::Max(GetWeaponShotInterval(), WarningShotIntervalSeconds), false);
+		return;
+	}
+	EndVolley();
+}
+
+void UPDAIRangedAttackAbility::ReleaseTriggerAfterShot()
+{
+	if (!IsActive() || VolleyPhase == EPDAIVolleyPhase::None || bTriggerReleasedForVolley) return;
+	if (UPDHeldItemComponent* HeldItems = ShotHeldItems.Get()) HeldItems->ReleaseHeldItemUse();
+	bTriggerReleasedForVolley = true;
+	// 발사 콜백 안에서 무기 능력의 나머지 처리가 끝나도록 상태 전환만 미룬다.
+	TriggerReleaseTimer = GetWorld()->GetTimerManager().SetTimerForNextTick(this, &UPDAIRangedAttackAbility::HandleTriggerShotsDone);
+}
+
+void UPDAIRangedAttackAbility::EndVolley()
+{
+	if (!IsActive()) return;
+	AbortVolley();
+	// 남은 간격 후 다음 준비를 시작한다. 탄창이 비었으면 그 시점의 BeginPreparation이 준비 대신 재장전을 요청한다.
+	GetWorld()->GetTimerManager().SetTimer(AttackTimer, this, &UPDAIRangedAttackAbility::BeginPreparation,
+		FMath::Max(0.01f, VolleyRestSeconds), false);
+}
+
+void UPDAIRangedAttackAbility::AbortVolley()
+{
+	// 새 발만 막는다. 이미 나간 발의 판정·연출은 무기 쪽이 그대로 처리한다.
+	if (UWorld* World = GetWorld()) World->GetTimerManager().ClearTimer(TriggerReleaseTimer);
+	if (UPDHeldItemComponent* HeldItems = ShotHeldItems.Get()) HeldItems->ReleaseHeldItemUse();
+	if (const APawn* Enemy = Cast<APawn>(GetAvatarActorFromActorInfo()))
+	{
+		if (APDRangedEnemyController* Controller = Cast<APDRangedEnemyController>(Enemy->GetController()))
+		{
+			Controller->ClearShotAim();
+		}
+	}
+	VolleyPhase = EPDAIVolleyPhase::None;
+	ShotsRemaining = 0;
+	bPressingTrigger = false;
+	bReleasePendingAfterPress = false;
+	bTriggerReleasedForVolley = false;
+}
+
+float UPDAIRangedAttackAbility::GetWeaponShotInterval() const
+{
+	const UPDHeldItemComponent* HeldItems = ShotHeldItems.Get();
+	const APDWorldItemActor* Item = HeldItems ? HeldItems->GetHeldItem() : nullptr;
+	const UPDItemDefinition* Definition = IsValid(Item) ? Item->GetItemDefinition() : nullptr;
+	const UPDFireActionDefinition* Fire = Definition ? Cast<UPDFireActionDefinition>(Definition->UseAction) : nullptr;
+	return Fire ? FMath::Max(Fire->ShotInterval, UPDFireActionDefinition::MinimumShotInterval) : 0.1f;
+}
+
+float UPDAIRangedAttackAbility::GetWeaponSpreadHalfAngle(const AActor& Shooter) const
+{
+	// 경고사격이 무기 자체의 퍼짐으로 표적에 들어오지 않도록 지금 조준 상태의 최대 퍼짐을 읽는다.
+	const UPDHeldItemComponent* HeldItems = ShotHeldItems.Get();
+	const APDWorldItemActor* Item = HeldItems ? HeldItems->GetHeldItem() : nullptr;
+	const UPDItemDefinition* Definition = IsValid(Item) ? Item->GetItemDefinition() : nullptr;
+	const UPDAbilityDefinition* UseAction = Definition ? Definition->UseAction.Get() : nullptr;
+	const UPDAimLineTraceTargeting* Targeting = UseAction ? Cast<UPDAimLineTraceTargeting>(UseAction->ActionTargeting) : nullptr;
+	return Targeting ? Targeting->GetSpreadHalfAngleDegrees(&Shooter) : 0.0f;
 }
 
 UPDWeaponMagazineComponent* UPDAIRangedAttackAbility::GetHeldMagazine() const
@@ -161,8 +286,9 @@ void UPDAIRangedAttackAbility::HandleHeldItemChanged(APDWorldItemActor* NewHeldI
 	// 기다리던 재장전의 무기를 그대로 들고 있으면 계속 기다린다.
 	UPDWeaponMagazineComponent* Watched = WatchedMagazine.Get();
 	if (Watched && IsValid(NewHeldItem) && NewHeldItem->GetMagazineComponent() == Watched) return;
-	// 내려놓은 무기의 재장전 알림은 이 사격과 관계없다. 구독을 바로 끊는다.
+	// 내려놓은 무기의 재장전 알림은 이 사격과 관계없다. 구독을 바로 끊고, 당기던 방아쇠도 놓는다.
 	StopWatchingReload();
+	AbortVolley();
 	// 하나의 타이머만 다시 건다. 새 무기면 탄창·재장전 상태를 본 뒤 준비를 처음부터 하고,
 	// 무기가 없으면 재확인을 기다린다. 표적을 잃었거나 죽었으면 여기서 능력이 끝난다.
 	BeginPreparation();
@@ -199,6 +325,21 @@ void UPDAIRangedAttackAbility::HandleLocalShotFired(APDWorldItemActor* Item)
 	FRotator ViewRotation;
 	Enemy->GetActorEyesViewPoint(ViewLocation, ViewRotation);
 	UAISense_Hearing::ReportNoiseEvent(Enemy, ViewLocation, 1.0f, Enemy, 1000.0f, TEXT("EnemyShot"));
+
+	if (VolleyPhase == EPDAIVolleyPhase::None) return;
+	// 실제로 나간 발이 있어야 이번 교전의 경고가 끝난 것이다.
+	if (VolleyPhase == EPDAIVolleyPhase::Warning) Enemy->MarkWarningShotFired();
+	if (VolleyPhase == EPDAIVolleyPhase::Warning) --ShotsRemaining;
+	const UPDWeaponMagazineComponent* Magazine = GetHeldMagazine();
+	// 발사 알림은 탄약 소비보다 먼저 오므로, 이 발로 탄창이 비는지를 본다.
+	const bool bMagazineEmptyAfterShot = Magazine && Magazine->GetCurrentMagazineAmmo() <= 1;
+	if (VolleyPhase == EPDAIVolleyPhase::Warning || bMagazineEmptyAfterShot)
+	{
+		if (bMagazineEmptyAfterShot) ShotsRemaining = 0;
+		// Press 내부의 첫 발은 Press가 누름 핸들을 저장한 직후, 이후의 발은 이 콜백에서 즉시 놓는다.
+		if (bPressingTrigger) bReleasePendingAfterPress = true;
+		else ReleaseTriggerAfterShot();
+	}
 }
 
 void UPDAIRangedAttackAbility::CancelForLostTarget()
@@ -210,11 +351,12 @@ void UPDAIRangedAttackAbility::EndAbility(const FGameplayAbilitySpecHandle Handl
 	const FGameplayAbilityActivationInfo ActivationInfo, bool bReplicateEndAbility, bool bWasCancelled)
 {
 	if (GetWorld()) GetWorld()->GetTimerManager().ClearTimer(AttackTimer);
+	// 공격 종료·표적 상실·사망: 방아쇠를 놓아 새 발을 즉시 막고 조준 보정을 지운다.
+	AbortVolley();
 	// 진행 중인 공용 재장전은 취소하지 않는다. 구독만 끊고, 다음 교전이 완료를 기다린다.
 	StopWatchingReload();
 	if (UPDHeldItemComponent* HeldItems = ShotHeldItems.Get())
 	{
-		HeldItems->ReleaseHeldItemUse();
 		HeldItems->OnLocalShotFired.Remove(ShotFiredHandle);
 		HeldItems->OnHeldItemChanged.RemoveDynamic(this, &UPDAIRangedAttackAbility::HandleHeldItemChanged);
 	}

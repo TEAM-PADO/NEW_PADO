@@ -49,6 +49,8 @@ EStateTreeRunStatus FPDAIPatrolTask::EnterState(FStateTreeExecutionContext& Cont
 	{
 		return EStateTreeRunStatus::Failed;
 	}
+	// 순찰로 돌아왔으면 교전이 완전히 끝났다. 다음 발견에서 경고사격을 다시 허용한다.
+	Data.Enemy->EndEngagement();
 
 	AActor* Route = Data.Enemy->GetPatrolRoute();
 	Data.bWandering = !IsValid(Route);
