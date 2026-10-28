@@ -314,8 +314,9 @@ void APDRaidRoadSplineActor::BuildRoad()
         const FVector StartTangent = SampleDirection(StartSample) * SpanLength;
         const FVector EndTangent   = SampleDirection(EndSample) * SpanLength;
 
-        USplineMeshComponent* Section = NewObject<USplineMeshComponent>(this);
-        Section->CreationMethod = EComponentCreationMethod::UserConstructionScript; // 저장되지 않고 매번 재생성
+        USplineMeshComponent* Section = NewObject<USplineMeshComponent>(this, NAME_None, RF_Transactional);
+        // 배치된 액터는 패키징 실행 시 OnConstruction을 다시 호출하지 않으므로 구간을 맵에 저장한다.
+        AddInstanceComponent(Section);
         Section->ComponentTags.Add(GeneratedRaidRoadTag);
         Section->SetMobility(EComponentMobility::Static);
         Section->SetupAttachment(RoadSpline);

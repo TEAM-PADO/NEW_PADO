@@ -26,6 +26,7 @@ Saved/
 DerivedDataCache/
 
 # Packaged builds and generated build artifacts
+/PADO_Package/
 Build/*
 !Build/**/
 Build/**/*

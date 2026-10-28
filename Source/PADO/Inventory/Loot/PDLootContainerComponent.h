@@ -144,6 +144,11 @@ public:
 	/** 굴리기 전에 루트 테이블을 바꾼다. 한 클래스로 여러 종류의 적을 만들 때 스폰 직후 서버에서 부른다. */
 	void SetLootTable(UPDLootTable* InLootTable) { LootTable = InLootTable; }
 
+	/** 파생 액터가 기본 컨테이너의 동작과 표시를 설정한다. 게임 시작 전에 호출한다. */
+	void SetRollLootAtBeginPlay(bool bEnabled) { bRollLootAtBeginPlay = bEnabled; }
+	void SetRevealSecondsPerItem(float Seconds) { RevealSecondsPerItem = FMath::Max(Seconds, 0.0f); }
+	void SetDisplayName(const FText& InDisplayName) { DisplayName = InDisplayName; }
+
 	void SetCatalogOverride(UPDItemCatalog* InCatalog) { CatalogOverride = InCatalog; }
 	const UPDItemCatalog* GetCatalog() const;
 
