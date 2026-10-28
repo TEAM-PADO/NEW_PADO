@@ -64,6 +64,11 @@ protected:
 	UFUNCTION()
 	void HandleHeldItemChanged(APDWorldItemActor* NewHeldItem);
 
+	/** 엄폐 이동·대기가 시작되면 사격을 멈추고, 끝나면 준비부터 다시 한다. */
+	void HandleCoverHoldChanged(bool bHold);
+	void HandleCoverReloadRequested();
+	void RetryCoverReload();
+
 	UPROPERTY(EditDefaultsOnly, Category="AI Test|Timing", meta=(ClampMin="0.01"))
 	float PreparationSeconds = 1.5f;
 
@@ -120,6 +125,9 @@ protected:
 	int32 ShotsRemaining = 0;
 	TWeakObjectPtr<UPDHeldItemComponent> ShotHeldItems;
 	FDelegateHandle ShotFiredHandle;
+	FDelegateHandle CoverHoldHandle;
+	FDelegateHandle CoverReloadHandle;
+	bool bCoverReloadRequested = false;
 
 	/** 완료를 기다리는 재장전의 탄창이다. 기다리는 동안만 상태 변경을 구독한다. */
 	TWeakObjectPtr<UPDWeaponMagazineComponent> WatchedMagazine;

@@ -194,6 +194,18 @@ void APDRangedEnemyController::SelectVisibleTarget()
 		bHasHitDirectionToInvestigate = false;
 		HitDirectionLocation = FVector::ZeroVector;
 	}
+	// 엄폐 이동·대기 중 벽에 가려진 것은 표적 상실이 아니다. 마지막 목격 위치는 갱신하지 않고 표적만 유지한다.
+	// 사격 위치에서 보류가 풀린 뒤에도 보이지 않으면 그때 표적 상실로 처리한다.
+	if (!NewTarget && IsValid(CurrentTarget))
+	{
+		const APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn());
+		const APDCharacterBase* TargetCharacter = Cast<APDCharacterBase>(CurrentTarget.Get());
+		const UPDHealthComponent* TargetHealth = TargetCharacter ? TargetCharacter->GetHealthComponent() : nullptr;
+		if (Enemy && Enemy->IsCoverHoldActive() && !(TargetHealth && TargetHealth->IsDead()))
+		{
+			NewTarget = CurrentTarget;
+		}
+	}
 	if (CurrentTarget != NewTarget)
 	{
 		if (bLostSightOfTarget && !NewTarget)

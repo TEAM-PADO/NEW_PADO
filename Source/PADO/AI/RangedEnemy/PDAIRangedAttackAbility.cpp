@@ -1,5 +1,6 @@
 #include "PDAIRangedAttackAbility.h"
 #include "PDRangedEnemy.h"
+#include "PDAICoverPoint.h"
 #include "PDRangedEnemyController.h"
 #include "PADO/AbilitySystem/Definition/PDFireActionDefinition.h"
 #include "PADO/AbilitySystem/Targeting/PDAimLineTraceTargeting.h"
@@ -34,6 +35,8 @@ void UPDAIRangedAttackAbility::ActivateAbility(const FGameplayAbilitySpecHandle 
 		ShotFiredHandle = HeldItems->OnLocalShotFired.AddUObject(this, &UPDAIRangedAttackAbility::HandleLocalShotFired);
 		HeldItems->OnHeldItemChanged.AddUniqueDynamic(this, &UPDAIRangedAttackAbility::HandleHeldItemChanged);
 	}
+	CoverHoldHandle = Enemy->OnCoverHoldChanged.AddUObject(this, &UPDAIRangedAttackAbility::HandleCoverHoldChanged);
+	CoverReloadHandle = Enemy->OnCoverReloadRequested.AddUObject(this, &UPDAIRangedAttackAbility::HandleCoverReloadRequested);
 	// 이전 교전에서 시작한 재장전이 아직 진행 중이면 BeginPreparation이 완료를 기다린다.
 	BeginPreparation();
 }
@@ -45,6 +48,14 @@ void UPDAIRangedAttackAbility::BeginPreparation()
 	{
 		CancelForLostTarget();
 		return;
+	}
+	// 엄폐 이동·대기 중에는 준비하지 않는다. 엄폐 보류가 풀리면 HandleCoverHoldChanged가 다시 부른다.
+	if (Enemy->IsCoverHoldActive()) return;
+	// 엄폐지가 있으면 빈 탄창을 들고 시작해도 먼저 숨는다. 이동 실패 시 제자리 재장전으로 전환한다.
+	if (IsValid(Enemy->GetCoverPoint()) && !Enemy->IsCoverFallbackActive())
+	{
+		const UPDWeaponMagazineComponent* Magazine = GetHeldMagazine();
+		if (Magazine && Magazine->GetCurrentMagazineAmmo() <= 0) return;
 	}
 	// 무기가 없으면 준비하지 않고 무기를 들 때까지 기다린다. 빈 탄창이면 1.5초 준비 없이 재장전부터 한다.
 	if (TryWaitForWeapon() || TryHandleEmptyMagazine()) return;
@@ -63,9 +74,16 @@ void UPDAIRangedAttackAbility::FireOnce()
 		return;
 	}
 
+	if (Enemy->IsCoverHoldActive()) return;
 	// 준비 중에 무기를 내려놓았으면 능력을 끝내지 않고 다시 들 때까지 기다린다.
 	if (TryWaitForWeapon()) return;
-	// 준비 중에 탄창이 비었으면(무기 교체 등) 빈 방아쇠를 당기지 않는다. Press 반환값은 발사 여부가 아니다.
+	// 준비 중 탄창이 비었으면 엄폐 이동을 먼저 끝낸다. 제자리 교전이면 기존처럼 즉시 재장전한다.
+	if (IsValid(Enemy->GetCoverPoint()) && !Enemy->IsCoverFallbackActive())
+	{
+		const UPDWeaponMagazineComponent* Magazine = GetHeldMagazine();
+		if (Magazine && Magazine->GetCurrentMagazineAmmo() <= 0) return;
+	}
+	// Press 반환값은 실제 발사 여부가 아니다.
 	if (TryHandleEmptyMagazine()) return;
 	const APDWorldItemActor* Item = ShotHeldItems->GetHeldItem();
 	const UPDItemDefinition* ItemDefinition = IsValid(Item) ? Item->GetItemDefinition() : nullptr;
@@ -155,10 +173,19 @@ void UPDAIRangedAttackAbility::ReleaseTriggerAfterShot()
 void UPDAIRangedAttackAbility::EndVolley()
 {
 	if (!IsActive()) return;
+	const UPDWeaponMagazineComponent* Magazine = GetHeldMagazine();
+	const bool bBurstEnded = VolleyPhase == EPDAIVolleyPhase::Burst
+		|| (VolleyPhase == EPDAIVolleyPhase::Warning && IsValid(Magazine)
+			&& Magazine->GetCurrentMagazineAmmo() <= 0);
 	AbortVolley();
-	// 남은 간격 후 다음 준비를 시작한다. 탄창이 비었으면 그 시점의 BeginPreparation이 준비 대신 재장전을 요청한다.
+	// 남은 간격 후 다시 확인한다. 엄폐 보류가 켜지면 이 예약은 취소된다.
 	GetWorld()->GetTimerManager().SetTimer(AttackTimer, this, &UPDAIRangedAttackAbility::BeginPreparation,
 		FMath::Max(0.01f, VolleyRestSeconds), false);
+	// 일반 연발이나 탄창을 비운 경고사격 뒤에는 엄폐 주기에 숨으러 갈 것을 알린다.
+	if (bBurstEnded)
+	{
+		if (APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetAvatarActorFromActorInfo())) Enemy->NotifyBurstEnded();
+	}
 }
 
 void UPDAIRangedAttackAbility::AbortVolley()
@@ -294,6 +321,38 @@ void UPDAIRangedAttackAbility::HandleHeldItemChanged(APDWorldItemActor* NewHeldI
 	BeginPreparation();
 }
 
+void UPDAIRangedAttackAbility::HandleCoverHoldChanged(const bool bHold)
+{
+	if (!IsActive()) return;
+	if (bHold)
+	{
+		// 이동 중에는 새 발을 막고 준비·재확인 예약도 지운다. 진행 중인 재장전 대기는 유지한다.
+		GetWorld()->GetTimerManager().ClearTimer(AttackTimer);
+		AbortVolley();
+		return;
+	}
+	bCoverReloadRequested = false;
+	// 재장전 완료를 기다리는 중이면 완료 알림이 준비를 이어간다.
+	if (!WatchedMagazine.IsValid()) BeginPreparation();
+}
+
+void UPDAIRangedAttackAbility::HandleCoverReloadRequested()
+{
+	APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetAvatarActorFromActorInfo());
+	if (!IsActive() || !Enemy || !Enemy->IsCoverHoldActive()) return;
+	bCoverReloadRequested = true;
+	// 엄폐 보류는 유지한다. 공용 재장전만 허용하고, 완료 후에도 사격 준비는 보류한다.
+	TryHandleEmptyMagazine();
+}
+
+void UPDAIRangedAttackAbility::RetryCoverReload()
+{
+	if (!bCoverReloadRequested) { BeginPreparation(); return; }
+	APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetAvatarActorFromActorInfo());
+	if (!Enemy || !Enemy->IsCoverHoldActive()) { bCoverReloadRequested = false; BeginPreparation(); return; }
+	TryHandleEmptyMagazine();
+}
+
 void UPDAIRangedAttackAbility::ScheduleRecheck(const TCHAR* Reason, float DelaySeconds)
 {
 	// 횟수 제한 없이 다시 확인한다. 같은 원인이 이어지는 동안에는 로그를 한 번만 남긴다.
@@ -303,7 +362,10 @@ void UPDAIRangedAttackAbility::ScheduleRecheck(const TCHAR* Reason, float DelayS
 		UE_LOG(LogPDAIRangedAttack, Warning, TEXT("%s: %s. %.1f초 후 다시 확인합니다."),
 			*GetNameSafe(GetAvatarActorFromActorInfo()), Reason, DelaySeconds);
 	}
-	GetWorld()->GetTimerManager().SetTimer(AttackTimer, this, &UPDAIRangedAttackAbility::BeginPreparation, DelaySeconds, false);
+	if (bCoverReloadRequested)
+		GetWorld()->GetTimerManager().SetTimer(AttackTimer, this, &UPDAIRangedAttackAbility::RetryCoverReload, DelaySeconds, false);
+	else
+		GetWorld()->GetTimerManager().SetTimer(AttackTimer, this, &UPDAIRangedAttackAbility::BeginPreparation, DelaySeconds, false);
 }
 
 void UPDAIRangedAttackAbility::StopWatchingReload()
@@ -362,5 +424,13 @@ void UPDAIRangedAttackAbility::EndAbility(const FGameplayAbilitySpecHandle Handl
 	}
 	ShotFiredHandle.Reset();
 	ShotHeldItems.Reset();
+	if (APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetAvatarActorFromActorInfo()))
+	{
+		Enemy->OnCoverHoldChanged.Remove(CoverHoldHandle);
+		Enemy->OnCoverReloadRequested.Remove(CoverReloadHandle);
+	}
+	CoverHoldHandle.Reset();
+	CoverReloadHandle.Reset();
+	bCoverReloadRequested = false;
 	Super::EndAbility(Handle, ActorInfo, ActivationInfo, bReplicateEndAbility, bWasCancelled);
 }
