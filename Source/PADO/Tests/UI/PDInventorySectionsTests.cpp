@@ -225,7 +225,8 @@ bool FPDInventorySectionsTest::RunTest(const FString&)
 	TestTrue(TEXT("Equipment can be removed through the existing snapshot API"), Inventory->ServerApplySnapshot(FPDPersonalItemSnapshot(), Error));
 	Screen->RefreshAll();
 	TestTrue(TEXT("No backpack hides its storage section"), Screen->BackpackSection->GetVisibility() == ESlateVisibility::Collapsed);
-	TestTrue(TEXT("No vest hides its storage row"), Screen->LowerStorageRow->GetVisibility() == ESlateVisibility::Collapsed);
+	TestTrue(TEXT("No vest hides its storage section"), Screen->BodyArmorSection->GetVisibility() == ESlateVisibility::Collapsed);
+	TestTrue(TEXT("Safe pocket remains available without storage equipment"), Screen->SafePocketSection->IsVisible());
 	TestTrue(TEXT("Basic inventory remains available without storage equipment"), Screen->BagSection->IsVisible());
 	Screen->Inventory = nullptr;
 	Screen->RemoveFromRoot();

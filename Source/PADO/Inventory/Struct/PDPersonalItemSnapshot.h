@@ -21,8 +21,8 @@ struct PADO_API FPDPersonalItemSnapshot
 	GENERATED_BODY()
 
 	/** 형식이 바뀌면 올린다. 되살릴 때 모르는 버전은 거절한다. */
-	static constexpr int32 CurrentVersion = 2;
-	static bool IsSupportedVersion(int32 InVersion) { return InVersion == 1 || InVersion == CurrentVersion; }
+	static constexpr int32 CurrentVersion = 3;
+	static bool IsSupportedVersion(int32 InVersion) { return InVersion >= 1 && InVersion <= CurrentVersion; }
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PD|Inventory|Snapshot")
 	int32 Version = CurrentVersion;
@@ -42,4 +42,8 @@ struct PADO_API FPDPersonalItemSnapshot
 	/** 개인 창고 항목이다. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PD|Inventory|Snapshot")
 	TArray<FPDItemContainerEntry> Stash;
+
+	/** 사망·실패에도 유지되는 개인별 1칸이다. 이전 버전 저장은 빈 주머니로 복원한다. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PD|Inventory|Snapshot")
+	TArray<FPDItemContainerEntry> SafePocket;
 };

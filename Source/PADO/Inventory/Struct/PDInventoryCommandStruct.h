@@ -91,7 +91,19 @@ enum class EPDInventoryCommandType : uint8
 	 * 창고 전체를 정렬한다. 같은 아이템의 덜 찬 묶음을 최대 묶음 수량까지 합친 뒤 종류(무기→장비→탄약→
 	 * 소모품→재료→기타) → 이름 → 수량 많은 순으로 앞칸부터 다시 채운다. Source·Target은 쓰지 않는다.
 	 */
-	SortStash
+	SortStash,
+	/** SourceLocation과 TargetLocation 중 한쪽은 반드시 SafePocket이다. Quantity=0은 전체다. */
+	TransferSafePocket
+};
+
+UENUM(BlueprintType)
+enum class EPDInventoryLocation : uint8
+{
+	Inventory,
+	Equipment,
+	SafePocket,
+	Stash,
+	LootContainer
 };
 
 /** 요청을 처리한 결과다. */
@@ -156,6 +168,16 @@ struct PADO_API FPDInventoryCommand
 	/** Split으로 떼어 내거나 Drop으로 버릴 수량이다. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PD|Inventory")
 	int32 Quantity = 0;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PD|Inventory")
+	EPDInventoryLocation SourceLocation = EPDInventoryLocation::Inventory;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PD|Inventory")
+	EPDInventoryLocation TargetLocation = EPDInventoryLocation::SafePocket;
+
+	/** 같은 종류도 합치지 않고 교환한다(Ctrl 드래그). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PD|Inventory")
+	bool bForceSwap = false;
 };
 
 /**

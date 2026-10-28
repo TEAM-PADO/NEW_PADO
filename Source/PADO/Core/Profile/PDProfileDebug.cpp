@@ -181,10 +181,11 @@ namespace PDProfileDebug
 		else if (Args.Num() == 1 && Args[0].Equals(TEXT("Status"), ESearchCase::IgnoreCase))
 		{
 			const FPDProfileData Data = Profile->GetProfile();
-			UE_LOG(LogPDSession, Display, TEXT("PD.Profile.Status: HasProfile=%d Slot=%s Revision=%lld Dirty=%d Busy=%d RetryPending=%d RetryAttempt=%d Items=%d Inventory=%d Equipment=%d Stash=%d ActiveRaid=%s ResolvedRaid=%s RaidRecovered=%d"),
+			UE_LOG(LogPDSession, Display, TEXT("PD.Profile.Status: HasProfile=%d Slot=%s Revision=%lld Dirty=%d Busy=%d RetryPending=%d RetryAttempt=%d Items=%d Inventory=%d Equipment=%d Stash=%d SafePocket=%d ActiveRaid=%s ResolvedRaid=%s RaidRecovered=%d"),
 				Profile->HasProfile(), *Profile->GetSelectedSlotName(), Data.ProfileRevision, Profile->IsDirty(), Profile->IsBusy(),
 				Profile->IsSaveRetryPending(), Profile->GetSaveRetryAttempt(),
 				Data.bHasItemSnapshot, Data.Items.Inventory.Num(), Data.Items.Equipment.Num(), Data.Items.Stash.Num(),
+				Data.Items.SafePocket.Num(),
 				*Data.ActiveRaidId.ToString(), *Data.ResolvedRaidId.ToString(), Profile->DidRecoverUnfinishedRaid());
 			UE_LOG(LogPDSession, Display, TEXT("PD.Profile.Progress: Schema=%d Money=%lld NPCRevision=%lld Accepted=%d Completed=%d ItemUnlocks=%d Services=%d Regions=%d Research=%d LastAbility=%s LastSavedAtUtc=%s"),
 				Data.NPCProgress.SchemaVersion, Data.NPCProgress.Money, Data.NPCProgress.Revision,

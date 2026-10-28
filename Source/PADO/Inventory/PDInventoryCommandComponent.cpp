@@ -501,6 +501,22 @@ void UPDInventoryCommandComponent::HandleCommand(int32 RequestId, const FPDInven
 		// PlayerState가 아직 연결되지 않았다. 접속 직후 짧게 생길 수 있다.
 		Result.Status = EPDInventoryCommandStatus::NotReady;
 	}
+	else if (Command.Type == EPDInventoryCommandType::TransferSafePocket)
+	{
+		const bool bStash = Command.SourceLocation == EPDInventoryLocation::Stash || Command.TargetLocation == EPDInventoryLocation::Stash;
+		const bool bLoot = Command.SourceLocation == EPDInventoryLocation::LootContainer || Command.TargetLocation == EPDInventoryLocation::LootContainer;
+		const UPDStashAccessComponent* Access = OpenedStashAccess ? OpenedStashAccess.Get() : FindServiceStash();
+		if (HasUsableBody() && (!bStash || (Access && CanAccessStash(*Access))) &&
+			(!bLoot || (OpenedContainer && CanAccessContainer(*OpenedContainer))))
+		{
+			Result = Inventory->ServerExecuteSafePocketCommand(Command, bLoot ? OpenedContainer.Get() : nullptr);
+		}
+		else
+		{
+			Result.Status = EPDInventoryCommandStatus::NotAllowed;
+			Result.Revision = Inventory->GetRevision();
+		}
+	}
 	else if (UPDInventoryComponent::IsStashCommand(Command.Type))
 	{
 		// 창고는 창고지기로 열어 둔 동안만 주고받는다. 손을 쓴다.

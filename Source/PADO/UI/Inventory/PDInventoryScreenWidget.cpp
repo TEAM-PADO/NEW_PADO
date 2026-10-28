@@ -11,7 +11,6 @@
 #include "Components/EditableTextBox.h"
 #include "Components/HorizontalBox.h"
 #include "Components/HorizontalBoxSlot.h"
-#include "Components/Spacer.h"
 #include "Components/ScrollBox.h"
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
@@ -133,17 +132,16 @@ void UPDInventoryScreenWidget::NativeOnInitialized()
 	BodyArmorSection = CreateWidget<UPDInventorySectionWidget>(this, SectionClass, TEXT("InventoryVestSection"));
 	BodyArmorGrid = CreateWidget<UPDInventorySlotGridWidget>(this, GridClass, TEXT("InventoryVestGrid"));
 	BodyArmorGrid->SetScreen(this);
-	BodyArmorGrid->SetColumnOverride(FMath::Max(1, Settings->ScreenGridColumns - 2));
+	BodyArmorGrid->SetColumnOverride(Settings->ScreenGridColumns);
 	BodyArmorSection->SetContent(BodyArmorGrid);
 	BodyArmorSection->SetVisibility(ESlateVisibility::Collapsed);
-	UHorizontalBox* BottomRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("InventoryLowerStorage"));
-	BottomRow->AddChildToHorizontalBox(BodyArmorSection)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-	// 안전주머니는 별도 담당의 기능이 연결될 자리를 남겨 둔다.
-	USpacer* PouchSpace = WidgetTree->ConstructWidget<USpacer>();
-	PouchSpace->SetSize(FVector2D(GetCellSize() + Settings->SectionSpacing, 0));
-	BottomRow->AddChildToHorizontalBox(PouchSpace);
-	LowerStorageRow = BottomRow;
-	Widget_PlayerInventory->AddSection(BottomRow);
+	Widget_PlayerInventory->AddSection(BodyArmorSection);
+	SafePocketSection = CreateWidget<UPDInventorySectionWidget>(this, SectionClass, TEXT("InventorySafePocketSection"));
+	SafePocketGrid = CreateWidget<UPDInventorySlotGridWidget>(this, GridClass, TEXT("InventorySafePocketGrid"));
+	SafePocketGrid->SetScreen(this);
+	SafePocketSection->SetContent(SafePocketGrid);
+	SafePocketSection->SetToolTipText(PDInventoryUI::GetText(TEXT("SafePocket.Hint")));
+	Widget_PlayerInventory->AddSection(SafePocketSection);
 
 	if (Widget_ExternalInventory)
 	{
@@ -669,6 +667,7 @@ bool UPDInventoryScreenWidget::DropOnFilteredStash(UPDInventoryDragDropOperation
 	{
 		return false;
 	}
+	if (Operation.bFromSafePocket) return TransferSafePocket(Operation, EPDInventoryLocation::Stash, INDEX_NONE, false);
 	if (Operation.bFromContainer)
 	{
 		// 검색 보기의 칸은 실제 자리가 아니다. 창고 안 정리는 검색을 지운 뒤에 한다.
@@ -759,6 +758,12 @@ void UPDInventoryScreenWidget::RefreshAll()
 	}
 
 	Widget_EquipmentPanel->Refresh(*Inventory);
+	if (SafePocketSection && SafePocketGrid)
+	{
+		SafePocketGrid->RefreshSafePocket(*Inventory, GetCellSize());
+		SafePocketSection->SetSectionTitle(FText::Format(PDInventoryUI::GetText(TEXT("SafePocket.Title")),
+			FText::AsNumber(Inventory->GetSafePocket().GetUsedSlotCount())));
+	}
 	if (BagGrid)
 	{
 		BagGrid->Refresh(*Inventory, GetCellSize());
@@ -780,7 +785,6 @@ void UPDInventoryScreenWidget::RefreshAll()
 	{
 		const int32 Capacity = Inventory->GetStorageSlotCapacity(UPDInventoryComponent::BodyArmorSlot);
 		BodyArmorSection->SetVisibility(Capacity > 0 ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
-		if (LowerStorageRow) LowerStorageRow->SetVisibility(Capacity > 0 ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
 		if (Capacity > 0)
 		{
 			BodyArmorGrid->Refresh(*Inventory, GetCellSize(), UPDInventoryComponent::BodyArmorSlot);
@@ -913,7 +917,7 @@ void UPDInventoryScreenWidget::HandleDragCancelled(UDragDropOperation* InOperati
 {
 	// 상자·시체의 아이템은 내 것이 아니므로 화면 밖에 놓아도 버리지 않는다. 창고의 아이템도 바닥에 버리지 않는다.
 	const UPDInventoryDragDropOperation* Operation = Cast<UPDInventoryDragDropOperation>(InOperation);
-	if (!Operation || Operation->bFromContainer || Operation->bDroppedInsideScreen ||
+	if (!Operation || Operation->bFromContainer || Operation->bFromSafePocket || Operation->bDroppedInsideScreen ||
 		!Operation->bDroppedOutsideWorkArea || !IsActivated())
 	{
 		return;
@@ -958,6 +962,7 @@ bool UPDInventoryScreenWidget::DropOnInventorySlot(
 	{
 		return false;
 	}
+	if (Operation.bFromSafePocket) return TransferSafePocket(Operation, EPDInventoryLocation::Inventory, TargetSlot, bForceSwap);
 
 	if (Operation.bFromContainer)
 	{
@@ -1010,6 +1015,63 @@ bool UPDInventoryScreenWidget::DropOnInventorySlot(
 	return Submit(Command);
 }
 
+bool UPDInventoryScreenWidget::CanDropOnSafePocket(const UPDInventoryDragDropOperation& Operation) const
+{
+	if (!Inventory || IsRequestPending() || Operation.bFromSafePocket) return false;
+	const FPDItemInstance* Stored = Inventory->GetSafePocket().FindBySlot(0);
+	return !Operation.bFromEquipment || !Stored || Inventory->CanEquipToSlot(*Stored, Operation.SourceSlot);
+}
+
+bool UPDInventoryScreenWidget::DropOnSafePocket(UPDInventoryDragDropOperation& Operation, bool bForceSwap)
+{
+	return CanDropOnSafePocket(Operation) && TransferSafePocket(Operation, EPDInventoryLocation::SafePocket, 0, bForceSwap);
+}
+
+bool UPDInventoryScreenWidget::TransferSafePocket(const UPDInventoryDragDropOperation& Operation,
+	EPDInventoryLocation Target, int32 TargetSlot, bool bForceSwap)
+{
+	if (!Inventory || IsRequestPending()) return false;
+	FPDInventoryCommand Command = MakeCommand(EPDInventoryCommandType::TransferSafePocket, Operation.Item, Operation.SourceSlot);
+	Command.SourceLocation = Operation.bFromSafePocket ? EPDInventoryLocation::SafePocket :
+		Operation.bFromEquipment ? EPDInventoryLocation::Equipment : Operation.bFromContainer ?
+		(IsStashOpen() ? EPDInventoryLocation::Stash : EPDInventoryLocation::LootContainer) : EPDInventoryLocation::Inventory;
+	Command.TargetLocation = Target;
+	Command.TargetSlot = TargetSlot;
+	Command.bForceSwap = bForceSwap;
+	const FPDItemContainer* Container = nullptr;
+	switch (Target)
+	{
+	case EPDInventoryLocation::SafePocket: Container = &Inventory->GetSafePocket(); break;
+	case EPDInventoryLocation::Inventory: Container = &Inventory->GetContainer(); break;
+	case EPDInventoryLocation::Equipment: Container = &Inventory->GetEquipment(); break;
+	case EPDInventoryLocation::Stash: Container = &Inventory->GetStash(); break;
+	case EPDInventoryLocation::LootContainer: Container = BoundContainer ? &BoundContainer->GetContainer() : nullptr; break;
+	}
+	if (!Container) return false;
+	if (const FPDItemInstance* Existing = Container->FindBySlot(TargetSlot)) Command.ExpectedTargetId = Existing->InstanceId;
+	if (Operation.bChooseQuantity && Operation.Item.Quantity > 1)
+	{
+		AskQuantity(PDInventoryUI::GetText(TEXT("SafePocket.TransferTitle")), Operation.Item, 1, Operation.Item.Quantity, Operation.Item.Quantity,
+			[WeakThis = TWeakObjectPtr<ThisClass>(this), Command](int32 Quantity) mutable
+			{
+				Command.Quantity = Quantity;
+				if (ThisClass* Screen = WeakThis.Get()) Screen->Submit(Command);
+			});
+		return true;
+	}
+	return Submit(Command);
+}
+
+void UPDInventoryScreenWidget::WithdrawSafePocket(const FPDItemInstance& Item, bool bChooseQuantity)
+{
+	UPDInventoryDragDropOperation* Operation = NewObject<UPDInventoryDragDropOperation>(this);
+	Operation->Item = Item;
+	Operation->SourceSlot = 0;
+	Operation->bFromSafePocket = true;
+	Operation->bChooseQuantity = bChooseQuantity;
+	TransferSafePocket(*Operation, EPDInventoryLocation::Inventory, INDEX_NONE, false);
+}
+
 bool UPDInventoryScreenWidget::CanDropOnEquipmentSlot(
 	const UPDInventoryDragDropOperation& Operation,
 	const int32 EquipmentSlot) const
@@ -1038,6 +1100,7 @@ bool UPDInventoryScreenWidget::DropOnEquipmentSlot(
 	{
 		return false;
 	}
+	if (Operation.bFromSafePocket) return TransferSafePocket(Operation, EPDInventoryLocation::Equipment, EquipmentSlot, false);
 
 	FPDItemInstance Current;
 	const bool bOccupied = Inventory->GetEquippedItem(EquipmentSlot, Current);
@@ -1105,6 +1168,8 @@ bool UPDInventoryScreenWidget::DropOnContainerSlot(
 	{
 		return false;
 	}
+	if (Operation.bFromSafePocket) return TransferSafePocket(Operation,
+		IsStashOpen() ? EPDInventoryLocation::Stash : EPDInventoryLocation::LootContainer, ContainerSlot, bForceSwap);
 
 	if (IsStashOpen())
 	{
