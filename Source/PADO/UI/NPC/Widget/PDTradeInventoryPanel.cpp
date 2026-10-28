@@ -3,6 +3,9 @@
 #include "UI/NPC/Widget/PDTradeInventoryPanel.h"
 
 #include "Blueprint/WidgetTree.h"
+#include "UI/NPC/Widget/PDNPCDesigner.h"
+#include "UObject/ConstructorHelpers.h"
+#include "CommonTextBlock.h"
 #include "Components/ScrollBox.h"
 #include "Components/SizeBox.h"
 #include "Components/VerticalBox.h"
@@ -20,84 +23,37 @@
 #include "UI/NPC/PDTradeViewModel.h"
 #include "UI/PDUILog.h"
 
-namespace PDTradeInventory
+UPDTradeInventoryPanel::UPDTradeInventoryPanel(const FObjectInitializer& Initializer) : Super(Initializer)
 {
-	/** 탭 줄과 창고 격자 사이 간격이다. */
-	constexpr float StashTabsSpacing = 4.0f;
-
-	UScrollBox* MakeScroll(UWidgetTree& Tree, const FName Name)
-	{
-		// 스크롤 막대는 늘 자리를 차지하게 둔다(나타났다 사라지며 칸 너비가 바뀌지 않게). 가방·창고 칸 너비도 같아진다.
-		UScrollBox* Scroll = Tree.ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), Name);
-		Scroll->SetAlwaysShowScrollbar(true);
-		return Scroll;
-	}
+	bApplyUITheme = false;
+	static ConstructorHelpers::FClassFinder<UUserWidget> Layout(TEXT("/Game/PADO/UI/NPC/WBP_NPCInventoryView"));
+	if (Layout.Succeeded()) LayoutClass = Layout.Class;
 }
 
 TSharedRef<SWidget> UPDTradeInventoryPanel::RebuildWidget()
 {
-	if (!WidgetTree->RootWidget)
+	if (!PDNPCDesigner::InstallLayout(this,LayoutClass)) return Super::RebuildWidget();
+	InventoryArea = Cast<USizeBox>(GetWidgetFromName(TEXT("TradeInventoryArea")));
+	InventoryScroll = Cast<UScrollBox>(GetWidgetFromName(TEXT("TradeInventoryScroll")));
+	Body = Cast<UVerticalBox>(GetWidgetFromName(TEXT("TradeInventoryBody")));
+	BagSection = Cast<UPanelWidget>(GetWidgetFromName(TEXT("BagFrame")));
+	StashSection = Cast<UPanelWidget>(GetWidgetFromName(TEXT("StashFrame")));
+	BagTitle = Cast<UCommonTextBlock>(GetWidgetFromName(TEXT("BagTitle")));
+	StashTitle = Cast<UCommonTextBlock>(GetWidgetFromName(TEXT("StashTitle")));
+	StashScroll = Cast<UScrollBox>(GetWidgetFromName(TEXT("TradeStashScroll")));
+	auto* TabsHost = Cast<USizeBox>(GetWidgetFromName(TEXT("StashTabsHost")));
+	const auto GridClass = GetDefault<UPDInventoryUISettings>()->SlotGridWidgetClass.LoadSynchronous();
+	if (!BagGrid && Body && StashScroll && TabsHost && GridClass)
 	{
-		// 위: 가방·배낭(최대 높이까지 커지고 넘치면 스크롤). 아래: 창고(남은 높이, 따로 스크롤).
-		UVerticalBox* Root = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("TradeInventoryRoot"));
-		WidgetTree->RootWidget = Root;
-		InventoryArea = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("TradeInventoryArea"));
-		Root->AddChildToVerticalBox(InventoryArea);
-		InventoryScroll = PDTradeInventory::MakeScroll(*WidgetTree, TEXT("TradeInventoryScroll"));
-		InventoryArea->AddChild(InventoryScroll);
-		Body = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("TradeInventoryBody"));
-		InventoryScroll->AddChild(Body);
-
-		// 인벤토리 화면과 같은 칸·격자 클래스다(Project Settings > Game > PADO Inventory UI).
-		const UPDInventoryUISettings* Settings = GetDefault<UPDInventoryUISettings>();
-		const TSubclassOf<UPDInventorySectionWidget> SectionClass = Settings->SectionWidgetClass.LoadSynchronous();
-		const TSubclassOf<UPDInventorySlotGridWidget> GridClass = Settings->SlotGridWidgetClass.LoadSynchronous();
-		if (SectionClass && GridClass)
-		{
-			const FPDItemTileDrag BagDrag = FPDItemTileDrag::CreateUObject(this, &ThisClass::MakeBagDrag);
-			const FPDItemTileAction BagDoubleClick = FPDItemTileAction::CreateUObject(this, &ThisClass::HandleBagDoubleClick);
-			BagSection = CreateWidget<UPDInventorySectionWidget>(this, SectionClass);
-			BagGrid = CreateWidget<UPDInventorySlotGridWidget>(this, GridClass);
-			BagGrid->SetExternalItemHandlers(BagDrag, BagDoubleClick);
-			BagSection->SetContent(BagGrid);
-			Body->AddChildToVerticalBox(BagSection);
-
-			// 창고: 제목·탭 줄은 고정하고, 그 아래 지금 탭의 칸만 스크롤 안에 그린다.
-			StashSection = CreateWidget<UPDInventorySectionWidget>(this, SectionClass);
-			UVerticalBox* StashBody = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("TradeStashBody"));
-			StashTabs = CreateWidget<UPDStashPageTabsWidget>(this, UPDStashPageTabsWidget::StaticClass());
-			StashTabs->OnPageChosen.AddUObject(this, &ThisClass::SetStashPage);
-			StashBody->AddChildToVerticalBox(StashTabs)->SetPadding(FMargin(0.0f, 0.0f, 0.0f, PDTradeInventory::StashTabsSpacing));
-			StashScroll = PDTradeInventory::MakeScroll(*WidgetTree, TEXT("TradeStashScroll"));
-			StashBody->AddChildToVerticalBox(StashScroll)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-			StashGrid = CreateWidget<UPDInventorySlotGridWidget>(this, GridClass);
-			StashGrid->SetExternalItemHandlers(FPDItemTileDrag::CreateUObject(this, &ThisClass::MakeStashDrag),
-				FPDItemTileAction::CreateUObject(this, &ThisClass::HandleStashDoubleClick));
-			StashScroll->AddChild(StashGrid);
-			StashSection->SetContent(StashBody);
-			Root->AddChildToVerticalBox(StashSection)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-			// 이 창고 칸만 내용 자리(Panel_Content)가 남은 높이를 채우게 한다. 제목 등 나머지 줄은 제 높이만 쓴다.
-			const UPanelWidget* ContentHolder = StashBody->GetParent();
-			const UPanelWidget* SectionRoot = ContentHolder ? ContentHolder->GetParent() : nullptr;
-			if (SectionRoot && Cast<UVerticalBoxSlot>(ContentHolder->Slot))
-			{
-				for (UPanelSlot* RowSlot : SectionRoot->GetSlots())
-				{
-					if (UVerticalBoxSlot* Row = Cast<UVerticalBoxSlot>(RowSlot))
-					{
-						Row->SetSize(FSlateChildSize(Row->Content.Get() == ContentHolder ? ESlateSizeRule::Fill : ESlateSizeRule::Automatic));
-					}
-				}
-			}
-			else
-			{
-				UE_LOG(LogPDUI, Warning, TEXT("NPC inventory panel: stash section content is not in a vertical box. The stash will not fill the remaining height."));
-			}
-		}
-		else
-		{
-			UE_LOG(LogPDUI, Warning, TEXT("NPC inventory panel: inventory section or grid widget class is not set."));
-		}
+		BagGrid = CreateWidget<UPDInventorySlotGridWidget>(this,GridClass);
+		BagGrid->SetExternalItemHandlers(FPDItemTileDrag::CreateUObject(this,&ThisClass::MakeBagDrag),FPDItemTileAction::CreateUObject(this,&ThisClass::HandleBagDoubleClick));
+		Body->AddChildToVerticalBox(BagGrid);
+		StashGrid = CreateWidget<UPDInventorySlotGridWidget>(this,GridClass);
+		StashGrid->SetExternalItemHandlers(FPDItemTileDrag::CreateUObject(this,&ThisClass::MakeStashDrag),FPDItemTileAction::CreateUObject(this,&ThisClass::HandleStashDoubleClick));
+		StashScroll->AddChild(StashGrid);
+		StashTabs = CreateWidget<UPDStashPageTabsWidget>(this,UPDStashPageTabsWidget::StaticClass());
+		StashTabs->OnPageChosen.AddUObject(this,&ThisClass::SetStashPage);
+		TabsHost->SetContent(StashTabs);
 	}
 	return Super::RebuildWidget();
 }
@@ -303,7 +259,7 @@ void UPDTradeInventoryPanel::DrawGrids()
 	const UPDInventoryComponent* Target = Inventory.Get();
 	if (!Target)
 	{
-		BagSection->SetSectionTitle(PDInventoryUI::GetText(TEXT("Bag.Loading")));
+		BagTitle->SetText(PDInventoryUI::GetText(TEXT("Bag.Loading")));
 		return;
 	}
 
@@ -314,7 +270,7 @@ void UPDTradeInventoryPanel::DrawGrids()
 	}
 	// 메고 있는 배낭 칸은 가방 격자에 줄로 이어 붙는다.
 	BagGrid->RefreshCarried(*Target, CellSize, &ReservedBag);
-	BagSection->SetSectionTitle(PDInventoryUI::MakeBagTitle(*Target));
+	BagTitle->SetText(PDInventoryUI::MakeBagTitle(*Target));
 
 	const FPDItemContainer& Stash = Target->GetStash();
 	StashPage = FMath::Clamp(StashPage, 0, GetStashPageCount() - 1);
@@ -326,7 +282,7 @@ void UPDTradeInventoryPanel::DrawGrids()
 	int32 Count = 0;
 	UPDStashPageTabsWidget::GetPageRange(*Target, StashPage, First, Count);
 	StashGrid->RefreshStashPage(*Target, CellSize, First, Count, &ReservedStash);
-	StashSection->SetSectionTitle(FText::Format(PDInventoryUI::GetText(TEXT("Stash.TradeTitle")),
+	StashTitle->SetText(FText::Format(PDInventoryUI::GetText(TEXT("Stash.TradeTitle")),
 		FText::Format(PDInventoryUI::GetText(TEXT("Format.Slots")), FText::AsNumber(Stash.GetUsedSlotCount()), FText::AsNumber(Stash.GetSlotCapacity()))));
 }
 

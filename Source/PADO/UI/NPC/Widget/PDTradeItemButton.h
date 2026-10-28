@@ -31,10 +31,10 @@ private:
 	bool bEmptySlot = false;
 	bool bSale = false;
 	bool bPriceKnown = true;
-	UPROPERTY(Transient) TObjectPtr<UImage> ItemImage;
-	UPROPERTY(Transient) TObjectPtr<UCommonTextBlock> ItemName;
-	UPROPERTY(Transient) TObjectPtr<UCommonTextBlock> ItemPrice;
-	UPROPERTY(Transient) TObjectPtr<UBorder> SelectionLine;
+	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UImage> ItemImage;
+	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UCommonTextBlock> ItemName;
+	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UCommonTextBlock> ItemPrice;
+	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UBorder> SelectionLine;
 	UPROPERTY(Transient) TObjectPtr<USizeBox> TileSize;
-	UPROPERTY(Transient) TObjectPtr<USizeBox> IconSize;
+	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<USizeBox> IconSize;
 };

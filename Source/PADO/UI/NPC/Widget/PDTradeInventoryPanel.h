@@ -43,6 +43,8 @@ class PADO_API UPDTradeInventoryPanel : public UPDUserWidget
 	GENERATED_BODY()
 
 public:
+	UPDTradeInventoryPanel(const FObjectInitializer& Initializer);
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Layout") TSubclassOf<UUserWidget> LayoutClass;
 	/** 그릴 인벤토리다. 정하지 않으면 소유 플레이어의 몸에서 찾는다. */
 	void SetInventory(UPDInventoryComponent* InInventory);
 	UPDInventoryComponent* GetInventory() const { return Inventory.Get(); }
@@ -149,13 +151,15 @@ private:
 	TObjectPtr<UScrollBox> StashScroll;
 
 	UPROPERTY(Transient)
-	TObjectPtr<UPDInventorySectionWidget> BagSection;
+	TObjectPtr<class UPanelWidget> BagSection;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UPDInventorySlotGridWidget> BagGrid;
 
 	UPROPERTY(Transient)
-	TObjectPtr<UPDInventorySectionWidget> StashSection;
+	TObjectPtr<class UPanelWidget> StashSection;
+	UPROPERTY(Transient) TObjectPtr<class UCommonTextBlock> BagTitle;
+	UPROPERTY(Transient) TObjectPtr<class UCommonTextBlock> StashTitle;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UPDInventorySlotGridWidget> StashGrid;

@@ -14,20 +14,22 @@ class PADO_API UPDResearchIcon : public UWidget
 {
 	GENERATED_BODY()
 public:
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PADO|UI")
 	int32 Kind = 0;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PADO|UI")
+	FLinearColor IconColor = FLinearColor(.88f, .9f, .92f, 1.f);
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 };
 
 /** Research-only square selector. Selecting a stage never purchases it. */
-UCLASS()
+UCLASS(Blueprintable)
 class PADO_API UPDResearchStageButton : public UCommonButtonBase
 {
 	GENERATED_BODY()
 public:
 	void SetStageState(bool bCompleted, bool bInSelected, bool bNext);
 protected:
-	virtual void InitializeNativeClassData() override;
 	virtual void NativePreConstruct() override;
 	virtual void NativeOnHovered() override;
 	virtual void NativeOnUnhovered() override;
@@ -39,4 +41,5 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UBorder> Outline;
 	UPROPERTY(Transient) TObjectPtr<UBorder> Fill;
 	UPROPERTY(Transient) TObjectPtr<UPDResearchIcon> Check;
+	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<class UWidgetSwitcher> StageStates;
 };

@@ -4,6 +4,7 @@
 #include "Components/Border.h"
 #include "Components/Image.h"
 #include "Components/SizeBox.h"
+#include "Components/WidgetSwitcher.h"
 #include "Styling/CoreStyle.h"
 #include "UI/Common/PDUITheme.h"
 #include "Widgets/SLeafWidget.h"
@@ -51,41 +52,12 @@ namespace
 
 TSharedRef<SWidget> UPDResearchIcon::RebuildWidget()
 {
-	const auto* Theme = UPDUITheme::Resolve(this);
-	return SNew(SResearchIcon).Kind(Kind).Color(Kind == 8 ? Theme->Positive : Theme->Foreground);
-}
-
-void UPDResearchStageButton::InitializeNativeClassData()
-{
-	Super::InitializeNativeClassData();
-	// CommonButtonBase::Initialize must see the visual root so it can wrap it
-	// in its actual input button and bind pointer/keyboard events.
-	if (!WidgetTree) WidgetTree = NewObject<UWidgetTree>(this, TEXT("WidgetTree"), RF_Transient);
-	if (!WidgetTree->RootWidget)
-	{
-		auto* Size = WidgetTree->ConstructWidget<USizeBox>();
-		Size->SetWidthOverride(44);
-		Size->SetHeightOverride(44);
-		WidgetTree->RootWidget = Size;
-		Outline = WidgetTree->ConstructWidget<UBorder>();
-		Outline->SetPadding(FMargin(2));
-		Size->AddChild(Outline);
-		Fill = WidgetTree->ConstructWidget<UBorder>();
-		Fill->SetPadding(FMargin(10));
-		Outline->AddChild(Fill);
-		Check = WidgetTree->ConstructWidget<UPDResearchIcon>();
-		Check->Kind = 8;
-		Check->SetVisibility(ESlateVisibility::HitTestInvisible);
-		Fill->AddChild(Check);
-	}
-	RefreshStage();
+	return SNew(SResearchIcon).Kind(Kind).Color(IconColor);
 }
 
 void UPDResearchStageButton::NativePreConstruct()
 {
 	Super::NativePreConstruct();
-	SetMinDimensions(44, 44);
-	SetMaxDimensions(44, 44);
 	SetCursor(EMouseCursor::Hand);
 	RefreshStage();
 }
@@ -112,9 +84,8 @@ void UPDResearchStageButton::SetStageState(bool bCompleted, bool bInSelected, bo
 
 void UPDResearchStageButton::RefreshStage()
 {
-	if (!Outline || !Fill || !Check) return;
-	const auto* Theme = UPDUITheme::Resolve(this);
-	Outline->SetBrushColor(bHighlighted || IsHovered() ? Theme->Foreground : bComplete ? Theme->Positive : bAvailable ? Theme->Muted : Theme->Line);
-	Fill->SetBrushColor(bComplete ? Theme->Positive * FLinearColor(.35f, .35f, .35f, 1) : Theme->Panel);
-	Check->SetVisibility(bComplete ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Hidden);
+	if (!StageStates) return;
+	StageStates->SetActiveWidgetIndex(bHighlighted || IsHovered() ? 3 : bComplete ? 2 : bAvailable ? 1 : 0);
+	for (const TCHAR* Name : {TEXT("StageLockedCheck"),TEXT("StageAvailableCheck"),TEXT("StageCompleteCheck"),TEXT("StageSelectedCheck")})
+		if (UWidget* Icon = GetWidgetFromName(Name)) Icon->SetVisibility(bComplete ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Hidden);
 }

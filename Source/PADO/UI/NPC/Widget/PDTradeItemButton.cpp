@@ -15,47 +15,7 @@
 
 TSharedRef<SWidget> UPDTradeItemButton::RebuildWidget()
 {
-	if (!WidgetTree->RootWidget)
-	{
-		auto* Size = WidgetTree->ConstructWidget<USizeBox>();
-		TileSize = Size;
-		Size->SetMinDesiredWidth(110);
-		Size->SetMinDesiredHeight(132);
-		WidgetTree->RootWidget = Size;
-		auto* Border = WidgetTree->ConstructWidget<UBorder>();
-		Border->SetBrushColor(UPDUITheme::Resolve(this)->Surface);
-		Border->SetPadding(FMargin(bSale ? 6 : 10));
-		Size->AddChild(Border);
-		auto* Body = WidgetTree->ConstructWidget<UVerticalBox>();
-		Border->AddChild(Body);
-		IconSize = WidgetTree->ConstructWidget<USizeBox>();
-		IconSize->SetHeightOverride(60);
-		IconSize->SetWidthOverride(60);
-		UVerticalBox* TextBody = Body;
-		if (bSale)
-		{
-			auto* Row = WidgetTree->ConstructWidget<UHorizontalBox>();
-			Body->AddChildToVerticalBox(Row);
-			Row->AddChildToHorizontalBox(IconSize)->SetPadding(FMargin(0, 0, 6, 0));
-			TextBody = WidgetTree->ConstructWidget<UVerticalBox>();
-			Row->AddChildToHorizontalBox(TextBody)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-		}
-		else Body->AddChildToVerticalBox(IconSize)->SetHorizontalAlignment(HAlign_Center);
-		ItemImage = WidgetTree->ConstructWidget<UImage>();
-		IconSize->AddChild(ItemImage);
-		ItemName = WidgetTree->ConstructWidget<UCommonTextBlock>();
-		ItemName->SetAutoWrapText(!bSale);
-		ItemName->SetTextOverflowPolicy(ETextOverflowPolicy::Ellipsis);
-		TextBody->AddChildToVerticalBox(ItemName)->SetPadding(bSale ? FMargin(0, 0, 0, 2) : FMargin(0, 6, 0, 4));
-		ItemPrice = WidgetTree->ConstructWidget<UCommonTextBlock>(UCommonTextBlock::StaticClass(), TEXT("Text_Sub_Price"));
-		ItemPrice->SetTextOverflowPolicy(ETextOverflowPolicy::Ellipsis);
-		TextBody->AddChildToVerticalBox(ItemPrice);
-		auto* LineSize = WidgetTree->ConstructWidget<USizeBox>();
-		LineSize->SetHeightOverride(3);
-		Body->AddChildToVerticalBox(LineSize)->SetPadding(FMargin(0, bSale ? 3 : 6, 0, 0));
-		SelectionLine = WidgetTree->ConstructWidget<UBorder>();
-		LineSize->AddChild(SelectionLine);
-	}
+	TileSize = Cast<USizeBox>(WidgetTree->RootWidget);
 	RefreshEntry();
 	return Super::RebuildWidget();
 }
@@ -91,22 +51,8 @@ void UPDTradeItemButton::SetEmptySlot()
 void UPDTradeItemButton::RefreshEntry()
 {
 	if (!ItemName || !ItemPrice || !ItemImage || !SelectionLine) return;
-	TileSize->SetMinDesiredHeight(bSale ? 60 : 132);
-	if (bSale) TileSize->SetHeightOverride(60);
-	IconSize->SetHeightOverride(bSale ? 24 : 60);
-	IconSize->SetWidthOverride(bSale ? 24 : 60);
 	IconSize->SetVisibility(bEmptySlot ? ESlateVisibility::Collapsed : ESlateVisibility::Visible);
-	for (auto* Text : {ItemName.Get(), ItemPrice.Get()})
-	{
-		auto Font = Text->GetFont();
-		Font.Size = FMath::Max(12, UPDUITheme::Resolve(this)->BodyFontSize - 4);
-		Text->SetFont(Font);
-	}
-	auto PriceFont = ItemPrice->GetFont();
-	PriceFont.Size = FMath::Max(12, UPDUITheme::Resolve(this)->BodyFontSize - 6);
-	ItemPrice->SetFont(PriceFont);
 	ItemPrice->SetVisibility(bEmptySlot ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
-	ItemName->SetJustification(bEmptySlot ? ETextJustify::Center : ETextJustify::Left);
 	SetToolTipText(bEmptySlot ? FText::GetEmpty() : Entry.DisplayName);
 	ItemName->SetText(bEmptySlot ? UPDTradeViewModel::Text(TEXT("Sell.EmptySlot")) : Entry.DisplayName);
 	// 가격을 모르는 미리보기(거래 연결 전)는 0 대신 수량만 보인다.
@@ -120,7 +66,7 @@ void UPDTradeItemButton::RefreshEntry()
 		ItemImage->SetVisibility(ESlateVisibility::HitTestInvisible);
 	}
 	else ItemImage->SetVisibility(ESlateVisibility::Hidden);
-	SelectionLine->SetBrushColor(GetSelected() ? UPDUITheme::Resolve(this)->Accent : FLinearColor::Transparent);
+	SelectionLine->SetVisibility(GetSelected() ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Hidden);
 }
 
 void UPDTradeItemButton::NativeOnSelected(bool bBroadcast)

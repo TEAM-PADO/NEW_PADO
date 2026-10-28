@@ -6,8 +6,11 @@
 #include "Engine/GameViewportClient.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
+#include "Components/TextBlock.h"
+#include "Components/EditableTextBox.h"
 #include "Character/PDPlayerController.h"
 #include "NPC/PDServiceNPC.h"
+#include "UI/NPC/PDNPCButtonStyle.h"
 #include "NPC/Service/PDServiceComponent.h"
 #include "NPC/Service/Struct/PDServiceItemData.h"
 #include "NPC/Service/Struct/PDServiceQuestData.h"
@@ -39,6 +42,27 @@
 #include "Widgets/SVirtualWindow.h"
 #include "Widgets/SNullWidget.h"
 #include "Layout/WidgetPath.h"
+
+namespace
+{
+	void GatherNPCWidgets(UUserWidget* View, TArray<UWidget*>& Out)
+	{
+		if (!View || !View->WidgetTree) return;
+		TArray<UWidget*> Local; View->WidgetTree->GetAllWidgets(Local);
+		for (UWidget* Widget : Local)
+		{
+			if (Out.Contains(Widget)) continue;
+			Out.Add(Widget);
+			if (auto* Nested = Cast<UUserWidget>(Widget)) GatherNPCWidgets(Nested, Out);
+		}
+	}
+	UWidget* FindNPCWidget(UUserWidget* View, FName Name)
+	{
+		TArray<UWidget*> All; GatherNPCWidgets(View, All);
+		for (UWidget* Widget : All) if (Widget->GetFName() == Name) return Widget;
+		return nullptr;
+	}
+}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDNPCProgressPageTest, "PADO.UI.NPC.ProgressPage",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -106,7 +130,7 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	TestTrue(TEXT("Accepted prerequisite state imported"), Boss && Boss->Prerequisites.Num() == 3
 		&& Boss->Prerequisites[0].AllOf.Num() == 1 && Boss->Prerequisites[0].AllOf[0].State == EPDServiceQuestState::Accepted);
 	TArray<UWidget*> Widgets;
-	Screen->WidgetTree->GetAllWidgets(Widgets);
+	GatherNPCWidgets(Screen, Widgets);
 	const FTextProperty* ButtonText = FindFProperty<FTextProperty>(UPDButtonBase::StaticClass(), TEXT("ButtonText"));
 	UPDButtonBase* Accept = nullptr;
 	for (UWidget* Widget : Widgets)
@@ -138,8 +162,8 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	Capture(TEXT("Quests.png"));
 	{
 		// 의뢰 화면은 왼쪽 목록 | 오른쪽 상세 두 칸이다.
-		const UWidget* ListHost = Screen->WidgetTree->FindWidget(TEXT("QuestListHost"));
-		const UWidget* Detail = Screen->WidgetTree->FindWidget(TEXT("QuestDetail"));
+		const UWidget* ListHost = FindNPCWidget(Screen, TEXT("QuestListHost"));
+		const UWidget* Detail = FindNPCWidget(Screen, TEXT("QuestDetailPanel"));
 		TestTrue(TEXT("Quest page has a list column and a detail column"), ListHost && Detail && ListHost->GetParent() == Detail->GetParent());
 	}
 	// 선행 조건 문구: `&` 묶음은 "그리고", 묶음 사이는 "또는", `:Accepted`는 "수락"(통합 #60).
@@ -152,7 +176,7 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	{
 		const FString Prefix = QuestTitle(Id).ToString() + TEXT(" ");
 		TArray<UWidget*> All;
-		Screen->WidgetTree->GetAllWidgets(All);
+		GatherNPCWidgets(Screen, All);
 		for (UWidget* Widget : All)
 		{
 			UPDButtonBase* Button = Cast<UPDButtonBase>(Widget);
@@ -167,7 +191,7 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	const auto HasText = [&](const FText& Expected)
 	{
 		TArray<UWidget*> All;
-		Screen->WidgetTree->GetAllWidgets(All);
+		GatherNPCWidgets(Screen, All);
 		return All.ContainsByPredicate([&Expected](const UWidget* Widget)
 		{
 			const UCommonTextBlock* Block = Cast<UCommonTextBlock>(Widget);
@@ -200,22 +224,33 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	Screen->SetServiceTabs({EPDServiceTab::Craft, EPDServiceTab::Quest, EPDServiceTab::Upgrade});
 	Screen->ShowServiceTab(EPDServiceTab::Craft);
 	Capture(TEXT("Craft.png"));
-	if (const UVerticalBox* Page = Cast<UVerticalBox>(Screen->WidgetTree->FindWidget(TEXT("PendingPage"))))
+	UVerticalBox* CraftHost = Cast<UVerticalBox>(Screen->WidgetTree->FindWidget(TEXT("PendingPage")));
+	UUserWidget* CraftLayout = CraftHost && CraftHost->GetChildrenCount() ? Cast<UUserWidget>(CraftHost->GetChildAt(0)) : nullptr;
+	if (!TestNotNull(TEXT("Craft layout is an authored Widget Blueprint"), CraftLayout)) return false;
+	TestTrue(TEXT("Craft uses WBP_NPCCraftView"), CraftLayout->GetClass()->GetName().StartsWith(TEXT("WBP_NPCCraftView")));
+	TestNotNull(TEXT("Craft list has its own panel"), CraftLayout->GetWidgetFromName(TEXT("CraftListPanel")));
+	TestNotNull(TEXT("Craft detail has its own panel"), CraftLayout->GetWidgetFromName(TEXT("CraftDetailPanel")));
+	UEditableTextBox* CraftQuantityInput = Cast<UEditableTextBox>(CraftLayout->GetWidgetFromName(TEXT("CraftQuantity")));
+	TestNotNull(TEXT("Craft repetitions can be entered"), CraftQuantityInput);
+	if (CraftQuantityInput)
 	{
-		TArray<const UVerticalBox*> Recipes;
-		for (int32 Index = 0; Index < Page->GetChildrenCount(); ++Index)
-			if (const UVerticalBox* Box = Cast<UVerticalBox>(Page->GetChildAt(Index))) Recipes.Add(Box);
-		TestEqual(TEXT("Both recipes listed"), Recipes.Num(), 2);
-		TestTrue(TEXT("Unlocked recipe comes first at full opacity, locked one is dimmed"), Recipes.Num() == 2
-			&& FMath::IsNearlyEqual(Recipes[0]->GetRenderOpacity(), 1.f) && Recipes[1]->GetRenderOpacity() < 1.f);
-		bool bCondition = false;
-		for (int32 Index = 0; Recipes.Num() == 2 && Index < Recipes[1]->GetChildrenCount(); ++Index)
-		{
-			const UCommonTextBlock* Text = Cast<UCommonTextBlock>(Recipes[1]->GetChildAt(Index));
-			bCondition |= Text && Text->GetText().ToString().Contains(UPDServiceViewModel::Text(TEXT("Quest.Quest_FirstAmmo.Title")).ToString());
-		}
-		TestTrue(TEXT("Locked recipe names the quest that unlocks it"), bCondition);
+		CraftQuantityInput->OnTextCommitted.Broadcast(FText::FromString(TEXT("999")), ETextCommit::OnEnter);
+		TestTrue(TEXT("Refreshing quantity preserves the designer layout instance"), CraftHost->GetChildAt(0) == CraftLayout);
+		TestEqual(TEXT("Unavailable quantity clamps to one"), CraftQuantityInput->GetText().ToString(), FString(TEXT("1")));
 	}
+	TArray<UWidget*> CraftWidgets;
+	GatherNPCWidgets(CraftLayout, CraftWidgets);
+	bool bSelectedRecipeHasNPCStyle = false;
+	for (UWidget* Widget : CraftWidgets)
+		if (auto* Button = Cast<UPDButtonBase>(Widget); Button && Button->GetSelected())
+			bSelectedRecipeHasNPCStyle |= Button->GetStyle() && Button->GetStyle()->IsA<UPDNPCButtonStyle>();
+	TestTrue(TEXT("Selected recipe uses the NPC button style after construction"), bSelectedRecipeHasNPCStyle);
+	const FString UnlockName = UPDServiceViewModel::Text(TEXT("Quest.Quest_FirstAmmo.Title")).ToString();
+	TestTrue(TEXT("Locked recipe names the quest that unlocks it"), CraftWidgets.ContainsByPredicate([&](const UWidget* Widget)
+	{
+		const UTextBlock* Text = Cast<UTextBlock>(Widget);
+		return Text && Text->GetText().ToString().Contains(UnlockName);
+	}));
 	NPC->SetData(NPCs, TEXT("NPC_CoreSpecialist"));
 	Screen->BindNPCService(*NPC);
 	Screen->ShowServiceTab(EPDServiceTab::Upgrade);
@@ -223,14 +258,14 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	TestEqual(TEXT("Viewing research never upgrades it"), Service->GetRuntimeState().ResearchLevels.Num(), 0);
 	const auto Nodes = [&]
 	{
-		TArray<UWidget*> All; Screen->WidgetTree->GetAllWidgets(All);
+		TArray<UWidget*> All; GatherNPCWidgets(Screen, All);
 		TArray<UPDResearchStageButton*> Result;
 		for (UWidget* Widget : All) if (auto* Node = Cast<UPDResearchStageButton>(Widget)) Result.Add(Node);
 		return Result;
 	};
 	const auto PurchaseButton = [&]() -> UPDButtonBase*
 	{
-		TArray<UWidget*> All; Screen->WidgetTree->GetAllWidgets(All);
+		TArray<UWidget*> All; GatherNPCWidgets(Screen, All);
 		for (UWidget* Widget : All) if (Widget->GetName().StartsWith(TEXT("ResearchPurchase"))) return Cast<UPDButtonBase>(Widget);
 		return nullptr;
 	};
@@ -303,7 +338,7 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	const int32 Before = Inventory->CountInStash(CostTag);
 	// Cancel the two-step confirmation.
 	{
-		TArray<UWidget*> All; Screen->WidgetTree->GetAllWidgets(All);
+		TArray<UWidget*> All; GatherNPCWidgets(Screen, All);
 		for (UWidget* Widget : All)
 			if (auto* Button = Cast<UPDButtonBase>(Widget); Button && ButtonText->GetPropertyValue_InContainer(Button).EqualTo(UPDServiceViewModel::Text(TEXT("Research.Cancel"))))
 			{ Button->OnClicked().Broadcast(); break; }
