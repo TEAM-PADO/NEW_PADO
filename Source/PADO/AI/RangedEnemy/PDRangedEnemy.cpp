@@ -45,6 +45,8 @@ void APDRangedEnemy::SetInvestigationScan(const float InYaw, const bool bEnabled
 
 void APDRangedEnemy::BeginPlay()
 {
+	PatrolOrigin = GetActorLocation();
+	bPatrolOriginSet = true;
 	Super::BeginPlay();
 	if (UPDHealthComponent* Health = GetHealthComponent())
 	{
