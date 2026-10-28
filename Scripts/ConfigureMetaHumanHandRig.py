@@ -31,6 +31,13 @@ ARMS = ['upperarm_l', 'lowerarm_l', 'hand_l', 'upperarm_r', 'lowerarm_r', 'hand_
 INPUTS = [('LeftHandIKAlpha', 'TPSLeftHandIKWeight'),
           ('LeftHandTargetRelative', 'TPSLeftHandTargetRelative'),
           ('RightHandIKAlpha', 'TPSRightHandIKWeight'), ('RightHandOffset', 'TPSRightHandOffset')]
+HANDS_COMMENT = 'Visible-body hand IK; runs before RigLogic so twist/corrective joints follow the final arm'
+ARM_SOLVE = 'PDSolveArmMinimalRotation'
+# Old Basic IK node -> (new reference node, bones, axis toward the child bone on this side).
+ARM_SOLVES = {
+    'SolveRightArm': ('SolveRightArmMinimal', ('upperarm_r', 'lowerarm_r', 'hand_r'), '(X=-1.000000,Y=0.000000,Z=0.000000)'),
+    'TwoBoneIKSimplePerItem': ('SolveLeftArmMinimal', ('upperarm_l', 'lowerarm_l', 'hand_l'), '(X=1.000000,Y=0.000000,Z=0.000000)'),
+}
 
 
 def checked(raw):
@@ -119,7 +126,7 @@ def author_post_process():
             text = property_line(text, 'Node', '(ControlRigAssetReference=(ControlRigAsset="/Script/ControlRig.ControlRigRuntimeAsset\'' +
                 RIG + '.CR_PDMetaHumanWeaponHands\'"),bSetRefPoseFromSkeleton=True,bResetInputPoseToInitial=False,'
                 'OutputBonesToTransfer=(' + bones + '))')
-            text = property_line(text, 'NodeComment', '"Final visible-body hand IK; keep MetaHuman RigLogic/correctives upstream"')
+            text = property_line(text, 'NodeComment', '"' + HANDS_COMMENT + '"')
         draft += text
     (BACKUP / 'PostProcessNodes.t3d').write_text(draft, encoding='utf-8')
     checked(unreal.CURemoteLibrary.import_blueprint_nodes_from_text(POST, 'AnimGraph', draft))
@@ -129,18 +136,183 @@ def author_post_process():
         checked(unreal.CURemoteLibrary.connect_pins_by_name(POST, guids[a], out_pin, guids[b], in_pin))
     for i, (rigvar, nativevar) in enumerate(INPUTS):
         connect('PDMetaHuman_Input' + str(i), nativevar, 'PDMetaHuman_Hands', rigvar)
-    # The original MetaHuman corrective Control Rig is the existing last stage.
-    original_graph = checked(unreal.CURemoteLibrary.get_blueprint_graph_data(ORIGINAL_POST, 'AnimGraph'))
-    old_text = blocks(json.loads((BACKUP / 'ABP_Body_PostProcess.json').read_text(encoding='utf-8'))['t3d_text'])
-    root = next(n for n in original_graph['nodes'] if n['node_class'] == 'AnimGraphNode_Root')
-    root_block = old_text[root['node_name']]
-    previous = re.search(r'LinkedTo=\((\w+) [A-Fa-f0-9]+', root_block).group(1)
-    connect(previous, 'Pose', 'PDMetaHuman_Hands', 'Source')
-    connect('PDMetaHuman_Hands', 'Pose', root['node_name'], 'Result')
+    place_hands_before_riglogic(save=False)
     result = checked(unreal.CURemoteLibrary.compile_blueprint(POST))
     assert result.get('error_count', 0) == 0, result
     assert unreal.EditorAssetLibrary.save_loaded_asset(post, False)
     print('POST_PROCESS', result)
+
+
+def place_hands_before_riglogic(save=True):
+    """Put PDMetaHuman_Hands right before the cached pose RigLogic reads.
+
+    RigLogic drives the MetaHuman twist and corrective joints from the arm it is given. After
+    it, the hand IK left them on the pre-IK wrist (rifle aim: wrist 66 deg, lowerarm_twist_01 80 deg).
+    Pins are relinked with BlueprintGraphPinLibrary, which does not save; saving is optional.
+    """
+    post = unreal.load_asset(POST)
+    graph = checked(unreal.CURemoteLibrary.get_blueprint_graph_data(POST, 'AnimGraph'))
+    by_guid = {n['node_guid']: n for n in graph['nodes']}
+    by_name = {n['node_name']: n for n in graph['nodes']}
+    L = unreal.BlueprintGraphPinLibrary
+    node = lambda name: unreal.find_object(None, post.get_path_name() + ':AnimGraph.' + name)
+
+    def pin(name, pin_name):
+        p = next((p for p in unreal.BlueprintEditorLibrary.list_all_pins(node(name)) if str(L.get_pin_name(p)) == pin_name), None)
+        assert p, (name, pin_name)
+        return p
+
+    def sources(name, pin_name):
+        return [(by_guid[c['source_node']]['node_name'], c['source_pin']) for c in graph['connections']
+                if by_guid[c['target_node']]['node_name'] == name and c['target_pin'] == pin_name]
+
+    def targets(name, pin_name):
+        return [(by_guid[c['target_node']]['node_name'], c['target_pin']) for c in graph['connections']
+                if by_guid[c['source_node']]['node_name'] == name and c['source_pin'] == pin_name]
+
+    riglogic = [n['node_name'] for n in graph['nodes'] if n['node_class'] == 'AnimGraphNode_RigLogic']
+    assert len(riglogic) == 1, riglogic
+    (use_cache, _), = sources(riglogic[0], 'AnimSequence')
+    # A Use Cached Pose title carries its cache name in quotes; the Save node owns that name.
+    cache, = [n['node_name'] for n in graph['nodes'] if n['node_class'] == 'AnimGraphNode_SaveCachedPose'
+              and "'" + node(n['node_name']).get_editor_property('cache_name') + "'" in by_name[use_cache]['node_title']]
+    (before_cache, before_pin), = sources(cache, 'Pose')
+    if before_cache == 'PDMetaHuman_Hands':
+        print('HANDS_ALREADY_BEFORE_RIGLOGIC', cache)
+        return
+    # Close the gap the hand rig leaves behind (an existing post-process ends with it before Root).
+    upstream, downstream = sources('PDMetaHuman_Hands', 'Source'), targets('PDMetaHuman_Hands', 'Pose')
+    for a in upstream:
+        assert L.break_single_pin_link(pin(*a), pin('PDMetaHuman_Hands', 'Source')), a
+    for b in downstream:
+        assert L.break_single_pin_link(pin('PDMetaHuman_Hands', 'Pose'), pin(*b)), b
+    for a in upstream:
+        for b in downstream:
+            assert L.try_create_connection(pin(*a), pin(*b)), (a, b)
+    assert L.break_single_pin_link(pin(before_cache, before_pin), pin(cache, 'Pose'))
+    assert L.try_create_connection(pin(before_cache, before_pin), pin('PDMetaHuman_Hands', 'Source'))
+    assert L.try_create_connection(pin('PDMetaHuman_Hands', 'Pose'), pin(cache, 'Pose'))
+    # NodeComment is not exposed to Python; this setter only marks the package dirty.
+    checked(unreal.CURemoteLibrary.set_object_property_by_path(node('PDMetaHuman_Hands').get_path_name(), 'NodeComment', HANDS_COMMENT))
+    unreal.BlueprintEditorLibrary.compile_blueprint(post)
+    assert post.get_editor_property('status') == unreal.BlueprintStatus.BS_UP_TO_DATE, post.get_editor_property('status')
+    if save:
+        assert unreal.EditorAssetLibrary.save_loaded_asset(post, False)
+    print('HANDS_BEFORE_RIGLOGIC', before_cache, '-> PDMetaHuman_Hands ->', cache, '| bypassed', upstream, '->', downstream)
+
+
+def author_minimal_rotation_arms():
+    """Replace both Basic IK nodes with one shared minimal-rotation arm solve.
+
+    Basic IK rebuilds the arm roll from the bend direction (SecondaryAxisWeight 1) and
+    restarts the forearm from the upper-arm rotation, so it twists the arm even when the
+    hand is already on its target. Positions stay Basic IK Positions with the animated
+    elbow as pole; each bone only swings toward its new child position, keeping the
+    animation's roll. The hand takes the target rotation. Saving is a separate step.
+    """
+    rig = unreal.load_asset(RIG)
+    ed = rig.get_editor_asset()
+    c = ed.get_controller()
+    graph = c.get_graph()
+    assert all(graph.find_node(old) for old in ARM_SOLVES), 'Expected the Basic IK rig; review before re-authoring.'
+    lc = ed.get_or_create_controller(ed.get_or_create_local_function_library())
+    assert lc.get_graph().find_node(ARM_SOLVE) is None, ARM_SOLVE + ' already exists.'
+    ed.set_auto_vm_recompile(False)
+    fn = lc.add_function_to_library(ARM_SOLVE, True, unreal.Vector2D(0, 0), False)
+    fc = ed.get_or_create_controller(fn.get_contained_graph())
+    I = unreal.RigVMPinDirection.INPUT
+    for name, cpp, path, value in [('Upper', 'FRigElementKey', '/Script/ControlRig.RigElementKey', ''),
+                                   ('Lower', 'FRigElementKey', '/Script/ControlRig.RigElementKey', ''),
+                                   ('Hand', 'FRigElementKey', '/Script/ControlRig.RigElementKey', ''),
+                                   ('Effector', 'FTransform', '/Script/CoreUObject.Transform', ''),
+                                   ('PrimaryAxis', 'FVector', '/Script/CoreUObject.Vector', '(X=1.000000,Y=0.000000,Z=0.000000)'),
+                                   ('Weight', 'float', '', '1.000000')]:
+        assert str(fc.add_exposed_pin(name, I, cpp, path, value, False)) == name, name
+
+    def unit(ctl, struct, name, x, y):
+        module = 'RigVM' if struct.startswith('RigVM') else 'ControlRig'
+        n = ctl.add_unit_node_from_struct_path('/Script/' + module + '.' + struct, 'Execute', unreal.Vector2D(x, y), name, False)
+        assert n, (struct, name)
+        return n.get_name()
+
+    def link(ctl, a, b):
+        assert ctl.add_link(a, b, False), (a, b)
+
+    def default(ctl, pin, value):
+        assert ctl.set_pin_default_value(pin, value, False, False), pin
+
+    for side, x in [('Upper', 0), ('Lower', 0), ('Hand', 0)]:
+        node = unit(fc, 'RigUnit_GetTransform', 'Animated' + side, x, {'Upper': 0, 'Lower': 200, 'Hand': 400}[side])
+        link(fc, 'Entry.' + side, node + '.Item')
+    # Bone lengths come from this pose; only rotations are written, so the arm never stretches.
+    for name, a, b, y in [('UpperLength', 'AnimatedUpper', 'AnimatedLower', 600), ('LowerLength', 'AnimatedLower', 'AnimatedHand', 750)]:
+        unit(fc, 'RigVMFunction_MathVectorDistance', name, 300, y)
+        link(fc, a + '.Transform.Translation', name + '.A')
+        link(fc, b + '.Transform.Translation', name + '.B')
+    unit(fc, 'RigUnit_TwoBoneIKSimpleVectors', 'SolvedPositions', 600, 300)
+    link(fc, 'AnimatedUpper.Transform.Translation', 'SolvedPositions.Root')
+    link(fc, 'AnimatedLower.Transform.Translation', 'SolvedPositions.PoleVector')
+    link(fc, 'Entry.Effector.Translation', 'SolvedPositions.Effector')
+    link(fc, 'UpperLength.Result', 'SolvedPositions.BoneALength')
+    link(fc, 'LowerLength.Result', 'SolvedPositions.BoneBLength')
+    for aim, source, target, x in [('UpperSwing', 'AnimatedUpper.Transform', 'SolvedPositions.Elbow', 900),
+                                   ('LowerSwing', 'CarriedLower.Result', 'SolvedPositions.Effector', 1500)]:
+        unit(fc, 'RigUnit_AimBoneMath', aim, x, 0)
+        if aim == 'LowerSwing':
+            # The forearm first follows the swung upper arm (same local transform), then swings itself.
+            unit(fc, 'RigVMFunction_MathTransformMakeRelative', 'LowerInUpper', 1000, 400)
+            link(fc, 'AnimatedLower.Transform', 'LowerInUpper.Global')
+            link(fc, 'AnimatedUpper.Transform', 'LowerInUpper.Parent')
+            unit(fc, 'RigVMFunction_MathTransformMul', 'CarriedLower', 1250, 400)
+            link(fc, 'LowerInUpper.Local', 'CarriedLower.A')
+            link(fc, 'UpperSwing.Result', 'CarriedLower.B')
+        link(fc, source, aim + '.InputTransform')
+        link(fc, 'Entry.PrimaryAxis', aim + '.Primary.Axis')
+        link(fc, target, aim + '.Primary.Target')
+        default(fc, aim + '.Primary.Kind', 'Location')
+        default(fc, aim + '.Secondary.Weight', '0.000000')
+    previous = 'Entry.ExecuteContext'
+    for setter, item, value, x in [('SetUpper', 'Entry.Upper', 'UpperSwing.Result.Rotation', 1800),
+                                   ('SetLower', 'Entry.Lower', 'LowerSwing.Result.Rotation', 2100),
+                                   ('SetHand', 'Entry.Hand', 'Entry.Effector.Rotation', 2400)]:
+        unit(fc, 'RigUnit_SetRotation', setter, x, 0)
+        link(fc, item, setter + '.Item')
+        link(fc, value, setter + '.Value')
+        link(fc, 'Entry.Weight', setter + '.Weight')
+        default(fc, setter + '.bPropagateToChildren', 'True')
+        link(fc, previous, setter + '.ExecutePin')
+        previous = setter + '.ExecutePin'
+    link(fc, previous, 'Return.ExecuteContext')
+    fc.add_comment_node('Positions: Basic IK Positions, animated elbow as pole, no stretch. '
+        'Rotations: each bone only swings (Aim primary axis), keeping the animation roll; hand = target rotation.',
+        unreal.Vector2D(-100, -200), unreal.Vector2D(2700, 1100), node_name='ArmSolveNote', setup_undo_redo=False)
+
+    # Rewire both arms to the shared solve, keeping the target and release-weight nodes.
+    previous = 'RigUnit_BeginExecution.ExecutePin'
+    for old in ['SolveRightArm', 'TwoBoneIKSimplePerItem']:
+        new, bones, axis = ARM_SOLVES[old]
+        node = graph.find_node(old)
+        effector = next(l.get_source_pin().get_pin_path() for l in graph.get_links() if l.get_target_pin().get_pin_path() == old + '.Effector')
+        weight = next(l.get_source_pin().get_pin_path() for l in graph.get_links() if l.get_target_pin().get_pin_path() == old + '.Weight')
+        ref = c.add_function_reference_node(fn, node.get_position(), new, False)
+        assert ref and ref.get_name() == new, new
+        for pin, bone in zip(('Upper', 'Lower', 'Hand'), bones):
+            default(c, new + '.' + pin, '(Type=Bone,Name="' + bone + '")')
+        default(c, new + '.PrimaryAxis', axis)
+        assert c.remove_node_by_name(old, False, False), old
+        link(c, effector, new + '.Effector')
+        link(c, weight, new + '.Weight')
+        link(c, previous, new + '.ExecuteContext')
+        previous = new + '.ExecuteContext'
+    for pole in ['AnimatedRightElbow', 'AnimatedLeftElbow']:
+        assert c.remove_node_by_name(pole, False, False), pole
+    ed.recompile_vm()
+    ed.set_auto_vm_recompile(True)
+    print('ARM_SOLVE_AUTHORED', [n.get_name() for n in graph.get_nodes()])
+
+
+def save_rig():
+    assert unreal.EditorAssetLibrary.save_loaded_asset(unreal.load_asset(RIG), False)
 
 
 def apply():

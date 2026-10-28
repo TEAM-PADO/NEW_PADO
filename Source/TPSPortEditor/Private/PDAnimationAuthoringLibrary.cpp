@@ -302,6 +302,8 @@ FString UPDAnimationAuthoringLibrary::ConfigureNativeSkeleton(USkeleton* Source,
 	}
 	for (const FAnimSlotGroup& Group : Source->GetSlotGroups())
 		for (FName Slot : Group.SlotNames) Target->SetSlotGroupName(Slot, Group.GroupName);
+	const FReferenceSkeleton& SourceRefSkeleton = Source->GetReferenceSkeleton();
+	const FReferenceSkeleton& TargetRefSkeleton = Target->GetReferenceSkeleton();
 	for (const UBlendProfile* Profile : Source->BlendProfiles)
 	{
 		if (!Profile) continue;
@@ -318,6 +320,25 @@ FString UPDAnimationAuthoringLibrary::ConfigureNativeSkeleton(USkeleton* Source,
 			// deforming counterpart on MetaHuman and therefore no target weight.
 			if (Bone == INDEX_NONE) continue;
 			Copy->SetBoneBlendScale(Bone, Entry.BlendScale, false, true);
+		}
+		if (Copy->IsBlendMask())
+		{
+			// Missing mask entries mean zero, not parent inheritance. Target-only
+			// deformation bones must follow their parent's pose selection; otherwise
+			// an aimed arm is mixed with corrective/twist bones from locomotion.
+			// Reference-skeleton order guarantees that each parent is already complete.
+			for (int32 Bone = 0; Bone < TargetRefSkeleton.GetNum(); ++Bone)
+			{
+				const FName BoneName = TargetRefSkeleton.GetBoneName(Bone);
+				FString SourceBoneName = BoneName.ToString();
+				if (SourceBoneName.StartsWith(TEXT("VB ik_"))) SourceBoneName.RightChopInline(3);
+				// Keep source bones' authored exclusions, including implicit zero, and
+				// the existing mannequin IK-to-virtual-bone mapping unchanged.
+				if (SourceRefSkeleton.FindBoneIndex(FName(*SourceBoneName)) != INDEX_NONE) continue;
+				const int32 Parent = TargetRefSkeleton.GetParentIndex(Bone);
+				if (Parent != INDEX_NONE)
+					Copy->SetBoneBlendScale(Bone, Copy->GetBoneBlendScale(Parent), false, true);
+			}
 		}
 	}
 	Target->MarkPackageDirty();

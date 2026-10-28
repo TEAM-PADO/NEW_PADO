@@ -20,7 +20,7 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "PD|Animation|Authoring")
 	static int32 RemapAssetReferences(UObject* Asset, const TMap<UObject*, UObject*>& Replacements);
 
-	/** Copy GASP virtual bones, slots and per-bone blend profiles by bone name onto the target skeleton. */
+	/** Copy GASP virtual bones, slots and blend profiles; target-only mask bones inherit their parent's weight. */
 	UFUNCTION(BlueprintCallable, Category = "PD|Animation|Authoring")
 	static FString ConfigureNativeSkeleton(USkeleton* Source, USkeleton* Target);
 
