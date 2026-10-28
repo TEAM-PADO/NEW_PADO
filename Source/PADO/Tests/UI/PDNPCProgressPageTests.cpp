@@ -6,8 +6,10 @@
 #include "Engine/GameViewportClient.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
+#include "Components/SceneComponent.h"
 #include "Components/TextBlock.h"
 #include "Components/EditableTextBox.h"
+#include "Camera/CameraActor.h"
 #include "Character/PDPlayerController.h"
 #include "NPC/PDServiceNPC.h"
 #include "UI/NPC/PDNPCButtonStyle.h"
@@ -113,6 +115,29 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	// This offscreen fixture has no Slate input user; back-key routing is covered by the live screen tests.
 	FindFProperty<FBoolProperty>(UCommonActivatableWidget::StaticClass(), TEXT("bIsBackHandler"))->SetPropertyValue_InContainer(Screen, false);
 	const TSharedRef<SWidget> Slate = Screen->TakeWidget();
+	// 대화 카메라는 접근 위치가 바뀌어도 NPC 기준점에 고정된다.
+	if (!Controller->PlayerCameraManager) Controller->SpawnPlayerCameraManager();
+	Controller->SetViewTarget(Body);
+	const FVector OriginalBodyLocation = Body->GetActorLocation();
+	Screen->ActivateWidget();
+	Screen->BindNPCService(*NPC);
+	ACameraActor* FirstCamera = Cast<ACameraActor>(Controller->GetViewTarget());
+	if (TestNotNull(TEXT("Opening NPC starts a local camera transition"), FirstCamera))
+	{
+		TestTrue(TEXT("Camera uses NPC's configured anchor"), FirstCamera->GetActorTransform().Equals(NPC->GetConversationCameraAnchor()->GetComponentTransform(), .01f));
+	}
+	Screen->DeactivateWidget();
+	TestTrue(TEXT("Closing while blending restores previous view target"), Controller->GetViewTarget() == Body);
+	Body->SetActorLocation(OriginalBodyLocation + FVector(0.f, 70.f, 0.f));
+	Screen->ActivateWidget();
+	Screen->BindNPCService(*NPC);
+	ACameraActor* SecondCamera = Cast<ACameraActor>(Controller->GetViewTarget());
+	if (TestNotNull(TEXT("Reopening from another side starts camera"), SecondCamera))
+	{
+		TestTrue(TEXT("Different approach keeps the same NPC view"), SecondCamera->GetActorTransform().Equals(NPC->GetConversationCameraAnchor()->GetComponentTransform(), .01f));
+	}
+	Screen->DeactivateWidget();
+	Body->SetActorLocation(OriginalBodyLocation);
 	Screen->SetServiceTabs({EPDServiceTab::Quest, EPDServiceTab::Upgrade});
 	Screen->BindNPCService(*NPC);
 	Screen->ShowQuestTab();

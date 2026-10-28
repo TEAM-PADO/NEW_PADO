@@ -137,7 +137,14 @@ def shell():
     shade = add(bp, r, 'Image', 'Image_Dim', h=u.HorizontalAlignment.H_ALIGN_FILL, v=u.VerticalAlignment.V_ALIGN_FILL)
     shade.set_color_and_opacity(u.LinearColor(0,0,0,.25))
     add(bp, r, 'ScaleBox', 'ScreenScale', pad=(32,24,32,24), h=u.HorizontalAlignment.H_ALIGN_FILL, v=u.VerticalAlignment.V_ALIGN_FILL)
-    box(bp, 'ScreenScale', 'ScreenSize', 1050, 860)
+    box(bp, 'ScreenScale', 'CompositionReference', 1600, 900)
+    add(bp, 'CompositionReference', 'CanvasPanel', 'CompositionCanvas')
+    screen = box(bp, 'CompositionCanvas', 'ScreenSize', 960, 880)
+    screen_slot = screen.get_editor_property('Slot')
+    screen_slot.set_anchors(u.Anchors(minimum=u.Vector2D(1,.5),maximum=u.Vector2D(1,.5)))
+    screen_slot.set_alignment(u.Vector2D(1,.5))
+    screen_slot.set_position(u.Vector2D(0,0))
+    screen_slot.set_auto_size(True)
     panel(bp, 'ScreenSize', 'Border_Window')
     add(bp, 'Border_Window', 'VerticalBox', 'Body')
     add(bp, 'Body', 'HorizontalBox', 'Header', pad=(0,0,0,14))
@@ -214,8 +221,8 @@ def shell():
         button(bp, prefix + 'Row', 'RetryButton' if prefix == 'Status' else 'SaveRetryButton', '다시 시도' if prefix == 'Status' else '저장 다시 시도', pad=(0,0,0,0))
     text(bp, 'Body', 'CloseHint', 'Tab 닫기 · Esc 대화로', size=15, muted=True)
     # Collapsed size templates make each mode's dimensions editable in the Designer.
-    for name,w in [('DialogSize',700),('ServiceSize',1050),('TradeSize',1560)]:
-        box(bp, r, name, w, 860).set_visibility(u.SlateVisibility.COLLAPSED)
+    for name,w,height in [('DialogSize',680,420),('ServiceSize',960,880),('TradeSize',1560,850)]:
+        box(bp, r, name, w, height).set_visibility(u.SlateVisibility.COLLAPSED)
     finish(bp)
 
 def quest():
@@ -431,7 +438,9 @@ def finish_layouts():
         get(stage,'Stage' + state + 'Check').set_editor_property('IconColor',u.LinearColor(.24,.62,.42,1))
     finish(stage)
     shell = asset('WBP_NPCShell')
-    get(shell,'ScreenSize').get_editor_property('Slot').set_horizontal_alignment(u.HorizontalAlignment.H_ALIGN_RIGHT)
+    screen_slot = get(shell,'ScreenSize').get_editor_property('Slot')
+    if hasattr(screen_slot,'set_horizontal_alignment'):
+        screen_slot.set_horizontal_alignment(u.HorizontalAlignment.H_ALIGN_RIGHT)
     table = FOLDER.rsplit('/',1)[0] + '/Localization/ST_NPCTrade.ST_NPCTrade'
     captions = {'ShopEmptyText':'Shop.TabEmpty','ShopTitle':'Shop.Items','InventoryTitle':'Inventory.Title',
                 'InventoryHint':'Inventory.SellHint','QuestFallbackTitle':'Tab.Quest','QuestFallbackHint':'Quest.Pending',

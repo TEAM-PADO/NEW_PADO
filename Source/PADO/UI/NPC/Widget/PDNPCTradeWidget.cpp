@@ -44,9 +44,12 @@
 #include "Engine/LocalPlayer.h"
 #include "Engine/Texture2D.h"
 #include "Brushes/SlateRoundedBoxBrush.h"
+#include "Camera/CameraActor.h"
+#include "Camera/PlayerCameraManager.h"
 #include "GameFramework/PlayerController.h"
 #include "Engine/World.h"
 #include "UObject/ConstructorHelpers.h"
+#include "Components/SceneComponent.h"
 
 namespace PDNPCTrade
 {
@@ -188,6 +191,7 @@ void UPDNPCTradeWidget::NativeConstruct()
 
 void UPDNPCTradeWidget::NativeDestruct()
 {
+	StopArtisanCamera();
 	if (ServiceBinding) ServiceBinding->Shutdown();
 	ServiceBinding = nullptr;
 	if (ViewModel) ViewModel->RemoveAllFieldValueChangedDelegates(this);
@@ -197,6 +201,7 @@ void UPDNPCTradeWidget::NativeDestruct()
 
 void UPDNPCTradeWidget::NativeOnDeactivated()
 {
+	StopArtisanCamera();
 	// CommonUI may keep a deactivated widget's Slate tree alive in its pool.
 	// Release the local draft before external OnDeactivated handlers can reuse the screen.
 	if (ServiceBinding) ServiceBinding->Shutdown();
@@ -865,6 +870,40 @@ void UPDNPCTradeWidget::UpdateArtisanLayout()
 	if (CloseHint) CloseHint->SetText(bArtisanLayout && !bDialogShown ? NSLOCTEXT("PADO.NPC", "ArtisanBackHint", "Tab 닫기 · Esc 대화로") : TradeText(TEXT("Hint.Close")));
 }
 
+void UPDNPCTradeWidget::StartArtisanCamera(const APDServiceNPC& NPC)
+{
+	StopArtisanCamera();
+	APlayerController* Controller = GetOwningPlayer();
+	UWorld* World = GetWorld();
+	const USceneComponent* Anchor = NPC.GetConversationCameraAnchor();
+	if (!IsActivated() || !Anchor || !Controller || !Controller->IsLocalController() || !Controller->GetPawn() || !Controller->PlayerCameraManager || !World) return;
+	FActorSpawnParameters Params;
+	Params.ObjectFlags |= RF_Transient;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	ACameraActor* Camera = World->SpawnActor<ACameraActor>(Anchor->GetComponentLocation(), Anchor->GetComponentRotation(), Params);
+	if (!Camera) return;
+	PreviousViewTarget = Controller->GetViewTarget();
+	ArtisanCameraController = Controller;
+	ArtisanCamera = Camera;
+	Controller->SetViewTargetWithBlend(Camera, .45f, VTBlend_EaseInOut, 2.f);
+}
+
+void UPDNPCTradeWidget::StopArtisanCamera()
+{
+	ACameraActor* Camera = ArtisanCamera.Get();
+	APlayerController* Controller = ArtisanCameraController.Get();
+	if (Camera && Controller && Controller->GetViewTarget() == Camera)
+	{
+		AActor* Restore = PreviousViewTarget.Get();
+		Controller->SetViewTargetWithBlend(Restore ? Restore : Controller->GetPawn(), .35f, VTBlend_EaseInOut, 2.f);
+	}
+	// 복귀 보간 중에는 이전 카메라의 시점이 필요하다. 닫는 순간 시작된 보간도 동일하게 처리한다.
+	if (Camera) Camera->SetLifeSpan(.5f);
+	ArtisanCamera.Reset();
+	PreviousViewTarget.Reset();
+	ArtisanCameraController.Reset();
+}
+
 void UPDNPCTradeWidget::HandleCraftQuantityCommitted(const FText& Text, ETextCommit::Type)
 {
 	int64 Value = 1;
@@ -889,6 +928,7 @@ void UPDNPCTradeWidget::BindNPCService(const APDServiceNPC& NPC)
 	if (ServiceBinding) ServiceBinding->Shutdown();
 	ServiceBinding = NewObject<UPDServiceTradeBinding>(this);
 	if (!ServiceBinding->Initialize(const_cast<APDServiceNPC*>(&NPC), GetOwningPlayer(), ViewModel)) ServiceBinding = nullptr;
+	if (ServiceBinding) StartArtisanCamera(NPC);
 }
 
 bool UPDNPCTradeWidget::RefreshServiceTrade()

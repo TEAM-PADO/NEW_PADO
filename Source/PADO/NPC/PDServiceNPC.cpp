@@ -8,10 +8,20 @@
 #include "PADO/Inventory/PDInventoryCommandComponent.h"
 #include "UI/NPC/Widget/PDInteractionPromptWidget.h"
 #include "UI/PDUISettings.h"
+#include "Components/ArrowComponent.h"
 
 APDServiceNPC::APDServiceNPC()
 {
 	Prompt->NameKey = GetRoleNameKey(EPDServiceNPCRole::Blacksmith);
+	ConversationCameraAnchor = CreateDefaultSubobject<UArrowComponent>(TEXT("ConversationCameraAnchor"));
+	ConversationCameraAnchor->SetupAttachment(RootComponent);
+	// NPC 정면에서 바라보되 화면 오른쪽 UI를 위해 인물을 왼쪽으로 둔다.
+	ConversationCameraAnchor->SetRelativeLocationAndRotation(FVector(280.f, -160.f, 45.f), FRotator(-7.f, 180.f, 0.f));
+}
+
+const USceneComponent* APDServiceNPC::GetConversationCameraAnchor() const
+{
+	return ConversationCameraAnchor;
 }
 
 void APDServiceNPC::OnConstruction(const FTransform& Transform)

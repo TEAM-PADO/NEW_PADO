@@ -139,6 +139,8 @@ private:
 	void BuildPendingPage();
 	void BuildCraftPage();
 	void UpdateArtisanLayout();
+	void StartArtisanCamera(const APDServiceNPC& NPC);
+	void StopArtisanCamera();
 	UFUNCTION() void HandleCraftQuantityCommitted(const FText& Text, ETextCommit::Type CommitMethod);
 	void BuildQuestPage();
 	void BuildResearchPage();
@@ -155,6 +157,9 @@ private:
 	UPROPERTY(Transient) TObjectPtr<USizeBox> TradeSize;
 	UPROPERTY(Transient) TObjectPtr<UUniformGridPanel> InventoryGrid;
 	bool bArtisanLayout = false;
+	TWeakObjectPtr<class ACameraActor> ArtisanCamera;
+	TWeakObjectPtr<class AActor> PreviousViewTarget;
+	TWeakObjectPtr<class APlayerController> ArtisanCameraController;
 	UPROPERTY(Transient) TObjectPtr<class UImage> ScreenShade;
 	UPROPERTY(Transient) TObjectPtr<class USizeBox> ScreenSize;
 	UPROPERTY(Transient) TObjectPtr<class UBorder> ScreenBorder;
