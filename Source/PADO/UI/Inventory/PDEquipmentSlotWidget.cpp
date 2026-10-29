@@ -77,8 +77,7 @@ void UPDEquipmentSlotWidget::NativePreConstruct()
 	if (Text_SlotName)
 	{
 		auto Font = Text_SlotName->GetFont();
-		Font.Size = PDInventoryUI::Style::Equipment;
-		Font.TypefaceFontName = TEXT("Regular");
+		Font.Size = PDInventoryUI::GetTheme(this).BodyFontSize;
 		Text_SlotName->SetFont(Font);
 		Text_SlotName->SetColorAndOpacity(PDInventoryUI::GetTheme(this).Foreground);
 	}
@@ -180,11 +179,10 @@ void UPDEquipmentSlotWidget::RestoreSlotColor()
 {
 	const UPDUITheme& Theme = PDInventoryUI::GetTheme(this);
 	FSlateBrush Brush = Border_Slot->Background;
-	Brush.OutlineSettings.Width = 1.f;
-	Brush.OutlineSettings.Color = bHeld ? Theme.Accent : Theme.Line.CopyWithNewOpacity(bHasItem ? .18f : .05f);
+	Brush.OutlineSettings.Width = bHeld || IsHovered() ? 2.f : 1.f;
+	Brush.OutlineSettings.Color = bHeld ? Theme.Accent : IsHovered() ? Theme.Foreground : Theme.Line;
 	Border_Slot->SetBrush(Brush);
-	const FLinearColor Base = bHasItem ? Theme.Surface : PDInventoryUI::GetCellColor(Theme);
-	Border_Slot->SetBrushColor(IsHovered() ? FMath::Lerp(Base, Theme.Foreground, .025f) : Base);
+	Border_Slot->SetBrushColor(PDInventoryUI::GetCellColor(Theme));
 }
 
 FReply UPDEquipmentSlotWidget::NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
@@ -229,17 +227,6 @@ void UPDEquipmentSlotWidget::NativeOnDragDetected(
 {
 	UPDInventoryScreenWidget* OwnerScreen = Screen.Get();
 	OutOperation = OwnerScreen && bHasItem ? OwnerScreen->BeginDrag(Item, EquipmentSlot, true) : nullptr;
-	if (OutOperation)
-	{
-		SetRenderOpacity(.35f);
-		OutOperation->OnDrop.AddDynamic(this, &ThisClass::RestoreDragPresentation);
-		OutOperation->OnDragCancelled.AddDynamic(this, &ThisClass::RestoreDragPresentation);
-	}
-}
-
-void UPDEquipmentSlotWidget::RestoreDragPresentation(UDragDropOperation*)
-{
-	SetRenderOpacity(1.f);
 }
 
 void UPDEquipmentSlotWidget::NativeOnDragEnter(

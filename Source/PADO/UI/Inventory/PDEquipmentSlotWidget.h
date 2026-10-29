@@ -72,7 +72,6 @@ protected:
 	TObjectPtr<UWidget> Panel_Occupied;
 
 private:
-	UFUNCTION() void RestoreDragPresentation(UDragDropOperation* Operation);
 	UPROPERTY(Transient)
 	TObjectPtr<USizeBox> SlotSize;
 	float LayoutCellSize = 80.0f;

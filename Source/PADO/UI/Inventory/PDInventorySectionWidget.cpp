@@ -18,10 +18,10 @@ void UPDInventorySectionWidget::NativeOnInitialized()
 	Text_SectionName->RemoveFromParent();
 	Panel_Content->RemoveFromParent();
 	UVerticalBox* Layout = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("InventorySectionLayout"));
-	Layout->AddChildToVerticalBox(Text_SectionName)->SetPadding(FMargin(0, 0, 0, PDInventoryUI::Style::TitleGap));
+	Layout->AddChildToVerticalBox(Text_SectionName)->SetPadding(FMargin(0, 0, 0, GetDefault<UPDInventoryUISettings>()->SectionSpacing));
 	Layout->AddChildToVerticalBox(Panel_Content);
 	UBorder* Frame = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("InventorySectionFrame"));
-	Frame->SetPadding(FMargin(0, 0, 0, PDInventoryUI::Style::SectionGap));
+	Frame->SetPadding(FMargin(8));
 	Frame->SetContent(Layout);
 	WidgetTree->RootWidget = Frame;
 }
@@ -31,8 +31,7 @@ void UPDInventorySectionWidget::NativePreConstruct()
 	Super::NativePreConstruct();
 	const UPDUITheme& Theme = PDInventoryUI::GetTheme(this);
 	auto Font = Text_SectionName->GetFont();
-	Font.Size = PDInventoryUI::Style::Section;
-	Font.TypefaceFontName = TEXT("Bold");
+	Font.Size = Theme.BodyFontSize;
 	Text_SectionName->SetFont(Font);
 	Text_SectionName->SetColorAndOpacity(Theme.Foreground);
 	if (UBorder* Frame = Cast<UBorder>(WidgetTree->RootWidget))
@@ -41,10 +40,10 @@ void UPDInventorySectionWidget::NativePreConstruct()
 		Brush.DrawAs = ESlateBrushDrawType::RoundedBox;
 		Brush.OutlineSettings.RoundingType = ESlateBrushRoundingType::FixedRadius;
 		Brush.OutlineSettings.CornerRadii = FVector4(2);
-		Brush.OutlineSettings.Width = 0;
+		Brush.OutlineSettings.Width = 1;
 		Brush.OutlineSettings.Color = Theme.Line;
 		Frame->SetBrush(Brush);
-		Frame->SetBrushColor(FLinearColor::Transparent);
+		Frame->SetBrushColor(PDInventoryUI::GetBodyColor(Theme));
 	}
 	if (UBorder* Content = Cast<UBorder>(Panel_Content))
 	{
