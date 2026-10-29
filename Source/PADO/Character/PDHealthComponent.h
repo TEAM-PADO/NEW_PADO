@@ -146,6 +146,9 @@ private:
     void StartDownedDrain();
     float GetServerTime() const;
     void HandleDamaged(const FPDDamageEvent& Event);
+    /** 맞은 사람의 화면에 알린다. 서버가 프레임당 한 번만 부른다. */
+    UFUNCTION(Client, Unreliable)
+    void ClientNotifyDamageTaken();
     void HandleDownedExpired();
     void RestartCampRecovery();
     void TickCampRecovery();
@@ -172,6 +175,8 @@ private:
     FGameplayTagContainer AppliedStateTags;
     FTimerHandle DownedTimerHandle;
     FTimerHandle CampRecoveryTimerHandle;
+    /** 피격 알림을 마지막으로 보낸 프레임이다. 샷건 펠릿처럼 한 프레임에 여러 번 맞아도 한 번만 보낸다. */
+    uint64 LastDamageNoticeFrame = MAX_uint64;
     bool bRagdollStarted = false;
     bool bEndingPlay = false;
 };

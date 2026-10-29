@@ -292,6 +292,7 @@ private:
 	void HandleAttackStarted();
 	void HandleAttackCompleted();
 	void HandleReload();
+	void HandleFlashlight();
 	void HandleDrop();
 	void HandleAimHoldTriggered();
 	void HandleAimHoldCompleted();
@@ -345,6 +346,10 @@ private:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|Input", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UInputAction> ReloadAction;
+
+	/** One toggle per press. Uses the player mapping context, including user key remapping. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|Input", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UInputAction> FlashlightAction;
 
 	/** 선택 입력이다. 비워 두면 드롭 조작을 바인딩하지 않고 나머지 입력은 정상 동작한다. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|Input", meta = (AllowPrivateAccess = "true"))

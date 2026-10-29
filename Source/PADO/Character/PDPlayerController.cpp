@@ -778,6 +778,10 @@ void APDPlayerController::SetupInputComponent()
 	EnhancedInputComponent->BindAction(AttackAction, ETriggerEvent::Completed, this, &ThisClass::HandleAttackCompleted);
 	EnhancedInputComponent->BindAction(AttackAction, ETriggerEvent::Canceled, this, &ThisClass::HandleAttackCompleted);
 	EnhancedInputComponent->BindAction(ReloadAction, ETriggerEvent::Started, this, &ThisClass::HandleReload);
+	if (FlashlightAction)
+	{
+		EnhancedInputComponent->BindAction(FlashlightAction, ETriggerEvent::Started, this, &ThisClass::HandleFlashlight);
+	}
 
 	// 이하 선택 입력이다. 에셋을 지정하지 않으면 바인딩만 건너뛴다.
 	if (GamepadLookAction)
@@ -1121,6 +1125,14 @@ void APDPlayerController::HandleReload()
 	if (ATPSCharacterBase* ControlledCharacter = GetTPSCharacter())
 	{
 		ControlledCharacter->ReloadHeldItem();
+	}
+}
+
+void APDPlayerController::HandleFlashlight()
+{
+	if (ATPSCharacterBase* ControlledCharacter = GetTPSCharacter())
+	{
+		ControlledCharacter->ToggleFlashlight();
 	}
 }
 

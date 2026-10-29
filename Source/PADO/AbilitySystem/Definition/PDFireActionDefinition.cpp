@@ -3,6 +3,7 @@
 #include "PADO/AbilitySystem/Ability/PDGA_FireAction.h"
 #include "Engine/HitResult.h"
 #include "PADO/AbilitySystem/Fragment/PDActionFragment.h"
+#include "PADO/AbilitySystem/Fragment/PDApplyMontageHitLagFragment.h"
 #include "PADO/AbilitySystem/Struct/PDActionHookStruct.h"
 #include "PADO/AbilitySystem/Tag/PDAbilityGameplayTags.h"
 #include "PADO/AbilitySystem/Targeting/PDActionTargeting.h"
@@ -57,6 +58,21 @@ bool UPDFireActionDefinition::ValidateLifecycle(FString& OutError) const
 
 	// 판정 선이 여럿이면 OnExecuteStart가 받을 이번 발 결과가 하나로 정해지지 않는다.
 	// 그 자리의 탄착 연출은 조용히 재생되지 않으므로 OnTrace로 옮기게 한다.
+	// 역경직은 실행 중인 Action Montage 태스크를 늦춘다. 사용 몽타주는 발마다 연출로만 재생하므로
+	// 늦출 태스크가 없다. 넣으면 검증은 통과해도 동작하지 않으므로 여기서 막는다.
+	for (const FPDActionHookStruct& Hook : ActionHooks)
+	{
+		for (const UPDActionFragment* Fragment : Hook.Fragments)
+		{
+			if (Fragment && Fragment->IsA<UPDApplyMontageHitLagFragment>())
+			{
+				OutError = TEXT(
+					"Fire Action은 사용 몽타주를 발마다 연출로만 재생하므로 Montage Hit Lag Fragment를 쓸 수 없습니다.");
+				return false;
+			}
+		}
+	}
+
 	if (PelletsPerShot > 1)
 	{
 		if (const FPDActionHookStruct* StartHook = FindActionHook(TAG_PD_ActionHook_OnExecuteStart))
