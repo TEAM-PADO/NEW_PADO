@@ -106,4 +106,11 @@ struct PADO_API FPDActionExecutionContext
 
 	AActor* ResolveScopedActor(EPDActionScope Scope) const;
 	UAbilitySystemComponent* ResolveScopedAbilitySystem(EPDActionScope Scope) const;
+
+	/**
+	 * 이 행동을 준 원천 오브젝트의 액터다. 아이템 행동이면 그 아이템이다.
+	 * 실행 중인 Ability가 있으면 그 Source Object를, 없으면(관찰자 연출) EffectSourceObject를 본다.
+	 * 원천이 컴포넌트면 소유 액터다. 찾지 못하면 null이다.
+	 */
+	AActor* ResolveSourceObjectActor() const;
 };

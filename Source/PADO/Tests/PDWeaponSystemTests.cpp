@@ -2,6 +2,8 @@
 
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
+#include "Animation/AnimSingleNodeInstance.h"
+#include "PADO/Item/Fragment/PDPlayItemMeshAnimationFragment.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
 #include "PADO/AbilitySystem/Fragment/PDApplyMontageHitLagFragment.h"
@@ -4172,6 +4174,102 @@ bool FPDItemDrawReloadTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("꺼내기 뒤에는 재장전한다."), Hand->TryReloadHeldItem());
 	TestEqual(TEXT("몽타주 없는 재장전은 바로 채운다."), Magazine->GetCurrentMagazineAmmo(), 30);
 	DestroyTestWorld(World);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDFireActionItemMeshAnimationTest,
+	"PADO.Item.Weapon.FireAction.ItemMeshAnimation",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDFireActionItemMeshAnimationTest::RunTest(const FString& Parameters)
+{
+	using namespace PDFireActionTests;
+	// 샷건 팩의 총 메시와 같은 스켈레톤의 발사 애니다. 장전 부품이 움직인다.
+	USkeletalMesh* GunMesh = LoadObject<USkeletalMesh>(nullptr,
+		TEXT("/Game/Shotgun_87/Meshes/SKM_Shotgun_87.SKM_Shotgun_87"));
+	UAnimSequenceBase* GunFire = LoadObject<UAnimSequenceBase>(nullptr,
+		TEXT("/Game/Shotgun_87/Animations/Gun/A_Fire_Hip.A_Fire_Hip"));
+	if (!TestNotNull(TEXT("총 메시를 불러온다."), GunMesh) || !TestNotNull(TEXT("총 발사 애니를 불러온다."), GunFire))
+	{
+		return false;
+	}
+
+	// 발 시작 Hook에 넣는다. 애니를 비우면 아무것도 하지 않는다.
+	auto MakeGun = [](UObject* Outer, USkeletalMesh* Mesh, UAnimSequenceBase* Animation)
+	{
+		UPDItemDefinition* Definition = MakeFireItemDefinition(Outer, 30, EPDFireMode::SemiAutomatic, 0.1f);
+		if (Mesh)
+		{
+			Definition->Presentation.StaticMesh = nullptr;
+			Definition->Presentation.SkeletalMesh = Mesh;
+		}
+		UPDFireActionDefinition* Action = Cast<UPDFireActionDefinition>(Definition->UseAction.Get());
+		UPDPlayItemMeshAnimationFragment* Fragment = NewObject<UPDPlayItemMeshAnimationFragment>(Action);
+		Fragment->Animation = Animation;
+		Action->ActionHooks[0].Fragments.Add(Fragment);
+		return Definition;
+	};
+
+	FFireRig Rig;
+	if (!TestTrue(TEXT("총 메시 애니가 있는 총을 든다."), Rig.SetUp([&](UObject* Outer)
+		{
+			return MakeGun(Outer, GunMesh, GunFire);
+		})))
+	{
+		Rig.TearDown();
+		return false;
+	}
+
+	USkeletalMeshComponent* Mesh = Cast<USkeletalMeshComponent>(Rig.Weapon->GetItemMesh());
+	if (!TestNotNull(TEXT("총은 스켈레탈 메시를 쓴다."), Mesh))
+	{
+		Rig.TearDown();
+		return false;
+	}
+
+	// 쏜 머신은 쏜 순간 재생한다.
+	Rig.HeldItems->PressHeldItemUse();
+	Rig.HeldItems->ReleaseHeldItemUse();
+	TestEqual(TEXT("한 발 쏜다."), Rig.ShotCount, 1);
+	UAnimSingleNodeInstance* GunAnim = Mesh->GetSingleNodeInstance();
+	TestTrue(TEXT("쏜 머신은 총 메시에 발사 애니를 재생한다."),
+		GunAnim && GunAnim->GetAnimationAsset() == GunFire && GunAnim->IsPlaying());
+
+	// 관찰자는 발 묶음을 받아 같은 발 연출로 재생한다.
+	Mesh->Stop();
+	TestFalse(TEXT("멈춘 상태에서 관찰자 경로를 본다."), GunAnim && GunAnim->IsPlaying());
+	UPDGA_FireAction::PresentShotBatch(Rig.Holder->GetAbilitySystemComponent(), Rig.MakeBatch(2, 1, nullptr));
+	GunAnim = Mesh->GetSingleNodeInstance();
+	TestTrue(TEXT("관찰자 경로도 총 메시에 발사 애니를 재생한다."),
+		GunAnim && GunAnim->GetAnimationAsset() == GunFire && GunAnim->IsPlaying());
+	Rig.TearDown();
+
+	// 스태틱 메시 총과 빈 칸은 재생할 것이 없다. 발은 그대로 나간다.
+	FFireRig StaticRig;
+	if (TestTrue(TEXT("스태틱 메시 총을 든다."), StaticRig.SetUp([&](UObject* Outer)
+		{
+			return MakeGun(Outer, nullptr, GunFire);
+		})))
+	{
+		StaticRig.HeldItems->PressHeldItemUse();
+		StaticRig.HeldItems->ReleaseHeldItemUse();
+		TestEqual(TEXT("스태틱 메시 총도 쏜다."), StaticRig.ShotCount, 1);
+	}
+	StaticRig.TearDown();
+
+	FFireRig EmptyRig;
+	if (TestTrue(TEXT("애니를 비운 총을 든다."), EmptyRig.SetUp([&](UObject* Outer)
+		{
+			return MakeGun(Outer, GunMesh, nullptr);
+		})))
+	{
+		EmptyRig.HeldItems->PressHeldItemUse();
+		EmptyRig.HeldItems->ReleaseHeldItemUse();
+		TestEqual(TEXT("애니를 비워도 쏜다."), EmptyRig.ShotCount, 1);
+		const USkeletalMeshComponent* EmptyMesh = Cast<USkeletalMeshComponent>(EmptyRig.Weapon->GetItemMesh());
+		TestTrue(TEXT("애니를 비우면 총 메시에 재생하지 않는다."), EmptyMesh && !EmptyMesh->GetSingleNodeInstance());
+	}
+	EmptyRig.TearDown();
 	return true;
 }
 
