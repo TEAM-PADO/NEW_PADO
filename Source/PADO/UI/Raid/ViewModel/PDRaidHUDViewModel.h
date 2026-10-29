@@ -16,6 +16,8 @@ class PADO_API UPDRaidHUDViewModel : public UPDViewModelBase
 {
 	GENERATED_BODY()
 public:
+	UPROPERTY(BlueprintReadOnly) TObjectPtr<APlayerState> SelfPlayerState;
+	UPROPERTY(BlueprintReadOnly) FText SelfName;
 	UPROPERTY(BlueprintReadOnly, FieldNotify) float Health = 0.f;
 	UPROPERTY(BlueprintReadOnly, FieldNotify) float MaxHealth = 0.f;
 	UPROPERTY(BlueprintReadOnly, FieldNotify) int32 LoadedAmmo = 0;
