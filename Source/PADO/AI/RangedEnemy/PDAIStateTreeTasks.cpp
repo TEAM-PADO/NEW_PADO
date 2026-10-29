@@ -1,6 +1,10 @@
 #include "PDAIStateTreeTasks.h"
 #include "PDRangedEnemyController.h"
 #include "PDRangedEnemy.h"
+#include "PDAICoverPoint.h"
+#include "PADO/Item/Component/PDHeldItemComponent.h"
+#include "PADO/Item/Component/PDWeaponMagazineComponent.h"
+#include "PADO/Item/PDWorldItemActor.h"
 #include "StateTreeExecutionContext.h"
 #include "StateTreeAsyncExecutionContext.h"
 #include "Components/SplineComponent.h"
@@ -49,6 +53,8 @@ EStateTreeRunStatus FPDAIPatrolTask::EnterState(FStateTreeExecutionContext& Cont
 	{
 		return EStateTreeRunStatus::Failed;
 	}
+	// 순찰로 돌아왔으면 교전이 완전히 끝났다. 다음 발견에서 경고사격을 다시 허용한다.
+	Data.Enemy->EndEngagement();
 
 	AActor* Route = Data.Enemy->GetPatrolRoute();
 	Data.bWandering = !IsValid(Route);
@@ -262,6 +268,117 @@ void FPDAIAttackTask::ExitState(FStateTreeExecutionContext& Context, const FStat
 	FInstanceDataType& Data = Context.GetInstanceData(*this);
 	if (IsValid(Data.Controller)) Data.Controller->EndCombatFocus();
 	if (IsValid(Data.Enemy)) Data.Enemy->StopAttack();
+}
+
+bool FPDAIHasCoverPointCondition::TestCondition(FStateTreeExecutionContext& Context) const
+{
+	const FInstanceDataType& Data = Context.GetInstanceData(*this);
+	return IsValid(Data.Enemy) && IsValid(Data.Enemy->GetCoverPoint());
+}
+
+EStateTreeRunStatus FPDAICoverCycleTask::EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
+{
+	FInstanceDataType& Data = Context.GetInstanceData(*this);
+	const APDAICoverPoint* CoverPoint = IsValid(Data.Enemy) ? Data.Enemy->GetCoverPoint() : nullptr;
+	if (!IsValid(CoverPoint) || !Data.Enemy->HasAuthority()) return EStateTreeRunStatus::Failed;
+	Data.HideLocation = CoverPoint->GetHideLocation();
+	Data.FireLocation = CoverPoint->GetFireLocation();
+	return EStateTreeRunStatus::Running;
+}
+
+void FPDAICoverCycleTask::ExitState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
+{
+	FInstanceDataType& Data = Context.GetInstanceData(*this);
+	// 하위 상태가 먼저 나간 뒤 불린다. 제자리 교전으로 돌아가면 사격 능력이 준비부터 다시 한다.
+	if (IsValid(Data.Enemy))
+	{
+		Data.Enemy->SetCoverHold(false);
+		Data.Enemy->SetCoverFallbackActive(true);
+	}
+}
+
+static UPDWeaponMagazineComponent* GetEnemyMagazine(const APDRangedEnemy* Enemy);
+
+EStateTreeRunStatus FPDAICoverFireTask::EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
+{
+	FInstanceDataType& Data = Context.GetInstanceData(*this);
+	if (!IsValid(Data.Enemy)) return EStateTreeRunStatus::Failed;
+	// 빈 탄창으로 시작한 경우 사격 구간을 건너뛰고 숨는 위치로 이동한다.
+	const UPDWeaponMagazineComponent* Magazine = GetEnemyMagazine(Data.Enemy);
+	if (IsValid(Magazine) && Magazine->GetCurrentMagazineAmmo() <= 0)
+	{
+		Data.Enemy->SetCoverHold(true);
+		return EStateTreeRunStatus::Succeeded;
+	}
+	Data.bHoldReleased = false;
+	Data.BurstEndedHandle = Data.Enemy->OnBurstEnded.AddLambda([WeakContext = Context.MakeWeakExecutionContext()]()
+	{
+		WeakContext.FinishTask(EStateTreeFinishTaskType::Succeeded);
+	});
+	return Tick(Context, 0.0f);
+}
+
+EStateTreeRunStatus FPDAICoverFireTask::Tick(FStateTreeExecutionContext& Context, const float DeltaTime) const
+{
+	FInstanceDataType& Data = Context.GetInstanceData(*this);
+	if (!IsValid(Data.Enemy)) return EStateTreeRunStatus::Failed;
+	// 준비 중 무기 교체 등으로 탄창이 비어도 여기서 사격 구간을 끝내 숨으러 간다.
+	const UPDWeaponMagazineComponent* Magazine = GetEnemyMagazine(Data.Enemy);
+	if (IsValid(Magazine) && Magazine->GetCurrentMagazineAmmo() <= 0)
+	{
+		Data.Enemy->SetCoverHold(true);
+		return EStateTreeRunStatus::Succeeded;
+	}
+	// 이동이 끝나도 감속이 남아 있으면 기다린다. 완전히 멈춘 뒤에만 사격 준비를 시작한다.
+	if (!Data.bHoldReleased && Data.Enemy->GetVelocity().SizeSquared2D() <= FMath::Square(Data.StoppedSpeed))
+	{
+		Data.bHoldReleased = true;
+		Data.Enemy->SetCoverHold(false);
+	}
+	return EStateTreeRunStatus::Running;
+}
+
+void FPDAICoverFireTask::ExitState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
+{
+	FInstanceDataType& Data = Context.GetInstanceData(*this);
+	if (!IsValid(Data.Enemy)) return;
+	Data.Enemy->OnBurstEnded.Remove(Data.BurstEndedHandle);
+	Data.BurstEndedHandle.Reset();
+	// 연발이 끝나 숨으러 가는 동안 쏘지 않는다. 엄폐 주기를 벗어나는 경우는 부모 태스크가 다시 푼다.
+	Data.Enemy->SetCoverHold(true);
+}
+
+static UPDWeaponMagazineComponent* GetEnemyMagazine(const APDRangedEnemy* Enemy)
+{
+	const UPDHeldItemComponent* HeldItems = IsValid(Enemy) ? Enemy->GetHeldItemComponent() : nullptr;
+	const APDWorldItemActor* Item = HeldItems ? HeldItems->GetHeldItem() : nullptr;
+	return IsValid(Item) ? Item->GetMagazineComponent() : nullptr;
+}
+
+bool FPDAIEmptyMagazineCondition::TestCondition(FStateTreeExecutionContext& Context) const
+{
+	const FInstanceDataType& Data = Context.GetInstanceData(*this);
+	const UPDWeaponMagazineComponent* Magazine = GetEnemyMagazine(Data.Enemy);
+	return IsValid(Magazine) && Magazine->GetCurrentMagazineAmmo() <= 0;
+}
+
+EStateTreeRunStatus FPDAICoverReloadTask::EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
+{
+	FInstanceDataType& Data = Context.GetInstanceData(*this);
+	if (!IsValid(Data.Enemy) || !Data.Enemy->HasAuthority() || !Data.Enemy->IsCoverHoldActive()) return EStateTreeRunStatus::Failed;
+	if (!IsValid(GetEnemyMagazine(Data.Enemy))) return EStateTreeRunStatus::Failed;
+	Data.Enemy->RequestCoverReload();
+	return Tick(Context, 0.0f);
+}
+
+EStateTreeRunStatus FPDAICoverReloadTask::Tick(FStateTreeExecutionContext& Context, const float DeltaTime) const
+{
+	const FInstanceDataType& Data = Context.GetInstanceData(*this);
+	if (!IsValid(Data.Enemy) || !Data.Enemy->IsAlive() || !Data.Enemy->IsCoverHoldActive()) return EStateTreeRunStatus::Failed;
+	const UPDWeaponMagazineComponent* Magazine = GetEnemyMagazine(Data.Enemy);
+	if (!IsValid(Magazine)) return EStateTreeRunStatus::Failed;
+	return Magazine->GetCurrentMagazineAmmo() > 0 && !Magazine->IsReloading()
+		? EStateTreeRunStatus::Succeeded : EStateTreeRunStatus::Running;
 }
 
 EStateTreeRunStatus FPDAIClearNoiseTask::EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const

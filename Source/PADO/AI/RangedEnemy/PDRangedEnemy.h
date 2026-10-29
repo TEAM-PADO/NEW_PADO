@@ -5,12 +5,14 @@
 #include "PADO/Character/Enum/PDLifeState.h"
 #include "PDRangedEnemy.generated.h"
 
+class APDAICoverPoint;
 class UGameplayAbility;
 class UPDAIEquipmentComponent;
 class UPDCombatAttributeSet;
 struct FPDDamageEvent;
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FPDAIEnemyDamaged, AActor*, DamageSource, float, AppliedDamage);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDAIEnemyDied, AActor*, Killer);
+DECLARE_MULTICAST_DELEGATE_OneParam(FPDAICoverHoldChanged, bool /*bHold*/);
 
 UCLASS()
 class PADO_API APDRangedEnemy : public APDAICharacterBase, public IPDAimStateProvider
@@ -19,6 +21,7 @@ class PADO_API APDRangedEnemy : public APDAICharacterBase, public IPDAimStatePro
 public:
 	explicit APDRangedEnemy(const FObjectInitializer& ObjectInitializer);
 	AActor* GetPatrolRoute() const { return PatrolRoute; }
+	APDAICoverPoint* GetCoverPoint() const { return CoverPoint; }
 	FVector GetPatrolOrigin() const { return bPatrolOriginSet ? PatrolOrigin : GetActorLocation(); }
 	virtual void PossessedBy(AController* NewController) override;
 	virtual void BeginPlay() override;
@@ -31,6 +34,28 @@ public:
 	void SetCombatAiming(bool bEnabled) { bCombatAiming = bEnabled; }
 	virtual EPDAimState GetAimState() const override { return bCombatAiming ? EPDAimState::Shouldered : EPDAimState::Idle; }
 	AActor* GetAttackTarget() const { return AttackTarget; }
+	/**
+	 * 교전 단위 경고사격 상태다. 일시적인 표적 상실·재발견은 같은 교전이고,
+	 * 마지막 목격 위치 조사까지 끝나 순찰 상태로 돌아가면(EndEngagement) 다음 발견이 새 교전이다.
+	 */
+	bool HasFiredWarningShot() const { return bWarningShotFiredThisEngagement; }
+	void MarkWarningShotFired() { bWarningShotFiredThisEngagement = true; }
+	void EndEngagement() { bWarningShotFiredThisEngagement = false; }
+	/**
+	 * 엄폐 이동·대기 중이다. 사격 능력은 새 발을 쏘지 않고 준비도 멈추며,
+	 * 컨트롤러는 벽에 가려진 현재 표적을 놓지 않는다. 풀리면 사격 능력이 준비부터 다시 한다.
+	 */
+	bool IsCoverHoldActive() const { return bCoverHold; }
+	void SetCoverHold(bool bHold);
+	bool IsCoverFallbackActive() const { return bCoverFallback; }
+	void SetCoverFallbackActive(bool bActive);
+	FPDAICoverHoldChanged OnCoverHoldChanged;
+	/** 숨는 위치에 도착한 StateTree 태스크가 사격 능력에 재장전을 요청한다. */
+	FSimpleMulticastDelegate OnCoverReloadRequested;
+	void RequestCoverReload() { if (HasAuthority()) OnCoverReloadRequested.Broadcast(); }
+	/** 사격 능력의 일반 연발 시간이 끝났다. 엄폐 주기는 이 알림으로 사격 구간을 끝낸다. */
+	FSimpleMulticastDelegate OnBurstEnded;
+	void NotifyBurstEnded() { OnBurstEnded.Broadcast(); }
 	UPDAIEquipmentComponent* GetAIEquipmentComponent() const { return AIEquipment; }
 	/** 별도 피해 참여 집계가 확정한 피해량을 서버에서 전달한다. */
 	void RecordDamage(AActor* DamageSource, float AppliedDamage);
@@ -45,6 +70,12 @@ protected:
 	FVector PatrolOrigin = FVector::ZeroVector;
 	bool bPatrolOriginSet = false;
 
+	/** 교전 중 사용할 수동 엄폐 지점. 비어 있으면 제자리에서 교전한다. */
+	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category="AI Test|Cover")
+	TObjectPtr<APDAICoverPoint> CoverPoint = nullptr;
+	bool bCoverHold = false;
+	bool bCoverFallback = false;
+
 	UPROPERTY(EditDefaultsOnly, Category="AI Test|GAS") TSubclassOf<UGameplayAbility> AttackAbilityClass;
 	/** 장비 방어 등급(머리·몸통)을 받는다. 공격력 기본값이 0이라 원거리 공격 피해는 그대로다. */
 	UPROPERTY() TObjectPtr<UPDCombatAttributeSet> CombatAttributes;
@@ -52,7 +83,8 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="AI Test|Equipment") TObjectPtr<UPDAIEquipmentComponent> AIEquipment;
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="AI Test|Combat") TObjectPtr<AActor> AttackTarget;
 	bool bDeathProcessed = false;
-	bool bHasAnnouncedFirstEngagement = false;
+	/** 이번 교전에서 경고사격을 이미 쐈는가. 순찰로 돌아가 교전이 끝나면 풀린다. */
+	bool bWarningShotFiredThisEngagement = false;
 	bool bCombatAiming = false;
 	UPROPERTY(Replicated, VisibleInstanceOnly, BlueprintReadOnly, Category="AI Test|Investigation")
 	float InvestigationScanYaw = 0.0f;
@@ -63,6 +95,7 @@ protected:
 	void HandleLifeStateChanged(EPDLifeState PreviousState, EPDLifeState NewState);
 	void HandleDamaged(const FPDDamageEvent& Event);
 	UFUNCTION(BlueprintImplementableEvent, Category="AI Test|Signals") void BP_AimTargetChanged(AActor* NewTarget);
+	/** 더 이상 부르지 않는다(경고음 → 경고사격). BP의 이벤트 노드를 지운 뒤 함께 삭제한다. */
 	UFUNCTION(BlueprintImplementableEvent, Category="AI Test|Signals") void BP_FirstEngagement();
 	UFUNCTION(BlueprintImplementableEvent, Category="AI Test|Combat") void BP_OnDied();
 	UFUNCTION(BlueprintImplementableEvent, Category="AI Test|Signals") void BP_OnShotFired();
