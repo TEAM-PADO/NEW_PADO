@@ -1,7 +1,7 @@
 #include "PADO/Item/Trait/PDItemMagazineTrait.h"
 
-#include "Animation/AnimMontage.h"
 #include "PADO/Item/Animation/PDAnimNotify_ReloadComplete.h"
+#include "PADO/Item/Animation/PDMontageTiming.h"
 
 bool UPDItemMagazineTrait::Validate(FString& OutError) const
 {
@@ -32,21 +32,9 @@ bool UPDItemMagazineTrait::Validate(FString& OutError) const
 
 float UPDItemMagazineTrait::GetReloadCompleteTime() const
 {
-	if (!ReloadMontage)
-	{
-		return 0.0f;
-	}
-
-	for (const FAnimNotifyEvent& Event : ReloadMontage->Notifies)
-	{
-		if (Event.Notify &&
-			Event.Notify->IsA<UPDAnimNotify_ReloadComplete>())
-		{
-			return Event.GetTriggerTime();
-		}
-	}
-
 	// 노티파이를 아직 안 찍었으면 몽타주가 끝날 때 충전한다. 저작 중에도
 	// 재장전이 멈추지 않도록 여기서 막지 않는다.
-	return ReloadMontage->GetPlayLength();
+	return PDMontageTiming::GetNotifyTimeOrLength(
+		ReloadMontage,
+		UPDAnimNotify_ReloadComplete::StaticClass());
 }

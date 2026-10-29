@@ -593,6 +593,13 @@ EPDFireShotOutcome UPDGA_FireAction::EvaluateShotGate() const
 		return EPDFireShotOutcome::Blocked;
 	}
 
+	// 꺼내는 동안도 막힘이다. 누르고 있던 자동 사격은 꺼내기가 끝나는 순간 이어진다.
+	if (const UPDHeldItemComponent* HeldItems = ShooterHeldItems.Get();
+		HeldItems && !HeldItems->IsReadyToUse(GetActiveSourceItem()))
+	{
+		return EPDFireShotOutcome::Blocked;
+	}
+
 	// 총은 견착·조준 상태에서만 쏜다. 평상시는 막힌 것으로 다루므로, 누르고 있던 자동
 	// 사격은 견착하는 순간 이어지고 견착을 풀면 멈춘다. 조준 단계가 없는 사수(AI)는 그대로 쏜다.
 	if (const IPDAimStateProvider* AimProvider =
@@ -633,6 +640,13 @@ bool UPDGA_FireAction::ProcessShot(
 	// 종료는 발 묶음과 같은 채널의 신뢰성 RPC라 쏜 머신이 본 순서대로 도착하므로,
 	// 여기서 어긋나는 것은 서버만 아는 상태뿐이다.
 	if (AbilitySystem->AreAbilityTagsBlocked(GetAssetTags()))
+	{
+		return false;
+	}
+
+	// 꺼내기가 끝나기 전에 쏜 발은 무효다. 발은 쏜 뒤에 도착하므로 정상 입력은 여기서 걸리지 않는다.
+	if (const UPDHeldItemComponent* HeldItems = ShooterHeldItems.Get();
+		HeldItems && !HeldItems->IsReadyToUse(GetActiveSourceItem()))
 	{
 		return false;
 	}

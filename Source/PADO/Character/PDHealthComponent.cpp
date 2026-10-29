@@ -20,6 +20,7 @@
 #include "PADO/Character/Struct/PDLifeStateChangedMessage.h"
 #include "PADO/Character/Tag/PDCharacterGameplayTags.h"
 #include "PADO/Core/PDCollisionChannels.h"
+#include "PADO/Item/Component/PDHeldItemComponent.h"
 #include "TimerManager.h"
 
 namespace PDHealth
@@ -372,6 +373,12 @@ void UPDHealthComponent::ApplyLifeState()
 		{
 			CancelRevive();
 			Character->InterruptHandActions();
+		}
+
+		// 꺼내기 모션은 연출이라 보는 머신마다 멈춘다.
+		if (UPDHeldItemComponent* Hand = Character->GetHeldItemComponent())
+		{
+			Hand->StopDrawPresentation();
 		}
 	}
 
