@@ -31,6 +31,18 @@ void APDServiceNPC::OnConstruction(const FTransform& Transform)
 	RefreshNameTag();
 }
 
+void APDServiceNPC::PostInitializeComponents()
+{
+	Super::PostInitializeComponents();
+	if (GetNetMode() != NM_DedicatedServer)
+	{
+		// 배치된 NPC는 패키징 실행에서 OnConstruction을 다시 거치지 않는다.
+		// Text()의 FindOrFullyLoad로 ST_NPC 로딩을 마친 뒤 저장된 조합 문구를 새로 만든다.
+		// Prompt의 BeginPlay가 이름표 위젯에 값을 넣기 전에 끝내야 한다.
+		RefreshNameTag();
+	}
+}
+
 const FPDNPCData* APDServiceNPC::GetData() const
 {
 	return Data.DataTable && !Data.RowName.IsNone() ? Data.DataTable->FindRow<FPDNPCData>(Data.RowName, TEXT("APDServiceNPC"), false) : nullptr;
