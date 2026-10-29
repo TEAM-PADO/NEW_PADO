@@ -8,6 +8,7 @@
 class APDRangedEnemyController;
 class APDRangedEnemy;
 class USplineComponent;
+class UCharacterMovementComponent;
 
 USTRUCT()
 struct FPDAIObserveData
@@ -105,9 +106,28 @@ struct FPDAIHasCoverPointData
 	UPROPERTY(EditAnywhere, Category="Context") TObjectPtr<APDRangedEnemy> Enemy;
 };
 
-/** 원거리 적에게 사용할 수동 엄폐 지점이 지정되어 있는가. 없으면 제자리 교전 상태를 고른다. */
-USTRUCT(meta=(DisplayName="Has Cover Point", Category="AI Test"))
+/** 수동 지점 또는 EQS 결과에서 검증된 엄폐 위치 쌍이 준비되었는가. */
+USTRUCT(meta=(DisplayName="Has Selected Cover", Category="AI Test"))
 struct FPDAIHasCoverPointCondition : public FStateTreeConditionCommonBase
+{
+	GENERATED_BODY()
+	using FInstanceDataType = FPDAIHasCoverPointData;
+	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
+	virtual bool TestCondition(FStateTreeExecutionContext& Context) const override;
+};
+
+/** EQS 결과를 기다리는 동안 InPlace에서 교전을 계속할 때 사용한다. */
+USTRUCT(meta=(DisplayName="Is Cover Search Pending", Category="AI Test"))
+struct FPDAICoverSearchPendingCondition : public FStateTreeConditionCommonBase
+{
+	GENERATED_BODY()
+	using FInstanceDataType = FPDAIHasCoverPointData;
+	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
+	virtual bool TestCondition(FStateTreeExecutionContext& Context) const override;
+};
+
+USTRUCT(meta=(DisplayName="Has Cover Search Failed", Category="AI Test"))
+struct FPDAICoverSearchFailedCondition : public FStateTreeConditionCommonBase
 {
 	GENERATED_BODY()
 	using FInstanceDataType = FPDAIHasCoverPointData;
@@ -126,16 +146,39 @@ struct FPDAICoverCycleData
 };
 
 /**
- * 엄폐 주기 상태(부모)에 둔다. 지정된 엄폐 지점의 두 위치를 하위 상태에 넘기고,
+ * 엄폐 주기 상태(부모)에 둔다. 검증된 숨는 위치와 사격 위치를 하위 상태에 넘기고,
  * 엄폐 주기를 벗어날 때(이동 실패·공격 종료·표적 상실·사망) 엄폐 보류를 풀어 정리한다.
  */
-USTRUCT(meta=(DisplayName="Use Assigned Cover Point", Category="AI Test"))
+USTRUCT(meta=(DisplayName="Use Selected Cover Pair", Category="AI Test"))
 struct FPDAICoverCycleTask : public FStateTreeTaskCommonBase
 {
 	GENERATED_BODY()
 	using FInstanceDataType = FPDAICoverCycleData;
 	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
 	FPDAICoverCycleTask() { bShouldCallTick = false; bShouldStateChangeOnReselect = false; }
+	virtual EStateTreeRunStatus EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
+	virtual void ExitState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
+};
+
+USTRUCT()
+struct FPDAICoverRunSpeedData
+{
+	GENERATED_BODY()
+	UPROPERTY(EditAnywhere, Category="Context") TObjectPtr<APDRangedEnemy> Enemy;
+	/** 엄폐 위치로 이동하는 동안의 최대 보행 속도다. */
+	UPROPERTY(EditAnywhere, Category="Parameter", meta=(ClampMin="1.0", Units="cm/s")) float RunSpeed = 600.0f;
+	TWeakObjectPtr<UCharacterMovementComponent> SavedMovement;
+	float PreviousMaxWalkSpeed = 0.0f;
+};
+
+/** MoveToCover/ReturnToCover의 Move To 앞에 둔다. 상태를 나가면 원래 속도로 복구한다. */
+USTRUCT(meta=(DisplayName="Run To Cover", Category="AI Test"))
+struct FPDAICoverRunSpeedTask : public FStateTreeTaskCommonBase
+{
+	GENERATED_BODY()
+	using FInstanceDataType = FPDAICoverRunSpeedData;
+	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
+	FPDAICoverRunSpeedTask() { bShouldCallTick = false; bShouldStateChangeOnReselect = false; }
 	virtual EStateTreeRunStatus EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
 	virtual void ExitState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
 };

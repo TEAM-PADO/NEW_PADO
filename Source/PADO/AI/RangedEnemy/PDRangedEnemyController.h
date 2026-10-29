@@ -6,7 +6,11 @@
 
 class UAIPerceptionComponent;
 class UStateTreeAIComponent;
+class UEnvQuery;
+struct FEnvQueryResult;
 struct FAIStimulus;
+
+enum class EPDAICoverSearchStatus : uint8 { Idle, Searching, Ready, Failed };
 
 DECLARE_MULTICAST_DELEGATE(FPDAIDecisionChanged);
 
@@ -20,6 +24,10 @@ public:
 
 	FPDAIDecisionChanged OnDecisionChanged;
 	AActor* GetCurrentTarget() const { return CurrentTarget; }
+	EPDAICoverSearchStatus GetCoverSearchStatus() const { return CoverSearchStatus; }
+	bool HasSelectedCover() const;
+	FVector GetCoverHideLocation() const { return CoverHideLocation; }
+	FVector GetCoverFireLocation() const { return CoverFireLocation; }
 	bool HasVisibleTarget() const { return IsValid(CurrentTarget); }
 	bool HasNoiseToInvestigate() const { return bHasNoiseToInvestigate; }
 	FVector GetInvestigateLocation() const { return InvestigateLocation; }
@@ -64,6 +72,12 @@ protected:
 	void OnControlledEnemyDied(AActor* Killer);
 
 	void SelectVisibleTarget();
+	void StartCoverSearch(AActor* Target);
+	void OnCoverQueryFinished(TSharedPtr<FEnvQueryResult> Result);
+	bool TrySelectCoverPair(const FVector& HideCandidate, AActor* Target, FVector& OutHide, FVector& OutFire) const;
+	bool IsReachable(const FVector& From, const FVector& To) const;
+	bool IsHiddenFromTarget(const FVector& Hide, AActor* Target) const;
+	bool HasFireLine(const FVector& Fire, AActor* Target) const;
 	void UpdateInvestigationScan();
 	// 임시 Base를 쓰는 대상은 생존 상태를 읽는다. 일반 플레이어 Pawn은 현재 활동 가능 대상으로 본다.
 
@@ -75,6 +89,16 @@ protected:
 
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="AI Test|Target")
 	TObjectPtr<AActor> CurrentTarget;
+	/** EQS는 위치 후보만 반환한다. 최종 가림·사선·경로는 C++에서 검사한다. */
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Cover") TObjectPtr<UEnvQuery> CoverQuery;
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Cover", meta=(ClampMin="1")) int32 MaxCoverCandidates = 20;
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Cover", meta=(ClampMin="50.0", Units="cm")) float FireSideStepCm = 180.0f;
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Cover", meta=(ClampMin="50.0", Units="cm")) float MaxCoverDistanceCm = 2000.0f;
+	EPDAICoverSearchStatus CoverSearchStatus = EPDAICoverSearchStatus::Idle;
+	FVector CoverHideLocation = FVector::ZeroVector;
+	FVector CoverFireLocation = FVector::ZeroVector;
+	TWeakObjectPtr<AActor> CoverQueryTarget;
+	int32 CoverQueryID = INDEX_NONE;
 
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="AI Test|Noise")
 	FVector InvestigateLocation = FVector::ZeroVector;

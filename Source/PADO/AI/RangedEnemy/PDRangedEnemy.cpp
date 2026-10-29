@@ -112,6 +112,7 @@ bool APDRangedEnemy::StartAttack(AActor* NewTarget)
 	if (!PDAbilitySystem) return false;
 	if (AttackTarget != NewTarget)
 	{
+		bOpeningBurstCompleted = false;
 		AttackTarget = NewTarget;
 		BP_AimTargetChanged(NewTarget);
 	}
@@ -141,6 +142,7 @@ void APDRangedEnemy::StopAttack()
 		}
 	}
 	AttackTarget = nullptr;
+	bOpeningBurstCompleted = false;
 	BP_AimTargetChanged(nullptr);
 }
 

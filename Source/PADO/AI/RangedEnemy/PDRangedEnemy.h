@@ -48,6 +48,7 @@ public:
 	bool IsCoverHoldActive() const { return bCoverHold; }
 	void SetCoverHold(bool bHold);
 	bool IsCoverFallbackActive() const { return bCoverFallback; }
+	bool HasCompletedOpeningBurst() const { return bOpeningBurstCompleted; }
 	void SetCoverFallbackActive(bool bActive);
 	FPDAICoverHoldChanged OnCoverHoldChanged;
 	/** 숨는 위치에 도착한 StateTree 태스크가 사격 능력에 재장전을 요청한다. */
@@ -55,7 +56,7 @@ public:
 	void RequestCoverReload() { if (HasAuthority()) OnCoverReloadRequested.Broadcast(); }
 	/** 사격 능력의 일반 연발 시간이 끝났다. 엄폐 주기는 이 알림으로 사격 구간을 끝낸다. */
 	FSimpleMulticastDelegate OnBurstEnded;
-	void NotifyBurstEnded() { OnBurstEnded.Broadcast(); }
+	void NotifyBurstEnded() { bOpeningBurstCompleted = true; OnBurstEnded.Broadcast(); }
 	UPDAIEquipmentComponent* GetAIEquipmentComponent() const { return AIEquipment; }
 	/** 별도 피해 참여 집계가 확정한 피해량을 서버에서 전달한다. */
 	void RecordDamage(AActor* DamageSource, float AppliedDamage);
@@ -70,11 +71,12 @@ protected:
 	FVector PatrolOrigin = FVector::ZeroVector;
 	bool bPatrolOriginSet = false;
 
-	/** 교전 중 사용할 수동 엄폐 지점. 비어 있으면 제자리에서 교전한다. */
+	/** 지정되면 우선 검증하는 수동 엄폐 지점. 무효하거나 비어 있으면 EQS를 사용한다. */
 	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category="AI Test|Cover")
 	TObjectPtr<APDAICoverPoint> CoverPoint = nullptr;
 	bool bCoverHold = false;
 	bool bCoverFallback = false;
+	bool bOpeningBurstCompleted = false;
 
 	UPROPERTY(EditDefaultsOnly, Category="AI Test|GAS") TSubclassOf<UGameplayAbility> AttackAbilityClass;
 	/** 장비 방어 등급(머리·몸통)을 받는다. 공격력 기본값이 0이라 원거리 공격 피해는 그대로다. */
