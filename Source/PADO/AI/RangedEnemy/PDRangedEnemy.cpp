@@ -43,6 +43,21 @@ void APDRangedEnemy::SetInvestigationScan(const float InYaw, const bool bEnabled
 	InvestigationScanYaw = bEnabled ? InYaw : 0.0f;
 }
 
+void APDRangedEnemy::SetCoverHold(const bool bHold)
+{
+	if (!HasAuthority() || bCoverHold == bHold) return;
+	bCoverHold = bHold;
+	OnCoverHoldChanged.Broadcast(bHold);
+}
+
+void APDRangedEnemy::SetCoverFallbackActive(const bool bActive)
+{
+	if (!HasAuthority() || bCoverFallback == bActive) return;
+	bCoverFallback = bActive;
+	// 이동 실패로 제자리 교전으로 돌아오면, 빈 탄창을 이 자리에서 재장전한다.
+	if (bActive && !bCoverHold) OnCoverHoldChanged.Broadcast(false);
+}
+
 void APDRangedEnemy::BeginPlay()
 {
 	PatrolOrigin = GetActorLocation();
@@ -92,6 +107,7 @@ void APDRangedEnemy::PossessedBy(AController* NewController)
 bool APDRangedEnemy::StartAttack(AActor* NewTarget)
 {
 	if (!HasAuthority() || !IsAlive() || !IsValid(NewTarget) || !AttackAbilityClass) return false;
+	bCoverFallback = false;
 	UPDAbilitySystemComponent* PDAbilitySystem = GetPDAbilitySystemComponent();
 	if (!PDAbilitySystem) return false;
 	if (AttackTarget != NewTarget)
@@ -103,12 +119,8 @@ bool APDRangedEnemy::StartAttack(AActor* NewTarget)
 	{
 		if (Spec->IsActive()) return true; // 표적만 교체하고 진행 중인 준비는 유지한다.
 	}
+	// 교전 첫 경고는 경고음 대신 공격 능력이 경고사격으로 한다.
 	const bool bActivated = PDAbilitySystem->TryActivateAbilityByClass(AttackAbilityClass);
-	if (bActivated && !bHasAnnouncedFirstEngagement)
-	{
-		bHasAnnouncedFirstEngagement = true;
-		BP_FirstEngagement();
-	}
 	if (!bActivated)
 	{
 		AttackTarget = nullptr;

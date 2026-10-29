@@ -99,6 +99,111 @@ struct FPDAIAttackTask : public FStateTreeTaskCommonBase
 };
 
 USTRUCT()
+struct FPDAIHasCoverPointData
+{
+	GENERATED_BODY()
+	UPROPERTY(EditAnywhere, Category="Context") TObjectPtr<APDRangedEnemy> Enemy;
+};
+
+/** 원거리 적에게 사용할 수동 엄폐 지점이 지정되어 있는가. 없으면 제자리 교전 상태를 고른다. */
+USTRUCT(meta=(DisplayName="Has Cover Point", Category="AI Test"))
+struct FPDAIHasCoverPointCondition : public FStateTreeConditionCommonBase
+{
+	GENERATED_BODY()
+	using FInstanceDataType = FPDAIHasCoverPointData;
+	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
+	virtual bool TestCondition(FStateTreeExecutionContext& Context) const override;
+};
+
+USTRUCT()
+struct FPDAICoverCycleData
+{
+	GENERATED_BODY()
+	UPROPERTY(EditAnywhere, Category="Context") TObjectPtr<APDRangedEnemy> Enemy;
+	/** 하위 Move To 태스크의 Destination에 연결한다. */
+	UPROPERTY(EditAnywhere, Category="Output") FVector HideLocation = FVector::ZeroVector;
+	UPROPERTY(EditAnywhere, Category="Output") FVector FireLocation = FVector::ZeroVector;
+};
+
+/**
+ * 엄폐 주기 상태(부모)에 둔다. 지정된 엄폐 지점의 두 위치를 하위 상태에 넘기고,
+ * 엄폐 주기를 벗어날 때(이동 실패·공격 종료·표적 상실·사망) 엄폐 보류를 풀어 정리한다.
+ */
+USTRUCT(meta=(DisplayName="Use Assigned Cover Point", Category="AI Test"))
+struct FPDAICoverCycleTask : public FStateTreeTaskCommonBase
+{
+	GENERATED_BODY()
+	using FInstanceDataType = FPDAICoverCycleData;
+	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
+	FPDAICoverCycleTask() { bShouldCallTick = false; bShouldStateChangeOnReselect = false; }
+	virtual EStateTreeRunStatus EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
+	virtual void ExitState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
+};
+
+USTRUCT()
+struct FPDAICoverFireData
+{
+	GENERATED_BODY()
+	UPROPERTY(EditAnywhere, Category="Context") TObjectPtr<APDRangedEnemy> Enemy;
+	/** 이 속도 이하로 줄어야 완전히 멈춘 것으로 보고 사격을 허용한다. */
+	UPROPERTY(EditAnywhere, Category="Parameter", meta=(ClampMin="0.0", Units="cm/s")) float StoppedSpeed = 10.0f;
+	bool bHoldReleased = false;
+	FDelegateHandle BurstEndedHandle;
+};
+
+/**
+ * 멈춘 뒤 엄폐 보류를 풀어 사격 능력의 일반 연발 한 번(1.5~3초)을 허용한다.
+ * 연발 시간은 사격 능력이 정하고, 그 종료 알림을 받으면 성공한다. 나가면서 다시 사격을 보류한다.
+ */
+USTRUCT(meta=(DisplayName="Fire One Burst From Cover", Category="AI Test"))
+struct FPDAICoverFireTask : public FStateTreeTaskCommonBase
+{
+	GENERATED_BODY()
+	using FInstanceDataType = FPDAICoverFireData;
+	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
+	FPDAICoverFireTask() { bShouldStateChangeOnReselect = false; }
+	virtual EStateTreeRunStatus EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
+	virtual EStateTreeRunStatus Tick(FStateTreeExecutionContext& Context, const float DeltaTime) const override;
+	virtual void ExitState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
+};
+
+USTRUCT()
+struct FPDAIEmptyMagazineData
+{
+	GENERATED_BODY()
+	UPROPERTY(EditAnywhere, Category="Context") TObjectPtr<APDRangedEnemy> Enemy;
+};
+
+/** 현재 든 무기의 탄창이 비었는지 확인한다. */
+USTRUCT(meta=(DisplayName="Has Empty Magazine", Category="AI Test"))
+struct FPDAIEmptyMagazineCondition : public FStateTreeConditionCommonBase
+{
+	GENERATED_BODY()
+	using FInstanceDataType = FPDAIEmptyMagazineData;
+	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
+	virtual bool TestCondition(FStateTreeExecutionContext& Context) const override;
+};
+
+USTRUCT()
+struct FPDAICoverReloadData
+{
+	GENERATED_BODY()
+	UPROPERTY(EditAnywhere, Category="Context") TObjectPtr<APDRangedEnemy> Enemy;
+};
+
+/** 엄폐 보류를 유지한 채 공용 재장전을 요청하고 탄창이 채워질 때까지 기다린다. */
+USTRUCT(meta=(DisplayName="Reload In Cover", Category="AI Test"))
+struct FPDAICoverReloadTask : public FStateTreeTaskCommonBase
+{
+	GENERATED_BODY()
+	using FInstanceDataType = FPDAICoverReloadData;
+	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
+	FPDAICoverReloadTask() { bShouldStateChangeOnReselect = false; }
+	virtual EStateTreeRunStatus EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
+	virtual EStateTreeRunStatus Tick(FStateTreeExecutionContext& Context, const float DeltaTime) const override;
+};
+
+USTRUCT()
 struct FPDAIClearNoiseData
 {
 	GENERATED_BODY()
