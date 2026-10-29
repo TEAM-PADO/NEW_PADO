@@ -24,6 +24,13 @@
 void UPDEquipmentSlotWidget::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
+	if (auto* AuthoredSize = Cast<USizeBox>(GetWidgetFromName(TEXT("EquipmentSlotSize"))))
+	{
+		SlotSize = AuthoredSize;
+		SetCellSize(GetDefault<UPDInventoryUISettings>()->CellSize);
+		SetItem(nullptr, false);
+		return;
+	}
 	Text_SlotName->RemoveFromParent();
 	Border_Slot->RemoveFromParent();
 	Image_Icon->RemoveFromParent();
@@ -82,12 +89,11 @@ void UPDEquipmentSlotWidget::SetCellSize(const float CellSize)
 	LayoutCellSize = CellSize;
 	if (SlotSize)
 	{
-		const bool bWeapon = UPDInventoryComponent::IsWeaponSlot(EquipmentSlot);
-		SlotSize->SetWidthOverride(PDInventoryUI::GetSlotPaintSize(CellSize * (bWeapon ? 3.0f : 1.0f)));
+		SlotSize->SetWidthOverride(PDInventoryUI::GetSlotPaintSize(CellSize));
 		SlotSize->SetHeightOverride(PDInventoryUI::GetSlotPaintSize(CellSize));
 		if (Text_ItemName)
 		{
-			Text_ItemName->SetWrapTextAt(PDInventoryUI::GetSlotPaintSize(CellSize * (bWeapon ? 3.f : 1.f)) - 8.f);
+			Text_ItemName->SetWrapTextAt(PDInventoryUI::GetSlotPaintSize(CellSize) - 8.f);
 		}
 	}
 }
@@ -145,6 +151,7 @@ void UPDEquipmentSlotWidget::SetItem(const FPDItemInstance* InItem, const bool b
 
 	RefreshLabelColor();
 	RefreshLabel();
+	RestoreSlotColor();
 }
 
 void UPDEquipmentSlotWidget::RefreshLabelColor()
@@ -170,7 +177,12 @@ void UPDEquipmentSlotWidget::RefreshLabel()
 
 void UPDEquipmentSlotWidget::RestoreSlotColor()
 {
-	Border_Slot->SetBrushColor(PDInventoryUI::GetCellColor(PDInventoryUI::GetTheme(this)));
+	const UPDUITheme& Theme = PDInventoryUI::GetTheme(this);
+	FSlateBrush Brush = Border_Slot->Background;
+	Brush.OutlineSettings.Width = bHeld || IsHovered() ? 2.f : 1.f;
+	Brush.OutlineSettings.Color = bHeld ? Theme.Accent : IsHovered() ? Theme.Foreground : Theme.Line;
+	Border_Slot->SetBrush(Brush);
+	Border_Slot->SetBrushColor(PDInventoryUI::GetCellColor(Theme));
 }
 
 FReply UPDEquipmentSlotWidget::NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
@@ -259,6 +271,7 @@ bool UPDEquipmentSlotWidget::NativeOnDrop(
 void UPDEquipmentSlotWidget::NativeOnMouseEnter(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
 {
 	Super::NativeOnMouseEnter(InGeometry, InMouseEvent);
+	RestoreSlotColor();
 
 	UPDInventoryScreenWidget* OwnerScreen = Screen.Get();
 	if (OwnerScreen && bHasItem)
@@ -270,6 +283,7 @@ void UPDEquipmentSlotWidget::NativeOnMouseEnter(const FGeometry& InGeometry, con
 void UPDEquipmentSlotWidget::NativeOnMouseLeave(const FPointerEvent& InMouseEvent)
 {
 	Super::NativeOnMouseLeave(InMouseEvent);
+	RestoreSlotColor();
 
 	if (UPDInventoryScreenWidget* OwnerScreen = Screen.Get())
 	{

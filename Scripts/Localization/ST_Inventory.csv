@@ -11,8 +11,8 @@ SafePocket.TransferTitle,안전주머니 아이템 이동
 Screen.Close,Esc 닫기
 Screen.Controls,드래그 이동    ·    더블클릭 빠른 이동    ·    우클릭 메뉴    ·    3–6 퀵슬롯 등록
 Equipment.Title,장비
-Equipment.Primary,주무기 [1]
-Equipment.Secondary,보조무기 [2]
+Equipment.Primary,무기 1
+Equipment.Secondary,무기 2
 Equipment.ItemFormat,{0}   {1}
 Equipment.HeldFormat,{0} · 손에 듦
 Container.Title,보관함
@@ -80,7 +80,7 @@ TimedAction.Progress,{0} · {1}초
 
 Equipment.Headwear,헬멧
 Equipment.BodyArmor,조끼
-Equipment.Backpack,배낭
+Equipment.Backpack,가방
 BodyArmor.Title,조끼    {0}/{1}칸
 Result.ContainerNotEmpty,배낭을 비운 뒤 해제하거나 교체할 수 있습니다.
 Tooltip.CategoryEquipment,장비

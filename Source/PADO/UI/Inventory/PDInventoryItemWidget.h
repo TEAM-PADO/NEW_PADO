@@ -14,6 +14,7 @@ class USizeBox;
 class UTextBlock;
 class UPDInventoryScreenWidget;
 class UDragDropOperation;
+class UTexture2D;
 
 /** 인벤토리 화면 없이 쓰는 타일(NPC 창 등)의 끌기다. 끌기 작업을 만들어 돌려준다. */
 DECLARE_DELEGATE_RetVal_TwoParams(UDragDropOperation*, FPDItemTileDrag, const FPDItemInstance& /*Item*/, int32 /*SlotIndex*/);
@@ -38,7 +39,10 @@ class PADO_API UPDInventoryItemWidget : public UPDInventoryPartWidget
 
 public:
 	/** 슬롯의 아이템을 그린다. 끄는 모양으로 쓸 때는 Screen이 없어도 된다. */
-	void Setup(UPDInventoryScreenWidget* InScreen, const FPDItemInstance& InItem, int32 InSlotIndex, float InCellSize);
+	void Setup(UPDInventoryScreenWidget* InScreen, const FPDItemInstance& InItem, int32 InSlotIndex, float InCellSize, bool bShowTooltip = true);
+	/** Same square tile in a shop button; price and input belong to the outer control. */
+	void SetupPreview(const FPDItemInstance& InItem, const FText& Name, UTexture2D* Icon, float InCellSize);
+	void SetPreviewHovered(bool bHovered) { bPreviewHovered = bHovered; RefreshBackground(); }
 
 	/** 끄는 동안 커서를 따라가는 모양은 아래 칸의 입력을 가리지 않아야 한다. */
 	void MakeHitTestInvisibleRecursive();
@@ -104,6 +108,7 @@ private:
 
 	FLinearColor ItemColor = FLinearColor::White;
 	bool bSelected = false;
+	bool bPreviewHovered = false;
 
 	/** 외부 컬럼(상자·시체·창고)의 타일이다. */
 	bool bFromContainer = false;

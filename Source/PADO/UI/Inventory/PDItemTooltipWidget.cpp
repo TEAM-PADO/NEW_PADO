@@ -9,6 +9,7 @@
 #include "PADO/Item/Trait/PDItemMagazineTrait.h"
 #include "PADO/Item/Trait/PDItemContainerTrait.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
+#include "UI/Common/PDUITheme.h"
 
 namespace PDItemTooltip
 {
@@ -52,8 +53,7 @@ void UPDItemTooltipWidget::Configure(const FPDItemInstance& Item, const int32 Qu
 	const UPDItemAmmoTrait* Ammo = Definition ? Definition->FindTrait<UPDItemAmmoTrait>() : nullptr;
 
 	Text_Name->SetText(PDInventoryUI::GetDisplayName(Definition, Item));
-	// 타일 배경색은 어두워서 글자에는 밝게 올려 쓴다.
-	Text_Name->SetColorAndOpacity(FSlateColor((PDInventoryUI::GetItemColor(Definition) * 2.5f).CopyWithNewOpacity(1.0f)));
+	Text_Name->SetColorAndOpacity(FSlateColor(PDInventoryUI::GetTheme(this).Foreground));
 
 	FText Category = PDInventoryUI::GetText(TEXT("Tooltip.CategoryMisc"));
 	if (Definition && Definition->IsWeapon())

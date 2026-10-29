@@ -692,17 +692,6 @@ void UPDUISubsystem::HandleOpenedServiceChanged()
 		Screen->ViewModel->ClearShop();
 	}
 	PDServiceNPCUI::ConfigureScreen(*Screen, *NPC);
-	// 거래 탭의 왼쪽 칸은 내 가방·배낭이다. 끌어 놓기·더블클릭으로 판매 칸에 올린다(확정은 거래 연결 후).
-	UPDTradeInventoryPanel* Panel = PDServiceNPCUI::GetTabs(*NPC).Contains(EPDServiceTab::Trade)
-		? CreateWidget<UPDTradeInventoryPanel>(Screen->GetOwningPlayer(), UPDTradeInventoryPanel::StaticClass()) : nullptr;
-	if (Panel)
-	{
-		PDServiceNPCUI::ConnectInventory(*Screen, *Panel, *NPC);
-	}
-	else
-	{
-		Screen->SetInventoryWidget(nullptr);
-	}
 
 	UPDQuestViewModel* Quest = FindOrCreateViewModel<UPDQuestViewModel>();
 	FPDQuestSnapshot QuestState;

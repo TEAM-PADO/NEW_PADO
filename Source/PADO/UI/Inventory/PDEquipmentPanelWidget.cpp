@@ -9,6 +9,7 @@
 #include "UI/Inventory/PDInventoryUIUtils.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
+#include "Components/ContentWidget.h"
 #include "Components/ScrollBox.h"
 #include "Components/ScrollBoxSlot.h"
 #include "UI/Inventory/PDInventoryLayout.h"
@@ -35,6 +36,11 @@ void UPDEquipmentPanelWidget::NativeOnInitialized()
 	Slot_PrimaryWeapon->Configure(0, PDInventoryUI::GetText(TEXT("Equipment.Primary")));
 	Slot_SecondaryWeapon->Configure(1, PDInventoryUI::GetText(TEXT("Equipment.Secondary")));
 
+	if (GetWidgetFromName(TEXT("EquipmentSafePocketHost")))
+	{
+		SetCellSize(GetDefault<UPDInventoryUISettings>()->CellSize);
+		return;
+	}
 	UScrollBox* Slots = WidgetTree->ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("EquipmentSlotsScroll"));
 	Slots->SetConsumeMouseWheel(EConsumeMouseWheel::WhenScrollingPossible);
 	Slots->SetAllowOverscroll(false);
@@ -51,11 +57,16 @@ void UPDEquipmentPanelWidget::NativeOnInitialized()
 	SetCellSize(GetDefault<UPDInventoryUISettings>()->CellSize);
 }
 
+void UPDEquipmentPanelWidget::SetSafePocketContent(UWidget* Content)
+{
+	if (auto* Host = Cast<UContentWidget>(GetWidgetFromName(TEXT("EquipmentSafePocketHost")))) Host->SetContent(Content);
+}
+
 void UPDEquipmentPanelWidget::NativePreConstruct()
 {
 	Super::NativePreConstruct();
 	if (Text_PanelTitle)
-		if (UBorder* Frame = Cast<UBorder>(WidgetTree->RootWidget))
+		if (UBorder* Frame = GetWidgetFromName(TEXT("EquipmentAuthoredFrame")) ? Cast<UBorder>(GetWidgetFromName(TEXT("EquipmentAuthoredFrame"))) : Cast<UBorder>(WidgetTree->RootWidget))
 			PDInventoryLayout::ApplyPanelTheme(*Frame, *Text_PanelTitle, PDInventoryUI::GetTheme(this));
 }
 

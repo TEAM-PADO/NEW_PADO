@@ -54,6 +54,7 @@ public:
 
 	/** 판매 칸 상태를 읽을 뷰모델이다. 올린 수량만큼 가방·창고에서 빼고 그린다. */
 	void SetTradeViewModel(UPDTradeViewModel* InModel);
+	void SetDirectSelectionMode(bool bEnabled) { bDirectSelection = bEnabled; }
 
 	/** 판매 목록에서 이 묶음을 가리키는 ID다. 같은 종류라도 묶음마다 다르다(아이템 고유 ID, 없으면 칸 번호). */
 	static FName MakeStackId(const FPDItemInstance& Item, int32 SlotIndex, bool bStash = false);
@@ -98,6 +99,7 @@ protected:
 	virtual bool NativeOnDrop(const FGeometry& InGeometry, const FDragDropEvent& InDragDropEvent, UDragDropOperation* InOperation) override;
 
 private:
+	bool bDirectSelection = false;
 	UFUNCTION()
 	void HandleInventoryChanged();
 	void HandleTradeChanged(UObject* Object, UE::FieldNotification::FFieldId Field);

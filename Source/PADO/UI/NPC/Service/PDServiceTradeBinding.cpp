@@ -23,6 +23,9 @@ bool UPDServiceTradeBinding::Initialize(APDServiceNPC* InNPC, APlayerController*
 	ULocalPlayer* Player = Controller ? Controller->GetLocalPlayer() : nullptr;
 	Requests = Player ? Player->GetSubsystem<UPDServiceRequestSubsystem>() : nullptr;
 	if (!NPC.IsValid() || !Model.IsValid() || !Service.IsValid() || !Requests.IsValid()) return false;
+	// The inventory panel may already have published a preview for this shop.
+	// A real snapshot must advance its revision so the widget rebuilds its offers.
+	SnapshotRevision = Model->bSnapshotKnown ? Model->Snapshot.Revision : 0;
 	Model->OnNativeRequest.AddUObject(this, &ThisClass::Submit);
 	Requests->OnServiceRequestComplete.AddUniqueDynamic(this, &ThisClass::HandleResult);
 	// PlayerState/inventory may replicate after the NPC session. Do not depend on Slate painting to retry initialization.
@@ -98,7 +101,7 @@ FPDTradeSnapshot UPDServiceTradeBinding::MakeSnapshot()
 		// Same rule as the server sale check: positive SellPrice, not loaded.
 		Stack.bCanTrade = !bLocked && Row && Row->SellPrice > 0 && Stack.Item.LoadedAmmo == 0;
 		Stack.UnitPrice = Row ? FMath::Max(Row->SellPrice, 0) : 0;
-		Stack.Description = UPDServiceViewModel::Text(Stack.bCanTrade ? TEXT("Status.RuntimeOnly") : TEXT("Reject.NotSellable"));
+		Stack.Description = Stack.bCanTrade ? FText::GetEmpty() : UPDServiceViewModel::Text(TEXT("Reject.NotSellable"));
 	}
 	return Snapshot;
 }

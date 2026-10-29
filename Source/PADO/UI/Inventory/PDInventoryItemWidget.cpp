@@ -17,12 +17,13 @@
 #include "UI/Inventory/PDInventoryScreenWidget.h"
 #include "UI/Inventory/PDInventoryUISettings.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
+#include "UI/Inventory/PDItemTooltipWidget.h"
 
 void UPDInventoryItemWidget::Setup(
 	UPDInventoryScreenWidget* InScreen,
 	const FPDItemInstance& InItem,
 	const int32 InSlotIndex,
-	const float InCellSize)
+	const float InCellSize, const bool bShowTooltip)
 {
 	Screen = InScreen;
 	Item = InItem;
@@ -69,6 +70,28 @@ void UPDInventoryItemWidget::Setup(
 		Text_Count->SetText(CornerText);
 		Text_Count->SetVisibility(CornerText.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 	}
+	if (!InScreen && bShowTooltip)
+	{
+		if (const auto TooltipClass = GetDefault<UPDInventoryUISettings>()->TooltipClass.LoadSynchronous())
+		{
+			if (auto* Info = CreateWidget<UPDItemTooltipWidget>(this, TooltipClass))
+			{
+				Info->Configure(Item);
+				SetToolTip(Info);
+			}
+		}
+	}
+}
+
+void UPDInventoryItemWidget::SetupPreview(const FPDItemInstance& InItem, const FText& Name, UTexture2D* Icon, const float InCellSize)
+{
+	Setup(nullptr, InItem, INDEX_NONE, InCellSize, false);
+	if (Text_Label) Text_Label->SetText(Name);
+	if (Text_Count) Text_Count->SetVisibility(ESlateVisibility::Collapsed);
+	if (Icon) Image_Icon->SetBrushFromTexture(Icon);
+	Image_Icon->SetVisibility(Icon ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	SetToolTip(nullptr);
+	SetVisibility(ESlateVisibility::HitTestInvisible);
 }
 
 void UPDInventoryItemWidget::SetQuickslot(const int32 Quickslot, const bool bHeld)
@@ -146,9 +169,14 @@ void UPDInventoryItemWidget::SetStashState()
 
 void UPDInventoryItemWidget::RefreshBackground()
 {
+	const UPDUITheme& Theme = PDInventoryUI::GetTheme(this);
+	FSlateBrush Brush = Border_Background->Background;
+	Brush.OutlineSettings.Width = bSelected || IsHovered() || bPreviewHovered ? 2.f : 1.f;
+	Brush.OutlineSettings.Color = bSelected ? Theme.Accent : IsHovered() || bPreviewHovered ? Theme.Foreground : Theme.Line;
+	Border_Background->SetBrush(Brush);
 	// 선택한 타일은 손에 든 칸과 같은 테마 강조색 쪽으로 밝힌다.
 	const FLinearColor SelectedColor = PDInventoryUI::GetTheme(this).Accent;
-	Border_Background->SetBrushColor(bSelected ? FLinearColor::LerpUsingHSV(ItemColor, SelectedColor, 0.5f) : ItemColor);
+	Border_Background->SetBrushColor(bSelected ? FMath::Lerp(ItemColor, SelectedColor, 0.12f) : ItemColor);
 }
 
 void UPDInventoryItemWidget::EnsureQuickslotText()
@@ -296,6 +324,7 @@ void UPDInventoryItemWidget::NativeOnDragDetected(
 void UPDInventoryItemWidget::NativeOnMouseEnter(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
 {
 	Super::NativeOnMouseEnter(InGeometry, InMouseEvent);
+	RefreshBackground();
 
 	if (UPDInventoryScreenWidget* OwnerScreen = Screen.Get(); OwnerScreen && !bUnrevealed)
 	{
@@ -306,6 +335,7 @@ void UPDInventoryItemWidget::NativeOnMouseEnter(const FGeometry& InGeometry, con
 void UPDInventoryItemWidget::NativeOnMouseLeave(const FPointerEvent& InMouseEvent)
 {
 	Super::NativeOnMouseLeave(InMouseEvent);
+	RefreshBackground();
 
 	if (UPDInventoryScreenWidget* OwnerScreen = Screen.Get())
 	{

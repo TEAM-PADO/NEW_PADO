@@ -46,10 +46,12 @@ TSharedRef<SWidget> UPDTradeInventoryPanel::RebuildWidget()
 	if (!BagGrid && Body && StashScroll && TabsHost && GridClass)
 	{
 		BagGrid = CreateWidget<UPDInventorySlotGridWidget>(this,GridClass);
-		BagGrid->SetExternalItemHandlers(FPDItemTileDrag::CreateUObject(this,&ThisClass::MakeBagDrag),FPDItemTileAction::CreateUObject(this,&ThisClass::HandleBagDoubleClick));
+		BagGrid->SetExternalItemHandlers(FPDItemTileDrag::CreateUObject(this,&ThisClass::MakeBagDrag),FPDItemTileAction::CreateUObject(this,&ThisClass::HandleBagDoubleClick),
+			FPDItemTileAction::CreateWeakLambda(this,[this](const FPDItemInstance& Item,int32 SlotIndex) { if (bDirectSelection) OnStackChosen.Broadcast(MakeStackId(Item,SlotIndex),1); }));
 		Body->AddChildToVerticalBox(BagGrid);
 		StashGrid = CreateWidget<UPDInventorySlotGridWidget>(this,GridClass);
-		StashGrid->SetExternalItemHandlers(FPDItemTileDrag::CreateUObject(this,&ThisClass::MakeStashDrag),FPDItemTileAction::CreateUObject(this,&ThisClass::HandleStashDoubleClick));
+		StashGrid->SetExternalItemHandlers(FPDItemTileDrag::CreateUObject(this,&ThisClass::MakeStashDrag),FPDItemTileAction::CreateUObject(this,&ThisClass::HandleStashDoubleClick),
+			FPDItemTileAction::CreateWeakLambda(this,[this](const FPDItemInstance& Item,int32 SlotIndex) { if (bDirectSelection) OnStackChosen.Broadcast(MakeStackId(Item,SlotIndex,true),1); }));
 		StashScroll->AddChild(StashGrid);
 		StashTabs = CreateWidget<UPDStashPageTabsWidget>(this,UPDStashPageTabsWidget::StaticClass());
 		StashTabs->OnPageChosen.AddUObject(this,&ThisClass::SetStashPage);
@@ -213,6 +215,15 @@ void UPDTradeInventoryPanel::HandleInventoryChanged()
 
 void UPDTradeInventoryPanel::HandleTradeChanged(UObject* Object, UE::FieldNotification::FFieldId Field)
 {
+	if (bDirectSelection && BagGrid && StashGrid)
+	{
+		EPDTradeDragSource Area = EPDTradeDragSource::Inventory;
+		int32 SourceSlot = INDEX_NONE;
+		const UPDTradeViewModel* Model = TradeModel.Get();
+		if (Model && Model->Mode == EPDTradeMode::Sell && Model->SellLines.Num() == 1) FindStack(Model->SellLines[0].EntryId, Area, SourceSlot);
+		BagGrid->SetExternalSelection(Area == EPDTradeDragSource::Inventory ? SourceSlot : INDEX_NONE);
+		StashGrid->SetExternalSelection(Area == EPDTradeDragSource::Stash ? SourceSlot : INDEX_NONE);
+	}
 	if (UpdateReserved())
 	{
 		DrawGrids();
@@ -225,7 +236,7 @@ bool UPDTradeInventoryPanel::UpdateReserved()
 	TMap<int32, int32> NextStash;
 	const UPDInventoryComponent* Target = Inventory.Get();
 	const UPDTradeViewModel* Model = TradeModel.Get();
-	if (Target && Model && Model->bSnapshotKnown)
+	if (Target && Model && Model->bSnapshotKnown && !bDirectSelection)
 	{
 		const auto Collect = [Model](const TArray<FPDItemContainerEntry>& Entries, const bool bStash, TMap<int32, int32>& Out)
 		{
@@ -288,33 +299,11 @@ void UPDTradeInventoryPanel::DrawGrids()
 
 void UPDTradeInventoryPanel::FitColumns(const float PanelWidth)
 {
-	if (!BagSection || !BagGrid)
-	{
-		return;
-	}
-	const FGeometry& SectionGeometry = BagSection->GetCachedGeometry();
-	const FGeometry& GridGeometry = BagGrid->GetCachedGeometry();
-	const float Scale = GridGeometry.Scale;
-	const float SectionWidth = SectionGeometry.GetAbsoluteSize().X;
-	if (Scale <= 0.0f || SectionWidth <= 0.0f || GridGeometry.GetAbsoluteSize().X <= 0.0f)
-	{
-		return;
-	}
-
-	// 칸 테두리의 왼쪽 여백만큼 오른쪽도 남기고, 나머지를 설정 칸 크기에 가까운 칸으로 빈틈없이 나눈다.
-	const float Inset = GridGeometry.GetAbsolutePosition().X - SectionGeometry.GetAbsolutePosition().X;
-	const float Available = (SectionWidth - 2.0f * FMath::Max(Inset, 0.0f)) / Scale;
-	int32 Columns = 0;
-	float Fitted = 0.0f;
-	if (!PDInventoryUI::FitCellsToWidth(Available, Columns, Fitted))
-	{
-		return;
-	}
-	UE_LOG(LogPDUI, Verbose, TEXT("NPC inventory grid: %d columns x %.1f (panel %.0f, section %.0f, inset %.1f, available %.1f)."),
-		Columns, Fitted, PanelWidth, SectionWidth / Scale, Inset / Scale, Available);
+	// All containers use the same pitch. The authored screen scales as a whole;
+	// stretching one grid to fill its panel would make shop and owned items differ.
 	FittedPanelWidth = PanelWidth;
-	FittedColumns = Columns;
-	FittedCellSize = Fitted;
+	FittedColumns = GetDefault<UPDInventoryUISettings>()->GridColumns;
+	FittedCellSize = GetDefault<UPDInventoryUISettings>()->CellSize;
 	DrawGrids();
 	SetRenderOpacity(1.0f);
 }

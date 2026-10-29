@@ -13,12 +13,23 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/VerticalBox.h"
+#include "Components/WidgetSwitcher.h"
+#include "Components/UniformGridPanel.h"
 #include "Core/Station/PDStationGameState.h"
 #include "Inventory/PDInventoryCommandComponent.h"
+#include "Inventory/PDInventoryComponent.h"
 #include "NPC/PDServiceNPC.h"
 #include "Tests/PDCharacterTestUtils.h"
 #include "UI/NPC/PDServiceNPCUIUtils.h"
 #include "UI/NPC/Widget/PDNPCTradeWidget.h"
+#include "UI/NPC/Widget/PDTradeItemButton.h"
+#include "UI/NPC/Widget/PDTradeInventoryPanel.h"
+#include "UI/Inventory/PDInventoryItemWidget.h"
+#include "UI/Inventory/PDInventoryCellWidget.h"
+#include "UObject/UObjectIterator.h"
+#include "CommonTextBlock.h"
+#include "Components/SizeBox.h"
+#include "UI/NPC/PDTradeViewModel.h"
 #include "UI/Common/PDButtonBase.h"
 #include "Blueprint/WidgetTree.h"
 #include "CommonInputSettings.h"
@@ -74,6 +85,16 @@ bool FPDNPCCompositionTest::RunTest(const FString&)
 		bLoaded, TEXT("NPCComposition"), {}, true);
 	if (!TestTrue(TEXT("Station preview level loads without changing the editor map"), bLoaded && StationLevel)) return false;
 	World->FlushLevelStreaming(EFlushLevelStreamingType::Full);
+	// The streamed package world is a temporary capture fixture. LoadLevelInstance
+	// can leave RF_Standalone on it; that flag survives GC and crashes the next
+	// editor map change even after the preview's owning world is destroyed.
+	if (ULevel* PreviewLevel = StationLevel->GetLoadedLevel())
+	{
+		if (UWorld* PackageWorld = Cast<UWorld>(PreviewLevel->GetOuter()))
+		{
+			PackageWorld->ClearFlags(RF_Standalone);
+		}
+	}
 	World->InitializeActorsForPlay(FURL());
 	FString Error;
 	ULocalPlayer* Player = Instance->CreateLocalPlayer(0, Error, false);
@@ -114,6 +135,7 @@ bool FPDNPCCompositionTest::RunTest(const FString&)
 	const FString Directory = FPaths::ProjectSavedDir()/TEXT("Automation/NPCComposition");
 	IFileManager::Get().MakeDirectory(*Directory,true);
 	TArray<FString> Metrics;
+	TFunction<void()> BeforeCaptureFrame;
 	const auto Capture = [&](const TCHAR* Mode, FIntPoint Size)
 	{
 		Scene->SetInitialSize(Size);
@@ -122,6 +144,7 @@ bool FPDNPCCompositionTest::RunTest(const FString&)
 		UTextureRenderTarget2D* Image = nullptr;
 		for (int32 Frame=0; Frame<4; ++Frame)
 		{
+			if (BeforeCaptureFrame) BeforeCaptureFrame();
 			++GFrameCounter;
 			World->SendAllEndOfFrameUpdates();
 			Scene->Draw();
@@ -158,6 +181,54 @@ bool FPDNPCCompositionTest::RunTest(const FString&)
 				TestTrue(TEXT("Craft action is fully visible without scrolling the page"),Bottom.Y<=ClipBottom.Y+1.f);
 			}
 		}
+		if (FString(Mode).StartsWith(TEXT("Trade")))
+		{
+			const auto* InventoryHost = Cast<USizeBox>(Screen->GetWidgetFromName(TEXT("InventoryHost")));
+			const auto* InventoryPanel = InventoryHost ? Cast<UPDTradeInventoryPanel>(InventoryHost->GetContent()) : nullptr;
+			if (TestNotNull(TEXT("Production trade uses the inventory and stash panel"), InventoryPanel))
+			{
+				const UWidget* Bag = InventoryPanel->GetInventoryArea();
+				const UWidget* Stash = InventoryPanel->GetStashArea();
+				if (TestNotNull(TEXT("Carried inventory is visible"), Bag) && TestNotNull(TEXT("Stash is visible"), Stash))
+				{
+					TestTrue(TEXT("Stash is below carried inventory"), Stash->GetCachedGeometry().GetAbsolutePosition().Y >= Bag->GetCachedGeometry().LocalToAbsolute(Bag->GetCachedGeometry().GetLocalSize()).Y - 1.f);
+					TestTrue(TEXT("Stash has visible space"), Stash->GetCachedGeometry().GetLocalSize().Y > 40.f);
+				}
+				const auto* Offers = Cast<UUniformGridPanel>(Screen->GetWidgetFromName(TEXT("OfferGrid")));
+				if (Screen->GetActiveShopTab() == EPDShopTab::Other)
+					TestTrue(TEXT("Attaching owned inventory preserves actual shop offers"), Offers && Offers->GetChildrenCount() > 0);
+				const auto* Offer = Offers && Offers->GetChildrenCount() ? Cast<UPDTradeItemButton>(Offers->GetChildAt(0)) : nullptr;
+				const auto* Visual = Offer ? Cast<UPDInventoryItemWidget>(Offer->GetWidgetFromName(TEXT("ItemVisual"))) : nullptr;
+				if (Offer && TestNotNull(TEXT("Shop uses the shared inventory item tile"), Visual))
+				{
+					const FVector2D ShopSize = Visual->GetCachedGeometry().GetAbsoluteSize();
+					TestTrue(TEXT("Shop item frame is square"), FMath::IsNearlyEqual(ShopSize.X,ShopSize.Y,1.f));
+					int32 Cells = 0;
+					for (TObjectIterator<UPDInventoryCellWidget> It; It; ++It)
+						if (It->IsIn(InventoryPanel) && It->GetCachedGeometry().GetLocalSize().X > 0)
+						{
+							++Cells;
+							TestTrue(TEXT("Inventory and stash squares match the shop square"), It->GetCachedGeometry().GetAbsoluteSize().Equals(ShopSize,1.f));
+						}
+					TestTrue(TEXT("Both storage grids contain real cells"), Cells > 16);
+				}
+			}
+			const UWidget* OldHint = Screen->GetWidgetFromName(TEXT("InventoryHint"));
+			TestTrue(TEXT("Obsolete sale tab instruction is hidden or removed"), !OldHint || OldHint->GetVisibility() == ESlateVisibility::Collapsed);
+			for (const TCHAR* Name : {TEXT("TradeQuantityRow"), TEXT("ConfirmButton"), TEXT("ResetButton"), TEXT("ShopTabs")})
+			{
+				const auto* Sources=Cast<UWidgetSwitcher>(Screen->GetWidgetFromName(TEXT("TradeSources")));
+				if (FCString::Strcmp(Name,TEXT("ShopTabs"))==0 && Sources && Sources->GetActiveWidgetIndex()!=0) continue;
+				if (FCString::Strcmp(Name,TEXT("ShopTabs"))!=0 && Screen->ViewModel && Screen->ViewModel->Mode==EPDTradeMode::Buy) continue;
+				const UWidget* Control=Screen->GetWidgetFromName(Name);
+				if (!Control || !Control->IsVisible()) continue;
+				const FGeometry& Geometry=Control->GetCachedGeometry();
+				const FVector2D Top=RootGeometry.AbsoluteToLocal(Geometry.GetAbsolutePosition());
+				const FVector2D Bottom=RootGeometry.AbsoluteToLocal(Geometry.LocalToAbsolute(Geometry.GetLocalSize()));
+				TestTrue(FString::Printf(TEXT("Trade control %s remains inside the panel"),Name),
+					Top.X>=PanelStart.X-1.f && Top.Y>=PanelStart.Y-1.f && Bottom.X<=PanelStart.X+PanelSize.X+1.f && Bottom.Y<=PanelStart.Y+PanelSize.Y+1.f);
+			}
+		}
 	};
 	Screen->ShowDialog();
 	Capture(TEXT("Dialog"),FIntPoint(1600,900));
@@ -188,6 +259,84 @@ bool FPDNPCCompositionTest::RunTest(const FString&)
 		Screen->ShowServiceTab(EPDServiceTab::Upgrade);
 		Capture(TEXT("Research"),FIntPoint(1920,1080));
 		Capture(TEXT("Research"),FIntPoint(1280,720));
+	}
+	APDServiceNPC* Supplier = nullptr;
+	for (TActorIterator<APDServiceNPC> It(World); It; ++It)
+		if (It->GetServiceRole() == EPDServiceNPCRole::Supplier) { Supplier = *It; break; }
+	if (TestNotNull(TEXT("Actual supplier from the station level"),Supplier))
+	{
+		Screen->DeactivateWidget();
+		NPC = Supplier;
+		if (auto* Inventory = UPDInventoryComponent::FindForPawn(Pawn))
+		{
+			TestTrue(TEXT("Temporary inventory provides real items for the sale preview"),
+				Inventory->ServerCreateItem(FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Consumable.Heal")),3) == EPDItemContainerResult::Success);
+			TestTrue(TEXT("Temporary stash provides a real sale source"),
+				Inventory->ServerCreateInStash(FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Consumable.Heal")),2) == EPDItemContainerResult::Success);
+		}
+		Pawn->SetActorLocation(NPC->GetActorLocation()+NPC->GetActorForwardVector()*100.f);
+		TestTrue(TEXT("Supplier uses the real service binding"),Controller->GetInventoryCommandComponent()->ServerOpenService(NPC));
+		Screen->ActivateWidget();
+		PDServiceNPCUI::ConfigureScreen(*Screen,*NPC);
+		Controller->PlayerCameraManager->UpdateCamera(1.f);
+		Screen->ShowTradeTab();
+		Capture(TEXT("Trade"),FIntPoint(1920,1080));
+		Capture(TEXT("Trade"),FIntPoint(1280,720));
+		Capture(TEXT("Trade"),FIntPoint(1024,768));
+		if (auto* Offers = Cast<UUniformGridPanel>(Screen->GetWidgetFromName(TEXT("OfferGrid"))); Offers && Offers->GetChildrenCount())
+		{
+			auto* Tile = Cast<UPDTradeItemButton>(Offers->GetChildAt(0));
+			if (TestNotNull(TEXT("Supplier offer supports contextual preview"), Tile))
+			{
+				BeforeCaptureFrame = [Tile] { Tile->OnHovered().Broadcast(); };
+				Capture(TEXT("Trade-Hover"),FIntPoint(1920,1080));
+				BeforeCaptureFrame = nullptr;
+				Tile->OnClicked().Broadcast();
+				Capture(TEXT("Trade-Pinned"),FIntPoint(1920,1080));
+				Capture(TEXT("Trade-Pinned"),FIntPoint(1280,720));
+			}
+		}
+		if (auto* Toggle = Cast<UPDButtonBase>(Screen->GetWidgetFromName(TEXT("TradeInventoryToggle"))))
+		{
+			Toggle->OnClicked().Broadcast();
+			Capture(TEXT("Trade-Bag"),FIntPoint(1920,1080));
+			Toggle->OnClicked().Broadcast();
+		}
+		if (Screen->HasShopTabs())
+		{
+			auto* Ammo = Cast<UPDButtonBase>(Screen->GetWidgetFromName(TEXT("ShopFilter_Ammo")));
+			if (TestNotNull(TEXT("Shop category uses the compact authored button"),Ammo))
+			{
+				TestTrue(TEXT("Shop category click is bound"),Ammo->OnClicked().IsBound());
+				Ammo->OnClicked().Broadcast();
+				TestTrue(TEXT("Shop category click changes selection"),Screen->GetActiveShopTab()==EPDShopTab::Ammo);
+			}
+		}
+		if (auto* InventoryHost = Cast<USizeBox>(Screen->GetWidgetFromName(TEXT("InventoryHost"))))
+			if (auto* InventoryPanel = Cast<UPDTradeInventoryPanel>(InventoryHost->GetContent()))
+				if (const UPDInventoryComponent* Inventory = InventoryPanel->GetInventory(); Inventory && !Inventory->GetStash().GetEntries().IsEmpty())
+				{
+					const auto& Entry = Inventory->GetStash().GetEntries()[0];
+					const FName StackId = UPDTradeInventoryPanel::MakeStackId(Entry.Item,Entry.SlotIndex,true);
+					InventoryPanel->OnStackChosen.Broadcast(StackId,1);
+					TestTrue(TEXT("Stash selection enters sale mode directly"), Screen->ViewModel->Mode == EPDTradeMode::Sell);
+					TestTrue(TEXT("Stash selection retains the real owned stack"), Screen->ViewModel->SellLines.Num() == 1 && Screen->ViewModel->SellLines[0].EntryId == StackId);
+					Screen->ShowShopTab(EPDShopTab::Other);
+					Capture(TEXT("Trade-StashSale"),FIntPoint(1920,1080));
+				}
+		if (TestNotNull(TEXT("Supplier has a trade view model"),Screen->ViewModel.Get()))
+		{
+			Screen->ViewModel->SetMode(EPDTradeMode::Sell);
+			Screen->ShowTradeTab();
+			if (!Screen->ViewModel->Snapshot.SellableStacks.IsEmpty())
+			{
+				const auto& Stack=Screen->ViewModel->Snapshot.SellableStacks[0];
+				TestTrue(TEXT("Sellable item does not show a stale development status as its description"),Stack.Description.IsEmpty());
+				Screen->RegisterSale(Stack.EntryId,1);
+			}
+			Capture(TEXT("Trade-Sell"),FIntPoint(1920,1080));
+			Capture(TEXT("Trade-Sell"),FIntPoint(1280,720));
+		}
 	}
 	FFileHelper::SaveStringArrayToFile(Metrics,*(Directory/TEXT("CompositionMetrics.txt")));
 	return true;

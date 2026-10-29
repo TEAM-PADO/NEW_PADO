@@ -116,16 +116,25 @@ TSharedRef<SWidget> UPDNPCTradeWidget::RebuildWidget()
 		if (DialogClose) DialogClose->OnClicked().AddWeakLambda(this, [this] { CloseScreen(); });
 		DesignerDialogButtons.Add(DialogClose);
 		ShopTabButtons.Reset();
-		for (EPDShopTab Tab : {EPDShopTab::Weapon, EPDShopTab::Ammo, EPDShopTab::Gear, EPDShopTab::Consumable})
+		for (EPDShopTab Tab : {EPDShopTab::Other, EPDShopTab::Weapon, EPDShopTab::Ammo, EPDShopTab::Gear, EPDShopTab::Consumable})
 		{
-			const FString Suffix = StaticEnum<EPDShopTab>()->GetNameStringByValue(static_cast<int64>(Tab));
-			auto* Button = Cast<UPDButtonBase>(GetWidgetFromName(FName(*(TEXT("ShopTab_") + Suffix))));
+			const FString Suffix = Tab == EPDShopTab::Other ? TEXT("All") : StaticEnum<EPDShopTab>()->GetNameStringByValue(static_cast<int64>(Tab));
+			auto* Button = Cast<UPDButtonBase>(GetWidgetFromName(FName(*(TEXT("ShopFilter_") + Suffix))));
 			if (Button) Button->OnClicked().AddWeakLambda(this, [this, Tab] { ShowShopTab(Tab); });
 			ShopTabButtons.Add(Button);
 		}
 		CloseButton->OnClicked().AddWeakLambda(this, [this] { CloseScreen(); });
-		BuyTab->OnClicked().AddWeakLambda(this, [this] { if (ViewModel) ViewModel->SetMode(EPDTradeMode::Buy); });
-		SellTab->OnClicked().AddWeakLambda(this, [this] { if (ViewModel) ViewModel->SetMode(EPDTradeMode::Sell); });
+		BuyTab->OnClicked().AddWeakLambda(this, [this] { DismissOfferPreview(); bShowInventoryInBuy = false; if (ViewModel) ViewModel->SetMode(EPDTradeMode::Buy); });
+		SellTab->OnClicked().AddWeakLambda(this, [this] { DismissOfferPreview(); if (ViewModel) ViewModel->SetMode(EPDTradeMode::Sell); });
+		if (auto* Toggle = Cast<UPDButtonBase>(GetWidgetFromName(TEXT("TradeInventoryToggle"))))
+			Toggle->OnClicked().AddWeakLambda(this, [this] { if (IsBusy()) return; DismissOfferPreview(); bShowInventoryInBuy = !bShowInventoryInBuy; Render(); });
+		for (const auto& Action : {TPair<const TCHAR*, int32>(TEXT("ContextMinus"), -1), TPair<const TCHAR*, int32>(TEXT("ContextPlus"), 1)})
+			if (auto* Button = Cast<UPDButtonBase>(GetWidgetFromName(FName(Action.Key))))
+				Button->OnClicked().AddWeakLambda(this, [this, Delta = Action.Value] { if (bOfferPinned) ChangeQuantity(Delta); });
+		if (auto* Max = Cast<UPDButtonBase>(GetWidgetFromName(TEXT("ContextMax"))))
+			Max->OnClicked().AddWeakLambda(this, [this] { if (bOfferPinned && ViewModel && !IsBusy()) ViewModel->SetBuyQuantity(ViewModel->GetMaxBuyQuantity()); });
+		if (auto* Confirm = Cast<UPDButtonBase>(GetWidgetFromName(TEXT("ContextConfirm"))))
+			Confirm->OnClicked().AddWeakLambda(this, [this] { if (bOfferPinned && IsMinimalBuyShown() && ViewModel) ViewModel->ConfirmTrade(); });
 		MinusButton->OnClicked().AddWeakLambda(this, [this] { ChangeQuantity(-1); });
 		PlusButton->OnClicked().AddWeakLambda(this, [this] { ChangeQuantity(1); });
 		ConfirmButton->OnClicked().AddWeakLambda(this, [this] { if (ViewModel) ViewModel->ConfirmTrade(); });

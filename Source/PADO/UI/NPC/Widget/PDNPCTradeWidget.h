@@ -56,7 +56,7 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Layout") TSubclassOf<UUserWidget> ListEntryClass;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Layout") TSubclassOf<UUserWidget> TextRowClass;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Layout") TSubclassOf<class UPDTradeItemButton> TradeItemClass;
-	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Layout", meta = (ClampMin = "1")) int32 OfferColumns = 3;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Layout", meta = (ClampMin = "1")) int32 OfferColumns = 4;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Layout", meta = (ClampMin = "1")) int32 FallbackInventoryColumns = 2;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Layout", meta = (ClampMin = "1")) int32 SaleVisibleRows = 3;
 	UPROPERTY(BlueprintReadOnly, Transient, Category = "PADO|NPC") TObjectPtr<UPDTradeViewModel> ViewModel;
@@ -116,6 +116,7 @@ protected:
 	virtual void NativeOnDragEnter(const FGeometry& Geometry, const FDragDropEvent& Event, UDragDropOperation* Operation) override;
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
 	virtual FReply NativeOnPreviewKeyDown(const FGeometry& Geometry, const FKeyEvent& Event) override;
+	virtual FReply NativeOnPreviewMouseButtonDown(const FGeometry& Geometry, const FPointerEvent& Event) override;
 	UFUNCTION(BlueprintImplementableEvent) void OnQuestTabRequested();
 	UFUNCTION(BlueprintImplementableEvent) void OnPresentationChanged();
 private:
@@ -127,6 +128,13 @@ private:
 	void BuildInventoryFallback();
 	void BuildItemLists();
 	void ChangeQuantity(int32 Delta);
+	bool IsMinimalBuyShown() const;
+	void PreviewOffer(FName EntryId, class UPDTradeItemButton* Tile, bool bFromFocus = false);
+	void PinOffer(FName EntryId, class UPDTradeItemButton* Tile);
+	bool DismissOfferPreview();
+	void RefreshOfferPreview();
+	void PositionOfferPreview();
+	void UpdateOfferPreviewHover();
 	void UpdateTabSelection();
 	void ApplyServiceTabs();
 	/** 판매 줄마다 그릴 판매 칸 번호를 정한다(화면 전용). */
@@ -234,7 +242,7 @@ private:
 	int64 RenderedSnapshotRevision = -1;
 	FName RenderedShopId;
 	EPDTradeMode RenderedMode = EPDTradeMode::Buy;
-	EPDShopTab ActiveShopTab = EPDShopTab::Weapon;
+	EPDShopTab ActiveShopTab = EPDShopTab::Other;
 	EPDShopTab RenderedShopTab = EPDShopTab::Other;
 	/** 격자의 칸 순서 → 스냅샷 구매 품목 번호(탭으로 거른 뒤의 대응)다. */
 	TArray<int32> RenderedOfferIndices;
@@ -246,6 +254,12 @@ private:
 	FText Greeting;
 	bool bDialogShown = false;
 	bool bServiceLocked = false;
+	bool bShowInventoryInBuy = false;
+	FName PreviewOfferId;
+	TWeakObjectPtr<class UPDTradeItemButton> PreviewOfferTile;
+	bool bOfferPinned = false;
+	bool bOfferPreviewFromFocus = false;
+	double PreviewLeaveTime = 0.;
 	/** 판매 줄(묶음 ID) → 판매 칸 번호다. 놓은 칸을 지킨다. */
 	TMap<FName, int32> SaleSlots;
 	/** 판매 칸 격자 크기다. 가운데 칸 너비에 맞춘다(0이면 아직 맞추지 않음). */

@@ -132,25 +132,26 @@ bool FPDInventorySectionsTest::RunTest(const FString&)
 	TestEqual(TEXT("The scroll box contains only the item grid"), Screen->ExternalItemsScroll->GetChildrenCount(), 1);
 	TestTrue(TEXT("Grid is the scrolling child"), Screen->ExternalItemsScroll->GetChildAt(0) == Screen->ExternalGrid);
 	const auto Slate = Screen->TakeWidget();
-	auto* Equipment = Cast<UScrollBox>(Screen->Widget_EquipmentPanel->WidgetTree->FindWidget(TEXT("EquipmentSlotsScroll")));
+	auto* Equipment = Screen->Widget_EquipmentPanel.Get();
 	if (TestNotNull(TEXT("Equipment column exists"), Equipment))
 	{
+		const TCHAR* Names[] = {TEXT("Slot_Headwear"),TEXT("Slot_Backpack"),TEXT("Slot_UpperBody"),TEXT("Slot_PrimaryWeapon"),TEXT("Slot_SecondaryWeapon")};
 		const int32 Expected[] = { 2, 4, 3, 0, 1 };
-		TestEqual(TEXT("Five equipment slots remain"), Equipment->GetChildrenCount(), 5);
-		for (int32 Index = 0; Index < Equipment->GetChildrenCount(); ++Index)
+		TestNotNull(TEXT("Protected pocket is hosted separately inside equipment"), Equipment->GetWidgetFromName(TEXT("EquipmentSafePocketHost")));
+		for (int32 Index = 0; Index < UE_ARRAY_COUNT(Names); ++Index)
 		{
-			auto* Gear = Cast<UPDEquipmentSlotWidget>(Equipment->GetChildAt(Index));
+			auto* Gear = Cast<UPDEquipmentSlotWidget>(Equipment->GetWidgetFromName(Names[Index]));
 			if (!TestNotNull(TEXT("Equipment entry is a slot"), Gear)) continue;
 			TestEqual(TEXT("Helmet, backpack, vest, then weapons"), Gear->GetEquipmentSlot(), Expected[Index]);
 			auto* Size = Cast<USizeBox>(Gear->WidgetTree->FindWidget(TEXT("EquipmentSlotSize")));
 			if (!TestNotNull(TEXT("Equipment size control exists"), Size)) continue;
 			TestEqual(TEXT("Equipment and inventory have equal height"), Size->GetHeightOverride(), PDInventoryUI::GetSlotPaintSize(Settings->CellSize));
-			TestEqual(TEXT("Only weapons are wider"), Size->GetWidthOverride(), PDInventoryUI::GetSlotPaintSize(Settings->CellSize * (Index >= 3 ? 3.f : 1.f)));
+			TestEqual(TEXT("Every equipment slot matches inventory width"), Size->GetWidthOverride(), PDInventoryUI::GetSlotPaintSize(Settings->CellSize));
 		}
 	}
 	if (FApp::CanEverRender())
 	{
-		FWidgetRenderer Renderer(true);
+		FWidgetRenderer Renderer(false);
 		for (const FVector2D Size : { FVector2D(1600,900), FVector2D(1280,720), FVector2D(1024,768) })
 		{
 			Screen->ExternalItemsScroll->SetScrollOffset(0);

@@ -23,6 +23,18 @@
 
 void UPDInventoryScreenWidget::BuildScreenLayout()
 {
+	// Authored layout owns dimensions, column spacing and alignment.
+	if (GetWidgetFromName(TEXT("InventoryAuthoredLayout")))
+	{
+		InventoryTitle = Cast<UTextBlock>(GetWidgetFromName(TEXT("InventoryScreenTitle")));
+		InventoryFooter = Cast<UTextBlock>(GetWidgetFromName(TEXT("InventoryControlHints")));
+		if (InventoryTitle) InventoryTitle->SetText(PDInventoryUI::GetText(TEXT("Inventory.Title")));
+		if (InventoryFooter) InventoryFooter->SetText(PDInventoryUI::GetText(TEXT("Screen.Controls")));
+		if (auto* Close = Cast<UButton>(GetWidgetFromName(TEXT("InventoryCloseButton")))) Close->OnClicked.AddDynamic(this, &ThisClass::HandleCloseClicked);
+		Widget_EquipmentPanel->SetCellSize(GetCellSize());
+		ApplyScreenLayoutTheme();
+		return;
+	}
 	const UPDInventoryUISettings* Settings = GetDefault<UPDInventoryUISettings>();
 	const UPDUITheme& Theme = PDInventoryUI::GetTheme(this);
 	UCanvasPanel* Root = WidgetTree->ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass(), TEXT("InventoryScreenLayout"));
@@ -104,7 +116,7 @@ void UPDInventoryScreenWidget::ApplyScreenLayoutTheme()
 	if (InventoryFooter)
 	{
 		auto Font = InventoryFooter->GetFont();
-		Font.Size = Theme.BodyFontSize;
+		Font.Size = FMath::Max(14, Theme.BodyFontSize - 2);
 		InventoryFooter->SetFont(Font);
 		InventoryFooter->SetColorAndOpacity(Theme.Muted);
 	}

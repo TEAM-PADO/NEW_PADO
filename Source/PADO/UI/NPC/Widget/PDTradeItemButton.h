@@ -9,6 +9,7 @@ class UImage;
 class UCommonTextBlock;
 class UBorder;
 class USizeBox;
+class UPDInventoryItemWidget;
 
 /** Compact, selectable CommonUI tile shared by shop offers and sale slots. */
 UCLASS(Blueprintable)
@@ -19,11 +20,15 @@ public:
 	/** bPriceKnown이 거짓이면(거래 연결 전 미리보기) 가격 없이 수량만 보인다. */
 	void SetEntry(const FPDTradeItem& Item, int32 Quantity, bool bSaleSlot = false, bool bPriceKnown = true);
 	void SetEmptySlot();
+	/** Shop tiles show their thumbnail and price; a missing thumbnail retains a readable name. */
+	void SetMinimalOffer(bool bMinimal = true);
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual void NativePreConstruct() override;
 	virtual void NativeOnSelected(bool bBroadcast) override;
 	virtual void NativeOnDeselected(bool bBroadcast) override;
+	virtual void NativeOnMouseEnter(const FGeometry& Geometry, const FPointerEvent& Event) override;
+	virtual void NativeOnMouseLeave(const FPointerEvent& Event) override;
 private:
 	void RefreshEntry();
 	UPROPERTY(Transient) FPDTradeItem Entry;
@@ -31,10 +36,13 @@ private:
 	bool bEmptySlot = false;
 	bool bSale = false;
 	bool bPriceKnown = true;
+	bool bMinimalOffer = false;
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UImage> ItemImage;
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UCommonTextBlock> ItemName;
+	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UCommonTextBlock> ItemFallbackName;
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UCommonTextBlock> ItemPrice;
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UBorder> SelectionLine;
 	UPROPERTY(Transient) TObjectPtr<USizeBox> TileSize;
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<USizeBox> IconSize;
+	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UPDInventoryItemWidget> ItemVisual;
 };

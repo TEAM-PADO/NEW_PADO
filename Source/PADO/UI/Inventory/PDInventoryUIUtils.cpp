@@ -44,7 +44,7 @@ namespace PDInventoryUI
 		constexpr int32 MinSmallFontSize = 11;
 		constexpr int32 MinLabelFontSize = 12;
 
-		enum class ETextRole : uint8 { Body, Title, Small, Muted, Accent, FontOnlySmall, FontOnlyLabel };
+		enum class ETextRole : uint8 { Body, Title, Heading, Small, Muted, Accent, FontOnlySmall, FontOnlyLabel };
 
 		UTextBlock* FindFirstTextBlock(UWidget* Widget)
 		{
@@ -92,7 +92,7 @@ namespace PDInventoryUI
 				Font.FontObject = Family.FontObject;
 				Font.TypefaceFontName = Family.TypefaceFontName;
 			}
-			Font.Size = bSmall ? GetSmallFontSize(Theme) : bTitle ? GetLabelFontSize(Theme) : Theme.BodyFontSize;
+			Font.Size = Role == ETextRole::Heading ? Theme.BodyFontSize + 4 : Role == ETextRole::Muted ? FMath::Max(14, Theme.BodyFontSize - 2) : bSmall ? GetSmallFontSize(Theme) : bTitle ? GetLabelFontSize(Theme) : Theme.BodyFontSize;
 			TextBlock.SetFont(Font);
 
 			switch (Role)
@@ -114,27 +114,21 @@ namespace PDInventoryUI
 
 		ETextRole GetTextRole(const FString& Name, const bool bInButton)
 		{
-			if (Name == TEXT("Text_PanelTitle") || bInButton)
-			{
-				return ETextRole::Title;
-			}
-			if (Name == TEXT("Text_SectionName") || Name == TEXT("Text_SlotName") || Name == TEXT("Text_Desc")
-				|| Name == TEXT("Text_Stats") || Name == TEXT("Text_Enchants") || Name == TEXT("Text_Buy") || Name == TEXT("Text_Sell"))
+			if (Name == TEXT("Text_Name") || Name == TEXT("Text_PanelTitle")) return ETextRole::Heading;
+			if (bInButton || Name == TEXT("Text_SectionName") || Name == TEXT("Text_SlotName")) return ETextRole::Body;
+			if (Name == TEXT("Text_Desc")
+				|| Name == TEXT("Text_Stats") || Name == TEXT("Text_Enchants") || Name == TEXT("Text_Buy") || Name == TEXT("Text_Sell") || Name == TEXT("Text_Rarity"))
 			{
 				return ETextRole::Muted;
 			}
-			if (Name == TEXT("Text_Status") || Name == TEXT("Text_Rarity"))
+			if (Name == TEXT("Text_Status"))
 			{
 				return ETextRole::Accent;
 			}
-			// 손에 든 퀵슬롯 번호와 툴팁의 아이템 이름은 실행 중 색이 바뀐다.
+			// 손에 든 퀵슬롯 번호는 실행 중 색이 바뀐다.
 			if (Name.StartsWith(TEXT("Text_Quickslot")))
 			{
 				return ETextRole::FontOnlySmall;
-			}
-			if (Name == TEXT("Text_Name"))
-			{
-				return ETextRole::FontOnlyLabel;
 			}
 			if (Name == TEXT("Text_Count") || Name == TEXT("Text_Label") || Name == TEXT("Text_ItemName"))
 			{
@@ -198,6 +192,7 @@ namespace PDInventoryUI
 
 	const UPDUITheme& GetTheme(const UWidget* Widget)
 	{
+		if (const UPDUITheme* InventoryTheme = GetDefault<UPDInventoryUISettings>()->Theme.LoadSynchronous()) return *InventoryTheme;
 		return *UPDUITheme::Resolve(Widget);
 	}
 

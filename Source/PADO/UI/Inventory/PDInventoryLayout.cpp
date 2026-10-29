@@ -10,6 +10,7 @@
 #include "Styling/CoreStyle.h"
 #include "UI/Common/PDUITheme.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
+#include "UI/Inventory/PDInventoryUISettings.h"
 
 UBorder* PDInventoryLayout::MakePanel(UWidgetTree& Tree, UTextBlock& Title, UWidget& Content, const UPDUITheme& Theme)
 {
@@ -18,7 +19,7 @@ UBorder* PDInventoryLayout::MakePanel(UWidgetTree& Tree, UTextBlock& Title, UWid
 	UBorder* Frame = Tree.ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("InventoryPanelFrame"));
 	UVerticalBox* Column = Tree.ConstructWidget<UVerticalBox>();
 	Frame->SetContent(Column);
-	Column->AddChildToVerticalBox(&Title)->SetPadding(FMargin(0, 0, 0, 16));
+	Column->AddChildToVerticalBox(&Title)->SetPadding(FMargin(0, 0, 0, GetDefault<UPDInventoryUISettings>()->SectionSpacing));
 	UVerticalBoxSlot* Body = Column->AddChildToVerticalBox(&Content);
 	Body->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	ApplyPanelTheme(*Frame, Title, Theme);
@@ -31,7 +32,7 @@ void PDInventoryLayout::ApplyPanelTheme(UBorder& Panel, UTextBlock& Title, const
 	FSlateBrush FrameBrush;
 	FrameBrush.DrawAs = ESlateBrushDrawType::RoundedBox;
 	FrameBrush.OutlineSettings.RoundingType = ESlateBrushRoundingType::FixedRadius;
-	FrameBrush.OutlineSettings.CornerRadii = FVector4(3);
+	FrameBrush.OutlineSettings.CornerRadii = FVector4(2);
 	FrameBrush.OutlineSettings.Width = 1;
 	FrameBrush.OutlineSettings.Color = Theme.Line;
 	Panel.SetBrush(FrameBrush);

@@ -16,6 +16,10 @@
 #include "Components/Border.h"
 #include "Components/ScrollBox.h"
 #include "Components/WidgetSwitcher.h"
+#include "Components/SizeBox.h"
+#include "Components/Image.h"
+#include "Engine/Texture2D.h"
+#include "Input/Events.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
@@ -104,9 +108,81 @@ bool FPDNPCTradeCompositionTest::RunTest(const FString&)
 		}
 	};
 	Capture(TEXT("Buy.png"));
+	auto* Popover = Screen->GetWidgetFromName(TEXT("TradePopover"));
+	auto* ContextActions = Screen->GetWidgetFromName(TEXT("ContextActions"));
+	auto* Offers = Cast<UUniformGridPanel>(Screen->GetWidgetFromName(TEXT("OfferGrid")));
+	auto* FirstOffer = Offers && Offers->GetChildrenCount() > 0 ? Cast<UPDTradeItemButton>(Offers->GetChildAt(0)) : nullptr;
+	auto* SecondOffer = Offers && Offers->GetChildrenCount() > 1 ? Cast<UPDTradeItemButton>(Offers->GetChildAt(1)) : nullptr;
+	const bool bCombined = Screen->GetWidgetFromName(TEXT("TradeCombinedBody")) != nullptr;
+	if (bCombined && TestNotNull(TEXT("Shop has selectable offers"), SecondOffer))
+	{
+		TestTrue(TEXT("Inventory and shop coexist without a mode toggle"), Screen->GetWidgetFromName(TEXT("ModeTabs"))->GetVisibility() == ESlateVisibility::Collapsed);
+		SecondOffer->OnClicked().Broadcast();
+		TestTrue(TEXT("Shop selection enters purchase mode"), VM->Mode == EPDTradeMode::Buy);
+		TestEqual(TEXT("Purchase selects the clicked offer"), VM->SelectedOfferId, State.Offers[1].EntryId);
+		TestTrue(TEXT("Selection exposes shared transaction controls"), Screen->GetWidgetFromName(TEXT("TradeDetailsPanel"))->IsVisible());
+		TestTrue(TEXT("Owned item can be selected for sale"), Screen->SellFromInventory(State.SellableStacks[0].EntryId,2));
+		TestTrue(TEXT("Owned selection switches to sale"), VM->Mode == EPDTradeMode::Sell);
+		TestEqual(TEXT("Shared transaction has one selected sale"), VM->SellLines.Num(),1);
+		TestEqual(TEXT("Requested quantity is preserved"), VM->SellLines[0].Quantity,2);
+		Offers = Cast<UUniformGridPanel>(Screen->GetWidgetFromName(TEXT("OfferGrid")));
+		FirstOffer = Cast<UPDTradeItemButton>(Offers->GetChildAt(0));
+		TestTrue(TEXT("Shop stays interactive during sale selection"), FirstOffer->GetIsEnabled());
+		FirstOffer->OnClicked().Broadcast();
+		TestTrue(TEXT("Shop can be selected directly from sale mode"), VM->Mode == EPDTradeMode::Buy);
+		TestTrue(TEXT("Switching source clears the previous sale draft"), VM->SellLines.IsEmpty());
+		TestFalse(TEXT("Selecting items never submits a transaction"), VM->bBusy);
+		Capture(TEXT("Combined-Buy.png"));
+	}
+	else if (TestNotNull(TEXT("Context card exists"), Popover) && TestNotNull(TEXT("Shop has hoverable offers"), SecondOffer))
+	{
+		TestTrue(TEXT("Idle shop has no permanent information card"), Popover->GetVisibility() == ESlateVisibility::Collapsed);
+		TestTrue(TEXT("Idle shop hides the old detail column"), Screen->GetWidgetFromName(TEXT("TradeDetailsPanel"))->GetVisibility() == ESlateVisibility::Collapsed);
+		const FName BeforeHover = VM->SelectedOfferId;
+		SecondOffer->OnHovered().Broadcast();
+		TestTrue(TEXT("Hover opens item information"), Popover->IsVisible());
+		TestEqual(TEXT("Hover never changes the purchase draft"), VM->SelectedOfferId, BeforeHover);
+		TestTrue(TEXT("Hover has no purchase controls"), ContextActions && ContextActions->GetVisibility() == ESlateVisibility::Collapsed);
+		SecondOffer->OnClicked().Broadcast();
+		TestEqual(TEXT("Click pins the intended offer"), VM->SelectedOfferId, State.Offers[1].EntryId);
+		TestTrue(TEXT("Pinned card exposes purchase controls"), ContextActions && ContextActions->IsVisible());
+		FirstOffer->OnHovered().Broadcast();
+		const auto* ContextName = Cast<UCommonTextBlock>(Screen->GetWidgetFromName(TEXT("ContextName")));
+		TestTrue(TEXT("Hovering another offer cannot replace a pinned purchase"), ContextName && ContextName->GetText().EqualTo(State.Offers[1].DisplayName));
+		Capture(TEXT("Buy-Pinned.png"));
+		auto* Maximum = Cast<UPDButtonBase>(Screen->GetWidgetFromName(TEXT("ContextMax")));
+		if (TestNotNull(TEXT("Pinned purchase supports maximum quantity"), Maximum)) Maximum->OnClicked().Broadcast();
+		TestEqual(TEXT("Maximum respects available credits and quantity"), VM->BuyQuantity, VM->GetMaxBuyQuantity());
+		TestFalse(TEXT("Preview, selection and quantity changes never send a purchase"), VM->bBusy);
+		const FKeyEvent Escape(EKeys::Escape, FModifierKeysState(), 0, false, 0, 0);
+		SlateWidget->OnPreviewKeyDown(Screen->GetCachedGeometry(), Escape);
+		TestTrue(TEXT("Escape dismisses the card before leaving the shop"), Popover->GetVisibility() == ESlateVisibility::Collapsed);
+		TestTrue(TEXT("Escape keeps the trade page active"), Screen->GetActiveTab() == EPDServiceTab::Trade && !Screen->IsDialogShown());
+		VM->ResetDraft();
+	}
+	auto* Sources = Cast<UWidgetSwitcher>(Screen->WidgetTree->FindWidget(TEXT("TradeSources")));
+	auto* InventoryToggle = Cast<UPDButtonBase>(Screen->WidgetTree->FindWidget(TEXT("TradeInventoryToggle")));
+	if (!bCombined && TestNotNull(TEXT("Trade source switcher exists"), Sources) && TestNotNull(TEXT("Buy mode can inspect the bag"), InventoryToggle))
+	{
+		TestEqual(TEXT("Buy starts with shop visible"), Sources->GetActiveWidgetIndex(), 0);
+		TestTrue(TEXT("Bag toggle has a click handler"), InventoryToggle->OnClicked().IsBound());
+		InventoryToggle->OnClicked().Broadcast();
+		TestEqual(TEXT("Bag opens without switching to sell"), Sources->GetActiveWidgetIndex(), 1);
+		TestTrue(TEXT("Inspecting bag keeps buy mode"), VM->Mode == EPDTradeMode::Buy);
+		auto* InventoryGrid = Cast<UUniformGridPanel>(Screen->WidgetTree->FindWidget(TEXT("InventoryGrid")));
+		auto* PreviewTile = InventoryGrid && InventoryGrid->GetChildrenCount() ? Cast<UPDTradeItemButton>(InventoryGrid->GetChildAt(0)) : nullptr;
+		if (TestNotNull(TEXT("Bag preview has an item"), PreviewTile))
+		{
+			TestTrue(TEXT("Bag preview keeps item text readable"), PreviewTile->GetIsEnabled());
+			TestFalse(TEXT("Bag preview cannot submit a sale"), PreviewTile->IsInteractionEnabled());
+		}
+		InventoryToggle->OnClicked().Broadcast();
+		TestEqual(TEXT("Second click returns to shop"), Sources->GetActiveWidgetIndex(), 0);
+	}
 	VM->SetMode(EPDTradeMode::Sell);
 	// Sale slots start at three rows and grow by a row once the last row fills (there is always a free slot).
 	Screen->ShowTradeTab();
+	if (Sources && !bCombined) TestEqual(TEXT("Sell mode shows inventory"), Sources->GetActiveWidgetIndex(), 1);
 	const int32 Columns = Screen->GetSaleColumns();
 	const int32 StartSlots = Screen->GetSaleSlotCount();
 	TestEqual(TEXT("Sale slots start at three rows"), StartSlots, 3 * Columns);
@@ -121,7 +197,8 @@ bool FPDNPCTradeCompositionTest::RunTest(const FString&)
 	VM->ResetDraft();
 	for (int32 Index = 0; Index < 3; ++Index) Screen->RegisterSale(State.SellableStacks[Index].EntryId, Index + 1);
 	Screen->ShowTradeTab();
-	TestEqual(TEXT("Sale slots shrink back to three rows"), Screen->GetSaleSlotCount(), StartSlots);
+	// Layout can refit the number of columns after the first paint; compare to the current width.
+	TestEqual(TEXT("Sale slots shrink back to three rows"), Screen->GetSaleSlotCount(), 3 * Screen->GetSaleColumns());
 	TestEqual(TEXT("UI registers three distinct owned stacks"), VM->SellLines.Num(), 3);
 	Widgets.Reset();
 	Screen->WidgetTree->GetAllWidgets(Widgets);
@@ -135,25 +212,20 @@ bool FPDNPCTradeCompositionTest::RunTest(const FString&)
 	}
 	TestEqual(TEXT("Exactly one service tab and one trade mode selected"), SelectedTabs, 2);
 	Capture(TEXT("Sell.png"));
-	const auto CheckLayout = [this, Screen]
+	const auto CheckLayout = [this, Screen, bCombined]
 	{
 		const auto* Columns = Cast<UHorizontalBox>(Screen->WidgetTree->FindWidget(TEXT("TradeColumns")));
 		if (!TestNotNull(TEXT("Trade columns exist"), Columns)) return;
-		const float Width = Columns->GetChildAt(0)->GetCachedGeometry().GetLocalSize().X;
-		for (int32 Index = 1; Index < 3; ++Index)
-		{
-			TestTrue(TEXT("All three columns have equal content width"),
-				FMath::IsNearlyEqual(Width, Columns->GetChildAt(Index)->GetCachedGeometry().GetLocalSize().X, 1.f));
-		}
-		const auto& Middle = Columns->GetChildAt(1)->GetCachedGeometry();
-		const auto& Whole = Columns->GetCachedGeometry();
-		TestTrue(TEXT("Trade column centered in the window"), FMath::IsNearlyEqual(
-			Middle.LocalToAbsolute(Middle.GetLocalSize() * .5f).X, Whole.LocalToAbsolute(Whole.GetLocalSize() * .5f).X, 1.f));
+		if (!TestEqual(TEXT("Trade has two content columns"), Columns->GetChildrenCount(), 2)) return;
+		const auto& Left = Columns->GetChildAt(0)->GetCachedGeometry();
+		const auto& Right = Columns->GetChildAt(1)->GetCachedGeometry();
+		TestTrue(TEXT("Two columns retain usable width"), Left.GetLocalSize().X > 0 && Right.GetLocalSize().X > 0);
+		TestTrue(TEXT("Trade columns do not overlap"), Left.LocalToAbsolute(Left.GetLocalSize()).X <= Right.GetAbsolutePosition().X + 1.f);
 		// The sale-removal button is gone (drag or double-click a sale tile back instead). Sale slots scroll inside their host.
 		TestNull(TEXT("Sale removal row removed"), Screen->WidgetTree->FindWidget(TEXT("SaleRemoveRow")));
 		const auto* Quantity = Screen->WidgetTree->FindWidget(TEXT("TradeQuantityRow"));
 		const auto* SaleHost = Screen->WidgetTree->FindWidget(TEXT("SaleSlotsHost"));
-		if (TestNotNull(TEXT("Sale slot host exists"), SaleHost) && TestNotNull(TEXT("Quantity row exists"), Quantity))
+		if (!bCombined && SaleHost && TestNotNull(TEXT("Quantity row exists"), Quantity))
 		{
 			const auto& HostGeometry = SaleHost->GetCachedGeometry();
 			TestTrue(TEXT("Sale slots stay above quantity"),
@@ -189,7 +261,9 @@ bool FPDNPCTradeCompositionTest::RunTest(const FString&)
 	VM->SetSnapshot(Classified);
 	Screen->ShowTradeTab();
 	TestTrue(TEXT("Classified offers show shop tabs"), Screen->HasShopTabs());
-	TestTrue(TEXT("Weapon tab opens first"), Screen->GetActiveShopTab() == EPDShopTab::Weapon);
+	TestTrue(TEXT("All categories open first"), Screen->GetActiveShopTab() == EPDShopTab::Other);
+	TestEqual(TEXT("All tab lists every classified offer"), CountTiles(), 4);
+	Screen->ShowShopTab(EPDShopTab::Weapon);
 	TestEqual(TEXT("Weapon tab lists only weapons"), CountTiles(), 2);
 	Capture(TEXT("Shop-Tabs.png"));
 	Screen->ShowShopTab(EPDShopTab::Ammo);
@@ -216,7 +290,8 @@ bool FPDNPCTradeCompositionTest::RunTest(const FString&)
 	Screen->ShowQuestTab();
 	Widgets.Reset();
 	Screen->WidgetTree->GetAllWidgets(Widgets);
-	bool bQuestShown = false;
+	const auto* ServiceSwitcher = Cast<UWidgetSwitcher>(Screen->GetWidgetFromName(TEXT("ServiceSwitcher")));
+	bool bQuestShown = bCombined && ServiceSwitcher && ServiceSwitcher->GetActiveWidgetIndex() == 1;
 	for (auto* Child : Widgets)
 	{
 		if (const auto* Switcher = Cast<UWidgetSwitcher>(Child))

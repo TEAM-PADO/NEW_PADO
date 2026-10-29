@@ -3481,10 +3481,10 @@ bool FPDInventoryTradePanelTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("아이템이 늘면 다시 그린다."), CountTiles(), Inventory->GetEntries().Num());
 	TestTrue(TEXT("새 아이템이 칸을 하나 쓴다."), Inventory->GetEntries().Num() == Before + 1);
 
-	// 칸 크기는 설정값에 가깝게 두고 한 줄 칸 수를 늘려 칸 너비를 남김없이 채운다.
+	// Keep the same fixed grid as the shop instead of stretching cells to fill space.
 	if (FApp::CanEverRender())
 	{
-		const FVector2D DrawSize(480.0f, 640.0f);
+		const FVector2D DrawSize(560.0f, 640.0f);
 		FWidgetRenderer Renderer(false);
 		// 첫 그리기로 배치를 정하고, 다음 그리기(틱)에서 칸 너비에 맞춘 뒤 다시 그린다.
 		UTextureRenderTarget2D* Target = Renderer.DrawWidget(Slate, DrawSize);
@@ -3495,9 +3495,8 @@ bool FPDInventoryTradePanelTest::RunTest(const FString& Parameters)
 		const UPDInventoryUISettings* UISettings = GetDefault<UPDInventoryUISettings>();
 		const float Cell = Panel->GetCellSize();
 		const int32 Columns = Panel->GetColumns();
-		TestTrue(FString::Printf(TEXT("한 줄 칸 수가 늘어난다(%d > %d)."), Columns, UISettings->GridColumns), Columns > UISettings->GridColumns);
-		TestTrue(FString::Printf(TEXT("칸 크기는 설정값에 가깝다(%.1f, 설정 %.1f)."), Cell, UISettings->CellSize),
-			FMath::Abs(Cell - UISettings->CellSize) <= UISettings->CellSize * 0.5f / Columns + 0.5f);
+		TestEqual(TEXT("Trade retains the shared grid column count"), Columns, UISettings->GridColumns);
+		TestEqual(TEXT("Trade retains the exact shared slot pitch"), Cell, UISettings->CellSize);
 		const auto SavePng = [](UTextureRenderTarget2D* RenderTarget, const TCHAR* FileName)
 		{
 			FBufferArchive Bytes;

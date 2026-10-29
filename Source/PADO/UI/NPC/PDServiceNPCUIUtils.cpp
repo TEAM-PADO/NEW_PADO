@@ -101,6 +101,14 @@ namespace PDServiceNPCUI
 		// NPC를 열면 대화 화면부터 보인다.
 		Screen.SetGreeting(GetGreeting(NPC));
 		Screen.ShowDialog();
+		// Keep every entry point (including preview captures) on the same owned
+		// inventory/stash view instead of the snapshot-only fallback sell list.
+		UPDTradeInventoryPanel* Panel = Tabs.Contains(EPDServiceTab::Trade) && Screen.GetOwningPlayer()
+			? CreateWidget<UPDTradeInventoryPanel>(Screen.GetOwningPlayer(), UPDTradeInventoryPanel::StaticClass()) : nullptr;
+		if (Panel) ConnectInventory(Screen, *Panel, NPC);
+		else Screen.SetInventoryWidget(nullptr);
+		// Attaching the panel may publish a provisional owned-item snapshot. Bind
+		// the real shop last so that preview cannot replace its cached offers.
 		Screen.BindNPCService(NPC);
 	}
 
@@ -236,6 +244,7 @@ namespace PDServiceNPCUI
 
 	void ConnectInventory(UPDNPCTradeWidget& Screen, UPDTradeInventoryPanel& Panel, const APDServiceNPC& NPC)
 	{
+		Panel.SetDirectSelectionMode(Screen.GetWidgetFromName(TEXT("TradeCombinedBody")) != nullptr);
 		const TWeakObjectPtr<UPDNPCTradeWidget> WeakScreen(&Screen);
 		const TWeakObjectPtr<const APDServiceNPC> WeakNPC(&NPC);
 		Panel.OnStackChosen.AddWeakLambda(&Screen, [WeakScreen](const FName StackId, const int32 Quantity)

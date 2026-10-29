@@ -141,14 +141,14 @@ void UPDInventoryScreenWidget::NativeOnInitialized()
 	SafePocketGrid->SetScreen(this);
 	SafePocketSection->SetContent(SafePocketGrid);
 	SafePocketSection->SetToolTipText(PDInventoryUI::GetText(TEXT("SafePocket.Hint")));
-	Widget_PlayerInventory->AddSection(SafePocketSection);
+	Widget_EquipmentPanel->SetSafePocketContent(SafePocketSection);
 
 	if (Widget_ExternalInventory)
 	{
 		ExternalSection = CreateWidget<UPDInventorySectionWidget>(this, SectionClass);
 		ExternalGrid = CreateWidget<UPDInventorySlotGridWidget>(this, GridClass);
 		ExternalGrid->SetScreen(this);
-		ExternalGrid->SetColumnOverride(FMath::Max(1, Settings->ScreenGridColumns - 2));
+		ExternalGrid->SetColumnOverride(Settings->ScreenGridColumns);
 		// 제목·사용 칸 수·검색은 고정하고 아이템 격자만 스크롤한다.
 		BuildStashSearch();
 		UVerticalBox* ExternalContent = WidgetTree->ConstructWidget<UVerticalBox>();
@@ -457,7 +457,7 @@ void UPDInventoryScreenWidget::RefreshExternal()
 	ResetStashSearch();
 	if (ExternalGrid)
 	{
-		ExternalGrid->SetColumnOverride(FMath::Max(1, GetDefault<UPDInventoryUISettings>()->ScreenGridColumns - 2));
+		ExternalGrid->SetColumnOverride(GetDefault<UPDInventoryUISettings>()->ScreenGridColumns);
 	}
 
 	if (!BoundContainer || !ExternalGrid)

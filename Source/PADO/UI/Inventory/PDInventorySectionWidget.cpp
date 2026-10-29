@@ -10,6 +10,7 @@
 #include "Components/VerticalBoxSlot.h"
 #include "UI/Common/PDUITheme.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
+#include "UI/Inventory/PDInventoryUISettings.h"
 
 void UPDInventorySectionWidget::NativeOnInitialized()
 {
@@ -17,7 +18,7 @@ void UPDInventorySectionWidget::NativeOnInitialized()
 	Text_SectionName->RemoveFromParent();
 	Panel_Content->RemoveFromParent();
 	UVerticalBox* Layout = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("InventorySectionLayout"));
-	Layout->AddChildToVerticalBox(Text_SectionName)->SetPadding(FMargin(0, 0, 0, 10));
+	Layout->AddChildToVerticalBox(Text_SectionName)->SetPadding(FMargin(0, 0, 0, GetDefault<UPDInventoryUISettings>()->SectionSpacing));
 	Layout->AddChildToVerticalBox(Panel_Content);
 	UBorder* Frame = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("InventorySectionFrame"));
 	Frame->SetPadding(FMargin(8));
