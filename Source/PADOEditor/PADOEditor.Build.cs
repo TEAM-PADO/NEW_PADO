@@ -1,0 +1,13 @@
+using UnrealBuildTool;
+
+/** @brief 레벨 검사 의존성을 게임 실행 파일과 분리하는 에디터 전용 모듈입니다. */
+public class PADOEditor : ModuleRules
+{
+	public PADOEditor(ReadOnlyTargetRules Target) : base(Target)
+	{
+		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
+		PrivateIncludePaths.Add(ModuleDirectory);
+		PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine", "DataValidation" });
+		PrivateDependencyModuleNames.AddRange(new[] { "PADO", "UnrealEd", "EngineSettings", "MessageLog", "AssetRegistry" });
+	}
+}
