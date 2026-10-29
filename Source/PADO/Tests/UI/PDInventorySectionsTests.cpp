@@ -16,6 +16,7 @@
 #include "Engine/GameInstance.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/TextureRenderTarget2D.h"
+#include "Engine/Texture2D.h"
 #include "GameFramework/PlayerController.h"
 #include "ImageUtils.h"
 #include "Item/Definition/PDItemDefinition.h"
@@ -25,6 +26,9 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Slate/WidgetRenderer.h"
+#include "Widgets/SOverlay.h"
+#include "Widgets/Images/SImage.h"
+#include "Widgets/Layout/SScaleBox.h"
 #include "Tests/PDCharacterTestUtils.h"
 #include "UI/Inventory/PDEquipmentPanelWidget.h"
 #include "UI/Inventory/PDEquipmentSlotWidget.h"
@@ -131,7 +135,20 @@ bool FPDInventorySectionsTest::RunTest(const FString&)
 	TestEqual(TEXT("Items across the whole stash are displayed together"), Tiles(Screen->ExternalGrid).Num(), 3);
 	TestEqual(TEXT("The scroll box contains only the item grid"), Screen->ExternalItemsScroll->GetChildrenCount(), 1);
 	TestTrue(TEXT("Grid is the scrolling child"), Screen->ExternalItemsScroll->GetChildAt(0) == Screen->ExternalGrid);
-	const auto Slate = Screen->TakeWidget();
+	TSharedRef<SWidget> Slate = Screen->TakeWidget();
+	// Review actual UMG against the existing station capture, without changing game assets.
+	const FString BackgroundPath = FPaths::ProjectDir() / TEXT("Docs/UI/참고/사용자_임시정거장.png");
+	UTexture2D* Background = FPaths::FileExists(BackgroundPath) ? FImageUtils::ImportFileAsTexture2D(BackgroundPath) : nullptr;
+	FSlateBrush BackgroundBrush;
+	if (Background)
+	{
+		Background->AddToRoot();
+		BackgroundBrush.SetResourceObject(Background);
+		BackgroundBrush.ImageSize = FVector2D(Background->GetSizeX(), Background->GetSizeY());
+		Slate = SNew(SOverlay)
+			+ SOverlay::Slot()[SNew(SScaleBox).Stretch(EStretch::ScaleToFill)[SNew(SImage).Image(&BackgroundBrush)]]
+			+ SOverlay::Slot()[Slate];
+	}
 	auto* Equipment = Screen->Widget_EquipmentPanel.Get();
 	if (TestNotNull(TEXT("Equipment column exists"), Equipment))
 	{
@@ -168,8 +185,7 @@ bool FPDInventorySectionsTest::RunTest(const FString&)
 			if (!TestNotNull(TEXT("Inventory renders"), Target)) break;
 			FImage RenderImage;
 			TestTrue(TEXT("Render can be read"), FImageUtils::GetRenderTargetImage(Target, RenderImage));
-			// Slate의 감마 보정 출력은 이미 sRGB다. PNG 저장 때 다시 보정하지 않는다.
-			RenderImage.GammaSpace = EGammaSpace::sRGB;
+			// Preserve the render target's gamma metadata; PNG export performs the conversion.
 			TArray64<uint8> Bytes;
 			TestTrue(TEXT("Render exports"), FImageUtils::CompressImage(Bytes, TEXT("PNG"), RenderImage));
 			const auto Path = FPaths::ProjectSavedDir() / TEXT("InventorySeparation") / FString::Printf(TEXT("Inventory_%dx%d.png"), int32(Size.X), int32(Size.Y));
@@ -210,7 +226,6 @@ bool FPDInventorySectionsTest::RunTest(const FString&)
 			auto* BottomTarget = Renderer.DrawWidget(Slate, Size);
 			FImage BottomImage;
 			TestTrue(TEXT("Scrolled stash capture can be read"), FImageUtils::GetRenderTargetImage(BottomTarget, BottomImage));
-			BottomImage.GammaSpace = EGammaSpace::sRGB;
 			TArray64<uint8> BottomBytes;
 			TestTrue(TEXT("Scrolled stash capture exports"), FImageUtils::CompressImage(BottomBytes, TEXT("PNG"), BottomImage));
 			TestTrue(TEXT("Scrolled stash capture saved"), FFileHelper::SaveArrayToFile(BottomBytes, *(FPaths::ProjectSavedDir() / TEXT("InventorySeparation") / FString::Printf(TEXT("Inventory_%dx%d_StashBottom.png"), int32(Size.X), int32(Size.Y)))));
@@ -229,6 +244,7 @@ bool FPDInventorySectionsTest::RunTest(const FString&)
 	TestTrue(TEXT("No vest hides its storage section"), Screen->BodyArmorSection->GetVisibility() == ESlateVisibility::Collapsed);
 	TestTrue(TEXT("Safe pocket remains available without storage equipment"), Screen->SafePocketSection->IsVisible());
 	TestTrue(TEXT("Basic inventory remains available without storage equipment"), Screen->BagSection->IsVisible());
+	if (Background) Background->RemoveFromRoot();
 	Screen->Inventory = nullptr;
 	Screen->RemoveFromRoot();
 	Instance->Shutdown();

@@ -2,9 +2,9 @@ Key,SourceString
 Inventory.Title,인벤토리
 Carried.Title,휴대품
 Carried.WeightTitle,휴대품    {0}
-Base.Title,기본 인벤토리 · 기본 + 연구    {0}/{1}칸
-Base.UnlimitedTitle,기본 인벤토리 · 기본 + 연구    {0}칸
-Backpack.Title,가방    {0}/{1}칸
+Base.Title,기본 인벤토리
+Base.UnlimitedTitle,기본 인벤토리
+Backpack.Title,가방
 SafePocket.Title,안전주머니  {0}/1칸
 SafePocket.Hint,무게 제외 · 사망 시 보존. 드래그로 이동·교환하며 Shift+드래그로 수량을 선택합니다. 우클릭으로 꺼낼 수량을 선택합니다.
 SafePocket.TransferTitle,안전주머니 아이템 이동
@@ -81,7 +81,7 @@ TimedAction.Progress,{0} · {1}초
 Equipment.Headwear,헬멧
 Equipment.BodyArmor,조끼
 Equipment.Backpack,가방
-BodyArmor.Title,조끼    {0}/{1}칸
+BodyArmor.Title,조끼
 Result.ContainerNotEmpty,배낭을 비운 뒤 해제하거나 교체할 수 있습니다.
 Tooltip.CategoryEquipment,장비
 Tooltip.Stat.MaxHealth,최대 체력

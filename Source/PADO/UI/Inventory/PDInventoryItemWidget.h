@@ -102,6 +102,7 @@ protected:
 	TObjectPtr<UTextBlock> Text_Quickslot;
 
 private:
+	UFUNCTION() void RestoreDragPresentation(UDragDropOperation* Operation);
 	UPROPERTY(Transient) TObjectPtr<UPDInputKeyWidget> QuickslotKeyIcon;
 	void EnsureQuickslotText();
 	void RefreshBackground();

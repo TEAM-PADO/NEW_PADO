@@ -20,6 +20,12 @@ struct FPDItemInstance;
 /** 인벤토리 화면 위젯들이 같이 쓰는 표시 규칙이다. 클라이언트에서만 쓴다. */
 namespace PDInventoryUI
 {
+	// Inventory presentation only; these do not change slot pitch, capacity or hit testing.
+	namespace Style
+	{
+		constexpr int32 Screen = 30, Panel = 22, Section = 16, Equipment = 15, Hint = 13, Quantity = 16;
+		constexpr float TitleGap = 8.f, SectionGap = 16.f, PanelOpacity = .92f;
+	}
 	/** 인벤토리 문구 String Table(ST_Inventory)의 경로다. */
 	extern const TCHAR* const TextTableId;
 

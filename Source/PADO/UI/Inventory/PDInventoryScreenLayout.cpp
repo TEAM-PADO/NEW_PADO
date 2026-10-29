@@ -109,14 +109,15 @@ void UPDInventoryScreenWidget::ApplyScreenLayoutTheme()
 	{
 		FSlateFontInfo Font = Theme.TitleFont.FontObject ? Theme.TitleFont : Theme.BodyFont;
 		if (!Font.FontObject) Font = FCoreStyle::GetDefaultFontStyle("Bold", Theme.TitleFontSize);
-		Font.Size = Theme.TitleFontSize;
+		Font.Size = PDInventoryUI::Style::Screen;
 		InventoryTitle->SetFont(Font);
 		InventoryTitle->SetColorAndOpacity(Theme.Foreground);
 	}
 	if (InventoryFooter)
 	{
 		auto Font = InventoryFooter->GetFont();
-		Font.Size = FMath::Max(14, Theme.BodyFontSize - 2);
+		Font.Size = PDInventoryUI::Style::Hint;
+		Font.TypefaceFontName = TEXT("Regular");
 		InventoryFooter->SetFont(Font);
 		InventoryFooter->SetColorAndOpacity(Theme.Muted);
 	}

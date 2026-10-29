@@ -171,12 +171,11 @@ void UPDInventoryItemWidget::RefreshBackground()
 {
 	const UPDUITheme& Theme = PDInventoryUI::GetTheme(this);
 	FSlateBrush Brush = Border_Background->Background;
-	Brush.OutlineSettings.Width = bSelected || IsHovered() || bPreviewHovered ? 2.f : 1.f;
-	Brush.OutlineSettings.Color = bSelected ? Theme.Accent : IsHovered() || bPreviewHovered ? Theme.Foreground : Theme.Line;
+	Brush.OutlineSettings.Width = 1.f;
+	Brush.OutlineSettings.Color = bSelected ? Theme.Accent : Theme.Line.CopyWithNewOpacity(.18f);
 	Border_Background->SetBrush(Brush);
-	// 선택한 타일은 손에 든 칸과 같은 테마 강조색 쪽으로 밝힌다.
-	const FLinearColor SelectedColor = PDInventoryUI::GetTheme(this).Accent;
-	Border_Background->SetBrushColor(bSelected ? FMath::Lerp(ItemColor, SelectedColor, 0.12f) : ItemColor);
+	// Hover lifts the fill; selection is conveyed by the thin outline only.
+	Border_Background->SetBrushColor(IsHovered() || bPreviewHovered ? FMath::Lerp(ItemColor, Theme.Foreground, .025f) : ItemColor);
 }
 
 void UPDInventoryItemWidget::EnsureQuickslotText()
@@ -319,6 +318,17 @@ void UPDInventoryItemWidget::NativeOnDragDetected(
 		Drag->bFromSafePocket = bFromSafePocket;
 		Drag->bChooseQuantity = InMouseEvent.IsShiftDown();
 	}
+	if (OutOperation)
+	{
+		SetRenderOpacity(.35f);
+		OutOperation->OnDrop.AddDynamic(this, &ThisClass::RestoreDragPresentation);
+		OutOperation->OnDragCancelled.AddDynamic(this, &ThisClass::RestoreDragPresentation);
+	}
+}
+
+void UPDInventoryItemWidget::RestoreDragPresentation(UDragDropOperation*)
+{
+	SetRenderOpacity(1.f);
 }
 
 void UPDInventoryItemWidget::NativeOnMouseEnter(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)

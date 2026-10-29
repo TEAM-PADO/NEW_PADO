@@ -542,7 +542,7 @@ void UPDInventoryScreenWidget::RefreshStashPanel()
 
 void UPDInventoryScreenWidget::BuildStashSearch()
 {
-	const UPDUITheme* Theme = UPDUITheme::Resolve(this);
+	const UPDUITheme* Theme = &PDInventoryUI::GetTheme(this);
 	UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>();
 
 	StashSearchBox = WidgetTree->ConstructWidget<UEditableTextBox>();
@@ -552,14 +552,14 @@ void UPDInventoryScreenWidget::BuildStashSearch()
 	Style.BackgroundImageHovered.TintColor = Theme->Surface;
 	Style.BackgroundImageFocused.TintColor = Theme->Surface;
 	Style.ForegroundColor = Theme->Foreground;
-	Style.TextStyle.Font.Size = PDInventoryUI::GetLabelFontSize(*Theme);
+	Style.TextStyle.Font.Size = PDInventoryUI::Style::Equipment;
 	StashSearchBox->SetWidgetStyle(Style);
 	StashSearchBox->OnTextChanged.AddDynamic(this, &ThisClass::HandleStashSearchChanged);
 	Row->AddChildToHorizontalBox(StashSearchBox)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 
 	StashSearchCount = WidgetTree->ConstructWidget<UTextBlock>();
 	FSlateFontInfo CountFont = StashSearchCount->GetFont();
-	CountFont.Size = PDInventoryUI::GetSmallFontSize(*Theme);
+	CountFont.Size = PDInventoryUI::Style::Hint;
 	StashSearchCount->SetFont(CountFont);
 	StashSearchCount->SetColorAndOpacity(Theme->Muted);
 	UHorizontalBoxSlot* CountSlot = Row->AddChildToHorizontalBox(StashSearchCount);
@@ -569,13 +569,13 @@ void UPDInventoryScreenWidget::BuildStashSearch()
 	StashSortButton = WidgetTree->ConstructWidget<UButton>();
 	FButtonStyle ButtonStyle = StashSortButton->GetStyle();
 	ButtonStyle.Normal.TintColor = FSlateColor(Theme->Surface);
-	ButtonStyle.Hovered.TintColor = FSlateColor(Theme->Accent);
-	ButtonStyle.Pressed.TintColor = FSlateColor(Theme->Accent);
+	ButtonStyle.Hovered.TintColor = FSlateColor(FMath::Lerp(Theme->Surface, Theme->Foreground, .025f));
+	ButtonStyle.Pressed.TintColor = FSlateColor(Theme->Surface);
 	StashSortButton->SetStyle(ButtonStyle);
 	UTextBlock* SortLabel = WidgetTree->ConstructWidget<UTextBlock>();
 	SortLabel->SetText(PDInventoryUI::GetText(TEXT("Stash.Sort")));
 	FSlateFontInfo SortFont = SortLabel->GetFont();
-	SortFont.Size = PDInventoryUI::GetLabelFontSize(*Theme);
+	SortFont.Size = PDInventoryUI::Style::Equipment;
 	SortLabel->SetFont(SortFont);
 	SortLabel->SetColorAndOpacity(Theme->Foreground);
 	StashSortButton->SetContent(SortLabel);

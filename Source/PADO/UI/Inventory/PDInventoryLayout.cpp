@@ -36,10 +36,12 @@ void PDInventoryLayout::ApplyPanelTheme(UBorder& Panel, UTextBlock& Title, const
 	FrameBrush.OutlineSettings.Width = 1;
 	FrameBrush.OutlineSettings.Color = Theme.Line;
 	Panel.SetBrush(FrameBrush);
-	Panel.SetBrushColor(Theme.Panel.CopyWithNewOpacity(.95f));
+	Panel.SetBrushColor(Theme.Panel.CopyWithNewOpacity(PDInventoryUI::Style::PanelOpacity));
 	FSlateFontInfo Font = Theme.TitleFont.FontObject ? Theme.TitleFont : Theme.BodyFont;
 	if (!Font.FontObject) Font = FCoreStyle::GetDefaultFontStyle("Bold", Theme.BodyFontSize + 4);
-	Font.Size = Theme.BodyFontSize + 4;
+	Font.Size = PDInventoryUI::Style::Panel;
+	Font.TypefaceFontName = TEXT("Bold");
 	Title.SetFont(Font);
+	Title.SetShadowOffset(FVector2D::ZeroVector);
 	Title.SetColorAndOpacity(Theme.Foreground);
 }

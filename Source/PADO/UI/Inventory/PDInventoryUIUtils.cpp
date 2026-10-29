@@ -30,13 +30,11 @@ namespace PDInventoryUI
 	namespace
 	{
 		// 테마 색에 덧씌우는 불투명도다. 패널은 뒤의 게임 화면이 살짝 비치게 둔다.
-		constexpr float HeaderOpacity = 0.9f;
-		constexpr float BodyOpacity = 0.6f;
-		constexpr float CellOpacity = 0.8f;
+		constexpr float HeaderOpacity = 0.f;
+		constexpr float BodyOpacity = 0.f;
+		constexpr float CellOpacity = 0.28f;
 		constexpr float PopupOpacity = 0.96f;
 		constexpr float DropPreviewOpacity = 0.35f;
-		constexpr float ButtonHoveredOpacity = 0.35f;
-		constexpr float ButtonPressedOpacity = 0.55f;
 
 		// 칸 안 글자는 본문보다 작게 쓴다. 테마 본문 크기를 줄여도 읽을 수 있는 최소 크기는 지킨다.
 		constexpr int32 SmallFontReduction = 6;
@@ -75,6 +73,7 @@ namespace PDInventoryUI
 		void PaintBorder(UBorder& Border, const FLinearColor& Color, const FLinearColor& OutlineColor)
 		{
 			FSlateBrush Brush = Border.Background;
+			Brush.OutlineSettings.Width = 1.f;
 			Brush.OutlineSettings.Color = OutlineColor;
 			Border.SetBrush(Brush);
 			Border.SetBrushColor(Color);
@@ -92,8 +91,13 @@ namespace PDInventoryUI
 				Font.FontObject = Family.FontObject;
 				Font.TypefaceFontName = Family.TypefaceFontName;
 			}
-			Font.Size = Role == ETextRole::Heading ? Theme.BodyFontSize + 4 : Role == ETextRole::Muted ? FMath::Max(14, Theme.BodyFontSize - 2) : bSmall ? GetSmallFontSize(Theme) : bTitle ? GetLabelFontSize(Theme) : Theme.BodyFontSize;
+			const FString Name = TextBlock.GetName();
+			Font.Size = Role == ETextRole::Heading ? Style::Panel : Role == ETextRole::Muted ? Style::Hint : bSmall ? Style::Quantity : Theme.BodyFontSize;
+			if (Name == TEXT("Text_SectionName")) Font.Size = Style::Section;
+			if (Name == TEXT("Text_SlotName")) Font.Size = Style::Equipment;
+			Font.TypefaceFontName = Role == ETextRole::Heading || Name == TEXT("Text_SectionName") ? FName(TEXT("Bold")) : FName(TEXT("Regular"));
 			TextBlock.SetFont(Font);
+			TextBlock.SetShadowOffset(FVector2D::ZeroVector);
 
 			switch (Role)
 			{
@@ -142,8 +146,8 @@ namespace PDInventoryUI
 			// 평소에는 메뉴 상자 색이 보이고, 올리거나 누르면 강조색이 깔린다.
 			FButtonStyle Style = Button.GetStyle();
 			Style.Normal.TintColor = FSlateColor(FLinearColor::Transparent);
-			Style.Hovered.TintColor = FSlateColor(WithOpacity(Theme.Accent, ButtonHoveredOpacity));
-			Style.Pressed.TintColor = FSlateColor(WithOpacity(Theme.Accent, ButtonPressedOpacity));
+			Style.Hovered.TintColor = FSlateColor(WithOpacity(Theme.Foreground, .06f));
+			Style.Pressed.TintColor = FSlateColor(WithOpacity(Theme.Foreground, .1f));
 			Style.Disabled.TintColor = FSlateColor(FLinearColor::Transparent);
 			Button.SetStyle(Style);
 		}
@@ -218,7 +222,7 @@ namespace PDInventoryUI
 
 	FLinearColor GetCellColor(const UPDUITheme& Theme)
 	{
-		return WithOpacity(Theme.Panel, CellOpacity);
+		return WithOpacity(Theme.Surface, CellOpacity);
 	}
 
 	FLinearColor GetDropColor(const UPDUITheme& Theme, const bool bValid, const bool bTranslucent)
@@ -246,16 +250,16 @@ namespace PDInventoryUI
 				}
 				else if (Name == TEXT("Border_Header") || Name == TEXT("Border_Label"))
 				{
-					PaintBorder(*Border, GetHeaderColor(Theme), Theme.Line);
+					PaintBorder(*Border, GetHeaderColor(Theme), FLinearColor::Transparent);
 				}
 				else if (Name == TEXT("Border_Body") || Name == TEXT("Border_SlotBody") || Name == TEXT("Panel_Content")
 					|| Name == TEXT("Panel_Sections") || Name == TEXT("Border_Slot"))
 				{
-					PaintBorder(*Border, GetBodyColor(Theme), Theme.Line);
+					PaintBorder(*Border, GetBodyColor(Theme), FLinearColor::Transparent);
 				}
 				else if (Name == TEXT("Border_Cell"))
 				{
-					PaintBorder(*Border, GetCellColor(Theme), Theme.Line);
+					PaintBorder(*Border, GetCellColor(Theme), Theme.Line.CopyWithNewOpacity(.05f));
 				}
 				else if (Name == TEXT("Panel_Menu") || Name == TEXT("Border_Tooltip"))
 				{
@@ -341,16 +345,7 @@ namespace PDInventoryUI
 
 	FLinearColor GetItemColor(const UPDItemDefinition* Definition)
 	{
-		const UPDInventoryUISettings* Settings = GetDefault<UPDInventoryUISettings>();
-		if (Definition && Definition->IsWeapon())
-		{
-			return Settings->WeaponColor;
-		}
-		if (Definition && Definition->FindTrait<UPDItemAmmoTrait>())
-		{
-			return Settings->AmmoColor;
-		}
-		return Settings->DefaultItemColor;
+		return GetTheme(nullptr).Surface;
 	}
 
 	const UPDItemMagazineTrait* FindMagazine(const UPDItemDefinition* Definition)
