@@ -9,6 +9,7 @@
 #include "Camera/CameraTypes.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Components/SpotLightComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/SpringArmComponent.h"
@@ -91,6 +92,17 @@ ATPSCharacterBase::ATPSCharacterBase(const FObjectInitializer& ObjectInitializer
     FollowCamera->SetupAttachment(CameraBoom, USpringArmComponent::SocketName);
     FollowCamera->bUsePawnControlRotation = false;
     FollowCamera->SetFieldOfView(IdleCameraPose.FieldOfView);
+    Flashlight = CreateDefaultSubobject<USpotLightComponent>(TEXT("Flashlight"));
+    Flashlight->SetupAttachment(GetMesh(), FlashlightSocket);
+    // Mounting position and direction are authored together on the mesh socket.
+    Flashlight->SetRelativeTransform(FTransform::Identity);
+    Flashlight->SetMobility(EComponentMobility::Movable);
+    Flashlight->SetIntensityUnits(ELightUnits::Lumens);
+    Flashlight->SetIntensity(1200.f);
+    Flashlight->SetAttenuationRadius(2000.f);
+    Flashlight->SetInnerConeAngle(15.f);
+    Flashlight->SetOuterConeAngle(30.f);
+    Flashlight->SetVisibility(false);
     // Subobject names are the keys of values saved in derived Blueprints. Do not rename.
     RecoilComponent = CreateDefaultSubobject<UPDRecoilComponent>(TEXT("Recoil"));
     RunNoiseComponent = CreateDefaultSubobject<UPDRunNoiseComponent>(TEXT("RunNoise"));
@@ -108,6 +120,8 @@ void ATPSCharacterBase::PostInitializeComponents()
 void ATPSCharacterBase::BeginPlay()
 {
     Super::BeginPlay();
+    Flashlight->AttachToComponent(GetMesh(), FAttachmentTransformRules::KeepRelativeTransform, FlashlightSocket);
+    OnRep_FlashlightOn();
     PresentationAnimInstance = GetMesh()->GetAnimInstance();
     OnRep_AnimationProfile();
     OnRep_AnimationAction();
@@ -161,6 +175,48 @@ void ATPSCharacterBase::Tick(float DeltaSeconds)
     UpdateAimState();
     UpdateCrouchCamera(DeltaSeconds);
     UpdateAimCamera(DeltaSeconds);
+    UpdateFlashlight();
+}
+
+void ATPSCharacterBase::ToggleFlashlight()
+{
+    if (!IsAlive() || (!HasAuthority() && !IsLocallyControlled())) return;
+    if (!HasAuthority())
+    {
+        ServerToggleFlashlight();
+        return;
+    }
+    bFlashlightOn = !bFlashlightOn;
+    OnRep_FlashlightOn();
+    ForceNetUpdate();
+}
+
+void ATPSCharacterBase::ServerToggleFlashlight_Implementation()
+{
+    // Actor RPC ownership admits only this body's owning connection; check life state here too.
+    ToggleFlashlight();
+}
+
+void ATPSCharacterBase::OnRep_FlashlightOn()
+{
+    Flashlight->SetVisibility(bFlashlightOn && IsAlive() && GetNetMode() != NM_DedicatedServer);
+}
+
+void ATPSCharacterBase::UpdateFlashlight()
+{
+    if (!bFlashlightOn) return;
+    if (!IsAlive())
+    {
+        Flashlight->SetVisibility(false);
+        if (HasAuthority())
+        {
+            bFlashlightOn = false;
+            ForceNetUpdate();
+        }
+        return;
+    }
+    if (GetNetMode() == NM_DedicatedServer) return;
+    if (!Flashlight->IsVisible()) Flashlight->SetVisibility(true);
 }
 
 void ATPSCharacterBase::OnStartCrouch(float HalfHeightAdjust, float ScaledHalfHeightAdjust)
@@ -761,6 +817,7 @@ void ATPSCharacterBase::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Ou
     DOREPLIFETIME_CONDITION(ATPSCharacterBase, ReplicatedAimRotation, COND_SkipOwner);
     DOREPLIFETIME(ATPSCharacterBase, AnimationProfile);
     DOREPLIFETIME(ATPSCharacterBase, AnimationAction);
+    DOREPLIFETIME(ATPSCharacterBase, bFlashlightOn);
 }
 
 void ATPSCharacterBase::Jump()

@@ -7,10 +7,30 @@
 #include "PDHeldItemComponent.generated.h"
 
 class APDWorldItemActor;
+class UAnimInstance;
+class UAnimMontage;
 class UPDActionTargeting;
 class UPDItemDefinition;
 class UPDSingleActionDefinition;
 class USceneComponent;
+
+/**
+ * 손에 들어온 아이템의 꺼내기다. 서버가 줍는 순간 정하고 HeldItem과 같은 갱신으로 보낸다.
+ * 준비 시각은 서버가 Draw Trait의 몽타주에서 한 번 읽어 정하므로 클라이언트는 비교만 한다.
+ */
+USTRUCT()
+struct FPDHeldItemDrawStruct
+{
+	GENERATED_BODY()
+
+	/** 손에 든 서버 시각이다. 늦게 받은 머신이 꺼내기 몽타주를 그만큼 건너뛴다. */
+	UPROPERTY()
+	float StartServerTime = 0.0f;
+
+	/** 쓸 수 있게 되는 서버 시각이다. Draw Trait이 없으면 StartServerTime과 같다. */
+	UPROPERTY()
+	float ReadyServerTime = 0.0f;
+};
 
 /** 자동 발사가 한 발 나갈 때마다 로컬에서 브로드캐스트한다. 반동·연출이 구독한다. */
 DECLARE_MULTICAST_DELEGATE_OneParam(
@@ -62,6 +82,15 @@ public:
 	 */
 	UFUNCTION(BlueprintPure, Category = "PD|Item")
 	bool AreHandsBlocked() const;
+
+	/**
+	 * 손에 든 이 아이템을 지금 쓸 수 있는가. 손에 들었고(Held) 꺼내기가 끝났을 때다.
+	 * 사격·사용 행동·재장전이 시작할 때 본다. 아이템 전환과 줍기는 막지 않는다.
+	 */
+	bool IsReadyToUse(const APDWorldItemActor* Item) const;
+
+	/** 꺼내기 몽타주를 멈춘다. 준비 시각은 그대로다. 기절처럼 손을 쓸 수 없게 되면 모든 머신이 부른다. */
+	void StopDrawPresentation();
 
 	/** 몸 앞 바닥에 내려놓을 위치다. 손 아이템 드롭과 인벤토리 버리기가 같이 쓴다. */
 	UFUNCTION(BlueprintPure, Category = "PD|Item|Drop")
@@ -189,6 +218,9 @@ protected:
 	UFUNCTION()
 	void OnRep_HeldItem();
 
+	UFUNCTION()
+	void OnRep_HeldItemDraw();
+
 	/**
 	 * Holder의 SkeletalMesh 등 손 소켓을 제공하는 컴포넌트다.
 	 * 비어 있으면 Owner에서 HandSocketName을 가진 Scene Component를 자동 탐색한다.
@@ -239,8 +271,29 @@ private:
 	bool UseHeldItemOnTeammateAuthority(AActor* Teammate);
 	void BroadcastHeldItemChanged();
 
+	/** 서버에서 방금 손에 든 아이템의 꺼내기 시작·준비 시각을 정한다. */
+	void BeginDraw(const APDWorldItemActor& Item);
+
+	/** 이 머신의 꺼내기 몽타주를 지금 손 아이템과 꺼내기 시각에 맞춘다. 같은 꺼내기는 다시 재생하지 않는다. */
+	void RefreshDrawPresentation();
+
+	UAnimInstance* ResolveHolderAnimInstance() const;
+
+	/** 꺼내기 시각을 정하고 비교하는 서버 공통 시각이다. */
+	float GetServerWorldTime() const;
+
 	UPROPERTY(ReplicatedUsing = OnRep_HeldItem)
 	TObjectPtr<APDWorldItemActor> HeldItem;
+
+	UPROPERTY(ReplicatedUsing = OnRep_HeldItemDraw)
+	FPDHeldItemDrawStruct HeldItemDraw;
+
+	/** 이 머신이 꺼내기 몽타주를 맞춘 아이템과 시작 시각이다. */
+	TWeakObjectPtr<APDWorldItemActor> PresentedDrawItem;
+	float PresentedDrawStartServerTime = -1.0f;
+
+	/** 이 머신에서 재생한 꺼내기 몽타주다. 다른 몽타주를 멈추지 않게 이것만 멈춘다. */
+	TWeakObjectPtr<UAnimMontage> ActiveDrawMontage;
 
 	UPROPERTY(Transient)
 	TObjectPtr<USceneComponent> RuntimeAttachmentComponent;
