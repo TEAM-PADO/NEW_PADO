@@ -1,6 +1,7 @@
 #include "PADO/Character/PDHealthComponent.h"
 
 #include "AbilitySystemComponent.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/World.h"
@@ -8,6 +9,7 @@
 #include "GameFramework/GameplayMessageSubsystem.h"
 #include "Net/UnrealNetwork.h"
 #include "PADO/AbilitySystem/Attribute/PDHealthAttributeSet.h"
+#include "PADO/AbilitySystem/Rules/PDCampRules.h"
 #include "PADO/AbilitySystem/Tag/PDAbilityGameplayTags.h"
 #include "PADO/Character/PDCharacterBase.h"
 #include "PADO/Character/PDPlayerController.h"
@@ -18,6 +20,7 @@
 #include "PADO/Character/Struct/PDLifeStateChangedMessage.h"
 #include "PADO/Character/Tag/PDCharacterGameplayTags.h"
 #include "PADO/Core/PDCollisionChannels.h"
+#include "PADO/Item/Component/PDHeldItemComponent.h"
 #include "TimerManager.h"
 
 namespace PDHealth
@@ -27,6 +30,14 @@ namespace PDHealth
 
 	/** 래그돌을 시작하고 이만큼 지나면 몸을 재운다. 쓰러지고 구르는 데 충분한 시간이다. */
 	constexpr float RagdollSleepDelay = 5.0f;
+
+	/** 캠프 회복을 나눠 올리는 간격이다. 체력 표시가 끊겨 보이지 않을 만큼 잘다. */
+	constexpr float CampRecoveryInterval = 0.1f;
+
+	/** 맞았을 때 화면을 덮는 색, 시작 진하기, 사라지기까지의 시간이다. 시험값이다. */
+	const FLinearColor DamageFlashColor(1.0f, 0.0f, 0.0f);
+	constexpr float DamageFlashStartAlpha = 0.3f;
+	constexpr float DamageFlashSeconds = 0.35f;
 }
 
 UPDHealthComponent::UPDHealthComponent()
@@ -176,6 +187,7 @@ void UPDHealthComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	if (UWorld* World = GetWorld())
 	{
 		World->GetTimerManager().ClearTimer(DownedTimerHandle);
+		World->GetTimerManager().ClearTimer(CampRecoveryTimerHandle);
 	}
 
 	// ASC는 몸보다 오래 살 수 있다. 이 몸이 붙인 상태 태그를 떼야 다음 몸이 살아 있는 상태로 시작한다.
@@ -227,6 +239,65 @@ void UPDHealthComponent::HandleDamaged(const FPDDamageEvent& Event)
             StartDownedDrain();
         }
 	}
+
+	if (LifeState.State == EPDLifeState::Alive && PDCampRules::IsInCamp(Owner))
+	{
+		RestartCampRecovery();
+	}
+
+	if (LastDamageNoticeFrame != GFrameCounter)
+	{
+		LastDamageNoticeFrame = GFrameCounter;
+		ClientNotifyDamageTaken();
+	}
+}
+
+void UPDHealthComponent::ClientNotifyDamageTaken_Implementation()
+{
+	// 화면은 이 몸을 조종하는 로컬 플레이어에게만 있다. 서버에서 실행되는 AI 몸은 여기서 끝난다.
+	const APawn* Pawn = Cast<APawn>(GetOwner());
+	const APlayerController* Controller = Pawn ? Cast<APlayerController>(Pawn->GetController()) : nullptr;
+	if (!Controller || !Controller->IsLocalController() || !Controller->PlayerCameraManager)
+	{
+		return;
+	}
+
+	// 시험용 표시다. 진짜 연출로 바꿀 때 이 호출만 바꾼다.
+	Controller->PlayerCameraManager->StartCameraFade(
+		PDHealth::DamageFlashStartAlpha,
+		0.0f,
+		PDHealth::DamageFlashSeconds,
+		PDHealth::DamageFlashColor);
+}
+
+void UPDHealthComponent::RestartCampRecovery()
+{
+	// 맞는 동안에는 차지 않는다. 마지막 피격부터 다시 센다.
+	GetWorld()->GetTimerManager().SetTimer(
+		CampRecoveryTimerHandle,
+		this,
+		&UPDHealthComponent::TickCampRecovery,
+		PDHealth::CampRecoveryInterval,
+		true,
+		CampRecoveryDelay);
+}
+
+void UPDHealthComponent::TickCampRecovery()
+{
+	UAbilitySystemComponent* CurrentAbilitySystem = AbilitySystem.Get();
+	const UPDHealthAttributeSet* Set = HealthSet.Get();
+	if (!CurrentAbilitySystem || !Set || LifeState.State != EPDLifeState::Alive ||
+		!PDCampRules::IsInCamp(GetOwner()) || Set->GetHealth() >= Set->GetMaxHealth())
+	{
+		GetWorld()->GetTimerManager().ClearTimer(CampRecoveryTimerHandle);
+		return;
+	}
+
+	CurrentAbilitySystem->SetNumericAttributeBase(
+		UPDHealthAttributeSet::GetHealthAttribute(),
+		FMath::Min(
+			Set->GetMaxHealth(),
+			Set->GetHealth() + Set->GetMaxHealth() * CampRecoveryMaxHealthPerSecond * PDHealth::CampRecoveryInterval));
 }
 
 void UPDHealthComponent::HandleDownedExpired()
@@ -302,6 +373,12 @@ void UPDHealthComponent::ApplyLifeState()
 		{
 			CancelRevive();
 			Character->InterruptHandActions();
+		}
+
+		// 꺼내기 모션은 연출이라 보는 머신마다 멈춘다.
+		if (UPDHeldItemComponent* Hand = Character->GetHeldItemComponent())
+		{
+			Hand->StopDrawPresentation();
 		}
 	}
 

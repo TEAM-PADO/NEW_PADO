@@ -11,11 +11,11 @@ import unreal
 ROOT = Path(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir())).resolve()
 
 
-def start(label):
+def start(label, stop_after=None, recording_options=None, start_from=None, owner_mode=None):
     assert ROOT == Path(__file__).resolve().parents[1]
     captured = json.loads(unreal.TPSPortTestLibrary.capture_pie_state())
     worlds = captured['worlds']
-    chosen = next((w for w in worlds if w['net_mode'] == 'Client'), worlds[0])
+    chosen = next(w for w in worlds if w['net_mode'] == owner_mode) if owner_mode else next((w for w in worlds if w['net_mode'] == 'Client'), worlds[0])
     own_info = next(p for p in chosen['pawns'] if p['locally_controlled'])
     owner = unreal.find_object(None, own_info['path'])
     identity = owner.get_editor_property('PlayerState').get_editor_property('PlayerId')
@@ -113,8 +113,13 @@ def start(label):
     stage('RapidSprintRepress', .15, sprint=True)
     stage('RapidFinalSettled', 1, expect={'crouched': False})
     stage('FinalStop', 2, expect={'max_speed': 10, 'sliding': False, 'crouched': False})
+    if stop_after is not None:
+        stages = stages[:next(i for i, value in enumerate(stages) if value['name'] == stop_after)+1]
+    if start_from is not None:
+        stages = stages[next(i for i, value in enumerate(stages) if value['name'] == start_from):]
     config = {'label': label, 'expected_project': str(ROOT), 'pawn_path': owner.get_path_name(),
               'observe_paths': peers, 'actions': actions, 'stages': stages, 'sample_hz': 120,
               'bone_names': [], 'curve_names': [], 'capture_camera': True, 'screenshot_stages': []}
+    config.update(recording_options or {})
     module = runpy.run_path(str(ROOT / 'Scripts/RecordGASPPlayerMotion.py'))
     return module['start'](config)

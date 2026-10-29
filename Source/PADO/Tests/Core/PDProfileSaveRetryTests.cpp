@@ -2,14 +2,18 @@
 
 #include "Core/Profile/PDProfileSubsystem.h"
 #include "Engine/GameInstance.h"
+#include "Engine/StaticMesh.h"
 #include "Inventory/PDInventoryComponent.h"
 #include "Item/Catalog/PDItemCatalog.h"
+#include "Item/Definition/PDItemDefinition.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/AutomationTest.h"
+#include "NativeGameplayTags.h"
 #include "UObject/StrongObjectPtr.h"
 
 namespace PDProfileSaveRetryTests
 {
+	UE_DEFINE_GAMEPLAY_TAG_STATIC(ProtectedMaterial, "Test.Profile.SaveRetry.SafePocket");
 	/** 월드·Controller 없이 실제 파일 저장과 Core Ticker의 재시도 수명을 검증합니다. */
 	class FRetryRoundTrip final : public IAutomationLatentCommand
 	{
@@ -21,7 +25,11 @@ namespace PDProfileSaveRetryTests
 		{
 			UPDItemCatalog* Catalog = NewObject<UPDItemCatalog>(Validator.Get());
 			FString Error;
-			Catalog->Initialize({}, Error);
+			UPDItemDefinition* Definition = NewObject<UPDItemDefinition>(Catalog);
+			Definition->ItemId = ProtectedMaterial;
+			Definition->MaxStackSize = 20;
+			Definition->Presentation.StaticMesh = NewObject<UStaticMesh>(Definition);
+			Catalog->Initialize({Definition}, Error);
 			Validator->SetCatalogOverride(Catalog);
 			UPDProfileSubsystem::MakeSlotName(OwnerId, SlotId, SlotName);
 		}
@@ -54,6 +62,8 @@ namespace PDProfileSaveRetryTests
 					return false;
 				}
 				Test->TestTrue(TEXT("실패 뒤에도 최신 캐시 유지"), Writer->IsDirty());
+				Test->TestTrue(TEXT("실패가 안전주머니 확정 사본을 지우지 않음"),
+					Writer->GetProfile().Items.SafePocket.Num() == 1 && Writer->GetProfile().Items.SafePocket[0].Item == ProtectedItem);
 				Test->TestTrue(TEXT("대기 중 UI Busy 유지"), Writer->IsBusy());
 				Test->TestEqual(TEXT("최초 실패는 재시도 횟수에 포함하지 않음"), Writer->GetSaveRetryAttempt(), 0);
 				Test->TestEqual(TEXT("실패·취소 시 저장 성공 시각 없음"), Writer->GetLastSavedAtUtc(), FDateTime());
@@ -84,6 +94,9 @@ namespace PDProfileSaveRetryTests
 				Test->TestEqual(TEXT("취소된 옛 큐 대신 최신 캐시 저장"), Reader->GetProfile().ProfileRevision, int64(3));
 				Test->TestEqual(TEXT("최신 NPC 진행이 재시도 파일에 유지"), Reader->GetProfile().NPCProgress.Money, int64(200));
 				Test->TestEqual(TEXT("재시도는 NPC 변경을 재실행하지 않음"), Reader->GetProfile().NPCProgress.Revision, int64(2));
+				Test->TestTrue(TEXT("이탈 후 자동 재시도가 최신 안전주머니 ID·수량을 파일에 저장"),
+					Reader->GetProfile().Items.SafePocket.Num() == 1 && Reader->GetProfile().Items.SafePocket[0].Item == ProtectedItem);
+				Test->TestEqual(TEXT("옛 저장 사본 대신 최신 수량 유지"), ProtectedItem.Quantity, 7);
 				LastSuccessfulTime = Writer->GetLastSavedAtUtc();
 				Test->TestTrue(TEXT("재시도 성공은 실제 성공 시각 기록"), LastSuccessfulTime > FDateTime());
 				Writer->CommitConfirmedItems(FPDPersonalItemSnapshot(), Validator.Get(), Error);
@@ -152,11 +165,16 @@ namespace PDProfileSaveRetryTests
 			Checkpoint.ProfileId = Writer->GetProfile().ProfileId;
 			Checkpoint.ResultId = FGuid::NewGuid();
 			Checkpoint.Sequence = Sequence;
+			FPDItemContainerEntry& Protected = Checkpoint.Items.SafePocket.AddDefaulted_GetRef();
+			Protected.SlotIndex = 0;
+			Protected.Item = FPDItemInstance::MakeNew(ProtectedMaterial, Sequence == 1 ? 3 : 7);
+			ProtectedItem = Protected.Item;
 			Checkpoint.NPCProgress.Money = Money;
 			Checkpoint.NPCProgress.Revision = Sequence;
 			Test->TestTrue(TEXT("재시도 중 최신 진행 확정"), Writer->CommitCheckpoint(Checkpoint, Validator.Get(), Error));
 		}
 		FGuid SessionId;
+		FPDItemInstance ProtectedItem;
 		FDateTime LastSuccessfulTime;
 		FAutomationTestBase* Test;
 		TStrongObjectPtr<UGameInstance> Instance;

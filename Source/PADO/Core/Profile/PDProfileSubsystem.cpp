@@ -164,7 +164,8 @@ void UPDProfileSubsystem::HandleLoadComplete(const FString& SlotName, int32 User
 			Profile.ActiveRaidId.Invalidate();
 			++Profile.ProfileRevision;
 			bRecoveredUnfinishedRaid = true;
-			UE_LOG(LogPDSession, Warning, TEXT("PD.Profile.RaidRecovery: unresolved raid=%s. Carried items removed; stash preserved."), *Profile.ResolvedRaidId.ToString());
+			UE_LOG(LogPDSession, Warning, TEXT("PD.Profile.RaidRecovery: unresolved raid=%s. General carried items removed; stash and saved safe pocket preserved (SafePocket=%d)."),
+				*Profile.ResolvedRaidId.ToString(), Profile.Items.SafePocket.Num());
 		}
 	}
 	/** 아이템 카탈로그에 따른 내용 검증은 서버 적용 시 기존 ValidateSnapshot API로 수행합니다. */
@@ -222,6 +223,7 @@ bool UPDProfileSubsystem::BindSession(const FGuid& SessionId, FString& OutError)
 FPDPersonalItemSnapshot UPDProfileSubsystem::MakeFailedRaidSnapshot(const FPDPersonalItemSnapshot& CurrentSnapshot)
 {
 	FPDPersonalItemSnapshot FailedSnapshot = CurrentSnapshot;
+	/** 창고와 안전주머니는 전달받은 확정 사본 그대로 보존하며 출격 전 내용으로 되돌리지 않습니다. */
 	FailedSnapshot.Inventory.Reset();
 	FailedSnapshot.Equipment.Reset();
 	FailedSnapshot.Quickslots.Reset();

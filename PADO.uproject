@@ -10,12 +10,22 @@
 			"LoadingPhase": "Default"
 		},
 		{
+			"Name": "PADOEditor",
+			"Type": "Editor",
+			"LoadingPhase": "Default"
+		},
+		{
 			"Name": "TPSPortEditor",
 			"Type": "Editor",
 			"LoadingPhase": "Default"
 		}
 	],
 	"Plugins": [
+		{
+			"Name": "DataValidation",
+			"Enabled": true,
+			"TargetAllowList": [ "Editor" ]
+		},
 		{
 			"Name": "PCG",
 			"Enabled": true
@@ -163,6 +173,10 @@
 		},
 		{
 			"Name": "CascadeToNiagaraConverter",
+			"Enabled": true
+		},
+		{
+			"Name": "LandscapePatch",
 			"Enabled": true
 		}
 	]

@@ -40,7 +40,9 @@ public:
 	explicit FRun(FAutomationTestBase* InTest) : Test(InTest) {}
 	bool Update() override
 	{
-		if (FPlatformTime::Seconds() - Started > 180.) return Fail(TEXT("Timed out"));
+		/** 두 프로세스의 최초 콘텐츠 로드는 길 수 있으므로 네트워크 시험의 전체 대기만 늘립니다. */
+		const double TimeoutSeconds = FParse::Param(FCommandLine::Get(), TEXT("CampAuditPeer")) ? 420. : 180.;
+		if (FPlatformTime::Seconds() - Started > TimeoutSeconds) return Fail(TEXT("Timed out"));
 		UWorld* World = nullptr;
 		for (const FWorldContext& Context : GEngine->GetWorldContexts())
 			if (Context.WorldType == EWorldType::Game && Context.World()) World = Context.World();
@@ -119,6 +121,15 @@ public:
 			Item = FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Ammo.Pistol.Basic"));
 			Inventory->ServerCreateItem(Item, 3);
 			Inventory->ServerCreateInStash(Item, 5);
+			/** 기존 스냅샷 적용 API로 잔탄이 있는 안전주머니 무기를 구성합니다. 사용자 슬롯은 사용하지 않습니다. */
+			FPDPersonalItemSnapshot Seed = Inventory->MakeSnapshot();
+			FPDItemContainerEntry& Protected = Seed.SafePocket.AddDefaulted_GetRef();
+			Protected.SlotIndex = 0;
+			Protected.Item = FPDItemInstance::MakeNew(FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Weapon.Pistol")), 1);
+			Protected.Item.LoadedAmmo = 9;
+			Protected.Item.LoadedAmmoItemId = Item;
+			ProtectedItem = Protected.Item;
+			if (!Inventory->ServerApplySnapshot(Seed, Error)) return Fail(Error);
 			Carried = Inventory->CountByItemId(Item);
 			Stored = Inventory->CountInStash(Item);
 			if (FParse::Param(FCommandLine::Get(), TEXT("CampAuditPeer")))
@@ -128,6 +139,12 @@ public:
 						UPDInventoryComponent* PeerInventory = Peer->GetInventoryCommandComponent()->GetTargetInventory();
 						PeerInventory->ServerCreateItem(Item, 7);
 						PeerInventory->ServerCreateInStash(Item, 11);
+						/** 소유자 RPC·복제를 거친 원격 프로필도 별도 개체와 잔탄으로 보존해야 합니다. */
+						FPDPersonalItemSnapshot PeerSeed = PeerInventory->MakeSnapshot();
+						PeerSeed.SafePocket = Seed.SafePocket;
+						PeerSeed.SafePocket[0].Item.InstanceId = FGuid::NewGuid();
+						PeerSeed.SafePocket[0].Item.LoadedAmmo = 4;
+						if (!PeerInventory->ServerApplySnapshot(PeerSeed, Error)) return Fail(Error);
 						if (!Peer->TrySaveProfileCheckpoint(Error)) return Fail(Error);
 					}
 			if (!Blacksmith) return Fail(TEXT("Blacksmith missing"));
@@ -186,10 +203,15 @@ public:
 			Test->TestEqual(TEXT("Automatic file retry does not replay NPC progress"), Services->GetRuntimeState().Revision, RewardNPCRevision);
 			CheckSavedUI(Instance, TEXT("After actual retry"));
 			APDStationGameMode* Mode = World->GetAuthGameMode<APDStationGameMode>();
+			/** @brief 렌더링 UI가 이전 NPC/창고를 열었을 수 있으므로 닫힌 상태에서 새 열기 거절을 검사합니다. */
+			UPDInventoryCommandComponent* Commands = PC->GetInventoryCommandComponent();
+			Commands->CloseContainer();
+			Test->TestFalse(TEXT("준비 검사 전 기존 창고 접근 정리"), Commands->IsStashOpen());
 			if (!Mode || !Mode->TrySetPlayerReady(PC, true, Error)) return Fail(Error);
 			Test->TestTrue(TEXT("준비 완료도 캠프 상태 유지"), World->GetGameState<APDStationGameState>()->IsPlayerInCamp(PC->PlayerState));
-			PC->GetInventoryCommandComponent()->RequestOpenInventoryStash();
-			Test->TestFalse(TEXT("Ready blocks stash"), PC->GetInventoryCommandComponent()->IsStashOpen());
+			Test->TestFalse(TEXT("준비 완료 시 서버가 새 창고 열기를 거절"), Commands->ServerOpenStash(World->GetGameState<APDStationGameState>()->GetInventoryStashAccess()));
+			Commands->RequestOpenInventoryStash();
+			Test->TestFalse(TEXT("Ready blocks stash"), Commands->IsStashOpen());
 			if (!World->GetGameState<APDStationGameState>()->AreAllPlayersReady()) return false;
 			if (!Mode->TryApproveRaidStart(PC, Error)) return Fail(Error);
 			Test->TestFalse(TEXT("출격 승인 후 이전 캠프 상태 해제"), World->GetGameState<APDStationGameState>()->IsPlayerInCamp(PC->PlayerState));
@@ -201,6 +223,7 @@ public:
 			Test->TestNull(TEXT("Raid has no personal stash"), UPDStashAccessComponent::FindInventoryStash(World));
 			Test->TestEqual(TEXT("Carried quantity survived departure"), PC->GetInventoryCommandComponent()->GetTargetInventory()->CountByItemId(Item), Carried);
 			Test->TestEqual(TEXT("Private stash survived departure"), PC->GetInventoryCommandComponent()->GetTargetInventory()->CountInStash(Item), Stored);
+			CheckProtected(PC->GetInventoryCommandComponent()->GetTargetInventory()->MakeSnapshot(), TEXT("레이드 진입"));
 			APDRaidGameMode* Mode = World->GetAuthGameMode<APDRaidGameMode>();
 			const double End = World->GetGameState()->GetServerWorldTimeSeconds() + 5.;
 			for (const FPDRaidParticipant& Participant : World->GetGameState<APDRaidGameState>()->GetRaidParticipants())
@@ -221,6 +244,7 @@ public:
 			Test->TestTrue(TEXT("레이드 귀환 시 새 캠프 상태 재조회"), World->GetGameState<APDStationGameState>()->IsPlayerInCamp(PC->PlayerState));
 			Test->TestEqual(TEXT("Extracted items returned to camp"), PC->GetInventoryCommandComponent()->GetTargetInventory()->CountByItemId(Item), Carried);
 			Test->TestEqual(TEXT("Private stash returned to camp"), PC->GetInventoryCommandComponent()->GetTargetInventory()->CountInStash(Item), Stored);
+			CheckProtected(PC->GetInventoryCommandComponent()->GetTargetInventory()->MakeSnapshot(), TEXT("캠프 귀환"));
 			UPDServiceComponent* Restored = PC->FindComponentByClass<UPDServiceComponent>();
 			Test->TestTrue(TEXT("Completed NPC quest restored after real map travel"), Restored && Restored->GetRuntimeState().CompletedQuests.Contains(TEXT("Quest_FirstAmmo")));
 			CheckSavedUI(Instance, TEXT("After return to camp"));
@@ -250,14 +274,22 @@ public:
 			for (const FPDItemContainerEntry& Entry : Data.Items.Stash) if (Entry.Item.ItemId == Item) DiskStash += Entry.Item.Quantity;
 			Test->TestEqual(TEXT("Extracted quantity persisted to disk"), DiskCarry, Carried);
 			Test->TestEqual(TEXT("Stash quantity persisted to disk"), DiskStash, Stored);
+			CheckProtected(Data.Items, TEXT("종료 후 실제 파일 재로드"));
 			Test->AddInfo(TEXT("Camp round trip and actual file reload completed. Isolated slot: ") + Profile->GetSelectedSlotName());
 			return true;
 		}
 		return false;
 	}
 private:
+	/** @brief 저장·이동 경계에서 안전주머니의 종류·수량·개체·탄종·잔탄을 같은 값으로 확인합니다. */
+	void CheckProtected(const FPDPersonalItemSnapshot& Snapshot, const TCHAR* Phase)
+	{
+		Test->TestTrue(FString(Phase) + TEXT(": 안전주머니 전체 값 보존"), Snapshot.SafePocket.Num() == 1
+			&& Snapshot.SafePocket[0].SlotIndex == 0 && Snapshot.SafePocket[0].Item == ProtectedItem);
+	}
 	void CheckSavedUI(UGameInstance* Instance, const TCHAR* Phase)
 	{
+		CheckProtected(Instance->GetSubsystem<UPDProfileSubsystem>()->GetProfile().Items, Phase);
 		UPDServiceRequestSubsystem* Requests = Instance->GetFirstGamePlayer()->GetSubsystem<UPDServiceRequestSubsystem>();
 		Test->TestTrue(FString(Phase) + TEXT(": same result remains Saved"), Requests->HasSaveState()
 			&& Requests->GetLatestSave().Receipt.ResultId == RewardResult && Requests->GetLatestSave().State == EPDServiceFileSaveState::Saved);
@@ -272,6 +304,7 @@ private:
 	int32 RewardInventoryRevision = 0;
 	int64 RewardNPCRevision = 0;
 	FGuid RewardResult;
+	FPDItemInstance ProtectedItem;
 	bool bSawSaveFailure = false;
 	bool bRequestedManualSave = false, bRecoveredCheckpoint = false;
 	double Started = FPlatformTime::Seconds(), ExtractionEnd = 0;
@@ -297,7 +330,7 @@ public:
 	explicit FGuest(FAutomationTestBase* InTest) : Test(InTest) {}
 	bool Update() override
 	{
-		if (FPlatformTime::Seconds() - Started > 180.) { Test->AddError(FString::Printf(TEXT("Guest timeout at %d"), Step)); return true; }
+		if (FPlatformTime::Seconds() - Started > 420.) { Test->AddError(FString::Printf(TEXT("Guest timeout at %d"), Step)); return true; }
 		UWorld* World = nullptr;
 		for (const FWorldContext& Context : GEngine->GetWorldContexts())
 			if (Context.WorldType == EWorldType::Game && Context.World()) World = Context.World();
@@ -328,6 +361,9 @@ public:
 		{
 			UPDInventoryComponent* Inventory = PC->GetInventoryCommandComponent()->GetTargetInventory();
 			if (Inventory->CountInStash(Item) != 11) return false;
+			if (Inventory->GetSafePocketEntries().Num() != 1) return false;
+			ProtectedItem = Inventory->GetSafePocketEntries()[0].Item;
+			Test->TestTrue(TEXT("원격 참가자는 본인의 안전주머니 잔탄을 받음"), ProtectedItem.LoadedAmmo == 4 && ProtectedItem.LoadedAmmoItemId == Item);
 			/** 프로필 준비 복제보다 명단이 늦으면 다음 갱신에서 현재 값을 다시 읽습니다. */
 			if (!World->GetGameState<APDStationGameState>()->IsPlayerInCamp(PC->PlayerState)) return false;
 			Test->TestTrue(TEXT("참가자도 복제된 명단으로 캠프 상태 확인"), World->GetGameState<APDStationGameState>()->IsPlayerInCamp(PC->PlayerState));
@@ -346,12 +382,14 @@ public:
 		else if (Step == 4 && World->GetGameState<APDRaidGameState>())
 		{
 			Test->TestNull(TEXT("Guest cannot find personal stash in raid"), UPDStashAccessComponent::FindInventoryStash(World));
+			CheckProtected(PC->GetInventoryCommandComponent()->GetTargetInventory()->MakeSnapshot(), TEXT("원격 레이드 진입"));
 			++Step;
 		}
 		else if (Step == 5 && PC->IsSessionProfileReady() && World->GetGameState<APDStationGameState>())
 		{
 			if (!World->GetGameState<APDStationGameState>()->IsPlayerInCamp(PC->PlayerState)) return false;
 			Test->TestTrue(TEXT("참가자 귀환 후 새 캠프 문맥 재조회"), World->GetGameState<APDStationGameState>()->IsPlayerInCamp(PC->PlayerState));
+			CheckProtected(PC->GetInventoryCommandComponent()->GetTargetInventory()->MakeSnapshot(), TEXT("원격 캠프 귀환"));
 			PC->GetInventoryCommandComponent()->RequestOpenInventoryStash();
 			++Step;
 		}
@@ -377,13 +415,21 @@ public:
 			for (const FPDItemContainerEntry& Entry : Profile->GetProfile().Items.Inventory) if (Entry.Item.ItemId == Item) Carried += Entry.Item.Quantity;
 			Test->TestEqual(TEXT("Guest's separate stash persists on disk"), Stored, 11);
 			Test->TestEqual(TEXT("Guest's extracted items persist on disk"), Carried, 7);
+			CheckProtected(Profile->GetProfile().Items, TEXT("원격 종료 후 파일 재로드"));
 			return true;
 		}
 		return false;
 	}
 private:
+	/** @brief 서버에서 받은 본인 개체가 복제·저장 경계에서 다른 참가자의 내용으로 바뀌지 않도록 확인합니다. */
+	void CheckProtected(const FPDPersonalItemSnapshot& Snapshot, const TCHAR* Phase)
+	{
+		Test->TestTrue(FString(Phase) + TEXT(": 본인 안전주머니 전체 값 보존"), Snapshot.SafePocket.Num() == 1
+			&& Snapshot.SafePocket[0].Item == ProtectedItem);
+	}
 	FAutomationTestBase* Test;
 	int32 Step = 0;
+	FPDItemInstance ProtectedItem;
 	double Started = FPlatformTime::Seconds();
 	FString Owner, Slot;
 	FGameplayTag Item = FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Ammo.Pistol.Basic"));

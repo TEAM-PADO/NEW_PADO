@@ -13,6 +13,7 @@
 #include "PADO/AbilitySystem/Targeting/PDActionTargeting.h"
 #include "PADO/AbilitySystem/Task/PDAbilityTask_ActionTraceWindow.h"
 #include "PADO/AbilitySystem/Task/PDAbilityTask_PlayActionMontage.h"
+#include "PADO/Item/Component/PDHeldItemComponent.h"
 #include "PADO/Item/PDWorldItemActor.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogPDActionRuntime, Log, All);
@@ -64,7 +65,21 @@ bool UPDGA_ActionRuntimeBase::CanActivateAbility(
 	}
 
 	const APDWorldItemActor* SourceItem = ResolveSourceItem(Handle, ActorInfo);
-	return !SourceItem || SourceItem->IsUsable();
+	if (!SourceItem)
+	{
+		return true;
+	}
+
+	if (!SourceItem->IsUsable())
+	{
+		return false;
+	}
+
+	// 활성화가 곧 사용인 행동은 꺼내는 동안 시작하지 않는다. Fire Action은 활성화가 무기를 드는
+	// 것이라 이 구분에서 빠지고, 꺼내기는 발마다 본다.
+	const AActor* Avatar = ActorInfo ? ActorInfo->AvatarActor.Get() : nullptr;
+	const UPDHeldItemComponent* Hand = Avatar ? Avatar->FindComponentByClass<UPDHeldItemComponent>() : nullptr;
+	return !GatesActivationOnPredictedState() || !Hand || Hand->IsReadyToUse(SourceItem);
 }
 
 void UPDGA_ActionRuntimeBase::ActivateAbility(

@@ -390,7 +390,7 @@ EPoseSearchInterruptMode UTPSAnimInstance::TPSGetMMInterruptMode() const
         const FEnumBinding* B = EnumBindings.Find(FName(*(Name.ToString() + TEXT("_LastFrame"))));
         return A && B && A->Property->GetPropertyValue_InContainer(this) != B->Property->GetPropertyValue_InContainer(this);
     };
-    const bool Interrupt = Changed(TEXT("MovementMode"))
+    const bool Interrupt = HeldPose != SearchedHeldPose || Changed(TEXT("MovementMode"))
         || (EnumIs(TEXT("MovementMode"), TEXT("OnGround")) && (Changed(TEXT("MovementState"))
             || Changed(TEXT("Stance")) || (Changed(TEXT("Gait")) && EnumIs(TEXT("MovementState"), TEXT("Moving")))));
     return Interrupt ? EPoseSearchInterruptMode::InterruptOnDatabaseChange : EPoseSearchInterruptMode::DoNotInterrupt;
@@ -459,6 +459,8 @@ double UTPSAnimInstance::TPSGetDynamicPlayRate(const FAnimNodeReference& BlendSt
     if (UAnimationWarpingLibrary::GetCurveValueFromAnimation(Sequence, TEXT("MaxDynamicPlayRate"), Time, Value)) Max = Value;
     return FMath::Lerp(1.0, FMath::Clamp(Speed2D / FMath::Clamp(double(Speed), 1.0, 999.0), double(Min), double(Max)), double(Alpha));
 }
+
+
 
 FFootPlacementPlantSettings UTPSAnimInstance::TPSGetFootPlacementPlantSettings() const
 {

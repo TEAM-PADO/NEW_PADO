@@ -51,8 +51,29 @@ bool FPDRaidDepartureTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("다른 세션 결과는 탈출 확정으로 사용하지 않음"), Guest->HasConfirmedRaidExtraction());
 	Guest->PlayerState = Body->GetPlayerState();
 	Extracted->PlayerState = ExtractedBody->GetPlayerState();
-	TestTrue(TEXT("실패 참가자의 빈 카탈로그 준비"), PDCharacterTestUtils::GiveItemCatalog(Body, {}));
-	TestTrue(TEXT("탈출 참가자의 빈 카탈로그 준비"), PDCharacterTestUtils::GiveItemCatalog(ExtractedBody, {}));
+	UPDItemDefinition* PocketDefinition = PDItemTestUtils::MakeHeldItemDefinition(GetTransientPackage(), 12);
+	TestTrue(TEXT("실패 참가자의 시험 카탈로그 준비"), PDCharacterTestUtils::GiveItemCatalog(Body, {PocketDefinition}));
+	TestTrue(TEXT("탈출 참가자의 시험 카탈로그 준비"), PDCharacterTestUtils::GiveItemCatalog(ExtractedBody, {PocketDefinition}));
+	FString SeedError;
+	FPDPersonalItemSnapshot Seed;
+	FPDItemContainerEntry& Carried = Seed.Inventory.AddDefaulted_GetRef();
+	Carried.SlotIndex = 0;
+	Carried.Item = FPDItemInstance::MakeNew(PocketDefinition->ItemId, 1);
+	FPDItemContainerEntry& Protected = Seed.SafePocket.AddDefaulted_GetRef();
+	Protected.SlotIndex = 0;
+	Protected.Item = FPDItemInstance::MakeNew(PocketDefinition->ItemId, 1);
+	Protected.Item.LoadedAmmo = 9;
+	const FPDItemInstance ProtectedItem = Protected.Item;
+	FPDPersonalItemSnapshot ExtractedSeed = Seed;
+	ExtractedSeed.Inventory[0].Item.InstanceId = FGuid::NewGuid();
+	ExtractedSeed.SafePocket[0].Item.InstanceId = FGuid::NewGuid();
+	const FPDItemInstance ExtractedProtectedItem = ExtractedSeed.SafePocket[0].Item;
+	UPDInventoryComponent* GuestInventory = Body->GetPlayerState<APDPlayerState>()->GetInventoryComponent();
+	UPDInventoryComponent* ExtractedInventory = ExtractedBody->GetPlayerState<APDPlayerState>()->GetInventoryComponent();
+	TestTrue(TEXT("이탈자 안전주머니 시험 사본"), GuestInventory->ServerApplySnapshot(Seed, SeedError));
+	TestTrue(TEXT("탈출자 안전주머니 시험 사본"), ExtractedInventory->ServerApplySnapshot(ExtractedSeed, SeedError));
+	/** 매치 시작의 맵 이동 부작용 없이 실제 진행 중 이탈 분기를 검사합니다. */
+	FindFProperty<FNameProperty>(AGameMode::StaticClass(), TEXT("MatchState"))->SetPropertyValue_InContainer(Mode, MatchState::InProgress);
 	State->InitializeRaidParticipants({Guest->PlayerState, Extracted->PlayerState});
 	State->BeginExtraction(Guest->PlayerState, TEXT("Exit_A"), 5.0f, 20.0);
 	Mode->PendingExtractionCompletions.Add(Guest->PlayerState, TEXT("Exit_A"));
@@ -62,6 +83,9 @@ bool FPDRaidDepartureTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("실제 이탈 상태 공개"), State->IsPlayerExiting(Guest->PlayerState));
 	TestFalse(TEXT("늦은 체류 완료 요청 제거"), Mode->PendingExtractionCompletions.Contains(Guest->PlayerState));
 	TestTrue(TEXT("관전으로 분리된 원래 몸도 제거"), Body->IsActorBeingDestroyed());
+	TestTrue(TEXT("미탈출 연결 종료는 일반 휴대품 제거"), GuestInventory->GetEntries().IsEmpty());
+	TestTrue(TEXT("몸 제거 후에도 안전주머니 개체·잔탄 보존"), GuestInventory->GetSafePocket().FindBySlot(0)
+		&& *GuestInventory->GetSafePocket().FindBySlot(0) == ProtectedItem);
 	TestFalse(TEXT("중복 연결 종료가 새 탈출을 만들지 않음"), State->CompleteExtraction(Guest->PlayerState));
 	Mode->NotifyControllerDisconnecting(Guest);
 	State->BeginExtraction(Extracted->PlayerState, TEXT("Exit_B"), 5.0f, 20.0);
@@ -70,6 +94,9 @@ bool FPDRaidDepartureTest::RunTest(const FString& Parameters)
 	Mode->NotifyControllerDisconnecting(Extracted);
 	TestEqual(TEXT("이미 탈출한 사람의 성공 결과 유지"), State->FindRaidParticipant(Extracted->PlayerState)->State, EPDRaidParticipantState::Extracted);
 	TestTrue(TEXT("탈출자의 실제 나가기도 별도로 표시"), State->IsPlayerExiting(Extracted->PlayerState));
+	TestTrue(TEXT("탈출 확정 뒤 이탈은 일반 휴대품 보존"), !ExtractedInventory->GetEntries().IsEmpty());
+	TestTrue(TEXT("탈출 확정 뒤 이탈도 안전주머니 보존"), ExtractedInventory->GetSafePocket().FindBySlot(0)
+		&& *ExtractedInventory->GetSafePocket().FindBySlot(0) == ExtractedProtectedItem);
 	State->RemoveRaidParticipant(Guest->PlayerState);
 	TestNull(TEXT("Logout 뒤 파괴될 PlayerState를 명단에 남기지 않음"), State->FindRaidParticipant(Guest->PlayerState));
 	TestEqual(TEXT("남은 참가자는 유지"), State->GetRaidParticipants().Num(), 1);
@@ -142,11 +169,17 @@ bool FPDRaidDisconnectProfileTest::RunTest(const FString& Parameters)
 	Cache.Items.Stash.SetNum(1);
 	Cache.Items.Stash[0].Item.InstanceId = FGuid::NewGuid();
 	const FGuid StashId = Cache.Items.Stash[0].Item.InstanceId;
+	FPDItemContainerEntry& CachedProtected = Cache.Items.SafePocket.AddDefaulted_GetRef();
+	CachedProtected.SlotIndex = 0;
+	CachedProtected.Item = FPDItemInstance::MakeNew(FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Ammo.Pistol.Basic")), 7);
+	const FPDItemInstance CachedProtectedItem = CachedProtected.Item;
 	const int64 PreviousRevision = Cache.ProfileRevision;
 	TestTrue(TEXT("본인 세션의 단절 손실 반영"), Profile->CommitDisconnectedRaidLoss(Error));
 	const FPDProfileData Result = Profile->GetProfile();
 	TestTrue(TEXT("인벤토리·장비·퀵슬롯 제거"), Result.Items.Inventory.IsEmpty() && Result.Items.Equipment.IsEmpty() && Result.Items.Quickslots.IsEmpty());
 	TestEqual(TEXT("창고 소유 물품 유지"), Result.Items.Stash[0].Item.InstanceId, StashId);
+	TestTrue(TEXT("단절은 검증된 로컬 캐시의 안전주머니 ID·수량 유지"), Result.Items.SafePocket.Num() == 1
+		&& Result.Items.SafePocket[0].Item == CachedProtectedItem);
 	TestEqual(TEXT("최신 저장 Revision 발급"), Result.ProfileRevision, PreviousRevision + 1);
 	Profile->ReleaseSessionBinding();
 	TestFalse(TEXT("종료한 세션의 중복 손실 거절"), Profile->CommitDisconnectedRaidLoss(Error));

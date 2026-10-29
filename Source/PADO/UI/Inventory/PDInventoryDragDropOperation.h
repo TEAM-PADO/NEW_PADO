@@ -26,6 +26,8 @@ public:
 	int32 SourceSlot = INDEX_NONE;
 
 	bool bFromEquipment = false;
+	bool bFromSafePocket = false;
+	bool bChooseQuantity = false;
 
 	/** 열어 둔 상자·시체·창고의 칸에서 끌었다. SourceSlot은 그 칸이다. 바닥에 버리지 않는다. */
 	bool bFromContainer = false;

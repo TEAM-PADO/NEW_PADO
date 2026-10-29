@@ -3,6 +3,7 @@
 #include "Kismet/BlueprintFunctionLibrary.h"
 #include "TPSPortAnimationLibrary.generated.h"
 class UAnimBlueprint;
+class UAnimInstance;
 class UPoseSearchDatabase;
 class UChooserTable;
 class UAnimSequence;
@@ -14,6 +15,24 @@ class TPSPORTEDITOR_API UTPSPortAnimationLibrary : public UBlueprintFunctionLibr
 {
     GENERATED_BODY()
 public:
+    /** Drive both Hold layers by TPSHoldArmsWeight, so clips whose database already holds the weapon keep their own arms.
+     * Removes any weapon-specific Hold branch. Keeps Enum pose selection and ADS graphs; never compiles or saves. */
+    UFUNCTION(BlueprintCallable, Category="TPS Port|Editor")
+    static bool ConfigureWeaponBodyHold(UAnimBlueprint* Blueprint, TArray<FString>& OutChanges);
+
+    /** Restore engine node initialization and clear property bindings shadowing wired inputs.
+     * Preserves node identities, graph wiring and unconnected property bindings. Never compiles or saves. */
+    UFUNCTION(BlueprintCallable, Category="TPS Port|Editor")
+    static int32 RepairAnimationNodeBindings(UAnimBlueprint* Blueprint, TArray<FString>& OutChanges);
+
+    /** Observe evaluated inputs by editor node identity, rather than assuming graph wires execute. */
+    UFUNCTION(BlueprintCallable, Category="TPS Port|Editor")
+    static FString CaptureAnimationNodeInputs(UAnimInstance* Instance, const TArray<FName>& NodeNames);
+
+    /** Remove an explicitly reviewed set from the main AnimGraph. Never compiles or saves. */
+    UFUNCTION(BlueprintCallable, Category="TPS Port|Editor")
+    static bool RemoveAnimGraphNodes(UAnimBlueprint* Blueprint, const TArray<FName>& NodeNames, FString& OutError);
+
     UFUNCTION(BlueprintCallable, Category="TPS Port|Editor")
     static bool BuildPresentationGraph(UAnimBlueprint* Blueprint, FName UpperBodyBone,
         FName UpperBodySlot, FName PulseSlot, FName FullBodySlot, FString& OutError);

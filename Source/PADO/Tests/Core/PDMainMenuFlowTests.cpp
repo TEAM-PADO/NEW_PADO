@@ -65,8 +65,11 @@ bool FPDMainMenuFlowTest::RunTest(const FString& Parameters)
 		TestEqual(FString::Printf(TEXT("흐름 숫자 보존: %s"), StableStateNames[Index]),
 			StateEnum->GetValueByNameString(StableStateNames[Index]), int64(Index));
 	}
+#if WITH_EDITOR
+	/** @brief 숨김 표시는 에디터 메타데이터이므로 게임 타깃에서는 검사하지 않습니다. 숫자 보존 검사는 위에서 유지합니다. */
 	TestTrue(TEXT("옛 거점 상태는 선택 목록에서 숨김"), StateEnum->HasMetaData(TEXT("Hidden"), StateEnum->GetIndexByNameString(TEXT("PersonalBase"))));
 	TestTrue(TEXT("옛 거점 복귀 상태는 선택 목록에서 숨김"), StateEnum->HasMetaData(TEXT("Hidden"), StateEnum->GetIndexByNameString(TEXT("ReturningToPersonalBase"))));
+#endif
 
 	TestTrue(TEXT("기본 상위 흐름은 개인 거점이 아닌 메뉴"), Flow->GetFlowState() == EPDGameFlowState::MainMenu);
 	TestFalse(TEXT("실제 메뉴 월드가 없으면 상태만 메뉴여도 새 참가 불가"), Flow->CanEnterStationSession(Error));

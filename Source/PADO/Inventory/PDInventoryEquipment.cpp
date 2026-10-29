@@ -368,6 +368,13 @@ bool UPDInventoryComponent::RestoreSnapshotPlan(
 		return false;
 	}
 	if (!Plan.Container.TryRestore(Snapshot.Inventory, *Catalog, OutError)) return false;
+	Plan.SafePocket = FPDItemContainer(1, FPDItemContainer::UnlimitedWeight);
+	if (Snapshot.Version < 3 && !Snapshot.SafePocket.IsEmpty())
+	{
+		OutError = TEXT("Legacy snapshot cannot contain safe pocket items.");
+		return false;
+	}
+	if (!Plan.SafePocket.TryRestore(Snapshot.SafePocket, *Catalog, OutError)) return false;
 	return Plan.Stash.TryRestore(Snapshot.Stash, *Catalog, OutError);
 }
 

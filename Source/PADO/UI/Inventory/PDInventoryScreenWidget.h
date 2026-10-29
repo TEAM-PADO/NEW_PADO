@@ -27,7 +27,7 @@ class UButton;
 /**
  * 인벤토리 화면 전체다. Tab·I로 GameMenu 레이어에 열고 Tab·I·Esc로 닫는다.
  * 아이템을 눌러 선택한 뒤 3~6번 키를 누르면 그 종류를 퀵슬롯에 등록한다.
- * 배치: [장비 패널] | [기본·연구 / 가방 / 조끼] | [외부 패널(연 상자·시체·창고)]
+ * 배치: [장비 패널] | [기본·연구 / 가방 / 조끼 / 안전주머니] | [외부 패널(연 상자·시체·창고)]
  * 상자·시체를 열면 서버가 알려 오고 외부 패널에 그 내용을 그린다. 끌어 놓기·더블클릭으로 가져오고 넣는다.
  *
  * 화면은 소유 클라이언트에 복제된 인벤토리를 그대로 그리고, 조작은 모두 명령 컴포넌트로
@@ -66,6 +66,9 @@ public:
 
 	/** 인벤토리 슬롯에 놓는다. 옮기기·합치기·바꾸기·해제·장착 맞바꾸기 중 맞는 요청을 보낸다. */
 	bool DropOnInventorySlot(UPDInventoryDragDropOperation& Operation, int32 TargetSlot, bool bForceSwap);
+	bool CanDropOnSafePocket(const UPDInventoryDragDropOperation& Operation) const;
+	bool DropOnSafePocket(UPDInventoryDragDropOperation& Operation, bool bForceSwap);
+	void WithdrawSafePocket(const FPDItemInstance& Item, bool bChooseQuantity = false);
 
 	bool CanDropOnEquipmentSlot(const UPDInventoryDragDropOperation& Operation, int32 EquipmentSlot) const;
 
@@ -203,7 +206,6 @@ private:
 
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> InventoryTitle;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> InventoryFooter;
-	UPROPERTY(Transient) TObjectPtr<UWidget> LowerStorageRow;
 	/** 인벤토리와 명령 컴포넌트를 찾아 연결한다. PlayerState 복제 전이면 false고 Tick에서 다시 시도한다. */
 	bool TryBindInventory();
 	void UnbindInventory();
@@ -261,6 +263,7 @@ private:
 
 	/** 요청을 보낸다. 다른 요청을 기다리는 중이면 보내지 않고 false다. */
 	bool Submit(const FPDInventoryCommand& Command);
+	bool TransferSafePocket(const UPDInventoryDragDropOperation& Operation, EPDInventoryLocation Target, int32 TargetSlot, bool bForceSwap);
 	void ClearPending();
 
 	void ShowStatus(const FText& Message);
@@ -298,6 +301,11 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UPDInventorySectionWidget> BagSection;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UPDInventorySectionWidget> SafePocketSection;
+	UPROPERTY(Transient)
+	TObjectPtr<UPDInventorySlotGridWidget> SafePocketGrid;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UPDInventorySlotGridWidget> BagGrid;

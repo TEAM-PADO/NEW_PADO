@@ -11,6 +11,12 @@ bool FPDItemPresentationStruct::Validate(FString& OutError) const
 		OutError = TEXT("CollisionRadius는 0보다 큰 유한한 값이어야 합니다.");
 		return false;
 	}
+	if (HandIK.bEnabled && (HandIK.LeftHandTarget.ContainsNaN() || HandIK.RightHandOffset.ContainsNaN() ||
+		!FMath::IsFinite(HandIK.LeftHandWeight) || !FMath::IsFinite(HandIK.RightHandWeight)))
+	{
+		OutError = TEXT("HandIK transforms and weights must contain finite values.");
+		return false;
+	}
 
 	return true;
 }

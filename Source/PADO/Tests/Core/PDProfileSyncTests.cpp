@@ -68,6 +68,12 @@ bool FPDSessionProfileRestoreTest::RunTest(const FString& Parameters)
 	}
 	FString Error;
 	TestEqual(TEXT("시작 물품 생성"), Context.Inventory->ServerCreateItem(TAG_ProfileMaterial, 3), EPDItemContainerResult::Success);
+	FPDPersonalItemSnapshot InitialItems = Context.Inventory->MakeSnapshot();
+	FPDItemContainerEntry& Protected = InitialItems.SafePocket.AddDefaulted_GetRef();
+	Protected.SlotIndex = 0;
+	Protected.Item = FPDItemInstance::MakeNew(TAG_ProfileMaterial, 6);
+	const FPDItemInstance ProtectedItem = Protected.Item;
+	TestTrue(TEXT("기존 복원 API로 시험 안전주머니 구성"), Context.Inventory->ServerApplySnapshot(InitialItems, Error));
 	FPDProfileData Profile;
 	Profile.ProfileId = FGuid::NewGuid();
 	Profile.ProfileRevision = 1;
@@ -81,6 +87,8 @@ bool FPDSessionProfileRestoreTest::RunTest(const FString& Parameters)
 	Profile.NPCProgress.Money = 99999;
 	TestTrue(TEXT("같은 프로필의 재제출은 멱등 처리"), Context.Server->RegisterProfile(TEXT("OwnerA"), Profile, Context.Inventory, Error));
 	TestEqual(TEXT("재제출한 빈 스냅샷이 서버 물품을 지우지 않음"), Context.Inventory->CountByItemId(TAG_ProfileMaterial), 3);
+	TestTrue(TEXT("중복 제출이 현재 안전주머니를 지우지 않음"), Context.Inventory->GetSafePocket().FindBySlot(0)
+		&& *Context.Inventory->GetSafePocket().FindBySlot(0) == ProtectedItem);
 	TestEqual(TEXT("재제출은 서버 NPC 진행을 덮지 않음"), Context.Server->FindProfile(TEXT("OwnerA"))->RuntimeNPCProgress.Money, int64(900));
 	Profile.ProfileId = FGuid::NewGuid();
 	TestFalse(TEXT("세션 중 프로필 교체 거절"), Context.Server->RegisterProfile(TEXT("OwnerA"), Profile, Context.Inventory, Error));
@@ -93,10 +101,14 @@ bool FPDSessionProfileRestoreTest::RunTest(const FString& Parameters)
 		NextInventory->SetCatalogOverride(Context.Catalog);
 		TestTrue(TEXT("기존 복원 API로 새 상태 복원"), Context.Server->RestoreRuntime(TEXT("OwnerA"), NextInventory, Error));
 		TestEqual(TEXT("여행 직전 수량 보존"), NextInventory->CountByItemId(TAG_ProfileMaterial), 5);
+		TestTrue(TEXT("새 PlayerState에 안전주머니 ID·수량 복원"), NextInventory->GetSafePocket().FindBySlot(0)
+			&& *NextInventory->GetSafePocket().FindBySlot(0) == ProtectedItem);
 	}
 	FPDProfileCheckpoint ProgressCheckpoint;
 	TestTrue(TEXT("개인 진행이 포함된 기존 체크포인트 생성"), Context.Server->CreateCheckpoint(TEXT("OwnerA"), Context.Inventory, ProgressCheckpoint, Error));
 	TestEqual(TEXT("물품 갱신·맵 복원 후에도 NPC 재화 유지"), ProgressCheckpoint.NPCProgress.Money, int64(900));
+	TestTrue(TEXT("기존 체크포인트에 안전주머니 포함"), ProgressCheckpoint.Items.SafePocket.Num() == 1
+		&& ProgressCheckpoint.Items.SafePocket[0].Item == ProtectedItem);
 	TestEqual(TEXT("NPC 개정을 프로필 개정으로 치환하지 않음"), ProgressCheckpoint.NPCProgress.Revision, int64(7));
 	TestTrue(TEXT("수락 의뢰가 체크포인트에 유지"), ProgressCheckpoint.NPCProgress.AcceptedQuests.Contains(TEXT("Quest_Test")));
 	TestEqual(TEXT("능력 선택 체크포인트 유지"), ProgressCheckpoint.LastSelectedAbility, FName(TEXT("Ability_TestSelection")));

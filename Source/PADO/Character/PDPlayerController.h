@@ -41,6 +41,12 @@ class PADO_API APDPlayerController : public APlayerController
 	GENERATED_BODY()
 
 public:
+	/** 서버가 정한 지역과 이번 준비 세대만 받아 소유 클라이언트의 필수 자원 로딩을 시작합니다. */
+	UFUNCTION(Client, Reliable)
+	void ClientPrepareRegionAssets(FGuid PreparationId, FName RegionId);
+	/** 출격 전 자원 준비 실패를 코드형 GameFlow 결과로 알립니다. 저장·이탈 승인은 서버가 별도로 처리합니다. */
+	UFUNCTION(Client, Reliable)
+	void ClientRegionPreparationFailed(const FString& Error, bool bTimedOut);
 	explicit APDPlayerController(const FObjectInitializer& ObjectInitializer);
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	/** 엔진이 Pawn·PlayerState를 파괴하기 전에 레이드 연결 종료 결과를 서버에 전달합니다. */
@@ -159,6 +165,16 @@ protected:
 	float GamepadLookRate = 120.0f;
 
 private:
+	/** 다른 출격·월드의 응답을 현재 준비 완료로 취급하지 않도록 로컬 요청을 분리합니다. */
+	FGuid ServerRegionPreparationId;
+	FGuid LocalRegionAssetRequestId;
+	TWeakObjectPtr<UWorld> RegionPreparationWorld;
+	FTimerHandle RegionPreparationTimer;
+	/** 실제 로딩 대기 중에만 조회하며 완료·실패·EndPlay에서 타이머를 해제합니다. */
+	void PollRegionAssetPreparation();
+	/** 클라이언트가 참가자 ID나 에셋 경로를 지정하지 않으며 RPC 소유권으로 응답자를 판별합니다. */
+	UFUNCTION(Server, Reliable)
+	void ServerRegionAssetsPrepared(FGuid PreparationId, bool bSuccess, const FString& Error);
 	friend class FPDRaidDepartureTest;
 	friend class FPDRaidSpectatingTest;
 	friend class FPDNPCProfileLinkTest;
@@ -276,6 +292,7 @@ private:
 	void HandleAttackStarted();
 	void HandleAttackCompleted();
 	void HandleReload();
+	void HandleFlashlight();
 	void HandleDrop();
 	void HandleAimHoldTriggered();
 	void HandleAimHoldCompleted();
@@ -329,6 +346,10 @@ private:
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|Input", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UInputAction> ReloadAction;
+
+	/** One toggle per press. Uses the player mapping context, including user key remapping. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|Input", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UInputAction> FlashlightAction;
 
 	/** 선택 입력이다. 비워 두면 드롭 조작을 바인딩하지 않고 나머지 입력은 정상 동작한다. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|Input", meta = (AllowPrivateAccess = "true"))

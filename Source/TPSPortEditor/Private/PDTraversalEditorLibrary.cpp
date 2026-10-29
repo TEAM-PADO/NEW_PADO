@@ -17,6 +17,7 @@
 #include "Animation/AnimInstance.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Chooser.h"
+#include "TPSAnimInstance.h"
 #include "PoseSearch/PoseSearchDatabase.h"
 #include "PoseSearch/PoseSearchDerivedData.h"
 #include "UObject/UObjectHash.h"
@@ -140,6 +141,10 @@ FString UPDTraversalEditorLibrary::CaptureTraversalState(ACharacter* Character)
         Result->SetStringField(TEXT("action"), StaticEnum<EPDTraversalAction>()->GetNameStringByValue(int64(State.Action)));
         Result->SetStringField(TEXT("montage"), State.Montage ? State.Montage->GetName() : TEXT(""));
         Result->SetNumberField(TEXT("movement_mode"), Character->GetCharacterMovement()->MovementMode);
+        const FFindFloorResult& Floor = Character->GetCharacterMovement()->CurrentFloor;
+        Result->SetBoolField(TEXT("walkable_floor"), Floor.IsWalkableFloor());
+        Result->SetNumberField(TEXT("floor_distance"), Floor.GetDistanceToFloor());
+        Result->SetNumberField(TEXT("capsule_feet_z"), Character->GetActorLocation().Z - Character->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
         Result->SetNumberField(TEXT("ignored_components"), Character->GetCapsuleComponent()->GetMoveIgnoreComponents().Num());
         const FVector Location = Character->GetActorLocation(), Velocity = Character->GetVelocity();
         Result->SetNumberField(TEXT("x"), Location.X); Result->SetNumberField(TEXT("y"), Location.Y); Result->SetNumberField(TEXT("z"), Location.Z);
@@ -152,9 +157,19 @@ FString UPDTraversalEditorLibrary::CaptureTraversalState(ACharacter* Character)
         Result->SetBoolField(TEXT("was_simulating_root_motion"), Character->GetCharacterMovement()->bWasSimulatingRootMotion);
         const UAnimInstance* Anim = Character->GetMesh()->GetAnimInstance();
         Result->SetStringField(TEXT("current_montage"), GetNameSafe(Anim ? Anim->GetCurrentActiveMontage() : nullptr));
+        if (const UTPSAnimInstance* TPSAnim = Cast<UTPSAnimInstance>(Anim))
+        {
+            Result->SetBoolField(TEXT("just_landed"), TPSAnim->TPSState.bJustLanded);
+            Result->SetBoolField(TEXT("just_landed_light"), TPSAnim->TPSJustLandedLight());
+            Result->SetBoolField(TEXT("just_landed_heavy"), TPSAnim->TPSJustLandedHeavy());
+        }
+        Result->SetNumberField(TEXT("montage_position"), Anim && State.Montage ? Anim->Montage_GetPosition(State.Montage) : -1.f);
+        Result->SetNumberField(TEXT("foot_l_z"), Character->GetMesh()->GetSocketLocation(TEXT("foot_l")).Z);
+        Result->SetNumberField(TEXT("foot_r_z"), Character->GetMesh()->GetSocketLocation(TEXT("foot_r")).Z);
         const FStructProperty* RepStateProperty = Component ? FindFProperty<FStructProperty>(Component->GetClass(), TEXT("ReplicatedState")) : nullptr;
         const FPDTraversalState* RepState = RepStateProperty ? RepStateProperty->ContainerPtrToValuePtr<FPDTraversalState>(Component) : nullptr;
         Result->SetBoolField(TEXT("replicated_active"), RepState && RepState->bActive);
+        Result->SetBoolField(TEXT("replicated_completed"), RepState && RepState->bCompleted);
         if (APDCharacterBase* Body = Cast<APDCharacterBase>(Character))
         {
             Result->SetBoolField(TEXT("alive"), Body->IsAlive());

@@ -1,6 +1,9 @@
 #include "PADO/AbilitySystem/Fragment/PDActionExecutionContext.h"
 
 #include "AbilitySystemComponent.h"
+#include "Components/ActorComponent.h"
+#include "GameFramework/Actor.h"
+#include "PADO/AbilitySystem/Ability/PDGA_Base.h"
 #include "PADO/AbilitySystem/Fragment/PDActionFragment.h"
 
 bool FPDActionExecutionContext::IsAuthoritative() const
@@ -57,4 +60,16 @@ UAbilitySystemComponent* FPDActionExecutionContext::ResolveScopedAbilitySystem(
 	return Scope == EPDActionScope::Source
 		? SourceAbilitySystem
 		: TargetAbilitySystem;
+}
+
+AActor* FPDActionExecutionContext::ResolveSourceObjectActor() const
+{
+	UObject* SourceObject = Ability ? Ability->GetCurrentSourceObject() : EffectSourceObject;
+	if (AActor* SourceObjectActor = Cast<AActor>(SourceObject))
+	{
+		return SourceObjectActor;
+	}
+
+	const UActorComponent* SourceComponent = Cast<UActorComponent>(SourceObject);
+	return SourceComponent ? SourceComponent->GetOwner() : nullptr;
 }

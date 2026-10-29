@@ -2,7 +2,11 @@
 
 #include "AbilitySystemBlueprintLibrary.h"
 #include "AbilitySystemComponent.h"
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Engine/World.h"
+#include "GameFramework/Character.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerState.h"
 #include "GameplayAbilitySpec.h"
@@ -13,6 +17,7 @@
 #include "PADO/AbilitySystem/Fragment/PDActionExecutionContext.h"
 #include "PADO/AbilitySystem/Interface/PDAimStateProvider.h"
 #include "PADO/AbilitySystem/Struct/PDActionHookStruct.h"
+#include "PADO/AbilitySystem/Rules/PDCampRules.h"
 #include "PADO/AbilitySystem/Rules/PDUserValueRules.h"
 #include "PADO/AbilitySystem/Tag/PDAbilityGameplayTags.h"
 #include "PADO/AbilitySystem/Targeting/PDActionTargeting.h"
@@ -117,6 +122,28 @@ namespace PDFireAction
 				TAG_PD_ActionHook_OnFirstHit,
 				*FirstHitHook,
 				MakeTargetContext(Definition, BaseContext, Trace, *FirstHit));
+		}
+	}
+
+	/**
+	 * 아이템 사용 몽타주를 이 머신에서 한 발만큼 재생한다. 쏜 머신은 쏜 순간, 관찰자는
+	 * 발 묶음을 받았을 때 PresentShot이 부르므로 따로 복제하지 않는다. 재장전 몽타주처럼
+	 * 든 사람의 애니메이션 메시에서 재생한다.
+	 */
+	void PlayShotMontage(AActor* Shooter, const FPDActionMontageConfigStruct& MontageConfig)
+	{
+		const ACharacter* Character = Cast<ACharacter>(Shooter);
+		const USkeletalMeshComponent* Mesh = Character ? Character->GetMesh() : nullptr;
+		UAnimInstance* AnimInstance = Mesh ? Mesh->GetAnimInstance() : nullptr;
+		if (!AnimInstance || !IsValid(MontageConfig.Montage))
+		{
+			return;
+		}
+
+		if (AnimInstance->Montage_Play(MontageConfig.Montage, MontageConfig.PlayRate) > 0.0f &&
+			!MontageConfig.StartSection.IsNone())
+		{
+			AnimInstance->Montage_JumpToSection(MontageConfig.StartSection, MontageConfig.Montage);
 		}
 	}
 
@@ -438,8 +465,9 @@ EPDFireShotOutcome UPDGA_FireAction::TryFireLocalShot()
 		return EPDFireShotOutcome::Fired;
 	}
 
-	// 서버가 처리할 때까지 이 발만큼 탄약을 빼고 보여 주고 판정한다.
-	if (UPDWeaponMagazineComponent* Magazine = SourceMagazine.Get())
+	// 서버가 처리할 때까지 이 발만큼 탄약을 빼고 보여 주고 판정한다. 비용을 면제받으면(캠프) 서버도 빼지 않는다.
+	UPDWeaponMagazineComponent* Magazine = SourceMagazine.Get();
+	if (Magazine && !PDCampRules::WaivesConsumption(GetAvatarActorFromActorInfo()))
 	{
 		Magazine->RecordLocalShot(GetCurrentAbilitySpecHandle(), Shot.ShotIndex);
 	}
@@ -565,6 +593,13 @@ EPDFireShotOutcome UPDGA_FireAction::EvaluateShotGate() const
 		return EPDFireShotOutcome::Blocked;
 	}
 
+	// 꺼내는 동안도 막힘이다. 누르고 있던 자동 사격은 꺼내기가 끝나는 순간 이어진다.
+	if (const UPDHeldItemComponent* HeldItems = ShooterHeldItems.Get();
+		HeldItems && !HeldItems->IsReadyToUse(GetActiveSourceItem()))
+	{
+		return EPDFireShotOutcome::Blocked;
+	}
+
 	// 총은 견착·조준 상태에서만 쏜다. 평상시는 막힌 것으로 다루므로, 누르고 있던 자동
 	// 사격은 견착하는 순간 이어지고 견착을 풀면 멈춘다. 조준 단계가 없는 사수(AI)는 그대로 쏜다.
 	if (const IPDAimStateProvider* AimProvider =
@@ -605,6 +640,13 @@ bool UPDGA_FireAction::ProcessShot(
 	// 종료는 발 묶음과 같은 채널의 신뢰성 RPC라 쏜 머신이 본 순서대로 도착하므로,
 	// 여기서 어긋나는 것은 서버만 아는 상태뿐이다.
 	if (AbilitySystem->AreAbilityTagsBlocked(GetAssetTags()))
+	{
+		return false;
+	}
+
+	// 꺼내기가 끝나기 전에 쏜 발은 무효다. 발은 쏜 뒤에 도착하므로 정상 입력은 여기서 걸리지 않는다.
+	if (const UPDHeldItemComponent* HeldItems = ShooterHeldItems.Get();
+		HeldItems && !HeldItems->IsReadyToUse(GetActiveSourceItem()))
 	{
 		return false;
 	}
@@ -668,6 +710,7 @@ void UPDGA_FireAction::PresentShot(
 	BaseContext.ExecutionScope = EPDActionExecutionScope::PresentationOnly;
 	BaseContext.ShotIndex = Shot.ShotIndex;
 
+	PDFireAction::PlayShotMontage(BaseContext.SourceActor, Definition.ActionMontage);
 	PDFireAction::ExecuteShotHooks(Definition, BaseContext, Shot, true);
 }
 

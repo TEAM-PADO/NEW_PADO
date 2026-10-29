@@ -70,7 +70,7 @@ EPDItemContainerResult UPDInventoryComponent::ServerApplyServiceTransaction(
 	}
 	// Validate cross-store/equipment identities before assigning, without restoring or unequipping anything.
 	TSet<FGuid> Ids;
-	for (const FPDItemContainer* Store : {&Plan.Container, &Plan.Stash, &Plan.Equipment})
+	for (const FPDItemContainer* Store : {&Plan.Container, &Plan.Stash, &Plan.Equipment, &Plan.SafePocket})
 	{
 		for (const FPDItemContainerEntry& Entry : Store->GetEntries())
 		{
