@@ -121,7 +121,7 @@ bool FPDMapQuestTabsTest::RunTest(const FString&)
 	if (TestNotNull(TEXT("Ruined city map data"), CityMap))
 	{
 		TestTrue(TEXT("City map has valid coordinate calibration"), CityMap->IsValidMap());
-		TestEqual(TEXT("City map targets the raid level"), CityMap->Level.ToSoftObjectPath().GetLongPackageName(), FString(TEXT("/Game/PADO/Levels/L_Raid_RuinedCity")));
+		TestEqual(TEXT("City map targets the raid level"), CityMap->Level.ToSoftObjectPath().GetLongPackageName(), FString(TEXT("/Game/PADO/Levels/L_RaidJGE")));
 		TestNotNull(TEXT("City map image"), CityMap->Image.LoadSynchronous());
 #if WITH_EDITOR
 		if (UTexture2D* Texture = CityMap->Image.LoadSynchronous()) FTextureCompilingManager::Get().FinishCompilation({Texture});

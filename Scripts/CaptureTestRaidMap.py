@@ -13,7 +13,7 @@ import unreal
 
 IS_RUINED_CITY = '-PDMapCaptureRuinedCity' in unreal.SystemLibrary.get_command_line()
 MAP_NAME = 'RuinedCity' if IS_RUINED_CITY else 'TestBlockOut'
-LEVEL = '/Game/PADO/Levels/L_Raid_RuinedCity' if IS_RUINED_CITY else '/Game/PADO/Core/Levels/L_TestMap_BlockOut'
+LEVEL = '/Game/PADO/Levels/L_RaidJGE' if IS_RUINED_CITY else '/Game/PADO/Core/Levels/L_TestMap_BlockOut'
 FOLDER = '/Game/PADO/UI/Map'
 SIZE = 2048
 editor = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem)
