@@ -83,15 +83,17 @@ FPDServiceResult UPDServiceComponent::ExecuteEconomy(const FPDServiceRequest& Re
 		}
 		else
 		{
-			if (Request.Quantity != 1 || Row->CraftYield <= 0 || Row->Materials.IsEmpty() || Row->CraftNPC != NPC.GetDataHandle().RowName)
+			if (Row->CraftYield <= 0 || Row->Materials.IsEmpty() || Row->CraftNPC != NPC.GetDataHandle().RowName)
 				return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Recipe unavailable or wrong crafting NPC"));
-			GrantCount = Row->CraftYield;
+			GrantCount = static_cast<int64>(Row->CraftYield) * Request.Quantity;
 			for (const FPDServiceIngredient& Material : Row->Materials)
 			{
 				if (Material.Count <= 0 || !Catalog->FindDefinition(Material.ItemId) || Transaction.Consume.Contains(Material.ItemId)) return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Missing or duplicate material definition"));
 				const int64 Owned = static_cast<int64>(Inventory->CountByItemId(Material.ItemId)) + Inventory->CountInStash(Material.ItemId);
-				if (Owned < Material.Count) Result.Missing.Add({Material.ItemId, static_cast<int32>(Material.Count - Owned)});
-				Transaction.Consume.Add(Material.ItemId, Material.Count);
+				const int64 Required = static_cast<int64>(Material.Count) * Request.Quantity;
+				if (Required > MAX_int32) return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Material quantity overflow"));
+				if (Owned < Required) Result.Missing.Add({Material.ItemId, static_cast<int32>(Required - Owned)});
+				Transaction.Consume.Add(Material.ItemId, static_cast<int32>(Required));
 			}
 			if (!Result.Missing.IsEmpty()) return Fail(EPDServiceResultCode::NotEnoughItems, TEXT("Materials missing"));
 		}

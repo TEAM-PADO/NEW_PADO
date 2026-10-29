@@ -78,7 +78,7 @@ void UPDNPCTradeWidget::BuildCraftPage()
 		Minus->OnClicked().AddWeakLambda(this, [this] { CraftQuantity = FMath::Max(1, CraftQuantity - 1); Render(); });
 		Plus->OnClicked().AddWeakLambda(this, [this] { CraftQuantity = FMath::Min(CraftMaximum, CraftQuantity + 1); Render(); });
 		MaxButton->OnClicked().AddWeakLambda(this, [this] { CraftQuantity = FMath::Max(1, CraftMaximum); Render(); });
-		Confirm->OnClicked().AddWeakLambda(this, [this] { if (ServiceBinding && !IsBusy() && !bServiceLocked && CraftQuantity <= CraftMaximum) ServiceBinding->Craft(SelectedCraftItem, ActiveTab == EPDServiceTab::CoreCraft); });
+		Confirm->OnClicked().AddWeakLambda(this, [this] { if (ServiceBinding && !IsBusy() && !bServiceLocked && CraftQuantity <= CraftMaximum) ServiceBinding->Craft(SelectedCraftItem, ActiveTab == EPDServiceTab::CoreCraft, CraftQuantity); });
 		Quantity->OnTextCommitted.AddDynamic(this, &ThisClass::HandleCraftQuantityCommitted);
 	}
 	if (Reason) { Reason->SetText(FText::GetEmpty()); Reason->SetVisibility(ESlateVisibility::Collapsed); }
@@ -126,8 +126,7 @@ void UPDNPCTradeWidget::BuildCraftPage()
 		MaxCraft = FMath::Min(MaxCraft, FMath::Min<int64>(Owned / Ingredient.Count, MAX_int32 / Ingredient.Count));
 	}
 	if (Selected->Materials.IsEmpty() || !bUnlocked) MaxCraft = 0;
-	// Existing service contract accepts one crafting operation per request.
-	CraftMaximum = FMath::Min(static_cast<int32>(MaxCraft), 1);
+	CraftMaximum = static_cast<int32>(MaxCraft);
 	CraftQuantity = FMath::Clamp(CraftQuantity, 1, FMath::Max(1, CraftMaximum));
 	Name->SetText(Definition->DisplayName);
 	Icon->SetBrushFromTexture(Definition->Icon);
@@ -143,7 +142,7 @@ void UPDNPCTradeWidget::BuildCraftPage()
 		AddText(Materials, FText::Format(UPDServiceViewModel::Text(TEXT("Craft.Material")), Material ? Material->DisplayName : FText::FromName(Ingredient.ItemId.GetTagName()), FText::AsNumber(Inventory->CountByItemId(Ingredient.ItemId)), FText::AsNumber(Inventory->CountInStash(Ingredient.ItemId)), FText::AsNumber(Required)), false, false, Owned < Required ? FName(TEXT("RowNegative")) : NAME_None);
 	}
 	Output->SetText(FText::Format(NSLOCTEXT("PADO.NPC", "CraftBatchOutput", "제작 {0}회 · 결과 {1}개"), FText::AsNumber(CraftQuantity), FText::AsNumber(static_cast<int64>(Selected->CraftYield) * CraftQuantity)));
-	Maximum->SetText(FText::Format(NSLOCTEXT("PADO.NPC", "CraftMaterialMaximum", "재료 기준 최대 {0}회 · 결과물 공간은 제작 시 확인"), FText::AsNumber(CraftMaximum)));
+	Maximum->SetText(FText::Format(NSLOCTEXT("PADO.NPC", "CraftMaterialMaximum", "재료 기준 최대 {0}회 · 결과물 공간은 제작 시 확인"), FText::AsNumber(MaxCraft)));
 	Quantity->SetText(FText::FromString(FString::FromInt(CraftQuantity)));
 	Quantity->SetIsEnabled(!IsBusy() && MaxCraft > 0);
 	Minus->SetIsEnabled(!IsBusy() && CraftQuantity > 1);

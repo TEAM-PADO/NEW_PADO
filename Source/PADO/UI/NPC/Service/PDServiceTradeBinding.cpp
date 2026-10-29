@@ -211,7 +211,7 @@ void UPDServiceTradeBinding::CompleteIfReady()
 	}
 }
 
-void UPDServiceTradeBinding::Craft(FGameplayTag ItemId, bool bCoreCraft)
+void UPDServiceTradeBinding::Craft(FGameplayTag ItemId, bool bCoreCraft, int32 Quantity)
 {
 	if (!Requests.IsValid() || !Service.IsValid() || !NPC.IsValid() || Requests->CanRetry()) return;
 	ULocalPlayer* Player = Requests->GetLocalPlayer();
@@ -221,6 +221,7 @@ void UPDServiceTradeBinding::Craft(FGameplayTag ItemId, bool bCoreCraft)
 	Request.Service = bCoreCraft ? EPDServiceType::CoreCraft : EPDServiceType::Craft;
 	Request.NpcId = NPC->GetDataHandle().RowName;
 	Request.TargetId = ItemId;
+	Request.Quantity = Quantity;
 	Request.ViewRevision = Service->GetRuntimeState().Revision;
 	if (ViewModel) ViewModel->Request(Request);
 }
