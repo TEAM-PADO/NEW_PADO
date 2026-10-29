@@ -1,13 +1,13 @@
 #include "PDAIStateTreeTasks.h"
 #include "PDRangedEnemyController.h"
 #include "PDRangedEnemy.h"
-#include "PDAICoverPoint.h"
 #include "PADO/Item/Component/PDHeldItemComponent.h"
 #include "PADO/Item/Component/PDWeaponMagazineComponent.h"
 #include "PADO/Item/PDWorldItemActor.h"
 #include "StateTreeExecutionContext.h"
 #include "StateTreeAsyncExecutionContext.h"
 #include "Components/SplineComponent.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "NavigationSystem.h"
 #include "Navigation/PathFollowingComponent.h"
 
@@ -273,16 +273,35 @@ void FPDAIAttackTask::ExitState(FStateTreeExecutionContext& Context, const FStat
 bool FPDAIHasCoverPointCondition::TestCondition(FStateTreeExecutionContext& Context) const
 {
 	const FInstanceDataType& Data = Context.GetInstanceData(*this);
-	return IsValid(Data.Enemy) && IsValid(Data.Enemy->GetCoverPoint());
+	const APDRangedEnemyController* Controller = IsValid(Data.Enemy)
+		? Cast<APDRangedEnemyController>(Data.Enemy->GetController()) : nullptr;
+	return IsValid(Controller) && Controller->HasSelectedCover();
+}
+
+bool FPDAICoverSearchPendingCondition::TestCondition(FStateTreeExecutionContext& Context) const
+{
+	const FInstanceDataType& Data = Context.GetInstanceData(*this);
+	const APDRangedEnemyController* Controller = IsValid(Data.Enemy)
+		? Cast<APDRangedEnemyController>(Data.Enemy->GetController()) : nullptr;
+	return IsValid(Controller) && Controller->GetCoverSearchStatus() == EPDAICoverSearchStatus::Searching;
+}
+
+bool FPDAICoverSearchFailedCondition::TestCondition(FStateTreeExecutionContext& Context) const
+{
+	const FInstanceDataType& Data = Context.GetInstanceData(*this);
+	const APDRangedEnemyController* Controller = IsValid(Data.Enemy)
+		? Cast<APDRangedEnemyController>(Data.Enemy->GetController()) : nullptr;
+	return IsValid(Controller) && Controller->GetCoverSearchStatus() == EPDAICoverSearchStatus::Failed;
 }
 
 EStateTreeRunStatus FPDAICoverCycleTask::EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
 {
 	FInstanceDataType& Data = Context.GetInstanceData(*this);
-	const APDAICoverPoint* CoverPoint = IsValid(Data.Enemy) ? Data.Enemy->GetCoverPoint() : nullptr;
-	if (!IsValid(CoverPoint) || !Data.Enemy->HasAuthority()) return EStateTreeRunStatus::Failed;
-	Data.HideLocation = CoverPoint->GetHideLocation();
-	Data.FireLocation = CoverPoint->GetFireLocation();
+	const APDRangedEnemyController* Controller = IsValid(Data.Enemy)
+		? Cast<APDRangedEnemyController>(Data.Enemy->GetController()) : nullptr;
+	if (!IsValid(Controller) || !Controller->HasSelectedCover() || !Data.Enemy->HasAuthority()) return EStateTreeRunStatus::Failed;
+	Data.HideLocation = Controller->GetCoverHideLocation();
+	Data.FireLocation = Controller->GetCoverFireLocation();
 	return EStateTreeRunStatus::Running;
 }
 
@@ -297,12 +316,43 @@ void FPDAICoverCycleTask::ExitState(FStateTreeExecutionContext& Context, const F
 	}
 }
 
+EStateTreeRunStatus FPDAICoverRunSpeedTask::EnterState(FStateTreeExecutionContext& Context,
+	const FStateTreeTransitionResult& Transition) const
+{
+	FInstanceDataType& Data = Context.GetInstanceData(*this);
+	Data.SavedMovement.Reset();
+	if (!IsValid(Data.Enemy) || !Data.Enemy->HasAuthority()) return EStateTreeRunStatus::Failed;
+	UCharacterMovementComponent* Movement = Data.Enemy->GetCharacterMovement();
+	if (!IsValid(Movement)) return EStateTreeRunStatus::Failed;
+	Data.PreviousMaxWalkSpeed = Movement->MaxWalkSpeed;
+	Data.SavedMovement = Movement;
+	Movement->MaxWalkSpeed = FMath::Max(1.0f, Data.RunSpeed);
+	return EStateTreeRunStatus::Running;
+}
+
+void FPDAICoverRunSpeedTask::ExitState(FStateTreeExecutionContext& Context,
+	const FStateTreeTransitionResult& Transition) const
+{
+	FInstanceDataType& Data = Context.GetInstanceData(*this);
+	if (UCharacterMovementComponent* Movement = Data.SavedMovement.Get())
+	{
+		Movement->MaxWalkSpeed = Data.PreviousMaxWalkSpeed;
+	}
+	Data.SavedMovement.Reset();
+}
+
 static UPDWeaponMagazineComponent* GetEnemyMagazine(const APDRangedEnemy* Enemy);
 
 EStateTreeRunStatus FPDAICoverFireTask::EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
 {
 	FInstanceDataType& Data = Context.GetInstanceData(*this);
 	if (!IsValid(Data.Enemy)) return EStateTreeRunStatus::Failed;
+	// InPlace에서 이미 첫 연발을 마친 뒤 자동 탐색이 끝났다면 중복 사격을 건너뛴다.
+	if (Data.Enemy->HasCompletedOpeningBurst() && !Data.Enemy->IsCoverHoldActive())
+	{
+		Data.Enemy->SetCoverHold(true);
+		return EStateTreeRunStatus::Succeeded;
+	}
 	// 빈 탄창으로 시작한 경우 사격 구간을 건너뛰고 숨는 위치로 이동한다.
 	const UPDWeaponMagazineComponent* Magazine = GetEnemyMagazine(Data.Enemy);
 	if (IsValid(Magazine) && Magazine->GetCurrentMagazineAmmo() <= 0)
