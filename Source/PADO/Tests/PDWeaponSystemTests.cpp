@@ -1,6 +1,10 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
+#include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Engine/SkeletalMesh.h"
+#include "PADO/AbilitySystem/Fragment/PDApplyMontageHitLagFragment.h"
 #include "PADO/Item/Animation/PDAnimNotify_ReloadComplete.h"
 #include "PADO/Character/PDRecoilComponent.h"
 #include "PADO/Item/Trait/PDItemRecoilTrait.h"
@@ -3902,6 +3906,93 @@ bool FPDFireActionPelletValidationTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("단발 행동은 OnExecuteStart에서 이번 발 결과를 쓴다."), Single->ValidateWithActionContract(Error));
 	Single->ActionHooks[0].HookTag = TAG_PD_ActionHook_OnTrace;
 	TestFalse(TEXT("OnTrace는 Fire Action에만 있다."), Single->ValidateWithActionContract(Error));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDFireActionShotMontageTest,
+	"PADO.Item.Weapon.FireAction.ShotMontage",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDFireActionShotMontageTest::RunTest(const FString& Parameters)
+{
+	using namespace PDFireActionTests;
+	// 샘플 마네킹 메시와 같은 스켈레톤의 몽타주다. 재생되는지만 본다.
+	USkeletalMesh* MannequinMesh = LoadObject<USkeletalMesh>(nullptr,
+		TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple.SKM_Manny_Simple"));
+	UAnimMontage* Montage = LoadObject<UAnimMontage>(nullptr,
+		TEXT("/Game/Characters/Mannequins/Anims/Pistol/MM_Pistol_Fire_Montage.MM_Pistol_Fire_Montage"));
+	if (!TestNotNull(TEXT("마네킹 메시를 불러온다."), MannequinMesh) ||
+		!TestNotNull(TEXT("발사 몽타주를 불러온다."), Montage))
+	{
+		return false;
+	}
+
+	UPDItemDefinition* Definition = nullptr;
+	FFireRig Rig;
+	if (!TestTrue(TEXT("단발 총을 든다."), Rig.SetUp([&Definition](UObject* Outer)
+		{
+			Definition = MakeFireItemDefinition(Outer, 30, EPDFireMode::SemiAutomatic, 0.1f);
+			return Definition;
+		})))
+	{
+		Rig.TearDown();
+		return false;
+	}
+
+	UPDFireActionDefinition* Action = Cast<UPDFireActionDefinition>(Definition->UseAction.Get());
+	USkeletalMeshComponent* Body = Rig.Holder->GetMesh();
+	Body->SetSkeletalMesh(MannequinMesh);
+	Body->SetAnimInstanceClass(UAnimInstance::StaticClass());
+	UAnimInstance* Anim = Body->GetAnimInstance();
+	if (!TestNotNull(TEXT("Fire Action 정의가 있다."), Action) ||
+		!TestNotNull(TEXT("든 사람 메시에 애니메이션 인스턴스가 있다."), Anim))
+	{
+		Rig.TearDown();
+		return false;
+	}
+
+	// 칸이 비어 있으면 지금처럼 발만 나가고 아무것도 재생하지 않는다.
+	Rig.HeldItems->PressHeldItemUse();
+	Rig.HeldItems->ReleaseHeldItemUse();
+	TestEqual(TEXT("빈 칸으로도 발은 나간다."), Rig.ShotCount, 1);
+	TestFalse(TEXT("사용 몽타주가 비어 있으면 재생하지 않는다."), Anim->IsAnyMontagePlaying());
+
+	// 관찰자는 발 묶음을 받아 같은 연출 함수로 재생한다.
+	Action->ActionMontage.Montage = Montage;
+	UPDGA_FireAction::PresentShotBatch(
+		Rig.Holder->GetAbilitySystemComponent(),
+		Rig.MakeBatch(2, 1, nullptr));
+	TestTrue(TEXT("관찰자 경로는 발마다 사용 몽타주를 재생한다."), Anim->Montage_IsPlaying(Montage));
+
+	// 쏜 머신은 서버를 기다리지 않고 쏜 순간 재생한다. 새 인스턴스로 앞의 재생을 지운다.
+	Body->SetAnimInstanceClass(nullptr);
+	Body->SetAnimInstanceClass(UAnimInstance::StaticClass());
+	Anim = Body->GetAnimInstance();
+	if (!TestNotNull(TEXT("새 애니메이션 인스턴스가 있다."), Anim))
+	{
+		Rig.TearDown();
+		return false;
+	}
+	TestFalse(TEXT("새 인스턴스는 아무것도 재생하지 않는다."), Anim->IsAnyMontagePlaying());
+	AdvanceFrames(Rig.World, Frame60, 12);
+	Rig.HeldItems->PressHeldItemUse();
+	Rig.HeldItems->ReleaseHeldItemUse();
+	TestEqual(TEXT("발 간격이 지나 두 번째 발이 나간다."), Rig.ShotCount, 2);
+	TestTrue(TEXT("쏜 머신은 발마다 사용 몽타주를 재생한다."), Anim->Montage_IsPlaying(Montage));
+	Rig.TearDown();
+
+	// 발마다 연출로만 재생하므로 역경직이 늦출 Action Montage 태스크가 없다.
+	UPDFireActionDefinition* Checked = NewObject<UPDFireActionDefinition>();
+	Checked->ActionTargeting = NewObject<UPDAimLineTraceTargeting>(Checked);
+	Checked->ActionMontage.Montage = Montage;
+	FString Error;
+	TestTrue(TEXT("총에도 사용 몽타주를 넣을 수 있다."), Checked->ValidateWithActionContract(Error));
+	FPDActionHookStruct HitLagHook;
+	HitLagHook.HookTag = TAG_PD_ActionHook_OnFirstHit;
+	HitLagHook.Fragments.Add(NewObject<UPDApplyMontageHitLagFragment>(Checked));
+	Checked->ActionHooks.Add(MoveTemp(HitLagHook));
+	TestFalse(TEXT("총은 역경직을 쓸 수 없다."), Checked->ValidateWithActionContract(Error));
+	TestTrue(TEXT("거절 이유는 발마다 재생하는 사용 몽타주다."), Error.Contains(TEXT("Fire Action은 사용 몽타주")));
 	return true;
 }
 

@@ -2,7 +2,11 @@
 
 #include "AbilitySystemBlueprintLibrary.h"
 #include "AbilitySystemComponent.h"
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Engine/World.h"
+#include "GameFramework/Character.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerState.h"
 #include "GameplayAbilitySpec.h"
@@ -118,6 +122,28 @@ namespace PDFireAction
 				TAG_PD_ActionHook_OnFirstHit,
 				*FirstHitHook,
 				MakeTargetContext(Definition, BaseContext, Trace, *FirstHit));
+		}
+	}
+
+	/**
+	 * 아이템 사용 몽타주를 이 머신에서 한 발만큼 재생한다. 쏜 머신은 쏜 순간, 관찰자는
+	 * 발 묶음을 받았을 때 PresentShot이 부르므로 따로 복제하지 않는다. 재장전 몽타주처럼
+	 * 든 사람의 애니메이션 메시에서 재생한다.
+	 */
+	void PlayShotMontage(AActor* Shooter, const FPDActionMontageConfigStruct& MontageConfig)
+	{
+		const ACharacter* Character = Cast<ACharacter>(Shooter);
+		const USkeletalMeshComponent* Mesh = Character ? Character->GetMesh() : nullptr;
+		UAnimInstance* AnimInstance = Mesh ? Mesh->GetAnimInstance() : nullptr;
+		if (!AnimInstance || !IsValid(MontageConfig.Montage))
+		{
+			return;
+		}
+
+		if (AnimInstance->Montage_Play(MontageConfig.Montage, MontageConfig.PlayRate) > 0.0f &&
+			!MontageConfig.StartSection.IsNone())
+		{
+			AnimInstance->Montage_JumpToSection(MontageConfig.StartSection, MontageConfig.Montage);
 		}
 	}
 
@@ -670,6 +696,7 @@ void UPDGA_FireAction::PresentShot(
 	BaseContext.ExecutionScope = EPDActionExecutionScope::PresentationOnly;
 	BaseContext.ShotIndex = Shot.ShotIndex;
 
+	PDFireAction::PlayShotMontage(BaseContext.SourceActor, Definition.ActionMontage);
 	PDFireAction::ExecuteShotHooks(Definition, BaseContext, Shot, true);
 }
 
