@@ -15,6 +15,7 @@
 void UPDInventorySectionWidget::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
+	if (PDInventoryUI::UsesAuthoredInventory(this)) return;
 	Text_SectionName->RemoveFromParent();
 	Panel_Content->RemoveFromParent();
 	UVerticalBox* Layout = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("InventorySectionLayout"));
@@ -29,6 +30,7 @@ void UPDInventorySectionWidget::NativeOnInitialized()
 void UPDInventorySectionWidget::NativePreConstruct()
 {
 	Super::NativePreConstruct();
+	if (PDInventoryUI::UsesAuthoredInventory(this)) return;
 	const UPDUITheme& Theme = PDInventoryUI::GetTheme(this);
 	auto Font = Text_SectionName->GetFont();
 	Font.Size = Theme.BodyFontSize;

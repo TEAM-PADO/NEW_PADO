@@ -17,6 +17,7 @@
 void UPDInventoryContainerPanelWidget::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
+	if (PDInventoryUI::UsesAuthoredInventory(this)) return;
 	UScrollBox* Sections = WidgetTree->ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("InventorySectionsScroll"));
 	Sections->SetConsumeMouseWheel(EConsumeMouseWheel::WhenScrollingPossible);
 	Sections->SetAllowOverscroll(false);
@@ -27,6 +28,7 @@ void UPDInventoryContainerPanelWidget::NativeOnInitialized()
 void UPDInventoryContainerPanelWidget::NativePreConstruct()
 {
 	Super::NativePreConstruct();
+	if (PDInventoryUI::UsesAuthoredInventory(this)) return;
 	if (UBorder* Frame = Cast<UBorder>(WidgetTree->RootWidget))
 		PDInventoryLayout::ApplyPanelTheme(*Frame, *Text_PanelTitle, PDInventoryUI::GetTheme(this));
 }
@@ -45,6 +47,17 @@ void UPDInventoryContainerPanelWidget::AddSection(UWidget* Section)
 
 	// 세로 박스면 간격과 정렬을 맞춘다. 스크롤 박스 등 다른 컨테이너면 그냥 넣는다.
 	UPanelSlot* AddedSlot = Panel_Sections->AddChild(Section);
+	if (PDInventoryUI::UsesAuthoredInventory(this))
+	{
+		if (UVerticalBoxSlot* SectionSlot = Cast<UVerticalBoxSlot>(AddedSlot))
+		{
+			SectionSlot->SetPadding(FMargin(0, 5));
+			SectionSlot->SetHorizontalAlignment(HAlign_Left);
+			SectionSlot->SetVerticalAlignment(VAlign_Top);
+			SectionSlot->SetSize(FSlateChildSize(ESlateSizeRule::Automatic));
+		}
+		return;
+	}
 	const float Spacing = GetDefault<UPDInventoryUISettings>()->SectionSpacing;
 	if (UVerticalBoxSlot* SectionSlot = Cast<UVerticalBoxSlot>(AddedSlot))
 	{

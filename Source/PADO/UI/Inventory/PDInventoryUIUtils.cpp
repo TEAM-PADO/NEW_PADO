@@ -21,10 +21,22 @@
 #include "PADO/Item/Trait/PDItemMagazineTrait.h"
 #include "UI/Common/PDUITheme.h"
 #include "UI/Inventory/PDInventoryUISettings.h"
+#include "UI/Inventory/PDInventoryScreenWidget.h"
 #include "UI/PDUISettings.h"
 
 namespace PDInventoryUI
 {
+	bool UsesAuthoredInventory(const UObject* Object)
+	{
+		for (const UObject* Outer = Object; Outer; Outer = Outer->GetOuter())
+		{
+			if (const UUserWidget* Widget = Cast<UUserWidget>(Outer))
+			{
+				if (Widget->IsA<UPDInventoryScreenWidget>() || Widget->GetClass()->GetPathName().StartsWith(TEXT("/Game/PADO/UI/Inventory/"))) return true;
+			}
+		}
+		return false;
+	}
 	const TCHAR* const TextTableId = TEXT("/Game/PADO/UI/Localization/ST_Inventory.ST_Inventory");
 
 	namespace
@@ -80,7 +92,7 @@ namespace PDInventoryUI
 			Border.SetBrushColor(Color);
 		}
 
-		void PaintText(UTextBlock& TextBlock, const UPDUITheme& Theme, const ETextRole Role)
+		void PaintText(UTextBlock& TextBlock, const UPDUITheme& Theme, const ETextRole Role, const bool bAuthoredInventory)
 		{
 			const bool bTitle = Role == ETextRole::Title || Role == ETextRole::FontOnlyLabel;
 			const bool bSmall = Role == ETextRole::Small || Role == ETextRole::Muted || Role == ETextRole::FontOnlySmall;
@@ -92,7 +104,7 @@ namespace PDInventoryUI
 				Font.FontObject = Family.FontObject;
 				Font.TypefaceFontName = Family.TypefaceFontName;
 			}
-			Font.Size = Role == ETextRole::Heading ? Theme.BodyFontSize + 4 : Role == ETextRole::Muted ? FMath::Max(14, Theme.BodyFontSize - 2) : bSmall ? GetSmallFontSize(Theme) : bTitle ? GetLabelFontSize(Theme) : Theme.BodyFontSize;
+			Font.Size = !bAuthoredInventory && Role == ETextRole::Heading ? Theme.BodyFontSize + 4 : !bAuthoredInventory && Role == ETextRole::Muted ? FMath::Max(14, Theme.BodyFontSize - 2) : bSmall ? GetSmallFontSize(Theme) : bTitle ? GetLabelFontSize(Theme) : Theme.BodyFontSize;
 			TextBlock.SetFont(Font);
 
 			switch (Role)
@@ -112,8 +124,15 @@ namespace PDInventoryUI
 			}
 		}
 
-		ETextRole GetTextRole(const FString& Name, const bool bInButton)
+		ETextRole GetTextRole(const FString& Name, const bool bInButton, const bool bAuthoredInventory)
 		{
+			if (bAuthoredInventory)
+			{
+				if (Name == TEXT("Text_PanelTitle") || bInButton) return ETextRole::Title;
+				if (Name == TEXT("Text_SectionName") || Name == TEXT("Text_SlotName") || Name == TEXT("Text_Desc") || Name == TEXT("Text_Stats") || Name == TEXT("Text_Enchants") || Name == TEXT("Text_Buy") || Name == TEXT("Text_Sell")) return ETextRole::Muted;
+				if (Name == TEXT("Text_Rarity")) return ETextRole::Accent;
+				if (Name == TEXT("Text_Name")) return ETextRole::FontOnlyLabel;
+			}
 			if (Name == TEXT("Text_Name") || Name == TEXT("Text_PanelTitle")) return ETextRole::Heading;
 			if (bInButton || Name == TEXT("Text_SectionName") || Name == TEXT("Text_SlotName")) return ETextRole::Body;
 			if (Name == TEXT("Text_Desc")
@@ -192,6 +211,7 @@ namespace PDInventoryUI
 
 	const UPDUITheme& GetTheme(const UWidget* Widget)
 	{
+		if (UsesAuthoredInventory(Widget)) return *UPDUITheme::Resolve(Widget);
 		if (const UPDUITheme* InventoryTheme = GetDefault<UPDInventoryUISettings>()->Theme.LoadSynchronous()) return *InventoryTheme;
 		return *UPDUITheme::Resolve(Widget);
 	}
@@ -235,7 +255,8 @@ namespace PDInventoryUI
 		}
 
 		const UPDUITheme& Theme = GetTheme(&Widget);
-		Widget.WidgetTree->ForEachWidget([&Theme](UWidget* Child)
+		const bool bAuthoredInventory = UsesAuthoredInventory(&Widget);
+		Widget.WidgetTree->ForEachWidget([&Theme, bAuthoredInventory](UWidget* Child)
 		{
 			const FString Name = Child->GetName();
 			if (UBorder* Border = Cast<UBorder>(Child))
@@ -269,7 +290,7 @@ namespace PDInventoryUI
 			else if (UTextBlock* TextBlock = Cast<UTextBlock>(Child))
 			{
 				const bool bInButton = TextBlock->GetParent() && TextBlock->GetParent()->IsA<UButton>();
-				PaintText(*TextBlock, Theme, GetTextRole(Name, bInButton));
+				PaintText(*TextBlock, Theme, GetTextRole(Name, bInButton, bAuthoredInventory), bAuthoredInventory);
 			}
 		});
 	}

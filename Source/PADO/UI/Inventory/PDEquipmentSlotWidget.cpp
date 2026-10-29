@@ -24,6 +24,11 @@
 void UPDEquipmentSlotWidget::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
+	if (PDInventoryUI::UsesAuthoredInventory(this))
+	{
+		SetItem(nullptr, false);
+		return;
+	}
 	if (auto* AuthoredSize = Cast<USizeBox>(GetWidgetFromName(TEXT("EquipmentSlotSize"))))
 	{
 		SlotSize = AuthoredSize;
@@ -65,6 +70,11 @@ void UPDEquipmentSlotWidget::NativePreConstruct()
 {
 	// 테마가 이름표를 기본 색으로 칠하므로 손에 든 칸 강조를 다시 얹는다.
 	Super::NativePreConstruct();
+	if (PDInventoryUI::UsesAuthoredInventory(this))
+	{
+		RefreshLabelColor();
+		return;
+	}
 	const UPDUITheme& Theme = PDInventoryUI::GetTheme(this);
 	FSlateBrush CellBrush;
 	CellBrush.DrawAs = ESlateBrushDrawType::RoundedBox;
@@ -86,6 +96,7 @@ void UPDEquipmentSlotWidget::NativePreConstruct()
 
 void UPDEquipmentSlotWidget::SetCellSize(const float CellSize)
 {
+	if (PDInventoryUI::UsesAuthoredInventory(this)) return;
 	LayoutCellSize = CellSize;
 	if (SlotSize)
 	{
@@ -140,7 +151,7 @@ void UPDEquipmentSlotWidget::SetItem(const FPDItemInstance* InItem, const bool b
 		}
 		Text_ItemName->SetText(ItemText);
 		// 아이콘이 아직 없는 장비도 이름으로 착용 상태를 읽을 수 있다.
-		Text_ItemName->SetVisibility(UPDInventoryComponent::IsWeaponSlot(EquipmentSlot) || !Definition || !Definition->Icon.Get()
+		if (!PDInventoryUI::UsesAuthoredInventory(this)) Text_ItemName->SetVisibility(UPDInventoryComponent::IsWeaponSlot(EquipmentSlot) || !Definition || !Definition->Icon.Get()
 			? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	}
 
@@ -178,6 +189,11 @@ void UPDEquipmentSlotWidget::RefreshLabel()
 void UPDEquipmentSlotWidget::RestoreSlotColor()
 {
 	const UPDUITheme& Theme = PDInventoryUI::GetTheme(this);
+	if (PDInventoryUI::UsesAuthoredInventory(this))
+	{
+		Border_Slot->SetBrushColor(PDInventoryUI::GetBodyColor(Theme));
+		return;
+	}
 	FSlateBrush Brush = Border_Slot->Background;
 	Brush.OutlineSettings.Width = bHeld || IsHovered() ? 2.f : 1.f;
 	Brush.OutlineSettings.Color = bHeld ? Theme.Accent : IsHovered() ? Theme.Foreground : Theme.Line;

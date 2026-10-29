@@ -35,6 +35,7 @@ void UPDEquipmentPanelWidget::NativeOnInitialized()
 
 	Slot_PrimaryWeapon->Configure(0, PDInventoryUI::GetText(TEXT("Equipment.Primary")));
 	Slot_SecondaryWeapon->Configure(1, PDInventoryUI::GetText(TEXT("Equipment.Secondary")));
+	if (PDInventoryUI::UsesAuthoredInventory(this)) return;
 
 	if (GetWidgetFromName(TEXT("EquipmentSafePocketHost")))
 	{
@@ -65,6 +66,7 @@ void UPDEquipmentPanelWidget::SetSafePocketContent(UWidget* Content)
 void UPDEquipmentPanelWidget::NativePreConstruct()
 {
 	Super::NativePreConstruct();
+	if (PDInventoryUI::UsesAuthoredInventory(this)) return;
 	if (Text_PanelTitle)
 		if (UBorder* Frame = GetWidgetFromName(TEXT("EquipmentAuthoredFrame")) ? Cast<UBorder>(GetWidgetFromName(TEXT("EquipmentAuthoredFrame"))) : Cast<UBorder>(WidgetTree->RootWidget))
 			PDInventoryLayout::ApplyPanelTheme(*Frame, *Text_PanelTitle, PDInventoryUI::GetTheme(this));

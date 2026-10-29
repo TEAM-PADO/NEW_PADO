@@ -265,7 +265,9 @@ TSubclassOf<UPDInventoryItemWidget> UPDInventorySlotGridWidget::PrepareRefresh(
 	}
 	ItemWidgets.Reset();
 
-	const TSubclassOf<UPDInventoryItemWidget> ItemClass = GetDefault<UPDInventoryUISettings>()->ItemWidgetClass.LoadSynchronous();
+	const TSubclassOf<UPDInventoryItemWidget> ItemClass = PDInventoryUI::UsesAuthoredInventory(this)
+		? LoadClass<UPDInventoryItemWidget>(nullptr, TEXT("/Game/PADO/UI/Inventory/WBP_InventoryItem.WBP_InventoryItem_C"))
+		: GetDefault<UPDInventoryUISettings>()->ItemWidgetClass.LoadSynchronous();
 	if (!ItemClass)
 	{
 		UE_LOG(LogPDUI, Warning, TEXT("Inventory item widget class is not set. Check Project Settings > Game > PADO Inventory UI."));
@@ -280,14 +282,15 @@ UPDInventoryItemWidget* UPDInventorySlotGridWidget::AddItemTile(
 	const int32 DisplayIndex)
 {
 	UPDInventoryItemWidget* ItemWidget = CreateWidget<UPDInventoryItemWidget>(this, ItemClass);
-	ItemWidget->Setup(Screen.Get(), Item, SlotIndex, PDInventoryUI::GetSlotPaintSize(CellSize));
+	const float PaintSize = PDInventoryUI::UsesAuthoredInventory(this) ? CellSize : PDInventoryUI::GetSlotPaintSize(CellSize);
+	ItemWidget->Setup(Screen.Get(), Item, SlotIndex, PaintSize);
 	ItemWidget->OnExternalDrag = ExternalDrag;
 	ItemWidget->OnExternalDoubleClick = ExternalDoubleClick;
 	ItemWidget->OnExternalClick = ExternalClick;
 
 	UCanvasPanelSlot* ItemSlot = Canvas_Items->AddChildToCanvas(ItemWidget);
 	ItemSlot->SetPosition(GetSlotPosition(DisplayIndex != INDEX_NONE ? DisplayIndex : SlotIndex - SlotOffset));
-	ItemSlot->SetSize(FVector2D(PDInventoryUI::GetSlotPaintSize(CellSize)));
+	ItemSlot->SetSize(FVector2D(PaintSize));
 	ItemSlot->SetZOrder(1);
 	ItemWidgets.Add(ItemWidget);
 	return ItemWidget;
@@ -328,14 +331,16 @@ void UPDInventorySlotGridWidget::EnsureCells(const int32 InSlotCount)
 	BuiltColumns = Columns;
 	BuiltCellSize = CellSize;
 
-	const TSubclassOf<UPDInventoryCellWidget> CellClass = GetDefault<UPDInventoryUISettings>()->CellWidgetClass.LoadSynchronous();
+	const TSubclassOf<UPDInventoryCellWidget> CellClass = PDInventoryUI::UsesAuthoredInventory(this)
+		? LoadClass<UPDInventoryCellWidget>(nullptr, TEXT("/Game/PADO/UI/Inventory/WBP_InventoryCell.WBP_InventoryCell_C"))
+		: GetDefault<UPDInventoryUISettings>()->CellWidgetClass.LoadSynchronous();
 	if (!CellClass)
 	{
 		UE_LOG(LogPDUI, Warning, TEXT("Inventory cell widget class is not set. Empty slots are not drawn."));
 		return;
 	}
 
-	const FVector2D CellPaintSize(PDInventoryUI::GetSlotPaintSize(CellSize));
+	const FVector2D CellPaintSize(PDInventoryUI::UsesAuthoredInventory(this) ? FMath::Max(CellSize - 1.f, 1.f) : PDInventoryUI::GetSlotPaintSize(CellSize));
 	for (int32 SlotIndex = 0; SlotIndex < InSlotCount; ++SlotIndex)
 	{
 		UPDInventoryCellWidget* Cell = CreateWidget<UPDInventoryCellWidget>(this, CellClass);
@@ -432,7 +437,7 @@ void UPDInventorySlotGridWidget::UpdatePreview(
 		? OwnerScreen->CanDropOnContainerSlot(Operation, SlotIndex, InDragDropEvent.IsControlDown())
 		: OwnerScreen->CanDropOnInventorySlot(Operation, SlotIndex, InDragDropEvent.IsControlDown());
 	PreviewSlot->SetPosition(GetSlotPosition(SlotIndex - SlotOffset));
-	PreviewSlot->SetSize(FVector2D(PDInventoryUI::GetSlotPaintSize(CellSize)));
+	PreviewSlot->SetSize(FVector2D(PDInventoryUI::UsesAuthoredInventory(this) ? CellSize : PDInventoryUI::GetSlotPaintSize(CellSize)));
 	Image_Preview->SetColorAndOpacity(PDInventoryUI::GetDropColor(PDInventoryUI::GetTheme(this), bValid, true));
 	Image_Preview->SetVisibility(ESlateVisibility::HitTestInvisible);
 }

@@ -170,6 +170,11 @@ void UPDInventoryItemWidget::SetStashState()
 void UPDInventoryItemWidget::RefreshBackground()
 {
 	const UPDUITheme& Theme = PDInventoryUI::GetTheme(this);
+	if (PDInventoryUI::UsesAuthoredInventory(this))
+	{
+		Border_Background->SetBrushColor(bSelected ? FLinearColor::LerpUsingHSV(ItemColor, Theme.Accent, .5f) : ItemColor);
+		return;
+	}
 	FSlateBrush Brush = Border_Background->Background;
 	Brush.OutlineSettings.Width = bSelected || IsHovered() || bPreviewHovered ? 2.f : 1.f;
 	Brush.OutlineSettings.Color = bSelected ? Theme.Accent : IsHovered() || bPreviewHovered ? Theme.Foreground : Theme.Line;
