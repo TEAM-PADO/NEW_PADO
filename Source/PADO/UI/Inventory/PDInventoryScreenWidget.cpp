@@ -5,16 +5,8 @@
 #include "AbilitySystemGlobals.h"
 #include "Blueprint/SlateBlueprintLibrary.h"
 #include "Blueprint/WidgetLayoutLibrary.h"
-#include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
-#include "Components/Button.h"
-#include "Components/EditableTextBox.h"
-#include "Components/HorizontalBox.h"
-#include "Components/HorizontalBoxSlot.h"
 #include "Components/TextBlock.h"
-#include "Components/VerticalBox.h"
-#include "Components/VerticalBoxSlot.h"
-#include "UI/Common/PDUITheme.h"
 #include "Engine/LocalPlayer.h"
 #include "GameFramework/PlayerController.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
@@ -141,17 +133,22 @@ void UPDInventoryScreenWidget::NativeOnInitialized()
 		ExternalGrid = CreateWidget<UPDInventorySlotGridWidget>(this, GridClass);
 		ExternalGrid->SetScreen(this);
 		ExternalGrid->SetColumnOverride(Presentation.GridColumns);
-		// 창고일 때만 격자 위에 검색 줄과 탭 줄을 보인다. 상자·시체에서는 접어 둔다.
-		BuildStashSearch();
-		StashTabs = CreateWidget<UPDStashPageTabsWidget>(this, UPDStashPageTabsWidget::StaticClass());
-		StashTabs->SetKeyHints(Settings->StashPreviousPageKey, Settings->StashNextPageKey);
-		StashTabs->OnPageChosen.AddUObject(this, &ThisClass::SetStashPage);
-		StashTabs->SetVisibility(ESlateVisibility::Collapsed);
-		UVerticalBox* ExternalContent = WidgetTree->ConstructWidget<UVerticalBox>();
-		ExternalContent->AddChildToVerticalBox(StashSearchRow)->SetPadding(FMargin(0.0f, 0.0f, 0.0f, 8.0f));
-		ExternalContent->AddChildToVerticalBox(StashTabs)->SetPadding(FMargin(0.0f, 0.0f, 0.0f, 8.0f));
-		ExternalContent->AddChildToVerticalBox(ExternalGrid);
-		ExternalSection->SetContent(ExternalContent);
+		// C++는 기존 격자와 동작만 연결한다. 검색·탭·간격은 공통 WBP가 소유한다.
+		if (const auto ControlsClass = Settings->StashControlsClass.LoadSynchronous())
+		{
+			StashTabs = CreateWidget<UPDStashPageTabsWidget>(this, ControlsClass);
+			StashTabs->SetKeyHints(Settings->StashPreviousPageKey, Settings->StashNextPageKey);
+			StashTabs->OnPageChosen.AddUObject(this, &ThisClass::SetStashPage);
+			StashTabs->OnSearchChanged.AddUObject(this, &ThisClass::HandleStashSearchChanged);
+			StashTabs->OnSortRequested.AddUObject(this, &ThisClass::HandleStashSortClicked);
+			StashTabs->SetGridContent(ExternalGrid);
+			ExternalSection->SetContent(StashTabs);
+		}
+		else
+		{
+			UE_LOG(LogPDUI, Error, TEXT("StashControlsClass is missing. Assign WBP_StashControls in PADO Inventory UI settings."));
+			ExternalSection->SetContent(ExternalGrid);
+		}
 		Widget_ExternalInventory->AddSection(ExternalSection);
 	}
 }
@@ -249,7 +246,7 @@ FReply UPDInventoryScreenWidget::NativeOnPreviewKeyDown(const FGeometry& InGeome
 	// 버튼(창고 정렬 등)에 초점이 있으면 Tab은 초점 이동으로 먼저 쓰여 화면까지 오지 않는다.
 	// 닫기 키는 버튼까지 내려가기 전에 받는다. 검색칸에 입력하는 동안에는 글자로 둔다.
 	const FKey Key = InKeyEvent.GetKey();
-	const bool bTyping = StashSearchBox && (StashSearchBox->HasKeyboardFocus() || StashSearchBox->HasFocusedDescendants());
+	const bool bTyping = StashTabs && StashTabs->IsSearchFocused();
 	if ((Key == EKeys::Tab || Key == EKeys::I) && !bTyping)
 	{
 		if (!InKeyEvent.IsRepeat())
@@ -521,10 +518,7 @@ void UPDInventoryScreenWidget::RefreshStashPanel()
 			FText::AsNumber(Stash.GetUsedSlotCount()),
 			FText::AsNumber(Stash.GetSlotCapacity())));
 	}
-	if (StashSearchRow)
-	{
-		StashSearchRow->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
-	}
+	if (StashTabs) StashTabs->SetSearchEnabled(true);
 
 	// 검색 중에는 모든 탭에서 찾아 앞에 모아 그린다. 아니면 고른 탭의 칸만 그린다.
 	const bool bSearching = !StashFilter.TrimStartAndEnd().IsEmpty();
@@ -538,20 +532,14 @@ void UPDInventoryScreenWidget::RefreshStashPanel()
 	if (bSearching)
 	{
 		const int32 Matches = ExternalGrid->RefreshStash(*Inventory, GetCellSize(), StashFilter);
-		if (StashSearchCount)
-		{
-			StashSearchCount->SetText(FText::Format(PDInventoryUI::GetText(TEXT("Stash.SearchCount")), FText::AsNumber(Matches)));
-		}
+		if (StashTabs) StashTabs->SetSearchCount(FText::Format(PDInventoryUI::GetText(TEXT("Stash.SearchCount")), FText::AsNumber(Matches)));
 		return;
 	}
 	int32 First = 0;
 	int32 Count = 0;
 	UPDStashPageTabsWidget::GetPageRange(*Inventory, StashPage, First, Count);
 	ExternalGrid->RefreshStashPage(*Inventory, GetCellSize(), First, Count);
-	if (StashSearchCount)
-	{
-		StashSearchCount->SetText(FText::GetEmpty());
-	}
+	if (StashTabs) StashTabs->SetSearchCount(FText::GetEmpty());
 }
 
 void UPDInventoryScreenWidget::SetStashPage(const int32 Page)
@@ -586,53 +574,6 @@ bool UPDInventoryScreenWidget::MoveStashPage(const int32 Step)
 	return true;
 }
 
-void UPDInventoryScreenWidget::BuildStashSearch()
-{
-	const UPDUITheme* Theme = UPDUITheme::Resolve(this);
-	UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>();
-
-	StashSearchBox = WidgetTree->ConstructWidget<UEditableTextBox>();
-	StashSearchBox->SetHintText(PDInventoryUI::GetText(TEXT("Stash.SearchHint")));
-	FEditableTextBoxStyle Style = StashSearchBox->GetWidgetStyle();
-	Style.BackgroundImageNormal.TintColor = Theme->Surface;
-	Style.BackgroundImageHovered.TintColor = Theme->Surface;
-	Style.BackgroundImageFocused.TintColor = Theme->Surface;
-	Style.ForegroundColor = Theme->Foreground;
-	Style.TextStyle.Font.Size = PDInventoryUI::GetLabelFontSize(*Theme);
-	StashSearchBox->SetWidgetStyle(Style);
-	StashSearchBox->OnTextChanged.AddDynamic(this, &ThisClass::HandleStashSearchChanged);
-	Row->AddChildToHorizontalBox(StashSearchBox)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-
-	StashSearchCount = WidgetTree->ConstructWidget<UTextBlock>();
-	FSlateFontInfo CountFont = StashSearchCount->GetFont();
-	CountFont.Size = PDInventoryUI::GetSmallFontSize(*Theme);
-	StashSearchCount->SetFont(CountFont);
-	StashSearchCount->SetColorAndOpacity(Theme->Muted);
-	UHorizontalBoxSlot* CountSlot = Row->AddChildToHorizontalBox(StashSearchCount);
-	CountSlot->SetPadding(FMargin(8.0f, 0.0f, 0.0f, 0.0f));
-	CountSlot->SetVerticalAlignment(VAlign_Center);
-
-	StashSortButton = WidgetTree->ConstructWidget<UButton>();
-	FButtonStyle ButtonStyle = StashSortButton->GetStyle();
-	ButtonStyle.Normal.TintColor = FSlateColor(Theme->Surface);
-	ButtonStyle.Hovered.TintColor = FSlateColor(Theme->Accent);
-	ButtonStyle.Pressed.TintColor = FSlateColor(Theme->Accent);
-	StashSortButton->SetStyle(ButtonStyle);
-	UTextBlock* SortLabel = WidgetTree->ConstructWidget<UTextBlock>();
-	SortLabel->SetText(PDInventoryUI::GetText(TEXT("Stash.Sort")));
-	FSlateFontInfo SortFont = SortLabel->GetFont();
-	SortFont.Size = PDInventoryUI::GetLabelFontSize(*Theme);
-	SortLabel->SetFont(SortFont);
-	SortLabel->SetColorAndOpacity(Theme->Foreground);
-	StashSortButton->SetContent(SortLabel);
-	StashSortButton->OnClicked.AddDynamic(this, &ThisClass::HandleStashSortClicked);
-	UHorizontalBoxSlot* SortSlot = Row->AddChildToHorizontalBox(StashSortButton);
-	SortSlot->SetPadding(FMargin(8.0f, 0.0f, 0.0f, 0.0f));
-	SortSlot->SetVerticalAlignment(VAlign_Center);
-
-	Row->SetVisibility(ESlateVisibility::Collapsed);
-	StashSearchRow = Row;
-}
 
 void UPDInventoryScreenWidget::HandleStashSearchChanged(const FText& Text)
 {
@@ -656,21 +597,16 @@ void UPDInventoryScreenWidget::HandleStashSortClicked()
 void UPDInventoryScreenWidget::ResetStashSearch()
 {
 	StashColumnsScreenWidth = -1.0f;
-	if (StashSearchRow)
-	{
-		StashSearchRow->SetVisibility(ESlateVisibility::Collapsed);
-	}
 	if (StashTabs)
 	{
-		StashTabs->SetVisibility(ESlateVisibility::Collapsed);
+		StashTabs->SetSearchEnabled(false);
+		StashTabs->SetPages(1, 0);
+		StashTabs->SetSearchCount(FText::GetEmpty());
 	}
 	if (!StashFilter.IsEmpty())
 	{
 		StashFilter.Reset();
-		if (StashSearchBox)
-		{
-			StashSearchBox->SetText(FText::GetEmpty());
-		}
+		if (StashTabs) StashTabs->SetSearchText(FText::GetEmpty());
 	}
 }
 
@@ -1665,7 +1601,8 @@ void UPDInventoryScreenWidget::AskQuantity(
 	TSubclassOf<UPDQuantityDialogWidget> DialogClass = GetDefault<UPDInventoryUISettings>()->QuantityDialogClass.LoadSynchronous();
 	if (!DialogClass)
 	{
-		DialogClass = UPDQuantityDialogWidget::StaticClass();
+		UE_LOG(LogPDUI, Error, TEXT("QuantityDialogClass is missing. Assign WBP_QuantityDialog in PADO Inventory UI settings."));
+		return;
 	}
 
 	UPDQuantityDialogWidget* Dialog = UISubsystem

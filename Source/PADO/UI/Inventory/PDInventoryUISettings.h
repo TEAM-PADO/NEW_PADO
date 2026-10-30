@@ -13,6 +13,7 @@ class UPDInventorySlotGridWidget;
 class UPDItemActionMenuWidget;
 class UPDItemTooltipWidget;
 class UPDQuantityDialogWidget;
+class UPDStashPageTabsWidget;
 class UPDUITheme;
 class UPDInventoryPresentation;
 
@@ -39,6 +40,10 @@ public:
 	/** 나누기·버리기 수량 입력창이다. Modal 레이어에 올린다. */
 	UPROPERTY(Config, EditAnywhere, Category = "Widgets")
 	TSoftClassPtr<UPDQuantityDialogWidget> QuantityDialogClass;
+
+	/** 메인/NPC가 함께 쓰는 검색·정렬·페이지 줄이다. 모양은 이 WBP에서 편집한다. */
+	UPROPERTY(Config, EditAnywhere, Category = "Widgets")
+	TSoftClassPtr<UPDStashPageTabsWidget> StashControlsClass;
 
 	/** NPC 거래 창의 창고 탭 한 쪽에 표시할 칸 수다. */
 	UPROPERTY(Config, EditAnywhere, Category = "Layout", meta = (ClampMin = "1"))

@@ -4,6 +4,8 @@
 #include "NativeGameplayTags.h"
 #include "Character/PDPlayerState.h"
 #include "Blueprint/WidgetTree.h"
+#include "CommonButtonBase.h"
+#include "Components/Button.h"
 #include "Blueprint/WidgetBlueprintGeneratedClass.h"
 #include "Components/CanvasPanel.h"
 #include "Engine/LocalPlayer.h"
@@ -280,8 +282,15 @@ bool FPDSafePocketUITest::RunTest(const FString& Parameters)
 			const UWidgetTree* Template = Class->GetWidgetTreeArchetype();
 			if (Template && Template->RootWidget && Widget->WidgetTree && Widget->WidgetTree->RootWidget)
 			{
-				TestEqual(TEXT("Inventory keeps the authored UMG root name"), Widget->WidgetTree->RootWidget->GetFName(), Template->RootWidget->GetFName());
-				TestTrue(TEXT("Inventory keeps the authored UMG root class"), Widget->WidgetTree->RootWidget->GetClass() == Template->RootWidget->GetClass());
+				UWidget* AuthoredRoot = Widget->WidgetTree->RootWidget;
+				// CommonUI wraps authored content in its internal input button at runtime.
+				if (Widget->IsA<UCommonButtonBase>())
+					if (const auto* InputButton = Cast<UButton>(AuthoredRoot)) AuthoredRoot = InputButton->GetContent();
+				if (TestNotNull(TEXT("Authored content remains attached"), AuthoredRoot))
+				{
+					TestEqual(TEXT("Inventory keeps the authored UMG root name"), AuthoredRoot->GetFName(), Template->RootWidget->GetFName());
+					TestTrue(TEXT("Inventory keeps the authored UMG root class"), AuthoredRoot->GetClass() == Template->RootWidget->GetClass());
+				}
 			}
 		}
 		if (Widget->WidgetTree) Widget->WidgetTree->ForEachWidget([&](UWidget* Child)

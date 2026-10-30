@@ -3,75 +3,103 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Components/Button.h"
 #include "InputCoreTypes.h"
 #include "UI/Common/PDUserWidget.h"
 #include "PDStashPageTabsWidget.generated.h"
 
-class UButton;
 class UHorizontalBox;
+class UNamedSlot;
+class UTextBlock;
+class UEditableTextBox;
+class UPDButtonBase;
 class UPDInputKeyWidget;
 class UPDInventoryComponent;
 
 DECLARE_MULTICAST_DELEGATE_OneParam(FPDStashPageChosen, int32 /*Page*/);
+DECLARE_MULTICAST_DELEGATE_OneParam(FPDStashSearchChanged, const FText& /*Query*/);
+
+/** WBP 안의 탭 원형. 숫자와 선택 상태만 바꾸고 글꼴·간격·모양은 원형에서 복제한다. */
+UCLASS()
+class PADO_API UPDStashPageTabButton : public UButton
+{
+	GENERATED_BODY()
+public:
+	UPROPERTY(EditAnywhere, Category = "PADO|Stash")
+	FButtonStyle SelectedStyle;
+	void SetPage(int32 InPage);
+	void SetPageSelected(bool bSelected);
+	FPDStashPageChosen OnPageClicked;
+
+private:
+	UFUNCTION() void HandleClicked();
+	int32 Page = 0;
+	FButtonStyle AuthoredStyle;
+	bool bCapturedStyle = false;
+};
 
 /**
- * 창고 탭 줄([1][2][3][4])이다. 창고를 StashPageSize칸씩 나눈 한 쪽이 탭 하나이고, 창고가 커지면 탭이 늘어난다.
- * 인벤토리 화면과 NPC 창이 같이 쓴다. 탭을 누르면 OnPageChosen을 알리고, 그 쪽을 그리는 것은 쓰는 쪽이 한다.
- * 이전·다음 탭 키 안내를 양끝에 둘 수 있다(인벤토리 화면의 Q·E). 탭이 하나뿐이면 줄을 숨긴다.
+ * 메인/NPC가 공유하는 창고 검색·정렬·페이지 제어다. 기존 클래스명을 유지한다.
+ * WBP_StashControls가 계층·배치·스타일을 소유하고 C++는 문구와 상태·입력만 연결한다.
+ * 검색은 메인에서만 켜며, NPC는 같은 WBP의 탭 줄만 쓴다.
  */
-UCLASS()
+UCLASS(Blueprintable)
 class PADO_API UPDStashPageTabsWidget : public UPDUserWidget
 {
 	GENERATED_BODY()
-
 public:
-	/** 창고 칸 수에 맞는 탭 수다(StashPageSize칸씩 올림, 최소 1). */
 	static int32 GetPageCount(const UPDInventoryComponent& Inventory);
-
-	/** 탭 하나가 그리는 창고 칸 범위다. 범위 밖 탭은 가까운 끝 탭으로 맞춘다. */
 	static void GetPageRange(const UPDInventoryComponent& Inventory, int32 Page, int32& OutFirstSlot, int32& OutCount);
-
-	/** 이전·다음 탭 키 안내를 양끝에 보인다. */
 	void SetKeyHints(const FKey& PreviousKey, const FKey& NextKey);
-
-	/** 탭 수와 고른 탭을 맞춘다. 탭 수가 같으면 버튼을 다시 만들지 않는다. */
 	void SetPages(int32 PageCount, int32 SelectedPage);
-
-	/** 끄면 탭을 누를 수 없고 고른 탭 표시도 없다(창고 검색 중에는 모든 탭에서 찾는다). */
 	void SetTabsEnabled(bool bEnabled);
+	void SetSearchEnabled(bool bEnabled);
+	void SetSearchText(const FText& Text);
+	void SetSearchCount(const FText& Text);
+	bool IsSearchFocused() const;
+	void SetGridContent(UWidget* Content);
 
 	int32 GetPageCountShown() const { return PageCount; }
 	int32 GetSelectedPage() const { return SelectedPage; }
 	bool AreTabsEnabled() const { return bTabsEnabled; }
-
 	FPDStashPageChosen OnPageChosen;
+	FPDStashSearchChanged OnSearchChanged;
+	FSimpleMulticastDelegate OnSortRequested;
 
 protected:
-	virtual TSharedRef<SWidget> RebuildWidget() override;
+	virtual void NativeOnInitialized() override;
+	virtual void NativePreConstruct() override;
+
+	UPROPERTY(meta = (BindWidget)) TObjectPtr<UWidget> SearchRow;
+	UPROPERTY(meta = (BindWidget)) TObjectPtr<UEditableTextBox> SearchBox;
+	UPROPERTY(meta = (BindWidget)) TObjectPtr<UTextBlock> SearchCount;
+	UPROPERTY(meta = (BindWidget)) TObjectPtr<UPDButtonBase> SortButton;
+	UPROPERTY(meta = (BindWidget)) TObjectPtr<UWidget> PageRow;
+	UPROPERTY(meta = (BindWidget)) TObjectPtr<UWidget> PageGridSpacing;
+	UPROPERTY(meta = (BindWidget)) TObjectPtr<UHorizontalBox> TabRow;
+	UPROPERTY(meta = (BindWidget)) TObjectPtr<UPDStashPageTabButton> TabTemplate;
+	UPROPERTY(meta = (BindWidget)) TObjectPtr<UPDInputKeyWidget> PreviousHint;
+	UPROPERTY(meta = (BindWidget)) TObjectPtr<UPDInputKeyWidget> NextHint;
+	UPROPERTY(meta = (BindWidget)) TObjectPtr<UNamedSlot> GridContent;
+
+#if WITH_EDITORONLY_DATA
+	UPROPERTY(EditAnywhere, Category = "PADO|Stash|Designer", meta = (ClampMin = "1"))
+	int32 DesignerPreviewPages = 4;
+	UPROPERTY(EditAnywhere, Category = "PADO|Stash|Designer")
+	bool bPreviewSearch = true;
+#endif
 
 private:
-	UFUNCTION()
-	void HandleTabClicked();
-
-	/** 저장해 둔 탭 수·고른 탭·키 안내를 위젯에 반영한다. 아직 만들기 전이면 만들 때 반영한다. */
+	UFUNCTION() void HandleSearchChanged(const FText& Text);
+	void HandleSortClicked();
+	void HandlePageClicked(int32 Page);
 	void Apply();
 
-	UPROPERTY(Transient)
-	TObjectPtr<UHorizontalBox> TabRow;
-
-	UPROPERTY(Transient)
-	TObjectPtr<UPDInputKeyWidget> PreviousHint;
-
-	UPROPERTY(Transient)
-	TObjectPtr<UPDInputKeyWidget> NextHint;
-
-	/** 버튼 순서가 곧 탭 번호다. */
-	UPROPERTY(Transient)
-	TArray<TObjectPtr<UButton>> Tabs;
-
+	UPROPERTY(Transient) TArray<TObjectPtr<UPDStashPageTabButton>> Tabs;
 	FKey PreviousKey;
 	FKey NextKey;
 	int32 PageCount = 1;
 	int32 SelectedPage = 0;
 	bool bTabsEnabled = true;
+	bool bSearchEnabled = false;
 };

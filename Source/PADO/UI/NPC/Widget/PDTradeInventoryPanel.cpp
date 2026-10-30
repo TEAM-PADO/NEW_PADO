@@ -54,9 +54,12 @@ TSharedRef<SWidget> UPDTradeInventoryPanel::RebuildWidget()
 		StashGrid->SetExternalItemHandlers(FPDItemTileDrag::CreateUObject(this,&ThisClass::MakeStashDrag),FPDItemTileAction::CreateUObject(this,&ThisClass::HandleStashDoubleClick),
 			FPDItemTileAction::CreateWeakLambda(this,[this](const FPDItemInstance& Item,int32 SlotIndex) { if (bDirectSelection) OnStackChosen.Broadcast(MakeStackId(Item,SlotIndex,true),1); }));
 		StashScroll->AddChild(StashGrid);
-		StashTabs = CreateWidget<UPDStashPageTabsWidget>(this,UPDStashPageTabsWidget::StaticClass());
-		StashTabs->OnPageChosen.AddUObject(this,&ThisClass::SetStashPage);
-		TabsHost->SetContent(StashTabs);
+		if (const auto ControlsClass = GetDefault<UPDInventoryUISettings>()->StashControlsClass.LoadSynchronous())
+		{
+			StashTabs = CreateWidget<UPDStashPageTabsWidget>(this,ControlsClass);
+			StashTabs->OnPageChosen.AddUObject(this,&ThisClass::SetStashPage);
+			TabsHost->SetContent(StashTabs);
+		}
 	}
 	return Super::RebuildWidget();
 }

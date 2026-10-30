@@ -22,8 +22,6 @@ class UPDLootContainerComponent;
 class UPDQuantityDialogWidget;
 class UPDStashPageTabsWidget;
 class UTextBlock;
-class UEditableTextBox;
-class UButton;
 
 /**
  * 인벤토리 화면 전체다. Tab·I로 GameMenu 레이어에 열고 Tab·I·Esc로 닫는다.
@@ -237,8 +235,6 @@ private:
 	/** 외부 패널에 창고를 그린다. 창고는 개인 물품 상태라 인벤토리가 바뀔 때 함께 다시 그린다. */
 	void RefreshStashPanel();
 
-	/** 창고 검색창과 결과 수를 만든다. 외부 패널 섹션 안에서 격자 위에 둔다. */
-	void BuildStashSearch();
 	UFUNCTION()
 	void HandleStashSearchChanged(const FText& Text);
 	/** 창고 전체를 정렬한다(종류 → 이름 → 수량, 같은 아이템 묶음 합치기). 서버가 처리한다. */
@@ -329,20 +325,7 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UPDInventorySlotGridWidget> ExternalGrid;
 
-	/** 창고일 때만 보이는 검색 줄이다(검색창 + 결과 수). */
-	UPROPERTY(Transient)
-	TObjectPtr<UWidget> StashSearchRow;
-
-	UPROPERTY(Transient)
-	TObjectPtr<UEditableTextBox> StashSearchBox;
-
-	UPROPERTY(Transient)
-	TObjectPtr<UTextBlock> StashSearchCount;
-
-	UPROPERTY(Transient)
-	TObjectPtr<UButton> StashSortButton;
-
-	/** 창고일 때만 보이는 탭 줄이다(검색 줄 아래, 양끝에 이전·다음 탭 키 안내). */
+	/** WBP가 소유하는 검색·정렬·탭 줄과 외부 격자 자리다. */
 	UPROPERTY(Transient)
 	TObjectPtr<UPDStashPageTabsWidget> StashTabs;
 
