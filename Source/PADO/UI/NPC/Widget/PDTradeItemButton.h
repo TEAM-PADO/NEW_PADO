@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "UI/Common/PDButtonBase.h"
+#include "UI/Inventory/PDInventoryPresentation.h"
 #include "UI/NPC/Struct/PDTradeItem.h"
 #include "PDTradeItemButton.generated.h"
 
@@ -13,10 +14,14 @@ class UPDInventoryItemWidget;
 
 /** Compact, selectable CommonUI tile shared by shop offers and sale slots. */
 UCLASS(Blueprintable)
-class PADO_API UPDTradeItemButton : public UPDButtonBase
+class PADO_API UPDTradeItemButton : public UPDButtonBase, public IPDInventoryPresentationProvider
 {
 	GENERATED_BODY()
 public:
+	UPDTradeItemButton(const FObjectInitializer& ObjectInitializer);
+	virtual const TSoftObjectPtr<UPDInventoryPresentation>& GetInventoryPresentationOverride() const override { return InventoryPresentation; }
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Inventory Presentation")
+	TSoftObjectPtr<UPDInventoryPresentation> InventoryPresentation;
 	/** bPriceKnown이 거짓이면(거래 연결 전 미리보기) 가격 없이 수량만 보인다. */
 	void SetEntry(const FPDTradeItem& Item, int32 Quantity, bool bSaleSlot = false, bool bPriceKnown = true);
 	void SetEmptySlot();

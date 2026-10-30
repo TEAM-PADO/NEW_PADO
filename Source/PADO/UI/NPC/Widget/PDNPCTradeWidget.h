@@ -8,6 +8,7 @@
 #include "UI/NPC/Enum/PDTradeMode.h"
 #include "NPC/Service/Enum/PDShopTab.h"
 #include "PADO/Inventory/PDItemContainer.h"
+#include "UI/Inventory/PDInventoryPresentation.h"
 #include "PDNPCTradeWidget.generated.h"
 
 class UPDInputKeyWidget;
@@ -32,10 +33,13 @@ class UPDNPCPanel;
 
 /** NPC trade shell. Inventory and quest owners can plug in their existing widgets. */
 UCLASS(Blueprintable)
-class PADO_API UPDNPCTradeWidget : public UPDActivatableWidget
+class PADO_API UPDNPCTradeWidget : public UPDActivatableWidget, public IPDInventoryPresentationProvider
 {
 	GENERATED_BODY()
 public:
+	virtual const TSoftObjectPtr<UPDInventoryPresentation>& GetInventoryPresentationOverride() const override { return InventoryPresentation; }
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Inventory Presentation")
+	TSoftObjectPtr<UPDInventoryPresentation> InventoryPresentation;
 	UPDNPCTradeWidget(const FObjectInitializer& Initializer);
 	void BindNPCService(const APDServiceNPC& NPC);
 	bool RefreshServiceTrade();

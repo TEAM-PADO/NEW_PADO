@@ -35,11 +35,11 @@ void UPDEquipmentPanelWidget::NativeOnInitialized()
 
 	Slot_PrimaryWeapon->Configure(0, PDInventoryUI::GetText(TEXT("Equipment.Primary")));
 	Slot_SecondaryWeapon->Configure(1, PDInventoryUI::GetText(TEXT("Equipment.Secondary")));
-	if (PDInventoryUI::UsesAuthoredInventory(this)) return;
+	if (PDInventoryUI::GetPresentation(this).bPreserveAuthoredLayout) return;
 
 	if (GetWidgetFromName(TEXT("EquipmentSafePocketHost")))
 	{
-		SetCellSize(GetDefault<UPDInventoryUISettings>()->CellSize);
+		SetCellSize(PDInventoryUI::GetPresentation(this).CellSize);
 		return;
 	}
 	UScrollBox* Slots = WidgetTree->ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("EquipmentSlotsScroll"));
@@ -51,11 +51,11 @@ void UPDEquipmentPanelWidget::NativeOnInitialized()
 		SlotWidget->RemoveFromParent();
 		UScrollBoxSlot* Entry = Cast<UScrollBoxSlot>(Slots->AddChild(SlotWidget));
 		Entry->SetHorizontalAlignment(HAlign_Left);
-		Entry->SetPadding(FMargin(0, 0, 0, GetDefault<UPDInventoryUISettings>()->SectionSpacing));
+		Entry->SetPadding(FMargin(0, 0, 0, PDInventoryUI::GetPresentation(this).SectionSpacing));
 	}
 	if (Text_PanelTitle)
 		WidgetTree->RootWidget = PDInventoryLayout::MakePanel(*WidgetTree, *Text_PanelTitle, *Slots, PDInventoryUI::GetTheme(this), bApplyUITheme);
-	SetCellSize(GetDefault<UPDInventoryUISettings>()->CellSize);
+	SetCellSize(PDInventoryUI::GetPresentation(this).CellSize);
 }
 
 void UPDEquipmentPanelWidget::SetSafePocketContent(UWidget* Content)
@@ -66,7 +66,7 @@ void UPDEquipmentPanelWidget::SetSafePocketContent(UWidget* Content)
 void UPDEquipmentPanelWidget::NativePreConstruct()
 {
 	Super::NativePreConstruct();
-	if (!bApplyUITheme || PDInventoryUI::UsesAuthoredInventory(this)) return;
+	if (!bApplyUITheme || PDInventoryUI::GetPresentation(this).bPreserveAuthoredLayout) return;
 	if (Text_PanelTitle)
 		if (UBorder* Frame = GetWidgetFromName(TEXT("EquipmentAuthoredFrame")) ? Cast<UBorder>(GetWidgetFromName(TEXT("EquipmentAuthoredFrame"))) : Cast<UBorder>(WidgetTree->RootWidget))
 			PDInventoryLayout::ApplyPanelTheme(*Frame, Text_PanelTitle, PDInventoryUI::GetTheme(this));

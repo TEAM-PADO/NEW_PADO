@@ -118,6 +118,7 @@ namespace
 UPDNPCTradeWidget::UPDNPCTradeWidget(const FObjectInitializer& Initializer) : Super(Initializer)
 {
 	bIsBackHandler = true;
+	InventoryPresentation = GetDefault<UPDInventoryUISettings>()->TradePresentation;
 	bApplyUITheme = false;
 	InputMode = EPDUIInputMode::Menu;
 	ViewModelClass = UPDTradeViewModel::StaticClass();
@@ -400,8 +401,8 @@ void UPDNPCTradeWidget::BuildItemLists()
 		SaleEntries.Sort([](const FPDItemContainerEntry& A, const FPDItemContainerEntry& B) { return A.SlotIndex < B.SlotIndex; });
 	}
 	// 처음에는 SaleVisibleRows줄이고, 마지막 줄까지 차면 한 줄씩 늘린다(늘 빈 칸이 하나 이상 있다). 넘치면 스크롤한다.
-	const float CellSize = SaleCellSize > 0.f ? SaleCellSize : GetDefault<UPDInventoryUISettings>()->CellSize;
-	const int32 Columns = FMath::Max(SaleColumns > 0 ? SaleColumns : GetDefault<UPDInventoryUISettings>()->GridColumns, 1);
+	const float CellSize = SaleCellSize > 0.f ? SaleCellSize : PDInventoryUI::GetPresentation(this).CellSize;
+	const int32 Columns = FMath::Max(SaleColumns > 0 ? SaleColumns : PDInventoryUI::GetPresentation(this).GridColumns, 1);
 	const int32 HighestSlot = SaleEntries.IsEmpty() ? INDEX_NONE : SaleEntries.Last().SlotIndex;
 	const int32 Rows = FMath::Max(FMath::Max(SaleVisibleRows, 1), FMath::DivideAndRoundUp(HighestSlot + 2, Columns));
 	const int32 DisplaySlots = FMath::Min(Rows * Columns, UPDTradeViewModel::SellSlotCount);
@@ -422,7 +423,7 @@ void UPDNPCTradeWidget::BuildItemLists()
 
 int32 UPDNPCTradeWidget::GetSaleColumns() const
 {
-	return FMath::Max(SaleColumns > 0 ? SaleColumns : GetDefault<UPDInventoryUISettings>()->GridColumns, 1);
+	return FMath::Max(SaleColumns > 0 ? SaleColumns : PDInventoryUI::GetPresentation(this).GridColumns, 1);
 }
 
 void UPDNPCTradeWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
@@ -444,7 +445,7 @@ void UPDNPCTradeWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTim
 	const float Width = DetailColumn ? DetailColumn->GetCachedGeometry().GetLocalSize().X - ScrollbarWidth : 0.f;
 	int32 Columns = 0;
 	float Cell = 0.f;
-	if (Width > 1.f && !FMath::IsNearlyEqual(Width, SaleFittedWidth, 1.f) && PDInventoryUI::FitCellsToWidth(Width, Columns, Cell))
+	if (Width > 1.f && !FMath::IsNearlyEqual(Width, SaleFittedWidth, 1.f) && PDInventoryUI::FitCellsToWidth(Width, Columns, Cell, this))
 	{
 		SaleFittedWidth = Width;
 		SaleColumns = Columns;
@@ -462,10 +463,10 @@ UDragDropOperation* UPDNPCTradeWidget::MakeSaleDrag(const FPDItemInstance& Item,
 	Operation->Quantity = FMath::Max(Item.Quantity, 1);
 	Operation->Source = EPDTradeDragSource::Sale;
 	Operation->Pivot = EDragPivot::CenterCenter;
-	if (const TSubclassOf<UPDInventoryItemWidget> ItemClass = GetDefault<UPDInventoryUISettings>()->ItemWidgetClass.LoadSynchronous())
+	if (const TSubclassOf<UPDInventoryItemWidget> ItemClass = PDInventoryUI::GetPresentation(this).ItemClass.LoadSynchronous())
 	{
 		auto* Visual = CreateWidget<UPDInventoryItemWidget>(this, ItemClass);
-		Visual->Setup(nullptr, Item, SaleSlot, RenderedSaleCellSize > 0.f ? RenderedSaleCellSize : GetDefault<UPDInventoryUISettings>()->CellSize);
+		Visual->Setup(nullptr, Item, SaleSlot, RenderedSaleCellSize > 0.f ? RenderedSaleCellSize : PDInventoryUI::GetPresentation(this).CellSize);
 		Visual->MakeHitTestInvisibleRecursive();
 		Operation->DefaultDragVisual = Visual;
 	}

@@ -19,6 +19,13 @@
 #include "UI/Inventory/PDInventoryUIUtils.h"
 #include "UI/Inventory/PDItemTooltipWidget.h"
 
+void UPDInventoryItemWidget::NativePreConstruct()
+{
+	Super::NativePreConstruct();
+	// A declared base brush must not erase selection/hover already set before first construction.
+	if (bCapturedBackgroundBrush) RefreshBackground();
+}
+
 void UPDInventoryItemWidget::Setup(
 	UPDInventoryScreenWidget* InScreen,
 	const FPDItemInstance& InItem,
@@ -72,7 +79,7 @@ void UPDInventoryItemWidget::Setup(
 	}
 	if (!InScreen && bShowTooltip)
 	{
-		if (const auto TooltipClass = GetDefault<UPDInventoryUISettings>()->TooltipClass.LoadSynchronous())
+		if (const auto TooltipClass = PDInventoryUI::GetPresentation(this).TooltipClass.LoadSynchronous())
 		{
 			if (auto* Info = CreateWidget<UPDItemTooltipWidget>(this, TooltipClass))
 			{
@@ -171,13 +178,19 @@ void UPDInventoryItemWidget::RefreshBackground()
 {
 	if (!bCapturedBackgroundBrush)
 	{
+		// Designer/preview widgets may not receive OnInitialized without a player context.
+		PDInventoryUI::GetPresentation(this).ApplyAppearance(*this);
 		AuthoredBackgroundBrush = Border_Background->Background;
 		bCapturedBackgroundBrush = true;
 	}
 	const UPDUITheme& Theme = PDInventoryUI::GetTheme(this);
-	if (PDInventoryUI::UsesAuthoredInventory(this))
+	const UPDInventoryPresentation& Presentation = PDInventoryUI::GetPresentation(this);
+	const FLinearColor Selection = Presentation.bUseHSVSelectionTint
+		? FLinearColor::LerpUsingHSV(ItemColor, Theme.Accent, Presentation.SelectedTintBlend)
+		: FMath::Lerp(ItemColor, Theme.Accent, Presentation.SelectedTintBlend);
+	if (!Presentation.bShowItemOutlineStates)
 	{
-		Border_Background->SetBrushColor(bSelected ? FLinearColor::LerpUsingHSV(ItemColor, Theme.Accent, .5f) : ItemColor);
+		Border_Background->SetBrushColor(bSelected ? Selection : ItemColor);
 		return;
 	}
 	FSlateBrush Brush = bApplyUITheme ? Border_Background->Background : AuthoredBackgroundBrush;
@@ -187,9 +200,7 @@ void UPDInventoryItemWidget::RefreshBackground()
 		Brush.OutlineSettings.Color = bSelected ? Theme.Accent : IsHovered() || bPreviewHovered ? Theme.Foreground : Theme.Line;
 	}
 	Border_Background->SetBrush(Brush);
-	// 선택한 타일은 손에 든 칸과 같은 테마 강조색 쪽으로 밝힌다.
-	const FLinearColor SelectedColor = PDInventoryUI::GetTheme(this).Accent;
-	Border_Background->SetBrushColor(bSelected ? FMath::Lerp(ItemColor, SelectedColor, 0.12f) : ItemColor);
+	Border_Background->SetBrushColor(bSelected ? Selection : ItemColor);
 }
 
 void UPDInventoryItemWidget::EnsureQuickslotText()

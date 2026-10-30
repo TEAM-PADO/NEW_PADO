@@ -26,6 +26,7 @@
 UPDTradeInventoryPanel::UPDTradeInventoryPanel(const FObjectInitializer& Initializer) : Super(Initializer)
 {
 	bApplyUITheme = false;
+	InventoryPresentation = GetDefault<UPDInventoryUISettings>()->TradePresentation;
 	static ConstructorHelpers::FClassFinder<UUserWidget> Layout(TEXT("/Game/PADO/UI/NPC/WBP_NPCInventoryView"));
 	if (Layout.Succeeded()) LayoutClass = Layout.Class;
 }
@@ -42,7 +43,7 @@ TSharedRef<SWidget> UPDTradeInventoryPanel::RebuildWidget()
 	StashTitle = Cast<UCommonTextBlock>(GetWidgetFromName(TEXT("StashTitle")));
 	StashScroll = Cast<UScrollBox>(GetWidgetFromName(TEXT("TradeStashScroll")));
 	auto* TabsHost = Cast<USizeBox>(GetWidgetFromName(TEXT("StashTabsHost")));
-	const auto GridClass = GetDefault<UPDInventoryUISettings>()->SlotGridWidgetClass.LoadSynchronous();
+	const auto GridClass = PDInventoryUI::GetPresentation(this).GridClass.LoadSynchronous();
 	if (!BagGrid && Body && StashScroll && TabsHost && GridClass)
 	{
 		BagGrid = CreateWidget<UPDInventorySlotGridWidget>(this,GridClass);
@@ -134,12 +135,12 @@ FName UPDTradeInventoryPanel::MakeStackId(const FPDItemInstance& Item, const int
 
 float UPDTradeInventoryPanel::GetCellSize() const
 {
-	return FittedCellSize > 0.0f ? FittedCellSize : GetDefault<UPDInventoryUISettings>()->CellSize;
+	return FittedCellSize > 0.0f ? FittedCellSize : PDInventoryUI::GetPresentation(this).CellSize;
 }
 
 int32 UPDTradeInventoryPanel::GetColumns() const
 {
-	return FittedColumns > 0 ? FittedColumns : GetDefault<UPDInventoryUISettings>()->GridColumns;
+	return FittedColumns > 0 ? FittedColumns : PDInventoryUI::GetPresentation(this).GridColumns;
 }
 
 int32 UPDTradeInventoryPanel::GetStashPageCount() const
@@ -302,8 +303,8 @@ void UPDTradeInventoryPanel::FitColumns(const float PanelWidth)
 	// All containers use the same pitch. The authored screen scales as a whole;
 	// stretching one grid to fill its panel would make shop and owned items differ.
 	FittedPanelWidth = PanelWidth;
-	FittedColumns = GetDefault<UPDInventoryUISettings>()->GridColumns;
-	FittedCellSize = GetDefault<UPDInventoryUISettings>()->CellSize;
+	FittedColumns = PDInventoryUI::GetPresentation(this).GridColumns;
+	FittedCellSize = PDInventoryUI::GetPresentation(this).CellSize;
 	DrawGrids();
 	SetRenderOpacity(1.0f);
 }
@@ -449,7 +450,7 @@ UDragDropOperation* UPDTradeInventoryPanel::MakeDrag(const FPDItemInstance& Item
 	Operation->SourceSlot = SlotIndex;
 	Operation->Item = Item;
 	Operation->Pivot = EDragPivot::CenterCenter;
-	if (const TSubclassOf<UPDInventoryItemWidget> ItemClass = GetDefault<UPDInventoryUISettings>()->ItemWidgetClass.LoadSynchronous())
+	if (const TSubclassOf<UPDInventoryItemWidget> ItemClass = PDInventoryUI::GetPresentation(this).ItemClass.LoadSynchronous())
 	{
 		UPDInventoryItemWidget* Visual = CreateWidget<UPDInventoryItemWidget>(this, ItemClass);
 		Visual->Setup(nullptr, Item, SlotIndex, GetCellSize());

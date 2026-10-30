@@ -30,11 +30,11 @@ namespace
 void UPDInventorySectionWidget::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
-	if (PDInventoryUI::UsesAuthoredInventory(this)) return;
+	if (PDInventoryUI::GetPresentation(this).bPreserveAuthoredLayout) return;
 	Text_SectionName->RemoveFromParent();
 	Panel_Content->RemoveFromParent();
 	UVerticalBox* Layout = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("InventorySectionLayout"));
-	Layout->AddChildToVerticalBox(Text_SectionName)->SetPadding(FMargin(0, 0, 0, GetDefault<UPDInventoryUISettings>()->SectionSpacing));
+	Layout->AddChildToVerticalBox(Text_SectionName)->SetPadding(FMargin(0, 0, 0, PDInventoryUI::GetPresentation(this).SectionSpacing));
 	Layout->AddChildToVerticalBox(Panel_Content);
 	UBorder* Frame = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("InventorySectionFrame"));
 	Frame->SetPadding(FMargin(8));
@@ -47,7 +47,7 @@ void UPDInventorySectionWidget::NativeOnInitialized()
 void UPDInventorySectionWidget::NativePreConstruct()
 {
 	Super::NativePreConstruct();
-	if (!bApplyUITheme || PDInventoryUI::UsesAuthoredInventory(this)) return;
+	if (!bApplyUITheme || PDInventoryUI::GetPresentation(this).bPreserveAuthoredLayout) return;
 	const UPDUITheme& Theme = PDInventoryUI::GetTheme(this);
 	auto Font = Text_SectionName->GetFont();
 	Font.Size = Theme.BodyFontSize;

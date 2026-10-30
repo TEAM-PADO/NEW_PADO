@@ -66,11 +66,12 @@ UPDInventoryScreenWidget::UPDInventoryScreenWidget(const FObjectInitializer& Obj
 	bIsBackHandler = true;
 	InputMode = EPDUIInputMode::Menu;
 	SetIsFocusable(true);
+	InventoryPresentation = GetDefault<UPDInventoryUISettings>()->MainPresentation;
 }
 
 float UPDInventoryScreenWidget::GetCellSize() const
 {
-	return 80.f;
+	return PDInventoryUI::GetPresentation(this).CellSize;
 }
 
 void UPDInventoryScreenWidget::ApplyUITheme()
@@ -105,8 +106,9 @@ void UPDInventoryScreenWidget::NativeOnInitialized()
 	}
 
 	const UPDInventoryUISettings* Settings = GetDefault<UPDInventoryUISettings>();
-	const TSubclassOf<UPDInventorySectionWidget> SectionClass = LoadClass<UPDInventorySectionWidget>(nullptr, TEXT("/Game/PADO/UI/Inventory/WBP_InventorySection.WBP_InventorySection_C"));
-	const TSubclassOf<UPDInventorySlotGridWidget> GridClass = LoadClass<UPDInventorySlotGridWidget>(nullptr, TEXT("/Game/PADO/UI/Inventory/WBP_InventorySlotGrid.WBP_InventorySlotGrid_C"));
+	const UPDInventoryPresentation& Presentation = PDInventoryUI::GetPresentation(this);
+	const TSubclassOf<UPDInventorySectionWidget> SectionClass = Presentation.SectionClass.LoadSynchronous();
+	const TSubclassOf<UPDInventorySlotGridWidget> GridClass = Presentation.GridClass.LoadSynchronous();
 	if (!SectionClass || !GridClass)
 	{
 		UE_LOG(LogPDUI, Warning, TEXT("Inventory section or grid widget class is not set. Check Project Settings > Game > PADO Inventory UI."));
@@ -116,13 +118,13 @@ void UPDInventoryScreenWidget::NativeOnInitialized()
 	BagSection = CreateWidget<UPDInventorySectionWidget>(this, SectionClass);
 	BagGrid = CreateWidget<UPDInventorySlotGridWidget>(this, GridClass);
 	BagGrid->SetScreen(this);
-	BagGrid->SetColumnOverride(4);
+	BagGrid->SetColumnOverride(Presentation.GridColumns);
 	BagSection->SetContent(BagGrid);
 	Widget_PlayerInventory->AddSection(BagSection);
 	BodyArmorSection = CreateWidget<UPDInventorySectionWidget>(this, SectionClass);
 	BodyArmorGrid = CreateWidget<UPDInventorySlotGridWidget>(this, GridClass);
 	BodyArmorGrid->SetScreen(this);
-	BodyArmorGrid->SetColumnOverride(4);
+	BodyArmorGrid->SetColumnOverride(Presentation.GridColumns);
 	BodyArmorSection->SetContent(BodyArmorGrid);
 	BodyArmorSection->SetVisibility(ESlateVisibility::Collapsed);
 	Widget_PlayerInventory->AddSection(BodyArmorSection);
@@ -138,7 +140,7 @@ void UPDInventoryScreenWidget::NativeOnInitialized()
 		ExternalSection = CreateWidget<UPDInventorySectionWidget>(this, SectionClass);
 		ExternalGrid = CreateWidget<UPDInventorySlotGridWidget>(this, GridClass);
 		ExternalGrid->SetScreen(this);
-		ExternalGrid->SetColumnOverride(4);
+		ExternalGrid->SetColumnOverride(Presentation.GridColumns);
 		// 창고일 때만 격자 위에 검색 줄과 탭 줄을 보인다. 상자·시체에서는 접어 둔다.
 		BuildStashSearch();
 		StashTabs = CreateWidget<UPDStashPageTabsWidget>(this, UPDStashPageTabsWidget::StaticClass());
@@ -674,7 +676,7 @@ void UPDInventoryScreenWidget::ResetStashSearch()
 
 void UPDInventoryScreenWidget::UpdateStashColumns(const FGeometry& ScreenGeometry)
 {
-	if (!IsStashOpen() || !ExternalGrid || !Widget_ExternalInventory || !Widget_ExternalInventory->IsVisible())
+	if (!PDInventoryUI::GetPresentation(this).bFitStashColumnsToWidth || !IsStashOpen() || !ExternalGrid || !Widget_ExternalInventory || !Widget_ExternalInventory->IsVisible())
 	{
 		return;
 	}
@@ -697,8 +699,8 @@ void UPDInventoryScreenWidget::UpdateStashColumns(const FGeometry& ScreenGeometr
 	const float GridLeft = GridGeometry.GetAbsolutePosition().X;
 	const float Inset = FMath::Max(0.0f, GridLeft - PanelLeft);
 	const float Available = (PanelRight - GridLeft - Inset) / GridGeometry.Scale - PDInventoryScreen::StashScrollbarAllowance;
-	const UPDInventoryUISettings* Settings = GetDefault<UPDInventoryUISettings>();
-	const int32 Columns = PDInventoryUI::CalcGridColumns(Available, GetCellSize(), 4, 14);
+	const UPDInventoryPresentation& Presentation = PDInventoryUI::GetPresentation(this);
+	const int32 Columns = PDInventoryUI::CalcGridColumns(Available, GetCellSize(), Presentation.StashMinColumns, Presentation.StashMaxColumns);
 	StashColumnsScreenWidth = ScreenWidth;
 	if (Columns != ExternalGrid->GetColumns())
 	{
@@ -931,7 +933,7 @@ UPDInventoryDragDropOperation* UPDInventoryScreenWidget::BeginDrag(
 	Operation->Pivot = EDragPivot::CenterCenter;
 	Operation->OnDragCancelled.AddDynamic(this, &ThisClass::HandleDragCancelled);
 
-	if (const TSubclassOf<UPDInventoryItemWidget> ItemClass = LoadClass<UPDInventoryItemWidget>(nullptr, TEXT("/Game/PADO/UI/Inventory/WBP_InventoryItem.WBP_InventoryItem_C")))
+	if (const TSubclassOf<UPDInventoryItemWidget> ItemClass = PDInventoryUI::GetPresentation(this).ItemClass.LoadSynchronous())
 	{
 		UPDInventoryItemWidget* Visual = CreateWidget<UPDInventoryItemWidget>(this, ItemClass);
 		Visual->Setup(nullptr, Item, SourceSlot, GetCellSize());
@@ -1304,13 +1306,13 @@ bool UPDInventoryScreenWidget::PrepareItemMenu(const FVector2D& ScreenPosition, 
 	HideTooltip();
 	if (!ItemMenu)
 	{
-	const TSubclassOf<UPDItemActionMenuWidget> MenuClass = LoadClass<UPDItemActionMenuWidget>(nullptr, TEXT("/Game/PADO/UI/Inventory/WBP_ItemActionMenu.WBP_ItemActionMenu_C"));
+	const TSubclassOf<UPDItemActionMenuWidget> MenuClass = PDInventoryUI::GetPresentation(this).ActionMenuClass.LoadSynchronous();
 		if (!MenuClass)
 		{
 			UE_LOG(LogPDUI, Warning, TEXT("Item action menu class is not set. Check Project Settings > Game > PADO Inventory UI."));
 			return false;
 		}
-		ItemMenu = CreateWidget<UPDItemActionMenuWidget>(GetOwningPlayer(), MenuClass);
+		ItemMenu = CreateWidget<UPDItemActionMenuWidget>(this, MenuClass);
 		ItemMenu->OnDismissed.AddDynamic(this, &ThisClass::HandleItemMenuDismissed);
 	}
 
@@ -1369,12 +1371,12 @@ void UPDInventoryScreenWidget::ShowTooltip(const FPDItemInstance& Item)
 
 	if (!Tooltip)
 	{
-	const TSubclassOf<UPDItemTooltipWidget> TooltipClass = LoadClass<UPDItemTooltipWidget>(nullptr, TEXT("/Game/PADO/UI/Inventory/WBP_ItemTooltip.WBP_ItemTooltip_C"));
+	const TSubclassOf<UPDItemTooltipWidget> TooltipClass = PDInventoryUI::GetPresentation(this).TooltipClass.LoadSynchronous();
 		if (!TooltipClass)
 		{
 			return;
 		}
-		Tooltip = CreateWidget<UPDItemTooltipWidget>(GetOwningPlayer(), TooltipClass);
+		Tooltip = CreateWidget<UPDItemTooltipWidget>(this, TooltipClass);
 	}
 
 	if (!Tooltip->IsInViewport())

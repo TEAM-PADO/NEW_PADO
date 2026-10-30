@@ -17,6 +17,11 @@
 #include "UI/Inventory/PDInventoryItemWidget.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
 
+UPDTradeItemButton::UPDTradeItemButton(const FObjectInitializer& ObjectInitializer) : Super(ObjectInitializer)
+{
+	InventoryPresentation = GetDefault<UPDInventoryUISettings>()->TradePresentation;
+}
+
 TSharedRef<SWidget> UPDTradeItemButton::RebuildWidget()
 {
 	TileSize = Cast<USizeBox>(WidgetTree->RootWidget);
@@ -28,7 +33,7 @@ void UPDTradeItemButton::NativePreConstruct()
 {
 	Super::NativePreConstruct();
 	RefreshEntry();
-	if (const auto TooltipClass = GetDefault<UPDInventoryUISettings>()->TooltipClass.LoadSynchronous())
+	if (const auto TooltipClass = PDInventoryUI::GetPresentation(this).TooltipClass.LoadSynchronous())
 	{
 		if (auto* Info = CreateWidget<UPDItemTooltipWidget>(this, TooltipClass))
 		{
@@ -106,7 +111,7 @@ void UPDTradeItemButton::RefreshEntry()
 		FPDItemInstance Instance = Entry.Item;
 		if (!Instance.ItemId.IsValid()) Instance.ItemId = FGameplayTag::RequestGameplayTag(Entry.ItemId, false);
 		ItemVisual->SetupPreview(Instance, ItemName->GetText(), Texture,
-			PDInventoryUI::GetSlotPaintSize(GetDefault<UPDInventoryUISettings>()->CellSize));
+			PDInventoryUI::GetSlotPaintSize(PDInventoryUI::GetPresentation(this).CellSize, this));
 		ItemVisual->SetSelected(GetSelected());
 		ItemVisual->SetPreviewHovered(IsHovered());
 		IconSize->SetVisibility(ESlateVisibility::HitTestInvisible);

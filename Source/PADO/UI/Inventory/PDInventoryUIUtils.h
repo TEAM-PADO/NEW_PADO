@@ -15,13 +15,14 @@ class UPDInventoryComponent;
 class UPDItemDefinition;
 class UPDItemMagazineTrait;
 class UPDUITheme;
+class UPDInventoryPresentation;
 struct FPDItemInstance;
 
 /** 인벤토리 화면 위젯들이 같이 쓰는 표시 규칙이다. 클라이언트에서만 쓴다. */
 namespace PDInventoryUI
 {
-	/** Keep the original authored inventory independent of the current trade presentation. */
-	bool UsesAuthoredInventory(const UObject* Object);
+	/** 명시한 표시 설정만 상속한다. 폴더 이름이나 특정 화면 클래스 이름으로 추측하지 않는다. */
+	const UPDInventoryPresentation& GetPresentation(const UObject* Object);
 	/** 인벤토리 문구 String Table(ST_Inventory)의 경로다. */
 	extern const TCHAR* const TextTableId;
 
@@ -32,7 +33,7 @@ namespace PDInventoryUI
 	FText MakeBagTitle(const UPDInventoryComponent& Inventory);
 
 	/** 격자 한 칸 안에서 실제 배경·아이템·장비가 차지하는 공통 정사각형 크기다. */
-	float GetSlotPaintSize(float CellSize);
+	float GetSlotPaintSize(float CellSize, const UObject* Context);
 
 	/** 현재 휴대 무게와 한도다. */
 	FText MakeWeightText(const UPDInventoryComponent& Inventory);
@@ -83,7 +84,7 @@ namespace PDInventoryUI
 	 * 너비를 빈틈없이 채우는 칸 수와 칸 크기다. 칸 크기가 설정값(CellSize)에 가장 가까운 칸 수를 고르고
 	 * (GridColumns~StashMaxColumns), 남는 몇 픽셀은 칸에 고르게 나눈다. NPC 창의 가방·판매 칸이 같이 쓴다.
 	 */
-	bool FitCellsToWidth(float AvailableWidth, int32& OutColumns, float& OutCellSize);
+	bool FitCellsToWidth(float AvailableWidth, int32& OutColumns, float& OutCellSize, const UObject* Context);
 
 	/** Source를 Target 묶음에 더 합칠 수 있는가. 같은 종류이고 Target이 아직 차지 않아야 한다. */
 	bool CanMergeStacks(const UObject* WorldContext, const FPDItemInstance& Source, const FPDItemInstance& Target);

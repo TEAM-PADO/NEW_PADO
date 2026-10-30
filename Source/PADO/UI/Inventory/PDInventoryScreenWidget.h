@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "PADO/Inventory/Struct/PDInventoryCommandStruct.h"
 #include "UI/PDActivatableWidget.h"
+#include "UI/Inventory/PDInventoryPresentation.h"
 #include "PDInventoryScreenWidget.generated.h"
 
 class UBorder;
@@ -43,12 +44,15 @@ class UButton;
  *   Text_Status      (TextBlock, 선택) : 거절 이유 등 짧은 안내
  */
 UCLASS(Abstract, Blueprintable)
-class PADO_API UPDInventoryScreenWidget : public UPDActivatableWidget
+class PADO_API UPDInventoryScreenWidget : public UPDActivatableWidget, public IPDInventoryPresentationProvider
 {
 	GENERATED_BODY()
 
 public:
 	UPDInventoryScreenWidget(const FObjectInitializer& ObjectInitializer);
+	virtual const TSoftObjectPtr<UPDInventoryPresentation>& GetInventoryPresentationOverride() const override { return InventoryPresentation; }
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Inventory Presentation")
+	TSoftObjectPtr<UPDInventoryPresentation> InventoryPresentation;
 
 	UPDInventoryComponent* GetInventory() const { return Inventory; }
 	float GetCellSize() const;

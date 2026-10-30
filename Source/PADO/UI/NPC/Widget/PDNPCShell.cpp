@@ -1,4 +1,5 @@
 #include "UI/NPC/Widget/PDNPCTradeWidget.h"
+#include "UI/Inventory/PDInventoryUIUtils.h"
 #include "UI/NPC/Widget/PDNPCDesigner.h"
 #include "UI/Common/PDButtonBase.h"
 #include "UI/Common/PDInputKeyWidget.h"
@@ -143,7 +144,7 @@ TSharedRef<SWidget> UPDNPCTradeWidget::RebuildWidget()
 		SaveRetryButton->OnClicked().AddWeakLambda(this, [this] { if (ServiceViewModel) ServiceViewModel->RetrySave(); });
 		RetryButton->SetButtonText(UPDServiceViewModel::Text(TEXT("Button.Retry")));
 		SaveRetryButton->SetButtonText(UPDServiceViewModel::Text(TEXT("Button.SaveRetry")));
-		if (const auto GridClass = GetDefault<UPDInventoryUISettings>()->SlotGridWidgetClass.LoadSynchronous())
+		if (const auto GridClass = PDInventoryUI::GetPresentation(this).GridClass.LoadSynchronous())
 		{
 			SaleGrid = CreateWidget<UPDInventorySlotGridWidget>(this, GridClass);
 			SaleGrid->SetExternalItemHandlers(FPDItemTileDrag::CreateUObject(this, &ThisClass::MakeSaleDrag),

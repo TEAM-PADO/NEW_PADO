@@ -25,7 +25,7 @@ void UPDEquipmentSlotWidget::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
 	CaptureAuthoredAppearance();
-	if (PDInventoryUI::UsesAuthoredInventory(this))
+	if (PDInventoryUI::GetPresentation(this).bPreserveAuthoredLayout)
 	{
 		SetItem(nullptr, false);
 		return;
@@ -33,7 +33,7 @@ void UPDEquipmentSlotWidget::NativeOnInitialized()
 	if (auto* AuthoredSize = Cast<USizeBox>(GetWidgetFromName(TEXT("EquipmentSlotSize"))))
 	{
 		SlotSize = AuthoredSize;
-		SetCellSize(GetDefault<UPDInventoryUISettings>()->CellSize);
+		SetCellSize(PDInventoryUI::GetPresentation(this).CellSize);
 		SetItem(nullptr, false);
 		return;
 	}
@@ -63,7 +63,7 @@ void UPDEquipmentSlotWidget::NativeOnInitialized()
 		NameSlot->SetPadding(FMargin(4));
 	}
 	WidgetTree->RootWidget = Layout;
-	SetCellSize(GetDefault<UPDInventoryUISettings>()->CellSize);
+	SetCellSize(PDInventoryUI::GetPresentation(this).CellSize);
 	SetItem(nullptr, false);
 }
 
@@ -71,7 +71,7 @@ void UPDEquipmentSlotWidget::NativePreConstruct()
 {
 	CaptureAuthoredAppearance();
 	Super::NativePreConstruct();
-	if (!bApplyUITheme || PDInventoryUI::UsesAuthoredInventory(this))
+	if (!bApplyUITheme || PDInventoryUI::GetPresentation(this).bPreserveAuthoredLayout)
 	{
 		RefreshLabelColor();
 		return;
@@ -97,15 +97,15 @@ void UPDEquipmentSlotWidget::NativePreConstruct()
 
 void UPDEquipmentSlotWidget::SetCellSize(const float CellSize)
 {
-	if (PDInventoryUI::UsesAuthoredInventory(this)) return;
+	if (PDInventoryUI::GetPresentation(this).bPreserveAuthoredLayout) return;
 	LayoutCellSize = CellSize;
 	if (SlotSize)
 	{
-		SlotSize->SetWidthOverride(PDInventoryUI::GetSlotPaintSize(CellSize));
-		SlotSize->SetHeightOverride(PDInventoryUI::GetSlotPaintSize(CellSize));
+		SlotSize->SetWidthOverride(PDInventoryUI::GetSlotPaintSize(CellSize, this));
+		SlotSize->SetHeightOverride(PDInventoryUI::GetSlotPaintSize(CellSize, this));
 		if (Text_ItemName)
 		{
-			Text_ItemName->SetWrapTextAt(PDInventoryUI::GetSlotPaintSize(CellSize) - 8.f);
+			Text_ItemName->SetWrapTextAt(PDInventoryUI::GetSlotPaintSize(CellSize, this) - 8.f);
 		}
 	}
 }
@@ -152,7 +152,7 @@ void UPDEquipmentSlotWidget::SetItem(const FPDItemInstance* InItem, const bool b
 		}
 		Text_ItemName->SetText(ItemText);
 		// 아이콘이 아직 없는 장비도 이름으로 착용 상태를 읽을 수 있다.
-		if (!PDInventoryUI::UsesAuthoredInventory(this)) Text_ItemName->SetVisibility(UPDInventoryComponent::IsWeaponSlot(EquipmentSlot) || !Definition || !Definition->Icon.Get()
+		if (!PDInventoryUI::GetPresentation(this).bPreserveAuthoredLayout) Text_ItemName->SetVisibility(UPDInventoryComponent::IsWeaponSlot(EquipmentSlot) || !Definition || !Definition->Icon.Get()
 			? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	}
 
@@ -197,7 +197,7 @@ void UPDEquipmentSlotWidget::RestoreSlotColor()
 		return;
 	}
 	const UPDUITheme& Theme = PDInventoryUI::GetTheme(this);
-	if (PDInventoryUI::UsesAuthoredInventory(this))
+	if (PDInventoryUI::GetPresentation(this).bPreserveAuthoredLayout)
 	{
 		Border_Slot->SetBrushColor(PDInventoryUI::GetBodyColor(Theme));
 		return;
@@ -212,6 +212,7 @@ void UPDEquipmentSlotWidget::RestoreSlotColor()
 void UPDEquipmentSlotWidget::CaptureAuthoredAppearance()
 {
 	if (bCapturedAuthoredAppearance || !Border_Slot) return;
+	PDInventoryUI::GetPresentation(this).ApplyAppearance(*this);
 	AuthoredSlotBrush = Border_Slot->Background;
 	AuthoredSlotColor = Border_Slot->GetBrushColor();
 	if (Border_Label) AuthoredLabelColor = Border_Label->GetBrushColor();

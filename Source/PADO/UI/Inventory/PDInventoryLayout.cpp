@@ -11,6 +11,7 @@
 #include "UI/Common/PDUITheme.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
 #include "UI/Inventory/PDInventoryUISettings.h"
+#include "UI/Inventory/PDInventoryPresentation.h"
 
 UBorder* PDInventoryLayout::MakePanel(UWidgetTree& Tree, UTextBlock& Title, UWidget& Content, const UPDUITheme& Theme, const bool bApplyTitleTheme)
 {
@@ -19,7 +20,7 @@ UBorder* PDInventoryLayout::MakePanel(UWidgetTree& Tree, UTextBlock& Title, UWid
 	UBorder* Frame = Tree.ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("InventoryPanelFrame"));
 	UVerticalBox* Column = Tree.ConstructWidget<UVerticalBox>();
 	Frame->SetContent(Column);
-	Column->AddChildToVerticalBox(&Title)->SetPadding(FMargin(0, 0, 0, GetDefault<UPDInventoryUISettings>()->SectionSpacing));
+	Column->AddChildToVerticalBox(&Title)->SetPadding(FMargin(0, 0, 0, PDInventoryUI::GetPresentation(Tree.GetOuter()).SectionSpacing));
 	UVerticalBoxSlot* Body = Column->AddChildToVerticalBox(&Content);
 	Body->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	ApplyPanelTheme(*Frame, bApplyTitleTheme ? &Title : nullptr, Theme);

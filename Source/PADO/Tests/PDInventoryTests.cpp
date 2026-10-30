@@ -8,6 +8,8 @@
 #include "PADO/Core/Station/Struct/PDStationParticipant.h"
 #include "EngineUtils.h"
 #include "Misc/AutomationTest.h"
+#include "UI/Inventory/PDInventoryUIUtils.h"
+#include "UI/Inventory/PDInventoryPresentation.h"
 #include "NativeGameplayTags.h"
 #include "PADO/AbilitySystem/Attribute/PDHealthAttributeSet.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
@@ -3495,8 +3497,8 @@ bool FPDInventoryTradePanelTest::RunTest(const FString& Parameters)
 		const UPDInventoryUISettings* UISettings = GetDefault<UPDInventoryUISettings>();
 		const float Cell = Panel->GetCellSize();
 		const int32 Columns = Panel->GetColumns();
-		TestEqual(TEXT("Trade retains the shared grid column count"), Columns, UISettings->GridColumns);
-		TestEqual(TEXT("Trade retains the exact shared slot pitch"), Cell, UISettings->CellSize);
+		TestEqual(TEXT("Trade retains the configured grid column count"), Columns, PDInventoryUI::GetPresentation(Panel).GridColumns);
+		TestEqual(TEXT("Trade retains the exact configured slot pitch"), Cell, PDInventoryUI::GetPresentation(Panel).CellSize);
 		const auto SavePng = [](UTextureRenderTarget2D* RenderTarget, const TCHAR* FileName)
 		{
 			FBufferArchive Bytes;

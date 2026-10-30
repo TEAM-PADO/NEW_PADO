@@ -22,21 +22,29 @@
 #include "UI/Common/PDUITheme.h"
 #include "UI/Inventory/PDInventoryUISettings.h"
 #include "UI/Inventory/PDInventoryPartWidget.h"
+#include "UI/Inventory/PDInventoryPresentation.h"
 #include "UI/Inventory/PDInventoryScreenWidget.h"
 #include "UI/PDUISettings.h"
 
 namespace PDInventoryUI
 {
-	bool UsesAuthoredInventory(const UObject* Object)
+	const UPDInventoryPresentation& GetPresentation(const UObject* Object)
 	{
+		bool bHasProvider = false;
 		for (const UObject* Outer = Object; Outer; Outer = Outer->GetOuter())
 		{
-			if (const UUserWidget* Widget = Cast<UUserWidget>(Outer))
+			if (const auto* Provider = Cast<IPDInventoryPresentationProvider>(Outer))
 			{
-				if (Widget->IsA<UPDInventoryScreenWidget>() || Widget->GetClass()->GetPathName().StartsWith(TEXT("/Game/PADO/UI/Inventory/"))) return true;
+				bHasProvider = true;
+				if (const UPDInventoryPresentation* Presentation = Provider->GetInventoryPresentationOverride().LoadSynchronous())
+					return *Presentation;
 			}
 		}
-		return false;
+		// Standalone inventory parts preview the main design. Existing native helper UIs
+		// (quantity dialog / legacy timed action) keep their previous shared inventory palette.
+		const auto* Settings = GetDefault<UPDInventoryUISettings>();
+		const auto* Default = (bHasProvider ? Settings->MainPresentation : Settings->TradePresentation).LoadSynchronous();
+		return Default ? *Default : *GetDefault<UPDInventoryPresentation>();
 	}
 	const TCHAR* const TextTableId = TEXT("/Game/PADO/UI/Localization/ST_Inventory.ST_Inventory");
 
@@ -93,7 +101,7 @@ namespace PDInventoryUI
 			Border.SetBrushColor(Color);
 		}
 
-		void PaintText(UTextBlock& TextBlock, const UPDUITheme& Theme, const ETextRole Role, const bool bAuthoredInventory)
+		void PaintText(UTextBlock& TextBlock, const UPDUITheme& Theme, const ETextRole Role, const bool bCompactText)
 		{
 			const bool bTitle = Role == ETextRole::Title || Role == ETextRole::FontOnlyLabel;
 			const bool bSmall = Role == ETextRole::Small || Role == ETextRole::Muted || Role == ETextRole::FontOnlySmall;
@@ -105,7 +113,7 @@ namespace PDInventoryUI
 				Font.FontObject = Family.FontObject;
 				Font.TypefaceFontName = Family.TypefaceFontName;
 			}
-			Font.Size = !bAuthoredInventory && Role == ETextRole::Heading ? Theme.BodyFontSize + 4 : !bAuthoredInventory && Role == ETextRole::Muted ? FMath::Max(14, Theme.BodyFontSize - 2) : bSmall ? GetSmallFontSize(Theme) : bTitle ? GetLabelFontSize(Theme) : Theme.BodyFontSize;
+			Font.Size = !bCompactText && Role == ETextRole::Heading ? Theme.BodyFontSize + 4 : !bCompactText && Role == ETextRole::Muted ? FMath::Max(14, Theme.BodyFontSize - 2) : bSmall ? GetSmallFontSize(Theme) : bTitle ? GetLabelFontSize(Theme) : Theme.BodyFontSize;
 			TextBlock.SetFont(Font);
 
 			switch (Role)
@@ -125,9 +133,9 @@ namespace PDInventoryUI
 			}
 		}
 
-		ETextRole GetTextRole(const FString& Name, const bool bInButton, const bool bAuthoredInventory)
+		ETextRole GetTextRole(const FString& Name, const bool bInButton, const bool bCompactText)
 		{
-			if (bAuthoredInventory)
+			if (bCompactText)
 			{
 				if (Name == TEXT("Text_PanelTitle") || bInButton) return ETextRole::Title;
 				if (Name == TEXT("Text_SectionName") || Name == TEXT("Text_SlotName") || Name == TEXT("Text_Desc") || Name == TEXT("Text_Stats") || Name == TEXT("Text_Enchants") || Name == TEXT("Text_Buy") || Name == TEXT("Text_Sell")) return ETextRole::Muted;
@@ -196,9 +204,9 @@ namespace PDInventoryUI
 		return FText::Format(GetText(TEXT("Bag.Title")), SlotText, WeightText);
 	}
 
-	float GetSlotPaintSize(const float CellSize)
+	float GetSlotPaintSize(const float CellSize, const UObject* Context)
 	{
-		return FMath::Max(1.0f, CellSize - GetDefault<UPDInventoryUISettings>()->SlotGap);
+		return GetPresentation(Context).GetItemPaintSize(CellSize);
 	}
 
 	FText MakeWeightText(const UPDInventoryComponent& Inventory)
@@ -212,8 +220,7 @@ namespace PDInventoryUI
 
 	const UPDUITheme& GetTheme(const UWidget* Widget)
 	{
-		if (UsesAuthoredInventory(Widget)) return *UPDUITheme::Resolve(Widget);
-		if (const UPDUITheme* InventoryTheme = GetDefault<UPDInventoryUISettings>()->Theme.LoadSynchronous()) return *InventoryTheme;
+		if (const UPDUITheme* Theme = GetPresentation(Widget).ThemeOverride.LoadSynchronous()) return *Theme;
 		return *UPDUITheme::Resolve(Widget);
 	}
 
@@ -259,9 +266,9 @@ namespace PDInventoryUI
 		}
 
 		const UPDUITheme& Theme = GetTheme(&Widget);
-		const bool bAuthoredInventory = UsesAuthoredInventory(&Widget);
+		const bool bCompactText = GetPresentation(&Widget).bCompactText;
 		const UWidgetTree* Tree = Widget.WidgetTree;
-		Tree->ForEachWidget([&Theme, bAuthoredInventory, Tree](UWidget* Child)
+		Tree->ForEachWidget([&Theme, bCompactText, Tree](UWidget* Child)
 		{
 			if (Child->GetTypedOuter<UWidgetTree>() != Tree) return;
 			const FString Name = Child->GetName();
@@ -296,7 +303,7 @@ namespace PDInventoryUI
 			else if (UTextBlock* TextBlock = Cast<UTextBlock>(Child))
 			{
 				const bool bInButton = TextBlock->GetParent() && TextBlock->GetParent()->IsA<UButton>();
-				PaintText(*TextBlock, Theme, GetTextRole(Name, bInButton, bAuthoredInventory), bAuthoredInventory);
+				PaintText(*TextBlock, Theme, GetTextRole(Name, bInButton, bCompactText), bCompactText);
 			}
 		});
 	}
@@ -340,17 +347,17 @@ namespace PDInventoryUI
 		return Definition && Definition->MaxStackSize > 1 && Target.Quantity < Definition->MaxStackSize;
 	}
 
-	bool FitCellsToWidth(const float AvailableWidth, int32& OutColumns, float& OutCellSize)
+	bool FitCellsToWidth(const float AvailableWidth, int32& OutColumns, float& OutCellSize, const UObject* Context)
 	{
-		const UPDInventoryUISettings* Settings = GetDefault<UPDInventoryUISettings>();
+		const UPDInventoryPresentation& Presentation = GetPresentation(Context);
 		if (AvailableWidth <= 1.0f)
 		{
 			return false;
 		}
 		// 내림으로 고르면 칸이 많이 커질 수 있어 가장 가까운 칸 수를 쓴다.
-		const int32 Low = FMath::Max(Settings->GridColumns, 1);
-		const int32 High = FMath::Max(Settings->StashMaxColumns, Low);
-		OutColumns = FMath::Clamp(FMath::RoundToInt32(AvailableWidth / FMath::Max(Settings->CellSize, 1.0f)), Low, High);
+		const int32 Low = FMath::Max(Presentation.GridColumns, 1);
+		const int32 High = FMath::Max(Presentation.StashMaxColumns, Low);
+		OutColumns = FMath::Clamp(FMath::RoundToInt32(AvailableWidth / FMath::Max(Presentation.CellSize, 1.0f)), Low, High);
 		OutCellSize = AvailableWidth / OutColumns;
 		return true;
 	}

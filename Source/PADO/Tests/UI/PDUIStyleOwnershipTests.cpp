@@ -8,18 +8,28 @@
 #include "Blueprint/WidgetTree.h"
 #include "CommonInputSettings.h"
 #include "Components/Border.h"
+#include "Components/CanvasPanel.h"
+#include "Components/CanvasPanelSlot.h"
 #include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
+#include "Inventory/PDItemContainer.h"
 #include "ICommonInputModule.h"
 #include "UI/Common/PDButtonBase.h"
 #include "UI/Common/PDUITheme.h"
 #include "UI/Inventory/PDEquipmentSlotWidget.h"
 #include "UI/Inventory/PDInventoryItemWidget.h"
 #include "UI/Inventory/PDItemTooltipWidget.h"
+#include "UI/Inventory/PDInventorySlotGridWidget.h"
+#include "UI/Inventory/PDInventorySectionWidget.h"
+#include "UI/Inventory/PDInventoryCellWidget.h"
+#include "UI/Inventory/PDItemActionMenuWidget.h"
+#include "UI/Inventory/PDInventoryUISettings.h"
+#include "UI/Inventory/PDInventoryUIUtils.h"
+#include "UI/NPC/Widget/PDTradeInventoryPanel.h"
 #include "UObject/UnrealType.h"
 
 namespace PDUIStyleTests
@@ -63,11 +73,7 @@ bool FPDUIDesignerStyleTest::RunTest(const FString&)
 		TEXT("/Game/PADO/UI/Inventory/WBP_InventorySection"),
 		TEXT("/Game/PADO/UI/Inventory/WBP_InventoryCell"),
 		TEXT("/Game/PADO/UI/Inventory/WBP_ItemActionMenu"),
-		TEXT("/Game/PADO/UI/Inventory/WBP_ItemTooltip"),
-		TEXT("/Game/PADO/UI/NPC/InventoryShared/WBP_InventorySection"),
-		TEXT("/Game/PADO/UI/NPC/InventoryShared/WBP_InventoryCell"),
-		TEXT("/Game/PADO/UI/NPC/InventoryShared/WBP_ItemActionMenu"),
-		TEXT("/Game/PADO/UI/NPC/InventoryShared/WBP_ItemTooltip")
+		TEXT("/Game/PADO/UI/Inventory/WBP_ItemTooltip")
 	};
 	for (const TCHAR* Path : Paths)
 	{
@@ -188,25 +194,123 @@ bool FPDUIInventoryStateStyleTest::RunTest(const FString&)
 		TestEqual(TEXT("Held state reset restores the authored label tint"), Label->GetBrushColor(), ExpectedLabel->GetBrushColor());
 	}
 
-	UClass* ItemClass = PDUIStyleTests::Load(TEXT("/Game/PADO/UI/NPC/InventoryShared/WBP_InventoryItem"));
+	auto* TradeHost = CreateWidget<UPDTradeInventoryPanel>(Context.Instance);
+	const UPDInventoryPresentation& Trade = PDInventoryUI::GetPresentation(TradeHost);
+	UClass* ItemClass = Trade.ItemClass.LoadSynchronous();
 	if (!TestNotNull(TEXT("NPC inventory item WBP"), ItemClass)) return false;
-	auto* Tile = CreateWidget<UPDInventoryItemWidget>(Context.Instance, ItemClass);
+	auto* Tile = CreateWidget<UPDInventoryItemWidget>(TradeHost, ItemClass);
 	auto* TileBorder = Cast<UBorder>(Tile->GetWidgetFromName(TEXT("Border_Background")));
-	const FSlateBrush AuthoredBrush = TileBorder->Background;
 	Tile->Setup(nullptr, Item, 0, 80.f, false);
-	Tile->TakeWidget();
+	const FSlateBrush AuthoredBrush = TileBorder->Background;
 	Tile->SetPreviewHovered(true);
+	Tile->TakeWidget();
+	TestEqual(TEXT("Initial construction preserves an already requested hover state"), TileBorder->Background.OutlineSettings.Width, 2.f);
 	Tile->SetPreviewHovered(false);
 	TestTrue(TEXT("Hover reset restores the authored item outline"), TileBorder->Background == AuthoredBrush);
 
-	UClass* TooltipClass = PDUIStyleTests::Load(TEXT("/Game/PADO/UI/NPC/InventoryShared/WBP_ItemTooltip"));
+	UClass* TooltipClass = Trade.TooltipClass.LoadSynchronous();
 	if (!TestNotNull(TEXT("NPC tooltip WBP"), TooltipClass)) return false;
-	auto* Tooltip = CreateWidget<UPDItemTooltipWidget>(Context.Instance, TooltipClass);
+	auto* Tooltip = CreateWidget<UPDItemTooltipWidget>(TradeHost, TooltipClass);
 	auto* Name = Cast<UTextBlock>(Tooltip->GetWidgetFromName(TEXT("Text_Name")));
+	Tooltip->TakeWidget();
 	const FSlateColor AuthoredNameColor = Name->GetColorAndOpacity();
 	Tooltip->Configure(Item);
 	Tooltip->TakeWidget();
 	TestTrue(TEXT("Tooltip data refresh preserves authored name color"), Name->GetColorAndOpacity() == AuthoredNameColor);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDInventoryPresentationContextTest, "PADO.UI.Inventory.Presentation.ContextAndGeometry",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDInventoryPresentationContextTest::RunTest(const FString&)
+{
+	PDUIStyleTests::FContext Context;
+	const auto* Settings = GetDefault<UPDInventoryUISettings>();
+	const auto* Main = Settings->MainPresentation.LoadSynchronous();
+	const auto* Trade = Settings->TradePresentation.LoadSynchronous();
+	if (!TestNotNull(TEXT("Main presentation"), Main) || !TestNotNull(TEXT("Trade presentation"), Trade)) return false;
+	auto* Host = CreateWidget<UPDTradeInventoryPanel>(Context.Instance);
+	UClass* SharedClass = Main->GridClass.LoadSynchronous();
+	if (!TestNotNull(TEXT("Shared grid"), SharedClass)) return false;
+	auto* MainGrid = CreateWidget<UPDInventorySlotGridWidget>(Context.Instance, SharedClass);
+	// The exact same WBP remains trade-presented even though its class is in the original Inventory folder.
+	auto* TradeGrid = CreateWidget<UPDInventorySlotGridWidget>(Host, SharedClass);
+	TestTrue(TEXT("Standalone WBP uses the project default presentation"), &PDInventoryUI::GetPresentation(MainGrid) == Main);
+	TestTrue(TEXT("Host context wins independently of the WBP folder"), &PDInventoryUI::GetPresentation(TradeGrid) == Trade);
+	const auto CheckGeometry = [this](UPDInventorySlotGridWidget* Grid, const UPDInventoryPresentation& Presentation)
+	{
+		FPDItemContainerEntry Entry;
+		Entry.SlotIndex = 0; Entry.Item.Quantity = 1;
+		Grid->RefreshEntries({Entry}, 5, Presentation.CellSize);
+		Grid->TakeWidget();
+		TestEqual(TEXT("Columns come from the chosen presentation"), Grid->GetColumns(), Presentation.GridColumns);
+		const auto* Cells = Cast<UCanvasPanel>(Grid->GetWidgetFromName(TEXT("Canvas_Cells")));
+		const auto* Items = Cast<UCanvasPanel>(Grid->GetWidgetFromName(TEXT("Canvas_Items")));
+		if (!TestNotNull(TEXT("Cells"), Cells) || !TestNotNull(TEXT("Items"), Items)) return;
+		if (!TestTrue(TEXT("Real cells and item are generated"), Cells->GetChildrenCount() == 5 && Items->GetChildrenCount() > 0)) return;
+		const auto* CellSlot = Cast<UCanvasPanelSlot>(Cells->GetChildAt(0)->Slot);
+		TestEqual(TEXT("Empty cell retains its configured paint size"), CellSlot->GetSize(), FVector2D(Presentation.GetCellPaintSize(Presentation.CellSize)));
+		for (UWidget* Child : Items->GetAllChildren())
+		{
+			const auto* Item = Cast<UPDInventoryItemWidget>(Child);
+			if (!Item) continue;
+			TestTrue(TEXT("Generated item inherits its grid presentation"), &PDInventoryUI::GetPresentation(Item) == &Presentation);
+			TestEqual(TEXT("Item retains its configured paint size"), CastChecked<UCanvasPanelSlot>(Item->Slot)->GetSize(), FVector2D(Presentation.GetItemPaintSize(Presentation.CellSize)));
+			if (const UWidget* Tooltip = Item->GetToolTip())
+				TestTrue(TEXT("Generated tooltip inherits the same presentation"), &PDInventoryUI::GetPresentation(Tooltip) == &Presentation);
+		}
+	};
+	CheckGeometry(MainGrid, *Main);
+	CheckGeometry(TradeGrid, *Trade);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDInventorySharedVariantsTest, "PADO.UI.Inventory.Presentation.SharedVariants",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDInventorySharedVariantsTest::RunTest(const FString&)
+{
+	PDUIStyleTests::FContext Context;
+	const auto* Settings = GetDefault<UPDInventoryUISettings>();
+	const auto* Main = Settings->MainPresentation.LoadSynchronous();
+	const auto* Trade = Settings->TradePresentation.LoadSynchronous();
+	if (!TestNotNull(TEXT("Main presentation"), Main) || !TestNotNull(TEXT("Trade presentation"), Trade)) return false;
+	TestTrue(TEXT("Both presentations share section structure"), Main->SectionClass == Trade->SectionClass);
+	TestTrue(TEXT("Both presentations share grid structure"), Main->GridClass == Trade->GridClass);
+	TestTrue(TEXT("Both presentations share cell structure"), Main->CellClass == Trade->CellClass);
+	TestTrue(TEXT("Both presentations share item structure"), Main->ItemClass == Trade->ItemClass);
+	TestTrue(TEXT("Both presentations share action-menu structure"), Main->ActionMenuClass == Trade->ActionMenuClass);
+	TestTrue(TEXT("Both presentations share tooltip structure"), Main->TooltipClass == Trade->TooltipClass);
+	auto* Host = CreateWidget<UPDTradeInventoryPanel>(Context.Instance);
+	const TArray<UClass*> Classes = {Main->SectionClass.LoadSynchronous(), Main->GridClass.LoadSynchronous(), Main->CellClass.LoadSynchronous(),
+		Main->ItemClass.LoadSynchronous(), Main->ActionMenuClass.LoadSynchronous(), Main->TooltipClass.LoadSynchronous()};
+	int32 Compared = 0;
+	for (const FPDInventoryPartAppearance& Part : Trade->Appearance)
+	{
+		UClass* Class = nullptr;
+		for (UClass* Candidate : Classes) if (Candidate && Candidate->IsChildOf(Part.WidgetClass)) { Class = Candidate; break; }
+		if (!TestNotNull(TEXT("Configured style has a shared WBP"), Class)) continue;
+		auto* Widget = CreateWidget<UUserWidget>(Host, Class);
+		Widget->TakeWidget();
+		for (const FPDInventoryWidgetAppearance& Expected : Part.Widgets)
+		{
+			UWidget* Actual = Widget->GetWidgetFromName(Expected.WidgetName);
+			if (!TestNotNull(TEXT("Configured style target exists"), Actual)) continue;
+			if (const auto* Text = Cast<UTextBlock>(Actual))
+			{
+				if (Expected.bOverrideFont) TestTrue(TEXT("Trade font applies to shared structure"), Text->GetFont() == Expected.Font);
+				if (Expected.bOverrideTextColor) TestTrue(TEXT("Trade text color applies to shared structure"), Text->GetColorAndOpacity() == Expected.TextColor);
+			}
+			if (const auto* Border = Cast<UBorder>(Actual))
+			{
+				if (Expected.bOverrideBrush) TestTrue(TEXT("Trade brush applies to shared structure"), Border->Background == Expected.Brush);
+				if (Expected.bOverrideBrushColor) TestEqual(TEXT("Trade tint applies to shared structure"), Border->GetBrushColor(), Expected.BrushColor);
+			}
+			++Compared;
+		}
+	}
+	TestTrue(TEXT("Authored trade variants are exercised"), Compared > 0);
 	return true;
 }
 

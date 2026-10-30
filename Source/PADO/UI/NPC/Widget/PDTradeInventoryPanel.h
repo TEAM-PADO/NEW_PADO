@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "FieldNotificationId.h"
 #include "UI/Common/PDUserWidget.h"
+#include "UI/Inventory/PDInventoryPresentation.h"
 #include "UI/NPC/Enum/PDTradeDragSource.h"
 #include "PDTradeInventoryPanel.generated.h"
 
@@ -38,12 +39,15 @@ DECLARE_MULTICAST_DELEGATE_OneParam(FPDTradeSaleReturned, FName /*StackId*/);
  * 칸 크기는 설정값에 가깝게 두고, 한 줄 칸 수를 늘려 칸 너비를 빈틈없이 채운다.
  */
 UCLASS()
-class PADO_API UPDTradeInventoryPanel : public UPDUserWidget
+class PADO_API UPDTradeInventoryPanel : public UPDUserWidget, public IPDInventoryPresentationProvider
 {
 	GENERATED_BODY()
 
 public:
 	UPDTradeInventoryPanel(const FObjectInitializer& Initializer);
+	virtual const TSoftObjectPtr<UPDInventoryPresentation>& GetInventoryPresentationOverride() const override { return InventoryPresentation; }
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Inventory Presentation")
+	TSoftObjectPtr<UPDInventoryPresentation> InventoryPresentation;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Layout") TSubclassOf<UUserWidget> LayoutClass;
 	/** 그릴 인벤토리다. 정하지 않으면 소유 플레이어의 몸에서 찾는다. */
 	void SetInventory(UPDInventoryComponent* InInventory);
