@@ -24,6 +24,7 @@
 void UPDEquipmentSlotWidget::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
+	CaptureAuthoredAppearance();
 	if (PDInventoryUI::UsesAuthoredInventory(this))
 	{
 		SetItem(nullptr, false);
@@ -68,9 +69,9 @@ void UPDEquipmentSlotWidget::NativeOnInitialized()
 
 void UPDEquipmentSlotWidget::NativePreConstruct()
 {
-	// 테마가 이름표를 기본 색으로 칠하므로 손에 든 칸 강조를 다시 얹는다.
+	CaptureAuthoredAppearance();
 	Super::NativePreConstruct();
-	if (PDInventoryUI::UsesAuthoredInventory(this))
+	if (!bApplyUITheme || PDInventoryUI::UsesAuthoredInventory(this))
 	{
 		RefreshLabelColor();
 		return;
@@ -170,7 +171,7 @@ void UPDEquipmentSlotWidget::RefreshLabelColor()
 	if (Border_Label)
 	{
 		const UPDUITheme& Theme = PDInventoryUI::GetTheme(this);
-		Border_Label->SetBrushColor(bHeld ? Theme.Accent : PDInventoryUI::GetHeaderColor(Theme));
+		Border_Label->SetBrushColor(bHeld ? Theme.Accent : bApplyUITheme ? PDInventoryUI::GetHeaderColor(Theme) : AuthoredLabelColor);
 	}
 }
 
@@ -188,6 +189,13 @@ void UPDEquipmentSlotWidget::RefreshLabel()
 
 void UPDEquipmentSlotWidget::RestoreSlotColor()
 {
+	if (!bApplyUITheme)
+	{
+		CaptureAuthoredAppearance();
+		Border_Slot->SetBrush(AuthoredSlotBrush);
+		Border_Slot->SetBrushColor(AuthoredSlotColor);
+		return;
+	}
 	const UPDUITheme& Theme = PDInventoryUI::GetTheme(this);
 	if (PDInventoryUI::UsesAuthoredInventory(this))
 	{
@@ -199,6 +207,15 @@ void UPDEquipmentSlotWidget::RestoreSlotColor()
 	Brush.OutlineSettings.Color = bHeld ? Theme.Accent : IsHovered() ? Theme.Foreground : Theme.Line;
 	Border_Slot->SetBrush(Brush);
 	Border_Slot->SetBrushColor(PDInventoryUI::GetCellColor(Theme));
+}
+
+void UPDEquipmentSlotWidget::CaptureAuthoredAppearance()
+{
+	if (bCapturedAuthoredAppearance || !Border_Slot) return;
+	AuthoredSlotBrush = Border_Slot->Background;
+	AuthoredSlotColor = Border_Slot->GetBrushColor();
+	if (Border_Label) AuthoredLabelColor = Border_Label->GetBrushColor();
+	bCapturedAuthoredAppearance = true;
 }
 
 FReply UPDEquipmentSlotWidget::NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)

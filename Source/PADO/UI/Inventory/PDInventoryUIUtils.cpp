@@ -21,6 +21,7 @@
 #include "PADO/Item/Trait/PDItemMagazineTrait.h"
 #include "UI/Common/PDUITheme.h"
 #include "UI/Inventory/PDInventoryUISettings.h"
+#include "UI/Inventory/PDInventoryPartWidget.h"
 #include "UI/Inventory/PDInventoryScreenWidget.h"
 #include "UI/PDUISettings.h"
 
@@ -249,6 +250,9 @@ namespace PDInventoryUI
 
 	void ApplyTheme(UUserWidget& Widget)
 	{
+		const auto* Part = Cast<UPDInventoryPartWidget>(&Widget);
+		const auto* Screen = Cast<UPDInventoryScreenWidget>(&Widget);
+		if (!(Part && Part->ShouldApplyUITheme()) && !(Screen && Screen->ShouldApplyUITheme())) return;
 		if (!Widget.WidgetTree)
 		{
 			return;
@@ -256,8 +260,10 @@ namespace PDInventoryUI
 
 		const UPDUITheme& Theme = GetTheme(&Widget);
 		const bool bAuthoredInventory = UsesAuthoredInventory(&Widget);
-		Widget.WidgetTree->ForEachWidget([&Theme, bAuthoredInventory](UWidget* Child)
+		const UWidgetTree* Tree = Widget.WidgetTree;
+		Tree->ForEachWidget([&Theme, bAuthoredInventory, Tree](UWidget* Child)
 		{
+			if (Child->GetTypedOuter<UWidgetTree>() != Tree) return;
 			const FString Name = Child->GetName();
 			if (UBorder* Border = Cast<UBorder>(Child))
 			{

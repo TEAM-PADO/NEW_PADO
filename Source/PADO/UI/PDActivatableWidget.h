@@ -20,13 +20,16 @@ public:
 	static FUIInputConfig MakeInputConfig(EPDUIInputMode InInputMode, EMouseCaptureMode InGameMouseCaptureMode);
 
 	const TSoftObjectPtr<UPDUITheme>& GetThemeOverride() const { return ThemeOverride; }
+	bool ShouldApplyUITheme() const { return bApplyUITheme; }
 
 protected:
 	virtual void NativePreConstruct() override;
+	/** One theme pass per screen; specialized screens can supply their own rules. */
+	virtual void ApplyUITheme();
 
-	/** 끄면 이 화면의 글자·배경에 UI 테마를 적용하지 않고 WBP에서 정한 모양을 그대로 쓴다. 안의 버튼 등 부품은 각자 테마를 따른다. */
+	/** 기본 디자인은 WBP에서 정한다. 켠 화면만 공통 테마의 글자·색·배경을 사용한다. 크기·여백과 자식 부품의 테마 선택은 바꾸지 않는다. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|UI|Theme")
-	bool bApplyUITheme = true;
+	bool bApplyUITheme = false;
 
 	/** 지정하면 이 화면과 안의 부품은 프로젝트 기본 테마 대신 이 테마를 쓴다. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|UI|Theme")

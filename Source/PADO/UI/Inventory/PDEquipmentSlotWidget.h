@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Styling/SlateBrush.h"
 #include "UI/Inventory/PDInventoryPartWidget.h"
 #include "PADO/Item/Struct/PDItemInstance.h"
 #include "PDEquipmentSlotWidget.generated.h"
@@ -75,11 +76,17 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<USizeBox> SlotSize;
 	float LayoutCellSize = 80.0f;
-	/** 끌기 표시를 지우고 테마의 칸 색으로 돌린다. 놓을 수 있는지는 테마의 Positive·Negative 색으로 보인다. */
+	/** 끌기 표시를 지우고 기본 디자인으로 돌린다. 놓을 수 있는지는 테마의 Positive·Negative 색으로 보인다. */
 	void RestoreSlotColor();
+	void CaptureAuthoredAppearance();
 	void RefreshLabel();
 	/** 손에 든 칸이면 이름표를 테마 강조색으로 칠한다. */
 	void RefreshLabelColor();
+	UPROPERTY(Transient)
+	FSlateBrush AuthoredSlotBrush;
+	FLinearColor AuthoredSlotColor = FLinearColor::White;
+	FLinearColor AuthoredLabelColor = FLinearColor::White;
+	bool bCapturedAuthoredAppearance = false;
 
 	TWeakObjectPtr<UPDInventoryScreenWidget> Screen;
 	FPDItemInstance Item;

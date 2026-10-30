@@ -6,6 +6,6 @@
 
 void UPDInventoryPartWidget::NativePreConstruct()
 {
+	if (bApplyUITheme) PDInventoryUI::ApplyTheme(*this);
 	Super::NativePreConstruct();
-	PDInventoryUI::ApplyTheme(*this);
 }

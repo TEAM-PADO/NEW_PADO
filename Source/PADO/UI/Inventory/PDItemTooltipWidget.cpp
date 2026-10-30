@@ -53,9 +53,10 @@ void UPDItemTooltipWidget::Configure(const FPDItemInstance& Item, const int32 Qu
 	const UPDItemAmmoTrait* Ammo = Definition ? Definition->FindTrait<UPDItemAmmoTrait>() : nullptr;
 
 	Text_Name->SetText(PDInventoryUI::GetDisplayName(Definition, Item));
-	Text_Name->SetColorAndOpacity(FSlateColor(PDInventoryUI::UsesAuthoredInventory(this)
-		? (PDInventoryUI::GetItemColor(Definition) * 2.5f).CopyWithNewOpacity(1.f)
-		: PDInventoryUI::GetTheme(this).Foreground));
+	if (PDInventoryUI::UsesAuthoredInventory(this))
+		Text_Name->SetColorAndOpacity(FSlateColor((PDInventoryUI::GetItemColor(Definition) * 2.5f).CopyWithNewOpacity(1.f)));
+	else if (bApplyUITheme)
+		Text_Name->SetColorAndOpacity(FSlateColor(PDInventoryUI::GetTheme(this).Foreground));
 
 	FText Category = PDInventoryUI::GetText(TEXT("Tooltip.CategoryMisc"));
 	if (Definition && Definition->IsWeapon())

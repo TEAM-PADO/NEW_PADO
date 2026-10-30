@@ -54,7 +54,7 @@ void UPDEquipmentPanelWidget::NativeOnInitialized()
 		Entry->SetPadding(FMargin(0, 0, 0, GetDefault<UPDInventoryUISettings>()->SectionSpacing));
 	}
 	if (Text_PanelTitle)
-		WidgetTree->RootWidget = PDInventoryLayout::MakePanel(*WidgetTree, *Text_PanelTitle, *Slots, PDInventoryUI::GetTheme(this));
+		WidgetTree->RootWidget = PDInventoryLayout::MakePanel(*WidgetTree, *Text_PanelTitle, *Slots, PDInventoryUI::GetTheme(this), bApplyUITheme);
 	SetCellSize(GetDefault<UPDInventoryUISettings>()->CellSize);
 }
 
@@ -66,10 +66,10 @@ void UPDEquipmentPanelWidget::SetSafePocketContent(UWidget* Content)
 void UPDEquipmentPanelWidget::NativePreConstruct()
 {
 	Super::NativePreConstruct();
-	if (PDInventoryUI::UsesAuthoredInventory(this)) return;
+	if (!bApplyUITheme || PDInventoryUI::UsesAuthoredInventory(this)) return;
 	if (Text_PanelTitle)
 		if (UBorder* Frame = GetWidgetFromName(TEXT("EquipmentAuthoredFrame")) ? Cast<UBorder>(GetWidgetFromName(TEXT("EquipmentAuthoredFrame"))) : Cast<UBorder>(WidgetTree->RootWidget))
-			PDInventoryLayout::ApplyPanelTheme(*Frame, *Text_PanelTitle, PDInventoryUI::GetTheme(this));
+			PDInventoryLayout::ApplyPanelTheme(*Frame, Text_PanelTitle, PDInventoryUI::GetTheme(this));
 }
 
 void UPDEquipmentPanelWidget::SetCellSize(const float CellSize)

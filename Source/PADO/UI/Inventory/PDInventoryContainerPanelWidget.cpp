@@ -22,15 +22,15 @@ void UPDInventoryContainerPanelWidget::NativeOnInitialized()
 	Sections->SetConsumeMouseWheel(EConsumeMouseWheel::WhenScrollingPossible);
 	Sections->SetAllowOverscroll(false);
 	Panel_Sections = Sections;
-	WidgetTree->RootWidget = PDInventoryLayout::MakePanel(*WidgetTree, *Text_PanelTitle, *Sections, PDInventoryUI::GetTheme(this));
+	WidgetTree->RootWidget = PDInventoryLayout::MakePanel(*WidgetTree, *Text_PanelTitle, *Sections, PDInventoryUI::GetTheme(this), bApplyUITheme);
 }
 
 void UPDInventoryContainerPanelWidget::NativePreConstruct()
 {
 	Super::NativePreConstruct();
-	if (PDInventoryUI::UsesAuthoredInventory(this)) return;
+	if (!bApplyUITheme || PDInventoryUI::UsesAuthoredInventory(this)) return;
 	if (UBorder* Frame = Cast<UBorder>(WidgetTree->RootWidget))
-		PDInventoryLayout::ApplyPanelTheme(*Frame, *Text_PanelTitle, PDInventoryUI::GetTheme(this));
+		PDInventoryLayout::ApplyPanelTheme(*Frame, Text_PanelTitle, PDInventoryUI::GetTheme(this));
 }
 
 void UPDInventoryContainerPanelWidget::SetPanelTitle(const FText& InTitle)

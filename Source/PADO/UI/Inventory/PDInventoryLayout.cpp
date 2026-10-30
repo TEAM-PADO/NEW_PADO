@@ -12,7 +12,7 @@
 #include "UI/Inventory/PDInventoryUIUtils.h"
 #include "UI/Inventory/PDInventoryUISettings.h"
 
-UBorder* PDInventoryLayout::MakePanel(UWidgetTree& Tree, UTextBlock& Title, UWidget& Content, const UPDUITheme& Theme)
+UBorder* PDInventoryLayout::MakePanel(UWidgetTree& Tree, UTextBlock& Title, UWidget& Content, const UPDUITheme& Theme, const bool bApplyTitleTheme)
 {
 	Title.RemoveFromParent();
 	Content.RemoveFromParent();
@@ -22,11 +22,11 @@ UBorder* PDInventoryLayout::MakePanel(UWidgetTree& Tree, UTextBlock& Title, UWid
 	Column->AddChildToVerticalBox(&Title)->SetPadding(FMargin(0, 0, 0, GetDefault<UPDInventoryUISettings>()->SectionSpacing));
 	UVerticalBoxSlot* Body = Column->AddChildToVerticalBox(&Content);
 	Body->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-	ApplyPanelTheme(*Frame, Title, Theme);
+	ApplyPanelTheme(*Frame, bApplyTitleTheme ? &Title : nullptr, Theme);
 	return Frame;
 }
 
-void PDInventoryLayout::ApplyPanelTheme(UBorder& Panel, UTextBlock& Title, const UPDUITheme& Theme)
+void PDInventoryLayout::ApplyPanelTheme(UBorder& Panel, UTextBlock* Title, const UPDUITheme& Theme)
 {
 	Panel.SetPadding(Theme.PanelPadding);
 	FSlateBrush FrameBrush;
@@ -37,9 +37,10 @@ void PDInventoryLayout::ApplyPanelTheme(UBorder& Panel, UTextBlock& Title, const
 	FrameBrush.OutlineSettings.Color = Theme.Line;
 	Panel.SetBrush(FrameBrush);
 	Panel.SetBrushColor(Theme.Panel.CopyWithNewOpacity(.95f));
+	if (!Title) return;
 	FSlateFontInfo Font = Theme.TitleFont.FontObject ? Theme.TitleFont : Theme.BodyFont;
 	if (!Font.FontObject) Font = FCoreStyle::GetDefaultFontStyle("Bold", Theme.BodyFontSize + 4);
 	Font.Size = Theme.BodyFontSize + 4;
-	Title.SetFont(Font);
-	Title.SetColorAndOpacity(Theme.Foreground);
+	Title->SetFont(Font);
+	Title->SetColorAndOpacity(Theme.Foreground);
 }

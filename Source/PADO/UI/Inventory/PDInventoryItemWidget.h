@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Styling/SlateBrush.h"
 #include "UI/Inventory/PDInventoryPartWidget.h"
 #include "PADO/Item/Struct/PDItemInstance.h"
 #include "PDInventoryItemWidget.generated.h"
@@ -107,6 +108,9 @@ private:
 	void RefreshBackground();
 
 	FLinearColor ItemColor = FLinearColor::White;
+	UPROPERTY(Transient)
+	FSlateBrush AuthoredBackgroundBrush;
+	bool bCapturedBackgroundBrush = false;
 	bool bSelected = false;
 	bool bPreviewHovered = false;
 

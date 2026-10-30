@@ -12,7 +12,8 @@ class UCommonButtonStyle;
 class UStringTable;
 
 /**
- * 화면 디자인 값을 모아 둔 테마다. 위젯 배치는 WBP에서 고치고, 색·글꼴·배경·버튼 모양은 여기서 바꾼다.
+ * 공통 디자인 값을 모아 둔 테마다. WBP의 Apply UI Theme을 켠 화면·부품만 자동 적용한다.
+ * 기본 디자인과 크기·여백은 WBP가 소유한다. 테마를 켜도 자식 부품의 디자인은 그 부품이 결정한다.
  * 프로젝트 기본 테마는 Project Settings > Game > PADO UI > Theme이고,
  * 화면(UPDActivatableWidget)이나 부품(UPDUserWidget)의 Theme Override로 일부만 다른 테마를 쓸 수 있다.
  *
@@ -20,7 +21,7 @@ class UStringTable;
  * - Text_Title: 제목 글꼴·크기 / 이름에 Hint가 들어가거나 Text_Sub·Text_Desc·Text_Muted로 시작: 보조 글자색
  * - 그 밖의 TextBlock: 본문 글꼴·크기와 Foreground 색
  * - Border_Window·Border_Dialog: 창 배경 / Border_Row: 줄 배경 / Image_Dim: 창 뒤 어둡게
- * - SizeBox_Window: 창 크기 / SizeBox_Row: 줄 높이 / Slider: 막대·손잡이 색
+ * - Slider: 막대·손잡이 색
  */
 UCLASS(BlueprintType)
 class PADO_API UPDUITheme : public UDataAsset
@@ -59,9 +60,11 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Size") FVector2D MainMenuSize = FVector2D(1600,900);
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Size") FVector2D MainMenuOffset = FVector2D(64,160);
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Size") float MainMenuButtonWidth = 340;
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Size") FVector2D SettingsSize = FVector2D(1160,800);
+	/** 기존 에셋 호환용 값이다. 설정 창 크기는 WBP의 SizeBox_Window에서 정하며 자동 테마는 이 값을 적용하지 않는다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, AdvancedDisplay, Category = "Size") FVector2D SettingsSize = FVector2D(1160,800);
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Size") FMargin PanelPadding = FMargin(32,24);
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Size") float RowHeight = 56;
+	/** 기존 에셋 호환용 값이다. 설정 줄 높이는 WBP에서 정하며 자동 테마는 이 값을 적용하지 않는다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, AdvancedDisplay, Category = "Size") float RowHeight = 56;
 
 	/** 버튼 모양(평소·올림·누름·비활성 그림과 여백)은 이 Common Button Style에서 바꾼다. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Button") TSubclassOf<UCommonButtonStyle> ButtonStyle;
@@ -74,7 +77,7 @@ public:
 	static const UPDUITheme* Get();
 	/** 위젯이 속한 화면·부품의 Theme Override를 바깥쪽으로 찾아 쓰고, 없으면 기본 테마를 쓴다. 항상 유효한 테마를 돌려준다. */
 	static const UPDUITheme* Resolve(const UWidget* Widget);
-	/** 위젯에 맞는 테마를 찾아 적용한다. */
+	/** 호출자가 테마 사용을 선택한 위젯에 적용한다. 해당 WidgetTree의 색·글꼴·배경만 변경하고 크기·여백과 다른 WidgetTree의 내용은 보존한다. */
 	static void Apply(UUserWidget* Widget);
 	static void Apply(UUserWidget* Widget, const UPDUITheme* Theme);
 };

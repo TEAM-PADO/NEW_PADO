@@ -59,7 +59,7 @@ namespace PDInventoryUI
 	FLinearColor GetDropColor(const UPDUITheme& Theme, bool bValid, bool bTranslucent = false);
 
 	/**
-	 * 인벤토리 부품의 고정 색·글꼴을 테마로 칠한다. 위젯 이름으로 역할을 정한다.
+	 * Apply UI Theme을 켠 인벤토리 화면·부품만 고정 색·글꼴을 테마로 칠한다. 위젯 이름으로 역할을 정한다.
 	 *   Border_ScreenDim: 화면 어둡게 / Border_Header·Border_Label: 제목 줄 / Border_Body·Border_SlotBody·Panel_Content·Panel_Sections: 본문
 	 *   Border_Cell: 빈 칸 / Panel_Menu·Border_Tooltip: 메뉴·툴팁 상자 / Button: 올림·누름 강조색
 	 *   Text_PanelTitle: 제목 / Text_SectionName·Text_SlotName·Text_Desc·Text_Stats: 작은 보조 글자 / Text_Status: 강조 글자

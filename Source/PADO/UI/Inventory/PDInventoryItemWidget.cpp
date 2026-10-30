@@ -169,15 +169,23 @@ void UPDInventoryItemWidget::SetStashState()
 
 void UPDInventoryItemWidget::RefreshBackground()
 {
+	if (!bCapturedBackgroundBrush)
+	{
+		AuthoredBackgroundBrush = Border_Background->Background;
+		bCapturedBackgroundBrush = true;
+	}
 	const UPDUITheme& Theme = PDInventoryUI::GetTheme(this);
 	if (PDInventoryUI::UsesAuthoredInventory(this))
 	{
 		Border_Background->SetBrushColor(bSelected ? FLinearColor::LerpUsingHSV(ItemColor, Theme.Accent, .5f) : ItemColor);
 		return;
 	}
-	FSlateBrush Brush = Border_Background->Background;
-	Brush.OutlineSettings.Width = bSelected || IsHovered() || bPreviewHovered ? 2.f : 1.f;
-	Brush.OutlineSettings.Color = bSelected ? Theme.Accent : IsHovered() || bPreviewHovered ? Theme.Foreground : Theme.Line;
+	FSlateBrush Brush = bApplyUITheme ? Border_Background->Background : AuthoredBackgroundBrush;
+	if (bApplyUITheme || bSelected || IsHovered() || bPreviewHovered)
+	{
+		Brush.OutlineSettings.Width = bSelected || IsHovered() || bPreviewHovered ? 2.f : 1.f;
+		Brush.OutlineSettings.Color = bSelected ? Theme.Accent : IsHovered() || bPreviewHovered ? Theme.Foreground : Theme.Line;
+	}
 	Border_Background->SetBrush(Brush);
 	// 선택한 타일은 손에 든 칸과 같은 테마 강조색 쪽으로 밝힌다.
 	const FLinearColor SelectedColor = PDInventoryUI::GetTheme(this).Accent;

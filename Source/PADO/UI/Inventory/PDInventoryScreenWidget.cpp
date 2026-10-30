@@ -73,10 +73,8 @@ float UPDInventoryScreenWidget::GetCellSize() const
 	return 80.f;
 }
 
-void UPDInventoryScreenWidget::NativePreConstruct()
+void UPDInventoryScreenWidget::ApplyUITheme()
 {
-	// 공통 화면 테마 다음에 인벤토리 규칙(화면 어둡게·안내 글자 강조색)을 덧칠한다.
-	Super::NativePreConstruct();
 	PDInventoryUI::ApplyTheme(*this);
 }
 

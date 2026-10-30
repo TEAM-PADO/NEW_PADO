@@ -21,13 +21,13 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "PADO|UI")
 	void SetButtonText(const FText& InText);
 
-	/** 화면에서 지정한 스타일을 PreConstruct 이후에도 유지한다. 비우면 공용 테마를 따른다. */
+	/** 화면에서 명시한 스타일이다. 비우면 WBP의 Style로 돌아간다. WBP에 Style이 없으면 켜 둔 공통 테마, 그것도 없으면 CommonUI 기본 스타일을 쓴다. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|UI")
 	void SetPresentationStyle(TSubclassOf<UCommonButtonStyle> InStyle);
 
-	/** Disable on designer-owned buttons to preserve their fonts, colors and style. */
+	/** 켠 버튼만 공통 글자 테마를 사용한다. WBP의 Style은 공통 테마보다 우선한다. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "PADO|UI|Theme")
-	bool bApplyUITheme = true;
+	bool bApplyUITheme = false;
 
 protected:
 	virtual void NativePreConstruct() override;
@@ -37,10 +37,14 @@ protected:
 	FText ButtonText;
 
 private:
+	void RefreshPresentationStyle();
 	void RefreshButtonText();
 
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UCommonTextBlock> Text_Label;
 	UPROPERTY(Transient)
 	TSubclassOf<UCommonButtonStyle> PresentationStyle;
+	UPROPERTY(Transient)
+	TSubclassOf<UCommonButtonStyle> AuthoredStyle;
+	bool bCapturedAuthoredStyle = false;
 };

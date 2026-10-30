@@ -73,8 +73,6 @@ void UPDNPCTradeWidget::BuildCraftPage()
 	}
 	if (bNewView)
 	{
-		// Preserve each designer-authored button style when the common button constructs.
-		for (UPDButtonBase* Button : {Minus, Plus, MaxButton, Confirm}) if (Button->GetStyle()) Button->SetPresentationStyle(Button->GetStyle()->GetClass());
 		Minus->OnClicked().AddWeakLambda(this, [this] { CraftQuantity = FMath::Max(1, CraftQuantity - 1); Render(); });
 		Plus->OnClicked().AddWeakLambda(this, [this] { CraftQuantity = FMath::Min(CraftMaximum, CraftQuantity + 1); Render(); });
 		MaxButton->OnClicked().AddWeakLambda(this, [this] { CraftQuantity = FMath::Max(1, CraftMaximum); Render(); });
