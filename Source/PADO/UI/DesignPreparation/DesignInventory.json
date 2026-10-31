@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "phase": "A/B",
+  "phase": "A/B/C",
   "title": "게임 UI 디자인 편집 목록",
   "baseline_commit": "5477895d3a404f9aaabec0666aac17190f0311fa",
   "scope": {
@@ -100,7 +100,7 @@
         "file": "Source/PADO/UI/PDUISubsystem.cpp",
         "anchor": "Settings->MainMenuClass.LoadSynchronous"
       },
-      "current_renderer": "WBP_FrontEnd → PDFrontEndWidget, 현재 내부 트리 0개, C++ Render가 페이지 구성",
+      "current_renderer": "기존 WBP_FrontEnd의 Switcher_Pages가 Main/Start/Multi/Create/Join/Password 여섯 페이지를 소유한다. C++는 기존 VM 상태·입력·요청을 연결하고 방 목록만 원형에서 반복한다.",
       "preparation_stage": "C",
       "existing_layouts": [
         "/Game/PADO/UI/FrontEnd/WBP_FrontEnd",
@@ -1148,7 +1148,32 @@
     {
       "stage": "C",
       "scope": "기존 WBP_FrontEnd의 여섯 페이지와 입력/목록 원형 연결. 기존 뷰모델/요청 재사용.",
-      "new_asset_ids": []
+      "new_asset_ids": [],
+      "implementation": {
+        "existing_asset_modified": "/Game/PADO/UI/FrontEnd/WBP_FrontEnd",
+        "pages": "Switcher_Pages의 Size_PageMain / Start / Multi / Create / Join / Password. 고정 위젯 114개를 기존 WBP 하나에 저장한다. 페이지별 WBP는 추가하지 않는다.",
+        "editing": {
+          "window": "각 Size_Page*의 크기, Border_Page*의 배경/여백, Scroll_*와 Panel_*Content의 배치. Main 버튼 폭/위치는 Size_MainButtons와 그 슬롯이다. 이 크기/여백은 프런트엔드 코드가 Theme.MenuSize/MainMenuSize/MainMenuOffset/MainMenuButtonWidth로 다시 지정하지 않는다.",
+          "text_and_buttons": "Text_*의 글꼴/색/간격과 배치. 버튼은 기존 WBP_PDButton / BP_PDButtonStyle을 사용하며, 기존 String Table 문구·데이터·선택/활성 상태는 UI가 연결한다.",
+          "inputs": "RoomName / CreatePassword / JoinPassword / SessionSearch의 스타일과 슬롯. 비밀번호 마스킹은 WBP에 저장한다. 상태 갱신이나 페이지 전환 시 입력창을 재생성하지 않는다.",
+          "session_rows": "숨긴 Panel_Prototypes 안의 SessionRowTemplate에서 클래스/속성과 슬롯을 편집한다. 실제 방 목록은 이 원형을 복사하며 원본 세션 ID로 기존 참가 요청을 보낸다.",
+          "states": "Panel_SlotOccupied / SlotEmpty / PendingJoin / CreatePassword / JoinRecovery 등은 기존 VM 상태에 따라 표시한다. 참가 정리 실패는 Join의 기존 복구 패널을 재사용한다. 새로운 기능이나 페이지를 추가한 것이 아니다."
+        },
+        "input_lifetime": "같은 입력 위젯과 변경되지 않은 텍스트를 유지해 커서/조합을 불필요하게 초기화하지 않는다. 공개방 선택·비밀번호 취소·요청 접수·닫기/종료 때는 두 비밀번호 입력과 초안을 함께 비운다. 실제 IME 조작은 수동 확인이 필요하다.",
+        "native_compatibility": "직접 생성하는 네이티브 PDFrontEndWidget/PDMultiplayerWidget도 기존 WBP_FrontEnd의 저장된 트리를 사용한다. C++ 전용 대체 배치를 유지하거나 별도 멀티플레이 WBP를 만들지 않는다.",
+        "focus": "현재 활성 페이지의 보이는 활성 버튼만 기본 초점 후보로 선택한다. 상태 문구만 바뀔 때 입력창에서 기본 버튼으로 초점을 다시 옮기지 않는다.",
+        "unchanged": "PDFrontEndViewModel, 저장/프로필/세션/서버 요청 구현, MainMenuClass 설정과 기존 이중 삭제 확인을 유지했다. UI 밖 코드와 Config는 변경하지 않았다.",
+        "validation": {
+          "build": "PADOEditor Win64 Development -Module=PADO 성공. 새 검사 파일이 빌드 대상에 포함됐는지도 확인했다.",
+          "automation": "전체 PADO.UI + TradeInventoryPanel + RegionCooking: 110개 성공(97개 경고 없음, 13개 경고 포함), 실패/미실행 0. 이후 뒤로 버튼의 실제 배치 검사를 보강한 FrontEnd 14개 재검사도 모두 경고 없이 성공. 14개는 110개와 겹치는 재검사다.",
+          "assets": "새 프로세스에서 WBP 60개/호환 리다이렉터 6개/신규 에셋 0 확인. FrontEnd 원본 위젯 114개, 여섯 페이지와 기존 공용 버튼 28개, 레이아웃·입력 기본값 대조 37건 성공. 다른 WBP의 위젯 수는 유지했다. 컴파일/연결/식별자 중복 오류 0, 검사 프로세스 정상 종료.",
+          "regression": "NPC 해상도별 배치 측정 22건이 B단계와 동일. FrontEnd 현재 여섯 페이지 렌더링을 저장·확인했다. 이전 일부 오프스크린 캡처가 빈 화면이므로 이전/이후 픽셀 동일성은 검증 근거로 쓰지 않는다.",
+          "warnings": "전체 UI 검사의 기존 빈 테스트 메시/소켓, 툴팁 번역 키 2종 누락, Narsha 메타데이터, 의도한 시간초과 경로와 RHI 가상 리소스 예약 예산 경고 1건을 기록했다. 별도 에셋 검사의 시작 경고 2건은 선택 MetaHuman/Steam 비활성이다.",
+          "verification_tool": "중간 에셋 검사에서는 검사 성공 후 Python 도구 종료 오류가 있었다. 임시 속성 변경을 없애고 참조를 해제한 읽기 전용 검사로 재실행해 정상 종료/오류 0을 확인했다. 플러그인 코드는 수정하지 않았다.",
+          "remaining_manual_checks": "실제 플레이에서 한글 조합/커서, 키보드·게임패드 초점과 뒤로, 프로필 생성/불러오기/두 번 삭제 확인, 실제 방 생성·검색·비밀번호 참가, 재열기·해상도/배율 확인. 실제 서버 접속·Steam 초대·Shipping/맵 이동은 이번 오프스크린 UI 검사로 완료했다고 보지 않는다."
+        },
+        "local_verification": "Saved/UIStyleAudit/2026-10-31/DesignPreparationC/verification.json"
+      }
     },
     {
       "stage": "D",
@@ -1179,7 +1204,9 @@
       "file": "Config/DefaultGame.ini",
       "phase": "C/D/F",
       "reason": "후속 새 화면 클래스 선택과 CommonCookAssets 패키지 등록 검토가 필요하다. 현행 UI 클래스 선택과 공통 쿠킹 목록이 여기에 있다.",
-      "changed_in_A": false
+      "changed_in_A": false,
+      "changed_in_C": false,
+      "C_result": "동일한 기존 WBP_FrontEnd 경로와 설정을 사용하므로 C단계에는 설정 수정이 필요하지 않았다."
     },
     {
       "file": "Source/PADO/Character/PDPlayerController.cpp",
