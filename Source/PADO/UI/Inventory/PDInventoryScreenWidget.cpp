@@ -26,12 +26,15 @@
 #include "UI/Inventory/PDInventorySlotGridWidget.h"
 #include "UI/Inventory/PDInventoryUISettings.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
+#include "UI/Inventory/PDInventoryUICommands.h"
 #include "UI/Inventory/PDItemActionMenuWidget.h"
 #include "UI/Inventory/PDItemTooltipWidget.h"
 #include "UI/Inventory/PDQuantityDialogWidget.h"
 #include "UI/Inventory/PDStashPageTabsWidget.h"
 #include "UI/PDUILog.h"
 #include "UI/PDUISubsystem.h"
+
+using PDInventoryUICommands::MakeCommand;
 
 namespace PDInventoryScreen
 {
@@ -45,11 +48,6 @@ namespace PDInventoryScreen
 	/** 툴팁을 커서에서 살짝 떨어뜨린다. */
 	const FVector2D TooltipOffset(16.0f, 18.0f);
 
-	/** Source를 Target 스택에 더 합칠 수 있는가. 같은 종류이고 Target이 아직 차지 않아야 한다. */
-	bool CanMerge(const UObject* WorldContext, const FPDItemInstance& Source, const FPDItemInstance& Target)
-	{
-		return PDInventoryUI::CanMergeStacks(WorldContext, Source, Target);
-	}
 }
 
 UPDInventoryScreenWidget::UPDInventoryScreenWidget(const FObjectInitializer& ObjectInitializer)
@@ -834,19 +832,6 @@ void UPDInventoryScreenWidget::ShowStatus(const FText& Message)
 	StatusRemaining = StatusDuration;
 }
 
-FPDInventoryCommand UPDInventoryScreenWidget::MakeCommand(
-	const EPDInventoryCommandType Type,
-	const FPDItemInstance& Source,
-	const int32 SourceSlot)
-{
-	FPDInventoryCommand Command;
-	Command.Type = Type;
-	Command.SourceSlot = SourceSlot;
-	Command.ExpectedSourceId = Source.InstanceId;
-	Command.ExpectedSourceQuantity = Source.Quantity;
-	return Command;
-}
-
 UPDInventoryDragDropOperation* UPDInventoryScreenWidget::BeginDrag(
 	const FPDItemInstance& Item,
 	const int32 SourceSlot,
@@ -932,8 +917,9 @@ bool UPDInventoryScreenWidget::DropOnInventorySlot(
 
 	if (Operation.bFromContainer)
 	{
-		const EPDInventoryCommandType Type = IsStashOpen() ? EPDInventoryCommandType::TakeFromStash : EPDInventoryCommandType::TakeFromContainer;
-		FPDInventoryCommand Command = MakeCommand(Type, Operation.Item, Operation.SourceSlot);
+		FPDInventoryCommand Command = IsStashOpen()
+			? PDInventoryUICommands::MakeStashTransferCommand(Operation.Item, Operation.SourceSlot, TargetSlot, true)
+			: MakeCommand(EPDInventoryCommandType::TakeFromContainer, Operation.Item, Operation.SourceSlot);
 		Command.TargetSlot = TargetSlot;
 		return Submit(Command);
 	}
@@ -946,19 +932,9 @@ bool UPDInventoryScreenWidget::DropOnInventorySlot(
 			return true;
 		}
 
-		EPDInventoryCommandType Type = EPDInventoryCommandType::Move;
-		if (Target)
-		{
-			// Ctrl을 누르고 놓으면 같은 종류여도 합치지 않고 자리를 바꾼다.
-			Type = !bForceSwap && PDInventoryScreen::CanMerge(this, Operation.Item, *Target)
-				? EPDInventoryCommandType::Merge
-				: EPDInventoryCommandType::Swap;
-		}
-
-		FPDInventoryCommand Command = MakeCommand(Type, Operation.Item, Operation.SourceSlot);
-		Command.TargetSlot = TargetSlot;
-		Command.ExpectedTargetId = Target ? Target->InstanceId : FGuid();
-		return Submit(Command);
+		// Ctrl preserves the existing forced-swap behavior in the shared command builder.
+		return Submit(PDInventoryUICommands::MakeSlotMoveCommand(Operation.Item, Operation.SourceSlot,
+			Target, TargetSlot, false, Target && PDInventoryUI::CanMergeStacks(this, Operation.Item, *Target), bForceSwap));
 	}
 
 	if (!Target)
@@ -1156,19 +1132,8 @@ bool UPDInventoryScreenWidget::DropOnContainerSlot(
 		}
 
 		const FPDItemInstance* Target = Inventory->GetStash().FindBySlot(ContainerSlot);
-		EPDInventoryCommandType Type = EPDInventoryCommandType::MoveInStash;
-		if (Target)
-		{
-			// Ctrl을 누르고 놓으면 같은 종류여도 합치지 않고 자리를 바꾼다.
-			Type = !bForceSwap && PDInventoryScreen::CanMerge(this, Operation.Item, *Target)
-				? EPDInventoryCommandType::MergeInStash
-				: EPDInventoryCommandType::SwapInStash;
-		}
-
-		FPDInventoryCommand Command = MakeCommand(Type, Operation.Item, Operation.SourceSlot);
-		Command.TargetSlot = ContainerSlot;
-		Command.ExpectedTargetId = Target ? Target->InstanceId : FGuid();
-		return Submit(Command);
+		return Submit(PDInventoryUICommands::MakeSlotMoveCommand(Operation.Item, Operation.SourceSlot,
+			Target, ContainerSlot, true, Target && PDInventoryUI::CanMergeStacks(this, Operation.Item, *Target), bForceSwap));
 	}
 
 	// 상자 안의 정리는 하지 않는다. 끈 아이템은 제자리다.

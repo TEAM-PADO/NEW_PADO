@@ -12,6 +12,7 @@
 #include "PADO/Inventory/PDInventoryComponent.h"
 #include "PADO/Item/Definition/PDItemDefinition.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
+#include "UI/Inventory/PDInventoryViewData.h"
 #include "UI/NPC/PDTradeViewModel.h"
 #include "UI/NPC/Quest/PDQuestDefinition.h"
 #include "UI/NPC/Quest/PDQuestSnapshot.h"
@@ -180,7 +181,7 @@ namespace PDServiceNPCUI
 			{
 				const UPDItemDefinition* Definition = PDInventoryUI::FindDefinition(WorldContext, Entry.Item);
 				FPDTradeItem& Stack = Snapshot.SellableStacks.AddDefaulted_GetRef();
-				Stack.EntryId = UPDTradeInventoryPanel::MakeStackId(Entry.Item, Entry.SlotIndex, bStash);
+				Stack.EntryId = PDInventoryViewData::MakeStackId(Entry.Item, Entry.SlotIndex, bStash);
 				Stack.ItemId = Entry.Item.ItemId.GetTagName();
 				Stack.DisplayName = PDInventoryUI::GetDisplayName(Definition, Entry.Item);
 				Stack.Description = UPDTradeViewModel::Text(TEXT("Sell.PricePending"));

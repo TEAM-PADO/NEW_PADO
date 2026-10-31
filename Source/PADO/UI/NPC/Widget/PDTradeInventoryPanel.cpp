@@ -18,6 +18,8 @@
 #include "UI/Inventory/PDInventorySlotGridWidget.h"
 #include "UI/Inventory/PDInventoryUISettings.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
+#include "UI/Inventory/PDInventoryUICommands.h"
+#include "UI/Inventory/PDInventoryViewData.h"
 #include "UI/Inventory/PDStashPageTabsWidget.h"
 #include "UI/NPC/PDTradeDragDropOperation.h"
 #include "UI/NPC/PDTradeViewModel.h"
@@ -129,11 +131,7 @@ void UPDTradeInventoryPanel::UnbindTrade()
 
 FName UPDTradeInventoryPanel::MakeStackId(const FPDItemInstance& Item, const int32 SlotIndex, const bool bStash)
 {
-	if (Item.InstanceId.IsValid())
-	{
-		return FName(*Item.InstanceId.ToString(EGuidFormats::Digits));
-	}
-	return bStash ? FName(*FString::Printf(TEXT("Stash.%d"), SlotIndex)) : FName(*FString::Printf(TEXT("Slot.%d"), SlotIndex));
+	return PDInventoryViewData::MakeStackId(Item, SlotIndex, bStash);
 }
 
 float UPDTradeInventoryPanel::GetCellSize() const
@@ -396,23 +394,10 @@ bool UPDTradeInventoryPanel::SubmitMove(const EPDTradeDragSource SourceArea, con
 	const bool bSourceStash = SourceArea == EPDTradeDragSource::Stash;
 	const bool bTargetStash = TargetArea == EPDTradeDragSource::Stash;
 
-	// 인벤토리 화면과 같은 규칙이다. 같은 칸끼리는 이동·합치기·자리 바꾸기, 가방↔창고는 넣기·꺼내기(서버가 빈 칸·합치기를 정한다).
-	FPDInventoryCommand Command;
-	Command.SourceSlot = SourceSlot;
-	Command.ExpectedSourceId = Source->Item.InstanceId;
-	Command.ExpectedSourceQuantity = Source->Item.Quantity;
-	Command.TargetSlot = TargetSlot;
-	if (bSourceStash == bTargetStash)
-	{
-		Command.Type = !Occupant ? (bSourceStash ? EPDInventoryCommandType::MoveInStash : EPDInventoryCommandType::Move)
-			: bMerge ? (bSourceStash ? EPDInventoryCommandType::MergeInStash : EPDInventoryCommandType::Merge)
-			: (bSourceStash ? EPDInventoryCommandType::SwapInStash : EPDInventoryCommandType::Swap);
-		Command.ExpectedTargetId = Occupant ? Occupant->Item.InstanceId : FGuid();
-	}
-	else
-	{
-		Command.Type = bSourceStash ? EPDInventoryCommandType::TakeFromStash : EPDInventoryCommandType::PutIntoStash;
-	}
+	const FPDInventoryCommand Command = bSourceStash == bTargetStash
+		? PDInventoryUICommands::MakeSlotMoveCommand(Source->Item, SourceSlot, Occupant ? &Occupant->Item : nullptr,
+			TargetSlot, bSourceStash, bMerge)
+		: PDInventoryUICommands::MakeStashTransferCommand(Source->Item, SourceSlot, TargetSlot, bSourceStash);
 	CommandSender->SubmitCommand(Command);
 	return true;
 }

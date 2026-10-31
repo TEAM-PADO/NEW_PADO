@@ -13,6 +13,7 @@
 #include "UI/Common/PDButtonBase.h"
 #include "UI/Common/PDInputKeyWidget.h"
 #include "UI/Inventory/PDInventoryUISettings.h"
+#include "UI/Inventory/PDInventoryViewData.h"
 #include "UObject/UnrealType.h"
 
 namespace
@@ -52,15 +53,13 @@ void UPDStashPageTabButton::HandleClicked() { OnPageClicked.Broadcast(Page); }
 int32 UPDStashPageTabsWidget::GetPageCount(const UPDInventoryComponent& Inventory)
 {
 	const int32 PageSize = FMath::Max(GetDefault<UPDInventoryUISettings>()->StashPageSize, 1);
-	return FMath::Max(FMath::DivideAndRoundUp(Inventory.GetStashSlotCapacity(), PageSize), 1);
+	return PDInventoryViewData::GetPageCount(Inventory.GetStashSlotCapacity(), PageSize);
 }
 
 void UPDStashPageTabsWidget::GetPageRange(const UPDInventoryComponent& Inventory, const int32 Page, int32& OutFirstSlot, int32& OutCount)
 {
 	const int32 PageSize = FMath::Max(GetDefault<UPDInventoryUISettings>()->StashPageSize, 1);
-	const int32 Clamped = FMath::Clamp(Page, 0, GetPageCount(Inventory) - 1);
-	OutFirstSlot = Clamped * PageSize;
-	OutCount = FMath::Clamp(Inventory.GetStashSlotCapacity() - OutFirstSlot, 1, PageSize);
+	PDInventoryViewData::GetPageRange(Inventory.GetStashSlotCapacity(), PageSize, Page, OutFirstSlot, OutCount);
 }
 
 void UPDStashPageTabsWidget::NativeOnInitialized()

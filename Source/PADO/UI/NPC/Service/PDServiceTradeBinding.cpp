@@ -10,7 +10,7 @@
 #include "Item/Definition/PDItemDefinition.h"
 #include "UI/NPC/PDServiceNPCUIUtils.h"
 #include "UI/NPC/PDTradeViewModel.h"
-#include "UI/NPC/Widget/PDTradeInventoryPanel.h"
+#include "UI/Inventory/PDInventoryViewData.h"
 #include "UI/NPC/Service/PDServiceRequestSubsystem.h"
 #include "UI/NPC/Service/PDServiceViewModel.h"
 #include "UI/PDUISubsystem.h"
@@ -156,7 +156,7 @@ void UPDServiceTradeBinding::Submit(const FPDTradeRequest& Trade)
 			{
 				for (const FPDItemContainerEntry& Entry : bStash ? Inventory->GetStash().GetEntries() : Inventory->GetContainer().GetEntries())
 				{
-					if (UPDTradeInventoryPanel::MakeStackId(Entry.Item, Entry.SlotIndex, bStash) != Line.EntryId) continue;
+					if (PDInventoryViewData::MakeStackId(Entry.Item, Entry.SlotIndex, bStash) != Line.EntryId) continue;
 					FPDServiceSlot Slot;
 					Slot.bStash = bStash;
 					Slot.SlotIndex = Entry.SlotIndex;

@@ -273,9 +273,6 @@ private:
 	void AskQuantity(const FText& Title, const FPDItemInstance& Item, int32 MinQuantity, int32 MaxQuantity, int32 DefaultQuantity, TFunction<void(int32)> OnConfirmed);
 	void CloseQuantityDialog();
 
-	/** 끈 아이템의 기대값으로 요청을 만든다. */
-	static FPDInventoryCommand MakeCommand(EPDInventoryCommandType Type, const FPDItemInstance& Source, int32 SourceSlot);
-
 	/** 바닥에 버리는 요청이다. 장착칸이면 무기 전체, 인벤토리면 Quantity만큼이다. */
 	void SubmitDrop(const FPDItemInstance& Item, int32 SlotIndex, bool bEquipment, int32 Quantity);
 

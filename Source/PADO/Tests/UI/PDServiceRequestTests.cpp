@@ -1,5 +1,6 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
+#include "Containers/Ticker.h"
 #include "UI/NPC/Service/PDServiceRequestSubsystem.h"
 #include "UI/NPC/Service/PDServiceViewModel.h"
 #include "Character/PDPlayerController.h"
@@ -23,6 +24,8 @@ namespace
 		FGameplayTag Item;
 		int64 RequestId = 0;
 		double StartedAt = 0;
+		FTSTicker::FDelegateHandle WaitDeadline;
+		TSharedRef<bool> WaitDeadlineReached = MakeShared<bool>(false);
 
 		FString Text(const TCHAR* Key) const { return UPDServiceViewModel::Text(Key).ToString(); }
 		FString Status() const { return ViewModel->StatusText.ToString(); }
@@ -42,6 +45,15 @@ namespace
 			const FPDServiceResult Result = ViewModel->Request(MakeRequest(Service));
 			RequestId = Result.RequestId;
 			StartedAt = FPlatformTime::Seconds();
+			FTSTicker::RemoveTicker(WaitDeadline);
+			WaitDeadlineReached = MakeShared<bool>(false);
+			// Use the request timer's clock. Asset loads can consume wall time before the core ticker advances.
+			WaitDeadline = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda(
+				[Reached = WaitDeadlineReached](float)
+				{
+					*Reached = true;
+					return false;
+				}), UPDServiceRequestSubsystem::ResponseTimeout + 3.0f);
 			return Result;
 		}
 
@@ -56,6 +68,7 @@ namespace
 
 		void Cleanup()
 		{
+			FTSTicker::RemoveTicker(WaitDeadline);
 			UPDServiceRequestSubsystem::FakeResponse = UPDServiceRequestSubsystem::FFakeResponse();
 			ViewModel->DeinitializeViewModel();
 			ViewModel->RemoveFromRoot();
@@ -72,7 +85,8 @@ namespace
 DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FWaitForPDServiceIdle, TSharedPtr<FServiceRequestTestContext>, Context, TFunction<void()>, Then);
 bool FWaitForPDServiceIdle::Update()
 {
-	if (Context->Requests->IsBusy() && FPlatformTime::Seconds() - Context->StartedAt < UPDServiceRequestSubsystem::ResponseTimeout + 3.0) return false;
+	// Keep a wall-clock escape only for an entirely stalled ticker; normal timeout verification uses ticker time.
+	if (Context->Requests->IsBusy() && !*Context->WaitDeadlineReached && FPlatformTime::Seconds() - Context->StartedAt < 60.0) return false;
 	Then();
 	return true;
 }

@@ -7,6 +7,8 @@
 #include "Components/HorizontalBox.h"
 #include "Components/HorizontalBoxSlot.h"
 #include "Components/SizeBox.h"
+#include "Components/CanvasPanel.h"
+#include "Components/CanvasPanelSlot.h"
 #include "Components/TextBlock.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
@@ -15,6 +17,9 @@
 #include "CommonInputSettings.h"
 #include "UI/Common/PDButtonBase.h"
 #include "UI/Inventory/PDInventoryUISettings.h"
+#include "UI/Inventory/PDInventoryPresentation.h"
+#include "UI/Inventory/PDInventorySlotGridWidget.h"
+#include "UI/Inventory/PDInventoryViewData.h"
 #include "UI/Inventory/PDQuantityDialogWidget.h"
 #include "UI/Inventory/PDStashPageTabsWidget.h"
 #include "Slate/WidgetRenderer.h"
@@ -175,6 +180,49 @@ bool FPDInventoryQuantityDialogTest::RunTest(const FString&)
 	Setup();
 	PDInventoryControlsTests::Capture(*Dialog, TEXT("QuantityDialog.png"), FVector2D(1280, 720));
 	Dialog->Cancel();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDInventoryPreparedGridTest, "PADO.UI.Inventory.ViewData.ExistingWidgetRendering",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDInventoryPreparedGridTest::RunTest(const FString&)
+{
+	PDInventoryControlsTests::FContext Context;
+	const auto* Presentation = GetDefault<UPDInventoryUISettings>()->MainPresentation.LoadSynchronous();
+	if (!TestNotNull(TEXT("Existing presentation loads"), Presentation)) return false;
+	const auto Class = Presentation->GridClass.LoadSynchronous();
+	if (!TestNotNull(TEXT("Existing grid WBP loads"), Class)) return false;
+	auto* Grid = CreateWidget<UPDInventorySlotGridWidget>(Context.Instance, Class);
+	Grid->TakeWidget();
+	Grid->SetColumnOverride(5);
+	FPDItemContainerEntry Entry;
+	Entry.SlotIndex = 83;
+	Entry.Item.InstanceId = FGuid::NewGuid();
+	Entry.Item.Quantity = 10;
+	const TMap<int32, int32> Reserved = {{83, 3}};
+	auto Data = PDInventoryViewData::MakeEntries({Entry}, EPDInventoryLocation::Stash, 80, 40, &Reserved);
+	Grid->RefreshViewData(Data, 80.0f);
+	auto* Items = CastChecked<UCanvasPanel>(Grid->GetWidgetFromName(TEXT("Canvas_Items")));
+	auto* Cells = CastChecked<UCanvasPanel>(Grid->GetWidgetFromName(TEXT("Canvas_Cells")));
+	UPDInventoryItemWidget* Tile = nullptr;
+	for (auto* Child : Items->GetAllChildren()) if (auto* Candidate = Cast<UPDInventoryItemWidget>(Child)) Tile = Candidate;
+	if (!TestNotNull(TEXT("Prepared data reuses the existing item WBP"), Tile)) return false;
+	TestEqual(TEXT("Page capacity is preserved"), Cells->GetChildrenCount(), 40);
+	TestEqual(TEXT("Tile keeps its actual source slot"), Tile->GetSlotIndex(), 83);
+	TestEqual(TEXT("Only the displayed quantity is reduced"), Tile->GetItem().Quantity, 7);
+	TestEqual(TEXT("Page-relative position uses the existing cell pitch"), CastChecked<UCanvasPanelSlot>(Tile->Slot)->GetPosition(), FVector2D(240, 0));
+	Data.bFiltered = true;
+	Data.FirstSlot = 0;
+	Data.SlotCount = 1;
+	Data.Items[0].DisplayIndex = 0;
+	Grid->RefreshViewData(Data, 80.0f);
+	TestTrue(TEXT("Prepared search state reaches the existing grid"), Grid->IsFilteredView());
+	PDInventoryControlsTests::Capture(*Grid, TEXT("PreparedGrid.png"), FVector2D(400, 80));
+	const auto& Geometry = Grid->GetCachedGeometry();
+	TestEqual(TEXT("Picking the first search result returns the real slot"), Grid->GetSlotAtScreenPosition(Geometry.LocalToAbsolute(FVector2D(20, 20))), 83);
+	TestEqual(TEXT("Empty search cells are not source slots"), Grid->GetSlotAtScreenPosition(Geometry.LocalToAbsolute(FVector2D(100, 20))), INDEX_NONE);
+	TestEqual(TEXT("Preparing and rendering never changes the source snapshot"), Data.Items[0].SourceItem.Quantity, 10);
 	return true;
 }
 
