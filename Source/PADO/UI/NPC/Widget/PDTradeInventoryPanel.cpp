@@ -9,21 +9,14 @@
 #include "Components/ScrollBox.h"
 #include "Components/SizeBox.h"
 #include "Components/VerticalBox.h"
-#include "Components/VerticalBoxSlot.h"
-#include "PADO/Inventory/PDInventoryCommandComponent.h"
-#include "PADO/Inventory/PDInventoryComponent.h"
-#include "PADO/Inventory/Struct/PDInventoryCommandStruct.h"
 #include "UI/Inventory/PDInventoryItemWidget.h"
-#include "UI/Inventory/PDInventorySectionWidget.h"
 #include "UI/Inventory/PDInventorySlotGridWidget.h"
 #include "UI/Inventory/PDInventoryUISettings.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
-#include "UI/Inventory/PDInventoryUICommands.h"
 #include "UI/Inventory/PDInventoryViewData.h"
 #include "UI/Inventory/PDStashPageTabsWidget.h"
 #include "UI/NPC/PDTradeDragDropOperation.h"
-#include "UI/NPC/PDTradeViewModel.h"
-#include "UI/PDUILog.h"
+#include "UI/NPC/PDTradeInventoryViewModel.h"
 
 UPDTradeInventoryPanel::UPDTradeInventoryPanel(const FObjectInitializer& Initializer) : Super(Initializer)
 {
@@ -36,11 +29,10 @@ UPDTradeInventoryPanel::UPDTradeInventoryPanel(const FObjectInitializer& Initial
 TSharedRef<SWidget> UPDTradeInventoryPanel::RebuildWidget()
 {
 	if (!PDNPCDesigner::InstallLayout(this,LayoutClass)) return Super::RebuildWidget();
+	EnsureViewModel();
 	InventoryArea = Cast<USizeBox>(GetWidgetFromName(TEXT("TradeInventoryArea")));
 	InventoryScroll = Cast<UScrollBox>(GetWidgetFromName(TEXT("TradeInventoryScroll")));
 	Body = Cast<UVerticalBox>(GetWidgetFromName(TEXT("TradeInventoryBody")));
-	BagSection = Cast<UPanelWidget>(GetWidgetFromName(TEXT("BagFrame")));
-	StashSection = Cast<UPanelWidget>(GetWidgetFromName(TEXT("StashFrame")));
 	BagTitle = Cast<UCommonTextBlock>(GetWidgetFromName(TEXT("BagTitle")));
 	StashTitle = Cast<UCommonTextBlock>(GetWidgetFromName(TEXT("StashTitle")));
 	StashScroll = Cast<UScrollBox>(GetWidgetFromName(TEXT("TradeStashScroll")));
@@ -50,11 +42,11 @@ TSharedRef<SWidget> UPDTradeInventoryPanel::RebuildWidget()
 	{
 		BagGrid = CreateWidget<UPDInventorySlotGridWidget>(this,GridClass);
 		BagGrid->SetExternalItemHandlers(FPDItemTileDrag::CreateUObject(this,&ThisClass::MakeBagDrag),FPDItemTileAction::CreateUObject(this,&ThisClass::HandleBagDoubleClick),
-			FPDItemTileAction::CreateWeakLambda(this,[this](const FPDItemInstance& Item,int32 SlotIndex) { if (bDirectSelection) OnStackChosen.Broadcast(MakeStackId(Item,SlotIndex),1); }));
+			FPDItemTileAction::CreateWeakLambda(this,[this](const FPDItemInstance& Item,int32 SlotIndex) { if (InventoryModel && InventoryModel->IsDirectSelectionMode()) OnStackChosen.Broadcast(MakeStackId(Item,SlotIndex),1); }));
 		Body->AddChildToVerticalBox(BagGrid);
 		StashGrid = CreateWidget<UPDInventorySlotGridWidget>(this,GridClass);
 		StashGrid->SetExternalItemHandlers(FPDItemTileDrag::CreateUObject(this,&ThisClass::MakeStashDrag),FPDItemTileAction::CreateUObject(this,&ThisClass::HandleStashDoubleClick),
-			FPDItemTileAction::CreateWeakLambda(this,[this](const FPDItemInstance& Item,int32 SlotIndex) { if (bDirectSelection) OnStackChosen.Broadcast(MakeStackId(Item,SlotIndex,true),1); }));
+			FPDItemTileAction::CreateWeakLambda(this,[this](const FPDItemInstance& Item,int32 SlotIndex) { if (InventoryModel && InventoryModel->IsDirectSelectionMode()) OnStackChosen.Broadcast(MakeStackId(Item,SlotIndex,true),1); }));
 		StashScroll->AddChild(StashGrid);
 		if (const auto ControlsClass = GetDefault<UPDInventoryUISettings>()->StashControlsClass.LoadSynchronous())
 		{
@@ -73,13 +65,12 @@ void UPDTradeInventoryPanel::NativeConstruct()
 	FittedCellSize = 0.0f;
 	FittedColumns = 0;
 	SetRenderOpacity(0.0f);
-	Bind(Inventory.IsValid() ? Inventory.Get() : UPDInventoryComponent::FindForPawn(GetOwningPlayerPawn()));
+	EnsureViewModel()->Open(GetOwningPlayerPawn());
 }
 
 void UPDTradeInventoryPanel::NativeDestruct()
 {
-	Unbind();
-	UnbindTrade();
+	if (InventoryModel) InventoryModel->Close();
 	Super::NativeDestruct();
 }
 
@@ -99,34 +90,48 @@ void UPDTradeInventoryPanel::NativeTick(const FGeometry& MyGeometry, float InDel
 	}
 }
 
+UPDTradeInventoryViewModel* UPDTradeInventoryPanel::EnsureViewModel()
+{
+	if (!InventoryModel)
+	{
+		InventoryModel = NewObject<UPDTradeInventoryViewModel>(this);
+		InventoryModel->OnInventoryChanged.AddWeakLambda(this, [this](const UPDInventoryComponent& Source) { OnInventoryChanged.Broadcast(Source); });
+		InventoryModel->OnDataChanged.AddUObject(this, &ThisClass::DrawGrids);
+		InventoryModel->OnSelectionChanged.AddUObject(this, &ThisClass::ApplySelection);
+	}
+	return InventoryModel;
+}
+
 void UPDTradeInventoryPanel::SetInventory(UPDInventoryComponent* InInventory)
 {
-	// 화면에 붙기 전이면 격자가 아직 없어 그리기는 건너뛰고, 붙을 때 다시 그린다.
-	Bind(InInventory);
+	EnsureViewModel()->SetInventory(InInventory);
+}
+
+UPDInventoryComponent* UPDTradeInventoryPanel::GetInventory() const
+{
+	return InventoryModel ? InventoryModel->GetInventory() : nullptr;
 }
 
 void UPDTradeInventoryPanel::SetTradeViewModel(UPDTradeViewModel* InModel)
 {
-	UnbindTrade();
-	TradeModel = InModel;
-	if (InModel)
-	{
-		InModel->AddFieldValueChangedDelegate(UPDTradeViewModel::FFieldNotificationClassDescriptor::PresentationRevision,
-			INotifyFieldValueChanged::FFieldValueChangedDelegate::CreateUObject(this, &ThisClass::HandleTradeChanged));
-	}
-	if (UpdateReserved())
-	{
-		DrawGrids();
-	}
+	EnsureViewModel()->SetTradeViewModel(InModel);
 }
 
-void UPDTradeInventoryPanel::UnbindTrade()
+void UPDTradeInventoryPanel::SetDirectSelectionMode(const bool bEnabled)
 {
-	if (UPDTradeViewModel* Model = TradeModel.Get())
-	{
-		Model->RemoveAllFieldValueChangedDelegates(this);
-	}
-	TradeModel.Reset();
+	EnsureViewModel()->SetDirectSelectionMode(bEnabled);
+}
+
+const TMap<int32, int32>& UPDTradeInventoryPanel::GetReservedQuantities() const
+{
+	static const TMap<int32, int32> Empty;
+	return InventoryModel ? InventoryModel->GetReservedQuantities() : Empty;
+}
+
+const TMap<int32, int32>& UPDTradeInventoryPanel::GetReservedStashQuantities() const
+{
+	static const TMap<int32, int32> Empty;
+	return InventoryModel ? InventoryModel->GetReservedStashQuantities() : Empty;
 }
 
 FName UPDTradeInventoryPanel::MakeStackId(const FPDItemInstance& Item, const int32 SlotIndex, const bool bStash)
@@ -144,24 +149,19 @@ int32 UPDTradeInventoryPanel::GetColumns() const
 	return FittedColumns > 0 ? FittedColumns : PDInventoryUI::GetPresentation(this).GridColumns;
 }
 
+int32 UPDTradeInventoryPanel::GetStashPage() const
+{
+	return InventoryModel ? InventoryModel->ViewData.StashPage : 0;
+}
+
 int32 UPDTradeInventoryPanel::GetStashPageCount() const
 {
-	const UPDInventoryComponent* Target = Inventory.Get();
-	return Target ? UPDStashPageTabsWidget::GetPageCount(*Target) : 1;
+	return InventoryModel ? InventoryModel->ViewData.StashPageCount : 1;
 }
 
 void UPDTradeInventoryPanel::SetStashPage(const int32 Page)
 {
-	const int32 Clamped = FMath::Clamp(Page, 0, GetStashPageCount() - 1);
-	if (Clamped != StashPage)
-	{
-		StashPage = Clamped;
-		DrawGrids();
-		if (StashScroll)
-		{
-			StashScroll->ScrollToStart();
-		}
-	}
+	if (EnsureViewModel()->SetStashPage(Page) && StashScroll) StashScroll->ScrollToStart();
 }
 
 const UWidget* UPDTradeInventoryPanel::GetInventoryArea() const
@@ -185,118 +185,29 @@ void UPDTradeInventoryPanel::FitInventoryHeight(const float PanelHeight)
 	InventoryArea->SetMaxDesiredHeight(PanelHeight * Ratio);
 }
 
-void UPDTradeInventoryPanel::Bind(UPDInventoryComponent* InInventory)
+void UPDTradeInventoryPanel::DrawGrids(const bool bStashOnly)
 {
-	Unbind();
-	Inventory = InInventory;
-	if (InInventory)
-	{
-		InInventory->OnInventoryChanged.AddDynamic(this, &ThisClass::HandleInventoryChanged);
-	}
-	HandleInventoryChanged();
-}
-
-void UPDTradeInventoryPanel::Unbind()
-{
-	if (UPDInventoryComponent* Bound = Inventory.Get())
-	{
-		Bound->OnInventoryChanged.RemoveDynamic(this, &ThisClass::HandleInventoryChanged);
-	}
-}
-
-void UPDTradeInventoryPanel::HandleInventoryChanged()
-{
-	// 판매 목록을 먼저 갱신해야(사라진 묶음은 판매 칸에서 빠짐) 빠져 보이는 수량이 맞는다.
-	if (const UPDInventoryComponent* Target = Inventory.Get())
-	{
-		OnInventoryChanged.Broadcast(*Target);
-	}
-	UpdateReserved();
-	DrawGrids();
-}
-
-void UPDTradeInventoryPanel::HandleTradeChanged(UObject* Object, UE::FieldNotification::FFieldId Field)
-{
-	if (bDirectSelection && BagGrid && StashGrid)
-	{
-		EPDTradeDragSource Area = EPDTradeDragSource::Inventory;
-		int32 SourceSlot = INDEX_NONE;
-		const UPDTradeViewModel* Model = TradeModel.Get();
-		if (Model && Model->Mode == EPDTradeMode::Sell && Model->SellLines.Num() == 1) FindStack(Model->SellLines[0].EntryId, Area, SourceSlot);
-		BagGrid->SetExternalSelection(Area == EPDTradeDragSource::Inventory ? SourceSlot : INDEX_NONE);
-		StashGrid->SetExternalSelection(Area == EPDTradeDragSource::Stash ? SourceSlot : INDEX_NONE);
-	}
-	if (UpdateReserved())
-	{
-		DrawGrids();
-	}
-}
-
-bool UPDTradeInventoryPanel::UpdateReserved()
-{
-	TMap<int32, int32> NextBag;
-	TMap<int32, int32> NextStash;
-	const UPDInventoryComponent* Target = Inventory.Get();
-	const UPDTradeViewModel* Model = TradeModel.Get();
-	if (Target && Model && Model->bSnapshotKnown && !bDirectSelection)
-	{
-		const auto Collect = [Model](const TArray<FPDItemContainerEntry>& Entries, const bool bStash, TMap<int32, int32>& Out)
-		{
-			for (const FPDItemContainerEntry& Entry : Entries)
-			{
-				const FName StackId = MakeStackId(Entry.Item, Entry.SlotIndex, bStash);
-				if (const FPDTradeLine* Line = Model->SellLines.FindByPredicate([StackId](const FPDTradeLine& Candidate) { return Candidate.EntryId == StackId; }))
-				{
-					Out.Add(Entry.SlotIndex, Line->Quantity);
-				}
-			}
-		};
-		Collect(Target->GetContainer().GetEntries(), false, NextBag);
-		Collect(Target->GetStash().GetEntries(), true, NextStash);
-	}
-	if (NextBag.OrderIndependentCompareEqual(ReservedBag) && NextStash.OrderIndependentCompareEqual(ReservedStash))
-	{
-		return false;
-	}
-	ReservedBag = MoveTemp(NextBag);
-	ReservedStash = MoveTemp(NextStash);
-	return true;
-}
-
-void UPDTradeInventoryPanel::DrawGrids()
-{
-	if (!BagSection || !BagGrid || !StashSection || !StashGrid)
-	{
-		return;
-	}
-	const UPDInventoryComponent* Target = Inventory.Get();
-	if (!Target)
-	{
-		BagTitle->SetText(PDInventoryUI::GetText(TEXT("Bag.Loading")));
-		return;
-	}
-
+	if (!InventoryModel || !BagGrid || !StashGrid) return;
+	const FPDTradeInventoryViewData& Data = InventoryModel->ViewData;
 	const float CellSize = GetCellSize();
-	for (UPDInventorySlotGridWidget* Grid : {BagGrid.Get(), StashGrid.Get()})
+	if (!bStashOnly)
 	{
-		Grid->SetColumnOverride(GetColumns());
+		BagGrid->SetColumnOverride(GetColumns());
+		BagGrid->RefreshViewData(Data.Bag, CellSize);
+		if (BagTitle) BagTitle->SetText(Data.BagTitle);
 	}
-	// 메고 있는 배낭 칸은 가방 격자에 줄로 이어 붙는다.
-	BagGrid->RefreshCarried(*Target, CellSize, &ReservedBag);
-	BagTitle->SetText(PDInventoryUI::MakeBagTitle(*Target));
+	StashGrid->SetColumnOverride(GetColumns());
+	StashGrid->RefreshViewData(Data.Stash, CellSize);
+	if (StashTitle) StashTitle->SetText(Data.StashTitle);
+	if (StashTabs) StashTabs->SetPages(Data.StashPageCount, Data.StashPage);
+	ApplySelection();
+}
 
-	const FPDItemContainer& Stash = Target->GetStash();
-	StashPage = FMath::Clamp(StashPage, 0, GetStashPageCount() - 1);
-	if (StashTabs)
-	{
-		StashTabs->SetPages(GetStashPageCount(), StashPage);
-	}
-	int32 First = 0;
-	int32 Count = 0;
-	UPDStashPageTabsWidget::GetPageRange(*Target, StashPage, First, Count);
-	StashGrid->RefreshStashPage(*Target, CellSize, First, Count, &ReservedStash);
-	StashTitle->SetText(FText::Format(PDInventoryUI::GetText(TEXT("Stash.TradeTitle")),
-		FText::Format(PDInventoryUI::GetText(TEXT("Format.Slots")), FText::AsNumber(Stash.GetUsedSlotCount()), FText::AsNumber(Stash.GetSlotCapacity()))));
+void UPDTradeInventoryPanel::ApplySelection()
+{
+	if (!InventoryModel) return;
+	if (BagGrid) BagGrid->SetExternalSelection(InventoryModel->SelectedBagSlot);
+	if (StashGrid) StashGrid->SetExternalSelection(InventoryModel->SelectedStashSlot);
 }
 
 void UPDTradeInventoryPanel::FitColumns(const float PanelWidth)
@@ -308,39 +219,6 @@ void UPDTradeInventoryPanel::FitColumns(const float PanelWidth)
 	FittedCellSize = PDInventoryUI::GetPresentation(this).CellSize;
 	DrawGrids();
 	SetRenderOpacity(1.0f);
-}
-
-const FPDItemContainerEntry* UPDTradeInventoryPanel::FindEntry(const EPDTradeDragSource Area, const int32 SlotIndex) const
-{
-	const UPDInventoryComponent* Target = Inventory.Get();
-	if (!Target || SlotIndex == INDEX_NONE || Area == EPDTradeDragSource::Sale)
-	{
-		return nullptr;
-	}
-	const TArray<FPDItemContainerEntry>& Entries = Area == EPDTradeDragSource::Stash ? Target->GetStash().GetEntries() : Target->GetContainer().GetEntries();
-	return Entries.FindByPredicate([SlotIndex](const FPDItemContainerEntry& Entry) { return Entry.SlotIndex == SlotIndex; });
-}
-
-bool UPDTradeInventoryPanel::FindStack(const FName StackId, EPDTradeDragSource& OutArea, int32& OutSlot) const
-{
-	const UPDInventoryComponent* Target = Inventory.Get();
-	if (!Target)
-	{
-		return false;
-	}
-	for (const bool bStash : {false, true})
-	{
-		for (const FPDItemContainerEntry& Entry : bStash ? Target->GetStash().GetEntries() : Target->GetContainer().GetEntries())
-		{
-			if (MakeStackId(Entry.Item, Entry.SlotIndex, bStash) == StackId)
-			{
-				OutArea = bStash ? EPDTradeDragSource::Stash : EPDTradeDragSource::Inventory;
-				OutSlot = Entry.SlotIndex;
-				return true;
-			}
-		}
-	}
-	return false;
 }
 
 bool UPDTradeInventoryPanel::FindSlotAt(const FVector2D& ScreenPosition, EPDTradeDragSource& OutArea, int32& OutSlot) const
@@ -368,38 +246,13 @@ bool UPDTradeInventoryPanel::FindSlotAt(const FVector2D& ScreenPosition, EPDTrad
 
 void UPDTradeInventoryPanel::SetCommands(UPDInventoryCommandComponent* InCommands)
 {
-	Commands = InCommands;
-}
-
-UPDInventoryCommandComponent* UPDTradeInventoryPanel::FindCommands() const
-{
-	return Commands.IsValid() ? Commands.Get() : UPDInventoryCommandComponent::FindForPawn(GetOwningPlayerPawn());
+	EnsureViewModel()->SetCommands(InCommands);
 }
 
 bool UPDTradeInventoryPanel::SubmitMove(const EPDTradeDragSource SourceArea, const int32 SourceSlot,
 	const EPDTradeDragSource TargetArea, const int32 TargetSlot)
 {
-	if (SourceArea == TargetArea && SourceSlot == TargetSlot)
-	{
-		return true;
-	}
-	UPDInventoryCommandComponent* CommandSender = FindCommands();
-	const FPDItemContainerEntry* Source = FindEntry(SourceArea, SourceSlot);
-	if (!CommandSender || !Source || TargetSlot == INDEX_NONE || SourceArea == EPDTradeDragSource::Sale || TargetArea == EPDTradeDragSource::Sale)
-	{
-		return false;
-	}
-	const FPDItemContainerEntry* Occupant = FindEntry(TargetArea, TargetSlot);
-	const bool bMerge = Occupant && PDInventoryUI::CanMergeStacks(this, Source->Item, Occupant->Item);
-	const bool bSourceStash = SourceArea == EPDTradeDragSource::Stash;
-	const bool bTargetStash = TargetArea == EPDTradeDragSource::Stash;
-
-	const FPDInventoryCommand Command = bSourceStash == bTargetStash
-		? PDInventoryUICommands::MakeSlotMoveCommand(Source->Item, SourceSlot, Occupant ? &Occupant->Item : nullptr,
-			TargetSlot, bSourceStash, bMerge)
-		: PDInventoryUICommands::MakeStashTransferCommand(Source->Item, SourceSlot, TargetSlot, bSourceStash);
-	CommandSender->SubmitCommand(Command);
-	return true;
+	return InventoryModel && InventoryModel->SubmitMove(SourceArea, SourceSlot, TargetArea, TargetSlot);
 }
 
 bool UPDTradeInventoryPanel::NativeOnDrop(const FGeometry& InGeometry, const FDragDropEvent& InDragDropEvent, UDragDropOperation* InOperation)
@@ -419,7 +272,7 @@ bool UPDTradeInventoryPanel::NativeOnDrop(const FGeometry& InGeometry, const FDr
 		OnSaleReturned.Broadcast(StackId);
 		EPDTradeDragSource StackArea = EPDTradeDragSource::Inventory;
 		int32 StackSlot = INDEX_NONE;
-		if (bOnSlot && FindStack(StackId, StackArea, StackSlot))
+		if (bOnSlot && InventoryModel && InventoryModel->FindStack(StackId, StackArea, StackSlot))
 		{
 			SubmitMove(StackArea, StackSlot, TargetArea, TargetSlot);
 		}
