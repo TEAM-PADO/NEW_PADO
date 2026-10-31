@@ -1,4 +1,5 @@
 #include "UI/NPC/Widget/PDNPCTradeWidget.h"
+#include "UI/NPC/Widget/PDNPCDesigner.h"
 #include "UI/NPC/Service/PDServiceTradeBinding.h"
 #include "NPC/Service/PDServiceComponent.h"
 #include "NPC/Service/Struct/PDServiceQuestData.h"
@@ -17,6 +18,7 @@
 #include "UI/NPC/Service/PDServiceViewModel.h"
 #include "PADO/Inventory/PDInventoryCommandComponent.h"
 #include "UI/NPC/Widget/PDTradeItemButton.h"
+#include "UI/NPC/Widget/PDTradeInventoryPanel.h"
 #include "UI/Common/PDButtonBase.h"
 #include "UI/NPC/PDNPCButtonStyle.h"
 #include "UI/NPC/PDNPCPanel.h"
@@ -221,7 +223,7 @@ void UPDNPCTradeWidget::SetInventoryWidget(UUserWidget* Widget)
 	if (Widget && (Widget == this || Widget->GetOwningLocalPlayer() != GetOwningLocalPlayer())) return;
 	InventoryWidget = Widget;
 	if (InventoryHost) InventoryHost->SetContent(Widget ? static_cast<UWidget*>(Widget) : InventoryFallback.Get());
-	if (UWidget* Hint = GetWidgetFromName(TEXT("InventoryHint"))) Hint->SetVisibility(ESlateVisibility::Collapsed);
+	if (UWidget* Hint = PDNPCDesigner::FindWidget(this, TEXT("InventoryHint"))) Hint->SetVisibility(ESlateVisibility::Collapsed);
 }
 
 void UPDNPCTradeWidget::SetQuestWidget(UUserWidget* Widget)
@@ -241,7 +243,7 @@ bool UPDNPCTradeWidget::RegisterSale(FName StackId, int32 Quantity)
 bool UPDNPCTradeWidget::SellFromInventory(FName StackId, int32 Quantity, int32 TargetSlot)
 {
 	if (!ViewModel || IsBusy() || !ServiceTabs.Contains(EPDServiceTab::Trade)) return false;
-	if (GetWidgetFromName(TEXT("TradeCombinedBody")))
+	if (PDNPCDesigner::FindWidget(this, TEXT("TradeCombinedBody")))
 	{
 		const FPDTradeItem* Stack = ViewModel->FindStack(StackId);
 		if (!Stack || !Stack->bCanTrade || Quantity < 1 || Quantity > Stack->AvailableQuantity) return false;
@@ -371,7 +373,7 @@ void UPDNPCTradeWidget::BuildItemLists()
 		if (!Tile || !ViewModel || !ViewModel->Snapshot.Offers.IsValidIndex(OfferIndex)) continue;
 		const auto& Offer = ViewModel->Snapshot.Offers[OfferIndex];
 		Tile->SetIsSelected(bOfferPinned && Offer.EntryId == PreviewOfferId, false);
-		Tile->SetIsEnabled(!IsBusy() && (GetWidgetFromName(TEXT("TradeCombinedBody")) || ViewModel->Mode == EPDTradeMode::Buy));
+		Tile->SetIsEnabled(!IsBusy() && (PDNPCDesigner::FindWidget(this, TEXT("TradeCombinedBody")) || ViewModel->Mode == EPDTradeMode::Buy));
 	}
 	if (ViewModel && !ViewModel->SellLines.ContainsByPredicate([this](const auto& Line) { return Line.EntryId == SelectedSaleId; }))
 	{
@@ -553,21 +555,21 @@ void UPDNPCTradeWidget::Render()
 	const bool bSell = ViewModel && ViewModel->Mode == EPDTradeMode::Sell;
 	const bool bTradeShown = !bDialogShown && ActiveTab == EPDServiceTab::Trade;
 	const bool bMinimalBuy = IsMinimalBuyShown();
-	const bool bCombined = GetWidgetFromName(TEXT("TradeCombinedBody")) != nullptr;
+	const bool bCombined = PDNPCDesigner::FindWidget(this, TEXT("TradeCombinedBody")) != nullptr;
 	if (ScreenBorder)
 	{
-		const auto* Style = Cast<UBorder>(GetWidgetFromName(bMinimalBuy ? TEXT("TradeFrameStyle") : TEXT("ServiceFrameStyle")));
+		const auto* Style = Cast<UBorder>(PDNPCDesigner::FindWidget(this, bMinimalBuy ? TEXT("TradeFrameStyle") : TEXT("ServiceFrameStyle")));
 		if (Style) { ScreenBorder->SetBrush(Style->Background); ScreenBorder->SetPadding(Style->GetPadding()); }
 	}
-	if (UWidget* Header = GetWidgetFromName(TEXT("Header"))) Header->SetVisibility(bMinimalBuy ? ESlateVisibility::Collapsed : ESlateVisibility::SelfHitTestInvisible);
-	if (UWidget* NavigationRowWidget = GetWidgetFromName(TEXT("NavigationRow"))) NavigationRowWidget->SetVisibility(bDialogShown ? ESlateVisibility::Collapsed : ESlateVisibility::SelfHitTestInvisible);
-	if (UWidget* Details = GetWidgetFromName(TEXT("TradeDetailsPanel"))) Details->SetVisibility(bMinimalBuy ? ESlateVisibility::Collapsed : ESlateVisibility::SelfHitTestInvisible);
-	if (UWidget* Hint = GetWidgetFromName(TEXT("TradeBrowseHint"))) Hint->SetVisibility(bMinimalBuy ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
-	if (auto* Sources = Cast<UWidgetSwitcher>(GetWidgetFromName(TEXT("TradeSources"))))
+	if (UWidget* Header = PDNPCDesigner::FindWidget(this, TEXT("Header"))) Header->SetVisibility(bMinimalBuy ? ESlateVisibility::Collapsed : ESlateVisibility::SelfHitTestInvisible);
+	if (UWidget* NavigationRowWidget = PDNPCDesigner::FindWidget(this, TEXT("NavigationRow"))) NavigationRowWidget->SetVisibility(bDialogShown ? ESlateVisibility::Collapsed : ESlateVisibility::SelfHitTestInvisible);
+	if (UWidget* Details = PDNPCDesigner::FindWidget(this, TEXT("TradeDetailsPanel"))) Details->SetVisibility(bMinimalBuy ? ESlateVisibility::Collapsed : ESlateVisibility::SelfHitTestInvisible);
+	if (UWidget* Hint = PDNPCDesigner::FindWidget(this, TEXT("TradeBrowseHint"))) Hint->SetVisibility(bMinimalBuy ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	if (auto* Sources = Cast<UWidgetSwitcher>(PDNPCDesigner::FindWidget(this, TEXT("TradeSources"))))
 		Sources->SetActiveWidgetIndex(bSell || bShowInventoryInBuy ? 1 : 0);
-	if (UWidget* Modes = GetWidgetFromName(TEXT("ModeTabs")))
+	if (UWidget* Modes = PDNPCDesigner::FindWidget(this, TEXT("ModeTabs")))
 		Modes->SetVisibility(bTradeShown && !bCombined ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
-	if (auto* Toggle = Cast<UPDButtonBase>(GetWidgetFromName(TEXT("TradeInventoryToggle"))))
+	if (auto* Toggle = Cast<UPDButtonBase>(PDNPCDesigner::FindWidget(this, TEXT("TradeInventoryToggle"))))
 	{
 		Toggle->SetVisibility(bTradeShown && !bSell ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 		if (bCombined) Toggle->SetVisibility(ESlateVisibility::Collapsed);
@@ -590,15 +592,15 @@ void UPDNPCTradeWidget::Render()
 	if (bCombined)
 	{
 		SelectedDescription->SetText(Item ? (bSell ? NSLOCTEXT("PADO.NPC", "OwnedSaleSource", "내 보유품 · 판매") : NSLOCTEXT("PADO.NPC", "ShopBuySource", "상점 · 구매")) : FText::GetEmpty());
-		if (UWidget* Details = GetWidgetFromName(TEXT("TradeDetailsPanel"))) Details->SetVisibility(Item && (bSell || bOfferPinned) ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
-		if (UWidget* OldTop = GetWidgetFromName(TEXT("DetailTop"))) OldTop->SetVisibility(ESlateVisibility::Collapsed);
+		if (UWidget* Details = PDNPCDesigner::FindWidget(this, TEXT("TradeDetailsPanel"))) Details->SetVisibility(Item && (bSell || bOfferPinned) ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+		if (UWidget* OldTop = PDNPCDesigner::FindWidget(this, TEXT("DetailTop"))) OldTop->SetVisibility(ESlateVisibility::Collapsed);
 	}
-	if (UWidget* DescriptionHost = GetWidgetFromName(TEXT("ItemDescriptionHost")))
+	if (UWidget* DescriptionHost = PDNPCDesigner::FindWidget(this, TEXT("ItemDescriptionHost")))
 		DescriptionHost->SetVisibility(SelectedDescription->GetText().IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::SelfHitTestInvisible);
 	if (!bSell)
 	{
 		auto* Texture = Item ? Item->Icon.LoadSynchronous() : nullptr;
-		if (UWidget* IconHost = GetWidgetFromName(TEXT("SelectedIconSize")))
+		if (UWidget* IconHost = PDNPCDesigner::FindWidget(this, TEXT("SelectedIconSize")))
 			IconHost->SetVisibility(Texture ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 		if (Texture)
 		{
@@ -629,7 +631,7 @@ void UPDNPCTradeWidget::Render()
 	ShopNameText->SetText(ViewModel && ViewModel->bSnapshotKnown && !ViewModel->Snapshot.ShopName.IsEmpty() ? ViewModel->Snapshot.ShopName :
 		!ServiceTitle.IsEmpty() ? ServiceTitle : TradeText(TEXT("Title.Shop")));
 	if (bResearchPage) ShopNameText->SetText(UPDServiceViewModel::Text(TEXT("Research.UI.Title")));
-	if (auto* Identity = Cast<UCommonTextBlock>(GetWidgetFromName(TEXT("WorldShopName"))))
+	if (auto* Identity = Cast<UCommonTextBlock>(PDNPCDesigner::FindWidget(this, TEXT("WorldShopName"))))
 	{
 		Identity->SetText(ShopNameText->GetText());
 		Identity->SetVisibility(bTradeShown ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
@@ -893,15 +895,21 @@ UPDButtonBase* UPDNPCTradeWidget::FindTabButton(const EPDServiceTab Tab) const
 
 void UPDNPCTradeWidget::ApplyServiceTabs()
 {
-	if (!TabRow || !DialogButtonRow || !ShellViewClass) return;
-	UUserWidget* Template = CreateWidget<UUserWidget>(this, ShellViewClass);
-	const auto Attach = [Template](UHorizontalBox* Parent, UWidget* Child)
+	if (!TabRow || !DialogButtonRow) return;
+	// Save slots from the visible authored instance before removing role-specific tabs.
+	for (UHorizontalBox* Row : {TabRow.Get(), DialogButtonRow.Get()})
+		for (UWidget* Child : Row->GetAllChildren())
+			if (const auto* AuthoredSlot = Cast<UHorizontalBoxSlot>(Child->Slot))
+				AuthoredTabSlots.Add(Child->GetFName(), {AuthoredSlot->GetSize(), AuthoredSlot->GetPadding(), AuthoredSlot->GetHorizontalAlignment(), AuthoredSlot->GetVerticalAlignment()});
+	const auto Attach = [this](UHorizontalBox* Parent, UWidget* Child)
 	{
 		if (!Child) return;
-		const UWidget* Original = Template->GetWidgetFromName(Child->GetFName());
-		const auto* Source = Original ? Cast<UHorizontalBoxSlot>(Original->Slot) : nullptr;
 		auto* Slot = Parent->AddChildToHorizontalBox(Child);
-		if (Source) { Slot->SetSize(Source->GetSize()); Slot->SetPadding(Source->GetPadding()); Slot->SetHorizontalAlignment(Source->GetHorizontalAlignment()); Slot->SetVerticalAlignment(Source->GetVerticalAlignment()); }
+		if (const auto* Source = AuthoredTabSlots.Find(Child->GetFName()))
+		{
+			Slot->SetSize(Source->Size); Slot->SetPadding(Source->Padding);
+			Slot->SetHorizontalAlignment(Source->Horizontal); Slot->SetVerticalAlignment(Source->Vertical);
+		}
 	};
 	TabRow->ClearChildren(); DialogButtonRow->ClearChildren(); DialogButtons.Reset();
 	Attach(TabRow, PreviousTabHint);
@@ -934,7 +942,7 @@ void UPDNPCTradeWidget::BuildPendingPage()
 
 void UPDNPCTradeWidget::UpdateArtisanLayout()
 {
-	const USizeBox* BuySize = Cast<USizeBox>(GetWidgetFromName(TEXT("TradeBuySize")));
+	const USizeBox* BuySize = Cast<USizeBox>(PDNPCDesigner::FindWidget(this, TEXT("TradeBuySize")));
 	const USizeBox* Dimensions = IsMinimalBuyShown() && BuySize ? BuySize : bDialogShown ? DialogSize.Get() : ActiveTab == EPDServiceTab::Trade ? TradeSize.Get() : ServiceSize.Get();
 	if (ScreenSize && Dimensions)
 	{
@@ -1018,6 +1026,14 @@ bool UPDNPCTradeWidget::RefreshServiceTrade()
 	return ServiceBinding && ServiceBinding->Refresh();
 }
 
+bool UPDNPCTradeWidget::CanAcceptInventoryDrag(const UPDTradeDragDropOperation& Drag) const
+{
+	// Legacy Blueprint producers supply only StackId; the trade model validates that identity.
+	if (Drag.SourceModel.IsExplicitlyNull()) return true;
+	const auto* CurrentPanel = Cast<UPDTradeInventoryPanel>(InventoryWidget);
+	return CurrentPanel && CurrentPanel->GetInventoryViewModel() == Drag.SourceModel.Get() && Drag.IsCurrentSource();
+}
+
 bool UPDNPCTradeWidget::NativeOnDrop(const FGeometry& Geometry, const FDragDropEvent& Event, UDragDropOperation* Operation)
 {
 	const auto* TradeDrag = Cast<UPDTradeDragDropOperation>(Operation);
@@ -1036,6 +1052,7 @@ bool UPDNPCTradeWidget::NativeOnDrop(const FGeometry& Geometry, const FDragDropE
 			return TargetSlot != INDEX_NONE && MoveSaleSlot(TradeDrag->StackId, TargetSlot);
 		}
 		// 가방·창고에서 끌었다. 판매 칸이나 가운데 상세 칸 어디에 놓아도 판매 칸에 올린다.
+		if (!CanAcceptInventoryDrag(*TradeDrag)) return false;
 		if (DetailColumn && DetailColumn->GetCachedGeometry().IsUnderLocation(Position))
 		{
 			return SellFromInventory(TradeDrag->StackId, TradeDrag->Quantity, FindSaleSlotAt(Position));

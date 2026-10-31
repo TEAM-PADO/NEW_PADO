@@ -8,8 +8,7 @@
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
 #include "Components/VerticalBox.h"
-#include "PADO/AbilitySystem/Definition/PDTimedActionDefinition.h"
-#include "PADO/Item/Definition/PDItemDefinition.h"
+#include "UI/Inventory/PDItemPresentationData.h"
 #include "UI/Inventory/PDInventoryScreenWidget.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
 
@@ -78,41 +77,9 @@ void UPDItemActionMenuWidget::Configure(
 	bPickingQuickslot = false;
 	MenuPosition = Position;
 
-	const UPDItemDefinition* Definition = PDInventoryUI::FindDefinition(this, Item);
-	const bool bWeapon = Definition && Definition->IsWeapon();
-	const bool bSplittable = !bEquipment && Item.Quantity >= 2;
+	ApplyActions(PDItemPresentation::MakeActions(this, Item, bEquipment, bInHeld, false,
+		RegisteredQuickslot, GetOwningLocalPlayer()));
 
-	auto ShowIf = [](UWidget* Widget, const bool bShow)
-	{
-		Widget->SetVisibility(bShow ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
-	};
-	ShowIf(Button_Hold, bEquipment && bWeapon && !bInHeld);
-	if (Button_Use)
-	{
-		// 서버가 다시 검사한다. 여기서는 시간을 들여 쓰는 등록 가능 소모품에만 보인다.
-		ShowIf(Button_Use, !bEquipment && Definition && Definition->CanRegisterQuickslot() &&
-			Cast<UPDTimedActionDefinition>(Definition->UseAction.Get()) != nullptr);
-	}
-	ShowIf(Button_Equip, Definition && Definition->IsEquippable());
-	ShowIf(Button_Split, bSplittable);
-	ShowIf(Button_Drop, true);
-	PDInventoryUI::SetButtonLabel(Button_Equip, bEquipment ? PDInventoryUI::GetText(TEXT("Action.Unequip")) : PDInventoryUI::GetText(TEXT("Action.Equip")));
-
-	// 이미 등록된 종류도 번호를 바로 바꿀 수 있고, 등록 해제도 따로 제공한다.
-	const bool bCanRegister = !bEquipment && Definition && Definition->CanRegisterQuickslot();
-	if (Button_Quickslot)
-	{
-		ShowIf(Button_Quickslot, bCanRegister);
-		PDInventoryUI::SetButtonLabel(Button_Quickslot, RegisteredQuickslot == INDEX_NONE
-			? PDInventoryUI::GetText(TEXT("Action.Quickslot"))
-			: PDInventoryUI::GetText(TEXT("Action.QuickslotChange")));
-	}
-	if (Button_QuickslotRemove)
-	{
-		ShowIf(Button_QuickslotRemove, !bEquipment && RegisteredQuickslot != INDEX_NONE);
-		PDInventoryUI::SetButtonLabel(Button_QuickslotRemove, FText::Format(
-			PDInventoryUI::GetText(TEXT("Action.QuickslotRemoveNumber")), PDInventoryUI::GetQuickslotKeyText(RegisteredQuickslot, this)));
-	}
 	if (Panel_QuickslotNumbers)
 	{
 		Panel_QuickslotNumbers->SetVisibility(ESlateVisibility::Collapsed);
@@ -141,19 +108,24 @@ void UPDItemActionMenuWidget::ConfigureForStash(
 	bPickingQuickslot = false;
 	MenuPosition = Position;
 
-	// 창고 아이템은 정리만 한다. 장착·버리기·퀵슬롯은 인벤토리로 꺼낸 뒤 한다.
-	for (UWidget* Widget : { static_cast<UWidget*>(Button_Use.Get()), static_cast<UWidget*>(Button_Hold.Get()), static_cast<UWidget*>(Button_Equip.Get()),
-		static_cast<UWidget*>(Button_Drop.Get()), static_cast<UWidget*>(Button_Quickslot.Get()),
-		static_cast<UWidget*>(Button_QuickslotRemove.Get()), static_cast<UWidget*>(Panel_QuickslotNumbers.Get()) })
-	{
-		if (Widget)
-		{
-			Widget->SetVisibility(ESlateVisibility::Collapsed);
-		}
-	}
-	Button_Split->SetVisibility(Item.Quantity >= 2 ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+	ApplyActions(PDItemPresentation::MakeActions(this, Item, false, false, true));
+	if (Panel_QuickslotNumbers) Panel_QuickslotNumbers->SetVisibility(ESlateVisibility::Collapsed);
 
 	PositionMenu(MenuPosition);
+}
+
+void UPDItemActionMenuWidget::ApplyActions(const FPDItemActionData& Data)
+{
+	const auto Show = [](UWidget* Widget, bool bVisible)
+	{
+		if (Widget) Widget->SetVisibility(bVisible ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+	};
+	Show(Button_Hold, Data.bHold); Show(Button_Use, Data.bUse); Show(Button_Equip, Data.bEquip);
+	Show(Button_Split, Data.bSplit); Show(Button_Drop, Data.bDrop);
+	Show(Button_Quickslot, Data.bQuickslot); Show(Button_QuickslotRemove, Data.bQuickslotRemove);
+	PDInventoryUI::SetButtonLabel(Button_Equip, Data.EquipLabel);
+	if (Button_Quickslot) PDInventoryUI::SetButtonLabel(Button_Quickslot, Data.QuickslotLabel);
+	if (Button_QuickslotRemove) PDInventoryUI::SetButtonLabel(Button_QuickslotRemove, Data.QuickslotRemoveLabel);
 }
 
 void UPDItemActionMenuWidget::PositionMenu(const FVector2D& Position)

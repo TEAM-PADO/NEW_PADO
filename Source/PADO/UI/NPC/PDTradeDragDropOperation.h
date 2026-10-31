@@ -6,6 +6,8 @@
 #include "UI/NPC/Enum/PDTradeDragSource.h"
 #include "PDTradeDragDropOperation.generated.h"
 
+class UPDTradeInventoryViewModel;
+
 /** Inventory creates this operation; the trade UI validates against its supplied owned stacks. */
 UCLASS(BlueprintType, Blueprintable)
 class PADO_API UPDTradeDragDropOperation : public UDragDropOperation
@@ -19,4 +21,8 @@ public:
 	/** 가방·창고에서 끈 아이템의 실제 칸과 값이다(놓은 칸으로 옮기는 명령에 쓴다). 판매 칸에서 끈 것은 비어 있다. */
 	UPROPERTY(BlueprintReadOnly) int32 SourceSlot = INDEX_NONE;
 	UPROPERTY(BlueprintReadOnly) FPDItemInstance Item;
+	/** Source identity and view lifetime are checked before accepting an owned-item drop. */
+	UPROPERTY(Transient) TWeakObjectPtr<UPDTradeInventoryViewModel> SourceModel;
+	uint64 SourceSession = 0;
+	bool IsCurrentSource() const;
 };

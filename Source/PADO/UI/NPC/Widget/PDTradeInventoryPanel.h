@@ -106,6 +106,7 @@ protected:
 	virtual bool NativeOnDrop(const FGeometry& InGeometry, const FDragDropEvent& InDragDropEvent, UDragDropOperation* InOperation) override;
 
 private:
+	friend class FPDTradeInventoryVMDragTest;
 	UPDTradeInventoryViewModel* EnsureViewModel();
 	void DrawGrids(bool bStashOnly = false);
 	void ApplySelection();

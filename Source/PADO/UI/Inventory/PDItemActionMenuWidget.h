@@ -108,6 +108,7 @@ protected:
 	UPROPERTY(meta = (BindWidget)) TObjectPtr<UButton> Button_Quickslot6;
 
 private:
+	void ApplyActions(const struct FPDItemActionData& Data);
 	UFUNCTION()
 	void HandleUseClicked();
 	void PositionMenu(const FVector2D& Position);

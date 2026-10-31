@@ -1,4 +1,5 @@
 #if WITH_DEV_AUTOMATION_TESTS
+#include "UI/NPC/Widget/PDNPCDesigner.h"
 #include "Misc/AutomationTest.h"
 #include "UI/NPC/Widget/PDNPCTradeWidget.h"
 #include "UI/NPC/Widget/PDTradeItemButton.h"
@@ -54,7 +55,7 @@ bool FPDNPCTradeCompositionTest::RunTest(const FString&)
 	Screen->AddToRoot();
 	const auto SlateWidget = Screen->TakeWidget();
 	TestNotNull(TEXT("Native screen composition exists for WBP child"), Screen->GetRootWidget());
-	const auto* Window = Cast<UBorder>(Screen->WidgetTree->FindWidget(TEXT("Border_Window")));
+	const auto* Window = Cast<UBorder>(PDNPCDesigner::FindWidget(Screen, TEXT("Border_Window")));
 	if (TestNotNull(TEXT("Theme window exists"), Window))
 	{
 		TestTrue(TEXT("Theme color is not multiplied twice"), Window->GetBrushColor().Equals(FLinearColor::White));
@@ -86,7 +87,7 @@ bool FPDNPCTradeCompositionTest::RunTest(const FString&)
 	VM->SetSnapshot(State);
 	Screen->ShowTradeTab();
 	TArray<UWidget*> Widgets;
-	Screen->WidgetTree->GetAllWidgets(Widgets);
+	PDNPCDesigner::GetLayout(Screen)->WidgetTree->GetAllWidgets(Widgets);
 	int32 TileCount = 0;
 	for (auto* Child : Widgets) if (Cast<UPDTradeItemButton>(Child)) ++TileCount;
 	TestEqual(TEXT("18 offers and 18 owned stacks composed (sale slots use inventory tiles)"), TileCount, 36);
@@ -108,24 +109,24 @@ bool FPDNPCTradeCompositionTest::RunTest(const FString&)
 		}
 	};
 	Capture(TEXT("Buy.png"));
-	auto* Popover = Screen->GetWidgetFromName(TEXT("TradePopover"));
-	auto* ContextActions = Screen->GetWidgetFromName(TEXT("ContextActions"));
-	auto* Offers = Cast<UUniformGridPanel>(Screen->GetWidgetFromName(TEXT("OfferGrid")));
+	auto* Popover = PDNPCDesigner::FindWidget(Screen, TEXT("TradePopover"));
+	auto* ContextActions = PDNPCDesigner::FindWidget(Screen, TEXT("ContextActions"));
+	auto* Offers = Cast<UUniformGridPanel>(PDNPCDesigner::FindWidget(Screen, TEXT("OfferGrid")));
 	auto* FirstOffer = Offers && Offers->GetChildrenCount() > 0 ? Cast<UPDTradeItemButton>(Offers->GetChildAt(0)) : nullptr;
 	auto* SecondOffer = Offers && Offers->GetChildrenCount() > 1 ? Cast<UPDTradeItemButton>(Offers->GetChildAt(1)) : nullptr;
-	const bool bCombined = Screen->GetWidgetFromName(TEXT("TradeCombinedBody")) != nullptr;
+	const bool bCombined = PDNPCDesigner::FindWidget(Screen, TEXT("TradeCombinedBody")) != nullptr;
 	if (bCombined && TestNotNull(TEXT("Shop has selectable offers"), SecondOffer))
 	{
-		TestTrue(TEXT("Inventory and shop coexist without a mode toggle"), Screen->GetWidgetFromName(TEXT("ModeTabs"))->GetVisibility() == ESlateVisibility::Collapsed);
+		TestTrue(TEXT("Inventory and shop coexist without a mode toggle"), PDNPCDesigner::FindWidget(Screen, TEXT("ModeTabs"))->GetVisibility() == ESlateVisibility::Collapsed);
 		SecondOffer->OnClicked().Broadcast();
 		TestTrue(TEXT("Shop selection enters purchase mode"), VM->Mode == EPDTradeMode::Buy);
 		TestEqual(TEXT("Purchase selects the clicked offer"), VM->SelectedOfferId, State.Offers[1].EntryId);
-		TestTrue(TEXT("Selection exposes shared transaction controls"), Screen->GetWidgetFromName(TEXT("TradeDetailsPanel"))->IsVisible());
+		TestTrue(TEXT("Selection exposes shared transaction controls"), PDNPCDesigner::FindWidget(Screen, TEXT("TradeDetailsPanel"))->IsVisible());
 		TestTrue(TEXT("Owned item can be selected for sale"), Screen->SellFromInventory(State.SellableStacks[0].EntryId,2));
 		TestTrue(TEXT("Owned selection switches to sale"), VM->Mode == EPDTradeMode::Sell);
 		TestEqual(TEXT("Shared transaction has one selected sale"), VM->SellLines.Num(),1);
 		TestEqual(TEXT("Requested quantity is preserved"), VM->SellLines[0].Quantity,2);
-		Offers = Cast<UUniformGridPanel>(Screen->GetWidgetFromName(TEXT("OfferGrid")));
+		Offers = Cast<UUniformGridPanel>(PDNPCDesigner::FindWidget(Screen, TEXT("OfferGrid")));
 		FirstOffer = Cast<UPDTradeItemButton>(Offers->GetChildAt(0));
 		TestTrue(TEXT("Shop stays interactive during sale selection"), FirstOffer->GetIsEnabled());
 		FirstOffer->OnClicked().Broadcast();
@@ -137,7 +138,7 @@ bool FPDNPCTradeCompositionTest::RunTest(const FString&)
 	else if (TestNotNull(TEXT("Context card exists"), Popover) && TestNotNull(TEXT("Shop has hoverable offers"), SecondOffer))
 	{
 		TestTrue(TEXT("Idle shop has no permanent information card"), Popover->GetVisibility() == ESlateVisibility::Collapsed);
-		TestTrue(TEXT("Idle shop hides the old detail column"), Screen->GetWidgetFromName(TEXT("TradeDetailsPanel"))->GetVisibility() == ESlateVisibility::Collapsed);
+		TestTrue(TEXT("Idle shop hides the old detail column"), PDNPCDesigner::FindWidget(Screen, TEXT("TradeDetailsPanel"))->GetVisibility() == ESlateVisibility::Collapsed);
 		const FName BeforeHover = VM->SelectedOfferId;
 		SecondOffer->OnHovered().Broadcast();
 		TestTrue(TEXT("Hover opens item information"), Popover->IsVisible());
@@ -147,10 +148,10 @@ bool FPDNPCTradeCompositionTest::RunTest(const FString&)
 		TestEqual(TEXT("Click pins the intended offer"), VM->SelectedOfferId, State.Offers[1].EntryId);
 		TestTrue(TEXT("Pinned card exposes purchase controls"), ContextActions && ContextActions->IsVisible());
 		FirstOffer->OnHovered().Broadcast();
-		const auto* ContextName = Cast<UCommonTextBlock>(Screen->GetWidgetFromName(TEXT("ContextName")));
+		const auto* ContextName = Cast<UCommonTextBlock>(PDNPCDesigner::FindWidget(Screen, TEXT("ContextName")));
 		TestTrue(TEXT("Hovering another offer cannot replace a pinned purchase"), ContextName && ContextName->GetText().EqualTo(State.Offers[1].DisplayName));
 		Capture(TEXT("Buy-Pinned.png"));
-		auto* Maximum = Cast<UPDButtonBase>(Screen->GetWidgetFromName(TEXT("ContextMax")));
+		auto* Maximum = Cast<UPDButtonBase>(PDNPCDesigner::FindWidget(Screen, TEXT("ContextMax")));
 		if (TestNotNull(TEXT("Pinned purchase supports maximum quantity"), Maximum)) Maximum->OnClicked().Broadcast();
 		TestEqual(TEXT("Maximum respects available credits and quantity"), VM->BuyQuantity, VM->GetMaxBuyQuantity());
 		TestFalse(TEXT("Preview, selection and quantity changes never send a purchase"), VM->bBusy);
@@ -160,8 +161,8 @@ bool FPDNPCTradeCompositionTest::RunTest(const FString&)
 		TestTrue(TEXT("Escape keeps the trade page active"), Screen->GetActiveTab() == EPDServiceTab::Trade && !Screen->IsDialogShown());
 		VM->ResetDraft();
 	}
-	auto* Sources = Cast<UWidgetSwitcher>(Screen->WidgetTree->FindWidget(TEXT("TradeSources")));
-	auto* InventoryToggle = Cast<UPDButtonBase>(Screen->WidgetTree->FindWidget(TEXT("TradeInventoryToggle")));
+	auto* Sources = Cast<UWidgetSwitcher>(PDNPCDesigner::FindWidget(Screen, TEXT("TradeSources")));
+	auto* InventoryToggle = Cast<UPDButtonBase>(PDNPCDesigner::FindWidget(Screen, TEXT("TradeInventoryToggle")));
 	if (!bCombined && TestNotNull(TEXT("Trade source switcher exists"), Sources) && TestNotNull(TEXT("Buy mode can inspect the bag"), InventoryToggle))
 	{
 		TestEqual(TEXT("Buy starts with shop visible"), Sources->GetActiveWidgetIndex(), 0);
@@ -169,7 +170,7 @@ bool FPDNPCTradeCompositionTest::RunTest(const FString&)
 		InventoryToggle->OnClicked().Broadcast();
 		TestEqual(TEXT("Bag opens without switching to sell"), Sources->GetActiveWidgetIndex(), 1);
 		TestTrue(TEXT("Inspecting bag keeps buy mode"), VM->Mode == EPDTradeMode::Buy);
-		auto* InventoryGrid = Cast<UUniformGridPanel>(Screen->WidgetTree->FindWidget(TEXT("InventoryGrid")));
+		auto* InventoryGrid = Cast<UUniformGridPanel>(PDNPCDesigner::FindWidget(Screen, TEXT("InventoryGrid")));
 		auto* PreviewTile = InventoryGrid && InventoryGrid->GetChildrenCount() ? Cast<UPDTradeItemButton>(InventoryGrid->GetChildAt(0)) : nullptr;
 		if (TestNotNull(TEXT("Bag preview has an item"), PreviewTile))
 		{
@@ -201,7 +202,7 @@ bool FPDNPCTradeCompositionTest::RunTest(const FString&)
 	TestEqual(TEXT("Sale slots shrink back to three rows"), Screen->GetSaleSlotCount(), 3 * Screen->GetSaleColumns());
 	TestEqual(TEXT("UI registers three distinct owned stacks"), VM->SellLines.Num(), 3);
 	Widgets.Reset();
-	Screen->WidgetTree->GetAllWidgets(Widgets);
+	PDNPCDesigner::GetLayout(Screen)->WidgetTree->GetAllWidgets(Widgets);
 	int32 SelectedTabs = 0;
 	for (auto* Child : Widgets)
 	{
@@ -214,7 +215,7 @@ bool FPDNPCTradeCompositionTest::RunTest(const FString&)
 	Capture(TEXT("Sell.png"));
 	const auto CheckLayout = [this, Screen, bCombined]
 	{
-		const auto* Columns = Cast<UHorizontalBox>(Screen->WidgetTree->FindWidget(TEXT("TradeColumns")));
+		const auto* Columns = Cast<UHorizontalBox>(PDNPCDesigner::FindWidget(Screen, TEXT("TradeColumns")));
 		if (!TestNotNull(TEXT("Trade columns exist"), Columns)) return;
 		if (!TestEqual(TEXT("Trade has two content columns"), Columns->GetChildrenCount(), 2)) return;
 		const auto& Left = Columns->GetChildAt(0)->GetCachedGeometry();
@@ -222,9 +223,9 @@ bool FPDNPCTradeCompositionTest::RunTest(const FString&)
 		TestTrue(TEXT("Two columns retain usable width"), Left.GetLocalSize().X > 0 && Right.GetLocalSize().X > 0);
 		TestTrue(TEXT("Trade columns do not overlap"), Left.LocalToAbsolute(Left.GetLocalSize()).X <= Right.GetAbsolutePosition().X + 1.f);
 		// The sale-removal button is gone (drag or double-click a sale tile back instead). Sale slots scroll inside their host.
-		TestNull(TEXT("Sale removal row removed"), Screen->WidgetTree->FindWidget(TEXT("SaleRemoveRow")));
-		const auto* Quantity = Screen->WidgetTree->FindWidget(TEXT("TradeQuantityRow"));
-		const auto* SaleHost = Screen->WidgetTree->FindWidget(TEXT("SaleSlotsHost"));
+		TestNull(TEXT("Sale removal row removed"), PDNPCDesigner::FindWidget(Screen, TEXT("SaleRemoveRow")));
+		const auto* Quantity = PDNPCDesigner::FindWidget(Screen, TEXT("TradeQuantityRow"));
+		const auto* SaleHost = PDNPCDesigner::FindWidget(Screen, TEXT("SaleSlotsHost"));
 		if (!bCombined && SaleHost && TestNotNull(TEXT("Quantity row exists"), Quantity))
 		{
 			const auto& HostGeometry = SaleHost->GetCachedGeometry();
@@ -240,7 +241,7 @@ bool FPDNPCTradeCompositionTest::RunTest(const FString&)
 	const auto CountTiles = [&Screen]()
 	{
 		TArray<UWidget*> All;
-		Screen->WidgetTree->GetAllWidgets(All);
+		PDNPCDesigner::GetLayout(Screen)->WidgetTree->GetAllWidgets(All);
 		int32 Count = 0;
 		for (auto* Child : All) if (Cast<UPDTradeItemButton>(Child)) ++Count;
 		return Count;
@@ -273,7 +274,7 @@ bool FPDNPCTradeCompositionTest::RunTest(const FString&)
 	TestEqual(TEXT("Chosen empty tab stays open and lists nothing"), CountTiles(), 0);
 	TestTrue(TEXT("An empty tab leaves nothing selected to buy"), VM->SelectedOfferId.IsNone());
 	TArray<UWidget*> TextWidgets;
-	Screen->WidgetTree->GetAllWidgets(TextWidgets);
+	PDNPCDesigner::GetLayout(Screen)->WidgetTree->GetAllWidgets(TextWidgets);
 	const FString EmptyNotice = UPDTradeViewModel::Text(TEXT("Shop.TabEmpty")).ToString();
 	TestTrue(TEXT("Empty tab explains itself"), TextWidgets.ContainsByPredicate([&EmptyNotice](const UWidget* Child)
 	{
@@ -289,8 +290,8 @@ bool FPDNPCTradeCompositionTest::RunTest(const FString&)
 	CheckLayout();
 	Screen->ShowQuestTab();
 	Widgets.Reset();
-	Screen->WidgetTree->GetAllWidgets(Widgets);
-	const auto* ServiceSwitcher = Cast<UWidgetSwitcher>(Screen->GetWidgetFromName(TEXT("ServiceSwitcher")));
+	PDNPCDesigner::GetLayout(Screen)->WidgetTree->GetAllWidgets(Widgets);
+	const auto* ServiceSwitcher = Cast<UWidgetSwitcher>(PDNPCDesigner::FindWidget(Screen, TEXT("ServiceSwitcher")));
 	bool bQuestShown = bCombined && ServiceSwitcher && ServiceSwitcher->GetActiveWidgetIndex() == 1;
 	for (auto* Child : Widgets)
 	{
@@ -308,7 +309,7 @@ bool FPDNPCTradeCompositionTest::RunTest(const FString&)
 	Screen->SetTabLines(EPDServiceTab::Craft, {FText::FromString(TEXT("Craft description line."))});
 	Screen->SetServiceTabs({EPDServiceTab::Trade, EPDServiceTab::Craft, EPDServiceTab::Quest});
 	TestTrue(TEXT("First service tab opens"), Screen->GetActiveTab() == EPDServiceTab::Trade);
-	const auto* TabRow = Cast<UHorizontalBox>(Screen->WidgetTree->FindWidget(TEXT("ServiceTabs")));
+	const auto* TabRow = Cast<UHorizontalBox>(PDNPCDesigner::FindWidget(Screen, TEXT("ServiceTabs")));
 	if (TestNotNull(TEXT("Tab row exists"), TabRow))
 	{
 		int32 TabCount = 0;
@@ -334,7 +335,7 @@ bool FPDNPCTradeCompositionTest::RunTest(const FString&)
 		GetDefault<UPDUISettings>()->NPCNextTabKey == EKeys::E);
 	TestEqual(TEXT("Quest tab is labeled 의뢰"), UPDTradeViewModel::Text(TEXT("Tab.Quest")).ToString(), FString(TEXT("의뢰")));
 	Screen->ShowServiceTab(EPDServiceTab::Craft);
-	const auto* Pending = Cast<UVerticalBox>(Screen->WidgetTree->FindWidget(TEXT("PendingPage")));
+	const auto* Pending = Cast<UVerticalBox>(PDNPCDesigner::FindWidget(Screen, TEXT("PendingPage")));
 	if (TestNotNull(TEXT("Pending page exists"), Pending))
 	{
 		TestEqual(TEXT("Craft tab shows title, description and pending note"), Pending->GetChildrenCount(), 3);
@@ -345,7 +346,7 @@ bool FPDNPCTradeCompositionTest::RunTest(const FString&)
 	Screen->SetGreeting(FText::FromString(TEXT("필요한 게 있으면 말해.")));
 	Screen->ShowDialog();
 	TestTrue(TEXT("Dialog page is shown"), Screen->IsDialogShown());
-	const auto* DialogButtons = Cast<UHorizontalBox>(Screen->WidgetTree->FindWidget(TEXT("DialogButtons")));
+	const auto* DialogButtons = Cast<UHorizontalBox>(PDNPCDesigner::FindWidget(Screen, TEXT("DialogButtons")));
 	if (TestNotNull(TEXT("Dialog buttons exist"), DialogButtons))
 	{
 		TestEqual(TEXT("One button per tab plus close"), DialogButtons->GetChildrenCount(), 4);

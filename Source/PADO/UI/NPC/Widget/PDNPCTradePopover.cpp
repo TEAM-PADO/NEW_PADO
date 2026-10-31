@@ -1,4 +1,5 @@
 #include "UI/NPC/Widget/PDNPCTradeWidget.h"
+#include "UI/NPC/Widget/PDNPCDesigner.h"
 
 #include "UI/NPC/Widget/PDTradeItemButton.h"
 #include "UI/NPC/PDTradeViewModel.h"
@@ -13,7 +14,7 @@
 
 bool UPDNPCTradeWidget::IsMinimalBuyShown() const
 {
-	if (GetWidgetFromName(TEXT("TradeCombinedBody"))) return false;
+	if (PDNPCDesigner::FindWidget(this, TEXT("TradeCombinedBody"))) return false;
 	return !bDialogShown && ActiveTab == EPDServiceTab::Trade && !bShowInventoryInBuy
 		&& (!ViewModel || ViewModel->Mode == EPDTradeMode::Buy);
 }
@@ -30,7 +31,7 @@ void UPDNPCTradeWidget::PreviewOffer(FName EntryId, UPDTradeItemButton* Tile, bo
 
 void UPDNPCTradeWidget::PinOffer(FName EntryId, UPDTradeItemButton* Tile)
 {
-	const bool bCombined = GetWidgetFromName(TEXT("TradeCombinedBody")) != nullptr;
+	const bool bCombined = PDNPCDesigner::FindWidget(this, TEXT("TradeCombinedBody")) != nullptr;
 	if ((!bCombined && !IsMinimalBuyShown()) || IsBusy() || !ViewModel || !ViewModel->FindOffer(EntryId)) return;
 	if (bCombined)
 	{
@@ -59,12 +60,12 @@ bool UPDNPCTradeWidget::DismissOfferPreview()
 
 void UPDNPCTradeWidget::RefreshOfferPreview()
 {
-	if (GetWidgetFromName(TEXT("TradeCombinedBody")))
+	if (PDNPCDesigner::FindWidget(this, TEXT("TradeCombinedBody")))
 	{
-		if (UWidget* Card = GetWidgetFromName(TEXT("TradePopover"))) Card->SetVisibility(ESlateVisibility::Collapsed);
+		if (UWidget* Card = PDNPCDesigner::FindWidget(this, TEXT("TradePopover"))) Card->SetVisibility(ESlateVisibility::Collapsed);
 		return;
 	}
-	UWidget* Card = GetWidgetFromName(TEXT("TradePopover"));
+	UWidget* Card = PDNPCDesigner::FindWidget(this, TEXT("TradePopover"));
 	if (!Card) return;
 	const FPDTradeItem* Item = ViewModel ? ViewModel->FindOffer(PreviewOfferId) : nullptr;
 	if (!IsMinimalBuyShown() || !Item || !PreviewOfferTile.IsValid())
@@ -79,7 +80,7 @@ void UPDNPCTradeWidget::RefreshOfferPreview()
 	Card->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 	const auto Text = [this](const TCHAR* Name, FText Value)
 	{
-		if (auto* Label = Cast<UCommonTextBlock>(GetWidgetFromName(FName(Name))))
+		if (auto* Label = Cast<UCommonTextBlock>(PDNPCDesigner::FindWidget(this, FName(Name))))
 		{
 			Label->SetText(Value);
 			Label->SetVisibility(Value.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
@@ -105,9 +106,9 @@ void UPDNPCTradeWidget::RefreshOfferPreview()
 	Text(TEXT("ContextPrice"), bPricesKnown
 		? FText::Format(NSLOCTEXT("PADO.NPC", "ContextPrice", "가격 · ◇ {0}"), FText::AsNumber(Item->UnitPrice))
 		: UPDTradeViewModel::Text(TEXT("Price.Unknown")));
-	if (UWidget* Actions = GetWidgetFromName(TEXT("ContextActions")))
+	if (UWidget* Actions = PDNPCDesigner::FindWidget(this, TEXT("ContextActions")))
 		Actions->SetVisibility(bOfferPinned ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
-	if (UWidget* Hint = GetWidgetFromName(TEXT("ContextHoverHint")))
+	if (UWidget* Hint = PDNPCDesigner::FindWidget(this, TEXT("ContextHoverHint")))
 		Hint->SetVisibility(bOfferPinned ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 	const bool bBusy = IsBusy();
 	const int32 Maximum = ViewModel->GetMaxBuyQuantity();
@@ -124,9 +125,9 @@ void UPDNPCTradeWidget::RefreshOfferPreview()
 		TPair<const TCHAR*, bool>(TEXT("ContextPlus"), ViewModel->BuyQuantity < Maximum),
 		TPair<const TCHAR*, bool>(TEXT("ContextMax"), Maximum > 0 && ViewModel->BuyQuantity != Maximum)})
 	{
-		if (auto* Button = Cast<UPDButtonBase>(GetWidgetFromName(FName(Action.Key)))) Button->SetIsEnabled(!bBusy && Action.Value);
+		if (auto* Button = Cast<UPDButtonBase>(PDNPCDesigner::FindWidget(this, FName(Action.Key)))) Button->SetIsEnabled(!bBusy && Action.Value);
 	}
-	if (auto* Confirm = Cast<UPDButtonBase>(GetWidgetFromName(TEXT("ContextConfirm"))))
+	if (auto* Confirm = Cast<UPDButtonBase>(PDNPCDesigner::FindWidget(this, TEXT("ContextConfirm"))))
 	{
 		Confirm->SetButtonText(FText::Format(NSLOCTEXT("PADO.NPC", "ContextBuy", "{0}개 구매 · ◇ {1}"),
 			FText::AsNumber(ViewModel->BuyQuantity), FText::AsNumber(bTotalKnown ? Total : 0)));
@@ -145,9 +146,9 @@ void UPDNPCTradeWidget::RefreshOfferPreview()
 
 void UPDNPCTradeWidget::PositionOfferPreview()
 {
-	UWidget* Card = GetWidgetFromName(TEXT("TradePopover"));
-	const UWidget* Canvas = GetWidgetFromName(TEXT("CompositionCanvas"));
-	const UWidget* Catalog = GetWidgetFromName(TEXT("ScreenSize"));
+	UWidget* Card = PDNPCDesigner::FindWidget(this, TEXT("TradePopover"));
+	const UWidget* Canvas = PDNPCDesigner::FindWidget(this, TEXT("CompositionCanvas"));
+	const UWidget* Catalog = PDNPCDesigner::FindWidget(this, TEXT("ScreenSize"));
 	const UWidget* Tile = PreviewOfferTile.Get();
 	auto* PopoverSlot = Card ? Cast<UCanvasPanelSlot>(Card->Slot) : nullptr;
 	if (!Card || !Card->IsVisible() || !PopoverSlot || !Canvas || !Catalog || !Tile) return;
@@ -157,7 +158,7 @@ void UPDNPCTradeWidget::PositionOfferPreview()
 	const FVector2D Size = Card->GetDesiredSize();
 	const FVector2D CatalogStart = Space.AbsoluteToLocal(Catalog->GetCachedGeometry().GetAbsolutePosition());
 	const FVector2D TileStart = Space.AbsoluteToLocal(Tile->GetCachedGeometry().GetAbsolutePosition());
-	const auto* GapTemplate = Cast<USpacer>(GetWidgetFromName(TEXT("TradePopoverGap")));
+	const auto* GapTemplate = Cast<USpacer>(PDNPCDesigner::FindWidget(this, TEXT("TradePopoverGap")));
 	const float Gap = GapTemplate ? GapTemplate->GetSize().X : 0.f;
 	// Width, height and gap are authored in the WBP. Only attachment and edge-clamping are behavioral.
 	const FVector2D Position(FMath::Clamp(CatalogStart.X - Size.X - Gap, Gap, FMath::Max(Gap, Space.GetLocalSize().X - Size.X - Gap)),
@@ -171,7 +172,7 @@ void UPDNPCTradeWidget::UpdateOfferPreviewHover()
 	PositionOfferPreview();
 	if (bOfferPinned || !FSlateApplication::IsInitialized()) return;
 	const UPDTradeItemButton* Tile = PreviewOfferTile.Get();
-	const UWidget* Card = GetWidgetFromName(TEXT("TradePopover"));
+	const UWidget* Card = PDNPCDesigner::FindWidget(this, TEXT("TradePopover"));
 	const FVector2D CursorPosition = FSlateApplication::Get().GetCursorPos();
 	const bool bInside = bOfferPreviewFromFocus ? Tile && Tile->HasAnyUserFocus()
 		: (Tile && Tile->GetCachedGeometry().IsUnderLocation(CursorPosition)) || (Card && Card->GetCachedGeometry().IsUnderLocation(CursorPosition));
@@ -182,9 +183,9 @@ void UPDNPCTradeWidget::UpdateOfferPreviewHover()
 
 FReply UPDNPCTradeWidget::NativeOnPreviewMouseButtonDown(const FGeometry& Geometry, const FPointerEvent& Event)
 {
-	if (!GetWidgetFromName(TEXT("TradeCombinedBody")) && bOfferPinned && Event.GetEffectingButton() == EKeys::LeftMouseButton)
+	if (!PDNPCDesigner::FindWidget(this, TEXT("TradeCombinedBody")) && bOfferPinned && Event.GetEffectingButton() == EKeys::LeftMouseButton)
 	{
-		const UWidget* Card = GetWidgetFromName(TEXT("TradePopover"));
+		const UWidget* Card = PDNPCDesigner::FindWidget(this, TEXT("TradePopover"));
 		if (!Card || !Card->GetCachedGeometry().IsUnderLocation(Event.GetScreenSpacePosition())) DismissOfferPreview();
 	}
 	return Super::NativeOnPreviewMouseButtonDown(Geometry, Event);

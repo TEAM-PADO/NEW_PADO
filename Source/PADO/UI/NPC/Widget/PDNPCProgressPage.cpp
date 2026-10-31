@@ -151,12 +151,16 @@ void UPDNPCTradeWidget::BuildQuestPage()
 		if (bServiceLocked) Label(TEXT("QuestNotice"), UPDServiceViewModel::Text(TEXT("Reject.ReadyLocked")));
 		UPDButtonBase* Button = Action;
 		Button->SetVisibility(ESlateVisibility::Visible);
-		if (!Button->OnClicked().IsBound()) Button->OnClicked().AddWeakLambda(this, [this] {
-			if (!ServiceBinding || IsBusy() || bServiceLocked) return;
-			const UPDServiceComponent* Current = ServiceBinding->GetService();
-			const bool bAccepted = Current && Current->GetRuntimeState().AcceptedQuests.Contains(SelectedServiceQuest);
-			ServiceBinding->RequestProgress(bAccepted ? EPDServiceType::QuestSubmit : EPDServiceType::QuestAccept,SelectedServiceQuest);
-		});
+		if (BoundQuestAction.Get() != Button)
+		{
+			BoundQuestAction = Button;
+			Button->OnClicked().AddWeakLambda(this, [this] {
+				if (!ServiceBinding || IsBusy() || bServiceLocked) return;
+				const UPDServiceComponent* Current = ServiceBinding->GetService();
+				const bool bAccepted = Current && Current->GetRuntimeState().AcceptedQuests.Contains(SelectedServiceQuest);
+				ServiceBinding->RequestProgress(bAccepted ? EPDServiceType::QuestSubmit : EPDServiceType::QuestAccept,SelectedServiceQuest);
+			});
+		}
 		if (Button)
 		{
 			Button->SetButtonText(UPDServiceViewModel::Text(bAccepted ? TEXT("Quest.Submit") : TEXT("Quest.Accept")));

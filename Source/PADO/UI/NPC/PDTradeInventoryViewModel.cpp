@@ -12,6 +12,7 @@
 
 void UPDTradeInventoryViewModel::Open(APawn* OwningPawn)
 {
+	++DragSession;
 	Pawn = OwningPawn;
 	bActive = true;
 	BindTrade();
@@ -20,6 +21,7 @@ void UPDTradeInventoryViewModel::Open(APawn* OwningPawn)
 
 void UPDTradeInventoryViewModel::Close()
 {
+	++DragSession;
 	bActive = false;
 	UnbindInventory();
 	UnbindTrade();
@@ -52,7 +54,7 @@ void UPDTradeInventoryViewModel::BindInventory()
 {
 	UnbindInventory();
 	UPDInventoryComponent* Next = InventoryOverride.IsValid() ? InventoryOverride.Get() : UPDInventoryComponent::FindForPawn(Pawn.Get());
-	if (Inventory.Get() != Next) StashPage = 0;
+	if (Inventory.Get() != Next) { StashPage = 0; ++DragSession; }
 	Inventory = Next;
 	if (bActive && Next) Next->OnInventoryChanged.AddUniqueDynamic(this, &ThisClass::HandleInventoryChanged);
 	HandleInventoryChanged();
@@ -221,6 +223,29 @@ bool UPDTradeInventoryViewModel::FindStack(const FName StackId, EPDTradeDragSour
 		}
 	}
 	return false;
+}
+
+bool UPDTradeInventoryViewModel::CaptureDrag(const EPDTradeDragSource Area, const int32 Slot,
+	FPDItemInstance& OutItem, uint64& OutSession) const
+{
+	const auto* Entry = bActive ? FindEntry(Area, Slot) : nullptr;
+	if (!Entry) return false;
+	OutItem = Entry->Item;
+	OutSession = DragSession;
+	return true;
+}
+
+bool UPDTradeInventoryViewModel::IsDragCurrent(const EPDTradeDragSource Area, const int32 Slot,
+	const FPDItemInstance& Expected, const uint64 Session) const
+{
+	const auto* Entry = bActive && Session == DragSession ? FindEntry(Area, Slot) : nullptr;
+	return Entry && Entry->Item == Expected;
+}
+
+bool UPDTradeInventoryViewModel::SubmitDragMove(const EPDTradeDragSource Area, const int32 Slot,
+	const FPDItemInstance& Expected, const uint64 Session, const EPDTradeDragSource TargetArea, const int32 TargetSlot)
+{
+	return IsDragCurrent(Area, Slot, Expected, Session) && SubmitMove(Area, Slot, TargetArea, TargetSlot);
 }
 
 bool UPDTradeInventoryViewModel::SubmitMove(const EPDTradeDragSource SourceArea, const int32 SourceSlot,

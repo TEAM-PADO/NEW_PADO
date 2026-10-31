@@ -2,6 +2,7 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
+#include "UI/NPC/Widget/PDNPCDesigner.h"
 #include "Misc/AutomationTest.h"
 #include "NativeGameplayTags.h"
 #include "Character/PDPlayerController.h"
@@ -21,7 +22,9 @@
 #include "UI/Inventory/PDStashPageTabsWidget.h"
 #include "UI/NPC/PDTradeInventoryViewModel.h"
 #include "UI/NPC/PDTradeViewModel.h"
+#include "UI/NPC/PDTradeDragDropOperation.h"
 #include "UI/NPC/Widget/PDTradeInventoryPanel.h"
+#include "UI/NPC/Widget/PDNPCTradeWidget.h"
 
 namespace PDTradeInventoryViewModelTests
 {
@@ -112,7 +115,7 @@ namespace PDTradeInventoryViewModelTests
 	}
 	UPDInventorySlotGridWidget* BagGrid(UPDTradeInventoryPanel* Panel)
 	{
-		auto* Body = Cast<UPanelWidget>(Panel->GetWidgetFromName(TEXT("TradeInventoryBody")));
+		auto* Body = Cast<UPanelWidget>(PDNPCDesigner::FindWidget(Panel, TEXT("TradeInventoryBody")));
 		if (Body) for (UWidget* Child : Body->GetAllChildren()) if (auto* Grid = Cast<UPDInventorySlotGridWidget>(Child)) return Grid;
 		return nullptr;
 	}
@@ -271,13 +274,87 @@ bool FPDTradeInventoryVMWidgetTest::RunTest(const FString&)
 	TestTrue(TEXT("Selection preserves the pressed tile for dragging"), FirstTile(Grid) == Tile);
 	Panel->SetStashPage(1);
 	TestTrue(TEXT("Stash tab changes preserve the bag tile too"), FirstTile(Grid) == Tile);
-	auto* Host = Cast<USizeBox>(Panel->GetWidgetFromName(TEXT("StashTabsHost")));
+	auto* Host = Cast<USizeBox>(PDNPCDesigner::FindWidget(Panel, TEXT("StashTabsHost")));
 	auto* Tabs = Host ? Cast<UPDStashPageTabsWidget>(Host->GetContent()) : nullptr;
 	if (!TestNotNull(TEXT("Existing stash controls WBP is reused"), Tabs)) return false;
 	TestEqual(TEXT("Existing controls receive the model page"), Tabs->GetSelectedPage(), Model->ViewData.StashPage);
 	TestEqual(TEXT("Existing controls keep their configured class"), Tabs->GetClass(), GetDefault<UPDInventoryUISettings>()->StashControlsClass.LoadSynchronous());
 	Panel->SetInventory(nullptr);
 	TestNull(TEXT("Losing the source clears old bag tiles in the existing WBP"), FirstTile(Grid));
+	return true;
+}
+
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDTradeInventoryVMDragTest, "PADO.UI.Trade.InventoryViewModel.DragSourceChanges",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPDTradeInventoryVMDragTest::RunTest(const FString&)
+{
+	using namespace PDTradeInventoryViewModelTests;
+	FContext C;
+	auto* Panel = CreateWidget<UPDTradeInventoryPanel>(C.World);
+	Panel->SetInventory(C.Inventory); Panel->SetCommands(C.Controller->GetInventoryCommandComponent());
+	Panel->SetTradeViewModel(C.Trade);
+	const auto Slate = Panel->TakeWidget();
+	auto* Model = Panel->GetInventoryViewModel();
+	C.Trade->AddSellItem(C.BagId(), 3);
+	FPDItemInstance Display = C.Seed.Inventory[0].Item; Display.Quantity = 7;
+	auto* Drag = Cast<UPDTradeDragDropOperation>(Panel->MakeDrag(Display, 0, EPDTradeDragSource::Inventory));
+	if (!TestNotNull(TEXT("Production tile drag captures its real source"), Drag)) return false;
+	TestEqual(TEXT("Sale drag preview quantity stays seven"), Drag->Quantity, 7);
+	TestEqual(TEXT("Move expectation captures the full ten"), Drag->Item.Quantity, 10);
+	TestTrue(TEXT("Unchanged source can be used by the trade drop target"), Drag->IsCurrentSource());
+	auto* Screen = CreateWidget<UPDNPCTradeWidget>(C.World);
+	Screen->SetInventoryWidget(Panel);
+	TestTrue(TEXT("Trade drop accepts a captured drag from its current inventory panel"), Screen->CanAcceptInventoryDrag(*Drag));
+	auto* ReplacementPanel = CreateWidget<UPDTradeInventoryPanel>(C.World);
+	ReplacementPanel->SetInventory(C.Inventory);
+	Screen->SetInventoryWidget(ReplacementPanel);
+	TestFalse(TEXT("Replacing the NPC panel rejects the previous panel's drag"), Screen->CanAcceptInventoryDrag(*Drag));
+	Screen->SetInventoryWidget(Panel);
+	auto* LegacyDrag = NewObject<UPDTradeDragDropOperation>(Screen);
+	LegacyDrag->StackId = C.BagId(); LegacyDrag->Quantity = 1;
+	TestTrue(TEXT("Legacy Blueprint identity-only drags keep the trade model validation path"), Screen->CanAcceptInventoryDrag(*LegacyDrag));
+	const auto Drop = [&] { return Model->SubmitDragMove(Drag->Source, Drag->SourceSlot, Drag->Item, Drag->SourceSession, EPDTradeDragSource::Inventory, 5); };
+	C.Seed.Inventory[0].Item = FPDItemInstance::MakeNew(MaterialId, 10);
+	TestTrue(TEXT("A new stack replaces the same kind and quantity in the original slot"), C.Inventory->ServerApplySnapshot(C.Seed, C.Error));
+	const int32 ReplacedRevision = C.Inventory->GetRevision();
+	TestFalse(TEXT("Replacement never becomes the old drag's source"), Drag->IsCurrentSource());
+	TestFalse(TEXT("Drop rejects the replaced stack before sending a move"), Drop());
+	TestEqual(TEXT("Rejected drop changes no inventory state"), C.Inventory->GetRevision(), ReplacedRevision);
+	C.Seed.Inventory[0].Item = Drag->Item;
+	C.Inventory->ServerApplySnapshot(C.Seed, C.Error);
+	C.Seed.Inventory[0].Item.Quantity = 9;
+	C.Inventory->ServerApplySnapshot(C.Seed, C.Error);
+	TestFalse(TEXT("Changing quantity also invalidates the captured drag"), Drop());
+	C.Seed.Inventory[0].Item = Drag->Item;
+	C.Inventory->ServerApplySnapshot(C.Seed, C.Error);
+	TestTrue(TEXT("Unchanged complete source moves through the existing command component"), Drop());
+	const auto* Moved = C.Inventory->GetContainer().FindBySlot(5);
+	if (!TestNotNull(TEXT("Real source is moved"), Moved)) return false;
+	TestEqual(TEXT("Move keeps real quantity, not sale-preview quantity"), Moved->Quantity, 10);
+	TestFalse(TEXT("The old source slot cannot be reused after a move"), Drop());
+	auto* Next = Cast<UPDTradeDragDropOperation>(Panel->MakeDrag(*Moved, 5, EPDTradeDragSource::Inventory));
+	if (!TestNotNull(TEXT("New drag from moved source"), Next)) return false;
+	Model->Close(); Model->Open(nullptr);
+	TestFalse(TEXT("Close/reopen invalidates a drag even with identical source data"), Next->IsCurrentSource());
+	FPDItemInstance Expected; uint64 Session;
+	TestTrue(TEXT("The new session can capture the same source"), Model->CaptureDrag(EPDTradeDragSource::Inventory, 5, Expected, Session));
+	auto* Other = PDCharacterTestUtils::SpawnPlayerState(C.World)->GetInventoryComponent();
+	Other->SetCatalogOverride(const_cast<UPDItemCatalog*>(C.Inventory->GetCatalog()));
+	FPDPersonalItemSnapshot Copy;
+	FPDItemContainerEntry Copied; Copied.SlotIndex = 5; Copied.Item = Expected;
+	Copy.Inventory.Add(Copied);
+	TestTrue(TEXT("A different inventory can contain an identical source snapshot"), Other->ServerApplySnapshot(Copy, C.Error));
+	Model->SetInventory(Other);
+	TestFalse(TEXT("Changing inventory context invalidates the previous expectation"), Model->IsDragCurrent(EPDTradeDragSource::Inventory, 5, Expected, Session));
+	Model->SetInventory(C.Inventory);
+	TestTrue(TEXT("Stash drag captures its absolute slot"), Model->CaptureDrag(EPDTradeDragSource::Stash, 83, Expected, Session));
+	C.Seed.Inventory.RemoveAt(0);
+	C.Inventory->ServerApplySnapshot(C.Seed, C.Error);
+	TestTrue(TEXT("Unrelated item changes do not cancel a valid stash drag"), Model->IsDragCurrent(EPDTradeDragSource::Stash, 83, Expected, Session));
+	C.Seed.Stash.RemoveAt(1);
+	C.Inventory->ServerApplySnapshot(C.Seed, C.Error);
+	TestFalse(TEXT("Removed stash source is rejected"), Model->IsDragCurrent(EPDTradeDragSource::Stash, 83, Expected, Session));
 	return true;
 }
 

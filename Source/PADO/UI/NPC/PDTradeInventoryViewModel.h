@@ -60,6 +60,11 @@ public:
 	UFUNCTION(BlueprintCallable) bool SetStashPage(int32 Page);
 	bool FindStack(FName StackId, EPDTradeDragSource& OutArea, int32& OutSlot) const;
 	bool SubmitMove(EPDTradeDragSource SourceArea, int32 SourceSlot, EPDTradeDragSource TargetArea, int32 TargetSlot);
+	/** Capture real source data, including quantities hidden by sale reservations. */
+	bool CaptureDrag(EPDTradeDragSource Area, int32 Slot, FPDItemInstance& OutItem, uint64& OutSession) const;
+	bool IsDragCurrent(EPDTradeDragSource Area, int32 Slot, const FPDItemInstance& Expected, uint64 Session) const;
+	bool SubmitDragMove(EPDTradeDragSource Area, int32 Slot, const FPDItemInstance& Expected, uint64 Session,
+		EPDTradeDragSource TargetArea, int32 TargetSlot);
 	virtual UWorld* GetWorld() const override;
 
 	/** Existing service adapter must reconcile the sale draft BEFORE the grids are projected. */
@@ -93,4 +98,5 @@ private:
 	bool bActive = false;
 	bool bDirectSelection = false;
 	bool bRefreshingInventory = false;
+	uint64 DragSession = 0;
 };

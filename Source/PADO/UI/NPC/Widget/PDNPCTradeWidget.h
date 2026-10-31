@@ -17,6 +17,7 @@ class UPDServiceViewModel;
 class UPDServiceTradeBinding;
 class APDServiceNPC;
 class UDragDropOperation;
+class UPDTradeDragDropOperation;
 class UPDTradeViewModel;
 class UPDButtonBase;
 class UCommonButtonStyle;
@@ -124,6 +125,8 @@ protected:
 	UFUNCTION(BlueprintImplementableEvent) void OnQuestTabRequested();
 	UFUNCTION(BlueprintImplementableEvent) void OnPresentationChanged();
 private:
+	friend class FPDTradeInventoryVMDragTest;
+	bool CanAcceptInventoryDrag(const UPDTradeDragDropOperation& Drag) const;
 	void Render();
 	void HandleStateChanged(UObject*, UE::FieldNotification::FFieldId);
 	UCommonTextBlock* AddText(UVerticalBox* Parent, FText Label, bool bMuted = false, bool bTitle = false, FName Variant = NAME_None);
@@ -141,6 +144,14 @@ private:
 	void UpdateOfferPreviewHover();
 	void UpdateTabSelection();
 	void ApplyServiceTabs();
+	struct FAuthoredTabSlot
+	{
+		FSlateChildSize Size;
+		FMargin Padding;
+		EHorizontalAlignment Horizontal = HAlign_Fill;
+		EVerticalAlignment Vertical = VAlign_Fill;
+	};
+	TMap<FName, FAuthoredTabSlot> AuthoredTabSlots;
 	/** 판매 줄마다 그릴 판매 칸 번호를 정한다(화면 전용). */
 	void AssignSaleSlots();
 	/** 화면 위치 아래의 판매 칸 번호다. 판매 칸 밖이면 INDEX_NONE이다. */
@@ -186,6 +197,9 @@ private:
 	int64 ResearchInventoryRevision = -1;
 	FName ConfirmResearch;
 	UPDButtonBase* FindTabButton(EPDServiceTab Tab) const;
+	TWeakObjectPtr<UPDButtonBase> BoundQuestAction;
+	TWeakObjectPtr<UPDButtonBase> BoundResearchPurchase;
+	TWeakObjectPtr<UPDButtonBase> BoundResearchCancel;
 	UPROPERTY(Transient) TObjectPtr<UVerticalBox> InventoryFallback;
 	UPROPERTY(Transient) TObjectPtr<USizeBox> InventoryHost;
 	/** 가운데 상세 칸이다. 인벤토리에서 끈 묶음을 여기 놓아도 판매 칸에 올린다. */

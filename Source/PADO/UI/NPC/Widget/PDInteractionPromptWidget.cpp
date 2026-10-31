@@ -47,11 +47,11 @@ FName UPDInteractionPromptWidget::GetTableId()
 TSharedRef<SWidget> UPDInteractionPromptWidget::RebuildWidget()
 {
 	PDNPCDesigner::InstallLayout(this,LayoutClass);
-	MarkerText = Cast<UCommonTextBlock>(GetWidgetFromName(TEXT("MarkerText")));
-	NameText = Cast<UCommonTextBlock>(GetWidgetFromName(TEXT("NameText")));
-	PromptRow = Cast<UHorizontalBox>(GetWidgetFromName(TEXT("PromptRow")));
-	ActionText = Cast<UCommonTextBlock>(GetWidgetFromName(TEXT("ActionText")));
-	if (auto* Key = Cast<UPDInputKeyWidget>(GetWidgetFromName(TEXT("PromptKey")))) Key->SetKey(EKeys::E);
+	MarkerText = Cast<UCommonTextBlock>(PDNPCDesigner::FindWidget(this, TEXT("MarkerText")));
+	NameText = Cast<UCommonTextBlock>(PDNPCDesigner::FindWidget(this, TEXT("NameText")));
+	PromptRow = Cast<UHorizontalBox>(PDNPCDesigner::FindWidget(this, TEXT("PromptRow")));
+	ActionText = Cast<UCommonTextBlock>(PDNPCDesigner::FindWidget(this, TEXT("ActionText")));
+	if (auto* Key = Cast<UPDInputKeyWidget>(PDNPCDesigner::FindWidget(this, TEXT("PromptKey")))) Key->SetKey(EKeys::E);
 	SetVisibility(ESlateVisibility::HitTestInvisible);
 	return Super::RebuildWidget();
 }

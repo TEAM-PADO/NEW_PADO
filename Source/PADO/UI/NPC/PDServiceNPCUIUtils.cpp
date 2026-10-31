@@ -1,6 +1,7 @@
 // Copyright PADO. All Rights Reserved.
 
 #include "UI/NPC/PDServiceNPCUIUtils.h"
+#include "UI/NPC/Widget/PDNPCDesigner.h"
 
 #include "Engine/Texture2D.h"
 #include "Internationalization/StringTableCore.h"
@@ -245,7 +246,7 @@ namespace PDServiceNPCUI
 
 	void ConnectInventory(UPDNPCTradeWidget& Screen, UPDTradeInventoryPanel& Panel, const APDServiceNPC& NPC)
 	{
-		Panel.SetDirectSelectionMode(Screen.GetWidgetFromName(TEXT("TradeCombinedBody")) != nullptr);
+		Panel.SetDirectSelectionMode(PDNPCDesigner::FindWidget(&Screen, TEXT("TradeCombinedBody")) != nullptr);
 		const TWeakObjectPtr<UPDNPCTradeWidget> WeakScreen(&Screen);
 		const TWeakObjectPtr<const APDServiceNPC> WeakNPC(&NPC);
 		Panel.OnStackChosen.AddWeakLambda(&Screen, [WeakScreen](const FName StackId, const int32 Quantity)

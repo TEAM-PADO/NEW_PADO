@@ -30,13 +30,13 @@ TSharedRef<SWidget> UPDTradeInventoryPanel::RebuildWidget()
 {
 	if (!PDNPCDesigner::InstallLayout(this,LayoutClass)) return Super::RebuildWidget();
 	EnsureViewModel();
-	InventoryArea = Cast<USizeBox>(GetWidgetFromName(TEXT("TradeInventoryArea")));
-	InventoryScroll = Cast<UScrollBox>(GetWidgetFromName(TEXT("TradeInventoryScroll")));
-	Body = Cast<UVerticalBox>(GetWidgetFromName(TEXT("TradeInventoryBody")));
-	BagTitle = Cast<UCommonTextBlock>(GetWidgetFromName(TEXT("BagTitle")));
-	StashTitle = Cast<UCommonTextBlock>(GetWidgetFromName(TEXT("StashTitle")));
-	StashScroll = Cast<UScrollBox>(GetWidgetFromName(TEXT("TradeStashScroll")));
-	auto* TabsHost = Cast<USizeBox>(GetWidgetFromName(TEXT("StashTabsHost")));
+	InventoryArea = Cast<USizeBox>(PDNPCDesigner::FindWidget(this, TEXT("TradeInventoryArea")));
+	InventoryScroll = Cast<UScrollBox>(PDNPCDesigner::FindWidget(this, TEXT("TradeInventoryScroll")));
+	Body = Cast<UVerticalBox>(PDNPCDesigner::FindWidget(this, TEXT("TradeInventoryBody")));
+	BagTitle = Cast<UCommonTextBlock>(PDNPCDesigner::FindWidget(this, TEXT("BagTitle")));
+	StashTitle = Cast<UCommonTextBlock>(PDNPCDesigner::FindWidget(this, TEXT("StashTitle")));
+	StashScroll = Cast<UScrollBox>(PDNPCDesigner::FindWidget(this, TEXT("TradeStashScroll")));
+	auto* TabsHost = Cast<USizeBox>(PDNPCDesigner::FindWidget(this, TEXT("StashTabsHost")));
 	const auto GridClass = PDInventoryUI::GetPresentation(this).GridClass.LoadSynchronous();
 	if (!BagGrid && Body && StashScroll && TabsHost && GridClass)
 	{
@@ -278,18 +278,25 @@ bool UPDTradeInventoryPanel::NativeOnDrop(const FGeometry& InGeometry, const FDr
 		}
 		return true;
 	}
-	return bOnSlot && SubmitMove(Drag->Source, Drag->SourceSlot, TargetArea, TargetSlot);
+	return bOnSlot && InventoryModel && Drag->SourceModel.Get() == InventoryModel
+		&& InventoryModel->SubmitDragMove(Drag->Source, Drag->SourceSlot, Drag->Item, Drag->SourceSession, TargetArea, TargetSlot);
 }
 
 UDragDropOperation* UPDTradeInventoryPanel::MakeDrag(const FPDItemInstance& Item, const int32 SlotIndex, const EPDTradeDragSource Area)
 {
 	// 타일이 그린 아이템은 판매 칸에 올린 수량을 뺀 것이다. 판매 칸에는 남은 수량을, 옮기기는 실제 묶음을 쓴다.
+	FPDItemInstance SourceItem;
+	uint64 Session;
+	if (!InventoryModel || !InventoryModel->CaptureDrag(Area, SlotIndex, SourceItem, Session)
+		|| SourceItem.InstanceId != Item.InstanceId || SourceItem.ItemId != Item.ItemId) return nullptr;
 	UPDTradeDragDropOperation* Operation = NewObject<UPDTradeDragDropOperation>(this);
 	Operation->StackId = MakeStackId(Item, SlotIndex, Area == EPDTradeDragSource::Stash);
 	Operation->Quantity = FMath::Max(Item.Quantity, 1);
 	Operation->Source = Area;
 	Operation->SourceSlot = SlotIndex;
-	Operation->Item = Item;
+	Operation->Item = SourceItem;
+	Operation->SourceModel = InventoryModel;
+	Operation->SourceSession = Session;
 	Operation->Pivot = EDragPivot::CenterCenter;
 	if (const TSubclassOf<UPDInventoryItemWidget> ItemClass = PDInventoryUI::GetPresentation(this).ItemClass.LoadSynchronous())
 	{

@@ -57,8 +57,8 @@ UPDButtonBase* UPDNPCTradeWidget::AddListEntry(UVerticalBox* Parent, FText Label
 TSharedRef<SWidget> UPDNPCTradeWidget::RebuildWidget()
 {
 	if (!PDNPCDesigner::InstallLayout(this, ShellViewClass)) return Super::RebuildWidget();
-	const bool bBind = CloseButton != GetWidgetFromName(TEXT("CloseButton"));
-#define NPC_BIND(Type, Field, Name) Field = Cast<Type>(GetWidgetFromName(TEXT(Name)))
+	const bool bBind = CloseButton != PDNPCDesigner::FindWidget(this, TEXT("CloseButton"));
+#define NPC_BIND(Type, Field, Name) Field = Cast<Type>(PDNPCDesigner::FindWidget(this, TEXT(Name)))
 	NPC_BIND(UImage, ScreenShade, "Image_Dim");
 	NPC_BIND(USizeBox, ScreenSize, "ScreenSize");
 	NPC_BIND(UBorder, ScreenBorder, "Border_Window");
@@ -101,6 +101,7 @@ TSharedRef<SWidget> UPDNPCTradeWidget::RebuildWidget()
 		TEXT("NPC shell is missing required controls. Check WBP_NPCShell."))) return Super::RebuildWidget();
 	if (bBind)
 	{
+		AuthoredTabSlots.Reset();
 		const auto* Settings = GetDefault<UPDUISettings>();
 		PreviousTabHint->SetKey(Settings->NPCPreviousTabKey);
 		NextTabHint->SetKey(Settings->NPCNextTabKey);
@@ -108,33 +109,33 @@ TSharedRef<SWidget> UPDNPCTradeWidget::RebuildWidget()
 		for (EPDServiceTab Tab : {EPDServiceTab::Trade, EPDServiceTab::Craft, EPDServiceTab::Quest, EPDServiceTab::CoreCraft, EPDServiceTab::Upgrade})
 		{
 			const FString Suffix = StaticEnum<EPDServiceTab>()->GetNameStringByValue(static_cast<int64>(Tab));
-			auto* Button = Cast<UPDButtonBase>(GetWidgetFromName(FName(*(TEXT("Tab_") + Suffix))));
-			auto* DialogButton = Cast<UPDButtonBase>(GetWidgetFromName(FName(*(TEXT("Dialog_") + Suffix))));
+			auto* Button = Cast<UPDButtonBase>(PDNPCDesigner::FindWidget(this, FName(*(TEXT("Tab_") + Suffix))));
+			auto* DialogButton = Cast<UPDButtonBase>(PDNPCDesigner::FindWidget(this, FName(*(TEXT("Dialog_") + Suffix))));
 			for (auto* Action : {Button, DialogButton}) if (Action) Action->OnClicked().AddWeakLambda(this, [this, Tab] { ShowServiceTab(Tab); });
 			TabButtons.Add(Button); DesignerDialogButtons.Add(DialogButton);
 		}
-		auto* DialogClose = Cast<UPDButtonBase>(GetWidgetFromName(TEXT("Dialog_Close")));
+		auto* DialogClose = Cast<UPDButtonBase>(PDNPCDesigner::FindWidget(this, TEXT("Dialog_Close")));
 		if (DialogClose) DialogClose->OnClicked().AddWeakLambda(this, [this] { CloseScreen(); });
 		DesignerDialogButtons.Add(DialogClose);
 		ShopTabButtons.Reset();
 		for (EPDShopTab Tab : {EPDShopTab::Other, EPDShopTab::Weapon, EPDShopTab::Ammo, EPDShopTab::Gear, EPDShopTab::Consumable})
 		{
 			const FString Suffix = Tab == EPDShopTab::Other ? TEXT("All") : StaticEnum<EPDShopTab>()->GetNameStringByValue(static_cast<int64>(Tab));
-			auto* Button = Cast<UPDButtonBase>(GetWidgetFromName(FName(*(TEXT("ShopFilter_") + Suffix))));
+			auto* Button = Cast<UPDButtonBase>(PDNPCDesigner::FindWidget(this, FName(*(TEXT("ShopFilter_") + Suffix))));
 			if (Button) Button->OnClicked().AddWeakLambda(this, [this, Tab] { ShowShopTab(Tab); });
 			ShopTabButtons.Add(Button);
 		}
 		CloseButton->OnClicked().AddWeakLambda(this, [this] { CloseScreen(); });
 		BuyTab->OnClicked().AddWeakLambda(this, [this] { DismissOfferPreview(); bShowInventoryInBuy = false; if (ViewModel) ViewModel->SetMode(EPDTradeMode::Buy); });
 		SellTab->OnClicked().AddWeakLambda(this, [this] { DismissOfferPreview(); if (ViewModel) ViewModel->SetMode(EPDTradeMode::Sell); });
-		if (auto* Toggle = Cast<UPDButtonBase>(GetWidgetFromName(TEXT("TradeInventoryToggle"))))
+		if (auto* Toggle = Cast<UPDButtonBase>(PDNPCDesigner::FindWidget(this, TEXT("TradeInventoryToggle"))))
 			Toggle->OnClicked().AddWeakLambda(this, [this] { if (IsBusy()) return; DismissOfferPreview(); bShowInventoryInBuy = !bShowInventoryInBuy; Render(); });
 		for (const auto& Action : {TPair<const TCHAR*, int32>(TEXT("ContextMinus"), -1), TPair<const TCHAR*, int32>(TEXT("ContextPlus"), 1)})
-			if (auto* Button = Cast<UPDButtonBase>(GetWidgetFromName(FName(Action.Key))))
+			if (auto* Button = Cast<UPDButtonBase>(PDNPCDesigner::FindWidget(this, FName(Action.Key))))
 				Button->OnClicked().AddWeakLambda(this, [this, Delta = Action.Value] { if (bOfferPinned) ChangeQuantity(Delta); });
-		if (auto* Max = Cast<UPDButtonBase>(GetWidgetFromName(TEXT("ContextMax"))))
+		if (auto* Max = Cast<UPDButtonBase>(PDNPCDesigner::FindWidget(this, TEXT("ContextMax"))))
 			Max->OnClicked().AddWeakLambda(this, [this] { if (bOfferPinned && ViewModel && !IsBusy()) ViewModel->SetBuyQuantity(ViewModel->GetMaxBuyQuantity()); });
-		if (auto* Confirm = Cast<UPDButtonBase>(GetWidgetFromName(TEXT("ContextConfirm"))))
+		if (auto* Confirm = Cast<UPDButtonBase>(PDNPCDesigner::FindWidget(this, TEXT("ContextConfirm"))))
 			Confirm->OnClicked().AddWeakLambda(this, [this] { if (bOfferPinned && IsMinimalBuyShown() && ViewModel) ViewModel->ConfirmTrade(); });
 		MinusButton->OnClicked().AddWeakLambda(this, [this] { ChangeQuantity(-1); });
 		PlusButton->OnClicked().AddWeakLambda(this, [this] { ChangeQuantity(1); });

@@ -1,4 +1,5 @@
 #if WITH_DEV_AUTOMATION_TESTS
+#include "UI/NPC/Widget/PDNPCDesigner.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
 #include "Engine/Engine.h"
@@ -251,7 +252,7 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	Screen->SetServiceTabs({EPDServiceTab::Craft, EPDServiceTab::Quest, EPDServiceTab::Upgrade});
 	Screen->ShowServiceTab(EPDServiceTab::Craft);
 	Capture(TEXT("Craft.png"));
-	UVerticalBox* CraftHost = Cast<UVerticalBox>(Screen->WidgetTree->FindWidget(TEXT("PendingPage")));
+	UVerticalBox* CraftHost = Cast<UVerticalBox>(PDNPCDesigner::FindWidget(Screen, TEXT("PendingPage")));
 	UUserWidget* CraftLayout = CraftHost && CraftHost->GetChildrenCount() ? Cast<UUserWidget>(CraftHost->GetChildAt(0)) : nullptr;
 	if (!TestNotNull(TEXT("Craft layout is an authored Widget Blueprint"), CraftLayout)) return false;
 	TestTrue(TEXT("Craft uses WBP_NPCCraftView"), CraftLayout->GetClass()->GetName().StartsWith(TEXT("WBP_NPCCraftView")));

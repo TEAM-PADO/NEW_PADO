@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "phase": "A/B/C/D",
+  "phase": "A/B/C/D/E",
   "title": "게임 UI 디자인 편집 목록",
   "baseline_commit": "5477895d3a404f9aaabec0666aac17190f0311fa",
   "scope": {
@@ -25,6 +25,12 @@
         "change": "CommonCookAssets에 D단계 WBP 7개 등록만 추가",
         "authorization": "사용자: UI 에셋 7개 패키징 등록 허용",
         "other_non_ui_code_changes": 0
+      },
+      {
+        "file": "Scripts/Localization/ST_Inventory.csv",
+        "change": "Tooltip.Stat.BodyArmorGrade / Tooltip.Stat.HeadArmorGrade 원본 문구 2행 추가와 기존 UI ST_Inventory 에셋 갱신만 허용",
+        "authorization": "사용자: 문구 원본 2행과 기존 UI 에셋 갱신 허용",
+        "other_non_ui_code_changes": 0
       }
     ]
   },
@@ -36,7 +42,10 @@
     "baseline_original_widget_blueprints": 60,
     "new_assets_created_in_D": 7,
     "existing_assets_modified_in_D": 0,
-    "catalog_note": "existing_widget_blueprints는 A단계부터 보존한 원본 60개이며 개수는 현재 값이다. 달라진 항목은 A단계 값을 별도 보존한다. D단계 신규 7개의 경로·현재 개수는 planned_new_assets에 기록한다."
+    "catalog_note": "existing_widget_blueprints는 A단계부터 보존한 원본 60개이며 개수는 현재 값이다. 달라진 항목은 A단계 값을 별도 보존한다. D단계 신규 7개의 경로·현재 개수는 planned_new_assets에 기록한다.",
+    "new_assets_created_in_E": 0,
+    "widget_blueprints_modified_in_E": 0,
+    "string_tables_modified_in_E": 1
   },
   "style_ownership": [
     {
@@ -229,14 +238,14 @@
         "file": "Source/PADO/UI/Inventory/PDItemActionMenuWidget.cpp",
         "anchor": "EnsureQuickslotButtons()"
       },
-      "current_renderer": "메인/NPC가 같은 WBP를 사용, 메뉴의 일부 버튼과 키 아이콘은 실행 중 생성",
+      "current_renderer": "기존 WBP_ItemActionMenu / WBP_ItemTooltip / WBP_InventoryItem을 메인·NPC가 공통 사용한다. 고정 버튼/키 아이콘은 WBP, 툴팁 문구와 메뉴 표시 조건은 공통 PDItemPresentation이 준비하고 위젯은 바인딩한다.",
       "preparation_stage": "B/E",
       "existing_layouts": [
         "/Game/PADO/UI/Inventory/WBP_ItemActionMenu",
         "/Game/PADO/UI/Inventory/WBP_ItemTooltip",
         "/Game/PADO/UI/Inventory/WBP_InventoryItem"
       ],
-      "data_owner": "기존 모델 요청 API와 공통 표시 자료 함수",
+      "data_owner": "PDItemPresentation 표시 자료 함수와 기존 인벤토리 요청 API. 별도 부품 VM은 추가하지 않는다.",
       "style_sources": [
         "/Game/PADO/UI/Inventory/DA_InventoryPresentation",
         "/Game/PADO/UI/Theme/DA_UITheme",
@@ -294,7 +303,7 @@
         "file": "Source/PADO/UI/PDUISubsystem.cpp",
         "anchor": "Settings->NPCServiceScreenClass.LoadSynchronous"
       },
-      "current_renderer": "WBP_NPCTrade는 호스트, 실제 틀은 WBP_NPCShell과 페이지/행 WBP",
+      "current_renderer": "기존 WBP_NPCTrade 호스트가 실제 WBP_NPCShell 인스턴스를 자식으로 보존한다. 제작/의뢰/연구도 기존 페이지·행 인스턴스를 사용한다. 명명 위젯은 PDNPCDesigner::FindWidget으로 해당 실제 뷰에서 찾는다.",
       "preparation_stage": "B/E",
       "existing_layouts": [
         "/Game/PADO/UI/NPC/WBP_NPCTrade",
@@ -331,7 +340,7 @@
         "file": "Source/PADO/UI/NPC/PDServiceNPCUIUtils.cpp",
         "anchor": "void ConnectInventory("
       },
-      "current_renderer": "네이티브 PDTradeInventoryPanel + WBP_NPCInventoryView + 공통 인벤토리 격자",
+      "current_renderer": "기존 네이티브 PDTradeInventoryPanel + 실제 WBP_NPCInventoryView 자식 + 기존 공통 인벤토리 격자. 패널 VM이 실제 원본과 드래그 시작 세션을 검사한다.",
       "preparation_stage": "B/E",
       "existing_layouts": [
         "/Game/PADO/UI/NPC/WBP_NPCInventoryView",
@@ -353,7 +362,7 @@
         "file": "Source/PADO/NPC/PDNPCPromptComponent.cpp",
         "anchor": "Card->SetWidgetClass(UPDInteractionPromptWidget::StaticClass())"
       },
-      "current_renderer": "PDInteractionPromptWidget.LayoutClass → WBP_NPCPrompt, HUD LootPrompt도 같은 부품",
+      "current_renderer": "PDInteractionPromptWidget.LayoutClass의 실제 WBP_NPCPrompt를 자식으로 사용한다. 월드 이름표와 HUD LootPrompt가 같은 부품을 쓰며 외부 생성 컴포넌트는 수정하지 않았다.",
       "preparation_stage": "B/E",
       "existing_layouts": [
         "/Game/PADO/UI/NPC/WBP_NPCPrompt"
@@ -371,7 +380,7 @@
         "file": "Source/PADO/UI/PDUISubsystem.cpp",
         "anchor": "Screen->SetQuestWidget("
       },
-      "current_renderer": "WBP_NPCQuest → WBP_NPCLegacyQuestView, 서비스 연결이 없는 경우의 조건부 경로",
+      "current_renderer": "기존 WBP_NPCQuest 호스트가 실제 WBP_NPCLegacyQuestView 자식을 사용한다. 서비스 연결이 없는 조건부 경로를 보존하고 재구축 때 외부 클릭 연결을 지우지 않는다.",
       "preparation_stage": "E",
       "existing_layouts": [
         "/Game/PADO/UI/NPC/WBP_NPCQuest",
@@ -1299,7 +1308,59 @@
     {
       "stage": "E",
       "scope": "기존 NPC 인스턴스/이름 연결, 툴팁/메뉴 가공, 원본 묶음 변경 중 드래그와 호환 경로 확인. 새 뷰모델/WBP 추가 없음.",
-      "new_asset_ids": []
+      "new_asset_ids": [],
+      "implementation": {
+        "why": [
+          "WBP 인스턴스 생성 뒤 내부 트리만 복사하면 Blueprint 이벤트/애니메이션 소유와 실제 표시 트리가 달라질 수 있었다.",
+          "탭을 다시 붙일 때 새 임시 Shell을 만들어 여백을 읽어 실제 화면의 수정 값을 잃을 수 있었다. 일부 의뢰/연구 바인딩은 다른 리스너를 지우거나 다른 리스너가 있으면 기본 동작을 건너뛰었다.",
+          "NPC 드래그는 시작 칸에서 현재 묶음을 다시 읽어 명령을 만들었으므로 도중 교체된 다른 묶음을 옮길 수 있었다.",
+          "툴팁 위젯에 아이템 분류·통계 문구 가공, 메뉴 위젯에 표시 조건이 섞여 있었고 방어 등급 두 문구가 빠져 있었다."
+        ],
+        "actual_views": "PDNPCDesigner::InstallLayout은 기존 WBP 인스턴스 자체를 루트 자식으로 보존한다. FindWidget/GetLayout은 해당 뷰 경계만 찾는다. 기존 네이티브/직접 작성된 WBP 호환 경로를 유지한다.",
+        "events_and_slots": "실제 탭의 슬롯 값을 저장해 역할별 재배치에 사용하고 임시 Shell 생성은 제거했다. LegacyAction의 Clear를 없애고 의뢰/연구는 실제 버튼 인스턴스별 연결 여부로 중복만 방지한다. 디자이너/외부 연결을 보존한다.",
+        "item_content": "PDItemPresentationData.h/.cpp의 값 자료/함수가 기존 분류·무게·장전·능력치·컨테이너·현재 키와 버튼 표시 조건을 준비한다. 실제 화면 위젯은 텍스트/표시/스타일·입력만 반영하고 기존 VM 요청으로 전달한다. 새 VM/WBP/스타일 에셋은 없다.",
+        "tooltip_tint": "종류별 이름 색을 처음 적용하기 직전의 실제 편집 색을 저장하고 비활성화 때 복원한다. 초기화 이후 적용되는 기존 Appearance 값을 덮지 않는다.",
+        "drag_source": "끌기 시작 시 판매 예약 전 실제 Item 값과 패널 VM 세션을 저장한다. 원본 값/칸/세션을 대조하고 현재 NPC가 소유한 패널인지 확인한 뒤 기존 명령을 사용한다. 묶음 교체·수량/장전 변경·제거·이동·패널/인벤토리 변경·VM 세션 종료/재시작은 취소한다. 다른 칸만 바뀌면 유지한다.",
+        "drag_compatibility": "기존 Blueprint가 StackId/Quantity만 제공하는 판매 경로는 기존 거래 VM의 ID·수량 검사를 유지한다. 캡처한 네이티브 원본의 모델이 만료됐을 때 이 호환 경로로 우회하지 않는다. 판매 칸은 기존 안정 ID 검사를 유지한다.",
+        "localization_exception": {
+          "file": "Scripts/Localization/ST_Inventory.csv",
+          "change": "Tooltip.Stat.BodyArmorGrade / Tooltip.Stat.HeadArmorGrade 원본 문구 2행 추가와 기존 UI ST_Inventory 에셋 갱신만 허용",
+          "authorization": "사용자: 문구 원본 2행과 기존 UI 에셋 갱신 허용",
+          "other_non_ui_code_changes": 0
+        },
+        "preserved": "게임 규칙/서버 권한/인벤토리 변경 구현/서비스·저장·네트워크 코드는 변경하지 않았다. Config 변경도 없다. 기존 레이아웃 에셋 67개와 모든 작성 위젯 수는 동일하다.",
+        "editing": "고정 외형은 기존 NPC Shell/페이지/행, WBP_ItemActionMenu / WBP_ItemTooltip / WBP_NPCPrompt에서 편집한다. 문구는 기존 ST_Inventory, 상태색은 기존 Presentation/Theme가 소유한다. Name으로 참조하는 컨트롤을 바꾸면 대응 바인딩도 함께 갱신해야 한다.",
+        "validation": {
+          "build": "PADOEditor Win64 Development -Module=PADO -gather succeeded",
+          "full_automation": {
+            "succeeded": 107,
+            "succeededWithWarnings": 13,
+            "failed": 0,
+            "notRun": 0
+          },
+          "full_automation_total": 120,
+          "final_subset_after_panel_origin_guard": {
+            "succeeded": 17,
+            "succeededWithWarnings": 1,
+            "failed": 0,
+            "notRun": 0
+          },
+          "subset_note": "전체 120개 통과 뒤 현재 NPC 패널 출처 검사와 직접 작성된 WBP의 같은 소유자 이벤트 호환을 보완하고 거래·의뢰·연구 관련 18개를 최종 재검사했다. 서로 겹치므로 138개로 합산하지 않는다.",
+          "fresh_asset_compile": "최종 빌드의 새 에디터에서 기존 WBP 8개 재컴파일/오류 0. 전체 WBP 67개/리다이렉터 패키지 6개/모든 위젯 수 동일, 신규 에셋 0.",
+          "asset_commandlet": "exit 0; 0 errors, 2 normal startup warnings (optional MetaHuman, disabled Steam)",
+          "npc_composition_cases_unchanged": 22,
+          "localization": "기존 ST_Inventory 98개 문구는 그대로이며 승인된 방어 등급 문구 2개만 추가해 100개다. 전체 검사에서 기존 두 누락 키 경고가 사라졌다.",
+          "warnings": "전체 13개 검사에 테스트용 빈 메시/소켓, Narsha 메타데이터/프레임 시간, 의도한 요청 시간초과 경고가 있었다. 최종 관련 18개도 모두 성공했으며 1개 검사에 경고가 포함됐다. 빌드에는 기존 플러그인 의존성 선언 및 테스트의 UE API 사용 중단 예정 경고가 남아 있다.",
+          "manual_checks": [
+            "실제 게임에서 NPC 대화/거래/제작/의뢰/연구 화면을 재열고 키보드·패드 초점과 기존 Blueprint 이벤트를 확인한다.",
+            "실제 드래그 도중 묶음 변경·다른 NPC 열기·창고 페이지 이동을 확인한다. 자동 검사는 원본 교체/수량/제거/패널 교체/닫기·재열기/다른 인벤토리 및 실제 이동 명령을 다뤘다.",
+            "한글·글꼴·툴팁 대비와 다양한 해상도/UI 배율의 실제 입력을 확인한다. NPC 배치 22건은 이번 자동 검사에서 유지됐다.",
+            "별도 서버·클라이언트/Steam/실제 Shipping cook·실행은 이번에 실행하지 않았다. 네트워크 테스트의 UI 탐색 위치는 함께 갱신하고 컴파일했다.",
+            "애니메이션은 실제 WBP 인스턴스의 소유를 보존하도록 바꿨다. 이번 자동 검사는 위젯 동일성과 이벤트 보존을 검사한 것이며 애니메이션 재생 자체를 검증한 결과는 아니다."
+          ],
+          "local_verification": "Saved/UIStyleAudit/2026-10-31/DesignPreparationE/verification.json"
+        }
+      }
     },
     {
       "stage": "F",
@@ -1339,7 +1400,7 @@
       "패키지 참조 수 0은 미사용 증거가 아니다. 설정과 C++ 기본 경로를 함께 확인하며 조건부 경로는 보존한다.",
       "신규 목록은 후속 디자인 편집 원본의 허용 목록이며 A단계에 생성한 에셋이 아니다."
     ],
-    "latest_phase": "D",
+    "latest_phase": "E",
     "D": {
       "build": "PADOEditor Win64 Development -Module=PADO -gather succeeded",
       "full_automation": {
@@ -1371,6 +1432,36 @@
         "실제 Shipping 쿠킹·실행과 별도 네트워크 클라이언트/Steam 환경은 아직 검증하지 않았다."
       ],
       "local_verification": "Saved/UIStyleAudit/2026-10-31/DesignPreparationD/verification.json"
+    },
+    "E": {
+      "build": "PADOEditor Win64 Development -Module=PADO -gather succeeded",
+      "full_automation": {
+        "succeeded": 107,
+        "succeededWithWarnings": 13,
+        "failed": 0,
+        "notRun": 0
+      },
+      "full_automation_total": 120,
+      "final_subset_after_panel_origin_guard": {
+        "succeeded": 17,
+        "succeededWithWarnings": 1,
+        "failed": 0,
+        "notRun": 0
+      },
+      "subset_note": "전체 120개 통과 뒤 현재 NPC 패널 출처 검사와 직접 작성된 WBP의 같은 소유자 이벤트 호환을 보완하고 거래·의뢰·연구 관련 18개를 최종 재검사했다. 서로 겹치므로 138개로 합산하지 않는다.",
+      "fresh_asset_compile": "최종 빌드의 새 에디터에서 기존 WBP 8개 재컴파일/오류 0. 전체 WBP 67개/리다이렉터 패키지 6개/모든 위젯 수 동일, 신규 에셋 0.",
+      "asset_commandlet": "exit 0; 0 errors, 2 normal startup warnings (optional MetaHuman, disabled Steam)",
+      "npc_composition_cases_unchanged": 22,
+      "localization": "기존 ST_Inventory 98개 문구는 그대로이며 승인된 방어 등급 문구 2개만 추가해 100개다. 전체 검사에서 기존 두 누락 키 경고가 사라졌다.",
+      "warnings": "전체 13개 검사에 테스트용 빈 메시/소켓, Narsha 메타데이터/프레임 시간, 의도한 요청 시간초과 경고가 있었다. 최종 관련 18개도 모두 성공했으며 1개 검사에 경고가 포함됐다. 빌드에는 기존 플러그인 의존성 선언 및 테스트의 UE API 사용 중단 예정 경고가 남아 있다.",
+      "manual_checks": [
+        "실제 게임에서 NPC 대화/거래/제작/의뢰/연구 화면을 재열고 키보드·패드 초점과 기존 Blueprint 이벤트를 확인한다.",
+        "실제 드래그 도중 묶음 변경·다른 NPC 열기·창고 페이지 이동을 확인한다. 자동 검사는 원본 교체/수량/제거/패널 교체/닫기·재열기/다른 인벤토리 및 실제 이동 명령을 다뤘다.",
+        "한글·글꼴·툴팁 대비와 다양한 해상도/UI 배율의 실제 입력을 확인한다. NPC 배치 22건은 이번 자동 검사에서 유지됐다.",
+        "별도 서버·클라이언트/Steam/실제 Shipping cook·실행은 이번에 실행하지 않았다. 네트워크 테스트의 UI 탐색 위치는 함께 갱신하고 컴파일했다.",
+        "애니메이션은 실제 WBP 인스턴스의 소유를 보존하도록 바꿨다. 이번 자동 검사는 위젯 동일성과 이벤트 보존을 검사한 것이며 애니메이션 재생 자체를 검증한 결과는 아니다."
+      ],
+      "local_verification": "Saved/UIStyleAudit/2026-10-31/DesignPreparationE/verification.json"
     }
   }
 }

@@ -4,8 +4,22 @@
 #include "Components/VerticalBox.h"
 #include "UI/PDUILog.h"
 
+UUserWidget* PDNPCDesigner::GetLayout(const UUserWidget* Owner)
+{
+	if (!Owner) return nullptr;
+	if (auto* Layout = Cast<UUserWidget>(Owner->GetRootWidget())) return Layout;
+	return const_cast<UUserWidget*>(Owner);
+}
+
+UWidget* PDNPCDesigner::FindWidget(const UUserWidget* Owner, FName Name)
+{
+	UUserWidget* Layout = GetLayout(Owner);
+	return Layout ? Layout->GetWidgetFromName(Name) : nullptr;
+}
+
 bool PDNPCDesigner::InstallLayout(UUserWidget* Owner, TSubclassOf<UUserWidget> LayoutClass)
 {
+	if (!Owner || !Owner->WidgetTree) return false;
 	if (Owner->WidgetTree && Owner->WidgetTree->RootWidget) return true;
 	UUserWidget* Layout = LayoutClass ? CreateWidget<UUserWidget>(Owner, LayoutClass) : nullptr;
 	if (!Layout || !Layout->WidgetTree || !Layout->WidgetTree->RootWidget)
@@ -13,7 +27,8 @@ bool PDNPCDesigner::InstallLayout(UUserWidget* Owner, TSubclassOf<UUserWidget> L
 		UE_LOG(LogPDUI, Error, TEXT("%s: authored NPC layout is missing."), *Owner->GetName());
 		return false;
 	}
-	Owner->WidgetTree = DuplicateObject<UWidgetTree>(Layout->WidgetTree, Owner, TEXT("NPCDesignerTree"));
+	// Keep the instance that owns Blueprint bindings and animations as the visible view.
+	Owner->WidgetTree->RootWidget = Layout;
 	return true;
 }
 

@@ -141,15 +141,23 @@ void UPDNPCTradeWidget::BuildResearchPage()
 	Purchase->SetButtonText(Text(bConfirm ? TEXT("Research.Confirm") : TEXT("Research.UI.Purchase")));
 	Purchase->SetIsEnabled(bAvailable);
 	if (bConfirm && bAvailable) ResearchFocusTarget = Purchase;
-	if (!Purchase->OnClicked().IsBound()) Purchase->OnClicked().AddWeakLambda(this,[this] {
-		if (IsBusy() || bServiceLocked) return;
-		const FName Id = SelectedResearch;
-		const bool bConfirm = ConfirmResearch == Id;
-		ConfirmResearch = bConfirm ? NAME_None : Id;
-		if (bConfirm && ServiceBinding) { SelectedResearchStage = 0; bResearchFollowNext = true; ServiceBinding->RequestProgress(EPDServiceType::ResearchUpgrade,Id); }
-		Render(); if (IsActivated() && ResearchFocusTarget) ResearchFocusTarget->SetFocus();
-	});
+	if (BoundResearchPurchase.Get() != Purchase)
+	{
+		BoundResearchPurchase = Purchase;
+		Purchase->OnClicked().AddWeakLambda(this,[this] {
+			if (IsBusy() || bServiceLocked) return;
+			const FName Id = SelectedResearch;
+			const bool bConfirm = ConfirmResearch == Id;
+			ConfirmResearch = bConfirm ? NAME_None : Id;
+			if (bConfirm && ServiceBinding) { SelectedResearchStage = 0; bResearchFollowNext = true; ServiceBinding->RequestProgress(EPDServiceType::ResearchUpgrade,Id); }
+			Render(); if (IsActivated() && ResearchFocusTarget) ResearchFocusTarget->SetFocus();
+		});
+	}
 	Cancel->SetVisibility(bConfirm ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 	Cancel->SetButtonText(Text(TEXT("Research.Cancel"))); Cancel->SetIsEnabled(!bWaiting);
-	if (!Cancel->OnClicked().IsBound()) Cancel->OnClicked().AddWeakLambda(this,[this] { ConfirmResearch = NAME_None; Render(); });
+	if (BoundResearchCancel.Get() != Cancel)
+	{
+		BoundResearchCancel = Cancel;
+		Cancel->OnClicked().AddWeakLambda(this,[this] { ConfirmResearch = NAME_None; Render(); });
+	}
 }

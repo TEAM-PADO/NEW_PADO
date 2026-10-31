@@ -1,4 +1,5 @@
 #if WITH_DEV_AUTOMATION_TESTS
+#include "UI/NPC/Widget/PDNPCDesigner.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
 #include "Engine/Engine.h"
@@ -153,7 +154,7 @@ bool FPDNPCCompositionTest::RunTest(const FString&)
 		FBufferArchive Bytes;
 		const FString File=FString::Printf(TEXT("%s-%dx%d.png"),Mode,Size.X,Size.Y);
 		TestTrue(TEXT("Combined game scene and UI capture saves"),Image && FImageUtils::ExportRenderTarget2DAsPNG(Image,Bytes) && FFileHelper::SaveArrayToFile(Bytes,*(Directory/File)));
-		const UWidget* Panel=Screen->GetWidgetFromName(TEXT("Border_Window"));
+		const UWidget* Panel=PDNPCDesigner::FindWidget(Screen, TEXT("Border_Window"));
 		FVector2D Center;
 		Controller->ProjectWorldLocationToScreen(NPC->GetActorLocation()+FVector(0,0,60),Center);
 		const FGeometry& RootGeometry=Screen->GetCachedGeometry();
@@ -170,10 +171,10 @@ bool FPDNPCCompositionTest::RunTest(const FString&)
 		TestTrue(TEXT("NPC shoulder stays clear of the UI"),Clearance>=16.f);
 		if (FCString::Strcmp(Mode,TEXT("Craft"))==0)
 		{
-			const auto* Host=Cast<UVerticalBox>(Screen->GetWidgetFromName(TEXT("PendingPage")));
+			const auto* Host=Cast<UVerticalBox>(PDNPCDesigner::FindWidget(Screen, TEXT("PendingPage")));
 			const auto* View=Host && Host->GetChildrenCount() ? Cast<UUserWidget>(Host->GetChildAt(0)) : nullptr;
 			const UWidget* Action=View ? View->GetWidgetFromName(TEXT("CraftConfirmButton")) : nullptr;
-			const UWidget* Clip=Screen->GetWidgetFromName(TEXT("RecipeScroll"));
+			const UWidget* Clip=PDNPCDesigner::FindWidget(Screen, TEXT("RecipeScroll"));
 			if (TestNotNull(TEXT("Craft action exists"),Action) && TestNotNull(TEXT("Craft content viewport exists"),Clip))
 			{
 				const FVector2D Bottom=Action->GetCachedGeometry().LocalToAbsolute(Action->GetCachedGeometry().GetLocalSize());
@@ -183,7 +184,7 @@ bool FPDNPCCompositionTest::RunTest(const FString&)
 		}
 		if (FString(Mode).StartsWith(TEXT("Trade")))
 		{
-			const auto* InventoryHost = Cast<USizeBox>(Screen->GetWidgetFromName(TEXT("InventoryHost")));
+			const auto* InventoryHost = Cast<USizeBox>(PDNPCDesigner::FindWidget(Screen, TEXT("InventoryHost")));
 			const auto* InventoryPanel = InventoryHost ? Cast<UPDTradeInventoryPanel>(InventoryHost->GetContent()) : nullptr;
 			if (TestNotNull(TEXT("Production trade uses the inventory and stash panel"), InventoryPanel))
 			{
@@ -194,7 +195,7 @@ bool FPDNPCCompositionTest::RunTest(const FString&)
 					TestTrue(TEXT("Stash is below carried inventory"), Stash->GetCachedGeometry().GetAbsolutePosition().Y >= Bag->GetCachedGeometry().LocalToAbsolute(Bag->GetCachedGeometry().GetLocalSize()).Y - 1.f);
 					TestTrue(TEXT("Stash has visible space"), Stash->GetCachedGeometry().GetLocalSize().Y > 40.f);
 				}
-				const auto* Offers = Cast<UUniformGridPanel>(Screen->GetWidgetFromName(TEXT("OfferGrid")));
+				const auto* Offers = Cast<UUniformGridPanel>(PDNPCDesigner::FindWidget(Screen, TEXT("OfferGrid")));
 				if (Screen->GetActiveShopTab() == EPDShopTab::Other)
 					TestTrue(TEXT("Attaching owned inventory preserves actual shop offers"), Offers && Offers->GetChildrenCount() > 0);
 				const auto* Offer = Offers && Offers->GetChildrenCount() ? Cast<UPDTradeItemButton>(Offers->GetChildAt(0)) : nullptr;
@@ -213,14 +214,14 @@ bool FPDNPCCompositionTest::RunTest(const FString&)
 					TestTrue(TEXT("Both storage grids contain real cells"), Cells > 16);
 				}
 			}
-			const UWidget* OldHint = Screen->GetWidgetFromName(TEXT("InventoryHint"));
+			const UWidget* OldHint = PDNPCDesigner::FindWidget(Screen, TEXT("InventoryHint"));
 			TestTrue(TEXT("Obsolete sale tab instruction is hidden or removed"), !OldHint || OldHint->GetVisibility() == ESlateVisibility::Collapsed);
 			for (const TCHAR* Name : {TEXT("TradeQuantityRow"), TEXT("ConfirmButton"), TEXT("ResetButton"), TEXT("ShopTabs")})
 			{
-				const auto* Sources=Cast<UWidgetSwitcher>(Screen->GetWidgetFromName(TEXT("TradeSources")));
+				const auto* Sources=Cast<UWidgetSwitcher>(PDNPCDesigner::FindWidget(Screen, TEXT("TradeSources")));
 				if (FCString::Strcmp(Name,TEXT("ShopTabs"))==0 && Sources && Sources->GetActiveWidgetIndex()!=0) continue;
 				if (FCString::Strcmp(Name,TEXT("ShopTabs"))!=0 && Screen->ViewModel && Screen->ViewModel->Mode==EPDTradeMode::Buy) continue;
-				const UWidget* Control=Screen->GetWidgetFromName(Name);
+				const UWidget* Control=PDNPCDesigner::FindWidget(Screen, Name);
 				if (!Control || !Control->IsVisible()) continue;
 				const FGeometry& Geometry=Control->GetCachedGeometry();
 				const FVector2D Top=RootGeometry.AbsoluteToLocal(Geometry.GetAbsolutePosition());
@@ -283,7 +284,7 @@ bool FPDNPCCompositionTest::RunTest(const FString&)
 		Capture(TEXT("Trade"),FIntPoint(1920,1080));
 		Capture(TEXT("Trade"),FIntPoint(1280,720));
 		Capture(TEXT("Trade"),FIntPoint(1024,768));
-		if (auto* Offers = Cast<UUniformGridPanel>(Screen->GetWidgetFromName(TEXT("OfferGrid"))); Offers && Offers->GetChildrenCount())
+		if (auto* Offers = Cast<UUniformGridPanel>(PDNPCDesigner::FindWidget(Screen, TEXT("OfferGrid"))); Offers && Offers->GetChildrenCount())
 		{
 			auto* Tile = Cast<UPDTradeItemButton>(Offers->GetChildAt(0));
 			if (TestNotNull(TEXT("Supplier offer supports contextual preview"), Tile))
@@ -296,7 +297,7 @@ bool FPDNPCCompositionTest::RunTest(const FString&)
 				Capture(TEXT("Trade-Pinned"),FIntPoint(1280,720));
 			}
 		}
-		if (auto* Toggle = Cast<UPDButtonBase>(Screen->GetWidgetFromName(TEXT("TradeInventoryToggle"))))
+		if (auto* Toggle = Cast<UPDButtonBase>(PDNPCDesigner::FindWidget(Screen, TEXT("TradeInventoryToggle"))))
 		{
 			Toggle->OnClicked().Broadcast();
 			Capture(TEXT("Trade-Bag"),FIntPoint(1920,1080));
@@ -304,7 +305,7 @@ bool FPDNPCCompositionTest::RunTest(const FString&)
 		}
 		if (Screen->HasShopTabs())
 		{
-			auto* Ammo = Cast<UPDButtonBase>(Screen->GetWidgetFromName(TEXT("ShopFilter_Ammo")));
+			auto* Ammo = Cast<UPDButtonBase>(PDNPCDesigner::FindWidget(Screen, TEXT("ShopFilter_Ammo")));
 			if (TestNotNull(TEXT("Shop category uses the compact authored button"),Ammo))
 			{
 				TestTrue(TEXT("Shop category click is bound"),Ammo->OnClicked().IsBound());
@@ -312,7 +313,7 @@ bool FPDNPCCompositionTest::RunTest(const FString&)
 				TestTrue(TEXT("Shop category click changes selection"),Screen->GetActiveShopTab()==EPDShopTab::Ammo);
 			}
 		}
-		if (auto* InventoryHost = Cast<USizeBox>(Screen->GetWidgetFromName(TEXT("InventoryHost"))))
+		if (auto* InventoryHost = Cast<USizeBox>(PDNPCDesigner::FindWidget(Screen, TEXT("InventoryHost"))))
 			if (auto* InventoryPanel = Cast<UPDTradeInventoryPanel>(InventoryHost->GetContent()))
 				if (const UPDInventoryComponent* Inventory = InventoryPanel->GetInventory(); Inventory && !Inventory->GetStash().GetEntries().IsEmpty())
 				{

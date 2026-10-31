@@ -26,6 +26,7 @@ protected:
 	virtual void NativeConstruct() override;
 	virtual void NativeDestruct() override;
 private:
+	TWeakObjectPtr<UPDButtonBase> BoundAction;
 	UPROPERTY(Transient) TObjectPtr<UVerticalBox> Body;
 	void HandleStateChanged(UObject*, UE::FieldNotification::FFieldId);
 };
