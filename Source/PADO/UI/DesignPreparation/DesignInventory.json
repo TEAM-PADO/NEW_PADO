@@ -1,0 +1,1180 @@
+{
+  "schema_version": 1,
+  "phase": "A",
+  "title": "게임 UI 디자인 편집 목록",
+  "baseline_commit": "5477895d3a404f9aaabec0666aac17190f0311fa",
+  "scope": {
+    "description": "현재 사용 경로를 확인한 UI의 편집 원본과 후속 제작 범위를 고정한다. A단계에서는 실행 코드/설정/에셋을 바꾸지 않는다.",
+    "allowed_changes": [
+      "Source/PADO/UI",
+      "Source/PADO/Tests",
+      "Content/PADO/UI"
+    ],
+    "outside_scope_requires_briefing": [
+      "Config/DefaultGame.ini",
+      "UI 밖 호출부",
+      "게임 규칙/서버/저장/인벤토리/능력 시스템"
+    ],
+    "new_widget_blueprint_limit": 7,
+    "new_runtime_viewmodels": 0,
+    "new_style_assets": 0,
+    "scope_change_rule": "아래 신규 목록 밖의 WBP나 새 기능은 자동 추가하지 않는다. 재사용으로 줄일 수는 있으며 추가가 필요하면 근거와 범위를 먼저 설명한다."
+  },
+  "current_inventory": {
+    "real_widget_blueprints": 60,
+    "compatibility_redirector_packages": 6,
+    "new_assets_created_in_A": 0,
+    "assets_modified_in_A": 0
+  },
+  "style_ownership": [
+    {
+      "role": "고정 구조·기본 배치·글꼴·이미지",
+      "owner": "기존 또는 아래 허용된 WBP와 공용 버튼 Style"
+    },
+    {
+      "role": "화면별 명시적 차이",
+      "owner": "DA_InventoryPresentation / DA_TradeInventoryPresentation의 Appearance·칸 크기·열 수"
+    },
+    {
+      "role": "선택/드롭 등 상태 표현과 공통 색·폰트",
+      "owner": "기존 DA_UITheme / DA_InventoryTheme 및 부품의 편집 가능한 상태 값"
+    },
+    {
+      "role": "현재 아이템 종류별 배경색",
+      "owner": "PDInventoryUISettings.WeaponColor / AmmoColor / DefaultItemColor. WBP 배경 틴트만 바꾸면 덮어써지는 현행 경로를 B에서 명시적으로 정리한다."
+    },
+    {
+      "role": "동적 계산·입력·표시 상태",
+      "owner": "기존 뷰모델과 UI 코드. 픽셀 좌표/지도 렌더링/반복 항목 생성은 필요한 범위에서 유지한다."
+    }
+  ],
+  "routes": [
+    {
+      "id": "ui_root",
+      "title": "플레이어별 UI 레이어",
+      "entry": {
+        "file": "Source/PADO/UI/PDUISubsystem.cpp",
+        "anchor": "CreateWidget<UPDPrimaryLayoutWidget>"
+      },
+      "current_renderer": "PDUISettings.PrimaryLayoutClass → WBP_PrimaryLayout",
+      "preparation_stage": "retain",
+      "existing_layouts": [
+        "/Game/PADO/UI/WBP_PrimaryLayout"
+      ],
+      "data_owner": "UPDUISubsystem",
+      "style_sources": [
+        "/Game/PADO/UI/Theme/DA_UITheme"
+      ],
+      "decision": "기존 CommonUI 레이어와 화면 스택을 유지한다. 새 루트 화면을 만들지 않는다."
+    },
+    {
+      "id": "common_controls",
+      "title": "공용 버튼과 확인창",
+      "entry": {
+        "file": "Source/PADO/UI/PDUISubsystem.cpp",
+        "anchor": "ConfirmDialogClass.LoadSynchronous"
+      },
+      "current_renderer": "설정된 확인창 또는 기존 WBP_ConfirmDialog 기본 경로",
+      "preparation_stage": "B",
+      "existing_layouts": [
+        "/Game/PADO/UI/Common/WBP_PDButton",
+        "/Game/PADO/UI/Common/WBP_ConfirmDialog",
+        "/Game/PADO/UI/Settings/WBP_SettingsButton"
+      ],
+      "data_owner": "기존 확인창 인수와 버튼 입력",
+      "style_sources": [
+        "/Game/PADO/UI/Theme/DA_UITheme",
+        "/Game/PADO/UI/Common/BP_PDButtonStyle",
+        "/Game/PADO/UI/Settings/BP_PDSettingsButtonStyle"
+      ],
+      "decision": "기존 버튼/확인창을 재사용한다. 수량창과 버튼 스타일을 공유하되 외곽 계층이 자동 상속되는 것은 아니다."
+    },
+    {
+      "id": "frontend",
+      "title": "메인메뉴·프로필·방 생성·검색·참가",
+      "entry": {
+        "file": "Source/PADO/UI/PDUISubsystem.cpp",
+        "anchor": "Settings->MainMenuClass.LoadSynchronous"
+      },
+      "current_renderer": "WBP_FrontEnd → PDFrontEndWidget, 현재 내부 트리 0개, C++ Render가 페이지 구성",
+      "preparation_stage": "C",
+      "existing_layouts": [
+        "/Game/PADO/UI/FrontEnd/WBP_FrontEnd",
+        "/Game/PADO/UI/Common/WBP_PDButton",
+        "/Game/PADO/UI/Common/WBP_ConfirmDialog"
+      ],
+      "data_owner": "PDFrontEndViewModel",
+      "style_sources": [
+        "/Game/PADO/UI/Theme/DA_UITheme",
+        "/Game/PADO/UI/Common/BP_PDButtonStyle"
+      ],
+      "decision": "기존 WBP_FrontEnd 하나에 Main/Start/Multi/Create/Join/Password 페이지와 필요한 원형을 작성한다. 페이지마다 새 WBP를 만들지 않는다.",
+      "existing_pages": [
+        "Main",
+        "Start",
+        "Multi",
+        "Create",
+        "Join",
+        "Password"
+      ],
+      "planned_new_asset_ids": []
+    },
+    {
+      "id": "settings",
+      "title": "설정·키 변경·설정 확인",
+      "entry": {
+        "file": "Source/PADO/UI/PDUISubsystem.cpp",
+        "anchor": "GetDefault<UPDUISettings>()->GameMenuClass"
+      },
+      "current_renderer": "WBP_Settings와 설정 행/패널/키 캡처 WBP",
+      "preparation_stage": "B",
+      "existing_layouts": [
+        "/Game/PADO/UI/Settings/WBP_Settings",
+        "/Game/PADO/UI/Settings/WBP_SettingsPanel",
+        "/Game/PADO/UI/Settings/WBP_SettingRowFrame",
+        "/Game/PADO/UI/Settings/WBP_SettingRow_Choice",
+        "/Game/PADO/UI/Settings/WBP_SettingRow_Slider",
+        "/Game/PADO/UI/Settings/WBP_SettingRow_Toggle",
+        "/Game/PADO/UI/Settings/WBP_SettingRow_KeyBinding",
+        "/Game/PADO/UI/Settings/WBP_KeyCapture",
+        "/Game/PADO/UI/Settings/WBP_SettingsTabList",
+        "/Game/PADO/UI/Settings/WBP_SettingsTabButton",
+        "/Game/PADO/UI/Settings/WBP_SettingsButton",
+        "/Game/PADO/UI/Settings/WBP_SettingsLine",
+        "/Game/PADO/UI/Settings/WBP_SettingRow_Header"
+      ],
+      "data_owner": "PDSettingsViewModel와 기존 설정 행",
+      "style_sources": [
+        "/Game/PADO/UI/Theme/DA_UITheme",
+        "/Game/PADO/UI/Settings/BP_PDSettingsButtonStyle",
+        "/Game/PADO/UI/Settings/BP_PDSettingsAccentButtonStyle",
+        "/Game/PADO/UI/Settings/BP_PDSettingsTabButtonStyle"
+      ],
+      "decision": "기존 화면과 행을 유지한다. 고정 틀은 WBP, 가변 설정 목록은 기존 행 클래스를 반복 사용한다."
+    },
+    {
+      "id": "raid_hud",
+      "title": "레이드 HUD·체력·무기·탄약·행동 진행·핑",
+      "entry": {
+        "file": "Source/PADO/UI/PDUISubsystem.cpp",
+        "anchor": "Settings->RaidHUDClass.LoadSynchronous"
+      },
+      "current_renderer": "WBP_RaidHUD 및 같은 폴더의 부품 WBP",
+      "preparation_stage": "B",
+      "existing_layouts": [
+        "/Game/PADO/UI/Raid/WBP_RaidHUD",
+        "/Game/PADO/UI/Raid/WBP_RaidHUD_Member",
+        "/Game/PADO/UI/Raid/WBP_RaidHUD_WeaponSlot",
+        "/Game/PADO/UI/Raid/WBP_RaidHUD_ItemSlot",
+        "/Game/PADO/UI/Raid/WBP_RaidHUD_Entry",
+        "/Game/PADO/UI/Raid/WBP_RaidHUD_CompassTick",
+        "/Game/PADO/UI/Raid/WBP_RaidHUD_Ping",
+        "/Game/PADO/UI/Raid/WBP_RaidHUD_HitNormal",
+        "/Game/PADO/UI/Raid/WBP_RaidHUD_HitHead",
+        "/Game/PADO/UI/Raid/WBP_RaidHUD_HitBlocked",
+        "/Game/PADO/UI/Raid/WBP_RaidHUD_DamageNumber"
+      ],
+      "data_owner": "PDRaidHUDViewModel와 기존 명중 이벤트",
+      "style_sources": [
+        "/Game/PADO/UI/Theme/DA_UITheme"
+      ],
+      "decision": "이미 있는 Designer 편집 구조를 유지한다. 정거장도 같은 HUD 부품을 사용한다. 별도 HUD/행동 진행바를 복제하지 않는다."
+    },
+    {
+      "id": "inventory",
+      "title": "메인 인벤토리·장비·휴대품·창고·루팅",
+      "entry": {
+        "file": "Source/PADO/Character/PDPlayerController.cpp",
+        "anchor": "void APDPlayerController::OpenInventoryScreen()"
+      },
+      "current_renderer": "PDInventoryUISettings.InventoryScreenClass → WBP_InventoryScreen",
+      "preparation_stage": "B",
+      "existing_layouts": [
+        "/Game/PADO/UI/Inventory/WBP_InventoryScreen",
+        "/Game/PADO/UI/Inventory/WBP_EquipmentPanel",
+        "/Game/PADO/UI/Inventory/WBP_EquipmentSlot",
+        "/Game/PADO/UI/Inventory/WBP_InventoryContainerPanel",
+        "/Game/PADO/UI/Inventory/WBP_InventorySection",
+        "/Game/PADO/UI/Inventory/WBP_InventorySlotGrid",
+        "/Game/PADO/UI/Inventory/WBP_InventoryCell",
+        "/Game/PADO/UI/Inventory/WBP_InventoryItem"
+      ],
+      "data_owner": "PDInventoryViewModel 및 공통 InventoryViewData",
+      "style_sources": [
+        "/Game/PADO/UI/Inventory/DA_InventoryPresentation",
+        "/Game/PADO/UI/Theme/DA_UITheme"
+      ],
+      "decision": "완료한 인벤토리 1~3단계를 유지한다. 기존 WBP에 남은 키 아이콘 등만 보완한다. 컨트롤러의 기존 열기 코드는 수정 대상이 아니다."
+    },
+    {
+      "id": "item_details",
+      "title": "아이템 메뉴와 툴팁",
+      "entry": {
+        "file": "Source/PADO/UI/Inventory/PDItemActionMenuWidget.cpp",
+        "anchor": "EnsureQuickslotButtons()"
+      },
+      "current_renderer": "메인/NPC가 같은 WBP를 사용, 메뉴의 일부 버튼과 키 아이콘은 실행 중 생성",
+      "preparation_stage": "B/E",
+      "existing_layouts": [
+        "/Game/PADO/UI/Inventory/WBP_ItemActionMenu",
+        "/Game/PADO/UI/Inventory/WBP_ItemTooltip",
+        "/Game/PADO/UI/Inventory/WBP_InventoryItem"
+      ],
+      "data_owner": "기존 모델 요청 API와 공통 표시 자료 함수",
+      "style_sources": [
+        "/Game/PADO/UI/Inventory/DA_InventoryPresentation",
+        "/Game/PADO/UI/Theme/DA_UITheme",
+        "/Game/PADO/UI/NPC/DA_TradeInventoryPresentation",
+        "/Game/PADO/UI/Theme/DA_InventoryTheme"
+      ],
+      "decision": "사용/퀵슬롯 버튼·번호와 키 아이콘은 기존 WBP에 둔다. 조건·문구 가공과 누락 문자열은 공통화하며 부품별 새 뷰모델은 만들지 않는다."
+    },
+    {
+      "id": "stash_controls",
+      "title": "창고 검색·정렬·페이지 탭",
+      "entry": {
+        "file": "Source/PADO/UI/Inventory/PDInventoryScreenWidget.cpp",
+        "anchor": "StashControlsClass"
+      },
+      "current_renderer": "WBP_StashControls, TabTemplate를 필요한 수만 반복",
+      "preparation_stage": "retain",
+      "existing_layouts": [
+        "/Game/PADO/UI/Inventory/WBP_StashControls"
+      ],
+      "data_owner": "메인/NPC의 독립 페이지 상태",
+      "style_sources": [
+        "/Game/PADO/UI/Inventory/DA_InventoryPresentation",
+        "/Game/PADO/UI/Theme/DA_UITheme",
+        "/Game/PADO/UI/NPC/DA_TradeInventoryPresentation",
+        "/Game/PADO/UI/Theme/DA_InventoryTheme"
+      ],
+      "decision": "기존 공통 WBP를 유지한다. 메인은 검색/정렬/탭, NPC는 탭을 사용한다. 페이지별 WBP는 만들지 않는다."
+    },
+    {
+      "id": "quantity",
+      "title": "나누기·버리기 수량창",
+      "entry": {
+        "file": "Source/PADO/UI/Inventory/PDInventoryScreenWidget.cpp",
+        "anchor": "QuantityDialogClass.LoadSynchronous"
+      },
+      "current_renderer": "WBP_QuantityDialog",
+      "preparation_stage": "B",
+      "existing_layouts": [
+        "/Game/PADO/UI/Inventory/WBP_QuantityDialog",
+        "/Game/PADO/UI/NPC/WBP_NPCCompactButton",
+        "/Game/PADO/UI/Settings/WBP_SettingsButton"
+      ],
+      "data_owner": "PDInventoryViewModel 수량 요청과 기존 입력 검증",
+      "style_sources": [
+        "/Game/PADO/UI/Inventory/DA_InventoryPresentation",
+        "/Game/PADO/UI/Theme/DA_UITheme"
+      ],
+      "decision": "기존 수량창을 유지한다. 공용 확인창과 스타일을 함께 조정할 수 있지만 두 계층은 독립 에셋임을 유지 기록한다."
+    },
+    {
+      "id": "npc_services",
+      "title": "NPC 거래·제작·의뢰·연구",
+      "entry": {
+        "file": "Source/PADO/UI/PDUISubsystem.cpp",
+        "anchor": "Settings->NPCServiceScreenClass.LoadSynchronous"
+      },
+      "current_renderer": "WBP_NPCTrade는 호스트, 실제 틀은 WBP_NPCShell과 페이지/행 WBP",
+      "preparation_stage": "B/E",
+      "existing_layouts": [
+        "/Game/PADO/UI/NPC/WBP_NPCTrade",
+        "/Game/PADO/UI/NPC/WBP_NPCShell",
+        "/Game/PADO/UI/NPC/WBP_NPCCraftView",
+        "/Game/PADO/UI/NPC/WBP_NPCQuestView",
+        "/Game/PADO/UI/NPC/WBP_NPCResearchView",
+        "/Game/PADO/UI/NPC/WBP_NPCResearchTrack",
+        "/Game/PADO/UI/NPC/WBP_NPCResearchStageRow",
+        "/Game/PADO/UI/NPC/WBP_NPCListEntry",
+        "/Game/PADO/UI/NPC/WBP_NPCTextRow",
+        "/Game/PADO/UI/NPC/WBP_NPCTradeItem",
+        "/Game/PADO/UI/NPC/WBP_NPCButton",
+        "/Game/PADO/UI/NPC/WBP_NPCPrimaryButton",
+        "/Game/PADO/UI/NPC/WBP_NPCCompactButton",
+        "/Game/PADO/UI/NPC/WBP_NPCFilterButton"
+      ],
+      "data_owner": "PDTradeViewModel / PDServiceViewModel / PDServiceTradeBinding",
+      "style_sources": [
+        "/Game/PADO/UI/NPC/DA_TradeInventoryPresentation",
+        "/Game/PADO/UI/Theme/DA_InventoryTheme",
+        "/Game/PADO/UI/NPC/BP_NPCButtonStyle",
+        "/Game/PADO/UI/NPC/BP_NPCPrimaryButtonStyle",
+        "/Game/PADO/UI/NPC/BP_NPCNavigationStyle",
+        "/Game/PADO/UI/NPC/BP_NPCResearchButtonStyle",
+        "/Game/PADO/UI/NPC/BP_NPCTradeItemStyle"
+      ],
+      "decision": "빈 호스트를 미사용으로 보거나 새 NPC 화면을 만들지 않는다. 기존 틀/페이지를 유지하고 실제 위젯 인스턴스의 이벤트·애니메이션 연결을 E에서 정리한다."
+    },
+    {
+      "id": "npc_inventory",
+      "title": "NPC 가방·창고",
+      "entry": {
+        "file": "Source/PADO/UI/NPC/PDServiceNPCUIUtils.cpp",
+        "anchor": "void ConnectInventory("
+      },
+      "current_renderer": "네이티브 PDTradeInventoryPanel + WBP_NPCInventoryView + 공통 인벤토리 격자",
+      "preparation_stage": "B/E",
+      "existing_layouts": [
+        "/Game/PADO/UI/NPC/WBP_NPCInventoryView",
+        "/Game/PADO/UI/Inventory/WBP_InventorySlotGrid",
+        "/Game/PADO/UI/Inventory/WBP_InventoryItem",
+        "/Game/PADO/UI/Inventory/WBP_StashControls"
+      ],
+      "data_owner": "PDTradeInventoryViewModel / 기존 PDTradeViewModel",
+      "style_sources": [
+        "/Game/PADO/UI/NPC/DA_TradeInventoryPresentation",
+        "/Game/PADO/UI/Theme/DA_InventoryTheme"
+      ],
+      "decision": "완료한 분리를 유지한다. 판매 예약은 실제 수량과 구분하고, 별도 NPC 격자/아이템 WBP를 만들지 않는다. 원본 묶음 교체 중 드래그 검증은 E에 한정한다."
+    },
+    {
+      "id": "npc_prompt",
+      "title": "NPC 이름·상호작용·퀘스트 표식과 루팅 안내",
+      "entry": {
+        "file": "Source/PADO/NPC/PDNPCPromptComponent.cpp",
+        "anchor": "Card->SetWidgetClass(UPDInteractionPromptWidget::StaticClass())"
+      },
+      "current_renderer": "PDInteractionPromptWidget.LayoutClass → WBP_NPCPrompt, HUD LootPrompt도 같은 부품",
+      "preparation_stage": "B/E",
+      "existing_layouts": [
+        "/Game/PADO/UI/NPC/WBP_NPCPrompt"
+      ],
+      "data_owner": "기존 NPC PromptComponent와 HUD 안내",
+      "style_sources": [
+        "/Game/PADO/UI/Theme/DA_UITheme"
+      ],
+      "decision": "기존 표시 원본을 유지한다. 월드 위젯 생성 컴포넌트는 수정하지 않고 UI의 LayoutClass 연결을 사용한다."
+    },
+    {
+      "id": "legacy_quest",
+      "title": "구형 의뢰 호환 화면",
+      "entry": {
+        "file": "Source/PADO/UI/PDUISubsystem.cpp",
+        "anchor": "Screen->SetQuestWidget("
+      },
+      "current_renderer": "WBP_NPCQuest → WBP_NPCLegacyQuestView, 서비스 연결이 없는 경우의 조건부 경로",
+      "preparation_stage": "E",
+      "existing_layouts": [
+        "/Game/PADO/UI/NPC/WBP_NPCQuest",
+        "/Game/PADO/UI/NPC/WBP_NPCLegacyQuestView"
+      ],
+      "data_owner": "기존 PDQuestViewModel",
+      "style_sources": [
+        "/Game/PADO/UI/Theme/DA_UITheme"
+      ],
+      "decision": "조건부 호환 경로로 보존한다. 서비스 의뢰와 별개로 신규 화면을 만들지 않고, 사용 조건 확인 없이 삭제하지 않는다.",
+      "usage": "conditional_fallback",
+      "primary_design_target": false
+    },
+    {
+      "id": "station_hud",
+      "title": "정거장 HUD와 출격 안내",
+      "entry": {
+        "file": "Source/PADO/UI/PDUISubsystem.cpp",
+        "anchor": "Settings->StationHUDClass.LoadSynchronous"
+      },
+      "current_renderer": "기본 PDStationHUDWidget C++ 틀 안에 기존 WBP_RaidHUD를 합성",
+      "preparation_stage": "D",
+      "existing_layouts": [
+        "/Game/PADO/UI/Raid/WBP_RaidHUD"
+      ],
+      "data_owner": "PDStationViewModel / 공통 PDRaidHUDViewModel",
+      "style_sources": [
+        "/Game/PADO/UI/Theme/DA_UITheme"
+      ],
+      "decision": "공통 HUD는 그대로 합성하고 정거장 고유 안내/지역 표시 틀만 WBP_StationHUD에 둔다.",
+      "planned_new_asset_ids": [
+        "station_hud"
+      ]
+    },
+    {
+      "id": "station_preparation",
+      "title": "출격 준비·지역 선택·종료 투표",
+      "entry": {
+        "file": "Source/PADO/UI/PDUISubsystem.cpp",
+        "anchor": "StationPrepClass.LoadSynchronous"
+      },
+      "current_renderer": "PDStationPrepWidget / PDStationExitVoteWidget 및 PDStationChoiceButton의 C++ 구성",
+      "preparation_stage": "D",
+      "existing_layouts": [
+        "/Game/PADO/UI/Common/WBP_PDButton"
+      ],
+      "data_owner": "PDStationViewModel",
+      "style_sources": [
+        "/Game/PADO/UI/Theme/DA_UITheme"
+      ],
+      "decision": "준비와 투표는 공통 PreparationView를 실제 자식 위젯으로 재사용하고 상태별 영역만 전환한다. 기존 두 네이티브 호스트와 권한/투표 요청은 유지한다. 지역 대표 카드와 선택 목록은 같은 RegionChoice를 재사용한다.",
+      "additional_entries": [
+        {
+          "file": "Source/PADO/UI/Station/PDStationHUDWidget.cpp",
+          "anchor": "UPDStationExitVoteWidget::StaticClass()"
+        },
+        {
+          "file": "Source/PADO/UI/Station/PDStationPrepWidget.cpp",
+          "anchor": "UPDStationExitVoteWidget::StaticClass()"
+        }
+      ],
+      "planned_new_asset_ids": [
+        "station_preparation",
+        "station_region_choice"
+      ]
+    },
+    {
+      "id": "loading",
+      "title": "시작·맵 이동 로딩",
+      "entry": {
+        "file": "Source/PADO/UI/Loading/PDLoadingScreenSubsystem.cpp",
+        "anchor": "LoadingScreenClass.LoadSynchronous"
+      },
+      "current_renderer": "기본 PDLoadingScreenWidget, GameInstance 소유",
+      "preparation_stage": "D",
+      "existing_layouts": [],
+      "data_owner": "PDLoadingScreenSubsystem이 제공하는 목적지·진행 상태",
+      "style_sources": [
+        "/Game/PADO/UI/Theme/DA_UITheme"
+      ],
+      "decision": "현재 배경/문구/진행 표현을 하나의 WBP_LoadingScreen으로 옮긴다. 목적지별 WBP는 만들지 않는다.",
+      "planned_new_asset_ids": [
+        "loading"
+      ]
+    },
+    {
+      "id": "raid_wait",
+      "title": "레이드 참가자 대기",
+      "entry": {
+        "file": "Source/PADO/UI/PDUISubsystem.cpp",
+        "anchor": "Settings->RaidLoadingClass.LoadSynchronous"
+      },
+      "current_renderer": "PDUISettings.RaidLoadingClass가 비면 PDRaidLoadingWidget",
+      "preparation_stage": "D",
+      "existing_layouts": [],
+      "data_owner": "기존 RaidGameState 구독 및 UI 결과 처리",
+      "style_sources": [
+        "/Game/PADO/UI/Theme/DA_UITheme"
+      ],
+      "decision": "레이드 대기·저장 실패 등 기존 상태를 WBP_RaidLoading에서 표현한다. 맵 이동 로딩과 입력/수명주기가 달라 호스트는 유지하고 스타일을 공유한다.",
+      "planned_new_asset_ids": [
+        "raid_wait"
+      ]
+    },
+    {
+      "id": "save_status",
+      "title": "저장·재시도·완료·실패 안내",
+      "entry": {
+        "file": "Source/PADO/UI/PDUISubsystem.cpp",
+        "anchor": "CreateWidget<UPDSaveStatusWidget>"
+      },
+      "current_renderer": "PDUI 서브시스템이 네이티브 PDSaveStatusWidget을 직접 생성",
+      "preparation_stage": "D",
+      "existing_layouts": [],
+      "data_owner": "PDSaveStatusViewModel",
+      "style_sources": [
+        "/Game/PADO/UI/Theme/DA_UITheme"
+      ],
+      "decision": "한 WBP_SaveStatus에서 기존 상태를 표시한다. 저장 상태마다 별도 WBP를 만들지 않고 저장/재시도 로직은 수정하지 않는다.",
+      "planned_new_asset_ids": [
+        "save_status"
+      ]
+    },
+    {
+      "id": "map",
+      "title": "레이드 지도·핑·지도 의뢰 탭",
+      "entry": {
+        "file": "Source/PADO/UI/PDUISubsystem.cpp",
+        "anchor": "UPDMapScreenWidget::StaticClass()"
+      },
+      "current_renderer": "네이티브 PDMapScreenWidget이 지도/탭/의뢰 목록을 NativePaint로 그림",
+      "preparation_stage": "D",
+      "existing_layouts": [],
+      "data_owner": "기존 지도 좌표/핑 입력과 서비스 의뢰 읽기",
+      "style_sources": [
+        "/Game/PADO/UI/Theme/DA_UITheme"
+      ],
+      "decision": "WBP_MapScreen은 탭·목록·안내·주변 틀을 소유한다. 지도 이미지/위치/핑의 동적 그리기는 C++에 유지하고 실제 WBP 영역의 좌표를 따른다. 지도별 별도 화면은 만들지 않는다.",
+      "planned_new_asset_ids": [
+        "map"
+      ]
+    },
+    {
+      "id": "performance",
+      "title": "사용자 선택 성능 정보 표시",
+      "entry": {
+        "file": "Source/PADO/UI/HUD/PDPerformanceOverlaySubsystem.cpp",
+        "anchor": "PerformanceOverlayClass.LoadSynchronous"
+      },
+      "current_renderer": "PDHUDSettings.PerformanceOverlayClass → WBP_PerformanceOverlay",
+      "preparation_stage": "retain",
+      "existing_layouts": [
+        "/Game/PADO/UI/HUD/WBP_PerformanceOverlay"
+      ],
+      "data_owner": "기존 성능 정보 위젯/게임 설정",
+      "style_sources": [
+        "/Game/PADO/UI/Theme/DA_UITheme"
+      ],
+      "decision": "실제 사용자 설정으로 켜는 기능이므로 유지한다. 테스트 UI로 분류하거나 새 성능 화면을 만들지 않는다."
+    }
+  ],
+  "existing_widget_blueprints": [
+    {
+      "asset": "/Game/PADO/UI/Common/WBP_ConfirmDialog",
+      "authored_widget_count": 11,
+      "route_ids": [
+        "common_controls",
+        "frontend"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/Common/WBP_PDButton",
+      "authored_widget_count": 1,
+      "route_ids": [
+        "common_controls",
+        "frontend",
+        "station_preparation"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/FrontEnd/WBP_FrontEnd",
+      "authored_widget_count": 0,
+      "route_ids": [
+        "frontend"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/HUD/WBP_PerformanceOverlay",
+      "authored_widget_count": 5,
+      "route_ids": [
+        "performance"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/Inventory/WBP_EquipmentPanel",
+      "authored_widget_count": 11,
+      "route_ids": [
+        "inventory"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/Inventory/WBP_EquipmentSlot",
+      "authored_widget_count": 8,
+      "route_ids": [
+        "inventory"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/Inventory/WBP_InventoryCell",
+      "authored_widget_count": 2,
+      "route_ids": [
+        "inventory"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/Inventory/WBP_InventoryContainerPanel",
+      "authored_widget_count": 5,
+      "route_ids": [
+        "inventory"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/Inventory/WBP_InventoryItem",
+      "authored_widget_count": 7,
+      "route_ids": [
+        "inventory",
+        "item_details",
+        "npc_inventory"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/Inventory/WBP_InventoryScreen",
+      "authored_widget_count": 9,
+      "route_ids": [
+        "inventory"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/Inventory/WBP_InventorySection",
+      "authored_widget_count": 5,
+      "route_ids": [
+        "inventory"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/Inventory/WBP_InventorySlotGrid",
+      "authored_widget_count": 6,
+      "route_ids": [
+        "inventory",
+        "npc_inventory"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/Inventory/WBP_ItemActionMenu",
+      "authored_widget_count": 12,
+      "route_ids": [
+        "item_details"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/Inventory/WBP_ItemTooltip",
+      "authored_widget_count": 9,
+      "route_ids": [
+        "item_details"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/Inventory/WBP_QuantityDialog",
+      "authored_widget_count": 17,
+      "route_ids": [
+        "quantity"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/Inventory/WBP_StashControls",
+      "authored_widget_count": 13,
+      "route_ids": [
+        "stash_controls",
+        "npc_inventory"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/NPC/WBP_NPCButton",
+      "authored_widget_count": 2,
+      "route_ids": [
+        "npc_services"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/NPC/WBP_NPCCompactButton",
+      "authored_widget_count": 2,
+      "route_ids": [
+        "quantity",
+        "npc_services"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/NPC/WBP_NPCCraftView",
+      "authored_widget_count": 31,
+      "route_ids": [
+        "npc_services"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/NPC/WBP_NPCFilterButton",
+      "authored_widget_count": 2,
+      "route_ids": [
+        "npc_services"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/NPC/WBP_NPCInventoryView",
+      "authored_widget_count": 12,
+      "route_ids": [
+        "npc_inventory"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/NPC/WBP_NPCLegacyQuestView",
+      "authored_widget_count": 24,
+      "route_ids": [
+        "legacy_quest"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/NPC/WBP_NPCListEntry",
+      "authored_widget_count": 6,
+      "route_ids": [
+        "npc_services"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/NPC/WBP_NPCPrimaryButton",
+      "authored_widget_count": 2,
+      "route_ids": [
+        "npc_services"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/NPC/WBP_NPCPrompt",
+      "authored_widget_count": 7,
+      "route_ids": [
+        "npc_prompt"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/NPC/WBP_NPCQuest",
+      "authored_widget_count": 0,
+      "route_ids": [
+        "legacy_quest"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/NPC/WBP_NPCQuestView",
+      "authored_widget_count": 16,
+      "route_ids": [
+        "npc_services"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/NPC/WBP_NPCResearchStage",
+      "authored_widget_count": 27,
+      "route_ids": [],
+      "role": "retained_unconfirmed_template"
+    },
+    {
+      "asset": "/Game/PADO/UI/NPC/WBP_NPCResearchStageRow",
+      "authored_widget_count": 4,
+      "route_ids": [
+        "npc_services"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/NPC/WBP_NPCResearchTrack",
+      "authored_widget_count": 9,
+      "route_ids": [
+        "npc_services"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/NPC/WBP_NPCResearchView",
+      "authored_widget_count": 18,
+      "route_ids": [
+        "npc_services"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/NPC/WBP_NPCShell",
+      "authored_widget_count": 142,
+      "route_ids": [
+        "npc_services"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/NPC/WBP_NPCTextRow",
+      "authored_widget_count": 6,
+      "route_ids": [
+        "npc_services"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/NPC/WBP_NPCTrade",
+      "authored_widget_count": 0,
+      "route_ids": [
+        "npc_services"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/NPC/WBP_NPCTradeItem",
+      "authored_widget_count": 15,
+      "route_ids": [
+        "npc_services"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/Raid/WBP_RaidHUD",
+      "authored_widget_count": 148,
+      "route_ids": [
+        "raid_hud",
+        "station_hud"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/Raid/WBP_RaidHUD_CompassTick",
+      "authored_widget_count": 7,
+      "route_ids": [
+        "raid_hud"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/Raid/WBP_RaidHUD_DamageNumber",
+      "authored_widget_count": 5,
+      "route_ids": [
+        "raid_hud"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/Raid/WBP_RaidHUD_Entry",
+      "authored_widget_count": 5,
+      "route_ids": [
+        "raid_hud"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/Raid/WBP_RaidHUD_HitBlocked",
+      "authored_widget_count": 9,
+      "route_ids": [
+        "raid_hud"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/Raid/WBP_RaidHUD_HitHead",
+      "authored_widget_count": 9,
+      "route_ids": [
+        "raid_hud"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/Raid/WBP_RaidHUD_HitNormal",
+      "authored_widget_count": 9,
+      "route_ids": [
+        "raid_hud"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/Raid/WBP_RaidHUD_ItemSlot",
+      "authored_widget_count": 13,
+      "route_ids": [
+        "raid_hud"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/Raid/WBP_RaidHUD_Member",
+      "authored_widget_count": 8,
+      "route_ids": [
+        "raid_hud"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/Raid/WBP_RaidHUD_Ping",
+      "authored_widget_count": 5,
+      "route_ids": [
+        "raid_hud"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/Raid/WBP_RaidHUD_WeaponSlot",
+      "authored_widget_count": 13,
+      "route_ids": [
+        "raid_hud"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/Settings/WBP_KeyCapture",
+      "authored_widget_count": 6,
+      "route_ids": [
+        "settings"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/Settings/WBP_SettingRowFrame",
+      "authored_widget_count": 5,
+      "route_ids": [
+        "settings"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/Settings/WBP_SettingRow_Choice",
+      "authored_widget_count": 4,
+      "route_ids": [
+        "settings"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/Settings/WBP_SettingRow_Header",
+      "authored_widget_count": 3,
+      "route_ids": [
+        "settings"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/Settings/WBP_SettingRow_KeyBinding",
+      "authored_widget_count": 4,
+      "route_ids": [
+        "settings"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/Settings/WBP_SettingRow_Slider",
+      "authored_widget_count": 6,
+      "route_ids": [
+        "settings"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/Settings/WBP_SettingRow_Toggle",
+      "authored_widget_count": 5,
+      "route_ids": [
+        "settings"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/Settings/WBP_Settings",
+      "authored_widget_count": 27,
+      "route_ids": [
+        "settings"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/Settings/WBP_SettingsButton",
+      "authored_widget_count": 1,
+      "route_ids": [
+        "common_controls",
+        "settings",
+        "quantity"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/Settings/WBP_SettingsLine",
+      "authored_widget_count": 2,
+      "route_ids": [
+        "settings"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/Settings/WBP_SettingsPanel",
+      "authored_widget_count": 1,
+      "route_ids": [
+        "settings"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/Settings/WBP_SettingsTabButton",
+      "authored_widget_count": 1,
+      "route_ids": [
+        "settings"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/Settings/WBP_SettingsTabList",
+      "authored_widget_count": 1,
+      "route_ids": [
+        "settings"
+      ],
+      "role": "listed_editor_source"
+    },
+    {
+      "asset": "/Game/PADO/UI/WBP_PrimaryLayout",
+      "authored_widget_count": 5,
+      "route_ids": [
+        "ui_root"
+      ],
+      "role": "listed_editor_source"
+    }
+  ],
+  "planned_new_assets": [
+    {
+      "id": "station_hud",
+      "asset": "/Game/PADO/UI/Station/WBP_StationHUD",
+      "kind": "screen",
+      "host": "/Script/PADO.PDStationHUDWidget",
+      "reason": "현재 정거장 고유 틀의 편집 원본이 없다. 기존 RaidHUD는 그대로 합성한다."
+    },
+    {
+      "id": "station_preparation",
+      "asset": "/Game/PADO/UI/Station/WBP_StationPreparationView",
+      "kind": "shared_view",
+      "host": "PDStationPrepWidget / PDStationExitVoteWidget의 실제 자식 뷰",
+      "reason": "두 기존 호스트가 준비/투표 공통 틀과 부품을 공유한다. 별도 준비/투표 루트 WBP 두 개를 만들지 않는다."
+    },
+    {
+      "id": "station_region_choice",
+      "asset": "/Game/PADO/UI/Station/WBP_StationRegionChoice",
+      "kind": "repeated_component",
+      "host": "/Script/PADO.PDStationChoiceButton",
+      "reason": "현재 지역 카드 구성은 C++에만 있다. 지역 대표 카드와 선택 목록에 같은 부품을 반복 사용한다."
+    },
+    {
+      "id": "loading",
+      "asset": "/Game/PADO/UI/Loading/WBP_LoadingScreen",
+      "kind": "screen",
+      "host": "/Script/PADO.PDLoadingScreenWidget",
+      "reason": "시작/맵 이동 로딩 틀의 편집 원본이 없다. 모든 목적지가 같은 화면을 사용한다."
+    },
+    {
+      "id": "raid_wait",
+      "asset": "/Game/PADO/UI/Raid/WBP_RaidLoading",
+      "kind": "screen",
+      "host": "/Script/PADO.PDRaidLoadingWidget",
+      "reason": "게임 월드의 참가자 대기/실패 입력을 가진 별도 호스트다. 일반 로딩과 공통 스타일을 사용한다."
+    },
+    {
+      "id": "save_status",
+      "asset": "/Game/PADO/UI/Save/WBP_SaveStatus",
+      "kind": "screen",
+      "host": "/Script/PADO.PDSaveStatusWidget",
+      "reason": "저장 안내의 위치/글자/배경이 C++에만 있다. 모든 저장 상태가 같은 화면을 사용한다."
+    },
+    {
+      "id": "map",
+      "asset": "/Game/PADO/UI/Map/WBP_MapScreen",
+      "kind": "screen",
+      "host": "/Script/PADO.PDMapScreenWidget",
+      "reason": "지도 탭/의뢰 목록/안내 틀의 편집 원본이 없다. 지도 동적 렌더러와 좌표 처리는 기존 코드를 유지한다."
+    }
+  ],
+  "not_primary_design_targets": [
+    {
+      "id": "inventory_redirectors",
+      "classification": "compatibility_redirectors",
+      "assets": [
+        "/Game/PADO/UI/NPC/InventoryShared/WBP_InventoryCell",
+        "/Game/PADO/UI/NPC/InventoryShared/WBP_InventoryItem",
+        "/Game/PADO/UI/NPC/InventoryShared/WBP_InventorySection",
+        "/Game/PADO/UI/NPC/InventoryShared/WBP_InventorySlotGrid",
+        "/Game/PADO/UI/NPC/InventoryShared/WBP_ItemActionMenu",
+        "/Game/PADO/UI/NPC/InventoryShared/WBP_ItemTooltip"
+      ],
+      "decision": "기존 경로 호환용 6개 패키지다. 실제 WBP 60개와 중복 집계하지 않고 편집/신규 제작/삭제 대상에서 제외한다."
+    },
+    {
+      "id": "old_timed_progress",
+      "classification": "inactive_legacy_code",
+      "source": {
+        "file": "Source/PADO/UI/TimedAction/PDTimedActionProgressWidget.cpp",
+        "anchor": "SetVisibility(ESlateVisibility::Collapsed)"
+      },
+      "decision": "현재 HUD가 행동 진행을 표시한다. 이 위젯은 스스로 접히며 확인한 Source 및 BP_/WBP_ 직접 클래스 참조에서 생성 진입점을 찾지 못했다. 새 WBP를 만들지 않고 임의 삭제도 하지 않는다."
+    },
+    {
+      "id": "oty_fixture",
+      "classification": "test_fixture",
+      "assets": [
+        "/Game/PADO/UI/Testing/BP_OTY_TestNPC",
+        "/Game/PADO/UI/Testing/DT_OTY_TestQuests"
+      ],
+      "source": {
+        "file": "Source/PADO/UI/Testing/PDOTYQuestTestActor.h",
+        "anchor": "Local disposable fixture"
+      },
+      "decision": "의뢰/상호작용 검증용 픽스처다. 게임 디자인 대상에서 제외하고 테스트 용도로 유지한다."
+    },
+    {
+      "id": "standalone_multiplayer",
+      "classification": "unconfirmed_standalone_entry",
+      "source": {
+        "file": "Source/PADO/UI/FrontEnd/PDMultiplayerWidget.cpp",
+        "anchor": "RootPage = TEXT(\"Multi\")"
+      },
+      "decision": "독립 거점 멀티플레이 클래스와 설정은 있으나 현재 Source 및 BP_/WBP_ 직접 참조 조사에서 생성 진입점을 찾지 못했다. 사용 중인 방 생성/참가는 FrontEnd의 Multi/Create/Join/Password 페이지로 포함한다. 독립 창이나 신규 WBP_Multiplayer는 추가하지 않는다."
+    },
+    {
+      "id": "research_stage_candidate",
+      "classification": "retained_unconfirmed_template",
+      "assets": [
+        "/Game/PADO/UI/NPC/WBP_NPCResearchStage"
+      ],
+      "decision": "현재 호스트 기본값은 ResearchTrack/ResearchStageRow를 가리킨다. 이 템플릿은 직접 사용 경로가 확인되지 않아 신규 제작/우선 디자인 대상에서 제외하되 삭제하지 않는다."
+    }
+  ],
+  "follow_up": [
+    {
+      "stage": "B",
+      "scope": "기존 공통 WBP/스타일의 편집 경로와 메뉴·키 아이콘 보완. 원래 외형 보존.",
+      "new_asset_ids": []
+    },
+    {
+      "stage": "C",
+      "scope": "기존 WBP_FrontEnd의 여섯 페이지와 입력/목록 원형 연결. 기존 뷰모델/요청 재사용.",
+      "new_asset_ids": []
+    },
+    {
+      "stage": "D",
+      "scope": "아래 허용된 신규 WBP 7개를 연결해 C++ 전용 표현부를 편집 가능하게 한다.",
+      "new_asset_ids": [
+        "station_hud",
+        "station_preparation",
+        "station_region_choice",
+        "loading",
+        "raid_wait",
+        "save_status",
+        "map"
+      ]
+    },
+    {
+      "stage": "E",
+      "scope": "기존 NPC 인스턴스/이름 연결, 툴팁/메뉴 가공, 원본 묶음 변경 중 드래그와 호환 경로 확인. 새 뷰모델/WBP 추가 없음.",
+      "new_asset_ids": []
+    },
+    {
+      "stage": "F",
+      "scope": "변경 UI 자동화·실제 입력·해상도/배율·재열기/맵 이동·패키지 로딩 확인과 편집 위치 인계.",
+      "new_asset_ids": []
+    }
+  ],
+  "outside_ui_findings": [
+    {
+      "file": "Config/DefaultGame.ini",
+      "phase": "C/D/F",
+      "reason": "후속 새 화면 클래스 선택과 CommonCookAssets 패키지 등록 검토가 필요하다. 현행 UI 클래스 선택과 공통 쿠킹 목록이 여기에 있다.",
+      "changed_in_A": false
+    },
+    {
+      "file": "Source/PADO/Character/PDPlayerController.cpp",
+      "phase": "reference_only",
+      "reason": "기존 인벤토리 열기는 설정된 InventoryScreenClass를 사용하므로 현재 계획에서 수정할 이유가 없다.",
+      "changed_in_A": false
+    },
+    {
+      "file": "Source/PADO/NPC/PDNPCPromptComponent.cpp",
+      "phase": "reference_only",
+      "reason": "네이티브 Prompt 위젯 안의 기존 LayoutClass를 사용하면 생성 컴포넌트를 수정할 필요가 없다.",
+      "changed_in_A": false
+    }
+  ],
+  "validation": {
+    "asset_evidence": "Saved/UIStyleAudit/2026-10-31/DesignPreparationA/asset_inventory.json",
+    "asset_commandlet": "Read-only original asset and effective editor default inspection: 0 errors, 2 startup warnings (optional MetaHuman, disabled Steam)",
+    "limits": [
+      "Source의 생성 경로와 에디터 기본값/원본 에셋을 검사했다. 모든 화면을 실제 플레이로 연 검증은 F단계다.",
+      "패키지 참조 수 0은 미사용 증거가 아니다. 설정과 C++ 기본 경로를 함께 확인하며 조건부 경로는 보존한다.",
+      "신규 목록은 후속 디자인 편집 원본의 허용 목록이며 A단계에 생성한 에셋이 아니다."
+    ]
+  }
+}
