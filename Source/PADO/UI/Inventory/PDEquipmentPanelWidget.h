@@ -10,6 +10,7 @@ class UButton;
 class UTextBlock;
 class UPDEquipmentSlotWidget;
 class UPDInventoryComponent;
+struct FPDInventoryItemViewData;
 class UPDInventoryScreenWidget;
 
 /**
@@ -32,6 +33,7 @@ public:
 
 	/** 장착칸 내용과 손에 든 칸을 다시 그린다. */
 	void Refresh(const UPDInventoryComponent& Inventory);
+	void RefreshViewData(const TArray<FPDInventoryItemViewData>& Items);
 	void SetCellSize(float CellSize);
 	/** The protected storage remains owned by the screen; its host is authored in WBP. */
 	void SetSafePocketContent(UWidget* Content);

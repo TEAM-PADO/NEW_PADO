@@ -55,11 +55,13 @@ void UPDQuantityDialogWidget::Setup(
 	const int32 InMinQuantity,
 	const int32 InMaxQuantity,
 	const int32 DefaultQuantity,
-	TFunction<void(int32)> InOnConfirmed)
+	TFunction<void(int32)> InOnConfirmed,
+	TFunction<void()> InOnCancelled)
 {
 	MinQuantity = FMath::Max(InMinQuantity, 1);
 	MaxQuantity = FMath::Max(InMaxQuantity, MinQuantity);
 	OnConfirmed = MoveTemp(InOnConfirmed);
+	OnCancelled = MoveTemp(InOnCancelled);
 	bIsClosing = false;
 
 	if (Text_Title)
@@ -189,13 +191,19 @@ void UPDQuantityDialogWidget::Close(const bool bConfirmed)
 
 	bIsClosing = true;
 	TFunction<void(int32)> Callback = MoveTemp(OnConfirmed);
+	TFunction<void()> CancelCallback = MoveTemp(OnCancelled);
 	OnConfirmed = nullptr;
+	OnCancelled = nullptr;
 
 	// 창을 먼저 내린 뒤 결과를 알린다.
 	DeactivateWidget();
 	if (bConfirmed && Callback)
 	{
 		Callback(Quantity);
+	}
+	else if (!bConfirmed && CancelCallback)
+	{
+		CancelCallback();
 	}
 }
 

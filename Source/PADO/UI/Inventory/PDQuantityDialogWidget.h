@@ -29,7 +29,8 @@ public:
 	UPDQuantityDialogWidget(const FObjectInitializer& ObjectInitializer);
 
 	/** 내용을 채운다. 레이어에 올린 직후 한 번 부른다. */
-	void Setup(const FText& Title, const FText& Body, int32 InMinQuantity, int32 InMaxQuantity, int32 DefaultQuantity, TFunction<void(int32)> InOnConfirmed);
+	void Setup(const FText& Title, const FText& Body, int32 InMinQuantity, int32 InMaxQuantity, int32 DefaultQuantity,
+		TFunction<void(int32)> InOnConfirmed, TFunction<void()> InOnCancelled = nullptr);
 
 	/** 확인 없이 닫는다. 인벤토리 화면이 닫힐 때 쓴다. */
 	void Cancel();
@@ -92,6 +93,7 @@ private:
 	void Close(bool bConfirmed);
 
 	TFunction<void(int32)> OnConfirmed;
+	TFunction<void()> OnCancelled;
 	int32 MinQuantity = 1;
 	int32 MaxQuantity = 1;
 	bool bIsClosing = false;

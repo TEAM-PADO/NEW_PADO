@@ -149,8 +149,9 @@ bool FPDInventoryQuantityDialogTest::RunTest(const FString&)
 	auto Button = [Dialog](const TCHAR* Name) { return CastChecked<UPDButtonBase>(Dialog->GetWidgetFromName(Name)); };
 	int32 Quantity = 0;
 	int32 Confirmations = 0;
+	int32 Cancellations = 0;
 	auto Setup = [&]() { Dialog->Setup(FText::FromString(TEXT("수량 선택")), FText::FromString(TEXT("탄약")), 2, 10, 4,
-		[&](int32 Value) { Quantity = Value; ++Confirmations; }); };
+		[&](int32 Value) { Quantity = Value; ++Confirmations; }, [&]() { ++Cancellations; }); };
 	Setup();
 	Button(TEXT("Button_Increase"))->OnClicked().Broadcast();
 	TestEqual(TEXT("Increase"), Input->GetText().ToString(), FString(TEXT("5")));
@@ -169,9 +170,12 @@ bool FPDInventoryQuantityDialogTest::RunTest(const FString&)
 	Button(TEXT("Button_Confirm"))->OnClicked().Broadcast();
 	TestEqual(TEXT("Confirmation clamps to the allowed maximum"), Quantity, 10);
 	TestEqual(TEXT("Confirmation is delivered once"), Confirmations, 1);
+	TestEqual(TEXT("Confirmation does not invoke cancellation"), Cancellations, 0);
 	Setup();
 	Dialog->Cancel();
+	Dialog->Cancel();
 	TestEqual(TEXT("Cancel does not submit"), Confirmations, 1);
+	TestEqual(TEXT("Cancel is delivered once to the model owner"), Cancellations, 1);
 	Setup();
 	Input->SetText(FText::FromString(TEXT("7")));
 	Input->OnTextCommitted.Broadcast(Input->GetText(), ETextCommit::OnEnter);

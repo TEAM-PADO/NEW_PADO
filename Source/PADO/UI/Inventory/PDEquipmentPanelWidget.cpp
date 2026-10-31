@@ -7,6 +7,7 @@
 #include "PADO/Inventory/PDInventoryComponent.h"
 #include "UI/Inventory/PDEquipmentSlotWidget.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
+#include "UI/Inventory/PDInventoryViewData.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
 #include "Components/ContentWidget.h"
@@ -100,5 +101,14 @@ TArray<UPDEquipmentSlotWidget*, TInlineAllocator<5>> UPDEquipmentPanelWidget::Ge
 {
 	return { Slot_PrimaryWeapon.Get(), Slot_SecondaryWeapon.Get(), Slot_Headwear.Get(), Slot_UpperBody.Get(),
 		Slot_Backpack.Get() };
+}
+
+void UPDEquipmentPanelWidget::RefreshViewData(const TArray<FPDInventoryItemViewData>& Items)
+{
+	for (UPDEquipmentSlotWidget* SlotWidget : GetEquipmentSlots())
+	{
+		const auto* Item = Items.FindByPredicate([SlotWidget](const FPDInventoryItemViewData& Row) { return Row.SlotIndex == SlotWidget->GetEquipmentSlot(); });
+		SlotWidget->SetItem(Item ? &Item->SourceItem : nullptr, Item && Item->bHeld);
+	}
 }
 

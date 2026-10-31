@@ -461,6 +461,11 @@ namespace PDInventoryUI
 
 	FKey GetQuickslotKey(const int32 Quickslot, const UUserWidget* Context)
 	{
+		return GetQuickslotKeyForPlayer(Quickslot, Context ? Context->GetOwningLocalPlayer() : nullptr);
+	}
+
+	FKey GetQuickslotKeyForPlayer(const int32 Quickslot, const ULocalPlayer* Player)
+	{
 		// 퀵슬롯은 1·2번(장착칸) 다음인 3번 키부터다. 매핑을 못 읽으면 이 기본 키를 쓴다.
 		static const FKey DefaultKeys[UPDInventoryComponent::QuickslotCount] = { EKeys::Three, EKeys::Four, EKeys::Five, EKeys::Six };
 		if (Quickslot < 0 || Quickslot >= UPDInventoryComponent::QuickslotCount)
@@ -468,7 +473,6 @@ namespace PDInventoryUI
 			return EKeys::Invalid;
 		}
 
-		const ULocalPlayer* Player = Context ? Context->GetOwningLocalPlayer() : nullptr;
 		const UEnhancedInputLocalPlayerSubsystem* Input = Player ? Player->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>() : nullptr;
 		if (Input)
 		{
@@ -493,6 +497,12 @@ namespace PDInventoryUI
 	FText GetQuickslotKeyText(const int32 Quickslot, const UUserWidget* Context)
 	{
 		const FKey Key = GetQuickslotKey(Quickslot, Context);
+		return Key.IsValid() ? Key.GetDisplayName(false) : FText::AsNumber(Quickslot + 3);
+	}
+
+	FText GetQuickslotKeyTextForPlayer(const int32 Quickslot, const ULocalPlayer* Player)
+	{
+		const FKey Key = GetQuickslotKeyForPlayer(Quickslot, Player);
 		return Key.IsValid() ? Key.GetDisplayName(false) : FText::AsNumber(Quickslot + 3);
 	}
 

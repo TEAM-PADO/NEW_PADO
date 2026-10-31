@@ -49,6 +49,56 @@ struct PADO_API FPDInventoryGridViewData
 	int32 GetDisplaySlotCount(int32 Columns) const;
 };
 
+/** The main screen's prepared content. Main/NPC navigation state remains independent. */
+USTRUCT(BlueprintType)
+struct PADO_API FPDInventoryScreenViewData
+{
+	GENERATED_BODY()
+	UPROPERTY(BlueprintReadOnly) bool bReady = false;
+	UPROPERTY(BlueprintReadOnly) FPDInventoryGridViewData Bag;
+	UPROPERTY(BlueprintReadOnly) FPDInventoryGridViewData BodyArmor;
+	UPROPERTY(BlueprintReadOnly) FPDInventoryGridViewData SafePocket;
+	UPROPERTY(BlueprintReadOnly) FPDInventoryGridViewData External;
+	UPROPERTY(BlueprintReadOnly) TArray<FPDInventoryItemViewData> Equipment;
+	UPROPERTY(BlueprintReadOnly) FText BagTitle;
+	UPROPERTY(BlueprintReadOnly) FText BodyArmorTitle;
+	UPROPERTY(BlueprintReadOnly) FText SafePocketTitle;
+	UPROPERTY(BlueprintReadOnly) FText ExternalTitle;
+	UPROPERTY(BlueprintReadOnly) FText ExternalSectionTitle;
+	UPROPERTY(BlueprintReadOnly) bool bShowBodyArmor = false;
+	UPROPERTY(BlueprintReadOnly) bool bShowExternal = false;
+	UPROPERTY(BlueprintReadOnly) bool bStashOpen = false;
+	UPROPERTY(BlueprintReadOnly) bool bSearching = false;
+	UPROPERTY(BlueprintReadOnly) int32 StashPage = 0;
+	UPROPERTY(BlueprintReadOnly) int32 StashPageCount = 1;
+	UPROPERTY(BlueprintReadOnly) FText SearchText;
+	UPROPERTY(BlueprintReadOnly) FText SearchCount;
+};
+
+/** Input intent without Slate geometry, a drag widget or any other view object. */
+struct PADO_API FPDInventoryDragData
+{
+	FPDItemInstance Item;
+	int32 SourceSlot = INDEX_NONE;
+	bool bFromEquipment = false;
+	bool bFromSafePocket = false;
+	bool bChooseQuantity = false;
+	bool bFromContainer = false;
+};
+
+/** A quantity prompt belongs to one view session; confirmation uses the prepared source expectations. */
+USTRUCT(BlueprintType)
+struct PADO_API FPDInventoryQuantityRequest
+{
+	GENERATED_BODY()
+	UPROPERTY(BlueprintReadOnly) int64 Id = 0;
+	UPROPERTY(BlueprintReadOnly) FText Title;
+	UPROPERTY(BlueprintReadOnly) FText ItemName;
+	UPROPERTY(BlueprintReadOnly) int32 MinQuantity = 1;
+	UPROPERTY(BlueprintReadOnly) int32 MaxQuantity = 1;
+	UPROPERTY(BlueprintReadOnly) int32 DefaultQuantity = 1;
+};
+
 /** Client-only projections. These read source state and never mutate inventory or submit requests. */
 namespace PDInventoryViewData
 {

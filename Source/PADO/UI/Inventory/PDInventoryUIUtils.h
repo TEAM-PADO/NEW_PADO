@@ -11,6 +11,7 @@ class UTextBlock;
 class UObject;
 class UUserWidget;
 class UWidget;
+class ULocalPlayer;
 class UPDInventoryComponent;
 class UPDItemDefinition;
 class UPDItemMagazineTrait;
@@ -112,6 +113,9 @@ namespace PDInventoryUI
 
 	/** 퀵슬롯 번호(0~3)에 지금 매핑된 키다. Context의 플레이어 매핑을 못 읽으면 기본 키(3~6)다. */
 	FKey GetQuickslotKey(int32 Quickslot, const UUserWidget* Context);
+	/** The same mapped key for presentation models that do not own a widget. */
+	FKey GetQuickslotKeyForPlayer(int32 Quickslot, const ULocalPlayer* Player);
+	FText GetQuickslotKeyTextForPlayer(int32 Quickslot, const ULocalPlayer* Player);
 
 	/** 퀵슬롯 번호(0~3)가 쓰는 키 이름이다. Context가 없으면 기본 키 숫자(3~6)다. */
 	FText GetQuickslotKeyText(int32 Quickslot, const UUserWidget* Context = nullptr);
