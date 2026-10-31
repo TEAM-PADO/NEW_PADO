@@ -3,6 +3,15 @@
 
 #include "Blueprint/WidgetTree.h"
 #include "Components/CanvasPanel.h"
+#include "Components/CanvasPanelSlot.h"
+#include "Components/WidgetSwitcher.h"
+#include "Components/ScrollBox.h"
+#include "Components/VerticalBox.h"
+#include "Components/Border.h"
+#include "Components/Button.h"
+#include "CommonTextBlock.h"
+#include "UI/Common/PDUIAuthoredLayout.h"
+#include "UI/Common/PDButtonBase.h"
 #include "Core/Raid/PDRaidGameState.h"
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
@@ -27,17 +36,6 @@
 
 namespace PDMapScreen
 {
-	/** Zoom 1 leaves this share of the screen around the image. */
-	constexpr float FitMargin = .9f;
-	constexpr float PingSize = 24.f;
-	constexpr float GridStep = 256.f;
-	constexpr float HeaderHeight = 88.f;
-	constexpr float QuestRowHeight = 48.f;
-	constexpr float QuestObjectiveHeight = 28.f;
-	float QuestEntryHeight(const FPDMapQuestEntry& Entry) { return QuestRowHeight + Entry.Objectives.Num() * QuestObjectiveHeight; }
-	constexpr float QuestListTop = 112.f;
-	constexpr float FooterHeight = 80.f;
-	FSlateRect TabRect(int32 Index) { return FSlateRect(24.f + Index * 160.f, 20.f, 176.f + Index * 160.f, 68.f); }
 	/** Vertical reach of the ground trace around the viewer, in cm. */
 	constexpr float GroundTraceReach = 100000.f;
 }
@@ -47,14 +45,63 @@ UPDMapScreenWidget::UPDMapScreenWidget(const FObjectInitializer& ObjectInitializ
 {
 	InputMode = EPDUIInputMode::Menu;
 	bIsBackHandler = true;
+	PingFont.Size=13;
 	SetIsFocusable(true);
 	SetClipping(EWidgetClipping::ClipToBounds);
 }
 
 TSharedRef<SWidget> UPDMapScreenWidget::RebuildWidget()
 {
-	if (WidgetTree && !WidgetTree->RootWidget) WidgetTree->RootWidget = WidgetTree->ConstructWidget<UCanvasPanel>();
+	PDUIAuthored::Install(*this,TEXT("/Game/PADO/UI/Map/WBP_MapScreen.WBP_MapScreen_C"));
+#define PD_MAP_BIND(Name,Type) Name=PDUIAuthored::Find<Type>(*this,TEXT(#Name))
+	PD_MAP_BIND(BodySwitcher,UWidgetSwitcher);
+	PD_MAP_BIND(MapViewport,UWidget);
+	PD_MAP_BIND(Text_NoMap,UCommonTextBlock);
+	PD_MAP_BIND(Text_QuestEmpty,UCommonTextBlock);
+	PD_MAP_BIND(Text_Hint,UCommonTextBlock);
+	PD_MAP_BIND(Button_MapTab,UButton);
+	PD_MAP_BIND(Button_QuestTab,UButton);
+	PD_MAP_BIND(Selected_MapTab,UWidget);
+	PD_MAP_BIND(Selected_QuestTab,UWidget);
+	PD_MAP_BIND(QuestScrollBox,UScrollBox);
+	PD_MAP_BIND(QuestList,UVerticalBox);
+	PD_MAP_BIND(QuestEntryTemplate,UBorder);
+	PD_MAP_BIND(ObjectiveTemplate,UCommonTextBlock);
+#undef PD_MAP_BIND
+	if (!bControlsBound && Button_MapTab && Button_QuestTab)
+	{
+		Button_MapTab->OnClicked.AddUniqueDynamic(this,&ThisClass::HandleMapTabClicked);
+		Button_QuestTab->OnClicked.AddUniqueDynamic(this,&ThisClass::HandleQuestTabClicked);
+		bControlsBound=true;
+	}
 	return Super::RebuildWidget();
+}
+
+void UPDMapScreenWidget::UpdateMapGeometry(const FGeometry& Geometry) const
+{
+	const FVector2D Size=Geometry.GetLocalSize();
+	if (!bQuestTab && MapViewport && MapViewport->GetCachedGeometry().GetLocalSize().X>0.f)
+	{
+		const auto& Area=MapViewport->GetCachedGeometry();
+		ViewOrigin=Geometry.AbsoluteToLocal(Area.LocalToAbsolute(FVector2D::ZeroVector));
+		ViewSize=Geometry.AbsoluteToLocal(Area.LocalToAbsolute(Area.GetLocalSize()))-ViewOrigin;
+	}
+	else if (auto* Layout=BodySwitcher?Cast<UCanvasPanelSlot>(BodySwitcher->Slot):nullptr)
+	{
+		const auto Anchors=Layout->GetAnchors(); const auto Offsets=Layout->GetOffsets();
+		const auto Alignment=Layout->GetAlignment();
+		const FVector2D Span=Size*(FVector2D(Anchors.Maximum)-FVector2D(Anchors.Minimum));
+		ViewSize=FVector2D(Anchors.IsStretchedHorizontal()?Span.X-Offsets.Left-Offsets.Right:Offsets.Right,
+			Anchors.IsStretchedVertical()?Span.Y-Offsets.Top-Offsets.Bottom:Offsets.Bottom);
+		ViewSize=FVector2D(FMath::Max(1.f,ViewSize.X),FMath::Max(1.f,ViewSize.Y));
+		ViewOrigin=Size*FVector2D(Anchors.Minimum)+FVector2D(Offsets.Left,Offsets.Top)-ViewSize*FVector2D(Alignment);
+	}
+	else { ViewOrigin=FVector2D::ZeroVector; ViewSize=Size; }
+}
+
+bool UPDMapScreenWidget::IsInsideMapArea(const FVector2D& Local) const
+{
+	return FBox2D(ViewOrigin,ViewOrigin+ViewSize).IsInsideOrOn(Local);
 }
 
 void UPDMapScreenWidget::NativeConstruct()
@@ -71,10 +118,17 @@ void UPDMapScreenWidget::SelectTab(const bool bQuests)
 {
 	bQuestTab = bQuests;
 	bDragging = false;
-	QuestScroll = 0.f;
+	if (BodySwitcher) BodySwitcher->SetActiveWidgetIndex(bQuests?1:0);
+	if (QuestScrollBox) QuestScrollBox->SetScrollOffset(0.f);
+	if (Text_Hint) Text_Hint->SetText(PDMapUI::Text(bQuests?TEXT("Quest.Hint"):TEXT("Map.Hint")));
+	if (Selected_MapTab) Selected_MapTab->SetVisibility(bQuests?ESlateVisibility::Collapsed:ESlateVisibility::HitTestInvisible);
+	if (Selected_QuestTab) Selected_QuestTab->SetVisibility(bQuests?ESlateVisibility::HitTestInvisible:ESlateVisibility::Collapsed);
 	QuestRevision = INDEX_NONE;
 	if (bQuestTab) RefreshQuests();
 }
+
+void UPDMapScreenWidget::HandleMapTabClicked() { SelectTab(false); }
+void UPDMapScreenWidget::HandleQuestTabClicked() { SelectTab(true); }
 
 TArray<FPDMapQuestEntry> UPDMapScreenWidget::BuildQuestEntries(const FPDServiceRuntimeState& State, const UDataTable* Table)
 {
@@ -106,14 +160,6 @@ TArray<FPDMapQuestEntry> UPDMapScreenWidget::BuildQuestEntries(const FPDServiceR
 	return Entries;
 }
 
-float UPDMapScreenWidget::GetQuestMaxScroll() const
-{
-	float ContentHeight = 0.f;
-	for (const FPDMapQuestEntry& Entry : QuestEntries) ContentHeight += PDMapScreen::QuestEntryHeight(Entry);
-	const float ListHeight = FMath::Max(0.f, ViewSize.Y - PDMapScreen::QuestListTop - PDMapScreen::FooterHeight);
-	return FMath::Max(0.f, ContentHeight - ListHeight);
-}
-
 void UPDMapScreenWidget::RefreshQuests()
 {
 	const APlayerController* Controller = GetOwningPlayer();
@@ -124,6 +170,7 @@ void UPDMapScreenWidget::RefreshQuests()
 		QuestRevision = INDEX_NONE;
 		bQuestsAvailable = false;
 		QuestEntries.Reset();
+		RefreshQuestView();
 		return;
 	}
 	const FPDServiceRuntimeState& State = Service->GetRuntimeState();
@@ -133,7 +180,7 @@ void UPDMapScreenWidget::RefreshQuests()
 	QuestEntries = BuildQuestEntries(State, Table);
 	QuestService = Service;
 	QuestRevision = Table ? State.Revision : INDEX_NONE;
-	QuestScroll = FMath::Clamp(QuestScroll, 0.f, GetQuestMaxScroll());
+	RefreshQuestView();
 }
 
 void UPDMapScreenWidget::NativeOnDeactivated()
@@ -164,19 +211,15 @@ void UPDMapScreenWidget::SetMap(const UPDMapData* InMap)
 	Zoom = 1.f;
 	ViewCenter = Map ? FVector2D(Map->ImageSize) * .5f : FVector2D::ZeroVector;
 	bDragging = false;
+	if (Text_NoMap) Text_NoMap->SetVisibility(Map?ESlateVisibility::Collapsed:ESlateVisibility::HitTestInvisible);
 }
 
 void UPDMapScreenWidget::NativeTick(const FGeometry& MyGeometry, const float InDeltaTime)
 {
 	Super::NativeTick(MyGeometry, InDeltaTime);
 	if (bQuestTab) RefreshQuests();
-	const FVector2D Size = MyGeometry.GetLocalSize();
-	if (Size.X > 0.f && Size.Y > 0.f && !Size.Equals(ViewSize))
-	{
-		ViewSize = Size;
-		ClampView();
-		QuestScroll = FMath::Clamp(QuestScroll, 0.f, GetQuestMaxScroll());
-	}
+	UpdateMapGeometry(MyGeometry);
+	ClampView();
 	// 레이드가 끝나면 지도도 닫는다(캠프에는 지도가 없다).
 	const APDRaidGameState* Raid = GetWorld() ? GetWorld()->GetGameState<APDRaidGameState>() : nullptr;
 	if (IsActivated() && (!Raid || Raid->HasMatchEnded())) DeactivateWidget();
@@ -186,18 +229,18 @@ float UPDMapScreenWidget::GetScale() const
 {
 	if (!Map || Map->ImageSize.X <= 0 || Map->ImageSize.Y <= 0) return 1.f;
 	const float Fit = FMath::Min(ViewSize.X / Map->ImageSize.X,
-		FMath::Max(1.f, ViewSize.Y - 2.f * PDMapScreen::HeaderHeight) / Map->ImageSize.Y) * PDMapScreen::FitMargin;
+		ViewSize.Y / Map->ImageSize.Y) * FitMargin;
 	return FMath::Max(Fit * Zoom, UE_KINDA_SMALL_NUMBER);
 }
 
 FVector2D UPDMapScreenWidget::LocalToImage(const FVector2D& Local) const
 {
-	return ViewCenter + (Local - ViewSize * .5f) / GetScale();
+	return ViewCenter + (Local - ViewOrigin - ViewSize * .5f) / GetScale();
 }
 
 FVector2D UPDMapScreenWidget::ImageToLocal(const FVector2D& Pixel) const
 {
-	return ViewSize * .5f + (Pixel - ViewCenter) * GetScale();
+	return ViewOrigin + ViewSize * .5f + (Pixel - ViewCenter) * GetScale();
 }
 
 void UPDMapScreenWidget::ClampView()
@@ -217,7 +260,7 @@ void UPDMapScreenWidget::ZoomAt(const FVector2D& Local, const float Steps)
 	if (!Map) return;
 	const FVector2D Anchor = LocalToImage(Local);
 	Zoom = FMath::Clamp(Zoom * FMath::Pow(ZoomStep, Steps), 1.f, FMath::Max(1.f, GetDefault<UPDUISettings>()->MapMaxZoom));
-	ViewCenter = Anchor - (Local - ViewSize * .5f) / GetScale();
+	ViewCenter = Anchor - (Local - ViewOrigin - ViewSize * .5f) / GetScale();
 	ClampView();
 }
 
@@ -238,7 +281,7 @@ float UPDMapScreenWidget::FindGroundZ(const FVector2D& World, const float Fallba
 
 void UPDMapScreenWidget::HandleRightClick(const FVector2D& Local)
 {
-	if (bQuestTab || Local.Y < PDMapScreen::HeaderHeight) return;
+	if (bQuestTab || !IsInsideMapArea(Local)) return;
 	APlayerController* Controller = GetOwningPlayer();
 	UPDMapPingComponent* Pings = UPDMapPingComponent::Find(Controller);
 	if (!Map || !Pings) return;
@@ -264,16 +307,11 @@ void UPDMapScreenWidget::HandleRightClick(const FVector2D& Local)
 
 FReply UPDMapScreenWidget::NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
 {
-	ViewSize = InGeometry.GetLocalSize();
+	UpdateMapGeometry(InGeometry);
 	const FVector2D Local = InGeometry.AbsoluteToLocal(InMouseEvent.GetScreenSpacePosition());
-	if (Local.Y < PDMapScreen::HeaderHeight)
+	if (!IsInsideMapArea(Local))
 	{
-		if (InMouseEvent.GetEffectingButton() == EKeys::LeftMouseButton)
-		{
-			for (int32 Index = 0; Index < 2; ++Index)
-				if (PDMapScreen::TabRect(Index).ContainsPoint(Local)) SelectTab(Index == 1);
-		}
-		DragUserIndex = INDEX_NONE;
+		bDragging=false; DragUserIndex=INDEX_NONE;
 		return FReply::Handled().ReleaseMouseCapture();
 	}
 	if (bQuestTab) return FReply::Handled();
@@ -325,13 +363,12 @@ FReply UPDMapScreenWidget::NativeOnMouseButtonUp(const FGeometry& InGeometry, co
 
 FReply UPDMapScreenWidget::NativeOnMouseWheel(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
 {
-	ViewSize = InGeometry.GetLocalSize();
+	UpdateMapGeometry(InGeometry);
 	const FVector2D Local = InGeometry.AbsoluteToLocal(InMouseEvent.GetScreenSpacePosition());
-	if (Local.Y < PDMapScreen::HeaderHeight) return FReply::Handled();
+	if (!IsInsideMapArea(Local)) return FReply::Handled();
 	if (bQuestTab)
 	{
-		QuestScroll = FMath::Clamp(QuestScroll - InMouseEvent.GetWheelDelta() * PDMapScreen::QuestRowHeight,
-			0.f, GetQuestMaxScroll());
+		if (QuestScrollBox) QuestScrollBox->SetScrollOffset(FMath::Max(0.f,QuestScrollBox->GetScrollOffset()-InMouseEvent.GetWheelDelta()*QuestScrollStep));
 		return FReply::Handled();
 	}
 	ZoomAt(Local, InMouseEvent.GetWheelDelta());
@@ -363,82 +400,35 @@ bool UPDMapScreenWidget::NativeOnHandleBackAction()
 	return true;
 }
 
-int32 UPDMapScreenWidget::NativePaint(const FPaintArgs& Args, const FGeometry& AllottedGeometry, const FSlateRect& MyCullingRect,
-	FSlateWindowElementList& OutDrawElements, int32 LayerId, const FWidgetStyle& InWidgetStyle, bool bParentEnabled) const
+int32 UPDMapScreenWidget::NativePaint(const FPaintArgs& Args,const FGeometry& AllottedGeometry,const FSlateRect& MyCullingRect,
+	FSlateWindowElementList& OutDrawElements,int32 LayerId,const FWidgetStyle& InWidgetStyle,bool bParentEnabled) const
 {
-	const int32 BaseLayer = Super::NativePaint(Args, AllottedGeometry, MyCullingRect, OutDrawElements, LayerId, InWidgetStyle, bParentEnabled);
-	const UPDUITheme* Theme = UPDUITheme::Resolve(this);
-	const FSlateBrush* White = FCoreStyle::Get().GetBrush(TEXT("WhiteBrush"));
-	const FVector2D Size = AllottedGeometry.GetLocalSize();
-	const FLinearColor Shadow(0.f, 0.f, 0.f, .85f);
-	const auto Box = [&](int32 Layer, const FVector2D& Position, const FVector2D& Extent, const FLinearColor& Color, const FSlateBrush* Brush = nullptr)
+	const int32 BaseLayer=Super::NativePaint(Args,AllottedGeometry,MyCullingRect,OutDrawElements,LayerId,InWidgetStyle,bParentEnabled);
+	if (bQuestTab || !Map) return BaseLayer;
+	UpdateMapGeometry(AllottedGeometry);
+	const auto* Theme=UPDUITheme::Resolve(this);
+	const auto* White=FCoreStyle::Get().GetBrush(TEXT("WhiteBrush"));
+	const FLinearColor Shadow=MarkerShadow;
+	const auto Box=[&](int32 Layer,const FVector2D& Position,const FVector2D& Extent,const FLinearColor& Color,const FSlateBrush* Brush=nullptr)
 	{
-		FSlateDrawElement::MakeBox(OutDrawElements, Layer, AllottedGeometry.ToPaintGeometry(Extent, FSlateLayoutTransform(Position)),
-			Brush ? Brush : White, ESlateDrawEffect::None, Color);
+		FSlateDrawElement::MakeBox(OutDrawElements,Layer,AllottedGeometry.ToPaintGeometry(Extent,FSlateLayoutTransform(Position)),Brush?Brush:White,ESlateDrawEffect::None,Color);
 	};
-	const auto Lines = [&](int32 Layer, const TArray<FVector2D>& Points, const FLinearColor& Color, float Thickness)
+	const auto Lines=[&](int32 Layer,const TArray<FVector2D>& Points,const FLinearColor& Color,float Thickness)
 	{
-		FSlateDrawElement::MakeLines(OutDrawElements, Layer, AllottedGeometry.ToPaintGeometry(), Points, ESlateDrawEffect::None, Color, true, Thickness);
+		FSlateDrawElement::MakeLines(OutDrawElements,Layer,AllottedGeometry.ToPaintGeometry(),Points,ESlateDrawEffect::None,Color,true,Thickness);
 	};
-	FSlateFontInfo BaseFont = Theme->BodyFont.FontObject ? Theme->BodyFont : FCoreStyle::GetDefaultFontStyle("Regular", 14);
-	const auto Font = [&](int32 FontSize)
+	const auto Font=PingFont.FontObject?PingFont:FCoreStyle::GetDefaultFontStyle("Regular",PingFont.Size);
+	const auto TextSize=[&](const FText& Text,int32)
 	{
-		FSlateFontInfo Sized = BaseFont;
-		Sized.Size = FontSize;
-		return Sized;
+		return FSlateApplication::Get().GetRenderer()->GetFontMeasureService()->Measure(Text,Font);
 	};
-	TSharedPtr<FSlateFontMeasure> Measure;
-	if (FSlateApplication::IsInitialized() && FSlateApplication::Get().GetRenderer()) Measure = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
-	const auto TextSize = [&](const FText& Value, int32 FontSize)
+	const auto Label=[&](int32 Layer,const FVector2D& Position,const FText& Text,int32,const FLinearColor& Color)
 	{
-		return Measure.IsValid() ? Measure->Measure(Value, Font(FontSize)) : FVector2D(FontSize * .6f * Value.ToString().Len(), FontSize * 1.3f);
+		FSlateDrawElement::MakeText(OutDrawElements,Layer,AllottedGeometry.ToPaintGeometry(FVector2D(1),FSlateLayoutTransform(Position+FVector2D(1))),Text,Font,ESlateDrawEffect::None,Shadow);
+		FSlateDrawElement::MakeText(OutDrawElements,Layer+1,AllottedGeometry.ToPaintGeometry(FVector2D(1),FSlateLayoutTransform(Position)),Text,Font,ESlateDrawEffect::None,Color);
 	};
-	const auto Label = [&](int32 Layer, const FVector2D& Position, const FText& Value, int32 FontSize, const FLinearColor& Color)
-	{
-		FSlateDrawElement::MakeText(OutDrawElements, Layer, AllottedGeometry.ToPaintGeometry(FVector2D(1.f), FSlateLayoutTransform(Position + FVector2D(1.f))),
-			Value, Font(FontSize), ESlateDrawEffect::None, Shadow);
-		FSlateDrawElement::MakeText(OutDrawElements, Layer + 1, AllottedGeometry.ToPaintGeometry(FVector2D(1.f), FSlateLayoutTransform(Position)),
-			Value, Font(FontSize), ESlateDrawEffect::None, Color);
-	};
-	const int32 Background = BaseLayer + 1;
-	const int32 MapLayer = BaseLayer + 2;
-	const int32 MarkerLayer = BaseLayer + 4;
-	const int32 TextLayer = BaseLayer + 8;
-	FLinearColor Dim = Theme->Panel;
-	Dim.A = .94f;
-	Box(Background, FVector2D::ZeroVector, Size, Dim);
-
-	if (bQuestTab)
-	{
-		if (QuestEntries.IsEmpty())
-		{
-			const FText Empty = PDMapUI::Text(bQuestsAvailable ? TEXT("Quest.Empty") : TEXT("Quest.Unavailable"));
-			Label(TextLayer, (Size - TextSize(Empty, 18)) * .5f, Empty, 18, Theme->Foreground);
-		}
-		else
-		{
-			const FSlateRect Clip(48.f, PDMapScreen::QuestListTop, Size.X - 48.f, Size.Y - PDMapScreen::FooterHeight);
-			OutDrawElements.PushClip(FSlateClippingZone(AllottedGeometry.ToPaintGeometry(
-				FVector2D(Clip.Right - Clip.Left, Clip.Bottom - Clip.Top), FSlateLayoutTransform(FVector2D(Clip.Left, Clip.Top)))));
-			float Y = PDMapScreen::QuestListTop - QuestScroll;
-			for (const FPDMapQuestEntry& Entry : QuestEntries)
-			{
-				const float Height = PDMapScreen::QuestEntryHeight(Entry);
-				if (Y >= Clip.Bottom) break;
-				if (Y + Height >= Clip.Top)
-				{
-					Box(MapLayer, {48.f, Y}, {Size.X - 96.f, Height - 4.f}, Theme->Surface);
-					Label(TextLayer, {64.f, Y + 10.f}, Entry.Title, 18, Theme->Foreground);
-					for (int32 Goal = 0; Goal < Entry.Objectives.Num(); ++Goal)
-						Label(TextLayer, {64.f, Y + 38.f + Goal * PDMapScreen::QuestObjectiveHeight}, Entry.Objectives[Goal], 16, Theme->Muted);
-				}
-				Y += Height;
-			}
-			OutDrawElements.PopClip();
-		}
-	}
-	else if (Map)
-	{
+	const int32 MapLayer=BaseLayer+1,MarkerLayer=BaseLayer+3;
+	OutDrawElements.PushClip(FSlateClippingZone(AllottedGeometry.ToPaintGeometry(ViewSize,FSlateLayoutTransform(ViewOrigin))));
 		const FVector2D Origin = ImageToLocal(FVector2D::ZeroVector);
 		const FVector2D Extent = FVector2D(Map->ImageSize) * GetScale();
 		if (Image)
@@ -449,11 +439,11 @@ int32 UPDMapScreenWidget::NativePaint(const FPaintArgs& Args, const FGeometry& A
 		{
 			// 이미지가 아직 없으면(L-20 전) 지도 범위와 격자만 그린다.
 			Box(MapLayer, Origin, Extent, Theme->Surface);
-			for (float Step = 0.f; Step <= Map->ImageSize.X; Step += PDMapScreen::GridStep)
+			for (float Step = 0.f; Step <= Map->ImageSize.X; Step += GridStep)
 			{
 				Lines(MapLayer + 1, {ImageToLocal({Step, 0.f}), ImageToLocal({Step, float(Map->ImageSize.Y)})}, Theme->Muted, 1.f);
 			}
-			for (float Step = 0.f; Step <= Map->ImageSize.Y; Step += PDMapScreen::GridStep)
+			for (float Step = 0.f; Step <= Map->ImageSize.Y; Step += GridStep)
 			{
 				Lines(MapLayer + 1, {ImageToLocal({0.f, Step}), ImageToLocal({float(Map->ImageSize.X), Step})}, Theme->Muted, 1.f);
 			}
@@ -468,10 +458,10 @@ int32 UPDMapScreenWidget::NativePaint(const FPaintArgs& Args, const FGeometry& A
 			FVector2D Pixel;
 			if (!Map->WorldToImage(FVector2D(Ping.Location), Pixel)) continue;
 			const FVector2D Center = ImageToLocal(Pixel);
-			const float Half = PDMapScreen::PingSize * .5f;
+			const float Half = PingSize * .5f;
 			const bool bMine = Controller && Ping.Owner == Controller->PlayerState;
-			Box(MarkerLayer, Center - FVector2D(Half + 3.f), FVector2D(PDMapScreen::PingSize + 6.f), bMine ? FLinearColor::White : Shadow);
-			Box(MarkerLayer + 1, Center - FVector2D(Half), FVector2D(PDMapScreen::PingSize), PDMapUI::PingColor(GetWorld(), Ping.Owner));
+			Box(MarkerLayer, Center - FVector2D(Half + 3.f), FVector2D(PingSize + 6.f), bMine ? FLinearColor::White : Shadow);
+			Box(MarkerLayer + 1, Center - FVector2D(Half), FVector2D(PingSize), PDMapUI::PingColor(GetWorld(), Ping.Owner));
 			const FText Initial = PDMapUI::Initial(Ping.Owner);
 			Label(MarkerLayer + 2, Center - TextSize(Initial, 13) * .5f, Initial, 13, FLinearColor::White);
 		}
@@ -491,28 +481,29 @@ int32 UPDMapScreenWidget::NativePaint(const FPaintArgs& Args, const FGeometry& A
 			Lines(MarkerLayer + 3, Arrow, Shadow, 6.f);
 			Lines(MarkerLayer + 4, Arrow, Theme->Accent, 3.f);
 		}
-	}
-	else
-	{
-		const FText NoMap = PDMapUI::Text(TEXT("Map.NoMap"));
-		Label(TextLayer, (Size - TextSize(NoMap, 18)) * .5f, NoMap, 18, Theme->Foreground);
-	}
+	OutDrawElements.PopClip();
+	return MarkerLayer+6;
+}
 
-	// 상단 탭은 지도 위에서도 항상 같은 자리에 표시한다.
-	Box(TextLayer - 1, FVector2D::ZeroVector, {Size.X, PDMapScreen::HeaderHeight}, Theme->Panel);
-	for (int32 Index = 0; Index < 2; ++Index)
+void UPDMapScreenWidget::RefreshQuestView()
+{
+	if (!QuestList || !QuestEntryTemplate || !ObjectiveTemplate) return;
+	QuestList->ClearChildren();
+	if (Text_QuestEmpty)
 	{
-		const FSlateRect Rect = PDMapScreen::TabRect(Index);
-		const bool bSelected = bQuestTab == (Index == 1);
-		Box(TextLayer, {Rect.Left, Rect.Top}, {Rect.Right - Rect.Left, Rect.Bottom - Rect.Top}, bSelected ? Theme->Accent : Theme->Surface);
-		const FText Title = PDMapUI::Text(Index == 0 ? TEXT("Map.Title") : TEXT("Quest.Tab"));
-		Label(TextLayer + 1, FVector2D((Rect.Left + Rect.Right) * .5f, (Rect.Top + Rect.Bottom) * .5f) - TextSize(Title, 20) * .5f,
-			Title, 20, Theme->Foreground);
+		Text_QuestEmpty->SetText(PDMapUI::Text(bQuestsAvailable?TEXT("Quest.Empty"):TEXT("Quest.Unavailable")));
+		Text_QuestEmpty->SetVisibility(QuestEntries.IsEmpty()?ESlateVisibility::HitTestInvisible:ESlateVisibility::Collapsed);
 	}
-	const FText Hint = PDMapUI::Text(bQuestTab ? TEXT("Quest.Hint") : TEXT("Map.Hint"));
-	const FVector2D HintSize = TextSize(Hint, 14);
-	const FVector2D HintPosition((Size.X - HintSize.X) * .5f, Size.Y - HintSize.Y - 28.f);
-	Box(TextLayer - 1, HintPosition - FVector2D(14.f, 7.f), HintSize + FVector2D(28.f, 14.f), Dim);
-	Label(TextLayer, HintPosition, Hint, 14, Theme->Muted);
-	return TextLayer + 3;
+	for (const auto& Entry:QuestEntries)
+	{
+		auto* Row=PDUIAuthored::Clone(*this,QuestEntryTemplate.Get());
+		QuestList->AddChildToVerticalBox(Row); PDUIAuthored::CopyVerticalSlot(*QuestEntryTemplate,*Row);
+		if (auto* Title=Cast<UCommonTextBlock>(PDUIAuthored::FindDescendant(*Row,TEXT("QuestTitle")))) Title->SetText(Entry.Title);
+		if (auto* Goals=Cast<UVerticalBox>(PDUIAuthored::FindDescendant(*Row,TEXT("QuestObjectives"))))
+			for (const auto& Goal:Entry.Objectives)
+			{
+				auto* Text=PDUIAuthored::Clone(*this,ObjectiveTemplate.Get()); Text->SetText(Goal);
+				Goals->AddChildToVerticalBox(Text); PDUIAuthored::CopyVerticalSlot(*ObjectiveTemplate,*Text);
+			}
+	}
 }

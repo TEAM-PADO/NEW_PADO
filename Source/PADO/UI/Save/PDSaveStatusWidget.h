@@ -22,17 +22,20 @@ public:
 	static FText GetStatusText(EPDSaveStatus Status, bool bHideRetryHint);
 
 protected:
+	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual void NativeOnInitialized() override;
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
 
 private:
-	UPROPERTY(Transient)
+	friend class FPDDesignDViewsTest;
+	UPROPERTY(meta=(BindWidget))
 	TObjectPtr<UBorder> Panel;
 
-	UPROPERTY(Transient)
+	UPROPERTY(meta=(BindWidget))
 	TObjectPtr<UCommonTextBlock> Label;
 
 	TWeakObjectPtr<UPDSaveStatusViewModel> ViewModel;
 	EPDSaveStatus ShownStatus = EPDSaveStatus::Hidden;
 	bool bShownRetryHintHidden = false;
+	bool bRefreshStatus = true;
 };

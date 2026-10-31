@@ -1,6 +1,7 @@
 #include "UI/FrontEnd/PDFrontEndWidget.h"
 #include "UI/FrontEnd/PDFrontEndViewModel.h"
 #include "UI/Common/PDButtonBase.h"
+#include "UI/Common/PDUIAuthoredLayout.h"
 #include "UI/Common/PDConfirmDialogWidget.h"
 #include "UI/PDUISubsystem.h"
 #include "Blueprint/WidgetTree.h"
@@ -330,10 +331,7 @@ void UPDFrontEndWidget::RenderSessionResults()
 	}
 	for (const auto& Entry : Rows)
 	{
-		auto* Button=DuplicateObject<UPDButtonBase>(SessionRowTemplate,this);
-		Button->Slot=nullptr;
-		Button->SetPlayerContext(GetPlayerContext());
-		Button->Initialize();
+		auto* Button=PDUIAuthored::Clone(*this,SessionRowTemplate.Get());
 		Button->SetVisibility(ESlateVisibility::Visible);
 		Button->SetButtonText(FText::Format(FrontEndText(Entry.bRequiresPassword ? TEXT("Session.ProtectedFormat") : TEXT("Session.Format")),Entry.DisplayName,Entry.Players,Entry.Capacity));
 		Button->SetIsEnabled(Entry.bCanJoin && Entry.Players<Entry.Capacity);

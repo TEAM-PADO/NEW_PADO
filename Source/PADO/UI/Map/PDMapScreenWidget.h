@@ -2,6 +2,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Fonts/SlateFontInfo.h"
 #include "UI/PDActivatableWidget.h"
 #include "PDMapScreenWidget.generated.h"
 
@@ -9,6 +10,13 @@ class UPDMapData;
 class UTexture2D;
 class UPDServiceComponent;
 class UDataTable;
+class UWidgetSwitcher;
+class UScrollBox;
+class UVerticalBox;
+class UBorder;
+class UCommonTextBlock;
+class UPDButtonBase;
+class UButton;
 struct FPDServiceRuntimeState;
 
 struct FPDMapQuestEntry
@@ -33,6 +41,12 @@ public:
 
 	/** 휠 한 칸의 확대 비율입니다. */
 	static constexpr float ZoomStep = 1.25f;
+	UPROPERTY(EditDefaultsOnly,Category="PADO|Map|Rendering",meta=(ClampMin="0.1",ClampMax="1")) float FitMargin=.9f;
+	UPROPERTY(EditDefaultsOnly,Category="PADO|Map|Rendering",meta=(ClampMin="1")) float PingSize=24.f;
+	UPROPERTY(EditDefaultsOnly,Category="PADO|Map|Rendering",meta=(ClampMin="1")) float GridStep=256.f;
+	UPROPERTY(EditDefaultsOnly,Category="PADO|Map|Rendering") FSlateFontInfo PingFont;
+	UPROPERTY(EditDefaultsOnly,Category="PADO|Map|Rendering") FLinearColor MarkerShadow=FLinearColor(0,0,0,.85f);
+	UPROPERTY(EditDefaultsOnly,Category="PADO|Map|Rendering",meta=(ClampMin="1")) float QuestScrollStep=48.f;
 
 	/** 위젯 위치 ↔ 지도 이미지 픽셀입니다. */
 	FVector2D LocalToImage(const FVector2D& Local) const;
@@ -65,13 +79,31 @@ protected:
 private:
 	friend class FPDMapPingServerTest;
 	friend class FPDMapQuestTabsTest;
+	friend class FPDDesignDViewsTest;
+	void UpdateMapGeometry(const FGeometry& Geometry) const;
+	bool IsInsideMapArea(const FVector2D& Local) const;
+	void RefreshQuestView();
+	UPROPERTY(meta=(BindWidget)) TObjectPtr<UWidgetSwitcher> BodySwitcher;
+	UPROPERTY(meta=(BindWidget)) TObjectPtr<UWidget> MapViewport;
+	UPROPERTY(meta=(BindWidget)) TObjectPtr<UCommonTextBlock> Text_NoMap;
+	UPROPERTY(meta=(BindWidget)) TObjectPtr<UCommonTextBlock> Text_QuestEmpty;
+	UPROPERTY(meta=(BindWidget)) TObjectPtr<UCommonTextBlock> Text_Hint;
+	UPROPERTY(meta=(BindWidget)) TObjectPtr<UButton> Button_MapTab;
+	UPROPERTY(meta=(BindWidget)) TObjectPtr<UButton> Button_QuestTab;
+	UPROPERTY(meta=(BindWidget)) TObjectPtr<UWidget> Selected_MapTab;
+	UPROPERTY(meta=(BindWidget)) TObjectPtr<UWidget> Selected_QuestTab;
+	UFUNCTION() void HandleMapTabClicked();
+	UFUNCTION() void HandleQuestTabClicked();
+	UPROPERTY(meta=(BindWidget)) TObjectPtr<UScrollBox> QuestScrollBox;
+	UPROPERTY(meta=(BindWidget)) TObjectPtr<UVerticalBox> QuestList;
+	UPROPERTY(meta=(BindWidget)) TObjectPtr<UBorder> QuestEntryTemplate;
+	UPROPERTY(meta=(BindWidget)) TObjectPtr<UCommonTextBlock> ObjectiveTemplate;
+	bool bControlsBound=false;
 	void SelectTab(bool bQuests);
 	void RefreshQuests();
 	static TArray<FPDMapQuestEntry> BuildQuestEntries(const FPDServiceRuntimeState& State, const UDataTable* Table);
-	float GetQuestMaxScroll() const;
 	bool bQuestTab = false;
 	bool bQuestsAvailable = false;
-	float QuestScroll = 0.f;
 	int64 QuestRevision = INDEX_NONE;
 	TWeakObjectPtr<UPDServiceComponent> QuestService;
 	TArray<FPDMapQuestEntry> QuestEntries;
@@ -92,7 +124,8 @@ private:
 	/** Image pixel shown at the centre of the widget. */
 	FVector2D ViewCenter = FVector2D::ZeroVector;
 	/** Last known widget size; mouse handlers and tests use it before the next paint. */
-	FVector2D ViewSize = FVector2D(1600.f, 900.f);
+	mutable FVector2D ViewSize = FVector2D(1600.f, 900.f);
+	mutable FVector2D ViewOrigin = FVector2D::ZeroVector;
 	bool bDragging = false;
 	int32 DragUserIndex = INDEX_NONE;
 	FVector2D LastDragPosition = FVector2D::ZeroVector;

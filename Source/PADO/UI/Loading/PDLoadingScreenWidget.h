@@ -28,7 +28,7 @@ protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 
 private:
-	UPROPERTY(Transient)
+	UPROPERTY(meta=(BindWidget))
 	TObjectPtr<UCommonTextBlock> TitleText;
 
 	FText DestinationText;

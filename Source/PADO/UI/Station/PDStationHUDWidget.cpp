@@ -3,15 +3,13 @@
 #include "UI/Station/PDStationHUDWidget.h"
 
 #include "Blueprint/WidgetTree.h"
+#include "UI/Common/PDUIAuthoredLayout.h"
+#include "Components/NamedSlot.h"
 #include "CommonTextBlock.h"
 #include "Components/Border.h"
-#include "Components/Overlay.h"
-#include "Components/OverlaySlot.h"
 #include "Components/SizeBox.h"
 #include "Components/VerticalBox.h"
-#include "Components/VerticalBoxSlot.h"
 #include "Components/Image.h"
-#include "Components/ScaleBox.h"
 #include "Engine/Texture2D.h"
 #include "UObject/ConstructorHelpers.h"
 #include "Engine/LocalPlayer.h"
@@ -36,53 +34,25 @@ UPDStationHUDWidget::UPDStationHUDWidget(const FObjectInitializer& ObjectInitial
 
 TSharedRef<SWidget> UPDStationHUDWidget::RebuildWidget()
 {
-	if (!WidgetTree->RootWidget)
-	{
-		const UPDUITheme& Theme = *UPDUITheme::Resolve(this);
-		UOverlay* Root = WidgetTree->ConstructWidget<UOverlay>();
-		WidgetTree->RootWidget = Root;
-
-		// HUD 레이어는 한 화면만 표시하므로 공통 전투 HUD를 정거장 화면 안에 합성한다.
-		TSubclassOf<UPDRaidHUDWidget> CommonHUDClass = GetDefault<UPDUISettings>()->RaidHUDClass.LoadSynchronous();
-		if (!CommonHUDClass) CommonHUDClass = UPDRaidHUDWidget::StaticClass();
-		if (UPDRaidHUDWidget* CommonHUD = GetOwningPlayer()?CreateWidget<UPDRaidHUDWidget>(GetOwningPlayer(), CommonHUDClass):nullptr)
-		{
-			UOverlaySlot* CommonSlot = Root->AddChildToOverlay(CommonHUD);
-			CommonSlot->SetHorizontalAlignment(HAlign_Fill);
-			CommonSlot->SetVerticalAlignment(VAlign_Fill);
-		}
-
-		// 선택된 레이드와 출격 준비를 한 패널에 모은다. 공통 전투 HUD 배치는 유지한다.
-		auto* MapSize=WidgetTree->ConstructWidget<USizeBox>(); MapSize->SetWidthOverride(320.f);
-		auto* MapSlot=Root->AddChildToOverlay(MapSize); MapSlot->SetHorizontalAlignment(HAlign_Right); MapSlot->SetVerticalAlignment(VAlign_Top);
-		MapSlot->SetPadding(FMargin(32.f,112.f,32.f,0.f));
-		auto* MapPanel=WidgetTree->ConstructWidget<UBorder>(); MapPanel->SetPadding(FMargin(16.f)); MapPanel->SetBrushColor(Theme.Panel); MapSize->SetContent(MapPanel);
-		auto* MapBody=WidgetTree->ConstructWidget<UVerticalBox>(); MapPanel->SetContent(MapBody);
-		PDStationUI::AddText(*WidgetTree,*MapBody,Theme,UPDStationViewModel::Text(TEXT("Station.Region.Title")),TEXT("Text_RegionTitle"),false,true);
-		RegionImageSize=WidgetTree->ConstructWidget<USizeBox>();
-		RegionImageSize->SetHeightOverride(144.f); RegionImageSize->SetClipping(EWidgetClipping::ClipToBounds);
-		MapBody->AddChildToVerticalBox(RegionImageSize)->SetPadding(FMargin(0,0,0,8));
-		auto* ImageScale=WidgetTree->ConstructWidget<UScaleBox>(); ImageScale->SetStretch(EStretch::ScaleToFill); RegionImageSize->SetContent(ImageScale);
-		RegionImage=WidgetTree->ConstructWidget<UImage>(); ImageScale->SetContent(RegionImage);
-		RegionNameText=PDStationUI::AddText(*WidgetTree,*MapBody,Theme,FText::GetEmpty(),TEXT("Text_RegionName"));
-		RegionNameText->SetAutoWrapText(false); RegionNameText->SetTextOverflowPolicy(ETextOverflowPolicy::Ellipsis);
-		StatusText = PDStationUI::AddText(*WidgetTree, *MapBody, Theme, FText::GetEmpty(), TEXT("Text_Status"));
-		MemberList = WidgetTree->ConstructWidget<UVerticalBox>();
-		MapBody->AddChild(MemberList);
-		ReadyHintText=PDStationUI::AddText(*WidgetTree,*MapBody,Theme,FText::GetEmpty(),TEXT("Text_Hint"),false,true);
-		NoticeText=PDStationUI::AddText(*WidgetTree,*MapBody,Theme,FText::GetEmpty(),TEXT("Text_Notice"),false,true);
-
-		// 출격 진행 배너(S04 정거장 쪽)
-		Banner = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("Border_Window"));
-		UOverlaySlot* BannerSlot = Root->AddChildToOverlay(Banner);
-		BannerSlot->SetHorizontalAlignment(HAlign_Center);
-		BannerSlot->SetVerticalAlignment(VAlign_Top);
-		BannerSlot->SetPadding(FMargin(0.f, 140.f, 0.f, 0.f));
-		UVerticalBox* BannerBody = WidgetTree->ConstructWidget<UVerticalBox>();
-		Banner->SetContent(BannerBody);
-		BannerText = PDStationUI::AddText(*WidgetTree, *BannerBody, Theme, FText::GetEmpty(), TEXT("Text_Title"), true);
-		Banner->SetVisibility(ESlateVisibility::Collapsed);
-	}
+	PDUIAuthored::Install(*this,TEXT("/Game/PADO/UI/Station/WBP_StationHUD.WBP_StationHUD_C"));
+#define PD_STATION_BIND(Name,Type) Name=PDUIAuthored::Find<Type>(*this,TEXT(#Name))
+	PD_STATION_BIND(StatusText,UCommonTextBlock);
+	PD_STATION_BIND(ReadyHintText,UCommonTextBlock);
+	PD_STATION_BIND(NoticeText,UCommonTextBlock);
+	PD_STATION_BIND(RegionNameText,UCommonTextBlock);
+	PD_STATION_BIND(RegionImage,UImage);
+	PD_STATION_BIND(RegionImageSize,USizeBox);
+	PD_STATION_BIND(MemberList,UVerticalBox);
+	PD_STATION_BIND(MemberTemplate,UCommonTextBlock);
+	PD_STATION_BIND(Banner,UBorder);
+	PD_STATION_BIND(BannerText,UCommonTextBlock);
+#undef PD_STATION_BIND
+	// Keep the existing configurable common HUD class; its layout slot belongs to this WBP.
+	auto* Common=GetWidgetFromName(TEXT("CommonHUD"));
+	const auto Configured=GetDefault<UPDUISettings>()->RaidHUDClass.LoadSynchronous();
+	if (Configured && Common && !Common->IsA(Configured))
+		if (auto* SlotHost=PDUIAuthored::Find<UNamedSlot>(*this,TEXT("CommonHUDSlot")))
+			SlotHost->SetContent(CreateWidget<UCommonActivatableWidget>(this,Configured));
 	return Super::RebuildWidget();
 }
 
@@ -178,7 +148,7 @@ void UPDStationHUDWidget::Refresh()
 		NoticeText->SetText(ViewModel->GetNoticeText());
 		NoticeText->SetVisibility(ViewModel->GetNoticeText().IsEmpty()?ESlateVisibility::Collapsed:ESlateVisibility::HitTestInvisible);
 	}
-	PDStationUI::FillMembers(*WidgetTree, *MemberList, Theme, ViewModel->GetMembers(), ViewModel->IsExitVoteActive());
+	PDStationUI::FillMembers(*this,*MemberList,Theme,ViewModel->GetMembers(),MemberTemplate,ViewModel->IsExitVoteActive());
 	OpenExitVoteOnce();
 
 	const EPDStationPhase Phase = ViewModel->GetPhase();

@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "phase": "A/B/C",
+  "phase": "A/B/C/D",
   "title": "게임 UI 디자인 편집 목록",
   "baseline_commit": "5477895d3a404f9aaabec0666aac17190f0311fa",
   "scope": {
@@ -18,13 +18,25 @@
     "new_widget_blueprint_limit": 7,
     "new_runtime_viewmodels": 0,
     "new_style_assets": 0,
-    "scope_change_rule": "아래 신규 목록 밖의 WBP나 새 기능은 자동 추가하지 않는다. 재사용으로 줄일 수는 있으며 추가가 필요하면 근거와 범위를 먼저 설명한다."
+    "scope_change_rule": "아래 신규 목록 밖의 WBP나 새 기능은 자동 추가하지 않는다. 재사용으로 줄일 수는 있으며 추가가 필요하면 근거와 범위를 먼저 설명한다.",
+    "approved_exceptions": [
+      {
+        "file": "Config/DefaultGame.ini",
+        "change": "CommonCookAssets에 D단계 WBP 7개 등록만 추가",
+        "authorization": "사용자: UI 에셋 7개 패키징 등록 허용",
+        "other_non_ui_code_changes": 0
+      }
+    ]
   },
   "current_inventory": {
-    "real_widget_blueprints": 60,
+    "real_widget_blueprints": 67,
     "compatibility_redirector_packages": 6,
     "new_assets_created_in_A": 0,
-    "assets_modified_in_A": 0
+    "assets_modified_in_A": 0,
+    "baseline_original_widget_blueprints": 60,
+    "new_assets_created_in_D": 7,
+    "existing_assets_modified_in_D": 0,
+    "catalog_note": "existing_widget_blueprints는 A단계부터 보존한 원본 60개이며 개수는 현재 값이다. 달라진 항목은 A단계 값을 별도 보존한다. D단계 신규 7개의 경로·현재 개수는 planned_new_assets에 기록한다."
   },
   "style_ownership": [
     {
@@ -380,7 +392,7 @@
         "file": "Source/PADO/UI/PDUISubsystem.cpp",
         "anchor": "Settings->StationHUDClass.LoadSynchronous"
       },
-      "current_renderer": "기본 PDStationHUDWidget C++ 틀 안에 기존 WBP_RaidHUD를 합성",
+      "current_renderer": "WBP_StationHUD가 고유 패널/배너/참가자 원형과 기존 WBP_RaidHUD 합성을 소유. UI 생성 기본 경로도 이 WBP 인스턴스를 사용한다.",
       "preparation_stage": "D",
       "existing_layouts": [
         "/Game/PADO/UI/Raid/WBP_RaidHUD"
@@ -401,7 +413,7 @@
         "file": "Source/PADO/UI/PDUISubsystem.cpp",
         "anchor": "StationPrepClass.LoadSynchronous"
       },
-      "current_renderer": "PDStationPrepWidget / PDStationExitVoteWidget 및 PDStationChoiceButton의 C++ 구성",
+      "current_renderer": "기존 PDStationPrepWidget / PDStationExitVoteWidget이 동일 WBP_StationPreparationView를 실제 자식 인스턴스로 사용한다. 대표/목록 카드는 WBP_StationRegionChoice를 공유한다.",
       "preparation_stage": "D",
       "existing_layouts": [
         "/Game/PADO/UI/Common/WBP_PDButton"
@@ -433,7 +445,7 @@
         "file": "Source/PADO/UI/Loading/PDLoadingScreenSubsystem.cpp",
         "anchor": "LoadingScreenClass.LoadSynchronous"
       },
-      "current_renderer": "기본 PDLoadingScreenWidget, GameInstance 소유",
+      "current_renderer": "기존 PDLoadingScreenSubsystem의 GameInstance 소유 수명과 목적지 설정을 유지하며 WBP_LoadingScreen 인스턴스를 사용한다.",
       "preparation_stage": "D",
       "existing_layouts": [],
       "data_owner": "PDLoadingScreenSubsystem이 제공하는 목적지·진행 상태",
@@ -452,7 +464,7 @@
         "file": "Source/PADO/UI/PDUISubsystem.cpp",
         "anchor": "Settings->RaidLoadingClass.LoadSynchronous"
       },
-      "current_renderer": "PDUISettings.RaidLoadingClass가 비면 PDRaidLoadingWidget",
+      "current_renderer": "WBP_RaidLoading 인스턴스가 기존 레이드 대기/저장 대기·실패 문구를 표시한다. 구독/재시도·나가기 요청은 기존 호스트 코드다.",
       "preparation_stage": "D",
       "existing_layouts": [],
       "data_owner": "기존 RaidGameState 구독 및 UI 결과 처리",
@@ -471,7 +483,7 @@
         "file": "Source/PADO/UI/PDUISubsystem.cpp",
         "anchor": "CreateWidget<UPDSaveStatusWidget>"
       },
-      "current_renderer": "PDUI 서브시스템이 네이티브 PDSaveStatusWidget을 직접 생성",
+      "current_renderer": "UI 서브시스템이 WBP_SaveStatus 인스턴스를 생성한다. 기존 PDSaveStatusViewModel 폴링과 입력을 받지 않는 수명은 유지한다.",
       "preparation_stage": "D",
       "existing_layouts": [],
       "data_owner": "PDSaveStatusViewModel",
@@ -490,7 +502,7 @@
         "file": "Source/PADO/UI/PDUISubsystem.cpp",
         "anchor": "UPDMapScreenWidget::StaticClass()"
       },
-      "current_renderer": "네이티브 PDMapScreenWidget이 지도/탭/의뢰 목록을 NativePaint로 그림",
+      "current_renderer": "WBP_MapScreen이 탭/선택 표시/의뢰 스크롤/빈 상태/안내/주변 틀을 소유한다. 지도 이미지·격자·내 위치·핑만 C++ NativePaint가 실제 MapViewport 영역 안에 그린다.",
       "preparation_stage": "D",
       "existing_layouts": [],
       "data_owner": "기존 지도 좌표/핑 입력과 서비스 의뢰 읽기",
@@ -543,11 +555,12 @@
     },
     {
       "asset": "/Game/PADO/UI/FrontEnd/WBP_FrontEnd",
-      "authored_widget_count": 0,
+      "authored_widget_count": 114,
       "route_ids": [
         "frontend"
       ],
-      "role": "listed_editor_source"
+      "role": "listed_editor_source",
+      "baseline_A_authored_widget_count": 0
     },
     {
       "asset": "/Game/PADO/UI/HUD/WBP_PerformanceOverlay",
@@ -591,13 +604,14 @@
     },
     {
       "asset": "/Game/PADO/UI/Inventory/WBP_InventoryItem",
-      "authored_widget_count": 7,
+      "authored_widget_count": 8,
       "route_ids": [
         "inventory",
         "item_details",
         "npc_inventory"
       ],
-      "role": "listed_editor_source"
+      "role": "listed_editor_source",
+      "baseline_A_authored_widget_count": 7
     },
     {
       "asset": "/Game/PADO/UI/Inventory/WBP_InventoryScreen",
@@ -626,11 +640,12 @@
     },
     {
       "asset": "/Game/PADO/UI/Inventory/WBP_ItemActionMenu",
-      "authored_widget_count": 12,
+      "authored_widget_count": 27,
       "route_ids": [
         "item_details"
       ],
-      "role": "listed_editor_source"
+      "role": "listed_editor_source",
+      "baseline_A_authored_widget_count": 12
     },
     {
       "asset": "/Game/PADO/UI/Inventory/WBP_ItemTooltip",
@@ -1018,49 +1033,63 @@
       "asset": "/Game/PADO/UI/Station/WBP_StationHUD",
       "kind": "screen",
       "host": "/Script/PADO.PDStationHUDWidget",
-      "reason": "현재 정거장 고유 틀의 편집 원본이 없다. 기존 RaidHUD는 그대로 합성한다."
+      "reason": "현재 정거장 고유 틀의 편집 원본이 없다. 기존 RaidHUD는 그대로 합성한다.",
+      "implementation_status": "authored_in_D",
+      "authored_widget_count": 20
     },
     {
       "id": "station_preparation",
       "asset": "/Game/PADO/UI/Station/WBP_StationPreparationView",
       "kind": "shared_view",
       "host": "PDStationPrepWidget / PDStationExitVoteWidget의 실제 자식 뷰",
-      "reason": "두 기존 호스트가 준비/투표 공통 틀과 부품을 공유한다. 별도 준비/투표 루트 WBP 두 개를 만들지 않는다."
+      "reason": "두 기존 호스트가 준비/투표 공통 틀과 부품을 공유한다. 별도 준비/투표 루트 WBP 두 개를 만들지 않는다.",
+      "implementation_status": "authored_in_D",
+      "authored_widget_count": 67
     },
     {
       "id": "station_region_choice",
       "asset": "/Game/PADO/UI/Station/WBP_StationRegionChoice",
       "kind": "repeated_component",
       "host": "/Script/PADO.PDStationChoiceButton",
-      "reason": "현재 지역 카드 구성은 C++에만 있다. 지역 대표 카드와 선택 목록에 같은 부품을 반복 사용한다."
+      "reason": "현재 지역 카드 구성은 C++에만 있다. 지역 대표 카드와 선택 목록에 같은 부품을 반복 사용한다.",
+      "implementation_status": "authored_in_D",
+      "authored_widget_count": 7
     },
     {
       "id": "loading",
       "asset": "/Game/PADO/UI/Loading/WBP_LoadingScreen",
       "kind": "screen",
       "host": "/Script/PADO.PDLoadingScreenWidget",
-      "reason": "시작/맵 이동 로딩 틀의 편집 원본이 없다. 모든 목적지가 같은 화면을 사용한다."
+      "reason": "시작/맵 이동 로딩 틀의 편집 원본이 없다. 모든 목적지가 같은 화면을 사용한다.",
+      "implementation_status": "authored_in_D",
+      "authored_widget_count": 10
     },
     {
       "id": "raid_wait",
       "asset": "/Game/PADO/UI/Raid/WBP_RaidLoading",
       "kind": "screen",
       "host": "/Script/PADO.PDRaidLoadingWidget",
-      "reason": "게임 월드의 참가자 대기/실패 입력을 가진 별도 호스트다. 일반 로딩과 공통 스타일을 사용한다."
+      "reason": "게임 월드의 참가자 대기/실패 입력을 가진 별도 호스트다. 일반 로딩과 공통 스타일을 사용한다.",
+      "implementation_status": "authored_in_D",
+      "authored_widget_count": 6
     },
     {
       "id": "save_status",
       "asset": "/Game/PADO/UI/Save/WBP_SaveStatus",
       "kind": "screen",
       "host": "/Script/PADO.PDSaveStatusWidget",
-      "reason": "저장 안내의 위치/글자/배경이 C++에만 있다. 모든 저장 상태가 같은 화면을 사용한다."
+      "reason": "저장 안내의 위치/글자/배경이 C++에만 있다. 모든 저장 상태가 같은 화면을 사용한다.",
+      "implementation_status": "authored_in_D",
+      "authored_widget_count": 3
     },
     {
       "id": "map",
       "asset": "/Game/PADO/UI/Map/WBP_MapScreen",
       "kind": "screen",
       "host": "/Script/PADO.PDMapScreenWidget",
-      "reason": "지도 탭/의뢰 목록/안내 틀의 편집 원본이 없다. 지도 동적 렌더러와 좌표 처리는 기존 코드를 유지한다."
+      "reason": "지도 탭/의뢰 목록/안내 틀의 편집 원본이 없다. 지도 동적 렌더러와 좌표 처리는 기존 코드를 유지한다.",
+      "implementation_status": "authored_in_D",
+      "authored_widget_count": 28
     }
   ],
   "not_primary_design_targets": [
@@ -1186,7 +1215,86 @@
         "raid_wait",
         "save_status",
         "map"
-      ]
+      ],
+      "implementation": {
+        "assets": [
+          {
+            "asset": "/Game/PADO/UI/Station/WBP_StationRegionChoice",
+            "authored_widget_count": 7
+          },
+          {
+            "asset": "/Game/PADO/UI/Station/WBP_StationPreparationView",
+            "authored_widget_count": 67
+          },
+          {
+            "asset": "/Game/PADO/UI/Station/WBP_StationHUD",
+            "authored_widget_count": 20
+          },
+          {
+            "asset": "/Game/PADO/UI/Loading/WBP_LoadingScreen",
+            "authored_widget_count": 10
+          },
+          {
+            "asset": "/Game/PADO/UI/Raid/WBP_RaidLoading",
+            "authored_widget_count": 6
+          },
+          {
+            "asset": "/Game/PADO/UI/Save/WBP_SaveStatus",
+            "authored_widget_count": 3
+          },
+          {
+            "asset": "/Game/PADO/UI/Map/WBP_MapScreen",
+            "authored_widget_count": 28
+          }
+        ],
+        "reuse": "기존 WBP_RaidHUD / WBP_PDButton / BP_PDSettingsAccentButtonStyle / String Table / 지역 이미지·지도 데이터를 사용했다. 별도 준비·투표 WBP나 상태별 저장/로딩 WBP를 늘리지 않았다. 신규 스타일 에셋/뷰모델은 0개다.",
+        "editing": {
+          "station_hud": "WBP_StationHUD: Size_StationPanel / Border_StationPanel / RegionImageSize / Banner, 숨긴 Panel_Prototypes.MemberTemplate. CommonHUDSlot 안의 기존 RaidHUD는 전투 HUD와 공통이다.",
+          "preparation_vote": "WBP_StationPreparationView: Switcher_Pages의 준비/투표 상태, Size_Preparation / Size_Vote, RegionPickerPanel / Size_Picker. PrepMemberTemplate / VoteMemberTemplate / RegionCardTemplate은 반복 목록 원형이다.",
+          "region_card": "WBP_StationRegionChoice: Outline / Art / Border_Shade / TitleText / SubtitleText. 확정 상태 해제는 저장된 기본 외곽 색으로 복원한다. 실제 지역 이미지/문구는 데이터다.",
+          "loading": "WBP_LoadingScreen: Image_Background / Size_LoadingPanel / Border_Window / Size_Throbber / TitleText / Text_Sub. 기존 기본 외형을 옮겼으며 시각 디자인은 아직 결정하지 않았다.",
+          "raid_wait": "WBP_RaidLoading: Border_Window / Text_Title / StatusText / Text_Hint. 기존 저장 실패 확인창은 재사용한다.",
+          "save_status": "WBP_SaveStatus: Panel의 위치/여백/배경, Label의 글꼴. 상태 문구·표시·상태색은 기존 VM/공통 테마를 따른다.",
+          "map": "WBP_MapScreen: BodySwitcher / MapViewport / 탭 버튼과 Selected_*Tab / QuestScrollBox / QuestList / Text_Hint. QuestEntryTemplate / ObjectiveTemplate은 목록 원형이다. Class Defaults의 Rendering 값은 핑 글꼴·크기/그림자·격자 간격·맞춤 비율이다."
+        },
+        "runtime_selection": "설정된 사용자 클래스가 있으면 우선하며, 비어 있는 정거장 HUD/레이드 대기/일반 로딩 기본 경로와 직접 생성하던 지도/저장 표시는 새 WBP 클래스를 실제로 생성한다. 직접 네이티브 클래스를 쓰는 호환 경로도 같은 저장 트리를 사용한다.",
+        "prototypes": "UMG 자식은 시각 부모가 아닌 WidgetTree에 속하므로 단일 컨테이너만 복사하면 자식을 공유할 수 있다. 부모 슬롯을 분리하고 필요한 가지를 독립 트리로 복사·초기화한다. 원본 루트/슬롯은 즉시 복원하며 추가 행의 트리는 행 수명에 따라 수거된다. 프런트엔드 방 목록에도 같은 보호를 적용했다.",
+        "preserved": "정거장 VM, 준비/지역/출격/종료 투표의 권한·서버 요청, 로딩 수명, 저장/재시도, 지도 보정·핑 서버 판정은 수정하지 않았다. 기존 UI 코드가 처리하던 표시 계산은 유지한다.",
+        "scope_exception": "승인받은 Config/DefaultGame.ini CommonCookAssets 7줄만 추가했다. UI 밖 실행 코드/게임 규칙/코어/서버/저장/플러그인 변경은 없다.",
+        "local_verification": "Saved/UIStyleAudit/2026-10-31/DesignPreparationD/verification.json",
+        "validation": {
+          "build": "PADOEditor Win64 Development -Module=PADO -gather succeeded",
+          "full_automation": {
+            "succeeded": 102,
+            "succeededWithWarnings": 14,
+            "failed": 0,
+            "notRun": 0
+          },
+          "full_automation_total": 116,
+          "final_subset_after_save_refresh_fix": {
+            "succeeded": 8,
+            "succeededWithWarnings": 0,
+            "failed": 0,
+            "notRun": 0
+          },
+          "subset_note": "마지막 저장 표시 갱신 보완 뒤 D단계 6개와 저장 관련 2개를 재검사했다. 전체 116개에 포함된 항목이므로 124개로 합산하지 않는다.",
+          "asset_evidence": "Saved/UIStyleAudit/2026-10-31/DesignPreparationD/AssetVerification.json",
+          "fresh_asset_compile": "새 에디터에서 신규 WBP 7개를 다시 로드·컴파일했다. 필수 바인딩/중복 위젯 ID/컴파일 오류 0개. 총 WBP 67개, 리다이렉터 패키지 6개, 기존 60개 개수 보존.",
+          "asset_commandlet": "exit 0; 0 errors, 2 normal startup warnings (optional MetaHuman, disabled Steam)",
+          "npc_composition_cases_unchanged": 22,
+          "cooking_roots": "허용된 7개 CommonCookAssets가 실제 GetCookPackages 결과에 포함되고 로드되는지 자동 검사했다. 전체 Shipping 패키징을 실행한 결과는 아니다.",
+          "warnings": "전체 검사 중 14개가 경고를 포함했다. 테스트용 빈 메시/소켓, 기존 번역 키 누락, 도구 메타데이터/프레임 시간 경고, 의도한 요청 시간초과다. SharedPreparation의 GC 경고는 앞선 TradeInventoryPanel의 PDTestWorld_0 정리에서 발생하며 최종 단독 8개 재검사는 경고 0개다.",
+          "manual_checks": [
+            "실제 게임에서 준비/투표/지역 선택을 호스트와 참가자로 열고 재열기·닫기·준비 해제를 확인한다.",
+            "맵 이동 시 일반 로딩과 레이드 대기가 표시되고 정상 종료되는지 확인한다.",
+            "저장 중/성공/실패/재시도 및 숨김 전환을 실제 저장 흐름으로 확인한다.",
+            "지도 탭/퀘스트 스크롤/확대·이동·핑을 해상도와 UI 배율별로 확인한다.",
+            "키보드·패드 포커스와 실제 글꼴/한글/대비를 확인한다. 이번 단계는 외형 편집 위치를 옮기는 작업이며 최종 스타일 선정은 아니다.",
+            "실제 Shipping 쿠킹·실행과 별도 네트워크 클라이언트/Steam 환경은 아직 검증하지 않았다."
+          ],
+          "local_verification": "Saved/UIStyleAudit/2026-10-31/DesignPreparationD/verification.json"
+        }
+      }
     },
     {
       "stage": "E",
@@ -1206,7 +1314,9 @@
       "reason": "후속 새 화면 클래스 선택과 CommonCookAssets 패키지 등록 검토가 필요하다. 현행 UI 클래스 선택과 공통 쿠킹 목록이 여기에 있다.",
       "changed_in_A": false,
       "changed_in_C": false,
-      "C_result": "동일한 기존 WBP_FrontEnd 경로와 설정을 사용하므로 C단계에는 설정 수정이 필요하지 않았다."
+      "C_result": "동일한 기존 WBP_FrontEnd 경로와 설정을 사용하므로 C단계에는 설정 수정이 필요하지 않았다.",
+      "changed_in_D": true,
+      "D_result": "사용자 별도 허용에 따라 신규 UI 7개의 CommonCookAssets 등록만 추가했다. 기존 클래스 선택 설정/그 외 설정은 보존했다."
     },
     {
       "file": "Source/PADO/Character/PDPlayerController.cpp",
@@ -1228,6 +1338,39 @@
       "Source의 생성 경로와 에디터 기본값/원본 에셋을 검사했다. 모든 화면을 실제 플레이로 연 검증은 F단계다.",
       "패키지 참조 수 0은 미사용 증거가 아니다. 설정과 C++ 기본 경로를 함께 확인하며 조건부 경로는 보존한다.",
       "신규 목록은 후속 디자인 편집 원본의 허용 목록이며 A단계에 생성한 에셋이 아니다."
-    ]
+    ],
+    "latest_phase": "D",
+    "D": {
+      "build": "PADOEditor Win64 Development -Module=PADO -gather succeeded",
+      "full_automation": {
+        "succeeded": 102,
+        "succeededWithWarnings": 14,
+        "failed": 0,
+        "notRun": 0
+      },
+      "full_automation_total": 116,
+      "final_subset_after_save_refresh_fix": {
+        "succeeded": 8,
+        "succeededWithWarnings": 0,
+        "failed": 0,
+        "notRun": 0
+      },
+      "subset_note": "마지막 저장 표시 갱신 보완 뒤 D단계 6개와 저장 관련 2개를 재검사했다. 전체 116개에 포함된 항목이므로 124개로 합산하지 않는다.",
+      "asset_evidence": "Saved/UIStyleAudit/2026-10-31/DesignPreparationD/AssetVerification.json",
+      "fresh_asset_compile": "새 에디터에서 신규 WBP 7개를 다시 로드·컴파일했다. 필수 바인딩/중복 위젯 ID/컴파일 오류 0개. 총 WBP 67개, 리다이렉터 패키지 6개, 기존 60개 개수 보존.",
+      "asset_commandlet": "exit 0; 0 errors, 2 normal startup warnings (optional MetaHuman, disabled Steam)",
+      "npc_composition_cases_unchanged": 22,
+      "cooking_roots": "허용된 7개 CommonCookAssets가 실제 GetCookPackages 결과에 포함되고 로드되는지 자동 검사했다. 전체 Shipping 패키징을 실행한 결과는 아니다.",
+      "warnings": "전체 검사 중 14개가 경고를 포함했다. 테스트용 빈 메시/소켓, 기존 번역 키 누락, 도구 메타데이터/프레임 시간 경고, 의도한 요청 시간초과다. SharedPreparation의 GC 경고는 앞선 TradeInventoryPanel의 PDTestWorld_0 정리에서 발생하며 최종 단독 8개 재검사는 경고 0개다.",
+      "manual_checks": [
+        "실제 게임에서 준비/투표/지역 선택을 호스트와 참가자로 열고 재열기·닫기·준비 해제를 확인한다.",
+        "맵 이동 시 일반 로딩과 레이드 대기가 표시되고 정상 종료되는지 확인한다.",
+        "저장 중/성공/실패/재시도 및 숨김 전환을 실제 저장 흐름으로 확인한다.",
+        "지도 탭/퀘스트 스크롤/확대·이동·핑을 해상도와 UI 배율별로 확인한다.",
+        "키보드·패드 포커스와 실제 글꼴/한글/대비를 확인한다. 이번 단계는 외형 편집 위치를 옮기는 작업이며 최종 스타일 선정은 아니다.",
+        "실제 Shipping 쿠킹·실행과 별도 네트워크 클라이언트/Steam 환경은 아직 검증하지 않았다."
+      ],
+      "local_verification": "Saved/UIStyleAudit/2026-10-31/DesignPreparationD/verification.json"
+    }
   }
 }

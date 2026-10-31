@@ -4,15 +4,9 @@
 
 #include "Blueprint/WidgetTree.h"
 #include "CommonTextBlock.h"
-#include "Components/Border.h"
-#include "Components/HorizontalBox.h"
-#include "Components/HorizontalBoxSlot.h"
-#include "Components/Image.h"
-#include "Components/Overlay.h"
-#include "Components/OverlaySlot.h"
-#include "Components/SizeBox.h"
+#include "UI/Common/PDUIAuthoredLayout.h"
+#include "UI/Station/PDStationPreparationView.h"
 #include "Components/VerticalBox.h"
-#include "Components/VerticalBoxSlot.h"
 #include "Engine/LocalPlayer.h"
 #include "UI/Common/PDButtonBase.h"
 #include "UI/Common/PDUITheme.h"
@@ -27,8 +21,6 @@
 
 namespace PDStationPrepWidget
 {
-	const TCHAR* const DefaultButtonClass = TEXT("/Game/PADO/UI/Common/WBP_PDButton.WBP_PDButton_C");
-	constexpr float WindowWidth = 680.f;
 	/** 남은 시간 표시를 다시 쓰는 주기(초)다. */
 	constexpr float CountdownInterval = 0.25f;
 
@@ -57,91 +49,14 @@ UPDStationPrepWidget::UPDStationPrepWidget(const FObjectInitializer& ObjectIniti
 
 TSharedRef<SWidget> UPDStationPrepWidget::RebuildWidget()
 {
-	if (!IsExitVoteView() && !WidgetTree->RootWidget) BuildPreparationLayout();
-	if (!WidgetTree->RootWidget)
+	if (!PreparationView)
 	{
-		const UPDUITheme& Theme = *UPDUITheme::Resolve(this);
-		UOverlay* Root = WidgetTree->ConstructWidget<UOverlay>();
-		WidgetTree->RootWidget = Root;
-
-		UImage* Dim = WidgetTree->ConstructWidget<UImage>(UImage::StaticClass(), TEXT("Image_Dim"));
-		Dim->SetColorAndOpacity(Theme.Dim);
-		UOverlaySlot* DimSlot = Root->AddChildToOverlay(Dim);
-		DimSlot->SetHorizontalAlignment(HAlign_Fill);
-		DimSlot->SetVerticalAlignment(VAlign_Fill);
-
-		USizeBox* WindowSize = WidgetTree->ConstructWidget<USizeBox>();
-		WindowSize->SetWidthOverride(PDStationPrepWidget::WindowWidth);
-		UOverlaySlot* WindowSlot = Root->AddChildToOverlay(WindowSize);
-		WindowSlot->SetHorizontalAlignment(HAlign_Center);
-		WindowSlot->SetVerticalAlignment(VAlign_Center);
-
-		UBorder* Window = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("Border_Window"));
-		Window->SetPadding(Theme.PanelPadding);
-		WindowSize->AddChild(Window);
-
-		UVerticalBox* Body = WidgetTree->ConstructWidget<UVerticalBox>();
-		Window->AddChild(Body);
-		PDStationUI::AddText(*WidgetTree, *Body, Theme, UPDStationViewModel::Text(IsExitVoteView() ? TEXT("Station.Vote.Title") : TEXT("Station.Prep.Title")), TEXT("Text_Title"), true);
-		const float TextWidth = PDStationPrepWidget::WindowWidth - Theme.PanelPadding.Left - Theme.PanelPadding.Right;
-		if (IsExitVoteView())
-		{
-			UCommonTextBlock* Hint = PDStationUI::AddText(*WidgetTree, *Body, Theme,
-				UPDStationViewModel::Text(TEXT("Station.Vote.Hint")), TEXT("Text_Hint"), false, true);
-			Hint->SetWrapTextAt(TextWidth);
-		}
-		StatusText = PDStationUI::AddText(*WidgetTree, *Body, Theme, FText::GetEmpty(), TEXT("Text_Status"));
-		StatusText->SetWrapTextAt(TextWidth);
-		MemberList = WidgetTree->ConstructWidget<UVerticalBox>();
-		Body->AddChildToVerticalBox(MemberList)->SetPadding(FMargin(0.f, 8.f, 0.f, 8.f));
-		NoticeText = PDStationUI::AddText(*WidgetTree, *Body, Theme, FText::GetEmpty(), TEXT("Text_Notice"));
-		NoticeText->SetWrapTextAt(TextWidth);
-
-		// 확인 쪽 버튼을 왼쪽, 닫기를 오른쪽에 둔다.
-		UHorizontalBox* Buttons = WidgetTree->ConstructWidget<UHorizontalBox>();
-		Body->AddChildToVerticalBox(Buttons)->SetPadding(FMargin(0.f, 16.f, 0.f, 0.f));
-		if (IsExitVoteView())
-		{
-			AgreeButton = AddButton(*Buttons, UPDStationViewModel::Text(TEXT("Station.Vote.Agree")), true);
-			DisagreeButton = AddButton(*Buttons, UPDStationViewModel::Text(TEXT("Station.Vote.Disagree")), false);
-			HostVoteButton = AddButton(*Buttons, UPDStationViewModel::Text(TEXT("Station.Vote.Start")), false);
-			if (AgreeButton) AgreeButton->OnClicked().AddUObject(this, &ThisClass::HandleAgreeClicked);
-			if (DisagreeButton) DisagreeButton->OnClicked().AddUObject(this, &ThisClass::HandleDisagreeClicked);
-			if (HostVoteButton) HostVoteButton->OnClicked().AddUObject(this, &ThisClass::HandleHostVoteClicked);
-		}
-		else
-		{
-			ReadyButton = AddButton(*Buttons, UPDStationViewModel::Text(TEXT("Station.Button.Ready")), true);
-			VoteEntryButton = AddButton(*Buttons, UPDStationViewModel::Text(TEXT("Station.Vote.Start")), false);
-			StartButton = AddButton(*Buttons, UPDStationViewModel::Text(TEXT("Station.Button.Start")), false);
-			if (ReadyButton) ReadyButton->OnClicked().AddUObject(this, &ThisClass::HandleReadyClicked);
-			if (VoteEntryButton) VoteEntryButton->OnClicked().AddUObject(this, &ThisClass::HandleVoteEntryClicked);
-			if (StartButton) StartButton->OnClicked().AddUObject(this, &ThisClass::HandleStartClicked);
-		}
-		CloseButton = AddButton(*Buttons, UPDStationViewModel::Text(TEXT("Station.Button.Close")), false);
-		if (CloseButton) CloseButton->OnClicked().AddUObject(this, &ThisClass::HandleCloseClicked);
+		const auto Class=LoadClass<UPDStationPreparationView>(nullptr,TEXT("/Game/PADO/UI/Station/WBP_StationPreparationView.WBP_StationPreparationView_C"));
+		if (Class) PreparationView=CreateWidget<UPDStationPreparationView>(this,Class);
+		if (PreparationView) WidgetTree->RootWidget=PreparationView;
+		BuildPreparationLayout();
 	}
 	return Super::RebuildWidget();
-}
-
-UPDButtonBase* UPDStationPrepWidget::AddButton(UHorizontalBox& Row, const FText& Label, bool bFirst)
-{
-	if (!ButtonClass)
-	{
-		ButtonClass = LoadClass<UPDButtonBase>(nullptr, PDStationPrepWidget::DefaultButtonClass);
-	}
-	if (!ButtonClass)
-	{
-		return nullptr;
-	}
-
-	UPDButtonBase* Button = CreateWidget<UPDButtonBase>(this, ButtonClass);
-	Button->SetButtonText(Label);
-	if (UHorizontalBoxSlot* ButtonSlot = Row.AddChildToHorizontalBox(Button))
-	{
-		ButtonSlot->SetPadding(FMargin(bFirst ? 0.f : 12.f, 0.f, 0.f, 0.f));
-	}
-	return Button;
 }
 
 void UPDStationPrepWidget::NativeConstruct()
@@ -232,12 +147,12 @@ void UPDStationPrepWidget::Refresh(const bool bRebuildMembers)
 		return;
 	}
 
-	const UPDUITheme& Theme = *UPDUITheme::Resolve(this);
+	const UPDUITheme& Theme = *UPDUITheme::Resolve(PreparationView.Get());
 	StatusText->SetText(IsExitVoteView() ? ViewModel->GetExitVoteStatusText() : ViewModel->GetStatusText());
 	if (bRebuildMembers)
 	{
-		if (IsExitVoteView()) PDStationUI::FillMembers(*WidgetTree, *MemberList, Theme, ViewModel->GetMembers(),
-			ViewModel->GetExitVoteState() != EPDStationExitVoteState::Idle);
+		if (IsExitVoteView()) PDStationUI::FillMembers(*PreparationView,*MemberList,Theme,ViewModel->GetMembers(),MemberTemplate,
+			ViewModel->GetExitVoteState()!=EPDStationExitVoteState::Idle);
 		else FillPreparationMembers();
 	}
 

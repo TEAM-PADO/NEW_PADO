@@ -24,6 +24,7 @@
 #include "UI/Map/PDMapScreenWidget.h"
 #include "UI/NPC/Service/PDServiceViewModel.h"
 #include "UI/PDUISettings.h"
+#include "Components/Button.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDMapQuestTabsTest, "PADO.UI.Map.QuestTabs",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -105,7 +106,7 @@ bool FPDMapQuestTabsTest::RunTest(const FString&)
 		Screen->NativeOnMouseButtonDown(Geometry, FPointerEvent(0, Position, Position,
 			{EKeys::LeftMouseButton}, EKeys::LeftMouseButton, 0.f, FModifierKeysState()));
 	};
-	Click({220, 40});
+	Screen->Button_QuestTab->OnClicked.Broadcast();
 	TestTrue(TEXT("Quest tab works even without a map asset"), Screen->bQuestTab);
 	TestEqual(TEXT("Quest tab reads the owning player's accepted quests"), Screen->QuestEntries.Num(), 1);
 	Click({800, 450});
@@ -114,7 +115,7 @@ bool FPDMapQuestTabsTest::RunTest(const FString&)
 	Screen->NativeOnMouseWheel(Geometry, FPointerEvent(0, FVector2D(800, 450), FVector2D(800, 450),
 		TSet<FKey>(), EKeys::Invalid, 2.f, FModifierKeysState()));
 	TestEqual(TEXT("Quest scrolling does not zoom the map"), Screen->GetZoom(), Zoom);
-	Click({80, 40});
+	Screen->Button_MapTab->OnClicked.Broadcast();
 	TestFalse(TEXT("Map tab restores map view"), Screen->bQuestTab);
 	TestFalse(TEXT("Tab selection does not start a map drag"), Screen->bDragging);
 	const UPDMapData* CityMap = LoadObject<UPDMapData>(nullptr, TEXT("/Game/PADO/UI/Map/DA_Map_RuinedCity.DA_Map_RuinedCity"));
