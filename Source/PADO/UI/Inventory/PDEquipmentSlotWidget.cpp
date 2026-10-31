@@ -71,27 +71,39 @@ void UPDEquipmentSlotWidget::NativePreConstruct()
 {
 	CaptureAuthoredAppearance();
 	Super::NativePreConstruct();
-	if (!bApplyUITheme || PDInventoryUI::GetPresentation(this).bPreserveAuthoredLayout)
+	if (!bApplyUITheme)
 	{
 		RefreshLabelColor();
 		return;
 	}
 	const UPDUITheme& Theme = PDInventoryUI::GetTheme(this);
-	FSlateBrush CellBrush;
-	CellBrush.DrawAs = ESlateBrushDrawType::RoundedBox;
-	CellBrush.OutlineSettings.RoundingType = ESlateBrushRoundingType::FixedRadius;
-	CellBrush.OutlineSettings.CornerRadii = FVector4(2);
-	CellBrush.OutlineSettings.Width = 1;
-	CellBrush.OutlineSettings.Color = Theme.Line;
-	Border_Slot->SetBrush(CellBrush);
-	RestoreSlotColor();
-	if (Text_SlotName)
+	if (PDInventoryUI::GetPresentation(this).bPreserveAuthoredLayout)
 	{
-		auto Font = Text_SlotName->GetFont();
-		Font.Size = PDInventoryUI::GetTheme(this).BodyFontSize;
-		Text_SlotName->SetFont(Font);
-		Text_SlotName->SetColorAndOpacity(PDInventoryUI::GetTheme(this).Foreground);
+		Border_Slot->SetBrushColor(PDInventoryUI::GetBodyColor(Theme));
 	}
+	else
+	{
+		FSlateBrush CellBrush;
+		CellBrush.DrawAs = ESlateBrushDrawType::RoundedBox;
+		CellBrush.OutlineSettings.RoundingType = ESlateBrushRoundingType::FixedRadius;
+		CellBrush.OutlineSettings.CornerRadii = FVector4(2);
+		CellBrush.OutlineSettings.Width = 1;
+		CellBrush.OutlineSettings.Color = Theme.Line;
+		Border_Slot->SetBrush(CellBrush);
+		Border_Slot->SetBrushColor(PDInventoryUI::GetCellColor(Theme));
+		if (Text_SlotName)
+		{
+			auto Font = Text_SlotName->GetFont();
+			Font.Size = Theme.BodyFontSize;
+			Text_SlotName->SetFont(Font);
+			Text_SlotName->SetColorAndOpacity(Theme.Foreground);
+		}
+	}
+	if (Border_Label) Border_Label->SetBrushColor(PDInventoryUI::GetHeaderColor(Theme));
+	// Capture the effective base after the generic theme, before transient state colors.
+	bCapturedAuthoredAppearance = false;
+	CaptureAuthoredAppearance();
+	RestoreSlotColor();
 	RefreshLabelColor();
 }
 
@@ -171,7 +183,7 @@ void UPDEquipmentSlotWidget::RefreshLabelColor()
 	if (Border_Label)
 	{
 		const UPDUITheme& Theme = PDInventoryUI::GetTheme(this);
-		Border_Label->SetBrushColor(bHeld ? Theme.Accent : bApplyUITheme ? PDInventoryUI::GetHeaderColor(Theme) : AuthoredLabelColor);
+		Border_Label->SetBrushColor(bHeld ? Theme.Accent : AuthoredLabelColor);
 	}
 }
 
@@ -189,24 +201,20 @@ void UPDEquipmentSlotWidget::RefreshLabel()
 
 void UPDEquipmentSlotWidget::RestoreSlotColor()
 {
-	if (!bApplyUITheme)
-	{
-		CaptureAuthoredAppearance();
-		Border_Slot->SetBrush(AuthoredSlotBrush);
-		Border_Slot->SetBrushColor(AuthoredSlotColor);
-		return;
-	}
+	CaptureAuthoredAppearance();
+	Border_Slot->SetBrush(AuthoredSlotBrush);
+	Border_Slot->SetBrushColor(AuthoredSlotColor);
+	if (!bApplyUITheme) return;
 	const UPDUITheme& Theme = PDInventoryUI::GetTheme(this);
 	if (PDInventoryUI::GetPresentation(this).bPreserveAuthoredLayout)
 	{
-		Border_Slot->SetBrushColor(PDInventoryUI::GetBodyColor(Theme));
 		return;
 	}
 	FSlateBrush Brush = Border_Slot->Background;
-	Brush.OutlineSettings.Width = bHeld || IsHovered() ? 2.f : 1.f;
+	const auto& Presentation = PDInventoryUI::GetPresentation(this);
+	Brush.OutlineSettings.Width = bHeld || IsHovered() ? Presentation.ItemStateOutlineWidth : Presentation.ItemBaseOutlineWidth;
 	Brush.OutlineSettings.Color = bHeld ? Theme.Accent : IsHovered() ? Theme.Foreground : Theme.Line;
 	Border_Slot->SetBrush(Brush);
-	Border_Slot->SetBrushColor(PDInventoryUI::GetCellColor(Theme));
 }
 
 void UPDEquipmentSlotWidget::CaptureAuthoredAppearance()

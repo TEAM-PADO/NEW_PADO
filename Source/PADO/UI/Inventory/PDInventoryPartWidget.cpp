@@ -12,7 +12,8 @@ void UPDInventoryPartWidget::NativeOnInitialized()
 
 void UPDInventoryPartWidget::NativePreConstruct()
 {
-	PDInventoryUI::GetPresentation(this).ApplyAppearance(*this);
 	if (bApplyUITheme) PDInventoryUI::ApplyTheme(*this);
+	// Explicit per-screen differences win over the optional generic theme.
+	PDInventoryUI::GetPresentation(this).ApplyAppearance(*this);
 	Super::NativePreConstruct();
 }

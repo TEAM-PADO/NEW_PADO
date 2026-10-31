@@ -5,8 +5,6 @@
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
 #include "Components/Image.h"
-#include "Components/Overlay.h"
-#include "Components/OverlaySlot.h"
 #include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
 #include "Engine/Texture2D.h"
@@ -15,7 +13,6 @@
 #include "UI/Common/PDInputKeyWidget.h"
 #include "UI/Inventory/PDInventoryDragDropOperation.h"
 #include "UI/Inventory/PDInventoryScreenWidget.h"
-#include "UI/Inventory/PDInventoryUISettings.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
 #include "UI/Inventory/PDItemTooltipWidget.h"
 
@@ -50,8 +47,9 @@ void UPDInventoryItemWidget::Setup(
 
 	const UPDItemDefinition* Definition = PDInventoryUI::FindDefinition(this, Item);
 
-	// 디자이너가 만든 브러시 모양은 두고 틴트만 바꾼다.
-	ItemColor = PDInventoryUI::GetItemColor(Definition);
+	CaptureAuthoredAppearance();
+	ItemColor = PDInventoryUI::GetPresentation(this).bUseItemTypeBackground
+		? PDInventoryUI::GetItemColor(Definition, this) : AuthoredBackgroundColor;
 	bSelected = false;
 	RefreshBackground();
 	SetQuickslot(INDEX_NONE, false);
@@ -103,36 +101,9 @@ void UPDInventoryItemWidget::SetupPreview(const FPDItemInstance& InItem, const F
 
 void UPDInventoryItemWidget::SetQuickslot(const int32 Quickslot, const bool bHeld)
 {
-	if (Quickslot == INDEX_NONE && !Text_Quickslot)
-	{
-		return;
-	}
-
-	EnsureQuickslotText();
-	if (!Text_Quickslot)
-	{
-		return;
-	}
-
-	Text_Quickslot->SetText(Quickslot == INDEX_NONE ? FText::GetEmpty() : PDInventoryUI::GetQuickslotKeyText(Quickslot, this));
-	Text_Quickslot->SetVisibility(ESlateVisibility::Collapsed);
-	if (!QuickslotKeyIcon)
-	{
-		if (UOverlay* Overlay = Cast<UOverlay>(SizeBox_Root->GetContent()))
-		{
-			QuickslotKeyIcon = WidgetTree->ConstructWidget<UPDInputKeyWidget>();
-			QuickslotKeyIcon->IconHeight = 22.f;
-			UOverlaySlot* KeySlot = Overlay->AddChildToOverlay(QuickslotKeyIcon);
-			KeySlot->SetHorizontalAlignment(HAlign_Right);
-			KeySlot->SetVerticalAlignment(VAlign_Top);
-			KeySlot->SetPadding(FMargin(3.f));
-		}
-	}
-	if (QuickslotKeyIcon)
-	{
-		QuickslotKeyIcon->SetKey(PDInventoryUI::GetQuickslotKey(Quickslot, this));
-		QuickslotKeyIcon->SetVisibility(Quickslot == INDEX_NONE ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
-	}
+	if (!Key_Quickslot) return;
+	Key_Quickslot->SetKey(PDInventoryUI::GetQuickslotKey(Quickslot, this));
+	Key_Quickslot->SetVisibility(Quickslot == INDEX_NONE ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 }
 
 void UPDInventoryItemWidget::SetSelected(const bool bInSelected)
@@ -146,11 +117,10 @@ void UPDInventoryItemWidget::SetContainerState(const bool bInUnrevealed, const b
 	bFromContainer = true;
 	bUnrevealed = bInUnrevealed;
 
-	const UPDInventoryUISettings* Settings = GetDefault<UPDInventoryUISettings>();
 	if (bUnrevealed)
 	{
 		// 정체를 모르면 이름·아이콘·수량을 모두 가린다.
-		ItemColor = Settings->UnrevealedItemColor;
+		ItemColor = PDInventoryUI::GetUnrevealedItemColor(this);
 		Image_Icon->SetVisibility(ESlateVisibility::Collapsed);
 		if (Text_Count)
 		{
@@ -163,7 +133,8 @@ void UPDInventoryItemWidget::SetContainerState(const bool bInUnrevealed, const b
 	}
 	else if (bHighlight)
 	{
-		ItemColor = FLinearColor::LerpUsingHSV(ItemColor, Settings->HighlightItemColor, 0.6f);
+		ItemColor = FLinearColor::LerpUsingHSV(ItemColor, PDInventoryUI::GetRevealHighlightColor(this),
+			PDInventoryUI::GetPresentation(this).RevealHighlightBlend);
 	}
 	RefreshBackground();
 }
@@ -176,13 +147,7 @@ void UPDInventoryItemWidget::SetStashState()
 
 void UPDInventoryItemWidget::RefreshBackground()
 {
-	if (!bCapturedBackgroundBrush)
-	{
-		// Designer/preview widgets may not receive OnInitialized without a player context.
-		PDInventoryUI::GetPresentation(this).ApplyAppearance(*this);
-		AuthoredBackgroundBrush = Border_Background->Background;
-		bCapturedBackgroundBrush = true;
-	}
+	CaptureAuthoredAppearance();
 	const UPDUITheme& Theme = PDInventoryUI::GetTheme(this);
 	const UPDInventoryPresentation& Presentation = PDInventoryUI::GetPresentation(this);
 	const FLinearColor Selection = Presentation.bUseHSVSelectionTint
@@ -196,40 +161,22 @@ void UPDInventoryItemWidget::RefreshBackground()
 	FSlateBrush Brush = bApplyUITheme ? Border_Background->Background : AuthoredBackgroundBrush;
 	if (bApplyUITheme || bSelected || IsHovered() || bPreviewHovered)
 	{
-		Brush.OutlineSettings.Width = bSelected || IsHovered() || bPreviewHovered ? 2.f : 1.f;
+		Brush.OutlineSettings.Width = bSelected || IsHovered() || bPreviewHovered
+			? Presentation.ItemStateOutlineWidth : Presentation.ItemBaseOutlineWidth;
 		Brush.OutlineSettings.Color = bSelected ? Theme.Accent : IsHovered() || bPreviewHovered ? Theme.Foreground : Theme.Line;
 	}
 	Border_Background->SetBrush(Brush);
 	Border_Background->SetBrushColor(bSelected ? Selection : ItemColor);
 }
 
-void UPDInventoryItemWidget::EnsureQuickslotText()
+void UPDInventoryItemWidget::CaptureAuthoredAppearance()
 {
-	if (Text_Quickslot || !WidgetTree)
-	{
-		return;
-	}
-
-	// WBP에 번호 칸이 없으면 수량 글자를 본떠 오른쪽 위에 만든다.
-	UOverlay* Overlay = Cast<UOverlay>(SizeBox_Root->GetContent());
-	if (!Overlay)
-	{
-		return;
-	}
-
-	Text_Quickslot = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("Text_QuickslotRuntime"));
-	if (Text_Count)
-	{
-		Text_Quickslot->SetFont(Text_Count->GetFont());
-		Text_Quickslot->SetShadowColorAndOpacity(Text_Count->GetShadowColorAndOpacity());
-		Text_Quickslot->SetShadowOffset(Text_Count->GetShadowOffset());
-	}
-	if (UOverlaySlot* QuickslotSlot = Overlay->AddChildToOverlay(Text_Quickslot))
-	{
-		QuickslotSlot->SetHorizontalAlignment(HAlign_Right);
-		QuickslotSlot->SetVerticalAlignment(VAlign_Top);
-		QuickslotSlot->SetPadding(FMargin(0.0f, 2.0f, 3.0f, 0.0f));
-	}
+	if (bCapturedBackgroundBrush) return;
+	// Preview widgets may not receive OnInitialized without a player context.
+	PDInventoryUI::GetPresentation(this).ApplyAppearance(*this);
+	AuthoredBackgroundBrush = Border_Background->Background;
+	AuthoredBackgroundColor = Border_Background->GetBrushColor();
+	bCapturedBackgroundBrush = true;
 }
 
 void UPDInventoryItemWidget::MakeHitTestInvisibleRecursive()

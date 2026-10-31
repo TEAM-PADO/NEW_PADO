@@ -373,18 +373,32 @@ namespace PDInventoryUI
 		return FText::FromName(AmmoItemId.GetTagName());
 	}
 
-	FLinearColor GetItemColor(const UPDItemDefinition* Definition)
+	FLinearColor GetItemColor(const UPDItemDefinition* Definition, const UObject* Context)
 	{
 		const UPDInventoryUISettings* Settings = GetDefault<UPDInventoryUISettings>();
+		const UPDInventoryPresentation* Presentation = Context ? &GetPresentation(Context) : nullptr;
+		const bool bPalette = Presentation && Presentation->bUsePresentationPalette;
 		if (Definition && Definition->IsWeapon())
 		{
-			return Settings->WeaponColor;
+			return bPalette ? Presentation->ItemPalette.Weapon : Settings->WeaponColor;
 		}
 		if (Definition && Definition->FindTrait<UPDItemAmmoTrait>())
 		{
-			return Settings->AmmoColor;
+			return bPalette ? Presentation->ItemPalette.Ammo : Settings->AmmoColor;
 		}
-		return Settings->DefaultItemColor;
+		return bPalette ? Presentation->ItemPalette.Default : Settings->DefaultItemColor;
+	}
+
+	FLinearColor GetUnrevealedItemColor(const UObject* Context)
+	{
+		const auto& Presentation = GetPresentation(Context);
+		return Presentation.bUsePresentationPalette ? Presentation.ItemPalette.Unrevealed : GetDefault<UPDInventoryUISettings>()->UnrevealedItemColor;
+	}
+
+	FLinearColor GetRevealHighlightColor(const UObject* Context)
+	{
+		const auto& Presentation = GetPresentation(Context);
+		return Presentation.bUsePresentationPalette ? Presentation.ItemPalette.RevealHighlight : GetDefault<UPDInventoryUISettings>()->HighlightItemColor;
 	}
 
 	const UPDItemMagazineTrait* FindMagazine(const UPDItemDefinition* Definition)

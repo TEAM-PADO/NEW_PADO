@@ -56,6 +56,14 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Font") int32 BodyFontSize = 18;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Font") int32 TitleFontSize = 32;
 
+	/** 키 안내의 공통 모양이다. 크기와 배치는 각 WBP의 PDInputKeyWidget에서 정한다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Input Keys") FLinearColor InputKeyFace = FLinearColor(.97f, .98f, 1.f, 1.f);
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Input Keys") FLinearColor InputKeyShadow = FLinearColor(.43f, .49f, .53f, 1.f);
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Input Keys") FLinearColor InputKeyInk = FLinearColor(.012f, .019f, .024f, 1.f);
+	/** 글꼴 종류를 지정한다. 실제 크기는 키 높이 × InputKeyFontScale이며 비우면 기존 Bold 글꼴이다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Input Keys") FSlateFontInfo InputKeyFont;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Input Keys", meta = (ClampMin = "0.1", ClampMax = "1")) float InputKeyFontScale = .43f;
+
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Size") FVector2D MenuSize = FVector2D(1080,720);
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Size") FVector2D MainMenuSize = FVector2D(1600,900);
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Size") FVector2D MainMenuOffset = FVector2D(64,160);

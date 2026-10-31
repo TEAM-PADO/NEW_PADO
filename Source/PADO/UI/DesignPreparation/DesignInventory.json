@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "phase": "A",
+  "phase": "A/B",
   "title": "게임 UI 디자인 편집 목록",
   "baseline_commit": "5477895d3a404f9aaabec0666aac17190f0311fa",
   "scope": {
@@ -40,8 +40,12 @@
       "owner": "기존 DA_UITheme / DA_InventoryTheme 및 부품의 편집 가능한 상태 값"
     },
     {
-      "role": "현재 아이템 종류별 배경색",
-      "owner": "PDInventoryUISettings.WeaponColor / AmmoColor / DefaultItemColor. WBP 배경 틴트만 바꾸면 덮어써지는 현행 경로를 B에서 명시적으로 정리한다."
+      "role": "아이템 종류/미확인/발견 강조 색",
+      "owner": "B부터 기존 DA_InventoryPresentation / DA_TradeInventoryPresentation의 ItemPalette. bUseItemTypeBackground를 끄면 기본 배경 틴트는 WBP/Appearance를 유지한다. bUsePresentationPalette를 끈 기존 사용자 설정은 종전 PDInventoryUISettings 색을 사용하는 호환 경로다."
+    },
+    {
+      "role": "단축키 아이콘",
+      "owner": "키 글꼴·색은 기존 DA_UITheme의 Input Keys 또는 Key 위젯의 명시적 ThemeOverride. 높이·위치는 해당 WBP의 Key_Quickslot/슬롯에서 편집한다. InventoryPresentation.ThemeOverride가 키 위젯에 자동 상속되는 것은 아니다."
     },
     {
       "role": "동적 계산·입력·표시 상태",
@@ -1117,7 +1121,29 @@
     {
       "stage": "B",
       "scope": "기존 공통 WBP/스타일의 편집 경로와 메뉴·키 아이콘 보완. 원래 외형 보존.",
-      "new_asset_ids": []
+      "new_asset_ids": [],
+      "implementation": {
+        "existing_assets_modified": [
+          "/Game/PADO/UI/Inventory/WBP_ItemActionMenu",
+          "/Game/PADO/UI/Inventory/WBP_InventoryItem",
+          "/Game/PADO/UI/Inventory/DA_InventoryPresentation",
+          "/Game/PADO/UI/NPC/DA_TradeInventoryPresentation"
+        ],
+        "authored_controls": "사용·퀵슬롯 등록/해제·3~6 번호 버튼과 번호 행은 WBP_ItemActionMenu에 저장한다. Key_Quickslot은 WBP_InventoryItem에 저장하며 UI 코드는 키/문구/표시/입력을 연결한다. 런타임 부품 생성과 미사용 숫자 텍스트를 제거했다.",
+        "style_order": "WBP 기본값 → 선택적으로 켠 공통 테마 → 명시적 Presentation.Appearance → 선택/호버/드롭/조사 같은 일시 상태. 상태를 해제하면 설정된 기본 모양으로 복원한다.",
+        "appearance_compatibility": "기존 Drop 버튼의 모양·슬롯을 복사하고 NPC 표시 설정의 Drop 라벨 재정의도 새 라벨에 연결했다. 기존 칸 크기 메인80/NPC96 및 원본 위젯 디자인은 유지한다.",
+        "palette_compatibility": "현재 프로젝트 설정의 실제 색 5개를 기존 메인/NPC 표시 에셋으로 복사했다. 새 표시 설정의 팔레트 사용은 기본 꺼짐이므로 기존 사용자 설정이 갑자기 바뀌지 않는다.",
+        "scope": "UI 소스/기존 UI 에셋/테스트만 변경. 신규 WBP·스타일 에셋·뷰모델·Config 변경 없음.",
+        "validation": {
+          "editor_build": "PADOEditor Win64 Development -Module=PADO 성공",
+          "automation": "전체 PADO.UI + TradeInventoryPanel + RegionCooking: 106개 성공(93개 경고 없음, 13개 경고 포함), 실패/미실행 0. 신규 검사 4개 모두 경고 없이 성공.",
+          "assets": "새 프로세스에서 WBP 60개 로드, 호환 리다이렉터 6개 유지, 추가 에셋 0, 메뉴/아이템 WBP 컴파일 오류 0. 기존 위젯 19개의 스타일/슬롯과 메인/NPC 팔레트 10개 값 보존.",
+          "composition": "NPC 화면의 해상도별 배치 측정 22건이 이전 단계 결과와 동일.",
+          "warnings": "빈 테스트 캐릭터의 메시/소켓, 기존 툴팁 번역 키 2종 누락, Narsha 메타데이터 로그, 의도한 요청 시간초과 경로. 전체 UI 실행 중 RHI 가상 리소스 예약 예산 경고 1건도 있어 무경고 검증으로 기록하지 않는다.",
+          "remaining_manual_checks": "실제 플레이에서 메인/NPC 우클릭 메뉴와 수량창, 퀵슬롯 등록/해제 및 키 재지정, WBP 수정 후 재열기와 배율 확인. 실제 Shipping 패키지·맵 이동 검증은 F에 유지한다."
+        },
+        "local_verification": "Saved/UIStyleAudit/2026-10-31/DesignPreparationB/verification.json"
+      }
     },
     {
       "stage": "C",

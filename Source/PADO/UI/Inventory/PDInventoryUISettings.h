@@ -60,21 +60,21 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Input")
 	FKey StashNextPageKey = EKeys::E;
 
-	/** 아이템 타일 배경 색이다. 종류마다 다르다. */
-	UPROPERTY(Config, EditAnywhere, Category = "Colors")
+	/** 이전 표시 설정의 호환 색이다. 현재 메인/NPC 색은 Presentation의 ItemPalette에서 편집한다. */
+	UPROPERTY(Config, EditAnywhere, AdvancedDisplay, Category = "Legacy Colors")
 	FLinearColor WeaponColor = FLinearColor(0.32f, 0.22f, 0.12f, 1.0f);
 
-	UPROPERTY(Config, EditAnywhere, Category = "Colors")
+	UPROPERTY(Config, EditAnywhere, AdvancedDisplay, Category = "Legacy Colors")
 	FLinearColor AmmoColor = FLinearColor(0.14f, 0.24f, 0.18f, 1.0f);
 
-	UPROPERTY(Config, EditAnywhere, Category = "Colors")
+	UPROPERTY(Config, EditAnywhere, AdvancedDisplay, Category = "Legacy Colors")
 	FLinearColor DefaultItemColor = FLinearColor(0.16f, 0.18f, 0.22f, 1.0f);
 
 	/** 상자·시체에서 아직 정체를 확인하지 않은 아이템 타일 색이다. */
-	UPROPERTY(Config, EditAnywhere, Category = "Colors")
+	UPROPERTY(Config, EditAnywhere, AdvancedDisplay, Category = "Legacy Colors")
 	FLinearColor UnrevealedItemColor = FLinearColor(0.08f, 0.08f, 0.09f, 1.0f);
 
 	/** 정체가 드러난 좋은 아이템(Reveal Highlight)을 강조하는 색이다. */
-	UPROPERTY(Config, EditAnywhere, Category = "Colors")
+	UPROPERTY(Config, EditAnywhere, AdvancedDisplay, Category = "Legacy Colors")
 	FLinearColor HighlightItemColor = FLinearColor(0.75f, 0.55f, 0.1f, 1.0f);
 };

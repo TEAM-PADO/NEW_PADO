@@ -54,7 +54,7 @@ void UPDItemTooltipWidget::Configure(const FPDItemInstance& Item, const int32 Qu
 
 	Text_Name->SetText(PDInventoryUI::GetDisplayName(Definition, Item));
 	if (PDInventoryUI::GetPresentation(this).bTintTooltipNameByItemType)
-		Text_Name->SetColorAndOpacity(FSlateColor((PDInventoryUI::GetItemColor(Definition) * 2.5f).CopyWithNewOpacity(1.f)));
+		Text_Name->SetColorAndOpacity(FSlateColor((PDInventoryUI::GetItemColor(Definition, this) * PDInventoryUI::GetPresentation(this).TooltipNameTintBoost).CopyWithNewOpacity(1.f)));
 	else if (bApplyUITheme)
 		Text_Name->SetColorAndOpacity(FSlateColor(PDInventoryUI::GetTheme(this).Foreground));
 

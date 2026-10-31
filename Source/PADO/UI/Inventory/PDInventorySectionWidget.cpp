@@ -62,6 +62,7 @@ void UPDInventorySectionWidget::NativePreConstruct()
 		Content->SetPadding(FMargin(0));
 		Content->SetBrushColor(FLinearColor::Transparent);
 	}
+	PDInventoryUI::GetPresentation(this).ApplyAppearance(*this);
 }
 
 void UPDInventorySectionWidget::SetSectionTitle(const FText& InTitle)

@@ -6,14 +6,8 @@
 #include "Components/Border.h"
 #include "Components/Button.h"
 #include "Components/CanvasPanel.h"
-#include "Components/ButtonSlot.h"
 #include "Components/CanvasPanelSlot.h"
-#include "Components/HorizontalBox.h"
-#include "Components/HorizontalBoxSlot.h"
-#include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
-#include "Components/VerticalBoxSlot.h"
-#include "Blueprint/WidgetTree.h"
 #include "PADO/AbilitySystem/Definition/PDTimedActionDefinition.h"
 #include "PADO/Item/Definition/PDItemDefinition.h"
 #include "UI/Inventory/PDInventoryScreenWidget.h"
@@ -32,14 +26,12 @@ void UPDItemActionMenuWidget::NativeOnInitialized()
 	PDInventoryUI::SetButtonLabel(Button_Split, PDInventoryUI::GetText(TEXT("Action.Split")));
 	PDInventoryUI::SetButtonLabel(Button_Drop, PDInventoryUI::GetText(TEXT("Action.Drop")));
 
-	EnsureUseButton();
 	if (Button_Use)
 	{
 		Button_Use->OnClicked.AddDynamic(this, &ThisClass::HandleUseClicked);
 		PDInventoryUI::SetButtonLabel(Button_Use, PDInventoryUI::GetText(TEXT("Action.Use")));
 	}
 
-	EnsureQuickslotButtons();
 	if (Button_Quickslot)
 	{
 		Button_Quickslot->OnClicked.AddDynamic(this, &ThisClass::HandleQuickslotClicked);
@@ -49,45 +41,13 @@ void UPDItemActionMenuWidget::NativeOnInitialized()
 		Button_QuickslotRemove->OnClicked.AddDynamic(this, &ThisClass::HandleQuickslotRemoveClicked);
 	}
 
-	// 번호 버튼은 WBP가 Button_Quickslot3~6으로 두었으면 그것을 쓴다.
-	if (QuickslotNumberButtons.IsEmpty())
-	{
-		for (int32 Quickslot = 0; Quickslot < 4; ++Quickslot)
-		{
-			const FName Name(*FString::Printf(TEXT("Button_Quickslot%d"), Quickslot + 3));
-			if (UButton* NumberButton = WidgetTree ? Cast<UButton>(WidgetTree->FindWidget(Name)) : nullptr)
-			{
-				QuickslotNumberButtons.Add(NumberButton);
-			}
-		}
-	}
+	QuickslotNumberButtons = {Button_Quickslot3, Button_Quickslot4, Button_Quickslot5, Button_Quickslot6};
 	if (QuickslotNumberButtons.Num() == 4)
 	{
 		QuickslotNumberButtons[0]->OnClicked.AddDynamic(this, &ThisClass::HandleQuickslotNumber0Clicked);
 		QuickslotNumberButtons[1]->OnClicked.AddDynamic(this, &ThisClass::HandleQuickslotNumber1Clicked);
 		QuickslotNumberButtons[2]->OnClicked.AddDynamic(this, &ThisClass::HandleQuickslotNumber2Clicked);
 		QuickslotNumberButtons[3]->OnClicked.AddDynamic(this, &ThisClass::HandleQuickslotNumber3Clicked);
-	}
-}
-
-void UPDItemActionMenuWidget::EnsureUseButton()
-{
-	if (Button_Use || !Panel_Buttons || !WidgetTree)
-	{
-		return;
-	}
-
-	Button_Use = MakeButtonLike(*Button_Drop, TEXT("Button_UseRuntime"), PDInventoryUI::GetText(TEXT("Action.Use")));
-	Panel_Buttons->InsertChildAt(0, Button_Use);
-	if (const UVerticalBoxSlot* TemplateSlot = Cast<UVerticalBoxSlot>(Button_Drop->Slot))
-	{
-		if (UVerticalBoxSlot* UseSlot = Cast<UVerticalBoxSlot>(Button_Use->Slot))
-		{
-			UseSlot->SetPadding(TemplateSlot->GetPadding());
-			UseSlot->SetSize(TemplateSlot->GetSize());
-			UseSlot->SetHorizontalAlignment(TemplateSlot->GetHorizontalAlignment());
-			UseSlot->SetVerticalAlignment(TemplateSlot->GetVerticalAlignment());
-		}
 	}
 }
 
@@ -98,77 +58,6 @@ void UPDItemActionMenuWidget::HandleUseClicked()
 	{
 		OwnerScreen->RequestUse(Item, SlotIndex);
 	}
-}
-
-void UPDItemActionMenuWidget::EnsureQuickslotButtons()
-{
-	if (Button_Quickslot || Button_QuickslotRemove || Panel_QuickslotNumbers || !Panel_Buttons || !WidgetTree)
-	{
-		return;
-	}
-
-	Button_Quickslot = MakeButtonLike(*Button_Drop, TEXT("Button_QuickslotRuntime"), PDInventoryUI::GetText(TEXT("Action.Quickslot")));
-	Panel_Buttons->AddChildToVerticalBox(Button_Quickslot);
-
-	UHorizontalBox* Numbers = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("Panel_QuickslotNumbersRuntime"));
-	for (int32 Quickslot = 0; Quickslot < 4; ++Quickslot)
-	{
-		const FName Name(*FString::Printf(TEXT("Button_Quickslot%dRuntime"), Quickslot + 3));
-		UButton* NumberButton = MakeButtonLike(*Button_Drop, Name, PDInventoryUI::GetQuickslotKeyText(Quickslot, this));
-		if (UHorizontalBoxSlot* NumberSlot = Numbers->AddChildToHorizontalBox(NumberButton))
-		{
-			NumberSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-		}
-		QuickslotNumberButtons.Add(NumberButton);
-	}
-	Panel_QuickslotNumbers = Numbers;
-	Panel_Buttons->AddChildToVerticalBox(Numbers);
-
-	Button_QuickslotRemove = MakeButtonLike(*Button_Drop, TEXT("Button_QuickslotRemoveRuntime"), PDInventoryUI::GetText(TEXT("Action.QuickslotRemove")));
-	Panel_Buttons->AddChildToVerticalBox(Button_QuickslotRemove);
-
-	// 원래 버튼과 같은 간격·정렬로 둔다.
-	if (const UVerticalBoxSlot* TemplateSlot = Cast<UVerticalBoxSlot>(Button_Drop->Slot))
-	{
-		for (UWidget* Added : { static_cast<UWidget*>(Button_Quickslot.Get()), static_cast<UWidget*>(Numbers), static_cast<UWidget*>(Button_QuickslotRemove.Get()) })
-		{
-			if (UVerticalBoxSlot* AddedSlot = Cast<UVerticalBoxSlot>(Added->Slot))
-			{
-				AddedSlot->SetPadding(TemplateSlot->GetPadding());
-				AddedSlot->SetSize(TemplateSlot->GetSize());
-				AddedSlot->SetHorizontalAlignment(TemplateSlot->GetHorizontalAlignment());
-				AddedSlot->SetVerticalAlignment(TemplateSlot->GetVerticalAlignment());
-			}
-		}
-	}
-}
-
-UButton* UPDItemActionMenuWidget::MakeButtonLike(const UButton& Template, const FName Name, const FText& Label)
-{
-	UButton* Button = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), Name);
-	Button->SetStyle(Template.GetStyle());
-	Button->SetColorAndOpacity(Template.GetColorAndOpacity());
-	Button->SetBackgroundColor(Template.GetBackgroundColor());
-
-	UTextBlock* Text = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), FName(*(Name.ToString() + TEXT("_Label"))));
-	Text->SetText(Label);
-	Text->SetJustification(ETextJustify::Center);
-	UTextBlock* TemplateText = PDInventoryUI::FindButtonLabel(const_cast<UButton*>(&Template));
-	if (TemplateText)
-	{
-		Text->SetFont(TemplateText->GetFont());
-		Text->SetColorAndOpacity(TemplateText->GetColorAndOpacity());
-	}
-
-	UButtonSlot* LabelSlot = Cast<UButtonSlot>(Button->AddChild(Text));
-	const UButtonSlot* TemplateSlot = TemplateText ? Cast<UButtonSlot>(TemplateText->Slot) : nullptr;
-	if (LabelSlot && TemplateSlot)
-	{
-		LabelSlot->SetPadding(TemplateSlot->GetPadding());
-		LabelSlot->SetHorizontalAlignment(TemplateSlot->GetHorizontalAlignment());
-		LabelSlot->SetVerticalAlignment(TemplateSlot->GetVerticalAlignment());
-	}
-	return Button;
 }
 
 void UPDItemActionMenuWidget::Configure(

@@ -94,7 +94,9 @@ namespace PDInventoryUI
 	FText GetAmmoDisplayName(const UObject* WorldContext, const FGameplayTag& AmmoItemId);
 
 	/** 타일 배경색이다. 무기·탄약·그 밖의 아이템으로 나눈다. */
-	FLinearColor GetItemColor(const UPDItemDefinition* Definition);
+	FLinearColor GetItemColor(const UPDItemDefinition* Definition, const UObject* Context = nullptr);
+	FLinearColor GetUnrevealedItemColor(const UObject* Context);
+	FLinearColor GetRevealHighlightColor(const UObject* Context);
 
 	/** 탄창이 있는 무기면 그 설정이다. */
 	const UPDItemMagazineTrait* FindMagazine(const UPDItemDefinition* Definition);

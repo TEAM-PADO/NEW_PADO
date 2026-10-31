@@ -5,14 +5,16 @@
 #include "InputCoreTypes.h"
 #include "PDInputKeyWidget.generated.h"
 
+class UPDUITheme;
+
 namespace PDInputKey
 {
- PADO_API FVector2D Measure(const FText& Label, float Height);
- PADO_API FVector2D Measure(const FKey& Key, float Height);
- PADO_API void Draw(FSlateWindowElementList& Out, int32 Layer, const FGeometry& Geometry, FVector2D Position, const FText& Label, float Height, float Scale = 1.f, FKey Key = FKey());
+ PADO_API FVector2D Measure(const FText& Label, float Height, const UPDUITheme* Theme = nullptr);
+ PADO_API FVector2D Measure(const FKey& Key, float Height, const UPDUITheme* Theme = nullptr);
+ PADO_API void Draw(FSlateWindowElementList& Out, int32 Layer, const FGeometry& Geometry, FVector2D Position, const FText& Label, float Height, float Scale = 1.f, FKey Key = FKey(), const UPDUITheme* Theme = nullptr);
 }
 
-/** Display-only white keycap; reads the caller's current mapped key. */
+/** Display-only keycap. Its theme owns font/colors; the containing WBP owns size and placement. */
 UCLASS()
 class PADO_API UPDInputKeyWidget : public UWidget
 {
@@ -21,6 +23,7 @@ public:
  void SetKey(FKey InKey);
  UPROPERTY(EditAnywhere, Category="Input") FKey Key = EKeys::E;
  UPROPERTY(EditAnywhere, Category="Input", meta=(ClampMin="16")) float IconHeight = 26.f;
+ UPROPERTY(EditAnywhere, Category="Input") TSoftObjectPtr<UPDUITheme> ThemeOverride;
  virtual void SynchronizeProperties() override;
  virtual void ReleaseSlateResources(bool bReleaseChildren) override;
 protected:

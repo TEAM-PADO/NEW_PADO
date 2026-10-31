@@ -31,6 +31,7 @@ void UPDInventoryContainerPanelWidget::NativePreConstruct()
 	if (!bApplyUITheme || PDInventoryUI::GetPresentation(this).bPreserveAuthoredLayout) return;
 	if (UBorder* Frame = Cast<UBorder>(WidgetTree->RootWidget))
 		PDInventoryLayout::ApplyPanelTheme(*Frame, Text_PanelTitle, PDInventoryUI::GetTheme(this));
+	PDInventoryUI::GetPresentation(this).ApplyAppearance(*this);
 }
 
 void UPDInventoryContainerPanelWidget::SetPanelTitle(const FText& InTitle)

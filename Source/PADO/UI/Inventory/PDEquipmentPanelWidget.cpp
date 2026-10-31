@@ -71,6 +71,7 @@ void UPDEquipmentPanelWidget::NativePreConstruct()
 	if (Text_PanelTitle)
 		if (UBorder* Frame = GetWidgetFromName(TEXT("EquipmentAuthoredFrame")) ? Cast<UBorder>(GetWidgetFromName(TEXT("EquipmentAuthoredFrame"))) : Cast<UBorder>(WidgetTree->RootWidget))
 			PDInventoryLayout::ApplyPanelTheme(*Frame, Text_PanelTitle, PDInventoryUI::GetTheme(this));
+	PDInventoryUI::GetPresentation(this).ApplyAppearance(*this);
 }
 
 void UPDEquipmentPanelWidget::SetCellSize(const float CellSize)

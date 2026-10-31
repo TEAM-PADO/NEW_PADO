@@ -27,11 +27,12 @@ DECLARE_DELEGATE_TwoParams(FPDItemTileAction, const FPDItemInstance& /*Item*/, i
  * 왼쪽 버튼으로 끌고, 오른쪽 버튼으로 메뉴를 열고, 올려 두면 정보를 보여 준다.
  *
  *   SizeBox_Root      (SizeBox, 필수) : WBP의 루트다. C++가 칸 크기를 넣는다
- *   Border_Background (Border, 필수)  : 배경. C++는 종류 색으로 틴트만 바꾼다
+ *   Border_Background (Border, 필수)  : 배경. 기본 틴트는 표시 설정의 종류 팔레트 또는 WBP에서 선택한다
  *   Image_Icon        (Image, 필수)   : 아이콘. 정의에 아이콘이 없으면 숨는다
  *   SizeBox_Icon      (SizeBox, 선택) : 아이콘 크기 상자. C++가 칸 크기를 넣는다
  *   Text_Label        (TextBlock, 선택) : 이름
  *   Text_Count        (TextBlock, 선택) : 오른쪽 아래 숫자. 쌓인 수량 또는 무기 장전 탄이다
+ *   Key_Quickslot     (PDInputKeyWidget, 필수) : 키 아이콘. 크기·위치·여백은 WBP에서 정한다
  */
 UCLASS(Abstract, Blueprintable)
 class PADO_API UPDInventoryItemWidget : public UPDInventoryPartWidget
@@ -99,18 +100,17 @@ protected:
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UTextBlock> Text_Count;
 
-	/** 선택 요소다. 오른쪽 위 퀵슬롯 번호다. 없으면 C++가 Text_Count 모양을 본떠 만든다. */
-	UPROPERTY(meta = (BindWidgetOptional))
-	TObjectPtr<UTextBlock> Text_Quickslot;
+	UPROPERTY(meta = (BindWidget))
+	TObjectPtr<UPDInputKeyWidget> Key_Quickslot;
 
 private:
-	UPROPERTY(Transient) TObjectPtr<UPDInputKeyWidget> QuickslotKeyIcon;
-	void EnsureQuickslotText();
+	void CaptureAuthoredAppearance();
 	void RefreshBackground();
 
 	FLinearColor ItemColor = FLinearColor::White;
 	UPROPERTY(Transient)
 	FSlateBrush AuthoredBackgroundBrush;
+	FLinearColor AuthoredBackgroundColor = FLinearColor::White;
 	bool bCapturedBackgroundBrush = false;
 	bool bSelected = false;
 	bool bPreviewHovered = false;

@@ -57,6 +57,18 @@ struct FPDInventoryPartAppearance
 	UPROPERTY(EditAnywhere, meta = (TitleProperty = "WidgetName")) TArray<FPDInventoryWidgetAppearance> Widgets;
 };
 
+/** Editable item colors; legacy/custom presentations can still use the existing project settings. */
+USTRUCT(BlueprintType)
+struct PADO_API FPDInventoryItemPalette
+{
+	GENERATED_BODY()
+	UPROPERTY(EditAnywhere) FLinearColor Weapon = FLinearColor(.32f, .22f, .12f, 1.f);
+	UPROPERTY(EditAnywhere) FLinearColor Ammo = FLinearColor(.14f, .24f, .18f, 1.f);
+	UPROPERTY(EditAnywhere) FLinearColor Default = FLinearColor(.16f, .18f, .22f, 1.f);
+	UPROPERTY(EditAnywhere) FLinearColor Unrevealed = FLinearColor(.08f, .08f, .09f, 1.f);
+	UPROPERTY(EditAnywhere) FLinearColor RevealHighlight = FLinearColor(.75f, .55f, .1f, 1.f);
+};
+
 /**
  * 인벤토리 표시 규칙이다. 폴더 위치 대신 화면에서 이 에셋을 선택한다.
  * 공통 WBP가 계층과 기본 디자인을 소유하고 Appearance는 명시한 화면별 차이만 저장한다.
@@ -92,6 +104,15 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Style") bool bShowItemOutlineStates = false;
 	UPROPERTY(EditAnywhere, Category = "Style") bool bUseHSVSelectionTint = true;
 	UPROPERTY(EditAnywhere, Category = "Style", meta = (ClampMin = "0", ClampMax = "1")) float SelectedTintBlend = .5f;
+	/** 켜면 이 표시 설정의 팔레트를 쓴다. 끄면 기존 프로젝트 색 설정을 사용하는 호환 경로다. */
+	UPROPERTY(EditAnywhere, Category = "Item Colors") bool bUsePresentationPalette = false;
+	UPROPERTY(EditAnywhere, Category = "Item Colors", meta = (EditCondition = "bUsePresentationPalette")) FPDInventoryItemPalette ItemPalette;
+	/** 끄면 아이템 배경의 기본 틴트는 WBP/Appearance 값을 유지한다. 선택·조사 상태는 별도로 반영한다. */
+	UPROPERTY(EditAnywhere, Category = "Item Colors") bool bUseItemTypeBackground = true;
+	UPROPERTY(EditAnywhere, Category = "Item Colors", meta = (ClampMin = "0", ClampMax = "1")) float RevealHighlightBlend = .6f;
+	UPROPERTY(EditAnywhere, Category = "Style", meta = (ClampMin = "0")) float ItemBaseOutlineWidth = 1.f;
+	UPROPERTY(EditAnywhere, Category = "Style", meta = (ClampMin = "0")) float ItemStateOutlineWidth = 2.f;
+	UPROPERTY(EditAnywhere, Category = "Style", meta = (ClampMin = "0", EditCondition = "bTintTooltipNameByItemType")) float TooltipNameTintBoost = 2.5f;
 	UPROPERTY(EditAnywhere, Category = "Style") TArray<FPDInventoryPartAppearance> Appearance;
 
 	float GetItemPaintSize(float Pitch) const { return FMath::Max(1.f, Pitch - ItemGap); }
