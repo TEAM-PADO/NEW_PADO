@@ -1,5 +1,6 @@
 // Copyright PADO. All Rights Reserved.
-#if WITH_DEV_AUTOMATION_TESTS
+// These EditorContext cases include the editor-only cook collector API.
+#if WITH_DEV_AUTOMATION_TESTS && WITH_EDITOR
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
 #include "Misc/App.h"
