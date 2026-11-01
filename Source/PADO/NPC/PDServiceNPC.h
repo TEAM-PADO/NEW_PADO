@@ -24,6 +24,7 @@ public:
 	APDServiceNPC();
 
 	virtual void OnConstruction(const FTransform& Transform) override;
+	virtual void PostInitializeComponents() override;
 	virtual bool CanInteract_Implementation(const FPDInteractionContextStruct& Context) const override;
 	virtual bool Interact_Implementation(const FPDInteractionContextStruct& Context) override;
 
@@ -46,7 +47,12 @@ public:
 	/** 이름표 문구다. 데이터가 없으면 역할 이름이다. NPC 창 제목에도 쓴다. */
 	FText GetNameTag() const;
 
+	/** NPC별 대화 카메라 구도. 레벨의 NPC 인스턴스 또는 블루프린트에서 위치와 회전을 조정한다. */
+	const USceneComponent* GetConversationCameraAnchor() const;
+
 protected:
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PADO|NPC|Camera")
+	TObjectPtr<class UArrowComponent> ConversationCameraAnchor;
 	/** 이 NPC가 누구인지 정하는 데이터 행이다(`DT_NPCs`). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "PADO|NPC", meta = (RowType = "/Script/PADO.PDNPCData"))
 	FDataTableRowHandle Data;

@@ -88,6 +88,8 @@ void UPDRaidHUDViewModel::Refresh()
 {
 	APlayerController* PC = GetOwningPlayerController();
 	APDPlayerState* PS = PC ? PC->GetPlayerState<APDPlayerState>() : nullptr;
+	SelfPlayerState = PS;
+	SelfName = PS ? FText::FromString(PS->GetPlayerName()) : FText::GetEmpty();
 	const UPDHealthAttributeSet* Attributes = PS ? PS->GetHealthAttributes() : nullptr;
 	UE_MVVM_SET_PROPERTY_VALUE(Health, Attributes ? Attributes->GetHealth() : 0.f);
 	UE_MVVM_SET_PROPERTY_VALUE(MaxHealth, Attributes ? Attributes->GetMaxHealth() : 0.f);

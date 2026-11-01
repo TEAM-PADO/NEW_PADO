@@ -1,11 +1,14 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "GameplayTagContainer.h"
+#include "Components/EditableTextBox.h"
 #include "UI/PDActivatableWidget.h"
 #include "UI/NPC/Enum/PDServiceTab.h"
 #include "UI/NPC/Enum/PDTradeMode.h"
 #include "NPC/Service/Enum/PDShopTab.h"
 #include "PADO/Inventory/PDItemContainer.h"
+#include "UI/Inventory/PDInventoryPresentation.h"
 #include "PDNPCTradeWidget.generated.h"
 
 class UPDInputKeyWidget;
@@ -14,8 +17,10 @@ class UPDServiceViewModel;
 class UPDServiceTradeBinding;
 class APDServiceNPC;
 class UDragDropOperation;
+class UPDTradeDragDropOperation;
 class UPDTradeViewModel;
 class UPDButtonBase;
+class UCommonButtonStyle;
 class UVerticalBox;
 class UHorizontalBox;
 class UUniformGridPanel;
@@ -25,19 +30,40 @@ class UWidgetSwitcher;
 class UImage;
 class UUserWidget;
 class UStringTable;
+class UPDNPCPanel;
 
 /** NPC trade shell. Inventory and quest owners can plug in their existing widgets. */
 UCLASS(Blueprintable)
-class PADO_API UPDNPCTradeWidget : public UPDActivatableWidget
+class PADO_API UPDNPCTradeWidget : public UPDActivatableWidget, public IPDInventoryPresentationProvider
 {
 	GENERATED_BODY()
 public:
+	virtual const TSoftObjectPtr<UPDInventoryPresentation>& GetInventoryPresentationOverride() const override { return InventoryPresentation; }
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Inventory Presentation")
+	TSoftObjectPtr<UPDInventoryPresentation> InventoryPresentation;
 	UPDNPCTradeWidget(const FObjectInitializer& Initializer);
 	void BindNPCService(const APDServiceNPC& NPC);
 	bool RefreshServiceTrade();
 	virtual TOptional<FUIInputConfig> GetDesiredInputConfig() const override;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC") TSubclassOf<UPDTradeViewModel> ViewModelClass;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC") TSubclassOf<UPDButtonBase> ButtonClass;
+	/** NPC 화면에 쓰는 공통 패널과 버튼 스타일. WBP 기본값에서 교체할 수 있다. */
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Style") TSubclassOf<UPDNPCPanel> NPCPanelClass;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Style") TSubclassOf<UCommonButtonStyle> NPCButtonStyle;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Style") TSubclassOf<UCommonButtonStyle> NPCPrimaryButtonStyle;
+	/** 제작 화면의 고정 배치와 디자인을 소유하는 WBP. C++은 데이터와 동작만 연결한다. */
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Layout") TSubclassOf<UUserWidget> CraftViewClass;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Layout") TSubclassOf<UUserWidget> ShellViewClass;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Layout") TSubclassOf<UUserWidget> QuestViewClass;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Layout") TSubclassOf<UUserWidget> ResearchViewClass;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Layout") TSubclassOf<UUserWidget> ResearchTrackClass;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Layout") TSubclassOf<UUserWidget> ResearchStageRowClass;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Layout") TSubclassOf<UUserWidget> ListEntryClass;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Layout") TSubclassOf<UUserWidget> TextRowClass;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Layout") TSubclassOf<class UPDTradeItemButton> TradeItemClass;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Layout", meta = (ClampMin = "1")) int32 OfferColumns = 4;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Layout", meta = (ClampMin = "1")) int32 FallbackInventoryColumns = 2;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Layout", meta = (ClampMin = "1")) int32 SaleVisibleRows = 3;
 	UPROPERTY(BlueprintReadOnly, Transient, Category = "PADO|NPC") TObjectPtr<UPDTradeViewModel> ViewModel;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC") FVector2D WindowDimensions = FVector2D(1560, 860);
 	/** Hard reference keeps localized trade text reachable by the cooker through the WBP. */
@@ -95,19 +121,37 @@ protected:
 	virtual void NativeOnDragEnter(const FGeometry& Geometry, const FDragDropEvent& Event, UDragDropOperation* Operation) override;
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
 	virtual FReply NativeOnPreviewKeyDown(const FGeometry& Geometry, const FKeyEvent& Event) override;
+	virtual FReply NativeOnPreviewMouseButtonDown(const FGeometry& Geometry, const FPointerEvent& Event) override;
 	UFUNCTION(BlueprintImplementableEvent) void OnQuestTabRequested();
 	UFUNCTION(BlueprintImplementableEvent) void OnPresentationChanged();
 private:
+	friend class FPDTradeInventoryVMDragTest;
+	bool CanAcceptInventoryDrag(const UPDTradeDragDropOperation& Drag) const;
 	void Render();
 	void HandleStateChanged(UObject*, UE::FieldNotification::FFieldId);
-	UCommonTextBlock* MakeText(FText Label, bool bMuted, bool bTitle);
-	UCommonTextBlock* AddText(UVerticalBox* Parent, FText Label, bool bMuted = false, bool bTitle = false);
-	UPDButtonBase* AddButton(UHorizontalBox* Parent, const TCHAR* Key, TFunction<void()> Action);
+	UCommonTextBlock* AddText(UVerticalBox* Parent, FText Label, bool bMuted = false, bool bTitle = false, FName Variant = NAME_None);
+	UUserWidget* MountView(TObjectPtr<UUserWidget>& View, TSubclassOf<UUserWidget> Class);
+	UPDButtonBase* AddListEntry(UVerticalBox* Parent, FText Label, FText Hint, TFunction<void()> Action, bool bLocked = false, bool bCompleted = false);
 	void BuildInventoryFallback();
 	void BuildItemLists();
 	void ChangeQuantity(int32 Delta);
+	bool IsMinimalBuyShown() const;
+	void PreviewOffer(FName EntryId, class UPDTradeItemButton* Tile, bool bFromFocus = false);
+	void PinOffer(FName EntryId, class UPDTradeItemButton* Tile);
+	bool DismissOfferPreview();
+	void RefreshOfferPreview();
+	void PositionOfferPreview();
+	void UpdateOfferPreviewHover();
 	void UpdateTabSelection();
 	void ApplyServiceTabs();
+	struct FAuthoredTabSlot
+	{
+		FSlateChildSize Size;
+		FMargin Padding;
+		EHorizontalAlignment Horizontal = HAlign_Fill;
+		EVerticalAlignment Vertical = VAlign_Fill;
+	};
+	TMap<FName, FAuthoredTabSlot> AuthoredTabSlots;
 	/** 판매 줄마다 그릴 판매 칸 번호를 정한다(화면 전용). */
 	void AssignSaleSlots();
 	/** 화면 위치 아래의 판매 칸 번호다. 판매 칸 밖이면 INDEX_NONE이다. */
@@ -116,9 +160,35 @@ private:
 	void HandleSaleClick(const FPDItemInstance& Item, int32 SaleSlot);
 	void HandleSaleDoubleClick(const FPDItemInstance& Item, int32 SaleSlot);
 	void BuildPendingPage();
+	void BuildCraftPage();
+	void UpdateArtisanLayout();
+	void StartArtisanCamera(const APDServiceNPC& NPC);
+	void StopArtisanCamera();
+	UFUNCTION() void HandleCraftQuantityCommitted(const FText& Text, ETextCommit::Type CommitMethod);
 	void BuildQuestPage();
 	void BuildResearchPage();
 	FName SelectedServiceQuest;
+	FGameplayTag SelectedCraftItem;
+	int32 CraftQuantity = 1;
+	int32 CraftMaximum = 0;
+	UPROPERTY(Transient) TObjectPtr<UUserWidget> CraftView;
+	UPROPERTY(Transient) TObjectPtr<UUserWidget> QuestView;
+	UPROPERTY(Transient) TObjectPtr<UUserWidget> ResearchView;
+	UPROPERTY(Transient) TArray<TObjectPtr<UPDButtonBase>> DesignerDialogButtons;
+	UPROPERTY(Transient) TObjectPtr<USizeBox> DialogSize;
+	UPROPERTY(Transient) TObjectPtr<USizeBox> ServiceSize;
+	UPROPERTY(Transient) TObjectPtr<USizeBox> TradeSize;
+	UPROPERTY(Transient) TObjectPtr<UUniformGridPanel> InventoryGrid;
+	bool bArtisanLayout = false;
+	TWeakObjectPtr<class ACameraActor> ArtisanCamera;
+	TWeakObjectPtr<class AActor> PreviousViewTarget;
+	TWeakObjectPtr<class APlayerController> ArtisanCameraController;
+	UPROPERTY(Transient) TObjectPtr<class UImage> ScreenShade;
+	UPROPERTY(Transient) TObjectPtr<class USizeBox> ScreenSize;
+	UPROPERTY(Transient) TObjectPtr<class UBorder> ScreenBorder;
+	UPROPERTY(Transient) TObjectPtr<class UOverlaySlot> ScreenScaleSlot;
+	UPROPERTY(Transient) TObjectPtr<UCommonTextBlock> CloseHint;
+	UPROPERTY(Transient) TSubclassOf<class UCommonButtonStyle> OriginalButtonStyle;
 	FName SelectedResearch;
 	int32 SelectedResearchStage = 0;
 	bool bResearchFollowNext = true;
@@ -127,6 +197,9 @@ private:
 	int64 ResearchInventoryRevision = -1;
 	FName ConfirmResearch;
 	UPDButtonBase* FindTabButton(EPDServiceTab Tab) const;
+	TWeakObjectPtr<UPDButtonBase> BoundQuestAction;
+	TWeakObjectPtr<UPDButtonBase> BoundResearchPurchase;
+	TWeakObjectPtr<UPDButtonBase> BoundResearchCancel;
 	UPROPERTY(Transient) TObjectPtr<UVerticalBox> InventoryFallback;
 	UPROPERTY(Transient) TObjectPtr<USizeBox> InventoryHost;
 	/** 가운데 상세 칸이다. 인벤토리에서 끈 묶음을 여기 놓아도 판매 칸에 올린다. */
@@ -187,7 +260,7 @@ private:
 	int64 RenderedSnapshotRevision = -1;
 	FName RenderedShopId;
 	EPDTradeMode RenderedMode = EPDTradeMode::Buy;
-	EPDShopTab ActiveShopTab = EPDShopTab::Weapon;
+	EPDShopTab ActiveShopTab = EPDShopTab::Other;
 	EPDShopTab RenderedShopTab = EPDShopTab::Other;
 	/** 격자의 칸 순서 → 스냅샷 구매 품목 번호(탭으로 거른 뒤의 대응)다. */
 	TArray<int32> RenderedOfferIndices;
@@ -199,6 +272,12 @@ private:
 	FText Greeting;
 	bool bDialogShown = false;
 	bool bServiceLocked = false;
+	bool bShowInventoryInBuy = false;
+	FName PreviewOfferId;
+	TWeakObjectPtr<class UPDTradeItemButton> PreviewOfferTile;
+	bool bOfferPinned = false;
+	bool bOfferPreviewFromFocus = false;
+	double PreviewLeaveTime = 0.;
 	/** 판매 줄(묶음 ID) → 판매 칸 번호다. 놓은 칸을 지킨다. */
 	TMap<FName, int32> SaleSlots;
 	/** 판매 칸 격자 크기다. 가운데 칸 너비에 맞춘다(0이면 아직 맞추지 않음). */

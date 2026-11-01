@@ -31,6 +31,7 @@ protected:
 
 private:
 	friend class FPDRaidLoadingTest;
+	friend class FPDDesignDViewsTest;
 	void BindToRaidState();
 	/** 출격 기록 저장 대기·실패에 맞춰 상태 문구를 고친다. */
 	void RefreshStatus();
@@ -45,7 +46,7 @@ private:
 	UFUNCTION()
 	void HandleGameExitFailed(const FString& Error);
 
-	UPROPERTY(Transient)
+	UPROPERTY(meta=(BindWidget))
 	TObjectPtr<UCommonTextBlock> StatusText;
 
 	TWeakObjectPtr<APDRaidGameState> RaidState;

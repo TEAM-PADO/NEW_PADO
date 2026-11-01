@@ -9,8 +9,8 @@
 
 void UPDSettingRowWidget::NativePreConstruct()
 {
+	if (bApplyUITheme) UPDUITheme::Apply(this);
 	Super::NativePreConstruct();
-	UPDUITheme::Apply(this);
 }
 
 void UPDSettingRowWidget::SetItem(UPDSettingItemViewModel* InItem)

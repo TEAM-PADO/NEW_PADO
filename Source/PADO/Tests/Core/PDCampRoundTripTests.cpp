@@ -9,6 +9,7 @@
 #include "Character/PDPlayerController.h"
 #include "Core/GameFlow/PDGameFlowSubsystem.h"
 #include "Core/Profile/PDProfileSubsystem.h"
+#include "Core/Profile/PDSessionProfileSubsystem.h"
 #include "Core/Station/PDStationGameMode.h"
 #include "Core/Station/PDStationGameState.h"
 #include "Core/Raid/PDRaidGameMode.h"
@@ -24,6 +25,9 @@
 #include "UI/NPC/Service/PDServiceRequestSubsystem.h"
 #include "UI/NPC/Service/PDServiceViewModel.h"
 #include "UI/PDUISubsystem.h"
+#include "UI/PDPrimaryLayoutWidget.h"
+#include "CommonActivatableWidget.h"
+#include "Widgets/CommonActivatableWidgetContainer.h"
 #include "UI/Save/PDSaveStatusWidget.h"
 #include "UI/Save/ViewModel/PDSaveStatusViewModel.h"
 #include "UObject/UnrealType.h"
@@ -213,6 +217,30 @@ public:
 			Commands->RequestOpenInventoryStash();
 			Test->TestFalse(TEXT("Ready blocks stash"), Commands->IsStashOpen());
 			if (!World->GetGameState<APDStationGameState>()->AreAllPlayersReady()) return false;
+			// Readiness and the owning client's file-save ACK arrive separately. A cooked
+			// game can reach this step before the ACK; respect the existing travel contract.
+			const auto* PartyProfiles = Instance->GetSubsystem<UPDSessionProfileSubsystem>();
+			if (!PartyProfiles) return Fail(TEXT("Missing party profile state before travel"));
+			for (auto It = World->GetPlayerControllerIterator(); It; ++It)
+			{
+				auto* Participant = Cast<APDPlayerController>(It->Get());
+				const auto* ParticipantProfile = Participant ? PartyProfiles->FindProfile(Participant->GetSessionProfileParticipantId()) : nullptr;
+				if (!ParticipantProfile || ParticipantProfile->HasUnfinishedCheckpoint())
+				{
+					if (!bWaitedForPartySave) Test->AddInfo(TEXT("Waiting for existing party file-save acknowledgements before departure"));
+					bWaitedForPartySave = true;
+					// A fast client can receive the seeded checkpoint before its pawn is ready.
+					// Once that client has readied, exercise the real retry for that failed result.
+					if (ParticipantProfile && !ParticipantProfile->LastSaveError.IsEmpty()
+						&& !RetriedPartySaves.Contains(Participant->GetSessionProfileParticipantId()))
+					{
+						RetriedPartySaves.Add(Participant->GetSessionProfileParticipantId());
+						Test->AddInfo(TEXT("Retrying the same failed party checkpoint after the client is ready"));
+						Participant->RequestRetryProfileCheckpoint();
+					}
+					return false;
+				}
+			}
 			if (!Mode->TryApproveRaidStart(PC, Error)) return Fail(Error);
 			Test->TestFalse(TEXT("출격 승인 후 이전 캠프 상태 해제"), World->GetGameState<APDStationGameState>()->IsPlayerInCamp(PC->PlayerState));
 			Next(TEXT("Ready and raid departure approved"));
@@ -289,6 +317,20 @@ private:
 	}
 	void CheckSavedUI(UGameInstance* Instance, const TCHAR* Phase)
 	{
+		UPDUISubsystem* UI = Instance->GetFirstGamePlayer()->GetSubsystem<UPDUISubsystem>();
+		UPDSaveStatusWidget* Indicator = Cast<UPDSaveStatusWidget>(FindFProperty<FObjectProperty>(UPDUISubsystem::StaticClass(), TEXT("SaveStatusWidget"))->GetObjectPropertyValue_InContainer(UI));
+		Test->TestTrue(FString(Phase) + TEXT(": authored save indicator survives actual travel"), Indicator && Indicator->IsInViewport()
+			&& Indicator->GetClass()->GetPathName() == TEXT("/Game/PADO/UI/Save/WBP_SaveStatus.WBP_SaveStatus_C"));
+		if (UPDPrimaryLayoutWidget* Layout = UI->GetPrimaryLayout())
+		{
+			const UCommonActivatableWidgetContainerBase* HUD = Layout->GetLayerStack(EPDUILayer::HUD);
+			const UCommonActivatableWidget* Active = HUD ? HUD->GetActiveWidget() : nullptr;
+			if (Instance->GetWorld()->GetGameState<APDStationGameState>())
+				Test->TestTrue(FString(Phase) + TEXT(": actual station uses its authored HUD"), Active && Active->GetClass()->GetPathName() == TEXT("/Game/PADO/UI/Station/WBP_StationHUD.WBP_StationHUD_C"));
+			else if (Instance->GetWorld()->GetGameState<APDRaidGameState>())
+				Test->TestTrue(FString(Phase) + TEXT(": actual raid reuses the existing RaidHUD"), Active && Active->GetClass()->GetPathName() == TEXT("/Game/PADO/UI/Raid/WBP_RaidHUD.WBP_RaidHUD_C"));
+		}
+		else Test->AddError(FString(Phase) + TEXT(": primary layout missing after travel"));
 		CheckProtected(Instance->GetSubsystem<UPDProfileSubsystem>()->GetProfile().Items, Phase);
 		UPDServiceRequestSubsystem* Requests = Instance->GetFirstGamePlayer()->GetSubsystem<UPDServiceRequestSubsystem>();
 		Test->TestTrue(FString(Phase) + TEXT(": same result remains Saved"), Requests->HasSaveState()
@@ -307,6 +349,8 @@ private:
 	FPDItemInstance ProtectedItem;
 	bool bSawSaveFailure = false;
 	bool bRequestedManualSave = false, bRecoveredCheckpoint = false;
+	bool bWaitedForPartySave = false;
+	TSet<FString> RetriedPartySaves;
 	double Started = FPlatformTime::Seconds(), ExtractionEnd = 0;
 	FString Owner, Slot;
 	FGameplayTag Item;

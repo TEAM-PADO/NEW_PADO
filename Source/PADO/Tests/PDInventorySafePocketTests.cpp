@@ -4,6 +4,9 @@
 #include "NativeGameplayTags.h"
 #include "Character/PDPlayerState.h"
 #include "Blueprint/WidgetTree.h"
+#include "CommonButtonBase.h"
+#include "Components/Button.h"
+#include "Blueprint/WidgetBlueprintGeneratedClass.h"
 #include "Components/CanvasPanel.h"
 #include "Engine/LocalPlayer.h"
 #include "GameFramework/PlayerController.h"
@@ -269,6 +272,33 @@ bool FPDSafePocketUITest::RunTest(const FString& Parameters)
 	if (!TestNotNull(TEXT("Actual inventory screen class"), ScreenClass.Get())) return false;
 	UPDInventoryScreenWidget* Screen = CreateWidget<UPDInventoryScreenWidget>(PC, ScreenClass);
 	if (!TestNotNull(TEXT("Actual inventory screen"), Screen)) return false;
+	TSet<UUserWidget*> Visited;
+	TFunction<void(UUserWidget*)> CheckAuthoredRoots = [&](UUserWidget* Widget)
+	{
+		if (!Widget || Visited.Contains(Widget)) return;
+		Visited.Add(Widget);
+		if (const auto* Class = Cast<UWidgetBlueprintGeneratedClass>(Widget->GetClass()))
+		{
+			const UWidgetTree* Template = Class->GetWidgetTreeArchetype();
+			if (Template && Template->RootWidget && Widget->WidgetTree && Widget->WidgetTree->RootWidget)
+			{
+				UWidget* AuthoredRoot = Widget->WidgetTree->RootWidget;
+				// CommonUI wraps authored content in its internal input button at runtime.
+				if (Widget->IsA<UCommonButtonBase>())
+					if (const auto* InputButton = Cast<UButton>(AuthoredRoot)) AuthoredRoot = InputButton->GetContent();
+				if (TestNotNull(TEXT("Authored content remains attached"), AuthoredRoot))
+				{
+					TestEqual(TEXT("Inventory keeps the authored UMG root name"), AuthoredRoot->GetFName(), Template->RootWidget->GetFName());
+					TestTrue(TEXT("Inventory keeps the authored UMG root class"), AuthoredRoot->GetClass() == Template->RootWidget->GetClass());
+				}
+			}
+		}
+		if (Widget->WidgetTree) Widget->WidgetTree->ForEachWidget([&](UWidget* Child)
+		{
+			if (UUserWidget* Nested = Cast<UUserWidget>(Child)) CheckAuthoredRoots(Nested);
+		});
+	};
+	CheckAuthoredRoots(Screen);
 	const FObjectProperty* GridProperty = FindFProperty<FObjectProperty>(UPDInventoryScreenWidget::StaticClass(), TEXT("SafePocketGrid"));
 	UPDInventorySlotGridWidget* Grid = GridProperty ? Cast<UPDInventorySlotGridWidget>(GridProperty->GetObjectPropertyValue_InContainer(Screen)) : nullptr;
 	if (!TestNotNull(TEXT("Actual screen creates separate safe pocket grid"), Grid)) return false;

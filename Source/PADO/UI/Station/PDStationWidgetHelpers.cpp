@@ -3,6 +3,7 @@
 #include "UI/Station/PDStationWidgetHelpers.h"
 
 #include "Blueprint/WidgetTree.h"
+#include "UI/Common/PDUIAuthoredLayout.h"
 #include "CommonTextBlock.h"
 #include "Components/PanelSlot.h"
 #include "Components/VerticalBox.h"
@@ -27,32 +28,7 @@ FSlateBrush PDStationUI::RegionThumbnail(const FPDStationRegionOption& Region)
 	return Brush;
 }
 
-UCommonTextBlock* PDStationUI::AddText(UWidgetTree& Tree, UPanelWidget& Parent, const UPDUITheme& Theme, const FText& Label,
-	FName Name, bool bTitle, bool bMuted)
-{
-	UCommonTextBlock* Text = Tree.ConstructWidget<UCommonTextBlock>(UCommonTextBlock::StaticClass(), Name);
-	Text->SetText(Label);
-	Text->SetAutoWrapText(true);
-
-	FSlateFontInfo Font = Text->GetFont();
-	const FSlateFontInfo& Source = bTitle && Theme.TitleFont.FontObject ? Theme.TitleFont : Theme.BodyFont;
-	if (Source.FontObject)
-	{
-		Font.FontObject = Source.FontObject;
-		Font.TypefaceFontName = Source.TypefaceFontName;
-	}
-	Font.Size = bTitle ? Theme.TitleFontSize : Theme.BodyFontSize;
-	Text->SetFont(Font);
-	Text->SetColorAndOpacity(bMuted ? Theme.Muted : Theme.Foreground);
-
-	if (UVerticalBoxSlot* VerticalSlot = Cast<UVerticalBoxSlot>(Parent.AddChild(Text)))
-	{
-		VerticalSlot->SetPadding(FMargin(0.f, 0.f, 0.f, bTitle ? 12.f : 6.f));
-	}
-	return Text;
-}
-
-void PDStationUI::FillMembers(UWidgetTree& Tree, UVerticalBox& List, const UPDUITheme& Theme, const TArray<FPDStationMemberView>& Members, bool bExitVote)
+void PDStationUI::FillMembers(UUserWidget& Owner,UVerticalBox& List,const UPDUITheme& Theme,const TArray<FPDStationMemberView>& Members,UCommonTextBlock* Prototype,bool bExitVote)
 {
 	List.ClearChildren();
 	for (const FPDStationMemberView& Member : Members)
@@ -95,7 +71,11 @@ void PDStationUI::FillMembers(UWidgetTree& Tree, UVerticalBox& List, const UPDUI
 		Args.Add(TEXT("Tags"), Tags);
 		Args.Add(TEXT("State"), UPDStationViewModel::Text(StateKey));
 
-		UCommonTextBlock* Line = AddText(Tree, List, Theme, FText::Format(UPDStationViewModel::Text(TEXT("Station.Member.Format")), Args));
+		UCommonTextBlock* Line=PDUIAuthored::Clone(Owner,Prototype);
+		if (!Line) continue;
+		Line->SetText(FText::Format(UPDStationViewModel::Text(TEXT("Station.Member.Format")),Args));
+		List.AddChildToVerticalBox(Line);
+		PDUIAuthored::CopyVerticalSlot(*Prototype,*Line);
 		const bool bRejected = bExitVote && !Member.bLeaving && Member.ExitVoteResponse == EPDStationExitVoteResponse::Disagree;
 		Line->SetColorAndOpacity(bRejected ? Theme.Negative : bPositive ? Theme.Foreground : Theme.Muted);
 	}

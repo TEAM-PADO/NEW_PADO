@@ -179,7 +179,8 @@ bool FPDMapPingServerTest::RunTest(const FString&)
 	TestTrue(TEXT("Zoom out stops at the whole map"), FMath::IsNearlyEqual(Screen->GetZoom(), 1.f));
 	// Exercise actual mouse routing: left drag pans, wheel zooms; losing capture ends the drag.
 	const FGeometry Geometry = FGeometry::MakeRoot(Screen->ViewSize, FSlateLayoutTransform());
-	const FPointerEvent Wheel(0, Middle, Middle, TSet<FKey>(), EKeys::Invalid, 4.f, FModifierKeysState());
+	// The tab header reserves vertical space; zoom far enough that a square map exceeds the viewport width.
+	const FPointerEvent Wheel(0, Middle, Middle, TSet<FKey>(), EKeys::Invalid, 8.f, FModifierKeysState());
 	TestTrue(TEXT("Mouse wheel is consumed by the map"), Screen->NativeOnMouseWheel(Geometry, Wheel).IsEventHandled());
 	const FVector2D BeforeDrag = Screen->LocalToImage(Middle);
 	const FPointerEvent Down(0, Middle, Middle, {EKeys::LeftMouseButton}, EKeys::LeftMouseButton, 0.f, FModifierKeysState());

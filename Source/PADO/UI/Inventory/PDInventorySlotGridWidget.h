@@ -22,6 +22,7 @@ struct FPDItemInstance;
 class UPDInventoryDragDropOperation;
 class UPDInventoryItemWidget;
 class UPDInventoryScreenWidget;
+struct FPDInventoryGridViewData;
 
 /**
  * 슬롯형 인벤토리 격자 하나다. 빈 칸 배경, 아이템 타일, 놓을 자리 미리보기를 그리고 놓기를 받는다.
@@ -43,6 +44,8 @@ class PADO_API UPDInventorySlotGridWidget : public UPDInventoryPartWidget
 
 public:
 	void SetScreen(UPDInventoryScreenWidget* InScreen);
+	/** Render prepared client data. Existing WBP hierarchy and input handlers are reused. */
+	void RefreshViewData(const FPDInventoryGridViewData& Data, float InCellSize);
 	void RefreshSafePocket(const UPDInventoryComponent& Inventory, float InCellSize);
 
 	/**
@@ -131,7 +134,7 @@ private:
 		const TMap<int32, int32>* ReservedQuantities);
 
 	/** 칸 수와 크기를 정하고 빈 칸을 맞춘 뒤 기존 타일을 지운다. 타일 클래스가 없으면 null이다. */
-	TSubclassOf<UPDInventoryItemWidget> PrepareRefresh(const FPDItemContainer& Container, float InCellSize, int32 DisplayCount = INDEX_NONE);
+	TSubclassOf<UPDInventoryItemWidget> PrepareRefresh(int32 InSlotCount, float InCellSize);
 	/** DisplayIndex는 그릴 칸이다. INDEX_NONE이면 실제 슬롯 자리에 그린다. */
 	UPDInventoryItemWidget* AddItemTile(TSubclassOf<UPDInventoryItemWidget> ItemClass, const FPDItemInstance& Item, int32 SlotIndex, int32 DisplayIndex = INDEX_NONE);
 

@@ -387,7 +387,7 @@ bool FPDFrontEndSessionSearchTest::RunTest(const FString&)
 	TestEqual(TEXT("Trimmed case-insensitive search keeps duplicate room titles"), Screen->SessionResults->GetChildrenCount(), 3);
 	TestFalse(TEXT("Full rooms remain disabled after filtering"), Screen->SessionResults->GetChildAt(2)->GetIsEnabled());
 	Input->OnTextCommitted.Broadcast(Input->GetText(),ETextCommit::OnEnter);
-	CastChecked<UPDButtonBase>(Screen->Content->GetChildAt(3))->OnClicked().Broadcast();
+	Screen->FindButton(TEXT("Button_SessionSearch"))->OnClicked().Broadcast();
 	TestEqual(TEXT("Typing, Enter and search button never query the backend"), Requests.Num(), 1);
 	TestEqual(TEXT("Filtering preserves the cached source list"), VM->Sessions.Num(), 4);
 	const auto Rows=VM->GetFilteredSessions(TEXT("함께"));
@@ -402,12 +402,13 @@ bool FPDFrontEndSessionSearchTest::RunTest(const FString&)
 	VM->bAwaitingPassword=false;
 	Screen->NativeOnHandleBackAction();
 	TestEqual(TEXT("Password cancellation preserves the filter"),Screen->SessionResults->GetChildrenCount(),3);
-	CastChecked<UPDButtonBase>(Screen->Content->GetChildAt(4))->OnClicked().Broadcast();
+	Screen->FindButton(TEXT("Button_SessionRefresh"))->OnClicked().Broadcast();
 	TestTrue(TEXT("Refresh uses the original query operation"),Requests.Last().Operation==EPDFrontEndOperation::QuerySessions);
 	Other.DisplayName=FText::FromString(TEXT("새 방"));
 	VM->CompleteRequest(Requests.Last().RequestId,true,UPDFrontEndViewModel::Text(TEXT("Status.SearchComplete")),{},{Other});
 	TestEqual(TEXT("Refresh retains the search term"),Screen->SessionSearch->GetText().ToString(),FString(TEXT("  pAdO  ")));
-	TestEqual(TEXT("No matches has distinct localized text"),CastChecked<UCommonTextBlock>(Screen->SessionResults->GetChildAt(0))->GetText().ToString(),UPDFrontEndViewModel::Text(TEXT("Session.NoMatches")).ToString());
+	TestTrue(TEXT("No matches displays the authored empty-result text"),Screen->Text_SessionEmpty->IsVisible());
+	TestEqual(TEXT("No matches has distinct localized text"),Screen->Text_SessionEmpty->GetText().ToString(),UPDFrontEndViewModel::Text(TEXT("Session.NoMatches")).ToString());
 	Screen->SessionSearch->SetText(FText::FromString(TEXT("   ")));
 	Screen->SessionSearch->OnTextChanged.Broadcast(Screen->SessionSearch->GetText());
 	TestEqual(TEXT("Whitespace shows every latest result"),Screen->SessionResults->GetChildrenCount(),1);
@@ -418,7 +419,7 @@ bool FPDFrontEndSessionSearchTest::RunTest(const FString&)
 	TestEqual(TEXT("Query failure reports the core error"),VM->StatusText.ToString(),UPDFrontEndViewModel::Text(TEXT("Status.SearchFailed")).ToString());
 	Screen->Query(EPDFrontEndOperation::QuerySessions);
 	VM->CompleteRequest(Requests.Last().RequestId,true,UPDFrontEndViewModel::Text(TEXT("Status.SearchComplete")),{},{});
-	TestEqual(TEXT("Empty successful lookup differs from filtered no matches"),CastChecked<UCommonTextBlock>(Screen->SessionResults->GetChildAt(0))->GetText().ToString(),UPDFrontEndViewModel::Text(TEXT("Session.Empty")).ToString());
+	TestEqual(TEXT("Empty successful lookup differs from filtered no matches"),Screen->Text_SessionEmpty->GetText().ToString(),UPDFrontEndViewModel::Text(TEXT("Session.Empty")).ToString());
 	Screen->ViewModel=nullptr;
 	VM->DeinitializeViewModel();
 	PDTestWorldUtils::DestroyTestWorld(World);

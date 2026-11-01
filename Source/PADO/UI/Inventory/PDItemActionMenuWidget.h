@@ -27,11 +27,11 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE(FPDItemActionMenuDismissedSignature);
  *   Button_Split (Button)      : 2개 이상 쌓인 묶음을 나눈다
  *   Button_Drop  (Button)      : 바닥에 버린다
  *   Border_ClickCatcher (Border, 선택)      : 바깥 클릭을 받는 투명 판
- *   Panel_Buttons       (VerticalBox, 선택) : 버튼 목록
- *   Button_Quickslot, Button_QuickslotRemove (Button, 선택) : 퀵슬롯 등록·해제
- *   Panel_QuickslotNumbers (PanelWidget, 선택) : 번호 버튼(Button_Quickslot3~6)을 담는 줄
- *     셋 다 없으면 C++가 Button_Drop의 모양을 본떠 Panel_Buttons 끝에 만든다.
- *   Button_Use (Button, 선택) : 가방의 소모품을 바로 쓴다. 없으면 Panel_Buttons 맨 앞에 만든다
+ *   Panel_Buttons       (VerticalBox) : 버튼 목록
+ *   Button_Quickslot, Button_QuickslotRemove (Button) : 퀵슬롯 등록·해제
+ *   Panel_QuickslotNumbers (PanelWidget) : 번호 버튼(Button_Quickslot3~6)을 담는 줄
+ *   Button_Use (Button) : 가방의 소모품을 바로 쓴다
+ * 모든 동작 버튼은 기존 WBP에서 배치·스타일을 편집하며 C++는 문구·표시 상태·입력만 연결한다.
  */
 UCLASS(Abstract, Blueprintable)
 class PADO_API UPDItemActionMenuWidget : public UPDInventoryPartWidget
@@ -88,32 +88,29 @@ protected:
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UBorder> Border_ClickCatcher;
 
-	UPROPERTY(meta = (BindWidgetOptional))
+	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UVerticalBox> Panel_Buttons;
 
-	UPROPERTY(meta = (BindWidgetOptional))
+	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UButton> Button_Quickslot;
 
-	UPROPERTY(meta = (BindWidgetOptional))
+	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UButton> Button_QuickslotRemove;
 
-	UPROPERTY(meta = (BindWidgetOptional))
+	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UPanelWidget> Panel_QuickslotNumbers;
 
-	/** 가방의 소모품을 바로 쓴다. 없으면 C++가 Button_Drop을 본떠 Panel_Buttons 맨 앞에 만든다. */
-	UPROPERTY(meta = (BindWidgetOptional))
+	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UButton> Button_Use;
+	UPROPERTY(meta = (BindWidget)) TObjectPtr<UButton> Button_Quickslot3;
+	UPROPERTY(meta = (BindWidget)) TObjectPtr<UButton> Button_Quickslot4;
+	UPROPERTY(meta = (BindWidget)) TObjectPtr<UButton> Button_Quickslot5;
+	UPROPERTY(meta = (BindWidget)) TObjectPtr<UButton> Button_Quickslot6;
 
 private:
-	/** WBP에 퀵슬롯 버튼이 없으면 Button_Drop을 본떠 만든다. */
-	void EnsureQuickslotButtons();
-
-	/** WBP에 사용 버튼이 없으면 Button_Drop을 본떠 맨 앞에 만든다. */
-	void EnsureUseButton();
-
+	void ApplyActions(const struct FPDItemActionData& Data);
 	UFUNCTION()
 	void HandleUseClicked();
-	UButton* MakeButtonLike(const UButton& Template, const FName Name, const FText& Label);
 	void PositionMenu(const FVector2D& Position);
 
 	UFUNCTION()

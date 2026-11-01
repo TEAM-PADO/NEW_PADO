@@ -21,6 +21,11 @@ public:
 	void SetLabel(const FText& InLabel);
 	virtual void NativePreConstruct() override;
 
+protected:
+	/** 켠 틀만 공통 글자·색 테마를 사용한다. 높이·여백은 WBP에서 정한다. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|UI|Theme")
+	bool bApplyUITheme = false;
+
 private:
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UCommonTextBlock> Text_Label;

@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "Blueprint/DragDropOperation.h"
 #include "PADO/Item/Struct/PDItemInstance.h"
+#include "UI/Inventory/PDInventoryViewData.h"
 #include "PDInventoryDragDropOperation.generated.h"
 
 /**
@@ -19,6 +20,17 @@ class PADO_API UPDInventoryDragDropOperation : public UDragDropOperation
 	GENERATED_BODY()
 
 public:
+	FPDInventoryDragData GetIntent() const
+	{
+		FPDInventoryDragData Intent;
+		Intent.Item = Item;
+		Intent.SourceSlot = SourceSlot;
+		Intent.bFromEquipment = bFromEquipment;
+		Intent.bFromSafePocket = bFromSafePocket;
+		Intent.bChooseQuantity = bChooseQuantity;
+		Intent.bFromContainer = bFromContainer;
+		return Intent;
+	}
 	/** 끌기 시작할 때 본 아이템이다. 요청의 기대값(ID·수량)으로 쓴다. */
 	FPDItemInstance Item;
 

@@ -10,7 +10,7 @@
 #include "Item/Definition/PDItemDefinition.h"
 #include "UI/NPC/PDServiceNPCUIUtils.h"
 #include "UI/NPC/PDTradeViewModel.h"
-#include "UI/NPC/Widget/PDTradeInventoryPanel.h"
+#include "UI/Inventory/PDInventoryViewData.h"
 #include "UI/NPC/Service/PDServiceRequestSubsystem.h"
 #include "UI/NPC/Service/PDServiceViewModel.h"
 #include "UI/PDUISubsystem.h"
@@ -23,6 +23,9 @@ bool UPDServiceTradeBinding::Initialize(APDServiceNPC* InNPC, APlayerController*
 	ULocalPlayer* Player = Controller ? Controller->GetLocalPlayer() : nullptr;
 	Requests = Player ? Player->GetSubsystem<UPDServiceRequestSubsystem>() : nullptr;
 	if (!NPC.IsValid() || !Model.IsValid() || !Service.IsValid() || !Requests.IsValid()) return false;
+	// The inventory panel may already have published a preview for this shop.
+	// A real snapshot must advance its revision so the widget rebuilds its offers.
+	SnapshotRevision = Model->bSnapshotKnown ? Model->Snapshot.Revision : 0;
 	Model->OnNativeRequest.AddUObject(this, &ThisClass::Submit);
 	Requests->OnServiceRequestComplete.AddUniqueDynamic(this, &ThisClass::HandleResult);
 	// PlayerState/inventory may replicate after the NPC session. Do not depend on Slate painting to retry initialization.
@@ -98,7 +101,7 @@ FPDTradeSnapshot UPDServiceTradeBinding::MakeSnapshot()
 		// Same rule as the server sale check: positive SellPrice, not loaded.
 		Stack.bCanTrade = !bLocked && Row && Row->SellPrice > 0 && Stack.Item.LoadedAmmo == 0;
 		Stack.UnitPrice = Row ? FMath::Max(Row->SellPrice, 0) : 0;
-		Stack.Description = UPDServiceViewModel::Text(Stack.bCanTrade ? TEXT("Status.RuntimeOnly") : TEXT("Reject.NotSellable"));
+		Stack.Description = Stack.bCanTrade ? FText::GetEmpty() : UPDServiceViewModel::Text(TEXT("Reject.NotSellable"));
 	}
 	return Snapshot;
 }
@@ -153,7 +156,7 @@ void UPDServiceTradeBinding::Submit(const FPDTradeRequest& Trade)
 			{
 				for (const FPDItemContainerEntry& Entry : bStash ? Inventory->GetStash().GetEntries() : Inventory->GetContainer().GetEntries())
 				{
-					if (UPDTradeInventoryPanel::MakeStackId(Entry.Item, Entry.SlotIndex, bStash) != Line.EntryId) continue;
+					if (PDInventoryViewData::MakeStackId(Entry.Item, Entry.SlotIndex, bStash) != Line.EntryId) continue;
 					FPDServiceSlot Slot;
 					Slot.bStash = bStash;
 					Slot.SlotIndex = Entry.SlotIndex;
@@ -208,7 +211,7 @@ void UPDServiceTradeBinding::CompleteIfReady()
 	}
 }
 
-void UPDServiceTradeBinding::Craft(FGameplayTag ItemId, bool bCoreCraft)
+void UPDServiceTradeBinding::Craft(FGameplayTag ItemId, bool bCoreCraft, int32 Quantity)
 {
 	if (!Requests.IsValid() || !Service.IsValid() || !NPC.IsValid() || Requests->CanRetry()) return;
 	ULocalPlayer* Player = Requests->GetLocalPlayer();
@@ -218,6 +221,7 @@ void UPDServiceTradeBinding::Craft(FGameplayTag ItemId, bool bCoreCraft)
 	Request.Service = bCoreCraft ? EPDServiceType::CoreCraft : EPDServiceType::Craft;
 	Request.NpcId = NPC->GetDataHandle().RowName;
 	Request.TargetId = ItemId;
+	Request.Quantity = Quantity;
 	Request.ViewRevision = Service->GetRuntimeState().Revision;
 	if (ViewModel) ViewModel->Request(Request);
 }

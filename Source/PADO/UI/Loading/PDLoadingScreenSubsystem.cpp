@@ -302,7 +302,8 @@ void UPDLoadingScreenSubsystem::Show(const FString& MapName)
 		TSubclassOf<UUserWidget> Class = GetDefault<UPDUISettings>()->LoadingScreenClass.LoadSynchronous();
 		if (!Class)
 		{
-			Class = UPDLoadingScreenWidget::StaticClass();
+			Class=LoadClass<UPDLoadingScreenWidget>(nullptr,TEXT("/Game/PADO/UI/Loading/WBP_LoadingScreen.WBP_LoadingScreen_C"));
+			if (!Class) Class=UPDLoadingScreenWidget::StaticClass();
 		}
 		// 맵이 바뀌어도 사라지지 않도록 GameInstance를 주인으로 만든다.
 		Screen = UUserWidget::CreateWidgetInstance(*Instance, Class, NAME_None);

@@ -23,6 +23,8 @@ UPDEquipmentTestEffect::UPDEquipmentTestEffect()
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
+#include "UI/Inventory/PDInventoryUIUtils.h"
+#include "UI/Inventory/PDInventoryPresentation.h"
 #include "NativeGameplayTags.h"
 #include "PADO/Tests/PDTestWorldUtils.h"
 #include "PADO/Tests/PDCharacterTestUtils.h"
@@ -555,7 +557,7 @@ bool FPDEquipmentGridTest::RunTest(const FString& Parameters)
 	TestNull(TEXT("Unplanned footwear slot removed from the actual widget tree"), Panel->WidgetTree->FindWidget(TEXT("Slot_FootWear")));
 	TestEqual(TEXT("Equipment storage has exactly five slots"), F.Inventory->GetEquipment().GetSlotCapacity(), 5);
 	TestEqual(TEXT("Removed slot indices have no equipment category"), UPDInventoryComponent::GetEquipmentSlotType(5), EPDEquipmentType::None);
-	const TSubclassOf<UPDInventorySlotGridWidget> GridClass = GetDefault<UPDInventoryUISettings>()->SlotGridWidgetClass.LoadSynchronous();
+	const TSubclassOf<UPDInventorySlotGridWidget> GridClass = PDInventoryUI::GetPresentation(Panel).GridClass.LoadSynchronous();
 	if (!TestNotNull(TEXT("Configured grid class loads"), GridClass.Get())) return false;
 	UPDInventorySlotGridWidget* BaseGrid = CreateWidget<UPDInventorySlotGridWidget>(PC, GridClass);
 	UPDInventorySlotGridWidget* BackpackGrid = CreateWidget<UPDInventorySlotGridWidget>(PC, GridClass);

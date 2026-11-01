@@ -12,7 +12,6 @@
 #include "UI/Common/PDConfirmDialogWidget.h"
 #include "UI/Common/PDTabListWidget.h"
 #include "UI/PDUILog.h"
-#include "UI/Common/PDUITheme.h"
 #include "UI/Settings/PDSettingsDesignerPreview.h"
 #include "UI/Settings/PDSettingsText.h"
 #include "UI/Settings/ViewModel/PDSettingKeyBindingViewModel.h"
@@ -89,10 +88,6 @@ void UPDSettingsScreenWidget::NativePreConstruct()
 {
 	Super::NativePreConstruct();
 	RefreshGameMenu();
-	// 글자·배경 테마는 UPDActivatableWidget이 적용한다. 적용 버튼만 강조 스타일로 바꾼다.
-	if (UPDUITheme::Resolve(this)->AccentButtonStyle && Button_Apply)
-		Button_Apply->SetStyle(UPDUITheme::Resolve(this)->AccentButtonStyle);
-
 #if WITH_EDITOR
 	if (IsDesignTime())
 	{

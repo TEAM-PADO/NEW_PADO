@@ -1,6 +1,7 @@
 // Copyright PADO. All Rights Reserved.
 
 #include "UI/NPC/PDServiceNPCUIUtils.h"
+#include "UI/NPC/Widget/PDNPCDesigner.h"
 
 #include "Engine/Texture2D.h"
 #include "Internationalization/StringTableCore.h"
@@ -12,6 +13,7 @@
 #include "PADO/Inventory/PDInventoryComponent.h"
 #include "PADO/Item/Definition/PDItemDefinition.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
+#include "UI/Inventory/PDInventoryViewData.h"
 #include "UI/NPC/PDTradeViewModel.h"
 #include "UI/NPC/Quest/PDQuestDefinition.h"
 #include "UI/NPC/Quest/PDQuestSnapshot.h"
@@ -101,6 +103,14 @@ namespace PDServiceNPCUI
 		// NPC를 열면 대화 화면부터 보인다.
 		Screen.SetGreeting(GetGreeting(NPC));
 		Screen.ShowDialog();
+		// Keep every entry point (including preview captures) on the same owned
+		// inventory/stash view instead of the snapshot-only fallback sell list.
+		UPDTradeInventoryPanel* Panel = Tabs.Contains(EPDServiceTab::Trade) && Screen.GetOwningPlayer()
+			? CreateWidget<UPDTradeInventoryPanel>(Screen.GetOwningPlayer(), UPDTradeInventoryPanel::StaticClass()) : nullptr;
+		if (Panel) ConnectInventory(Screen, *Panel, NPC);
+		else Screen.SetInventoryWidget(nullptr);
+		// Attaching the panel may publish a provisional owned-item snapshot. Bind
+		// the real shop last so that preview cannot replace its cached offers.
 		Screen.BindNPCService(NPC);
 	}
 
@@ -172,7 +182,7 @@ namespace PDServiceNPCUI
 			{
 				const UPDItemDefinition* Definition = PDInventoryUI::FindDefinition(WorldContext, Entry.Item);
 				FPDTradeItem& Stack = Snapshot.SellableStacks.AddDefaulted_GetRef();
-				Stack.EntryId = UPDTradeInventoryPanel::MakeStackId(Entry.Item, Entry.SlotIndex, bStash);
+				Stack.EntryId = PDInventoryViewData::MakeStackId(Entry.Item, Entry.SlotIndex, bStash);
 				Stack.ItemId = Entry.Item.ItemId.GetTagName();
 				Stack.DisplayName = PDInventoryUI::GetDisplayName(Definition, Entry.Item);
 				Stack.Description = UPDTradeViewModel::Text(TEXT("Sell.PricePending"));
@@ -236,6 +246,7 @@ namespace PDServiceNPCUI
 
 	void ConnectInventory(UPDNPCTradeWidget& Screen, UPDTradeInventoryPanel& Panel, const APDServiceNPC& NPC)
 	{
+		Panel.SetDirectSelectionMode(PDNPCDesigner::FindWidget(&Screen, TEXT("TradeCombinedBody")) != nullptr);
 		const TWeakObjectPtr<UPDNPCTradeWidget> WeakScreen(&Screen);
 		const TWeakObjectPtr<const APDServiceNPC> WeakNPC(&NPC);
 		Panel.OnStackChosen.AddWeakLambda(&Screen, [WeakScreen](const FName StackId, const int32 Quantity)

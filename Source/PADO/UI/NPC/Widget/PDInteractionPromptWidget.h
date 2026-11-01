@@ -20,6 +20,7 @@ class PADO_API UPDInteractionPromptWidget : public UPDUserWidget
 
 public:
 	UPDInteractionPromptWidget(const FObjectInitializer& ObjectInitializer);
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Layout") TSubclassOf<UUserWidget> LayoutClass;
 
 	/** 이름을 표시한다. 비우면 이름 줄을 숨긴다. */
 	void SetName(const FText& Name);

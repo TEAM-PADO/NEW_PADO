@@ -2,21 +2,9 @@
 
 #include "UI/Inventory/PDQuantityDialogWidget.h"
 
-#include "Blueprint/WidgetTree.h"
-#include "Components/Border.h"
-#include "Components/Button.h"
-#include "Components/ButtonSlot.h"
 #include "Components/EditableTextBox.h"
-#include "Components/HorizontalBox.h"
-#include "Components/HorizontalBoxSlot.h"
-#include "Components/Overlay.h"
-#include "Components/OverlaySlot.h"
-#include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
-#include "Components/VerticalBox.h"
-#include "Components/VerticalBoxSlot.h"
-#include "Styling/CoreStyle.h"
-#include "UI/Common/PDUITheme.h"
+#include "UI/Common/PDButtonBase.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
 
 UPDQuantityDialogWidget::UPDQuantityDialogWidget(const FObjectInitializer& ObjectInitializer)
@@ -30,11 +18,6 @@ UPDQuantityDialogWidget::UPDQuantityDialogWidget(const FObjectInitializer& Objec
 
 void UPDQuantityDialogWidget::NativeOnInitialized()
 {
-	if (!WidgetTree->RootWidget)
-	{
-		BuildDefaultTree();
-	}
-
 	Super::NativeOnInitialized();
 
 	if (Input_Quantity)
@@ -45,116 +28,26 @@ void UPDQuantityDialogWidget::NativeOnInitialized()
 	}
 	if (Button_Decrease)
 	{
-		Button_Decrease->OnClicked.AddDynamic(this, &ThisClass::HandleDecreaseClicked);
+		Button_Decrease->OnClicked().AddUObject(this, &ThisClass::HandleDecreaseClicked);
 	}
 	if (Button_Increase)
 	{
-		Button_Increase->OnClicked.AddDynamic(this, &ThisClass::HandleIncreaseClicked);
+		Button_Increase->OnClicked().AddUObject(this, &ThisClass::HandleIncreaseClicked);
 	}
 	if (Button_Max)
 	{
-		Button_Max->OnClicked.AddDynamic(this, &ThisClass::HandleMaxClicked);
+		Button_Max->OnClicked().AddUObject(this, &ThisClass::HandleMaxClicked);
 	}
 	if (Button_Confirm)
 	{
-		Button_Confirm->OnClicked.AddDynamic(this, &ThisClass::HandleConfirmClicked);
+		Button_Confirm->OnClicked().AddUObject(this, &ThisClass::HandleConfirmClicked);
 	}
 	if (Button_Cancel)
 	{
-		Button_Cancel->OnClicked.AddDynamic(this, &ThisClass::HandleCancelClicked);
+		Button_Cancel->OnClicked().AddUObject(this, &ThisClass::HandleCancelClicked);
 	}
 }
 
-void UPDQuantityDialogWidget::BuildDefaultTree()
-{
-	// 글꼴 크기와 글자색은 화면 테마가 PreConstruct에서 칠한다. 여기서는 테마의 배경·버튼 색만 정한다.
-	const UPDUITheme& Theme = PDInventoryUI::GetTheme(this);
-	FSlateFontInfo BodyFont = Theme.BodyFont.FontObject ? Theme.BodyFont : FCoreStyle::GetDefaultFontStyle("Regular", Theme.BodyFontSize);
-	BodyFont.Size = Theme.BodyFontSize;
-
-	auto MakeText = [this](const TCHAR* Name)
-	{
-		return WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), Name);
-	};
-
-	auto MakeButton = [this, &Theme, &MakeText](const TCHAR* Name, const FText& Label, const bool bAccent = false)
-	{
-		UButton* Button = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), Name);
-		Button->SetBackgroundColor(bAccent ? Theme.Accent : Theme.Surface);
-		UTextBlock* Text = MakeText(*FString::Printf(TEXT("%s_Label"), Name));
-		Text->SetText(Label);
-		if (UButtonSlot* LabelSlot = Cast<UButtonSlot>(Button->AddChild(Text)))
-		{
-			LabelSlot->SetPadding(FMargin(12.0f, 4.0f));
-		}
-		return Button;
-	};
-
-	UOverlay* Root = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass(), TEXT("Overlay_Root"));
-	WidgetTree->RootWidget = Root;
-
-	// 뒤 화면을 덮어 바깥 클릭이 인벤토리에 닿지 않게 한다.
-	UBorder* Dim = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("Border_Dim"));
-	Dim->SetBrushColor(Theme.Dim);
-	UOverlaySlot* DimSlot = Root->AddChildToOverlay(Dim);
-	DimSlot->SetHorizontalAlignment(HAlign_Fill);
-	DimSlot->SetVerticalAlignment(VAlign_Fill);
-
-	// Border_Dialog는 화면 테마가 창 배경(PanelImage·Panel 색)으로 칠한다.
-	UBorder* Panel = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("Border_Dialog"));
-	Panel->SetPadding(Theme.PanelPadding);
-	UOverlaySlot* PanelSlot = Root->AddChildToOverlay(Panel);
-	PanelSlot->SetHorizontalAlignment(HAlign_Center);
-	PanelSlot->SetVerticalAlignment(VAlign_Center);
-
-	UVerticalBox* Column = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("VerticalBox_Content"));
-	Panel->SetContent(Column);
-
-	Text_Title = MakeText(TEXT("Text_Title"));
-	Column->AddChildToVerticalBox(Text_Title);
-
-	Text_Body = MakeText(TEXT("Text_Body"));
-	Column->AddChildToVerticalBox(Text_Body)->SetPadding(FMargin(0.0f, 4.0f, 0.0f, 0.0f));
-
-	UHorizontalBox* InputRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("HorizontalBox_Input"));
-	Column->AddChildToVerticalBox(InputRow)->SetPadding(FMargin(0.0f, 14.0f, 0.0f, 0.0f));
-
-	Button_Decrease = MakeButton(TEXT("Button_Decrease"), PDInventoryUI::GetText(TEXT("Dialog.Decrease")));
-	InputRow->AddChildToHorizontalBox(Button_Decrease)->SetVerticalAlignment(VAlign_Center);
-
-	USizeBox* InputBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("SizeBox_Input"));
-	InputBox->SetWidthOverride(120.0f);
-	Input_Quantity = WidgetTree->ConstructWidget<UEditableTextBox>(UEditableTextBox::StaticClass(), TEXT("Input_Quantity"));
-	Input_Quantity->SetJustification(ETextJustify::Center);
-	Input_Quantity->SetForegroundColor(Theme.Panel);
-	FEditableTextBoxStyle InputStyle = Input_Quantity->GetWidgetStyle();
-	InputStyle.SetFont(BodyFont);
-	Input_Quantity->SetWidgetStyle(InputStyle);
-	InputBox->SetContent(Input_Quantity);
-	UHorizontalBoxSlot* InputSlot = InputRow->AddChildToHorizontalBox(InputBox);
-	InputSlot->SetPadding(FMargin(6.0f, 0.0f));
-	InputSlot->SetVerticalAlignment(VAlign_Center);
-
-	Button_Increase = MakeButton(TEXT("Button_Increase"), PDInventoryUI::GetText(TEXT("Dialog.Increase")));
-	InputRow->AddChildToHorizontalBox(Button_Increase)->SetVerticalAlignment(VAlign_Center);
-
-	Button_Max = MakeButton(TEXT("Button_Max"), PDInventoryUI::GetText(TEXT("Dialog.Max")));
-	UHorizontalBoxSlot* MaxSlot = InputRow->AddChildToHorizontalBox(Button_Max);
-	MaxSlot->SetPadding(FMargin(6.0f, 0.0f, 0.0f, 0.0f));
-	MaxSlot->SetVerticalAlignment(VAlign_Center);
-
-	UHorizontalBox* ButtonRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("HorizontalBox_Buttons"));
-	UVerticalBoxSlot* ButtonRowSlot = Column->AddChildToVerticalBox(ButtonRow);
-	ButtonRowSlot->SetPadding(FMargin(0.0f, 16.0f, 0.0f, 0.0f));
-	ButtonRowSlot->SetHorizontalAlignment(HAlign_Right);
-
-	// 확인이 왼쪽, 취소가 오른쪽이다.
-	Button_Confirm = MakeButton(TEXT("Button_Confirm"), PDInventoryUI::GetText(TEXT("Dialog.Confirm")), true);
-	ButtonRow->AddChildToHorizontalBox(Button_Confirm);
-
-	Button_Cancel = MakeButton(TEXT("Button_Cancel"), PDInventoryUI::GetText(TEXT("Dialog.Cancel")));
-	ButtonRow->AddChildToHorizontalBox(Button_Cancel)->SetPadding(FMargin(8.0f, 0.0f, 0.0f, 0.0f));
-}
 
 void UPDQuantityDialogWidget::Setup(
 	const FText& Title,
@@ -162,11 +55,13 @@ void UPDQuantityDialogWidget::Setup(
 	const int32 InMinQuantity,
 	const int32 InMaxQuantity,
 	const int32 DefaultQuantity,
-	TFunction<void(int32)> InOnConfirmed)
+	TFunction<void(int32)> InOnConfirmed,
+	TFunction<void()> InOnCancelled)
 {
 	MinQuantity = FMath::Max(InMinQuantity, 1);
 	MaxQuantity = FMath::Max(InMaxQuantity, MinQuantity);
 	OnConfirmed = MoveTemp(InOnConfirmed);
+	OnCancelled = MoveTemp(InOnCancelled);
 	bIsClosing = false;
 
 	if (Text_Title)
@@ -296,13 +191,19 @@ void UPDQuantityDialogWidget::Close(const bool bConfirmed)
 
 	bIsClosing = true;
 	TFunction<void(int32)> Callback = MoveTemp(OnConfirmed);
+	TFunction<void()> CancelCallback = MoveTemp(OnCancelled);
 	OnConfirmed = nullptr;
+	OnCancelled = nullptr;
 
 	// 창을 먼저 내린 뒤 결과를 알린다.
 	DeactivateWidget();
 	if (bConfirmed && Callback)
 	{
 		Callback(Quantity);
+	}
+	else if (!bConfirmed && CancelCallback)
+	{
+		CancelCallback();
 	}
 }
 

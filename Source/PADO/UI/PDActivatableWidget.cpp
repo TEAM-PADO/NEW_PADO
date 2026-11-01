@@ -4,11 +4,17 @@
 
 void UPDActivatableWidget::NativePreConstruct()
 {
-	Super::NativePreConstruct();
 	if (bApplyUITheme)
 	{
-		UPDUITheme::Apply(this);
+		ApplyUITheme();
 	}
+	// Blueprint PreConstruct may refine the optional shared theme.
+	Super::NativePreConstruct();
+}
+
+void UPDActivatableWidget::ApplyUITheme()
+{
+	UPDUITheme::Apply(this);
 }
 
 TOptional<FUIInputConfig> UPDActivatableWidget::GetDesiredInputConfig() const
