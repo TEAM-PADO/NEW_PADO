@@ -1,0 +1,60 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Components/ActorComponent.h"
+#include "Engine/DeveloperSettings.h"
+#include "PDLootPlacementComponent.generated.h"
+
+class APDLootBoxActor;
+class APDRaidGameState;
+
+/** @brief 건물 종류별 시험용 배치 수와 상자 클래스를 지정합니다. */
+USTRUCT(BlueprintType)
+struct FPDLootBuildingRule
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, Category = "상자 배치")
+	TSoftClassPtr<AActor> BuildingClass;
+
+	UPROPERTY(EditAnywhere, Category = "상자 배치", meta = (ClampMin = "0"))
+	int32 BoxCount = 0;
+
+	/** @brief 후보의 크기와 피벗에 맞는 상자만 지정합니다. */
+	UPROPERTY(EditAnywhere, Category = "상자 배치")
+	TSoftClassPtr<APDLootBoxActor> BoxClass;
+};
+
+/** @brief 레이드별 시험 배치 설정입니다. 물품 구역 총량은 포함하지 않습니다. */
+UCLASS(Config = Game, DefaultConfig, meta = (DisplayName = "PADO Loot Placement"))
+class PADO_API UPDLootPlacementSettings : public UDeveloperSettings
+{
+	GENERATED_BODY()
+public:
+	virtual FName GetCategoryName() const override { return TEXT("Game"); }
+
+	/** @brief 동일 건물 클래스는 한 번만 등록합니다. */
+	UPROPERTY(EditAnywhere, Config, Category = "상자 배치")
+	TArray<FPDLootBuildingRule> BuildingRules;
+};
+
+/** @brief 서버에서 시작 확정된 레이드마다 건물 후보를 추첨합니다. */
+UCLASS(ClassGroup = (PADO))
+class PADO_API UPDLootPlacementComponent : public UActorComponent
+{
+	GENERATED_BODY()
+public:
+	UPDLootPlacementComponent();
+	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
+private:
+	friend class FPDLootPlacementTest;
+	/** @brief 서버의 시작 이벤트 및 늦은 구독 시 같은 처리를 실행합니다. */
+	void HandleRaidStarted(const FGuid& RaidId, int32 StartingPlayerCount);
+
+	TWeakObjectPtr<APDRaidGameState> BoundState;
+	FDelegateHandle StartedHandle;
+	/** @brief 동일 출격 이벤트의 중복 생성을 막습니다. */
+	FGuid ProcessedRaidId;
+};

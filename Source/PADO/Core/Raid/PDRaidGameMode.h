@@ -12,6 +12,7 @@ class APawn;
 class APDRaidExtractionPoint;
 class APDBossCharacterBase;
 class UPDHealthComponent;
+class UPDLootPlacementComponent;
 struct FPDPersonalItemSnapshot;
 
 /** 레이드의 전원 맵 로딩과 파티 귀환을 조율하는 서버 규칙입니다. */
@@ -73,6 +74,10 @@ protected:
 	virtual void AddInactivePlayer(APlayerState* PlayerState, APlayerController* PC) override;
 
 private:
+	/** @brief 실제 레이드 시작 시 서버 전용 상자 배치를 조율합니다. */
+	UPROPERTY(VisibleAnywhere, Category = "PADO|Raid")
+	TObjectPtr<UPDLootPlacementComponent> LootPlacement;
+
 	friend class FPDRegionLoadingGateTest;
 	/** 서버와 현재 참가자 전원의 필수 자원 준비가 끝나기 전 출격 기록을 생성하지 않습니다. */
 	bool EnsureRegionAssetsReady();
