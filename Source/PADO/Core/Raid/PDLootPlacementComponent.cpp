@@ -1,8 +1,10 @@
 #include "Core/Raid/PDLootPlacementComponent.h"
 
 #include "Components/SceneComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Core/Raid/PDRaidGameState.h"
 #include "Engine/World.h"
+#include "Engine/StaticMesh.h"
 #include "EngineUtils.h"
 #include "Inventory/Loot/PDLootBoxActor.h"
 #include "Inventory/Loot/PDLootContainerComponent.h"
@@ -39,6 +41,21 @@ namespace PDLootPlacement
 		}
 	}
 
+	/** @brief 후보는 바닥 기준이므로 메시의 회전된 하단을 후보 높이에 맞춥니다. */
+	FVector GetFloorAdjustedLocation(const USceneComponent& Candidate, const UClass& BoxClass)
+	{
+		FVector Location = Candidate.GetComponentLocation();
+		const APDLootBoxActor* DefaultBox = BoxClass.GetDefaultObject<APDLootBoxActor>();
+		const UStaticMeshComponent* Mesh = DefaultBox ? Cast<UStaticMeshComponent>(DefaultBox->GetRootComponent()) : nullptr;
+		if (Mesh && Mesh->GetStaticMesh())
+		{
+			const FBox LocalBounds = Mesh->GetStaticMesh()->GetBoundingBox();
+			const FTransform RotationOnly(Candidate.GetComponentQuat(), FVector::ZeroVector, FVector::OneVector);
+			const FBox RotatedBounds = LocalBounds.TransformBy(RotationOnly);
+			Location.Z -= RotatedBounds.Min.Z;
+		}
+		return Location;
+	}
 }
 
 UPDLootPlacementComponent::UPDLootPlacementComponent()
@@ -146,7 +163,7 @@ void UPDLootPlacementComponent::HandleRaidStarted(const FGuid& RaidId, const int
 				PDLootPlacement::Shuffle(Candidates, Random);
 				for (const USceneComponent* Candidate : Candidates)
 				{
-					const FTransform Transform(Candidate->GetComponentQuat(), Candidate->GetComponentLocation(), FVector::OneVector);
+					const FTransform Transform(Candidate->GetComponentQuat(), PDLootPlacement::GetFloorAdjustedLocation(*Candidate, *BoxClass), FVector::OneVector);
 					APDLootBoxActor* Box = World->SpawnActorDeferred<APDLootBoxActor>(BoxClass, Transform, nullptr, nullptr,
 						ESpawnActorCollisionHandlingMethod::DontSpawnIfColliding);
 					if (!Box) { continue; }
