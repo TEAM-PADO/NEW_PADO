@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "StateTreeTaskBase.h"
 #include "StateTreeConditionBase.h"
+#include "PDAICoverTypes.h"
 #include "PDAIStateTreeTasks.generated.h"
 
 class APDRangedEnemyController;
@@ -143,6 +144,7 @@ struct FPDAICoverCycleData
 	/** 하위 Move To 태스크의 Destination에 연결한다. */
 	UPROPERTY(EditAnywhere, Category="Output") FVector HideLocation = FVector::ZeroVector;
 	UPROPERTY(EditAnywhere, Category="Output") FVector FireLocation = FVector::ZeroVector;
+	UPROPERTY(EditAnywhere, Category="Output") EPDAICoverPosture HidePosture = EPDAICoverPosture::Standing;
 };
 
 /**
@@ -158,6 +160,28 @@ struct FPDAICoverCycleTask : public FStateTreeTaskCommonBase
 	FPDAICoverCycleTask() { bShouldCallTick = false; bShouldStateChangeOnReselect = false; }
 	virtual EStateTreeRunStatus EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
 	virtual void ExitState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
+};
+
+USTRUCT()
+struct FPDAICoverPostureData
+{
+	GENERATED_BODY()
+	UPROPERTY(EditAnywhere, Category="Context") TObjectPtr<APDRangedEnemy> Enemy;
+	/** Bind to Use Selected Cover Pair.HidePosture for hiding; leave Standing before moving to fire. */
+	UPROPERTY(EditAnywhere, Category="Parameter") EPDAICoverPosture Posture = EPDAICoverPosture::Standing;
+	UPROPERTY(EditAnywhere, Category="Parameter", meta=(ClampMin="0.1", Units="s")) float TimeoutSeconds = 2.0f;
+	float ElapsedSeconds = 0.0f;
+};
+
+/** Put in a separate state: success transitions to cover wait/reload or movement to fire. */
+USTRUCT(meta=(DisplayName="Set Cover Posture", Category="AI Test"))
+struct FPDAICoverPostureTask : public FStateTreeTaskCommonBase
+{
+	GENERATED_BODY()
+	using FInstanceDataType = FPDAICoverPostureData;
+	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
+	virtual EStateTreeRunStatus EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
+	virtual EStateTreeRunStatus Tick(FStateTreeExecutionContext& Context, const float DeltaTime) const override;
 };
 
 USTRUCT()
@@ -191,6 +215,8 @@ struct FPDAICoverFireData
 	/** 이 속도 이하로 줄어야 완전히 멈춘 것으로 보고 사격을 허용한다. */
 	UPROPERTY(EditAnywhere, Category="Parameter", meta=(ClampMin="0.0", Units="cm/s")) float StoppedSpeed = 10.0f;
 	bool bHoldReleased = false;
+	UPROPERTY(EditAnywhere, Category="Parameter", meta=(ClampMin="0.1", Units="s")) float ReadyTimeoutSeconds = 2.0f;
+	float ReadyWaitSeconds = 0.0f;
 	FDelegateHandle BurstEndedHandle;
 };
 

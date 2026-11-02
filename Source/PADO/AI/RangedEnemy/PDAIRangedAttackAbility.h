@@ -50,6 +50,8 @@ protected:
 
 	/** 든 무기가 없으면 능력을 끝내지 않고 재확인을 예약한다. 사격을 멈췄으면 true. */
 	bool TryWaitForWeapon();
+	/** 기립 요청이 실제로 완료되기 전에는 대체 교전에서도 발사를 허용하지 않는다. */
+	bool TryWaitForStanding();
 	/** 현재 무기의 탄창이 비었으면 공용 재장전을 요청하거나 진행 중인 재장전을 기다린다. 사격을 멈췄으면 true. */
 	bool TryHandleEmptyMagazine();
 	void RequestReload(UPDWeaponMagazineComponent& Magazine);
