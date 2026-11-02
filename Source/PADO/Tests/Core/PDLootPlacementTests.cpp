@@ -29,6 +29,27 @@ bool FPDLootPlacementTest::RunTest(const FString& Parameters)
 	FixedRange.MinBoxCount = 2;
 	FixedRange.MaxBoxCount = 2;
 	Rule.PlayerCountRanges.Init(FixedRange, 4);
+	FPDLootCountRange FoundRange;
+	TestFalse(TEXT("범위를 벗어난 시작 인원 거절"), Rule.TryGetCountRange(5, FoundRange));
+	for (int32 Players = 1; Players <= 4; ++Players)
+	{
+		Rule.PlayerCountRanges[Players - 1].MinBoxCount = Players;
+		Rule.PlayerCountRanges[Players - 1].MaxBoxCount = Players + 2;
+	}
+	for (int32 Players = 1; Players <= 4; ++Players)
+	{
+		TestTrue(TEXT("시작 인원별 범위 조회"), Rule.TryGetCountRange(Players, FoundRange));
+		TestEqual(TEXT("해당 인원의 최소값"), FoundRange.MinBoxCount, Players);
+		TestEqual(TEXT("해당 인원의 최대값"), FoundRange.MaxBoxCount, Players + 2);
+	}
+	Rule.PlayerCountRanges[0].MinBoxCount = 0;
+	TestFalse(TEXT("빈 건물 허용 범위 거절"), Rule.TryGetCountRange(1, FoundRange));
+	Rule.PlayerCountRanges.Init(FixedRange, 4);
+	Rule.PlayerCountRanges[0].MaxBoxCount = 1;
+	TestFalse(TEXT("최소보다 작은 최대 거절"), Rule.TryGetCountRange(1, FoundRange));
+	Rule.PlayerCountRanges.Init(FixedRange, 3);
+	TestFalse(TEXT("인원별 범위 누락 거절"), Rule.TryGetCountRange(1, FoundRange));
+	Rule.PlayerCountRanges.Init(FixedRange, 4);
 	Settings->BuildingRules.Add(Rule);
 
 	for (int32 BuildingIndex = 0; BuildingIndex < 2; ++BuildingIndex)
@@ -56,6 +77,7 @@ bool FPDLootPlacementTest::RunTest(const FString& Parameters)
 	for (TActorIterator<APDLootBoxActor> It(World); It; ++It) { ++InvalidCount; }
 	TestEqual(TEXT("유효하지 않은 레이드 정보는 생성하지 않음"), InvalidCount, 0);
 	Placement->HandleRaidStarted(RaidId, 2);
+	Placement->HandleRaidStarted(RaidId, 1);
 	int32 Count = 0;
 	int32 SecondAreaCount = 0;
 	for (TActorIterator<APDLootBoxActor> It(World); It; ++It)
@@ -91,11 +113,68 @@ bool FPDLootPlacementTest::RunTest(const FString& Parameters)
 			TestEqual(TEXT("실제 보급 상자도 건물별로 한 개 생성"), ActualBoxes, 2);
 		}
 	}
+	/** @brief 실제 생성에서도 인원별 범위와 건물별 독립 추첨을 확인합니다. */
+	for (TActorIterator<APDLootBoxActor> It(World); It; ++It) { It->Destroy(); }
+	for (TActorIterator<AStaticMeshActor> It(World); It; ++It)
+	{
+		TInlineComponentArray<USceneComponent*> Components(*It);
+		const USceneComponent* FirstCandidate = nullptr;
+		for (const USceneComponent* Component : Components)
+		{
+			if (Component->ComponentHasTag(TEXT("LootCandidate"))) { FirstCandidate = Component; break; }
+		}
+		if (!FirstCandidate) { continue; }
+		const double BuildingX = FirstCandidate->GetComponentLocation().X;
+		for (int32 AreaIndex = 2; AreaIndex < 6; ++AreaIndex)
+		{
+			USceneComponent* Candidate = NewObject<USceneComponent>(*It);
+			It->AddInstanceComponent(Candidate);
+			Candidate->RegisterComponent();
+			Candidate->SetWorldLocation(FVector(BuildingX, (AreaIndex + 1) * 150.0, 300.0));
+			Candidate->ComponentTags = {TEXT("LootCandidate"), TEXT("LootCandidate.Schema=1"),
+				FName(*FString::Printf(TEXT("LootCandidate.Id=Extra%d"), AreaIndex)),
+				FName(*FString::Printf(TEXT("LootCandidate.Area=Room%d"), AreaIndex)), TEXT("LootCandidate.MaxPerArea=1")};
+		}
+	}
+	Settings->BuildingRules[0].BoxClass = APDLootBoxActor::StaticClass();
+	for (int32 Players = 1; Players <= 4; ++Players)
+	{
+		Settings->BuildingRules[0].PlayerCountRanges[Players - 1].MinBoxCount = Players;
+		Settings->BuildingRules[0].PlayerCountRanges[Players - 1].MaxBoxCount = Players + 2;
+	}
+	for (int32 Players = 1; Players <= 4; ++Players)
+	{
+		for (int32 Trial = 0; Trial < 4; ++Trial)
+		{
+			Placement->HandleRaidStarted(FGuid::NewGuid(), Players);
+			TArray<APDLootBoxActor*> Boxes;
+			int32 BuildingCounts[2] = {0, 0};
+			TSet<FVector> Positions;
+			for (TActorIterator<APDLootBoxActor> It(World); It; ++It)
+			{
+				Boxes.Add(*It);
+				const FVector Position = It->GetActorLocation();
+				++BuildingCounts[FMath::IsNearlyZero(Position.X) ? 0 : 1];
+				TestFalse(TEXT("같은 건물의 같은 공간은 중복 생성하지 않음"), Positions.Contains(Position));
+				Positions.Add(Position);
+			}
+			for (int32 BuildingCount : BuildingCounts)
+			{
+				TestTrue(TEXT("모든 건물의 생성 수가 해당 시작 인원 범위 안에 있음"),
+					BuildingCount >= Players && BuildingCount <= Players + 2);
+			}
+			for (APDLootBoxActor* Box : Boxes) { Box->Destroy(); }
+		}
+	}
 	Settings->BuildingRules = OriginalRules;
 	TestEqual(TEXT("시험용 건물 설정 수"), OriginalRules.Num(), 2);
 	for (int32 RuleIndex = 0; RuleIndex < OriginalRules.Num(); ++RuleIndex)
 	{
 		const FPDLootBuildingRule& ConfiguredRule = OriginalRules[RuleIndex];
+		for (int32 Players = 1; Players <= 4; ++Players)
+		{
+			TestTrue(TEXT("실제 설정의 1~4인 범위 유효"), ConfiguredRule.TryGetCountRange(Players, FoundRange));
+		}
 		UClass* BuildingClass = ConfiguredRule.BuildingClass.LoadSynchronous();
 		TestNotNull(TEXT("실제 건물 BP 로드"), BuildingClass);
 		TestNotNull(TEXT("시험 상자 BP 로드"), ConfiguredRule.BoxClass.LoadSynchronous());
@@ -111,6 +190,25 @@ bool FPDLootPlacementTest::RunTest(const FString& Parameters)
 		}
 		TestEqual(TEXT("건물 BP의 후보 태그 수"), Candidates, RuleIndex == 0 ? 13 : 34);
 	}
+	/** @brief 실제 건물 BP에서 각 인원 범위의 최대 수량까지 배치할 공간이 있는지 확인합니다. */
+	for (FPDLootBuildingRule& ConfiguredRule : Settings->BuildingRules)
+	{
+		for (FPDLootCountRange& Range : ConfiguredRule.PlayerCountRanges) { Range.MinBoxCount = Range.MaxBoxCount; }
+	}
+	for (int32 Players = 1; Players <= 4; ++Players)
+	{
+		int32 ExpectedBoxes = 0;
+		for (const FPDLootBuildingRule& ConfiguredRule : Settings->BuildingRules)
+		{
+			if (ConfiguredRule.TryGetCountRange(Players, FoundRange)) { ExpectedBoxes += FoundRange.MaxBoxCount; }
+		}
+		Placement->HandleRaidStarted(FGuid::NewGuid(), Players);
+		TArray<APDLootBoxActor*> Boxes;
+		for (TActorIterator<APDLootBoxActor> It(World); It; ++It) { Boxes.Add(*It); }
+		TestEqual(TEXT("실제 두 건물 BP에서 인원별 최대 수량 배치"), Boxes.Num(), ExpectedBoxes);
+		for (APDLootBoxActor* Box : Boxes) { Box->Destroy(); }
+	}
+	Settings->BuildingRules = OriginalRules;
 	PDTestWorldUtils::DestroyTestWorld(World);
 	return true;
 }
