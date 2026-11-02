@@ -23,9 +23,13 @@
 #include "NavigationPath.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/MeshComponent.h"
+#include "HAL/IConsoleManager.h"
 
 namespace
 {
+	TAutoConsoleVariable<int32> CVarCoverDebug(TEXT("pd.AI.CoverDebug"), 0,
+		TEXT("Cover search diagnostics: 0=off, 1=summary, 2=each rejected candidate."));
+
 	const UPDAimLineTraceTargeting* GetHeldShotTargeting(const APDRangedEnemy& Enemy)
 	{
 		const UPDHeldItemComponent* HeldItems = Enemy.GetHeldItemComponent();
@@ -128,12 +132,11 @@ bool APDRangedEnemyController::IsReachable(const FVector& From, const FVector& T
 	return IsValid(Path) && Path->IsValid() && !Path->IsPartial();
 }
 
-bool APDRangedEnemyController::IsHiddenFromTarget(const FVector& Hide, AActor* Target) const
+bool APDRangedEnemyController::IsHiddenFromTarget(const FVector& Hide, AActor* Target, const EPDAICoverPosture Posture) const
 {
 	const APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn());
 	if (!Enemy || !IsValid(Target)) return false;
-	float Radius, HalfHeight;
-	Enemy->GetSimpleCollisionCylinder(Radius, HalfHeight);
+	const float HalfHeight = Enemy->GetCoverHalfHeight(Posture);
 	FVector ThreatEye;
 	FRotator ThreatRotation;
 	Target->GetActorEyesViewPoint(ThreatEye, ThreatRotation);
@@ -148,24 +151,39 @@ bool APDRangedEnemyController::IsHiddenFromTarget(const FVector& Hide, AActor* T
 	const FVector Body = Hide + FVector(0, 0, HalfHeight);
 	const FVector Head = Hide + FVector(0, 0, HalfHeight * 1.8f);
 	const ECollisionChannel ShotChannel = GetHeldShotChannel(*Enemy);
+	if (Posture == EPDAICoverPosture::Crouching)
+	{
+		// 숨는 위치에서 역방향으로 검사해야 먼 장애물 뒤의 빈 공간을 엄폐로 오인하지 않는다.
+		// 머리와 몸통 각각을 가리는 가장 가까운 면이 캡슐 가까이에 있어야 한다.
+		const float MaxWallDistance = Enemy->GetCapsuleComponent()->GetScaledCapsuleRadius()
+			+ FMath::Max(0.0f, MaxCrouchCoverWallGapCm);
+		FHitResult BodyHit, HeadHit;
+		return GetWorld()->LineTraceSingleByChannel(BodyHit, Body, ThreatEye, ShotChannel, Params)
+			&& !BodyHit.bStartPenetrating
+			&& FVector::DistSquared2D(Body, BodyHit.ImpactPoint) <= FMath::Square(MaxWallDistance)
+			&& GetWorld()->LineTraceSingleByChannel(HeadHit, Head, ThreatEye, ShotChannel, Params)
+			&& !HeadHit.bStartPenetrating
+			&& FVector::DistSquared2D(Head, HeadHit.ImpactPoint) <= FMath::Square(MaxWallDistance);
+	}
 	return GetWorld()->LineTraceTestByChannel(ThreatEye, Body, ShotChannel, Params)
 		&& GetWorld()->LineTraceTestByChannel(ThreatEye, Head, ShotChannel, Params);
 }
 
-bool APDRangedEnemyController::HasFireLine(const FVector& Fire, AActor* Target) const
+bool APDRangedEnemyController::HasFireLine(const FVector& Fire, AActor* Target, const bool bActualPosition) const
 {
 	const APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn());
 	if (!Enemy || !IsValid(Target)) return false;
 	FVector Eye;
 	FRotator Rotation;
 	Enemy->GetActorEyesViewPoint(Eye, Rotation);
-	float Radius, HalfHeight;
-	Enemy->GetSimpleCollisionCylinder(Radius, HalfHeight);
+	const float HalfHeight = Enemy->GetCoverHalfHeight(EPDAICoverPosture::Standing);
 	const FVector ExpectedActorLocation = Fire + FVector(0, 0, HalfHeight);
 	FVector TargetEye;
 	Target->GetActorEyesViewPoint(TargetEye, Rotation);
 	const FRotator ExpectedAim = (TargetEye - ExpectedActorLocation).Rotation();
-	FVector Origin = Fire + FVector(0, 0, HalfHeight + Eye.Z - Enemy->GetActorLocation().Z);
+	const APDRangedEnemy* Defaults = Enemy->GetClass()->GetDefaultObject<APDRangedEnemy>();
+	FVector Origin = bActualPosition ? Eye : ExpectedActorLocation
+		+ FVector(0, 0, Defaults->BaseEyeHeight * Enemy->GetActorScale3D().Z);
 	const UPDAimLineTraceTargeting* Targeting = GetHeldShotTargeting(*Enemy);
 	if (Targeting)
 	{
@@ -177,16 +195,23 @@ bool APDRangedEnemyController::HasFireLine(const FVector& Fire, AActor* Target) 
 		}
 		else if (TraceOrigin == EPDAimTraceOrigin::ItemSocket)
 		{
-			const UPDHeldItemComponent* HeldItems = Enemy->GetHeldItemComponent();
-			const APDWorldItemActor* Item = HeldItems ? HeldItems->GetHeldItem() : nullptr;
-			const UMeshComponent* Mesh = IsValid(Item) ? Item->GetItemMesh() : nullptr;
-			if (Mesh && Mesh->DoesSocketExist(Targeting->ItemSocketName))
+			if (!bActualPosition)
 			{
-				const FVector LocalMuzzle = Enemy->GetActorTransform().InverseTransformPosition(
-					Mesh->GetSocketLocation(Targeting->ItemSocketName));
+				// 후보 검사는 고정된 기립 조준 기준을 쓰고 현재 자세·애니메이션을 읽지 않는다.
 				const FTransform ExpectedTransform(FRotator(0, ExpectedAim.Yaw, 0),
 					ExpectedActorLocation, Enemy->GetActorScale3D());
-				Origin = ExpectedTransform.TransformPosition(LocalMuzzle);
+				Origin = ExpectedTransform.TransformPosition(CoverStandingMuzzleOffset);
+			}
+			else
+			{
+				// 도착 후에는 기준값을 쓰지 않고 실제 총구 사선을 다시 확인한다.
+				const UPDHeldItemComponent* HeldItems = Enemy->GetHeldItemComponent();
+				const APDWorldItemActor* Item = HeldItems ? HeldItems->GetHeldItem() : nullptr;
+				const UMeshComponent* Mesh = IsValid(Item) ? Item->GetItemMesh() : nullptr;
+				if (Mesh && Mesh->DoesSocketExist(Targeting->ItemSocketName))
+				{
+					Origin = Mesh->GetSocketLocation(Targeting->ItemSocketName);
+				}
 			}
 		}
 		Origin += ExpectedAim.RotateVector(Targeting->OriginOffset);
@@ -198,22 +223,66 @@ bool APDRangedEnemyController::HasFireLine(const FVector& Fire, AActor* Target) 
 	{
 		if (const APDWorldItemActor* Item = HeldItems->GetHeldItem()) Params.AddIgnoredActor(Item);
 	}
-	return !GetWorld()->LineTraceTestByChannel(Origin, TargetEye, GetHeldShotChannel(*Enemy), Params);
+	FHitResult Hit;
+	const bool bBlocked = GetWorld()->LineTraceSingleByChannel(Hit, Origin, TargetEye, GetHeldShotChannel(*Enemy), Params);
+	if (bBlocked && CVarCoverDebug.GetValueOnGameThread() > 1)
+	{
+		UE_LOG(LogTemp, Log, TEXT("[CoverFireLine] %s mode=%s origin=%s target=%s hit=%s component=%s impact=%s penetrating=%d"),
+			*GetName(), bActualPosition ? TEXT("Actual") : TEXT("Candidate"), *Origin.ToCompactString(),
+			*TargetEye.ToCompactString(), *GetNameSafe(Hit.GetActor()), *GetNameSafe(Hit.GetComponent()),
+			*Hit.ImpactPoint.ToCompactString(), Hit.bStartPenetrating != 0);
+	}
+	return !bBlocked;
+}
+
+bool APDRangedEnemyController::CanFireFromCurrentPosition() const
+{
+	const APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn());
+	if (!Enemy || !Enemy->HasCoverPosture(EPDAICoverPosture::Standing) || !IsValid(CurrentTarget)) return false;
+	const FVector Floor = Enemy->GetActorLocation() - FVector(0, 0, Enemy->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+	return HasFireLine(Floor, CurrentTarget, true);
 }
 
 bool APDRangedEnemyController::TrySelectCoverPair(const FVector& HideCandidate, AActor* Target,
-	FVector& OutHide, FVector& OutFire) const
+	FPDAICoverSelection& OutCover, FName& OutFailureReason) const
 {
+	OutFailureReason = NAME_None;
+	const auto Reject = [&OutFailureReason](const TCHAR* Reason)
+	{
+		OutFailureReason = FName(Reason);
+		return false;
+	};
 	const APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn());
 	const UNavigationSystemV1* Nav = UNavigationSystemV1::GetCurrent(GetWorld());
-	if (!Enemy || !Nav || !IsValid(Target) ||
-		FVector::DistSquared2D(Enemy->GetActorLocation(), HideCandidate) > FMath::Square(MaxCoverDistanceCm)) return false;
+	if (!Enemy || !Nav || !IsValid(Target)) return Reject(TEXT("InvalidContext"));
+	if (FVector::DistSquared2D(Enemy->GetActorLocation(), HideCandidate) > FMath::Square(MaxCoverDistanceCm))
+		return Reject(TEXT("OutsideSearchRange"));
 	FNavLocation HideNav;
 	if (!Nav->ProjectPointToNavigation(HideCandidate, HideNav, FVector(60, 60, 100)) ||
-		FVector::DistSquared2D(HideCandidate, HideNav.Location) > FMath::Square(80.0f) ||
-		!IsHiddenFromTarget(HideNav.Location, Target) || !IsReachable(Enemy->GetActorLocation(), HideNav.Location)) return false;
+		FVector::DistSquared2D(HideCandidate, HideNav.Location) > FMath::Square(80.0f))
+		return Reject(TEXT("NavigationProjection"));
+	const bool bStandingHidden = IsHiddenFromTarget(HideNav.Location, Target, EPDAICoverPosture::Standing);
+	if (!bStandingHidden)
+	{
+		if (!Enemy->GetCharacterMovement()->CanEverCrouch()) return Reject(TEXT("CrouchDisabled"));
+		if (!IsHiddenFromTarget(HideNav.Location, Target, EPDAICoverPosture::Crouching))
+			return Reject(TEXT("CrouchNotHiddenOrWallTooFar"));
+		if (!Enemy->CanOccupyCoverPosture(HideNav.Location, EPDAICoverPosture::Crouching))
+			return Reject(TEXT("CrouchSpaceBlocked"));
+		if (!Enemy->CanOccupyCoverPosture(HideNav.Location, EPDAICoverPosture::Standing))
+			return Reject(TEXT("StandingSpaceBlocked"));
+		if (!HasFireLine(HideNav.Location, Target)) return Reject(TEXT("StandingFireLineBlocked"));
+		// 촘촘한 EQS의 빈 공간 후보는 위의 저렴한 검사에서 먼저 제외한다.
+		if (!IsReachable(Enemy->GetActorLocation(), HideNav.Location)) return Reject(TEXT("HideUnreachable"));
+		OutCover.HideLocation = OutCover.FireLocation = HideNav.Location;
+		OutCover.HidePosture = EPDAICoverPosture::Crouching;
+		return true;
+	}
+	if (!Enemy->CanOccupyCoverPosture(HideNav.Location, EPDAICoverPosture::Standing))
+		return Reject(TEXT("StandingSpaceBlocked"));
+	if (!IsReachable(Enemy->GetActorLocation(), HideNav.Location)) return Reject(TEXT("HideUnreachable"));
 	const FVector TowardTarget = (Target->GetActorLocation() - HideNav.Location).GetSafeNormal2D();
-	if (TowardTarget.IsNearlyZero()) return false;
+	if (TowardTarget.IsNearlyZero()) return Reject(TEXT("NoThreatDirection"));
 	const FVector Side(-TowardTarget.Y, TowardTarget.X, 0);
 	for (const float Sign : {1.0f, -1.0f})
 	{
@@ -223,13 +292,15 @@ bool APDRangedEnemyController::TrySelectCoverPair(const FVector& HideCandidate, 
 			const FVector Trial = HideNav.Location + Side * Sign * FireSideStepCm * Scale;
 			if (!Nav->ProjectPointToNavigation(Trial, FireNav, FVector(60, 60, 100)) ||
 				FVector::DistSquared2D(Trial, FireNav.Location) > FMath::Square(80.0f) ||
+				!Enemy->CanOccupyCoverPosture(FireNav.Location, EPDAICoverPosture::Standing) ||
 				!HasFireLine(FireNav.Location, Target) || !IsReachable(HideNav.Location, FireNav.Location)) continue;
-			OutHide = HideNav.Location;
-			OutFire = FireNav.Location;
+			OutCover.HideLocation = HideNav.Location;
+			OutCover.FireLocation = FireNav.Location;
+			OutCover.HidePosture = EPDAICoverPosture::Standing;
 			return true;
 		}
 	}
-	return false;
+	return Reject(TEXT("NoValidSideFirePosition"));
 }
 
 void APDRangedEnemyController::StartCoverSearch(AActor* Target)
@@ -237,22 +308,29 @@ void APDRangedEnemyController::StartCoverSearch(AActor* Target)
 	CoverQueryID = INDEX_NONE;
 	CoverQueryTarget = Target;
 	CoverSearchStatus = EPDAICoverSearchStatus::Failed;
-	CoverHideLocation = CoverFireLocation = FVector::ZeroVector;
+	SelectedCover = FPDAICoverSelection();
 	APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn());
 	if (!HasAuthority() || !Enemy || !Enemy->IsAlive() || !IsValid(Target)) return;
 	if (const APDAICoverPoint* Manual = Enemy->GetCoverPoint())
 	{
+		const EPDAICoverPosture Posture = Manual->GetHidePosture();
+		const FVector FireCandidate = Posture == EPDAICoverPosture::Crouching
+			? Manual->GetHideLocation() : Manual->GetFireLocation();
 		FNavLocation Hide, Fire;
 		UNavigationSystemV1* Nav = UNavigationSystemV1::GetCurrent(GetWorld());
 		if (Nav && Nav->ProjectPointToNavigation(Manual->GetHideLocation(), Hide, FVector(60, 60, 100)) &&
-			Nav->ProjectPointToNavigation(Manual->GetFireLocation(), Fire, FVector(60, 60, 100)) &&
+			Nav->ProjectPointToNavigation(FireCandidate, Fire, FVector(60, 60, 100)) &&
 			FVector::DistSquared2D(Hide.Location, Manual->GetHideLocation()) <= FMath::Square(80.0f) &&
-			FVector::DistSquared2D(Fire.Location, Manual->GetFireLocation()) <= FMath::Square(80.0f) &&
-			IsHiddenFromTarget(Hide.Location, Target) && HasFireLine(Fire.Location, Target) &&
+			FVector::DistSquared2D(Fire.Location, FireCandidate) <= FMath::Square(80.0f) &&
+			(Posture != EPDAICoverPosture::Crouching || Enemy->GetCharacterMovement()->CanEverCrouch()) &&
+			Enemy->CanOccupyCoverPosture(Hide.Location, Posture) &&
+			Enemy->CanOccupyCoverPosture(Fire.Location, EPDAICoverPosture::Standing) &&
+			IsHiddenFromTarget(Hide.Location, Target, Posture) && HasFireLine(Fire.Location, Target) &&
 			IsReachable(Enemy->GetActorLocation(), Hide.Location) && IsReachable(Hide.Location, Fire.Location))
 		{
-			CoverHideLocation = Hide.Location;
-			CoverFireLocation = Fire.Location;
+			SelectedCover.HideLocation = Hide.Location;
+			SelectedCover.FireLocation = Fire.Location;
+			SelectedCover.HidePosture = Posture;
 			CoverSearchStatus = EPDAICoverSearchStatus::Ready;
 			return;
 		}
@@ -271,18 +349,50 @@ void APDRangedEnemyController::OnCoverQueryFinished(TSharedPtr<FEnvQueryResult> 
 	APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn());
 	if (!Enemy || !Enemy->IsAlive()) return;
 	CoverSearchStatus = EPDAICoverSearchStatus::Failed;
+	const double SearchStart = FPlatformTime::Seconds();
+	const int32 DebugLevel = CVarCoverDebug.GetValueOnGameThread();
+	TMap<FName, int32> RejectionCounts;
+	int32 ReturnedCount = 0;
+	int32 CheckedCount = 0;
 	if (Result->IsSuccessful())
 	{
 		TArray<FVector> Candidates;
 		Result->GetAllAsLocations(Candidates);
-		const int32 Count = FMath::Min(Candidates.Num(), MaxCoverCandidates);
+		ReturnedCount = Candidates.Num();
+		const FVector EnemyLocation = Enemy->GetActorLocation();
+		Candidates.StableSort([&EnemyLocation](const FVector& A, const FVector& B)
+		{
+			return FVector::DistSquared2D(A, EnemyLocation) < FVector::DistSquared2D(B, EnemyLocation);
+		});
+		const int32 Count = MaxCoverCandidates > 0 ? FMath::Min(Candidates.Num(), MaxCoverCandidates) : Candidates.Num();
 		for (int32 Index = 0; Index < Count; ++Index)
 		{
-			if (TrySelectCoverPair(Candidates[Index], CurrentTarget, CoverHideLocation, CoverFireLocation))
+			++CheckedCount;
+			FName FailureReason;
+			if (TrySelectCoverPair(Candidates[Index], CurrentTarget, SelectedCover, FailureReason))
 			{
 				CoverSearchStatus = EPDAICoverSearchStatus::Ready;
 				break;
 			}
+			if (DebugLevel > 0) ++RejectionCounts.FindOrAdd(FailureReason);
+			if (DebugLevel > 1)
+			{
+				UE_LOG(LogTemp, Log, TEXT("[CoverSearch] %s rejected %s: %s"), *GetName(),
+					*Candidates[Index].ToCompactString(), *FailureReason.ToString());
+			}
+		}
+	}
+	if (DebugLevel > 0)
+	{
+		const bool bReady = CoverSearchStatus == EPDAICoverSearchStatus::Ready;
+		UE_LOG(LogTemp, Log, TEXT("[CoverSearch] %s returned=%d checked=%d ready=%d posture=%s hide=%s distance=%.1fcm time=%.2fms"),
+			*GetName(), ReturnedCount, CheckedCount, bReady,
+			bReady ? (SelectedCover.HidePosture == EPDAICoverPosture::Crouching ? TEXT("Crouching") : TEXT("Standing")) : TEXT("None"),
+			*SelectedCover.HideLocation.ToCompactString(), bReady ? FVector::Dist2D(Enemy->GetActorLocation(), SelectedCover.HideLocation) : 0.0f,
+			(FPlatformTime::Seconds() - SearchStart) * 1000.0);
+		for (const TPair<FName, int32>& Rejection : RejectionCounts)
+		{
+			UE_LOG(LogTemp, Log, TEXT("[CoverSearch] %s %s=%d"), *GetName(), *Rejection.Key.ToString(), Rejection.Value);
 		}
 	}
 	OnDecisionChanged.Broadcast();
