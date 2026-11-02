@@ -3,6 +3,7 @@
 #include "Core/Raid/PDLootPlacementComponent.h"
 #include "Components/SceneComponent.h"
 #include "Engine/World.h"
+#include "Engine/StaticMeshActor.h"
 #include "EngineUtils.h"
 #include "Inventory/Loot/PDLootBoxActor.h"
 #include "Inventory/Loot/PDLootContainerComponent.h"
@@ -22,14 +23,17 @@ bool FPDLootPlacementTest::RunTest(const FString& Parameters)
 	const TArray<FPDLootBuildingRule> OriginalRules = Settings->BuildingRules;
 	Settings->BuildingRules.Reset();
 	FPDLootBuildingRule Rule;
-	Rule.BuildingClass = AActor::StaticClass();
+	Rule.BuildingClass = AStaticMeshActor::StaticClass();
 	Rule.BoxClass = APDLootBoxActor::StaticClass();
-	Rule.BoxCount = 2;
+	FPDLootCountRange FixedRange;
+	FixedRange.MinBoxCount = 2;
+	FixedRange.MaxBoxCount = 2;
+	Rule.PlayerCountRanges.Init(FixedRange, 4);
 	Settings->BuildingRules.Add(Rule);
 
 	for (int32 BuildingIndex = 0; BuildingIndex < 2; ++BuildingIndex)
 	{
-		AActor* Building = World->SpawnActor<AActor>();
+		AActor* Building = World->SpawnActor<AStaticMeshActor>();
 		for (int32 CandidateIndex = 0; CandidateIndex < 3; ++CandidateIndex)
 		{
 			USceneComponent* Candidate = NewObject<USceneComponent>(Building);
@@ -73,7 +77,7 @@ bool FPDLootPlacementTest::RunTest(const FString& Parameters)
 		if (TestNotNull(TEXT("실제 보급 상자 BP 로드"), ActualBoxClass))
 		{
 			Settings->BuildingRules[0].BoxClass = ActualBoxClass;
-			Settings->BuildingRules[0].BoxCount = 1;
+			Settings->BuildingRules[0].PlayerCountRanges.Init(FPDLootCountRange(), 4);
 			Placement->HandleRaidStarted(FGuid::NewGuid(), 2);
 			int32 ActualBoxes = 0;
 			for (TActorIterator<APDLootBoxActor> It(World); It; ++It)

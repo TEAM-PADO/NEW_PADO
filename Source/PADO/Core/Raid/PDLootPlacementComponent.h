@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
 #include "Engine/DeveloperSettings.h"
+#include "Core/Raid/Struct/PDLootCountRange.h"
 #include "PDLootPlacementComponent.generated.h"
 
 class APDLootBoxActor;
@@ -17,8 +18,12 @@ struct FPDLootBuildingRule
 	UPROPERTY(EditAnywhere, Category = "상자 배치")
 	TSoftClassPtr<AActor> BuildingClass;
 
-	UPROPERTY(EditAnywhere, Category = "상자 배치", meta = (ClampMin = "0"))
-	int32 BoxCount = 0;
+	/** @brief 배열 0~3은 시작 인원 1~4명입니다. 정확히 네 범위를 설정합니다. */
+	UPROPERTY(EditAnywhere, Category = "상자 배치", meta = (TitleProperty = "{MinBoxCount} ~ {MaxBoxCount}"))
+	TArray<FPDLootCountRange> PlayerCountRanges;
+
+	/** @brief 잘못된 범위는 기본값으로 대체하지 않고 거절합니다. */
+	bool TryGetCountRange(int32 StartingPlayerCount, FPDLootCountRange& OutRange) const;
 
 	/** @brief 후보의 크기와 피벗에 맞는 상자만 지정합니다. */
 	UPROPERTY(EditAnywhere, Category = "상자 배치")

@@ -63,6 +63,18 @@ UPDLootPlacementComponent::UPDLootPlacementComponent()
 	PrimaryComponentTick.bCanEverTick = false;
 }
 
+bool FPDLootBuildingRule::TryGetCountRange(const int32 StartingPlayerCount, FPDLootCountRange& OutRange) const
+{
+	OutRange = FPDLootCountRange();
+	if (StartingPlayerCount < 1 || StartingPlayerCount > 4 || PlayerCountRanges.Num() != 4) { return false; }
+	for (const FPDLootCountRange& Range : PlayerCountRanges)
+	{
+		if (Range.MinBoxCount < 1 || Range.MaxBoxCount < Range.MinBoxCount) { return false; }
+	}
+	OutRange = PlayerCountRanges[StartingPlayerCount - 1];
+	return true;
+}
+
 void UPDLootPlacementComponent::BeginPlay()
 {
 	Super::BeginPlay();
@@ -106,17 +118,19 @@ void UPDLootPlacementComponent::HandleRaidStarted(const FGuid& RaidId, const int
 
 	TSet<UClass*> SeenClasses;
 	int32 TotalSpawned = 0;
+	int32 TotalRequested = 0;
+	int32 BuildingCount = 0;
 	for (const FPDLootBuildingRule& Rule : Settings->BuildingRules)
 	{
 		if (Rule.BuildingClass.IsNull()) { continue; }
 		UClass* BuildingClass = Rule.BuildingClass.LoadSynchronous();
-		if (!BuildingClass || SeenClasses.Contains(BuildingClass) || Rule.BoxCount < 0)
+		FPDLootCountRange CountRange;
+		if (!BuildingClass || SeenClasses.Contains(BuildingClass) || !Rule.TryGetCountRange(StartingPlayerCount, CountRange))
 		{
 			UE_LOG(LogPDSession, Error, TEXT("상자 배치: 건물 설정 오류 또는 중복: %s"), *Rule.BuildingClass.ToString());
 			continue;
 		}
 		SeenClasses.Add(BuildingClass);
-		if (Rule.BoxCount == 0) { continue; }
 		UClass* BoxClass = Rule.BoxClass.LoadSynchronous();
 		if (!BoxClass)
 		{
@@ -153,11 +167,15 @@ void UPDLootPlacementComponent::HandleRaidStarted(const FGuid& RaidId, const int
 			AreaNames.Sort();
 			/** 건물 객체 경로는 현재 월드에서만 사용하는 식별자이며 영구 ID가 아닙니다. */
 			FRandomStream Random(HashCombine(GetTypeHash(RaidId), GetTypeHash(Building->GetPathName())));
+			/** 개수는 해당 건물에서 한 번만 추첨하며 이후 참가자 변화로 갱신하지 않습니다. */
+			const int32 RequestedCount = Random.RandRange(CountRange.MinBoxCount, CountRange.MaxBoxCount);
+			++BuildingCount;
+			TotalRequested += RequestedCount;
 			PDLootPlacement::Shuffle(AreaNames, Random);
 			int32 Spawned = 0;
 			for (const FString& Area : AreaNames)
 			{
-				if (Spawned >= Rule.BoxCount) { break; }
+				if (Spawned >= RequestedCount) { break; }
 				TArray<USceneComponent*>& Candidates = Areas.FindChecked(Area);
 				Candidates.Sort([](const USceneComponent& A, const USceneComponent& B) { return A.GetName() < B.GetName(); });
 				PDLootPlacement::Shuffle(Candidates, Random);
@@ -178,12 +196,18 @@ void UPDLootPlacementComponent::HandleRaidStarted(const FGuid& RaidId, const int
 					break;
 				}
 			}
-			if (Spawned < Rule.BoxCount)
+			UE_LOG(LogPDSession, Display, TEXT("상자 건물 배치: Raid=%s 건물=%s 범위=%d~%d 추첨=%d 생성=%d"),
+				*RaidId.ToString(), *Building->GetPathName(), CountRange.MinBoxCount, CountRange.MaxBoxCount, RequestedCount, Spawned);
+			if (Spawned < CountRange.MinBoxCount)
 			{
-				UE_LOG(LogPDSession, Warning, TEXT("상자 배치: 요청 %d개 중 %d개 생성: %s"), Rule.BoxCount, Spawned, *Building->GetPathName());
+				UE_LOG(LogPDSession, Error, TEXT("상자 배치: 최소 %d개를 충족하지 못했습니다: %s"), CountRange.MinBoxCount, *Building->GetPathName());
+			}
+			else if (Spawned < RequestedCount)
+			{
+				UE_LOG(LogPDSession, Warning, TEXT("상자 배치: 요청 %d개 중 %d개 생성: %s"), RequestedCount, Spawned, *Building->GetPathName());
 			}
 		}
 	}
-	UE_LOG(LogPDSession, Display, TEXT("상자 배치: Raid=%s 시작인원=%d 생성=%d. 내용물 총량 배분은 미연결."),
-		*RaidId.ToString(), StartingPlayerCount, TotalSpawned);
+	UE_LOG(LogPDSession, Display, TEXT("상자 배치: Raid=%s 시작인원=%d 건물=%d 추첨합계=%d 생성=%d. 내용물 총량 배분은 미연결."),
+		*RaidId.ToString(), StartingPlayerCount, BuildingCount, TotalRequested, TotalSpawned);
 }
