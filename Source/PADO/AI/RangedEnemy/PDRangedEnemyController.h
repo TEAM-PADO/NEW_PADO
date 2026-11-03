@@ -41,6 +41,13 @@ public:
 	bool HasHitDirectionToInvestigate() const { return bHasHitDirectionToInvestigate; }
 	FVector GetHitDirectionLocation() const { return HitDirectionLocation; }
 	void RecordHitDirection(AActor* Attacker);
+	bool IsHitCoverSearchPending() const { return HitCoverSearchStatus == EPDAICoverSearchStatus::Searching; }
+	bool HasSelectedHitCover() const;
+	bool HasHitCoverSearchFailed() const { return HitCoverSearchStatus == EPDAICoverSearchStatus::Failed; }
+	const FPDAICoverSelection& GetSelectedHitCover() const { return SelectedHitCover; }
+	/** EQS에는 피격 순간의 위협 눈 위치만 제공한다. 현재 공격자 위치는 다시 읽지 않는다. */
+	bool GetHitCoverQueryThreat(int32 QueryID, FVector& OutLocation) const;
+	void FailHitCoverResponse(bool bNotify = true);
 	UFUNCTION(BlueprintCallable, Category="AI Test|Investigation") void ClearHitDirectionInvestigation();
 	void BeginCombatFocus();
 	void EndCombatFocus();
@@ -65,6 +72,9 @@ public:
 	virtual bool IsHostile_Implementation(AActor* Candidate) const;
 
 protected:
+#if WITH_DEV_AUTOMATION_TESTS
+	friend class FPDRangedEnemyHitCoverTest;
+#endif
 	virtual void OnPossess(APawn* InPawn) override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
@@ -81,6 +91,12 @@ protected:
 		FName& OutFailureReason) const;
 	bool IsReachable(const FVector& From, const FVector& To) const;
 	bool IsHiddenFromTarget(const FVector& Hide, AActor* Target, EPDAICoverPosture Posture) const;
+	bool IsHiddenFromThreat(const FVector& Hide, const FVector& ThreatEye, EPDAICoverPosture Posture,
+		const AActor* IgnoredThreat) const;
+	void StartHitCoverSearch();
+	void ResetHitCoverSearch();
+	void OnHitCoverQueryFinished(TSharedPtr<FEnvQueryResult> Result);
+	bool TrySelectHitCover(const FVector& Candidate, EPDAICoverPosture Posture, FPDAICoverSelection& OutCover) const;
 	bool HasFireLine(const FVector& Fire, AActor* Target, bool bActualPosition = false) const;
 	void UpdateInvestigationScan();
 	// 임시 Base를 쓰는 대상은 생존 상태를 읽는다. 일반 플레이어 Pawn은 현재 활동 가능 대상으로 본다.
@@ -126,6 +142,15 @@ protected:
 
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="AI Test|Investigation")
 	bool bHasHitDirectionToInvestigate = false;
+	/** 시야 밖 피격 대응 전용 탐색 반경. 교전용 엄폐 탐색과 별도로 제한한다. */
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Hit Cover", meta=(ClampMin="50.0", Units="cm"))
+	float HitCoverSearchRadiusCm = 800.0f;
+	EPDAICoverSearchStatus HitCoverSearchStatus = EPDAICoverSearchStatus::Idle;
+	FPDAICoverSelection SelectedHitCover;
+	FVector HitThreatEyeLocation = FVector::ZeroVector;
+	// 충돌 무시용 신원만 보관하며, 공격자의 위치/시야를 추적하는 용도로 사용하지 않는다.
+	TWeakObjectPtr<AActor> HitThreatActor;
+	int32 HitCoverQueryID = INDEX_NONE;
 
 	// 이전 교전에서 남은 소리만 조사 완료 시 소비한다. 교전 후 새로 들린 소리는 유지한다.
 	uint32 NoiseRevision = 0;

@@ -11,6 +11,8 @@ class APDRangedEnemy;
 class USplineComponent;
 class UCharacterMovementComponent;
 
+enum class EPDAIHitCoverPhase : uint8 { WaitingForSearch, Moving, ChangingPosture, Guarding };
+
 USTRUCT()
 struct FPDAIObserveData
 {
@@ -23,6 +25,9 @@ struct FPDAIObserveData
 	UPROPERTY(EditAnywhere, Category="Output") FVector LastSeenLocation = FVector::ZeroVector;
 	UPROPERTY(EditAnywhere, Category="Output") bool bHasHitDirection = false;
 	UPROPERTY(EditAnywhere, Category="Output") FVector HitDirectionLocation = FVector::ZeroVector;
+	UPROPERTY(EditAnywhere, Category="Output") bool bHitCoverSearchPending = false;
+	UPROPERTY(EditAnywhere, Category="Output") bool bHasHitCover = false;
+	UPROPERTY(EditAnywhere, Category="Output") bool bHitCoverSearchFailed = false;
 	UPROPERTY(EditAnywhere) FStateTreeDelegateDispatcher OnDecisionChanged;
 	FDelegateHandle ListenerHandle;
 };
@@ -306,4 +311,40 @@ struct FPDAIClearLastSeenTask : public FStateTreeTaskCommonBase
 	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
 	FPDAIClearLastSeenTask() { bShouldCallTick = false; }
 	virtual EStateTreeRunStatus EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
+};
+
+USTRUCT()
+struct FPDAIHitCoverData
+{
+	GENERATED_BODY()
+	UPROPERTY(EditAnywhere, Category="Context") TObjectPtr<APDRangedEnemyController> Controller;
+	UPROPERTY(EditAnywhere, Category="Context") TObjectPtr<APDRangedEnemy> Enemy;
+	UPROPERTY(EditAnywhere, Category="Parameter", meta=(ClampMin="1.0", Units="cm")) float AcceptanceRadius = 10.0f;
+	UPROPERTY(EditAnywhere, Category="Parameter", meta=(ClampMin="0.1", Units="s")) float SearchTimeoutSeconds = 2.0f;
+	UPROPERTY(EditAnywhere, Category="Parameter", meta=(ClampMin="0.1", Units="s")) float MoveTimeoutSeconds = 10.0f;
+	UPROPERTY(EditAnywhere, Category="Parameter", meta=(ClampMin="0.1", Units="s")) float PostureTimeoutSeconds = 2.0f;
+	UPROPERTY(EditAnywhere, Category="Parameter", meta=(ClampMin="0.1", Units="s")) float GuardSeconds = 3.0f;
+	FPDAICoverSelection Cover;
+	EPDAIHitCoverPhase Phase = EPDAIHitCoverPhase::WaitingForSearch;
+	float ElapsedSeconds = 0.0f;
+	bool bStarted = false;
+	bool bOwnsFocus = false;
+	bool bPreviousOrientRotationToMovement = false;
+	bool bPreviousUseControllerDesiredRotation = false;
+	TWeakObjectPtr<UCharacterMovementComponent> SavedMovement;
+};
+
+/** 성공: 엄폐 후 경계 완료. 실패: 기존 피격 방향 돌아보기로 연결한다. 교전 분기는 이 상태보다 우선한다. */
+USTRUCT(meta=(DisplayName="Take Cover After Unseen Hit", Category="AI Test"))
+struct FPDAIHitCoverTask : public FStateTreeTaskCommonBase
+{
+	GENERATED_BODY()
+	using FInstanceDataType = FPDAIHitCoverData;
+	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
+	FPDAIHitCoverTask() { bShouldStateChangeOnReselect = false; }
+	virtual EStateTreeRunStatus EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
+	virtual EStateTreeRunStatus Tick(FStateTreeExecutionContext& Context, float DeltaTime) const override;
+	virtual void ExitState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
+private:
+	static EStateTreeRunStatus Fail(FInstanceDataType& Data);
 };
