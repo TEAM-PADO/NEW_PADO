@@ -7,6 +7,8 @@
 class UPDAbilitySystemComponent;
 class UPDHealthAttributeSet;
 class UPDMovementAttributeSet;
+class UPDCombatAttributeSet;
+class UPDInventoryComponent;
 
 /** PlayerState가 없는 AI 캐릭터의 ASC와 Attribute를 소유한다. */
 UCLASS(Abstract)
@@ -16,6 +18,10 @@ class PADO_API APDAICharacterBase : public APDCharacterBase
 
 public:
 	APDAICharacterBase(const FObjectInitializer& ObjectInitializer);
+
+	/** 서버가 소지·장착·아이템 사용을 관리한다. 내용물은 다른 플레이어에게 복제하지 않는다. */
+	UFUNCTION(BlueprintPure, Category = "PADO|Inventory")
+	UPDInventoryComponent* GetInventoryComponent() const { return Inventory; }
 
 protected:
 	virtual void BeginPlay() override;
@@ -32,4 +38,10 @@ private:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PADO|Movement", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UPDMovementAttributeSet> MovementAttributes;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PADO|Combat", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UPDCombatAttributeSet> CombatAttributes;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PADO|Inventory", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UPDInventoryComponent> Inventory;
 };

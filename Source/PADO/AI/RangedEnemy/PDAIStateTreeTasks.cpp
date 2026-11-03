@@ -354,9 +354,9 @@ EStateTreeRunStatus FPDAICoverRunSpeedTask::EnterState(FStateTreeExecutionContex
 	if (!IsValid(Data.Enemy) || !Data.Enemy->HasAuthority()) return EStateTreeRunStatus::Failed;
 	UCharacterMovementComponent* Movement = Data.Enemy->GetCharacterMovement();
 	if (!IsValid(Movement)) return EStateTreeRunStatus::Failed;
-	Data.PreviousMaxWalkSpeed = Movement->MaxWalkSpeed;
+	Data.PreviousMaxWalkSpeed = Movement->MaxWalkSpeed / Data.Enemy->GetMoveSpeedScale();
 	Data.SavedMovement = Movement;
-	Movement->MaxWalkSpeed = FMath::Max(1.0f, Data.RunSpeed);
+	Movement->MaxWalkSpeed = FMath::Max(1.0f, Data.RunSpeed) * Data.Enemy->GetMoveSpeedScale();
 	return EStateTreeRunStatus::Running;
 }
 
@@ -366,7 +366,8 @@ void FPDAICoverRunSpeedTask::ExitState(FStateTreeExecutionContext& Context,
 	FInstanceDataType& Data = Context.GetInstanceData(*this);
 	if (UCharacterMovementComponent* Movement = Data.SavedMovement.Get())
 	{
-		Movement->MaxWalkSpeed = Data.PreviousMaxWalkSpeed;
+		const APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(Movement->GetOwner());
+		Movement->MaxWalkSpeed = Data.PreviousMaxWalkSpeed * (Enemy ? Enemy->GetMoveSpeedScale() : 1.0f);
 	}
 	Data.SavedMovement.Reset();
 }

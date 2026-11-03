@@ -14,6 +14,7 @@
 #include "Online/OnlineSessionNames.h"
 #include "OnlineSessionSettings.h"
 #include "OnlineSubsystem.h"
+#include "OnlineSubsystemUtils.h"
 
 #if WITH_PD_STEAM_LOBBY_VISIBILITY
 #include "SteamSharedModule.h"
@@ -48,7 +49,7 @@ void UPDSessionSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
 	Super::Initialize(Collection);
 
-	if (IOnlineSubsystem* OnlineSubsystem = IOnlineSubsystem::Get())
+	if (IOnlineSubsystem* OnlineSubsystem = Online::GetSubsystem(GetWorld()))
 	{
 		SessionProvider = OnlineSubsystem->GetSubsystemName();
 		SessionInterface = OnlineSubsystem->GetSessionInterface();
