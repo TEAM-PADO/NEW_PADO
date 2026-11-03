@@ -24,6 +24,19 @@
 void UPDEquipmentSlotWidget::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
+	CaptureAuthoredAppearance();
+	if (PDInventoryUI::GetPresentation(this).bPreserveAuthoredLayout)
+	{
+		SetItem(nullptr, false);
+		return;
+	}
+	if (auto* AuthoredSize = Cast<USizeBox>(GetWidgetFromName(TEXT("EquipmentSlotSize"))))
+	{
+		SlotSize = AuthoredSize;
+		SetCellSize(PDInventoryUI::GetPresentation(this).CellSize);
+		SetItem(nullptr, false);
+		return;
+	}
 	Text_SlotName->RemoveFromParent();
 	Border_Slot->RemoveFromParent();
 	Image_Icon->RemoveFromParent();
@@ -50,44 +63,61 @@ void UPDEquipmentSlotWidget::NativeOnInitialized()
 		NameSlot->SetPadding(FMargin(4));
 	}
 	WidgetTree->RootWidget = Layout;
-	SetCellSize(GetDefault<UPDInventoryUISettings>()->CellSize);
+	SetCellSize(PDInventoryUI::GetPresentation(this).CellSize);
 	SetItem(nullptr, false);
 }
 
 void UPDEquipmentSlotWidget::NativePreConstruct()
 {
-	// 테마가 이름표를 기본 색으로 칠하므로 손에 든 칸 강조를 다시 얹는다.
+	CaptureAuthoredAppearance();
 	Super::NativePreConstruct();
-	const UPDUITheme& Theme = PDInventoryUI::GetTheme(this);
-	FSlateBrush CellBrush;
-	CellBrush.DrawAs = ESlateBrushDrawType::RoundedBox;
-	CellBrush.OutlineSettings.RoundingType = ESlateBrushRoundingType::FixedRadius;
-	CellBrush.OutlineSettings.CornerRadii = FVector4(2);
-	CellBrush.OutlineSettings.Width = 1;
-	CellBrush.OutlineSettings.Color = Theme.Line;
-	Border_Slot->SetBrush(CellBrush);
-	RestoreSlotColor();
-	if (Text_SlotName)
+	if (!bApplyUITheme)
 	{
-		auto Font = Text_SlotName->GetFont();
-		Font.Size = PDInventoryUI::GetTheme(this).BodyFontSize;
-		Text_SlotName->SetFont(Font);
-		Text_SlotName->SetColorAndOpacity(PDInventoryUI::GetTheme(this).Foreground);
+		RefreshLabelColor();
+		return;
 	}
+	const UPDUITheme& Theme = PDInventoryUI::GetTheme(this);
+	if (PDInventoryUI::GetPresentation(this).bPreserveAuthoredLayout)
+	{
+		Border_Slot->SetBrushColor(PDInventoryUI::GetBodyColor(Theme));
+	}
+	else
+	{
+		FSlateBrush CellBrush;
+		CellBrush.DrawAs = ESlateBrushDrawType::RoundedBox;
+		CellBrush.OutlineSettings.RoundingType = ESlateBrushRoundingType::FixedRadius;
+		CellBrush.OutlineSettings.CornerRadii = FVector4(2);
+		CellBrush.OutlineSettings.Width = 1;
+		CellBrush.OutlineSettings.Color = Theme.Line;
+		Border_Slot->SetBrush(CellBrush);
+		Border_Slot->SetBrushColor(PDInventoryUI::GetCellColor(Theme));
+		if (Text_SlotName)
+		{
+			auto Font = Text_SlotName->GetFont();
+			Font.Size = Theme.BodyFontSize;
+			Text_SlotName->SetFont(Font);
+			Text_SlotName->SetColorAndOpacity(Theme.Foreground);
+		}
+	}
+	if (Border_Label) Border_Label->SetBrushColor(PDInventoryUI::GetHeaderColor(Theme));
+	// Capture the effective base after the generic theme, before transient state colors.
+	bCapturedAuthoredAppearance = false;
+	CaptureAuthoredAppearance();
+	RestoreSlotColor();
 	RefreshLabelColor();
 }
 
 void UPDEquipmentSlotWidget::SetCellSize(const float CellSize)
 {
+	if (PDInventoryUI::GetPresentation(this).bPreserveAuthoredLayout) return;
 	LayoutCellSize = CellSize;
 	if (SlotSize)
 	{
-		const bool bWeapon = UPDInventoryComponent::IsWeaponSlot(EquipmentSlot);
-		SlotSize->SetWidthOverride(PDInventoryUI::GetSlotPaintSize(CellSize * (bWeapon ? 3.0f : 1.0f)));
-		SlotSize->SetHeightOverride(PDInventoryUI::GetSlotPaintSize(CellSize));
+		SlotSize->SetWidthOverride(PDInventoryUI::GetSlotPaintSize(CellSize, this));
+		SlotSize->SetHeightOverride(PDInventoryUI::GetSlotPaintSize(CellSize, this));
 		if (Text_ItemName)
 		{
-			Text_ItemName->SetWrapTextAt(PDInventoryUI::GetSlotPaintSize(CellSize * (bWeapon ? 3.f : 1.f)) - 8.f);
+			Text_ItemName->SetWrapTextAt(PDInventoryUI::GetSlotPaintSize(CellSize, this) - 8.f);
 		}
 	}
 }
@@ -134,7 +164,7 @@ void UPDEquipmentSlotWidget::SetItem(const FPDItemInstance* InItem, const bool b
 		}
 		Text_ItemName->SetText(ItemText);
 		// 아이콘이 아직 없는 장비도 이름으로 착용 상태를 읽을 수 있다.
-		Text_ItemName->SetVisibility(UPDInventoryComponent::IsWeaponSlot(EquipmentSlot) || !Definition || !Definition->Icon.Get()
+		if (!PDInventoryUI::GetPresentation(this).bPreserveAuthoredLayout) Text_ItemName->SetVisibility(UPDInventoryComponent::IsWeaponSlot(EquipmentSlot) || !Definition || !Definition->Icon.Get()
 			? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	}
 
@@ -145,6 +175,7 @@ void UPDEquipmentSlotWidget::SetItem(const FPDItemInstance* InItem, const bool b
 
 	RefreshLabelColor();
 	RefreshLabel();
+	RestoreSlotColor();
 }
 
 void UPDEquipmentSlotWidget::RefreshLabelColor()
@@ -152,7 +183,7 @@ void UPDEquipmentSlotWidget::RefreshLabelColor()
 	if (Border_Label)
 	{
 		const UPDUITheme& Theme = PDInventoryUI::GetTheme(this);
-		Border_Label->SetBrushColor(bHeld ? Theme.Accent : PDInventoryUI::GetHeaderColor(Theme));
+		Border_Label->SetBrushColor(bHeld ? Theme.Accent : AuthoredLabelColor);
 	}
 }
 
@@ -170,7 +201,30 @@ void UPDEquipmentSlotWidget::RefreshLabel()
 
 void UPDEquipmentSlotWidget::RestoreSlotColor()
 {
-	Border_Slot->SetBrushColor(PDInventoryUI::GetCellColor(PDInventoryUI::GetTheme(this)));
+	CaptureAuthoredAppearance();
+	Border_Slot->SetBrush(AuthoredSlotBrush);
+	Border_Slot->SetBrushColor(AuthoredSlotColor);
+	if (!bApplyUITheme) return;
+	const UPDUITheme& Theme = PDInventoryUI::GetTheme(this);
+	if (PDInventoryUI::GetPresentation(this).bPreserveAuthoredLayout)
+	{
+		return;
+	}
+	FSlateBrush Brush = Border_Slot->Background;
+	const auto& Presentation = PDInventoryUI::GetPresentation(this);
+	Brush.OutlineSettings.Width = bHeld || IsHovered() ? Presentation.ItemStateOutlineWidth : Presentation.ItemBaseOutlineWidth;
+	Brush.OutlineSettings.Color = bHeld ? Theme.Accent : IsHovered() ? Theme.Foreground : Theme.Line;
+	Border_Slot->SetBrush(Brush);
+}
+
+void UPDEquipmentSlotWidget::CaptureAuthoredAppearance()
+{
+	if (bCapturedAuthoredAppearance || !Border_Slot) return;
+	PDInventoryUI::GetPresentation(this).ApplyAppearance(*this);
+	AuthoredSlotBrush = Border_Slot->Background;
+	AuthoredSlotColor = Border_Slot->GetBrushColor();
+	if (Border_Label) AuthoredLabelColor = Border_Label->GetBrushColor();
+	bCapturedAuthoredAppearance = true;
 }
 
 FReply UPDEquipmentSlotWidget::NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
@@ -259,6 +313,7 @@ bool UPDEquipmentSlotWidget::NativeOnDrop(
 void UPDEquipmentSlotWidget::NativeOnMouseEnter(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
 {
 	Super::NativeOnMouseEnter(InGeometry, InMouseEvent);
+	RestoreSlotColor();
 
 	UPDInventoryScreenWidget* OwnerScreen = Screen.Get();
 	if (OwnerScreen && bHasItem)
@@ -270,6 +325,7 @@ void UPDEquipmentSlotWidget::NativeOnMouseEnter(const FGeometry& InGeometry, con
 void UPDEquipmentSlotWidget::NativeOnMouseLeave(const FPointerEvent& InMouseEvent)
 {
 	Super::NativeOnMouseLeave(InMouseEvent);
+	RestoreSlotColor();
 
 	if (UPDInventoryScreenWidget* OwnerScreen = Screen.Get())
 	{

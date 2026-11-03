@@ -9,11 +9,15 @@
 #include "Abilities/GameplayAbility.h"
 #include "GameFramework/PlayerState.h"
 #include "Net/UnrealNetwork.h"
+#include "Components/CapsuleComponent.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "Engine/World.h"
 
 APDRangedEnemy::APDRangedEnemy(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
 {
 	bReplicates = true;
+	GetCharacterMovement()->GetNavAgentPropertiesRef().bCanCrouch = true;
 	AttackAbilityClass = UPDAIRangedAttackAbility::StaticClass();
 	CombatAttributes = CreateDefaultSubobject<UPDCombatAttributeSet>(TEXT("CombatAttributes"));
 	AIEquipment = CreateDefaultSubobject<UPDAIEquipmentComponent>(TEXT("AIEquipment"));
@@ -41,6 +45,44 @@ void APDRangedEnemy::SetInvestigationScan(const float InYaw, const bool bEnabled
 	if (!HasAuthority()) return;
 	bInvestigationScanActive = bEnabled;
 	InvestigationScanYaw = bEnabled ? InYaw : 0.0f;
+}
+
+float APDRangedEnemy::GetCoverHalfHeight(const EPDAICoverPosture Posture) const
+{
+	const UCapsuleComponent* Defaults = GetClass()->GetDefaultObject<APDRangedEnemy>()->GetCapsuleComponent();
+	const float Height = Posture == EPDAICoverPosture::Crouching
+		? GetCharacterMovement()->GetCrouchedHalfHeight() : Defaults->GetUnscaledCapsuleHalfHeight();
+	return FMath::Max(GetCapsuleComponent()->GetUnscaledCapsuleRadius(), Height)
+		* GetCapsuleComponent()->GetShapeScale();
+}
+
+bool APDRangedEnemy::CanOccupyCoverPosture(const FVector& FloorLocation, const EPDAICoverPosture Posture) const
+{
+	const UCapsuleComponent* Capsule = GetCapsuleComponent();
+	const float HalfHeight = GetCoverHalfHeight(Posture);
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(PDAICoverPosture), false, this);
+	TArray<AActor*> Attached;
+	GetAttachedActors(Attached, true, true);
+	Params.AddIgnoredActors(Attached);
+	// Small inset avoids treating floor contact as penetration.
+	const FCollisionShape Shape = FCollisionShape::MakeCapsule(
+		FMath::Max(1.0f, Capsule->GetScaledCapsuleRadius() - 1.0f), FMath::Max(1.0f, HalfHeight - 1.0f));
+	return !GetWorld()->OverlapBlockingTestByChannel(FloorLocation + FVector(0, 0, HalfHeight),
+		FQuat::Identity, Capsule->GetCollisionObjectType(), Shape, Params,
+		FCollisionResponseParams(Capsule->GetCollisionResponseToChannels()));
+}
+
+void APDRangedEnemy::RequestCoverPosture(const EPDAICoverPosture Posture)
+{
+	if (!HasAuthority()) return;
+	if (Posture == EPDAICoverPosture::Crouching && IsAlive()) Crouch();
+	else UnCrouch();
+}
+
+bool APDRangedEnemy::HasCoverPosture(const EPDAICoverPosture Posture) const
+{
+	const bool bCrouching = Posture == EPDAICoverPosture::Crouching;
+	return bIsCrouched == bCrouching && GetCharacterMovement()->bWantsToCrouch == bCrouching;
 }
 
 void APDRangedEnemy::SetCoverHold(const bool bHold)
@@ -133,6 +175,7 @@ bool APDRangedEnemy::StartAttack(AActor* NewTarget)
 void APDRangedEnemy::StopAttack()
 {
 	if (!HasAuthority()) return;
+	RequestCoverPosture(EPDAICoverPosture::Standing);
 	UPDAbilitySystemComponent* PDAbilitySystem = GetPDAbilitySystemComponent();
 	if (AttackAbilityClass && PDAbilitySystem)
 	{

@@ -50,4 +50,8 @@ protected:
 
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UTextBlock> Text_Sell;
+
+private:
+	FSlateColor AuthoredNameColor;
+	bool bNameTintApplied = false;
 };

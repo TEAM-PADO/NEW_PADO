@@ -340,7 +340,9 @@ void UPDUISubsystem::CreatePrimaryLayout(APlayerController* PlayerController)
 			BindServiceCommands(PlayerController);
 		}
 		// 메뉴 복귀 후에도 로컬 프로필의 저장·재시도 상태를 표시합니다.
-		SaveStatusWidget = CreateWidget<UPDSaveStatusWidget>(PlayerController, UPDSaveStatusWidget::StaticClass());
+		auto* SaveClass=LoadClass<UPDSaveStatusWidget>(nullptr,TEXT("/Game/PADO/UI/Save/WBP_SaveStatus.WBP_SaveStatus_C"));
+		if (!SaveClass) SaveClass=UPDSaveStatusWidget::StaticClass();
+		SaveStatusWidget = CreateWidget<UPDSaveStatusWidget>(PlayerController,SaveClass);
 		if (SaveStatusWidget) SaveStatusWidget->AddToPlayerScreen(100);
 		UE_LOG(LogPDUI, Log, TEXT("Created primary layout %s for %s (net mode %d)."),
 			*GetNameSafe(PrimaryLayout), *GetNameSafe(PlayerController), static_cast<int32>(PlayerController->GetNetMode()));
@@ -484,7 +486,8 @@ void UPDUISubsystem::OpenWorldScreens()
 	{
 		TSubclassOf<UCommonActivatableWidget> HUDClass = Settings->StationHUDClass.LoadSynchronous();
 		const UCommonActivatableWidget* Current = PrimaryLayout->GetLayerStack(EPDUILayer::HUD) ? PrimaryLayout->GetLayerStack(EPDUILayer::HUD)->GetActiveWidget() : nullptr;
-		if (!HUDClass) HUDClass = UPDStationHUDWidget::StaticClass();
+		if (!HUDClass) HUDClass=LoadClass<UPDStationHUDWidget>(nullptr,TEXT("/Game/PADO/UI/Station/WBP_StationHUD.WBP_StationHUD_C"));
+		if (!HUDClass) HUDClass=UPDStationHUDWidget::StaticClass();
 		if (!Current || !Current->IsA(HUDClass))
 		{
 			PushWidgetToLayer(EPDUILayer::HUD, HUDClass);
@@ -500,7 +503,8 @@ void UPDUISubsystem::OpenWorldScreens()
 		if (GameState->IsA<APDRaidGameState>() && !GameState->HasMatchStarted())
 		{
 			TSubclassOf<UCommonActivatableWidget> LoadingClass = Settings->RaidLoadingClass.LoadSynchronous();
-			if (!LoadingClass) LoadingClass = UPDRaidLoadingWidget::StaticClass();
+			if (!LoadingClass) LoadingClass=LoadClass<UPDRaidLoadingWidget>(nullptr,TEXT("/Game/PADO/UI/Raid/WBP_RaidLoading.WBP_RaidLoading_C"));
+			if (!LoadingClass) LoadingClass=UPDRaidLoadingWidget::StaticClass();
 			PushWidgetToLayer(EPDUILayer::Modal, LoadingClass);
 		}
 	}
@@ -521,7 +525,8 @@ bool UPDUISubsystem::HandleRaidHUDKey(FKey Key)
 	if (Key == Settings->MapKey && State)
 	{
 		VM->CancelLists();
-		PushWidgetToLayer(EPDUILayer::Menu, UPDMapScreenWidget::StaticClass());
+		auto* MapClass=LoadClass<UPDMapScreenWidget>(nullptr,TEXT("/Game/PADO/UI/Map/WBP_MapScreen.WBP_MapScreen_C"));
+		PushWidgetToLayer(EPDUILayer::Menu,MapClass?MapClass:UPDMapScreenWidget::StaticClass());
 		return true;
 	}
 	if (Key == Settings->AmmoListKey) { VM->ToggleAmmoList(); return true; }
@@ -692,17 +697,6 @@ void UPDUISubsystem::HandleOpenedServiceChanged()
 		Screen->ViewModel->ClearShop();
 	}
 	PDServiceNPCUI::ConfigureScreen(*Screen, *NPC);
-	// 거래 탭의 왼쪽 칸은 내 가방·배낭이다. 끌어 놓기·더블클릭으로 판매 칸에 올린다(확정은 거래 연결 후).
-	UPDTradeInventoryPanel* Panel = PDServiceNPCUI::GetTabs(*NPC).Contains(EPDServiceTab::Trade)
-		? CreateWidget<UPDTradeInventoryPanel>(Screen->GetOwningPlayer(), UPDTradeInventoryPanel::StaticClass()) : nullptr;
-	if (Panel)
-	{
-		PDServiceNPCUI::ConnectInventory(*Screen, *Panel, *NPC);
-	}
-	else
-	{
-		Screen->SetInventoryWidget(nullptr);
-	}
 
 	UPDQuestViewModel* Quest = FindOrCreateViewModel<UPDQuestViewModel>();
 	FPDQuestSnapshot QuestState;

@@ -3,6 +3,7 @@
 #include "AI/PDAICharacterBase.h"
 #include "PADO/AbilitySystem/Interface/PDAimStateProvider.h"
 #include "PADO/Character/Enum/PDLifeState.h"
+#include "PDAICoverTypes.h"
 #include "PDRangedEnemy.generated.h"
 
 class APDAICoverPoint;
@@ -47,6 +48,10 @@ public:
 	 */
 	bool IsCoverHoldActive() const { return bCoverHold; }
 	void SetCoverHold(bool bHold);
+	void RequestCoverPosture(EPDAICoverPosture Posture);
+	bool HasCoverPosture(EPDAICoverPosture Posture) const;
+	float GetCoverHalfHeight(EPDAICoverPosture Posture) const;
+	bool CanOccupyCoverPosture(const FVector& FloorLocation, EPDAICoverPosture Posture) const;
 	bool IsCoverFallbackActive() const { return bCoverFallback; }
 	bool HasCompletedOpeningBurst() const { return bOpeningBurstCompleted; }
 	void SetCoverFallbackActive(bool bActive);

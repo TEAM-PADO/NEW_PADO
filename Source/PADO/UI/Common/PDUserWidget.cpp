@@ -6,9 +6,9 @@
 
 void UPDUserWidget::NativePreConstruct()
 {
-	Super::NativePreConstruct();
 	if (bApplyUITheme)
 	{
 		UPDUITheme::Apply(this);
 	}
+	Super::NativePreConstruct();
 }

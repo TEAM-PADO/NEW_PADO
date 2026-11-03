@@ -50,6 +50,7 @@ void UPDAIRangedAttackAbility::BeginPreparation()
 	}
 	// 엄폐 이동·대기 중에는 준비하지 않는다. 엄폐 보류가 풀리면 HandleCoverHoldChanged가 다시 부른다.
 	if (Enemy->IsCoverHoldActive()) return;
+	if (TryWaitForStanding()) return;
 	// 검증된 엄폐 위치가 있으면 빈 탄창을 들고 시작해도 먼저 숨는다. 이동 실패 시 제자리 재장전으로 전환한다.
 	if (const APDRangedEnemyController* Controller = Cast<APDRangedEnemyController>(Enemy->GetController());
 		Controller && Controller->HasSelectedCover())
@@ -75,6 +76,7 @@ void UPDAIRangedAttackAbility::FireOnce()
 	}
 
 	if (Enemy->IsCoverHoldActive()) return;
+	if (TryWaitForStanding()) return;
 	// 준비 중에 무기를 내려놓았으면 능력을 끝내지 않고 다시 들 때까지 기다린다.
 	if (TryWaitForWeapon()) return;
 	// 준비 중 탄창이 비었으면 엄폐 이동을 먼저 끝낸다. 제자리 교전이면 기존처럼 즉시 재장전한다.
@@ -116,6 +118,7 @@ void UPDAIRangedAttackAbility::PressTrigger()
 {
 	UPDHeldItemComponent* HeldItems = ShotHeldItems.Get();
 	if (VolleyPhase == EPDAIVolleyPhase::None || !HeldItems) return;
+	if (TryWaitForStanding()) return;
 	// 자동 무기는 누르고 있는 동안 무기 정의의 발사 간격대로 쏜다. 경고 발수는 OnLocalShotFired로 센다.
 	// 첫 발은 Press 안에서 바로 나갈 수 있으므로 발 처리 상태를 먼저 맞춘 뒤 누른다.
 	bPressingTrigger = true;
@@ -351,6 +354,15 @@ void UPDAIRangedAttackAbility::RetryCoverReload()
 	APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetAvatarActorFromActorInfo());
 	if (!Enemy || !Enemy->IsCoverHoldActive()) { bCoverReloadRequested = false; BeginPreparation(); return; }
 	TryHandleEmptyMagazine();
+}
+
+bool UPDAIRangedAttackAbility::TryWaitForStanding()
+{
+	const APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetAvatarActorFromActorInfo());
+	if (!Enemy || Enemy->HasCoverPosture(EPDAICoverPosture::Standing)) return false;
+	AbortVolley();
+	ScheduleRecheck(TEXT("기립 완료 전 사격 보류"), WeaponRecheckSeconds);
+	return true;
 }
 
 void UPDAIRangedAttackAbility::ScheduleRecheck(const TCHAR* Reason, float DelaySeconds)

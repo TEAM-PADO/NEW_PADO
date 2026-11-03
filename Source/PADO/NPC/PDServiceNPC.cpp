@@ -8,10 +8,20 @@
 #include "PADO/Inventory/PDInventoryCommandComponent.h"
 #include "UI/NPC/Widget/PDInteractionPromptWidget.h"
 #include "UI/PDUISettings.h"
+#include "Components/ArrowComponent.h"
 
 APDServiceNPC::APDServiceNPC()
 {
 	Prompt->NameKey = GetRoleNameKey(EPDServiceNPCRole::Blacksmith);
+	ConversationCameraAnchor = CreateDefaultSubobject<UArrowComponent>(TEXT("ConversationCameraAnchor"));
+	ConversationCameraAnchor->SetupAttachment(RootComponent);
+	// NPC 정면에서 바라보되 화면 오른쪽 UI를 위해 인물을 왼쪽으로 둔다.
+	ConversationCameraAnchor->SetRelativeLocationAndRotation(FVector(280.f, -160.f, 45.f), FRotator(-7.f, 180.f, 0.f));
+}
+
+const USceneComponent* APDServiceNPC::GetConversationCameraAnchor() const
+{
+	return ConversationCameraAnchor;
 }
 
 void APDServiceNPC::OnConstruction(const FTransform& Transform)
@@ -19,6 +29,18 @@ void APDServiceNPC::OnConstruction(const FTransform& Transform)
 	Super::OnConstruction(Transform);
 	// 맵에 놓은 뒤 데이터 행을 바꿔도 이름표가 따라간다.
 	RefreshNameTag();
+}
+
+void APDServiceNPC::PostInitializeComponents()
+{
+	Super::PostInitializeComponents();
+	if (GetNetMode() != NM_DedicatedServer)
+	{
+		// 배치된 NPC는 패키징 실행에서 OnConstruction을 다시 거치지 않는다.
+		// Text()의 FindOrFullyLoad로 ST_NPC 로딩을 마친 뒤 저장된 조합 문구를 새로 만든다.
+		// Prompt의 BeginPlay가 이름표 위젯에 값을 넣기 전에 끝내야 한다.
+		RefreshNameTag();
+	}
 }
 
 const FPDNPCData* APDServiceNPC::GetData() const

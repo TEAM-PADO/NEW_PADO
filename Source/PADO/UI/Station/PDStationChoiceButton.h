@@ -17,10 +17,12 @@ protected:
 	virtual UCommonButtonInternalBase* ConstructInternalButton() override;
 	virtual void NativePreConstruct() override;
 private:
-	UPROPERTY(Transient) TObjectPtr<class UBorder> Outline;
-	UPROPERTY(Transient) TObjectPtr<class UImage> Art;
-	UPROPERTY(Transient) TObjectPtr<class UCommonTextBlock> TitleText;
-	UPROPERTY(Transient) TObjectPtr<class UCommonTextBlock> SubtitleText;
+	UPROPERTY(meta=(BindWidget)) TObjectPtr<class UBorder> Outline;
+	UPROPERTY(meta=(BindWidget)) TObjectPtr<class UImage> Art;
+	UPROPERTY(meta=(BindWidget)) TObjectPtr<class UCommonTextBlock> TitleText;
+	UPROPERTY(meta=(BindWidget)) TObjectPtr<class UCommonTextBlock> SubtitleText;
+	FLinearColor AuthoredOutlineColor=FLinearColor::White;
+	bool bCapturedOutline=false;
 	UPROPERTY(Transient) FSlateBrush ImageBrush;
 	FText TitleLabel, SubtitleLabel;
 };

@@ -1,0 +1,73 @@
+// Copyright PADO. All Rights Reserved.
+#include "UI/Common/PDUIAuthoredLayout.h"
+#include "Blueprint/WidgetBlueprintGeneratedClass.h"
+#include "Components/VerticalBoxSlot.h"
+#include "Components/PanelWidget.h"
+#include "UI/PDUILog.h"
+
+UWidget* PDUIAuthored::CloneBranch(UUserWidget& Owner,UWidget& Prototype)
+{
+	auto* Source=Prototype.GetTypedOuter<UWidgetTree>();
+	if (!Source) return nullptr;
+	UWidgetTree* Copy=nullptr;
+	{
+		// UMG children are siblings owned by WidgetTree, not by their visual parent.
+		// Duplicating just a SizeBox would retain its original child references.
+		TGuardValue<TObjectPtr<UPanelSlot>> Detach(Prototype.Slot,nullptr);
+		TGuardValue<TObjectPtr<UWidget>> Root(Source->RootWidget,&Prototype);
+		TGuardValue<TMap<FName,TObjectPtr<UWidget>>> NamedSlots(Source->NamedSlotBindings,{});
+		Copy=DuplicateObject<UWidgetTree>(Source,&Owner,MakeUniqueObjectName(&Owner,UWidgetTree::StaticClass(),TEXT("AuthoredRow")));
+	}
+	UWidget* Widget=Copy->RootWidget;
+	Widget->Slot=nullptr;
+	const FName Name=MakeUniqueObjectName(Owner.WidgetTree,Prototype.GetClass(),Prototype.GetFName());
+	Widget->Rename(*Name.ToString(),Copy,REN_DontCreateRedirectors|REN_NonTransactional);
+	// The copied tree stays alive through the row's Outer while the row is attached to its list.
+	InitializeClone(Owner,*Widget);
+	return Widget;
+}
+
+void PDUIAuthored::InitializeClone(UUserWidget& Owner,UWidget& Widget)
+{
+	if (auto* User=Cast<UUserWidget>(&Widget))
+	{
+		User->SetPlayerContext(Owner.GetPlayerContext());
+		User->Initialize();
+	}
+	else if (auto* Panel=Cast<UPanelWidget>(&Widget))
+		for (auto* Child : Panel->GetAllChildren()) InitializeClone(Owner,*Child);
+}
+
+bool PDUIAuthored::Install(UUserWidget& Owner, const TCHAR* AssetClassPath)
+{
+	if (Owner.WidgetTree && Owner.WidgetTree->RootWidget) return true;
+	auto* Class=LoadClass<UUserWidget>(nullptr,AssetClassPath);
+	auto* Generated=Cast<UWidgetBlueprintGeneratedClass>(Class);
+	if (!Generated || !Generated->GetWidgetTreeArchetype() || !Generated->GetWidgetTreeArchetype()->RootWidget)
+	{
+		UE_LOG(LogPDUI,Error,TEXT("%s: missing authored UI layout %s"),*Owner.GetName(),AssetClassPath);
+		return false;
+	}
+	Owner.DuplicateAndInitializeFromWidgetTree(Generated->GetWidgetTreeArchetype(),{});
+	return true;
+}
+
+UWidget* PDUIAuthored::FindDescendant(UWidget& Root,FName Name)
+{
+	if (Root.GetFName()==Name) return &Root;
+	if (auto* Panel=Cast<UPanelWidget>(&Root))
+		for (auto* Child : Panel->GetAllChildren())
+			if (auto* Found=FindDescendant(*Child,Name)) return Found;
+	return nullptr;
+}
+
+void PDUIAuthored::CopyVerticalSlot(const UWidget& Prototype,UWidget& Target)
+{
+	const auto* Source=Cast<UVerticalBoxSlot>(Prototype.Slot);
+	auto* Destination=Cast<UVerticalBoxSlot>(Target.Slot);
+	if (!Source || !Destination) return;
+	Destination->SetPadding(Source->GetPadding());
+	Destination->SetSize(Source->GetSize());
+	Destination->SetHorizontalAlignment(Source->GetHorizontalAlignment());
+	Destination->SetVerticalAlignment(Source->GetVerticalAlignment());
+}

@@ -1,4 +1,5 @@
 #if WITH_DEV_AUTOMATION_TESTS && !UE_BUILD_SHIPPING
+#include "UI/NPC/Widget/PDNPCDesigner.h"
 #include "Misc/AutomationTest.h"
 #include "HAL/PlatformTime.h"
 #include "Engine/Engine.h"
@@ -205,7 +206,7 @@ bool FPDServiceEconomyClientFlow::Update()
 			if (It->GetOwningPlayer() != Controller || !It->IsActivated()) continue;
 			It->ShowQuestTab();
 			TArray<UWidget*> Widgets;
-			It->WidgetTree->GetAllWidgets(Widgets);
+			PDNPCDesigner::GetLayout(*It)->WidgetTree->GetAllWidgets(Widgets);
 			const FTextProperty* Label = FindFProperty<FTextProperty>(UPDButtonBase::StaticClass(), TEXT("ButtonText"));
 			for (UWidget* Widget : Widgets)
 			{

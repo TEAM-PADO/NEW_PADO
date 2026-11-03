@@ -2,6 +2,7 @@
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
 #include "UI/Station/PDStationPrepWidget.h"
+#include "UI/Station/PDStationPreparationView.h"
 #include "UI/Station/PDStationPreparationDoor.h"
 #include "UI/Station/PDStationChoiceButton.h"
 #include "UI/Station/ViewModel/PDStationViewModel.h"
@@ -59,8 +60,9 @@ bool FPDStationPrepTest::RunTest(const FString&)
 	auto* Screen=CreateWidget<UPDStationPrepWidget>(World); Screen->ViewModel=VM;
 	FindFProperty<FBoolProperty>(UCommonActivatableWidget::StaticClass(),TEXT("bIsBackHandler"))->SetPropertyValue_InContainer(Screen,false);
 	const auto Slate=Screen->TakeWidget(); Screen->Refresh();
-	TArray<UWidget*> Children; Screen->WidgetTree->GetAllWidgets(Children);
-	TestEqual(TEXT("Only the map card remains; character cards are absent"),Children.FilterByPredicate([](const auto* Child){return Child->template IsA<UPDStationChoiceButton>();}).Num(),1);
+	TestNotNull(TEXT("Preparation uses an actual shared authored child view"),Screen->PreparationView.Get());
+	TestTrue(TEXT("The main map card belongs to the authored view"),Screen->PreparationView->GetWidgetFromName(TEXT("MapButton"))==Screen->MapButton);
+	TestNull(TEXT("Character chooser is absent from the authored view"),Screen->PreparationView->GetWidgetFromName(TEXT("CharacterPicker")));
 	TestNotNull(TEXT("Map atlas remains included"),Screen->PreparationAtlas.Get());
 	TestFalse(TEXT("Unavailable region prevents departure"),Screen->ReadyButton->GetIsEnabled());
 	TestEqual(TEXT("Host uses departure rather than a ready button"),FindFProperty<FTextProperty>(UPDButtonBase::StaticClass(),TEXT("ButtonText"))->GetPropertyValue_InContainer(Screen->ReadyButton).ToString(),UPDStationViewModel::Text(TEXT("Station.Button.Depart")).ToString());

@@ -6,7 +6,6 @@
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
 #include "Components/Image.h"
-#include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
 #include "Components/Slider.h"
 
@@ -82,8 +81,11 @@ void UPDUITheme::Apply(UUserWidget* Widget)
 void UPDUITheme::Apply(UUserWidget* Widget, const UPDUITheme* Theme)
 {
 	if (!Widget || !Widget->WidgetTree || !Theme) return;
-	Widget->WidgetTree->ForEachWidget([Theme](UWidget* Child)
+	const UWidgetTree* Tree = Widget->WidgetTree;
+	Tree->ForEachWidget([Theme, Tree](UWidget* Child)
 	{
+		// Named slots can contain widgets owned by another component's tree.
+		if (Child->GetTypedOuter<UWidgetTree>() != Tree) return;
 		const FString Name = Child->GetName();
 		if (auto* Text = Cast<UTextBlock>(Child))
 		{
@@ -100,7 +102,6 @@ void UPDUITheme::Apply(UUserWidget* Widget, const UPDUITheme* Theme)
 			if (Name == TEXT("Border_Window") || Name == TEXT("Border_Dialog"))
 			{
 				Border->SetBrush(MakeBackground(Theme->PanelImage, Theme->Panel));
-				if (Name == TEXT("Border_Window")) Border->SetPadding(Theme->PanelPadding);
 			}
 			else if (Name == TEXT("Border_Row"))
 			{
@@ -109,15 +110,6 @@ void UPDUITheme::Apply(UUserWidget* Widget, const UPDUITheme* Theme)
 		}
 		if (auto* Image = Cast<UImage>(Child))
 			if (Name == TEXT("Image_Dim")) Image->SetColorAndOpacity(Theme->Dim);
-		if (auto* Size = Cast<USizeBox>(Child))
-		{
-			if (Name == TEXT("SizeBox_Row")) Size->SetHeightOverride(Theme->RowHeight);
-			if (Name == TEXT("SizeBox_Window"))
-			{
-				Size->SetWidthOverride(Theme->SettingsSize.X);
-				Size->SetHeightOverride(Theme->SettingsSize.Y);
-			}
-		}
 		if (auto* Slider = Cast<USlider>(Child))
 		{
 			Slider->SetSliderBarColor(Theme->Line);

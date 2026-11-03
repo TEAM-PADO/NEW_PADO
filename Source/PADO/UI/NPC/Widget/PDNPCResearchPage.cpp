@@ -42,163 +42,122 @@ namespace PDResearchPage
 void UPDNPCTradeWidget::BuildResearchPage()
 {
 	using namespace PDResearchPage;
-	PendingPage->ClearChildren();
+	UUserWidget* View = MountView(ResearchView, ResearchViewClass);
+	if (!View) return;
+	const auto Find = [View](const TCHAR* Name) { return View->GetWidgetFromName(Name); };
+	const auto Label = [Find](const TCHAR* Name, const FText& Value) {
+		if (auto* Block = Cast<UCommonTextBlock>(Find(Name))) { Block->SetText(Value); Block->SetVisibility(Value.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible); }
+	};
+	auto* Tracks = Cast<UHorizontalBox>(Find(TEXT("ResearchTracks")));
+	auto* Purchase = Cast<UPDButtonBase>(Find(TEXT("ResearchPurchase")));
+	auto* Cancel = Cast<UPDButtonBase>(Find(TEXT("ResearchCancel")));
+	if (!Tracks || !Purchase || !Cancel || !ResearchTrackClass || !ResearchStageRowClass) return;
+	Tracks->ClearChildren();
+	Purchase->SetIsEnabled(false); Cancel->SetVisibility(ESlateVisibility::Collapsed);
 	ResearchFocusTarget = nullptr;
+	for (const TCHAR* Name : {TEXT("ResearchNotice"),TEXT("ResearchTitle"),TEXT("ResearchStage"),TEXT("ResearchEffect"),TEXT("ResearchCost"),TEXT("ResearchReason"),TEXT("ResearchShortage"),TEXT("ResearchCompleted")}) Label(Name,FText::GetEmpty());
+	Label(TEXT("ResearchRefund"), Text(TEXT("Research.UI.NoRefund")));
 	UPDServiceComponent* Service = ServiceBinding ? ServiceBinding->GetService() : nullptr;
 	UPDInventoryComponent* Inventory = ServiceBinding ? ServiceBinding->GetInventory() : nullptr;
 	const UPDItemCatalog* Catalog = Inventory ? Inventory->GetCatalog() : nullptr;
 	const UDataTable* Table = Service ? Service->GetServiceResearch() : nullptr;
-	if (!Table) { AddText(PendingPage, Text(TEXT("Progress.Unavailable"))); return; }
-	const auto* Theme = UPDUITheme::Resolve(this);
+	if (!Table) { Label(TEXT("ResearchNotice"),Text(TEXT("Progress.Unavailable"))); return; }
 	const FPDServiceRuntimeState& State = Service->GetRuntimeState();
 	const int64 InventoryRevision = Inventory ? Inventory->GetRevision() : -1;
 	if (ResearchProgressRevision != State.Revision || ResearchInventoryRevision != InventoryRevision)
 	{
 		ConfirmResearch = NAME_None;
-		ResearchProgressRevision = State.Revision;
-		ResearchInventoryRevision = InventoryRevision;
+		ResearchProgressRevision = State.Revision; ResearchInventoryRevision = InventoryRevision;
 	}
 	const bool bUnlocked = State.UnlockedServices.Contains(FName(TEXT("Research")));
 	const bool bWaiting = IsBusy() || (ServiceViewModel && ServiceViewModel->bCanRetry);
-	if (!bUnlocked) AddText(PendingPage, Text(TEXT("Research.Locked")), true);
-	else if (bServiceLocked) AddText(PendingPage, Text(TEXT("Reject.ReadyLocked")), true);
-
+	if (!bUnlocked) Label(TEXT("ResearchNotice"),Text(TEXT("Research.Locked")));
+	else if (bServiceLocked) Label(TEXT("ResearchNotice"),Text(TEXT("Reject.ReadyLocked")));
 	TArray<FName> Ids;
 	for (FName Id : Order) if (IsValidRow(Table->FindRow<FPDServiceResearchData>(Id, TEXT("Research UI"), false))) Ids.Add(Id);
-	// Keep future data-driven entries visible, without changing known item order.
-	TArray<FName> Remaining = Table->GetRowNames();
-	Remaining.Sort(FNameLexicalLess());
+	TArray<FName> Remaining = Table->GetRowNames(); Remaining.Sort(FNameLexicalLess());
 	for (FName Id : Remaining) if (!Ids.Contains(Id) && IsValidRow(Table->FindRow<FPDServiceResearchData>(Id, TEXT("Research UI"), false))) Ids.Add(Id);
-	if (Ids.IsEmpty()) { AddText(PendingPage, Text(TEXT("Progress.Unavailable"))); return; }
+	if (Ids.IsEmpty()) { Label(TEXT("ResearchNotice"),Text(TEXT("Progress.Unavailable"))); return; }
 	if (!Ids.Contains(SelectedResearch)) { SelectedResearch = Ids[0]; SelectedResearchStage = 0; bResearchFollowNext = true; }
 	const auto* Selected = Table->FindRow<FPDServiceResearchData>(SelectedResearch, TEXT("Research UI"), false);
 	const int32 Level = State.GetResearchLevel(SelectedResearch);
-	if (Level < 0 || Level > Selected->Values.Num()) { AddText(PendingPage, Text(TEXT("Progress.Unavailable"))); return; }
-	if (bResearchFollowNext || SelectedResearchStage <= 0 || SelectedResearchStage > Selected->Values.Num())
-		SelectedResearchStage = FMath::Min(Level + 1, Selected->Values.Num());
-
-	const auto Label = [this](UVerticalBox* Parent, FText Value, int32 Size, bool bMuted = false, bool bCenter = false)
-	{
-		UCommonTextBlock* Block = AddText(Parent, Value, bMuted);
-		auto Font = Block->GetFont(); Font.Size = Size; Block->SetFont(Font);
-		if (bCenter) Block->SetJustification(ETextJustify::Center);
-		return Block;
-	};
-	const auto Space = [this](UVerticalBox* Parent, float Height)
-	{
-		auto* Box = WidgetTree->ConstructWidget<USizeBox>(); Box->SetHeightOverride(Height); Parent->AddChild(Box);
-	};
-	auto* Columns = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("ResearchColumns"));
-	PendingPage->AddChildToVerticalBox(Columns);
-	auto* Tracks = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("ResearchTracks"));
-	FSlateChildSize TrackWeight(ESlateSizeRule::Fill); TrackWeight.Value = 3.f;
-	Columns->AddChildToHorizontalBox(Tracks)->SetSize(TrackWeight);
+	if (Level < 0 || Level > Selected->Values.Num()) { Label(TEXT("ResearchNotice"),Text(TEXT("Progress.Unavailable"))); return; }
+	if (bResearchFollowNext || SelectedResearchStage <= 0 || SelectedResearchStage > Selected->Values.Num()) SelectedResearchStage = FMath::Min(Level + 1, Selected->Values.Num());
 	for (FName Id : Ids)
 	{
 		const auto* Row = Table->FindRow<FPDServiceResearchData>(Id, TEXT("Research UI"), false);
 		const int32 CurrentLevel = State.GetResearchLevel(Id);
 		if (CurrentLevel < 0 || CurrentLevel > Row->Values.Num()) continue;
-		auto* Background = WidgetTree->ConstructWidget<UBorder>();
-		Background->SetBrushColor(Id == SelectedResearch ? Theme->Surface : FLinearColor::Transparent);
-		Background->SetPadding(FMargin(6, 20));
-		auto* TrackSlot = Tracks->AddChildToHorizontalBox(Background);
-		TrackSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-		auto* Track = WidgetTree->ConstructWidget<UVerticalBox>(); Background->AddChild(Track);
-		auto* Icon = WidgetTree->ConstructWidget<UPDResearchIcon>();
+		auto* Track = CreateWidget<UUserWidget>(this, ResearchTrackClass);
+		auto* Stages = Cast<UVerticalBox>(Track->GetWidgetFromName(TEXT("TrackStages")));
+		auto* Icon = Cast<UPDResearchIcon>(Track->GetWidgetFromName(TEXT("TrackIcon")));
+		auto* Name = Cast<UCommonTextBlock>(Track->GetWidgetFromName(TEXT("TrackName")));
+		auto* Progress = Cast<UCommonTextBlock>(Track->GetWidgetFromName(TEXT("TrackProgress")));
+		if (!Stages || !Icon || !Name || !Progress) continue;
+		if (UWidget* Selection = Track->GetWidgetFromName(TEXT("TrackSelection"))) Selection->SetVisibility(Id == SelectedResearch ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 		for (int32 I = 0; I < UE_ARRAY_COUNT(Order); ++I) if (Order[I] == Id) Icon->Kind = I;
-		auto* IconSize = WidgetTree->ConstructWidget<USizeBox>(); IconSize->SetWidthOverride(32); IconSize->SetHeightOverride(32); IconSize->AddChild(Icon);
-		Track->AddChildToVerticalBox(IconSize)->SetHorizontalAlignment(HAlign_Center);
-		Space(Track, 16);
-		const FString ShortKey = TEXT("Research.UI.") + Id.ToString();
-		auto* NameBox = WidgetTree->ConstructWidget<USizeBox>(); NameBox->SetHeightOverride(48);
-		Track->AddChild(NameBox);
-		auto* Name = MakeText(Text(*ShortKey), false, false);
-		auto Font = Name->GetFont(); Font.Size = 15; Name->SetFont(Font); Name->SetJustification(ETextJustify::Center); NameBox->AddChild(Name);
-		Label(Track, FText::Format(Text(TEXT("Research.UI.Count")), FText::AsNumber(CurrentLevel), FText::AsNumber(Row->Values.Num())), 16, true, true);
-		Space(Track, 20);
+		Name->SetText(Text(*(TEXT("Research.UI.") + Id.ToString())));
+		Progress->SetText(FText::Format(Text(TEXT("Research.UI.Count")),FText::AsNumber(CurrentLevel),FText::AsNumber(Row->Values.Num())));
 		for (int32 Stage = 1; Stage <= Row->Values.Num(); ++Stage)
 		{
-			if (Stage > 1)
-			{
-				auto* LineSize = WidgetTree->ConstructWidget<USizeBox>(); LineSize->SetWidthOverride(1); LineSize->SetHeightOverride(32);
-				auto* Line = WidgetTree->ConstructWidget<UBorder>(); Line->SetBrushColor(Theme->Line); LineSize->AddChild(Line);
-				Track->AddChildToVerticalBox(LineSize)->SetHorizontalAlignment(HAlign_Center);
-			}
-			auto* Node = CreateWidget<UPDResearchStageButton>(this, UPDResearchStageButton::StaticClass());
-			Node->Rename(*MakeUniqueObjectName(Node->GetOuter(), Node->GetClass(), FName(*FString::Printf(TEXT("ResearchNode_%s_Stage%d_Node"), *Id.ToString(), Stage))).ToString());
-			Node->SetStageState(Stage <= CurrentLevel, Id == SelectedResearch && Stage == SelectedResearchStage, Stage == CurrentLevel + 1);
+			auto* StageRow = CreateWidget<UUserWidget>(this, ResearchStageRowClass);
+			auto* Node = Cast<UPDResearchStageButton>(StageRow->GetWidgetFromName(TEXT("StageNode")));
+			if (!Node) continue;
+			Node->Rename(*MakeUniqueObjectName(Node->GetOuter(),Node->GetClass(),FName(*FString::Printf(TEXT("ResearchNode_%s_Stage%d_Node"),*Id.ToString(),Stage))).ToString());
+			if (UWidget* Line = StageRow->GetWidgetFromName(TEXT("StageConnectorSize"))) Line->SetVisibility(Stage > 1 ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+			Node->SetStageState(Stage <= CurrentLevel,Id == SelectedResearch && Stage == SelectedResearchStage,Stage == CurrentLevel + 1 && bUnlocked && !bServiceLocked);
 			if (Id == SelectedResearch && Stage == SelectedResearchStage) ResearchFocusTarget = Node;
-			Node->SetToolTipText(FText::Format(Text(TEXT("Research.UI.Node")), Text(*Row->TitleKey.ToString()), FText::AsNumber(Stage), ValueText(*Row, Row->Values[Stage - 1])));
+			Node->SetToolTipText(FText::Format(Text(TEXT("Research.UI.Node")),Text(*Row->TitleKey.ToString()),FText::AsNumber(Stage),ValueText(*Row,Row->Values[Stage-1])));
 			Node->SetIsEnabled(!bWaiting);
-			Node->OnClicked().AddWeakLambda(this, [this, Id, Stage]
-			{
+			Node->OnClicked().AddWeakLambda(this,[this,Id,Stage] {
 				if (IsBusy()) return;
 				SelectedResearch = Id; SelectedResearchStage = Stage; bResearchFollowNext = false; ConfirmResearch = NAME_None; Render();
 				if (IsActivated() && ResearchFocusTarget) ResearchFocusTarget->SetFocus();
 			});
-			Track->AddChildToVerticalBox(Node)->SetHorizontalAlignment(HAlign_Center);
+			Stages->AddChildToVerticalBox(StageRow);
 		}
+		// Equal widths follow the authored track panel; per-track padding lives in its WBP.
+		Tracks->AddChildToHorizontalBox(Track)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	}
-
-	auto* Separator = WidgetTree->ConstructWidget<UBorder>(); Separator->SetBrushColor(Theme->Line);
-	auto* SeparatorSize = WidgetTree->ConstructWidget<USizeBox>(); SeparatorSize->SetWidthOverride(1); SeparatorSize->AddChild(Separator);
-	Columns->AddChildToHorizontalBox(SeparatorSize)->SetPadding(FMargin(18, 0));
-	auto* Detail = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("ResearchDetail"));
-	Columns->AddChildToHorizontalBox(Detail)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-	Space(Detail, 32);
-	Label(Detail, Text(*Selected->TitleKey.ToString()), 26);
-	Label(Detail, FText::Format(Text(TEXT("Research.UI.Stage")), FText::AsNumber(Level), FText::AsNumber(SelectedResearchStage)), 18, true);
-	Space(Detail, 52);
-	const FText Current = ValueText(*Selected, Level > 0 ? Selected->Values[Level - 1] : 0.f);
-	Label(Detail, FText::Format(Text(TEXT("Research.UI.Effect")), Current, ValueText(*Selected, Selected->Values[SelectedResearchStage - 1])), 24);
-	Space(Detail, 64);
-	const FGameplayTag CostTag = FGameplayTag::RequestGameplayTag(Selected->CostItemId, false);
+	Label(TEXT("ResearchTitle"),Text(*Selected->TitleKey.ToString()));
+	Label(TEXT("ResearchStage"),FText::Format(Text(TEXT("Research.UI.Stage")),FText::AsNumber(Level),FText::AsNumber(SelectedResearchStage)));
+	Label(TEXT("ResearchEffect"),FText::Format(Text(TEXT("Research.UI.Effect")),ValueText(*Selected,Level > 0 ? Selected->Values[Level-1] : 0.f),ValueText(*Selected,Selected->Values[SelectedResearchStage-1])));
+	const FGameplayTag CostTag = FGameplayTag::RequestGameplayTag(Selected->CostItemId,false);
 	const UPDItemDefinition* CostItem = Catalog ? Catalog->FindDefinition(CostTag) : nullptr;
 	const int64 Owned = Inventory && CostTag.IsValid() ? static_cast<int64>(Inventory->CountByItemId(CostTag)) + Inventory->CountInStash(CostTag) : 0;
-	const int32 Cost = Selected->Costs[SelectedResearchStage - 1];
+	const int32 Cost = Selected->Costs[SelectedResearchStage-1];
 	const bool bCompleted = SelectedResearchStage <= Level;
 	const bool bNext = SelectedResearchStage == Level + 1;
 	const bool bAvailable = bUnlocked && !bServiceLocked && !bWaiting && CostItem && Owned >= Cost && bNext;
-	if (bCompleted) Label(Detail, Text(Level == Selected->Values.Num() ? TEXT("Reject.MaxLevel") : TEXT("Research.UI.Completed")), 18, true);
+	if (bCompleted) Label(TEXT("ResearchCompleted"),Text(Level == Selected->Values.Num() ? TEXT("Reject.MaxLevel") : TEXT("Research.UI.Completed")));
 	else
 	{
-		Label(Detail, FText::Format(Text(TEXT("Research.Cost")), CostItem ? CostItem->DisplayName : Text(TEXT("Research.UI.Material")), FText::AsNumber(Owned), FText::AsNumber(Cost)), 18);
-		if (!bNext) Label(Detail, Text(TEXT("Research.UI.Previous")), 16, true);
-		else if (!CostItem) Label(Detail, Text(TEXT("Progress.Unavailable")), 16, true);
-		else if (Owned < Cost) Label(Detail, Text(TEXT("Reject.NotEnoughItems")), 16, true);
+		Label(TEXT("ResearchCost"),FText::Format(Text(TEXT("Research.Cost")),CostItem ? CostItem->DisplayName : Text(TEXT("Research.UI.Material")),FText::AsNumber(Owned),FText::AsNumber(Cost)));
+		if (!bNext) Label(TEXT("ResearchReason"),Text(TEXT("Research.UI.Previous")));
+		else if (!CostItem) Label(TEXT("ResearchReason"),Text(TEXT("Progress.Unavailable")));
+		else if (Owned < Cost) Label(TEXT("ResearchShortage"),Text(TEXT("Reject.NotEnoughItems")));
 	}
-	Space(Detail, 52);
-	auto* Actions = WidgetTree->ConstructWidget<UHorizontalBox>(); Detail->AddChild(Actions);
 	const bool bConfirm = ConfirmResearch == SelectedResearch;
-	const FName Id = SelectedResearch;
-	auto* Purchase = AddButton(Actions, TEXT("Tab.Upgrade"), [this, Id, bConfirm]
+	Purchase->SetButtonText(Text(bConfirm ? TEXT("Research.Confirm") : TEXT("Research.UI.Purchase")));
+	Purchase->SetIsEnabled(bAvailable);
+	if (bConfirm && bAvailable) ResearchFocusTarget = Purchase;
+	if (BoundResearchPurchase.Get() != Purchase)
 	{
-		if (IsBusy() || bServiceLocked || SelectedResearch != Id || (ConfirmResearch == Id) != bConfirm) return;
-		ConfirmResearch = bConfirm ? NAME_None : Id;
-		if (bConfirm && ServiceBinding)
-		{
-			SelectedResearchStage = 0;
-			bResearchFollowNext = true;
-			ServiceBinding->RequestProgress(EPDServiceType::ResearchUpgrade, Id);
-		}
-		Render();
-		if (IsActivated() && ResearchFocusTarget) ResearchFocusTarget->SetFocus();
-	});
-	if (Purchase)
-	{
-		Purchase->Rename(*MakeUniqueObjectName(Purchase->GetOuter(), Purchase->GetClass(), TEXT("ResearchPurchase")).ToString());
-		Purchase->SetButtonText(Text(bConfirm ? TEXT("Research.Confirm") : TEXT("Research.UI.Purchase")));
-		Purchase->SetIsEnabled(bAvailable);
-		if (bConfirm && bAvailable) ResearchFocusTarget = Purchase;
-		if (Theme->AccentButtonStyle) Purchase->SetStyle(Theme->AccentButtonStyle);
-		auto* PurchaseSlot = Cast<UHorizontalBoxSlot>(Purchase->Slot); PurchaseSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill)); PurchaseSlot->SetPadding(FMargin());
+		BoundResearchPurchase = Purchase;
+		Purchase->OnClicked().AddWeakLambda(this,[this] {
+			if (IsBusy() || bServiceLocked) return;
+			const FName Id = SelectedResearch;
+			const bool bConfirm = ConfirmResearch == Id;
+			ConfirmResearch = bConfirm ? NAME_None : Id;
+			if (bConfirm && ServiceBinding) { SelectedResearchStage = 0; bResearchFollowNext = true; ServiceBinding->RequestProgress(EPDServiceType::ResearchUpgrade,Id); }
+			Render(); if (IsActivated() && ResearchFocusTarget) ResearchFocusTarget->SetFocus();
+		});
 	}
-	Space(Detail, 12);
-	Label(Detail, Text(TEXT("Research.UI.NoRefund")), 15, true);
-	if (bConfirm)
+	Cancel->SetVisibility(bConfirm ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+	Cancel->SetButtonText(Text(TEXT("Research.Cancel"))); Cancel->SetIsEnabled(!bWaiting);
+	if (BoundResearchCancel.Get() != Cancel)
 	{
-		auto* CancelRow = WidgetTree->ConstructWidget<UHorizontalBox>(); Detail->AddChild(CancelRow);
-		auto* Cancel = AddButton(CancelRow, TEXT("Button.Reset"), [this] { ConfirmResearch = NAME_None; Render(); });
-		if (Cancel) { Cancel->SetButtonText(Text(TEXT("Research.Cancel"))); Cancel->SetIsEnabled(!bWaiting); }
+		BoundResearchCancel = Cancel;
+		Cancel->OnClicked().AddWeakLambda(this,[this] { ConfirmResearch = NAME_None; Render(); });
 	}
 }

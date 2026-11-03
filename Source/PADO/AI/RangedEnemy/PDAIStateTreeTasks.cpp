@@ -302,6 +302,7 @@ EStateTreeRunStatus FPDAICoverCycleTask::EnterState(FStateTreeExecutionContext& 
 	if (!IsValid(Controller) || !Controller->HasSelectedCover() || !Data.Enemy->HasAuthority()) return EStateTreeRunStatus::Failed;
 	Data.HideLocation = Controller->GetCoverHideLocation();
 	Data.FireLocation = Controller->GetCoverFireLocation();
+	Data.HidePosture = Controller->GetSelectedCover().HidePosture;
 	return EStateTreeRunStatus::Running;
 }
 
@@ -311,9 +312,31 @@ void FPDAICoverCycleTask::ExitState(FStateTreeExecutionContext& Context, const F
 	// 하위 상태가 먼저 나간 뒤 불린다. 제자리 교전으로 돌아가면 사격 능력이 준비부터 다시 한다.
 	if (IsValid(Data.Enemy))
 	{
+		Data.Enemy->RequestCoverPosture(EPDAICoverPosture::Standing);
 		Data.Enemy->SetCoverHold(false);
 		Data.Enemy->SetCoverFallbackActive(true);
 	}
+}
+
+EStateTreeRunStatus FPDAICoverPostureTask::EnterState(FStateTreeExecutionContext& Context,
+	const FStateTreeTransitionResult& Transition) const
+{
+	FInstanceDataType& Data = Context.GetInstanceData(*this);
+	Data.ElapsedSeconds = 0.0f;
+	if (!IsValid(Data.Enemy) || !Data.Enemy->HasAuthority() || !Data.Enemy->IsAlive()) return EStateTreeRunStatus::Failed;
+	Data.Enemy->SetCoverHold(true);
+	Data.Enemy->RequestCoverPosture(Data.Posture);
+	return Tick(Context, 0.0f);
+}
+
+EStateTreeRunStatus FPDAICoverPostureTask::Tick(FStateTreeExecutionContext& Context, const float DeltaTime) const
+{
+	FInstanceDataType& Data = Context.GetInstanceData(*this);
+	if (!IsValid(Data.Enemy) || !Data.Enemy->IsAlive()) return EStateTreeRunStatus::Failed;
+	if (Data.Enemy->HasCoverPosture(Data.Posture)) return EStateTreeRunStatus::Succeeded;
+	Data.ElapsedSeconds += DeltaTime;
+	return Data.ElapsedSeconds >= FMath::Max(0.1f, Data.TimeoutSeconds)
+		? EStateTreeRunStatus::Failed : EStateTreeRunStatus::Running;
 }
 
 EStateTreeRunStatus FPDAICoverRunSpeedTask::EnterState(FStateTreeExecutionContext& Context,
@@ -361,6 +384,9 @@ EStateTreeRunStatus FPDAICoverFireTask::EnterState(FStateTreeExecutionContext& C
 		return EStateTreeRunStatus::Succeeded;
 	}
 	Data.bHoldReleased = false;
+	Data.ReadyWaitSeconds = 0.0f;
+	Data.Enemy->SetCoverHold(true);
+	Data.Enemy->RequestCoverPosture(EPDAICoverPosture::Standing);
 	Data.BurstEndedHandle = Data.Enemy->OnBurstEnded.AddLambda([WeakContext = Context.MakeWeakExecutionContext()]()
 	{
 		WeakContext.FinishTask(EStateTreeFinishTaskType::Succeeded);
@@ -371,7 +397,7 @@ EStateTreeRunStatus FPDAICoverFireTask::EnterState(FStateTreeExecutionContext& C
 EStateTreeRunStatus FPDAICoverFireTask::Tick(FStateTreeExecutionContext& Context, const float DeltaTime) const
 {
 	FInstanceDataType& Data = Context.GetInstanceData(*this);
-	if (!IsValid(Data.Enemy)) return EStateTreeRunStatus::Failed;
+	if (!IsValid(Data.Enemy) || !Data.Enemy->IsAlive()) return EStateTreeRunStatus::Failed;
 	// 준비 중 무기 교체 등으로 탄창이 비어도 여기서 사격 구간을 끝내 숨으러 간다.
 	const UPDWeaponMagazineComponent* Magazine = GetEnemyMagazine(Data.Enemy);
 	if (IsValid(Magazine) && Magazine->GetCurrentMagazineAmmo() <= 0)
@@ -379,8 +405,19 @@ EStateTreeRunStatus FPDAICoverFireTask::Tick(FStateTreeExecutionContext& Context
 		Data.Enemy->SetCoverHold(true);
 		return EStateTreeRunStatus::Succeeded;
 	}
-	// 이동이 끝나도 감속이 남아 있으면 기다린다. 완전히 멈춘 뒤에만 사격 준비를 시작한다.
-	if (!Data.bHoldReleased && Data.Enemy->GetVelocity().SizeSquared2D() <= FMath::Square(Data.StoppedSpeed))
+	const APDRangedEnemyController* Controller = Cast<APDRangedEnemyController>(Data.Enemy->GetController());
+	const bool bReady = Controller && Controller->CanFireFromCurrentPosition()
+		&& Data.Enemy->GetVelocity().SizeSquared2D() <= FMath::Square(Data.StoppedSpeed);
+	if (!bReady)
+	{
+		Data.Enemy->SetCoverHold(true);
+		Data.bHoldReleased = false;
+		Data.ReadyWaitSeconds += DeltaTime;
+		return Data.ReadyWaitSeconds >= FMath::Max(0.1f, Data.ReadyTimeoutSeconds)
+			? EStateTreeRunStatus::Failed : EStateTreeRunStatus::Running;
+	}
+	Data.ReadyWaitSeconds = 0.0f;
+	if (!Data.bHoldReleased)
 	{
 		Data.bHoldReleased = true;
 		Data.Enemy->SetCoverHold(false);

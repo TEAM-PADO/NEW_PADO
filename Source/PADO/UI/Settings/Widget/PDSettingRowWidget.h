@@ -30,6 +30,10 @@ public:
 
 protected:
 	virtual void NativePreConstruct() override;
+	/** 켠 줄만 공통 글자·색 테마를 사용한다. 기본 디자인은 WBP에서 정한다. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|UI|Theme")
+	bool bApplyUITheme = false;
+
 	/** 항목 상태에 맞춰 표시를 갱신한다. 파생 클래스는 Super를 먼저 호출한다. */
 	virtual void RefreshFromItem();
 

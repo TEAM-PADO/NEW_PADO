@@ -6,6 +6,7 @@
 #include "Core/GameFlow/PDGameFlowSettings.h"
 #include "Core/Raid/PDRaidExtractionPoint.h"
 #include "Core/Raid/PDRaidGameState.h"
+#include "Core/Raid/PDLootPlacementComponent.h"
 #include "Core/Profile/PDProfileSubsystem.h"
 #include "Core/Profile/PDSessionProfileSubsystem.h"
 #include "Character/PDCharacterBase.h"
@@ -33,6 +34,7 @@ APDRaidGameMode::APDRaidGameMode()
 	PrimaryActorTick.bStartWithTickEnabled = true;
 	bUseSeamlessTravel = true;
 	GameStateClass = APDRaidGameState::StaticClass();
+	LootPlacement = CreateDefaultSubobject<UPDLootPlacementComponent>(TEXT("LootPlacement"));
 }
 
 void APDRaidGameMode::BeginPlay()

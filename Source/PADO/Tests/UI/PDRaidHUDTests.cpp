@@ -10,6 +10,9 @@
 #include "Settings/PDGameUserSettings.h"
 #include "UI/PDUISettings.h"
 #include "UI/Raid/PDRaidHUDWidget.h"
+#include "Components/CanvasPanelSlot.h"
+#include "Components/SizeBox.h"
+#include "Components/TextBlock.h"
 #include "AbilitySystem/Attribute/PDHealthAttributeSet.h"
 #include "AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "AbilitySystem/Effect/PDGE_Damage.h"
@@ -134,6 +137,8 @@ bool FPDRaidHUDRenderTest::RunTest(const FString&)
 	VM->InitializeViewModel(Player);
 	VM->Refresh();
 	TestEqual(TEXT("Real health attributes reach the HUD"), VM->Health, PS->GetHealthAttributes()->GetHealth());
+	TestEqual(TEXT("HUD identity uses the same player as map pings"), VM->SelfPlayerState.Get(), static_cast<APlayerState*>(PS));
+	TestEqual(TEXT("HUD displays the actual local player name"), VM->SelfName.ToString(), PS->GetPlayerName());
 	TestEqual(TEXT("Empty equipment keeps two slots"), VM->Weapons.Num(), 2);
 	TestEqual(TEXT("Empty inventory keeps four quickslots"), VM->Quickslots.Num(), 4);
 	// 실제 카탈로그와 인벤토리를 통해 장착·탄창·예비탄·퀵슬롯을 대조한다.
@@ -231,21 +236,46 @@ bool FPDRaidHUDRenderTest::RunTest(const FString&)
 	auto& Exit = Points.AddDefaulted_GetRef(); Exit.Id = TEXT("West"); Exit.Name = FText::FromString(TEXT("West checkpoint"));
 	VM->SetExtractionPoints(Points);
 	VM->SelectedExtraction = Exit.Id;
-	auto* Screen = CreateWidget<UPDRaidHUDWidget>(Instance, UPDRaidHUDWidget::StaticClass());
+	const auto HUDClass = GetDefault<UPDUISettings>()->RaidHUDClass.LoadSynchronous();
+	if (!TestNotNull(TEXT("Configured editable HUD asset loads"), HUDClass)) return false;
+	auto* Screen = CreateWidget<UPDRaidHUDWidget>(Instance, HUDClass);
 	Screen->AddToRoot();
 	const auto SlateWidget = Screen->TakeWidget();
 	Screen->ViewModel = VM;
+	// 디자이너에서 바꾼 배치·글꼴·퀵슬롯 크기가 데이터 갱신 뒤에도 유지되어야 한다.
+	auto* PlayerGroup = Screen->GetWidgetFromName(TEXT("Group_Players"));
+	auto* GroupSlot = PlayerGroup ? Cast<UCanvasPanelSlot>(PlayerGroup->Slot) : nullptr;
+	auto* SelfRow = Cast<UUserWidget>(Screen->GetWidgetFromName(TEXT("Member_Self")));
+	auto* NameLabel = SelfRow ? Cast<UTextBlock>(SelfRow->GetWidgetFromName(TEXT("Text_Name"))) : nullptr;
+	auto* QuickSize = Cast<USizeBox>(Screen->GetWidgetFromName(TEXT("Size_Quick_0")));
+	TestNotNull(TEXT("Player group is an editable Canvas child"), GroupSlot);
+	TestNotNull(TEXT("Member name is an editable TextBlock"), NameLabel);
+	TestNotNull(TEXT("Quickslot has an editable SizeBox"), QuickSize);
+	FVector2D OriginalPosition = FVector2D::ZeroVector;
+	FSlateFontInfo OriginalFont;
+	float OriginalWidth = 0.f;
+	if (GroupSlot) { OriginalPosition = GroupSlot->GetPosition(); GroupSlot->SetPosition(FVector2D(42.f, -24.f)); }
+	if (NameLabel) { OriginalFont = NameLabel->GetFont(); auto EditedFont = OriginalFont; EditedFont.Size = 23; NameLabel->SetFont(EditedFont); }
+	if (QuickSize) { OriginalWidth = QuickSize->GetWidthOverride(); QuickSize->SetWidthOverride(104.f); }
 	Screen->WeaponBlend[0] = 1.f;
 	Screen->NativeTick(FGeometry::MakeRoot(FVector2D(1280,720), FSlateLayoutTransform()), .19f);
 	TestTrue(TEXT("Weapon transition passes through an intermediate frame"), Screen->WeaponBlend[1] > 0.f && Screen->WeaponBlend[1] < 1.f);
 	Screen->NativeTick(FGeometry::MakeRoot(FVector2D(1280,720), FSlateLayoutTransform()), .21f);
 	TestEqual(TEXT("Weapon transition reaches the replicated selection"), Screen->WeaponBlend[1], 1.f);
+	if (GroupSlot) { TestTrue(TEXT("Gameplay refresh preserves Designer position"), GroupSlot->GetPosition().Equals(FVector2D(42.f, -24.f))); GroupSlot->SetPosition(OriginalPosition); }
+	if (NameLabel) { TestEqual(TEXT("Gameplay refresh preserves Designer font"), NameLabel->GetFont().Size, 23.f); NameLabel->SetFont(OriginalFont); }
+	if (QuickSize) { TestEqual(TEXT("Gameplay refresh preserves Designer slot width"), QuickSize->GetWidthOverride(), 104.f); QuickSize->SetWidthOverride(OriginalWidth); }
+	const float LiveHealth = VM->Health;
+	Screen->PreviewState = EPDRaidHUDPreview::Downed;
+	Screen->RefreshDesignerPreview();
+	TestEqual(TEXT("Designer samples never change live health"), VM->Health, LiveHealth);
+	Screen->NativeTick(FGeometry::MakeRoot(FVector2D(1280,720), FSlateLayoutTransform()), 0.f);
 	TestTrue(TEXT("HUD retains gameplay input"), Screen->GetDesiredInputConfig()->GetInputMode() == ECommonInputMode::Game);
 	TestNotNull(TEXT("String table is referenced for cooking"), Screen->TextTable.Get());
 	if (FApp::CanEverRender())
 	{
 		FWidgetRenderer Renderer(false);
-		for (const auto DrawSize : { FVector2D(1600,900), FVector2D(1280,720), FVector2D(1024,768) })
+		for (const auto DrawSize : { FVector2D(1920,1080), FVector2D(1600,900), FVector2D(1280,720), FVector2D(1024,768), FVector2D(2560,1080) })
 		{
 			auto* Target = Renderer.DrawWidget(SlateWidget, DrawSize);
 			if (!Target) { AddInfo(TEXT("Rendering unavailable; image check skipped.")); break; }
