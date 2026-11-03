@@ -18,6 +18,7 @@
 #include "CommonInputSettings.h"
 #include "Inventory/PDInventoryComponent.h"
 #include "Inventory/PDInventoryCommandComponent.h"
+#include "Inventory/Loot/PDLootContainerComponent.h"
 #include "Inventory/Stash/PDStashAccessComponent.h"
 #include "Item/Catalog/PDItemCatalog.h"
 #include "Item/Catalog/PDItemCatalogSubsystem.h"
@@ -611,6 +612,75 @@ bool FPDInteractionDetailsTest::RunTest(const FString&)
 	}
 	Tile->AccentMotion.Reset(*Tile);
 	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDLootPresentationTest, "PADO.UI.Inventory.LootDiscovery",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPDLootPresentationTest::RunTest(const FString&)
+{
+    using namespace PDInventoryViewModelTests;
+    FContext C;
+    auto* Catalog = UPDItemCatalogSubsystem::GetCatalog(C.Instance);
+    C.Inventory->SetCatalogOverride(Catalog);
+    auto* Owner = C.Instance->GetWorld()->SpawnActor<AActor>();
+    auto* Container = NewObject<UPDLootContainerComponent>(Owner);
+    Container->SetRollLootAtBeginPlay(false); Container->RegisterComponent(); Container->SetCatalogOverride(Catalog);
+    const auto Known = FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Ammo.Rifle.Basic"));
+    const auto Heal = FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Consumable.Heal"));
+    auto* GrenadeDef = LoadObject<UPDItemDefinition>(nullptr, TEXT("/Game/PADO/Item/Definition/Consumable/DA_Item_Grenade"));
+    if (!TestNotNull(TEXT("Real grenade definition loads"), GrenadeDef)) return false;
+    const auto Grenade = GrenadeDef->ItemId;
+    Container->ServerCreateItem(Known, 30); Container->ServerCreateItem(Heal, 2); Container->ServerCreateItem(Grenade, 1);
+    Container->ServerRevealItemKindFor(C.State, Known); Container->ServerBeginViewing(C.State);
+    auto* Opened = FindFProperty<FObjectProperty>(C.Commands->GetClass(), TEXT("OpenedContainer"));
+    Opened->SetObjectPropertyValue_InContainer(C.Commands, Container);
+    C.Local->ViewportClient = C.Instance->GetWorldContext()->GameViewport;
+    auto* Screen = CreateWidget<UPDInventoryScreenWidget>(C.Controller, GetDefault<UPDInventoryUISettings>()->InventoryScreenClass.LoadSynchronous());
+    const auto Slate = Screen->TakeWidget(); Screen->ActivateWidget();
+    auto* Model = Screen->GetInventoryViewModel();
+    auto* Grid = CastChecked<UPDInventorySlotGridWidget>(FindFProperty<FObjectProperty>(Screen->GetClass(), TEXT("ExternalGrid"))->GetObjectPropertyValue_InContainer(Screen));
+    auto FindTile = [Grid](const FGameplayTag Id) -> UPDInventoryItemWidget*
+    {
+        const auto* Found = Grid->ItemWidgets.FindByPredicate([Id](const auto& W) { return W->GetItem().ItemId == Id; });
+        return Found ? Found->Get() : nullptr;
+    };
+    auto* Searching = FindTile(Heal);
+    if (!TestNotNull(TEXT("Existing container data reaches the screen"), Searching)) return false;
+    const FGuid Id = Searching->GetItem().InstanceId;
+    TestEqual(TEXT("Opening known loot does not queue discovery"), Grid->DiscoveryStarts.Num(), 0);
+    TestEqual(TEXT("Existing revealing flag drives the magnifier"), Searching->GetWidgetFromName(TEXT("Panel_Searching"))->GetVisibility(), ESlateVisibility::HitTestInvisible);
+    TestEqual(TEXT("Search hides the actual item icon"), Searching->Image_Icon->GetVisibility(), ESlateVisibility::Collapsed);
+    TestEqual(TEXT("Search hides actual quantity"), Searching->Text_Count->GetVisibility(), ESlateVisibility::Collapsed);
+    TestTrue(TEXT("Search animation has a running timer"), Searching->LootMotionTimer.IsValid());
+    TestEqual(TEXT("Waiting loot has the unidentified symbol"), FindTile(Grenade)->GetWidgetFromName(TEXT("Text_Unidentified"))->GetVisibility(), ESlateVisibility::HitTestInvisible);
+    int32 Notifications = 0;
+    Model->OnContainerItemRevealed.AddLambda([&Notifications](const auto&, bool) { ++Notifications; });
+    Container->ServerRevealItemKindFor(C.State, Heal);
+    TestEqual(TEXT("The existing reveal notification fires once"), Notifications, 1);
+    if (!TestTrue(TEXT("Screen queues discovery from the existing notification"), Grid->DiscoveryStarts.Contains(Id))) return false;
+    const double OriginalStart = Grid->DiscoveryStarts[Id] = FPlatformTime::Seconds() - .2;
+    Model->Refresh(true);
+    auto* Revealed = FindTile(Heal);
+    TestEqual(TEXT("A grid refresh resumes the original animation time"), Revealed->DiscoveryStartedAt, OriginalStart);
+    TestEqual(TEXT("Existing ViewModel deduplicates reveal notifications"), Notifications, 1);
+    TestEqual(TEXT("Completion removes the magnifier"), Revealed->GetWidgetFromName(TEXT("Panel_Searching"))->GetVisibility(), ESlateVisibility::Collapsed);
+    TestEqual(TEXT("Discovery cannot intercept pointer input"), Revealed->GetWidgetFromName(TEXT("FX_Discovery"))->GetVisibility(), ESlateVisibility::HitTestInvisible);
+    Revealed->SetPreviewHovered(true); Revealed->SetPreviewHovered(false);
+    TestEqual(TEXT("Hover does not cancel discovery"), Revealed->DiscoveryStartedAt, OriginalStart);
+    Revealed->UpdateLootVisuals(OriginalStart + Revealed->DiscoverySeconds + .1);
+    TestEqual(TEXT("Discovery finishes instead of looping"), Revealed->GetWidgetFromName(TEXT("FX_Discovery"))->GetVisibility(), ESlateVisibility::Collapsed);
+    Grid->DiscoveryStarts[Id] = FPlatformTime::Seconds() - 3.; Model->Refresh(true);
+    TestTrue(TEXT("Expired effects do not restart during refresh"), FindTile(Heal)->DiscoveryStartedAt < 0.);
+    auto WithoutItem = Model->ViewData.External;
+    WithoutItem.Items.RemoveAll([Id](const auto& Row) { return Row.SourceItem.InstanceId == Id; });
+    Grid->RefreshViewData(WithoutItem, 104.f);
+    TestFalse(TEXT("Removed items are removed from animation timing"), Grid->DiscoveryStarts.Contains(Id));
+    Opened->SetObjectPropertyValue_InContainer(C.Commands, nullptr); C.Commands->OnOpenedContainerChanged.Broadcast();
+    Opened->SetObjectPropertyValue_InContainer(C.Commands, Container); C.Commands->OnOpenedContainerChanged.Broadcast();
+    TestEqual(TEXT("Reopening known loot does not replay effects"), Grid->DiscoveryStarts.Num(), 0);
+    TestEqual(TEXT("Reopening does not emit an extra reveal notification"), Notifications, 1);
+    Model->OnContainerItemRevealed.Clear(); Screen->DeactivateWidget();
+    return true;
 }
 
 #endif

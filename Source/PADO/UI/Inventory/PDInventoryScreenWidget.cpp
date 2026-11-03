@@ -12,6 +12,7 @@
 #include "Components/TextBlock.h"
 #include "Engine/GameInstance.h"
 #include "Engine/LocalPlayer.h"
+#include "Inventory/Loot/PDLootContainerComponent.h"
 #include "UI/Common/PDViewModelUtils.h"
 #include "UI/Inventory/PDEquipmentPanelWidget.h"
 #include "UI/Inventory/PDInventoryContainerPanelWidget.h"
@@ -608,6 +609,7 @@ void UPDInventoryScreenWidget::NativeOnActivated()
 
 void UPDInventoryScreenWidget::NativeOnDeactivated()
 {
+	if (ExternalGrid) ExternalGrid->SetLootPresentationContext(nullptr);
 	HideItemMenu();
 	HideTooltip();
 	if (Tooltip && Tooltip->IsInViewport()) Tooltip->RemoveFromParent();
@@ -700,6 +702,7 @@ void UPDInventoryScreenWidget::ApplyViewData(const bool bExternalOnly)
 		StashColumnsScreenWidth = -1.0f;
 		ExternalGrid->SetColumnOverride(0);
 	}
+	ExternalGrid->SetLootPresentationContext(Data.External.Location == EPDInventoryLocation::LootContainer ? GetOpenedContainer() : nullptr);
 	ExternalGrid->RefreshViewData(Data.External, GetCellSize());
 	RefreshSelection();
 }
@@ -739,7 +742,13 @@ void UPDInventoryScreenWidget::HandleStashSortClicked()
 
 void UPDInventoryScreenWidget::HandleContainerRevealed(const FPDItemInstance& Item, const bool bHighlight)
 {
-	if (HasCurrentView()) OnContainerItemRevealed(Item, bHighlight);
+	if (!HasCurrentView()) return;
+	if (ExternalGrid)
+	{
+		ExternalGrid->SetLootPresentationContext(GetOpenedContainer());
+		ExternalGrid->QueueDiscovery(Item.InstanceId);
+	}
+	OnContainerItemRevealed(Item, bHighlight);
 }
 
 void UPDInventoryScreenWidget::ShowItemMenu(const FPDItemInstance& Item, const int32 SlotIndex, const bool bEquipment, const FVector2D& ScreenPosition)

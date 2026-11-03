@@ -8,6 +8,8 @@
 #include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
 #include "Engine/Texture2D.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Widgets/SWidget.h"
 #include "PADO/Item/Definition/PDItemDefinition.h"
 #include "UI/Common/PDUITheme.h"
 #include "UI/Common/PDInputKeyWidget.h"
@@ -30,6 +32,7 @@ void UPDInventoryItemWidget::Setup(
 	const int32 InSlotIndex,
 	const float InCellSize, const bool bShowTooltip)
 {
+	ResetLootMotion();
 	AccentMotion.Reset(*this);
 	Screen = InScreen;
 	Item = InItem;
@@ -140,18 +143,26 @@ void UPDInventoryItemWidget::SetPreviewHovered(const bool bHovered)
 
 void UPDInventoryItemWidget::NativeDestruct()
 {
+	ResetLootMotion();
 	AccentMotion.Reset(*this);
 	Super::NativeDestruct();
 }
 
 void UPDInventoryItemWidget::SetContainerState(const bool bInUnrevealed, const bool bInRevealing, const bool bHighlight)
 {
+	if (bUnrevealed && !bInUnrevealed)
+		Setup(Screen.Get(), Item, SlotIndex, SizeBox_Root->GetWidthOverride(), false);
+	ResetLootMotion();
 	bFromContainer = true;
 	bUnrevealed = bInUnrevealed;
+	bSearching = bUnrevealed && bInRevealing;
+	if (auto* Search = GetWidgetFromName(TEXT("Panel_Searching"))) Search->SetVisibility(bSearching ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	if (auto* Unknown = GetWidgetFromName(TEXT("Text_Unidentified"))) Unknown->SetVisibility(bUnrevealed && !bSearching ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 
 	if (bUnrevealed)
 	{
 		AccentMotion.Reset(*this);
+		SetToolTip(nullptr);
 		if (UWidget* CategoryIcon = GetWidgetFromName(TEXT("Image_Category"))) CategoryIcon->SetVisibility(ESlateVisibility::Collapsed);
 		if (Text_Category) Text_Category->SetVisibility(ESlateVisibility::Collapsed);
 		// 정체를 모르면 이름·아이콘·수량을 모두 가린다.
@@ -172,6 +183,7 @@ void UPDInventoryItemWidget::SetContainerState(const bool bInUnrevealed, const b
 			PDInventoryUI::GetPresentation(this).RevealHighlightBlend);
 	}
 	RefreshBackground();
+	if (bSearching) { UpdateLootVisuals(FPlatformTime::Seconds()); EnsureLootMotionTimer(); }
 }
 
 void UPDInventoryItemWidget::SetStashState()
@@ -213,6 +225,8 @@ void UPDInventoryItemWidget::CaptureAuthoredAppearance()
 	PDInventoryUI::GetPresentation(this).ApplyAppearance(*this);
 	AuthoredBackgroundBrush = Border_Background->Background;
 	AuthoredBackgroundColor = Border_Background->GetBrushColor();
+	AuthoredIconScale = Image_Icon->GetRenderTransform().Scale;
+	AuthoredIconOpacity = Image_Icon->GetRenderOpacity();
 	bCapturedBackgroundBrush = true;
 }
 
@@ -350,6 +364,94 @@ void UPDInventoryItemWidget::NativeOnMouseLeave(const FPointerEvent& InMouseEven
 	if (UPDInventoryScreenWidget* OwnerScreen = Screen.Get())
 	{
 		OwnerScreen->HideTooltip();
+	}
+}
+
+void UPDInventoryItemWidget::NativeConstruct()
+{
+	Super::NativeConstruct();
+	UpdateLootVisuals(FPlatformTime::Seconds());
+	EnsureLootMotionTimer();
+}
+
+void UPDInventoryItemWidget::ResetLootMotion()
+{
+	if (auto Handle = LootMotionTimer.Pin())
+		if (auto Slate = GetCachedWidget()) Slate->UnRegisterActiveTimer(Handle.ToSharedRef());
+	LootMotionTimer.Reset();
+	bSearching = false;
+	DiscoveryStartedAt = -1.;
+	for (const FName Name : {FName(TEXT("FX_Discovery")), FName(TEXT("Panel_Searching")), FName(TEXT("Text_Unidentified"))})
+		if (auto* Part = GetWidgetFromName(Name)) Part->SetVisibility(ESlateVisibility::Collapsed);
+	if (bCapturedBackgroundBrush && Image_Icon)
+	{
+		Image_Icon->SetRenderOpacity(AuthoredIconOpacity);
+		Image_Icon->SetRenderScale(AuthoredIconScale);
+	}
+}
+
+void UPDInventoryItemWidget::PlayDiscovery(const double StartedAt, const FLinearColor ColorOverride)
+{
+	if (bUnrevealed || !bFromContainer || bStashTile) return;
+	DiscoveryStartedAt = StartedAt;
+	ActiveDiscoveryColor = ColorOverride.A > 0.f ? ColorOverride : DiscoveryColor;
+	UpdateLootVisuals(FPlatformTime::Seconds());
+	EnsureLootMotionTimer();
+}
+
+void UPDInventoryItemWidget::EnsureLootMotionTimer()
+{
+	if ((!bSearching && DiscoveryStartedAt < 0.) || LootMotionTimer.IsValid()) return;
+	if (auto Slate = GetCachedWidget())
+	{
+		TWeakObjectPtr<UPDInventoryItemWidget> WeakThis(this);
+		LootMotionTimer = Slate->RegisterActiveTimer(0.f, FWidgetActiveTimerDelegate::CreateLambda(
+			[WeakThis](double, float)
+			{
+				auto* Tile = WeakThis.Get();
+				if (!Tile) return EActiveTimerReturnType::Stop;
+				Tile->UpdateLootVisuals(FPlatformTime::Seconds());
+				return Tile->bSearching || Tile->DiscoveryStartedAt >= 0.
+					? EActiveTimerReturnType::Continue : EActiveTimerReturnType::Stop;
+			}));
+	}
+}
+
+void UPDInventoryItemWidget::UpdateLootVisuals(const double Now)
+{
+	if (bSearching)
+	{
+		if (auto* Glyph = GetWidgetFromName(TEXT("Panel_Searching")))
+		{
+			// Absolute UI time keeps the motion continuous when another loot row refreshes.
+			const float Angle = float(FMath::Fmod(Now, 1.2) * (2. * PI / 1.2));
+			Glyph->SetRenderTranslation(FVector2D(FMath::Sin(Angle) * 2.f, FMath::Cos(Angle) * 1.5f));
+			Glyph->SetRenderOpacity(.78f + .22f * FMath::Square(FMath::Sin(Angle)));
+		}
+	}
+	if (DiscoveryStartedAt < 0.) return;
+	const float Phase = FMath::Clamp(float((Now - DiscoveryStartedAt) / FMath::Max(.05f, DiscoverySeconds)), 0.f, 1.f);
+	auto* Image = Cast<UImage>(GetWidgetFromName(TEXT("FX_Discovery")));
+	if (Phase >= 1.f)
+	{
+		DiscoveryStartedAt = -1.;
+		if (Image) Image->SetVisibility(ESlateVisibility::Collapsed);
+		Image_Icon->SetRenderOpacity(AuthoredIconOpacity);
+		Image_Icon->SetRenderScale(AuthoredIconScale);
+		return;
+	}
+	const float Appear = FMath::SmoothStep(0.f, 1.f, FMath::Clamp(Phase / .28f, 0.f, 1.f));
+	Image_Icon->SetRenderOpacity(AuthoredIconOpacity * FMath::Lerp(.2f, 1.f, Appear));
+	Image_Icon->SetRenderScale(AuthoredIconScale * FMath::Lerp(.9f, 1.f, Appear));
+	if (Image)
+	{
+		Image->SetVisibility(ESlateVisibility::HitTestInvisible);
+		if (auto* Material = Image->GetDynamicMaterial())
+		{
+			Material->SetScalarParameterValue(TEXT("Phase"), Phase);
+			Material->SetScalarParameterValue(TEXT("Strength"), DiscoveryStrength);
+			Material->SetVectorParameterValue(TEXT("Accent"), ActiveDiscoveryColor);
+		}
 	}
 }
 

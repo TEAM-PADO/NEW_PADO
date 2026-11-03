@@ -46,6 +46,10 @@ public:
 	void SetScreen(UPDInventoryScreenWidget* InScreen);
 	/** Render prepared client data. Existing WBP hierarchy and input handlers are reused. */
 	void RefreshViewData(const FPDInventoryGridViewData& Data, float InCellSize);
+	/** UI-only reveal history belongs to one viewed container/session. */
+	void SetLootPresentationContext(const UObject* Context);
+	/** Existing reveal notifications arrive before the grid refresh; retain only the visual start time. */
+	void QueueDiscovery(const FGuid& ItemId);
 	void RefreshSafePocket(const UPDInventoryComponent& Inventory, float InCellSize);
 
 	/**
@@ -129,6 +133,9 @@ protected:
 	TObjectPtr<UImage> Image_Preview;
 
 private:
+	friend class FPDLootPresentationTest;
+	TWeakObjectPtr<const UObject> LootPresentationContext;
+	TMap<FGuid, double> DiscoveryStarts;
 	/** 몸에 지닌 칸(가방·배낭) 중 FirstSlot부터 DisplayCount칸을 그린다. DisplayCount가 0이면 칸 수 제한이 없다. */
 	void RefreshCarriedRange(const UPDInventoryComponent& Inventory, float InCellSize, int32 FirstSlot, int32 DisplayCount,
 		const TMap<int32, int32>* ReservedQuantities);
