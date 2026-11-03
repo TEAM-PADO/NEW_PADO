@@ -5,6 +5,36 @@
 #include "UI/PDActivatableWidget.h"
 #include "UI/PDUILog.h"
 #include "Widgets/CommonActivatableWidgetContainer.h"
+#include "Engine/LocalPlayer.h"
+#include "Kismet/GameplayStatics.h"
+#include "Sound/SoundBase.h"
+#include "UI/NPC/Service/PDServiceRequestSubsystem.h"
+
+void UPDPrimaryLayoutWidget::NativeConstruct()
+{
+	Super::NativeConstruct();
+	if (const auto* Player = GetOwningLocalPlayer())
+	{
+		ServiceRequests = Player->GetSubsystem<UPDServiceRequestSubsystem>();
+		if (ServiceRequests.IsValid()) ServiceRequests->OnServiceRequestComplete.AddUniqueDynamic(this, &ThisClass::HandleServiceFeedback);
+	}
+}
+
+void UPDPrimaryLayoutWidget::NativeDestruct()
+{
+	if (ServiceRequests.IsValid()) ServiceRequests->OnServiceRequestComplete.RemoveDynamic(this, &ThisClass::HandleServiceFeedback);
+	ServiceRequests.Reset();
+	Super::NativeDestruct();
+}
+
+void UPDPrimaryLayoutWidget::HandleServiceFeedback(const FPDServiceResult& Result)
+{
+	// The existing request subsystem emits accepted results once and filters retries/duplicates.
+	if (!Result.IsSuccess() || Result.RequestId <= 0 || QuestSoundVolume <= 0.f) return;
+	USoundBase* Sound = Result.Service == EPDServiceType::QuestAccept ? QuestAcceptSound.Get()
+		: Result.Service == EPDServiceType::QuestSubmit ? QuestCompleteSound.Get() : nullptr;
+	if (Sound) UGameplayStatics::PlaySound2D(this, Sound, QuestSoundVolume);
+}
 
 UCommonActivatableWidget* UPDPrimaryLayoutWidget::PushWidgetToLayer(EPDUILayer Layer, TSubclassOf<UCommonActivatableWidget> WidgetClass)
 {

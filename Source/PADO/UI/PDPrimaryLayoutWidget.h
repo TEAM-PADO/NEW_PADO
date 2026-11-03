@@ -3,10 +3,13 @@
 #include "CoreMinimal.h"
 #include "CommonUserWidget.h"
 #include "UI/Enum/PDUILayer.h"
+#include "NPC/Service/Struct/PDServiceResult.h"
 #include "PDPrimaryLayoutWidget.generated.h"
 
 class UCommonActivatableWidget;
 class UCommonActivatableWidgetStack;
+class UPDServiceRequestSubsystem;
+class USoundBase;
 
 /** Root widget of a local player's UI; owns one activatable widget stack per layer. */
 UCLASS(Abstract)
@@ -28,8 +31,16 @@ public:
 
 protected:
 	virtual void NativeOnInitialized() override;
+	virtual void NativeConstruct() override;
+	virtual void NativeDestruct() override;
+	/** Local service feedback is presented by this view; references and volume belong to its WBP. */
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Audio") TObjectPtr<USoundBase> QuestAcceptSound;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Audio") TObjectPtr<USoundBase> QuestCompleteSound;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Audio", meta = (ClampMin = "0", ClampMax = "1")) float QuestSoundVolume = 0.f;
 
 private:
+	UFUNCTION() void HandleServiceFeedback(const FPDServiceResult& Result);
+	TWeakObjectPtr<UPDServiceRequestSubsystem> ServiceRequests;
 	/** CommonUI keeps the last screen's input config when every screen closes, so restore game input ourselves. */
 	void HandleDisplayedWidgetChanged(UCommonActivatableWidget* DisplayedWidget);
 
