@@ -15,6 +15,7 @@
 #include "UI/Inventory/PDInventoryScreenWidget.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
 #include "UI/Inventory/PDItemTooltipWidget.h"
+#include "UI/Inventory/PDItemPresentationData.h"
 
 void UPDInventoryItemWidget::NativePreConstruct()
 {
@@ -41,8 +42,9 @@ void UPDInventoryItemWidget::Setup(
 	SizeBox_Root->SetHeightOverride(InCellSize);
 	if (SizeBox_Icon)
 	{
-		SizeBox_Icon->SetWidthOverride(InCellSize);
-		SizeBox_Icon->SetHeightOverride(InCellSize);
+		// Reserve the top name and bottom information rows inside the same square.
+		SizeBox_Icon->SetWidthOverride(FMath::Max(1.f, InCellSize - 16.f));
+		SizeBox_Icon->SetHeightOverride(FMath::Max(1.f, InCellSize - 54.f));
 	}
 
 	const UPDItemDefinition* Definition = PDInventoryUI::FindDefinition(this, Item);
@@ -67,6 +69,19 @@ void UPDInventoryItemWidget::Setup(
 	if (Text_Label)
 	{
 		Text_Label->SetText(PDInventoryUI::GetDisplayName(Definition, Item));
+		Text_Label->SetVisibility(ESlateVisibility::HitTestInvisible);
+	}
+	if (Text_Category)
+	{
+		Text_Category->SetText(PDItemPresentation::MakeCategory(Definition));
+		Text_Category->SetVisibility(ESlateVisibility::HitTestInvisible);
+	}
+	if (auto* CategoryIcon = Cast<UImage>(GetWidgetFromName(TEXT("Image_Category"))))
+	{
+		UTexture2D* Texture = PDItemPresentation::ResolveCategoryIcon(this, Definition);
+		if (Texture) CategoryIcon->SetBrushFromTexture(Texture);
+		CategoryIcon->SetVisibility(Texture ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+		CategoryIcon->SetToolTipText(PDItemPresentation::MakeCategory(Definition));
 	}
 
 	if (Text_Count)
@@ -81,7 +96,7 @@ void UPDInventoryItemWidget::Setup(
 		{
 			if (auto* Info = CreateWidget<UPDItemTooltipWidget>(this, TooltipClass))
 			{
-				Info->Configure(Item);
+				Info->Configure(Item, INDEX_NONE, false);
 				SetToolTip(Info);
 			}
 		}
@@ -119,6 +134,8 @@ void UPDInventoryItemWidget::SetContainerState(const bool bInUnrevealed, const b
 
 	if (bUnrevealed)
 	{
+		if (UWidget* CategoryIcon = GetWidgetFromName(TEXT("Image_Category"))) CategoryIcon->SetVisibility(ESlateVisibility::Collapsed);
+		if (Text_Category) Text_Category->SetVisibility(ESlateVisibility::Collapsed);
 		// 정체를 모르면 이름·아이콘·수량을 모두 가린다.
 		ItemColor = PDInventoryUI::GetUnrevealedItemColor(this);
 		Image_Icon->SetVisibility(ESlateVisibility::Collapsed);

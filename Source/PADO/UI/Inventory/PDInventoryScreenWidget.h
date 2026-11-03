@@ -244,6 +244,9 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UPDInventorySectionWidget> BagSection;
 
+	UPROPERTY(Transient) TObjectPtr<UPDInventorySectionWidget> BackpackSection;
+	UPROPERTY(Transient) TObjectPtr<UPDInventorySlotGridWidget> BackpackGrid;
+
 	UPROPERTY(Transient)
 	TObjectPtr<UPDInventorySectionWidget> SafePocketSection;
 	UPROPERTY(Transient)

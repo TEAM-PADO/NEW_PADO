@@ -211,7 +211,7 @@ bool FPDTradeInventoryVMPageTest::RunTest(const FString&)
 	C.Model->SetStashPage(83 / PageSize);
 	const auto* Row = C.Model->ViewData.Stash.Items.FindByPredicate([](const auto& Item) { return Item.SlotIndex == 83; });
 	if (!TestNotNull(TEXT("Paged projection finds the real stash stack"), Row)) return false;
-	TestEqual(TEXT("Page-relative position is separate from the real source slot"), Row->DisplayIndex, 83 % PageSize);
+	TestEqual(TEXT("Continuous stash position retains the source slot"), Row->DisplayIndex, 83);
 	C.Model->SetDirectSelectionMode(true);
 	C.Trade->SetMode(EPDTradeMode::Sell);
 	int32 FullChanges = 0;

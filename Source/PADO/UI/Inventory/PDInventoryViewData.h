@@ -56,11 +56,14 @@ struct PADO_API FPDInventoryScreenViewData
 	GENERATED_BODY()
 	UPROPERTY(BlueprintReadOnly) bool bReady = false;
 	UPROPERTY(BlueprintReadOnly) FPDInventoryGridViewData Bag;
+	UPROPERTY(BlueprintReadOnly) FPDInventoryGridViewData Backpack;
 	UPROPERTY(BlueprintReadOnly) FPDInventoryGridViewData BodyArmor;
 	UPROPERTY(BlueprintReadOnly) FPDInventoryGridViewData SafePocket;
 	UPROPERTY(BlueprintReadOnly) FPDInventoryGridViewData External;
 	UPROPERTY(BlueprintReadOnly) TArray<FPDInventoryItemViewData> Equipment;
 	UPROPERTY(BlueprintReadOnly) FText BagTitle;
+	UPROPERTY(BlueprintReadOnly) FText BackpackTitle;
+	UPROPERTY(BlueprintReadOnly) bool bShowBackpack = false;
 	UPROPERTY(BlueprintReadOnly) FText BodyArmorTitle;
 	UPROPERTY(BlueprintReadOnly) FText SafePocketTitle;
 	UPROPERTY(BlueprintReadOnly) FText ExternalTitle;

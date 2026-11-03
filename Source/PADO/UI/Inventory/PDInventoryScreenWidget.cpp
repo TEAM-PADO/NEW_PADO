@@ -5,6 +5,10 @@
 #include "Blueprint/SlateBlueprintLibrary.h"
 #include "Blueprint/WidgetLayoutLibrary.h"
 #include "Components/Border.h"
+#include "Components/HorizontalBox.h"
+#include "Components/HorizontalBoxSlot.h"
+#include "Blueprint/WidgetTree.h"
+#include "UI/Common/PDButtonBase.h"
 #include "Components/TextBlock.h"
 #include "Engine/GameInstance.h"
 #include "Engine/LocalPlayer.h"
@@ -19,6 +23,7 @@
 #include "UI/Inventory/PDInventoryUIUtils.h"
 #include "UI/Inventory/PDItemActionMenuWidget.h"
 #include "UI/Inventory/PDItemTooltipWidget.h"
+#include "UI/Inventory/PDItemPresentationData.h"
 #include "UI/Inventory/PDQuantityDialogWidget.h"
 #include "UI/Inventory/PDStashPageTabsWidget.h"
 #include "UI/Inventory/ViewModel/PDInventoryViewModel.h"
@@ -30,7 +35,6 @@ namespace PDInventoryScreen
 	constexpr int32 ItemMenuZOrder = 50;
 	constexpr int32 TooltipZOrder = 60;
 	constexpr float StashScrollbarAllowance = 16.0f;
-	const FVector2D TooltipOffset(16.0f, 18.0f);
 }
 
 UPDInventoryScreenWidget::UPDInventoryScreenWidget(const FObjectInitializer& ObjectInitializer)
@@ -57,7 +61,9 @@ void UPDInventoryScreenWidget::NativeOnInitialized()
 	Super::NativeOnInitialized();
 
 	Widget_EquipmentPanel->SetScreen(this);
-	Widget_PlayerInventory->SetPanelTitle(PDInventoryUI::GetText(TEXT("Inventory.Title")));
+	Widget_PlayerInventory->SetPanelTitle(PDInventoryUI::GetText(TEXT("Inventory.CarriedTitle")));
+	if (auto* Close = Cast<UPDButtonBase>(GetWidgetFromName(TEXT("Button_Close"))))
+		Close->OnClicked().AddWeakLambda(this, [this]() { DeactivateWidget(); });
 	Widget_PlayerInventory->ClearSections();
 
 	// 상자·시체·창고를 연 동안에만 보인다.
@@ -94,19 +100,27 @@ void UPDInventoryScreenWidget::NativeOnInitialized()
 	BagGrid->SetColumnOverride(Presentation.GridColumns);
 	BagSection->SetContent(BagGrid);
 	Widget_PlayerInventory->AddSection(BagSection);
+	BackpackSection = CreateWidget<UPDInventorySectionWidget>(this, SectionClass);
+	BackpackGrid = CreateWidget<UPDInventorySlotGridWidget>(this, GridClass);
+	BackpackGrid->SetScreen(this);
+	BackpackGrid->SetColumnOverride(Presentation.GridColumns);
+	BackpackSection->SetContent(BackpackGrid);
+	Widget_PlayerInventory->AddSection(BackpackSection);
+	auto* Accessories = WidgetTree->ConstructWidget<UHorizontalBox>();
+	Widget_PlayerInventory->AddSection(Accessories);
 	BodyArmorSection = CreateWidget<UPDInventorySectionWidget>(this, SectionClass);
 	BodyArmorGrid = CreateWidget<UPDInventorySlotGridWidget>(this, GridClass);
 	BodyArmorGrid->SetScreen(this);
-	BodyArmorGrid->SetColumnOverride(Presentation.GridColumns);
+	BodyArmorGrid->SetColumnOverride(2);
 	BodyArmorSection->SetContent(BodyArmorGrid);
 	BodyArmorSection->SetVisibility(ESlateVisibility::Collapsed);
-	Widget_PlayerInventory->AddSection(BodyArmorSection);
+	Accessories->AddChildToHorizontalBox(BodyArmorSection)->SetPadding(FMargin(0, 0, 16, 0));
 	SafePocketSection = CreateWidget<UPDInventorySectionWidget>(this, SectionClass);
 	SafePocketGrid = CreateWidget<UPDInventorySlotGridWidget>(this, GridClass);
 	SafePocketGrid->SetScreen(this);
 	SafePocketSection->SetContent(SafePocketGrid);
 	SafePocketSection->SetToolTipText(PDInventoryUI::GetText(TEXT("SafePocket.Hint")));
-	Widget_PlayerInventory->AddSection(SafePocketSection);
+	Accessories->AddChildToHorizontalBox(SafePocketSection);
 
 	if (Widget_ExternalInventory)
 	{
@@ -118,19 +132,17 @@ void UPDInventoryScreenWidget::NativeOnInitialized()
 		if (const auto ControlsClass = Settings->StashControlsClass.LoadSynchronous())
 		{
 			StashTabs = CreateWidget<UPDStashPageTabsWidget>(this, ControlsClass);
-			StashTabs->SetKeyHints(Settings->StashPreviousPageKey, Settings->StashNextPageKey);
-			StashTabs->OnPageChosen.AddUObject(this, &ThisClass::SetStashPage);
 			StashTabs->OnSearchChanged.AddUObject(this, &ThisClass::HandleStashSearchChanged);
 			StashTabs->OnSortRequested.AddUObject(this, &ThisClass::HandleStashSortClicked);
 			StashTabs->SetGridContent(ExternalGrid);
-			ExternalSection->SetContent(StashTabs);
+			ExternalSection->SetContent(StashTabs, true);
 		}
 		else
 		{
 			UE_LOG(LogPDUI, Error, TEXT("StashControlsClass is missing. Assign WBP_StashControls in PADO Inventory UI settings."));
 			ExternalSection->SetContent(ExternalGrid);
 		}
-		Widget_ExternalInventory->AddSection(ExternalSection);
+		Widget_ExternalInventory->SetFixedContent(ExternalSection);
 	}
 }
 
@@ -157,17 +169,6 @@ FReply UPDInventoryScreenWidget::NativeOnPreviewKeyDown(const FGeometry& InGeome
 		if (!InKeyEvent.IsRepeat())
 		{
 			DeactivateWidget();
-		}
-		return FReply::Handled();
-	}
-	// 창고 탭 이동(Q·E)도 같은 이유로 먼저 받는다.
-	const UPDInventoryUISettings* Settings = GetDefault<UPDInventoryUISettings>();
-	const int32 PageStep = Key == Settings->StashPreviousPageKey ? -1 : Key == Settings->StashNextPageKey ? 1 : 0;
-	if (PageStep != 0 && !bTyping && IsStashOpen())
-	{
-		if (!InKeyEvent.IsRepeat())
-		{
-			MoveStashPage(PageStep);
 		}
 		return FReply::Handled();
 	}
@@ -622,7 +623,7 @@ void UPDInventoryScreenWidget::NativeTick(const FGeometry& MyGeometry, const flo
 	if (HasCurrentView()) ViewModel->Advance(DeltaTime);
 	UpdateStashColumns(MyGeometry);
 	if (bTooltipVisible && Tooltip)
-		Tooltip->SetPositionInViewport(UWidgetLayoutLibrary::GetMousePositionOnViewport(this) + PDInventoryScreen::TooltipOffset, false);
+		Tooltip->PositionAtCursor(UWidgetLayoutLibrary::GetMousePositionOnViewport(this), UWidgetLayoutLibrary::GetViewportWidgetGeometry(this).GetLocalSize());
 }
 
 UPDInventoryComponent* UPDInventoryScreenWidget::GetInventory() const
@@ -664,6 +665,9 @@ void UPDInventoryScreenWidget::ApplyViewData(const bool bExternalOnly)
 		Widget_EquipmentPanel->RefreshViewData(Data.Equipment);
 		if (BagSection) BagSection->SetSectionTitle(Data.BagTitle);
 		if (BagGrid) BagGrid->RefreshViewData(Data.Bag, GetCellSize());
+		if (BackpackSection) BackpackSection->SetVisibility(Data.bShowBackpack ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+		if (BackpackSection && Data.bShowBackpack) BackpackSection->SetSectionTitle(Data.BackpackTitle);
+		if (BackpackGrid && Data.bShowBackpack) BackpackGrid->RefreshViewData(Data.Backpack, GetCellSize());
 		if (SafePocketSection) SafePocketSection->SetSectionTitle(Data.SafePocketTitle);
 		if (SafePocketGrid)
 		{
@@ -678,6 +682,8 @@ void UPDInventoryScreenWidget::ApplyViewData(const bool bExternalOnly)
 		}
 	}
 	if (!Widget_ExternalInventory || !ExternalGrid) return;
+	if (UWidget* StashPanel = GetWidgetFromName(TEXT("InventoryStashPanel")))
+		StashPanel->SetVisibility(Data.bShowExternal ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
 	Widget_ExternalInventory->SetVisibility(Data.bShowExternal ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
 	Widget_ExternalInventory->SetPanelTitle(Data.ExternalTitle);
 	if (ExternalSection) ExternalSection->SetSectionTitle(Data.ExternalSectionTitle);
@@ -695,6 +701,7 @@ void UPDInventoryScreenWidget::ApplyViewData(const bool bExternalOnly)
 		ExternalGrid->SetColumnOverride(0);
 	}
 	ExternalGrid->RefreshViewData(Data.External, GetCellSize());
+	RefreshSelection();
 }
 
 void UPDInventoryScreenWidget::RefreshAll() { ApplyViewData(false); }
@@ -704,7 +711,20 @@ void UPDInventoryScreenWidget::RefreshSelection()
 {
 	if (!HasCurrentView()) return;
 	if (BagGrid) BagGrid->RefreshSelection();
+	if (BackpackGrid) BackpackGrid->RefreshSelection();
 	if (BodyArmorGrid) BodyArmorGrid->RefreshSelection();
+	const FPDItemInstance* Selected = FindSelectedItem();
+	const FPDItemTooltipData Info = Selected ? PDItemPresentation::MakeTooltip(this, *Selected) : FPDItemTooltipData();
+	const auto SetSummary = [this](const TCHAR* Name, const FText& Text)
+	{
+		if (auto* Label = Cast<UTextBlock>(GetWidgetFromName(Name))) Label->SetText(Text);
+	};
+	SetSummary(TEXT("Text_SelectedName"), Selected ? Info.Name : PDInventoryUI::GetText(TEXT("Selection.EmptyTitle")));
+	SetSummary(TEXT("Text_SelectedCategory"), Selected ? Info.Category : FText::GetEmpty());
+	SetSummary(TEXT("Text_SelectedDescription"), Selected ? Info.Description : PDInventoryUI::GetText(TEXT("Selection.EmptyHint")));
+	FString FirstStatLine;
+	Info.Stats.ToString().Split(TEXT("\n"), &FirstStatLine, nullptr);
+	SetSummary(TEXT("Text_SelectedStats"), FText::FromString(FirstStatLine.IsEmpty() ? Info.Stats.ToString() : FirstStatLine));
 }
 
 void UPDInventoryScreenWidget::HandleStashSearchChanged(const FText& Text)
@@ -749,13 +769,16 @@ void UPDInventoryScreenWidget::ShowTooltip(const FPDItemInstance& Item)
 	if (!Tooltip->IsInViewport()) Tooltip->AddToPlayerScreen(PDInventoryScreen::TooltipZOrder);
 	Tooltip->Configure(Item, HasCurrentView() ? ViewModel->FindQuickslot(Item) : INDEX_NONE);
 	Tooltip->SetVisibility(ESlateVisibility::HitTestInvisible);
-	Tooltip->SetPositionInViewport(UWidgetLayoutLibrary::GetMousePositionOnViewport(this) + PDInventoryScreen::TooltipOffset, false);
+	Tooltip->ForceLayoutPrepass();
+	Tooltip->PositionAtCursor(UWidgetLayoutLibrary::GetMousePositionOnViewport(this), UWidgetLayoutLibrary::GetViewportWidgetGeometry(this).GetLocalSize());
 	bTooltipVisible = true;
 }
 
 const FPDItemInstance* UPDInventoryScreenWidget::FindHoveredBagItem(int32& OutSlot) const
 {
 	OutSlot = BagGrid && GetInventory() ? BagGrid->GetSlotUnderCursor() : INDEX_NONE;
+	if (OutSlot == INDEX_NONE && GetInventory() && BackpackGrid && BackpackSection && BackpackSection->IsVisible())
+		OutSlot = BackpackGrid->GetSlotUnderCursor();
 	if (OutSlot == INDEX_NONE && GetInventory() && BodyArmorGrid && BodyArmorSection && BodyArmorSection->IsVisible())
 		OutSlot = BodyArmorGrid->GetSlotUnderCursor();
 	return HasCurrentView() ? ViewModel->FindBagItem(OutSlot) : nullptr;

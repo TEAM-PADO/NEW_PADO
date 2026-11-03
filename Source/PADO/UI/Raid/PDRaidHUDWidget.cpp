@@ -37,6 +37,7 @@ TSharedRef<SWidget> UPDRaidHUDWidget::RebuildWidget()
 	AuthoredScales.Reset();
 	AuthoredTranslations.Reset();
 	AuthoredBarColors.Reset();
+	bWeaponStackInitialized = false;
 	if (!WidgetTree->RootWidget) WidgetTree->RootWidget = WidgetTree->ConstructWidget<UCanvasPanel>();
 	LootPrompt = Cast<UPDInteractionPromptWidget>(GetWidgetFromName(TEXT("LootPrompt")));
 	if (!LootPrompt)
@@ -76,8 +77,6 @@ void UPDRaidHUDWidget::NativeConstruct()
 	{
 		ViewModel->Refresh();
 		HitFeedbackHandle = ViewModel->OnConfirmedHit.AddUObject(this, &ThisClass::HandleConfirmedHit);
-		DisplayedWeapon = ViewModel->SelectedWeapon == 1 ? 1 : 0;
-		for (int32 I = 0; I < 2; ++I) WeaponBlend[I] = DisplayedWeapon == I ? 1.f : 0.f;
 	}
 }
 
@@ -99,13 +98,7 @@ void UPDRaidHUDWidget::NativeTick(const FGeometry& Geometry, float DeltaSeconds)
 	{
 		if (const auto* UI = Player->GetSubsystem<UPDUISubsystem>(); UI && UI->IsWindowOpen()) ViewModel->CancelLists();
 	}
-	if (ViewModel->SelectedWeapon != INDEX_NONE) DisplayedWeapon = ViewModel->SelectedWeapon;
-	for (int32 I = 0; I < 2; ++I)
-	{
-		WeaponBlend[I] = FMath::FInterpConstantTo(WeaponBlend[I], DisplayedWeapon == I ? 1.f : 0.f,
-			DeltaSeconds, 1.f / FMath::Max(.01f, WeaponSwapSeconds));
-	}
-	RefreshVisuals(*ViewModel, Geometry);
+	RefreshVisuals(*ViewModel, Geometry, false, DeltaSeconds);
 }
 
 void UPDRaidHUDWidget::NativeDestruct()

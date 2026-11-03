@@ -98,6 +98,9 @@ protected:
 	TObjectPtr<UTextBlock> Text_Label;
 
 	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> Text_Category;
+
+	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UTextBlock> Text_Count;
 
 	UPROPERTY(meta = (BindWidget))

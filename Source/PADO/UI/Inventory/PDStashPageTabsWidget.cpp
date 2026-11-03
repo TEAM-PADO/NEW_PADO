@@ -16,21 +16,6 @@
 #include "UI/Inventory/PDInventoryViewData.h"
 #include "UObject/UnrealType.h"
 
-namespace
-{
-	// Copy authored values without copying parent/child references or input delegates.
-	// Duplicating a UWidget graph can reparent the original WidgetTree through its instanced slots.
-	void CopyAuthoredProperties(const UWidget& Source, UWidget& Target)
-	{
-		for (TFieldIterator<FProperty> Property(Source.GetClass()); Property; ++Property)
-		{
-			if (Property->HasAnyPropertyFlags(CPF_Edit)
-				&& !Property->HasAnyPropertyFlags(CPF_InstancedReference | CPF_ContainsInstancedReference))
-				Property->CopyCompleteValue_InContainer(&Target, &Source);
-		}
-	}
-}
-
 void UPDStashPageTabButton::SetPage(const int32 InPage)
 {
 	Page = InPage;
@@ -52,14 +37,13 @@ void UPDStashPageTabButton::HandleClicked() { OnPageClicked.Broadcast(Page); }
 
 int32 UPDStashPageTabsWidget::GetPageCount(const UPDInventoryComponent& Inventory)
 {
-	const int32 PageSize = FMath::Max(GetDefault<UPDInventoryUISettings>()->StashPageSize, 1);
-	return PDInventoryViewData::GetPageCount(Inventory.GetStashSlotCapacity(), PageSize);
+	return 1;
 }
 
 void UPDStashPageTabsWidget::GetPageRange(const UPDInventoryComponent& Inventory, const int32 Page, int32& OutFirstSlot, int32& OutCount)
 {
-	const int32 PageSize = FMath::Max(GetDefault<UPDInventoryUISettings>()->StashPageSize, 1);
-	PDInventoryViewData::GetPageRange(Inventory.GetStashSlotCapacity(), PageSize, Page, OutFirstSlot, OutCount);
+	OutFirstSlot = 0;
+	OutCount = FMath::Max(Inventory.GetStashSlotCapacity(), 1);
 }
 
 void UPDStashPageTabsWidget::NativeOnInitialized()
@@ -76,7 +60,7 @@ void UPDStashPageTabsWidget::NativePreConstruct()
 #if WITH_EDITOR
 	if (IsDesignTime())
 	{
-		PageCount = DesignerPreviewPages;
+		PageCount = 1;
 		bSearchEnabled = bPreviewSearch;
 	}
 #endif
@@ -92,8 +76,8 @@ void UPDStashPageTabsWidget::SetKeyHints(const FKey& InPreviousKey, const FKey& 
 
 void UPDStashPageTabsWidget::SetPages(const int32 InPageCount, const int32 InSelectedPage)
 {
-	PageCount = FMath::Max(InPageCount, 1);
-	SelectedPage = FMath::Clamp(InSelectedPage, 0, PageCount - 1);
+	PageCount = 1;
+	SelectedPage = 0;
 	Apply();
 }
 
@@ -119,49 +103,11 @@ void UPDStashPageTabsWidget::HandlePageClicked(const int32 Page) { if (bTabsEnab
 
 void UPDStashPageTabsWidget::Apply()
 {
-	if (!TabRow || !TabTemplate) return;
-	SearchRow->SetVisibility(bSearchEnabled ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
-	PageRow->SetVisibility(PageCount > 1 ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
-	PageGridSpacing->SetVisibility(PageCount > 1 && GridContent->HasAnyChildren() ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
-	TabTemplate->SetVisibility(ESlateVisibility::Collapsed);
-	if (Tabs.Num() != PageCount)
-	{
-		for (UPDStashPageTabButton* Tab : Tabs) Tab->RemoveFromParent();
-		Tabs.Reset();
-		const auto* TemplateSlot = CastChecked<UHorizontalBoxSlot>(TabTemplate->Slot);
-		for (int32 Index = 0; Index < PageCount; ++Index)
-		{
-			auto* Tab = WidgetTree->ConstructWidget<UPDStashPageTabButton>(TabTemplate->GetClass());
-			CopyAuthoredProperties(*TabTemplate, *Tab);
-			const auto* SourceLabel = CastChecked<UTextBlock>(TabTemplate->GetContent());
-			auto* Label = WidgetTree->ConstructWidget<UTextBlock>(SourceLabel->GetClass());
-			CopyAuthoredProperties(*SourceLabel, *Label);
-			auto* LabelSlot = CastChecked<UButtonSlot>(Tab->AddChild(Label));
-			const auto* SourceSlot = CastChecked<UButtonSlot>(SourceLabel->Slot);
-			LabelSlot->SetPadding(SourceSlot->GetPadding());
-			LabelSlot->SetHorizontalAlignment(SourceSlot->GetHorizontalAlignment());
-			LabelSlot->SetVerticalAlignment(SourceSlot->GetVerticalAlignment());
-			Tab->SetVisibility(ESlateVisibility::Visible);
-			Tab->SetPage(Index);
-			Tab->OnPageClicked.AddUObject(this, &ThisClass::HandlePageClicked);
-			auto* TabSlot = TabRow->AddChildToHorizontalBox(Tab);
-			TabSlot->SetPadding(TemplateSlot->GetPadding());
-			TabSlot->SetSize(TemplateSlot->GetSize());
-			TabSlot->SetHorizontalAlignment(TemplateSlot->GetHorizontalAlignment());
-			TabSlot->SetVerticalAlignment(TemplateSlot->GetVerticalAlignment());
-			Tabs.Add(Tab);
-		}
-	}
-	for (int32 Index = 0; Index < Tabs.Num(); ++Index)
-	{
-		Tabs[Index]->SetIsEnabled(bTabsEnabled);
-		Tabs[Index]->SetPageSelected(bTabsEnabled && Index == SelectedPage);
-	}
-	const auto ShowHint = [](UPDInputKeyWidget* Hint, const FKey& Key)
-	{
-		Hint->SetKey(Key);
-		Hint->SetVisibility(Key.IsValid() ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
-	};
-	ShowHint(PreviousHint, PreviousKey);
-	ShowHint(NextHint, NextKey);
+	if (SearchRow) SearchRow->SetVisibility(bSearchEnabled ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+	// Keep serialized legacy fields loadable, without creating page buttons or consuming Q/E.
+	if (PageRow) PageRow->SetVisibility(ESlateVisibility::Collapsed);
+	if (PageGridSpacing) PageGridSpacing->SetVisibility(ESlateVisibility::Collapsed);
+	if (TabTemplate) TabTemplate->SetVisibility(ESlateVisibility::Collapsed);
+	if (PreviousHint) PreviousHint->SetVisibility(ESlateVisibility::Collapsed);
+	if (NextHint) NextHint->SetVisibility(ESlateVisibility::Collapsed);
 }

@@ -36,25 +36,19 @@ protected:
 	int32 PreviewPartySize = 3;
 	UPROPERTY(EditAnywhere, Category = "PADO|HUD Designer|Preview")
 	float PreviewYaw = 157.f;
-	/** 무기 전환에 따른 크기만 변경한다. WBP의 위치·여백·글꼴은 덮어쓰지 않는다. */
-	UPROPERTY(EditDefaultsOnly, Category = "PADO|HUD Designer|Weapon", meta = (ClampMin = "1"))
-	FVector2D ExpandedWeaponSize = FVector2D(176.f, 88.f);
-	UPROPERTY(EditDefaultsOnly, Category = "PADO|HUD Designer|Weapon", meta = (ClampMin = "1"))
-	FVector2D EmptyWeaponSize = FVector2D(120.f, 44.f);
-	UPROPERTY(EditDefaultsOnly, Category = "PADO|HUD Designer|Weapon", meta = (ClampMin = "1"))
-	float CompactWeaponHeight = 44.f;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|HUD Designer|Compass", meta = (ClampMin = "0.1"))
 	float CompassUnitsPerDegree = 4.2f;
+	/** WeaponStackFront/Back UMG markers own the two poses; zero disables interpolation. */
+	UPROPERTY(EditAnywhere, Category = "PADO|HUD Designer|Weapons", meta = (ClampMin = "0", ClampMax = "1", Units = "s"))
+	float WeaponSwapDuration = .2f;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|HUD Designer|Compass", meta = (ClampMin = "1"))
 	float CompassPingReach = 250.f;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|HUD Designer|Parts")
 	TSubclassOf<UUserWidget> DamageNumberClass;
 
-	/** 전환 속도·등급 색상·이미지를 코드 수정 없이 바꿀 수 있다. */
+	/** 상태 색상·이미지를 코드 수정 없이 바꿀 수 있다. 칸 크기는 WBP가 소유한다. */
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Raid|Presentation")
 	FPDRaidHUDPresentation Presentation;
-	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Raid", meta = (ClampMin = "0.01"))
-	float WeaponSwapSeconds = 0.38f;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Raid")
 	TArray<FLinearColor> AmmoGradeColors;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Raid")
@@ -82,7 +76,14 @@ protected:
 	UPROPERTY() TObjectPtr<UStringTable> TextTable;
 	UPROPERTY(Transient) TObjectPtr<UPDRaidHUDViewModel> ViewModel;
 private:
-	void RefreshVisuals(UPDRaidHUDViewModel& Data, const FGeometry& Geometry, bool bPreview = false);
+	void RefreshVisuals(UPDRaidHUDViewModel& Data, const FGeometry& Geometry, bool bPreview = false, float DeltaSeconds = 0.f);
+	void UpdateWeaponStack(const UPDRaidHUDViewModel& Data, float DeltaSeconds, bool bImmediate);
+	bool bWeaponStackInitialized = false;
+	int32 WeaponStackFront = INDEX_NONE;
+	int32 WeaponStackZFront = 0;
+	float WeaponSwapElapsed = 0.f;
+	float WeaponDepth[2] = {0.f, 1.f};
+	float WeaponDepthStart[2] = {0.f, 1.f};
 	void RefreshDesignerPreview();
 	void UpdateResponsiveScale(const FGeometry& Geometry, bool bPreview);
 	void RefreshCombat(UPDRaidHUDViewModel& Data, const FGeometry& Geometry, float Scale, bool bPreview);
@@ -101,7 +102,5 @@ private:
 	/** 설정의 HUD 배율과 사용자 UI 크기를 곱한 값이다. */
 	static float GetHUDScale();
 	float RefreshRemaining = 0.f;
-	int32 DisplayedWeapon = 0;
-	float WeaponBlend[2] = { 0.f, 0.f };
 	friend class FPDRaidHUDRenderTest;
 };

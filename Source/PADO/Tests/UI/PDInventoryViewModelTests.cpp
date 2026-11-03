@@ -20,6 +20,7 @@
 #include "Inventory/PDInventoryCommandComponent.h"
 #include "Inventory/Stash/PDStashAccessComponent.h"
 #include "Item/Catalog/PDItemCatalog.h"
+#include "Item/Catalog/PDItemCatalogSubsystem.h"
 #include "Item/Definition/PDItemDefinition.h"
 #include "Tests/PDCharacterTestUtils.h"
 #include "UI/Inventory/PDInventoryItemWidget.h"
@@ -32,6 +33,26 @@
 #include "MVVMSubsystem.h"
 #include "View/MVVMView.h"
 #include "UObject/UnrealType.h"
+#include "Components/SizeBox.h"
+#include "Components/Border.h"
+#include "Components/Image.h"
+#include "Components/ScrollBox.h"
+#include "Components/NamedSlot.h"
+#include "Slate/WidgetRenderer.h"
+#include "Engine/TextureRenderTarget2D.h"
+#include "ImageUtils.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "Serialization/BufferArchive.h"
+#include "Misc/App.h"
+#include "AssetCompilingManager.h"
+#include "UI/Inventory/PDItemPresentationData.h"
+#include "UI/Inventory/PDItemTooltipWidget.h"
+#include "UI/Inventory/PDInventoryUIUtils.h"
+#include "UI/Inventory/PDInventoryPresentation.h"
+#include "AbilitySystemComponent.h"
+#include "AbilitySystem/Attribute/PDCombatAttributeSet.h"
+#include "Widgets/SOverlay.h"
 
 /** Only replaces transport in UI tests; inventory state and its change notifications remain real. */
 struct FPDInventoryViewModelTestAccess
@@ -271,7 +292,9 @@ bool FPDInventoryVMStashTest::RunTest(const FString&)
 	C.OpenStash();
 	C.Model->SetStashPage(1);
 	TestTrue(TEXT("Main stash state is prepared without a widget"), C.Model->ViewData.bStashOpen && C.Model->ViewData.bShowExternal);
-	TestEqual(TEXT("The second page is selected"), C.Model->ViewData.StashPage, 1);
+	TestEqual(TEXT("Legacy page selection cannot hide items"), C.Model->ViewData.StashPage, 0);
+	TestEqual(TEXT("All stash capacity is projected"), C.Model->ViewData.External.SlotCount, C.Inventory->GetStashSlotCapacity());
+	TestTrue(TEXT("A stack beyond the old first page is visible without searching"), C.Model->ViewData.External.Items.ContainsByPredicate([](const auto& Row) { return Row.SlotIndex == 83 && Row.DisplayIndex == 83; }));
 	int32 ExternalChanges = 0, FullChanges = 0;
 	C.Model->OnDataChanged.AddLambda([&](bool ExternalOnly) { if (ExternalOnly) ++ExternalChanges; else ++FullChanges; });
 	C.Model->SetStashSearch(FText::FromString(TEXT("Material")));
@@ -281,8 +304,8 @@ bool FPDInventoryVMStashTest::RunTest(const FString&)
 	TestFalse(TEXT("Page hotkeys cannot navigate during search"), C.Model->MoveStashPage(1));
 	TestEqual(TEXT("Searching refreshes only external content"), FullChanges, 0);
 	C.Model->SetStashSearch(FText::GetEmpty());
-	TestEqual(TEXT("Clearing search restores the prior page"), C.Model->ViewData.StashPage, 1);
-	TestTrue(TEXT("The page range restores its real offset"), C.Model->ViewData.External.FirstSlot > 0);
+	TestEqual(TEXT("Clearing search retains the full surface"), C.Model->ViewData.StashPage, 0);
+	TestEqual(TEXT("Clearing search restores slot zero"), C.Model->ViewData.External.FirstSlot, 0);
 	C.Model->SetStashSearch(FText::FromString(TEXT("Material")));
 	C.Model->RequestStashSplit(C.Seed.Stash[0].Item, 83);
 	const int64 StashPrompt = C.Model->QuantityRequest.Id;
@@ -365,6 +388,145 @@ bool FPDInventoryVMWidgetTest::RunTest(const FString&)
 	Screen->ActivateWidget();
 	TestTrue(TEXT("Reopening reuses the existing local-player model"), Screen->GetInventoryViewModel() == Model);
 	TestEqual(TEXT("Reopening clears selection"), Model->SelectedSlotIndex, INDEX_NONE);
+	Screen->DeactivateWidget();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDInventoryTacticalSurfaceTest, "PADO.UI.Inventory.TacticalSurface",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPDInventoryTacticalSurfaceTest::RunTest(const FString&)
+{
+	using namespace PDInventoryViewModelTests;
+	FContext C;
+	const TArray<FString> Paths = {
+		TEXT("/Game/PADO/Item/Definition/DA_Item_AssaultRifle"), TEXT("/Game/PADO/Item/Definition/DA_Item_Pistol"),
+		TEXT("/Game/PADO/Item/Definition/Equipment/DA_Item_Helmet_Basic"), TEXT("/Game/PADO/Item/Definition/Equipment/DA_Item_Vest_Basic"),
+		TEXT("/Game/PADO/Item/Definition/Equipment/DA_Item_Backpack_Basic"), TEXT("/Game/PADO/Item/Definition/Consumable/DA_Item_Heal"),
+		TEXT("/Game/PADO/Item/Definition/Ammo/DA_Item_Ammo_Rifle_Basic"), TEXT("/Game/PADO/Item/Definition/Consumable/DA_Item_Grenade")};
+	TArray<UPDItemDefinition*> Definitions;
+	for (const auto& Path : Paths)
+	{
+		auto* Definition = LoadObject<UPDItemDefinition>(nullptr, *Path);
+		if (!TestNotNull(TEXT("Real item definition loads"), Definition)) return false;
+		Definitions.Add(Definition);
+	}
+	auto* Catalog = UPDItemCatalogSubsystem::GetCatalog(C.Instance);
+	if (!TestNotNull(TEXT("Visual fixture uses the complete game catalog"), Catalog)) return false;
+	C.Inventory->SetCatalogOverride(Catalog);
+	auto MakeEntry = [&Definitions](int32 Definition, int32 Slot, int32 Quantity = 1)
+	{
+		FPDItemContainerEntry E;
+		E.SlotIndex = Slot; E.Item = FPDItemInstance::MakeNew(Definitions[Definition]->ItemId, Quantity);
+		return E;
+	};
+	FPDPersonalItemSnapshot Seed;
+	for (int32 Slot = 0; Slot < 5; ++Slot) Seed.Equipment.Add(MakeEntry(Slot, Slot));
+	Seed.Inventory = {MakeEntry(5, 0, 3), MakeEntry(6, C.Inventory->GetBaseSlotCapacity(), 30)};
+	Seed.SafePocket = {MakeEntry(5, 0, 1)};
+	Seed.Stash = {MakeEntry(5, 0, 2), MakeEntry(6, 1, 60), MakeEntry(7, 83, 1), MakeEntry(5, 199, 1)};
+	if (!TestTrue(TEXT("Real inventory fixture accepts the snapshot"), C.Inventory->ServerApplySnapshot(Seed, C.Error))) { AddError(C.Error); return false; }
+	C.Local->ViewportClient = C.Instance->GetWorldContext()->GameViewport;
+	auto* Screen = CreateWidget<UPDInventoryScreenWidget>(C.Controller, GetDefault<UPDInventoryUISettings>()->InventoryScreenClass.LoadSynchronous());
+	const auto Slate = Screen->TakeWidget(); Screen->ActivateWidget(); C.OpenStash();
+	auto* Model = Screen->GetInventoryViewModel();
+	TestEqual(TEXT("Base section uses real base capacity"), Model->ViewData.Bag.SlotCount, C.Inventory->GetBaseSlotCapacity());
+	TestEqual(TEXT("Backpack starts at the real next slot"), Model->ViewData.Backpack.FirstSlot, C.Inventory->GetBaseSlotCapacity());
+	TestEqual(TEXT("Backpack is a separate section"), Model->ViewData.Backpack.SlotCount, C.Inventory->GetBackpackSlotCapacity());
+	TestTrue(TEXT("Final stash slot is reachable without page selection"), Model->ViewData.External.Items.ContainsByPredicate([](const auto& Row) { return Row.SlotIndex == 199; }));
+	auto Object = [Screen](const TCHAR* Name) { return FindFProperty<FObjectProperty>(Screen->GetClass(), Name)->GetObjectPropertyValue_InContainer(Screen); };
+	auto* Grid = CastChecked<UPDInventorySlotGridWidget>(Object(TEXT("BagGrid")));
+	auto* Tile = CastChecked<UPDInventoryItemWidget>(CastChecked<UCanvasPanel>(Grid->GetWidgetFromName(TEXT("Canvas_Items")))->GetChildAt(1));
+	// Canvas_Items retains the authored preview image at index zero.
+	if (TestNotNull(TEXT("Occupied tile has category metadata"), Tile->GetWidgetFromName(TEXT("Text_Category"))))
+	{
+		TestFalse(TEXT("Name is shown even when an icon exists"), CastChecked<UTextBlock>(Tile->GetWidgetFromName(TEXT("Text_Label")))->GetText().IsEmpty());
+		TestFalse(TEXT("Actual item category is displayed"), CastChecked<UTextBlock>(Tile->GetWidgetFromName(TEXT("Text_Category")))->GetText().IsEmpty());
+	}
+	auto* CategoryIcon = Cast<UImage>(Tile->GetWidgetFromName(TEXT("Image_Category")));
+	if (!TestNotNull(TEXT("Item classification is a real pictogram"), CategoryIcon)) return false;
+	TestNotNull(TEXT("The presentation resolves the category texture"), CategoryIcon->GetBrush().GetResourceObject());
+	TestEqual(TEXT("Healing items use their actual heal tag"), PDItemPresentation::GetCategoryIconKey(Definitions[5]), FName(TEXT("Medical")));
+	TestEqual(TEXT("Ammo uses its actual ammo trait"), PDItemPresentation::GetCategoryIconKey(Definitions[6]), FName(TEXT("Ammo")));
+	Screen->SelectItem(Tile->GetItem(), Tile->GetSlotIndex());
+	auto* SummaryName = Cast<UTextBlock>(Screen->GetWidgetFromName(TEXT("Text_SelectedName")));
+	if (!TestNotNull(TEXT("The selected-item information anchor exists"), SummaryName)) return false;
+	TestEqual(TEXT("The information anchor follows real selection"), SummaryName->GetText().ToString(), Definitions[5]->DisplayName.ToString());
+	auto* Controls = CastChecked<UPDStashPageTabsWidget>(Object(TEXT("StashTabs")));
+	auto* Scroll = Cast<UScrollBox>(Controls->GetWidgetFromName(TEXT("StashContinuousScroll")));
+	TestNotNull(TEXT("Stash grid has its own continuous scroll"), Scroll);
+	TestTrue(TEXT("Search remains outside the scrolling grid"), Controls->GetWidgetFromName(TEXT("SearchRow"))->GetParent() != Scroll);
+	auto* Hover = CreateWidget<UPDItemTooltipWidget>(C.Controller, PDInventoryUI::GetPresentation(Screen).TooltipClass.LoadSynchronous());
+	if (!TestNotNull(TEXT("Approved hover card loads"), Hover)) return false;
+	const auto HoverSlate = Hover->TakeWidget();
+	const FPDItemInstance HealItem = Seed.Inventory[0].Item;
+	Hover->Configure(HealItem);
+	auto HoverText = [Hover](const TCHAR* Name) { return CastChecked<UTextBlock>(Hover->GetWidgetFromName(Name))->GetText(); };
+	const auto InitialInfo = PDItemPresentation::MakeTooltip(Hover, HealItem, INDEX_NONE, C.Local);
+	TestEqual(TEXT("Hover has real healing effect"), InitialInfo.HealAmount.ToString(), FString(TEXT("+40")));
+	TestEqual(TEXT("Hover has actual use duration"), InitialInfo.UseTime.ToString(), FString(TEXT("3초")));
+	TestEqual(TEXT("Hover separates quantity and stack capacity"), HoverText(TEXT("Text_QuantityValue")).ToString(), FString(TEXT("3 / 5")));
+	TestEqual(TEXT("Hover displays the stack total weight"), HoverText(TEXT("Text_WeightValue")).ToString(), FString(TEXT("1.5 kg")));
+	auto* User = C.State->GetAbilitySystemComponent();
+	User->SetNumericAttributeBase(UPDCombatAttributeSet::GetHealAmountBonusAttribute(), 10.f);
+	User->SetNumericAttributeBase(UPDCombatAttributeSet::GetHealTimeReductionAttribute(), .5f);
+	Hover->Configure(HealItem);
+	TestEqual(TEXT("Hover uses the same research heal bonus as gameplay"), HoverText(TEXT("Text_HealValue")).ToString(), FString(TEXT("+50")));
+	TestEqual(TEXT("Hover uses the same research time reduction as gameplay"), HoverText(TEXT("Text_UseTimeValue")).ToString(), FString(TEXT("2.5초")));
+	User->SetNumericAttributeBase(UPDCombatAttributeSet::GetHealAmountBonusAttribute(), 0.f);
+	User->SetNumericAttributeBase(UPDCombatAttributeSet::GetHealTimeReductionAttribute(), 0.f);
+	Hover->Configure(Seed.Equipment[0].Item);
+	TestEqual(TEXT("Switching to a weapon clears healing rows"), Hover->GetWidgetFromName(TEXT("TooltipHealRow"))->GetVisibility(), ESlateVisibility::Collapsed);
+	Hover->Configure(Seed.Inventory[1].Item);
+	TestEqual(TEXT("Ammo has no invented effect block"), Hover->GetWidgetFromName(TEXT("TooltipEffects"))->GetVisibility(), ESlateVisibility::Collapsed);
+	Hover->Configure(HealItem, INDEX_NONE, false);
+	TestEqual(TEXT("Native shop tooltip can hide the inventory context hint"), Hover->GetWidgetFromName(TEXT("TooltipHint"))->GetVisibility(), ESlateVisibility::Collapsed);
+	Hover->Configure(HealItem);
+	for (const FVector2D Cursor : {FVector2D(0,0), FVector2D(1020,0), FVector2D(0,765), FVector2D(1020,765)})
+	{
+		const FVector2D Position = UPDItemTooltipWidget::CalculatePosition(Cursor, FVector2D(360,350), FVector2D(1024,768));
+		TestTrue(TEXT("Hover remains inside every viewport edge"), Position.X >= 8 && Position.Y >= 8 && Position.X + 360 <= 1016 && Position.Y + 350 <= 760);
+	}
+	if (FApp::CanEverRender())
+	{
+		FAssetCompilingManager::Get().FinishAllCompilation();
+		FWidgetRenderer Renderer(false);
+		const FString Directory = FPaths::ProjectSavedDir() / TEXT("Automation/InventoryA");
+		IFileManager::Get().MakeDirectory(*Directory, true);
+		auto SaveRender = [this, &Renderer, &Directory](const TSharedRef<SWidget>& Root, const FVector2D DrawSize, const TCHAR* Prefix)
+		{
+			Renderer.DrawWidget(Root, DrawSize); Renderer.DrawWidget(Root, DrawSize);
+			if (auto* Target = Renderer.DrawWidget(Root, DrawSize))
+			{
+				TArray64<uint8> Bytes;
+				FImage Image;
+				if (FImageUtils::GetRenderTargetImage(Target, Image))
+				{
+					if (Image.Format == ERawImageFormat::BGRA8)
+					{
+						for (FColor& Pixel : Image.AsBGRA8())
+							Pixel = FLinearColor(Pixel.R / 255.f, Pixel.G / 255.f, Pixel.B / 255.f, Pixel.A / 255.f).ToFColorSRGB();
+						Image.GammaSpace = EGammaSpace::sRGB;
+					}
+					FImageUtils::CompressImage(Bytes, TEXT("PNG"), Image);
+					TestTrue(TEXT("Actual inventory render saved"), FFileHelper::SaveArrayToFile(Bytes, *(Directory / FString::Printf(TEXT("%s_%dx%d.png"), Prefix, int32(DrawSize.X), int32(DrawSize.Y)))));
+				}
+			}
+		};
+		for (const FVector2D DrawSize : {FVector2D(1920,1080), FVector2D(1280,720), FVector2D(1024,768)})
+		{
+			SaveRender(Slate, DrawSize, TEXT("Inventory"));
+			Hover->ForceLayoutPrepass();
+			const FVector2D Cursor = Tile->GetCachedGeometry().LocalToAbsolute(FVector2D(76,76));
+			const FVector2D Position = UPDItemTooltipWidget::CalculatePosition(Cursor, Hover->GetDesiredSize(), DrawSize);
+			const TSharedRef<SWidget> Composite = SNew(SOverlay)
+				+ SOverlay::Slot()[Slate]
+				+ SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Top).Padding(FMargin(Position.X,Position.Y,0,0))[HoverSlate];
+			SaveRender(Composite, DrawSize, TEXT("InventoryHover"));
+		}
+	}
+	Tile->SetContainerState(true, false, false);
+	TestEqual(TEXT("Unknown loot does not leak its category"), Tile->GetWidgetFromName(TEXT("Text_Category"))->GetVisibility(), ESlateVisibility::Collapsed);
+	TestEqual(TEXT("Unknown loot also hides the category pictogram"), CategoryIcon->GetVisibility(), ESlateVisibility::Collapsed);
 	Screen->DeactivateWidget();
 	return true;
 }

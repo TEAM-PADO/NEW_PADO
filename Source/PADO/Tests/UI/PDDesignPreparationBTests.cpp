@@ -177,6 +177,8 @@ bool FPDDesignBPaletteTest::RunTest(const FString&)
 	P->ItemPalette.RevealHighlight = FLinearColor(.8f, .1f, .6f, 1.f);
 	P->RevealHighlightBlend = 1.f;
 	P->bShowItemOutlineStates = true;
+	// Exercise the opt-in type palette independently of the current screen's chosen style.
+	P->bUseItemTypeBackground = true;
 	P->ItemStateOutlineWidth = 6.f;
 	auto* Tile = CreateWidget<UPDInventoryItemWidget>(C.Controller, P->ItemClass.LoadSynchronous());
 	Tile->InventoryPresentation = P;

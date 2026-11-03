@@ -41,7 +41,7 @@ void UPDRaidHUDWidget::UpdateResponsiveScale(const FGeometry& Geometry, bool bPr
 	}
 }
 
-void UPDRaidHUDWidget::RefreshVisuals(UPDRaidHUDViewModel& Data, const FGeometry& Geometry, bool bPreview)
+void UPDRaidHUDWidget::RefreshVisuals(UPDRaidHUDViewModel& Data, const FGeometry& Geometry, bool bPreview, const float DeltaSeconds)
 {
 	const APDRaidGameState* State = GetWorld() ? GetWorld()->GetGameState<APDRaidGameState>() : nullptr;
 	const FName Menu = GetDefault<UPDUISettings>()->MainMenuMap;
@@ -131,24 +131,28 @@ void UPDRaidHUDWidget::RefreshVisuals(UPDRaidHUDViewModel& Data, const FGeometry
 	for (int32 I = 0; I < 4; ++I)
 		ItemSlot(Find<UUserWidget>(this, *FString::Printf(TEXT("Quick_%d"), I)), Data.Quickslots.IsValidIndex(I) ? Data.Quickslots[I] : FPDRaidHUDItem(),
 			PDInventoryUI::GetQuickslotKeyText(I, this), Data.SelectedQuickslot == I, false);
-	const bool bAnyWeapon = Data.Weapons.ContainsByPredicate([](const auto& Item) { return Item.ItemId.IsValid(); });
 	for (int32 I = 0; I < 2; ++I)
 	{
 		ItemSlot(Find<UUserWidget>(this, *FString::Printf(TEXT("Weapon_%d"), I)), Data.Weapons.IsValidIndex(I) ? Data.Weapons[I] : FPDRaidHUDItem(),
 			FText::AsNumber(I + 1), Data.SelectedWeapon == I && Data.SelectedQuickslot == INDEX_NONE, true);
-		if (auto* Size = Find<USizeBox>(this, *FString::Printf(TEXT("Size_Weapon_%d"), I)))
-		{
-			Size->SetWidthOverride(bAnyWeapon ? ExpandedWeaponSize.X : EmptyWeaponSize.X);
-			Size->SetHeightOverride(FMath::Lerp(CompactWeaponHeight, bAnyWeapon ? ExpandedWeaponSize.Y : EmptyWeaponSize.Y,
-				FMath::SmoothStep(0.f, 1.f, bPreview ? (Data.SelectedWeapon == I ? 1.f : 0.f) : WeaponBlend[I])));
-		}
 	}
+	UpdateWeaponStack(Data, DeltaSeconds, bPreview);
+	const auto AmmoColor = [this](const FGameplayTag Id)
+	{
+		const int32* Grade = GetDefault<UPDUISettings>()->AmmoGradeIndices.Find(Id);
+		const int32 Rank = Grade ? *Grade : Id.GetTagName() == TEXT("Item.Id.Ammo.Rifle.Advanced") ? 3 : 0;
+		return AmmoGradeColors.IsValidIndex(Rank) ? AmmoGradeColors[Rank] : FLinearColor::White;
+	};
 	Show(GetWidgetFromName(TEXT("Ammo_Area")), Data.bHasMagazine);
 	Text(this, TEXT("Text_Ammo"), FText::Format(ST(TEXT("Ammo.Count")), FText::AsNumber(Data.LoadedAmmo), FText::AsNumber(Data.ReserveAmmo)));
 	Text(this, TEXT("Text_Reloading"), ST(TEXT("Ammo.Reloading")));
 	Show(GetWidgetFromName(TEXT("Text_Reloading")), Data.bReloading);
 	if (auto* Key = Find<UPDInputKeyWidget>(this, TEXT("Key_Ammo"))) Key->SetKey(GetDefault<UPDUISettings>()->AmmoListKey);
-	if (BulletIcon.GetResourceObject()) if (auto* Bullet = Find<UImage>(this, TEXT("Image_Bullet"))) Bullet->SetBrush(BulletIcon);
+	if (auto* Bullet = Find<UImage>(this, TEXT("Image_Bullet")))
+	{
+		if (BulletIcon.GetResourceObject()) Bullet->SetBrush(BulletIcon);
+		Bullet->SetColorAndOpacity(AmmoColor(Data.LoadedAmmoId));
+	}
 
 	Show(GetWidgetFromName(TEXT("Ammo_List")), Data.bAmmoListOpen);
 	Text(this, TEXT("Text_AmmoTitle"), ST(TEXT("Ammo.Title")));
@@ -166,9 +170,7 @@ void UPDRaidHUDWidget::RefreshVisuals(UPDRaidHUDViewModel& Data, const FGeometry
 		Text(Row, TEXT("Text_Value"), FText::AsNumber(Choice.Count));
 		Text(Row, TEXT("Text_Status"), Choice.ItemId == Data.LoadedAmmoId ? ST(TEXT("Ammo.Loaded")) : FText::GetEmpty());
 		Show(Row->GetWidgetFromName(TEXT("Selection")), Choice.ItemId == Data.CandidateAmmo);
-		const int32* Grade = GetDefault<UPDUISettings>()->AmmoGradeIndices.Find(Choice.ItemId);
-		const int32 Rank = Grade ? *Grade : Choice.ItemId.GetTagName() == TEXT("Item.Id.Ammo.Rifle.Advanced") ? 3 : 0;
-		if (auto* Name = Find<UTextBlock>(Row, TEXT("Text_Name"))) Name->SetColorAndOpacity(FSlateColor(AmmoGradeColors.IsValidIndex(Rank) ? AmmoGradeColors[Rank] : FLinearColor::White));
+		if (auto* Name = Find<UTextBlock>(Row, TEXT("Text_Name"))) Name->SetColorAndOpacity(FSlateColor(AmmoColor(Choice.ItemId)));
 	}
 	Show(GetWidgetFromName(TEXT("Exit_List")), (State || bPreview) && Data.bExtractionListOpen);
 	const int32 Exits = FMath::Min(6, Data.Extractions.Num());
@@ -197,16 +199,17 @@ void UPDRaidHUDWidget::RefreshVisuals(UPDRaidHUDViewModel& Data, const FGeometry
 		FName Cardinal = NAME_None;
 		switch (Degree) { case 0: Cardinal = TEXT("Compass.North"); break; case 90: Cardinal = TEXT("Compass.East"); break;
 		case 180: Cardinal = TEXT("Compass.South"); break; case 270: Cardinal = TEXT("Compass.West"); break; default: break; }
-		Show(Tick->GetWidgetFromName(TEXT("Line_Major")), Degree % 45 == 0);
-		Show(Tick->GetWidgetFromName(TEXT("Shadow_Major")), Degree % 45 == 0);
-		Show(Tick->GetWidgetFromName(TEXT("Shadow_Minor")), Degree % 45 != 0);
-		Show(Tick->GetWidgetFromName(TEXT("Line_Minor")), Degree % 45 != 0);
-		Show(Tick->GetWidgetFromName(TEXT("Text_Number")), Cardinal.IsNone());
+		const bool bMajor = Degree % 30 == 0;
+		Show(Tick->GetWidgetFromName(TEXT("Line_Major")), bMajor);
+		Show(Tick->GetWidgetFromName(TEXT("Shadow_Major")), false);
+		Show(Tick->GetWidgetFromName(TEXT("Shadow_Minor")), false);
+		Show(Tick->GetWidgetFromName(TEXT("Line_Minor")), !bMajor);
+		Show(Tick->GetWidgetFromName(TEXT("Text_Number")), bMajor && Cardinal.IsNone());
 		Show(Tick->GetWidgetFromName(TEXT("Text_Cardinal")), !Cardinal.IsNone());
 		Text(Tick, TEXT("Text_Number"), FText::AsNumber(Degree));
 		if (!Cardinal.IsNone()) Text(Tick, TEXT("Text_Cardinal"), ST(Cardinal));
 	}
-	Text(this, TEXT("Text_Heading"), FText::AsNumber(FMath::RoundToInt(Yaw) % 360));
+	Show(GetWidgetFromName(TEXT("Text_Heading")), false);
 	TArray<FPDMapPing> Pings;
 	if (const auto* PingState = APDMapPingState::Find(GetWorld()); !bPreview && PingState) PingState->GetCurrentPings(Pings);
 	FVector ViewLocation = FVector::ZeroVector; FRotator ViewRotation = FRotator::ZeroRotator;
