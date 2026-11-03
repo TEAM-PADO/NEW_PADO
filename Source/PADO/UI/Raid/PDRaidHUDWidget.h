@@ -76,6 +76,7 @@ protected:
 	UPROPERTY() TObjectPtr<UStringTable> TextTable;
 	UPROPERTY(Transient) TObjectPtr<UPDRaidHUDViewModel> ViewModel;
 private:
+	TSharedPtr<class FPDHUDContrast> AdaptiveContrast;
 	void RefreshVisuals(UPDRaidHUDViewModel& Data, const FGeometry& Geometry, bool bPreview = false, float DeltaSeconds = 0.f);
 	void UpdateWeaponStack(const UPDRaidHUDViewModel& Data, float DeltaSeconds, bool bImmediate);
 	bool bWeaponStackInitialized = false;

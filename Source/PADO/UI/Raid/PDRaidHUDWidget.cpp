@@ -1,4 +1,5 @@
 #include "UI/Raid/PDRaidHUDWidget.h"
+#include "UI/Raid/PDHUDContrast.h"
 
 #include "Blueprint/WidgetTree.h"
 #include "Components/CanvasPanel.h"
@@ -66,6 +67,7 @@ TSharedRef<SWidget> UPDRaidHUDWidget::RebuildWidget()
 void UPDRaidHUDWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
+	AdaptiveContrast = FPDHUDContrast::Create(*this);
 	// 카메라 방위와 전환 애니메이션은 매 프레임 달라져 Slate 페인트 캐시에 남기지 않는다.
 	ForceVolatile(true);
 	SetVisibility(ESlateVisibility::HitTestInvisible);
@@ -99,10 +101,12 @@ void UPDRaidHUDWidget::NativeTick(const FGeometry& Geometry, float DeltaSeconds)
 		if (const auto* UI = Player->GetSubsystem<UPDUISubsystem>(); UI && UI->IsWindowOpen()) ViewModel->CancelLists();
 	}
 	RefreshVisuals(*ViewModel, Geometry, false, DeltaSeconds);
+	if (AdaptiveContrast) AdaptiveContrast->Update(DeltaSeconds);
 }
 
 void UPDRaidHUDWidget::NativeDestruct()
 {
+	AdaptiveContrast.Reset();
 	HideLootPrompt();
 	if (ViewModel) ViewModel->OnConfirmedHit.Remove(HitFeedbackHandle);
 	HitFeedbackHandle.Reset();
