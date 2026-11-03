@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "PDAICoverTypes.h"
 #include "PDAICoverPoint.generated.h"
 
 class UArrowComponent;
@@ -19,8 +20,13 @@ public:
 	APDAICoverPoint();
 	FVector GetHideLocation() const;
 	FVector GetFireLocation() const;
+	EPDAICoverPosture GetHidePosture() const { return HidePosture; }
 
 protected:
+	/** Crouching cover fires standing at HidePosition; FirePosition is used by standing cover. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="AI Test|Cover")
+	EPDAICoverPosture HidePosture = EPDAICoverPosture::Standing;
+
 	/** 벽 뒤에서 몸을 숨기는 위치다. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="AI Test|Cover")
 	TObjectPtr<UArrowComponent> HidePosition;
