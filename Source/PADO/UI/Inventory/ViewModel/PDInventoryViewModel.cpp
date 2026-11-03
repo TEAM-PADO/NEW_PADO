@@ -238,9 +238,13 @@ void UPDInventoryViewModel::Refresh(const bool bExternalOnly)
 			ViewData.bReady = true;
 			if (SelectedSlotIndex != INDEX_NONE && !FindSelectedItem()) ClearItemSelection();
 			const int32 BaseCount = Inventory->GetBaseSlotCapacity();
-			ViewData.Bag = PDInventoryViewData::MakeCarriedRange(*Inventory, 0,
-				BaseCount > 0 ? BaseCount + Inventory->GetBackpackSlotCapacity() : 0);
-			ViewData.BagTitle = PDInventoryUI::MakeBagTitle(*Inventory);
+			ViewData.Bag = PDInventoryViewData::MakeCarriedRange(*Inventory, 0, BaseCount);
+			ViewData.BagTitle = FText::Format(PDInventoryUI::GetText(TEXT("Inventory.BaseTitle")), FText::AsNumber(BaseCount), PDInventoryUI::MakeWeightText(*Inventory));
+			const int32 BackpackCount = Inventory->GetBackpackSlotCapacity();
+			ViewData.bShowBackpack = BackpackCount > 0;
+			if (BackpackCount > 0)
+				ViewData.Backpack = PDInventoryViewData::MakeCarriedRange(*Inventory, BaseCount, BackpackCount);
+			ViewData.BackpackTitle = FText::Format(PDInventoryUI::GetText(TEXT("Inventory.BackpackTitle")), FText::AsNumber(BackpackCount));
 			ViewData.SafePocket = PDInventoryViewData::MakeRange(Inventory->GetSafePocket(), EPDInventoryLocation::SafePocket, 0, 1);
 			ViewData.SafePocketTitle = FText::Format(PDInventoryUI::GetText(TEXT("SafePocket.Title")), FText::AsNumber(Inventory->GetSafePocket().GetUsedSlotCount()));
 			const int32 ArmorSlot = UPDInventoryComponent::BodyArmorSlot;
@@ -287,9 +291,7 @@ void UPDInventoryViewModel::RefreshExternalData()
 		const auto& Stash = Inventory->GetStash();
 		ViewData.ExternalSectionTitle = FText::Format(PDInventoryUI::GetText(TEXT("Format.Slots")),
 			FText::AsNumber(Stash.GetUsedSlotCount()), FText::AsNumber(Stash.GetSlotCapacity()));
-		const int32 PageSize = GetDefault<UPDInventoryUISettings>()->StashPageSize;
-		ViewData.StashPageCount = PDInventoryViewData::GetPageCount(Inventory->GetStashSlotCapacity(), PageSize);
-		StashPage = FMath::Clamp(StashPage, 0, ViewData.StashPageCount - 1);
+		StashPage = 0;
 		ViewData.bSearching = !StashFilter.TrimStartAndEnd().IsEmpty();
 		if (ViewData.bSearching)
 		{
@@ -298,9 +300,7 @@ void UPDInventoryViewModel::RefreshExternalData()
 		}
 		else
 		{
-			int32 First = 0, Count = 0;
-			PDInventoryViewData::GetPageRange(Inventory->GetStashSlotCapacity(), PageSize, StashPage, First, Count);
-			ViewData.External = PDInventoryViewData::MakeRange(Stash, EPDInventoryLocation::Stash, First, Count);
+			ViewData.External = PDInventoryViewData::MakeRange(Stash, EPDInventoryLocation::Stash);
 		}
 	}
 	else
@@ -330,24 +330,9 @@ void UPDInventoryViewModel::RefreshExternalData()
 	ViewData.SearchText = FText::FromString(StashFilter);
 }
 
-void UPDInventoryViewModel::SetStashPage(const int32 Page)
-{
-	const int32 Count = Inventory ? PDInventoryViewData::GetPageCount(Inventory->GetStashSlotCapacity(), GetDefault<UPDInventoryUISettings>()->StashPageSize) : 1;
-	const int32 Clamped = FMath::Clamp(Page, 0, Count - 1);
-	if (StashPage == Clamped) return;
-	StashPage = Clamped;
-	OnInteractionInvalidated.Broadcast();
-	Refresh(true);
-}
-
-bool UPDInventoryViewModel::MoveStashPage(const int32 Step)
-{
-	if (!Inventory || !IsStashOpen() || Step == 0 || !StashFilter.TrimStartAndEnd().IsEmpty()) return false;
-	const int32 Count = PDInventoryViewData::GetPageCount(Inventory->GetStashSlotCapacity(), GetDefault<UPDInventoryUISettings>()->StashPageSize);
-	if (Count <= 1) return false;
-	SetStashPage(((StashPage + Step) % Count + Count) % Count);
-	return true;
-}
+// Compatibility for older Blueprint callers: the stash is one continuous scroll surface.
+void UPDInventoryViewModel::SetStashPage(const int32 Page) { StashPage = 0; }
+bool UPDInventoryViewModel::MoveStashPage(const int32 Step) { return false; }
 
 void UPDInventoryViewModel::SetStashSearch(const FText& Text)
 {

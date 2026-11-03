@@ -169,12 +169,9 @@ void UPDTradeInventoryViewModel::Refresh(const bool bStashOnly)
 				BaseCount > 0 ? BaseCount + Source->GetBackpackSlotCapacity() : 0, &ReservedBag);
 			ViewData.BagTitle = PDInventoryUI::MakeBagTitle(*Source);
 		}
-		const int32 PageSize = FMath::Max(GetDefault<UPDInventoryUISettings>()->StashPageSize, 1);
-		ViewData.StashPageCount = PDInventoryViewData::GetPageCount(Source->GetStashSlotCapacity(), PageSize);
-		StashPage = FMath::Clamp(StashPage, 0, ViewData.StashPageCount - 1);
-		int32 First, Count;
-		PDInventoryViewData::GetPageRange(Source->GetStashSlotCapacity(), PageSize, StashPage, First, Count);
-		ViewData.Stash = PDInventoryViewData::MakeRange(Source->GetStash(), EPDInventoryLocation::Stash, First, Count, &ReservedStash);
+		ViewData.StashPageCount = 1;
+		StashPage = 0;
+		ViewData.Stash = PDInventoryViewData::MakeRange(Source->GetStash(), EPDInventoryLocation::Stash, 0, INDEX_NONE, &ReservedStash);
 		ViewData.StashTitle = FText::Format(PDInventoryUI::GetText(TEXT("Stash.TradeTitle")),
 			FText::Format(PDInventoryUI::GetText(TEXT("Format.Slots")), FText::AsNumber(Source->GetStash().GetUsedSlotCount()), FText::AsNumber(Source->GetStashSlotCapacity())));
 	}
@@ -191,14 +188,7 @@ void UPDTradeInventoryViewModel::Refresh(const bool bStashOnly)
 	OnDataChanged.Broadcast(bStashOnly);
 }
 
-bool UPDTradeInventoryViewModel::SetStashPage(const int32 Page)
-{
-	const int32 Next = FMath::Clamp(Page, 0, ViewData.StashPageCount - 1);
-	if (Next == StashPage) return false;
-	StashPage = Next;
-	Refresh(true);
-	return true;
-}
+bool UPDTradeInventoryViewModel::SetStashPage(const int32 Page) { return false; }
 
 const FPDItemContainerEntry* UPDTradeInventoryViewModel::FindEntry(const EPDTradeDragSource Area, const int32 SlotIndex) const
 {

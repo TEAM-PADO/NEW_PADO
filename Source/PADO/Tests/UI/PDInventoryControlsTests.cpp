@@ -97,28 +97,12 @@ bool FPDInventoryStashControlsTest::RunTest(const FString&)
 	TestEqual(TEXT("Search change reaches the owning screen"), Query, FString(TEXT("ammo")));
 	Sort->OnClicked().Broadcast();
 	TestEqual(TEXT("Sort is forwarded once"), SortRequests, 1);
-	TestEqual(TEXT("One hidden template plus four actual tabs"), Row->GetChildrenCount(), 5);
-	for (int32 Index = 0; Index < 4; ++Index)
-	{
-		auto* Tab = CastChecked<UPDStashPageTabButton>(Row->GetChildAt(Index + 1));
-		auto* Label = CastChecked<UTextBlock>(Tab->GetContent());
-		TestTrue(TEXT("Each page owns its label instead of changing the template label"), Label != Template->GetContent());
-		TestEqual(TEXT("Each label has its own page number"), Label->GetText().ToString(), FText::AsNumber(Index + 1).ToString());
-		TestTrue(TEXT("Authored font is copied unchanged"), Label->GetFont() == Font);
-		TestEqual(TEXT("Authored spacing is copied unchanged"), CastChecked<UHorizontalBoxSlot>(Tab->Slot)->GetPadding(), CastChecked<UHorizontalBoxSlot>(Template->Slot)->GetPadding());
-		TestEqual(TEXT("Selected style comes from the WBP template"), Tab->GetStyle().Normal.TintColor, Index == 2 ? Template->SelectedStyle.Normal.TintColor : Template->GetStyle().Normal.TintColor);
-	}
-	auto* Second = CastChecked<UPDStashPageTabButton>(Row->GetChildAt(2));
-	Second->OnClicked.Broadcast();
-	TestEqual(TEXT("A click resolves page identity without hover"), ChosenPage, 1);
-	Controls->SetTabsEnabled(false);
-	ChosenPage = INDEX_NONE;
-	Second->OnClicked.Broadcast();
-	TestEqual(TEXT("Searching prevents page selection"), ChosenPage, INDEX_NONE);
-	TestFalse(TEXT("Disabled tabs cannot receive normal input"), Second->GetIsEnabled());
-	Controls->SetTabsEnabled(true);
-	Controls->SetPages(4, 1);
-	TestTrue(TEXT("Selection changes reuse existing tab widgets"), Second == Row->GetChildAt(2));
+	TestEqual(TEXT("No numbered page buttons are generated"), Row->GetChildrenCount(), 1);
+	TestEqual(TEXT("Legacy page requests remain one continuous surface"), Controls->GetPageCountShown(), 1);
+	TestEqual(TEXT("Page selection stays at zero"), Controls->GetSelectedPage(), 0);
+	TestEqual(TEXT("Page row is always collapsed"), Controls->GetWidgetFromName(TEXT("PageRow"))->GetVisibility(), ESlateVisibility::Collapsed);
+	TestEqual(TEXT("Q hint is collapsed"), Controls->GetWidgetFromName(TEXT("PreviousHint"))->GetVisibility(), ESlateVisibility::Collapsed);
+	TestEqual(TEXT("E hint is collapsed"), Controls->GetWidgetFromName(TEXT("NextHint"))->GetVisibility(), ESlateVisibility::Collapsed);
 	TestTrue(TEXT("Search font survives updates"), Input->GetWidgetStyle().TextStyle.Font == SearchStyle.TextStyle.Font);
 	TestEqual(TEXT("Search color survives updates"), Input->GetWidgetStyle().ForegroundColor, SearchStyle.ForegroundColor);
 	Controls->SetGridContent(NewObject<USizeBox>(Controls));
@@ -131,7 +115,7 @@ bool FPDInventoryStashControlsTest::RunTest(const FString&)
 	Controls->SetSearchEnabled(false);
 	TestEqual(TEXT("NPC use hides the search row"), Controls->GetWidgetFromName(TEXT("SearchRow"))->GetVisibility(), ESlateVisibility::Collapsed);
 	Controls->SetPages(3, 0);
-	TestEqual(TEXT("Capacity changes rebuild only the required tabs"), Row->GetChildrenCount(), 4);
+	TestEqual(TEXT("Capacity changes never add pagination"), Row->GetChildrenCount(), 1);
 	return true;
 }
 

@@ -39,7 +39,7 @@ void UPDTradeItemButton::NativePreConstruct()
 		{
 			FPDItemInstance Instance = Entry.Item;
 			if (!Instance.ItemId.IsValid()) Instance = FPDItemInstance::MakeNew(FGameplayTag::RequestGameplayTag(Entry.ItemId, false), 1);
-			Info->Configure(Instance);
+			Info->Configure(Instance, INDEX_NONE, false);
 			SetToolTip(Info);
 		}
 	}
@@ -59,7 +59,7 @@ void UPDTradeItemButton::SetEntry(const FPDTradeItem& Item, int32 Quantity, bool
 	{
 		FPDItemInstance Instance = Entry.Item;
 		if (!Instance.ItemId.IsValid()) Instance.ItemId = FGameplayTag::RequestGameplayTag(Entry.ItemId, false);
-		Info->Configure(Instance);
+		Info->Configure(Instance, INDEX_NONE, false);
 	}
 }
 

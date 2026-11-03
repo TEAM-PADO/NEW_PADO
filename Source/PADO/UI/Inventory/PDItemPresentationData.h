@@ -5,6 +5,8 @@
 
 struct FPDItemInstance;
 class ULocalPlayer;
+class UPDItemDefinition;
+class UTexture2D;
 
 /** Display content only. Widget layout, fonts and state colors remain in existing WBP/presentation assets. */
 struct FPDItemTooltipData
@@ -13,6 +15,11 @@ struct FPDItemTooltipData
 	FText Category;
 	FText Description;
 	FText Stats;
+	FText HealAmount;
+	FText UseTime;
+	FText Quantity;
+	FText TotalWeight;
+	FText EquipmentStats;
 };
 
 struct FPDItemActionData
@@ -31,6 +38,9 @@ struct FPDItemActionData
 
 namespace PDItemPresentation
 {
+	PADO_API FText MakeCategory(const UPDItemDefinition* Definition);
+	PADO_API FName GetCategoryIconKey(const UPDItemDefinition* Definition);
+	PADO_API UTexture2D* ResolveCategoryIcon(const UObject* Context, const UPDItemDefinition* Definition);
 	PADO_API FPDItemTooltipData MakeTooltip(const UObject* Context, const FPDItemInstance& Item,
 		int32 Quickslot = INDEX_NONE, const ULocalPlayer* Player = nullptr);
 	PADO_API FPDItemActionData MakeActions(const UObject* Context, const FPDItemInstance& Item,

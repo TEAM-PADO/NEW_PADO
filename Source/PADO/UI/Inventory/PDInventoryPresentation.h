@@ -18,6 +18,7 @@ class UPDItemActionMenuWidget;
 class UPDItemTooltipWidget;
 class UPDUITheme;
 class UUserWidget;
+class UTexture2D;
 
 /** 화면·부품이 명시한 표시 설정이다. 비어 있으면 바깥 위젯의 설정을 상속한다. */
 UINTERFACE(MinimalAPI, meta = (CannotImplementInterfaceInBlueprint))
@@ -85,6 +86,8 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Widgets") TSoftClassPtr<UPDInventoryItemWidget> ItemClass;
 	UPROPERTY(EditAnywhere, Category = "Widgets") TSoftClassPtr<UPDItemActionMenuWidget> ActionMenuClass;
 	UPROPERTY(EditAnywhere, Category = "Widgets") TSoftClassPtr<UPDItemTooltipWidget> TooltipClass;
+	/** Small semantic pictograms; authored in the presentation, independently of item thumbnails. */
+	UPROPERTY(EditAnywhere, Category = "Widgets") TMap<FName, TSoftObjectPtr<UTexture2D>> CategoryIcons;
 
 	/** 기존 C++ 보조 배치를 쓰는 화면만 끈다. 에셋 이동으로 이 선택은 바뀌지 않는다. */
 	UPROPERTY(EditAnywhere, Category = "Layout") bool bPreserveAuthoredLayout = true;
