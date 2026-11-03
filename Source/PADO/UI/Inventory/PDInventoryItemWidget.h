@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Styling/SlateBrush.h"
+#include "UI/Common/PDUIAccentMotion.h"
 #include "UI/Inventory/PDInventoryPartWidget.h"
 #include "PADO/Item/Struct/PDItemInstance.h"
 #include "PDInventoryItemWidget.generated.h"
@@ -44,7 +45,7 @@ public:
 	void Setup(UPDInventoryScreenWidget* InScreen, const FPDItemInstance& InItem, int32 InSlotIndex, float InCellSize, bool bShowTooltip = true);
 	/** Same square tile in a shop button; price and input belong to the outer control. */
 	void SetupPreview(const FPDItemInstance& InItem, const FText& Name, UTexture2D* Icon, float InCellSize);
-	void SetPreviewHovered(bool bHovered) { bPreviewHovered = bHovered; RefreshBackground(); }
+	void SetPreviewHovered(bool bHovered);
 
 	/** 끄는 동안 커서를 따라가는 모양은 아래 칸의 입력을 가리지 않아야 한다. */
 	void MakeHitTestInvisibleRecursive();
@@ -76,6 +77,7 @@ public:
 
 protected:
 	virtual void NativePreConstruct() override;
+	virtual void NativeDestruct() override;
 	virtual FReply NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
 	virtual FReply NativeOnMouseButtonDoubleClick(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
 	virtual void NativeOnDragDetected(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent, UDragDropOperation*& OutOperation) override;
@@ -109,6 +111,8 @@ protected:
 private:
 	void CaptureAuthoredAppearance();
 	void RefreshBackground();
+	FPDUIAccentMotion AccentMotion;
+	friend class FPDInteractionDetailsTest;
 
 	FLinearColor ItemColor = FLinearColor::White;
 	UPROPERTY(Transient)

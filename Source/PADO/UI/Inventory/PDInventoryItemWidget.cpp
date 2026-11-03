@@ -30,6 +30,7 @@ void UPDInventoryItemWidget::Setup(
 	const int32 InSlotIndex,
 	const float InCellSize, const bool bShowTooltip)
 {
+	AccentMotion.Reset(*this);
 	Screen = InScreen;
 	Item = InItem;
 	SlotIndex = InSlotIndex;
@@ -123,8 +124,24 @@ void UPDInventoryItemWidget::SetQuickslot(const int32 Quickslot, const bool bHel
 
 void UPDInventoryItemWidget::SetSelected(const bool bInSelected)
 {
+	const bool bNewSelection = bInSelected && !bSelected;
 	bSelected = bInSelected;
 	RefreshBackground();
+	AccentMotion.SetTarget(*this, !bUnrevealed && (bSelected || IsHovered() || bPreviewHovered), bNewSelection && !bUnrevealed);
+}
+
+void UPDInventoryItemWidget::SetPreviewHovered(const bool bHovered)
+{
+	const bool bEntered = bHovered && !bPreviewHovered;
+	bPreviewHovered = bHovered;
+	RefreshBackground();
+	AccentMotion.SetTarget(*this, !bUnrevealed && (bSelected || bHovered), bEntered && !bUnrevealed);
+}
+
+void UPDInventoryItemWidget::NativeDestruct()
+{
+	AccentMotion.Reset(*this);
+	Super::NativeDestruct();
 }
 
 void UPDInventoryItemWidget::SetContainerState(const bool bInUnrevealed, const bool bInRevealing, const bool bHighlight)
@@ -134,6 +151,7 @@ void UPDInventoryItemWidget::SetContainerState(const bool bInUnrevealed, const b
 
 	if (bUnrevealed)
 	{
+		AccentMotion.Reset(*this);
 		if (UWidget* CategoryIcon = GetWidgetFromName(TEXT("Image_Category"))) CategoryIcon->SetVisibility(ESlateVisibility::Collapsed);
 		if (Text_Category) Text_Category->SetVisibility(ESlateVisibility::Collapsed);
 		// 정체를 모르면 이름·아이콘·수량을 모두 가린다.
@@ -178,9 +196,11 @@ void UPDInventoryItemWidget::RefreshBackground()
 	FSlateBrush Brush = bApplyUITheme ? Border_Background->Background : AuthoredBackgroundBrush;
 	if (bApplyUITheme || bSelected || IsHovered() || bPreviewHovered)
 	{
-		Brush.OutlineSettings.Width = bSelected || IsHovered() || bPreviewHovered
+		// The authored material owns hover interpolation; preserve the regular frame beneath it.
+		const bool bStaticHover = bPreviewHovered || (!GetWidgetFromName(TEXT("FX_Interaction")) && IsHovered());
+		Brush.OutlineSettings.Width = bSelected || bStaticHover
 			? Presentation.ItemStateOutlineWidth : Presentation.ItemBaseOutlineWidth;
-		Brush.OutlineSettings.Color = bSelected ? Theme.Accent : IsHovered() || bPreviewHovered ? Theme.Foreground : Theme.Line;
+		Brush.OutlineSettings.Color = bSelected ? Theme.Accent : bStaticHover ? Theme.Foreground : Theme.Line;
 	}
 	Border_Background->SetBrush(Brush);
 	Border_Background->SetBrushColor(bSelected ? Selection : ItemColor);
@@ -313,6 +333,7 @@ void UPDInventoryItemWidget::NativeOnMouseEnter(const FGeometry& InGeometry, con
 {
 	Super::NativeOnMouseEnter(InGeometry, InMouseEvent);
 	RefreshBackground();
+	AccentMotion.SetTarget(*this, !bUnrevealed, !bUnrevealed);
 
 	if (UPDInventoryScreenWidget* OwnerScreen = Screen.Get(); OwnerScreen && !bUnrevealed)
 	{
@@ -324,6 +345,7 @@ void UPDInventoryItemWidget::NativeOnMouseLeave(const FPointerEvent& InMouseEven
 {
 	Super::NativeOnMouseLeave(InMouseEvent);
 	RefreshBackground();
+	AccentMotion.SetTarget(*this, bSelected && !bUnrevealed, false);
 
 	if (UPDInventoryScreenWidget* OwnerScreen = Screen.Get())
 	{

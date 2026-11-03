@@ -8,6 +8,7 @@
 #include "PADO/Item/Struct/PDItemInstance.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
 #include "UI/Common/PDUITheme.h"
+#include "UI/Common/PDUIAccentMotion.h"
 
 namespace PDItemTooltip
 {
@@ -82,6 +83,22 @@ void UPDItemTooltipWidget::Configure(const FPDItemInstance& Item, const int32 Qu
 		if (Texture) Icon->SetBrushFromTexture(Texture);
 		Show(TEXT("TooltipCategoryIconSize"), Texture != nullptr);
 	}
+}
+
+void UPDItemTooltipWidget::BeginEntrance()
+{
+	EntranceElapsed = 0.f;
+	SetRenderOpacity(.45f);
+}
+
+void UPDItemTooltipWidget::NativeTick(const FGeometry& MyGeometry, const float DeltaSeconds)
+{
+	Super::NativeTick(MyGeometry, DeltaSeconds);
+	if (EntranceElapsed >= .12f) return;
+	EntranceElapsed = FMath::Min(.12f, EntranceElapsed + FMath::Max(0.f, DeltaSeconds));
+	const float Progress = EntranceElapsed / .12f;
+	SetRenderOpacity(FMath::Lerp(.45f, 1.f, Progress * (2.f - Progress)));
+	PDUIAccent::Paint(*this, TEXT("FX_Interaction"), 0.f, FMath::Sin(PI * Progress) * .4f, Progress);
 }
 
 FVector2D UPDItemTooltipWidget::CalculatePosition(const FVector2D MousePosition, const FVector2D TooltipSize, const FVector2D ViewportSize)

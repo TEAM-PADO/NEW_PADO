@@ -31,9 +31,11 @@ public:
 	void Configure(const FPDItemInstance& Item, int32 Quickslot = INDEX_NONE, bool bShowContextHint = true);
 	void PositionAtCursor(FVector2D MousePosition, FVector2D ViewportSize);
 	static FVector2D CalculatePosition(FVector2D MousePosition, FVector2D TooltipSize, FVector2D ViewportSize);
+	void BeginEntrance();
 
 protected:
 	virtual void NativeOnInitialized() override;
+	virtual void NativeTick(const FGeometry& MyGeometry, float DeltaSeconds) override;
 
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UTextBlock> Text_Name;
@@ -59,4 +61,5 @@ protected:
 private:
 	FSlateColor AuthoredNameColor;
 	bool bNameTintApplied = false;
+	float EntranceElapsed = .12f;
 };

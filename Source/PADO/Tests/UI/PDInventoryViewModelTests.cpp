@@ -53,6 +53,7 @@
 #include "AbilitySystemComponent.h"
 #include "AbilitySystem/Attribute/PDCombatAttributeSet.h"
 #include "Widgets/SOverlay.h"
+#include "Materials/MaterialInstanceDynamic.h"
 
 /** Only replaces transport in UI tests; inventory state and its change notifications remain real. */
 struct FPDInventoryViewModelTestAccess
@@ -528,6 +529,87 @@ bool FPDInventoryTacticalSurfaceTest::RunTest(const FString&)
 	TestEqual(TEXT("Unknown loot does not leak its category"), Tile->GetWidgetFromName(TEXT("Text_Category"))->GetVisibility(), ESlateVisibility::Collapsed);
 	TestEqual(TEXT("Unknown loot also hides the category pictogram"), CategoryIcon->GetVisibility(), ESlateVisibility::Collapsed);
 	Screen->DeactivateWidget();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDInteractionDetailsTest, "PADO.UI.Inventory.InteractionDetails",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPDInteractionDetailsTest::RunTest(const FString&)
+{
+	using namespace PDInventoryViewModelTests;
+	FContext C;
+	auto* Definition = LoadObject<UPDItemDefinition>(nullptr, TEXT("/Game/PADO/Item/Definition/Consumable/DA_Item_Heal"));
+	if (!TestNotNull(TEXT("Real item loads for the detail preview"), Definition)) return false;
+	C.Inventory->SetCatalogOverride(UPDItemCatalogSubsystem::GetCatalog(C.Instance));
+	const auto Item = FPDItemInstance::MakeNew(Definition->ItemId, 3);
+	auto* Tile = CreateWidget<UPDInventoryItemWidget>(C.Controller, GetDefault<UPDInventoryUISettings>()->MainPresentation.LoadSynchronous()->ItemClass.LoadSynchronous());
+	const auto TileSlate = Tile->TakeWidget();
+	Tile->Setup(nullptr, Item, 0, 96.f, false);
+	auto* FX = Cast<UImage>(Tile->GetWidgetFromName(TEXT("FX_Interaction")));
+	if (!TestNotNull(TEXT("The authored interaction layer exists"), FX)) return false;
+	Tile->SetPreviewHovered(true);
+	Tile->AccentMotion.Advance(*Tile, .05f);
+	TestTrue(TEXT("Hover fades in between zero and full focus"), Tile->AccentMotion.Level > 0.f && Tile->AccentMotion.Level < 1.f);
+	TestEqual(TEXT("The effect cannot intercept pointer input"), FX->GetVisibility(), ESlateVisibility::HitTestInvisible);
+	TestNotNull(TEXT("The effect owns a per-tile dynamic material"), FX->GetDynamicMaterial());
+	Tile->SetSelected(true);
+	Tile->AccentMotion.Advance(*Tile, .08f);
+	const float BeforeRefresh = Tile->AccentMotion.Elapsed;
+	Tile->SetSelected(true);
+	TestEqual(TEXT("Refreshing the same selection does not restart the sweep"), Tile->AccentMotion.Elapsed, BeforeRefresh);
+	Tile->SetPreviewHovered(false);
+	Tile->SetSelected(false);
+	Tile->AccentMotion.Advance(*Tile, .5f);
+	TestEqual(TEXT("Leaving a tile clears the accent after settling"), FX->GetVisibility(), ESlateVisibility::Collapsed);
+	Tile->SetPreviewHovered(true);
+	Tile->AccentMotion.Advance(*Tile, .08f);
+	Tile->SetContainerState(true, false, false);
+	TestEqual(TEXT("Unrevealed loot clears any previous accent"), FX->GetVisibility(), ESlateVisibility::Collapsed);
+	Tile->Setup(nullptr, Item, 0, 96.f, false);
+	Tile->SetPreviewHovered(false);
+	Tile->AccentMotion.Reset(*Tile);
+	TestEqual(TEXT("Effects preserve the square layout"), Tile->SizeBox_Root->GetWidthOverride(), 96.f);
+	if (FApp::CanEverRender())
+	{
+		auto* Hover = CreateWidget<UPDItemTooltipWidget>(C.Controller, PDInventoryUI::GetPresentation(Tile).TooltipClass.LoadSynchronous());
+		const auto HoverSlate = Hover->TakeWidget();
+		Hover->Configure(Item);
+		Hover->SetVisibility(ESlateVisibility::Collapsed);
+		const TSharedRef<SWidget> Composite = SNew(SOverlay)
+			+ SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Top).Padding(FMargin(20,130,0,0))[TileSlate]
+			+ SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Top).Padding(FMargin(144,16,0,0))[HoverSlate];
+		FAssetCompilingManager::Get().FinishAllCompilation();
+		FWidgetRenderer Renderer(false);
+		const FString Directory = FPaths::ProjectSavedDir() / TEXT("Automation/InteractionDetails");
+		IFileManager::Get().MakeDirectory(*Directory, true);
+		auto* Target = FWidgetRenderer::CreateTargetFor(FVector2D(540,420), TF_Bilinear, false);
+		Target->AddToRoot();
+		for (int32 Frame = 0; Frame <= 41; ++Frame)
+		{
+			if (Frame == 1) { Tile->SetPreviewHovered(true); Hover->SetVisibility(ESlateVisibility::HitTestInvisible); Hover->BeginEntrance(); }
+			if (Frame == 17) Tile->SetSelected(true);
+			if (Frame == 33) { Tile->SetPreviewHovered(false); Hover->SetVisibility(ESlateVisibility::Collapsed); }
+			if (Frame == 34) Tile->SetSelected(false);
+			Tile->AccentMotion.Advance(*Tile, Frame == 0 ? 0.f : .02f);
+			Renderer.DrawWidget(Target, Composite, FVector2D(540,420), .02f);
+			Renderer.DrawWidget(Target, Composite, FVector2D(540,420), 0.f);
+			{
+				FImage Image; TArray64<uint8> Bytes;
+				if (FImageUtils::GetRenderTargetImage(Target, Image))
+				{
+					if (Image.Format == ERawImageFormat::BGRA8)
+					{
+						for (FColor& Pixel : Image.AsBGRA8()) Pixel = FLinearColor(Pixel.R/255.f,Pixel.G/255.f,Pixel.B/255.f,Pixel.A/255.f).ToFColorSRGB();
+						Image.GammaSpace = EGammaSpace::sRGB;
+					}
+					FImageUtils::CompressImage(Bytes, TEXT("PNG"), Image);
+					TestTrue(TEXT("Actual interaction animation frame saves"), FFileHelper::SaveArrayToFile(Bytes, *(Directory / FString::Printf(TEXT("Frame_%02d.png"), Frame))));
+				}
+			}
+		}
+		Target->RemoveFromRoot();
+	}
+	Tile->AccentMotion.Reset(*Tile);
 	return true;
 }
 

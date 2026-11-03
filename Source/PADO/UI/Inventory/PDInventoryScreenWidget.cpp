@@ -768,6 +768,7 @@ void UPDInventoryScreenWidget::ShowTooltip(const FPDItemInstance& Item)
 	}
 	if (!Tooltip->IsInViewport()) Tooltip->AddToPlayerScreen(PDInventoryScreen::TooltipZOrder);
 	Tooltip->Configure(Item, HasCurrentView() ? ViewModel->FindQuickslot(Item) : INDEX_NONE);
+	Tooltip->BeginEntrance();
 	Tooltip->SetVisibility(ESlateVisibility::HitTestInvisible);
 	Tooltip->ForceLayoutPrepass();
 	Tooltip->PositionAtCursor(UWidgetLayoutLibrary::GetMousePositionOnViewport(this), UWidgetLayoutLibrary::GetViewportWidgetGeometry(this).GetLocalSize());
