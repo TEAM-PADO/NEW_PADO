@@ -7,8 +7,10 @@
 #include "PADO/Inventory/PDInventoryComponent.h"
 #include "UI/Inventory/PDEquipmentSlotWidget.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
+#include "UI/Inventory/PDInventoryViewData.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
+#include "Components/ContentWidget.h"
 #include "Components/ScrollBox.h"
 #include "Components/ScrollBoxSlot.h"
 #include "UI/Inventory/PDInventoryLayout.h"
@@ -34,7 +36,13 @@ void UPDEquipmentPanelWidget::NativeOnInitialized()
 
 	Slot_PrimaryWeapon->Configure(0, PDInventoryUI::GetText(TEXT("Equipment.Primary")));
 	Slot_SecondaryWeapon->Configure(1, PDInventoryUI::GetText(TEXT("Equipment.Secondary")));
+	if (PDInventoryUI::GetPresentation(this).bPreserveAuthoredLayout) return;
 
+	if (GetWidgetFromName(TEXT("EquipmentSafePocketHost")))
+	{
+		SetCellSize(PDInventoryUI::GetPresentation(this).CellSize);
+		return;
+	}
 	UScrollBox* Slots = WidgetTree->ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("EquipmentSlotsScroll"));
 	Slots->SetConsumeMouseWheel(EConsumeMouseWheel::WhenScrollingPossible);
 	Slots->SetAllowOverscroll(false);
@@ -44,19 +52,26 @@ void UPDEquipmentPanelWidget::NativeOnInitialized()
 		SlotWidget->RemoveFromParent();
 		UScrollBoxSlot* Entry = Cast<UScrollBoxSlot>(Slots->AddChild(SlotWidget));
 		Entry->SetHorizontalAlignment(HAlign_Left);
-		Entry->SetPadding(FMargin(0, 0, 0, GetDefault<UPDInventoryUISettings>()->SectionSpacing));
+		Entry->SetPadding(FMargin(0, 0, 0, PDInventoryUI::GetPresentation(this).SectionSpacing));
 	}
 	if (Text_PanelTitle)
-		WidgetTree->RootWidget = PDInventoryLayout::MakePanel(*WidgetTree, *Text_PanelTitle, *Slots, PDInventoryUI::GetTheme(this));
-	SetCellSize(GetDefault<UPDInventoryUISettings>()->CellSize);
+		WidgetTree->RootWidget = PDInventoryLayout::MakePanel(*WidgetTree, *Text_PanelTitle, *Slots, PDInventoryUI::GetTheme(this), bApplyUITheme);
+	SetCellSize(PDInventoryUI::GetPresentation(this).CellSize);
+}
+
+void UPDEquipmentPanelWidget::SetSafePocketContent(UWidget* Content)
+{
+	if (auto* Host = Cast<UContentWidget>(GetWidgetFromName(TEXT("EquipmentSafePocketHost")))) Host->SetContent(Content);
 }
 
 void UPDEquipmentPanelWidget::NativePreConstruct()
 {
 	Super::NativePreConstruct();
+	if (!bApplyUITheme || PDInventoryUI::GetPresentation(this).bPreserveAuthoredLayout) return;
 	if (Text_PanelTitle)
-		if (UBorder* Frame = Cast<UBorder>(WidgetTree->RootWidget))
-			PDInventoryLayout::ApplyPanelTheme(*Frame, *Text_PanelTitle, PDInventoryUI::GetTheme(this));
+		if (UBorder* Frame = GetWidgetFromName(TEXT("EquipmentAuthoredFrame")) ? Cast<UBorder>(GetWidgetFromName(TEXT("EquipmentAuthoredFrame"))) : Cast<UBorder>(WidgetTree->RootWidget))
+			PDInventoryLayout::ApplyPanelTheme(*Frame, Text_PanelTitle, PDInventoryUI::GetTheme(this));
+	PDInventoryUI::GetPresentation(this).ApplyAppearance(*this);
 }
 
 void UPDEquipmentPanelWidget::SetCellSize(const float CellSize)
@@ -87,5 +102,14 @@ TArray<UPDEquipmentSlotWidget*, TInlineAllocator<5>> UPDEquipmentPanelWidget::Ge
 {
 	return { Slot_PrimaryWeapon.Get(), Slot_SecondaryWeapon.Get(), Slot_Headwear.Get(), Slot_UpperBody.Get(),
 		Slot_Backpack.Get() };
+}
+
+void UPDEquipmentPanelWidget::RefreshViewData(const TArray<FPDInventoryItemViewData>& Items)
+{
+	for (UPDEquipmentSlotWidget* SlotWidget : GetEquipmentSlots())
+	{
+		const auto* Item = Items.FindByPredicate([SlotWidget](const FPDInventoryItemViewData& Row) { return Row.SlotIndex == SlotWidget->GetEquipmentSlot(); });
+		SlotWidget->SetItem(Item ? &Item->SourceItem : nullptr, Item && Item->bHeld);
+	}
 }
 

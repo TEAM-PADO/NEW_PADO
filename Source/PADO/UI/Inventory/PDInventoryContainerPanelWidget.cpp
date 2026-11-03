@@ -17,18 +17,21 @@
 void UPDInventoryContainerPanelWidget::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
+	if (PDInventoryUI::GetPresentation(this).bPreserveAuthoredLayout) return;
 	UScrollBox* Sections = WidgetTree->ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("InventorySectionsScroll"));
 	Sections->SetConsumeMouseWheel(EConsumeMouseWheel::WhenScrollingPossible);
 	Sections->SetAllowOverscroll(false);
 	Panel_Sections = Sections;
-	WidgetTree->RootWidget = PDInventoryLayout::MakePanel(*WidgetTree, *Text_PanelTitle, *Sections, PDInventoryUI::GetTheme(this));
+	WidgetTree->RootWidget = PDInventoryLayout::MakePanel(*WidgetTree, *Text_PanelTitle, *Sections, PDInventoryUI::GetTheme(this), bApplyUITheme);
 }
 
 void UPDInventoryContainerPanelWidget::NativePreConstruct()
 {
 	Super::NativePreConstruct();
+	if (!bApplyUITheme || PDInventoryUI::GetPresentation(this).bPreserveAuthoredLayout) return;
 	if (UBorder* Frame = Cast<UBorder>(WidgetTree->RootWidget))
-		PDInventoryLayout::ApplyPanelTheme(*Frame, *Text_PanelTitle, PDInventoryUI::GetTheme(this));
+		PDInventoryLayout::ApplyPanelTheme(*Frame, Text_PanelTitle, PDInventoryUI::GetTheme(this));
+	PDInventoryUI::GetPresentation(this).ApplyAppearance(*this);
 }
 
 void UPDInventoryContainerPanelWidget::SetPanelTitle(const FText& InTitle)
@@ -45,7 +48,18 @@ void UPDInventoryContainerPanelWidget::AddSection(UWidget* Section)
 
 	// 세로 박스면 간격과 정렬을 맞춘다. 스크롤 박스 등 다른 컨테이너면 그냥 넣는다.
 	UPanelSlot* AddedSlot = Panel_Sections->AddChild(Section);
-	const float Spacing = GetDefault<UPDInventoryUISettings>()->SectionSpacing;
+	if (PDInventoryUI::GetPresentation(this).bPreserveAuthoredLayout)
+	{
+		if (UVerticalBoxSlot* SectionSlot = Cast<UVerticalBoxSlot>(AddedSlot))
+		{
+			SectionSlot->SetPadding(FMargin(0, PDInventoryUI::GetPresentation(this).SectionSpacing));
+			SectionSlot->SetHorizontalAlignment(HAlign_Left);
+			SectionSlot->SetVerticalAlignment(VAlign_Top);
+			SectionSlot->SetSize(FSlateChildSize(ESlateSizeRule::Automatic));
+		}
+		return;
+	}
+	const float Spacing = PDInventoryUI::GetPresentation(this).SectionSpacing;
 	if (UVerticalBoxSlot* SectionSlot = Cast<UVerticalBoxSlot>(AddedSlot))
 	{
 		SectionSlot->SetPadding(FMargin(0.0f, 0.0f, 0.0f, Spacing));
@@ -67,6 +81,12 @@ void UPDInventoryContainerPanelWidget::ClearSections()
 
 void UPDInventoryContainerPanelWidget::SetFixedContent(UWidget* Content)
 {
+	// The authored panel keeps a fixed heading and one body host.
+	if (UBorder* Body = Cast<UBorder>(Panel_Sections->GetParent()))
+	{
+		Body->SetContent(Content);
+		return;
+	}
 	UBorder* Frame = CastChecked<UBorder>(WidgetTree->RootWidget);
 	UVerticalBox* Column = CastChecked<UVerticalBox>(Frame->GetContent());
 	Panel_Sections->RemoveFromParent();

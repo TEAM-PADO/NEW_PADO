@@ -1,4 +1,5 @@
 #if WITH_DEV_AUTOMATION_TESTS
+#include "UI/NPC/Widget/PDNPCDesigner.h"
 #include "Misc/AutomationTest.h"
 #include "UI/NPC/Quest/PDNPCQuestWidget.h"
 #include "UI/NPC/Quest/PDQuestViewModel.h"
@@ -60,7 +61,7 @@ bool FPDNPCQuestCompositionTest::RunTest(const FString&)
    IFileManager::Get().MakeDirectory(*Directory, true);
    FFileHelper::SaveArrayToFile(Bytes, *(Directory / Name));
   }
-  TArray<UWidget*> Children; Quest->WidgetTree->GetAllWidgets(Children);
+  TArray<UWidget*> Children; PDNPCDesigner::GetLayout(Quest)->WidgetTree->GetAllWidgets(Children);
   for (auto* Child : Children) if (const auto* Button = Cast<UPDButtonBase>(Child))
   {
    const FGeometry& Geometry = Button->GetCachedGeometry();

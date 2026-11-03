@@ -14,6 +14,8 @@ class PADO_API UPDNPCQuestWidget : public UPDUserWidget
 {
 	GENERATED_BODY()
 public:
+	UPDNPCQuestWidget(const FObjectInitializer& Initializer);
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Layout") TSubclassOf<UUserWidget> LayoutClass;
 	UPROPERTY(EditDefaultsOnly) TObjectPtr<UStringTable> QuestTextTable;
 	UPROPERTY(EditDefaultsOnly) TSubclassOf<UPDButtonBase> ButtonClass;
 	UPROPERTY(BlueprintReadWrite) bool bTestMode = false;
@@ -24,7 +26,7 @@ protected:
 	virtual void NativeConstruct() override;
 	virtual void NativeDestruct() override;
 private:
+	TWeakObjectPtr<UPDButtonBase> BoundAction;
 	UPROPERTY(Transient) TObjectPtr<UVerticalBox> Body;
-	UCommonTextBlock* AddText(UVerticalBox* Parent, FText Value, bool bMuted = false, bool bTitle = false);
 	void HandleStateChanged(UObject*, UE::FieldNotification::FFieldId);
 };

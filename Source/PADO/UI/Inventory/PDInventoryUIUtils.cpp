@@ -21,10 +21,31 @@
 #include "PADO/Item/Trait/PDItemMagazineTrait.h"
 #include "UI/Common/PDUITheme.h"
 #include "UI/Inventory/PDInventoryUISettings.h"
+#include "UI/Inventory/PDInventoryPartWidget.h"
+#include "UI/Inventory/PDInventoryPresentation.h"
+#include "UI/Inventory/PDInventoryScreenWidget.h"
 #include "UI/PDUISettings.h"
 
 namespace PDInventoryUI
 {
+	const UPDInventoryPresentation& GetPresentation(const UObject* Object)
+	{
+		bool bHasProvider = false;
+		for (const UObject* Outer = Object; Outer; Outer = Outer->GetOuter())
+		{
+			if (const auto* Provider = Cast<IPDInventoryPresentationProvider>(Outer))
+			{
+				bHasProvider = true;
+				if (const UPDInventoryPresentation* Presentation = Provider->GetInventoryPresentationOverride().LoadSynchronous())
+					return *Presentation;
+			}
+		}
+		// Standalone inventory parts preview the main design. Existing native helper UIs
+		// (quantity dialog / legacy timed action) keep their previous shared inventory palette.
+		const auto* Settings = GetDefault<UPDInventoryUISettings>();
+		const auto* Default = (bHasProvider ? Settings->MainPresentation : Settings->TradePresentation).LoadSynchronous();
+		return Default ? *Default : *GetDefault<UPDInventoryPresentation>();
+	}
 	const TCHAR* const TextTableId = TEXT("/Game/PADO/UI/Localization/ST_Inventory.ST_Inventory");
 
 	namespace
@@ -44,7 +65,7 @@ namespace PDInventoryUI
 		constexpr int32 MinSmallFontSize = 11;
 		constexpr int32 MinLabelFontSize = 12;
 
-		enum class ETextRole : uint8 { Body, Title, Small, Muted, Accent, FontOnlySmall, FontOnlyLabel };
+		enum class ETextRole : uint8 { Body, Title, Heading, Small, Muted, Accent, FontOnlySmall, FontOnlyLabel };
 
 		UTextBlock* FindFirstTextBlock(UWidget* Widget)
 		{
@@ -80,7 +101,7 @@ namespace PDInventoryUI
 			Border.SetBrushColor(Color);
 		}
 
-		void PaintText(UTextBlock& TextBlock, const UPDUITheme& Theme, const ETextRole Role)
+		void PaintText(UTextBlock& TextBlock, const UPDUITheme& Theme, const ETextRole Role, const bool bCompactText)
 		{
 			const bool bTitle = Role == ETextRole::Title || Role == ETextRole::FontOnlyLabel;
 			const bool bSmall = Role == ETextRole::Small || Role == ETextRole::Muted || Role == ETextRole::FontOnlySmall;
@@ -92,7 +113,7 @@ namespace PDInventoryUI
 				Font.FontObject = Family.FontObject;
 				Font.TypefaceFontName = Family.TypefaceFontName;
 			}
-			Font.Size = bSmall ? GetSmallFontSize(Theme) : bTitle ? GetLabelFontSize(Theme) : Theme.BodyFontSize;
+			Font.Size = !bCompactText && Role == ETextRole::Heading ? Theme.BodyFontSize + 4 : !bCompactText && Role == ETextRole::Muted ? FMath::Max(14, Theme.BodyFontSize - 2) : bSmall ? GetSmallFontSize(Theme) : bTitle ? GetLabelFontSize(Theme) : Theme.BodyFontSize;
 			TextBlock.SetFont(Font);
 
 			switch (Role)
@@ -112,29 +133,30 @@ namespace PDInventoryUI
 			}
 		}
 
-		ETextRole GetTextRole(const FString& Name, const bool bInButton)
+		ETextRole GetTextRole(const FString& Name, const bool bInButton, const bool bCompactText)
 		{
-			if (Name == TEXT("Text_PanelTitle") || bInButton)
+			if (bCompactText)
 			{
-				return ETextRole::Title;
+				if (Name == TEXT("Text_PanelTitle") || bInButton) return ETextRole::Title;
+				if (Name == TEXT("Text_SectionName") || Name == TEXT("Text_SlotName") || Name == TEXT("Text_Desc") || Name == TEXT("Text_Stats") || Name == TEXT("Text_Enchants") || Name == TEXT("Text_Buy") || Name == TEXT("Text_Sell")) return ETextRole::Muted;
+				if (Name == TEXT("Text_Rarity")) return ETextRole::Accent;
+				if (Name == TEXT("Text_Name")) return ETextRole::FontOnlyLabel;
 			}
-			if (Name == TEXT("Text_SectionName") || Name == TEXT("Text_SlotName") || Name == TEXT("Text_Desc")
-				|| Name == TEXT("Text_Stats") || Name == TEXT("Text_Enchants") || Name == TEXT("Text_Buy") || Name == TEXT("Text_Sell"))
+			if (Name == TEXT("Text_Name") || Name == TEXT("Text_PanelTitle")) return ETextRole::Heading;
+			if (bInButton || Name == TEXT("Text_SectionName") || Name == TEXT("Text_SlotName")) return ETextRole::Body;
+			if (Name == TEXT("Text_Desc")
+				|| Name == TEXT("Text_Stats") || Name == TEXT("Text_Enchants") || Name == TEXT("Text_Buy") || Name == TEXT("Text_Sell") || Name == TEXT("Text_Rarity"))
 			{
 				return ETextRole::Muted;
 			}
-			if (Name == TEXT("Text_Status") || Name == TEXT("Text_Rarity"))
+			if (Name == TEXT("Text_Status"))
 			{
 				return ETextRole::Accent;
 			}
-			// 손에 든 퀵슬롯 번호와 툴팁의 아이템 이름은 실행 중 색이 바뀐다.
+			// 손에 든 퀵슬롯 번호는 실행 중 색이 바뀐다.
 			if (Name.StartsWith(TEXT("Text_Quickslot")))
 			{
 				return ETextRole::FontOnlySmall;
-			}
-			if (Name == TEXT("Text_Name"))
-			{
-				return ETextRole::FontOnlyLabel;
 			}
 			if (Name == TEXT("Text_Count") || Name == TEXT("Text_Label") || Name == TEXT("Text_ItemName"))
 			{
@@ -182,9 +204,9 @@ namespace PDInventoryUI
 		return FText::Format(GetText(TEXT("Bag.Title")), SlotText, WeightText);
 	}
 
-	float GetSlotPaintSize(const float CellSize)
+	float GetSlotPaintSize(const float CellSize, const UObject* Context)
 	{
-		return FMath::Max(1.0f, CellSize - GetDefault<UPDInventoryUISettings>()->SlotGap);
+		return GetPresentation(Context).GetItemPaintSize(CellSize);
 	}
 
 	FText MakeWeightText(const UPDInventoryComponent& Inventory)
@@ -198,6 +220,7 @@ namespace PDInventoryUI
 
 	const UPDUITheme& GetTheme(const UWidget* Widget)
 	{
+		if (const UPDUITheme* Theme = GetPresentation(Widget).ThemeOverride.LoadSynchronous()) return *Theme;
 		return *UPDUITheme::Resolve(Widget);
 	}
 
@@ -234,14 +257,20 @@ namespace PDInventoryUI
 
 	void ApplyTheme(UUserWidget& Widget)
 	{
+		const auto* Part = Cast<UPDInventoryPartWidget>(&Widget);
+		const auto* Screen = Cast<UPDInventoryScreenWidget>(&Widget);
+		if (!(Part && Part->ShouldApplyUITheme()) && !(Screen && Screen->ShouldApplyUITheme())) return;
 		if (!Widget.WidgetTree)
 		{
 			return;
 		}
 
 		const UPDUITheme& Theme = GetTheme(&Widget);
-		Widget.WidgetTree->ForEachWidget([&Theme](UWidget* Child)
+		const bool bCompactText = GetPresentation(&Widget).bCompactText;
+		const UWidgetTree* Tree = Widget.WidgetTree;
+		Tree->ForEachWidget([&Theme, bCompactText, Tree](UWidget* Child)
 		{
+			if (Child->GetTypedOuter<UWidgetTree>() != Tree) return;
 			const FString Name = Child->GetName();
 			if (UBorder* Border = Cast<UBorder>(Child))
 			{
@@ -274,7 +303,7 @@ namespace PDInventoryUI
 			else if (UTextBlock* TextBlock = Cast<UTextBlock>(Child))
 			{
 				const bool bInButton = TextBlock->GetParent() && TextBlock->GetParent()->IsA<UButton>();
-				PaintText(*TextBlock, Theme, GetTextRole(Name, bInButton));
+				PaintText(*TextBlock, Theme, GetTextRole(Name, bInButton, bCompactText), bCompactText);
 			}
 		});
 	}
@@ -318,17 +347,17 @@ namespace PDInventoryUI
 		return Definition && Definition->MaxStackSize > 1 && Target.Quantity < Definition->MaxStackSize;
 	}
 
-	bool FitCellsToWidth(const float AvailableWidth, int32& OutColumns, float& OutCellSize)
+	bool FitCellsToWidth(const float AvailableWidth, int32& OutColumns, float& OutCellSize, const UObject* Context)
 	{
-		const UPDInventoryUISettings* Settings = GetDefault<UPDInventoryUISettings>();
+		const UPDInventoryPresentation& Presentation = GetPresentation(Context);
 		if (AvailableWidth <= 1.0f)
 		{
 			return false;
 		}
 		// 내림으로 고르면 칸이 많이 커질 수 있어 가장 가까운 칸 수를 쓴다.
-		const int32 Low = FMath::Max(Settings->GridColumns, 1);
-		const int32 High = FMath::Max(Settings->StashMaxColumns, Low);
-		OutColumns = FMath::Clamp(FMath::RoundToInt32(AvailableWidth / FMath::Max(Settings->CellSize, 1.0f)), Low, High);
+		const int32 Low = FMath::Max(Presentation.GridColumns, 1);
+		const int32 High = FMath::Max(Presentation.StashMaxColumns, Low);
+		OutColumns = FMath::Clamp(FMath::RoundToInt32(AvailableWidth / FMath::Max(Presentation.CellSize, 1.0f)), Low, High);
 		OutCellSize = AvailableWidth / OutColumns;
 		return true;
 	}
@@ -344,18 +373,32 @@ namespace PDInventoryUI
 		return FText::FromName(AmmoItemId.GetTagName());
 	}
 
-	FLinearColor GetItemColor(const UPDItemDefinition* Definition)
+	FLinearColor GetItemColor(const UPDItemDefinition* Definition, const UObject* Context)
 	{
 		const UPDInventoryUISettings* Settings = GetDefault<UPDInventoryUISettings>();
+		const UPDInventoryPresentation* Presentation = Context ? &GetPresentation(Context) : nullptr;
+		const bool bPalette = Presentation && Presentation->bUsePresentationPalette;
 		if (Definition && Definition->IsWeapon())
 		{
-			return Settings->WeaponColor;
+			return bPalette ? Presentation->ItemPalette.Weapon : Settings->WeaponColor;
 		}
 		if (Definition && Definition->FindTrait<UPDItemAmmoTrait>())
 		{
-			return Settings->AmmoColor;
+			return bPalette ? Presentation->ItemPalette.Ammo : Settings->AmmoColor;
 		}
-		return Settings->DefaultItemColor;
+		return bPalette ? Presentation->ItemPalette.Default : Settings->DefaultItemColor;
+	}
+
+	FLinearColor GetUnrevealedItemColor(const UObject* Context)
+	{
+		const auto& Presentation = GetPresentation(Context);
+		return Presentation.bUsePresentationPalette ? Presentation.ItemPalette.Unrevealed : GetDefault<UPDInventoryUISettings>()->UnrevealedItemColor;
+	}
+
+	FLinearColor GetRevealHighlightColor(const UObject* Context)
+	{
+		const auto& Presentation = GetPresentation(Context);
+		return Presentation.bUsePresentationPalette ? Presentation.ItemPalette.RevealHighlight : GetDefault<UPDInventoryUISettings>()->HighlightItemColor;
 	}
 
 	const UPDItemMagazineTrait* FindMagazine(const UPDItemDefinition* Definition)
@@ -432,6 +475,11 @@ namespace PDInventoryUI
 
 	FKey GetQuickslotKey(const int32 Quickslot, const UUserWidget* Context)
 	{
+		return GetQuickslotKeyForPlayer(Quickslot, Context ? Context->GetOwningLocalPlayer() : nullptr);
+	}
+
+	FKey GetQuickslotKeyForPlayer(const int32 Quickslot, const ULocalPlayer* Player)
+	{
 		// 퀵슬롯은 1·2번(장착칸) 다음인 3번 키부터다. 매핑을 못 읽으면 이 기본 키를 쓴다.
 		static const FKey DefaultKeys[UPDInventoryComponent::QuickslotCount] = { EKeys::Three, EKeys::Four, EKeys::Five, EKeys::Six };
 		if (Quickslot < 0 || Quickslot >= UPDInventoryComponent::QuickslotCount)
@@ -439,7 +487,6 @@ namespace PDInventoryUI
 			return EKeys::Invalid;
 		}
 
-		const ULocalPlayer* Player = Context ? Context->GetOwningLocalPlayer() : nullptr;
 		const UEnhancedInputLocalPlayerSubsystem* Input = Player ? Player->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>() : nullptr;
 		if (Input)
 		{
@@ -464,6 +511,12 @@ namespace PDInventoryUI
 	FText GetQuickslotKeyText(const int32 Quickslot, const UUserWidget* Context)
 	{
 		const FKey Key = GetQuickslotKey(Quickslot, Context);
+		return Key.IsValid() ? Key.GetDisplayName(false) : FText::AsNumber(Quickslot + 3);
+	}
+
+	FText GetQuickslotKeyTextForPlayer(const int32 Quickslot, const ULocalPlayer* Player)
+	{
+		const FKey Key = GetQuickslotKeyForPlayer(Quickslot, Player);
 		return Key.IsValid() ? Key.GetDisplayName(false) : FText::AsNumber(Quickslot + 3);
 	}
 

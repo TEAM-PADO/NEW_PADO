@@ -5,25 +5,35 @@
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
 #include "Components/Image.h"
-#include "Components/Overlay.h"
-#include "Components/OverlaySlot.h"
 #include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
 #include "Engine/Texture2D.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Widgets/SWidget.h"
 #include "PADO/Item/Definition/PDItemDefinition.h"
 #include "UI/Common/PDUITheme.h"
 #include "UI/Common/PDInputKeyWidget.h"
 #include "UI/Inventory/PDInventoryDragDropOperation.h"
 #include "UI/Inventory/PDInventoryScreenWidget.h"
-#include "UI/Inventory/PDInventoryUISettings.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
+#include "UI/Inventory/PDItemTooltipWidget.h"
+#include "UI/Inventory/PDItemPresentationData.h"
+
+void UPDInventoryItemWidget::NativePreConstruct()
+{
+	Super::NativePreConstruct();
+	// A declared base brush must not erase selection/hover already set before first construction.
+	if (bCapturedBackgroundBrush) RefreshBackground();
+}
 
 void UPDInventoryItemWidget::Setup(
 	UPDInventoryScreenWidget* InScreen,
 	const FPDItemInstance& InItem,
 	const int32 InSlotIndex,
-	const float InCellSize)
+	const float InCellSize, const bool bShowTooltip)
 {
+	ResetLootMotion();
+	AccentMotion.Reset(*this);
 	Screen = InScreen;
 	Item = InItem;
 	SlotIndex = InSlotIndex;
@@ -36,14 +46,16 @@ void UPDInventoryItemWidget::Setup(
 	SizeBox_Root->SetHeightOverride(InCellSize);
 	if (SizeBox_Icon)
 	{
-		SizeBox_Icon->SetWidthOverride(InCellSize);
-		SizeBox_Icon->SetHeightOverride(InCellSize);
+		// Reserve the top name and bottom information rows inside the same square.
+		SizeBox_Icon->SetWidthOverride(FMath::Max(1.f, InCellSize - 16.f));
+		SizeBox_Icon->SetHeightOverride(FMath::Max(1.f, InCellSize - 54.f));
 	}
 
 	const UPDItemDefinition* Definition = PDInventoryUI::FindDefinition(this, Item);
 
-	// 디자이너가 만든 브러시 모양은 두고 틴트만 바꾼다.
-	ItemColor = PDInventoryUI::GetItemColor(Definition);
+	CaptureAuthoredAppearance();
+	ItemColor = PDInventoryUI::GetPresentation(this).bUseItemTypeBackground
+		? PDInventoryUI::GetItemColor(Definition, this) : AuthoredBackgroundColor;
 	bSelected = false;
 	RefreshBackground();
 	SetQuickslot(INDEX_NONE, false);
@@ -61,6 +73,19 @@ void UPDInventoryItemWidget::Setup(
 	if (Text_Label)
 	{
 		Text_Label->SetText(PDInventoryUI::GetDisplayName(Definition, Item));
+		Text_Label->SetVisibility(ESlateVisibility::HitTestInvisible);
+	}
+	if (Text_Category)
+	{
+		Text_Category->SetText(PDItemPresentation::MakeCategory(Definition));
+		Text_Category->SetVisibility(ESlateVisibility::HitTestInvisible);
+	}
+	if (auto* CategoryIcon = Cast<UImage>(GetWidgetFromName(TEXT("Image_Category"))))
+	{
+		UTexture2D* Texture = PDItemPresentation::ResolveCategoryIcon(this, Definition);
+		if (Texture) CategoryIcon->SetBrushFromTexture(Texture);
+		CategoryIcon->SetVisibility(Texture ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+		CategoryIcon->SetToolTipText(PDItemPresentation::MakeCategory(Definition));
 	}
 
 	if (Text_Count)
@@ -69,58 +94,79 @@ void UPDInventoryItemWidget::Setup(
 		Text_Count->SetText(CornerText);
 		Text_Count->SetVisibility(CornerText.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 	}
+	if (!InScreen && bShowTooltip)
+	{
+		if (const auto TooltipClass = PDInventoryUI::GetPresentation(this).TooltipClass.LoadSynchronous())
+		{
+			if (auto* Info = CreateWidget<UPDItemTooltipWidget>(this, TooltipClass))
+			{
+				Info->Configure(Item, INDEX_NONE, false);
+				SetToolTip(Info);
+			}
+		}
+	}
+}
+
+void UPDInventoryItemWidget::SetupPreview(const FPDItemInstance& InItem, const FText& Name, UTexture2D* Icon, const float InCellSize)
+{
+	Setup(nullptr, InItem, INDEX_NONE, InCellSize, false);
+	if (Text_Label) Text_Label->SetText(Name);
+	if (Text_Count) Text_Count->SetVisibility(ESlateVisibility::Collapsed);
+	if (Icon) Image_Icon->SetBrushFromTexture(Icon);
+	Image_Icon->SetVisibility(Icon ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	SetToolTip(nullptr);
+	SetVisibility(ESlateVisibility::HitTestInvisible);
 }
 
 void UPDInventoryItemWidget::SetQuickslot(const int32 Quickslot, const bool bHeld)
 {
-	if (Quickslot == INDEX_NONE && !Text_Quickslot)
-	{
-		return;
-	}
-
-	EnsureQuickslotText();
-	if (!Text_Quickslot)
-	{
-		return;
-	}
-
-	Text_Quickslot->SetText(Quickslot == INDEX_NONE ? FText::GetEmpty() : PDInventoryUI::GetQuickslotKeyText(Quickslot, this));
-	Text_Quickslot->SetVisibility(ESlateVisibility::Collapsed);
-	if (!QuickslotKeyIcon)
-	{
-		if (UOverlay* Overlay = Cast<UOverlay>(SizeBox_Root->GetContent()))
-		{
-			QuickslotKeyIcon = WidgetTree->ConstructWidget<UPDInputKeyWidget>();
-			QuickslotKeyIcon->IconHeight = 22.f;
-			UOverlaySlot* KeySlot = Overlay->AddChildToOverlay(QuickslotKeyIcon);
-			KeySlot->SetHorizontalAlignment(HAlign_Right);
-			KeySlot->SetVerticalAlignment(VAlign_Top);
-			KeySlot->SetPadding(FMargin(3.f));
-		}
-	}
-	if (QuickslotKeyIcon)
-	{
-		QuickslotKeyIcon->SetKey(PDInventoryUI::GetQuickslotKey(Quickslot, this));
-		QuickslotKeyIcon->SetVisibility(Quickslot == INDEX_NONE ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
-	}
+	if (!Key_Quickslot) return;
+	Key_Quickslot->SetKey(PDInventoryUI::GetQuickslotKey(Quickslot, this));
+	Key_Quickslot->SetVisibility(Quickslot == INDEX_NONE ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 }
 
 void UPDInventoryItemWidget::SetSelected(const bool bInSelected)
 {
+	const bool bNewSelection = bInSelected && !bSelected;
 	bSelected = bInSelected;
 	RefreshBackground();
+	AccentMotion.SetTarget(*this, !bUnrevealed && (bSelected || IsHovered() || bPreviewHovered), bNewSelection && !bUnrevealed);
+}
+
+void UPDInventoryItemWidget::SetPreviewHovered(const bool bHovered)
+{
+	const bool bEntered = bHovered && !bPreviewHovered;
+	bPreviewHovered = bHovered;
+	RefreshBackground();
+	AccentMotion.SetTarget(*this, !bUnrevealed && (bSelected || bHovered), bEntered && !bUnrevealed);
+}
+
+void UPDInventoryItemWidget::NativeDestruct()
+{
+	ResetLootMotion();
+	AccentMotion.Reset(*this);
+	Super::NativeDestruct();
 }
 
 void UPDInventoryItemWidget::SetContainerState(const bool bInUnrevealed, const bool bInRevealing, const bool bHighlight)
 {
+	if (bUnrevealed && !bInUnrevealed)
+		Setup(Screen.Get(), Item, SlotIndex, SizeBox_Root->GetWidthOverride(), false);
+	ResetLootMotion();
 	bFromContainer = true;
 	bUnrevealed = bInUnrevealed;
+	bSearching = bUnrevealed && bInRevealing;
+	if (auto* Search = GetWidgetFromName(TEXT("Panel_Searching"))) Search->SetVisibility(bSearching ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	if (auto* Unknown = GetWidgetFromName(TEXT("Text_Unidentified"))) Unknown->SetVisibility(bUnrevealed && !bSearching ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 
-	const UPDInventoryUISettings* Settings = GetDefault<UPDInventoryUISettings>();
 	if (bUnrevealed)
 	{
+		AccentMotion.Reset(*this);
+		SetToolTip(nullptr);
+		if (UWidget* CategoryIcon = GetWidgetFromName(TEXT("Image_Category"))) CategoryIcon->SetVisibility(ESlateVisibility::Collapsed);
+		if (Text_Category) Text_Category->SetVisibility(ESlateVisibility::Collapsed);
 		// 정체를 모르면 이름·아이콘·수량을 모두 가린다.
-		ItemColor = Settings->UnrevealedItemColor;
+		ItemColor = PDInventoryUI::GetUnrevealedItemColor(this);
 		Image_Icon->SetVisibility(ESlateVisibility::Collapsed);
 		if (Text_Count)
 		{
@@ -133,9 +179,11 @@ void UPDInventoryItemWidget::SetContainerState(const bool bInUnrevealed, const b
 	}
 	else if (bHighlight)
 	{
-		ItemColor = FLinearColor::LerpUsingHSV(ItemColor, Settings->HighlightItemColor, 0.6f);
+		ItemColor = FLinearColor::LerpUsingHSV(ItemColor, PDInventoryUI::GetRevealHighlightColor(this),
+			PDInventoryUI::GetPresentation(this).RevealHighlightBlend);
 	}
 	RefreshBackground();
+	if (bSearching) { UpdateLootVisuals(FPlatformTime::Seconds()); EnsureLootMotionTimer(); }
 }
 
 void UPDInventoryItemWidget::SetStashState()
@@ -146,38 +194,40 @@ void UPDInventoryItemWidget::SetStashState()
 
 void UPDInventoryItemWidget::RefreshBackground()
 {
-	// 선택한 타일은 손에 든 칸과 같은 테마 강조색 쪽으로 밝힌다.
-	const FLinearColor SelectedColor = PDInventoryUI::GetTheme(this).Accent;
-	Border_Background->SetBrushColor(bSelected ? FLinearColor::LerpUsingHSV(ItemColor, SelectedColor, 0.5f) : ItemColor);
+	CaptureAuthoredAppearance();
+	const UPDUITheme& Theme = PDInventoryUI::GetTheme(this);
+	const UPDInventoryPresentation& Presentation = PDInventoryUI::GetPresentation(this);
+	const FLinearColor Selection = Presentation.bUseHSVSelectionTint
+		? FLinearColor::LerpUsingHSV(ItemColor, Theme.Accent, Presentation.SelectedTintBlend)
+		: FMath::Lerp(ItemColor, Theme.Accent, Presentation.SelectedTintBlend);
+	if (!Presentation.bShowItemOutlineStates)
+	{
+		Border_Background->SetBrushColor(bSelected ? Selection : ItemColor);
+		return;
+	}
+	FSlateBrush Brush = bApplyUITheme ? Border_Background->Background : AuthoredBackgroundBrush;
+	if (bApplyUITheme || bSelected || IsHovered() || bPreviewHovered)
+	{
+		// The authored material owns hover interpolation; preserve the regular frame beneath it.
+		const bool bStaticHover = bPreviewHovered || (!GetWidgetFromName(TEXT("FX_Interaction")) && IsHovered());
+		Brush.OutlineSettings.Width = bSelected || bStaticHover
+			? Presentation.ItemStateOutlineWidth : Presentation.ItemBaseOutlineWidth;
+		Brush.OutlineSettings.Color = bSelected ? Theme.Accent : bStaticHover ? Theme.Foreground : Theme.Line;
+	}
+	Border_Background->SetBrush(Brush);
+	Border_Background->SetBrushColor(bSelected ? Selection : ItemColor);
 }
 
-void UPDInventoryItemWidget::EnsureQuickslotText()
+void UPDInventoryItemWidget::CaptureAuthoredAppearance()
 {
-	if (Text_Quickslot || !WidgetTree)
-	{
-		return;
-	}
-
-	// WBP에 번호 칸이 없으면 수량 글자를 본떠 오른쪽 위에 만든다.
-	UOverlay* Overlay = Cast<UOverlay>(SizeBox_Root->GetContent());
-	if (!Overlay)
-	{
-		return;
-	}
-
-	Text_Quickslot = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("Text_QuickslotRuntime"));
-	if (Text_Count)
-	{
-		Text_Quickslot->SetFont(Text_Count->GetFont());
-		Text_Quickslot->SetShadowColorAndOpacity(Text_Count->GetShadowColorAndOpacity());
-		Text_Quickslot->SetShadowOffset(Text_Count->GetShadowOffset());
-	}
-	if (UOverlaySlot* QuickslotSlot = Overlay->AddChildToOverlay(Text_Quickslot))
-	{
-		QuickslotSlot->SetHorizontalAlignment(HAlign_Right);
-		QuickslotSlot->SetVerticalAlignment(VAlign_Top);
-		QuickslotSlot->SetPadding(FMargin(0.0f, 2.0f, 3.0f, 0.0f));
-	}
+	if (bCapturedBackgroundBrush) return;
+	// Preview widgets may not receive OnInitialized without a player context.
+	PDInventoryUI::GetPresentation(this).ApplyAppearance(*this);
+	AuthoredBackgroundBrush = Border_Background->Background;
+	AuthoredBackgroundColor = Border_Background->GetBrushColor();
+	AuthoredIconScale = Image_Icon->GetRenderTransform().Scale;
+	AuthoredIconOpacity = Image_Icon->GetRenderOpacity();
+	bCapturedBackgroundBrush = true;
 }
 
 void UPDInventoryItemWidget::MakeHitTestInvisibleRecursive()
@@ -296,6 +346,8 @@ void UPDInventoryItemWidget::NativeOnDragDetected(
 void UPDInventoryItemWidget::NativeOnMouseEnter(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
 {
 	Super::NativeOnMouseEnter(InGeometry, InMouseEvent);
+	RefreshBackground();
+	AccentMotion.SetTarget(*this, !bUnrevealed, !bUnrevealed);
 
 	if (UPDInventoryScreenWidget* OwnerScreen = Screen.Get(); OwnerScreen && !bUnrevealed)
 	{
@@ -306,10 +358,100 @@ void UPDInventoryItemWidget::NativeOnMouseEnter(const FGeometry& InGeometry, con
 void UPDInventoryItemWidget::NativeOnMouseLeave(const FPointerEvent& InMouseEvent)
 {
 	Super::NativeOnMouseLeave(InMouseEvent);
+	RefreshBackground();
+	AccentMotion.SetTarget(*this, bSelected && !bUnrevealed, false);
 
 	if (UPDInventoryScreenWidget* OwnerScreen = Screen.Get())
 	{
 		OwnerScreen->HideTooltip();
+	}
+}
+
+void UPDInventoryItemWidget::NativeConstruct()
+{
+	Super::NativeConstruct();
+	UpdateLootVisuals(FPlatformTime::Seconds());
+	EnsureLootMotionTimer();
+}
+
+void UPDInventoryItemWidget::ResetLootMotion()
+{
+	if (auto Handle = LootMotionTimer.Pin())
+		if (auto Slate = GetCachedWidget()) Slate->UnRegisterActiveTimer(Handle.ToSharedRef());
+	LootMotionTimer.Reset();
+	bSearching = false;
+	DiscoveryStartedAt = -1.;
+	for (const FName Name : {FName(TEXT("FX_Discovery")), FName(TEXT("Panel_Searching")), FName(TEXT("Text_Unidentified"))})
+		if (auto* Part = GetWidgetFromName(Name)) Part->SetVisibility(ESlateVisibility::Collapsed);
+	if (bCapturedBackgroundBrush && Image_Icon)
+	{
+		Image_Icon->SetRenderOpacity(AuthoredIconOpacity);
+		Image_Icon->SetRenderScale(AuthoredIconScale);
+	}
+}
+
+void UPDInventoryItemWidget::PlayDiscovery(const double StartedAt, const FLinearColor ColorOverride)
+{
+	if (bUnrevealed || !bFromContainer || bStashTile) return;
+	DiscoveryStartedAt = StartedAt;
+	ActiveDiscoveryColor = ColorOverride.A > 0.f ? ColorOverride : DiscoveryColor;
+	UpdateLootVisuals(FPlatformTime::Seconds());
+	EnsureLootMotionTimer();
+}
+
+void UPDInventoryItemWidget::EnsureLootMotionTimer()
+{
+	if ((!bSearching && DiscoveryStartedAt < 0.) || LootMotionTimer.IsValid()) return;
+	if (auto Slate = GetCachedWidget())
+	{
+		TWeakObjectPtr<UPDInventoryItemWidget> WeakThis(this);
+		LootMotionTimer = Slate->RegisterActiveTimer(0.f, FWidgetActiveTimerDelegate::CreateLambda(
+			[WeakThis](double, float)
+			{
+				auto* Tile = WeakThis.Get();
+				if (!Tile) return EActiveTimerReturnType::Stop;
+				Tile->UpdateLootVisuals(FPlatformTime::Seconds());
+				return Tile->bSearching || Tile->DiscoveryStartedAt >= 0.
+					? EActiveTimerReturnType::Continue : EActiveTimerReturnType::Stop;
+			}));
+	}
+}
+
+void UPDInventoryItemWidget::UpdateLootVisuals(const double Now)
+{
+	if (bSearching)
+	{
+		if (auto* Glyph = GetWidgetFromName(TEXT("Panel_Searching")))
+		{
+			// Absolute UI time keeps the motion continuous when another loot row refreshes.
+			const float Angle = float(FMath::Fmod(Now, 1.2) * (2. * PI / 1.2));
+			Glyph->SetRenderTranslation(FVector2D(FMath::Sin(Angle) * 2.f, FMath::Cos(Angle) * 1.5f));
+			Glyph->SetRenderOpacity(.78f + .22f * FMath::Square(FMath::Sin(Angle)));
+		}
+	}
+	if (DiscoveryStartedAt < 0.) return;
+	const float Phase = FMath::Clamp(float((Now - DiscoveryStartedAt) / FMath::Max(.05f, DiscoverySeconds)), 0.f, 1.f);
+	auto* Image = Cast<UImage>(GetWidgetFromName(TEXT("FX_Discovery")));
+	if (Phase >= 1.f)
+	{
+		DiscoveryStartedAt = -1.;
+		if (Image) Image->SetVisibility(ESlateVisibility::Collapsed);
+		Image_Icon->SetRenderOpacity(AuthoredIconOpacity);
+		Image_Icon->SetRenderScale(AuthoredIconScale);
+		return;
+	}
+	const float Appear = FMath::SmoothStep(0.f, 1.f, FMath::Clamp(Phase / .28f, 0.f, 1.f));
+	Image_Icon->SetRenderOpacity(AuthoredIconOpacity * FMath::Lerp(.2f, 1.f, Appear));
+	Image_Icon->SetRenderScale(AuthoredIconScale * FMath::Lerp(.9f, 1.f, Appear));
+	if (Image)
+	{
+		Image->SetVisibility(ESlateVisibility::HitTestInvisible);
+		if (auto* Material = Image->GetDynamicMaterial())
+		{
+			Material->SetScalarParameterValue(TEXT("Phase"), Phase);
+			Material->SetScalarParameterValue(TEXT("Strength"), DiscoveryStrength);
+			Material->SetVectorParameterValue(TEXT("Accent"), ActiveDiscoveryColor);
+		}
 	}
 }
 

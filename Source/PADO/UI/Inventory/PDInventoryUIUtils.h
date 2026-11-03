@@ -11,15 +11,19 @@ class UTextBlock;
 class UObject;
 class UUserWidget;
 class UWidget;
+class ULocalPlayer;
 class UPDInventoryComponent;
 class UPDItemDefinition;
 class UPDItemMagazineTrait;
 class UPDUITheme;
+class UPDInventoryPresentation;
 struct FPDItemInstance;
 
 /** 인벤토리 화면 위젯들이 같이 쓰는 표시 규칙이다. 클라이언트에서만 쓴다. */
 namespace PDInventoryUI
 {
+	/** 명시한 표시 설정만 상속한다. 폴더 이름이나 특정 화면 클래스 이름으로 추측하지 않는다. */
+	const UPDInventoryPresentation& GetPresentation(const UObject* Object);
 	/** 인벤토리 문구 String Table(ST_Inventory)의 경로다. */
 	extern const TCHAR* const TextTableId;
 
@@ -30,7 +34,7 @@ namespace PDInventoryUI
 	FText MakeBagTitle(const UPDInventoryComponent& Inventory);
 
 	/** 격자 한 칸 안에서 실제 배경·아이템·장비가 차지하는 공통 정사각형 크기다. */
-	float GetSlotPaintSize(float CellSize);
+	float GetSlotPaintSize(float CellSize, const UObject* Context);
 
 	/** 현재 휴대 무게와 한도다. */
 	FText MakeWeightText(const UPDInventoryComponent& Inventory);
@@ -57,7 +61,7 @@ namespace PDInventoryUI
 	FLinearColor GetDropColor(const UPDUITheme& Theme, bool bValid, bool bTranslucent = false);
 
 	/**
-	 * 인벤토리 부품의 고정 색·글꼴을 테마로 칠한다. 위젯 이름으로 역할을 정한다.
+	 * Apply UI Theme을 켠 인벤토리 화면·부품만 고정 색·글꼴을 테마로 칠한다. 위젯 이름으로 역할을 정한다.
 	 *   Border_ScreenDim: 화면 어둡게 / Border_Header·Border_Label: 제목 줄 / Border_Body·Border_SlotBody·Panel_Content·Panel_Sections: 본문
 	 *   Border_Cell: 빈 칸 / Panel_Menu·Border_Tooltip: 메뉴·툴팁 상자 / Button: 올림·누름 강조색
 	 *   Text_PanelTitle: 제목 / Text_SectionName·Text_SlotName·Text_Desc·Text_Stats: 작은 보조 글자 / Text_Status: 강조 글자
@@ -81,7 +85,7 @@ namespace PDInventoryUI
 	 * 너비를 빈틈없이 채우는 칸 수와 칸 크기다. 칸 크기가 설정값(CellSize)에 가장 가까운 칸 수를 고르고
 	 * (GridColumns~StashMaxColumns), 남는 몇 픽셀은 칸에 고르게 나눈다. NPC 창의 가방·판매 칸이 같이 쓴다.
 	 */
-	bool FitCellsToWidth(float AvailableWidth, int32& OutColumns, float& OutCellSize);
+	bool FitCellsToWidth(float AvailableWidth, int32& OutColumns, float& OutCellSize, const UObject* Context);
 
 	/** Source를 Target 묶음에 더 합칠 수 있는가. 같은 종류이고 Target이 아직 차지 않아야 한다. */
 	bool CanMergeStacks(const UObject* WorldContext, const FPDItemInstance& Source, const FPDItemInstance& Target);
@@ -90,7 +94,9 @@ namespace PDInventoryUI
 	FText GetAmmoDisplayName(const UObject* WorldContext, const FGameplayTag& AmmoItemId);
 
 	/** 타일 배경색이다. 무기·탄약·그 밖의 아이템으로 나눈다. */
-	FLinearColor GetItemColor(const UPDItemDefinition* Definition);
+	FLinearColor GetItemColor(const UPDItemDefinition* Definition, const UObject* Context = nullptr);
+	FLinearColor GetUnrevealedItemColor(const UObject* Context);
+	FLinearColor GetRevealHighlightColor(const UObject* Context);
 
 	/** 탄창이 있는 무기면 그 설정이다. */
 	const UPDItemMagazineTrait* FindMagazine(const UPDItemDefinition* Definition);
@@ -109,6 +115,9 @@ namespace PDInventoryUI
 
 	/** 퀵슬롯 번호(0~3)에 지금 매핑된 키다. Context의 플레이어 매핑을 못 읽으면 기본 키(3~6)다. */
 	FKey GetQuickslotKey(int32 Quickslot, const UUserWidget* Context);
+	/** The same mapped key for presentation models that do not own a widget. */
+	FKey GetQuickslotKeyForPlayer(int32 Quickslot, const ULocalPlayer* Player);
+	FText GetQuickslotKeyTextForPlayer(int32 Quickslot, const ULocalPlayer* Player);
 
 	/** 퀵슬롯 번호(0~3)가 쓰는 키 이름이다. Context가 없으면 기본 키 숫자(3~6)다. */
 	FText GetQuickslotKeyText(int32 Quickslot, const UUserWidget* Context = nullptr);

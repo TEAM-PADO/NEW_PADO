@@ -7,6 +7,22 @@
 class APlayerState;
 class UTexture2D;
 
+/** 승인한 HUD의 공통 색이다. 메뉴 테마의 이전 색을 바꾸지 않고 HUD부터 적용한다. */
+USTRUCT(BlueprintType)
+struct FPDRaidHUDPresentation
+{
+	GENERATED_BODY()
+	/** Tools/UI/ui_design_rules.json의 Linear RGBA 값. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite) FLinearColor Foreground = FLinearColor(.8714f, .8879f, .9047f, 1.f);
+	UPROPERTY(EditAnywhere, BlueprintReadWrite) FLinearColor Muted = FLinearColor(.552f, .6105f, .6584f, 1.f);
+	UPROPERTY(EditAnywhere, BlueprintReadWrite) FLinearColor Accent = FLinearColor(1.f, .3278f, .0561f, 1.f);
+	UPROPERTY(EditAnywhere, BlueprintReadWrite) FLinearColor Negative = FLinearColor(.8879f, .2582f, .2232f, 1.f);
+	UPROPERTY(EditAnywhere, BlueprintReadWrite) FLinearColor Positive = FLinearColor(.2384f, .5647f, .3231f, 1.f);
+	UPROPERTY(EditAnywhere, BlueprintReadWrite) FLinearColor Surface = FLinearColor(.0437f, .0578f, .0723f, 1.f);
+	/** 탄종·탈출구 등 사용자가 펼친 목록에만 쓰는 불투명 읽기 면이다. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite) FLinearColor Tooltip = FLinearColor(.0296f, .0409f, .0529f, 1.f);
+};
+
 UENUM(BlueprintType)
 enum class EPDRaidHUDMemberStatus : uint8
 {

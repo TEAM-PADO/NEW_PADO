@@ -11,8 +11,10 @@ class UPDButtonBase;
 class UVerticalBox;
 class UEditableTextBox;
 class UCommonTextBlock;
+class UWidgetSwitcher;
+class UImage;
 
-/** Default frontend composition. Override WBP events/layout without changing request handling. */
+/** WBP_FrontEnd owns the six pages and row prototype. This class connects state and requests. */
 UCLASS(Blueprintable)
 class PADO_API UPDFrontEndWidget : public UPDActivatableWidget
 {
@@ -20,7 +22,8 @@ class PADO_API UPDFrontEndWidget : public UPDActivatableWidget
 public:
 	UPDFrontEndWidget(const FObjectInitializer& Initializer);
 	UPROPERTY(EditDefaultsOnly, Category="PADO|FrontEnd") TSubclassOf<UPDFrontEndViewModel> ViewModelClass;
-	UPROPERTY(EditDefaultsOnly, Category="PADO|FrontEnd") TSubclassOf<UPDButtonBase> ButtonClass;
+	/** Compatibility property; authored buttons and SessionRowTemplate now select their own class/style. */
+	UPROPERTY(EditDefaultsOnly, AdvancedDisplay, Category="PADO|FrontEnd") TSubclassOf<UPDButtonBase> ButtonClass;
 	UPROPERTY(EditDefaultsOnly, Category="PADO|FrontEnd") TSubclassOf<UCommonActivatableWidget> SettingsClass;
 	UPROPERTY(BlueprintReadOnly, Transient, Category="PADO|FrontEnd") TObjectPtr<UPDFrontEndViewModel> ViewModel;
 	UFUNCTION(BlueprintCallable) void ShowMainMenu();
@@ -42,26 +45,48 @@ protected:
 private:
 	friend class FPDFrontEndMenuSelectionTest;
 	friend class FPDFrontEndSessionSearchTest;
+	friend class FPDFrontEndAuthoredViewTest;
 	void Render();
 	void HandleStateChanged(UObject*, UE::FieldNotification::FFieldId);
-	UPDButtonBase* AddButton(UVerticalBox* Parent, FText Label, TFunction<void()> Action, bool bEnabled=true);
-	UCommonTextBlock* AddText(UVerticalBox* Parent, FText Label, bool bTitle=false);
-	UEditableTextBox* AddInput(UVerticalBox* Parent, const TCHAR* LabelKey, bool bPassword=false);
+	void BindControls();
+	void BindButton(FName Name, TFunction<void()> Action);
+	UPDButtonBase* FindButton(FName Name) const;
+	void SetButtonEnabled(FName Name, bool bEnabled);
+	void ClearPasswords();
 	void Submit(EPDFrontEndOperation Operation);
 	void ConfirmDelete();
 	/** 삭제 확인창이다. 첫 창을 확인하면 모든 데이터가 사라진다는 마지막 경고창을 띄우고, 그것까지 확인해야 삭제한다. */
 	void ShowDeleteDialog(int32 DeleteIndex, bool bFinalWarning);
 	void OpenSettings();
 	void Query(EPDFrontEndOperation Operation);
-	UPROPERTY(Transient) TObjectPtr<UVerticalBox> Content;
-	UPROPERTY(Transient) TObjectPtr<UVerticalBox> StatusArea;
-	UPROPERTY(Transient) TObjectPtr<class UBorder> WindowBorder;
-	UPROPERTY(Transient) TObjectPtr<class USizeBox> WindowSize;
+	UPROPERTY(meta=(BindWidget)) TObjectPtr<UWidgetSwitcher> Switcher_Pages;
+	UPROPERTY(meta=(BindWidget)) TObjectPtr<UImage> Image_Background;
+	UPROPERTY(meta=(BindWidget)) TObjectPtr<UImage> Image_InGameDim;
+	UPROPERTY(meta=(BindWidget)) TObjectPtr<UWidget> Panel_SlotDetails;
+	UPROPERTY(meta=(BindWidget)) TObjectPtr<UWidget> Panel_SlotOccupied;
+	UPROPERTY(meta=(BindWidget)) TObjectPtr<UWidget> Panel_SlotEmpty;
+	UPROPERTY(meta=(BindWidget)) TObjectPtr<UCommonTextBlock> Text_SlotTitle;
+	UPROPERTY(meta=(BindWidget)) TObjectPtr<UCommonTextBlock> Text_SlotDescription;
+	UPROPERTY(meta=(BindWidget)) TObjectPtr<UCommonTextBlock> Text_SlotLastSaved;
+	UPROPERTY(meta=(BindWidget)) TObjectPtr<UWidget> Panel_MultiActions;
+	UPROPERTY(meta=(BindWidget)) TObjectPtr<UWidget> Panel_PendingJoin;
+	UPROPERTY(meta=(BindWidget)) TObjectPtr<UWidget> Panel_CreatePassword;
+	UPROPERTY(meta=(BindWidget)) TObjectPtr<UWidget> Panel_JoinNormal;
+	UPROPERTY(meta=(BindWidget)) TObjectPtr<UWidget> Panel_JoinRecovery;
+	UPROPERTY(meta=(BindWidget)) TObjectPtr<UCommonTextBlock> Text_SessionEmpty;
+	/** Hidden under Panel_Prototypes. Repeated rows copy its class, properties and slot. */
+	UPROPERTY(meta=(BindWidget)) TObjectPtr<UPDButtonBase> SessionRowTemplate;
+	UPROPERTY(meta=(BindWidget)) TObjectPtr<UEditableTextBox> CreatePassword;
+	UPROPERTY(meta=(BindWidget)) TObjectPtr<UEditableTextBox> JoinPassword;
 	UPROPERTY(Transient) TObjectPtr<UPDButtonBase> FocusButton;
-	UPROPERTY(Transient) TObjectPtr<UEditableTextBox> RoomName;
+	UPROPERTY(meta=(BindWidget)) TObjectPtr<UEditableTextBox> RoomName;
 	UPROPERTY(Transient) TObjectPtr<UEditableTextBox> Password;
-	UPROPERTY(Transient) TObjectPtr<UEditableTextBox> SessionSearch;
-	UPROPERTY(Transient) TObjectPtr<UVerticalBox> SessionResults;
+	UPROPERTY(meta=(BindWidget)) TObjectPtr<UEditableTextBox> SessionSearch;
+	UPROPERTY(meta=(BindWidget)) TObjectPtr<UVerticalBox> SessionResults;
+	UPROPERTY(Transient) TArray<TObjectPtr<UPDButtonBase>> BoundButtons;
+	bool bControlsBound = false;
+	FName RenderedPage;
+	bool bRenderedCleanup = false;
 	FString DraftSessionSearch;
 	UFUNCTION() void HandleSessionSearchChanged(const FText& Text);
 	UFUNCTION() void HandleSessionSearchCommitted(const FText& Text, ETextCommit::Type CommitMethod);

@@ -3,6 +3,8 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Styling/SlateBrush.h"
+#include "UI/Common/PDUIAccentMotion.h"
 #include "UI/Inventory/PDInventoryPartWidget.h"
 #include "PADO/Item/Struct/PDItemInstance.h"
 #include "PDInventoryItemWidget.generated.h"
@@ -14,6 +16,7 @@ class USizeBox;
 class UTextBlock;
 class UPDInventoryScreenWidget;
 class UDragDropOperation;
+class UTexture2D;
 
 /** 인벤토리 화면 없이 쓰는 타일(NPC 창 등)의 끌기다. 끌기 작업을 만들어 돌려준다. */
 DECLARE_DELEGATE_RetVal_TwoParams(UDragDropOperation*, FPDItemTileDrag, const FPDItemInstance& /*Item*/, int32 /*SlotIndex*/);
@@ -25,11 +28,12 @@ DECLARE_DELEGATE_TwoParams(FPDItemTileAction, const FPDItemInstance& /*Item*/, i
  * 왼쪽 버튼으로 끌고, 오른쪽 버튼으로 메뉴를 열고, 올려 두면 정보를 보여 준다.
  *
  *   SizeBox_Root      (SizeBox, 필수) : WBP의 루트다. C++가 칸 크기를 넣는다
- *   Border_Background (Border, 필수)  : 배경. C++는 종류 색으로 틴트만 바꾼다
+ *   Border_Background (Border, 필수)  : 배경. 기본 틴트는 표시 설정의 종류 팔레트 또는 WBP에서 선택한다
  *   Image_Icon        (Image, 필수)   : 아이콘. 정의에 아이콘이 없으면 숨는다
  *   SizeBox_Icon      (SizeBox, 선택) : 아이콘 크기 상자. C++가 칸 크기를 넣는다
  *   Text_Label        (TextBlock, 선택) : 이름
  *   Text_Count        (TextBlock, 선택) : 오른쪽 아래 숫자. 쌓인 수량 또는 무기 장전 탄이다
+ *   Key_Quickslot     (PDInputKeyWidget, 필수) : 키 아이콘. 크기·위치·여백은 WBP에서 정한다
  */
 UCLASS(Abstract, Blueprintable)
 class PADO_API UPDInventoryItemWidget : public UPDInventoryPartWidget
@@ -38,7 +42,10 @@ class PADO_API UPDInventoryItemWidget : public UPDInventoryPartWidget
 
 public:
 	/** 슬롯의 아이템을 그린다. 끄는 모양으로 쓸 때는 Screen이 없어도 된다. */
-	void Setup(UPDInventoryScreenWidget* InScreen, const FPDItemInstance& InItem, int32 InSlotIndex, float InCellSize);
+	void Setup(UPDInventoryScreenWidget* InScreen, const FPDItemInstance& InItem, int32 InSlotIndex, float InCellSize, bool bShowTooltip = true);
+	/** Same square tile in a shop button; price and input belong to the outer control. */
+	void SetupPreview(const FPDItemInstance& InItem, const FText& Name, UTexture2D* Icon, float InCellSize);
+	void SetPreviewHovered(bool bHovered);
 
 	/** 끄는 동안 커서를 따라가는 모양은 아래 칸의 입력을 가리지 않아야 한다. */
 	void MakeHitTestInvisibleRecursive();
@@ -54,6 +61,8 @@ public:
 	 * 확인 중이면 그렇게 표시한다. 드러난 좋은 아이템은 강조 색으로 칠한다.
 	 */
 	void SetContainerState(bool bInUnrevealed, bool bInRevealing, bool bHighlight);
+	/** Continue a UI-only discovery from its original real-time timestamp after grid rebuilding. */
+	void PlayDiscovery(double StartedAt, FLinearColor ColorOverride = FLinearColor::Transparent);
 
 	/** 창고 컬럼의 타일로 쓴다. 내 물건이라 다 보이고, 끌기·더블클릭과 우클릭 나누기가 된다. */
 	void SetStashState();
@@ -69,6 +78,9 @@ public:
 	FPDItemTileAction OnExternalClick;
 
 protected:
+	virtual void NativeConstruct() override;
+	virtual void NativePreConstruct() override;
+	virtual void NativeDestruct() override;
 	virtual FReply NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
 	virtual FReply NativeOnMouseButtonDoubleClick(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
 	virtual void NativeOnDragDetected(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent, UDragDropOperation*& OutOperation) override;
@@ -91,19 +103,44 @@ protected:
 	TObjectPtr<UTextBlock> Text_Label;
 
 	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> Text_Category;
+
+	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UTextBlock> Text_Count;
 
-	/** 선택 요소다. 오른쪽 위 퀵슬롯 번호다. 없으면 C++가 Text_Count 모양을 본떠 만든다. */
-	UPROPERTY(meta = (BindWidgetOptional))
-	TObjectPtr<UTextBlock> Text_Quickslot;
+	UPROPERTY(meta = (BindWidget))
+	TObjectPtr<UPDInputKeyWidget> Key_Quickslot;
+
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|Inventory|Discovery", meta = (ClampMin = "0.05", ClampMax = "2"))
+	float DiscoverySeconds = .65f;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|Inventory|Discovery", meta = (ClampMin = "0", ClampMax = "3"))
+	float DiscoveryStrength = 1.f;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|Inventory|Discovery")
+	FLinearColor DiscoveryColor = FLinearColor::FromSRGBColor(FColor(168, 218, 220));
 
 private:
-	UPROPERTY(Transient) TObjectPtr<UPDInputKeyWidget> QuickslotKeyIcon;
-	void EnsureQuickslotText();
+	void CaptureAuthoredAppearance();
 	void RefreshBackground();
+	FPDUIAccentMotion AccentMotion;
+	friend class FPDInteractionDetailsTest;
+	friend class FPDLootPresentationTest;
+	void EnsureLootMotionTimer();
+	void UpdateLootVisuals(double Now);
+	void ResetLootMotion();
+	TWeakPtr<FActiveTimerHandle> LootMotionTimer;
+	double DiscoveryStartedAt = -1.;
+	bool bSearching = false;
+	FLinearColor ActiveDiscoveryColor;
+	FVector2D AuthoredIconScale = FVector2D(1.f);
+	float AuthoredIconOpacity = 1.f;
 
 	FLinearColor ItemColor = FLinearColor::White;
+	UPROPERTY(Transient)
+	FSlateBrush AuthoredBackgroundBrush;
+	FLinearColor AuthoredBackgroundColor = FLinearColor::White;
+	bool bCapturedBackgroundBrush = false;
 	bool bSelected = false;
+	bool bPreviewHovered = false;
 
 	/** 외부 컬럼(상자·시체·창고)의 타일이다. */
 	bool bFromContainer = false;

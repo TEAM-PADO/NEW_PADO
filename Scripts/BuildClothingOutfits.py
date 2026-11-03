@@ -20,6 +20,7 @@ the character gets it unchanged and other bodies are resized from the nearest si
 
   prepare_fit(item)  starting mesh for hand finishing (refuses to overwrite edits)
   relieve(item)      push that mesh out where the body pokes through (before hand finishing)
+  fit_direct(item)   same Fitted mesh, without an Outfit, for DIRECT_FIT garments (refuses to overwrite edits)
   build(item)        Cloth Assets -> Outfit (vendor-body size + hand-fitted sizes) -> wardrobe item
   schedule(item)     build after the current tick (long Dataflow evaluation)
   wear(character)   add ROOT as a wardrobe section, add the wardrobe items to the
@@ -53,16 +54,30 @@ CLOTHING = {
     'Pants_Cargo': VENDOR + 'Pants_Modules/Pants_Cargo/SKM_F_Pants_Cargo_Bege',
     'Shirt_Combat': VENDOR_MALE + 'Cloth/Shirt_Combat/SKM_Shirt_Combat_CamoDark',
     'Pants_InBoots': VENDOR_MALE + 'Pants/Pants_InBoots_Knees/SKM_Pants_InBoots_CamoDark',
+    'Shirt_Combat_F': VENDOR + 'Clothes_Modules/Shirt_Combat/SKM_F_Shirt_Combat_Bege',
+    'Gloves_Tactical': VENDOR + 'Arms_Modules/F_Arms_Gloves_Tactical/SKM_F_Arms_Gloves_Tactical_bege',
+    'Balaclava_Mouth': VENDOR + 'Face_Modules/Balaclava_Mouth/SKM_F_Balaclava_Mouth_Bege',
 }
 # Size name of the vendor body each garment was authored on (E['SOURCE_BODIES']).
 SOURCE_SIZE = {'Shirt_Combat': 'QuantumMale', 'Pants_InBoots': 'QuantumMale'}
+# Garments the Outfit route cannot place, because the source size is not the vendor body
+# there: the MetaHuman hands differ from the vendor hands, and Quantum keeps the PADO face.
+# Each entry is the FitEquipmentToBody function, its arguments and the relieve arguments
+# for what still pokes through afterwards, or None (see fit_direct).
+DIRECT_FIT = {
+    'Gloves_Tactical': ('fit', {'move': 'bones', 'contact_max': 2.0, 'rest_radius': 0.6, 'sigma': 0.8,
+                                'flexible_min_diagonal': 0.0, 'blend_radius': 1.0},
+                        {'clearance': 0.2, 'radius': 1.2}),
+    'Balaclava_Mouth': ('fit_helmet', {'strap_below': 1000.0}, None),
+}
 # Garments each character wears.
 WORN = {
     '/Game/PADO/MHC/Echo/MHC_Echo': ('Tshirt_Tucked', 'Pants_Cargo'),
     '/Game/PADO/MHC/Frigate/MHC_Frigate': ('Shirt_Combat', 'Pants_InBoots'),
 }
 # Labels under the thumbnails in the wardrobe panel.
-THUMBNAIL_NAMES = {'Tshirt_Tucked': '티셔츠', 'Pants_Cargo': '카고 바지', 'Shirt_Combat': '전투 셔츠', 'Pants_InBoots': '부츠인 바지'}
+THUMBNAIL_NAMES = {'Tshirt_Tucked': '티셔츠', 'Pants_Cargo': '카고 바지', 'Shirt_Combat': '전투 셔츠', 'Pants_InBoots': '부츠인 바지',
+                   'Shirt_Combat_F': '전투 셔츠(여)'}
 
 
 def wardrobe_item_path(item):
@@ -125,7 +140,7 @@ def prepare_fit(item, size='Echo', overwrite=False):
     return mesh_path
 
 
-def relieve(item, size='Frigate', clearance=0.4, radius=4.0, passes=3):
+def relieve(item, size='Frigate', clearance=0.4, radius=4.0, passes=3, under=None):
     """Push a character-size garment out of the character's body, before hand finishing.
 
     Every garment vertex closer than clearance to the skin (or inside it) needs a push
@@ -133,6 +148,10 @@ def relieve(item, size='Frigate', clearance=0.4, radius=4.0, passes=3):
     radius, faded with distance, so both layers of the cloth and the area around a poke
     move together as a smooth bulge instead of single vertices. Skin weights, UVs and
     vertex order stay as they are; only positions change.
+
+    under: the item worn over part of this garment (a tucked hem under the pants).
+    Vertices inside that item need no push: they are hidden there, and pushing them out
+    of the body would push them through the outer garment.
     """
     mesh_path = fitted_path(item, size)
     asset = E['require'](unreal.load_asset(mesh_path), 'Run prepare_fit first: ' + mesh_path)
@@ -140,13 +159,14 @@ def relieve(item, size='Frigate', clearance=0.4, radius=4.0, passes=3):
     dm = F['load_mesh'](asset)
     gp = F['positions'](dm)
     report = {'item': item, 'size': size, 'mesh': mesh_path, 'vertices': len(gp), 'passes': []}
+    over = F['Body'](unreal.load_asset(fitted_path(under, size))) if under else None
     for _ in range(passes):
         normals, need = [], {}
         for i, g in enumerate(gp):
             pb, nb = F['surface_point'](body, *F['nearest'](body, g))
             normals.append(nb)
             gap = (g - pb).dot(nb)
-            if gap < clearance:
+            if gap < clearance and not (over and skin_gap(over, g) < 0.0):
                 need[i] = clearance - gap
         if not need:
             break
@@ -189,6 +209,26 @@ def skin_gap(body, point):
     """Distance from the skin along its normal; negative inside the body."""
     pb, nb = F['surface_point'](body, *F['nearest'](body, point))
     return (point - pb).dot(nb)
+
+
+def fit_direct(item, size='Echo', overwrite=False):
+    """Fit a DIRECT_FIT garment straight onto the character's assembled meshes as its Fitted mesh.
+
+    Refuses to replace an existing mesh, which may hold hand edits.
+    """
+    mesh_path = fitted_path(item, size)
+    E['require'](overwrite or not unreal.EditorAssetLibrary.does_asset_exist(mesh_path),
+                 mesh_path + ' exists and may hold hand edits; pass overwrite=True to replace it')
+    route, arguments, relief = DIRECT_FIT[item]
+    folder = '/Game/PADO/MHC/%s/' % size
+    targets = {'target_body': folder + 'Body/SKM_MHC_%s_BodyMesh' % size}
+    if route == 'fit_helmet':
+        targets['target_face'] = folder + 'Face/SKM_MHC_%s_FaceMesh' % size
+    result = F[route](CLOTHING[item], save=True, output_path=fitted_folder(size), name=mesh_path.rsplit('/', 1)[1], **targets, **arguments)
+    if relief:
+        result['relieve'] = relieve(item, size=size, **relief)
+    E['report']('Clothing_fit_' + item, result)
+    return result
 
 
 def build(item):

@@ -2,21 +2,15 @@
 
 #include "UI/Raid/PDRaidLoadingWidget.h"
 
-#include "Blueprint/WidgetTree.h"
+#include "UI/Common/PDUIAuthoredLayout.h"
 #include "Character/PDPlayerController.h"
 #include "CommonTextBlock.h"
-#include "Components/Border.h"
-#include "Components/Overlay.h"
-#include "Components/OverlaySlot.h"
-#include "Components/VerticalBox.h"
 #include "Core/Raid/PDRaidGameState.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
 #include "TimerManager.h"
-#include "UI/Common/PDUITheme.h"
 #include "UI/PDUILog.h"
 #include "UI/PDUISubsystem.h"
-#include "UI/Station/PDStationWidgetHelpers.h"
 #include "UI/Station/ViewModel/PDStationViewModel.h"
 
 namespace PDRaidLoadingWidget
@@ -37,24 +31,8 @@ UPDRaidLoadingWidget::UPDRaidLoadingWidget(const FObjectInitializer& ObjectIniti
 
 TSharedRef<SWidget> UPDRaidLoadingWidget::RebuildWidget()
 {
-	if (!WidgetTree->RootWidget)
-	{
-		const UPDUITheme& Theme = *UPDUITheme::Resolve(this);
-		UOverlay* Root = WidgetTree->ConstructWidget<UOverlay>();
-		WidgetTree->RootWidget = Root;
-
-		UBorder* Window = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("Border_Window"));
-		Window->SetPadding(Theme.PanelPadding);
-		UOverlaySlot* WindowSlot = Root->AddChildToOverlay(Window);
-		WindowSlot->SetHorizontalAlignment(HAlign_Center);
-		WindowSlot->SetVerticalAlignment(VAlign_Center);
-
-		UVerticalBox* Body = WidgetTree->ConstructWidget<UVerticalBox>();
-		Window->AddChild(Body);
-		PDStationUI::AddText(*WidgetTree, *Body, Theme, UPDStationViewModel::Text(TEXT("Raid.Loading.Title")), TEXT("Text_Title"), true);
-		StatusText = PDStationUI::AddText(*WidgetTree, *Body, Theme, UPDStationViewModel::Text(TEXT("Raid.Loading.Waiting")), TEXT("Text_Status"));
-		PDStationUI::AddText(*WidgetTree, *Body, Theme, UPDStationViewModel::Text(TEXT("Raid.Loading.Hint")), TEXT("Text_Hint"), false, true);
-	}
+	PDUIAuthored::Install(*this,TEXT("/Game/PADO/UI/Raid/WBP_RaidLoading.WBP_RaidLoading_C"));
+	StatusText=PDUIAuthored::Find<UCommonTextBlock>(*this,TEXT("StatusText"));
 	return Super::RebuildWidget();
 }
 

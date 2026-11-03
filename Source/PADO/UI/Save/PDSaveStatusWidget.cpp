@@ -2,11 +2,9 @@
 
 #include "UI/Save/PDSaveStatusWidget.h"
 
-#include "Blueprint/WidgetTree.h"
+#include "UI/Common/PDUIAuthoredLayout.h"
 #include "CommonTextBlock.h"
 #include "Components/Border.h"
-#include "Components/Overlay.h"
-#include "Components/OverlaySlot.h"
 #include "Engine/LocalPlayer.h"
 #include "UI/Common/PDUITheme.h"
 #include "UI/PDUISubsystem.h"
@@ -30,26 +28,17 @@ void UPDSaveStatusWidget::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
 	SetVisibility(ESlateVisibility::HitTestInvisible);
-	if (!WidgetTree || WidgetTree->RootWidget) return;
+}
 
-	const UPDUITheme* Theme = UPDUITheme::Resolve(this);
-	auto* Root = WidgetTree->ConstructWidget<UOverlay>();
-	WidgetTree->RootWidget = Root;
-	Panel = WidgetTree->ConstructWidget<UBorder>();
-	Panel->SetBrushColor(Theme->Dim);
-	Panel->SetPadding(FMargin(14.f, 6.f));
-	Panel->SetVisibility(ESlateVisibility::Collapsed);
-	if (UOverlaySlot* PanelSlot = Root->AddChildToOverlay(Panel))
-	{
-		PanelSlot->SetHorizontalAlignment(HAlign_Right);
-		PanelSlot->SetVerticalAlignment(VAlign_Top);
-		PanelSlot->SetPadding(FMargin(0.f, 24.f, 24.f, 0.f));
-	}
-	Label = WidgetTree->ConstructWidget<UCommonTextBlock>();
-	FSlateFontInfo Font = Theme->BodyFont.FontObject ? Theme->BodyFont : Label->GetFont();
-	Font.Size = 14;
-	Label->SetFont(Font);
-	Panel->SetContent(Label);
+TSharedRef<SWidget> UPDSaveStatusWidget::RebuildWidget()
+{
+	SetVisibility(ESlateVisibility::HitTestInvisible);
+	PDUIAuthored::Install(*this,TEXT("/Game/PADO/UI/Save/WBP_SaveStatus.WBP_SaveStatus_C"));
+	Panel=PDUIAuthored::Find<UBorder>(*this,TEXT("Panel"));
+	Label=PDUIAuthored::Find<UCommonTextBlock>(*this,TEXT("Label"));
+	// A rebuilt view must redraw the current state even if the VM did not change.
+	bRefreshStatus=true;
+	return Super::RebuildWidget();
 }
 
 void UPDSaveStatusWidget::NativeTick(const FGeometry& MyGeometry, const float InDeltaTime)
@@ -62,7 +51,8 @@ void UPDSaveStatusWidget::NativeTick(const FGeometry& MyGeometry, const float In
 	if (!ViewModel.IsValid() && UI) ViewModel = UI->FindOrCreateViewModel<UPDSaveStatusViewModel>();
 	const EPDSaveStatus Status = ViewModel.IsValid() ? ViewModel->GetStatus() : EPDSaveStatus::Hidden;
 	const bool bHideRetryHint = !UI || !UI->IsGameplayWorld() || UI->IsInRaid();
-	if (Status == ShownStatus && bHideRetryHint == bShownRetryHintHidden) return;
+	if (!bRefreshStatus && Status == ShownStatus && bHideRetryHint == bShownRetryHintHidden) return;
+	bRefreshStatus=false;
 
 	ShownStatus = Status;
 	bShownRetryHintHidden = bHideRetryHint;

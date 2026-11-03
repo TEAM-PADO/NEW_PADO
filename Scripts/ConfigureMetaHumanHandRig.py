@@ -315,6 +315,73 @@ def save_rig():
     assert unreal.EditorAssetLibrary.save_loaded_asset(unreal.load_asset(RIG), False)
 
 
+def author_palm_grip():
+    """Use the editable LH_Palm rig socket as the support-hand contact frame.
+
+    Edit its initial local transform under hand_l, then compile/save the rig.
+    Translation is in cm; rotation defines the palm axes aligned to weapon grips.
+    Existing weapon sockets, body meshes and right-hand solving are preserved.
+    """
+    rig = unreal.load_asset(RIG)
+    ed = rig.get_editor_asset()
+    c = ed.get_controller()
+    graph = c.get_graph()
+    assert not graph.find_node('PalmToWrist'), 'Palm grip is already installed.'
+    assert not unreal.get_editor_subsystem(unreal.LevelEditorSubsystem).is_in_play_in_editor(), \
+        'Stop the user play session before applying/saving the rig.'
+    assert not unreal.EditorLoadingAndSavingUtils.get_dirty_content_packages(), 'Preserve unsaved edits.'
+    before = ROOT / 'Saved/MetaHumanHandRig/PalmGrip/CR_PDMetaHumanWeaponHands.before.uasset'
+    before.parent.mkdir(parents=True, exist_ok=True)
+    assert not before.exists(), 'Review the existing palm-grip backup before reapplying.'
+    shutil.copy2(ROOT / ('Content/' + RIG.removeprefix('/Game/') + '.uasset'), before)
+
+    # Seed the contact point halfway from the wrist to the finger knuckles.
+    # This is only the initial authoring value; runtime always reads the socket.
+    mesh = unreal.load_asset(BODIES['Echo'])
+    pose = unreal.AnimPoseExtensions.get_reference_pose(mesh.skeleton)
+    wrist = unreal.AnimPoseExtensions.get_ref_bone_pose(pose, 'hand_l', unreal.AnimPoseSpaces.WORLD)
+    knuckles = [unreal.MathLibrary.make_relative_transform(
+        unreal.AnimPoseExtensions.get_ref_bone_pose(pose, finger + '_01_l', unreal.AnimPoseSpaces.WORLD),
+        wrist).translation for finger in ('index', 'middle', 'ring', 'pinky')]
+    center = unreal.Vector(*(sum(getattr(p, axis) for p in knuckles) / 8.0 for axis in ('x', 'y', 'z')))
+    assert center.length() > 1.0, 'Reference-pose palm position was not resolved.'
+
+    ed.set_auto_vm_recompile(False)
+    try:
+        key = ed.get_hierarchy_controller().add_socket('LH_Palm',
+            unreal.RigElementKey(name='hand_l', type=unreal.RigElementType.BONE),
+            unreal.Transform(location=center), transform_in_global=False,
+            color=unreal.LinearColor(0.1, 0.8, 0.4, 1.0),
+            description='왼손 그립 접촉 기준(LH_Palm). hand_l 기준 초기 로컬 위치(cm)와 회전(도)을 조절합니다. '
+                        '무기 그립 소켓에 이 지점과 축이 맞춰집니다. 수정 후 리그를 컴파일하고 저장하세요.',
+            setup_undo=True)
+        assert str(key.name) == 'LH_Palm', key
+        for struct, name, x, y in [
+            ('/Script/ControlRig.RigUnit_GetTransform', 'PalmContactLocal', 650, -250),
+            ('/Script/RigVM.RigVMFunction_MathTransformInverse', 'PalmToWrist', 900, -250),
+            ('/Script/RigVM.RigVMFunction_MathTransformMul', 'LeftWristTarget', 1150, -100)]:
+            assert c.add_unit_node_from_struct_path(struct, 'Execute', unreal.Vector2D(x, y), name, True)
+        for pin, value in [('PalmContactLocal.Item', '(Type=Socket,Name="LH_Palm")'),
+                           ('PalmContactLocal.Space', 'LocalSpace'), ('PalmContactLocal.bInitial', 'True')]:
+            assert c.set_pin_default_value(pin, value, setup_undo_redo=True), pin
+        assert c.break_link('Multiply.Result', 'SolveLeftArmMinimal.Effector', True)
+        # UE transforms compose local first: wrist = inverse(palm local) * palm target.
+        for source, target in [('PalmContactLocal.Transform', 'PalmToWrist.Value'),
+                               ('PalmToWrist.Result', 'LeftWristTarget.A'),
+                               ('Multiply.Result', 'LeftWristTarget.B'),
+                               ('LeftWristTarget.Result', 'SolveLeftArmMinimal.Effector')]:
+            assert c.add_link(source, target, setup_undo_redo=True), (source, target)
+        c.add_comment_node('왼손 손바닥 기준: LH_Palm 초기 로컬 변환의 역변환으로 손목 목표를 계산합니다. '
+                           '위치(cm)·회전(도) 조절 후 컴파일/저장. 무기 LH_Default/LH_Aim은 손바닥 접촉 목표입니다.',
+                           unreal.Vector2D(600, -450), unreal.Vector2D(900, 650),
+                           node_name='PalmGripGuide', setup_undo_redo=True)
+        ed.recompile_vm()
+    finally:
+        ed.set_auto_vm_recompile(True)
+    assert unreal.EditorAssetLibrary.save_loaded_asset(rig, False)
+    print('PALM_GRIP_APPLIED', key, center)
+
+
 def apply():
     # Remove the old source solve as one edit, then compile only the finished graph.
     graph = checked(unreal.CURemoteLibrary.get_blueprint_graph_data(SOURCE, 'AnimGraph'))

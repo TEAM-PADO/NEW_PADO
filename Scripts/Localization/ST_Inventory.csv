@@ -1,18 +1,23 @@
 Key,SourceString
 Inventory.Title,인벤토리
+Inventory.CarriedTitle,휴대품
+Selection.EmptyTitle,물품을 선택하세요
+Selection.EmptyHint,클릭해 정보 확인 · 드래그로 이동
+Inventory.BaseTitle,기본 인벤토리   ·   {1}
+Inventory.BackpackTitle,가방
 Carried.Title,휴대품
 Carried.WeightTitle,휴대품    {0}
-Base.Title,기본 인벤토리 · 기본 + 연구    {0}/{1}칸
-Base.UnlimitedTitle,기본 인벤토리 · 기본 + 연구    {0}칸
-Backpack.Title,가방    {0}/{1}칸
-SafePocket.Title,안전주머니  {0}/1칸
+Base.Title,기본 인벤토리 · 기본 + 연구
+Base.UnlimitedTitle,기본 인벤토리 · 기본 + 연구
+Backpack.Title,가방
+SafePocket.Title,안전주머니
 SafePocket.Hint,무게 제외 · 사망 시 보존. 드래그로 이동·교환하며 Shift+드래그로 수량을 선택합니다. 우클릭으로 꺼낼 수량을 선택합니다.
 SafePocket.TransferTitle,안전주머니 아이템 이동
 Screen.Close,Esc 닫기
 Screen.Controls,드래그 이동    ·    더블클릭 빠른 이동    ·    우클릭 메뉴    ·    3–6 퀵슬롯 등록
 Equipment.Title,장비
-Equipment.Primary,주무기 [1]
-Equipment.Secondary,보조무기 [2]
+Equipment.Primary,무기 1
+Equipment.Secondary,무기 2
 Equipment.ItemFormat,{0}   {1}
 Equipment.HeldFormat,{0} · 손에 듦
 Container.Title,보관함
@@ -80,19 +85,32 @@ TimedAction.Progress,{0} · {1}초
 
 Equipment.Headwear,헬멧
 Equipment.BodyArmor,조끼
-Equipment.Backpack,배낭
-BodyArmor.Title,조끼    {0}/{1}칸
+Equipment.Backpack,가방
+BodyArmor.Title,조끼
 Result.ContainerNotEmpty,배낭을 비운 뒤 해제하거나 교체할 수 있습니다.
 Tooltip.CategoryEquipment,장비
 Tooltip.Stat.MaxHealth,최대 체력
 Tooltip.Stat.MoveSpeed,이동 속도
 Tooltip.Stat.AttackPower,공격력
 Tooltip.Stat.Defense,방어력
+Tooltip.Stat.BodyArmorGrade,몸통 방어 등급
+Tooltip.Stat.HeadArmorGrade,머리 방어 등급
 Tooltip.StatAdd,{0} {1}
 Tooltip.StatMultiply,{0} ×{1}
 Tooltip.Line,"{0}\n{1}"
 Tooltip.Container,추가 수납 {0}칸 · 최대 무게 +{1}kg
 Tooltip.EquippedPassive,장착 중 특수 효과
+Tooltip.CategoryHealing,소모품 · 회복
+Tooltip.HealingDescription,최대 체력까지만 회복합니다.
+Tooltip.HealLabel,체력 회복
+Tooltip.UseTimeLabel,사용 시간
+Tooltip.QuantityLabel,수량
+Tooltip.WeightLabel,총 무게
+Tooltip.PositiveValue,+{0}
+Tooltip.Seconds,{0}초
+Tooltip.Kilograms,{0} kg
+Tooltip.QuantityValue,{0} / {1}
+Tooltip.ContextHint,우클릭  아이템 메뉴
 Stash.SearchHint,창고 검색 (아이템 이름)
 Stash.SearchCount,{0}개 찾음
 Stash.SearchMoveBlocked,검색을 지우면 창고 안에서 자리를 옮길 수 있습니다.

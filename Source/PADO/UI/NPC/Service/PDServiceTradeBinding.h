@@ -24,7 +24,7 @@ public:
 	UPDServiceComponent* GetService() const { return Service.Get(); }
 	UPDInventoryComponent* GetInventory() const;
 	APDServiceNPC* GetNPC() const { return NPC.Get(); }
-	void Craft(FGameplayTag ItemId, bool bCoreCraft);
+	void Craft(FGameplayTag ItemId, bool bCoreCraft, int32 Quantity = 1);
 	void RequestProgress(EPDServiceType Type, FName DefinitionId);
 	bool IsUnlocked(const struct FPDServiceItemData& Row) const;
 private:
