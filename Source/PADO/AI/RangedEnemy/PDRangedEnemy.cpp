@@ -6,8 +6,13 @@
 #include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "PADO/AbilitySystem/Attribute/PDHealthAttributeSet.h"
 #include "PADO/Character/PDHealthComponent.h"
+#include "PADO/Item/Component/PDHeldItemComponent.h"
+#include "PADO/Item/Component/PDWeaponMagazineComponent.h"
+#include "PADO/Item/PDWorldItemActor.h"
 #include "Abilities/GameplayAbility.h"
 #include "GameFramework/PlayerState.h"
+#include "GameFramework/GameStateBase.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Net/UnrealNetwork.h"
 #include "Components/CapsuleComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -38,6 +43,63 @@ void APDRangedEnemy::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLi
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(APDRangedEnemy, InvestigationScanYaw);
+	DOREPLIFETIME(APDRangedEnemy, HitReaction);
+}
+
+float APDRangedEnemy::GetHitFeedbackServerTime() const
+{
+	const UWorld* World = GetWorld();
+	if (!World) return 0.0f;
+	const AGameStateBase* State = World->GetGameState();
+	return State ? State->GetServerWorldTimeSeconds() : World->GetTimeSeconds();
+}
+
+float APDRangedEnemy::GetHitAimPunchSpreadDegrees() const
+{
+	if (bDeathProcessed || !IsAlive() || HitAimPunchStartServerTime < 0.0f || HitAimPunchRecoverySeconds <= 0.0f)
+		return 0.0f;
+	const float Age = GetHitFeedbackServerTime() - HitAimPunchStartServerTime;
+	const float Strength = FMath::Clamp(1.0f - Age / HitAimPunchRecoverySeconds, 0.0f, 1.0f);
+	return FMath::Clamp(HitAimPunchSpreadDegrees, 0.0f, 30.0f) * Strength;
+}
+
+FRotator APDRangedEnemy::GetHitReactionRotation() const
+{
+	if (bDeathProcessed || !IsAlive() || HitReaction.StartServerTime < 0.0f || HitReaction.Duration <= 0.0f)
+		return FRotator::ZeroRotator;
+	const float Age = GetHitFeedbackServerTime() - HitReaction.StartServerTime;
+	if (Age <= 0.0f || Age >= HitReaction.Duration) return FRotator::ZeroRotator;
+	// 빠르게 움찔한 뒤 부드럽게 원래 포즈로 복귀한다. 수신 지연만큼 진행된 지점부터 표시한다.
+	const float Progress = Age / HitReaction.Duration;
+	const float Strength = Progress < 0.15f ? Progress / 0.15f
+		: FMath::Square((1.0f - Progress) / 0.85f);
+	return HitReaction.Rotation * Strength;
+}
+
+void APDRangedEnemy::ApplyHitFeedback(const AActor* Attacker)
+{
+	if (!HasAuthority() || bDeathProcessed || !IsAlive()) return;
+	const float Now = GetHitFeedbackServerTime();
+	// 같은 프레임의 여러 펠릿도 최대 추가 퍼짐 한 번이다. 새 피격은 회복 시간만 갱신한다.
+	HitAimPunchStartServerTime = Now;
+	const float Cooldown = FMath::Max(HitReaction.Duration, FMath::Max(0.0f, HitFlinchCooldownSeconds));
+	if ((HitReaction.StartServerTime >= 0.0f && Now - HitReaction.StartServerTime < Cooldown) ||
+		HitFlinchDurationSeconds <= 0.0f || HitFlinchDegrees <= 0.0f) return;
+
+	const UPDHeldItemComponent* HeldItems = GetHeldItemComponent();
+	const APDWorldItemActor* Item = HeldItems ? HeldItems->GetHeldItem() : nullptr;
+	const UPDWeaponMagazineComponent* Magazine = Item ? Item->GetMagazineComponent() : nullptr;
+	const float Scale = Magazine && Magazine->IsReloading() ? FMath::Clamp(ReloadFlinchScale, 0.0f, 1.0f) : 1.0f;
+	FVector Away = IsValid(Attacker) ? GetActorLocation() - Attacker->GetActorLocation() : -GetActorForwardVector();
+	Away.Z = 0.0f;
+	if (!Away.Normalize()) Away = -GetActorForwardVector();
+	// 적용할 원본 메시의 Component Space로 변환한다. 손/총만 돌리지 않고 상체 전체를 기울인다.
+	const FQuat MeshRotation = GetMesh() ? GetMesh()->GetComponentQuat() : GetActorQuat();
+	const FVector TiltAxis = FVector::CrossProduct(FVector::UpVector, MeshRotation.UnrotateVector(Away)).GetSafeNormal();
+	HitReaction.StartServerTime = Now;
+	HitReaction.Duration = HitFlinchDurationSeconds;
+	HitReaction.Rotation = FQuat(TiltAxis, FMath::DegreesToRadians(FMath::Clamp(HitFlinchDegrees, 0.0f, 15.0f) * Scale)).Rotator();
+	ForceNetUpdate();
 }
 
 void APDRangedEnemy::SetInvestigationScan(const float InYaw, const bool bEnabled)
@@ -125,10 +187,11 @@ void APDRangedEnemy::BeginPlay()
 
 void APDRangedEnemy::HandleDamaged(const FPDDamageEvent& Event)
 {
-	if (!HasAuthority() || !IsAlive() || Event.Damage <= 0.0f || Event.NewHealth <= 0.0f) return;
+	if (!HasAuthority() || bDeathProcessed || !IsAlive() || Event.Damage <= 0.0f || Event.NewHealth <= 0.0f) return;
 	const APlayerState* AttackerPlayerState = Cast<APlayerState>(Event.Instigator);
 	AActor* Attacker = AttackerPlayerState ? AttackerPlayerState->GetPawn() : Cast<APawn>(Event.Instigator);
 	if (!IsValid(Attacker) && IsValid(Event.EffectCauser)) Attacker = Event.EffectCauser->GetOwner();
+	ApplyHitFeedback(Attacker);
 	if (APDRangedEnemyController* AIController = Cast<APDRangedEnemyController>(GetController()))
 	{
 		AIController->RecordHitDirection(Attacker);
@@ -211,6 +274,8 @@ void APDRangedEnemy::HandleLifeStateChanged(EPDLifeState PreviousState, EPDLifeS
 {
 	if (!HasAuthority() || NewState != EPDLifeState::Dead || bDeathProcessed) return;
 	bDeathProcessed = true;
+	HitAimPunchStartServerTime = -1.0f;
+	HitReaction = FPDRangedHitReactionState();
 	StopAttack();
 	OnEnemyDied.Broadcast(LastDamageSource.Get());
 	BP_OnDied();
