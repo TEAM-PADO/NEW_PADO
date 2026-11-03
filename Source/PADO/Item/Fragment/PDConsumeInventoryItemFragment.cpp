@@ -65,7 +65,7 @@ bool UPDConsumeInventoryItemFragment::ResolveInventoryItem(
 	OutItemId = Item ? Item->GetItemInstance().ItemId : FGameplayTag();
 	if (!Item)
 	{
-		// 가방 사용의 AbilitySource는 PlayerState 소유다. 사용 행동을 소유한 아이템 정의에서 종류를 읽는다.
+		// 가방 사용의 AbilitySource는 인벤토리 소유 액터에 붙는다. 사용 행동을 소유한 아이템 정의에서 종류를 읽는다.
 		if (const UPDItemDefinition* Definition = GetTypedOuter<UPDItemDefinition>())
 		{
 			OutItemId = Definition->ItemId;

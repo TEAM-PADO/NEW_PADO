@@ -263,7 +263,7 @@ private:
 	 * 플레이어가 줍는다. 무기는 장착칸 규칙, 그 밖에는 인벤토리에 묶음 전체를 담는다.
 	 * 손에 들지 않았으면 바닥에서 없앤다. 담지 못하면 이유를 알린다.
 	 */
-	bool PickUpForPlayer(APDCharacterBase& Picker, UPDInventoryComponent& Inventory, UPDHeldItemComponent& Hand);
+	bool PickUpIntoInventory(APDCharacterBase& Picker, UPDInventoryComponent& Inventory, UPDHeldItemComponent& Hand);
 
 	/** 장착 무기로 손에 들린 동안 탄창 변화를 장착칸에 적는다. */
 	UFUNCTION()

@@ -11,6 +11,7 @@
 #include "PDInventoryComponent.generated.h"
 
 class APawn;
+class APDCharacterBase;
 class APDWorldItemActor;
 class UPDAbilitySourceComponent;
 class UPDHeldItemComponent;
@@ -101,7 +102,7 @@ struct FPDInventoryReplicatedState
 };
 
 /**
- * 플레이어 개인 인벤토리, 장착칸, 퀵슬롯 등록, 개인 창고다. `APDPlayerState`에 붙는다.
+ * 공용 소지품·장착칸·퀵슬롯과 플레이어 개인 창고다. 플레이어는 PlayerState, AI는 캐릭터에 붙인다.
  *
  * 내용은 서버만 바꾸고 소유한 플레이어에게만 복제한다. 다른 플레이어는 내용을 받지 않는다.
  * 클라이언트는 `UPDInventoryCommandComponent`로 요청을 보내고, 서버가 검사해 반영한 결과를
@@ -172,8 +173,19 @@ public:
 	virtual void InitializeComponent() override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
-	/** 이 몸을 조종하는 플레이어의 인벤토리다. PlayerState가 없으면(AI 등) null이다. */
+	/** 플레이어는 PlayerState, AI는 몸에 붙은 인벤토리를 찾는다. */
 	static UPDInventoryComponent* FindForPawn(const APawn* Pawn);
+
+	/** 인벤토리를 사용하는 현재 몸과 ASC다. 플레이어의 리스폰에도 현재 몸을 조회한다. */
+	APDCharacterBase* GetCharacter() const;
+	UPDAbilitySystemComponent* GetAbilitySystem() const;
+
+	/**
+	 * 서버의 AI·게임 규칙·BP가 현재 슬롯의 물품을 조작한다. 슬롯은 0부터 시작하며 TargetSlot=-1은 자동 선택이다.
+	 * 장착·해제·사용·퀵슬롯·이동·버리기를 기존 명령 경로로 실행한다. 상자·창고 접근은 각 접근 경로를 사용한다.
+	 */
+	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "PD|Inventory")
+	FPDInventoryCommandResult ServerRequestItemAction(EPDInventoryCommandType Type, int32 SourceSlot, int32 TargetSlot = -1, int32 Quantity = 0);
 
 	/** 서버에서 바뀌었을 때와 클라이언트가 새 내용을 받았을 때 알린다. */
 	UPROPERTY(BlueprintAssignable, Category = "PD|Inventory")

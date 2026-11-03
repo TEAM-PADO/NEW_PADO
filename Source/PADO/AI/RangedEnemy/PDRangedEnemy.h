@@ -122,8 +122,6 @@ protected:
 	bool bOpeningBurstCompleted = false;
 
 	UPROPERTY(EditDefaultsOnly, Category="AI Test|GAS") TSubclassOf<UGameplayAbility> AttackAbilityClass;
-	/** 장비 방어 등급(머리·몸통)을 받는다. 공격력 기본값이 0이라 원거리 공격 피해는 그대로다. */
-	UPROPERTY() TObjectPtr<UPDCombatAttributeSet> CombatAttributes;
 	/** 장비 프리셋. BP 기본값과 배치 개체별로 지정한다. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="AI Test|Equipment") TObjectPtr<UPDAIEquipmentComponent> AIEquipment;
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="AI Test|Combat") TObjectPtr<AActor> AttackTarget;
