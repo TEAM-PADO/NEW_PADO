@@ -13,8 +13,10 @@
 #include "UI/Common/PDUIAuthoredLayout.h"
 #include "UI/Common/PDButtonBase.h"
 #include "Core/Raid/PDRaidGameState.h"
+#include "Core/Raid/PDRaidExtractionPoint.h"
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "Fonts/FontMeasure.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Framework/Application/SlateUser.h"
@@ -80,13 +82,9 @@ TSharedRef<SWidget> UPDMapScreenWidget::RebuildWidget()
 void UPDMapScreenWidget::UpdateMapGeometry(const FGeometry& Geometry) const
 {
 	const FVector2D Size=Geometry.GetLocalSize();
-	if (!bQuestTab && MapViewport && MapViewport->GetCachedGeometry().GetLocalSize().X>0.f)
-	{
-		const auto& Area=MapViewport->GetCachedGeometry();
-		ViewOrigin=Geometry.AbsoluteToLocal(Area.LocalToAbsolute(FVector2D::ZeroVector));
-		ViewSize=Geometry.AbsoluteToLocal(Area.LocalToAbsolute(Area.GetLocalSize()))-ViewOrigin;
-	}
-	else if (auto* Layout=BodySwitcher?Cast<UCanvasPanelSlot>(BodySwitcher->Slot):nullptr)
+	// Resolve the authored viewport in this paint's local coordinates. Cached child geometry
+	// can belong to the previous window/DPI transform and shifts both the map and click positions.
+	if (auto* Layout=BodySwitcher?Cast<UCanvasPanelSlot>(BodySwitcher->Slot):nullptr)
 	{
 		const auto Anchors=Layout->GetAnchors(); const auto Offsets=Layout->GetOffsets();
 		const auto Alignment=Layout->GetAlignment();
@@ -111,6 +109,9 @@ void UPDMapScreenWidget::NativeConstruct()
 	ForceVolatile(true);
 	SetVisibility(ESlateVisibility::Visible);
 	SetMap(UPDMapData::FindForWorld(GetWorld()));
+	ExtractionPoints.Reset();
+	for (TActorIterator<APDRaidExtractionPoint> It(GetWorld()); It; ++It)
+		if (!It->ExitId.IsNone()) ExtractionPoints.Add(*It);
 	SelectTab(false);
 }
 
@@ -449,6 +450,19 @@ int32 UPDMapScreenWidget::NativePaint(const FPaintArgs& Args,const FGeometry& Al
 			}
 		}
 
+		// Use the placed extraction actors; the UI never predicts extraction completion.
+		for (const auto& WeakPoint : ExtractionPoints)
+		{
+			const auto* Point = WeakPoint.Get();
+			FVector2D Pixel;
+			if (!Point || !Map->WorldToImage(FVector2D(Point->GetActorLocation()), Pixel)) continue;
+			const FVector2D Center = ImageToLocal(Pixel);
+			const FVector2D MarkerSize(ExtractionMarkerBrush.ImageSize);
+			if (ExtractionMarkerBrush.GetResourceObject())
+				Box(MarkerLayer, Center - MarkerSize * .5f, MarkerSize, ExtractionMarkerBrush.GetTint(InWidgetStyle), &ExtractionMarkerBrush);
+			Label(MarkerLayer + 2, Center + ExtractionLabelOffset, FText::FromName(Point->ExitId), PingFont.Size, Theme->Foreground);
+		}
+
 		// 파티 핑: 찍은 사람 색·이니셜. 내 핑은 흰 테두리로 구분한다.
 		const APlayerController* Controller = GetOwningPlayer();
 		TArray<FPDMapPing> Pings;
@@ -476,10 +490,18 @@ int32 UPDMapScreenWidget::NativePaint(const FPaintArgs& Args,const FGeometry& Al
 		{
 			const FVector2D Center = ImageToLocal(Pixel);
 			const FVector2D Forward = Map->WorldDirectionToImage(FVector2D(FMath::Cos(FMath::DegreesToRadians(ViewRotation.Yaw)), FMath::Sin(FMath::DegreesToRadians(ViewRotation.Yaw))));
-			const FVector2D Side(-Forward.Y, Forward.X);
-			const TArray<FVector2D> Arrow = {Center + Forward * 15.f, Center - Forward * 9.f + Side * 9.f, Center - Forward * 4.f, Center - Forward * 9.f - Side * 9.f, Center + Forward * 15.f};
-			Lines(MarkerLayer + 3, Arrow, Shadow, 6.f);
-			Lines(MarkerLayer + 4, Arrow, Theme->Accent, 3.f);
+			const FVector2D MarkerSize(PlayerMarkerBrush.ImageSize);
+			if (PlayerMarkerBrush.GetResourceObject())
+				FSlateDrawElement::MakeRotatedBox(OutDrawElements, MarkerLayer + 4,
+					AllottedGeometry.ToPaintGeometry(MarkerSize, FSlateLayoutTransform(Center - MarkerSize * .5f)),
+					&PlayerMarkerBrush, ESlateDrawEffect::None, FMath::Atan2(Forward.Y,Forward.X) + UE_HALF_PI,
+					TOptional<FVector2f>(), FSlateDrawElement::RelativeToElement, PlayerMarkerBrush.GetTint(InWidgetStyle));
+			if (PlayerCenterBrush.GetResourceObject())
+			{
+				const FVector2D DotSize(PlayerCenterBrush.ImageSize);
+				Box(MarkerLayer + 5, Center - DotSize * .5f, DotSize,
+					PDMapUI::PingColor(GetWorld(), Controller->PlayerState) * PlayerCenterBrush.GetTint(InWidgetStyle), &PlayerCenterBrush);
+			}
 		}
 	OutDrawElements.PopClip();
 	return MarkerLayer+6;

@@ -17,6 +17,7 @@ class UBorder;
 class UCommonTextBlock;
 class UPDButtonBase;
 class UButton;
+class APDRaidExtractionPoint;
 struct FPDServiceRuntimeState;
 
 struct FPDMapQuestEntry
@@ -47,6 +48,11 @@ public:
 	UPROPERTY(EditDefaultsOnly,Category="PADO|Map|Rendering") FSlateFontInfo PingFont;
 	UPROPERTY(EditDefaultsOnly,Category="PADO|Map|Rendering") FLinearColor MarkerShadow=FLinearColor(0,0,0,.85f);
 	UPROPERTY(EditDefaultsOnly,Category="PADO|Map|Rendering",meta=(ClampMin="1")) float QuestScrollStep=48.f;
+	/** Marker artwork, tint and dimensions are authored in the map WBP/materials. */
+	UPROPERTY(EditDefaultsOnly,Category="PADO|Map|Markers") FSlateBrush ExtractionMarkerBrush;
+	UPROPERTY(EditDefaultsOnly,Category="PADO|Map|Markers") FVector2D ExtractionLabelOffset = FVector2D::ZeroVector;
+	UPROPERTY(EditDefaultsOnly,Category="PADO|Map|Markers") FSlateBrush PlayerMarkerBrush;
+	UPROPERTY(EditDefaultsOnly,Category="PADO|Map|Markers") FSlateBrush PlayerCenterBrush;
 
 	/** 위젯 위치 ↔ 지도 이미지 픽셀입니다. */
 	FVector2D LocalToImage(const FVector2D& Local) const;
@@ -120,6 +126,7 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UTexture2D> Image;
 	FSlateBrush ImageBrush;
+	TArray<TWeakObjectPtr<APDRaidExtractionPoint>> ExtractionPoints;
 	float Zoom = 1.f;
 	/** Image pixel shown at the centre of the widget. */
 	FVector2D ViewCenter = FVector2D::ZeroVector;

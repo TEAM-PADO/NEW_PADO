@@ -14,6 +14,7 @@
 #include "TextureCompiler.h"
 #endif
 #include "Map/PDMapData.h"
+#include "Core/Raid/PDRaidExtractionPoint.h"
 #include "NPC/Service/Struct/PDServiceQuestData.h"
 #include "NPC/Service/Struct/PDServiceRuntimeState.h"
 #include "NPC/Service/PDServiceComponent.h"
@@ -25,11 +26,14 @@
 #include "UI/NPC/Service/PDServiceViewModel.h"
 #include "UI/PDUISettings.h"
 #include "Components/Button.h"
+#include "CommonInputSettings.h"
+#include "ICommonInputModule.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDMapQuestTabsTest, "PADO.UI.Map.QuestTabs",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FPDMapQuestTabsTest::RunTest(const FString&)
 {
+	ICommonInputModule::GetSettings().LoadData();
 	UDataTable* Table = NewObject<UDataTable>();
 	Table->RowStruct = FPDServiceQuestData::StaticStruct();
 	FPDServiceQuestData Row;
@@ -96,10 +100,19 @@ bool FPDMapQuestTabsTest::RunTest(const FString&)
 	*Runtime = State;
 	Runtime->Revision = 1;
 	*FindFProperty<FSoftObjectProperty>(UPDServiceComponent::StaticClass(), TEXT("ServiceQuests"))->ContainerPtrToValuePtr<TSoftObjectPtr<UDataTable>>(Service) = Table;
-	UPDMapScreenWidget* Screen = CreateWidget<UPDMapScreenWidget>(Controller);
+	auto* Exit = World->SpawnActor<APDRaidExtractionPoint>();
+	Exit->ExitId = TEXT("TestExit");
+	const auto MapClass = LoadClass<UPDMapScreenWidget>(nullptr, TEXT("/Game/PADO/UI/Map/WBP_MapScreen.WBP_MapScreen_C"));
+	if (!TestNotNull(TEXT("Runtime map presentation class"), MapClass)) { PDTestWorldUtils::DestroyTestWorld(World); return false; }
+	UPDMapScreenWidget* Screen = CreateWidget<UPDMapScreenWidget>(Controller, MapClass);
 	if (!TestNotNull(TEXT("Screen"), Screen)) { PDTestWorldUtils::DestroyTestWorld(World); return false; }
 	TestEqual(TEXT("Widget resolves its local owning controller"), Screen->GetOwningPlayer(), Controller);
 	const TSharedRef<SWidget> Slate = Screen->TakeWidget();
+	TestTrue(TEXT("Map discovers the existing placed extraction point"), Screen->ExtractionPoints.Contains(Exit));
+	TestNotNull(TEXT("Extraction artwork comes from the map WBP"), Screen->ExtractionMarkerBrush.GetResourceObject());
+	TestNotNull(TEXT("Player artwork comes from the map WBP"), Screen->PlayerMarkerBrush.GetResourceObject());
+	const FVector2D AuthoredMarkerSize = Screen->ExtractionMarkerBrush.ImageSize;
+	Screen->ExtractionMarkerBrush.ImageSize = FVector2D(38,38);
 	const FGeometry Geometry = FGeometry::MakeRoot(FVector2D(1600, 900), FSlateLayoutTransform());
 	const auto Click = [&](FVector2D Position)
 	{
@@ -130,6 +143,12 @@ bool FPDMapQuestTabsTest::RunTest(const FString&)
 		TestTrue(TEXT("City map is registered for runtime lookup"), GetDefault<UPDUISettings>()->Maps.ContainsByPredicate(
 			[CityMap](const TSoftObjectPtr<UPDMapData>& Entry) { return Entry.ToSoftObjectPath() == FSoftObjectPath(CityMap); }));
 		Screen->SetMap(CityMap);
+		FVector2D ExitWorld;
+		if (TestTrue(TEXT("Exit image position maps to the same world coordinates"), CityMap->ImageToWorld(FVector2D(CityMap->ImageSize) * .5f, ExitWorld)))
+			Exit->SetActorLocation(FVector(ExitWorld,0.f));
+		Screen->UpdateMapGeometry(FGeometry::MakeRoot(FVector2D(1600,900), FSlateLayoutTransform(1.5f, FVector2D(900,400))));
+		TestTrue(TEXT("Map origin is independent of window position and DPI"), Screen->ViewOrigin.Equals(FVector2D(0,88), .01));
+		TestTrue(TEXT("Map viewport follows its authored stretch anchors"), Screen->ViewSize.Equals(FVector2D(1600,724), .01));
 	}
 	if (FApp::CanEverRender())
 	{
@@ -144,6 +163,8 @@ bool FPDMapQuestTabsTest::RunTest(const FString&)
 				&& FFileHelper::SaveArrayToFile(Bytes, *(Directory / Filename)));
 		};
 		Capture(TEXT("RuinedCityMapScreen.png"));
+		TestTrue(TEXT("Map updates preserve artist-edited marker dimensions"), Screen->ExtractionMarkerBrush.ImageSize.Equals(FVector2D(38,38)));
+		Screen->ExtractionMarkerBrush.ImageSize = AuthoredMarkerSize;
 		Screen->SelectTab(true);
 		Capture(TEXT("QuestTab.png"));
 		Runtime->AcceptedQuests.Reset();
