@@ -14,6 +14,8 @@
 #include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
 #include "Components/Image.h"
+#include "Components/Border.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "AbilitySystem/Attribute/PDHealthAttributeSet.h"
 #include "AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "AbilitySystem/Effect/PDGE_Damage.h"
@@ -398,12 +400,43 @@ bool FPDRaidHUDRenderTest::RunTest(const FString&)
 			}
 		}
 		VM->ToggleAmmoList();
+		Screen->RefreshVisuals(*VM, PreviewGeometry);
+		const FGameplayTag LoadedBeforeBrowsing = VM->LoadedAmmoId;
+		const int32 RevisionBeforeBrowsing = Inventory->GetRevision();
+		for (int32 I = 0; I < VM->AmmoChoices.Num(); ++I)
+		{
+			auto* Row = CastChecked<UUserWidget>(Screen->GetWidgetFromName(*FString::Printf(TEXT("AmmoRow_%d"), I)));
+			auto* Name = CastChecked<UTextBlock>(Row->GetWidgetFromName(TEXT("Text_Name")));
+			const bool bFocused = VM->AmmoChoices[I].ItemId == VM->CandidateAmmo;
+			TestTrue(TEXT("Candidate text color follows focus, never ammo grade"), Name->GetColorAndOpacity().GetSpecifiedColor().Equals(bFocused ? FMath::Lerp(Screen->Presentation.Accent, FLinearColor::White, .65f) : Screen->Presentation.Foreground));
+			TestTrue(TEXT("Loaded ammo is marked by a pictogram"), Row->GetWidgetFromName(TEXT("Image_Loaded"))->IsVisible() == (VM->AmmoChoices[I].ItemId == LoadedBeforeBrowsing));
+			TestTrue(TEXT("The old loaded label is empty"), CastChecked<UTextBlock>(Row->GetWidgetFromName(TEXT("Text_Status")))->GetText().IsEmpty());
+		}
 		Renderer.DrawWidget(SlateWidget, FVector2D(1280,720)); Renderer.DrawWidget(SlateWidget, FVector2D(1280,720));
 		if (auto* Target = Renderer.DrawWidget(SlateWidget, FVector2D(1280,720)))
 		{
 			FBufferArchive Bytes;
 			if (FImageUtils::ExportRenderTarget2DAsPNG(Target, Bytes))
 				TestTrue(TEXT("Ammo choice rendering saved"), FFileHelper::SaveArrayToFile(Bytes, *(FPaths::ProjectSavedDir() / TEXT("Automation/RaidHUD/HUD_AmmoList.png"))));
+		}
+		VM->CycleAmmo(1);
+		Screen->RefreshVisuals(*VM, PreviewGeometry);
+		const int32 FocusedIndex = VM->AmmoChoices.IndexOfByPredicate([VM](const auto& Choice) { return Choice.ItemId == VM->CandidateAmmo; });
+		auto* FocusedRow = CastChecked<UUserWidget>(Screen->GetWidgetFromName(*FString::Printf(TEXT("AmmoRow_%d"), FocusedIndex)));
+		TestTrue(TEXT("Browsing to advanced ammo uses the same focus color"), CastChecked<UTextBlock>(FocusedRow->GetWidgetFromName(TEXT("Text_Name")))->GetColorAndOpacity().GetSpecifiedColor().Equals(FMath::Lerp(Screen->Presentation.Accent, FLinearColor::White, .65f)));
+		TestEqual(TEXT("Browsing never changes the loaded ammo"), VM->LoadedAmmoId, LoadedBeforeBrowsing);
+		TestEqual(TEXT("Browsing appearance never changes inventory data"), Inventory->GetRevision(), RevisionBeforeBrowsing);
+		auto* FocusMaterial = CastChecked<UBorder>(FocusedRow->GetWidgetFromName(TEXT("Selection")))->GetDynamicMaterial();
+		if (!TestNotNull(TEXT("Focus uses its authored corner material"), FocusMaterial)) return false;
+		const float StartedAt = FocusMaterial->K2_GetScalarParameterValue(TEXT("StartedAt"));
+		Screen->RefreshVisuals(*VM, PreviewGeometry);
+		TestEqual(TEXT("Stable focus never restarts the material sweep"), FocusMaterial->K2_GetScalarParameterValue(TEXT("StartedAt")), StartedAt);
+		Renderer.DrawWidget(SlateWidget, FVector2D(1280,720));
+		if (auto* Target = Renderer.DrawWidget(SlateWidget, FVector2D(1280,720)))
+		{
+			FBufferArchive Bytes;
+			if (FImageUtils::ExportRenderTarget2DAsPNG(Target, Bytes))
+				TestTrue(TEXT("Advanced candidate rendering saved"), FFileHelper::SaveArrayToFile(Bytes, *(FPaths::ProjectSavedDir() / TEXT("Automation/RaidHUD/HUD_AmmoCandidate.png"))));
 		}
 		// 거점처럼 일반 GameState를 쓰는 월드에서도 공통 HUD가 그려지는지 확인한다.
 		World->SetGameState(World->SpawnActor<AGameStateBase>());

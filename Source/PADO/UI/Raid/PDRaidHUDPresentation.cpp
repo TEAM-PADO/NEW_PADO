@@ -3,12 +3,14 @@
 
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
+#include "Components/Border.h"
 #include "Components/ProgressBar.h"
 #include "Components/SizeBox.h"
 #include "Core/Raid/PDRaidGameState.h"
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Map/PDMapPingState.h"
 #include "UI/Common/PDInputKeyWidget.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
@@ -168,9 +170,34 @@ void UPDRaidHUDWidget::RefreshVisuals(UPDRaidHUDViewModel& Data, const FGeometry
 		const auto& Choice = Data.AmmoChoices[AmmoFirst + I];
 		Text(Row, TEXT("Text_Name"), Choice.Name);
 		Text(Row, TEXT("Text_Value"), FText::AsNumber(Choice.Count));
-		Text(Row, TEXT("Text_Status"), Choice.ItemId == Data.LoadedAmmoId ? ST(TEXT("Ammo.Loaded")) : FText::GetEmpty());
-		Show(Row->GetWidgetFromName(TEXT("Selection")), Choice.ItemId == Data.CandidateAmmo);
-		if (auto* Name = Find<UTextBlock>(Row, TEXT("Text_Name"))) Name->SetColorAndOpacity(FSlateColor(AmmoColor(Choice.ItemId)));
+		Text(Row, TEXT("Text_Status"), FText::GetEmpty());
+		if (auto* Loaded = Find<UImage>(Row, TEXT("Image_Loaded")))
+		{
+			if (BulletIcon.GetResourceObject()) Loaded->SetBrush(BulletIcon);
+			Loaded->SetColorAndOpacity(AmmoColor(Choice.ItemId));
+			Show(Loaded, Choice.ItemId == Data.LoadedAmmoId);
+		}
+		const bool bFocused = Data.bAmmoListOpen && Choice.ItemId == Data.CandidateAmmo;
+		UWidget* Selection = Row->GetWidgetFromName(TEXT("Selection"));
+		if (Selection && bFocused && !Selection->IsVisible())
+		{
+			if (auto* Border = Cast<UBorder>(Selection))
+				if (auto* Material = Border->GetDynamicMaterial())
+					Material->SetScalarParameterValue(TEXT("StartedAt"), float(FPlatformTime::Seconds() - GStartTime));
+		}
+		Show(Selection, bFocused);
+		for (const TCHAR* Label : {TEXT("Text_Name"), TEXT("Text_Value")})
+			if (auto* TextWidget = Find<UTextBlock>(Row, Label))
+			{
+				TextWidget->SetColorAndOpacity(FSlateColor(bFocused ? FMath::Lerp(Presentation.Accent, FLinearColor::White, .65f) : Presentation.Foreground));
+				const FName Typeface(bFocused ? TEXT("Bold") : TEXT("Medium"));
+				if (TextWidget->GetFont().TypefaceFontName != Typeface)
+				{
+					FSlateFontInfo Font = TextWidget->GetFont();
+					Font.TypefaceFontName = Typeface;
+					TextWidget->SetFont(Font);
+				}
+			}
 	}
 	Show(GetWidgetFromName(TEXT("Exit_List")), (State || bPreview) && Data.bExtractionListOpen);
 	const int32 Exits = FMath::Min(6, Data.Extractions.Num());

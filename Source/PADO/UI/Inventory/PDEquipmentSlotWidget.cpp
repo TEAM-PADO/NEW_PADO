@@ -15,6 +15,7 @@
 #include "Components/VerticalBoxSlot.h"
 #include "UI/Inventory/PDInventoryUISettings.h"
 #include "Engine/Texture2D.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "PADO/Item/Definition/PDItemDefinition.h"
 #include "UI/Inventory/PDInventoryDragDropOperation.h"
 #include "UI/Common/PDUITheme.h"
@@ -216,6 +217,7 @@ void UPDEquipmentSlotWidget::RefreshLabel()
 
 void UPDEquipmentSlotWidget::RestoreSlotColor()
 {
+	if (auto* Preview = GetWidgetFromName(TEXT("Image_Preview"))) Preview->SetVisibility(ESlateVisibility::Collapsed);
 	CaptureAuthoredAppearance();
 	Border_Slot->SetBrush(AuthoredSlotBrush);
 	Border_Slot->SetBrushColor(AuthoredSlotColor);
@@ -299,7 +301,15 @@ void UPDEquipmentSlotWidget::NativeOnDragEnter(
 	const UPDInventoryScreenWidget* OwnerScreen = Screen.Get();
 	if (Operation && OwnerScreen)
 	{
-		Border_Slot->SetBrushColor(PDInventoryUI::GetDropColor(PDInventoryUI::GetTheme(this), OwnerScreen->CanDropOnEquipmentSlot(*Operation, EquipmentSlot)));
+		const bool bValid = OwnerScreen->CanDropOnEquipmentSlot(*Operation, EquipmentSlot);
+		const FLinearColor Color = PDInventoryUI::GetDropColor(PDInventoryUI::GetTheme(this), bValid);
+		if (auto* Preview = Cast<UImage>(GetWidgetFromName(TEXT("Image_Preview"))))
+		{
+			if (auto* Material = Preview->GetDynamicMaterial()) Material->SetScalarParameterValue(TEXT("Invalid"), bValid ? 0.f : 1.f);
+			Preview->SetColorAndOpacity(Color);
+			Preview->SetVisibility(ESlateVisibility::HitTestInvisible);
+		}
+		else Border_Slot->SetBrushColor(Color);
 	}
 }
 

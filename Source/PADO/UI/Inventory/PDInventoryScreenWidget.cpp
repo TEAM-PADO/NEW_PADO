@@ -282,8 +282,9 @@ UPDInventoryDragDropOperation* UPDInventoryScreenWidget::BeginDrag(
 	if (const TSubclassOf<UPDInventoryItemWidget> ItemClass = PDInventoryUI::GetPresentation(this).ItemClass.LoadSynchronous())
 	{
 		UPDInventoryItemWidget* Visual = CreateWidget<UPDInventoryItemWidget>(this, ItemClass);
-		Visual->Setup(nullptr, Item, SourceSlot, GetCellSize());
+		Visual->Setup(nullptr, Item, SourceSlot, PDInventoryUI::GetPresentation(this).GetItemPaintSize(GetCellSize()));
 		Visual->MakeHitTestInvisibleRecursive();
+		Visual->SetRenderOpacity(Visual->GetRenderOpacity() * .72f);
 		Operation->DefaultDragVisual = Visual;
 	}
 	return Operation;

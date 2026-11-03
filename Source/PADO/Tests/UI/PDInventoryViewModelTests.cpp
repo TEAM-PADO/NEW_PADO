@@ -25,6 +25,7 @@
 #include "Item/Definition/PDItemDefinition.h"
 #include "Tests/PDCharacterTestUtils.h"
 #include "UI/Inventory/PDInventoryItemWidget.h"
+#include "UI/Inventory/PDInventoryDragDropOperation.h"
 #include "UI/Inventory/PDInventoryScreenWidget.h"
 #include "UI/Inventory/PDInventorySlotGridWidget.h"
 #include "UI/Inventory/PDInventoryUISettings.h"
@@ -40,6 +41,8 @@
 #include "Components/ScrollBox.h"
 #include "Components/NamedSlot.h"
 #include "Slate/WidgetRenderer.h"
+#include "Slate/SObjectWidget.h"
+#include "Slate/UMGDragDropOp.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "ImageUtils.h"
 #include "Misc/FileHelper.h"
@@ -524,6 +527,43 @@ bool FPDInventoryTacticalSurfaceTest::RunTest(const FString&)
 				+ SOverlay::Slot()[Slate]
 				+ SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Top).Padding(FMargin(Position.X,Position.Y,0,0))[HoverSlate];
 			SaveRender(Composite, DrawSize, TEXT("InventoryHover"));
+			if (DrawSize == FVector2D(1280,720))
+			{
+				const int32 Revision = C.Inventory->GetRevision();
+				auto* Drag = Screen->BeginDrag(Seed.Inventory[0].Item, 0, false);
+				if (!TestNotNull(TEXT("Existing drag creates its usual operation"), Drag)) return false;
+				TestTrue(TEXT("Drag visual stays translucent without blocking the target"), Drag->DefaultDragVisual->GetRenderOpacity() > 0.f && Drag->DefaultDragVisual->GetRenderOpacity() < 1.f);
+				const FVector2D Point = Grid->GetCachedGeometry().LocalToAbsolute(FVector2D(Screen->GetCellSize()+20,20));
+				auto NativeDrag = FUMGDragDropOp::New(Drag,0,Point,Tile->GetCachedGeometry().GetAbsolutePosition(),1.f,StaticCastSharedRef<SObjectWidget>(Tile->TakeWidget()));
+				const FPointerEvent Pointer(0,Point,Point,TSet<FKey>{EKeys::LeftMouseButton},EKeys::LeftMouseButton,0.f,FModifierKeysState());
+				const FDragDropEvent Event(Pointer,NativeDrag);
+				auto GridSlate = Grid->TakeWidget();
+				auto* Preview = CastChecked<UImage>(Grid->GetWidgetFromName(TEXT("Image_Preview")));
+				GridSlate->OnDragOver(Grid->GetCachedGeometry(),Event);
+				auto* Material = Preview->GetDynamicMaterial();
+				if (!TestNotNull(TEXT("Existing preview uses the authored effect material"), Material)) return false;
+				TestEqual(TEXT("A valid existing move selects the allowed appearance"), Material->K2_GetScalarParameterValue(TEXT("Invalid")),0.f);
+				SaveRender(Slate,DrawSize,TEXT("InventoryDropAllowed"));
+				auto* Equipment = CastChecked<UUserWidget>(Screen->GetWidgetFromName(TEXT("Widget_EquipmentPanel")));
+				auto* Weapon = CastChecked<UUserWidget>(Equipment->GetWidgetFromName(TEXT("Slot_PrimaryWeapon")));
+				auto* WeaponDrag = Screen->BeginDrag(Seed.Equipment[0].Item,0,true);
+				const FVector2D BlockedPoint = Grid->GetCachedGeometry().LocalToAbsolute(FVector2D(20,20));
+				auto NativeWeaponDrag = FUMGDragDropOp::New(WeaponDrag,0,BlockedPoint,Weapon->GetCachedGeometry().GetAbsolutePosition(),1.f,StaticCastSharedRef<SObjectWidget>(Weapon->TakeWidget()));
+				const FDragDropEvent BlockedEvent(FPointerEvent(0,BlockedPoint,BlockedPoint,TSet<FKey>{EKeys::LeftMouseButton},EKeys::LeftMouseButton,0.f,FModifierKeysState()),NativeWeaponDrag);
+				GridSlate->OnDragOver(Grid->GetCachedGeometry(),BlockedEvent);
+				TestEqual(TEXT("Existing incompatible equipment swap selects the blocked appearance"), Material->K2_GetScalarParameterValue(TEXT("Invalid")),1.f);
+				SaveRender(Slate,DrawSize,TEXT("InventoryDropBlocked"));
+				GridSlate->OnDragLeave(Event);
+				TestEqual(TEXT("Leaving the grid clears its existing preview"), Preview->GetVisibility(),ESlateVisibility::Collapsed);
+				auto* Head = CastChecked<UUserWidget>(Equipment->GetWidgetFromName(TEXT("Slot_Headwear")));
+				auto HeadSlate = Head->TakeWidget();
+				HeadSlate->OnDragEnter(Head->GetCachedGeometry(),Event);
+				auto* HeadPreview = CastChecked<UImage>(Head->GetWidgetFromName(TEXT("Image_Preview")));
+				TestEqual(TEXT("A non-equipment item uses the existing equipment rejection"), HeadPreview->GetDynamicMaterial()->K2_GetScalarParameterValue(TEXT("Invalid")),1.f);
+				HeadSlate->OnDragLeave(Event);
+				TestEqual(TEXT("Leaving equipment clears the effect"),HeadPreview->GetVisibility(),ESlateVisibility::Collapsed);
+				TestEqual(TEXT("Drag appearance never changes inventory data"),C.Inventory->GetRevision(),Revision);
+			}
 		}
 	}
 	Tile->SetContainerState(true, false, false);

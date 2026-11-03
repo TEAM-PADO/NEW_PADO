@@ -8,6 +8,7 @@
 #include "Components/CanvasPanelSlot.h"
 #include "Components/Image.h"
 #include "Components/SizeBox.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Framework/Application/SlateApplication.h"
 #include "PADO/Inventory/Loot/PDLootContainerComponent.h"
 #include "PADO/Inventory/PDInventoryComponent.h"
@@ -338,7 +339,9 @@ void UPDInventorySlotGridWidget::UpdatePreview(
 		: OwnerScreen->CanDropOnInventorySlot(Operation, SlotIndex, InDragDropEvent.IsControlDown());
 	PreviewSlot->SetPosition(GetSlotPosition(SlotIndex - SlotOffset));
 	PreviewSlot->SetSize(FVector2D(PDInventoryUI::GetPresentation(this).GetItemPaintSize(CellSize)));
-	Image_Preview->SetColorAndOpacity(PDInventoryUI::GetDropColor(PDInventoryUI::GetTheme(this), bValid, true));
+	auto* Material = Image_Preview->GetDynamicMaterial();
+	if (Material) Material->SetScalarParameterValue(TEXT("Invalid"), bValid ? 0.f : 1.f);
+	Image_Preview->SetColorAndOpacity(PDInventoryUI::GetDropColor(PDInventoryUI::GetTheme(this), bValid, !Material));
 	Image_Preview->SetVisibility(ESlateVisibility::HitTestInvisible);
 }
 
