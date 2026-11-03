@@ -24,7 +24,7 @@ void UPDRaidHUDWidget::RefreshCombat(UPDRaidHUDViewModel& Data, const FGeometry&
 		auto* Group = Find<UUserWidget>(this, *Part.Key.ToString());
 		Show(Group, bHit && Kind == Part.Value);
 		if (!Group || !bHit || Kind != Part.Value) continue;
-		const float Progress = 1.f - Data.HitFeedbackRemaining / UPDRaidHUDViewModel::GetHitMarkerSeconds(Kind);
+		const float Progress = 1.f - Data.HitFeedbackRemaining / FMath::Max(UE_SMALL_NUMBER, GetHitMarkerSeconds(Kind));
 		const float Pop = Kind == EPDHitMarkerKind::Blocked ? 1.f
 			: 1.f + (Kind == EPDHitMarkerKind::Head ? .45f : .25f) * FMath::Sin(PI * FMath::Clamp(Progress, 0.f, 1.f));
 		FVector2D* Authored = AuthoredScales.Find(Group);

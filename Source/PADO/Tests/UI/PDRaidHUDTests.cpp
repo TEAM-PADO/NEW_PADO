@@ -245,7 +245,40 @@ bool FPDRaidHUDRenderTest::RunTest(const FString&)
 	auto* Screen = CreateWidget<UPDRaidHUDWidget>(Instance, HUDClass);
 	Screen->AddToRoot();
 	const auto SlateWidget = Screen->TakeWidget();
+	if (Screen->ViewModel) Screen->ViewModel->OnConfirmedHit.Remove(Screen->HitFeedbackHandle);
 	Screen->ViewModel = VM;
+	Screen->HitFeedbackHandle = VM->OnConfirmedHit.AddUObject(Screen, &UPDRaidHUDWidget::HandleConfirmedHit);
+	Screen->HitSoundVolume = 0.f;
+	// A remote PlayerState can be relevant before its pawn, including in the camp.
+	auto* Remote = World->SpawnActor<APDPlayerState>();
+	Remote->SetPlayerId(987);
+	State->PlayerArray.AddUnique(Remote);
+	VM->Refresh();
+	const auto* RemoteRow = VM->Members.FindByPredicate([Remote](const auto& M) { return M.PlayerState == Remote; });
+	if (TestNotNull(TEXT("Remote member exists without a replicated pawn"), RemoteRow))
+		TestEqual(TEXT("Replicated positive health is not shown as unknown"), RemoteRow->Status, EPDRaidHUDMemberStatus::Alive);
+	auto* Camp = World->SpawnActor<AGameStateBase>();
+	Camp->PlayerArray.AddUnique(Remote);
+	World->SetGameState(Camp);
+	VM->Refresh();
+	Screen->NativeTick(FGeometry::MakeRoot(FVector2D(1280,720), FSlateLayoutTransform()), 0.f);
+	TestTrue(TEXT("Camp keeps the team health rows visible"), Screen->GetWidgetFromName(TEXT("Size_Member_0"))->IsVisible());
+	World->SetGameState(State);
+	// Populate the existing replicated result fixture; no gameplay transition is executed here.
+	auto& Results = const_cast<TArray<FPDRaidParticipant>&>(State->GetRaidParticipants());
+	auto& SelfResult = Results.AddDefaulted_GetRef();
+	SelfResult.PlayerState = PS;
+	SelfResult.State = EPDRaidParticipantState::Extracted;
+	VM->Refresh();
+	TestEqual(TEXT("Self HUD reads the confirmed extracted result"), VM->SelfStatus, EPDRaidHUDMemberStatus::Extracted);
+	Screen->NativeTick(FGeometry::MakeRoot(FVector2D(1280,720), FSlateLayoutTransform()), 0.f);
+	auto* FinishedSelf = Cast<UUserWidget>(Screen->GetWidgetFromName(TEXT("Member_Self")));
+	TestTrue(TEXT("Extracted self no longer shows a live health number"), CastChecked<UTextBlock>(FinishedSelf->GetWidgetFromName(TEXT("Text_Health")))->GetText().IsEmpty());
+	TestEqual(TEXT("Self status explicitly says extracted"), CastChecked<UTextBlock>(FinishedSelf->GetWidgetFromName(TEXT("Text_Status")))->GetText().ToString(), UPDRaidHUDViewModel::Text(TEXT("Member.Extracted")).ToString());
+	Results.Reset();
+	State->PlayerArray.Remove(Remote);
+	Remote->Destroy();
+	VM->HandleWorldChanged();
 	// 디자이너에서 바꾼 배치·글꼴·퀵슬롯 크기가 데이터 갱신 뒤에도 유지되어야 한다.
 	auto* PlayerGroup = Screen->GetWidgetFromName(TEXT("Group_Players"));
 	auto* GroupSlot = PlayerGroup ? Cast<UCanvasPanelSlot>(PlayerGroup->Slot) : nullptr;
@@ -570,12 +603,17 @@ bool FPDRaidHUDRenderTest::RunTest(const FString&)
 		SavePNG(TEXT("HUD_Headshot.png"));
 		VM->NotifyConfirmedHit(EPDHitMarkerKind::Blocked, 4.f, FVector::ZeroVector);
 		SavePNG(TEXT("HUD_Blocked.png"));
-		TestEqual(TEXT("Blocked diamond stays longer than a penetrating X"), VM->HitFeedbackRemaining, UPDRaidHUDViewModel::GetHitMarkerSeconds(EPDHitMarkerKind::Blocked));
+		TestEqual(TEXT("HUD uses its authored blocked duration"), VM->HitFeedbackRemaining, Screen->GetHitMarkerSeconds(EPDHitMarkerKind::Blocked));
 		TestFalse(TEXT("A hit without a kill does not report a kill"), VM->bLastConfirmedHitKilled);
 		VM->NotifyConfirmedHit(EPDHitMarkerKind::Blocked, 4.f, FVector::ZeroVector, true);
 		TestTrue(TEXT("The killing hit reports the kill"), VM->bLastConfirmedHitKilled);
 		VM->NotifyConfirmedHit(EPDHitMarkerKind::Blocked, 4.f, FVector::ZeroVector);
-		TestTrue(TEXT("Penetrating X is the shortest"), UPDRaidHUDViewModel::GetHitMarkerSeconds(EPDHitMarkerKind::Penetrated) < UPDRaidHUDViewModel::GetHitMarkerSeconds(EPDHitMarkerKind::Blocked));
+		TestTrue(TEXT("Blocked stays longer than a penetrating X"), Screen->GetHitMarkerSeconds(EPDHitMarkerKind::Penetrated) < Screen->GetHitMarkerSeconds(EPDHitMarkerKind::Blocked));
+		const float AuthoredSeconds = Screen->HitMarkerDurations.FindRef(EPDHitMarkerKind::Penetrated);
+		Screen->HitMarkerDurations.Add(EPDHitMarkerKind::Penetrated, .47f);
+		VM->NotifyConfirmedHit(EPDHitMarkerKind::Penetrated, 1.f, FVector::ZeroVector);
+		TestEqual(TEXT("Editing the view's duration changes feedback without changing the ViewModel"), VM->HitFeedbackRemaining, .47f);
+		Screen->HitMarkerDurations.Add(EPDHitMarkerKind::Penetrated, AuthoredSeconds);
 		if (UserSettings)
 		{
 			UserSettings->SetDamageNumbersEnabled(true);

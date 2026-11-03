@@ -79,7 +79,7 @@ void UPDRaidHUDWidget::RefreshVisuals(UPDRaidHUDViewModel& Data, const FGeometry
 		if (auto* StatusText = Find<UTextBlock>(Row, TEXT("Text_Status")))
 			StatusText->SetColorAndOpacity(FSlateColor(StateColor.Get(Presentation.Muted)));
 	};
-	const int32 Count = State || bPreview ? FMath::Min(3, Data.Members.Num()) : 0;
+	const int32 Count = FMath::Min(3, Data.Members.Num());
 	for (int32 I = 0; I < 3; ++I)
 	{
 		auto* Row = Find<UUserWidget>(this, *FString::Printf(TEXT("Member_%d"), I));
@@ -112,11 +112,16 @@ void UPDRaidHUDWidget::RefreshVisuals(UPDRaidHUDViewModel& Data, const FGeometry
 			bDowned || Member.Status == EPDRaidHUDMemberStatus::Alive || Member.Status == EPDRaidHUDMemberStatus::Extracting, I + 1);
 	}
 	FText SelfStatus;
-	if (Data.bDowned) SelfStatus = Data.bBeingRevived ? ST(TEXT("Member.Reviving")) : Data.DownedSeconds >= 0.f
+	const bool bSelfFinished = Data.SelfStatus == EPDRaidHUDMemberStatus::Extracted || Data.SelfStatus == EPDRaidHUDMemberStatus::Dead
+		|| Data.SelfStatus == EPDRaidHUDMemberStatus::Left;
+	if (bSelfFinished) SelfStatus = ST(Data.SelfStatus == EPDRaidHUDMemberStatus::Extracted ? TEXT("Member.Extracted")
+		: Data.SelfStatus == EPDRaidHUDMemberStatus::Left ? TEXT("Member.Left") : TEXT("Member.Dead"));
+	else if (Data.bDowned) SelfStatus = Data.bBeingRevived ? ST(TEXT("Member.Reviving")) : Data.DownedSeconds >= 0.f
 		? FText::Format(ST(TEXT("Health.DownedWait")), FText::AsNumber(FMath::CeilToInt(Data.DownedSeconds))) : ST(TEXT("Health.Downed"));
 	MemberRow(Find<UUserWidget>(this, TEXT("Member_Self")), Data.SelfPlayerState, Data.SelfName.IsEmpty() ? ST(TEXT("Health.Self")) : Data.SelfName,
 		Data.bDowned ? Data.DownedHealth : Data.Health, Data.bDowned ? Data.MaxDownedHealth : Data.MaxHealth,
-		SelfStatus, Data.bDowned ? TOptional<FLinearColor>(Presentation.Negative) : TOptional<FLinearColor>(), true, 0);
+		SelfStatus, Data.SelfStatus == EPDRaidHUDMemberStatus::Extracted ? TOptional<FLinearColor>(Presentation.Positive)
+		: Data.bDowned || bSelfFinished ? TOptional<FLinearColor>(Presentation.Negative) : TOptional<FLinearColor>(), !bSelfFinished, 0);
 
 	const auto ItemSlot = [&](UUserWidget* ItemWidget, const FPDRaidHUDItem& Item, const FText& Key, bool bSelected, bool bWeapon)
 	{
@@ -334,7 +339,7 @@ void UPDRaidHUDWidget::RefreshDesignerPreview()
 	if (PreviewState == EPDRaidHUDPreview::Hit || PreviewState == EPDRaidHUDPreview::Headshot || PreviewState == EPDRaidHUDPreview::Blocked)
 	{
 		Data->HitMarkerKind = PreviewState == EPDRaidHUDPreview::Headshot ? EPDHitMarkerKind::Head : PreviewState == EPDRaidHUDPreview::Blocked ? EPDHitMarkerKind::Blocked : EPDHitMarkerKind::Penetrated;
-		Data->HitFeedbackRemaining = UPDRaidHUDViewModel::GetHitMarkerSeconds(Data->HitMarkerKind) * .6f;
+		Data->HitFeedbackRemaining = GetHitMarkerSeconds(Data->HitMarkerKind) * .6f;
 	}
 	RefreshVisuals(*Data, GetCachedGeometry(), true);
 }

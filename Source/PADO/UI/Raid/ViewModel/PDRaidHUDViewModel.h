@@ -18,6 +18,7 @@ class PADO_API UPDRaidHUDViewModel : public UPDViewModelBase
 public:
 	UPROPERTY(BlueprintReadOnly) TObjectPtr<APlayerState> SelfPlayerState;
 	UPROPERTY(BlueprintReadOnly) FText SelfName;
+	UPROPERTY(BlueprintReadOnly) EPDRaidHUDMemberStatus SelfStatus = EPDRaidHUDMemberStatus::Unknown;
 	UPROPERTY(BlueprintReadOnly, FieldNotify) float Health = 0.f;
 	UPROPERTY(BlueprintReadOnly, FieldNotify) float MaxHealth = 0.f;
 	UPROPERTY(BlueprintReadOnly, FieldNotify) int32 LoadedAmmo = 0;
@@ -79,8 +80,7 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "PADO|UI|Combat")
 	void NotifyConfirmedHit(EPDHitMarkerKind Kind, float Damage, FVector WorldLocation, bool bKilled = false, bool bExplosion = false);
 	FSimpleMulticastDelegate OnConfirmedHit;
-	/** 히트마커 종류별 표시 시간(초)입니다. 관통·머리는 짧게 튀고, 막힘은 커지지 않고 남습니다. 시험값입니다. */
-	static float GetHitMarkerSeconds(EPDHitMarkerKind Kind);
+	/** Presentation countdown started by the listening HUD using its authored settings. */
 	float HitFeedbackRemaining = 0.f;
 	EPDHitMarkerKind HitMarkerKind = EPDHitMarkerKind::Penetrated;
 	/** 마지막 확정 명중이 처치였는가입니다. 처치 표시는 이 값을 읽어 그립니다. */

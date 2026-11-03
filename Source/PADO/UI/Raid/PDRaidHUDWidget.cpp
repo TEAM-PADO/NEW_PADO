@@ -113,9 +113,16 @@ void UPDRaidHUDWidget::NativeDestruct()
 	Super::NativeDestruct();
 }
 
+float UPDRaidHUDWidget::GetHitMarkerSeconds(const EPDHitMarkerKind Kind) const
+{
+	return FMath::Max(0.f, HitMarkerDurations.FindRef(Kind));
+}
+
 void UPDRaidHUDWidget::HandleConfirmedHit()
 {
-	if (!ViewModel || HitSoundVolume <= 0.f) return;
+	if (!ViewModel) return;
+	ViewModel->HitFeedbackRemaining = GetHitMarkerSeconds(ViewModel->HitMarkerKind);
+	if (HitSoundVolume <= 0.f) return;
 	const EPDHitMarkerKind Kind = ViewModel->HitMarkerKind;
 	USoundBase* Sound = Kind == EPDHitMarkerKind::Head && HeadshotSound ? HeadshotSound.Get()
 		: Kind == EPDHitMarkerKind::Blocked && BlockedSound ? BlockedSound.Get() : HitSound.Get();

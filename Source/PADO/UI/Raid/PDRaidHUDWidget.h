@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "UI/PDActivatableWidget.h"
 #include "UI/Raid/Struct/PDRaidHUDTypes.h"
+#include "UI/Combat/Enum/PDHitMarkerKind.h"
 #include "PDRaidHUDWidget.generated.h"
 
 class UPDRaidHUDViewModel;
@@ -49,6 +50,9 @@ protected:
 	/** 상태 색상·이미지를 코드 수정 없이 바꿀 수 있다. 칸 크기는 WBP가 소유한다. */
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Raid|Presentation")
 	FPDRaidHUDPresentation Presentation;
+	/** Display time per marker kind; configured by the HUD WBP, not by its ViewModel. */
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat", meta = (ClampMin = "0"))
+	TMap<EPDHitMarkerKind, float> HitMarkerDurations;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Raid")
 	TArray<FLinearColor> AmmoGradeColors;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Raid")
@@ -99,6 +103,7 @@ private:
 	TWeakObjectPtr<AActor> LootPromptTarget;
 	friend class FPDLootInteractionPromptTest;
 	void HandleConfirmedHit();
+	float GetHitMarkerSeconds(EPDHitMarkerKind Kind) const;
 	FDelegateHandle HitFeedbackHandle;
 	/** 설정의 HUD 배율과 사용자 UI 크기를 곱한 값이다. */
 	static float GetHUDScale();
