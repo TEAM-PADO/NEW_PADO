@@ -10,7 +10,10 @@ import unreal
 
 PARENT = '/Game/PADO/Player/BP_PADOPlayer'
 PLAYER_FOLDER = '/Game/PADO/Player'
-MESH_COMPONENTS = ['Body', 'Face', 'SkeletalMesh', 'SkeletalMesh1']
+# Player component -> the assembled BP_<name> component it takes its mesh from. The body is the
+# character's inherited Mesh since the MetaHuman animation migration; assemblies still call it Body.
+MESH_COMPONENTS = {'CharacterMesh0': 'Body', 'Face': 'Face', 'SkeletalMesh': 'SkeletalMesh', 'SkeletalMesh1': 'SkeletalMesh1',
+                   'SkeletalMesh2': 'SkeletalMesh2', 'SkeletalMesh3': 'SkeletalMesh3'}
 GROOM_COMPONENTS = ['Hair', 'Eyebrows', 'Eyelashes', 'Beard', 'Mustache', 'Fuzz']
 
 
@@ -45,8 +48,8 @@ def make(name):
     src = templates(source)
     dst = templates(child, child)
     report = {}
-    for comp in MESH_COMPONENTS:
-        s, d = src.get(comp), require(dst.get(comp), 'BP_PADOPlayer has no component ' + comp)
+    for comp, assembled in MESH_COMPONENTS.items():
+        s, d = src.get(assembled), require(dst.get(comp), 'BP_PADOPlayer has no component ' + comp)
         mesh = s.get_editor_property('skeletal_mesh_asset') if s else None
         d.set_editor_property('skeletal_mesh_asset', mesh)
         if comp == 'Face' and s:

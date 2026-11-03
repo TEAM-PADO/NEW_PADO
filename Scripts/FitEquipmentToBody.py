@@ -141,6 +141,30 @@ def transfer(points, source, target, sigma=4.0):
     return out
 
 
+def bone_move(gear, points, target):
+    """Move points with the gear's own skin weights, from its bind pose to the target body's bones.
+
+    Hands and lengthened limbs follow their bones exactly. The body-shape change in
+    transfer() only holds where the source body matches the body the gear was made on,
+    and the MetaHuman hands do not match the vendor hands.
+    """
+    gear_bones = {b.index: b for b in G.GeometryScript_BoneWeights.get_all_bones_info(gear)[1]}
+    target_bones = {str(b.name): b for b in G.GeometryScript_BoneWeights.get_all_bones_info(target.mesh)[1]}
+    profile = unreal.GeometryScriptBoneWeightProfile()
+    out = []
+    for v, p in enumerate(points):
+        total = 0.0
+        moved = unreal.Vector(0, 0, 0)
+        for w in pick(G.GeometryScript_BoneWeights.get_vertex_bone_weights(gear, v, profile), (list, unreal.Array)):
+            bone = gear_bones[w.bone_index]
+            to = target_bones.get(str(bone.name))
+            if to:
+                moved += to.world_transform.transform_location(bone.world_transform.inverse_transform_location(p)) * w.weight
+                total += w.weight
+        out.append(moved * (1.0 / total) if total > 0.0 else p)
+    return out
+
+
 def set_positions(dm, points):
     G.GeometryScript_MeshEdits.set_all_mesh_vertex_positions(dm, G.GeometryScript_List.convert_array_to_vector_list(points))
     G.GeometryScript_Normals.recompute_normals(dm, unreal.GeometryScriptCalculateNormalsOptions())
@@ -357,19 +381,27 @@ def rest_rigid(gear, gp, groups, transforms, body, clearance, contact_max):
 
 def fit(gear_path, clearance=0.25, contact_max=6.0, rest_radius=4.0, sigma=4.0, passes=2,
         flexible_min_diagonal=40.0, blend_radius=4.0, rigid_mode='components', save=False, suffix='_' + CHARACTER_NAME,
-        target_body=TARGET_BODY, output_path=OUTPUT_PATH, rest_on=None):
-    """rest_on: meshes the gear rests on (e.g. body + worn clothing); default is the target body."""
+        target_body=TARGET_BODY, output_path=OUTPUT_PATH, rest_on=None, move='body', name=None):
+    """rest_on: meshes the gear rests on (e.g. body + worn clothing); default is the target body.
+
+    move: how the gear reaches the target before resting on it, 'body' by the body shape
+    change (transfer) or 'bones' by its own skin weights (bone_move).
+    name: result asset name; default is the gear's name + suffix.
+    """
     gear_asset = unreal.load_asset(gear_path)
-    source = Body(unreal.load_asset(SOURCE_BODY))
     target = Body(unreal.load_asset(target_body))
-    require_same = len(source.p) == len(target.p)
-    if not require_same:
-        raise RuntimeError('Source and target bodies do not share MetaHuman topology')
     surface = layered_surface(rest_on) if rest_on else target
     gear = load_mesh(gear_asset)
     original = positions(gear)
-    gp = transfer(original, source, target)
-    stats = {'gear': gear_path, 'vertices': len(gp), 'rest_on': rest_on or [target_body], 'passes': []}
+    if move == 'bones':
+        gp = bone_move(gear, original, target)
+    else:
+        source = Body(unreal.load_asset(SOURCE_BODY))
+        require_same = len(source.p) == len(target.p)
+        if not require_same:
+            raise RuntimeError('Source and target bodies do not share MetaHuman topology')
+        gp = transfer(original, source, target)
+    stats = {'gear': gear_path, 'vertices': len(gp), 'rest_on': rest_on or [target_body], 'move': move, 'passes': []}
     for _ in range(passes):
         gp, pass_stats = tighten(gear, gp, surface, clearance, contact_max, rest_radius, sigma)
         stats['passes'].append(pass_stats)
@@ -409,7 +441,7 @@ def fit(gear_path, clearance=0.25, contact_max=6.0, rest_radius=4.0, sigma=4.0, 
     set_positions(gear, gp)
     _, final = contact_gaps(gear, gp, surface, contact_max)
     stats['final_gap_cm'] = summary(sorted(final.values()))
-    return finish(gear, gear_asset, target, stats, save, suffix, output_path)
+    return finish(gear, gear_asset, target, stats, save, suffix, output_path, name)
 
 
 VENDOR_BODY = '/Game/MF_Military_MegaBundle/Mesh/Female/Body/SKM_Vivan_Basemesh'
@@ -442,8 +474,11 @@ def vendor_skull():
 
 def fit_helmet(gear_path, strap_below=160.5, clearance=0.2, contact_max=4.0, rest_radius=1.5, sigma=1.5,
                blend_radius=3.0, save=False, suffix='_' + CHARACTER_NAME, target_face=TARGET_FACE, target_body=TARGET_BODY,
-               output_path=OUTPUT_PATH):
-    """Place the helmet on the target head like it sat on the vendor head, then snug the chin strap."""
+               output_path=OUTPUT_PATH, name=None):
+    """Place the helmet on the target head like it sat on the vendor head, then snug the chin strap.
+
+    A strap_below above the gear makes every part a strap, for gear that wraps the face (a mask).
+    """
     gear_asset = unreal.load_asset(gear_path)
     face = Body(unreal.load_asset(target_face))
     body = Body(unreal.load_asset(target_body))
@@ -490,10 +525,10 @@ def fit_helmet(gear_path, strap_below=160.5, clearance=0.2, contact_max=4.0, res
     set_positions(gear, gp)
     _, final = contact_gaps(gear, gp, face, contact_max)
     stats['final_strap_gap_cm'] = summary(sorted(v for i, v in final.items() if i in strap))
-    return finish(gear, gear_asset, body, stats, save, suffix, output_path)
+    return finish(gear, gear_asset, body, stats, save, suffix, output_path, name)
 
 
-def finish(gear, gear_asset, body, stats, save, suffix, output_path=OUTPUT_PATH):
+def finish(gear, gear_asset, body, stats, save, suffix, output_path=OUTPUT_PATH, name=None):
     copy_options = unreal.GeometryScriptCopyBonesFromMeshOptions()
     copy_options.set_editor_property('reindex_weights', True)
     G.GeometryScript_BoneWeights.copy_bones_from_mesh(body.mesh, gear, copy_options)
@@ -505,7 +540,7 @@ def finish(gear, gear_asset, body, stats, save, suffix, output_path=OUTPUT_PATH)
         options.set_editor_property('enable_recompute_normals', False)
         options.set_editor_property('enable_recompute_tangents', True)
         options.set_editor_property('materials', {name: mat for name, mat in zip(slot_names, materials)})
-        path = output_path + '/' + gear_asset.get_name() + suffix
+        path = output_path + '/' + (name or gear_asset.get_name() + suffix)
         if unreal.EditorAssetLibrary.does_asset_exist(path):
             unreal.EditorAssetLibrary.delete_asset(path)
         mesh = pick(G.GeometryScript_NewAssetUtils.create_new_skeletal_mesh_asset_from_mesh(
