@@ -185,6 +185,7 @@ bool UPDApplyGameplayEffectFragment::Execute(
 	if (Context.TargetDamageScale != 1.0f)
 	{
 		// 장비 공격력 몫(Data.Damage.Multiplier)도 같이 줄여 이 대상의 피해 전체에 배율이 걸리게 한다.
+		// 카메라 흔들림도 같은 배율로 줄여 폭발 가장자리에서는 약하게 흔들린다.
 		const auto Scale = [&Spec, &Context](FGameplayTag DamageTag)
 		{
 			Spec.SetSetByCallerMagnitude(DamageTag,
@@ -192,6 +193,7 @@ bool UPDApplyGameplayEffectFragment::Execute(
 		};
 		Scale(TAG_PD_Data_Damage);
 		Scale(TAG_PD_Data_Damage_Multiplier);
+		Scale(TAG_PD_Data_Damage_HitShake);
 	}
 	if (TargetAbilitySystem == Context.SourceAbilitySystem)
 	{

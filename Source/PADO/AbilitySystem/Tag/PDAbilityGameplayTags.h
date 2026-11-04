@@ -65,6 +65,8 @@ PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_Data_Damage);
 PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_Data_Damage_Multiplier);
 /** 피해 GE가 공격의 관통력을 받는 SetByCaller 태그다. 없으면 0이다. */
 PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_Data_Damage_Penetration);
+/** 피해 GE가 공격이 정한 맞은 사람의 카메라 흔들림 세기를 받는 SetByCaller 태그다. 1이 셰이크 애셋 원래 세기이고, 없으면 흔들지 않는다. */
+PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_Data_Damage_HitShake);
 
 /** 피해 Spec의 Asset 태그다. 머리·얼굴 명중이면 헬멧 등급, 없으면 조끼 등급으로 계산한다. */
 PADO_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(TAG_PD_Damage_Part_Head);

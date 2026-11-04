@@ -24,6 +24,7 @@ UE_DEFINE_GAMEPLAY_TAG(TAG_PD_Data_Effect_Duration, "Data.Effect.Duration");
 UE_DEFINE_GAMEPLAY_TAG(TAG_PD_Data_Damage, "Data.Damage");
 UE_DEFINE_GAMEPLAY_TAG(TAG_PD_Data_Damage_Multiplier, "Data.Damage.Multiplier");
 UE_DEFINE_GAMEPLAY_TAG(TAG_PD_Data_Damage_Penetration, "Data.Damage.Penetration");
+UE_DEFINE_GAMEPLAY_TAG(TAG_PD_Data_Damage_HitShake, "Data.Damage.HitShake");
 UE_DEFINE_GAMEPLAY_TAG(TAG_PD_Damage_Part_Head, "Damage.Part.Head");
 UE_DEFINE_GAMEPLAY_TAG(TAG_PD_Damage_IgnoreArmor, "Damage.IgnoreArmor");
 UE_DEFINE_GAMEPLAY_TAG(TAG_PD_Damage_Type_Explosion, "Damage.Type.Explosion");
