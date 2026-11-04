@@ -15,6 +15,8 @@
 #include "Engine/Texture2D.h"
 #include "UObject/ConstructorHelpers.h"
 #include "Engine/LocalPlayer.h"
+#include "Engine/World.h"
+#include "TimerManager.h"
 #include "UI/Common/PDUITheme.h"
 #include "UI/Enum/PDUILayer.h"
 #include "UI/PDPrimaryLayoutWidget.h"
@@ -85,6 +87,8 @@ void UPDStationHUDWidget::NativeDestruct()
 	ViewChangedHandle.Reset();
 	if (UAudioComponent* Audio = VoteAudio.Get()) Audio->Stop();
 	VoteAudio.Reset();
+	if (UWorld* World = GetWorld()) World->GetTimerManager().ClearTimer(HostReadyBannerTimer);
+	bWasHostUnready = false;
 	Super::NativeDestruct();
 }
 
@@ -156,8 +160,6 @@ void UPDStationHUDWidget::Refresh()
 	OpenExitVoteOnce();
 
 	const EPDStationPhase Phase = ViewModel->GetPhase();
-	const bool bShowBanner = ViewModel->IsInStation() &&
-		(Phase == EPDStationPhase::Starting || Phase == EPDStationPhase::TravellingToRaid);
 	const bool bTravellingToRaid = ViewModel->IsInStation() && Phase == EPDStationPhase::TravellingToRaid;
 	if (bTravellingToRaid && !bDepartureAudioPlayed)
 	{
@@ -165,11 +167,48 @@ void UPDStationHUDWidget::Refresh()
 	}
 	bDepartureAudioPlayed = bTravellingToRaid;
 	RefreshVoteAudio();
-	if (Banner && BannerText)
+	RefreshBanner();
+}
+
+void UPDStationHUDWidget::RefreshBanner()
+{
+	UWorld* World = GetWorld();
+	if (!Banner || !BannerText || !World)
 	{
-		BannerText->SetText(ViewModel->GetStatusText());
-		Banner->SetVisibility(bShowBanner ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+		return;
 	}
+
+	const EPDStationPhase Phase = ViewModel->GetPhase();
+	const bool bInStation = ViewModel->IsInStation();
+	const bool bStationOpen = bInStation && Phase == EPDStationPhase::StationOpen;
+	const auto& Members = ViewModel->GetMembers();
+	const FPDStationMemberView* Host = Members.FindByPredicate([](const FPDStationMemberView& Member) { return Member.bHost; });
+	const FPDStationMemberView* Local = Members.FindByPredicate([](const FPDStationMemberView& Member) { return Member.bLocal; });
+	const bool bCanShowHostReady = bStationOpen && Host && Host->bReady
+		&& Local && !Local->bHost && !Local->bReady && !Local->bLeaving;
+	FTimerManager& Timers = World->GetTimerManager();
+	if (!bCanShowHostReady)
+	{
+		Timers.ClearTimer(HostReadyBannerTimer);
+	}
+	else if (bWasHostUnready)
+	{
+		Timers.SetTimer(HostReadyBannerTimer, this, &ThisClass::ExpireHostReadyBanner, 3.f);
+	}
+	bWasHostUnready = bStationOpen && Host && !Host->bReady;
+
+	const bool bShowDeparture = bInStation && (Phase == EPDStationPhase::Starting || Phase == EPDStationPhase::TravellingToRaid);
+	const bool bShowHostReady = HostReadyBannerTimer.IsValid();
+	BannerText->SetText(bShowHostReady
+		? NSLOCTEXT("PDStation", "HostReadyBanner", "방장이 준비했습니다. 출격하려면 준비를 눌러주세요.")
+		: ViewModel->GetStatusText());
+	Banner->SetVisibility(bShowDeparture || bShowHostReady ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+}
+
+void UPDStationHUDWidget::ExpireHostReadyBanner()
+{
+	HostReadyBannerTimer.Invalidate();
+	RefreshBanner();
 }
 
 void UPDStationHUDWidget::RefreshVoteAudio()

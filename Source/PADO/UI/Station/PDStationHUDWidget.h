@@ -40,6 +40,8 @@ private:
 	/** 새 종료 투표가 시작되면 투표 창(S20)을 한 번 연다. 닫아도 같은 투표에는 다시 열지 않는다. */
 	void OpenExitVoteOnce();
 	void RefreshVoteAudio();
+	void RefreshBanner();
+	void ExpireHostReadyBanner();
 	FGuid PromptedExitVoteId;
 	FGuid LastSoundVoteId;
 	EPDStationExitVoteState LastSoundVoteState = EPDStationExitVoteState::Idle;
@@ -47,7 +49,9 @@ private:
 	TWeakObjectPtr<class UAudioComponent> VoteAudio;
 	bool bFeedbackInitialized = false;
 	bool bDepartureAudioPlayed = false;
+	bool bWasHostUnready = false;
 	float CountdownRemaining = 0.f;
+	FTimerHandle HostReadyBannerTimer;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UPDStationViewModel> ViewModel;
