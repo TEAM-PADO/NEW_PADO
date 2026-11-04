@@ -1,0 +1,207 @@
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Misc/AutomationTest.h"
+#include "NativeGameplayTags.h"
+#include "Engine/StaticMesh.h"
+#include "Inventory/Loot/PDRaidLootDefinition.h"
+#include "Item/Catalog/PDItemCatalog.h"
+#include "Item/Definition/PDItemDefinition.h"
+#include "Engine/AssetManager.h"
+#include "Engine/Level.h"
+#include "Engine/World.h"
+#include "Core/Raid/PDLootPlacementComponent.h"
+#include "Core/Raid/PDRaidLootZoneLayout.h"
+#include "Components/SceneComponent.h"
+#include "AI/RangedEnemy/PDRangedEnemy.h"
+#include "AI/RangedEnemy/Equipment/PDAIEquipmentComponent.h"
+#include "AI/RangedEnemy/Equipment/PDAIEquipmentPreset.h"
+#include "Item/Trait/PDItemMagazineTrait.h"
+
+namespace PDRaidLootBudgetTests
+{
+	UE_DEFINE_GAMEPLAY_TAG_STATIC(MaterialA, "Item.Id.Test.RaidLoot.MaterialA");
+	UE_DEFINE_GAMEPLAY_TAG_STATIC(MaterialB, "Item.Id.Test.RaidLoot.MaterialB");
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDRaidLootBudgetTest, "PADO.Core.Raid.LootBudget",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDRaidLootBudgetTest::RunTest(const FString& Parameters)
+{
+	using namespace PDRaidLootBudgetTests;
+	UPDItemCatalog* Catalog = NewObject<UPDItemCatalog>();
+	TArray<UPDItemDefinition*> Definitions;
+	for (FGameplayTag Id : {MaterialA.GetTag(), MaterialB.GetTag()})
+	{
+		auto* Definition = NewObject<UPDItemDefinition>();
+		Definition->ItemId = Id;
+		Definition->MaxStackSize = 2;
+		Definition->Presentation.StaticMesh = NewObject<UStaticMesh>(Definition);
+		Definitions.Add(Definition);
+	}
+	FString Error;
+	if (!TestTrue(TEXT("Budget catalog initializes"), Catalog->Initialize(Definitions, Error))) return false;
+	auto* Budget = NewObject<UPDRaidLootDefinition>();
+	FPDRaidLootZone& Zone = Budget->Zones.AddDefaulted_GetRef();
+	Zone.ZoneId = TEXT("Tutorial");
+	FPDRaidLootGoal& A = Zone.Items.AddDefaulted_GetRef(); A.ItemId = MaterialA; A.GoalPerPlayer = 3;
+	FPDRaidLootGoal& B = Zone.Items.AddDefaulted_GetRef(); B.ItemId = MaterialB; B.GoalPerPlayer = 1;
+	for (int32 Players = 1; Players <= 4; ++Players)
+	{
+		TArray<FPDItemContainer> Boxes;
+		Boxes.Init(FPDItemContainer(4, 0.f), 3);
+		FRandomStream Random(Players);
+		TestTrue(TEXT("1-4 player full budget fits across boxes"), Budget->PopulateZone(TEXT("Tutorial"), Players, *Catalog, Random, Boxes, Error));
+		int32 TotalA = 0, TotalB = 0;
+		TSet<FGuid> Ids;
+		for (const auto& Box : Boxes)
+		{
+			TotalA += Box.CountByItemId(MaterialA); TotalB += Box.CountByItemId(MaterialB);
+			TestTrue(TEXT("Containers keep valid stacks and slot limits"), Box.Validate(*Catalog, Error));
+			for (const auto& Entry : Box.GetEntries())
+			{
+				TestFalse(TEXT("Each distributed stack has a unique identity"), Ids.Contains(Entry.Item.InstanceId));
+				Ids.Add(Entry.Item.InstanceId);
+			}
+		}
+		TestEqual(TEXT("Material A uses ceiling(goal * 1.5 * initial players)"), TotalA, FMath::CeilToInt32(3 * 1.5 * Players));
+		TestEqual(TEXT("Odd goals scale before rounding, not after"), TotalB, FMath::CeilToInt32(1.5 * Players));
+	}
+	TArray<FPDItemContainer> Tight{FPDItemContainer(1, 0.f)};
+	Tight[0].TryAddAll(FPDItemInstance::MakeNew(MaterialA, 1), *Catalog);
+	FRandomStream Random(42);
+	TestFalse(TEXT("Insufficient slots rejects the whole zone"), Budget->PopulateZone(TEXT("Tutorial"), 4, *Catalog, Random, Tight, Error));
+	TestEqual(TEXT("No partial loot is committed on overflow"), Tight[0].CountByItemId(MaterialA), 1);
+	TestEqual(TEXT("No second item leaks on overflow"), Tight[0].CountByItemId(MaterialB), 0);
+	TArray<FPDItemContainer> Empty;
+	TestFalse(TEXT("Missing zone boxes is an error"), Budget->PopulateZone(TEXT("Tutorial"), 1, *Catalog, Random, Empty, Error));
+	TestFalse(TEXT("Unknown zone cannot receive another zone's loot"), Budget->PopulateZone(TEXT("North"), 1, *Catalog, Random, Tight, Error));
+	TestFalse(TEXT("Invalid initial player count is rejected"), Budget->PopulateZone(TEXT("Tutorial"), 5, *Catalog, Random, Tight, Error));
+	for (auto* Definition : Definitions) Definition->MaxStackSize = 20;
+	TArray<FPDItemContainer> Compact{FPDItemContainer(1, 0.f), FPDItemContainer(1, 0.f)};
+	TestTrue(TEXT("Partial spread stacks are repacked so later required kinds still fit"), Budget->PopulateZone(TEXT("Tutorial"), 1, *Catalog, Random, Compact, Error));
+	TestEqual(TEXT("Repacking preserves all first-kind items"), Compact[0].CountByItemId(MaterialA) + Compact[1].CountByItemId(MaterialA), 5);
+	TestEqual(TEXT("Repacking preserves all second-kind items"), Compact[0].CountByItemId(MaterialB) + Compact[1].CountByItemId(MaterialB), 2);
+	const FPDRaidLootGoal Duplicate = Budget->Zones[0].Items[0];
+	Budget->Zones[0].Items.Add(Duplicate);
+	TestFalse(TEXT("Duplicate goal would double loot and is rejected"), Budget->ValidateBudget(Catalog, Error));
+	Budget->Zones[0].Items.Pop();
+	Budget->Zones[0].Items[0].GoalPerPlayer = MAX_int32;
+	TestFalse(TEXT("Quantity overflow is rejected"), Budget->ValidateBudget(Catalog, Error));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDVastatiaPlaySetupTest, "PADO.Core.Raid.VastatiaPlaySetup",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDVastatiaPlaySetupTest::RunTest(const FString& Parameters)
+{
+	auto* Budget = LoadObject<UPDRaidLootDefinition>(nullptr, TEXT("/Game/PADO/Item/Loot/DA_RaidLoot_Vastatia.DA_RaidLoot_Vastatia"));
+	if (!TestNotNull(TEXT("Configured Vastatia budget is shipped as an asset"), Budget)) return false;
+	TArray<FPrimaryAssetId> Ids;
+	UAssetManager& Manager = UAssetManager::Get();
+	Manager.GetPrimaryAssetIdList(UPDItemDefinition::PrimaryAssetType, Ids);
+	TArray<UPDItemDefinition*> Definitions;
+	for (const auto& Id : Ids)
+		if (auto* Item = Cast<UPDItemDefinition>(Manager.GetPrimaryAssetPath(Id).TryLoad())) Definitions.Add(Item);
+	auto* Catalog = NewObject<UPDItemCatalog>();
+	FString Error;
+	if (!TestTrue(TEXT("Real item catalog initializes"), Catalog->Initialize(Definitions, Error))) { AddError(Error); return false; }
+	if (!TestTrue(TEXT("All configured loot is present in the real catalog"), Budget->ValidateBudget(Catalog, Error))) { AddError(Error); return false; }
+	auto* Map = LoadObject<UWorld>(nullptr, TEXT("/Game/PADO/Levels/L_RaidJGE.L_RaidJGE"));
+	auto* AIMap = LoadObject<UWorld>(nullptr, TEXT("/Game/PADO/Levels/L_RaidJGE_ETC.L_RaidJGE_ETC"));
+	if (!TestNotNull(TEXT("Vastatia map"), Map) || !TestNotNull(TEXT("Vastatia enemy sublevel"), AIMap)) return false;
+	const APDRaidLootZoneLayout* Layout = nullptr;
+	for (const AActor* Actor : AIMap->PersistentLevel->Actors)
+	{
+		if (const auto* Candidate = Cast<APDRaidLootZoneLayout>(Actor))
+		{
+			if (!TestNull(TEXT("The enemy sublevel has only one loot layout"), Layout)) return false;
+			Layout = Candidate;
+		}
+	}
+	if (!TestNotNull(TEXT("The loot layout is saved in the enemy sublevel"), Layout)
+		|| !TestTrue(TEXT("Layout boundaries and budget zones agree"), Layout->IsValidFor(*Budget))) return false;
+	// These packages are loaded without registering scene components.
+	const FVector Origin = Layout->GetRootComponent()->GetRelativeLocation();
+	const auto* Settings = GetDefault<UPDLootPlacementSettings>();
+	TMap<FName, TArray<int32>> MinimumBoxes;
+	TMap<FName, int32> BuildingsPerZone;
+	int32 Buildings = 0;
+	for (AActor* Actor : Map->PersistentLevel->Actors)
+	{
+		if (!Actor) continue;
+		for (const auto& Rule : Settings->BuildingRules)
+		{
+			UClass* BuildingClass = Rule.BuildingClass.LoadSynchronous();
+			if (!BuildingClass || !Actor->IsA(BuildingClass)) continue;
+			++Buildings;
+			const FName Zone = Layout->ResolveZone(Actor->GetRootComponent()->GetRelativeLocation(), Origin);
+			BuildingsPerZone.FindOrAdd(Zone)++;
+			TArray<int32>& Counts = MinimumBoxes.FindOrAdd(Zone);
+			if (Counts.IsEmpty()) Counts.Init(0, 4);
+			for (int32 N = 1; N <= 4; ++N)
+			{
+				FPDLootCountRange Range;
+				if (Rule.TryGetCountRange(N, Range)) Counts[N - 1] += Range.MinBoxCount;
+			}
+			break;
+		}
+	}
+	TestEqual(TEXT("All 31 existing buildings participate"), Buildings, 31);
+	TestEqual(TEXT("Four progression zones are represented"), MinimumBoxes.Num(), 4);
+	TestEqual(TEXT("Tutorial building count is preserved"), BuildingsPerZone.FindRef(TEXT("1_Tutorial")), 6);
+	TestEqual(TEXT("South building count is preserved"), BuildingsPerZone.FindRef(TEXT("2_South")), 8);
+	TestEqual(TEXT("Middle building count is preserved"), BuildingsPerZone.FindRef(TEXT("3_Middle")), 9);
+	TestEqual(TEXT("North building count is preserved"), BuildingsPerZone.FindRef(TEXT("4_North")), 8);
+	for (const auto& Zone : Budget->Zones)
+	{
+		const auto* Counts = MinimumBoxes.Find(Zone.ZoneId);
+		if (!TestNotNull(TEXT("Budget zone has real buildings"), Counts)) continue;
+		for (int32 N = 1; N <= 4; ++N)
+		{
+			TArray<FPDItemContainer> Boxes;
+			Boxes.Init(FPDItemContainer(8, 0.f), (*Counts)[N - 1]);
+			FRandomStream Random(N * 47);
+			if (!TestTrue(TEXT("Full real zone budget fits even at minimum 1-4 player box count"), Budget->PopulateZone(Zone.ZoneId, N, *Catalog, Random, Boxes, Error))) { AddError(Error); continue; }
+			for (const auto& Goal : Zone.Items)
+			{
+				int32 Actual = 0, Expected = 0;
+				Budget->GetQuantity(Goal, N, Expected);
+				for (const auto& Box : Boxes) Actual += Box.CountByItemId(Goal.ItemId);
+				TestEqual(TEXT("No configured material, ammo or consumable was lost"), Actual, Expected);
+			}
+		}
+	}
+	int32 Enemies = 0, Wanderers = 0;
+	TMap<FString, int32> Roles;
+	for (AActor* Actor : AIMap->PersistentLevel->Actors)
+	{
+		auto* Enemy = Cast<APDRangedEnemy>(Actor);
+		if (!Enemy) continue;
+		++Enemies;
+		Wanderers += Enemy->GetPatrolRoute() == nullptr;
+		const auto* Preset = Enemy->GetAIEquipmentComponent()->GetEquipmentPreset();
+		if (!TestNotNull(TEXT("Placed enemy has a loadout"), Preset)) continue;
+		Roles.FindOrAdd(Preset->GetName())++;
+		TestNull(TEXT("Vastatia uses finite combat ammunition"), Preset->AmmoSupplyPolicy.Get());
+		if (!TestNotNull(TEXT("All placed enemies have a primary weapon"), Preset->PrimaryWeapon.Get())) continue;
+		const auto* Magazine = Preset->PrimaryWeapon->FindTrait<UPDItemMagazineTrait>();
+		if (!TestNotNull(TEXT("Weapon uses a real magazine"), Magazine)) continue;
+		TestEqual(TEXT("One compatible starting ammo kind"), Preset->StartingItems.Num(), 1);
+		if (Preset->StartingItems.Num() == 1)
+		{
+			const auto& Supply = Preset->StartingItems[0];
+			TestEqual(TEXT("Two magazines of total initial ammunition"), Supply.Quantity, Magazine->Capacity * 2);
+			TestTrue(TEXT("Starting ammunition fits the held weapon"), Supply.Definition && Catalog->IsAmmoFor(Supply.Definition->ItemId, *Magazine));
+		}
+	}
+	TestEqual(TEXT("Enemy count preserved"), Enemies, 39);
+	TestEqual(TEXT("Wander/route split preserved"), Wanderers, 13);
+	TestEqual(TEXT("Unarmored pistol"), Roles.FindRef(TEXT("DA_Vastatia_Unarmored_Pistol")), 9);
+	TestEqual(TEXT("Unarmored shotgun"), Roles.FindRef(TEXT("DA_Vastatia_Unarmored_Shotgun")), 4);
+	TestEqual(TEXT("Light shotgun"), Roles.FindRef(TEXT("DA_Vastatia_Light_Shotgun")), 6);
+	TestEqual(TEXT("Light rifle"), Roles.FindRef(TEXT("DA_Vastatia_Light_Rifle")), 12);
+	TestEqual(TEXT("Tactical rifle"), Roles.FindRef(TEXT("DA_Vastatia_Tactical_Rifle")), 8);
+	return true;
+}
+#endif
