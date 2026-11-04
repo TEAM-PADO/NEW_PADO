@@ -8,6 +8,7 @@
 #include "PADO/Inventory/PDInventoryComponent.h"
 #include "PADO/Item/Catalog/PDItemCatalog.h"
 #include "PADO/Item/Definition/PDItemDefinition.h"
+#include "PADO/Item/Trait/PDItemMagazineTrait.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogPDAIEquipment, Log, All);
 
@@ -127,7 +128,16 @@ EPDAIEquipmentApplyResult UPDAIEquipmentComponent::ApplyEquipment()
 				const int32 StoredSlot = Stored->SlotIndex;
 				if (Storage.TryRemove(StoredSlot, 1, Item) != EPDItemContainerResult::Success) return EPDAIEquipmentApplyResult::Failed;
 			}
-			else Item = FPDItemInstance::MakeNew(Definition->ItemId, 1);
+			else
+			{
+				Item = FPDItemInstance::MakeNew(Definition->ItemId, 1);
+				// 새로 지급하는 무기만 장전한다. 보관 중이던 무기는 남은 탄수와 탄종을 유지한다.
+				if (const UPDItemMagazineTrait* Magazine = Definition->FindTrait<UPDItemMagazineTrait>())
+				{
+					Item.LoadedAmmo = Magazine->Capacity;
+					Item.LoadedAmmoItemId = Magazine->StartingAmmoItemId;
+				}
+			}
 			FPDItemContainerEntry& Entry = Plan.Equipment.AddDefaulted_GetRef();
 			Entry.SlotIndex = Slot;
 			Entry.Item = Item;
