@@ -12,6 +12,7 @@ class UCommonActivatableWidget;
 class UPDConfirmDialogWidget;
 class UInputMappingContext;
 class UPDPrimaryLayoutWidget;
+class UPDRaidResultWidget;
 class UPDViewModelBase;
 class IInputProcessor;
 
@@ -63,6 +64,10 @@ public:
 	bool IsInRaid() const;
 	/** 로컬 플레이어가 지금 레이드에서 나가기를 요청할 수 있는지다. 이미 나가는 중이거나 레이드가 끝나는 중이면 거짓이다. 최종 판정은 서버가 한다. */
 	bool CanLeaveRaid() const;
+	void PresentRaidResult(bool bExtracted, bool bPartyResolved);
+	void AcknowledgeRaidResult();
+	bool PresentStationRaidResult(bool bExtracted);
+	void DismissRaidResult();
 	/** 정거장·레이드에서는 나가기만 된다(정거장 방장은 종료 투표 시작). 게임 종료는 먼저 나간 뒤에 한다. */
 	bool CanRequestGameExit(bool bQuitApplication = false) const;
 	bool RequestGameExit(bool bQuitApplication);
@@ -102,6 +107,7 @@ public:
 	}
 
 private:
+	bool PushRaidResult(TFunctionRef<void(UPDRaidResultWidget&)> Setup);
 	friend class FPDStationDoorUITest;
 	void CreatePrimaryLayout(APlayerController* PlayerController);
 	void DestroyPrimaryLayout();
@@ -123,6 +129,7 @@ private:
 	TWeakObjectPtr<APDPlayerController> RaidLeaveController;
 	/** 레이드 나가기를 보냈고 아직 이동하지 않았다. 같은 요청을 다시 보내지 않게 한다. */
 	bool bRaidLeavePending = false;
+	TWeakObjectPtr<UPDRaidResultWidget> RaidResultWidget;
 
 	FDelegateHandle PostLoadMapHandle;
 	FTimerHandle WorldScreenTimer;

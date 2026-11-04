@@ -791,6 +791,15 @@ void APDRaidGameMode::EnterSpectating(APlayerState* PlayerState, const bool bHid
 		return;
 	}
 
+	// Send the committed result on the owning controller before spectating and any ensuing travel.
+	const APDRaidGameState* State = GetGameState<APDRaidGameState>();
+	const FPDRaidParticipant* Participant = State ? State->FindRaidParticipant(PlayerState) : nullptr;
+	if (APDPlayerController* Player = Cast<APDPlayerController>(Controller); Player && Participant)
+	{
+		Player->ClientNotifyRaidResult(Participant->State == EPDRaidParticipantState::Extracted,
+			!HasUnresolvedParticipant(State->GetRaidParticipants()));
+	}
+
 	if (bHidePawn && Pawn)
 	{
 		/** 추출 몸을 파괴하면 HeldItem EndPlay가 물품을 바닥에 다시 만들 수 있어 월드 수명까지만 숨깁니다. */

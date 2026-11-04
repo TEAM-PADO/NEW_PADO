@@ -9,6 +9,7 @@
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
 #include "Engine/GameViewportClient.h"
+#include "Engine/LocalPlayer.h"
 #include "Engine/PendingNetGame.h"
 #include "Engine/World.h"
 #include "Framework/Application/SlateApplication.h"
@@ -16,6 +17,7 @@
 #include "HAL/IConsoleManager.h"
 #include "Misc/PackageName.h"
 #include "UI/Loading/PDLoadingScreenWidget.h"
+#include "UI/PDUISubsystem.h"
 #include "UI/PDUILog.h"
 #include "UI/PDUISettings.h"
 #include "UObject/UObjectGlobals.h"
@@ -24,6 +26,7 @@ namespace PDLoadingScreen
 {
 	/** 게임 UI 레이아웃(ZOrder 0)과 다른 화면보다 위에 둔다. */
 	constexpr int32 ViewportZOrder = 10000;
+	constexpr double ResultLayoutTimeoutSeconds = 3.0;
 }
 
 bool UPDLoadingScreenSubsystem::ShouldCreateSubsystem(UObject* Outer) const
@@ -97,21 +100,75 @@ void UPDLoadingScreenSubsystem::Tick(float DeltaTime)
 		return;
 	}
 	bFirstMapReady = true;
-	if (!bShowing)
+	if (bShowing)
 	{
-		return;
+		// 새 맵이 준비되어도 최소 표시 시간과 추가 유지 시간이 지난 뒤에 내린다.
+		const double Now = FPlatformTime::Seconds();
+		if (ReadyAt <= 0.0) ReadyAt = Now;
+		if (Now - ShownAt >= Settings->MinimumLoadingScreenSeconds && Now - ReadyAt >= Settings->LoadingScreenHoldSeconds)
+		{
+			if (!PresentUnreadResultAtStation())
+			{
+				if (Now - ReadyAt < PDLoadingScreen::ResultLayoutTimeoutSeconds) return;
+				UE_LOG(LogPDUI, Warning, TEXT("Raid result could not be moved to the station UI."));
+			}
+			Hide();
+		}
+	}
+	if (!bShowing && RaidResultWorld.Get() != GetTickableGameObjectWorld())
+	{
+		RaidResult.Reset();
+	}
+}
+
+bool UPDLoadingScreenSubsystem::RememberRaidResult(UWorld* RaidWorld, bool bExtracted)
+{
+	if (!RaidWorld || RaidResultWorld.Get() == RaidWorld)
+	{
+		return false;
 	}
 
-	// 새 맵이 준비되어도 최소 표시 시간과 추가 유지 시간이 지난 뒤에 내린다.
-	const double Now = FPlatformTime::Seconds();
-	if (ReadyAt <= 0.0)
+	RaidResultWorld = RaidWorld;
+	RaidResult = bExtracted;
+	bRaidResultAcknowledged = false;
+	if (bShowing && !bPreview)
 	{
-		ReadyAt = Now;
+		SetDestination(DestinationMap);
 	}
-	if (Now - ShownAt >= Settings->MinimumLoadingScreenSeconds && Now - ReadyAt >= Settings->LoadingScreenHoldSeconds)
+	return true;
+}
+
+void UPDLoadingScreenSubsystem::AcknowledgeRaidResult(const UWorld* RaidWorld)
+{
+	if (RaidWorld && RaidResultWorld.Get() == RaidWorld && RaidResult.IsSet())
 	{
-		Hide();
+		bRaidResultAcknowledged = true;
 	}
+}
+
+bool UPDLoadingScreenSubsystem::IsShowingRaidReturn() const
+{
+	return bShowing && !bPreview && RaidResult.IsSet()
+		&& FCString::Strcmp(DestinationKey(DestinationMap, true), TEXT("Loading.ReturnToStation")) == 0;
+}
+
+bool UPDLoadingScreenSubsystem::PresentUnreadResultAtStation()
+{
+	if (!IsShowingRaidReturn() || bRaidResultAcknowledged)
+	{
+		return true;
+	}
+
+	const UWorld* World = GetTickableGameObjectWorld();
+	if (!World || FCString::Strcmp(DestinationKey(World->GetMapName(), true), TEXT("Loading.ReturnToStation")) != 0)
+	{
+		// A failed return can settle back in the raid world.
+		return true;
+	}
+
+	ULocalPlayer* Player = GetGameInstance()->GetFirstGamePlayer();
+	UPDUISubsystem* UI = Player ? Player->GetSubsystem<UPDUISubsystem>() : nullptr;
+	return UI && UI->PresentStationRaidResult(RaidResult.GetValue());
 }
 
 void UPDLoadingScreenSubsystem::SetPreview(bool bEnable, const FString& MapName)
@@ -334,6 +391,10 @@ void UPDLoadingScreenSubsystem::Hide()
 		Viewport->RemoveViewportWidgetContent(ScreenSlate.ToSharedRef());
 	}
 	ScreenSlate.Reset();
+	if (UPDLoadingScreenWidget* Widget = Cast<UPDLoadingScreenWidget>(Screen))
+	{
+		Widget->SetRaidResult({});
+	}
 	bShowing = false;
 	UE_LOG(LogPDUI, Log, TEXT("Loading screen hidden."));
 }
@@ -344,10 +405,24 @@ void UPDLoadingScreenSubsystem::SetDestination(const FString& MapName)
 	{
 		DestinationMap = MapName;
 	}
+	const TCHAR* Key = TextKey(!bFirstMapReady && !bPreview, DestinationMap, IsReturningToStation());
+	const bool bHasRaidResult = !bPreview && RaidResult.IsSet();
+	const bool bRaidReturn = bHasRaidResult
+		&& FCString::Strcmp(DestinationKey(DestinationMap, true), TEXT("Loading.ReturnToStation")) == 0;
 	if (UPDLoadingScreenWidget* Widget = Cast<UPDLoadingScreenWidget>(Screen))
 	{
-		// 미리보기는 처음 실행 여부와 관계없이 지정한 도착지 문구를 보여 준다.
-		Widget->SetDestinationText(UPDLoadingScreenWidget::Text(TextKey(!bFirstMapReady && !bPreview, DestinationMap, IsReturningToStation())));
+		Widget->SetDestinationText(UPDLoadingScreenWidget::Text(bRaidReturn ? TEXT("Loading.ReturnToStation") : Key));
+		Widget->SetRaidResult(bRaidReturn && !bRaidResultAcknowledged ? RaidResult : TOptional<bool>());
+	}
+	if (bHasRaidResult && (bRaidReturn || FCString::Strcmp(Key, TEXT("Loading.ToMainMenu")) == 0))
+	{
+		if (ULocalPlayer* Player = GetGameInstance()->GetFirstGamePlayer())
+		{
+			if (UPDUISubsystem* UI = Player->GetSubsystem<UPDUISubsystem>())
+			{
+				UI->DismissRaidResult();
+			}
+		}
 	}
 }
 

@@ -5,6 +5,9 @@
 #include "CommonActivatableWidget.h"
 #include "Core/GameFlow/PDGameFlowSubsystem.h"
 #include "UI/Common/PDConfirmDialogWidget.h"
+#include "UI/Common/PDUIAudio.h"
+#include "UI/Loading/PDLoadingScreenSubsystem.h"
+#include "UI/Raid/PDRaidResultWidget.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
 #include "EnhancedInputSubsystems.h"
@@ -159,6 +162,75 @@ bool UPDUISubsystem::CanLeaveRaid() const
 	const APlayerState* PlayerState = Controller ? Controller->PlayerState.Get() : nullptr;
 	// 서버는 로딩 중과 진행 중에만 받는다. 이미 나가는 중이거나 방장이 레이드를 닫는 중이면 다시 보내지 않는다.
 	return Raid && PlayerState && !bRaidLeavePending && !Raid->HasMatchEnded() && !Raid->IsPlayerExiting(PlayerState);
+}
+
+void UPDUISubsystem::PresentRaidResult(bool bExtracted, bool bPartyResolved)
+{
+	UWorld* World = GetWorld();
+	UGameInstance* Instance = World ? World->GetGameInstance() : nullptr;
+	UPDLoadingScreenSubsystem* Loading = Instance ? Instance->GetSubsystem<UPDLoadingScreenSubsystem>() : nullptr;
+	if (!Loading || !Loading->RememberRaidResult(World, bExtracted))
+	{
+		return;
+	}
+
+	if (bExtracted)
+	{
+		PDUIAudio::Spawn(World, EPDUIFeedbackSound::ExtractionSuccess, true);
+	}
+	if (Loading->IsShowingRaidReturn())
+	{
+		return;
+	}
+
+	PushRaidResult([bExtracted, bPartyResolved](UPDRaidResultWidget& Widget)
+	{
+		Widget.Setup(bExtracted, bPartyResolved);
+	});
+}
+
+void UPDUISubsystem::AcknowledgeRaidResult()
+{
+	UGameInstance* Instance = GetLocalPlayer()->GetGameInstance();
+	if (UPDLoadingScreenSubsystem* Loading = Instance ? Instance->GetSubsystem<UPDLoadingScreenSubsystem>() : nullptr)
+	{
+		Loading->AcknowledgeRaidResult(GetWorld());
+	}
+}
+
+bool UPDUISubsystem::PresentStationRaidResult(bool bExtracted)
+{
+	return IsInStation() && PrimaryLayout && PrimaryLayout->IsInViewport()
+		&& PushRaidResult([bExtracted](UPDRaidResultWidget& Widget)
+		{
+			Widget.SetupForStation(bExtracted);
+		});
+}
+
+bool UPDUISubsystem::PushRaidResult(TFunctionRef<void(UPDRaidResultWidget&)> Setup)
+{
+	if (UCommonActivatableWidgetStack* Stack = PrimaryLayout ? PrimaryLayout->GetLayerStack(EPDUILayer::Modal) : nullptr)
+	{
+		const TSubclassOf<UPDRaidResultWidget> ResultClass = UPDRaidResultWidget::GetPresentationClass();
+		if (!ResultClass) return false;
+		// The card owns its fade, including the handoff from the loading overlay.
+		const float TransitionDuration = Stack->GetTransitionDuration();
+		Stack->SetTransitionDuration(0.0f);
+		RaidResultWidget = Stack->AddWidget<UPDRaidResultWidget>(ResultClass, Setup);
+		Stack->SetTransitionDuration(TransitionDuration);
+		return RaidResultWidget.IsValid();
+	}
+	return false;
+}
+
+void UPDUISubsystem::DismissRaidResult()
+{
+	if (UPDRaidResultWidget* Widget = RaidResultWidget.Get())
+	{
+		RaidResultWidget.Reset();
+		Widget->CloseForTravel();
+		RemoveWidget(Widget);
+	}
 }
 
 bool UPDUISubsystem::CanRequestGameExit(const bool bQuitApplication) const
@@ -434,10 +506,14 @@ UPDConfirmDialogWidget* UPDUISubsystem::ShowConfirmDialog(FPDConfirmDialogArgs A
 
 void UPDUISubsystem::HandlePostLoadMap(UWorld* LoadedWorld)
 {
+	ULocalPlayer* LocalPlayer = GetLocalPlayer();
+	if (!LoadedWorld || !LocalPlayer || LoadedWorld->GetGameInstance() != LocalPlayer->GetGameInstance())
+	{
+		return;
+	}
 	// 맵이 바뀌면 지난 맵의 레이드 나가기 대기는 끝났다.
 	bRaidLeavePending = false;
 	RaidLeaveController.Reset();
-	ULocalPlayer* LocalPlayer = GetLocalPlayer();
 	APlayerController* PlayerController = LocalPlayer && LoadedWorld ? LocalPlayer->GetPlayerController(LoadedWorld) : nullptr;
 	if (!PlayerController)
 	{

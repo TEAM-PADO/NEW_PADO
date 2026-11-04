@@ -1,6 +1,7 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "PDPlayerController.h"
+#include "UI/PDUISubsystem.h"
 #include "NPC/Service/PDServiceComponent.h"
 #include "Map/PDMapPingComponent.h"
 
@@ -694,6 +695,17 @@ void APDPlayerController::ServerLeaveStation_Implementation()
 	FString Error;
 	const bool bSuccess = Mode && Mode->TryLeaveStation(this, Error);
 	ClientStationRequestResult(TEXT("Leave"), bSuccess, Mode ? Error : TEXT("정거장에서만 요청할 수 있습니다."));
+}
+
+void APDPlayerController::ClientNotifyRaidResult_Implementation(bool bExtracted, bool bPartyResolved)
+{
+	if (ULocalPlayer* LocalPlayer = GetLocalPlayer())
+	{
+		if (UPDUISubsystem* UI = LocalPlayer->GetSubsystem<UPDUISubsystem>())
+		{
+			UI->PresentRaidResult(bExtracted, bPartyResolved);
+		}
+	}
 }
 
 void APDPlayerController::ClientReturnToMainMenu_Implementation(const FPDProfileCheckpoint& FinalCheckpoint, const bool bApplyRaidLoss)

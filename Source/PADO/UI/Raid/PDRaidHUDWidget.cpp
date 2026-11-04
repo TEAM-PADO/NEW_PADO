@@ -22,10 +22,10 @@
 #include "UI/PDUISettings.h"
 #include "UI/Raid/ViewModel/PDRaidHUDViewModel.h"
 #include "UObject/ConstructorHelpers.h"
-#include "GameFramework/PlayerController.h"
 #include "AI/PDAICharacterBase.h"
 #include "Character/Struct/PDLifeStateChangedMessage.h"
 #include "Character/Tag/PDCharacterGameplayTags.h"
+#include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
 
 UPDRaidHUDWidget::UPDRaidHUDWidget(const FObjectInitializer& ObjectInitializer) : Super(ObjectInitializer)
@@ -93,7 +93,6 @@ void UPDRaidHUDWidget::NativeConstruct()
 			ExtractionAudioHandles.Add(Messages.RegisterListener<FPDRaidExtractionMessage>(Tag, this, &ThisClass::HandleExtractionAudio));
 		}
 	}
-	ExtractionTravelHandle = FWorldDelegates::OnSeamlessTravelStart.AddUObject(this, &ThisClass::HandleExtractionTravelStarted);
 	AdaptiveContrast = FPDHUDContrast::Create(*this);
 	// 카메라 방위와 전환 애니메이션은 매 프레임 달라져 Slate 페인트 캐시에 남기지 않는다.
 	ForceVolatile(true);
@@ -112,9 +111,9 @@ void UPDRaidHUDWidget::NativeConstruct()
 void UPDRaidHUDWidget::NativeTick(const FGeometry& Geometry, float DeltaSeconds)
 {
 	Super::NativeTick(Geometry, DeltaSeconds);
+	KillFeedbackRemaining = FMath::Max(0.f, KillFeedbackRemaining - DeltaSeconds);
 	RefreshLootPrompt(Geometry);
 	if (!ViewModel) return;
-	KillFeedbackRemaining = FMath::Max(0.f, KillFeedbackRemaining - DeltaSeconds);
 	ViewModel->AdvanceUI(DeltaSeconds);
 	RefreshRemaining -= DeltaSeconds;
 	if (RefreshRemaining <= 0.f)
@@ -136,18 +135,16 @@ void UPDRaidHUDWidget::NativeTick(const FGeometry& Geometry, float DeltaSeconds)
 void UPDRaidHUDWidget::NativeDestruct()
 {
 	AdaptiveContrast.Reset();
+	LifeStateHandle.Unregister();
 	for (auto& Handle : ExtractionAudioHandles) Handle.Unregister();
 	ExtractionAudioHandles.Reset();
-	FWorldDelegates::OnSeamlessTravelStart.Remove(ExtractionTravelHandle);
-	ExtractionTravelHandle.Reset();
-	LifeStateHandle.Unregister();
 	StopExtractionAudio();
 	HeardMapPings.Reset();
+	KillFeedbackRemaining = 0.f;
 	HideLootPrompt();
 	if (ViewModel) ViewModel->OnConfirmedHit.Remove(HitFeedbackHandle);
 	HitFeedbackHandle.Reset();
 	Super::NativeDestruct();
-	KillFeedbackRemaining = 0.f;
 }
 
 float UPDRaidHUDWidget::GetHitMarkerSeconds(const EPDHitMarkerKind Kind) const
@@ -202,7 +199,6 @@ void UPDRaidHUDWidget::HandleExtractionAudio(const FGameplayTag Tag, const FPDRa
 	StopExtractionAudio();
 	if (Tag == PADOGameplayMessageTags::RaidExtractionCompletedMessage)
 	{
-		PlayExtractionSuccessAudio(World);
 		return;
 	}
 	if (Tag == PADOGameplayMessageTags::RaidExtractionStartedMessage)
@@ -213,22 +209,6 @@ void UPDRaidHUDWidget::HandleExtractionAudio(const FGameplayTag Tag, const FPDRa
 		if (Remaining <= 0.0) return;
 		ExtractionAudio = PDUIAudio::Spawn(this, EPDUIFeedbackSound::ExtractionStart);
 	}
-}
-
-void UPDRaidHUDWidget::HandleExtractionTravelStarted(UWorld* World, const FString&)
-{
-	if (!World || World != GetWorld()) return;
-
-	// The existing checkpoint can confirm extraction before the final GameState update arrives.
-	const auto* Player = Cast<APDPlayerController>(GetOwningPlayer());
-	if (Player && Player->HasConfirmedRaidExtraction()) PlayExtractionSuccessAudio(World);
-}
-
-void UPDRaidHUDWidget::PlayExtractionSuccessAudio(UWorld* World)
-{
-	if (ExtractionSuccessAudioWorld.Get() == World) return;
-	ExtractionSuccessAudioWorld = World;
-	PDUIAudio::Spawn(this, EPDUIFeedbackSound::ExtractionSuccess, true);
 }
 
 void UPDRaidHUDWidget::StopExtractionAudio()

@@ -113,6 +113,9 @@ public:
 	UFUNCTION(Client, Reliable)
 	void ClientReturnToMainMenu(const FPDProfileCheckpoint& FinalCheckpoint, bool bApplyRaidLoss = false);
 
+	UFUNCTION(Client, Reliable)
+	void ClientNotifyRaidResult(bool bExtracted, bool bPartyResolved);
+
 	/** 요청자에게만 승인 또는 거절 사유를 통지합니다. 상태 표시는 GameState를 사용합니다. */
 	UPROPERTY(BlueprintAssignable, Category = "PADO|Station")
 	FPDStationRequestResult OnStationRequestResult;
