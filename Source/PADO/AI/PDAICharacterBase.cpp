@@ -19,6 +19,12 @@ APDAICharacterBase::APDAICharacterBase(const FObjectInitializer& ObjectInitializ
 	Inventory = CreateDefaultSubobject<UPDInventoryComponent>(TEXT("Inventory"));
 }
 
+UAbilitySystemComponent* APDAICharacterBase::GetAbilitySystemComponent() const
+{
+	// 공통 초기화 참조와 분리한다. ASC의 ActorInfo·체력·이동 초기화는 기존 생명 주기를 따른다.
+	return OwnedAbilitySystem;
+}
+
 void APDAICharacterBase::BeginPlay()
 {
 	Super::BeginPlay();
