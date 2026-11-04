@@ -63,6 +63,7 @@
 #include "PADO/Core/PDCollisionChannels.h"
 #include "TPSCharacterBase.h"
 #include "PADO/Tests/PDCharacterTestUtils.h"
+#include "PADO/Tests/PDImpactCueTestTypes.h"
 #include "PADO/Tests/PDTestWorldUtils.h"
 #include "PADO/Interaction/Component/PDInteractionComponent.h"
 #include "PADO/Item/Component/PDHeldItemComponent.h"
@@ -769,7 +770,8 @@ bool FPDGameplayCueTagTest::RunTest(const FString& Parameters)
 		TEXT("GameplayCue.Weapon.AssaultRifle.Tracer"),
 		TEXT("GameplayCue.Weapon.SniperRifle.Fire"),
 		TEXT("GameplayCue.Weapon.SniperRifle.Tracer"),
-		TEXT("GameplayCue.Weapon.Impact.Default")
+		TEXT("GameplayCue.Weapon.Impact.Default"),
+		TEXT("GameplayCue.Weapon.Impact.Blocked")
 	};
 
 	for (const TCHAR* CueName : WeaponCueNames)
@@ -1475,10 +1477,11 @@ bool FPDTracerCueTest::RunTest(const FString& Parameters)
 
 		// 판정 시작점을 총구와 다르게 둔다. 출발점은 판정이 아니라 이 화면의
 		// 총구여야 한다.
-		auto MakeShotCue = [Shooter, Weapon](const FVector& StopPoint, bool bBlocked)
+		auto MakeShotCue = [Shooter, Weapon](const FVector& StopPoint, bool bBlocked, AActor* StoppedOn = nullptr)
 		{
 			FHitResult Shot(FVector(0.0f, 0.0f, 160.0f), FVector(3000.0f, 0.0f, 100.0f));
 			Shot.bBlockingHit = bBlocked;
+			Shot.HitObjectHandle = FActorInstanceHandle(StoppedOn);
 			Shot.Location = StopPoint;
 			Shot.ImpactPoint = StopPoint;
 			Shot.Normal = FVector(-1.0f, 0.0f, 0.0f);
@@ -1527,6 +1530,16 @@ bool FPDTracerCueTest::RunTest(const FString& Parameters)
 			Notify->OnExecute(Shooter, MakeShotCue(FVector(3000.0f, 0.0f, 100.0f), false)));
 		AdvanceTestWorld(TestWorld, 1.0f);
 		TestEqual(TEXT("빗나간 탄은 탄착을 남기지 않는다."),
+			FindComponents(ImpactSystem).Num(), 1);
+
+		// 대상에 맞아 멈춘 탄의 탄착은 대상 쪽 Cue가 맡는다. 트레이서만 날린다.
+		const int32 TracersBeforeTargetHit = FindComponents(TracerSystem).Num();
+		TestTrue(TEXT("대상에 맞은 탄의 Cue를 처리한다."),
+			Notify->OnExecute(Shooter, MakeShotCue(WallPoint, true, Weapon)));
+		TestEqual(TEXT("대상에 맞은 탄도 트레이서는 날린다."),
+			FindComponents(TracerSystem).Num(), TracersBeforeTargetHit + 1);
+		AdvanceTestWorld(TestWorld, 1.0f);
+		TestEqual(TEXT("대상에 맞은 탄은 트레이서 탄착을 내지 않는다."),
 			FindComponents(ImpactSystem).Num(), 1);
 	}
 
@@ -3179,6 +3192,119 @@ bool FPDHeadshotServerDamageTest::RunTest(const FString& Parameters)
 			Rig.TearDown();
 		}
 	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDImpactCueSelectionTest,
+	"PADO.Item.Weapon.FireAction.ImpactCueSelection",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDImpactCueSelectionTest::RunTest(const FString& Parameters)
+{
+	const FGameplayTag DefaultCue =
+		FGameplayTag::RequestGameplayTag(TEXT("GameplayCue.Weapon.Impact.Default"), false);
+	const FGameplayTag BlockedCue =
+		FGameplayTag::RequestGameplayTag(TEXT("GameplayCue.Weapon.Impact.Blocked"), false);
+	UPDExecuteGameplayCueFragment* Cue = NewObject<UPDExecuteGameplayCueFragment>(GetTransientPackage());
+	Cue->CueTag = DefaultCue;
+
+	FPDActionExecutionContext Context;
+	TestTrue(TEXT("막히지 않은 명중은 기본 Cue다."), Cue->ResolveCueTag(Context) == DefaultCue);
+	Context.bArmorBlocked = true;
+	TestTrue(TEXT("막힘 Cue가 없으면 막혀도 기본 Cue다."), Cue->ResolveCueTag(Context) == DefaultCue);
+	Cue->BlockedCueTag = BlockedCue;
+	TestTrue(TEXT("막힌 명중은 막힘 Cue다."), Cue->ResolveCueTag(Context) == BlockedCue);
+	Context.bArmorBlocked = false;
+	TestTrue(TEXT("막힘 Cue가 있어도 막히지 않으면 기본 Cue다."), Cue->ResolveCueTag(Context) == DefaultCue);
+
+	FString Error;
+	TestTrue(TEXT("막힘 Cue 설정은 유효하다."), Cue->Validate(Error));
+	Cue->BlockedCueTag = TAG_PD_Damage_Part_Head;
+	TestFalse(TEXT("GameplayCue가 아닌 막힘 태그는 거부한다."), Cue->Validate(Error));
+
+	Cue->BlockedCueTag = BlockedCue;
+	Cue->bAttachToSourceItem = true;
+	TestTrue(TEXT("아이템에 붙이는 Cue 설정은 유효하다."), Cue->Validate(Error));
+	Cue->ItemSocketName = TEXT("Muzzle");
+	TestFalse(TEXT("소켓은 Cue Notify가 정하므로 ItemSocketName과 함께 쓰지 못한다."), Cue->Validate(Error));
+	Cue->ItemSocketName = NAME_None;
+	Cue->bPlayAtShotEnd = true;
+	TestFalse(TEXT("이번 발이 멈춘 곳에서 재생하는 Cue는 아이템에 붙이지 못한다."), Cue->Validate(Error));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDImpactArmorOutcomeTest,
+	"PADO.Item.Weapon.FireAction.ImpactArmorOutcome",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDImpactArmorOutcomeTest::RunTest(const FString& Parameters)
+{
+	using namespace PDFireActionTests;
+	UPDImpactRecordTestFragment* Record = nullptr;
+	FFireRig Rig;
+	if (!TestTrue(TEXT("연출 문맥을 기록하는 무기를 준비한다."), Rig.SetUp([&Record](UObject* Outer)
+	{
+		UPDItemDefinition* Weapon = MakeFireItemDefinition(Outer, 12, EPDFireMode::SemiAutomatic, 0.2f);
+		Record = NewObject<UPDImpactRecordTestFragment>(Weapon->UseAction);
+		FPDActionHookStruct Hook;
+		Hook.HookTag = TAG_PD_ActionHook_OnExecute;
+		Hook.Fragments.Add(Record);
+		Weapon->UseAction->ActionHooks.Add(MoveTemp(Hook));
+		return Weapon;
+	})))
+	{
+		Rig.TearDown();
+		return false;
+	}
+
+	ATPSCharacterBase* Target = PDCharacterTestUtils::SpawnPlayerCharacter(Rig.World, FVector(300.0f, 0.0f, 0.0f));
+	if (!TestNotNull(TEXT("대상을 만든다."), Target))
+	{
+		Rig.TearDown();
+		return false;
+	}
+	UAbilitySystemComponent& TargetSystem = *Target->GetAbilitySystemComponent();
+
+	// 관찰자처럼 발 묶음만으로 연출한다. 관통력은 발에 실린 값이다.
+	auto PresentIsBlocked = [&](FName Bone, int32 Penetration)
+	{
+		FPDFireShotBatchStruct Batch = Rig.MakeBatch(1, 1, Target);
+		Batch.Shots[0].ArmorPenetration = Penetration;
+		Batch.Shots[0].Traces[0].Hits[0].BoneName = Bone;
+		Record->BlockedResults.Reset();
+		UPDGA_FireAction::PresentShotBatch(Rig.Holder->GetPDAbilitySystemComponent(), Batch);
+		TestEqual(TEXT("명중마다 대상 연출이 한 번 돈다."), Record->BlockedResults.Num(), 1);
+		return Record->BlockedResults.Num() == 1 && Record->BlockedResults[0];
+	};
+
+	const FName Head(TEXT("head"));
+	const FName Spine(TEXT("spine_03"));
+	TestFalse(TEXT("방어구가 없으면 막히지 않는다."), PresentIsBlocked(Spine, 0));
+
+	// 헬멧 1단계, 조끼 2단계다.
+	TargetSystem.SetNumericAttributeBase(UPDCombatAttributeSet::GetHeadArmorGradeAttribute(), 1.0f);
+	TargetSystem.SetNumericAttributeBase(UPDCombatAttributeSet::GetBodyArmorGradeAttribute(), 2.0f);
+	TestTrue(TEXT("몸통은 조끼 등급에 막힌다."), PresentIsBlocked(Spine, 0));
+	TestTrue(TEXT("관통력이 조끼 등급보다 낮으면 막힌다."), PresentIsBlocked(Spine, 1));
+	TestFalse(TEXT("관통력이 조끼 등급과 같으면 관통이다."), PresentIsBlocked(Spine, 2));
+	TestTrue(TEXT("머리는 헬멧 등급에 막힌다."), PresentIsBlocked(Head, 0));
+	TestFalse(TEXT("관통력이 헬멧 등급과 같으면 머리는 관통이다."), PresentIsBlocked(Head, 1));
+
+	// 끝점의 대상 유무가 트레이서 탄착을 가른다.
+	FHitResult TargetStop(Target, nullptr, FVector(300.0f, 0.0f, 100.0f), FVector::BackwardVector);
+	TargetStop.bBlockingHit = true;
+	FPDFireShotTraceStruct StoppedOnTarget;
+	StoppedOnTarget.SetShotResult(TargetStop);
+	StoppedOnTarget.Hits.Add(FPDFireShotHitStruct::Make(Target, &TargetStop));
+	TestTrue(TEXT("대상에 맞아 멈춘 탄은 그 대상을 싣는다."), StoppedOnTarget.MakeShotResult().GetActor() == Target);
+	FPDFireShotTraceStruct PassedToWall = StoppedOnTarget;
+	PassedToWall.ShotEnd = FVector(900.0f, 0.0f, 100.0f);
+	TestNull(TEXT("대상을 지나 벽에 멈춘 탄은 대상을 싣지 않는다."), PassedToWall.MakeShotResult().GetActor());
+	FPDFireShotTraceStruct WallOnly = PassedToWall;
+	WallOnly.Hits.Reset();
+	TestNull(TEXT("벽에 멈춘 탄은 대상이 없다."), WallOnly.MakeShotResult().GetActor());
+
+	Rig.TearDown();
 	return true;
 }
 

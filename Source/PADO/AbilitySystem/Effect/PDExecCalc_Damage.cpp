@@ -15,6 +15,17 @@ int32 UPDExecCalc_Damage::GetArmorReductionSteps(float ArmorGrade, float Penetra
 	// 등급과 관통력은 정수 단계다. 차이가 0 이하이면 피해를 그대로 둔다.
 	return FMath::Max(0, FMath::RoundToInt(FMath::Max(0.0f, ArmorGrade)) - FMath::RoundToInt(FMath::Max(0.0f, Penetration)));
 }
+int32 UPDExecCalc_Damage::GetArmorReductionSteps(const UAbilitySystemComponent& Target, bool bHeadHit, float Penetration)
+{
+	const UPDCombatAttributeSet* Combat = Target.GetSet<UPDCombatAttributeSet>();
+	return Combat
+		? GetArmorReductionSteps(SelectArmorGrade(bHeadHit, Combat->GetHeadArmorGrade(), Combat->GetBodyArmorGrade()), Penetration)
+		: 0;
+}
+float UPDExecCalc_Damage::SelectArmorGrade(bool bHeadHit, float HeadGrade, float BodyGrade)
+{
+	return bHeadHit ? HeadGrade : BodyGrade;
+}
 float UPDExecCalc_Damage::ApplyArmor(float Damage, float ArmorGrade, float Penetration)
 {
 	const int32 Steps = GetArmorReductionSteps(ArmorGrade, Penetration);
@@ -39,7 +50,7 @@ void UPDExecCalc_Damage::Execute_Implementation(const FGameplayEffectCustomExecu
 	if (!AssetTags.HasTagExact(TAG_PD_Damage_IgnoreArmor))
 	{
 		// 부위가 없는 공격(보스)은 몸통과 같은 조끼 등급이다. 폭발은 IgnoreArmor로 들어온다.
-		const float Grade = AssetTags.HasTagExact(TAG_PD_Damage_Part_Head) ? HeadGrade : BodyGrade;
+		const float Grade = SelectArmorGrade(AssetTags.HasTagExact(TAG_PD_Damage_Part_Head), HeadGrade, BodyGrade);
 		const float Penetration = Spec.GetSetByCallerMagnitude(TAG_PD_Data_Damage_Penetration, false, 0.0f);
 		ReductionSteps = GetArmorReductionSteps(Grade, Penetration);
 		Damage = ApplyArmor(Damage, Grade, Penetration);

@@ -267,7 +267,10 @@ def setup_new_shotgun(asset, weapon_row):
     if tracers:
         layout[start_index] = ('ActionHook.OnExecuteStart', [f for f in layout[start_index][1] if f not in tracers])
         layout.insert(start_index + 1, ('ActionHook.OnTrace', tracers))
-    for _, fragments in layout:
+    for name, fragments in layout:
+        # The impact cue on OnFirstHit is shared by every gun and keeps its own tags.
+        if name == 'ActionHook.OnFirstHit':
+            continue
         for fragment in fragments:
             if isinstance(fragment, unreal.PDExecuteGameplayCueFragment):
                 fire = not fragment.get_editor_property('play_at_shot_end')

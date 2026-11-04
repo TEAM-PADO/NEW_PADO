@@ -76,7 +76,8 @@ bool UPDGameplayCueNotify_Tracer::OnExecute_Implementation(
 		}
 	}
 
-	if (ImpactSystem && ShotHit->bBlockingHit)
+	// 대상에 맞아 멈춘 탄의 탄착은 대상 쪽 Cue가 맡는다. 여기까지 내면 두 연출이 겹친다.
+	if (ImpactSystem && ShotHit->bBlockingHit && !ShotHit->GetActor())
 	{
 		// 탄 머리가 끝점에 닿는 시각이다. 트레이서와 같은 입력으로 계산할 뿐
 		// 트레이서 입자에 의존하지 않는다.

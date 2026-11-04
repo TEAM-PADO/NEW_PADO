@@ -19,6 +19,8 @@ TIERS = ['Basic', 'Advanced', 'Elite']
 # Echo is the default body; characters with another body shape wear meshes fitted to their own body mesh.
 DEFAULT_BODY = 'Echo'
 OTHER_BODIES = {'Frigate': '/Game/PADO/MHC/Frigate/Body/SKM_MHC_Frigate_BodyMesh'}
+# Body components an item hides while worn. Hair pokes through the helmet shell, which sits about 2 cm above the scalp.
+HIDDEN_BODY_COMPONENTS = {'Helmet': ['Hair']}
 
 
 def tier_mesh_path(item, tier, body):
@@ -60,6 +62,7 @@ def configure(save=True):
                 assert body_mesh and fitted, 'Missing ' + (body_path if not body_mesh else tier_mesh_path(item, tier, body))
                 per_body[body_mesh] = fitted
             visual.set_editor_property('body_skeletal_meshes', per_body)
+            visual.set_editor_property('hidden_body_components', HIDDEN_BODY_COMPONENTS.get(item, []))
             traits.append(visual)
             definition.modify()
             definition.set_editor_property('traits', traits)
@@ -77,4 +80,5 @@ def report():
             for t in definition.get_editor_property('traits'):
                 if isinstance(t, unreal.PDItemEquipmentVisualTrait):
                     print('EQUIPMENT_VISUAL', name, t.get_editor_property('skeletal_mesh'), t.get_editor_property('use_leader_pose'),
-                          {str(k): str(v) for k, v in t.get_editor_property('body_skeletal_meshes').items()})
+                          {str(k): str(v) for k, v in t.get_editor_property('body_skeletal_meshes').items()},
+                          [str(n) for n in t.get_editor_property('hidden_body_components')])

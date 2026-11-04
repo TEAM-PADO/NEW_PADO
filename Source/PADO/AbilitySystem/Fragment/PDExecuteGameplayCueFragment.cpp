@@ -30,6 +30,12 @@ bool UPDExecuteGameplayCueFragment::Validate(FString& OutError) const
 		return false;
 	}
 
+	if (BlockedCueTag.IsValid() && !BlockedCueTag.MatchesTag(GameplayCueRoot))
+	{
+		OutError = TEXT("BlockedCueTag는 GameplayCue 하위 태그여야 합니다.");
+		return false;
+	}
+
 	// 대상은 서버가 정한다. 클라이언트가 미리 고른 대상에 연출을 붙이면
 	// 서버가 다른 대상을 고른 경우 엉뚱한 곳에서 터진다.
 	if (bPredictOnOwningClient && ApplicationScope == EPDActionScope::Target)
@@ -44,6 +50,14 @@ bool UPDExecuteGameplayCueFragment::Validate(FString& OutError) const
 	{
 		OutError = TEXT(
 			"이번 발이 멈춘 곳에서 재생하는 Cue는 ItemSocketName을 쓸 수 없습니다.");
+		return false;
+	}
+
+	// 소켓은 Cue Notify가 정한다. 위치를 함께 넘기면 엔진이 소켓 대신 그 위치를 쓴다.
+	if (bAttachToSourceItem && (bPlayAtShotEnd || !ItemSocketName.IsNone()))
+	{
+		OutError = TEXT(
+			"아이템에 붙이는 Cue는 Play At Shot End나 ItemSocketName과 함께 쓸 수 없습니다.");
 		return false;
 	}
 
@@ -188,11 +202,19 @@ bool UPDExecuteGameplayCueFragment::Execute(
 		: 1;
 	CueParameters.bReplicateLocationWhenUsingMinimalRepProxy = true;
 
+	const APDWorldItemActor* AttachItem = bAttachToSourceItem
+		? Cast<APDWorldItemActor>(EffectCauser)
+		: nullptr;
 	if (CueHit)
 	{
 		CueParameters.Location = CueHitResult.ImpactPoint;
 		CueParameters.Normal = CueHitResult.ImpactNormal;
 		CueParameters.PhysicalMaterial = CueHitResult.PhysMaterial.Get();
+	}
+	else if (AttachItem && AttachItem->GetItemMesh())
+	{
+		// Location을 비워 둬야 Cue Notify가 부착 대상의 소켓 Transform으로 배치된다.
+		CueParameters.TargetAttachComponent = AttachItem->GetItemMesh();
 	}
 	else
 	{
@@ -210,12 +232,12 @@ bool UPDExecuteGameplayCueFragment::Execute(
 	{
 		UGameplayCueManager::ExecuteGameplayCue_NonReplicated(
 			ScopedActor,
-			CueTag,
+			ResolveCueTag(Context),
 			CueParameters);
 		return true;
 	}
 
-	ScopedAbilitySystem->ExecuteGameplayCue(CueTag, CueParameters);
+	ScopedAbilitySystem->ExecuteGameplayCue(ResolveCueTag(Context), CueParameters);
 	return true;
 }
 
@@ -223,6 +245,12 @@ bool UPDExecuteGameplayCueFragment::ShouldPlayForShot(int32 ShotIndex) const
 {
 	return ShotIndex <= 0 || PlayEveryNthShot <= 1 ||
 		(ShotIndex - 1) % PlayEveryNthShot == 0;
+}
+
+FGameplayTag UPDExecuteGameplayCueFragment::ResolveCueTag(
+	const FPDActionExecutionContext& Context) const
+{
+	return Context.bArmorBlocked && BlockedCueTag.IsValid() ? BlockedCueTag : CueTag;
 }
 
 FVector UPDExecuteGameplayCueFragment::ResolveDirection(

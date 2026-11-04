@@ -52,6 +52,17 @@ public:
 	FGameplayTag CueTag;
 
 	/**
+	 * 방어구에 막힌 명중에서 CueTag 대신 재생한다. 비우면 막혀도 CueTag를 재생한다.
+	 * 막힘은 대상에게 맞은 결과라 이번 발이 멈춘 곳에서 재생하는 Cue에는 해당하지 않는다.
+	 */
+	UPROPERTY(
+		EditDefaultsOnly,
+		BlueprintReadOnly,
+		Category = "Settings",
+		meta = (Categories = "GameplayCue", EditCondition = "!bPlayAtShotEnd"))
+	FGameplayTag BlockedCueTag;
+
+	/**
 	 * 소유 클라이언트가 서버 확정을 기다리지 않고 미리 재생한다.
 	 *
 	 * 총구 화염이나 발사음처럼 자기가 한 행동의 즉각적인 연출에 켠다. 끄면
@@ -151,6 +162,18 @@ public:
 		meta = (EditCondition = "!bPlayAtShotEnd"))
 	FName ItemSocketName = NAME_None;
 
+	/**
+	 * true면 Cue를 원본 아이템 메시에 붙이고 소켓의 위치와 회전을 그대로 쓴다. 소켓과 부착
+	 * 규칙은 Cue Notify의 Placement Info가 정하므로 방향 옵션은 쓰지 않는다. 대상의 충돌
+	 * 결과가 있으면 엔진이 그 결과를 먼저 쓰므로, 총구 화염처럼 발 시작에 두는 Cue에 켠다.
+	 */
+	UPROPERTY(
+		EditDefaultsOnly,
+		BlueprintReadOnly,
+		Category = "Settings",
+		meta = (EditCondition = "!bPlayAtShotEnd"))
+	bool bAttachToSourceItem = false;
+
 	/** 설정한 모드와 오프셋으로 이펙트가 바라볼 방향을 구한다. 못 구하면 0 벡터다. */
 	FVector ResolveDirection(const FPDActionExecutionContext& Context) const;
 
@@ -161,6 +184,9 @@ public:
 
 	/** 발 번호가 PlayEveryNthShot 주기에 해당하는가. 발 번호가 없으면 언제나 참이다. */
 	bool ShouldPlayForShot(int32 ShotIndex) const;
+
+	/** 이 실행에서 재생할 Cue다. 막힌 명중이면 BlockedCueTag, 아니면 CueTag다. */
+	FGameplayTag ResolveCueTag(const FPDActionExecutionContext& Context) const;
 
 private:
 	/** 이 Cue가 위치와 방향의 기준으로 삼을 HitResult다. 없으면 nullptr다. */
