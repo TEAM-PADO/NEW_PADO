@@ -3,6 +3,8 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Core/Station/Enum/PDStationExitVoteResponse.h"
+#include "Core/Station/Enum/PDStationExitVoteState.h"
 #include "UI/PDActivatableWidget.h"
 #include "PDStationHUDWidget.generated.h"
 
@@ -37,7 +39,13 @@ private:
 	void Refresh();
 	/** 새 종료 투표가 시작되면 투표 창(S20)을 한 번 연다. 닫아도 같은 투표에는 다시 열지 않는다. */
 	void OpenExitVoteOnce();
+	void RefreshVoteAudio();
 	FGuid PromptedExitVoteId;
+	FGuid LastSoundVoteId;
+	EPDStationExitVoteState LastSoundVoteState = EPDStationExitVoteState::Idle;
+	EPDStationExitVoteResponse LastSoundVoteResponse = EPDStationExitVoteResponse::Pending;
+	TWeakObjectPtr<class UAudioComponent> VoteAudio;
+	bool bFeedbackInitialized = false;
 	float CountdownRemaining = 0.f;
 
 	UPROPERTY(Transient)

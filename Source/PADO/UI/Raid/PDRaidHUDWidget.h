@@ -4,10 +4,12 @@
 #include "UI/PDActivatableWidget.h"
 #include "UI/Raid/Struct/PDRaidHUDTypes.h"
 #include "UI/Combat/Enum/PDHitMarkerKind.h"
+#include "GameFramework/GameplayMessageSubsystem.h"
 #include "PDRaidHUDWidget.generated.h"
 
 class UPDRaidHUDViewModel;
 class UStringTable;
+struct FPDRaidExtractionMessage;
 
 UENUM(BlueprintType)
 enum class EPDRaidHUDPreview : uint8
@@ -105,6 +107,12 @@ private:
 	void HandleConfirmedHit();
 	float GetHitMarkerSeconds(EPDHitMarkerKind Kind) const;
 	FDelegateHandle HitFeedbackHandle;
+	TArray<FGameplayMessageListenerHandle, TInlineAllocator<3>> ExtractionAudioHandles;
+	TWeakObjectPtr<class UAudioComponent> ExtractionAudio;
+	TMap<TWeakObjectPtr<class APlayerState>, uint32> HeardMapPings;
+	void HandleExtractionAudio(FGameplayTag Tag, const FPDRaidExtractionMessage& Message);
+	void StopExtractionAudio();
+	void RefreshMapPingAudio();
 	/** 설정의 HUD 배율과 사용자 UI 크기를 곱한 값이다. */
 	static float GetHUDScale();
 	float RefreshRemaining = 0.f;

@@ -1,6 +1,8 @@
 // Copyright PADO. All Rights Reserved.
 
 #include "UI/Inventory/PDInventoryScreenWidget.h"
+#include "UI/PDUISettings.h"
+#include "UI/Common/PDUIAudio.h"
 
 #include "Blueprint/SlateBlueprintLibrary.h"
 #include "Blueprint/WidgetLayoutLibrary.h"
@@ -13,6 +15,7 @@
 #include "Engine/GameInstance.h"
 #include "Engine/LocalPlayer.h"
 #include "Inventory/Loot/PDLootContainerComponent.h"
+#include "Inventory/Loot/PDStartingSupplyBoxActor.h"
 #include "UI/Common/PDViewModelUtils.h"
 #include "UI/Inventory/PDEquipmentPanelWidget.h"
 #include "UI/Inventory/PDInventoryContainerPanelWidget.h"
@@ -744,10 +747,15 @@ void UPDInventoryScreenWidget::HandleStashSortClicked()
 void UPDInventoryScreenWidget::HandleContainerRevealed(const FPDItemInstance& Item, const bool bHighlight)
 {
 	if (!HasCurrentView()) return;
+	UPDLootContainerComponent* Container = GetOpenedContainer();
 	if (ExternalGrid)
 	{
-		ExternalGrid->SetLootPresentationContext(GetOpenedContainer());
+		ExternalGrid->SetLootPresentationContext(Container);
 		ExternalGrid->QueueDiscovery(Item.InstanceId);
+	}
+	if (Container && !Cast<APDStartingSupplyBoxActor>(Container->GetOwner()))
+	{
+		PDUIAudio::Play(this, bHighlight ? EPDUIFeedbackSound::DiscoveryRare : EPDUIFeedbackSound::Discovery);
 	}
 	OnContainerItemRevealed(Item, bHighlight);
 }

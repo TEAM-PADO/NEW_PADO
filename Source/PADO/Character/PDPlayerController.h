@@ -113,6 +113,16 @@ public:
 	UFUNCTION(Client, Reliable)
 	void ClientReturnToMainMenu(const FPDProfileCheckpoint& FinalCheckpoint, bool bApplyRaidLoss = false);
 
+	// Reliable confirmations arrive before map travel even if a final GameState update is coalesced.
+	UFUNCTION(Client, Reliable)
+	void ClientNotifyDepartureConfirmed();
+
+	UFUNCTION(Client, Reliable)
+	void ClientNotifyStationExitApproved();
+
+	UFUNCTION(Client, Reliable)
+	void ClientNotifyExtractionCompleted();
+
 	/** 요청자에게만 승인 또는 거절 사유를 통지합니다. 상태 표시는 GameState를 사용합니다. */
 	UPROPERTY(BlueprintAssignable, Category = "PADO|Station")
 	FPDStationRequestResult OnStationRequestResult;

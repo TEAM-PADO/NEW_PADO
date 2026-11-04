@@ -1,6 +1,8 @@
 // Copyright PADO. All Rights Reserved.
 
 #include "UI/Station/PDStationHUDWidget.h"
+#include "Components/AudioComponent.h"
+#include "UI/Common/PDUIAudio.h"
 
 #include "Blueprint/WidgetTree.h"
 #include "UI/Common/PDUIAuthoredLayout.h"
@@ -81,6 +83,8 @@ void UPDStationHUDWidget::NativeDestruct()
 		ViewModel->OnStationViewChanged.Remove(ViewChangedHandle);
 	}
 	ViewChangedHandle.Reset();
+	if (UAudioComponent* Audio = VoteAudio.Get()) Audio->Stop();
+	VoteAudio.Reset();
 	Super::NativeDestruct();
 }
 
@@ -154,9 +158,46 @@ void UPDStationHUDWidget::Refresh()
 	const EPDStationPhase Phase = ViewModel->GetPhase();
 	const bool bShowBanner = ViewModel->IsInStation() &&
 		(Phase == EPDStationPhase::Starting || Phase == EPDStationPhase::TravellingToRaid);
+	RefreshVoteAudio();
 	if (Banner && BannerText)
 	{
 		BannerText->SetText(ViewModel->GetStatusText());
 		Banner->SetVisibility(bShowBanner ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	}
+}
+
+void UPDStationHUDWidget::RefreshVoteAudio()
+{
+	const FGuid VoteId = ViewModel->GetExitVoteId();
+	const EPDStationExitVoteState VoteState = ViewModel->GetExitVoteState();
+	const EPDStationExitVoteResponse Response = ViewModel->GetLocalExitVoteResponse();
+	const bool bNewVote = VoteId.IsValid() && VoteId != LastSoundVoteId;
+	const bool bVoteStateChanged = bNewVote || VoteState != LastSoundVoteState;
+	TOptional<EPDUIFeedbackSound> Cue;
+	if (VoteId.IsValid() && VoteState == EPDStationExitVoteState::Voting)
+	{
+		const int32 Voters = ViewModel->GetExitVoteVoterCount();
+		if (bNewVote && Voters > 1) Cue = EPDUIFeedbackSound::VoteStart;
+		else if (!bNewVote && !ViewModel->IsLocalHost() && Response == EPDStationExitVoteResponse::Agree
+			&& LastSoundVoteResponse != Response && ViewModel->GetExitVoteAgreeCount() < Voters)
+		{
+			Cue = EPDUIFeedbackSound::VoteAgree;
+		}
+	}
+	else if (bFeedbackInitialized && VoteId.IsValid() && bVoteStateChanged)
+	{
+		if (VoteState == EPDStationExitVoteState::Rejected) Cue = EPDUIFeedbackSound::VoteRejected;
+	}
+
+	LastSoundVoteId = VoteId;
+	LastSoundVoteState = VoteState;
+	LastSoundVoteResponse = Response;
+	bFeedbackInitialized = true;
+
+	if (Cue.IsSet() || (bVoteStateChanged && VoteState != EPDStationExitVoteState::Voting))
+	{
+		if (UAudioComponent* Audio = VoteAudio.Get()) Audio->Stop();
+		VoteAudio.Reset();
+		if (Cue.IsSet()) VoteAudio = PDUIAudio::Spawn(this, Cue.GetValue());
 	}
 }

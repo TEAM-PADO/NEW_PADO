@@ -131,6 +131,7 @@ private:
 	FText UsingItemName;
 	bool bShowingUseProgress = false;
 	int32 PendingRequestId = INDEX_NONE;
+	EPDInventoryCommandType PendingCommandType = EPDInventoryCommandType::Move;
 	int32 PendingRevision = INDEX_NONE;
 	float PendingElapsed = 0.0f;
 	bool bSubmitting = false;

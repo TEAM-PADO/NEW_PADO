@@ -117,6 +117,10 @@ void APDStationGameMode::MarkTravelToRaid()
 	{
 		State->Snapshot.Phase = EPDStationPhase::TravellingToRaid;
 		State->PublishSnapshot();
+		for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+		{
+			if (APDPlayerController* Player = Cast<APDPlayerController>(It->Get())) Player->ClientNotifyDepartureConfirmed();
+		}
 	}
 }
 
@@ -674,6 +678,7 @@ void APDStationGameMode::BeginStationExit(APlayerController* Requester, const bo
 		{
 			continue;
 		}
+		if (bWholeParty) Target->ClientNotifyStationExitApproved();
 		FExitProgress& Progress = Exits.Add(Target);
 		const APDPlayerState* Player = Target->GetPlayerState<APDPlayerState>();
 		FString Error;

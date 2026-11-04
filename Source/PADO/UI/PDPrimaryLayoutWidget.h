@@ -41,6 +41,7 @@ protected:
 private:
 	UFUNCTION() void HandleServiceFeedback(const FPDServiceResult& Result);
 	TWeakObjectPtr<UPDServiceRequestSubsystem> ServiceRequests;
+	TSet<TWeakObjectPtr<UCommonActivatableWidget>> SoundedWindows;
 	/** CommonUI keeps the last screen's input config when every screen closes, so restore game input ourselves. */
 	void HandleDisplayedWidgetChanged(UCommonActivatableWidget* DisplayedWidget);
 

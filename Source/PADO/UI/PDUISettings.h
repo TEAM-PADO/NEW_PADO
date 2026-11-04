@@ -16,6 +16,27 @@ class UPDNPCTradeWidget;
 class UDataTable;
 class UUserWidget;
 class UPDMapData;
+class USoundBase;
+
+UENUM()
+enum class EPDUIFeedbackSound : uint8
+{
+	ItemAction,
+	Window,
+	Discovery,
+	DiscoveryRare,
+	ActionSuccess,
+	ActionFailure,
+	MapPing,
+	Deployment,
+	VoteStart,
+	VoteAgree,
+	VoteRejected,
+	ExtractionStart,
+	ExtractionProgress,
+	ExtractionSuccess,
+	VoteApproved
+};
 
 /** Project-wide UI setup, shown under Project Settings > Game > PADO UI. */
 UCLASS(Config = Game, DefaultConfig, meta = (DisplayName = "PADO UI"))
@@ -25,6 +46,10 @@ class PADO_API UPDUISettings : public UDeveloperSettings
 
 public:
 	virtual FName GetCategoryName() const override;
+
+	/** Local UI feedback. Waves use the UI sound class so the UI volume setting applies. */
+	UPROPERTY(Config, EditAnywhere, Category = "Audio")
+	TMap<EPDUIFeedbackSound, TSoftObjectPtr<USoundBase>> FeedbackSounds;
 
 	/** Root layout created for every local player. */
 	UPROPERTY(Config, EditAnywhere, Category = "Layout")
