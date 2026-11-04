@@ -9,6 +9,7 @@
 
 class UPDRaidHUDViewModel;
 class UStringTable;
+struct FPDLifeStateChangedMessage;
 struct FPDRaidExtractionMessage;
 
 UENUM(BlueprintType)
@@ -78,6 +79,21 @@ protected:
 	/** 막힘 확정 결과에 재생할 명중음이다. 비우면 일반 명중음을 사용한다. */
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat")
 	TObjectPtr<class USoundBase> BlockedSound;
+	/** 헤드 음량은 유지하고 일반·방어 명중음만 조정한다. */
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat", meta = (ClampMin = "0"))
+	float NonHeadHitSoundGain = 1.f;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat")
+	TObjectPtr<class USoundBase> KillSound;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat", meta = (ClampMin = "0"))
+	float KillSoundVolume = 0.f;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat", meta = (ClampMin = "0"))
+	float KillFeedbackDuration = 0.f;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat", meta = (ClampMin = "1"))
+	float KillStartScale = 1.f;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat", meta = (ClampMin = "0"))
+	float KillFadeSeconds = 0.f;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat")
+	FLinearColor KillMarkerColor;
 	/** 소프트 경로만 쓰면 cook에서 빠질 수 있으므로 기본 클래스가 테이블을 참조한다. */
 	UPROPERTY() TObjectPtr<UStringTable> TextTable;
 	UPROPERTY(Transient) TObjectPtr<UPDRaidHUDViewModel> ViewModel;
@@ -117,4 +133,7 @@ private:
 	static float GetHUDScale();
 	float RefreshRemaining = 0.f;
 	friend class FPDRaidHUDRenderTest;
+	FGameplayMessageListenerHandle LifeStateHandle;
+	void HandleLifeStateMessage(FGameplayTag Channel, const FPDLifeStateChangedMessage& Message);
+	float KillFeedbackRemaining = 0.f;
 };

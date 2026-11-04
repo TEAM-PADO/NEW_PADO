@@ -5,12 +5,31 @@
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
 #include "Kismet/GameplayStatics.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "UI/Raid/ViewModel/PDRaidHUDViewModel.h"
 
 using namespace PDRaidHUDUMG;
 
 void UPDRaidHUDWidget::RefreshCombat(UPDRaidHUDViewModel& Data, const FGeometry& Geometry, float Scale, bool bPreview)
 {
+	if (auto* Kill = Find<UUserWidget>(this, TEXT("Hit_Kill")))
+	{
+		Show(Kill, KillFeedbackRemaining > 0.f);
+		if (KillFeedbackRemaining > 0.f)
+		{
+			const float Remaining = FMath::Clamp(KillFeedbackRemaining / FMath::Max(UE_SMALL_NUMBER, KillFeedbackDuration), 0.f, 1.f);
+			if (auto* Burst = Find<UImage>(Kill, TEXT("Image_KillBurst")))
+			{
+				if (auto* Material = Burst->GetDynamicMaterial())
+					Material->SetScalarParameterValue(TEXT("KillProgress"), 1.f - Remaining);
+			}
+			FVector2D* Authored = AuthoredScales.Find(Kill);
+			if (!Authored) Authored = &AuthoredScales.Add(Kill, Kill->GetRenderTransform().Scale);
+			Kill->SetRenderScale(*Authored * FMath::Lerp(1.f, KillStartScale, Remaining));
+			FLinearColor Color = KillMarkerColor; Color.A *= FMath::Min(1.f, KillFeedbackRemaining / FMath::Max(UE_SMALL_NUMBER, KillFadeSeconds));
+			Kill->SetColorAndOpacity(Color);
+		}
+	}
 	const auto MarkerColor = [this](EPDHitMarkerKind Kind)
 	{
 		return Kind == EPDHitMarkerKind::Head ? HeadshotMarkerColor : Kind == EPDHitMarkerKind::Blocked ? BlockedMarkerColor : HitMarkerColor;

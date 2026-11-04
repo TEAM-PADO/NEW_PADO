@@ -22,6 +22,9 @@
 #include "UI/Raid/ViewModel/PDRaidHUDViewModel.h"
 #include "UObject/ConstructorHelpers.h"
 #include "GameFramework/PlayerController.h"
+#include "AI/PDAICharacterBase.h"
+#include "Character/Struct/PDLifeStateChangedMessage.h"
+#include "Character/Tag/PDCharacterGameplayTags.h"
 #include "GameFramework/PlayerState.h"
 
 UPDRaidHUDWidget::UPDRaidHUDWidget(const FObjectInitializer& ObjectInitializer) : Super(ObjectInitializer)
@@ -79,6 +82,8 @@ void UPDRaidHUDWidget::NativeConstruct()
 	{
 		auto& Messages = UGameplayMessageSubsystem::Get(this);
 		const FGameplayTag ExtractionTags[] = {
+		LifeStateHandle = Messages.RegisterListener<FPDLifeStateChangedMessage>(
+			TAG_PD_Message_Character_LifeStateChanged, this, &ThisClass::HandleLifeStateMessage);
 			PADOGameplayMessageTags::RaidExtractionStartedMessage, PADOGameplayMessageTags::RaidExtractionCancelledMessage,
 			PADOGameplayMessageTags::RaidExtractionCompletedMessage
 		};
@@ -107,6 +112,7 @@ void UPDRaidHUDWidget::NativeTick(const FGeometry& Geometry, float DeltaSeconds)
 	Super::NativeTick(Geometry, DeltaSeconds);
 	RefreshLootPrompt(Geometry);
 	if (!ViewModel) return;
+	KillFeedbackRemaining = FMath::Max(0.f, KillFeedbackRemaining - DeltaSeconds);
 	ViewModel->AdvanceUI(DeltaSeconds);
 	RefreshRemaining -= DeltaSeconds;
 	if (RefreshRemaining <= 0.f)
@@ -130,12 +136,14 @@ void UPDRaidHUDWidget::NativeDestruct()
 	AdaptiveContrast.Reset();
 	for (auto& Handle : ExtractionAudioHandles) Handle.Unregister();
 	ExtractionAudioHandles.Reset();
+	LifeStateHandle.Unregister();
 	StopExtractionAudio();
 	HeardMapPings.Reset();
 	HideLootPrompt();
 	if (ViewModel) ViewModel->OnConfirmedHit.Remove(HitFeedbackHandle);
 	HitFeedbackHandle.Reset();
 	Super::NativeDestruct();
+	KillFeedbackRemaining = 0.f;
 }
 
 float UPDRaidHUDWidget::GetHitMarkerSeconds(const EPDHitMarkerKind Kind) const
@@ -151,7 +159,18 @@ void UPDRaidHUDWidget::HandleConfirmedHit()
 	const EPDHitMarkerKind Kind = ViewModel->HitMarkerKind;
 	USoundBase* Sound = Kind == EPDHitMarkerKind::Head && HeadshotSound ? HeadshotSound.Get()
 		: Kind == EPDHitMarkerKind::Blocked && BlockedSound ? BlockedSound.Get() : HitSound.Get();
-	if (Sound) UGameplayStatics::PlaySound2D(this, Sound, HitSoundVolume);
+	if (Sound) UGameplayStatics::PlaySound2D(this, Sound, HitSoundVolume * (Kind == EPDHitMarkerKind::Head ? 1.f : NonHeadHitSoundGain));
+}
+
+void UPDRaidHUDWidget::HandleLifeStateMessage(FGameplayTag, const FPDLifeStateChangedMessage& Message)
+{
+	// Health depletion can mean downed. Use the existing applied death message instead.
+	const APlayerController* PC = ViewModel ? ViewModel->GetOwningPlayerController() : GetOwningPlayer();
+	if (!PC || !Message.Character || !Message.Character->IsA<APDAICharacterBase>()
+		|| Message.NewState != EPDLifeState::Dead || Message.PreviousState == EPDLifeState::Dead
+		|| !Message.Instigator || (Message.Instigator != PC && Message.Instigator != PC->PlayerState && Message.Instigator != PC->GetPawn())) return;
+	KillFeedbackRemaining = FMath::Max(0.f, KillFeedbackDuration);
+	if (KillSound && KillSoundVolume > 0.f) UGameplayStatics::PlaySound2D(this, KillSound, KillSoundVolume);
 }
 
 void UPDRaidHUDWidget::NativePreConstruct()

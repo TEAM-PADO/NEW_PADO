@@ -21,6 +21,8 @@
 #include "AbilitySystem/Effect/PDGE_Damage.h"
 #include "AbilitySystem/Tag/PDAbilityGameplayTags.h"
 #include "Character/PDHealthComponent.h"
+#include "Character/Struct/PDLifeStateChangedMessage.h"
+#include "Character/Tag/PDCharacterGameplayTags.h"
 #include "Character/PDPlayerState.h"
 #include "Core/Raid/PDRaidGameState.h"
 #include "CommonInputSettings.h"
@@ -249,6 +251,44 @@ bool FPDRaidHUDRenderTest::RunTest(const FString&)
 	Screen->ViewModel = VM;
 	Screen->HitFeedbackHandle = VM->OnConfirmedHit.AddUObject(Screen, &UPDRaidHUDWidget::HandleConfirmedHit);
 	Screen->HitSoundVolume = 0.f;
+	Screen->KillSoundVolume = 0.f;
+	// Exercise the existing local death-message route, including downed and foreign kills.
+	auto* KillTarget = World->SpawnActor<APDRangedEnemy>();
+	FPDLifeStateChangedMessage KillMessage;
+	KillMessage.Character = KillTarget;
+	KillMessage.Instigator = PS;
+	KillMessage.NewState = EPDLifeState::Downed;
+	auto& Messages = UGameplayMessageSubsystem::Get(Instance);
+	Messages.BroadcastMessage(TAG_PD_Message_Character_LifeStateChanged, KillMessage);
+	TestEqual(TEXT("Downed never produces a kill cue"), Screen->KillFeedbackRemaining, 0.f);
+	KillMessage.NewState = EPDLifeState::Dead;
+	KillMessage.Instigator = KillTarget;
+	Messages.BroadcastMessage(TAG_PD_Message_Character_LifeStateChanged, KillMessage);
+	TestEqual(TEXT("Another instigator's death result is ignored"), Screen->KillFeedbackRemaining, 0.f);
+	KillMessage.Instigator = PS;
+	KillMessage.PreviousState = EPDLifeState::Downed;
+	Messages.BroadcastMessage(TAG_PD_Message_Character_LifeStateChanged, KillMessage);
+	TestEqual(TEXT("Confirmed local death uses the WBP kill duration"), Screen->KillFeedbackRemaining, Screen->KillFeedbackDuration);
+	TestTrue(TEXT("The authored kill cue is enabled"), Screen->KillFeedbackRemaining > 0.f);
+	const auto KillGeometry = FGeometry::MakeRoot(FVector2D(1280, 720), FSlateLayoutTransform());
+	Screen->KillFeedbackRemaining = Screen->KillFeedbackDuration * .5f;
+	Screen->RefreshCombat(*VM, KillGeometry, 1.f, false);
+	const auto* KillWidget = Cast<UUserWidget>(Screen->GetWidgetFromName(TEXT("Hit_Kill")));
+	auto* Burst = KillWidget ? Cast<UImage>(KillWidget->GetWidgetFromName(TEXT("Image_KillBurst"))) : nullptr;
+	auto* BurstMaterial = Burst ? Burst->GetDynamicMaterial() : nullptr;
+	if (TestNotNull(TEXT("The kill ring uses its authored material"), BurstMaterial))
+		TestEqual(TEXT("The kill countdown drives the ring's fracture progress"), BurstMaterial->K2_GetScalarParameterValue(TEXT("KillProgress")), .5f);
+	Screen->KillFeedbackRemaining = .1f;
+	KillMessage.PreviousState = EPDLifeState::Dead;
+	Messages.BroadcastMessage(TAG_PD_Message_Character_LifeStateChanged, KillMessage);
+	TestEqual(TEXT("A repeated dead state does not restart the cue"), Screen->KillFeedbackRemaining, .1f);
+	VM->NotifyConfirmedHit(EPDHitMarkerKind::Penetrated, 1.f, FVector::ZeroVector, true);
+	TestEqual(TEXT("Later hits do not erase the independent kill cue"), Screen->KillFeedbackRemaining, .1f);
+	Screen->KillFeedbackRemaining = 0.f;
+	VM->NotifyConfirmedHit(EPDHitMarkerKind::Penetrated, 1.f, FVector::ZeroVector, true);
+	TestEqual(TEXT("Health depletion alone cannot start a kill cue"), Screen->KillFeedbackRemaining, 0.f);
+	VM->HitFeedbackRemaining = 0.f;
+	KillTarget->Destroy();
 	// A remote PlayerState can be relevant before its pawn, including in the camp.
 	auto* Remote = World->SpawnActor<APDPlayerState>();
 	Remote->SetPlayerId(987);
@@ -603,6 +643,15 @@ bool FPDRaidHUDRenderTest::RunTest(const FString&)
 		SavePNG(TEXT("HUD_Headshot.png"));
 		VM->NotifyConfirmedHit(EPDHitMarkerKind::Blocked, 4.f, FVector::ZeroVector);
 		SavePNG(TEXT("HUD_Blocked.png"));
+		Screen->KillFeedbackRemaining = Screen->KillFeedbackDuration;
+		Screen->RefreshCombat(*VM, KillGeometry, 1.f, false);
+		SavePNG(TEXT("HUD_Kill.png"));
+		VM->NotifyConfirmedHit(EPDHitMarkerKind::Head, 1.f, FVector::ZeroVector);
+		Screen->KillFeedbackRemaining = Screen->KillFeedbackDuration * .5f;
+		Screen->RefreshCombat(*VM, KillGeometry, 1.f, false);
+		SavePNG(TEXT("HUD_HeadKill.png"));
+		Screen->KillFeedbackRemaining = 0.f;
+		VM->NotifyConfirmedHit(EPDHitMarkerKind::Blocked, 4.f, FVector::ZeroVector);
 		TestEqual(TEXT("HUD uses its authored blocked duration"), VM->HitFeedbackRemaining, Screen->GetHitMarkerSeconds(EPDHitMarkerKind::Blocked));
 		TestFalse(TEXT("A hit without a kill does not report a kill"), VM->bLastConfirmedHitKilled);
 		VM->NotifyConfirmedHit(EPDHitMarkerKind::Blocked, 4.f, FVector::ZeroVector, true);
