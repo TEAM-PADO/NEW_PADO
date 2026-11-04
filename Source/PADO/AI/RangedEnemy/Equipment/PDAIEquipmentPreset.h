@@ -43,10 +43,10 @@ public:
 	static constexpr int32 VestSlot = 3;
 	static constexpr int32 BackpackSlot = 4;
 
-	/** 첫 번째 무기. 시작 탄창은 비어 있으며 지급한 예비 탄약으로 공용 재장전을 한다. */
+	/** 첫 번째 무기. 새로 지급할 때는 해당 무기의 탄창 용량과 시작 탄종으로 장전한다. 예비 탄약은 별도 지급한다. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="PADO|AI|Equipment")
 	TObjectPtr<UPDItemDefinition> PrimaryWeapon;
-	/** 두 번째 무기. 서버의 Select Equipment Slot으로 교체한다. */
+	/** 두 번째 무기. 새로 지급할 때 장전하며, 서버의 Select Equipment Slot으로 교체한다. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="PADO|AI|Equipment")
 	TObjectPtr<UPDItemDefinition> SecondaryWeapon;
 

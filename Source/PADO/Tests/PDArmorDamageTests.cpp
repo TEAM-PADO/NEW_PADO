@@ -146,10 +146,13 @@ bool FPDArmorDamageEventTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("알림의 피해량은 방어 후 피해다."), EventDamage, 20.0f);
 	DealDamage(Source, Target, 40.0f, 0.0f);
 	TestEqual(TEXT("조끼 2단계에 막힌 몸통 명중은 방어 2회다."), Steps, 2);
+	TestEqual(TEXT("미리 구한 몸통 방어 횟수가 서버 결과와 같다."), UPDExecCalc_Damage::GetArmorReductionSteps(Target, false, 0.0f), Steps);
 	DealDamage(Source, Target, 40.0f, 1.0f);
 	TestEqual(TEXT("관통력 1은 조끼 방어를 1회로 줄인다."), Steps, 1);
+	TestEqual(TEXT("미리 구한 값도 관통력을 반영한다."), UPDExecCalc_Damage::GetArmorReductionSteps(Target, false, 1.0f), Steps);
 	DealDamage(Source, Target, 40.0f, 1.0f, TAG_PD_Damage_Part_Head);
 	TestEqual(TEXT("관통력이 헬멧 등급과 같으면 막히지 않는다."), Steps, 0);
+	TestEqual(TEXT("미리 구한 머리 방어 횟수가 서버 결과와 같다."), UPDExecCalc_Damage::GetArmorReductionSteps(Target, true, 1.0f), Steps);
 	DealDamage(Source, Target, 40.0f, 0.0f, TAG_PD_Damage_IgnoreArmor);
 	TestEqual(TEXT("방어 무시 피해는 막히지 않는다."), Steps, 0);
 	TestFalse(TEXT("체력이 남으면 처치가 아니다."), bDepleted);

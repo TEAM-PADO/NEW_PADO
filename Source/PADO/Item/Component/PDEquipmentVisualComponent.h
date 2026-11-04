@@ -10,6 +10,7 @@ class UMeshComponent;
 class UPDItemCatalog;
 class UPDItemEquipmentVisualTrait;
 class UPDLootContainerComponent;
+class USceneComponent;
 class USkeletalMeshComponent;
 struct FPDItemContainer;
 
@@ -64,6 +65,9 @@ struct FPDSpawnedEquipmentVisual
  *
  * 보이는 몸은 Health의 래그돌 메시(애니메이션 원본과 다른 MetaHuman Body 등)이고, 지정하지 않았으면
  * 캐릭터 메시다. 시체가 래그돌로 굴러도 몸에 붙어 따라간다.
+ *
+ * 장비가 Trait의 HiddenBodyComponents로 가리는 몸 컴포넌트(헬멧 아래의 머리카락 등)는 메시가 붙어
+ * 있는 동안 끈다. 각 머신이 같은 착용 목록으로 판단하므로 따로 복제하지 않는다.
  */
 UCLASS(ClassGroup = (PD), meta = (BlueprintSpawnableComponent))
 class PADO_API UPDEquipmentVisualComponent : public UActorComponent
@@ -113,6 +117,10 @@ private:
 	UPROPERTY(Transient)
 	TArray<FPDSpawnedEquipmentVisual> SpawnedVisuals;
 
+	/** 착용 장비가 가려서 이 머신이 끈 몸 컴포넌트다. 다른 이유로 이미 꺼져 있던 것은 들어가지 않는다. */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<USceneComponent>> HiddenBodyComponents;
+
 	/** 서버에서 따르는 시체 보관함이다. 시체가 되기 전에는 비어 있다. */
 	TWeakObjectPtr<UPDLootContainerComponent> CorpseContainer;
 
@@ -129,6 +137,9 @@ private:
 
 	/** 이 머신의 메시를 목록에 맞춘다. 몸이나 카탈로그가 아직 없으면 BeginPlay에서 다시 한다. */
 	void ApplyWornItems();
+
+	/** 메시가 붙은 장비가 가리는 몸 컴포넌트를 끄고, 더는 가리지 않는 것을 되돌린다. */
+	void UpdateHiddenBodyComponents();
 
 	void HandleMeshLoaded(int32 Slot, FGameplayTag ItemId);
 	void CreateMesh(FPDSpawnedEquipmentVisual& Visual, const UPDItemEquipmentVisualTrait& Trait, USkeletalMeshComponent& Body);

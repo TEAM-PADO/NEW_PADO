@@ -14,6 +14,7 @@
 #include "PADO/Character/PDCharacterBase.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "PADO/AbilitySystem/Definition/PDFireActionDefinition.h"
+#include "PADO/AbilitySystem/Effect/PDExecCalc_Damage.h"
 #include "PADO/AbilitySystem/Fragment/PDActionExecutionContext.h"
 #include "PADO/AbilitySystem/Interface/PDAimStateProvider.h"
 #include "PADO/AbilitySystem/Struct/PDActionHookStruct.h"
@@ -51,6 +52,11 @@ namespace PDFireAction
 				// 대상마다 원래 탄약 배율에서 계산한다. 첫 명중 Hook도 같은 값을 쓴다.
 				Context.DamageMultiplier *= FireDefinition->GetHeadshotDamageMultiplier();
 				Context.bHeadHit = true;
+			}
+			if (Context.TargetAbilitySystem)
+			{
+				Context.bArmorBlocked = UPDExecCalc_Damage::GetArmorReductionSteps(
+					*Context.TargetAbilitySystem, Context.bHeadHit, Context.ArmorPenetration) > 0;
 			}
 		}
 		return Context;
@@ -416,6 +422,10 @@ EPDFireShotOutcome UPDGA_FireAction::TryFireLocalShot()
 
 	FPDFireShotStruct Shot;
 	Shot.ShotIndex = ++LastShotIndex;
+	if (const UPDWeaponMagazineComponent* LoadedMagazine = SourceMagazine.Get())
+	{
+		Shot.ArmorPenetration = LoadedMagazine->GetLoadedAmmoPenetration();
+	}
 	Shot.Traces.Reserve(PelletsPerShot);
 	// 산탄마다 판정을 따로 한다. Targeting이 판정마다 퍼짐 방향을 새로 뽑는다.
 	for (int32 Pellet = 0; Pellet < PelletsPerShot; ++Pellet)
@@ -528,9 +538,11 @@ void UPDGA_FireAction::ProcessShotBatch(const FPDFireShotBatchStruct& Batch)
 			break;
 		}
 
+		// 관찰자는 장전 탄종을 복제받지 않는다. 이 발이 탄창을 바꾸기 전의 서버 값을 실어 보낸다.
+		const int32 ServerPenetration = Magazine ? Magazine->GetLoadedAmmoPenetration() : 0;
 		if (ProcessShot(Shot, bAcceptHits))
 		{
-			PendingRelay.Shots.Add(Shot);
+			PendingRelay.Shots.Add_GetRef(Shot).ArmorPenetration = ServerPenetration;
 		}
 
 		// 무효가 된 발도 처리한 발로 기록한다. 탄약은 줄지 않았으므로 소유
@@ -709,6 +721,7 @@ void UPDGA_FireAction::PresentShot(
 	BaseContext.EffectSourceObject = SourceObject;
 	BaseContext.ExecutionScope = EPDActionExecutionScope::PresentationOnly;
 	BaseContext.ShotIndex = Shot.ShotIndex;
+	BaseContext.ArmorPenetration = Shot.ArmorPenetration;
 
 	PDFireAction::PlayShotMontage(BaseContext.SourceActor, Definition.ActionMontage);
 	PDFireAction::ExecuteShotHooks(Definition, BaseContext, Shot, true);

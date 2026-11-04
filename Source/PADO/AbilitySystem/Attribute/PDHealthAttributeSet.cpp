@@ -14,6 +14,11 @@ bool FPDDamageEvent::IsExplosion() const
 	return AssetTags.HasTagExact(TAG_PD_Damage_Type_Explosion);
 }
 
+float FPDDamageEvent::GetHitShakeScale() const
+{
+	return FMath::Max(0.0f, EffectSpec.GetSetByCallerMagnitude(TAG_PD_Data_Damage_HitShake, false, 0.0f));
+}
+
 namespace PDHealthAttributeDefaults
 {
 	constexpr float MaxHealth = 100.0f;

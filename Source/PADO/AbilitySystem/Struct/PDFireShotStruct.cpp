@@ -56,5 +56,10 @@ FHitResult FPDFireShotTraceStruct::MakeShotResult() const
 	Shot.PhysMaterial = PhysMaterial.Get();
 	Shot.bBlockingHit = bBlockingHit;
 	Shot.Distance = FVector::Dist(TraceStart, ShotEnd);
+	// 대상을 지나 벽에 멈춘 탄은 끝점이 대상의 명중점과 다르다.
+	if (bBlockingHit && !Hits.IsEmpty() && Hits.Last().bHasHitResult && Hits.Last().ImpactPoint == ShotEnd)
+	{
+		Shot.HitObjectHandle = FActorInstanceHandle(Hits.Last().Actor.Get());
+	}
 	return Shot;
 }
