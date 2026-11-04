@@ -18,8 +18,7 @@ DEFINE_LOG_CATEGORY_STATIC(LogPDEquipment, Log, All);
 
 void UPDInventoryComponent::InterruptEquipmentChange()
 {
-	const APDPlayerState* Player = Cast<APDPlayerState>(GetOwner());
-	if (APDCharacterBase* Body = Player ? Cast<APDCharacterBase>(Player->GetPawn()) : nullptr) Body->CancelTimedActions();
+	if (APDCharacterBase* Body = GetCharacter()) Body->CancelTimedActions();
 }
 
 EPDEquipmentType UPDInventoryComponent::GetEquipmentSlotType(int32 Slot)
@@ -432,8 +431,7 @@ void UPDInventoryComponent::RefreshEquipmentEffects(bool bRestartPassives)
 	do
 	{
 		bEquipmentRefreshPending = false;
-		APDPlayerState* Player = Cast<APDPlayerState>(GetOwner());
-		UPDAbilitySystemComponent* ASC = Player ? Player->GetPDAbilitySystemComponent() : nullptr;
+		UPDAbilitySystemComponent* ASC = GetAbilitySystem();
 		const UPDItemCatalog* Catalog = GetCatalog();
 		if (EquipmentAbilitySystem.Get() != ASC) ClearEquipmentEffects();
 		if (!ASC || !Catalog || !ASC->GetAvatarActor()) { ClearEquipmentEffects(); return; }
@@ -551,8 +549,7 @@ void UPDInventoryComponent::RefreshEquipmentEffects(bool bRestartPassives)
 
 void UPDInventoryComponent::RefreshEquipmentVisuals() const
 {
-	const APDPlayerState* Player = Cast<APDPlayerState>(GetOwner());
-	const APDCharacterBase* Body = Player ? Cast<APDCharacterBase>(Player->GetPawn()) : nullptr;
+	const APDCharacterBase* Body = GetCharacter();
 	if (UPDEquipmentVisualComponent* Visual = (HasServerAuthority() && Body) ? Body->GetEquipmentVisualComponent() : nullptr)
 	{
 		Visual->ServerShowEquipment(State.Equipment);

@@ -39,6 +39,8 @@ public:
 	explicit APDCharacterBase(const FObjectInitializer& ObjectInitializer);
 
 	virtual UAbilitySystemComponent* GetAbilitySystemComponent() const override;
+	/** 공용 이동 스탯의 배율이다. AI의 일시적인 달리기 속도도 이 값을 곱한다. */
+	float GetMoveSpeedScale() const { return AppliedMoveSpeedScale; }
 	virtual void Landed(const FHitResult& Hit) override;
 
 	/**
@@ -188,5 +190,6 @@ private:
 	TWeakObjectPtr<UPDAbilitySystemComponent> AbilitySystem;
 
 	FDelegateHandle MoveSpeedChangedHandle;
+	float AppliedMoveSpeedScale = 1.0f;
 	FDelegateHandle UnaimedSpeedScaleChangedHandle;
 };

@@ -90,9 +90,9 @@ void UPDAIRangedAttackAbility::FireOnce()
 	const APDWorldItemActor* Item = ShotHeldItems->GetHeldItem();
 	const UPDItemDefinition* ItemDefinition = IsValid(Item) ? Item->GetItemDefinition() : nullptr;
 	const UPDFireActionDefinition* FireDefinition = ItemDefinition ? Cast<UPDFireActionDefinition>(ItemDefinition->UseAction) : nullptr;
-	if (!FireDefinition || FireDefinition->FireMode != EPDFireMode::Automatic)
+	if (!FireDefinition)
 	{
-		ScheduleRecheck(TEXT("원거리 적은 Automatic Fire Action 무기만 지원합니다"), WeaponRecheckSeconds);
+		ScheduleRecheck(TEXT("현재 아이템은 Fire Action 총기가 아닙니다"), WeaponRecheckSeconds);
 		return;
 	}
 
@@ -103,11 +103,13 @@ void UPDAIRangedAttackAbility::FireOnce()
 		const float MissAngle = GetWeaponSpreadHalfAngle(*Enemy) + WarningShotMissMarginDegrees;
 		Controller->SetWarningShotAim(Target, MissAngle, WarningShotClearanceCm);
 		ShotsRemaining = FMath::Max(1, WarningShotCount);
+		if (FireDefinition->FireMode == EPDFireMode::Burst) ShotsRemaining = FMath::Max(ShotsRemaining, FireDefinition->BurstCount);
 	}
 	else
 	{
 		Controller->SetShotSpread(BurstSpreadHalfAngle);
-		ShotsRemaining = 0;
+		ShotsRemaining = FireDefinition->FireMode == EPDFireMode::Automatic ? 0
+			: (FireDefinition->FireMode == EPDFireMode::Burst ? FireDefinition->BurstCount : 1);
 	}
 	VolleyPhase = bWarning ? EPDAIVolleyPhase::Warning : EPDAIVolleyPhase::Burst;
 	bTriggerReleasedForVolley = false;
@@ -135,18 +137,24 @@ void UPDAIRangedAttackAbility::PressTrigger()
 		return;
 	}
 	if (!IsActive() || VolleyPhase == EPDAIVolleyPhase::None || bTriggerReleasedForVolley) return;
+	const APDWorldItemActor* Item = HeldItems->GetHeldItem();
+	const UPDItemDefinition* Definition = Item ? Item->GetItemDefinition() : nullptr;
+	const UPDFireActionDefinition* Fire = Definition ? Cast<UPDFireActionDefinition>(Definition->UseAction) : nullptr;
+	// 점사는 입력을 놓아도 끝까지 나간다. 마지막 발 전에 겨냥을 풀거나 다음 교전 준비로 넘어가지 않는다.
+	const float TriggerTimeout = GetWeaponShotInterval()
+		* (Fire && Fire->FireMode == EPDFireMode::Burst ? FMath::Max(1, Fire->BurstCount) : 1) + 0.3f;
 	if (VolleyPhase == EPDAIVolleyPhase::Warning)
 	{
 		// 발사가 막혀 경고 탄이 나오지 않아도 방아쇠를 계속 누르고 있지 않는다.
 		GetWorld()->GetTimerManager().SetTimer(AttackTimer, this, &UPDAIRangedAttackAbility::EndVolley,
-			GetWeaponShotInterval() + 0.3f, false);
+			TriggerTimeout, false);
 	}
 	else
 	{
 		const float MinDuration = FMath::Max(0.01f, BurstDurationMinSeconds);
 		const float MaxDuration = FMath::Max(MinDuration, BurstDurationMaxSeconds);
 		GetWorld()->GetTimerManager().SetTimer(AttackTimer, this, &UPDAIRangedAttackAbility::EndVolley,
-			FMath::FRandRange(MinDuration, MaxDuration), false);
+			Fire && Fire->FireMode != EPDFireMode::Automatic ? TriggerTimeout : FMath::FRandRange(MinDuration, MaxDuration), false);
 	}
 }
 
@@ -274,7 +282,7 @@ void UPDAIRangedAttackAbility::RequestReload(UPDWeaponMagazineComponent& Magazin
 {
 	GetWorld()->GetTimerManager().ClearTimer(AttackTimer);
 	UPDHeldItemComponent* HeldItems = ShotHeldItems.Get();
-	// AI는 인벤토리가 없어 공용 탄창 코드가 탄을 빼지 않고 용량만큼 채운다.
+	// 플레이어와 같은 공용 재장전이다. AI 인벤토리의 호환 탄약이 있어야 채워진다.
 	if (!HeldItems || !HeldItems->TryReloadHeldItem())
 	{
 		// 손이 막혔거나 다른 시간 행동 중이거나 재장전 몽타주를 재생하지 못했다.
@@ -403,11 +411,15 @@ void UPDAIRangedAttackAbility::HandleLocalShotFired(APDWorldItemActor* Item)
 	if (VolleyPhase == EPDAIVolleyPhase::None) return;
 	// 실제로 나간 발이 있어야 이번 교전의 경고가 끝난 것이다.
 	if (VolleyPhase == EPDAIVolleyPhase::Warning) Enemy->MarkWarningShotFired();
-	if (VolleyPhase == EPDAIVolleyPhase::Warning) --ShotsRemaining;
+	const UPDItemDefinition* Definition = Item->GetItemDefinition();
+	const UPDFireActionDefinition* Fire = Definition ? Cast<UPDFireActionDefinition>(Definition->UseAction) : nullptr;
+	const bool bDiscreteTrigger = Fire && Fire->FireMode != EPDFireMode::Automatic;
+	if (VolleyPhase == EPDAIVolleyPhase::Warning || bDiscreteTrigger) --ShotsRemaining;
 	const UPDWeaponMagazineComponent* Magazine = GetHeldMagazine();
 	// 발사 알림은 탄약 소비보다 먼저 오므로, 이 발로 탄창이 비는지를 본다.
 	const bool bMagazineEmptyAfterShot = Magazine && Magazine->GetCurrentMagazineAmmo() <= 1;
-	if (VolleyPhase == EPDAIVolleyPhase::Warning || bMagazineEmptyAfterShot)
+	if ((VolleyPhase == EPDAIVolleyPhase::Warning && (!Fire || Fire->FireMode != EPDFireMode::Burst || ShotsRemaining <= 0))
+		|| (bDiscreteTrigger && ShotsRemaining <= 0) || bMagazineEmptyAfterShot)
 	{
 		if (bMagazineEmptyAfterShot) ShotsRemaining = 0;
 		// Press 내부의 첫 발은 Press가 누름 핸들을 저장한 직후, 이후의 발은 이 콜백에서 즉시 놓는다.

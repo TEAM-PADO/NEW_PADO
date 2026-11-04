@@ -2,6 +2,8 @@
 
 #include "PADO/AbilitySystem/Attribute/PDHealthAttributeSet.h"
 #include "PADO/AbilitySystem/Attribute/PDMovementAttributeSet.h"
+#include "PADO/AbilitySystem/Attribute/PDCombatAttributeSet.h"
+#include "PADO/Inventory/PDInventoryComponent.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
 
 APDAICharacterBase::APDAICharacterBase(const FObjectInitializer& ObjectInitializer)
@@ -13,6 +15,8 @@ APDAICharacterBase::APDAICharacterBase(const FObjectInitializer& ObjectInitializ
 	OwnedAbilitySystem->SetReplicationMode(EGameplayEffectReplicationMode::Minimal);
 	HealthAttributes = CreateDefaultSubobject<UPDHealthAttributeSet>(TEXT("HealthAttributes"));
 	MovementAttributes = CreateDefaultSubobject<UPDMovementAttributeSet>(TEXT("MovementAttributes"));
+	CombatAttributes = CreateDefaultSubobject<UPDCombatAttributeSet>(TEXT("CombatAttributes"));
+	Inventory = CreateDefaultSubobject<UPDInventoryComponent>(TEXT("Inventory"));
 }
 
 void APDAICharacterBase::BeginPlay()

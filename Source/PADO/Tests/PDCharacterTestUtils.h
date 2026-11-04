@@ -88,7 +88,7 @@ namespace PDCharacterTestUtils
 	 * 손 소켓을 가진 메시를 붙여 아이템을 들 수 있게 한다. 테스트 캐릭터에는
 	 * 스켈레탈 메시 소켓이 없으므로 정적 메시 소켓으로 대신한다.
 	 */
-	inline bool ConfigureHolderSocket(ATPSCharacterBase* Holder)
+	inline bool ConfigureHolderSocket(APDCharacterBase* Holder)
 	{
 		if (!Holder)
 		{

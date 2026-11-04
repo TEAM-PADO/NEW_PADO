@@ -15,6 +15,16 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FPDAIEnemyDamaged, AActor*, DamageS
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDAIEnemyDied, AActor*, Killer);
 DECLARE_MULTICAST_DELEGATE_OneParam(FPDAICoverHoldChanged, bool /*bHold*/);
 
+/** 짧은 피격 포즈의 시작 시각과 크기를 한 번에 복제한다. 과거 피격은 재생하지 않는다. */
+USTRUCT()
+struct FPDRangedHitReactionState
+{
+	GENERATED_BODY()
+	UPROPERTY() float StartServerTime = -1.0f;
+	UPROPERTY() float Duration = 0.0f;
+	UPROPERTY() FRotator Rotation = FRotator::ZeroRotator;
+};
+
 UCLASS()
 class PADO_API APDRangedEnemy : public APDAICharacterBase, public IPDAimStateProvider
 {
@@ -34,6 +44,10 @@ public:
 	UFUNCTION(BlueprintPure, Category="AI Test|Investigation") float GetInvestigationScanYaw() const { return InvestigationScanYaw; }
 	void SetCombatAiming(bool bEnabled) { bCombatAiming = bEnabled; }
 	virtual EPDAimState GetAimState() const override { return bCombatAiming ? EPDAimState::Shouldered : EPDAimState::Idle; }
+	/** 사격 판정 전용 추가 퍼짐이다. 매 발 현재 값을 읽어 연발 도중의 피격에도 반영한다. */
+	UFUNCTION(BlueprintPure, Category="AI Test|Hit Feedback") float GetHitAimPunchSpreadDegrees() const;
+	/** 원본 마네킹 AnimBP에서 spine_03에 Component Space / Add to Existing으로 적용한다. */
+	UFUNCTION(BlueprintPure, Category="AI Test|Hit Feedback") FRotator GetHitReactionRotation() const;
 	AActor* GetAttackTarget() const { return AttackTarget; }
 	/**
 	 * 교전 단위 경고사격 상태다. 일시적인 표적 상실·재발견은 같은 교전이고,
@@ -70,6 +84,30 @@ public:
 	UPROPERTY(BlueprintAssignable, Category="AI Test|Combat") FPDAIEnemyDied OnEnemyDied;
 	UPROPERTY(BlueprintAssignable, Category="AI Test|Combat") FPDAIEnemyDamaged OnEnemyDamaged;
 protected:
+#if WITH_DEV_AUTOMATION_TESTS
+	friend class FPDRangedEnemyHitFeedbackTest;
+#endif
+	void ApplyHitFeedback(const AActor* Attacker);
+	float GetHitFeedbackServerTime() const;
+	/** 피격 직후 추가되는 원뿔 반각. 기존 무기/연발 퍼짐에 더하며 연속 피격으로 누적하지 않는다. */
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Hit Feedback", meta=(ClampMin="0.0", ClampMax="30.0", Units="deg"))
+	float HitAimPunchSpreadDegrees = 4.0f;
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Hit Feedback", meta=(ClampMin="0.0", Units="s"))
+	float HitAimPunchRecoverySeconds = 0.4f;
+	/** 상체 기울기 최대값이다. 이동/캡슐/Controller 회전은 변경하지 않는다. */
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Hit Feedback", meta=(ClampMin="0.0", ClampMax="15.0", Units="deg"))
+	float HitFlinchDegrees = 5.0f;
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Hit Feedback", meta=(ClampMin="0.0", Units="s"))
+	float HitFlinchDurationSeconds = 0.2f;
+	/** 펠릿·연속 피격이 진행 중인 움찔을 계속 초기화하지 못하게 한다. */
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Hit Feedback", meta=(ClampMin="0.0", Units="s"))
+	float HitFlinchCooldownSeconds = 0.25f;
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Hit Feedback", meta=(ClampMin="0.0", ClampMax="1.0"))
+	float ReloadFlinchScale = 0.25f;
+	UPROPERTY(Replicated) FPDRangedHitReactionState HitReaction;
+	// 정확도는 서버 사격 판정만 사용한다. 표적 전환/연발 재시작과 독립적으로 회복한다.
+	float HitAimPunchStartServerTime = -1.0f;
+
 	/** 레벨에 배치한 순찰 경로. Spline Component를 포함해야 한다. */
 	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category="AI Test|Patrol")
 	TObjectPtr<AActor> PatrolRoute = nullptr;
@@ -84,8 +122,6 @@ protected:
 	bool bOpeningBurstCompleted = false;
 
 	UPROPERTY(EditDefaultsOnly, Category="AI Test|GAS") TSubclassOf<UGameplayAbility> AttackAbilityClass;
-	/** 장비 방어 등급(머리·몸통)을 받는다. 공격력 기본값이 0이라 원거리 공격 피해는 그대로다. */
-	UPROPERTY() TObjectPtr<UPDCombatAttributeSet> CombatAttributes;
 	/** 장비 프리셋. BP 기본값과 배치 개체별로 지정한다. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="AI Test|Equipment") TObjectPtr<UPDAIEquipmentComponent> AIEquipment;
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="AI Test|Combat") TObjectPtr<AActor> AttackTarget;
