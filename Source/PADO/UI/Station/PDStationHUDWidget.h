@@ -46,6 +46,7 @@ private:
 	EPDStationExitVoteResponse LastSoundVoteResponse = EPDStationExitVoteResponse::Pending;
 	TWeakObjectPtr<class UAudioComponent> VoteAudio;
 	bool bFeedbackInitialized = false;
+	bool bDepartureAudioPlayed = false;
 	float CountdownRemaining = 0.f;
 
 	UPROPERTY(Transient)

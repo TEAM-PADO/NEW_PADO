@@ -158,6 +158,12 @@ void UPDStationHUDWidget::Refresh()
 	const EPDStationPhase Phase = ViewModel->GetPhase();
 	const bool bShowBanner = ViewModel->IsInStation() &&
 		(Phase == EPDStationPhase::Starting || Phase == EPDStationPhase::TravellingToRaid);
+	const bool bTravellingToRaid = ViewModel->IsInStation() && Phase == EPDStationPhase::TravellingToRaid;
+	if (bTravellingToRaid && !bDepartureAudioPlayed)
+	{
+		PDUIAudio::Spawn(this, EPDUIFeedbackSound::Deployment, true);
+	}
+	bDepartureAudioPlayed = bTravellingToRaid;
 	RefreshVoteAudio();
 	if (Banner && BannerText)
 	{
@@ -187,6 +193,7 @@ void UPDStationHUDWidget::RefreshVoteAudio()
 	else if (bFeedbackInitialized && VoteId.IsValid() && bVoteStateChanged)
 	{
 		if (VoteState == EPDStationExitVoteState::Rejected) Cue = EPDUIFeedbackSound::VoteRejected;
+		if (VoteState == EPDStationExitVoteState::Approved) Cue = EPDUIFeedbackSound::VoteApproved;
 	}
 
 	LastSoundVoteId = VoteId;
@@ -198,6 +205,16 @@ void UPDStationHUDWidget::RefreshVoteAudio()
 	{
 		if (UAudioComponent* Audio = VoteAudio.Get()) Audio->Stop();
 		VoteAudio.Reset();
-		if (Cue.IsSet()) VoteAudio = PDUIAudio::Spawn(this, Cue.GetValue());
+		if (Cue.IsSet())
+		{
+			if (Cue.GetValue() == EPDUIFeedbackSound::VoteApproved)
+			{
+				PDUIAudio::Spawn(this, EPDUIFeedbackSound::VoteApproved, true);
+			}
+			else
+			{
+				VoteAudio = PDUIAudio::Spawn(this, Cue.GetValue());
+			}
+		}
 	}
 }

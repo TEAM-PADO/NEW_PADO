@@ -3,6 +3,7 @@
 #include "Map/PDMapPingState.h"
 #include "Core/Raid/Struct/PDRaidExtractionMessage.h"
 #include "Core/GameplayMessage/PDGameplayMessageTags.h"
+#include "Character/PDPlayerController.h"
 #include "Components/AudioComponent.h"
 #include "UI/Common/PDUIAudio.h"
 #include "UI/Raid/PDHUDContrast.h"
@@ -81,9 +82,9 @@ void UPDRaidHUDWidget::NativeConstruct()
 	if (UGameplayMessageSubsystem::HasInstance(this))
 	{
 		auto& Messages = UGameplayMessageSubsystem::Get(this);
-		const FGameplayTag ExtractionTags[] = {
 		LifeStateHandle = Messages.RegisterListener<FPDLifeStateChangedMessage>(
 			TAG_PD_Message_Character_LifeStateChanged, this, &ThisClass::HandleLifeStateMessage);
+		const FGameplayTag ExtractionTags[] = {
 			PADOGameplayMessageTags::RaidExtractionStartedMessage, PADOGameplayMessageTags::RaidExtractionCancelledMessage,
 			PADOGameplayMessageTags::RaidExtractionCompletedMessage
 		};
@@ -92,6 +93,7 @@ void UPDRaidHUDWidget::NativeConstruct()
 			ExtractionAudioHandles.Add(Messages.RegisterListener<FPDRaidExtractionMessage>(Tag, this, &ThisClass::HandleExtractionAudio));
 		}
 	}
+	ExtractionTravelHandle = FWorldDelegates::OnSeamlessTravelStart.AddUObject(this, &ThisClass::HandleExtractionTravelStarted);
 	AdaptiveContrast = FPDHUDContrast::Create(*this);
 	// 카메라 방위와 전환 애니메이션은 매 프레임 달라져 Slate 페인트 캐시에 남기지 않는다.
 	ForceVolatile(true);
@@ -136,6 +138,8 @@ void UPDRaidHUDWidget::NativeDestruct()
 	AdaptiveContrast.Reset();
 	for (auto& Handle : ExtractionAudioHandles) Handle.Unregister();
 	ExtractionAudioHandles.Reset();
+	FWorldDelegates::OnSeamlessTravelStart.Remove(ExtractionTravelHandle);
+	ExtractionTravelHandle.Reset();
 	LifeStateHandle.Unregister();
 	StopExtractionAudio();
 	HeardMapPings.Reset();
@@ -196,6 +200,11 @@ void UPDRaidHUDWidget::HandleExtractionAudio(const FGameplayTag Tag, const FPDRa
 	if (!Player || !World || !Message.PlayerState || Player->PlayerState != Message.PlayerState) return;
 
 	StopExtractionAudio();
+	if (Tag == PADOGameplayMessageTags::RaidExtractionCompletedMessage)
+	{
+		PlayExtractionSuccessAudio(World);
+		return;
+	}
 	if (Tag == PADOGameplayMessageTags::RaidExtractionStartedMessage)
 	{
 		const AGameStateBase* State = World->GetGameState();
@@ -204,6 +213,22 @@ void UPDRaidHUDWidget::HandleExtractionAudio(const FGameplayTag Tag, const FPDRa
 		if (Remaining <= 0.0) return;
 		ExtractionAudio = PDUIAudio::Spawn(this, EPDUIFeedbackSound::ExtractionStart);
 	}
+}
+
+void UPDRaidHUDWidget::HandleExtractionTravelStarted(UWorld* World, const FString&)
+{
+	if (!World || World != GetWorld()) return;
+
+	// The existing checkpoint can confirm extraction before the final GameState update arrives.
+	const auto* Player = Cast<APDPlayerController>(GetOwningPlayer());
+	if (Player && Player->HasConfirmedRaidExtraction()) PlayExtractionSuccessAudio(World);
+}
+
+void UPDRaidHUDWidget::PlayExtractionSuccessAudio(UWorld* World)
+{
+	if (ExtractionSuccessAudioWorld.Get() == World) return;
+	ExtractionSuccessAudioWorld = World;
+	PDUIAudio::Spawn(this, EPDUIFeedbackSound::ExtractionSuccess, true);
 }
 
 void UPDRaidHUDWidget::StopExtractionAudio()

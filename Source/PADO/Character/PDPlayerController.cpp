@@ -1,8 +1,6 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "PDPlayerController.h"
-#include "UI/PDUISettings.h"
-#include "UI/Common/PDUIAudio.h"
 #include "NPC/Service/PDServiceComponent.h"
 #include "Map/PDMapPingComponent.h"
 
@@ -696,21 +694,6 @@ void APDPlayerController::ServerLeaveStation_Implementation()
 	FString Error;
 	const bool bSuccess = Mode && Mode->TryLeaveStation(this, Error);
 	ClientStationRequestResult(TEXT("Leave"), bSuccess, Mode ? Error : TEXT("정거장에서만 요청할 수 있습니다."));
-}
-
-void APDPlayerController::ClientNotifyDepartureConfirmed_Implementation()
-{
-	if (IsLocalController()) PDUIAudio::Spawn(this, EPDUIFeedbackSound::Deployment, true);
-}
-
-void APDPlayerController::ClientNotifyStationExitApproved_Implementation()
-{
-	if (IsLocalController()) PDUIAudio::Spawn(this, EPDUIFeedbackSound::VoteApproved, true);
-}
-
-void APDPlayerController::ClientNotifyExtractionCompleted_Implementation()
-{
-	if (IsLocalController()) PDUIAudio::Spawn(this, EPDUIFeedbackSound::ExtractionSuccess, true);
 }
 
 void APDPlayerController::ClientReturnToMainMenu_Implementation(const FPDProfileCheckpoint& FinalCheckpoint, const bool bApplyRaidLoss)
