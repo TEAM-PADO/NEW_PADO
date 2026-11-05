@@ -24,6 +24,7 @@ void UTPSAnimInstance::NativeInitializeAnimation()
     bReviving = bBeingRevived = false;
 	HeldPose = EPDHeldPose::Default;
 	AimState = EPDAimState::Idle;
+	bWeaponObstructed = false;
 	bAiming = bWantsToAim = false;
 	AimRotation = FRotator::ZeroRotator;
 	AimYaw = AimPitch = 0.0f;
@@ -57,6 +58,7 @@ void UTPSAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
         bReviving = bBeingRevived = false;
 		HeldPose = EPDHeldPose::Default;
 		AimState = EPDAimState::Idle;
+		bWeaponObstructed = false;
 		bAiming = bWantsToAim = false;
 		AimRotation = FRotator::ZeroRotator;
 		AimYaw = AimPitch = 0.0f;
@@ -117,7 +119,7 @@ void UTPSAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
     LifeState = Health ? Health->GetLifeState() : EPDLifeState::Alive;
     bReviving = Health && Health->IsReviving();
     bBeingRevived = Health && Health->IsBeingRevived();
-	const UPDHeldItemComponent* HeldItems = PDCharacter ? PDCharacter->GetHeldItemComponent() : nullptr;
+	UPDHeldItemComponent* HeldItems = PDCharacter ? PDCharacter->GetHeldItemComponent() : nullptr;
 	const APDWorldItemActor* HeldItem = HeldItems ? HeldItems->GetHeldItem() : nullptr;
 	const UPDItemDefinition* ItemDefinition = HeldItem ? HeldItem->GetItemDefinition() : nullptr;
 	HeldPose = IsValid(ItemDefinition) ? ItemDefinition->Presentation.HeldPose : EPDHeldPose::Default;
@@ -164,13 +166,17 @@ void UTPSAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	TPSAnimationProfile = TPSCharacter ? TPSCharacter->GetAnimationProfile() : nullptr;
 	const UPDTraversalComponent* Traversal = Character->FindComponentByClass<UPDTraversalComponent>();
 	const bool bFullBodyAction = LifeState != EPDLifeState::Alive || (Traversal && Traversal->IsTraversing()) || (TPSCharacter && TPSCharacter->IsFullBodyActionActive());
-	TPSAimWeight = NewState.bAiming && !bFullBodyAction
+	bWeaponObstructed = LifeState == EPDLifeState::Alive && HeldItems && HeldItems->IsFireObstructed();
+	// Reuse the existing upper-body mask with the existing Idle pose. Movement and the
+	// camera retain the requested aim state; only weapon presentation is lowered.
+	TPSAimWeight = (NewState.bAiming || bWeaponObstructed) && !bFullBodyAction
 		? (TPSAnimationProfile ? FMath::Clamp(TPSAnimationProfile->AimWeight, 0.0f, 1.0f) : 1.0f)
 		: 0.0f;
-	// The last Motion Matching update selected the database; its tag says whether the clip already holds the weapon.
+	// Hold only fills in arms missing from locomotion. Wall carry uses the interpolated
+	// upper-body blend above; overriding Hold here would snap the arms before that blend.
 	TPSHoldArmsWeight = CurrentDatabaseTags.Contains(GetWeaponBodyDatabaseTag()) ? 0.0f : 1.0f;
 	TPSState = NewState;
-	AimState = TPSCharacter ? TPSCharacter->GetAimState() : EPDAimState::Idle;
+	AimState = TPSCharacter && !bWeaponObstructed ? TPSCharacter->GetAimState() : EPDAimState::Idle;
 	bAiming = NewState.bAiming;
 	bWantsToAim = NewState.bWantsToAim;
 	AimRotation = NewState.AimRotation;
@@ -197,7 +203,7 @@ FName UTPSAnimInstance::SelectLeftHandGrip_Implementation() const
 {
 	static const FName DefaultGrip(TEXT("LH_Default"));
 	static const FName AimGrip(TEXT("LH_Aim"));
-	return bLeftHandGripOverridden ? LeftHandGripOverride : (bAiming ? AimGrip : DefaultGrip);
+	return bLeftHandGripOverridden ? LeftHandGripOverride : (bAiming && !bWeaponObstructed ? AimGrip : DefaultGrip);
 }
 
 FName UTPSAnimInstance::GetWeaponBodyDatabaseTag()

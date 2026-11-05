@@ -622,6 +622,14 @@ EPDFireShotOutcome UPDGA_FireAction::EvaluateShotGate() const
 		return EPDFireShotOutcome::Blocked;
 	}
 
+	// Query at the shot, not after an animation transition or the next character tick.
+	// A blocked trigger produces neither ammunition consumption nor recoil/cues.
+	if (UPDHeldItemComponent* HeldItems = ShooterHeldItems.Get();
+		HeldItems && HeldItems->IsFireObstructed())
+	{
+		return EPDFireShotOutcome::Blocked;
+	}
+
 	// 총은 견착·조준 상태에서만 쏜다. 평상시는 막힌 것으로 다루므로, 누르고 있던 자동
 	// 사격은 견착하는 순간 이어지고 견착을 풀면 멈춘다. 조준 단계가 없는 사수(AI)는 그대로 쏜다.
 	if (const IPDAimStateProvider* AimProvider =
