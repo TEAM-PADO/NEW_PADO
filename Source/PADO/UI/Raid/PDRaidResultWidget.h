@@ -10,6 +10,7 @@ class UBorder;
 class UCommonTextBlock;
 class UPDButtonBase;
 class UPDConfirmDialogWidget;
+class UPDRaidDeathCameraModifier;
 
 UCLASS()
 class PADO_API UPDRaidResultWidget : public UPDActivatableWidget
@@ -19,7 +20,7 @@ class PADO_API UPDRaidResultWidget : public UPDActivatableWidget
 public:
 	UPDRaidResultWidget(const FObjectInitializer& ObjectInitializer);
 
-	void Setup(bool bExtracted, bool bPartyResolved);
+	void Setup(bool bExtracted, bool bPartyResolved, float DeathTransitionSeconds = 0.0f);
 	void SetupForLoading(bool bExtracted);
 	void SetupForStation(bool bExtracted);
 	void CloseForTravel();
@@ -31,6 +32,7 @@ protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual void NativeConstruct() override;
 	virtual void NativeDestruct() override;
+	virtual void NativeOnDeactivated() override;
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
 	virtual UWidget* NativeGetDesiredFocusTarget() const override;
 
@@ -42,6 +44,10 @@ protected:
 private:
 	enum class EPresentation : uint8 { Spectating, Returning, Loading, Station };
 	void Refresh();
+	void StartDeathCamera();
+	void FinishDeathTransition();
+	void ClearDeathTransition();
+	void CloseWithFade();
 	void HandleContinue();
 	void HandleLeave();
 	UFUNCTION()
@@ -62,6 +68,9 @@ private:
 	TWeakObjectPtr<UPDConfirmDialogWidget> LeaveDialog;
 
 	FTimerHandle CloseTimer;
+	FTimerHandle DeathTransitionTimer;
+	TWeakObjectPtr<UPDRaidDeathCameraModifier> DeathCamera;
+	TOptional<FLinearColor> AuthoredCardBrushColor;
 	float FadeElapsed = 0.0f;
 	bool bSuccess = false;
 	bool bClosing = false;

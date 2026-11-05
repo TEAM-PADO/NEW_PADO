@@ -164,7 +164,7 @@ bool UPDUISubsystem::CanLeaveRaid() const
 	return Raid && PlayerState && !bRaidLeavePending && !Raid->HasMatchEnded() && !Raid->IsPlayerExiting(PlayerState);
 }
 
-void UPDUISubsystem::PresentRaidResult(bool bExtracted, bool bPartyResolved)
+void UPDUISubsystem::PresentRaidResult(bool bExtracted, bool bPartyResolved, float DeathTransitionSeconds)
 {
 	UWorld* World = GetWorld();
 	UGameInstance* Instance = World ? World->GetGameInstance() : nullptr;
@@ -178,14 +178,14 @@ void UPDUISubsystem::PresentRaidResult(bool bExtracted, bool bPartyResolved)
 	{
 		PDUIAudio::Spawn(World, EPDUIFeedbackSound::ExtractionSuccess, true);
 	}
-	if (Loading->IsShowingRaidReturn())
+	if (Loading->IsShowingRaidReturn() || (!bExtracted && DeathTransitionSeconds <= 0.0f))
 	{
 		return;
 	}
 
-	PushRaidResult([bExtracted, bPartyResolved](UPDRaidResultWidget& Widget)
+	PushRaidResult([bExtracted, bPartyResolved, DeathTransitionSeconds](UPDRaidResultWidget& Widget)
 	{
-		Widget.Setup(bExtracted, bPartyResolved);
+		Widget.Setup(bExtracted, bPartyResolved, DeathTransitionSeconds);
 	});
 }
 
@@ -229,7 +229,18 @@ void UPDUISubsystem::DismissRaidResult()
 	{
 		RaidResultWidget.Reset();
 		Widget->CloseForTravel();
-		RemoveWidget(Widget);
+		if (auto* Stack = PrimaryLayout ? PrimaryLayout->GetLayerStack(EPDUILayer::Modal) : nullptr)
+		{
+			// The result has already faded out or the loading overlay is taking over.
+			const float TransitionDuration = Stack->GetTransitionDuration();
+			Stack->SetTransitionDuration(0.0f);
+			RemoveWidget(Widget);
+			Stack->SetTransitionDuration(TransitionDuration);
+		}
+		else
+		{
+			RemoveWidget(Widget);
+		}
 	}
 }
 

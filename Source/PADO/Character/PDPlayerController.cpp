@@ -697,13 +697,13 @@ void APDPlayerController::ServerLeaveStation_Implementation()
 	ClientStationRequestResult(TEXT("Leave"), bSuccess, Mode ? Error : TEXT("정거장에서만 요청할 수 있습니다."));
 }
 
-void APDPlayerController::ClientNotifyRaidResult_Implementation(bool bExtracted, bool bPartyResolved)
+void APDPlayerController::ClientNotifyRaidResult_Implementation(bool bExtracted, bool bPartyResolved, float DeathTransitionSeconds)
 {
 	if (ULocalPlayer* LocalPlayer = GetLocalPlayer())
 	{
 		if (UPDUISubsystem* UI = LocalPlayer->GetSubsystem<UPDUISubsystem>())
 		{
-			UI->PresentRaidResult(bExtracted, bPartyResolved);
+			UI->PresentRaidResult(bExtracted, bPartyResolved, DeathTransitionSeconds);
 		}
 	}
 }
