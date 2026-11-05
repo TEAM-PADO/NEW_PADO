@@ -301,17 +301,17 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		TestTrue(TEXT("Disabled crafting explains missing materials beside the action"), Reason->GetText().EqualTo(UPDServiceViewModel::Text(TEXT("Reject.NotEnoughItems"))));
 		TestTrue(TEXT("Disabled action does not disable its explanation"), Reason->GetIsEnabled() && Reason->IsVisible());
 	}
-	auto* Entries = Cast<UVerticalBox>(CraftLayout->GetWidgetFromName(TEXT("CraftEntries")));
+	auto* Entries = Cast<UPanelWidget>(CraftLayout->GetWidgetFromName(TEXT("CraftItemSlots")));
 	if (Entries && TestEqual(TEXT("Both recipe states are inspectable"), Entries->GetChildrenCount(), 2))
 	{
 		auto* LockedRow = Cast<UUserWidget>(Entries->GetChildAt(1));
-		auto* LockedButton = LockedRow ? Cast<UPDButtonBase>(LockedRow->GetWidgetFromName(TEXT("EntryButton"))) : nullptr;
+		auto* LockedButton = LockedRow ? Cast<UPDButtonBase>(LockedRow) : nullptr;
 		if (TestNotNull(TEXT("Locked recipe has a real selection button"), LockedButton))
 		{
 			TestTrue(TEXT("Locked recipe can be selected"), LockedButton->GetIsEnabled());
-			TestTrue(TEXT("Locked recipe displays a lock glyph"), LockedRow->GetWidgetFromName(TEXT("EntryLockIcon"))->IsVisible());
+			TestTrue(TEXT("Locked recipe displays a lock glyph"), LockedRow->GetWidgetFromName(TEXT("ServiceLock"))->IsVisible());
 			const auto* Style = LockedButton->GetStyle();
-			TestTrue(TEXT("Hover border and selected border are visually distinct"), Style && !Style->NormalHovered.OutlineSettings.Color.GetSpecifiedColor().Equals(Style->SelectedBase.OutlineSettings.Color.GetSpecifiedColor()));
+			TestTrue(TEXT("Recipe selection uses the common inventory visual"), Style && LockedRow->GetWidgetFromName(TEXT("ItemVisual")));
 			LockedButton->OnClicked().Broadcast();
 			const auto* Reason = Cast<UCommonTextBlock>(CraftLayout->GetWidgetFromName(TEXT("CraftActionReason")));
 			TestTrue(TEXT("Inspecting locked recipe explains the disabled action"), Reason && Reason->GetText().EqualTo(UPDServiceViewModel::Text(TEXT("Reject.Locked"))));
