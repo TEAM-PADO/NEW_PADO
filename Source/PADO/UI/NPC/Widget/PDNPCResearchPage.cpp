@@ -1,5 +1,6 @@
 #include "UI/NPC/Widget/PDNPCServicePages.h"
 #include "UI/NPC/Widget/PDNPCTradeWidget.h"
+#include "UI/NPC/Widget/PDNPCServiceItemWidget.h"
 
 #include "Blueprint/WidgetTree.h"
 #include "CommonTextBlock.h"
@@ -134,10 +135,20 @@ void UPDNPCResearchPage::Refresh()
 	const bool bCompleted = SelectedResearchStage <= Level;
 	const bool bNext = SelectedResearchStage == Level + 1;
 	const bool bAvailable = bUnlocked && !Screen().IsServiceLocked() && !bWaiting && CostItem && Owned >= Cost && bNext;
+	if (auto* CostSlots = Cast<UPanelWidget>(Find(TEXT("ResearchCostSlots"))))
+	{
+		CostSlots->ClearChildren();
+		if (!bCompleted && CostItem)
+		{
+			const FText Count = FText::Format(NSLOCTEXT("PADO.NPC", "ServiceOwnedRequired", "{0} / {1}"), FText::AsNumber(Owned), FText::AsNumber(Cost));
+			AddItemSlot(CostSlots, CostItem, Count);
+		}
+	}
 	if (bCompleted) Label(TEXT("ResearchCompleted"),Text(Level == Selected->Values.Num() ? TEXT("Reject.MaxLevel") : TEXT("Research.UI.Completed")));
 	else
 	{
 		Label(TEXT("ResearchCost"),FText::Format(Text(TEXT("Research.Cost")),CostItem ? CostItem->DisplayName : Text(TEXT("Research.UI.Material")),FText::AsNumber(Owned),FText::AsNumber(Cost)));
+		if (Find(TEXT("ResearchCostSlots")) && CostItem) Label(TEXT("ResearchCost"), FText::GetEmpty());
 		if (!bNext) Label(TEXT("ResearchReason"),Text(TEXT("Research.UI.Previous")));
 		else if (!CostItem) Label(TEXT("ResearchReason"),Text(TEXT("Progress.Unavailable")));
 		else if (Owned < Cost) Label(TEXT("ResearchShortage"),Text(TEXT("Reject.NotEnoughItems")));
