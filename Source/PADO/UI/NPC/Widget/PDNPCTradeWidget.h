@@ -5,7 +5,7 @@
 #include "Components/EditableTextBox.h"
 #include "UI/PDActivatableWidget.h"
 #include "UI/NPC/Enum/PDServiceTab.h"
-#include "UI/NPC/Enum/PDTradeMode.h"
+#include "UI/NPC/Widget/PDNPCConversationCamera.h"
 #include "NPC/Service/Enum/PDShopTab.h"
 #include "PADO/Inventory/PDItemContainer.h"
 #include "UI/Inventory/PDInventoryPresentation.h"
@@ -31,6 +31,11 @@ class UImage;
 class UUserWidget;
 class UStringTable;
 class UPDNPCPanel;
+class UPDNPCServicePage;
+class UPDNPCTradePage;
+class UPDNPCQuestPage;
+class UPDNPCResearchPage;
+class UPDNPCCraftPage;
 
 /** NPC trade shell. Inventory and quest owners can plug in their existing widgets. */
 UCLASS(Blueprintable)
@@ -99,14 +104,14 @@ public:
 	bool IsBusy() const;
 	/** 구매 목록 탭(무기·탄약·장비·소모품)을 고른다. 분류 없는 상점이면 무시한다. */
 	void ShowShopTab(EPDShopTab Tab);
-	EPDShopTab GetActiveShopTab() const { return ActiveShopTab; }
+	EPDShopTab GetActiveShopTab() const;
 	/** 지금 구매 목록에 분류된 품목이 있어 탭 줄이 보이는지다. */
 	bool HasShopTabs() const;
 	/** 탭 설명이다. 거래 탭은 아이템을 고르기 전 설명 칸에, 제작·강화 탭은 준비 중 화면에 보인다. */
 	void SetTabLines(EPDServiceTab Tab, TArray<FText> Lines);
 	EPDServiceTab GetActiveTab() const { return ActiveTab; }
 	/** 지금 그린 판매 칸 수다. 처음 3줄이고 마지막 줄까지 차면 한 줄씩 늘어난다. */
-	int32 GetSaleSlotCount() const { return RenderedSaleSlots; }
+	int32 GetSaleSlotCount() const;
 	int32 GetSaleColumns() const;
 	const TArray<EPDServiceTab>& GetServiceTabs() const { return ServiceTabs; }
 	UFUNCTION(BlueprintCallable) void CloseScreen();
@@ -126,22 +131,13 @@ protected:
 	UFUNCTION(BlueprintImplementableEvent) void OnPresentationChanged();
 private:
 	friend class FPDTradeInventoryVMDragTest;
+	friend class UPDNPCServicePage;
+	friend class UPDNPCTradePage;
+	UPROPERTY(Transient) TObjectPtr<UPDNPCTradePage> TradePage;
 	bool CanAcceptInventoryDrag(const UPDTradeDragDropOperation& Drag) const;
 	void Render();
 	void HandleStateChanged(UObject*, UE::FieldNotification::FFieldId);
 	UCommonTextBlock* AddText(UVerticalBox* Parent, FText Label, bool bMuted = false, bool bTitle = false, FName Variant = NAME_None);
-	UUserWidget* MountView(TObjectPtr<UUserWidget>& View, TSubclassOf<UUserWidget> Class);
-	UPDButtonBase* AddListEntry(UVerticalBox* Parent, FText Label, FText Hint, TFunction<void()> Action, bool bLocked = false, bool bCompleted = false);
-	void BuildInventoryFallback();
-	void BuildItemLists();
-	void ChangeQuantity(int32 Delta);
-	bool IsMinimalBuyShown() const;
-	void PreviewOffer(FName EntryId, class UPDTradeItemButton* Tile, bool bFromFocus = false);
-	void PinOffer(FName EntryId, class UPDTradeItemButton* Tile);
-	bool DismissOfferPreview();
-	void RefreshOfferPreview();
-	void PositionOfferPreview();
-	void UpdateOfferPreviewHover();
 	void UpdateTabSelection();
 	void ApplyServiceTabs();
 	struct FAuthoredTabSlot
@@ -152,76 +148,28 @@ private:
 		EVerticalAlignment Vertical = VAlign_Fill;
 	};
 	TMap<FName, FAuthoredTabSlot> AuthoredTabSlots;
-	/** 판매 줄마다 그릴 판매 칸 번호를 정한다(화면 전용). */
-	void AssignSaleSlots();
-	/** 화면 위치 아래의 판매 칸 번호다. 판매 칸 밖이면 INDEX_NONE이다. */
-	int32 FindSaleSlotAt(const FVector2D& ScreenPosition) const;
-	UDragDropOperation* MakeSaleDrag(const FPDItemInstance& Item, int32 SaleSlot);
-	void HandleSaleClick(const FPDItemInstance& Item, int32 SaleSlot);
-	void HandleSaleDoubleClick(const FPDItemInstance& Item, int32 SaleSlot);
 	void BuildPendingPage();
-	void BuildCraftPage();
 	void UpdateArtisanLayout();
-	void StartArtisanCamera(const APDServiceNPC& NPC);
-	void StopArtisanCamera();
-	UFUNCTION() void HandleCraftQuantityCommitted(const FText& Text, ETextCommit::Type CommitMethod);
-	void BuildQuestPage();
-	void BuildResearchPage();
-	FName SelectedServiceQuest;
-	FGameplayTag SelectedCraftItem;
-	int32 CraftQuantity = 1;
-	int32 CraftMaximum = 0;
-	UPROPERTY(Transient) TObjectPtr<UUserWidget> CraftView;
-	UPROPERTY(Transient) TObjectPtr<UUserWidget> QuestView;
-	UPROPERTY(Transient) TObjectPtr<UUserWidget> ResearchView;
+	UPROPERTY(Transient) TObjectPtr<UPDNPCCraftPage> CraftPage;
+	UPROPERTY(Transient) TObjectPtr<UPDNPCQuestPage> ServiceQuestPage;
+	UPROPERTY(Transient) TObjectPtr<UPDNPCResearchPage> ResearchPage;
 	UPROPERTY(Transient) TArray<TObjectPtr<UPDButtonBase>> DesignerDialogButtons;
 	UPROPERTY(Transient) TObjectPtr<USizeBox> DialogSize;
 	UPROPERTY(Transient) TObjectPtr<USizeBox> ServiceSize;
 	UPROPERTY(Transient) TObjectPtr<USizeBox> TradeSize;
-	UPROPERTY(Transient) TObjectPtr<UUniformGridPanel> InventoryGrid;
 	bool bArtisanLayout = false;
-	TWeakObjectPtr<class ACameraActor> ArtisanCamera;
-	TWeakObjectPtr<class AActor> PreviousViewTarget;
-	TWeakObjectPtr<class APlayerController> ArtisanCameraController;
+	FPDNPCConversationCamera ConversationCamera;
 	UPROPERTY(Transient) TObjectPtr<class UImage> ScreenShade;
 	UPROPERTY(Transient) TObjectPtr<class USizeBox> ScreenSize;
 	UPROPERTY(Transient) TObjectPtr<class UBorder> ScreenBorder;
 	UPROPERTY(Transient) TObjectPtr<class UOverlaySlot> ScreenScaleSlot;
 	UPROPERTY(Transient) TObjectPtr<UCommonTextBlock> CloseHint;
 	UPROPERTY(Transient) TSubclassOf<class UCommonButtonStyle> OriginalButtonStyle;
-	FName SelectedResearch;
-	int32 SelectedResearchStage = 0;
-	bool bResearchFollowNext = true;
-	UPROPERTY(Transient) TObjectPtr<UWidget> ResearchFocusTarget;
-	int64 ResearchProgressRevision = -1;
-	int64 ResearchInventoryRevision = -1;
-	FName ConfirmResearch;
 	UPDButtonBase* FindTabButton(EPDServiceTab Tab) const;
-	TWeakObjectPtr<UPDButtonBase> BoundQuestAction;
-	TWeakObjectPtr<UPDButtonBase> BoundResearchPurchase;
-	TWeakObjectPtr<UPDButtonBase> BoundResearchCancel;
-	UPROPERTY(Transient) TObjectPtr<UVerticalBox> InventoryFallback;
-	UPROPERTY(Transient) TObjectPtr<USizeBox> InventoryHost;
-	/** 가운데 상세 칸이다. 인벤토리에서 끈 묶음을 여기 놓아도 판매 칸에 올린다. */
-	UPROPERTY(Transient) TObjectPtr<UVerticalBox> DetailColumn;
 	UPROPERTY(Transient) TObjectPtr<USizeBox> QuestHost;
 	UPROPERTY(Transient) TObjectPtr<UVerticalBox> QuestFallback;
-	UPROPERTY(Transient) TObjectPtr<UUserWidget> InventoryWidget;
 	UPROPERTY(Transient) TObjectPtr<UUserWidget> QuestWidget;
 	UPROPERTY(Transient) TObjectPtr<UWidgetSwitcher> ServiceSwitcher;
-	UPROPERTY(Transient) TObjectPtr<UWidgetSwitcher> TradeSwitcher;
-	UPROPERTY(Transient) TObjectPtr<UUniformGridPanel> OfferGrid;
-	UPROPERTY(Transient) TObjectPtr<UHorizontalBox> ShopTabRow;
-	UPROPERTY(Transient) TArray<TObjectPtr<UPDButtonBase>> ShopTabButtons;
-	UPROPERTY(Transient) TObjectPtr<UCommonTextBlock> ShopEmptyText;
-	/** 판매 칸이다. 가방과 같은 인벤토리 격자·타일로 그린다. */
-	UPROPERTY(Transient) TObjectPtr<UPDInventorySlotGridWidget> SaleGrid;
-	UPROPERTY(Transient) TObjectPtr<UImage> SelectedImage;
-	UPROPERTY(Transient) TObjectPtr<UCommonTextBlock> SelectedName;
-	UPROPERTY(Transient) TObjectPtr<UCommonTextBlock> SelectedDescription;
-	UPROPERTY(Transient) TObjectPtr<UCommonTextBlock> QuantityText;
-	UPROPERTY(Transient) TObjectPtr<UCommonTextBlock> QuantityLabel;
-	UPROPERTY(Transient) TObjectPtr<UCommonTextBlock> TotalText;
 	UPROPERTY(Transient) TObjectPtr<UCommonTextBlock> CreditsText;
 	UPROPERTY(Transient) TObjectPtr<UCommonTextBlock> ShopNameText;
 	UPROPERTY(Transient) TObjectPtr<UCommonTextBlock> StatusLabel;
@@ -247,24 +195,7 @@ private:
 	/** 서비스 요청 결과 문구를 주는 뷰모델이다(로컬 플레이어 공용). */
 	UPROPERTY(Transient) TObjectPtr<UPDServiceViewModel> ServiceViewModel;
 	UPROPERTY(Transient) TObjectPtr<UPDServiceTradeBinding> ServiceBinding;
-	UPROPERTY(Transient) TObjectPtr<UPDButtonBase> BuyTab;
-	UPROPERTY(Transient) TObjectPtr<UPDButtonBase> SellTab;
-	UPROPERTY(Transient) TObjectPtr<UPDButtonBase> MinusButton;
-	UPROPERTY(Transient) TObjectPtr<UPDButtonBase> PlusButton;
-	/** 판매 칸을 담는 상자다. 높이는 처음 보이는 줄 수(SaleVisibleRows)만큼이고 넘치면 스크롤한다. */
-	UPROPERTY(Transient) TObjectPtr<USizeBox> SaleHost;
-	UPROPERTY(Transient) TObjectPtr<UPDButtonBase> ConfirmButton;
-	UPROPERTY(Transient) TObjectPtr<UPDButtonBase> ResetButton;
 	UPROPERTY(Transient) TObjectPtr<UPDButtonBase> CloseButton;
-	FName SelectedSaleId;
-	int64 RenderedSnapshotRevision = -1;
-	FName RenderedShopId;
-	EPDTradeMode RenderedMode = EPDTradeMode::Buy;
-	EPDShopTab ActiveShopTab = EPDShopTab::Other;
-	EPDShopTab RenderedShopTab = EPDShopTab::Other;
-	/** 격자의 칸 순서 → 스냅샷 구매 품목 번호(탭으로 거른 뒤의 대응)다. */
-	TArray<int32> RenderedOfferIndices;
-	bool bReconcilingShopSelection = false;
 	TArray<EPDServiceTab> ServiceTabs = {EPDServiceTab::Trade, EPDServiceTab::Quest};
 	EPDServiceTab ActiveTab = EPDServiceTab::Trade;
 	TMap<EPDServiceTab, TArray<FText>> TabLines;
@@ -272,20 +203,4 @@ private:
 	FText Greeting;
 	bool bDialogShown = false;
 	bool bServiceLocked = false;
-	bool bShowInventoryInBuy = false;
-	FName PreviewOfferId;
-	TWeakObjectPtr<class UPDTradeItemButton> PreviewOfferTile;
-	bool bOfferPinned = false;
-	bool bOfferPreviewFromFocus = false;
-	double PreviewLeaveTime = 0.;
-	/** 판매 줄(묶음 ID) → 판매 칸 번호다. 놓은 칸을 지킨다. */
-	TMap<FName, int32> SaleSlots;
-	/** 판매 칸 격자 크기다. 가운데 칸 너비에 맞춘다(0이면 아직 맞추지 않음). */
-	int32 SaleColumns = 0;
-	float SaleCellSize = 0.f;
-	float SaleFittedWidth = 0.f;
-	/** 마지막으로 그린 판매 칸 내용이다. 같으면 타일을 다시 만들지 않는다. */
-	UPROPERTY(Transient) TArray<FPDItemContainerEntry> RenderedSaleEntries;
-	float RenderedSaleCellSize = -1.f;
-	int32 RenderedSaleSlots = 0;
 };

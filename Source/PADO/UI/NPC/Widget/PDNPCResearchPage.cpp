@@ -1,3 +1,4 @@
+#include "UI/NPC/Widget/PDNPCServicePages.h"
 #include "UI/NPC/Widget/PDNPCTradeWidget.h"
 
 #include "Blueprint/WidgetTree.h"
@@ -39,10 +40,12 @@ namespace PDResearchPage
 	}
 }
 
-void UPDNPCTradeWidget::BuildResearchPage()
+void UPDNPCResearchPage::Refresh()
 {
 	using namespace PDResearchPage;
-	UUserWidget* View = MountView(ResearchView, ResearchViewClass);
+	if (Screen().IsDialogShown() || Screen().GetActiveTab() != EPDServiceTab::Upgrade) return;
+
+	UUserWidget* View = MountView(Screen().ResearchViewClass);
 	if (!View) return;
 	const auto Find = [View](const TCHAR* Name) { return View->GetWidgetFromName(Name); };
 	const auto Label = [Find](const TCHAR* Name, const FText& Value) {
@@ -51,14 +54,15 @@ void UPDNPCTradeWidget::BuildResearchPage()
 	auto* Tracks = Cast<UHorizontalBox>(Find(TEXT("ResearchTracks")));
 	auto* Purchase = Cast<UPDButtonBase>(Find(TEXT("ResearchPurchase")));
 	auto* Cancel = Cast<UPDButtonBase>(Find(TEXT("ResearchCancel")));
-	if (!Tracks || !Purchase || !Cancel || !ResearchTrackClass || !ResearchStageRowClass) return;
+	if (!Tracks || !Purchase || !Cancel || !Screen().ResearchTrackClass || !Screen().ResearchStageRowClass) return;
 	Tracks->ClearChildren();
 	Purchase->SetIsEnabled(false); Cancel->SetVisibility(ESlateVisibility::Collapsed);
 	ResearchFocusTarget = nullptr;
 	for (const TCHAR* Name : {TEXT("ResearchNotice"),TEXT("ResearchTitle"),TEXT("ResearchStage"),TEXT("ResearchEffect"),TEXT("ResearchCost"),TEXT("ResearchReason"),TEXT("ResearchShortage"),TEXT("ResearchCompleted")}) Label(Name,FText::GetEmpty());
 	Label(TEXT("ResearchRefund"), Text(TEXT("Research.UI.NoRefund")));
-	UPDServiceComponent* Service = ServiceBinding ? ServiceBinding->GetService() : nullptr;
-	UPDInventoryComponent* Inventory = ServiceBinding ? ServiceBinding->GetInventory() : nullptr;
+	UPDServiceTradeBinding* Binding = GetServiceBinding();
+	UPDServiceComponent* Service = Binding ? Binding->GetService() : nullptr;
+	UPDInventoryComponent* Inventory = Binding ? Binding->GetInventory() : nullptr;
 	const UPDItemCatalog* Catalog = Inventory ? Inventory->GetCatalog() : nullptr;
 	const UDataTable* Table = Service ? Service->GetServiceResearch() : nullptr;
 	if (!Table) { Label(TEXT("ResearchNotice"),Text(TEXT("Progress.Unavailable"))); return; }
@@ -70,9 +74,10 @@ void UPDNPCTradeWidget::BuildResearchPage()
 		ResearchProgressRevision = State.Revision; ResearchInventoryRevision = InventoryRevision;
 	}
 	const bool bUnlocked = State.UnlockedServices.Contains(FName(TEXT("Research")));
-	const bool bWaiting = IsBusy() || (ServiceViewModel && ServiceViewModel->bCanRetry);
+	const UPDServiceViewModel* Model = GetServiceViewModel();
+	const bool bWaiting = Screen().IsBusy() || (Model && Model->bCanRetry);
 	if (!bUnlocked) Label(TEXT("ResearchNotice"),Text(TEXT("Research.Locked")));
-	else if (bServiceLocked) Label(TEXT("ResearchNotice"),Text(TEXT("Reject.ReadyLocked")));
+	else if (Screen().IsServiceLocked()) Label(TEXT("ResearchNotice"),Text(TEXT("Reject.ReadyLocked")));
 	TArray<FName> Ids;
 	for (FName Id : Order) if (IsValidRow(Table->FindRow<FPDServiceResearchData>(Id, TEXT("Research UI"), false))) Ids.Add(Id);
 	TArray<FName> Remaining = Table->GetRowNames(); Remaining.Sort(FNameLexicalLess());
@@ -88,7 +93,7 @@ void UPDNPCTradeWidget::BuildResearchPage()
 		const auto* Row = Table->FindRow<FPDServiceResearchData>(Id, TEXT("Research UI"), false);
 		const int32 CurrentLevel = State.GetResearchLevel(Id);
 		if (CurrentLevel < 0 || CurrentLevel > Row->Values.Num()) continue;
-		auto* Track = CreateWidget<UUserWidget>(this, ResearchTrackClass);
+		auto* Track = CreateWidget<UUserWidget>(&Screen(), Screen().ResearchTrackClass);
 		auto* Stages = Cast<UVerticalBox>(Track->GetWidgetFromName(TEXT("TrackStages")));
 		auto* Icon = Cast<UPDResearchIcon>(Track->GetWidgetFromName(TEXT("TrackIcon")));
 		auto* Name = Cast<UCommonTextBlock>(Track->GetWidgetFromName(TEXT("TrackName")));
@@ -100,19 +105,19 @@ void UPDNPCTradeWidget::BuildResearchPage()
 		Progress->SetText(FText::Format(Text(TEXT("Research.UI.Count")),FText::AsNumber(CurrentLevel),FText::AsNumber(Row->Values.Num())));
 		for (int32 Stage = 1; Stage <= Row->Values.Num(); ++Stage)
 		{
-			auto* StageRow = CreateWidget<UUserWidget>(this, ResearchStageRowClass);
+			auto* StageRow = CreateWidget<UUserWidget>(&Screen(), Screen().ResearchStageRowClass);
 			auto* Node = Cast<UPDResearchStageButton>(StageRow->GetWidgetFromName(TEXT("StageNode")));
 			if (!Node) continue;
 			Node->Rename(*MakeUniqueObjectName(Node->GetOuter(),Node->GetClass(),FName(*FString::Printf(TEXT("ResearchNode_%s_Stage%d_Node"),*Id.ToString(),Stage))).ToString());
 			if (UWidget* Line = StageRow->GetWidgetFromName(TEXT("StageConnectorSize"))) Line->SetVisibility(Stage > 1 ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
-			Node->SetStageState(Stage <= CurrentLevel,Id == SelectedResearch && Stage == SelectedResearchStage,Stage == CurrentLevel + 1 && bUnlocked && !bServiceLocked);
+			Node->SetStageState(Stage <= CurrentLevel,Id == SelectedResearch && Stage == SelectedResearchStage,Stage == CurrentLevel + 1 && bUnlocked && !Screen().IsServiceLocked());
 			if (Id == SelectedResearch && Stage == SelectedResearchStage) ResearchFocusTarget = Node;
 			Node->SetToolTipText(FText::Format(Text(TEXT("Research.UI.Node")),Text(*Row->TitleKey.ToString()),FText::AsNumber(Stage),ValueText(*Row,Row->Values[Stage-1])));
 			Node->SetIsEnabled(!bWaiting);
 			Node->OnClicked().AddWeakLambda(this,[this,Id,Stage] {
-				if (IsBusy()) return;
-				SelectedResearch = Id; SelectedResearchStage = Stage; bResearchFollowNext = false; ConfirmResearch = NAME_None; Render();
-				if (IsActivated() && ResearchFocusTarget) ResearchFocusTarget->SetFocus();
+				if (Screen().IsBusy()) return;
+				SelectedResearch = Id; SelectedResearchStage = Stage; bResearchFollowNext = false; ConfirmResearch = NAME_None; Refresh(); NotifyPresentationChanged();
+				if (Screen().IsActivated() && ResearchFocusTarget) ResearchFocusTarget->SetFocus();
 			});
 			Stages->AddChildToVerticalBox(StageRow);
 		}
@@ -128,7 +133,7 @@ void UPDNPCTradeWidget::BuildResearchPage()
 	const int32 Cost = Selected->Costs[SelectedResearchStage-1];
 	const bool bCompleted = SelectedResearchStage <= Level;
 	const bool bNext = SelectedResearchStage == Level + 1;
-	const bool bAvailable = bUnlocked && !bServiceLocked && !bWaiting && CostItem && Owned >= Cost && bNext;
+	const bool bAvailable = bUnlocked && !Screen().IsServiceLocked() && !bWaiting && CostItem && Owned >= Cost && bNext;
 	if (bCompleted) Label(TEXT("ResearchCompleted"),Text(Level == Selected->Values.Num() ? TEXT("Reject.MaxLevel") : TEXT("Research.UI.Completed")));
 	else
 	{
@@ -145,12 +150,12 @@ void UPDNPCTradeWidget::BuildResearchPage()
 	{
 		BoundResearchPurchase = Purchase;
 		Purchase->OnClicked().AddWeakLambda(this,[this] {
-			if (IsBusy() || bServiceLocked) return;
+			if (Screen().IsBusy() || Screen().IsServiceLocked()) return;
 			const FName Id = SelectedResearch;
 			const bool bConfirm = ConfirmResearch == Id;
 			ConfirmResearch = bConfirm ? NAME_None : Id;
-			if (bConfirm && ServiceBinding) { SelectedResearchStage = 0; bResearchFollowNext = true; ServiceBinding->RequestProgress(EPDServiceType::ResearchUpgrade,Id); }
-			Render(); if (IsActivated() && ResearchFocusTarget) ResearchFocusTarget->SetFocus();
+			if (bConfirm && GetServiceBinding()) { SelectedResearchStage = 0; bResearchFollowNext = true; GetServiceBinding()->RequestProgress(EPDServiceType::ResearchUpgrade,Id); }
+			Refresh(); NotifyPresentationChanged(); if (Screen().IsActivated() && ResearchFocusTarget) ResearchFocusTarget->SetFocus();
 		});
 	}
 	Cancel->SetVisibility(bConfirm ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
@@ -158,6 +163,17 @@ void UPDNPCTradeWidget::BuildResearchPage()
 	if (BoundResearchCancel.Get() != Cancel)
 	{
 		BoundResearchCancel = Cancel;
-		Cancel->OnClicked().AddWeakLambda(this,[this] { ConfirmResearch = NAME_None; Render(); });
+		Cancel->OnClicked().AddWeakLambda(this,[this] { ConfirmResearch = NAME_None; Refresh(); NotifyPresentationChanged(); });
 	}
+}
+
+void UPDNPCResearchPage::ResetSelection()
+{
+	SelectedResearch = NAME_None;
+	SelectedResearchStage = 0;
+	bResearchFollowNext = true;
+	ResearchProgressRevision = -1;
+	ResearchInventoryRevision = -1;
+	ConfirmResearch = NAME_None;
+	ResearchFocusTarget = nullptr;
 }

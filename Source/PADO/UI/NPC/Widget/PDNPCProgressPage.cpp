@@ -1,3 +1,4 @@
+#include "UI/NPC/Widget/PDNPCServicePages.h"
 #include "UI/NPC/Widget/PDNPCTradeWidget.h"
 #include "Blueprint/WidgetTree.h"
 #include "CommonTextBlock.h"
@@ -39,10 +40,13 @@ namespace PDNPCProgressPage
 	}
 }
 
-void UPDNPCTradeWidget::BuildQuestPage()
+void UPDNPCQuestPage::Refresh()
 {
+	UPDServiceTradeBinding* Binding = GetServiceBinding();
+	if (!Binding || Screen().IsDialogShown() || Screen().GetActiveTab() != EPDServiceTab::Quest) return;
+
 	using namespace PDNPCProgressPage;
-	UUserWidget* View = MountView(QuestView, QuestViewClass);
+	UUserWidget* View = MountView(Screen().QuestViewClass);
 	if (!View) return;
 	const auto Find = [View](const TCHAR* Name) { return View->GetWidgetFromName(Name); };
 	auto* List = Cast<UVerticalBox>(Find(TEXT("QuestList")));
@@ -58,11 +62,11 @@ void UPDNPCTradeWidget::BuildQuestPage()
 	List->ClearChildren(); Materials->ClearChildren(); Rewards->ClearChildren();
 	Action->SetVisibility(ESlateVisibility::Collapsed);
 	for (const TCHAR* Name : {TEXT("QuestTitle"),TEXT("QuestDialogue"),TEXT("QuestAutomatic"),TEXT("QuestPrerequisites"),TEXT("QuestNotice")}) Label(Name,FText::GetEmpty());
-	UPDServiceComponent* Service = ServiceBinding->GetService();
-	const APDServiceNPC* NPC = ServiceBinding->GetNPC();
+	UPDServiceComponent* Service = Binding->GetService();
+	const APDServiceNPC* NPC = Binding->GetNPC();
 	const UDataTable* Table = Service ? Service->GetServiceQuests() : nullptr;
 	const FPDNPCData* NPCData = NPC ? NPC->GetData() : nullptr;
-	UPDInventoryComponent* Inventory = ServiceBinding->GetInventory();
+	UPDInventoryComponent* Inventory = Binding->GetInventory();
 	const UPDItemCatalog* Catalog = Inventory ? Inventory->GetCatalog() : nullptr;
 	if (!Table || !NPCData) { Label(TEXT("QuestNotice"), UPDServiceViewModel::Text(TEXT("Progress.Unavailable"))); return; }
 	const FPDServiceRuntimeState& State = Service->GetRuntimeState();
@@ -88,14 +92,14 @@ void UPDNPCTradeWidget::BuildQuestPage()
 			!Service->HasQuestPrerequisite(*Quest) ? TEXT("Quest.Locked") : State.AcceptedQuests.Contains(Id) ? (CanSubmit(*Quest) ? TEXT("Quest.Ready") : TEXT("Quest.Accepted")) : TEXT("Quest.Available");
 		UPDButtonBase* Button = AddListEntry(List,
 			FText::Format(UPDServiceViewModel::Text(TEXT("Quest.ListRow")), Text(Quest->TitleKey), UPDServiceViewModel::Text(StateKey)),
-			FText::GetEmpty(), [this, Id] { SelectedServiceQuest = Id; Render(); },
+			FText::GetEmpty(), [this, Id] { SelectedServiceQuest = Id; Refresh(); NotifyPresentationChanged(); },
 			!State.CompletedQuests.Contains(Id) && !Service->HasQuestPrerequisite(*Quest), State.CompletedQuests.Contains(Id));
 		if (Button)
 		{
 			Button->SetIsSelectable(true);
 			Button->SetIsToggleable(true);
 			Button->SetIsSelected(Id == SelectedServiceQuest, false);
-			Button->SetIsEnabled(!IsBusy());
+			Button->SetIsEnabled(!Screen().IsBusy());
 		}
 	}
 	const FPDServiceQuestData* Quest = Table->FindRow<FPDServiceQuestData>(SelectedServiceQuest, TEXT("Quest UI"), false);
@@ -147,24 +151,24 @@ void UPDNPCTradeWidget::BuildQuestPage()
 	if (!Quest->bAutoAccept && !bCompleted)
 	{
 		if (bAccepted && !CanSubmit(*Quest)) Label(TEXT("QuestNotice"), UPDServiceViewModel::Text(TEXT("Reject.NotEnoughItems")));
-		if (IsBusy()) Label(TEXT("QuestNotice"), UPDServiceViewModel::Text(TEXT("Status.Pending")));
-		if (bServiceLocked) Label(TEXT("QuestNotice"), UPDServiceViewModel::Text(TEXT("Reject.ReadyLocked")));
+		if (Screen().IsBusy()) Label(TEXT("QuestNotice"), UPDServiceViewModel::Text(TEXT("Status.Pending")));
+		if (Screen().IsServiceLocked()) Label(TEXT("QuestNotice"), UPDServiceViewModel::Text(TEXT("Reject.ReadyLocked")));
 		UPDButtonBase* Button = Action;
 		Button->SetVisibility(ESlateVisibility::Visible);
 		if (BoundQuestAction.Get() != Button)
 		{
 			BoundQuestAction = Button;
 			Button->OnClicked().AddWeakLambda(this, [this] {
-				if (!ServiceBinding || IsBusy() || bServiceLocked) return;
-				const UPDServiceComponent* Current = ServiceBinding->GetService();
+				if (!GetServiceBinding() || Screen().IsBusy() || Screen().IsServiceLocked()) return;
+				const UPDServiceComponent* Current = GetServiceBinding()->GetService();
 				const bool bAccepted = Current && Current->GetRuntimeState().AcceptedQuests.Contains(SelectedServiceQuest);
-				ServiceBinding->RequestProgress(bAccepted ? EPDServiceType::QuestSubmit : EPDServiceType::QuestAccept,SelectedServiceQuest);
+				GetServiceBinding()->RequestProgress(bAccepted ? EPDServiceType::QuestSubmit : EPDServiceType::QuestAccept,SelectedServiceQuest);
 			});
 		}
 		if (Button)
 		{
 			Button->SetButtonText(UPDServiceViewModel::Text(bAccepted ? TEXT("Quest.Submit") : TEXT("Quest.Accept")));
-			Button->SetIsEnabled(!IsBusy() && !bServiceLocked && Service->HasQuestPrerequisite(*Quest) && (!bAccepted || CanSubmit(*Quest)));
+			Button->SetIsEnabled(!Screen().IsBusy() && !Screen().IsServiceLocked() && Service->HasQuestPrerequisite(*Quest) && (!bAccepted || CanSubmit(*Quest)));
 		}
 	}
 

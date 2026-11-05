@@ -151,7 +151,9 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	TestEqual(TEXT("All ten planning quests imported"), Quests->GetRowNames().Num(), 10);
 	TestEqual(TEXT("All eight research entries imported"), Research->GetRowNames().Num(), 8);
 	const FPDServiceQuestData* Shotgun = Quests->FindRow<FPDServiceQuestData>(TEXT("Quest_Shotgun"), TEXT("UI test"));
-	TestTrue(TEXT("AND prerequisite imported as one group"), Shotgun && Shotgun->Prerequisites.Num() == 1 && Shotgun->Prerequisites[0].AllOf.Num() == 2);
+	if (!TestNotNull(TEXT("Shotgun quest definition"), Shotgun)) return false;
+	TestTrue(TEXT("Shotgun requires the first ammo quest"), Shotgun->Prerequisites.Num() == 1 &&
+		Shotgun->Prerequisites[0].AllOf.Num() == 1 && Shotgun->Prerequisites[0].AllOf[0].QuestId == FName(TEXT("Quest_FirstAmmo")));
 	const FPDServiceQuestData* Backpack = Quests->FindRow<FPDServiceQuestData>(TEXT("Quest_BackpackT2"), TEXT("UI test"));
 	TestTrue(TEXT("OR prerequisite imported as groups"), Backpack && Backpack->Prerequisites.Num() == 2);
 	const FPDServiceQuestData* Boss = Quests->FindRow<FPDServiceQuestData>(TEXT("Quest_Boss_CityHall"), TEXT("UI test"));
@@ -228,8 +230,23 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	};
 	const FText PrerequisiteFormat = UPDServiceViewModel::Text(TEXT("Quest.Prerequisite"));
 	TestTrue(TEXT("Shotgun quest selectable"), SelectQuest(TEXT("Quest_Shotgun")));
-	TestTrue(TEXT("AND prerequisite reads 'A and B'"), HasText(FText::Format(PrerequisiteFormat, FText::Join(UPDServiceViewModel::Text(TEXT("Quest.And")),
-		TArray<FText>{QuestTitle(TEXT("Quest_FirstCore")), QuestTitle(TEXT("Quest_ArmorT2"))}))));
+	TestTrue(TEXT("The single prerequisite displays its quest title"), HasText(FText::Format(PrerequisiteFormat, QuestTitle(TEXT("Quest_FirstAmmo")))));
+	{
+		// Exercise the AND formatter without changing the authored shotgun quest.
+		const TSoftObjectPtr<UDataTable> OriginalQuests = Service->ServiceQuests;
+		ON_SCOPE_EXIT { Service->ServiceQuests = OriginalQuests; };
+		UDataTable* AndQuests = DuplicateObject(Quests, Service);
+		FPDServiceQuestData AndQuest = *Shotgun;
+		AndQuest.Prerequisites.Reset();
+		auto& AllOf = AndQuest.Prerequisites.AddDefaulted_GetRef().AllOf;
+		AllOf.AddDefaulted_GetRef().QuestId = TEXT("Quest_FirstCore");
+		AllOf.AddDefaulted_GetRef().QuestId = TEXT("Quest_ArmorT2");
+		AndQuests->AddRow(TEXT("Quest_Shotgun"), AndQuest);
+		Service->ServiceQuests = AndQuests;
+		Screen->ShowQuestTab();
+		TestTrue(TEXT("AND prerequisite reads 'A and B'"), HasText(FText::Format(PrerequisiteFormat, FText::Join(UPDServiceViewModel::Text(TEXT("Quest.And")),
+			TArray<FText>{QuestTitle(TEXT("Quest_FirstCore")), QuestTitle(TEXT("Quest_ArmorT2"))}))));
+	}
 	Capture(TEXT("QuestPrerequisite.png"));
 
 	// Locked recipes remain readable/selectable and explain which quest unlocks them.
@@ -304,6 +321,13 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	NPC->SetData(NPCs, TEXT("NPC_CoreSpecialist"));
 	Screen->BindNPCService(*NPC);
 	Screen->ShowServiceTab(EPDServiceTab::Upgrade);
+	if (CraftQuantityInput)
+	{
+		UWidget* ResearchLayout = CraftHost->GetChildAt(0);
+		CraftQuantityInput->OnTextCommitted.Broadcast(FText::FromString(TEXT("1")), ETextCommit::OnUserMovedFocus);
+		TestTrue(TEXT("A delayed craft commit leaves the research page mounted"),
+			ResearchLayout && ResearchLayout != CraftLayout && CraftHost->GetChildAt(0) == ResearchLayout);
+	}
 	Capture(TEXT("Research.png"));
 	TestEqual(TEXT("Viewing research never upgrades it"), Service->GetRuntimeState().ResearchLevels.Num(), 0);
 	const auto Nodes = [&]

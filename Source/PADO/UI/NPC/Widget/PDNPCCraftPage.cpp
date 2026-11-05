@@ -1,4 +1,5 @@
 // Copyright PADO. All Rights Reserved.
+#include "UI/NPC/Widget/PDNPCServicePages.h"
 #include "UI/NPC/Widget/PDNPCTradeWidget.h"
 
 #include "Blueprint/WidgetTree.h"
@@ -35,23 +36,23 @@ namespace
 	}
 }
 
-void UPDNPCTradeWidget::BuildCraftPage()
+void UPDNPCCraftPage::Refresh()
 {
-	UPDServiceComponent* Service = ServiceBinding ? ServiceBinding->GetService() : nullptr;
-	UPDInventoryComponent* Inventory = ServiceBinding ? ServiceBinding->GetInventory() : nullptr;
-	const APDServiceNPC* NPC = ServiceBinding ? ServiceBinding->GetNPC() : nullptr;
+	const EPDServiceTab Tab = Screen().GetActiveTab();
+	if (Screen().IsDialogShown() || (Tab != EPDServiceTab::Craft && Tab != EPDServiceTab::CoreCraft)) return;
+
+	UPDServiceTradeBinding* Binding = GetServiceBinding();
+	UPDServiceComponent* Service = Binding ? Binding->GetService() : nullptr;
+	UPDInventoryComponent* Inventory = Binding ? Binding->GetInventory() : nullptr;
+	const APDServiceNPC* NPC = Binding ? Binding->GetNPC() : nullptr;
 	const UDataTable* Items = Service ? Service->GetServiceItems() : nullptr;
 	const UPDItemCatalog* Catalog = Inventory ? Inventory->GetCatalog() : nullptr;
-	if (!Items || !Catalog || !NPC || !CraftViewClass) return;
-	const bool bNewView = !CraftView || CraftView->GetClass() != CraftViewClass;
-	if (bNewView) CraftView = CreateWidget<UUserWidget>(GetOwningPlayer(), CraftViewClass, TEXT("NPC_CraftView"));
-	if (!CraftView) return;
-	if (CraftView->GetParent() != PendingPage)
-	{
-		PendingPage->ClearChildren();
-		PendingPage->AddChildToVerticalBox(CraftView);
-	}
-	const auto Find = [this](const TCHAR* Name) { return CraftView->GetWidgetFromName(Name); };
+	if (!Items || !Catalog || !NPC || !Screen().CraftViewClass) return;
+	const bool bNewView = !PageView || PageView->GetClass() != Screen().CraftViewClass;
+	if (bNewView) PageView = CreateWidget<UUserWidget>(Screen().GetOwningPlayer(), Screen().CraftViewClass, TEXT("NPC_CraftView"));
+	if (!PageView) return;
+	AttachView();
+	const auto Find = [this](const TCHAR* Name) { return PageView->GetWidgetFromName(Name); };
 	UVerticalBox* Entries = Cast<UVerticalBox>(Find(TEXT("CraftEntries")));
 	UVerticalBox* Materials = Cast<UVerticalBox>(Find(TEXT("CraftMaterials")));
 	UTextBlock* Name = Cast<UTextBlock>(Find(TEXT("CraftName")));
@@ -73,10 +74,10 @@ void UPDNPCTradeWidget::BuildCraftPage()
 	}
 	if (bNewView)
 	{
-		Minus->OnClicked().AddWeakLambda(this, [this] { CraftQuantity = FMath::Max(1, CraftQuantity - 1); Render(); });
-		Plus->OnClicked().AddWeakLambda(this, [this] { CraftQuantity = FMath::Min(CraftMaximum, CraftQuantity + 1); Render(); });
-		MaxButton->OnClicked().AddWeakLambda(this, [this] { CraftQuantity = FMath::Max(1, CraftMaximum); Render(); });
-		Confirm->OnClicked().AddWeakLambda(this, [this] { if (ServiceBinding && !IsBusy() && !bServiceLocked && CraftQuantity <= CraftMaximum) ServiceBinding->Craft(SelectedCraftItem, ActiveTab == EPDServiceTab::CoreCraft, CraftQuantity); });
+		Minus->OnClicked().AddWeakLambda(this, [this] { CraftQuantity = FMath::Max(1, CraftQuantity - 1); Refresh(); NotifyPresentationChanged(); });
+		Plus->OnClicked().AddWeakLambda(this, [this] { CraftQuantity = FMath::Min(CraftMaximum, CraftQuantity + 1); Refresh(); NotifyPresentationChanged(); });
+		MaxButton->OnClicked().AddWeakLambda(this, [this] { CraftQuantity = FMath::Max(1, CraftMaximum); Refresh(); NotifyPresentationChanged(); });
+		Confirm->OnClicked().AddWeakLambda(this, [this] { if (GetServiceBinding() && !Screen().IsBusy() && !Screen().IsServiceLocked() && CraftQuantity <= CraftMaximum) GetServiceBinding()->Craft(SelectedCraftItem, Screen().GetActiveTab() == EPDServiceTab::CoreCraft, CraftQuantity); });
 		Quantity->OnTextCommitted.AddDynamic(this, &ThisClass::HandleCraftQuantityCommitted);
 	}
 	if (Reason) { Reason->SetText(FText::GetEmpty()); Reason->SetVisibility(ESlateVisibility::Collapsed); }
@@ -86,7 +87,7 @@ void UPDNPCTradeWidget::BuildCraftPage()
 		const auto* Row = Items->FindRow<FPDServiceItemData>(Id, TEXT("Craft UI"), false);
 		if (Row && Row->CraftNPC == NPC->GetDataHandle().RowName && Row->CraftYield > 0 && Catalog->FindDefinition(Row->ItemId)) Recipes.Add(Row);
 	}
-	Recipes.StableSort([this](const FPDServiceItemData& A, const FPDServiceItemData& B) { return ServiceBinding->IsUnlocked(A) && !ServiceBinding->IsUnlocked(B); });
+	Recipes.StableSort([Binding](const FPDServiceItemData& A, const FPDServiceItemData& B) { return Binding->IsUnlocked(A) && !Binding->IsUnlocked(B); });
 	Entries->ClearChildren();
 	Materials->ClearChildren();
 	if (Recipes.IsEmpty())
@@ -105,17 +106,17 @@ void UPDNPCTradeWidget::BuildCraftPage()
 	{
 		const FGameplayTag Id = Row->ItemId;
 		UPDButtonBase* Button = AddListEntry(Entries, Catalog->FindDefinition(Id)->DisplayName,
-			ServiceBinding->IsUnlocked(*Row) ? FText::GetEmpty() : UnlockText(*Row, Service->GetServiceQuests()),
-			[this, Id] { SelectedCraftItem = Id; CraftQuantity = 1; Render(); }, !ServiceBinding->IsUnlocked(*Row));
+			Binding->IsUnlocked(*Row) ? FText::GetEmpty() : UnlockText(*Row, Service->GetServiceQuests()),
+			[this, Id] { SelectedCraftItem = Id; CraftQuantity = 1; Refresh(); NotifyPresentationChanged(); }, !Binding->IsUnlocked(*Row));
 		if (Button)
 		{
-			Button->SetIsSelectable(true); Button->SetIsToggleable(true); Button->SetIsSelected(Id == SelectedCraftItem, false); Button->SetIsEnabled(!IsBusy());
+			Button->SetIsSelectable(true); Button->SetIsToggleable(true); Button->SetIsSelected(Id == SelectedCraftItem, false); Button->SetIsEnabled(!Screen().IsBusy());
 		}
 		if (Id == SelectedCraftItem) Selected = Row;
 	}
 	if (!Selected) return;
 	const UPDItemDefinition* Definition = Catalog->FindDefinition(Selected->ItemId);
-	const bool bUnlocked = ServiceBinding->IsUnlocked(*Selected);
+	const bool bUnlocked = Binding->IsUnlocked(*Selected);
 	int64 MaxCraft = Definition->MaxStackSize > 0 ? FMath::Min<int64>(MAX_int32 / Selected->CraftYield, static_cast<int64>(Definition->MaxStackSize) * 256 / Selected->CraftYield) : 0;
 	for (const auto& Ingredient : Selected->Materials)
 	{
@@ -142,15 +143,30 @@ void UPDNPCTradeWidget::BuildCraftPage()
 	Output->SetText(FText::Format(NSLOCTEXT("PADO.NPC", "CraftBatchOutput", "제작 {0}회 · 결과 {1}개"), FText::AsNumber(CraftQuantity), FText::AsNumber(static_cast<int64>(Selected->CraftYield) * CraftQuantity)));
 	Maximum->SetText(FText::Format(NSLOCTEXT("PADO.NPC", "CraftMaterialMaximum", "재료 기준 최대 {0}회 · 결과물 공간은 제작 시 확인"), FText::AsNumber(MaxCraft)));
 	Quantity->SetText(FText::FromString(FString::FromInt(CraftQuantity)));
-	Quantity->SetIsEnabled(!IsBusy() && MaxCraft > 0);
-	Minus->SetIsEnabled(!IsBusy() && CraftQuantity > 1);
-	Plus->SetIsEnabled(!IsBusy() && CraftQuantity < CraftMaximum);
-	MaxButton->SetIsEnabled(!IsBusy() && CraftMaximum > 0);
-	Confirm->SetIsEnabled(!IsBusy() && !bServiceLocked && bUnlocked && CraftMaximum >= CraftQuantity);
+	Quantity->SetIsEnabled(!Screen().IsBusy() && MaxCraft > 0);
+	Minus->SetIsEnabled(!Screen().IsBusy() && CraftQuantity > 1);
+	Plus->SetIsEnabled(!Screen().IsBusy() && CraftQuantity < CraftMaximum);
+	MaxButton->SetIsEnabled(!Screen().IsBusy() && CraftMaximum > 0);
+	Confirm->SetIsEnabled(!Screen().IsBusy() && !Screen().IsServiceLocked() && bUnlocked && CraftMaximum >= CraftQuantity);
 	if (Reason)
 	{
-		const TCHAR* ReasonKey = IsBusy() ? TEXT("Status.Pending") : bServiceLocked ? TEXT("Reject.ReadyLocked") : !bUnlocked ? TEXT("Reject.Locked") : CraftMaximum < CraftQuantity ? TEXT("Reject.NotEnoughItems") : nullptr;
+		const TCHAR* ReasonKey = Screen().IsBusy() ? TEXT("Status.Pending") : Screen().IsServiceLocked() ? TEXT("Reject.ReadyLocked") : !bUnlocked ? TEXT("Reject.Locked") : CraftMaximum < CraftQuantity ? TEXT("Reject.NotEnoughItems") : nullptr;
 		Reason->SetText(ReasonKey ? UPDServiceViewModel::Text(ReasonKey) : FText::GetEmpty());
 		Reason->SetVisibility(ReasonKey ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	}
+}
+
+void UPDNPCCraftPage::ResetSelection()
+{
+	SelectedCraftItem = FGameplayTag();
+	CraftQuantity = 1;
+	CraftMaximum = 0;
+}
+
+void UPDNPCCraftPage::HandleCraftQuantityCommitted(const FText& Text, ETextCommit::Type)
+{
+	int64 Value = 1;
+	LexTryParseString(Value, *Text.ToString());
+	CraftQuantity = static_cast<int32>(FMath::Clamp<int64>(Value, 1, FMath::Max(1, CraftMaximum)));
+	Refresh(); NotifyPresentationChanged();
 }

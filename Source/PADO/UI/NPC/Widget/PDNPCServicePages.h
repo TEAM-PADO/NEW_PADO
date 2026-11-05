@@ -1,0 +1,85 @@
+#pragma once
+
+#include "Components/EditableTextBox.h"
+#include "GameplayTagContainer.h"
+#include "UObject/Object.h"
+#include "PDNPCServicePages.generated.h"
+
+class UPDNPCTradeWidget;
+class UPDServiceTradeBinding;
+class UPDServiceViewModel;
+class UPDButtonBase;
+class UCommonTextBlock;
+class UVerticalBox;
+
+/** Behavior for the existing Blueprint layouts mounted in the service screen. */
+UCLASS(Abstract)
+class UPDNPCServicePage : public UObject
+{
+	GENERATED_BODY()
+
+protected:
+	UPDNPCTradeWidget& Screen() const;
+	UPDServiceTradeBinding* GetServiceBinding() const;
+	UPDServiceViewModel* GetServiceViewModel() const;
+	UUserWidget* MountView(TSubclassOf<UUserWidget> Class);
+	void AttachView();
+	void NotifyPresentationChanged();
+	UCommonTextBlock* AddText(UVerticalBox* Parent, FText Label, bool bMuted = false, bool bTitle = false, FName Variant = NAME_None);
+	UPDButtonBase* AddListEntry(UVerticalBox* Parent, FText Label, FText Hint, TFunction<void()> Action, bool bLocked = false, bool bCompleted = false);
+
+	UPROPERTY(Transient) TObjectPtr<UUserWidget> PageView;
+};
+
+UCLASS()
+class UPDNPCQuestPage : public UPDNPCServicePage
+{
+	GENERATED_BODY()
+
+public:
+	void ResetSelection() { SelectedServiceQuest = NAME_None; }
+	void Refresh();
+
+private:
+	FName SelectedServiceQuest;
+	TWeakObjectPtr<UPDButtonBase> BoundQuestAction;
+};
+
+UCLASS()
+class UPDNPCResearchPage : public UPDNPCServicePage
+{
+	GENERATED_BODY()
+
+public:
+	void ResetSelection();
+	void ClearConfirmation() { ConfirmResearch = NAME_None; }
+	void Refresh();
+	UWidget* GetFocusTarget() const { return ResearchFocusTarget; }
+
+private:
+	FName SelectedResearch;
+	int32 SelectedResearchStage = 0;
+	bool bResearchFollowNext = true;
+	UPROPERTY(Transient) TObjectPtr<UWidget> ResearchFocusTarget;
+	int64 ResearchProgressRevision = -1;
+	int64 ResearchInventoryRevision = -1;
+	FName ConfirmResearch;
+	TWeakObjectPtr<UPDButtonBase> BoundResearchPurchase;
+	TWeakObjectPtr<UPDButtonBase> BoundResearchCancel;
+};
+
+UCLASS()
+class UPDNPCCraftPage : public UPDNPCServicePage
+{
+	GENERATED_BODY()
+
+public:
+	void ResetSelection();
+	void Refresh();
+
+private:
+	UFUNCTION() void HandleCraftQuantityCommitted(const FText& Text, ETextCommit::Type CommitMethod);
+	FGameplayTag SelectedCraftItem;
+	int32 CraftQuantity = 1;
+	int32 CraftMaximum = 0;
+};
