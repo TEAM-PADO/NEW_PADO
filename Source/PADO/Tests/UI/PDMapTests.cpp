@@ -3,6 +3,7 @@
 #include "Misc/ScopeExit.h"
 #include "Blueprint/UserWidget.h"
 #include "CommonInputSettings.h"
+#include "Core/Station/PDStationGameState.h"
 #include "Components/SceneComponent.h"
 #include "Serialization/BufferArchive.h"
 #include <limits>
@@ -302,6 +303,33 @@ bool FPDMapPingServerTest::RunTest(const FString&)
 	TestTrue(TEXT("Finished raid hides existing pings immediately"), Current.IsEmpty());
 	State->PruneServer();
 	TestTrue(TEXT("Finished raid clears existing pings"), State->Pings.IsEmpty());
+	return true;
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDStationIdentityColorsTest, "PADO.UI.Map.StationIdentityColors",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPDStationIdentityColorsTest::RunTest(const FString&)
+{
+	FWorldContext* Context = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(Context);
+	if (!TestNotNull(TEXT("Station color world"), World)) return false;
+	ON_SCOPE_EXIT { PDTestWorldUtils::DestroyTestWorld(World); };
+	auto* Station = World->SpawnActor<APDStationGameState>();
+	World->SetGameState(Station);
+	auto& Snapshot = *FindFProperty<FStructProperty>(APDStationGameState::StaticClass(), TEXT("Snapshot"))->ContainerPtrToValuePtr<FPDStationSnapshot>(Station);
+	const auto& Colors = GetDefault<UPDUISettings>()->MapPingColors;
+	if (!TestTrue(TEXT("Four identity colors are authored"), Colors.Num() >= 4)) return false;
+	TArray<APlayerState*> Players;
+	for (int32 Index = 0; Index < 4; ++Index)
+	{
+		auto* Player = World->SpawnActor<APlayerState>();
+		Players.Add(Player);
+		Snapshot.Participants.AddDefaulted_GetRef().PlayerState = Player;
+		TestTrue(TEXT("Each station participant gets its roster color"), PDMapUI::PingColor(World, Player) == Colors[Index]);
+	}
+	Station->PlayerArray.Swap(0, 3);
+	Snapshot.Participants[0].bLeaving = true;
+	for (int32 Index = 0; Index < Players.Num(); ++Index)
+		TestTrue(TEXT("Display order and departure status never change identity colors"), PDMapUI::PingColor(World, Players[Index]) == Colors[Index]);
 	return true;
 }
 #endif

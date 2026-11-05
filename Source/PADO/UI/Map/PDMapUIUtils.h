@@ -9,7 +9,7 @@ class UWorld;
 /** 지도 화면과 방위 표시줄이 같이 쓰는 핑 표시 규칙입니다. */
 namespace PDMapUI
 {
-	/** 레이드 참가자 순서의 색입니다(`UPDUISettings::MapPingColors`). */
+	/** 정거장·레이드의 복제된 참가자 순서로 정한 식별 색입니다(`UPDUISettings::MapPingColors`). */
 	PADO_API FLinearColor PingColor(const UWorld* World, const APlayerState* Owner);
 	/** 이름 첫 글자입니다. 이름이 없으면 "?"입니다. */
 	PADO_API FText Initial(const APlayerState* Owner);
