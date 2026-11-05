@@ -25,5 +25,6 @@ bool PDItemExchangePolicy::CanExchangeItems(AActor* Participant)
 	{
 		Player = Pawn->GetPlayerState<APlayerState>();
 	}
-	return Station->CanExchangeItems(Player);
+	// 정거장 참가자의 준비 완료 제한은 플레이어 규칙이다. PlayerState 없는 AI의 소지품은 서버가 관리한다.
+	return Player ? Station->CanExchangeItems(Player) : Cast<APawn>(Participant) != nullptr;
 }

@@ -195,9 +195,9 @@ void APDBigOne::ExecuteCharge()
 
 	// 걷기 이동으로 고정 방향만 달린다. 회전·속도 설정은 종료 시 복구한다.
 	UCharacterMovementComponent* Movement = GetCharacterMovement();
-	SavedMaxWalkSpeed = Movement->MaxWalkSpeed;
+	SavedMaxWalkSpeed = Movement->MaxWalkSpeed / GetMoveSpeedScale();
 	bSavedOrientRotationToMovement = Movement->bOrientRotationToMovement;
-	Movement->MaxWalkSpeed = ChargeSpeed;
+	Movement->MaxWalkSpeed = ChargeSpeed * GetMoveSpeedScale();
 	Movement->bOrientRotationToMovement = false;
 	bCharging = true;
 	SetPawnOverlapGrace(true);
@@ -356,7 +356,7 @@ void APDBigOne::EndCharge(const bool bFailed)
 void APDBigOne::RestoreChargeMovement()
 {
 	UCharacterMovementComponent* Movement = GetCharacterMovement();
-	Movement->MaxWalkSpeed = SavedMaxWalkSpeed;
+	Movement->MaxWalkSpeed = SavedMaxWalkSpeed * GetMoveSpeedScale();
 	Movement->bOrientRotationToMovement = bSavedOrientRotationToMovement;
 }
 

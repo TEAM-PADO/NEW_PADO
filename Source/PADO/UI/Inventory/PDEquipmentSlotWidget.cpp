@@ -15,11 +15,13 @@
 #include "Components/VerticalBoxSlot.h"
 #include "UI/Inventory/PDInventoryUISettings.h"
 #include "Engine/Texture2D.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "PADO/Item/Definition/PDItemDefinition.h"
 #include "UI/Inventory/PDInventoryDragDropOperation.h"
 #include "UI/Common/PDUITheme.h"
 #include "UI/Inventory/PDInventoryScreenWidget.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
+#include "UI/Inventory/PDItemPresentationData.h"
 
 void UPDEquipmentSlotWidget::NativeOnInitialized()
 {
@@ -142,6 +144,14 @@ void UPDEquipmentSlotWidget::SetItem(const FPDItemInstance* InItem, const bool b
 	bHeld = bHasItem && bInHeld;
 
 	const UPDItemDefinition* Definition = bHasItem ? PDInventoryUI::FindDefinition(this, Item) : nullptr;
+	if (auto* CategoryIcon = Cast<UImage>(GetWidgetFromName(TEXT("Image_Category"))))
+	{
+		UTexture2D* Texture = bHasItem ? PDItemPresentation::ResolveCategoryIcon(this, Definition) : nullptr;
+		if (Texture) CategoryIcon->SetBrushFromTexture(Texture);
+		CategoryIcon->SetVisibility(Texture ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+		CategoryIcon->SetToolTipText(bHasItem ? PDItemPresentation::MakeCategory(Definition) : FText::GetEmpty());
+		Text_SlotName->SetVisibility(bHasItem ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+	}
 	if (UTexture2D* Icon = Definition ? Definition->Icon.Get() : nullptr)
 	{
 		Image_Icon->SetBrushFromTexture(Icon);
@@ -154,15 +164,21 @@ void UPDEquipmentSlotWidget::SetItem(const FPDItemInstance* InItem, const bool b
 
 	if (Text_ItemName)
 	{
+		auto* CountLabel = Cast<UTextBlock>(GetWidgetFromName(TEXT("Text_Count")));
 		FText ItemText;
 		if (bHasItem)
 		{
 			const FText CornerText = PDInventoryUI::GetCornerText(Definition, Item);
-			ItemText = CornerText.IsEmpty()
+			ItemText = CornerText.IsEmpty() || CountLabel
 				? PDInventoryUI::GetDisplayName(Definition, Item)
 				: FText::Format(PDInventoryUI::GetText(TEXT("Equipment.ItemFormat")), PDInventoryUI::GetDisplayName(Definition, Item), CornerText);
 		}
 		Text_ItemName->SetText(ItemText);
+		if (CountLabel)
+		{
+			CountLabel->SetText(bHasItem ? PDInventoryUI::GetCornerText(Definition, Item) : FText::GetEmpty());
+			CountLabel->SetVisibility(bHasItem ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+		}
 		// 아이콘이 아직 없는 장비도 이름으로 착용 상태를 읽을 수 있다.
 		if (!PDInventoryUI::GetPresentation(this).bPreserveAuthoredLayout) Text_ItemName->SetVisibility(UPDInventoryComponent::IsWeaponSlot(EquipmentSlot) || !Definition || !Definition->Icon.Get()
 			? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
@@ -183,7 +199,7 @@ void UPDEquipmentSlotWidget::RefreshLabelColor()
 	if (Border_Label)
 	{
 		const UPDUITheme& Theme = PDInventoryUI::GetTheme(this);
-		Border_Label->SetBrushColor(bHeld ? Theme.Accent : AuthoredLabelColor);
+		Border_Label->SetBrushColor(bHeld ? Theme.Accent.CopyWithNewOpacity(.16f) : AuthoredLabelColor);
 	}
 }
 
@@ -201,12 +217,15 @@ void UPDEquipmentSlotWidget::RefreshLabel()
 
 void UPDEquipmentSlotWidget::RestoreSlotColor()
 {
+	if (auto* Preview = GetWidgetFromName(TEXT("Image_Preview"))) Preview->SetVisibility(ESlateVisibility::Collapsed);
 	CaptureAuthoredAppearance();
 	Border_Slot->SetBrush(AuthoredSlotBrush);
 	Border_Slot->SetBrushColor(AuthoredSlotColor);
-	if (!bApplyUITheme) return;
+	// Idle slots retain their authored contour and quiet stroke; only interaction adds emphasis.
+	if (!bApplyUITheme && !bHeld && !IsHovered()) return;
+	if (!bApplyUITheme && !PDInventoryUI::GetPresentation(this).bShowItemOutlineStates) return;
 	const UPDUITheme& Theme = PDInventoryUI::GetTheme(this);
-	if (PDInventoryUI::GetPresentation(this).bPreserveAuthoredLayout)
+	if (PDInventoryUI::GetPresentation(this).bPreserveAuthoredLayout && !PDInventoryUI::GetPresentation(this).bShowItemOutlineStates)
 	{
 		return;
 	}
@@ -282,7 +301,15 @@ void UPDEquipmentSlotWidget::NativeOnDragEnter(
 	const UPDInventoryScreenWidget* OwnerScreen = Screen.Get();
 	if (Operation && OwnerScreen)
 	{
-		Border_Slot->SetBrushColor(PDInventoryUI::GetDropColor(PDInventoryUI::GetTheme(this), OwnerScreen->CanDropOnEquipmentSlot(*Operation, EquipmentSlot)));
+		const bool bValid = OwnerScreen->CanDropOnEquipmentSlot(*Operation, EquipmentSlot);
+		const FLinearColor Color = PDInventoryUI::GetDropColor(PDInventoryUI::GetTheme(this), bValid);
+		if (auto* Preview = Cast<UImage>(GetWidgetFromName(TEXT("Image_Preview"))))
+		{
+			if (auto* Material = Preview->GetDynamicMaterial()) Material->SetScalarParameterValue(TEXT("Invalid"), bValid ? 0.f : 1.f);
+			Preview->SetColorAndOpacity(Color);
+			Preview->SetVisibility(ESlateVisibility::HitTestInvisible);
+		}
+		else Border_Slot->SetBrushColor(Color);
 	}
 }
 

@@ -10,10 +10,13 @@
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerState.h"
 #include "GameplayAbilitySpec.h"
+#include "Kismet/GameplayStatics.h"
+#include "Sound/SoundBase.h"
 #include "PADO/AbilitySystem/Attribute/PDCombatAttributeSet.h"
 #include "PADO/Character/PDCharacterBase.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "PADO/AbilitySystem/Definition/PDFireActionDefinition.h"
+#include "PADO/AbilitySystem/Effect/PDExecCalc_Damage.h"
 #include "PADO/AbilitySystem/Fragment/PDActionExecutionContext.h"
 #include "PADO/AbilitySystem/Interface/PDAimStateProvider.h"
 #include "PADO/AbilitySystem/Struct/PDActionHookStruct.h"
@@ -51,6 +54,11 @@ namespace PDFireAction
 				// 대상마다 원래 탄약 배율에서 계산한다. 첫 명중 Hook도 같은 값을 쓴다.
 				Context.DamageMultiplier *= FireDefinition->GetHeadshotDamageMultiplier();
 				Context.bHeadHit = true;
+			}
+			if (Context.TargetAbilitySystem)
+			{
+				Context.bArmorBlocked = UPDExecCalc_Damage::GetArmorReductionSteps(
+					*Context.TargetAbilitySystem, Context.bHeadHit, Context.ArmorPenetration) > 0;
 			}
 		}
 		return Context;
@@ -397,6 +405,14 @@ EPDFireShotOutcome UPDGA_FireAction::TryFireLocalShot()
 	const EPDFireShotOutcome Gate = EvaluateShotGate();
 	if (Gate != EPDFireShotOutcome::Fired)
 	{
+		// 성공한 발의 Hook에는 들어가지 않는다. 탄약·반동·발 기록도 만들지 않는다.
+		const FGameplayAbilityActorInfo* ActorInfo = GetCurrentActorInfo();
+		const UPDFireActionDefinition* FireDefinition = Cast<UPDFireActionDefinition>(GetActiveDefinition());
+		if (Gate == EPDFireShotOutcome::EmptyMagazine && ActorInfo && ActorInfo->IsLocallyControlled() &&
+			ActorInfo->PlayerController.IsValid() && FireDefinition && FireDefinition->EmptyFireSound)
+		{
+			UGameplayStatics::PlaySound2D(GetAvatarActorFromActorInfo(), FireDefinition->EmptyFireSound);
+		}
 		return Gate;
 	}
 
@@ -416,6 +432,10 @@ EPDFireShotOutcome UPDGA_FireAction::TryFireLocalShot()
 
 	FPDFireShotStruct Shot;
 	Shot.ShotIndex = ++LastShotIndex;
+	if (const UPDWeaponMagazineComponent* LoadedMagazine = SourceMagazine.Get())
+	{
+		Shot.ArmorPenetration = LoadedMagazine->GetLoadedAmmoPenetration();
+	}
 	Shot.Traces.Reserve(PelletsPerShot);
 	// 산탄마다 판정을 따로 한다. Targeting이 판정마다 퍼짐 방향을 새로 뽑는다.
 	for (int32 Pellet = 0; Pellet < PelletsPerShot; ++Pellet)
@@ -528,9 +548,11 @@ void UPDGA_FireAction::ProcessShotBatch(const FPDFireShotBatchStruct& Batch)
 			break;
 		}
 
+		// 관찰자는 장전 탄종을 복제받지 않는다. 이 발이 탄창을 바꾸기 전의 서버 값을 실어 보낸다.
+		const int32 ServerPenetration = Magazine ? Magazine->GetLoadedAmmoPenetration() : 0;
 		if (ProcessShot(Shot, bAcceptHits))
 		{
-			PendingRelay.Shots.Add(Shot);
+			PendingRelay.Shots.Add_GetRef(Shot).ArmorPenetration = ServerPenetration;
 		}
 
 		// 무효가 된 발도 처리한 발로 기록한다. 탄약은 줄지 않았으므로 소유
@@ -600,6 +622,14 @@ EPDFireShotOutcome UPDGA_FireAction::EvaluateShotGate() const
 		return EPDFireShotOutcome::Blocked;
 	}
 
+	// Query at the shot, not after an animation transition or the next character tick.
+	// A blocked trigger produces neither ammunition consumption nor recoil/cues.
+	if (UPDHeldItemComponent* HeldItems = ShooterHeldItems.Get();
+		HeldItems && HeldItems->IsFireObstructed())
+	{
+		return EPDFireShotOutcome::Blocked;
+	}
+
 	// 총은 견착·조준 상태에서만 쏜다. 평상시는 막힌 것으로 다루므로, 누르고 있던 자동
 	// 사격은 견착하는 순간 이어지고 견착을 풀면 멈춘다. 조준 단계가 없는 사수(AI)는 그대로 쏜다.
 	if (const IPDAimStateProvider* AimProvider =
@@ -617,6 +647,12 @@ EPDFireShotOutcome UPDGA_FireAction::EvaluateShotGate() const
 		GetCurrentAbilitySpecHandle(),
 		ActorInfo))
 	{
+		const UPDWeaponMagazineComponent* Magazine = SourceMagazine.Get();
+		if (Magazine && !Magazine->IsReloading() && !Magazine->IsReloadRequested() &&
+			Magazine->GetCurrentMagazineAmmo() == 0 && Magazine->GetMagazineCapacity() > 0)
+		{
+			return EPDFireShotOutcome::EmptyMagazine;
+		}
 		return EPDFireShotOutcome::Exhausted;
 	}
 
@@ -709,6 +745,7 @@ void UPDGA_FireAction::PresentShot(
 	BaseContext.EffectSourceObject = SourceObject;
 	BaseContext.ExecutionScope = EPDActionExecutionScope::PresentationOnly;
 	BaseContext.ShotIndex = Shot.ShotIndex;
+	BaseContext.ArmorPenetration = Shot.ArmorPenetration;
 
 	PDFireAction::PlayShotMontage(BaseContext.SourceActor, Definition.ActionMontage);
 	PDFireAction::ExecuteShotHooks(Definition, BaseContext, Shot, true);

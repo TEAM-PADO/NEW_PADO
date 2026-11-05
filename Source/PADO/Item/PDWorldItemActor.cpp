@@ -405,7 +405,7 @@ bool APDWorldItemActor::Interact_Implementation(
 	{
 		// 바닥 물품을 주우면 진행 중인 시간 행동(재장전, 회복품 사용)을 끝내고 줍는다.
 		Picker->CancelTimedActions();
-		return PickUpForPlayer(*Picker, *Inventory, *HeldItems);
+		return PickUpIntoInventory(*Picker, *Inventory, *HeldItems);
 	}
 
 	// 인벤토리가 없는 몸(AI 등)은 무기만 손에 든다.
@@ -601,7 +601,7 @@ bool APDWorldItemActor::ShouldHoldOnPickUp() const
 	return ItemDefinition && ItemDefinition->IsWeapon();
 }
 
-bool APDWorldItemActor::PickUpForPlayer(
+bool APDWorldItemActor::PickUpIntoInventory(
 	APDCharacterBase& Picker,
 	UPDInventoryComponent& Inventory,
 	UPDHeldItemComponent& Hand)

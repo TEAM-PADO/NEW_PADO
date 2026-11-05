@@ -157,7 +157,7 @@ bool FPDDesignEViewsTest::RunTest(const FString& Case)
 		Tooltip->Configure(WeaponItem);
 		Presentation->bTintTooltipNameByItemType = false;
 		Tooltip->Configure(HealItem, 0);
-		TestTrue(TEXT("Reusing tooltip clears old weapon description"), Description->GetVisibility() == ESlateVisibility::Collapsed);
+		TestEqual(TEXT("Healing reuse replaces the old weapon description"), Description->GetText().ToString(), PDInventoryUI::GetText(TEXT("Tooltip.HealingDescription")).ToString());
 		TestTrue(TEXT("Disabling item tint restores the authored name color"), Name->GetColorAndOpacity() == Color);
 		TestTrue(TEXT("Content refresh preserves the authored font"), Name->GetFont() == Font);
 		TestEqual(TEXT("Tooltip name is prepared from item data"), Name->GetText().ToString(), Heal->DisplayName.ToString());

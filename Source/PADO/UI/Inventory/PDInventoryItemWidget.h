@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Styling/SlateBrush.h"
+#include "UI/Common/PDUIAccentMotion.h"
 #include "UI/Inventory/PDInventoryPartWidget.h"
 #include "PADO/Item/Struct/PDItemInstance.h"
 #include "PDInventoryItemWidget.generated.h"
@@ -44,7 +45,7 @@ public:
 	void Setup(UPDInventoryScreenWidget* InScreen, const FPDItemInstance& InItem, int32 InSlotIndex, float InCellSize, bool bShowTooltip = true);
 	/** Same square tile in a shop button; price and input belong to the outer control. */
 	void SetupPreview(const FPDItemInstance& InItem, const FText& Name, UTexture2D* Icon, float InCellSize);
-	void SetPreviewHovered(bool bHovered) { bPreviewHovered = bHovered; RefreshBackground(); }
+	void SetPreviewHovered(bool bHovered);
 
 	/** 끄는 동안 커서를 따라가는 모양은 아래 칸의 입력을 가리지 않아야 한다. */
 	void MakeHitTestInvisibleRecursive();
@@ -60,6 +61,8 @@ public:
 	 * 확인 중이면 그렇게 표시한다. 드러난 좋은 아이템은 강조 색으로 칠한다.
 	 */
 	void SetContainerState(bool bInUnrevealed, bool bInRevealing, bool bHighlight);
+	/** Continue a UI-only discovery from its original real-time timestamp after grid rebuilding. */
+	void PlayDiscovery(double StartedAt, FLinearColor ColorOverride = FLinearColor::Transparent);
 
 	/** 창고 컬럼의 타일로 쓴다. 내 물건이라 다 보이고, 끌기·더블클릭과 우클릭 나누기가 된다. */
 	void SetStashState();
@@ -75,7 +78,9 @@ public:
 	FPDItemTileAction OnExternalClick;
 
 protected:
+	virtual void NativeConstruct() override;
 	virtual void NativePreConstruct() override;
+	virtual void NativeDestruct() override;
 	virtual FReply NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
 	virtual FReply NativeOnMouseButtonDoubleClick(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
 	virtual void NativeOnDragDetected(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent, UDragDropOperation*& OutOperation) override;
@@ -98,14 +103,36 @@ protected:
 	TObjectPtr<UTextBlock> Text_Label;
 
 	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> Text_Category;
+
+	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UTextBlock> Text_Count;
 
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UPDInputKeyWidget> Key_Quickslot;
 
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|Inventory|Discovery", meta = (ClampMin = "0.05", ClampMax = "2"))
+	float DiscoverySeconds = .65f;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|Inventory|Discovery", meta = (ClampMin = "0", ClampMax = "3"))
+	float DiscoveryStrength = 1.f;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|Inventory|Discovery")
+	FLinearColor DiscoveryColor = FLinearColor::FromSRGBColor(FColor(168, 218, 220));
+
 private:
 	void CaptureAuthoredAppearance();
 	void RefreshBackground();
+	FPDUIAccentMotion AccentMotion;
+	friend class FPDInteractionDetailsTest;
+	friend class FPDLootPresentationTest;
+	void EnsureLootMotionTimer();
+	void UpdateLootVisuals(double Now);
+	void ResetLootMotion();
+	TWeakPtr<FActiveTimerHandle> LootMotionTimer;
+	double DiscoveryStartedAt = -1.;
+	bool bSearching = false;
+	FLinearColor ActiveDiscoveryColor;
+	FVector2D AuthoredIconScale = FVector2D(1.f);
+	float AuthoredIconOpacity = 1.f;
 
 	FLinearColor ItemColor = FLinearColor::White;
 	UPROPERTY(Transient)

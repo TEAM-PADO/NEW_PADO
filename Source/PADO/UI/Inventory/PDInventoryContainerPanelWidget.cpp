@@ -81,6 +81,12 @@ void UPDInventoryContainerPanelWidget::ClearSections()
 
 void UPDInventoryContainerPanelWidget::SetFixedContent(UWidget* Content)
 {
+	// The authored panel keeps a fixed heading and one body host.
+	if (UBorder* Body = Cast<UBorder>(Panel_Sections->GetParent()))
+	{
+		Body->SetContent(Content);
+		return;
+	}
 	UBorder* Frame = CastChecked<UBorder>(WidgetTree->RootWidget);
 	UVerticalBox* Column = CastChecked<UVerticalBox>(Frame->GetContent());
 	Panel_Sections->RemoveFromParent();

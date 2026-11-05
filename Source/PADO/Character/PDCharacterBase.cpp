@@ -371,11 +371,21 @@ void APDCharacterBase::ApplyUnaimedSpeedScaleToMovement(float Scale)
 
 void APDCharacterBase::ApplyMoveSpeedToMovement(float MoveSpeed)
 {
+	const float Scale = FMath::Max(UE_SMALL_NUMBER, MoveSpeed / UPDMovementAttributeSet::DefaultMoveSpeed);
 	// 걷기·질주·조준 속도는 무브먼트가 정한다. Attribute는 그 위에 곱하는 외부 효과다.
 	if (UTPSCharacterMovementComponent* Movement =
 		Cast<UTPSCharacterMovementComponent>(GetCharacterMovement()))
 	{
-		Movement->SetExternalSpeedScale(
-			MoveSpeed / UPDMovementAttributeSet::DefaultMoveSpeed);
+		Movement->SetExternalSpeedScale(Scale);
 	}
+	else if (UCharacterMovementComponent* AIMovement = GetCharacterMovement())
+	{
+		// AI는 기본 CMC를 사용한다. 기존 속도에 이전 배율을 빼고 새 배율을 적용해 갱신 중 누적을 막는다.
+		const float Ratio = Scale / AppliedMoveSpeedScale;
+		AIMovement->MaxWalkSpeed *= Ratio;
+		AIMovement->MaxWalkSpeedCrouched *= Ratio;
+		AIMovement->MaxSwimSpeed *= Ratio;
+		AIMovement->MaxFlySpeed *= Ratio;
+	}
+	AppliedMoveSpeedScale = Scale;
 }

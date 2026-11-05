@@ -53,6 +53,13 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Equipment Visual", meta = (EditCondition = "!bUseLeaderPose"))
 	FTransform RelativeTransform = FTransform::Identity;
 
+	/**
+	 * 입은 동안 가릴 몸의 컴포넌트 이름이다(예: 헬멧은 Hair). 벗으면 되돌린다.
+	 * 그 이름의 컴포넌트가 없는 캐릭터는 건너뛴다. 수염이 없는 캐릭터처럼 정상적으로 없을 수 있다.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Equipment Visual")
+	TArray<FName> HiddenBodyComponents;
+
 	/** 이 몸 메시를 입은 캐릭터에게 보일 메시의 경로다. 몸별 메시가 없으면 기본 메시, 둘 다 비었으면 빈 경로다. */
 	FSoftObjectPath GetMeshPath(const USkeletalMesh* BodyMesh = nullptr) const;
 

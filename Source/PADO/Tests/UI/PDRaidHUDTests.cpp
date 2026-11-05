@@ -13,6 +13,9 @@
 #include "Components/CanvasPanelSlot.h"
 #include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
+#include "Components/Image.h"
+#include "Components/Border.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "AbilitySystem/Attribute/PDHealthAttributeSet.h"
 #include "AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "AbilitySystem/Effect/PDGE_Damage.h"
@@ -26,6 +29,7 @@
 #include "Engine/GameInstance.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
+#include "Engine/TextureRenderTarget2D.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/GameMode.h"
 #include "ImageUtils.h"
@@ -257,18 +261,125 @@ bool FPDRaidHUDRenderTest::RunTest(const FString&)
 	if (GroupSlot) { OriginalPosition = GroupSlot->GetPosition(); GroupSlot->SetPosition(FVector2D(42.f, -24.f)); }
 	if (NameLabel) { OriginalFont = NameLabel->GetFont(); auto EditedFont = OriginalFont; EditedFont.Size = 23; NameLabel->SetFont(EditedFont); }
 	if (QuickSize) { OriginalWidth = QuickSize->GetWidthOverride(); QuickSize->SetWidthOverride(104.f); }
-	Screen->WeaponBlend[0] = 1.f;
+	auto* WeaponSize = Cast<USizeBox>(Screen->GetWidgetFromName(TEXT("Size_Weapon_1")));
+	TestNotNull(TEXT("Weapon keeps an authored SizeBox"), WeaponSize);
+	const FVector2D WeaponDimensions = WeaponSize ? FVector2D(WeaponSize->GetWidthOverride(), WeaponSize->GetHeightOverride()) : FVector2D::ZeroVector;
+	TestEqual(TEXT("Weapon frame is the same square as the original quickslot"), WeaponDimensions, FVector2D(OriginalWidth, OriginalWidth));
 	Screen->NativeTick(FGeometry::MakeRoot(FVector2D(1280,720), FSlateLayoutTransform()), .19f);
-	TestTrue(TEXT("Weapon transition passes through an intermediate frame"), Screen->WeaponBlend[1] > 0.f && Screen->WeaponBlend[1] < 1.f);
+	if (WeaponSize) TestEqual(TEXT("Weapon selection never resizes the authored frame"), FVector2D(WeaponSize->GetWidthOverride(), WeaponSize->GetHeightOverride()), WeaponDimensions);
 	Screen->NativeTick(FGeometry::MakeRoot(FVector2D(1280,720), FSlateLayoutTransform()), .21f);
-	TestEqual(TEXT("Weapon transition reaches the replicated selection"), Screen->WeaponBlend[1], 1.f);
+	if (WeaponSize) TestEqual(TEXT("Weapon frame stays fixed after the selection settles"), FVector2D(WeaponSize->GetWidthOverride(), WeaponSize->GetHeightOverride()), WeaponDimensions);
 	if (GroupSlot) { TestTrue(TEXT("Gameplay refresh preserves Designer position"), GroupSlot->GetPosition().Equals(FVector2D(42.f, -24.f))); GroupSlot->SetPosition(OriginalPosition); }
 	if (NameLabel) { TestEqual(TEXT("Gameplay refresh preserves Designer font"), NameLabel->GetFont().Size, 23.f); NameLabel->SetFont(OriginalFont); }
 	if (QuickSize) { TestEqual(TEXT("Gameplay refresh preserves Designer slot width"), QuickSize->GetWidthOverride(), 104.f); QuickSize->SetWidthOverride(OriginalWidth); }
+	auto* PoseData = NewObject<UPDRaidHUDViewModel>(Screen);
+	PoseData->Weapons = VM->Weapons;
+	PoseData->Quickslots = VM->Quickslots;
+	if (auto* Pistol = LoadObject<UPDItemDefinition>(nullptr, TEXT("/Game/PADO/Item/Definition/DA_Item_Pistol.DA_Item_Pistol")))
+	{
+		PoseData->Weapons[1].ItemId = Pistol->ItemId;
+		PoseData->Weapons[1].Icon = Pistol->Icon;
+		PoseData->Weapons[1].Name = Pistol->DisplayName;
+	}
+	PoseData->SelectedWeapon = 0;
+	PoseData->SelectedQuickslot = INDEX_NONE;
+	PoseData->bHasMagazine = true;
+	PoseData->LoadedAmmo = 7;
+	PoseData->ReserveAmmo = 30;
+	PoseData->LoadedAmmoId = FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Ammo.Rifle.Advanced"));
+	PoseData->CandidateAmmo = FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Ammo.Rifle.Basic"));
+	Screen->UpdateWeaponStack(*PoseData, 0.f, true);
+	auto* FirstWeapon = Screen->GetWidgetFromName(TEXT("Size_Weapon_0"));
+	auto* SecondWeapon = Screen->GetWidgetFromName(TEXT("Size_Weapon_1"));
+	auto* FrontPose = Screen->GetWidgetFromName(TEXT("WeaponStackFront"));
+	auto* BackPose = Screen->GetWidgetFromName(TEXT("WeaponStackBack"));
+	if (!TestNotNull(TEXT("Authored front weapon pose exists"), FrontPose) || !TestNotNull(TEXT("Authored rear weapon pose exists"), BackPose)) return false;
+	TestTrue(TEXT("Selected weapon starts at the authored front scale"), FirstWeapon->GetRenderTransform().Scale.Equals(FrontPose->GetRenderTransform().Scale));
+	TestTrue(TEXT("Other weapon uses the authored rear scale"), SecondWeapon->GetRenderTransform().Scale.Equals(BackPose->GetRenderTransform().Scale));
+	const FVector2D BeforeSwap = FirstWeapon->GetRenderTransform().Translation;
+	PoseData->SelectedWeapon = 1;
+	Screen->UpdateWeaponStack(*PoseData, 0.f, false);
+	TestTrue(TEXT("Starting a swap never jumps position"), FirstWeapon->GetRenderTransform().Translation.Equals(BeforeSwap));
+	Screen->UpdateWeaponStack(*PoseData, Screen->WeaponSwapDuration * .4f, false);
+	TestTrue(TEXT("Swap interpolates instead of snapping"), Screen->WeaponDepth[0] > 0.f && Screen->WeaponDepth[0] < 1.f);
+	const FVector2D Interrupted = FirstWeapon->GetRenderTransform().Translation;
+	PoseData->SelectedWeapon = 0;
+	Screen->UpdateWeaponStack(*PoseData, 0.f, false);
+	TestTrue(TEXT("Rapid reversal continues from the current pose"), FirstWeapon->GetRenderTransform().Translation.Equals(Interrupted));
+	Screen->UpdateWeaponStack(*PoseData, Screen->WeaponSwapDuration, false);
+	TestEqual(TEXT("Returning weapon settles fully in front"), Screen->WeaponDepth[0], 0.f);
+	PoseData->SelectedWeapon = 1;
+	Screen->UpdateWeaponStack(*PoseData, Screen->WeaponSwapDuration, false);
+	TestTrue(TEXT("Selected weapon is painted in front after swapping"), CastChecked<UCanvasPanelSlot>(SecondWeapon->Slot)->GetZOrder() > CastChecked<UCanvasPanelSlot>(FirstWeapon->Slot)->GetZOrder());
+	TestEqual(TEXT("Rear appearance never changes the slot layout dimensions"), FVector2D(WeaponSize->GetWidthOverride(), WeaponSize->GetHeightOverride()), WeaponDimensions);
+	const FGeometry PreviewGeometry = FGeometry::MakeRoot(FVector2D(1280,720), FSlateLayoutTransform());
+	Screen->RefreshVisuals(*PoseData, PreviewGeometry);
+	auto* AmmoIcon = CastChecked<UImage>(Screen->GetWidgetFromName(TEXT("Image_Bullet")));
+	TestTrue(TEXT("The normal ammo icon uses loaded ammo grade, not the list candidate"), AmmoIcon->GetColorAndOpacity().Equals(Screen->AmmoGradeColors[3]));
+	const auto* AmmoAnchor = CastChecked<UCanvasPanelSlot>(Screen->GetWidgetFromName(TEXT("Ammo_Area"))->Slot);
+	const auto* FrontAnchor = CastChecked<UCanvasPanelSlot>(FrontPose->Slot);
+	TestEqual(TEXT("Compact ammo ends one gap before the front weapon"), AmmoAnchor->GetPosition().X, FrontAnchor->GetPosition().X - 8.0);
+	TestEqual(TEXT("Ammo bottom aligns with the weapon bottom"), AmmoAnchor->GetPosition().Y, FrontAnchor->GetPosition().Y + WeaponDimensions.Y);
+	TestEqual(TEXT("Ammo row uses bottom anchoring"), AmmoAnchor->GetAlignment().Y, 1.0);
+	TestTrue(TEXT("Compact ammo remains above the quickslot row"), AmmoAnchor->GetPosition().Y < -96.f);
+	if (FApp::CanEverRender())
+	{
+		const FString MotionDirectory = FPaths::ProjectSavedDir() / TEXT("Automation/RaidHUD/WeaponStack");
+		IFileManager::Get().MakeDirectory(*MotionDirectory, true);
+		FWidgetRenderer MotionRenderer(false);
+		UPDRaidHUDViewModel* LiveModel = Screen->ViewModel;
+		Screen->ViewModel = nullptr;
+		PoseData->SelectedWeapon = 0;
+		Screen->UpdateWeaponStack(*PoseData, 0.f, true);
+		for (int32 Frame = 0; Frame <= 24; ++Frame)
+		{
+			if (Frame == 1) PoseData->SelectedWeapon = 1;
+			if (Frame == 13) PoseData->SelectedWeapon = 0;
+			Screen->RefreshVisuals(*PoseData, PreviewGeometry, false, Frame == 0 ? 0.f : Screen->WeaponSwapDuration / 12.f);
+			MotionRenderer.DrawWidget(SlateWidget, FVector2D(1280,720));
+			if (auto* Target = MotionRenderer.DrawWidget(SlateWidget, FVector2D(1280,720)))
+			{
+				FImage Image;
+				if (FImageUtils::GetRenderTargetImage(Target, Image))
+				{
+					if (Image.Format == ERawImageFormat::BGRA8)
+					{
+						for (FColor& Pixel : Image.AsBGRA8()) Pixel = FLinearColor(Pixel.R/255.f, Pixel.G/255.f, Pixel.B/255.f, Pixel.A/255.f).ToFColorSRGB();
+						Image.GammaSpace = EGammaSpace::sRGB;
+					}
+					TArray64<uint8> Bytes;
+					FImageUtils::CompressImage(Bytes, TEXT("PNG"), Image);
+					TestTrue(TEXT("Weapon swap frame saved"), FFileHelper::SaveArrayToFile(Bytes, *(MotionDirectory / FString::Printf(TEXT("Frame_%02d.png"),Frame))));
+				}
+			}
+		}
+		TestEqual(TEXT("Animated sequence returns weapon one to front"), Screen->WeaponDepth[0], 0.f);
+		Screen->ViewModel = LiveModel;
+	}
+	Screen->RefreshVisuals(*VM, PreviewGeometry);
 	const float LiveHealth = VM->Health;
 	Screen->PreviewState = EPDRaidHUDPreview::Downed;
 	Screen->RefreshDesignerPreview();
 	TestEqual(TEXT("Designer samples never change live health"), VM->Health, LiveHealth);
+	for (const float Yaw : {0.f, 90.f, 157.f, 359.f})
+	{
+		Screen->PreviewYaw = Yaw;
+		Screen->RefreshDesignerPreview();
+		for (int32 I = 0; I < 8; ++I)
+		{
+			auto* Tick = Cast<UUserWidget>(Screen->GetWidgetFromName(*FString::Printf(TEXT("Tick_%d"), I)));
+			if (!TestNotNull(TEXT("Compass tick exists across north wrap"), Tick)) continue;
+			const int32 Degree = ((FMath::FloorToInt(Yaw / 15.f) - 3 + I) * 15 % 360 + 360) % 360;
+			const auto* Number = Tick->GetWidgetFromName(TEXT("Text_Number"));
+			TestEqual(TEXT("Only non-cardinal 30-degree ticks carry numbers"), Number->IsVisible(), Degree % 30 == 0 && Degree % 90 != 0);
+		}
+	}
+	TestFalse(TEXT("Compass has no duplicate heading readout"), Screen->GetWidgetFromName(TEXT("Text_Heading"))->IsVisible());
+	if (NameLabel)
+	{
+		TestEqual(TEXT("HUD text has no black font outline"), NameLabel->GetFont().OutlineSettings.OutlineSize, 0);
+		TestTrue(TEXT("HUD text has no offset drop shadow"), NameLabel->GetShadowOffset().IsNearlyZero());
+	}
 	Screen->NativeTick(FGeometry::MakeRoot(FVector2D(1280,720), FSlateLayoutTransform()), 0.f);
 	TestTrue(TEXT("HUD retains gameplay input"), Screen->GetDesiredInputConfig()->GetInputMode() == ECommonInputMode::Game);
 	TestNotNull(TEXT("String table is referenced for cooking"), Screen->TextTable.Get());
@@ -277,6 +388,7 @@ bool FPDRaidHUDRenderTest::RunTest(const FString&)
 		FWidgetRenderer Renderer(false);
 		for (const auto DrawSize : { FVector2D(1920,1080), FVector2D(1600,900), FVector2D(1280,720), FVector2D(1024,768), FVector2D(2560,1080) })
 		{
+			Renderer.DrawWidget(SlateWidget, DrawSize); Renderer.DrawWidget(SlateWidget, DrawSize);
 			auto* Target = Renderer.DrawWidget(SlateWidget, DrawSize);
 			if (!Target) { AddInfo(TEXT("Rendering unavailable; image check skipped.")); break; }
 			FBufferArchive Bytes;
@@ -288,11 +400,43 @@ bool FPDRaidHUDRenderTest::RunTest(const FString&)
 			}
 		}
 		VM->ToggleAmmoList();
+		Screen->RefreshVisuals(*VM, PreviewGeometry);
+		const FGameplayTag LoadedBeforeBrowsing = VM->LoadedAmmoId;
+		const int32 RevisionBeforeBrowsing = Inventory->GetRevision();
+		for (int32 I = 0; I < VM->AmmoChoices.Num(); ++I)
+		{
+			auto* Row = CastChecked<UUserWidget>(Screen->GetWidgetFromName(*FString::Printf(TEXT("AmmoRow_%d"), I)));
+			auto* Name = CastChecked<UTextBlock>(Row->GetWidgetFromName(TEXT("Text_Name")));
+			const bool bFocused = VM->AmmoChoices[I].ItemId == VM->CandidateAmmo;
+			TestTrue(TEXT("Candidate text color follows focus, never ammo grade"), Name->GetColorAndOpacity().GetSpecifiedColor().Equals(bFocused ? FMath::Lerp(Screen->Presentation.Accent, FLinearColor::White, .65f) : Screen->Presentation.Foreground));
+			TestTrue(TEXT("Loaded ammo is marked by a pictogram"), Row->GetWidgetFromName(TEXT("Image_Loaded"))->IsVisible() == (VM->AmmoChoices[I].ItemId == LoadedBeforeBrowsing));
+			TestTrue(TEXT("The old loaded label is empty"), CastChecked<UTextBlock>(Row->GetWidgetFromName(TEXT("Text_Status")))->GetText().IsEmpty());
+		}
+		Renderer.DrawWidget(SlateWidget, FVector2D(1280,720)); Renderer.DrawWidget(SlateWidget, FVector2D(1280,720));
 		if (auto* Target = Renderer.DrawWidget(SlateWidget, FVector2D(1280,720)))
 		{
 			FBufferArchive Bytes;
 			if (FImageUtils::ExportRenderTarget2DAsPNG(Target, Bytes))
 				TestTrue(TEXT("Ammo choice rendering saved"), FFileHelper::SaveArrayToFile(Bytes, *(FPaths::ProjectSavedDir() / TEXT("Automation/RaidHUD/HUD_AmmoList.png"))));
+		}
+		VM->CycleAmmo(1);
+		Screen->RefreshVisuals(*VM, PreviewGeometry);
+		const int32 FocusedIndex = VM->AmmoChoices.IndexOfByPredicate([VM](const auto& Choice) { return Choice.ItemId == VM->CandidateAmmo; });
+		auto* FocusedRow = CastChecked<UUserWidget>(Screen->GetWidgetFromName(*FString::Printf(TEXT("AmmoRow_%d"), FocusedIndex)));
+		TestTrue(TEXT("Browsing to advanced ammo uses the same focus color"), CastChecked<UTextBlock>(FocusedRow->GetWidgetFromName(TEXT("Text_Name")))->GetColorAndOpacity().GetSpecifiedColor().Equals(FMath::Lerp(Screen->Presentation.Accent, FLinearColor::White, .65f)));
+		TestEqual(TEXT("Browsing never changes the loaded ammo"), VM->LoadedAmmoId, LoadedBeforeBrowsing);
+		TestEqual(TEXT("Browsing appearance never changes inventory data"), Inventory->GetRevision(), RevisionBeforeBrowsing);
+		auto* FocusMaterial = CastChecked<UBorder>(FocusedRow->GetWidgetFromName(TEXT("Selection")))->GetDynamicMaterial();
+		if (!TestNotNull(TEXT("Focus uses its authored corner material"), FocusMaterial)) return false;
+		const float StartedAt = FocusMaterial->K2_GetScalarParameterValue(TEXT("StartedAt"));
+		Screen->RefreshVisuals(*VM, PreviewGeometry);
+		TestEqual(TEXT("Stable focus never restarts the material sweep"), FocusMaterial->K2_GetScalarParameterValue(TEXT("StartedAt")), StartedAt);
+		Renderer.DrawWidget(SlateWidget, FVector2D(1280,720));
+		if (auto* Target = Renderer.DrawWidget(SlateWidget, FVector2D(1280,720)))
+		{
+			FBufferArchive Bytes;
+			if (FImageUtils::ExportRenderTarget2DAsPNG(Target, Bytes))
+				TestTrue(TEXT("Advanced candidate rendering saved"), FFileHelper::SaveArrayToFile(Bytes, *(FPaths::ProjectSavedDir() / TEXT("Automation/RaidHUD/HUD_AmmoCandidate.png"))));
 		}
 		// 거점처럼 일반 GameState를 쓰는 월드에서도 공통 HUD가 그려지는지 확인한다.
 		World->SetGameState(World->SpawnActor<AGameStateBase>());

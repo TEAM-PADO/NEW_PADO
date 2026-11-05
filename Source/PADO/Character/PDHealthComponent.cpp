@@ -1,6 +1,7 @@
 #include "PADO/Character/PDHealthComponent.h"
 
 #include "AbilitySystemComponent.h"
+#include "Camera/CameraShakeBase.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -21,6 +22,7 @@
 #include "PADO/Character/Tag/PDCharacterGameplayTags.h"
 #include "PADO/Core/PDCollisionChannels.h"
 #include "PADO/Item/Component/PDHeldItemComponent.h"
+#include "Settings/PDGameUserSettings.h"
 #include "TimerManager.h"
 
 namespace PDHealth
@@ -245,14 +247,17 @@ void UPDHealthComponent::HandleDamaged(const FPDDamageEvent& Event)
 		RestartCampRecovery();
 	}
 
-	if (LastDamageNoticeFrame != GFrameCounter)
+	// 같은 프레임에 먼저 들어온 약한 피해(도트 틱 등)가 뒤따른 공격의 흔들림을 지우지 않게 한다.
+	const float ShakeScale = Event.GetHitShakeScale();
+	if (LastDamageNoticeFrame != GFrameCounter || ShakeScale > LastNoticeShakeScale)
 	{
 		LastDamageNoticeFrame = GFrameCounter;
-		ClientNotifyDamageTaken();
+		LastNoticeShakeScale = ShakeScale;
+		ClientNotifyDamageTaken(ShakeScale);
 	}
 }
 
-void UPDHealthComponent::ClientNotifyDamageTaken_Implementation()
+void UPDHealthComponent::ClientNotifyDamageTaken_Implementation(float ShakeScale)
 {
 	// 화면은 이 몸을 조종하는 로컬 플레이어에게만 있다. 서버에서 실행되는 AI 몸은 여기서 끝난다.
 	const APawn* Pawn = Cast<APawn>(GetOwner());
@@ -268,6 +273,14 @@ void UPDHealthComponent::ClientNotifyDamageTaken_Implementation()
 		0.0f,
 		PDHealth::DamageFlashSeconds,
 		PDHealth::DamageFlashColor);
+
+	if (ShakeScale > 0.0f && DamageCameraShake)
+	{
+		const UPDGameUserSettings* Settings = UPDGameUserSettings::Get();
+		Controller->PlayerCameraManager->StartCameraShake(
+			DamageCameraShake,
+			ShakeScale * (Settings ? Settings->GetCameraShakeScale() : 1.0f));
+	}
 }
 
 void UPDHealthComponent::RestartCampRecovery()

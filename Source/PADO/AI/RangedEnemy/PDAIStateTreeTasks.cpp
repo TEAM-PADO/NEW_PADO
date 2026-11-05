@@ -7,6 +7,7 @@
 #include "StateTreeExecutionContext.h"
 #include "StateTreeAsyncExecutionContext.h"
 #include "Components/SplineComponent.h"
+#include "Components/CapsuleComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "NavigationSystem.h"
 #include "Navigation/PathFollowingComponent.h"
@@ -22,6 +23,9 @@ EStateTreeRunStatus FPDAIObserveTask::EnterState(FStateTreeExecutionContext& Con
 	Data.LastSeenLocation = Data.Controller->GetLastSeenLocation();
 	Data.bHasHitDirection = Data.Controller->HasHitDirectionToInvestigate();
 	Data.HitDirectionLocation = Data.Controller->GetHitDirectionLocation();
+	Data.bHitCoverSearchPending = Data.Controller->IsHitCoverSearchPending();
+	Data.bHasHitCover = Data.Controller->HasSelectedHitCover();
+	Data.bHitCoverSearchFailed = Data.Controller->HasHitCoverSearchFailed();
 	Data.ListenerHandle = Data.Controller->OnDecisionChanged.AddLambda([WeakContext = Context.MakeWeakExecutionContext()]()
 	{
 		const FStateTreeStrongExecutionContext StrongContext = WeakContext.MakeStrongExecutionContext();
@@ -34,6 +38,9 @@ EStateTreeRunStatus FPDAIObserveTask::EnterState(FStateTreeExecutionContext& Con
 			Current->LastSeenLocation = Current->Controller->GetLastSeenLocation();
 			Current->bHasHitDirection = Current->Controller->HasHitDirectionToInvestigate();
 			Current->HitDirectionLocation = Current->Controller->GetHitDirectionLocation();
+			Current->bHitCoverSearchPending = Current->Controller->IsHitCoverSearchPending();
+			Current->bHasHitCover = Current->Controller->HasSelectedHitCover();
+			Current->bHitCoverSearchFailed = Current->Controller->HasHitCoverSearchFailed();
 			StrongContext.BroadcastDelegate(Current->OnDecisionChanged);
 		}
 	});
@@ -297,21 +304,38 @@ bool FPDAICoverSearchFailedCondition::TestCondition(FStateTreeExecutionContext& 
 EStateTreeRunStatus FPDAICoverCycleTask::EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
 {
 	FInstanceDataType& Data = Context.GetInstanceData(*this);
-	const APDRangedEnemyController* Controller = IsValid(Data.Enemy)
+	Data.bStarted = false;
+	APDRangedEnemyController* Controller = IsValid(Data.Enemy)
 		? Cast<APDRangedEnemyController>(Data.Enemy->GetController()) : nullptr;
 	if (!IsValid(Controller) || !Controller->HasSelectedCover() || !Data.Enemy->HasAuthority()) return EStateTreeRunStatus::Failed;
+	Data.CoverRevision = Controller->BeginCoverCycle();
+	Data.CoverController = Controller;
+	Data.bStarted = true;
 	Data.HideLocation = Controller->GetCoverHideLocation();
 	Data.FireLocation = Controller->GetCoverFireLocation();
 	Data.HidePosture = Controller->GetSelectedCover().HidePosture;
 	return EStateTreeRunStatus::Running;
 }
 
+EStateTreeRunStatus FPDAICoverCycleTask::Tick(FStateTreeExecutionContext& Context, const float DeltaTime) const
+{
+	const FInstanceDataType& Data = Context.GetInstanceData(*this);
+	const APDRangedEnemyController* Controller = Data.CoverController.Get();
+	return Data.bStarted && IsValid(Data.Enemy) && Controller && Controller->GetPawn() == Data.Enemy.Get()
+		&& Data.Enemy->IsAlive() && Controller->IsCoverCycleCurrent(Data.CoverRevision)
+		? EStateTreeRunStatus::Running : EStateTreeRunStatus::Failed;
+}
+
 void FPDAICoverCycleTask::ExitState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
 {
 	FInstanceDataType& Data = Context.GetInstanceData(*this);
 	// 하위 상태가 먼저 나간 뒤 불린다. 제자리 교전으로 돌아가면 사격 능력이 준비부터 다시 한다.
-	if (IsValid(Data.Enemy))
+	if (!Data.bStarted) return;
+	Data.bStarted = false;
+	APDRangedEnemyController* Controller = Data.CoverController.Get();
+	if (IsValid(Data.Enemy) && Controller && Controller->GetPawn() == Data.Enemy.Get())
 	{
+		Controller->FinishCoverCycle(Data.CoverRevision);
 		Data.Enemy->RequestCoverPosture(EPDAICoverPosture::Standing);
 		Data.Enemy->SetCoverHold(false);
 		Data.Enemy->SetCoverFallbackActive(true);
@@ -347,9 +371,11 @@ EStateTreeRunStatus FPDAICoverRunSpeedTask::EnterState(FStateTreeExecutionContex
 	if (!IsValid(Data.Enemy) || !Data.Enemy->HasAuthority()) return EStateTreeRunStatus::Failed;
 	UCharacterMovementComponent* Movement = Data.Enemy->GetCharacterMovement();
 	if (!IsValid(Movement)) return EStateTreeRunStatus::Failed;
-	Data.PreviousMaxWalkSpeed = Movement->MaxWalkSpeed;
+	Data.PreviousMaxWalkSpeed = Movement->MaxWalkSpeed / Data.Enemy->GetMoveSpeedScale();
 	Data.SavedMovement = Movement;
-	Movement->MaxWalkSpeed = FMath::Max(1.0f, Data.RunSpeed);
+	const APDRangedEnemyController* Controller = Cast<APDRangedEnemyController>(Data.Enemy->GetController());
+	const float Speed = Controller ? FMath::Min(FMath::Max(1.0f, Data.RunSpeed), Controller->GetCoverMoveSpeed()) : 500.0f;
+	Movement->MaxWalkSpeed = Speed * Data.Enemy->GetMoveSpeedScale();
 	return EStateTreeRunStatus::Running;
 }
 
@@ -359,7 +385,8 @@ void FPDAICoverRunSpeedTask::ExitState(FStateTreeExecutionContext& Context,
 	FInstanceDataType& Data = Context.GetInstanceData(*this);
 	if (UCharacterMovementComponent* Movement = Data.SavedMovement.Get())
 	{
-		Movement->MaxWalkSpeed = Data.PreviousMaxWalkSpeed;
+		const APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(Movement->GetOwner());
+		Movement->MaxWalkSpeed = Data.PreviousMaxWalkSpeed * (Enemy ? Enemy->GetMoveSpeedScale() : 1.0f);
 	}
 	Data.SavedMovement.Reset();
 }
@@ -482,4 +509,150 @@ EStateTreeRunStatus FPDAIClearLastSeenTask::EnterState(FStateTreeExecutionContex
 	if (!IsValid(Data.Controller)) return EStateTreeRunStatus::Failed;
 	Data.Controller->ClearLastSeenInvestigation();
 	return EStateTreeRunStatus::Succeeded;
+}
+
+EStateTreeRunStatus FPDAIHitCoverTask::Fail(FInstanceDataType& Data)
+{
+	if (IsValid(Data.Controller)) Data.Controller->FailHitCoverResponse();
+	return EStateTreeRunStatus::Failed;
+}
+
+EStateTreeRunStatus FPDAIHitCoverTask::EnterState(FStateTreeExecutionContext& Context,
+	const FStateTreeTransitionResult& Transition) const
+{
+	FInstanceDataType& Data = Context.GetInstanceData(*this);
+	Data.bStarted = false;
+	Data.bOwnsFocus = false;
+	Data.bRunSpeedApplied = false;
+	Data.SavedMovement.Reset();
+	Data.Phase = EPDAIHitCoverPhase::WaitingForSearch;
+	Data.ElapsedSeconds = 0.0f;
+	if (!IsValid(Data.Controller) || !IsValid(Data.Enemy) || !Data.Enemy->HasAuthority() ||
+		!Data.Enemy->IsAlive() || Data.Controller->GetPawn() != Data.Enemy.Get() ||
+		Data.Controller->HasVisibleTarget() || !Data.Controller->HasHitDirectionToInvestigate())
+		return EStateTreeRunStatus::Failed;
+	if (!Data.Controller->IsHitCoverSearchPending() && !Data.Controller->HasSelectedHitCover())
+		return EStateTreeRunStatus::Failed;
+	Data.bStarted = true;
+	Data.Controller->StopMovement();
+	Data.Controller->EndInvestigationScan();
+	Data.Enemy->StopAttack();
+	Data.Enemy->SetCoverHold(true);
+	Data.Enemy->RequestCoverPosture(EPDAICoverPosture::Standing);
+	return Tick(Context, 0.0f);
+}
+
+EStateTreeRunStatus FPDAIHitCoverTask::Tick(FStateTreeExecutionContext& Context, const float DeltaTime) const
+{
+	FInstanceDataType& Data = Context.GetInstanceData(*this);
+	if (!IsValid(Data.Controller) || !IsValid(Data.Enemy) || !Data.Enemy->IsAlive() ||
+		Data.Controller->GetPawn() != Data.Enemy.Get()) return Fail(Data);
+	// 관측된 표적이 생기면 공격자를 기억으로 추적하지 않고 정상 교전 상태에 양보한다.
+	if (Data.Controller->HasVisibleTarget() || !Data.Controller->HasHitDirectionToInvestigate())
+		return EStateTreeRunStatus::Failed;
+	if (Data.Phase != EPDAIHitCoverPhase::WaitingForSearch && !Data.Controller->HasSelectedHitCover())
+		return Fail(Data);
+	Data.ElapsedSeconds += DeltaTime;
+	const FVector Feet = Data.Enemy->GetActorLocation() - FVector(0, 0,
+		Data.Enemy->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+	switch (Data.Phase)
+	{
+	case EPDAIHitCoverPhase::WaitingForSearch:
+		if (Data.Controller->IsHitCoverSearchPending())
+		{
+			return Data.ElapsedSeconds >= FMath::Max(0.1f, Data.SearchTimeoutSeconds)
+				? Fail(Data) : EStateTreeRunStatus::Running;
+		}
+		if (!Data.Controller->HasSelectedHitCover()) return Fail(Data);
+		Data.Cover = Data.Controller->GetSelectedHitCover();
+		Data.Phase = EPDAIHitCoverPhase::Moving;
+		Data.ElapsedSeconds = 0.0f;
+		if (UCharacterMovementComponent* Movement = Data.Enemy->GetCharacterMovement())
+		{
+			Data.SavedMovement = Movement;
+			Data.PreviousMaxWalkSpeed = Movement->MaxWalkSpeed / Data.Enemy->GetMoveSpeedScale();
+			Movement->MaxWalkSpeed = Data.Controller->GetCoverMoveSpeed() * Data.Enemy->GetMoveSpeedScale();
+			Data.bRunSpeedApplied = true;
+		}
+		if (Data.Controller->MoveToLocation(Data.Cover.HideLocation, FMath::Max(1.0f, Data.AcceptanceRadius),
+			false, true, false, true, {}, false) == EPathFollowingRequestResult::Failed) return Fail(Data);
+		return EStateTreeRunStatus::Running;
+
+	case EPDAIHitCoverPhase::Moving:
+		if (Data.ElapsedSeconds >= FMath::Max(0.1f, Data.MoveTimeoutSeconds)) return Fail(Data);
+		if (FVector::DistSquared2D(Feet, Data.Cover.HideLocation) <=
+			FMath::Square(FMath::Max(1.0f, Data.AcceptanceRadius) + 1.0f) &&
+			FMath::Abs(Feet.Z - Data.Cover.HideLocation.Z) <=
+			FMath::Max(5.0f, Data.Enemy->GetCharacterMovement()->MaxStepHeight))
+		{
+			Data.Controller->StopMovement();
+			Data.Enemy->RequestCoverPosture(Data.Cover.HidePosture);
+			Data.Phase = EPDAIHitCoverPhase::ChangingPosture;
+			Data.ElapsedSeconds = 0.0f;
+			return EStateTreeRunStatus::Running;
+		}
+		return Data.Controller->GetMoveStatus() == EPathFollowingStatus::Idle
+			? Fail(Data) : EStateTreeRunStatus::Running;
+
+	case EPDAIHitCoverPhase::ChangingPosture:
+		if (!Data.Enemy->HasCoverPosture(Data.Cover.HidePosture))
+		{
+			return Data.ElapsedSeconds >= FMath::Max(0.1f, Data.PostureTimeoutSeconds)
+				? Fail(Data) : EStateTreeRunStatus::Running;
+		}
+		if (UCharacterMovementComponent* Movement = Data.Enemy->GetCharacterMovement())
+		{
+			Data.SavedMovement = Movement;
+			Data.bPreviousOrientRotationToMovement = Movement->bOrientRotationToMovement;
+			Data.bPreviousUseControllerDesiredRotation = Movement->bUseControllerDesiredRotation;
+			Movement->bOrientRotationToMovement = false;
+			Movement->bUseControllerDesiredRotation = true;
+		}
+		Data.bOwnsFocus = true;
+		Data.Controller->SetFocalPoint(Data.Controller->GetHitDirectionLocation());
+		Data.Controller->BeginInvestigationScan();
+		Data.Phase = EPDAIHitCoverPhase::Guarding;
+		Data.ElapsedSeconds = 0.0f;
+		return EStateTreeRunStatus::Running;
+
+	case EPDAIHitCoverPhase::Guarding:
+		if (Data.ElapsedSeconds < FMath::Max(0.1f, Data.GuardSeconds)) return EStateTreeRunStatus::Running;
+		Data.Controller->ClearHitDirectionInvestigation();
+		return EStateTreeRunStatus::Succeeded;
+	}
+	return Fail(Data);
+}
+
+void FPDAIHitCoverTask::ExitState(FStateTreeExecutionContext& Context,
+	const FStateTreeTransitionResult& Transition) const
+{
+	FInstanceDataType& Data = Context.GetInstanceData(*this);
+	if (!Data.bStarted) return;
+	if (IsValid(Data.Controller))
+	{
+		Data.Controller->StopMovement();
+		if (Data.bOwnsFocus)
+		{
+			Data.Controller->EndInvestigationScan();
+			Data.Controller->ClearFocus(EAIFocusPriority::Gameplay);
+		}
+		// 외부 전이로 중단되면 관측 출력도 갱신해 취소된 엄폐를 다시 선택하지 않게 한다.
+		Data.Controller->FailHitCoverResponse();
+	}
+	if (UCharacterMovementComponent* Movement = Data.SavedMovement.Get())
+	{
+		if (Data.bRunSpeedApplied)
+			Movement->MaxWalkSpeed = Data.PreviousMaxWalkSpeed * (IsValid(Data.Enemy) ? Data.Enemy->GetMoveSpeedScale() : 1.0f);
+		if (Data.bOwnsFocus)
+		{
+			Movement->bOrientRotationToMovement = Data.bPreviousOrientRotationToMovement;
+			Movement->bUseControllerDesiredRotation = Data.bPreviousUseControllerDesiredRotation;
+		}
+	}
+	if (IsValid(Data.Enemy))
+	{
+		if (Data.Enemy->IsAlive()) Data.Enemy->RequestCoverPosture(EPDAICoverPosture::Standing);
+		Data.Enemy->SetCoverHold(false);
+	}
+	Data.bStarted = false;
 }

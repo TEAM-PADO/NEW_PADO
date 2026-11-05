@@ -1,4 +1,5 @@
 #include "UI/Raid/PDRaidHUDWidget.h"
+#include "UI/Raid/PDHUDContrast.h"
 
 #include "Blueprint/WidgetTree.h"
 #include "Components/CanvasPanel.h"
@@ -37,6 +38,7 @@ TSharedRef<SWidget> UPDRaidHUDWidget::RebuildWidget()
 	AuthoredScales.Reset();
 	AuthoredTranslations.Reset();
 	AuthoredBarColors.Reset();
+	bWeaponStackInitialized = false;
 	if (!WidgetTree->RootWidget) WidgetTree->RootWidget = WidgetTree->ConstructWidget<UCanvasPanel>();
 	LootPrompt = Cast<UPDInteractionPromptWidget>(GetWidgetFromName(TEXT("LootPrompt")));
 	if (!LootPrompt)
@@ -65,6 +67,7 @@ TSharedRef<SWidget> UPDRaidHUDWidget::RebuildWidget()
 void UPDRaidHUDWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
+	AdaptiveContrast = FPDHUDContrast::Create(*this);
 	// 카메라 방위와 전환 애니메이션은 매 프레임 달라져 Slate 페인트 캐시에 남기지 않는다.
 	ForceVolatile(true);
 	SetVisibility(ESlateVisibility::HitTestInvisible);
@@ -76,8 +79,6 @@ void UPDRaidHUDWidget::NativeConstruct()
 	{
 		ViewModel->Refresh();
 		HitFeedbackHandle = ViewModel->OnConfirmedHit.AddUObject(this, &ThisClass::HandleConfirmedHit);
-		DisplayedWeapon = ViewModel->SelectedWeapon == 1 ? 1 : 0;
-		for (int32 I = 0; I < 2; ++I) WeaponBlend[I] = DisplayedWeapon == I ? 1.f : 0.f;
 	}
 }
 
@@ -99,17 +100,13 @@ void UPDRaidHUDWidget::NativeTick(const FGeometry& Geometry, float DeltaSeconds)
 	{
 		if (const auto* UI = Player->GetSubsystem<UPDUISubsystem>(); UI && UI->IsWindowOpen()) ViewModel->CancelLists();
 	}
-	if (ViewModel->SelectedWeapon != INDEX_NONE) DisplayedWeapon = ViewModel->SelectedWeapon;
-	for (int32 I = 0; I < 2; ++I)
-	{
-		WeaponBlend[I] = FMath::FInterpConstantTo(WeaponBlend[I], DisplayedWeapon == I ? 1.f : 0.f,
-			DeltaSeconds, 1.f / FMath::Max(.01f, WeaponSwapSeconds));
-	}
-	RefreshVisuals(*ViewModel, Geometry);
+	RefreshVisuals(*ViewModel, Geometry, false, DeltaSeconds);
+	if (AdaptiveContrast) AdaptiveContrast->Update(DeltaSeconds);
 }
 
 void UPDRaidHUDWidget::NativeDestruct()
 {
+	AdaptiveContrast.Reset();
 	HideLootPrompt();
 	if (ViewModel) ViewModel->OnConfirmedHit.Remove(HitFeedbackHandle);
 	HitFeedbackHandle.Reset();

@@ -1,7 +1,7 @@
 // 포함 기능
 // - 원거리 적이 착용할 헬멧·조끼·배낭의 기존 아이템 정의 참조(빈 슬롯 허용)
 // - 장착칸 번호와 슬롯별 기대 장비 종류
-// - 에셋 저장 검증: 장비 종류 일치, 아이템 ID, 필요한 Trait, AI 경로가 처리하지 않는 효과 금지
+// - 에셋 저장 검증: 장비 종류 일치, 아이템 ID, 필요한 Trait. 장착 효과·패시브는 공용 인벤토리가 처리
 #pragma once
 
 #include "CoreMinimal.h"
@@ -9,6 +9,22 @@
 #include "PDAIEquipmentPreset.generated.h"
 
 class UPDItemDefinition;
+class UPDAIAmmoSupplyPolicy;
+
+/** 스폰 시 인벤토리에 한 번 지급할 탄약·소모품이다. 장착 장비는 아래 전용 슬롯에 지정한다. */
+USTRUCT(BlueprintType)
+struct FPDAIStartingItem
+{
+	GENERATED_BODY()
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "PADO|AI|Inventory")
+	TObjectPtr<UPDItemDefinition> Definition;
+	/** 개수(개). 같은 아이템의 스택 한도를 넘는 수량도 빈 칸에 나누어 지급한다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "PADO|AI|Inventory", meta = (ClampMin = "1"))
+	int32 Quantity = 1;
+	/** 퀵슬롯 번호(0~3). -1이면 등록하지 않는다. 지급 시 한 번 반영한다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "PADO|AI|Inventory", meta = (ClampMin = "-1", ClampMax = "3"))
+	int32 Quickslot = INDEX_NONE;
+};
 
 /**
  * 원거리 적 장비 프리셋. 방어 수치는 저장하지 않고 아이템 정의만 가리킨다.
@@ -20,10 +36,30 @@ class PADO_API UPDAIEquipmentPreset : public UDataAsset
 	GENERATED_BODY()
 
 public:
+	static constexpr int32 PrimaryWeaponSlot = 0;
+	static constexpr int32 SecondaryWeaponSlot = 1;
 	/** 플레이어 장착칸과 같은 번호다. 헬멧 2, 조끼 3, 배낭 4. */
 	static constexpr int32 HelmetSlot = 2;
 	static constexpr int32 VestSlot = 3;
 	static constexpr int32 BackpackSlot = 4;
+
+	/** 첫 번째 무기. 새로 지급할 때는 해당 무기의 탄창 용량과 시작 탄종으로 장전한다. 예비 탄약은 별도 지급한다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="PADO|AI|Equipment")
+	TObjectPtr<UPDItemDefinition> PrimaryWeapon;
+	/** 두 번째 무기. 새로 지급할 때 장전하며, 서버의 Select Equipment Slot으로 교체한다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="PADO|AI|Equipment")
+	TObjectPtr<UPDItemDefinition> SecondaryWeapon;
+
+	/** 스폰 후 최초 프리셋 적용 때 한 번 지급한다. 이후 추가 탄약 보급은 선택적인 AmmoSupplyPolicy가 담당한다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="PADO|AI|Inventory")
+	TArray<FPDAIStartingItem> StartingItems;
+
+	/**
+	 * 선택적 탄약 보급 정책. 넣으면 StartingItems의 탄약 Quantity(발)를 목표 예비탄 수량으로 유지한다.
+	 * 비우면 지급한 탄약만 소비한다. 프리셋을 적용한 서버 AI에 반영되며 사망·시체 상태에서는 보급하지 않는다.
+	 */
+	UPROPERTY(EditAnywhere, Instanced, BlueprintReadOnly, Category="PADO|AI|Inventory")
+	TObjectPtr<UPDAIAmmoSupplyPolicy> AmmoSupplyPolicy;
 
 	/** 비우면 헬멧을 쓰지 않는다. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="PADO|AI|Equipment")

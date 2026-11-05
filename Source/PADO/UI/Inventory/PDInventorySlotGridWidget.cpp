@@ -8,6 +8,7 @@
 #include "Components/CanvasPanelSlot.h"
 #include "Components/Image.h"
 #include "Components/SizeBox.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Framework/Application/SlateApplication.h"
 #include "PADO/Inventory/Loot/PDLootContainerComponent.h"
 #include "PADO/Inventory/PDInventoryComponent.h"
@@ -88,7 +89,20 @@ void UPDInventorySlotGridWidget::RefreshContainer(
 	const APlayerState* Viewer,
 	const float InCellSize)
 {
+	SetLootPresentationContext(&LootContainer);
 	RefreshViewData(PDInventoryViewData::MakeLoot(LootContainer, Viewer, this), InCellSize);
+}
+
+void UPDInventorySlotGridWidget::SetLootPresentationContext(const UObject* Context)
+{
+	if (LootPresentationContext.Get() == Context && Context) return;
+	LootPresentationContext = Context;
+	DiscoveryStarts.Reset();
+}
+
+void UPDInventorySlotGridWidget::QueueDiscovery(const FGuid& ItemId)
+{
+	if (ItemId.IsValid()) DiscoveryStarts.FindOrAdd(ItemId, FPlatformTime::Seconds());
 }
 
 int32 UPDInventorySlotGridWidget::RefreshStash(const UPDInventoryComponent& Inventory, const float InCellSize, const FString& Filter)
@@ -107,6 +121,10 @@ void UPDInventorySlotGridWidget::RefreshStashPage(const UPDInventoryComponent& I
 
 void UPDInventorySlotGridWidget::RefreshViewData(const FPDInventoryGridViewData& Data, const float InCellSize)
 {
+	// This cache is animation timing only; the ViewModel remains the sole reveal detector.
+	if (Data.Location != EPDInventoryLocation::LootContainer) DiscoveryStarts.Reset();
+	for (auto It = DiscoveryStarts.CreateIterator(); It; ++It)
+		if (!Data.Items.ContainsByPredicate([&It](const auto& Row) { return Row.SourceItem.InstanceId == It.Key() && !Row.bUnrevealed; })) It.RemoveCurrent();
 	bSafePocketGrid = Data.Location == EPDInventoryLocation::SafePocket;
 	bContainerGrid = Data.Location == EPDInventoryLocation::Stash || Data.Location == EPDInventoryLocation::LootContainer;
 	SlotOffset = Data.FirstSlot;
@@ -121,7 +139,11 @@ void UPDInventorySlotGridWidget::RefreshViewData(const FPDInventoryGridViewData&
 		if (bSafePocketGrid) Tile->SetSafePocketState();
 		else if (Data.Location == EPDInventoryLocation::Stash) Tile->SetStashState();
 		else if (Data.Location == EPDInventoryLocation::LootContainer)
+		{
 			Tile->SetContainerState(Row.bUnrevealed, Row.bRevealing, Row.bHighlight);
+			if (!Row.bUnrevealed)
+				if (const double* Started = DiscoveryStarts.Find(Row.SourceItem.InstanceId)) Tile->PlayDiscovery(*Started);
+		}
 		else Tile->SetQuickslot(Row.Quickslot, Row.bHeld);
 	}
 	RefreshSelection();
@@ -317,7 +339,9 @@ void UPDInventorySlotGridWidget::UpdatePreview(
 		: OwnerScreen->CanDropOnInventorySlot(Operation, SlotIndex, InDragDropEvent.IsControlDown());
 	PreviewSlot->SetPosition(GetSlotPosition(SlotIndex - SlotOffset));
 	PreviewSlot->SetSize(FVector2D(PDInventoryUI::GetPresentation(this).GetItemPaintSize(CellSize)));
-	Image_Preview->SetColorAndOpacity(PDInventoryUI::GetDropColor(PDInventoryUI::GetTheme(this), bValid, true));
+	auto* Material = Image_Preview->GetDynamicMaterial();
+	if (Material) Material->SetScalarParameterValue(TEXT("Invalid"), bValid ? 0.f : 1.f);
+	Image_Preview->SetColorAndOpacity(PDInventoryUI::GetDropColor(PDInventoryUI::GetTheme(this), bValid, !Material));
 	Image_Preview->SetVisibility(ESlateVisibility::HitTestInvisible);
 }
 

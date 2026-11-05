@@ -22,6 +22,9 @@
 #include "PADO/Character/PDPlayerState.h"
 #include "PADO/Character/PDRecoilComponent.h"
 #include "PADO/Character/PDRunNoiseComponent.h"
+#include "PADO/Character/PDClothingMaterialComponent.h"
+#include "Kismet/GameplayStatics.h"
+#include "Sound/SoundBase.h"
 #include "PADO/Interaction/Component/PDInteractionComponent.h"
 #include "PADO/Item/Component/PDHeldItemComponent.h"
 #include "PADO/Item/Definition/PDItemDefinition.h"
@@ -107,6 +110,7 @@ ATPSCharacterBase::ATPSCharacterBase(const FObjectInitializer& ObjectInitializer
     RecoilComponent = CreateDefaultSubobject<UPDRecoilComponent>(TEXT("Recoil"));
     RunNoiseComponent = CreateDefaultSubobject<UPDRunNoiseComponent>(TEXT("RunNoise"));
     CharacterAbilitySource = CreateDefaultSubobject<UPDAbilitySourceComponent>(TEXT("CharacterAbilitySource"));
+    ClothingMaterialComponent = CreateDefaultSubobject<UPDClothingMaterialComponent>(TEXT("ClothingMaterials"));
 }
 
 void ATPSCharacterBase::PostInitializeComponents()
@@ -188,6 +192,7 @@ void ATPSCharacterBase::ToggleFlashlight()
     }
     bFlashlightOn = !bFlashlightOn;
     OnRep_FlashlightOn();
+    MulticastPlayFlashlightSound(bFlashlightOn);
     ForceNetUpdate();
 }
 
@@ -200,6 +205,16 @@ void ATPSCharacterBase::ServerToggleFlashlight_Implementation()
 void ATPSCharacterBase::OnRep_FlashlightOn()
 {
     Flashlight->SetVisibility(bFlashlightOn && IsAlive() && GetNetMode() != NM_DedicatedServer);
+}
+
+void ATPSCharacterBase::MulticastPlayFlashlightSound_Implementation(bool bTurnedOn)
+{
+    USoundBase* Sound = bTurnedOn ? FlashlightOnSound : FlashlightOffSound;
+    if (GetNetMode() != NM_DedicatedServer && Sound)
+    {
+        // 실제 토글 이벤트만 전달한다. 초기 복제와 사망에 따른 상태 정리는 무음이다.
+        UGameplayStatics::PlaySoundAtLocation(this, Sound, GetActorLocation());
+    }
 }
 
 void ATPSCharacterBase::UpdateFlashlight()
