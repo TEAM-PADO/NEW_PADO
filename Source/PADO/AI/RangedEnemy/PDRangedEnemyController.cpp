@@ -1082,4 +1082,7 @@ void APDRangedEnemyController::OnControlledEnemyDied(AActor* Killer)
 	StopMovement();
 	StateTreeAI->StopLogic(TEXT("Enemy died"));
 	ActiveCoverCycle.Reset();
+	// 컴포넌트 틱만 꺼서는 공용 지각 시스템의 감지가 중단되지 않는다.
+	Perception->UnregisterComponent();
+	SetActorTickEnabled(false);
 }

@@ -156,6 +156,7 @@ protected:
 	TWeakObjectPtr<AActor> LastDamageSource;
 	UFUNCTION()
 	void HandleLifeStateChanged(EPDLifeState PreviousState, EPDLifeState NewState);
+	void HandleRagdollStarted();
 	void HandleDamaged(const FPDDamageEvent& Event);
 	UFUNCTION(BlueprintImplementableEvent, Category="AI Test|Signals") void BP_AimTargetChanged(AActor* NewTarget);
 	/** 더 이상 부르지 않는다(경고음 → 경고사격). BP의 이벤트 노드를 지운 뒤 함께 삭제한다. */

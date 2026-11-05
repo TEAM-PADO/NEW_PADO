@@ -19,6 +19,7 @@
 #include "Engine/World.h"
 #include "Animation/AnimSequence.h"
 #include "Engine/SkeletalMesh.h"
+#include "UObject/ConstructorHelpers.h"
 
 APDRangedEnemy::APDRangedEnemy(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
@@ -27,6 +28,9 @@ APDRangedEnemy::APDRangedEnemy(const FObjectInitializer& ObjectInitializer)
 	GetCharacterMovement()->GetNavAgentPropertiesRef().bCanCrouch = true;
 	AttackAbilityClass = UPDAIRangedAttackAbility::StaticClass();
 	AIEquipment = CreateDefaultSubobject<UPDAIEquipmentComponent>(TEXT("AIEquipment"));
+	static ConstructorHelpers::FObjectFinder<UAnimSequence> DeathMotion(
+		TEXT("/Game/PADO/AI/Animations/Death/UEFN_Death_Front_01.UEFN_Death_Front_01"));
+	GetHealthComponent()->SetDeathAnimation(DeathMotion.Object);
 }
 
 void APDRangedEnemy::GetActorEyesViewPoint(FVector& OutLocation, FRotator& OutRotation) const
@@ -195,6 +199,10 @@ void APDRangedEnemy::BeginPlay()
 	if (UPDHealthComponent* Health = GetHealthComponent())
 	{
 		Health->OnLifeStateChanged.AddDynamic(this, &ThisClass::HandleLifeStateChanged);
+		Health->OnRagdollStarted.AddUObject(this, &ThisClass::HandleRagdollStarted);
+		// 초기 복제로 사망/래그돌 처리가 BeginPlay보다 먼저 끝난 경우도 정리한다.
+		if (Health->IsDead()) HandleLifeStateChanged(EPDLifeState::Dead, EPDLifeState::Dead);
+		if (Health->HasStartedRagdoll()) HandleRagdollStarted();
 	}
 	if (HasAuthority())
 	{
@@ -297,11 +305,27 @@ void APDRangedEnemy::NotifyProjectDeath(AActor* Killer)
 
 void APDRangedEnemy::HandleLifeStateChanged(EPDLifeState PreviousState, EPDLifeState NewState)
 {
-	if (!HasAuthority() || NewState != EPDLifeState::Dead || bDeathProcessed) return;
-	bDeathProcessed = true;
-	HitAimPunchStartServerTime = -1.0f;
-	HitReaction = FPDRangedHitReactionState();
-	StopAttack();
-	OnEnemyDied.Broadcast(LastDamageSource.Get());
-	BP_OnDied();
+	if (NewState != EPDLifeState::Dead) return;
+	if (HasAuthority() && !bDeathProcessed)
+	{
+		bDeathProcessed = true;
+		HitAimPunchStartServerTime = -1.0f;
+		HitReaction = FPDRangedHitReactionState();
+		StopAttack();
+		OnEnemyDied.Broadcast(LastDamageSource.Get());
+		BP_OnDied();
+	}
+	// 클라이언트에서도 Actor 틱만 중단한다. 사망 모션의 메시 틱/타이머는 유지한다.
+	SetActorTickEnabled(false);
+}
+
+void APDRangedEnemy::HandleRagdollStarted()
+{
+	const UPDHealthComponent* Health = GetHealthComponent();
+	USkeletalMeshComponent* Driver = GetMesh();
+	USkeletalMeshComponent* Body = Health ? Health->GetRagdollMesh() : nullptr;
+	if (Health && Health->IsDead() && Driver && Body && Body != Driver)
+	{
+		Driver->SetComponentTickEnabled(false);
+	}
 }

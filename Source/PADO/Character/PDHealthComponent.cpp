@@ -22,6 +22,8 @@
 #include "PADO/Core/PDCollisionChannels.h"
 #include "PADO/Item/Component/PDHeldItemComponent.h"
 #include "TimerManager.h"
+#include "Animation/AnimSequence.h"
+#include "Engine/SkeletalMesh.h"
 
 namespace PDHealth
 {
@@ -188,6 +190,7 @@ void UPDHealthComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	{
 		World->GetTimerManager().ClearTimer(DownedTimerHandle);
 		World->GetTimerManager().ClearTimer(CampRecoveryTimerHandle);
+		World->GetTimerManager().ClearTimer(DeathAnimationTimerHandle);
 	}
 
 	// ASC는 몸보다 오래 살 수 있다. 이 몸이 붙인 상태 태그를 떼야 다음 몸이 살아 있는 상태로 시작한다.
@@ -428,7 +431,7 @@ void UPDHealthComponent::ApplyLifeState()
 			Character->ReleaseBelongingsOnDeath();
 		}
 
-		TryStartRagdoll();
+		if (!TryPlayDeathAnimation()) TryStartRagdoll();
 	}
 
 	BroadcastLifeStateChanged(PreviousState);
@@ -495,6 +498,33 @@ USkeletalMeshComponent* UPDHealthComponent::GetRagdollMesh() const
 	return IsValid(Mesh) && Mesh->GetOwner() == Character ? Mesh : nullptr;
 }
 
+bool UPDHealthComponent::TryPlayDeathAnimation()
+{
+	APDCharacterBase* Character = Cast<APDCharacterBase>(GetOwner());
+	USkeletalMeshComponent* Driver = Character ? Character->GetMesh() : nullptr;
+	const USkeletalMesh* Asset = Driver ? Driver->GetSkeletalMeshAsset() : nullptr;
+	const float Duration = IsValid(DeathAnimation) ? DeathAnimation->GetPlayLength() : 0.0f;
+	if (!Asset || !IsValid(DeathAnimation) || IsNetMode(NM_DedicatedServer) ||
+		!DeathAnimation->GetSkeleton() || DeathAnimation->GetSkeleton() != Asset->GetSkeleton() ||
+		DeathAnimation->GetAdditiveAnimType() != AAT_None || !FMath::IsFinite(Duration) || Duration <= 0.0f)
+		return false;
+
+	// 사망 판정과 행동 중단은 즉시 처리하고, 물리 전환만 모션이 끝날 때까지 미룬다.
+	if (UCharacterMovementComponent* Movement = Character->GetCharacterMovement())
+	{
+		Movement->StopMovementImmediately();
+		Movement->ClearAccumulatedForces();
+		Movement->DisableMovement();
+	}
+	Character->GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Driver->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+	Driver->PlayAnimation(DeathAnimation, false);
+	Driver->SetPlayRate(1.0f);
+	GetWorld()->GetTimerManager().SetTimer(DeathAnimationTimerHandle,
+		this, &ThisClass::TryStartRagdoll, Duration, false);
+	return true;
+}
+
 void UPDHealthComponent::TryStartRagdoll()
 {
 	APDCharacterBase* Character = Cast<APDCharacterBase>(GetOwner());
@@ -528,6 +558,7 @@ void UPDHealthComponent::TryStartRagdoll()
 	USkeletalMeshComponent* Mesh = GetRagdollMesh();
 	if (!Mesh || IsNetMode(NM_DedicatedServer) || !Mesh->GetPhysicsAsset())
 	{
+		OnRagdollStarted.Broadcast();
 		return;
 	}
 
@@ -589,6 +620,7 @@ void UPDHealthComponent::TryStartRagdoll()
 		}),
 		PDHealth::RagdollSleepDelay,
 		false);
+	OnRagdollStarted.Broadcast();
 }
 
 void UPDHealthComponent::BroadcastLifeStateChanged(EPDLifeState PreviousState)
