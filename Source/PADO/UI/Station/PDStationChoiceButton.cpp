@@ -1,35 +1,20 @@
 #include "UI/Station/PDStationChoiceButton.h"
-#include "Blueprint/WidgetTree.h"
+#include "UI/Common/PDUIAuthoredLayout.h"
 #include "CommonTextBlock.h"
 #include "Components/Border.h"
 #include "Components/Image.h"
-#include "Components/Overlay.h"
-#include "Components/OverlaySlot.h"
-#include "Components/VerticalBox.h"
 #include "UI/Common/PDUITheme.h"
-#include "UI/Station/PDStationWidgetHelpers.h"
 
 UCommonButtonInternalBase* UPDStationChoiceButton::ConstructInternalButton()
 {
-	// CommonUI가 Initialize에서 내부 버튼으로 감싸고 클릭을 연결하기 전에 내용을 만든다.
-	// RebuildWidget에서 만들면 초기화 시 루트가 없어 클릭 델리게이트가 연결되지 않는다.
-	if (!WidgetTree->RootWidget)
-	{
-		const auto& Theme = *UPDUITheme::Resolve(this);
-		Outline = WidgetTree->ConstructWidget<UBorder>();
-		Outline->SetPadding(FMargin(2)); Outline->SetBrushColor(Theme.Line);
-		WidgetTree->RootWidget = Outline;
-		auto* Overlay = WidgetTree->ConstructWidget<UOverlay>(); Outline->SetContent(Overlay);
-		Art = WidgetTree->ConstructWidget<UImage>(); Art->SetBrush(ImageBrush);
-		auto* ArtSlot = Overlay->AddChildToOverlay(Art);
-		ArtSlot->SetHorizontalAlignment(HAlign_Fill); ArtSlot->SetVerticalAlignment(VAlign_Fill);
-		auto* Shade = WidgetTree->ConstructWidget<UBorder>(); Shade->SetPadding(FMargin(12)); Shade->SetBrushColor(FLinearColor(0.005f,.015f,.02f,.9f));
-		auto* ShadeSlot = Overlay->AddChildToOverlay(Shade);
-		ShadeSlot->SetHorizontalAlignment(HAlign_Fill); ShadeSlot->SetVerticalAlignment(VAlign_Bottom);
-		auto* Captions = WidgetTree->ConstructWidget<UVerticalBox>(); Shade->SetContent(Captions);
-		TitleText = PDStationUI::AddText(*WidgetTree,*Captions,Theme,TitleLabel);
-		SubtitleText = PDStationUI::AddText(*WidgetTree,*Captions,Theme,SubtitleLabel,NAME_None,false,true);
-	}
+	// Initialize the authored content before CommonUI wraps it and binds its click delegate.
+	PDUIAuthored::Install(*this,TEXT("/Game/PADO/UI/Station/WBP_StationRegionChoice.WBP_StationRegionChoice_C"));
+	Outline=PDUIAuthored::Find<UBorder>(*this,TEXT("Outline"));
+	Art=PDUIAuthored::Find<UImage>(*this,TEXT("Art"));
+	TitleText=PDUIAuthored::Find<UCommonTextBlock>(*this,TEXT("TitleText"));
+	SubtitleText=PDUIAuthored::Find<UCommonTextBlock>(*this,TEXT("SubtitleText"));
+	if (Outline && !bCapturedOutline) { AuthoredOutlineColor=Outline->GetBrushColor(); bCapturedOutline=true; }
+	if (!IsDesignTime()) SetPresentation(ImageBrush,TitleLabel,SubtitleLabel);
 	return Super::ConstructInternalButton();
 }
 
@@ -50,5 +35,5 @@ void UPDStationChoiceButton::SetPresentation(const FSlateBrush& Brush, const FTe
 
 void UPDStationChoiceButton::SetConfirmed(bool bConfirmed)
 {
-	if (Outline) Outline->SetBrushColor(bConfirmed ? UPDUITheme::Resolve(this)->Accent : UPDUITheme::Resolve(this)->Line);
+	if (Outline) Outline->SetBrushColor(bConfirmed ? UPDUITheme::Resolve(this)->Accent : AuthoredOutlineColor);
 }

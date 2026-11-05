@@ -167,6 +167,7 @@ void UPDInventoryComponent::InitializeComponent()
 		State.Equipment = FPDItemContainer(EquipmentSlotCount, FPDItemContainer::UnlimitedWeight);
 		State.Quickslots.Init(FGameplayTag(), QuickslotCount);
 		State.Stash = FPDItemContainer(StashSlotCapacity, FPDItemContainer::UnlimitedWeight);
+		State.SafePocket = FPDItemContainer(1, FPDItemContainer::UnlimitedWeight);
 	}
 }
 
@@ -181,7 +182,59 @@ void UPDInventoryComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>
 UPDInventoryComponent* UPDInventoryComponent::FindForPawn(const APawn* Pawn)
 {
 	const APDPlayerState* PlayerState = Pawn ? Pawn->GetPlayerState<APDPlayerState>() : nullptr;
-	return PlayerState ? PlayerState->GetInventoryComponent() : nullptr;
+	return PlayerState ? PlayerState->GetInventoryComponent() : (Pawn ? Pawn->FindComponentByClass<UPDInventoryComponent>() : nullptr);
+}
+
+APDCharacterBase* UPDInventoryComponent::GetCharacter() const
+{
+	const APlayerState* Player = Cast<APlayerState>(GetOwner());
+	return Cast<APDCharacterBase>(Player ? Player->GetPawn() : GetOwner());
+}
+
+UPDAbilitySystemComponent* UPDInventoryComponent::GetAbilitySystem() const
+{
+	const APDCharacterBase* Body = GetCharacter();
+	return Body ? Body->GetPDAbilitySystemComponent() : nullptr;
+}
+
+FPDInventoryCommandResult UPDInventoryComponent::ServerRequestItemAction(
+	EPDInventoryCommandType Type, int32 SourceSlot, int32 TargetSlot, int32 Quantity)
+{
+	FPDInventoryCommandResult Result;
+	Result.Status = EPDInventoryCommandStatus::NotAllowed;
+	const UPDHeldItemComponent* Hand = FindBodyHand();
+	if (!HasServerAuthority() || !Hand || Hand->AreHandsBlocked() || IsContainerCommand(Type) || IsStashCommand(Type)
+		|| Type == EPDInventoryCommandType::TransferSafePocket) return Result;
+	FPDInventoryCommand Command;
+	Command.Type = Type;
+	Command.SourceSlot = SourceSlot;
+	Command.TargetSlot = TargetSlot;
+	Command.Quantity = Quantity;
+	const bool bEquipmentSource = Type == EPDInventoryCommandType::Unequip || Type == EPDInventoryCommandType::MoveEquipment
+		|| Type == EPDInventoryCommandType::DropEquipment;
+	const bool bEquipmentTarget = Type == EPDInventoryCommandType::Equip || Type == EPDInventoryCommandType::MoveEquipment;
+	if (Type == EPDInventoryCommandType::Equip && TargetSlot == INDEX_NONE)
+	{
+		const FPDItemInstance* Item = State.Container.FindBySlot(SourceSlot);
+		Command.TargetSlot = Item ? FindEquipmentSlotFor(*Item) : INDEX_NONE;
+	}
+	if (const FPDItemInstance* Source = (bEquipmentSource ? State.Equipment : State.Container).FindBySlot(SourceSlot))
+	{
+		Command.ExpectedSourceId = Source->InstanceId;
+		Command.ExpectedSourceQuantity = Source->Quantity;
+		if (Command.Quantity == 0) Command.Quantity = Source->Quantity;
+	}
+	if (const FPDItemInstance* Target = (bEquipmentTarget ? State.Equipment : State.Container).FindBySlot(Command.TargetSlot))
+	{
+		Command.ExpectedTargetId = Target->InstanceId;
+	}
+	return ServerExecuteCommand(Command, FPDInventoryDropHandler::CreateWeakLambda(this, [this](const FPDItemInstance& Item)
+	{
+		const UPDHeldItemComponent* BodyHand = FindBodyHand();
+		const UPDItemCatalog* Catalog = GetCatalog();
+		return BodyHand && Catalog && APDWorldItemActor::SpawnFromInstance(GetWorld(), GetWorldItemClass(),
+			Catalog->FindDefinition(Item.ItemId), Item, BodyHand->MakeDropTransform()) != nullptr;
+	}));
 }
 
 bool UPDInventoryComponent::GetItemAtSlot(int32 SlotIndex, FPDItemInstance& OutItem) const
@@ -981,6 +1034,7 @@ FPDPersonalItemSnapshot UPDInventoryComponent::MakeSnapshot() const
 	Snapshot.Equipment = Current.Equipment.GetEntries();
 	Snapshot.Quickslots = Current.Quickslots;
 	Snapshot.Stash = Current.Stash.GetEntries();
+	Snapshot.SafePocket = Current.SafePocket.GetEntries();
 	return Snapshot;
 }
 
@@ -997,7 +1051,8 @@ bool UPDInventoryComponent::ValidateSnapshot(const FPDPersonalItemSnapshot& Snap
 	TSet<FGuid> SeenIds;
 	if (!PDInventory::CollectUniqueIds(Inventory.GetEntries(), SeenIds, OutError) ||
 		!PDInventory::CollectUniqueIds(Equipment.GetEntries(), SeenIds, OutError) ||
-		!PDInventory::CollectUniqueIds(Stash.GetEntries(), SeenIds, OutError))
+		!PDInventory::CollectUniqueIds(Stash.GetEntries(), SeenIds, OutError) ||
+		!PDInventory::CollectUniqueIds(Plan.SafePocket.GetEntries(), SeenIds, OutError))
 	{
 		return false;
 	}
@@ -1046,6 +1101,7 @@ bool UPDInventoryComponent::ServerApplySnapshot(const FPDPersonalItemSnapshot& S
 	}
 
 	// 손의 액터를 먼저 없앤다. 나중에 없애면 액터가 들고 있던 장전 탄이 되살린 무기에 덮어써진다.
+	InterruptEquipmentChange();
 	if (UPDHeldItemComponent* Hand = FindBodyHand())
 	{
 		const APDWorldItemActor* Held = Hand->GetHeldItem();
@@ -1150,8 +1206,7 @@ FPDInventoryCommandResult UPDInventoryComponent::ExecuteUseCommand(
 	}
 
 	const UPDHeldItemComponent* Hand = FindBodyHand();
-	APDPlayerState* OwnerState = Cast<APDPlayerState>(GetOwner());
-	UPDAbilitySystemComponent* AbilitySystem = OwnerState ? OwnerState->GetPDAbilitySystemComponent() : nullptr;
+	UPDAbilitySystemComponent* AbilitySystem = GetAbilitySystem();
 	if (!Hand || Hand->AreHandsBlocked() || !AbilitySystem || AbilitySystem->IsTimedActionActive())
 	{
 		return Result;
@@ -1159,7 +1214,7 @@ FPDInventoryCommandResult UPDInventoryComponent::ExecuteUseCommand(
 
 	if (!BagUseSource)
 	{
-		BagUseSource = NewObject<UPDAbilitySourceComponent>(OwnerState, TEXT("BagUseSource"));
+		BagUseSource = NewObject<UPDAbilitySourceComponent>(GetOwner(), TEXT("BagUseSource"));
 		BagUseSource->SetIsReplicated(true);
 		BagUseSource->RegisterComponent();
 	}
@@ -1283,13 +1338,14 @@ EPDItemContainerResult UPDInventoryComponent::ServerPickUpWeapon(
 	}
 
 	// 손이 비어 있으면 그 칸을 골라 바닥의 액터를 그대로 든다. 손의 물건은 줍기로 바뀌지 않는다.
+	Weapon.SetEquippedInventory(this);
 	if (Hand.CanPickUpItem(&Weapon) && Hand.TryPickUp(&Weapon))
 	{
 		Plan.Equipment.FindByInstanceId(Instance.InstanceId, &Plan.SelectedEquipmentSlot);
 		Plan.SelectedQuickslot = INDEX_NONE;
-		Weapon.SetEquippedInventory(this);
 		bOutHeld = true;
 	}
+	else Weapon.SetEquippedInventory(nullptr);
 	CommitState(MoveTemp(Plan));
 	return EPDItemContainerResult::Success;
 }
@@ -1623,8 +1679,7 @@ EPDItemContainerResult UPDInventoryComponent::PlanEquipmentCommand(
 
 UPDHeldItemComponent* UPDInventoryComponent::FindBodyHand() const
 {
-	const APlayerState* PlayerState = Cast<APlayerState>(GetOwner());
-	const APDCharacterBase* Body = PlayerState ? Cast<APDCharacterBase>(PlayerState->GetPawn()) : nullptr;
+	const APDCharacterBase* Body = GetCharacter();
 	return Body ? Body->GetHeldItemComponent() : nullptr;
 }
 
@@ -1740,16 +1795,13 @@ void UPDInventoryComponent::SyncHandWithSelection()
 		Catalog->FindDefinition(Selected.ItemId),
 		Selected,
 		Body ? Body->GetActorTransform() : FTransform::Identity);
+	if (Spawned)
+	{
+		if (bWeapon) Spawned->SetEquippedInventory(this);
+		else Spawned->SetQuickslotInventory(this);
+	}
 	if (Spawned && Hand->TryPickUp(Spawned))
 	{
-		if (bWeapon)
-		{
-			Spawned->SetEquippedInventory(this);
-		}
-		else
-		{
-			Spawned->SetQuickslotInventory(this);
-		}
 		return;
 	}
 

@@ -12,50 +12,19 @@
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
 #include "Engine/Texture2D.h"
+#include "UI/Inventory/PDInventoryUISettings.h"
+#include "UI/Inventory/PDItemTooltipWidget.h"
+#include "UI/Inventory/PDInventoryItemWidget.h"
+#include "UI/Inventory/PDInventoryUIUtils.h"
+
+UPDTradeItemButton::UPDTradeItemButton(const FObjectInitializer& ObjectInitializer) : Super(ObjectInitializer)
+{
+	InventoryPresentation = GetDefault<UPDInventoryUISettings>()->TradePresentation;
+}
 
 TSharedRef<SWidget> UPDTradeItemButton::RebuildWidget()
 {
-	if (!WidgetTree->RootWidget)
-	{
-		auto* Size = WidgetTree->ConstructWidget<USizeBox>();
-		TileSize = Size;
-		Size->SetMinDesiredWidth(110);
-		Size->SetMinDesiredHeight(132);
-		WidgetTree->RootWidget = Size;
-		auto* Border = WidgetTree->ConstructWidget<UBorder>();
-		Border->SetBrushColor(UPDUITheme::Resolve(this)->Surface);
-		Border->SetPadding(FMargin(bSale ? 6 : 10));
-		Size->AddChild(Border);
-		auto* Body = WidgetTree->ConstructWidget<UVerticalBox>();
-		Border->AddChild(Body);
-		IconSize = WidgetTree->ConstructWidget<USizeBox>();
-		IconSize->SetHeightOverride(60);
-		IconSize->SetWidthOverride(60);
-		UVerticalBox* TextBody = Body;
-		if (bSale)
-		{
-			auto* Row = WidgetTree->ConstructWidget<UHorizontalBox>();
-			Body->AddChildToVerticalBox(Row);
-			Row->AddChildToHorizontalBox(IconSize)->SetPadding(FMargin(0, 0, 6, 0));
-			TextBody = WidgetTree->ConstructWidget<UVerticalBox>();
-			Row->AddChildToHorizontalBox(TextBody)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-		}
-		else Body->AddChildToVerticalBox(IconSize)->SetHorizontalAlignment(HAlign_Center);
-		ItemImage = WidgetTree->ConstructWidget<UImage>();
-		IconSize->AddChild(ItemImage);
-		ItemName = WidgetTree->ConstructWidget<UCommonTextBlock>();
-		ItemName->SetAutoWrapText(!bSale);
-		ItemName->SetTextOverflowPolicy(ETextOverflowPolicy::Ellipsis);
-		TextBody->AddChildToVerticalBox(ItemName)->SetPadding(bSale ? FMargin(0, 0, 0, 2) : FMargin(0, 6, 0, 4));
-		ItemPrice = WidgetTree->ConstructWidget<UCommonTextBlock>(UCommonTextBlock::StaticClass(), TEXT("Text_Sub_Price"));
-		ItemPrice->SetTextOverflowPolicy(ETextOverflowPolicy::Ellipsis);
-		TextBody->AddChildToVerticalBox(ItemPrice);
-		auto* LineSize = WidgetTree->ConstructWidget<USizeBox>();
-		LineSize->SetHeightOverride(3);
-		Body->AddChildToVerticalBox(LineSize)->SetPadding(FMargin(0, bSale ? 3 : 6, 0, 0));
-		SelectionLine = WidgetTree->ConstructWidget<UBorder>();
-		LineSize->AddChild(SelectionLine);
-	}
+	TileSize = Cast<USizeBox>(WidgetTree->RootWidget);
 	RefreshEntry();
 	return Super::RebuildWidget();
 }
@@ -64,6 +33,16 @@ void UPDTradeItemButton::NativePreConstruct()
 {
 	Super::NativePreConstruct();
 	RefreshEntry();
+	if (const auto TooltipClass = PDInventoryUI::GetPresentation(this).TooltipClass.LoadSynchronous())
+	{
+		if (auto* Info = CreateWidget<UPDItemTooltipWidget>(this, TooltipClass))
+		{
+			FPDItemInstance Instance = Entry.Item;
+			if (!Instance.ItemId.IsValid()) Instance = FPDItemInstance::MakeNew(FGameplayTag::RequestGameplayTag(Entry.ItemId, false), 1);
+			Info->Configure(Instance, INDEX_NONE, false);
+			SetToolTip(Info);
+		}
+	}
 }
 
 void UPDTradeItemButton::SetEntry(const FPDTradeItem& Item, int32 Quantity, bool bSaleSlot, bool bInPriceKnown)
@@ -76,6 +55,12 @@ void UPDTradeItemButton::SetEntry(const FPDTradeItem& Item, int32 Quantity, bool
 	SetIsSelectable(true);
 	SetIsToggleable(true);
 	RefreshEntry();
+	if (auto* Info = Cast<UPDItemTooltipWidget>(GetToolTip()))
+	{
+		FPDItemInstance Instance = Entry.Item;
+		if (!Instance.ItemId.IsValid()) Instance.ItemId = FGameplayTag::RequestGameplayTag(Entry.ItemId, false);
+		Info->Configure(Instance, INDEX_NONE, false);
+	}
 }
 
 void UPDTradeItemButton::SetEmptySlot()
@@ -88,39 +73,52 @@ void UPDTradeItemButton::SetEmptySlot()
 	RefreshEntry();
 }
 
+void UPDTradeItemButton::SetMinimalOffer(bool bMinimal)
+{
+	bMinimalOffer = bMinimal;
+	RefreshEntry();
+}
+
 void UPDTradeItemButton::RefreshEntry()
 {
 	if (!ItemName || !ItemPrice || !ItemImage || !SelectionLine) return;
-	TileSize->SetMinDesiredHeight(bSale ? 60 : 132);
-	if (bSale) TileSize->SetHeightOverride(60);
-	IconSize->SetHeightOverride(bSale ? 24 : 60);
-	IconSize->SetWidthOverride(bSale ? 24 : 60);
-	IconSize->SetVisibility(bEmptySlot ? ESlateVisibility::Collapsed : ESlateVisibility::Visible);
-	for (auto* Text : {ItemName.Get(), ItemPrice.Get()})
-	{
-		auto Font = Text->GetFont();
-		Font.Size = FMath::Max(12, UPDUITheme::Resolve(this)->BodyFontSize - 4);
-		Text->SetFont(Font);
-	}
-	auto PriceFont = ItemPrice->GetFont();
-	PriceFont.Size = FMath::Max(12, UPDUITheme::Resolve(this)->BodyFontSize - 6);
-	ItemPrice->SetFont(PriceFont);
+	UTexture2D* Texture = bEmptySlot ? nullptr : Entry.Icon.LoadSynchronous();
+	IconSize->SetVisibility(Texture || bMinimalOffer ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	ItemPrice->SetVisibility(bEmptySlot ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
-	ItemName->SetJustification(bEmptySlot ? ETextJustify::Center : ETextJustify::Left);
-	SetToolTipText(bEmptySlot ? FText::GetEmpty() : Entry.DisplayName);
+	if (bEmptySlot) SetToolTip(nullptr);
 	ItemName->SetText(bEmptySlot ? UPDTradeViewModel::Text(TEXT("Sell.EmptySlot")) : Entry.DisplayName);
+	ItemName->SetVisibility(bMinimalOffer ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+	if (ItemFallbackName)
+	{
+		ItemFallbackName->SetText(Entry.DisplayName);
+		ItemFallbackName->SetVisibility(bMinimalOffer && !Texture ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	}
 	// 가격을 모르는 미리보기(거래 연결 전)는 0 대신 수량만 보인다.
 	ItemPrice->SetText(bEmptySlot ? FText::GetEmpty() : !bPriceKnown
 		? FText::Format(UPDTradeViewModel::Text(TEXT("Item.QuantityFormat")), FText::AsNumber(DisplayQuantity))
+		: bMinimalOffer ? FText::Format(NSLOCTEXT("PADO.NPC", "OfferPriceOnly", "◇ {0}"), FText::AsNumber(Entry.UnitPrice))
 		: FText::Format(UPDTradeViewModel::Text(bSale ? TEXT("Item.SaleFormat") : TEXT("Item.OfferFormat")),
 			FText::AsNumber(Entry.UnitPrice), FText::AsNumber(DisplayQuantity)));
-	if (auto* Texture = bEmptySlot ? nullptr : Entry.Icon.LoadSynchronous())
+	if (Texture)
 	{
 		ItemImage->SetBrushFromTexture(Texture);
 		ItemImage->SetVisibility(ESlateVisibility::HitTestInvisible);
 	}
 	else ItemImage->SetVisibility(ESlateVisibility::Hidden);
-	SelectionLine->SetBrushColor(GetSelected() ? UPDUITheme::Resolve(this)->Accent : FLinearColor::Transparent);
+	SelectionLine->SetVisibility(GetSelected() ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Hidden);
+	if (ItemVisual)
+	{
+		FPDItemInstance Instance = Entry.Item;
+		if (!Instance.ItemId.IsValid()) Instance.ItemId = FGameplayTag::RequestGameplayTag(Entry.ItemId, false);
+		ItemVisual->SetupPreview(Instance, ItemName->GetText(), Texture,
+			PDInventoryUI::GetSlotPaintSize(PDInventoryUI::GetPresentation(this).CellSize, this));
+		ItemVisual->SetSelected(GetSelected());
+		ItemVisual->SetPreviewHovered(IsHovered());
+		IconSize->SetVisibility(ESlateVisibility::HitTestInvisible);
+		ItemName->SetVisibility(ESlateVisibility::Collapsed);
+		if (ItemFallbackName) ItemFallbackName->SetVisibility(ESlateVisibility::Collapsed);
+		SelectionLine->SetVisibility(ESlateVisibility::Collapsed);
+	}
 }
 
 void UPDTradeItemButton::NativeOnSelected(bool bBroadcast)
@@ -133,4 +131,16 @@ void UPDTradeItemButton::NativeOnDeselected(bool bBroadcast)
 {
 	Super::NativeOnDeselected(bBroadcast);
 	RefreshEntry();
+}
+
+void UPDTradeItemButton::NativeOnMouseEnter(const FGeometry& Geometry, const FPointerEvent& Event)
+{
+	Super::NativeOnMouseEnter(Geometry, Event);
+	if (ItemVisual) ItemVisual->SetPreviewHovered(true);
+}
+
+void UPDTradeItemButton::NativeOnMouseLeave(const FPointerEvent& Event)
+{
+	Super::NativeOnMouseLeave(Event);
+	if (ItemVisual) ItemVisual->SetPreviewHovered(false);
 }

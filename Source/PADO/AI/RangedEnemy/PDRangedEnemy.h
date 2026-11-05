@@ -3,14 +3,27 @@
 #include "AI/PDAICharacterBase.h"
 #include "PADO/AbilitySystem/Interface/PDAimStateProvider.h"
 #include "PADO/Character/Enum/PDLifeState.h"
+#include "PDAICoverTypes.h"
 #include "PDRangedEnemy.generated.h"
 
+class APDAICoverPoint;
 class UGameplayAbility;
 class UPDAIEquipmentComponent;
 class UPDCombatAttributeSet;
 struct FPDDamageEvent;
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FPDAIEnemyDamaged, AActor*, DamageSource, float, AppliedDamage);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDAIEnemyDied, AActor*, Killer);
+DECLARE_MULTICAST_DELEGATE_OneParam(FPDAICoverHoldChanged, bool /*bHold*/);
+
+/** 짧은 피격 포즈의 시작 시각과 크기를 한 번에 복제한다. 과거 피격은 재생하지 않는다. */
+USTRUCT()
+struct FPDRangedHitReactionState
+{
+	GENERATED_BODY()
+	UPROPERTY() float StartServerTime = -1.0f;
+	UPROPERTY() float Duration = 0.0f;
+	UPROPERTY() FRotator Rotation = FRotator::ZeroRotator;
+};
 
 UCLASS()
 class PADO_API APDRangedEnemy : public APDAICharacterBase, public IPDAimStateProvider
@@ -19,6 +32,8 @@ class PADO_API APDRangedEnemy : public APDAICharacterBase, public IPDAimStatePro
 public:
 	explicit APDRangedEnemy(const FObjectInitializer& ObjectInitializer);
 	AActor* GetPatrolRoute() const { return PatrolRoute; }
+	APDAICoverPoint* GetCoverPoint() const { return CoverPoint; }
+	FVector GetPatrolOrigin() const { return bPatrolOriginSet ? PatrolOrigin : GetActorLocation(); }
 	virtual void PossessedBy(AController* NewController) override;
 	virtual void BeginPlay() override;
 	virtual void GetActorEyesViewPoint(FVector& OutLocation, FRotator& OutRotation) const override;
@@ -29,7 +44,38 @@ public:
 	UFUNCTION(BlueprintPure, Category="AI Test|Investigation") float GetInvestigationScanYaw() const { return InvestigationScanYaw; }
 	void SetCombatAiming(bool bEnabled) { bCombatAiming = bEnabled; }
 	virtual EPDAimState GetAimState() const override { return bCombatAiming ? EPDAimState::Shouldered : EPDAimState::Idle; }
+	/** 사격 판정 전용 추가 퍼짐이다. 매 발 현재 값을 읽어 연발 도중의 피격에도 반영한다. */
+	UFUNCTION(BlueprintPure, Category="AI Test|Hit Feedback") float GetHitAimPunchSpreadDegrees() const;
+	/** 원본 마네킹 AnimBP에서 spine_03에 Component Space / Add to Existing으로 적용한다. */
+	UFUNCTION(BlueprintPure, Category="AI Test|Hit Feedback") FRotator GetHitReactionRotation() const;
 	AActor* GetAttackTarget() const { return AttackTarget; }
+	/**
+	 * 교전 단위 경고사격 상태다. 일시적인 표적 상실·재발견은 같은 교전이고,
+	 * 마지막 목격 위치 조사까지 끝나 순찰 상태로 돌아가면(EndEngagement) 다음 발견이 새 교전이다.
+	 */
+	bool HasFiredWarningShot() const { return bWarningShotFiredThisEngagement; }
+	void MarkWarningShotFired() { bWarningShotFiredThisEngagement = true; }
+	void EndEngagement() { bWarningShotFiredThisEngagement = false; }
+	/**
+	 * 엄폐 이동·대기 중이다. 사격 능력은 새 발을 쏘지 않고 준비도 멈추며,
+	 * 컨트롤러는 벽에 가려진 현재 표적을 놓지 않는다. 풀리면 사격 능력이 준비부터 다시 한다.
+	 */
+	bool IsCoverHoldActive() const { return bCoverHold; }
+	void SetCoverHold(bool bHold);
+	void RequestCoverPosture(EPDAICoverPosture Posture);
+	bool HasCoverPosture(EPDAICoverPosture Posture) const;
+	float GetCoverHalfHeight(EPDAICoverPosture Posture) const;
+	bool CanOccupyCoverPosture(const FVector& FloorLocation, EPDAICoverPosture Posture) const;
+	bool IsCoverFallbackActive() const { return bCoverFallback; }
+	bool HasCompletedOpeningBurst() const { return bOpeningBurstCompleted; }
+	void SetCoverFallbackActive(bool bActive);
+	FPDAICoverHoldChanged OnCoverHoldChanged;
+	/** 숨는 위치에 도착한 StateTree 태스크가 사격 능력에 재장전을 요청한다. */
+	FSimpleMulticastDelegate OnCoverReloadRequested;
+	void RequestCoverReload() { if (HasAuthority()) OnCoverReloadRequested.Broadcast(); }
+	/** 사격 능력의 일반 연발 시간이 끝났다. 엄폐 주기는 이 알림으로 사격 구간을 끝낸다. */
+	FSimpleMulticastDelegate OnBurstEnded;
+	void NotifyBurstEnded() { bOpeningBurstCompleted = true; OnBurstEnded.Broadcast(); }
 	UPDAIEquipmentComponent* GetAIEquipmentComponent() const { return AIEquipment; }
 	/** 별도 피해 참여 집계가 확정한 피해량을 서버에서 전달한다. */
 	void RecordDamage(AActor* DamageSource, float AppliedDamage);
@@ -38,18 +84,50 @@ public:
 	UPROPERTY(BlueprintAssignable, Category="AI Test|Combat") FPDAIEnemyDied OnEnemyDied;
 	UPROPERTY(BlueprintAssignable, Category="AI Test|Combat") FPDAIEnemyDamaged OnEnemyDamaged;
 protected:
+#if WITH_DEV_AUTOMATION_TESTS
+	friend class FPDRangedEnemyHitFeedbackTest;
+#endif
+	void ApplyHitFeedback(const AActor* Attacker);
+	float GetHitFeedbackServerTime() const;
+	/** 피격 직후 추가되는 원뿔 반각. 기존 무기/연발 퍼짐에 더하며 연속 피격으로 누적하지 않는다. */
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Hit Feedback", meta=(ClampMin="0.0", ClampMax="30.0", Units="deg"))
+	float HitAimPunchSpreadDegrees = 4.0f;
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Hit Feedback", meta=(ClampMin="0.0", Units="s"))
+	float HitAimPunchRecoverySeconds = 0.4f;
+	/** 상체 기울기 최대값이다. 이동/캡슐/Controller 회전은 변경하지 않는다. */
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Hit Feedback", meta=(ClampMin="0.0", ClampMax="15.0", Units="deg"))
+	float HitFlinchDegrees = 5.0f;
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Hit Feedback", meta=(ClampMin="0.0", Units="s"))
+	float HitFlinchDurationSeconds = 0.2f;
+	/** 펠릿·연속 피격이 진행 중인 움찔을 계속 초기화하지 못하게 한다. */
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Hit Feedback", meta=(ClampMin="0.0", Units="s"))
+	float HitFlinchCooldownSeconds = 0.25f;
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Hit Feedback", meta=(ClampMin="0.0", ClampMax="1.0"))
+	float ReloadFlinchScale = 0.25f;
+	UPROPERTY(Replicated) FPDRangedHitReactionState HitReaction;
+	// 정확도는 서버 사격 판정만 사용한다. 표적 전환/연발 재시작과 독립적으로 회복한다.
+	float HitAimPunchStartServerTime = -1.0f;
+
 	/** 레벨에 배치한 순찰 경로. Spline Component를 포함해야 한다. */
 	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category="AI Test|Patrol")
 	TObjectPtr<AActor> PatrolRoute = nullptr;
+	FVector PatrolOrigin = FVector::ZeroVector;
+	bool bPatrolOriginSet = false;
+
+	/** 지정되면 우선 검증하는 수동 엄폐 지점. 무효하거나 비어 있으면 EQS를 사용한다. */
+	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category="AI Test|Cover")
+	TObjectPtr<APDAICoverPoint> CoverPoint = nullptr;
+	bool bCoverHold = false;
+	bool bCoverFallback = false;
+	bool bOpeningBurstCompleted = false;
 
 	UPROPERTY(EditDefaultsOnly, Category="AI Test|GAS") TSubclassOf<UGameplayAbility> AttackAbilityClass;
-	/** 장비 방어 등급(머리·몸통)을 받는다. 공격력 기본값이 0이라 원거리 공격 피해는 그대로다. */
-	UPROPERTY() TObjectPtr<UPDCombatAttributeSet> CombatAttributes;
 	/** 장비 프리셋. BP 기본값과 배치 개체별로 지정한다. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="AI Test|Equipment") TObjectPtr<UPDAIEquipmentComponent> AIEquipment;
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="AI Test|Combat") TObjectPtr<AActor> AttackTarget;
 	bool bDeathProcessed = false;
-	bool bHasAnnouncedFirstEngagement = false;
+	/** 이번 교전에서 경고사격을 이미 쐈는가. 순찰로 돌아가 교전이 끝나면 풀린다. */
+	bool bWarningShotFiredThisEngagement = false;
 	bool bCombatAiming = false;
 	UPROPERTY(Replicated, VisibleInstanceOnly, BlueprintReadOnly, Category="AI Test|Investigation")
 	float InvestigationScanYaw = 0.0f;
@@ -60,6 +138,7 @@ protected:
 	void HandleLifeStateChanged(EPDLifeState PreviousState, EPDLifeState NewState);
 	void HandleDamaged(const FPDDamageEvent& Event);
 	UFUNCTION(BlueprintImplementableEvent, Category="AI Test|Signals") void BP_AimTargetChanged(AActor* NewTarget);
+	/** 더 이상 부르지 않는다(경고음 → 경고사격). BP의 이벤트 노드를 지운 뒤 함께 삭제한다. */
 	UFUNCTION(BlueprintImplementableEvent, Category="AI Test|Signals") void BP_FirstEngagement();
 	UFUNCTION(BlueprintImplementableEvent, Category="AI Test|Combat") void BP_OnDied();
 	UFUNCTION(BlueprintImplementableEvent, Category="AI Test|Signals") void BP_OnShotFired();

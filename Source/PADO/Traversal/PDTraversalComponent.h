@@ -10,6 +10,7 @@ class UPDTraversalDefinition;
 class UPDGA_Traversal;
 class UAbilitySystemComponent;
 class UMotionWarpingComponent;
+class UAnimInstance;
 DECLARE_LOG_CATEGORY_EXTERN(LogPDTraversal, Log, All);
 
 /** Optional parkour feature: player hierarchy and its input assets stay intact. */
@@ -47,6 +48,9 @@ private:
     TWeakObjectPtr<UAbilitySystemComponent> BoundASC;
     TWeakObjectPtr<UMotionWarpingComponent> Warping;
     TWeakObjectPtr<UPDGA_Traversal> RunningAbility;
+    TWeakObjectPtr<UAnimInstance> TraversalAnim;
+    int32 TraversalMontageInstanceId = INDEX_NONE;
+    int32 LastLocallyCompletedSequence = 0;
     TWeakObjectPtr<UPrimitiveComponent> IgnoredObstacle;
     FGameplayAbilitySpecHandle AbilityHandle;
     FVector PendingDirection = FVector::ForwardVector;
@@ -73,7 +77,9 @@ private:
     bool SetWarpTargets(FPDTraversalState& Plan) const;
     void BindAbilitySystem();
     void ApplyLocalState(const FPDTraversalState& State);
-    void CleanupLocalState(bool bStopMontage);
+    void BindMontageBlendingOut(UAnimInstance* Anim);
+    void OnMontageBlendingOut(UAnimMontage* Montage, bool bInterrupted, int32 InstanceId, int32 Sequence);
+    void CleanupLocalState(bool bStopMontage, bool bCompleted = false);
     void FallbackJump(int32 Sequence);
     void TryDeferredFallbackJump();
     float ServerTime() const;

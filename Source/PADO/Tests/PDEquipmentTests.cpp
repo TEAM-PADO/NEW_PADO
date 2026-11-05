@@ -23,6 +23,8 @@ UPDEquipmentTestEffect::UPDEquipmentTestEffect()
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
+#include "UI/Inventory/PDInventoryUIUtils.h"
+#include "UI/Inventory/PDInventoryPresentation.h"
 #include "NativeGameplayTags.h"
 #include "PADO/Tests/PDTestWorldUtils.h"
 #include "PADO/Tests/PDCharacterTestUtils.h"
@@ -38,6 +40,7 @@ UPDEquipmentTestEffect::UPDEquipmentTestEffect()
 #include "PADO/Item/Trait/PDItemEquipmentVisualTrait.h"
 #include "PADO/Item/Component/PDEquipmentVisualComponent.h"
 #include "PADO/Inventory/Loot/PDCorpseLootComponent.h"
+#include "Components/SceneComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
 #include "Blueprint/WidgetTree.h"
@@ -246,7 +249,7 @@ bool FPDEquipmentContainerTest::RunTest(const FString& Parameters)
 	FPDPersonalItemSnapshot Legacy;
 	Legacy.Version = 1;
 	TestTrue(TEXT("Legacy weapon-only snapshot accepted"), Restored->ServerApplySnapshot(Legacy, F.Error));
-	TestEqual(TEXT("New snapshots use v2"), Restored->MakeSnapshot().Version, 2);
+	TestEqual(TEXT("New snapshots use current version"), Restored->MakeSnapshot().Version, FPDPersonalItemSnapshot::CurrentVersion);
 	return true;
 }
 
@@ -555,7 +558,7 @@ bool FPDEquipmentGridTest::RunTest(const FString& Parameters)
 	TestNull(TEXT("Unplanned footwear slot removed from the actual widget tree"), Panel->WidgetTree->FindWidget(TEXT("Slot_FootWear")));
 	TestEqual(TEXT("Equipment storage has exactly five slots"), F.Inventory->GetEquipment().GetSlotCapacity(), 5);
 	TestEqual(TEXT("Removed slot indices have no equipment category"), UPDInventoryComponent::GetEquipmentSlotType(5), EPDEquipmentType::None);
-	const TSubclassOf<UPDInventorySlotGridWidget> GridClass = GetDefault<UPDInventoryUISettings>()->SlotGridWidgetClass.LoadSynchronous();
+	const TSubclassOf<UPDInventorySlotGridWidget> GridClass = PDInventoryUI::GetPresentation(Panel).GridClass.LoadSynchronous();
 	if (!TestNotNull(TEXT("Configured grid class loads"), GridClass.Get())) return false;
 	UPDInventorySlotGridWidget* BaseGrid = CreateWidget<UPDInventorySlotGridWidget>(PC, GridClass);
 	UPDInventorySlotGridWidget* BackpackGrid = CreateWidget<UPDInventorySlotGridWidget>(PC, GridClass);
@@ -763,6 +766,128 @@ bool FPDEquipmentCorpseVisualTest::RunTest(const FString& Parameters)
 	// 꺼낸 장비를 시체에 다시 넣어도 다시 입히지 않는다.
 	TestEqual(TEXT("Helmet put back into the corpse"), Corpse->ServerAddItem(Removed), EPDItemContainerResult::Success);
 	TestEqual(TEXT("Put-in items are not worn by the corpse"), Visuals->GetWornItems().Num(), 1);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDEquipmentVisualHidesBodyTest, "PADO.Inventory.Equipment.WornVisualsHideBodyParts",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPDEquipmentVisualHidesBodyTest::RunTest(const FString& Parameters)
+{
+	using namespace PDEquipmentTests;
+	if (!TestNotNull(TEXT("Engine skeletal mesh loads"), LoadObject<USkeletalMesh>(nullptr, VisualSkeletalMeshPath)))
+	{
+		return false;
+	}
+	const TCHAR* NotAMeshPath = TEXT("/Engine/EngineMaterials/DefaultMaterial.DefaultMaterial");
+	if (!TestNotNull(TEXT("Engine material loads"), LoadObject<UObject>(nullptr, NotAMeshPath)))
+	{
+		return false;
+	}
+	const FName HairName(TEXT("Hair"));
+	const auto AddBodyPart = [](AActor* Body, const TCHAR* Name)
+	{
+		USceneComponent* Part = NewObject<USceneComponent>(Body, Name);
+		Part->RegisterComponent();
+		return Part;
+	};
+
+	{
+		FFixture F;
+		AddVisual(F.Helmet, true)->HiddenBodyComponents.Add(HairName);
+		AddVisual(F.Vest, true);
+		F.Body->GetEquipmentVisualComponent()->SetCatalogOverride(F.Catalog);
+		USceneComponent* Hair = AddBodyPart(F.Body, TEXT("Hair"));
+		USceneComponent* Eyebrows = AddBodyPart(F.Body, TEXT("Eyebrows"));
+
+		F.Equip(F.Add(VestId), 3);
+		TestTrue(TEXT("A wearable that lists nothing hides nothing"), Hair->GetVisibleFlag());
+
+		F.Equip(F.Add(HelmetId), 2);
+		TestFalse(TEXT("Helmet hides the part it lists"), Hair->GetVisibleFlag());
+		TestTrue(TEXT("Helmet keeps parts it does not list"), Eyebrows->GetVisibleFlag());
+		F.Add(CargoId);
+		TestFalse(TEXT("Unrelated inventory changes keep it hidden"), Hair->GetVisibleFlag());
+
+		F.Inventory->ServerExecuteCommand(F.FromEquipment(EPDInventoryCommandType::Unequip, 2));
+		TestTrue(TEXT("Taking the helmet off shows the part again"), Hair->GetVisibleFlag());
+
+		// 다른 이유로 꺼져 있던 컴포넌트는 벗어도 켜지 않는다.
+		Hair->SetVisibility(false);
+		F.Equip(F.Add(HelmetId), 2);
+		F.Inventory->ServerExecuteCommand(F.FromEquipment(EPDInventoryCommandType::Unequip, 2));
+		TestFalse(TEXT("A part hidden for another reason stays hidden"), Hair->GetVisibleFlag());
+	}
+	{
+		// 두 장비가 같은 곳을 가리면 하나를 벗어도 꺼진 채다.
+		FFixture F;
+		AddVisual(F.Helmet, true)->HiddenBodyComponents.Add(HairName);
+		AddVisual(F.Vest, true)->HiddenBodyComponents.Add(HairName);
+		F.Body->GetEquipmentVisualComponent()->SetCatalogOverride(F.Catalog);
+		USceneComponent* Hair = AddBodyPart(F.Body, TEXT("Hair"));
+		F.Equip(F.Add(HelmetId), 2);
+		F.Equip(F.Add(VestId), 3);
+		F.Inventory->ServerExecuteCommand(F.FromEquipment(EPDInventoryCommandType::Unequip, 2));
+		TestFalse(TEXT("The other wearable still hides the part"), Hair->GetVisibleFlag());
+		F.Inventory->ServerExecuteCommand(F.FromEquipment(EPDInventoryCommandType::Unequip, 3));
+		TestTrue(TEXT("Taking both off shows the part again"), Hair->GetVisibleFlag());
+	}
+	{
+		// 메시가 없으면(불러오는 중이거나 실패) 가리지 않는다.
+		FFixture F;
+		UPDItemEquipmentVisualTrait* NoMesh = AddVisual(F.Helmet, true);
+		NoMesh->HiddenBodyComponents.Add(HairName);
+		NoMesh->SkeletalMesh = TSoftObjectPtr<USkeletalMesh>(FSoftObjectPath(NotAMeshPath));
+		UPDEquipmentVisualComponent* Visuals = F.Body->GetEquipmentVisualComponent();
+		Visuals->SetCatalogOverride(F.Catalog);
+		USceneComponent* Hair = AddBodyPart(F.Body, TEXT("Hair"));
+		AddExpectedMessagePlain(TEXT("불러오지 못했습니다"), ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 1);
+		F.Equip(F.Add(HelmetId), 2);
+		TestNull(TEXT("No mesh was attached"), Visuals->GetVisualMesh(2));
+		TestTrue(TEXT("Without a mesh the part stays visible"), Hair->GetVisibleFlag());
+	}
+	{
+		// 같은 플레이어가 새 몸을 받으면 새 몸도 처음부터 가린다.
+		FFixture F;
+		AddVisual(F.Helmet, true)->HiddenBodyComponents.Add(HairName);
+		F.Body->GetEquipmentVisualComponent()->SetCatalogOverride(F.Catalog);
+		F.Equip(F.Add(HelmetId), 2);
+		ATPSCharacterBase* NewBody = F.World->SpawnActor<ATPSCharacterBase>(FVector(500, 0, 0), FRotator::ZeroRotator);
+		USceneComponent* NewHair = AddBodyPart(NewBody, TEXT("Hair"));
+		APDPlayerState* Player = Cast<APDPlayerState>(F.Inventory->GetOwner());
+		F.Body->SetPlayerState(nullptr);
+		NewBody->SetPlayerState(Player);
+		NewBody->GetEquipmentVisualComponent()->SetCatalogOverride(F.Catalog);
+		NewBody->InitializeAbilitySystem(Player->GetPDAbilitySystemComponent(), Player);
+		TestNotNull(TEXT("New body wears the helmet"), NewBody->GetEquipmentVisualComponent()->GetVisualMesh(2));
+		TestFalse(TEXT("New body hides the part"), NewHair->GetVisibleFlag());
+	}
+	{
+		// 시체는 헬멧이 남아 있는 동안 가리고, 루팅으로 꺼내면 되돌린다.
+		FFixture F;
+		AddVisual(F.Helmet, true)->HiddenBodyComponents.Add(HairName);
+		UPDCorpseLootComponent* Corpse = F.Body->GetCorpseLootComponent();
+		F.Body->GetEquipmentVisualComponent()->SetCatalogOverride(F.Catalog);
+		Corpse->SetCatalogOverride(F.Catalog);
+		USceneComponent* Hair = AddBodyPart(F.Body, TEXT("Hair"));
+		F.Equip(F.Add(HelmetId), 2);
+		F.Body->ReleaseBelongingsOnDeath();
+		TestFalse(TEXT("Corpse wearing the helmet keeps the part hidden"), Hair->GetVisibleFlag());
+
+		int32 HelmetSlot = INDEX_NONE;
+		for (const FPDItemContainerEntry& Entry : Corpse->GetEntries())
+		{
+			if (Entry.Item.ItemId == FGameplayTag(HelmetId))
+			{
+				HelmetSlot = Entry.SlotIndex;
+			}
+		}
+		if (!TestNotEqual(TEXT("Helmet is in the corpse"), HelmetSlot, int32(INDEX_NONE))) return false;
+		FPDItemContainer Looted = Corpse->GetContainer();
+		FPDItemInstance Removed;
+		Looted.TryRemove(HelmetSlot, 1, Removed);
+		Corpse->ServerCommitContainer(MoveTemp(Looted));
+		TestTrue(TEXT("Looting the helmet shows the part again"), Hair->GetVisibleFlag());
+	}
 	return true;
 }
 #endif

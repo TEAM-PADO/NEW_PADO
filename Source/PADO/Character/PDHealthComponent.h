@@ -8,10 +8,12 @@
 #include "GameplayTagContainer.h"
 #include "PADO/Character/Enum/PDLifeState.h"
 #include "PADO/Interaction/Interface/PDInteractable.h"
+#include "Templates/SubclassOf.h"
 #include "PDHealthComponent.generated.h"
 
 class APDCharacterBase;
 class UAbilitySystemComponent;
+class UCameraShakeBase;
 class UPDHealthAttributeSet;
 class UPDGA_Revive;
 class USkeletalMeshComponent;
@@ -132,6 +134,17 @@ protected:
     UPROPERTY(EditDefaultsOnly, Category = "PD|Health", meta = (ClampMin = "1.0", Units = "cm"))
     float ReviveReach = 200.0f;
 
+    /** 공격이 흔들림 세기를 정한 피해를 맞았을 때 맞은 사람의 화면에 재생할 셰이크다. */
+    UPROPERTY(EditDefaultsOnly, Category = "PD|Health")
+    TSubclassOf<UCameraShakeBase> DamageCameraShake;
+
+    /** 캠프에서 마지막 피격 뒤 회복을 시작하기까지 기다리는 시간이다. 맞을 때마다 처음부터 다시 센다. */
+    UPROPERTY(EditDefaultsOnly, Category = "PD|Health|Camp", meta = (ClampMin = "0.0", Units = "s"))
+    float CampRecoveryDelay = 3.0f;
+    /** 캠프 회복 속도다. 초당 최대 체력에 곱하는 비율이다(0.25 = 초당 25%). */
+    UPROPERTY(EditDefaultsOnly, Category = "PD|Health|Camp", meta = (ClampMin = "0.01"))
+    float CampRecoveryMaxHealthPerSecond = 0.25f;
+
 private:
     friend class UPDGA_Revive;
     bool BeginBeingRevived(APDCharacterBase* Source);
@@ -139,7 +152,15 @@ private:
     void StartDownedDrain();
     float GetServerTime() const;
     void HandleDamaged(const FPDDamageEvent& Event);
+    /**
+     * 맞은 사람의 화면에 알린다. 서버가 프레임당 한 번 부르고, 같은 프레임에 더 강한 흔들림이 오면 다시 부른다.
+     * ShakeScale은 공격이 정한 카메라 흔들림 세기이고, 0이면 흔들지 않는다.
+     */
+    UFUNCTION(Client, Unreliable)
+    void ClientNotifyDamageTaken(float ShakeScale);
     void HandleDownedExpired();
+    void RestartCampRecovery();
+    void TickCampRecovery();
     void SetLifeState(EPDLifeState NewState, AActor* Instigator, AActor* EffectCauser);
     void ApplyLifeState();
     void ApplyStateTags();
@@ -162,6 +183,11 @@ private:
     TWeakObjectPtr<UAbilitySystemComponent> TaggedAbilitySystem;
     FGameplayTagContainer AppliedStateTags;
     FTimerHandle DownedTimerHandle;
+    FTimerHandle CampRecoveryTimerHandle;
+    /** 피격 알림을 마지막으로 보낸 프레임이다. 샷건 펠릿처럼 한 프레임에 여러 번 맞아도 한 번만 보낸다. */
+    uint64 LastDamageNoticeFrame = MAX_uint64;
+    /** LastDamageNoticeFrame에 보낸 카메라 흔들림 세기다. */
+    float LastNoticeShakeScale = 0.0f;
     bool bRagdollStarted = false;
     bool bEndingPlay = false;
 };

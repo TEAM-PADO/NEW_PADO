@@ -77,6 +77,8 @@ struct PADO_API FPDFireShotTraceStruct
 	TArray<FPDFireShotHitStruct> Hits;
 
 	void SetShotResult(const FHitResult& ShotResult);
+
+	/** 이 선이 멈춘 곳의 결과다. 대상에 맞아 멈췄으면 그 대상이 함께 실리고, 벽 등에 막혔으면 Actor가 없다. */
 	FHitResult MakeShotResult() const;
 };
 
@@ -98,6 +100,14 @@ struct PADO_API FPDFireShotStruct
 	 */
 	UPROPERTY()
 	int32 ShotIndex = 0;
+
+	/**
+	 * 이 발의 관통력이다. 연출이 방어구 막힘을 판정할 때만 쓴다. 장전 탄종은 소유자에게만
+	 * 복제되므로 관찰자는 이 값으로 받는다. 서버는 피해에 이 값을 쓰지 않고 자기 탄창에서
+	 * 구하며, 관찰자에게 보낼 때 서버 값으로 덮어쓴다.
+	 */
+	UPROPERTY()
+	int32 ArmorPenetration = 0;
 
 	/** 이 발의 판정 선이다. 산탄 수(PelletsPerShot)만큼 있다. */
 	UPROPERTY()

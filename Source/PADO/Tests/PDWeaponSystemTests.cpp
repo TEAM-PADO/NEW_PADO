@@ -1,7 +1,16 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
+#include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
+#include "Animation/AnimSingleNodeInstance.h"
+#include "PADO/Item/Fragment/PDPlayItemMeshAnimationFragment.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Engine/SkeletalMesh.h"
+#include "PADO/AbilitySystem/Fragment/PDApplyMontageHitLagFragment.h"
+#include "PADO/Character/PDHealthComponent.h"
+#include "PADO/Item/Animation/PDAnimNotify_DrawComplete.h"
 #include "PADO/Item/Animation/PDAnimNotify_ReloadComplete.h"
+#include "PADO/Item/Trait/PDItemDrawTrait.h"
 #include "PADO/Character/PDRecoilComponent.h"
 #include "PADO/Item/Trait/PDItemRecoilTrait.h"
 #include "Misc/AutomationTest.h"
@@ -54,6 +63,7 @@
 #include "PADO/Core/PDCollisionChannels.h"
 #include "TPSCharacterBase.h"
 #include "PADO/Tests/PDCharacterTestUtils.h"
+#include "PADO/Tests/PDImpactCueTestTypes.h"
 #include "PADO/Tests/PDTestWorldUtils.h"
 #include "PADO/Interaction/Component/PDInteractionComponent.h"
 #include "PADO/Item/Component/PDHeldItemComponent.h"
@@ -760,7 +770,8 @@ bool FPDGameplayCueTagTest::RunTest(const FString& Parameters)
 		TEXT("GameplayCue.Weapon.AssaultRifle.Tracer"),
 		TEXT("GameplayCue.Weapon.SniperRifle.Fire"),
 		TEXT("GameplayCue.Weapon.SniperRifle.Tracer"),
-		TEXT("GameplayCue.Weapon.Impact.Default")
+		TEXT("GameplayCue.Weapon.Impact.Default"),
+		TEXT("GameplayCue.Weapon.Impact.Blocked")
 	};
 
 	for (const TCHAR* CueName : WeaponCueNames)
@@ -1466,10 +1477,11 @@ bool FPDTracerCueTest::RunTest(const FString& Parameters)
 
 		// 판정 시작점을 총구와 다르게 둔다. 출발점은 판정이 아니라 이 화면의
 		// 총구여야 한다.
-		auto MakeShotCue = [Shooter, Weapon](const FVector& StopPoint, bool bBlocked)
+		auto MakeShotCue = [Shooter, Weapon](const FVector& StopPoint, bool bBlocked, AActor* StoppedOn = nullptr)
 		{
 			FHitResult Shot(FVector(0.0f, 0.0f, 160.0f), FVector(3000.0f, 0.0f, 100.0f));
 			Shot.bBlockingHit = bBlocked;
+			Shot.HitObjectHandle = FActorInstanceHandle(StoppedOn);
 			Shot.Location = StopPoint;
 			Shot.ImpactPoint = StopPoint;
 			Shot.Normal = FVector(-1.0f, 0.0f, 0.0f);
@@ -1518,6 +1530,16 @@ bool FPDTracerCueTest::RunTest(const FString& Parameters)
 			Notify->OnExecute(Shooter, MakeShotCue(FVector(3000.0f, 0.0f, 100.0f), false)));
 		AdvanceTestWorld(TestWorld, 1.0f);
 		TestEqual(TEXT("빗나간 탄은 탄착을 남기지 않는다."),
+			FindComponents(ImpactSystem).Num(), 1);
+
+		// 대상에 맞아 멈춘 탄의 탄착은 대상 쪽 Cue가 맡는다. 트레이서만 날린다.
+		const int32 TracersBeforeTargetHit = FindComponents(TracerSystem).Num();
+		TestTrue(TEXT("대상에 맞은 탄의 Cue를 처리한다."),
+			Notify->OnExecute(Shooter, MakeShotCue(WallPoint, true, Weapon)));
+		TestEqual(TEXT("대상에 맞은 탄도 트레이서는 날린다."),
+			FindComponents(TracerSystem).Num(), TracersBeforeTargetHit + 1);
+		AdvanceTestWorld(TestWorld, 1.0f);
+		TestEqual(TEXT("대상에 맞은 탄은 트레이서 탄착을 내지 않는다."),
 			FindComponents(ImpactSystem).Num(), 1);
 	}
 
@@ -3173,6 +3195,119 @@ bool FPDHeadshotServerDamageTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDImpactCueSelectionTest,
+	"PADO.Item.Weapon.FireAction.ImpactCueSelection",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDImpactCueSelectionTest::RunTest(const FString& Parameters)
+{
+	const FGameplayTag DefaultCue =
+		FGameplayTag::RequestGameplayTag(TEXT("GameplayCue.Weapon.Impact.Default"), false);
+	const FGameplayTag BlockedCue =
+		FGameplayTag::RequestGameplayTag(TEXT("GameplayCue.Weapon.Impact.Blocked"), false);
+	UPDExecuteGameplayCueFragment* Cue = NewObject<UPDExecuteGameplayCueFragment>(GetTransientPackage());
+	Cue->CueTag = DefaultCue;
+
+	FPDActionExecutionContext Context;
+	TestTrue(TEXT("막히지 않은 명중은 기본 Cue다."), Cue->ResolveCueTag(Context) == DefaultCue);
+	Context.bArmorBlocked = true;
+	TestTrue(TEXT("막힘 Cue가 없으면 막혀도 기본 Cue다."), Cue->ResolveCueTag(Context) == DefaultCue);
+	Cue->BlockedCueTag = BlockedCue;
+	TestTrue(TEXT("막힌 명중은 막힘 Cue다."), Cue->ResolveCueTag(Context) == BlockedCue);
+	Context.bArmorBlocked = false;
+	TestTrue(TEXT("막힘 Cue가 있어도 막히지 않으면 기본 Cue다."), Cue->ResolveCueTag(Context) == DefaultCue);
+
+	FString Error;
+	TestTrue(TEXT("막힘 Cue 설정은 유효하다."), Cue->Validate(Error));
+	Cue->BlockedCueTag = TAG_PD_Damage_Part_Head;
+	TestFalse(TEXT("GameplayCue가 아닌 막힘 태그는 거부한다."), Cue->Validate(Error));
+
+	Cue->BlockedCueTag = BlockedCue;
+	Cue->bAttachToSourceItem = true;
+	TestTrue(TEXT("아이템에 붙이는 Cue 설정은 유효하다."), Cue->Validate(Error));
+	Cue->ItemSocketName = TEXT("Muzzle");
+	TestFalse(TEXT("소켓은 Cue Notify가 정하므로 ItemSocketName과 함께 쓰지 못한다."), Cue->Validate(Error));
+	Cue->ItemSocketName = NAME_None;
+	Cue->bPlayAtShotEnd = true;
+	TestFalse(TEXT("이번 발이 멈춘 곳에서 재생하는 Cue는 아이템에 붙이지 못한다."), Cue->Validate(Error));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDImpactArmorOutcomeTest,
+	"PADO.Item.Weapon.FireAction.ImpactArmorOutcome",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDImpactArmorOutcomeTest::RunTest(const FString& Parameters)
+{
+	using namespace PDFireActionTests;
+	UPDImpactRecordTestFragment* Record = nullptr;
+	FFireRig Rig;
+	if (!TestTrue(TEXT("연출 문맥을 기록하는 무기를 준비한다."), Rig.SetUp([&Record](UObject* Outer)
+	{
+		UPDItemDefinition* Weapon = MakeFireItemDefinition(Outer, 12, EPDFireMode::SemiAutomatic, 0.2f);
+		Record = NewObject<UPDImpactRecordTestFragment>(Weapon->UseAction);
+		FPDActionHookStruct Hook;
+		Hook.HookTag = TAG_PD_ActionHook_OnExecute;
+		Hook.Fragments.Add(Record);
+		Weapon->UseAction->ActionHooks.Add(MoveTemp(Hook));
+		return Weapon;
+	})))
+	{
+		Rig.TearDown();
+		return false;
+	}
+
+	ATPSCharacterBase* Target = PDCharacterTestUtils::SpawnPlayerCharacter(Rig.World, FVector(300.0f, 0.0f, 0.0f));
+	if (!TestNotNull(TEXT("대상을 만든다."), Target))
+	{
+		Rig.TearDown();
+		return false;
+	}
+	UAbilitySystemComponent& TargetSystem = *Target->GetAbilitySystemComponent();
+
+	// 관찰자처럼 발 묶음만으로 연출한다. 관통력은 발에 실린 값이다.
+	auto PresentIsBlocked = [&](FName Bone, int32 Penetration)
+	{
+		FPDFireShotBatchStruct Batch = Rig.MakeBatch(1, 1, Target);
+		Batch.Shots[0].ArmorPenetration = Penetration;
+		Batch.Shots[0].Traces[0].Hits[0].BoneName = Bone;
+		Record->BlockedResults.Reset();
+		UPDGA_FireAction::PresentShotBatch(Rig.Holder->GetPDAbilitySystemComponent(), Batch);
+		TestEqual(TEXT("명중마다 대상 연출이 한 번 돈다."), Record->BlockedResults.Num(), 1);
+		return Record->BlockedResults.Num() == 1 && Record->BlockedResults[0];
+	};
+
+	const FName Head(TEXT("head"));
+	const FName Spine(TEXT("spine_03"));
+	TestFalse(TEXT("방어구가 없으면 막히지 않는다."), PresentIsBlocked(Spine, 0));
+
+	// 헬멧 1단계, 조끼 2단계다.
+	TargetSystem.SetNumericAttributeBase(UPDCombatAttributeSet::GetHeadArmorGradeAttribute(), 1.0f);
+	TargetSystem.SetNumericAttributeBase(UPDCombatAttributeSet::GetBodyArmorGradeAttribute(), 2.0f);
+	TestTrue(TEXT("몸통은 조끼 등급에 막힌다."), PresentIsBlocked(Spine, 0));
+	TestTrue(TEXT("관통력이 조끼 등급보다 낮으면 막힌다."), PresentIsBlocked(Spine, 1));
+	TestFalse(TEXT("관통력이 조끼 등급과 같으면 관통이다."), PresentIsBlocked(Spine, 2));
+	TestTrue(TEXT("머리는 헬멧 등급에 막힌다."), PresentIsBlocked(Head, 0));
+	TestFalse(TEXT("관통력이 헬멧 등급과 같으면 머리는 관통이다."), PresentIsBlocked(Head, 1));
+
+	// 끝점의 대상 유무가 트레이서 탄착을 가른다.
+	FHitResult TargetStop(Target, nullptr, FVector(300.0f, 0.0f, 100.0f), FVector::BackwardVector);
+	TargetStop.bBlockingHit = true;
+	FPDFireShotTraceStruct StoppedOnTarget;
+	StoppedOnTarget.SetShotResult(TargetStop);
+	StoppedOnTarget.Hits.Add(FPDFireShotHitStruct::Make(Target, &TargetStop));
+	TestTrue(TEXT("대상에 맞아 멈춘 탄은 그 대상을 싣는다."), StoppedOnTarget.MakeShotResult().GetActor() == Target);
+	FPDFireShotTraceStruct PassedToWall = StoppedOnTarget;
+	PassedToWall.ShotEnd = FVector(900.0f, 0.0f, 100.0f);
+	TestNull(TEXT("대상을 지나 벽에 멈춘 탄은 대상을 싣지 않는다."), PassedToWall.MakeShotResult().GetActor());
+	FPDFireShotTraceStruct WallOnly = PassedToWall;
+	WallOnly.Hits.Reset();
+	TestNull(TEXT("벽에 멈춘 탄은 대상이 없다."), WallOnly.MakeShotResult().GetActor());
+
+	Rig.TearDown();
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDArmorServerDamageTest,
 	"PADO.Item.Weapon.Armor.ServerDamage",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -3902,6 +4037,480 @@ bool FPDFireActionPelletValidationTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("단발 행동은 OnExecuteStart에서 이번 발 결과를 쓴다."), Single->ValidateWithActionContract(Error));
 	Single->ActionHooks[0].HookTag = TAG_PD_ActionHook_OnTrace;
 	TestFalse(TEXT("OnTrace는 Fire Action에만 있다."), Single->ValidateWithActionContract(Error));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDFireActionShotMontageTest,
+	"PADO.Item.Weapon.FireAction.ShotMontage",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDFireActionShotMontageTest::RunTest(const FString& Parameters)
+{
+	using namespace PDFireActionTests;
+	// 샘플 마네킹 메시와 같은 스켈레톤의 몽타주다. 재생되는지만 본다.
+	USkeletalMesh* MannequinMesh = LoadObject<USkeletalMesh>(nullptr,
+		TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple.SKM_Manny_Simple"));
+	UAnimMontage* Montage = LoadObject<UAnimMontage>(nullptr,
+		TEXT("/Game/Characters/Mannequins/Anims/Pistol/MM_Pistol_Fire_Montage.MM_Pistol_Fire_Montage"));
+	if (!TestNotNull(TEXT("마네킹 메시를 불러온다."), MannequinMesh) ||
+		!TestNotNull(TEXT("발사 몽타주를 불러온다."), Montage))
+	{
+		return false;
+	}
+
+	UPDItemDefinition* Definition = nullptr;
+	FFireRig Rig;
+	if (!TestTrue(TEXT("단발 총을 든다."), Rig.SetUp([&Definition](UObject* Outer)
+		{
+			Definition = MakeFireItemDefinition(Outer, 30, EPDFireMode::SemiAutomatic, 0.1f);
+			return Definition;
+		})))
+	{
+		Rig.TearDown();
+		return false;
+	}
+
+	UPDFireActionDefinition* Action = Cast<UPDFireActionDefinition>(Definition->UseAction.Get());
+	USkeletalMeshComponent* Body = Rig.Holder->GetMesh();
+	Body->SetSkeletalMesh(MannequinMesh);
+	Body->SetAnimInstanceClass(UAnimInstance::StaticClass());
+	UAnimInstance* Anim = Body->GetAnimInstance();
+	if (!TestNotNull(TEXT("Fire Action 정의가 있다."), Action) ||
+		!TestNotNull(TEXT("든 사람 메시에 애니메이션 인스턴스가 있다."), Anim))
+	{
+		Rig.TearDown();
+		return false;
+	}
+
+	// 칸이 비어 있으면 지금처럼 발만 나가고 아무것도 재생하지 않는다.
+	Rig.HeldItems->PressHeldItemUse();
+	Rig.HeldItems->ReleaseHeldItemUse();
+	TestEqual(TEXT("빈 칸으로도 발은 나간다."), Rig.ShotCount, 1);
+	TestFalse(TEXT("사용 몽타주가 비어 있으면 재생하지 않는다."), Anim->IsAnyMontagePlaying());
+
+	// 관찰자는 발 묶음을 받아 같은 연출 함수로 재생한다.
+	Action->ActionMontage.Montage = Montage;
+	UPDGA_FireAction::PresentShotBatch(
+		Rig.Holder->GetAbilitySystemComponent(),
+		Rig.MakeBatch(2, 1, nullptr));
+	TestTrue(TEXT("관찰자 경로는 발마다 사용 몽타주를 재생한다."), Anim->Montage_IsPlaying(Montage));
+
+	// 쏜 머신은 서버를 기다리지 않고 쏜 순간 재생한다. 새 인스턴스로 앞의 재생을 지운다.
+	Body->SetAnimInstanceClass(nullptr);
+	Body->SetAnimInstanceClass(UAnimInstance::StaticClass());
+	Anim = Body->GetAnimInstance();
+	if (!TestNotNull(TEXT("새 애니메이션 인스턴스가 있다."), Anim))
+	{
+		Rig.TearDown();
+		return false;
+	}
+	TestFalse(TEXT("새 인스턴스는 아무것도 재생하지 않는다."), Anim->IsAnyMontagePlaying());
+	AdvanceFrames(Rig.World, Frame60, 12);
+	Rig.HeldItems->PressHeldItemUse();
+	Rig.HeldItems->ReleaseHeldItemUse();
+	TestEqual(TEXT("발 간격이 지나 두 번째 발이 나간다."), Rig.ShotCount, 2);
+	TestTrue(TEXT("쏜 머신은 발마다 사용 몽타주를 재생한다."), Anim->Montage_IsPlaying(Montage));
+	Rig.TearDown();
+
+	// 발마다 연출로만 재생하므로 역경직이 늦출 Action Montage 태스크가 없다.
+	UPDFireActionDefinition* Checked = NewObject<UPDFireActionDefinition>();
+	Checked->ActionTargeting = NewObject<UPDAimLineTraceTargeting>(Checked);
+	Checked->ActionMontage.Montage = Montage;
+	FString Error;
+	TestTrue(TEXT("총에도 사용 몽타주를 넣을 수 있다."), Checked->ValidateWithActionContract(Error));
+	FPDActionHookStruct HitLagHook;
+	HitLagHook.HookTag = TAG_PD_ActionHook_OnFirstHit;
+	HitLagHook.Fragments.Add(NewObject<UPDApplyMontageHitLagFragment>(Checked));
+	Checked->ActionHooks.Add(MoveTemp(HitLagHook));
+	TestFalse(TEXT("총은 역경직을 쓸 수 없다."), Checked->ValidateWithActionContract(Error));
+	TestTrue(TEXT("거절 이유는 발마다 재생하는 사용 몽타주다."), Error.Contains(TEXT("Fire Action은 사용 몽타주")));
+	return true;
+}
+
+namespace PDItemDrawTests
+{
+	/** 이 시각에 Draw Complete 노티파이를 찍은 꺼내기 Trait을 넣는다. 준비 시각만 쓰므로 재생은 하지 않는다. */
+	UPDItemDrawTrait* AddDrawTrait(UPDItemDefinition& Definition, float ReadyTime)
+	{
+		UPDItemDrawTrait* Trait = NewObject<UPDItemDrawTrait>(&Definition);
+		UAnimMontage* Montage = NewObject<UAnimMontage>(Trait);
+		FAnimNotifyEvent& Ready = Montage->Notifies.AddDefaulted_GetRef();
+		Ready.Notify = NewObject<UPDAnimNotify_DrawComplete>(Montage);
+		Ready.SetTime(ReadyTime);
+		Trait->DrawMontage = Montage;
+		Definition.Traits.Add(Trait);
+		return Trait;
+	}
+
+	/** 다른 액터에서 복제되는 아이템 상태가 아직 안 온 클라이언트를 흉내 낸다. */
+	void SetItemState(APDWorldItemActor& Item, EPDWorldItemState State)
+	{
+		FStructProperty* Property = FindFProperty<FStructProperty>(APDWorldItemActor::StaticClass(), TEXT("RuntimeState"));
+		Property->ContainerPtrToValuePtr<FPDWorldItemRuntimeState>(&Item)->State = State;
+	}
+
+	/** 늦게 받은 클라이언트처럼 꺼내기 시각을 받고 RepNotify를 부른다. */
+	void ReceiveDraw(UPDHeldItemComponent& Hand, float StartServerTime, float ReadyServerTime)
+	{
+		FStructProperty* Property = FindFProperty<FStructProperty>(UPDHeldItemComponent::StaticClass(), TEXT("HeldItemDraw"));
+		FPDHeldItemDrawStruct* Draw = Property->ContainerPtrToValuePtr<FPDHeldItemDrawStruct>(&Hand);
+		Draw->StartServerTime = StartServerTime;
+		Draw->ReadyServerTime = ReadyServerTime;
+		Hand.ProcessEvent(Hand.FindFunctionChecked(TEXT("OnRep_HeldItemDraw")), nullptr);
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDItemDrawReadyTimeTest,
+	"PADO.Item.Draw.ReadyTime",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDItemDrawReadyTimeTest::RunTest(const FString& Parameters)
+{
+	UPDItemDefinition* Definition = NewObject<UPDItemDefinition>();
+	const UPDItemDrawTrait* Marked = PDItemDrawTests::AddDrawTrait(*Definition, 0.3f);
+	TestEqual(TEXT("노티파이가 있으면 그 시각에 준비된다."), Marked->GetReadyTime(), 0.3f, 0.001f);
+
+	UPDItemDrawTrait* Empty = NewObject<UPDItemDrawTrait>();
+	TestEqual(TEXT("몽타주가 없으면 바로 준비된다."), Empty->GetReadyTime(), 0.0f);
+
+	UAnimMontage* Unmarked = LoadObject<UAnimMontage>(nullptr,
+		TEXT("/Game/Characters/Mannequins/Anims/Pistol/MM_Pistol_Fire_Montage.MM_Pistol_Fire_Montage"));
+	if (TestNotNull(TEXT("노티파이 없는 몽타주를 불러온다."), Unmarked))
+	{
+		Empty->DrawMontage = Unmarked;
+		TestEqual(TEXT("노티파이가 없으면 몽타주 끝에 준비된다."), Empty->GetReadyTime(), Unmarked->GetPlayLength(), 0.001f);
+	}
+
+	// 재장전도 같은 계산을 쓴다. 꺼내기 노티파이는 충전 시각이 아니다.
+	UPDItemMagazineTrait* Magazine = NewObject<UPDItemMagazineTrait>();
+	Magazine->ReloadMontage = NewObject<UAnimMontage>(Magazine);
+	FAnimNotifyEvent& DrawMark = Magazine->ReloadMontage->Notifies.AddDefaulted_GetRef();
+	DrawMark.Notify = NewObject<UPDAnimNotify_DrawComplete>(Magazine->ReloadMontage);
+	DrawMark.SetTime(0.4f);
+	FAnimNotifyEvent& Complete = Magazine->ReloadMontage->Notifies.AddDefaulted_GetRef();
+	Complete.Notify = NewObject<UPDAnimNotify_ReloadComplete>(Magazine->ReloadMontage);
+	Complete.SetTime(1.5f);
+	TestEqual(TEXT("재장전 충전은 Reload Complete 시각이다."), Magazine->GetReloadCompleteTime(), 1.5f, 0.001f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDItemDrawFireTest,
+	"PADO.Item.Draw.FireBlockedUntilReady",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDItemDrawFireTest::RunTest(const FString& Parameters)
+{
+	using namespace PDFireActionTests;
+	FFireRig Rig;
+	if (!TestTrue(TEXT("0.5초 꺼내기가 있는 연사 총을 든다."), Rig.SetUp([](UObject* Outer)
+		{
+			UPDItemDefinition* Definition = MakeFireItemDefinition(Outer, 30, EPDFireMode::Automatic, 0.1f);
+			PDItemDrawTests::AddDrawTrait(*Definition, 0.5f);
+			return Definition;
+		})))
+	{
+		Rig.TearDown();
+		return false;
+	}
+
+	TestFalse(TEXT("든 순간은 꺼내는 중이다."), Rig.HeldItems->IsReadyToUse(Rig.Weapon));
+	Rig.HeldItems->PressHeldItemUse();
+	TestEqual(TEXT("꺼내는 중에 누르면 쏘지 않는다."), Rig.ShotCount, 0);
+	AdvanceFrames(Rig.World, Frame60, 18);
+	TestEqual(TEXT("꺼내는 동안은 누르고 있어도 쏘지 않는다."), Rig.ShotCount, 0);
+	TestEqual(TEXT("꺼내는 동안 탄약이 줄지 않는다."), Rig.Magazine->GetCurrentMagazineAmmo(), 30);
+	AdvanceFrames(Rig.World, Frame60, 15);
+	TestTrue(TEXT("꺼내기가 끝나면 쓸 수 있다."), Rig.HeldItems->IsReadyToUse(Rig.Weapon));
+	TestTrue(TEXT("누르고 있던 연사는 꺼내기가 끝나면 이어서 쏜다."), Rig.ShotCount > 0);
+	Rig.HeldItems->ReleaseHeldItemUse();
+
+	// 아이템 상태는 손과 다른 액터에서 복제된다. 손이 먼저 와도 아이템이 Held가 아니면 준비 전이다.
+	PDItemDrawTests::SetItemState(*Rig.Weapon, EPDWorldItemState::World);
+	TestFalse(TEXT("아이템 상태가 아직 Held가 아니면 준비 전이다."), Rig.HeldItems->IsReadyToUse(Rig.Weapon));
+	PDItemDrawTests::SetItemState(*Rig.Weapon, EPDWorldItemState::Held);
+	TestTrue(TEXT("아이템 상태가 오면 준비된다."), Rig.HeldItems->IsReadyToUse(Rig.Weapon));
+	Rig.TearDown();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDItemDrawUseTest,
+	"PADO.Item.Draw.UseBlockedUntilReady",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDItemDrawUseTest::RunTest(const FString& Parameters)
+{
+	using namespace PDFireActionTests;
+	FFireRig Rig;
+	if (!TestTrue(TEXT("0.5초 꺼내기가 있는 단발 사용 아이템을 든다."), Rig.SetUp([](UObject* Outer)
+		{
+			UPDItemDefinition* Definition = PDWeaponSystemTests::MakeMagazineItemDefinition(Outer, 5, false);
+			PDItemDrawTests::AddDrawTrait(*Definition, 0.5f);
+			return Definition;
+		})))
+	{
+		Rig.TearDown();
+		return false;
+	}
+
+	// 활성화가 곧 사용인 행동은 꺼내는 동안 시작하지 않는다.
+	Rig.HeldItems->PressHeldItemUse();
+	Rig.HeldItems->ReleaseHeldItemUse();
+	TestEqual(TEXT("꺼내는 동안 단발 사용은 시작하지 않는다."), Rig.ShotCount, 0);
+	TestEqual(TEXT("꺼내는 동안 탄약이 줄지 않는다."), Rig.Magazine->GetCurrentMagazineAmmo(), 5);
+	AdvanceFrames(Rig.World, Frame60, 36);
+	Rig.HeldItems->PressHeldItemUse();
+	Rig.HeldItems->ReleaseHeldItemUse();
+	TestEqual(TEXT("꺼내기 뒤에는 사용한다."), Rig.ShotCount, 1);
+	TestEqual(TEXT("사용하면 탄약이 준다."), Rig.Magazine->GetCurrentMagazineAmmo(), 4);
+	Rig.TearDown();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDItemDrawReloadTest,
+	"PADO.Item.Draw.ReloadBlockedUntilReady",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDItemDrawReloadTest::RunTest(const FString& Parameters)
+{
+	using namespace PDFireActionTests;
+	// 손 재장전은 아이템 인터페이스(Execute_, ProcessEvent)를 지난다. 액터 초기화를 안 한 World에서는
+	// AActor::ProcessEvent가 호출을 건너뛰므로 실제 게임처럼 초기화한 World를 쓴다.
+	FWorldContext* WorldContext = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(WorldContext);
+	ATPSCharacterBase* Holder = World ? PDCharacterTestUtils::SpawnPlayerCharacter(World) : nullptr;
+	UPDItemDefinition* Definition = MakeFireItemDefinition(GetTransientPackage(), 30, EPDFireMode::Automatic, 0.1f);
+	PDItemDrawTests::AddDrawTrait(*Definition, 0.5f);
+	APDWorldItemActor* Gun = World ? World->SpawnActor<APDWorldItemActor>() : nullptr;
+	if (!TestNotNull(TEXT("든 사람을 만든다."), Holder) || !TestTrue(TEXT("손 소켓을 구성한다."), ConfigureHolderSocket(Holder)) ||
+		!TestNotNull(TEXT("총을 만든다."), Gun) || !TestTrue(TEXT("총을 초기화한다."), Gun->InitializeItem(Definition)))
+	{
+		DestroyTestWorld(World);
+		return false;
+	}
+	Gun->DispatchBeginPlay();
+
+	// 재장전할 탄이 비어 있게 3발로 든다.
+	UPDWeaponMagazineComponent* Magazine = Gun->GetMagazineComponent();
+	UPDHeldItemComponent* Hand = Holder->GetHeldItemComponent();
+	TestTrue(TEXT("탄창을 3발로 둔다."), Magazine->InitializeMagazineWithAmmo(3, FGameplayTag()));
+	TestTrue(TEXT("0.5초 꺼내기가 있는 총을 든다."), Hand->TryPickUp(Gun));
+	TestFalse(TEXT("꺼내는 동안 재장전하지 않는다."), Hand->TryReloadHeldItem());
+	TestEqual(TEXT("재장전이 시작되지 않아 탄약이 그대로다."), Magazine->GetCurrentMagazineAmmo(), 3);
+	AdvanceFrames(World, Frame60, 36);
+	TestTrue(TEXT("꺼내기 뒤에는 재장전한다."), Hand->TryReloadHeldItem());
+	TestEqual(TEXT("몽타주 없는 재장전은 바로 채운다."), Magazine->GetCurrentMagazineAmmo(), 30);
+	DestroyTestWorld(World);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDFireActionItemMeshAnimationTest,
+	"PADO.Item.Weapon.FireAction.ItemMeshAnimation",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDFireActionItemMeshAnimationTest::RunTest(const FString& Parameters)
+{
+	using namespace PDFireActionTests;
+	// 샷건 팩의 총 메시와 같은 스켈레톤의 발사 애니다. 장전 부품이 움직인다.
+	USkeletalMesh* GunMesh = LoadObject<USkeletalMesh>(nullptr,
+		TEXT("/Game/Shotgun_87/Meshes/SKM_Shotgun_87.SKM_Shotgun_87"));
+	UAnimSequenceBase* GunFire = LoadObject<UAnimSequenceBase>(nullptr,
+		TEXT("/Game/Shotgun_87/Animations/Gun/A_Fire_Hip.A_Fire_Hip"));
+	if (!TestNotNull(TEXT("총 메시를 불러온다."), GunMesh) || !TestNotNull(TEXT("총 발사 애니를 불러온다."), GunFire))
+	{
+		return false;
+	}
+
+	// 발 시작 Hook에 넣는다. 애니를 비우면 아무것도 하지 않는다.
+	auto MakeGun = [](UObject* Outer, USkeletalMesh* Mesh, UAnimSequenceBase* Animation)
+	{
+		UPDItemDefinition* Definition = MakeFireItemDefinition(Outer, 30, EPDFireMode::SemiAutomatic, 0.1f);
+		if (Mesh)
+		{
+			Definition->Presentation.StaticMesh = nullptr;
+			Definition->Presentation.SkeletalMesh = Mesh;
+		}
+		UPDFireActionDefinition* Action = Cast<UPDFireActionDefinition>(Definition->UseAction.Get());
+		UPDPlayItemMeshAnimationFragment* Fragment = NewObject<UPDPlayItemMeshAnimationFragment>(Action);
+		Fragment->Animation = Animation;
+		Action->ActionHooks[0].Fragments.Add(Fragment);
+		return Definition;
+	};
+
+	FFireRig Rig;
+	if (!TestTrue(TEXT("총 메시 애니가 있는 총을 든다."), Rig.SetUp([&](UObject* Outer)
+		{
+			return MakeGun(Outer, GunMesh, GunFire);
+		})))
+	{
+		Rig.TearDown();
+		return false;
+	}
+
+	USkeletalMeshComponent* Mesh = Cast<USkeletalMeshComponent>(Rig.Weapon->GetItemMesh());
+	if (!TestNotNull(TEXT("총은 스켈레탈 메시를 쓴다."), Mesh))
+	{
+		Rig.TearDown();
+		return false;
+	}
+
+	// 쏜 머신은 쏜 순간 재생한다.
+	Rig.HeldItems->PressHeldItemUse();
+	Rig.HeldItems->ReleaseHeldItemUse();
+	TestEqual(TEXT("한 발 쏜다."), Rig.ShotCount, 1);
+	UAnimSingleNodeInstance* GunAnim = Mesh->GetSingleNodeInstance();
+	TestTrue(TEXT("쏜 머신은 총 메시에 발사 애니를 재생한다."),
+		GunAnim && GunAnim->GetAnimationAsset() == GunFire && GunAnim->IsPlaying());
+
+	// 관찰자는 발 묶음을 받아 같은 발 연출로 재생한다.
+	Mesh->Stop();
+	TestFalse(TEXT("멈춘 상태에서 관찰자 경로를 본다."), GunAnim && GunAnim->IsPlaying());
+	UPDGA_FireAction::PresentShotBatch(Rig.Holder->GetAbilitySystemComponent(), Rig.MakeBatch(2, 1, nullptr));
+	GunAnim = Mesh->GetSingleNodeInstance();
+	TestTrue(TEXT("관찰자 경로도 총 메시에 발사 애니를 재생한다."),
+		GunAnim && GunAnim->GetAnimationAsset() == GunFire && GunAnim->IsPlaying());
+	Rig.TearDown();
+
+	// 스태틱 메시 총과 빈 칸은 재생할 것이 없다. 발은 그대로 나간다.
+	FFireRig StaticRig;
+	if (TestTrue(TEXT("스태틱 메시 총을 든다."), StaticRig.SetUp([&](UObject* Outer)
+		{
+			return MakeGun(Outer, nullptr, GunFire);
+		})))
+	{
+		StaticRig.HeldItems->PressHeldItemUse();
+		StaticRig.HeldItems->ReleaseHeldItemUse();
+		TestEqual(TEXT("스태틱 메시 총도 쏜다."), StaticRig.ShotCount, 1);
+	}
+	StaticRig.TearDown();
+
+	FFireRig EmptyRig;
+	if (TestTrue(TEXT("애니를 비운 총을 든다."), EmptyRig.SetUp([&](UObject* Outer)
+		{
+			return MakeGun(Outer, GunMesh, nullptr);
+		})))
+	{
+		EmptyRig.HeldItems->PressHeldItemUse();
+		EmptyRig.HeldItems->ReleaseHeldItemUse();
+		TestEqual(TEXT("애니를 비워도 쏜다."), EmptyRig.ShotCount, 1);
+		const USkeletalMeshComponent* EmptyMesh = Cast<USkeletalMeshComponent>(EmptyRig.Weapon->GetItemMesh());
+		TestTrue(TEXT("애니를 비우면 총 메시에 재생하지 않는다."), EmptyMesh && !EmptyMesh->GetSingleNodeInstance());
+	}
+	EmptyRig.TearDown();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDItemDrawSwitchTest,
+	"PADO.Item.Draw.SwitchRestartsDraw",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDItemDrawSwitchTest::RunTest(const FString& Parameters)
+{
+	using namespace PDFireActionTests;
+	FFireRig Rig;
+	if (!TestTrue(TEXT("0.5초 꺼내기가 있는 총을 든다."), Rig.SetUp([](UObject* Outer)
+		{
+			UPDItemDefinition* Definition = MakeFireItemDefinition(Outer, 30, EPDFireMode::Automatic, 0.1f);
+			PDItemDrawTests::AddDrawTrait(*Definition, 0.5f);
+			return Definition;
+		})))
+	{
+		Rig.TearDown();
+		return false;
+	}
+
+	AdvanceFrames(Rig.World, Frame60, 18);
+	UPDItemDefinition* SecondDefinition = MakeFireItemDefinition(Rig.World, 30, EPDFireMode::Automatic, 0.1f);
+	PDItemDrawTests::AddDrawTrait(*SecondDefinition, 0.5f);
+	APDWorldItemActor* Second = Rig.World->SpawnActor<APDWorldItemActor>();
+	if (!TestNotNull(TEXT("두 번째 총을 만든다."), Second) ||
+		!TestTrue(TEXT("두 번째 총을 초기화한다."), Second->InitializeItem(SecondDefinition)))
+	{
+		Rig.TearDown();
+		return false;
+	}
+	Second->DispatchBeginPlay();
+
+	// 꺼내는 도중에 바꾸면 새 아이템의 꺼내기가 처음부터 시작된다.
+	TestTrue(TEXT("꺼내는 도중에 내려놓는다."), Rig.HeldItems->DropHeldItem(FTransform::Identity));
+	TestTrue(TEXT("바로 다른 총을 든다."), Rig.HeldItems->TryPickUp(Second));
+	AdvanceFrames(Rig.World, Frame60, 18);
+	TestFalse(TEXT("처음 총이 준비될 시각에도 새 총은 꺼내는 중이다."), Rig.HeldItems->IsReadyToUse(Second));
+	TestFalse(TEXT("내려놓은 총은 쓸 수 없다."), Rig.HeldItems->IsReadyToUse(Rig.Weapon));
+	AdvanceFrames(Rig.World, Frame60, 15);
+	TestTrue(TEXT("새 총은 자기 꺼내기가 끝나면 준비된다."), Rig.HeldItems->IsReadyToUse(Second));
+	Rig.TearDown();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDItemDrawPresentationTest,
+	"PADO.Item.Draw.Presentation",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDItemDrawPresentationTest::RunTest(const FString& Parameters)
+{
+	using namespace PDFireActionTests;
+	USkeletalMesh* MannequinMesh = LoadObject<USkeletalMesh>(nullptr,
+		TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple.SKM_Manny_Simple"));
+	UAnimMontage* Montage = LoadObject<UAnimMontage>(nullptr,
+		TEXT("/Game/Characters/Mannequins/Anims/Pistol/MM_Pistol_Fire_Montage.MM_Pistol_Fire_Montage"));
+	if (!TestNotNull(TEXT("마네킹 메시를 불러온다."), MannequinMesh) ||
+		!TestNotNull(TEXT("꺼내기로 쓸 몽타주를 불러온다."), Montage))
+	{
+		return false;
+	}
+
+	FWorldContext* WorldContext = nullptr;
+	UWorld* World = CreateTestWorld(WorldContext);
+	ATPSCharacterBase* Holder = World ? PDCharacterTestUtils::SpawnPlayerCharacter(World) : nullptr;
+	if (!TestNotNull(TEXT("든 사람을 만든다."), Holder) || !TestTrue(TEXT("손 소켓을 구성한다."), ConfigureHolderSocket(Holder)))
+	{
+		DestroyTestWorld(World);
+		return false;
+	}
+
+	// 꺼내기는 줍는 순간 시작하므로 애니메이션 인스턴스를 먼저 만든다.
+	USkeletalMeshComponent* Body = Holder->GetMesh();
+	Body->SetSkeletalMesh(MannequinMesh);
+	Body->SetAnimInstanceClass(UAnimInstance::StaticClass());
+	UAnimInstance* Anim = Body->GetAnimInstance();
+	UPDItemDefinition* Definition = MakeFireItemDefinition(World, 30, EPDFireMode::Automatic, 0.1f);
+	UPDItemDrawTrait* Trait = NewObject<UPDItemDrawTrait>(Definition);
+	Trait->DrawMontage = Montage;
+	Definition->Traits.Add(Trait);
+	APDWorldItemActor* Weapon = World->SpawnActor<APDWorldItemActor>();
+	UPDHeldItemComponent* Hand = Holder->GetHeldItemComponent();
+	if (!TestNotNull(TEXT("애니메이션 인스턴스가 있다."), Anim) || !TestNotNull(TEXT("총을 만든다."), Weapon) ||
+		!TestTrue(TEXT("총을 초기화한다."), Weapon->InitializeItem(Definition)))
+	{
+		DestroyTestWorld(World);
+		return false;
+	}
+	Weapon->DispatchBeginPlay();
+
+	TestTrue(TEXT("총을 든다."), Hand->TryPickUp(Weapon));
+	TestTrue(TEXT("든 순간 꺼내기 몽타주를 재생한다."), Anim->Montage_IsPlaying(Montage));
+	TestFalse(TEXT("노티파이가 없으면 몽타주가 끝나야 준비된다."), Hand->IsReadyToUse(Weapon));
+
+	// 늦게 받은 클라이언트: 이미 끝난 꺼내기는 재생하지 않고, 진행 중이면 지난 만큼 건너뛴다.
+	const float Now = World->GetTimeSeconds();
+	PDItemDrawTests::ReceiveDraw(*Hand, Now - 10.0f, Now - 10.0f + Montage->GetPlayLength());
+	TestFalse(TEXT("이미 끝난 꺼내기는 재생하지 않는다."), Anim->Montage_IsPlaying(Montage));
+	TestTrue(TEXT("이미 끝난 꺼내기는 준비됐다."), Hand->IsReadyToUse(Weapon));
+	PDItemDrawTests::ReceiveDraw(*Hand, Now - 0.2f, Now - 0.2f + Montage->GetPlayLength());
+	TestTrue(TEXT("진행 중인 꺼내기는 재생한다."), Anim->Montage_IsPlaying(Montage));
+	TestEqual(TEXT("지난 만큼 건너뛴다."), Anim->Montage_GetPosition(Montage), 0.2f, 0.01f);
+
+	// 기절하면 꺼내기 모션을 멈춘다.
+	FindFProperty<FBoolProperty>(UPDHealthComponent::StaticClass(), TEXT("bCanBeDowned"))
+		->SetPropertyValue_InContainer(Holder->GetHealthComponent(), true);
+	UAbilitySystemComponent* AbilitySystem = Holder->GetAbilitySystemComponent();
+	UPDGE_Damage::ApplyDamage(*AbilitySystem, *AbilitySystem, 1000.0f, Holder);
+	TestTrue(TEXT("빈사가 된다."), Holder->GetHealthComponent()->IsDowned());
+	TestFalse(TEXT("기절하면 꺼내기 모션을 멈춘다."), Anim->Montage_IsPlaying(Montage));
+	TestTrue(TEXT("손 아이템은 그대로다."), Hand->GetHeldItem() == Weapon);
+
+	TestTrue(TEXT("총을 내려놓는다."), Hand->DropHeldItem(FTransform::Identity));
+	DestroyTestWorld(World);
 	return true;
 }
 

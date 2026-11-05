@@ -37,7 +37,7 @@ protected:
 	virtual bool NativeOnHandleBackAction() override;
 	virtual UWidget* NativeGetDesiredFocusTarget() const override;
 
-	/** 버튼 위젯이다. 비어 있으면 공용 버튼(WBP_PDButton)을 쓴다. */
+	/** 이전 에셋의 직렬화 호환 값이다. 현재 버튼 클래스/스타일은 공통 준비 뷰 WBP에서 편집한다. */
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|Station")
 	TSubclassOf<UPDButtonBase> ButtonClass;
 
@@ -45,7 +45,13 @@ private:
 	friend class FPDStationExitVoteTest;
 	friend class FPDStationPrepTest;
 	friend class FPDStationRegionUITest;
+	friend class FPDDesignDViewsTest;
 	void BuildPreparationLayout();
+	UPROPERTY(Transient) TObjectPtr<class UPDStationPreparationView> PreparationView;
+	UPROPERTY(Transient) TObjectPtr<UCommonTextBlock> MemberTemplate;
+	UPROPERTY(Transient) TObjectPtr<class USizeBox> PrepMemberTemplate;
+	UPROPERTY(Transient) TObjectPtr<class USizeBox> RegionCardTemplate;
+	UPROPERTY(Transient) TObjectPtr<UVerticalBox> RegionList;
 	void RefreshPreparation();
 	void FillPreparationMembers();
 	void OpenRegionPicker();
@@ -62,7 +68,6 @@ private:
 	/** 하드 참조로 패키징에 포함하며 시안용 초상·맵 이미지를 제공한다. */
 	UPROPERTY() TObjectPtr<class UTexture2D> PreparationAtlas;
 	int64 RenderedRegionRevision = MIN_int64;
-	UPDButtonBase* AddButton(UHorizontalBox& Row, const FText& Label, bool bFirst);
 	/** 화면을 뷰모델에 맞춘다. bRebuildMembers가 거짓이면 참가자 줄은 두고 문구·버튼만 고친다. */
 	void Refresh(bool bRebuildMembers = true);
 	void HandleReadyClicked();

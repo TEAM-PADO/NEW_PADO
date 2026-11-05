@@ -120,6 +120,46 @@ bool FPDCampNPCDataTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDNPCNameTagInitializationTest, "PADO.UI.NPC.NameTagInitialization",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDNPCNameTagInitializationTest::RunTest(const FString& Parameters)
+{
+	const UDataTable* Table = GetDefault<UPDUISettings>()->LoadNPCDataTable();
+	if (!TestNotNull(TEXT("NPC data table loads"), Table)) return false;
+
+	FWorldContext* WorldContext = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateTestWorld(WorldContext);
+	if (!TestNotNull(TEXT("Test world"), World)) return false;
+
+	TArray<APDServiceNPC*> NPCs;
+	for (const PDNPCPromptTests::FCampNPC& Expected : PDNPCPromptTests::CampNPCs)
+	{
+		APDServiceNPC* NPC = World->SpawnActor<APDServiceNPC>();
+		if (!TestNotNull(TEXT("Service NPC spawns"), NPC)) continue;
+		NPC->SetData(Table, Expected.Row);
+		// 맵에서 읽은 이름이 누락 표시로 남은 상황이다. 생성 스크립트를 다시 실행하지 않는다.
+		NPC->GetPrompt()->DisplayName = FText::FromString(TEXT("<MISSING STRING TABLE ENTRY>"));
+		NPCs.Add(NPC);
+	}
+
+	World->InitializeActorsForPlay(FURL());
+	const TCHAR* ExpectedNames[] = {TEXT("강 반장 · 대장장이"), TEXT("마루 · 보급상인"), TEXT("윤 박사 · 코어 전문가")};
+	TestEqual(TEXT("All three NPCs spawned"), NPCs.Num(), static_cast<int32>(UE_ARRAY_COUNT(ExpectedNames)));
+	for (int32 Index = 0; Index < NPCs.Num(); ++Index)
+	{
+		const APDServiceNPC* NPC = NPCs[Index];
+		TestFalse(TEXT("Name is repaired before BeginPlay creates the widget"), NPC->HasActorBegunPlay());
+		TestEqual(TEXT("Stored name is rebuilt from the NPC row"), NPC->GetPrompt()->DisplayName.ToString(), FString(ExpectedNames[Index]));
+		TestEqual(TEXT("Prompt resolves the repaired name"), NPC->GetPrompt()->ResolveName().ToString(), FString(ExpectedNames[Index]));
+		TestEqual(TEXT("Role key is preserved"), NPC->GetPrompt()->NameKey, FString(APDServiceNPC::GetRoleNameKey(NPC->GetServiceRole())));
+		TestEqual(TEXT("Talk prompt is preserved"), NPC->GetPrompt()->ResolveAction().ToString(), FString(TEXT("대화")));
+	}
+
+	PDTestWorldUtils::DestroyTestWorld(World);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDServiceNPCTest, "PADO.UI.NPC.ServiceNPC",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 

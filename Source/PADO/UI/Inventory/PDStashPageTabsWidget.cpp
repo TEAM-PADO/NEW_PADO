@@ -3,73 +3,68 @@
 #include "UI/Inventory/PDStashPageTabsWidget.h"
 
 #include "Blueprint/WidgetTree.h"
-#include "Components/Button.h"
+#include "Components/EditableTextBox.h"
+#include "Components/ButtonSlot.h"
 #include "Components/HorizontalBox.h"
 #include "Components/HorizontalBoxSlot.h"
+#include "Components/NamedSlot.h"
 #include "Components/TextBlock.h"
 #include "PADO/Inventory/PDInventoryComponent.h"
+#include "UI/Common/PDButtonBase.h"
 #include "UI/Common/PDInputKeyWidget.h"
-#include "UI/Common/PDUITheme.h"
 #include "UI/Inventory/PDInventoryUISettings.h"
-#include "UI/Inventory/PDInventoryUIUtils.h"
+#include "UI/Inventory/PDInventoryViewData.h"
+#include "UObject/UnrealType.h"
 
-namespace PDStashPageTabs
+void UPDStashPageTabButton::SetPage(const int32 InPage)
 {
-	/** 탭 버튼 높이에 맞춘 키 안내 크기다. */
-	constexpr float KeyHintHeight = 24.0f;
-	constexpr float TabSpacing = 4.0f;
-	constexpr float KeyHintSpacing = 8.0f;
-
-	int32 GetPageSize()
-	{
-		return FMath::Max(GetDefault<UPDInventoryUISettings>()->StashPageSize, 1);
-	}
-
-	/** 탭 버튼을 테마 색으로 칠한다. 고른 탭은 강조색이다. */
-	void PaintTab(UButton& Button, const UPDUITheme& Theme, const bool bSelected)
-	{
-		FButtonStyle Style = Button.GetStyle();
-		Style.Normal.TintColor = FSlateColor(bSelected ? Theme.Accent : Theme.Surface);
-		Style.Hovered.TintColor = FSlateColor(Theme.Accent);
-		Style.Pressed.TintColor = FSlateColor(Theme.Accent);
-		Button.SetStyle(Style);
-	}
+	Page = InPage;
+	if (auto* Label = Cast<UTextBlock>(GetContent())) Label->SetText(FText::AsNumber(Page + 1));
+	OnClicked.AddUniqueDynamic(this, &ThisClass::HandleClicked);
 }
+
+void UPDStashPageTabButton::SetPageSelected(const bool bSelected)
+{
+	if (!bCapturedStyle)
+	{
+		AuthoredStyle = GetStyle();
+		bCapturedStyle = true;
+	}
+	SetStyle(bSelected ? SelectedStyle : AuthoredStyle);
+}
+
+void UPDStashPageTabButton::HandleClicked() { OnPageClicked.Broadcast(Page); }
 
 int32 UPDStashPageTabsWidget::GetPageCount(const UPDInventoryComponent& Inventory)
 {
-	return FMath::Max(FMath::DivideAndRoundUp(Inventory.GetStashSlotCapacity(), PDStashPageTabs::GetPageSize()), 1);
+	return 1;
 }
 
 void UPDStashPageTabsWidget::GetPageRange(const UPDInventoryComponent& Inventory, const int32 Page, int32& OutFirstSlot, int32& OutCount)
 {
-	const int32 PageSize = PDStashPageTabs::GetPageSize();
-	const int32 Clamped = FMath::Clamp(Page, 0, GetPageCount(Inventory) - 1);
-	OutFirstSlot = Clamped * PageSize;
-	OutCount = FMath::Clamp(Inventory.GetStashSlotCapacity() - OutFirstSlot, 1, PageSize);
+	OutFirstSlot = 0;
+	OutCount = FMath::Max(Inventory.GetStashSlotCapacity(), 1);
 }
 
-TSharedRef<SWidget> UPDStashPageTabsWidget::RebuildWidget()
+void UPDStashPageTabsWidget::NativeOnInitialized()
 {
-	if (!WidgetTree->RootWidget)
-	{
-		UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("StashPageRow"));
-		WidgetTree->RootWidget = Row;
-		PreviousHint = WidgetTree->ConstructWidget<UPDInputKeyWidget>();
-		PreviousHint->IconHeight = PDStashPageTabs::KeyHintHeight;
-		UHorizontalBoxSlot* PreviousSlot = Row->AddChildToHorizontalBox(PreviousHint);
-		PreviousSlot->SetPadding(FMargin(0.0f, 0.0f, PDStashPageTabs::KeyHintSpacing, 0.0f));
-		PreviousSlot->SetVerticalAlignment(VAlign_Center);
-		TabRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("StashPageTabs"));
-		Row->AddChildToHorizontalBox(TabRow)->SetVerticalAlignment(VAlign_Center);
-		NextHint = WidgetTree->ConstructWidget<UPDInputKeyWidget>();
-		NextHint->IconHeight = PDStashPageTabs::KeyHintHeight;
-		UHorizontalBoxSlot* NextSlot = Row->AddChildToHorizontalBox(NextHint);
-		NextSlot->SetPadding(FMargin(PDStashPageTabs::KeyHintSpacing - PDStashPageTabs::TabSpacing, 0.0f, 0.0f, 0.0f));
-		NextSlot->SetVerticalAlignment(VAlign_Center);
-	}
+	Super::NativeOnInitialized();
+	SearchBox->OnTextChanged.AddUniqueDynamic(this, &ThisClass::HandleSearchChanged);
+	SortButton->OnClicked().AddUObject(this, &ThisClass::HandleSortClicked);
 	Apply();
-	return Super::RebuildWidget();
+}
+
+void UPDStashPageTabsWidget::NativePreConstruct()
+{
+	Super::NativePreConstruct();
+#if WITH_EDITOR
+	if (IsDesignTime())
+	{
+		PageCount = 1;
+		bSearchEnabled = bPreviewSearch;
+	}
+#endif
+	Apply();
 }
 
 void UPDStashPageTabsWidget::SetKeyHints(const FKey& InPreviousKey, const FKey& InNextKey)
@@ -81,74 +76,38 @@ void UPDStashPageTabsWidget::SetKeyHints(const FKey& InPreviousKey, const FKey& 
 
 void UPDStashPageTabsWidget::SetPages(const int32 InPageCount, const int32 InSelectedPage)
 {
-	PageCount = FMath::Max(InPageCount, 1);
-	SelectedPage = FMath::Clamp(InSelectedPage, 0, PageCount - 1);
+	PageCount = 1;
+	SelectedPage = 0;
 	Apply();
 }
 
-void UPDStashPageTabsWidget::SetTabsEnabled(const bool bEnabled)
+void UPDStashPageTabsWidget::SetTabsEnabled(const bool bEnabled) { bTabsEnabled = bEnabled; Apply(); }
+void UPDStashPageTabsWidget::SetSearchEnabled(const bool bEnabled) { bSearchEnabled = bEnabled; Apply(); }
+void UPDStashPageTabsWidget::SetSearchText(const FText& Text) { if (SearchBox) SearchBox->SetText(Text); }
+void UPDStashPageTabsWidget::SetSearchCount(const FText& Text) { if (SearchCount) SearchCount->SetText(Text); }
+bool UPDStashPageTabsWidget::IsSearchFocused() const { return SearchBox && (SearchBox->HasKeyboardFocus() || SearchBox->HasFocusedDescendants()); }
+
+void UPDStashPageTabsWidget::SetGridContent(UWidget* Content)
 {
-	if (bTabsEnabled != bEnabled)
+	if (GridContent)
 	{
-		bTabsEnabled = bEnabled;
+		GridContent->SetContent(Content);
+		GridContent->SetVisibility(Content ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
 		Apply();
 	}
 }
 
-void UPDStashPageTabsWidget::HandleTabClicked()
-{
-	// 버튼 클릭에는 어느 버튼인지가 없다. 눌린 순간 커서가 올라가 있는 탭이다.
-	for (int32 Index = 0; Index < Tabs.Num(); ++Index)
-	{
-		if (Tabs[Index] && Tabs[Index]->IsHovered())
-		{
-			OnPageChosen.Broadcast(Index);
-			return;
-		}
-	}
-}
+void UPDStashPageTabsWidget::HandleSearchChanged(const FText& Text) { OnSearchChanged.Broadcast(Text); }
+void UPDStashPageTabsWidget::HandleSortClicked() { OnSortRequested.Broadcast(); }
+void UPDStashPageTabsWidget::HandlePageClicked(const int32 Page) { if (bTabsEnabled) OnPageChosen.Broadcast(Page); }
 
 void UPDStashPageTabsWidget::Apply()
 {
-	if (!TabRow)
-	{
-		return;
-	}
-	const UPDUITheme& Theme = PDInventoryUI::GetTheme(this);
-	if (Tabs.Num() != PageCount)
-	{
-		TabRow->ClearChildren();
-		Tabs.Reset();
-		for (int32 Index = 0; Index < PageCount; ++Index)
-		{
-			UButton* Tab = WidgetTree->ConstructWidget<UButton>();
-			UTextBlock* Label = WidgetTree->ConstructWidget<UTextBlock>();
-			Label->SetText(FText::AsNumber(Index + 1));
-			FSlateFontInfo Font = Label->GetFont();
-			Font.Size = PDInventoryUI::GetLabelFontSize(Theme);
-			Label->SetFont(Font);
-			Label->SetColorAndOpacity(Theme.Foreground);
-			Tab->SetContent(Label);
-			Tab->OnClicked.AddDynamic(this, &ThisClass::HandleTabClicked);
-			TabRow->AddChildToHorizontalBox(Tab)->SetPadding(FMargin(0.0f, 0.0f, PDStashPageTabs::TabSpacing, 0.0f));
-			Tabs.Add(Tab);
-		}
-	}
-	for (int32 Index = 0; Index < Tabs.Num(); ++Index)
-	{
-		Tabs[Index]->SetIsEnabled(bTabsEnabled);
-		PDStashPageTabs::PaintTab(*Tabs[Index], Theme, bTabsEnabled && Index == SelectedPage);
-	}
-
-	const auto ShowHint = [](UPDInputKeyWidget* Hint, const FKey& Key)
-	{
-		if (Hint)
-		{
-			Hint->SetKey(Key);
-			Hint->SetVisibility(Key.IsValid() ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
-		}
-	};
-	ShowHint(PreviousHint, PreviousKey);
-	ShowHint(NextHint, NextKey);
-	SetVisibility(PageCount > 1 ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+	if (SearchRow) SearchRow->SetVisibility(bSearchEnabled ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+	// Keep serialized legacy fields loadable, without creating page buttons or consuming Q/E.
+	if (PageRow) PageRow->SetVisibility(ESlateVisibility::Collapsed);
+	if (PageGridSpacing) PageGridSpacing->SetVisibility(ESlateVisibility::Collapsed);
+	if (TabTemplate) TabTemplate->SetVisibility(ESlateVisibility::Collapsed);
+	if (PreviousHint) PreviousHint->SetVisibility(ESlateVisibility::Collapsed);
+	if (NextHint) NextHint->SetVisibility(ESlateVisibility::Collapsed);
 }

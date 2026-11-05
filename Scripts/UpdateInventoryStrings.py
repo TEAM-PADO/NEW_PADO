@@ -10,6 +10,7 @@ if not table:
 if not table:
     raise RuntimeError('Could not create ST_Inventory')
 csv_path = Path(__file__).parent / 'Localization' / 'ST_Inventory.csv'
+table.modify()
 if not unreal.StringTableLibrary.import_table_from_csv_file(unreal.StringTableLibrary.get_table_id(table), str(csv_path)):
     raise RuntimeError('Could not import ST_Inventory source text')
 unreal.EditorAssetLibrary.save_loaded_asset(table, only_if_is_dirty=False)

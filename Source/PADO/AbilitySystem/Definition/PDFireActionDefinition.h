@@ -27,8 +27,9 @@ enum class EPDFireMode : uint8
  * 자기 시계로 한다. 발사가 활성화가 아니라서 연사력이 네트워크 지연에 좌우되지
  * 않는다. 설계는 docs/FireActionSystem.md에 있다.
  *
- * 기반 클래스의 ActionMontage와 ActionCooldown은 쓰지 않는다. 발 간격은
- * ShotInterval이 정하고, 발사 모션은 애님 블루프린트가 발사 신호로 재생한다.
+ * 기반 클래스의 ActionCooldown은 쓰지 않는다. 발 간격은 ShotInterval이 정한다.
+ * ActionMontage는 발마다 연출로 재생한다(쏜 머신은 바로, 관찰자는 발 묶음으로).
+ * 실행 시점은 정하지 않으므로 Montage Hit Lag Fragment는 쓸 수 없다.
  */
 UCLASS(
 	BlueprintType,

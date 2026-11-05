@@ -4,6 +4,7 @@
 #include "GameplayEffect.h"
 #include "GameplayEffectExtension.h"
 #include "Net/UnrealNetwork.h"
+#include "PADO/AbilitySystem/Rules/PDCampRules.h"
 #include "PADO/AbilitySystem/Tag/PDAbilityGameplayTags.h"
 
 bool FPDDamageEvent::IsExplosion() const
@@ -11,6 +12,11 @@ bool FPDDamageEvent::IsExplosion() const
 	FGameplayTagContainer AssetTags;
 	EffectSpec.GetAllAssetTags(AssetTags);
 	return AssetTags.HasTagExact(TAG_PD_Damage_Type_Explosion);
+}
+
+float FPDDamageEvent::GetHitShakeScale() const
+{
+	return FMath::Max(0.0f, EffectSpec.GetSetByCallerMagnitude(TAG_PD_Data_Damage_HitShake, false, 0.0f));
 }
 
 namespace PDHealthAttributeDefaults
@@ -72,8 +78,10 @@ void UPDHealthAttributeSet::PostGameplayEffectExecute(const FGameplayEffectModCa
 		return;
 	}
 
+	// 하한은 보통 0이다. 캠프처럼 죽지 않는 곳에서는 그 위에서 멈춘다.
 	const float OldHealth = GetHealth();
-	const float NewHealth = FMath::Clamp(OldHealth - DamageDone, 0.0f, GetMaxHealth());
+	const float MinHealth = PDCampRules::GetMinimumHealth(GetOwningActor(), OldHealth);
+	const float NewHealth = FMath::Clamp(OldHealth - DamageDone, MinHealth, GetMaxHealth());
 	SetHealth(NewHealth);
 
 	// Instigator는 논리적 주체(플레이어면 PlayerState), EffectCauser는 아이템·투사체다.

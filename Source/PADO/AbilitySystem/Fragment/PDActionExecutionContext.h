@@ -59,6 +59,11 @@ struct PADO_API FPDActionExecutionContext
 	float ArmorPenetration = 0.0f;
 	/** 머리·얼굴 명중이다. 피해 Spec에 Damage.Part.Head를 붙여 헬멧 등급으로 계산한다. */
 	bool bHeadHit = false;
+	/**
+	 * 방어구가 이 명중의 피해를 줄인다. Fire Action이 대상마다 정하고, 탄착 연출이 Cue를
+	 * 고를 때 쓴다. 피해 결과는 서버 피해 계산이 따로 정한다.
+	 */
+	bool bArmorBlocked = false;
 	/** 방어 등급을 적용하지 않는 피해다(수류탄 폭발). 피해 Spec에 Damage.IgnoreArmor를 붙인다. */
 	bool bIgnoreArmor = false;
 	/** 투사체 폭발 피해다. 피해 Spec에 Damage.Type.Explosion을 붙여 명중 결과에서 구분하게 한다. */
@@ -106,4 +111,11 @@ struct PADO_API FPDActionExecutionContext
 
 	AActor* ResolveScopedActor(EPDActionScope Scope) const;
 	UAbilitySystemComponent* ResolveScopedAbilitySystem(EPDActionScope Scope) const;
+
+	/**
+	 * 이 행동을 준 원천 오브젝트의 액터다. 아이템 행동이면 그 아이템이다.
+	 * 실행 중인 Ability가 있으면 그 Source Object를, 없으면(관찰자 연출) EffectSourceObject를 본다.
+	 * 원천이 컴포넌트면 소유 액터다. 찾지 못하면 null이다.
+	 */
+	AActor* ResolveSourceObjectActor() const;
 };

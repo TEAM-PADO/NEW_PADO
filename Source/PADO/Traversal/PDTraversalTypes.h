@@ -16,6 +16,8 @@ struct PADO_API FPDTraversalState
     GENERATED_BODY()
     UPROPERTY(BlueprintReadOnly) int32 Sequence = 0;
     UPROPERTY(BlueprintReadOnly) bool bActive = false;
+    /** Retain the exit result when the server ends before the owner's montage. */
+    UPROPERTY(BlueprintReadOnly) bool bCompleted = false;
     UPROPERTY(BlueprintReadOnly) EPDTraversalAction Action = EPDTraversalAction::None;
     UPROPERTY(BlueprintReadOnly) TObjectPtr<UAnimMontage> Montage;
     UPROPERTY() TObjectPtr<UPrimitiveComponent> Obstacle;

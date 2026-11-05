@@ -46,7 +46,7 @@ bool UPDConsumeMagazineAmmoFragment::CanExecute(
 	return Magazine->CanConsumeRound(OutError);
 }
 
-bool UPDConsumeMagazineAmmoFragment::Execute(
+bool UPDConsumeMagazineAmmoFragment::Consume(
 	const FPDActionExecutionContext& Context) const
 {
 	UPDWeaponMagazineComponent* Magazine = ResolveMagazine(Context);

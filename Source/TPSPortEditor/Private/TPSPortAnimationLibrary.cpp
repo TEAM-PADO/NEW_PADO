@@ -1,6 +1,14 @@
 #include "TPSPortAnimationLibrary.h"
 #include "TPSAnimInstance.h"
 #include "Animation/AnimBlueprint.h"
+#include "Animation/AnimInstance.h"
+#include "AnimGraphNode_Base.h"
+#include "AnimNodes/AnimNode_BlendListByBool.h"
+#include "Animation/AnimNode_SequencePlayer.h"
+#include "PoseSearch/AnimNode_MotionMatching.h"
+#include "Dom/JsonObject.h"
+#include "Serialization/JsonSerializer.h"
+#include "Serialization/JsonWriter.h"
 #include "Animation/Skeleton.h"
 #include "AnimationGraph.h"
 #include "AnimationGraphSchema.h"
@@ -19,7 +27,142 @@
 #include "EdGraphSchema_K2.h"
 #include "ScopedTransaction.h"
 #include "Misc/ScopeExit.h"
+#include "Misc/AutomationTest.h"
 #include "UObject/UnrealType.h"
+
+int32 UTPSPortAnimationLibrary::RepairAnimationNodeBindings(UAnimBlueprint* Blueprint, TArray<FString>& OutChanges)
+{
+    OutChanges.Reset();
+    if (!Blueprint) return 0;
+    TArray<UEdGraph*> Graphs;
+    Blueprint->GetAllGraphs(Graphs);
+    for (UEdGraph* Graph : Graphs)
+    {
+        for (UEdGraphNode* Node : Graph->Nodes)
+        {
+            auto* AnimNode = Cast<UAnimGraphNode_Base>(Node);
+            if (!AnimNode) continue;
+            if (!AnimNode->GetBinding())
+            {
+                AnimNode->Modify();
+                // The base lifecycle initializes Binding and registers node extensions;
+                // it does not recreate pins or run derived node placement side effects.
+                AnimNode->UAnimGraphNode_Base::PostPlacedNewNode();
+                OutChanges.Add(AnimNode->GetPathName() + TEXT(": initialized Binding"));
+            }
+            for (UEdGraphPin* Pin : AnimNode->Pins)
+            {
+                FName PropertyName = Pin->GetFName();
+                PropertyName.SetNumber(0);
+                if (Pin->Direction == EGPD_Input && !Pin->LinkedTo.IsEmpty() && AnimNode->HasBinding(PropertyName))
+                {
+                    AnimNode->Modify();
+                    // Use the same rule as connecting a pin in the engine editor: a wire owns its input.
+                    AnimNode->PinConnectionListChanged(Pin);
+                    OutChanges.Add(AnimNode->GetPathName() + TEXT(": removed shadow binding on ") + Pin->PinName.ToString());
+                }
+            }
+        }
+    }
+    if (!OutChanges.IsEmpty())
+    {
+        Blueprint->RequestRefreshExtensions();
+        // Binding initialization does not change the generated class's property layout.
+        FBlueprintEditorUtils::MarkBlueprintAsModified(Blueprint);
+    }
+    return OutChanges.Num();
+}
+
+FString UTPSPortAnimationLibrary::CaptureAnimationNodeInputs(UAnimInstance* Instance, const TArray<FName>& NodeNames)
+{
+    const TSharedRef<FJsonObject> Report = MakeShared<FJsonObject>();
+    auto* Blueprint = Instance ? Cast<UAnimBlueprint>(Instance->GetClass()->ClassGeneratedBy) : nullptr;
+    TArray<UEdGraph*> Graphs;
+    if (Blueprint) Blueprint->GetAllGraphs(Graphs);
+    for (FName Name : NodeNames)
+    {
+        const TSharedRef<FJsonObject> Row = MakeShared<FJsonObject>();
+        for (UEdGraph* Graph : Graphs)
+        {
+            for (UEdGraphNode* Node : Graph->Nodes)
+            {
+                auto* AnimNode = Cast<UAnimGraphNode_Base>(Node);
+                if (!AnimNode || (Node->GetFName() != Name && Node->GetPathName() != Name.ToString())) continue;
+                Row->SetBoolField(TEXT("binding"), AnimNode->GetBinding() != nullptr);
+                Row->SetStringField(TEXT("guid"), Node->NodeGuid.ToString());
+                if (AnimNode->IsA<UAnimGraphNode_LayeredBoneBlend>())
+                {
+                    if (auto* Runtime = AnimNode->GetActiveInstanceNode<FAnimNode_LayeredBoneBlend>(Instance))
+                    {
+                        TArray<TSharedPtr<FJsonValue>> Weights;
+                        for (float Weight : Runtime->BlendWeights) Weights.Add(MakeShared<FJsonValueNumber>(Weight));
+                        Row->SetArrayField(TEXT("weights"), Weights);
+                    }
+                }
+                else if (AnimNode->GetFNodeType() == FAnimNode_BlendListByBool::StaticStruct())
+                {
+                    if (auto* Runtime = AnimNode->GetActiveInstanceNode<FAnimNode_BlendListByBool>(Instance))
+                        Row->SetBoolField(TEXT("active_value"), Runtime->GetActiveValue());
+                }
+                else if (AnimNode->GetFNodeType() == FAnimNode_SequencePlayer::StaticStruct())
+                {
+                    if (auto* Runtime = AnimNode->GetActiveInstanceNode<FAnimNode_SequencePlayer>(Instance))
+                    {
+                        Row->SetNumberField(TEXT("asset_time"), Runtime->GetAccumulatedTime());
+                        Row->SetStringField(TEXT("asset"), GetPathNameSafe(Runtime->GetSequence()));
+                    }
+                }
+                else if (AnimNode->GetFNodeType() == FAnimNode_MotionMatching::StaticStruct())
+                {
+                    if (auto* Runtime = AnimNode->GetActiveInstanceNode<FAnimNode_MotionMatching>(Instance))
+                    {
+                        Row->SetNumberField(TEXT("asset_time"), Runtime->GetCurrentAssetTime());
+                        Row->SetStringField(TEXT("asset"), GetPathNameSafe(Runtime->GetAnimAsset()));
+                        Row->SetBoolField(TEXT("mirrored"), Runtime->GetMirror());
+                        Row->SetNumberField(TEXT("active_blends"), Runtime->AnimPlayers.Num());
+                    }
+                }
+            }
+        }
+        Report->SetObjectField(Name.ToString(), Row);
+    }
+    FString Result;
+    FJsonSerializer::Serialize(Report, TJsonWriterFactory<>::Create(&Result));
+    return Result;
+}
+
+bool UTPSPortAnimationLibrary::RemoveAnimGraphNodes(UAnimBlueprint* Blueprint, const TArray<FName>& NodeNames, FString& OutError)
+{
+    OutError.Reset();
+    UEdGraph* Graph = nullptr;
+    if (Blueprint)
+        for (UEdGraph* Candidate : Blueprint->FunctionGraphs)
+            if (Candidate && Candidate->GetFName() == TEXT("AnimGraph")) { Graph = Candidate; break; }
+    if (!Graph) { OutError = TEXT("Main AnimGraph not found."); return false; }
+    TArray<UEdGraphNode*> Nodes;
+    for (FName Name : NodeNames)
+    {
+        const auto* Found = Graph->Nodes.FindByPredicate([Name](UEdGraphNode* Node)
+            { return Node && Node->GetFName() == Name; });
+        if (!Found || Nodes.Contains(*Found))
+        {
+            OutError = FString::Printf(TEXT("Missing or duplicate node: %s"), *Name.ToString());
+            return false;
+        }
+        Nodes.Add(*Found);
+    }
+    const FScopedTransaction Transaction(NSLOCTEXT("TPSPort", "RemoveReviewedAnimNodes", "Remove reviewed animation nodes"));
+    Blueprint->Modify();
+    Graph->Modify();
+    for (UEdGraphNode* Node : Nodes)
+    {
+        Node->Modify();
+        Node->BreakAllNodeLinks();
+        Graph->RemoveNode(Node);
+    }
+    FBlueprintEditorUtils::MarkBlueprintAsModified(Blueprint);
+    return true;
+}
 
 namespace TPSPort
 {
@@ -28,6 +171,7 @@ template<class T> T* Node(UEdGraph* Graph, int32 X, int32 Y)
     T* Result = NewObject<T>(Graph, NAME_None, RF_Transactional);
     Graph->AddNode(Result, false, false);
     Result->CreateNewGuid();
+    Result->PostPlacedNewNode();
     Result->NodePosX = X;
     Result->NodePosY = Y;
     return Result;
@@ -47,6 +191,73 @@ bool Wire(UEdGraphPin* A, UEdGraphPin* B, FString& Error)
         B ? *B->GetOwningNode()->GetName() : TEXT("null"), B ? *B->PinName.ToString() : TEXT("null"));
     return false;
 }
+}
+
+bool UTPSPortAnimationLibrary::ConfigureWeaponBodyHold(UAnimBlueprint* Blueprint, TArray<FString>& OutChanges)
+{
+    using namespace TPSPort;
+    OutChanges.Reset();
+    UEdGraph* Main = nullptr;
+    if (Blueprint)
+        for (UEdGraph* Graph : Blueprint->FunctionGraphs)
+            if (Graph && Graph->GetFName() == TEXT("AnimGraph")) { Main = Graph; break; }
+    if (!Main) return false;
+    auto Find = [Main](FName Name) -> UEdGraphNode*
+    {
+        const auto Found = Main->Nodes.FindByPredicate([Name](UEdGraphNode* N) { return N->GetFName() == Name; });
+        return Found ? Found->Get() : nullptr;
+    };
+    auto* BothArms = Cast<UAnimGraphNode_LayeredBoneBlend>(Find(TEXT("AnimGraphNode_LayeredBoneBlend_1")));
+    auto* RightArm = Cast<UAnimGraphNode_LayeredBoneBlend>(Find(TEXT("PDLayer_HoldRightArm")));
+    UEdGraphNode* Choice = Find(TEXT("PDLayer_SelectHoldArms"));
+    if (!BothArms || !RightArm || !Choice) return false;
+    Blueprint->Modify();
+    Main->Modify();
+    FString Error;
+    // Whether a clip already holds the weapon is declared once, by its database tag.
+    // A weapon-specific branch would repeat what the locomotion chooser already selects.
+    if (UEdGraphNode* RifleChoice = Find(TEXT("PDLayer_SelectRifleCarry")))
+    {
+        TArray<UEdGraphNode*> Removed{RifleChoice};
+        if (UEdGraphNode* Predicate = Find(TEXT("PDLayer_IsRifleCarry"))) Removed.Add(Predicate);
+        if (UEdGraphNode* Rifle = Find(TEXT("PDLayer_RifleCarry")))
+        {
+            Removed.Add(Rifle);
+            for (UEdGraphPin* Pin : Rifle->Pins)
+                for (UEdGraphPin* Link : Pin->Direction == EGPD_Input ? Pin->LinkedTo : TArray<UEdGraphPin*>())
+                    if (Link->GetOwningNode()->IsA<UAnimGraphNode_UseCachedPose>()) Removed.AddUnique(Link->GetOwningNode());
+        }
+        for (UEdGraphNode* N : Removed)
+        {
+            OutChanges.Add(TEXT("Removed ") + N->GetName());
+            N->Modify();
+            N->BreakAllNodeLinks();
+            Main->RemoveNode(N);
+        }
+        if (!Wire(PosePin(BothArms, EGPD_Output), Choice->FindPin(TEXT("BlendPose_1")), Error)) return false;
+        OutChanges.Add(TEXT("Two-handed Hold feeds PDLayer_SelectHoldArms"));
+    }
+    auto* Weight = Cast<UK2Node_VariableGet>(Find(TEXT("PDLayer_HoldArmsWeight")));
+    if (!Weight)
+    {
+        Weight = Node<UK2Node_VariableGet>(Main, BothArms->NodePosX - 320, BothArms->NodePosY + 220);
+        Weight->Rename(TEXT("PDLayer_HoldArmsWeight"));
+        Weight->VariableReference.SetSelfMember(GET_MEMBER_NAME_CHECKED(UTPSAnimInstance, TPSHoldArmsWeight));
+        Weight->AllocateDefaultPins();
+        OutChanges.Add(TEXT("Added PDLayer_HoldArmsWeight"));
+    }
+    for (UAnimGraphNode_LayeredBoneBlend* Hold : {BothArms, RightArm})
+    {
+        UEdGraphPin* Pin = Hold->FindPin(TEXT("BlendWeights_0"));
+        if (!Pin) return false;
+        if (Pin->LinkedTo.Num() == 1 && Pin->LinkedTo[0] == Weight->GetValuePin()) continue;
+        Hold->Modify();
+        Pin->BreakAllPinLinks();
+        if (!Wire(Weight->GetValuePin(), Pin, Error)) return false;
+        OutChanges.Add(Hold->GetName() + TEXT(".BlendWeights_0 <- TPSHoldArmsWeight"));
+    }
+    if (!OutChanges.IsEmpty()) FBlueprintEditorUtils::MarkBlueprintAsModified(Blueprint);
+    return true;
 }
 
 bool UTPSPortAnimationLibrary::BuildPresentationGraph(UAnimBlueprint* Blueprint, FName UpperBodyBone,
@@ -180,3 +391,55 @@ bool UTPSPortAnimationLibrary::BuildPresentationGraph(UAnimBlueprint* Blueprint,
     bSucceeded = true;
     return true;
 }
+
+#if WITH_DEV_AUTOMATION_TESTS
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTPSAnimationNodeBindingTest,
+    "PADO.TPS.Animation.NodeBindingAuthoring",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTPSAnimationNodeBindingTest::RunTest(const FString& Parameters)
+{
+    auto* Blueprint = NewObject<UAnimBlueprint>(GetTransientPackage(), NAME_None, RF_Transient);
+    ON_SCOPE_EXIT { Blueprint->MarkAsGarbage(); };
+    Blueprint->Status = BS_BeingCreated;
+    auto* Graph = NewObject<UAnimationGraph>(Blueprint);
+    Graph->Schema = UAnimationGraphSchema::StaticClass();
+    Blueprint->FunctionGraphs.Add(Graph);
+    auto* Created = TPSPort::Node<UAnimGraphNode_LayeredBoneBlend>(Graph, 0, 0);
+    TestNotNull(TEXT("The node factory performs engine binding initialization"), Created->GetBinding());
+    // Reproduce the old factory's omission, independently of the production asset.
+    auto* Legacy = NewObject<UAnimGraphNode_LayeredBoneBlend>(Graph);
+    Graph->AddNode(Legacy, false, false);
+    Legacy->CreateNewGuid();
+    const FGuid Guid = Legacy->NodeGuid;
+    TArray<FString> Changes;
+    TestEqual(TEXT("One legacy node repaired"), UTPSPortAnimationLibrary::RepairAnimationNodeBindings(Blueprint, Changes), 1);
+    TestNotNull(TEXT("Legacy node has a binding"), Legacy->GetBinding());
+    TestEqual(TEXT("Repair preserves node identity"), Legacy->NodeGuid, Guid);
+    TestEqual(TEXT("Repair is idempotent"), UTPSPortAnimationLibrary::RepairAnimationNodeBindings(Blueprint, Changes), 0);
+
+    auto* Player = LoadObject<UAnimBlueprint>(nullptr, TEXT("/Game/PADO/Player/ABP_PADOPlayer.ABP_PADOPlayer"));
+    if (!TestNotNull(TEXT("Production AnimBP"), Player)) return false;
+    TArray<UEdGraph*> Graphs;
+    Player->GetAllGraphs(Graphs);
+    for (UEdGraph* PlayerGraph : Graphs)
+    {
+        for (UEdGraphNode* Node : PlayerGraph->Nodes)
+        {
+            if (auto* AnimNode = Cast<UAnimGraphNode_Base>(Node))
+            {
+                TestNotNull(Node->GetPathName() + TEXT(" Binding"), AnimNode->GetBinding());
+                for (UEdGraphPin* Pin : Node->Pins)
+                {
+                    FName PropertyName = Pin->GetFName();
+                    PropertyName.SetNumber(0);
+                    if (Pin->Direction == EGPD_Input && !Pin->LinkedTo.IsEmpty())
+                        TestFalse(Node->GetPathName() + TEXT(" wire is not shadowed: ") + Pin->PinName.ToString(),
+                            AnimNode->HasBinding(PropertyName));
+                }
+            }
+        }
+    }
+    return true;
+}
+#endif

@@ -7,8 +7,8 @@
 class UNiagaraSystem;
 
 /**
- * 총구에서 이번 발이 멈춘 곳까지 날아가는 탄을 재생하고, 막힌 탄이면
- * 도착하는 시각에 끝점에서 탄착 연출을 재생한다.
+ * 총구에서 이번 발이 멈춘 곳까지 날아가는 탄을 재생하고, 대상이 아닌 것에 막힌
+ * 탄이면 도착하는 시각에 끝점에서 탄착 연출을 재생한다.
  *
  * Execute Gameplay Cue Fragment의 Play At Shot End로 실행한다. 끝점과 막힘
  * 여부는 Cue의 HitResult가 알려 준다. 출발점은 재생하는 쪽이 자기 화면의
@@ -56,7 +56,10 @@ public:
 		meta = (ClampMin = "0.0", UIMax = "1000.0", Units = "cm"))
 	float TracerLength = 300.0f;
 
-	/** 막힌 탄이 도착할 때 끝점에서 재생한다. 비우면 탄착 연출이 없다. */
+	/**
+	 * 대상이 아닌 것에 막힌 탄이 도착할 때 끝점에서 재생한다. 비우면 탄착 연출이 없다.
+	 * 대상에 맞은 탄은 재생하지 않는다. 그 연출은 OnFirstHit의 Cue가 맡는다.
+	 */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Impact")
 	TObjectPtr<UNiagaraSystem> ImpactSystem;
 

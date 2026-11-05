@@ -35,6 +35,7 @@
 #include "UI/PDUISubsystem.h"
 #include "UI/Station/PDStationPreparationDoor.h"
 #include "Settings/PDGameUserSettings.h"
+#include "Core/GameFlow/PDGameFlowSettings.h"
 
 void APDPlayerController::ClientOpenStationPreparation_Implementation(APDStationPreparationDoor* Door)
 {
@@ -777,6 +778,10 @@ void APDPlayerController::SetupInputComponent()
 	EnhancedInputComponent->BindAction(AttackAction, ETriggerEvent::Completed, this, &ThisClass::HandleAttackCompleted);
 	EnhancedInputComponent->BindAction(AttackAction, ETriggerEvent::Canceled, this, &ThisClass::HandleAttackCompleted);
 	EnhancedInputComponent->BindAction(ReloadAction, ETriggerEvent::Started, this, &ThisClass::HandleReload);
+	if (FlashlightAction)
+	{
+		EnhancedInputComponent->BindAction(FlashlightAction, ETriggerEvent::Started, this, &ThisClass::HandleFlashlight);
+	}
 
 	// 이하 선택 입력이다. 에셋을 지정하지 않으면 바인딩만 건너뛴다.
 	if (GamepadLookAction)
@@ -853,6 +858,9 @@ void APDPlayerController::SetupInputComponent()
 
 void APDPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	GetWorldTimerManager().ClearTimer(RegionPreparationTimer);
+	ServerRegionPreparationId.Invalidate();
+	LocalRegionAssetRequestId.Invalidate();
 	GetWorldTimerManager().ClearTimer(ProfileInitializationFailureTimer);
 	GetWorldTimerManager().ClearTimer(NPCFileStateReportTimer);
 	if (NPCServices)
@@ -865,6 +873,63 @@ void APDPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	UnbindProfileCallbacks();
 	RemoveDefaultMappingContext();
 	Super::EndPlay(EndPlayReason);
+}
+
+void APDPlayerController::ClientPrepareRegionAssets_Implementation(const FGuid PreparationId, const FName RegionId)
+{
+	if (!IsLocalController() || !PreparationId.IsValid() || !GetWorld()) { return; }
+	FName ResolvedRegion;
+	FString Error;
+	UPDGameFlowSubsystem* Flow = GetGameInstance() ? GetGameInstance()->GetSubsystem<UPDGameFlowSubsystem>() : nullptr;
+	if (!Flow || !GetDefault<UPDGameFlowSettings>()->ResolveWorldRegion(GetWorld(), RegionId, ResolvedRegion, Error))
+	{
+		ServerRegionAssetsPrepared(PreparationId, false, Error.IsEmpty() ? TEXT("지역 로딩 서브시스템이 없습니다.") : Error);
+		return;
+	}
+	GetWorldTimerManager().ClearTimer(RegionPreparationTimer);
+	ServerRegionPreparationId = PreparationId;
+	RegionPreparationWorld = GetWorld();
+	LocalRegionAssetRequestId = Flow->PrepareRegionAssets(GetWorld(), ResolvedRegion);
+	GetWorldTimerManager().SetTimer(RegionPreparationTimer, this, &ThisClass::PollRegionAssetPreparation, 0.1f, true);
+	PollRegionAssetPreparation();
+}
+
+void APDPlayerController::PollRegionAssetPreparation()
+{
+	if (!IsLocalController() || RegionPreparationWorld != GetWorld() || !ServerRegionPreparationId.IsValid())
+	{
+		GetWorldTimerManager().ClearTimer(RegionPreparationTimer);
+		return;
+	}
+	const UPDGameFlowSubsystem* Flow = GetGameInstance() ? GetGameInstance()->GetSubsystem<UPDGameFlowSubsystem>() : nullptr;
+	bool bComplete = false, bSuccess = false;
+	FString Error;
+	const bool bKnown = Flow && Flow->GetRegionAssetPreparation(LocalRegionAssetRequestId, bComplete, bSuccess, Error);
+	if (bKnown && !bComplete) { return; }
+	GetWorldTimerManager().ClearTimer(RegionPreparationTimer);
+	const FGuid PreparationId = ServerRegionPreparationId;
+	ServerRegionPreparationId.Invalidate();
+	ServerRegionAssetsPrepared(PreparationId, bKnown && bSuccess, bKnown ? Error : TEXT("지역 자원 준비 요청이 취소되거나 무효화됐습니다."));
+}
+
+void APDPlayerController::ServerRegionAssetsPrepared_Implementation(const FGuid PreparationId, const bool bSuccess, const FString& Error)
+{
+	if (APDRaidGameMode* Mode = GetWorld() ? GetWorld()->GetAuthGameMode<APDRaidGameMode>() : nullptr)
+	{
+		Mode->NotifyRegionAssetsPrepared(this, PreparationId, bSuccess, Error.Left(512));
+	}
+}
+
+void APDPlayerController::ClientRegionPreparationFailed_Implementation(const FString& Error, const bool bTimedOut)
+{
+	GetWorldTimerManager().ClearTimer(RegionPreparationTimer);
+	ServerRegionPreparationId.Invalidate();
+	if (UPDGameFlowSubsystem* Flow = GetGameInstance() ? GetGameInstance()->GetSubsystem<UPDGameFlowSubsystem>() : nullptr)
+	{
+		Flow->CancelRegionAssetPreparation();
+		Flow->PublishFailure(bTimedOut ? EPDSessionResultCode::RegionAssetLoadTimeout : EPDSessionResultCode::RegionAssetLoadFailed,
+			Error, EPDSessionOperation::TravelToRaid);
+	}
 }
 
 void APDPlayerController::AddDefaultMappingContext()
@@ -1060,6 +1125,14 @@ void APDPlayerController::HandleReload()
 	if (ATPSCharacterBase* ControlledCharacter = GetTPSCharacter())
 	{
 		ControlledCharacter->ReloadHeldItem();
+	}
+}
+
+void APDPlayerController::HandleFlashlight()
+{
+	if (ATPSCharacterBase* ControlledCharacter = GetTPSCharacter())
+	{
+		ControlledCharacter->ToggleFlashlight();
 	}
 }
 

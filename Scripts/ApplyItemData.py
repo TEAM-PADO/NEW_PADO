@@ -43,6 +43,12 @@ WEAPONS = {
     'Weapon_Rifle': 'DA_Item_AssaultRifle',
     'Weapon_Sniper': 'DA_Item_SniperRifle',
 }
+WEAPON_HELD_POSES = {
+    'Weapon_Pistol': unreal.PDHeldPose.PISTOL,
+    'Weapon_Shotgun': unreal.PDHeldPose.SHOTGUN,
+    'Weapon_Rifle': unreal.PDHeldPose.ASSAULT_RIFLE,
+    'Weapon_Sniper': unreal.PDHeldPose.SNIPER_RIFLE,
+}
 # Ammo definitions are named DA_Item_<Ammo.csv Name>. Missing ones start from the listed row's asset.
 NEW_AMMO_SOURCES = {
     'Ammo_Shotgun_Basic': 'Ammo_Rifle_Basic',
@@ -160,6 +166,7 @@ def weapon_values(asset):
     action = asset.get_editor_property('use_action')
     magazine = trait_of(asset, unreal.PDItemMagazineTrait)
     return {
+        'held_pose': str(asset.get_editor_property('presentation').get_editor_property('held_pose')),
         'damage': round(get_damage(action), 4),
         'pellets': action.get_editor_property('pellets_per_shot'),
         'fire_mode': str(action.get_editor_property('fire_mode')),
@@ -260,7 +267,10 @@ def setup_new_shotgun(asset, weapon_row):
     if tracers:
         layout[start_index] = ('ActionHook.OnExecuteStart', [f for f in layout[start_index][1] if f not in tracers])
         layout.insert(start_index + 1, ('ActionHook.OnTrace', tracers))
-    for _, fragments in layout:
+    for name, fragments in layout:
+        # The impact cue on OnFirstHit is shared by every gun and keeps its own tags.
+        if name == 'ActionHook.OnFirstHit':
+            continue
         for fragment in fragments:
             if isinstance(fragment, unreal.PDExecuteGameplayCueFragment):
                 fire = not fragment.get_editor_property('play_at_shot_end')
@@ -304,6 +314,9 @@ def apply_weapons(weapon_rows):
         if created:
             setup_new_shotgun(asset, weapon_rows[name])
         before = weapon_values(asset)
+        presentation = asset.get_editor_property('presentation')
+        presentation.set_editor_property('held_pose', WEAPON_HELD_POSES[name])
+        asset.set_editor_property('presentation', presentation)
         apply_weapon_row(asset, weapon_rows[name])
         validate(asset)
         after = weapon_values(asset)

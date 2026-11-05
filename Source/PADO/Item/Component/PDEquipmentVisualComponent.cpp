@@ -215,6 +215,55 @@ void UPDEquipmentVisualComponent::ApplyWornItems()
 					this, &UPDEquipmentVisualComponent::HandleMeshLoaded, Worn.Slot, Worn.ItemId));
 		}
 	}
+
+	UpdateHiddenBodyComponents();
+}
+
+void UPDEquipmentVisualComponent::UpdateHiddenBodyComponents()
+{
+	AActor* Owner = GetOwner();
+	if (!Owner)
+	{
+		return;
+	}
+
+	// 메시가 붙은 장비만 가린다. 메시를 불러오는 동안 몸이 비어 보이지 않게 한다.
+	TArray<FName> Names;
+	for (const FPDSpawnedEquipmentVisual& Visual : SpawnedVisuals)
+	{
+		const UPDItemEquipmentVisualTrait* Trait = Visual.Mesh ? FindVisualTrait(Visual.ItemId) : nullptr;
+		if (Trait)
+		{
+			Names.Append(Trait->HiddenBodyComponents);
+		}
+	}
+
+	for (int32 Index = HiddenBodyComponents.Num() - 1; Index >= 0; --Index)
+	{
+		USceneComponent* Component = HiddenBodyComponents[Index];
+		if (!IsValid(Component))
+		{
+			HiddenBodyComponents.RemoveAt(Index);
+		}
+		else if (!Names.Contains(Component->GetFName()))
+		{
+			Component->SetVisibility(true);
+			HiddenBodyComponents.RemoveAt(Index);
+		}
+	}
+
+	if (Names.IsEmpty())
+	{
+		return;
+	}
+	Owner->ForEachComponent<USceneComponent>(false, [this, &Names](USceneComponent* Component)
+	{
+		if (Component->GetVisibleFlag() && Names.Contains(Component->GetFName()))
+		{
+			Component->SetVisibility(false);
+			HiddenBodyComponents.Add(Component);
+		}
+	});
 }
 
 void UPDEquipmentVisualComponent::HandleMeshLoaded(int32 Slot, FGameplayTag ItemId)
@@ -233,6 +282,7 @@ void UPDEquipmentVisualComponent::HandleMeshLoaded(int32 Slot, FGameplayTag Item
 
 	Visual->LoadHandle.Reset();
 	CreateMesh(*Visual, *Trait, *Body);
+	UpdateHiddenBodyComponents();
 }
 
 void UPDEquipmentVisualComponent::CreateMesh(

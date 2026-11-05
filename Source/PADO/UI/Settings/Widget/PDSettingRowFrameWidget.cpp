@@ -7,8 +7,8 @@
 
 void UPDSettingRowFrameWidget::NativePreConstruct()
 {
+	if (bApplyUITheme) UPDUITheme::Apply(this);
 	Super::NativePreConstruct();
-	UPDUITheme::Apply(this);
 }
 
 void UPDSettingRowFrameWidget::SetLabel(const FText& InLabel)

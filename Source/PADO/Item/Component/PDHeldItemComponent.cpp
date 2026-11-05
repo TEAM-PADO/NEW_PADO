@@ -2,11 +2,15 @@
 
 #include "AbilitySystemComponent.h"
 #include "AbilitySystemGlobals.h"
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
 #include "CollisionQueryParams.h"
 #include "Components/SceneComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
+#include "GameFramework/Character.h"
+#include "GameFramework/GameStateBase.h"
 #include "GameFramework/PlayerState.h"
 #include "Net/UnrealNetwork.h"
 #include "PADO/AbilitySystem/Ability/PDGA_Base.h"
@@ -16,10 +20,12 @@
 #include "PADO/Character/PDCharacterBase.h"
 #include "PADO/Core/PDViewPoint.h"
 #include "PADO/Inventory/PDItemExchangePolicy.h"
+#include "PADO/Inventory/PDInventoryComponent.h"
 #include "PADO/Item/Component/PDWeaponMagazineComponent.h"
 #include "PADO/Item/Definition/PDItemDefinition.h"
 #include "PADO/Item/Interface/PDReloadableItem.h"
 #include "PADO/Item/PDWorldItemActor.h"
+#include "PADO/Item/Trait/PDItemDrawTrait.h"
 #include "TimerManager.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogPDHeldItemComponent, Log, All);
@@ -42,6 +48,7 @@ bool UPDHeldItemComponent::ConfigureAttachment(
 	}
 
 	RuntimeAttachmentComponent = NewAttachmentComponent;
+	AttachmentComponent.OverrideComponent = NewAttachmentComponent;
 	HandSocketName = NewHandSocketName;
 	return true;
 }
@@ -96,13 +103,27 @@ bool UPDHeldItemComponent::TryPickUp(APDWorldItemActor* Item)
 		return false;
 	}
 
+	if (UPDInventoryComponent* Inventory = UPDInventoryComponent::FindForPawn(Cast<APawn>(Holder));
+		Inventory && Inventory->GetOwner() == Holder && Item->GetItemDefinition() && Item->GetItemDefinition()->IsWeapon()
+		&& !Item->IsEquippedBy(Inventory) && !Item->IsQuickslotItemOf(Inventory))
+	{
+		// 몸이 인벤토리를 직접 소유하면(AI) BP 지급도 장착칸에 기록한다.
+		// PlayerState 소유 물품은 기존 상호작용·인벤토리가 거래를 시작하며, 손 자체의 보유 계약은 유지한다.
+		bool bHeld = false;
+		if (Inventory->ServerPickUpWeapon(*Item, *this, bHeld) != EPDItemContainerResult::Success) return false;
+		if (!bHeld) Item->Destroy();
+		return bHeld;
+	}
+
 	if (!Item->EnterHeldState(Holder, AttachComponent, AttachSocket))
 	{
 		return false;
 	}
 
 	HeldItem = Item;
+	BeginDraw(*Item);
 	Holder->ForceNetUpdate();
+	RefreshDrawPresentation();
 	BroadcastHeldItemChanged();
 	return true;
 }
@@ -140,6 +161,7 @@ bool UPDHeldItemComponent::DropHeldItem(
 
 	HeldItem = nullptr;
 	Holder->ForceNetUpdate();
+	RefreshDrawPresentation();
 	BroadcastHeldItemChanged();
 	return true;
 }
@@ -276,7 +298,7 @@ bool UPDHeldItemComponent::TryReloadHeldItem()
 bool UPDHeldItemComponent::TryReloadHeldItemWithAmmo(FGameplayTag AmmoItemId)
 {
 	AActor* Holder = GetOwner();
-	if (!Holder || !HasHeldItem() || AreHandsBlocked())
+	if (!Holder || !HasHeldItem() || AreHandsBlocked() || !IsReadyToUse(HeldItem))
 	{
 		return false;
 	}
@@ -489,6 +511,7 @@ void UPDHeldItemComponent::EndPlay(
 		HeldItem->ExitHeldState(HeldItem->GetActorTransform(), FVector::ZeroVector);
 		HeldItem = nullptr;
 	}
+	StopDrawPresentation();
 
 	Super::EndPlay(EndPlayReason);
 }
@@ -499,6 +522,7 @@ void UPDHeldItemComponent::GetLifetimeReplicatedProps(
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 
 	DOREPLIFETIME(UPDHeldItemComponent, HeldItem);
+	DOREPLIFETIME(UPDHeldItemComponent, HeldItemDraw);
 }
 
 void UPDHeldItemComponent::OnRep_HeldItem()
@@ -509,7 +533,14 @@ void UPDHeldItemComponent::OnRep_HeldItem()
 		// 어느 쪽 RepNotify가 먼저 와도 클라이언트 부착을 다시 맞춘다.
 		HeldItem->RefreshReplicatedAttachment();
 	}
+	RefreshDrawPresentation();
 	BroadcastHeldItemChanged();
+}
+
+void UPDHeldItemComponent::OnRep_HeldItemDraw()
+{
+	// HeldItem과 같은 갱신으로 오므로 어느 RepNotify가 먼저 불려도 두 값은 이미 들어와 있다.
+	RefreshDrawPresentation();
 }
 
 void UPDHeldItemComponent::ServerDropHeldItem_Implementation()
@@ -547,28 +578,24 @@ USceneComponent* UPDHeldItemComponent::ResolveAttachmentComponent(
 		return nullptr;
 	}
 
-	// 아이템이 소켓을 덮어쓰면 캐시된 컴포넌트가 그 소켓을 갖고 있지 않을 수 있다.
-	if (IsValid(RuntimeAttachmentComponent) &&
-		RuntimeAttachmentComponent->DoesSocketExist(SocketName))
-	{
-		return RuntimeAttachmentComponent;
-	}
-
 	AActor* Holder = GetOwner();
 	if (!Holder)
 	{
 		return nullptr;
 	}
 
-	if (USceneComponent* ExplicitComponent =
-		Cast<USceneComponent>(AttachmentComponent.GetComponent(Holder)))
+	// An explicit Body selection is authoritative. A missing socket must not
+	// silently attach the weapon to the hidden mannequin or an equipment mesh.
+	if (!AttachmentComponent.ComponentProperty.IsNone() || !AttachmentComponent.PathToComponent.IsEmpty() ||
+		AttachmentComponent.OtherActor.IsValid() || AttachmentComponent.OverrideComponent.IsValid())
 	{
-		// 비어 있는 FComponentReference는 Owner의 RootComponent를 반환할 수 있다.
-		// 실제 소켓을 제공할 때만 명시적 설정으로 채택한다.
-		if (ExplicitComponent->DoesSocketExist(SocketName))
-		{
-			return ExplicitComponent;
-		}
+		USceneComponent* ExplicitComponent = Cast<USceneComponent>(AttachmentComponent.GetComponent(Holder));
+		return IsValid(ExplicitComponent) && ExplicitComponent->DoesSocketExist(SocketName) ? ExplicitComponent : nullptr;
+	}
+
+	if (IsValid(RuntimeAttachmentComponent) && RuntimeAttachmentComponent->DoesSocketExist(SocketName))
+	{
+		return RuntimeAttachmentComponent;
 	}
 
 	// 별도 Configure 호출 없이 컴포넌트만 붙여도 동작하도록, 같은 이름의
@@ -636,6 +663,7 @@ bool UPDHeldItemComponent::ClearHeldItemForDestruction(
 
 	HeldItem = nullptr;
 	Holder->ForceNetUpdate();
+	RefreshDrawPresentation();
 	BroadcastHeldItemChanged();
 	return true;
 }
@@ -644,7 +672,7 @@ bool UPDHeldItemComponent::ReloadHeldItemAuthority(FGameplayTag AmmoItemId)
 {
 	AActor* Holder = GetOwner();
 	APDWorldItemActor* Item = GetHeldItem();
-	if (!Holder || !Holder->HasAuthority() || !Item ||
+	if (!Holder || !Holder->HasAuthority() || !Item || !IsReadyToUse(Item) ||
 		!Item->GetClass()->ImplementsInterface(UPDReloadableItem::StaticClass()))
 	{
 		return false;
@@ -664,4 +692,87 @@ bool UPDHeldItemComponent::AreHandsBlocked() const
 		UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(GetOwner());
 	return AbilitySystem &&
 		AbilitySystem->HasMatchingGameplayTag(TAG_PD_State_HandsBlocked);
+}
+
+bool UPDHeldItemComponent::IsReadyToUse(const APDWorldItemActor* Item) const
+{
+	// 손 아이템과 아이템 상태는 서로 다른 액터에서 복제된다. 둘 다 이 아이템을 든 것으로
+	// 보여야 꺼내기 시각을 본다. 어느 한쪽이 늦으면 아직 준비 전이다.
+	return Item && Item == GetHeldItem() &&
+		Item->GetItemState() == EPDWorldItemState::Held &&
+		GetServerWorldTime() >= HeldItemDraw.ReadyServerTime;
+}
+
+void UPDHeldItemComponent::BeginDraw(const APDWorldItemActor& Item)
+{
+	const UPDItemDefinition* Definition = Item.GetItemDefinition();
+	const UPDItemDrawTrait* DrawTrait = Definition ? Definition->FindTrait<UPDItemDrawTrait>() : nullptr;
+	HeldItemDraw.StartServerTime = GetServerWorldTime();
+	HeldItemDraw.ReadyServerTime =
+		HeldItemDraw.StartServerTime + (DrawTrait ? DrawTrait->GetReadyTime() : 0.0f);
+}
+
+void UPDHeldItemComponent::RefreshDrawPresentation()
+{
+	APDWorldItemActor* Item = GetHeldItem();
+	if (Item == PresentedDrawItem.Get() &&
+		(!Item || PresentedDrawStartServerTime == HeldItemDraw.StartServerTime))
+	{
+		return;
+	}
+
+	// 넣기 모션은 없다. 손 아이템이 바뀌면 이전 꺼내기를 끝내고 새 아이템의 꺼내기를 바로 재생한다.
+	StopDrawPresentation();
+	PresentedDrawItem = Item;
+	PresentedDrawStartServerTime = HeldItemDraw.StartServerTime;
+
+	const UPDItemDefinition* Definition = Item ? Item->GetItemDefinition() : nullptr;
+	const UPDItemDrawTrait* DrawTrait = Definition ? Definition->FindTrait<UPDItemDrawTrait>() : nullptr;
+	UAnimMontage* Montage = DrawTrait ? DrawTrait->DrawMontage.Get() : nullptr;
+	UAnimInstance* AnimInstance = Montage ? ResolveHolderAnimInstance() : nullptr;
+
+	// 데디케이티드 서버에는 보는 사람이 없다. 준비 시각은 재생과 상관없이 서버가 이미 정했다.
+	if (!AnimInstance || IsNetMode(NM_DedicatedServer))
+	{
+		return;
+	}
+
+	// 늦게 받은 머신은 지난 만큼 건너뛰고, 이미 끝난 꺼내기는 재생하지 않는다.
+	const float Position = FMath::Max(0.0f, GetServerWorldTime() - HeldItemDraw.StartServerTime);
+	if (Position < Montage->GetPlayLength() &&
+		AnimInstance->Montage_Play(Montage, 1.0f, EMontagePlayReturnType::MontageLength, Position) > 0.0f)
+	{
+		ActiveDrawMontage = Montage;
+	}
+}
+
+void UPDHeldItemComponent::StopDrawPresentation()
+{
+	UAnimMontage* Montage = ActiveDrawMontage.Get();
+	ActiveDrawMontage.Reset();
+	UAnimInstance* AnimInstance = Montage ? ResolveHolderAnimInstance() : nullptr;
+	if (AnimInstance && AnimInstance->Montage_IsPlaying(Montage))
+	{
+		AnimInstance->Montage_Stop(Montage->BlendOut.GetBlendTime(), Montage);
+	}
+}
+
+UAnimInstance* UPDHeldItemComponent::ResolveHolderAnimInstance() const
+{
+	// 재장전·사용 몽타주와 같은 메시다. AnimBP가 도는 캐릭터 기본 메시다.
+	const ACharacter* Character = Cast<ACharacter>(GetOwner());
+	const USkeletalMeshComponent* Mesh = Character ? Character->GetMesh() : nullptr;
+	return Mesh ? Mesh->GetAnimInstance() : nullptr;
+}
+
+float UPDHeldItemComponent::GetServerWorldTime() const
+{
+	const UWorld* World = GetWorld();
+	if (!World)
+	{
+		return 0.0f;
+	}
+
+	const AGameStateBase* GameState = World->GetGameState();
+	return GameState ? GameState->GetServerWorldTimeSeconds() : World->GetTimeSeconds();
 }

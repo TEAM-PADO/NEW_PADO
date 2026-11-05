@@ -9,6 +9,7 @@
 
 class UCameraComponent;
 class USpringArmComponent;
+class USpotLightComponent;
 class UTPSAnimationProfile;
 class UTPSCharacterMovementComponent;
 class UAnimMontage;
@@ -113,6 +114,11 @@ public:
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="TPS|Camera") TObjectPtr<USpringArmComponent> CameraBoom;
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="TPS|Camera") TObjectPtr<UCameraComponent> FollowCamera;
 
+    /** Always available body-mounted light; independent of inventory and held items. */
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="PADO|Flashlight") TObjectPtr<USpotLightComponent> Flashlight;
+    UFUNCTION(BlueprintCallable, Category="PADO|Flashlight") void ToggleFlashlight();
+    UFUNCTION(BlueprintPure, Category="PADO|Flashlight") bool IsFlashlightOn() const { return bFlashlightOn; }
+
     /** Interact with the target in view. The target decides what happens; a world item is picked up. */
     UFUNCTION(BlueprintNativeEvent, BlueprintCallable, Category="PADO|Input") void Interact();
     virtual void Interact_Implementation();
@@ -180,6 +186,8 @@ protected:
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="TPS|Camera", meta=(ClampMin="0")) float TraversalCameraArmExtension = 35.f;
     /** Turn off to shoulder and aim empty-handed, e.g. to check the camera. */
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="PADO|Aim") bool bRequireHeldItemToAim = true;
+    /** Mesh socket owns both mounting position and direction; no camera rotation override. */
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="PADO|Flashlight") FName FlashlightSocket = TEXT("FlashlightSocket");
     /**
      * This character's own ability. Each character Blueprint picks one; empty means none.
      * The body grants it to the PlayerState's ASC, so the cooldown outlives a body change.
@@ -194,6 +202,10 @@ private:
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="PADO|Ability", meta=(AllowPrivateAccess="true")) TObjectPtr<UPDAbilitySourceComponent> CharacterAbilitySource;
     FGameplayAbilitySpecHandle CharacterAbilityPressedHandle;
     UPROPERTY(Replicated) FRotator ReplicatedAimRotation;
+    UPROPERTY(ReplicatedUsing=OnRep_FlashlightOn) bool bFlashlightOn = false;
+    UFUNCTION(Server, Reliable) void ServerToggleFlashlight();
+    UFUNCTION() void OnRep_FlashlightOn();
+    void UpdateFlashlight();
     /** Chosen on the machine that sets it; other machines derive the state from the movement aim intent. */
     EPDAimState AimState = EPDAimState::Idle;
     EPDAimState LastBroadcastAimState = EPDAimState::Idle;

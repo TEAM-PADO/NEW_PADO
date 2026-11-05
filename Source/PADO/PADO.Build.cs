@@ -34,7 +34,7 @@ public class PADO : ModuleRules
 		});
 
 
-		PrivateDependencyModuleNames.AddRange(new string[] {  });
+		PrivateDependencyModuleNames.AddRange(new string[] { "NavigationSystem" });
 
 		/** 기존 OSS가 초기화한 Steam SDK로 호스트 로비 유형만 변경합니다. */
 		bool bSteamLobbyVisibility = Target.Platform == UnrealTargetPlatform.Win64
@@ -48,7 +48,17 @@ public class PADO : ModuleRules
 
 		// UI: Common UI + MVVM (UMG Viewmodel)
 		PublicDependencyModuleNames.AddRange(new string[] { "UMG", "CommonUI", "CommonInput", "ModelViewViewModel", "FieldNotification", "DeveloperSettings" });
-		PrivateDependencyModuleNames.AddRange(new string[] { "Slate", "SlateCore" });
+		PrivateDependencyModuleNames.AddRange(new string[] { "Slate", "SlateCore", "Renderer", "RenderCore", "RHI" });
 		
+		if (Target.bBuildEditor)
+		{
+			PrivateDependencyModuleNames.AddRange(new string[]
+			{
+				"MeshDescription",
+				"StaticMeshDescription",
+				/** @brief 에디터 쿠킹 사전 검사에서 기본 Packaging 설정만 조회합니다. */
+				"DeveloperToolSettings"
+			});
+		}
 	}
 }

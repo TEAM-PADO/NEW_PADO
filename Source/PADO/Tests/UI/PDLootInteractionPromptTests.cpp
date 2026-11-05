@@ -120,7 +120,10 @@ bool FPDLootInteractionPromptTest::RunTest(const FString&)
 	TestTrue(TEXT("Selected box shows the shared E card"), HUD->LootPrompt->IsPromptVisible());
 	TestEqual(TEXT("Box name is visible on the card"), HUD->LootPrompt->NameText->GetText().ToString(), FString(TEXT("파밍 상자")));
 	TestEqual(TEXT("Box action is visible on the card"), HUD->LootPrompt->ActionText->GetText().ToString(), FString(TEXT("열기")));
-	TestTrue(TEXT("Shared card keeps readable theme text after CommonUI initialization"), HUD->LootPrompt->ActionText->GetColorAndOpacity().GetSpecifiedColor().Equals(UPDUITheme::Resolve(HUD->LootPrompt)->Foreground));
+	UUserWidget* PromptDesign = CreateWidget<UUserWidget>(Controller, HUD->LootPrompt->LayoutClass);
+	const auto* DesignedAction = PromptDesign ? Cast<UCommonTextBlock>(PromptDesign->GetWidgetFromName(TEXT("ActionText"))) : nullptr;
+	TestTrue(TEXT("Shared card preserves designer text color after CommonUI initialization"), DesignedAction &&
+		HUD->LootPrompt->ActionText->GetColorAndOpacity().GetSpecifiedColor().Equals(DesignedAction->GetColorAndOpacity().GetSpecifiedColor()));
 	TestTrue(TEXT("Shared card has a real font even when the theme leaves its font empty"), HUD->LootPrompt->ActionText->GetFont().HasValidFont());
 	const FVector2D PromptPosition = CastChecked<UCanvasPanelSlot>(HUD->LootPrompt->Slot)->GetPosition();
 	TestTrue(TEXT("Card follows the projected object rather than the viewport origin"), PromptPosition.X > 200.f && PromptPosition.Y > 100.f);

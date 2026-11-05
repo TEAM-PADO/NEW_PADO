@@ -3,12 +3,12 @@
 #include "UI/Inventory/PDItemTooltipWidget.h"
 
 #include "Components/TextBlock.h"
-#include "PADO/Item/Definition/PDItemDefinition.h"
+#include "Components/Image.h"
+#include "UI/Inventory/PDItemPresentationData.h"
 #include "PADO/Item/Struct/PDItemInstance.h"
-#include "PADO/Item/Trait/PDItemAmmoTrait.h"
-#include "PADO/Item/Trait/PDItemMagazineTrait.h"
-#include "PADO/Item/Trait/PDItemContainerTrait.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
+#include "UI/Common/PDUITheme.h"
+#include "UI/Common/PDUIAccentMotion.h"
 
 namespace PDItemTooltip
 {
@@ -21,17 +21,6 @@ namespace PDItemTooltip
 		}
 	}
 
-	/** 규격 태그의 마지막 이름이다. Item.Caliber.Rifle → Rifle */
-	FText GetCaliberName(const FGameplayTag& Caliber)
-	{
-		FString Name = Caliber.GetTagName().ToString();
-		int32 LastDot = INDEX_NONE;
-		if (Name.FindLastChar(TEXT('.'), LastDot))
-		{
-			Name.RightChopInline(LastDot + 1);
-		}
-		return FText::FromString(Name);
-	}
 }
 
 void UPDItemTooltipWidget::NativeOnInitialized()
@@ -45,89 +34,86 @@ void UPDItemTooltipWidget::NativeOnInitialized()
 	PDItemTooltip::SetOptionalText(Text_Sell, FText::GetEmpty());
 }
 
-void UPDItemTooltipWidget::Configure(const FPDItemInstance& Item, const int32 Quickslot)
+void UPDItemTooltipWidget::Configure(const FPDItemInstance& Item, const int32 Quickslot, const bool bShowContextHint)
 {
+	const FPDItemTooltipData Data = PDItemPresentation::MakeTooltip(this, Item, Quickslot, GetOwningLocalPlayer());
+	Text_Name->SetText(Data.Name);
 	const UPDItemDefinition* Definition = PDInventoryUI::FindDefinition(this, Item);
-	const UPDItemMagazineTrait* Magazine = PDInventoryUI::FindMagazine(Definition);
-	const UPDItemAmmoTrait* Ammo = Definition ? Definition->FindTrait<UPDItemAmmoTrait>() : nullptr;
+	if (PDInventoryUI::GetPresentation(this).bTintTooltipNameByItemType)
+	{
+		if (!bNameTintApplied) AuthoredNameColor = Text_Name->GetColorAndOpacity();
+		bNameTintApplied = true;
+		Text_Name->SetColorAndOpacity(FSlateColor((PDInventoryUI::GetItemColor(Definition, this) * PDInventoryUI::GetPresentation(this).TooltipNameTintBoost).CopyWithNewOpacity(1.f)));
+	}
+	else
+	{
+		if (bApplyUITheme) Text_Name->SetColorAndOpacity(FSlateColor(PDInventoryUI::GetTheme(this).Foreground));
+		else if (bNameTintApplied) Text_Name->SetColorAndOpacity(AuthoredNameColor);
+		bNameTintApplied = false;
+	}
 
-	Text_Name->SetText(PDInventoryUI::GetDisplayName(Definition, Item));
-	// 타일 배경색은 어두워서 글자에는 밝게 올려 쓴다.
-	Text_Name->SetColorAndOpacity(FSlateColor((PDInventoryUI::GetItemColor(Definition) * 2.5f).CopyWithNewOpacity(1.0f)));
-
-	FText Category = PDInventoryUI::GetText(TEXT("Tooltip.CategoryMisc"));
-	if (Definition && Definition->IsWeapon())
+	PDItemTooltip::SetOptionalText(Text_Rarity, Data.Category);
+	PDItemTooltip::SetOptionalText(Text_Desc, Data.Description);
+	auto SetText = [this](const TCHAR* Name, const FText& Value)
 	{
-		Category = PDInventoryUI::GetText(TEXT("Tooltip.CategoryWeapon"));
-	}
-	else if (Ammo)
+		PDItemTooltip::SetOptionalText(Cast<UTextBlock>(GetWidgetFromName(Name)), Value);
+	};
+	auto Show = [this](const TCHAR* Name, const bool bVisible)
 	{
-		Category = PDInventoryUI::GetText(TEXT("Tooltip.CategoryAmmo"));
-	}
-	else if (Definition && Definition->IsEquippable())
+		if (UWidget* Part = GetWidgetFromName(Name)) Part->SetVisibility(bVisible ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	};
+	SetText(TEXT("Text_HealValue"), Data.HealAmount);
+	SetText(TEXT("TooltipHealRowLabel"), PDInventoryUI::GetText(TEXT("Tooltip.HealLabel")));
+	SetText(TEXT("TooltipUseTimeRowLabel"), PDInventoryUI::GetText(TEXT("Tooltip.UseTimeLabel")));
+	SetText(TEXT("TooltipQuantityRowLabel"), PDInventoryUI::GetText(TEXT("Tooltip.QuantityLabel")));
+	SetText(TEXT("TooltipWeightRowLabel"), PDInventoryUI::GetText(TEXT("Tooltip.WeightLabel")));
+	SetText(TEXT("TooltipHintLabel"), PDInventoryUI::GetText(TEXT("Tooltip.ContextHint")));
+	SetText(TEXT("Text_UseTimeValue"), Data.UseTime);
+	SetText(TEXT("Text_QuantityValue"), Data.Quantity);
+	SetText(TEXT("Text_WeightValue"), Data.TotalWeight);
+	SetText(TEXT("Text_EquipmentStats"), Data.EquipmentStats);
+	Show(TEXT("TooltipHealRow"), !Data.HealAmount.IsEmpty());
+	Show(TEXT("TooltipUseTimeRow"), !Data.UseTime.IsEmpty());
+	Show(TEXT("TooltipEffects"), !Data.HealAmount.IsEmpty() || !Data.UseTime.IsEmpty() || !Data.EquipmentStats.IsEmpty());
+	Show(TEXT("TooltipHint"), bShowContextHint);
+	PDItemTooltip::SetOptionalText(Text_Stats, GetWidgetFromName(TEXT("Text_QuantityValue")) ? FText::GetEmpty() : Data.Stats);
+	if (auto* Icon = Cast<UImage>(GetWidgetFromName(TEXT("Image_Category"))))
 	{
-		Category = PDInventoryUI::GetText(TEXT("Tooltip.CategoryEquipment"));
-	}
-	else if (Definition && Definition->CanRegisterQuickslot())
-	{
-		Category = PDInventoryUI::GetText(TEXT("Tooltip.CategoryConsumable"));
-	}
-	if (Quickslot != INDEX_NONE)
-	{
-		Category = FText::Format(PDInventoryUI::GetText(TEXT("Tooltip.CategoryWithQuickslot")), Category, PDInventoryUI::GetQuickslotKeyText(Quickslot, this));
-	}
-	PDItemTooltip::SetOptionalText(Text_Rarity, Category);
-
-	FText Description;
-	if (Magazine)
-	{
-		Description = Item.LoadedAmmoItemId.IsValid()
-			? FText::Format(PDInventoryUI::GetText(TEXT("Tooltip.WeaponLoadedKind")),
-				FText::AsNumber(Item.LoadedAmmo), FText::AsNumber(Magazine->Capacity),
-				PDInventoryUI::GetAmmoDisplayName(this, Item.LoadedAmmoItemId))
-			: FText::Format(PDInventoryUI::GetText(TEXT("Tooltip.WeaponLoaded")),
-				FText::AsNumber(Item.LoadedAmmo), FText::AsNumber(Magazine->Capacity));
-	}
-	else if (Ammo)
-	{
-		Description = FText::Format(PDInventoryUI::GetText(TEXT("Tooltip.AmmoCaliber")), PDItemTooltip::GetCaliberName(Ammo->Caliber));
-	}
-	PDItemTooltip::SetOptionalText(Text_Desc, Description);
-
-	if (Text_Stats)
-	{
-		FNumberFormattingOptions WeightFormat;
-		WeightFormat.MinimumFractionalDigits = 1;
-		WeightFormat.MaximumFractionalDigits = 2;
-		const float UnitWeight = Definition ? Definition->Weight : 0.0f;
-		const FText WeightText = FText::Format(PDInventoryUI::GetText(TEXT("Tooltip.Weight")), FText::AsNumber(UnitWeight * Item.Quantity, &WeightFormat));
-
-		FText Stats = Definition && Definition->MaxStackSize > 1
-			? FText::Format(PDInventoryUI::GetText(TEXT("Tooltip.StackAndWeight")),
-				FText::AsNumber(Item.Quantity), FText::AsNumber(Definition->MaxStackSize), WeightText)
-			: WeightText;
-		if (const UPDItemEquipmentTrait* Equipment = Definition ? Definition->FindTrait<UPDItemEquipmentTrait>() : nullptr)
-		{
-			for (const FPDEquipmentStatModifier& Modifier : Equipment->StatModifiers)
-			{
-				const FString Key = FString(TEXT("Tooltip.Stat.")) + Modifier.Attribute.GetName();
-				FNumberFormattingOptions StatFormat;
-				StatFormat.AlwaysSign = Modifier.Operation == EGameplayModOp::Additive;
-				const FText Line = FText::Format(PDInventoryUI::GetText(Modifier.Operation == EGameplayModOp::Additive ? TEXT("Tooltip.StatAdd") : TEXT("Tooltip.StatMultiply")),
-					PDInventoryUI::GetText(*Key), FText::AsNumber(Modifier.Magnitude, &StatFormat));
-				Stats = FText::Format(PDInventoryUI::GetText(TEXT("Tooltip.Line")), Stats, Line);
-			}
-			if (!Equipment->EquippedEffects.IsEmpty() || !Equipment->PassiveAbilities.IsEmpty())
-			{
-				Stats = FText::Format(PDInventoryUI::GetText(TEXT("Tooltip.Line")), Stats, PDInventoryUI::GetText(TEXT("Tooltip.EquippedPassive")));
-			}
-		}
-		if (const UPDItemContainerTrait* Container = Definition ? Definition->FindTrait<UPDItemContainerTrait>() : nullptr)
-		{
-			const FText Line = FText::Format(PDInventoryUI::GetText(TEXT("Tooltip.Container")), FText::AsNumber(Container->SlotCapacity), FText::AsNumber(Container->AdditionalMaxWeight));
-			Stats = FText::Format(PDInventoryUI::GetText(TEXT("Tooltip.Line")), Stats, Line);
-		}
-		PDItemTooltip::SetOptionalText(Text_Stats, Stats);
+		UTexture2D* Texture = PDItemPresentation::ResolveCategoryIcon(this, Definition);
+		if (Texture) Icon->SetBrushFromTexture(Texture);
+		Show(TEXT("TooltipCategoryIconSize"), Texture != nullptr);
 	}
 }
 
+void UPDItemTooltipWidget::BeginEntrance()
+{
+	EntranceElapsed = 0.f;
+	SetRenderOpacity(.45f);
+}
+
+void UPDItemTooltipWidget::NativeTick(const FGeometry& MyGeometry, const float DeltaSeconds)
+{
+	Super::NativeTick(MyGeometry, DeltaSeconds);
+	if (EntranceElapsed >= .12f) return;
+	EntranceElapsed = FMath::Min(.12f, EntranceElapsed + FMath::Max(0.f, DeltaSeconds));
+	const float Progress = EntranceElapsed / .12f;
+	SetRenderOpacity(FMath::Lerp(.45f, 1.f, Progress * (2.f - Progress)));
+	PDUIAccent::Paint(*this, TEXT("FX_Interaction"), 0.f, FMath::Sin(PI * Progress) * .4f, Progress);
+}
+
+FVector2D UPDItemTooltipWidget::CalculatePosition(const FVector2D MousePosition, const FVector2D TooltipSize, const FVector2D ViewportSize)
+{
+	constexpr float Edge = 8.f;
+	const FVector2D Offset(16.f, 18.f);
+	FVector2D Position = MousePosition + Offset;
+	if (Position.X + TooltipSize.X > ViewportSize.X - Edge) Position.X = MousePosition.X - TooltipSize.X - Offset.X;
+	if (Position.Y + TooltipSize.Y > ViewportSize.Y - Edge) Position.Y = MousePosition.Y - TooltipSize.Y - Offset.Y;
+	Position.X = FMath::Clamp(Position.X, Edge, FMath::Max(Edge, ViewportSize.X - TooltipSize.X - Edge));
+	Position.Y = FMath::Clamp(Position.Y, Edge, FMath::Max(Edge, ViewportSize.Y - TooltipSize.Y - Edge));
+	return Position;
+}
+
+void UPDItemTooltipWidget::PositionAtCursor(const FVector2D MousePosition, const FVector2D ViewportSize)
+{
+	SetPositionInViewport(CalculatePosition(MousePosition, GetDesiredSize(), ViewportSize), false);
+}

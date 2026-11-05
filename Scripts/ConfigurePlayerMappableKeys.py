@@ -13,6 +13,7 @@ ACTION_NAMES = {
     '/Game/PADO/Player/Input/IA_Attack': 'Attack',
     '/Game/PADO/Player/Input/IA_Reload': 'Reload',
     '/Game/PADO/Player/Input/IA_Drop': 'Drop',
+    '/Game/PADO/Player/Input/IA_Flashlight': 'Flashlight',
     '/Game/PADO/Player/Input/IA_Aim_Hold': 'Aim',
     '/Game/PADO/Player/Input/IA_Aim_Toggle': 'Aim',
 }

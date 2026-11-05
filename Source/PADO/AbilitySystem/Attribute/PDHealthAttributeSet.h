@@ -47,6 +47,9 @@ struct FPDDamageEvent
 
 	/** 투사체 폭발 피해다(Damage.Type.Explosion). */
 	bool IsExplosion() const;
+
+	/** 공격이 정한 맞은 사람의 카메라 흔들림 세기다(Data.Damage.HitShake). 값이 없으면 0이다. */
+	float GetHitShakeScale() const;
 };
 
 /** 피해가 체력에 반영됐다. 서버에서만 발생한다. */

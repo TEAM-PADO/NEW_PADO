@@ -3,6 +3,7 @@
 #include "Misc/AutomationTest.h"
 
 #include "AbilitySystemComponent.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/BoxComponent.h"
 #include "GameFramework/PlayerController.h"
@@ -124,6 +125,78 @@ bool FPDHealthDamageBetweenPlayersTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("체력이 0이 되면 사망한다(빈사 시간 0)."), Second->IsDead());
 		TestTrue(TEXT("피해를 준 쪽은 살아 있다."), First->IsAlive());
 	}
+
+	Rig.TearDown();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDHealthLocalScreenFlashTest,
+	"PADO.Health.Damage.LocalScreenFlash",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDHealthLocalScreenFlashTest::RunTest(const FString& Parameters)
+{
+	using namespace PDHealthSystemTests;
+	FHealthRig Rig;
+	if (!TestTrue(TEXT("테스트 World를 만든다."), Rig.SetUp()))
+	{
+		return false;
+	}
+
+	ATPSCharacterBase* Victim = Rig.SpawnPlayer(FVector(0.0f, 0.0f, 100.0f));
+	ATPSCharacterBase* Uncontrolled = Rig.SpawnPlayer(FVector(300.0f, 0.0f, 100.0f));
+	APlayerController* Controller = Rig.World->SpawnActor<APlayerController>();
+	if (!TestNotNull(TEXT("맞는 플레이어가 있다."), Victim) ||
+		!TestNotNull(TEXT("조종하지 않는 몸이 있다."), Uncontrolled) ||
+		!TestNotNull(TEXT("컨트롤러가 있다."), Controller))
+	{
+		Rig.TearDown();
+		return false;
+	}
+
+	SetDownedDuration(*Victim->GetHealthComponent(), 30.0f);
+	Controller->SetAsLocalPlayerController();
+	Controller->Possess(Victim);
+	APlayerCameraManager* Camera = Controller->PlayerCameraManager;
+	UAbilitySystemComponent* VictimAbilitySystem = Victim->GetAbilitySystemComponent();
+	UAbilitySystemComponent* OtherAbilitySystem = Uncontrolled->GetAbilitySystemComponent();
+	if (!TestNotNull(TEXT("로컬 컨트롤러에 카메라 매니저가 있다."), Camera))
+	{
+		Rig.TearDown();
+		return false;
+	}
+
+	TestFalse(TEXT("맞기 전에는 화면을 덮지 않는다."), Camera->bEnableFading);
+	++GFrameCounter;
+	ApplyDamage(*OtherAbilitySystem, *VictimAbilitySystem, 10.0f);
+	TestTrue(TEXT("맞으면 화면을 덮기 시작한다."), Camera->bEnableFading);
+	TestEqual(TEXT("붉은색으로 덮는다."), Camera->FadeColor, FLinearColor(1.0f, 0.0f, 0.0f));
+	TestTrue(TEXT("진하게 시작해 투명하게 돌아온다."),
+		Camera->FadeAlpha.X > 0.0f && Camera->FadeAlpha.Y == 0.0f);
+
+	// 샷건 펠릿처럼 같은 프레임에 또 맞으면 다시 보내지 않는다.
+	Camera->StopCameraFade();
+	ApplyDamage(*OtherAbilitySystem, *VictimAbilitySystem, 10.0f);
+	TestFalse(TEXT("같은 프레임의 다음 피격은 다시 덮지 않는다."), Camera->bEnableFading);
+	++GFrameCounter;
+	ApplyDamage(*OtherAbilitySystem, *VictimAbilitySystem, 10.0f);
+	TestTrue(TEXT("다음 프레임의 피격은 다시 덮는다."), Camera->bEnableFading);
+
+	++GFrameCounter;
+	ApplyDamage(*OtherAbilitySystem, *VictimAbilitySystem, 100.0f);
+	TestTrue(TEXT("체력 0에서 빈사가 된다."), Victim->GetHealthComponent()->IsDowned());
+	Camera->StopCameraFade();
+	++GFrameCounter;
+	ApplyDamage(*OtherAbilitySystem, *VictimAbilitySystem, 10.0f);
+	TestTrue(TEXT("빈사 중에 맞아도 덮는다."), Camera->bEnableFading);
+
+	// 조종하는 로컬 플레이어가 없는 몸은 화면이 없다.
+	Camera->StopCameraFade();
+	++GFrameCounter;
+	ApplyDamage(*VictimAbilitySystem, *OtherAbilitySystem, 10.0f);
+	TestEqual(TEXT("조종하지 않는 몸도 피해는 받는다."), GetHealth(*OtherAbilitySystem), 90.0f);
+	TestFalse(TEXT("다른 몸이 맞으면 내 화면은 덮지 않는다."), Camera->bEnableFading);
 
 	Rig.TearDown();
 	return true;
