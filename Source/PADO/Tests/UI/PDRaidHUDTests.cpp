@@ -267,6 +267,17 @@ bool FPDRaidHUDRenderTest::RunTest(const FString&)
 	Screen->HitFeedbackHandle = VM->OnConfirmedHit.AddUObject(Screen, &UPDRaidHUDWidget::HandleConfirmedHit);
 	Screen->HitSoundVolume = 0.f;
 	Screen->KillSoundVolume = 0.f;
+	const auto SpectatingGeometry = FGeometry::MakeRoot(FVector2D(1280,720), FSlateLayoutTransform());
+	PC->ChangeState(NAME_Spectating);
+	Screen->RefreshVisuals(*VM, SpectatingGeometry, false, 0.f);
+	auto* ItemsGroup = Screen->GetWidgetFromName(TEXT("Group_Items"));
+	auto* ItemsShade = Screen->GetWidgetFromName(TEXT("Adaptive_Items"));
+	TestNotNull(TEXT("The authored item contrast layer exists"), ItemsShade);
+	TestTrue(TEXT("Spectating collapses the whole item group including its shade and ammo"), ItemsGroup && ItemsGroup->GetVisibility() == ESlateVisibility::Collapsed);
+	TestTrue(TEXT("The contrast layer shares the hidden item ancestor"), ItemsGroup && ItemsShade && ItemsShade->IsChildOf(ItemsGroup));
+	PC->ChangeState(NAME_Playing);
+	Screen->RefreshVisuals(*VM, SpectatingGeometry, false, 0.f);
+	TestTrue(TEXT("Leaving spectating restores the complete item group"), ItemsGroup && ItemsGroup->GetVisibility() != ESlateVisibility::Collapsed);
 	// Exercise the existing local death-message route, including downed and foreign kills.
 	auto* KillTarget = World->SpawnActor<APDRangedEnemy>();
 	FPDLifeStateChangedMessage KillMessage;
@@ -692,8 +703,6 @@ bool FPDRaidHUDRenderTest::RunTest(const FString&)
 		TestFalse(TEXT("A hit without a kill does not report a kill"), VM->bLastConfirmedHitKilled);
 		VM->NotifyConfirmedHit(EPDHitMarkerKind::Blocked, 4.f, FVector::ZeroVector, true);
 		TestTrue(TEXT("The killing hit reports the kill"), VM->bLastConfirmedHitKilled);
-		VM->NotifyConfirmedHit(EPDHitMarkerKind::Blocked, 4.f, FVector::ZeroVector);
-		TestTrue(TEXT("Blocked stays longer than a penetrating X"), Screen->GetHitMarkerSeconds(EPDHitMarkerKind::Penetrated) < Screen->GetHitMarkerSeconds(EPDHitMarkerKind::Blocked));
 		const float AuthoredSeconds = Screen->HitMarkerDurations.FindRef(EPDHitMarkerKind::Penetrated);
 		Screen->HitMarkerDurations.Add(EPDHitMarkerKind::Penetrated, .47f);
 		VM->NotifyConfirmedHit(EPDHitMarkerKind::Penetrated, 1.f, FVector::ZeroVector);

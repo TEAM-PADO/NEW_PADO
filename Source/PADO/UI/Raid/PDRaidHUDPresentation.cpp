@@ -292,8 +292,8 @@ void UPDRaidHUDWidget::RefreshVisuals(UPDRaidHUDViewModel& Data, const FGeometry
 		Texture(ItemWidget, TEXT("Image_Item"), Item.ItemId.IsValid() ? Item.Icon : nullptr);
 		Texture(ItemWidget, TEXT("Image_ItemShadow"), Item.ItemId.IsValid() ? Item.Icon : nullptr);
 	};
-	for (const TCHAR* Name : { TEXT("Quick_Slots"), TEXT("Size_Weapon_0"), TEXT("Size_Weapon_1") })
-		Show(GetWidgetFromName(Name), !bSpectating);
+	// 배경 음영·탄약 목록도 슬롯과 같은 수명으로 숨긴다.
+	Show(GetWidgetFromName(TEXT("Group_Items")), !bSpectating);
 	for (int32 I = 0; I < 4; ++I)
 		ItemSlot(Find<UUserWidget>(this, *FString::Printf(TEXT("Quick_%d"), I)), Data.Quickslots.IsValidIndex(I) ? Data.Quickslots[I] : FPDRaidHUDItem(),
 			PDInventoryUI::GetQuickslotKeyText(I, this), Data.SelectedQuickslot == I, false);
