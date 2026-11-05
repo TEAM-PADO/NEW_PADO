@@ -304,21 +304,38 @@ bool FPDAICoverSearchFailedCondition::TestCondition(FStateTreeExecutionContext& 
 EStateTreeRunStatus FPDAICoverCycleTask::EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
 {
 	FInstanceDataType& Data = Context.GetInstanceData(*this);
-	const APDRangedEnemyController* Controller = IsValid(Data.Enemy)
+	Data.bStarted = false;
+	APDRangedEnemyController* Controller = IsValid(Data.Enemy)
 		? Cast<APDRangedEnemyController>(Data.Enemy->GetController()) : nullptr;
 	if (!IsValid(Controller) || !Controller->HasSelectedCover() || !Data.Enemy->HasAuthority()) return EStateTreeRunStatus::Failed;
+	Data.CoverRevision = Controller->BeginCoverCycle();
+	Data.CoverController = Controller;
+	Data.bStarted = true;
 	Data.HideLocation = Controller->GetCoverHideLocation();
 	Data.FireLocation = Controller->GetCoverFireLocation();
 	Data.HidePosture = Controller->GetSelectedCover().HidePosture;
 	return EStateTreeRunStatus::Running;
 }
 
+EStateTreeRunStatus FPDAICoverCycleTask::Tick(FStateTreeExecutionContext& Context, const float DeltaTime) const
+{
+	const FInstanceDataType& Data = Context.GetInstanceData(*this);
+	const APDRangedEnemyController* Controller = Data.CoverController.Get();
+	return Data.bStarted && IsValid(Data.Enemy) && Controller && Controller->GetPawn() == Data.Enemy.Get()
+		&& Data.Enemy->IsAlive() && Controller->IsCoverCycleCurrent(Data.CoverRevision)
+		? EStateTreeRunStatus::Running : EStateTreeRunStatus::Failed;
+}
+
 void FPDAICoverCycleTask::ExitState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
 {
 	FInstanceDataType& Data = Context.GetInstanceData(*this);
 	// 하위 상태가 먼저 나간 뒤 불린다. 제자리 교전으로 돌아가면 사격 능력이 준비부터 다시 한다.
-	if (IsValid(Data.Enemy))
+	if (!Data.bStarted) return;
+	Data.bStarted = false;
+	APDRangedEnemyController* Controller = Data.CoverController.Get();
+	if (IsValid(Data.Enemy) && Controller && Controller->GetPawn() == Data.Enemy.Get())
 	{
+		Controller->FinishCoverCycle(Data.CoverRevision);
 		Data.Enemy->RequestCoverPosture(EPDAICoverPosture::Standing);
 		Data.Enemy->SetCoverHold(false);
 		Data.Enemy->SetCoverFallbackActive(true);
@@ -530,6 +547,8 @@ EStateTreeRunStatus FPDAIHitCoverTask::Tick(FStateTreeExecutionContext& Context,
 	// 관측된 표적이 생기면 공격자를 기억으로 추적하지 않고 정상 교전 상태에 양보한다.
 	if (Data.Controller->HasVisibleTarget() || !Data.Controller->HasHitDirectionToInvestigate())
 		return EStateTreeRunStatus::Failed;
+	if (Data.Phase != EPDAIHitCoverPhase::WaitingForSearch && !Data.Controller->HasSelectedHitCover())
+		return Fail(Data);
 	Data.ElapsedSeconds += DeltaTime;
 	const FVector Feet = Data.Enemy->GetActorLocation() - FVector(0, 0,
 		Data.Enemy->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());

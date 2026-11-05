@@ -24,6 +24,7 @@
 #include "Components/CapsuleComponent.h"
 #include "Components/MeshComponent.h"
 #include "HAL/IConsoleManager.h"
+#include "EngineUtils.h"
 
 namespace
 {
@@ -114,19 +115,138 @@ void APDRangedEnemyController::OnPossess(APawn* InPawn)
 void APDRangedEnemyController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	ResetHitCoverSearch();
-	CoverQueryID = INDEX_NONE;
-	CoverQueryTarget.Reset();
+	ResetCombatCover();
 	GetWorldTimerManager().ClearTimer(TargetRefreshTimer);
 	EndInvestigationScan();
 	EndCombatFocus();
 	Super::EndPlay(EndPlayReason);
 }
 
+void APDRangedEnemyController::OnUnPossess()
+{
+	if (APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn()))
+	{
+		Enemy->OnEnemyDied.RemoveDynamic(this, &APDRangedEnemyController::OnControlledEnemyDied);
+		Enemy->StopAttack();
+		Enemy->SetCoverHold(false);
+	}
+	ResetHitCoverSearch();
+	EndCombatFocus();
+	bCoverRefreshRequested = false;
+	ActiveCoverCycle.Reset();
+	GetWorldTimerManager().ClearTimer(TargetRefreshTimer);
+	StopMovement();
+	CurrentTarget = nullptr;
+	bHasHitDirectionToInvestigate = bHasLastSeenLocationToInvestigate = bHasNoiseToInvestigate = false;
+	Super::OnUnPossess();
+}
+
 bool APDRangedEnemyController::HasSelectedCover() const
 {
 	const APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn());
-	return Enemy && !Enemy->IsCoverFallbackActive() && CoverSearchStatus == EPDAICoverSearchStatus::Ready
-		&& IsValid(CurrentTarget);
+	return Enemy && Enemy->IsAlive() && !Enemy->IsCoverFallbackActive() && CoverSearchStatus == EPDAICoverSearchStatus::Ready
+		&& IsValid(CurrentTarget) && CombatReservation.IsSet();
+}
+
+float APDRangedEnemyController::GetCoverReservationRadius() const
+{
+	const ACharacter* ControlledCharacter = Cast<ACharacter>(GetPawn());
+	return (ControlledCharacter ? ControlledCharacter->GetCapsuleComponent()->GetScaledCapsuleRadius() : 35.0f)
+		+ FMath::Max(0.0f, CoverReservationPaddingCm);
+}
+
+bool APDRangedEnemyController::IsCoverAvailable(const FPDAICoverSelection& Cover) const
+{
+	// 서버 게임 스레드에서 검사와 예약을 함께 처리한다. 월드별 컨트롤러를 조회하므로 PIE 월드가 섞이지 않는다.
+	for (TActorIterator<APDRangedEnemyController> It(GetWorld()); It; ++It)
+	{
+		const APDRangedEnemyController* Other = *It;
+		const APDRangedEnemy* OtherEnemy = Cast<APDRangedEnemy>(Other->GetPawn());
+		if (Other == this || !OtherEnemy || !OtherEnemy->IsAlive() || Other->IsActorBeingDestroyed()) continue;
+		const float DistanceSquared = FMath::Square(GetCoverReservationRadius() + Other->GetCoverReservationRadius());
+		const auto Overlaps = [&Cover, DistanceSquared](const TOptional<FPDAICoverSelection>& Reservation)
+		{
+			if (!Reservation.IsSet()) return false;
+			const FPDAICoverSelection& OtherCover = Reservation.GetValue();
+			return FVector::DistSquared(Cover.HideLocation, OtherCover.HideLocation) < DistanceSquared
+				|| FVector::DistSquared(Cover.HideLocation, OtherCover.FireLocation) < DistanceSquared
+				|| FVector::DistSquared(Cover.FireLocation, OtherCover.HideLocation) < DistanceSquared
+				|| FVector::DistSquared(Cover.FireLocation, OtherCover.FireLocation) < DistanceSquared;
+		};
+		if (Overlaps(Other->CombatReservation) || Overlaps(Other->HitReservation)) return false;
+	}
+	return true;
+}
+
+bool APDRangedEnemyController::TryReserveCover(const FPDAICoverSelection& Cover, const bool bHitCover)
+{
+	const APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn());
+	if (!HasAuthority() || !Enemy || !Enemy->IsAlive() || !IsCoverAvailable(Cover)) return false;
+	(bHitCover ? HitReservation : CombatReservation) = Cover;
+	return true;
+}
+
+void APDRangedEnemyController::ResetCombatCover()
+{
+	const int32 PreviousQueryID = CoverQueryID;
+	CoverQueryID = INDEX_NONE;
+	CoverQueryTarget.Reset();
+	CoverSearchStatus = EPDAICoverSearchStatus::Idle;
+	SelectedCover = FPDAICoverSelection();
+	CombatReservation.Reset();
+	++CoverRevision;
+	if (PreviousQueryID != INDEX_NONE)
+	{
+		if (UEnvQueryManager* Manager = UEnvQueryManager::GetCurrent(GetWorld())) Manager->AbortQuery(PreviousQueryID);
+	}
+}
+
+uint32 APDRangedEnemyController::BeginCoverCycle()
+{
+	if (HasSelectedCover()) ActiveCoverCycle = CoverRevision;
+	return CoverRevision;
+}
+
+bool APDRangedEnemyController::IsCoverCycleCurrent(const uint32 Revision) const
+{
+	return ActiveCoverCycle.IsSet() && ActiveCoverCycle.GetValue() == Revision
+		&& Revision == CoverRevision && HasSelectedCover();
+}
+
+void APDRangedEnemyController::FinishCoverCycle(const uint32 Revision)
+{
+	if (!ActiveCoverCycle.IsSet() || ActiveCoverCycle.GetValue() != Revision) return;
+	ActiveCoverCycle.Reset();
+	StopMovement();
+	if (Revision == CoverRevision)
+	{
+		ResetCombatCover();
+		CoverSearchStatus = EPDAICoverSearchStatus::Failed;
+	}
+}
+
+void APDRangedEnemyController::RefreshSelectedCover()
+{
+	APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn());
+	if (!HasAuthority() || !Enemy || !Enemy->IsAlive()) return;
+	if (CoverSearchStatus == EPDAICoverSearchStatus::Ready &&
+		(!IsValid(CurrentTarget) || !CombatReservation.IsSet() || !IsHiddenFromThreat(SelectedCover.HideLocation, LastSeenEyeLocation,
+			SelectedCover.HidePosture, CurrentTarget)))
+	{
+		ResetCombatCover();
+		CoverSearchStatus = EPDAICoverSearchStatus::Failed;
+		bCoverRefreshRequested = IsValid(CurrentTarget);
+		StopMovement();
+		if (ActiveCoverCycle.IsSet()) Enemy->SetCoverHold(true);
+		OnDecisionChanged.Broadcast();
+	}
+	if (HitCoverSearchStatus == EPDAICoverSearchStatus::Ready &&
+		(!HitReservation.IsSet() || !IsHiddenFromThreat(SelectedHitCover.HideLocation,
+			HitThreatEyeLocation, SelectedHitCover.HidePosture, HitThreatActor.Get())))
+	{
+		StopMovement();
+		FailHitCoverResponse();
+	}
 }
 
 bool APDRangedEnemyController::IsReachable(const FVector& From, const FVector& To) const
@@ -286,6 +406,7 @@ bool APDRangedEnemyController::TrySelectCoverPair(const FVector& HideCandidate, 
 		if (!IsReachable(Enemy->GetActorLocation(), HideNav.Location)) return Reject(TEXT("HideUnreachable"));
 		OutCover.HideLocation = OutCover.FireLocation = HideNav.Location;
 		OutCover.HidePosture = EPDAICoverPosture::Crouching;
+		if (!IsCoverAvailable(OutCover)) return Reject(TEXT("CoverReserved"));
 		return true;
 	}
 	if (!Enemy->CanOccupyCoverPosture(HideNav.Location, EPDAICoverPosture::Standing))
@@ -307,6 +428,7 @@ bool APDRangedEnemyController::TrySelectCoverPair(const FVector& HideCandidate, 
 			OutCover.HideLocation = HideNav.Location;
 			OutCover.FireLocation = FireNav.Location;
 			OutCover.HidePosture = EPDAICoverPosture::Standing;
+			if (!IsCoverAvailable(OutCover)) continue;
 			return true;
 		}
 	}
@@ -316,7 +438,7 @@ bool APDRangedEnemyController::TrySelectCoverPair(const FVector& HideCandidate, 
 bool APDRangedEnemyController::HasSelectedHitCover() const
 {
 	return bHasHitDirectionToInvestigate && !HasVisibleTarget()
-		&& HitCoverSearchStatus == EPDAICoverSearchStatus::Ready;
+		&& HitCoverSearchStatus == EPDAICoverSearchStatus::Ready && HitReservation.IsSet();
 }
 
 bool APDRangedEnemyController::GetHitCoverQueryThreat(const int32 QueryID, FVector& OutLocation) const
@@ -334,6 +456,7 @@ void APDRangedEnemyController::ResetHitCoverSearch()
 	HitCoverQueryID = INDEX_NONE;
 	HitCoverSearchStatus = EPDAICoverSearchStatus::Idle;
 	SelectedHitCover = FPDAICoverSelection();
+	HitReservation.Reset();
 	HitThreatEyeLocation = FVector::ZeroVector;
 	HitThreatActor.Reset();
 	if (PreviousQueryID != INDEX_NONE)
@@ -370,18 +493,20 @@ bool APDRangedEnemyController::TrySelectHitCover(const FVector& Candidate, const
 	// 서서 이동해 들어갈 공간은 필요하다. 방어 목적이므로 재노출 위치·사선은 요구하지 않는다.
 	OutCover.HideLocation = OutCover.FireLocation = Hide.Location;
 	OutCover.HidePosture = Posture;
-	return true;
+	return IsCoverAvailable(OutCover);
 }
 
 void APDRangedEnemyController::StartHitCoverSearch()
 {
 	HitCoverSearchStatus = EPDAICoverSearchStatus::Failed;
 	SelectedHitCover = FPDAICoverSelection();
+	HitReservation.Reset();
 	const APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn());
 	if (!HasAuthority() || !Enemy || !Enemy->IsAlive() || HasVisibleTarget() || !bHasHitDirectionToInvestigate) return;
 	if (const APDAICoverPoint* Manual = Enemy->GetCoverPoint())
 	{
-		if (TrySelectHitCover(Manual->GetHideLocation(), Manual->GetHidePosture(), SelectedHitCover))
+		if (TrySelectHitCover(Manual->GetHideLocation(), Manual->GetHidePosture(), SelectedHitCover)
+			&& TryReserveCover(SelectedHitCover, true))
 		{
 			HitCoverSearchStatus = EPDAICoverSearchStatus::Ready;
 			return;
@@ -415,8 +540,9 @@ void APDRangedEnemyController::OnHitCoverQueryFinished(TSharedPtr<FEnvQueryResul
 		const int32 Count = MaxCoverCandidates > 0 ? FMath::Min(Candidates.Num(), MaxCoverCandidates) : Candidates.Num();
 		for (int32 Index = 0; Index < Count; ++Index)
 		{
-			if (TrySelectHitCover(Candidates[Index], EPDAICoverPosture::Standing, SelectedHitCover) ||
+			if ((TrySelectHitCover(Candidates[Index], EPDAICoverPosture::Standing, SelectedHitCover) ||
 				TrySelectHitCover(Candidates[Index], EPDAICoverPosture::Crouching, SelectedHitCover))
+				&& TryReserveCover(SelectedHitCover, true))
 			{
 				HitCoverSearchStatus = EPDAICoverSearchStatus::Ready;
 				break;
@@ -433,12 +559,21 @@ void APDRangedEnemyController::OnHitCoverQueryFinished(TSharedPtr<FEnvQueryResul
 
 void APDRangedEnemyController::StartCoverSearch(AActor* Target)
 {
-	CoverQueryID = INDEX_NONE;
+	ResetCombatCover();
 	CoverQueryTarget = Target;
 	CoverSearchStatus = EPDAICoverSearchStatus::Failed;
-	SelectedCover = FPDAICoverSelection();
+	bCoverRefreshRequested = false;
 	APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn());
 	if (!HasAuthority() || !Enemy || !Enemy->IsAlive() || !IsValid(Target)) return;
+	if (ActiveCoverCycle.IsSet())
+	{
+		// 하위 Move To가 이전 위치를 복사해 사용 중이다. 부모 태스크가 종료된 뒤에만 새 위치를 발행한다.
+		bCoverRefreshRequested = true;
+		StopMovement();
+		Enemy->SetCoverHold(true);
+		return;
+	}
+	Enemy->SetCoverFallbackActive(false);
 	if (const APDAICoverPoint* Manual = Enemy->GetCoverPoint())
 	{
 		const EPDAICoverPosture Posture = Manual->GetHidePosture();
@@ -459,8 +594,11 @@ void APDRangedEnemyController::StartCoverSearch(AActor* Target)
 			SelectedCover.HideLocation = Hide.Location;
 			SelectedCover.FireLocation = Fire.Location;
 			SelectedCover.HidePosture = Posture;
-			CoverSearchStatus = EPDAICoverSearchStatus::Ready;
-			return;
+			if (TryReserveCover(SelectedCover, false))
+			{
+				CoverSearchStatus = EPDAICoverSearchStatus::Ready;
+				return;
+			}
 		}
 	}
 	if (!CoverQuery) return;
@@ -476,6 +614,7 @@ void APDRangedEnemyController::OnCoverQueryFinished(TSharedPtr<FEnvQueryResult> 
 		!IsValid(CurrentTarget) || CurrentTarget.Get() != CoverQueryTarget.Get()) return;
 	APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn());
 	if (!Enemy || !Enemy->IsAlive()) return;
+	CoverQueryID = INDEX_NONE;
 	CoverSearchStatus = EPDAICoverSearchStatus::Failed;
 	const double SearchStart = FPlatformTime::Seconds();
 	const int32 DebugLevel = CVarCoverDebug.GetValueOnGameThread();
@@ -497,7 +636,8 @@ void APDRangedEnemyController::OnCoverQueryFinished(TSharedPtr<FEnvQueryResult> 
 		{
 			++CheckedCount;
 			FName FailureReason;
-			if (TrySelectCoverPair(Candidates[Index], CurrentTarget, SelectedCover, FailureReason))
+			if (TrySelectCoverPair(Candidates[Index], CurrentTarget, SelectedCover, FailureReason)
+				&& TryReserveCover(SelectedCover, false))
 			{
 				CoverSearchStatus = EPDAICoverSearchStatus::Ready;
 				break;
@@ -585,6 +725,10 @@ void APDRangedEnemyController::UpdateInvestigationScan()
 
 void APDRangedEnemyController::EndCombatFocus()
 {
+	// 엄폐 무효화가 상위 전투 상태까지 종료시켜도, 재관측 중인 표적의 재탐색 요청은 유지한다.
+	const APDRangedEnemy* ControlledEnemy = Cast<APDRangedEnemy>(GetPawn());
+	bCoverRefreshRequested = bCoverRefreshRequested && IsValid(CurrentTarget) && ControlledEnemy && ControlledEnemy->IsAlive();
+	ResetCombatCover();
 	if (!bCombatFocusActive) return;
 	ClearFocus(EAIFocusPriority::Gameplay);
 	if (ACharacter* EnemyCharacter = Cast<ACharacter>(GetPawn()))
@@ -637,6 +781,8 @@ void APDRangedEnemyController::SelectVisibleTarget()
 		ResetHitCoverSearch();
 		// 시야 안에서 선택한 표적의 위치만 기록한다. 시야 상실 후 위치는 갱신하지 않는다.
 		LastSeenLocation = NewTarget->GetActorLocation();
+		FRotator EyeRotation;
+		NewTarget->GetActorEyesViewPoint(LastSeenEyeLocation, EyeRotation);
 		bHasLastSeenLocationToInvestigate = false;
 		bHasHitDirectionToInvestigate = false;
 		HitDirectionLocation = FVector::ZeroVector;
@@ -675,6 +821,13 @@ void APDRangedEnemyController::SelectVisibleTarget()
 				else Enemy->StopAttack();
 			}
 		}
+		OnDecisionChanged.Broadcast();
+	}
+	RefreshSelectedCover();
+	if (bCoverRefreshRequested && !ActiveCoverCycle.IsSet() && IsValid(CurrentTarget)
+		&& SeenActors.Contains(CurrentTarget.Get()))
+	{
+		StartCoverSearch(CurrentTarget);
 		OnDecisionChanged.Broadcast();
 	}
 }
@@ -740,8 +893,7 @@ void APDRangedEnemyController::ClearHitDirectionInvestigation()
 void APDRangedEnemyController::OnControlledEnemyDied(AActor* Killer)
 {
 	ResetHitCoverSearch();
-	CoverQueryID = INDEX_NONE;
-	CoverSearchStatus = EPDAICoverSearchStatus::Idle;
+	ResetCombatCover();
 	GetWorldTimerManager().ClearTimer(TargetRefreshTimer);
 	EndInvestigationScan();
 	EndCombatFocus();
@@ -751,4 +903,5 @@ void APDRangedEnemyController::OnControlledEnemyDied(AActor* Killer)
 	bHasNoiseToInvestigate = false;
 	StopMovement();
 	StateTreeAI->StopLogic(TEXT("Enemy died"));
+	ActiveCoverCycle.Reset();
 }

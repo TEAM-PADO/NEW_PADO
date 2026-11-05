@@ -150,6 +150,9 @@ struct FPDAICoverCycleData
 	UPROPERTY(EditAnywhere, Category="Output") FVector HideLocation = FVector::ZeroVector;
 	UPROPERTY(EditAnywhere, Category="Output") FVector FireLocation = FVector::ZeroVector;
 	UPROPERTY(EditAnywhere, Category="Output") EPDAICoverPosture HidePosture = EPDAICoverPosture::Standing;
+	uint32 CoverRevision = 0;
+	TWeakObjectPtr<APDRangedEnemyController> CoverController;
+	bool bStarted = false;
 };
 
 /**
@@ -162,8 +165,9 @@ struct FPDAICoverCycleTask : public FStateTreeTaskCommonBase
 	GENERATED_BODY()
 	using FInstanceDataType = FPDAICoverCycleData;
 	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
-	FPDAICoverCycleTask() { bShouldCallTick = false; bShouldStateChangeOnReselect = false; }
+	FPDAICoverCycleTask() { bShouldCallTick = true; bShouldStateChangeOnReselect = false; }
 	virtual EStateTreeRunStatus EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
+	virtual EStateTreeRunStatus Tick(FStateTreeExecutionContext& Context, float DeltaTime) const override;
 	virtual void ExitState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
 };
 

@@ -31,6 +31,10 @@ public:
 	FVector GetCoverFireLocation() const { return SelectedCover.FireLocation; }
 	const FPDAICoverSelection& GetSelectedCover() const { return SelectedCover; }
 	bool CanFireFromCurrentPosition() const;
+	/** StateTree가 복사한 위치와 현재 선정 결과가 같은 세대인지 확인한다. */
+	uint32 BeginCoverCycle();
+	bool IsCoverCycleCurrent(uint32 Revision) const;
+	void FinishCoverCycle(uint32 Revision);
 	bool HasVisibleTarget() const { return IsValid(CurrentTarget); }
 	bool HasNoiseToInvestigate() const { return bHasNoiseToInvestigate; }
 	FVector GetInvestigateLocation() const { return InvestigateLocation; }
@@ -74,8 +78,10 @@ public:
 protected:
 #if WITH_DEV_AUTOMATION_TESTS
 	friend class FPDRangedEnemyHitCoverTest;
+	friend class FPDRangedEnemyCoverLifecycleTest;
 #endif
 	virtual void OnPossess(APawn* InPawn) override;
+	virtual void OnUnPossess() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 	UFUNCTION()
@@ -99,6 +105,11 @@ protected:
 	bool TrySelectHitCover(const FVector& Candidate, EPDAICoverPosture Posture, FPDAICoverSelection& OutCover) const;
 	bool HasFireLine(const FVector& Fire, AActor* Target, bool bActualPosition = false) const;
 	void UpdateInvestigationScan();
+	void ResetCombatCover();
+	void RefreshSelectedCover();
+	bool IsCoverAvailable(const FPDAICoverSelection& Cover) const;
+	bool TryReserveCover(const FPDAICoverSelection& Cover, bool bHitCover);
+	float GetCoverReservationRadius() const;
 	// 임시 Base를 쓰는 대상은 생존 상태를 읽는다. 일반 플레이어 Pawn은 현재 활동 가능 대상으로 본다.
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="AI Test|Components")
@@ -124,6 +135,16 @@ protected:
 	FPDAICoverSelection SelectedCover;
 	TWeakObjectPtr<AActor> CoverQueryTarget;
 	int32 CoverQueryID = INDEX_NONE;
+	/** 각 자리의 캡슐 반경 외 여유. 숨는 자리와 사격 자리 모두 예약한다. */
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Cover", meta=(ClampMin="0.0", Units="cm"))
+	float CoverReservationPaddingCm = 40.0f;
+	TOptional<FPDAICoverSelection> CombatReservation;
+	TOptional<FPDAICoverSelection> HitReservation;
+	uint32 CoverRevision = 0;
+	TOptional<uint32> ActiveCoverCycle;
+	bool bCoverRefreshRequested = false;
+	/** 실제 관측 때만 갱신한다. 숨은 동안 표적의 현재 위치를 몰래 추적하지 않는다. */
+	FVector LastSeenEyeLocation = FVector::ZeroVector;
 
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="AI Test|Noise")
 	FVector InvestigateLocation = FVector::ZeroVector;
