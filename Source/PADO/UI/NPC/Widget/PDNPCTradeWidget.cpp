@@ -363,6 +363,7 @@ void UPDNPCTradeWidget::MoveServiceTab(const int32 Step)
 void UPDNPCTradeWidget::ShowDialog()
 {
 	if (IsBusy()) return;
+	ServiceQuestPage->ResetSelection();
 	bDialogShown = true;
 	Render();
 	if (IsActivated()) SetFocus();

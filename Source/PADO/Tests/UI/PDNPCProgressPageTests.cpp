@@ -228,27 +228,11 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 			return Block && Block->GetText().EqualTo(Expected);
 		});
 	};
-	const FText PrerequisiteFormat = UPDServiceViewModel::Text(TEXT("Quest.Prerequisite"));
-	TestTrue(TEXT("Shotgun quest selectable"), SelectQuest(TEXT("Quest_Shotgun")));
-	TestTrue(TEXT("The single prerequisite displays its quest title"), HasText(FText::Format(PrerequisiteFormat, QuestTitle(TEXT("Quest_FirstAmmo")))));
-	{
-		// Exercise the AND formatter without changing the authored shotgun quest.
-		const TSoftObjectPtr<UDataTable> OriginalQuests = Service->ServiceQuests;
-		ON_SCOPE_EXIT { Service->ServiceQuests = OriginalQuests; };
-		UDataTable* AndQuests = DuplicateObject(Quests, Service);
-		FPDServiceQuestData AndQuest = *Shotgun;
-		AndQuest.Prerequisites.Reset();
-		auto& AllOf = AndQuest.Prerequisites.AddDefaulted_GetRef().AllOf;
-		AllOf.AddDefaulted_GetRef().QuestId = TEXT("Quest_FirstCore");
-		AllOf.AddDefaulted_GetRef().QuestId = TEXT("Quest_ArmorT2");
-		AndQuests->AddRow(TEXT("Quest_Shotgun"), AndQuest);
-		Service->ServiceQuests = AndQuests;
-		Screen->ShowQuestTab();
-		TestTrue(TEXT("AND prerequisite reads 'A and B'"), HasText(FText::Format(PrerequisiteFormat, FText::Join(UPDServiceViewModel::Text(TEXT("Quest.And")),
-			TArray<FText>{QuestTitle(TEXT("Quest_FirstCore")), QuestTitle(TEXT("Quest_ArmorT2"))}))));
-	}
-	Capture(TEXT("QuestPrerequisite.png"));
-
+	TestFalse(TEXT("Future locked quests are absent from the active NPC list"), SelectQuest(TEXT("Quest_Shotgun")));
+	const UWidget* ActiveListHost = FindNPCWidget(Screen, TEXT("QuestListHost"));
+	TestTrue(TEXT("One active quest opens directly without an empty list column"), ActiveListHost && ActiveListHost->GetVisibility() == ESlateVisibility::Collapsed);
+	const auto* QuestMaterialSlots = Cast<UPanelWidget>(FindNPCWidget(Screen, TEXT("QuestMaterialSlots")));
+	TestTrue(TEXT("Accepted quest renders actual material slots"), QuestMaterialSlots && QuestMaterialSlots->GetChildrenCount() > 0);
 	// Locked recipes remain readable/selectable and explain which quest unlocks them.
 	UDataTable* Items = NewObject<UDataTable>();
 	Items->RowStruct = FPDServiceItemData::StaticStruct();
@@ -432,11 +416,7 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	Capture(TEXT("Research-1024x768.png"), FVector2D(1024, 768));
 	// The boss quest belongs to the core specialist.
 	Screen->ShowQuestTab();
-	TestTrue(TEXT("Boss quest selectable"), SelectQuest(TEXT("Quest_Boss_CityHall")));
-	const FText AcceptedFormat = UPDServiceViewModel::Text(TEXT("Quest.RequirementAccepted"));
-	TestTrue(TEXT("Accepted OR prerequisite reads 'A accepted or B accepted'"), HasText(FText::Format(PrerequisiteFormat, FText::Join(UPDServiceViewModel::Text(TEXT("Quest.Or")),
-		TArray<FText>{FText::Format(AcceptedFormat, QuestTitle(TEXT("Quest_Sniper"))), FText::Format(AcceptedFormat, QuestTitle(TEXT("Quest_ArmorT3"))),
-			FText::Format(AcceptedFormat, QuestTitle(TEXT("Quest_BackpackT3")))}))));
+	TestFalse(TEXT("Unavailable boss quest stays out of the current NPC conversation"), SelectQuest(TEXT("Quest_Boss_CityHall")));
 	Capture(TEXT("QuestBossPrerequisite.png"));
 	return true;
 }

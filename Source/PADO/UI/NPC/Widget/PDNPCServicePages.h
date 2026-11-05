@@ -42,12 +42,15 @@ class UPDNPCQuestPage : public UPDNPCServicePage
 	GENERATED_BODY()
 
 public:
-	void ResetSelection() { SelectedServiceQuest = NAME_None; }
+	void ResetSelection() { SelectedServiceQuest = NAME_None; CompletedPresentation = NAME_None; bSelectedQuestWasAccepted = false; }
 	void Refresh();
 
 private:
 	FName SelectedServiceQuest;
+	FName CompletedPresentation;
+	bool bSelectedQuestWasAccepted = false;
 	TWeakObjectPtr<UPDButtonBase> BoundQuestAction;
+	TWeakObjectPtr<UPDButtonBase> BoundQuestBack;
 };
 
 UCLASS()
