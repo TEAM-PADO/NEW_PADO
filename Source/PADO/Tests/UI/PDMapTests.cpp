@@ -164,21 +164,21 @@ bool FPDMapPingServerTest::RunTest(const FString&)
 	UPDMapScreenWidget* Screen = CreateWidget<UPDMapScreenWidget>(World);
 	if (!TestNotNull(TEXT("Map screen"), Screen)) return false;
 	TSharedRef<SWidget> Slate = Screen->TakeWidget();
-	Screen->SetMap(Map);
-	const FVector2D Middle = Screen->ViewSize * .5f;
+	Screen->Viewport->SetMap(Map);
+	const FVector2D Middle = Screen->Viewport->ViewSize * .5f;
 	TestTrue(TEXT("Zoom 1 shows the whole map centred"), Screen->LocalToImage(Middle).Equals({500, 500}, .01));
 	Screen->PanBy({300, 200});
 	TestTrue(TEXT("No panning at zoom 1"), Screen->LocalToImage(Middle).Equals({500, 500}, .01));
 	Screen->ZoomAt(Middle + FVector2D(200, 0), 100.f);
 	TestTrue(TEXT("Zoom stops at the limit"), FMath::IsNearlyEqual(Screen->GetZoom(), GetDefault<UPDUISettings>()->MapMaxZoom));
 	Screen->PanBy({-100000, -100000});
-	const FVector2D Corner = Screen->LocalToImage(Screen->ViewSize);
+	const FVector2D Corner = Screen->LocalToImage(Screen->Viewport->ViewSize);
 	TestTrue(TEXT("Panning stops at the map edge"), Corner.X <= 1000.01 && Corner.Y <= 1000.01);
 	TestTrue(TEXT("Screen and image positions round trip"), Screen->ImageToLocal(Screen->LocalToImage({123, 456})).Equals({123, 456}, .01));
 	Screen->ZoomAt(Middle, -100.f);
 	TestTrue(TEXT("Zoom out stops at the whole map"), FMath::IsNearlyEqual(Screen->GetZoom(), 1.f));
 	// Exercise actual mouse routing: left drag pans, wheel zooms; losing capture ends the drag.
-	const FGeometry Geometry = FGeometry::MakeRoot(Screen->ViewSize, FSlateLayoutTransform());
+	const FGeometry Geometry = FGeometry::MakeRoot(Screen->Viewport->ViewSize, FSlateLayoutTransform());
 	// The tab header reserves vertical space; zoom far enough that a square map exceeds the viewport width.
 	const FPointerEvent Wheel(0, Middle, Middle, TSet<FKey>(), EKeys::Invalid, 8.f, FModifierKeysState());
 	TestTrue(TEXT("Mouse wheel is consumed by the map"), Screen->NativeOnMouseWheel(Geometry, Wheel).IsEventHandled());
@@ -195,7 +195,7 @@ bool FPDMapPingServerTest::RunTest(const FString&)
 	TestTrue(TEXT("Map uses menu-only input without mouse lock"), Input.IsSet()
 		&& Input->GetInputMode() == ECommonInputMode::Menu && Input->GetMouseCaptureMode() == EMouseCaptureMode::NoCapture);
 	Screen->NativeOnMouseButtonDoubleClick(Geometry, Down);
-	TestTrue(TEXT("Double left press still starts a drag"), Screen->bDragging);
+	TestTrue(TEXT("Double left press still starts a drag"), Screen->Viewport->bDragging);
 	const FPointerEvent ShiftedWheel(0, Middle + FVector2D(60, 0), Middle, {EKeys::LeftMouseButton}, EKeys::Invalid, 1.f, FModifierKeysState());
 	Screen->NativeOnMouseWheel(Geometry, ShiftedWheel);
 	const FVector2D AfterWheel = Screen->LocalToImage(Middle);
@@ -204,10 +204,10 @@ bool FPDMapPingServerTest::RunTest(const FString&)
 	TestTrue(TEXT("Wheel during drag does not cause a later jump"), Screen->LocalToImage(Middle).Equals(AfterWheel, .01));
 	const FPointerEvent ReleasedMove(0, Middle, Middle, TSet<FKey>(), EKeys::Invalid, 0.f, FModifierKeysState());
 	Screen->NativeOnMouseMove(Geometry, ReleasedMove);
-	TestFalse(TEXT("Missing mouse-up stops drag on the next move"), Screen->bDragging);
+	TestFalse(TEXT("Missing mouse-up stops drag on the next move"), Screen->Viewport->bDragging);
 	Screen->NativeOnMouseButtonDown(Geometry, Down);
 	Screen->NativeOnMouseCaptureLost(FCaptureLostEvent(0, 0));
-	TestFalse(TEXT("Lost capture stops dragging"), Screen->bDragging);
+	TestFalse(TEXT("Lost capture stops dragging"), Screen->Viewport->bDragging);
 	for (const FKey CloseKey : {GetDefault<UPDUISettings>()->MapKey, EKeys::Tab, EKeys::Escape})
 	{
 		Screen->ActivateWidget();
@@ -216,7 +216,7 @@ bool FPDMapPingServerTest::RunTest(const FString&)
 		Screen->NativeOnMouseButtonDown(Geometry, Down);
 		TestTrue(TEXT("Close key is consumed"), Screen->NativeOnKeyDown(Geometry, FKeyEvent(CloseKey, FModifierKeysState(), 0, false, 0, 0)).IsEventHandled());
 		TestFalse(TEXT("Close key deactivates the map"), Screen->IsActivated());
-		TestFalse(TEXT("Closing while dragging clears gesture state"), Screen->bDragging);
+		TestFalse(TEXT("Closing while dragging clears gesture state"), Screen->Viewport->bDragging);
 	}
 	Screen->ZoomAt(Middle, -100.f);
 	if (FApp::CanEverRender())
@@ -229,7 +229,7 @@ bool FPDMapPingServerTest::RunTest(const FString&)
 #if WITH_EDITOR
 			FTextureCompilingManager::Get().FinishCompilation({CapturedMap->Image.LoadSynchronous()});
 #endif
-			Screen->SetMap(CapturedMap);
+			Screen->Viewport->SetMap(CapturedMap);
 		}
 		FWidgetRenderer Renderer(false);
 		UTextureRenderTarget2D* Target = Renderer.DrawWidget(Slate, FVector2D(1600, 900));

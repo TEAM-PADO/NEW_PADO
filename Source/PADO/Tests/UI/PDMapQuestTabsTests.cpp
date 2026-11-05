@@ -49,7 +49,7 @@ bool FPDMapQuestTabsTest::RunTest(const FString&)
 	FPDServiceRuntimeState State;
 	State.AcceptedQuests = {TEXT("Completed"), TEXT("Active"), TEXT("Unknown"), TEXT("Active")};
 	State.CompletedQuests = {TEXT("Completed")};
-	const TArray<FPDMapQuestEntry> Names = UPDMapScreenWidget::BuildQuestEntries(State, Table);
+	const TArray<FPDMapQuestEntry> Names = UPDMapQuestPage::BuildQuestEntries(State, Table);
 	TestEqual(TEXT("Only accepted, unfinished, defined quests; no duplicates"), Names.Num(), 1);
 	if (Names.Num() == 1)
 	{
@@ -69,19 +69,19 @@ bool FPDMapQuestTabsTest::RunTest(const FString&)
 	Table->AddRow(TEXT("MultipleMaterials"), MultiRow);
 	FPDServiceRuntimeState MultiState;
 	MultiState.AcceptedQuests = {TEXT("MultipleMaterials")};
-	const TArray<FPDMapQuestEntry> MultiEntries = UPDMapScreenWidget::BuildQuestEntries(MultiState, Table);
+	const TArray<FPDMapQuestEntry> MultiEntries = UPDMapQuestPage::BuildQuestEntries(MultiState, Table);
 	if (TestEqual(TEXT("Multiple-material quest is included"), MultiEntries.Num(), 1))
 		TestEqual(TEXT("Every required material has its own goal line"), MultiEntries[0].Objectives.Num(), 2);
 	MultiRow.Materials.Reset();
 	MultiRow.AcceptLineKey = TEXT("Quest.Quest_FirstCore.Accept");
 	Table->AddRow(TEXT("DescriptionGoal"), MultiRow);
 	MultiState.AcceptedQuests = {TEXT("DescriptionGoal")};
-	const TArray<FPDMapQuestEntry> DescriptionEntries = UPDMapScreenWidget::BuildQuestEntries(MultiState, Table);
+	const TArray<FPDMapQuestEntry> DescriptionEntries = UPDMapQuestPage::BuildQuestEntries(MultiState, Table);
 	if (TestEqual(TEXT("Non-material quest is included"), DescriptionEntries.Num(), 1))
 		TestTrue(TEXT("Non-material quest retains its authored instruction"), DescriptionEntries[0].Objectives[0].ToString().Contains(
 			UPDServiceViewModel::Text(TEXT("Quest.Quest_FirstCore.Accept")).ToString()));
-	TestTrue(TEXT("No quest table is safe"), UPDMapScreenWidget::BuildQuestEntries(State, nullptr).IsEmpty());
-	TestTrue(TEXT("No accepted quests is empty"), UPDMapScreenWidget::BuildQuestEntries(FPDServiceRuntimeState(), Table).IsEmpty());
+	TestTrue(TEXT("No quest table is safe"), UPDMapQuestPage::BuildQuestEntries(State, nullptr).IsEmpty());
+	TestTrue(TEXT("No accepted quests is empty"), UPDMapQuestPage::BuildQuestEntries(FPDServiceRuntimeState(), Table).IsEmpty());
 
 	FWorldContext* Context = nullptr;
 	UWorld* World = PDTestWorldUtils::CreateTestWorld(Context);
@@ -108,7 +108,7 @@ bool FPDMapQuestTabsTest::RunTest(const FString&)
 	if (!TestNotNull(TEXT("Screen"), Screen)) { PDTestWorldUtils::DestroyTestWorld(World); return false; }
 	TestEqual(TEXT("Widget resolves its local owning controller"), Screen->GetOwningPlayer(), Controller);
 	const TSharedRef<SWidget> Slate = Screen->TakeWidget();
-	TestTrue(TEXT("Map discovers the existing placed extraction point"), Screen->ExtractionPoints.Contains(Exit));
+	TestTrue(TEXT("Map discovers the existing placed extraction point"), Screen->Viewport->ExtractionPoints.Contains(Exit));
 	TestNotNull(TEXT("Extraction artwork comes from the map WBP"), Screen->ExtractionMarkerBrush.GetResourceObject());
 	TestNotNull(TEXT("Player artwork comes from the map WBP"), Screen->PlayerMarkerBrush.GetResourceObject());
 	const FVector2D AuthoredMarkerSize = Screen->ExtractionMarkerBrush.ImageSize;
@@ -121,16 +121,16 @@ bool FPDMapQuestTabsTest::RunTest(const FString&)
 	};
 	Screen->Button_QuestTab->OnClicked.Broadcast();
 	TestTrue(TEXT("Quest tab works even without a map asset"), Screen->bQuestTab);
-	TestEqual(TEXT("Quest tab reads the owning player's accepted quests"), Screen->QuestEntries.Num(), 1);
+	TestEqual(TEXT("Quest tab reads the owning player's accepted quests"), Screen->QuestPage->QuestEntries.Num(), 1);
 	Click({800, 450});
-	TestFalse(TEXT("Quest list cannot start a map drag"), Screen->bDragging);
+	TestFalse(TEXT("Quest list cannot start a map drag"), Screen->Viewport->bDragging);
 	const float Zoom = Screen->GetZoom();
 	Screen->NativeOnMouseWheel(Geometry, FPointerEvent(0, FVector2D(800, 450), FVector2D(800, 450),
 		TSet<FKey>(), EKeys::Invalid, 2.f, FModifierKeysState()));
 	TestEqual(TEXT("Quest scrolling does not zoom the map"), Screen->GetZoom(), Zoom);
 	Screen->Button_MapTab->OnClicked.Broadcast();
 	TestFalse(TEXT("Map tab restores map view"), Screen->bQuestTab);
-	TestFalse(TEXT("Tab selection does not start a map drag"), Screen->bDragging);
+	TestFalse(TEXT("Tab selection does not start a map drag"), Screen->Viewport->bDragging);
 	const UPDMapData* CityMap = LoadObject<UPDMapData>(nullptr, TEXT("/Game/PADO/UI/Map/DA_Map_RuinedCity.DA_Map_RuinedCity"));
 	if (TestNotNull(TEXT("Ruined city map data"), CityMap))
 	{
@@ -142,37 +142,42 @@ bool FPDMapQuestTabsTest::RunTest(const FString&)
 #endif
 		TestTrue(TEXT("City map is registered for runtime lookup"), GetDefault<UPDUISettings>()->Maps.ContainsByPredicate(
 			[CityMap](const TSoftObjectPtr<UPDMapData>& Entry) { return Entry.ToSoftObjectPath() == FSoftObjectPath(CityMap); }));
-		Screen->SetMap(CityMap);
+		Screen->Viewport->SetMap(CityMap);
 		FVector2D ExitWorld;
 		if (TestTrue(TEXT("Exit image position maps to the same world coordinates"), CityMap->ImageToWorld(FVector2D(CityMap->ImageSize) * .5f, ExitWorld)))
 			Exit->SetActorLocation(FVector(ExitWorld,0.f));
-		Screen->UpdateMapGeometry(FGeometry::MakeRoot(FVector2D(1600,900), FSlateLayoutTransform(1.5f, FVector2D(900,400))));
-		TestTrue(TEXT("Map origin is independent of window position and DPI"), Screen->ViewOrigin.Equals(FVector2D(0,88), .01));
-		TestTrue(TEXT("Map viewport follows its authored stretch anchors"), Screen->ViewSize.Equals(FVector2D(1600,724), .01));
+		Screen->Viewport->UpdateMapGeometry(FGeometry::MakeRoot(FVector2D(1600,900), FSlateLayoutTransform(1.5f, FVector2D(900,400))));
+		TestTrue(TEXT("Map origin is independent of window position and DPI"), Screen->Viewport->ViewOrigin.Equals(FVector2D(0,88), .01));
+		TestTrue(TEXT("Map viewport follows its authored stretch anchors"), Screen->Viewport->ViewSize.Equals(FVector2D(1600,724), .01));
 	}
-	if (FApp::CanEverRender())
+	const auto Capture = [&](const TCHAR* Filename)
 	{
+		if (!FApp::CanEverRender()) return;
 		const FString Directory = FPaths::ProjectSavedDir() / TEXT("Automation/Map");
 		IFileManager::Get().MakeDirectory(*Directory, true);
 		FWidgetRenderer Renderer(false);
-		const auto Capture = [&](const TCHAR* Filename)
-		{
-			FBufferArchive Bytes;
-			UTextureRenderTarget2D* Target = Renderer.DrawWidget(Slate, FVector2D(1600, 900));
-			TestTrue(TEXT("Tab screenshot saved"), Target && FImageUtils::ExportRenderTarget2DAsPNG(Target, Bytes)
-				&& FFileHelper::SaveArrayToFile(Bytes, *(Directory / Filename)));
-		};
-		Capture(TEXT("RuinedCityMapScreen.png"));
-		TestTrue(TEXT("Map updates preserve artist-edited marker dimensions"), Screen->ExtractionMarkerBrush.ImageSize.Equals(FVector2D(38,38)));
-		Screen->ExtractionMarkerBrush.ImageSize = AuthoredMarkerSize;
-		Screen->SelectTab(true);
-		Capture(TEXT("QuestTab.png"));
-		Runtime->AcceptedQuests.Reset();
-		++Runtime->Revision;
-		Screen->RefreshQuests();
-		TestTrue(TEXT("A newer owner state removes finished quests from the open tab"), Screen->QuestEntries.IsEmpty());
-		Capture(TEXT("QuestTabEmpty.png"));
-	}
+		FBufferArchive Bytes;
+		UTextureRenderTarget2D* Target = Renderer.DrawWidget(Slate, FVector2D(1600, 900));
+		TestTrue(TEXT("Tab screenshot saved"), Target && FImageUtils::ExportRenderTarget2DAsPNG(Target, Bytes)
+			&& FFileHelper::SaveArrayToFile(Bytes, *(Directory / Filename)));
+	};
+	Capture(TEXT("RuinedCityMapScreen.png"));
+	TestTrue(TEXT("Map updates preserve artist-edited marker dimensions"), Screen->ExtractionMarkerBrush.ImageSize.Equals(FVector2D(38,38)));
+	Screen->ExtractionMarkerBrush.ImageSize = AuthoredMarkerSize;
+	Screen->SelectTab(true);
+	Capture(TEXT("QuestTab.png"));
+	Runtime->AcceptedQuests.Reset();
+	++Runtime->Revision;
+	Screen->NativeTick(Geometry, 1.f / 60.f);
+	TestEqual(TEXT("Tick does not refresh the open quest list"), Screen->QuestPage->QuestEntries.Num(), 1);
+	Service->OnRuntimeChanged.Broadcast();
+	TestTrue(TEXT("The service notification removes finished quests from the open tab"), Screen->QuestPage->QuestEntries.IsEmpty());
+	Capture(TEXT("QuestTabEmpty.png"));
+	Screen->SelectTab(false);
+	TestFalse(TEXT("The map tab releases the quest notification"), Service->OnRuntimeChanged.IsBoundToObject(Screen->QuestPage.Get()));
+	*Runtime = State;
+	Screen->SelectTab(true);
+	TestEqual(TEXT("Reopening the tab reads the latest state"), Screen->QuestPage->QuestEntries.Num(), 1);
 	PDTestWorldUtils::DestroyTestWorld(World);
 	return true;
 }
