@@ -199,7 +199,7 @@ struct FPDAICoverRunSpeedData
 	GENERATED_BODY()
 	UPROPERTY(EditAnywhere, Category="Context") TObjectPtr<APDRangedEnemy> Enemy;
 	/** 엄폐 위치로 이동하는 동안의 최대 보행 속도다. */
-	UPROPERTY(EditAnywhere, Category="Parameter", meta=(ClampMin="1.0", Units="cm/s")) float RunSpeed = 600.0f;
+	UPROPERTY(EditAnywhere, Category="Parameter", meta=(ClampMin="1.0", Units="cm/s")) float RunSpeed = 500.0f;
 	TWeakObjectPtr<UCharacterMovementComponent> SavedMovement;
 	float PreviousMaxWalkSpeed = 0.0f;
 };
@@ -333,6 +333,8 @@ struct FPDAIHitCoverData
 	float ElapsedSeconds = 0.0f;
 	bool bStarted = false;
 	bool bOwnsFocus = false;
+	bool bRunSpeedApplied = false;
+	float PreviousMaxWalkSpeed = 0.0f;
 	bool bPreviousOrientRotationToMovement = false;
 	bool bPreviousUseControllerDesiredRotation = false;
 	TWeakObjectPtr<UCharacterMovementComponent> SavedMovement;

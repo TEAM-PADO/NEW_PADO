@@ -13,6 +13,15 @@ struct FAIStimulus;
 
 enum class EPDAICoverSearchStatus : uint8 { Idle, Searching, Ready, Failed };
 
+/** 후보 평가 중에만 사용하는 값이다. 런타임 엄폐 위치/StateTree 바인딩은 변경하지 않는다. */
+struct FPDAICoverRouteEvaluation
+{
+	float Length = 0.0f;
+	float ExposedLength = 0.0f;
+	float NearestThreatDistance = 0.0f;
+	float Score = 0.0f;
+};
+
 DECLARE_MULTICAST_DELEGATE(FPDAIDecisionChanged);
 
 UCLASS()
@@ -31,6 +40,7 @@ public:
 	FVector GetCoverFireLocation() const { return SelectedCover.FireLocation; }
 	const FPDAICoverSelection& GetSelectedCover() const { return SelectedCover; }
 	bool CanFireFromCurrentPosition() const;
+	float GetCoverMoveSpeed() const { return FMath::Max(1.0f, CoverMoveSpeed); }
 	/** StateTree가 복사한 위치와 현재 선정 결과가 같은 세대인지 확인한다. */
 	uint32 BeginCoverCycle();
 	bool IsCoverCycleCurrent(uint32 Revision) const;
@@ -79,6 +89,7 @@ protected:
 #if WITH_DEV_AUTOMATION_TESTS
 	friend class FPDRangedEnemyHitCoverTest;
 	friend class FPDRangedEnemyCoverLifecycleTest;
+	friend class FPDRangedEnemyCoverSelectionTest;
 #endif
 	virtual void OnPossess(APawn* InPawn) override;
 	virtual void OnUnPossess() override;
@@ -94,15 +105,18 @@ protected:
 	void StartCoverSearch(AActor* Target);
 	void OnCoverQueryFinished(TSharedPtr<FEnvQueryResult> Result);
 	bool TrySelectCoverPair(const FVector& HideCandidate, AActor* Target, FPDAICoverSelection& OutCover,
-		FName& OutFailureReason) const;
-	bool IsReachable(const FVector& From, const FVector& To) const;
+		FName& OutFailureReason, float& OutScore) const;
+	bool FindCoverRoute(const FVector& From, const FVector& To, TArray<FVector>& OutPoints) const;
+	bool EvaluateCoverRoute(const TArray<FVector>& Points, const FVector& ThreatEye, const AActor* Threat,
+		float MaxLength, bool bPeek, FPDAICoverRouteEvaluation& OutRoute, FName& OutFailureReason) const;
+	bool IsRoutePointExposed(const FVector& Feet, const FVector& ThreatEye, const AActor* Threat) const;
 	bool IsHiddenFromTarget(const FVector& Hide, AActor* Target, EPDAICoverPosture Posture) const;
 	bool IsHiddenFromThreat(const FVector& Hide, const FVector& ThreatEye, EPDAICoverPosture Posture,
 		const AActor* IgnoredThreat) const;
 	void StartHitCoverSearch();
 	void ResetHitCoverSearch();
 	void OnHitCoverQueryFinished(TSharedPtr<FEnvQueryResult> Result);
-	bool TrySelectHitCover(const FVector& Candidate, EPDAICoverPosture Posture, FPDAICoverSelection& OutCover) const;
+	bool TrySelectHitCover(const FVector& Candidate, EPDAICoverPosture Posture, FPDAICoverSelection& OutCover, float& OutScore) const;
 	bool HasFireLine(const FVector& Fire, AActor* Target, bool bActualPosition = false) const;
 	void UpdateInvestigationScan();
 	void ResetCombatCover();
@@ -122,10 +136,21 @@ protected:
 	TObjectPtr<AActor> CurrentTarget;
 	/** EQS는 위치 후보만 반환한다. 최종 가림·사선·경로는 C++에서 검사한다. */
 	UPROPERTY(EditDefaultsOnly, Category="AI Test|Cover") TObjectPtr<UEnvQuery> CoverQuery;
-	/** 가까운 후보부터 검사한다. 0이면 EQS가 반환한 모든 후보를 유효한 엄폐를 찾을 때까지 검사한다. */
+	/** 직선거리순으로 검사하되 경로 점수가 가장 낮은 후보를 선택한다. 0이면 개수 제한이 없다. */
 	UPROPERTY(EditDefaultsOnly, Category="AI Test|Cover", meta=(ClampMin="0")) int32 MaxCoverCandidates = 0;
 	UPROPERTY(EditDefaultsOnly, Category="AI Test|Cover", meta=(ClampMin="50.0", Units="cm")) float FireSideStepCm = 180.0f;
 	UPROPERTY(EditDefaultsOnly, Category="AI Test|Cover", meta=(ClampMin="50.0", Units="cm")) float MaxCoverDistanceCm = 2000.0f;
+	/** 기존 StateTree에 저장된 600도 이 속도로 제한한다. 장비의 이동 배율은 유지한다. */
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Cover", meta=(ClampMin="1.0", Units="cm/s")) float CoverMoveSpeed = 500.0f;
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Cover Path", meta=(ClampMin="1.0", Units="cm")) float MaxPeekPathLengthCm = 400.0f;
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Cover Path", meta=(ClampMin="1.0")) float MaxPeekDetourRatio = 1.5f;
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Cover Path", meta=(ClampMin="0.0", Units="cm")) float CoverThreatClearanceCm = 300.0f;
+	/** 이미 근접한 적의 이탈 경로는 허용하되, 추가로 접근하는 구간의 오차만 허용한다. */
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Cover Path", meta=(ClampMin="0.0", Units="cm")) float CoverApproachToleranceCm = 30.0f;
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Cover Path", meta=(ClampMin="0.0")) float CoverExposureWeight = 2.0f;
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Cover Path", meta=(ClampMin="0.0")) float CoverProximityWeight = 1.0f;
+	/** 실제 경로 전체를 균등하게 샘플링한다. 긴 경로도 최대 32개 지점만 검사한다. */
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Cover Path", meta=(ClampMin="25.0", Units="cm")) float CoverRouteSampleSpacingCm = 100.0f;
 	/** 웅크림 엄폐에서 캡슐 가장자리부터 표적 방향의 가림 벽까지 허용하는 수평 간격. */
 	UPROPERTY(EditDefaultsOnly, Category="AI Test|Cover", meta=(ClampMin="0.0", Units="cm")) float MaxCrouchCoverWallGapCm = 50.0f;
 	/** 후보 검사 전용 기립 조준 총구. 캡슐 중심 기준 액터 로컬 좌표(cm), 현재 애니메이션과 무관하다. */

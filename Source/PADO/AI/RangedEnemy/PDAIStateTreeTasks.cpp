@@ -373,7 +373,9 @@ EStateTreeRunStatus FPDAICoverRunSpeedTask::EnterState(FStateTreeExecutionContex
 	if (!IsValid(Movement)) return EStateTreeRunStatus::Failed;
 	Data.PreviousMaxWalkSpeed = Movement->MaxWalkSpeed / Data.Enemy->GetMoveSpeedScale();
 	Data.SavedMovement = Movement;
-	Movement->MaxWalkSpeed = FMath::Max(1.0f, Data.RunSpeed) * Data.Enemy->GetMoveSpeedScale();
+	const APDRangedEnemyController* Controller = Cast<APDRangedEnemyController>(Data.Enemy->GetController());
+	const float Speed = Controller ? FMath::Min(FMath::Max(1.0f, Data.RunSpeed), Controller->GetCoverMoveSpeed()) : 500.0f;
+	Movement->MaxWalkSpeed = Speed * Data.Enemy->GetMoveSpeedScale();
 	return EStateTreeRunStatus::Running;
 }
 
@@ -521,6 +523,7 @@ EStateTreeRunStatus FPDAIHitCoverTask::EnterState(FStateTreeExecutionContext& Co
 	FInstanceDataType& Data = Context.GetInstanceData(*this);
 	Data.bStarted = false;
 	Data.bOwnsFocus = false;
+	Data.bRunSpeedApplied = false;
 	Data.SavedMovement.Reset();
 	Data.Phase = EPDAIHitCoverPhase::WaitingForSearch;
 	Data.ElapsedSeconds = 0.0f;
@@ -564,6 +567,13 @@ EStateTreeRunStatus FPDAIHitCoverTask::Tick(FStateTreeExecutionContext& Context,
 		Data.Cover = Data.Controller->GetSelectedHitCover();
 		Data.Phase = EPDAIHitCoverPhase::Moving;
 		Data.ElapsedSeconds = 0.0f;
+		if (UCharacterMovementComponent* Movement = Data.Enemy->GetCharacterMovement())
+		{
+			Data.SavedMovement = Movement;
+			Data.PreviousMaxWalkSpeed = Movement->MaxWalkSpeed / Data.Enemy->GetMoveSpeedScale();
+			Movement->MaxWalkSpeed = Data.Controller->GetCoverMoveSpeed() * Data.Enemy->GetMoveSpeedScale();
+			Data.bRunSpeedApplied = true;
+		}
 		if (Data.Controller->MoveToLocation(Data.Cover.HideLocation, FMath::Max(1.0f, Data.AcceptanceRadius),
 			false, true, false, true, {}, false) == EPathFollowingRequestResult::Failed) return Fail(Data);
 		return EStateTreeRunStatus::Running;
@@ -631,8 +641,13 @@ void FPDAIHitCoverTask::ExitState(FStateTreeExecutionContext& Context,
 	}
 	if (UCharacterMovementComponent* Movement = Data.SavedMovement.Get())
 	{
-		Movement->bOrientRotationToMovement = Data.bPreviousOrientRotationToMovement;
-		Movement->bUseControllerDesiredRotation = Data.bPreviousUseControllerDesiredRotation;
+		if (Data.bRunSpeedApplied)
+			Movement->MaxWalkSpeed = Data.PreviousMaxWalkSpeed * (IsValid(Data.Enemy) ? Data.Enemy->GetMoveSpeedScale() : 1.0f);
+		if (Data.bOwnsFocus)
+		{
+			Movement->bOrientRotationToMovement = Data.bPreviousOrientRotationToMovement;
+			Movement->bUseControllerDesiredRotation = Data.bPreviousUseControllerDesiredRotation;
+		}
 	}
 	if (IsValid(Data.Enemy))
 	{

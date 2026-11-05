@@ -249,10 +249,103 @@ void APDRangedEnemyController::RefreshSelectedCover()
 	}
 }
 
-bool APDRangedEnemyController::IsReachable(const FVector& From, const FVector& To) const
+bool APDRangedEnemyController::FindCoverRoute(const FVector& From, const FVector& To, TArray<FVector>& OutPoints) const
 {
-	const UNavigationPath* Path = UNavigationSystemV1::FindPathToLocationSynchronously(GetWorld(), From, To, GetPawn());
-	return IsValid(Path) && Path->IsValid() && !Path->IsPartial();
+	OutPoints.Reset();
+	if (From.Equals(To, 1.0f))
+	{
+		OutPoints = {From, To};
+		return true;
+	}
+	const UNavigationPath* Path = UNavigationSystemV1::FindPathToLocationSynchronously(
+		GetWorld(), From, To, const_cast<APDRangedEnemyController*>(this), GetDefaultNavigationFilterClass());
+	if (!IsValid(Path) || !Path->IsValid() || Path->IsPartial() || Path->PathPoints.Num() < 2) return false;
+	OutPoints = Path->PathPoints;
+	// 경로 탐색이 시작/끝을 NavMesh로 보정한 거리도 이동 길이에 포함한다.
+	OutPoints.Insert(From, 0);
+	OutPoints.Add(To);
+	return true;
+}
+
+bool APDRangedEnemyController::IsRoutePointExposed(const FVector& Feet, const FVector& ThreatEye, const AActor* Threat) const
+{
+	const APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn());
+	if (!Enemy) return true;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(PDAICoverRoute), false, Enemy);
+	if (Threat) Params.AddIgnoredActor(Threat);
+	TArray<AActor*> Attached;
+	Enemy->GetAttachedActors(Attached, true, true);
+	Params.AddIgnoredActors(Attached);
+	const float Height = Enemy->GetCoverHalfHeight(EPDAICoverPosture::Standing);
+	const ECollisionChannel Channel = GetHeldShotChannel(*Enemy);
+	return !GetWorld()->LineTraceTestByChannel(ThreatEye, Feet + FVector(0, 0, Height), Channel, Params)
+		|| !GetWorld()->LineTraceTestByChannel(ThreatEye, Feet + FVector(0, 0, Height * 1.8f), Channel, Params);
+}
+
+bool APDRangedEnemyController::EvaluateCoverRoute(const TArray<FVector>& Points, const FVector& ThreatEye,
+	const AActor* Threat, const float MaxLength, const bool bPeek, FPDAICoverRouteEvaluation& OutRoute, FName& OutFailureReason) const
+{
+	OutRoute = FPDAICoverRouteEvaluation();
+	OutFailureReason = NAME_None;
+	const auto Reject = [this, &OutFailureReason, &OutRoute, bPeek](const TCHAR* Reason)
+	{
+		OutFailureReason = FName(Reason);
+		if (CVarCoverDebug.GetValueOnGameThread() > 1)
+			UE_LOG(LogTemp, Log, TEXT("[CoverRoute] %s mode=%s rejected=%s length=%.1f nearest=%.1f"),
+				*GetName(), bPeek ? TEXT("Peek") : TEXT("Entry"), Reason, OutRoute.Length, OutRoute.NearestThreatDistance);
+		return false;
+	};
+	if (Points.IsEmpty() || ThreatEye.ContainsNaN()) return Reject(TEXT("InvalidRoute"));
+	for (const FVector& Point : Points)
+		if (Point.ContainsNaN()) return Reject(TEXT("InvalidRoute"));
+	OutRoute.NearestThreatDistance = static_cast<float>(FVector::Dist(Points[0], ThreatEye));
+	for (int32 Index = 1; Index < Points.Num(); ++Index)
+	{
+		OutRoute.Length += static_cast<float>(FVector::Dist(Points[Index - 1], Points[Index]));
+		const FVector Nearest = FMath::ClosestPointOnSegment(ThreatEye, Points[Index - 1], Points[Index]);
+		OutRoute.NearestThreatDistance = FMath::Min(OutRoute.NearestThreatDistance,
+			static_cast<float>(FVector::Dist(Nearest, ThreatEye)));
+	}
+	if (!FMath::IsFinite(OutRoute.Length) || OutRoute.Length > FMath::Max(0.0f, MaxLength))
+		return Reject(bPeek ? TEXT("PeekRouteTooLong") : TEXT("EntryRouteTooLong"));
+	const float DirectDistance = static_cast<float>(FVector::Dist(Points[0], Points.Last()));
+	if (bPeek && OutRoute.Length > DirectDistance * FMath::Max(1.0f, MaxPeekDetourRatio) + 1.0f)
+		return Reject(TEXT("PeekRouteDetour"));
+	const float Clearance = FMath::Max(0.0f, CoverThreatClearanceCm);
+	const float StartDistance = static_cast<float>(FVector::Dist(Points[0], ThreatEye));
+	const float MinimumAllowed = FMath::Max(0.0f, FMath::Min(Clearance, StartDistance) - FMath::Max(0.0f, CoverApproachToleranceCm));
+	if (OutRoute.NearestThreatDistance < MinimumAllowed) return Reject(TEXT("RouteApproachesThreat"));
+	if (OutRoute.Length <= UE_SMALL_NUMBER) return true;
+
+	// 경로 전체를 균등하게 나눠 굴곡 개수와 무관하게 샘플 수를 제한한다.
+	const int32 Samples = FMath::Clamp(FMath::CeilToInt(OutRoute.Length / FMath::Max(25.0f, CoverRouteSampleSpacingCm)), 1, 32);
+	const float Step = OutRoute.Length / Samples;
+	int32 Segment = 1;
+	float SegmentStart = 0.0f;
+	float SegmentLength = static_cast<float>(FVector::Dist(Points[0], Points[1]));
+	float ProximityLength = 0.0f;
+	for (int32 Index = 0; Index < Samples; ++Index)
+	{
+		const float Distance = (Index + 0.5f) * Step;
+		while (Segment < Points.Num() - 1 && SegmentStart + SegmentLength < Distance)
+		{
+			SegmentStart += SegmentLength;
+			++Segment;
+			SegmentLength = static_cast<float>(FVector::Dist(Points[Segment - 1], Points[Segment]));
+		}
+		const float Alpha = SegmentLength > UE_SMALL_NUMBER ? FMath::Clamp((Distance - SegmentStart) / SegmentLength, 0.0f, 1.0f) : 0.0f;
+		const FVector Sample = FMath::Lerp(Points[Segment - 1], Points[Segment], Alpha);
+		if (IsRoutePointExposed(Sample, ThreatEye, Threat)) OutRoute.ExposedLength += Step;
+		if (Clearance > UE_SMALL_NUMBER)
+			ProximityLength += Step * FMath::Clamp(1.0f - static_cast<float>(FVector::Dist(Sample, ThreatEye)) / Clearance, 0.0f, 1.0f);
+	}
+	OutRoute.Score = OutRoute.Length + OutRoute.ExposedLength * FMath::Max(0.0f, CoverExposureWeight)
+		+ ProximityLength * FMath::Max(0.0f, CoverProximityWeight);
+	if (CVarCoverDebug.GetValueOnGameThread() > 1)
+		UE_LOG(LogTemp, Log, TEXT("[CoverRoute] %s mode=%s length=%.1f exposed=%.1f nearest=%.1f score=%.1f from=%s to=%s"),
+			*GetName(), bPeek ? TEXT("Peek") : TEXT("Entry"), OutRoute.Length, OutRoute.ExposedLength,
+			OutRoute.NearestThreatDistance, OutRoute.Score, *Points[0].ToCompactString(), *Points.Last().ToCompactString());
+	return true;
 }
 
 bool APDRangedEnemyController::IsHiddenFromTarget(const FVector& Hide, AActor* Target, const EPDAICoverPosture Posture) const
@@ -374,8 +467,9 @@ bool APDRangedEnemyController::CanFireFromCurrentPosition() const
 }
 
 bool APDRangedEnemyController::TrySelectCoverPair(const FVector& HideCandidate, AActor* Target,
-	FPDAICoverSelection& OutCover, FName& OutFailureReason) const
+	FPDAICoverSelection& OutCover, FName& OutFailureReason, float& OutScore) const
 {
+	OutScore = TNumericLimits<float>::Max();
 	OutFailureReason = NAME_None;
 	const auto Reject = [&OutFailureReason](const TCHAR* Reason)
 	{
@@ -392,6 +486,7 @@ bool APDRangedEnemyController::TrySelectCoverPair(const FVector& HideCandidate, 
 		FVector::DistSquared2D(HideCandidate, HideNav.Location) > FMath::Square(80.0f))
 		return Reject(TEXT("NavigationProjection"));
 	const bool bStandingHidden = IsHiddenFromTarget(HideNav.Location, Target, EPDAICoverPosture::Standing);
+	const FVector Feet = Enemy->GetActorLocation() - FVector(0, 0, Enemy->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
 	if (!bStandingHidden)
 	{
 		if (!Enemy->GetCharacterMovement()->CanEverCrouch()) return Reject(TEXT("CrouchDisabled"));
@@ -402,19 +497,26 @@ bool APDRangedEnemyController::TrySelectCoverPair(const FVector& HideCandidate, 
 		if (!Enemy->CanOccupyCoverPosture(HideNav.Location, EPDAICoverPosture::Standing))
 			return Reject(TEXT("StandingSpaceBlocked"));
 		if (!HasFireLine(HideNav.Location, Target)) return Reject(TEXT("StandingFireLineBlocked"));
-		// 촘촘한 EQS의 빈 공간 후보는 위의 저렴한 검사에서 먼저 제외한다.
-		if (!IsReachable(Enemy->GetActorLocation(), HideNav.Location)) return Reject(TEXT("HideUnreachable"));
 		OutCover.HideLocation = OutCover.FireLocation = HideNav.Location;
 		OutCover.HidePosture = EPDAICoverPosture::Crouching;
 		if (!IsCoverAvailable(OutCover)) return Reject(TEXT("CoverReserved"));
+		TArray<FVector> Points;
+		FPDAICoverRouteEvaluation Route;
+		if (!FindCoverRoute(Feet, HideNav.Location, Points)) return Reject(TEXT("HideUnreachable"));
+		if (!EvaluateCoverRoute(Points, LastSeenEyeLocation, Target, MaxCoverDistanceCm, false, Route, OutFailureReason)) return false;
+		OutScore = Route.Score;
 		return true;
 	}
 	if (!Enemy->CanOccupyCoverPosture(HideNav.Location, EPDAICoverPosture::Standing))
 		return Reject(TEXT("StandingSpaceBlocked"));
-	if (!IsReachable(Enemy->GetActorLocation(), HideNav.Location)) return Reject(TEXT("HideUnreachable"));
-	const FVector TowardTarget = (Target->GetActorLocation() - HideNav.Location).GetSafeNormal2D();
+	TArray<FVector> EntryPoints;
+	FPDAICoverRouteEvaluation Entry;
+	if (!FindCoverRoute(Feet, HideNav.Location, EntryPoints)) return Reject(TEXT("HideUnreachable"));
+	if (!EvaluateCoverRoute(EntryPoints, LastSeenEyeLocation, Target, MaxCoverDistanceCm, false, Entry, OutFailureReason)) return false;
+	const FVector TowardTarget = (LastSeenEyeLocation - HideNav.Location).GetSafeNormal2D();
 	if (TowardTarget.IsNearlyZero()) return Reject(TEXT("NoThreatDirection"));
 	const FVector Side(-TowardTarget.Y, TowardTarget.X, 0);
+	bool bFoundPair = false;
 	for (const float Sign : {1.0f, -1.0f})
 	{
 		for (const float Scale : {1.0f, 1.5f})
@@ -424,15 +526,37 @@ bool APDRangedEnemyController::TrySelectCoverPair(const FVector& HideCandidate, 
 			if (!Nav->ProjectPointToNavigation(Trial, FireNav, FVector(60, 60, 100)) ||
 				FVector::DistSquared2D(Trial, FireNav.Location) > FMath::Square(80.0f) ||
 				!Enemy->CanOccupyCoverPosture(FireNav.Location, EPDAICoverPosture::Standing) ||
-				!HasFireLine(FireNav.Location, Target) || !IsReachable(HideNav.Location, FireNav.Location)) continue;
-			OutCover.HideLocation = HideNav.Location;
-			OutCover.FireLocation = FireNav.Location;
-			OutCover.HidePosture = EPDAICoverPosture::Standing;
-			if (!IsCoverAvailable(OutCover)) continue;
-			return true;
+				!HasFireLine(FireNav.Location, Target)) continue;
+			FPDAICoverSelection Pair;
+			Pair.HideLocation = HideNav.Location;
+			Pair.FireLocation = FireNav.Location;
+			Pair.HidePosture = EPDAICoverPosture::Standing;
+			if (!IsCoverAvailable(Pair)) continue;
+			TArray<FVector> PeekPoints;
+			FPDAICoverRouteEvaluation Peek;
+			FName PeekFailure;
+			if (!FindCoverRoute(HideNav.Location, FireNav.Location, PeekPoints)) continue;
+			if (!EvaluateCoverRoute(PeekPoints, LastSeenEyeLocation, Target, MaxPeekPathLengthCm, true, Peek, PeekFailure))
+			{
+				if (CVarCoverDebug.GetValueOnGameThread() > 1)
+					UE_LOG(LogTemp, Log, TEXT("[CoverPeek] %s rejected=%s length=%.1f"), *GetName(), *PeekFailure.ToString(), Peek.Length);
+				continue;
+			}
+			// 일방통행 링크의 역주행이나 복귀할 때만 생기는 큰 우회도 허용하지 않는다.
+			TArray<FVector> ReturnPoints;
+			FPDAICoverRouteEvaluation ReturnRoute;
+			if (!FindCoverRoute(FireNav.Location, HideNav.Location, ReturnPoints)
+				|| !EvaluateCoverRoute(ReturnPoints, LastSeenEyeLocation, Target, MaxPeekPathLengthCm, true, ReturnRoute, PeekFailure)) continue;
+			const float Score = Entry.Score + Peek.Score + ReturnRoute.Score;
+			if (Score < OutScore)
+			{
+				OutCover = Pair;
+				OutScore = Score;
+				bFoundPair = true;
+			}
 		}
 	}
-	return Reject(TEXT("NoValidSideFirePosition"));
+	return bFoundPair || Reject(TEXT("NoValidSideFirePosition"));
 }
 
 bool APDRangedEnemyController::HasSelectedHitCover() const
@@ -475,8 +599,9 @@ void APDRangedEnemyController::FailHitCoverResponse(const bool bNotify)
 }
 
 bool APDRangedEnemyController::TrySelectHitCover(const FVector& Candidate, const EPDAICoverPosture Posture,
-	FPDAICoverSelection& OutCover) const
+	FPDAICoverSelection& OutCover, float& OutScore) const
 {
+	OutScore = TNumericLimits<float>::Max();
 	const APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn());
 	const UNavigationSystemV1* Nav = UNavigationSystemV1::GetCurrent(GetWorld());
 	if (!Enemy || !Nav || FVector::DistSquared2D(Enemy->GetActorLocation(), Candidate) > FMath::Square(HitCoverSearchRadiusCm) ||
@@ -488,12 +613,24 @@ bool APDRangedEnemyController::TrySelectHitCover(const FVector& Candidate, const
 		!IsHiddenFromThreat(Hide.Location, HitThreatEyeLocation, Posture, HitThreatActor.Get()) ||
 		!Enemy->CanOccupyCoverPosture(Hide.Location, Posture) ||
 		(Posture == EPDAICoverPosture::Crouching &&
-			!Enemy->CanOccupyCoverPosture(Hide.Location, EPDAICoverPosture::Standing)) ||
-		!IsReachable(Enemy->GetActorLocation(), Hide.Location)) return false;
+			!Enemy->CanOccupyCoverPosture(Hide.Location, EPDAICoverPosture::Standing))) return false;
 	// 서서 이동해 들어갈 공간은 필요하다. 방어 목적이므로 재노출 위치·사선은 요구하지 않는다.
 	OutCover.HideLocation = OutCover.FireLocation = Hide.Location;
 	OutCover.HidePosture = Posture;
-	return IsCoverAvailable(OutCover);
+	if (!IsCoverAvailable(OutCover)) return false;
+	const FVector Feet = Enemy->GetActorLocation() - FVector(0, 0, Enemy->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+	TArray<FVector> Points;
+	FPDAICoverRouteEvaluation Route;
+	FName Failure;
+	if (!FindCoverRoute(Feet, Hide.Location, Points)) return false;
+	if (!EvaluateCoverRoute(Points, HitThreatEyeLocation, HitThreatActor.Get(), HitCoverSearchRadiusCm, false, Route, Failure))
+	{
+		if (CVarCoverDebug.GetValueOnGameThread() > 1)
+			UE_LOG(LogTemp, Log, TEXT("[HitCoverRoute] %s rejected=%s length=%.1f"), *GetName(), *Failure.ToString(), Route.Length);
+		return false;
+	}
+	OutScore = Route.Score;
+	return true;
 }
 
 void APDRangedEnemyController::StartHitCoverSearch()
@@ -505,10 +642,13 @@ void APDRangedEnemyController::StartHitCoverSearch()
 	if (!HasAuthority() || !Enemy || !Enemy->IsAlive() || HasVisibleTarget() || !bHasHitDirectionToInvestigate) return;
 	if (const APDAICoverPoint* Manual = Enemy->GetCoverPoint())
 	{
-		if (TrySelectHitCover(Manual->GetHideLocation(), Manual->GetHidePosture(), SelectedHitCover)
+		float Score;
+		if (TrySelectHitCover(Manual->GetHideLocation(), Manual->GetHidePosture(), SelectedHitCover, Score)
 			&& TryReserveCover(SelectedHitCover, true))
 		{
 			HitCoverSearchStatus = EPDAICoverSearchStatus::Ready;
+			if (CVarCoverDebug.GetValueOnGameThread() > 0)
+				UE_LOG(LogTemp, Log, TEXT("[HitCoverSearch] %s manual score=%.1f"), *GetName(), Score);
 			return;
 		}
 	}
@@ -528,6 +668,8 @@ void APDRangedEnemyController::OnHitCoverQueryFinished(TSharedPtr<FEnvQueryResul
 	HitCoverSearchStatus = EPDAICoverSearchStatus::Failed;
 	const APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn());
 	if (!Enemy || !Enemy->IsAlive()) return;
+	float BestScore = TNumericLimits<float>::Max();
+	FPDAICoverSelection BestCover;
 	if (Result->IsSuccessful())
 	{
 		TArray<FVector> Candidates;
@@ -540,19 +682,27 @@ void APDRangedEnemyController::OnHitCoverQueryFinished(TSharedPtr<FEnvQueryResul
 		const int32 Count = MaxCoverCandidates > 0 ? FMath::Min(Candidates.Num(), MaxCoverCandidates) : Candidates.Num();
 		for (int32 Index = 0; Index < Count; ++Index)
 		{
-			if ((TrySelectHitCover(Candidates[Index], EPDAICoverPosture::Standing, SelectedHitCover) ||
-				TrySelectHitCover(Candidates[Index], EPDAICoverPosture::Crouching, SelectedHitCover))
-				&& TryReserveCover(SelectedHitCover, true))
+			// NavMesh 보정 최대 80cm와 수치 오차 1cm를 빼도 점수를 이길 수 없으면 검사를 끝낸다.
+			if (FMath::Max(0.0f, static_cast<float>(FVector::Dist2D(Candidates[Index], Origin)) - 81.0f) >= BestScore) break;
+			FPDAICoverSelection CandidateCover;
+			float Score;
+			if ((TrySelectHitCover(Candidates[Index], EPDAICoverPosture::Standing, CandidateCover, Score) ||
+				TrySelectHitCover(Candidates[Index], EPDAICoverPosture::Crouching, CandidateCover, Score)) && Score < BestScore)
 			{
-				HitCoverSearchStatus = EPDAICoverSearchStatus::Ready;
-				break;
+				BestCover = CandidateCover;
+				BestScore = Score;
 			}
 		}
 	}
+	if (BestScore < TNumericLimits<float>::Max() && TryReserveCover(BestCover, true))
+	{
+		SelectedHitCover = BestCover;
+		HitCoverSearchStatus = EPDAICoverSearchStatus::Ready;
+	}
 	if (CVarCoverDebug.GetValueOnGameThread() > 0)
 	{
-		UE_LOG(LogTemp, Log, TEXT("[HitCoverSearch] %s ready=%d threat=%s hide=%s"), *GetName(),
-			HasSelectedHitCover(), *HitThreatEyeLocation.ToCompactString(), *SelectedHitCover.HideLocation.ToCompactString());
+		UE_LOG(LogTemp, Log, TEXT("[HitCoverSearch] %s ready=%d threat=%s hide=%s score=%.1f"), *GetName(),
+			HasSelectedHitCover(), *HitThreatEyeLocation.ToCompactString(), *SelectedHitCover.HideLocation.ToCompactString(), BestScore);
 	}
 	OnDecisionChanged.Broadcast();
 }
@@ -588,15 +738,27 @@ void APDRangedEnemyController::StartCoverSearch(AActor* Target)
 			(Posture != EPDAICoverPosture::Crouching || Enemy->GetCharacterMovement()->CanEverCrouch()) &&
 			Enemy->CanOccupyCoverPosture(Hide.Location, Posture) &&
 			Enemy->CanOccupyCoverPosture(Fire.Location, EPDAICoverPosture::Standing) &&
-			IsHiddenFromTarget(Hide.Location, Target, Posture) && HasFireLine(Fire.Location, Target) &&
-			IsReachable(Enemy->GetActorLocation(), Hide.Location) && IsReachable(Hide.Location, Fire.Location))
+			IsHiddenFromTarget(Hide.Location, Target, Posture) && HasFireLine(Fire.Location, Target))
 		{
 			SelectedCover.HideLocation = Hide.Location;
 			SelectedCover.FireLocation = Fire.Location;
 			SelectedCover.HidePosture = Posture;
-			if (TryReserveCover(SelectedCover, false))
+			const FVector Feet = Enemy->GetActorLocation() - FVector(0, 0, Enemy->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+			TArray<FVector> EntryPoints, PeekPoints, ReturnPoints;
+			FPDAICoverRouteEvaluation Entry, Peek, ReturnRoute;
+			FName Failure;
+			if (FindCoverRoute(Feet, Hide.Location, EntryPoints)
+				&& EvaluateCoverRoute(EntryPoints, LastSeenEyeLocation, Target, MaxCoverDistanceCm, false, Entry, Failure)
+				&& FindCoverRoute(Hide.Location, Fire.Location, PeekPoints)
+				&& EvaluateCoverRoute(PeekPoints, LastSeenEyeLocation, Target, MaxPeekPathLengthCm, true, Peek, Failure)
+				&& FindCoverRoute(Fire.Location, Hide.Location, ReturnPoints)
+				&& EvaluateCoverRoute(ReturnPoints, LastSeenEyeLocation, Target, MaxPeekPathLengthCm, true, ReturnRoute, Failure)
+				&& TryReserveCover(SelectedCover, false))
 			{
 				CoverSearchStatus = EPDAICoverSearchStatus::Ready;
+				if (CVarCoverDebug.GetValueOnGameThread() > 0)
+					UE_LOG(LogTemp, Log, TEXT("[CoverSearch] %s manual entry=%.1f peek=%.1f return=%.1f score=%.1f"),
+						*GetName(), Entry.Length, Peek.Length, ReturnRoute.Length, Entry.Score + Peek.Score + ReturnRoute.Score);
 				return;
 			}
 		}
@@ -621,6 +783,8 @@ void APDRangedEnemyController::OnCoverQueryFinished(TSharedPtr<FEnvQueryResult> 
 	TMap<FName, int32> RejectionCounts;
 	int32 ReturnedCount = 0;
 	int32 CheckedCount = 0;
+	float BestScore = TNumericLimits<float>::Max();
+	FPDAICoverSelection BestCover;
 	if (Result->IsSuccessful())
 	{
 		TArray<FVector> Candidates;
@@ -634,13 +798,21 @@ void APDRangedEnemyController::OnCoverQueryFinished(TSharedPtr<FEnvQueryResult> 
 		const int32 Count = MaxCoverCandidates > 0 ? FMath::Min(Candidates.Num(), MaxCoverCandidates) : Candidates.Num();
 		for (int32 Index = 0; Index < Count; ++Index)
 		{
+			if (FMath::Max(0.0f, static_cast<float>(FVector::Dist2D(Candidates[Index], EnemyLocation)) - 81.0f) >= BestScore) break;
 			++CheckedCount;
 			FName FailureReason;
-			if (TrySelectCoverPair(Candidates[Index], CurrentTarget, SelectedCover, FailureReason)
-				&& TryReserveCover(SelectedCover, false))
+			FPDAICoverSelection CandidateCover;
+			float Score;
+			if (TrySelectCoverPair(Candidates[Index], CurrentTarget, CandidateCover, FailureReason, Score))
 			{
-				CoverSearchStatus = EPDAICoverSearchStatus::Ready;
-				break;
+				if (Score < BestScore)
+				{
+					BestScore = Score;
+					BestCover = CandidateCover;
+				}
+				if (DebugLevel > 1)
+					UE_LOG(LogTemp, Log, TEXT("[CoverSearch] %s accepted=%s score=%.1f"), *GetName(), *Candidates[Index].ToCompactString(), Score);
+				continue;
 			}
 			if (DebugLevel > 0) ++RejectionCounts.FindOrAdd(FailureReason);
 			if (DebugLevel > 1)
@@ -650,13 +822,19 @@ void APDRangedEnemyController::OnCoverQueryFinished(TSharedPtr<FEnvQueryResult> 
 			}
 		}
 	}
+	if (BestScore < TNumericLimits<float>::Max() && TryReserveCover(BestCover, false))
+	{
+		SelectedCover = BestCover;
+		CoverSearchStatus = EPDAICoverSearchStatus::Ready;
+	}
 	if (DebugLevel > 0)
 	{
 		const bool bReady = CoverSearchStatus == EPDAICoverSearchStatus::Ready;
-		UE_LOG(LogTemp, Log, TEXT("[CoverSearch] %s returned=%d checked=%d ready=%d posture=%s hide=%s distance=%.1fcm time=%.2fms"),
+		UE_LOG(LogTemp, Log, TEXT("[CoverSearch] %s returned=%d checked=%d ready=%d posture=%s hide=%s distance=%.1fcm score=%.1f time=%.2fms"),
 			*GetName(), ReturnedCount, CheckedCount, bReady,
 			bReady ? (SelectedCover.HidePosture == EPDAICoverPosture::Crouching ? TEXT("Crouching") : TEXT("Standing")) : TEXT("None"),
 			*SelectedCover.HideLocation.ToCompactString(), bReady ? FVector::Dist2D(Enemy->GetActorLocation(), SelectedCover.HideLocation) : 0.0f,
+			BestScore,
 			(FPlatformTime::Seconds() - SearchStart) * 1000.0);
 		for (const TPair<FName, int32>& Rejection : RejectionCounts)
 		{
