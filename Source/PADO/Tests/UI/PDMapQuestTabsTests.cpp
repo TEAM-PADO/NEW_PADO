@@ -135,6 +135,7 @@ bool FPDMapQuestTabsTest::RunTest(const FString&)
 	if (TestNotNull(TEXT("Ruined city map data"), CityMap))
 	{
 		TestTrue(TEXT("City map has valid coordinate calibration"), CityMap->IsValidMap());
+		TestTrue(TEXT("Vastatia is displayed with its vertical axis flipped"), CityMap->bFlipVertically);
 		TestEqual(TEXT("City map targets the raid level"), CityMap->Level.ToSoftObjectPath().GetLongPackageName(), FString(TEXT("/Game/PADO/Levels/L_RaidJGE")));
 		TestNotNull(TEXT("City map image"), CityMap->Image.LoadSynchronous());
 #if WITH_EDITOR
@@ -143,6 +144,8 @@ bool FPDMapQuestTabsTest::RunTest(const FString&)
 		TestTrue(TEXT("City map is registered for runtime lookup"), GetDefault<UPDUISettings>()->Maps.ContainsByPredicate(
 			[CityMap](const TSoftObjectPtr<UPDMapData>& Entry) { return Entry.ToSoftObjectPath() == FSoftObjectPath(CityMap); }));
 		Screen->Viewport->SetMap(CityMap);
+		TestTrue(TEXT("The map brush mirrors the same axis as the calibration"),
+			Screen->Viewport->ImageBrush.GetMirroring() == ESlateBrushMirrorType::Vertical);
 		FVector2D ExitWorld;
 		if (TestTrue(TEXT("Exit image position maps to the same world coordinates"), CityMap->ImageToWorld(FVector2D(CityMap->ImageSize) * .5f, ExitWorld)))
 			Exit->SetActorLocation(FVector(ExitWorld,0.f));

@@ -97,6 +97,7 @@ void UPDMapViewport::SetMap(const UPDMapData* InMap)
 		ImageBrush.SetResourceObject(Image);
 		ImageBrush.ImageSize = FVector2D(Map->ImageSize);
 		ImageBrush.DrawAs = ESlateBrushDrawType::Image;
+		ImageBrush.Mirroring = Map->bFlipVertically ? ESlateBrushMirrorType::Vertical : ESlateBrushMirrorType::NoMirror;
 	}
 	Zoom = 1.f;
 	ViewCenter = Map ? FVector2D(Map->ImageSize) * .5f : FVector2D::ZeroVector;

@@ -69,6 +69,13 @@ bool FPDMapTransformTest::RunTest(const FString&)
 	TestFalse(TEXT("Outside the image"), Map->ContainsWorld({6000, 0}));
 	TestFalse(TEXT("Not a number is outside"), Map->ContainsWorld({NAN, 0}));
 
+	UPDMapData* Flipped = MakeNorthUpMap();
+	Flipped->bFlipVertically = true;
+	TestTrue(TEXT("Vertical flip keeps X and mirrors Y"), Flipped->WorldToImage({2500, -2500}, Pixel) && Pixel.Equals({250, 750}, .01));
+	TestTrue(TEXT("A click on the flipped map returns the same world location"), Flipped->ImageToWorld(Pixel, World) && World.Equals({2500, -2500}, .1));
+	TestTrue(TEXT("Vertical flip also reflects the player arrow"), Flipped->WorldDirectionToImage({1, 0}).Equals({0, 1}, .001));
+	TestTrue(TEXT("The flipped map covers the same world area"), Flipped->ContainsWorld({4900, 4900}) && !Flipped->ContainsWorld({6000, 0}));
+
 	// 회전·축소된 이미지와 기준점 4곳(최소제곱)도 같은 변환을 만든다.
 	UPDMapData* Rotated = NewObject<UPDMapData>();
 	Rotated->ImageSize = FIntPoint(2048, 2048);
