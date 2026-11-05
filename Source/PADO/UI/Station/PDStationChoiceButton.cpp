@@ -14,6 +14,7 @@ UCommonButtonInternalBase* UPDStationChoiceButton::ConstructInternalButton()
 	TitleText=PDUIAuthored::Find<UCommonTextBlock>(*this,TEXT("TitleText"));
 	SubtitleText=PDUIAuthored::Find<UCommonTextBlock>(*this,TEXT("SubtitleText"));
 	if (Outline && !bCapturedOutline) { AuthoredOutlineColor=Outline->GetBrushColor(); bCapturedOutline=true; }
+	RefreshOutline();
 	if (!IsDesignTime()) SetPresentation(ImageBrush,TitleLabel,SubtitleLabel);
 	return Super::ConstructInternalButton();
 }
@@ -28,12 +29,54 @@ void UPDStationChoiceButton::SetPresentation(const FSlateBrush& Brush, const FTe
 {
 	ImageBrush=Brush; TitleLabel=Title; SubtitleLabel=Subtitle;
 	if (!ImageBrush.GetResourceObject()) ImageBrush.DrawAs=ESlateBrushDrawType::NoDrawType;
-	if (Art) Art->SetBrush(ImageBrush);
+	if (Art)
+	{
+		FSlateBrush DisplayBrush=ImageBrush;
+		// 기본 RoundedBox 그리기는 텍스처도 지원한다. 아틀라스 영역·반전·색은 원본 그대로 둔다.
+		DisplayBrush.OutlineSettings=Art->GetBrush().OutlineSettings;
+		if (DisplayBrush.GetResourceObject()) DisplayBrush.DrawAs=ESlateBrushDrawType::RoundedBox;
+		Art->SetBrush(DisplayBrush);
+	}
 	if (TitleText) TitleText->SetText(Title);
 	if (SubtitleText) SubtitleText->SetText(Subtitle);
 }
 
-void UPDStationChoiceButton::SetConfirmed(bool bConfirmed)
+void UPDStationChoiceButton::SetConfirmed(bool bInConfirmed)
 {
-	if (Outline) Outline->SetBrushColor(bConfirmed ? UPDUITheme::Resolve(this)->Accent : AuthoredOutlineColor);
+	bConfirmed=bInConfirmed;
+	RefreshOutline();
+}
+
+void UPDStationChoiceButton::RefreshOutline()
+{
+	if (!Outline) return;
+	FSlateBrush Frame=Outline->Background;
+	Frame.OutlineSettings.Color=FSlateColor(bConfirmed || IsHovered() || HasAnyUserFocus() || HasFocusedDescendants()
+		? UPDUITheme::Resolve(this)->Accent : AuthoredOutlineColor);
+	Outline->SetBrush(Frame);
+	Outline->SetBrushColor(FLinearColor::White);
+}
+
+void UPDStationChoiceButton::NativeOnHovered()
+{
+	Super::NativeOnHovered();
+	RefreshOutline();
+}
+
+void UPDStationChoiceButton::NativeOnUnhovered()
+{
+	Super::NativeOnUnhovered();
+	RefreshOutline();
+}
+
+void UPDStationChoiceButton::NativeOnAddedToFocusPath(const FFocusEvent& InFocusEvent)
+{
+	Super::NativeOnAddedToFocusPath(InFocusEvent);
+	RefreshOutline();
+}
+
+void UPDStationChoiceButton::NativeOnRemovedFromFocusPath(const FFocusEvent& InFocusEvent)
+{
+	Super::NativeOnRemovedFromFocusPath(InFocusEvent);
+	RefreshOutline();
 }

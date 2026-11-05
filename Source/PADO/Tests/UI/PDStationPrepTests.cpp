@@ -14,6 +14,7 @@
 #include "Core/Station/PDStationGameState.h"
 #include "CommonTextBlock.h"
 #include "Components/Border.h"
+#include "Components/Image.h"
 #include "Components/Button.h"
 #include "CommonInputSettings.h"
 #include "ICommonInputModule.h"
@@ -29,6 +30,7 @@
 #include "Engine/GameInstance.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/LocalPlayer.h"
+#include "Engine/Texture2D.h"
 #include "Slate/SceneViewport.h"
 #include "Widgets/SViewport.h"
 #include "UI/PDUISubsystem.h"
@@ -51,7 +53,7 @@ bool FPDStationPrepTest::RunTest(const FString&)
 	auto* Guest=PDCharacterTestUtils::SpawnPlayerState(World);
 	VM->StationState=State; VM->bInStation=true; VM->bLocalHost=true; VM->Phase=EPDStationPhase::StationOpen;
 	FPDStationSnapshot RegionSnapshot;
-	FPDStationRegionState CoreRegion; CoreRegion.Access.RegionId=TEXT("TestRegion"); CoreRegion.DisplayName=FText::FromString(TEXT("시험 지역"));
+	FPDStationRegionState CoreRegion; CoreRegion.Access.RegionId=TEXT("CityHall"); CoreRegion.DisplayName=FText::FromString(TEXT("바스타티아 거주구역"));
 	CoreRegion.bIsAvailable=true; CoreRegion.Access.Code=EPDRegionAccessCode::ProfileNotReady;
 	RegionSnapshot.Regions.Add(CoreRegion); RegionSnapshot.SelectedRegionId=CoreRegion.Access.RegionId;
 	VM->RefreshRegions(RegionSnapshot);
@@ -64,6 +66,13 @@ bool FPDStationPrepTest::RunTest(const FString&)
 	TestTrue(TEXT("The main map card belongs to the authored view"),Screen->PreparationView->GetWidgetFromName(TEXT("MapButton"))==Screen->MapButton);
 	TestNull(TEXT("Character chooser is absent from the authored view"),Screen->PreparationView->GetWidgetFromName(TEXT("CharacterPicker")));
 	TestNotNull(TEXT("Map atlas remains included"),Screen->PreparationAtlas.Get());
+	auto* Thumbnail=Cast<UImage>(Screen->MapButton->GetWidgetFromName(TEXT("Art")));
+	if (TestNotNull(TEXT("Thumbnail uses the authored Image"),Thumbnail))
+	{
+		TestTrue(TEXT("Thumbnail preserves the existing atlas texture"),Thumbnail->GetBrush().GetResourceObject()==Screen->PreparationAtlas.Get());
+		TestTrue(TEXT("Native rounded image drawing clips the thumbnail corners"),Thumbnail->GetBrush().DrawAs==ESlateBrushDrawType::RoundedBox);
+	}
+	TestNull(TEXT("Card content does not depend on a separate retained render target"),Screen->MapButton->GetWidgetFromName(TEXT("RoundedContent")));
 	TestFalse(TEXT("Unavailable region prevents departure"),Screen->ReadyButton->GetIsEnabled());
 	TestEqual(TEXT("Host uses departure rather than a ready button"),FindFProperty<FTextProperty>(UPDButtonBase::StaticClass(),TEXT("ButtonText"))->GetPropertyValue_InContainer(Screen->ReadyButton).ToString(),UPDStationViewModel::Text(TEXT("Station.Button.Depart")).ToString());
 	auto* MapInput=Cast<UButton>(Screen->MapButton->WidgetTree->RootWidget);
