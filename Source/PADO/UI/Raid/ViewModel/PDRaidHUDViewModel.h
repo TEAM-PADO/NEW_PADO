@@ -37,6 +37,8 @@ public:
 	UPROPERTY(BlueprintReadOnly) bool bAmmoListOpen = false;
 	UPROPERTY(BlueprintReadOnly) FGameplayTag CandidateAmmo;
 	UPROPERTY(BlueprintReadOnly) FGameplayTag LoadedAmmoId;
+	/** 예비탄 표시 기준. 장전 이력이 없으면 기존 R 재장전 판정의 탄종을 읽는다. */
+	UPROPERTY(BlueprintReadOnly) FGameplayTag ReserveAmmoId;
 	UPROPERTY(BlueprintReadOnly) FText Notice;
 	/** 본인 기절 상태. 기절 체력은 체력 속성과 따로 줄어든다. */
 	UPROPERTY(BlueprintReadOnly, FieldNotify) bool bDowned = false;

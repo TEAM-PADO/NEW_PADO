@@ -173,8 +173,8 @@ bool FPDRaidHUDRenderTest::RunTest(const FString&)
 				auto& Entry = Snapshot.Equipment.AddDefaulted_GetRef();
 				Entry.SlotIndex = I;
 				Entry.Item = FPDItemInstance::MakeNew(Rifle->ItemId, 1);
-				Entry.Item.LoadedAmmo = FMath::Min(7, Magazine->Capacity);
-				Entry.Item.LoadedAmmoItemId = Magazine->StartingAmmoItemId;
+				Entry.Item.LoadedAmmo = I == 0 ? FMath::Min(7, Magazine->Capacity) : 0;
+				Entry.Item.LoadedAmmoItemId = I == 0 ? Magazine->StartingAmmoItemId : FGameplayTag();
 			}
 			FString Error;
 			TestTrue(TEXT("Server restores two real weapons"), Inventory->ServerApplySnapshot(Snapshot, Error));
@@ -212,6 +212,20 @@ bool FPDRaidHUDRenderTest::RunTest(const FString&)
 			VM->Refresh();
 			TestEqual(TEXT("Server swap updates HUD slot number"), VM->SelectedWeapon, 1);
 			TestFalse(TEXT("Weapon swap closes ammo candidate list"), VM->bAmmoListOpen);
+			const int32 EmptyWeaponRevision = Inventory->GetRevision();
+			TestEqual(TEXT("An unprimed weapon still has an empty magazine"), VM->LoadedAmmo, 0);
+			TestFalse(TEXT("Showing reserve ammo never invents a loaded ammo type"), VM->LoadedAmmoId.IsValid());
+			TestTrue(TEXT("Empty weapon reserve follows the existing R reload candidate"), VM->ReserveAmmoId == Inventory->ResolveReloadAmmo(*Magazine, 0, FGameplayTag(), FGameplayTag()));
+			TestEqual(TEXT("Compatible inventory ammo is visible before the first reload"), VM->ReserveAmmo, Inventory->CountByItemId(Basic));
+			VM->Refresh();
+			TestEqual(TEXT("Displaying reserve never changes inventory"), Inventory->GetRevision(), EmptyWeaponRevision);
+			const int32 BasicReserve = Inventory->CountByItemId(Basic);
+			Inventory->ServerConsumeByItemId(Basic, BasicReserve);
+			VM->Refresh();
+			TestTrue(TEXT("With no loaded kind, reserve follows the next actually available kind"), VM->ReserveAmmoId == Advanced);
+			TestEqual(TEXT("Reserve never sums different ammo kinds"), VM->ReserveAmmo, Inventory->CountByItemId(Advanced));
+			Inventory->ServerCreateItem(Basic, BasicReserve);
+			VM->Refresh();
 			const FGameplayTag Heal = FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Consumable.Heal"));
 			Inventory->ServerCreateItem(Heal, 3);
 			const auto* Entry = Inventory->GetContainer().GetEntries().FindByPredicate([Heal](const auto& E) { return E.Item.ItemId == Heal; });

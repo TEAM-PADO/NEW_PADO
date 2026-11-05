@@ -23,6 +23,7 @@
 #include "Item/Component/PDHeldItemComponent.h"
 #include "Item/Component/PDWeaponMagazineComponent.h"
 #include "Item/Definition/PDItemDefinition.h"
+#include "Item/Trait/PDItemMagazineTrait.h"
 #include "Item/PDWorldItemActor.h"
 #include "Settings/PDGameUserSettings.h"
 #include "UI/PDUISettings.h"
@@ -132,7 +133,14 @@ void UPDRaidHUDViewModel::Refresh()
 	bHasMagazine = Magazine != nullptr;
 	LoadedAmmoId = Magazine ? Magazine->GetLoadedAmmoItemId() : FGameplayTag();
 	UE_MVVM_SET_PROPERTY_VALUE(LoadedAmmo, Magazine ? Magazine->GetCurrentMagazineAmmo() : 0);
-	UE_MVVM_SET_PROPERTY_VALUE(ReserveAmmo, Inventory && LoadedAmmoId.IsValid() ? Inventory->CountByItemId(LoadedAmmoId) : 0);
+	ReserveAmmoId = LoadedAmmoId;
+	if (!ReserveAmmoId.IsValid() && Inventory && Held && Magazine)
+	{
+		const UPDItemDefinition* Definition = Held->GetItemDefinition();
+		if (const auto* Trait = Definition ? Definition->FindTrait<UPDItemMagazineTrait>() : nullptr)
+			ReserveAmmoId = Inventory->ResolveReloadAmmo(*Trait, LoadedAmmo, LoadedAmmoId, FGameplayTag());
+	}
+	UE_MVVM_SET_PROPERTY_VALUE(ReserveAmmo, Inventory && ReserveAmmoId.IsValid() ? Inventory->CountByItemId(ReserveAmmoId) : 0);
 	UE_MVVM_SET_PROPERTY_VALUE(bReloading, Magazine && (Magazine->IsReloading() || Magazine->IsReloadRequested()));
 	AmmoChoices.Reset();
 	if (Inventory && Held && Magazine)

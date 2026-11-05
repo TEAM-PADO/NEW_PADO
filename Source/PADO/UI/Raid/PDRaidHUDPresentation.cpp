@@ -317,7 +317,7 @@ void UPDRaidHUDWidget::RefreshVisuals(UPDRaidHUDViewModel& Data, const FGeometry
 	if (auto* Bullet = Find<UImage>(this, TEXT("Image_Bullet")))
 	{
 		if (BulletIcon.GetResourceObject()) Bullet->SetBrush(BulletIcon);
-		Bullet->SetColorAndOpacity(AmmoColor(Data.LoadedAmmoId));
+		Bullet->SetColorAndOpacity(AmmoColor(Data.LoadedAmmoId.IsValid() ? Data.LoadedAmmoId : Data.ReserveAmmoId));
 	}
 
 	Show(GetWidgetFromName(TEXT("Ammo_List")), Data.bAmmoListOpen);
