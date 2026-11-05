@@ -65,6 +65,7 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Layout") TSubclassOf<UUserWidget> ResearchStageRowClass;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Layout") TSubclassOf<UUserWidget> ListEntryClass;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Layout") TSubclassOf<UUserWidget> TextRowClass;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Layout") TSubclassOf<class UPDNPCServiceItemWidget> ServiceItemClass;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Layout") TSubclassOf<class UPDTradeItemButton> TradeItemClass;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Layout", meta = (ClampMin = "1")) int32 OfferColumns = 4;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Layout", meta = (ClampMin = "1")) int32 FallbackInventoryColumns = 2;

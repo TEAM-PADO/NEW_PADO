@@ -11,6 +11,9 @@ class UPDServiceViewModel;
 class UPDButtonBase;
 class UCommonTextBlock;
 class UVerticalBox;
+class UPanelWidget;
+class UPDItemDefinition;
+class UPDNPCServiceItemWidget;
 
 /** Behavior for the existing Blueprint layouts mounted in the service screen. */
 UCLASS(Abstract)
@@ -27,6 +30,8 @@ protected:
 	void NotifyPresentationChanged();
 	UCommonTextBlock* AddText(UVerticalBox* Parent, FText Label, bool bMuted = false, bool bTitle = false, FName Variant = NAME_None);
 	UPDButtonBase* AddListEntry(UVerticalBox* Parent, FText Label, FText Hint, TFunction<void()> Action, bool bLocked = false, bool bCompleted = false);
+	UPDNPCServiceItemWidget* AddItemSlot(UPanelWidget* Parent, const UPDItemDefinition* Definition, FText Count,
+		FText Status = FText::GetEmpty(), bool bMissing = false, bool bLocked = false);
 
 	UPROPERTY(Transient) TObjectPtr<UUserWidget> PageView;
 };

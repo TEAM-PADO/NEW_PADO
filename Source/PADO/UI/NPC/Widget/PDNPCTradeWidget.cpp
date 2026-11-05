@@ -1,6 +1,7 @@
 #include "UI/NPC/Widget/PDNPCTradeWidget.h"
 #include "UI/NPC/Widget/PDNPCTradePage.h"
 #include "UI/NPC/Widget/PDNPCServicePages.h"
+#include "UI/NPC/Widget/PDNPCServiceItemWidget.h"
 #include "UI/NPC/Widget/PDNPCDesigner.h"
 #include "UI/NPC/Service/PDServiceTradeBinding.h"
 #include "NPC/PDServiceNPC.h"
@@ -89,6 +90,8 @@ UPDNPCTradeWidget::UPDNPCTradeWidget(const FObjectInitializer& Initializer) : Su
 	if (ListEntryClassAsset.Succeeded()) ListEntryClass = ListEntryClassAsset.Class;
 	static ConstructorHelpers::FClassFinder<UUserWidget> TextRowClassAsset(TEXT("/Game/PADO/UI/NPC/WBP_NPCTextRow"));
 	if (TextRowClassAsset.Succeeded()) TextRowClass = TextRowClassAsset.Class;
+	static ConstructorHelpers::FClassFinder<UPDNPCServiceItemWidget> ServiceItemClassAsset(TEXT("/Game/PADO/UI/NPC/WBP_NPCServiceItem"));
+	if (ServiceItemClassAsset.Succeeded()) ServiceItemClass = ServiceItemClassAsset.Class;
 	static ConstructorHelpers::FClassFinder<UPDTradeItemButton> TradeItemClassAsset(TEXT("/Game/PADO/UI/NPC/WBP_NPCTradeItem"));
 	if (TradeItemClassAsset.Succeeded()) TradeItemClass = TradeItemClassAsset.Class;
 	// 빈 곳을 눌러도 초점이 창에 남아야 Q·E 탭 이동이 여기로 온다.

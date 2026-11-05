@@ -2,6 +2,8 @@
 
 #include "CommonTextBlock.h"
 #include "Components/VerticalBox.h"
+#include "Components/PanelWidget.h"
+#include "UI/NPC/Widget/PDNPCServiceItemWidget.h"
 #include "UI/Common/PDButtonBase.h"
 #include "UI/NPC/Service/PDServiceTradeBinding.h"
 #include "UI/NPC/Service/PDServiceViewModel.h"
@@ -65,4 +67,15 @@ UPDButtonBase* UPDNPCServicePage::AddListEntry(UVerticalBox* Parent, FText Label
 	if (UWidget* Icon = Row->GetWidgetFromName(TEXT("EntryCompleteIcon"))) Icon->SetVisibility(bCompleted ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	Parent->AddChildToVerticalBox(Row);
 	return Button;
+}
+
+UPDNPCServiceItemWidget* UPDNPCServicePage::AddItemSlot(UPanelWidget* Parent, const UPDItemDefinition* Definition,
+	FText Count, FText Status, bool bMissing, bool bLocked)
+{
+	if (!Parent || !Definition || !Screen().ServiceItemClass) return nullptr;
+	auto* Slot = CreateWidget<UPDNPCServiceItemWidget>(&Screen(), Screen().ServiceItemClass);
+	if (!Slot) return nullptr;
+	Slot->Configure(*Definition, MoveTemp(Count), MoveTemp(Status), bMissing, bLocked);
+	Parent->AddChild(Slot);
+	return Slot;
 }
