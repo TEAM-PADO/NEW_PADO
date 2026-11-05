@@ -62,6 +62,9 @@
 #include "PADO/AbilitySystem/Targeting/PDSweepTargeting.h"
 #include "PADO/Core/PDCollisionChannels.h"
 #include "TPSCharacterBase.h"
+#include "TPSAnimInstance.h"
+#include "Components/CapsuleComponent.h"
+#include "Settings/PDWeaponClearanceSettings.h"
 #include "PADO/Tests/PDCharacterTestUtils.h"
 #include "PADO/Tests/PDImpactCueTestTypes.h"
 #include "PADO/Tests/PDTestWorldUtils.h"
@@ -1713,6 +1716,149 @@ namespace PDFireActionTests
 	};
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDFireActionWallClearanceTest,
+	"PADO.Item.Weapon.FireAction.WallClearance",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDFireActionWallClearanceTest::RunTest(const FString& Parameters)
+{
+	using namespace PDFireActionTests;
+	// Use known margins for the original regression, restoring the project's tuning
+	// when this test ends. Changing this CDO below must affect independent weapons.
+	UPDWeaponClearanceSettings* Settings = GetMutableDefault<UPDWeaponClearanceSettings>();
+	AddInfo(FString::Printf(TEXT("Shared settings: Project/%s/%s; Radius=%gcm, Margin=%gcm, Hysteresis=%gcm"),
+		*Settings->GetCategoryName().ToString(), *Settings->GetSectionName().ToString(),
+		Settings->WeaponClearanceRadius, Settings->WeaponClearanceMargin, Settings->WeaponClearanceHysteresis));
+	TGuardValue<float> SavedRadius(Settings->WeaponClearanceRadius, 4.0f);
+	TGuardValue<float> SavedMargin(Settings->WeaponClearanceMargin, 8.0f);
+	TGuardValue<float> SavedHysteresis(Settings->WeaponClearanceHysteresis, 8.0f);
+	const auto MakeWeapon = [](UObject* Outer)
+	{
+		UPDItemDefinition* Item = MakeFireItemDefinition(Outer, 30, EPDFireMode::Automatic, 0.1f);
+		Item->Presentation.HeldPose = EPDHeldPose::AssaultRifle;
+		UPDFireActionDefinition* Fire = CastChecked<UPDFireActionDefinition>(Item->UseAction);
+		Fire->ActionTargeting = NewObject<UPDAimLineTraceTargeting>(Fire);
+		UStaticMeshSocket* Muzzle = NewObject<UStaticMeshSocket>(Item->Presentation.StaticMesh);
+		Muzzle->SocketName = TEXT("Muzzle");
+		Muzzle->RelativeLocation = FVector(60.0f, 0.0f, 0.0f);
+		Item->Presentation.StaticMesh->Sockets.Add(Muzzle);
+		return Item;
+	};
+	FFireRig Rig;
+	if (!TestTrue(TEXT("Create a firearm with a 60cm barrel"), Rig.SetUp(MakeWeapon)))
+	{
+		Rig.TearDown();
+		return false;
+	}
+
+	AActor* Wall = Rig.World->SpawnActor<AActor>();
+	UBoxComponent* Box = NewObject<UBoxComponent>(Wall);
+	Wall->SetRootComponent(Box);
+	Box->SetBoxExtent(FVector(1.0f, 200.0f, 200.0f));
+	Box->SetCollisionProfileName(UCollisionProfile::BlockAll_ProfileName);
+	Box->RegisterComponent();
+	Box->SetWorldLocation(Rig.Holder->GetActorLocation() + FVector(50.0f, 0.0f, 0.0f));
+	UPDGA_FireAction* Action = Rig.FindFireAction();
+	if (!TestNotNull(TEXT("Active fire action"), Action))
+	{
+		Rig.TearDown();
+		return false;
+	}
+	UTPSAnimInstance* Anim = NewObject<UTPSAnimInstance>(Rig.Holder->GetMesh());
+	Anim->NativeInitializeAnimation();
+	Anim->CurrentDatabaseTags = { UTPSAnimInstance::GetWeaponBodyDatabaseTag() };
+	// Unaimed rifle locomotion already supplies its arms. Entering/leaving wall carry
+	// must change only the target of the existing interpolated upper-body blend.
+	Rig.Holder->SetAimState(EPDAimState::Idle);
+	Rig.Holder->GetCharacterMovement()->Velocity = FVector(250.0f, 0.0f, 0.0f);
+	for (const bool bNearWall : { false, true, false })
+	{
+		Box->SetWorldLocation(Rig.Holder->GetActorLocation() + FVector(bNearWall ? 50.0f : 250.0f, 0.0f, 0.0f));
+		Anim->NativeUpdateAnimation(static_cast<float>(Frame60));
+		TestEqual(TEXT("Unaimed movement detects wall entry and release"), Anim->bWeaponObstructed, bNearWall);
+		TestEqual(TEXT("Wall carry changes the common upper-body blend target"), Anim->TPSAimWeight, bNearWall ? 1.0f : 0.0f);
+		TestEqual(TEXT("Wall carry never overrides the locomotion arms directly"), Anim->TPSHoldArmsWeight, 0.0f);
+		TestTrue(TEXT("Unaimed movement keeps its requested Idle state"), Rig.Holder->GetAimState() == EPDAimState::Idle);
+	}
+	Rig.Holder->GetCharacterMovement()->Velocity = FVector::ZeroVector;
+	Box->SetWorldLocation(Rig.Holder->GetActorLocation() + FVector(50.0f, 0.0f, 0.0f));
+	for (const EPDAimState State : { EPDAimState::Shouldered, EPDAimState::Aiming })
+	{
+		Rig.Holder->SetAimState(State);
+		// No animation/character tick runs before the first trigger: the shot gate must query now.
+		TestTrue(TEXT("A thin wall blocks the first shot before pose update"),
+			Action->TryFireLocalShot() == EPDFireShotOutcome::Blocked);
+		TestEqual(TEXT("Blocked shots do not consume ammunition"), Rig.Magazine->GetCurrentMagazineAmmo(), 30);
+		TestEqual(TEXT("Blocked shots do not emit the recoil/presentation signal"), Rig.ShotCount, 0);
+		Anim->NativeUpdateAnimation(static_cast<float>(Frame60));
+		TestTrue(TEXT("Animation sees the same wall obstruction"), Anim->bWeaponObstructed);
+		TestTrue(TEXT("Existing carry Idle is selected"), Anim->AimState == EPDAimState::Idle);
+		TestTrue(TEXT("The player's requested aim state is preserved"), Rig.Holder->GetAimState() == State);
+		TestEqual(TEXT("Carry pose covers the upper body even for WeaponBody locomotion"), Anim->TPSAimWeight, 1.0f);
+		TestEqual(TEXT("Carry arms use the common upper-body blend"), Anim->TPSHoldArmsWeight, 0.0f);
+		TestEqual(TEXT("Lowered weapon uses the carry grip"), Anim->SelectLeftHandGrip(), FName(TEXT("LH_Default")));
+	}
+
+	// Turning the mesh to the carry pose cannot make the obstruction disappear.
+	Rig.Weapon->GetItemMesh()->SetWorldRotation(FRotator(0.0f, 90.0f, 0.0f));
+	TestTrue(TEXT("Lowering/turning the gun does not release the wall block"), Rig.HeldItems->IsFireObstructed());
+	const float Edge = Rig.Holder->GetCapsuleComponent()->GetScaledCapsuleRadius() + 60.0f
+		+ Settings->WeaponClearanceMargin + Settings->WeaponClearanceRadius + 4.0f;
+	Box->SetWorldLocation(Rig.Holder->GetActorLocation() + FVector(Edge, 0.0f, 0.0f));
+	TestTrue(TEXT("Small retreat retains the block at the release boundary"), Rig.HeldItems->IsFireObstructed());
+	Box->SetWorldLocation(Rig.Holder->GetActorLocation() + FVector(Edge + 30.0f, 0.0f, 0.0f));
+	TestFalse(TEXT("Enough clearance releases the block"), Rig.HeldItems->IsFireObstructed());
+	Box->SetWorldLocation(Rig.Holder->GetActorLocation() + FVector(Edge, 0.0f, 0.0f));
+	TestFalse(TEXT("Entry threshold differs from release threshold"), Rig.HeldItems->IsFireObstructed());
+	Anim->NativeUpdateAnimation(static_cast<float>(Frame60));
+	TestTrue(TEXT("Aiming returns automatically without replacing input"), Anim->AimState == EPDAimState::Aiming);
+	TestEqual(TEXT("WeaponBody locomotion regains its own arms"), Anim->TPSHoldArmsWeight, 0.0f);
+	TestTrue(TEXT("Normal firing resumes"), Action->TryFireLocalShot() == EPDFireShotOutcome::Fired);
+	TestEqual(TEXT("Only the unblocked shot consumes ammunition"), Rig.Magazine->GetCurrentMagazineAmmo(), 29);
+
+	Box->SetWorldLocation(Rig.Holder->GetActorLocation() + FVector(-50.0f, 0.0f, 0.0f));
+	TestFalse(TEXT("A wall behind the character does not lower the gun"), Rig.HeldItems->IsFireObstructed());
+	Box->SetBoxExtent(FVector(200.0f, 1.0f, 200.0f));
+	Box->SetWorldLocation(Rig.Holder->GetActorLocation() + FVector(0.0f, 50.0f, 0.0f));
+	TestFalse(TEXT("A wall beside the clear barrel path does not lower the gun"), Rig.HeldItems->IsFireObstructed());
+
+	FFireRig LongGun;
+	if (TestTrue(TEXT("Create an independent firearm with a longer barrel"), LongGun.SetUp([&](UObject* Outer)
+	{
+		UPDItemDefinition* Item = MakeWeapon(Outer);
+		Item->Presentation.HeldPose = EPDHeldPose::SniperRifle;
+		Item->Presentation.StaticMesh->Sockets[0]->RelativeLocation.X = 90.0f;
+		return Item;
+	})))
+	{
+		AActor* OtherWall = LongGun.World->SpawnActor<AActor>();
+		UBoxComponent* OtherBox = NewObject<UBoxComponent>(OtherWall);
+		OtherWall->SetRootComponent(OtherBox);
+		OtherBox->SetBoxExtent(FVector(1.0f, 200.0f, 200.0f));
+		OtherBox->SetCollisionProfileName(UCollisionProfile::BlockAll_ProfileName);
+		OtherBox->RegisterComponent();
+		Box->SetBoxExtent(FVector(1.0f, 200.0f, 200.0f));
+		Box->SetWorldLocation(Rig.Holder->GetActorLocation() + FVector(115.0f, 0.0f, 0.0f));
+		OtherBox->SetWorldLocation(LongGun.Holder->GetActorLocation() + FVector(145.0f, 0.0f, 0.0f));
+		Settings->WeaponClearanceRadius = 2.0f;
+		Settings->WeaponClearanceMargin = 0.0f;
+		Settings->WeaponClearanceHysteresis = 2.0f;
+		TestFalse(TEXT("Short gun is clear with the common tight margins"), Rig.HeldItems->IsFireObstructed());
+		TestFalse(TEXT("Long gun is clear with the same common margins"), LongGun.HeldItems->IsFireObstructed());
+		Settings->WeaponClearanceMargin = 40.0f;
+		TestTrue(TEXT("One settings edit immediately blocks the already-held short gun"), Rig.HeldItems->IsFireObstructed());
+		TestTrue(TEXT("The same settings edit also blocks the independent long gun"), LongGun.HeldItems->IsFireObstructed());
+		Settings->WeaponClearanceMargin = 0.0f;
+		TestFalse(TEXT("Lowering the common margin releases the short gun"), Rig.HeldItems->IsFireObstructed());
+		TestFalse(TEXT("Lowering the common margin also releases the long gun"), LongGun.HeldItems->IsFireObstructed());
+		OtherBox->SetWorldLocation(LongGun.Holder->GetActorLocation() + FVector(115.0f, 0.0f, 0.0f));
+		TestTrue(TEXT("Longer weapon geometry still needs more space with identical settings"), LongGun.HeldItems->IsFireObstructed());
+	}
+	LongGun.TearDown();
+	Rig.TearDown();
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FPDFireActionScheduleTest,
 	"PADO.Item.Weapon.FireAction.Schedule",
@@ -1914,6 +2060,18 @@ bool FPDFireActionShotGateTest::RunTest(const FString& Parameters)
 		AdvanceFrames(Rig.World, Frame60, 60);
 		TestEqual(TEXT("탄약만큼만 쏜다."), Rig.ShotCount, 3);
 		TestEqual(TEXT("탄창이 비었다."), Rig.Magazine->GetCurrentMagazineAmmo(), 0);
+		UPDGA_FireAction* Fire = Rig.FindFireAction();
+		if (TestNotNull(TEXT("활성 Fire Action이 있다."), Fire))
+		{
+			TestTrue(TEXT("빈 탄창 실패를 구분한다."), Fire->TryFireLocalShot() == EPDFireShotOutcome::EmptyMagazine);
+			Rig.Magazine->MarkReloadRequested();
+			TestTrue(TEXT("재장전 요청 중에는 빈 총 연출을 내지 않는다."), Fire->TryFireLocalShot() == EPDFireShotOutcome::Exhausted);
+			Rig.Magazine->ClearReloadRequest();
+			Rig.Holder->SetAimState(EPDAimState::Idle);
+			TestTrue(TEXT("견착하지 않았으면 빈 탄창보다 상태 막힘이 우선이다."), Fire->TryFireLocalShot() == EPDFireShotOutcome::Blocked);
+			Rig.Holder->SetAimState(EPDAimState::Shouldered);
+			TestEqual(TEXT("빈 총 시도는 발사 신호를 내지 않는다."), Rig.ShotCount, 3);
+		}
 
 		// 탄약 소진은 방아쇠 입력을 끝낸다. 재장전 뒤 누르고 있던 채로 이어 쏘지 않는다.
 		// 서버의 재장전이다. 인터페이스 경로(Execute_TryStartReload)는 Actor가

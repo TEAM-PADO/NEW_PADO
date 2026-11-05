@@ -5,6 +5,7 @@
 #include "PDFireActionDefinition.generated.h"
 
 struct FHitResult;
+class USoundBase;
 
 /** 방아쇠 입력을 발사로 해석하는 방식이다. */
 UENUM(BlueprintType)
@@ -41,6 +42,10 @@ class PADO_API UPDFireActionDefinition : public UPDAbilityDefinition
 	GENERATED_BODY()
 
 public:
+	/** 빈 탄창으로 발사를 시도할 때 조종하는 플레이어에게 한 번 재생한다. 비우면 무음이다. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Fire|Audio", meta = (DisplayName = "빈 총 사운드 (Empty Fire Sound)"))
+	TObjectPtr<USoundBase> EmptyFireSound;
+
 	/** 발 간격이 0이면 발사 일정이 한자리에서 끝없이 쏜다. 그 아래를 막는 값이다. */
 	static constexpr float MinimumShotInterval = 0.001f;
 

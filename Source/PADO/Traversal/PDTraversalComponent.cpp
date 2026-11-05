@@ -1,10 +1,12 @@
 #include "Traversal/PDTraversalComponent.h"
 #include "Traversal/PDTraversalDefinition.h"
+#include "Traversal/PDTraversalWindow.h"
 #include "Traversal/PDGA_Traversal.h"
 #include "AbilitySystemComponent.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
 #include "Components/CapsuleComponent.h"
+#include "EngineUtils.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/GameStateBase.h"
@@ -16,6 +18,124 @@
 #include "TimerManager.h"
 
 DEFINE_LOG_CATEGORY(LogPDTraversal);
+
+namespace PDTraversalGeometry
+{
+bool IsValidProfile(const UPDTraversalDefinition* Profile)
+{
+    return Profile && FMath::IsFinite(Profile->Reach) && Profile->Reach > 0
+        && FMath::IsFinite(Profile->ProbeRadius) && Profile->ProbeRadius > 0
+        && FMath::IsFinite(Profile->MinHeight) && Profile->MinHeight > 0
+        && FMath::IsFinite(Profile->MaxHeight) && Profile->MaxHeight >= Profile->MinHeight
+        && FMath::IsFinite(Profile->MaxDepth) && Profile->MaxDepth > 0
+        && FMath::IsFinite(Profile->MaxDrop) && Profile->MaxDrop > 0
+        && FMath::IsFinite(Profile->Clearance) && Profile->Clearance >= 0;
+}
+
+bool IsStationaryObstacle(const UPrimitiveComponent* Component)
+{
+    return IsValid(Component) && !Component->IsSimulatingPhysics() && Component->GetComponentVelocity().IsNearlyZero();
+}
+
+// Both detected and authored ledges use the same entry, crossing and standing-exit checks.
+bool CheckClearance(UWorld* World, const ACharacter* Character, const UPDTraversalDefinition* Profile,
+    const FVector& Feet, float Radius, float HalfHeight, float ClearanceHalfHeight,
+    FPDTraversalState& Candidate, const TCHAR*& Failure)
+{
+    auto Reject = [&](const TCHAR* Reason) { Failure = Reason; return false; };
+    const UCharacterMovementComponent* Movement = Character->GetCharacterMovement();
+    const UCapsuleComponent* Capsule = Character->GetCapsuleComponent();
+    const FVector Forward = -Candidate.FrontNormal;
+    const bool bFolded = ClearanceHalfHeight < HalfHeight;
+    const FCollisionShape Shape = FCollisionShape::MakeCapsule(Radius, HalfHeight);
+    const FCollisionShape ClearanceShape = FCollisionShape::MakeCapsule(Radius, ClearanceHalfHeight);
+    FCollisionQueryParams Query(SCENE_QUERY_STAT(PDTraversalClearance), false, Character);
+    const FCollisionResponseParams Responses(Capsule->GetCollisionResponseToChannels());
+    FCollisionQueryParams RuntimeQuery = Query;
+    if (bFolded)
+    {
+        RuntimeQuery.AddIgnoredComponent(Candidate.Obstacle.Get());
+        for (const auto& Frame : Candidate.WindowFrameComponents) RuntimeQuery.AddIgnoredComponent(Frame.Get());
+    }
+    const FVector FrontRoom = Candidate.FrontLedge - Forward * (Radius + Profile->Clearance)
+        + FVector(0,0,ClearanceHalfHeight + Profile->Clearance);
+    FHitResult RoomHit;
+    auto HasEntryRoom = [&](float CheckHalfHeight, const FCollisionQueryParams& EntryQuery)
+    {
+        const FCollisionShape EntryShape = FCollisionShape::MakeCapsule(Radius, CheckHalfHeight);
+        const FVector EntryStart = Feet + FVector(0,0,CheckHalfHeight);
+        const FVector EntryEnd = Candidate.FrontLedge - Forward * (Radius + Profile->Clearance)
+            + FVector(0,0,CheckHalfHeight + Profile->Clearance);
+        const FVector RaisedStart(EntryStart.X, EntryStart.Y, EntryEnd.Z);
+        return !World->SweepSingleByChannel(RoomHit, EntryStart, RaisedStart, FQuat::Identity,
+            Capsule->GetCollisionObjectType(), EntryShape, EntryQuery, Responses)
+            && !World->SweepSingleByChannel(RoomHit, RaisedStart, EntryEnd, FQuat::Identity,
+                Capsule->GetCollisionObjectType(), EntryShape, EntryQuery, Responses);
+    };
+    if (!HasEntryRoom(ClearanceHalfHeight, Query) || (bFolded && !HasEntryRoom(HalfHeight, RuntimeQuery)))
+        return Reject(TEXT("front-room"));
+
+    Candidate.bHasBackFloor = false;
+    if (Candidate.bHasBackLedge)
+    {
+        const FVector BackRoom = Candidate.BackLedge + Forward * (Radius + Profile->Clearance)
+            + FVector(0,0,ClearanceHalfHeight + Profile->Clearance);
+        bool bCrossingClear = !World->SweepSingleByChannel(RoomHit, FrontRoom, BackRoom, FQuat::Identity,
+            Capsule->GetCollisionObjectType(), ClearanceShape, Query, Responses);
+        if (bCrossingClear && bFolded)
+        {
+            const FVector StandingOffset(0,0,HalfHeight - ClearanceHalfHeight);
+            bCrossingClear = !World->SweepSingleByChannel(RoomHit, FrontRoom + StandingOffset, BackRoom + StandingOffset,
+                FQuat::Identity, Capsule->GetCollisionObjectType(), Shape, RuntimeQuery, Responses);
+        }
+        if (bCrossingClear)
+        {
+            FVector FloorStart = BackRoom;
+            if (Candidate.Window && Candidate.Window->bOverrideLanding)
+            {
+                FloorStart = Candidate.Window->GetLandingTarget(Forward);
+                FloorStart.Z += Profile->ProbeRadius * 2;
+            }
+            FHitResult Floor;
+            if (World->LineTraceSingleByChannel(Floor, FloorStart,
+                FloorStart - FVector(0,0,ClearanceHalfHeight + Profile->MaxDrop), Profile->TraceChannel, Query)
+                && Movement->IsWalkable(Floor) && FMath::Abs(Floor.ImpactPoint.Z - Candidate.BackLedge.Z) <= Profile->MaxDrop)
+            {
+                const FVector FloorCenter = Floor.ImpactPoint + FVector(0,0,HalfHeight + Profile->Clearance);
+                if (!World->OverlapBlockingTestByChannel(FloorCenter, FQuat::Identity,
+                    Capsule->GetCollisionObjectType(), Shape, Query, Responses)
+                    && (!Candidate.bExplicitWindow || UPDTraversalComponent::HasWindowLandingRoom(
+                        Character, Profile, Candidate, Floor.ImpactPoint, Radius, HalfHeight)))
+                {
+                    Candidate.bHasBackFloor = true;
+                    Candidate.BackFloor = Floor.ImpactPoint;
+                    Candidate.BackHeight = FMath::Abs(Candidate.BackLedge.Z - Candidate.BackFloor.Z);
+                }
+            }
+        }
+        else
+        {
+            Candidate.bHasBackLedge = false;
+            Candidate.Depth = FMath::Max(0.f, float(FVector::Dist2D(Candidate.FrontLedge, RoomHit.ImpactPoint)));
+        }
+    }
+
+    const FVector TopRoom = Candidate.FrontLedge + Forward * (Radius + Profile->Clearance)
+        + FVector(0,0,ClearanceHalfHeight + Profile->Clearance);
+    if (World->OverlapBlockingTestByChannel(TopRoom, FQuat::Identity,
+        Capsule->GetCollisionObjectType(), ClearanceShape, Query, Responses)) return Reject(TEXT("top-room"));
+    if (bFolded)
+    {
+        if (!Candidate.bHasBackLedge || !Candidate.bHasBackFloor) return Reject(TEXT("folded-exit"));
+        if (World->OverlapBlockingTestByChannel(TopRoom + FVector(0,0,HalfHeight - ClearanceHalfHeight), FQuat::Identity,
+            Capsule->GetCollisionObjectType(), Shape, RuntimeQuery, Responses)) return Reject(TEXT("top-room"));
+    }
+    if (Candidate.bExplicitWindow && (!Candidate.bHasBackLedge || !Candidate.bHasBackFloor))
+        return Reject(TEXT("window-exit"));
+    Candidate.bUsesFoldedClearance = bFolded;
+    return true;
+}
+}
 
 UPDTraversalComponent::UPDTraversalComponent()
 {
@@ -106,6 +226,82 @@ bool UPDTraversalComponent::CanStandForTraversal() const
         FCollisionResponseParams(Capsule->GetCollisionResponseToChannels()));
 }
 
+bool UPDTraversalComponent::HasWindowLandingRoom(const ACharacter* Character, const UPDTraversalDefinition* Profile,
+    const FPDTraversalState& Plan, const FVector& Landing, float Radius, float HalfHeight)
+{
+    if (!IsValid(Plan.Window)) return false;
+    const UCapsuleComponent* Capsule = Character->GetCapsuleComponent();
+    FCollisionQueryParams Query(SCENE_QUERY_STAT(PDTraversalWindowExit), false, Character);
+    Query.AddIgnoredComponent(Plan.Obstacle.Get());
+    for (const auto& Frame : Plan.WindowFrameComponents) Query.AddIgnoredComponent(Frame.Get());
+    const FVector ExitCenter = Plan.BackLedge - Plan.FrontNormal * (Radius + Profile->Clearance)
+        + FVector(0,0,HalfHeight + Profile->Clearance);
+    const FVector LandingCenter = Landing + FVector(0,0,HalfHeight + Profile->Clearance);
+    FHitResult Hit;
+    return !Plan.Window->GetWorld()->SweepSingleByChannel(Hit, ExitCenter, LandingCenter, FQuat::Identity,
+        Capsule->GetCollisionObjectType(), FCollisionShape::MakeCapsule(Radius, HalfHeight), Query,
+        FCollisionResponseParams(Capsule->GetCollisionResponseToChannels()));
+}
+
+bool UPDTraversalComponent::BuildWindowPlan(const APDTraversalWindow* Window, const ACharacter* Character,
+    const UPDTraversalDefinition* Profile, const FVector& Feet, const FVector& Direction,
+    float Radius, float HalfHeight, FPDTraversalState& Plan, const TCHAR*& Failure)
+{
+    using namespace PDTraversalGeometry;
+    auto Reject = [&](const TCHAR* Reason) { Failure = Reason; return false; };
+    if (!IsValid(Window) || !Character || !IsValidProfile(Profile) || !Window->HasValidOpening()
+        || !Window->GetWorld() || !Character->GetCapsuleComponent() || !Character->GetCharacterMovement()
+        || Feet.ContainsNaN() || Direction.ContainsNaN()
+        || !FMath::IsFinite(Radius) || !FMath::IsFinite(HalfHeight) || Radius <= 0 || HalfHeight < Radius)
+        return Reject(TEXT("window-profile"));
+    FPDTraversalState Candidate;
+    Candidate.Sequence = Plan.Sequence;
+    Candidate.Window = const_cast<APDTraversalWindow*>(Window);
+    Candidate.bExplicitWindow = true;
+    if (!Window->GetLedges(Feet, Direction, Radius, Profile->Clearance, Profile->Reach,
+        Candidate.FrontLedge, Candidate.BackLedge)) return Reject(TEXT("window-entry"));
+    const FVector Forward = (Candidate.BackLedge - Candidate.FrontLedge).GetSafeNormal();
+    Candidate.FrontNormal = -Forward;
+    Candidate.Height = float(Candidate.FrontLedge.Z - Feet.Z);
+    Candidate.Depth = float(FVector::Dist2D(Candidate.FrontLedge, Candidate.BackLedge));
+    if (Candidate.Height < Profile->MinHeight || Candidate.Height > Profile->MaxHeight) return Reject(TEXT("height"));
+    if (Candidate.Depth > Profile->MaxDepth) return Reject(TEXT("window-depth"));
+    Candidate.Obstacle = Window->GetSpecifiedObstacle();
+    if (!Candidate.Obstacle)
+    {
+        FHitResult Sill;
+        FCollisionQueryParams Query(SCENE_QUERY_STAT(PDTraversalWindowSill), false, Character);
+        const FVector Inset(0,0,Profile->ProbeRadius);
+        if (Window->GetWorld()->LineTraceSingleByChannel(Sill,
+            Candidate.FrontLedge - Forward * (Radius + Profile->Clearance) - Inset,
+            Candidate.BackLedge + Forward * (Radius + Profile->Clearance) - Inset, Profile->TraceChannel, Query)
+            && !Sill.bStartPenetrating) Candidate.Obstacle = Sill.GetComponent();
+    }
+    if (!IsStationaryObstacle(Candidate.Obstacle.Get())) return Reject(TEXT("window-obstacle"));
+    Window->GetAdditionalFrameComponents(Candidate.WindowFrameComponents);
+    Candidate.WindowFrameComponents.Remove(Candidate.Obstacle);
+    for (const auto& Frame : Candidate.WindowFrameComponents)
+        if (!IsStationaryObstacle(Frame.Get())) return Reject(TEXT("window-obstacle"));
+    Candidate.bHasBackLedge = true;
+    const float CrouchedHalfHeight = Character->GetCharacterMovement()->GetCrouchedHalfHeight()
+        * Character->GetCapsuleComponent()->GetShapeScale();
+    const float FoldedHalfHeight = FMath::IsFinite(CrouchedHalfHeight)
+        ? FMath::Clamp(CrouchedHalfHeight, Radius, HalfHeight) : HalfHeight;
+    const double OpeningHeight = Window->OpeningSize.Z * Window->GetActorScale3D().Z;
+    for (const float CheckHeight : {HalfHeight, FoldedHalfHeight})
+    {
+        if (OpeningHeight < CheckHeight * 2 + Profile->Clearance * 2)
+        { Failure = TEXT("window-opening"); continue; }
+        FPDTraversalState Checked = Candidate;
+        if (CheckClearance(Window->GetWorld(), Character, Profile, Feet, Radius, HalfHeight, CheckHeight, Checked, Failure))
+        {
+            Plan = MoveTemp(Checked);
+            return true;
+        }
+    }
+    return false;
+}
+
 bool UPDTraversalComponent::BuildPlan(const FVector& RequestedDirection, FPDTraversalState& Plan) const
 {
     auto Refuse = [&](const TCHAR* Reason)
@@ -120,8 +316,7 @@ bool UPDTraversalComponent::BuildPlan(const FVector& RequestedDirection, FPDTrav
     const UCapsuleComponent* Capsule = Character->GetCapsuleComponent();
     if (!Movement || !Capsule || (!Movement->IsMovingOnGround() && !Movement->IsFalling())) return Refuse(TEXT("movement"));
     if (BoundASC.IsValid() && BoundASC->HasMatchingGameplayTag(TAG_PD_State_HandsBlocked)) return Refuse(TEXT("hands"));
-    if (RequestedDirection.ContainsNaN() || !FMath::IsFinite(Definition->Reach) || Definition->Reach <= 0.f
-        || Definition->MinHeight <= 0.f || Definition->MaxHeight < Definition->MinHeight || Definition->MaxDepth <= 0.f) return Refuse(TEXT("profile"));
+    if (RequestedDirection.ContainsNaN() || !PDTraversalGeometry::IsValidProfile(Definition)) return Refuse(TEXT("profile"));
     const FVector Direction = FVector(RequestedDirection.X, RequestedDirection.Y, 0).GetSafeNormal();
     if (Direction.IsNearlyZero() || FVector::DotProduct(Direction, Character->GetActorForwardVector().GetSafeNormal2D()) < 0.5f) return Refuse(TEXT("direction"));
     FVector Center;
@@ -129,61 +324,126 @@ bool UPDTraversalComponent::BuildPlan(const FVector& RequestedDirection, FPDTrav
     if (!GetExecutionCapsule(Center, Radius, HalfHeight) || !CanStandForTraversal()) return Refuse(TEXT("standing-room"));
     const FVector Feet = Center - FVector(0,0,HalfHeight);
     FCollisionQueryParams Query(SCENE_QUERY_STAT(PDTraversalProbe), false, Character);
-    FHitResult Face;
-    // Probe above the step-up band. Ordinary stairs still use CMC rather than parkour.
-    const FVector Start = Feet + FVector(0,0,Definition->MinHeight);
-    if (!GetWorld()->SweepSingleByChannel(Face, Start, Start + Direction * Definition->Reach, FQuat::Identity,
-        Definition->TraceChannel, FCollisionShape::MakeSphere(Definition->ProbeRadius), Query)
-        || Face.bStartPenetrating || !Face.GetComponent() || Face.GetComponent()->Mobility != EComponentMobility::Static
-        || Face.GetComponent()->IsSimulatingPhysics() || Face.ImpactNormal.Z > 0.3f) return Refuse(TEXT("face"));
-    const FVector Forward = -Face.ImpactNormal.GetSafeNormal2D();
-    if (FVector::DotProduct(Forward, Direction) < 0.5f) return Refuse(TEXT("approach"));
-    FHitResult Top;
-    const FVector TopXY = Face.ImpactPoint + Forward * (Definition->ProbeRadius + 1.f);
-    if (!GetWorld()->LineTraceSingleByChannel(Top, FVector(TopXY.X,TopXY.Y,Feet.Z + Definition->MaxHeight + 2.f),
-        FVector(TopXY.X,TopXY.Y,Feet.Z + Definition->MinHeight - 1.f), Definition->TraceChannel, Query)
-        || Top.GetComponent() != Face.GetComponent() || Top.ImpactNormal.Z < Movement->GetWalkableFloorZ()) return Refuse(TEXT("top"));
-    const int32 Sequence = Plan.Sequence;
-    Plan = {}; Plan.Sequence = Sequence; Plan.Obstacle = Face.GetComponent(); Plan.FrontNormal = -Forward;
-    Plan.FrontLedge = FVector(Face.ImpactPoint.X,Face.ImpactPoint.Y,Top.ImpactPoint.Z);
-    Plan.Height = Plan.FrontLedge.Z - Feet.Z;
-    if (Plan.Height < Definition->MinHeight || Plan.Height > Definition->MaxHeight) return Refuse(TEXT("height"));
-    const FCollisionShape Shape = FCollisionShape::MakeCapsule(Radius, HalfHeight);
-    const FVector FrontRoom = Plan.FrontLedge - Forward * (Radius + Definition->Clearance)
-        + FVector(0,0,HalfHeight + Definition->Clearance);
-    FHitResult RoomHit;
-    if (GetWorld()->SweepSingleByChannel(RoomHit, Center, FrontRoom, FQuat::Identity, Capsule->GetCollisionObjectType(), Shape, Query)) return Refuse(TEXT("front-room"));
-    // A reverse ray finds the far wall of the same static component. Wide platforms are mantle-only.
-    FHitResult Back;
-    const FVector ReverseEnd = Plan.FrontLedge + Forward * (Definition->ProbeRadius + 1.f) - FVector(0,0,2.f);
-    const FVector ReverseStart = ReverseEnd + Forward * Definition->MaxDepth;
-    Plan.Depth = Definition->MaxDepth;
-    if (GetWorld()->LineTraceSingleByChannel(Back, ReverseStart, ReverseEnd, Definition->TraceChannel, Query)
-        && !Back.bStartPenetrating && Back.GetComponent() == Plan.Obstacle)
+    const FCollisionShape ProbeShape = FCollisionShape::MakeSphere(Definition->ProbeRadius);
+    const float CrouchedHalfHeight = Movement->GetCrouchedHalfHeight() * Capsule->GetShapeScale();
+    const float FoldedHalfHeight = FMath::IsFinite(CrouchedHalfHeight) ? FMath::Clamp(CrouchedHalfHeight, Radius, HalfHeight) : HalfHeight;
+    const float SurfaceInset = FMath::Min(1.f, Definition->ProbeRadius * 0.125f);
+    const double MaxLedgeDistance = double(Definition->Reach) + Definition->ProbeRadius;
+    const TCHAR* LastFailure = TEXT("face");
+    const APDTraversalWindow* NearestWindow = nullptr;
+    double NearestDistance = TNumericLimits<double>::Max();
+    for (TActorIterator<APDTraversalWindow> It(GetWorld()); It; ++It)
     {
-        Plan.BackLedge = FVector(Back.ImpactPoint.X,Back.ImpactPoint.Y,Plan.FrontLedge.Z);
-        Plan.Depth = FVector::Dist2D(Plan.FrontLedge,Plan.BackLedge);
-        const FVector BackRoom = Plan.BackLedge + Forward * (Radius + Definition->Clearance)
-            + FVector(0,0,HalfHeight + Definition->Clearance);
-        if (!GetWorld()->SweepSingleByChannel(RoomHit, FrontRoom, BackRoom, FQuat::Identity, Capsule->GetCollisionObjectType(), Shape, Query))
+        FVector Front, Back;
+        // Match the region before checking one-way permission, so automatic detection
+        // cannot bypass an authored window's blocked direction or blocked exit.
+        if (!It->GetLedges(Feet, Direction, Radius, Definition->Clearance, Definition->Reach, Front, Back, false)) continue;
+        if (Front.Z - Feet.Z < Definition->MinHeight || Front.Z - Feet.Z > Definition->MaxHeight) continue;
+        const double Distance = FVector::DistSquared2D(Feet, Front);
+        if (!NearestWindow || Distance < NearestDistance
+            || (Distance == NearestDistance && It->GetPathName() < NearestWindow->GetPathName()))
+        { NearestWindow = *It; NearestDistance = Distance; }
+    }
+    if (NearestWindow)
+    {
+        if (!BuildWindowPlan(NearestWindow, Character, Definition, Feet, Direction, Radius, HalfHeight, Plan, LastFailure))
+            return Refuse(LastFailure);
+        if (!SelectMontage(Plan)) return Refuse(TEXT("selection"));
+        if (Plan.Action != EPDTraversalAction::Vault && Plan.Action != EPDTraversalAction::Hurdle)
+            return Refuse(TEXT("window-action"));
+        return true;
+    }
+    auto RejectCandidate = [&](const TCHAR* Reason) { LastFailure = Reason; return false; };
+    auto TryGeometry = [&](const FHitResult& Face, const FHitResult& Top, float ClearanceHalfHeight)
+    {
+        if (Top.bStartPenetrating || Top.GetComponent() != Face.GetComponent() || Top.Item != Face.Item || !Movement->IsWalkable(Top))
+            return RejectCandidate(TEXT("top"));
+        const float Height = float(Top.ImpactPoint.Z - Feet.Z);
+        if (Height < Definition->MinHeight || Height > Definition->MaxHeight) return RejectCandidate(TEXT("height"));
+
+        // Resolve the front edge at the accepted surface height. A car's lower door
+        // panel and its walkable roof do not share the same horizontal edge.
+        FHitResult Front;
+        const FVector FrontStart(Center.X, Center.Y, Top.ImpactPoint.Z - SurfaceInset);
+        const FVector InsideTop = Top.ImpactPoint - Face.ImpactNormal.GetSafeNormal2D() * SurfaceInset;
+        const FVector FrontEnd(InsideTop.X, InsideTop.Y, FrontStart.Z);
+        if (!GetWorld()->LineTraceSingleByChannel(Front, FrontStart, FrontEnd, Definition->TraceChannel, Query)
+            || Front.bStartPenetrating || Front.GetComponent() != Face.GetComponent() || Front.Item != Face.Item)
+            return RejectCandidate(TEXT("front-edge"));
+        const FVector Forward = -Front.ImpactNormal.GetSafeNormal2D();
+        if (Forward.IsNearlyZero() || FVector::DotProduct(Forward, Direction) < 0.5f) return RejectCandidate(TEXT("approach"));
+
+        FPDTraversalState Candidate;
+        Candidate.Sequence = Plan.Sequence; Candidate.Obstacle = Face.GetComponent(); Candidate.FrontNormal = -Forward;
+        Candidate.FrontLedge = FVector(Front.ImpactPoint.X, Front.ImpactPoint.Y, Top.ImpactPoint.Z);
+        Candidate.Height = Height;
+        if (FVector::Dist2D(Feet, Candidate.FrontLedge) > MaxLedgeDistance) return RejectCandidate(TEXT("reach"));
+        // Trace through both faces of this component, including a thin fence. Other
+        // geometry is still checked along the crossing and at the standing exit.
+        FHitResult Back;
+        const FVector ReverseStart = Candidate.FrontLedge + Forward * Definition->MaxDepth - FVector(0,0,SurfaceInset);
+        const FVector ReverseEnd = Candidate.FrontLedge - Forward * SurfaceInset - FVector(0,0,SurfaceInset);
+        Candidate.Depth = Definition->MaxDepth;
+        if (Candidate.Obstacle->LineTraceComponent(Back, ReverseStart, ReverseEnd, Query)
+            && !Back.bStartPenetrating && Back.Item == Face.Item
+            && FVector::DotProduct(Back.ImpactNormal.GetSafeNormal2D(), Forward) >= 0.5f)
         {
-            Plan.bHasBackLedge = true;
-            FHitResult Floor;
-            if (GetWorld()->LineTraceSingleByChannel(Floor, BackRoom, BackRoom - FVector(0,0,HalfHeight + Definition->MaxDrop), Definition->TraceChannel, Query)
-                && Floor.ImpactNormal.Z >= Movement->GetWalkableFloorZ())
+            Candidate.BackLedge = FVector(Back.ImpactPoint.X, Back.ImpactPoint.Y, Candidate.FrontLedge.Z);
+            Candidate.Depth = FVector::Dist2D(Candidate.FrontLedge, Candidate.BackLedge);
+            Candidate.bHasBackLedge = true;
+        }
+        if (!PDTraversalGeometry::CheckClearance(GetWorld(), Character, Definition, Feet, Radius, HalfHeight,
+            ClearanceHalfHeight, Candidate, LastFailure)) return false;
+        Plan = MoveTemp(Candidate);
+        return true;
+    };
+
+    // Bound work per jump even if an authored profile has very large search limits.
+    auto ProbeSteps = [](float Span, float Spacing)
+    { return FMath::Max(1, FMath::CeilToInt(FMath::Min(Span / Spacing, 32.f))); };
+    const int32 HeightSteps = ProbeSteps(Definition->MaxHeight - Definition->MinHeight, Definition->ProbeRadius * 2.f);
+    for (int32 HeightIndex = 0; HeightIndex <= HeightSteps; ++HeightIndex)
+    {
+        // A blocked low plinth must not hide the fence or ledge above it. Ordinary
+        // steps below MinHeight continue to use CharacterMovement's step-up.
+        const float ProbeHeight = FMath::Lerp(Definition->MinHeight, Definition->MaxHeight, float(HeightIndex) / HeightSteps);
+        const FVector Start = Feet + FVector(0,0,ProbeHeight);
+        FHitResult Face;
+        if (!GetWorld()->SweepSingleByChannel(Face, Start, Start + Direction * Definition->Reach, FQuat::Identity,
+            Definition->TraceChannel, ProbeShape, Query) || Face.bStartPenetrating || !Face.GetComponent()
+            || !PDTraversalGeometry::IsStationaryObstacle(Face.GetComponent())) continue;
+        const FVector Forward = -Face.ImpactNormal.GetSafeNormal2D();
+        if (Forward.IsNearlyZero() || FVector::DotProduct(Forward, Direction) < 0.5f) { LastFailure = TEXT("approach"); continue; }
+        const float MaxOffset = float(FMath::Min(double(Definition->MaxDepth), MaxLedgeDistance - FVector::Dist2D(Feet, Face.ImpactPoint)));
+        if (MaxOffset < SurfaceInset) continue;
+        const int32 TopSteps = ProbeSteps(MaxOffset - SurfaceInset, Definition->ProbeRadius);
+        for (int32 TopIndex = 0; TopIndex <= TopSteps; ++TopIndex)
+        {
+            const float Offset = FMath::Lerp(SurfaceInset, MaxOffset, float(TopIndex) / TopSteps);
+            const FVector TopSample = Face.ImpactPoint + Forward * Offset;
+            FHitResult Top;
+            // Begin above this face sample, inside a possible window opening.
+            // Starting every ray at MaxHeight instead hits the window's lintel.
+            const double TopStartZ = Feet.Z + FMath::Min(Definition->MaxHeight, ProbeHeight + Definition->ProbeRadius)
+                + Definition->ProbeRadius + SurfaceInset;
+            if (!GetWorld()->SweepSingleByChannel(Top,
+                FVector(TopSample.X, TopSample.Y, TopStartZ),
+                FVector(TopSample.X, TopSample.Y, Feet.Z + Definition->MinHeight - Definition->ProbeRadius),
+                FQuat::Identity, Definition->TraceChannel, ProbeShape, Query)) { LastFailure = TEXT("top"); continue; }
+            if (TryGeometry(Face, Top, HalfHeight)
+                || (FoldedHalfHeight < HalfHeight && TryGeometry(Face, Top, FoldedHalfHeight)))
             {
-                const FVector FloorCenter = Floor.ImpactPoint + FVector(0,0,HalfHeight + Definition->Clearance);
-                if (!GetWorld()->OverlapBlockingTestByChannel(FloorCenter, FQuat::Identity, Capsule->GetCollisionObjectType(), Shape, Query))
-                { Plan.bHasBackFloor = true; Plan.BackFloor = Floor.ImpactPoint; Plan.BackHeight = FMath::Abs(Plan.BackLedge.Z - Plan.BackFloor.Z); }
+                // Only evaluate PoseSearch for the accepted geometry, once per plan.
+                if (!SelectMontage(Plan)) return Refuse(TEXT("selection"));
+                // Vault/Hurdle fold the body through an opening. Mantle remains
+                // standing and must pass the full-height clearance checks.
+                if (Plan.bUsesFoldedClearance && Plan.Action != EPDTraversalAction::Vault && Plan.Action != EPDTraversalAction::Hurdle)
+                    return Refuse(TEXT("folded-action"));
+                return true;
             }
         }
-        else Plan.Depth = FMath::Max(0.f, FVector::Dist2D(Plan.FrontLedge,RoomHit.ImpactPoint));
     }
-    // A mantle also requires capsule room on the near side of the top, even without a far edge.
-    const FVector MantleRoom = Plan.FrontLedge + Forward * (Radius + Definition->Clearance) + FVector(0,0,HalfHeight + Definition->Clearance);
-    if (GetWorld()->OverlapBlockingTestByChannel(MantleRoom, FQuat::Identity, Capsule->GetCollisionObjectType(), Shape, Query)) return Refuse(TEXT("top-room"));
-    if (!SelectMontage(Plan)) return Refuse(TEXT("selection"));
-    return true;
+    return Refuse(LastFailure);
 }
 
 bool UPDTraversalComponent::TryTraversalOrConsumeJump()
@@ -207,7 +467,11 @@ void UPDTraversalComponent::ReleaseJump() { bJumpHeld = false; bJumpConsumed = f
 
 bool UPDTraversalComponent::BeginAbility(UPDGA_Traversal* Ability, const FPDTraversalState& Plan, bool bAuthority)
 {
-    if (!Ability || !Body.IsValid() || !Body->IsAlive() || Plan.Sequence <= 0 || !Plan.Montage || LocalState.bActive) return false;
+    if (!Ability || !Body.IsValid() || !Body->IsAlive() || Plan.Sequence <= 0 || !Plan.Montage || LocalState.bActive
+        || !PDTraversalGeometry::IsStationaryObstacle(Plan.Obstacle.Get())) return false;
+    if (Plan.bExplicitWindow && (!IsValid(Plan.Window) || !Plan.Window->bEnabled)) return false;
+    for (const auto& Frame : Plan.WindowFrameComponents)
+        if (!PDTraversalGeometry::IsStationaryObstacle(Frame.Get())) return false;
     if (bAuthority && Plan.Sequence <= ReplicatedState.Sequence)
     { UE_LOG(LogPDTraversal, Verbose, TEXT("Stale request seq=%d last=%d"), Plan.Sequence, ReplicatedState.Sequence); return false; }
     // The owner's prediction and the server both recheck the standing capsule before
@@ -262,6 +526,19 @@ void UPDTraversalComponent::ApplyLocalState(const FPDTraversalState& State)
 {
     APDCharacterBase* Character = Body.Get(); if (!Character || !Character->IsAlive()) return;
     if (LocalState.bActive && LocalState.Sequence != State.Sequence) CleanupLocalState(true);
+    if (!LocalState.bActive || LocalState.Obstacle != State.Obstacle)
+        ActiveObstacleTransform = State.Obstacle ? State.Obstacle->GetComponentTransform() : FTransform::Identity;
+    if (!LocalState.bActive || LocalState.Window != State.Window)
+        ActiveWindowTransform = State.Window ? State.Window->GetActorTransform() : FTransform::Identity;
+    const bool bWindowFramesChanged = !LocalState.bActive || LocalState.Obstacle != State.Obstacle
+        || LocalState.WindowFrameComponents != State.WindowFrameComponents;
+    if (bWindowFramesChanged)
+    {
+        for (const auto& Frame : IgnoredWindowFrames)
+            if (Frame.IsValid()) Character->GetCapsuleComponent()->IgnoreComponentWhenMoving(Frame.Get(), false);
+        IgnoredWindowFrames.Reset();
+        ActiveWindowFrameTransforms.Reset();
+    }
     if (!LocalState.bActive)
     {
         PreviousMovementMode = Character->GetCharacterMovement()->MovementMode;
@@ -290,6 +567,18 @@ void UPDTraversalComponent::ApplyLocalState(const FPDTraversalState& State)
         Character->GetCapsuleComponent()->IgnoreComponentWhenMoving(State.Obstacle, true);
         IgnoredObstacle = State.Obstacle; bIgnoredObstacleByUs = true;
     }
+    // The old primary can become an extra frame (and vice versa) after server correction.
+    // Remove old exclusions first, then assign the new primary and extra-frame ownership.
+    if (bWindowFramesChanged)
+        for (UPrimitiveComponent* Frame : State.WindowFrameComponents)
+        {
+            ActiveWindowFrameTransforms.Add(IsValid(Frame) ? Frame->GetComponentTransform() : FTransform::Identity);
+            if (IsValid(Frame) && !Character->GetCapsuleComponent()->GetMoveIgnoreComponents().Contains(Frame))
+            {
+                Character->GetCapsuleComponent()->IgnoreComponentWhenMoving(Frame, true);
+                IgnoredWindowFrames.Add(Frame);
+            }
+        }
     if (Character->HasAuthority() || Character->IsLocallyControlled()) Character->GetCharacterMovement()->SetMovementMode(MOVE_Flying);
     LocalState = State;
     SetComponentTickInterval(0.f);
@@ -347,6 +636,8 @@ void UPDTraversalComponent::CleanupLocalState(bool bStopMontage, bool bCompleted
         if (bStopMontage && LocalState.Montage)
             if (UAnimInstance* Anim = Character->GetMesh()->GetAnimInstance()) Anim->Montage_Stop(0.12f, LocalState.Montage);
         if (bIgnoredObstacleByUs && IgnoredObstacle.IsValid()) Character->GetCapsuleComponent()->IgnoreComponentWhenMoving(IgnoredObstacle.Get(), false);
+        for (const auto& Frame : IgnoredWindowFrames)
+            if (Frame.IsValid()) Character->GetCapsuleComponent()->IgnoreComponentWhenMoving(Frame.Get(), false);
         if (bChangedMeshTick) Character->GetMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption(SavedMeshTickOption);
         UCharacterMovementComponent* Movement = Character->GetCharacterMovement();
         // Health and knockback can already have taken ownership of the movement mode.
@@ -374,6 +665,10 @@ void UPDTraversalComponent::CleanupLocalState(bool bStopMontage, bool bCompleted
         for (const FName Name : {FName(TEXT("FrontLedge")), FName(TEXT("BackLedge")), FName(TEXT("BackFloor"))}) Warping->RemoveWarpTarget(Name);
     bHandsBlockedByUs = bIgnoredObstacleByUs = bChangedMeshTick = false;
     IgnoredObstacle.Reset();
+    ActiveObstacleTransform = FTransform::Identity;
+    ActiveWindowTransform = FTransform::Identity;
+    IgnoredWindowFrames.Reset();
+    ActiveWindowFrameTransforms.Reset();
     LocalState = {}; RunningAbility.Reset(); SetComponentTickInterval(0.05f);
 }
 
@@ -490,7 +785,15 @@ void UPDTraversalComponent::TickComponent(float Delta, ELevelTick Type, FActorCo
     const EMovementMode Mode = Body->GetCharacterMovement()->MovementMode;
     const bool bInvalidMode = Mode != MOVE_Flying && (Body->HasAuthority()
         || (Body->IsLocallyControlled() && Mode != MOVE_Walking && Mode != MOVE_Falling));
-    const bool bInvalid = !Body->IsAlive() || !LocalState.Obstacle || LocalState.Obstacle->Mobility != EComponentMobility::Static
+    const bool bInvalidObstacle = !PDTraversalGeometry::IsStationaryObstacle(LocalState.Obstacle.Get())
+        || !LocalState.Obstacle->GetComponentTransform().Equals(ActiveObstacleTransform);
+    const bool bInvalidWindow = LocalState.bExplicitWindow && (!IsValid(LocalState.Window)
+        || !LocalState.Window->bEnabled || !LocalState.Window->GetActorTransform().Equals(ActiveWindowTransform));
+    bool bInvalidFrame = LocalState.WindowFrameComponents.Num() != ActiveWindowFrameTransforms.Num();
+    for (int32 Index = 0; !bInvalidFrame && Index < LocalState.WindowFrameComponents.Num(); ++Index)
+        bInvalidFrame = !PDTraversalGeometry::IsStationaryObstacle(LocalState.WindowFrameComponents[Index].Get())
+            || !LocalState.WindowFrameComponents[Index]->GetComponentTransform().Equals(ActiveWindowFrameTransforms[Index]);
+    const bool bInvalid = !Body->IsAlive() || bInvalidObstacle || bInvalidWindow || bInvalidFrame
         || !Anim || !Definition || GetWorld()->GetTimeSeconds() - ExecutionStartedAt > Definition->MaxDuration + Definition->RequestTimeout
         || bInvalidMode;
     if (bInvalid) { CancelTraversal(); return; }

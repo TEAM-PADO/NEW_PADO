@@ -5,6 +5,7 @@
 #include "PDTraversalTypes.generated.h"
 class UAnimMontage;
 class UPrimitiveComponent;
+class APDTraversalWindow;
 
 UENUM(BlueprintType)
 enum class EPDTraversalAction : uint8 { None, Vault, Hurdle, Mantle };
@@ -21,6 +22,10 @@ struct PADO_API FPDTraversalState
     UPROPERTY(BlueprintReadOnly) EPDTraversalAction Action = EPDTraversalAction::None;
     UPROPERTY(BlueprintReadOnly) TObjectPtr<UAnimMontage> Montage;
     UPROPERTY() TObjectPtr<UPrimitiveComponent> Obstacle;
+    UPROPERTY() TObjectPtr<APDTraversalWindow> Window;
+    UPROPERTY() TArray<TObjectPtr<UPrimitiveComponent>> WindowFrameComponents;
+    UPROPERTY() bool bExplicitWindow = false;
+    UPROPERTY() bool bUsesFoldedClearance = false;
     UPROPERTY(BlueprintReadOnly) FVector FrontLedge = FVector::ZeroVector;
     UPROPERTY(BlueprintReadOnly) FVector BackLedge = FVector::ZeroVector;
     UPROPERTY(BlueprintReadOnly) FVector BackFloor = FVector::ZeroVector;

@@ -20,6 +20,9 @@ enum class EPDFireShotOutcome : uint8
 	/** Block 태그로 지금은 쏠 수 없다. 방아쇠 상태는 유지하고 풀리면 이어서 쏜다. */
 	Blocked,
 
+	/** 다른 발사 조건은 충족하지만 탄창이 비었다. 이번 방아쇠 입력을 끝낸다. */
+	EmptyMagazine,
+
 	/** 탄약 소진, 재장전, 무기 해제로 쏠 수 없다. 이번 방아쇠 입력을 끝낸다. */
 	Exhausted
 };
