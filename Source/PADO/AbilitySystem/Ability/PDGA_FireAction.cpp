@@ -10,6 +10,8 @@
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerState.h"
 #include "GameplayAbilitySpec.h"
+#include "Kismet/GameplayStatics.h"
+#include "Sound/SoundBase.h"
 #include "PADO/AbilitySystem/Attribute/PDCombatAttributeSet.h"
 #include "PADO/Character/PDCharacterBase.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
@@ -403,6 +405,14 @@ EPDFireShotOutcome UPDGA_FireAction::TryFireLocalShot()
 	const EPDFireShotOutcome Gate = EvaluateShotGate();
 	if (Gate != EPDFireShotOutcome::Fired)
 	{
+		// 성공한 발의 Hook에는 들어가지 않는다. 탄약·반동·발 기록도 만들지 않는다.
+		const FGameplayAbilityActorInfo* ActorInfo = GetCurrentActorInfo();
+		const UPDFireActionDefinition* FireDefinition = Cast<UPDFireActionDefinition>(GetActiveDefinition());
+		if (Gate == EPDFireShotOutcome::EmptyMagazine && ActorInfo && ActorInfo->IsLocallyControlled() &&
+			ActorInfo->PlayerController.IsValid() && FireDefinition && FireDefinition->EmptyFireSound)
+		{
+			UGameplayStatics::PlaySound2D(GetAvatarActorFromActorInfo(), FireDefinition->EmptyFireSound);
+		}
 		return Gate;
 	}
 
@@ -629,6 +639,12 @@ EPDFireShotOutcome UPDGA_FireAction::EvaluateShotGate() const
 		GetCurrentAbilitySpecHandle(),
 		ActorInfo))
 	{
+		const UPDWeaponMagazineComponent* Magazine = SourceMagazine.Get();
+		if (Magazine && !Magazine->IsReloading() && !Magazine->IsReloadRequested() &&
+			Magazine->GetCurrentMagazineAmmo() == 0 && Magazine->GetMagazineCapacity() > 0)
+		{
+			return EPDFireShotOutcome::EmptyMagazine;
+		}
 		return EPDFireShotOutcome::Exhausted;
 	}
 

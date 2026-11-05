@@ -1914,6 +1914,18 @@ bool FPDFireActionShotGateTest::RunTest(const FString& Parameters)
 		AdvanceFrames(Rig.World, Frame60, 60);
 		TestEqual(TEXT("탄약만큼만 쏜다."), Rig.ShotCount, 3);
 		TestEqual(TEXT("탄창이 비었다."), Rig.Magazine->GetCurrentMagazineAmmo(), 0);
+		UPDGA_FireAction* Fire = Rig.FindFireAction();
+		if (TestNotNull(TEXT("활성 Fire Action이 있다."), Fire))
+		{
+			TestTrue(TEXT("빈 탄창 실패를 구분한다."), Fire->TryFireLocalShot() == EPDFireShotOutcome::EmptyMagazine);
+			Rig.Magazine->MarkReloadRequested();
+			TestTrue(TEXT("재장전 요청 중에는 빈 총 연출을 내지 않는다."), Fire->TryFireLocalShot() == EPDFireShotOutcome::Exhausted);
+			Rig.Magazine->ClearReloadRequest();
+			Rig.Holder->SetAimState(EPDAimState::Idle);
+			TestTrue(TEXT("견착하지 않았으면 빈 탄창보다 상태 막힘이 우선이다."), Fire->TryFireLocalShot() == EPDFireShotOutcome::Blocked);
+			Rig.Holder->SetAimState(EPDAimState::Shouldered);
+			TestEqual(TEXT("빈 총 시도는 발사 신호를 내지 않는다."), Rig.ShotCount, 3);
+		}
 
 		// 탄약 소진은 방아쇠 입력을 끝낸다. 재장전 뒤 누르고 있던 채로 이어 쏘지 않는다.
 		// 서버의 재장전이다. 인터페이스 경로(Execute_TryStartReload)는 Actor가

@@ -144,6 +144,7 @@ void UPDAbilityTask_FireLoop::FireShot(double ShotTime)
 		}
 		break;
 
+	case EPDFireShotOutcome::EmptyMagazine:
 	case EPDFireShotOutcome::Exhausted:
 	default:
 		EndTriggerPull();
