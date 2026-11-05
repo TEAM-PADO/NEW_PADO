@@ -150,6 +150,9 @@ struct FPDAICoverCycleData
 	UPROPERTY(EditAnywhere, Category="Output") FVector HideLocation = FVector::ZeroVector;
 	UPROPERTY(EditAnywhere, Category="Output") FVector FireLocation = FVector::ZeroVector;
 	UPROPERTY(EditAnywhere, Category="Output") EPDAICoverPosture HidePosture = EPDAICoverPosture::Standing;
+	uint32 CoverRevision = 0;
+	TWeakObjectPtr<APDRangedEnemyController> CoverController;
+	bool bStarted = false;
 };
 
 /**
@@ -162,8 +165,9 @@ struct FPDAICoverCycleTask : public FStateTreeTaskCommonBase
 	GENERATED_BODY()
 	using FInstanceDataType = FPDAICoverCycleData;
 	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
-	FPDAICoverCycleTask() { bShouldCallTick = false; bShouldStateChangeOnReselect = false; }
+	FPDAICoverCycleTask() { bShouldCallTick = true; bShouldStateChangeOnReselect = false; }
 	virtual EStateTreeRunStatus EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
+	virtual EStateTreeRunStatus Tick(FStateTreeExecutionContext& Context, float DeltaTime) const override;
 	virtual void ExitState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
 };
 
@@ -195,7 +199,7 @@ struct FPDAICoverRunSpeedData
 	GENERATED_BODY()
 	UPROPERTY(EditAnywhere, Category="Context") TObjectPtr<APDRangedEnemy> Enemy;
 	/** 엄폐 위치로 이동하는 동안의 최대 보행 속도다. */
-	UPROPERTY(EditAnywhere, Category="Parameter", meta=(ClampMin="1.0", Units="cm/s")) float RunSpeed = 600.0f;
+	UPROPERTY(EditAnywhere, Category="Parameter", meta=(ClampMin="1.0", Units="cm/s")) float RunSpeed = 500.0f;
 	TWeakObjectPtr<UCharacterMovementComponent> SavedMovement;
 	float PreviousMaxWalkSpeed = 0.0f;
 };
@@ -329,6 +333,8 @@ struct FPDAIHitCoverData
 	float ElapsedSeconds = 0.0f;
 	bool bStarted = false;
 	bool bOwnsFocus = false;
+	bool bRunSpeedApplied = false;
+	float PreviousMaxWalkSpeed = 0.0f;
 	bool bPreviousOrientRotationToMovement = false;
 	bool bPreviousUseControllerDesiredRotation = false;
 	TWeakObjectPtr<UCharacterMovementComponent> SavedMovement;
