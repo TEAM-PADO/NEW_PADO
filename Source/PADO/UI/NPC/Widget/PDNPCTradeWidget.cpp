@@ -30,7 +30,6 @@
 
 namespace
 {
-	FText TradeText(const TCHAR* Key) { return UPDTradeViewModel::Text(Key); }
 
 	const EPDServiceTab AllServiceTabs[] = {
 		EPDServiceTab::Trade, EPDServiceTab::Craft, EPDServiceTab::Quest, EPDServiceTab::CoreCraft, EPDServiceTab::Upgrade};
@@ -236,12 +235,12 @@ void UPDNPCTradeWidget::Render()
 	UpdateTabSelection();
 	TradePage->Refresh();
 	const bool bPricesKnown = ViewModel && ViewModel->bSnapshotKnown && !ViewModel->Snapshot.bPreviewOnly;
-	CreditsText->SetText(bPricesKnown ? FText::Format(TradeText(TEXT("Credits.Format")), FText::AsNumber(ViewModel->Snapshot.Credits)) : TradeText(TEXT("Credits.Unknown")));
+	CreditsText->SetText(bPricesKnown ? FText::Format(UPDTradeViewModel::Text(TEXT("Credits.Format")), FText::AsNumber(ViewModel->Snapshot.Credits)) : UPDTradeViewModel::Text(TEXT("Credits.Unknown")));
 	if (bMinimalBuy && bPricesKnown) CreditsText->SetText(FText::Format(NSLOCTEXT("PADO.NPC", "CompactCredits", "◇ {0}"), FText::AsNumber(ViewModel->Snapshot.Credits)));
 	const bool bResearchPage = ServiceBinding && !bDialogShown && ActiveTab == EPDServiceTab::Upgrade;
 	CreditsText->SetVisibility(bResearchPage || bArtisanLayout ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 	ShopNameText->SetText(ViewModel && ViewModel->bSnapshotKnown && !ViewModel->Snapshot.ShopName.IsEmpty() ? ViewModel->Snapshot.ShopName :
-		!ServiceTitle.IsEmpty() ? ServiceTitle : TradeText(TEXT("Title.Shop")));
+		!ServiceTitle.IsEmpty() ? ServiceTitle : UPDTradeViewModel::Text(TEXT("Title.Shop")));
 	if (bResearchPage) ShopNameText->SetText(UPDServiceViewModel::Text(TEXT("Research.UI.Title")));
 	if (auto* Identity = Cast<UCommonTextBlock>(PDNPCDesigner::FindWidget(this, TEXT("WorldShopName"))))
 	{
@@ -252,7 +251,7 @@ void UPDNPCTradeWidget::Render()
 	// 서비스 요청 결과(거절 사유·들어간 곳·저장 상태)가 있으면 그것을 먼저 보인다. 대화 화면에는 서비스 결과만 보인다.
 	const FText ServiceStatus = ServiceViewModel ? ServiceViewModel->StatusText : FText::GetEmpty();
 	StatusLabel->SetText(!ServiceStatus.IsEmpty() || bDialogShown ? ServiceStatus : ViewModel && !ViewModel->StatusText.IsEmpty() ? ViewModel->StatusText :
-		(ViewModel && ViewModel->bSnapshotKnown && bBackendConnected ? FText::GetEmpty() : TradeText(TEXT("Status.BackendPending"))));
+		(ViewModel && ViewModel->bSnapshotKnown && bBackendConnected ? FText::GetEmpty() : UPDTradeViewModel::Text(TEXT("Status.BackendPending"))));
 	StatusLabel->SetVisibility(StatusLabel->GetText().IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 	if (RetryButton)
 	{
@@ -490,9 +489,9 @@ void UPDNPCTradeWidget::BuildPendingPage()
 	if (ServiceBinding && ActiveTab == EPDServiceTab::Upgrade) { ResearchPage->Refresh(); return; }
 	if (ServiceBinding && (ActiveTab == EPDServiceTab::Craft || ActiveTab == EPDServiceTab::CoreCraft)) { CraftPage->Refresh(); return; }
 	PendingPage->ClearChildren();
-	AddText(PendingPage, TradeText(TabKey(ActiveTab)), false, true);
+	AddText(PendingPage, UPDTradeViewModel::Text(TabKey(ActiveTab)), false, true);
 	if (const TArray<FText>* Lines = TabLines.Find(ActiveTab)) for (const FText& Line : *Lines) AddText(PendingPage, Line);
-	AddText(PendingPage, TradeText(TEXT("Service.Pending")), true);
+	AddText(PendingPage, UPDTradeViewModel::Text(TEXT("Service.Pending")), true);
 }
 
 void UPDNPCTradeWidget::UpdateArtisanLayout()
@@ -505,7 +504,7 @@ void UPDNPCTradeWidget::UpdateArtisanLayout()
 		ScreenSize->SetHeightOverride(Dimensions->GetHeightOverride());
 	}
 	if (TabRow) TabRow->SetVisibility(!bDialogShown && ServiceTabs.Num() > 1 ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
-	if (CloseHint) CloseHint->SetText(bArtisanLayout && !bDialogShown ? NSLOCTEXT("PADO.NPC", "ArtisanBackHint", "Tab 닫기 · Esc 대화로") : TradeText(TEXT("Hint.Close")));
+	if (CloseHint) CloseHint->SetText(bArtisanLayout && !bDialogShown ? NSLOCTEXT("PADO.NPC", "ArtisanBackHint", "Tab 닫기 · Esc 대화로") : UPDTradeViewModel::Text(TEXT("Hint.Close")));
 	if (CloseHint && TradePage->IsMinimalBuyShown()) CloseHint->SetText(!TradePage->HasOfferPreview()
 		? NSLOCTEXT("PADO.NPC", "MinimalTradeClose", "Esc 대화 종료")
 		: NSLOCTEXT("PADO.NPC", "MinimalPreviewClose", "Esc 아이템 닫기"));
