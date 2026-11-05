@@ -6,6 +6,7 @@
 #include "Components/WidgetSwitcher.h"
 #include "CommonTextBlock.h"
 #include "Core/Raid/PDRaidExtractionPoint.h"
+#include "Core/Raid/PDRaidGameState.h"
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -127,6 +128,12 @@ bool UPDMapViewport::WorldToLocal(const FVector2D& World, FVector2D& OutLocal) c
 	if (!Map || !Map->WorldToImage(World, Pixel)) return false;
 	OutLocal = ImageToLocal(Pixel);
 	return true;
+}
+
+bool UPDMapViewport::ProjectTeammate(const FPDRaidMapPosition& Position, const APlayerState* Viewer, FVector2D& OutLocal) const
+{
+	return Viewer && IsValid(Position.PlayerState) && Position.PlayerState != Viewer
+		&& WorldToLocal(FVector2D(Position.Location), OutLocal);
 }
 
 void UPDMapViewport::ClampView()
@@ -277,7 +284,9 @@ int32 UPDMapViewport::Paint(const FGeometry& AllottedGeometry, FSlateWindowEleme
 		FSlateDrawElement::MakeText(OutDrawElements,Layer,AllottedGeometry.ToPaintGeometry(FVector2D(1),FSlateLayoutTransform(Position+FVector2D(1))),Text,Font,ESlateDrawEffect::None,Shadow);
 		FSlateDrawElement::MakeText(OutDrawElements,Layer+1,AllottedGeometry.ToPaintGeometry(FVector2D(1),FSlateLayoutTransform(Position)),Text,Font,ESlateDrawEffect::None,Color);
 	};
-	const int32 MapLayer=BaseLayer+1,MarkerLayer=BaseLayer+3;
+	const int32 MapLayer = BaseLayer + 1;
+	const int32 TeamLayer = MapLayer + 2;
+	const int32 MarkerLayer = TeamLayer + 3;
 	OutDrawElements.PushClip(FSlateClippingZone(AllottedGeometry.ToPaintGeometry(ViewSize,FSlateLayoutTransform(ViewOrigin))));
 		const FVector2D Origin = ImageToLocal(FVector2D::ZeroVector);
 		const FVector2D Extent = FVector2D(Map->ImageSize) * GetScale();
@@ -299,6 +308,32 @@ int32 UPDMapViewport::Paint(const FGeometry& AllottedGeometry, FSlateWindowEleme
 			}
 		}
 
+		const UWorld* World = Screen().GetWorld();
+		const APlayerController* Controller = Screen().GetOwningPlayer();
+		const APDRaidGameState* Raid = World ? World->GetGameState<APDRaidGameState>() : nullptr;
+		if (Raid && Controller && Controller->PlayerState)
+		{
+			const FVector2D DotSize(Screen().PingSize * .55f);
+			for (const FPDRaidMapPosition& Position : Raid->GetRaidMapPositions())
+			{
+				FVector2D Center;
+				if (!ProjectTeammate(Position, Controller->PlayerState, Center)) continue;
+
+				const FLinearColor Color = PDMapUI::PingColor(World, Position.PlayerState);
+				const auto Diamond = [&](const FVector2D& Size, const FLinearColor& Tint)
+				{
+					FSlateDrawElement::MakeRotatedBox(OutDrawElements, TeamLayer,
+						AllottedGeometry.ToPaintGeometry(Size, FSlateLayoutTransform(Center - Size * .5f)), White,
+						ESlateDrawEffect::None, UE_PI * .25f, TOptional<FVector2f>(), FSlateDrawElement::RelativeToElement, Tint);
+				};
+				Diamond(DotSize + FVector2D(4.f), Shadow);
+				Diamond(DotSize, Color);
+				const FText Initial = PDMapUI::Initial(Position.PlayerState);
+				const FVector2D Size = TextSize(Initial, Screen().PingFont.Size);
+				Label(TeamLayer + 1, Center - FVector2D(Size.X * .5f, Size.Y + DotSize.Y), Initial, Screen().PingFont.Size, FLinearColor::White);
+			}
+		}
+
 		// Use the placed extraction actors; the UI never predicts extraction completion.
 		for (const auto& WeakPoint : ExtractionPoints)
 		{
@@ -312,9 +347,8 @@ int32 UPDMapViewport::Paint(const FGeometry& AllottedGeometry, FSlateWindowEleme
 		}
 
 		// 파티 핑: 찍은 사람 색·이니셜. 내 핑은 흰 테두리로 구분한다.
-		const APlayerController* Controller = Screen().GetOwningPlayer();
 		TArray<FPDMapPing> Pings;
-		if (const APDMapPingState* State = APDMapPingState::Find(Screen().GetWorld())) State->GetCurrentPings(Pings);
+		if (const APDMapPingState* State = APDMapPingState::Find(World)) State->GetCurrentPings(Pings);
 		for (const FPDMapPing& Ping : Pings)
 		{
 			FVector2D Center;
@@ -322,7 +356,7 @@ int32 UPDMapViewport::Paint(const FGeometry& AllottedGeometry, FSlateWindowEleme
 			const float Half = Screen().PingSize * .5f;
 			const bool bMine = Controller && Ping.Owner == Controller->PlayerState;
 			Box(MarkerLayer, Center - FVector2D(Half + 3.f), FVector2D(Screen().PingSize + 6.f), bMine ? FLinearColor::White : Shadow);
-			Box(MarkerLayer + 1, Center - FVector2D(Half), FVector2D(Screen().PingSize), PDMapUI::PingColor(Screen().GetWorld(), Ping.Owner));
+			Box(MarkerLayer + 1, Center - FVector2D(Half), FVector2D(Screen().PingSize), PDMapUI::PingColor(World, Ping.Owner));
 			const FText Initial = PDMapUI::Initial(Ping.Owner);
 			Label(MarkerLayer + 2, Center - TextSize(Initial, 13) * .5f, Initial, 13, FLinearColor::White);
 		}
@@ -346,7 +380,7 @@ int32 UPDMapViewport::Paint(const FGeometry& AllottedGeometry, FSlateWindowEleme
 			{
 				const FVector2D DotSize(Screen().PlayerCenterBrush.ImageSize);
 				Box(MarkerLayer + 5, Center - DotSize * .5f, DotSize,
-					PDMapUI::PingColor(Screen().GetWorld(), Controller->PlayerState) * Screen().PlayerCenterBrush.GetTint(InWidgetStyle), &Screen().PlayerCenterBrush);
+					PDMapUI::PingColor(World, Controller->PlayerState) * Screen().PlayerCenterBrush.GetTint(InWidgetStyle), &Screen().PlayerCenterBrush);
 			}
 		}
 	OutDrawElements.PopClip();

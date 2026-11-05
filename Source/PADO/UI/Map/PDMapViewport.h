@@ -9,6 +9,8 @@ class UPDMapScreenWidget;
 class UPDMapData;
 class UTexture2D;
 class APDRaidExtractionPoint;
+class APlayerState;
+struct FPDRaidMapPosition;
 class FReply;
 struct FGeometry;
 struct FPointerEvent;
@@ -49,6 +51,7 @@ private:
 	friend class FPDDesignDViewsTest;
 	const UPDMapScreenWidget& Screen() const;
 	bool WorldToLocal(const FVector2D& World, FVector2D& OutLocal) const;
+	bool ProjectTeammate(const FPDRaidMapPosition& Position, const APlayerState* Viewer, FVector2D& OutLocal) const;
 	float GetScale() const;
 	float FindGroundZ(const FVector2D& World, float FallbackZ) const;
 	UPROPERTY(Transient)

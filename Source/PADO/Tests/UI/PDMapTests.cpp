@@ -3,6 +3,7 @@
 #include "Misc/ScopeExit.h"
 #include "Blueprint/UserWidget.h"
 #include "CommonInputSettings.h"
+#include "Components/SceneComponent.h"
 #include "Serialization/BufferArchive.h"
 #include <limits>
 #include "Core/Raid/PDRaidGameState.h"
@@ -14,6 +15,7 @@
 #endif
 #include "Engine/World.h"
 #include "GameFramework/GameMode.h"
+#include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerState.h"
 #include "HAL/FileManager.h"
 #include "ICommonInputModule.h"
@@ -165,12 +167,36 @@ bool FPDMapPingServerTest::RunTest(const FString&)
 	if (!TestNotNull(TEXT("Map screen"), Screen)) return false;
 	TSharedRef<SWidget> Slate = Screen->TakeWidget();
 	Screen->Viewport->SetMap(Map);
+	APawn* TeamPawn = World->SpawnActor<APawn>();
+	USceneComponent* TeamRoot = NewObject<USceneComponent>(TeamPawn);
+	TeamPawn->SetRootComponent(TeamRoot);
+	TeamRoot->RegisterComponent();
+	TeamPawn->SetPlayerState(Bravo);
+	TeamPawn->SetActorLocation({1000, 2000, 300});
+	Raid->RefreshRaidMapPositions();
+	TestTrue(TEXT("A failed player does not send a team marker"), Raid->GetRaidMapPositions().IsEmpty());
+	BravoEntry.State = EPDRaidParticipantState::Extracting;
+	Raid->RefreshRaidMapPositions();
+	const auto& TeamPositions = Raid->GetRaidMapPositions();
+	if (!TestEqual(TEXT("Only the active participant with a pawn sends a position"), TeamPositions.Num(), 1)) return false;
+	const FPDRaidMapPosition TeamPosition = TeamPositions[0];
+	TestTrue(TEXT("The server publishes the teammate's world location"), TeamPosition.PlayerState == Bravo && TeamPosition.Location.Equals(TeamPawn->GetActorLocation()));
+	FVector2D TeamCenter;
+	TestFalse(TEXT("The viewer's own position does not draw a second marker"), Screen->Viewport->ProjectTeammate(TeamPosition, Bravo, TeamCenter));
+	const auto CheckProjection = [&](const TCHAR* Message)
+	{
+		FVector2D Expected;
+		TestTrue(Message, Screen->Viewport->WorldToLocal(FVector2D(TeamPosition.Location), Expected) &&
+			Screen->Viewport->ProjectTeammate(TeamPosition, Alpha, TeamCenter) && TeamCenter.Equals(Expected, .01));
+	};
+	CheckProjection(TEXT("Team markers use the ping and extraction transform"));
 	const FVector2D Middle = Screen->Viewport->ViewSize * .5f;
 	TestTrue(TEXT("Zoom 1 shows the whole map centred"), Screen->LocalToImage(Middle).Equals({500, 500}, .01));
 	Screen->PanBy({300, 200});
 	TestTrue(TEXT("No panning at zoom 1"), Screen->LocalToImage(Middle).Equals({500, 500}, .01));
 	Screen->ZoomAt(Middle + FVector2D(200, 0), 100.f);
 	TestTrue(TEXT("Zoom stops at the limit"), FMath::IsNearlyEqual(Screen->GetZoom(), GetDefault<UPDUISettings>()->MapMaxZoom));
+	CheckProjection(TEXT("The teammate still uses the common transform after zoom"));
 	Screen->PanBy({-100000, -100000});
 	const FVector2D Corner = Screen->LocalToImage(Screen->Viewport->ViewSize);
 	TestTrue(TEXT("Panning stops at the map edge"), Corner.X <= 1000.01 && Corner.Y <= 1000.01);
@@ -188,6 +214,7 @@ bool FPDMapPingServerTest::RunTest(const FString&)
 	const FPointerEvent Move(0, Middle + FVector2D(40, 0), Middle, {EKeys::LeftMouseButton}, EKeys::Invalid, 0.f, FModifierKeysState());
 	Screen->NativeOnMouseMove(Geometry, Move);
 	TestFalse(TEXT("Left drag moves the view"), Screen->LocalToImage(Middle).Equals(BeforeDrag, .01));
+	CheckProjection(TEXT("The teammate stays aligned after dragging"));
 	const FPointerEvent Up(0, Middle, Middle, TSet<FKey>(), EKeys::LeftMouseButton, 0.f, FModifierKeysState());
 	TestTrue(TEXT("Left release ends dragging"), Screen->NativeOnMouseButtonUp(Geometry, Up).IsEventHandled());
 	// UI-only policy and interrupted gestures must survive close/reopen.
@@ -257,6 +284,8 @@ bool FPDMapPingServerTest::RunTest(const FString&)
 	TestFalse(TEXT("Leaving player's ping is dropped"), State->FindPing(Alpha) != nullptr);
 	TestTrue(TEXT("Leaving player cannot ping"), State->SetPing(Alpha, {0, 0, 0}) == EPDMapPingResult::NotParticipant);
 	Participants[1].State = EPDRaidParticipantState::Extracted;
+	Raid->RefreshRaidMapPositions();
+	TestTrue(TEXT("A teammate's marker clears after extraction"), Raid->GetRaidMapPositions().IsEmpty());
 	TestTrue(TEXT("Extracted player cannot ping"), State->SetPing(Bravo, {0, 0, 0}) == EPDMapPingResult::NotParticipant);
 	Participants[0].bLeaving = false;
 	TestTrue(TEXT("A ping exists before match end"), State->SetPing(Alpha, {0, 0, 0}) == EPDMapPingResult::Success);
