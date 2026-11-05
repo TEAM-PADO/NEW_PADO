@@ -1,5 +1,6 @@
 #include "Traversal/PDTraversalComponent.h"
 #include "Traversal/PDTraversalDefinition.h"
+#include "Traversal/PDTraversalWindow.h"
 #include "Animation/AnimMontage.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -152,7 +153,7 @@ bool UPDTraversalComponent::SelectMontage(FPDTraversalState& Plan) const
 bool UPDTraversalComponent::SetWarpTargets(FPDTraversalState& Plan) const
 {
     UMotionWarpingComponent* Component = Warping.Get();
-    if (!Component || !Plan.Montage) return false;
+    if (!Component || !Plan.Montage || (Plan.bExplicitWindow && !IsValid(Plan.Window))) return false;
     TArray<FMotionWarpingWindowData> FrontWindows;
     UMotionWarpingUtilities::GetMotionWarpingWindowsForWarpTargetFromAnimation(Plan.Montage, TEXT("FrontLedge"), FrontWindows);
     if (FrontWindows.IsEmpty()) return false;
@@ -175,23 +176,38 @@ bool UPDTraversalComponent::SetWarpTargets(FPDTraversalState& Plan) const
         if (Windows.IsEmpty() || !UAnimationWarpingLibrary::GetCurveValueFromAnimation(Plan.Montage, TEXT("Distance_From_Ledge"), Windows[0].EndTime, DistanceToFloor)) return false;
         // Preserve GASP's curve-derived landing distance instead of imposing fixed animation metrics.
         FVector Landing = LandingAnchor - Plan.FrontNormal * FMath::Abs(DistanceToFloor - DistanceToBack);
+        if (Plan.Window && Plan.Window->bOverrideLanding) Landing = Plan.BackFloor;
         Landing.Z = Plan.BackFloor.Z;
         if (GetOwner()->HasAuthority() || !ReplicatedState.bActive)
         {
             const ACharacter* Character = Cast<ACharacter>(GetOwner());
             const UCapsuleComponent* Capsule = Character ? Character->GetCapsuleComponent() : nullptr;
-            if (!Capsule) return false;
+            const UCharacterMovementComponent* Movement = Character ? Character->GetCharacterMovement() : nullptr;
+            if (!Capsule || !Movement) return false;
             FHitResult Floor;
             FCollisionQueryParams Query(SCENE_QUERY_STAT(PDTraversalLanding), false, Character);
-            if (!GetWorld()->LineTraceSingleByChannel(Floor, Landing + FVector(0,0,Definition->MaxDrop), Landing - FVector(0,0,Definition->MaxDrop), Definition->TraceChannel, Query)
-                || Floor.ImpactNormal.Z < Character->GetCharacterMovement()->GetWalkableFloorZ()) return false;
+            // A window's lintel/upper floor must not replace the already found exit floor.
+            const float ClearanceHalfHeight = Plan.bUsesFoldedClearance
+                ? FMath::Clamp(Movement->GetCrouchedHalfHeight() * Capsule->GetShapeScale(), Capsule->GetScaledCapsuleRadius(), Capsule->GetScaledCapsuleHalfHeight())
+                : Capsule->GetScaledCapsuleHalfHeight();
+            const FVector FloorStart = Plan.Window
+                ? FVector(Landing.X, Landing.Y, Plan.BackLedge.Z + ClearanceHalfHeight + Definition->Clearance)
+                : Landing + FVector(0,0,Definition->MaxDrop);
+            if (!GetWorld()->LineTraceSingleByChannel(Floor, FloorStart, Landing - FVector(0,0,Definition->MaxDrop), Definition->TraceChannel, Query)
+                || !Movement->IsWalkable(Floor)) return false;
             Landing.Z = Floor.ImpactPoint.Z;
             FVector ExecutionCenter;
             float Radius = 0.f, HalfHeight = 0.f;
             if (!GetExecutionCapsule(ExecutionCenter, Radius, HalfHeight)) return false;
             const FVector Center = Landing + FVector(0,0,HalfHeight + Definition->Clearance);
             if (GetWorld()->OverlapBlockingTestByChannel(Center, FQuat::Identity, Capsule->GetCollisionObjectType(),
-                FCollisionShape::MakeCapsule(Radius, HalfHeight), Query)) return false;
+                FCollisionShape::MakeCapsule(Radius, HalfHeight), Query,
+                FCollisionResponseParams(Capsule->GetCollisionResponseToChannels()))) return false;
+            if (Plan.Window)
+            {
+                if (FMath::Abs(Plan.BackLedge.Z - Landing.Z) > Definition->MaxDrop) return false;
+                if (!HasWindowLandingRoom(Character, Definition, Plan, Landing, Radius, HalfHeight)) return false;
+            }
             Plan.BackFloor = Landing;
         }
         Component->AddOrUpdateWarpTargetFromLocationAndRotation(TEXT("BackFloor"), Plan.BackFloor, FRotator::ZeroRotator);
