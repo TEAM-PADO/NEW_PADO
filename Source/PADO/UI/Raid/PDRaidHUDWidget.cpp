@@ -49,7 +49,6 @@ TSharedRef<SWidget> UPDRaidHUDWidget::RebuildWidget()
 {
 	AuthoredScales.Reset();
 	AuthoredTranslations.Reset();
-	AuthoredBarColors.Reset();
 	bWeaponStackInitialized = false;
 	if (!WidgetTree->RootWidget) WidgetTree->RootWidget = WidgetTree->ConstructWidget<UCanvasPanel>();
 	LootPrompt = Cast<UPDInteractionPromptWidget>(GetWidgetFromName(TEXT("LootPrompt")));
@@ -73,7 +72,9 @@ TSharedRef<SWidget> UPDRaidHUDWidget::RebuildWidget()
 		PromptSlot->SetZOrder(20);
 		LootPrompt->SetVisibility(ESlateVisibility::Collapsed);
 	}
-	return Super::RebuildWidget();
+	TSharedRef<SWidget> Slate = Super::RebuildWidget();
+	BindMemberRows();
+	return Slate;
 }
 
 void UPDRaidHUDWidget::NativeConstruct()

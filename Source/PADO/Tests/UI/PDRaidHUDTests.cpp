@@ -1,6 +1,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "Misc/AutomationTest.h"
+#include "Components/ProgressBar.h"
 #include "UI/Raid/ViewModel/PDRaidHUDViewModel.h"
 #include "UI/Combat/PDHitFeedbackSubsystem.h"
 #include "AbilitySystem/Definition/PDFireActionDefinition.h"
@@ -303,6 +304,27 @@ bool FPDRaidHUDRenderTest::RunTest(const FString&)
 	VM->Refresh();
 	Screen->NativeTick(FGeometry::MakeRoot(FVector2D(1280,720), FSlateLayoutTransform()), 0.f);
 	TestTrue(TEXT("Camp keeps the team health rows visible"), Screen->GetWidgetFromName(TEXT("Size_Member_0"))->IsVisible());
+	auto* TeamRow = Cast<UUserWidget>(Screen->GetWidgetFromName(TEXT("Member_0")));
+	auto* TeamHealth = TeamRow ? Cast<UTextBlock>(TeamRow->GetWidgetFromName(TEXT("Text_Health"))) : nullptr;
+	auto* TeamBar = TeamRow ? Cast<UProgressBar>(TeamRow->GetWidgetFromName(TEXT("Bar_Health"))) : nullptr;
+	if (TestNotNull(TEXT("Team health label"), TeamHealth) && TestNotNull(TEXT("Team health bar"), TeamBar) && VM->Members.IsValidIndex(0))
+	{
+		const FGeometry Geometry = FGeometry::MakeRoot(FVector2D(1280, 720), FSlateLayoutTransform());
+		FPDRaidHUDMember& Member = VM->Members[0];
+		Member.Status = EPDRaidHUDMemberStatus::Alive;
+		Member.MaxHealth = 100.f;
+		Member.Health = 61.25f;
+		Screen->RefreshVisuals(*VM, Geometry);
+		const FText FirstHealth = TeamHealth->GetText();
+		Member.Health = 61.75f;
+		Screen->RefreshVisuals(*VM, Geometry);
+		TestTrue(TEXT("Unchanged rounded health retains its existing text"), TeamHealth->GetText().IdenticalTo(FirstHealth));
+		TestTrue(TEXT("Health bar still reflects fractional health changes"), FMath::IsNearlyEqual(TeamBar->GetPercent(), .6175f));
+		Member.Health = 60.f;
+		Screen->RefreshVisuals(*VM, Geometry);
+		TestEqual(TEXT("The health label updates when its displayed value changes"), TeamHealth->GetText().ToString(),
+			FText::Format(UPDRaidHUDViewModel::Text(TEXT("Health.Format")), FText::AsNumber(60), FText::AsNumber(100)).ToString());
+	}
 	World->SetGameState(State);
 	// Populate the existing replicated result fixture; no gameplay transition is executed here.
 	auto& Results = const_cast<TArray<FPDRaidParticipant>&>(State->GetRaidParticipants());

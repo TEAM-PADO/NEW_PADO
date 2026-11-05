@@ -8,7 +8,10 @@
 #include "PDRaidHUDWidget.generated.h"
 
 class UPDRaidHUDViewModel;
+class UImage;
+class UProgressBar;
 class UStringTable;
+class UTextBlock;
 struct FPDLifeStateChangedMessage;
 struct FPDRaidExtractionMessage;
 
@@ -100,6 +103,28 @@ protected:
 private:
 	TSharedPtr<class FPDHUDContrast> AdaptiveContrast;
 	void RefreshVisuals(UPDRaidHUDViewModel& Data, const FGeometry& Geometry, bool bPreview = false, float DeltaSeconds = 0.f);
+	struct FMemberRow
+	{
+		void Bind(UUserWidget* InRow, UWidget* InContainer);
+		void SetVisible(bool bVisible) const;
+		void Refresh(const FText& Name, float Health, float Maximum, const FText& Status, bool bHealthVisible,
+			const FLinearColor& IdentityColor, TOptional<FLinearColor> StateColor, const FLinearColor& Muted);
+
+		TWeakObjectPtr<UWidget> Row;
+		TWeakObjectPtr<UWidget> Container;
+		TWeakObjectPtr<UTextBlock> NameLabel;
+		TWeakObjectPtr<UTextBlock> HealthLabel;
+		TWeakObjectPtr<UTextBlock> StatusLabel;
+		TWeakObjectPtr<UImage> Identity;
+		TWeakObjectPtr<UProgressBar> HealthBar;
+		TOptional<FLinearColor> AuthoredBarColor;
+		TOptional<FIntPoint> DisplayedHealth;
+		TOptional<bool> bDisplayedHealthVisible;
+	};
+	void BindMemberRows();
+	void RefreshMemberRows(const UPDRaidHUDViewModel& Data, bool bPreview);
+	FMemberRow TeamRows[3];
+	FMemberRow SelfRow;
 	void UpdateWeaponStack(const UPDRaidHUDViewModel& Data, float DeltaSeconds, bool bImmediate);
 	bool bWeaponStackInitialized = false;
 	int32 WeaponStackFront = INDEX_NONE;
@@ -113,7 +138,6 @@ private:
 	UPROPERTY(Transient) TArray<TObjectPtr<UUserWidget>> DamageNumberWidgets;
 	TMap<TWeakObjectPtr<UWidget>, FVector2D> AuthoredScales;
 	TMap<TWeakObjectPtr<UWidget>, FVector2D> AuthoredTranslations;
-	TMap<TWeakObjectPtr<class UProgressBar>, FLinearColor> AuthoredBarColors;
 	/** 기존 E 대상 조회만 사용한다. 상호작용 요청이나 아이템 상태를 변경하지 않는다. */
 	void RefreshLootPrompt(const FGeometry& Geometry);
 	void HideLootPrompt();

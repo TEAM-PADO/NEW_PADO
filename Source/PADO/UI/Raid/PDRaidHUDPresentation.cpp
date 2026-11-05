@@ -31,6 +31,12 @@ using namespace PDRaidHUDUMG;
 
 namespace
 {
+	void SetRowVisibility(UWidget* Widget, bool bVisible)
+	{
+		const ESlateVisibility Visibility = bVisible ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed;
+		if (Widget && Widget->GetVisibility() != Visibility) Widget->SetVisibility(Visibility);
+	}
+
 	FText MemberStatusText(const FPDRaidHUDMember& Member)
 	{
 		const auto ST = &UPDRaidHUDViewModel::Text;
@@ -124,6 +130,116 @@ void UPDRaidHUDWidget::UpdateResponsiveScale(const FGeometry& Geometry, bool bPr
 	}
 }
 
+void UPDRaidHUDWidget::FMemberRow::Bind(UUserWidget* InRow, UWidget* InContainer)
+{
+	*this = FMemberRow();
+	Row = InRow;
+	Container = InContainer;
+	NameLabel = Find<UTextBlock>(InRow, TEXT("Text_Name"));
+	HealthLabel = Find<UTextBlock>(InRow, TEXT("Text_Health"));
+	StatusLabel = Find<UTextBlock>(InRow, TEXT("Text_Status"));
+	Identity = Find<UImage>(InRow, TEXT("Image_Identity"));
+	HealthBar = Find<UProgressBar>(InRow, TEXT("Bar_Health"));
+}
+
+void UPDRaidHUDWidget::FMemberRow::SetVisible(bool bVisible) const
+{
+	SetRowVisibility(Container.Get(), bVisible);
+	SetRowVisibility(Row.Get(), bVisible);
+}
+
+void UPDRaidHUDWidget::FMemberRow::Refresh(const FText& Name, float Health, float Maximum, const FText& Status, bool bHealthVisible,
+	const FLinearColor& IdentityColor, TOptional<FLinearColor> StateColor, const FLinearColor& Muted)
+{
+	if (UTextBlock* Label = NameLabel.Get(); Label && !Label->GetText().EqualTo(Name)) Label->SetText(Name);
+	if (UTextBlock* Label = HealthLabel.Get())
+	{
+		const TOptional<FIntPoint> Numbers = bHealthVisible && Maximum > 0.f
+			? TOptional<FIntPoint>(FIntPoint(FMath::CeilToInt(Health), FMath::CeilToInt(Maximum))) : TOptional<FIntPoint>();
+		if (DisplayedHealth != Numbers || !bDisplayedHealthVisible.IsSet() || bDisplayedHealthVisible.GetValue() != bHealthVisible)
+		{
+			FText Text;
+			if (Numbers.IsSet())
+			{
+				Text = FText::Format(UPDRaidHUDViewModel::Text(TEXT("Health.Format")),
+					FText::AsNumber(Numbers->X), FText::AsNumber(Numbers->Y));
+			}
+			else if (bHealthVisible) Text = UPDRaidHUDViewModel::Text(TEXT("Value.Unknown"));
+			Label->SetText(Text);
+			DisplayedHealth = Numbers;
+			bDisplayedHealthVisible = bHealthVisible;
+		}
+	}
+	if (UTextBlock* Label = StatusLabel.Get())
+	{
+		if (!Label->GetText().EqualTo(Status)) Label->SetText(Status);
+		SetRowVisibility(Label, !Status.IsEmpty());
+		const FSlateColor Color(StateColor.Get(Muted));
+		if (Label->GetColorAndOpacity() != Color) Label->SetColorAndOpacity(Color);
+	}
+	if (UImage* Image = Identity.Get(); Image && Image->GetColorAndOpacity() != IdentityColor)
+	{
+		Image->SetColorAndOpacity(IdentityColor);
+	}
+	if (UProgressBar* Bar = HealthBar.Get())
+	{
+		if (!AuthoredBarColor.IsSet()) AuthoredBarColor = Bar->GetFillColorAndOpacity();
+		const FLinearColor Color = StateColor.Get(AuthoredBarColor.GetValue());
+		const float Percent = bHealthVisible && Maximum > 0.f ? FMath::Clamp(Health / Maximum, 0.f, 1.f) : 0.f;
+		if (Bar->GetFillColorAndOpacity() != Color) Bar->SetFillColorAndOpacity(Color);
+		if (Bar->GetPercent() != Percent) Bar->SetPercent(Percent);
+	}
+}
+
+void UPDRaidHUDWidget::BindMemberRows()
+{
+	for (int32 Index = 0; Index < UE_ARRAY_COUNT(TeamRows); ++Index)
+	{
+		TeamRows[Index].Bind(Find<UUserWidget>(this, *FString::Printf(TEXT("Member_%d"), Index)),
+			GetWidgetFromName(*FString::Printf(TEXT("Size_Member_%d"), Index)));
+	}
+	SelfRow.Bind(Find<UUserWidget>(this, TEXT("Member_Self")), nullptr);
+}
+
+void UPDRaidHUDWidget::RefreshMemberRows(const UPDRaidHUDViewModel& Data, bool bPreview)
+{
+	const auto ST = [](FName Key) { return UPDRaidHUDViewModel::Text(Key); };
+	const auto& PreviewColors = GetDefault<UPDUISettings>()->MapPingColors;
+	const auto IdentityColor = [&](const APlayerState* Owner, int32 PreviewIndex)
+	{
+		return bPreview && !PreviewColors.IsEmpty() ? PreviewColors[PreviewIndex % PreviewColors.Num()] : PDMapUI::PingColor(GetWorld(), Owner);
+	};
+	for (int32 Index = 0; Index < UE_ARRAY_COUNT(TeamRows); ++Index)
+	{
+		FMemberRow& Row = TeamRows[Index];
+		const bool bVisible = Data.Members.IsValidIndex(Index);
+		Row.SetVisible(bVisible);
+		if (!bVisible) continue;
+
+		const FPDRaidHUDMember& Member = Data.Members[Index];
+		const bool bDowned = Member.Status == EPDRaidHUDMemberStatus::Downed;
+		TOptional<FLinearColor> Color;
+		if (bDowned || Member.Status == EPDRaidHUDMemberStatus::Dead) Color = Presentation.Negative;
+		else if (Member.Status == EPDRaidHUDMemberStatus::Extracting) Color = Presentation.Accent;
+		else if (Member.Status == EPDRaidHUDMemberStatus::Extracted) Color = Presentation.Positive;
+		Row.Refresh(Member.Name, bDowned ? Member.DownedHealth : Member.Health, bDowned ? Member.MaxDownedHealth : Member.MaxHealth,
+			MemberStatusText(Member), bDowned || Member.Status == EPDRaidHUDMemberStatus::Alive || Member.Status == EPDRaidHUDMemberStatus::Extracting,
+			IdentityColor(Member.PlayerState, Index + 1), Color, Presentation.Muted);
+	}
+
+	FText SelfStatus;
+	const bool bSelfFinished = Data.SelfStatus == EPDRaidHUDMemberStatus::Extracted || Data.SelfStatus == EPDRaidHUDMemberStatus::Dead
+		|| Data.SelfStatus == EPDRaidHUDMemberStatus::Left;
+	if (bSelfFinished) SelfStatus = ST(Data.SelfStatus == EPDRaidHUDMemberStatus::Extracted ? TEXT("Member.Extracted")
+		: Data.SelfStatus == EPDRaidHUDMemberStatus::Left ? TEXT("Member.Left") : TEXT("Member.Dead"));
+	else if (Data.bDowned) SelfStatus = Data.bBeingRevived ? ST(TEXT("Member.Reviving")) : Data.DownedSeconds >= 0.f
+		? FText::Format(ST(TEXT("Health.DownedWait")), FText::AsNumber(FMath::CeilToInt(Data.DownedSeconds))) : ST(TEXT("Health.Downed"));
+	SelfRow.Refresh(Data.SelfName.IsEmpty() ? ST(TEXT("Health.Self")) : Data.SelfName,
+		Data.bDowned ? Data.DownedHealth : Data.Health, Data.bDowned ? Data.MaxDownedHealth : Data.MaxHealth, SelfStatus, !bSelfFinished,
+		IdentityColor(Data.SelfPlayerState, 0), Data.SelfStatus == EPDRaidHUDMemberStatus::Extracted ? TOptional<FLinearColor>(Presentation.Positive)
+		: Data.bDowned || bSelfFinished ? TOptional<FLinearColor>(Presentation.Negative) : TOptional<FLinearColor>(), Presentation.Muted);
+}
+
 void UPDRaidHUDWidget::RefreshVisuals(UPDRaidHUDViewModel& Data, const FGeometry& Geometry, bool bPreview, const float DeltaSeconds)
 {
 	const APDRaidGameState* State = GetWorld() ? GetWorld()->GetGameState<APDRaidGameState>() : nullptr;
@@ -162,60 +278,7 @@ void UPDRaidHUDWidget::RefreshVisuals(UPDRaidHUDViewModel& Data, const FGeometry
 		Text(this, TEXT("Text_SpectatingTarget"), TargetText);
 	}
 	UpdateResponsiveScale(Geometry, bPreview);
-	const auto MemberRow = [&](UUserWidget* Row, const APlayerState* Owner, const FText& Name, float Health, float Maximum,
-		const FText& Status, TOptional<FLinearColor> StateColor, bool bHealthVisible, int32 PreviewColor)
-	{
-		if (!Row) return;
-		Text(Row, TEXT("Text_Name"), Name);
-		Text(Row, TEXT("Text_Health"), !bHealthVisible ? FText::GetEmpty() : Maximum > 0.f
-			? FText::Format(ST(TEXT("Health.Format")), FText::AsNumber(FMath::CeilToInt(Health)), FText::AsNumber(FMath::CeilToInt(Maximum)))
-			: ST(TEXT("Value.Unknown")));
-		Text(Row, TEXT("Text_Status"), Status);
-		Show(Row->GetWidgetFromName(TEXT("Text_Status")), !Status.IsEmpty());
-		if (auto* Identity = Find<UImage>(Row, TEXT("Image_Identity")))
-		{
-			const auto& Colors = GetDefault<UPDUISettings>()->MapPingColors;
-			Identity->SetColorAndOpacity(bPreview && !Colors.IsEmpty() ? Colors[PreviewColor % Colors.Num()] : PDMapUI::PingColor(GetWorld(), Owner));
-		}
-		if (auto* Bar = Find<UProgressBar>(Row, TEXT("Bar_Health")))
-		{
-			FLinearColor* Authored = AuthoredBarColors.Find(Bar);
-			if (!Authored) Authored = &AuthoredBarColors.Add(Bar, Bar->GetFillColorAndOpacity());
-			Bar->SetFillColorAndOpacity(StateColor.Get(*Authored));
-			Bar->SetPercent(bHealthVisible && Maximum > 0.f ? FMath::Clamp(Health / Maximum, 0.f, 1.f) : 0.f);
-		}
-		if (auto* StatusText = Find<UTextBlock>(Row, TEXT("Text_Status")))
-			StatusText->SetColorAndOpacity(FSlateColor(StateColor.Get(Presentation.Muted)));
-	};
-	const int32 Count = FMath::Min(3, Data.Members.Num());
-	for (int32 I = 0; I < 3; ++I)
-	{
-		auto* Row = Find<UUserWidget>(this, *FString::Printf(TEXT("Member_%d"), I));
-		Show(GetWidgetFromName(*FString::Printf(TEXT("Size_Member_%d"), I)), I < Count);
-		Show(Row, I < Count);
-		if (I >= Count) continue;
-		const auto& Member = Data.Members[I];
-		const bool bDowned = Member.Status == EPDRaidHUDMemberStatus::Downed;
-		const FText Status = MemberStatusText(Member);
-		TOptional<FLinearColor> Color;
-		if (bDowned || Member.Status == EPDRaidHUDMemberStatus::Dead) Color = Presentation.Negative;
-		else if (Member.Status == EPDRaidHUDMemberStatus::Extracting) Color = Presentation.Accent;
-		else if (Member.Status == EPDRaidHUDMemberStatus::Extracted) Color = Presentation.Positive;
-		MemberRow(Row, Member.PlayerState, Member.Name, bDowned ? Member.DownedHealth : Member.Health,
-			bDowned ? Member.MaxDownedHealth : Member.MaxHealth, Status, Color,
-			bDowned || Member.Status == EPDRaidHUDMemberStatus::Alive || Member.Status == EPDRaidHUDMemberStatus::Extracting, I + 1);
-	}
-	FText SelfStatus;
-	const bool bSelfFinished = Data.SelfStatus == EPDRaidHUDMemberStatus::Extracted || Data.SelfStatus == EPDRaidHUDMemberStatus::Dead
-		|| Data.SelfStatus == EPDRaidHUDMemberStatus::Left;
-	if (bSelfFinished) SelfStatus = ST(Data.SelfStatus == EPDRaidHUDMemberStatus::Extracted ? TEXT("Member.Extracted")
-		: Data.SelfStatus == EPDRaidHUDMemberStatus::Left ? TEXT("Member.Left") : TEXT("Member.Dead"));
-	else if (Data.bDowned) SelfStatus = Data.bBeingRevived ? ST(TEXT("Member.Reviving")) : Data.DownedSeconds >= 0.f
-		? FText::Format(ST(TEXT("Health.DownedWait")), FText::AsNumber(FMath::CeilToInt(Data.DownedSeconds))) : ST(TEXT("Health.Downed"));
-	MemberRow(Find<UUserWidget>(this, TEXT("Member_Self")), Data.SelfPlayerState, Data.SelfName.IsEmpty() ? ST(TEXT("Health.Self")) : Data.SelfName,
-		Data.bDowned ? Data.DownedHealth : Data.Health, Data.bDowned ? Data.MaxDownedHealth : Data.MaxHealth,
-		SelfStatus, Data.SelfStatus == EPDRaidHUDMemberStatus::Extracted ? TOptional<FLinearColor>(Presentation.Positive)
-		: Data.bDowned || bSelfFinished ? TOptional<FLinearColor>(Presentation.Negative) : TOptional<FLinearColor>(), !bSelfFinished, 0);
+	RefreshMemberRows(Data, bPreview);
 
 	const auto ItemSlot = [&](UUserWidget* ItemWidget, const FPDRaidHUDItem& Item, const FText& Key, bool bSelected, bool bWeapon)
 	{
