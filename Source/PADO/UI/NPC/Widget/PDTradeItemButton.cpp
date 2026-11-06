@@ -16,6 +16,7 @@
 #include "UI/Inventory/PDItemTooltipWidget.h"
 #include "UI/Inventory/PDInventoryItemWidget.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
+#include "UI/Inventory/PDItemPresentationData.h"
 
 UPDTradeItemButton::UPDTradeItemButton(const FObjectInitializer& ObjectInitializer) : Super(ObjectInitializer)
 {
@@ -114,6 +115,15 @@ void UPDTradeItemButton::RefreshEntry()
 		ItemImage->SetVisibility(ESlateVisibility::HitTestInvisible);
 	}
 	else ItemImage->SetVisibility(ESlateVisibility::Hidden);
+	if (auto* Category = Cast<UImage>(GetWidgetFromName(TEXT("CatalogCategoryIcon"))))
+	{
+		FPDItemInstance Instance = Entry.Item;
+		if (!Instance.ItemId.IsValid()) Instance.ItemId = FGameplayTag::RequestGameplayTag(Entry.ItemId, false);
+		const auto* Definition = PDInventoryUI::FindDefinition(this, Instance);
+		auto* CategoryTexture = bEmptySlot ? nullptr : PDItemPresentation::ResolveCategoryIcon(this, Definition);
+		if (CategoryTexture) Category->SetBrushFromTexture(CategoryTexture);
+		Category->SetVisibility(CategoryTexture ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	}
 	SelectionLine->SetVisibility(GetSelected() ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Hidden);
 	if (ItemVisual)
 	{

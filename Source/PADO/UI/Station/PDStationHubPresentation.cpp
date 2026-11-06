@@ -123,6 +123,12 @@ void UPDStationHUDWidget::ShowTraderDirectory(const bool bShow)
 			if (It->ActorHasTag(TEXT("PD.Station.TradersCamera"))) { Target = *It; break; }
 	}
 	bTraderDirectoryOpen = bShow;
+	for (const auto& Entry : { TPair<const TCHAR*, bool>(TEXT("HubHomeButton"), !bShow), TPair<const TCHAR*, bool>(TEXT("HubTradersButton"), bShow) })
+		if (auto* Button = PDUIAuthored::Find<UPDButtonBase>(*this, Entry.Key))
+		{
+			Button->SetIsSelectable(true);
+			Button->SetIsSelected(Entry.Value, false);
+		}
 	for (const auto& Entry : {TPair<const TCHAR*, bool>(TEXT("HubHomeSurface"), !bShow),
 		TPair<const TCHAR*, bool>(TEXT("HubDirectorySurface"), bShow)})
 		if (auto* Surface = PDUIAuthored::Find<UWidget>(*this, Entry.Key))

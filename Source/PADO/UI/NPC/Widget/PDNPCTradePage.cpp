@@ -534,7 +534,7 @@ void UPDNPCTradePage::UpdateOfferGridSize()
 	const auto* TileBounds = DefaultTile ? Cast<USizeBox>(DefaultTile->GetWidgetFromName(TEXT("SizeBox_0"))) : nullptr;
 	const float TileWidth = TileBounds ? TileBounds->GetWidthOverride() : 128.f;
 	const float Padding = OfferGrid ? OfferGrid->GetSlotPadding().Right : 0.f;
-	const int32 Columns = FMath::Clamp(FMath::FloorToInt(Bounds->GetCachedGeometry().GetLocalSize().X / FMath::Max(TileWidth + Padding, 1.f)), 2, 5);
+	const int32 Columns = FMath::Clamp(FMath::FloorToInt(Bounds->GetCachedGeometry().GetLocalSize().X / FMath::Max(TileWidth + Padding, 1.f)), 2, FMath::Clamp(Screen().MaxOfferColumns, 2, 5));
 	if (Columns == Screen().OfferColumns) return;
 	Screen().OfferColumns = Columns;
 	RenderedSnapshotRevision = -1;
