@@ -8,6 +8,8 @@
 namespace PDUIAuthored
 {
 	PADO_API bool Install(UUserWidget& Owner, const TCHAR* AssetClassPath);
+	/** Plays an optional UMG animation authored in this WBP; no native timing or visual defaults. */
+	PADO_API void PlayMotion(UUserWidget& Owner, FName AnimationName);
 	PADO_API void InitializeClone(UUserWidget& Owner,UWidget& Widget);
 	PADO_API UWidget* CloneBranch(UUserWidget& Owner,UWidget& Prototype);
 	template<typename T> T* Find(UUserWidget& Owner, const TCHAR* Name)

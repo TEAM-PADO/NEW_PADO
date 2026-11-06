@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "CommonButtonBase.h"
+#include "UI/Common/PDUIAccentMotion.h"
 #include "PDButtonBase.generated.h"
 
 class UCommonTextBlock;
@@ -29,8 +30,20 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "PADO|UI|Theme")
 	bool bApplyUITheme = false;
 
+	/** Opt-in for authored station buttons; font size and layout remain in WBP. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "PADO|UI|Theme")
+	bool bUseStyleTextColor = false;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "PADO|UI|Theme")
+	bool bUseAuthoredInteractionFx = false;
+
 protected:
 	virtual void NativePreConstruct() override;
+	virtual void NativeOnCurrentTextStyleChanged() override;
+	virtual void NativeOnHovered() override;
+	virtual void NativeOnUnhovered() override;
+	virtual void NativeOnSelected(bool bBroadcast) override;
+	virtual void NativeOnDeselected(bool bBroadcast) override;
+	virtual void NativeDestruct() override;
 
 	/** 버튼에 표시할 문구다. String Table 항목을 지정한다. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "PADO|UI")
@@ -47,4 +60,5 @@ private:
 	UPROPERTY(Transient)
 	TSubclassOf<UCommonButtonStyle> AuthoredStyle;
 	bool bCapturedAuthoredStyle = false;
+	FPDUIAccentMotion AccentMotion;
 };

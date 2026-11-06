@@ -4,6 +4,7 @@
 #include "UI/NPC/Widget/PDNPCServiceItemWidget.h"
 #include "UI/NPC/Widget/PDNPCDesigner.h"
 #include "UI/NPC/Service/PDServiceTradeBinding.h"
+#include "UI/Common/PDUIAuthoredLayout.h"
 #include "NPC/PDServiceNPC.h"
 
 #include "UI/Common/PDInputKeyWidget.h"
@@ -581,6 +582,7 @@ void UPDNPCTradeWidget::BindNPCService(const APDServiceNPC& NPC)
 	ServiceBinding = NewObject<UPDServiceTradeBinding>(this);
 	if (!ServiceBinding->Initialize(const_cast<APDServiceNPC*>(&NPC), GetOwningPlayer(), ViewModel)) ServiceBinding = nullptr;
 	if (ServiceBinding) ConversationCamera.Start(*this, NPC);
+	if (auto* Layout = PDNPCDesigner::GetLayout(this)) PDUIAuthored::PlayMotion(*Layout, TEXT("ScreenEnter"));
 }
 
 bool UPDNPCTradeWidget::RefreshServiceTrade()

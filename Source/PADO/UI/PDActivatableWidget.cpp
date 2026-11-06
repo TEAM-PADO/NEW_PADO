@@ -1,6 +1,13 @@
 #include "UI/PDActivatableWidget.h"
 
 #include "UI/Common/PDUITheme.h"
+#include "UI/Common/PDUIAuthoredLayout.h"
+
+void UPDActivatableWidget::NativeOnActivated()
+{
+	Super::NativeOnActivated();
+	PDUIAuthored::PlayMotion(*this, TEXT("ScreenEnter"));
+}
 
 void UPDActivatableWidget::NativePreConstruct()
 {
