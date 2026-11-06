@@ -59,6 +59,7 @@ public:
 	int32 GetSlotIndex() const { return SlotIndex; }
 	/** 가방 아이템의 메뉴다. 장착칸·창고 메뉴면 false다. */
 	bool IsBagItemMenu() const { return !bEquipment && !bStash; }
+	void RequestSale();
 
 	UPROPERTY(BlueprintAssignable, Category = "PADO|Inventory")
 	FPDItemActionMenuDismissedSignature OnDismissed;
@@ -84,6 +85,7 @@ protected:
 
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UButton> Button_Drop;
+	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UButton> Button_Sell;
 
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UBorder> Border_ClickCatcher;
@@ -108,6 +110,8 @@ protected:
 	UPROPERTY(meta = (BindWidget)) TObjectPtr<UButton> Button_Quickslot6;
 
 private:
+	void RefreshSaleAction();
+	UFUNCTION() void HandleSellClicked();
 	void ApplyActions(const struct FPDItemActionData& Data);
 	UFUNCTION()
 	void HandleUseClicked();

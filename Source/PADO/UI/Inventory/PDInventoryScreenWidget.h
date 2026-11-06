@@ -23,6 +23,9 @@ class UPDLootContainerComponent;
 class UPDQuantityDialogWidget;
 class UPDStashPageTabsWidget;
 class UTextBlock;
+class APDServiceNPC;
+class UPDTradeViewModel;
+class UPDServiceTradeBinding;
 
 /**
  * 인벤토리 화면 전체다. Tab·I로 GameMenu 레이어에 열고 Tab·I·Esc로 닫는다.
@@ -72,6 +75,11 @@ public:
 
 	/** 보낸 요청의 결과를 기다리는 중이다. 그동안은 새 조작을 받지 않는다. */
 	bool IsRequestPending() const;
+	/** Station inventory sale reuses the authoritative NPC trade endpoint. */
+	int64 GetInventorySaleUnitPrice(const FPDItemInstance& Item) const;
+	void RequestInventorySale(const FPDItemInstance& Item, int32 SlotIndex, bool bStash);
+	/** Allows the inventory to own its short-lived sale session without opening the NPC screen. */
+	bool OwnsInventorySaleSession(const APDServiceNPC* NPC) const;
 
 	// ── 끌어 놓기 ───────────────────────────────────────────────
 
@@ -226,6 +234,20 @@ protected:
 	float PendingTimeout = 3.0f;
 
 private:
+	APDServiceNPC* FindInventorySaleNPC() const;
+	void BeginInventorySale(const FPDItemInstance& Item, int32 SlotIndex, bool bStash, int32 Quantity);
+	void AdvanceInventorySale(float DeltaSeconds);
+	void EndInventorySale(const FText& Message, bool bRestoreStash);
+	UPROPERTY(Transient) TObjectPtr<UPDTradeViewModel> InventorySaleModel;
+	UPROPERTY(Transient) TObjectPtr<UPDServiceTradeBinding> InventorySaleBinding;
+	TWeakObjectPtr<APDServiceNPC> InventorySaleNPC;
+	FPDItemInstance InventorySaleItem;
+	int32 InventorySaleSlot = INDEX_NONE;
+	int32 InventorySaleQuantity = 0;
+	bool bInventorySaleStash = false;
+	bool bInventorySalePending = false;
+	bool bInventorySaleSubmitted = false;
+	float InventorySaleElapsed = 0.f;
 	FSimpleDelegate DepartureReadyAction;
 	bool bDepartureReview = false;
 	void EnsureViewModel();

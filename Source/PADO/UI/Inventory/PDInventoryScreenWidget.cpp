@@ -71,7 +71,7 @@ void UPDInventoryScreenWidget::NativeOnInitialized()
 	Widget_EquipmentPanel->SetScreen(this);
 	Widget_PlayerInventory->SetPanelTitle(PDInventoryUI::GetText(TEXT("Inventory.CarriedTitle")));
 	if (auto* Close = Cast<UPDButtonBase>(GetWidgetFromName(TEXT("Button_Close"))))
-		Close->OnClicked().AddWeakLambda(this, [this]() { DeactivateWidget(); });
+		Close->OnClicked().AddWeakLambda(this, [this]() { if (!bInventorySalePending) DeactivateWidget(); });
 	if (auto* Ready = Cast<UPDButtonBase>(GetWidgetFromName(TEXT("DepartureReadyButton"))))
 		Ready->OnClicked().AddWeakLambda(this, [this] { const FSimpleDelegate Action = DepartureReadyAction; Action.ExecuteIfBound(); });
 	Widget_PlayerInventory->ClearSections();
@@ -168,6 +168,7 @@ void UPDInventoryScreenWidget::NativeOnInitialized()
 
 bool UPDInventoryScreenWidget::NativeOnHandleBackAction()
 {
+	if (bInventorySalePending) return true;
 	if (ItemMenu && ItemMenu->IsInViewport()) { HideItemMenu(); SetFocus(); return true; }
 	DeactivateWidget();
 	return true;
@@ -184,6 +185,12 @@ FReply UPDInventoryScreenWidget::NativeOnPreviewKeyDown(const FGeometry& InGeome
 	// 버튼(창고 정렬 등)에 초점이 있으면 Tab은 초점 이동으로 먼저 쓰여 화면까지 오지 않는다.
 	// 닫기 키는 버튼까지 내려가기 전에 받는다. 검색칸에 입력하는 동안에는 글자로 둔다.
 	const FKey Key = InKeyEvent.GetKey();
+	if (bInventorySalePending) return FReply::Handled();
+	if (Key == EKeys::S && ItemMenu && ItemMenu->IsInViewport())
+	{
+		if (!InKeyEvent.IsRepeat()) ItemMenu->RequestSale();
+		return FReply::Handled();
+	}
 	if (Key == EKeys::Escape && ItemMenu && ItemMenu->IsInViewport())
 	{
 		if (!InKeyEvent.IsRepeat()) { HideItemMenu(); SetFocus(); }
@@ -615,6 +622,7 @@ void UPDInventoryScreenWidget::NativeConstruct()
 
 void UPDInventoryScreenWidget::NativeDestruct()
 {
+	EndInventorySale(FText::GetEmpty(), false);
 	CloseQuantityDialog();
 	if (ViewModel) ViewModel->EndView(ViewSession);
 	ViewSession = 0;
@@ -633,6 +641,7 @@ void UPDInventoryScreenWidget::NativeOnActivated()
 
 void UPDInventoryScreenWidget::NativeOnDeactivated()
 {
+	EndInventorySale(FText::GetEmpty(), false);
 	DepartureReadyAction.Unbind();
 	bDepartureReview = false;
 	if (auto* Bar = GetWidgetFromName(TEXT("DepartureReviewBar"))) Bar->SetVisibility(ESlateVisibility::Collapsed);
@@ -669,6 +678,7 @@ void UPDInventoryScreenWidget::NativeTick(const FGeometry& MyGeometry, const flo
 {
 	Super::NativeTick(MyGeometry, DeltaTime);
 	if (HasCurrentView()) ViewModel->Advance(DeltaTime);
+	AdvanceInventorySale(DeltaTime);
 	UpdateStashColumns(MyGeometry);
 	UpdateAuthoredLayout(MyGeometry);
 	if (bTooltipVisible && Tooltip)
@@ -687,7 +697,7 @@ UPDLootContainerComponent* UPDInventoryScreenWidget::GetOpenedContainer() const
 
 bool UPDInventoryScreenWidget::IsRequestPending() const
 {
-	return HasCurrentView() && ViewModel->IsRequestPending();
+	return bInventorySalePending || (HasCurrentView() && ViewModel->IsRequestPending());
 }
 
 bool UPDInventoryScreenWidget::IsStashOpen() const
@@ -731,7 +741,8 @@ void UPDInventoryScreenWidget::ApplyViewData(const bool bExternalOnly)
 			BodyArmorGrid->RefreshViewData(Data.BodyArmor, GetCellSize());
 		}
 	}
-	if (!Widget_ExternalInventory || !ExternalGrid) return;
+	// Keep the authored stash frame steady while the sale temporarily owns the service endpoint.
+	if (bInventorySalePending || !Widget_ExternalInventory || !ExternalGrid) return;
 	if (UWidget* StashPanel = GetWidgetFromName(TEXT("InventoryStashPanel")))
 		StashPanel->SetVisibility(Data.bShowExternal ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
 	Widget_ExternalInventory->SetVisibility(Data.bShowExternal ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
@@ -861,12 +872,14 @@ void UPDInventoryScreenWidget::ShowItemMenu(const FPDItemInstance& Item, const i
 void UPDInventoryScreenWidget::ShowStashItemMenu(const FPDItemInstance& Item, const int32 StashSlot, const FVector2D& ScreenPosition)
 {
 	FVector2D Position;
-	if (!GetInventory() || IsRequestPending() || Item.Quantity < 2 || !PrepareItemMenu(ScreenPosition, Position)) return;
+	if (!GetInventory() || IsRequestPending() || (Item.Quantity < 2 && GetInventorySaleUnitPrice(Item) <= 0) || !PrepareItemMenu(ScreenPosition, Position)) return;
 	ItemMenu->ConfigureForStash(this, Item, StashSlot, Position);
 }
 
 void UPDInventoryScreenWidget::ShowTooltip(const FPDItemInstance& Item)
 {
+	// A hovered slot can receive another enter event while the modal is being mounted.
+	if (IsRequestPending() || (QuantityDialog.IsValid() && QuantityDialog->IsActivated())) return;
 	if (ItemMenu && ItemMenu->IsInViewport()) return;
 	if (!Tooltip)
 	{

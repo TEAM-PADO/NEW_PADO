@@ -227,6 +227,13 @@ void UPDInventoryViewModel::TryOpenInventoryStash()
 	}
 }
 
+void UPDInventoryViewModel::ShowServiceStatus(const FText& Message, const bool bReopenStash)
+{
+	if (!ActiveSession) return;
+	if (!Message.IsEmpty()) ShowStatus(Message);
+	if (bReopenStash) TryOpenInventoryStash();
+}
+
 void UPDInventoryViewModel::Refresh(const bool bExternalOnly)
 {
 	if (!bExternalOnly)

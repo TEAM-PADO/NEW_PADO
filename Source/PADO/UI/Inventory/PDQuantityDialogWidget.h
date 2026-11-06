@@ -34,10 +34,13 @@ public:
 
 	/** 확인 없이 닫는다. 인벤토리 화면이 닫힐 때 쓴다. */
 	void Cancel();
+	/** Inventory sale presentation only; server pricing remains in the existing service request. */
+	void SetSaleUnitPrice(int64 UnitPrice);
 
 protected:
 	virtual void NativeOnInitialized() override;
 	virtual bool NativeOnHandleBackAction() override;
+	virtual FReply NativeOnPreviewKeyDown(const FGeometry& Geometry, const FKeyEvent& Event) override;
 	virtual UWidget* NativeGetDesiredFocusTarget() const override;
 
 	UPROPERTY(meta = (BindWidget))
@@ -65,6 +68,9 @@ protected:
 	TObjectPtr<UPDButtonBase> Button_Cancel;
 
 private:
+	void RefreshSalePrice();
+	int64 SaleUnitPrice = 0;
+	FText SaleItemName;
 	/** 입력 칸의 숫자다. 비었거나 숫자가 아니면 INDEX_NONE이다. */
 	int32 ReadQuantity() const;
 	void WriteQuantity(int32 Quantity);
