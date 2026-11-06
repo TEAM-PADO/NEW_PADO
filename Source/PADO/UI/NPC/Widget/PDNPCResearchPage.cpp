@@ -62,7 +62,6 @@ void UPDNPCResearchPage::Refresh()
 	Purchase->SetIsEnabled(false); Cancel->SetVisibility(ESlateVisibility::Collapsed);
 	ResearchFocusTarget = nullptr;
 	for (const TCHAR* Name : {TEXT("ResearchNotice"),TEXT("ResearchTitle"),TEXT("ResearchStage"),TEXT("ResearchEffect"),TEXT("ResearchCost"),TEXT("ResearchReason"),TEXT("ResearchShortage"),TEXT("ResearchCompleted")}) Label(Name,FText::GetEmpty());
-	Label(TEXT("ResearchRefund"), Text(TEXT("Research.UI.NoRefund")));
 	UPDServiceTradeBinding* Binding = GetServiceBinding();
 	UPDServiceComponent* Service = Binding ? Binding->GetService() : nullptr;
 	UPDInventoryComponent* Inventory = Binding ? Binding->GetInventory() : nullptr;
@@ -111,6 +110,7 @@ void UPDNPCResearchPage::Refresh()
 			auto* StageRow = CreateWidget<UUserWidget>(&Screen(), Screen().ResearchStageRowClass);
 			auto* Node = Cast<UPDResearchStageButton>(StageRow->GetWidgetFromName(TEXT("StageNode")));
 			if (!Node) continue;
+			if (auto* Number = Cast<UCommonTextBlock>(StageRow->GetWidgetFromName(TEXT("StageNumber")))) Number->SetText(FText::AsNumber(Stage));
 			Node->Rename(*MakeUniqueObjectName(Node->GetOuter(),Node->GetClass(),FName(*FString::Printf(TEXT("ResearchNode_%s_Stage%d_Node"),*Id.ToString(),Stage))).ToString());
 			if (UWidget* Line = StageRow->GetWidgetFromName(TEXT("StageConnectorSize"))) Line->SetVisibility(Stage > 1 ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 			Node->SetStageState(Stage <= CurrentLevel,Id == SelectedResearch && Stage == SelectedResearchStage,Stage == CurrentLevel + 1 && bUnlocked && !Screen().IsServiceLocked());
@@ -137,6 +137,7 @@ void UPDNPCResearchPage::Refresh()
 	const bool bCompleted = SelectedResearchStage <= Level;
 	const bool bNext = SelectedResearchStage == Level + 1;
 	const bool bAvailable = bUnlocked && !Screen().IsServiceLocked() && !bWaiting && CostItem && Owned >= Cost && bNext;
+	Label(TEXT("ResearchCostHeading"), bCompleted ? FText::GetEmpty() : NSLOCTEXT("PADO.NPC", "ResearchCostHeading", "필요 코어"));
 	if (auto* CostSlots = Cast<UPanelWidget>(Find(TEXT("ResearchCostSlots"))))
 	{
 		CostSlots->ClearChildren();
@@ -151,11 +152,15 @@ void UPDNPCResearchPage::Refresh()
 	{
 		Label(TEXT("ResearchCost"),FText::Format(Text(TEXT("Research.Cost")),CostItem ? CostItem->DisplayName : Text(TEXT("Research.UI.Material")),FText::AsNumber(Owned),FText::AsNumber(Cost)));
 		if (Find(TEXT("ResearchCostSlots")) && CostItem) Label(TEXT("ResearchCost"), FText::GetEmpty());
-		if (!bNext) Label(TEXT("ResearchReason"),Text(TEXT("Research.UI.Previous")));
-		else if (!CostItem) Label(TEXT("ResearchReason"),Text(TEXT("Progress.Unavailable")));
-		else if (Owned < Cost) Label(TEXT("ResearchShortage"),Text(TEXT("Reject.NotEnoughItems")));
+		if (bUnlocked && !Screen().IsServiceLocked())
+		{
+			if (!bNext) Label(TEXT("ResearchReason"),Text(TEXT("Research.UI.Previous")));
+			else if (!CostItem) Label(TEXT("ResearchReason"),Text(TEXT("Progress.Unavailable")));
+			else if (Owned < Cost) Label(TEXT("ResearchShortage"),Text(TEXT("Reject.NotEnoughItems")));
+		}
 	}
 	const bool bConfirm = ConfirmResearch == SelectedResearch;
+	Label(TEXT("ResearchRefund"), bConfirm ? Text(TEXT("Research.UI.NoRefund")) : FText::GetEmpty());
 	Purchase->SetButtonText(Text(bConfirm ? TEXT("Research.Confirm") : TEXT("Research.UI.Purchase")));
 	Purchase->SetIsEnabled(bAvailable);
 	if (bConfirm && bAvailable) ResearchFocusTarget = Purchase;

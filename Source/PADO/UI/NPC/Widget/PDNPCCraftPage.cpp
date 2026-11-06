@@ -121,7 +121,7 @@ void UPDNPCCraftPage::Refresh()
 		UPDButtonBase* Button = nullptr;
 		if (RecipeSlots)
 		{
-			Button = AddItemSlot(RecipeSlots, Catalog->FindDefinition(Id), FText::AsNumber(Row->CraftYield), Hint, false, bRecipeLocked);
+			Button = AddItemSlot(RecipeSlots, Catalog->FindDefinition(Id), FText::AsNumber(Row->CraftYield), FText::GetEmpty(), false, bRecipeLocked);
 			if (Button) Button->OnClicked().AddWeakLambda(this, SelectRecipe);
 		}
 		else Button = AddListEntry(Entries, Catalog->FindDefinition(Id)->DisplayName, Hint, SelectRecipe, bRecipeLocked);

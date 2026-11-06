@@ -308,11 +308,6 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 			bSelectedRecipeHasNPCStyle |= Button->GetStyle() && Button->GetStyle()->IsA<UPDNPCButtonStyle>();
 	TestTrue(TEXT("Selected recipe uses the NPC button style after construction"), bSelectedRecipeHasNPCStyle);
 	const FString UnlockName = UPDServiceViewModel::Text(TEXT("Quest.Quest_FirstAmmo.Title")).ToString();
-	TestTrue(TEXT("Locked recipe names the quest that unlocks it"), CraftWidgets.ContainsByPredicate([&](const UWidget* Widget)
-	{
-		const UTextBlock* Text = Cast<UTextBlock>(Widget);
-		return Text && Text->GetText().ToString().Contains(UnlockName);
-	}));
 	if (auto* Reason = Cast<UCommonTextBlock>(CraftLayout->GetWidgetFromName(TEXT("CraftActionReason"))))
 	{
 		TestTrue(TEXT("Disabled crafting explains missing materials beside the action"), Reason->GetText().EqualTo(UPDServiceViewModel::Text(TEXT("Reject.NotEnoughItems"))));
@@ -327,9 +322,12 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		{
 			TestTrue(TEXT("Locked recipe can be selected"), LockedButton->GetIsEnabled());
 			TestTrue(TEXT("Locked recipe displays a lock glyph"), LockedRow->GetWidgetFromName(TEXT("ServiceLock"))->IsVisible());
+			TestFalse(TEXT("Recipe grid avoids repeating the full unlock explanation"), LockedRow->GetWidgetFromName(TEXT("ItemStatus"))->IsVisible());
 			const auto* Style = LockedButton->GetStyle();
 			TestTrue(TEXT("Recipe selection uses the common inventory visual"), Style && LockedRow->GetWidgetFromName(TEXT("ItemVisual")));
 			LockedButton->OnClicked().Broadcast();
+			const auto* Unlock = Cast<UTextBlock>(CraftLayout->GetWidgetFromName(TEXT("CraftUnlock")));
+			TestTrue(TEXT("Selected locked recipe names its unlocking quest in the inspector"), Unlock && Unlock->GetText().ToString().Contains(UnlockName));
 			const auto* Reason = Cast<UCommonTextBlock>(CraftLayout->GetWidgetFromName(TEXT("CraftActionReason")));
 			TestTrue(TEXT("Inspecting locked recipe explains the disabled action"), Reason && Reason->GetText().EqualTo(UPDServiceViewModel::Text(TEXT("Reject.Locked"))));
 			Capture(TEXT("Craft-Locked.png"));
@@ -379,6 +377,29 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	if (auto* Confirm = Cast<UPDButtonBase>(CraftLayout->GetWidgetFromName(TEXT("CraftConfirmButton"))))
 		TestFalse(TEXT("Empty recipe list has no craft action"), Confirm->GetIsEnabled());
 	Service->ServiceItems = OriginalServiceItems;
+	FPDNPCMenuBookmark CoreRecipe;
+	CoreRecipe.ServiceTab = EPDServiceTab::Craft;
+	CoreRecipe.OfferId = TEXT("Item.Id.Core.Lesser");
+	Screen->RestoreMenuBookmark(CoreRecipe);
+	TestEqual(TEXT("Blacksmith craft includes the production core recipe"), Screen->CaptureMenuBookmark().OfferId, CoreRecipe.OfferId);
+	if (auto* Confirm = Cast<UPDButtonBase>(CraftLayout->GetWidgetFromName(TEXT("CraftConfirmButton"))))
+		TestFalse(TEXT("Moving core craft preserves the quest unlock"), Confirm->GetIsEnabled());
+	const FGameplayTag CoreTag = FGameplayTag::RequestGameplayTag(CoreRecipe.OfferId);
+	const FGameplayTag FragmentTag = FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Material.CoreFragment"));
+	auto* CoreRuntime = FindFProperty<FStructProperty>(UPDServiceComponent::StaticClass(), TEXT("RuntimeState"))->ContainerPtrToValuePtr<FPDServiceRuntimeState>(Service);
+	CoreRuntime->UnlockedItems.AddTag(CoreTag);
+	TestTrue(TEXT("Core recipe fixture supplies bag fragments"), CraftInventory->ServerCreateItem(FragmentTag, 2) == EPDItemContainerResult::Success);
+	TestTrue(TEXT("Core recipe fixture supplies stash fragments"), CraftInventory->ServerCreateInStash(FragmentTag, 2) == EPDItemContainerResult::Success);
+	const int32 CoresBefore = CraftInventory->CountIncludingStash(CoreTag);
+	Screen->RestoreMenuBookmark(CoreRecipe);
+	if (auto* Confirm = Cast<UPDButtonBase>(CraftLayout->GetWidgetFromName(TEXT("CraftConfirmButton"))))
+	{
+		TestTrue(TEXT("Unlocked core is craftable at the blacksmith"), Confirm->GetIsEnabled());
+		Confirm->OnClicked().Broadcast();
+	}
+	TestEqual(TEXT("Blacksmith craft consumes all four production fragments"), CraftInventory->CountIncludingStash(FragmentTag), 0);
+	TestEqual(TEXT("Blacksmith craft grants one production core"), CraftInventory->CountIncludingStash(CoreTag), CoresBefore + 1);
+	CoreRuntime->UnlockedItems.RemoveTag(CoreTag);
 	NPC->SetData(NPCs, TEXT("NPC_CoreSpecialist"));
 	UClass* StationResearchClass = LoadClass<UUserWidget>(nullptr, TEXT("/Game/PADO/UI/NPC/WBP_NPCResearchView_Station.WBP_NPCResearchView_Station_C"));
 	UClass* StationTrackClass = LoadClass<UUserWidget>(nullptr, TEXT("/Game/PADO/UI/NPC/WBP_NPCResearchTrack_Station.WBP_NPCResearchTrack_Station_C"));
@@ -390,12 +411,8 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	Screen->ResearchStageRowClass = StationStageRowClass;
 	Screen->BindNPCService(*NPC);
 	const TArray<EPDServiceTab> DoctorTabs = PDServiceNPCUI::GetTabs(*NPC);
-	TestTrue(TEXT("Doctor uses existing core craft, research and quest services"), DoctorTabs.Contains(EPDServiceTab::CoreCraft) && DoctorTabs.Contains(EPDServiceTab::Upgrade) && DoctorTabs.Contains(EPDServiceTab::Quest));
+	TestTrue(TEXT("Doctor offers research and quests without duplicate core crafting"), DoctorTabs.Num() == 2 && DoctorTabs.Contains(EPDServiceTab::Upgrade) && DoctorTabs.Contains(EPDServiceTab::Quest));
 	Screen->SetServiceTabs(DoctorTabs);
-	Screen->ShowServiceTab(EPDServiceTab::CoreCraft);
-	TestEqual(TEXT("Doctor core craft selects the production core recipe"), Screen->CaptureMenuBookmark().OfferId, FName(TEXT("Item.Id.Core.Lesser")));
-	if (auto* Confirm = Cast<UPDButtonBase>(CraftLayout->GetWidgetFromName(TEXT("CraftConfirmButton"))))
-		TestFalse(TEXT("Inspecting the core recipe never bypasses its quest unlock"), Confirm->GetIsEnabled());
 	Screen->ShowServiceTab(EPDServiceTab::Upgrade);
 	TestTrue(TEXT("Research mounts the actual station WBP"), CraftHost->GetChildAt(0)->GetClass() == StationResearchClass);
 	if (CraftQuantityInput)

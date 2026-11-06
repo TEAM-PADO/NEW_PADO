@@ -23,6 +23,7 @@
 #include "Tests/PDCharacterTestUtils.h"
 #include "UI/NPC/PDServiceNPCUIUtils.h"
 #include "UI/NPC/Widget/PDNPCTradeWidget.h"
+#include "UI/NPC/Widget/PDNPCMenuBookmark.h"
 #include "UI/NPC/Widget/PDTradeItemButton.h"
 #include "UI/NPC/Widget/PDTradeInventoryPanel.h"
 #include "UI/Inventory/PDInventoryItemWidget.h"
@@ -240,6 +241,12 @@ bool FPDNPCCompositionTest::RunTest(const FString&)
 	Capture(TEXT("Craft"),FIntPoint(1920,1080));
 	Capture(TEXT("Craft"),FIntPoint(1280,720));
 	Capture(TEXT("Craft"),FIntPoint(1024,768));
+	FPDNPCMenuBookmark CoreRecipe;
+	CoreRecipe.ServiceTab = EPDServiceTab::Craft;
+	CoreRecipe.OfferId = TEXT("Item.Id.Core.Lesser");
+	Screen->RestoreMenuBookmark(CoreRecipe);
+	TestEqual(TEXT("Blacksmith exposes core production through craft"), Screen->CaptureMenuBookmark().OfferId, CoreRecipe.OfferId);
+	Capture(TEXT("CoreCraft"),FIntPoint(1920,1080));
 	Screen->ShowQuestTab();
 	Capture(TEXT("Quest"),FIntPoint(1920,1080));
 	Capture(TEXT("Quest"),FIntPoint(1280,720));
@@ -255,8 +262,7 @@ bool FPDNPCCompositionTest::RunTest(const FString&)
 		Screen->ActivateWidget();
 		PDServiceNPCUI::ConfigureScreen(*Screen,*NPC);
 		Controller->PlayerCameraManager->UpdateCamera(1.f);
-		Screen->ShowServiceTab(EPDServiceTab::CoreCraft);
-		Capture(TEXT("CoreCraft"),FIntPoint(1920,1080));
+		TestFalse(TEXT("Doctor no longer offers core crafting"), PDServiceNPCUI::GetTabs(*NPC).Contains(EPDServiceTab::CoreCraft));
 		Screen->ShowServiceTab(EPDServiceTab::Upgrade);
 		Capture(TEXT("Research"),FIntPoint(1920,1080));
 		Capture(TEXT("Research"),FIntPoint(1280,720));
