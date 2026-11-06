@@ -13,6 +13,7 @@
 #include "Core/GameFlow/PDGameFlowSubsystem.h"
 #include "Core/Profile/PDProfileSubsystem.h"
 #include "Core/Profile/PDSessionProfileSubsystem.h"
+#include "Containers/Ticker.h"
 #include "TimerManager.h"
 #include "Character/PDPlayerState.h"
 #include "Inventory/PDInventoryComponent.h"
@@ -450,6 +451,29 @@ void APDPlayerController::ClientSaveProfileCheckpoint_Implementation(const FPDPr
 	}
 	UPDProfileSubsystem* Profile = GetLocalProfileSubsystem();
 	FString Error;
+	// Seamless travel can deliver this RPC before the owning PlayerState channel.
+	// Wait for its validator before committing; keep the normal file save and ACK.
+	if (Profile && Profile->HasProfile() && Checkpoint.ActiveRaidId.IsValid()
+		&& Checkpoint.SessionId == ProfileSessionId && !GetProfileInventory()
+		&& UPDSessionProfileSubsystem::IsWithinTransportLimits(Checkpoint.Items))
+	{
+		const TWeakObjectPtr<UWorld> CheckpointWorld(GetWorld());
+		const double Deadline = FPlatformTime::Seconds() + 10.;
+		FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateWeakLambda(this,
+			[this, CheckpointWorld, Checkpoint, bRaidExtraction, Deadline](float)
+			{
+				if (!CheckpointWorld.IsValid() || GetWorld() != CheckpointWorld.Get() || ProfileSessionId != Checkpoint.SessionId) return false;
+				if (!GetProfileInventory())
+				{
+					if (FPlatformTime::Seconds() < Deadline) return true;
+					ServerProfileCheckpointSaved(Checkpoint.ResultId, false, 0, TEXT("출격 기록을 검증할 개인 인벤토리 복제를 기다리다 시간이 초과됐습니다."));
+					return false;
+				}
+				ClientSaveProfileCheckpoint_Implementation(Checkpoint, bRaidExtraction);
+				return false;
+			}), .1f);
+		return;
+	}
 	if (!Profile || !UPDSessionProfileSubsystem::IsWithinTransportLimits(Checkpoint.Items) || !Profile->CommitCheckpoint(Checkpoint, GetProfileInventory(), Error))
 	{
 		ServerProfileCheckpointSaved(Checkpoint.ResultId, false, 0, Error.IsEmpty() ? TEXT("로컬 프로필 또는 검증 조건이 준비되지 않았습니다.") : Error);
