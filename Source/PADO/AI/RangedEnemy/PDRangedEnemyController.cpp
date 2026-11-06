@@ -14,8 +14,11 @@
 #include "Perception/AISense.h"
 #include "Perception/AISense_Hearing.h"
 #include "Perception/AISense_Sight.h"
+#include "Perception/AISenseConfig_Sight.h"
+#include "AIHelpers.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/PlayerController.h"
 #include "TimerManager.h"
 #include "EnvironmentQuery/EnvQueryManager.h"
 #include "EnvironmentQuery/EnvQueryTypes.h"
@@ -23,6 +26,8 @@
 #include "NavigationPath.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/MeshComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
 #include "EngineUtils.h"
 
@@ -926,9 +931,49 @@ void APDRangedEnemyController::EndCombatFocus()
 
 void APDRangedEnemyController::SelectVisibleTarget()
 {
-	if (!GetPawn()) return;
+	const APDRangedEnemy* ControlledEnemy = Cast<APDRangedEnemy>(GetPawn());
+	if (!HasAuthority() || !IsValid(ControlledEnemy) || !ControlledEnemy->IsAlive()) return;
 	TArray<AActor*> SeenActors;
 	Perception->GetCurrentlyPerceivedActors(UAISense_Sight::StaticClass(), SeenActors);
+
+	// 기본 Sight의 중심점이 막혀도 머리가 노출된 플레이어는 최초 발견할 수 있게 한다.
+	const UAISenseConfig_Sight* SightConfig = Perception->GetSenseConfig<UAISenseConfig_Sight>();
+	if (SightConfig && Perception->IsRegistered() && Perception->IsSenseEnabled(SightConfig->GetSenseImplementation()))
+	{
+		FVector ObserverEye;
+		FRotator ObserverRotation;
+		ControlledEnemy->GetActorEyesViewPoint(ObserverEye, ObserverRotation);
+		const float VisionCos = FMath::Cos(FMath::DegreesToRadians(FMath::Clamp(SightConfig->PeripheralVisionAngleDegrees, 0.0f, 180.0f)));
+		FCollisionQueryParams HeadParams(SCENE_QUERY_STAT(PDAIHeadSight), true, ControlledEnemy);
+		HeadParams.AddIgnoredActor(this);
+		TArray<AActor*> AttachedActors;
+		ControlledEnemy->GetAttachedActors(AttachedActors, true, true);
+		HeadParams.AddIgnoredActors(AttachedActors);
+		for (FConstPlayerControllerIterator PlayerIt = GetWorld()->GetPlayerControllerIterator(); PlayerIt; ++PlayerIt)
+		{
+			const APlayerController* Player = PlayerIt->Get();
+			APDCharacterBase* PlayerBody = Cast<APDCharacterBase>(Player ? Player->GetPawn() : nullptr);
+			if (!IsValid(PlayerBody) || SeenActors.Contains(PlayerBody) || !IsHostile(PlayerBody)) continue;
+			const UPDHealthComponent* PlayerHealth = PlayerBody->GetHealthComponent();
+			if ((PlayerHealth && PlayerHealth->IsDead()) || !FAISenseAffiliationFilter::ShouldSenseTeam(
+				this, *PlayerBody, SightConfig->DetectionByAffiliation.GetAsFlags())) continue;
+			const float DetectionRadius = CurrentTarget.Get() == PlayerBody ? SightConfig->LoseSightRadius : SightConfig->SightRadius;
+			if (!FAISystem::CheckIsTargetInSightCone(ObserverEye, ObserverRotation.Vector(), VisionCos,
+				SightConfig->PointOfViewBackwardOffset, FMath::Square(SightConfig->NearClippingRadius),
+				FMath::Square(DetectionRadius), PlayerBody->GetActorLocation())) continue;
+
+			FVector HeadLocation;
+			FRotator HeadRotation;
+			PlayerBody->GetActorEyesViewPoint(HeadLocation, HeadRotation);
+			USkeletalMeshComponent* HeadMesh = PlayerHealth ? PlayerHealth->GetRagdollMesh() : nullptr;
+			if (!HeadMesh) HeadMesh = PlayerBody->GetMesh();
+			if (HeadMesh && HeadMesh->DoesSocketExist(TEXT("head"))) HeadLocation = HeadMesh->GetSocketLocation(TEXT("head"));
+			FHitResult HeadHit;
+			const bool bBlocked = GetWorld()->LineTraceSingleByChannel(HeadHit, ObserverEye, HeadLocation, ECC_Visibility, HeadParams);
+			const AActor* HitActor = HeadHit.GetActor();
+			if (!bBlocked || HitActor == PlayerBody || (HitActor && HitActor->IsOwnedBy(PlayerBody))) SeenActors.Add(PlayerBody);
+		}
+	}
 
 	AActor* BestActive = nullptr;
 	AActor* BestDowned = nullptr;
@@ -1082,4 +1127,7 @@ void APDRangedEnemyController::OnControlledEnemyDied(AActor* Killer)
 	StopMovement();
 	StateTreeAI->StopLogic(TEXT("Enemy died"));
 	ActiveCoverCycle.Reset();
+	// 컴포넌트 틱만 꺼서는 공용 지각 시스템의 감지가 중단되지 않는다.
+	Perception->UnregisterComponent();
+	SetActorTickEnabled(false);
 }
