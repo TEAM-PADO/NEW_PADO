@@ -93,12 +93,11 @@ void UPDNPCQuestPage::Refresh()
 	};
 	if (bSelectedQuestWasAccepted && State.CompletedQuests.Contains(SelectedServiceQuest)) CompletedPresentation = SelectedServiceQuest;
 	TArray<FName> Ids = NPCData->Quests;
-	const bool bStationCatalog = PDNPCDesigner::FindWidget(&Screen(), TEXT("StationCatalogLayout")) != nullptr;
 	Ids.RemoveAll([&](FName Id)
 	{
 		const auto* Row = Table->FindRow<FPDServiceQuestData>(Id, TEXT("Available NPC quests"), false);
 		return !Row || State.CompletedQuests.Contains(Id)
-			|| (!bStationCatalog && !State.AcceptedQuests.Contains(Id) && !Service->HasQuestPrerequisite(*Row));
+			|| (!State.AcceptedQuests.Contains(Id) && !Service->HasQuestPrerequisite(*Row));
 	});
 	Ids.StableSort([&](FName A, FName B) { return Rank(A) < Rank(B); });
 	if (CompletedPresentation.IsNone() && !Ids.Contains(SelectedServiceQuest)) SelectedServiceQuest = Ids.IsEmpty() ? NAME_None : Ids[0];

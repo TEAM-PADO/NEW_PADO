@@ -420,7 +420,7 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	Screen->ShowQuestTab();
 	TestFalse(TEXT("Unavailable boss quest stays out of the current NPC conversation"), SelectQuest(TEXT("Quest_Boss_CityHall")));
 	Capture(TEXT("QuestBossPrerequisite.png"));
-	// The station catalog exposes future quests without bypassing acceptance prerequisites.
+	// The station catalog uses the same actionable quest list as the NPC page.
 	UUserWidget* StationLayout = PDNPCDesigner::GetLayout(Screen);
 	if (auto* Overlay = StationLayout ? Cast<UOverlay>(StationLayout->GetRootWidget()) : nullptr)
 	{
@@ -430,12 +430,18 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		NPC->SetData(NPCs, TEXT("NPC_Supplier"));
 		Screen->BindNPCService(*NPC);
 		Screen->ShowQuestTab();
-		TestTrue(TEXT("Station shows a future supplier quest"), SelectQuest(TEXT("Quest_BackpackT3")));
-		const auto* Action = Cast<UPDButtonBase>(FindNPCWidget(Screen, TEXT("QuestAction")));
-		TestTrue(TEXT("Future quest cannot be accepted"), Action && !Action->GetIsEnabled());
-		const auto* Reason = Cast<UCommonTextBlock>(FindNPCWidget(Screen, TEXT("QuestPrerequisites")));
-		TestTrue(TEXT("Future quest explains its actual prerequisite"), Reason && !Reason->GetText().IsEmpty());
-		Capture(TEXT("StationLockedQuests.png"));
+		TestFalse(TEXT("Station hides future supplier quests"), SelectQuest(TEXT("Quest_BackpackT3")));
+		NPC->SetData(NPCs, TEXT("NPC_Blacksmith"));
+		Screen->BindNPCService(*NPC);
+		Screen->ShowQuestTab();
+		TestTrue(TEXT("Station retains an accepted quest"), SelectQuest(TEXT("Quest_FirstAmmo")));
+		TestFalse(TEXT("Station hides the locked successor of an active quest"), SelectQuest(TEXT("Quest_Shotgun")));
+		Runtime->CompletedQuests.AddUnique(TEXT("Quest_FirstAmmo"));
+		Screen->BindNPCService(*NPC);
+		Screen->ShowQuestTab();
+		TestFalse(TEXT("Completed quests leave the current list"), SelectQuest(TEXT("Quest_FirstAmmo")));
+		TestTrue(TEXT("A newly unlocked quest enters the station list"), SelectQuest(TEXT("Quest_Shotgun")));
+		Capture(TEXT("StationActionableQuests.png"));
 	}
 	else AddError(TEXT("Station fixture requires the authored shell overlay"));
 	return true;
