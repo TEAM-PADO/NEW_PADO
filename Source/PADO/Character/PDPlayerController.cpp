@@ -1239,6 +1239,11 @@ void APDPlayerController::HandleInventoryToggle()
 	OpenInventoryScreen();
 }
 
+void APDPlayerController::RequestToggleInventory()
+{
+	HandleInventoryToggle();
+}
+
 void APDPlayerController::HandleOpenedContainerChanged()
 {
 	const UCommonActivatableWidget* OpenScreen = InventoryScreen.Get();

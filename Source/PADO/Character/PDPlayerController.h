@@ -48,6 +48,8 @@ public:
 	UFUNCTION(Client, Reliable)
 	void ClientRegionPreparationFailed(const FString& Error, bool bTimedOut);
 	explicit APDPlayerController(const FObjectInitializer& ObjectInitializer);
+	/** Shared menu entry; uses the same inventory opening/closing rules as the bound input. */
+	void RequestToggleInventory();
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	/** 엔진이 Pawn·PlayerState를 파괴하기 전에 레이드 연결 종료 결과를 서버에 전달합니다. */
 	virtual void Destroyed() override;
