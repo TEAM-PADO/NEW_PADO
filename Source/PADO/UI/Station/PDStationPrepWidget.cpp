@@ -6,6 +6,7 @@
 #include "CommonTextBlock.h"
 #include "UI/Common/PDUIAuthoredLayout.h"
 #include "UI/Station/PDStationPreparationView.h"
+#include "UI/Station/PDStationHUDWidget.h"
 #include "Components/VerticalBox.h"
 #include "Engine/LocalPlayer.h"
 #include "UI/Common/PDButtonBase.h"
@@ -17,6 +18,7 @@
 #include "UI/Enum/PDUILayer.h"
 #include "UI/Station/ViewModel/PDStationViewModel.h"
 #include "Engine/Texture2D.h"
+#include "InputCoreTypes.h"
 #include "UObject/ConstructorHelpers.h"
 
 namespace PDStationPrepWidget
@@ -51,10 +53,13 @@ TSharedRef<SWidget> UPDStationPrepWidget::RebuildWidget()
 {
 	if (!PreparationView)
 	{
-		const auto Class=LoadClass<UPDStationPreparationView>(nullptr,TEXT("/Game/PADO/UI/Station/WBP_StationPreparationView.WBP_StationPreparationView_C"));
+		bMenuDepartureFlow = !IsExitVoteView() && UPDStationHUDWidget::FindMenuCamera(this);
+		const auto Class=LoadClass<UPDStationPreparationView>(nullptr,bMenuDepartureFlow
+			? TEXT("/Game/PADO/UI/Station/WBP_StationDepartureView.WBP_StationDepartureView_C")
+			: TEXT("/Game/PADO/UI/Station/WBP_StationPreparationView.WBP_StationPreparationView_C"));
 		if (Class) PreparationView=CreateWidget<UPDStationPreparationView>(this,Class);
 		if (PreparationView) WidgetTree->RootWidget=PreparationView;
-		BuildPreparationLayout();
+		if (bMenuDepartureFlow) BuildMenuDepartureLayout(); else BuildPreparationLayout();
 	}
 	return Super::RebuildWidget();
 }
@@ -113,13 +118,25 @@ void UPDStationPrepWidget::NativeTick(const FGeometry& MyGeometry, float InDelta
 
 bool UPDStationPrepWidget::NativeOnHandleBackAction()
 {
+	if (bMenuDepartureFlow && !PreviewDepartureRegionId.IsNone()) { PreviewDepartureRegion(NAME_None); return true; }
 	if (RegionPicker) { CloseRegionPicker(); return true; }
 	DeactivateWidget();
 	return true;
 }
 
+FReply UPDStationPrepWidget::NativeOnPreviewKeyDown(const FGeometry& Geometry, const FKeyEvent& Event)
+{
+	if (bMenuDepartureFlow && Event.GetKey() == EKeys::Tab)
+	{
+		if (!Event.IsRepeat()) if (auto* Player = GetOwningLocalPlayer()) if (auto* UI = Player->GetSubsystem<UPDUISubsystem>()) UI->OpenStationLoadoutReview(*this, false);
+		return FReply::Handled();
+	}
+	return Super::NativeOnPreviewKeyDown(Geometry, Event);
+}
+
 UWidget* UPDStationPrepWidget::NativeGetDesiredFocusTarget() const
 {
+	if (bMenuDepartureFlow && PreparationView) return PreparationView->GetWidgetFromName(TEXT("DepartureBackButton"));
 	if (!IsExitVoteView())
 	{
 		return ViewModel && ViewModel->IsLocalHost() ? ReadyButton.Get() : MapButton.Get();
@@ -133,6 +150,7 @@ UWidget* UPDStationPrepWidget::NativeGetDesiredFocusTarget() const
 
 void UPDStationPrepWidget::Refresh(const bool bRebuildMembers)
 {
+	if (bMenuDepartureFlow) { RefreshMenuDeparture(); return; }
 	if (!ViewModel || !StatusText || !MemberList)
 	{
 		return;

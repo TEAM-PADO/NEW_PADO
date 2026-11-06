@@ -25,6 +25,8 @@ class PADO_API UPDStationPrepWidget : public UPDActivatableWidget
 
 public:
 	UPDStationPrepWidget(const FObjectInitializer& ObjectInitializer);
+	void PreviewDepartureRegion(FName RegionId);
+	FName GetDeparturePreviewRegion() const { return PreviewDepartureRegionId; }
 
 protected:
 	/** 세션 종료 투표 창(S20)이면 참이다. 같은 창 구성에 버튼과 안내만 바꿔 쓴다. */
@@ -35,6 +37,7 @@ protected:
 	virtual void NativeOnActivated() override;
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
 	virtual bool NativeOnHandleBackAction() override;
+	virtual FReply NativeOnPreviewKeyDown(const FGeometry& Geometry, const FKeyEvent& Event) override;
 	virtual UWidget* NativeGetDesiredFocusTarget() const override;
 
 	/** 이전 에셋의 직렬화 호환 값이다. 현재 버튼 클래스/스타일은 공통 준비 뷰 WBP에서 편집한다. */
@@ -42,6 +45,13 @@ protected:
 	TSubclassOf<UPDButtonBase> ButtonClass;
 
 private:
+	void BuildMenuDepartureLayout();
+	void RefreshMenuDeparture();
+	void ConfirmDepartureRegion();
+	bool bMenuDepartureFlow = false;
+	FName PreviewDepartureRegionId;
+	FName ConfirmedDepartureRegionId;
+	UPROPERTY(Transient) FSlateBrush MenuDepartureBackdrop;
 	friend class FPDStationExitVoteTest;
 	friend class FPDStationPrepTest;
 	friend class FPDStationRegionUITest;
