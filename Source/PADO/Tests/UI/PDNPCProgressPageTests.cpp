@@ -15,6 +15,7 @@
 #include "Components/Spacer.h"
 #include "Components/WidgetSwitcher.h"
 #include "Camera/CameraActor.h"
+#include "Camera/CameraComponent.h"
 #include "Character/PDPlayerController.h"
 #include "NPC/PDServiceNPC.h"
 #include "UI/NPC/PDNPCButtonStyle.h"
@@ -143,6 +144,29 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	}
 	Screen->DeactivateWidget();
 	Body->SetActorLocation(OriginalBodyLocation);
+	// Each placed menu NPC has its own authored shot; the supplier fallback must
+	// never redirect the blacksmith to Maru's set.
+	ACameraActor* SupplierShot = World->SpawnActor<ACameraActor>(FVector(-900, 0, 200), FRotator::ZeroRotator);
+	SupplierShot->Tags.Add(TEXT("PD.Station.SupplierCamera"));
+	ACameraActor* BlacksmithShot = World->SpawnActor<ACameraActor>(FVector(400, -200, 160), FRotator(-5, 140, 0));
+	BlacksmithShot->Tags.Add(TEXT("PD.Station.Camera.NPC_Blacksmith"));
+	BlacksmithShot->GetCameraComponent()->SetFieldOfView(64.f);
+	BlacksmithShot->GetCameraComponent()->bOverrideAspectRatioAxisConstraint = true;
+	BlacksmithShot->GetCameraComponent()->AspectRatioAxisConstraint = AspectRatio_MaintainXFOV;
+	NPC->Tags.Add(TEXT("PD.Station.MenuService"));
+	Screen->ActivateWidget();
+	Screen->BindNPCService(*NPC);
+	if (const ACameraActor* Shot = Cast<ACameraActor>(Controller->GetViewTarget()))
+	{
+		TestTrue(TEXT("Blacksmith resolves its own authored camera"), Shot->GetActorTransform().Equals(BlacksmithShot->GetActorTransform(), .01f));
+		TestEqual(TEXT("NPC camera retains authored field of view"), Shot->GetCameraComponent()->FieldOfView, 64.f);
+		TestTrue(TEXT("NPC camera retains authored aspect override"), Shot->GetCameraComponent()->bOverrideAspectRatioAxisConstraint != 0);
+	}
+	else AddError(TEXT("Menu NPC did not open its conversation camera"));
+	Screen->DeactivateWidget();
+	NPC->Tags.Remove(TEXT("PD.Station.MenuService"));
+	SupplierShot->Destroy();
+	BlacksmithShot->Destroy();
 	Screen->SetServiceTabs({EPDServiceTab::Quest, EPDServiceTab::Upgrade});
 	Screen->BindNPCService(*NPC);
 	Screen->ShowQuestTab();

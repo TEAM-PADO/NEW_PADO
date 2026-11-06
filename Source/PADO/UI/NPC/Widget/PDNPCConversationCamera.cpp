@@ -25,15 +25,21 @@ void FPDNPCConversationCamera::Start(const UPDNPCTradeWidget& Screen, const APDS
 	if (NPC.ActorHasTag(TEXT("PD.Station.MenuService")))
 	{
 		Camera->GetCameraComponent()->SetConstraintAspectRatio(false);
+		const FName CameraTag(*FString::Printf(TEXT("PD.Station.Camera.%s"), *NPC.GetDataHandle().RowName.ToString()));
+		const ACameraActor* AuthoredCamera = nullptr;
 		for (TActorIterator<ACameraActor> It(World); It; ++It)
-			if (It->ActorHasTag(TEXT("PD.Station.SupplierCamera")))
-			{
-				Camera->SetActorTransform(It->GetActorTransform());
-				Camera->GetCameraComponent()->SetFieldOfView(It->GetCameraComponent()->FieldOfView);
-				Camera->GetCameraComponent()->bOverrideAspectRatioAxisConstraint = It->GetCameraComponent()->bOverrideAspectRatioAxisConstraint;
-				Camera->GetCameraComponent()->AspectRatioAxisConstraint = It->GetCameraComponent()->AspectRatioAxisConstraint;
-				break;
-			}
+			if (It->ActorHasTag(CameraTag)) { AuthoredCamera = *It; break; }
+		// Keep the existing supplier map compatible without sending other NPCs to Maru.
+		if (!AuthoredCamera && NPC.GetDataHandle().RowName == TEXT("NPC_Supplier"))
+			for (TActorIterator<ACameraActor> It(World); It; ++It)
+				if (It->ActorHasTag(TEXT("PD.Station.SupplierCamera"))) { AuthoredCamera = *It; break; }
+		if (AuthoredCamera)
+		{
+			Camera->SetActorTransform(AuthoredCamera->GetActorTransform());
+			Camera->GetCameraComponent()->SetFieldOfView(AuthoredCamera->GetCameraComponent()->FieldOfView);
+			Camera->GetCameraComponent()->bOverrideAspectRatioAxisConstraint = AuthoredCamera->GetCameraComponent()->bOverrideAspectRatioAxisConstraint;
+			Camera->GetCameraComponent()->AspectRatioAxisConstraint = AuthoredCamera->GetCameraComponent()->AspectRatioAxisConstraint;
+		}
 	}
 	PreviousViewTarget = Controller->GetViewTarget();
 	if (NPC.ActorHasTag(TEXT("PD.Station.MenuService")))

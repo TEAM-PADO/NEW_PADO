@@ -60,6 +60,12 @@ void UPDStationHUDWidget::InitializeMenuHub()
 			if (auto* Commands = Controller->FindComponentByClass<UPDInventoryCommandComponent>())
 			Commands->RequestOpenStationService(TEXT("NPC_Supplier"));
 	});
+	Bind(TEXT("HubBlacksmithButton"), [this]
+	{
+		if (auto* Controller = GetOwningPlayer())
+			if (auto* Commands = Controller->FindComponentByClass<UPDInventoryCommandComponent>())
+				Commands->RequestOpenStationService(TEXT("NPC_Blacksmith"));
+	});
 	Bind(TEXT("HubTradersButton"), [this] { ShowTraderDirectory(true); });
 	Bind(TEXT("HubHomeButton"), [this] { ShowTraderDirectory(false); });
 	Bind(TEXT("HubDirectoryBack"), [this] { ShowTraderDirectory(false); });
@@ -186,6 +192,7 @@ void UPDStationHUDWidget::RefreshMenuHub()
 	const bool bAvailable = ViewModel->IsInStation() && !ViewModel->IsLocalLeaving()
 		&& ViewModel->GetPhase() == EPDStationPhase::StationOpen;
 	if (auto* Button = PDUIAuthored::Find<UPDButtonBase>(*this, TEXT("HubSupplierButton"))) Button->SetIsEnabled(bAvailable);
+	if (auto* Button = PDUIAuthored::Find<UPDButtonBase>(*this, TEXT("HubBlacksmithButton"))) Button->SetIsEnabled(bAvailable);
 	if (auto* Button = PDUIAuthored::Find<UPDButtonBase>(*this, TEXT("HubDepartureButton")))
 	{
 		Button->SetIsEnabled(bAvailable && ViewModel->CanToggleReady() && !ViewModel->IsExitVoteActive());
