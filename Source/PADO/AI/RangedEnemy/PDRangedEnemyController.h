@@ -3,9 +3,11 @@
 #include "CoreMinimal.h"
 #include "AIController.h"
 #include "PDAICoverTypes.h"
+#include "PADO/AI/Components/PDAITargetSensingComponent.h"
 #include "PDRangedEnemyController.generated.h"
 
 class UAIPerceptionComponent;
+class UPDAITargetSensingComponent;
 class UStateTreeAIComponent;
 class UEnvQuery;
 struct FEnvQueryResult;
@@ -46,11 +48,11 @@ public:
 	bool IsCoverCycleCurrent(uint32 Revision) const;
 	void FinishCoverCycle(uint32 Revision);
 	bool HasVisibleTarget() const { return IsValid(CurrentTarget); }
-	bool HasNoiseToInvestigate() const { return bHasNoiseToInvestigate; }
-	FVector GetInvestigateLocation() const { return InvestigateLocation; }
+	bool HasNoiseToInvestigate() const { return TargetSensing->HasNoise(); }
+	FVector GetInvestigateLocation() const { return TargetSensing->GetNoiseLocation(); }
 	void ClearInvestigateNoise();
-	bool HasLastSeenLocationToInvestigate() const { return bHasLastSeenLocationToInvestigate; }
-	FVector GetLastSeenLocation() const { return LastSeenLocation; }
+	bool HasLastSeenLocationToInvestigate() const { return TargetSensing->HasLastSeenLocation(); }
+	FVector GetLastSeenLocation() const { return TargetSensing->GetLastSeenLocation(); }
 	void ClearLastSeenInvestigation();
 	bool HasHitDirectionToInvestigate() const { return bHasHitDirectionToInvestigate; }
 	FVector GetHitDirectionLocation() const { return HitDirectionLocation; }
@@ -131,6 +133,8 @@ protected:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="AI Test|Components")
 	TObjectPtr<UAIPerceptionComponent> Perception;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="AI Test|Components")
+	TObjectPtr<UPDAITargetSensingComponent> TargetSensing;
 
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="AI Test|Target")
 	TObjectPtr<AActor> CurrentTarget;
@@ -168,21 +172,6 @@ protected:
 	uint32 CoverRevision = 0;
 	TOptional<uint32> ActiveCoverCycle;
 	bool bCoverRefreshRequested = false;
-	/** 실제 관측 때만 갱신한다. 숨은 동안 표적의 현재 위치를 몰래 추적하지 않는다. */
-	FVector LastSeenEyeLocation = FVector::ZeroVector;
-
-	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="AI Test|Noise")
-	FVector InvestigateLocation = FVector::ZeroVector;
-
-	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="AI Test|Noise")
-	bool bHasNoiseToInvestigate = false;
-
-	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="AI Test|Sight")
-	FVector LastSeenLocation = FVector::ZeroVector;
-
-	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="AI Test|Sight")
-	bool bHasLastSeenLocationToInvestigate = false;
-
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="AI Test|Investigation")
 	FVector HitDirectionLocation = FVector::ZeroVector;
 
@@ -197,10 +186,6 @@ protected:
 	// 충돌 무시용 신원만 보관하며, 공격자의 위치/시야를 추적하는 용도로 사용하지 않는다.
 	TWeakObjectPtr<AActor> HitThreatActor;
 	int32 HitCoverQueryID = INDEX_NONE;
-
-	// 이전 교전에서 남은 소리만 조사 완료 시 소비한다. 교전 후 새로 들린 소리는 유지한다.
-	uint32 NoiseRevision = 0;
-	uint32 NoiseRevisionAtSightLoss = 0;
 
 	/** GAS의 기절·사망 태그가 바뀌어도 표적 순위를 다시 계산한다. */
 	FTimerHandle TargetRefreshTimer;

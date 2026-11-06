@@ -51,7 +51,7 @@ public:
 	/** 파생 보스가 기상·교전·복귀를 시작할 때 호출한다. */
 	bool SetEncounterPhase(EPDBossEncounterPhase NewPhase);
 
-	/** 중앙 복귀를 마친 뒤에만 호출한다. 체력과 이번 전투 참여 기록을 초기화한다. */
+	/** 거점 복귀를 마친 뒤에만 호출한다. 설정에 따라 체력을 회복하고 이번 전투 참여 기록을 초기화한다. */
 	bool ResetEncounterAtHome();
 
 	/** 레이드 종료 시 서버에서 호출한다. */
@@ -76,6 +76,10 @@ protected:
 	/** 1~4인 시험값. 다른 보스는 Blueprint에서 각각 조절할 수 있다. */
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Health")
 	TArray<float> MaxHealthByStartingPlayerCount = {1200.0f, 1800.0f, 2400.0f, 3000.0f};
+
+	/** 거점 복귀 완료 시 최대 체력으로 회복한다. 기존 보스 동작을 기본값으로 유지한다. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Health")
+	bool bRestoreHealthOnReturn = true;
 
 private:
 	void HandleDamaged(const FPDDamageEvent& Event);
