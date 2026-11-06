@@ -1,6 +1,7 @@
 #include "UI/NPC/Widget/PDNPCServicePages.h"
 #include "UI/NPC/Widget/PDNPCTradeWidget.h"
 #include "UI/NPC/Widget/PDNPCServiceItemWidget.h"
+#include "UI/NPC/Widget/PDNPCMenuBookmark.h"
 
 #include "Blueprint/WidgetTree.h"
 #include "CommonTextBlock.h"
@@ -8,6 +9,7 @@
 #include "Components/HorizontalBox.h"
 #include "Components/HorizontalBoxSlot.h"
 #include "Components/SizeBox.h"
+#include "Components/ScrollBox.h"
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
 #include "Inventory/PDInventoryComponent.h"
@@ -187,4 +189,25 @@ void UPDNPCResearchPage::ResetSelection()
 	ResearchInventoryRevision = -1;
 	ConfirmResearch = NAME_None;
 	ResearchFocusTarget = nullptr;
+}
+
+void UPDNPCResearchPage::CaptureMenuBookmark(FPDNPCMenuBookmark& Bookmark) const
+{
+	Bookmark.OfferId = SelectedResearch;
+	Bookmark.Quantity = bResearchFollowNext ? 0 : SelectedResearchStage;
+	if (const auto* Scroll = PageView ? Cast<UScrollBox>(PageView->GetWidgetFromName(TEXT("ResearchTrackScroll"))) : nullptr)
+		Bookmark.ScrollOffset = Scroll->GetScrollOffset();
+}
+
+void UPDNPCResearchPage::RestoreMenuBookmark(const FPDNPCMenuBookmark& Bookmark)
+{
+	SelectedResearch = Bookmark.OfferId;
+	SelectedResearchStage = FMath::Max(0, Bookmark.Quantity);
+	bResearchFollowNext = SelectedResearchStage == 0;
+	// Inventory return restores the inspector, never the pending purchase confirmation.
+	ConfirmResearch = NAME_None;
+	Refresh();
+	if (auto* Scroll = PageView ? Cast<UScrollBox>(PageView->GetWidgetFromName(TEXT("ResearchTrackScroll"))) : nullptr)
+		Scroll->SetScrollOffset(FMath::IsFinite(Bookmark.ScrollOffset) ? FMath::Max(0.f, Bookmark.ScrollOffset) : 0.f);
+	NotifyPresentationChanged();
 }

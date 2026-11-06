@@ -68,6 +68,11 @@ FPDNPCMenuBookmark UPDNPCTradeWidget::CaptureMenuBookmark() const
 	FPDNPCMenuBookmark Result;
 	Result.ServiceTab = GetActiveTab();
 	Result.ShopTab = GetActiveShopTab();
+	if (Result.ServiceTab == EPDServiceTab::Upgrade)
+	{
+		ResearchPage->CaptureMenuBookmark(Result);
+		return Result;
+	}
 	if (Result.ServiceTab == EPDServiceTab::Craft || Result.ServiceTab == EPDServiceTab::CoreCraft)
 	{
 		CraftPage->CaptureMenuBookmark(Result);
@@ -88,6 +93,11 @@ FPDNPCMenuBookmark UPDNPCTradeWidget::CaptureMenuBookmark() const
 void UPDNPCTradeWidget::RestoreMenuBookmark(const FPDNPCMenuBookmark& Bookmark)
 {
 	ShowServiceTab(Bookmark.ServiceTab);
+	if (Bookmark.ServiceTab == EPDServiceTab::Upgrade)
+	{
+		if (GetActiveTab() == Bookmark.ServiceTab) ResearchPage->RestoreMenuBookmark(Bookmark);
+		return;
+	}
 	if (Bookmark.ServiceTab == EPDServiceTab::Craft || Bookmark.ServiceTab == EPDServiceTab::CoreCraft)
 	{
 		if (GetActiveTab() == Bookmark.ServiceTab) CraftPage->RestoreMenuBookmark(Bookmark);

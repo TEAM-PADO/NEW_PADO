@@ -21,6 +21,7 @@
 #include "Character/PDPlayerController.h"
 #include "NPC/PDServiceNPC.h"
 #include "UI/NPC/PDNPCButtonStyle.h"
+#include "UI/NPC/PDServiceNPCUIUtils.h"
 #include "NPC/Service/PDServiceComponent.h"
 #include "NPC/Service/Struct/PDServiceItemData.h"
 #include "NPC/Service/Struct/PDServiceQuestData.h"
@@ -262,6 +263,7 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	const auto* QuestMaterialSlots = Cast<UPanelWidget>(FindNPCWidget(Screen, TEXT("QuestMaterialSlots")));
 	TestTrue(TEXT("Accepted quest renders actual material slots"), QuestMaterialSlots && QuestMaterialSlots->GetChildrenCount() > 0);
 	// Locked recipes remain readable/selectable and explain which quest unlocks them.
+	const auto OriginalServiceItems = Service->ServiceItems;
 	UDataTable* Items = NewObject<UDataTable>();
 	Items->RowStruct = FPDServiceItemData::StaticStruct();
 	FPDServiceItemData LockedRecipe;
@@ -376,10 +378,26 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	if (CraftQuantityInput) TestEqual(TEXT("Empty recipe list resets visible batch quantity"), CraftQuantityInput->GetText().ToString(), FString(TEXT("1")));
 	if (auto* Confirm = Cast<UPDButtonBase>(CraftLayout->GetWidgetFromName(TEXT("CraftConfirmButton"))))
 		TestFalse(TEXT("Empty recipe list has no craft action"), Confirm->GetIsEnabled());
-	Service->ServiceItems = Items;
+	Service->ServiceItems = OriginalServiceItems;
 	NPC->SetData(NPCs, TEXT("NPC_CoreSpecialist"));
+	UClass* StationResearchClass = LoadClass<UUserWidget>(nullptr, TEXT("/Game/PADO/UI/NPC/WBP_NPCResearchView_Station.WBP_NPCResearchView_Station_C"));
+	UClass* StationTrackClass = LoadClass<UUserWidget>(nullptr, TEXT("/Game/PADO/UI/NPC/WBP_NPCResearchTrack_Station.WBP_NPCResearchTrack_Station_C"));
+	UClass* StationStageRowClass = LoadClass<UUserWidget>(nullptr, TEXT("/Game/PADO/UI/NPC/WBP_NPCResearchStageRow_Station.WBP_NPCResearchStageRow_Station_C"));
+	if (!TestNotNull(TEXT("Station research WBP"), StationResearchClass) || !TestNotNull(TEXT("Station research track WBP"), StationTrackClass)
+		|| !TestNotNull(TEXT("Station research stage row WBP"), StationStageRowClass)) return false;
+	Screen->ResearchViewClass = StationResearchClass;
+	Screen->ResearchTrackClass = StationTrackClass;
+	Screen->ResearchStageRowClass = StationStageRowClass;
 	Screen->BindNPCService(*NPC);
+	const TArray<EPDServiceTab> DoctorTabs = PDServiceNPCUI::GetTabs(*NPC);
+	TestTrue(TEXT("Doctor uses existing core craft, research and quest services"), DoctorTabs.Contains(EPDServiceTab::CoreCraft) && DoctorTabs.Contains(EPDServiceTab::Upgrade) && DoctorTabs.Contains(EPDServiceTab::Quest));
+	Screen->SetServiceTabs(DoctorTabs);
+	Screen->ShowServiceTab(EPDServiceTab::CoreCraft);
+	TestEqual(TEXT("Doctor core craft selects the production core recipe"), Screen->CaptureMenuBookmark().OfferId, FName(TEXT("Item.Id.Core.Lesser")));
+	if (auto* Confirm = Cast<UPDButtonBase>(CraftLayout->GetWidgetFromName(TEXT("CraftConfirmButton"))))
+		TestFalse(TEXT("Inspecting the core recipe never bypasses its quest unlock"), Confirm->GetIsEnabled());
 	Screen->ShowServiceTab(EPDServiceTab::Upgrade);
+	TestTrue(TEXT("Research mounts the actual station WBP"), CraftHost->GetChildAt(0)->GetClass() == StationResearchClass);
 	if (CraftQuantityInput)
 	{
 		UWidget* ResearchLayout = CraftHost->GetChildAt(0);
@@ -430,7 +448,7 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		for (int32 I = 0; I < Path.Widgets.Num(); ++I) Path.Widgets[I].Widget->OnMouseEnter(Path.Widgets[I].Geometry, Down);
 		const auto* States = Cast<UWidgetSwitcher>(Node->GetWidgetFromName(TEXT("StageStates")));
 		TestTrue(TEXT("Stage WBP has a distinct hover presentation"), States && States->GetNumWidgets() == 5);
-		TestTrue(TEXT("Hover uses the gray or already-selected amber state"), States && (States->GetActiveWidgetIndex() == 4 || States->GetActiveWidgetIndex() == 3));
+		TestTrue(TEXT("Hover uses hover or already-selected state"), States && (States->GetActiveWidgetIndex() == 4 || States->GetActiveWidgetIndex() == 3));
 		TestTrue(TEXT("Stage handles mouse down"), FSlateApplication::Get().RoutePointerDownEvent(Path, Down).IsEventHandled());
 		TestTrue(TEXT("Stage handles mouse up"), FSlateApplication::Get().RoutePointerUpEvent(Path, Up).IsEventHandled());
 	};
@@ -462,6 +480,13 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	TestTrue(TEXT("Future stage selector exists"), bFoundFutureStage);
 	TestEqual(TEXT("Stage selection never purchases"), Runtime->GetResearchLevel(TEXT("Research_MaxHealth")), 0);
 	if (auto* Buy = PurchaseButton()) TestFalse(TEXT("Later stage requires the preceding stage"), Buy->GetIsEnabled());
+	const FPDNPCMenuBookmark FutureResearch = Screen->CaptureMenuBookmark();
+	TestEqual(TEXT("Research bookmark captures the inspected track"), FutureResearch.OfferId, FName(TEXT("Research_MaxHealth")));
+	TestEqual(TEXT("Research bookmark captures the inspected future stage"), FutureResearch.Quantity, 3);
+	Screen->BindNPCService(*NPC);
+	Screen->RestoreMenuBookmark(FutureResearch);
+	TestEqual(TEXT("Inventory return restores research inspector"), Screen->CaptureMenuBookmark().Quantity, 3);
+	if (auto* Buy = PurchaseButton()) TestFalse(TEXT("Restoring a future stage never permits purchase"), Buy->GetIsEnabled());
 	bool bFoundNextStage = false;
 	for (auto* Node : Nodes()) if (Node->GetName().StartsWith(TEXT("ResearchNode_Research_MaxHealth_Stage1_Node"))) { bFoundNextStage = true; ClickResearchNode(Node); break; }
 	TestTrue(TEXT("Next stage selector exists"), bFoundNextStage);
@@ -480,6 +505,14 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 			{ Button->OnClicked().Broadcast(); break; }
 	}
 	TestEqual(TEXT("Cancel preserves materials"), Inventory->CountInStash(CostTag), Before);
+	if (auto* Buy = PurchaseButton()) Buy->OnClicked().Broadcast();
+	const FPDNPCMenuBookmark ConfirmedInspector = Screen->CaptureMenuBookmark();
+	Screen->BindNPCService(*NPC);
+	Screen->RestoreMenuBookmark(ConfirmedInspector);
+	TestEqual(TEXT("Inventory return never purchases research"), Runtime->GetResearchLevel(TEXT("Research_MaxHealth")), 0);
+	TestEqual(TEXT("Inventory return preserves research materials"), Inventory->CountInStash(CostTag), Before);
+	if (auto* Buy = PurchaseButton())
+		TestTrue(TEXT("Inventory return clears the pending confirmation"), ButtonText->GetPropertyValue_InContainer(Buy).EqualTo(UPDServiceViewModel::Text(TEXT("Research.UI.Purchase"))));
 	if (auto* Buy = PurchaseButton()) Buy->OnClicked().Broadcast();
 	if (auto* Buy = PurchaseButton()) { Buy->OnClicked().Broadcast(); Buy->OnClicked().Broadcast(); }
 	TestEqual(TEXT("Confirmed UI purchase uses existing service"), Runtime->GetResearchLevel(TEXT("Research_MaxHealth")), 1);

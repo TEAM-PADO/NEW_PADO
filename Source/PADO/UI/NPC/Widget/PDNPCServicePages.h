@@ -57,13 +57,13 @@ UCLASS()
 class UPDNPCResearchPage : public UPDNPCServicePage
 {
 	GENERATED_BODY()
-
 public:
 	void ResetSelection();
 	void ClearConfirmation() { ConfirmResearch = NAME_None; }
 	void Refresh();
 	UWidget* GetFocusTarget() const { return ResearchFocusTarget; }
-
+	void CaptureMenuBookmark(FPDNPCMenuBookmark& Bookmark) const;
+	void RestoreMenuBookmark(const FPDNPCMenuBookmark& Bookmark);
 private:
 	FName SelectedResearch;
 	int32 SelectedResearchStage = 0;
