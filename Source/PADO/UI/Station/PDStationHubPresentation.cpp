@@ -14,6 +14,7 @@
 #include "GameFramework/Pawn.h"
 #include "InputCoreTypes.h"
 #include "Inventory/PDInventoryCommandComponent.h"
+#include "NPC/PDServiceNPC.h"
 #include "NPC/Service/PDServiceComponent.h"
 #include "UI/Common/PDButtonBase.h"
 #include "UI/Common/PDUIAuthoredLayout.h"
@@ -65,6 +66,12 @@ void UPDStationHUDWidget::InitializeMenuHub()
 		if (auto* Controller = GetOwningPlayer())
 			if (auto* Commands = Controller->FindComponentByClass<UPDInventoryCommandComponent>())
 				Commands->RequestOpenStationService(TEXT("NPC_Blacksmith"));
+	});
+	Bind(TEXT("HubCoreSpecialistButton"), [this]
+	{
+		if (auto* Controller = GetOwningPlayer())
+			if (auto* Commands = Controller->FindComponentByClass<UPDInventoryCommandComponent>())
+				Commands->RequestOpenStationService(TEXT("NPC_CoreSpecialist"));
 	});
 	Bind(TEXT("HubTradersButton"), [this] { ShowTraderDirectory(true); });
 	Bind(TEXT("HubHomeButton"), [this] { ShowTraderDirectory(false); });
@@ -193,6 +200,19 @@ void UPDStationHUDWidget::RefreshMenuHub()
 		&& ViewModel->GetPhase() == EPDStationPhase::StationOpen;
 	if (auto* Button = PDUIAuthored::Find<UPDButtonBase>(*this, TEXT("HubSupplierButton"))) Button->SetIsEnabled(bAvailable);
 	if (auto* Button = PDUIAuthored::Find<UPDButtonBase>(*this, TEXT("HubBlacksmithButton"))) Button->SetIsEnabled(bAvailable);
+	// Keep the doctor's entry staged until a single service and its authored shot exist.
+	int32 CoreServices = 0, CoreCameras = 0;
+	for (TActorIterator<APDServiceNPC> It(GetWorld()); It; ++It)
+		if (It->ActorHasTag(TEXT("PD.Station.MenuService")) && It->GetDataHandle().RowName == TEXT("NPC_CoreSpecialist")) ++CoreServices;
+	for (TActorIterator<ACameraActor> It(GetWorld()); It; ++It)
+		if (It->ActorHasTag(TEXT("PD.Station.Camera.NPC_CoreSpecialist"))) ++CoreCameras;
+	const bool bCoreAuthored = CoreServices == 1 && CoreCameras == 1;
+	if (auto* Button = PDUIAuthored::Find<UPDButtonBase>(*this, TEXT("HubCoreSpecialistButton"))) Button->SetIsEnabled(bAvailable && bCoreAuthored);
+	if (auto* Status = PDUIAuthored::Find<UWidget>(*this, TEXT("TraderStatus2")))
+		Status->SetVisibility(bCoreAuthored ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+	for (const TCHAR* Name : {TEXT("TraderDot2"), TEXT("TraderLine2")})
+		if (auto* Marker = PDUIAuthored::Find<UWidget>(*this, Name))
+			Marker->SetVisibility(bCoreAuthored ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	if (auto* Button = PDUIAuthored::Find<UPDButtonBase>(*this, TEXT("HubDepartureButton")))
 	{
 		Button->SetIsEnabled(bAvailable && ViewModel->CanToggleReady() && !ViewModel->IsExitVoteActive());
