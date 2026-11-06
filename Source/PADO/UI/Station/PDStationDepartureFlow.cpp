@@ -81,6 +81,8 @@ void UPDStationPrepWidget::RefreshMenuDeparture()
 		}
 	}
 	const auto* Preview = Regions.FindByPredicate([this](const auto& Region) { return Region.Id == PreviewDepartureRegionId && !Region.Id.IsNone(); });
+	if (auto* Hint = PreparationView->GetWidgetFromName(TEXT("DepartureSelectHint")))
+		Hint->SetVisibility(!Preview && !Regions.IsEmpty() ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	if (!Preview) if (auto* Background = PDUIAuthored::Find<UImage>(*PreparationView, TEXT("DepartureBackdropArt"))) Background->SetBrush(MenuDepartureBackdrop);
 	if (auto* Detail = PreparationView->GetWidgetFromName(TEXT("DepartureDetailPanel"))) Detail->SetVisibility(Preview ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
 	if (auto* Empty = PreparationView->GetWidgetFromName(TEXT("DepartureEmptyText"))) Empty->SetVisibility(Regions.IsEmpty() ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
