@@ -12,6 +12,7 @@ struct FPDNPCMenuBookmark
 	EPDServiceTab ServiceTab = EPDServiceTab::Trade;
 	EPDShopTab ShopTab = EPDShopTab::Other;
 	EPDTradeMode Mode = EPDTradeMode::Buy;
+	// Trade offer row, or recipe item tag name on Craft/CoreCraft pages.
 	FName OfferId;
 	int32 Quantity = 1;
 	float ScrollOffset = 0.f;

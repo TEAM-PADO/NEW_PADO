@@ -2,6 +2,7 @@
 #include "UI/NPC/Widget/PDNPCServicePages.h"
 #include "UI/NPC/Widget/PDNPCTradeWidget.h"
 #include "UI/NPC/Widget/PDNPCServiceItemWidget.h"
+#include "UI/NPC/Widget/PDNPCMenuBookmark.h"
 
 #include "Blueprint/WidgetTree.h"
 #include "CommonTextBlock.h"
@@ -12,6 +13,7 @@
 #include "Components/TextBlock.h"
 #include "Components/Image.h"
 #include "Components/EditableTextBox.h"
+#include "Components/ScrollBox.h"
 #include "UI/Common/PDButtonBase.h"
 #include "UI/NPC/Service/PDServiceTradeBinding.h"
 #include "UI/NPC/Service/PDServiceViewModel.h"
@@ -99,8 +101,9 @@ void UPDNPCCraftPage::Refresh()
 	if (ResultSlots) ResultSlots->ClearChildren();
 	if (Recipes.IsEmpty())
 	{
+		ResetSelection();
 		Name->SetText(UPDServiceViewModel::Text(TEXT("Craft.Unavailable")));
-		CraftMaximum = 0;
+		Quantity->SetText(FText::AsNumber(1));
 		Confirm->SetIsEnabled(false);
 		Minus->SetIsEnabled(false); Plus->SetIsEnabled(false); MaxButton->SetIsEnabled(false); Quantity->SetIsEnabled(false);
 		Icon->SetVisibility(ESlateVisibility::Collapsed); Unlock->SetVisibility(ESlateVisibility::Collapsed);
@@ -184,6 +187,26 @@ void UPDNPCCraftPage::ResetSelection()
 	SelectedCraftItem = FGameplayTag();
 	CraftQuantity = 1;
 	CraftMaximum = 0;
+}
+
+void UPDNPCCraftPage::CaptureMenuBookmark(FPDNPCMenuBookmark& Bookmark) const
+{
+	Bookmark.OfferId = SelectedCraftItem.GetTagName();
+	Bookmark.Quantity = CraftQuantity;
+	if (const auto* Scroll = PageView ? Cast<UScrollBox>(PageView->GetWidgetFromName(TEXT("CraftListScroll"))) : nullptr)
+		Bookmark.ScrollOffset = Scroll->GetScrollOffset();
+}
+
+void UPDNPCCraftPage::RestoreMenuBookmark(const FPDNPCMenuBookmark& Bookmark)
+{
+	// Refresh resolves removed recipes and clamps quantity against current materials
+	// and unlocks; a bookmark never restores authority or an old material allowance.
+	SelectedCraftItem = FGameplayTag::RequestGameplayTag(Bookmark.OfferId, false);
+	CraftQuantity = FMath::Max(1, Bookmark.Quantity);
+	Refresh();
+	if (auto* Scroll = PageView ? Cast<UScrollBox>(PageView->GetWidgetFromName(TEXT("CraftListScroll"))) : nullptr)
+		Scroll->SetScrollOffset(FMath::IsFinite(Bookmark.ScrollOffset) ? FMath::Max(0.f, Bookmark.ScrollOffset) : 0.f);
+	NotifyPresentationChanged();
 }
 
 void UPDNPCCraftPage::HandleCraftQuantityCommitted(const FText& Text, ETextCommit::Type)

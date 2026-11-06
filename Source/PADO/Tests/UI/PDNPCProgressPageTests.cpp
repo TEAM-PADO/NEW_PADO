@@ -7,12 +7,14 @@
 #include "Engine/GameViewportClient.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
+#include "GameFramework/PlayerState.h"
 #include "Components/SceneComponent.h"
 #include "Components/TextBlock.h"
 #include "Components/EditableTextBox.h"
 #include "Components/SizeBox.h"
 #include "Components/Overlay.h"
 #include "Components/Spacer.h"
+#include "Components/ScrollBox.h"
 #include "Components/WidgetSwitcher.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
@@ -276,13 +278,16 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	OpenRecipe.bInitiallyUnlocked = true;
 	Items->AddRow(TEXT("B_Open"), OpenRecipe);
 	Service->ServiceItems = Items;
+	UClass* StationCraftClass = LoadClass<UUserWidget>(nullptr, TEXT("/Game/PADO/UI/NPC/WBP_NPCCraftView_Station.WBP_NPCCraftView_Station_C"));
+	if (!TestNotNull(TEXT("Station craft layout class"), StationCraftClass)) return false;
+	Screen->CraftViewClass = StationCraftClass;
 	Screen->SetServiceTabs({EPDServiceTab::Craft, EPDServiceTab::Quest, EPDServiceTab::Upgrade});
 	Screen->ShowServiceTab(EPDServiceTab::Craft);
 	Capture(TEXT("Craft.png"));
 	UVerticalBox* CraftHost = Cast<UVerticalBox>(PDNPCDesigner::FindWidget(Screen, TEXT("PendingPage")));
 	UUserWidget* CraftLayout = CraftHost && CraftHost->GetChildrenCount() ? Cast<UUserWidget>(CraftHost->GetChildAt(0)) : nullptr;
 	if (!TestNotNull(TEXT("Craft layout is an authored Widget Blueprint"), CraftLayout)) return false;
-	TestTrue(TEXT("Craft uses WBP_NPCCraftView"), CraftLayout->GetClass()->GetName().StartsWith(TEXT("WBP_NPCCraftView")));
+	TestTrue(TEXT("Craft mounts the actual station WBP"), CraftLayout->GetClass() == StationCraftClass);
 	TestNotNull(TEXT("Craft list has its own panel"), CraftLayout->GetWidgetFromName(TEXT("CraftListPanel")));
 	TestNotNull(TEXT("Craft detail has its own panel"), CraftLayout->GetWidgetFromName(TEXT("CraftDetailPanel")));
 	UEditableTextBox* CraftQuantityInput = Cast<UEditableTextBox>(CraftLayout->GetWidgetFromName(TEXT("CraftQuantity")));
@@ -328,6 +333,50 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 			Capture(TEXT("Craft-Locked.png"));
 		}
 	}
+	// Returning from inventory may rebind the service and clear the page's state.
+	// Restore the inspected recipe and batch against current inventory, not the old maximum.
+	const FPDNPCMenuBookmark LockedBookmark = Screen->CaptureMenuBookmark();
+	TestEqual(TEXT("Craft bookmark captures the inspected locked recipe"), LockedBookmark.OfferId, LockedRecipe.ItemId.GetTagName());
+	UPDInventoryComponent* CraftInventory = Controller->PlayerState->FindComponentByClass<UPDInventoryComponent>();
+	if (!TestNotNull(TEXT("Craft inventory"), CraftInventory)) return false;
+	TestTrue(TEXT("Seed first valid material stack"), CraftInventory->ServerCreateInStash(Material.ItemId, 5) == EPDItemContainerResult::Success);
+	TestTrue(TEXT("Seed second valid material stack"), CraftInventory->ServerCreateInStash(Material.ItemId, 5) == EPDItemContainerResult::Success);
+	if (auto* OpenButton = Entries && Entries->GetChildrenCount() ? Cast<UPDButtonBase>(Entries->GetChildAt(0)) : nullptr)
+		OpenButton->OnClicked().Broadcast();
+	if (CraftQuantityInput) CraftQuantityInput->OnTextCommitted.Broadcast(FText::FromString(TEXT("4")), ETextCommit::OnEnter);
+	auto* RecipeScroll = Cast<UScrollBox>(CraftLayout->GetWidgetFromName(TEXT("CraftListScroll")));
+	if (TestNotNull(TEXT("Craft list scroll"), RecipeScroll)) RecipeScroll->SetScrollOffset(64.f);
+	const FPDNPCMenuBookmark CraftBookmark = Screen->CaptureMenuBookmark();
+	TestEqual(TEXT("Craft bookmark captures recipe identity instead of a trade offer"), CraftBookmark.OfferId, OpenRecipe.ItemId.GetTagName());
+	TestEqual(TEXT("Craft bookmark captures batch quantity"), CraftBookmark.Quantity, 4);
+	Screen->BindNPCService(*NPC);
+	Screen->RestoreMenuBookmark(CraftBookmark);
+	TestEqual(TEXT("Rebinding then returning restores the craft tab"), Screen->GetActiveTab(), EPDServiceTab::Craft);
+	TestEqual(TEXT("Rebinding then returning restores the batch"), Screen->CaptureMenuBookmark().Quantity, 4);
+	if (RecipeScroll) TestEqual(TEXT("Returning restores the recipe list's requested offset"), RecipeScroll->GetScrollOffset(), CraftBookmark.ScrollOffset);
+	TestTrue(TEXT("Inventory can change while the craft page is away"), CraftInventory->ServerConsumeFromInventoryThenStash(Material.ItemId, 8) == EPDItemContainerResult::Success);
+	Screen->BindNPCService(*NPC);
+	Screen->RestoreMenuBookmark(CraftBookmark);
+	TestEqual(TEXT("Returning clamps the old batch to current materials"), Screen->CaptureMenuBookmark().Quantity, 2);
+	FPDNPCMenuBookmark RemovedRecipe = CraftBookmark;
+	RemovedRecipe.OfferId = TEXT("Item.RemovedRecipe");
+	Screen->RestoreMenuBookmark(RemovedRecipe);
+	TestEqual(TEXT("A removed recipe falls back to an available recipe"), Screen->CaptureMenuBookmark().OfferId, OpenRecipe.ItemId.GetTagName());
+	TestEqual(TEXT("A fallback recipe starts with one batch"), Screen->CaptureMenuBookmark().Quantity, 1);
+	Screen->RestoreMenuBookmark(LockedBookmark);
+	TestEqual(TEXT("Returning preserves a locked recipe being inspected"), Screen->CaptureMenuBookmark().OfferId, LockedRecipe.ItemId.GetTagName());
+	if (auto* Confirm = Cast<UPDButtonBase>(CraftLayout->GetWidgetFromName(TEXT("CraftConfirmButton"))))
+		TestFalse(TEXT("Restoring a bookmark never unlocks crafting"), Confirm->GetIsEnabled());
+	TestTrue(TEXT("Remove remaining fixture materials"), CraftInventory->ServerConsumeFromInventoryThenStash(Material.ItemId, 2) == EPDItemContainerResult::Success);
+	UDataTable* EmptyRecipes = NewObject<UDataTable>();
+	EmptyRecipes->RowStruct = FPDServiceItemData::StaticStruct();
+	Service->ServiceItems = EmptyRecipes;
+	Screen->ShowServiceTab(EPDServiceTab::Craft);
+	TestTrue(TEXT("Empty recipe list clears the previous recipe identity"), Screen->CaptureMenuBookmark().OfferId.IsNone());
+	if (CraftQuantityInput) TestEqual(TEXT("Empty recipe list resets visible batch quantity"), CraftQuantityInput->GetText().ToString(), FString(TEXT("1")));
+	if (auto* Confirm = Cast<UPDButtonBase>(CraftLayout->GetWidgetFromName(TEXT("CraftConfirmButton"))))
+		TestFalse(TEXT("Empty recipe list has no craft action"), Confirm->GetIsEnabled());
+	Service->ServiceItems = Items;
 	NPC->SetData(NPCs, TEXT("NPC_CoreSpecialist"));
 	Screen->BindNPCService(*NPC);
 	Screen->ShowServiceTab(EPDServiceTab::Upgrade);

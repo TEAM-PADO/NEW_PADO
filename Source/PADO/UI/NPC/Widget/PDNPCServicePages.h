@@ -14,7 +14,7 @@ class UVerticalBox;
 class UPanelWidget;
 class UPDItemDefinition;
 class UPDNPCServiceItemWidget;
-
+struct FPDNPCMenuBookmark;
 /** Behavior for the existing Blueprint layouts mounted in the service screen. */
 UCLASS(Abstract)
 class UPDNPCServicePage : public UObject
@@ -84,6 +84,8 @@ class UPDNPCCraftPage : public UPDNPCServicePage
 public:
 	void ResetSelection();
 	void Refresh();
+	void CaptureMenuBookmark(FPDNPCMenuBookmark& Bookmark) const;
+	void RestoreMenuBookmark(const FPDNPCMenuBookmark& Bookmark);
 
 private:
 	UFUNCTION() void HandleCraftQuantityCommitted(const FText& Text, ETextCommit::Type CommitMethod);
