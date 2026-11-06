@@ -55,6 +55,7 @@ public:
 	bool DismissOfferPreview();
 	void UpdateOfferPreviewHover();
 	void UpdateSaleGridSize();
+	void UpdateOfferGridSize();
 	UWidget* GetFocusTarget() const;
 
 private:

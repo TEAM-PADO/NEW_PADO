@@ -47,6 +47,7 @@
 #include "UI/NPC/Quest/PDQuestSnapshot.h"
 #include "UI/NPC/Quest/PDQuestViewModel.h"
 #include "UI/NPC/Widget/PDNPCTradeWidget.h"
+#include "UI/Inventory/PDInventoryScreenWidget.h"
 #include "UI/NPC/Widget/PDTradeInventoryPanel.h"
 #include "UI/Raid/PDRaidHUDWidget.h"
 #include "UI/Raid/ViewModel/PDRaidHUDViewModel.h"
@@ -572,6 +573,10 @@ void UPDUISubsystem::OpenWorldScreens()
 	if (GameState->IsA<APDStationGameState>())
 	{
 		TSubclassOf<UCommonActivatableWidget> HUDClass = Settings->StationHUDClass.LoadSynchronous();
+		if (UPDStationHUDWidget::FindMenuCamera(GameState))
+		{
+			if (auto* HubClass = LoadClass<UPDStationHUDWidget>(nullptr, TEXT("/Game/PADO/UI/Station/WBP_StationHub.WBP_StationHub_C"))) HUDClass = HubClass;
+		}
 		const UCommonActivatableWidget* Current = PrimaryLayout->GetLayerStack(EPDUILayer::HUD) ? PrimaryLayout->GetLayerStack(EPDUILayer::HUD)->GetActiveWidget() : nullptr;
 		if (!HUDClass) HUDClass=LoadClass<UPDStationHUDWidget>(nullptr,TEXT("/Game/PADO/UI/Station/WBP_StationHUD.WBP_StationHUD_C"));
 		if (!HUDClass) HUDClass=UPDStationHUDWidget::StaticClass();
@@ -727,6 +732,8 @@ void UPDUISubsystem::BindServiceCommands(APlayerController* PlayerController)
 
 void UPDUISubsystem::UnbindServiceCommands()
 {
+	bStationServiceReturnPending = false;
+	StationReturnNPC.Reset();
 	if (UPDInventoryCommandComponent* Commands = ServiceCommands.Get())
 	{
 		Commands->OnOpenedServiceChanged.Remove(ServiceChangedHandle);
@@ -761,6 +768,11 @@ void UPDUISubsystem::HandleOpenedServiceChanged()
 
 	const UPDUISettings* Settings = GetDefault<UPDUISettings>();
 	TSubclassOf<UPDNPCTradeWidget> ScreenClass = Settings->NPCServiceScreenClass.LoadSynchronous();
+	if (NPC->ActorHasTag(TEXT("PD.Station.MenuService")))
+	{
+		if (auto* StationScreen = LoadClass<UPDNPCTradeWidget>(nullptr, TEXT("/Game/PADO/UI/NPC/WBP_NPCTrade_Station.WBP_NPCTrade_Station_C")))
+			ScreenClass = StationScreen;
+	}
 	if (!ScreenClass)
 	{
 		ScreenClass = LoadClass<UPDNPCTradeWidget>(nullptr, PDUISubsystem::DefaultNPCScreenPath);
@@ -777,6 +789,20 @@ void UPDUISubsystem::HandleOpenedServiceChanged()
 	// 창은 다시 쓰일 수 있다(CommonUI 풀). 이전 연결을 지우고 이번 창에만 묶는다.
 	Screen->OnDeactivated().RemoveAll(this);
 	Screen->OnDeactivated().AddUObject(this, &ThisClass::HandleServiceScreenDeactivated, TWeakObjectPtr<UPDNPCTradeWidget>(Screen), TWeakObjectPtr<const APDServiceNPC>(NPC));
+	if (NPC->ActorHasTag(TEXT("PD.Station.MenuService")) && PrimaryLayout)
+	{
+		const auto* HUDLayer = PrimaryLayout->GetLayerStack(EPDUILayer::HUD);
+		if (auto* Hub = HUDLayer ? HUDLayer->GetActiveWidget() : nullptr)
+		{
+			const TWeakObjectPtr<UCommonActivatableWidget> WeakHub(Hub);
+			const ESlateVisibility PreviousVisibility = Hub->GetVisibility();
+			Hub->SetVisibility(ESlateVisibility::Hidden);
+			Screen->OnDeactivated().AddWeakLambda(this, [WeakHub, PreviousVisibility]
+			{
+				if (auto* Restore = WeakHub.Get()) Restore->SetVisibility(PreviousVisibility);
+			});
+		}
+	}
 
 	// 거래는 아직 연결 전이다. 이전 NPC의 상품을 지워서 "연결 중"으로 보이게 한다.
 	if (Screen->ViewModel)
@@ -799,6 +825,52 @@ void UPDUISubsystem::HandleOpenedServiceChanged()
 		}
 	}
 	Screen->SetQuestWidget(QuestClass ? CreateWidget<UPDNPCQuestWidget>(Screen->GetOwningPlayer(), QuestClass) : nullptr);
+	if (bStationServiceReturnPending)
+	{
+		if (StationReturnNPC.Get() == NPC) Screen->RestoreMenuBookmark(StationReturnBookmark);
+		bStationServiceReturnPending = false;
+		StationReturnNPC.Reset();
+	}
+}
+
+bool UPDUISubsystem::OpenInventoryFromStationService(UPDNPCTradeWidget& Screen)
+{
+	auto* Controller = Cast<APDPlayerController>(Screen.GetOwningPlayer());
+	const auto* NPC = Cast<APDServiceNPC>(ServiceScreenNPC.Get());
+	if (!Controller || ServiceScreen.Get() != &Screen || !NPC || !NPC->ActorHasTag(TEXT("PD.Station.MenuService"))
+		|| !IsInStation() || Screen.IsBusy()) return false;
+	const FPDNPCMenuBookmark Bookmark = Screen.CaptureMenuBookmark();
+	const TWeakObjectPtr<const APDServiceNPC> WeakNPC(NPC);
+	const TWeakObjectPtr<UWorld> OriginalWorld(GetWorld());
+	Controller->RequestToggleInventory();
+	const auto* Layer = PrimaryLayout ? PrimaryLayout->GetLayerStack(EPDUILayer::GameMenu) : nullptr;
+	auto* Inventory = Layer ? Cast<UPDInventoryScreenWidget>(Layer->GetActiveWidget()) : nullptr;
+	if (!Inventory || !Inventory->IsActivated()) return false;
+	Inventory->OnDeactivated().RemoveAll(this);
+	const TWeakObjectPtr<UPDInventoryScreenWidget> WeakInventory(Inventory);
+	Inventory->OnDeactivated().AddWeakLambda(this, [this, WeakNPC, WeakInventory, OriginalWorld, Bookmark]
+	{
+		if (auto* Closed = WeakInventory.Get()) Closed->OnDeactivated().RemoveAll(this);
+		// Inventory closes its stash endpoint during deactivation. Reopen only after that has completed.
+		if (auto* World = OriginalWorld.Get(); World && World == GetWorld())
+			World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(this, [this, WeakNPC, OriginalWorld, Bookmark]
+			{
+				auto* Commands = ServiceCommands.Get();
+				const auto* ReturnNPC = WeakNPC.Get();
+				if (!OriginalWorld.IsValid() || OriginalWorld.Get() != GetWorld() || !IsInStation()
+					|| !ReturnNPC || !Commands || Commands->IsStationServiceLocked()) return;
+				if (auto* Existing = ServiceScreen.Get(); Existing && Existing->IsActivated() && ServiceScreenNPC.Get() == ReturnNPC)
+				{
+					Existing->RestoreMenuBookmark(Bookmark);
+					return;
+				}
+				StationReturnNPC = WeakNPC;
+				StationReturnBookmark = Bookmark;
+				bStationServiceReturnPending = true;
+				Commands->RequestOpenStationService(ReturnNPC->GetDataHandle().RowName);
+			}));
+	});
+	return true;
 }
 
 void UPDUISubsystem::HandleServiceScreenDeactivated(TWeakObjectPtr<UPDNPCTradeWidget> Screen, TWeakObjectPtr<const APDServiceNPC> ExpectedNPC)

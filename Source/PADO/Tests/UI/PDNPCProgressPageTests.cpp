@@ -11,6 +11,8 @@
 #include "Components/TextBlock.h"
 #include "Components/EditableTextBox.h"
 #include "Components/SizeBox.h"
+#include "Components/Overlay.h"
+#include "Components/Spacer.h"
 #include "Components/WidgetSwitcher.h"
 #include "Camera/CameraActor.h"
 #include "Character/PDPlayerController.h"
@@ -418,6 +420,24 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	Screen->ShowQuestTab();
 	TestFalse(TEXT("Unavailable boss quest stays out of the current NPC conversation"), SelectQuest(TEXT("Quest_Boss_CityHall")));
 	Capture(TEXT("QuestBossPrerequisite.png"));
+	// The station catalog exposes future quests without bypassing acceptance prerequisites.
+	UUserWidget* StationLayout = PDNPCDesigner::GetLayout(Screen);
+	if (auto* Overlay = StationLayout ? Cast<UOverlay>(StationLayout->GetRootWidget()) : nullptr)
+	{
+		auto* Marker = StationLayout->WidgetTree->ConstructWidget<USpacer>(USpacer::StaticClass(), TEXT("StationCatalogLayout"));
+		Marker->SetVisibility(ESlateVisibility::Collapsed);
+		Overlay->AddChildToOverlay(Marker);
+		NPC->SetData(NPCs, TEXT("NPC_Supplier"));
+		Screen->BindNPCService(*NPC);
+		Screen->ShowQuestTab();
+		TestTrue(TEXT("Station shows a future supplier quest"), SelectQuest(TEXT("Quest_BackpackT3")));
+		const auto* Action = Cast<UPDButtonBase>(FindNPCWidget(Screen, TEXT("QuestAction")));
+		TestTrue(TEXT("Future quest cannot be accepted"), Action && !Action->GetIsEnabled());
+		const auto* Reason = Cast<UCommonTextBlock>(FindNPCWidget(Screen, TEXT("QuestPrerequisites")));
+		TestTrue(TEXT("Future quest explains its actual prerequisite"), Reason && !Reason->GetText().IsEmpty());
+		Capture(TEXT("StationLockedQuests.png"));
+	}
+	else AddError(TEXT("Station fixture requires the authored shell overlay"));
 	return true;
 }
 #endif

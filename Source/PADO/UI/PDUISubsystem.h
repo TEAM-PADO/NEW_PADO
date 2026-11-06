@@ -4,6 +4,7 @@
 #include "Subsystems/LocalPlayerSubsystem.h"
 #include "UI/Common/Struct/PDConfirmDialogArgs.h"
 #include "UI/Enum/PDUILayer.h"
+#include "UI/NPC/Widget/PDNPCMenuBookmark.h"
 #include "PDUISubsystem.generated.h"
 
 class APDPlayerController;
@@ -45,9 +46,12 @@ public:
 	/** Opens settings on the gameplay menu layer; existing menus keep their own Back handling. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|UI")
 	bool OpenGameMenu();
-	/** 문 상호작용 진입점. 캠프의 열린 준비 단계에서 한 번만 연다. */
+	/** Opens destination selection from the station home UI. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|UI")
 	bool OpenStationPreparation();
+	bool OpenStationLoadoutReview(class UPDStationPrepWidget& Source, bool bReadyStep = true);
+	/** Opens the real inventory, then revalidates the station vendor and restores the UI location on close. */
+	bool OpenInventoryFromStationService(class UPDNPCTradeWidget& Screen);
 
 	bool IsGameplayWorld() const;
 	/** GameMenu·Menu·Modal 레이어에 열린 창이 있는지다. 새 창을 열거나 월드 안내를 숨길 때 쓴다. HUD는 창으로 보지 않는다. */
@@ -154,6 +158,9 @@ private:
 	FDelegateHandle ServiceChangedHandle;
 	TWeakObjectPtr<class UPDNPCTradeWidget> ServiceScreen;
 	TWeakObjectPtr<const AActor> ServiceScreenNPC;
+	TWeakObjectPtr<const class APDServiceNPC> StationReturnNPC;
+	FPDNPCMenuBookmark StationReturnBookmark;
+	bool bStationServiceReturnPending = false;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UInputMappingContext> UIInputMapping;

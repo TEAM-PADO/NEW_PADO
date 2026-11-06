@@ -1,8 +1,10 @@
 #include "UI/NPC/Widget/PDNPCConversationCamera.h"
 
 #include "Camera/CameraActor.h"
+#include "Camera/CameraComponent.h"
 #include "Components/SceneComponent.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
 #include "NPC/PDServiceNPC.h"
 #include "UI/NPC/Widget/PDNPCTradeWidget.h"
@@ -19,7 +21,21 @@ void FPDNPCConversationCamera::Start(const UPDNPCTradeWidget& Screen, const APDS
 	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 	ACameraActor* Camera = World->SpawnActor<ACameraActor>(Anchor->GetComponentLocation(), Anchor->GetComponentRotation(), Params);
 	if (!Camera) return;
+	if (NPC.ActorHasTag(TEXT("PD.Station.MenuService")))
+	{
+		Camera->GetCameraComponent()->SetConstraintAspectRatio(false);
+		for (TActorIterator<ACameraActor> It(World); It; ++It)
+			if (It->ActorHasTag(TEXT("PD.Station.SupplierCamera")))
+			{
+				Camera->SetActorTransform(It->GetActorTransform());
+				Camera->GetCameraComponent()->SetFieldOfView(It->GetCameraComponent()->FieldOfView);
+				break;
+			}
+	}
 	PreviousViewTarget = Controller->GetViewTarget();
+	if (NPC.ActorHasTag(TEXT("PD.Station.MenuService")))
+		for (TActorIterator<ACameraActor> It(World); It; ++It)
+			if (It->ActorHasTag(TEXT("PD.Station.TradersCamera"))) { PreviousViewTarget = *It; break; }
 	CameraController = Controller;
 	ConversationCamera = Camera;
 	Controller->SetViewTargetWithBlend(Camera, .45f, VTBlend_EaseInOut, 2.f);

@@ -82,6 +82,15 @@ void UPDTradeItemButton::SetMinimalOffer(bool bMinimal)
 void UPDTradeItemButton::RefreshEntry()
 {
 	if (!ItemName || !ItemPrice || !ItemImage || !SelectionLine) return;
+	if (auto* SelectedFill = GetWidgetFromName(TEXT("CatalogSelectedFill")))
+		SelectedFill->SetVisibility(GetSelected() ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	if (GetWidgetFromName(TEXT("FX_Interaction"))) CatalogAccent.SetTarget(*this, GetSelected() || IsHovered(), false);
+	if (auto* Lock = GetWidgetFromName(TEXT("LockBadge")))
+		Lock->SetVisibility(Entry.bLocked ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	if (const auto* Ink = Cast<UCommonTextBlock>(GetWidgetFromName(Entry.bAffordable ? TEXT("PriceNormalStyle") : TEXT("PriceInsufficientStyle"))))
+		ItemPrice->SetColorAndOpacity(Ink->GetColorAndOpacity());
+	ItemImage->SetRenderOpacity(Entry.bLocked ? .42f : 1.f);
+	if (ItemVisual) ItemVisual->SetRenderOpacity(Entry.bLocked ? .42f : 1.f);
 	UTexture2D* Texture = bEmptySlot ? nullptr : Entry.Icon.LoadSynchronous();
 	IconSize->SetVisibility(Texture || bMinimalOffer ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	ItemPrice->SetVisibility(bEmptySlot ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
@@ -137,10 +146,18 @@ void UPDTradeItemButton::NativeOnMouseEnter(const FGeometry& Geometry, const FPo
 {
 	Super::NativeOnMouseEnter(Geometry, Event);
 	if (ItemVisual) ItemVisual->SetPreviewHovered(true);
+	if (GetWidgetFromName(TEXT("FX_Interaction"))) CatalogAccent.SetTarget(*this, true, true);
 }
 
 void UPDTradeItemButton::NativeOnMouseLeave(const FPointerEvent& Event)
 {
 	Super::NativeOnMouseLeave(Event);
 	if (ItemVisual) ItemVisual->SetPreviewHovered(false);
+	if (GetWidgetFromName(TEXT("FX_Interaction"))) CatalogAccent.SetTarget(*this, GetSelected(), false);
+}
+
+void UPDTradeItemButton::NativeDestruct()
+{
+	CatalogAccent.Reset(*this);
+	Super::NativeDestruct();
 }

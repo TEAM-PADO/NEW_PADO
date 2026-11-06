@@ -6,6 +6,7 @@
 #include "UI/PDActivatableWidget.h"
 #include "UI/NPC/Enum/PDServiceTab.h"
 #include "UI/NPC/Widget/PDNPCConversationCamera.h"
+#include "UI/NPC/Widget/PDNPCMenuBookmark.h"
 #include "NPC/Service/Enum/PDShopTab.h"
 #include "PADO/Inventory/PDItemContainer.h"
 #include "UI/Inventory/PDInventoryPresentation.h"
@@ -49,6 +50,8 @@ public:
 	UPDNPCTradeWidget(const FObjectInitializer& Initializer);
 	void BindNPCService(const APDServiceNPC& NPC);
 	bool RefreshServiceTrade();
+	FPDNPCMenuBookmark CaptureMenuBookmark() const;
+	void RestoreMenuBookmark(const FPDNPCMenuBookmark& Bookmark);
 	virtual TOptional<FUIInputConfig> GetDesiredInputConfig() const override;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC") TSubclassOf<UPDTradeViewModel> ViewModelClass;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC") TSubclassOf<UPDButtonBase> ButtonClass;
@@ -70,6 +73,8 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Layout", meta = (ClampMin = "1")) int32 OfferColumns = 4;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Layout", meta = (ClampMin = "1")) int32 FallbackInventoryColumns = 2;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Layout", meta = (ClampMin = "1")) int32 SaleVisibleRows = 3;
+	/** The WBP decides whether the pinned detail repeats the large item image. */
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Layout") bool bShowLargeDetailIcon = true;
 	UPROPERTY(BlueprintReadOnly, Transient, Category = "PADO|NPC") TObjectPtr<UPDTradeViewModel> ViewModel;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC") FVector2D WindowDimensions = FVector2D(1560, 860);
 	/** Hard reference keeps localized trade text reachable by the cooker through the WBP. */

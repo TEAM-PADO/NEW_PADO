@@ -2,6 +2,7 @@
 
 #include "UI/Station/PDStationHUDWidget.h"
 #include "Components/AudioComponent.h"
+#include "Camera/CameraActor.h"
 #include "UI/Common/PDUIAudio.h"
 
 #include "Blueprint/WidgetTree.h"
@@ -27,6 +28,7 @@
 #include "UI/Raid/PDRaidHUDWidget.h"
 #include "UI/Station/PDStationWidgetHelpers.h"
 #include "UI/Station/ViewModel/PDStationViewModel.h"
+#include "NPC/Service/PDServiceComponent.h"
 
 UPDStationHUDWidget::UPDStationHUDWidget(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
@@ -75,11 +77,19 @@ void UPDStationHUDWidget::NativeConstruct()
 	{
 		ViewChangedHandle = ViewModel->OnStationViewChanged.AddUObject(this, &ThisClass::Refresh);
 	}
+	InitializeMenuHub();
 	Refresh();
 }
 
 void UPDStationHUDWidget::NativeDestruct()
 {
+	if (auto* Service = MenuServices.Get()) Service->OnRuntimeChanged.Remove(MenuServiceChangedHandle);
+	MenuServiceChangedHandle.Reset();
+	MenuServices.Reset();
+	if (auto* Camera = HomePresentationCamera.Get()) Camera->Destroy();
+	HomePresentationCamera.Reset();
+	MenuCamera.Reset();
+	bMenuCameraEstablished = false;
 	if (ViewModel)
 	{
 		ViewModel->OnStationViewChanged.Remove(ViewChangedHandle);
@@ -95,6 +105,8 @@ void UPDStationHUDWidget::NativeDestruct()
 void UPDStationHUDWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 {
 	Super::NativeTick(MyGeometry, InDeltaTime);
+	EstablishMenuCamera();
+	UpdateTraderMarkers(MyGeometry);
 	// 투표 남은 시간은 서버 시각으로 줄어들어 변경 알림이 없다. 투표 중에만 상태 줄을 다시 쓴다.
 	CountdownRemaining -= InDeltaTime;
 	if (ViewModel && StatusText && CountdownRemaining <= 0.f && ViewModel->IsExitVoteActive())
@@ -168,6 +180,7 @@ void UPDStationHUDWidget::Refresh()
 	bDepartureAudioPlayed = bTravellingToRaid;
 	RefreshVoteAudio();
 	RefreshBanner();
+	RefreshMenuHub();
 }
 
 void UPDStationHUDWidget::RefreshBanner()

@@ -6,6 +6,7 @@
 #include "UI/Inventory/PDInventorySlotGridWidget.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
 #include "UI/NPC/PDTradeViewModel.h"
+#include "UI/NPC/Service/PDServiceViewModel.h"
 #include "UI/NPC/PDTradeDragDropOperation.h"
 #include "UI/NPC/Widget/PDTradeItemButton.h"
 #include "UI/NPC/Widget/PDTradeInventoryPanel.h"
@@ -289,7 +290,8 @@ void UPDNPCTradePage::BuildItemLists()
 		const int32 OfferIndex = RenderedOfferIndices.IsValidIndex(Index) ? RenderedOfferIndices[Index] : INDEX_NONE;
 		if (!Tile || !Model || !Model->Snapshot.Offers.IsValidIndex(OfferIndex)) continue;
 		const auto& Offer = Model->Snapshot.Offers[OfferIndex];
-		Tile->SetIsSelected(bOfferPinned && Offer.EntryId == PreviewOfferId, false);
+		const bool bStationCatalog = PDNPCDesigner::FindWidget(&Screen(), TEXT("StationCatalogLayout")) != nullptr;
+		Tile->SetIsSelected(bStationCatalog ? Offer.EntryId == Model->SelectedOfferId : bOfferPinned && Offer.EntryId == PreviewOfferId, false);
 		Tile->SetIsEnabled(!Screen().IsBusy() && (PDNPCDesigner::FindWidget(&Screen(), TEXT("TradeCombinedBody")) || Model->Mode == EPDTradeMode::Buy));
 	}
 	if (Model && !Model->SellLines.ContainsByPredicate([this](const auto& Line) { return Line.EntryId == SelectedSaleId; }))
@@ -522,6 +524,23 @@ void UPDNPCTradePage::UpdateSaleGridSize()
 	}
 }
 
+void UPDNPCTradePage::UpdateOfferGridSize()
+{
+	if (!PDNPCDesigner::FindWidget(&Screen(), TEXT("StationResponsiveLayout"))) return;
+	const auto* Bounds = Cast<USizeBox>(PDNPCDesigner::FindWidget(&Screen(), TEXT("OfferGridBounds")));
+	if (!Bounds || Bounds->GetCachedGeometry().GetLocalSize().X <= 1.f) return;
+	const auto* TileClass = Screen().TradeItemClass.Get();
+	const auto* DefaultTile = TileClass ? Cast<UPDTradeItemButton>(TileClass->GetDefaultObject()) : nullptr;
+	const auto* TileBounds = DefaultTile ? Cast<USizeBox>(DefaultTile->GetWidgetFromName(TEXT("SizeBox_0"))) : nullptr;
+	const float TileWidth = TileBounds ? TileBounds->GetWidthOverride() : 128.f;
+	const float Padding = OfferGrid ? OfferGrid->GetSlotPadding().Right : 0.f;
+	const int32 Columns = FMath::Clamp(FMath::FloorToInt(Bounds->GetCachedGeometry().GetLocalSize().X / FMath::Max(TileWidth + Padding, 1.f)), 2, 5);
+	if (Columns == Screen().OfferColumns) return;
+	Screen().OfferColumns = Columns;
+	RenderedSnapshotRevision = -1;
+	Screen().Render();
+}
+
 void UPDNPCTradePage::UpdateTabSelection()
 {
 	for (auto* Button : {BuyTab.Get(), SellTab.Get()})
@@ -557,9 +576,15 @@ void UPDNPCTradePage::Refresh()
 	const bool bTradeShown = !Screen().IsDialogShown() && Screen().GetActiveTab() == EPDServiceTab::Trade;
 	const bool bMinimalBuy = IsMinimalBuyShown();
 	const bool bCombined = PDNPCDesigner::FindWidget(&Screen(), TEXT("TradeCombinedBody")) != nullptr;
+	const bool bStationCatalog = PDNPCDesigner::FindWidget(&Screen(), TEXT("StationCatalogLayout")) != nullptr;
 	if (UWidget* Hint = PDNPCDesigner::FindWidget(&Screen(), TEXT("TradeBrowseHint"))) Hint->SetVisibility(bMinimalBuy ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	if (UWidget* Modes = PDNPCDesigner::FindWidget(&Screen(), TEXT("ModeTabs")))
-		Modes->SetVisibility(bTradeShown && !bCombined ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+		Modes->SetVisibility(bTradeShown && (!bCombined || bStationCatalog) ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+	if (bStationCatalog)
+	{
+		if (UWidget* Shop = PDNPCDesigner::FindWidget(&Screen(), TEXT("TradeShopPanel"))) Shop->SetVisibility(bSell ? ESlateVisibility::Collapsed : ESlateVisibility::SelfHitTestInvisible);
+		if (UWidget* Inventory = PDNPCDesigner::FindWidget(&Screen(), TEXT("TradeInventoryPanel"))) Inventory->SetVisibility(bSell ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+	}
 	if (auto* Toggle = Cast<UPDButtonBase>(PDNPCDesigner::FindWidget(&Screen(), TEXT("TradeInventoryToggle"))))
 	{
 		Toggle->SetVisibility(bTradeShown && !bSell && !bCombined ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
@@ -586,9 +611,21 @@ void UPDNPCTradePage::Refresh()
 		TradeLines && !TradeLines->IsEmpty() ? FText::Join(FText::FromString(TEXT("\n")), *TradeLines) : TradeText(TEXT("Shop.Empty")));
 	if (bCombined)
 	{
-		SelectedDescription->SetText(Item ? (bSell ? NSLOCTEXT("PADO.NPC", "OwnedSaleSource", "내 보유품 · 판매") : NSLOCTEXT("PADO.NPC", "ShopBuySource", "상점 · 구매")) : FText::GetEmpty());
-		if (UWidget* Details = PDNPCDesigner::FindWidget(&Screen(), TEXT("TradeDetailsPanel"))) Details->SetVisibility(Item && (bSell || bOfferPinned) ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
-		if (UWidget* OldTop = PDNPCDesigner::FindWidget(&Screen(), TEXT("DetailTop"))) OldTop->SetVisibility(ESlateVisibility::Collapsed);
+		SelectedDescription->SetText(Item ? bStationCatalog ? Item->Description : (bSell ? NSLOCTEXT("PADO.NPC", "OwnedSaleSource", "내 보유품 · 판매") : NSLOCTEXT("PADO.NPC", "ShopBuySource", "상점 · 구매")) : FText::GetEmpty());
+		if (UWidget* Details = PDNPCDesigner::FindWidget(&Screen(), TEXT("TradeDetailsPanel"))) Details->SetVisibility(bStationCatalog || (Item && (bSell || bOfferPinned)) ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+		if (UWidget* OldTop = PDNPCDesigner::FindWidget(&Screen(), TEXT("DetailTop"))) OldTop->SetVisibility(bStationCatalog ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+	}
+	if (bStationCatalog)
+	{
+		if (auto* Category = Cast<UCommonTextBlock>(PDNPCDesigner::FindWidget(&Screen(), TEXT("TradeCategoryText")))) Category->SetText(Item ? Item->Category : FText::GetEmpty());
+		if (auto* Reason = Cast<UCommonTextBlock>(PDNPCDesigner::FindWidget(&Screen(), TEXT("TradeActionReason"))))
+		{
+			const FText Message = Screen().IsServiceLocked() ? UPDServiceViewModel::Text(TEXT("Reject.ReadyLocked"))
+				: bBusy ? UPDServiceViewModel::Text(TEXT("Status.Pending")) : Item && Item->bLocked ? Item->UnavailableReason
+				: Item && !Item->bAffordable && !bSell ? UPDServiceViewModel::Text(TEXT("Reject.NotEnoughMoney")) : FText::GetEmpty();
+			Reason->SetText(Message);
+			Reason->SetVisibility(Message.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+		}
 	}
 	if (UWidget* DescriptionHost = PDNPCDesigner::FindWidget(&Screen(), TEXT("ItemDescriptionHost")))
 		DescriptionHost->SetVisibility(SelectedDescription->GetText().IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::SelfHitTestInvisible);
@@ -596,7 +633,7 @@ void UPDNPCTradePage::Refresh()
 	{
 		auto* Texture = Item ? Item->Icon.LoadSynchronous() : nullptr;
 		if (UWidget* IconHost = PDNPCDesigner::FindWidget(&Screen(), TEXT("SelectedIconSize")))
-			IconHost->SetVisibility(Texture ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+			IconHost->SetVisibility(Texture && Screen().bShowLargeDetailIcon ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 		if (Texture)
 		{
 			SelectedImage->SetBrushFromTexture(Texture);

@@ -16,7 +16,7 @@ class UVerticalBox;
 /**
  * 정거장 HUD(S03)다. 오른쪽 선택된 레이드 패널에 맵·팀원 준비·입력 안내를 모아 표시한다.
  * 출격 진행(S04 정거장 쪽)은 중앙 배너로도 보여 준다.
- * 게임 입력을 막지 않는다. 참가자는 [P]로 준비/취소, 방장은 문에서 출격을 요청한다.
+ * 메뉴형 정거장은 홈의 플레이 UI에서 목적지·로드아웃·준비로 진입한다.
 	 * WBP_StationHUD가 정거장 틀을 소유하고 기존 공통 RaidHUD를 합성한다.
  */
 UCLASS()
@@ -26,12 +26,16 @@ class PADO_API UPDStationHUDWidget : public UPDActivatableWidget
 
 public:
 	UPDStationHUDWidget(const FObjectInitializer& ObjectInitializer);
+	static class ACameraActor* FindMenuCamera(const UObject* Context);
+	virtual TOptional<FUIInputConfig> GetDesiredInputConfig() const override;
 
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual void NativeConstruct() override;
 	virtual void NativeDestruct() override;
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
+	virtual FReply NativeOnPreviewKeyDown(const FGeometry& Geometry, const FKeyEvent& Event) override;
+	virtual bool NativeOnHandleBackAction() override;
 
 private:
 	friend class FPDStationRegionUITest;
@@ -42,6 +46,19 @@ private:
 	void RefreshVoteAudio();
 	void RefreshBanner();
 	void ExpireHostReadyBanner();
+	void InitializeMenuHub();
+	void RefreshMenuHub();
+	void UpdateTraderMarkers(const FGeometry& Geometry);
+	TArray<TWeakObjectPtr<AActor>> TraderEntrances;
+	void EstablishMenuCamera();
+	void ShowTraderDirectory(bool bShow);
+	class ACameraActor* GetHomePresentationCamera();
+	bool bTraderDirectoryOpen = false;
+	TWeakObjectPtr<class ACameraActor> MenuCamera;
+	TWeakObjectPtr<class ACameraActor> HomePresentationCamera;
+	TWeakObjectPtr<class UPDServiceComponent> MenuServices;
+	FDelegateHandle MenuServiceChangedHandle;
+	bool bMenuCameraEstablished = false;
 	FGuid PromptedExitVoteId;
 	FGuid LastSoundVoteId;
 	EPDStationExitVoteState LastSoundVoteState = EPDStationExitVoteState::Idle;

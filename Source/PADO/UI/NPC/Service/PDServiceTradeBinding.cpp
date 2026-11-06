@@ -2,6 +2,8 @@
 #include "NPC/Service/PDServiceComponent.h"
 #include "NPC/PDServiceNPC.h"
 #include "GameFramework/PlayerController.h"
+#include "UI/Common/PDUIAudio.h"
+#include "UI/PDUISettings.h"
 #include "GameFramework/PlayerState.h"
 #include "Engine/LocalPlayer.h"
 #include "Inventory/PDInventoryComponent.h"
@@ -11,6 +13,7 @@
 #include "UI/NPC/PDServiceNPCUIUtils.h"
 #include "UI/NPC/PDTradeViewModel.h"
 #include "UI/Inventory/PDInventoryViewData.h"
+#include "UI/Inventory/PDItemPresentationData.h"
 #include "UI/NPC/Service/PDServiceRequestSubsystem.h"
 #include "UI/NPC/Service/PDServiceViewModel.h"
 #include "UI/PDUISubsystem.h"
@@ -84,16 +87,21 @@ FPDTradeSnapshot UPDServiceTradeBinding::MakeSnapshot()
 		if (!Row) continue;
 		Rows.Add(Row->ItemId, Row);
 		const UPDItemDefinition* Definition = Catalog->FindDefinition(Row->ItemId);
-		if (!Row->bBuyable || Row->BuyPrice <= 0 || !Definition || !IsUnlocked(*Row)) continue;
+		if (!Row->bBuyable || Row->BuyPrice <= 0 || !Definition) continue;
 		FPDTradeItem& Offer = Snapshot.Offers.AddDefaulted_GetRef();
 		Offer.EntryId = Row->ItemId.GetTagName();
 		Offer.ItemId = Offer.EntryId;
 		Offer.DisplayName = Definition->DisplayName;
+		Offer.Description = PDItemPresentation::MakeTooltip(NPC.Get(), FPDItemInstance::MakeNew(Row->ItemId, 1)).Description;
+		Offer.Category = PDItemPresentation::MakeCategory(Definition);
 		Offer.Icon = Definition->Icon;
 		Offer.UnitPrice = Row->BuyPrice;
 		Offer.ShopTab = Row->ShopTab;
 		Offer.AvailableQuantity = static_cast<int32>(FMath::Min<int64>(MAX_int32, static_cast<int64>(Definition->MaxStackSize) * 256));
-		Offer.bCanTrade = !bLocked;
+		Offer.bLocked = !IsUnlocked(*Row);
+		Offer.bAffordable = Row->BuyPrice <= Snapshot.Credits;
+		Offer.UnavailableReason = Offer.bLocked ? PDServiceNPCUI::GetItemUnlockText(*Row, Service->GetServiceQuests()) : FText::GetEmpty();
+		Offer.bCanTrade = !bLocked && !Offer.bLocked;
 	}
 	for (FPDTradeItem& Stack : Snapshot.SellableStacks)
 	{
@@ -203,7 +211,8 @@ void UPDServiceTradeBinding::CompleteIfReady()
 	const FGuid CompletedTrade = PendingTrade;
 	PendingTrade.Invalidate();
 	bHasResult = false;
-	Model->CompleteRequest(CompletedTrade, PendingResult.IsSuccess(), UPDServiceViewModel::DescribeResult(PendingResult, this), Snapshot);
+	const bool bDelivered = Model->CompleteRequest(CompletedTrade, PendingResult.IsSuccess(), UPDServiceViewModel::DescribeResult(PendingResult, this), Snapshot);
+	if (bDelivered) PDUIAudio::Play(NPC.Get(), PendingResult.IsSuccess() ? EPDUIFeedbackSound::ActionSuccess : EPDUIFeedbackSound::ActionFailure);
 	if (Inventory)
 	{
 		LastInventoryRevision = PendingResult.IsSuccess() ? Inventory->GetRevision() : -1;

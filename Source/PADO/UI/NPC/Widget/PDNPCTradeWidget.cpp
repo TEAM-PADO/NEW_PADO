@@ -17,11 +17,13 @@
 #include "UI/NPC/PDNPCPanel.h"
 #include "UI/PDUISettings.h"
 #include "UI/PDUISubsystem.h"
+#include "Character/PDPlayerController.h"
 #include "CommonTextBlock.h"
 #include "Components/Border.h"
 #include "Components/HorizontalBox.h"
 #include "Components/HorizontalBoxSlot.h"
 #include "Components/SizeBox.h"
+#include "Components/ScrollBox.h"
 #include "Components/VerticalBox.h"
 #include "Components/WidgetSwitcher.h"
 #include "Engine/LocalPlayer.h"
@@ -58,6 +60,43 @@ namespace
 		}
 	}
 
+}
+
+FPDNPCMenuBookmark UPDNPCTradeWidget::CaptureMenuBookmark() const
+{
+	FPDNPCMenuBookmark Result;
+	Result.ServiceTab = GetActiveTab();
+	Result.ShopTab = GetActiveShopTab();
+	if (ViewModel)
+	{
+		Result.Mode = ViewModel->Mode;
+		Result.OfferId = ViewModel->SelectedOfferId;
+		Result.Quantity = ViewModel->BuyQuantity;
+		Result.SellLines = ViewModel->SellLines;
+	}
+	if (const auto* Scroll = Cast<UScrollBox>(PDNPCDesigner::FindWidget(this, TEXT("OfferScroll"))))
+		Result.ScrollOffset = Scroll->GetScrollOffset();
+	return Result;
+}
+
+void UPDNPCTradeWidget::RestoreMenuBookmark(const FPDNPCMenuBookmark& Bookmark)
+{
+	ShowServiceTab(Bookmark.ServiceTab);
+	ShowShopTab(Bookmark.ShopTab);
+	if (ViewModel && ViewModel->bSnapshotKnown && !ViewModel->bBusy)
+	{
+		ViewModel->SetMode(Bookmark.Mode);
+		if (!Bookmark.OfferId.IsNone() && ViewModel->SelectOffer(Bookmark.OfferId))
+		{
+			const int32 Maximum = ViewModel->GetMaxBuyQuantity();
+			if (Maximum > 0) ViewModel->SetBuyQuantity(FMath::Clamp(Bookmark.Quantity, 1, Maximum));
+		}
+		for (const auto& Line : Bookmark.SellLines)
+			if (const auto* Stack = ViewModel->FindStack(Line.EntryId); Stack && Stack->bCanTrade && Stack->AvailableQuantity > 0)
+				RegisterSale(Line.EntryId, FMath::Min(Line.Quantity, Stack->AvailableQuantity));
+	}
+	if (auto* Scroll = Cast<UScrollBox>(PDNPCDesigner::FindWidget(this, TEXT("OfferScroll"))))
+		Scroll->SetScrollOffset(Bookmark.ScrollOffset);
 }
 
 UPDNPCTradeWidget::UPDNPCTradeWidget(const FObjectInitializer& Initializer) : Super(Initializer)
@@ -205,6 +244,7 @@ void UPDNPCTradeWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTim
 		SetServiceLocked(Commands->IsStationServiceLocked());
 	}
 	TradePage->UpdateSaleGridSize();
+	TradePage->UpdateOfferGridSize();
 }
 
 bool UPDNPCTradeWidget::ReturnSaleToInventory(const FName StackId)
@@ -239,7 +279,8 @@ void UPDNPCTradeWidget::Render()
 	TradePage->Refresh();
 	const bool bPricesKnown = ViewModel && ViewModel->bSnapshotKnown && !ViewModel->Snapshot.bPreviewOnly;
 	CreditsText->SetText(bPricesKnown ? FText::Format(UPDTradeViewModel::Text(TEXT("Credits.Format")), FText::AsNumber(ViewModel->Snapshot.Credits)) : UPDTradeViewModel::Text(TEXT("Credits.Unknown")));
-	if (bMinimalBuy && bPricesKnown) CreditsText->SetText(FText::Format(NSLOCTEXT("PADO.NPC", "CompactCredits", "◇ {0}"), FText::AsNumber(ViewModel->Snapshot.Credits)));
+	if ((bMinimalBuy || PDNPCDesigner::FindWidget(this, TEXT("StationCatalogLayout"))) && bPricesKnown)
+		CreditsText->SetText(FText::Format(NSLOCTEXT("PADO.NPC", "CompactCredits", "◇ {0}"), FText::AsNumber(ViewModel->Snapshot.Credits)));
 	const bool bResearchPage = ServiceBinding && !bDialogShown && ActiveTab == EPDServiceTab::Upgrade;
 	CreditsText->SetVisibility(bResearchPage || bArtisanLayout ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 	ShopNameText->SetText(ViewModel && ViewModel->bSnapshotKnown && !ViewModel->Snapshot.ShopName.IsEmpty() ? ViewModel->Snapshot.ShopName :
@@ -406,6 +447,18 @@ FReply UPDNPCTradeWidget::NativeOnPreviewKeyDown(const FGeometry& Geometry, cons
 	// 메뉴 입력 모드라 게임 입력(E 상호작용·Tab 인벤토리)은 오지 않는다. 키를 누르고 있어도 한 번만 처리한다.
 	const auto* Settings = GetDefault<UPDUISettings>();
 	const FKey Key = Event.GetKey();
+	if (Key == EKeys::Tab && PDNPCDesigner::FindWidget(this, TEXT("StationCatalogLayout")))
+	{
+		if (!Event.IsRepeat())
+			if (auto* Player = GetOwningLocalPlayer())
+				if (auto* UI = Player->GetSubsystem<UPDUISubsystem>()) UI->OpenInventoryFromStationService(*this);
+		return FReply::Handled();
+	}
+	if (Key == EKeys::Escape && PDNPCDesigner::FindWidget(this, TEXT("StationCatalogLayout")))
+	{
+		if (!Event.IsRepeat()) CloseScreen();
+		return FReply::Handled();
+	}
 	if (Key == EKeys::Escape && TradePage->HasOfferPreview())
 	{
 		if (!Event.IsRepeat()) { TradePage->DismissOfferPreview(); if (IsActivated()) SetFocus(); }
@@ -502,7 +555,7 @@ void UPDNPCTradeWidget::UpdateArtisanLayout()
 {
 	const USizeBox* BuySize = Cast<USizeBox>(PDNPCDesigner::FindWidget(this, TEXT("TradeBuySize")));
 	const USizeBox* Dimensions = TradePage->IsMinimalBuyShown() && BuySize ? BuySize : bDialogShown ? DialogSize.Get() : ActiveTab == EPDServiceTab::Trade ? TradeSize.Get() : ServiceSize.Get();
-	if (ScreenSize && Dimensions)
+	if (ScreenSize && Dimensions && !PDNPCDesigner::FindWidget(this, TEXT("StationResponsiveLayout")))
 	{
 		ScreenSize->SetWidthOverride(Dimensions->GetWidthOverride());
 		ScreenSize->SetHeightOverride(Dimensions->GetHeightOverride());
@@ -512,6 +565,8 @@ void UPDNPCTradeWidget::UpdateArtisanLayout()
 	if (CloseHint && TradePage->IsMinimalBuyShown()) CloseHint->SetText(!TradePage->HasOfferPreview()
 		? NSLOCTEXT("PADO.NPC", "MinimalTradeClose", "Esc 대화 종료")
 		: NSLOCTEXT("PADO.NPC", "MinimalPreviewClose", "Esc 아이템 닫기"));
+	if (CloseHint && PDNPCDesigner::FindWidget(this, TEXT("StationCatalogLayout")))
+		CloseHint->SetText(NSLOCTEXT("PADO.NPC", "StationNavigationHint", "ESC 뒤로     TAB 인벤토리"));
 }
 
 void UPDNPCTradeWidget::BindNPCService(const APDServiceNPC& NPC)
@@ -555,6 +610,7 @@ void UPDNPCTradeWidget::CloseScreen()
 bool UPDNPCTradeWidget::NativeOnHandleBackAction()
 {
 	if (IsBusy()) return true;
+	if (PDNPCDesigner::FindWidget(this, TEXT("StationCatalogLayout"))) { CloseScreen(); return true; }
 	if (TradePage->DismissOfferPreview()) { if (IsActivated()) SetFocus(); return true; }
 	if (bArtisanLayout && !bDialogShown) ShowDialog();
 	else CloseScreen();
