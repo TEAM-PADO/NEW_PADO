@@ -3,6 +3,7 @@
 #include "UI/Station/PDStationHUDWidget.h"
 #include "Components/AudioComponent.h"
 #include "Camera/CameraActor.h"
+#include "GameFramework/PlayerController.h"
 #include "UI/Common/PDUIAudio.h"
 
 #include "Blueprint/WidgetTree.h"
@@ -83,6 +84,9 @@ void UPDStationHUDWidget::NativeConstruct()
 
 void UPDStationHUDWidget::NativeDestruct()
 {
+	if (auto* Controller = MenuCameraController.Get())
+		Controller->bAutoManageActiveCameraTarget = bPreviousAutoManageCamera;
+	MenuCameraController.Reset();
 	if (auto* Service = MenuServices.Get()) Service->OnRuntimeChanged.Remove(MenuServiceChangedHandle);
 	MenuServiceChangedHandle.Reset();
 	MenuServices.Reset();

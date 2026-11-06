@@ -2,6 +2,7 @@
 
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Components/SceneComponent.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -38,7 +39,13 @@ void FPDNPCConversationCamera::Start(const UPDNPCTradeWidget& Screen, const APDS
 			if (It->ActorHasTag(TEXT("PD.Station.TradersCamera"))) { PreviousViewTarget = *It; break; }
 	CameraController = Controller;
 	ConversationCamera = Camera;
-	Controller->SetViewTargetWithBlend(Camera, .45f, VTBlend_EaseInOut, 2.f);
+	bMenuPresentationCamera = NPC.ActorHasTag(TEXT("PD.Station.MenuService"));
+	if (bMenuPresentationCamera)
+	{
+		Controller->SetViewTarget(Camera);
+		Controller->PlayerCameraManager->StartCameraFade(1.f, 0.f, .22f, FLinearColor::Black, false, false);
+	}
+	else Controller->SetViewTargetWithBlend(Camera, .45f, VTBlend_EaseInOut, 2.f);
 }
 
 void FPDNPCConversationCamera::Stop()
@@ -48,11 +55,18 @@ void FPDNPCConversationCamera::Stop()
 	if (Camera && Controller && Controller->GetViewTarget() == Camera)
 	{
 		AActor* Restore = PreviousViewTarget.Get();
-		Controller->SetViewTargetWithBlend(Restore ? Restore : Controller->GetPawn(), .35f, VTBlend_EaseInOut, 2.f);
+		if (bMenuPresentationCamera)
+		{
+			Controller->SetViewTarget(Restore ? Restore : Controller->GetPawn());
+			if (Controller->PlayerCameraManager)
+				Controller->PlayerCameraManager->StartCameraFade(1.f, 0.f, .22f, FLinearColor::Black, false, false);
+		}
+		else Controller->SetViewTargetWithBlend(Restore ? Restore : Controller->GetPawn(), .35f, VTBlend_EaseInOut, 2.f);
 	}
 	// 복귀 보간 중에는 이전 카메라의 시점이 필요하다. 닫는 순간 시작된 보간도 동일하게 처리한다.
 	if (Camera) Camera->SetLifeSpan(.5f);
 	ConversationCamera.Reset();
 	PreviousViewTarget.Reset();
 	CameraController.Reset();
+	bMenuPresentationCamera = false;
 }

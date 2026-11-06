@@ -42,6 +42,12 @@ void UPDStationHUDWidget::InitializeMenuHub()
 {
 	MenuCamera = FindMenuCamera(this);
 	if (!MenuCamera.IsValid()) return;
+	if (auto* Controller = GetOwningPlayer(); Controller && Controller->IsLocalController())
+	{
+		MenuCameraController = Controller;
+		bPreviousAutoManageCamera = Controller->bAutoManageActiveCameraTarget;
+		Controller->bAutoManageActiveCameraTarget = false;
+	}
 	SetIsFocusable(true);
 	const auto Bind = [this](const TCHAR* Name, TFunction<void()> Action)
 	{
@@ -151,9 +157,16 @@ ACameraActor* UPDStationHUDWidget::GetHomePresentationCamera()
 
 void UPDStationHUDWidget::EstablishMenuCamera()
 {
-	if (bMenuCameraEstablished || !MenuCamera.IsValid()) return;
+	if (!MenuCamera.IsValid()) return;
 	auto* Controller = GetOwningPlayer();
 	if (!Controller || !Controller->IsLocalController() || !Controller->GetPawn() || !Controller->PlayerCameraManager) return;
+	if (bMenuCameraEstablished)
+	{
+		// Remote possession can deliver ClientSetViewTarget after the HUD opens.
+		// Only recover a pawn target; NPC and other authored cameras keep ownership.
+		if (Controller->GetViewTarget() == Controller->GetPawn()) ShowTraderDirectory(bTraderDirectoryOpen);
+		return;
+	}
 	Controller->SetViewTargetWithBlend(GetHomePresentationCamera(), .35f, VTBlend_EaseInOut, 2.f);
 	bMenuCameraEstablished = true;
 }

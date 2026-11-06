@@ -56,6 +56,9 @@ private:
 	bool bTraderDirectoryOpen = false;
 	TWeakObjectPtr<class ACameraActor> MenuCamera;
 	TWeakObjectPtr<class ACameraActor> HomePresentationCamera;
+	/** 늦은 ClientRestart가 메뉴 시점을 Pawn 카메라로 덮어쓰지 않도록 HUD 동안만 보관합니다. */
+	TWeakObjectPtr<class APlayerController> MenuCameraController;
+	bool bPreviousAutoManageCamera = true;
 	TWeakObjectPtr<class UPDServiceComponent> MenuServices;
 	FDelegateHandle MenuServiceChangedHandle;
 	bool bMenuCameraEstablished = false;

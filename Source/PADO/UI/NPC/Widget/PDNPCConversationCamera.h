@@ -19,4 +19,5 @@ private:
 	TWeakObjectPtr<ACameraActor> ConversationCamera;
 	TWeakObjectPtr<AActor> PreviousViewTarget;
 	TWeakObjectPtr<APlayerController> CameraController;
+	bool bMenuPresentationCamera = false;
 };
