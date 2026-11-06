@@ -30,6 +30,8 @@ void FPDNPCConversationCamera::Start(const UPDNPCTradeWidget& Screen, const APDS
 			{
 				Camera->SetActorTransform(It->GetActorTransform());
 				Camera->GetCameraComponent()->SetFieldOfView(It->GetCameraComponent()->FieldOfView);
+				Camera->GetCameraComponent()->bOverrideAspectRatioAxisConstraint = It->GetCameraComponent()->bOverrideAspectRatioAxisConstraint;
+				Camera->GetCameraComponent()->AspectRatioAxisConstraint = It->GetCameraComponent()->AspectRatioAxisConstraint;
 				break;
 			}
 	}
