@@ -306,7 +306,8 @@ void UPDNPCTradeWidget::Render()
 	CreditsText->SetVisibility(bResearchPage || bArtisanLayout ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 	ShopNameText->SetText(ViewModel && ViewModel->bSnapshotKnown && !ViewModel->Snapshot.ShopName.IsEmpty() ? ViewModel->Snapshot.ShopName :
 		!ServiceTitle.IsEmpty() ? ServiceTitle : UPDTradeViewModel::Text(TEXT("Title.Shop")));
-	if (bResearchPage) ShopNameText->SetText(UPDServiceViewModel::Text(TEXT("Research.UI.Title")));
+	if (bResearchPage && !PDNPCDesigner::FindWidget(this, TEXT("StationCatalogLayout")))
+		ShopNameText->SetText(UPDServiceViewModel::Text(TEXT("Research.UI.Title")));
 	if (auto* Identity = Cast<UCommonTextBlock>(PDNPCDesigner::FindWidget(this, TEXT("WorldShopName"))))
 	{
 		Identity->SetText(ShopNameText->GetText());

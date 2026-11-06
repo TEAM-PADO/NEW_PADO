@@ -548,6 +548,12 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		TestFalse(TEXT("Completed quests leave the current list"), SelectQuest(TEXT("Quest_FirstAmmo")));
 		TestTrue(TEXT("A newly unlocked quest enters the station list"), SelectQuest(TEXT("Quest_Shotgun")));
 		Capture(TEXT("StationActionableQuests.png"));
+		NPC->SetData(NPCs, TEXT("NPC_CoreSpecialist"));
+		Screen->BindNPCService(*NPC);
+		Screen->SetServiceTabs(PDServiceNPCUI::GetTabs(*NPC));
+		Screen->ShowServiceTab(EPDServiceTab::Upgrade);
+		const auto* Identity = Cast<UCommonTextBlock>(FindNPCWidget(Screen, TEXT("ShopNameText")));
+		TestTrue(TEXT("Station research retains the doctor's identity beside the back action"), Identity && Identity->GetText().EqualTo(NPC->GetNameTag()));
 	}
 	else AddError(TEXT("Station fixture requires the authored shell overlay"));
 	return true;
