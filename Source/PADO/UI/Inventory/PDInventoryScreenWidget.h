@@ -48,10 +48,22 @@ class PADO_API UPDInventoryScreenWidget : public UPDActivatableWidget, public IP
 	GENERATED_BODY()
 
 public:
+	/** Reuses the real inventory in the station's final loadout review. UI callbacks only. */
+	void ConfigureDepartureReview(FSimpleDelegate ReadyAction);
+	void SetDepartureReviewAction(const FText& Label, bool bEnabled, const FText& Reason);
 	UPDInventoryScreenWidget(const FObjectInitializer& ObjectInitializer);
 	virtual const TSoftObjectPtr<UPDInventoryPresentation>& GetInventoryPresentationOverride() const override { return InventoryPresentation; }
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Inventory Presentation")
 	TSoftObjectPtr<UPDInventoryPresentation> InventoryPresentation;
+	/** Logical-pixel layout presets authored in the screen WBP; zero disables this layout. */
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Inventory Layout")
+	float CompactLayoutBelowWidth = 0.f;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Inventory Layout")
+	FVector WideColumnWidths = FVector::ZeroVector;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Inventory Layout")
+	FVector CompactColumnWidths = FVector::ZeroVector;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Inventory Layout", meta=(ClampMin="1"))
+	int32 CompactInventoryColumns = 3;
 
 	UPDInventoryComponent* GetInventory() const;
 	UFUNCTION(BlueprintPure, Category = "PADO|Inventory")
@@ -214,6 +226,8 @@ protected:
 	float PendingTimeout = 3.0f;
 
 private:
+	FSimpleDelegate DepartureReadyAction;
+	bool bDepartureReview = false;
 	void EnsureViewModel();
 	void UnbindViewModel();
 	bool HasCurrentView() const;
@@ -221,6 +235,10 @@ private:
 	void RefreshAll();
 	void RefreshExternal();
 	void RefreshSelection();
+	/** Optional authored loadout hosts; reads existing inventory data only. */
+	void RefreshAuthoredQuickslots();
+	void UpdateAuthoredLayout(const FGeometry& Geometry);
+	TOptional<bool> bCompactAuthoredLayout;
 	void HandleQuantityRequest(const FPDInventoryQuantityRequest& Request);
 	void HandleContainerRevealed(const FPDItemInstance& Item, bool bHighlight);
 
@@ -274,7 +292,7 @@ private:
 	TObjectPtr<UPDStashPageTabsWidget> StashTabs;
 
 	/** Actual geometry belongs to the view, independently of the model's page/filter data. */
-	float StashColumnsScreenWidth = -1.0f;
+	float StashColumnsAvailableWidth = -1.0f;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UPDItemActionMenuWidget> ItemMenu;
