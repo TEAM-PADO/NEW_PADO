@@ -9,6 +9,7 @@ class UPDNPCTradeWidget;
 class UPDServiceTradeBinding;
 class UPDServiceViewModel;
 class UPDButtonBase;
+class UCommonButtonBase;
 class UCommonTextBlock;
 class UVerticalBox;
 class UPanelWidget;
@@ -28,6 +29,12 @@ protected:
 	UUserWidget* MountView(TSubclassOf<UUserWidget> Class);
 	void AttachView();
 	void NotifyPresentationChanged();
+	/** Keep authored entries alive; only rebuild panel slots when membership or order changes. */
+	void BeginRows(std::initializer_list<UPanelWidget*> Panels);
+	void RegisterRows(UPanelWidget* Panel);
+	void EndRows();
+	UUserWidget* UseRow(UPanelWidget* Parent, TSubclassOf<UUserWidget> Class, FName Key = NAME_None, bool* bCreated = nullptr);
+	void BindRowAction(UCommonButtonBase& Button, TFunction<void()> Action);
 	UCommonTextBlock* AddText(UVerticalBox* Parent, FText Label, bool bMuted = false, bool bTitle = false, FName Variant = NAME_None);
 	UPDButtonBase* AddListEntry(UVerticalBox* Parent, FText Label, FText Hint, TFunction<void()> Action, bool bLocked = false, bool bCompleted = false);
 	UPDNPCServiceItemWidget* AddItemSlot(UPanelWidget* Parent, const UPDItemDefinition* Definition, FText Count,
@@ -35,6 +42,11 @@ protected:
 	UUserWidget* AddMaterialRow(UPanelWidget* Parent, UUserWidget* Prototype, const UPDItemDefinition* Definition, FText Count, bool bMissing);
 
 	UPROPERTY(Transient) TObjectPtr<UUserWidget> PageView;
+
+private:
+	UPROPERTY(Transient) TMap<FName, TObjectPtr<UUserWidget>> CachedRows;
+	TMap<UPanelWidget*, TArray<UUserWidget*>> DesiredRows;
+	TMap<TWeakObjectPtr<UCommonButtonBase>, TFunction<void()>> RowActions;
 };
 
 UCLASS()

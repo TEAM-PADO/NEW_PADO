@@ -25,10 +25,11 @@ void UPDNPCServiceItemWidget::Configure(const UPDItemDefinition& Definition, FTe
 	bShortage = bMissing;
 	bServiceLocked = bInLocked;
 	RefreshItem();
-	SetToolTip(nullptr);
 	if (const auto TooltipClass = bShowItemTooltip ? PDInventoryUI::GetPresentation(this).TooltipClass.LoadSynchronous() : nullptr)
 	{
-		if (auto* Info = CreateWidget<UPDItemTooltipWidget>(this, TooltipClass))
+		auto* Info = Cast<UPDItemTooltipWidget>(GetToolTip());
+		if (!Info || Info->GetClass() != TooltipClass) Info = CreateWidget<UPDItemTooltipWidget>(this, TooltipClass);
+		if (Info)
 		{
 			FPDItemInstance Preview;
 			Preview.ItemId = ItemId;
@@ -37,6 +38,7 @@ void UPDNPCServiceItemWidget::Configure(const UPDItemDefinition& Definition, FTe
 			SetToolTip(Info);
 		}
 	}
+	else SetToolTip(nullptr);
 }
 
 void UPDNPCServiceItemWidget::NativePreConstruct()

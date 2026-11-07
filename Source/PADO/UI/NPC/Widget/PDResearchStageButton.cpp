@@ -17,7 +17,7 @@ namespace
 	{
 	public:
 		SLATE_BEGIN_ARGS(SResearchIcon) : _Kind(0), _Color(FLinearColor::White) {}
-			SLATE_ARGUMENT(int32, Kind)
+			SLATE_ATTRIBUTE(int32, Kind)
 			SLATE_ARGUMENT(FLinearColor, Color)
 		SLATE_END_ARGS()
 		void Construct(const FArguments& Args) { Kind = Args._Kind; Color = Args._Color; }
@@ -31,7 +31,7 @@ namespace
 				for (const FVector2D& P : Path) Points.Add(P * Geometry.GetLocalSize() / 32.f);
 				FSlateDrawElement::MakeLines(Out, Layer, Geometry.ToPaintGeometry(), Points, ESlateDrawEffect::None, Color, true, 2.f);
 			};
-			switch (Kind)
+			switch (Kind.Get())
 			{
 			case 0: Line({{16,28},{4,16},{3,10},{6,5},{11,4},{16,8},{21,4},{26,5},{29,10},{28,16},{16,28}}); break;
 			case 1: Line({{4,4},{28,4},{28,28},{4,28},{4,4}}); Line({{16,9},{16,23}}); Line({{9,16},{23,16}}); break;
@@ -47,14 +47,17 @@ namespace
 			return Layer;
 		}
 	private:
-		int32 Kind = 0;
+		TAttribute<int32> Kind;
 		FLinearColor Color;
 	};
 }
 
 TSharedRef<SWidget> UPDResearchIcon::RebuildWidget()
 {
-	return SNew(SResearchIcon).Kind(Kind).Color(IconColor);
+	// Entries can already be mounted when their research kind is configured.
+	// Read the current kind when drawing instead of freezing the initial value.
+	return SNew(SResearchIcon).Kind(TAttribute<int32>::Create(
+		TAttribute<int32>::FGetter::CreateWeakLambda(this, [this] { return Kind; }))).Color(IconColor);
 }
 
 void UPDResearchStageButton::NativePreConstruct()

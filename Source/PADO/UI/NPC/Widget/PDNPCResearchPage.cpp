@@ -25,6 +25,7 @@
 #include "UI/NPC/Service/PDServiceTradeBinding.h"
 #include "UI/NPC/Service/PDServiceViewModel.h"
 #include "UI/NPC/Widget/PDResearchStageButton.h"
+#include "Misc/ScopeExit.h"
 
 namespace PDResearchPage
 {
@@ -63,10 +64,11 @@ void UPDNPCResearchPage::Refresh()
 	auto* Purchase = Cast<UPDButtonBase>(Find(TEXT("ResearchPurchase")));
 	auto* Cancel = Cast<UPDButtonBase>(Find(TEXT("ResearchCancel")));
 	if ((!Tracks && !bRadial) || (bRadial && !StagePicker) || !Purchase || !Cancel || !Screen().ResearchTrackClass || !Screen().ResearchStageRowClass) return;
-	if (Tracks) Tracks->ClearChildren();
-	if (StagePicker) StagePicker->ClearChildren();
+	BeginRows({Tracks, StagePicker, Cast<UPanelWidget>(Find(TEXT("ResearchCostSlots")))});
+	ON_SCOPE_EXIT { EndRows(); };
 	if (bRadial) for (int32 I = 0; I < 8; ++I)
-		if (auto* Socket = Cast<UPanelWidget>(Find(*FString::Printf(TEXT("ResearchSocket%d"), I)))) Socket->ClearChildren();
+		if (auto* Socket = Cast<UPanelWidget>(Find(*FString::Printf(TEXT("ResearchSocket%d"), I))))
+			RegisterRows(Socket);
 	Purchase->SetIsEnabled(false); Cancel->SetVisibility(ESlateVisibility::Collapsed);
 	ResearchFocusTarget = nullptr;
 	for (const TCHAR* Name : {TEXT("ResearchNotice"),TEXT("ResearchTitle"),TEXT("ResearchStage"),TEXT("ResearchEffect"),TEXT("ResearchCost"),TEXT("ResearchReason"),TEXT("ResearchShortage"),TEXT("ResearchCompleted")}) Label(Name,FText::GetEmpty());
@@ -101,7 +103,8 @@ void UPDNPCResearchPage::Refresh()
 	const auto Tooltip = [&](UWidget& Widget, const FText& Title, const FText& Detail)
 	{
 		const auto* Prototype = Cast<UUserWidget>(Find(TEXT("ResearchTooltipPrototype")));
-		auto* Tip = Prototype ? CreateWidget<UUserWidget>(&Screen(), Prototype->GetClass()) : nullptr;
+		auto* Tip = Cast<UUserWidget>(Widget.GetToolTip());
+		if (Prototype && (!Tip || Tip->GetClass() != Prototype->GetClass())) Tip = CreateWidget<UUserWidget>(&Screen(), Prototype->GetClass());
 		if (!Tip) { Widget.SetToolTipText(Detail); return; }
 		if (auto* Name = Cast<UCommonTextBlock>(Tip->GetWidgetFromName(TEXT("HintTitle")))) Name->SetText(Title);
 		if (auto* Body = Cast<UCommonTextBlock>(Tip->GetWidgetFromName(TEXT("HintBody")))) Body->SetText(Detail);
@@ -109,22 +112,24 @@ void UPDNPCResearchPage::Refresh()
 	};
 	const auto AddStage = [&](FName Id, const FPDServiceResearchData& Row, int32 Current, int32 Stage, UPanelWidget& Parent)
 	{
-		auto* StageRow = CreateWidget<UUserWidget>(&Screen(), Screen().ResearchStageRowClass);
+		bool bCreated = false;
+		auto* StageRow = UseRow(&Parent, Screen().ResearchStageRowClass, FName(*FString::Printf(TEXT("%s/%d"), *Id.ToString(), Stage)), &bCreated);
+		if (!StageRow) return;
 		auto* Node = Cast<UPDResearchStageButton>(StageRow->GetWidgetFromName(TEXT("StageNode")));
 		if (!Node) return;
 		if (auto* Number = Cast<UCommonTextBlock>(StageRow->GetWidgetFromName(TEXT("StageNumber")))) Number->SetText(FText::AsNumber(Stage));
-		Node->Rename(*MakeUniqueObjectName(Node->GetOuter(),Node->GetClass(),FName(*FString::Printf(TEXT("ResearchNode_%s_Stage%d_Node"),*Id.ToString(),Stage))).ToString());
+		if (bCreated) Node->Rename(*MakeUniqueObjectName(Node->GetOuter(),Node->GetClass(),FName(*FString::Printf(TEXT("ResearchNode_%s_Stage%d_Node"),*Id.ToString(),Stage))).ToString());
 		if (UWidget* Line = StageRow->GetWidgetFromName(TEXT("StageConnectorSize"))) Line->SetVisibility(Stage > 1 ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 		Node->SetStageState(Stage <= Current, Id == SelectedResearch && Stage == SelectedResearchStage, Stage == Current + 1 && bUnlocked && !Screen().IsServiceLocked());
 		if (Id == SelectedResearch && Stage == SelectedResearchStage && (!bRadial || !bResearchFollowNext)) ResearchFocusTarget = Node;
 		Tooltip(*Node, Text(*Row.TitleKey.ToString()), FText::Format(Text(TEXT("Research.UI.Node")), Text(*Row.TitleKey.ToString()), FText::AsNumber(Stage), ValueText(Row, Row.Values[Stage-1])));
 		Node->SetIsEnabled(!bWaiting);
-		Node->OnClicked().AddWeakLambda(this,[this,Id,Stage] {
+		BindRowAction(*Node,[this,Id,Stage] {
 			if (Screen().IsBusy()) return;
 			SelectedResearch = Id; SelectedResearchStage = Stage; bResearchFollowNext = false; ConfirmResearch = NAME_None; Refresh(); NotifyPresentationChanged();
 			if (Screen().IsActivated() && ResearchFocusTarget) ResearchFocusTarget->SetFocus();
 		});
-		if (auto* Slot = Cast<UHorizontalBoxSlot>(Parent.AddChild(StageRow))) Slot->SetPadding(FMargin(0,0,8,0));
+		if (auto* Slot = Cast<UHorizontalBoxSlot>(StageRow->Slot)) Slot->SetPadding(FMargin(0,0,8,0));
 	};
 	int32 TotalLevels = 0, TotalMaximum = 0;
 	for (FName Id : Ids)
@@ -136,9 +141,10 @@ void UPDNPCResearchPage::Refresh()
 		if (bRadial)
 		{
 			auto* Socket = Cast<UPanelWidget>(Find(*FString::Printf(TEXT("ResearchSocket%d"), Ids.IndexOfByKey(Id))));
-			auto* Track = Socket ? CreateWidget<UPDResearchStageButton>(&Screen(), Screen().ResearchTrackClass) : nullptr;
+			bool bCreated = false;
+			auto* Track = Cast<UPDResearchStageButton>(UseRow(Socket, Screen().ResearchTrackClass, Id, &bCreated));
 			if (!Track) continue;
-			Track->Rename(*MakeUniqueObjectName(Track->GetOuter(), Track->GetClass(), FName(*(TEXT("ResearchOrbit_") + Id.ToString()))).ToString());
+			if (bCreated) Track->Rename(*MakeUniqueObjectName(Track->GetOuter(), Track->GetClass(), FName(*(TEXT("ResearchOrbit_") + Id.ToString()))).ToString());
 			if (auto* Icon = Cast<UPDResearchIcon>(Track->GetWidgetFromName(TEXT("TrackIcon"))))
 				for (int32 I = 0; I < UE_ARRAY_COUNT(Order); ++I) if (Order[I] == Id) Icon->Kind = I;
 			if (auto* Name = Cast<UCommonTextBlock>(Track->GetWidgetFromName(TEXT("TrackName")))) Name->SetText(Text(*(TEXT("Research.UI.") + Id.ToString())));
@@ -147,18 +153,18 @@ void UPDNPCResearchPage::Refresh()
 			Track->SetTrackProgress(CurrentLevel, Row->Values.Num());
 			Track->SetIsEnabled(!bWaiting);
 			Tooltip(*Track, Text(*Row->TitleKey.ToString()), FText::Format(Text(TEXT("Research.UI.Count")), FText::AsNumber(CurrentLevel), FText::AsNumber(Row->Values.Num())));
-			Track->OnClicked().AddWeakLambda(this, [this,Id] {
+			BindRowAction(*Track, [this,Id] {
 				if (Screen().IsBusy()) return;
 				SelectedResearch = Id; SelectedResearchStage = 0; bResearchFollowNext = true; ConfirmResearch = NAME_None; Refresh(); NotifyPresentationChanged();
 				if (Screen().IsActivated() && ResearchFocusTarget) ResearchFocusTarget->SetFocus();
 			});
-			Socket->AddChild(Track);
 			if (Id == SelectedResearch && bResearchFollowNext) ResearchFocusTarget = Track;
 			if (const int32* Previous = PresentedLevels.Find(Id); Previous && CurrentLevel > *Previous) PDUIAuthored::PlayMotion(*Track, TEXT("UpgradePulse"));
 			PresentedLevels.Add(Id, CurrentLevel);
 			continue;
 		}
-		auto* Track = CreateWidget<UUserWidget>(&Screen(), Screen().ResearchTrackClass);
+		auto* Track = UseRow(Tracks, Screen().ResearchTrackClass, Id);
+		if (!Track) continue;
 		auto* Stages = Cast<UVerticalBox>(Track->GetWidgetFromName(TEXT("TrackStages")));
 		auto* Icon = Cast<UPDResearchIcon>(Track->GetWidgetFromName(TEXT("TrackIcon")));
 		auto* Name = Cast<UCommonTextBlock>(Track->GetWidgetFromName(TEXT("TrackName")));
@@ -170,7 +176,7 @@ void UPDNPCResearchPage::Refresh()
 		Progress->SetText(FText::Format(Text(TEXT("Research.UI.Count")),FText::AsNumber(CurrentLevel),FText::AsNumber(Row->Values.Num())));
 		for (int32 Stage = 1; Stage <= Row->Values.Num(); ++Stage) AddStage(Id, *Row, CurrentLevel, Stage, *Stages);
 		// Equal widths follow the authored track panel; per-track padding lives in its WBP.
-		Tracks->AddChildToHorizontalBox(Track)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+		if (auto* Slot = Cast<UHorizontalBoxSlot>(Track->Slot)) Slot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	}
 	if (bRadial) for (int32 Stage = 1; Stage <= Selected->Values.Num(); ++Stage) AddStage(SelectedResearch, *Selected, Level, Stage, *StagePicker);
 	Label(TEXT("ResearchTotalProgress"), FText::Format(NSLOCTEXT("PADO.NPC", "ResearchTotalProgress", "총 연구 단계  {0} / {1}"), FText::AsNumber(TotalLevels), FText::AsNumber(TotalMaximum)));
@@ -189,7 +195,6 @@ void UPDNPCResearchPage::Refresh()
 	Label(TEXT("ResearchCostHeading"), bCompleted ? FText::GetEmpty() : NSLOCTEXT("PADO.NPC", "ResearchCostHeading", "필요 코어"));
 	if (auto* CostSlots = Cast<UPanelWidget>(Find(TEXT("ResearchCostSlots"))))
 	{
-		CostSlots->ClearChildren();
 		if (!bCompleted && CostItem)
 		{
 			const FText Count = FText::Format(NSLOCTEXT("PADO.NPC", "ServiceOwnedRequired", "{0} / {1}"), FText::AsNumber(Owned), FText::AsNumber(Cost));

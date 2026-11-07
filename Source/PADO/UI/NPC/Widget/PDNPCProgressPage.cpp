@@ -20,6 +20,7 @@
 #include "Inventory/PDInventoryComponent.h"
 #include "Item/Catalog/PDItemCatalog.h"
 #include "Item/Definition/PDItemDefinition.h"
+#include "Misc/ScopeExit.h"
 
 namespace PDNPCProgressPage
 {
@@ -69,8 +70,8 @@ void UPDNPCQuestPage::Refresh()
 		BoundQuestBack = Back;
 		Back->OnClicked().AddWeakLambda(this, [this] { Screen().ShowDialog(); });
 	}
-	List->ClearChildren(); Materials->ClearChildren(); Rewards->ClearChildren();
-	for (UPanelWidget* Slots : {MaterialSlots, RewardSlots, UnlockSlots}) if (Slots) Slots->ClearChildren();
+	BeginRows({List, Materials, Rewards, MaterialSlots, RewardSlots, UnlockSlots});
+	ON_SCOPE_EXIT { EndRows(); };
 	Action->SetVisibility(ESlateVisibility::Collapsed);
 	for (const TCHAR* Name : {TEXT("QuestTitle"),TEXT("QuestDialogue"),TEXT("QuestAutomatic"),TEXT("QuestPrerequisites"),TEXT("QuestNotice")}) Label(Name,FText::GetEmpty());
 	UPDServiceComponent* Service = Binding->GetService();

@@ -37,16 +37,22 @@ UCommonTextBlock* PDNPCDesigner::AddText(UUserWidget* Owner, UVerticalBox* Paren
 {
 	UUserWidget* Row = RowClass ? CreateWidget<UUserWidget>(Owner, RowClass) : nullptr;
 	if (!Row || !Parent) return nullptr;
+	UCommonTextBlock* Selected = ConfigureTextRow(*Row, Text, bMuted, bTitle, Variant);
+	Parent->AddChildToVerticalBox(Row);
+	return Selected;
+}
+
+UCommonTextBlock* PDNPCDesigner::ConfigureTextRow(UUserWidget& Row, const FText& Text, bool bMuted, bool bTitle, FName Variant)
+{
 	UCommonTextBlock* Selected = nullptr;
 	const FName SelectedName = !Variant.IsNone() ? Variant : bTitle ? TEXT("RowTitle") : bMuted ? TEXT("RowMuted") : TEXT("RowText");
 	for (FName Name : { FName(TEXT("RowText")), FName(TEXT("RowTitle")), FName(TEXT("RowMuted")), FName(TEXT("RowNegative")), FName(TEXT("RowPositive")) })
 	{
-		if (auto* Block = Cast<UCommonTextBlock>(Row->GetWidgetFromName(Name)))
+		if (auto* Block = Cast<UCommonTextBlock>(Row.GetWidgetFromName(Name)))
 		{
 			Block->SetVisibility(Name == SelectedName ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 			if (Name == SelectedName) { Block->SetText(Text); Selected = Block; }
 		}
 	}
-	Parent->AddChildToVerticalBox(Row);
 	return Selected;
 }

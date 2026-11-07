@@ -25,6 +25,7 @@
 #include "Item/Catalog/PDItemCatalog.h"
 #include "Item/Definition/PDItemDefinition.h"
 #include "UI/Inventory/PDItemPresentationData.h"
+#include "Misc/ScopeExit.h"
 
 namespace
 {
@@ -53,7 +54,7 @@ void UPDNPCCraftPage::Refresh()
 	const UPDItemCatalog* Catalog = Inventory ? Inventory->GetCatalog() : nullptr;
 	if (!Items || !Catalog || !NPC || !Screen().CraftViewClass) return;
 	const bool bNewView = !PageView || PageView->GetClass() != Screen().CraftViewClass;
-	if (bNewView) PageView = CreateWidget<UUserWidget>(Screen().GetOwningPlayer(), Screen().CraftViewClass, TEXT("NPC_CraftView"));
+	MountView(Screen().CraftViewClass);
 	if (!PageView) return;
 	AttachView();
 	const auto Find = [this](const TCHAR* Name) { return PageView->GetWidgetFromName(Name); };
@@ -99,11 +100,8 @@ void UPDNPCCraftPage::Refresh()
 	Recipes.StableSort([Binding](const FPDServiceItemData& A, const FPDServiceItemData& B) { return Binding->IsUnlocked(A) && !Binding->IsUnlocked(B); });
 	if (auto* Count = Cast<UCommonTextBlock>(Find(TEXT("CraftRecipeCount"))))
 		Count->SetText(FText::Format(NSLOCTEXT("PADO.NPC", "CraftRecipeCount", "전체 {0}개"), FText::AsNumber(Recipes.Num())));
-	Entries->ClearChildren();
-	Materials->ClearChildren();
-	if (RecipeSlots) RecipeSlots->ClearChildren();
-	if (MaterialSlots) MaterialSlots->ClearChildren();
-	if (ResultSlots) ResultSlots->ClearChildren();
+	BeginRows({Entries, Materials, RecipeSlots, MaterialSlots, ResultSlots});
+	ON_SCOPE_EXIT { EndRows(); };
 	if (Recipes.IsEmpty())
 	{
 		ResetSelection();
@@ -134,17 +132,17 @@ void UPDNPCCraftPage::Refresh()
 		{
 			if (auto* Prototype = Cast<UPDNPCServiceItemWidget>(Find(TEXT("CraftRecipePrototype"))))
 			{
-				auto* Card = CreateWidget<UPDNPCServiceItemWidget>(&Screen(), Prototype->GetClass());
+				auto* Card = Cast<UPDNPCServiceItemWidget>(UseRow(RecipeSlots, Prototype->GetClass(), Id.GetTagName()));
+				if (!Card) continue;
 				Card->Configure(*Catalog->FindDefinition(Id), FText::AsNumber(Row->CraftYield), FText::GetEmpty(), false, bRecipeLocked);
-				RecipeSlots->AddChild(Card);
 				Button = Card;
 			}
 			else Button = AddItemSlot(RecipeSlots, Catalog->FindDefinition(Id), FText::AsNumber(Row->CraftYield), FText::GetEmpty(), false, bRecipeLocked);
-			if (Button) Button->OnClicked().AddWeakLambda(this, SelectRecipe);
 		}
 		else Button = AddListEntry(Entries, Catalog->FindDefinition(Id)->DisplayName, Hint, SelectRecipe, bRecipeLocked);
 		if (Button)
 		{
+			BindRowAction(*Button, SelectRecipe);
 			Button->SetIsSelectable(true); Button->SetIsToggleable(true); Button->SetIsSelected(Id == SelectedCraftItem, false); Button->SetIsEnabled(!Screen().IsBusy());
 		}
 		if (Id == SelectedCraftItem) Selected = Row;

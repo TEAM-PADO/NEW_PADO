@@ -297,8 +297,13 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	TestNotNull(TEXT("Craft repetitions can be entered"), CraftQuantityInput);
 	if (CraftQuantityInput)
 	{
+		auto* RecipeRows = Cast<UPanelWidget>(CraftLayout->GetWidgetFromName(TEXT("CraftItemSlots")));
+		UWidget* FirstRecipe = RecipeRows && RecipeRows->GetChildrenCount() ? RecipeRows->GetChildAt(0) : nullptr;
+		UWidget* FirstTooltip = FirstRecipe ? FirstRecipe->GetToolTip() : nullptr;
 		CraftQuantityInput->OnTextCommitted.Broadcast(FText::FromString(TEXT("999")), ETextCommit::OnEnter);
 		TestTrue(TEXT("Refreshing quantity preserves the designer layout instance"), CraftHost->GetChildAt(0) == CraftLayout);
+		TestTrue(TEXT("Changing quantity reuses the recipe entry"), FirstRecipe && RecipeRows->GetChildAt(0) == FirstRecipe);
+		TestTrue(TEXT("Changing quantity reuses its tooltip"), FirstRecipe && FirstRecipe->GetToolTip() == FirstTooltip);
 		TestEqual(TEXT("Unavailable quantity clamps to one"), CraftQuantityInput->GetText().ToString(), FString(TEXT("1")));
 	}
 	TArray<UWidget*> CraftWidgets;
@@ -486,7 +491,9 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		const auto* Ring = Cast<UPDResearchProgressRing>(Orbit->GetWidgetFromName(TEXT("OrbitProgress")));
 		TestTrue(TEXT("Research circles expose confirmed progress independently of selection"), Ring && Ring->CompletedLevels == 0 && Ring->MaximumLevels == 5);
 	}
-	for (auto* Orbit : Orbits()) if (Orbit->GetName().StartsWith(TEXT("ResearchOrbit_Research_CarryWeight"))) { ClickResearchNode(Orbit); break; }
+	const auto ExistingOrbits = Orbits();
+	for (auto* Orbit : ExistingOrbits) if (Orbit->GetName().StartsWith(TEXT("ResearchOrbit_Research_CarryWeight"))) { ClickResearchNode(Orbit); break; }
+	TestTrue(TEXT("Choosing research reuses the eight authored orbit entries"), Orbits() == ExistingOrbits);
 	TestEqual(TEXT("Choosing a circle selects its research without spending"), Screen->CaptureMenuBookmark().OfferId, FName(TEXT("Research_CarryWeight")));
 	TestEqual(TEXT("Choosing a circle never buys a level"), Service->GetRuntimeState().ResearchLevels.Num(), 0);
 	for (auto* Orbit : Orbits()) if (Orbit->GetName().StartsWith(TEXT("ResearchOrbit_Research_MaxHealth"))) { ClickResearchNode(Orbit); break; }
