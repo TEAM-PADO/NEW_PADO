@@ -63,7 +63,12 @@ void UPDNPCServiceItemWidget::RefreshItem()
 	if (UWidget* Name = ItemVisual ? ItemVisual->GetWidgetFromName(TEXT("Text_Label")) : nullptr) Name->SetVisibility(ESlateVisibility::Collapsed);
 	if (UWidget* Category = ItemVisual ? ItemVisual->GetWidgetFromName(TEXT("Text_Category")) : nullptr) Category->SetVisibility(ESlateVisibility::Collapsed);
 	if (RecipeIcon) RecipeIcon->SetBrushFromTexture(Icon, true);
-	if (RecipeCount) RecipeCount->SetText(FText::Format(NSLOCTEXT("PADO.NPC", "RecipeYield", "×{0}"), DisplayCount));
+	if (RecipeCount)
+	{
+		RecipeCount->SetText(DisplayCount.IsEmpty() ? FText::GetEmpty() :
+			FText::Format(NSLOCTEXT("PADO.NPC", "RecipeYield", "×{0}"), DisplayCount));
+		RecipeCount->SetVisibility(DisplayCount.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+	}
 	if (RecipeCategoryIcon)
 	{
 		UTexture2D* Category = PDItemPresentation::ResolveCategoryIcon(this, PDInventoryUI::FindDefinition(this, Preview));
