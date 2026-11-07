@@ -85,6 +85,7 @@ class UPDNPCCraftPage : public UPDNPCServicePage
 
 public:
 	void ResetSelection();
+	void ClearDisplay();
 	void Refresh();
 	void CaptureMenuBookmark(FPDNPCMenuBookmark& Bookmark) const;
 	void RestoreMenuBookmark(const FPDNPCMenuBookmark& Bookmark);
@@ -94,4 +95,5 @@ private:
 	FGameplayTag SelectedCraftItem;
 	int32 CraftQuantity = 1;
 	int32 CraftMaximum = 0;
+	TWeakObjectPtr<class APDNPCItemDisplay> ItemDisplay;
 };

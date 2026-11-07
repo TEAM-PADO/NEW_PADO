@@ -204,6 +204,7 @@ void UPDNPCTradeWidget::NativeConstruct()
 
 void UPDNPCTradeWidget::NativeDestruct()
 {
+	if (CraftPage) CraftPage->ClearDisplay();
 	ConversationCamera.Stop();
 	if (ServiceBinding) ServiceBinding->Shutdown();
 	ServiceBinding = nullptr;
@@ -214,6 +215,7 @@ void UPDNPCTradeWidget::NativeDestruct()
 
 void UPDNPCTradeWidget::NativeOnDeactivated()
 {
+	if (CraftPage) CraftPage->ClearDisplay();
 	ConversationCamera.Stop();
 	// CommonUI may keep a deactivated widget's Slate tree alive in its pool.
 	// Release the local draft before external OnDeactivated handlers can reuse the screen.
@@ -576,6 +578,7 @@ void UPDNPCTradeWidget::BuildPendingPage()
 
 void UPDNPCTradeWidget::UpdateArtisanLayout()
 {
+	if (CraftPage && (bDialogShown || (ActiveTab != EPDServiceTab::Craft && ActiveTab != EPDServiceTab::CoreCraft))) CraftPage->ClearDisplay();
 	// The authored shell owns both compositions. Research gives its eight selectors
 	// more room; returning to another service restores that service's composition.
 	const bool bResearchComposition = !bDialogShown && ActiveTab == EPDServiceTab::Upgrade;

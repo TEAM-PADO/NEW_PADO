@@ -3,6 +3,8 @@
 #include "UI/NPC/Widget/PDNPCTradeWidget.h"
 #include "UI/NPC/Widget/PDNPCServiceItemWidget.h"
 #include "UI/NPC/Widget/PDNPCMenuBookmark.h"
+#include "UI/NPC/PDNPCItemDisplay.h"
+#include "EngineUtils.h"
 
 #include "Blueprint/WidgetTree.h"
 #include "CommonTextBlock.h"
@@ -108,6 +110,8 @@ void UPDNPCCraftPage::Refresh()
 		Minus->SetIsEnabled(false); Plus->SetIsEnabled(false); MaxButton->SetIsEnabled(false); Quantity->SetIsEnabled(false);
 		Icon->SetVisibility(ESlateVisibility::Collapsed); Unlock->SetVisibility(ESlateVisibility::Collapsed);
 		Output->SetText(FText::GetEmpty()); Maximum->SetText(FText::GetEmpty());
+		if (auto* Hero = Cast<UImage>(Find(TEXT("CraftHeroImage")))) { Hero->SetBrushFromTexture(nullptr); Hero->SetVisibility(ESlateVisibility::Collapsed); }
+		if (auto* Owned = Cast<UCommonTextBlock>(Find(TEXT("CraftOwned")))) Owned->SetText(FText::GetEmpty());
 		return;
 	}
 	if (!Recipes.ContainsByPredicate([this](const FPDServiceItemData* Row) { return Row->ItemId == SelectedCraftItem; })) { SelectedCraftItem = Recipes[0]->ItemId; CraftQuantity = 1; }
@@ -134,6 +138,18 @@ void UPDNPCCraftPage::Refresh()
 	if (!Selected) return;
 	const UPDItemDefinition* Definition = Catalog->FindDefinition(Selected->ItemId);
 	const bool bUnlocked = Binding->IsUnlocked(*Selected);
+	bool bWorldDisplay = false;
+	if (Find(TEXT("CraftWorldDisplay")))
+	{
+		if (!ItemDisplay.IsValid() || ItemDisplay->ServiceNPC != NPC)
+		{
+			ClearDisplay();
+			for (TActorIterator<APDNPCItemDisplay> It(Screen().GetWorld()); It; ++It)
+				if (It->ServiceNPC == NPC) { ItemDisplay = *It; break; }
+		}
+		bWorldDisplay = ItemDisplay.IsValid() && ItemDisplay->ShowItem(Definition);
+	}
+	else ClearDisplay();
 	int64 MaxCraft = Definition->MaxStackSize > 0 ? FMath::Min<int64>(MAX_int32 / Selected->CraftYield, static_cast<int64>(Definition->MaxStackSize) * 256 / Selected->CraftYield) : 0;
 	for (const auto& Ingredient : Selected->Materials)
 	{
@@ -145,6 +161,10 @@ void UPDNPCCraftPage::Refresh()
 	CraftMaximum = static_cast<int32>(MaxCraft);
 	CraftQuantity = FMath::Clamp(CraftQuantity, 1, FMath::Max(1, CraftMaximum));
 	Name->SetText(Definition->DisplayName);
+	if (auto* Hero = Cast<UImage>(Find(TEXT("CraftHeroImage")))) { Hero->SetBrushFromTexture(Definition->Icon, true); Hero->SetVisibility(bWorldDisplay ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible); }
+	if (UWidget* HeroHost = Find(TEXT("CraftHeroSize"))) HeroHost->SetVisibility(bWorldDisplay ? ESlateVisibility::Collapsed : ESlateVisibility::SelfHitTestInvisible);
+	if (auto* Owned = Cast<UCommonTextBlock>(Find(TEXT("CraftOwned"))))
+		Owned->SetText(FText::Format(NSLOCTEXT("PADO.NPC", "CraftOwnedCounts", "창고 {0}  ·  휴대 {1}"), FText::AsNumber(Inventory->CountInStash(Selected->ItemId)), FText::AsNumber(Inventory->CountByItemId(Selected->ItemId))));
 	Icon->SetBrushFromTexture(Definition->Icon);
 	Icon->SetVisibility(!ResultSlots && Definition->Icon ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	if (UWidget* IconHost = Find(TEXT("CraftIconSize"))) IconHost->SetVisibility(!ResultSlots && Definition->Icon ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
@@ -162,7 +182,8 @@ void UPDNPCCraftPage::Refresh()
 			const FText Status = Owned < Required
 				? FText::Format(NSLOCTEXT("PADO.NPC", "ServiceItemShortage", "{0}개 부족"), FText::AsNumber(Required - Owned))
 				: NSLOCTEXT("PADO.NPC", "ServiceItemEnough", "충족");
-			AddItemSlot(MaterialSlots, Material, Count, Status, Owned < Required);
+			if (auto* Prototype = Cast<UUserWidget>(Find(TEXT("CraftMaterialRowPrototype")))) AddMaterialRow(MaterialSlots, Prototype, Material, Count, Owned < Required);
+			else AddItemSlot(MaterialSlots, Material, Count, Status, Owned < Required);
 		}
 		else AddText(Materials, FText::Format(UPDServiceViewModel::Text(TEXT("Craft.Material")), Material ? Material->DisplayName : FText::FromName(Ingredient.ItemId.GetTagName()), FText::AsNumber(Inventory->CountByItemId(Ingredient.ItemId)), FText::AsNumber(Inventory->CountInStash(Ingredient.ItemId)), FText::AsNumber(Required)), false, false, Owned < Required ? FName(TEXT("RowNegative")) : NAME_None);
 	}
@@ -184,9 +205,16 @@ void UPDNPCCraftPage::Refresh()
 
 void UPDNPCCraftPage::ResetSelection()
 {
+	ClearDisplay();
 	SelectedCraftItem = FGameplayTag();
 	CraftQuantity = 1;
 	CraftMaximum = 0;
+}
+
+void UPDNPCCraftPage::ClearDisplay()
+{
+	if (ItemDisplay.IsValid()) ItemDisplay->ClearItem();
+	ItemDisplay.Reset();
 }
 
 void UPDNPCCraftPage::CaptureMenuBookmark(FPDNPCMenuBookmark& Bookmark) const
