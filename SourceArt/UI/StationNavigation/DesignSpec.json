@@ -27,7 +27,8 @@
   "palette": {
     "surface": "#151a20",
     "hover": "#293139",
-    "selected": "#dedfd8",
+    "selected": "#1b2731",
+    "selected_outline": "#d1d9da",
     "text": "#e1e3df",
     "muted": "#aab6bd",
     "primary": "#8bb8c9"
@@ -50,7 +51,7 @@
       160,
       136
     ],
-    "title": 26,
+    "title": 24,
     "body": 16,
     "section": 14,
     "section_gap": 24,
