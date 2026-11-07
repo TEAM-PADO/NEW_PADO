@@ -2,11 +2,13 @@
 
 #include "CommonTextBlock.h"
 #include "Components/TextBlock.h"
+#include "Components/Image.h"
 #include "Item/Definition/PDItemDefinition.h"
 #include "UI/Inventory/PDInventoryItemWidget.h"
 #include "UI/Inventory/PDInventoryUISettings.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
 #include "UI/Inventory/PDItemTooltipWidget.h"
+#include "UI/Inventory/PDItemPresentationData.h"
 
 UPDNPCServiceItemWidget::UPDNPCServiceItemWidget(const FObjectInitializer& Initializer) : Super(Initializer)
 {
@@ -23,7 +25,8 @@ void UPDNPCServiceItemWidget::Configure(const UPDItemDefinition& Definition, FTe
 	bShortage = bMissing;
 	bServiceLocked = bInLocked;
 	RefreshItem();
-	if (const auto TooltipClass = PDInventoryUI::GetPresentation(this).TooltipClass.LoadSynchronous())
+	SetToolTip(nullptr);
+	if (const auto TooltipClass = bShowItemTooltip ? PDInventoryUI::GetPresentation(this).TooltipClass.LoadSynchronous() : nullptr)
 	{
 		if (auto* Info = CreateWidget<UPDItemTooltipWidget>(this, TooltipClass))
 		{
@@ -44,27 +47,48 @@ void UPDNPCServiceItemWidget::NativePreConstruct()
 
 void UPDNPCServiceItemWidget::RefreshItem()
 {
-	if (!ItemVisual || !ItemName || !ItemStatus || !ItemShortage || !ServiceLock) return;
+	// Keep the artist's preview image and sample labels while editing the card.
+	if (IsDesignTime() && RecipeIcon) return;
+	if ((!ItemVisual && !RecipeIcon) || !ItemName || !ItemStatus || !ItemShortage || !ServiceLock) return;
 	FPDItemInstance Preview;
 	Preview.ItemId = ItemId;
 	Preview.Quantity = 1;
-	ItemVisual->SetupPreview(Preview, DisplayName, Icon, ItemSize);
+	if (ItemVisual) ItemVisual->SetupPreview(Preview, DisplayName, Icon, ItemSize);
 	// Keep the inventory's category strip and put service quantities in its existing count label.
-	if (auto* Count = Cast<UTextBlock>(ItemVisual->GetWidgetFromName(TEXT("Text_Count"))))
+	if (auto* Count = ItemVisual ? Cast<UTextBlock>(ItemVisual->GetWidgetFromName(TEXT("Text_Count"))) : nullptr)
 	{
 		Count->SetText(DisplayCount);
 		Count->SetVisibility(DisplayCount.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 	}
-	if (UWidget* Name = ItemVisual->GetWidgetFromName(TEXT("Text_Label"))) Name->SetVisibility(ESlateVisibility::Collapsed);
-	if (UWidget* Category = ItemVisual->GetWidgetFromName(TEXT("Text_Category"))) Category->SetVisibility(ESlateVisibility::Collapsed);
+	if (UWidget* Name = ItemVisual ? ItemVisual->GetWidgetFromName(TEXT("Text_Label")) : nullptr) Name->SetVisibility(ESlateVisibility::Collapsed);
+	if (UWidget* Category = ItemVisual ? ItemVisual->GetWidgetFromName(TEXT("Text_Category")) : nullptr) Category->SetVisibility(ESlateVisibility::Collapsed);
+	if (RecipeIcon) RecipeIcon->SetBrushFromTexture(Icon, true);
+	if (RecipeCount) RecipeCount->SetText(FText::Format(NSLOCTEXT("PADO.NPC", "RecipeYield", "×{0}"), DisplayCount));
+	if (RecipeCategoryIcon)
+	{
+		UTexture2D* Category = PDItemPresentation::ResolveCategoryIcon(this, PDInventoryUI::FindDefinition(this, Preview));
+		RecipeCategoryIcon->SetBrushFromTexture(Category);
+		RecipeCategoryIcon->SetVisibility(Category ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	}
 	ItemName->SetText(DisplayName);
 	ItemStatus->SetText(StatusText);
 	ItemShortage->SetText(StatusText);
 	ItemStatus->SetVisibility(!bShortage && !StatusText.IsEmpty() ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	ItemShortage->SetVisibility(bShortage && !StatusText.IsEmpty() ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	ServiceLock->SetVisibility(bServiceLocked ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
-	ItemVisual->SetSelected(GetSelected());
-	ItemVisual->SetPreviewHovered(IsHovered());
+	if (ItemVisual) { ItemVisual->SetSelected(GetSelected()); ItemVisual->SetPreviewHovered(IsHovered()); }
+	NativeOnCurrentTextStyleChanged();
+}
+
+void UPDNPCServiceItemWidget::NativeOnCurrentTextStyleChanged()
+{
+	Super::NativeOnCurrentTextStyleChanged();
+	if (!RecipeIcon) return;
+	if (const auto* TextStyle = GetCurrentTextStyle())
+	{
+		if (RecipeCount) RecipeCount->SetColorAndOpacity(FSlateColor(TextStyle->Color));
+		if (RecipeCategoryIcon) RecipeCategoryIcon->SetColorAndOpacity(TextStyle->Color);
+	}
 }
 
 void UPDNPCServiceItemWidget::NativeOnSelected(bool bBroadcast)

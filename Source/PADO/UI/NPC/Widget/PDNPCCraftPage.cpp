@@ -24,6 +24,7 @@
 #include "Inventory/PDInventoryComponent.h"
 #include "Item/Catalog/PDItemCatalog.h"
 #include "Item/Definition/PDItemDefinition.h"
+#include "UI/Inventory/PDItemPresentationData.h"
 
 namespace
 {
@@ -56,6 +57,8 @@ void UPDNPCCraftPage::Refresh()
 	if (!PageView) return;
 	AttachView();
 	const auto Find = [this](const TCHAR* Name) { return PageView->GetWidgetFromName(Name); };
+	if (Find(TEXT("CraftFixedActionDock")))
+		if (auto* Slot = Cast<UVerticalBoxSlot>(PageView->Slot)) Slot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	UVerticalBox* Entries = Cast<UVerticalBox>(Find(TEXT("CraftEntries")));
 	UVerticalBox* Materials = Cast<UVerticalBox>(Find(TEXT("CraftMaterials")));
 	UPanelWidget* RecipeSlots = Cast<UPanelWidget>(Find(TEXT("CraftItemSlots")));
@@ -94,6 +97,8 @@ void UPDNPCCraftPage::Refresh()
 		if (Row && Row->CraftNPC == NPC->GetDataHandle().RowName && Row->CraftYield > 0 && Catalog->FindDefinition(Row->ItemId)) Recipes.Add(Row);
 	}
 	Recipes.StableSort([Binding](const FPDServiceItemData& A, const FPDServiceItemData& B) { return Binding->IsUnlocked(A) && !Binding->IsUnlocked(B); });
+	if (auto* Count = Cast<UCommonTextBlock>(Find(TEXT("CraftRecipeCount"))))
+		Count->SetText(FText::Format(NSLOCTEXT("PADO.NPC", "CraftRecipeCount", "전체 {0}개"), FText::AsNumber(Recipes.Num())));
 	Entries->ClearChildren();
 	Materials->ClearChildren();
 	if (RecipeSlots) RecipeSlots->ClearChildren();
@@ -109,6 +114,10 @@ void UPDNPCCraftPage::Refresh()
 		Icon->SetVisibility(ESlateVisibility::Collapsed); Unlock->SetVisibility(ESlateVisibility::Collapsed);
 		Output->SetText(FText::GetEmpty()); Maximum->SetText(FText::GetEmpty());
 		if (auto* Hero = Cast<UImage>(Find(TEXT("CraftHeroImage")))) { Hero->SetBrushFromTexture(nullptr); Hero->SetVisibility(ESlateVisibility::Collapsed); }
+		if (UWidget* HeroHost = Find(TEXT("CraftHeroSize"))) HeroHost->SetVisibility(ESlateVisibility::Collapsed);
+		if (auto* Category = Cast<UCommonTextBlock>(Find(TEXT("CraftCategory")))) Category->SetText(FText::GetEmpty());
+		for (const TCHAR* Key : {TEXT("CraftDescription"), TEXT("CraftAttributes")})
+			if (auto* Text = Cast<UCommonTextBlock>(Find(Key))) { Text->SetText(FText::GetEmpty()); Text->SetVisibility(ESlateVisibility::Collapsed); }
 		if (auto* Owned = Cast<UCommonTextBlock>(Find(TEXT("CraftOwned")))) Owned->SetText(FText::GetEmpty());
 		return;
 	}
@@ -123,7 +132,14 @@ void UPDNPCCraftPage::Refresh()
 		UPDButtonBase* Button = nullptr;
 		if (RecipeSlots)
 		{
-			Button = AddItemSlot(RecipeSlots, Catalog->FindDefinition(Id), FText::AsNumber(Row->CraftYield), FText::GetEmpty(), false, bRecipeLocked);
+			if (auto* Prototype = Cast<UPDNPCServiceItemWidget>(Find(TEXT("CraftRecipePrototype"))))
+			{
+				auto* Card = CreateWidget<UPDNPCServiceItemWidget>(&Screen(), Prototype->GetClass());
+				Card->Configure(*Catalog->FindDefinition(Id), FText::AsNumber(Row->CraftYield), FText::GetEmpty(), false, bRecipeLocked);
+				RecipeSlots->AddChild(Card);
+				Button = Card;
+			}
+			else Button = AddItemSlot(RecipeSlots, Catalog->FindDefinition(Id), FText::AsNumber(Row->CraftYield), FText::GetEmpty(), false, bRecipeLocked);
 			if (Button) Button->OnClicked().AddWeakLambda(this, SelectRecipe);
 		}
 		else Button = AddListEntry(Entries, Catalog->FindDefinition(Id)->DisplayName, Hint, SelectRecipe, bRecipeLocked);
@@ -147,6 +163,17 @@ void UPDNPCCraftPage::Refresh()
 	CraftMaximum = static_cast<int32>(MaxCraft);
 	CraftQuantity = FMath::Clamp(CraftQuantity, 1, FMath::Max(1, CraftMaximum));
 	Name->SetText(Definition->DisplayName);
+	if (auto* Category = Cast<UCommonTextBlock>(Find(TEXT("CraftCategory")))) Category->SetText(PDItemPresentation::MakeCategory(Definition));
+	FPDItemInstance Preview;
+	Preview.ItemId = Selected->ItemId;
+	Preview.Quantity = 1;
+	const FPDItemTooltipData Summary = PDItemPresentation::MakeTooltip(&Screen(), Preview);
+	for (const auto& Field : {TPair<const TCHAR*, FText>(TEXT("CraftDescription"), Summary.Description), TPair<const TCHAR*, FText>(TEXT("CraftAttributes"), Summary.EquipmentStats)})
+		if (auto* Text = Cast<UCommonTextBlock>(Find(Field.Key)))
+		{
+			Text->SetText(Field.Value);
+			Text->SetVisibility(Field.Value.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+		}
 	if (auto* Hero = Cast<UImage>(Find(TEXT("CraftHeroImage")))) { Hero->SetBrushFromTexture(Definition->Icon, true); Hero->SetVisibility(ESlateVisibility::HitTestInvisible); }
 	if (UWidget* HeroHost = Find(TEXT("CraftHeroSize"))) HeroHost->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 	if (auto* Owned = Cast<UCommonTextBlock>(Find(TEXT("CraftOwned"))))
@@ -174,7 +201,7 @@ void UPDNPCCraftPage::Refresh()
 		else AddText(Materials, FText::Format(UPDServiceViewModel::Text(TEXT("Craft.Material")), Material ? Material->DisplayName : FText::FromName(Ingredient.ItemId.GetTagName()), FText::AsNumber(Inventory->CountByItemId(Ingredient.ItemId)), FText::AsNumber(Inventory->CountInStash(Ingredient.ItemId)), FText::AsNumber(Required)), false, false, Owned < Required ? FName(TEXT("RowNegative")) : NAME_None);
 	}
 	Output->SetText(FText::Format(NSLOCTEXT("PADO.NPC", "CraftBatchOutput", "제작 {0}회 · 결과 {1}개"), FText::AsNumber(CraftQuantity), FText::AsNumber(static_cast<int64>(Selected->CraftYield) * CraftQuantity)));
-	Maximum->SetText(FText::Format(NSLOCTEXT("PADO.NPC", "CraftMaterialMaximum", "재료 기준 최대 {0}회 · 결과물 공간은 제작 시 확인"), FText::AsNumber(MaxCraft)));
+	Maximum->SetText(FText::Format(NSLOCTEXT("PADO.NPC", "CraftMaximumCount", "최대 {0}회 제작 가능"), FText::AsNumber(MaxCraft)));
 	Quantity->SetText(FText::FromString(FString::FromInt(CraftQuantity)));
 	Quantity->SetIsEnabled(!Screen().IsBusy() && MaxCraft > 0);
 	Minus->SetIsEnabled(!Screen().IsBusy() && CraftQuantity > 1);

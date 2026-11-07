@@ -325,7 +325,7 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 			TestTrue(TEXT("Locked recipe displays a lock glyph"), LockedRow->GetWidgetFromName(TEXT("ServiceLock"))->IsVisible());
 			TestFalse(TEXT("Recipe grid avoids repeating the full unlock explanation"), LockedRow->GetWidgetFromName(TEXT("ItemStatus"))->IsVisible());
 			const auto* Style = LockedButton->GetStyle();
-			TestTrue(TEXT("Recipe selection uses the common inventory visual"), Style && LockedRow->GetWidgetFromName(TEXT("ItemVisual")));
+			TestTrue(TEXT("Recipe selection has an authored item visual"), Style && (LockedRow->GetWidgetFromName(TEXT("RecipeIcon")) || LockedRow->GetWidgetFromName(TEXT("ItemVisual"))));
 			LockedButton->OnClicked().Broadcast();
 			const auto* Unlock = Cast<UTextBlock>(CraftLayout->GetWidgetFromName(TEXT("CraftUnlock")));
 			TestTrue(TEXT("Selected locked recipe names its unlocking quest in the inspector"), Unlock && Unlock->GetText().ToString().Contains(UnlockName));
@@ -374,6 +374,8 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	Service->ServiceItems = EmptyRecipes;
 	Screen->ShowServiceTab(EPDServiceTab::Craft);
 	TestTrue(TEXT("Empty recipe list clears the previous recipe identity"), Screen->CaptureMenuBookmark().OfferId.IsNone());
+	if (const auto* Count = Cast<UCommonTextBlock>(CraftLayout->GetWidgetFromName(TEXT("CraftRecipeCount"))))
+		TestTrue(TEXT("Empty recipe list clears its visible recipe count"), Count->GetText().ToString().Contains(TEXT("0")));
 	if (CraftQuantityInput) TestEqual(TEXT("Empty recipe list resets visible batch quantity"), CraftQuantityInput->GetText().ToString(), FString(TEXT("1")));
 	if (auto* Confirm = Cast<UPDButtonBase>(CraftLayout->GetWidgetFromName(TEXT("CraftConfirmButton"))))
 		TestFalse(TEXT("Empty recipe list has no craft action"), Confirm->GetIsEnabled());
@@ -648,6 +650,86 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		VerifyComposition(FIntPoint(1920,1080));
 		VerifyComposition(FIntPoint(1280,960));
 		VerifyComposition(FIntPoint(2560,1080));
+		NPC->SetData(NPCs, TEXT("NPC_Blacksmith"));
+		PDServiceNPCUI::ConfigureScreen(*Authored, *NPC);
+		Authored->ShowServiceTab(EPDServiceTab::Craft);
+		for (FIntPoint Size : {FIntPoint(1920,1080), FIntPoint(1280,960), FIntPoint(2560,1080)})
+		{
+			FWidgetRenderer Renderer(false);
+			UTextureRenderTarget2D* Target = nullptr;
+			for (int32 Frame = 0; Frame < 3; ++Frame) Target = Renderer.DrawWidget(AuthoredSlate, FVector2D(Size));
+			const auto* Host = Cast<UVerticalBox>(PDNPCDesigner::FindWidget(Authored, TEXT("PendingPage")));
+			auto* View = Host && Host->GetChildrenCount() ? Cast<UUserWidget>(Host->GetChildAt(0)) : nullptr;
+			if (!TestNotNull(TEXT("Production crafting view"), View)) return false;
+			const auto Bounds = [Authored](const UWidget& Widget)
+			{
+				const auto& Root = Authored->GetCachedGeometry();
+				const auto& G = Widget.GetCachedGeometry();
+				return FSlateRect(Root.AbsoluteToLocal(G.GetAbsolutePosition()), Root.AbsoluteToLocal(G.LocalToAbsolute(G.GetLocalSize())));
+			};
+			const UWidget* Action = View->GetWidgetFromName(TEXT("CraftConfirmButton"));
+			if (!TestNotNull(TEXT("Craft action exists independently of scroll content"), Action)) return false;
+			const FSlateRect ActionBefore = Bounds(*Action);
+			TestTrue(TEXT("Craft action stays fully inside each aspect ratio"), ActionBefore.Left >= 0 && ActionBefore.Top >= 0 && ActionBefore.Right <= Size.X+1 && ActionBefore.Bottom <= Size.Y+1);
+			TestTrue(TEXT("Craft action retains a usable pointer target"), ActionBefore.GetSize().X >= 120 && ActionBefore.GetSize().Y >= 40);
+			const auto* Recipes = Cast<UPanelWidget>(View->GetWidgetFromName(TEXT("CraftItemSlots")));
+			TestTrue(TEXT("Production crafting keeps a real recipe list"), Recipes && Recipes->GetChildrenCount() > 2);
+			int32 FirstRowCount = 0;
+			if (Recipes && Recipes->GetChildrenCount())
+			{
+				const float FirstY = Bounds(*Recipes->GetChildAt(0)).Top;
+				for (UWidget* Card : Recipes->GetAllChildren())
+					if (FMath::IsNearlyEqual(Bounds(*Card).Top, FirstY, 1.f)) ++FirstRowCount;
+			}
+			TestTrue(TEXT("Craft grid adapts without becoming a single narrow column"), FirstRowCount >= 2);
+			if (const auto* Materials = Cast<UPanelWidget>(View->GetWidgetFromName(TEXT("CraftMaterialSlots"))))
+				for (UWidget* Child : Materials->GetAllChildren())
+					if (const auto* Row = Cast<UUserWidget>(Child))
+						for (const TCHAR* Name : {TEXT("MaterialCount"), TEXT("MaterialMissing")})
+							if (const UWidget* Count = Row->GetWidgetFromName(Name); Count && Count->IsVisible())
+								TestTrue(TEXT("Ingredient counts stay inside the scrollable material column"), Bounds(*Count).Right <= Bounds(*Materials).Right + 1.f);
+			for (const TCHAR* Name : {TEXT("CraftInfoScroll"), TEXT("CraftListScroll")})
+				if (auto* Scroll = Cast<UScrollBox>(View->GetWidgetFromName(Name))) Scroll->SetScrollOffset(10000.f);
+			for (int32 Frame = 0; Frame < 3; ++Frame) Target = Renderer.DrawWidget(AuthoredSlate, FVector2D(Size));
+			const FSlateRect ActionAfter = Bounds(*Action);
+			TestTrue(TEXT("Scrolling recipes or ingredients never moves the craft action"), FMath::IsNearlyEqual(ActionBefore.Top, ActionAfter.Top, 1.f) && FMath::IsNearlyEqual(ActionBefore.Bottom, ActionAfter.Bottom, 1.f));
+			for (const TCHAR* Name : {TEXT("CraftInfoScroll"), TEXT("CraftListScroll")})
+				if (auto* Scroll = Cast<UScrollBox>(View->GetWidgetFromName(Name))) Scroll->SetScrollOffset(0.f);
+			for (int32 Frame = 0; Frame < 3; ++Frame) Target = Renderer.DrawWidget(AuthoredSlate, FVector2D(Size));
+			FBufferArchive Bytes;
+			const FString File = FPaths::ProjectSavedDir() / TEXT("Automation/NPCProgress") / FString::Printf(TEXT("StationCraft-%dx%d.png"), Size.X, Size.Y);
+			TestTrue(TEXT("Exact-size production craft capture saves"), Target && FImageUtils::ExportRenderTarget2DAsPNG(Target, Bytes) && FFileHelper::SaveArrayToFile(Bytes, *File));
+		}
+		// Verify the enabled presentation with real recipe data in the isolated test
+		// inventory. This does not alter any saved player profile or production table.
+		const FName Offer = Authored->CaptureMenuBookmark().OfferId;
+		for (FName RowId : Service->GetServiceItems()->GetRowNames())
+		{
+			const auto* Recipe = Service->GetServiceItems()->FindRow<FPDServiceItemData>(RowId, TEXT("Craft presentation"));
+			if (!Recipe || Recipe->ItemId.GetTagName() != Offer || Recipe->CraftNPC != FName(TEXT("NPC_Blacksmith"))) continue;
+			for (const auto& Ingredient : Recipe->Materials)
+				TestTrue(TEXT("Isolated crafting preview receives its real ingredients"), CraftInventory->ServerCreateInStash(Ingredient.ItemId, Ingredient.Count * 2) == EPDItemContainerResult::Success);
+			break;
+		}
+		PDServiceNPCUI::ConfigureScreen(*Authored, *NPC);
+		Authored->ShowServiceTab(EPDServiceTab::Craft);
+		if (const auto* Host = Cast<UVerticalBox>(PDNPCDesigner::FindWidget(Authored, TEXT("PendingPage"))); Host && Host->GetChildrenCount())
+			if (auto* View = Cast<UUserWidget>(Host->GetChildAt(0)))
+			{
+				const UWidget* Action = View->GetWidgetFromName(TEXT("CraftConfirmButton"));
+				TestTrue(TEXT("The production crafting action becomes enabled when its real ingredients are present"), Action && Action->GetIsEnabled());
+				FWidgetRenderer Renderer(false);
+				UTextureRenderTarget2D* Target = nullptr;
+				for (int32 Frame = 0; Frame < 3; ++Frame) Target = Renderer.DrawWidget(AuthoredSlate, FVector2D(1920,1080));
+				FBufferArchive Bytes;
+				const FString File = FPaths::ProjectSavedDir() / TEXT("Automation/NPCProgress/StationCraft-Ready-1920x1080.png");
+				TestTrue(TEXT("Enabled production craft capture saves"), Target && FImageUtils::ExportRenderTarget2DAsPNG(Target, Bytes) && FFileHelper::SaveArrayToFile(Bytes, *File));
+			}
+		NPC->SetData(NPCs, TEXT("NPC_CoreSpecialist"));
+		PDServiceNPCUI::ConfigureScreen(*Authored, *NPC);
+		Authored->ShowServiceTab(EPDServiceTab::Upgrade);
+		if (const UWidget* Backdrop = PDNPCDesigner::FindWidget(Authored, TEXT("CraftBackdropLayer")))
+			TestFalse(TEXT("Leaving crafting removes its dedicated backdrop"), Backdrop->IsVisible());
 	}
 	return true;
 }

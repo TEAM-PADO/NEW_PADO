@@ -9,6 +9,7 @@ class UPDInventoryItemWidget;
 class UPDItemDefinition;
 class UCommonTextBlock;
 class UTexture2D;
+class UImage;
 
 /** An authored service slot using the same item visual and tooltip as the inventory. */
 UCLASS(Abstract, Blueprintable)
@@ -21,13 +22,19 @@ public:
 	virtual const TSoftObjectPtr<UPDInventoryPresentation>& GetInventoryPresentationOverride() const override { return InventoryPresentation; }
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|Inventory") TSoftObjectPtr<UPDInventoryPresentation> InventoryPresentation;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|Inventory", meta = (ClampMin = "64")) float ItemSize = 112.f;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|Inventory") bool bShowItemTooltip = true;
 protected:
 	virtual void NativePreConstruct() override;
+	virtual void NativeOnCurrentTextStyleChanged() override;
 	virtual void NativeOnSelected(bool bBroadcast) override;
 	virtual void NativeOnDeselected(bool bBroadcast) override;
 	virtual void NativeOnMouseEnter(const FGeometry& Geometry, const FPointerEvent& Event) override;
 	virtual void NativeOnMouseLeave(const FPointerEvent& Event) override;
-	UPROPERTY(meta = (BindWidget)) TObjectPtr<UPDInventoryItemWidget> ItemVisual;
+	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UPDInventoryItemWidget> ItemVisual;
+	/** Crafting can author a compact card independently of square inventory cells. */
+	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UImage> RecipeIcon;
+	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UImage> RecipeCategoryIcon;
+	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UCommonTextBlock> RecipeCount;
 	UPROPERTY(meta = (BindWidget)) TObjectPtr<UCommonTextBlock> ItemName;
 	UPROPERTY(meta = (BindWidget)) TObjectPtr<UCommonTextBlock> ItemStatus;
 	UPROPERTY(meta = (BindWidget)) TObjectPtr<UCommonTextBlock> ItemShortage;

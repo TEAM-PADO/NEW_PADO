@@ -288,7 +288,9 @@ void UPDNPCTradeWidget::Render()
 	const bool bMinimalBuy = TradePage->IsMinimalBuyShown();
 	if (ScreenBorder)
 	{
-		const auto* Style = Cast<UBorder>(PDNPCDesigner::FindWidget(this, bMinimalBuy ? TEXT("TradeFrameStyle") : TEXT("ServiceFrameStyle")));
+		const bool bCraftFrame = !bDialogShown && (ActiveTab == EPDServiceTab::Craft || ActiveTab == EPDServiceTab::CoreCraft)
+			&& PDNPCDesigner::FindWidget(this, TEXT("CraftFrameStyle"));
+		const auto* Style = Cast<UBorder>(PDNPCDesigner::FindWidget(this, bCraftFrame ? TEXT("CraftFrameStyle") : bMinimalBuy ? TEXT("TradeFrameStyle") : TEXT("ServiceFrameStyle")));
 		if (Style) { ScreenBorder->SetBrush(Style->Background); ScreenBorder->SetPadding(Style->GetPadding()); }
 	}
 	if (UWidget* Header = PDNPCDesigner::FindWidget(this, TEXT("Header"))) Header->SetVisibility(bMinimalBuy ? ESlateVisibility::Collapsed : ESlateVisibility::SelfHitTestInvisible);
@@ -579,10 +581,19 @@ void UPDNPCTradeWidget::UpdateArtisanLayout()
 	// The authored shell owns both compositions. Research gives its eight selectors
 	// more room; returning to another service restores that service's composition.
 	const bool bResearchComposition = !bDialogShown && ActiveTab == EPDServiceTab::Upgrade;
+	const bool bCraftComposition = !bDialogShown && (ActiveTab == EPDServiceTab::Craft || ActiveTab == EPDServiceTab::CoreCraft)
+		&& PDNPCDesigner::FindWidget(this, TEXT("CraftGuide_ScreenSize"));
+	if (UWidget* CraftBackdrop = PDNPCDesigner::FindWidget(this, TEXT("CraftBackdropLayer")))
+	{
+		CraftBackdrop->SetVisibility(bCraftComposition ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+		for (const TCHAR* Name : {TEXT("StationRightBackdrop"), TEXT("StationScreenEdge")})
+			if (UWidget* Backdrop = PDNPCDesigner::FindWidget(this, Name))
+				Backdrop->SetVisibility(bCraftComposition ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+	}
 	for (const TCHAR* Name : {TEXT("ScreenSize"), TEXT("StationRightBackdrop"), TEXT("NavigationRow"), TEXT("Header")})
 	{
 		UWidget* Target = PDNPCDesigner::FindWidget(this, Name);
-		UWidget* Guide = PDNPCDesigner::FindWidget(this, *(FString(bResearchComposition ? TEXT("ResearchGuide_") : TEXT("DefaultGuide_")) + Name));
+		UWidget* Guide = PDNPCDesigner::FindWidget(this, *(FString(bCraftComposition ? TEXT("CraftGuide_") : bResearchComposition ? TEXT("ResearchGuide_") : TEXT("DefaultGuide_")) + Name));
 		auto* TargetSlot = Target ? Cast<UCanvasPanelSlot>(Target->Slot) : nullptr;
 		const auto* GuideSlot = Guide ? Cast<UCanvasPanelSlot>(Guide->Slot) : nullptr;
 		if (TargetSlot && GuideSlot) TargetSlot->SetLayout(GuideSlot->GetLayout());
