@@ -1,4 +1,5 @@
 #include "UI/NPC/Widget/PDResearchStageButton.h"
+#include "UI/NPC/Widget/PDResearchProgressRing.h"
 
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
@@ -89,6 +90,7 @@ void UPDResearchStageButton::SetStageState(bool bCompleted, bool bInSelected, bo
 
 void UPDResearchStageButton::RefreshStage()
 {
+	if (auto* Ring = Cast<UPDResearchProgressRing>(GetWidgetFromName(TEXT("OrbitProgress")))) Ring->SetFocused(bHighlighted || bPointerHovered);
 	if (!StageStates) return;
 	StageStates->SetActiveWidgetIndex(bHighlighted ? 3 : bPointerHovered ? 4 : bComplete ? 2 : bAvailable ? 1 : 0);
 	for (const TCHAR* State : {TEXT("Locked"),TEXT("Available"),TEXT("Complete"),TEXT("Selected"),TEXT("Hovered")})
@@ -98,4 +100,9 @@ void UPDResearchStageButton::RefreshStage()
 		if (UWidget* Icon = GetWidgetFromName(FName(*FString::Printf(TEXT("Stage%sLock"), State))))
 			Icon->SetVisibility(!bComplete && !bAvailable ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Hidden);
 	}
+}
+
+void UPDResearchStageButton::SetTrackProgress(int32 Completed, int32 Maximum)
+{
+	if (auto* Ring = Cast<UPDResearchProgressRing>(GetWidgetFromName(TEXT("OrbitProgress")))) Ring->SetProgress(Completed, Maximum);
 }

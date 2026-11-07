@@ -32,6 +32,7 @@ protected:
 	UPDButtonBase* AddListEntry(UVerticalBox* Parent, FText Label, FText Hint, TFunction<void()> Action, bool bLocked = false, bool bCompleted = false);
 	UPDNPCServiceItemWidget* AddItemSlot(UPanelWidget* Parent, const UPDItemDefinition* Definition, FText Count,
 		FText Status = FText::GetEmpty(), bool bMissing = false, bool bLocked = false);
+	UUserWidget* AddMaterialRow(UPanelWidget* Parent, UUserWidget* Prototype, const UPDItemDefinition* Definition, FText Count, bool bMissing);
 
 	UPROPERTY(Transient) TObjectPtr<UUserWidget> PageView;
 };
@@ -74,6 +75,7 @@ private:
 	FName ConfirmResearch;
 	TWeakObjectPtr<UPDButtonBase> BoundResearchPurchase;
 	TWeakObjectPtr<UPDButtonBase> BoundResearchCancel;
+	TMap<FName, int32> PresentedLevels;
 };
 
 UCLASS()

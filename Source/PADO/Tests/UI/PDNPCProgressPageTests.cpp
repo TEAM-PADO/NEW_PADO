@@ -34,6 +34,7 @@
 #include "UI/NPC/Widget/PDNPCTradeWidget.h"
 #include "UI/NPC/Service/PDServiceViewModel.h"
 #include "UI/NPC/Widget/PDResearchStageButton.h"
+#include "UI/NPC/Widget/PDResearchProgressRing.h"
 #include "Inventory/PDInventoryComponent.h"
 #include "Item/Catalog/PDItemCatalog.h"
 #include "Item/Definition/PDItemDefinition.h"
@@ -401,9 +402,9 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	TestEqual(TEXT("Blacksmith craft grants one production core"), CraftInventory->CountIncludingStash(CoreTag), CoresBefore + 1);
 	CoreRuntime->UnlockedItems.RemoveTag(CoreTag);
 	NPC->SetData(NPCs, TEXT("NPC_CoreSpecialist"));
-	UClass* StationResearchClass = LoadClass<UUserWidget>(nullptr, TEXT("/Game/PADO/UI/NPC/WBP_NPCResearchView_Station.WBP_NPCResearchView_Station_C"));
-	UClass* StationTrackClass = LoadClass<UUserWidget>(nullptr, TEXT("/Game/PADO/UI/NPC/WBP_NPCResearchTrack_Station.WBP_NPCResearchTrack_Station_C"));
-	UClass* StationStageRowClass = LoadClass<UUserWidget>(nullptr, TEXT("/Game/PADO/UI/NPC/WBP_NPCResearchStageRow_Station.WBP_NPCResearchStageRow_Station_C"));
+	UClass* StationResearchClass = LoadClass<UUserWidget>(nullptr, TEXT("/Game/PADO/UI/NPC/WBP_NPCResearchOrbitView_Station.WBP_NPCResearchOrbitView_Station_C"));
+	UClass* StationTrackClass = LoadClass<UUserWidget>(nullptr, TEXT("/Game/PADO/UI/NPC/WBP_NPCResearchOrbitNode_Station.WBP_NPCResearchOrbitNode_Station_C"));
+	UClass* StationStageRowClass = LoadClass<UUserWidget>(nullptr, TEXT("/Game/PADO/UI/NPC/WBP_NPCResearchStep_Station.WBP_NPCResearchStep_Station_C"));
 	if (!TestNotNull(TEXT("Station research WBP"), StationResearchClass) || !TestNotNull(TEXT("Station research track WBP"), StationTrackClass)
 		|| !TestNotNull(TEXT("Station research stage row WBP"), StationStageRowClass)) return false;
 	Screen->ResearchViewClass = StationResearchClass;
@@ -428,7 +429,14 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	{
 		TArray<UWidget*> All; GatherNPCWidgets(Screen, All);
 		TArray<UPDResearchStageButton*> Result;
-		for (UWidget* Widget : All) if (auto* Node = Cast<UPDResearchStageButton>(Widget)) Result.Add(Node);
+		for (UWidget* Widget : All) if (auto* Node = Cast<UPDResearchStageButton>(Widget); Node && Node->GetName().StartsWith(TEXT("ResearchNode_"))) Result.Add(Node);
+		return Result;
+	};
+	const auto Orbits = [&]
+	{
+		TArray<UWidget*> All; GatherNPCWidgets(Screen, All);
+		TArray<UPDResearchStageButton*> Result;
+		for (UWidget* Widget : All) if (auto* Node = Cast<UPDResearchStageButton>(Widget); Node && Node->GetName().StartsWith(TEXT("ResearchOrbit_"))) Result.Add(Node);
 		return Result;
 	};
 	const auto PurchaseButton = [&]() -> UPDButtonBase*
@@ -469,7 +477,17 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		TestTrue(TEXT("Stage handles mouse down"), FSlateApplication::Get().RoutePointerDownEvent(Path, Down).IsEventHandled());
 		TestTrue(TEXT("Stage handles mouse up"), FSlateApplication::Get().RoutePointerUpEvent(Path, Up).IsEventHandled());
 	};
-	TestEqual(TEXT("Eight independent five-stage tracks"), Nodes().Num(), 40);
+	TestEqual(TEXT("All eight independent research circles are present"), Orbits().Num(), 8);
+	TestEqual(TEXT("Selected research has five stage selectors"), Nodes().Num(), 5);
+	for (auto* Orbit : Orbits())
+	{
+		const auto* Ring = Cast<UPDResearchProgressRing>(Orbit->GetWidgetFromName(TEXT("OrbitProgress")));
+		TestTrue(TEXT("Research circles expose confirmed progress independently of selection"), Ring && Ring->CompletedLevels == 0 && Ring->MaximumLevels == 5);
+	}
+	for (auto* Orbit : Orbits()) if (Orbit->GetName().StartsWith(TEXT("ResearchOrbit_Research_CarryWeight"))) { ClickResearchNode(Orbit); break; }
+	TestEqual(TEXT("Choosing a circle selects its research without spending"), Screen->CaptureMenuBookmark().OfferId, FName(TEXT("Research_CarryWeight")));
+	TestEqual(TEXT("Choosing a circle never buys a level"), Service->GetRuntimeState().ResearchLevels.Num(), 0);
+	for (auto* Orbit : Orbits()) if (Orbit->GetName().StartsWith(TEXT("ResearchOrbit_Research_MaxHealth"))) { ClickResearchNode(Orbit); break; }
 	TestFalse(TEXT("Research does not show stale effect-disconnected warning"), HasText(UPDServiceViewModel::Text(TEXT("Research.EffectsPending"))));
 	TestFalse(TEXT("Research does not show stale persistence-disconnected warning"), HasText(UPDServiceViewModel::Text(TEXT("Status.RuntimeOnly"))));
 	if (auto* Buy = PurchaseButton()) TestFalse(TEXT("Locked research cannot be purchased"), Buy->GetIsEnabled());
@@ -533,6 +551,9 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	if (auto* Buy = PurchaseButton()) Buy->OnClicked().Broadcast();
 	if (auto* Buy = PurchaseButton()) { Buy->OnClicked().Broadcast(); Buy->OnClicked().Broadcast(); }
 	TestEqual(TEXT("Confirmed UI purchase uses existing service"), Runtime->GetResearchLevel(TEXT("Research_MaxHealth")), 1);
+	for (auto* Orbit : Orbits())
+		if (const auto* Ring = Cast<UPDResearchProgressRing>(Orbit->GetWidgetFromName(TEXT("OrbitProgress"))))
+			TestEqual(TEXT("Only the successfully upgraded circle grows its border"), Ring->CompletedLevels, Orbit->GetName().StartsWith(TEXT("ResearchOrbit_Research_MaxHealth")) ? 1 : 0);
 	TestEqual(TEXT("Exactly one stage cost consumed"), Inventory->CountInStash(CostTag), Before - UIResearch->FindRow<FPDServiceResearchData>(TEXT("Research_MaxHealth"), TEXT("Test"))->Costs[0]);
 	Screen->ShowDialog(); Screen->ShowServiceTab(EPDServiceTab::Upgrade);
 	TestTrue(TEXT("Reopened UI shows confirmed level"), HasText(FText::Format(UPDServiceViewModel::Text(TEXT("Research.UI.Count")), FText::AsNumber(1), FText::AsNumber(5))));
@@ -573,6 +594,61 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		TestTrue(TEXT("Station research retains the doctor's identity beside the back action"), Identity && Identity->GetText().EqualTo(NPC->GetNameTag()));
 	}
 	else AddError(TEXT("Station fixture requires the authored shell overlay"));
+	// Render the production station shell at exact sizes as well as exercising the
+	// shared service above. Desktop window borders must not change this QA basis.
+	if (FApp::CanEverRender())
+	{
+		UClass* StationClass = LoadClass<UPDNPCTradeWidget>(nullptr, TEXT("/Game/PADO/UI/NPC/WBP_NPCTrade_Station.WBP_NPCTrade_Station_C"));
+		if (!TestNotNull(TEXT("Production station screen"), StationClass)) return false;
+		auto* Authored = CreateWidget<UPDNPCTradeWidget>(Controller, StationClass);
+		Authored->AddToRoot();
+		ON_SCOPE_EXIT { Authored->DeactivateWidget(); Authored->RemoveFromRoot(); };
+		FindFProperty<FBoolProperty>(UCommonActivatableWidget::StaticClass(), TEXT("bIsBackHandler"))->SetPropertyValue_InContainer(Authored, false);
+		const TSharedRef<SWidget> AuthoredSlate = Authored->TakeWidget();
+		Authored->ActivateWidget();
+		PDServiceNPCUI::ConfigureScreen(*Authored, *NPC);
+		Authored->ShowServiceTab(EPDServiceTab::Upgrade);
+		const auto VerifyComposition = [&](FIntPoint Size)
+		{
+			FWidgetRenderer Renderer(false);
+			UTextureRenderTarget2D* Target = nullptr;
+			for (int32 Frame = 0; Frame < 3; ++Frame) Target = Renderer.DrawWidget(AuthoredSlate, FVector2D(Size));
+			const auto Bounds = [Authored](const UWidget& Widget)
+			{
+				const FGeometry& Root = Authored->GetCachedGeometry();
+				const FGeometry& Geometry = Widget.GetCachedGeometry();
+				return FSlateRect(Root.AbsoluteToLocal(Geometry.GetAbsolutePosition()), Root.AbsoluteToLocal(Geometry.LocalToAbsolute(Geometry.GetLocalSize())));
+			};
+			TArray<UWidget*> All; GatherNPCWidgets(Authored, All);
+			TArray<FSlateRect> Circles;
+			for (UWidget* Widget : All)
+				if (Widget->GetName().StartsWith(TEXT("ResearchOrbit_"))) Circles.Add(Bounds(*Widget));
+			TestEqual(TEXT("Every exact-size composition keeps all eight circles"), Circles.Num(), 8);
+			for (int32 I = 0; I < Circles.Num(); ++I)
+			{
+				const FSlateRect& Rect = Circles[I];
+				TestTrue(TEXT("Research circle and label stay within the frame"), Rect.Left >= 0 && Rect.Top >= 0 && Rect.Right <= Size.X + 1 && Rect.Bottom <= Size.Y + 1);
+				TestTrue(TEXT("Research selectors retain a readable size"), Rect.GetSize().X >= 96.f);
+				for (int32 J = I + 1; J < Circles.Num(); ++J)
+					TestFalse(TEXT("Research selectors never overlap"), FSlateRect::DoRectanglesIntersect(Rect, Circles[J]));
+			}
+			const auto* Host = Cast<UVerticalBox>(PDNPCDesigner::FindWidget(Authored, TEXT("PendingPage")));
+			const auto* View = Host && Host->GetChildrenCount() ? Cast<UUserWidget>(Host->GetChildAt(0)) : nullptr;
+			for (const TCHAR* Name : {TEXT("ResearchPurchase"), TEXT("ResearchStagePicker")})
+				if (const UWidget* Widget = View ? View->GetWidgetFromName(Name) : nullptr)
+				{
+					const FSlateRect Rect = Bounds(*Widget);
+					TestTrue(TEXT("Research inspection and purchase controls stay inside the frame"), Rect.Left >= 0 && Rect.Top >= 0 && Rect.Right <= Size.X + 1 && Rect.Bottom <= Size.Y + 1);
+				}
+			FBufferArchive Bytes;
+			const FString File = FPaths::ProjectSavedDir() / TEXT("Automation/NPCProgress") / FString::Printf(TEXT("StationResearch-%dx%d.png"), Size.X, Size.Y);
+			TestTrue(TEXT("Exact-size production research capture saves"), Target && FImageUtils::ExportRenderTarget2DAsPNG(Target, Bytes) && FFileHelper::SaveArrayToFile(Bytes, *File));
+			AddInfo(FString::Printf(TEXT("Production research geometry and capture: %dx%d"), Size.X, Size.Y));
+		};
+		VerifyComposition(FIntPoint(1920,1080));
+		VerifyComposition(FIntPoint(1280,960));
+		VerifyComposition(FIntPoint(2560,1080));
+	}
 	return true;
 }
 #endif

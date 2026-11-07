@@ -3,6 +3,9 @@
 #include "CommonTextBlock.h"
 #include "Components/VerticalBox.h"
 #include "Components/PanelWidget.h"
+#include "Components/Image.h"
+#include "Components/WrapBoxSlot.h"
+#include "Item/Definition/PDItemDefinition.h"
 #include "UI/NPC/Widget/PDNPCServiceItemWidget.h"
 #include "UI/Common/PDButtonBase.h"
 #include "UI/NPC/Service/PDServiceTradeBinding.h"
@@ -78,4 +81,21 @@ UPDNPCServiceItemWidget* UPDNPCServicePage::AddItemSlot(UPanelWidget* Parent, co
 	Slot->Configure(*Definition, MoveTemp(Count), MoveTemp(Status), bMissing, bLocked);
 	Parent->AddChild(Slot);
 	return Slot;
+}
+
+UUserWidget* UPDNPCServicePage::AddMaterialRow(UPanelWidget* Parent, UUserWidget* Prototype, const UPDItemDefinition* Definition, FText Count, bool bMissing)
+{
+	if (!Parent || !Prototype || !Definition) return nullptr;
+	auto* Row = CreateWidget<UUserWidget>(&Screen(), Prototype->GetClass());
+	if (!Row) return nullptr;
+	if (auto* Icon = Cast<UImage>(Row->GetWidgetFromName(TEXT("MaterialIcon")))) Icon->SetBrushFromTexture(Definition->Icon);
+	if (auto* Name = Cast<UCommonTextBlock>(Row->GetWidgetFromName(TEXT("MaterialName")))) Name->SetText(Definition->DisplayName);
+	for (const TCHAR* Key : {TEXT("MaterialCount"), TEXT("MaterialMissing")})
+		if (auto* Text = Cast<UCommonTextBlock>(Row->GetWidgetFromName(Key)))
+		{
+			Text->SetText(Count);
+			Text->SetVisibility((FCString::Strcmp(Key, TEXT("MaterialMissing")) == 0) == bMissing ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+		}
+	if (auto* Slot = Cast<UWrapBoxSlot>(Parent->AddChild(Row))) { Slot->SetNewLine(true); Slot->SetFillEmptySpace(true); }
+	return Row;
 }

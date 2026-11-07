@@ -124,8 +124,8 @@ void UPDNPCQuestPage::Refresh()
 	const FPDServiceQuestData* Quest = SelectedServiceQuest.IsNone() ? nullptr : Table->FindRow<FPDServiceQuestData>(SelectedServiceQuest, TEXT("Quest UI"), false);
 	if (!Quest)
 	{
+		Label(TEXT("QuestTitle"), NSLOCTEXT("PADO.NPC", "QuestEmptyTitle", "현재 진행할 의뢰가 없습니다"));
 		Label(TEXT("QuestDialogue"), NSLOCTEXT("PADO.NPC", "NoCurrentQuest", "지금 맡길 일이 없어."));
-		Label(TEXT("QuestNotice"), NSLOCTEXT("PADO.NPC", "NoAvailableQuest", "가능한 의뢰가 없습니다"));
 		for (const TCHAR* Section : {TEXT("QuestMaterialSection"), TEXT("QuestRewardSection"), TEXT("QuestUnlockSection")})
 			if (UWidget* Widget = Find(Section)) Widget->SetVisibility(ESlateVisibility::Collapsed);
 		return;

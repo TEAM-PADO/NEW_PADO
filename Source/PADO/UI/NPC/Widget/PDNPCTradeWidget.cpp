@@ -21,6 +21,7 @@
 #include "Character/PDPlayerController.h"
 #include "CommonTextBlock.h"
 #include "Components/Border.h"
+#include "Components/CanvasPanelSlot.h"
 #include "Components/HorizontalBox.h"
 #include "Components/HorizontalBoxSlot.h"
 #include "Components/SizeBox.h"
@@ -575,6 +576,17 @@ void UPDNPCTradeWidget::BuildPendingPage()
 
 void UPDNPCTradeWidget::UpdateArtisanLayout()
 {
+	// The authored shell owns both compositions. Research gives its eight selectors
+	// more room; returning to another service restores that service's composition.
+	const bool bResearchComposition = !bDialogShown && ActiveTab == EPDServiceTab::Upgrade;
+	for (const TCHAR* Name : {TEXT("ScreenSize"), TEXT("StationRightBackdrop"), TEXT("NavigationRow"), TEXT("Header")})
+	{
+		UWidget* Target = PDNPCDesigner::FindWidget(this, Name);
+		UWidget* Guide = PDNPCDesigner::FindWidget(this, *(FString(bResearchComposition ? TEXT("ResearchGuide_") : TEXT("DefaultGuide_")) + Name));
+		auto* TargetSlot = Target ? Cast<UCanvasPanelSlot>(Target->Slot) : nullptr;
+		const auto* GuideSlot = Guide ? Cast<UCanvasPanelSlot>(Guide->Slot) : nullptr;
+		if (TargetSlot && GuideSlot) TargetSlot->SetLayout(GuideSlot->GetLayout());
+	}
 	const USizeBox* BuySize = Cast<USizeBox>(PDNPCDesigner::FindWidget(this, TEXT("TradeBuySize")));
 	const USizeBox* Dimensions = TradePage->IsMinimalBuyShown() && BuySize ? BuySize : bDialogShown ? DialogSize.Get() : ActiveTab == EPDServiceTab::Trade ? TradeSize.Get() : ServiceSize.Get();
 	if (ScreenSize && Dimensions && !PDNPCDesigner::FindWidget(this, TEXT("StationResponsiveLayout")))
