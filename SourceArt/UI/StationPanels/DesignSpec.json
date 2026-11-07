@@ -3,7 +3,9 @@
   "typeface": "Pretendard",
   "palette": {
     "background": "#0f151c",
-    "surface": "#1b2229",
+    "surface": "#17212b",
+    "menu_surface": "#15212b",
+    "inventory_surface": "#0d151e",
     "inset": "#151a20",
     "line": "#39444d",
     "text": "#e1e3df",
@@ -15,11 +17,13 @@
   },
   "type": {"screen": 24, "item": 26, "panel": 22, "section": 16, "body": 16, "metadata": 13},
   "spacing": {"major": 24, "minor": 12, "detail_inset": 24, "tooltip_inset": 20},
-  "controls": {"primary_height": 52, "secondary_height": 44, "back_size": 44, "context_width": 248},
+  "controls": {"primary_height": 52, "secondary_height": 44, "back_size": 44, "context_width": 248, "navigation_selection": "Thin light outline on a dark face; filled blue is reserved for primary actions."},
   "trade": {
     "editable_in": "/Game/PADO/UI/NPC/WBP_NPCShell_Station",
-    "detail_width": 368,
-    "image_height": 144,
+    "detail_min_width": 288,
+    "detail_max_desired_width": 512,
+    "columns": "Catalog and detail share horizontal Fill; 28px gap. Tile dimensions stay unchanged and the catalog adapts its column count.",
+    "image_height": 168,
     "image_reference": [256, 256],
     "priority": ["category and item name", "item image", "real item effects", "total and quantity", "unavailable reason", "purchase"],
     "data_rows": ["TradeAttributes", "TradeHealRow", "TradeUseTimeRow"],
@@ -44,5 +48,6 @@
     "item_layers": "Art centers in the full tile; category and count strip is overlaid at the bottom."
   },
   "runtime_entries": "Craft, quest and research pages reuse authored entries and tooltips. Values update in place; panel slots change only when entry membership or order changes. Template classes remain editable in WBP.",
+  "screen_details": "NPC pages share a 96px dark header and fixed navigation origin. Quest surfaces are quiet when empty; objective, reward and unlock sections use thin separators. Context menu primary actions have a stronger face and the destructive action has warm text and a separated row.",
   "implementation": "WBP, CommonUI styles and presentation assets own layout, type and color. C++ only supplies existing item summary values and visibility."
 }

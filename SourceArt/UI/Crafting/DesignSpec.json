@@ -6,11 +6,12 @@
   ],
   "palette": {
     "background": "#0b0f14",
-    "surface": "#23282d",
+    "surface": "#17212b",
     "text": "#e1e3df",
     "muted": "#9ba8af",
-    "selected": "#dedfd8",
-    "selected_ink": "#11191f",
+    "selected": "#20313d",
+    "selected_outline": "#91b7c7",
+    "selected_ink": "#e1e3df",
     "action": "#8bb8c9",
     "shortage": "#d38b6b"
   },
@@ -22,9 +23,9 @@
     "gap": 12,
     "detail_width": 368,
     "detail_padding": 24,
-    "hero_height": 128,
+    "hero_height": 144,
     "material_row_height": 48,
-    "primary_height": 48,
+    "primary_height": 52,
     "columns": {
       "1920x1080": 4,
       "1280x960": 2,
@@ -46,7 +47,6 @@
     "BP_CraftRecipeStyle",
     "BP_CraftActionStyle",
     "BP_CraftButtonStyle",
-    "WBP_NPCShell_Station: CraftGuide_*, CraftBackdropLayer, CraftFrameStyle",
     "WBP_NPCShell_Station: CraftGuide_*, CraftBackdropLayer, CraftFrameStyle"
   ],
   "notes": [
