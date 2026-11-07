@@ -83,7 +83,13 @@ void UPDNPCServicePage::AttachView()
 	if (Host && PageView && PageView->GetParent() != Host)
 	{
 		Host->ClearChildren();
-		Host->AddChildToVerticalBox(PageView);
+		// Bound the page to the host so its authored scroll area can keep actions visible.
+		if (UVerticalBoxSlot* Slot = Host->AddChildToVerticalBox(PageView))
+		{
+			Slot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+			Slot->SetHorizontalAlignment(HAlign_Fill);
+			Slot->SetVerticalAlignment(VAlign_Fill);
+		}
 	}
 }
 

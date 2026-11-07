@@ -737,6 +737,37 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		Authored->ShowServiceTab(EPDServiceTab::Upgrade);
 		if (const UWidget* Backdrop = PDNPCDesigner::FindWidget(Authored, TEXT("CraftBackdropLayer")))
 			TestFalse(TEXT("Leaving crafting removes its dedicated backdrop"), Backdrop->IsVisible());
+		// A real multi-reward quest must scroll its contents without losing the action.
+		NPC->SetData(NPCs, TEXT("NPC_Blacksmith"));
+		PDServiceNPCUI::ConfigureScreen(*Authored, *NPC);
+		Authored->ShowQuestTab();
+		for (FIntPoint Size : {FIntPoint(1920,1080), FIntPoint(1280,960), FIntPoint(2560,1080)})
+		{
+			FWidgetRenderer Renderer(false);
+			UTextureRenderTarget2D* Target = nullptr;
+			for (int32 Frame = 0; Frame < 3; ++Frame) Target = Renderer.DrawWidget(AuthoredSlate, FVector2D(Size));
+			auto* Action = FindNPCWidget(Authored, TEXT("QuestAction"));
+			auto* Scroll = Cast<UScrollBox>(FindNPCWidget(Authored, TEXT("QuestInfoScroll")));
+			if (!TestNotNull(TEXT("Production quest action"), Action) || !TestNotNull(TEXT("Production quest scroll"), Scroll)) return false;
+			const auto Bounds = [Authored](const UWidget& Widget)
+			{
+				const FGeometry& Root = Authored->GetCachedGeometry();
+				const FGeometry& G = Widget.GetCachedGeometry();
+				return FSlateRect(Root.AbsoluteToLocal(G.GetAbsolutePosition()), Root.AbsoluteToLocal(G.LocalToAbsolute(G.GetLocalSize())));
+			};
+			const FSlateRect QuestActionBefore = Bounds(*Action);
+			TestTrue(TEXT("Quest action remains visible at every supported ratio"), Action->IsVisible() && QuestActionBefore.Left >= 0 && QuestActionBefore.Top >= 0 && QuestActionBefore.Right <= Size.X + 1 && QuestActionBefore.Bottom <= Size.Y - 64);
+			TestTrue(TEXT("Quest action retains a usable pointer target"), QuestActionBefore.GetSize().X >= 120 && QuestActionBefore.GetSize().Y >= 40);
+			Scroll->SetScrollOffset(10000.f);
+			for (int32 Frame = 0; Frame < 3; ++Frame) Target = Renderer.DrawWidget(AuthoredSlate, FVector2D(Size));
+			const FSlateRect QuestActionAfter = Bounds(*Action);
+			TestTrue(TEXT("Scrolling quest details never moves its action"), FMath::IsNearlyEqual(QuestActionBefore.Top, QuestActionAfter.Top, 1.f) && FMath::IsNearlyEqual(QuestActionBefore.Bottom, QuestActionAfter.Bottom, 1.f));
+			Scroll->SetScrollOffset(0.f);
+			for (int32 Frame = 0; Frame < 3; ++Frame) Target = Renderer.DrawWidget(AuthoredSlate, FVector2D(Size));
+			FBufferArchive Bytes;
+			const FString File = FPaths::ProjectSavedDir() / TEXT("Automation/NPCProgress") / FString::Printf(TEXT("StationQuest-%dx%d.png"), Size.X, Size.Y);
+			TestTrue(TEXT("Production quest capture saves"), Target && FImageUtils::ExportRenderTarget2DAsPNG(Target, Bytes) && FFileHelper::SaveArrayToFile(Bytes, *File));
+		}
 	}
 	return true;
 }
