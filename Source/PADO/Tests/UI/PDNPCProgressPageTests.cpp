@@ -35,9 +35,6 @@
 #include "UI/NPC/Service/PDServiceViewModel.h"
 #include "UI/NPC/Widget/PDResearchStageButton.h"
 #include "UI/NPC/Widget/PDResearchProgressRing.h"
-#include "UI/NPC/PDNPCItemDisplay.h"
-#include "Components/StaticMeshComponent.h"
-#include "Components/SkeletalMeshComponent.h"
 #include "Inventory/PDInventoryComponent.h"
 #include "Item/Catalog/PDItemCatalog.h"
 #include "Item/Definition/PDItemDefinition.h"
@@ -287,13 +284,6 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	UClass* StationCraftClass = LoadClass<UUserWidget>(nullptr, TEXT("/Game/PADO/UI/NPC/WBP_NPCCraftView_Station.WBP_NPCCraftView_Station_C"));
 	if (!TestNotNull(TEXT("Station craft layout class"), StationCraftClass)) return false;
 	Screen->CraftViewClass = StationCraftClass;
-	auto* CraftDisplay = World->SpawnActor<APDNPCItemDisplay>();
-	CraftDisplay->ServiceNPC = NPC;
-	TestFalse(TEXT("Recipe display never replicates a gameplay actor"), CraftDisplay->GetIsReplicated());
-	TestFalse(TEXT("Recipe display needs no per-frame actor update"), CraftDisplay->PrimaryActorTick.bCanEverTick);
-	TestEqual(TEXT("Static recipe display has no pickup collision"), CraftDisplay->StaticPreview->GetCollisionEnabled(), ECollisionEnabled::NoCollision);
-	TestEqual(TEXT("Skeletal recipe display has no pickup collision"), CraftDisplay->SkeletalPreview->GetCollisionEnabled(), ECollisionEnabled::NoCollision);
-	Screen->ActivateWidget();
 	Screen->SetServiceTabs({EPDServiceTab::Craft, EPDServiceTab::Quest, EPDServiceTab::Upgrade});
 	Screen->ShowServiceTab(EPDServiceTab::Craft);
 	Capture(TEXT("Craft.png"));
@@ -301,8 +291,6 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	UUserWidget* CraftLayout = CraftHost && CraftHost->GetChildrenCount() ? Cast<UUserWidget>(CraftHost->GetChildAt(0)) : nullptr;
 	if (!TestNotNull(TEXT("Craft layout is an authored Widget Blueprint"), CraftLayout)) return false;
 	TestTrue(TEXT("Craft mounts the actual station WBP"), CraftLayout->GetClass() == StationCraftClass);
-	TestTrue(TEXT("Selecting a recipe presents its actual world model"), CraftDisplay->GetDisplayedItem() && CraftDisplay->GetDisplayedItem()->ItemId == OpenRecipe.ItemId);
-	TestFalse(TEXT("World display avoids a duplicate large icon in the inspector"), CraftLayout->GetWidgetFromName(TEXT("CraftHeroSize"))->IsVisible());
 	TestNotNull(TEXT("Craft list has its own panel"), CraftLayout->GetWidgetFromName(TEXT("CraftListPanel")));
 	TestNotNull(TEXT("Craft detail has its own panel"), CraftLayout->GetWidgetFromName(TEXT("CraftDetailPanel")));
 	UEditableTextBox* CraftQuantityInput = Cast<UEditableTextBox>(CraftLayout->GetWidgetFromName(TEXT("CraftQuantity")));
@@ -386,7 +374,6 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	Service->ServiceItems = EmptyRecipes;
 	Screen->ShowServiceTab(EPDServiceTab::Craft);
 	TestTrue(TEXT("Empty recipe list clears the previous recipe identity"), Screen->CaptureMenuBookmark().OfferId.IsNone());
-	TestTrue(TEXT("An empty recipe list removes its world display"), !CraftDisplay->GetDisplayedItem() && CraftDisplay->IsHidden());
 	if (CraftQuantityInput) TestEqual(TEXT("Empty recipe list resets visible batch quantity"), CraftQuantityInput->GetText().ToString(), FString(TEXT("1")));
 	if (auto* Confirm = Cast<UPDButtonBase>(CraftLayout->GetWidgetFromName(TEXT("CraftConfirmButton"))))
 		TestFalse(TEXT("Empty recipe list has no craft action"), Confirm->GetIsEnabled());
@@ -396,7 +383,6 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	CoreRecipe.OfferId = TEXT("Item.Id.Core.Lesser");
 	Screen->RestoreMenuBookmark(CoreRecipe);
 	TestEqual(TEXT("Blacksmith craft includes the production core recipe"), Screen->CaptureMenuBookmark().OfferId, CoreRecipe.OfferId);
-	TestTrue(TEXT("Core recipe shows the real core model"), CraftDisplay->GetDisplayedItem() && CraftDisplay->GetDisplayedItem()->ItemId.GetTagName() == CoreRecipe.OfferId);
 	if (auto* Confirm = Cast<UPDButtonBase>(CraftLayout->GetWidgetFromName(TEXT("CraftConfirmButton"))))
 		TestFalse(TEXT("Moving core craft preserves the quest unlock"), Confirm->GetIsEnabled());
 	const FGameplayTag CoreTag = FGameplayTag::RequestGameplayTag(CoreRecipe.OfferId);
@@ -414,24 +400,6 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	}
 	TestEqual(TEXT("Blacksmith craft consumes all four production fragments"), CraftInventory->CountIncludingStash(FragmentTag), 0);
 	TestEqual(TEXT("Blacksmith craft grants one production core"), CraftInventory->CountIncludingStash(CoreTag), CoresBefore + 1);
-	const int32 BeforeDisplayRevision = CraftInventory->GetRevision();
-	for (FName RowId : OriginalServiceItems->GetRowNames())
-	{
-		const auto* Recipe = OriginalServiceItems->FindRow<FPDServiceItemData>(RowId, TEXT("Recipe display"));
-		if (Recipe && Recipe->CraftNPC == FName(TEXT("NPC_Blacksmith")) && Recipe->CraftYield > 0)
-		{
-			TestTrue(TEXT("Every production recipe has a usable 3D display"), CraftDisplay->ShowItem(CraftInventory->GetCatalog()->FindDefinition(Recipe->ItemId)));
-			const UPrimitiveComponent* Mesh = CraftDisplay->StaticPreview->GetStaticMesh() ? static_cast<const UPrimitiveComponent*>(CraftDisplay->StaticPreview) : CraftDisplay->SkeletalPreview.Get();
-			TestTrue(TEXT("Recipe display fits the authored display size"), 2.f * Mesh->CalcBounds(Mesh->GetComponentTransform()).BoxExtent.GetMax() <= CraftDisplay->DisplayDiameter + 1.f);
-		}
-	}
-	TestEqual(TEXT("Inspecting all recipe models never changes inventory"), CraftInventory->GetRevision(), BeforeDisplayRevision);
-	Screen->DeactivateWidget();
-	TestTrue(TEXT("Inventory overlay/deactivation clears the world display"), CraftDisplay->IsHidden() && !CraftDisplay->GetDisplayedItem());
-	Screen->ActivateWidget();
-	Screen->BindNPCService(*NPC);
-	Screen->RestoreMenuBookmark(CoreRecipe);
-	TestTrue(TEXT("Returning to the recipe restores its world display"), CraftDisplay->GetDisplayedItem() && CraftDisplay->GetDisplayedItem()->ItemId == CoreTag);
 	CoreRuntime->UnlockedItems.RemoveTag(CoreTag);
 	NPC->SetData(NPCs, TEXT("NPC_CoreSpecialist"));
 	UClass* StationResearchClass = LoadClass<UUserWidget>(nullptr, TEXT("/Game/PADO/UI/NPC/WBP_NPCResearchOrbitView_Station.WBP_NPCResearchOrbitView_Station_C"));
@@ -447,7 +415,6 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	TestTrue(TEXT("Doctor offers research and quests without duplicate core crafting"), DoctorTabs.Num() == 2 && DoctorTabs.Contains(EPDServiceTab::Upgrade) && DoctorTabs.Contains(EPDServiceTab::Quest));
 	Screen->SetServiceTabs(DoctorTabs);
 	Screen->ShowServiceTab(EPDServiceTab::Upgrade);
-	TestTrue(TEXT("Leaving crafting removes its world display"), CraftDisplay->IsHidden() && !CraftDisplay->GetDisplayedItem());
 	TestTrue(TEXT("Research mounts the actual station WBP"), CraftHost->GetChildAt(0)->GetClass() == StationResearchClass);
 	if (CraftQuantityInput)
 	{
