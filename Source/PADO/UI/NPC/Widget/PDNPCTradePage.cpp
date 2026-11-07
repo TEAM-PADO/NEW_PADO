@@ -5,6 +5,7 @@
 #include "UI/Inventory/PDInventoryItemWidget.h"
 #include "UI/Inventory/PDInventorySlotGridWidget.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
+#include "UI/Inventory/PDItemPresentationData.h"
 #include "UI/NPC/PDTradeViewModel.h"
 #include "UI/NPC/Service/PDServiceViewModel.h"
 #include "UI/NPC/PDTradeDragDropOperation.h"
@@ -629,6 +630,29 @@ void UPDNPCTradePage::Refresh()
 	}
 	if (UWidget* DescriptionHost = PDNPCDesigner::FindWidget(&Screen(), TEXT("ItemDescriptionHost")))
 		DescriptionHost->SetVisibility(SelectedDescription->GetText().IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::SelfHitTestInvisible);
+	// The WBP owns the visual rows; reuse the real item summary for their values.
+	if (PDNPCDesigner::FindWidget(&Screen(), TEXT("TradeAttributes")))
+	{
+		FPDItemInstance Preview = Item ? Item->Item : FPDItemInstance();
+		if (Item && !Preview.ItemId.IsValid()) Preview.ItemId = FGameplayTag::RequestGameplayTag(Item->ItemId, false);
+		Preview.Quantity = 1;
+		const FPDItemTooltipData Summary = Item ? PDItemPresentation::MakeTooltip(&Screen(), Preview) : FPDItemTooltipData();
+		const auto Value = [this](const TCHAR* Name, const FText& Text)
+		{
+			if (auto* Block = Cast<UCommonTextBlock>(PDNPCDesigner::FindWidget(&Screen(), Name)))
+			{
+				Block->SetText(Text);
+				Block->SetVisibility(Text.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+			}
+		};
+		Value(TEXT("TradeAttributes"), Summary.EquipmentStats);
+		Value(TEXT("TradeHealValue"), Summary.HealAmount);
+		Value(TEXT("TradeUseTimeValue"), Summary.UseTime);
+		for (const auto& Row : {TPair<const TCHAR*, bool>(TEXT("TradeHealRow"), !Summary.HealAmount.IsEmpty()),
+			TPair<const TCHAR*, bool>(TEXT("TradeUseTimeRow"), !Summary.UseTime.IsEmpty())})
+			if (UWidget* Widget = PDNPCDesigner::FindWidget(&Screen(), Row.Key))
+				Widget->SetVisibility(Row.Value ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+	}
 	if (!bSell)
 	{
 		auto* Texture = Item ? Item->Icon.LoadSynchronous() : nullptr;
