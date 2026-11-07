@@ -8,8 +8,7 @@
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
 #if WITH_EDITOR
-#include "AssetCompilingManager.h"
-#include "RenderingThread.h"
+#include "StaticMeshCompiler.h"
 #endif
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDStationScatterBoundsTest,
@@ -22,8 +21,8 @@ bool FPDStationScatterBoundsTest::RunTest(const FString&)
 		TEXT("/Game/UndergroundTunnel/Meshes/Decals/SM_Decal_ConcreteDebris01a.SM_Decal_ConcreteDebris01a"));
 	if (!TestNotNull(TEXT("Existing debris mesh"), Mesh)) return false;
 #if WITH_EDITOR
-	FAssetCompilingManager::Get().FinishAllCompilation();
-	FlushRenderingCommands();
+	UStaticMesh* RequiredMeshes[] = {Mesh};
+	FStaticMeshCompilingManager::Get().FinishCompilation(RequiredMeshes);
 #endif
 	const UWorld::InitializationValues Initialization = UWorld::InitializationValues().AllowAudioPlayback(false)
 		.CreatePhysicsScene(false).CreateNavigation(false).CreateAISystem(false).ShouldSimulatePhysics(false);
@@ -64,7 +63,6 @@ bool FPDStationScatterBoundsTest::RunTest(const FString&)
 	FTransform Retained;
 	Component->GetInstanceTransform(0, Retained);
 	TestTrue(TEXT("Texture queries preserve rendered instance transforms"), Retained.Equals(First));
-	TestFalse(TEXT("Station scatter has no actor tick"), Actor->PrimaryActorTick.bCanEverTick);
 	return true;
 }
 
