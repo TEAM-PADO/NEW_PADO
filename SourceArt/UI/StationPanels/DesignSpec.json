@@ -49,5 +49,13 @@
   },
   "runtime_entries": "Craft, quest and research pages reuse authored entries and tooltips. Values update in place; panel slots change only when entry membership or order changes. Template classes remain editable in WBP.",
   "screen_details": "NPC pages share a 96px dark header and fixed navigation origin. Quest surfaces are quiet when empty; objective, reward and unlock sections use thin separators. Context menu primary actions have a stronger face and the destructive action has warm text and a separated row.",
+  "consistency_rules": {
+    "shared_roles": "NPC item and quest titles 26; body copy 16; small section labels 14; metadata 13. Quantity controls reuse BP_StationSecondaryStyle, including crafting.",
+    "intentional_differences": "Trade uses a catalog and purchase inspector; crafting uses recipe cards and ingredient rows; research uses an eight-node octagon. Their common header, action semantics and type roles stay consistent.",
+    "quest_action": "Right-aligned 280px minimum action, independent of the detail scroll. Quest pages fill the available host height rather than growing from content.",
+    "quest_copy": "Automatic wrapping with a 640px reading-width ceiling; narrow layouts wrap earlier.",
+    "research_values": "Research Bonus caption distinguishes added research values from the character's total base statistics.",
+    "global_feedback": "Compact 12px save label below the shared header, avoiding currency; neutral blue-gray map markers and service locks. General inventory status uses a neutral blue-gray message."
+  },
   "implementation": "WBP, CommonUI styles and presentation assets own layout, type and color. C++ only supplies existing item summary values and visibility."
 }
