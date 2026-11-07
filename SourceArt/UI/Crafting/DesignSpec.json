@@ -45,8 +45,9 @@
     "WBP_NPCCraftRecipe_Station",
     "WBP_NPCCraftMaterial_Station",
     "BP_CraftRecipeStyle",
-    "BP_CraftActionStyle",
-    "BP_CraftButtonStyle",
+    "/Game/PADO/UI/Station/Controls/BP_StationActionStyle",
+    "/Game/PADO/UI/Station/Controls/BP_StationSecondaryStyle",
+    "WBP_CraftButton",
     "WBP_NPCShell_Station: CraftGuide_*, CraftBackdropLayer, CraftFrameStyle"
   ],
   "notes": [
