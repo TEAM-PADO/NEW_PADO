@@ -23,7 +23,8 @@
     "image_reference": [256, 256],
     "priority": ["category and item name", "item image", "real item effects", "total and quantity", "unavailable reason", "purchase"],
     "data_rows": ["TradeAttributes", "TradeHealRow", "TradeUseTimeRow"],
-    "scrolling": "Item information scrolls; transaction controls remain fixed."
+    "scrolling": "Item information scrolls; transaction controls remain fixed.",
+    "card_layers": "Item art is centered in the complete card. The bottom information strip overlays it; selection is a blue outline without a white fill."
   },
   "research": {
     "editable_in": "/Game/PADO/UI/NPC/WBP_NPCResearchOrbitView_Station",
@@ -39,7 +40,8 @@
     "compact_column_widths": [224, 304, 224],
     "column_gap": 12,
     "presentation": "/Game/PADO/UI/Theme/DA_InventoryTheme",
-    "priority": ["storage destination and equipment", "items and counts", "weight and capacity", "requested item details and actions"]
+    "priority": ["storage destination and equipment", "items and counts", "weight and capacity", "requested item details and actions"],
+    "item_layers": "Art centers in the full tile; category and count strip is overlaid at the bottom."
   },
   "implementation": "WBP, CommonUI styles and presentation assets own layout, type and color. C++ only supplies existing item summary values and visibility."
 }
