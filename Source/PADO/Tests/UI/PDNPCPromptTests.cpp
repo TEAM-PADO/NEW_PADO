@@ -144,7 +144,7 @@ bool FPDNPCNameTagInitializationTest::RunTest(const FString& Parameters)
 	}
 
 	World->InitializeActorsForPlay(FURL());
-	const TCHAR* ExpectedNames[] = {TEXT("강 반장 · 대장장이"), TEXT("마루 · 보급상인"), TEXT("윤 박사 · 코어 전문가")};
+	const TCHAR* ExpectedNames[] = {TEXT("브루노 · 대장장이"), TEXT("리비아 · 보급상인"), TEXT("엘리오 박사 · 코어 전문가")};
 	TestEqual(TEXT("All three NPCs spawned"), NPCs.Num(), static_cast<int32>(UE_ARRAY_COUNT(ExpectedNames)));
 	for (int32 Index = 0; Index < NPCs.Num(); ++Index)
 	{
