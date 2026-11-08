@@ -1,0 +1,38 @@
+{
+  "npc_id": "NPC_Blacksmith",
+  "display_name": "브루노",
+  "source_character": "/Game/PADO/MHC/Bruno/Source/MH_Bruno",
+  "assembled_blueprint": "/Game/PADO/MHC/Bruno/Assembled/Bruno/BP_Bruno",
+  "working_map": "/Game/PADO/Levels/Station/TunnelCamp/L_Station_TunnelCamp",
+  "direction": {
+    "age_impression": "40대 후반~50대 초반의 숙련된 작업자",
+    "silhouette": "넓은 어깨, 두꺼운 목과 팔, 과도하게 마르지 않은 허리",
+    "face": "Jorge를 시작점으로 턱 폭·턱끝·눈썹뼈를 소폭 조정. 기존 Frigate를 재명명하지 않는다.",
+    "skin": "기존 프리셋의 피부 세부 질감을 유지하며 거칠기를 1.11로 조정하고 볼·눈 밑을 절제해 조율",
+    "hair": "짧은 버즈컷, 중간 길이 스터블 수염과 콧수염, 머리보다 수염에 회색 비중을 높임",
+    "wardrobe": "위장무늬를 제거한 먼지빛 작업 셔츠와 어두운 실용 바지. 기존 의상 원본을 유지하고 새 체형에 맞춘 별도 메시·재질 사용"
+  },
+  "body_targets_cm": {"Height": 178, "Chest": 119, "Waist": 103, "Across Shoulder": 48, "Bicep": 40, "Forearm": 32},
+  "body_model_targets": {"Fat": 0.5, "Muscularity": 0.9},
+  "groom_parameters": {
+    "Melanin": 0.58, "Redness": 0.17, "Roughness": 0.55, "Lightness": 0.45,
+    "Whiteness": {"Hair": 0.22, "Beard": 0.38, "Mustache": 0.3, "Eyebrows": 0.12}
+  },
+  "build": {
+    "pipeline": "UE Optimized", "quality": "High", "rig": "Joints Only", "texture_source_request": "2k",
+    "wardrobe_lods": 4,
+    "portrait_groom_lod_mapping": [1, 1, 3, 7],
+    "groom_mapping_note": "조립된 BP_Bruno의 LODSync 기본 부품에 저장. 대화 거리의 Face LOD1에서 보이지 않는 카드 단계로 넘어가지 않도록 한다. 재조립 시 이 설정을 다시 반영한다.",
+    "clothing_finish": "브루노 전용 결합 몸 메시를 기준으로 0.8cm 여유를 주고 작업복 겹침을 보정. 이후 거리별 메시를 다시 생성.",
+    "common_assets": "/Game/PADO/MHC/Bruno/Assembled/Common",
+    "common_asset_reason": "새 조립 과정에서 기존 플레이어·다른 NPC 공통 자산을 덮어쓰지 않도록 분리"
+  },
+  "integration_rules": [
+    "기존 BP_BlacksmithNPC 서비스 액터와 NPC_Blacksmith 행 ID, 제작·의뢰·저장 기능을 유지한다.",
+    "대화 카메라의 위치·회전·FOV와 작업대·정거장 조명을 유지한다.",
+    "새 외형만 기존 서비스 액터에 부착하고 기존 대기 애니메이션을 재사용한다.",
+    "외형에는 충돌을 사용하지 않는다.",
+    "원본 Demonstration 맵과 DeepStation 맵은 변경하지 않는다.",
+    "최종 4인·Steam·최초 로딩 검사는 이 캐릭터 외형 적용 검증과 별개로 관리한다."
+  ]
+}
