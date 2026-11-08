@@ -20,10 +20,16 @@
   "type": {"screen": 24, "item": 26, "panel": 22, "section": 16, "body": 16, "metadata": 13},
   "spacing": {"major": 24, "minor": 12, "detail_inset": 24, "tooltip_inset": 20},
   "controls": {"primary_height": 52, "secondary_height": 44, "back_size": 44, "context_width": 248, "scrollbar_width": 4, "scrollbar_states": ["#526672", "#91acba", "#a6c8d3"], "navigation_selection": "Thin light outline on a dark face; filled blue is reserved for primary actions."},
+  "home": {
+    "party_width": 352,
+    "party_row_height": 40,
+    "party_inset": [20, 16, 20, 16],
+    "party_layout": "Content-sized panel grows upward above the fixed destination/play dock; only actual participants contribute rows. Long member names ellipsize and retain their existing full-name tooltip."
+  },
   "trade": {
     "editable_in": "/Game/PADO/UI/NPC/WBP_NPCShell_Station",
     "detail_width": 368,
-    "columns": "The inspector keeps a readable 368px authored width; the catalog fills the remaining space with 2-3 columns and a 28px gap.",
+    "columns": "The inspector keeps a readable 368px authored width; the catalog fills the remaining space with 2-3 columns and a 28px gap. The grid stretches across its available width without the old 492px cap; card height is 112px.",
     "image_height": 160,
     "image_reference": [256, 256],
     "priority": ["category and item name", "item image", "real item effects", "total and quantity", "unavailable reason", "purchase"],
@@ -36,9 +42,10 @@
     "selectors": 8,
     "arrangement": "octagon",
     "priority": ["selected research", "current to selected effect", "stage choice", "owned and required cores", "unavailable reason", "upgrade"],
-    "states": "Selection uses a pale blue-white outline; confirmed progress alone fills blue ring segments.",
+    "states": "Selection uses the existing 1px pale neutral focus outline, without a second heavy full circle. Confirmed progress alone fills 4px blue ring segments with 11-degree gaps; empty segments remain subdued. Hover changes only the dark face and neutral border.",
     "detail_width": 368,
-    "heading": "Board heading and description stay in the board column so the inspector begins at the common service baseline."
+    "heading": "Board heading and description stay in the board column so the inspector begins at the common service baseline.",
+    "legend": "13px text sits below the board ScaleBox, preserving its type role independently of the octagon's fit scale."
   },
   "inventory": {
     "editable_in": "/Game/PADO/UI/Inventory/WBP_InventoryScreen",
@@ -67,5 +74,5 @@
     "research_values": "Research Bonus caption distinguishes added research values from the character's total base statistics.",
     "global_feedback": "Compact 12px save label below the shared header, avoiding currency; neutral blue-gray map markers and service locks. General inventory status uses a neutral blue-gray message."
   },
-  "implementation": "WBP, CommonUI styles and presentation assets own layout, type and color. C++ only supplies existing item summary values and visibility."
+  "implementation": "WBP, CommonUI styles and presentation assets own dimensions, type, colors and spacing. C++ supplies existing data and visibility; the existing station-responsive catalog also fills runtime tile slots horizontally so authored grid spacing is respected."
 }
