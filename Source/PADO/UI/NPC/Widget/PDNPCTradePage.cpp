@@ -18,6 +18,7 @@
 #include "Components/ScrollBox.h"
 #include "Components/SizeBox.h"
 #include "Components/UniformGridPanel.h"
+#include "Components/UniformGridSlot.h"
 #include "Components/VerticalBox.h"
 #include "Components/WidgetSwitcher.h"
 #include "Engine/Texture2D.h"
@@ -263,7 +264,9 @@ void UPDNPCTradePage::BuildItemLists()
 			Tile->OnClicked().AddWeakLambda(this, [this, Id = Offer.EntryId, WeakTile] { PinOffer(Id, WeakTile.Get()); });
 			if (PreviewOfferId == Offer.EntryId) PreviewOfferTile = Tile;
 			const int32 Index = RenderedOfferIndices.Add(OfferIndex);
-			OfferGrid->AddChildToUniformGrid(Tile, Index / FMath::Max(Screen().OfferColumns, 1), Index % FMath::Max(Screen().OfferColumns, 1));
+			auto* Slot = OfferGrid->AddChildToUniformGrid(Tile, Index / FMath::Max(Screen().OfferColumns, 1), Index % FMath::Max(Screen().OfferColumns, 1));
+			if (Slot && PDNPCDesigner::FindWidget(&Screen(), TEXT("StationResponsiveLayout")))
+				Slot->SetHorizontalAlignment(HAlign_Fill);
 		}
 		RenderedSnapshotRevision = Model->Snapshot.Revision;
 		RenderedShopId = Model->Snapshot.ShopId;
