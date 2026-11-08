@@ -2,12 +2,12 @@
   "canvas": [1920, 1080],
   "typeface": "Pretendard",
   "palette": {
-    "background": "#080d13",
-    "surface": "#151e26",
-    "menu_surface": "#17242e",
+    "background": "#151c20",
+    "surface": "#222b30",
+    "menu_surface": "#192126",
     "inventory_surface": "#101820",
     "inset": "#151a20",
-    "line": "#35434e",
+    "line": "#465157",
     "text": "#e4e7e5",
     "secondary": "#a4afb6",
     "quiet": "#84939d",
@@ -73,6 +73,19 @@
     "quest_copy": "Automatic wrapping with a 640px reading-width ceiling; narrow layouts wrap earlier.",
     "research_values": "Research Bonus caption distinguishes added research values from the character's total base statistics.",
     "global_feedback": "Compact 12px save label below the shared header, avoiding currency; neutral blue-gray map markers and service locks. General inventory status uses a neutral blue-gray message."
+  },
+  "scene_relationship": {
+    "common_backdrop": "#151c20, opaque; prevents lighting from reducing text contrast",
+    "detail_surface": "#222b30, opaque; restrained service-specific edges",
+    "home_surface": "#192126, opacity 0.98; avoids railings crossing copy",
+    "trader_surface": "#192126, opacity 0.93",
+    "header": "#121a1e, opacity 0.92",
+    "identity": {
+      "supplier": "#d6b28b",
+      "blacksmith": "#d2a07e",
+      "research": "#88c5ce"
+    },
+    "meaning": "Space identity colors belong to trader role text/connectors and quiet separators. Existing shared action, selection, shortage and completed progress colors retain their meaning. Inventory surfaces keep their existing opaque presentation."
   },
   "implementation": "WBP, CommonUI styles and presentation assets own dimensions, type, colors and spacing. C++ supplies existing data and visibility; the existing station-responsive catalog also fills runtime tile slots horizontally so authored grid spacing is respected."
 }
