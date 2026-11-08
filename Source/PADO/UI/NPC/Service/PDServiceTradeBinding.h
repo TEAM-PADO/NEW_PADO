@@ -21,6 +21,7 @@ public:
 	bool Initialize(APDServiceNPC* NPC, class APlayerController* Controller, UPDTradeViewModel* Model);
 	void Shutdown();
 	bool Refresh();
+	bool WasLastRequestSuccessful() const { return bLastRequestSucceeded; }
 	UPDServiceComponent* GetService() const { return Service.Get(); }
 	UPDInventoryComponent* GetInventory() const;
 	APDServiceNPC* GetNPC() const { return NPC.Get(); }
@@ -40,6 +41,7 @@ private:
 	int64 PendingService = 0;
 	FPDServiceResult PendingResult;
 	bool bHasResult = false;
+	bool bLastRequestSucceeded = false;
 	int64 SnapshotRevision = 0;
 	int64 LastProgressRevision = -1;
 	int32 LastInventoryRevision = -1;

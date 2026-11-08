@@ -14,6 +14,7 @@ UPDQuantityDialogWidget::UPDQuantityDialogWidget(const FObjectInitializer& Objec
 
 	// 떠 있는 동안 뒤의 인벤토리 화면이 입력을 받지 않게 한다.
 	bIsModal = true;
+	SetIsFocusable(true);
 }
 
 void UPDQuantityDialogWidget::NativeOnInitialized()
@@ -63,6 +64,13 @@ void UPDQuantityDialogWidget::Setup(
 	OnConfirmed = MoveTemp(InOnConfirmed);
 	OnCancelled = MoveTemp(InOnCancelled);
 	bIsClosing = false;
+	SaleUnitPrice = 0;
+	SaleItemName = Body;
+	if (Button_Confirm)
+	{
+		Button_Confirm->SetButtonText(NSLOCTEXT("PADO.Inventory", "QuantityConfirm", "확인"));
+		Button_Confirm->SetIsEnabled(true);
+	}
 
 	if (Text_Title)
 	{
@@ -75,6 +83,26 @@ void UPDQuantityDialogWidget::Setup(
 	WriteQuantity(DefaultQuantity);
 }
 
+void UPDQuantityDialogWidget::SetSaleUnitPrice(const int64 UnitPrice)
+{
+	SaleUnitPrice = FMath::Max<int64>(UnitPrice, 0);
+	RefreshSalePrice();
+}
+
+void UPDQuantityDialogWidget::RefreshSalePrice()
+{
+	if (SaleUnitPrice <= 0) return;
+	const int32 Quantity = ReadQuantity();
+	const FText Total = Quantity == INDEX_NONE ? FText::FromString(TEXT("—")) : FText::AsNumber(SaleUnitPrice * Quantity);
+	if (Text_Body) Text_Body->SetText(FText::Format(NSLOCTEXT("PADO.Inventory", "SalePriceSummary", "{0}\n개당 ◇ {1} · 보유 {2}개\n판매 금액  ◇ {3}"),
+		SaleItemName, FText::AsNumber(SaleUnitPrice), FText::AsNumber(MaxQuantity), Total));
+	if (Button_Confirm)
+	{
+		Button_Confirm->SetButtonText(FText::Format(NSLOCTEXT("PADO.Inventory", "SaleConfirm", "판매  +◇ {0}"), Total));
+		Button_Confirm->SetIsEnabled(Quantity != INDEX_NONE);
+	}
+}
+
 void UPDQuantityDialogWidget::Cancel()
 {
 	Close(false);
@@ -84,6 +112,17 @@ bool UPDQuantityDialogWidget::NativeOnHandleBackAction()
 {
 	Close(false);
 	return true;
+}
+
+FReply UPDQuantityDialogWidget::NativeOnPreviewKeyDown(const FGeometry& Geometry, const FKeyEvent& Event)
+{
+	// Editable text consumes Escape to revert edits unless the owning modal handles it first.
+	if (Event.GetKey() == EKeys::Escape)
+	{
+		if (!Event.IsRepeat()) Close(false);
+		return FReply::Handled();
+	}
+	return Super::NativeOnPreviewKeyDown(Geometry, Event);
 }
 
 UWidget* UPDQuantityDialogWidget::NativeGetDesiredFocusTarget() const
@@ -113,6 +152,7 @@ void UPDQuantityDialogWidget::WriteQuantity(const int32 Quantity)
 	{
 		Input_Quantity->SetText(FText::AsNumber(FMath::Clamp(Quantity, MinQuantity, MaxQuantity), &FNumberFormattingOptions::DefaultNoGrouping()));
 	}
+	RefreshSalePrice();
 }
 
 void UPDQuantityDialogWidget::HandleTextChanged(const FText& Text)
@@ -138,6 +178,7 @@ void UPDQuantityDialogWidget::HandleTextChanged(const FText& Text)
 		TGuardValue<bool> Guard(bIsFilteringText, true);
 		Input_Quantity->SetText(FText::FromString(Digits));
 	}
+	RefreshSalePrice();
 }
 
 void UPDQuantityDialogWidget::HandleTextCommitted(const FText& Text, const ETextCommit::Type CommitMethod)

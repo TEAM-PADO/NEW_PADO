@@ -78,6 +78,7 @@ EPDMapPingResult APDMapPingState::SetPing(APlayerState* PingOwner, const FVector
 	}
 	// A new ping replaces the owner's previous one.
 	Ping->Location = Location;
+	Ping->Revision = ++PingRevision;
 	Ping->RaidId = GetWorld()->GetGameState<APDRaidGameState>()->GetRaidId();
 	OnPingsChanged.Broadcast();
 	return Result;

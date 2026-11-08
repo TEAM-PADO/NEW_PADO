@@ -1,0 +1,61 @@
+{
+  "reference": "User supplied ARC Raiders crafting footage; no 3D exhibition or resource tracking",
+  "canvas": [
+    1920,
+    1080
+  ],
+  "palette": {
+    "background": "#0b0f14",
+    "surface": "#17212b",
+    "text": "#e1e3df",
+    "muted": "#9ba8af",
+    "selected": "#20313d",
+    "selected_outline": "#91b7c7",
+    "selected_ink": "#e1e3df",
+    "action": "#8bb8c9",
+    "shortage": "#d38b6b"
+  },
+  "layout": {
+    "recipe_card": [
+      184,
+      112
+    ],
+    "gap": 12,
+    "detail_width": 368,
+    "detail_padding": 24,
+    "hero_height": 144,
+    "material_row_height": 48,
+    "primary_height": 52,
+    "columns": {
+      "1920x1080": 4,
+      "1280x960": 2,
+      "2560x1080": 6
+    },
+    "recipe_names": "Selected item title is shown in the inspector, not repeated under every recipe."
+  },
+  "type": {
+    "screen_title": 24,
+    "item_title": 26,
+    "body": 16,
+    "count": 14,
+    "meta": 13
+  },
+  "editable_in": [
+    "WBP_NPCCraftView_Station",
+    "WBP_NPCCraftRecipe_Station",
+    "WBP_NPCCraftMaterial_Station",
+    "BP_CraftRecipeStyle",
+    "/Game/PADO/UI/Station/Controls/BP_StationActionStyle",
+    "/Game/PADO/UI/Station/Controls/BP_StationSecondaryStyle",
+    "WBP_CraftButton",
+    "WBP_NPCShell_Station: CraftGuide_*, CraftBackdropLayer, CraftFrameStyle"
+  ],
+  "notes": [
+    "Item images come from the production item definitions.",
+    "Selected, hover, locked, disabled and material shortage are distinct states.",
+    "Craft controls remain docked while the detail and recipe contents scroll independently.",
+    "Fonts, padding, textures, state colors and dimensions are edited in WBP/style assets."
+  ],
+  "recipe_count": 22,
+  "font": "Pretendard Regular / Medium / SemiBold"
+}

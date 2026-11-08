@@ -20,6 +20,7 @@ void UPDItemActionMenuWidget::NativeOnInitialized()
 	Button_Equip->OnClicked.AddDynamic(this, &ThisClass::HandleEquipClicked);
 	Button_Split->OnClicked.AddDynamic(this, &ThisClass::HandleSplitClicked);
 	Button_Drop->OnClicked.AddDynamic(this, &ThisClass::HandleDropClicked);
+	if (Button_Sell) Button_Sell->OnClicked.AddDynamic(this, &ThisClass::HandleSellClicked);
 
 	PDInventoryUI::SetButtonLabel(Button_Hold, PDInventoryUI::GetText(TEXT("Action.Hold")));
 	PDInventoryUI::SetButtonLabel(Button_Split, PDInventoryUI::GetText(TEXT("Action.Split")));
@@ -90,6 +91,7 @@ void UPDItemActionMenuWidget::Configure(
 		PDInventoryUI::SetButtonLabel(QuickslotNumberButtons[Quickslot], PDInventoryUI::GetQuickslotKeyText(Quickslot, this));
 	}
 
+	RefreshSaleAction();
 	PositionMenu(MenuPosition);
 }
 
@@ -111,7 +113,37 @@ void UPDItemActionMenuWidget::ConfigureForStash(
 	ApplyActions(PDItemPresentation::MakeActions(this, Item, false, false, true));
 	if (Panel_QuickslotNumbers) Panel_QuickslotNumbers->SetVisibility(ESlateVisibility::Collapsed);
 
+	RefreshSaleAction();
 	PositionMenu(MenuPosition);
+}
+
+void UPDItemActionMenuWidget::RefreshSaleAction()
+{
+	if (!Button_Sell) return;
+	const auto* OwnerScreen = Screen.Get();
+	const int64 Price = !bEquipment && OwnerScreen ? OwnerScreen->GetInventorySaleUnitPrice(Item) : 0;
+	Button_Sell->SetVisibility(Price > 0 ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+	PDInventoryUI::SetButtonLabel(Button_Sell, FText::Format(NSLOCTEXT("PADO.Inventory", "SellMenu", "판매 (+{0})    S"),
+		FText::AsNumber(Price * static_cast<int64>(FMath::Max(Item.Quantity, 1)))));
+}
+
+void UPDItemActionMenuWidget::RequestSale()
+{
+	if (!Button_Sell || !Button_Sell->IsVisible()) return;
+	HandleSellClicked();
+}
+
+void UPDItemActionMenuWidget::HandleSellClicked()
+{
+	if (auto* OwnerScreen = Screen.Get(); OwnerScreen && !bEquipment)
+	{
+		// Dismissal changes focus only; copy the item before presenting the modal.
+		const auto SaleItem = Item;
+		const int32 SaleSlot = SlotIndex;
+		const bool bSaleStash = bStash;
+		OnDismissed.Broadcast();
+		OwnerScreen->RequestInventorySale(SaleItem, SaleSlot, bSaleStash);
+	}
 }
 
 void UPDItemActionMenuWidget::ApplyActions(const FPDItemActionData& Data)

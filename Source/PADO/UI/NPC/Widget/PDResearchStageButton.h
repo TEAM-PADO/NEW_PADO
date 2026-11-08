@@ -29,6 +29,7 @@ class PADO_API UPDResearchStageButton : public UCommonButtonBase
 	GENERATED_BODY()
 public:
 	void SetStageState(bool bCompleted, bool bInSelected, bool bNext);
+	void SetTrackProgress(int32 Completed, int32 Maximum);
 protected:
 	virtual void NativePreConstruct() override;
 	virtual void NativeOnHovered() override;

@@ -16,6 +16,7 @@
 #include "UI/Inventory/PDItemTooltipWidget.h"
 #include "UI/Inventory/PDInventoryItemWidget.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
+#include "UI/Inventory/PDItemPresentationData.h"
 
 UPDTradeItemButton::UPDTradeItemButton(const FObjectInitializer& ObjectInitializer) : Super(ObjectInitializer)
 {
@@ -82,6 +83,15 @@ void UPDTradeItemButton::SetMinimalOffer(bool bMinimal)
 void UPDTradeItemButton::RefreshEntry()
 {
 	if (!ItemName || !ItemPrice || !ItemImage || !SelectionLine) return;
+	if (auto* SelectedFill = GetWidgetFromName(TEXT("CatalogSelectedFill")))
+		SelectedFill->SetVisibility(GetSelected() ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	if (GetWidgetFromName(TEXT("FX_Interaction"))) CatalogAccent.SetTarget(*this, GetSelected() || IsHovered(), false);
+	if (auto* Lock = GetWidgetFromName(TEXT("LockBadge")))
+		Lock->SetVisibility(Entry.bLocked ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	if (const auto* Ink = Cast<UCommonTextBlock>(GetWidgetFromName(Entry.bAffordable ? TEXT("PriceNormalStyle") : TEXT("PriceInsufficientStyle"))))
+		ItemPrice->SetColorAndOpacity(Ink->GetColorAndOpacity());
+	ItemImage->SetRenderOpacity(Entry.bLocked ? .42f : 1.f);
+	if (ItemVisual) ItemVisual->SetRenderOpacity(Entry.bLocked ? .42f : 1.f);
 	UTexture2D* Texture = bEmptySlot ? nullptr : Entry.Icon.LoadSynchronous();
 	IconSize->SetVisibility(Texture || bMinimalOffer ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	ItemPrice->SetVisibility(bEmptySlot ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
@@ -105,6 +115,15 @@ void UPDTradeItemButton::RefreshEntry()
 		ItemImage->SetVisibility(ESlateVisibility::HitTestInvisible);
 	}
 	else ItemImage->SetVisibility(ESlateVisibility::Hidden);
+	if (auto* Category = Cast<UImage>(GetWidgetFromName(TEXT("CatalogCategoryIcon"))))
+	{
+		FPDItemInstance Instance = Entry.Item;
+		if (!Instance.ItemId.IsValid()) Instance.ItemId = FGameplayTag::RequestGameplayTag(Entry.ItemId, false);
+		const auto* Definition = PDInventoryUI::FindDefinition(this, Instance);
+		auto* CategoryTexture = bEmptySlot ? nullptr : PDItemPresentation::ResolveCategoryIcon(this, Definition);
+		if (CategoryTexture) Category->SetBrushFromTexture(CategoryTexture);
+		Category->SetVisibility(CategoryTexture ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	}
 	SelectionLine->SetVisibility(GetSelected() ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Hidden);
 	if (ItemVisual)
 	{
@@ -137,10 +156,18 @@ void UPDTradeItemButton::NativeOnMouseEnter(const FGeometry& Geometry, const FPo
 {
 	Super::NativeOnMouseEnter(Geometry, Event);
 	if (ItemVisual) ItemVisual->SetPreviewHovered(true);
+	if (GetWidgetFromName(TEXT("FX_Interaction"))) CatalogAccent.SetTarget(*this, true, true);
 }
 
 void UPDTradeItemButton::NativeOnMouseLeave(const FPointerEvent& Event)
 {
 	Super::NativeOnMouseLeave(Event);
 	if (ItemVisual) ItemVisual->SetPreviewHovered(false);
+	if (GetWidgetFromName(TEXT("FX_Interaction"))) CatalogAccent.SetTarget(*this, GetSelected(), false);
+}
+
+void UPDTradeItemButton::NativeDestruct()
+{
+	CatalogAccent.Reset(*this);
+	Super::NativeDestruct();
 }

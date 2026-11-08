@@ -4,26 +4,16 @@
 #include "CoreMinimal.h"
 #include "Fonts/SlateFontInfo.h"
 #include "UI/PDActivatableWidget.h"
+#include "UI/Map/PDMapQuestPage.h"
+#include "UI/Map/PDMapViewport.h"
 #include "PDMapScreenWidget.generated.h"
 
-class UPDMapData;
-class UTexture2D;
-class UPDServiceComponent;
-class UDataTable;
 class UWidgetSwitcher;
 class UScrollBox;
 class UVerticalBox;
 class UBorder;
 class UCommonTextBlock;
-class UPDButtonBase;
 class UButton;
-struct FPDServiceRuntimeState;
-
-struct FPDMapQuestEntry
-{
-	FText Title;
-	TArray<FText> Objectives;
-};
 
 /**
  * 레이드 지도 화면입니다(UI 문서 §11·12). 내 위치·방향과 파티 핑(찍은 사람 색·이니셜)을 실제 좌표에 맞춰 그립니다.
@@ -47,6 +37,11 @@ public:
 	UPROPERTY(EditDefaultsOnly,Category="PADO|Map|Rendering") FSlateFontInfo PingFont;
 	UPROPERTY(EditDefaultsOnly,Category="PADO|Map|Rendering") FLinearColor MarkerShadow=FLinearColor(0,0,0,.85f);
 	UPROPERTY(EditDefaultsOnly,Category="PADO|Map|Rendering",meta=(ClampMin="1")) float QuestScrollStep=48.f;
+	/** Marker artwork, tint and dimensions are authored in the map WBP/materials. */
+	UPROPERTY(EditDefaultsOnly,Category="PADO|Map|Markers") FSlateBrush ExtractionMarkerBrush;
+	UPROPERTY(EditDefaultsOnly,Category="PADO|Map|Markers") FVector2D ExtractionLabelOffset = FVector2D::ZeroVector;
+	UPROPERTY(EditDefaultsOnly,Category="PADO|Map|Markers") FSlateBrush PlayerMarkerBrush;
+	UPROPERTY(EditDefaultsOnly,Category="PADO|Map|Markers") FSlateBrush PlayerCenterBrush;
 
 	/** 위젯 위치 ↔ 지도 이미지 픽셀입니다. */
 	FVector2D LocalToImage(const FVector2D& Local) const;
@@ -56,12 +51,14 @@ public:
 	/** Local 아래의 지도 위치를 그대로 두고 확대·축소합니다. */
 	void ZoomAt(const FVector2D& Local, float Steps);
 	void PanBy(const FVector2D& LocalDelta);
-	float GetZoom() const { return Zoom; }
-	const UPDMapData* GetMap() const { return Map; }
+	float GetZoom() const { return Viewport->GetZoom(); }
+	const UPDMapData* GetMap() const { return Viewport->GetMap(); }
 
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual void NativeConstruct() override;
+	virtual void NativeDestruct() override;
+	virtual void NativeOnActivated() override;
 	virtual void NativeOnDeactivated() override;
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
 	virtual int32 NativePaint(const FPaintArgs& Args, const FGeometry& AllottedGeometry, const FSlateRect& MyCullingRect,
@@ -80,9 +77,8 @@ private:
 	friend class FPDMapPingServerTest;
 	friend class FPDMapQuestTabsTest;
 	friend class FPDDesignDViewsTest;
-	void UpdateMapGeometry(const FGeometry& Geometry) const;
-	bool IsInsideMapArea(const FVector2D& Local) const;
-	void RefreshQuestView();
+	friend class UPDMapViewport;
+	friend class UPDMapQuestPage;
 	UPROPERTY(meta=(BindWidget)) TObjectPtr<UWidgetSwitcher> BodySwitcher;
 	UPROPERTY(meta=(BindWidget)) TObjectPtr<UWidget> MapViewport;
 	UPROPERTY(meta=(BindWidget)) TObjectPtr<UCommonTextBlock> Text_NoMap;
@@ -100,33 +96,7 @@ private:
 	UPROPERTY(meta=(BindWidget)) TObjectPtr<UCommonTextBlock> ObjectiveTemplate;
 	bool bControlsBound=false;
 	void SelectTab(bool bQuests);
-	void RefreshQuests();
-	static TArray<FPDMapQuestEntry> BuildQuestEntries(const FPDServiceRuntimeState& State, const UDataTable* Table);
 	bool bQuestTab = false;
-	bool bQuestsAvailable = false;
-	int64 QuestRevision = INDEX_NONE;
-	TWeakObjectPtr<UPDServiceComponent> QuestService;
-	TArray<FPDMapQuestEntry> QuestEntries;
-
-	/** Image pixels → local units at the current zoom. Zoom 1 fits the whole image with a margin. */
-	float GetScale() const;
-	void ClampView();
-	void SetMap(const UPDMapData* InMap);
-	/** Ground height under a map position, so the ping keeps a real world location. */
-	float FindGroundZ(const FVector2D& World, float FallbackZ) const;
-
-	UPROPERTY(Transient)
-	TObjectPtr<const UPDMapData> Map;
-	UPROPERTY(Transient)
-	TObjectPtr<UTexture2D> Image;
-	FSlateBrush ImageBrush;
-	float Zoom = 1.f;
-	/** Image pixel shown at the centre of the widget. */
-	FVector2D ViewCenter = FVector2D::ZeroVector;
-	/** Last known widget size; mouse handlers and tests use it before the next paint. */
-	mutable FVector2D ViewSize = FVector2D(1600.f, 900.f);
-	mutable FVector2D ViewOrigin = FVector2D::ZeroVector;
-	bool bDragging = false;
-	int32 DragUserIndex = INDEX_NONE;
-	FVector2D LastDragPosition = FVector2D::ZeroVector;
+	UPROPERTY(Transient) TObjectPtr<UPDMapViewport> Viewport;
+	UPROPERTY(Transient) TObjectPtr<UPDMapQuestPage> QuestPage;
 };

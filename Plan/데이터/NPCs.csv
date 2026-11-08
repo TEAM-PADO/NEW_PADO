@@ -1,4 +1,4 @@
 ﻿Name,Role,DisplayName,Services,Quests,Notes
-NPC_Blacksmith,Blacksmith,강 반장,Craft,Quest_FirstAmmo;Quest_Shotgun;Quest_Rifle;Quest_Sniper,재료로 제작. 레시피 21개
-NPC_Supplier,Supplier,마루,Buy;Sell,Quest_ArmorT2;Quest_BackpackT2;Quest_ArmorT3;Quest_BackpackT3,"해금 품목·회복품 판매, 전리품 매입"
-NPC_CoreSpecialist,CoreSpecialist,윤 박사,CoreCraft;Research,Quest_FirstCore;Quest_Boss_CityHall,"코어 제작, 연구 성장"
+NPC_Blacksmith,Blacksmith,강 반장,Craft,Quest_FirstAmmo;Quest_Shotgun;Quest_Rifle;Quest_Sniper;Quest_StunGrenade;Quest_ActiveFacilities,화기·탄약·충격 수류탄 제작과 설비 조사 의뢰
+NPC_Supplier,Supplier,마루,Buy;Sell,Quest_ArmorT2;Quest_BackpackT2;Quest_SupplyRoute;Quest_BackpackT3;Quest_ArmorT3,"물품 구매·판매, 방어구·가방과 거주구역 보급선 의뢰"
+NPC_CoreSpecialist,CoreSpecialist,윤 박사,CoreCraft;Research,Quest_FirstReturn;Quest_FirstCore;Quest_CoreCity;Quest_Hunter;Quest_CarcassExploration;Quest_Transformation;Quest_BigOne,"코어 응용 연구, 귀환·차원 조사·지역 대표 보스 의뢰"

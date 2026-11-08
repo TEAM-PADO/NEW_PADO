@@ -44,13 +44,6 @@ void UPDInventoryItemWidget::Setup(
 	// 끄는 모양에는 캔버스 슬롯이 없으므로 루트 크기가 유일한 크기 근거다.
 	SizeBox_Root->SetWidthOverride(InCellSize);
 	SizeBox_Root->SetHeightOverride(InCellSize);
-	if (SizeBox_Icon)
-	{
-		// Reserve the top name and bottom information rows inside the same square.
-		SizeBox_Icon->SetWidthOverride(FMath::Max(1.f, InCellSize - 16.f));
-		SizeBox_Icon->SetHeightOverride(FMath::Max(1.f, InCellSize - 54.f));
-	}
-
 	const UPDItemDefinition* Definition = PDInventoryUI::FindDefinition(this, Item);
 
 	CaptureAuthoredAppearance();

@@ -182,7 +182,16 @@ FPDItemTooltipData PDItemPresentation::MakeTooltip(const UObject* Context, const
 		{
 			const FText Line = FText::Format(PDInventoryUI::GetText(TEXT("Tooltip.Container")), FText::AsNumber(Container->SlotCapacity), FText::AsNumber(Container->AdditionalMaxWeight));
 			Stats = FText::Format(PDInventoryUI::GetText(TEXT("Tooltip.Line")), Stats, Line);
-			AppendEquipmentStat(Line);
+			TArray<FText> ContainerSummary;
+			if (Container->SlotCapacity > 0)
+				ContainerSummary.Add(FText::Format(NSLOCTEXT("PADO.Inventory", "AdditionalSlotsSummary", "추가 수납 {0}칸"), FText::AsNumber(Container->SlotCapacity)));
+			if (!FMath::IsNearlyZero(Container->AdditionalMaxWeight))
+			{
+				FNumberFormattingOptions SignedWeight;
+				SignedWeight.AlwaysSign = true;
+				ContainerSummary.Add(FText::Format(NSLOCTEXT("PADO.Inventory", "AdditionalWeightSummary", "최대 무게 {0}kg"), FText::AsNumber(Container->AdditionalMaxWeight, &SignedWeight)));
+			}
+			if (!ContainerSummary.IsEmpty()) AppendEquipmentStat(FText::Join(FText::FromString(TEXT(" · ")), ContainerSummary));
 		}
 		Data.Stats = Stats;
 	}

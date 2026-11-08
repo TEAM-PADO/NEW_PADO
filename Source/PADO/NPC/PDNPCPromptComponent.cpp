@@ -35,6 +35,12 @@ UPDNPCPromptComponent::UPDNPCPromptComponent()
 void UPDNPCPromptComponent::BeginPlay()
 {
 	Super::BeginPlay();
+	// Menu stations author their own screen hotspots and do not show proximity cards.
+	if (GetOwner() && GetOwner()->ActorHasTag(TEXT("PD.Station.MenuService")))
+	{
+		SetComponentTickEnabled(false);
+		return;
+	}
 	// 안내는 화면에만 쓰므로 화면이 없는 서버에서는 만들지 않는다.
 	if (GetNetMode() == NM_DedicatedServer || !GetOwner() || !GetOwner()->GetRootComponent())
 	{

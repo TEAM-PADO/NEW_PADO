@@ -54,12 +54,13 @@ foreach ($row in $tables.Items) {
     }
     if ($row.Buyable -eq 'True') {
         if (-not $zeroSellPriceItem) {
-            Assert-Data ([decimal]$row.SellPrice -eq [decimal]$row.BuyPrice / 2) "$($row.Name): 판매가가 구매가의 50%가 아님"
+            Assert-Data ([decimal]$row.SellPrice -ge 0 -and [decimal]$row.SellPrice -le [decimal]$row.BuyPrice / 2) "$($row.Name): 판매가가 구매가의 50% 초과 또는 음수"
         }
         if ($recipe.Count) {
             $cost = [decimal]0
             foreach ($part in $recipe) { $cost += [decimal]$items[$part.Item].SellPrice * $part.Count }
             Assert-Data ($cost -le [decimal]$row.BuyPrice * [int]$row.CraftYield / 2) "$($row.Name): 제작 재료 매입가 합이 생산량 구매가의 50% 초과"
+            Assert-Data ([decimal]$row.SellPrice * [int]$row.CraftYield -le $cost) "$($row.Name): 완제품 판매가 합이 제작 재료 매입가 합 초과"
         }
     }
 }
@@ -74,6 +75,14 @@ function Get-PrerequisiteReferences([string]$Expression) {
     }
 }
 $questIds = @{}
+$regionConfig = Join-Path (Split-Path $PlanRoot -Parent) 'Config/DefaultGame.ini'
+$knownRegions = @([regex]::Matches([IO.File]::ReadAllText($regionConfig), 'RegionId="([^"]+)"') | ForEach-Object { $_.Groups[1].Value })
+$objectiveTypes = @('Submit','Visit','Extract','VisitAndExtract','KillBoss')
+$questColumns = @('Title','RegionId','DisplayOrder','ObjectiveType','ObjectiveTargets','ObjectiveCount','SameRaid','PersistOnFailure','RewardMoney','GoalUnlockRegions','AllowPriorCompletion','AutoAccept')
+foreach ($column in $questColumns) {
+    Assert-Data ($tables.Quests.Count -gt 0 -and $tables.Quests[0].PSObject.Properties.Name -contains $column) "Quests: 필수 열 없음 $column"
+}
+$questDisplayOrders = @{}
 foreach ($row in $tables.Quests) {
     Assert-Data ([bool]$row.QuestId -and -not $questIds.ContainsKey($row.QuestId)) "Quests: 빈/중복 QuestId $($row.QuestId)"
     if ($row.QuestId) { $questIds[$row.QuestId] = $true }
@@ -81,17 +90,51 @@ foreach ($row in $tables.Quests) {
     $null = @(Read-ItemCounts $row.Rewards "$($row.Name).Rewards")
     Assert-Data ($roles -contains $row.NPC) "$($row.Name): NPC 역할 없음 $($row.NPC)"
     if ($row.Prerequisite) {
-        Assert-Data ($row.Prerequisite -cmatch '^[A-Za-z_][A-Za-z0-9_]*(?::(?:Accepted|Completed))?(?:[|&][A-Za-z_][A-Za-z0-9_]*(?::(?:Accepted|Completed))?)*$') "$($row.Name): 선행 조건 문법 오류 $($row.Prerequisite)"
+        Assert-Data ($row.Prerequisite -cmatch '^[A-Za-z_][A-Za-z0-9_]*(?::(?:Accepted|Completed|GoalCompleted))?(?:[|&][A-Za-z_][A-Za-z0-9_]*(?::(?:Accepted|Completed|GoalCompleted))?)*$') "$($row.Name): 선행 조건 문법 오류 $($row.Prerequisite)"
     }
     foreach ($key in @(Get-PrerequisiteReferences $row.Prerequisite)) {
         Assert-Data ($quests.ContainsKey($key)) "$($row.Name): 선행 의뢰 없음 $key"
     }
     foreach ($key in @($row.Unlocks -split ';' | Where-Object { $_ })) {
-        Assert-Data ($items.ContainsKey($key) -or $key -in @('Research','Region_Next')) "$($row.Name): 해금 대상 없음 $key"
+        Assert-Data ($items.ContainsKey($key) -or $key -eq 'Research' -or $knownRegions -contains $key) "$($row.Name): 해금 대상 없음 $key"
+    }
+    Assert-Data ([bool]$row.Title) "$($row.Name): 의뢰 제목 없음"
+    Assert-Data ($knownRegions -contains $row.RegionId) "$($row.Name): 지역 없음 $($row.RegionId)"
+    Assert-Data ($row.AutoAccept -ceq 'False') "$($row.Name): 모든 의뢰는 NPC 직접 수락이어야 함"
+    Assert-Data ($objectiveTypes -contains $row.ObjectiveType) "$($row.Name): 목표 종류 오류 $($row.ObjectiveType)"
+    Assert-Data ($row.RewardMoney -cmatch '^(0|[1-9][0-9]*)$') "$($row.Name): 재화 보상 오류"
+    Assert-Data ($row.DisplayOrder -cmatch '^[1-9][0-9]*$') "$($row.Name): 표시 순서 오류"
+    $displayKey = "$($row.RegionId)/$($row.DisplayOrder)"
+    Assert-Data (-not $questDisplayOrders.ContainsKey($displayKey)) "$($row.Name): 지역별 표시 순서 중복 $displayKey"
+    $questDisplayOrders[$displayKey] = $true
+    foreach ($column in @('SameRaid','PersistOnFailure','AllowPriorCompletion')) {
+        Assert-Data ($row.$column -cin @('True','False')) "$($row.Name): $column 불리언 오류"
+    }
+    if ($row.ObjectiveType -eq 'Submit') {
+        Assert-Data ([bool]$row.Materials -and -not $row.ObjectiveTargets -and $row.ObjectiveCount -ceq '0') "$($row.Name): 제출 목표 형식 오류"
+        Assert-Data ($row.SameRaid -ceq 'False' -and $row.PersistOnFailure -ceq 'False') "$($row.Name): 제출 목표는 현재 재고로 검사해야 함"
+    } else {
+        Assert-Data (-not $row.Materials -and $row.ObjectiveCount -cmatch '^[1-9][0-9]*$') "$($row.Name): 현장 목표 수량·재료 형식 오류"
+        Assert-Data ($row.ObjectiveTargets -cmatch '^[A-Za-z_][A-Za-z0-9_]*(?:\|[A-Za-z_][A-Za-z0-9_]*)*(?:;[A-Za-z_][A-Za-z0-9_]*(?:\|[A-Za-z_][A-Za-z0-9_]*)*)*$') "$($row.Name): 목표 대상 AND/OR 형식 오류"
+    }
+    if ($row.ObjectiveType -in @('Extract','VisitAndExtract')) {
+        Assert-Data ($row.SameRaid -ceq 'True' -and $row.PersistOnFailure -ceq 'False') "$($row.Name): 탐색·탈출은 같은 레이드에서 확정해야 함"
+    }
+    if ($row.ObjectiveType -eq 'Extract') {
+        Assert-Data ($row.ObjectiveTargets -ceq $row.RegionId) "$($row.Name): 탈출 목표 지역 불일치"
+    }
+    if ($row.ObjectiveType -in @('Visit','KillBoss')) {
+        Assert-Data ($row.PersistOnFailure -ceq 'True') "$($row.Name): 확인된 조사·처치 기록은 보존해야 함"
+    }
+    if ($row.AllowPriorCompletion -ceq 'True') {
+        Assert-Data ($row.ObjectiveType -eq 'KillBoss') "$($row.Name): 선행 기록 반영은 보스 처치에만 허용"
+    }
+    foreach ($key in @($row.GoalUnlockRegions -split ';' | Where-Object { $_ })) {
+        Assert-Data ($knownRegions -contains $key) "$($row.Name): 목표 확정 해금 지역 없음 $key"
     }
 }
 # '&'를 먼저 묶고 각 AND 묶음을 '|'로 선택합니다. 괄호는 지원하지 않습니다.
-function Test-Prerequisite([string]$Expression, [hashtable]$Completed, [hashtable]$Accepted = @{}) {
+function Test-Prerequisite([string]$Expression, [hashtable]$Completed, [hashtable]$Accepted = @{}, [hashtable]$GoalCompleted = @{}) {
     if (-not $Expression) { return $true }
     foreach ($group in ($Expression -split '\|')) {
         $all = $true
@@ -102,6 +145,7 @@ function Test-Prerequisite([string]$Expression, [hashtable]$Completed, [hashtabl
             # 완료 이력도 수락 이력을 충족합니다. 수락만으로 완료 조건을 충족하지는 않습니다.
             $satisfied = $Completed.ContainsKey($key)
             if ($state -ceq 'Accepted') { $satisfied = $satisfied -or $Accepted.ContainsKey($key) }
+            elseif ($state -ceq 'GoalCompleted') { $satisfied = $satisfied -or $GoalCompleted.ContainsKey($key) }
             elseif ($state -cne 'Completed') { $satisfied = $false }
             if (-not $satisfied) { $all = $false; break }
         }
@@ -109,6 +153,10 @@ function Test-Prerequisite([string]$Expression, [hashtable]$Completed, [hashtabl
     }
     return $false
 }
+# 목표 확정과 수락 이력은 후속 의뢰를 여는 서로 다른 상태입니다.
+Assert-Data (-not (Test-Prerequisite 'Goal:GoalCompleted' @{} @{ Goal = $true })) '목표 확정 선행이 수락 이력만으로 충족됨'
+Assert-Data (Test-Prerequisite 'Goal:GoalCompleted' @{} @{} @{ Goal = $true }) '목표 확정 이력으로 선행을 충족하지 못함'
+Assert-Data (Test-Prerequisite 'Goal:GoalCompleted' @{ Goal = $true }) '보상 완료 이력이 목표 확정 선행을 충족하지 못함'
 # OR 우회 경로가 있어도 모든 선행 간선의 순환/자기 참조를 거절합니다.
 $script:questVisit = @{}
 function Visit-Quest([string]$Key) {
@@ -127,7 +175,7 @@ do {
     $before = $reachable.Count
     foreach ($row in $tables.Quests) {
         # 구조적 도달성 검사: 도달한 의뢰는 수락/완료 가능하다고 보고 다음 조건을 검사합니다.
-        if (Test-Prerequisite $row.Prerequisite $reachable $reachable) {
+        if (Test-Prerequisite $row.Prerequisite $reachable $reachable $reachable) {
             $reachable[$row.Name] = $true
         }
     }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "UI/Common/PDUIAccentMotion.h"
 #include "UI/Common/PDButtonBase.h"
 #include "UI/Inventory/PDInventoryPresentation.h"
 #include "UI/NPC/Struct/PDTradeItem.h"
@@ -30,6 +31,7 @@ public:
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual void NativePreConstruct() override;
+	virtual void NativeDestruct() override;
 	virtual void NativeOnSelected(bool bBroadcast) override;
 	virtual void NativeOnDeselected(bool bBroadcast) override;
 	virtual void NativeOnMouseEnter(const FGeometry& Geometry, const FPointerEvent& Event) override;
@@ -42,6 +44,7 @@ private:
 	bool bSale = false;
 	bool bPriceKnown = true;
 	bool bMinimalOffer = false;
+	FPDUIAccentMotion CatalogAccent;
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UImage> ItemImage;
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UCommonTextBlock> ItemName;
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UCommonTextBlock> ItemFallbackName;
