@@ -7,6 +7,7 @@
 class APDWorldItemActor;
 class UPDHeldItemComponent;
 class UPDWeaponMagazineComponent;
+class UPDAIWeaponControlComponent;
 
 /** 한 번의 준비 뒤 방아쇠를 당기는 사격 묶음의 종류다. */
 enum class EPDAIVolleyPhase : uint8
@@ -60,8 +61,7 @@ protected:
 	void StopWatchingReload();
 	UPDWeaponMagazineComponent* GetHeldMagazine() const;
 
-	UFUNCTION()
-	void HandleReloadStateChanged(bool bIsReloading, float ReloadEndServerTime);
+	void HandleReloadFinished(UPDWeaponMagazineComponent* Magazine);
 
 	UFUNCTION()
 	void HandleHeldItemChanged(APDWorldItemActor* NewHeldItem);
@@ -131,8 +131,8 @@ protected:
 	FDelegateHandle CoverReloadHandle;
 	bool bCoverReloadRequested = false;
 
-	/** 완료를 기다리는 재장전의 탄창이다. 기다리는 동안만 상태 변경을 구독한다. */
-	TWeakObjectPtr<UPDWeaponMagazineComponent> WatchedMagazine;
+	TWeakObjectPtr<UPDAIWeaponControlComponent> WeaponControlComponent;
+	FDelegateHandle ReloadFinishedHandle;
 
 	/** 마지막으로 남긴 대기 원인(재장전 실패·무기 없음)이다. 같은 원인이 이어지면 다시 로그를 남기지 않는다. */
 	FString LastWaitReason;
