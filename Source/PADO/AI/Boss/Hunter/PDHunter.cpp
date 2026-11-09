@@ -1,0 +1,32 @@
+#include "PDHunter.h"
+
+#include "PDHunterAIController.h"
+#include "PADO/AI/Boss/PDBossArena.h"
+
+APDHunter::APDHunter(const FObjectInitializer& ObjectInitializer)
+	: Super(ObjectInitializer)
+{
+	AIControllerClass = APDHunterAIController::StaticClass();
+	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
+	MaxHealthByStartingPlayerCount = {1600.0f, 2720.0f, 3840.0f, 4960.0f};
+	// 받은 피해는 같은 레이드의 추격·귀환·대기·재교전까지 누적한다.
+	bRestoreHealthOnReturn = false;
+}
+
+void APDHunter::BeginPlay()
+{
+	Super::BeginPlay();
+	// 캡슐 중심이 아닌 발 위치를 저장한다. 귀환 이동과 도착 판정이 NavMesh 높이를 기준으로 한다.
+	HomeLocation = GetNavAgentLocation();
+	HomeRotation = FRotator(0.0f, GetActorRotation().Yaw, 0.0f);
+	if (HasAuthority() && !IsValid(Park))
+	{
+		UE_LOG(LogTemp, Warning, TEXT("%s: Hunter Park is not assigned. Sight engagement is disabled until Park is set; only player damage starts combat."), *GetName());
+	}
+}
+
+bool APDHunter::IsInsidePark(const FVector& Location) const
+{
+	// 공원 참조를 빠뜨린 배치가 맵 어디서든 교전을 시작하지 않도록 공원 밖으로 본다.
+	return IsValid(Park) && Park->ContainsLocation2D(Location);
+}

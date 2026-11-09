@@ -1,0 +1,424 @@
+#include "PDHunterAIController.h"
+
+#include "PDHunter.h"
+#include "PADO/AI/Components/PDAITargetSensingComponent.h"
+#include "PADO/AbilitySystem/Attribute/PDHealthAttributeSet.h"
+#include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
+#include "PADO/Character/PDCharacterBase.h"
+#include "PADO/Character/PDHealthComponent.h"
+#include "GameFramework/PlayerState.h"
+#include "Navigation/PathFollowingComponent.h"
+#include "Components/StateTreeAIComponent.h"
+#include "StateTree.h"
+#include "UObject/UObjectGlobals.h"
+#include "Perception/AIPerceptionComponent.h"
+#include "Perception/AISenseConfig_Sight.h"
+
+APDHunterAIController::APDHunterAIController()
+{
+	// AAIController::Tick이 Focus를 ControlRotation에 반영한다.
+	PrimaryActorTick.bCanEverTick = true;
+	Perception = CreateDefaultSubobject<UAIPerceptionComponent>(TEXT("AIPerception"));
+	SightConfig = CreateDefaultSubobject<UAISenseConfig_Sight>(TEXT("Sight"));
+	SightConfig->PeripheralVisionAngleDegrees = 75.0f;
+	SightConfig->SetMaxAge(1.0f);
+	SightConfig->DetectionByAffiliation.bDetectEnemies = true;
+	SightConfig->DetectionByAffiliation.bDetectFriendlies = true;
+	SightConfig->DetectionByAffiliation.bDetectNeutrals = true;
+	Perception->ConfigureSense(*SightConfig);
+	Perception->SetDominantSense(SightConfig->GetSenseImplementation());
+	TargetSensing = CreateDefaultSubobject<UPDAITargetSensingComponent>(TEXT("TargetSensing"));
+	StateTreeAI = CreateDefaultSubobject<UStateTreeAIComponent>(TEXT("StateTreeAI"));
+	StateTreeAI->SetStartLogicAutomatically(false);
+}
+
+void APDHunterAIController::OnPossess(APawn* InPawn)
+{
+	Super::OnPossess(InPawn);
+	Hunter = Cast<APDHunter>(InPawn);
+	if (!HasAuthority() || !Hunter.IsValid()) return;
+
+	// 지각은 교전 중 시야 한계까지 받는다. 전투 전 발견은 UpdateDiscovery가 DetectionRange로 따로 제한한다.
+	SightConfig->SightRadius = FMath::Max3(DetectionRange, AttackRange, CombatSightRange);
+	SightConfig->LoseSightRadius = SightConfig->SightRadius + 500.0f;
+	Perception->ConfigureSense(*SightConfig);
+
+	Hunter->OnBossDied.AddUniqueDynamic(this, &ThisClass::HandleBossDied);
+	if (const UPDAbilitySystemComponent* ASC = Hunter->GetPDAbilitySystemComponent())
+	{
+		if (const UPDHealthAttributeSet* HealthSet = ASC->GetSet<UPDHealthAttributeSet>())
+		{
+			DamagedHandle = HealthSet->OnDamaged.AddUObject(this, &ThisClass::HandleDamaged);
+		}
+	}
+	Behavior = EPDHunterBehavior::Idle;
+	StateTreeAI->SetStateTree(LoadObject<UStateTree>(nullptr, TEXT("/Game/PADO/AI/StateTree/ST_Hunter.ST_Hunter")));
+	StateTreeAI->StartLogic();
+}
+
+void APDHunterAIController::OnUnPossess()
+{
+	StopBehavior();
+	Super::OnUnPossess();
+}
+
+void APDHunterAIController::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	StopBehavior();
+	Super::EndPlay(EndPlayReason);
+}
+
+bool APDHunterAIController::SetPriorityTarget(AActor* NewTarget)
+{
+	if (!HasAuthority() || !Hunter.IsValid() || Behavior == EPDHunterBehavior::Stopped || !IsEligibleTarget(NewTarget)) return false;
+	if (Behavior == EPDHunterBehavior::Idle || Behavior == EPDHunterBehavior::Return) return Engage(NewTarget);
+	LockTarget(NewTarget);
+	Behavior = EPDHunterBehavior::Chase;
+	return true;
+}
+
+// ---------------------------------------------------------------------------
+// 판단
+
+void APDHunterAIController::RefreshBehavior(const float DeltaSeconds)
+{
+	if (!Hunter.IsValid()) return;
+	TArray<AActor*> SeenActors;
+	TargetSensing->CollectVisibleTargets(*this, *Hunter, *Perception, CurrentTarget.Get(),
+		[this](AActor* Candidate) { return IsEligibleTarget(Candidate); }, SeenActors);
+	UpdateBehavior(SeenActors, DeltaSeconds);
+}
+
+void APDHunterAIController::UpdateBehavior(const TArray<AActor*>& VisibleActors, const float DeltaSeconds)
+{
+	if (!HasAuthority() || !Hunter.IsValid() || Behavior == EPDHunterBehavior::Stopped) return;
+	const EPDBossEncounterPhase Phase = Hunter->GetEncounterPhase();
+	if (Phase == EPDBossEncounterPhase::Dead || Phase == EPDBossEncounterPhase::RaidEnded || !Hunter->IsAlive())
+	{
+		StopBehavior();
+		return;
+	}
+	BehaviorTime += DeltaSeconds;
+
+	TArray<AActor*> EligibleVisible;
+	for (AActor* Actor : VisibleActors)
+	{
+		if (IsEligibleTarget(Actor)) EligibleVisible.AddUnique(Actor);
+	}
+	switch (Behavior)
+	{
+	case EPDHunterBehavior::Idle:
+		if (AActor* Found = UpdateDiscovery(EligibleVisible, DeltaSeconds, true)) Engage(Found);
+		break;
+	case EPDHunterBehavior::Return:
+		// 귀환 중 재발견은 공원 밖이어도 전투를 재개한다.
+		if (AActor* Found = UpdateDiscovery(EligibleVisible, DeltaSeconds, false)) Engage(Found);
+		else UpdateReturn();
+		break;
+	case EPDHunterBehavior::Chase:
+	case EPDHunterBehavior::Search:
+		SightSeconds.Reset();
+		UpdateCombat(EligibleVisible, DeltaSeconds);
+		break;
+	default:
+		break;
+	}
+}
+
+void APDHunterAIController::UpdateCombat(const TArray<AActor*>& EligibleVisible, const float DeltaSeconds)
+{
+	auto IsEligible = [this](AActor* Candidate) { return IsEligibleTarget(Candidate); };
+
+	// 기절·사망·탈출·접속 종료한 표적은 유지시간과 관계없이 즉시 다시 고른다.
+	if (CurrentTarget.IsValid() && !IsEligibleTarget(CurrentTarget.Get()))
+	{
+		ClearTarget();
+		if (AActor* Next = TargetSensing->SelectNearestTarget(*Hunter, EligibleVisible, IsEligible, false))
+		{
+			LockTarget(Next);
+		}
+		else if (Behavior == EPDHunterBehavior::Chase)
+		{
+			// 마지막으로 본 자리에서 남은 플레이어를 찾는다.
+			BeginSearch();
+			return;
+		}
+	}
+	// 유지시간이 끝나면 다음 판단에서 가장 가까운 유효 플레이어를 다시 고른다. 같은 사람이면 유지시간만 새로 센다.
+	// 이후 단계: 진행 중인 고정 사격이 있으면 끝난 뒤 다시 고른다.
+	if (!IsTargetLocked() && !EligibleVisible.IsEmpty())
+	{
+		LockTarget(TargetSensing->SelectNearestTarget(*Hunter, EligibleVisible, IsEligible, false));
+	}
+
+	AActor* Target = CurrentTarget.Get();
+	bTargetVisible = Target && EligibleVisible.Contains(Target);
+	if (bTargetVisible)
+	{
+		TargetSensing->RememberVisibleTarget(*Target);
+		Behavior = EPDHunterBehavior::Chase;
+		SearchElapsed = 0.0f;
+		ApproachTarget(*Target);
+		return;
+	}
+	if (Behavior == EPDHunterBehavior::Chase)
+	{
+		BeginSearch();
+		return;
+	}
+
+	// 마지막 목격 위치로 이동 중에는 유지 중인 표적을 계속 쫓는다.
+	// 이동이 실패·중단되면 더 다가가지 못한 자리에서 살피기로 넘어간다.
+	// 마지막 목격 위치는 표적 캡슐 중심이므로 보스도 캡슐 중심으로 비교한다.
+	const bool bArrived = bMoveEnded || IsSameFloorNear(Hunter->GetActorLocation(),
+		TargetSensing->GetLastSeenLocation(), SearchAcceptanceRadius);
+	if (!bArrived) return;
+	// 도착 후 주변을 살피는 동안 유효 플레이어를 발견하면 그 사람과 교전한다.
+	if (AActor* Found = TargetSensing->SelectNearestTarget(*Hunter, EligibleVisible, IsEligible, false))
+	{
+		LockTarget(Found);
+		Behavior = EPDHunterBehavior::Chase;
+		ApproachTarget(*Found);
+		return;
+	}
+	SearchElapsed += DeltaSeconds;
+	if (SearchElapsed >= SearchSeconds) BeginReturn();
+}
+
+void APDHunterAIController::UpdateReturn()
+{
+	// 귀환 완료는 실제 시작 위치까지의 거리로만 판정한다. 이동 성공 알림은 부분 경로 끝일 수 있다.
+	if (IsSameFloorNear(Hunter->GetNavAgentLocation(), Hunter->GetHomeLocation(), HomeAcceptanceRadius))
+	{
+		FinishReturn();
+		return;
+	}
+	if (!bMoveEnded) return;
+	// 이동이 끝났는데 시작 위치에서 멀면(실패·중단·부분 경로 끝) 잠시 뒤 다시 요청한다. 위치를 옮기지 않는다.
+	if (NextReturnMoveTime <= 0.0f)
+	{
+		NextReturnMoveTime = BehaviorTime + ReturnRetrySeconds;
+	}
+	else if (BehaviorTime >= NextReturnMoveTime)
+	{
+		NextReturnMoveTime = 0.0f;
+		MoveToGoal(Hunter->GetHomeLocation(), HomeAcceptanceRadius);
+	}
+}
+
+bool APDHunterAIController::IsSameFloorNear(const FVector& Location, const FVector& Goal, const float Radius) const
+{
+	// 수평 거리만 보면 위아래로 겹친 산책로·계단 위층에서 도착으로 판정한다. 높이 차는 캡슐 반 높이까지 허용한다.
+	return FVector::Dist2D(Location, Goal) <= Radius &&
+		FMath::Abs(Location.Z - Goal.Z) <= Hunter->GetSimpleCollisionHalfHeight();
+}
+
+bool APDHunterAIController::IsEligibleTarget(const AActor* Candidate) const
+{
+	const APDCharacterBase* Body = Cast<APDCharacterBase>(Candidate);
+	// 탈출 완료자는 관전으로 빙의가 풀리고, 접속 종료자는 몸이 사라지거나 컨트롤러를 잃는다.
+	if (!IsValid(Body) || Body == GetPawn() || !Body->IsPlayerControlled()) return false;
+	const UPDHealthComponent* Health = Body->GetHealthComponent();
+	return !Health || Health->IsAlive();
+}
+
+AActor* APDHunterAIController::UpdateDiscovery(const TArray<AActor*>& EligibleVisible, const float DeltaSeconds,
+	const bool bRequirePark)
+{
+	// 발견 거리·공원 조건을 만족하며 연속으로 본 시간만 센다. 조건을 한 번이라도 벗어나면 처음부터 다시 센다.
+	TArray<AActor*> InRange;
+	for (AActor* Actor : EligibleVisible)
+	{
+		if (FVector::Dist(Hunter->GetActorLocation(), Actor->GetActorLocation()) > DetectionRange) continue;
+		if (bRequirePark && !Hunter->IsInsidePark(Actor->GetActorLocation())) continue;
+		InRange.Add(Actor);
+	}
+	for (auto It = SightSeconds.CreateIterator(); It; ++It)
+	{
+		if (!InRange.Contains(It->Key.Get())) It.RemoveCurrent();
+	}
+	TArray<AActor*> Discovered;
+	for (AActor* Actor : InRange)
+	{
+		float& Seconds = SightSeconds.FindOrAdd(Actor);
+		Seconds += DeltaSeconds;
+		if (Seconds >= DetectionSeconds - KINDA_SMALL_NUMBER) Discovered.Add(Actor);
+	}
+	return TargetSensing->SelectNearestTarget(*Hunter, Discovered,
+		[this](AActor* Candidate) { return IsEligibleTarget(Candidate); }, false);
+}
+
+// ---------------------------------------------------------------------------
+// 행동
+
+bool APDHunterAIController::Engage(AActor* Target)
+{
+	// 레이드 초기화 전에는 공통 기반이 교전 전환을 거부하므로 대기에 머문다.
+	if (!Target || !Hunter->SetEncounterPhase(EPDBossEncounterPhase::Engaged)) return false;
+	NextReturnMoveTime = 0.0f;
+	LockTarget(Target);
+	Behavior = EPDHunterBehavior::Chase;
+	return true;
+}
+
+void APDHunterAIController::LockTarget(AActor* Target)
+{
+	if (!Target) return;
+	CurrentTarget = Target;
+	TargetLockEndTime = BehaviorTime + TargetLockSeconds;
+	SearchElapsed = 0.0f;
+	// 고른 순간의 위치를 기억한다. 피격으로 시작해 보이지 않으면 이 위치부터 수색한다.
+	TargetSensing->RememberVisibleTarget(*Target);
+}
+
+void APDHunterAIController::ApproachTarget(AActor& Target)
+{
+	SetFocus(&Target);
+	if (FVector::Dist(Hunter->GetActorLocation(), Target.GetActorLocation()) <= AttackRange)
+	{
+		// 사격 거리 안에서는 멈추고 표적을 주시한다. 수색 이동 중에 다시 발견한 경우도 멈춘다.
+		if (GetMoveStatus() != EPathFollowingStatus::Idle) StopMovement();
+		MoveGoalActor.Reset();
+		NextChaseMoveTime = 0.0f;
+		return;
+	}
+	// 같은 표적을 향한 이동이 진행 중이면 다시 요청하지 않는다. 경로는 공원 밖까지 이어진다.
+	if (MoveGoalActor.Get() == &Target)
+	{
+		if (!bMoveEnded) return;
+		// 경로가 없거나 이동이 중단됐거나 부분 경로 끝에서 멈췄는데 여전히 사거리 밖이면 잠시 기다린다.
+		// 완전한 경로로 도착한 뒤 표적이 다시 멀어진 경우만 바로 다시 쫓는다.
+		if (!bMoveReachedGoal)
+		{
+			if (NextChaseMoveTime <= 0.0f) NextChaseMoveTime = BehaviorTime + ChaseRetrySeconds;
+			if (BehaviorTime < NextChaseMoveTime) return;
+		}
+	}
+	NextChaseMoveTime = 0.0f;
+	MoveToGoal(Target.GetActorLocation(), AttackRange * 0.8f, &Target);
+}
+
+void APDHunterAIController::BeginSearch()
+{
+	Behavior = EPDHunterBehavior::Search;
+	bTargetVisible = false;
+	SearchElapsed = 0.0f;
+	ClearFocus(EAIFocusPriority::Gameplay);
+	TargetSensing->MarkTargetLost();
+	MoveToGoal(TargetSensing->GetLastSeenLocation(), SearchAcceptanceRadius);
+}
+
+void APDHunterAIController::BeginReturn()
+{
+	ClearTarget();
+	TargetSensing->ClearLastSeen();
+	Behavior = EPDHunterBehavior::Return;
+	NextReturnMoveTime = 0.0f;
+	Hunter->SetEncounterPhase(EPDBossEncounterPhase::Returning);
+	MoveToGoal(Hunter->GetHomeLocation(), HomeAcceptanceRadius);
+}
+
+void APDHunterAIController::FinishReturn()
+{
+	StopMovement();
+	MoveGoalActor.Reset();
+	Hunter->SetActorRotation(Hunter->GetHomeRotation());
+	SetControlRotation(Hunter->GetHomeRotation());
+	// 체력은 유지하고 이번 전투의 피해 참여만 정리한다. 이후 단계의 덫·속박·공격 정리도 이 경로를 쓴다.
+	Hunter->ResetEncounterAtHome();
+	SightSeconds.Reset();
+	Behavior = EPDHunterBehavior::Idle;
+}
+
+void APDHunterAIController::MoveToGoal(const FVector& Goal, const float AcceptanceRadius, AActor* GoalActor)
+{
+	MoveGoalActor = GoalActor;
+	// 새 요청이 이전 요청을 중단시키며 보내는 완료 알림이 새 요청의 상태를 덮지 않게 먼저 비운다.
+	ActiveMoveRequestID = FAIRequestID::InvalidRequest;
+	bMoveEnded = false;
+	bMoveReachedGoal = false;
+	const EPathFollowingRequestResult::Type Result = GoalActor
+		? MoveToActor(GoalActor, AcceptanceRadius)
+		: MoveToLocation(Goal, AcceptanceRadius, false);
+	if (Result == EPathFollowingRequestResult::RequestSuccessful)
+	{
+		ActiveMoveRequestID = GetCurrentMoveRequestID();
+		return;
+	}
+	// 경로를 만들 수 없거나 이미 도착했으면 요청 즉시 끝난 것으로 본다.
+	bMoveEnded = true;
+	bMoveReachedGoal = Result == EPathFollowingRequestResult::AlreadyAtGoal;
+}
+
+void APDHunterAIController::OnMoveCompleted(const FAIRequestID RequestID, const FPathFollowingResult& Result)
+{
+	Super::OnMoveCompleted(RequestID, Result);
+	// 새 요청으로 교체된 이전 이동의 종료는 무시한다.
+	if (!RequestID.IsEquivalent(ActiveMoveRequestID)) return;
+	// 현재 요청은 도착·실패·중단(경로 차단, 외부 정지 등) 모두 끝난 것으로 기록해 다음 판단이 기다리지 않게 한다.
+	ActiveMoveRequestID = FAIRequestID::InvalidRequest;
+	bMoveEnded = true;
+	// 경로 추종 컴포넌트가 완료 알림 직전에 최종 경로로 기록한 도착 여부다(성공이면서 부분 경로가 아님).
+	// 움직이는 표적을 따라 경로를 다시 계산했어도 끝난 시점의 경로를 기준으로 한다.
+	const UPathFollowingComponent* PathFollowing = GetPathFollowingComponent();
+	bMoveReachedGoal = Result.IsSuccess() && PathFollowing && PathFollowing->DidMoveReachGoal();
+}
+
+void APDHunterAIController::ClearTarget()
+{
+	CurrentTarget.Reset();
+	bTargetVisible = false;
+	TargetLockEndTime = 0.0f;
+	ClearFocus(EAIFocusPriority::Gameplay);
+}
+
+// ---------------------------------------------------------------------------
+// 피격·종료
+
+void APDHunterAIController::HandleDamaged(const FPDDamageEvent& Event)
+{
+	if (!HasAuthority() || !Hunter.IsValid() || Event.Damage <= 0.0f || Event.NewHealth <= 0.0f) return;
+	const APlayerState* InstigatorState = Cast<APlayerState>(Event.Instigator);
+	AActor* Attacker = InstigatorState ? InstigatorState->GetPawn() : Event.Instigator;
+	if (!IsEligibleTarget(Attacker) && Event.EffectCauser) Attacker = Event.EffectCauser->GetOwner();
+	if (!IsEligibleTarget(Attacker)) return;
+
+	// 대기·귀환 중 유효 피격은 공격자와 교전을 시작한다. 보이지 않으면 피격 순간 위치부터 수색한다.
+	if (Behavior == EPDHunterBehavior::Idle || Behavior == EPDHunterBehavior::Return)
+	{
+		Engage(Attacker);
+	}
+	else if (!CurrentTarget.IsValid() && Behavior == EPDHunterBehavior::Search)
+	{
+		LockTarget(Attacker);
+		Behavior = EPDHunterBehavior::Chase;
+	}
+}
+
+void APDHunterAIController::HandleBossDied(APDBossCharacterBase* DeadBoss)
+{
+	StopBehavior();
+}
+
+void APDHunterAIController::StopBehavior()
+{
+	if (Behavior == EPDHunterBehavior::Stopped) return;
+	Behavior = EPDHunterBehavior::Stopped;
+	StateTreeAI->StopLogic(TEXT("Hunter stopped"));
+	if (Hunter.IsValid())
+	{
+		Hunter->OnBossDied.RemoveDynamic(this, &ThisClass::HandleBossDied);
+		if (const UPDAbilitySystemComponent* ASC = Hunter->GetPDAbilitySystemComponent())
+		{
+			if (const UPDHealthAttributeSet* HealthSet = ASC->GetSet<UPDHealthAttributeSet>())
+			{
+				HealthSet->OnDamaged.Remove(DamagedHandle);
+			}
+		}
+	}
+	DamagedHandle.Reset();
+	ClearTarget();
+	MoveGoalActor.Reset();
+	StopMovement();
+	SightSeconds.Reset();
+}
