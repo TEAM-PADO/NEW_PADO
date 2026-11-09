@@ -2,6 +2,7 @@
 #include "PDAIRangedAttackAbility.h"
 #include "PDRangedEnemyController.h"
 #include "Equipment/PDAIEquipmentComponent.h"
+#include "PADO/AI/Components/PDAIWeaponControlComponent.h"
 #include "PADO/AbilitySystem/Attribute/PDCombatAttributeSet.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "PADO/AbilitySystem/Attribute/PDHealthAttributeSet.h"
@@ -28,6 +29,7 @@ APDRangedEnemy::APDRangedEnemy(const FObjectInitializer& ObjectInitializer)
 	GetCharacterMovement()->GetNavAgentPropertiesRef().bCanCrouch = true;
 	AttackAbilityClass = UPDAIRangedAttackAbility::StaticClass();
 	AIEquipment = CreateDefaultSubobject<UPDAIEquipmentComponent>(TEXT("AIEquipment"));
+	AIWeaponControl = CreateDefaultSubobject<UPDAIWeaponControlComponent>(TEXT("AIWeaponControl"));
 	static ConstructorHelpers::FObjectFinder<UAnimSequence> DeathMotion(
 		TEXT("/Game/PADO/AI/Animations/Death/UEFN_Death_Front_01.UEFN_Death_Front_01"));
 	GetHealthComponent()->SetDeathAnimation(DeathMotion.Object);
@@ -234,11 +236,7 @@ void APDRangedEnemy::HandleDamaged(const FPDDamageEvent& Event)
 void APDRangedEnemy::PossessedBy(AController* NewController)
 {
 	Super::PossessedBy(NewController);
-	UPDAbilitySystemComponent* PDAbilitySystem = GetPDAbilitySystemComponent();
-	if (HasAuthority() && PDAbilitySystem && AttackAbilityClass && !PDAbilitySystem->FindAbilitySpecFromClass(AttackAbilityClass))
-	{
-		PDAbilitySystem->GiveAbility(FGameplayAbilitySpec(AttackAbilityClass, 1));
-	}
+	AIWeaponControl->GrantAttackAbility(AttackAbilityClass);
 	if (HasAuthority()) AIEquipment->RefreshEquipment();
 }
 
@@ -246,20 +244,14 @@ bool APDRangedEnemy::StartAttack(AActor* NewTarget)
 {
 	if (!HasAuthority() || !IsAlive() || !IsValid(NewTarget) || !AttackAbilityClass) return false;
 	bCoverFallback = false;
-	UPDAbilitySystemComponent* PDAbilitySystem = GetPDAbilitySystemComponent();
-	if (!PDAbilitySystem) return false;
 	if (AttackTarget != NewTarget)
 	{
 		bOpeningBurstCompleted = false;
 		AttackTarget = NewTarget;
 		BP_AimTargetChanged(NewTarget);
 	}
-	if (const FGameplayAbilitySpec* Spec = PDAbilitySystem->FindAbilitySpecFromClass(AttackAbilityClass))
-	{
-		if (Spec->IsActive()) return true; // 표적만 교체하고 진행 중인 준비는 유지한다.
-	}
 	// 교전 첫 경고는 경고음 대신 공격 능력이 경고사격으로 한다.
-	const bool bActivated = PDAbilitySystem->TryActivateAbilityByClass(AttackAbilityClass);
+	const bool bActivated = AIWeaponControl->ActivateAttackAbility(AttackAbilityClass);
 	if (!bActivated)
 	{
 		AttackTarget = nullptr;
@@ -272,14 +264,7 @@ void APDRangedEnemy::StopAttack()
 {
 	if (!HasAuthority()) return;
 	RequestCoverPosture(EPDAICoverPosture::Standing);
-	UPDAbilitySystemComponent* PDAbilitySystem = GetPDAbilitySystemComponent();
-	if (AttackAbilityClass && PDAbilitySystem)
-	{
-		if (const FGameplayAbilitySpec* Spec = PDAbilitySystem->FindAbilitySpecFromClass(AttackAbilityClass))
-		{
-			PDAbilitySystem->CancelAbilityHandle(Spec->Handle);
-		}
-	}
+	AIWeaponControl->CancelAttackAbility(AttackAbilityClass);
 	AttackTarget = nullptr;
 	bOpeningBurstCompleted = false;
 	BP_AimTargetChanged(nullptr);

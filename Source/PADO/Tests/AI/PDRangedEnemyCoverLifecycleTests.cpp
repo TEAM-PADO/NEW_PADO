@@ -61,8 +61,7 @@ bool FPDRangedEnemyCoverLifecycleTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("A distant floor does not share the reservation"), B->IsCoverAvailable(OtherFloor));
 
 	A->CurrentTarget = Threat;
-	FRotator EyeRotation;
-	Threat->GetActorEyesViewPoint(A->LastSeenEyeLocation, EyeRotation);
+	A->TargetSensing->RememberVisibleTarget(*Threat);
 	A->SelectedCover = Cover;
 	A->CoverSearchStatus = EPDAICoverSearchStatus::Ready;
 	const uint32 OldRevision = A->BeginCoverCycle();
@@ -72,7 +71,7 @@ bool FPDRangedEnemyCoverLifecycleTest::RunTest(const FString& Parameters)
 	Threat->SetActorLocation(FVector(400, 500, 100));
 	A->RefreshSelectedCover();
 	TestTrue(TEXT("An unseen target movement is not tracked through the wall"), A->IsCoverCycleCurrent(OldRevision));
-	Threat->GetActorEyesViewPoint(A->LastSeenEyeLocation, EyeRotation); // Simulate a new visual observation.
+	A->TargetSensing->RememberVisibleTarget(*Threat); // Simulate a new visual observation.
 	EnemyA->SetCoverHold(true);
 	A->RefreshSelectedCover();
 	TestFalse(TEXT("Newly observed exposure invalidates the old StateTree coordinates"), A->IsCoverCycleCurrent(OldRevision));
