@@ -1,5 +1,7 @@
 #include "Core/Profile/PDSessionProfileSubsystem.h"
 
+#include "Core/Raid/Struct/PDRaidResultPresentation.h"
+
 #include "Character/PDPlayerState.h"
 #include "Character/PDResearchComponent.h"
 #include "Inventory/PDInventoryComponent.h"
@@ -75,6 +77,115 @@ namespace PDSessionProfiles
 	{
 		const AActor* Owner = Inventory ? Inventory->GetOwner() : nullptr;
 		return Owner && Owner->HasAuthority() && Owner->GetNetMode() != NM_Client;
+	}
+
+	FPDRaidResultItem MakeResultItem(const FPDItemInstance& Item, const int32 Quantity = INDEX_NONE)
+	{
+		FPDRaidResultItem Result;
+		Result.InstanceId = Item.InstanceId;
+		Result.ItemId = Item.ItemId;
+		Result.Quantity = Quantity == INDEX_NONE ? Item.Quantity : Quantity;
+		Result.LoadedAmmo = Item.LoadedAmmo;
+		Result.LoadedAmmoItemId = Item.LoadedAmmoItemId;
+		return Result;
+	}
+
+	void AppendSnapshotItems(const FPDPersonalItemSnapshot& Snapshot, TArray<FPDItemInstance>& OutItems)
+	{
+		const auto Append = [&OutItems](const TArray<FPDItemContainerEntry>& Entries)
+		{
+			for (const FPDItemContainerEntry& Entry : Entries)
+			{
+				if (Entry.Item.IsSet()) { OutItems.Add(Entry.Item); }
+			}
+		};
+		Append(Snapshot.Inventory);
+		Append(Snapshot.Equipment);
+		Append(Snapshot.Stash);
+		Append(Snapshot.SafePocket);
+	}
+
+	int32 SumQuantity(const TArray<FPDRaidResultItem>& Items)
+	{
+		int32 Total = 0;
+		for (const FPDRaidResultItem& Item : Items) { Total += FMath::Max(0, Item.Quantity); }
+		return Total;
+	}
+
+	/**
+	 * 동일 개체 ID를 먼저 맞춰 무기 장전탄 변경을 획득·손실로 잘못 표시하지 않습니다.
+	 * 분할·병합처럼 새 ID가 생긴 나머지는 종류별 총 수량으로 비교합니다.
+	 */
+	void BuildItemDelta(const TArray<FPDItemInstance>& Before, const TArray<FPDItemInstance>& After,
+		TArray<FPDRaidResultItem>& OutAcquired, TArray<FPDRaidResultItem>& OutLost)
+	{
+		TMap<FGuid, int32> BeforeById;
+		TMap<FGuid, int32> AfterById;
+		for (int32 Index = 0; Index < Before.Num(); ++Index)
+		{
+			if (Before[Index].InstanceId.IsValid()) { BeforeById.Add(Before[Index].InstanceId, Index); }
+		}
+		for (int32 Index = 0; Index < After.Num(); ++Index)
+		{
+			if (After[Index].InstanceId.IsValid()) { AfterById.Add(After[Index].InstanceId, Index); }
+		}
+
+		TSet<int32> MatchedBefore;
+		TSet<int32> MatchedAfter;
+		for (const TPair<FGuid, int32>& Pair : BeforeById)
+		{
+			const int32* AfterIndex = AfterById.Find(Pair.Key);
+			if (!AfterIndex) { continue; }
+			const FPDItemInstance& BeforeItem = Before[Pair.Value];
+			const FPDItemInstance& AfterItem = After[*AfterIndex];
+			if (BeforeItem.ItemId != AfterItem.ItemId) { continue; }
+			MatchedBefore.Add(Pair.Value);
+			MatchedAfter.Add(*AfterIndex);
+			if (AfterItem.Quantity > BeforeItem.Quantity)
+			{
+				OutAcquired.Add(MakeResultItem(AfterItem, AfterItem.Quantity - BeforeItem.Quantity));
+			}
+			else if (BeforeItem.Quantity > AfterItem.Quantity)
+			{
+				OutLost.Add(MakeResultItem(BeforeItem, BeforeItem.Quantity - AfterItem.Quantity));
+			}
+		}
+
+		struct FTypeTotal { int32 Quantity = 0; FPDItemInstance Sample; };
+		TMap<FGameplayTag, FTypeTotal> RemainingBefore;
+		TMap<FGameplayTag, FTypeTotal> RemainingAfter;
+		const auto Accumulate = [](const TArray<FPDItemInstance>& Items, const TSet<int32>& Matched, TMap<FGameplayTag, FTypeTotal>& Totals)
+		{
+			for (int32 Index = 0; Index < Items.Num(); ++Index)
+			{
+				if (Matched.Contains(Index)) { continue; }
+				const FPDItemInstance& Item = Items[Index];
+				if (!Item.IsSet()) { continue; }
+				FTypeTotal& Total = Totals.FindOrAdd(Item.ItemId);
+				if (Total.Quantity == 0) { Total.Sample = Item; }
+				Total.Quantity += Item.Quantity;
+			}
+		};
+		Accumulate(Before, MatchedBefore, RemainingBefore);
+		Accumulate(After, MatchedAfter, RemainingAfter);
+		TSet<FGameplayTag> Types;
+		for (const TPair<FGameplayTag, FTypeTotal>& Pair : RemainingBefore) { Types.Add(Pair.Key); }
+		for (const TPair<FGameplayTag, FTypeTotal>& Pair : RemainingAfter) { Types.Add(Pair.Key); }
+		for (const FGameplayTag& ItemId : Types)
+		{
+			const FTypeTotal* BeforeTotal = RemainingBefore.Find(ItemId);
+			const FTypeTotal* AfterTotal = RemainingAfter.Find(ItemId);
+			const int32 BeforeQuantity = BeforeTotal ? BeforeTotal->Quantity : 0;
+			const int32 AfterQuantity = AfterTotal ? AfterTotal->Quantity : 0;
+			if (AfterQuantity > BeforeQuantity)
+			{
+				OutAcquired.Add(MakeResultItem(AfterTotal->Sample, AfterQuantity - BeforeQuantity));
+			}
+			else if (BeforeQuantity > AfterQuantity)
+			{
+				OutLost.Add(MakeResultItem(BeforeTotal->Sample, BeforeQuantity - AfterQuantity));
+			}
+		}
 	}
 }
 
@@ -485,6 +596,10 @@ bool UPDSessionProfileSubsystem::CreateCheckpointInternal(const FString& Partici
 	if (BeginRaidId.IsValid())
 	{
 		Profile.ActiveRaidId = BeginRaidId;
+		/** 시작 저장을 갱신하면 비교 기준도 실제 출격 직전 상태로 함께 갱신합니다. */
+		Profile.RaidStartSnapshotId = BeginRaidId;
+		Profile.RaidStartItems = Profile.RuntimeItems;
+		Profile.bHasRaidStartSnapshot = true;
 	}
 	if (ResolveRaidId.IsValid())
 	{
@@ -520,6 +635,57 @@ bool UPDSessionProfileSubsystem::CreateRaidResultCheckpoint(const FString& Parti
 		return false;
 	}
 	return CreateCheckpointInternal(ParticipantId, Inventory, OutCheckpoint, OutError, true, FGuid(), RaidId);
+}
+
+bool UPDSessionProfileSubsystem::BuildRaidResultPresentation(const FString& ParticipantId, const FGuid& RaidId,
+	const FName RegionId, const bool bExtracted, const bool bPartyResolved, const EPDRaidResultEndReason EndReason, const double RaidStartedServerTime,
+	const double ResultServerTime, const FPDPersonalItemSnapshot& BeforeResolutionItems,
+	const FPDPersonalItemSnapshot& FinalItems, FPDRaidResultPresentation& OutResult, FString& OutError) const
+{
+	OutResult = FPDRaidResultPresentation();
+	OutError.Reset();
+	const FPDSessionPlayerProfile* Profile = Profiles.Find(ParticipantId);
+	if (!Profile || !RaidId.IsValid() || Profile->RaidStartSnapshotId != RaidId || !Profile->bHasRaidStartSnapshot
+		|| !IsWithinTransportLimits(Profile->RaidStartItems) || !IsWithinTransportLimits(BeforeResolutionItems)
+		|| !IsWithinTransportLimits(FinalItems))
+	{
+		OutError = TEXT("이번 레이드의 시작·확정 물품 자료가 준비되지 않았습니다.");
+		return false;
+	}
+	const bool bValidEndReason = bExtracted
+		? EndReason == EPDRaidResultEndReason::SafeExtraction
+		: EndReason == EPDRaidResultEndReason::Death || EndReason == EPDRaidResultEndReason::ConnectionClosed;
+	if (!bValidEndReason)
+	{
+		OutError = TEXT("레이드 결과와 종료 사유가 일치하지 않습니다.");
+		return false;
+	}
+
+	OutResult.RaidId = RaidId;
+	OutResult.RegionId = RegionId;
+	OutResult.bExtracted = bExtracted;
+	OutResult.EndReason = EndReason;
+	OutResult.bPartyResolved = bPartyResolved;
+	OutResult.SurvivalSeconds = RaidStartedServerTime > 0.0 && ResultServerTime >= RaidStartedServerTime
+		? static_cast<float>(ResultServerTime - RaidStartedServerTime) : 0.0f;
+
+	TArray<FPDItemInstance> StartItems;
+	TArray<FPDItemInstance> BeforeResolution;
+	TArray<FPDItemInstance> Final;
+	PDSessionProfiles::AppendSnapshotItems(Profile->RaidStartItems, StartItems);
+	PDSessionProfiles::AppendSnapshotItems(BeforeResolutionItems, BeforeResolution);
+	PDSessionProfiles::AppendSnapshotItems(FinalItems, Final);
+	for (const FPDItemInstance& Item : Final) { OutResult.FinalItems.Add(PDSessionProfiles::MakeResultItem(Item)); }
+	/** 시작→결과 직전 비교에서는 얻은 물품만 표시한다. 소비·사용은 손실 화면의 대상이 아니다. */
+	TArray<FPDRaidResultItem> ConsumedDuringRaid;
+	PDSessionProfiles::BuildItemDelta(StartItems, BeforeResolution, OutResult.AcquiredItems, ConsumedDuringRaid);
+	/** 결과 직전→실제 보존 상태 비교에서만 실패·손실 목록을 만든다. */
+	TArray<FPDRaidResultItem> ResolutionGains;
+	PDSessionProfiles::BuildItemDelta(BeforeResolution, Final, ResolutionGains, OutResult.LostItems);
+	OutResult.FinalItemCount = PDSessionProfiles::SumQuantity(OutResult.FinalItems);
+	OutResult.AcquiredItemCount = PDSessionProfiles::SumQuantity(OutResult.AcquiredItems);
+	OutResult.LostItemCount = PDSessionProfiles::SumQuantity(OutResult.LostItems);
+	return true;
 }
 
 bool UPDSessionProfileSubsystem::IsRaidStartSaved(const FString& ParticipantId, const UPDInventoryComponent* Inventory, const FGuid& RaidId) const
