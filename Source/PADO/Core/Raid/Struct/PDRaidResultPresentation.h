@@ -15,6 +15,21 @@ enum class EPDRaidResultEndReason : uint8
 	ConnectionClosed UMETA(DisplayName = "Connection Closed")
 };
 
+/** 서버·클라이언트 진단 로그가 같은 사유 문자열을 사용하게 합니다. */
+namespace PDRaidResultPresentation
+{
+	inline const TCHAR* ToLogString(const EPDRaidResultEndReason EndReason)
+	{
+		switch (EndReason)
+		{
+		case EPDRaidResultEndReason::SafeExtraction: return TEXT("SafeExtraction");
+		case EPDRaidResultEndReason::Death: return TEXT("Death");
+		case EPDRaidResultEndReason::ConnectionClosed: return TEXT("ConnectionClosed");
+		default: return TEXT("Unknown");
+		}
+	}
+}
+
 /** 결과 화면의 목록 한 칸입니다. 실제 인벤토리 슬롯을 조작하는 자료가 아닙니다. */
 USTRUCT(BlueprintType)
 struct PADO_API FPDRaidResultItem

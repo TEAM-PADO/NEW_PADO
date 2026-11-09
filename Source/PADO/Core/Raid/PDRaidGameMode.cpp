@@ -826,6 +826,11 @@ void APDRaidGameMode::PublishRaidResultPresentation(APlayerState* PlayerState, c
 			*GetNameSafe(PlayerState), *Error);
 		return;
 	}
+	UE_LOG(LogPDSession, Display,
+		TEXT("PD.Raid.ResultPresentation.Server: Raid=%s Player=%s Extracted=%d EndReason=%s PartyResolved=%d Acquired=%d Final=%d Lost=%d"),
+		*Result.RaidId.ToString(EGuidFormats::Digits), *GetNameSafe(PlayerState), Result.bExtracted,
+		PDRaidResultPresentation::ToLogString(Result.EndReason), Result.bPartyResolved,
+		Result.AcquiredItemCount, Result.FinalItemCount, Result.LostItemCount);
 	Controller->ClientReceiveRaidResultPresentation(Result);
 }
 
