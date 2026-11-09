@@ -315,7 +315,8 @@ void UPDSettingsScreenWidget::RefreshGameMenu()
 	}
 	if (Button_QuitGame)
 	{
-		Button_QuitGame->SetButtonText(PDSettingsText::Get(TEXT("GameMenu.Quit")));
+		// 프로그램 종료는 메인 메뉴에서 한다. 게임 중에는 기존 나가기·종료 투표만 제공한다.
+		Button_QuitGame->SetVisibility(ESlateVisibility::Collapsed);
 	}
 	if (auto* Hint = Cast<UCommonTextBlock>(WidgetTree->FindWidget(TEXT("Text_BackHint"))))
 	{

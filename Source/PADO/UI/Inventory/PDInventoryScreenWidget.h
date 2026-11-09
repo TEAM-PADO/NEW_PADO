@@ -23,6 +23,9 @@ class UPDLootContainerComponent;
 class UPDQuantityDialogWidget;
 class UPDStashPageTabsWidget;
 class UTextBlock;
+class APDServiceNPC;
+class UPDTradeViewModel;
+class UPDServiceTradeBinding;
 
 /**
  * 인벤토리 화면 전체다. Tab·I로 GameMenu 레이어에 열고 Tab·I·Esc로 닫는다.
@@ -48,10 +51,22 @@ class PADO_API UPDInventoryScreenWidget : public UPDActivatableWidget, public IP
 	GENERATED_BODY()
 
 public:
+	/** Reuses the real inventory in the station's final loadout review. UI callbacks only. */
+	void ConfigureDepartureReview(FSimpleDelegate ReadyAction);
+	void SetDepartureReviewAction(const FText& Label, bool bEnabled, const FText& Reason);
 	UPDInventoryScreenWidget(const FObjectInitializer& ObjectInitializer);
 	virtual const TSoftObjectPtr<UPDInventoryPresentation>& GetInventoryPresentationOverride() const override { return InventoryPresentation; }
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Inventory Presentation")
 	TSoftObjectPtr<UPDInventoryPresentation> InventoryPresentation;
+	/** Logical-pixel layout presets authored in the screen WBP; zero disables this layout. */
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Inventory Layout")
+	float CompactLayoutBelowWidth = 0.f;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Inventory Layout")
+	FVector WideColumnWidths = FVector::ZeroVector;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Inventory Layout")
+	FVector CompactColumnWidths = FVector::ZeroVector;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Inventory Layout", meta=(ClampMin="1"))
+	int32 CompactInventoryColumns = 3;
 
 	UPDInventoryComponent* GetInventory() const;
 	UFUNCTION(BlueprintPure, Category = "PADO|Inventory")
@@ -60,6 +75,11 @@ public:
 
 	/** 보낸 요청의 결과를 기다리는 중이다. 그동안은 새 조작을 받지 않는다. */
 	bool IsRequestPending() const;
+	/** Station inventory sale reuses the authoritative NPC trade endpoint. */
+	int64 GetInventorySaleUnitPrice(const FPDItemInstance& Item) const;
+	void RequestInventorySale(const FPDItemInstance& Item, int32 SlotIndex, bool bStash);
+	/** Allows the inventory to own its short-lived sale session without opening the NPC screen. */
+	bool OwnsInventorySaleSession(const APDServiceNPC* NPC) const;
 
 	// ── 끌어 놓기 ───────────────────────────────────────────────
 
@@ -214,6 +234,22 @@ protected:
 	float PendingTimeout = 3.0f;
 
 private:
+	APDServiceNPC* FindInventorySaleNPC() const;
+	void BeginInventorySale(const FPDItemInstance& Item, int32 SlotIndex, bool bStash, int32 Quantity);
+	void AdvanceInventorySale(float DeltaSeconds);
+	void EndInventorySale(const FText& Message, bool bRestoreStash);
+	UPROPERTY(Transient) TObjectPtr<UPDTradeViewModel> InventorySaleModel;
+	UPROPERTY(Transient) TObjectPtr<UPDServiceTradeBinding> InventorySaleBinding;
+	TWeakObjectPtr<APDServiceNPC> InventorySaleNPC;
+	FPDItemInstance InventorySaleItem;
+	int32 InventorySaleSlot = INDEX_NONE;
+	int32 InventorySaleQuantity = 0;
+	bool bInventorySaleStash = false;
+	bool bInventorySalePending = false;
+	bool bInventorySaleSubmitted = false;
+	float InventorySaleElapsed = 0.f;
+	FSimpleDelegate DepartureReadyAction;
+	bool bDepartureReview = false;
 	void EnsureViewModel();
 	void UnbindViewModel();
 	bool HasCurrentView() const;
@@ -221,6 +257,10 @@ private:
 	void RefreshAll();
 	void RefreshExternal();
 	void RefreshSelection();
+	/** Optional authored loadout hosts; reads existing inventory data only. */
+	void RefreshAuthoredQuickslots();
+	void UpdateAuthoredLayout(const FGeometry& Geometry);
+	TOptional<bool> bCompactAuthoredLayout;
 	void HandleQuantityRequest(const FPDInventoryQuantityRequest& Request);
 	void HandleContainerRevealed(const FPDItemInstance& Item, bool bHighlight);
 
@@ -274,7 +314,7 @@ private:
 	TObjectPtr<UPDStashPageTabsWidget> StashTabs;
 
 	/** Actual geometry belongs to the view, independently of the model's page/filter data. */
-	float StashColumnsScreenWidth = -1.0f;
+	float StashColumnsAvailableWidth = -1.0f;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UPDItemActionMenuWidget> ItemMenu;

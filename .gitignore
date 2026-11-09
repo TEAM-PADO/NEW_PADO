@@ -38,6 +38,7 @@ Build/**/*
 /Docs/
 
 # Local tool configuration
+/.uecodegen/asset_ref_cache.bin
 .codex/
 **/.claude/
 **/.cursor/

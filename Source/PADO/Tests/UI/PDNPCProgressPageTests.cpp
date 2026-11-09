@@ -7,15 +7,21 @@
 #include "Engine/GameViewportClient.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
+#include "GameFramework/PlayerState.h"
 #include "Components/SceneComponent.h"
 #include "Components/TextBlock.h"
 #include "Components/EditableTextBox.h"
 #include "Components/SizeBox.h"
+#include "Components/Overlay.h"
+#include "Components/Spacer.h"
+#include "Components/ScrollBox.h"
 #include "Components/WidgetSwitcher.h"
 #include "Camera/CameraActor.h"
+#include "Camera/CameraComponent.h"
 #include "Character/PDPlayerController.h"
 #include "NPC/PDServiceNPC.h"
 #include "UI/NPC/PDNPCButtonStyle.h"
+#include "UI/NPC/PDServiceNPCUIUtils.h"
 #include "NPC/Service/PDServiceComponent.h"
 #include "NPC/Service/Struct/PDServiceItemData.h"
 #include "NPC/Service/Struct/PDServiceQuestData.h"
@@ -28,6 +34,7 @@
 #include "UI/NPC/Widget/PDNPCTradeWidget.h"
 #include "UI/NPC/Service/PDServiceViewModel.h"
 #include "UI/NPC/Widget/PDResearchStageButton.h"
+#include "UI/NPC/Widget/PDResearchProgressRing.h"
 #include "Inventory/PDInventoryComponent.h"
 #include "Item/Catalog/PDItemCatalog.h"
 #include "Item/Definition/PDItemDefinition.h"
@@ -141,6 +148,29 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	}
 	Screen->DeactivateWidget();
 	Body->SetActorLocation(OriginalBodyLocation);
+	// Each placed menu NPC has its own authored shot; the supplier fallback must
+	// never redirect the blacksmith to Maru's set.
+	ACameraActor* SupplierShot = World->SpawnActor<ACameraActor>(FVector(-900, 0, 200), FRotator::ZeroRotator);
+	SupplierShot->Tags.Add(TEXT("PD.Station.SupplierCamera"));
+	ACameraActor* BlacksmithShot = World->SpawnActor<ACameraActor>(FVector(400, -200, 160), FRotator(-5, 140, 0));
+	BlacksmithShot->Tags.Add(TEXT("PD.Station.Camera.NPC_Blacksmith"));
+	BlacksmithShot->GetCameraComponent()->SetFieldOfView(64.f);
+	BlacksmithShot->GetCameraComponent()->bOverrideAspectRatioAxisConstraint = true;
+	BlacksmithShot->GetCameraComponent()->AspectRatioAxisConstraint = AspectRatio_MaintainXFOV;
+	NPC->Tags.Add(TEXT("PD.Station.MenuService"));
+	Screen->ActivateWidget();
+	Screen->BindNPCService(*NPC);
+	if (const ACameraActor* Shot = Cast<ACameraActor>(Controller->GetViewTarget()))
+	{
+		TestTrue(TEXT("Blacksmith resolves its own authored camera"), Shot->GetActorTransform().Equals(BlacksmithShot->GetActorTransform(), .01f));
+		TestEqual(TEXT("NPC camera retains authored field of view"), Shot->GetCameraComponent()->FieldOfView, 64.f);
+		TestTrue(TEXT("NPC camera retains authored aspect override"), Shot->GetCameraComponent()->bOverrideAspectRatioAxisConstraint != 0);
+	}
+	else AddError(TEXT("Menu NPC did not open its conversation camera"));
+	Screen->DeactivateWidget();
+	NPC->Tags.Remove(TEXT("PD.Station.MenuService"));
+	SupplierShot->Destroy();
+	BlacksmithShot->Destroy();
 	Screen->SetServiceTabs({EPDServiceTab::Quest, EPDServiceTab::Upgrade});
 	Screen->BindNPCService(*NPC);
 	Screen->ShowQuestTab();
@@ -151,7 +181,9 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	TestEqual(TEXT("All ten planning quests imported"), Quests->GetRowNames().Num(), 10);
 	TestEqual(TEXT("All eight research entries imported"), Research->GetRowNames().Num(), 8);
 	const FPDServiceQuestData* Shotgun = Quests->FindRow<FPDServiceQuestData>(TEXT("Quest_Shotgun"), TEXT("UI test"));
-	TestTrue(TEXT("AND prerequisite imported as one group"), Shotgun && Shotgun->Prerequisites.Num() == 1 && Shotgun->Prerequisites[0].AllOf.Num() == 2);
+	if (!TestNotNull(TEXT("Shotgun quest definition"), Shotgun)) return false;
+	TestTrue(TEXT("Shotgun requires the first ammo quest"), Shotgun->Prerequisites.Num() == 1 &&
+		Shotgun->Prerequisites[0].AllOf.Num() == 1 && Shotgun->Prerequisites[0].AllOf[0].QuestId == FName(TEXT("Quest_FirstAmmo")));
 	const FPDServiceQuestData* Backpack = Quests->FindRow<FPDServiceQuestData>(TEXT("Quest_BackpackT2"), TEXT("UI test"));
 	TestTrue(TEXT("OR prerequisite imported as groups"), Backpack && Backpack->Prerequisites.Num() == 2);
 	const FPDServiceQuestData* Boss = Quests->FindRow<FPDServiceQuestData>(TEXT("Quest_Boss_CityHall"), TEXT("UI test"));
@@ -226,13 +258,13 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 			return Block && Block->GetText().EqualTo(Expected);
 		});
 	};
-	const FText PrerequisiteFormat = UPDServiceViewModel::Text(TEXT("Quest.Prerequisite"));
-	TestTrue(TEXT("Shotgun quest selectable"), SelectQuest(TEXT("Quest_Shotgun")));
-	TestTrue(TEXT("AND prerequisite reads 'A and B'"), HasText(FText::Format(PrerequisiteFormat, FText::Join(UPDServiceViewModel::Text(TEXT("Quest.And")),
-		TArray<FText>{QuestTitle(TEXT("Quest_FirstCore")), QuestTitle(TEXT("Quest_ArmorT2"))}))));
-	Capture(TEXT("QuestPrerequisite.png"));
-
+	TestFalse(TEXT("Future locked quests are absent from the active NPC list"), SelectQuest(TEXT("Quest_Shotgun")));
+	const UWidget* ActiveListHost = FindNPCWidget(Screen, TEXT("QuestListHost"));
+	TestTrue(TEXT("One active quest opens directly without an empty list column"), ActiveListHost && ActiveListHost->GetVisibility() == ESlateVisibility::Collapsed);
+	const auto* QuestMaterialSlots = Cast<UPanelWidget>(FindNPCWidget(Screen, TEXT("QuestMaterialSlots")));
+	TestTrue(TEXT("Accepted quest renders actual material slots"), QuestMaterialSlots && QuestMaterialSlots->GetChildrenCount() > 0);
 	// Locked recipes remain readable/selectable and explain which quest unlocks them.
+	const auto OriginalServiceItems = Service->ServiceItems;
 	UDataTable* Items = NewObject<UDataTable>();
 	Items->RowStruct = FPDServiceItemData::StaticStruct();
 	FPDServiceItemData LockedRecipe;
@@ -249,21 +281,29 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	OpenRecipe.bInitiallyUnlocked = true;
 	Items->AddRow(TEXT("B_Open"), OpenRecipe);
 	Service->ServiceItems = Items;
+	UClass* StationCraftClass = LoadClass<UUserWidget>(nullptr, TEXT("/Game/PADO/UI/NPC/WBP_NPCCraftView_Station.WBP_NPCCraftView_Station_C"));
+	if (!TestNotNull(TEXT("Station craft layout class"), StationCraftClass)) return false;
+	Screen->CraftViewClass = StationCraftClass;
 	Screen->SetServiceTabs({EPDServiceTab::Craft, EPDServiceTab::Quest, EPDServiceTab::Upgrade});
 	Screen->ShowServiceTab(EPDServiceTab::Craft);
 	Capture(TEXT("Craft.png"));
 	UVerticalBox* CraftHost = Cast<UVerticalBox>(PDNPCDesigner::FindWidget(Screen, TEXT("PendingPage")));
 	UUserWidget* CraftLayout = CraftHost && CraftHost->GetChildrenCount() ? Cast<UUserWidget>(CraftHost->GetChildAt(0)) : nullptr;
 	if (!TestNotNull(TEXT("Craft layout is an authored Widget Blueprint"), CraftLayout)) return false;
-	TestTrue(TEXT("Craft uses WBP_NPCCraftView"), CraftLayout->GetClass()->GetName().StartsWith(TEXT("WBP_NPCCraftView")));
+	TestTrue(TEXT("Craft mounts the actual station WBP"), CraftLayout->GetClass() == StationCraftClass);
 	TestNotNull(TEXT("Craft list has its own panel"), CraftLayout->GetWidgetFromName(TEXT("CraftListPanel")));
 	TestNotNull(TEXT("Craft detail has its own panel"), CraftLayout->GetWidgetFromName(TEXT("CraftDetailPanel")));
 	UEditableTextBox* CraftQuantityInput = Cast<UEditableTextBox>(CraftLayout->GetWidgetFromName(TEXT("CraftQuantity")));
 	TestNotNull(TEXT("Craft repetitions can be entered"), CraftQuantityInput);
 	if (CraftQuantityInput)
 	{
+		auto* RecipeRows = Cast<UPanelWidget>(CraftLayout->GetWidgetFromName(TEXT("CraftItemSlots")));
+		UWidget* FirstRecipe = RecipeRows && RecipeRows->GetChildrenCount() ? RecipeRows->GetChildAt(0) : nullptr;
+		UWidget* FirstTooltip = FirstRecipe ? FirstRecipe->GetToolTip() : nullptr;
 		CraftQuantityInput->OnTextCommitted.Broadcast(FText::FromString(TEXT("999")), ETextCommit::OnEnter);
 		TestTrue(TEXT("Refreshing quantity preserves the designer layout instance"), CraftHost->GetChildAt(0) == CraftLayout);
+		TestTrue(TEXT("Changing quantity reuses the recipe entry"), FirstRecipe && RecipeRows->GetChildAt(0) == FirstRecipe);
+		TestTrue(TEXT("Changing quantity reuses its tooltip"), FirstRecipe && FirstRecipe->GetToolTip() == FirstTooltip);
 		TestEqual(TEXT("Unavailable quantity clamps to one"), CraftQuantityInput->GetText().ToString(), FString(TEXT("1")));
 	}
 	TArray<UWidget*> CraftWidgets;
@@ -274,43 +314,136 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 			bSelectedRecipeHasNPCStyle |= Button->GetStyle() && Button->GetStyle()->IsA<UPDNPCButtonStyle>();
 	TestTrue(TEXT("Selected recipe uses the NPC button style after construction"), bSelectedRecipeHasNPCStyle);
 	const FString UnlockName = UPDServiceViewModel::Text(TEXT("Quest.Quest_FirstAmmo.Title")).ToString();
-	TestTrue(TEXT("Locked recipe names the quest that unlocks it"), CraftWidgets.ContainsByPredicate([&](const UWidget* Widget)
-	{
-		const UTextBlock* Text = Cast<UTextBlock>(Widget);
-		return Text && Text->GetText().ToString().Contains(UnlockName);
-	}));
 	if (auto* Reason = Cast<UCommonTextBlock>(CraftLayout->GetWidgetFromName(TEXT("CraftActionReason"))))
 	{
 		TestTrue(TEXT("Disabled crafting explains missing materials beside the action"), Reason->GetText().EqualTo(UPDServiceViewModel::Text(TEXT("Reject.NotEnoughItems"))));
 		TestTrue(TEXT("Disabled action does not disable its explanation"), Reason->GetIsEnabled() && Reason->IsVisible());
 	}
-	auto* Entries = Cast<UVerticalBox>(CraftLayout->GetWidgetFromName(TEXT("CraftEntries")));
+	auto* Entries = Cast<UPanelWidget>(CraftLayout->GetWidgetFromName(TEXT("CraftItemSlots")));
 	if (Entries && TestEqual(TEXT("Both recipe states are inspectable"), Entries->GetChildrenCount(), 2))
 	{
 		auto* LockedRow = Cast<UUserWidget>(Entries->GetChildAt(1));
-		auto* LockedButton = LockedRow ? Cast<UPDButtonBase>(LockedRow->GetWidgetFromName(TEXT("EntryButton"))) : nullptr;
+		auto* LockedButton = LockedRow ? Cast<UPDButtonBase>(LockedRow) : nullptr;
 		if (TestNotNull(TEXT("Locked recipe has a real selection button"), LockedButton))
 		{
 			TestTrue(TEXT("Locked recipe can be selected"), LockedButton->GetIsEnabled());
-			TestTrue(TEXT("Locked recipe displays a lock glyph"), LockedRow->GetWidgetFromName(TEXT("EntryLockIcon"))->IsVisible());
+			TestTrue(TEXT("Locked recipe displays a lock glyph"), LockedRow->GetWidgetFromName(TEXT("ServiceLock"))->IsVisible());
+			TestFalse(TEXT("Recipe grid avoids repeating the full unlock explanation"), LockedRow->GetWidgetFromName(TEXT("ItemStatus"))->IsVisible());
 			const auto* Style = LockedButton->GetStyle();
-			TestTrue(TEXT("Hover border and selected border are visually distinct"), Style && !Style->NormalHovered.OutlineSettings.Color.GetSpecifiedColor().Equals(Style->SelectedBase.OutlineSettings.Color.GetSpecifiedColor()));
+			TestTrue(TEXT("Recipe selection has an authored item visual"), Style && (LockedRow->GetWidgetFromName(TEXT("RecipeIcon")) || LockedRow->GetWidgetFromName(TEXT("ItemVisual"))));
 			LockedButton->OnClicked().Broadcast();
+			const auto* Unlock = Cast<UTextBlock>(CraftLayout->GetWidgetFromName(TEXT("CraftUnlock")));
+			TestTrue(TEXT("Selected locked recipe names its unlocking quest in the inspector"), Unlock && Unlock->GetText().ToString().Contains(UnlockName));
 			const auto* Reason = Cast<UCommonTextBlock>(CraftLayout->GetWidgetFromName(TEXT("CraftActionReason")));
 			TestTrue(TEXT("Inspecting locked recipe explains the disabled action"), Reason && Reason->GetText().EqualTo(UPDServiceViewModel::Text(TEXT("Reject.Locked"))));
 			Capture(TEXT("Craft-Locked.png"));
 		}
 	}
-	NPC->SetData(NPCs, TEXT("NPC_CoreSpecialist"));
+	// Returning from inventory may rebind the service and clear the page's state.
+	// Restore the inspected recipe and batch against current inventory, not the old maximum.
+	const FPDNPCMenuBookmark LockedBookmark = Screen->CaptureMenuBookmark();
+	TestEqual(TEXT("Craft bookmark captures the inspected locked recipe"), LockedBookmark.OfferId, LockedRecipe.ItemId.GetTagName());
+	UPDInventoryComponent* CraftInventory = Controller->PlayerState->FindComponentByClass<UPDInventoryComponent>();
+	if (!TestNotNull(TEXT("Craft inventory"), CraftInventory)) return false;
+	TestTrue(TEXT("Seed first valid material stack"), CraftInventory->ServerCreateInStash(Material.ItemId, 5) == EPDItemContainerResult::Success);
+	TestTrue(TEXT("Seed second valid material stack"), CraftInventory->ServerCreateInStash(Material.ItemId, 5) == EPDItemContainerResult::Success);
+	if (auto* OpenButton = Entries && Entries->GetChildrenCount() ? Cast<UPDButtonBase>(Entries->GetChildAt(0)) : nullptr)
+		OpenButton->OnClicked().Broadcast();
+	if (CraftQuantityInput) CraftQuantityInput->OnTextCommitted.Broadcast(FText::FromString(TEXT("4")), ETextCommit::OnEnter);
+	auto* RecipeScroll = Cast<UScrollBox>(CraftLayout->GetWidgetFromName(TEXT("CraftListScroll")));
+	if (TestNotNull(TEXT("Craft list scroll"), RecipeScroll)) RecipeScroll->SetScrollOffset(64.f);
+	const FPDNPCMenuBookmark CraftBookmark = Screen->CaptureMenuBookmark();
+	TestEqual(TEXT("Craft bookmark captures recipe identity instead of a trade offer"), CraftBookmark.OfferId, OpenRecipe.ItemId.GetTagName());
+	TestEqual(TEXT("Craft bookmark captures batch quantity"), CraftBookmark.Quantity, 4);
 	Screen->BindNPCService(*NPC);
+	Screen->RestoreMenuBookmark(CraftBookmark);
+	TestEqual(TEXT("Rebinding then returning restores the craft tab"), Screen->GetActiveTab(), EPDServiceTab::Craft);
+	TestEqual(TEXT("Rebinding then returning restores the batch"), Screen->CaptureMenuBookmark().Quantity, 4);
+	if (RecipeScroll) TestEqual(TEXT("Returning restores the recipe list's requested offset"), RecipeScroll->GetScrollOffset(), CraftBookmark.ScrollOffset);
+	TestTrue(TEXT("Inventory can change while the craft page is away"), CraftInventory->ServerConsumeFromInventoryThenStash(Material.ItemId, 8) == EPDItemContainerResult::Success);
+	Screen->BindNPCService(*NPC);
+	Screen->RestoreMenuBookmark(CraftBookmark);
+	TestEqual(TEXT("Returning clamps the old batch to current materials"), Screen->CaptureMenuBookmark().Quantity, 2);
+	FPDNPCMenuBookmark RemovedRecipe = CraftBookmark;
+	RemovedRecipe.OfferId = TEXT("Item.RemovedRecipe");
+	Screen->RestoreMenuBookmark(RemovedRecipe);
+	TestEqual(TEXT("A removed recipe falls back to an available recipe"), Screen->CaptureMenuBookmark().OfferId, OpenRecipe.ItemId.GetTagName());
+	TestEqual(TEXT("A fallback recipe starts with one batch"), Screen->CaptureMenuBookmark().Quantity, 1);
+	Screen->RestoreMenuBookmark(LockedBookmark);
+	TestEqual(TEXT("Returning preserves a locked recipe being inspected"), Screen->CaptureMenuBookmark().OfferId, LockedRecipe.ItemId.GetTagName());
+	if (auto* Confirm = Cast<UPDButtonBase>(CraftLayout->GetWidgetFromName(TEXT("CraftConfirmButton"))))
+		TestFalse(TEXT("Restoring a bookmark never unlocks crafting"), Confirm->GetIsEnabled());
+	TestTrue(TEXT("Remove remaining fixture materials"), CraftInventory->ServerConsumeFromInventoryThenStash(Material.ItemId, 2) == EPDItemContainerResult::Success);
+	UDataTable* EmptyRecipes = NewObject<UDataTable>();
+	EmptyRecipes->RowStruct = FPDServiceItemData::StaticStruct();
+	Service->ServiceItems = EmptyRecipes;
+	Screen->ShowServiceTab(EPDServiceTab::Craft);
+	TestTrue(TEXT("Empty recipe list clears the previous recipe identity"), Screen->CaptureMenuBookmark().OfferId.IsNone());
+	if (const auto* Count = Cast<UCommonTextBlock>(CraftLayout->GetWidgetFromName(TEXT("CraftRecipeCount"))))
+		TestTrue(TEXT("Empty recipe list clears its visible recipe count"), Count->GetText().ToString().Contains(TEXT("0")));
+	if (CraftQuantityInput) TestEqual(TEXT("Empty recipe list resets visible batch quantity"), CraftQuantityInput->GetText().ToString(), FString(TEXT("1")));
+	if (auto* Confirm = Cast<UPDButtonBase>(CraftLayout->GetWidgetFromName(TEXT("CraftConfirmButton"))))
+		TestFalse(TEXT("Empty recipe list has no craft action"), Confirm->GetIsEnabled());
+	Service->ServiceItems = OriginalServiceItems;
+	FPDNPCMenuBookmark CoreRecipe;
+	CoreRecipe.ServiceTab = EPDServiceTab::Craft;
+	CoreRecipe.OfferId = TEXT("Item.Id.Core.Lesser");
+	Screen->RestoreMenuBookmark(CoreRecipe);
+	TestEqual(TEXT("Blacksmith craft includes the production core recipe"), Screen->CaptureMenuBookmark().OfferId, CoreRecipe.OfferId);
+	if (auto* Confirm = Cast<UPDButtonBase>(CraftLayout->GetWidgetFromName(TEXT("CraftConfirmButton"))))
+		TestFalse(TEXT("Moving core craft preserves the quest unlock"), Confirm->GetIsEnabled());
+	const FGameplayTag CoreTag = FGameplayTag::RequestGameplayTag(CoreRecipe.OfferId);
+	const FGameplayTag FragmentTag = FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Material.CoreFragment"));
+	auto* CoreRuntime = FindFProperty<FStructProperty>(UPDServiceComponent::StaticClass(), TEXT("RuntimeState"))->ContainerPtrToValuePtr<FPDServiceRuntimeState>(Service);
+	CoreRuntime->UnlockedItems.AddTag(CoreTag);
+	TestTrue(TEXT("Core recipe fixture supplies bag fragments"), CraftInventory->ServerCreateItem(FragmentTag, 2) == EPDItemContainerResult::Success);
+	TestTrue(TEXT("Core recipe fixture supplies stash fragments"), CraftInventory->ServerCreateInStash(FragmentTag, 2) == EPDItemContainerResult::Success);
+	const int32 CoresBefore = CraftInventory->CountIncludingStash(CoreTag);
+	Screen->RestoreMenuBookmark(CoreRecipe);
+	if (auto* Confirm = Cast<UPDButtonBase>(CraftLayout->GetWidgetFromName(TEXT("CraftConfirmButton"))))
+	{
+		TestTrue(TEXT("Unlocked core is craftable at the blacksmith"), Confirm->GetIsEnabled());
+		Confirm->OnClicked().Broadcast();
+	}
+	TestEqual(TEXT("Blacksmith craft consumes all four production fragments"), CraftInventory->CountIncludingStash(FragmentTag), 0);
+	TestEqual(TEXT("Blacksmith craft grants one production core"), CraftInventory->CountIncludingStash(CoreTag), CoresBefore + 1);
+	CoreRuntime->UnlockedItems.RemoveTag(CoreTag);
+	NPC->SetData(NPCs, TEXT("NPC_CoreSpecialist"));
+	UClass* StationResearchClass = LoadClass<UUserWidget>(nullptr, TEXT("/Game/PADO/UI/NPC/WBP_NPCResearchOrbitView_Station.WBP_NPCResearchOrbitView_Station_C"));
+	UClass* StationTrackClass = LoadClass<UUserWidget>(nullptr, TEXT("/Game/PADO/UI/NPC/WBP_NPCResearchOrbitNode_Station.WBP_NPCResearchOrbitNode_Station_C"));
+	UClass* StationStageRowClass = LoadClass<UUserWidget>(nullptr, TEXT("/Game/PADO/UI/NPC/WBP_NPCResearchStep_Station.WBP_NPCResearchStep_Station_C"));
+	if (!TestNotNull(TEXT("Station research WBP"), StationResearchClass) || !TestNotNull(TEXT("Station research track WBP"), StationTrackClass)
+		|| !TestNotNull(TEXT("Station research stage row WBP"), StationStageRowClass)) return false;
+	Screen->ResearchViewClass = StationResearchClass;
+	Screen->ResearchTrackClass = StationTrackClass;
+	Screen->ResearchStageRowClass = StationStageRowClass;
+	Screen->BindNPCService(*NPC);
+	const TArray<EPDServiceTab> DoctorTabs = PDServiceNPCUI::GetTabs(*NPC);
+	TestTrue(TEXT("Doctor offers research and quests without duplicate core crafting"), DoctorTabs.Num() == 2 && DoctorTabs.Contains(EPDServiceTab::Upgrade) && DoctorTabs.Contains(EPDServiceTab::Quest));
+	Screen->SetServiceTabs(DoctorTabs);
 	Screen->ShowServiceTab(EPDServiceTab::Upgrade);
+	TestTrue(TEXT("Research mounts the actual station WBP"), CraftHost->GetChildAt(0)->GetClass() == StationResearchClass);
+	if (CraftQuantityInput)
+	{
+		UWidget* ResearchLayout = CraftHost->GetChildAt(0);
+		CraftQuantityInput->OnTextCommitted.Broadcast(FText::FromString(TEXT("1")), ETextCommit::OnUserMovedFocus);
+		TestTrue(TEXT("A delayed craft commit leaves the research page mounted"),
+			ResearchLayout && ResearchLayout != CraftLayout && CraftHost->GetChildAt(0) == ResearchLayout);
+	}
 	Capture(TEXT("Research.png"));
 	TestEqual(TEXT("Viewing research never upgrades it"), Service->GetRuntimeState().ResearchLevels.Num(), 0);
 	const auto Nodes = [&]
 	{
 		TArray<UWidget*> All; GatherNPCWidgets(Screen, All);
 		TArray<UPDResearchStageButton*> Result;
-		for (UWidget* Widget : All) if (auto* Node = Cast<UPDResearchStageButton>(Widget)) Result.Add(Node);
+		for (UWidget* Widget : All) if (auto* Node = Cast<UPDResearchStageButton>(Widget); Node && Node->GetName().StartsWith(TEXT("ResearchNode_"))) Result.Add(Node);
+		return Result;
+	};
+	const auto Orbits = [&]
+	{
+		TArray<UWidget*> All; GatherNPCWidgets(Screen, All);
+		TArray<UPDResearchStageButton*> Result;
+		for (UWidget* Widget : All) if (auto* Node = Cast<UPDResearchStageButton>(Widget); Node && Node->GetName().StartsWith(TEXT("ResearchOrbit_"))) Result.Add(Node);
 		return Result;
 	};
 	const auto PurchaseButton = [&]() -> UPDButtonBase*
@@ -347,11 +480,23 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		for (int32 I = 0; I < Path.Widgets.Num(); ++I) Path.Widgets[I].Widget->OnMouseEnter(Path.Widgets[I].Geometry, Down);
 		const auto* States = Cast<UWidgetSwitcher>(Node->GetWidgetFromName(TEXT("StageStates")));
 		TestTrue(TEXT("Stage WBP has a distinct hover presentation"), States && States->GetNumWidgets() == 5);
-		TestTrue(TEXT("Hover uses the gray or already-selected amber state"), States && (States->GetActiveWidgetIndex() == 4 || States->GetActiveWidgetIndex() == 3));
+		TestTrue(TEXT("Hover uses hover or already-selected state"), States && (States->GetActiveWidgetIndex() == 4 || States->GetActiveWidgetIndex() == 3));
 		TestTrue(TEXT("Stage handles mouse down"), FSlateApplication::Get().RoutePointerDownEvent(Path, Down).IsEventHandled());
 		TestTrue(TEXT("Stage handles mouse up"), FSlateApplication::Get().RoutePointerUpEvent(Path, Up).IsEventHandled());
 	};
-	TestEqual(TEXT("Eight independent five-stage tracks"), Nodes().Num(), 40);
+	TestEqual(TEXT("All eight independent research circles are present"), Orbits().Num(), 8);
+	TestEqual(TEXT("Selected research has five stage selectors"), Nodes().Num(), 5);
+	for (auto* Orbit : Orbits())
+	{
+		const auto* Ring = Cast<UPDResearchProgressRing>(Orbit->GetWidgetFromName(TEXT("OrbitProgress")));
+		TestTrue(TEXT("Research circles expose confirmed progress independently of selection"), Ring && Ring->CompletedLevels == 0 && Ring->MaximumLevels == 5);
+	}
+	const auto ExistingOrbits = Orbits();
+	for (auto* Orbit : ExistingOrbits) if (Orbit->GetName().StartsWith(TEXT("ResearchOrbit_Research_CarryWeight"))) { ClickResearchNode(Orbit); break; }
+	TestTrue(TEXT("Choosing research reuses the eight authored orbit entries"), Orbits() == ExistingOrbits);
+	TestEqual(TEXT("Choosing a circle selects its research without spending"), Screen->CaptureMenuBookmark().OfferId, FName(TEXT("Research_CarryWeight")));
+	TestEqual(TEXT("Choosing a circle never buys a level"), Service->GetRuntimeState().ResearchLevels.Num(), 0);
+	for (auto* Orbit : Orbits()) if (Orbit->GetName().StartsWith(TEXT("ResearchOrbit_Research_MaxHealth"))) { ClickResearchNode(Orbit); break; }
 	TestFalse(TEXT("Research does not show stale effect-disconnected warning"), HasText(UPDServiceViewModel::Text(TEXT("Research.EffectsPending"))));
 	TestFalse(TEXT("Research does not show stale persistence-disconnected warning"), HasText(UPDServiceViewModel::Text(TEXT("Status.RuntimeOnly"))));
 	if (auto* Buy = PurchaseButton()) TestFalse(TEXT("Locked research cannot be purchased"), Buy->GetIsEnabled());
@@ -379,6 +524,13 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	TestTrue(TEXT("Future stage selector exists"), bFoundFutureStage);
 	TestEqual(TEXT("Stage selection never purchases"), Runtime->GetResearchLevel(TEXT("Research_MaxHealth")), 0);
 	if (auto* Buy = PurchaseButton()) TestFalse(TEXT("Later stage requires the preceding stage"), Buy->GetIsEnabled());
+	const FPDNPCMenuBookmark FutureResearch = Screen->CaptureMenuBookmark();
+	TestEqual(TEXT("Research bookmark captures the inspected track"), FutureResearch.OfferId, FName(TEXT("Research_MaxHealth")));
+	TestEqual(TEXT("Research bookmark captures the inspected future stage"), FutureResearch.Quantity, 3);
+	Screen->BindNPCService(*NPC);
+	Screen->RestoreMenuBookmark(FutureResearch);
+	TestEqual(TEXT("Inventory return restores research inspector"), Screen->CaptureMenuBookmark().Quantity, 3);
+	if (auto* Buy = PurchaseButton()) TestFalse(TEXT("Restoring a future stage never permits purchase"), Buy->GetIsEnabled());
 	bool bFoundNextStage = false;
 	for (auto* Node : Nodes()) if (Node->GetName().StartsWith(TEXT("ResearchNode_Research_MaxHealth_Stage1_Node"))) { bFoundNextStage = true; ClickResearchNode(Node); break; }
 	TestTrue(TEXT("Next stage selector exists"), bFoundNextStage);
@@ -398,8 +550,19 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	}
 	TestEqual(TEXT("Cancel preserves materials"), Inventory->CountInStash(CostTag), Before);
 	if (auto* Buy = PurchaseButton()) Buy->OnClicked().Broadcast();
+	const FPDNPCMenuBookmark ConfirmedInspector = Screen->CaptureMenuBookmark();
+	Screen->BindNPCService(*NPC);
+	Screen->RestoreMenuBookmark(ConfirmedInspector);
+	TestEqual(TEXT("Inventory return never purchases research"), Runtime->GetResearchLevel(TEXT("Research_MaxHealth")), 0);
+	TestEqual(TEXT("Inventory return preserves research materials"), Inventory->CountInStash(CostTag), Before);
+	if (auto* Buy = PurchaseButton())
+		TestTrue(TEXT("Inventory return clears the pending confirmation"), ButtonText->GetPropertyValue_InContainer(Buy).EqualTo(UPDServiceViewModel::Text(TEXT("Research.UI.Purchase"))));
+	if (auto* Buy = PurchaseButton()) Buy->OnClicked().Broadcast();
 	if (auto* Buy = PurchaseButton()) { Buy->OnClicked().Broadcast(); Buy->OnClicked().Broadcast(); }
 	TestEqual(TEXT("Confirmed UI purchase uses existing service"), Runtime->GetResearchLevel(TEXT("Research_MaxHealth")), 1);
+	for (auto* Orbit : Orbits())
+		if (const auto* Ring = Cast<UPDResearchProgressRing>(Orbit->GetWidgetFromName(TEXT("OrbitProgress"))))
+			TestEqual(TEXT("Only the successfully upgraded circle grows its border"), Ring->CompletedLevels, Orbit->GetName().StartsWith(TEXT("ResearchOrbit_Research_MaxHealth")) ? 1 : 0);
 	TestEqual(TEXT("Exactly one stage cost consumed"), Inventory->CountInStash(CostTag), Before - UIResearch->FindRow<FPDServiceResearchData>(TEXT("Research_MaxHealth"), TEXT("Test"))->Costs[0]);
 	Screen->ShowDialog(); Screen->ShowServiceTab(EPDServiceTab::Upgrade);
 	TestTrue(TEXT("Reopened UI shows confirmed level"), HasText(FText::Format(UPDServiceViewModel::Text(TEXT("Research.UI.Count")), FText::AsNumber(1), FText::AsNumber(5))));
@@ -408,12 +571,204 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	Capture(TEXT("Research-1024x768.png"), FVector2D(1024, 768));
 	// The boss quest belongs to the core specialist.
 	Screen->ShowQuestTab();
-	TestTrue(TEXT("Boss quest selectable"), SelectQuest(TEXT("Quest_Boss_CityHall")));
-	const FText AcceptedFormat = UPDServiceViewModel::Text(TEXT("Quest.RequirementAccepted"));
-	TestTrue(TEXT("Accepted OR prerequisite reads 'A accepted or B accepted'"), HasText(FText::Format(PrerequisiteFormat, FText::Join(UPDServiceViewModel::Text(TEXT("Quest.Or")),
-		TArray<FText>{FText::Format(AcceptedFormat, QuestTitle(TEXT("Quest_Sniper"))), FText::Format(AcceptedFormat, QuestTitle(TEXT("Quest_ArmorT3"))),
-			FText::Format(AcceptedFormat, QuestTitle(TEXT("Quest_BackpackT3")))}))));
+	TestFalse(TEXT("Unavailable boss quest stays out of the current NPC conversation"), SelectQuest(TEXT("Quest_Boss_CityHall")));
 	Capture(TEXT("QuestBossPrerequisite.png"));
+	// The station catalog uses the same actionable quest list as the NPC page.
+	UUserWidget* StationLayout = PDNPCDesigner::GetLayout(Screen);
+	if (auto* Overlay = StationLayout ? Cast<UOverlay>(StationLayout->GetRootWidget()) : nullptr)
+	{
+		auto* Marker = StationLayout->WidgetTree->ConstructWidget<USpacer>(USpacer::StaticClass(), TEXT("StationCatalogLayout"));
+		Marker->SetVisibility(ESlateVisibility::Collapsed);
+		Overlay->AddChildToOverlay(Marker);
+		NPC->SetData(NPCs, TEXT("NPC_Supplier"));
+		Screen->BindNPCService(*NPC);
+		Screen->ShowQuestTab();
+		TestFalse(TEXT("Station hides future supplier quests"), SelectQuest(TEXT("Quest_BackpackT3")));
+		NPC->SetData(NPCs, TEXT("NPC_Blacksmith"));
+		Screen->BindNPCService(*NPC);
+		Screen->ShowQuestTab();
+		TestTrue(TEXT("Station retains an accepted quest"), SelectQuest(TEXT("Quest_FirstAmmo")));
+		TestFalse(TEXT("Station hides the locked successor of an active quest"), SelectQuest(TEXT("Quest_Shotgun")));
+		Runtime->CompletedQuests.AddUnique(TEXT("Quest_FirstAmmo"));
+		Screen->BindNPCService(*NPC);
+		Screen->ShowQuestTab();
+		TestFalse(TEXT("Completed quests leave the current list"), SelectQuest(TEXT("Quest_FirstAmmo")));
+		TestTrue(TEXT("A newly unlocked quest enters the station list"), SelectQuest(TEXT("Quest_Shotgun")));
+		Capture(TEXT("StationActionableQuests.png"));
+		NPC->SetData(NPCs, TEXT("NPC_CoreSpecialist"));
+		Screen->BindNPCService(*NPC);
+		Screen->SetServiceTabs(PDServiceNPCUI::GetTabs(*NPC));
+		Screen->ShowServiceTab(EPDServiceTab::Upgrade);
+		const auto* Identity = Cast<UCommonTextBlock>(FindNPCWidget(Screen, TEXT("ShopNameText")));
+		TestTrue(TEXT("Station research retains the doctor's identity beside the back action"), Identity && Identity->GetText().EqualTo(NPC->GetNameTag()));
+	}
+	else AddError(TEXT("Station fixture requires the authored shell overlay"));
+	// Render the production station shell at exact sizes as well as exercising the
+	// shared service above. Desktop window borders must not change this QA basis.
+	if (FApp::CanEverRender())
+	{
+		UClass* StationClass = LoadClass<UPDNPCTradeWidget>(nullptr, TEXT("/Game/PADO/UI/NPC/WBP_NPCTrade_Station.WBP_NPCTrade_Station_C"));
+		if (!TestNotNull(TEXT("Production station screen"), StationClass)) return false;
+		auto* Authored = CreateWidget<UPDNPCTradeWidget>(Controller, StationClass);
+		Authored->AddToRoot();
+		ON_SCOPE_EXIT { Authored->DeactivateWidget(); Authored->RemoveFromRoot(); };
+		FindFProperty<FBoolProperty>(UCommonActivatableWidget::StaticClass(), TEXT("bIsBackHandler"))->SetPropertyValue_InContainer(Authored, false);
+		const TSharedRef<SWidget> AuthoredSlate = Authored->TakeWidget();
+		Authored->ActivateWidget();
+		PDServiceNPCUI::ConfigureScreen(*Authored, *NPC);
+		Authored->ShowServiceTab(EPDServiceTab::Upgrade);
+		const auto VerifyComposition = [&](FIntPoint Size)
+		{
+			FWidgetRenderer Renderer(false);
+			UTextureRenderTarget2D* Target = nullptr;
+			for (int32 Frame = 0; Frame < 3; ++Frame) Target = Renderer.DrawWidget(AuthoredSlate, FVector2D(Size));
+			const auto Bounds = [Authored](const UWidget& Widget)
+			{
+				const FGeometry& Root = Authored->GetCachedGeometry();
+				const FGeometry& Geometry = Widget.GetCachedGeometry();
+				return FSlateRect(Root.AbsoluteToLocal(Geometry.GetAbsolutePosition()), Root.AbsoluteToLocal(Geometry.LocalToAbsolute(Geometry.GetLocalSize())));
+			};
+			TArray<UWidget*> All; GatherNPCWidgets(Authored, All);
+			TArray<FSlateRect> Circles;
+			for (UWidget* Widget : All)
+				if (Widget->GetName().StartsWith(TEXT("ResearchOrbit_"))) Circles.Add(Bounds(*Widget));
+			TestEqual(TEXT("Every exact-size composition keeps all eight circles"), Circles.Num(), 8);
+			for (int32 I = 0; I < Circles.Num(); ++I)
+			{
+				const FSlateRect& Rect = Circles[I];
+				TestTrue(TEXT("Research circle and label stay within the frame"), Rect.Left >= 0 && Rect.Top >= 0 && Rect.Right <= Size.X + 1 && Rect.Bottom <= Size.Y + 1);
+				TestTrue(TEXT("Research selectors retain a readable size"), Rect.GetSize().X >= 96.f);
+				for (int32 J = I + 1; J < Circles.Num(); ++J)
+					TestFalse(TEXT("Research selectors never overlap"), FSlateRect::DoRectanglesIntersect(Rect, Circles[J]));
+			}
+			const auto* Host = Cast<UVerticalBox>(PDNPCDesigner::FindWidget(Authored, TEXT("PendingPage")));
+			const auto* View = Host && Host->GetChildrenCount() ? Cast<UUserWidget>(Host->GetChildAt(0)) : nullptr;
+			for (const TCHAR* Name : {TEXT("ResearchPurchase"), TEXT("ResearchStagePicker")})
+				if (const UWidget* Widget = View ? View->GetWidgetFromName(Name) : nullptr)
+				{
+					const FSlateRect Rect = Bounds(*Widget);
+					TestTrue(TEXT("Research inspection and purchase controls stay inside the frame"), Rect.Left >= 0 && Rect.Top >= 0 && Rect.Right <= Size.X + 1 && Rect.Bottom <= Size.Y + 1);
+				}
+			FBufferArchive Bytes;
+			const FString File = FPaths::ProjectSavedDir() / TEXT("Automation/NPCProgress") / FString::Printf(TEXT("StationResearch-%dx%d.png"), Size.X, Size.Y);
+			TestTrue(TEXT("Exact-size production research capture saves"), Target && FImageUtils::ExportRenderTarget2DAsPNG(Target, Bytes) && FFileHelper::SaveArrayToFile(Bytes, *File));
+			AddInfo(FString::Printf(TEXT("Production research geometry and capture: %dx%d"), Size.X, Size.Y));
+		};
+		VerifyComposition(FIntPoint(1920,1080));
+		VerifyComposition(FIntPoint(1280,960));
+		VerifyComposition(FIntPoint(2560,1080));
+		NPC->SetData(NPCs, TEXT("NPC_Blacksmith"));
+		PDServiceNPCUI::ConfigureScreen(*Authored, *NPC);
+		Authored->ShowServiceTab(EPDServiceTab::Craft);
+		for (FIntPoint Size : {FIntPoint(1920,1080), FIntPoint(1280,960), FIntPoint(2560,1080)})
+		{
+			FWidgetRenderer Renderer(false);
+			UTextureRenderTarget2D* Target = nullptr;
+			for (int32 Frame = 0; Frame < 3; ++Frame) Target = Renderer.DrawWidget(AuthoredSlate, FVector2D(Size));
+			const auto* Host = Cast<UVerticalBox>(PDNPCDesigner::FindWidget(Authored, TEXT("PendingPage")));
+			auto* View = Host && Host->GetChildrenCount() ? Cast<UUserWidget>(Host->GetChildAt(0)) : nullptr;
+			if (!TestNotNull(TEXT("Production crafting view"), View)) return false;
+			const auto Bounds = [Authored](const UWidget& Widget)
+			{
+				const auto& Root = Authored->GetCachedGeometry();
+				const auto& G = Widget.GetCachedGeometry();
+				return FSlateRect(Root.AbsoluteToLocal(G.GetAbsolutePosition()), Root.AbsoluteToLocal(G.LocalToAbsolute(G.GetLocalSize())));
+			};
+			const UWidget* Action = View->GetWidgetFromName(TEXT("CraftConfirmButton"));
+			if (!TestNotNull(TEXT("Craft action exists independently of scroll content"), Action)) return false;
+			const FSlateRect ActionBefore = Bounds(*Action);
+			TestTrue(TEXT("Craft action stays fully inside each aspect ratio"), ActionBefore.Left >= 0 && ActionBefore.Top >= 0 && ActionBefore.Right <= Size.X+1 && ActionBefore.Bottom <= Size.Y+1);
+			TestTrue(TEXT("Craft action retains a usable pointer target"), ActionBefore.GetSize().X >= 120 && ActionBefore.GetSize().Y >= 40);
+			const auto* Recipes = Cast<UPanelWidget>(View->GetWidgetFromName(TEXT("CraftItemSlots")));
+			TestTrue(TEXT("Production crafting keeps a real recipe list"), Recipes && Recipes->GetChildrenCount() > 2);
+			int32 FirstRowCount = 0;
+			if (Recipes && Recipes->GetChildrenCount())
+			{
+				const float FirstY = Bounds(*Recipes->GetChildAt(0)).Top;
+				for (UWidget* Card : Recipes->GetAllChildren())
+					if (FMath::IsNearlyEqual(Bounds(*Card).Top, FirstY, 1.f)) ++FirstRowCount;
+			}
+			TestTrue(TEXT("Craft grid adapts without becoming a single narrow column"), FirstRowCount >= 2);
+			if (const auto* Materials = Cast<UPanelWidget>(View->GetWidgetFromName(TEXT("CraftMaterialSlots"))))
+				for (UWidget* Child : Materials->GetAllChildren())
+					if (const auto* Row = Cast<UUserWidget>(Child))
+						for (const TCHAR* Name : {TEXT("MaterialCount"), TEXT("MaterialMissing")})
+							if (const UWidget* Count = Row->GetWidgetFromName(Name); Count && Count->IsVisible())
+								TestTrue(TEXT("Ingredient counts stay inside the scrollable material column"), Bounds(*Count).Right <= Bounds(*Materials).Right + 1.f);
+			for (const TCHAR* Name : {TEXT("CraftInfoScroll"), TEXT("CraftListScroll")})
+				if (auto* Scroll = Cast<UScrollBox>(View->GetWidgetFromName(Name))) Scroll->SetScrollOffset(10000.f);
+			for (int32 Frame = 0; Frame < 3; ++Frame) Target = Renderer.DrawWidget(AuthoredSlate, FVector2D(Size));
+			const FSlateRect ActionAfter = Bounds(*Action);
+			TestTrue(TEXT("Scrolling recipes or ingredients never moves the craft action"), FMath::IsNearlyEqual(ActionBefore.Top, ActionAfter.Top, 1.f) && FMath::IsNearlyEqual(ActionBefore.Bottom, ActionAfter.Bottom, 1.f));
+			for (const TCHAR* Name : {TEXT("CraftInfoScroll"), TEXT("CraftListScroll")})
+				if (auto* Scroll = Cast<UScrollBox>(View->GetWidgetFromName(Name))) Scroll->SetScrollOffset(0.f);
+			for (int32 Frame = 0; Frame < 3; ++Frame) Target = Renderer.DrawWidget(AuthoredSlate, FVector2D(Size));
+			FBufferArchive Bytes;
+			const FString File = FPaths::ProjectSavedDir() / TEXT("Automation/NPCProgress") / FString::Printf(TEXT("StationCraft-%dx%d.png"), Size.X, Size.Y);
+			TestTrue(TEXT("Exact-size production craft capture saves"), Target && FImageUtils::ExportRenderTarget2DAsPNG(Target, Bytes) && FFileHelper::SaveArrayToFile(Bytes, *File));
+		}
+		// Verify the enabled presentation with real recipe data in the isolated test
+		// inventory. This does not alter any saved player profile or production table.
+		const FName Offer = Authored->CaptureMenuBookmark().OfferId;
+		for (FName RowId : Service->GetServiceItems()->GetRowNames())
+		{
+			const auto* Recipe = Service->GetServiceItems()->FindRow<FPDServiceItemData>(RowId, TEXT("Craft presentation"));
+			if (!Recipe || Recipe->ItemId.GetTagName() != Offer || Recipe->CraftNPC != FName(TEXT("NPC_Blacksmith"))) continue;
+			for (const auto& Ingredient : Recipe->Materials)
+				TestTrue(TEXT("Isolated crafting preview receives its real ingredients"), CraftInventory->ServerCreateInStash(Ingredient.ItemId, Ingredient.Count * 2) == EPDItemContainerResult::Success);
+			break;
+		}
+		PDServiceNPCUI::ConfigureScreen(*Authored, *NPC);
+		Authored->ShowServiceTab(EPDServiceTab::Craft);
+		if (const auto* Host = Cast<UVerticalBox>(PDNPCDesigner::FindWidget(Authored, TEXT("PendingPage"))); Host && Host->GetChildrenCount())
+			if (auto* View = Cast<UUserWidget>(Host->GetChildAt(0)))
+			{
+				const UWidget* Action = View->GetWidgetFromName(TEXT("CraftConfirmButton"));
+				TestTrue(TEXT("The production crafting action becomes enabled when its real ingredients are present"), Action && Action->GetIsEnabled());
+				FWidgetRenderer Renderer(false);
+				UTextureRenderTarget2D* Target = nullptr;
+				for (int32 Frame = 0; Frame < 3; ++Frame) Target = Renderer.DrawWidget(AuthoredSlate, FVector2D(1920,1080));
+				FBufferArchive Bytes;
+				const FString File = FPaths::ProjectSavedDir() / TEXT("Automation/NPCProgress/StationCraft-Ready-1920x1080.png");
+				TestTrue(TEXT("Enabled production craft capture saves"), Target && FImageUtils::ExportRenderTarget2DAsPNG(Target, Bytes) && FFileHelper::SaveArrayToFile(Bytes, *File));
+			}
+		NPC->SetData(NPCs, TEXT("NPC_CoreSpecialist"));
+		PDServiceNPCUI::ConfigureScreen(*Authored, *NPC);
+		Authored->ShowServiceTab(EPDServiceTab::Upgrade);
+		if (const UWidget* Backdrop = PDNPCDesigner::FindWidget(Authored, TEXT("CraftBackdropLayer")))
+			TestFalse(TEXT("Leaving crafting removes its dedicated backdrop"), Backdrop->IsVisible());
+		// A real multi-reward quest must scroll its contents without losing the action.
+		NPC->SetData(NPCs, TEXT("NPC_Blacksmith"));
+		PDServiceNPCUI::ConfigureScreen(*Authored, *NPC);
+		Authored->ShowQuestTab();
+		for (FIntPoint Size : {FIntPoint(1920,1080), FIntPoint(1280,960), FIntPoint(2560,1080)})
+		{
+			FWidgetRenderer Renderer(false);
+			UTextureRenderTarget2D* Target = nullptr;
+			for (int32 Frame = 0; Frame < 3; ++Frame) Target = Renderer.DrawWidget(AuthoredSlate, FVector2D(Size));
+			auto* Action = FindNPCWidget(Authored, TEXT("QuestAction"));
+			auto* Scroll = Cast<UScrollBox>(FindNPCWidget(Authored, TEXT("QuestInfoScroll")));
+			if (!TestNotNull(TEXT("Production quest action"), Action) || !TestNotNull(TEXT("Production quest scroll"), Scroll)) return false;
+			const auto Bounds = [Authored](const UWidget& Widget)
+			{
+				const FGeometry& Root = Authored->GetCachedGeometry();
+				const FGeometry& G = Widget.GetCachedGeometry();
+				return FSlateRect(Root.AbsoluteToLocal(G.GetAbsolutePosition()), Root.AbsoluteToLocal(G.LocalToAbsolute(G.GetLocalSize())));
+			};
+			const FSlateRect QuestActionBefore = Bounds(*Action);
+			TestTrue(TEXT("Quest action remains visible at every supported ratio"), Action->IsVisible() && QuestActionBefore.Left >= 0 && QuestActionBefore.Top >= 0 && QuestActionBefore.Right <= Size.X + 1 && QuestActionBefore.Bottom <= Size.Y - 64);
+			TestTrue(TEXT("Quest action retains a usable pointer target"), QuestActionBefore.GetSize().X >= 120 && QuestActionBefore.GetSize().Y >= 40);
+			Scroll->SetScrollOffset(10000.f);
+			for (int32 Frame = 0; Frame < 3; ++Frame) Target = Renderer.DrawWidget(AuthoredSlate, FVector2D(Size));
+			const FSlateRect QuestActionAfter = Bounds(*Action);
+			TestTrue(TEXT("Scrolling quest details never moves its action"), FMath::IsNearlyEqual(QuestActionBefore.Top, QuestActionAfter.Top, 1.f) && FMath::IsNearlyEqual(QuestActionBefore.Bottom, QuestActionAfter.Bottom, 1.f));
+			Scroll->SetScrollOffset(0.f);
+			for (int32 Frame = 0; Frame < 3; ++Frame) Target = Renderer.DrawWidget(AuthoredSlate, FVector2D(Size));
+			FBufferArchive Bytes;
+			const FString File = FPaths::ProjectSavedDir() / TEXT("Automation/NPCProgress") / FString::Printf(TEXT("StationQuest-%dx%d.png"), Size.X, Size.Y);
+			TestTrue(TEXT("Production quest capture saves"), Target && FImageUtils::ExportRenderTarget2DAsPNG(Target, Bytes) && FFileHelper::SaveArrayToFile(Bytes, *File));
+		}
+	}
 	return true;
 }
 #endif

@@ -14,7 +14,10 @@
 #include "Core/Station/PDStationGameState.h"
 #include "CommonTextBlock.h"
 #include "Components/Border.h"
+#include "Components/Image.h"
 #include "Components/Button.h"
+#include "Components/VerticalBox.h"
+#include "Camera/CameraActor.h"
 #include "CommonInputSettings.h"
 #include "ICommonInputModule.h"
 #include "UObject/UnrealType.h"
@@ -29,6 +32,9 @@
 #include "Engine/GameInstance.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/LocalPlayer.h"
+#include "Engine/Texture2D.h"
+#include "Engine/UserInterfaceSettings.h"
+#include "Widgets/Layout/SDPIScaler.h"
 #include "Slate/SceneViewport.h"
 #include "Widgets/SViewport.h"
 #include "UI/PDUISubsystem.h"
@@ -51,7 +57,7 @@ bool FPDStationPrepTest::RunTest(const FString&)
 	auto* Guest=PDCharacterTestUtils::SpawnPlayerState(World);
 	VM->StationState=State; VM->bInStation=true; VM->bLocalHost=true; VM->Phase=EPDStationPhase::StationOpen;
 	FPDStationSnapshot RegionSnapshot;
-	FPDStationRegionState CoreRegion; CoreRegion.Access.RegionId=TEXT("TestRegion"); CoreRegion.DisplayName=FText::FromString(TEXT("시험 지역"));
+	FPDStationRegionState CoreRegion; CoreRegion.Access.RegionId=TEXT("CityHall"); CoreRegion.DisplayName=FText::FromString(TEXT("바스타티아 거주구역"));
 	CoreRegion.bIsAvailable=true; CoreRegion.Access.Code=EPDRegionAccessCode::ProfileNotReady;
 	RegionSnapshot.Regions.Add(CoreRegion); RegionSnapshot.SelectedRegionId=CoreRegion.Access.RegionId;
 	VM->RefreshRegions(RegionSnapshot);
@@ -64,6 +70,13 @@ bool FPDStationPrepTest::RunTest(const FString&)
 	TestTrue(TEXT("The main map card belongs to the authored view"),Screen->PreparationView->GetWidgetFromName(TEXT("MapButton"))==Screen->MapButton);
 	TestNull(TEXT("Character chooser is absent from the authored view"),Screen->PreparationView->GetWidgetFromName(TEXT("CharacterPicker")));
 	TestNotNull(TEXT("Map atlas remains included"),Screen->PreparationAtlas.Get());
+	auto* Thumbnail=Cast<UImage>(Screen->MapButton->GetWidgetFromName(TEXT("Art")));
+	if (TestNotNull(TEXT("Thumbnail uses the authored Image"),Thumbnail))
+	{
+		TestTrue(TEXT("Thumbnail preserves the existing atlas texture"),Thumbnail->GetBrush().GetResourceObject()==Screen->PreparationAtlas.Get());
+		TestTrue(TEXT("Native rounded image drawing clips the thumbnail corners"),Thumbnail->GetBrush().DrawAs==ESlateBrushDrawType::RoundedBox);
+	}
+	TestNull(TEXT("Card content does not depend on a separate retained render target"),Screen->MapButton->GetWidgetFromName(TEXT("RoundedContent")));
 	TestFalse(TEXT("Unavailable region prevents departure"),Screen->ReadyButton->GetIsEnabled());
 	TestEqual(TEXT("Host uses departure rather than a ready button"),FindFProperty<FTextProperty>(UPDButtonBase::StaticClass(),TEXT("ButtonText"))->GetPropertyValue_InContainer(Screen->ReadyButton).ToString(),UPDStationViewModel::Text(TEXT("Station.Button.Depart")).ToString());
 	auto* MapInput=Cast<UButton>(Screen->MapButton->WidgetTree->RootWidget);
@@ -80,18 +93,18 @@ bool FPDStationPrepTest::RunTest(const FString&)
 	MapInput->OnClicked.Broadcast(); TestNotNull(TEXT("Guest can browse regions through map button input"),Screen->RegionPicker.Get());
 	for(const auto& Card:Screen->RegionCards)TestFalse(TEXT("Guest cannot change region"),Card->GetIsEnabled());
 	Screen->CloseRegionPicker(); VM->bLocalHost=true; Screen->Refresh();
-	const auto Capture=[&](FVector2D Size,const TCHAR* File)
+	const auto Capture=[&](const TSharedRef<SWidget>& Content,FVector2D Size,const TCHAR* File)
 	{
 		if(!FApp::CanEverRender())return;
-		FWidgetRenderer Renderer(false); Renderer.DrawWidget(Slate,Size);
-		if(auto* Target=Renderer.DrawWidget(Slate,Size))
+		FWidgetRenderer Renderer(false); Renderer.DrawWidget(Content,Size);
+		if(auto* Target=Renderer.DrawWidget(Content,Size))
 		{
 			FBufferArchive Bytes; IFileManager::Get().MakeDirectory(*(FPaths::ProjectSavedDir()/TEXT("StationPreparation")),true);
 			if(FImageUtils::ExportRenderTarget2DAsPNG(Target,Bytes))FFileHelper::SaveArrayToFile(Bytes,*(FPaths::ProjectSavedDir()/TEXT("StationPreparation")/File));
 		}
 	};
-	Capture(FVector2D(1600,900),TEXT("Preparation-900p.png")); Capture(FVector2D(1280,720),TEXT("Preparation-720p.png"));
-	Screen->OpenRegionPicker(); Capture(FVector2D(1600,900),TEXT("RegionPicker-900p.png")); Screen->CloseRegionPicker();
+	Capture(Slate,FVector2D(1600,900),TEXT("Preparation-900p.png")); Capture(Slate,FVector2D(1280,720),TEXT("Preparation-720p.png"));
+	Screen->OpenRegionPicker(); Capture(Slate,FVector2D(1600,900),TEXT("RegionPicker-900p.png")); Screen->CloseRegionPicker();
 	Screen->ViewModel=nullptr;
 	auto* Reopened=CreateWidget<UPDStationPrepWidget>(World); Reopened->ViewModel=VM;
 	FindFProperty<FBoolProperty>(UCommonActivatableWidget::StaticClass(),TEXT("bIsBackHandler"))->SetPropertyValue_InContainer(Reopened,false);
@@ -117,6 +130,39 @@ bool FPDStationPrepTest::RunTest(const FString&)
 	Snapshot->Participants.Last().bReady=true; TestTrue(TEXT("Ready players can reopen to cancel"),Door->CanInteract_Implementation(Interaction));
 	Snapshot->Phase=EPDStationPhase::TravellingToRaid; TestFalse(TEXT("Door blocked during travel"),Door->CanInteract_Implementation(Interaction));
 	Snapshot->Phase=EPDStationPhase::StationOpen; Pawn->SetActorLocation(FVector(5000,0,0)); TestFalse(TEXT("Distant door request rejected"),Door->CanInteract_Implementation(Interaction));
+	// Menu stations keep the real region state but separate preview from confirmation.
+	auto* MenuCamera=World->SpawnActor<ACameraActor>(); MenuCamera->Tags.Add(TEXT("PD.Station.HubCamera"));
+	VM->Phase=EPDStationPhase::StationOpen;
+	auto* MenuScreen=CreateWidget<UPDStationPrepWidget>(World); MenuScreen->ViewModel=VM;
+	FindFProperty<FBoolProperty>(UCommonActivatableWidget::StaticClass(),TEXT("bIsBackHandler"))->SetPropertyValue_InContainer(MenuScreen,false);
+	const auto MenuSlate=MenuScreen->TakeWidget(); MenuScreen->Refresh();
+	TestTrue(TEXT("A menu station opens destination selection"),MenuScreen->bMenuDepartureFlow);
+	TestNotNull(TEXT("Destination confirmation is authored in WBP"),MenuScreen->PreparationView->GetWidgetFromName(TEXT("DepartureConfirmButton")));
+	TestNull(TEXT("The menu route does not show the old preparation map card"),MenuScreen->PreparationView->GetWidgetFromName(TEXT("MapButton")));
+	const FName BeforePreview=VM->GetSelectedRegionId();
+	MenuScreen->PreviewDepartureRegion(CoreRegion.Access.RegionId);
+	TestEqual(TEXT("Preview does not commit the server destination"),VM->GetSelectedRegionId(),BeforePreview);
+	TestEqual(TEXT("Real participants populate the menu"),MenuScreen->MemberList->GetChildrenCount(),VM->GetMembers().Num());
+	TestEqual(TEXT("A preview opens its detail card"),MenuScreen->PreparationView->GetWidgetFromName(TEXT("DepartureDetailPanel"))->GetVisibility(),ESlateVisibility::SelfHitTestInvisible);
+	// Render the authored detail card with four connected-member fixture rows.
+	// This verifies presentation capacity, not multiplayer admission or replication.
+	for (const TCHAR* Name : {TEXT("세 번째 참가자"),TEXT("네 번째 참가자")})
+	{
+		FPDStationMemberView Member; Member.Name=FText::FromString(Name); VM->Members.Add(Member);
+	}
+	MenuScreen->Refresh();
+	TestEqual(TEXT("Four participant rows fit the authored list"),MenuScreen->MemberList->GetChildrenCount(),4);
+	for (const FVector2D Size : {FVector2D(1920,1080),FVector2D(1024,768),FVector2D(1920,1200),FVector2D(2560,1080)})
+	{
+		const FString File=FString::Printf(TEXT("Departure-FourMembers-%dx%d.png"),int32(Size.X),int32(Size.Y));
+		const float Scale=GetDefault<UUserInterfaceSettings>()->GetDPIScaleBasedOnSize(FIntPoint(int32(Size.X),int32(Size.Y)));
+		const TSharedRef<SWidget> ViewportContent=SNew(SDPIScaler).DPIScale(Scale)[MenuSlate];
+		Capture(ViewportContent,Size,*File);
+	}
+	MenuScreen->NativeOnHandleBackAction();
+	TestTrue(TEXT("First Back clears destination detail"),MenuScreen->PreviewDepartureRegionId.IsNone());
+	TestEqual(TEXT("Detail closes before leaving the map"),MenuScreen->PreparationView->GetWidgetFromName(TEXT("DepartureDetailPanel"))->GetVisibility(),ESlateVisibility::Collapsed);
+	MenuScreen->ViewModel=nullptr;
 	return true;
 }
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDStationDoorUITest,"PADO.UI.Station.DoorOpensPreparation",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)

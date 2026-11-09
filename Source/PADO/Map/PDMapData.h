@@ -30,6 +30,10 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Map")
 	FIntPoint ImageSize = FIntPoint(2048, 2048);
 
+	/** Mirror the displayed image and all positions vertically. Reference points use the original texture. */
+	UPROPERTY(EditAnywhere, Category = "Map")
+	bool bFlipVertically = false;
+
 	/** 같은 곳의 월드 XY와 이미지 픽셀입니다. 한 줄에 놓이지 않은 3곳 이상이 필요합니다. 많으면 오차를 고르게 나눕니다. */
 	UPROPERTY(EditAnywhere, Category = "Map")
 	TArray<FPDMapReferencePoint> ReferencePoints;

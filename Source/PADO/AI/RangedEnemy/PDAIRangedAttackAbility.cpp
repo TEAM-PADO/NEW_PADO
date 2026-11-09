@@ -1,6 +1,7 @@
 #include "PDAIRangedAttackAbility.h"
 #include "PDRangedEnemy.h"
 #include "PDRangedEnemyController.h"
+#include "PADO/AI/Components/PDAIWeaponControlComponent.h"
 #include "PADO/AbilitySystem/Definition/PDFireActionDefinition.h"
 #include "PADO/AbilitySystem/Targeting/PDAimLineTraceTargeting.h"
 #include "PADO/Item/Component/PDHeldItemComponent.h"
@@ -29,6 +30,11 @@ void UPDAIRangedAttackAbility::ActivateAbility(const FGameplayAbilitySpecHandle 
 		return;
 	}
 	ShotHeldItems = Enemy->GetHeldItemComponent();
+	WeaponControlComponent = Enemy->FindComponentByClass<UPDAIWeaponControlComponent>();
+	if (UPDAIWeaponControlComponent* Control = WeaponControlComponent.Get())
+	{
+		ReloadFinishedHandle = Control->OnReloadFinished.AddUObject(this, &ThisClass::HandleReloadFinished);
+	}
 	if (UPDHeldItemComponent* HeldItems = ShotHeldItems.Get())
 	{
 		ShotFiredHandle = HeldItems->OnLocalShotFired.AddUObject(this, &UPDAIRangedAttackAbility::HandleLocalShotFired);
@@ -124,7 +130,9 @@ void UPDAIRangedAttackAbility::PressTrigger()
 	// 자동 무기는 누르고 있는 동안 무기 정의의 발사 간격대로 쏜다. 경고 발수는 OnLocalShotFired로 센다.
 	// 첫 발은 Press 안에서 바로 나갈 수 있으므로 발 처리 상태를 먼저 맞춘 뒤 누른다.
 	bPressingTrigger = true;
-	const bool bPressed = HeldItems->PressHeldItemUse();
+	AActor* Avatar = GetAvatarActorFromActorInfo();
+	UPDAIWeaponControlComponent* WeaponControl = Avatar ? Avatar->FindComponentByClass<UPDAIWeaponControlComponent>() : nullptr;
+	const bool bPressed = WeaponControl && WeaponControl->PressTrigger();
 	bPressingTrigger = false;
 	if (bReleasePendingAfterPress)
 	{
@@ -175,7 +183,10 @@ void UPDAIRangedAttackAbility::HandleTriggerShotsDone()
 void UPDAIRangedAttackAbility::ReleaseTriggerAfterShot()
 {
 	if (!IsActive() || VolleyPhase == EPDAIVolleyPhase::None || bTriggerReleasedForVolley) return;
-	if (UPDHeldItemComponent* HeldItems = ShotHeldItems.Get()) HeldItems->ReleaseHeldItemUse();
+	if (AActor* Avatar = GetAvatarActorFromActorInfo())
+	{
+		if (UPDAIWeaponControlComponent* WeaponControl = Avatar->FindComponentByClass<UPDAIWeaponControlComponent>()) WeaponControl->ReleaseTrigger();
+	}
 	bTriggerReleasedForVolley = true;
 	// 발사 콜백 안에서 무기 능력의 나머지 처리가 끝나도록 상태 전환만 미룬다.
 	TriggerReleaseTimer = GetWorld()->GetTimerManager().SetTimerForNextTick(this, &UPDAIRangedAttackAbility::HandleTriggerShotsDone);
@@ -203,7 +214,10 @@ void UPDAIRangedAttackAbility::AbortVolley()
 {
 	// 새 발만 막는다. 이미 나간 발의 판정·연출은 무기 쪽이 그대로 처리한다.
 	if (UWorld* World = GetWorld()) World->GetTimerManager().ClearTimer(TriggerReleaseTimer);
-	if (UPDHeldItemComponent* HeldItems = ShotHeldItems.Get()) HeldItems->ReleaseHeldItemUse();
+	if (AActor* Avatar = GetAvatarActorFromActorInfo())
+	{
+		if (UPDAIWeaponControlComponent* WeaponControl = Avatar->FindComponentByClass<UPDAIWeaponControlComponent>()) WeaponControl->ReleaseTrigger();
+	}
 	if (const APawn* Enemy = Cast<APawn>(GetAvatarActorFromActorInfo()))
 	{
 		if (APDRangedEnemyController* Controller = Cast<APDRangedEnemyController>(Enemy->GetController()))
@@ -240,9 +254,9 @@ float UPDAIRangedAttackAbility::GetWeaponSpreadHalfAngle(const AActor& Shooter) 
 
 UPDWeaponMagazineComponent* UPDAIRangedAttackAbility::GetHeldMagazine() const
 {
-	const UPDHeldItemComponent* HeldItems = ShotHeldItems.Get();
-	const APDWorldItemActor* Item = HeldItems ? HeldItems->GetHeldItem() : nullptr;
-	return IsValid(Item) ? Item->GetMagazineComponent() : nullptr;
+	const AActor* Avatar = GetAvatarActorFromActorInfo();
+	const UPDAIWeaponControlComponent* WeaponControl = Avatar ? Avatar->FindComponentByClass<UPDAIWeaponControlComponent>() : nullptr;
+	return WeaponControl ? WeaponControl->GetHeldMagazine() : nullptr;
 }
 
 bool UPDAIRangedAttackAbility::TryWaitForWeapon()
@@ -264,12 +278,12 @@ bool UPDAIRangedAttackAbility::TryHandleEmptyMagazine()
 	// 탄창이 없는 무기는 기존처럼 쏜다. 이미 완료를 기다리는 중이면 새 요청을 만들지 않는다.
 	UPDWeaponMagazineComponent* Magazine = GetHeldMagazine();
 	if (!Magazine) return false;
-	if (WatchedMagazine.IsValid()) return true;
+	UPDAIWeaponControlComponent* Control = WeaponControlComponent.Get();
+	if (Control && Control->GetWatchedMagazine()) return true;
 	if (Magazine->IsReloading())
 	{
 		// 표적을 잃은 동안에도 계속된 재장전이다. 끝날 때까지 기다린다.
-		WatchedMagazine = Magazine;
-		Magazine->OnReloadStateChanged.AddUniqueDynamic(this, &UPDAIRangedAttackAbility::HandleReloadStateChanged);
+		if (Control) Control->WatchReload(*Magazine);
 		return true;
 	}
 	// 전술 재장전은 하지 않는다. 탄이 남아 있으면 그대로 쏜다.
@@ -283,7 +297,9 @@ void UPDAIRangedAttackAbility::RequestReload(UPDWeaponMagazineComponent& Magazin
 	GetWorld()->GetTimerManager().ClearTimer(AttackTimer);
 	UPDHeldItemComponent* HeldItems = ShotHeldItems.Get();
 	// 플레이어와 같은 공용 재장전이다. AI 인벤토리의 호환 탄약이 있어야 채워진다.
-	if (!HeldItems || !HeldItems->TryReloadHeldItem())
+	AActor* Avatar = GetAvatarActorFromActorInfo();
+	UPDAIWeaponControlComponent* WeaponControl = Avatar ? Avatar->FindComponentByClass<UPDAIWeaponControlComponent>() : nullptr;
+	if (!HeldItems || !WeaponControl || !WeaponControl->TryReload())
 	{
 		// 손이 막혔거나 다른 시간 행동 중이거나 재장전 몽타주를 재생하지 못했다.
 		ScheduleRecheck(TEXT("재장전 요청이 거부됐습니다"), ReloadRetrySeconds);
@@ -297,18 +313,15 @@ void UPDAIRangedAttackAbility::RequestReload(UPDWeaponMagazineComponent& Magazin
 	}
 	if (Magazine.IsReloading())
 	{
-		WatchedMagazine = &Magazine;
-		Magazine.OnReloadStateChanged.AddUniqueDynamic(this, &UPDAIRangedAttackAbility::HandleReloadStateChanged);
+		WeaponControlComponent->WatchReload(Magazine);
 		return;
 	}
 	ScheduleRecheck(TEXT("재장전을 요청했지만 탄창이 채워지지 않았습니다"), ReloadRetrySeconds);
 }
 
-void UPDAIRangedAttackAbility::HandleReloadStateChanged(bool bIsReloading, float ReloadEndServerTime)
+void UPDAIRangedAttackAbility::HandleReloadFinished(UPDWeaponMagazineComponent* Magazine)
 {
-	UPDWeaponMagazineComponent* Magazine = WatchedMagazine.Get();
-	if (bIsReloading || !Magazine || !IsActive()) return;
-	StopWatchingReload();
+	if (!Magazine || !IsActive()) return;
 	// 완료면 탄이 먼저 채워진 뒤 이 알림이 온다. 탄이 없으면 피격 몽타주 등으로 끊긴 것이다.
 	if (Magazine->GetCurrentMagazineAmmo() > 0)
 	{
@@ -322,7 +335,7 @@ void UPDAIRangedAttackAbility::HandleHeldItemChanged(APDWorldItemActor* NewHeldI
 {
 	if (!IsActive()) return;
 	// 기다리던 재장전의 무기를 그대로 들고 있으면 계속 기다린다.
-	UPDWeaponMagazineComponent* Watched = WatchedMagazine.Get();
+	UPDWeaponMagazineComponent* Watched = WeaponControlComponent.IsValid() ? WeaponControlComponent->GetWatchedMagazine() : nullptr;
 	if (Watched && IsValid(NewHeldItem) && NewHeldItem->GetMagazineComponent() == Watched) return;
 	// 내려놓은 무기의 재장전 알림은 이 사격과 관계없다. 구독을 바로 끊고, 당기던 방아쇠도 놓는다.
 	StopWatchingReload();
@@ -344,7 +357,7 @@ void UPDAIRangedAttackAbility::HandleCoverHoldChanged(const bool bHold)
 	}
 	bCoverReloadRequested = false;
 	// 재장전 완료를 기다리는 중이면 완료 알림이 준비를 이어간다.
-	if (!WatchedMagazine.IsValid()) BeginPreparation();
+	if (!WeaponControlComponent.IsValid() || !WeaponControlComponent->GetWatchedMagazine()) BeginPreparation();
 }
 
 void UPDAIRangedAttackAbility::HandleCoverReloadRequested()
@@ -390,11 +403,7 @@ void UPDAIRangedAttackAbility::ScheduleRecheck(const TCHAR* Reason, float DelayS
 
 void UPDAIRangedAttackAbility::StopWatchingReload()
 {
-	if (UPDWeaponMagazineComponent* Magazine = WatchedMagazine.Get())
-	{
-		Magazine->OnReloadStateChanged.RemoveDynamic(this, &UPDAIRangedAttackAbility::HandleReloadStateChanged);
-	}
-	WatchedMagazine.Reset();
+	if (UPDAIWeaponControlComponent* Control = WeaponControlComponent.Get()) Control->StopWatchingReload();
 }
 
 void UPDAIRangedAttackAbility::HandleLocalShotFired(APDWorldItemActor* Item)
@@ -441,6 +450,9 @@ void UPDAIRangedAttackAbility::EndAbility(const FGameplayAbilitySpecHandle Handl
 	AbortVolley();
 	// 진행 중인 공용 재장전은 취소하지 않는다. 구독만 끊고, 다음 교전이 완료를 기다린다.
 	StopWatchingReload();
+	if (UPDAIWeaponControlComponent* Control = WeaponControlComponent.Get()) Control->OnReloadFinished.Remove(ReloadFinishedHandle);
+	ReloadFinishedHandle.Reset();
+	WeaponControlComponent.Reset();
 	if (UPDHeldItemComponent* HeldItems = ShotHeldItems.Get())
 	{
 		HeldItems->OnLocalShotFired.Remove(ShotFiredHandle);

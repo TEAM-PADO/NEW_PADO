@@ -1,6 +1,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "Misc/AutomationTest.h"
+#include "Components/ProgressBar.h"
 #include "UI/Raid/ViewModel/PDRaidHUDViewModel.h"
 #include "UI/Combat/PDHitFeedbackSubsystem.h"
 #include "AbilitySystem/Definition/PDFireActionDefinition.h"
@@ -21,6 +22,8 @@
 #include "AbilitySystem/Effect/PDGE_Damage.h"
 #include "AbilitySystem/Tag/PDAbilityGameplayTags.h"
 #include "Character/PDHealthComponent.h"
+#include "Character/Struct/PDLifeStateChangedMessage.h"
+#include "Character/Tag/PDCharacterGameplayTags.h"
 #include "Character/PDPlayerState.h"
 #include "Core/Raid/PDRaidGameState.h"
 #include "CommonInputSettings.h"
@@ -170,8 +173,8 @@ bool FPDRaidHUDRenderTest::RunTest(const FString&)
 				auto& Entry = Snapshot.Equipment.AddDefaulted_GetRef();
 				Entry.SlotIndex = I;
 				Entry.Item = FPDItemInstance::MakeNew(Rifle->ItemId, 1);
-				Entry.Item.LoadedAmmo = FMath::Min(7, Magazine->Capacity);
-				Entry.Item.LoadedAmmoItemId = Magazine->StartingAmmoItemId;
+				Entry.Item.LoadedAmmo = I == 0 ? FMath::Min(7, Magazine->Capacity) : 0;
+				Entry.Item.LoadedAmmoItemId = I == 0 ? Magazine->StartingAmmoItemId : FGameplayTag();
 			}
 			FString Error;
 			TestTrue(TEXT("Server restores two real weapons"), Inventory->ServerApplySnapshot(Snapshot, Error));
@@ -209,6 +212,20 @@ bool FPDRaidHUDRenderTest::RunTest(const FString&)
 			VM->Refresh();
 			TestEqual(TEXT("Server swap updates HUD slot number"), VM->SelectedWeapon, 1);
 			TestFalse(TEXT("Weapon swap closes ammo candidate list"), VM->bAmmoListOpen);
+			const int32 EmptyWeaponRevision = Inventory->GetRevision();
+			TestEqual(TEXT("An unprimed weapon still has an empty magazine"), VM->LoadedAmmo, 0);
+			TestFalse(TEXT("Showing reserve ammo never invents a loaded ammo type"), VM->LoadedAmmoId.IsValid());
+			TestTrue(TEXT("Empty weapon reserve follows the existing R reload candidate"), VM->ReserveAmmoId == Inventory->ResolveReloadAmmo(*Magazine, 0, FGameplayTag(), FGameplayTag()));
+			TestEqual(TEXT("Compatible inventory ammo is visible before the first reload"), VM->ReserveAmmo, Inventory->CountByItemId(Basic));
+			VM->Refresh();
+			TestEqual(TEXT("Displaying reserve never changes inventory"), Inventory->GetRevision(), EmptyWeaponRevision);
+			const int32 BasicReserve = Inventory->CountByItemId(Basic);
+			Inventory->ServerConsumeByItemId(Basic, BasicReserve);
+			VM->Refresh();
+			TestTrue(TEXT("With no loaded kind, reserve follows the next actually available kind"), VM->ReserveAmmoId == Advanced);
+			TestEqual(TEXT("Reserve never sums different ammo kinds"), VM->ReserveAmmo, Inventory->CountByItemId(Advanced));
+			Inventory->ServerCreateItem(Basic, BasicReserve);
+			VM->Refresh();
 			const FGameplayTag Heal = FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Consumable.Heal"));
 			Inventory->ServerCreateItem(Heal, 3);
 			const auto* Entry = Inventory->GetContainer().GetEntries().FindByPredicate([Heal](const auto& E) { return E.Item.ItemId == Heal; });
@@ -245,7 +262,110 @@ bool FPDRaidHUDRenderTest::RunTest(const FString&)
 	auto* Screen = CreateWidget<UPDRaidHUDWidget>(Instance, HUDClass);
 	Screen->AddToRoot();
 	const auto SlateWidget = Screen->TakeWidget();
+	if (Screen->ViewModel) Screen->ViewModel->OnConfirmedHit.Remove(Screen->HitFeedbackHandle);
 	Screen->ViewModel = VM;
+	Screen->HitFeedbackHandle = VM->OnConfirmedHit.AddUObject(Screen, &UPDRaidHUDWidget::HandleConfirmedHit);
+	Screen->HitSoundVolume = 0.f;
+	Screen->KillSoundVolume = 0.f;
+	const auto SpectatingGeometry = FGeometry::MakeRoot(FVector2D(1280,720), FSlateLayoutTransform());
+	PC->ChangeState(NAME_Spectating);
+	Screen->RefreshVisuals(*VM, SpectatingGeometry, false, 0.f);
+	auto* ItemsGroup = Screen->GetWidgetFromName(TEXT("Group_Items"));
+	auto* ItemsShade = Screen->GetWidgetFromName(TEXT("Adaptive_Items"));
+	TestNotNull(TEXT("The authored item contrast layer exists"), ItemsShade);
+	TestTrue(TEXT("Spectating collapses the whole item group including its shade and ammo"), ItemsGroup && ItemsGroup->GetVisibility() == ESlateVisibility::Collapsed);
+	TestTrue(TEXT("The contrast layer shares the hidden item ancestor"), ItemsGroup && ItemsShade && ItemsShade->IsChildOf(ItemsGroup));
+	PC->ChangeState(NAME_Playing);
+	Screen->RefreshVisuals(*VM, SpectatingGeometry, false, 0.f);
+	TestTrue(TEXT("Leaving spectating restores the complete item group"), ItemsGroup && ItemsGroup->GetVisibility() != ESlateVisibility::Collapsed);
+	// Exercise the existing local death-message route, including downed and foreign kills.
+	auto* KillTarget = World->SpawnActor<APDRangedEnemy>();
+	FPDLifeStateChangedMessage KillMessage;
+	KillMessage.Character = KillTarget;
+	KillMessage.Instigator = PS;
+	KillMessage.NewState = EPDLifeState::Downed;
+	auto& Messages = UGameplayMessageSubsystem::Get(Instance);
+	Messages.BroadcastMessage(TAG_PD_Message_Character_LifeStateChanged, KillMessage);
+	TestEqual(TEXT("Downed never produces a kill cue"), Screen->KillFeedbackRemaining, 0.f);
+	KillMessage.NewState = EPDLifeState::Dead;
+	KillMessage.Instigator = KillTarget;
+	Messages.BroadcastMessage(TAG_PD_Message_Character_LifeStateChanged, KillMessage);
+	TestEqual(TEXT("Another instigator's death result is ignored"), Screen->KillFeedbackRemaining, 0.f);
+	KillMessage.Instigator = PS;
+	KillMessage.PreviousState = EPDLifeState::Downed;
+	Messages.BroadcastMessage(TAG_PD_Message_Character_LifeStateChanged, KillMessage);
+	TestEqual(TEXT("Confirmed local death uses the WBP kill duration"), Screen->KillFeedbackRemaining, Screen->KillFeedbackDuration);
+	TestTrue(TEXT("The authored kill cue is enabled"), Screen->KillFeedbackRemaining > 0.f);
+	const auto KillGeometry = FGeometry::MakeRoot(FVector2D(1280, 720), FSlateLayoutTransform());
+	Screen->KillFeedbackRemaining = Screen->KillFeedbackDuration * .5f;
+	Screen->RefreshCombat(*VM, KillGeometry, 1.f, false);
+	const auto* KillWidget = Cast<UUserWidget>(Screen->GetWidgetFromName(TEXT("Hit_Kill")));
+	auto* Burst = KillWidget ? Cast<UImage>(KillWidget->GetWidgetFromName(TEXT("Image_KillBurst"))) : nullptr;
+	auto* BurstMaterial = Burst ? Burst->GetDynamicMaterial() : nullptr;
+	if (TestNotNull(TEXT("The kill ring uses its authored material"), BurstMaterial))
+		TestEqual(TEXT("The kill countdown drives the ring's fracture progress"), BurstMaterial->K2_GetScalarParameterValue(TEXT("KillProgress")), .5f);
+	Screen->KillFeedbackRemaining = .1f;
+	KillMessage.PreviousState = EPDLifeState::Dead;
+	Messages.BroadcastMessage(TAG_PD_Message_Character_LifeStateChanged, KillMessage);
+	TestEqual(TEXT("A repeated dead state does not restart the cue"), Screen->KillFeedbackRemaining, .1f);
+	VM->NotifyConfirmedHit(EPDHitMarkerKind::Penetrated, 1.f, FVector::ZeroVector, true);
+	TestEqual(TEXT("Later hits do not erase the independent kill cue"), Screen->KillFeedbackRemaining, .1f);
+	Screen->KillFeedbackRemaining = 0.f;
+	VM->NotifyConfirmedHit(EPDHitMarkerKind::Penetrated, 1.f, FVector::ZeroVector, true);
+	TestEqual(TEXT("Health depletion alone cannot start a kill cue"), Screen->KillFeedbackRemaining, 0.f);
+	VM->HitFeedbackRemaining = 0.f;
+	KillTarget->Destroy();
+	// A remote PlayerState can be relevant before its pawn, including in the camp.
+	auto* Remote = World->SpawnActor<APDPlayerState>();
+	Remote->SetPlayerId(987);
+	State->PlayerArray.AddUnique(Remote);
+	VM->Refresh();
+	const auto* RemoteRow = VM->Members.FindByPredicate([Remote](const auto& M) { return M.PlayerState == Remote; });
+	if (TestNotNull(TEXT("Remote member exists without a replicated pawn"), RemoteRow))
+		TestEqual(TEXT("Replicated positive health is not shown as unknown"), RemoteRow->Status, EPDRaidHUDMemberStatus::Alive);
+	auto* Camp = World->SpawnActor<AGameStateBase>();
+	Camp->PlayerArray.AddUnique(Remote);
+	World->SetGameState(Camp);
+	VM->Refresh();
+	Screen->NativeTick(FGeometry::MakeRoot(FVector2D(1280,720), FSlateLayoutTransform()), 0.f);
+	TestTrue(TEXT("Camp keeps the team health rows visible"), Screen->GetWidgetFromName(TEXT("Size_Member_0"))->IsVisible());
+	auto* TeamRow = Cast<UUserWidget>(Screen->GetWidgetFromName(TEXT("Member_0")));
+	auto* TeamHealth = TeamRow ? Cast<UTextBlock>(TeamRow->GetWidgetFromName(TEXT("Text_Health"))) : nullptr;
+	auto* TeamBar = TeamRow ? Cast<UProgressBar>(TeamRow->GetWidgetFromName(TEXT("Bar_Health"))) : nullptr;
+	if (TestNotNull(TEXT("Team health label"), TeamHealth) && TestNotNull(TEXT("Team health bar"), TeamBar) && VM->Members.IsValidIndex(0))
+	{
+		const FGeometry Geometry = FGeometry::MakeRoot(FVector2D(1280, 720), FSlateLayoutTransform());
+		FPDRaidHUDMember& Member = VM->Members[0];
+		Member.Status = EPDRaidHUDMemberStatus::Alive;
+		Member.MaxHealth = 100.f;
+		Member.Health = 61.25f;
+		Screen->RefreshVisuals(*VM, Geometry);
+		const FText FirstHealth = TeamHealth->GetText();
+		Member.Health = 61.75f;
+		Screen->RefreshVisuals(*VM, Geometry);
+		TestTrue(TEXT("Unchanged rounded health retains its existing text"), TeamHealth->GetText().IdenticalTo(FirstHealth));
+		TestTrue(TEXT("Health bar still reflects fractional health changes"), FMath::IsNearlyEqual(TeamBar->GetPercent(), .6175f));
+		Member.Health = 60.f;
+		Screen->RefreshVisuals(*VM, Geometry);
+		TestEqual(TEXT("The health label updates when its displayed value changes"), TeamHealth->GetText().ToString(),
+			FText::Format(UPDRaidHUDViewModel::Text(TEXT("Health.Format")), FText::AsNumber(60), FText::AsNumber(100)).ToString());
+	}
+	World->SetGameState(State);
+	// Populate the existing replicated result fixture; no gameplay transition is executed here.
+	auto& Results = const_cast<TArray<FPDRaidParticipant>&>(State->GetRaidParticipants());
+	auto& SelfResult = Results.AddDefaulted_GetRef();
+	SelfResult.PlayerState = PS;
+	SelfResult.State = EPDRaidParticipantState::Extracted;
+	VM->Refresh();
+	TestEqual(TEXT("Self HUD reads the confirmed extracted result"), VM->SelfStatus, EPDRaidHUDMemberStatus::Extracted);
+	Screen->NativeTick(FGeometry::MakeRoot(FVector2D(1280,720), FSlateLayoutTransform()), 0.f);
+	auto* FinishedSelf = Cast<UUserWidget>(Screen->GetWidgetFromName(TEXT("Member_Self")));
+	TestTrue(TEXT("Extracted self no longer shows a live health number"), CastChecked<UTextBlock>(FinishedSelf->GetWidgetFromName(TEXT("Text_Health")))->GetText().IsEmpty());
+	TestEqual(TEXT("Self status explicitly says extracted"), CastChecked<UTextBlock>(FinishedSelf->GetWidgetFromName(TEXT("Text_Status")))->GetText().ToString(), UPDRaidHUDViewModel::Text(TEXT("Member.Extracted")).ToString());
+	Results.Reset();
+	State->PlayerArray.Remove(Remote);
+	Remote->Destroy();
+	VM->HandleWorldChanged();
 	// 디자이너에서 바꾼 배치·글꼴·퀵슬롯 크기가 데이터 갱신 뒤에도 유지되어야 한다.
 	auto* PlayerGroup = Screen->GetWidgetFromName(TEXT("Group_Players"));
 	auto* GroupSlot = PlayerGroup ? Cast<UCanvasPanelSlot>(PlayerGroup->Slot) : nullptr;
@@ -570,12 +690,24 @@ bool FPDRaidHUDRenderTest::RunTest(const FString&)
 		SavePNG(TEXT("HUD_Headshot.png"));
 		VM->NotifyConfirmedHit(EPDHitMarkerKind::Blocked, 4.f, FVector::ZeroVector);
 		SavePNG(TEXT("HUD_Blocked.png"));
-		TestEqual(TEXT("Blocked diamond stays longer than a penetrating X"), VM->HitFeedbackRemaining, UPDRaidHUDViewModel::GetHitMarkerSeconds(EPDHitMarkerKind::Blocked));
+		Screen->KillFeedbackRemaining = Screen->KillFeedbackDuration;
+		Screen->RefreshCombat(*VM, KillGeometry, 1.f, false);
+		SavePNG(TEXT("HUD_Kill.png"));
+		VM->NotifyConfirmedHit(EPDHitMarkerKind::Head, 1.f, FVector::ZeroVector);
+		Screen->KillFeedbackRemaining = Screen->KillFeedbackDuration * .5f;
+		Screen->RefreshCombat(*VM, KillGeometry, 1.f, false);
+		SavePNG(TEXT("HUD_HeadKill.png"));
+		Screen->KillFeedbackRemaining = 0.f;
+		VM->NotifyConfirmedHit(EPDHitMarkerKind::Blocked, 4.f, FVector::ZeroVector);
+		TestEqual(TEXT("HUD uses its authored blocked duration"), VM->HitFeedbackRemaining, Screen->GetHitMarkerSeconds(EPDHitMarkerKind::Blocked));
 		TestFalse(TEXT("A hit without a kill does not report a kill"), VM->bLastConfirmedHitKilled);
 		VM->NotifyConfirmedHit(EPDHitMarkerKind::Blocked, 4.f, FVector::ZeroVector, true);
 		TestTrue(TEXT("The killing hit reports the kill"), VM->bLastConfirmedHitKilled);
-		VM->NotifyConfirmedHit(EPDHitMarkerKind::Blocked, 4.f, FVector::ZeroVector);
-		TestTrue(TEXT("Penetrating X is the shortest"), UPDRaidHUDViewModel::GetHitMarkerSeconds(EPDHitMarkerKind::Penetrated) < UPDRaidHUDViewModel::GetHitMarkerSeconds(EPDHitMarkerKind::Blocked));
+		const float AuthoredSeconds = Screen->HitMarkerDurations.FindRef(EPDHitMarkerKind::Penetrated);
+		Screen->HitMarkerDurations.Add(EPDHitMarkerKind::Penetrated, .47f);
+		VM->NotifyConfirmedHit(EPDHitMarkerKind::Penetrated, 1.f, FVector::ZeroVector);
+		TestEqual(TEXT("Editing the view's duration changes feedback without changing the ViewModel"), VM->HitFeedbackRemaining, .47f);
+		Screen->HitMarkerDurations.Add(EPDHitMarkerKind::Penetrated, AuthoredSeconds);
 		if (UserSettings)
 		{
 			UserSettings->SetDamageNumbersEnabled(true);

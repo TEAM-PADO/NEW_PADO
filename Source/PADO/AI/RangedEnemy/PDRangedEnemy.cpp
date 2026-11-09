@@ -2,6 +2,7 @@
 #include "PDAIRangedAttackAbility.h"
 #include "PDRangedEnemyController.h"
 #include "Equipment/PDAIEquipmentComponent.h"
+#include "PADO/AI/Components/PDAIWeaponControlComponent.h"
 #include "PADO/AbilitySystem/Attribute/PDCombatAttributeSet.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "PADO/AbilitySystem/Attribute/PDHealthAttributeSet.h"
@@ -19,6 +20,7 @@
 #include "Engine/World.h"
 #include "Animation/AnimSequence.h"
 #include "Engine/SkeletalMesh.h"
+#include "UObject/ConstructorHelpers.h"
 
 APDRangedEnemy::APDRangedEnemy(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
@@ -27,6 +29,10 @@ APDRangedEnemy::APDRangedEnemy(const FObjectInitializer& ObjectInitializer)
 	GetCharacterMovement()->GetNavAgentPropertiesRef().bCanCrouch = true;
 	AttackAbilityClass = UPDAIRangedAttackAbility::StaticClass();
 	AIEquipment = CreateDefaultSubobject<UPDAIEquipmentComponent>(TEXT("AIEquipment"));
+	AIWeaponControl = CreateDefaultSubobject<UPDAIWeaponControlComponent>(TEXT("AIWeaponControl"));
+	static ConstructorHelpers::FObjectFinder<UAnimSequence> DeathMotion(
+		TEXT("/Game/PADO/AI/Animations/Death/UEFN_Death_Front_01.UEFN_Death_Front_01"));
+	GetHealthComponent()->SetDeathAnimation(DeathMotion.Object);
 }
 
 void APDRangedEnemy::GetActorEyesViewPoint(FVector& OutLocation, FRotator& OutRotation) const
@@ -195,6 +201,10 @@ void APDRangedEnemy::BeginPlay()
 	if (UPDHealthComponent* Health = GetHealthComponent())
 	{
 		Health->OnLifeStateChanged.AddDynamic(this, &ThisClass::HandleLifeStateChanged);
+		Health->OnRagdollStarted.AddUObject(this, &ThisClass::HandleRagdollStarted);
+		// 초기 복제로 사망/래그돌 처리가 BeginPlay보다 먼저 끝난 경우도 정리한다.
+		if (Health->IsDead()) HandleLifeStateChanged(EPDLifeState::Dead, EPDLifeState::Dead);
+		if (Health->HasStartedRagdoll()) HandleRagdollStarted();
 	}
 	if (HasAuthority())
 	{
@@ -226,11 +236,7 @@ void APDRangedEnemy::HandleDamaged(const FPDDamageEvent& Event)
 void APDRangedEnemy::PossessedBy(AController* NewController)
 {
 	Super::PossessedBy(NewController);
-	UPDAbilitySystemComponent* PDAbilitySystem = GetPDAbilitySystemComponent();
-	if (HasAuthority() && PDAbilitySystem && AttackAbilityClass && !PDAbilitySystem->FindAbilitySpecFromClass(AttackAbilityClass))
-	{
-		PDAbilitySystem->GiveAbility(FGameplayAbilitySpec(AttackAbilityClass, 1));
-	}
+	AIWeaponControl->GrantAttackAbility(AttackAbilityClass);
 	if (HasAuthority()) AIEquipment->RefreshEquipment();
 }
 
@@ -238,20 +244,14 @@ bool APDRangedEnemy::StartAttack(AActor* NewTarget)
 {
 	if (!HasAuthority() || !IsAlive() || !IsValid(NewTarget) || !AttackAbilityClass) return false;
 	bCoverFallback = false;
-	UPDAbilitySystemComponent* PDAbilitySystem = GetPDAbilitySystemComponent();
-	if (!PDAbilitySystem) return false;
 	if (AttackTarget != NewTarget)
 	{
 		bOpeningBurstCompleted = false;
 		AttackTarget = NewTarget;
 		BP_AimTargetChanged(NewTarget);
 	}
-	if (const FGameplayAbilitySpec* Spec = PDAbilitySystem->FindAbilitySpecFromClass(AttackAbilityClass))
-	{
-		if (Spec->IsActive()) return true; // 표적만 교체하고 진행 중인 준비는 유지한다.
-	}
 	// 교전 첫 경고는 경고음 대신 공격 능력이 경고사격으로 한다.
-	const bool bActivated = PDAbilitySystem->TryActivateAbilityByClass(AttackAbilityClass);
+	const bool bActivated = AIWeaponControl->ActivateAttackAbility(AttackAbilityClass);
 	if (!bActivated)
 	{
 		AttackTarget = nullptr;
@@ -264,14 +264,7 @@ void APDRangedEnemy::StopAttack()
 {
 	if (!HasAuthority()) return;
 	RequestCoverPosture(EPDAICoverPosture::Standing);
-	UPDAbilitySystemComponent* PDAbilitySystem = GetPDAbilitySystemComponent();
-	if (AttackAbilityClass && PDAbilitySystem)
-	{
-		if (const FGameplayAbilitySpec* Spec = PDAbilitySystem->FindAbilitySpecFromClass(AttackAbilityClass))
-		{
-			PDAbilitySystem->CancelAbilityHandle(Spec->Handle);
-		}
-	}
+	AIWeaponControl->CancelAttackAbility(AttackAbilityClass);
 	AttackTarget = nullptr;
 	bOpeningBurstCompleted = false;
 	BP_AimTargetChanged(nullptr);
@@ -297,11 +290,27 @@ void APDRangedEnemy::NotifyProjectDeath(AActor* Killer)
 
 void APDRangedEnemy::HandleLifeStateChanged(EPDLifeState PreviousState, EPDLifeState NewState)
 {
-	if (!HasAuthority() || NewState != EPDLifeState::Dead || bDeathProcessed) return;
-	bDeathProcessed = true;
-	HitAimPunchStartServerTime = -1.0f;
-	HitReaction = FPDRangedHitReactionState();
-	StopAttack();
-	OnEnemyDied.Broadcast(LastDamageSource.Get());
-	BP_OnDied();
+	if (NewState != EPDLifeState::Dead) return;
+	if (HasAuthority() && !bDeathProcessed)
+	{
+		bDeathProcessed = true;
+		HitAimPunchStartServerTime = -1.0f;
+		HitReaction = FPDRangedHitReactionState();
+		StopAttack();
+		OnEnemyDied.Broadcast(LastDamageSource.Get());
+		BP_OnDied();
+	}
+	// 클라이언트에서도 Actor 틱만 중단한다. 사망 모션의 메시 틱/타이머는 유지한다.
+	SetActorTickEnabled(false);
+}
+
+void APDRangedEnemy::HandleRagdollStarted()
+{
+	const UPDHealthComponent* Health = GetHealthComponent();
+	USkeletalMeshComponent* Driver = GetMesh();
+	USkeletalMeshComponent* Body = Health ? Health->GetRagdollMesh() : nullptr;
+	if (Health && Health->IsDead() && Driver && Body && Body != Driver)
+	{
+		Driver->SetComponentTickEnabled(false);
+	}
 }

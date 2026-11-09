@@ -1,5 +1,6 @@
 #include "PDRangedEnemyController.h"
 #include "PDRangedEnemy.h"
+#include "PADO/AI/Components/PDAITargetSensingComponent.h"
 #include "PDAICoverPoint.h"
 #include "PADO/AbilitySystem/Definition/PDFireActionDefinition.h"
 #include "PADO/AbilitySystem/Targeting/PDAimLineTraceTargeting.h"
@@ -14,8 +15,11 @@
 #include "Perception/AISense.h"
 #include "Perception/AISense_Hearing.h"
 #include "Perception/AISense_Sight.h"
+#include "Perception/AISenseConfig_Sight.h"
+#include "AIHelpers.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/PlayerController.h"
 #include "TimerManager.h"
 #include "EnvironmentQuery/EnvQueryManager.h"
 #include "EnvironmentQuery/EnvQueryTypes.h"
@@ -23,6 +27,8 @@
 #include "NavigationPath.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/MeshComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
 #include "EngineUtils.h"
 
@@ -53,6 +59,7 @@ APDRangedEnemyController::APDRangedEnemyController()
 	StateTreeAI = CreateDefaultSubobject<UStateTreeAIComponent>(TEXT("StateTreeAI"));
 	StateTreeAI->SetStartLogicAutomatically(false);
 	Perception = CreateDefaultSubobject<UAIPerceptionComponent>(TEXT("AIPerception"));
+	TargetSensing = CreateDefaultSubobject<UPDAITargetSensingComponent>(TEXT("TargetSensing"));
 	Perception->OnTargetPerceptionUpdated.AddDynamic(this, &APDRangedEnemyController::OnTargetPerceptionUpdated);
 }
 
@@ -137,7 +144,9 @@ void APDRangedEnemyController::OnUnPossess()
 	GetWorldTimerManager().ClearTimer(TargetRefreshTimer);
 	StopMovement();
 	CurrentTarget = nullptr;
-	bHasHitDirectionToInvestigate = bHasLastSeenLocationToInvestigate = bHasNoiseToInvestigate = false;
+	bHasHitDirectionToInvestigate = false;
+	TargetSensing->ClearNoise();
+	TargetSensing->ClearLastSeen();
 	Super::OnUnPossess();
 }
 
@@ -230,7 +239,7 @@ void APDRangedEnemyController::RefreshSelectedCover()
 	APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn());
 	if (!HasAuthority() || !Enemy || !Enemy->IsAlive()) return;
 	if (CoverSearchStatus == EPDAICoverSearchStatus::Ready &&
-		(!IsValid(CurrentTarget) || !CombatReservation.IsSet() || !IsHiddenFromThreat(SelectedCover.HideLocation, LastSeenEyeLocation,
+		(!IsValid(CurrentTarget) || !CombatReservation.IsSet() || !IsHiddenFromThreat(SelectedCover.HideLocation, TargetSensing->GetLastSeenEyeLocation(),
 			SelectedCover.HidePosture, CurrentTarget)))
 	{
 		ResetCombatCover();
@@ -503,7 +512,7 @@ bool APDRangedEnemyController::TrySelectCoverPair(const FVector& HideCandidate, 
 		TArray<FVector> Points;
 		FPDAICoverRouteEvaluation Route;
 		if (!FindCoverRoute(Feet, HideNav.Location, Points)) return Reject(TEXT("HideUnreachable"));
-		if (!EvaluateCoverRoute(Points, LastSeenEyeLocation, Target, MaxCoverDistanceCm, false, Route, OutFailureReason)) return false;
+		if (!EvaluateCoverRoute(Points, TargetSensing->GetLastSeenEyeLocation(), Target, MaxCoverDistanceCm, false, Route, OutFailureReason)) return false;
 		OutScore = Route.Score;
 		return true;
 	}
@@ -512,8 +521,8 @@ bool APDRangedEnemyController::TrySelectCoverPair(const FVector& HideCandidate, 
 	TArray<FVector> EntryPoints;
 	FPDAICoverRouteEvaluation Entry;
 	if (!FindCoverRoute(Feet, HideNav.Location, EntryPoints)) return Reject(TEXT("HideUnreachable"));
-	if (!EvaluateCoverRoute(EntryPoints, LastSeenEyeLocation, Target, MaxCoverDistanceCm, false, Entry, OutFailureReason)) return false;
-	const FVector TowardTarget = (LastSeenEyeLocation - HideNav.Location).GetSafeNormal2D();
+	if (!EvaluateCoverRoute(EntryPoints, TargetSensing->GetLastSeenEyeLocation(), Target, MaxCoverDistanceCm, false, Entry, OutFailureReason)) return false;
+	const FVector TowardTarget = (TargetSensing->GetLastSeenEyeLocation() - HideNav.Location).GetSafeNormal2D();
 	if (TowardTarget.IsNearlyZero()) return Reject(TEXT("NoThreatDirection"));
 	const FVector Side(-TowardTarget.Y, TowardTarget.X, 0);
 	bool bFoundPair = false;
@@ -536,7 +545,7 @@ bool APDRangedEnemyController::TrySelectCoverPair(const FVector& HideCandidate, 
 			FPDAICoverRouteEvaluation Peek;
 			FName PeekFailure;
 			if (!FindCoverRoute(HideNav.Location, FireNav.Location, PeekPoints)) continue;
-			if (!EvaluateCoverRoute(PeekPoints, LastSeenEyeLocation, Target, MaxPeekPathLengthCm, true, Peek, PeekFailure))
+			if (!EvaluateCoverRoute(PeekPoints, TargetSensing->GetLastSeenEyeLocation(), Target, MaxPeekPathLengthCm, true, Peek, PeekFailure))
 			{
 				if (CVarCoverDebug.GetValueOnGameThread() > 1)
 					UE_LOG(LogTemp, Log, TEXT("[CoverPeek] %s rejected=%s length=%.1f"), *GetName(), *PeekFailure.ToString(), Peek.Length);
@@ -546,7 +555,7 @@ bool APDRangedEnemyController::TrySelectCoverPair(const FVector& HideCandidate, 
 			TArray<FVector> ReturnPoints;
 			FPDAICoverRouteEvaluation ReturnRoute;
 			if (!FindCoverRoute(FireNav.Location, HideNav.Location, ReturnPoints)
-				|| !EvaluateCoverRoute(ReturnPoints, LastSeenEyeLocation, Target, MaxPeekPathLengthCm, true, ReturnRoute, PeekFailure)) continue;
+				|| !EvaluateCoverRoute(ReturnPoints, TargetSensing->GetLastSeenEyeLocation(), Target, MaxPeekPathLengthCm, true, ReturnRoute, PeekFailure)) continue;
 			const float Score = Entry.Score + Peek.Score + ReturnRoute.Score;
 			if (Score < OutScore)
 			{
@@ -748,11 +757,11 @@ void APDRangedEnemyController::StartCoverSearch(AActor* Target)
 			FPDAICoverRouteEvaluation Entry, Peek, ReturnRoute;
 			FName Failure;
 			if (FindCoverRoute(Feet, Hide.Location, EntryPoints)
-				&& EvaluateCoverRoute(EntryPoints, LastSeenEyeLocation, Target, MaxCoverDistanceCm, false, Entry, Failure)
+				&& EvaluateCoverRoute(EntryPoints, TargetSensing->GetLastSeenEyeLocation(), Target, MaxCoverDistanceCm, false, Entry, Failure)
 				&& FindCoverRoute(Hide.Location, Fire.Location, PeekPoints)
-				&& EvaluateCoverRoute(PeekPoints, LastSeenEyeLocation, Target, MaxPeekPathLengthCm, true, Peek, Failure)
+				&& EvaluateCoverRoute(PeekPoints, TargetSensing->GetLastSeenEyeLocation(), Target, MaxPeekPathLengthCm, true, Peek, Failure)
 				&& FindCoverRoute(Fire.Location, Hide.Location, ReturnPoints)
-				&& EvaluateCoverRoute(ReturnPoints, LastSeenEyeLocation, Target, MaxPeekPathLengthCm, true, ReturnRoute, Failure)
+				&& EvaluateCoverRoute(ReturnPoints, TargetSensing->GetLastSeenEyeLocation(), Target, MaxPeekPathLengthCm, true, ReturnRoute, Failure)
 				&& TryReserveCover(SelectedCover, false))
 			{
 				CoverSearchStatus = EPDAICoverSearchStatus::Ready;
@@ -926,42 +935,21 @@ void APDRangedEnemyController::EndCombatFocus()
 
 void APDRangedEnemyController::SelectVisibleTarget()
 {
-	if (!GetPawn()) return;
+	const APDRangedEnemy* ControlledEnemy = Cast<APDRangedEnemy>(GetPawn());
+	if (!HasAuthority() || !IsValid(ControlledEnemy) || !ControlledEnemy->IsAlive()) return;
 	TArray<AActor*> SeenActors;
-	Perception->GetCurrentlyPerceivedActors(UAISense_Sight::StaticClass(), SeenActors);
+	TargetSensing->CollectVisibleTargets(*this, *ControlledEnemy, *Perception, CurrentTarget.Get(),
+		[this](AActor* Candidate) { return IsHostile(Candidate); }, SeenActors);
 
-	AActor* BestActive = nullptr;
-	AActor* BestDowned = nullptr;
-	float ActiveDistance = TNumericLimits<float>::Max();
-	float DownedDistance = TNumericLimits<float>::Max();
-	for (AActor* Candidate : SeenActors)
-	{
-		const APDCharacterBase* CandidateCharacter = Cast<APDCharacterBase>(Candidate);
-		const UPDHealthComponent* CandidateHealth = CandidateCharacter ? CandidateCharacter->GetHealthComponent() : nullptr;
-		if (!IsHostile(Candidate) || (CandidateHealth && CandidateHealth->IsDead())) continue;
-		const float Distance = FVector::DistSquared(GetPawn()->GetActorLocation(), Candidate->GetActorLocation());
-		if (CandidateHealth && !CandidateHealth->IsAlive())
-		{
-			if (Distance < DownedDistance) { BestDowned = Candidate; DownedDistance = Distance; }
-		}
-		else if (Distance < ActiveDistance)
-		{
-			BestActive = Candidate;
-			ActiveDistance = Distance;
-		}
-	}
-
-	AActor* NewTarget = BestActive ? BestActive : BestDowned;
+	AActor* NewTarget = TargetSensing->SelectNearestTarget(*ControlledEnemy, SeenActors,
+		[this](AActor* Candidate) { return IsHostile(Candidate); });
 	const bool bLostSightOfTarget = IsValid(CurrentTarget) && !SeenActors.Contains(CurrentTarget.Get());
 	if (NewTarget)
 	{
 		// 관측으로 교전을 시작하면 피격 전용 탐색 결과/늦은 콜백을 더 이상 사용하지 않는다.
 		ResetHitCoverSearch();
 		// 시야 안에서 선택한 표적의 위치만 기록한다. 시야 상실 후 위치는 갱신하지 않는다.
-		LastSeenLocation = NewTarget->GetActorLocation();
-		FRotator EyeRotation;
-		NewTarget->GetActorEyesViewPoint(LastSeenEyeLocation, EyeRotation);
-		bHasLastSeenLocationToInvestigate = false;
+		TargetSensing->RememberVisibleTarget(*NewTarget);
 		bHasHitDirectionToInvestigate = false;
 		HitDirectionLocation = FVector::ZeroVector;
 	}
@@ -981,8 +969,7 @@ void APDRangedEnemyController::SelectVisibleTarget()
 	{
 		if (bLostSightOfTarget && !NewTarget)
 		{
-			bHasLastSeenLocationToInvestigate = true;
-			NoiseRevisionAtSightLoss = NoiseRevision;
+			TargetSensing->MarkTargetLost();
 		}
 		CurrentTarget = NewTarget;
 		StartCoverSearch(NewTarget);
@@ -1015,9 +1002,7 @@ void APDRangedEnemyController::OnTargetPerceptionUpdated(AActor* Actor, FAIStimu
 	if (!HasAuthority() || !GetPawn()) return;
 	if (Stimulus.Type == UAISense::GetSenseID<UAISense_Hearing>() && Stimulus.WasSuccessfullySensed() && IsHostile(Actor))
 	{
-		InvestigateLocation = Stimulus.StimulusLocation;
-		bHasNoiseToInvestigate = true;
-		++NoiseRevision;
+		TargetSensing->RememberNoise(Stimulus.StimulusLocation);
 		OnDecisionChanged.Broadcast();
 	}
 	SelectVisibleTarget();
@@ -1026,20 +1011,16 @@ void APDRangedEnemyController::OnTargetPerceptionUpdated(AActor* Actor, FAIStimu
 void APDRangedEnemyController::ClearInvestigateNoise()
 {
 	EndInvestigationScan();
-	bHasNoiseToInvestigate = false;
+	TargetSensing->ClearNoise();
 	OnDecisionChanged.Broadcast();
 }
 
 void APDRangedEnemyController::ClearLastSeenInvestigation()
 {
 	EndInvestigationScan();
-	if (!bHasLastSeenLocationToInvestigate) return;
-	bHasLastSeenLocationToInvestigate = false;
-	// 교전 이전에 남은 소리 조사만 버려 이전 목적지로 되돌아가지 않는다.
-	if (NoiseRevision == NoiseRevisionAtSightLoss)
-	{
-		bHasNoiseToInvestigate = false;
-	}
+	if (!TargetSensing->HasLastSeenLocation()) return;
+	// 교전 이전에 남은 소리만 함께 소비하고, 시야 상실 뒤 들린 새 소리는 유지한다.
+	TargetSensing->ClearLastSeenInvestigation();
 	OnDecisionChanged.Broadcast();
 }
 
@@ -1076,10 +1057,13 @@ void APDRangedEnemyController::OnControlledEnemyDied(AActor* Killer)
 	EndInvestigationScan();
 	EndCombatFocus();
 	CurrentTarget = nullptr;
-	bHasLastSeenLocationToInvestigate = false;
+	TargetSensing->ClearLastSeen();
 	bHasHitDirectionToInvestigate = false;
-	bHasNoiseToInvestigate = false;
+	TargetSensing->ClearNoise();
 	StopMovement();
 	StateTreeAI->StopLogic(TEXT("Enemy died"));
 	ActiveCoverCycle.Reset();
+	// 컴포넌트 틱만 꺼서는 공용 지각 시스템의 감지가 중단되지 않는다.
+	Perception->UnregisterComponent();
+	SetActorTickEnabled(false);
 }

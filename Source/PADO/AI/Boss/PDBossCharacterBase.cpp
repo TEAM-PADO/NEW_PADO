@@ -105,7 +105,10 @@ bool APDBossCharacterBase::ResetEncounterAtHome()
 	const UPDHealthAttributeSet* HealthSet = ASC ? ASC->GetSet<UPDHealthAttributeSet>() : nullptr;
 	if (!ASC || !HealthSet) return false;
 	StopBossActions();
-	ASC->SetNumericAttributeBase(UPDHealthAttributeSet::GetHealthAttribute(), HealthSet->GetMaxHealth());
+	if (bRestoreHealthOnReturn)
+	{
+		ASC->SetNumericAttributeBase(UPDHealthAttributeSet::GetHealthAttribute(), HealthSet->GetMaxHealth());
+	}
 	DamageContributions.Reset();
 	return SetEncounterPhase(EPDBossEncounterPhase::Dormant);
 }

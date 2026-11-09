@@ -3,6 +3,7 @@
 
 #include "Core/Raid/PDRaidGameState.h"
 #include "Core/Raid/Struct/PDRaidParticipant.h"
+#include "Core/Station/PDStationGameState.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerState.h"
 #include "UI/PDUISettings.h"
@@ -12,8 +13,14 @@ FLinearColor PDMapUI::PingColor(const UWorld* World, const APlayerState* Owner)
 	const TArray<FLinearColor>& Colors = GetDefault<UPDUISettings>()->MapPingColors;
 	if (Colors.IsEmpty()) return FLinearColor::White;
 	const APDRaidGameState* Raid = World ? World->GetGameState<APDRaidGameState>() : nullptr;
-	const int32 Index = Raid ? Raid->GetRaidParticipants().IndexOfByPredicate(
+	int32 Index = Raid ? Raid->GetRaidParticipants().IndexOfByPredicate(
 		[Owner](const FPDRaidParticipant& Participant) { return Participant.PlayerState == Owner; }) : INDEX_NONE;
+	if (const auto* Station = World ? World->GetGameState<APDStationGameState>() : nullptr)
+	{
+		// 화면에서 본인을 마지막 줄로 옮겨도 서버 명단 기준 색은 같다.
+		Index = Station->GetStationSnapshot().Participants.IndexOfByPredicate(
+			[Owner](const FPDStationParticipant& Participant) { return Participant.PlayerState == Owner; });
+	}
 	return Colors[FMath::Max(Index, 0) % Colors.Num()];
 }
 

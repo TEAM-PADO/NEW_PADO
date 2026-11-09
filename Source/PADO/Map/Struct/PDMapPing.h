@@ -23,4 +23,8 @@ struct PADO_API FPDMapPing
 	/** 찍은 레이드입니다. 다른 레이드의 핑은 보이지 않습니다. */
 	UPROPERTY(BlueprintReadOnly, Category = "Map")
 	FGuid RaidId;
+
+	/** 같은 지점에 다시 찍은 핑도 새 알림으로 식별한다. */
+	UPROPERTY()
+	uint32 Revision = 0;
 };

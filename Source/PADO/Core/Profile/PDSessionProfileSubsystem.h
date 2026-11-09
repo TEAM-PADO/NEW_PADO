@@ -9,6 +9,8 @@
 class UPDInventoryComponent;
 class UPDServiceComponent;
 struct FPDServiceCommittedSnapshot;
+struct FPDRaidResultPresentation;
+enum class EPDRaidResultEndReason : uint8;
 
 /** 맵 이동을 넘어 서버 참가자별 아이템 상태와 저장 확인 결과를 유지합니다. */
 UCLASS()
@@ -53,6 +55,11 @@ public:
 	/** 탈출·실패·시작 전 취소의 물품과 출격 기록 해제를 함께 생성하며 이전 미완료 결과를 대체합니다. */
 	bool CreateRaidResultCheckpoint(const FString& ParticipantId, const UPDInventoryComponent* Inventory,
 		const FGuid& RaidId, FPDProfileCheckpoint& OutCheckpoint, FString& OutError);
+	/** 시작·종료 스냅샷을 비교해 UI가 읽을 결과 자료만 만듭니다. 저장·지급·손실 처리는 하지 않습니다. */
+	bool BuildRaidResultPresentation(const FString& ParticipantId, const FGuid& RaidId, FName RegionId,
+		bool bExtracted, bool bPartyResolved, EPDRaidResultEndReason EndReason, double RaidStartedServerTime, double ResultServerTime,
+		const FPDPersonalItemSnapshot& BeforeResolutionItems, const FPDPersonalItemSnapshot& FinalItems,
+		FPDRaidResultPresentation& OutResult, FString& OutError) const;
 	/** 같은 출격 기록의 실제 저장 성공과 현재 인벤토리 버전이 모두 일치해야 시작할 수 있습니다. */
 	bool IsRaidStartSaved(const FString& ParticipantId, const UPDInventoryComponent* Inventory, const FGuid& RaidId) const;
 	/** RPC 소유자로 구한 참가자와 현재 결과 ID를 대조합니다. 실패 시 완료로 처리하지 않습니다. */

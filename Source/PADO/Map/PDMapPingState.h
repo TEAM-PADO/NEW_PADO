@@ -57,6 +57,8 @@ private:
 	UPROPERTY(ReplicatedUsing = OnRep_Pings)
 	TArray<FPDMapPing> Pings;
 
+	uint32 PingRevision = 0;
+
 	UFUNCTION()
 	void OnRep_Pings();
 

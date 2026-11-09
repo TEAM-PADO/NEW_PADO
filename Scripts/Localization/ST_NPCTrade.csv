@@ -19,8 +19,8 @@ Shop.Tab.Gear,장비
 Shop.Tab.Consumable,소모품
 Shop.TabEmpty,이 분류에서 살 수 있는 물품이 아직 없습니다
 Item.Select,아이템 선택
-Item.OfferFormat,◈ {0} · 재고 {1}
-Item.SaleFormat,◈ {0} · ×{1}
+Item.OfferFormat,◇ {0} · 재고 {1}
+Item.SaleFormat,◇ {0} · ×{1}
 Item.QuantityFormat,×{0}
 Sell.Title,판매할 아이템
 Sell.Hint,왼쪽 가방·창고에서 아이템을 끌어 놓거나 더블클릭해 판매 칸에 올리세요. 판매 칸의 아이템을 가방·창고로 끌어 놓거나 더블클릭하면 판매에서 뺍니다.
@@ -30,10 +30,10 @@ Quantity.Buy,구매 수량
 Quantity.Sell,선택한 판매 아이템 수량
 Quantity.Minus,−
 Quantity.Plus,+
-Price.Buy,총 구매 금액 · ◈ {0}
-Price.Sell,총 판매 금액 · ◈ {0}
+Price.Buy,총 구매 금액 · ◇ {0}
+Price.Sell,총 판매 금액 · ◇ {0}
 Price.Unknown,총 금액 · —
-Credits.Format,보유 크레딧 · ◈ {0}
+Credits.Format,보유 크레딧 · ◇ {0}
 Credits.Unknown,보유 크레딧 · 확인 필요
 Status.BackendPending,상점 데이터와 거래 기능 연결을 기다리고 있습니다.
 Status.QuantityUnavailable,보유 수량·재고 또는 크레딧을 확인해주세요.

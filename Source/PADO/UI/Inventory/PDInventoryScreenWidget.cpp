@@ -1,10 +1,15 @@
 // Copyright PADO. All Rights Reserved.
 
 #include "UI/Inventory/PDInventoryScreenWidget.h"
+#include "UI/PDUISettings.h"
+#include "UI/Common/PDUIAudio.h"
 
 #include "Blueprint/SlateBlueprintLibrary.h"
 #include "Blueprint/WidgetLayoutLibrary.h"
 #include "Components/Border.h"
+#include "Components/ContentWidget.h"
+#include "Components/SizeBox.h"
+#include "Item/Definition/PDItemDefinition.h"
 #include "Components/HorizontalBox.h"
 #include "Components/HorizontalBoxSlot.h"
 #include "Blueprint/WidgetTree.h"
@@ -13,6 +18,8 @@
 #include "Engine/GameInstance.h"
 #include "Engine/LocalPlayer.h"
 #include "Inventory/Loot/PDLootContainerComponent.h"
+#include "Inventory/Loot/PDStartingSupplyBoxActor.h"
+#include "Inventory/PDInventoryComponent.h"
 #include "UI/Common/PDViewModelUtils.h"
 #include "UI/Inventory/PDEquipmentPanelWidget.h"
 #include "UI/Inventory/PDInventoryContainerPanelWidget.h"
@@ -64,7 +71,9 @@ void UPDInventoryScreenWidget::NativeOnInitialized()
 	Widget_EquipmentPanel->SetScreen(this);
 	Widget_PlayerInventory->SetPanelTitle(PDInventoryUI::GetText(TEXT("Inventory.CarriedTitle")));
 	if (auto* Close = Cast<UPDButtonBase>(GetWidgetFromName(TEXT("Button_Close"))))
-		Close->OnClicked().AddWeakLambda(this, [this]() { DeactivateWidget(); });
+		Close->OnClicked().AddWeakLambda(this, [this]() { if (!bInventorySalePending) DeactivateWidget(); });
+	if (auto* Ready = Cast<UPDButtonBase>(GetWidgetFromName(TEXT("DepartureReadyButton"))))
+		Ready->OnClicked().AddWeakLambda(this, [this] { const FSimpleDelegate Action = DepartureReadyAction; Action.ExecuteIfBound(); });
 	Widget_PlayerInventory->ClearSections();
 
 	// 상자·시체·창고를 연 동안에만 보인다.
@@ -122,6 +131,16 @@ void UPDInventoryScreenWidget::NativeOnInitialized()
 	SafePocketSection->SetContent(SafePocketGrid);
 	SafePocketSection->SetToolTipText(PDInventoryUI::GetText(TEXT("SafePocket.Hint")));
 	Accessories->AddChildToHorizontalBox(SafePocketSection);
+	if (auto* Host = Cast<UContentWidget>(GetWidgetFromName(TEXT("InventorySafePocketHost"))))
+	{
+		SafePocketSection->RemoveFromParent();
+		Host->SetContent(SafePocketSection);
+	}
+	if (auto* Host = Cast<UContentWidget>(GetWidgetFromName(TEXT("InventoryArmorStorageHost"))))
+	{
+		BodyArmorSection->RemoveFromParent();
+		Host->SetContent(BodyArmorSection);
+	}
 
 	if (Widget_ExternalInventory)
 	{
@@ -149,6 +168,8 @@ void UPDInventoryScreenWidget::NativeOnInitialized()
 
 bool UPDInventoryScreenWidget::NativeOnHandleBackAction()
 {
+	if (bInventorySalePending) return true;
+	if (ItemMenu && ItemMenu->IsInViewport()) { HideItemMenu(); SetFocus(); return true; }
 	DeactivateWidget();
 	return true;
 }
@@ -164,6 +185,17 @@ FReply UPDInventoryScreenWidget::NativeOnPreviewKeyDown(const FGeometry& InGeome
 	// 버튼(창고 정렬 등)에 초점이 있으면 Tab은 초점 이동으로 먼저 쓰여 화면까지 오지 않는다.
 	// 닫기 키는 버튼까지 내려가기 전에 받는다. 검색칸에 입력하는 동안에는 글자로 둔다.
 	const FKey Key = InKeyEvent.GetKey();
+	if (bInventorySalePending) return FReply::Handled();
+	if (Key == EKeys::S && ItemMenu && ItemMenu->IsInViewport())
+	{
+		if (!InKeyEvent.IsRepeat()) ItemMenu->RequestSale();
+		return FReply::Handled();
+	}
+	if (Key == EKeys::Escape && ItemMenu && ItemMenu->IsInViewport())
+	{
+		if (!InKeyEvent.IsRepeat()) { HideItemMenu(); SetFocus(); }
+		return FReply::Handled();
+	}
 	const bool bTyping = StashTabs && StashTabs->IsSearchFocused();
 	if ((Key == EKeys::Tab || Key == EKeys::I) && !bTyping)
 	{
@@ -364,11 +396,6 @@ void UPDInventoryScreenWidget::UpdateStashColumns(const FGeometry& ScreenGeometr
 	{
 		return;
 	}
-	const float ScreenWidth = ScreenGeometry.GetLocalSize().X;
-	if (FMath::IsNearlyEqual(ScreenWidth, StashColumnsScreenWidth, 1.0f))
-	{
-		return;
-	}
 	// 배치가 끝나 실제 크기를 알 때만 계산한다. 화면 크기가 바뀔 때만 다시 계산해 칸 수가 흔들리지 않는다.
 	const FGeometry& PanelGeometry = Widget_ExternalInventory->GetCachedGeometry();
 	const FGeometry& GridGeometry = ExternalGrid->GetCachedGeometry();
@@ -383,9 +410,12 @@ void UPDInventoryScreenWidget::UpdateStashColumns(const FGeometry& ScreenGeometr
 	const float GridLeft = GridGeometry.GetAbsolutePosition().X;
 	const float Inset = FMath::Max(0.0f, GridLeft - PanelLeft);
 	const float Available = (PanelRight - GridLeft - Inset) / GridGeometry.Scale - PDInventoryScreen::StashScrollbarAllowance;
+	// Child geometry can lag a viewport resize by one frame. Cache the measured
+	// usable width, so the following layout pass can correct the column count.
+	if (FMath::IsNearlyEqual(Available, StashColumnsAvailableWidth, 1.0f)) return;
 	const UPDInventoryPresentation& Presentation = PDInventoryUI::GetPresentation(this);
 	const int32 Columns = PDInventoryUI::CalcGridColumns(Available, GetCellSize(), Presentation.StashMinColumns, Presentation.StashMaxColumns);
-	StashColumnsScreenWidth = ScreenWidth;
+	StashColumnsAvailableWidth = Available;
 	if (Columns != ExternalGrid->GetColumns())
 	{
 		UE_LOG(LogPDUI, Log, TEXT("Stash grid columns %d -> %d (available %.0f, cell %.0f)."), ExternalGrid->GetColumns(), Columns, Available, GetCellSize());
@@ -592,6 +622,7 @@ void UPDInventoryScreenWidget::NativeConstruct()
 
 void UPDInventoryScreenWidget::NativeDestruct()
 {
+	EndInventorySale(FText::GetEmpty(), false);
 	CloseQuantityDialog();
 	if (ViewModel) ViewModel->EndView(ViewSession);
 	ViewSession = 0;
@@ -604,12 +635,17 @@ void UPDInventoryScreenWidget::NativeOnActivated()
 	Super::NativeOnActivated();
 	EnsureViewModel();
 	ViewSession = ViewModel->BeginView(StatusDuration, PendingTimeout);
-	StashColumnsScreenWidth = -1.0f;
+	StashColumnsAvailableWidth = -1.0f;
 	RefreshAll();
 }
 
 void UPDInventoryScreenWidget::NativeOnDeactivated()
 {
+	EndInventorySale(FText::GetEmpty(), false);
+	DepartureReadyAction.Unbind();
+	bDepartureReview = false;
+	if (auto* Bar = GetWidgetFromName(TEXT("DepartureReviewBar"))) Bar->SetVisibility(ESlateVisibility::Collapsed);
+	if (auto* Title = Cast<UTextBlock>(GetWidgetFromName(TEXT("InventoryTitle1080")))) Title->SetText(INVTEXT("인벤토리"));
 	if (ExternalGrid) ExternalGrid->SetLootPresentationContext(nullptr);
 	HideItemMenu();
 	HideTooltip();
@@ -620,11 +656,31 @@ void UPDInventoryScreenWidget::NativeOnDeactivated()
 	Super::NativeOnDeactivated();
 }
 
+void UPDInventoryScreenWidget::ConfigureDepartureReview(FSimpleDelegate ReadyAction)
+{
+	bDepartureReview = true;
+	DepartureReadyAction = MoveTemp(ReadyAction);
+	if (auto* Bar = GetWidgetFromName(TEXT("DepartureReviewBar"))) Bar->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+	if (auto* Title = Cast<UTextBlock>(GetWidgetFromName(TEXT("InventoryTitle1080")))) Title->SetText(INVTEXT("로드아웃 확인"));
+}
+
+void UPDInventoryScreenWidget::SetDepartureReviewAction(const FText& Label, bool bEnabled, const FText& Reason)
+{
+	if (!bDepartureReview) return;
+	if (auto* Ready = Cast<UPDButtonBase>(GetWidgetFromName(TEXT("DepartureReadyButton"))))
+	{
+		Ready->SetButtonText(Label); Ready->SetIsEnabled(bEnabled); Ready->SetToolTipText(Reason);
+	}
+	if (auto* Hint = Cast<UTextBlock>(GetWidgetFromName(TEXT("DepartureReviewReason")))) Hint->SetText(Reason);
+}
+
 void UPDInventoryScreenWidget::NativeTick(const FGeometry& MyGeometry, const float DeltaTime)
 {
 	Super::NativeTick(MyGeometry, DeltaTime);
 	if (HasCurrentView()) ViewModel->Advance(DeltaTime);
+	AdvanceInventorySale(DeltaTime);
 	UpdateStashColumns(MyGeometry);
+	UpdateAuthoredLayout(MyGeometry);
 	if (bTooltipVisible && Tooltip)
 		Tooltip->PositionAtCursor(UWidgetLayoutLibrary::GetMousePositionOnViewport(this), UWidgetLayoutLibrary::GetViewportWidgetGeometry(this).GetLocalSize());
 }
@@ -641,7 +697,7 @@ UPDLootContainerComponent* UPDInventoryScreenWidget::GetOpenedContainer() const
 
 bool UPDInventoryScreenWidget::IsRequestPending() const
 {
-	return HasCurrentView() && ViewModel->IsRequestPending();
+	return bInventorySalePending || (HasCurrentView() && ViewModel->IsRequestPending());
 }
 
 bool UPDInventoryScreenWidget::IsStashOpen() const
@@ -666,6 +722,7 @@ void UPDInventoryScreenWidget::ApplyViewData(const bool bExternalOnly)
 	if (!bExternalOnly)
 	{
 		Widget_EquipmentPanel->RefreshViewData(Data.Equipment);
+		RefreshAuthoredQuickslots();
 		if (BagSection) BagSection->SetSectionTitle(Data.BagTitle);
 		if (BagGrid) BagGrid->RefreshViewData(Data.Bag, GetCellSize());
 		if (BackpackSection) BackpackSection->SetVisibility(Data.bShowBackpack ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
@@ -684,7 +741,8 @@ void UPDInventoryScreenWidget::ApplyViewData(const bool bExternalOnly)
 			BodyArmorGrid->RefreshViewData(Data.BodyArmor, GetCellSize());
 		}
 	}
-	if (!Widget_ExternalInventory || !ExternalGrid) return;
+	// Keep the authored stash frame steady while the sale temporarily owns the service endpoint.
+	if (bInventorySalePending || !Widget_ExternalInventory || !ExternalGrid) return;
 	if (UWidget* StashPanel = GetWidgetFromName(TEXT("InventoryStashPanel")))
 		StashPanel->SetVisibility(Data.bShowExternal ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
 	Widget_ExternalInventory->SetVisibility(Data.bShowExternal ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
@@ -700,7 +758,7 @@ void UPDInventoryScreenWidget::ApplyViewData(const bool bExternalOnly)
 	}
 	if (!Data.bStashOpen)
 	{
-		StashColumnsScreenWidth = -1.0f;
+		StashColumnsAvailableWidth = -1.0f;
 		ExternalGrid->SetColumnOverride(0);
 	}
 	ExternalGrid->SetLootPresentationContext(Data.External.Location == EPDInventoryLocation::LootContainer ? GetOpenedContainer() : nullptr);
@@ -710,6 +768,52 @@ void UPDInventoryScreenWidget::ApplyViewData(const bool bExternalOnly)
 
 void UPDInventoryScreenWidget::RefreshAll() { ApplyViewData(false); }
 void UPDInventoryScreenWidget::RefreshExternal() { ApplyViewData(true); }
+
+void UPDInventoryScreenWidget::RefreshAuthoredQuickslots()
+{
+	const auto* Inventory = GetInventory();
+	if (!Inventory) return;
+	if (auto* Weight = Cast<UTextBlock>(GetWidgetFromName(TEXT("InventoryWeight1080"))))
+		Weight->SetText(PDInventoryUI::MakeWeightText(*Inventory));
+	const auto Entries = Inventory->GetEntries();
+	for (int32 Index = 0; Index < UPDInventoryComponent::QuickslotCount; ++Index)
+	{
+		if (auto* Key = Cast<UTextBlock>(GetWidgetFromName(FName(*FString::Printf(TEXT("InventoryQuickslotKey%d"), Index)))))
+			Key->SetText(PDInventoryUI::GetQuickslotKeyText(Index, this));
+		auto* Tile = Cast<UPDInventoryItemWidget>(GetWidgetFromName(FName(*FString::Printf(TEXT("InventoryQuickslot%d"), Index))));
+		if (!Tile) continue;
+		const auto Id = Inventory->GetQuickslotItemId(Index);
+		const auto* Entry = Entries.FindByPredicate([Id](const auto& Value) { return Value.Item.ItemId == Id; });
+		Tile->SetVisibility(Entry ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+		if (!Entry) continue;
+		const auto* Definition = PDInventoryUI::FindDefinition(this, Entry->Item);
+		auto Item = Entry->Item;
+		Item.Quantity = Inventory->CountByItemId(Id);
+		Tile->SetupPreview(Item, PDInventoryUI::GetDisplayName(Definition, Item), Definition ? Definition->Icon.Get() : nullptr, GetCellSize());
+		Tile->SetQuickslot(INDEX_NONE, false);
+		if (auto* Count = Cast<UTextBlock>(Tile->GetWidgetFromName(TEXT("Text_Count"))))
+		{
+			Count->SetText(FText::AsNumber(Item.Quantity));
+			Count->SetVisibility(ESlateVisibility::HitTestInvisible);
+		}
+	}
+}
+
+void UPDInventoryScreenWidget::UpdateAuthoredLayout(const FGeometry& Geometry)
+{
+	if (CompactLayoutBelowWidth <= 0.f || Geometry.GetLocalSize().X <= 0.f) return;
+	const bool bCompact = Geometry.GetLocalSize().X < CompactLayoutBelowWidth;
+	if (bCompactAuthoredLayout.IsSet() && bCompactAuthoredLayout.GetValue() == bCompact) return;
+	bCompactAuthoredLayout = bCompact;
+	const FVector Widths = bCompact ? CompactColumnWidths : WideColumnWidths;
+	const TCHAR* Hosts[] = {TEXT("InventoryEquipmentWidth1080"), TEXT("InventoryCarriedWidth1080"), TEXT("InventoryUtilityWidth1080")};
+	for (int32 Index = 0; Index < 3; ++Index)
+		if (auto* Host = Cast<USizeBox>(GetWidgetFromName(Hosts[Index])); Host && Widths[Index] > 0.f) Host->SetWidthOverride(Widths[Index]);
+	const int32 Columns = bCompact ? CompactInventoryColumns : PDInventoryUI::GetPresentation(this).GridColumns;
+	if (BagGrid) BagGrid->SetColumnOverride(Columns);
+	if (BackpackGrid) BackpackGrid->SetColumnOverride(Columns);
+	if (HasCurrentView()) RefreshAll();
+}
 
 void UPDInventoryScreenWidget::RefreshSelection()
 {
@@ -744,10 +848,15 @@ void UPDInventoryScreenWidget::HandleStashSortClicked()
 void UPDInventoryScreenWidget::HandleContainerRevealed(const FPDItemInstance& Item, const bool bHighlight)
 {
 	if (!HasCurrentView()) return;
+	UPDLootContainerComponent* Container = GetOpenedContainer();
 	if (ExternalGrid)
 	{
-		ExternalGrid->SetLootPresentationContext(GetOpenedContainer());
+		ExternalGrid->SetLootPresentationContext(Container);
 		ExternalGrid->QueueDiscovery(Item.InstanceId);
+	}
+	if (Container && !Cast<APDStartingSupplyBoxActor>(Container->GetOwner()))
+	{
+		PDUIAudio::Play(this, bHighlight ? EPDUIFeedbackSound::DiscoveryRare : EPDUIFeedbackSound::Discovery);
 	}
 	OnContainerItemRevealed(Item, bHighlight);
 }
@@ -763,12 +872,14 @@ void UPDInventoryScreenWidget::ShowItemMenu(const FPDItemInstance& Item, const i
 void UPDInventoryScreenWidget::ShowStashItemMenu(const FPDItemInstance& Item, const int32 StashSlot, const FVector2D& ScreenPosition)
 {
 	FVector2D Position;
-	if (!GetInventory() || IsRequestPending() || Item.Quantity < 2 || !PrepareItemMenu(ScreenPosition, Position)) return;
+	if (!GetInventory() || IsRequestPending() || (Item.Quantity < 2 && GetInventorySaleUnitPrice(Item) <= 0) || !PrepareItemMenu(ScreenPosition, Position)) return;
 	ItemMenu->ConfigureForStash(this, Item, StashSlot, Position);
 }
 
 void UPDInventoryScreenWidget::ShowTooltip(const FPDItemInstance& Item)
 {
+	// A hovered slot can receive another enter event while the modal is being mounted.
+	if (IsRequestPending() || (QuantityDialog.IsValid() && QuantityDialog->IsActivated())) return;
 	if (ItemMenu && ItemMenu->IsInViewport()) return;
 	if (!Tooltip)
 	{

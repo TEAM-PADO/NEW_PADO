@@ -1,0 +1,17 @@
+[
+  {
+    "file": "Pretendard-Regular.ttf",
+    "source": "https://raw.githubusercontent.com/orioncactus/pretendard/main/packages/pretendard/dist/public/static/alternative/Pretendard-Regular.ttf",
+    "sha256": "6D0AF5258997AEC7354A6E340FC2325BA321C410CA48B3AF858C8C3D6E92A324"
+  },
+  {
+    "file": "Pretendard-Medium.ttf",
+    "source": "https://raw.githubusercontent.com/orioncactus/pretendard/main/packages/pretendard/dist/public/static/alternative/Pretendard-Medium.ttf",
+    "sha256": "3BAE579377EB8E9AC412CB4809EBC3DE1D956ED75995C1E346F0C1311053F4E2"
+  },
+  {
+    "file": "Pretendard-SemiBold.ttf",
+    "source": "https://raw.githubusercontent.com/orioncactus/pretendard/main/packages/pretendard/dist/public/static/alternative/Pretendard-SemiBold.ttf",
+    "sha256": "5E1C548732AF70873103066C16E1369B9A8A871F0B38C321A1D5BC73E43CEA2D"
+  }
+]

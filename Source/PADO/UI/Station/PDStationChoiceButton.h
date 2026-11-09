@@ -16,13 +16,19 @@ public:
 protected:
 	virtual UCommonButtonInternalBase* ConstructInternalButton() override;
 	virtual void NativePreConstruct() override;
+	virtual void NativeOnHovered() override;
+	virtual void NativeOnUnhovered() override;
+	virtual void NativeOnAddedToFocusPath(const FFocusEvent& InFocusEvent) override;
+	virtual void NativeOnRemovedFromFocusPath(const FFocusEvent& InFocusEvent) override;
 private:
+	void RefreshOutline();
 	UPROPERTY(meta=(BindWidget)) TObjectPtr<class UBorder> Outline;
 	UPROPERTY(meta=(BindWidget)) TObjectPtr<class UImage> Art;
 	UPROPERTY(meta=(BindWidget)) TObjectPtr<class UCommonTextBlock> TitleText;
 	UPROPERTY(meta=(BindWidget)) TObjectPtr<class UCommonTextBlock> SubtitleText;
 	FLinearColor AuthoredOutlineColor=FLinearColor::White;
 	bool bCapturedOutline=false;
+	bool bConfirmed=false;
 	UPROPERTY(Transient) FSlateBrush ImageBrush;
 	FText TitleLabel, SubtitleLabel;
 };

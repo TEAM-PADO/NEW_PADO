@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/GameMode.h"
 #include "Core/Raid/Struct/PDRaidParticipant.h"
+#include "Core/Raid/Struct/PDRaidResultPresentation.h"
 #include "Core/Profile/Struct/PDProfileCheckpoint.h"
 #include "PDRaidGameMode.generated.h"
 
@@ -111,8 +112,8 @@ private:
 	void EndRaidBosses();
 	/** 모든 로딩 참가자의 출격 기록 저장 성공을 확인한 뒤에만 매치를 시작합니다. */
 	bool EnsureRaidStartSaved();
-	/** 결과 판정·손실을 정상 요청과 실제 연결 종료가 공유합니다. */
-	void PrepareDepartingPlayer(APlayerController* Controller);
+	/** 결과 판정·손실을 정상 요청과 실제 연결 종료가 공유하고, 연결 종료 결과 사본도 한 번만 만듭니다. */
+	void PrepareDepartingPlayer(APlayerController* Controller, EPDRaidResultEndReason EndReason = EPDRaidResultEndReason::ConnectionClosed);
 	/** 스냅샷 생성 후 현재 몸과 관전자의 이전 몸을 제거합니다. */
 	void RemoveDepartingBody(APlayerController* Controller);
 	/** 서버 검증 스냅샷으로 기존 최종 저장 RPC에 전달할 결과를 생성합니다. */
@@ -150,8 +151,11 @@ private:
 	void FinalizeRaidIfResolved();
 	/** 실패자의 휴대 물품을 제거한 뒤 기존 체크포인트 저장을 요청합니다. */
 	bool ApplyFailedParticipantResult(APlayerState* PlayerState, FString& OutError);
+	/** 확정된 스냅샷만 UI용 읽기 자료로 복사해 소유 클라이언트에 전달합니다. */
+	void PublishRaidResultPresentation(APlayerState* PlayerState, bool bExtracted, EPDRaidResultEndReason EndReason,
+		const FPDPersonalItemSnapshot& BeforeResolutionItems);
 	/** 플레이어 몸을 레이드 결과에 맞춰 남기거나 숨기고 관전 상태로 전환합니다. */
-	void EnterSpectating(APlayerState* PlayerState, bool bHidePawn);
+	void EnterSpectating(APlayerState* PlayerState, bool bHidePawn, bool bShowDeathTransition = false);
 	/** 기존 대상을 유지하고 사망·탈출·이탈로 무효가 된 경우에만 다음 동료를 선택합니다. */
 	void RefreshRaidSpectatingTargets();
 	/** 현재 몸의 서버 생명 상태에서 사망 여부를 확인합니다. */
@@ -172,6 +176,9 @@ private:
 	/** Super의 참가자 교체 도중 호출되는 시작 판정은 NPC/물품 복원이 끝날 때까지 보류합니다. */
 	bool bInitializingSeamlessPlayer = false;
 	FGuid RaidId;
+	/** 실제 출격이 시작된 뒤의 지역·서버 시각입니다. 결과 화면용이며 맵 설정·저장 상태의 원본은 아닙니다. */
+	FName RaidRegionId;
+	double RaidStartedServerTime = 0.0;
 	/** 최초 저장 요청만 발행하며 실패·무응답 결과는 기존 Retry 요청으로 다시 전송합니다. */
 	bool bRaidStartSaveRequested = false;
 	bool bReturnRequested = false;
@@ -185,6 +192,9 @@ private:
 	bool bRaidBossesEnded = false;
 	/** 결과는 유지한 채 실패한 귀환만 재시도할 수 있는 다음 서버 시각입니다. */
 	double NextReturnRetryServerTime = 0.0;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|Raid|Presentation", meta = (ClampMin = "0.0"))
+	float DeathTransitionSeconds = 3.0f;
+	double DeathTransitionEndServerTime = 0.0;
 	/** 다음 Tick에서 사망 판정 후 처리할 플레이어별 탈출구 완료 요청입니다. */
 	TMap<TWeakObjectPtr<APlayerState>, FName> PendingExtractionCompletions;
 	/** 종료 시 Delegate를 해제할 수 있도록 현재 연결된 탈출구를 보관합니다. */

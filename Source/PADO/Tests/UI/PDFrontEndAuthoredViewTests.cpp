@@ -17,6 +17,7 @@
 #include "ICommonInputModule.h"
 #include "CommonTextBlock.h"
 #include "Components/Border.h"
+#include "Components/Button.h"
 #include "Components/Image.h"
 #include "Components/EditableTextBox.h"
 #include "Components/SizeBox.h"
@@ -80,6 +81,22 @@ bool FPDFrontEndAuthoredViewTest::RunTest(const FString& Case)
 		auto* JoinSecret=Screen->JoinPassword.Get();
 		auto* Search=Screen->SessionSearch.Get();
 		Screen->Page=TEXT("Create"); Screen->Render();
+		const auto ClickAccess = [&](const TCHAR* Name, bool bFriends)
+		{
+			auto* Button=Screen->FindButton(Name);
+			auto* InputButton=Cast<UButton>(Button->WidgetTree->RootWidget);
+			if (!TestNotNull(TEXT("Room access uses real CommonUI click processing"),InputButton)) return;
+			InputButton->OnClicked.Broadcast();
+			TestTrue(TEXT("Room access keeps exactly the requested selection after click processing"),
+				Screen->FindButton(TEXT("Button_RoomFriends"))->GetSelected()==bFriends
+				&& Screen->FindButton(TEXT("Button_RoomPublic"))->GetSelected()!=bFriends);
+		};
+		ClickAccess(TEXT("Button_RoomFriends"),true);
+		ClickAccess(TEXT("Button_RoomPublic"),false);
+		ClickAccess(TEXT("Button_RoomPublic"),false);
+		ClickAccess(TEXT("Button_RoomFriends"),true);
+		ClickAccess(TEXT("Button_RoomFriends"),true);
+		ClickAccess(TEXT("Button_RoomPublic"),false);
 		Input->SetText(FText::FromString(TEXT("한글 room draft")));
 		Click(TEXT("Button_RoomFriends"));
 		CreateSecret->SetText(FText::FromString(TEXT("Test1234")));

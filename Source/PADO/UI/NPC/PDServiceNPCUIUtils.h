@@ -9,9 +9,11 @@
 #include "UI/NPC/Struct/PDTradeSnapshot.h"
 
 class APDServiceNPC;
+class UDataTable;
 class UPDInventoryComponent;
 class UPDServiceComponent;
 struct FPDServiceQuestData;
+struct FPDServiceItemData;
 class UPDNPCTradeWidget;
 class UPDTradeInventoryPanel;
 struct FPDNPCData;
@@ -47,6 +49,8 @@ namespace PDServiceNPCUI
 
 	/** 이 NPC 상점의 ID다(역할마다 하나). */
 	FName GetShopId(const APDServiceNPC& NPC);
+	/** Display the real prerequisite quests for a locked catalog item or recipe. */
+	FText GetItemUnlockText(const FPDServiceItemData& Item, const UDataTable* Quests);
 
 	/**
 	 * 내 인벤토리로 만든 판매 미리보기다. 가방·배낭의 묶음마다 판매 칸에 올릴 수 있는 항목이 하나씩 있다.
