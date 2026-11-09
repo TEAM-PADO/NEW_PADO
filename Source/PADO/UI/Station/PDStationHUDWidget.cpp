@@ -1,6 +1,10 @@
 // Copyright PADO. All Rights Reserved.
 
 #include "UI/Station/PDStationHUDWidget.h"
+#include "Components/AudioComponent.h"
+#include "Camera/CameraActor.h"
+#include "GameFramework/PlayerController.h"
+#include "UI/Common/PDUIAudio.h"
 
 #include "Blueprint/WidgetTree.h"
 #include "UI/Common/PDUIAuthoredLayout.h"
@@ -13,6 +17,8 @@
 #include "Engine/Texture2D.h"
 #include "UObject/ConstructorHelpers.h"
 #include "Engine/LocalPlayer.h"
+#include "Engine/World.h"
+#include "TimerManager.h"
 #include "UI/Common/PDUITheme.h"
 #include "UI/Enum/PDUILayer.h"
 #include "UI/PDPrimaryLayoutWidget.h"
@@ -23,6 +29,7 @@
 #include "UI/Raid/PDRaidHUDWidget.h"
 #include "UI/Station/PDStationWidgetHelpers.h"
 #include "UI/Station/ViewModel/PDStationViewModel.h"
+#include "NPC/Service/PDServiceComponent.h"
 
 UPDStationHUDWidget::UPDStationHUDWidget(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
@@ -71,22 +78,39 @@ void UPDStationHUDWidget::NativeConstruct()
 	{
 		ViewChangedHandle = ViewModel->OnStationViewChanged.AddUObject(this, &ThisClass::Refresh);
 	}
+	InitializeMenuHub();
 	Refresh();
 }
 
 void UPDStationHUDWidget::NativeDestruct()
 {
+	if (auto* Controller = MenuCameraController.Get())
+		Controller->bAutoManageActiveCameraTarget = bPreviousAutoManageCamera;
+	MenuCameraController.Reset();
+	if (auto* Service = MenuServices.Get()) Service->OnRuntimeChanged.Remove(MenuServiceChangedHandle);
+	MenuServiceChangedHandle.Reset();
+	MenuServices.Reset();
+	if (auto* Camera = HomePresentationCamera.Get()) Camera->Destroy();
+	HomePresentationCamera.Reset();
+	MenuCamera.Reset();
+	bMenuCameraEstablished = false;
 	if (ViewModel)
 	{
 		ViewModel->OnStationViewChanged.Remove(ViewChangedHandle);
 	}
 	ViewChangedHandle.Reset();
+	if (UAudioComponent* Audio = VoteAudio.Get()) Audio->Stop();
+	VoteAudio.Reset();
+	if (UWorld* World = GetWorld()) World->GetTimerManager().ClearTimer(HostReadyBannerTimer);
+	bWasHostUnready = false;
 	Super::NativeDestruct();
 }
 
 void UPDStationHUDWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 {
 	Super::NativeTick(MyGeometry, InDeltaTime);
+	EstablishMenuCamera();
+	UpdateTraderMarkers(MyGeometry);
 	// 투표 남은 시간은 서버 시각으로 줄어들어 변경 알림이 없다. 투표 중에만 상태 줄을 다시 쓴다.
 	CountdownRemaining -= InDeltaTime;
 	if (ViewModel && StatusText && CountdownRemaining <= 0.f && ViewModel->IsExitVoteActive())
@@ -152,11 +176,101 @@ void UPDStationHUDWidget::Refresh()
 	OpenExitVoteOnce();
 
 	const EPDStationPhase Phase = ViewModel->GetPhase();
-	const bool bShowBanner = ViewModel->IsInStation() &&
-		(Phase == EPDStationPhase::Starting || Phase == EPDStationPhase::TravellingToRaid);
-	if (Banner && BannerText)
+	const bool bTravellingToRaid = ViewModel->IsInStation() && Phase == EPDStationPhase::TravellingToRaid;
+	if (bTravellingToRaid && !bDepartureAudioPlayed)
 	{
-		BannerText->SetText(ViewModel->GetStatusText());
-		Banner->SetVisibility(bShowBanner ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+		PDUIAudio::Spawn(this, EPDUIFeedbackSound::Deployment, true);
+	}
+	bDepartureAudioPlayed = bTravellingToRaid;
+	RefreshVoteAudio();
+	RefreshBanner();
+	RefreshMenuHub();
+}
+
+void UPDStationHUDWidget::RefreshBanner()
+{
+	UWorld* World = GetWorld();
+	if (!Banner || !BannerText || !World)
+	{
+		return;
+	}
+
+	const EPDStationPhase Phase = ViewModel->GetPhase();
+	const bool bInStation = ViewModel->IsInStation();
+	const bool bStationOpen = bInStation && Phase == EPDStationPhase::StationOpen;
+	const auto& Members = ViewModel->GetMembers();
+	const FPDStationMemberView* Host = Members.FindByPredicate([](const FPDStationMemberView& Member) { return Member.bHost; });
+	const FPDStationMemberView* Local = Members.FindByPredicate([](const FPDStationMemberView& Member) { return Member.bLocal; });
+	const bool bCanShowHostReady = bStationOpen && Host && Host->bReady
+		&& Local && !Local->bHost && !Local->bReady && !Local->bLeaving;
+	FTimerManager& Timers = World->GetTimerManager();
+	if (!bCanShowHostReady)
+	{
+		Timers.ClearTimer(HostReadyBannerTimer);
+	}
+	else if (bWasHostUnready)
+	{
+		Timers.SetTimer(HostReadyBannerTimer, this, &ThisClass::ExpireHostReadyBanner, 3.f);
+	}
+	bWasHostUnready = bStationOpen && Host && !Host->bReady;
+
+	const bool bShowDeparture = bInStation && (Phase == EPDStationPhase::Starting || Phase == EPDStationPhase::TravellingToRaid);
+	const bool bShowHostReady = HostReadyBannerTimer.IsValid();
+	BannerText->SetText(bShowHostReady
+		? NSLOCTEXT("PDStation", "HostReadyBanner", "방장이 준비했습니다. 출격하려면 준비를 눌러주세요.")
+		: ViewModel->GetStatusText());
+	Banner->SetVisibility(bShowDeparture || bShowHostReady ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+}
+
+void UPDStationHUDWidget::ExpireHostReadyBanner()
+{
+	HostReadyBannerTimer.Invalidate();
+	RefreshBanner();
+}
+
+void UPDStationHUDWidget::RefreshVoteAudio()
+{
+	const FGuid VoteId = ViewModel->GetExitVoteId();
+	const EPDStationExitVoteState VoteState = ViewModel->GetExitVoteState();
+	const EPDStationExitVoteResponse Response = ViewModel->GetLocalExitVoteResponse();
+	const bool bNewVote = VoteId.IsValid() && VoteId != LastSoundVoteId;
+	const bool bVoteStateChanged = bNewVote || VoteState != LastSoundVoteState;
+	TOptional<EPDUIFeedbackSound> Cue;
+	if (VoteId.IsValid() && VoteState == EPDStationExitVoteState::Voting)
+	{
+		const int32 Voters = ViewModel->GetExitVoteVoterCount();
+		if (bNewVote && Voters > 1) Cue = EPDUIFeedbackSound::VoteStart;
+		else if (!bNewVote && !ViewModel->IsLocalHost() && Response == EPDStationExitVoteResponse::Agree
+			&& LastSoundVoteResponse != Response && ViewModel->GetExitVoteAgreeCount() < Voters)
+		{
+			Cue = EPDUIFeedbackSound::VoteAgree;
+		}
+	}
+	else if (bFeedbackInitialized && VoteId.IsValid() && bVoteStateChanged)
+	{
+		if (VoteState == EPDStationExitVoteState::Rejected) Cue = EPDUIFeedbackSound::VoteRejected;
+		if (VoteState == EPDStationExitVoteState::Approved) Cue = EPDUIFeedbackSound::VoteApproved;
+	}
+
+	LastSoundVoteId = VoteId;
+	LastSoundVoteState = VoteState;
+	LastSoundVoteResponse = Response;
+	bFeedbackInitialized = true;
+
+	if (Cue.IsSet() || (bVoteStateChanged && VoteState != EPDStationExitVoteState::Voting))
+	{
+		if (UAudioComponent* Audio = VoteAudio.Get()) Audio->Stop();
+		VoteAudio.Reset();
+		if (Cue.IsSet())
+		{
+			if (Cue.GetValue() == EPDUIFeedbackSound::VoteApproved)
+			{
+				PDUIAudio::Spawn(this, EPDUIFeedbackSound::VoteApproved, true);
+			}
+			else
+			{
+				VoteAudio = PDUIAudio::Spawn(this, Cue.GetValue());
+			}
+		}
 	}
 }

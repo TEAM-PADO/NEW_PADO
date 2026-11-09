@@ -1,6 +1,8 @@
 // Copyright PADO. All Rights Reserved.
 
 #include "UI/Inventory/ViewModel/PDInventoryViewModel.h"
+#include "UI/PDUISettings.h"
+#include "UI/Common/PDUIAudio.h"
 
 #include "AbilitySystemGlobals.h"
 #include "AbilitySystem/Component/PDAbilitySystemComponent.h"
@@ -225,6 +227,13 @@ void UPDInventoryViewModel::TryOpenInventoryStash()
 	}
 }
 
+void UPDInventoryViewModel::ShowServiceStatus(const FText& Message, const bool bReopenStash)
+{
+	if (!ActiveSession) return;
+	if (!Message.IsEmpty()) ShowStatus(Message);
+	if (bReopenStash) TryOpenInventoryStash();
+}
+
 void UPDInventoryViewModel::Refresh(const bool bExternalOnly)
 {
 	if (!bExternalOnly)
@@ -364,6 +373,14 @@ void UPDInventoryViewModel::HandleCommandCompleted(const FPDInventoryCommandResu
 		return;
 	}
 	if (Result.RequestId != PendingRequestId) return;
+	if (Result.Status != EPDInventoryCommandStatus::Applied)
+	{
+		PDUIAudio::Play(GetOwningPlayerController(), EPDUIFeedbackSound::ActionFailure);
+	}
+	else if (PendingCommandType != EPDInventoryCommandType::UseItem)
+	{
+		PDUIAudio::Play(GetOwningPlayerController(), EPDUIFeedbackSound::ItemAction);
+	}
 	if (Inventory && Inventory->GetRevision() < Result.Revision) PendingRevision = Result.Revision;
 	else ClearPending();
 	const FText Message = PDInventoryUI::DescribeResult(Result);
@@ -401,6 +418,7 @@ bool UPDInventoryViewModel::Submit(const FPDInventoryCommand& Command)
 		return false;
 	}
 	PendingRequestId = RequestId;
+	PendingCommandType = Command.Type;
 	PendingRevision = INDEX_NONE;
 	PendingElapsed = 0.0f;
 	// A listen host can answer during SubmitCommand. Match the returned ID before handling any queued result.

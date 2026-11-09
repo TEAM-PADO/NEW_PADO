@@ -1,10 +1,59 @@
 #include "UI/PDPrimaryLayoutWidget.h"
+#include "UI/PDUISettings.h"
+#include "UI/Settings/Widget/PDSettingsScreenWidget.h"
+#include "UI/NPC/Widget/PDNPCTradeWidget.h"
+#include "UI/Map/PDMapScreenWidget.h"
+#include "UI/Common/PDUIAudio.h"
 
 #include "CommonActivatableWidget.h"
 #include "Input/CommonUIActionRouterBase.h"
 #include "UI/PDActivatableWidget.h"
 #include "UI/PDUILog.h"
 #include "Widgets/CommonActivatableWidgetContainer.h"
+#include "Engine/LocalPlayer.h"
+#include "Kismet/GameplayStatics.h"
+#include "Sound/SoundBase.h"
+#include "UI/NPC/Service/PDServiceRequestSubsystem.h"
+
+void UPDPrimaryLayoutWidget::NativeConstruct()
+{
+	Super::NativeConstruct();
+	if (const auto* Player = GetOwningLocalPlayer())
+	{
+		ServiceRequests = Player->GetSubsystem<UPDServiceRequestSubsystem>();
+		if (ServiceRequests.IsValid()) ServiceRequests->OnServiceRequestComplete.AddUniqueDynamic(this, &ThisClass::HandleServiceFeedback);
+	}
+}
+
+void UPDPrimaryLayoutWidget::NativeDestruct()
+{
+	if (ServiceRequests.IsValid()) ServiceRequests->OnServiceRequestComplete.RemoveDynamic(this, &ThisClass::HandleServiceFeedback);
+	ServiceRequests.Reset();
+	SoundedWindows.Reset();
+	Super::NativeDestruct();
+}
+
+void UPDPrimaryLayoutWidget::HandleServiceFeedback(const FPDServiceResult& Result)
+{
+	// The existing request subsystem emits accepted results once and filters retries/duplicates.
+	if (Result.RequestId <= 0 || Result.Service == EPDServiceType::None || Result.Service == EPDServiceType::SaveRetry) return;
+	if (Result.Code == EPDServiceResultCode::Pending || Result.Code == EPDServiceResultCode::Duplicate
+		|| Result.Code == EPDServiceResultCode::Busy || Result.Code == EPDServiceResultCode::TimedOut) return;
+
+	if (!Result.IsSuccess())
+	{
+		PDUIAudio::Play(this, EPDUIFeedbackSound::ActionFailure);
+		return;
+	}
+
+	if (Result.Service == EPDServiceType::QuestAccept || Result.Service == EPDServiceType::QuestSubmit)
+	{
+		USoundBase* Sound = Result.Service == EPDServiceType::QuestAccept ? QuestAcceptSound.Get() : QuestCompleteSound.Get();
+		if (Sound && QuestSoundVolume > 0.f) UGameplayStatics::PlaySound2D(this, Sound, QuestSoundVolume);
+		return;
+	}
+	PDUIAudio::Play(this, EPDUIFeedbackSound::ActionSuccess);
+}
 
 UCommonActivatableWidget* UPDPrimaryLayoutWidget::PushWidgetToLayer(EPDUILayer Layer, TSubclassOf<UCommonActivatableWidget> WidgetClass)
 {
@@ -65,6 +114,31 @@ void UPDPrimaryLayoutWidget::NativeOnInitialized()
 
 void UPDPrimaryLayoutWidget::HandleDisplayedWidgetChanged(UCommonActivatableWidget* DisplayedWidget)
 {
+	const auto Layers = GetLayerStacks();
+	bool bWindowClosed = false;
+	for (auto It = SoundedWindows.CreateIterator(); It; ++It)
+	{
+		const UCommonActivatableWidget* Window = It->Get();
+		if (Window && Layers.ContainsByPredicate([Window](const UCommonActivatableWidgetStack* Stack)
+			{ return Stack->GetWidgetList().Contains(Window); })) continue;
+		It.RemoveCurrent();
+		bWindowClosed = true;
+	}
+
+	if (IsInViewport())
+	{
+		if (bWindowClosed) PDUIAudio::Play(this, EPDUIFeedbackSound::Window, .88f);
+		if (DisplayedWidget && (DisplayedWidget->IsA<UPDMapScreenWidget>()
+			|| DisplayedWidget->IsA<UPDSettingsScreenWidget>() || DisplayedWidget->IsA<UPDNPCTradeWidget>()))
+		{
+			if (!SoundedWindows.Contains(DisplayedWidget))
+			{
+				SoundedWindows.Add(DisplayedWidget);
+				PDUIAudio::Play(this, EPDUIFeedbackSound::Window);
+			}
+		}
+	}
+
 	if (DisplayedWidget)
 	{
 		bAnyLayerDisplayed = true;

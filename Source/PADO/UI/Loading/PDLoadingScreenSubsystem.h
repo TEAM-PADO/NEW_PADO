@@ -34,6 +34,9 @@ public:
 	virtual UWorld* GetTickableGameObjectWorld() const override;
 
 	bool IsShowing() const { return bShowing; }
+	bool RememberRaidResult(UWorld* RaidWorld, bool bExtracted);
+	void AcknowledgeRaidResult(const UWorld* RaidWorld);
+	bool IsShowingRaidReturn() const;
 
 	/** 디자인 확인용으로 로딩창을 강제로 띄우거나 내린다. MapName이 비어 있으면 기본 문구를 쓴다. */
 	void SetPreview(bool bEnable, const FString& MapName = FString());
@@ -48,6 +51,7 @@ public:
 	static FString StationMapName();
 
 private:
+	friend class FPDRaidResultTransitionTest;
 	void HandlePreLoadMap(const FWorldContext& Context, const FString& MapName);
 	void HandlePostLoadMap(UWorld* World);
 	void HandleSeamlessTravelStart(UWorld* World, const FString& MapName);
@@ -56,6 +60,7 @@ private:
 	bool IsReturningToStation() const;
 	void Show(const FString& MapName);
 	void Hide();
+	bool PresentUnreadResultAtStation();
 	void SetDestination(const FString& MapName);
 
 	UPROPERTY(Transient)
@@ -63,12 +68,15 @@ private:
 
 	TSharedPtr<SWidget> ScreenSlate;
 	FString DestinationMap;
+	TWeakObjectPtr<UWorld> RaidResultWorld;
+	TOptional<bool> RaidResult;
 	FDelegateHandle PreLoadMapHandle;
 	FDelegateHandle PostLoadMapHandle;
 	FDelegateHandle SeamlessTravelHandle;
 	double ShownAt = 0.0;
 	double ReadyAt = 0.0;
 	bool bShowing = false;
+	bool bRaidResultAcknowledged = false;
 	bool bInLoadMap = false;
 	bool bPreview = false;
 	/** 게임을 켠 뒤 첫 맵이 준비되었는지 여부다. 그 전의 로딩은 처음 실행 로딩으로 본다. */

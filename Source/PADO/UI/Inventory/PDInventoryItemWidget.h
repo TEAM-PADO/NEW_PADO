@@ -30,7 +30,7 @@ DECLARE_DELEGATE_TwoParams(FPDItemTileAction, const FPDItemInstance& /*Item*/, i
  *   SizeBox_Root      (SizeBox, 필수) : WBP의 루트다. C++가 칸 크기를 넣는다
  *   Border_Background (Border, 필수)  : 배경. 기본 틴트는 표시 설정의 종류 팔레트 또는 WBP에서 선택한다
  *   Image_Icon        (Image, 필수)   : 아이콘. 정의에 아이콘이 없으면 숨는다
- *   SizeBox_Icon      (SizeBox, 선택) : 아이콘 크기 상자. C++가 칸 크기를 넣는다
+ *   아이콘의 크기·여백과 정보 띠의 겹침은 WBP가 소유한다.
  *   Text_Label        (TextBlock, 선택) : 이름
  *   Text_Count        (TextBlock, 선택) : 오른쪽 아래 숫자. 쌓인 수량 또는 무기 장전 탄이다
  *   Key_Quickslot     (PDInputKeyWidget, 필수) : 키 아이콘. 크기·위치·여백은 WBP에서 정한다
@@ -95,9 +95,6 @@ protected:
 
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UImage> Image_Icon;
-
-	UPROPERTY(meta = (BindWidgetOptional))
-	TObjectPtr<USizeBox> SizeBox_Icon;
 
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UTextBlock> Text_Label;

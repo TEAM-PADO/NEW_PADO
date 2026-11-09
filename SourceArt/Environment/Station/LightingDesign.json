@@ -1,0 +1,348 @@
+{
+  "schema_version": 1,
+  "map": "/Game/PADO/Levels/Station/TunnelCamp/L_Station_TunnelCamp",
+  "purpose": "정거장 전용 조명 편집 기준. 실행 코드가 아니라 맵에 저장한 값을 기록한다.",
+  "units": {
+    "lumens": "lm",
+    "temp": "K",
+    "positions_and_sizes": "Unreal cm",
+    "color": "linear RGB; temperature disabled when explicit color is present"
+  },
+  "roles": {
+    "home": "청색 깊이 + 중성 인물 주광 + 따뜻한 생활등",
+    "traders": "차가운 공통 공간 속 보급·작업·연구 입구의 색 구분",
+    "maru": "따뜻한 황갈색 보급소 / 중성 얼굴",
+    "kang": "붉은 구리빛 작업장 / 중성 얼굴",
+    "yun": "청록빛 연구실 / 중성 얼굴"
+  },
+  "postprocess": {
+    "fixed_exposure_ev": 6.5,
+    "saturation": [
+      0.94,
+      0.94,
+      0.94,
+      1
+    ],
+    "midtone_saturation": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "contrast": [
+      1.03,
+      1.03,
+      1.03,
+      1
+    ],
+    "vignette": 0.12,
+    "bloom": 0.25,
+    "fog_density": 0.018
+  },
+  "existing_rect_lights": {
+    "Home - broad face key": {
+      "lumens": 21000,
+      "temp": 5800,
+      "radius": 950,
+      "position": [
+        -2900,
+        -290,
+        95
+      ],
+      "target": [
+        -2565,
+        -10,
+        -125
+      ],
+      "size": [
+        380,
+        240
+      ]
+    },
+    "Home - soft fill": {
+      "lumens": 6500,
+      "temp": 7800,
+      "radius": 800
+    },
+    "Home - gate blue rim": {
+      "lumens": 4600,
+      "temp": 9500,
+      "radius": 700
+    },
+    "Home - departure practical": {
+      "lumens": 3000,
+      "temp": 8500,
+      "radius": 540
+    },
+    "Home - gate front softbox": {
+      "lumens": 2500,
+      "temp": 8000,
+      "radius": 650
+    },
+    "Traders - shared entrance wash": {
+      "lumens": 13500,
+      "temp": 6800,
+      "radius": 1450
+    },
+    "Maru - entrance practical": {
+      "lumens": 6500,
+      "temp": 3300,
+      "radius": 680
+    },
+    "Maru workshop - portrait key": {
+      "lumens": 4400,
+      "temp": 5700,
+      "radius": 470
+    },
+    "Maru workshop - blue fill": {
+      "lumens": 750,
+      "temp": 7500,
+      "radius": 400
+    },
+    "Maru workshop - warm rim": {
+      "lumens": 1900,
+      "temp": 3300,
+      "radius": 350
+    },
+    "Maru workshop - bench practical": {
+      "lumens": 500,
+      "temp": 3200,
+      "radius": 340
+    },
+    "Kang workshop - portrait key": {
+      "lumens": 4300,
+      "temp": 6000,
+      "radius": 470
+    },
+    "Kang workshop - cool fill": {
+      "lumens": 650,
+      "temp": 8200,
+      "radius": 400
+    },
+    "Kang workshop - rim": {
+      "lumens": 2200,
+      "temp": 2700,
+      "radius": 360
+    },
+    "Kang workshop - bench practical": {
+      "lumens": 650,
+      "temp": 2600,
+      "radius": 350
+    },
+    "Yun laboratory - portrait key": {
+      "lumens": 3500,
+      "temp": 6500,
+      "radius": 460
+    },
+    "Yun laboratory - cool fill": {
+      "lumens": 600,
+      "temp": 8000,
+      "radius": 390
+    },
+    "Yun laboratory - specimen rim": {
+      "lumens": 1300,
+      "temp": 9000,
+      "radius": 340
+    },
+    "Yun laboratory - work light": {
+      "lumens": 700,
+      "temp": 7000,
+      "radius": 330
+    }
+  },
+  "added_rect_lights": {
+    "Station Look - Maru amber wall": {
+      "lumens": 650,
+      "temp": 3000,
+      "radius": 340,
+      "local": [
+        -55,
+        45,
+        165
+      ],
+      "aim": [
+        -195,
+        35,
+        105
+      ],
+      "origin": [
+        -4680,
+        0,
+        -245
+      ],
+      "yaw": 0,
+      "size": [
+        180,
+        90
+      ],
+      "authored_location": [
+        -4735.0,
+        45.0,
+        -80.0
+      ],
+      "authored_rotation_roll_pitch_yaw": [
+        -5.356396286515519e-07,
+        -23.145851135253906,
+        -175.9143829345703
+      ]
+    },
+    "Station Look - Kang copper wall": {
+      "lumens": 1100,
+      "color": [
+        1,
+        0.3,
+        0.13
+      ],
+      "radius": 340,
+      "local": [
+        -55,
+        35,
+        170
+      ],
+      "aim": [
+        -195,
+        35,
+        95
+      ],
+      "origin": [
+        -4302,
+        -1202,
+        -245
+      ],
+      "yaw": 45,
+      "size": [
+        170,
+        85
+      ],
+      "authored_location": [
+        -4365.639610306789,
+        -1216.142135623731,
+        -75.0
+      ],
+      "authored_rotation_roll_pitch_yaw": [
+        -4.938300435242127e-07,
+        -28.178590774536133,
+        -135.0
+      ]
+    },
+    "Station Look - Yun teal wall": {
+      "lumens": 800,
+      "color": [
+        0.26,
+        0.85,
+        1.0
+      ],
+      "radius": 340,
+      "local": [
+        -55,
+        30,
+        165
+      ],
+      "aim": [
+        -190,
+        30,
+        100
+      ],
+      "origin": [
+        -3730,
+        -1510,
+        -175
+      ],
+      "yaw": 45,
+      "size": [
+        180,
+        90
+      ],
+      "authored_location": [
+        -3790.1040764008567,
+        -1527.6776695296637,
+        -10.0
+      ],
+      "authored_rotation_roll_pitch_yaw": [
+        -4.53666814337339e-07,
+        -25.70995330810547,
+        -135.0
+      ]
+    },
+    "Station Look - Kang entrance": {
+      "lumens": 7500,
+      "temp": 2900,
+      "radius": 570,
+      "position": [
+        -3780,
+        -680,
+        110
+      ],
+      "target": [
+        -3890,
+        -800,
+        -100
+      ],
+      "size": [
+        170,
+        140
+      ],
+      "authored_location": [
+        -3780.0,
+        -680.0,
+        110.0
+      ],
+      "authored_rotation_roll_pitch_yaw": [
+        -8.112694445117086e-07,
+        -52.217803955078125,
+        -132.5104522705078
+      ]
+    },
+    "Station Look - Yun entrance": {
+      "lumens": 6500,
+      "color": [
+        0.35,
+        0.85,
+        1.0
+      ],
+      "radius": 530,
+      "position": [
+        -3370,
+        -1030,
+        110
+      ],
+      "target": [
+        -3470,
+        -1170,
+        -85
+      ],
+      "size": [
+        160,
+        140
+      ],
+      "authored_location": [
+        -3370.0,
+        -1030.0,
+        110.0
+      ],
+      "authored_rotation_roll_pitch_yaw": [
+        -7.292108534784347e-07,
+        -48.578369140625,
+        -125.53768157958984
+      ]
+    }
+  },
+  "added_light_defaults": {
+    "cast_shadows": false,
+    "indirect_lighting_intensity": 0.65,
+    "volumetric_scattering_intensity": 0.08
+  },
+  "preserved": [
+    "original maps and shared materials/textures",
+    "all existing actors",
+    "all five cameras and their postprocess",
+    "service bindings and player starts",
+    "scatter transforms",
+    "exposure and global scalability"
+  ],
+  "remaining": [
+    "Kang and Yun placeholder character appearance",
+    "similar shelf/wall prop composition across NPC bays",
+    "final skin and metallic reflection adjustment after character/prop replacement"
+  ]
+}

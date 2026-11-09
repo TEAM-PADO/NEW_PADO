@@ -6,13 +6,16 @@
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
 #include "GameFramework/GameplayMessageSubsystem.h"
+#include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerState.h"
 #include "Net/UnrealNetwork.h"
+#include "TimerManager.h"
 
 void APDRaidGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(APDRaidGameState, RaidParticipants);
+	DOREPLIFETIME(APDRaidGameState, RaidMapPositions);
 	DOREPLIFETIME(APDRaidGameState, bRaidClosing);
 	DOREPLIFETIME(APDRaidGameState, bRaidStartPending);
 	DOREPLIFETIME(APDRaidGameState, RaidId);
@@ -119,13 +122,53 @@ void APDRaidGameState::HandleMatchIsWaitingToStart()
 void APDRaidGameState::HandleMatchHasStarted()
 {
 	Super::HandleMatchHasStarted();
+	if (HasAuthority())
+	{
+		RefreshRaidMapPositions();
+		GetWorldTimerManager().SetTimer(RaidMapPositionTimer, this, &ThisClass::RefreshRaidMapPositions, .1f, true);
+	}
 	PublishRaidState();
+}
+
+void APDRaidGameState::HandleMatchHasEnded()
+{
+	StopRaidMapPositions();
+	Super::HandleMatchHasEnded();
 }
 
 void APDRaidGameState::HandleLeavingMap()
 {
+	StopRaidMapPositions();
 	Super::HandleLeavingMap();
 	PublishRaidState();
+}
+
+void APDRaidGameState::RefreshRaidMapPositions()
+{
+	RaidMapPositions.Reset(RaidParticipants.Num());
+	if (!IsMatchInProgress() || bRaidClosing) return;
+
+	for (const FPDRaidParticipant& Participant : RaidParticipants)
+	{
+		if (!IsValid(Participant.PlayerState) || Participant.bLeaving ||
+			(Participant.State != EPDRaidParticipantState::Active && Participant.State != EPDRaidParticipantState::Extracting))
+		{
+			continue;
+		}
+		const APawn* Pawn = Participant.PlayerState->GetPawn();
+		if (!IsValid(Pawn)) continue;
+
+		FPDRaidMapPosition& Position = RaidMapPositions.AddDefaulted_GetRef();
+		Position.PlayerState = Participant.PlayerState;
+		Position.Location = Pawn->GetActorLocation();
+	}
+}
+
+void APDRaidGameState::StopRaidMapPositions()
+{
+	if (!HasAuthority()) return;
+	GetWorldTimerManager().ClearTimer(RaidMapPositionTimer);
+	RaidMapPositions.Reset();
 }
 
 void APDRaidGameState::PublishRaidState()

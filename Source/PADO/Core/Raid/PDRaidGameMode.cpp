@@ -6,6 +6,7 @@
 #include "Core/GameFlow/PDGameFlowSettings.h"
 #include "Core/Raid/PDRaidExtractionPoint.h"
 #include "Core/Raid/PDRaidGameState.h"
+#include "Core/Raid/Struct/PDRaidResultPresentation.h"
 #include "Core/Raid/PDLootPlacementComponent.h"
 #include "Core/Profile/PDProfileSubsystem.h"
 #include "Core/Profile/PDSessionProfileSubsystem.h"
@@ -336,6 +337,18 @@ void APDRaidGameMode::HandleMatchHasStarted()
 			TRACE_BOOKMARK(TEXT("PD.Raid.Started Raid=%s Players=%d"), *RaidId.ToString(), State->GetRaidParticipants().Num());
 		}
 	}
+	if (State && State->TryGetRaidStartInfo(StartedRaidId, StartingPlayerCount) && RaidStartedServerTime <= 0.0)
+	{
+		RaidRegionId = PreparingRegionId;
+		RaidStartedServerTime = State->GetServerWorldTimeSeconds();
+		for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+		{
+			if (APDPlayerController* Player = Cast<APDPlayerController>(It->Get()))
+			{
+				Player->ClientClearRaidResultPresentation(StartedRaidId);
+			}
+		}
+	}
 	InitializeRaidBosses();
 	UE_LOG(LogPDSession, Display, TEXT("Raid: all remaining players loaded. Match started. Players=%d"), NumPlayers);
 }
@@ -617,6 +630,7 @@ void APDRaidGameMode::InitializeRaidParticipants()
 	State->InitializeRaidParticipants(PlayerStates);
 	bRaidResultFinalized = false;
 	NextReturnRetryServerTime = 0.0;
+	DeathTransitionEndServerTime = 0.0;
 }
 
 void APDRaidGameMode::EvaluateRaidParticipants()
@@ -643,7 +657,7 @@ void APDRaidGameMode::EvaluateRaidParticipants()
 		PendingExtractionCompletions.Remove(PlayerState);
 		if (State->FailParticipant(PlayerState))
 		{
-			EnterSpectating(PlayerState, false);
+			EnterSpectating(PlayerState, false, true);
 			UE_LOG(LogPDSession, Display, TEXT("Raid participant failed by death: Player=%s"), *GetNameSafe(PlayerState));
 		}
 	}
@@ -664,7 +678,7 @@ void APDRaidGameMode::EvaluateRaidParticipants()
 			PendingExtractionCompletions.Remove(PlayerState);
 			if (State->FailParticipant(PlayerState))
 			{
-				EnterSpectating(PlayerState, false);
+				EnterSpectating(PlayerState, false, true);
 			}
 		}
 		UE_LOG(LogPDSession, Display, TEXT("Raid wipe confirmed: RemainingPlayers=%d"), WipedPlayers.Num());
@@ -703,6 +717,7 @@ void APDRaidGameMode::CompletePlayerExtraction(APlayerState* PlayerState)
 	{
 		UE_LOG(LogPDSession, Error, TEXT("Raid extraction runtime capture failed: Player=%s Error=%s"), *GetNameSafe(PlayerState), *SaveError);
 	}
+	const FPDPersonalItemSnapshot BeforeResolutionItems = Inventory ? Inventory->MakeSnapshot() : FPDPersonalItemSnapshot();
 	const bool bSaveRequested = Controller->TrySaveProfileCheckpoint(SaveError, true);
 	if (!bSaveRequested)
 	{
@@ -710,6 +725,7 @@ void APDRaidGameMode::CompletePlayerExtraction(APlayerState* PlayerState)
 		UE_LOG(LogPDSession, Error, TEXT("Raid extraction save request failed: Player=%s Error=%s"),
 			*GetNameSafe(PlayerState), *SaveError);
 	}
+	PublishRaidResultPresentation(PlayerState, true, EPDRaidResultEndReason::SafeExtraction, BeforeResolutionItems);
 	EnterSpectating(PlayerState, true);
 	UE_LOG(LogPDSession, Display, TEXT("Raid extraction completed: Player=%s SaveRequested=%d"),
 		*GetNameSafe(PlayerState), bSaveRequested);
@@ -743,7 +759,8 @@ void APDRaidGameMode::FinalizeRaidIfResolved()
 			}
 		}
 	}
-	if (bReturnRequested || State->GetServerWorldTimeSeconds() < NextReturnRetryServerTime)
+	const double Now = State->GetServerWorldTimeSeconds();
+	if (bReturnRequested || Now < NextReturnRetryServerTime || Now < DeathTransitionEndServerTime)
 	{
 		return;
 	}
@@ -766,7 +783,8 @@ bool APDRaidGameMode::ApplyFailedParticipantResult(APlayerState* PlayerState, FS
 		return false;
 	}
 
-	const FPDPersonalItemSnapshot FailedSnapshot = UPDProfileSubsystem::MakeFailedRaidSnapshot(Inventory->MakeSnapshot());
+	const FPDPersonalItemSnapshot BeforeResolutionItems = Inventory->MakeSnapshot();
+	const FPDPersonalItemSnapshot FailedSnapshot = UPDProfileSubsystem::MakeFailedRaidSnapshot(BeforeResolutionItems);
 	if (!Inventory->ServerApplySnapshot(FailedSnapshot, OutError))
 	{
 		return false;
@@ -779,16 +797,64 @@ bool APDRaidGameMode::ApplyFailedParticipantResult(APlayerState* PlayerState, FS
 		OutError = TEXT("실패 결과를 소유 클라이언트에 저장할 플레이어 컨트롤러가 없습니다.");
 		return false;
 	}
-	return Controller->TrySaveProfileCheckpoint(OutError, false, true);
+	const bool bSaved = Controller->TrySaveProfileCheckpoint(OutError, false, true);
+	PublishRaidResultPresentation(PlayerState, false, EPDRaidResultEndReason::Death, BeforeResolutionItems);
+	return bSaved;
 }
 
-void APDRaidGameMode::EnterSpectating(APlayerState* PlayerState, const bool bHidePawn)
+void APDRaidGameMode::PublishRaidResultPresentation(APlayerState* PlayerState, const bool bExtracted,
+	const EPDRaidResultEndReason EndReason, const FPDPersonalItemSnapshot& BeforeResolutionItems)
+{
+	APDPlayerController* Controller = PlayerState ? Cast<APDPlayerController>(PlayerState->GetPlayerController()) : nullptr;
+	const APDPlayerState* Player = Cast<APDPlayerState>(PlayerState);
+	const UPDInventoryComponent* Inventory = Player ? Player->GetInventoryComponent() : nullptr;
+	UPDSessionProfileSubsystem* Profiles = GetGameInstance() ? GetGameInstance()->GetSubsystem<UPDSessionProfileSubsystem>() : nullptr;
+	const APDRaidGameState* State = GetGameState<APDRaidGameState>();
+	if (!Controller || !Inventory || !Profiles || !State || !RaidId.IsValid())
+	{
+		return;
+	}
+
+	FPDRaidResultPresentation Result;
+	FString Error;
+	const bool bPartyResolved = !HasUnresolvedParticipant(State->GetRaidParticipants());
+	if (!Profiles->BuildRaidResultPresentation(Controller->GetSessionProfileParticipantId(), RaidId, RaidRegionId,
+		bExtracted, bPartyResolved, EndReason, RaidStartedServerTime, State->GetServerWorldTimeSeconds(), BeforeResolutionItems,
+		Inventory->MakeSnapshot(), Result, Error))
+	{
+		UE_LOG(LogPDSession, Warning, TEXT("Raid result presentation unavailable: Player=%s Error=%s"),
+			*GetNameSafe(PlayerState), *Error);
+		return;
+	}
+	UE_LOG(LogPDSession, Display,
+		TEXT("PD.Raid.ResultPresentation.Server: Raid=%s Player=%s Extracted=%d EndReason=%s PartyResolved=%d Acquired=%d Final=%d Lost=%d"),
+		*Result.RaidId.ToString(EGuidFormats::Digits), *GetNameSafe(PlayerState), Result.bExtracted,
+		PDRaidResultPresentation::ToLogString(Result.EndReason), Result.bPartyResolved,
+		Result.AcquiredItemCount, Result.FinalItemCount, Result.LostItemCount);
+	Controller->ClientReceiveRaidResultPresentation(Result);
+}
+
+void APDRaidGameMode::EnterSpectating(APlayerState* PlayerState, const bool bHidePawn, const bool bShowDeathTransition)
 {
 	APlayerController* Controller = PlayerState ? PlayerState->GetPlayerController() : nullptr;
 	APawn* Pawn = Controller ? Controller->GetPawn() : nullptr;
 	if (!Controller)
 	{
 		return;
+	}
+
+	// Send the committed result on the owning controller before spectating and any ensuing travel.
+	const APDRaidGameState* State = GetGameState<APDRaidGameState>();
+	const FPDRaidParticipant* Participant = State ? State->FindRaidParticipant(PlayerState) : nullptr;
+	if (APDPlayerController* Player = Cast<APDPlayerController>(Controller); Player && Participant)
+	{
+		const float TransitionSeconds = bShowDeathTransition ? DeathTransitionSeconds : 0.0f;
+		if (TransitionSeconds > 0.0f)
+		{
+			DeathTransitionEndServerTime = State->GetServerWorldTimeSeconds() + TransitionSeconds;
+		}
+		Player->ClientNotifyRaidResult(Participant->State == EPDRaidParticipantState::Extracted,
+			!HasUnresolvedParticipant(State->GetRaidParticipants()), TransitionSeconds);
 	}
 
 	if (bHidePawn && Pawn)
@@ -1014,7 +1080,7 @@ void APDRaidGameMode::BeginHostRaidExit(APlayerController* Host, const bool bInc
 	}
 }
 
-void APDRaidGameMode::PrepareDepartingPlayer(APlayerController* Controller)
+void APDRaidGameMode::PrepareDepartingPlayer(APlayerController* Controller, const EPDRaidResultEndReason EndReason)
 {
 	APDRaidGameState* State = GetGameState<APDRaidGameState>();
 	APlayerState* PlayerState = Controller ? Controller->PlayerState.Get() : nullptr;
@@ -1032,9 +1098,15 @@ void APDRaidGameMode::PrepareDepartingPlayer(APlayerController* Controller)
 		APDPlayerState* Player = Cast<APDPlayerState>(PlayerState);
 		UPDInventoryComponent* Inventory = Player ? Player->GetInventoryComponent() : nullptr;
 		FString Error;
-		if (!Inventory || !Inventory->ServerApplySnapshot(UPDProfileSubsystem::MakeFailedRaidSnapshot(Inventory->MakeSnapshot()), Error))
+		const FPDPersonalItemSnapshot BeforeResolutionItems = Inventory ? Inventory->MakeSnapshot() : FPDPersonalItemSnapshot();
+		if (!Inventory || !Inventory->ServerApplySnapshot(UPDProfileSubsystem::MakeFailedRaidSnapshot(BeforeResolutionItems), Error))
 		{
 			UE_LOG(LogPDSession, Error, TEXT("Raid leave loss application failed: Player=%s Error=%s"), *GetNameSafe(PlayerState), *Error);
+		}
+		else
+		{
+			/** 이탈 요청·호스트 종료·단절은 같은 실패 스냅샷을 쓰므로, 결과 사유만 연결 종료로 구분합니다. */
+			PublishRaidResultPresentation(PlayerState, false, EndReason, BeforeResolutionItems);
 		}
 	}
 	UE_LOG(LogPDSession, Display, TEXT("Raid departure result: Player=%s Failed=%d"), *GetNameSafe(PlayerState), bFailed);

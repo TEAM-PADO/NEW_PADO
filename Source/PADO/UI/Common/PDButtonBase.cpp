@@ -17,6 +17,44 @@ void UPDButtonBase::NativePreConstruct()
 	if (bApplyUITheme) UPDUITheme::Apply(this);
 	RefreshButtonText();
 	Super::NativePreConstruct();
+	NativeOnCurrentTextStyleChanged();
+}
+
+void UPDButtonBase::NativeOnCurrentTextStyleChanged()
+{
+	Super::NativeOnCurrentTextStyleChanged();
+	if (bUseStyleTextColor && Text_Label)
+		if (const auto* TextStyle = GetCurrentTextStyle()) Text_Label->SetColorAndOpacity(FSlateColor(TextStyle->Color));
+}
+
+void UPDButtonBase::NativeOnHovered()
+{
+	Super::NativeOnHovered();
+	if (bUseAuthoredInteractionFx) AccentMotion.SetTarget(*this, true, true);
+}
+
+void UPDButtonBase::NativeOnUnhovered()
+{
+	Super::NativeOnUnhovered();
+	if (bUseAuthoredInteractionFx) AccentMotion.SetTarget(*this, GetSelected(), false);
+}
+
+void UPDButtonBase::NativeOnSelected(const bool bBroadcast)
+{
+	Super::NativeOnSelected(bBroadcast);
+	if (bUseAuthoredInteractionFx) AccentMotion.SetTarget(*this, true, false);
+}
+
+void UPDButtonBase::NativeOnDeselected(const bool bBroadcast)
+{
+	Super::NativeOnDeselected(bBroadcast);
+	if (bUseAuthoredInteractionFx) AccentMotion.SetTarget(*this, IsHovered(), false);
+}
+
+void UPDButtonBase::NativeDestruct()
+{
+	if (bUseAuthoredInteractionFx) AccentMotion.Reset(*this);
+	Super::NativeDestruct();
 }
 
 void UPDButtonBase::SetPresentationStyle(TSubclassOf<UCommonButtonStyle> InStyle)

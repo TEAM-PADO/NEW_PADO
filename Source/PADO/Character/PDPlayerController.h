@@ -8,6 +8,7 @@
 #include "Core/Profile/Struct/PDProfileCheckpoint.h"
 #include "Core/Profile/Struct/PDProfileData.h"
 #include "Core/Profile/Struct/PDProfileSaveResult.h"
+#include "Core/Raid/Struct/PDRaidResultPresentation.h"
 #include "Core/Station/Struct/PDRegionAccessResult.h"
 #include "PDPlayerController.generated.h"
 
@@ -48,6 +49,8 @@ public:
 	UFUNCTION(Client, Reliable)
 	void ClientRegionPreparationFailed(const FString& Error, bool bTimedOut);
 	explicit APDPlayerController(const FObjectInitializer& ObjectInitializer);
+	/** Shared menu entry; uses the same inventory opening/closing rules as the bound input. */
+	void RequestToggleInventory();
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	/** 엔진이 Pawn·PlayerState를 파괴하기 전에 레이드 연결 종료 결과를 서버에 전달합니다. */
 	virtual void Destroyed() override;
@@ -112,6 +115,15 @@ public:
 	/** 최종 결과를 기존 비동기 저장 큐에 반영한 뒤 저장 완료를 기다리지 않고 메인 메뉴로 복귀합니다. */
 	UFUNCTION(Client, Reliable)
 	void ClientReturnToMainMenu(const FPDProfileCheckpoint& FinalCheckpoint, bool bApplyRaidLoss = false);
+
+	UFUNCTION(Client, Reliable)
+	void ClientNotifyRaidResult(bool bExtracted, bool bPartyResolved, float DeathTransitionSeconds);
+	/** 서버가 확정한 표시 자료를 맵 이동 전 소유 클라이언트의 GameInstance에 보관합니다. */
+	UFUNCTION(Client, Reliable)
+	void ClientReceiveRaidResultPresentation(const FPDRaidResultPresentation& Result);
+	/** 실제 새 레이드 시작 뒤 이전 결과를 다시 보여주지 않게 합니다. */
+	UFUNCTION(Client, Reliable)
+	void ClientClearRaidResultPresentation(FGuid NewRaidId);
 
 	/** 요청자에게만 승인 또는 거절 사유를 통지합니다. 상태 표시는 GameState를 사용합니다. */
 	UPROPERTY(BlueprintAssignable, Category = "PADO|Station")

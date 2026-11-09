@@ -1,4 +1,11 @@
 #include "UI/Raid/PDRaidHUDWidget.h"
+#include "GameFramework/GameStateBase.h"
+#include "Map/PDMapPingState.h"
+#include "Core/Raid/Struct/PDRaidExtractionMessage.h"
+#include "Core/GameplayMessage/PDGameplayMessageTags.h"
+#include "Character/PDPlayerController.h"
+#include "Components/AudioComponent.h"
+#include "UI/Common/PDUIAudio.h"
 #include "UI/Raid/PDHUDContrast.h"
 
 #include "Blueprint/WidgetTree.h"
@@ -15,6 +22,11 @@
 #include "UI/PDUISettings.h"
 #include "UI/Raid/ViewModel/PDRaidHUDViewModel.h"
 #include "UObject/ConstructorHelpers.h"
+#include "AI/PDAICharacterBase.h"
+#include "Character/Struct/PDLifeStateChangedMessage.h"
+#include "Character/Tag/PDCharacterGameplayTags.h"
+#include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerState.h"
 
 UPDRaidHUDWidget::UPDRaidHUDWidget(const FObjectInitializer& ObjectInitializer) : Super(ObjectInitializer)
 {
@@ -37,7 +49,6 @@ TSharedRef<SWidget> UPDRaidHUDWidget::RebuildWidget()
 {
 	AuthoredScales.Reset();
 	AuthoredTranslations.Reset();
-	AuthoredBarColors.Reset();
 	bWeaponStackInitialized = false;
 	if (!WidgetTree->RootWidget) WidgetTree->RootWidget = WidgetTree->ConstructWidget<UCanvasPanel>();
 	LootPrompt = Cast<UPDInteractionPromptWidget>(GetWidgetFromName(TEXT("LootPrompt")));
@@ -61,12 +72,28 @@ TSharedRef<SWidget> UPDRaidHUDWidget::RebuildWidget()
 		PromptSlot->SetZOrder(20);
 		LootPrompt->SetVisibility(ESlateVisibility::Collapsed);
 	}
-	return Super::RebuildWidget();
+	TSharedRef<SWidget> Slate = Super::RebuildWidget();
+	BindMemberRows();
+	return Slate;
 }
 
 void UPDRaidHUDWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
+	if (UGameplayMessageSubsystem::HasInstance(this))
+	{
+		auto& Messages = UGameplayMessageSubsystem::Get(this);
+		LifeStateHandle = Messages.RegisterListener<FPDLifeStateChangedMessage>(
+			TAG_PD_Message_Character_LifeStateChanged, this, &ThisClass::HandleLifeStateMessage);
+		const FGameplayTag ExtractionTags[] = {
+			PADOGameplayMessageTags::RaidExtractionStartedMessage, PADOGameplayMessageTags::RaidExtractionCancelledMessage,
+			PADOGameplayMessageTags::RaidExtractionCompletedMessage
+		};
+		for (const FGameplayTag Tag : ExtractionTags)
+		{
+			ExtractionAudioHandles.Add(Messages.RegisterListener<FPDRaidExtractionMessage>(Tag, this, &ThisClass::HandleExtractionAudio));
+		}
+	}
 	AdaptiveContrast = FPDHUDContrast::Create(*this);
 	// 카메라 방위와 전환 애니메이션은 매 프레임 달라져 Slate 페인트 캐시에 남기지 않는다.
 	ForceVolatile(true);
@@ -85,6 +112,7 @@ void UPDRaidHUDWidget::NativeConstruct()
 void UPDRaidHUDWidget::NativeTick(const FGeometry& Geometry, float DeltaSeconds)
 {
 	Super::NativeTick(Geometry, DeltaSeconds);
+	KillFeedbackRemaining = FMath::Max(0.f, KillFeedbackRemaining - DeltaSeconds);
 	RefreshLootPrompt(Geometry);
 	if (!ViewModel) return;
 	ViewModel->AdvanceUI(DeltaSeconds);
@@ -92,6 +120,7 @@ void UPDRaidHUDWidget::NativeTick(const FGeometry& Geometry, float DeltaSeconds)
 	if (RefreshRemaining <= 0.f)
 	{
 		ViewModel->Refresh();
+		RefreshMapPingAudio();
 		RefreshRemaining = .1f;
 	}
 	ViewModel->RefreshTimedAction();
@@ -107,19 +136,43 @@ void UPDRaidHUDWidget::NativeTick(const FGeometry& Geometry, float DeltaSeconds)
 void UPDRaidHUDWidget::NativeDestruct()
 {
 	AdaptiveContrast.Reset();
+	LifeStateHandle.Unregister();
+	for (auto& Handle : ExtractionAudioHandles) Handle.Unregister();
+	ExtractionAudioHandles.Reset();
+	StopExtractionAudio();
+	HeardMapPings.Reset();
+	KillFeedbackRemaining = 0.f;
 	HideLootPrompt();
 	if (ViewModel) ViewModel->OnConfirmedHit.Remove(HitFeedbackHandle);
 	HitFeedbackHandle.Reset();
 	Super::NativeDestruct();
 }
 
+float UPDRaidHUDWidget::GetHitMarkerSeconds(const EPDHitMarkerKind Kind) const
+{
+	return FMath::Max(0.f, HitMarkerDurations.FindRef(Kind));
+}
+
 void UPDRaidHUDWidget::HandleConfirmedHit()
 {
-	if (!ViewModel || HitSoundVolume <= 0.f) return;
+	if (!ViewModel) return;
+	ViewModel->HitFeedbackRemaining = GetHitMarkerSeconds(ViewModel->HitMarkerKind);
+	if (HitSoundVolume <= 0.f) return;
 	const EPDHitMarkerKind Kind = ViewModel->HitMarkerKind;
 	USoundBase* Sound = Kind == EPDHitMarkerKind::Head && HeadshotSound ? HeadshotSound.Get()
 		: Kind == EPDHitMarkerKind::Blocked && BlockedSound ? BlockedSound.Get() : HitSound.Get();
-	if (Sound) UGameplayStatics::PlaySound2D(this, Sound, HitSoundVolume);
+	if (Sound) UGameplayStatics::PlaySound2D(this, Sound, HitSoundVolume * (Kind == EPDHitMarkerKind::Head ? 1.f : NonHeadHitSoundGain));
+}
+
+void UPDRaidHUDWidget::HandleLifeStateMessage(FGameplayTag, const FPDLifeStateChangedMessage& Message)
+{
+	// Health depletion can mean downed. Use the existing applied death message instead.
+	const APlayerController* PC = ViewModel ? ViewModel->GetOwningPlayerController() : GetOwningPlayer();
+	if (!PC || !Message.Character || !Message.Character->IsA<APDAICharacterBase>()
+		|| Message.NewState != EPDLifeState::Dead || Message.PreviousState == EPDLifeState::Dead
+		|| !Message.Instigator || (Message.Instigator != PC && Message.Instigator != PC->PlayerState && Message.Instigator != PC->GetPawn())) return;
+	KillFeedbackRemaining = FMath::Max(0.f, KillFeedbackDuration);
+	if (KillSound && KillSoundVolume > 0.f) UGameplayStatics::PlaySound2D(this, KillSound, KillSoundVolume);
 }
 
 void UPDRaidHUDWidget::NativePreConstruct()
@@ -136,4 +189,48 @@ float UPDRaidHUDWidget::GetHUDScale()
 {
 	const UPDGameUserSettings* UserSettings = UPDGameUserSettings::Get();
 	return GetDefault<UPDUISettings>()->RaidHUDScale * (UserSettings ? UserSettings->GetUIScale() : 1.f);
+}
+
+void UPDRaidHUDWidget::HandleExtractionAudio(const FGameplayTag Tag, const FPDRaidExtractionMessage& Message)
+{
+	const APlayerController* Player = GetOwningPlayer();
+	UWorld* World = GetWorld();
+	if (!Player || !World || !Message.PlayerState || Player->PlayerState != Message.PlayerState) return;
+
+	StopExtractionAudio();
+	if (Tag == PADOGameplayMessageTags::RaidExtractionCompletedMessage)
+	{
+		return;
+	}
+	if (Tag == PADOGameplayMessageTags::RaidExtractionStartedMessage)
+	{
+		const AGameStateBase* State = World->GetGameState();
+		const double Remaining = State ? Message.ExtractionEndServerTime - State->GetServerWorldTimeSeconds()
+			: Message.ExtractionDurationSeconds;
+		if (Remaining <= 0.0) return;
+		ExtractionAudio = PDUIAudio::Spawn(this, EPDUIFeedbackSound::ExtractionStart);
+	}
+}
+
+void UPDRaidHUDWidget::StopExtractionAudio()
+{
+	if (UAudioComponent* Audio = ExtractionAudio.Get()) Audio->FadeOut(.06f, 0.f);
+	ExtractionAudio.Reset();
+}
+
+void UPDRaidHUDWidget::RefreshMapPingAudio()
+{
+	TArray<FPDMapPing> Pings;
+	if (const APDMapPingState* State = APDMapPingState::Find(GetWorld())) State->GetCurrentPings(Pings);
+	TMap<TWeakObjectPtr<APlayerState>, uint32> Current;
+	bool bNewPing = false;
+	for (const FPDMapPing& Ping : Pings)
+	{
+		const TWeakObjectPtr<APlayerState> Owner(Ping.Owner.Get());
+		const uint32* Previous = HeardMapPings.Find(Owner);
+		bNewPing |= !Previous || *Previous != Ping.Revision;
+		Current.Add(Owner, Ping.Revision);
+	}
+	HeardMapPings = MoveTemp(Current);
+	if (bNewPing) PDUIAudio::Play(this, EPDUIFeedbackSound::MapPing);
 }

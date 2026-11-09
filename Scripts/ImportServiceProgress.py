@@ -33,6 +33,19 @@ def save_table(name, struct_name, rows):
 item_rows = read(PM / 'Items.csv')
 items = {row['Name']: row['ItemId'] for row in item_rows}
 quests = read(PM / 'Quests.csv')
+# The current runtime row has no event objectives or money rewards. Reject the
+# expanded PM data before importing strings or tables, so empty Materials never
+# turns an exploration/boss quest into an immediately claimable submission.
+unsupported_quests = [row['Name'] for row in quests if
+                      row.get('ObjectiveType', 'Submit') != 'Submit'
+                      or int(row.get('RewardMoney') or 0) != 0
+                      or row.get('GoalUnlockRegions')
+                      or ':GoalCompleted' in row['Prerequisite']]
+if unsupported_quests:
+    raise RuntimeError(
+        'Quest data requires event-objective, GoalCompleted, money-reward and goal-region-unlock '
+        'runtime integration before import. No strings or tables were changed. Affected quests: '
+        + ', '.join(unsupported_quests))
 research = read(PM / 'Research.csv')
 cost_rows = sorted(read(PM / 'ResearchCost.csv'), key=lambda row: int(row['Level']))
 if [int(row['Level']) for row in cost_rows] != list(range(1, len(cost_rows) + 1)):

@@ -1,0 +1,91 @@
+{
+  "canvas": [1920, 1080],
+  "typeface": "Pretendard",
+  "palette": {
+    "background": "#151c20",
+    "surface": "#222b30",
+    "menu_surface": "#192126",
+    "inventory_surface": "#101820",
+    "inset": "#151a20",
+    "line": "#465157",
+    "text": "#e4e7e5",
+    "secondary": "#a4afb6",
+    "quiet": "#84939d",
+    "selected_outline": "#c2d8e1",
+    "action": "#a6c8d3",
+    "confirmed_progress": "#8bb8c9",
+    "destructive_action": "#dfac98",
+    "shortage": "#d38b6b"
+  },
+  "type": {"screen": 24, "item": 26, "panel": 22, "section": 16, "body": 16, "metadata": 13},
+  "spacing": {"major": 24, "minor": 12, "detail_inset": 24, "tooltip_inset": 20},
+  "controls": {"primary_height": 52, "secondary_height": 44, "back_size": 44, "context_width": 248, "scrollbar_width": 4, "scrollbar_states": ["#526672", "#91acba", "#a6c8d3"], "navigation_selection": "Thin light outline on a dark face; filled blue is reserved for primary actions."},
+  "home": {
+    "party_width": 352,
+    "party_row_height": 40,
+    "party_inset": [20, 16, 20, 16],
+    "party_layout": "Content-sized panel grows upward above the fixed destination/play dock; only actual participants contribute rows. Long member names ellipsize and retain their existing full-name tooltip."
+  },
+  "trade": {
+    "editable_in": "/Game/PADO/UI/NPC/WBP_NPCShell_Station",
+    "detail_width": 368,
+    "columns": "The inspector keeps a readable 368px authored width; the catalog fills the remaining space with 2-3 columns and a 28px gap. The grid stretches across its available width without the old 492px cap; card height is 112px.",
+    "image_height": 160,
+    "image_reference": [256, 256],
+    "priority": ["category and item name", "item image", "real item effects", "total and quantity", "unavailable reason", "purchase"],
+    "data_rows": ["TradeAttributes", "TradeHealRow", "TradeUseTimeRow"],
+    "scrolling": "Item information scrolls; transaction controls remain fixed.",
+    "card_layers": "Item art is centered in the complete card. The bottom information strip overlays it; selection is a blue outline without a white fill."
+  },
+  "research": {
+    "editable_in": "/Game/PADO/UI/NPC/WBP_NPCResearchOrbitView_Station",
+    "selectors": 8,
+    "arrangement": "octagon",
+    "priority": ["selected research", "current to selected effect", "stage choice", "owned and required cores", "unavailable reason", "upgrade"],
+    "states": "Selection uses the existing 1px pale neutral focus outline, without a second heavy full circle. Confirmed progress alone fills 4px blue ring segments with 11-degree gaps; empty segments remain subdued. Hover changes only the dark face and neutral border.",
+    "detail_width": 368,
+    "heading": "Board heading and description stay in the board column so the inspector begins at the common service baseline.",
+    "legend": "13px text sits below the board ScaleBox, preserving its type role independently of the octagon's fit scale."
+  },
+  "inventory": {
+    "editable_in": "/Game/PADO/UI/Inventory/WBP_InventoryScreen",
+    "preserved": ["equipment and storage groups", "stash search and sort", "drag and quick move", "sale", "context Esc hierarchy"],
+    "details": ["WBP_ItemActionMenu", "WBP_ItemTooltip", "WBP_QuantityDialog"],
+    "compact_column_widths": [224, 304, 224],
+    "column_gap": 12,
+    "presentation": "/Game/PADO/UI/Theme/DA_InventoryTheme",
+    "priority": ["storage destination and equipment", "items and counts", "weight and capacity", "requested item details and actions"],
+    "item_layers": "Art centers in the full tile; category and count strip is overlaid at the bottom."
+  },
+  "runtime_entries": "Craft, quest and research pages reuse authored entries and tooltips. Values update in place; panel slots change only when entry membership or order changes. Template classes remain editable in WBP.",
+  "craft_materials": "CraftMaterialRowPrototype reuses WBP_NPCMaterialRow_Station, the existing flexible material row also used by research. The fixed-width craft-only canvas is not mounted.",
+  "motion": {
+    "focus": "Existing event-driven 0.32s focus accent, restrained opacity, cool shared MI_StationInteraction; no idle timer added.",
+    "screen_enter": "Existing 0.20s fade with 4px translation; animation names and native invocation remain unchanged.",
+    "sale_success": "Existing 0.60s SaleConfirmed animation, cool tint and 0.28 peak opacity, invoked only by a successful sale.",
+    "research_success": "Existing UpgradePulse on a confirmed level increase; default opacity is zero, never a permanent glow."
+  },
+  "screen_details": "NPC pages share a 96px dark header and fixed navigation origin. Quest surfaces are quiet when empty; objective, reward and unlock sections use thin separators. Context menu primary actions have a stronger face and the destructive action has warm text and a separated row.",
+  "consistency_rules": {
+    "shared_roles": "NPC item and quest titles 26; body copy 16; small section labels 14; metadata 13. Quantity controls reuse BP_StationSecondaryStyle, including crafting.",
+    "intentional_differences": "Trade uses a catalog and purchase inspector; crafting uses recipe cards and ingredient rows; research uses an eight-node octagon. Their common header, action semantics and type roles stay consistent.",
+    "quest_action": "Right-aligned 280px minimum action, independent of the detail scroll. Quest pages fill the available host height rather than growing from content.",
+    "quest_copy": "Automatic wrapping with a 640px reading-width ceiling; narrow layouts wrap earlier.",
+    "research_values": "Research Bonus caption distinguishes added research values from the character's total base statistics.",
+    "global_feedback": "Compact 12px save label below the shared header, avoiding currency; neutral blue-gray map markers and service locks. General inventory status uses a neutral blue-gray message."
+  },
+  "scene_relationship": {
+    "common_backdrop": "#151c20, opaque; prevents lighting from reducing text contrast",
+    "detail_surface": "#222b30, opaque; restrained service-specific edges",
+    "home_surface": "#192126, opacity 0.98; avoids railings crossing copy",
+    "trader_surface": "#192126, opacity 0.93",
+    "header": "#121a1e, opacity 0.92",
+    "identity": {
+      "supplier": "#d6b28b",
+      "blacksmith": "#d2a07e",
+      "research": "#88c5ce"
+    },
+    "meaning": "Space identity colors belong to trader role text/connectors and quiet separators. Existing shared action, selection, shortage and completed progress colors retain their meaning. Inventory surfaces keep their existing opaque presentation."
+  },
+  "implementation": "WBP, CommonUI styles and presentation assets own dimensions, type, colors and spacing. C++ supplies existing data and visibility; the existing station-responsive catalog also fills runtime tile slots horizontally so authored grid spacing is respected."
+}

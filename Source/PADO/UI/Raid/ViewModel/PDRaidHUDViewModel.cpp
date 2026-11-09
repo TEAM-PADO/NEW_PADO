@@ -3,6 +3,7 @@
 #include "AbilitySystemGlobals.h"
 #include "AbilitySystem/Attribute/PDHealthAttributeSet.h"
 #include "AbilitySystem/Component/PDAbilitySystemComponent.h"
+#include "AbilitySystem/Tag/PDAbilityGameplayTags.h"
 #include "AbilitySystem/Definition/PDAbilityDefinition.h"
 #include "AbilitySystem/Targeting/PDActionTargeting.h"
 #include "Engine/LocalPlayer.h"
@@ -22,6 +23,7 @@
 #include "Item/Component/PDHeldItemComponent.h"
 #include "Item/Component/PDWeaponMagazineComponent.h"
 #include "Item/Definition/PDItemDefinition.h"
+#include "Item/Trait/PDItemMagazineTrait.h"
 #include "Item/PDWorldItemActor.h"
 #include "Settings/PDGameUserSettings.h"
 #include "UI/PDUISettings.h"
@@ -30,6 +32,18 @@
 
 namespace PDRaidHUDViewModel
 {
+	EPDRaidHUDMemberStatus ParticipantStatus(const FPDRaidParticipant* Result, EPDRaidHUDMemberStatus Fallback)
+	{
+		if (!Result) return Fallback;
+		switch (Result->State)
+		{
+		case EPDRaidParticipantState::Extracting: return EPDRaidHUDMemberStatus::Extracting;
+		case EPDRaidParticipantState::Extracted: return EPDRaidHUDMemberStatus::Extracted;
+		case EPDRaidParticipantState::Failed: return Result->bLeaving ? EPDRaidHUDMemberStatus::Left : EPDRaidHUDMemberStatus::Dead;
+		default: return Fallback;
+		}
+	}
+
 	/** 소생받지 못하면 사망까지 남은 초다. 소생 중에는 감소가 멈추고, 감소량을 모르면 -1이다. */
 	float DownedSecondsOf(const UPDHealthComponent& Life)
 	{
@@ -119,7 +133,14 @@ void UPDRaidHUDViewModel::Refresh()
 	bHasMagazine = Magazine != nullptr;
 	LoadedAmmoId = Magazine ? Magazine->GetLoadedAmmoItemId() : FGameplayTag();
 	UE_MVVM_SET_PROPERTY_VALUE(LoadedAmmo, Magazine ? Magazine->GetCurrentMagazineAmmo() : 0);
-	UE_MVVM_SET_PROPERTY_VALUE(ReserveAmmo, Inventory && LoadedAmmoId.IsValid() ? Inventory->CountByItemId(LoadedAmmoId) : 0);
+	ReserveAmmoId = LoadedAmmoId;
+	if (!ReserveAmmoId.IsValid() && Inventory && Held && Magazine)
+	{
+		const UPDItemDefinition* Definition = Held->GetItemDefinition();
+		if (const auto* Trait = Definition ? Definition->FindTrait<UPDItemMagazineTrait>() : nullptr)
+			ReserveAmmoId = Inventory->ResolveReloadAmmo(*Trait, LoadedAmmo, LoadedAmmoId, FGameplayTag());
+	}
+	UE_MVVM_SET_PROPERTY_VALUE(ReserveAmmo, Inventory && ReserveAmmoId.IsValid() ? Inventory->CountByItemId(ReserveAmmoId) : 0);
 	UE_MVVM_SET_PROPERTY_VALUE(bReloading, Magazine && (Magazine->IsReloading() || Magazine->IsReloadRequested()));
 	AmmoChoices.Reset();
 	if (Inventory && Held && Magazine)
@@ -157,6 +178,9 @@ void UPDRaidHUDViewModel::Refresh()
 	Members.Reset();
 	const AGameStateBase* GS = PC && PC->GetWorld() ? PC->GetWorld()->GetGameState() : nullptr;
 	const APDRaidGameState* Raid = Cast<APDRaidGameState>(GS);
+	SelfStatus = PDRaidHUDViewModel::ParticipantStatus(Raid ? Raid->FindRaidParticipant(PS) : nullptr,
+		Life ? (Life->IsDowned() ? EPDRaidHUDMemberStatus::Downed : Life->IsAlive() ? EPDRaidHUDMemberStatus::Alive : EPDRaidHUDMemberStatus::Dead)
+		: EPDRaidHUDMemberStatus::Unknown);
 	if (GS)
 	{
 		for (APlayerState* Other : GS->PlayerArray)
@@ -174,6 +198,13 @@ void UPDRaidHUDViewModel::Refresh()
 				{
 					Member.Health = Set->GetHealth();
 					Member.MaxHealth = Set->GetMaxHealth();
+					// PlayerState health remains relevant even when the remote pawn is not replicated nearby.
+					if (Member.MaxHealth > 0.f && Member.Health > 0.f) Member.Status = EPDRaidHUDMemberStatus::Alive;
+				}
+				if (const auto* ASC = PDState->GetAbilitySystemComponent())
+				{
+					if (ASC->HasMatchingGameplayTag(TAG_PD_State_Dead)) Member.Status = EPDRaidHUDMemberStatus::Dead;
+					else if (ASC->HasMatchingGameplayTag(TAG_PD_State_Downed)) Member.Status = EPDRaidHUDMemberStatus::Downed;
 				}
 			}
 			if (const auto* Status = MemberOverrides.Find(Other)) Member.Status = *Status;
@@ -195,19 +226,7 @@ void UPDRaidHUDViewModel::Refresh()
 			}
 			// 레이드에서는 서버가 확정한 탈출·실패 결과가 체력 상태보다 앞선다. 진행 중이면 체력 상태를 그대로 쓴다.
 			const FPDRaidParticipant* Result = Raid && !MemberOverrides.Contains(Other) ? Raid->FindRaidParticipant(Other) : nullptr;
-			if (Result)
-			{
-				switch (Result->State)
-				{
-				case EPDRaidParticipantState::Extracting: Member.Status = EPDRaidHUDMemberStatus::Extracting; break;
-				case EPDRaidParticipantState::Extracted: Member.Status = EPDRaidHUDMemberStatus::Extracted; break;
-				case EPDRaidParticipantState::Failed:
-					Member.Status = Result->bLeaving ? EPDRaidHUDMemberStatus::Left : EPDRaidHUDMemberStatus::Dead;
-					break;
-				case EPDRaidParticipantState::Active:
-				default: break;
-				}
-			}
+			Member.Status = PDRaidHUDViewModel::ParticipantStatus(Result, Member.Status);
 			// 이전·새 PlayerState가 함께 있으면 폰이 붙은 쪽 하나만 보여 준다.
 			if (FPDRaidHUDMember* Existing = Members.FindByPredicate([&Member](const FPDRaidHUDMember& M) { return IsSameMember(M, Member); }))
 			{
@@ -422,23 +441,13 @@ void UPDRaidHUDViewModel::OnWorldChanged()
 	Refresh();
 }
 
-float UPDRaidHUDViewModel::GetHitMarkerSeconds(const EPDHitMarkerKind Kind)
-{
-	switch (Kind)
-	{
-	case EPDHitMarkerKind::Blocked: return .3f;
-	case EPDHitMarkerKind::Head: return .2f;
-	default: return .15f;
-	}
-}
-
 void UPDRaidHUDViewModel::NotifyConfirmedHit(const EPDHitMarkerKind Kind, const float Damage, const FVector WorldLocation, const bool bKilled,
 	const bool bExplosion)
 {
 	HitMarkerKind = Kind;
 	bLastConfirmedHitKilled = bKilled;
 	bLastConfirmedHitExplosion = bExplosion;
-	HitFeedbackRemaining = GetHitMarkerSeconds(Kind);
+	HitFeedbackRemaining = 0.f;
 	// 피해 숫자는 기본 꺼짐. 서버가 이 플레이어에게만 보낸 확정 피해라 동료의 숫자는 오지 않는다.
 	const UPDGameUserSettings* Settings = UPDGameUserSettings::Get();
 	if (Settings && Settings->IsDamageNumbersEnabled() && FMath::IsFinite(Damage) && Damage > 0.f)

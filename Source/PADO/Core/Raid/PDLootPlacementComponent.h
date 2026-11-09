@@ -8,6 +8,17 @@
 
 class APDLootBoxActor;
 class APDRaidGameState;
+class UPDRaidLootDefinition;
+
+USTRUCT(BlueprintType)
+struct FPDLootMapRule
+{
+	GENERATED_BODY()
+	UPROPERTY(EditAnywhere, Category = "내용물")
+	TSoftObjectPtr<UWorld> Map;
+	UPROPERTY(EditAnywhere, Category = "내용물")
+	TSoftObjectPtr<UPDRaidLootDefinition> LootDefinition;
+};
 
 /** @brief 건물 종류별 시험용 배치 수와 상자 클래스를 지정합니다. */
 USTRUCT(BlueprintType)
@@ -30,7 +41,7 @@ struct FPDLootBuildingRule
 	TSoftClassPtr<APDLootBoxActor> BoxClass;
 };
 
-/** @brief 레이드별 시험 배치 설정입니다. 물품 구역 총량은 포함하지 않습니다. */
+/** @brief 건물 후보 추첨과 맵별 구역 내용물 총량 설정입니다. */
 UCLASS(Config = Game, DefaultConfig, meta = (DisplayName = "PADO Loot Placement"))
 class PADO_API UPDLootPlacementSettings : public UDeveloperSettings
 {
@@ -41,6 +52,8 @@ public:
 	/** @brief 동일 건물 클래스는 한 번만 등록합니다. */
 	UPROPERTY(EditAnywhere, Config, Category = "상자 배치")
 	TArray<FPDLootBuildingRule> BuildingRules;
+	UPROPERTY(EditAnywhere, Config, Category = "내용물")
+	TArray<FPDLootMapRule> MapLoot;
 };
 
 /** @brief 서버에서 시작 확정된 레이드마다 건물 후보를 추첨합니다. */

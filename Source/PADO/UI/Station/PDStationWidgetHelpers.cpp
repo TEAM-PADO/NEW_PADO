@@ -33,6 +33,25 @@ void PDStationUI::FillMembers(UUserWidget& Owner,UVerticalBox& List,const UPDUIT
 	List.ClearChildren();
 	for (const FPDStationMemberView& Member : Members)
 	{
+		if (auto* RowTemplate = Owner.GetWidgetFromName(TEXT("StationMemberRowTemplate")); RowTemplate && !bExitVote)
+		{
+			if (auto* Row = PDUIAuthored::CloneBranch(Owner, *RowTemplate))
+			{
+				Row->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+				List.AddChildToVerticalBox(Row); PDUIAuthored::CopyVerticalSlot(*RowTemplate, *Row);
+				if (auto* Name = Cast<UCommonTextBlock>(PDUIAuthored::FindDescendant(*Row, TEXT("Text_MemberName"))))
+				{
+					Name->SetText(FText::Format(INVTEXT("{0}{1}{2}"), Member.Name,
+						Member.bHost ? INVTEXT(" · 방장") : FText::GetEmpty(), Member.bLocal ? INVTEXT(" · 나") : FText::GetEmpty()));
+					Name->SetToolTipText(Member.Name);
+				}
+				if (auto* State = Cast<UCommonTextBlock>(PDUIAuthored::FindDescendant(*Row, TEXT("Text_MemberReady"))))
+				{
+					State->SetText(Member.bLeaving ? INVTEXT("나가는 중") : Member.bReady ? INVTEXT("✓ 준비 완료") : INVTEXT("준비 전"));
+				}
+			}
+			continue;
+		}
 		FText Tags = FText::GetEmpty();
 		if (Member.bHost && Member.bLocal)
 		{

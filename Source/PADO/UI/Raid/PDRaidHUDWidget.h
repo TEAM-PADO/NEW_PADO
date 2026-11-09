@@ -3,10 +3,17 @@
 #include "CoreMinimal.h"
 #include "UI/PDActivatableWidget.h"
 #include "UI/Raid/Struct/PDRaidHUDTypes.h"
+#include "UI/Combat/Enum/PDHitMarkerKind.h"
+#include "GameFramework/GameplayMessageSubsystem.h"
 #include "PDRaidHUDWidget.generated.h"
 
 class UPDRaidHUDViewModel;
+class UImage;
+class UProgressBar;
 class UStringTable;
+class UTextBlock;
+struct FPDLifeStateChangedMessage;
+struct FPDRaidExtractionMessage;
 
 UENUM(BlueprintType)
 enum class EPDRaidHUDPreview : uint8
@@ -49,6 +56,9 @@ protected:
 	/** 상태 색상·이미지를 코드 수정 없이 바꿀 수 있다. 칸 크기는 WBP가 소유한다. */
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Raid|Presentation")
 	FPDRaidHUDPresentation Presentation;
+	/** Display time per marker kind; configured by the HUD WBP, not by its ViewModel. */
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat", meta = (ClampMin = "0"))
+	TMap<EPDHitMarkerKind, float> HitMarkerDurations;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Raid")
 	TArray<FLinearColor> AmmoGradeColors;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Raid")
@@ -72,12 +82,49 @@ protected:
 	/** 막힘 확정 결과에 재생할 명중음이다. 비우면 일반 명중음을 사용한다. */
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat")
 	TObjectPtr<class USoundBase> BlockedSound;
+	/** 헤드 음량은 유지하고 일반·방어 명중음만 조정한다. */
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat", meta = (ClampMin = "0"))
+	float NonHeadHitSoundGain = 1.f;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat")
+	TObjectPtr<class USoundBase> KillSound;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat", meta = (ClampMin = "0"))
+	float KillSoundVolume = 0.f;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat", meta = (ClampMin = "0"))
+	float KillFeedbackDuration = 0.f;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat", meta = (ClampMin = "1"))
+	float KillStartScale = 1.f;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat", meta = (ClampMin = "0"))
+	float KillFadeSeconds = 0.f;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat")
+	FLinearColor KillMarkerColor;
 	/** 소프트 경로만 쓰면 cook에서 빠질 수 있으므로 기본 클래스가 테이블을 참조한다. */
 	UPROPERTY() TObjectPtr<UStringTable> TextTable;
 	UPROPERTY(Transient) TObjectPtr<UPDRaidHUDViewModel> ViewModel;
 private:
 	TSharedPtr<class FPDHUDContrast> AdaptiveContrast;
 	void RefreshVisuals(UPDRaidHUDViewModel& Data, const FGeometry& Geometry, bool bPreview = false, float DeltaSeconds = 0.f);
+	struct FMemberRow
+	{
+		void Bind(UUserWidget* InRow, UWidget* InContainer);
+		void SetVisible(bool bVisible) const;
+		void Refresh(const FText& Name, float Health, float Maximum, const FText& Status, bool bHealthVisible,
+			const FLinearColor& IdentityColor, TOptional<FLinearColor> StateColor, const FLinearColor& Muted);
+
+		TWeakObjectPtr<UWidget> Row;
+		TWeakObjectPtr<UWidget> Container;
+		TWeakObjectPtr<UTextBlock> NameLabel;
+		TWeakObjectPtr<UTextBlock> HealthLabel;
+		TWeakObjectPtr<UTextBlock> StatusLabel;
+		TWeakObjectPtr<UImage> Identity;
+		TWeakObjectPtr<UProgressBar> HealthBar;
+		TOptional<FLinearColor> AuthoredBarColor;
+		TOptional<FIntPoint> DisplayedHealth;
+		TOptional<bool> bDisplayedHealthVisible;
+	};
+	void BindMemberRows();
+	void RefreshMemberRows(const UPDRaidHUDViewModel& Data, bool bPreview);
+	FMemberRow TeamRows[3];
+	FMemberRow SelfRow;
 	void UpdateWeaponStack(const UPDRaidHUDViewModel& Data, float DeltaSeconds, bool bImmediate);
 	bool bWeaponStackInitialized = false;
 	int32 WeaponStackFront = INDEX_NONE;
@@ -91,7 +138,6 @@ private:
 	UPROPERTY(Transient) TArray<TObjectPtr<UUserWidget>> DamageNumberWidgets;
 	TMap<TWeakObjectPtr<UWidget>, FVector2D> AuthoredScales;
 	TMap<TWeakObjectPtr<UWidget>, FVector2D> AuthoredTranslations;
-	TMap<TWeakObjectPtr<class UProgressBar>, FLinearColor> AuthoredBarColors;
 	/** 기존 E 대상 조회만 사용한다. 상호작용 요청이나 아이템 상태를 변경하지 않는다. */
 	void RefreshLootPrompt(const FGeometry& Geometry);
 	void HideLootPrompt();
@@ -99,7 +145,17 @@ private:
 	TWeakObjectPtr<AActor> LootPromptTarget;
 	friend class FPDLootInteractionPromptTest;
 	void HandleConfirmedHit();
+	float GetHitMarkerSeconds(EPDHitMarkerKind Kind) const;
 	FDelegateHandle HitFeedbackHandle;
+	TArray<FGameplayMessageListenerHandle, TInlineAllocator<3>> ExtractionAudioHandles;
+	TWeakObjectPtr<class UAudioComponent> ExtractionAudio;
+	TMap<TWeakObjectPtr<class APlayerState>, uint32> HeardMapPings;
+	void HandleExtractionAudio(FGameplayTag Tag, const FPDRaidExtractionMessage& Message);
+	void StopExtractionAudio();
+	void RefreshMapPingAudio();
+	FGameplayMessageListenerHandle LifeStateHandle;
+	void HandleLifeStateMessage(FGameplayTag Channel, const FPDLifeStateChangedMessage& Message);
+	float KillFeedbackRemaining = 0.f;
 	/** 설정의 HUD 배율과 사용자 UI 크기를 곱한 값이다. */
 	static float GetHUDScale();
 	float RefreshRemaining = 0.f;
