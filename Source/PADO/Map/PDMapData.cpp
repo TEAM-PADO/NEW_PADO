@@ -52,6 +52,10 @@ bool UPDMapData::Solve(FVector& OutU, FVector& OutV) const
 	// Undo the recentring: u = U0·(x - mx) + U1·(y - my) + U2.
 	OutU = FVector(U[0], U[1], U[2] - U[0] * Mean.X - U[1] * Mean.Y);
 	OutV = FVector(V[0], V[1], V[2] - V[0] * Mean.X - V[1] * Mean.Y);
+	if (bFlipVertically)
+	{
+		OutV = FVector(-OutV.X, -OutV.Y, ImageSize.Y - OutV.Z);
+	}
 	const double Linear = OutU.X * OutV.Y - OutU.Y * OutV.X;
 	return FMath::Abs(Linear) > UE_DOUBLE_SMALL_NUMBER;
 }

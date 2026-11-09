@@ -20,6 +20,9 @@
 #include "ICommonInputModule.h"
 #include "UI/Common/PDButtonBase.h"
 #include "UI/Common/PDUITheme.h"
+#include "UI/PDPrimaryLayoutWidget.h"
+#include "UI/NPC/Service/PDServiceViewModel.h"
+#include "UObject/UnrealType.h"
 #include "UI/Inventory/PDEquipmentSlotWidget.h"
 #include "UI/Inventory/PDInventoryItemWidget.h"
 #include "UI/Inventory/PDItemTooltipWidget.h"
@@ -311,6 +314,29 @@ bool FPDInventorySharedVariantsTest::RunTest(const FString&)
 		}
 	}
 	TestTrue(TEXT("Authored trade variants are exercised"), Compared > 0);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDUIFeedbackOwnershipTest, "PADO.UI.StyleOwnership.FeedbackSettings",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPDUIFeedbackOwnershipTest::RunTest(const FString&)
+{
+	const auto* Class = LoadClass<UPDPrimaryLayoutWidget>(nullptr, TEXT("/Game/PADO/UI/WBP_PrimaryLayout.WBP_PrimaryLayout_C"));
+	if (!TestNotNull(TEXT("Authored local UI root loads"), Class)) return false;
+	const UObject* Defaults = Class->GetDefaultObject();
+	for (const FName Name : {FName(TEXT("QuestAcceptSound")), FName(TEXT("QuestCompleteSound"))})
+	{
+		const auto* Field = FindFProperty<FObjectPropertyBase>(Class, Name);
+		if (TestNotNull(TEXT("Sound reference is an editable view setting"), Field))
+		{
+			TestTrue(TEXT("Sound can be edited in the root WBP"), Field->HasAnyPropertyFlags(CPF_Edit));
+			TestNotNull(TEXT("Authored sound has a hard reference for cooking"), Field->GetObjectPropertyValue_InContainer(Defaults));
+		}
+		TestNull(TEXT("Service ViewModel owns no sound assets"), FindFProperty<FProperty>(UPDServiceViewModel::StaticClass(), Name));
+	}
+	const auto* Volume = FindFProperty<FFloatProperty>(Class, TEXT("QuestSoundVolume"));
+	if (TestNotNull(TEXT("Feedback volume belongs to the view"), Volume))
+		TestTrue(TEXT("The authored volume enables feedback"), Volume->GetPropertyValue_InContainer(Defaults) > 0.f);
 	return true;
 }
 

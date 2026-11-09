@@ -67,9 +67,13 @@ public:
 	UPROPERTY(Transient, BlueprintReadOnly, Category = "TPS|Animation")
 	EPDHeldPose HeldPose = EPDHeldPose::Default;
 
-	/** Character's aim stage, captured on the game thread for AnimGraph transitions. */
+	/** Weapon pose stage for AnimGraph transitions. Wall obstruction selects Idle without changing the character's requested aim stage. */
 	UPROPERTY(Transient, BlueprintReadOnly, Category = "TPS|Animation|Aim")
 	EPDAimState AimState = EPDAimState::Idle;
+
+	/** 총을 겨눌 공간이 벽에 막혀 기존 Idle 상체 자세를 적용하는가. 조준 입력과 이동 의도는 보존한다. */
+	UPROPERTY(Transient, BlueprintReadOnly, Category = "TPS|Animation|Aim")
+	bool bWeaponObstructed = false;
 
 	/** Movement aim intent: true for both Shouldered and Aiming. Use AimState to distinguish them. */
 	UPROPERTY(Transient, BlueprintReadOnly, Category = "TPS|Animation|Aim")

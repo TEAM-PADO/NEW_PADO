@@ -1,0 +1,61 @@
+{
+  "canvas": [
+    1920,
+    1080
+  ],
+  "typeface": "Pretendard",
+  "navigation": {
+    "height": 44,
+    "minimum_width": 84,
+    "font": 16,
+    "gap": 8
+  },
+  "back": {
+    "size": 44,
+    "icon": 20,
+    "shape": "circle"
+  },
+  "primary": {
+    "height": 52,
+    "font": 18
+  },
+  "trader": {
+    "name": 20,
+    "role": 13,
+    "height": 88
+  },
+  "palette": {
+    "surface": "#151a20",
+    "hover": "#293139",
+    "selected": "#1b2731",
+    "selected_outline": "#d1d9da",
+    "text": "#e1e3df",
+    "muted": "#aab6bd",
+    "primary": "#8bb8c9"
+  },
+  "states": [
+    "normal",
+    "hover",
+    "pressed",
+    "selected",
+    "disabled"
+  ],
+  "editable_in": "/Game/PADO/UI/Station/Controls; shell, hub and quest view WBP instances",
+  "selection": {
+    "toggleable": true,
+    "trigger_clicked_after_selection": true,
+    "reason": "screen callback is the authoritative active page; select before invoking it"
+  },
+  "quest": {
+    "item_card": [
+      160,
+      136
+    ],
+    "title": 26,
+    "body": 16,
+    "section": 14,
+    "section_gap": 24,
+    "action_height": 52,
+    "content_scrolls_independently": true
+  }
+}

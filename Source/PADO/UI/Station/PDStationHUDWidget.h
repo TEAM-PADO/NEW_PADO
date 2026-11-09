@@ -3,6 +3,8 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Core/Station/Enum/PDStationExitVoteResponse.h"
+#include "Core/Station/Enum/PDStationExitVoteState.h"
 #include "UI/PDActivatableWidget.h"
 #include "PDStationHUDWidget.generated.h"
 
@@ -14,7 +16,7 @@ class UVerticalBox;
 /**
  * 정거장 HUD(S03)다. 오른쪽 선택된 레이드 패널에 맵·팀원 준비·입력 안내를 모아 표시한다.
  * 출격 진행(S04 정거장 쪽)은 중앙 배너로도 보여 준다.
- * 게임 입력을 막지 않는다. 참가자는 [P]로 준비/취소, 방장은 문에서 출격을 요청한다.
+ * 메뉴형 정거장은 홈의 플레이 UI에서 목적지·로드아웃·준비로 진입한다.
 	 * WBP_StationHUD가 정거장 틀을 소유하고 기존 공통 RaidHUD를 합성한다.
  */
 UCLASS()
@@ -24,12 +26,16 @@ class PADO_API UPDStationHUDWidget : public UPDActivatableWidget
 
 public:
 	UPDStationHUDWidget(const FObjectInitializer& ObjectInitializer);
+	static class ACameraActor* FindMenuCamera(const UObject* Context);
+	virtual TOptional<FUIInputConfig> GetDesiredInputConfig() const override;
 
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual void NativeConstruct() override;
 	virtual void NativeDestruct() override;
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
+	virtual FReply NativeOnPreviewKeyDown(const FGeometry& Geometry, const FKeyEvent& Event) override;
+	virtual bool NativeOnHandleBackAction() override;
 
 private:
 	friend class FPDStationRegionUITest;
@@ -37,8 +43,35 @@ private:
 	void Refresh();
 	/** 새 종료 투표가 시작되면 투표 창(S20)을 한 번 연다. 닫아도 같은 투표에는 다시 열지 않는다. */
 	void OpenExitVoteOnce();
+	void RefreshVoteAudio();
+	void RefreshBanner();
+	void ExpireHostReadyBanner();
+	void InitializeMenuHub();
+	void RefreshMenuHub();
+	void UpdateTraderMarkers(const FGeometry& Geometry);
+	TArray<TWeakObjectPtr<AActor>> TraderEntrances;
+	void EstablishMenuCamera();
+	void ShowTraderDirectory(bool bShow);
+	class ACameraActor* GetHomePresentationCamera();
+	bool bTraderDirectoryOpen = false;
+	TWeakObjectPtr<class ACameraActor> MenuCamera;
+	TWeakObjectPtr<class ACameraActor> HomePresentationCamera;
+	/** 늦은 ClientRestart가 메뉴 시점을 Pawn 카메라로 덮어쓰지 않도록 HUD 동안만 보관합니다. */
+	TWeakObjectPtr<class APlayerController> MenuCameraController;
+	bool bPreviousAutoManageCamera = true;
+	TWeakObjectPtr<class UPDServiceComponent> MenuServices;
+	FDelegateHandle MenuServiceChangedHandle;
+	bool bMenuCameraEstablished = false;
 	FGuid PromptedExitVoteId;
+	FGuid LastSoundVoteId;
+	EPDStationExitVoteState LastSoundVoteState = EPDStationExitVoteState::Idle;
+	EPDStationExitVoteResponse LastSoundVoteResponse = EPDStationExitVoteResponse::Pending;
+	TWeakObjectPtr<class UAudioComponent> VoteAudio;
+	bool bFeedbackInitialized = false;
+	bool bDepartureAudioPlayed = false;
+	bool bWasHostUnready = false;
 	float CountdownRemaining = 0.f;
+	FTimerHandle HostReadyBannerTimer;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UPDStationViewModel> ViewModel;

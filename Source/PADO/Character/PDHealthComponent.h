@@ -17,6 +17,7 @@ class UCameraShakeBase;
 class UPDHealthAttributeSet;
 class UPDGA_Revive;
 class USkeletalMeshComponent;
+class UAnimSequence;
 struct FPDDamageEvent;
 
 /** 생명 상태와 빈사 체력 기준점을 함께 복제한다. 자연 감소는 서버 타이머가 확정한다. */
@@ -67,6 +68,12 @@ public:
     /** 사망 시 물리를 맡는 몸이다. 별도 지정이 없으면 Character의 기본 메시다. */
     UFUNCTION(BlueprintPure, Category = "PD|Health")
     USkeletalMeshComponent* GetRagdollMesh() const;
+
+    void SetDeathAnimation(UAnimSequence* Animation) { DeathAnimation = Animation; }
+
+    /** 물리 전환 처리가 끝난 뒤 부른다. 전용 서버의 시각 효과 생략도 포함한다. */
+    FSimpleMulticastDelegate OnRagdollStarted;
+    bool HasStartedRagdoll() const { return bRagdollStarted; }
 
     /** 서버는 타이머 잔여 시간, 클라이언트는 복제된 기준점과 공통 시간으로 현재 값을 읽는다. */
     UFUNCTION(BlueprintPure, Category = "PD|Health")
@@ -120,6 +127,10 @@ protected:
         meta = (UseComponentPicker, AllowedClasses = "/Script/Engine.SkeletalMeshComponent"))
     FComponentReference RagdollMeshComponent;
 
+    /** 미지정이면 기존처럼 즉시 래그돌. 원본 Character 메시의 전신 사망 모션이다. */
+    UPROPERTY(EditDefaultsOnly, Category = "PD|Health|Ragdoll")
+    TObjectPtr<UAnimSequence> DeathAnimation = nullptr;
+
     /** 플레이어에서 켠다. 주민 등은 체력 0에서 바로 사망한다. */
     UPROPERTY(EditDefaultsOnly, Category = "PD|Health")
     bool bCanBeDowned = false;
@@ -166,6 +177,7 @@ private:
     void ApplyStateTags();
     void RemoveStateTags();
     void TryStartRagdoll();
+    bool TryPlayDeathAnimation();
     /** 보이는 몸이 따로 있으면 총알을 그 몸이 받게 한다. 다른 채널은 애니메이션 원본이 그대로 맡는다. */
     void ConfigureHitBody();
     void BroadcastLifeStateChanged(EPDLifeState PreviousState);
@@ -184,6 +196,7 @@ private:
     FGameplayTagContainer AppliedStateTags;
     FTimerHandle DownedTimerHandle;
     FTimerHandle CampRecoveryTimerHandle;
+    FTimerHandle DeathAnimationTimerHandle;
     /** 피격 알림을 마지막으로 보낸 프레임이다. 샷건 펠릿처럼 한 프레임에 여러 번 맞아도 한 번만 보낸다. */
     uint64 LastDamageNoticeFrame = MAX_uint64;
     /** LastDamageNoticeFrame에 보낸 카메라 흔들림 세기다. */

@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/GameState.h"
+#include "Core/Raid/Struct/PDRaidMapPosition.h"
 #include "Core/Raid/Struct/PDRaidParticipant.h"
 #include "PDRaidGameState.generated.h"
 
@@ -28,6 +29,8 @@ public:
 	/** 현재 복제된 레이드 참가자 상태를 반환합니다. */
 	UFUNCTION(BlueprintPure, Category = "PADO|Raid")
 	const TArray<FPDRaidParticipant>& GetRaidParticipants() const { return RaidParticipants; }
+
+	const TArray<FPDRaidMapPosition>& GetRaidMapPositions() const { return RaidMapPositions; }
 
 	/** 플레이어의 현재 레이드 상태를 찾습니다. 명단에 없으면 null입니다. */
 	const FPDRaidParticipant* FindRaidParticipant(const APlayerState* PlayerState) const;
@@ -64,6 +67,7 @@ public:
 protected:
 	virtual void HandleMatchIsWaitingToStart() override;
 	virtual void HandleMatchHasStarted() override;
+	virtual void HandleMatchHasEnded() override;
 	virtual void HandleLeavingMap() override;
 
 private:
@@ -74,6 +78,14 @@ private:
 	friend class FPDRaidSpectatingTest;
 	friend class FPDRaidBossLifecycleTest;
 	friend class FPDRaidStartInfoTest;
+	friend class FPDMapPingServerTest;
+
+	void RefreshRaidMapPositions();
+	void StopRaidMapPositions();
+	FTimerHandle RaidMapPositionTimer;
+
+	UPROPERTY(Replicated)
+	TArray<FPDRaidMapPosition> RaidMapPositions;
 
 	/** @brief 기존 시작 게이트를 통과한 GameMode만 최초 시작 정보를 확정합니다. */
 	bool ConfirmRaidStart(const FGuid& InRaidId, int32 StartingPlayerCount);

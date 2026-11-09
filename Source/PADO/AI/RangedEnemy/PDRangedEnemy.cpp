@@ -17,6 +17,9 @@
 #include "Components/CapsuleComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Engine/World.h"
+#include "Animation/AnimSequence.h"
+#include "Engine/SkeletalMesh.h"
+#include "UObject/ConstructorHelpers.h"
 
 APDRangedEnemy::APDRangedEnemy(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
@@ -25,6 +28,9 @@ APDRangedEnemy::APDRangedEnemy(const FObjectInitializer& ObjectInitializer)
 	GetCharacterMovement()->GetNavAgentPropertiesRef().bCanCrouch = true;
 	AttackAbilityClass = UPDAIRangedAttackAbility::StaticClass();
 	AIEquipment = CreateDefaultSubobject<UPDAIEquipmentComponent>(TEXT("AIEquipment"));
+	static ConstructorHelpers::FObjectFinder<UAnimSequence> DeathMotion(
+		TEXT("/Game/PADO/AI/Animations/Death/UEFN_Death_Front_01.UEFN_Death_Front_01"));
+	GetHealthComponent()->SetDeathAnimation(DeathMotion.Object);
 }
 
 void APDRangedEnemy::GetActorEyesViewPoint(FVector& OutLocation, FRotator& OutRotation) const
@@ -62,17 +68,22 @@ float APDRangedEnemy::GetHitAimPunchSpreadDegrees() const
 	return FMath::Clamp(HitAimPunchSpreadDegrees, 0.0f, 30.0f) * Strength;
 }
 
-FRotator APDRangedEnemy::GetHitReactionRotation() const
+FPDRangedHitReactionPlayback APDRangedEnemy::GetHitReactionPlayback() const
 {
-	if (bDeathProcessed || !IsAlive() || HitReaction.StartServerTime < 0.0f || HitReaction.Duration <= 0.0f)
-		return FRotator::ZeroRotator;
+	FPDRangedHitReactionPlayback Playback;
+	if (bDeathProcessed || !IsAlive() || !IsValid(HitReaction.Animation) ||
+		HitReaction.StartServerTime < 0.0f || HitReaction.Duration <= 0.0f)
+		return Playback;
+	// 만료 뒤에도 마지막 모션/시간을 유지한다. 가중치가 0이므로 늦은 복제로 재생되지 않는다.
+	Playback.Animation = HitReaction.Animation;
 	const float Age = GetHitFeedbackServerTime() - HitReaction.StartServerTime;
-	if (Age <= 0.0f || Age >= HitReaction.Duration) return FRotator::ZeroRotator;
-	// 빠르게 움찔한 뒤 부드럽게 원래 포즈로 복귀한다. 수신 지연만큼 진행된 지점부터 표시한다.
-	const float Progress = Age / HitReaction.Duration;
-	const float Strength = Progress < 0.15f ? Progress / 0.15f
-		: FMath::Square((1.0f - Progress) / 0.85f);
-	return HitReaction.Rotation * Strength;
+	Playback.Position = FMath::Clamp(Age, 0.0f, HitReaction.Duration);
+	if (Age < 0.0f || Age >= HitReaction.Duration) return Playback;
+	const float BlendIn = HitReactionBlendInSeconds > 0.0f ? Age / HitReactionBlendInSeconds : 1.0f;
+	const float BlendOut = HitReactionBlendOutSeconds > 0.0f ? (HitReaction.Duration - Age) / HitReactionBlendOutSeconds : 1.0f;
+	Playback.Weight = FMath::Clamp(HitReaction.Weight, 0.0f, 1.0f)
+		* FMath::Clamp(FMath::Min(BlendIn, BlendOut), 0.0f, 1.0f);
+	return Playback;
 }
 
 void APDRangedEnemy::ApplyHitFeedback(const AActor* Attacker)
@@ -83,21 +94,40 @@ void APDRangedEnemy::ApplyHitFeedback(const AActor* Attacker)
 	HitAimPunchStartServerTime = Now;
 	const float Cooldown = FMath::Max(HitReaction.Duration, FMath::Max(0.0f, HitFlinchCooldownSeconds));
 	if ((HitReaction.StartServerTime >= 0.0f && Now - HitReaction.StartServerTime < Cooldown) ||
-		HitFlinchDurationSeconds <= 0.0f || HitFlinchDegrees <= 0.0f) return;
+		HitReactionStrength <= 0.0f) return;
+
+	const USkeletalMesh* MeshAsset = GetMesh() ? GetMesh()->GetSkeletalMeshAsset() : nullptr;
+	const auto IsUsable = [MeshAsset](const UAnimSequence* Animation)
+	{
+		return IsValid(Animation) && MeshAsset && Animation->GetSkeleton() &&
+			Animation->GetSkeleton() == MeshAsset->GetSkeleton() &&
+			Animation->GetAdditiveAnimType() == AAT_LocalSpaceBase && Animation->IsValidAdditive() &&
+			FMath::IsFinite(Animation->GetPlayLength()) && Animation->GetPlayLength() > 0.0f;
+	};
+	const FVector ToAttacker = IsValid(Attacker) ? (Attacker->GetActorLocation() - GetActorLocation()).GetSafeNormal2D() : FVector::ZeroVector;
+	const bool bFromBehind = FVector::DotProduct(GetActorForwardVector(), ToAttacker) < 0.0f;
+	UAnimSequence* Animation = bFromBehind && IsUsable(BackHitReactionAnimation) ? BackHitReactionAnimation.Get() : nullptr;
+	if (!Animation)
+	{
+		TArray<UAnimSequence*, TInlineAllocator<4>> Candidates;
+		for (UAnimSequence* Candidate : FrontHitReactionAnimations)
+		{
+			if (IsUsable(Candidate)) Candidates.Add(Candidate);
+		}
+		if (Candidates.IsEmpty()) return; // 모션이 미설정이어도 위의 정확도 저하는 유지한다.
+		Animation = Candidates[FMath::RandRange(0, Candidates.Num() - 1)];
+	}
 
 	const UPDHeldItemComponent* HeldItems = GetHeldItemComponent();
 	const APDWorldItemActor* Item = HeldItems ? HeldItems->GetHeldItem() : nullptr;
 	const UPDWeaponMagazineComponent* Magazine = Item ? Item->GetMagazineComponent() : nullptr;
 	const float Scale = Magazine && Magazine->IsReloading() ? FMath::Clamp(ReloadFlinchScale, 0.0f, 1.0f) : 1.0f;
-	FVector Away = IsValid(Attacker) ? GetActorLocation() - Attacker->GetActorLocation() : -GetActorForwardVector();
-	Away.Z = 0.0f;
-	if (!Away.Normalize()) Away = -GetActorForwardVector();
-	// 적용할 원본 메시의 Component Space로 변환한다. 손/총만 돌리지 않고 상체 전체를 기울인다.
-	const FQuat MeshRotation = GetMesh() ? GetMesh()->GetComponentQuat() : GetActorQuat();
-	const FVector TiltAxis = FVector::CrossProduct(FVector::UpVector, MeshRotation.UnrotateVector(Away)).GetSafeNormal();
+	const float Weight = FMath::Clamp(HitReactionStrength, 0.0f, 1.0f) * Scale;
+	if (Weight <= 0.0f) return;
 	HitReaction.StartServerTime = Now;
-	HitReaction.Duration = HitFlinchDurationSeconds;
-	HitReaction.Rotation = FQuat(TiltAxis, FMath::DegreesToRadians(FMath::Clamp(HitFlinchDegrees, 0.0f, 15.0f) * Scale)).Rotator();
+	HitReaction.Duration = Animation->GetPlayLength();
+	HitReaction.Animation = Animation;
+	HitReaction.Weight = Weight;
 	ForceNetUpdate();
 }
 
@@ -169,6 +199,10 @@ void APDRangedEnemy::BeginPlay()
 	if (UPDHealthComponent* Health = GetHealthComponent())
 	{
 		Health->OnLifeStateChanged.AddDynamic(this, &ThisClass::HandleLifeStateChanged);
+		Health->OnRagdollStarted.AddUObject(this, &ThisClass::HandleRagdollStarted);
+		// 초기 복제로 사망/래그돌 처리가 BeginPlay보다 먼저 끝난 경우도 정리한다.
+		if (Health->IsDead()) HandleLifeStateChanged(EPDLifeState::Dead, EPDLifeState::Dead);
+		if (Health->HasStartedRagdoll()) HandleRagdollStarted();
 	}
 	if (HasAuthority())
 	{
@@ -271,11 +305,27 @@ void APDRangedEnemy::NotifyProjectDeath(AActor* Killer)
 
 void APDRangedEnemy::HandleLifeStateChanged(EPDLifeState PreviousState, EPDLifeState NewState)
 {
-	if (!HasAuthority() || NewState != EPDLifeState::Dead || bDeathProcessed) return;
-	bDeathProcessed = true;
-	HitAimPunchStartServerTime = -1.0f;
-	HitReaction = FPDRangedHitReactionState();
-	StopAttack();
-	OnEnemyDied.Broadcast(LastDamageSource.Get());
-	BP_OnDied();
+	if (NewState != EPDLifeState::Dead) return;
+	if (HasAuthority() && !bDeathProcessed)
+	{
+		bDeathProcessed = true;
+		HitAimPunchStartServerTime = -1.0f;
+		HitReaction = FPDRangedHitReactionState();
+		StopAttack();
+		OnEnemyDied.Broadcast(LastDamageSource.Get());
+		BP_OnDied();
+	}
+	// 클라이언트에서도 Actor 틱만 중단한다. 사망 모션의 메시 틱/타이머는 유지한다.
+	SetActorTickEnabled(false);
+}
+
+void APDRangedEnemy::HandleRagdollStarted()
+{
+	const UPDHealthComponent* Health = GetHealthComponent();
+	USkeletalMeshComponent* Driver = GetMesh();
+	USkeletalMeshComponent* Body = Health ? Health->GetRagdollMesh() : nullptr;
+	if (Health && Health->IsDead() && Driver && Body && Body != Driver)
+	{
+		Driver->SetComponentTickEnabled(false);
+	}
 }

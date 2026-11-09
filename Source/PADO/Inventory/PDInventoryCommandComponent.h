@@ -149,6 +149,10 @@ public:
 	 */
 	bool ServerOpenService(AActor* ServiceActor);
 
+	/** Open an authored station-menu NPC by ID; the server resolves and validates the placed actor. */
+	UFUNCTION(BlueprintCallable, Category = "PD|Inventory|Service")
+	void RequestOpenStationService(FName NpcId);
+
 	/** 이용 중인 서비스 NPC다. 서버와 이 플레이어의 머신이 안다. */
 	UFUNCTION(BlueprintPure, Category = "PD|Inventory|Service")
 	AActor* GetOpenedService() const { return OpenedService; }
@@ -177,6 +181,9 @@ protected:
 	float ContainerAccessSlack = 75.0f;
 
 private:
+	UFUNCTION(Server, Reliable)
+	void ServerOpenStationService(FName NpcId);
+
 	UFUNCTION(Server, Reliable)
 	void ServerSubmitCommand(int32 RequestId, const FPDInventoryCommand& Command);
 

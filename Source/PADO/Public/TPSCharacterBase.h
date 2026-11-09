@@ -17,6 +17,8 @@ class UPDRecoilComponent;
 class UPDRunNoiseComponent;
 class UPDAbilitySourceComponent;
 class UPDCharacterAbilityData;
+class UPDClothingMaterialComponent;
+class USoundBase;
 struct FMinimalViewInfo;
 
 /** Camera placement for one aim state. */
@@ -118,6 +120,7 @@ public:
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="PADO|Flashlight") TObjectPtr<USpotLightComponent> Flashlight;
     UFUNCTION(BlueprintCallable, Category="PADO|Flashlight") void ToggleFlashlight();
     UFUNCTION(BlueprintPure, Category="PADO|Flashlight") bool IsFlashlightOn() const { return bFlashlightOn; }
+    UFUNCTION(BlueprintPure, Category="PADO|Clothing") UPDClothingMaterialComponent* GetClothingMaterialComponent() const { return ClothingMaterialComponent; }
 
     /** Interact with the target in view. The target decides what happens; a world item is picked up. */
     UFUNCTION(BlueprintNativeEvent, BlueprintCallable, Category="PADO|Input") void Interact();
@@ -188,6 +191,10 @@ protected:
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="PADO|Aim") bool bRequireHeldItemToAim = true;
     /** Mesh socket owns both mounting position and direction; no camera rotation override. */
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="PADO|Flashlight") FName FlashlightSocket = TEXT("FlashlightSocket");
+    /** 수동으로 켤 때 몸 위치에서 재생한다. 비우면 무음이며 초기 복제·자동 소등에는 재생하지 않는다. */
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="PADO|Flashlight", meta=(DisplayName="켜기 사운드 (Flashlight On Sound)")) TObjectPtr<USoundBase> FlashlightOnSound;
+    /** 수동으로 끌 때 재생한다. 사운드 애셋에서 음량·음색을 조절한다. */
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="PADO|Flashlight", meta=(DisplayName="끄기 사운드 (Flashlight Off Sound)")) TObjectPtr<USoundBase> FlashlightOffSound;
     /**
      * This character's own ability. Each character Blueprint picks one; empty means none.
      * The body grants it to the PlayerState's ASC, so the cooldown outlives a body change.
@@ -195,6 +202,7 @@ protected:
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="PADO|Ability") TObjectPtr<UPDCharacterAbilityData> CharacterAbility;
 
 private:
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="PADO|Clothing", meta=(AllowPrivateAccess="true")) TObjectPtr<UPDClothingMaterialComponent> ClothingMaterialComponent;
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="PADO|Recoil", meta=(AllowPrivateAccess="true")) TObjectPtr<UPDRecoilComponent> RecoilComponent;
     /** Reports this player's running to AI hearing. */
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="PADO|Noise", meta=(AllowPrivateAccess="true")) TObjectPtr<UPDRunNoiseComponent> RunNoiseComponent;
@@ -204,6 +212,7 @@ private:
     UPROPERTY(Replicated) FRotator ReplicatedAimRotation;
     UPROPERTY(ReplicatedUsing=OnRep_FlashlightOn) bool bFlashlightOn = false;
     UFUNCTION(Server, Reliable) void ServerToggleFlashlight();
+    UFUNCTION(NetMulticast, Unreliable) void MulticastPlayFlashlightSound(bool bTurnedOn);
     UFUNCTION() void OnRep_FlashlightOn();
     void UpdateFlashlight();
     /** Chosen on the machine that sets it; other machines derive the state from the movement aim intent. */

@@ -517,7 +517,7 @@ bool FPDInventoryTacticalSurfaceTest::RunTest(const FString&)
 				}
 			}
 		};
-		for (const FVector2D DrawSize : {FVector2D(1920,1080), FVector2D(1280,720), FVector2D(1024,768)})
+		for (const FVector2D DrawSize : {FVector2D(1920,1080), FVector2D(1280,720), FVector2D(1024,768), FVector2D(1920,1200), FVector2D(2560,1080)})
 		{
 			SaveRender(Slate, DrawSize, TEXT("Inventory"));
 			Hover->ForceLayoutPrepass();

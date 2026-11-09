@@ -3,11 +3,14 @@
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Core/Raid/PDRaidGameState.h"
+#include "Core/Raid/PDRaidLootZoneLayout.h"
 #include "Engine/World.h"
 #include "Engine/StaticMesh.h"
 #include "EngineUtils.h"
 #include "Inventory/Loot/PDLootBoxActor.h"
 #include "Inventory/Loot/PDLootContainerComponent.h"
+#include "Inventory/Loot/PDRaidLootDefinition.h"
+#include "Item/Catalog/PDItemCatalogSubsystem.h"
 #include "Kismet/GameplayStatics.h"
 #include "PADO.h"
 
@@ -115,6 +118,42 @@ void UPDLootPlacementComponent::HandleRaidStarted(const FGuid& RaidId, const int
 	ProcessedRaidId = RaidId;
 	const UPDLootPlacementSettings* Settings = GetDefault<UPDLootPlacementSettings>();
 	if (!Settings) { return; }
+	const FString MapPackage = UWorld::RemovePIEPrefix(World->GetOutermost()->GetName());
+	UPDRaidLootDefinition* Budget = nullptr;
+	const UPDItemCatalog* Catalog = nullptr;
+	for (const FPDLootMapRule& MapRule : Settings->MapLoot)
+	{
+		if (MapRule.Map.ToSoftObjectPath().GetLongPackageName() != MapPackage) continue;
+		if (Budget)
+		{
+			UE_LOG(LogPDSession, Error, TEXT("상자 내용물: 맵 설정 중복: %s"), *MapPackage);
+			return;
+		}
+		Budget = MapRule.LootDefinition.LoadSynchronous();
+		Catalog = UPDItemCatalogSubsystem::GetCatalog(this);
+		FString Error;
+		if (!Budget || !Catalog || !Budget->ValidateBudget(Catalog, Error))
+		{
+			UE_LOG(LogPDSession, Error, TEXT("상자 내용물: 맵 총량 설정 오류: %s / %s"), *MapPackage, *Error);
+			return;
+		}
+	}
+	const APDRaidLootZoneLayout* ZoneLayout = nullptr;
+	if (Budget)
+	{
+		TActorIterator<APDRaidLootZoneLayout> Layouts(World);
+		if (Layouts)
+		{
+			ZoneLayout = *Layouts;
+			++Layouts;
+		}
+		if (!ZoneLayout || Layouts || !ZoneLayout->IsValidFor(*Budget))
+		{
+			UE_LOG(LogPDSession, Error, TEXT("상자 내용물: 맵에 유효한 구역 설정이 하나 필요합니다: %s"), *MapPackage);
+			return;
+		}
+	}
+	TMap<FName, TArray<UPDLootContainerComponent*>> ZoneContainers;
 
 	TSet<UClass*> SeenClasses;
 	int32 TotalSpawned = 0;
@@ -142,6 +181,8 @@ void UPDLootPlacementComponent::HandleRaidStarted(const FGuid& RaidId, const int
 		{
 			AActor* Building = *It;
 			if (!IsValid(Building)) { continue; }
+			const FName LootZone = ZoneLayout
+				? ZoneLayout->ResolveZone(Building->GetActorLocation(), ZoneLayout->GetActorLocation()) : NAME_None;
 			TMap<FString, TArray<USceneComponent*>> Areas;
 			TSet<FString> CandidateIds;
 			TInlineComponentArray<USceneComponent*> Components(Building);
@@ -187,10 +228,16 @@ void UPDLootPlacementComponent::HandleRaidStarted(const FGuid& RaidId, const int
 					if (!Box) { continue; }
 					UPDLootContainerComponent* Container = Box->GetLootContainer();
 					if (!Container) { Box->Destroy(); continue; }
-					/** 총량 배분 전 시험 단계에서는 BeginPlay 자동 추첨을 반드시 끕니다. */
+					/** 맵 총량과 상자 자체의 테이블을 이중 지급하지 않습니다. */
 					Container->SetRollLootAtBeginPlay(false);
+					Container->SetLootTable(nullptr);
 					UGameplayStatics::FinishSpawningActor(Box, Transform);
 					if (!IsValid(Box)) { continue; }
+					if (Budget)
+					{
+						Box->Tags.Add(FName(*FString::Printf(TEXT("LootZone=%s"), *LootZone.ToString())));
+						ZoneContainers.FindOrAdd(LootZone).Add(Container);
+					}
 					++Spawned;
 					++TotalSpawned;
 					break;
@@ -208,6 +255,30 @@ void UPDLootPlacementComponent::HandleRaidStarted(const FGuid& RaidId, const int
 			}
 		}
 	}
-	UE_LOG(LogPDSession, Display, TEXT("상자 배치: Raid=%s 시작인원=%d 건물=%d 추첨합계=%d 생성=%d. 내용물 총량 배분은 미연결."),
-		*RaidId.ToString(), StartingPlayerCount, BuildingCount, TotalRequested, TotalSpawned);
+	if (Budget)
+	{
+		for (const FPDRaidLootZone& Zone : Budget->Zones)
+		{
+			const TArray<UPDLootContainerComponent*>* Containers = ZoneContainers.Find(Zone.ZoneId);
+			TArray<FPDItemContainer> Plans;
+			if (Containers) for (const auto* Container : *Containers) Plans.Add(Container->GetContainer());
+			FRandomStream Random(HashCombine(GetTypeHash(RaidId), GetTypeHash(Zone.ZoneId)));
+			FString Error;
+			if (!Budget->PopulateZone(Zone.ZoneId, StartingPlayerCount, *Catalog, Random, Plans, Error))
+			{
+				UE_LOG(LogPDSession, Error, TEXT("상자 내용물 배분 실패: %s"), *Error);
+				continue;
+			}
+			int32 Quantity = 0;
+			for (int32 I = 0; I < Plans.Num(); ++I)
+			{
+				for (const FPDItemContainerEntry& Entry : Plans[I].GetEntries()) Quantity += Entry.Item.Quantity;
+				(*Containers)[I]->ServerCommitContainer(MoveTemp(Plans[I]));
+			}
+			UE_LOG(LogPDSession, Display, TEXT("상자 구역 총량: Raid=%s Zone=%s 시작인원=%d 상자=%d 물품수량=%d"),
+				*RaidId.ToString(), *Zone.ZoneId.ToString(), StartingPlayerCount, Plans.Num(), Quantity);
+		}
+	}
+	UE_LOG(LogPDSession, Display, TEXT("상자 배치: Raid=%s 시작인원=%d 건물=%d 추첨합계=%d 생성=%d. 맵 총량=%s"),
+		*RaidId.ToString(), StartingPlayerCount, BuildingCount, TotalRequested, TotalSpawned, *GetNameSafe(Budget));
 }

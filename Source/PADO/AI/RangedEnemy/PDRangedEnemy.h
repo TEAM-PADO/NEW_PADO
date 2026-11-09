@@ -8,6 +8,7 @@
 
 class APDAICoverPoint;
 class UGameplayAbility;
+class UAnimSequence;
 class UPDAIEquipmentComponent;
 class UPDCombatAttributeSet;
 struct FPDDamageEvent;
@@ -15,14 +16,26 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FPDAIEnemyDamaged, AActor*, DamageS
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDAIEnemyDied, AActor*, Killer);
 DECLARE_MULTICAST_DELEGATE_OneParam(FPDAICoverHoldChanged, bool /*bHold*/);
 
-/** 짧은 피격 포즈의 시작 시각과 크기를 한 번에 복제한다. 과거 피격은 재생하지 않는다. */
+/** 서버가 선택한 Additive 피격 모션. 클라이언트도 같은 시작 시각으로 평가한다. */
 USTRUCT()
 struct FPDRangedHitReactionState
 {
 	GENERATED_BODY()
 	UPROPERTY() float StartServerTime = -1.0f;
 	UPROPERTY() float Duration = 0.0f;
-	UPROPERTY() FRotator Rotation = FRotator::ZeroRotator;
+	UPROPERTY() TObjectPtr<UAnimSequence> Animation = nullptr;
+	UPROPERTY() float Weight = 0.0f;
+};
+
+/** AnimBP Update에서 한 번 읽고 Sequence Evaluator와 Apply Additive에 전달한다. */
+USTRUCT(BlueprintType)
+struct FPDRangedHitReactionPlayback
+{
+	GENERATED_BODY()
+	UPROPERTY(BlueprintReadOnly, Category="Hit Reaction") TObjectPtr<UAnimSequence> Animation = nullptr;
+	/** 반복하지 않는 Explicit Time이다. Evaluator는 Teleport to Explicit Time을 사용한다. */
+	UPROPERTY(BlueprintReadOnly, Category="Hit Reaction") float Position = 0.0f;
+	UPROPERTY(BlueprintReadOnly, Category="Hit Reaction") float Weight = 0.0f;
 };
 
 UCLASS()
@@ -46,8 +59,8 @@ public:
 	virtual EPDAimState GetAimState() const override { return bCombatAiming ? EPDAimState::Shouldered : EPDAimState::Idle; }
 	/** 사격 판정 전용 추가 퍼짐이다. 매 발 현재 값을 읽어 연발 도중의 피격에도 반영한다. */
 	UFUNCTION(BlueprintPure, Category="AI Test|Hit Feedback") float GetHitAimPunchSpreadDegrees() const;
-	/** 원본 마네킹 AnimBP에서 spine_03에 Component Space / Add to Existing으로 적용한다. */
-	UFUNCTION(BlueprintPure, Category="AI Test|Hit Feedback") FRotator GetHitReactionRotation() const;
+	/** 최종 무기/몽타주 자세 위에 Local Space Additive로 적용하고 상체만 마스킹한다. */
+	UFUNCTION(BlueprintPure, Category="AI Test|Hit Feedback") FPDRangedHitReactionPlayback GetHitReactionPlayback() const;
 	AActor* GetAttackTarget() const { return AttackTarget; }
 	/**
 	 * 교전 단위 경고사격 상태다. 일시적인 표적 상실·재발견은 같은 교전이고,
@@ -94,11 +107,18 @@ protected:
 	float HitAimPunchSpreadDegrees = 4.0f;
 	UPROPERTY(EditDefaultsOnly, Category="AI Test|Hit Feedback", meta=(ClampMin="0.0", Units="s"))
 	float HitAimPunchRecoverySeconds = 0.4f;
-	/** 상체 기울기 최대값이다. 이동/캡슐/Controller 회전은 변경하지 않는다. */
-	UPROPERTY(EditDefaultsOnly, Category="AI Test|Hit Feedback", meta=(ClampMin="0.0", ClampMax="15.0", Units="deg"))
-	float HitFlinchDegrees = 5.0f;
+	/** UEFN 원본 메시와 같은 스켈레톤의 Local Space Additive 모션을 지정한다(정면 03/04). */
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Hit Feedback")
+	TArray<TObjectPtr<UAnimSequence>> FrontHitReactionAnimations;
+	/** 후방 모션이 없거나 유효하지 않으면 정면 목록을 사용한다. */
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Hit Feedback")
+	TObjectPtr<UAnimSequence> BackHitReactionAnimation = nullptr;
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Hit Feedback", meta=(ClampMin="0.0", ClampMax="1.0"))
+	float HitReactionStrength = 1.0f;
 	UPROPERTY(EditDefaultsOnly, Category="AI Test|Hit Feedback", meta=(ClampMin="0.0", Units="s"))
-	float HitFlinchDurationSeconds = 0.2f;
+	float HitReactionBlendInSeconds = 0.05f;
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Hit Feedback", meta=(ClampMin="0.0", Units="s"))
+	float HitReactionBlendOutSeconds = 0.1f;
 	/** 펠릿·연속 피격이 진행 중인 움찔을 계속 초기화하지 못하게 한다. */
 	UPROPERTY(EditDefaultsOnly, Category="AI Test|Hit Feedback", meta=(ClampMin="0.0", Units="s"))
 	float HitFlinchCooldownSeconds = 0.25f;
@@ -136,6 +156,7 @@ protected:
 	TWeakObjectPtr<AActor> LastDamageSource;
 	UFUNCTION()
 	void HandleLifeStateChanged(EPDLifeState PreviousState, EPDLifeState NewState);
+	void HandleRagdollStarted();
 	void HandleDamaged(const FPDDamageEvent& Event);
 	UFUNCTION(BlueprintImplementableEvent, Category="AI Test|Signals") void BP_AimTargetChanged(AActor* NewTarget);
 	/** 더 이상 부르지 않는다(경고음 → 경고사격). BP의 이벤트 노드를 지운 뒤 함께 삭제한다. */

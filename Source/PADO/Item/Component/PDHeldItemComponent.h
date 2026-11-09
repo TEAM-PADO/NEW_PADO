@@ -89,6 +89,10 @@ public:
 	 */
 	bool IsReadyToUse(const APDWorldItemActor* Item) const;
 
+	/** 총을 겨눌 공간이 벽에 막혔는가. 발사 직전과 포즈 갱신 때 같은 판정을 사용하며, 손/총의 현재 회전에 따라 차단이 풀리지 않는다. */
+	UFUNCTION(BlueprintCallable, Category = "PD|Item|Weapon", meta = (DisplayName = "총구 공간 막힘 확인 (Is Fire Obstructed)"))
+	bool IsFireObstructed();
+
 	/** 꺼내기 몽타주를 멈춘다. 준비 시각은 그대로다. 기절처럼 손을 쓸 수 없게 되면 모든 머신이 부른다. */
 	void StopDrawPresentation();
 
@@ -318,4 +322,8 @@ private:
 
 	/** 재장전을 요청한 아이템이다. 서버가 거부하면 이 아이템의 요청 상태를 푼다. */
 	TWeakObjectPtr<APDWorldItemActor> ReloadRequestedItem;
+
+	/** 막힘 복귀 여유를 적용할 현재 아이템이다. 교체/드롭 시 이전 총의 상태를 넘기지 않는다. */
+	TWeakObjectPtr<APDWorldItemActor> ObstructionItem;
+	bool bFireObstructed = false;
 };

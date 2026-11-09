@@ -1,0 +1,72 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Styling/SlateBrush.h"
+#include "UObject/Object.h"
+#include "PDMapViewport.generated.h"
+
+class UPDMapScreenWidget;
+class UPDMapData;
+class UTexture2D;
+class APDRaidExtractionPoint;
+class APlayerState;
+struct FPDRaidMapPosition;
+class FReply;
+struct FGeometry;
+struct FPointerEvent;
+class FWidgetStyle;
+class FSlateWindowElementList;
+
+/** Draws and handles input for the authored map area using a single viewport transform. */
+UCLASS()
+class UPDMapViewport : public UObject
+{
+	GENERATED_BODY()
+
+public:
+	void Initialize();
+	void UpdateMapGeometry(const FGeometry& Geometry) const;
+	bool IsInsideMapArea(const FVector2D& Local) const;
+	void ClampView();
+	void CancelDrag();
+	void ClearDrag();
+	void SetMap(const UPDMapData* InMap);
+	const UPDMapData* GetMap() const { return Map; }
+	float GetZoom() const { return Zoom; }
+	FVector2D LocalToImage(const FVector2D& Local) const;
+	FVector2D ImageToLocal(const FVector2D& Pixel) const;
+	void HandleRightClick(const FVector2D& Local);
+	void ZoomAt(const FVector2D& Local, float Steps);
+	void PanBy(const FVector2D& LocalDelta);
+	FReply OnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent);
+	FReply OnMouseMove(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent);
+	FReply OnMouseButtonUp(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent);
+	FReply OnMouseWheel(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent);
+	int32 Paint(const FGeometry& AllottedGeometry, FSlateWindowElementList& OutDrawElements,
+		int32 BaseLayer, const FWidgetStyle& InWidgetStyle) const;
+
+private:
+	friend class FPDMapPingServerTest;
+	friend class FPDMapQuestTabsTest;
+	friend class FPDDesignDViewsTest;
+	const UPDMapScreenWidget& Screen() const;
+	bool WorldToLocal(const FVector2D& World, FVector2D& OutLocal) const;
+	bool ProjectTeammate(const FPDRaidMapPosition& Position, const APlayerState* Viewer, FVector2D& OutLocal) const;
+	float GetScale() const;
+	float FindGroundZ(const FVector2D& World, float FallbackZ) const;
+	UPROPERTY(Transient)
+	TObjectPtr<const UPDMapData> Map;
+	UPROPERTY(Transient)
+	TObjectPtr<UTexture2D> Image;
+	FSlateBrush ImageBrush;
+	TArray<TWeakObjectPtr<APDRaidExtractionPoint>> ExtractionPoints;
+	float Zoom = 1.f;
+	/** Image pixel shown at the centre of the widget. */
+	FVector2D ViewCenter = FVector2D::ZeroVector;
+	/** Last known widget size; mouse handlers and tests use it before the next paint. */
+	mutable FVector2D ViewSize = FVector2D(1600.f, 900.f);
+	mutable FVector2D ViewOrigin = FVector2D::ZeroVector;
+	bool bDragging = false;
+	int32 DragUserIndex = INDEX_NONE;
+	FVector2D LastDragPosition = FVector2D::ZeroVector;
+};

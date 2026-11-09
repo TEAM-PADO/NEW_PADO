@@ -29,6 +29,7 @@
 #include "Misc/Paths.h"
 #include "Serialization/BufferArchive.h"
 #include "Misc/App.h"
+#include "Input/Events.h"
 #include "Widgets/Layout/SBox.h"
 
 namespace PDInventoryControlsTests
@@ -211,6 +212,50 @@ bool FPDInventoryPreparedGridTest::RunTest(const FString&)
 	TestEqual(TEXT("Picking the first search result returns the real slot"), Grid->GetSlotAtScreenPosition(Geometry.LocalToAbsolute(FVector2D(20, 20))), 83);
 	TestEqual(TEXT("Empty search cells are not source slots"), Grid->GetSlotAtScreenPosition(Geometry.LocalToAbsolute(FVector2D(100, 20))), INDEX_NONE);
 	TestEqual(TEXT("Preparing and rendering never changes the source snapshot"), Data.Items[0].SourceItem.Quantity, 10);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDInventorySaleDialogTest, "PADO.UI.Inventory.SaleConfirmation",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDInventorySaleDialogTest::RunTest(const FString&)
+{
+	PDInventoryControlsTests::FContext Context;
+	const auto Class = GetDefault<UPDInventoryUISettings>()->QuantityDialogClass.LoadSynchronous();
+	if (!TestNotNull(TEXT("Sale reuses the configured quantity WBP"), Class)) return false;
+	auto* Dialog = CreateWidget<UPDQuantityDialogWidget>(Context.Instance, Class);
+	Dialog->TakeWidget();
+	auto* Input = CastChecked<UEditableTextBox>(Dialog->GetWidgetFromName(TEXT("Input_Quantity")));
+	auto* Body = CastChecked<UTextBlock>(Dialog->GetWidgetFromName(TEXT("Text_Body")));
+	auto* Confirm = CastChecked<UPDButtonBase>(Dialog->GetWidgetFromName(TEXT("Button_Confirm")));
+	int32 Submitted = 0;
+	Dialog->Setup(FText::FromString(TEXT("판매")), FText::FromString(TEXT("탄약")), 1, 20, 20,
+		[&Submitted](const int32 Quantity) { Submitted = Quantity; });
+	Dialog->SetSaleUnitPrice(300);
+	TestTrue(TEXT("Initial total includes the full stack"), Body->GetText().ToString().Contains(FText::AsNumber(6000).ToString()));
+	Input->SetText(FText::FromString(TEXT("3")));
+	Input->OnTextChanged.Broadcast(Input->GetText());
+	TestTrue(TEXT("Changing quantity updates the displayed sale total"), Body->GetText().ToString().Contains(FText::AsNumber(900).ToString()));
+	Input->SetText(FText::GetEmpty()); Input->OnTextChanged.Broadcast(Input->GetText());
+	TestFalse(TEXT("Empty sale quantity disables confirmation"), Confirm->GetIsEnabled());
+	Confirm->OnClicked().Broadcast();
+	TestEqual(TEXT("Invalid input cannot submit"), Submitted, 0);
+	Dialog->Cancel();
+	TestEqual(TEXT("Cancel never sells"), Submitted, 0);
+	int32 EscCancellations = 0;
+	Dialog->Setup(FText::FromString(TEXT("판매")), FText::FromString(TEXT("탄약")), 1, 20, 3,
+		[&Submitted](const int32 Quantity) { Submitted = Quantity; }, [&EscCancellations] { ++EscCancellations; });
+	Dialog->SetSaleUnitPrice(300);
+	const FReply Back = Dialog->TakeWidget()->OnPreviewKeyDown(FGeometry(), FKeyEvent(EKeys::Escape, FModifierKeysState(), 0, false, 0, 0));
+	TestTrue(TEXT("Escape is consumed before the editable input can revert it"), Back.IsEventHandled());
+	TestEqual(TEXT("Escape cancels the sale once"), EscCancellations, 1);
+	TestEqual(TEXT("Escape never confirms a sale"), Submitted, 0);
+	Dialog->Setup(FText::FromString(TEXT("나누기")), FText::FromString(TEXT("탄약")), 1, 20, 5,
+		[&Submitted](const int32 Quantity) { Submitted = Quantity; });
+	TestTrue(TEXT("A reused generic prompt re-enables its confirm button"), Confirm->GetIsEnabled());
+	TestFalse(TEXT("Reused split prompt has no stale sale total"), Body->GetText().ToString().Contains(TEXT("판매 금액")));
+	Confirm->OnClicked().Broadcast();
+	TestEqual(TEXT("Reused prompt preserves the existing quantity callback"), Submitted, 5);
 	return true;
 }
 

@@ -17,6 +17,8 @@
 #include "PADO/Inventory/PDInventoryComponent.h"
 #include "PADO/Inventory/Stash/PDStashAccessComponent.h"
 #include "TimerManager.h"
+#include "EngineUtils.h"
+#include "NPC/PDServiceNPC.h"
 #include "PADO/Item/Catalog/PDItemCatalog.h"
 #include "PADO/Item/Component/PDHeldItemComponent.h"
 #include "PADO/Item/PDWorldItemActor.h"
@@ -311,6 +313,27 @@ bool UPDInventoryCommandComponent::ServerOpenService(AActor* ServiceActor)
 	return true;
 }
 
+void UPDInventoryCommandComponent::RequestOpenStationService(const FName NpcId)
+{
+	if (NpcId.IsNone()) return;
+	if (GetOwner() && GetOwner()->HasAuthority()) ServerOpenStationService_Implementation(NpcId);
+	else ServerOpenStationService(NpcId);
+}
+
+void UPDInventoryCommandComponent::ServerOpenStationService_Implementation(const FName NpcId)
+{
+	if (NpcId.IsNone() || !GetWorld() || !GetWorld()->GetGameState<APDStationGameState>()) return;
+	APDServiceNPC* Target = nullptr;
+	for (TActorIterator<APDServiceNPC> It(GetWorld()); It; ++It)
+	{
+		if (!It->ActorHasTag(TEXT("PD.Station.MenuService")) || It->GetDataHandle().RowName != NpcId) continue;
+		// Ambiguous authoring fails closed rather than selecting an arbitrary vendor.
+		if (Target) return;
+		Target = *It;
+	}
+	if (Target && CanAccessService(*Target)) ServerOpenService(Target);
+}
+
 UPDStashAccessComponent* UPDInventoryCommandComponent::FindServiceStash() const
 {
 	return IsValid(OpenedService) && CanAccessService(*OpenedService) ? UPDStashAccessComponent::FindInventoryStash(GetWorld()) : nullptr;
@@ -318,6 +341,17 @@ UPDStashAccessComponent* UPDInventoryCommandComponent::FindServiceStash() const
 
 bool UPDInventoryCommandComponent::CanAccessService(const AActor& ServiceActor) const
 {
+	if (ServiceActor.ActorHasTag(TEXT("PD.Station.MenuService")))
+	{
+		const UWorld* World = GetWorld();
+		const auto* Station = World ? World->GetGameState<APDStationGameState>() : nullptr;
+		const auto* Controller = Cast<AController>(GetOwner());
+		const auto* NPC = Cast<APDServiceNPC>(&ServiceActor);
+		if (!Station || !Controller || !Controller->PlayerState || !NPC || !NPC->GetData() || ServiceActor.GetWorld() != World || !HasUsableBody()) return false;
+		const FPDStationSnapshot& Snapshot = Station->GetStationSnapshot();
+		const auto* Member = Snapshot.Participants.FindByPredicate([Controller](const auto& Entry) { return Entry.PlayerState == Controller->PlayerState; });
+		return Snapshot.Phase == EPDStationPhase::StationOpen && Member && !Member->bLeaving;
+	}
 	// 출격 준비 중에도 NPC 대화 창은 연다. 서비스 요청은 서버가 ReadyLocked로 거절하고, 창고는 CanAccessStash가 막는다.
 	return CanReach(&ServiceActor, ServiceActor.GetActorLocation(), OpenedService == &ServiceActor);
 }

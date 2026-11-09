@@ -151,7 +151,7 @@ private:
 	/** 실패자의 휴대 물품을 제거한 뒤 기존 체크포인트 저장을 요청합니다. */
 	bool ApplyFailedParticipantResult(APlayerState* PlayerState, FString& OutError);
 	/** 플레이어 몸을 레이드 결과에 맞춰 남기거나 숨기고 관전 상태로 전환합니다. */
-	void EnterSpectating(APlayerState* PlayerState, bool bHidePawn);
+	void EnterSpectating(APlayerState* PlayerState, bool bHidePawn, bool bShowDeathTransition = false);
 	/** 기존 대상을 유지하고 사망·탈출·이탈로 무효가 된 경우에만 다음 동료를 선택합니다. */
 	void RefreshRaidSpectatingTargets();
 	/** 현재 몸의 서버 생명 상태에서 사망 여부를 확인합니다. */
@@ -185,6 +185,9 @@ private:
 	bool bRaidBossesEnded = false;
 	/** 결과는 유지한 채 실패한 귀환만 재시도할 수 있는 다음 서버 시각입니다. */
 	double NextReturnRetryServerTime = 0.0;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|Raid|Presentation", meta = (ClampMin = "0.0"))
+	float DeathTransitionSeconds = 3.0f;
+	double DeathTransitionEndServerTime = 0.0;
 	/** 다음 Tick에서 사망 판정 후 처리할 플레이어별 탈출구 완료 요청입니다. */
 	TMap<TWeakObjectPtr<APlayerState>, FName> PendingExtractionCompletions;
 	/** 종료 시 Delegate를 해제할 수 있도록 현재 연결된 탈출구를 보관합니다. */

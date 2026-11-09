@@ -24,6 +24,7 @@ public:
 
 protected:
 	virtual void NativePreConstruct() override;
+	virtual void NativeOnActivated() override;
 	/** One theme pass per screen; specialized screens can supply their own rules. */
 	virtual void ApplyUITheme();
 

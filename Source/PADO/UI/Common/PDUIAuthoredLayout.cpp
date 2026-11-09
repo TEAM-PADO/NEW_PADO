@@ -4,6 +4,17 @@
 #include "Components/VerticalBoxSlot.h"
 #include "Components/PanelWidget.h"
 #include "UI/PDUILog.h"
+#include "Animation/WidgetAnimation.h"
+#include "UObject/UnrealType.h"
+
+void PDUIAuthored::PlayMotion(UUserWidget& Owner, const FName AnimationName)
+{
+	const auto* Property = FindFProperty<FObjectPropertyBase>(Owner.GetClass(), AnimationName);
+	auto* Animation = Property ? Cast<UWidgetAnimation>(Property->GetObjectPropertyValue_InContainer(&Owner)) : nullptr;
+	if (!Animation) return;
+	Owner.StopAnimation(Animation);
+	Owner.PlayAnimation(Animation, 0.f, 1, EUMGSequencePlayMode::Forward, 1.f, true);
+}
 
 UWidget* PDUIAuthored::CloneBranch(UUserWidget& Owner,UWidget& Prototype)
 {

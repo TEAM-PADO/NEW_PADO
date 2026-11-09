@@ -617,6 +617,7 @@ void APDRaidGameMode::InitializeRaidParticipants()
 	State->InitializeRaidParticipants(PlayerStates);
 	bRaidResultFinalized = false;
 	NextReturnRetryServerTime = 0.0;
+	DeathTransitionEndServerTime = 0.0;
 }
 
 void APDRaidGameMode::EvaluateRaidParticipants()
@@ -643,7 +644,7 @@ void APDRaidGameMode::EvaluateRaidParticipants()
 		PendingExtractionCompletions.Remove(PlayerState);
 		if (State->FailParticipant(PlayerState))
 		{
-			EnterSpectating(PlayerState, false);
+			EnterSpectating(PlayerState, false, true);
 			UE_LOG(LogPDSession, Display, TEXT("Raid participant failed by death: Player=%s"), *GetNameSafe(PlayerState));
 		}
 	}
@@ -664,7 +665,7 @@ void APDRaidGameMode::EvaluateRaidParticipants()
 			PendingExtractionCompletions.Remove(PlayerState);
 			if (State->FailParticipant(PlayerState))
 			{
-				EnterSpectating(PlayerState, false);
+				EnterSpectating(PlayerState, false, true);
 			}
 		}
 		UE_LOG(LogPDSession, Display, TEXT("Raid wipe confirmed: RemainingPlayers=%d"), WipedPlayers.Num());
@@ -743,7 +744,8 @@ void APDRaidGameMode::FinalizeRaidIfResolved()
 			}
 		}
 	}
-	if (bReturnRequested || State->GetServerWorldTimeSeconds() < NextReturnRetryServerTime)
+	const double Now = State->GetServerWorldTimeSeconds();
+	if (bReturnRequested || Now < NextReturnRetryServerTime || Now < DeathTransitionEndServerTime)
 	{
 		return;
 	}
@@ -782,13 +784,27 @@ bool APDRaidGameMode::ApplyFailedParticipantResult(APlayerState* PlayerState, FS
 	return Controller->TrySaveProfileCheckpoint(OutError, false, true);
 }
 
-void APDRaidGameMode::EnterSpectating(APlayerState* PlayerState, const bool bHidePawn)
+void APDRaidGameMode::EnterSpectating(APlayerState* PlayerState, const bool bHidePawn, const bool bShowDeathTransition)
 {
 	APlayerController* Controller = PlayerState ? PlayerState->GetPlayerController() : nullptr;
 	APawn* Pawn = Controller ? Controller->GetPawn() : nullptr;
 	if (!Controller)
 	{
 		return;
+	}
+
+	// Send the committed result on the owning controller before spectating and any ensuing travel.
+	const APDRaidGameState* State = GetGameState<APDRaidGameState>();
+	const FPDRaidParticipant* Participant = State ? State->FindRaidParticipant(PlayerState) : nullptr;
+	if (APDPlayerController* Player = Cast<APDPlayerController>(Controller); Player && Participant)
+	{
+		const float TransitionSeconds = bShowDeathTransition ? DeathTransitionSeconds : 0.0f;
+		if (TransitionSeconds > 0.0f)
+		{
+			DeathTransitionEndServerTime = State->GetServerWorldTimeSeconds() + TransitionSeconds;
+		}
+		Player->ClientNotifyRaidResult(Participant->State == EPDRaidParticipantState::Extracted,
+			!HasUnresolvedParticipant(State->GetRaidParticipants()), TransitionSeconds);
 	}
 
 	if (bHidePawn && Pawn)

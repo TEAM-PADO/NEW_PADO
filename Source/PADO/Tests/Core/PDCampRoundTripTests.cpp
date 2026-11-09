@@ -30,6 +30,7 @@
 #include "Widgets/CommonActivatableWidgetContainer.h"
 #include "UI/Save/PDSaveStatusWidget.h"
 #include "UI/Save/ViewModel/PDSaveStatusViewModel.h"
+#include "UI/Station/PDStationHUDWidget.h"
 #include "UObject/UnrealType.h"
 #include "OnlineSubsystem.h"
 #include "Misc/CommandLine.h"
@@ -326,7 +327,12 @@ private:
 			const UCommonActivatableWidgetContainerBase* HUD = Layout->GetLayerStack(EPDUILayer::HUD);
 			const UCommonActivatableWidget* Active = HUD ? HUD->GetActiveWidget() : nullptr;
 			if (Instance->GetWorld()->GetGameState<APDStationGameState>())
-				Test->TestTrue(FString(Phase) + TEXT(": actual station uses its authored HUD"), Active && Active->GetClass()->GetPathName() == TEXT("/Game/PADO/UI/Station/WBP_StationHUD.WBP_StationHUD_C"));
+			{
+				const TCHAR* ExpectedHUD = UPDStationHUDWidget::FindMenuCamera(Instance->GetWorld())
+					? TEXT("/Game/PADO/UI/Station/WBP_StationHub.WBP_StationHub_C")
+					: TEXT("/Game/PADO/UI/Station/WBP_StationHUD.WBP_StationHUD_C");
+				Test->TestTrue(FString(Phase) + TEXT(": actual station uses its authored HUD"), Active && Active->GetClass()->GetPathName() == ExpectedHUD);
+			}
 			else if (Instance->GetWorld()->GetGameState<APDRaidGameState>())
 				Test->TestTrue(FString(Phase) + TEXT(": actual raid reuses the existing RaidHUD"), Active && Active->GetClass()->GetPathName() == TEXT("/Game/PADO/UI/Raid/WBP_RaidHUD.WBP_RaidHUD_C"));
 		}
