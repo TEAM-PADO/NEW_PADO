@@ -1,0 +1,46 @@
+// 포함 기능
+// - 공원의 사냥꾼. 보스 공통 기반의 인원별 체력·피해 참여·사망·레이드 종료 처리 상속
+// - 시작 인원 1~4명 최대 체력 1600/2720/3840/4960, 귀환 완료 후에도 남은 체력 유지
+// - 레벨에 배치한 공원 구역 참조와 시작 위치·방향(대기·귀환 기준)
+// - 전용 AIController 연결
+#pragma once
+
+#include "CoreMinimal.h"
+#include "PADO/AI/Boss/PDBossCharacterBase.h"
+#include "PDHunter.generated.h"
+
+class APDBossArena;
+
+UCLASS()
+class PADO_API APDHunter : public APDBossCharacterBase
+{
+	GENERATED_BODY()
+
+public:
+	explicit APDHunter(const FObjectInitializer& ObjectInitializer);
+
+	/** 공원 구역이 지정되지 않았으면 어느 위치도 공원 안으로 보지 않는다(BeginPlay에서 경고). */
+	UFUNCTION(BlueprintPure, Category="PADO|Boss|Hunter")
+	bool IsInsidePark(const FVector& Location) const;
+
+	UFUNCTION(BlueprintPure, Category="PADO|Boss|Hunter")
+	FVector GetHomeLocation() const { return HomeLocation; }
+
+	FRotator GetHomeRotation() const { return HomeRotation; }
+
+protected:
+#if WITH_DEV_AUTOMATION_TESTS
+	friend class FPDHunterBehaviorTest;
+	friend class FPDHunterSightBoundaryTest;
+	friend class FPDHunterMoveRecoveryTest;
+#endif
+	virtual void BeginPlay() override;
+
+	/** 레벨에 배치한 공원 구역. 전투 전 발견 판정에 쓴다. 전투 중 추격은 공원 밖까지 이어진다. */
+	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category="PADO|Boss|Hunter")
+	TObjectPtr<APDBossArena> Park;
+
+private:
+	FVector HomeLocation = FVector::ZeroVector;
+	FRotator HomeRotation = FRotator::ZeroRotator;
+};
