@@ -20,6 +20,7 @@
 #include "PADO/AbilitySystem/Tag/PDAbilityGameplayTags.h"
 #include "PADO/Character/PDCharacterAbilityData.h"
 #include "PADO/Character/PDPlayerState.h"
+#include "PADO/Character/PDFirstPersonAimComponent.h"
 #include "PADO/Character/PDRecoilComponent.h"
 #include "PADO/Character/PDRunNoiseComponent.h"
 #include "PADO/Character/PDClothingMaterialComponent.h"
@@ -27,6 +28,7 @@
 #include "Sound/SoundBase.h"
 #include "PADO/Interaction/Component/PDInteractionComponent.h"
 #include "PADO/Item/Component/PDHeldItemComponent.h"
+#include "PADO/Item/Component/PDWeaponMagazineComponent.h"
 #include "PADO/Item/Definition/PDItemDefinition.h"
 #include "PADO/Item/PDWorldItemActor.h"
 #include "TimerManager.h"
@@ -108,6 +110,7 @@ ATPSCharacterBase::ATPSCharacterBase(const FObjectInitializer& ObjectInitializer
     Flashlight->SetVisibility(false);
     // Subobject names are the keys of values saved in derived Blueprints. Do not rename.
     RecoilComponent = CreateDefaultSubobject<UPDRecoilComponent>(TEXT("Recoil"));
+    FirstPersonAim = CreateDefaultSubobject<UPDFirstPersonAimComponent>(TEXT("FirstPersonAim"));
     RunNoiseComponent = CreateDefaultSubobject<UPDRunNoiseComponent>(TEXT("RunNoise"));
     CharacterAbilitySource = CreateDefaultSubobject<UPDAbilitySourceComponent>(TEXT("CharacterAbilitySource"));
     ClothingMaterialComponent = CreateDefaultSubobject<UPDClothingMaterialComponent>(TEXT("ClothingMaterials"));
@@ -310,6 +313,11 @@ void ATPSCharacterBase::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
     OutResult.Location = LastCameraLocation = Smoothed;
     ActionCameraOffset = Smoothed - Desired;
     UpdateSpectatingCamera(DeltaTime, OutResult);
+    // 1인칭 조준은 3인칭 카메라 계산이 끝난 뒤 시점을 눈으로 옮긴다. 3인칭 보간 상태는 건드리지 않는다.
+    if (FirstPersonAim)
+    {
+        FirstPersonAim->ApplyToView(DeltaTime, OutResult);
+    }
 }
 
 void ATPSCharacterBase::BecomeViewTarget(APlayerController* PC)
@@ -631,6 +639,11 @@ void ATPSCharacterBase::ToggleAiming()
 
 void ATPSCharacterBase::SetAimState(EPDAimState NewAimState)
 {
+    // 재장전과 조준은 함께 하지 않는다. 재장전 중의 조준 입력은 무시하고 지금 단계를 유지한다.
+    if (NewAimState == EPDAimState::Aiming && IsHeldItemReloading())
+    {
+        return;
+    }
     if (NewAimState != EPDAimState::Idle && !CanEnterAimState())
     {
         NewAimState = EPDAimState::Idle;
@@ -646,6 +659,15 @@ EPDAimState ATPSCharacterBase::GetAimState() const
     if (AimState != EPDAimState::Idle) return AimState;
     if (IsAimHeldByAction()) return EPDAimState::Shouldered;
     return GetTPSMovement()->IsAiming() ? EPDAimState::Aiming : EPDAimState::Idle;
+}
+
+bool ATPSCharacterBase::IsHeldItemReloading() const
+{
+    const UPDHeldItemComponent* HeldItems = GetHeldItemComponent();
+    const APDWorldItemActor* HeldItem = HeldItems ? HeldItems->GetHeldItem() : nullptr;
+    const UPDWeaponMagazineComponent* Magazine = HeldItem ? HeldItem->GetMagazineComponent() : nullptr;
+    // 요청한 순간부터 본다. 소유 클라이언트는 서버의 재장전 상태가 오기 전에 조준을 푼다.
+    return Magazine && (Magazine->IsReloading() || Magazine->IsReloadRequested());
 }
 
 bool ATPSCharacterBase::IsAimHeldByAction() const
@@ -672,6 +694,11 @@ void ATPSCharacterBase::UpdateAimState()
     // Losing the weapon while raised leaves nothing to aim; drop and destruction both end here.
     // Only the machine that chose the state resets it, so the server never overrides predicted intent.
     if (AimState != EPDAimState::Idle && !CanEnterAimState())
+    {
+        SetAimState(EPDAimState::Idle);
+    }
+    // 조준 중에 재장전을 요청하면 조준을 풀고 평상시로 돌아간다. 재장전이 끝나도 다시 조준하지 않는다.
+    if (AimState == EPDAimState::Aiming && IsHeldItemReloading())
     {
         SetAimState(EPDAimState::Idle);
     }

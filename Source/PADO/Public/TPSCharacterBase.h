@@ -14,6 +14,7 @@ class UTPSAnimationProfile;
 class UTPSCharacterMovementComponent;
 class UAnimMontage;
 class UPDRecoilComponent;
+class UPDFirstPersonAimComponent;
 class UPDRunNoiseComponent;
 class UPDAbilitySourceComponent;
 class UPDCharacterAbilityData;
@@ -156,9 +157,12 @@ public:
     UFUNCTION(BlueprintPure, Category="PADO|Aim") virtual EPDAimState GetAimState() const override;
     /** With bRequireHeldItemToAim, an item must be held. A held quickslot item (heal) never aims; its right click targets a teammate. */
     UFUNCTION(BlueprintPure, Category="PADO|Aim") bool CanEnterAimState() const;
+    /** 손에 든 무기를 재장전 중이거나 재장전을 요청해 기다리는 중이다. 이 동안은 조준(Aiming)하지 않는다. */
+    UFUNCTION(BlueprintPure, Category="PADO|Aim") bool IsHeldItemReloading() const;
     /** Fires only when the state actually changes. The AnimBP binds here. */
     UPROPERTY(BlueprintAssignable, Category="PADO|Aim") FPDAimStateChangedSignature OnAimStateChanged;
     UFUNCTION(BlueprintPure, Category="PADO|Recoil") UPDRecoilComponent* GetRecoilComponent() const { return RecoilComponent; }
+    UFUNCTION(BlueprintPure, Category="PADO|Aim") UPDFirstPersonAimComponent* GetFirstPersonAimComponent() const { return FirstPersonAim; }
     UFUNCTION(BlueprintPure, Category="PADO|Noise") UPDRunNoiseComponent* GetRunNoiseComponent() const { return RunNoiseComponent; }
 
 protected:
@@ -213,6 +217,8 @@ protected:
 private:
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="PADO|Clothing", meta=(AllowPrivateAccess="true")) TObjectPtr<UPDClothingMaterialComponent> ClothingMaterialComponent;
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="PADO|Recoil", meta=(AllowPrivateAccess="true")) TObjectPtr<UPDRecoilComponent> RecoilComponent;
+    /** 무기에 First Person Aim Trait이 있으면 조준 단계를 사수 화면에서 1인칭으로 보여 준다. */
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="PADO|Aim", meta=(AllowPrivateAccess="true")) TObjectPtr<UPDFirstPersonAimComponent> FirstPersonAim;
     /** Reports this player's running to AI hearing. */
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="PADO|Noise", meta=(AllowPrivateAccess="true")) TObjectPtr<UPDRunNoiseComponent> RunNoiseComponent;
     /** Grants CharacterAbility to the PlayerState's ASC and revokes it when this body ends. */
