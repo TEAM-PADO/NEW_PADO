@@ -36,6 +36,13 @@ struct PADO_API FPDSessionPlayerProfile
 	FGuid ActiveRaidId;
 	UPROPERTY()
 	FGuid ResolvedRaidId;
+	/** 이번 레이드의 획득·손실 표시를 시작 상태와 비교하기 위한 서버 전용 사본입니다. 영구 저장하지 않습니다. */
+	UPROPERTY()
+	FGuid RaidStartSnapshotId;
+	UPROPERTY()
+	FPDPersonalItemSnapshot RaidStartItems;
+	UPROPERTY()
+	bool bHasRaidStartSnapshot = false;
 	/** 출격 기록의 저장 도중 서버 인벤토리가 바뀌면 최신 상태를 다시 기록하기 위한 버전입니다. */
 	UPROPERTY()
 	int32 CheckpointInventoryRevision = INDEX_NONE;
