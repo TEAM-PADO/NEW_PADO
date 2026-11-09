@@ -51,6 +51,8 @@ public:
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	/** 엔진이 Pawn·PlayerState를 파괴하기 전에 레이드 연결 종료 결과를 서버에 전달합니다. */
 	virtual void Destroyed() override;
+	/** 최종 시점이 몸 안쪽에 가까우면 이 화면에서만 몸과 부착 외형을 숨깁니다. */
+	virtual void UpdateHiddenComponents(const FVector& ViewLocation, TSet<FPrimitiveComponentId>& HiddenComponents) override;
 
 	/** 코어 GameMode가 참가 및 맵 도착 후 서버 프로필 초기화를 요청합니다. */
 	void InitializeSessionProfile();
@@ -164,7 +166,24 @@ protected:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|Input", meta = (ClampMin = "0"))
 	float GamepadLookRate = 120.0f;
 
+	/**
+	 * 몸의 캡슐 바깥에서도 메시를 숨길 여유 거리(cm). 0 이상이며 클수록 일찍 숨깁니다.
+	 * 컨트롤러 블루프린트 클래스 기본값에서 조절하고 컴파일 후 새 플레이에 반영합니다.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|Camera", meta = (ClampMin = "0.0", Units = "cm", DisplayName = "몸 숨김 여유 거리 (CameraBodyHidePadding)"))
+	float CameraBodyHidePadding = 15.0f;
+
+	/**
+	 * 숨긴 뒤 다시 표시하기까지의 추가 거리(cm). 0 이상이며 클수록 경계의 깜빡임을 줄입니다.
+	 * 컨트롤러 블루프린트 클래스 기본값에서 조절하고 컴파일 후 새 플레이에 반영합니다.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|Camera", meta = (ClampMin = "0.0", Units = "cm", DisplayName = "몸 표시 복귀 여유 거리 (CameraBodyShowHysteresis)"))
+	float CameraBodyShowHysteresis = 10.0f;
+
 private:
+	/** 화면별 판정 상태만 보관합니다. 대상 전환·파괴 시 이전 몸의 숨김은 이어지지 않습니다. */
+	TWeakObjectPtr<ATPSCharacterBase> CameraHiddenCharacter;
+
 	/** 다른 출격·월드의 응답을 현재 준비 완료로 취급하지 않도록 로컬 요청을 분리합니다. */
 	FGuid ServerRegionPreparationId;
 	FGuid LocalRegionAssetRequestId;

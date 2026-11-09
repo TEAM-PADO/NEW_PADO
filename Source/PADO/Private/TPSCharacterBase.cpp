@@ -259,10 +259,25 @@ void ATPSCharacterBase::AddCrouchCameraOffset(float HeightAdjustment)
 
 void ATPSCharacterBase::UpdateCrouchCamera(float DeltaSeconds)
 {
-    if (!CameraBoom || FMath::IsNearlyZero(CrouchCameraOffset)) return;
+    if (!CameraBoom) return;
     const float NewOffset = DecayCrouchCameraOffset(CrouchCameraOffset, DeltaSeconds, CrouchCameraInterpSpeed);
-    CameraBoom->TargetOffset.Z += NewOffset - CrouchCameraOffset;
+    float TargetMoveHeight = 0.f;
+    const UCharacterMovementComponent* Movement = GetCharacterMovement();
+    if (bIsCrouched && Movement->IsMovingOnGround())
+    {
+        const float MaxSpeed = Movement->GetMaxSpeed();
+        const float GroundSpeed = Movement->Velocity.Size2D();
+        if (MaxSpeed > SMALL_NUMBER)
+        {
+            TargetMoveHeight = CrouchMoveCameraHeight * FMath::Clamp(GroundSpeed / MaxSpeed, 0.f, 1.f);
+        }
+    }
+    const float NewMoveOffset = TargetMoveHeight + DecayCrouchCameraOffset(
+        CrouchMoveCameraOffset - TargetMoveHeight, DeltaSeconds, CrouchCameraInterpSpeed);
+    // TargetOffset is world-space, so the height stays vertical at every camera pitch.
+    CameraBoom->TargetOffset.Z += (NewOffset - CrouchCameraOffset) + (NewMoveOffset - CrouchMoveCameraOffset);
     CrouchCameraOffset = NewOffset;
+    CrouchMoveCameraOffset = NewMoveOffset;
 }
 
 void ATPSCharacterBase::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
