@@ -10,6 +10,7 @@
 #include "Item/Component/PDWeaponMagazineComponent.h"
 #include "Item/PDWorldItemActor.h"
 #include "Engine/World.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/GameStateBase.h"
 #include "Kismet/GameplayStatics.h"
 #include "Net/UnrealNetwork.h"
@@ -68,6 +69,11 @@ void UPDHunterCombatComponent::ReleaseTrigger()
 	if (auto* Control = GetOwner()->FindComponentByClass<UPDAIWeaponControlComponent>()) Control->ReleaseTrigger();
 	bTriggerHeld = false;
 }
+bool UPDHunterCombatComponent::IsInRecoveryDelay() const
+{
+	return Phase == EPDHunterAttackPhase::Recovery && ServerTime() < PhaseEndServerTime;
+}
+
 bool UPDHunterCombatComponent::GetShotView(FVector& Location, FRotator& Rotation) const
 {
 	if (Phase == EPDHunterAttackPhase::Idle) return false;
@@ -147,7 +153,7 @@ void UPDHunterCombatComponent::UpdateAttack(AActor* Target, bool bVisible, float
 		auto* Magazine = Control->GetHeldMagazine();
 		if (Magazine && Magazine->GetCurrentMagazineAmmo() == 0 && !Magazine->IsReloading() && ServerTime() >= NextReloadAttempt)
 		{ Control->TryReload(); NextReloadAttempt = ServerTime() + .5f; }
-		if (ServerTime() < PhaseEndServerTime || (Magazine && Magazine->IsReloading())) return;
+		if (IsInRecoveryDelay() || (Magazine && Magazine->IsReloading())) return;
 		SetPhase(EPDHunterAttackPhase::Idle);
 	}
 	if (AttackTarget.IsValid() && AttackTarget.Get() != Target) StopAttack();
@@ -203,6 +209,7 @@ void UPDHunterCombatComponent::UpdateAttack(AActor* Target, bool bVisible, float
 		FVector Location; GetShotView(Location, FixedRotation);
 		SetPhase(EPDHunterAttackPhase::Locked, SniperLockSeconds);
 		if (auto* AI = Cast<AAIController>(Hunter->GetController())) { AI->StopMovement(); AI->SetFocalPoint(AimPoint); }
+		Hunter->GetCharacterMovement()->StopMovementImmediately();
 		MulticastLockSound(ServerTime());
 	}
 }

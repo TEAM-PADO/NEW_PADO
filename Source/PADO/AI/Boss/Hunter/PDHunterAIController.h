@@ -122,11 +122,12 @@ private:
 	bool Engage(AActor* Target);
 	void LockTarget(AActor* Target);
 	void ApproachTarget(AActor& Target);
+	void UpdateRecoveryReposition();
 	void BeginSearch();
 	void BeginReturn();
 	void FinishReturn();
 	/** GoalActor가 있으면 그 액터를, 없으면 Goal 위치를 향해 이동을 요청한다. */
-	void MoveToGoal(const FVector& Goal, float AcceptanceRadius, AActor* GoalActor = nullptr);
+	void MoveToGoal(const FVector& Goal, float AcceptanceRadius, AActor* GoalActor = nullptr, bool bAllowPartialPath = true);
 	void ClearTarget();
 
 	void HandleDamaged(const FPDDamageEvent& Event);
@@ -152,6 +153,8 @@ private:
 	/** 목적지에 도착했다. 완료 시점의 UPathFollowingComponent::DidMoveReachGoal(부분 경로 끝 제외)을 따른다. */
 	bool bMoveReachedGoal = false;
 	FAIRequestID ActiveMoveRequestID;
+	FAIRequestID RecoveryMoveRequestID = FAIRequestID::InvalidRequest;
+	bool bRecoveryRepositionAttempted = false;
 	TWeakObjectPtr<AActor> MoveGoalActor;
 	/** 플레이어별 연속 목격 시간. 보이지 않거나 조작할 수 없게 되면 지운다. */
 	TMap<TWeakObjectPtr<AActor>, float> SightSeconds;

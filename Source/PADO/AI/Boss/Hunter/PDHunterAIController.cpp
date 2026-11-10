@@ -10,6 +10,7 @@
 #include "PADO/Character/PDHealthComponent.h"
 #include "GameFramework/PlayerState.h"
 #include "Navigation/PathFollowingComponent.h"
+#include "NavigationSystem.h"
 #include "Components/StateTreeAIComponent.h"
 #include "StateTree.h"
 #include "UObject/UObjectGlobals.h"
@@ -133,6 +134,7 @@ void APDHunterAIController::UpdateBehavior(const TArray<AActor*>& VisibleActors,
 	}
 	Hunter->GetCombatComponent()->UpdateAttack(Behavior == EPDHunterBehavior::Chase ? CurrentTarget.Get() : nullptr,
 		bTargetVisible, DeltaSeconds, AttackRange);
+	UpdateRecoveryReposition();
 }
 
 void APDHunterAIController::UpdateCombat(const TArray<AActor*>& EligibleVisible, const float DeltaSeconds)
@@ -295,6 +297,9 @@ void APDHunterAIController::ApproachTarget(AActor& Target)
 		? PDAIAim::GetPoint(Target, NAME_None) : Combat->GetAimPoint());
 	if (FVector::Dist(Hunter->GetActorLocation(), Target.GetActorLocation()) <= AttackRange)
 	{
+		if (RecoveryMoveRequestID.IsValid() && RecoveryMoveRequestID == ActiveMoveRequestID
+			&& Combat->IsInRecoveryDelay()) return;
+
 		// 사격 거리 안에서는 멈추고 표적을 주시한다. 수색 이동 중에 다시 발견한 경우도 멈춘다.
 		if (GetMoveStatus() != EPathFollowingStatus::Idle) StopMovement();
 		MoveGoalActor.Reset();
@@ -315,6 +320,52 @@ void APDHunterAIController::ApproachTarget(AActor& Target)
 	}
 	NextChaseMoveTime = 0.0f;
 	MoveToGoal(Target.GetActorLocation(), AttackRange * 0.8f, &Target);
+}
+
+void APDHunterAIController::UpdateRecoveryReposition()
+{
+	if (!Hunter->GetCombatComponent()->IsInRecoveryDelay())
+	{
+		if (RecoveryMoveRequestID.IsValid() && RecoveryMoveRequestID == ActiveMoveRequestID) StopMovement();
+		RecoveryMoveRequestID = FAIRequestID::InvalidRequest;
+		bRecoveryRepositionAttempted = false;
+		return;
+	}
+
+	AActor* Target = CurrentTarget.Get();
+	if (bRecoveryRepositionAttempted || Behavior != EPDHunterBehavior::Chase || !bTargetVisible || !Target
+		|| FVector::DistSquared(Hunter->GetActorLocation(), Target->GetActorLocation()) > FMath::Square(AttackRange))
+	{
+		return;
+	}
+	bRecoveryRepositionAttempted = true;
+
+	const UNavigationSystemV1* Nav = UNavigationSystemV1::GetCurrent(GetWorld());
+	if (!Nav) return;
+
+	const FVector Feet = Hunter->GetNavAgentLocation();
+	const FVector Toward = (Target->GetActorLocation() - Feet).GetSafeNormal2D();
+	const FVector Side = FVector::CrossProduct(FVector::UpVector, Toward) * (FMath::RandBool() ? 1.0f : -1.0f);
+	for (const float Direction : {1.0f, -1.0f})
+	{
+		// 표적 방향으로 조금 기울여 사거리 끝에서도 옆으로 이동할 수 있게 한다.
+		const FVector Candidate = Feet + Side * (Direction * 180.0f) + Toward * 30.0f;
+		FNavLocation Goal;
+		if (!Nav->ProjectPointToNavigation(Candidate, Goal, FVector(30, 30, 50))) continue;
+		const FVector GoalCenter = Hunter->GetActorLocation() + Goal.Location - Feet;
+		if (FVector::DistSquared(GoalCenter, Target->GetActorLocation()) > FMath::Square(AttackRange)) continue;
+
+		FVector HitLocation;
+		if (UNavigationSystemV1::NavigationRaycast(this, Feet, Goal.Location, HitLocation,
+			GetDefaultNavigationFilterClass(), this)) continue;
+
+		MoveToGoal(Goal.Location, 25.0f, nullptr, false);
+		if (ActiveMoveRequestID.IsValid())
+		{
+			RecoveryMoveRequestID = ActiveMoveRequestID;
+			return;
+		}
+	}
 }
 
 void APDHunterAIController::BeginSearch()
@@ -349,7 +400,8 @@ void APDHunterAIController::FinishReturn()
 	Behavior = EPDHunterBehavior::Idle;
 }
 
-void APDHunterAIController::MoveToGoal(const FVector& Goal, const float AcceptanceRadius, AActor* GoalActor)
+void APDHunterAIController::MoveToGoal(const FVector& Goal, const float AcceptanceRadius, AActor* GoalActor,
+	const bool bAllowPartialPath)
 {
 	MoveGoalActor = GoalActor;
 	// 새 요청이 이전 요청을 중단시키며 보내는 완료 알림이 새 요청의 상태를 덮지 않게 먼저 비운다.
@@ -358,7 +410,8 @@ void APDHunterAIController::MoveToGoal(const FVector& Goal, const float Acceptan
 	bMoveReachedGoal = false;
 	const EPathFollowingRequestResult::Type Result = GoalActor
 		? MoveToActor(GoalActor, AcceptanceRadius)
-		: MoveToLocation(Goal, AcceptanceRadius, false);
+		: MoveToLocation(Goal, AcceptanceRadius, false, true, false, true,
+			TSubclassOf<UNavigationQueryFilter>(), bAllowPartialPath);
 	if (Result == EPathFollowingRequestResult::RequestSuccessful)
 	{
 		ActiveMoveRequestID = GetCurrentMoveRequestID();

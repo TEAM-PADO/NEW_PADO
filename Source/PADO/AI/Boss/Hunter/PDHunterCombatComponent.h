@@ -21,6 +21,7 @@ public:
 	void StopAttack();
 	bool IsFixedShot() const { return Phase == EPDHunterAttackPhase::Locked || Phase == EPDHunterAttackPhase::Firing; }
 	bool IsTracking() const { return Phase == EPDHunterAttackPhase::Tracking; }
+	bool IsInRecoveryDelay() const;
 	bool GetShotView(FVector& Location, FRotator& Rotation) const;
 	UFUNCTION(BlueprintPure, Category="Hunter|Attack") EPDHunterAttackPhase GetPhase() const { return Phase; }
 	UFUNCTION(BlueprintPure, Category="Hunter|Attack") FVector GetAimPoint() const { return AimPoint; }
