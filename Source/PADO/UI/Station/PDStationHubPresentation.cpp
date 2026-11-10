@@ -50,6 +50,8 @@ void UPDStationHUDWidget::InitializeMenuHub()
 		Controller->bAutoManageActiveCameraTarget = false;
 	}
 	SetIsFocusable(true);
+	// The authored background must receive clicks even outside the buttons.
+	if (UWidget* Root = GetRootWidget()) Root->SetVisibility(ESlateVisibility::Visible);
 	const auto Bind = [this](const TCHAR* Name, TFunction<void()> Action)
 	{
 		if (auto* Button = PDUIAuthored::Find<UPDButtonBase>(*this, Name))
@@ -221,11 +223,34 @@ void UPDStationHUDWidget::RefreshMenuHub()
 	if (ReadyHintText) ReadyHintText->SetVisibility(ESlateVisibility::Collapsed);
 }
 
+void UPDStationHUDWidget::NativeOnActivated()
+{
+	Super::NativeOnActivated();
+	if (MenuCamera.IsValid()) SetVisibility(ESlateVisibility::Visible);
+}
+
+UWidget* UPDStationHUDWidget::NativeGetDesiredFocusTarget() const
+{
+	return MenuCamera.IsValid() ? const_cast<UPDStationHUDWidget*>(this) : Super::NativeGetDesiredFocusTarget();
+}
+
+FReply UPDStationHUDWidget::NativeOnMouseButtonDown(const FGeometry& Geometry, const FPointerEvent& Event)
+{
+	const FKey Button = Event.GetEffectingButton();
+	if (IsActivated() && MenuCamera.IsValid() && (Button == EKeys::LeftMouseButton || Button == EKeys::RightMouseButton))
+	{
+		// Child buttons handle their own clicks first. Empty space keeps focus in the hub.
+		return FReply::Handled().SetUserFocus(TakeWidget(), EFocusCause::Mouse);
+	}
+	return Super::NativeOnMouseButtonDown(Geometry, Event);
+}
+
 FReply UPDStationHUDWidget::NativeOnPreviewKeyDown(const FGeometry& Geometry, const FKeyEvent& Event)
 {
-	if (MenuCamera.IsValid() && Event.GetKey() == EKeys::Tab)
+	if (IsActivated() && MenuCamera.IsValid() && Event.GetKey() == EKeys::Tab)
 	{
-		if (auto* Controller = Cast<APDPlayerController>(GetOwningPlayer())) Controller->RequestToggleInventory();
+		if (!Event.IsRepeat())
+			if (auto* Controller = Cast<APDPlayerController>(GetOwningPlayer())) Controller->RequestToggleInventory();
 		return FReply::Handled();
 	}
 	return Super::NativeOnPreviewKeyDown(Geometry, Event);

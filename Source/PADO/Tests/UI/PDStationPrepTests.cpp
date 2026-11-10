@@ -2,6 +2,7 @@
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
 #include "UI/Station/PDStationPrepWidget.h"
+#include "UI/Station/PDStationHUDWidget.h"
 #include "UI/Station/PDStationPreparationView.h"
 #include "UI/Station/PDStationPreparationDoor.h"
 #include "UI/Station/PDStationChoiceButton.h"
@@ -39,6 +40,7 @@
 #include "Widgets/SViewport.h"
 #include "UI/PDUISubsystem.h"
 #include "UI/PDPrimaryLayoutWidget.h"
+#include "UI/Inventory/PDInventoryScreenWidget.h"
 #include "Widgets/CommonActivatableWidgetContainer.h"
 #include "EnhancedPlayerInput.h"
 #include "EnhancedInputComponent.h"
@@ -209,6 +211,48 @@ bool FPDStationDoorUITest::RunTest(const FString&)
 	UI->HandleStationPrepAction();
 	TestNull(TEXT("Guest P never opens a ready window"),Stack->GetActiveWidget());
 	TestFalse(TEXT("Rejected P request reports a HUD notice"),UI->FindOrCreateViewModel<UPDStationViewModel>()->GetNoticeText().IsEmpty());
+
+	// Use the authored menu hub and its real inventory stack in the same local station.
+	auto* Camera = World->SpawnActor<ACameraActor>();
+	Camera->Tags.Add(TEXT("PD.Station.HubCamera"));
+	Controller->SpawnPlayerCameraManager();
+	UI->GetPrimaryLayout()->GetLayerStack(EPDUILayer::HUD)->SetTransitionDuration(0.f);
+	UClass* HubClass = LoadClass<UPDStationHUDWidget>(nullptr, TEXT("/Game/PADO/UI/Station/WBP_StationHub.WBP_StationHub_C"));
+	auto* Hub = Cast<UPDStationHUDWidget>(UI->PushWidgetToLayer(EPDUILayer::HUD, HubClass));
+	if (!TestNotNull(TEXT("Authored station hub"), Hub)) return false;
+	const TSharedRef<SWidget> HubSlate = Hub->TakeWidget();
+	TestTrue(TEXT("The hub is active on the HUD stack"), Hub->IsActivated());
+	TestTrue(TEXT("First activation explicitly targets the focusable hub"), Hub->GetDesiredFocusTarget() == Hub && HubSlate->SupportsKeyboardFocus());
+	TestTrue(TEXT("The hub background can receive blank clicks"), Hub->GetVisibility() == ESlateVisibility::Visible &&
+		Hub->GetRootWidget() && Hub->GetRootWidget()->GetVisibility() == ESlateVisibility::Visible);
+
+	auto* InventoryStack = UI->GetPrimaryLayout()->GetLayerStack(EPDUILayer::GameMenu);
+	InventoryStack->SetTransitionDuration(0.f);
+	const auto PressTab = [&](bool bRepeat)
+	{
+		return HubSlate->OnPreviewKeyDown(Hub->GetCachedGeometry(),
+			FKeyEvent(EKeys::Tab, FModifierKeysState(), 0, bRepeat, 0, 0)).IsEventHandled();
+	};
+	const auto OpenAndCloseInventory = [&]
+	{
+		TestTrue(TEXT("Hub handles Tab"), PressTab(false));
+		auto* Inventory = Cast<UPDInventoryScreenWidget>(InventoryStack->GetActiveWidget());
+		if (!TestNotNull(TEXT("Tab opens the actual inventory on the menu stack"), Inventory)) return;
+		TestTrue(TEXT("Held Tab is consumed without toggling again"), PressTab(true) && Inventory->IsActivated());
+		const FKeyEvent Escape(EKeys::Escape, FModifierKeysState(), 0, false, 0, 0);
+		Inventory->TakeWidget()->OnKeyDown(Inventory->GetCachedGeometry(), Escape);
+		TestTrue(TEXT("Esc closes inventory and keeps the hub active"), !Inventory->IsActivated() && Hub->IsActivated());
+	};
+	OpenAndCloseInventory();
+	for (const FKey& Button : {EKeys::LeftMouseButton, EKeys::RightMouseButton})
+	{
+		const FPointerEvent Click(0, FVector2D::ZeroVector, FVector2D::ZeroVector, TSet<FKey>{Button}, Button, 0.f, FModifierKeysState());
+		const FReply Reply = HubSlate->OnMouseButtonDown(Hub->GetCachedGeometry(), Click);
+		TestTrue(FString::Printf(TEXT("Blank %s click targets hub focus"), *Button.GetFName().ToString()),
+			Reply.IsEventHandled() && Reply.GetUserFocusRecepient() == HubSlate);
+		OpenAndCloseInventory();
+	}
+	UI->RemoveWidget(Hub);
 	Snapshot->Phase=EPDStationPhase::TravellingToRaid;
 	State->OnStationStateChanged.Broadcast();
 	TestFalse(TEXT("Opening rejected after camp starts traveling"),UI->OpenStationPreparation());
