@@ -2,10 +2,12 @@
 
 #include "PDHunterAIController.h"
 #include "PADO/AI/Boss/PDBossArena.h"
+#include "PADO/AI/RangedEnemy/Equipment/PDAIEquipmentComponent.h"
 
 APDHunter::APDHunter(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
 {
+	AIEquipment = CreateDefaultSubobject<UPDAIEquipmentComponent>(TEXT("AIEquipment"));
 	AIControllerClass = APDHunterAIController::StaticClass();
 	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
 	MaxHealthByStartingPlayerCount = {1600.0f, 2720.0f, 3840.0f, 4960.0f};
@@ -16,6 +18,7 @@ APDHunter::APDHunter(const FObjectInitializer& ObjectInitializer)
 void APDHunter::BeginPlay()
 {
 	Super::BeginPlay();
+	if (HasAuthority()) AIEquipment->RefreshEquipment();
 	// 캡슐 중심이 아닌 발 위치를 저장한다. 귀환 이동과 도착 판정이 NavMesh 높이를 기준으로 한다.
 	HomeLocation = GetNavAgentLocation();
 	HomeRotation = FRotator(0.0f, GetActorRotation().Yaw, 0.0f);
@@ -23,6 +26,12 @@ void APDHunter::BeginPlay()
 	{
 		UE_LOG(LogTemp, Warning, TEXT("%s: Hunter Park is not assigned. Sight engagement is disabled until Park is set; only player damage starts combat."), *GetName());
 	}
+}
+
+void APDHunter::PossessedBy(AController* NewController)
+{
+	Super::PossessedBy(NewController);
+	if (HasAuthority()) AIEquipment->RefreshEquipment();
 }
 
 bool APDHunter::IsInsidePark(const FVector& Location) const
