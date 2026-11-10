@@ -1,4 +1,5 @@
 #include "PDRangedEnemyController.h"
+#include "AI/PDAIAim.h"
 #include "PDRangedEnemy.h"
 #include "PADO/AI/Components/PDAITargetSensingComponent.h"
 #include "PDAICoverPoint.h"
@@ -66,11 +67,14 @@ APDRangedEnemyController::APDRangedEnemyController()
 void APDRangedEnemyController::SetShotSpread(const float HalfAngleDegrees)
 {
 	WarningShotTarget.Reset();
+	ShotAimTarget = CurrentTarget;
+	ShotAimBone = GetPawn() && CurrentTarget ? PDAIAim::SelectBone(*GetPawn(), *CurrentTarget) : NAME_None;
 	ShotSpreadHalfAngle = FMath::Clamp(HalfAngleDegrees, 0.0f, 45.0f);
 }
 
 void APDRangedEnemyController::SetWarningShotAim(AActor* Target, const float MissAngleDegrees, const float ClearanceCm)
 {
+	ShotAimTarget.Reset();
 	ShotSpreadHalfAngle = 0.0f;
 	WarningShotTarget = Target;
 	WarningShotMissAngle = FMath::Clamp(MissAngleDegrees, 0.0f, 89.0f);
@@ -79,6 +83,7 @@ void APDRangedEnemyController::SetWarningShotAim(AActor* Target, const float Mis
 
 void APDRangedEnemyController::ClearShotAim()
 {
+	ShotAimTarget.Reset();
 	ShotSpreadHalfAngle = 0.0f;
 	WarningShotTarget.Reset();
 }
@@ -99,6 +104,8 @@ void APDRangedEnemyController::GetPlayerViewPoint(FVector& OutLocation, FRotator
 		OutRotation = (Center + FVector::UpVector * Lift - OutLocation).Rotation();
 		return;
 	}
+	if (const AActor* Target = ShotAimTarget.Get())
+		OutRotation = (PDAIAim::GetPoint(*Target, ShotAimBone) - OutLocation).Rotation();
 	const APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn());
 	const float Spread = FMath::Clamp(ShotSpreadHalfAngle + (Enemy ? Enemy->GetHitAimPunchSpreadDegrees() : 0.0f), 0.0f, 45.0f);
 	if (Spread > 0.0f)
@@ -106,6 +113,13 @@ void APDRangedEnemyController::GetPlayerViewPoint(FVector& OutLocation, FRotator
 		// 매 발 현재 추가 퍼짐을 읽어 연발 도중의 피격도 반영한다. 지각/몸 회전은 바꾸지 않는다.
 		OutRotation = FMath::VRandCone(OutRotation.Vector(), FMath::DegreesToRadians(Spread)).Rotation();
 	}
+}
+
+FVector APDRangedEnemyController::GetFocalPointOnActor(const AActor* Actor) const
+{
+	if (Actor && Actor == CurrentTarget)
+		return PDAIAim::GetPoint(*Actor, Actor == ShotAimTarget.Get() ? ShotAimBone : NAME_None);
+	return Super::GetFocalPointOnActor(Actor);
 }
 
 void APDRangedEnemyController::OnPossess(APawn* InPawn)

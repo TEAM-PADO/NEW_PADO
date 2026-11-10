@@ -82,6 +82,7 @@ public:
 	void SetWarningShotAim(AActor* Target, float MissAngleDegrees, float ClearanceCm);
 	void ClearShotAim();
 	virtual void GetPlayerViewPoint(FVector& OutLocation, FRotator& OutRotation) const override;
+	virtual FVector GetFocalPointOnActor(const AActor* Actor) const override;
 
 	UFUNCTION(BlueprintNativeEvent, Category="AI Test")
 	bool IsHostile(AActor* Candidate) const;
@@ -138,6 +139,8 @@ protected:
 
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="AI Test|Target")
 	TObjectPtr<AActor> CurrentTarget;
+	TWeakObjectPtr<AActor> ShotAimTarget;
+	FName ShotAimBone;
 	/** EQS는 위치 후보만 반환한다. 최종 가림·사선·경로는 C++에서 검사한다. */
 	UPROPERTY(EditDefaultsOnly, Category="AI Test|Cover") TObjectPtr<UEnvQuery> CoverQuery;
 	/** 직선거리순으로 검사하되 경로 점수가 가장 낮은 후보를 선택한다. 0이면 개수 제한이 없다. */
