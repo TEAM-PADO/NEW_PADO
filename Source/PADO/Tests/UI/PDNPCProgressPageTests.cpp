@@ -828,6 +828,61 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 			const FString File = FPaths::ProjectSavedDir() / TEXT("Automation/NPCProgress") / FString::Printf(TEXT("StationQuest-%dx%d.png"), Size.X, Size.Y);
 			TestTrue(TEXT("Production quest capture saves"), Target && FImageUtils::ExportRenderTarget2DAsPNG(Target, Bytes) && FFileHelper::SaveArrayToFile(Bytes, *File));
 		}
+		const FName FirstAmmoId(TEXT("Quest_FirstAmmo")), ShotgunId(TEXT("Quest_Shotgun")), RifleId(TEXT("Quest_Rifle"));
+		Runtime->CompletedQuests = {FirstAmmoId};
+		Runtime->AcceptedQuests = {ShotgunId};
+		const auto SupplyQuestMaterials = [&](const FPDServiceQuestData& Quest)
+		{
+			for (const auto& Material : Quest.Materials)
+			{
+				const auto Tag = FGameplayTag::RequestGameplayTag(Material.ItemId);
+				TestTrue(TEXT("Fixture receives actual quest materials"), Inventory->ServerCreateInStash(Tag, Material.Count) == EPDItemContainerResult::Success);
+			}
+		};
+		SupplyQuestMaterials(*Shotgun);
+		Authored->ShowDialog();
+		Authored->ShowQuestTab();
+		auto* QuestAction = Cast<UPDButtonBase>(FindNPCWidget(Authored, TEXT("QuestAction")));
+		const auto* Title = Cast<UCommonTextBlock>(FindNPCWidget(Authored, TEXT("QuestTitle")));
+		const auto* Notice = Cast<UCommonTextBlock>(FindNPCWidget(Authored, TEXT("QuestNotice")));
+		if (!TestNotNull(TEXT("Authored quest action"), QuestAction) || !TestNotNull(TEXT("Authored quest title"), Title) ||
+			!TestNotNull(TEXT("Authored quest notice"), Notice)) return false;
+		TestTrue(TEXT("Shotgun quest is ready to submit"), Title->GetText().EqualTo(QuestTitle(TEXT("Quest_Shotgun"))) && QuestAction->GetIsEnabled());
+		QuestAction->OnClicked().Broadcast();
+		TestTrue(TEXT("Shotgun submission completes through the real service"), Runtime->CompletedQuests.Contains(ShotgunId));
+		TestTrue(TEXT("After completion a sole available successor gets a visible button"),
+			QuestAction->IsVisible() && QuestAction->GetIsEnabled() &&
+			ButtonText->GetPropertyValue_InContainer(QuestAction).EqualTo(NSLOCTEXT("PADO.NPC", "ViewNextQuest", "다음 의뢰 보기")));
+		CaptureAuthored(TEXT("StationFeedback-Quest-Next.png"));
+		QuestAction->OnClicked().Broadcast();
+		TestTrue(TEXT("Next quest opens without implicitly accepting"),
+			Title->GetText().EqualTo(QuestTitle(TEXT("Quest_Rifle"))) && !Runtime->AcceptedQuests.Contains(RifleId) &&
+			ButtonText->GetPropertyValue_InContainer(QuestAction).EqualTo(UPDServiceViewModel::Text(TEXT("Quest.Accept"))));
+		CaptureAuthored(TEXT("StationFeedback-Quest-Rifle.png"));
+		QuestAction->OnClicked().Broadcast();
+		TestTrue(TEXT("Rifle acceptance uses the normal service"), Runtime->AcceptedQuests.Contains(RifleId));
+		const auto* Rifle = Quests->FindRow<FPDServiceQuestData>(RifleId, TEXT("Station feedback"));
+		if (!TestNotNull(TEXT("Rifle quest definition"), Rifle)) return false;
+		SupplyQuestMaterials(*Rifle);
+		Authored->RefreshServiceTrade();
+		QuestAction->OnClicked().Broadcast();
+		TestTrue(TEXT("Rifle submission completes through the real service"), Runtime->CompletedQuests.Contains(RifleId));
+		const auto ShowsSniperRequirement = [&]
+		{
+			const FString Text = Notice->GetText().ToString();
+			return Notice->IsVisible() && Text.Contains(QuestTitle(TEXT("Quest_Sniper")).ToString()) &&
+				Text.Contains(QuestTitle(TEXT("Quest_BackpackT2")).ToString());
+		};
+		TestTrue(TEXT("Rifle completion explains the locked sniper quest"), ShowsSniperRequirement() && !QuestAction->IsVisible());
+		CaptureAuthored(TEXT("StationFeedback-Quest-Locked.png"));
+		Authored->ShowDialog();
+		Authored->ShowQuestTab();
+		TestTrue(TEXT("Reopening the tab retains the locked quest explanation"), ShowsSniperRequirement() && !QuestAction->IsVisible());
+		CaptureAuthored(TEXT("StationFeedback-Quest-Reopened.png"));
+		Runtime->CompletedQuests.AddUnique(TEXT("Quest_BackpackT2"));
+		Authored->ShowQuestTab();
+		TestTrue(TEXT("Completing the original prerequisite makes the sniper quest actionable"),
+			Title->GetText().EqualTo(QuestTitle(TEXT("Quest_Sniper"))) && QuestAction->IsVisible() && QuestAction->GetIsEnabled());
 	}
 	return true;
 }

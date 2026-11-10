@@ -59,10 +59,10 @@ public:
 	void Refresh();
 
 private:
+	void SelectQuest(FName Id);
 	FName SelectedServiceQuest;
 	FName CompletedPresentation;
 	bool bSelectedQuestWasAccepted = false;
-	TWeakObjectPtr<UPDButtonBase> BoundQuestAction;
 	TWeakObjectPtr<UPDButtonBase> BoundQuestBack;
 };
 
