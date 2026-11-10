@@ -46,7 +46,13 @@ bool APDHunter::IsInsidePark(const FVector& Location) const
 
 EPDAimState APDHunter::GetAimState() const
 {
-	return Combat->GetPhase() == EPDHunterAttackPhase::Idle ? EPDAimState::Idle : EPDAimState::Aiming;
+	// 샷건은 견착 상태로 쏜다. 공용 조준 추적이 견착 산탄 반각(5도)을 쓴다.
+	switch (Combat->GetPhase())
+	{
+	case EPDHunterAttackPhase::Idle: return EPDAimState::Idle;
+	case EPDHunterAttackPhase::Shotgun: return EPDAimState::Shouldered;
+	default: return EPDAimState::Aiming;
+	}
 }
 void APDHunter::StopBossActions_Implementation()
 {
