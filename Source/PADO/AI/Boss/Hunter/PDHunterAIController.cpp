@@ -1,6 +1,8 @@
 #include "PDHunterAIController.h"
 
 #include "PDHunter.h"
+#include "PDHunterCombatComponent.h"
+#include "AI/PDAIAim.h"
 #include "PADO/AI/Components/PDAITargetSensingComponent.h"
 #include "PADO/AbilitySystem/Attribute/PDHealthAttributeSet.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
@@ -89,6 +91,12 @@ void APDHunterAIController::RefreshBehavior(const float DeltaSeconds)
 	UpdateBehavior(SeenActors, DeltaSeconds);
 }
 
+void APDHunterAIController::GetPlayerViewPoint(FVector& Location, FRotator& Rotation) const
+{
+	if (Hunter.IsValid() && Hunter->GetCombatComponent()->GetShotView(Location, Rotation)) return;
+	Super::GetPlayerViewPoint(Location, Rotation);
+}
+
 void APDHunterAIController::UpdateBehavior(const TArray<AActor*>& VisibleActors, const float DeltaSeconds)
 {
 	if (!HasAuthority() || !Hunter.IsValid() || Behavior == EPDHunterBehavior::Stopped) return;
@@ -123,6 +131,8 @@ void APDHunterAIController::UpdateBehavior(const TArray<AActor*>& VisibleActors,
 	default:
 		break;
 	}
+	Hunter->GetCombatComponent()->UpdateAttack(Behavior == EPDHunterBehavior::Chase ? CurrentTarget.Get() : nullptr,
+		bTargetVisible, DeltaSeconds, AttackRange);
 }
 
 void APDHunterAIController::UpdateCombat(const TArray<AActor*>& EligibleVisible, const float DeltaSeconds)
@@ -144,8 +154,14 @@ void APDHunterAIController::UpdateCombat(const TArray<AActor*>& EligibleVisible,
 			return;
 		}
 	}
-	// 유지시간이 끝나면 다음 판단에서 가장 가까운 유효 플레이어를 다시 고른다. 같은 사람이면 유지시간만 새로 센다.
-	// 이후 단계: 진행 중인 고정 사격이 있으면 끝난 뒤 다시 고른다.
+	// 고정 사격은 표적 유지시간이 끝나거나 엄폐해도 정해진 방향으로 마친다. 무효 표적은 위에서 먼저 제외한다.
+	bTargetVisible = CurrentTarget.IsValid() && EligibleVisible.Contains(CurrentTarget.Get());
+	if (CurrentTarget.IsValid() && Hunter->GetCombatComponent()->IsFixedShot())
+	{
+		if (bTargetVisible) TargetSensing->RememberVisibleTarget(*CurrentTarget);
+		SetFocalPoint(Hunter->GetCombatComponent()->GetAimPoint());
+		return;
+	}
 	if (!IsTargetLocked() && !EligibleVisible.IsEmpty())
 	{
 		LockTarget(TargetSensing->SelectNearestTarget(*Hunter, EligibleVisible, IsEligible, false));
@@ -163,6 +179,7 @@ void APDHunterAIController::UpdateCombat(const TArray<AActor*>& EligibleVisible,
 	}
 	if (Behavior == EPDHunterBehavior::Chase)
 	{
+		if (Hunter->GetCombatComponent()->IsTracking()) return;
 		BeginSearch();
 		return;
 	}
@@ -273,7 +290,9 @@ void APDHunterAIController::LockTarget(AActor* Target)
 
 void APDHunterAIController::ApproachTarget(AActor& Target)
 {
-	SetFocus(&Target);
+	const auto* Combat = Hunter->GetCombatComponent();
+	SetFocalPoint(Combat->GetPhase() == EPDHunterAttackPhase::Idle
+		? PDAIAim::GetPoint(Target, NAME_None) : Combat->GetAimPoint());
 	if (FVector::Dist(Hunter->GetActorLocation(), Target.GetActorLocation()) <= AttackRange)
 	{
 		// 사격 거리 안에서는 멈추고 표적을 주시한다. 수색 이동 중에 다시 발견한 경우도 멈춘다.
@@ -366,6 +385,7 @@ void APDHunterAIController::OnMoveCompleted(const FAIRequestID RequestID, const 
 
 void APDHunterAIController::ClearTarget()
 {
+	if (Hunter.IsValid()) Hunter->GetCombatComponent()->StopAttack();
 	CurrentTarget.Reset();
 	bTargetVisible = false;
 	TargetLockEndTime = 0.0f;

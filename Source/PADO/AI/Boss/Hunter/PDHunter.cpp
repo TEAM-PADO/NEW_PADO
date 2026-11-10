@@ -1,6 +1,8 @@
 #include "PDHunter.h"
 
 #include "PDHunterAIController.h"
+#include "PDHunterCombatComponent.h"
+#include "AI/Components/PDAIWeaponControlComponent.h"
 #include "PADO/AI/Boss/PDBossArena.h"
 #include "PADO/AI/RangedEnemy/Equipment/PDAIEquipmentComponent.h"
 
@@ -8,6 +10,8 @@ APDHunter::APDHunter(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
 {
 	AIEquipment = CreateDefaultSubobject<UPDAIEquipmentComponent>(TEXT("AIEquipment"));
+	Combat = CreateDefaultSubobject<UPDHunterCombatComponent>(TEXT("Combat"));
+	WeaponControl = CreateDefaultSubobject<UPDAIWeaponControlComponent>(TEXT("WeaponControl"));
 	AIControllerClass = APDHunterAIController::StaticClass();
 	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
 	MaxHealthByStartingPlayerCount = {1600.0f, 2720.0f, 3840.0f, 4960.0f};
@@ -38,4 +42,14 @@ bool APDHunter::IsInsidePark(const FVector& Location) const
 {
 	// 공원 참조를 빠뜨린 배치가 맵 어디서든 교전을 시작하지 않도록 공원 밖으로 본다.
 	return IsValid(Park) && Park->ContainsLocation2D(Location);
+}
+
+EPDAimState APDHunter::GetAimState() const
+{
+	return Combat->GetPhase() == EPDHunterAttackPhase::Idle ? EPDAimState::Idle : EPDAimState::Aiming;
+}
+void APDHunter::StopBossActions_Implementation()
+{
+	Combat->StopAttack();
+	Super::StopBossActions_Implementation();
 }

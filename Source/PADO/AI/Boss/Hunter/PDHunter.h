@@ -7,18 +7,24 @@
 
 #include "CoreMinimal.h"
 #include "PADO/AI/Boss/PDBossCharacterBase.h"
+#include "AbilitySystem/Interface/PDAimStateProvider.h"
 #include "PDHunter.generated.h"
 
 class APDBossArena;
 class UPDAIEquipmentComponent;
+class UPDHunterCombatComponent;
+class UPDAIWeaponControlComponent;
 
 UCLASS()
-class PADO_API APDHunter : public APDBossCharacterBase
+class PADO_API APDHunter : public APDBossCharacterBase, public IPDAimStateProvider
 {
 	GENERATED_BODY()
 
 public:
 	explicit APDHunter(const FObjectInitializer& ObjectInitializer);
+	UFUNCTION(BlueprintPure, Category="PADO|Boss|Hunter")
+	UPDHunterCombatComponent* GetCombatComponent() const { return Combat; }
+	virtual EPDAimState GetAimState() const override;
 
 	UFUNCTION(BlueprintPure, Category="PADO|Boss|Hunter|Equipment")
 	UPDAIEquipmentComponent* GetAIEquipmentComponent() const { return AIEquipment; }
@@ -40,6 +46,9 @@ protected:
 #endif
 	virtual void BeginPlay() override;
 	virtual void PossessedBy(AController* NewController) override;
+	virtual void StopBossActions_Implementation() override;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="PADO|Boss|Hunter") TObjectPtr<UPDHunterCombatComponent> Combat;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="PADO|Boss|Hunter") TObjectPtr<UPDAIWeaponControlComponent> WeaponControl;
 
 	/** 공용 인벤토리에 무기·방어구·시작 물품 프리셋을 적용한다. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="PADO|Boss|Hunter|Equipment")

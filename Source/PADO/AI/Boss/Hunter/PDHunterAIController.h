@@ -52,6 +52,7 @@ public:
 	bool SetPriorityTarget(AActor* NewTarget);
 
 	virtual void OnMoveCompleted(FAIRequestID RequestID, const FPathFollowingResult& Result) override;
+	virtual void GetPlayerViewPoint(FVector& Location, FRotator& Rotation) const override;
 
 protected:
 	friend struct FPDHunterBehaviorTask;
