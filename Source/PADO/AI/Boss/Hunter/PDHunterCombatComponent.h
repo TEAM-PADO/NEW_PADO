@@ -33,6 +33,10 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category="Hunter|Attack", meta=(ClampMin="0.0", Units="cm")) float ShotgunEquipRange = 800.f;
 	/** 샷건을 든 상태에서 이 거리를 초과하면 스나이퍼로 전환한다. 실제 샷건 사거리와 맞춘다. */
 	UPROPERTY(EditDefaultsOnly, Category="Hunter|Attack", meta=(ClampMin="0.0", Units="cm")) float ShotgunRange = 1000.f;
+	/** 스나이퍼 조준 방향을 고정한 뒤 발사를 시도하기까지의 시간이다. */
+	UPROPERTY(EditDefaultsOnly, Category="Hunter|Attack", meta=(ClampMin="0.0", Units="s")) float SniperLockSeconds = 1.f;
+	/** 스나이퍼 발사 후 다음 공격을 시작하기까지의 최소 대기 시간이다. */
+	UPROPERTY(EditDefaultsOnly, Category="Hunter|Attack", meta=(ClampMin="0.0", Units="s")) float SniperRecoverySeconds = 2.5f;
 	UPROPERTY(EditDefaultsOnly, Category="Hunter|Attack") TObjectPtr<USoundBase> LockSound;
 protected:
 	virtual void BeginPlay() override;

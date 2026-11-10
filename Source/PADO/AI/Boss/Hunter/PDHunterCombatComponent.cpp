@@ -80,7 +80,7 @@ void UPDHunterCombatComponent::HandleShot(APDWorldItemActor* Item)
 	if (!Item || AttackWeapon.Get() != Item) return;
 	if (Phase == EPDHunterAttackPhase::Firing)
 	{
-		SetPhase(EPDHunterAttackPhase::Recovery, 2.5f);
+		SetPhase(EPDHunterAttackPhase::Recovery, SniperRecoverySeconds);
 		RecoveryEndServerTime = PhaseEndServerTime;
 	}
 	else if (Phase == EPDHunterAttackPhase::Shotgun)
@@ -201,7 +201,7 @@ void UPDHunterCombatComponent::UpdateAttack(AActor* Target, bool bVisible, float
 		// 전환 동작은 추적 시간에 포함한다. 꺼내기가 추적보다 길면 준비될 때까지 고정을 미룬다.
 		if (!Hunter->GetHeldItemComponent()->IsReadyToUse(Control->GetHeldWeapon())) return;
 		FVector Location; GetShotView(Location, FixedRotation);
-		SetPhase(EPDHunterAttackPhase::Locked, 1.f);
+		SetPhase(EPDHunterAttackPhase::Locked, SniperLockSeconds);
 		if (auto* AI = Cast<AAIController>(Hunter->GetController())) { AI->StopMovement(); AI->SetFocalPoint(AimPoint); }
 		MulticastLockSound(ServerTime());
 	}
