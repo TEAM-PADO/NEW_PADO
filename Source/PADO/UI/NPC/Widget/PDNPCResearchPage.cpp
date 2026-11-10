@@ -187,7 +187,12 @@ void UPDNPCResearchPage::Refresh()
 	const UPDItemDefinition* CostItem = Catalog ? Catalog->FindDefinition(CostTag) : nullptr;
 	const int64 Owned = Inventory && CostTag.IsValid() ? static_cast<int64>(Inventory->CountByItemId(CostTag)) + Inventory->CountInStash(CostTag) : 0;
 	const int32 Cost = Selected->Costs[SelectedResearchStage-1];
-	Label(TEXT("ResearchBalance"), CostItem ? FText::Format(NSLOCTEXT("PADO.NPC", "ResearchCoreBalance", "{0}  {1}"), CostItem->DisplayName, FText::AsNumber(Owned)) : FText::GetEmpty());
+	if (Find(TEXT("ResearchBalanceCount")))
+	{
+		Label(TEXT("ResearchBalance"), CostItem ? CostItem->DisplayName : FText::GetEmpty());
+		Label(TEXT("ResearchBalanceCount"), CostItem ? FText::AsNumber(Owned) : FText::GetEmpty());
+	}
+	else Label(TEXT("ResearchBalance"), CostItem ? FText::Format(NSLOCTEXT("PADO.NPC", "ResearchCoreBalance", "{0}  {1}"), CostItem->DisplayName, FText::AsNumber(Owned)) : FText::GetEmpty());
 	if (auto* CoreIcon = Cast<UImage>(Find(TEXT("ResearchCoreIcon")))) CoreIcon->SetBrushFromTexture(CostItem ? CostItem->Icon : nullptr);
 	const bool bCompleted = SelectedResearchStage <= Level;
 	const bool bNext = SelectedResearchStage == Level + 1;

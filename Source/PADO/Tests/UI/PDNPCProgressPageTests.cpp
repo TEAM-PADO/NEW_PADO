@@ -615,6 +615,19 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		FindFProperty<FBoolProperty>(UCommonActivatableWidget::StaticClass(), TEXT("bIsBackHandler"))->SetPropertyValue_InContainer(Authored, false);
 		const TSharedRef<SWidget> AuthoredSlate = Authored->TakeWidget();
 		Authored->ActivateWidget();
+		FindFProperty<FSoftObjectProperty>(UPDServiceComponent::StaticClass(), TEXT("ServiceResearch"))
+			->SetPropertyValue_InContainer(Service, FSoftObjectPtr(Research));
+		const auto CaptureAuthored = [&](const TCHAR* File)
+		{
+			FWidgetRenderer Renderer(false);
+			const FVector2D Size(1920, 1080);
+			UTextureRenderTarget2D* Target = Renderer.DrawWidget(AuthoredSlate, Size);
+			if (Target)
+				for (int32 Frame = 0; Frame < 2; ++Frame) Renderer.DrawWidget(Target, AuthoredSlate, Size, 0.f);
+			FBufferArchive Bytes;
+			const FString Path = FPaths::ProjectSavedDir() / TEXT("Automation/NPCProgress") / File;
+			TestTrue(TEXT("Station feedback capture saves"), Target && FImageUtils::ExportRenderTarget2DAsPNG(Target, Bytes) && FFileHelper::SaveArrayToFile(Bytes, *Path));
+		};
 		PDServiceNPCUI::ConfigureScreen(*Authored, *NPC);
 		Authored->ShowServiceTab(EPDServiceTab::Upgrade);
 		const auto VerifyComposition = [&](FIntPoint Size)
@@ -657,6 +670,53 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		VerifyComposition(FIntPoint(1920,1080));
 		VerifyComposition(FIntPoint(1280,960));
 		VerifyComposition(FIntPoint(2560,1080));
+		Runtime->UnlockedServices.Remove(TEXT("Research"));
+		Authored->ShowServiceTab(EPDServiceTab::Upgrade);
+		const auto* ResearchNotice = Cast<UCommonTextBlock>(FindNPCWidget(Authored, TEXT("ResearchNotice")));
+		TestTrue(TEXT("Locked research displays the notice in the inspector"), ResearchNotice && ResearchNotice->IsVisible() &&
+			ResearchNotice->GetParent() && ResearchNotice->GetParent()->GetFName() == TEXT("ResearchInfoBody"));
+		CaptureAuthored(TEXT("StationFeedback-Research-Locked.png"));
+		const auto ResearchAnchors = [&]
+		{
+			TArray<UWidget*> All; GatherNPCWidgets(Authored, All);
+			TMap<FName, FSlateRect> Anchors;
+			for (const UWidget* Widget : All)
+			{
+				const FName Name = Widget->GetFName();
+				if (Name != TEXT("ResearchBalance") && Name != TEXT("ResearchBoardScale") &&
+					!Widget->GetName().StartsWith(TEXT("ResearchOrbit_"))) continue;
+				const FGeometry& G = Widget->GetCachedGeometry();
+				Anchors.Add(Name, FSlateRect(G.GetAbsolutePosition(), G.LocalToAbsolute(G.GetLocalSize())));
+			}
+			return Anchors;
+		};
+		const auto LockedAnchors = ResearchAnchors();
+		Runtime->UnlockedServices.AddUnique(TEXT("Research"));
+		const auto* BalanceName = Cast<UCommonTextBlock>(FindNPCWidget(Authored, TEXT("ResearchBalance")));
+		const auto* BalanceCount = Cast<UCommonTextBlock>(FindNPCWidget(Authored, TEXT("ResearchBalanceCount")));
+		const FText InitialName = BalanceName ? BalanceName->GetText() : FText::GetEmpty();
+		const FText InitialCount = BalanceCount ? BalanceCount->GetText() : FText::GetEmpty();
+		const auto* MaxHealth = Research->FindRow<FPDServiceResearchData>(TEXT("Research_MaxHealth"), TEXT("Research board balance"));
+		if (!TestNotNull(TEXT("Production research cost"), MaxHealth)) return false;
+		const FGameplayTag RealCostTag = FGameplayTag::RequestGameplayTag(MaxHealth->CostItemId);
+		TestTrue(TEXT("Station fixture receives enough cores to change the balance width"), Inventory->ServerCreateInStash(RealCostTag, 12) == EPDItemContainerResult::Success);
+		Authored->RefreshServiceTrade();
+		Authored->ShowServiceTab(EPDServiceTab::Upgrade);
+		TestTrue(TEXT("Unlocking research hides the notice"), ResearchNotice && !ResearchNotice->IsVisible());
+		CaptureAuthored(TEXT("StationFeedback-Research-Ready.png"));
+		const auto ReadyAnchors = ResearchAnchors();
+		TestTrue(TEXT("Core name is independent of the quantity"), BalanceName && BalanceCount && !InitialName.IsEmpty() &&
+			BalanceName->GetText().EqualTo(InitialName) && !BalanceCount->GetText().EqualTo(InitialCount));
+		TestEqual(TEXT("Core label, board and all eight selectors measured"), LockedAnchors.Num(), 10);
+		for (const auto& Anchor : LockedAnchors)
+		{
+			const FSlateRect* Ready = ReadyAnchors.Find(Anchor.Key);
+			TestTrue(FString::Printf(TEXT("%s stays within half a pixel as the notice and quantity change"), *Anchor.Key.ToString()),
+				Ready && FMath::IsNearlyEqual(Ready->Left, Anchor.Value.Left, .5f) &&
+				FMath::IsNearlyEqual(Ready->Top, Anchor.Value.Top, .5f) &&
+				FMath::IsNearlyEqual(Ready->Right, Anchor.Value.Right, .5f) &&
+				FMath::IsNearlyEqual(Ready->Bottom, Anchor.Value.Bottom, .5f));
+		}
 		NPC->SetData(NPCs, TEXT("NPC_Blacksmith"));
 		PDServiceNPCUI::ConfigureScreen(*Authored, *NPC);
 		Authored->ShowServiceTab(EPDServiceTab::Craft);
