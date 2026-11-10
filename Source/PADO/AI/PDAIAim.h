@@ -9,4 +9,5 @@ namespace PDAIAim
 {
 	PADO_API FName SelectBone(const AActor& Observer, const AActor& Target);
 	PADO_API FVector GetPoint(const AActor& Target, FName Bone);
+	PADO_API bool SelectReachableBone(const AActor& Target, TFunctionRef<bool(const FVector&)> CanReach, FName* OutBone);
 }

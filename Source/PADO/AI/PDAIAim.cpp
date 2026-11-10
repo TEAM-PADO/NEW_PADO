@@ -35,34 +35,43 @@ FVector PDAIAim::GetPoint(const AActor& Target, const FName Bone)
 	return Target.GetActorLocation() + FVector::UpVector * HalfHeight * .35f;
 }
 
-FName PDAIAim::SelectBone(const AActor& Observer, const AActor& Target)
+bool PDAIAim::SelectReachableBone(const AActor& Target, TFunctionRef<bool(const FVector&)> CanReach, FName* OutBone)
 {
 	const auto* Body = GetBody(Target);
-	if (!Body) return NAME_None;
+	if (OutBone) *OutBone = NAME_None;
+	if (!Body || Body->GetNumBones() == 0) return CanReach(GetPoint(Target, NAME_None));
 	const struct { FName Bone; float Weight; } Candidates[] = {
 		{ChestBone(*Body), 6.f}, {TEXT("pelvis"), 3.f},
 		{TEXT("upperarm_l"), 2.f}, {TEXT("upperarm_r"), 2.f},
 		{TEXT("thigh_l"), 1.f}, {TEXT("thigh_r"), 1.f},
 		{TEXT("head"), 1.f}
 	};
+	float TotalWeight = 0.f;
+	for (const auto& Candidate : Candidates)
+	{
+		if (Body->GetBoneIndex(Candidate.Bone) == INDEX_NONE || !CanReach(Body->GetSocketLocation(Candidate.Bone))) continue;
+		if (!OutBone) return true;
+		TotalWeight += Candidate.Weight;
+		if (FMath::FRand() * TotalWeight < Candidate.Weight) *OutBone = Candidate.Bone;
+	}
+	return TotalWeight > 0.f;
+}
+
+FName PDAIAim::SelectBone(const AActor& Observer, const AActor& Target)
+{
 	FVector Eye; FRotator Rotation;
 	Observer.GetActorEyesViewPoint(Eye, Rotation);
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(PDAIAim), true, &Observer);
 	TArray<AActor*> Attached;
 	Observer.GetAttachedActors(Attached, true, true);
 	Params.AddIgnoredActors(Attached);
-	FName Selected = NAME_None;
-	float TotalWeight = 0.f;
-	for (const auto& Candidate : Candidates)
+	FName Selected;
+	SelectReachableBone(Target, [&](const FVector& Point)
 	{
-		if (Body->GetBoneIndex(Candidate.Bone) == INDEX_NONE) continue;
 		FHitResult Hit;
-		const bool bBlocked = Target.GetWorld()->LineTraceSingleByChannel(Hit, Eye,
-			Body->GetSocketLocation(Candidate.Bone), ECC_GameTraceChannel1, Params);
+		const bool bBlocked = Target.GetWorld()->LineTraceSingleByChannel(Hit, Eye, Point, ECC_GameTraceChannel1, Params);
 		const AActor* HitActor = Hit.GetActor();
-		if (bBlocked && HitActor != &Target && !(HitActor && HitActor->IsOwnedBy(&Target))) continue;
-		TotalWeight += Candidate.Weight;
-		if (FMath::FRand() * TotalWeight < Candidate.Weight) Selected = Candidate.Bone;
-	}
+		return !bBlocked || HitActor == &Target || (HitActor && HitActor->IsOwnedBy(&Target));
+	}, &Selected);
 	return Selected;
 }
