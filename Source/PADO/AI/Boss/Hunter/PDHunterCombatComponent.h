@@ -16,7 +16,7 @@ class PADO_API UPDHunterCombatComponent : public UActorComponent
 	GENERATED_BODY()
 public:
 	UPDHunterCombatComponent();
-	/** AttackRange는 스나이퍼 사거리다. 그 안에서 ShotgunRange 이하면 샷건, 초과면 스나이퍼를 쓴다. */
+	/** AttackRange는 스나이퍼 사거리다. 무기 전환은 샷건 진입 거리와 샷건 사거리를 나눠 판단한다. */
 	void UpdateAttack(AActor* Target, bool bVisible, float DeltaSeconds, float AttackRange);
 	void StopAttack();
 	bool IsFixedShot() const { return Phase == EPDHunterAttackPhase::Locked || Phase == EPDHunterAttackPhase::Firing; }
@@ -29,7 +29,9 @@ public:
 	/** 현재 프리셋은 0=샷건, 1=스나이퍼다. */
 	UPROPERTY(EditDefaultsOnly, Category="Hunter|Attack") int32 ShotgunSlot = 0;
 	UPROPERTY(EditDefaultsOnly, Category="Hunter|Attack") int32 SniperSlot = 1;
-	/** 유지 중인 표적이 이 거리 이하면 샷건을 고르고 쏜다. 무기 선택과 발사 허용에 같은 값을 쓴다. */
+	/** 스나이퍼에서 샷건으로 전환하는 거리. 샷건 사거리보다 크게 설정해도 사거리까지만 적용한다. */
+	UPROPERTY(EditDefaultsOnly, Category="Hunter|Attack", meta=(ClampMin="0.0", Units="cm")) float ShotgunEquipRange = 800.f;
+	/** 샷건을 든 상태에서 이 거리를 초과하면 스나이퍼로 전환한다. 실제 샷건 사거리와 맞춘다. */
 	UPROPERTY(EditDefaultsOnly, Category="Hunter|Attack", meta=(ClampMin="0.0", Units="cm")) float ShotgunRange = 1000.f;
 	UPROPERTY(EditDefaultsOnly, Category="Hunter|Attack") TObjectPtr<USoundBase> LockSound;
 protected:

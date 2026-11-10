@@ -201,13 +201,19 @@ bool FPDHunterWeaponSwitchTest::RunTest(const FString& Parameters)
 		}
 	};
 
-	// 10m 경계: 정확히 10m는 샷건, 조금이라도 넘으면 스나이퍼.
+	// 이미 든 샷건은 정확히 10m까지 유지한다.
+	Inventory->ServerSelectEquipmentSlot(0);
 	Target->SetActorLocation(FVector(1000, 0, 0));
 	Combat->UpdateAttack(Target, true, 0.f, 3000.f);
 	TestEqual(TEXT("10m picks the shotgun slot"), Inventory->GetSelectedEquipmentSlot(), 0);
 	TestEqual(TEXT("Shotgun has no tracking or lock"), Combat->GetPhase(), EPDHunterAttackPhase::Shotgun);
 	TestEqual(TEXT("Shotgun is shouldered (5 degree pellet spread)"), Hunter->GetAimState(), EPDAimState::Shouldered);
 	TestEqual(TEXT("Shotgun fires as soon as it is ready"), CountShots(Shotgun), 1);
+	Target->SetActorLocation(FVector(900, 0, 0));
+	Combat->UpdateAttack(Target, true, 0.f, 3000.f);
+	TestEqual(TEXT("Shotgun stays active inside the 8-10m band"), Combat->GetPhase(), EPDHunterAttackPhase::Shotgun);
+	TestEqual(TEXT("Band movement does not re-equip or refill the shotgun"), Ammo(0), 5);
+	Target->SetActorLocation(FVector(1000, 0, 0));
 
 	// 누르고 있는 동안 공용 발사 반복이 0.8초마다 쏜다. 6발을 쓰면 놓고 재장전한 뒤 다시 쏜다.
 	const float FirstShot = Shots.Last().Time;
@@ -240,6 +246,14 @@ bool FPDHunterWeaponSwitchTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Just over 10m picks the sniper slot"), Inventory->GetSelectedEquipmentSlot(), 1);
 	TestEqual(TEXT("Sniper starts tracking"), Combat->GetPhase(), EPDHunterAttackPhase::Tracking);
 	const float TrackingStart = World->GetTimeSeconds();
+	const float TrackingEnd = Combat->GetPhaseEndServerTime();
+	for (const float Distance : {1000.f, 900.f, 800.5f, 950.f})
+	{
+		Target->SetActorLocation(FVector(Distance, 0, 0));
+		Combat->UpdateAttack(Target, true, 0.f, 3000.f);
+		TestEqual(TEXT("Sniper stays selected above 8m"), Inventory->GetSelectedEquipmentSlot(), 1);
+		TestEqual(TEXT("Band movement does not restart tracking"), Combat->GetPhaseEndServerTime(), TrackingEnd);
+	}
 	Target->SetActorLocation(FVector(1500, 0, 0));
 	Advance(2.7f);
 	TestEqual(TEXT("Sniper fires once after tracking and lock"), Ammo(1), 1);

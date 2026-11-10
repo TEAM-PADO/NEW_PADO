@@ -164,12 +164,20 @@ void UPDHunterCombatComponent::UpdateAttack(AActor* Target, bool bVisible, float
 	if (DistanceSquared > FMath::Square(AttackRange)) { StopAttack(); return; }
 	// 후딜은 반격 기회다. 공격이 중단됐거나 표적이 샷건 거리로 들어와도 끝날 때까지 새 공격을 시작하지 않는다.
 	if (ServerTime() < RecoveryEndServerTime) return;
-	if (DistanceSquared <= FMath::Square(ShotgunRange)) { UpdateShotgun(*Target, bVisible); return; }
+	auto* Inventory = Hunter->GetInventoryComponent();
+	bool bUseShotgun = Inventory->GetSelectedEquipmentSlot() == ShotgunSlot;
+	const APDWorldItemActor* HeldWeapon = Control->GetHeldWeapon();
+	// 꺼내기는 끝까지 마친다. 준비 후에는 8~10m에서 현재 무기를 유지해 공격 공백을 만들지 않는다.
+	if (!HeldWeapon || Hunter->GetHeldItemComponent()->IsReadyToUse(HeldWeapon))
+	{
+		const float SwitchRange = bUseShotgun ? ShotgunRange : FMath::Min(ShotgunEquipRange, ShotgunRange);
+		bUseShotgun = DistanceSquared <= FMath::Square(SwitchRange);
+	}
+	if (bUseShotgun) { UpdateShotgun(*Target, bVisible); return; }
 	if (Phase == EPDHunterAttackPhase::Shotgun) StopAttack();
 	LostSightSeconds = bVisible ? 0.f : LostSightSeconds + DeltaSeconds;
 	if (IsTracking() && LostSightSeconds >= .5f) { StopAttack(); return; }
 	if (!bVisible && Phase == EPDHunterAttackPhase::Idle) return;
-	auto* Inventory = Hunter->GetInventoryComponent();
 	if (Inventory->GetSelectedEquipmentSlot() != SniperSlot) Inventory->ServerSelectEquipmentSlot(SniperSlot);
 	auto* Magazine = Control->GetHeldMagazine();
 	if (Inventory->GetSelectedEquipmentSlot() != SniperSlot || !Magazine) return;
