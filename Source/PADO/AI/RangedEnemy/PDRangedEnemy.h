@@ -10,6 +10,7 @@ class APDAICoverPoint;
 class UGameplayAbility;
 class UAnimSequence;
 class UPDAIEquipmentComponent;
+class UPDAIWeaponControlComponent;
 class UPDCombatAttributeSet;
 struct FPDDamageEvent;
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FPDAIEnemyDamaged, AActor*, DamageSource, float, AppliedDamage);
@@ -144,6 +145,7 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category="AI Test|GAS") TSubclassOf<UGameplayAbility> AttackAbilityClass;
 	/** 장비 프리셋. BP 기본값과 배치 개체별로 지정한다. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="AI Test|Equipment") TObjectPtr<UPDAIEquipmentComponent> AIEquipment;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="AI Test|Equipment") TObjectPtr<UPDAIWeaponControlComponent> AIWeaponControl;
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="AI Test|Combat") TObjectPtr<AActor> AttackTarget;
 	bool bDeathProcessed = false;
 	/** 이번 교전에서 경고사격을 이미 쐈는가. 순찰로 돌아가 교전이 끝나면 풀린다. */

@@ -6,6 +6,7 @@
 #include "Core/GameFlow/PDGameFlowSubsystem.h"
 #include "Core/Raid/PDRaidGameMode.h"
 #include "Core/Raid/PDRaidGameState.h"
+#include "Core/Raid/Struct/PDRaidResultPresentation.h"
 #include "Character/PDPlayerState.h"
 #include "Engine/GameInstance.h"
 #include "Engine/StaticMesh.h"
@@ -365,6 +366,67 @@ bool FPDRaidPersistenceIdentityTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("취소 결과가 현재 기록을 해제"), Context.Writer->GetProfile().ActiveRaidId.IsValid());
 	TestEqual(TEXT("시작 전 정상 취소는 휴대품 보존"), Context.Writer->GetProfile().Items.Inventory.Num(), 1);
 	TestFalse(TEXT("이미 확정한 출격 ID를 다시 시작하지 않음"), Context.Server->CreateRaidStartCheckpoint(TEXT("First"), Context.Inventory, RaidId, Invalid, Error));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDRaidResultPresentationTest, "PADO.Core.Raid.ResultPresentation",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+/** 기존 출격 스냅샷·실패 손실 규칙을 결과 화면 자료가 다시 실행하지 않고 읽기만 하는지 검증합니다. */
+bool FPDRaidResultPresentationTest::RunTest(const FString& Parameters)
+{
+	PDRaidPersistenceTests::FContext Context;
+	FString Error;
+	if (!TestNotNull(TEXT("결과 시험 인벤토리"), Context.Inventory)) { return false; }
+
+	FPDPersonalItemSnapshot StartItems;
+	FPDItemContainerEntry Carried;
+	Carried.SlotIndex = 0;
+	Carried.Item = FPDItemInstance::MakeNew(PDRaidPersistenceTests::TAG_RaidMaterial, 2);
+	StartItems.Inventory.Add(Carried);
+	FPDItemContainerEntry Protected = Carried;
+	Protected.Item = FPDItemInstance::MakeNew(PDRaidPersistenceTests::TAG_RaidMaterial, 5);
+	StartItems.SafePocket.Add(Protected);
+	TestTrue(TEXT("기존 스냅샷 복원으로 시작 물품 구성"), Context.Inventory->ServerApplySnapshot(StartItems, Error));
+
+	FPDProfileData Submitted;
+	Submitted.ProfileId = FGuid::NewGuid();
+	Submitted.ProfileRevision = 1;
+	TestTrue(TEXT("결과 시험 서버 프로필 등록"), Context.Server->RegisterProfile(TEXT("ResultOwner"), Submitted, Context.Inventory, Error));
+	const FGuid RaidId = FGuid::NewGuid();
+	FPDProfileCheckpoint Checkpoint;
+	TestTrue(TEXT("결과 비교용 출격 시작 스냅샷 생성"),
+		Context.Server->CreateRaidStartCheckpoint(TEXT("ResultOwner"), Context.Inventory, RaidId, Checkpoint, Error));
+
+	Context.Inventory->ServerCreateItem(PDRaidPersistenceTests::TAG_RaidMaterial, 3);
+	const FPDPersonalItemSnapshot BeforeResolution = Context.Inventory->MakeSnapshot();
+	FPDRaidResultPresentation Extracted;
+	TestTrue(TEXT("탈출 결과 표시 자료 생성"), Context.Server->BuildRaidResultPresentation(TEXT("ResultOwner"), RaidId,
+		TEXT("Region_Test"), true, false, EPDRaidResultEndReason::SafeExtraction, 10.0, 40.0, BeforeResolution, BeforeResolution, Extracted, Error));
+	TestTrue(TEXT("탈출 결과는 성공으로 표시"), Extracted.bExtracted);
+	TestEqual(TEXT("탈출 종료 사유"), Extracted.EndReason, EPDRaidResultEndReason::SafeExtraction);
+	TestEqual(TEXT("생존 시간은 서버 시각 차이"), Extracted.SurvivalSeconds, 30.0f);
+	TestEqual(TEXT("시작 뒤 늘어난 수량만 획득품"), Extracted.AcquiredItemCount, 3);
+	TestEqual(TEXT("정상 탈출은 손실 없음"), Extracted.LostItemCount, 0);
+	TestEqual(TEXT("탈출 후 보존 물품 총량"), Extracted.FinalItemCount, 10);
+
+	const FPDPersonalItemSnapshot Failed = UPDProfileSubsystem::MakeFailedRaidSnapshot(BeforeResolution);
+	FPDRaidResultPresentation FailedResult;
+	TestTrue(TEXT("실패 결과 표시 자료 생성"), Context.Server->BuildRaidResultPresentation(TEXT("ResultOwner"), RaidId,
+		TEXT("Region_Test"), false, true, EPDRaidResultEndReason::Death, 10.0, 50.0, BeforeResolution, Failed, FailedResult, Error));
+	TestFalse(TEXT("실패 결과는 성공으로 표시하지 않음"), FailedResult.bExtracted);
+	TestEqual(TEXT("사망 종료 사유"), FailedResult.EndReason, EPDRaidResultEndReason::Death);
+	TestTrue(TEXT("전원 결과 확정 상태 전달"), FailedResult.bPartyResolved);
+	TestEqual(TEXT("실패 전 획득품은 별도 표시"), FailedResult.AcquiredItemCount, 3);
+	TestEqual(TEXT("실패로 사라진 휴대품만 손실"), FailedResult.LostItemCount, 5);
+	TestEqual(TEXT("안전주머니 보존 뒤 최종 물품 총량"), FailedResult.FinalItemCount, 5);
+	TestTrue(TEXT("안전주머니는 손실 목록에 없음"), FailedResult.LostItems.Num() == 1 && FailedResult.LostItems[0].Quantity == 5);
+	FPDRaidResultPresentation Disconnected;
+	TestTrue(TEXT("연결 종료 결과 표시 자료 생성"), Context.Server->BuildRaidResultPresentation(TEXT("ResultOwner"), RaidId,
+		TEXT("Region_Test"), false, true, EPDRaidResultEndReason::ConnectionClosed, 10.0, 50.0, BeforeResolution, Failed, Disconnected, Error));
+	TestEqual(TEXT("연결 종료 사유"), Disconnected.EndReason, EPDRaidResultEndReason::ConnectionClosed);
+	TestFalse(TEXT("탈출 성공과 실패 사유가 섞이면 거절"), Context.Server->BuildRaidResultPresentation(TEXT("ResultOwner"), RaidId,
+		TEXT("Region_Test"), true, true, EPDRaidResultEndReason::Death, 10.0, 50.0, BeforeResolution, BeforeResolution, Disconnected, Error));
 	return true;
 }
 
