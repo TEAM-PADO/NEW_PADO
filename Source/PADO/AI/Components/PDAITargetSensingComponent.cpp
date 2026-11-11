@@ -11,6 +11,9 @@
 #include "GameFramework/PlayerController.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/World.h"
+#include "VisualLogger/VisualLogger.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogPDAISight, Log, All);
 
 void UPDAITargetSensingComponent::RememberVisibleTarget(const AActor& Target)
 {
@@ -52,6 +55,7 @@ void UPDAITargetSensingComponent::CollectVisibleTargets(const AAIController& Con
 	FVector ObserverEye;
 	FRotator ObserverRotation;
 	Observer.GetActorEyesViewPoint(ObserverEye, ObserverRotation);
+	const FVector SightDirection = ObserverRotation.Vector();
 	const float VisionCos = FMath::Cos(FMath::DegreesToRadians(
 		FMath::Clamp(SightConfig->PeripheralVisionAngleDegrees, 0.0f, 180.0f)));
 	FCollisionQueryParams HeadParams(SCENE_QUERY_STAT(PDAIHeadSight), true, &Observer);
@@ -70,9 +74,23 @@ void UPDAITargetSensingComponent::CollectVisibleTargets(const AAIController& Con
 		if ((PlayerHealth && PlayerHealth->IsDead()) || !FAISenseAffiliationFilter::ShouldSenseTeam(
 			&Controller, *PlayerBody, SightConfig->DetectionByAffiliation.GetAsFlags())) continue;
 		const float DetectionRadius = CurrentTarget == PlayerBody ? SightConfig->LoseSightRadius : SightConfig->SightRadius;
-		if (!FAISystem::CheckIsTargetInSightCone(ObserverEye, ObserverRotation.Vector(), VisionCos,
+		if (!FAISystem::CheckIsTargetInSightCone(ObserverEye, SightDirection, VisionCos,
 			SightConfig->PointOfViewBackwardOffset, FMath::Square(SightConfig->NearClippingRadius),
-			FMath::Square(DetectionRadius), PlayerBody->GetActorLocation())) continue;
+			FMath::Square(DetectionRadius), PlayerBody->GetActorLocation()))
+		{
+#if ENABLE_VISUAL_LOG
+			if (FVisualLogger::IsRecording())
+			{
+				const FVector ConeOrigin = ObserverEye - SightDirection * SightConfig->PointOfViewBackwardOffset;
+				const double Distance = FVector::Dist(ConeOrigin, PlayerBody->GetActorLocation());
+				UE_VLOG(&Observer, LogPDAISight, Log, TEXT("%s: %s (distance %.0f / %.0f cm, view yaw %.0f, half angle %.0f)"),
+					*GetNameSafe(PlayerBody), Distance < SightConfig->NearClippingRadius || Distance > DetectionRadius
+						? TEXT("Outside sight distance") : TEXT("Outside sight angle"),
+					Distance, DetectionRadius, ObserverRotation.Yaw, SightConfig->PeripheralVisionAngleDegrees);
+			}
+#endif
+			continue;
+		}
 
 		FVector HeadLocation;
 		FRotator HeadRotation;
@@ -83,7 +101,15 @@ void UPDAITargetSensingComponent::CollectVisibleTargets(const AAIController& Con
 		FHitResult HeadHit;
 		const bool bBlocked = World->LineTraceSingleByChannel(HeadHit, ObserverEye, HeadLocation, ECC_Visibility, HeadParams);
 		const AActor* HitActor = HeadHit.GetActor();
-		if (!bBlocked || HitActor == PlayerBody || (HitActor && HitActor->IsOwnedBy(PlayerBody))) OutActors.Add(PlayerBody);
+		if (!bBlocked || HitActor == PlayerBody || (HitActor && HitActor->IsOwnedBy(PlayerBody)))
+		{
+			OutActors.Add(PlayerBody);
+		}
+		else
+		{
+			UE_VLOG(&Observer, LogPDAISight, Log, TEXT("%s: Head sight blocked by %s"),
+				*GetNameSafe(PlayerBody), *GetNameSafe(HitActor));
+		}
 	}
 }
 
