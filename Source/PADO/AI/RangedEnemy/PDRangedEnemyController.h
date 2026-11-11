@@ -204,6 +204,7 @@ protected:
 	bool bPreviousUseControllerDesiredRotation = false;
 	FTimerHandle InvestigationScanTimer;
 	float InvestigationScanStartTime = 0.0f;
+	float InvestigationScanDirection = -1.0f;
 
 	float ShotSpreadHalfAngle = 0.0f;
 	TWeakObjectPtr<AActor> WarningShotTarget;

@@ -160,6 +160,7 @@ EStateTreeRunStatus FPDAIPatrolTask::Tick(FStateTreeExecutionContext& Context, c
 		if ((Data.PointIndex == 0 || Data.PointIndex == PointCount - 1) && Data.EndpointWaitSeconds > 0.0f)
 		{
 			Data.Controller->StopMovement();
+			Data.Controller->BeginInvestigationScan();
 			Data.RemainingWaitSeconds = Data.EndpointWaitSeconds;
 			Data.bWaitingAtEndpoint = true;
 			return EStateTreeRunStatus::Running;
@@ -183,6 +184,7 @@ void FPDAIPatrolTask::ExitState(FStateTreeExecutionContext& Context, const FStat
 	FInstanceDataType& Data = Context.GetInstanceData(*this);
 	if (IsValid(Data.Controller) && Data.Controller->GetPawn() == Data.Enemy.Get())
 	{
+		Data.Controller->EndInvestigationScan();
 		Data.Controller->StopMovement();
 	}
 	Data.PatrolSpline.Reset();
@@ -205,6 +207,7 @@ EStateTreeRunStatus FPDAIPatrolTask::RequestMove(FInstanceDataType& Data)
 	{
 		return EStateTreeRunStatus::Failed;
 	}
+	Data.Controller->EndInvestigationScan();
 
 	const int32 PointCount = Spline->GetNumberOfSplinePoints();
 	for (int32 Attempt = 0; Attempt < PointCount; ++Attempt)
@@ -227,10 +230,12 @@ void FPDAIPatrolTask::StartWanderWait(FInstanceDataType& Data)
 	Data.WanderWaitRemaining = FMath::FRandRange(
 		FMath::Max(0.0f, Data.MinWanderWaitSeconds),
 		FMath::Max(Data.MinWanderWaitSeconds, Data.MaxWanderWaitSeconds));
+	if (Data.WanderWaitRemaining > 0.0f) Data.Controller->BeginInvestigationScan();
 }
 
 EStateTreeRunStatus FPDAIPatrolTask::RequestWanderMove(FInstanceDataType& Data)
 {
+	Data.Controller->EndInvestigationScan();
 	Data.bWaitingToWander = false;
 	const UNavigationSystemV1* NavigationSystem = UNavigationSystemV1::GetCurrent(Data.Enemy->GetWorld());
 	if (NavigationSystem)

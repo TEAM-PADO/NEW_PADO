@@ -977,6 +977,7 @@ void APDRangedEnemyController::BeginInvestigationScan()
 	APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn());
 	if (!HasAuthority() || !IsValid(Enemy) || !Enemy->IsAlive() || bCombatFocusActive) return;
 	InvestigationScanStartTime = GetWorld()->GetTimeSeconds();
+	InvestigationScanDirection = -InvestigationScanDirection;
 	Enemy->SetInvestigationScan(0.0f, true);
 	GetWorldTimerManager().SetTimer(InvestigationScanTimer, this,
 		&APDRangedEnemyController::UpdateInvestigationScan, 0.05f, true);
@@ -1000,7 +1001,7 @@ void APDRangedEnemyController::UpdateInvestigationScan()
 		return;
 	}
 	const float ElapsedSeconds = GetWorld()->GetTimeSeconds() - InvestigationScanStartTime;
-	Enemy->SetInvestigationScan(45.0f * FMath::Sin(ElapsedSeconds), true);
+	Enemy->SetInvestigationScan(InvestigationScanDirection * 45.0f * FMath::Sin(ElapsedSeconds), true);
 }
 
 void APDRangedEnemyController::EndCombatFocus()
