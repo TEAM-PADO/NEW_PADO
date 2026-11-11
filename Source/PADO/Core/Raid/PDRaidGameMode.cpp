@@ -2,6 +2,7 @@
 
 #include "PADO.h"
 #include "AI/Boss/PDBossCharacterBase.h"
+#include "AI/PDAIKillCountSubsystem.h"
 #include "Core/GameFlow/PDGameFlowSubsystem.h"
 #include "Core/GameFlow/PDGameFlowSettings.h"
 #include "Core/Raid/PDRaidExtractionPoint.h"
@@ -826,11 +827,20 @@ void APDRaidGameMode::PublishRaidResultPresentation(APlayerState* PlayerState, c
 			*GetNameSafe(PlayerState), *Error);
 		return;
 	}
+	FGuid StartedRaidId;
+	int32 StartingPlayerCount = 0;
+	const UPDAIKillCountSubsystem* KillCounts = GetWorld()->GetSubsystem<UPDAIKillCountSubsystem>();
+	if (KillCounts && KillCounts->IsTrackingKills()
+		&& State->TryGetRaidStartInfo(StartedRaidId, StartingPlayerCount) && StartedRaidId == Result.RaidId)
+	{
+		Result.KillCount = KillCounts->GetKillCount(PlayerState);
+		Result.bHasKillCount = true;
+	}
 	UE_LOG(LogPDSession, Display,
-		TEXT("PD.Raid.ResultPresentation.Server: Raid=%s Player=%s Extracted=%d EndReason=%s PartyResolved=%d Acquired=%d Final=%d Lost=%d"),
+		TEXT("PD.Raid.ResultPresentation.Server: Raid=%s Player=%s Extracted=%d EndReason=%s PartyResolved=%d Acquired=%d Final=%d Lost=%d HasKillCount=%d KillCount=%d"),
 		*Result.RaidId.ToString(EGuidFormats::Digits), *GetNameSafe(PlayerState), Result.bExtracted,
 		PDRaidResultPresentation::ToLogString(Result.EndReason), Result.bPartyResolved,
-		Result.AcquiredItemCount, Result.FinalItemCount, Result.LostItemCount);
+		Result.AcquiredItemCount, Result.FinalItemCount, Result.LostItemCount, Result.bHasKillCount, Result.KillCount);
 	Controller->ClientReceiveRaidResultPresentation(Result);
 }
 

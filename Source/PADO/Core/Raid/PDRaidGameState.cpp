@@ -1,5 +1,6 @@
 #include "Core/Raid/PDRaidGameState.h"
 
+#include "AI/PDAIKillCountSubsystem.h"
 #include "Core/GameplayMessage/PDGameplayMessageTags.h"
 #include "Core/GameFlow/PDGameFlowSubsystem.h"
 #include "Core/Raid/Struct/PDRaidExtractionMessage.h"
@@ -61,6 +62,10 @@ bool APDRaidGameState::ConfirmRaidStart(const FGuid& InRaidId, const int32 Start
 	}
 	/** 콜백 안에서 조회하거나 재진입해도 확정값과 중복 방지가 먼저 적용됩니다. */
 	RaidStartingPlayerCount = StartingPlayerCount;
+	if (UPDAIKillCountSubsystem* KillCounts = World->GetSubsystem<UPDAIKillCountSubsystem>())
+	{
+		KillCounts->ResetKillCounts();
+	}
 	RaidStarted.Broadcast(RaidId, RaidStartingPlayerCount);
 	return true;
 }

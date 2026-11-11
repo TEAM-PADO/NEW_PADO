@@ -6,6 +6,7 @@
 #include "Character/PDHealthComponent.h"
 #include "Character/Struct/PDLifeStateChangedMessage.h"
 #include "Character/Tag/PDCharacterGameplayTags.h"
+#include "Core/Raid/PDRaidGameState.h"
 #include "Engine/GameInstance.h"
 #include "GameFramework/PlayerState.h"
 #include "Tests/PDCharacterTestUtils.h"
@@ -59,12 +60,26 @@ bool FPDAIKillCountTest::RunTest(const FString& Parameters)
 	PlayerBody->GetHealthComponent()->Kill(First, nullptr);
 	TestEqual(TEXT("Player deaths are excluded"), Counts->GetKillCount(First), 1);
 	TestEqual(TEXT("Null player returns zero"), Counts->GetKillCount(nullptr), 0);
-	Counts->ResetKillCounts();
-	TestEqual(TEXT("Reset clears first player"), Counts->GetKillCount(First), 0);
-	TestEqual(TEXT("Reset clears second player"), Counts->GetKillCount(Second), 0);
+	APDRaidGameState* Raid = World->SpawnActor<APDRaidGameState>();
+	if (!TestNotNull(TEXT("Raid state"), Raid)) return false;
+	const FGuid RaidId = FGuid::NewGuid();
+	Raid->SetRaidStartPending(RaidId, true);
+	TestFalse(TEXT("Pending raid does not start"), Raid->ConfirmRaidStart(RaidId, 2));
+	TestEqual(TEXT("Pending raid preserves the count"), Counts->GetKillCount(First), 1);
+	Raid->SetRaidStartPending(RaidId, false);
+	TestTrue(TEXT("New raid starts"), Raid->ConfirmRaidStart(RaidId, 2));
+	TestEqual(TEXT("Confirmed start clears first player"), Counts->GetKillCount(First), 0);
+	TestEqual(TEXT("Confirmed start clears second player"), Counts->GetKillCount(Second), 0);
+	APDBigOne* NextEnemy = World->SpawnActor<APDBigOne>(Spawn);
+	if (!TestNotNull(TEXT("Enemy in the new raid"), NextEnemy)) return false;
+	NextEnemy->GetHealthComponent()->Kill(First, nullptr);
+	TestFalse(TEXT("Same raid cannot start twice"), Raid->ConfirmRaidStart(RaidId, 2));
+	TestEqual(TEXT("Repeated start preserves the count"), Counts->GetKillCount(First), 1);
 	Counts->Deinitialize();
+	Message.Character = Enemy;
+	Message.NewState = EPDLifeState::Dead;
 	Broadcast();
-	TestEqual(TEXT("Unregistered subsystem receives no messages"), Counts->GetKillCount(First), 0);
+	TestEqual(TEXT("Unregistered subsystem receives no messages"), Counts->GetKillCount(First), 1);
 	return true;
 }
 #endif
