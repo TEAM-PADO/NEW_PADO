@@ -68,6 +68,9 @@ protected:
 	 */
 	UPROPERTY(BlueprintReadOnly, Category="PADO|Zombie|Animation")
 	float UpperFreeAlpha = 1.0f;
+	/** 상체 공격 동작을 좌우 반전한다(ABP UpperBody 슬롯 뒤 Mirror 노드, MDT_Zombie). */
+	UPROPERTY(BlueprintReadOnly, Category="PADO|Zombie|Animation")
+	bool bMirrorAttack = false;
 	/** 이 시간 넘게 멈춰 있어야 상체가 대기 동작으로 돌아간다(수색 지점마다 잠깐 서는 것으로는 바뀌지 않게). */
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Zombie|Animation|UpperBody", meta=(Units="s"))
 	float UpperStopHoldSeconds = 0.4f;
@@ -78,6 +81,10 @@ public:
 	 * 수색처럼 잠깐씩 느려지는 동작에서 상체 동작이 자꾸 바뀌지 않게 한다.
 	 */
 	static void UpdateLatch(bool& bLatch, float& BelowSeconds, float Value, float OnValue, float OffValue, float HoldSeconds, float DeltaSeconds);
+	/**
+	 * 공격 반전 여부: 공격 중이면 그 공격의 값, 공격이 끝나도 몽타주가 풀릴 때까지는 그대로(중간에 뒤집혀 팔이 튀지 않게), 다 풀리면 끈다.
+	 */
+	static bool ResolveMirrorAttack(bool bCurrent, bool bAttacking, bool bAttackMirrored, bool bMontagePlaying);
 
 protected:
 

@@ -924,6 +924,73 @@ def cap_upper_walk_tempo():
     unreal.log("[CreateZombieAssets] ABP_Zombie upper walk: synced when slow, free x%.2f when fast" % UPPER_FREE_PLAY_RATE)
 
 
+# 14 사용자 결정: 팩 공격 동작이 대부분 왼손이라 공격마다 반반 확률로 상체 동작을 좌우 반전한다(UPDZombieAnimInstance::bMirrorAttack).
+MIRROR_TABLE_NAME = "MDT_Zombie"
+# 팩토리의 스켈레톤은 Python에서 정할 수 없어(protected) 뼈 이름 규칙이 같은(UE5 마네킹 _l/_r) 프로젝트 미러 테이블을 복제한다(원본 수정 없음).
+MIRROR_TABLE_SOURCE = "/Game/PADO/GASP/Characters/UEFN_Mannequin/Rigs/MDT_UEFN_Mannequin"
+MIRROR_BLEND_SECONDS = 0.2
+
+
+def create_mirror_table():
+    """SKEL_Zombie 미러 테이블. 팩 메시가 마네킹처럼 +Y를 보므로 좌우 축도 원본(X)과 같다. 좀비에 없는 뼈의 줄은 무시된다."""
+    path = f"{ANIMATION_FOLDER}/{MIRROR_TABLE_NAME}"
+    if assets.does_asset_exist(path):
+        return assets.load_asset(path)
+    table = assets.duplicate_asset(MIRROR_TABLE_SOURCE, path)
+    if table is None:
+        raise RuntimeError(f"Failed to create {path} from {MIRROR_TABLE_SOURCE}")
+    table.set_editor_property("skeleton", unreal.load_asset(SKELETON))
+    rows = unreal.DataTableFunctionLibrary.get_data_table_row_names(table)
+    if not rows:
+        raise RuntimeError(f"{path} has no mirrored bone pairs")
+    assets.save_loaded_asset(table, False)
+    unreal.log(f"[CreateZombieAssets] {MIRROR_TABLE_NAME}: {len(rows)} rows, axis {table.get_editor_property('mirror_axis')}")
+    return table
+
+
+def mirror_upper_attacks():
+    """ABP_Zombie: UpperBody 슬롯(공격 몽타주) → Mirror(bMirrorAttack) → Inertialization → 상하체 섞기.
+
+    Mirror의 전환 블렌드(BlendTime)는 관성 블렌드 요청이라 뒤쪽에 Inertialization 노드가 있어야 실제로 섞인다
+    (없으면 "No Inertialization node found" 경고와 함께 바로 뒤집힌다). 이미 있는 노드는 그대로 둔다.
+    """
+    table = create_mirror_table()
+    abp = assets.load_asset(f"{ANIMATION_FOLDER}/ABP_Zombie")
+    anim = unreal.BlueprintGraphEditor.get_graph_editor_by_name(abp, "AnimGraph")
+    nodes = anim.list_all_nodes()
+    layered = next(n for n in nodes if "LayeredBoneBlend" in n.get_class().get_name())
+    upper_input = pin(layered, "BlendPoses_0")
+    mirror = next((n for n in nodes if "AnimGraphNode_Mirror" in n.get_class().get_name()), None)
+    has_inertialization = any("AnimGraphNode_Inertialization" in n.get_class().get_name() for n in nodes)
+    if mirror and has_inertialization:
+        unreal.log("[CreateZombieAssets] ABP_Zombie upper attack mirror already present")
+        return
+    if mirror is None:
+        sources = upper_input.list_connected_pins()
+        if len(sources) != 1:
+            raise RuntimeError("ABP_Zombie layered blend upper input changed; expected one source (UpperBody slot)")
+        upper_slot = sources[0]
+        mirror = anim.create_node_from_name(node_type(anim, "Misc.|Mirror"), unreal.Vector2D(-600, 300), [])
+        _set_node(mirror, mirror_data_table=table, blend_time=MIRROR_BLEND_SECONDS)
+        upper_input.break_pin_links()
+        if not upper_slot.try_create_connection(pin(mirror, "Source")):
+            raise RuntimeError("connect UpperBody slot -> Mirror failed")
+        flag = anim.add_get_member_variable_node("bMirrorAttack")
+        flag.set_node_pos(unreal.IntPoint(-800, 420))
+        connect(flag, "bMirrorAttack", mirror, "bMirror")
+    upper_input.break_pin_links()
+    inertialization = anim.create_node_from_name(node_type(anim, "Misc.|Inertialization"), unreal.Vector2D(-440, 300), [])
+    connect(mirror, "Pose", inertialization, "Source")
+    connect(inertialization, "Pose", layered, "BlendPoses_0")
+    unreal.BlueprintEditorLibrary.compile_blueprint(abp)
+    problems = [n.get_name() for n in anim.list_nodes_with_errors()]
+    if problems:
+        raise RuntimeError(f"ABP_Zombie compile errors: {problems}")
+    if not assets.save_loaded_asset(abp):
+        raise RuntimeError("ABP_Zombie save failed")
+    unreal.log(f"[CreateZombieAssets] ABP_Zombie upper attack mirror -> {table.get_name()} (inertial blend {MIRROR_BLEND_SECONDS}s)")
+
+
 def main():
     for folder in (BLUEPRINT_FOLDER, STATE_TREE_FOLDER, ANIMATION_FOLDER):
         if not assets.does_directory_exist(folder):
@@ -936,6 +1003,7 @@ def main():
     add_locomotion_sync_markers()
     use_slow_walk_upper_body()
     cap_upper_walk_tempo()
+    mirror_upper_attacks()
     attack_anims = create_attack_anims(create_whoosh_cue())
     add_footstep_notifies()
     state_tree = create_state_tree()

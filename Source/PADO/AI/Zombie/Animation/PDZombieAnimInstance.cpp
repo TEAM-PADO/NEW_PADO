@@ -95,6 +95,14 @@ void UPDZombieAnimInstance::NativeUpdateAnimation(const float DeltaSeconds)
 	// 수색 지점 사이에서 잠시 멈춰도 상체를 같은 낮은 강도로 유지한다.
 	const float TargetWalkAlpha = bSweeping ? SearchUpperWalkAlpha : (bUpperMoving ? 1.0f : 0.0f);
 	UpperWalkAlpha = FMath::FInterpTo(UpperWalkAlpha, TargetWalkAlpha, Delta, UpperWalkBlendSpeed);
+	bMirrorAttack = ResolveMirrorAttack(bMirrorAttack, Body->IsAttacking(), Body->GetAttackState().bMirrored, IsAnyMontagePlaying());
+}
+
+bool UPDZombieAnimInstance::ResolveMirrorAttack(const bool bCurrent, const bool bAttacking, const bool bAttackMirrored,
+	const bool bMontagePlaying)
+{
+	if (bAttacking) return bAttackMirrored;
+	return bMontagePlaying && bCurrent;
 }
 
 void UPDZombieAnimInstance::UpdateLatch(bool& bLatch, float& BelowSeconds, const float Value, const float OnValue,

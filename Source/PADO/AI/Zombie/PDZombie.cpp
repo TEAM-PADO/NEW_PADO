@@ -448,6 +448,8 @@ bool APDZombie::StartAttack(AActor* Target)
 	// 준비 동안 공격 태스크가 표적을 따라 걷게 하고, 몸은 Tick에서 표적 쪽으로 돈다. 판정 방향은 타격 순간 정한다.
 	AttackTarget = Target;
 	AttackState.AnimIndex = static_cast<uint8>(PickAttackAnimIndex());
+	// 팩 공격 동작이 대부분 왼손이라 반반 확률로 좌우를 뒤집는다(ABP Mirror 노드).
+	AttackState.bMirrored = FMath::RandBool();
 	SetAttackState(EPDZombieAttackPhase::Windup, Direction);
 	GetWorldTimerManager().SetTimer(AttackTimer, this, &ThisClass::FinishWindup, WindupSeconds, false);
 	return true;

@@ -55,4 +55,8 @@ struct FPDZombieAttackState
 	/** 이번 공격에 고른 동작(APDZombie::AttackAnims 순번). 모든 기기가 같은 동작을 재생한다. */
 	UPROPERTY(BlueprintReadOnly)
 	uint8 AnimIndex = 0;
+
+	/** 이번 공격 동작을 좌우 반전해 재생한다(왼손 동작 → 오른손). */
+	UPROPERTY(BlueprintReadOnly)
+	bool bMirrored = false;
 };
