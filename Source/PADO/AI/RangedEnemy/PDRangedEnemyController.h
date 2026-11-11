@@ -53,6 +53,10 @@ public:
 	bool HasVisibleTarget() const { return IsValid(CurrentTarget); }
 	bool HasNoiseToInvestigate() const { return TargetSensing->HasNoise(); }
 	FVector GetInvestigateLocation() const { return TargetSensing->GetNoiseLocation(); }
+	bool HasNewInvestigationNoise() const
+	{
+		return HasNoiseToInvestigate() && FVector::DistSquared(GetInvestigateLocation(), InvestigationNoiseLocation) > FMath::Square(150.0f);
+	}
 	void ClearInvestigateNoise();
 	bool HasLastSeenLocationToInvestigate() const { return TargetSensing->HasLastSeenLocation(); }
 	FVector GetLastSeenLocation() const { return TargetSensing->GetLastSeenLocation(); }
@@ -67,6 +71,12 @@ public:
 	/** EQS에는 피격 순간의 위협 눈 위치만 제공한다. 현재 공격자 위치는 다시 읽지 않는다. */
 	bool GetHitCoverQueryThreat(int32 QueryID, FVector& OutLocation) const;
 	void FailHitCoverResponse(bool bNotify = true);
+	void ContinueHitApproach();
+	uint32 GetHitRevision() const { return HitRevision; }
+	bool HasStartedHitApproach() const { return bHitApproaching; }
+	bool FindHitApproachGoal(FVector& OutGoal, bool bEvade) const;
+	float GetHitSearchSeconds() const { return HitSearchSeconds; }
+	float GetHitAlertSeconds() const { return HitAlertSeconds; }
 	UFUNCTION(BlueprintCallable, Category="AI Test|Investigation") void ClearHitDirectionInvestigation();
 	void BeginCombatFocus();
 	void EndCombatFocus();
@@ -190,6 +200,16 @@ protected:
 	/** 시야 밖 피격 대응 전용 탐색 반경. 교전용 엄폐 탐색과 별도로 제한한다. */
 	UPROPERTY(EditDefaultsOnly, Category="AI Test|Hit Cover", meta=(ClampMin="50.0", Units="cm"))
 	float HitCoverSearchRadiusCm = 800.0f;
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Hit Cover", meta=(ClampMin="100", Units="cm"))
+	float MaxHitApproachDistanceCm = 3000.0f;
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Hit Cover", meta=(ClampMin="0.1", Units="s"))
+	float HitSearchSeconds = 6.0f;
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Hit Cover", meta=(ClampMin="0.1", Units="s"))
+	float HitAlertSeconds = 8.0f;
+	FVector HitApproachOrigin = FVector::ZeroVector;
+	TArray<FVector> VisitedHitCover;
+	uint32 HitRevision = 0;
+	bool bHitApproaching = false;
 	EPDAICoverSearchStatus HitCoverSearchStatus = EPDAICoverSearchStatus::Idle;
 	FPDAICoverSelection SelectedHitCover;
 	FVector HitThreatEyeLocation = FVector::ZeroVector;
@@ -204,6 +224,7 @@ protected:
 	bool bPreviousUseControllerDesiredRotation = false;
 	FTimerHandle InvestigationScanTimer;
 	float InvestigationScanStartTime = 0.0f;
+	FVector InvestigationNoiseLocation = FVector::ZeroVector;
 	float InvestigationScanDirection = -1.0f;
 
 	float ShotSpreadHalfAngle = 0.0f;
