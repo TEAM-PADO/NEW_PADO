@@ -89,6 +89,27 @@ bool UPDTraversalDefinition::BakeChooserContract()
 #endif
 }
 
+bool UPDTraversalComponent::SetWindowMontage(FPDTraversalState& Plan, const TCHAR*& Failure)
+{
+    UAnimMontage* Montage = IsValid(Plan.Window) ? Plan.Window->TraversalMontage.LoadSynchronous() : nullptr;
+    if (!Montage || !Montage->HasRootMotion() || !FMath::IsFinite(Montage->RateScale) || Montage->RateScale <= 0
+        || !FMath::IsFinite(Montage->GetPlayLength()) || Montage->GetPlayLength() <= 0)
+    { Failure = TEXT("window-montage"); return false; }
+    TArray<FMotionWarpingWindowData> Windows;
+    UMotionWarpingUtilities::GetMotionWarpingWindowsForWarpTargetFromAnimation(Montage, TEXT("FrontLedge"), Windows);
+    if (Windows.IsEmpty()) { Failure = TEXT("window-montage-warp"); return false; }
+    Windows.Reset();
+    UMotionWarpingUtilities::GetMotionWarpingWindowsForWarpTargetFromAnimation(Montage, TEXT("BackFloor"), Windows);
+    if (Windows.IsEmpty()) { Failure = TEXT("window-montage-warp"); return false; }
+    // An authored window requests a hurdle directly. The automatic chooser retains
+    // ownership of action selection for geometry outside authored regions.
+    Plan.Action = EPDTraversalAction::Hurdle;
+    Plan.Montage = Montage;
+    Plan.StartTime = 0;
+    Plan.PlayRate = 1;
+    return true;
+}
+
 bool UPDTraversalComponent::SelectMontage(FPDTraversalState& Plan) const
 {
     using namespace PDTraversalSelection;
@@ -163,21 +184,24 @@ bool UPDTraversalComponent::SetWarpTargets(FPDTraversalState& Plan) const
     else Component->RemoveWarpTarget(TEXT("BackLedge"));
     if (Plan.Action == EPDTraversalAction::Hurdle)
     {
-        TArray<FMotionWarpingWindowData> Windows;
-        float DistanceToBack = 0.f, DistanceToFloor = 0.f;
-        FVector LandingAnchor = Plan.BackLedge;
-        UMotionWarpingUtilities::GetMotionWarpingWindowsForWarpTargetFromAnimation(Plan.Montage, TEXT("BackLedge"), Windows);
-        // Catch hurdles warp directly from FrontLedge to BackFloor; their montage has no BackLedge window.
-        // Derive that landing from the authored front window rather than requiring a ground-hurdle layout.
-        if (Windows.IsEmpty()) { Windows = FrontWindows; LandingAnchor = Plan.FrontLedge; }
-        if (!UAnimationWarpingLibrary::GetCurveValueFromAnimation(Plan.Montage, TEXT("Distance_From_Ledge"), Windows[0].EndTime, DistanceToBack)) return false;
-        Windows.Reset();
-        UMotionWarpingUtilities::GetMotionWarpingWindowsForWarpTargetFromAnimation(Plan.Montage, TEXT("BackFloor"), Windows);
-        if (Windows.IsEmpty() || !UAnimationWarpingLibrary::GetCurveValueFromAnimation(Plan.Montage, TEXT("Distance_From_Ledge"), Windows[0].EndTime, DistanceToFloor)) return false;
-        // Preserve GASP's curve-derived landing distance instead of imposing fixed animation metrics.
-        FVector Landing = LandingAnchor - Plan.FrontNormal * FMath::Abs(DistanceToFloor - DistanceToBack);
-        if (Plan.Window && Plan.Window->bOverrideLanding) Landing = Plan.BackFloor;
-        Landing.Z = Plan.BackFloor.Z;
+        FVector Landing = Plan.BackFloor;
+        if (!Plan.bExplicitWindow)
+        {
+            TArray<FMotionWarpingWindowData> Windows;
+            float DistanceToBack = 0.f, DistanceToFloor = 0.f;
+            FVector LandingAnchor = Plan.BackLedge;
+            UMotionWarpingUtilities::GetMotionWarpingWindowsForWarpTargetFromAnimation(Plan.Montage, TEXT("BackLedge"), Windows);
+            // Catch hurdles warp directly from FrontLedge to BackFloor; their montage has no BackLedge window.
+            // Derive that landing from the authored front window rather than requiring a ground-hurdle layout.
+            if (Windows.IsEmpty()) { Windows = FrontWindows; LandingAnchor = Plan.FrontLedge; }
+            if (!UAnimationWarpingLibrary::GetCurveValueFromAnimation(Plan.Montage, TEXT("Distance_From_Ledge"), Windows[0].EndTime, DistanceToBack)) return false;
+            Windows.Reset();
+            UMotionWarpingUtilities::GetMotionWarpingWindowsForWarpTargetFromAnimation(Plan.Montage, TEXT("BackFloor"), Windows);
+            if (Windows.IsEmpty() || !UAnimationWarpingLibrary::GetCurveValueFromAnimation(Plan.Montage, TEXT("Distance_From_Ledge"), Windows[0].EndTime, DistanceToFloor)) return false;
+            // Preserve GASP's curve-derived landing distance instead of imposing fixed animation metrics.
+            Landing = LandingAnchor - Plan.FrontNormal * FMath::Abs(DistanceToFloor - DistanceToBack);
+            Landing.Z = Plan.BackFloor.Z;
+        }
         if (GetOwner()->HasAuthority() || !ReplicatedState.bActive)
         {
             const ACharacter* Character = Cast<ACharacter>(GetOwner());
@@ -205,7 +229,6 @@ bool UPDTraversalComponent::SetWarpTargets(FPDTraversalState& Plan) const
                 FCollisionResponseParams(Capsule->GetCollisionResponseToChannels()))) return false;
             if (Plan.Window)
             {
-                if (FMath::Abs(Plan.BackLedge.Z - Landing.Z) > Definition->MaxDrop) return false;
                 if (!HasWindowLandingRoom(Character, Definition, Plan, Landing, Radius, HalfHeight)) return false;
             }
             Plan.BackFloor = Landing;
