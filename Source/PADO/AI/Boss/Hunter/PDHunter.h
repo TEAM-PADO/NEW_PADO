@@ -55,7 +55,7 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="PADO|Boss|Hunter|Equipment")
 	TObjectPtr<UPDAIEquipmentComponent> AIEquipment;
 
-	/** 레벨에 배치한 공원 구역. 전투 전 발견 판정에 쓴다. 전투 중 추격은 공원 밖까지 이어진다. */
+	/** 레벨에 배치한 공원 구역. 전투 전 발견 판정과 대기 중 순찰 범위에 쓴다. 전투 중 추격은 공원 밖까지 이어진다. */
 	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category="PADO|Boss|Hunter")
 	TObjectPtr<APDBossArena> Park;
 

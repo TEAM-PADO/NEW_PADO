@@ -5,6 +5,7 @@
 // - 교전 중 시야는 발견 거리와 분리. 사격 거리까지 추격(공원 밖 포함), 시야 상실 시 마지막 목격 위치 이동·수색
 // - 이동 실패·중단 시 수색은 그 자리에서 진행, 추격·귀환은 대기 후 재요청
 // - 수색 실패 시 공원 귀환, 귀환 중 재발견·유효 피격 시 재교전, 귀환 완료 시 대기
+// - 대기 중 공원 안 순찰: 공원 밖을 지나지 않는 NavMesh 지점으로 걷고, 도착 후 잠시 멈췄다가 다음 지점을 고른다
 // - 상태별 StateTree 태스크(Hunter Idle/Combat/Search/Return)가 진입 동작과 갱신을 맡는다.
 //   C++은 전환 신호만 내고, 다음 상태는 StateTree 전환(Hunter Transition Signal 조건)이 고른다.
 #pragma once
@@ -144,6 +145,22 @@ protected:
 	/** 귀환 경로 이동이 실패한 뒤 다시 요청하기까지의 시간. */
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Return", meta=(ClampMin="0.1", Units="s"))
 	float ReturnRetrySeconds = 2.0f;
+	/** 순찰 목적지를 찾는 반경. 현재 위치 기준이며 목적지와 경로는 공원 안이어야 한다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Patrol", meta=(ClampMin="0.0", Units="cm"))
+	float PatrolRadius = 1000.0f;
+	/** 이보다 가까운 순찰 목적지는 고르지 않는다. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Patrol", meta=(ClampMin="0.0", Units="cm"))
+	float PatrolMinDistance = 300.0f;
+	/** 순찰 도착·대기 진입 후 다음 목적지까지 멈추는 시간(최소~최대 사이 임의값). */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Patrol", meta=(ClampMin="0.0", Units="s"))
+	float PatrolWaitMinSeconds = 2.0f;
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Patrol", meta=(ClampMin="0.0", Units="s"))
+	float PatrolWaitMaxSeconds = 4.0f;
+	/** 목적지를 찾지 못했거나 이동이 실패·중단된 뒤 다시 고르기까지의 시간. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Patrol", meta=(ClampMin="0.1", Units="s"))
+	float PatrolRetrySeconds = 2.0f;
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Patrol", meta=(ClampMin="10.0", Units="cm"))
+	float PatrolAcceptanceRadius = 100.0f;
 
 private:
 	/**
@@ -165,6 +182,12 @@ private:
 	void UpdateBehavior(const TArray<AActor*>& VisibleActors, float DeltaSeconds);
 	void UpdateCombat(const TArray<AActor*>& EligibleVisible, float DeltaSeconds);
 	void UpdateReturn();
+	/** 대기 중 순찰. 교전할 수 있고 교전 요청이 없을 때만 이동을 시작한다. 진행 중인 이동은 다시 요청하지 않는다. */
+	void UpdatePatrol();
+	/** 현재 위치에서 도달 가능한 지점 중 너무 가깝지 않고, 목적지와 경로 전체가 공원 안인 곳을 고른다. 시도 횟수는 제한한다. */
+	bool FindPatrolGoal(FVector& OutGoal) const;
+	/** 순찰 이동을 끝낸 것으로 보고 다음 목적지 선정까지 기다린다. bAfterArrival: 도착·대기 진입이면 임의 대기, 실패면 재시도 간격. */
+	void WaitBeforePatrol(bool bAfterArrival);
 
 	/** 수평 반경 안이고 높이 차가 보스 캡슐 반 높이 이내다. 위아래로 겹친 다른 층은 도착으로 보지 않는다. */
 	bool IsSameFloorNear(const FVector& Location, const FVector& Goal, float Radius) const;
@@ -232,6 +255,10 @@ private:
 	FAIRequestID RecoveryMoveRequestID = FAIRequestID::InvalidRequest;
 	bool bRecoveryRepositionAttempted = false;
 	TWeakObjectPtr<AActor> MoveGoalActor;
+	/** 순찰 이동 요청을 보냈고 아직 끝을 처리하지 않았다. 대기를 벗어날 때 이 이동을 멈춘다. */
+	bool bPatrolMoving = false;
+	/** 이 판단 시간 전에는 다음 순찰 목적지를 고르지 않는다. */
+	float NextPatrolTime = 0.0f;
 	/** 플레이어별 연속 목격 시간. 보이지 않거나 조작할 수 없게 되면 지운다. */
 	TMap<TWeakObjectPtr<AActor>, float> SightSeconds;
 	FDelegateHandle DamagedHandle;

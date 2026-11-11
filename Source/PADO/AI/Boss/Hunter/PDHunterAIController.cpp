@@ -10,7 +10,9 @@
 #include "PADO/Character/PDHealthComponent.h"
 #include "GameFramework/PlayerState.h"
 #include "Navigation/PathFollowingComponent.h"
+#include "NavigationPath.h"
 #include "NavigationSystem.h"
+#include "Algo/AllOf.h"
 #include "Components/StateTreeAIComponent.h"
 #include "StateTree.h"
 #include "UObject/UObjectGlobals.h"
@@ -58,6 +60,7 @@ void APDHunterAIController::OnPossess(APawn* InPawn)
 	Behavior = EPDHunterBehavior::Idle;
 	ClearTransitionSignals();
 	StateTreeStepElapsed = 0.0f;
+	WaitBeforePatrol(true);
 #if WITH_DEV_AUTOMATION_TESTS
 	if (bSkipStateTreeStartForTests) return;
 #endif
@@ -107,6 +110,12 @@ bool APDHunterAIController::EnterStateTreeBehavior(const EPDHunterBehavior State
 	ClearTransitionSignals();
 	// 시작 상태 진입(이미 대기)과 같은 상태 재선택은 시작 동작을 다시 하지 않는다.
 	if (State == Previous) return true;
+	// 대기를 벗어나면 남은 순찰 이동을 멈춘다. 교전 이동·후딜 재배치가 순찰 목적지로 이어지지 않게 한다.
+	if (Previous == EPDHunterBehavior::Idle && bPatrolMoving)
+	{
+		bPatrolMoving = false;
+		StopMovement();
+	}
 
 	switch (State)
 	{
@@ -114,6 +123,8 @@ bool APDHunterAIController::EnterStateTreeBehavior(const EPDHunterBehavior State
 		// 귀환을 마치면 체력은 유지하고 피해 참여를 정리한다. 다른 상태에서 바로 대기로 오면 행동만 바꾼다.
 		if (Previous == EPDHunterBehavior::Return) FinishReturn();
 		else Behavior = EPDHunterBehavior::Idle;
+		// 잠시 멈췄다가 순찰을 시작한다.
+		WaitBeforePatrol(true);
 		return true;
 	case EPDHunterBehavior::Chase:
 		if (bHasRequest)
@@ -295,6 +306,7 @@ void APDHunterAIController::UpdateBehavior(const TArray<AActor*>& VisibleActors,
 	{
 	case EPDHunterBehavior::Idle:
 		if (AActor* Found = UpdateDiscovery(EligibleVisible, DeltaSeconds, true)) RequestEngage(Found, true);
+		UpdatePatrol();
 		break;
 	case EPDHunterBehavior::Return:
 		// 귀환 중 재발견은 공원 밖이어도 전투를 재개한다. 재발견이 귀환 완료보다 우선한다.
@@ -407,6 +419,60 @@ void APDHunterAIController::UpdateReturn()
 		NextReturnMoveTime = 0.0f;
 		MoveToGoal(Hunter->GetHomeLocation(), HomeAcceptanceRadius);
 	}
+}
+
+void APDHunterAIController::UpdatePatrol()
+{
+	if (bPatrolMoving)
+	{
+		if (!bMoveEnded) return;
+		// 실패·중단·부분 경로 끝은 도착이 아니다. 재시도 간격 뒤 목적지를 다시 고른다.
+		WaitBeforePatrol(bMoveReachedGoal);
+		return;
+	}
+	// 레이드 초기화 전·종료 후와 교전 진입을 기다리는 동안에는 새 이동을 시작하지 않는다.
+	if (BehaviorTime < NextPatrolTime || !CanEngage() || IsCombatRequestValid()) return;
+	FVector Goal;
+	if (!FindPatrolGoal(Goal))
+	{
+		WaitBeforePatrol(false);
+		return;
+	}
+	// 목적지와 경로를 공원 안으로 확인했으므로 부분 경로로는 가지 않는다.
+	MoveToGoal(Goal, PatrolAcceptanceRadius, nullptr, false);
+	// 요청이 즉시 끝났으면 진행 중 이동의 완료와 같은 규칙으로 도착과 실패를 구분한다.
+	if (bMoveEnded) WaitBeforePatrol(bMoveReachedGoal);
+	else bPatrolMoving = true;
+}
+
+bool APDHunterAIController::FindPatrolGoal(FVector& OutGoal) const
+{
+	// 경로는 현재 위치에서 시작하므로 공원 밖(공원 미지정 포함)에서는 공원 안 경로가 없다.
+	const FVector Feet = Hunter->GetNavAgentLocation();
+	if (!Hunter->IsInsidePark(Feet)) return false;
+	constexpr int32 MaxAttempts = 8;
+	for (int32 Attempt = 0; Attempt < MaxAttempts; ++Attempt)
+	{
+		// NavMesh가 없으면 실패한다. 결과는 NavMesh 위의 도달 가능한 지점이다.
+		if (!UNavigationSystemV1::K2_GetRandomReachablePointInRadius(GetWorld(), Feet, OutGoal, PatrolRadius,
+			nullptr, GetDefaultNavigationFilterClass())) return false;
+		if (FVector::Dist(Feet, OutGoal) < PatrolMinDistance || !Hunter->IsInsidePark(OutGoal)) continue;
+		// 공원은 볼록한 상자라 경로의 꺾임점이 모두 안이면 경로 전체가 안이다. 공원 밖으로 돌아가는 경로는 버린다.
+		const UNavigationPath* Path = UNavigationSystemV1::FindPathToLocationSynchronously(GetWorld(), Feet, OutGoal,
+			Hunter.Get(), GetDefaultNavigationFilterClass());
+		if (Path && Path->IsValid() && !Path->IsPartial()
+			&& Algo::AllOf(Path->PathPoints, [this](const FVector& Point) { return Hunter->IsInsidePark(Point); }))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+void APDHunterAIController::WaitBeforePatrol(const bool bAfterArrival)
+{
+	bPatrolMoving = false;
+	NextPatrolTime = BehaviorTime + (bAfterArrival ? FMath::FRandRange(PatrolWaitMinSeconds, PatrolWaitMaxSeconds) : PatrolRetrySeconds);
 }
 
 bool APDHunterAIController::IsSameFloorNear(const FVector& Location, const FVector& Goal, const float Radius) const
