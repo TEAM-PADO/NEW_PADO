@@ -96,6 +96,13 @@ struct PADO_API FPDRaidResultPresentation
 	UPROPERTY(BlueprintReadOnly, Category = "PADO|Raid|Result")
 	TArray<FPDRaidResultItem> FinalItems;
 
+	/** 결과 확정 시 휴대품. 인벤토리·장비·안전주머니를 포함하며 정거장 창고는 제외합니다. */
+	UPROPERTY(BlueprintReadOnly, Category = "PADO|Raid|Result")
+	TArray<FPDRaidResultItem> ReturnedItems;
+
+	UPROPERTY(BlueprintReadOnly, Category = "PADO|Raid|Result")
+	int32 ReturnedItemCount = 0;
+
 	/** 시작 후 늘어난 물품입니다. 실패한 레이드에서는 잃기 전의 서버 스냅샷과 비교합니다. */
 	UPROPERTY(BlueprintReadOnly, Category = "PADO|Raid|Result")
 	TArray<FPDRaidResultItem> AcquiredItems;

@@ -90,7 +90,7 @@ namespace PDSessionProfiles
 		return Result;
 	}
 
-	void AppendSnapshotItems(const FPDPersonalItemSnapshot& Snapshot, TArray<FPDItemInstance>& OutItems)
+	void AppendSnapshotItems(const FPDPersonalItemSnapshot& Snapshot, TArray<FPDItemInstance>& OutItems, const bool bIncludeStash = true)
 	{
 		const auto Append = [&OutItems](const TArray<FPDItemContainerEntry>& Entries)
 		{
@@ -101,7 +101,7 @@ namespace PDSessionProfiles
 		};
 		Append(Snapshot.Inventory);
 		Append(Snapshot.Equipment);
-		Append(Snapshot.Stash);
+		if (bIncludeStash) { Append(Snapshot.Stash); }
 		Append(Snapshot.SafePocket);
 	}
 
@@ -676,6 +676,10 @@ bool UPDSessionProfileSubsystem::BuildRaidResultPresentation(const FString& Part
 	PDSessionProfiles::AppendSnapshotItems(BeforeResolutionItems, BeforeResolution);
 	PDSessionProfiles::AppendSnapshotItems(FinalItems, Final);
 	for (const FPDItemInstance& Item : Final) { OutResult.FinalItems.Add(PDSessionProfiles::MakeResultItem(Item)); }
+	TArray<FPDItemInstance> Returned;
+	PDSessionProfiles::AppendSnapshotItems(FinalItems, Returned, false);
+	for (const FPDItemInstance& Item : Returned) { OutResult.ReturnedItems.Add(PDSessionProfiles::MakeResultItem(Item)); }
+	OutResult.ReturnedItemCount = PDSessionProfiles::SumQuantity(OutResult.ReturnedItems);
 	/** 시작→결과 직전 비교에서는 얻은 물품만 표시한다. 소비·사용은 손실 화면의 대상이 아니다. */
 	TArray<FPDRaidResultItem> ConsumedDuringRaid;
 	PDSessionProfiles::BuildItemDelta(StartItems, BeforeResolution, OutResult.AcquiredItems, ConsumedDuringRaid);
