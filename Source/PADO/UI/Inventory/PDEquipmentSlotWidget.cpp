@@ -144,6 +144,8 @@ void UPDEquipmentSlotWidget::SetItem(const FPDItemInstance* InItem, const bool b
 	bHeld = bHasItem && bInHeld;
 
 	const UPDItemDefinition* Definition = bHasItem ? PDInventoryUI::FindDefinition(this, Item) : nullptr;
+	if (auto* NamePlate = GetWidgetFromName(TEXT("NamePlate")))
+		NamePlate->SetVisibility(PDItemPresentation::ResolveItemIcon(Definition) ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 	if (auto* CategoryIcon = Cast<UImage>(GetWidgetFromName(TEXT("Image_Category"))))
 	{
 		UTexture2D* Texture = bHasItem ? PDItemPresentation::ResolveCategoryIcon(this, Definition) : nullptr;
@@ -152,9 +154,9 @@ void UPDEquipmentSlotWidget::SetItem(const FPDItemInstance* InItem, const bool b
 		CategoryIcon->SetToolTipText(bHasItem ? PDItemPresentation::MakeCategory(Definition) : FText::GetEmpty());
 		Text_SlotName->SetVisibility(bHasItem ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 	}
-	if (UTexture2D* Icon = Definition ? Definition->Icon.Get() : nullptr)
+	if (UTexture2D* Icon = PDItemPresentation::ResolveItemIcon(Definition))
 	{
-		Image_Icon->SetBrushFromTexture(Icon);
+		PDItemPresentation::SetItemIcon(*Image_Icon, Icon);
 		Image_Icon->SetVisibility(ESlateVisibility::HitTestInvisible);
 	}
 	else

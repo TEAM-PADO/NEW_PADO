@@ -15,6 +15,7 @@
 #include "UI/NPC/Service/PDServiceViewModel.h"
 #include "UI/NPC/Widget/PDNPCTradeWidget.h"
 #include "UI/NPC/Widget/PDNPCDesigner.h"
+#include "UI/Inventory/PDItemPresentationData.h"
 
 namespace
 {
@@ -203,7 +204,7 @@ UUserWidget* UPDNPCServicePage::AddMaterialRow(UPanelWidget* Parent, UUserWidget
 	if (!Parent || !Prototype || !Definition) return nullptr;
 	auto* Row = UseRow(Parent, Prototype->GetClass());
 	if (!Row) return nullptr;
-	if (auto* Icon = Cast<UImage>(Row->GetWidgetFromName(TEXT("MaterialIcon")))) Icon->SetBrushFromTexture(Definition->Icon);
+	if (auto* Icon = Cast<UImage>(Row->GetWidgetFromName(TEXT("MaterialIcon")))) PDItemPresentation::SetItemIcon(*Icon, PDItemPresentation::ResolveItemIcon(Definition));
 	if (auto* Name = Cast<UCommonTextBlock>(Row->GetWidgetFromName(TEXT("MaterialName")))) Name->SetText(Definition->DisplayName);
 	for (const TCHAR* Key : {TEXT("MaterialCount"), TEXT("MaterialMissing")})
 		if (auto* Text = Cast<UCommonTextBlock>(Row->GetWidgetFromName(Key)))

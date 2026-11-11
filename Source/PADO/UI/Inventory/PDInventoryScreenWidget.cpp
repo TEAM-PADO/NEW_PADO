@@ -840,6 +840,7 @@ void UPDInventoryScreenWidget::UpdateAuthoredLayout(const FGeometry& Geometry)
 	if (bCompactAuthoredLayout.IsSet() && bCompactAuthoredLayout.GetValue() == bCompact) return;
 	bCompactAuthoredLayout = bCompact;
 	const FVector Widths = bCompact ? CompactColumnWidths : WideColumnWidths;
+	Widget_EquipmentPanel->SetColumnCount(bCompact ? 2 : 3);
 	const TCHAR* Hosts[] = {TEXT("InventoryEquipmentWidth1080"), TEXT("InventoryCarriedWidth1080"), TEXT("InventoryUtilityWidth1080")};
 	for (int32 Index = 0; Index < 3; ++Index)
 		if (auto* Host = Cast<USizeBox>(GetWidgetFromName(Hosts[Index])); Host && Widths[Index] > 0.f) Host->SetWidthOverride(Widths[Index]);

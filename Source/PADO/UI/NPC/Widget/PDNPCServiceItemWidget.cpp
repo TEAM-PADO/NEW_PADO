@@ -64,7 +64,7 @@ void UPDNPCServiceItemWidget::RefreshItem()
 	}
 	if (UWidget* Name = ItemVisual ? ItemVisual->GetWidgetFromName(TEXT("Text_Label")) : nullptr) Name->SetVisibility(ESlateVisibility::Collapsed);
 	if (UWidget* Category = ItemVisual ? ItemVisual->GetWidgetFromName(TEXT("Text_Category")) : nullptr) Category->SetVisibility(ESlateVisibility::Collapsed);
-	if (RecipeIcon) RecipeIcon->SetBrushFromTexture(Icon, true);
+	if (RecipeIcon) PDItemPresentation::SetItemIcon(*RecipeIcon, PDItemPresentation::ResolveItemIcon(PDInventoryUI::FindDefinition(this, Preview)));
 	if (RecipeCount)
 	{
 		RecipeCount->SetText(DisplayCount.IsEmpty() ? FText::GetEmpty() :

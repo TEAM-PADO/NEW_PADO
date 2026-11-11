@@ -266,7 +266,7 @@ void UPDNPCTradePage::BuildItemLists()
 			const int32 Index = RenderedOfferIndices.Add(OfferIndex);
 			auto* Slot = OfferGrid->AddChildToUniformGrid(Tile, Index / FMath::Max(Screen().OfferColumns, 1), Index % FMath::Max(Screen().OfferColumns, 1));
 			if (Slot && PDNPCDesigner::FindWidget(&Screen(), TEXT("StationResponsiveLayout")))
-				Slot->SetHorizontalAlignment(HAlign_Fill);
+				Slot->SetHorizontalAlignment(HAlign_Left);
 		}
 		RenderedSnapshotRevision = Model->Snapshot.Revision;
 		RenderedShopId = Model->Snapshot.ShopId;
@@ -538,7 +538,7 @@ void UPDNPCTradePage::UpdateOfferGridSize()
 	const auto* TileBounds = DefaultTile ? Cast<USizeBox>(DefaultTile->GetWidgetFromName(TEXT("SizeBox_0"))) : nullptr;
 	const float TileWidth = TileBounds ? TileBounds->GetWidthOverride() : 128.f;
 	const float Padding = OfferGrid ? OfferGrid->GetSlotPadding().Right : 0.f;
-	const int32 Columns = FMath::Clamp(FMath::FloorToInt(Bounds->GetCachedGeometry().GetLocalSize().X / FMath::Max(TileWidth + Padding, 1.f)), 2, FMath::Clamp(Screen().MaxOfferColumns, 2, 5));
+	const int32 Columns = FMath::Clamp(FMath::FloorToInt(Bounds->GetCachedGeometry().GetLocalSize().X / FMath::Max(TileWidth + Padding, 1.f)), 2, FMath::Clamp(Screen().MaxOfferColumns, 2, 8));
 	if (Columns == Screen().OfferColumns) return;
 	Screen().OfferColumns = Columns;
 	RenderedSnapshotRevision = -1;
@@ -663,7 +663,7 @@ void UPDNPCTradePage::Refresh()
 			IconHost->SetVisibility(Texture && Screen().bShowLargeDetailIcon ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 		if (Texture)
 		{
-			SelectedImage->SetBrushFromTexture(Texture);
+			PDItemPresentation::SetItemIcon(*SelectedImage, Texture);
 			SelectedImage->SetVisibility(ESlateVisibility::HitTestInvisible);
 		}
 		else SelectedImage->SetVisibility(ESlateVisibility::Hidden);

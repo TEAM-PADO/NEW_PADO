@@ -201,7 +201,7 @@ namespace PDServiceNPCUI
 				Stack.ItemId = Entry.Item.ItemId.GetTagName();
 				Stack.DisplayName = PDInventoryUI::GetDisplayName(Definition, Entry.Item);
 				Stack.Description = UPDTradeViewModel::Text(TEXT("Sell.PricePending"));
-				Stack.Icon = Definition ? TSoftObjectPtr<UTexture2D>(Definition->Icon.Get()) : nullptr;
+				Stack.Icon = Definition ? Definition->Icon : nullptr;
 				Stack.AvailableQuantity = FMath::Max(Entry.Item.Quantity, 1);
 				// 판매 칸을 가방과 같은 타일로 그린다.
 				Stack.Item = Entry.Item;

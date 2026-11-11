@@ -92,7 +92,10 @@ void UPDTradeItemButton::RefreshEntry()
 		ItemPrice->SetColorAndOpacity(Ink->GetColorAndOpacity());
 	ItemImage->SetRenderOpacity(Entry.bLocked ? .42f : 1.f);
 	if (ItemVisual) ItemVisual->SetRenderOpacity(Entry.bLocked ? .42f : 1.f);
-	UTexture2D* Texture = bEmptySlot ? nullptr : Entry.Icon.LoadSynchronous();
+	FPDItemInstance IconItem = Entry.Item;
+	if (!IconItem.ItemId.IsValid()) IconItem.ItemId = FGameplayTag::RequestGameplayTag(Entry.ItemId, false);
+	const auto* IconDefinition = PDInventoryUI::FindDefinition(this, IconItem);
+	UTexture2D* Texture = bEmptySlot ? nullptr : IconDefinition ? PDItemPresentation::ResolveItemIcon(IconDefinition) : Entry.Icon.LoadSynchronous();
 	IconSize->SetVisibility(Texture || bMinimalOffer ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	ItemPrice->SetVisibility(bEmptySlot ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 	if (bEmptySlot) SetToolTip(nullptr);
@@ -111,7 +114,7 @@ void UPDTradeItemButton::RefreshEntry()
 			FText::AsNumber(Entry.UnitPrice), FText::AsNumber(DisplayQuantity)));
 	if (Texture)
 	{
-		ItemImage->SetBrushFromTexture(Texture);
+		PDItemPresentation::SetItemIcon(*ItemImage, Texture);
 		ItemImage->SetVisibility(ESlateVisibility::HitTestInvisible);
 	}
 	else ItemImage->SetVisibility(ESlateVisibility::Hidden);

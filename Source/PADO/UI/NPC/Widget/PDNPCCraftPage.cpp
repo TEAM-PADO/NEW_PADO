@@ -172,11 +172,11 @@ void UPDNPCCraftPage::Refresh()
 			Text->SetText(Field.Value);
 			Text->SetVisibility(Field.Value.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 		}
-	if (auto* Hero = Cast<UImage>(Find(TEXT("CraftHeroImage")))) { Hero->SetBrushFromTexture(Definition->Icon, true); Hero->SetVisibility(ESlateVisibility::HitTestInvisible); }
+	if (auto* Hero = Cast<UImage>(Find(TEXT("CraftHeroImage")))) PDItemPresentation::SetItemIcon(*Hero, PDItemPresentation::ResolveItemIcon(Definition));
 	if (UWidget* HeroHost = Find(TEXT("CraftHeroSize"))) HeroHost->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 	if (auto* Owned = Cast<UCommonTextBlock>(Find(TEXT("CraftOwned"))))
 		Owned->SetText(FText::Format(NSLOCTEXT("PADO.NPC", "CraftOwnedCounts", "창고 {0}  ·  휴대 {1}"), FText::AsNumber(Inventory->CountInStash(Selected->ItemId)), FText::AsNumber(Inventory->CountByItemId(Selected->ItemId))));
-	Icon->SetBrushFromTexture(Definition->Icon);
+	PDItemPresentation::SetItemIcon(*Icon, PDItemPresentation::ResolveItemIcon(Definition));
 	Icon->SetVisibility(!ResultSlots && Definition->Icon ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	if (UWidget* IconHost = Find(TEXT("CraftIconSize"))) IconHost->SetVisibility(!ResultSlots && Definition->Icon ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	if (ResultSlots) AddItemSlot(ResultSlots, Definition, FText::AsNumber(static_cast<int64>(Selected->CraftYield) * CraftQuantity));

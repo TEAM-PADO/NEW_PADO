@@ -53,9 +53,9 @@ void UPDInventoryItemWidget::Setup(
 	RefreshBackground();
 	SetQuickslot(INDEX_NONE, false);
 
-	if (UTexture2D* Icon = Definition ? Definition->Icon.Get() : nullptr)
+	if (UTexture2D* Icon = PDItemPresentation::ResolveItemIcon(Definition))
 	{
-		Image_Icon->SetBrushFromTexture(Icon);
+		PDItemPresentation::SetItemIcon(*Image_Icon, Icon);
 		Image_Icon->SetVisibility(ESlateVisibility::HitTestInvisible);
 	}
 	else
@@ -71,8 +71,10 @@ void UPDInventoryItemWidget::Setup(
 	if (Text_Category)
 	{
 		Text_Category->SetText(PDItemPresentation::MakeCategory(Definition));
-		Text_Category->SetVisibility(ESlateVisibility::HitTestInvisible);
+		Text_Category->SetVisibility(GetWidgetFromName(TEXT("Image_Category")) ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 	}
+	if (auto* NamePlate = GetWidgetFromName(TEXT("NamePlate")))
+		NamePlate->SetVisibility(PDItemPresentation::ResolveItemIcon(Definition) ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 	if (auto* CategoryIcon = Cast<UImage>(GetWidgetFromName(TEXT("Image_Category"))))
 	{
 		UTexture2D* Texture = PDItemPresentation::ResolveCategoryIcon(this, Definition);
@@ -105,7 +107,7 @@ void UPDInventoryItemWidget::SetupPreview(const FPDItemInstance& InItem, const F
 	Setup(nullptr, InItem, INDEX_NONE, InCellSize, false);
 	if (Text_Label) Text_Label->SetText(Name);
 	if (Text_Count) Text_Count->SetVisibility(ESlateVisibility::Collapsed);
-	if (Icon) Image_Icon->SetBrushFromTexture(Icon);
+	if (Icon) PDItemPresentation::SetItemIcon(*Image_Icon, Icon);
 	Image_Icon->SetVisibility(Icon ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	SetToolTip(nullptr);
 	SetVisibility(ESlateVisibility::HitTestInvisible);
@@ -272,7 +274,7 @@ FReply UPDInventoryItemWidget::NativeOnMouseButtonDown(const FGeometry& InGeomet
 		return FReply::Handled().DetectDrag(TakeWidget(), EKeys::LeftMouseButton);
 	}
 
-	// 상자·시체의 아이템에는 메뉴가 없다. 가져와서 정리한다. 창고의 아이템은 나누기만 있다.
+	// 상자·시체는 가져와서 정리한다. 창고에는 나누기·판매·버리기 메뉴를 연다.
 	if (InMouseEvent.GetEffectingButton() == EKeys::RightMouseButton && bFromSafePocket)
 	{
 		OwnerScreen->WithdrawSafePocket(Item, true);
