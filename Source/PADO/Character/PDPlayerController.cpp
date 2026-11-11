@@ -10,6 +10,7 @@
 #include "Core/Station/PDStationGameState.h"
 #include "Core/Raid/PDRaidGameMode.h"
 #include "Core/Raid/PDRaidGameState.h"
+#include "Core/Raid/PDRaidResultSubsystem.h"
 #include "Core/GameFlow/PDGameFlowSubsystem.h"
 #include "Core/Profile/PDProfileSubsystem.h"
 #include "Core/Profile/PDSessionProfileSubsystem.h"
@@ -728,6 +729,28 @@ void APDPlayerController::ClientNotifyRaidResult_Implementation(bool bExtracted,
 		if (UPDUISubsystem* UI = LocalPlayer->GetSubsystem<UPDUISubsystem>())
 		{
 			UI->PresentRaidResult(bExtracted, bPartyResolved, DeathTransitionSeconds);
+		}
+	}
+}
+
+void APDPlayerController::ClientReceiveRaidResultPresentation_Implementation(const FPDRaidResultPresentation& Result)
+{
+	if (UGameInstance* Instance = GetGameInstance())
+	{
+		if (UPDRaidResultSubsystem* Results = Instance->GetSubsystem<UPDRaidResultSubsystem>())
+		{
+			Results->PublishConfirmedResult(Result);
+		}
+	}
+}
+
+void APDPlayerController::ClientClearRaidResultPresentation_Implementation(const FGuid NewRaidId)
+{
+	if (UGameInstance* Instance = GetGameInstance())
+	{
+		if (UPDRaidResultSubsystem* Results = Instance->GetSubsystem<UPDRaidResultSubsystem>())
+		{
+			Results->ClearForNewRaid(NewRaidId);
 		}
 	}
 }

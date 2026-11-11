@@ -1,0 +1,256 @@
+// 포함 기능
+// - 공용 감지 컴포넌트로 시야 표적 수집(머리만 노출된 플레이어 포함)
+// - 공원 안 30m 이내 0.5초 연속 목격 또는 플레이어의 유효 선제 피해로 전투 시작
+// - 가장 가까운 유효 플레이어를 10초 유지, 표적 무효화 시 즉시 재선정, 유지 종료 후 재선정
+// - 교전 중 시야는 발견 거리와 분리. 사격 거리까지 추격(공원 밖 포함), 시야 상실 시 마지막 목격 위치 이동·수색
+// - 이동 실패·중단 시 수색은 그 자리에서 진행, 추격·귀환은 대기 후 재요청
+// - 수색 실패 시 공원 귀환, 귀환 중 재발견·유효 피격 시 재교전, 귀환 완료 시 대기
+// - 상태별 StateTree 태스크(Hunter Idle/Combat/Search/Return)가 진입 동작과 갱신을 맡는다.
+//   C++은 전환 신호만 내고, 다음 상태는 StateTree 전환(Hunter Transition Signal 조건)이 고른다.
+#pragma once
+
+#include "CoreMinimal.h"
+#include "AIController.h"
+#include "PDHunterAIController.generated.h"
+
+class APDHunter;
+class APDBossCharacterBase;
+class UAIPerceptionComponent;
+class UAISenseConfig_Sight;
+class UPDAITargetSensingComponent;
+class UStateTreeAIComponent;
+struct FPDDamageEvent;
+struct FPDHunterStateTaskBase;
+
+/**
+ * 컨트롤러 내부 행동. 보스 공통 교전 단계는 대기=Dormant, 교전·수색=Engaged, 귀환=Returning이다.
+ * StateTree의 Combat 상태는 Chase로 관찰한다(사거리 밖 추격과 사거리 안 교전을 함께 맡는다).
+ */
+UENUM(BlueprintType)
+enum class EPDHunterBehavior : uint8
+{
+	Idle,
+	Chase UMETA(DisplayName="Combat"),
+	Search,
+	Return,
+	Stopped
+};
+
+/**
+ * StateTree 전환 조건이 읽는 값. C++이 감지·교전 규칙으로 갱신하고, 상태별 태스크가 진입할 때 지운다.
+ * 조건 평가는 값만 읽는다. 표적 선정·이동·시간 누적은 상태 태스크의 갱신과 피격 처리에서 한다.
+ */
+UENUM()
+enum class EPDHunterTransitionSignal : uint8
+{
+	/**
+	 * 대기·귀환: 발견(대기는 공원 안) 또는 유효 피격. 수색: 표적 재발견, 표적이 없을 때 유효 피격, 우선 표적.
+	 * 수색에서는 요청만 남고 표적 적용·추격·공격은 Hunter Combat 진입 뒤에 한다.
+	 */
+	CombatRequested UMETA(DisplayName="Combat Requested"),
+	/** 교전: 표적 무효화 후 대체 표적 없음, 또는 추적 조준이 아닐 때 시야 상실. 고정 사격 중 엄폐는 해당하지 않는다. */
+	TargetLost UMETA(DisplayName="Target Lost"),
+	/** 수색: 마지막 목격 위치에 도착(또는 이동 종료)한 뒤 수색 시간을 채움. */
+	SearchFinished UMETA(DisplayName="Search Finished"),
+	/** 귀환: 같은 층의 실제 시작 위치에 도착. 재발견과 같은 판단에서 정하고, 재발견이 있으면 세우지 않는다. */
+	ArrivedHome UMETA(DisplayName="Arrived Home")
+};
+
+UCLASS()
+class PADO_API APDHunterAIController : public AAIController
+{
+	GENERATED_BODY()
+
+public:
+	APDHunterAIController();
+
+	/** 현재 행동 관찰용. 마지막으로 진입한 StateTree 상태다. */
+	EPDHunterBehavior GetBehavior() const { return Behavior; }
+	AActor* GetCurrentTarget() const { return CurrentTarget.Get(); }
+	bool IsTargetVisible() const { return bTargetVisible; }
+	/** 현재 표적 유지시간이 남았다. 끝나면 다음 갱신에서 가장 가까운 유효 플레이어를 다시 고른다. */
+	bool IsTargetLocked() const { return BehaviorTime < TargetLockEndTime; }
+
+	/**
+	 * 덫 반응 등 우선 표적 전환. 유효한 플레이어면 즉시 표적으로 삼고 유지시간을 처음부터 센다.
+	 * 교전 중이면 바로 바꾼다. 대기·수색·귀환 중이면 교전 요청만 남기고, 다음 StateTree 갱신에서 교전 상태로 들어간다
+	 * (그때까지 GetCurrentTarget은 바뀌지 않는다). 반환값은 요청이 받아들여졌는지다.
+	 */
+	bool SetPriorityTarget(AActor* NewTarget);
+
+	/** 전환 조건 평가용. 값만 읽는다. */
+	bool HasTransitionSignal(EPDHunterTransitionSignal Signal) const;
+
+#if WITH_DEV_AUTOMATION_TESTS
+	/**
+	 * 시험 전용. 빙의할 때 ST_Hunter를 시작하지 않는다. ST_Hunter의 문맥은 BP_PDHunter이므로 C++ 사냥꾼으로는 시작할 수 없다.
+	 * 판단 시험은 에셋 없이 진입·갱신 API를 직접 부른다. Possess 전에 설정한다.
+	 */
+	void SetSkipStateTreeStartForTests(const bool bSkip) { bSkipStateTreeStartForTests = bSkip; }
+#endif
+
+	virtual void OnMoveCompleted(FAIRequestID RequestID, const FPathFollowingResult& Result) override;
+	virtual void GetPlayerViewPoint(FVector& Location, FRotator& Rotation) const override;
+
+protected:
+	friend struct FPDHunterStateTaskBase;
+#if WITH_DEV_AUTOMATION_TESTS
+	friend struct FPDHunterTestDriver;
+	friend class FPDHunterBehaviorTest;
+	friend class FPDHunterSightBoundaryTest;
+	friend class FPDHunterMoveRecoveryTest;
+	friend class FPDHunterStateTreeTransitionTest;
+#endif
+	virtual void OnPossess(APawn* InPawn) override;
+	virtual void OnUnPossess() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
+	UPROPERTY(VisibleAnywhere, Category="PADO|Boss|Hunter")
+	TObjectPtr<UAIPerceptionComponent> Perception;
+	UPROPERTY(VisibleAnywhere, Category="PADO|Boss|Hunter")
+	TObjectPtr<UAISenseConfig_Sight> SightConfig;
+	UPROPERTY(VisibleAnywhere, Category="PADO|Boss|Hunter")
+	TObjectPtr<UPDAITargetSensingComponent> TargetSensing;
+	UPROPERTY(VisibleAnywhere, Category="PADO|Boss|Hunter")
+	TObjectPtr<UStateTreeAIComponent> StateTreeAI;
+
+	/** 전투 전·귀환 중 발견 거리. 교전 중 시야 한계와 별개다. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Target", meta=(ClampMin="0.0", Units="cm"))
+	float DetectionRange = 3000.0f;
+	/**
+	 * 교전 중 시야 한계. 이 거리 안에서 가려지지 않은 표적은 공원 밖으로 달아나도 계속 보고 추격한다.
+	 * 실제로 가려지거나 이 거리를 넘으면 마지막 목격 위치를 수색한다. 시험값.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Target", meta=(ClampMin="0.0", Units="cm"))
+	float CombatSightRange = 10000.0f;
+	/** 발견에 필요한 연속 목격 시간. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Target", meta=(ClampMin="0.0", Units="s"))
+	float DetectionSeconds = 0.5f;
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Target", meta=(ClampMin="0.0", Units="s"))
+	float TargetLockSeconds = 10.0f;
+	/** 보이는 표적과 이 거리 안이면 멈춰서 조준 위치를 유지한다. 스나이퍼 사거리 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Chase", meta=(ClampMin="0.0", Units="cm"))
+	float AttackRange = 3000.0f;
+	/** 마지막 목격 위치에 도착한 뒤 주변을 살피는 시간. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Chase", meta=(ClampMin="0.0", Units="s"))
+	float SearchSeconds = 4.0f;
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Chase", meta=(ClampMin="10.0", Units="cm"))
+	float SearchAcceptanceRadius = 150.0f;
+	/** 표적 추격 이동이 실패·중단된 뒤 다시 요청하기까지의 시간. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Chase", meta=(ClampMin="0.1", Units="s"))
+	float ChaseRetrySeconds = 1.0f;
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Return", meta=(ClampMin="10.0", Units="cm"))
+	float HomeAcceptanceRadius = 100.0f;
+	/** 귀환 경로 이동이 실패한 뒤 다시 요청하기까지의 시간. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Return", meta=(ClampMin="0.1", Units="s"))
+	float ReturnRetrySeconds = 2.0f;
+
+private:
+	/**
+	 * 상태별 태스크 진입. 이 상태의 시작 동작(교전 시작, 수색 이동, 귀환 이동, 귀환 마무리)을 실행하고
+	 * 남은 전환 신호를 지운다.
+	 */
+	bool EnterStateTreeBehavior(EPDHunterBehavior State);
+	/**
+	 * 상태별 태스크 갱신. 현재 상태의 태스크만 0.1초마다 감지·행동·공격을 한 번 실행한다.
+	 * 같은 프레임의 두 번째 호출과 다른 상태(부모 상태 등)의 태스크 호출은 무시한다.
+	 */
+	void TickStateTreeBehavior(EPDHunterBehavior State, float DeltaSeconds);
+	/** TickStateTreeBehavior 본체. 중복 판단 방지에 쓸 프레임 번호를 받는다(실행 중에는 GFrameCounter, 시험은 자체 번호). */
+	void TickStateTreeBehaviorAtFrame(EPDHunterBehavior State, float DeltaSeconds, uint64 Frame);
+
+	/** 감지 컴포넌트로 현재 보이는 적대 대상을 모아 한 번 판단한다. */
+	void RefreshBehavior(float DeltaSeconds);
+	/** 보이는 대상과 경과 시간으로 한 단계 진행한다. 지각 시스템과 분리해 시험할 수 있다. */
+	void UpdateBehavior(const TArray<AActor*>& VisibleActors, float DeltaSeconds);
+	void UpdateCombat(const TArray<AActor*>& EligibleVisible, float DeltaSeconds);
+	void UpdateReturn();
+
+	/** 수평 반경 안이고 높이 차가 보스 캡슐 반 높이 이내다. 위아래로 겹친 다른 층은 도착으로 보지 않는다. */
+	bool IsSameFloorNear(const FVector& Location, const FVector& Goal, float Radius) const;
+	/** 조작 가능한(기절·사망·탈출·접속 종료가 아닌) 플레이어 몸이다. */
+	bool IsEligibleTarget(const AActor* Candidate) const;
+	/** 발견 조건을 만족한 연속 목격 시간을 갱신하고, 0.5초를 채운 가장 가까운 플레이어를 돌려준다. */
+	AActor* UpdateDiscovery(const TArray<AActor*>& EligibleVisible, float DeltaSeconds, bool bRequirePark);
+
+	// 전환 신호. C++은 신호만 남기고, 진입 동작은 상태 태스크가 실행한다.
+	/** 교전 요청의 출처. 시야 요청은 판단마다 다시 확인하고, 피격·우선 표적 요청은 교전 진입이 소비할 때까지 유지한다. */
+	enum class ECombatRequestSource : uint8 { Sight, Damage, Priority };
+	/**
+	 * 교전 요청. 요청 표적은 Combat Requested 조건과 교전 진입이 같은 규칙(IsCombatRequestValid)으로 쓴다.
+	 * bEngage: 진입 시 교전 단계 전환과 표적 유지(대기·귀환). bLockTarget: 진입 시 이 표적으로 유지시간을 새로 센다.
+	 * 먼저 들어온 유효 요청을 유지하고, 우선 표적은 덮어쓴다.
+	 */
+	bool RequestCombat(AActor* Target, bool bEngage, bool bLockTarget, ECombatRequestSource Source);
+	/** 대기·귀환에서 교전 요청. bFromSight: 발견(시야)인지, 피격인지. */
+	bool RequestEngage(AActor* Target, bool bFromSight);
+	/** 수색 중 교전할 표적을 찾음. 표적 적용·추격·공격은 Hunter Combat 진입 뒤에 한다. */
+	void RequestResumeFromSearch(AActor& Target, bool bLockTarget);
+	/** 요청 표적이 유효하고, 교전 단계 전환이 필요하면 가능하다. */
+	bool IsCombatRequestValid() const;
+	void ClearTransitionSignals();
+	/** 레이드 초기화(시작 인원 확정) 후 살아 있고 사망·레이드 종료 단계가 아니다. Engage가 성공할 수 있다. */
+	bool CanEngage() const;
+	bool HasArrivedHome() const;
+	/** 이번 판단에서 공격·재배치가 따를 행동. 표적 상실·수색 완료 신호를 반영한다. */
+	EPDHunterBehavior GetStepBehavior() const;
+
+	bool Engage(AActor* Target);
+	void LockTarget(AActor* Target);
+	void ApproachTarget(AActor& Target);
+	void UpdateRecoveryReposition();
+	void BeginSearch();
+	void BeginReturn();
+	void FinishReturn();
+	/** GoalActor가 있으면 그 액터를, 없으면 Goal 위치를 향해 이동을 요청한다. */
+	void MoveToGoal(const FVector& Goal, float AcceptanceRadius, AActor* GoalActor = nullptr, bool bAllowPartialPath = true);
+	void ClearTarget();
+
+	void HandleDamaged(const FPDDamageEvent& Event);
+	UFUNCTION()
+	void HandleBossDied(APDBossCharacterBase* DeadBoss);
+	void StopBehavior();
+
+	TWeakObjectPtr<APDHunter> Hunter;
+	TWeakObjectPtr<AActor> CurrentTarget;
+	EPDHunterBehavior Behavior = EPDHunterBehavior::Idle;
+	bool bTargetVisible = false;
+	/** 판단에 쓰는 누적 시간. 갱신 주기마다 같은 간격으로 늘어난다. */
+	float BehaviorTime = 0.0f;
+	float TargetLockEndTime = 0.0f;
+	float SearchElapsed = 0.0f;
+	float NextReturnMoveTime = 0.0f;
+	float NextChaseMoveTime = 0.0f;
+	/**
+	 * 현재 이동 요청이 도착·실패·중단으로 끝났다. 수색은 그 자리에서 살피기로 넘어가고,
+	 * 추격은 bMoveReachedGoal이 거짓이면, 귀환은 시작 위치에서 멀면 재요청 대기 시간을 둔다.
+	 */
+	bool bMoveEnded = false;
+	/** 목적지에 도착했다. 완료 시점의 UPathFollowingComponent::DidMoveReachGoal(부분 경로 끝 제외)을 따른다. */
+	bool bMoveReachedGoal = false;
+	FAIRequestID ActiveMoveRequestID;
+	FAIRequestID RecoveryMoveRequestID = FAIRequestID::InvalidRequest;
+	bool bRecoveryRepositionAttempted = false;
+	TWeakObjectPtr<AActor> MoveGoalActor;
+	/** 플레이어별 연속 목격 시간. 보이지 않거나 조작할 수 없게 되면 지운다. */
+	TMap<TWeakObjectPtr<AActor>, float> SightSeconds;
+	FDelegateHandle DamagedHandle;
+
+	bool bCombatRequested = false;
+	/** 대기·귀환에서 온 요청이라 교전 진입 시 Engage(교전 단계 전환 + 표적 유지)를 한다. */
+	bool bCombatRequestEngages = false;
+	/** 수색 중 새로 고른 표적이라 교전 진입 시 유지시간을 새로 센다. 유지 중인 표적을 다시 본 경우는 거짓이다. */
+	bool bCombatRequestLocks = false;
+	/** 시야로 생긴 요청이다. 판단 시작에 지우고, 그 판단에서 여전히 보이면 다시 세운다. */
+	bool bCombatRequestFromSight = false;
+	TWeakObjectPtr<AActor> CombatRequestTarget;
+	// 아래 신호는 판단(0.1초)마다 다시 계산한다. 재발견과 같은 판단에서 정해지므로 함께 평가된다.
+	bool bTargetLostSignal = false;
+	bool bSearchFinishedSignal = false;
+	bool bArrivedHomeSignal = false;
+	float StateTreeStepElapsed = 0.0f;
+	uint64 LastStateTreeStepFrame = 0;
+#if WITH_DEV_AUTOMATION_TESTS
+	bool bSkipStateTreeStartForTests = false;
+#endif
+};
