@@ -1,11 +1,17 @@
 #include "PDHunter.h"
 
 #include "PDHunterAIController.h"
+#include "PDHunterCombatComponent.h"
+#include "AI/Components/PDAIWeaponControlComponent.h"
 #include "PADO/AI/Boss/PDBossArena.h"
+#include "PADO/AI/RangedEnemy/Equipment/PDAIEquipmentComponent.h"
 
 APDHunter::APDHunter(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
 {
+	AIEquipment = CreateDefaultSubobject<UPDAIEquipmentComponent>(TEXT("AIEquipment"));
+	Combat = CreateDefaultSubobject<UPDHunterCombatComponent>(TEXT("Combat"));
+	WeaponControl = CreateDefaultSubobject<UPDAIWeaponControlComponent>(TEXT("WeaponControl"));
 	AIControllerClass = APDHunterAIController::StaticClass();
 	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
 	MaxHealthByStartingPlayerCount = {1600.0f, 2720.0f, 3840.0f, 4960.0f};
@@ -16,6 +22,7 @@ APDHunter::APDHunter(const FObjectInitializer& ObjectInitializer)
 void APDHunter::BeginPlay()
 {
 	Super::BeginPlay();
+	if (HasAuthority()) AIEquipment->RefreshEquipment();
 	// 캡슐 중심이 아닌 발 위치를 저장한다. 귀환 이동과 도착 판정이 NavMesh 높이를 기준으로 한다.
 	HomeLocation = GetNavAgentLocation();
 	HomeRotation = FRotator(0.0f, GetActorRotation().Yaw, 0.0f);
@@ -25,8 +32,30 @@ void APDHunter::BeginPlay()
 	}
 }
 
+void APDHunter::PossessedBy(AController* NewController)
+{
+	Super::PossessedBy(NewController);
+	if (HasAuthority()) AIEquipment->RefreshEquipment();
+}
+
 bool APDHunter::IsInsidePark(const FVector& Location) const
 {
 	// 공원 참조를 빠뜨린 배치가 맵 어디서든 교전을 시작하지 않도록 공원 밖으로 본다.
 	return IsValid(Park) && Park->ContainsLocation2D(Location);
+}
+
+EPDAimState APDHunter::GetAimState() const
+{
+	// 샷건은 견착 상태로 쏜다. 공용 조준 추적이 견착 산탄 반각(5도)을 쓴다.
+	switch (Combat->GetPhase())
+	{
+	case EPDHunterAttackPhase::Idle: return EPDAimState::Idle;
+	case EPDHunterAttackPhase::Shotgun: return EPDAimState::Shouldered;
+	default: return EPDAimState::Aiming;
+	}
+}
+void APDHunter::StopBossActions_Implementation()
+{
+	Combat->StopAttack();
+	Super::StopBossActions_Implementation();
 }
