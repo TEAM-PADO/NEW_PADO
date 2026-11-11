@@ -153,7 +153,7 @@ public:
 
     /** Shouldered and Aiming share the movement aim intent, so they move at the same speed. */
     UFUNCTION(BlueprintCallable, Category="PADO|Aim") void SetAimState(EPDAimState NewAimState);
-    /** Machines that do not choose the state (server for a remote player, simulated proxies) see Shouldered as Aiming. */
+    /** 원격 몸도 복제된 견착/조준 단계를 사용해 같은 카메라 포즈를 선택합니다. */
     UFUNCTION(BlueprintPure, Category="PADO|Aim") virtual EPDAimState GetAimState() const override;
     /** With bRequireHeldItemToAim, an item must be held. A held quickslot item (heal) never aims; its right click targets a teammate. */
     UFUNCTION(BlueprintPure, Category="PADO|Aim") bool CanEnterAimState() const;
@@ -230,8 +230,11 @@ private:
     UFUNCTION(NetMulticast, Unreliable) void MulticastPlayFlashlightSound(bool bTurnedOn);
     UFUNCTION() void OnRep_FlashlightOn();
     void UpdateFlashlight();
-    /** Chosen on the machine that sets it; other machines derive the state from the movement aim intent. */
+    /** 소유자는 즉시 적용하고 서버가 원격 관전자에게 전달합니다. 이동 예측의 aim intent와는 별개입니다. */
+    UPROPERTY(Replicated)
     EPDAimState AimState = EPDAimState::Idle;
+    UFUNCTION(Server, Reliable) 
+    void ServerSetAimState(EPDAimState NewAimState);
     EPDAimState LastBroadcastAimState = EPDAimState::Idle;
     /** A wrong PlayerState class repeats at every init boundary, so warn once. */
     bool bWarnedUnexpectedPlayerState = false;

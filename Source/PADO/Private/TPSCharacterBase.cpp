@@ -146,7 +146,7 @@ void ATPSCharacterBase::NotifyControllerChanged()
     // Intent held by the previous local controller must not outlive it.
     if (!IsLocallyControlled())
     {
-        SetAimState(EPDAimState::Idle);
+        if (HasAuthority()) SetAimState(EPDAimState::Idle);
         SetSprintIntent(false);
         SetWalkIntent(false);
         SetCrouchIntent(false);
@@ -648,7 +648,13 @@ void ATPSCharacterBase::SetAimState(EPDAimState NewAimState)
     {
         NewAimState = EPDAimState::Idle;
     }
+    const bool bChanged = AimState != NewAimState;
     AimState = NewAimState;
+    if (bChanged)
+    {
+        if (HasAuthority()) ForceNetUpdate();
+        else if (IsLocallyControlled()) ServerSetAimState(NewAimState);
+    }
     // Both raised states share the predicted aim intent, so the server replays the same speed.
     // A throw in progress keeps it raised after the input lets go.
     SetAimIntent(NewAimState != EPDAimState::Idle || IsAimHeldByAction());
@@ -656,9 +662,21 @@ void ATPSCharacterBase::SetAimState(EPDAimState NewAimState)
 
 EPDAimState ATPSCharacterBase::GetAimState() const
 {
+    if (!IsAlive()) return EPDAimState::Idle;
     if (AimState != EPDAimState::Idle) return AimState;
     if (IsAimHeldByAction()) return EPDAimState::Shouldered;
     return GetTPSMovement()->IsAiming() ? EPDAimState::Aiming : EPDAimState::Idle;
+}
+
+void ATPSCharacterBase::ServerSetAimState_Implementation(EPDAimState NewAimState)
+{
+    if (NewAimState != EPDAimState::Idle && NewAimState != EPDAimState::Shouldered
+        && NewAimState != EPDAimState::Aiming) return;
+    if (NewAimState != EPDAimState::Idle && !CanEnterAimState()) NewAimState = EPDAimState::Idle;
+    if (AimState == NewAimState) return;
+    // 이동 속도/예측은 기존 CMC 이동 패킷을 따릅니다. 이 RPC는 표시 단계만 전달합니다.
+    AimState = NewAimState;
+    ForceNetUpdate();
 }
 
 bool ATPSCharacterBase::IsHeldItemReloading() const
@@ -692,13 +710,13 @@ bool ATPSCharacterBase::CanEnterAimState() const
 void ATPSCharacterBase::UpdateAimState()
 {
     // Losing the weapon while raised leaves nothing to aim; drop and destruction both end here.
-    // Only the machine that chose the state resets it, so the server never overrides predicted intent.
-    if (AimState != EPDAimState::Idle && !CanEnterAimState())
+    // 원격 프록시는 보유품 복제 도착 순서 때문에 수신한 조준 단계를 지우면 안 됩니다.
+    if ((HasAuthority() || IsLocallyControlled()) && AimState != EPDAimState::Idle && !CanEnterAimState())
     {
         SetAimState(EPDAimState::Idle);
     }
     // 조준 중에 재장전을 요청하면 조준을 풀고 평상시로 돌아간다. 재장전이 끝나도 다시 조준하지 않는다.
-    if (AimState == EPDAimState::Aiming && IsHeldItemReloading())
+    if ((HasAuthority() || IsLocallyControlled()) && AimState == EPDAimState::Aiming && IsHeldItemReloading())
     {
         SetAimState(EPDAimState::Idle);
     }
@@ -871,6 +889,7 @@ void ATPSCharacterBase::MulticastAnimationPulse_Implementation(UAnimMontage* Mon
 void ATPSCharacterBase::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+    DOREPLIFETIME_CONDITION(ATPSCharacterBase, AimState, COND_SkipOwner);
     DOREPLIFETIME_CONDITION(ATPSCharacterBase, ReplicatedAimRotation, COND_SkipOwner);
     DOREPLIFETIME(ATPSCharacterBase, AnimationProfile);
     DOREPLIFETIME(ATPSCharacterBase, AnimationAction);
