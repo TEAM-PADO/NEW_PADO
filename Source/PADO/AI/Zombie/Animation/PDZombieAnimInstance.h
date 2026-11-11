@@ -49,7 +49,7 @@ protected:
 	FVector FootOffsetR = FVector::ZeroVector;
 	UPROPERTY(BlueprintReadOnly, Category="PADO|Zombie|Animation")
 	FVector PelvisOffset = FVector::ZeroVector;
-	/** 상체 Walk Slow 비율(0 = 대기, 1 = 걷기). 하체는 속도별 이동 동작, 상체는 움직이는 동안 늘 Walk Slow(싱크 마커로 발과 박자를 맞춤). */
+	/** 상체 Walk Slow 비율(0 = 대기, 1 = 걷기). 하체는 속도별 이동 동작, 상체는 움직이는 동안 늘 고정 빠르기 Walk Slow. */
 	UPROPERTY(BlueprintReadOnly, Category="PADO|Zombie|Animation")
 	float UpperWalkAlpha = 0.0f;
 
@@ -63,26 +63,14 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Zombie|Animation|UpperBody", meta=(ClampMin="0.0", ClampMax="1.0"))
 	float SearchUpperWalkAlpha = 0.25f;
 	/**
-	 * 상체가 다리 박자에서 벗어나는 비율(0 = 다리에 맞춤, 1 = 고정 빠르기로 흐느적).
-	 * 다리 박자를 그대로 따르면 뛸 때 팔이 2.5배로 빨라져 휘적거리므로 빨라질수록 박자 맞춤을 푼다.
+	 * ABP 상체 걷기에서 고정 빠르기 Walk Slow를 고르는 값(1 = 고정 빠르기, 0 = 다리 박자 맞춤). 항상 1이다.
+	 * 박자 맞춤은 팩 마커와 우리 마커가 발마다 겹쳐 팔 위치가 튀어(손 초당 400~900cm) 쓰지 않는다.
 	 */
 	UPROPERTY(BlueprintReadOnly, Category="PADO|Zombie|Animation")
-	float UpperFreeAlpha = 0.0f;
-	/**
-	 * 이 속도까지는 상체가 다리 박자에 맞춘다. 다리도 Walk Slow인 느린 걷기(60)에서만 맞춘다.
-	 * 박자 맞춘 동작과 고정 빠르기 동작을 오래 섞으면 같은 팔 동작이 두 박자로 겹쳐 뭉개지므로 섞는 구간을 좁게 둔다.
-	 */
-	UPROPERTY(EditDefaultsOnly, Category="PADO|Zombie|Animation|UpperBody", meta=(Units="cm/s"))
-	float UpperFreeStartSpeed = 80.0f;
-	/** 이 속도부터는(수색 150·추적 400) 상체가 고정 빠르기로만 움직인다. */
-	UPROPERTY(EditDefaultsOnly, Category="PADO|Zombie|Animation|UpperBody", meta=(Units="cm/s"))
-	float UpperFreeFullSpeed = 110.0f;
+	float UpperFreeAlpha = 1.0f;
 	/** 이 시간 넘게 멈춰 있어야 상체가 대기 동작으로 돌아간다(수색 지점마다 잠깐 서는 것으로는 바뀌지 않게). */
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Zombie|Animation|UpperBody", meta=(Units="s"))
 	float UpperStopHoldSeconds = 0.4f;
-	/** 이 시간 넘게 느리게(UpperFreeStartSpeed 아래) 움직여야 다리 박자 맞춤으로 돌아간다. */
-	UPROPERTY(EditDefaultsOnly, Category="PADO|Zombie|Animation|UpperBody", meta=(Units="s"))
-	float UpperSyncReturnSeconds = 1.2f;
 
 public:
 	/**
@@ -179,8 +167,6 @@ private:
 	float SmoothedYawRate = 0.0f;
 	bool bUpperMoving = false;
 	float UpperStoppedSeconds = 0.0f;
-	bool bUpperFree = false;
-	float UpperSlowSeconds = 0.0f;
 	FRotator LookAngles = FRotator::ZeroRotator;
 	float LookAlpha = 0.0f;
 	FVector2D HitAngle = FVector2D::ZeroVector;
