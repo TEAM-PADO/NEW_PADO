@@ -432,13 +432,19 @@ EStateTreeRunStatus FPDAICoverFireTask::Tick(FStateTreeExecutionContext& Context
 		Data.Enemy->SetCoverHold(true);
 		return EStateTreeRunStatus::Succeeded;
 	}
-	const APDRangedEnemyController* Controller = Cast<APDRangedEnemyController>(Data.Enemy->GetController());
-	const bool bReady = Controller && Controller->CanFireFromCurrentPosition()
+	APDRangedEnemyController* Controller = Cast<APDRangedEnemyController>(Data.Enemy->GetController());
+	const bool bSettled = Data.Enemy->HasCoverPosture(EPDAICoverPosture::Standing)
 		&& Data.Enemy->GetVelocity().SizeSquared2D() <= FMath::Square(Data.StoppedSpeed);
+	const bool bReady = Controller && bSettled && !Controller->IsMovingToFirePosition()
+		&& Controller->CanFireFromCurrentPosition();
 	if (!bReady)
 	{
 		Data.Enemy->SetCoverHold(true);
 		Data.bHoldReleased = false;
+		if (Controller && bSettled && !Controller->IsMovingToFirePosition())
+		{
+			Controller->TryMoveToFirePosition();
+		}
 		Data.ReadyWaitSeconds += DeltaTime;
 		return Data.ReadyWaitSeconds >= FMath::Max(0.1f, Data.ReadyTimeoutSeconds)
 			? EStateTreeRunStatus::Failed : EStateTreeRunStatus::Running;
@@ -456,6 +462,10 @@ void FPDAICoverFireTask::ExitState(FStateTreeExecutionContext& Context, const FS
 {
 	FInstanceDataType& Data = Context.GetInstanceData(*this);
 	if (!IsValid(Data.Enemy)) return;
+	if (auto* Controller = Cast<APDRangedEnemyController>(Data.Enemy->GetController()))
+	{
+		Controller->StopFirePositionMove();
+	}
 	Data.Enemy->OnBurstEnded.Remove(Data.BurstEndedHandle);
 	Data.BurstEndedHandle.Reset();
 	// 연발이 끝나 숨으러 가는 동안 쏘지 않는다. 엄폐 주기를 벗어나는 경우는 부모 태스크가 다시 푼다.

@@ -7,17 +7,27 @@
 
 #include "CoreMinimal.h"
 #include "PADO/AI/Boss/PDBossCharacterBase.h"
+#include "AbilitySystem/Interface/PDAimStateProvider.h"
 #include "PDHunter.generated.h"
 
 class APDBossArena;
+class UPDAIEquipmentComponent;
+class UPDHunterCombatComponent;
+class UPDAIWeaponControlComponent;
 
 UCLASS()
-class PADO_API APDHunter : public APDBossCharacterBase
+class PADO_API APDHunter : public APDBossCharacterBase, public IPDAimStateProvider
 {
 	GENERATED_BODY()
 
 public:
 	explicit APDHunter(const FObjectInitializer& ObjectInitializer);
+	UFUNCTION(BlueprintPure, Category="PADO|Boss|Hunter")
+	UPDHunterCombatComponent* GetCombatComponent() const { return Combat; }
+	virtual EPDAimState GetAimState() const override;
+
+	UFUNCTION(BlueprintPure, Category="PADO|Boss|Hunter|Equipment")
+	UPDAIEquipmentComponent* GetAIEquipmentComponent() const { return AIEquipment; }
 
 	/** 공원 구역이 지정되지 않았으면 어느 위치도 공원 안으로 보지 않는다(BeginPlay에서 경고). */
 	UFUNCTION(BlueprintPure, Category="PADO|Boss|Hunter")
@@ -33,8 +43,17 @@ protected:
 	friend class FPDHunterBehaviorTest;
 	friend class FPDHunterSightBoundaryTest;
 	friend class FPDHunterMoveRecoveryTest;
+	friend class FPDHunterStateTreeTransitionTest;
 #endif
 	virtual void BeginPlay() override;
+	virtual void PossessedBy(AController* NewController) override;
+	virtual void StopBossActions_Implementation() override;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="PADO|Boss|Hunter") TObjectPtr<UPDHunterCombatComponent> Combat;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="PADO|Boss|Hunter") TObjectPtr<UPDAIWeaponControlComponent> WeaponControl;
+
+	/** 공용 인벤토리에 무기·방어구·시작 물품 프리셋을 적용한다. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="PADO|Boss|Hunter|Equipment")
+	TObjectPtr<UPDAIEquipmentComponent> AIEquipment;
 
 	/** 레벨에 배치한 공원 구역. 전투 전 발견 판정에 쓴다. 전투 중 추격은 공원 밖까지 이어진다. */
 	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category="PADO|Boss|Hunter")
