@@ -5,6 +5,27 @@
 #include "CoreMinimal.h"
 #include "PDZombieAttackState.generated.h"
 
+class UAnimMontage;
+
+/** 공격 동작 하나. 휘두르는 순간이 준비 끝(타격 판정)에 오도록 재생 시작 지점을 옮겨 재생한다. */
+USTRUCT(BlueprintType)
+struct FPDZombieAttackAnim
+{
+	GENERATED_BODY()
+
+	/** 상체(UpperBody 슬롯) 공격 몽타주. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	TObjectPtr<UAnimMontage> Montage;
+
+	/** 원래 속도로 재생할 때 휘두르는 순간(몽타주 시간, 초). 0이면 처음부터 원래 속도로 재생한다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0.0", Units="s"))
+	float StrikeSeconds = 0.0f;
+
+	/** 이 몽타주 시간에 동작을 풀어(0.3초) 평소 자세로 돌아간다. 반복 동작을 한 번만 휘두르게 한다. 0이면 끝까지 재생한다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0.0", Units="s"))
+	float EndSeconds = 0.0f;
+};
+
 UENUM(BlueprintType)
 enum class EPDZombieAttackPhase : uint8
 {
@@ -30,4 +51,12 @@ struct FPDZombieAttackState
 	/** 준비 중에는 시작 순간 표적 방향, 타격 뒤에는 실제로 휘두른(그 순간 바라본) 수평 방향. */
 	UPROPERTY(BlueprintReadOnly)
 	FVector LockedDirection = FVector::ForwardVector;
+
+	/** 이번 공격에 고른 동작(APDZombie::AttackAnims 순번). 모든 기기가 같은 동작을 재생한다. */
+	UPROPERTY(BlueprintReadOnly)
+	uint8 AnimIndex = 0;
+
+	/** 이번 공격 동작을 좌우 반전해 재생한다(왼손 동작 → 오른손). */
+	UPROPERTY(BlueprintReadOnly)
+	bool bMirrored = false;
 };

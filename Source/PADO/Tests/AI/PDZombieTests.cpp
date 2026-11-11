@@ -109,17 +109,40 @@ bool FPDZombieAttackTest::RunTest(const FString& Parameters)
 	// 휘두르는 순간이 준비 끝에 오도록 몽타주 시작 지점·속도를 고른다.
 	float StartSeconds = -1.0f;
 	float PlayRate = -1.0f;
-	Zombie->GetAttackMontageTiming(StartSeconds, PlayRate);
+	FPDZombieAttackAnim Anim;
+	Zombie->GetAttackMontageTiming(Anim, StartSeconds, PlayRate);
 	TestTrue(TEXT("휘두름 시각이 없으면 처음부터 원래 속도"), StartSeconds == 0.0f && PlayRate == 1.0f);
-	Zombie->AttackMontageStrikeSeconds = Zombie->WindupSeconds + 0.5f;
-	Zombie->GetAttackMontageTiming(StartSeconds, PlayRate);
+	Anim.StrikeSeconds = Zombie->WindupSeconds + 0.5f;
+	Zombie->GetAttackMontageTiming(Anim, StartSeconds, PlayRate);
 	TestEqual(TEXT("휘두름이 늦으면 앞부분을 건너뜀"), StartSeconds, 0.5f);
 	TestEqual(TEXT("앞부분을 건너뛰면 원래 속도"), PlayRate, 1.0f);
-	Zombie->AttackMontageStrikeSeconds = Zombie->WindupSeconds * 0.5f;
-	Zombie->GetAttackMontageTiming(StartSeconds, PlayRate);
+	Anim.StrikeSeconds = Zombie->WindupSeconds * 0.5f;
+	Zombie->GetAttackMontageTiming(Anim, StartSeconds, PlayRate);
 	TestEqual(TEXT("휘두름이 이르면 처음부터"), StartSeconds, 0.0f);
 	TestEqual(TEXT("휘두름이 이르면 느리게 재생"), PlayRate, 0.5f);
-	Zombie->AttackMontageStrikeSeconds = 0.0f;
+
+	// 공격 동작은 무작위로 고르되 직전 동작은 반복하지 않는다. 하나뿐이거나 없으면 0번.
+	TestEqual(TEXT("동작이 없으면 0번"), Zombie->PickAttackAnimIndex(), 0);
+	TestNull(TEXT("동작이 없으면 재생할 동작 없음"), Zombie->GetCurrentAttackAnim());
+	Zombie->AttackAnims.SetNum(4);
+	int32 PreviousIndex = Zombie->PickAttackAnimIndex();
+	bool bInRange = Zombie->AttackAnims.IsValidIndex(PreviousIndex);
+	bool bNoRepeat = true;
+	TSet<int32> Seen{PreviousIndex};
+	for (int32 Index = 0; Index < 60; ++Index)
+	{
+		const int32 Next = Zombie->PickAttackAnimIndex();
+		bInRange &= Zombie->AttackAnims.IsValidIndex(Next);
+		bNoRepeat &= Next != PreviousIndex;
+		Seen.Add(Next);
+		PreviousIndex = Next;
+	}
+	TestTrue(TEXT("고른 동작은 목록 안"), bInRange);
+	TestTrue(TEXT("직전 동작은 반복하지 않음"), bNoRepeat);
+	TestEqual(TEXT("모든 동작이 나옴"), Seen.Num(), 4);
+	Zombie->AttackAnims.SetNum(1);
+	TestEqual(TEXT("하나뿐이면 0번"), Zombie->PickAttackAnimIndex(), 0);
+	Zombie->AttackAnims.Reset();
 
 	TestFalse(TEXT("사거리 밖 표적에게는 공격을 시작하지 않음"), Zombie->CanStartAttack(Target));
 	Target->SetActorLocation(InFront(*Zombie, *Target, 50.0f));
@@ -213,6 +236,16 @@ bool FPDZombieAttackTest::RunTest(const FString& Parameters)
 	for (int32 Index = 0; Index < 20 && !bTurned; ++Index) bTurned = Zombie->TurnInPlaceStep(FVector::RightVector, 0.1f);
 	TestTrue(TEXT("다 돌면 완료"), bTurned && Zombie->GetYawDeltaTo(FVector::RightVector) < 3.0f);
 	Zombie->SetActorRotation(FRotator::ZeroRotator);
+
+	// 공격마다 반반 확률로 좌우 반전(오른손 공격). 여러 번 시작하면 둘 다 나온다.
+	bool bSawMirrored = false;
+	bool bSawNormal = false;
+	for (int32 Index = 0; Index < 40 && Zombie->StartAttack(Target); ++Index)
+	{
+		(Zombie->GetAttackState().bMirrored ? bSawMirrored : bSawNormal) = true;
+		Zombie->CancelAttack();
+	}
+	TestTrue(TEXT("반전·원래 공격이 모두 나옴"), bSawMirrored && bSawNormal);
 
 	// 준비 중 사망하면 예약 타격이 남지 않는다.
 	TestTrue(TEXT("세 번째 공격 시작"), Zombie->StartAttack(Target));
@@ -425,6 +458,12 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDZombieAnimTest,
 bool FPDZombieAnimTest::RunTest(const FString& Parameters)
 {
 	using Anim = UPDZombieAnimInstance;
+	// 공격 반전: 공격 중엔 그 공격 값, 끝난 뒤엔 몽타주가 풀릴 때까지 유지, 다 풀리면 끔.
+	TestTrue(TEXT("반전 공격 중이면 반전"), Anim::ResolveMirrorAttack(false, true, true, true));
+	TestFalse(TEXT("반전 안 한 공격이면 끔"), Anim::ResolveMirrorAttack(true, true, false, true));
+	TestTrue(TEXT("공격이 끝나도 몽타주가 남아 있으면 유지"), Anim::ResolveMirrorAttack(true, false, false, true));
+	TestFalse(TEXT("몽타주가 다 풀리면 끔"), Anim::ResolveMirrorAttack(true, false, false, false));
+	TestFalse(TEXT("공격 밖에서 새로 켜지지 않음"), Anim::ResolveMirrorAttack(false, false, true, true));
 	// 기울기: 오른쪽으로 돌면 오른쪽(+), 속도가 0이면 기울지 않음, 최대 각도 제한.
 	TestTrue(TEXT("오른쪽 회전은 오른쪽으로 기욺"), Anim::ComputeLeanDegrees(100.0f, 1.0f, 10.0f, 0.05f) > 0.0f);
 	TestEqual(TEXT("제자리 회전은 기울지 않음"), Anim::ComputeLeanDegrees(300.0f, 0.0f, 10.0f, 0.05f), 0.0f);
