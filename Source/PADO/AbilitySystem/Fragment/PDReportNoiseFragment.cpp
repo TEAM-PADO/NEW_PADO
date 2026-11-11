@@ -3,7 +3,9 @@
 #include "Components/ActorComponent.h"
 #include "Components/SceneComponent.h"
 #include "GameFramework/Actor.h"
+#include "GameFramework/GameplayMessageSubsystem.h"
 #include "GameFramework/Pawn.h"
+#include "PADO/AI/Noise/PDNoiseMessage.h"
 #include "Perception/AIPerceptionSystem.h"
 #include "Perception/AISense_Hearing.h"
 
@@ -88,6 +90,17 @@ bool UPDReportNoiseFragment::Execute(const FPDActionExecutionContext& Context) c
 	}
 	UAISense_Hearing::ReportNoiseEvent(
 		Context.SourceActor, Location, Loudness, NoiseInstigator, MaxRange, NoiseTag);
+	// 청각 반응과 별도로 소음을 집계하는 시스템(카르카스 소음 구역 점수)도 받을 수 있게 같은 소음을 메시지로 보낸다.
+	if (UGameplayMessageSubsystem::HasInstance(Context.SourceActor))
+	{
+		FPDNoiseMessage Message;
+		Message.Location = Location;
+		Message.Instigator = NoiseInstigator;
+		Message.NoiseTag = NoiseTag;
+		Message.Loudness = Loudness;
+		Message.MaxRange = MaxRange;
+		UGameplayMessageSubsystem::Get(Context.SourceActor).BroadcastMessage(TAG_PD_Message_AI_Noise, Message);
+	}
 	return true;
 }
 

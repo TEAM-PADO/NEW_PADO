@@ -11,7 +11,7 @@ class APDRangedEnemy;
 class USplineComponent;
 class UCharacterMovementComponent;
 
-enum class EPDAIHitCoverPhase : uint8 { WaitingForSearch, Moving, ChangingPosture, Guarding };
+enum class EPDAIHitCoverPhase : uint8 { WaitingForSearch, Moving, ChangingPosture, Guarding, Searching, Alerting };
 
 USTRUCT()
 struct FPDAIObserveData
@@ -299,6 +299,16 @@ struct FPDAIClearNoiseTask : public FStateTreeTaskCommonBase
 	virtual EStateTreeRunStatus EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
 };
 
+/** 같은 조사 위치의 반복 소리나 다른 판단 알림으로 살피기 시간을 초기화하지 않는다. */
+USTRUCT(meta=(DisplayName="Has New Investigation Noise", Category="AI Test"))
+struct FPDAINewInvestigationNoiseCondition : public FStateTreeConditionCommonBase
+{
+	GENERATED_BODY()
+	using FInstanceDataType = FPDAIClearNoiseData;
+	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
+	virtual bool TestCondition(FStateTreeExecutionContext& Context) const override;
+};
+
 USTRUCT()
 struct FPDAIClearLastSeenData
 {
@@ -331,6 +341,9 @@ struct FPDAIHitCoverData
 	FPDAICoverSelection Cover;
 	EPDAIHitCoverPhase Phase = EPDAIHitCoverPhase::WaitingForSearch;
 	float ElapsedSeconds = 0.0f;
+	uint32 HitRevision = 0;
+	bool bMovingToCover = true;
+	bool bEvading = false;
 	bool bStarted = false;
 	bool bOwnsFocus = false;
 	bool bRunSpeedApplied = false;
@@ -340,7 +353,7 @@ struct FPDAIHitCoverData
 	TWeakObjectPtr<UCharacterMovementComponent> SavedMovement;
 };
 
-/** 성공: 엄폐 후 경계 완료. 실패: 기존 피격 방향 돌아보기로 연결한다. 교전 분기는 이 상태보다 우선한다. */
+/** 피격 위치를 기준으로 방어·엄폐 접근·수색·경계한다. 발견한 플레이어와의 교전이 우선한다. */
 USTRUCT(meta=(DisplayName="Take Cover After Unseen Hit", Category="AI Test"))
 struct FPDAIHitCoverTask : public FStateTreeTaskCommonBase
 {
@@ -352,5 +365,6 @@ struct FPDAIHitCoverTask : public FStateTreeTaskCommonBase
 	virtual EStateTreeRunStatus Tick(FStateTreeExecutionContext& Context, float DeltaTime) const override;
 	virtual void ExitState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
 private:
-	static EStateTreeRunStatus Fail(FInstanceDataType& Data);
+	static void ContinueApproach(FInstanceDataType& Data);
+	static void BeginSearch(FInstanceDataType& Data);
 };
