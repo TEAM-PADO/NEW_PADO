@@ -29,6 +29,12 @@ namespace PDZombieVoiceRules
 	constexpr float AlertFadeInSeconds = 0.1f;
 }
 
+namespace PDZombieAttackRules
+{
+	/** 반복 공격 동작을 한 번 휘두른 뒤 평소 자세로 섞어 돌아가는 시간. */
+	constexpr float MontageEndBlendSeconds = 0.3f;
+}
+
 APDZombie::APDZombie(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
 {
@@ -248,20 +254,52 @@ void APDZombie::ApplyMaxHealth()
 	bHealthApplied = true;
 }
 
-void APDZombie::GetAttackMontageTiming(float& OutStartSeconds, float& OutPlayRate) const
+void APDZombie::GetAttackMontageTiming(const FPDZombieAttackAnim& Anim, float& OutStartSeconds, float& OutPlayRate) const
 {
 	OutStartSeconds = 0.0f;
 	OutPlayRate = 1.0f;
-	if (AttackMontageStrikeSeconds <= 0.0f || WindupSeconds <= 0.0f) return;
-	if (WindupSeconds < AttackMontageStrikeSeconds)
+	if (Anim.StrikeSeconds <= 0.0f || WindupSeconds <= 0.0f) return;
+	if (WindupSeconds < Anim.StrikeSeconds)
 	{
 		// 앞부분(팔을 드는 동작)을 건너뛰어 원래 속도를 유지한다.
-		OutStartSeconds = AttackMontageStrikeSeconds - WindupSeconds;
+		OutStartSeconds = Anim.StrikeSeconds - WindupSeconds;
 	}
 	else
 	{
-		OutPlayRate = AttackMontageStrikeSeconds / WindupSeconds;
+		OutPlayRate = Anim.StrikeSeconds / WindupSeconds;
 	}
+}
+
+int32 APDZombie::PickAttackAnimIndex()
+{
+	const int32 Count = AttackAnims.Num();
+	if (Count <= 1) return 0;
+	int32 Index = 0;
+	if (AttackAnims.IsValidIndex(LastAttackAnimIndex))
+	{
+		// 직전 동작을 뺀 나머지 중에서 고른다.
+		Index = FMath::RandRange(0, Count - 2);
+		if (Index >= LastAttackAnimIndex) ++Index;
+	}
+	else
+	{
+		Index = FMath::RandRange(0, Count - 1);
+	}
+	LastAttackAnimIndex = Index;
+	return Index;
+}
+
+const FPDZombieAttackAnim* APDZombie::GetCurrentAttackAnim() const
+{
+	if (AttackAnims.IsValidIndex(AttackState.AnimIndex)) return &AttackAnims[AttackState.AnimIndex];
+	return AttackAnims.Num() > 0 ? &AttackAnims[0] : nullptr;
+}
+
+void APDZombie::EndAttackMontage()
+{
+	const FPDZombieAttackAnim* Anim = GetCurrentAttackAnim();
+	UAnimInstance* AnimInstance = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr;
+	if (Anim && AnimInstance) AnimInstance->Montage_Stop(PDZombieAttackRules::MontageEndBlendSeconds, Anim->Montage);
 }
 
 bool APDZombie::IsAtHome() const
@@ -409,6 +447,7 @@ bool APDZombie::StartAttack(AActor* Target)
 	if (Direction.IsNearlyZero()) Direction = GetActorForwardVector().GetSafeNormal2D();
 	// 준비 동안 공격 태스크가 표적을 따라 걷게 하고, 몸은 Tick에서 표적 쪽으로 돈다. 판정 방향은 타격 순간 정한다.
 	AttackTarget = Target;
+	AttackState.AnimIndex = static_cast<uint8>(PickAttackAnimIndex());
 	SetAttackState(EPDZombieAttackPhase::Windup, Direction);
 	GetWorldTimerManager().SetTimer(AttackTimer, this, &ThisClass::FinishWindup, WindupSeconds, false);
 	return true;
@@ -534,7 +573,8 @@ void APDZombie::PresentAttackState(const FPDZombieAttackState& PreviousState)
 	UE_LOG(LogPDZombieAttack, Verbose, TEXT("%s attack %s -> %s (%s)"), *GetName(),
 		*UEnum::GetValueAsString(PreviousState.Phase), *UEnum::GetValueAsString(AttackState.Phase),
 		HasAuthority() ? TEXT("server") : TEXT("client"));
-	if (IsValid(AttackMontage) && GetNetMode() != NM_DedicatedServer)
+	const FPDZombieAttackAnim* Anim = GetCurrentAttackAnim();
+	if (Anim && IsValid(Anim->Montage) && GetNetMode() != NM_DedicatedServer)
 	{
 		if (AttackState.Phase == EPDZombieAttackPhase::Windup && PreviousState.Phase != EPDZombieAttackPhase::Windup)
 		{
@@ -542,14 +582,22 @@ void APDZombie::PresentAttackState(const FPDZombieAttackState& PreviousState)
 			{
 				float StartSeconds = 0.0f;
 				float PlayRate = 1.0f;
-				GetAttackMontageTiming(StartSeconds, PlayRate);
-				AnimInstance->Montage_Play(AttackMontage, PlayRate, EMontagePlayReturnType::MontageLength, StartSeconds);
+				GetAttackMontageTiming(*Anim, StartSeconds, PlayRate);
+				AnimInstance->Montage_Play(Anim->Montage, PlayRate, EMontagePlayReturnType::MontageLength, StartSeconds);
+				// 반복 동작은 한 번 휘두른 뒤 풀어 다음 휘두름이 보이지 않게 한다.
+				GetWorldTimerManager().ClearTimer(AttackMontageEndTimer);
+				if (Anim->EndSeconds > StartSeconds && PlayRate > 0.0f)
+				{
+					GetWorldTimerManager().SetTimer(AttackMontageEndTimer, this, &ThisClass::EndAttackMontage,
+						(Anim->EndSeconds - StartSeconds) / PlayRate, false);
+				}
 			}
 		}
 		else if (AttackState.Phase == EPDZombieAttackPhase::None && PreviousState.Phase == EPDZombieAttackPhase::Windup)
 		{
 			// 타격 전에 끊긴 공격은 동작도 멈춘다.
-			StopAnimMontage(AttackMontage);
+			GetWorldTimerManager().ClearTimer(AttackMontageEndTimer);
+			StopAnimMontage(Anim->Montage);
 		}
 	}
 	BP_AttackStateChanged(AttackState);

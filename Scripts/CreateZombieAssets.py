@@ -3,8 +3,8 @@
 #   조깅(중간)·달리기(일반 추적 속도)·전력질주(방해 추적 속도) 샘플을 두고, 각 샘플 재생 속도를 이동 속도에 맞춘다.
 #   속도가 바뀌는 동안 동작이 섞이고, 입력 보간으로 급하게 바뀌지 않는다.
 # - ABP_Zombie (AI/BluePrints/Animations): SKEL_Zombie용. 폰 수평 속도 → BS_Zombie_Locomotion → 몽타주 슬롯 → 최종 포즈.
-# - AM_Zombie_Attack (AI/BluePrints/Animations): 팩 공격 애니메이션 몽타주(원래 속도). 손이 가장 빠른 순간(휘두름)을
-#   BP의 AttackMontageStrikeSeconds에 넣으면, 좀비가 준비 시간에 맞춰 재생 시작 지점을 옮긴다.
+# - AM_Zombie_Attack·_B·_Slash·_Wide (AI/BluePrints/Animations): 팩 상체 공격 몽타주 복제(원래 속도). 손이 가장 빠른 순간(휘두름)을
+#   BP의 AttackAnims(StrikeSeconds)에 넣으면, 좀비가 공격마다 하나를 골라 준비 시간에 맞춰 재생 시작 지점을 옮긴다.
 # - ST_Zombie (AI/StateTree): Root의 Zombie Observe Decision + On Delegate 전환, 하위 상태는 Bool Compare 조건 + 태스크.
 #   AI 스키마를 얻으려고 ST_BigOne을 복제한 뒤 내용을 모두 바꾼다(원본 수정 없음).
 #   바인딩(조건의 Left ← Observe 출력, Root 전환 ← OnDecisionChanged)은 Python에서 만들 수 없어 StateTree 에디터에서 연결한다.
@@ -27,6 +27,18 @@ DISRUPTOR_MESH = f"{PACK}/Meshes/SK_Zombie_Type1"
 ATTACK_ANIM = f"{PACK}/Animations/Anim_Zombie_Attack"
 # 같은 공격 동작을 UpperBody 슬롯에 넣은 팩 몽타주. 공격은 상체만 덮고 다리는 이동 동작을 따른다.
 PACK_UPPER_ATTACK_MONTAGE = f"{PACK}/Animations/Anim_Zombie_Attack_MontageUpper"
+# 13 사용자 결정: 공격할 때마다 무작위로 고르는 동작 A·B·C·D.
+# (만들 몽타주, 팩 애니, 팩 상체 몽타주, 휘두름을 찾을 애니 구간(초, None = 전체), 휘두른 뒤 풀 때까지 애니 초(0 = 끝까지))
+# 반복 동작(C·D)은 첫 휘두름만 쓰고 다음 팔 들기 전에 푼다.
+ATTACK_VARIANTS = (
+    ("AM_Zombie_Attack", ATTACK_ANIM, PACK_UPPER_ATTACK_MONTAGE, None, 0.0),
+    ("AM_Zombie_Attack_B", f"{PACK}/Animations/Anim_Zombie_Attack_B", f"{PACK}/Animations/Anim_Zombie_Attack_B_MontageUpper",
+     None, 0.0),
+    ("AM_Zombie_Attack_Slash", f"{PACK}/Animations/Anim_Zombie_Attack_HighSlash_Loop",
+     f"{PACK}/Animations/Anim_Zombie_Attack_HighSlashLoop_MontageUpper", (0.5, 1.4), 0.45),
+    ("AM_Zombie_Attack_Wide", f"{PACK}/Animations/Anim_Zombie_Attack_WideLoop",
+     f"{PACK}/Animations/Anim_Zombie_Attack_WideLoop_MontageUpper", (0.3, 1.0), 0.45),
+)
 UPPER_BODY_SLOT = "UpperBody"
 UPPER_BODY_ROOT_BONE = "spine_01"
 # 휘두름 효과음. 11-10 사용자 결정으로 팩 소리 10개 중 1·2번만 쓴다. 감쇠·볼륨은 팩 큐(SC_Whoosh)를 따른다.
@@ -123,15 +135,16 @@ def transition(trigger, root_id):
         "Priority=Normal,bTransitionEnabled=True)")
 
 
-def find_strike_time(animation):
-    """양손 중 더 빠르게 움직이는 손의 속도가 가장 큰 시각. 휘두르는 순간으로 본다."""
+def find_strike_time(animation, window=None):
+    """양손 중 더 빠르게 움직이는 손의 속도가 가장 큰 시각(애니 시간). 휘두르는 순간으로 본다. window = (시작, 끝)이면 그 안에서만."""
     options = unreal.AnimPoseEvaluationOptions()
     step = 1.0 / 30.0
     length = animation.get_play_length()
     previous = None
     best_time, best_speed = 0.0, -1.0
-    time = 0.0
-    while time <= length:
+    time = window[0] if window else 0.0
+    end = min(window[1], length) if window else length
+    while time <= end:
         pose = unreal.AnimPoseExtensions.get_anim_pose_at_time(animation, time, options)
         hands = [unreal.AnimPoseExtensions.get_bone_pose(pose, bone, unreal.AnimPoseSpaces.WORLD).translation
                  for bone in ("hand_l", "hand_r")]
@@ -148,20 +161,45 @@ def montage_slot(montage):
     return str(montage.get_editor_property("slot_anim_tracks")[0].get_editor_property("slot_name"))
 
 
-def create_montage():
-    """원래 속도의 상체 공격 몽타주와 휘두르는 순간(초).
+def montage_time(montage, animation, anim_time):
+    """애니 시간 → 몽타주 시간. 팩 몽타주는 구간 재생 배율(Attack_B 1.5)과 애니 자체 배율(반복 동작 2.0)이 있다."""
+    segment = montage.get_editor_property("slot_anim_tracks")[0].get_editor_property("anim_track").get_editor_property("anim_segments")[0]
+    rate = segment.get_editor_property("anim_play_rate") * animation.get_editor_property("rate_scale")
+    return segment.get_editor_property("start_pos") + (anim_time - segment.get_editor_property("anim_start_time")) / rate
+
+
+def create_attack_anims(cue):
+    """ATTACK_VARIANTS마다 상체 몽타주를 만들고 휘두름·풀기 시각(몽타주 시간)을 재서 BP AttackAnims 항목으로 돌려준다."""
+    entries = []
+    for name, anim_path, pack_montage, window, after in ATTACK_VARIANTS:
+        montage = create_montage(name, pack_montage)
+        animation = unreal.load_asset(anim_path)
+        strike_anim = find_strike_time(animation, window)
+        entry = unreal.PDZombieAttackAnim()
+        entry.set_editor_property("montage", montage)
+        entry.set_editor_property("strike_seconds", montage_time(montage, animation, strike_anim))
+        entry.set_editor_property("end_seconds", montage_time(montage, animation, strike_anim + after) if after > 0.0 else 0.0)
+        use_whoosh_cue(cue, anim_path)
+        unreal.log(f"[CreateZombieAssets] {name}: strike anim {strike_anim:.2f}s -> montage "
+                   f"{entry.get_editor_property('strike_seconds'):.2f}s, end {entry.get_editor_property('end_seconds'):.2f}s")
+        entries.append(entry)
+    return entries
+
+
+def create_montage(name="AM_Zombie_Attack", pack_montage=PACK_UPPER_ATTACK_MONTAGE):
+    """원래 속도의 상체 공격 몽타주.
 
     몽타주 슬롯은 Python에서 바꿀 수 없어(SlotAnimTracks 읽기 전용) UpperBody 슬롯인 팩 몽타주를 복제한다.
     """
-    path = f"{ANIMATION_FOLDER}/AM_Zombie_Attack"
+    path = f"{ANIMATION_FOLDER}/{name}"
     if assets.does_asset_exist(path):
         montage = assets.load_asset(path)
         if montage_slot(montage) != UPPER_BODY_SLOT:
             raise RuntimeError(f"{path} is not on slot {UPPER_BODY_SLOT}: delete it with the editor closed and run again")
     else:
-        montage = assets.duplicate_asset(PACK_UPPER_ATTACK_MONTAGE, path)
+        montage = assets.duplicate_asset(pack_montage, path)
         if montage is None or montage_slot(montage) != UPPER_BODY_SLOT:
-            raise RuntimeError(f"Failed to create {path} from {PACK_UPPER_ATTACK_MONTAGE}")
+            raise RuntimeError(f"Failed to create {path} from {pack_montage}")
     # 팩 몽타주에 딸려 온 소리 알림만 지운다. 공격 애니메이션에도 같은 알림이 있어, 몽타주는 둘 다 울려 한 번에 두 번 난다.
     # 팩 AI용 이름 알림(Hit·HitEnd)은 우리 코드가 쓰지 않지만 해가 없어 둔다.
     sound_events = [e for e in unreal.AnimationLibrary.get_animation_notify_events(montage)
@@ -179,10 +217,7 @@ def create_montage():
     montage.set_editor_property("rate_scale", 1.0)
     # 알림 삭제는 변경 표시가 남지 않아 항상 저장한다.
     assets.save_loaded_asset(montage, False)
-    animation = unreal.load_asset(ATTACK_ANIM)
-    strike = find_strike_time(animation)
-    unreal.log(f"[CreateZombieAssets] AM_Zombie_Attack: strike at {strike:.2f}s of {animation.get_play_length():.2f}s")
-    return montage, strike
+    return montage
 
 
 def create_whoosh_cue():
@@ -217,13 +252,13 @@ def create_whoosh_cue():
     return cue
 
 
-def use_whoosh_cue(cue):
+def use_whoosh_cue(cue, anim_path=ATTACK_ANIM):
     """공격 애니메이션의 소리 알림이 휘두름 큐를 쓰게 한다. 소리 알림은 애니메이션에만 둔다."""
-    animation = unreal.load_asset(ATTACK_ANIM)
+    animation = unreal.load_asset(anim_path)
     sound_notifies = [e.get_editor_property("notify") for e in unreal.AnimationLibrary.get_animation_notify_events(animation)
                       if isinstance(e.get_editor_property("notify"), unreal.AnimNotify_PlaySound)]
     if not sound_notifies:
-        raise RuntimeError(f"{ATTACK_ANIM} has no PlaySound notify")
+        raise RuntimeError(f"{anim_path} has no PlaySound notify")
     changed = [n for n in sound_notifies if n.get_editor_property("sound") != cue]
     for notify in changed:
         notify.modify()
@@ -231,7 +266,7 @@ def use_whoosh_cue(cue):
     if changed:
         animation.modify()
         assets.save_loaded_asset(animation, False)
-    unreal.log(f"[CreateZombieAssets] attack sound notifies -> {cue.get_name()} ({len(changed)} changed)")
+    unreal.log(f"[CreateZombieAssets] {animation.get_name()} sound notifies -> {cue.get_name()} ({len(changed)} changed)")
 
 
 def create_voice_concurrency(name=VOICE_CONCURRENCY_NAME, max_count=VOICE_CONCURRENCY_MAX):
@@ -576,24 +611,23 @@ def set_mesh(default_object, mesh_path, anim_class=None):
     mesh.set_editor_property("relative_rotation", unreal.Rotator(roll=0.0, pitch=0.0, yaw=-90.0))
 
 
-def create_zombie(montage, strike, controller_class, anim_class):
+def create_zombie(attack_anims, controller_class, anim_class):
     blueprint, generated, default_object = create_blueprint("BP_PDZombie", unreal.PDZombie)
     set_mesh(default_object, NORMAL_MESH, anim_class)
-    default_object.set_editor_property("attack_montage", montage)
-    default_object.set_editor_property("attack_montage_strike_seconds", strike)
+    default_object.set_editor_property("attack_anims", attack_anims)
     default_object.set_editor_property("ai_controller_class", controller_class)
     set_voices(default_object, NORMAL_VOICES)
     save_blueprint(blueprint)
     return generated
 
 
-def create_disruptor(parent_class, montage):
+def create_disruptor(parent_class, attack_anims):
     blueprint, generated, default_object = create_blueprint("BP_PDZombie_Disruptor", parent_class)
     set_mesh(default_object, DISRUPTOR_MESH)
     for name, value in DISRUPTOR_VALUES.items():
         default_object.set_editor_property(name, value)
-    # 같은 몽타주를 쓰고, 짧은 준비 시간에 맞춰 시작 지점만 달라진다.
-    default_object.set_editor_property("attack_montage", montage)
+    # 같은 공격 동작들을 쓰고, 짧은 준비 시간에 맞춰 시작 지점만 달라진다.
+    default_object.set_editor_property("attack_anims", attack_anims)
     set_voices(default_object, DISRUPTOR_VOICES)
     save_blueprint(blueprint)
     return generated
@@ -902,13 +936,12 @@ def main():
     add_locomotion_sync_markers()
     use_slow_walk_upper_body()
     cap_upper_walk_tempo()
-    montage, strike = create_montage()
-    use_whoosh_cue(create_whoosh_cue())
+    attack_anims = create_attack_anims(create_whoosh_cue())
     add_footstep_notifies()
     state_tree = create_state_tree()
     controller_class = create_controller(state_tree)
-    normal_class = create_zombie(montage, strike, controller_class, anim_class)
-    disruptor_class = create_disruptor(normal_class, montage)
+    normal_class = create_zombie(attack_anims, controller_class, anim_class)
+    disruptor_class = create_disruptor(normal_class, attack_anims)
     unreal.log(f"[CreateZombieAssets] done: {state_tree.get_path_name()} {controller_class.get_path_name()} "
                f"{normal_class.get_path_name()} {disruptor_class.get_path_name()}")
 

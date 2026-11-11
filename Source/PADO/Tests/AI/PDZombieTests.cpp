@@ -109,17 +109,40 @@ bool FPDZombieAttackTest::RunTest(const FString& Parameters)
 	// 휘두르는 순간이 준비 끝에 오도록 몽타주 시작 지점·속도를 고른다.
 	float StartSeconds = -1.0f;
 	float PlayRate = -1.0f;
-	Zombie->GetAttackMontageTiming(StartSeconds, PlayRate);
+	FPDZombieAttackAnim Anim;
+	Zombie->GetAttackMontageTiming(Anim, StartSeconds, PlayRate);
 	TestTrue(TEXT("휘두름 시각이 없으면 처음부터 원래 속도"), StartSeconds == 0.0f && PlayRate == 1.0f);
-	Zombie->AttackMontageStrikeSeconds = Zombie->WindupSeconds + 0.5f;
-	Zombie->GetAttackMontageTiming(StartSeconds, PlayRate);
+	Anim.StrikeSeconds = Zombie->WindupSeconds + 0.5f;
+	Zombie->GetAttackMontageTiming(Anim, StartSeconds, PlayRate);
 	TestEqual(TEXT("휘두름이 늦으면 앞부분을 건너뜀"), StartSeconds, 0.5f);
 	TestEqual(TEXT("앞부분을 건너뛰면 원래 속도"), PlayRate, 1.0f);
-	Zombie->AttackMontageStrikeSeconds = Zombie->WindupSeconds * 0.5f;
-	Zombie->GetAttackMontageTiming(StartSeconds, PlayRate);
+	Anim.StrikeSeconds = Zombie->WindupSeconds * 0.5f;
+	Zombie->GetAttackMontageTiming(Anim, StartSeconds, PlayRate);
 	TestEqual(TEXT("휘두름이 이르면 처음부터"), StartSeconds, 0.0f);
 	TestEqual(TEXT("휘두름이 이르면 느리게 재생"), PlayRate, 0.5f);
-	Zombie->AttackMontageStrikeSeconds = 0.0f;
+
+	// 공격 동작은 무작위로 고르되 직전 동작은 반복하지 않는다. 하나뿐이거나 없으면 0번.
+	TestEqual(TEXT("동작이 없으면 0번"), Zombie->PickAttackAnimIndex(), 0);
+	TestNull(TEXT("동작이 없으면 재생할 동작 없음"), Zombie->GetCurrentAttackAnim());
+	Zombie->AttackAnims.SetNum(4);
+	int32 PreviousIndex = Zombie->PickAttackAnimIndex();
+	bool bInRange = Zombie->AttackAnims.IsValidIndex(PreviousIndex);
+	bool bNoRepeat = true;
+	TSet<int32> Seen{PreviousIndex};
+	for (int32 Index = 0; Index < 60; ++Index)
+	{
+		const int32 Next = Zombie->PickAttackAnimIndex();
+		bInRange &= Zombie->AttackAnims.IsValidIndex(Next);
+		bNoRepeat &= Next != PreviousIndex;
+		Seen.Add(Next);
+		PreviousIndex = Next;
+	}
+	TestTrue(TEXT("고른 동작은 목록 안"), bInRange);
+	TestTrue(TEXT("직전 동작은 반복하지 않음"), bNoRepeat);
+	TestEqual(TEXT("모든 동작이 나옴"), Seen.Num(), 4);
+	Zombie->AttackAnims.SetNum(1);
+	TestEqual(TEXT("하나뿐이면 0번"), Zombie->PickAttackAnimIndex(), 0);
+	Zombie->AttackAnims.Reset();
 
 	TestFalse(TEXT("사거리 밖 표적에게는 공격을 시작하지 않음"), Zombie->CanStartAttack(Target));
 	Target->SetActorLocation(InFront(*Zombie, *Target, 50.0f));
