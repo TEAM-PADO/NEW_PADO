@@ -378,7 +378,8 @@ public:
 	 * 창고 요청을 처리한다. 명령 컴포넌트가 창고를 열어 둔 플레이어의 요청만 넘긴다. 인벤토리·장착칸·
 	 * 창고를 한 사본에서 끝까지 검사한 뒤 함께 반영하므로, 실패하면 모두 그대로다.
 	 */
-	FPDInventoryCommandResult ServerExecuteStashCommand(const FPDInventoryCommand& Command);
+	FPDInventoryCommandResult ServerExecuteStashCommand(const FPDInventoryCommand& Command,
+		const FPDInventoryDropHandler& DropHandler = FPDInventoryDropHandler());
 
 	/**
 	 * 장착칸(손의 무기 포함)과 인벤토리의 아이템을 모두 이 컨테이너로 옮긴다. 죽어서 시체가 될 때 쓴다.

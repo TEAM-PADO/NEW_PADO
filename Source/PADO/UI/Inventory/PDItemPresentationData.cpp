@@ -203,7 +203,7 @@ FPDItemActionData PDItemPresentation::MakeActions(const UObject* Context, const 
 {
 	FPDItemActionData Data;
 	Data.bSplit = !bEquipment && Item.Quantity >= 2;
-	if (bStash) return Data;
+	if (bStash) { Data.bDrop = true; return Data; }
 	const UPDItemDefinition* Definition = PDInventoryUI::FindDefinition(Context, Item);
 	Data.bHold = bEquipment && Definition && Definition->IsWeapon() && !bHeld;
 	Data.bUse = !bEquipment && Definition && Definition->CanRegisterQuickslot()

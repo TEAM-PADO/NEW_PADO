@@ -171,7 +171,7 @@ bool FPDDesignEViewsTest::RunTest(const FString& Case)
 		Menu->Configure(nullptr, HealItem, 0, false, false, 0, FVector2D::ZeroVector);
 		TestTrue(TEXT("Consumable uses the existing use/quickslot controls"), Button(TEXT("Button_Use"))->IsVisible() && Button(TEXT("Button_QuickslotRemove"))->IsVisible());
 		Menu->ConfigureForStash(nullptr, HealItem, 83, FVector2D::ZeroVector);
-		TestTrue(TEXT("Stash reuse keeps only split available"), Button(TEXT("Button_Split"))->IsVisible() && !Button(TEXT("Button_Drop"))->IsVisible() && !Button(TEXT("Button_Use"))->IsVisible());
+		TestTrue(TEXT("Stash exposes split and discard without carried-item use actions"), Button(TEXT("Button_Split"))->IsVisible() && Button(TEXT("Button_Drop"))->IsVisible() && !Button(TEXT("Button_Use"))->IsVisible());
 		Menu->Configure(nullptr, WeaponItem, 1, true, false, INDEX_NONE, FVector2D::ZeroVector);
 		TestTrue(TEXT("Equipment reuse restores hold/equip/drop and clears consumable actions"), Button(TEXT("Button_Hold"))->IsVisible() && Button(TEXT("Button_Equip"))->IsVisible() && Button(TEXT("Button_Drop"))->IsVisible() && !Button(TEXT("Button_Use"))->IsVisible());
 	}

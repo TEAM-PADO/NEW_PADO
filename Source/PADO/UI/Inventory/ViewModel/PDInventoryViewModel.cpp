@@ -569,6 +569,14 @@ void UPDInventoryViewModel::RequestDrop(const FPDItemInstance& Item, const int32
 		MakeCommand(EPDInventoryCommandType::Drop, Item, SlotIndex));
 }
 
+void UPDInventoryViewModel::RequestStashDrop(const FPDItemInstance& Item, const int32 StashSlot)
+{
+	if (!IsStashOpen()) return;
+	FPDInventoryCommand Command = MakeCommand(EPDInventoryCommandType::DropFromStash, Item, StashSlot);
+	if (Item.Quantity < 2) { Command.Quantity = Item.Quantity; Submit(Command); }
+	else AskQuantity(PDInventoryUI::GetText(TEXT("Dialog.DropTitle")), Item, 1, Item.Quantity, Item.Quantity, Command);
+}
+
 bool UPDInventoryViewModel::CanDropOnInventorySlot(
 	const FPDInventoryDragData& Operation,
 	const int32 TargetSlot,

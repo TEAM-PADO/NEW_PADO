@@ -9,6 +9,7 @@
 #include "PADO/AbilitySystem/Definition/PDTimedActionDefinition.h"
 #include "PADO/Character/PDCharacterBase.h"
 #include "PADO/Character/PDPlayerState.h"
+#include "PADO/Core/Station/PDStationGameState.h"
 #include "PADO/Inventory/Loot/PDLootContainerComponent.h"
 #include "PADO/Inventory/PDItemExchangePolicy.h"
 #include "PADO/Item/Catalog/PDItemCatalog.h"
@@ -678,7 +679,10 @@ FPDInventoryCommandResult UPDInventoryComponent::ServerExecuteContainerCommand(
 
 	if (ContainerResult == EPDItemContainerResult::Success && (bToEquipment || bFromEquipment))
 	{
-		ContainerResult = PlanEquipmentStorage(Plan, *Catalog, true, &StorageOverflow);
+		const APDStationGameState* Station = Cast<APDStationGameState>(LootContainer.GetOwner());
+		const bool bStationTrash = Station && Station->GetStationTrash() == &LootContainer;
+		// 휴지통으로 장비를 옮길 때 착용 수납칸의 내용물을 흘리지 않는다.
+		ContainerResult = PlanEquipmentStorage(Plan, *Catalog, true, bStationTrash ? nullptr : &StorageOverflow);
 	}
 
 	Result.ContainerResult = ContainerResult;
@@ -811,7 +815,7 @@ bool UPDInventoryComponent::IsStashCommand(EPDInventoryCommandType Type)
 		Type == EPDInventoryCommandType::SwapInStash ||
 		Type == EPDInventoryCommandType::MergeInStash ||
 		Type == EPDInventoryCommandType::SplitInStash ||
-		Type == EPDInventoryCommandType::SortStash;
+		Type == EPDInventoryCommandType::SortStash || Type == EPDInventoryCommandType::DropFromStash;
 }
 
 int32 UPDInventoryComponent::GetSortCategory(const FGameplayTag& ItemId)
@@ -819,7 +823,8 @@ int32 UPDInventoryComponent::GetSortCategory(const FGameplayTag& ItemId)
 	return PDInventory::GetSortCategory(ItemId);
 }
 
-FPDInventoryCommandResult UPDInventoryComponent::ServerExecuteStashCommand(const FPDInventoryCommand& Command)
+FPDInventoryCommandResult UPDInventoryComponent::ServerExecuteStashCommand(const FPDInventoryCommand& Command,
+	const FPDInventoryDropHandler& DropHandler)
 {
 	FPDInventoryCommandResult Result;
 	Result.Revision = State.Revision;
@@ -837,6 +842,12 @@ FPDInventoryCommandResult UPDInventoryComponent::ServerExecuteStashCommand(const
 	}
 
 	const EPDInventoryCommandType Type = Command.Type;
+	if (Type == EPDInventoryCommandType::DropFromStash &&
+		(!DropHandler.IsBound() || !PDItemExchangePolicy::CanExchangeItems(GetOwner())))
+	{
+		Result.Status = EPDInventoryCommandStatus::NotAllowed;
+		return Result;
+	}
 	if (Type == EPDInventoryCommandType::SortStash)
 	{
 		// 정렬은 원본 칸이 없다. 창고 사본을 정렬해 성공할 때만 반영한다.
@@ -920,6 +931,17 @@ FPDInventoryCommandResult UPDInventoryComponent::ServerExecuteStashCommand(const
 			break;
 		}
 
+	case EPDInventoryCommandType::DropFromStash:
+		{
+			FPDItemInstance Removed;
+			ContainerResult = Plan.Stash.TryRemove(Command.SourceSlot, Command.Quantity, Removed);
+			if (ContainerResult == EPDItemContainerResult::Success && !DropHandler.Execute(Removed))
+			{
+				Result.Status = EPDInventoryCommandStatus::DropFailed;
+				return Result;
+			}
+			break;
+		}
 	case EPDInventoryCommandType::SplitInStash:
 		{
 			int32 NewSlot = INDEX_NONE;

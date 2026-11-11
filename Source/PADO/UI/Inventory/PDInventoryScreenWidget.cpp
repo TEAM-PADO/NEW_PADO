@@ -20,6 +20,8 @@
 #include "Inventory/Loot/PDLootContainerComponent.h"
 #include "Inventory/Loot/PDStartingSupplyBoxActor.h"
 #include "Inventory/PDInventoryComponent.h"
+#include "Inventory/PDInventoryCommandComponent.h"
+#include "GameFramework/PlayerController.h"
 #include "UI/Common/PDViewModelUtils.h"
 #include "UI/Inventory/PDEquipmentPanelWidget.h"
 #include "UI/Inventory/PDInventoryContainerPanelWidget.h"
@@ -74,6 +76,19 @@ void UPDInventoryScreenWidget::NativeOnInitialized()
 		Close->OnClicked().AddWeakLambda(this, [this]() { if (!bInventorySalePending) DeactivateWidget(); });
 	if (auto* Ready = Cast<UPDButtonBase>(GetWidgetFromName(TEXT("DepartureReadyButton"))))
 		Ready->OnClicked().AddWeakLambda(this, [this] { const FSimpleDelegate Action = DepartureReadyAction; Action.ExecuteIfBound(); });
+	if (auto* Trash = Cast<UPDButtonBase>(GetWidgetFromName(TEXT("StationTrashButton"))))
+		Trash->OnClicked().AddWeakLambda(this, [this]
+		{
+			const auto* Player = GetOwningLocalPlayer();
+			const auto* UI = Player ? Player->GetSubsystem<UPDUISubsystem>() : nullptr;
+			auto* Owner = GetOwningPlayer();
+			auto* Commands = Owner ? Owner->FindComponentByClass<UPDInventoryCommandComponent>() : nullptr;
+			if (UI && UI->IsInStation() && Commands && !bInventorySalePending && !bDepartureReview && !Commands->IsStationServiceLocked())
+			{
+				if (GetOpenedContainer()) Commands->RequestOpenInventoryStash();
+				else Commands->RequestOpenStationTrash();
+			}
+		});
 	Widget_PlayerInventory->ClearSections();
 
 	// 상자·시체·창고를 연 동안에만 보인다.
@@ -535,6 +550,17 @@ void UPDInventoryScreenWidget::RequestDrop(const FPDItemInstance& Item, const in
 	if (HasCurrentView()) ViewModel->RequestDrop(Item, SlotIndex, bEquipment);
 }
 
+void UPDInventoryScreenWidget::RequestStashDrop(const FPDItemInstance& Item, const int32 StashSlot)
+{
+	if (HasCurrentView()) ViewModel->RequestStashDrop(Item, StashSlot);
+}
+
+void UPDInventoryScreenWidget::RefreshStationStorageButton()
+{
+	if (auto* Button = Cast<UPDButtonBase>(GetWidgetFromName(TEXT("StationTrashButton"))))
+		Button->SetButtonText(GetOpenedContainer() ? INVTEXT("인벤토리") : INVTEXT("휴지통"));
+}
+
 void UPDInventoryScreenWidget::RequestRegisterQuickslot(
 	const FPDItemInstance& Item,
 	const int32 InventorySlot,
@@ -633,6 +659,12 @@ void UPDInventoryScreenWidget::NativeDestruct()
 void UPDInventoryScreenWidget::NativeOnActivated()
 {
 	Super::NativeOnActivated();
+	if (auto* Trash = GetWidgetFromName(TEXT("StationTrashButton")))
+	{
+		const auto* Player = GetOwningLocalPlayer();
+		const auto* UI = Player ? Player->GetSubsystem<UPDUISubsystem>() : nullptr;
+		Trash->SetVisibility(UI && UI->IsInStation() && !bDepartureReview ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+	}
 	EnsureViewModel();
 	ViewSession = ViewModel->BeginView(StatusDuration, PendingTimeout);
 	StashColumnsAvailableWidth = -1.0f;
@@ -660,6 +692,7 @@ void UPDInventoryScreenWidget::ConfigureDepartureReview(FSimpleDelegate ReadyAct
 {
 	bDepartureReview = true;
 	DepartureReadyAction = MoveTemp(ReadyAction);
+	if (auto* Trash = GetWidgetFromName(TEXT("StationTrashButton"))) Trash->SetVisibility(ESlateVisibility::Collapsed);
 	if (auto* Bar = GetWidgetFromName(TEXT("DepartureReviewBar"))) Bar->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 	if (auto* Title = Cast<UTextBlock>(GetWidgetFromName(TEXT("InventoryTitle1080")))) Title->SetText(INVTEXT("로드아웃 확인"));
 }
@@ -718,6 +751,7 @@ int32 UPDInventoryScreenWidget::GetStashPage() const
 void UPDInventoryScreenWidget::ApplyViewData(const bool bExternalOnly)
 {
 	if (!HasCurrentView()) return;
+	RefreshStationStorageButton();
 	const auto& Data = ViewModel->ViewData;
 	if (!bExternalOnly)
 	{
@@ -872,7 +906,7 @@ void UPDInventoryScreenWidget::ShowItemMenu(const FPDItemInstance& Item, const i
 void UPDInventoryScreenWidget::ShowStashItemMenu(const FPDItemInstance& Item, const int32 StashSlot, const FVector2D& ScreenPosition)
 {
 	FVector2D Position;
-	if (!GetInventory() || IsRequestPending() || (Item.Quantity < 2 && GetInventorySaleUnitPrice(Item) <= 0) || !PrepareItemMenu(ScreenPosition, Position)) return;
+	if (!GetInventory() || IsRequestPending() || !PrepareItemMenu(ScreenPosition, Position)) return;
 	ItemMenu->ConfigureForStash(this, Item, StashSlot, Position);
 }
 

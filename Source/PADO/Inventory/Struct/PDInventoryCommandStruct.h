@@ -93,7 +93,9 @@ enum class EPDInventoryCommandType : uint8
 	 */
 	SortStash,
 	/** SourceLocation과 TargetLocation 중 한쪽은 반드시 SafePocket이다. Quantity=0은 전체다. */
-	TransferSafePocket
+	TransferSafePocket,
+	/** 개인 창고에서 지정 수량을 버린다. 정거장에서는 공용 휴지통으로 이동한다. */
+	DropFromStash
 };
 
 UENUM(BlueprintType)
@@ -121,7 +123,8 @@ enum class EPDInventoryCommandStatus : uint8
 	/** 아이템 카탈로그가 준비되지 않았다. */
 	NotReady,
 	/** 바닥 아이템을 만들지 못했다. 인벤토리는 그대로다. */
-	DropFailed
+	DropFailed,
+	StationTrashFull
 };
 
 /**
