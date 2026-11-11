@@ -431,12 +431,14 @@ bool FPDHunterShotgunReachTest::RunTest(const FString& Parameters)
 	Box->SetCollisionResponseToAllChannels(ECR_Block);
 	Target->SetRootComponent(Box);
 	Box->RegisterComponent();
-	Target->SetActorLocation(FVector(900, 0, 0));
+	// 샷건으로 바꾸는 거리(ShotgunEquipRange) 안에서 샷건 단계에 들어간다. 산탄 도달 거리는 아래에서 9m·15m로 따로 본다.
+	auto* Combat = Hunter->GetCombatComponent();
+	Target->SetActorLocation(FVector(Combat->ShotgunEquipRange - 100.f, 0, 0));
 
 	// 사냥꾼이 샷건 단계(견착)일 때의 실제 반각.
-	auto* Combat = Hunter->GetCombatComponent();
 	Combat->UpdateAttack(Target, true, 0.f, 3000.f);
 	TestEqual(TEXT("Hunter is in the shotgun phase"), Combat->GetPhase(), EPDHunterAttackPhase::Shotgun);
+	Target->SetActorLocation(FVector(900, 0, 0));
 	TestEqual(TEXT("Stationary pellet half angle"), Trace->GetSpreadHalfAngleDegrees(Hunter), 5.f);
 	Hunter->GetCharacterMovement()->Velocity = FVector(400, 0, 0);
 	TestEqual(TEXT("Moving pellet half angle stays 5"), Trace->GetSpreadHalfAngleDegrees(Hunter), 5.f);
