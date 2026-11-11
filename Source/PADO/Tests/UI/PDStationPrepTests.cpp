@@ -187,6 +187,7 @@ bool FPDStationDoorUITest::RunTest(const FString&)
 	Controller->PlayerInput=NewObject<UEnhancedPlayerInput>(Controller);
 	Controller->InputComponent=NewObject<UEnhancedInputComponent>(Controller);
 	Controller->PlayerState=Pawn->GetPlayerState(); Controller->Possess(Pawn);
+	Controller->DispatchBeginPlay();
 	auto* State=World->SpawnActor<APDStationGameState>(); World->SetGameState(State);
 	auto* Snapshot=FindFProperty<FStructProperty>(APDStationGameState::StaticClass(),TEXT("Snapshot"))->ContainerPtrToValuePtr<FPDStationSnapshot>(State);
 	auto& Member=Snapshot->Participants.AddDefaulted_GetRef(); Member.PlayerState=Controller->PlayerState; Member.bHost=true;
@@ -228,6 +229,17 @@ bool FPDStationDoorUITest::RunTest(const FString&)
 
 	auto* InventoryStack = UI->GetPrimaryLayout()->GetLayerStack(EPDUILayer::GameMenu);
 	InventoryStack->SetTransitionDuration(0.f);
+	auto* TrashTab = Cast<UPDButtonBase>(Hub->GetWidgetFromName(TEXT("HubTrashButton")));
+	if (TestNotNull(TEXT("Trash tab is authored in the station hub"), TrashTab))
+	{
+		TrashTab->OnClicked().Broadcast();
+		auto* TrashScreen = Cast<UPDInventoryScreenWidget>(InventoryStack->GetActiveWidget());
+		if (TestNotNull(TEXT("Trash tab opens the inventory"), TrashScreen))
+		{
+			TestTrue(TEXT("The inventory shows the station trash"), TrashScreen->GetOpenedContainer() == State->GetStationTrash());
+			TrashScreen->DeactivateWidget();
+		}
+	}
 	const auto PressTab = [&](bool bRepeat)
 	{
 		return HubSlate->OnPreviewKeyDown(Hub->GetCachedGeometry(),

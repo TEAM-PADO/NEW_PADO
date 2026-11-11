@@ -40,6 +40,7 @@
 #include "UI/Map/PDMapScreenWidget.h"
 #include "UI/Save/PDSaveStatusWidget.h"
 #include "NPC/PDServiceNPC.h"
+#include "EngineUtils.h"
 #include "PADO/Inventory/PDInventoryCommandComponent.h"
 #include "UI/NPC/PDServiceNPCUIUtils.h"
 #include "UI/NPC/PDTradeViewModel.h"
@@ -758,11 +759,14 @@ void UPDUISubsystem::HandleOpenedServiceChanged()
 	}
 
 	// 서버가 이용을 끝냈거나(거리를 벗어남·출격 준비) 다른 NPC로 바뀌었다. 먼저 비워서 이 닫힘이 서버로 다시 가지 않게 한다.
-	ServiceScreen.Reset();
-	ServiceScreenNPC.Reset();
-	if (Screen && Screen->IsActivated())
+	const bool bRetarget = Screen && Screen->IsActivated() && NPC &&
+		NPC->ActorHasTag(TEXT("PD.Station.MenuService")) && ServiceScreenNPC.IsValid() &&
+		ServiceScreenNPC->ActorHasTag(TEXT("PD.Station.MenuService"));
+	if (!bRetarget)
 	{
-		RemoveWidget(Screen);
+		ServiceScreen.Reset();
+		ServiceScreenNPC.Reset();
+		if (Screen && Screen->IsActivated()) RemoveWidget(Screen);
 	}
 	if (!NPC)
 	{
@@ -780,7 +784,7 @@ void UPDUISubsystem::HandleOpenedServiceChanged()
 	{
 		ScreenClass = LoadClass<UPDNPCTradeWidget>(nullptr, PDUISubsystem::DefaultNPCScreenPath);
 	}
-	Screen = ScreenClass ? Cast<UPDNPCTradeWidget>(PushWidgetToLayer(EPDUILayer::Menu, ScreenClass)) : nullptr;
+	if (!bRetarget) Screen = ScreenClass ? Cast<UPDNPCTradeWidget>(PushWidgetToLayer(EPDUILayer::Menu, ScreenClass)) : nullptr;
 	if (!Screen)
 	{
 		UE_LOG(LogPDUI, Warning, TEXT("NPC screen could not be opened (class %s)."), *GetNameSafe(ScreenClass));
@@ -790,9 +794,10 @@ void UPDUISubsystem::HandleOpenedServiceChanged()
 	ServiceScreen = Screen;
 	ServiceScreenNPC = NPC;
 	// 창은 다시 쓰일 수 있다(CommonUI 풀). 이전 연결을 지우고 이번 창에만 묶는다.
-	Screen->OnDeactivated().RemoveAll(this);
-	Screen->OnDeactivated().AddUObject(this, &ThisClass::HandleServiceScreenDeactivated, TWeakObjectPtr<UPDNPCTradeWidget>(Screen), TWeakObjectPtr<const APDServiceNPC>(NPC));
-	if (NPC->ActorHasTag(TEXT("PD.Station.MenuService")) && PrimaryLayout)
+	if (bRetarget) Screen->OnDeactivated().Remove(ServiceScreenDeactivatedHandle);
+	else Screen->OnDeactivated().RemoveAll(this);
+	ServiceScreenDeactivatedHandle = Screen->OnDeactivated().AddUObject(this, &ThisClass::HandleServiceScreenDeactivated, TWeakObjectPtr<UPDNPCTradeWidget>(Screen), TWeakObjectPtr<const APDServiceNPC>(NPC));
+	if (!bRetarget && NPC->ActorHasTag(TEXT("PD.Station.MenuService")) && PrimaryLayout)
 	{
 		const auto* HUDLayer = PrimaryLayout->GetLayerStack(EPDUILayer::HUD);
 		if (auto* Hub = HUDLayer ? HUDLayer->GetActiveWidget() : nullptr)
@@ -833,6 +838,22 @@ void UPDUISubsystem::HandleOpenedServiceChanged()
 		if (StationReturnNPC.Get() == NPC) Screen->RestoreMenuBookmark(StationReturnBookmark);
 		bStationServiceReturnPending = false;
 		StationReturnNPC.Reset();
+	}
+}
+
+void UPDUISubsystem::OpenStationQuest(const FName NpcId)
+{
+	auto* Commands = ServiceCommands.Get();
+	if (!IsInStation() || !Commands || NpcId.IsNone()) return;
+	for (TActorIterator<APDServiceNPC> It(GetWorld()); It; ++It)
+	{
+		if (!It->ActorHasTag(TEXT("PD.Station.MenuService")) || It->GetDataHandle().RowName != NpcId || !Commands->CanAccessService(**It)) continue;
+		StationReturnNPC = *It;
+		StationReturnBookmark = FPDNPCMenuBookmark();
+		StationReturnBookmark.ServiceTab = EPDServiceTab::Quest;
+		bStationServiceReturnPending = true;
+		Commands->RequestOpenStationService(NpcId);
+		return;
 	}
 }
 

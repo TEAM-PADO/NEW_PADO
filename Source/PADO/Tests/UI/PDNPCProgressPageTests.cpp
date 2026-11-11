@@ -158,6 +158,10 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	BlacksmithShot->GetCameraComponent()->bOverrideAspectRatioAxisConstraint = true;
 	BlacksmithShot->GetCameraComponent()->AspectRatioAxisConstraint = AspectRatio_MaintainXFOV;
 	NPC->Tags.Add(TEXT("PD.Station.MenuService"));
+	ACameraActor* DirectoryShot = World->SpawnActor<ACameraActor>();
+	DirectoryShot->Tags.Add(TEXT("PD.Station.TradersCamera"));
+	ACameraActor* HomeShot = World->SpawnActor<ACameraActor>();
+	Controller->SetViewTarget(HomeShot);
 	Screen->ActivateWidget();
 	Screen->BindNPCService(*NPC);
 	if (const ACameraActor* Shot = Cast<ACameraActor>(Controller->GetViewTarget()))
@@ -168,6 +172,21 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	}
 	else AddError(TEXT("Menu NPC did not open its conversation camera"));
 	Screen->DeactivateWidget();
+	TestTrue(TEXT("Home shortcut returns to its entry camera even when directory camera exists"), Controller->GetViewTarget() == HomeShot);
+	Controller->SetViewTarget(DirectoryShot);
+	Screen->ActivateWidget();
+	Screen->BindNPCService(*NPC);
+	Screen->DeactivateWidget();
+	TestTrue(TEXT("Directory entry returns to the directory camera"), Controller->GetViewTarget() == DirectoryShot);
+	// CommonUI's replacement entry is configured before its transition activates it.
+	Screen->BindNPCService(*NPC);
+	TestTrue(TEXT("Configuring an inactive pooled screen keeps its entry camera"), Controller->GetViewTarget() == DirectoryShot);
+	Screen->ActivateWidget();
+	TestTrue(TEXT("Activation starts the pending NPC camera"), Controller->GetViewTarget() && Controller->GetViewTarget()->GetActorTransform().Equals(BlacksmithShot->GetActorTransform(), .01f));
+	Screen->DeactivateWidget();
+	TestTrue(TEXT("Deferred NPC camera returns to the directory"), Controller->GetViewTarget() == DirectoryShot);
+	Controller->SetViewTarget(Body);
+	HomeShot->Destroy(); DirectoryShot->Destroy();
 	NPC->Tags.Remove(TEXT("PD.Station.MenuService"));
 	SupplierShot->Destroy();
 	BlacksmithShot->Destroy();

@@ -51,6 +51,7 @@ private:
 	void ExpireHostReadyBanner();
 	void InitializeMenuHub();
 	void RefreshMenuHub();
+	FName ObjectiveNPC;
 	void UpdateTraderMarkers(const FGeometry& Geometry);
 	TArray<TWeakObjectPtr<AActor>> TraderEntrances;
 	void EstablishMenuCamera();

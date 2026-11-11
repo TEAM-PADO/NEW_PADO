@@ -197,6 +197,7 @@ void UPDNPCTradeWidget::NativeConstruct()
 			INotifyFieldValueChanged::FFieldValueChangedDelegate::CreateUObject(this, &ThisClass::HandleStateChanged));
 	}
 	bServiceLocked = false;
+	BindStationNavigation();
 	TradePage->OnConstruct();
 	if (QuestWidget) QuestHost->SetContent(QuestWidget);
 	Render();
@@ -204,6 +205,7 @@ void UPDNPCTradeWidget::NativeConstruct()
 
 void UPDNPCTradeWidget::NativeDestruct()
 {
+	PendingConversationNPC.Reset();
 	ConversationCamera.Stop();
 	if (ServiceBinding) ServiceBinding->Shutdown();
 	ServiceBinding = nullptr;
@@ -212,8 +214,17 @@ void UPDNPCTradeWidget::NativeDestruct()
 	Super::NativeDestruct();
 }
 
+void UPDNPCTradeWidget::NativeOnActivated()
+{
+	Super::NativeOnActivated();
+	if (const auto* NPC = PendingConversationNPC.Get(); NPC && ServiceBinding)
+		ConversationCamera.Start(*this, *NPC);
+	PendingConversationNPC.Reset();
+}
+
 void UPDNPCTradeWidget::NativeOnDeactivated()
 {
+	PendingConversationNPC.Reset();
 	ConversationCamera.Stop();
 	// CommonUI may keep a deactivated widget's Slate tree alive in its pool.
 	// Release the local draft before external OnDeactivated handlers can reuse the screen.
@@ -616,6 +627,13 @@ void UPDNPCTradeWidget::UpdateArtisanLayout()
 
 void UPDNPCTradeWidget::BindNPCService(const APDServiceNPC& NPC)
 {
+	const TPair<const TCHAR*, FName> Shortcuts[] = {
+		{TEXT("StationSupplierShortcut"), TEXT("NPC_Supplier")},
+		{TEXT("StationBlacksmithShortcut"), TEXT("NPC_Blacksmith")},
+		{TEXT("StationResearchShortcut"), TEXT("NPC_CoreSpecialist")}};
+	for (const auto& Shortcut : Shortcuts)
+		if (auto* Button = Cast<UPDButtonBase>(PDNPCDesigner::FindWidget(this, Shortcut.Key)))
+			Button->SetIsSelected(NPC.GetDataHandle().RowName == Shortcut.Value, false);
 	TradePage->ResetPreview();
 	bArtisanLayout = NPC.GetServiceRole() == EPDServiceNPCRole::Blacksmith;
 	CraftPage->ResetSelection();
@@ -625,7 +643,12 @@ void UPDNPCTradeWidget::BindNPCService(const APDServiceNPC& NPC)
 	if (ServiceBinding) ServiceBinding->Shutdown();
 	ServiceBinding = NewObject<UPDServiceTradeBinding>(this);
 	if (!ServiceBinding->Initialize(const_cast<APDServiceNPC*>(&NPC), GetOwningPlayer(), ViewModel)) ServiceBinding = nullptr;
-	if (ServiceBinding) ConversationCamera.Start(*this, NPC);
+	PendingConversationNPC = ServiceBinding ? &NPC : nullptr;
+	if (ServiceBinding && IsActivated())
+	{
+		ConversationCamera.Start(*this, NPC);
+		PendingConversationNPC.Reset();
+	}
 	if (auto* Layout = PDNPCDesigner::GetLayout(this)) PDUIAuthored::PlayMotion(*Layout, TEXT("ScreenEnter"));
 }
 

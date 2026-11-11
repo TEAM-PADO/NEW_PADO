@@ -5,6 +5,7 @@
 #include "Camera/PlayerCameraManager.h"
 #include "Blueprint/WidgetLayoutLibrary.h"
 #include "Components/CanvasPanelSlot.h"
+#include "Components/Image.h"
 #include "Character/PDPlayerController.h"
 #include "CommonTextBlock.h"
 #include "Engine/Engine.h"
@@ -16,6 +17,8 @@
 #include "Inventory/PDInventoryCommandComponent.h"
 #include "NPC/PDServiceNPC.h"
 #include "NPC/Service/PDServiceComponent.h"
+#include "NPC/Service/Struct/PDServiceQuestData.h"
+#include "UI/NPC/Service/PDServiceViewModel.h"
 #include "UI/Common/PDButtonBase.h"
 #include "UI/Common/PDUIAuthoredLayout.h"
 #include "UI/PDUISubsystem.h"
@@ -77,7 +80,18 @@ void UPDStationHUDWidget::InitializeMenuHub()
 	});
 	Bind(TEXT("HubTradersButton"), [this] { ShowTraderDirectory(true); });
 	Bind(TEXT("HubHomeButton"), [this] { ShowTraderDirectory(false); });
+	Bind(TEXT("HubTrashButton"), [this]
+	{
+		if (auto* Controller = GetOwningPlayer())
+			if (auto* Commands = Controller->FindComponentByClass<UPDInventoryCommandComponent>())
+				Commands->RequestOpenStationTrash();
+	});
 	Bind(TEXT("HubDirectoryBack"), [this] { ShowTraderDirectory(false); });
+	Bind(TEXT("HubObjectiveButton"), [this]
+	{
+		if (auto* Player = GetOwningLocalPlayer())
+			if (auto* UI = Player->GetSubsystem<UPDUISubsystem>()) UI->OpenStationQuest(ObjectiveNPC);
+	});
 	Bind(TEXT("HubDepartureButton"), [this]
 	{
 		if (ViewModel && ViewModel->IsLocalReady()) { ViewModel->RequestToggleReady(); return; }
@@ -115,16 +129,27 @@ void UPDStationHUDWidget::UpdateTraderMarkers(const FGeometry& Geometry)
 			if (auto* DotSlot = Cast<UCanvasPanelSlot>(Dot->Slot)) DotSlot->SetPosition(Point);
 		auto* Card = Find(TEXT("TraderCard"));
 		auto* Line = Find(TEXT("TraderLine"));
-		if (!Card || !Line) continue;
+		auto* Tail = Find(TEXT("TraderLineB"));
+		if (!Card || !Card->IsVisible() || !Line) continue;
 		const auto& CardGeometry = Card->GetCachedGeometry();
-		const FVector2D End = Geometry.AbsoluteToLocal(CardGeometry.LocalToAbsolute(CardGeometry.GetLocalSize() * FVector2D(.5f, 1.f)));
-		const FVector2D Delta = End - Point;
-		if (auto* LineSlot = Cast<UCanvasPanelSlot>(Line->Slot))
+		const FVector2D TopLeft = Geometry.AbsoluteToLocal(CardGeometry.LocalToAbsolute(FVector2D::ZeroVector));
+		const FVector2D CardSize = CardGeometry.GetLocalSize();
+		const bool bToLeft = Point.X < TopLeft.X + CardSize.X * .5f;
+		const FVector2D End = TopLeft + FVector2D(bToLeft ? 0.f : CardSize.X, CardSize.Y * .5f);
+		const FVector2D Bend = Tail ? End + FVector2D(bToLeft ? -48.f : 48.f, 0.f) : End;
+		const auto Segment = [](UWidget* Widget, FVector2D From, FVector2D To)
 		{
-			LineSlot->SetPosition((Point + End) * .5f);
-			LineSlot->SetSize(FVector2D(Delta.Size(), LineSlot->GetSize().Y));
-			Line->SetRenderTransformAngle(FMath::RadiansToDegrees(FMath::Atan2(Delta.Y, Delta.X)));
-		}
+			if (!Widget) return;
+			if (auto* Slot = Cast<UCanvasPanelSlot>(Widget->Slot))
+			{
+				const FVector2D Center = (From + To) * .5f;
+				const FVector2D Size((To - From).Size(), 2.5f);
+				if (!Slot->GetPosition().Equals(Center, .1f)) Slot->SetPosition(Center);
+				if (!Slot->GetSize().Equals(Size, .1f)) Slot->SetSize(Size);
+				Widget->SetRenderTransformAngle(FMath::RadiansToDegrees(FMath::Atan2(To.Y - From.Y, To.X - From.X)));
+			}
+		};
+		Segment(Line, Point, Bend); Segment(Tail, Bend, End);
 	}
 }
 
@@ -198,8 +223,44 @@ void UPDStationHUDWidget::RefreshMenuHub()
 	if (auto* Credits = PDUIAuthored::Find<UCommonTextBlock>(*this, TEXT("HubCreditsText")))
 		Credits->SetText(MenuServices.IsValid()
 			? FText::AsNumber(MenuServices->GetRuntimeState().Money) : FText::FromString(TEXT("—")));
+	if (const auto* Service = MenuServices.Get())
+	{
+		const auto& Progress = Service->GetRuntimeState();
+		int32 Active = 0;
+		FText Title;
+		ObjectiveNPC = NAME_None;
+		const auto* Quests = Service->GetServiceQuests();
+		for (const FName Id : Progress.AcceptedQuests)
+		{
+			if (Progress.CompletedQuests.Contains(Id)) continue;
+			++Active;
+			if (Title.IsEmpty() && Quests)
+				if (const auto* Quest = Quests->FindRow<FPDServiceQuestData>(Id, TEXT("Station objective"), false))
+				{
+					Title = UPDServiceViewModel::Text(*Quest->TitleKey.ToString());
+					ObjectiveNPC = Quest->NpcId;
+				}
+		}
+		if (ObjectiveNPC.IsNone() && Quests)
+		{
+			auto Ids = Quests->GetRowNames(); Ids.Sort(FNameLexicalLess());
+			for (const FName Id : Ids)
+			{
+				const auto* Quest = Quests->FindRow<FPDServiceQuestData>(Id, TEXT("Next station objective"), false);
+				if (!Quest || Progress.CompletedQuests.Contains(Id) || !Service->HasQuestPrerequisite(*Quest)) continue;
+				ObjectiveNPC = Quest->NpcId; Title = UPDServiceViewModel::Text(*Quest->TitleKey.ToString()); break;
+			}
+		}
+		if (auto* Button = PDUIAuthored::Find<UPDButtonBase>(*this, TEXT("HubObjectiveButton"))) Button->SetIsEnabled(!ObjectiveNPC.IsNone());
+		if (auto* Label = PDUIAuthored::Find<UCommonTextBlock>(*this, TEXT("HubObjectiveTitle")))
+			Label->SetText(Title.IsEmpty() ? NSLOCTEXT("PADO.Station", "NextQuest", "상인에게서 다음 의뢰를 확인하세요") : Title);
+		if (auto* Label = PDUIAuthored::Find<UCommonTextBlock>(*this, TEXT("HubObjectiveStatus")))
+			Label->SetText(FText::Format(NSLOCTEXT("PADO.Station", "QuestOverview", "진행 중 {0}  ·  완료 {1}"), FText::AsNumber(Active), FText::AsNumber(Progress.CompletedQuests.Num())));
+	}
 	const bool bAvailable = ViewModel->IsInStation() && !ViewModel->IsLocalLeaving()
 		&& ViewModel->GetPhase() == EPDStationPhase::StationOpen;
+	if (auto* Button = PDUIAuthored::Find<UPDButtonBase>(*this, TEXT("HubTrashButton")))
+		Button->SetIsEnabled(bAvailable && !ViewModel->IsLocalReady());
 	if (auto* Button = PDUIAuthored::Find<UPDButtonBase>(*this, TEXT("HubSupplierButton"))) Button->SetIsEnabled(bAvailable);
 	if (auto* Button = PDUIAuthored::Find<UPDButtonBase>(*this, TEXT("HubBlacksmithButton"))) Button->SetIsEnabled(bAvailable);
 	// Keep the doctor's entry staged until a single service and its authored shot exist.
