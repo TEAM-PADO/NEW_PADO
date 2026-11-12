@@ -1,5 +1,6 @@
 #include "PDZombieNoiseSubsystem.h"
 
+#include "PDZombieNoiseSettings.h"
 #include "PDZombieNoiseZone.h"
 #include "PDZombieSpawnPoint.h"
 #include "PADO/AI/Noise/PDNoiseMessage.h"
@@ -28,7 +29,10 @@ namespace PDZombieNoiseRules
 
 	int32 GetRaidBudget(const int32 StartingPlayerCount)
 	{
-		return 2 + 2 * FMath::Clamp(StartingPlayerCount, 1, 4);
+		const UPDZombieNoiseSettings* Settings = GetDefault<UPDZombieNoiseSettings>();
+		const int32 Budgets[] = {Settings->OnePlayerBudget, Settings->TwoPlayerBudget, Settings->ThreePlayerBudget, Settings->FourPlayerBudget};
+		constexpr int32 MaxPlayers = UE_ARRAY_COUNT(Budgets);
+		return FMath::Max(0, Budgets[FMath::Clamp(StartingPlayerCount, 1, MaxPlayers) - 1]);
 	}
 
 	FVector GetSlotLocation(const FVector& PointLocation, const FVector& PointRight, const int32 Slot)

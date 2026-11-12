@@ -41,7 +41,7 @@ namespace PDZombieNoiseRules
 	PADO_API int32 GetPoints(FName NoiseTag);
 	/** 시점(눈 위치·시선 회전)에서 지점이 화면 안(수평 반각 SpawnViewHalfAngleDegrees)에 있는지. 가림은 보지 않는다. */
 	PADO_API bool IsInView(const FVector& Eye, const FRotator& ViewRotation, const FVector& Point);
-	/** 레이드 시작 인원 1~4명 → 추가 생성 예산 4/6/8/10. 범위 밖은 가까운 값을 쓴다. */
+	/** 레이드 시작 인원별 프로젝트 설정을 읽는다. 인원 범위 밖은 가까운 값을 쓴다. */
 	PADO_API int32 GetRaidBudget(int32 StartingPlayerCount);
 	/** 포인트 위치·오른쪽 방향 기준 Slot번째 자리: 0 가운데, 1 오른쪽, 2 왼쪽, 3 오른쪽 2칸, 4 왼쪽 2칸. */
 	PADO_API FVector GetSlotLocation(const FVector& PointLocation, const FVector& PointRight, int32 Slot);

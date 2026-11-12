@@ -11,6 +11,7 @@
 #include "AI/Noise/PDNoiseMessage.h"
 #include "AI/Zombie/Dispatch/PDZombieDispatchPoint.h"
 #include "AI/Zombie/Dispatch/PDZombieDispatchSubsystem.h"
+#include "AI/Zombie/Noise/PDZombieNoiseSettings.h"
 #include "AI/Zombie/Noise/PDZombieNoiseSubsystem.h"
 #include "AI/Zombie/Noise/PDZombieNoiseZone.h"
 #include "AI/Zombie/Noise/PDZombieSpawnPoint.h"
@@ -520,10 +521,18 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDZombieNoiseTest,
 bool FPDZombieNoiseTest::RunTest(const FString& Parameters)
 {
 	using namespace PDZombieTests;
+	// 프로젝트 설정을 바꾼 에디터에서도 테스트의 생성 예산은 일정하게 유지한다.
+	UPDZombieNoiseSettings* Settings = GetMutableDefault<UPDZombieNoiseSettings>();
+	const TGuardValue<int32> OnePlayerBudget(Settings->OnePlayerBudget, 4);
+	const TGuardValue<int32> TwoPlayerBudget(Settings->TwoPlayerBudget, 13);
+	const TGuardValue<int32> ThreePlayerBudget(Settings->ThreePlayerBudget, 0);
+	const TGuardValue<int32> FourPlayerBudget(Settings->FourPlayerBudget, 10);
 	TestEqual(TEXT("총성 1점"), PDZombieNoiseRules::GetPoints(TEXT("Gunshot")), 1);
 	TestEqual(TEXT("폭발 3점"), PDZombieNoiseRules::GetPoints(TEXT("Explosion")), 3);
 	TestEqual(TEXT("그 밖의 소음은 0점"), PDZombieNoiseRules::GetPoints(TEXT("Run")), 0);
 	TestEqual(TEXT("1명 예산 4"), PDZombieNoiseRules::GetRaidBudget(1), 4);
+	TestEqual(TEXT("2명 예산은 프로젝트 설정 반영"), PDZombieNoiseRules::GetRaidBudget(2), 13);
+	TestEqual(TEXT("3명 예산은 0으로 설정 가능"), PDZombieNoiseRules::GetRaidBudget(3), 0);
 	TestEqual(TEXT("4명 예산 10"), PDZombieNoiseRules::GetRaidBudget(4), 10);
 	TestEqual(TEXT("범위 밖 인원은 가까운 값"), PDZombieNoiseRules::GetRaidBudget(0), 4);
 	// 생성 포인트는 시선(수평 반각 60도) 안에 있을 때만 보이는 것으로 본다.
