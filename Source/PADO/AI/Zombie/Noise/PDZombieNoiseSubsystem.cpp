@@ -31,6 +31,13 @@ namespace PDZombieNoiseRules
 		return 2 + 2 * FMath::Clamp(StartingPlayerCount, 1, 4);
 	}
 
+	FVector GetSlotLocation(const FVector& PointLocation, const FVector& PointRight, const int32 Slot)
+	{
+		const int32 Step = (Slot + 1) / 2;
+		const float Side = Slot % 2 == 1 ? 1.0f : -1.0f;
+		return PointLocation + PointRight * (Side * Step * SpawnSlotSpacing);
+	}
+
 	bool IsInView(const FVector& Eye, const FRotator& ViewRotation, const FVector& Point)
 	{
 		// 위아래를 보는 것과 관계없이 수평 방향만 본다(내려다봐도 앞쪽 포인트는 보이는 것으로).
@@ -270,28 +277,37 @@ int32 UPDZombieNoiseSubsystem::TrySpawn(const APDZombieNoiseZone& Zone, const FV
 	{
 		return FVector::DistSquared(A.GetActorLocation(), NoiseLocation) < FVector::DistSquared(B.GetActorLocation(), NoiseLocation);
 	});
-	const APDZombieSpawnPoint& Point = *Points[0];
 	const int32 Count = FMath::Min(Budget, FMath::RandRange(PDZombieNoiseRules::MinSpawnCount, PDZombieNoiseRules::MaxSpawnCount));
 	int32 Spawned = 0;
-	for (int32 Index = 0; Index < Count; ++Index)
+	TArray<FString> UsedPoints;
+	// 자리가 막히면(먼저 나온 개체·플레이어가 서 있음) 같은 포인트의 옆자리, 그다음 가까운 다른 유효 포인트 순으로 빈 자리를 찾는다.
+	// 옆자리도 거리·시야·경로 검사를 그대로 거친다. 겹치는 자리에는 만들지 않는다(벽 속으로 밀려 나오는 것 방지).
+	for (const APDZombieSpawnPoint* Point : Points)
 	{
-		// 두 번째는 옆으로 비켜 겹치지 않게 한다.
-		const FVector Location = Point.GetActorLocation() + Point.GetActorRightVector() * (Index * 120.0f);
-		if (Index > 0 && !IsSpawnPointUsable(Point, Location, NoiseLocation, &OutBlocked)) continue;
-		FActorSpawnParameters Params;
-		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::DontSpawnIfColliding;
-		APDZombie* Zombie = GetWorld()->SpawnActor<APDZombie>(Point.GetZombieClass(), Location, Point.GetActorRotation(), Params);
-		if (!Zombie) continue;
-		// 생성 개체는 출발 포인트로 돌아가면 사라지고, 먼저 소음이 난 곳을 조사한다.
-		Zombie->SetZombieRole(EPDZombieRole::NoiseSpawned);
-		Zombie->SetHomeLocation(Point.GetActorLocation());
-		if (APDZombieController* AI = Cast<APDZombieController>(Zombie->GetController())) AI->InvestigateNoise(NoiseLocation, NoiseTag);
-		++Spawned;
+		int32 SpawnedHere = 0;
+		for (int32 Slot = 0; Slot < PDZombieNoiseRules::SpawnSlotsPerPoint && Spawned < Count; ++Slot)
+		{
+			const FVector Location = PDZombieNoiseRules::GetSlotLocation(Point->GetActorLocation(), Point->GetActorRightVector(), Slot);
+			if (Slot > 0 && !IsSpawnPointUsable(*Point, Location, NoiseLocation, nullptr)) continue;
+			FActorSpawnParameters Params;
+			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::DontSpawnIfColliding;
+			APDZombie* Zombie = GetWorld()->SpawnActor<APDZombie>(Point->GetZombieClass(), Location, Point->GetActorRotation(), Params);
+			if (!Zombie) continue;
+			// 생성 개체는 출발 포인트로 돌아가면 사라지고, 먼저 소음이 난 곳을 조사한다.
+			Zombie->SetZombieRole(EPDZombieRole::NoiseSpawned);
+			Zombie->SetHomeLocation(Point->GetActorLocation());
+			if (APDZombieController* AI = Cast<APDZombieController>(Zombie->GetController())) AI->InvestigateNoise(NoiseLocation, NoiseTag);
+			++Spawned;
+			++SpawnedHere;
+		}
+		if (SpawnedHere > 0) UsedPoints.Add(Point->GetName());
+		if (Spawned >= Count) break;
 	}
 	RemainingBudget -= Spawned;
 	SpawnedCount += Spawned;
-	if (Spawned == 0 && OutBlocked.IsEmpty()) OutBlocked = TEXT("spawn position is occupied");
-	UE_LOG(LogPDZombieNoise, Display, TEXT("%s: spawned %d at %s (budget left %d)"), *Zone.GetName(), Spawned, *Point.GetName(), RemainingBudget);
+	if (Spawned == 0 && OutBlocked.IsEmpty()) OutBlocked = TEXT("every spawn slot is occupied or not usable");
+	UE_LOG(LogPDZombieNoise, Display, TEXT("%s: spawned %d at %s (budget left %d)"), *Zone.GetName(), Spawned,
+		UsedPoints.IsEmpty() ? TEXT("-") : *FString::Join(UsedPoints, TEXT(", ")), RemainingBudget);
 	return Spawned;
 }
 

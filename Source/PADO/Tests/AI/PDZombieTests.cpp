@@ -618,6 +618,28 @@ bool FPDZombieNoiseTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("출발 포인트로 돌아오면 곧 사라짐"), Spawned[0]->GetLifeSpan() > 0.0f);
 	}
 
+	// 자리 순서: 가운데, 오른쪽, 왼쪽, 오른쪽 2칸, 왼쪽 2칸.
+	const float Spacing = PDZombieNoiseRules::SpawnSlotSpacing;
+	TestTrue(TEXT("0번 자리는 가운데"), PDZombieNoiseRules::GetSlotLocation(FVector::ZeroVector, FVector::RightVector, 0).Equals(FVector::ZeroVector));
+	TestTrue(TEXT("1번 자리는 오른쪽 1칸"), PDZombieNoiseRules::GetSlotLocation(FVector::ZeroVector, FVector::RightVector, 1).Equals(FVector(0.0f, Spacing, 0.0f)));
+	TestTrue(TEXT("2번 자리는 왼쪽 1칸"), PDZombieNoiseRules::GetSlotLocation(FVector::ZeroVector, FVector::RightVector, 2).Equals(FVector(0.0f, -Spacing, 0.0f)));
+	TestTrue(TEXT("4번 자리는 왼쪽 2칸"), PDZombieNoiseRules::GetSlotLocation(FVector::ZeroVector, FVector::RightVector, 4).Equals(FVector(0.0f, -2.0f * Spacing, 0.0f)));
+	// 먼저 나온 개체가 생성 자리에 그대로 서 있어도(테스트 월드에서는 움직이지 않음) 옆자리에서 나와 생성이 끊기지 않는다.
+	FString OccupiedReason;
+	const int32 Extra = Noise->TrySpawn(*Zone, Shot.Location, Shot.NoiseTag, OccupiedReason);
+	TestTrue(TEXT("자리가 막혀도 옆자리에서 생성"), Extra >= 1);
+	TArray<APDZombie*> AllSpawned;
+	for (TActorIterator<APDZombie> It(&World); It; ++It) AllSpawned.Add(*It);
+	bool bApart = true;
+	for (int32 A = 0; A < AllSpawned.Num(); ++A)
+	{
+		for (int32 B = A + 1; B < AllSpawned.Num(); ++B)
+		{
+			bApart &= FVector::Dist2D(AllSpawned[A]->GetActorLocation(), AllSpawned[B]->GetActorLocation()) > Spacing * 0.5f;
+		}
+	}
+	TestTrue(TEXT("생성 개체끼리 겹치지 않음"), bApart);
+
 	// 생성 포인트 시선 판정(플레이어는 +X를 봄): 등 뒤 20m는 트여 있어도 쓰고, 정면 20m는 안 쓰고, 8m는 방향과 관계없이 안 쓴다.
 	const FVector PlayerLocation = Player->GetActorLocation();
 	Player->GetController()->SetControlRotation(FRotator::ZeroRotator);

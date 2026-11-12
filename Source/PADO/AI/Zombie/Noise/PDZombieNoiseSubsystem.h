@@ -32,6 +32,10 @@ namespace PDZombieNoiseRules
 	constexpr float SpawnViewHalfAngleDegrees = 60.0f;
 	/** 이 거리 안의 포인트는 보는 방향과 관계없이 쓰지 않는다(돌아보자마자 코앞에서 나오지 않게). */
 	constexpr float SpawnNearBlockDistance = 1000.0f;
+	/** 한 포인트에서 찾아보는 자리 수(가운데, 오른쪽·왼쪽 1칸, 오른쪽·왼쪽 2칸). 자리가 막히면 다음 자리, 다 막히면 다음 포인트. */
+	constexpr int32 SpawnSlotsPerPoint = 5;
+	/** 자리 사이 간격. */
+	constexpr float SpawnSlotSpacing = 120.0f;
 
 	/** 소음 태그별 점수. 총 Gunshot 1점, 폭발 Explosion 3점, 그 밖은 0. */
 	PADO_API int32 GetPoints(FName NoiseTag);
@@ -39,6 +43,8 @@ namespace PDZombieNoiseRules
 	PADO_API bool IsInView(const FVector& Eye, const FRotator& ViewRotation, const FVector& Point);
 	/** 레이드 시작 인원 1~4명 → 추가 생성 예산 4/6/8/10. 범위 밖은 가까운 값을 쓴다. */
 	PADO_API int32 GetRaidBudget(int32 StartingPlayerCount);
+	/** 포인트 위치·오른쪽 방향 기준 Slot번째 자리: 0 가운데, 1 오른쪽, 2 왼쪽, 3 오른쪽 2칸, 4 왼쪽 2칸. */
+	PADO_API FVector GetSlotLocation(const FVector& PointLocation, const FVector& PointRight, int32 Slot);
 }
 
 UCLASS()
