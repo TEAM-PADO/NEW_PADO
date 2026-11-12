@@ -43,6 +43,9 @@ public:
 	float GetHomeAcceptanceRadius() const { return HomeAcceptanceRadius; }
 	float GetLeashRadius() const { return LeashRadius; }
 	float GetAttackStartRange() const { return AttackStartRange; }
+	float GetGunshotHearingRange() const { return GunshotHearingRange; }
+	float GetExplosionHearingRange() const { return ExplosionHearingRange; }
+	float GetNearMissRange() const { return NearMissRange; }
 
 	/** 추적·수색·보행 속도를 적용한다. 추적이 수색보다 우선한다. */
 	void SetMovementPace(bool bChasing, bool bSearching = false);
@@ -145,6 +148,15 @@ protected:
 	 */
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Zombie|Sense", meta=(ClampMin="0.0", Units="cm"))
 	float CloseAwarenessRange = 350.0f;
+	/** 플레이어 총성을 듣는 거리. 총을 쏜 곳에서 이 거리 안이면 그곳을 조사한다. 벽은 소리를 막지 않는다. 0이면 듣지 않는다. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Zombie|Sense", meta=(ClampMin="0.0", Units="cm"))
+	float GunshotHearingRange = 3500.0f;
+	/** 플레이어가 일으킨 폭발을 듣는 거리. 폭발한 곳에서 이 거리 안이면 그곳을 조사한다. 0이면 듣지 않는다. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Zombie|Sense", meta=(ClampMin="0.0", Units="cm"))
+	float ExplosionHearingRange = 5000.0f;
+	/** 플레이어가 쏜 탄이 이 거리 안을 지나가거나 근처에 맞으면 총에 맞았을 때처럼 쏜 쪽을 경계해 수색한다. 0이면 끈다. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Zombie|Sense", meta=(ClampMin="0.0", Units="cm"))
+	float NearMissRange = 300.0f;
 	/**
 	 * 준비 동작 동안 표적을 따라가는 속도 배율(지금 이동 속도 기준). 추적 400이면 0.9에서 360.
 	 * 플레이어 기본 이동(350)보다 빨라 질주(500)해야만 벗어난다. 기획: 준비 동작 후 근접 단타, 후딜이 끝나면 다시 따라붙는다 — 후딜에는 멈춘다.

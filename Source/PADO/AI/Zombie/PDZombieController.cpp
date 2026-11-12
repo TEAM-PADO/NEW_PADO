@@ -2,6 +2,7 @@
 
 #include "PDZombie.h"
 #include "PADO/AI/Zombie/Dispatch/PDZombieDispatchSubsystem.h"
+#include "PADO/AI/Zombie/Hearing/PDZombieHearingSubsystem.h"
 #include "PADO/AI/Zombie/Noise/PDZombieNoiseSubsystem.h"
 #include "PADO/AI/Components/PDAITargetSensingComponent.h"
 #include "Components/StateTreeAIComponent.h"
@@ -218,7 +219,9 @@ void APDZombieController::RefreshDecision()
 void APDZombieController::OnTargetPerceptionUpdated(AActor* Actor, FAIStimulus Stimulus)
 {
 	if (!HasAuthority() || bBehaviorStopped || !Zombie.IsValid()) return;
-	if (Stimulus.Type == UAISense::GetSenseID<UAISense_Hearing>() && Stimulus.WasSuccessfullySensed() && IsHostile(Actor))
+	// 플레이어 총성·폭발은 좀비 BP의 청각 거리로 따로 판정한다(UPDZombieHearingSubsystem). 무기 데이터의 소음 거리를 따르는 엔진 청각은 무시한다.
+	if (Stimulus.Type == UAISense::GetSenseID<UAISense_Hearing>() && Stimulus.WasSuccessfullySensed() && IsHostile(Actor) &&
+		PDZombieHearingRules::Classify(Stimulus.Tag) == PDZombieHearingRules::ENoiseKind::None)
 	{
 		TargetSensing->RememberNoise(Stimulus.StimulusLocation);
 		NoiseTime = GetWorld()->GetTimeSeconds();

@@ -87,6 +87,7 @@ public:
 protected:
 #if WITH_DEV_AUTOMATION_TESTS
 	friend class FPDZombieDecisionTest;
+	friend class FPDZombieHearingTest;
 #endif
 	virtual void OnPossess(APawn* InPawn) override;
 	virtual void OnUnPossess() override;
