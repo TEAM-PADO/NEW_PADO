@@ -157,15 +157,12 @@ protected:
 	/** 준비 동작 동안 표적 쪽으로 몸을 돌리는 속도(도/초). 느릴수록 가까이에서 옆으로 빠지기 쉽다. */
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Zombie|Attack", meta=(ClampMin="1.0"))
 	float AttackTurnRateDegrees = 180.0f;
-	/** 준비를 시작할 때 모든 기기에서 재생한다. 비우면 BP 이벤트만 보낸다. */
-	UPROPERTY(EditDefaultsOnly, Category="PADO|Zombie|Attack")
-	TObjectPtr<UAnimMontage> AttackMontage;
 	/**
-	 * 몽타주를 원래 속도로 재생할 때 휘두르는 순간. 이 순간이 준비 끝(타격 판정)에 오도록 재생 시작 지점을 뒤로 옮긴다.
-	 * 준비 시간이 이보다 길면 처음부터 느리게 재생한다. 0이면 처음부터 원래 속도로 재생한다.
+	 * 공격 동작 목록. 준비를 시작할 때 서버가 하나를 무작위로 고르고(2개 이상이면 직전 동작은 피함) 모든 기기에서 재생한다.
+	 * 휘두르는 순간이 준비 끝(타격 판정)에 오도록 시작 지점을 뒤로 옮기고, 준비 시간이 더 길면 처음부터 느리게 재생한다. 비우면 BP 이벤트만 보낸다.
 	 */
-	UPROPERTY(EditDefaultsOnly, Category="PADO|Zombie|Attack", meta=(ClampMin="0.0", Units="s"))
-	float AttackMontageStrikeSeconds = 0.0f;
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Zombie|Attack")
+	TArray<FPDZombieAttackAnim> AttackAnims;
 
 	/** 배회 출발 전 제자리에서 돌아서는 속도(도/초). 제자리 회전 애니메이션이 없어 너무 빠르면 미끄러져 보인다. */
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Zombie|Movement", meta=(ClampMin="1.0"))
@@ -222,7 +219,13 @@ protected:
 private:
 	void ApplyMaxHealth();
 	/** 휘두르는 순간이 준비 끝에 오게 하는 몽타주 시작 지점과 재생 속도. */
-	void GetAttackMontageTiming(float& OutStartSeconds, float& OutPlayRate) const;
+	void GetAttackMontageTiming(const FPDZombieAttackAnim& Anim, float& OutStartSeconds, float& OutPlayRate) const;
+	/** 서버: 이번 공격 동작 순번. 2개 이상이면 직전 동작을 빼고 무작위로 고른다. */
+	int32 PickAttackAnimIndex();
+	/** 지금 공격의 동작(범위를 벗어나면 첫 동작, 비어 있으면 없음). */
+	const FPDZombieAttackAnim* GetCurrentAttackAnim() const;
+	/** 반복 동작을 한 번 휘두른 뒤 풀어 평소 자세로 돌린다. */
+	void EndAttackMontage();
 	UFUNCTION()
 	void HandleLifeStateChanged(EPDLifeState PreviousState, EPDLifeState NewState);
 	void HandleDamaged(const FPDDamageEvent& Event);
@@ -284,6 +287,8 @@ private:
 
 	FVector HomeLocation = FVector::ZeroVector;
 	FTimerHandle AttackTimer;
+	FTimerHandle AttackMontageEndTimer;
+	int32 LastAttackAnimIndex = INDEX_NONE;
 	FDelegateHandle DamagedHandle;
 	/** 공격 전 이동 감속·이동 방향 회전 여부. 공격이 끝나면 되돌린다. 공격 중에는 Tick이 몸 방향을 정한다. */
 	float MoveBrakingDeceleration = 0.0f;

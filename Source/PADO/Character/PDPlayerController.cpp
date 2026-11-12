@@ -39,6 +39,8 @@
 #include "UI/Station/PDStationPreparationDoor.h"
 #include "Settings/PDGameUserSettings.h"
 #include "Core/GameFlow/PDGameFlowSettings.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 
 void APDPlayerController::ClientOpenStationPreparation_Implementation(APDStationPreparationDoor* Door)
 {
@@ -91,6 +93,49 @@ void APDPlayerController::Destroyed()
 		}
 	}
 	Super::Destroyed();
+}
+
+void APDPlayerController::UpdateHiddenComponents(const FVector& ViewLocation, TSet<FPrimitiveComponentId>& HiddenComponents)
+{
+	Super::UpdateHiddenComponents(ViewLocation, HiddenComponents);
+
+	// 관전도 현재 화면의 대상만 판정합니다. 다른 플레이어의 화면과 복제 상태는 바꾸지 않습니다.
+	ATPSCharacterBase* ViewCharacter = IsLocalController() ? Cast<ATPSCharacterBase>(GetViewTarget()) : nullptr;
+	const UCapsuleComponent* Capsule = IsValid(ViewCharacter) ? ViewCharacter->GetCapsuleComponent() : nullptr;
+	USkeletalMeshComponent* Body = IsValid(ViewCharacter) ? ViewCharacter->GetMesh() : nullptr;
+	if (!Capsule || !Body)
+	{
+		CameraHiddenCharacter.Reset();
+		return;
+	}
+
+	// 원점까지의 구형 거리 대신 현재 캡슐을 사용해 머리 높이와 앉은 자세도 함께 처리합니다.
+	const float Radius = Capsule->GetScaledCapsuleRadius();
+	const float AxisHalfLength = FMath::Max(0.0f, Capsule->GetScaledCapsuleHalfHeight() - Radius);
+	const FVector Center = Capsule->GetComponentLocation();
+	const FVector Axis = Capsule->GetUpVector();
+	const FVector ClosestAxisPoint = Center + Axis * FMath::Clamp(
+		FVector::DotProduct(ViewLocation - Center, Axis), -AxisHalfLength, AxisHalfLength);
+	const float Padding = FMath::Max(0.0f, CameraBodyHidePadding)
+		+ (CameraHiddenCharacter.Get() == ViewCharacter ? FMath::Max(0.0f, CameraBodyShowHysteresis) : 0.0f);
+	if (FVector::DistSquared(ViewLocation, ClosestAxisPoint) > FMath::Square(Radius + Padding))
+	{
+		CameraHiddenCharacter.Reset();
+		return;
+	}
+
+	CameraHiddenCharacter = ViewCharacter;
+	HiddenComponents.Add(Body->GetPrimitiveSceneId());
+	TArray<USceneComponent*> AttachedComponents;
+	Body->GetChildrenComponents(true, AttachedComponents);
+	for (USceneComponent* Child : AttachedComponents)
+	{
+		if (const UPrimitiveComponent* Primitive = Cast<UPrimitiveComponent>(Child))
+		{
+			HiddenComponents.Add(Primitive->GetPrimitiveSceneId());
+		}
+	}
+	// HiddenComponents는 매 화면마다 새로 만들어지므로 기존 Visibility/OwnerNoSee를 덮어쓰지 않습니다.
 }
 
 FString APDPlayerController::GetSessionProfileParticipantId() const

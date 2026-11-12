@@ -12,8 +12,14 @@
 #include "DrawDebugHelpers.h"
 #endif
 
+namespace PDTraversalWindow
+{
+    const TCHAR* const DefaultMontagePath = TEXT("/Game/PADO/Player/Anims/MHC/GASP/Characters/MHC_Mannequin/Animations/Traversal/Hurdle/AM_M_Neutral_Traversal_Hurdle_1_0_stand_F_V2_Lfoot.AM_M_Neutral_Traversal_Hurdle_1_0_stand_F_V2_Lfoot");
+}
+
 APDTraversalWindow::APDTraversalWindow()
 {
+    TraversalMontage = TSoftObjectPtr<UAnimMontage>(FSoftObjectPath(PDTraversalWindow::DefaultMontagePath));
     USceneComponent* Root = CreateDefaultSubobject<USceneComponent>(TEXT("SillOrigin"));
     SetRootComponent(Root);
     Root->SetMobility(EComponentMobility::Static);
@@ -41,6 +47,7 @@ APDTraversalWindow::APDTraversalWindow()
     if (ReverseArrow) ReverseArrow->SetRelativeRotation(FRotator(0, 180, 0));
 #endif
 #if WITH_EDITOR
+    bAllowTickBeforeBeginPlay = true;
     PrimaryActorTick.bCanEverTick = true;
     PrimaryActorTick.TickInterval = 0.5f;
 #endif
@@ -105,6 +112,13 @@ void APDTraversalWindow::OnConstruction(const FTransform& Transform)
 #endif
 }
 
+void APDTraversalWindow::RefreshPreview()
+{
+#if WITH_EDITOR
+    UpdatePreview();
+#endif
+}
+
 #if WITH_EDITOR
 void APDTraversalWindow::Tick(float DeltaSeconds)
 {
@@ -122,7 +136,6 @@ void APDTraversalWindow::UpdatePreview()
         : Traversal && Traversal->Definition ? Traversal->Definition.Get() : GetDefault<UPDTraversalDefinition>();
     const UCapsuleComponent* Capsule = Character ? Character->GetCapsuleComponent() : nullptr;
     bool bClear = bEnabled && HasValidOpening() && Capsule
-        && FMath::IsFinite(Profile->MaxHeight) && Profile->MaxHeight > 0
         && FMath::IsFinite(Profile->MaxDrop) && Profile->MaxDrop > 0 && FMath::IsFinite(Profile->Clearance);
     PreviewStatus = !bEnabled ? TEXT("사용 안 함") : TEXT("크기·회전·기준 캐릭터를 확인하세요");
     if (bClear)
@@ -136,7 +149,7 @@ void APDTraversalWindow::UpdatePreview()
             FCollisionQueryParams Query(SCENE_QUERY_STAT(PDTraversalWindowPreview), false, this);
             const TCHAR* Reason = TEXT("entry-floor");
             FPDTraversalState Plan;
-            const bool bSideClear = World->LineTraceSingleByChannel(Floor, Feet + FVector(0,0,Profile->MaxHeight),
+            const bool bSideClear = World->LineTraceSingleByChannel(Floor, Feet + FVector(0,0,OpeningSize.Z * GetActorScale3D().Z + HalfHeight * 2),
                 Feet - FVector(0,0,Profile->MaxDrop), Profile->TraceChannel, Query)
                 && Character->GetCharacterMovement()->IsWalkable(Floor)
                 && UPDTraversalComponent::BuildWindowPlan(this, Character, Profile, Floor.ImpactPoint + FVector(0,0,2),
@@ -149,10 +162,9 @@ void APDTraversalWindow::UpdatePreview()
                     TPair<const TCHAR*, const TCHAR*>(TEXT("entry-floor"), TEXT("진입 바닥 없음")),
                     {TEXT("window-profile"), TEXT("박스/기준 설정 확인 필요")},
                     {TEXT("window-entry"), TEXT("진입 거리·방향·창문 폭 확인 필요")},
-                    {TEXT("height"), TEXT("창턱 높이 제한 초과")},
-                    {TEXT("window-depth"), TEXT("벽 두께 제한 초과")},
                     {TEXT("window-obstacle"), TEXT("창턱 충돌 부품 없음/움직이는 부품")},
-                    {TEXT("window-opening"), TEXT("창문 열린 높이 부족")},
+                    {TEXT("window-montage"), TEXT("넘기 몽타주 또는 Root Motion 확인 필요")},
+                    {TEXT("window-montage-warp"), TEXT("몽타주의 FrontLedge·BackFloor 워프 구간 확인 필요")},
                     {TEXT("front-room"), TEXT("진입 공간 부족")},
                     {TEXT("top-room"), TEXT("창턱 위 통과 공간 부족")},
                     {TEXT("folded-exit"), TEXT("통과 경로/서 있는 착지 공간 부족")},
@@ -161,8 +173,16 @@ void APDTraversalWindow::UpdatePreview()
                 PreviewStatus = FString::Printf(TEXT("%s: %s (%s)"), Side == 0 ? TEXT("정방향") : TEXT("역방향"), Explanation, Reason);
                 break;
             }
+            if (IsSelectedInEditor())
+            {
+                DrawDebugSphere(World, Plan.FrontLedge, 3, 8, FColor::Cyan, false, 0.6f);
+                DrawDebugSphere(World, Plan.BackLedge, 3, 8, FColor::Cyan, false, 0.6f);
+                DrawDebugSphere(World, Plan.BackFloor, 3, 8, FColor::Yellow, false, 0.6f);
+                DrawDebugLine(World, Plan.FrontLedge, Plan.BackLedge, FColor::Cyan, false, 0.6f);
+                DrawDebugLine(World, Plan.BackLedge, Plan.BackFloor, FColor::Yellow, false, 0.6f);
+            }
         }
-        if (bClear) PreviewStatus = TEXT("공간 통과 가능 · 애니메이션은 실행 시 선택");
+        if (bClear) PreviewStatus = TEXT("지정 경로·넘기 몽타주 검사 통과");
     }
     const FColor Color = !bEnabled ? FColor::Silver : bClear ? FColor::Green : FColor::Red;
     Opening->ShapeColor = Color;

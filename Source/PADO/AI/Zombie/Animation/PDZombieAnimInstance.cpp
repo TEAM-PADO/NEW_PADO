@@ -85,20 +85,24 @@ void UPDZombieAnimInstance::NativeUpdateAnimation(const float DeltaSeconds)
 	UpdateLean(*Body, ComponentRotation, Delta, DeltaSeconds);
 	UpdateHit(*Body, ComponentRotation, Delta);
 	UpdateFeet(*Body, ComponentRotation, Delta);
-	// 서 있으면 상체도 대기 동작, 움직이기 시작하면 Walk Slow 상체로 넘어간다.
-	// 상체 동작은 걸쇠로 바꾼다: 수색 지점마다 잠깐 느려지거나 서도 대기·박자 맞춤으로 돌아가지 않는다.
-	// (다른 박자의 같은 팔 동작을 섞으면 팔이 마구 휘두르는 것처럼 보였다.)
+	// 서 있으면 상체도 대기 동작, 움직이기 시작하면 고정 빠르기 Walk Slow 상체로 넘어간다(UpperFreeAlpha는 늘 1).
+	// 걸쇠로 바꾼다: 수색 지점마다 잠깐 느려지거나 서도 대기로 돌아가지 않는다.
 	const float Speed = Body->IsAlive() ? static_cast<float>(Body->GetVelocity().Size2D()) : 0.0f;
 	constexpr float StoppedSpeed = 10.0f;
 	UpdateLatch(bUpperMoving, UpperStoppedSeconds, Speed, UpperWalkFullSpeed * 0.5f, StoppedSpeed, UpperStopHoldSeconds, Delta);
-	UpdateLatch(bUpperFree, UpperSlowSeconds, Speed, UpperFreeFullSpeed, UpperFreeStartSpeed, UpperSyncReturnSeconds, Delta);
-	if (!Body->IsAlive()) bUpperMoving = bUpperFree = false;
+	if (!Body->IsAlive()) bUpperMoving = false;
 	const bool bSweeping = Body->IsAlive() && Body->IsSweepingSearchArea();
 	// 수색 지점 사이에서 잠시 멈춰도 상체를 같은 낮은 강도로 유지한다.
 	const float TargetWalkAlpha = bSweeping ? SearchUpperWalkAlpha : (bUpperMoving ? 1.0f : 0.0f);
-	const float TargetFreeAlpha = (bSweeping || bUpperFree) ? 1.0f : 0.0f;
 	UpperWalkAlpha = FMath::FInterpTo(UpperWalkAlpha, TargetWalkAlpha, Delta, UpperWalkBlendSpeed);
-	UpperFreeAlpha = FMath::FInterpTo(UpperFreeAlpha, TargetFreeAlpha, Delta, UpperWalkBlendSpeed);
+	bMirrorAttack = ResolveMirrorAttack(bMirrorAttack, Body->IsAttacking(), Body->GetAttackState().bMirrored, IsAnyMontagePlaying());
+}
+
+bool UPDZombieAnimInstance::ResolveMirrorAttack(const bool bCurrent, const bool bAttacking, const bool bAttackMirrored,
+	const bool bMontagePlaying)
+{
+	if (bAttacking) return bAttackMirrored;
+	return bMontagePlaying && bCurrent;
 }
 
 void UPDZombieAnimInstance::UpdateLatch(bool& bLatch, float& BelowSeconds, const float Value, const float OnValue,

@@ -14,6 +14,7 @@ class UTPSAnimationProfile;
 class UTPSCharacterMovementComponent;
 class UAnimMontage;
 class UPDRecoilComponent;
+class UPDFirstPersonAimComponent;
 class UPDRunNoiseComponent;
 class UPDAbilitySourceComponent;
 class UPDCharacterAbilityData;
@@ -156,9 +157,12 @@ public:
     UFUNCTION(BlueprintPure, Category="PADO|Aim") virtual EPDAimState GetAimState() const override;
     /** With bRequireHeldItemToAim, an item must be held. A held quickslot item (heal) never aims; its right click targets a teammate. */
     UFUNCTION(BlueprintPure, Category="PADO|Aim") bool CanEnterAimState() const;
+    /** 손에 든 무기를 재장전 중이거나 재장전을 요청해 기다리는 중이다. 이 동안은 조준(Aiming)하지 않는다. */
+    UFUNCTION(BlueprintPure, Category="PADO|Aim") bool IsHeldItemReloading() const;
     /** Fires only when the state actually changes. The AnimBP binds here. */
     UPROPERTY(BlueprintAssignable, Category="PADO|Aim") FPDAimStateChangedSignature OnAimStateChanged;
     UFUNCTION(BlueprintPure, Category="PADO|Recoil") UPDRecoilComponent* GetRecoilComponent() const { return RecoilComponent; }
+    UFUNCTION(BlueprintPure, Category="PADO|Aim") UPDFirstPersonAimComponent* GetFirstPersonAimComponent() const { return FirstPersonAim; }
     UFUNCTION(BlueprintPure, Category="PADO|Noise") UPDRunNoiseComponent* GetRunNoiseComponent() const { return RunNoiseComponent; }
 
 protected:
@@ -180,8 +184,17 @@ protected:
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="PADO|Aim") FPDAimCameraPose AimingCameraPose;
     /** Higher is faster. 12 settles in about 0.2-0.3 seconds. */
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="PADO|Aim", meta=(ClampMin="0.1")) float AimCameraInterpSpeed = 12.f;
-    /** Smooth only the capsule height step, preserving jump motion and authored aim camera offsets. */
-    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="TPS|Camera", meta=(ClampMin="0.1")) float CrouchCameraInterpSpeed = 12.f;
+    /**
+     * 앉은 지상 이동에서 추가하는 최대 카메라 높이(cm). 0 이상이며 0이면 보정하지 않습니다.
+     * 실제 수평 속도와 현재 최대 이동 속도의 비율에 따라 적용량이 정해집니다.
+     * 캐릭터 블루프린트의 클래스 기본값에서 조절하고 컴파일 후 새 플레이에 반영합니다.
+     */
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="TPS|Camera", meta=(ClampMin="0.0", Units="cm", DisplayName="앉은 이동 추가 높이 (CrouchMoveCameraHeight)")) float CrouchMoveCameraHeight = 15.f;
+    /**
+     * 앉기/일어서기와 앉은 이동 카메라 높이의 보간 속도(1/초). 0.1 이상이며 클수록 빠르게 전환합니다.
+     * 캐릭터 블루프린트의 클래스 기본값에서 조절하고 컴파일 후 새 플레이에 반영합니다.
+     */
+    UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="TPS|Camera", meta=(ClampMin="0.1", DisplayName="앉기 카메라 보간 속도 (CrouchCameraInterpSpeed)")) float CrouchCameraInterpSpeed = 12.f;
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="TPS|Camera", meta=(ClampMin="0.1")) float ActionCameraInterpSpeed = 12.f;
     /** 호스트가 원격 동료를 관전할 때 수신된 시점 회전을 부드럽게 따라가는 속도입니다. */
     UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="TPS|Camera", meta=(ClampMin="0.1")) float SpectatingCameraRotationInterpSpeed = 12.f;
@@ -204,6 +217,8 @@ protected:
 private:
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="PADO|Clothing", meta=(AllowPrivateAccess="true")) TObjectPtr<UPDClothingMaterialComponent> ClothingMaterialComponent;
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="PADO|Recoil", meta=(AllowPrivateAccess="true")) TObjectPtr<UPDRecoilComponent> RecoilComponent;
+    /** 무기에 First Person Aim Trait이 있으면 조준 단계를 사수 화면에서 1인칭으로 보여 준다. */
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="PADO|Aim", meta=(AllowPrivateAccess="true")) TObjectPtr<UPDFirstPersonAimComponent> FirstPersonAim;
     /** Reports this player's running to AI hearing. */
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="PADO|Noise", meta=(AllowPrivateAccess="true")) TObjectPtr<UPDRunNoiseComponent> RunNoiseComponent;
     /** Grants CharacterAbility to the PlayerState's ASC and revokes it when this body ends. */
@@ -230,6 +245,7 @@ private:
     TWeakObjectPtr<UAnimMontage> PresentedMontage;
     TWeakObjectPtr<UAnimInstance> PresentationAnimInstance;
     float CrouchCameraOffset = 0.f;
+    float CrouchMoveCameraOffset = 0.f;
     FVector LastCameraLocation = FVector::ZeroVector;
     FVector ActionCameraOffset = FVector::ZeroVector;
     bool bCameraLocationInitialized = false;
