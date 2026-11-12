@@ -4727,4 +4727,119 @@ bool FPDWeaponReloadResearchTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDAimTraceViewInsideBodyTest,
+	"PADO.Item.Weapon.ShotResult.ViewInsideBodyStartsAtView",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDAimTraceViewInsideBodyTest::RunTest(const FString& Parameters)
+{
+	using namespace PDWeaponSystemTests;
+	FWorldContext* WorldContext = nullptr;
+	UWorld* TestWorld = CreateTestWorld(WorldContext);
+	if (!TestNotNull(TEXT("판정 검증용 World를 만든다."), TestWorld))
+	{
+		return false;
+	}
+
+	// 1인칭 조준처럼 시점이 사수의 몸 안에 있고 아래를 본다. 컨트롤러가 없으면 사수는
+	// 눈높이에서 Actor 방향으로 쏜다. 기울인 캡슐이 눈을 감싸도록 반지름을 넓힌다.
+	ATPSCharacterBase* Shooter = TestWorld->SpawnActor<ATPSCharacterBase>(
+		FVector::ZeroVector,
+		FRotator(-45.0f, 0.0f, 0.0f));
+	ATPSCharacterBase* Target = TestWorld->SpawnActor<ATPSCharacterBase>(
+		FVector(1000.0f, 0.0f, 0.0f),
+		FRotator::ZeroRotator);
+	UBoxComponent* Body = Target ? NewObject<UBoxComponent>(Target) : nullptr;
+	UPDAimLineTraceTargeting* Targeting =
+		NewObject<UPDAimLineTraceTargeting>(GetTransientPackage());
+	if (!TestNotNull(TEXT("사수를 스폰한다."), Shooter) ||
+		!TestNotNull(TEXT("대상을 스폰한다."), Target) ||
+		!TestNotNull(TEXT("대상 몸체를 만든다."), Body))
+	{
+		DestroyTestWorld(TestWorld);
+		return false;
+	}
+	Shooter->GetCapsuleComponent()->SetCapsuleSize(80.0f, 90.0f);
+	Targeting->TraceDistance = 1000.0f;
+	Targeting->ShoulderedSpreadHalfAngle = 0.0f;
+	Targeting->AimingSpreadHalfAngle = 0.0f;
+
+	FVector EyeLocation;
+	FRotator EyeRotation;
+	Shooter->GetActorEyesViewPoint(EyeLocation, EyeRotation);
+	const FVector Direction = EyeRotation.Vector();
+	TestTrue(TEXT("시점이 아래를 본다."), Direction.Z < -0.5);
+	// 몸 깊이만큼 앞당기는 3인칭 규칙이면 시작점이 눈에서 약 45cm 앞으로 밀려 이 몸체를 지나친다.
+	TestTrue(TEXT("3인칭 규칙이면 시작점이 몸체보다 앞이다."),
+		FVector::DotProduct(Shooter->GetActorLocation() - EyeLocation, Direction) > 30.0);
+
+	Body->SetBoxExtent(FVector(5.0f, 20.0f, 20.0f));
+	Body->SetCollisionProfileName(TEXT("CharacterMesh"));
+	Body->SetupAttachment(Target->GetRootComponent());
+	Body->RegisterComponent();
+	Body->SetWorldLocation(EyeLocation + Direction * 20.0f);
+
+	FPDActionTargetingContext Context;
+	Context.SourceActor = Shooter;
+	FPDActionTargetingResult Result;
+	Targeting->GatherTargets(Context, Result);
+	TestEqual(TEXT("탄은 시점(카메라 위치)에서 시작한다."),
+		Result.ShotResult.TraceStart, EyeLocation, 0.01);
+	TestEqual(TEXT("눈앞 20cm의 대상을 맞힌다."), Result.Targets.Num(), 1);
+	TestTrue(TEXT("맞은 곳은 그 몸체다."),
+		Result.Targets.Num() == 1 && Result.Targets[0].HitResult.GetComponent() == Body);
+	TestTrue(TEXT("탄은 화면 중앙(시선) 방향으로 나간다."),
+		FVector::DotProduct((Result.ShotResult.TraceEnd - Result.ShotResult.TraceStart).GetSafeNormal(), Direction) > 0.9999);
+
+	DestroyTestWorld(TestWorld);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FPDReloadLeavesAimingTest,
+	"PADO.Item.Weapon.Aim.ReloadLeavesAiming",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDReloadLeavesAimingTest::RunTest(const FString& Parameters)
+{
+	using namespace PDFireActionTests;
+	FFireRig Rig;
+	if (!TestTrue(TEXT("탄창이 있는 총과 사수를 준비한다."), Rig.SetUp([](UObject* Outer)
+	{
+		return MakeFireItemDefinition(Outer, 5, EPDFireMode::SemiAutomatic, 0.2f);
+	})))
+	{
+		Rig.TearDown();
+		return false;
+	}
+
+	Rig.Holder->SetAimState(EPDAimState::Aiming);
+	TestEqual(TEXT("조준한다."), Rig.Holder->GetAimState(), EPDAimState::Aiming);
+	TestFalse(TEXT("재장전 전에는 재장전 중이 아니다."), Rig.Holder->IsHeldItemReloading());
+
+	// 소유 클라이언트처럼 요청한 순간부터 재장전 중으로 본다.
+	Rig.Magazine->MarkReloadRequested();
+	TestTrue(TEXT("재장전을 요청하면 재장전 중이다."), Rig.Holder->IsHeldItemReloading());
+	Rig.Holder->Tick(0.0f);
+	TestEqual(TEXT("조준 중 재장전하면 평상시로 돌아간다."), Rig.Holder->GetAimState(), EPDAimState::Idle);
+
+	Rig.Holder->ToggleAiming();
+	TestEqual(TEXT("재장전 중에는 조준하지 않는다."), Rig.Holder->GetAimState(), EPDAimState::Idle);
+	Rig.Holder->StartShouldering();
+	TestEqual(TEXT("재장전 중에도 견착은 한다."), Rig.Holder->GetAimState(), EPDAimState::Shouldered);
+	Rig.Holder->Tick(0.0f);
+	TestEqual(TEXT("재장전은 견착을 풀지 않는다."), Rig.Holder->GetAimState(), EPDAimState::Shouldered);
+	Rig.Holder->StopShouldering();
+
+	Rig.Magazine->ClearReloadRequest();
+	Rig.Holder->Tick(0.0f);
+	TestEqual(TEXT("재장전이 끝나도 다시 조준하지 않는다."), Rig.Holder->GetAimState(), EPDAimState::Idle);
+	Rig.Holder->ToggleAiming();
+	TestEqual(TEXT("재장전이 끝나면 다시 조준할 수 있다."), Rig.Holder->GetAimState(), EPDAimState::Aiming);
+
+	Rig.TearDown();
+	return true;
+}
+
 #endif
