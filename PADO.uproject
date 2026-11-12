@@ -109,6 +109,10 @@
 			"Enabled": true
 		},
 		{
+			"Name": "MovieRenderPipeline",
+			"Enabled": true
+		},
+		{
 			"Name": "MovieSceneAnimMixer",
 			"Enabled": true
 		},
