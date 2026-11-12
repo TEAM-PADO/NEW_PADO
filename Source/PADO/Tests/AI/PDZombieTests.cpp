@@ -9,6 +9,9 @@
 #include "AI/Zombie/Animation/PDZombieAnimInstance.h"
 #include "AI/Zombie/PDZombieSubsystem.h"
 #include "AI/Noise/PDNoiseMessage.h"
+#include "AI/Zombie/Dispatch/PDZombieDispatchPoint.h"
+#include "AI/Zombie/Dispatch/PDZombieDispatchSubsystem.h"
+#include "AI/Zombie/Noise/PDZombieNoiseSettings.h"
 #include "AI/Zombie/Noise/PDZombieNoiseSubsystem.h"
 #include "AI/Zombie/Noise/PDZombieNoiseZone.h"
 #include "AI/Zombie/Noise/PDZombieSpawnPoint.h"
@@ -23,6 +26,7 @@
 #include "GameFramework/PlayerState.h"
 #include "Tests/PDCharacterTestUtils.h"
 #include "Tests/PDTestWorldUtils.h"
+#include "Core/Raid/PDRaidGameState.h"
 
 namespace PDZombieTests
 {
@@ -517,10 +521,18 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDZombieNoiseTest,
 bool FPDZombieNoiseTest::RunTest(const FString& Parameters)
 {
 	using namespace PDZombieTests;
+	// 프로젝트 설정을 바꾼 에디터에서도 테스트의 생성 예산은 일정하게 유지한다.
+	UPDZombieNoiseSettings* Settings = GetMutableDefault<UPDZombieNoiseSettings>();
+	const TGuardValue<int32> OnePlayerBudget(Settings->OnePlayerBudget, 4);
+	const TGuardValue<int32> TwoPlayerBudget(Settings->TwoPlayerBudget, 13);
+	const TGuardValue<int32> ThreePlayerBudget(Settings->ThreePlayerBudget, 0);
+	const TGuardValue<int32> FourPlayerBudget(Settings->FourPlayerBudget, 10);
 	TestEqual(TEXT("총성 1점"), PDZombieNoiseRules::GetPoints(TEXT("Gunshot")), 1);
 	TestEqual(TEXT("폭발 3점"), PDZombieNoiseRules::GetPoints(TEXT("Explosion")), 3);
 	TestEqual(TEXT("그 밖의 소음은 0점"), PDZombieNoiseRules::GetPoints(TEXT("Run")), 0);
 	TestEqual(TEXT("1명 예산 4"), PDZombieNoiseRules::GetRaidBudget(1), 4);
+	TestEqual(TEXT("2명 예산은 프로젝트 설정 반영"), PDZombieNoiseRules::GetRaidBudget(2), 13);
+	TestEqual(TEXT("3명 예산은 0으로 설정 가능"), PDZombieNoiseRules::GetRaidBudget(3), 0);
 	TestEqual(TEXT("4명 예산 10"), PDZombieNoiseRules::GetRaidBudget(4), 10);
 	TestEqual(TEXT("범위 밖 인원은 가까운 값"), PDZombieNoiseRules::GetRaidBudget(0), 4);
 	// 생성 포인트는 시선(수평 반각 60도) 안에 있을 때만 보이는 것으로 본다.
@@ -557,6 +569,13 @@ bool FPDZombieNoiseTest::RunTest(const FString& Parameters)
 	Shot.Location = Player->GetActorLocation();
 	Shot.Instigator = Player;
 	Shot.NoiseTag = TEXT("Gunshot");
+	APDRaidGameState* PendingRaid = World.SpawnActor<APDRaidGameState>();
+	if (!TestNotNull(TEXT("레이드 GameState"), PendingRaid)) return false;
+	World.SetGameState(PendingRaid);
+	TestEqual(TEXT("레이드 시작 확정 전 예산 없음"), Noise->GetRemainingBudget(), 0);
+	Noise->ReceiveNoise(Shot);
+	TestEqual(TEXT("시작 전 소음은 점수에 포함하지 않음"), Noise->GetZoneScore(*Zone), 0);
+	World.SetGameState(nullptr);
 	for (int32 Index = 0; Index < 9; ++Index) Noise->ReceiveNoise(Shot);
 	TestEqual(TEXT("총성 9발이면 9점"), Noise->GetZoneScore(*Zone), 9);
 	Noise->DecayScores();
@@ -610,15 +629,205 @@ bool FPDZombieNoiseTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("출발 포인트로 돌아오면 곧 사라짐"), Spawned[0]->GetLifeSpan() > 0.0f);
 	}
 
+	// 자리 순서: 가운데, 오른쪽, 왼쪽, 오른쪽 2칸, 왼쪽 2칸.
+	const float Spacing = PDZombieNoiseRules::SpawnSlotSpacing;
+	TestTrue(TEXT("0번 자리는 가운데"), PDZombieNoiseRules::GetSlotLocation(FVector::ZeroVector, FVector::RightVector, 0).Equals(FVector::ZeroVector));
+	TestTrue(TEXT("1번 자리는 오른쪽 1칸"), PDZombieNoiseRules::GetSlotLocation(FVector::ZeroVector, FVector::RightVector, 1).Equals(FVector(0.0f, Spacing, 0.0f)));
+	TestTrue(TEXT("2번 자리는 왼쪽 1칸"), PDZombieNoiseRules::GetSlotLocation(FVector::ZeroVector, FVector::RightVector, 2).Equals(FVector(0.0f, -Spacing, 0.0f)));
+	TestTrue(TEXT("4번 자리는 왼쪽 2칸"), PDZombieNoiseRules::GetSlotLocation(FVector::ZeroVector, FVector::RightVector, 4).Equals(FVector(0.0f, -2.0f * Spacing, 0.0f)));
+	// 먼저 나온 개체가 생성 자리에 그대로 서 있어도(테스트 월드에서는 움직이지 않음) 옆자리에서 나와 생성이 끊기지 않는다.
+	FString OccupiedReason;
+	const int32 Extra = Noise->TrySpawn(*Zone, Shot.Location, Shot.NoiseTag, OccupiedReason);
+	TestTrue(TEXT("자리가 막혀도 옆자리에서 생성"), Extra >= 1);
+	TArray<APDZombie*> AllSpawned;
+	for (TActorIterator<APDZombie> It(&World); It; ++It) AllSpawned.Add(*It);
+	bool bApart = true;
+	for (int32 A = 0; A < AllSpawned.Num(); ++A)
+	{
+		for (int32 B = A + 1; B < AllSpawned.Num(); ++B)
+		{
+			bApart &= FVector::Dist2D(AllSpawned[A]->GetActorLocation(), AllSpawned[B]->GetActorLocation()) > Spacing * 0.5f;
+		}
+	}
+	TestTrue(TEXT("생성 개체끼리 겹치지 않음"), bApart);
+
 	// 생성 포인트 시선 판정(플레이어는 +X를 봄): 등 뒤 20m는 트여 있어도 쓰고, 정면 20m는 안 쓰고, 8m는 방향과 관계없이 안 쓴다.
 	const FVector PlayerLocation = Player->GetActorLocation();
 	Player->GetController()->SetControlRotation(FRotator::ZeroRotator);
 	Point->SetActorLocation(PlayerLocation - FVector(2000.0f, 0.0f, 0.0f));
-	TestTrue(TEXT("등 뒤 20m 포인트는 사용"), Noise->IsSpawnPointUsable(*Point, PlayerLocation));
+	TestTrue(TEXT("등 뒤 20m 포인트는 사용"), Noise->IsSpawnPointUsable(*Point, Point->GetActorLocation(), PlayerLocation));
 	Point->SetActorLocation(PlayerLocation + FVector(2000.0f, 0.0f, 0.0f));
-	TestFalse(TEXT("정면 20m 포인트는 사용 안 함"), Noise->IsSpawnPointUsable(*Point, PlayerLocation));
+	TestFalse(TEXT("정면 20m 포인트는 사용 안 함"), Noise->IsSpawnPointUsable(*Point, Point->GetActorLocation(), PlayerLocation));
 	Point->SetActorLocation(PlayerLocation - FVector(800.0f, 0.0f, 0.0f));
-	TestFalse(TEXT("8m 안은 등 뒤여도 사용 안 함"), Noise->IsSpawnPointUsable(*Point, PlayerLocation));
+	TestFalse(TEXT("8m 안은 등 뒤여도 사용 안 함"), Noise->IsSpawnPointUsable(*Point, Point->GetActorLocation(), PlayerLocation));
+	Point->SetActorLocation(PlayerLocation - FVector(1050.0f, 0.0f, 0.0f));
+	Point->SetActorRotation(FRotator(0.0f, -90.0f, 0.0f));
+	const FVector FirstLocation = Point->GetActorLocation();
+	const FVector SecondLocation = FirstLocation + Point->GetActorRightVector() * 120.0f;
+	TestTrue(TEXT("등 뒤 10.5m 첫 위치 허용"), Noise->IsSpawnPointUsable(*Point, FirstLocation, PlayerLocation));
+	TestFalse(TEXT("10m 안으로 들어오는 두 번째 위치 제외"), Noise->IsSpawnPointUsable(*Point, SecondLocation, PlayerLocation));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDZombieDispatchTest,
+	"PADO.AI.Zombie.Dispatch",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDZombieDispatchTest::RunTest(const FString& Parameters)
+{
+	using namespace PDZombieTests;
+	using namespace PDZombieDispatchRules;
+	// 회차당 마리 수와 동시 생존 상한(레이드 시작 인원 기준).
+	TestEqual(TEXT("1명 회차당 1마리"), GetWaveCount(1), 1);
+	TestEqual(TEXT("4명 회차당 4마리"), GetWaveCount(4), 4);
+	TestEqual(TEXT("범위 밖 인원은 가까운 값(0명 → 1)"), GetWaveCount(0), 1);
+	TestEqual(TEXT("범위 밖 인원은 가까운 값(5명 → 4)"), GetWaveCount(5), 4);
+	TestEqual(TEXT("상한 1명 4"), GetAliveCap(1), 4);
+	TestEqual(TEXT("상한 2명 6"), GetAliveCap(2), 6);
+	TestEqual(TEXT("상한 3명 8"), GetAliveCap(3), 8);
+	TestEqual(TEXT("상한 4명 10"), GetAliveCap(4), 10);
+
+	FWorldScope Scope;
+	if (!TestNotNull(TEXT("테스트 World"), Scope.World)) return false;
+	UWorld& World = *Scope.World;
+	UPDZombieDispatchSubsystem* Dispatch = UPDZombieDispatchSubsystem::Get(&World);
+	ATPSCharacterBase* Near = SpawnPlayer(World, FVector(2000.0f, 0.0f, 100.0f));
+	ATPSCharacterBase* Far = SpawnPlayer(World, FVector(6000.0f, 0.0f, 100.0f));
+	// 빅원 자리에는 살아 있는 아무 몸이면 된다(파견은 생존 여부만 본다).
+	APDZombie* BigOne = SpawnZombie(World, FVector(-3000.0f, 0.0f, 100.0f));
+	APDZombieDispatchPoint* Point = World.SpawnActor<APDZombieDispatchPoint>(FVector(-2000.0f, 0.0f, 100.0f), FRotator::ZeroRotator);
+	if (!TestNotNull(TEXT("파견 서브시스템"), Dispatch) || !TestNotNull(TEXT("가까운 플레이어"), Near) ||
+		!TestNotNull(TEXT("먼 플레이어"), Far) || !TestNotNull(TEXT("빅원 대역"), BigOne) || !TestNotNull(TEXT("파견 지점"), Point))
+	{
+		return false;
+	}
+	Point->SetZombieClass(APDZombie::StaticClass());
+	Point->SetExitLocation(FVector(500.0f, 0.0f, 0.0f));
+	Dispatch->RegisterPoint(*Point);
+
+	// 빅원을 연결하지 않은 지점은 쓰지 않는다.
+	Dispatch->StartSchedule(FGuid::NewGuid(), 1);
+	PDTestWorldUtils::AdvanceTimers(World, 57.1f);
+	TestEqual(TEXT("빅원 없는 지점은 예고하지 않음"), Dispatch->GetWarningCount(), 0);
+	Dispatch->StopSchedule(true);
+
+	// 레이드 시작 57초에 예고, 60초에 첫 파견.
+	Point->SetBigOne(BigOne);
+	const FGuid RaidA = FGuid::NewGuid();
+	Dispatch->StartSchedule(RaidA, 1);
+	TestTrue(TEXT("일정 시작"), Dispatch->IsScheduled());
+	PDTestWorldUtils::AdvanceTimers(World, 56.9f);
+	TestEqual(TEXT("57초 전에는 예고 없음"), Dispatch->GetWarningCount(), 0);
+	PDTestWorldUtils::AdvanceTimers(World, 0.2f);
+	TestEqual(TEXT("57초에 포효 예고"), Dispatch->GetWarningCount(), 1);
+	PDTestWorldUtils::AdvanceTimers(World, 2.9f);
+	TestEqual(TEXT("60초 전에는 생성 없음"), Dispatch->GetDispatchedTotal(), 0);
+	PDTestWorldUtils::AdvanceTimers(World, 0.2f);
+	TestEqual(TEXT("60초에 1명분 1마리 파견"), Dispatch->GetAliveDispatchedCount(), 1);
+	APDZombie* First = Dispatch->Dispatched.IsEmpty() ? nullptr : Dispatch->Dispatched[0].Get();
+	if (!TestNotNull(TEXT("파견 개체"), First)) return false;
+	TestEqual(TEXT("파견 역할"), First->GetZombieRole(), EPDZombieRole::Disruptor);
+	APDZombieController* AI = Cast<APDZombieController>(First->GetController());
+	if (TestNotNull(TEXT("파견 개체 AI"), AI))
+	{
+		TestTrue(TEXT("파견 판단"), AI->IsDispatched());
+		FVector Exit;
+		TestTrue(TEXT("출구를 먼저 지남"), AI->GetDispatchExit(Exit) && Exit.Equals(FVector(-1500.0f, 0.0f, 100.0f), 1.0f));
+		TestTrue(TEXT("시야와 관계없이 가장 가까운 유효 참가자를 표적으로"), AI->GetTarget() == Near);
+		TestFalse(TEXT("파견 개체는 복귀하지 않음"), AI->ShouldReturnHome());
+		TestFalse(TEXT("파견 개체는 수색하지 않음"), AI->HasLastSeen());
+		Near->GetHealthComponent()->Kill(nullptr, nullptr);
+		AI->RefreshDecision();
+		TestTrue(TEXT("표적이 쓰러지면 다음 유효 참가자로"), AI->GetTarget() == Far);
+	}
+
+	// 이후 30초마다(생성 27초 뒤 예고, 3초 뒤 생성) 1명 상한 4마리까지.
+	for (int32 Wave = 0; Wave < 3; ++Wave)
+	{
+		PDTestWorldUtils::AdvanceTimers(World, 26.9f);
+		PDTestWorldUtils::AdvanceTimers(World, 0.2f);
+		PDTestWorldUtils::AdvanceTimers(World, 3.1f);
+	}
+	TestEqual(TEXT("1명 상한 4마리까지 파견"), Dispatch->GetAliveDispatchedCount(), 4);
+	TestEqual(TEXT("예고 4번"), Dispatch->GetWarningCount(), 4);
+	PDTestWorldUtils::AdvanceTimers(World, 26.9f);
+	PDTestWorldUtils::AdvanceTimers(World, 0.2f);
+	TestEqual(TEXT("상한이면 그 회차는 예고도 건너뜀"), Dispatch->GetWarningCount(), 4);
+	First->GetHealthComponent()->Kill(nullptr, nullptr);
+	TestEqual(TEXT("죽은 개체는 상한에서 빠짐"), Dispatch->GetAliveDispatchedCount(), 3);
+	PDTestWorldUtils::AdvanceTimers(World, 29.8f);
+	PDTestWorldUtils::AdvanceTimers(World, 0.2f);
+	TestEqual(TEXT("상한이 풀리면 다음 주기에 예고"), Dispatch->GetWarningCount(), 5);
+	PDTestWorldUtils::AdvanceTimers(World, 3.1f);
+	TestEqual(TEXT("다시 상한까지 파견"), Dispatch->GetAliveDispatchedCount(), 4);
+
+	// 예고 뒤 빅원이 쓰러지면 예약 생성을 취소하고 새 파견을 끝낸다. 이미 나온 개체는 남는다.
+	if (APDZombie* Some = Dispatch->Dispatched[0].Get()) Some->GetHealthComponent()->Kill(nullptr, nullptr);
+	PDTestWorldUtils::AdvanceTimers(World, 26.9f);
+	PDTestWorldUtils::AdvanceTimers(World, 0.2f);
+	TestEqual(TEXT("빈 자리가 있으면 예고"), Dispatch->GetWarningCount(), 6);
+	BigOne->GetHealthComponent()->Kill(nullptr, nullptr);
+	PDTestWorldUtils::AdvanceTimers(World, 3.1f);
+	TestEqual(TEXT("빅원이 쓰러지면 예약 생성 취소, 나온 개체는 남음"), Dispatch->GetAliveDispatchedCount(), 3);
+	TestFalse(TEXT("빅원이 쓰러지면 새 파견 종료"), Dispatch->IsScheduled());
+	Dispatch->StartSchedule(RaidA, 1);
+	TestFalse(TEXT("같은 레이드 ID는 다시 시작하지 않음"), Dispatch->IsScheduled());
+
+	// 레이드가 끝나면 파견 개체를 정리한다.
+	Dispatch->StopSchedule(true);
+	TestEqual(TEXT("레이드 종료 시 파견 개체 정리"), Dispatch->GetAliveDispatchedCount(), 0);
+
+	// 4명 레이드는 회차당 4마리. 유효 참가자가 없으면 그 회차를 건너뛴다.
+	APDZombie* NewBigOne = SpawnZombie(World, FVector(-3000.0f, 500.0f, 100.0f));
+	Point->SetBigOne(NewBigOne);
+	Dispatch->StartSchedule(FGuid::NewGuid(), 4);
+	PDTestWorldUtils::AdvanceTimers(World, 57.1f);
+	PDTestWorldUtils::AdvanceTimers(World, 3.1f);
+	TestEqual(TEXT("4명 회차당 4마리"), Dispatch->GetAliveDispatchedCount(), 4);
+	const int32 WarningsBefore = Dispatch->GetWarningCount();
+	Far->GetHealthComponent()->Kill(nullptr, nullptr);
+	PDTestWorldUtils::AdvanceTimers(World, 26.9f);
+	PDTestWorldUtils::AdvanceTimers(World, 0.2f);
+	TestEqual(TEXT("유효 참가자가 없으면 회차 건너뜀"), Dispatch->GetWarningCount(), WarningsBefore);
+	Dispatch->StopSchedule(true);
+
+	// 파견할 때는 쫓기는 수가 적은 사람부터 나눠 맡는다(교체는 기획대로 가장 가까운 사람).
+	ATPSCharacterBase* SideA = SpawnPlayer(World, FVector(1000.0f, 1500.0f, 100.0f));
+	ATPSCharacterBase* SideB = SpawnPlayer(World, FVector(5000.0f, -1500.0f, 100.0f));
+	if (!TestNotNull(TEXT("플레이어 A"), SideA) || !TestNotNull(TEXT("플레이어 B"), SideB)) return false;
+	Dispatch->StartSchedule(FGuid::NewGuid(), 2);
+	PDTestWorldUtils::AdvanceTimers(World, 57.1f);
+	PDTestWorldUtils::AdvanceTimers(World, 3.1f);
+	TestEqual(TEXT("2명 회차당 2마리"), Dispatch->GetAliveDispatchedCount(), 2);
+	TSet<AActor*> Chased;
+	for (const TWeakObjectPtr<APDZombie>& Entry : Dispatch->Dispatched)
+	{
+		const APDZombieController* Chaser = Entry.IsValid() ? Cast<APDZombieController>(Entry->GetController()) : nullptr;
+		if (Chaser) Chased.Add(Chaser->GetTarget());
+	}
+	TestTrue(TEXT("두 마리가 두 사람을 하나씩 맡음(먼 사람도 맡음)"), Chased.Contains(SideA) && Chased.Contains(SideB));
+	Dispatch->StopSchedule(true);
+
+	// 레이드 게임모드는 있는데 시작이 확정되지 않은 월드(세션 없이 PIE로 연 레이드 맵): 실제 일정은 멈추고, 개발 명령 일정은 돈다.
+	APDRaidGameState* PendingRaid = World.SpawnActor<APDRaidGameState>();
+	if (!TestNotNull(TEXT("레이드 GameState"), PendingRaid)) return false;
+	World.SetGameState(PendingRaid);
+	Dispatch->StartSchedule(FGuid::NewGuid(), 1);
+	PDTestWorldUtils::AdvanceTimers(World, 57.1f);
+	TestFalse(TEXT("레이드 시작 확정 전에는 실제 일정이 멈춤"), Dispatch->IsScheduled());
+	const int32 BeforeDev = Dispatch->GetDispatchedTotal();
+	Dispatch->StartSchedule(FGuid::NewGuid(), 1, false, true);
+	PDTestWorldUtils::AdvanceTimers(World, 57.1f);
+	PDTestWorldUtils::AdvanceTimers(World, 3.1f);
+	TestEqual(TEXT("개발 명령 일정은 레이드 시작 확정 전에도 파견"), Dispatch->GetDispatchedTotal(), BeforeDev + 1);
+	Dispatch->StopSchedule(true);
+	// Now는 지금 접속 인원으로 회차 수를 정한다(테스트 월드의 PlayerController 수).
+	const int32 NowWave = GetWaveCount(World.GetNumPlayerControllers());
+	Dispatch->TriggerWaveNow();
+	PDTestWorldUtils::AdvanceTimers(World, 3.1f);
+	TestEqual(TEXT("Now 명령도 레이드 시작 확정 전에 바로 파견"), Dispatch->GetDispatchedTotal(), BeforeDev + 1 + NowWave);
+	Dispatch->StopSchedule(true);
+	World.SetGameState(nullptr);
 	return true;
 }
 

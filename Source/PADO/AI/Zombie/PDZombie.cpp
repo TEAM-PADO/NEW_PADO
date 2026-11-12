@@ -578,17 +578,23 @@ void APDZombie::PresentAttackState(const FPDZombieAttackState& PreviousState)
 	const FPDZombieAttackAnim* Anim = GetCurrentAttackAnim();
 	if (Anim && IsValid(Anim->Montage) && GetNetMode() != NM_DedicatedServer)
 	{
-		if (AttackState.Phase == EPDZombieAttackPhase::Windup && PreviousState.Phase != EPDZombieAttackPhase::Windup)
+		const bool bNewWindup = AttackState.Phase == EPDZombieAttackPhase::Windup &&
+			(PreviousState.Phase != EPDZombieAttackPhase::Windup || PreviousState.PhaseStartServerTime != AttackState.PhaseStartServerTime);
+		const bool bMissedWindup = AttackState.Phase == EPDZombieAttackPhase::Recovery && PreviousState.Phase == EPDZombieAttackPhase::None;
+		if (bNewWindup || bMissedWindup)
 		{
+			GetWorldTimerManager().ClearTimer(AttackMontageEndTimer);
 			if (UAnimInstance* AnimInstance = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr)
 			{
 				float StartSeconds = 0.0f;
 				float PlayRate = 1.0f;
 				GetAttackMontageTiming(*Anim, StartSeconds, PlayRate);
-				AnimInstance->Montage_Play(Anim->Montage, PlayRate, EMontagePlayReturnType::MontageLength, StartSeconds);
-				// 반복 동작은 한 번 휘두른 뒤 풀어 다음 휘두름이 보이지 않게 한다.
-				GetWorldTimerManager().ClearTimer(AttackMontageEndTimer);
-				if (Anim->EndSeconds > StartSeconds && PlayRate > 0.0f)
+				const float PhaseElapsed = FMath::Max(0.0f, GetServerTime() - AttackState.PhaseStartServerTime);
+				StartSeconds += (PhaseElapsed + (bMissedWindup ? WindupSeconds : 0.0f)) * PlayRate;
+				const float MontageEnd = Anim->EndSeconds > 0.0f ? Anim->EndSeconds : Anim->Montage->GetPlayLength();
+				if (StartSeconds < MontageEnd && PlayRate > 0.0f &&
+					AnimInstance->Montage_Play(Anim->Montage, PlayRate, EMontagePlayReturnType::MontageLength, StartSeconds) > 0.0f &&
+					Anim->EndSeconds > 0.0f)
 				{
 					GetWorldTimerManager().SetTimer(AttackMontageEndTimer, this, &ThisClass::EndAttackMontage,
 						(Anim->EndSeconds - StartSeconds) / PlayRate, false);

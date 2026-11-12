@@ -1,5 +1,6 @@
 #include "PDZombieNoiseSubsystem.h"
 
+#include "PDZombieNoiseSettings.h"
 #include "PDZombieNoiseZone.h"
 #include "PDZombieSpawnPoint.h"
 #include "PADO/AI/Noise/PDNoiseMessage.h"
@@ -28,7 +29,17 @@ namespace PDZombieNoiseRules
 
 	int32 GetRaidBudget(const int32 StartingPlayerCount)
 	{
-		return 2 + 2 * FMath::Clamp(StartingPlayerCount, 1, 4);
+		const UPDZombieNoiseSettings* Settings = GetDefault<UPDZombieNoiseSettings>();
+		const int32 Budgets[] = {Settings->OnePlayerBudget, Settings->TwoPlayerBudget, Settings->ThreePlayerBudget, Settings->FourPlayerBudget};
+		constexpr int32 MaxPlayers = UE_ARRAY_COUNT(Budgets);
+		return FMath::Max(0, Budgets[FMath::Clamp(StartingPlayerCount, 1, MaxPlayers) - 1]);
+	}
+
+	FVector GetSlotLocation(const FVector& PointLocation, const FVector& PointRight, const int32 Slot)
+	{
+		const int32 Step = (Slot + 1) / 2;
+		const float Side = Slot % 2 == 1 ? 1.0f : -1.0f;
+		return PointLocation + PointRight * (Side * Step * SpawnSlotSpacing);
 	}
 
 	bool IsInView(const FVector& Eye, const FRotator& ViewRotation, const FVector& Point)
@@ -101,7 +112,7 @@ void UPDZombieNoiseSubsystem::ReceiveNoise(const FPDNoiseMessage& Message)
 	// 플레이어가 낸 총성·폭발만 센다. 적의 총성 같은 다른 소음은 좀비 청각 반응에만 쓰인다.
 	if (Points <= 0 || !Source || !Source->IsPlayerControlled()) return;
 	APDZombieNoiseZone* Zone = FindZone(Message.Location);
-	if (!Zone) return;
+	if (!Zone || !RefreshRaidBudget()) return;
 	FZoneState& State = Zones.FindOrAdd(Zone);
 	State.Score = FMath::Min(PDZombieNoiseRules::SpawnScore, State.Score + Points);
 	UE_LOG(LogPDZombieNoise, Verbose, TEXT("%s: %s +%d -> %d/%d"), *Zone->GetName(), *Message.NoiseTag.ToString(),
@@ -113,16 +124,20 @@ void UPDZombieNoiseSubsystem::ReceiveNoise(const FPDNoiseMessage& Message)
 	{
 		Blocked = FString::Printf(TEXT("zone reuse wait %.0fs"), State.ReuseTime - Now);
 	}
-	else if (TrySpawn(*Zone, Message.Location, Message.NoiseTag, Blocked) > 0)
+	else if (Now >= State.NextSpawnCheckTime)
 	{
-		State.Score = 0;
-		State.ReuseTime = Now + PDZombieNoiseRules::ZoneReuseSeconds;
-		State.NextBlockedLogTime = 0.0f;
-		return;
+		State.NextSpawnCheckTime = Now + 0.25f;
+		if (TrySpawn(*Zone, Message.Location, Message.NoiseTag, Blocked) > 0)
+		{
+			State.Score = 0;
+			State.ReuseTime = Now + PDZombieNoiseRules::ZoneReuseSeconds;
+			State.NextBlockedLogTime = 0.0f;
+			return;
+		}
 	}
 	// 조건(재사용 대기·예산·유효 포인트)이 부족하면 점수를 그대로 두고, 2초마다 줄어드는 규칙만 계속된다.
 	// 사격마다 남기지 않고 감소 간격마다 한 번 이유를 남긴다.
-	if (Now >= State.NextBlockedLogTime)
+	if (!Blocked.IsEmpty() && Now >= State.NextBlockedLogTime)
 	{
 		State.NextBlockedLogTime = Now + PDZombieNoiseRules::DecayInterval;
 		UE_LOG(LogPDZombieNoise, Log, TEXT("%s: score %d but not spawning (%s)"), *Zone->GetName(), State.Score, *Blocked);
@@ -150,19 +165,33 @@ int32 UPDZombieNoiseSubsystem::GetZoneScore(const APDZombieNoiseZone& Zone) cons
 
 int32 UPDZombieNoiseSubsystem::GetRemainingBudget()
 {
-	if (RemainingBudget == INDEX_NONE)
+	return RefreshRaidBudget() ? RemainingBudget : 0;
+}
+
+bool UPDZombieNoiseSubsystem::RefreshRaidBudget()
+{
+	if (!HasServerAuthority()) return false;
+	const APDRaidGameState* Raid = GetWorld()->GetGameState<APDRaidGameState>();
+	if (!Raid)
 	{
-		FGuid RaidId;
-		int32 Players = 0;
-		const APDRaidGameState* Raid = GetWorld()->GetGameState<APDRaidGameState>();
-		if (!Raid || !Raid->TryGetRaidStartInfo(RaidId, Players) || Players <= 0)
+		// 레이드 게임모드가 없는 시험 맵은 현재 인원을 사용한다.
+		if (RemainingBudget == INDEX_NONE)
 		{
-			// 레이드 게임모드가 없는 시험 맵에서는 지금 인원으로 정한다.
-			Players = GetWorld()->GetNumPlayerControllers();
+			RemainingBudget = PDZombieNoiseRules::GetRaidBudget(GetWorld()->GetNumPlayerControllers());
 		}
-		RemainingBudget = PDZombieNoiseRules::GetRaidBudget(Players);
+		return true;
 	}
-	return RemainingBudget;
+	FGuid RaidId;
+	int32 Players = 0;
+	if (Raid->IsRaidClosing() || !Raid->TryGetRaidStartInfo(RaidId, Players)) return false;
+	if (BudgetRaidId != RaidId)
+	{
+		BudgetRaidId = RaidId;
+		RemainingBudget = PDZombieNoiseRules::GetRaidBudget(Players);
+		SpawnedCount = 0;
+		for (auto& Entry : Zones) Entry.Value = FZoneState();
+	}
+	return true;
 }
 
 APDZombieNoiseZone* UPDZombieNoiseSubsystem::FindZone(const FVector& Location) const
@@ -177,11 +206,10 @@ APDZombieNoiseZone* UPDZombieNoiseSubsystem::FindZone(const FVector& Location) c
 	return Best;
 }
 
-bool UPDZombieNoiseSubsystem::IsSpawnPointUsable(const APDZombieSpawnPoint& Point, const FVector& NoiseLocation,
+bool UPDZombieNoiseSubsystem::IsSpawnPointUsable(const APDZombieSpawnPoint& Point, const FVector& PointLocation, const FVector& NoiseLocation,
 	FString* OutReason) const
 {
 	UWorld* World = GetWorld();
-	const FVector PointLocation = Point.GetActorLocation();
 	for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
 	{
 		const APawn* Player = It->IsValid() ? It->Get()->GetPawn() : nullptr;
@@ -228,7 +256,7 @@ bool UPDZombieNoiseSubsystem::IsSpawnPointUsable(const APDZombieSpawnPoint& Poin
 int32 UPDZombieNoiseSubsystem::TrySpawn(const APDZombieNoiseZone& Zone, const FVector& NoiseLocation, const FName NoiseTag,
 	FString& OutBlocked)
 {
-	const int32 Budget = GetRemainingBudget();
+	const int32 Budget = RemainingBudget;
 	if (Budget <= 0)
 	{
 		OutBlocked = TEXT("raid spawn budget used up");
@@ -241,7 +269,7 @@ int32 UPDZombieNoiseSubsystem::TrySpawn(const APDZombieNoiseZone& Zone, const FV
 		if (!IsValid(Point)) continue;
 		FString Reason;
 		if (!Point->GetZombieClass()) Reason = FString::Printf(TEXT("%s has no zombie class"), *Point->GetName());
-		else if (IsSpawnPointUsable(*Point, NoiseLocation, &Reason)) Points.Add(Point);
+		else if (IsSpawnPointUsable(*Point, Point->GetActorLocation(), NoiseLocation, &Reason)) Points.Add(Point);
 		if (!Reason.IsEmpty()) Reasons.Add(Reason);
 	}
 	if (Points.IsEmpty())
@@ -253,26 +281,37 @@ int32 UPDZombieNoiseSubsystem::TrySpawn(const APDZombieNoiseZone& Zone, const FV
 	{
 		return FVector::DistSquared(A.GetActorLocation(), NoiseLocation) < FVector::DistSquared(B.GetActorLocation(), NoiseLocation);
 	});
-	const APDZombieSpawnPoint& Point = *Points[0];
 	const int32 Count = FMath::Min(Budget, FMath::RandRange(PDZombieNoiseRules::MinSpawnCount, PDZombieNoiseRules::MaxSpawnCount));
 	int32 Spawned = 0;
-	for (int32 Index = 0; Index < Count; ++Index)
+	TArray<FString> UsedPoints;
+	// 자리가 막히면(먼저 나온 개체·플레이어가 서 있음) 같은 포인트의 옆자리, 그다음 가까운 다른 유효 포인트 순으로 빈 자리를 찾는다.
+	// 옆자리도 거리·시야·경로 검사를 그대로 거친다. 겹치는 자리에는 만들지 않는다(벽 속으로 밀려 나오는 것 방지).
+	for (const APDZombieSpawnPoint* Point : Points)
 	{
-		// 두 번째는 옆으로 비켜 겹치지 않게 한다.
-		const FVector Location = Point.GetActorLocation() + Point.GetActorRightVector() * (Index * 120.0f);
-		FActorSpawnParameters Params;
-		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButDontSpawnIfColliding;
-		APDZombie* Zombie = GetWorld()->SpawnActor<APDZombie>(Point.GetZombieClass(), Location, Point.GetActorRotation(), Params);
-		if (!Zombie) continue;
-		// 생성 개체는 출발 포인트로 돌아가면 사라지고, 먼저 소음이 난 곳을 조사한다.
-		Zombie->SetZombieRole(EPDZombieRole::NoiseSpawned);
-		Zombie->SetHomeLocation(Point.GetActorLocation());
-		if (APDZombieController* AI = Cast<APDZombieController>(Zombie->GetController())) AI->InvestigateNoise(NoiseLocation, NoiseTag);
-		++Spawned;
+		int32 SpawnedHere = 0;
+		for (int32 Slot = 0; Slot < PDZombieNoiseRules::SpawnSlotsPerPoint && Spawned < Count; ++Slot)
+		{
+			const FVector Location = PDZombieNoiseRules::GetSlotLocation(Point->GetActorLocation(), Point->GetActorRightVector(), Slot);
+			if (Slot > 0 && !IsSpawnPointUsable(*Point, Location, NoiseLocation, nullptr)) continue;
+			FActorSpawnParameters Params;
+			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::DontSpawnIfColliding;
+			APDZombie* Zombie = GetWorld()->SpawnActor<APDZombie>(Point->GetZombieClass(), Location, Point->GetActorRotation(), Params);
+			if (!Zombie) continue;
+			// 생성 개체는 출발 포인트로 돌아가면 사라지고, 먼저 소음이 난 곳을 조사한다.
+			Zombie->SetZombieRole(EPDZombieRole::NoiseSpawned);
+			Zombie->SetHomeLocation(Point->GetActorLocation());
+			if (APDZombieController* AI = Cast<APDZombieController>(Zombie->GetController())) AI->InvestigateNoise(NoiseLocation, NoiseTag);
+			++Spawned;
+			++SpawnedHere;
+		}
+		if (SpawnedHere > 0) UsedPoints.Add(Point->GetName());
+		if (Spawned >= Count) break;
 	}
 	RemainingBudget -= Spawned;
 	SpawnedCount += Spawned;
-	UE_LOG(LogPDZombieNoise, Display, TEXT("%s: spawned %d at %s (budget left %d)"), *Zone.GetName(), Spawned, *Point.GetName(), RemainingBudget);
+	if (Spawned == 0 && OutBlocked.IsEmpty()) OutBlocked = TEXT("every spawn slot is occupied or not usable");
+	UE_LOG(LogPDZombieNoise, Display, TEXT("%s: spawned %d at %s (budget left %d)"), *Zone.GetName(), Spawned,
+		UsedPoints.IsEmpty() ? TEXT("-") : *FString::Join(UsedPoints, TEXT(", ")), RemainingBudget);
 	return Spawned;
 }
 

@@ -20,6 +20,8 @@ namespace PDZombieTaskRules
 	constexpr float ChaseGoalChangeTolerance = 200.0f;
 	/** 포위 자리 도착 판정 거리. 자리는 표적이 움직이면 계속 바뀌어 짧은 간격으로 다시 요청한다. */
 	constexpr float ApproachAcceptance = 50.0f;
+	/** 파견 개체가 이 거리(수평) 안에 들면 동굴 출구를 지난 것으로 본다. */
+	constexpr float DispatchExitAcceptance = 150.0f;
 	constexpr float NoiseGoalChangeTolerance = 50.0f;
 	/** 소리 조사 도착 후 돌아보는 지점 도착 거리. */
 	constexpr float SweepPointAcceptance = 100.0f;
@@ -442,6 +444,25 @@ EStateTreeRunStatus FPDZombieChaseTask::Tick(FStateTreeExecutionContext& Context
 	{
 		Controller->RefreshDecision();
 		return EStateTreeRunStatus::Running;
+	}
+	// 파견 개체는 동굴 출구를 먼저 지난 뒤 표적에게 간다. 출구로 갈 길이 없으면 바로 표적에게 간다.
+	FVector Exit;
+	if (Controller->GetDispatchExit(Exit))
+	{
+		if (FVector::DistSquared2D(Zombie->GetActorLocation(), Exit) > FMath::Square(PDZombieTaskRules::DispatchExitAcceptance))
+		{
+			if (Controller->GetMoveStatus() == EPathFollowingStatus::Moving) return EStateTreeRunStatus::Running;
+			const float Time = PDZombieTaskRules::Now(*Controller);
+			if (Time < Data.NextMoveRequestTime) return EStateTreeRunStatus::Running;
+			Data.NextMoveRequestTime = Time + PDZombieTaskRules::MoveRetrySeconds;
+			// 부분 경로는 받지 않는다: 출구까지 못 가면 실패로 보고 바로 표적에게 간다.
+			const auto Result = Controller->MoveToLocation(Exit, PDZombieTaskRules::DispatchExitAcceptance * 0.5f, true, true, true, true, {}, false);
+			if (Result == EPathFollowingRequestResult::RequestSuccessful) return EStateTreeRunStatus::Running;
+		}
+		Controller->ClearDispatchExit();
+		PDZombieTaskRules::StopOwnMove(Controller, Data);
+		PDZombieTaskRules::ResetMove(Data);
+		Data.GoalActor = Target;
 	}
 	// 여러 마리가 같은 표적을 쫓으면 멀리서는 표적 앞쪽 반원에서 나눠 받은 자리로 다가가 한 줄로 몰리지 않게 한다.
 	// 뒤쪽은 비워 퇴로를 남긴다. 자리는 공격 시작 거리 안쪽이라 도착하면 그 자리에서 공격하고, 가까워지면 아래 직접 추적으로 붙는다.
