@@ -1,0 +1,111 @@
+// 포함 기능
+// - 사냥꾼 덫 투척 주기: 교전 8초 뒤 첫 투척, 이후 손에서 놓은 시점부터 8초. 1회 1개, 동작 0.8초(0.4초에 놓음)
+// - 시작 인원별 동시 상한 4/6/8/10. 비행·활성화 대기·활성·속박 중인 덫을 모두 센다
+// - 후보: 사냥꾼 중심 Donut EQS. 투척 가능 시에만 비동기 조회한다
+// - 보스 사망·귀환 완료·레이드 종료 시 남은 덫과 속박 전체 정리
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Components/ActorComponent.h"
+#include "PDHunterTrapComponent.generated.h"
+
+class APDHunterTrap;
+class UEnvQuery;
+struct FEnvQueryResult;
+
+UCLASS()
+class PADO_API UPDHunterTrapComponent : public UActorComponent
+{
+	GENERATED_BODY()
+
+public:
+	UPDHunterTrapComponent();
+
+	/**
+	 * 서버 판단마다 부른다. Target은 교전 상태일 때만 넘기고, 수색·귀환 중에는 nullptr로 새 투척을 보류한다.
+	 * nullptr이면 아직 놓지 않은 투척을 취소한다(실제 투척으로 세지 않는다).
+	 */
+	void UpdateThrow(AActor* Target);
+	/** 남은 덫을 모두 제거하고(각 덫이 속박을 푼다) 투척과 주기를 초기화한다. */
+	void ClearTraps();
+
+	/** 투척 동작 중. 이동·공격은 이 동안 멈춘다. */
+	UFUNCTION(BlueprintPure, Category="PADO|Boss|Hunter|Trap")
+	bool IsThrowing() const { return ThrowStartServerTime > 0.0f; }
+	/** 투척 동작을 시작한 서버 시각. 애니메이션 연결용이다. 0이면 투척 중이 아니다. */
+	UFUNCTION(BlueprintPure, Category="PADO|Boss|Hunter|Trap")
+	float GetThrowStartServerTime() const { return ThrowStartServerTime; }
+
+protected:
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap")
+	TObjectPtr<UEnvQuery> TrapQuery;
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap", meta=(ClampMin="0.1", Units="s"))
+	float QueryRetrySeconds = 1.0f;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
+	/** 임시 외형(Cube)의 기본 덫. 실제 덫 BP로 바꾼다. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap")
+	TSubclassOf<APDHunterTrap> TrapClass;
+	/** 레이드 시작 인원 1~4명의 동시 상한. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap")
+	TArray<int32> MaxTrapsByStartingPlayerCount = {4, 6, 8, 10};
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap", meta=(ClampMin="0.0", Units="s"))
+	float FirstThrowDelay = 8.0f;
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap", meta=(ClampMin="0.0", Units="s"))
+	float ThrowCooldown = 8.0f;
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap", meta=(ClampMin="0.0", Units="s"))
+	float ThrowSeconds = 0.8f;
+	/** 투척 동작 중 손에서 놓는 시점. 명세에 없어 시험값이다. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap", meta=(ClampMin="0.0", Units="s"))
+	float ReleaseSeconds = 0.4f;
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap", meta=(ClampMin="0.0", Units="cm"))
+	float MinThrowDistance = 300.0f;
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap", meta=(ClampMin="0.0", Units="cm"))
+	float MaxThrowDistance = 1500.0f;
+	/** 플레이어 발밑·다른 덫과 이보다 가까운 후보는 쓰지 않는다. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap", meta=(ClampMin="0.0", Units="cm"))
+	float MinSpacing = 200.0f;
+	/** 표적 횡이동 방향으로 이만큼 앞 지점에 가까운 후보를 먼저 고른다. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap", meta=(ClampMin="0.0", Units="cm"))
+	float LeadDistance = 200.0f;
+	/** 위 지점에서 이 거리 안의 후보를 1순위로 본다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap", meta=(ClampMin="0.0", Units="cm"))
+	float LeadRadius = 150.0f;
+	/** 플레이어 발밑에서 이 거리 안의 후보를 2순위(플레이어 주변 이동로)로 본다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap", meta=(ClampMin="0.0", Units="cm"))
+	float NearPlayerRadius = 500.0f;
+	/** 캡슐 중심 기준 손 높이. 투척 시작 위치다. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap", meta=(Units="cm"))
+	float ThrowHeight = 50.0f;
+	/** 0에 가까울수록 높은 포물선이다(SuggestProjectileVelocity_CustomArc). */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap", meta=(ClampMin="0.05", ClampMax="0.95"))
+	float ThrowArc = 0.5f;
+
+private:
+	void CancelQuery();
+	void OnQueryFinished(TSharedPtr<FEnvQueryResult> Result);
+	int32 QueryID = INDEX_NONE;
+	float NextQueryTime = 0.0f;
+	TWeakObjectPtr<AActor> QueryTarget;
+	TArray<FVector> QueryLocations;
+	/** 후보를 우선순위대로 보고 던질 수 있는 첫 후보의 위치를 돌려준다. */
+	bool FindThrowGoal(const AActor& Target, FVector& OutGoal) const;
+	/** 지금 손 위치에서 Goal로 던질 수 있는지(거리·플레이어/덫 간격·투척 경로) 보고 발사 속도를 돌려준다. */
+	bool CanThrowTo(const FVector& Goal, const TArray<FVector>& PlayerFeet, FVector& OutVelocity) const;
+	TArray<FVector> GetPlayerFeet() const;
+	FVector GetThrowStart() const;
+	bool ReleaseTrap();
+	void EndThrow();
+	int32 CountTraps();
+
+	TArray<TWeakObjectPtr<APDHunterTrap>> Traps;
+	/** 0이면 이번 교전의 첫 투척 시각을 아직 정하지 않았다. 서버 시각. */
+	float NextThrowTime = 0.0f;
+	/** 투척을 시작할 때 고른 후보 위치. 손에서 놓는 순간 다시 확인한다. */
+	FVector ThrowGoal = FVector::ZeroVector;
+	bool bReleased = false;
+	/** 서버에서는 월드 시각이 GameState 서버 시각과 같다. */
+	UPROPERTY(Replicated)
+	float ThrowStartServerTime = 0.0f;
+};
