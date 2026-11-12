@@ -2,10 +2,12 @@
 
 #include "CollisionQueryParams.h"
 #include "Components/ActorComponent.h"
+#include "Components/CapsuleComponent.h"
 #include "Components/MeshComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "DrawDebugHelpers.h"
 #include "Engine/World.h"
+#include "GameFramework/Character.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySourceComponent.h"
 #include "PADO/AbilitySystem/Targeting/PDTargetingCollision.h"
 #include "PADO/Core/PDCollisionChannels.h"
@@ -24,6 +26,24 @@ namespace PDAimLineTraceTargeting
 	 * 것을 빼고 다시 쏘므로, 겹친 충돌체가 많아도 여기서 멈춘다.
 	 */
 	constexpr int32 MaxShotTraceSteps = 64;
+
+	/** 시점이 사수의 캡슐 안인가. 캡슐 양 끝의 반구는 원기둥으로 넉넉하게 본다. */
+	bool IsInsideShooterBody(const AActor& Shooter, const FVector& ViewLocation)
+	{
+		const ACharacter* Character = Cast<ACharacter>(&Shooter);
+		const UCapsuleComponent* Capsule = Character ? Character->GetCapsuleComponent() : nullptr;
+		if (!Capsule)
+		{
+			return false;
+		}
+
+		// 역변환은 크기까지 되돌리므로 크기를 뺀 값과 비교한다.
+		const FVector Local =
+			Capsule->GetComponentTransform().InverseTransformPosition(ViewLocation);
+		return FVector2D(Local.X, Local.Y).SizeSquared() <=
+				FMath::Square(Capsule->GetUnscaledCapsuleRadius()) &&
+			FMath::Abs(Local.Z) <= Capsule->GetUnscaledCapsuleHalfHeight();
+	}
 }
 
 UPDAimLineTraceTargeting::UPDAimLineTraceTargeting()
@@ -271,11 +291,15 @@ bool UPDAimLineTraceTargeting::ResolveAimPoint(
 	const FVector AimDirection = OutAimRotation.Vector();
 
 	// 카메라와 사수 사이에 있는 것(뒤에 선 사람 등)은 겨눈 대상이 아니다. 시선 위에서
-	// 사수의 몸과 같은 깊이부터 잰다. 눈높이 시점(AI)은 이미 그 깊이라 그대로다.
-	const float BodyDepth = FMath::Max(
-		0.0f,
-		FVector::DotProduct(SourceActor->GetActorLocation() - OutViewStart, AimDirection));
-	OutViewStart += AimDirection * BodyDepth;
+	// 사수의 몸과 같은 깊이부터 잰다. 시점이 사수의 몸 안이면(1인칭 조준 카메라, AI 눈높이)
+	// 그 사이에 아무것도 없으므로 시점에서 바로 잰다. 아래를 볼 때 시작점이 앞으로 밀리지 않는다.
+	if (!PDAimLineTraceTargeting::IsInsideShooterBody(*SourceActor, OutViewStart))
+	{
+		const float BodyDepth = FMath::Max(
+			0.0f,
+			FVector::DotProduct(SourceActor->GetActorLocation() - OutViewStart, AimDirection));
+		OutViewStart += AimDirection * BodyDepth;
+	}
 	// 몸 깊이 보정은 원래 시선으로 한다. 퍼짐 때문에 시작점이 흔들려 카메라와
 	// 사수 사이의 물체를 다시 맞히지 않도록, 보정 후 발마다 방향만 한 번 뽑는다.
 	const float SpreadHalfAngle = GetSpreadHalfAngleDegrees(SourceActor);
