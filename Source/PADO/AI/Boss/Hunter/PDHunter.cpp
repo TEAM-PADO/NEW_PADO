@@ -2,6 +2,7 @@
 
 #include "PDHunterAIController.h"
 #include "PDHunterCombatComponent.h"
+#include "PDHunterTrapComponent.h"
 #include "AI/Components/PDAIWeaponControlComponent.h"
 #include "PADO/AI/Boss/PDBossArena.h"
 #include "PADO/AI/RangedEnemy/Equipment/PDAIEquipmentComponent.h"
@@ -12,6 +13,7 @@ APDHunter::APDHunter(const FObjectInitializer& ObjectInitializer)
 	AIEquipment = CreateDefaultSubobject<UPDAIEquipmentComponent>(TEXT("AIEquipment"));
 	Combat = CreateDefaultSubobject<UPDHunterCombatComponent>(TEXT("Combat"));
 	WeaponControl = CreateDefaultSubobject<UPDAIWeaponControlComponent>(TEXT("WeaponControl"));
+	Traps = CreateDefaultSubobject<UPDHunterTrapComponent>(TEXT("Traps"));
 	AIControllerClass = APDHunterAIController::StaticClass();
 	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
 	MaxHealthByStartingPlayerCount = {1600.0f, 2720.0f, 3840.0f, 4960.0f};
@@ -56,6 +58,9 @@ EPDAimState APDHunter::GetAimState() const
 }
 void APDHunter::StopBossActions_Implementation()
 {
+	// 사망·귀환 완료·레이드 종료. 귀환 시작은 여기 오지 않는다. 덫을 지우면 각 덫이 속박을 푼다.
+	Traps->ClearTraps();
+	Combat->ClearTrapShots();
 	Combat->StopAttack();
 	Super::StopBossActions_Implementation();
 }
