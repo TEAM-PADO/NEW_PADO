@@ -23,6 +23,7 @@
 #include "GameFramework/PlayerState.h"
 #include "Tests/PDCharacterTestUtils.h"
 #include "Tests/PDTestWorldUtils.h"
+#include "Core/Raid/PDRaidGameState.h"
 
 namespace PDZombieTests
 {
@@ -557,6 +558,13 @@ bool FPDZombieNoiseTest::RunTest(const FString& Parameters)
 	Shot.Location = Player->GetActorLocation();
 	Shot.Instigator = Player;
 	Shot.NoiseTag = TEXT("Gunshot");
+	APDRaidGameState* PendingRaid = World.SpawnActor<APDRaidGameState>();
+	if (!TestNotNull(TEXT("레이드 GameState"), PendingRaid)) return false;
+	World.SetGameState(PendingRaid);
+	TestEqual(TEXT("레이드 시작 확정 전 예산 없음"), Noise->GetRemainingBudget(), 0);
+	Noise->ReceiveNoise(Shot);
+	TestEqual(TEXT("시작 전 소음은 점수에 포함하지 않음"), Noise->GetZoneScore(*Zone), 0);
+	World.SetGameState(nullptr);
 	for (int32 Index = 0; Index < 9; ++Index) Noise->ReceiveNoise(Shot);
 	TestEqual(TEXT("총성 9발이면 9점"), Noise->GetZoneScore(*Zone), 9);
 	Noise->DecayScores();
@@ -614,11 +622,17 @@ bool FPDZombieNoiseTest::RunTest(const FString& Parameters)
 	const FVector PlayerLocation = Player->GetActorLocation();
 	Player->GetController()->SetControlRotation(FRotator::ZeroRotator);
 	Point->SetActorLocation(PlayerLocation - FVector(2000.0f, 0.0f, 0.0f));
-	TestTrue(TEXT("등 뒤 20m 포인트는 사용"), Noise->IsSpawnPointUsable(*Point, PlayerLocation));
+	TestTrue(TEXT("등 뒤 20m 포인트는 사용"), Noise->IsSpawnPointUsable(*Point, Point->GetActorLocation(), PlayerLocation));
 	Point->SetActorLocation(PlayerLocation + FVector(2000.0f, 0.0f, 0.0f));
-	TestFalse(TEXT("정면 20m 포인트는 사용 안 함"), Noise->IsSpawnPointUsable(*Point, PlayerLocation));
+	TestFalse(TEXT("정면 20m 포인트는 사용 안 함"), Noise->IsSpawnPointUsable(*Point, Point->GetActorLocation(), PlayerLocation));
 	Point->SetActorLocation(PlayerLocation - FVector(800.0f, 0.0f, 0.0f));
-	TestFalse(TEXT("8m 안은 등 뒤여도 사용 안 함"), Noise->IsSpawnPointUsable(*Point, PlayerLocation));
+	TestFalse(TEXT("8m 안은 등 뒤여도 사용 안 함"), Noise->IsSpawnPointUsable(*Point, Point->GetActorLocation(), PlayerLocation));
+	Point->SetActorLocation(PlayerLocation - FVector(1050.0f, 0.0f, 0.0f));
+	Point->SetActorRotation(FRotator(0.0f, -90.0f, 0.0f));
+	const FVector FirstLocation = Point->GetActorLocation();
+	const FVector SecondLocation = FirstLocation + Point->GetActorRightVector() * 120.0f;
+	TestTrue(TEXT("등 뒤 10.5m 첫 위치 허용"), Noise->IsSpawnPointUsable(*Point, FirstLocation, PlayerLocation));
+	TestFalse(TEXT("10m 안으로 들어오는 두 번째 위치 제외"), Noise->IsSpawnPointUsable(*Point, SecondLocation, PlayerLocation));
 	return true;
 }
 

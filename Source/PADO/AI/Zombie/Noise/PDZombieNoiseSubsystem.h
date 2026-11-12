@@ -58,7 +58,7 @@ public:
 	void DecayScores();
 
 	int32 GetZoneScore(const APDZombieNoiseZone& Zone) const;
-	/** 남은 레이드 생성 예산. 처음 필요할 때 레이드 시작 인원(없으면 지금 인원)으로 정한다. */
+	/** 남은 생성 예산. 실제 레이드는 시작 확정 전과 종료 중에는 0을 반환한다. */
 	int32 GetRemainingBudget();
 	/** 이 월드에서 소음으로 만든 좀비 수. */
 	int32 GetSpawnedCount() const { return SpawnedCount; }
@@ -78,6 +78,7 @@ private:
 		float ReuseTime = 0.0f;
 		/** 10점인데 생성하지 못한 이유를 남길 다음 시각(사격마다 남지 않게). */
 		float NextBlockedLogTime = 0.0f;
+		float NextSpawnCheckTime = 0.0f;
 	};
 
 	void HandleNoiseMessage(FGameplayTag Channel, const FPDNoiseMessage& Message);
@@ -85,12 +86,15 @@ private:
 	/** 만든 좀비 수. 예산·유효 포인트가 없으면 0이고 점수 소비를 보류하며 OutBlocked에 이유를 적는다. */
 	int32 TrySpawn(const APDZombieNoiseZone& Zone, const FVector& NoiseLocation, FName NoiseTag, FString& OutBlocked);
 	/** 쓸 수 없으면 OutReason에 이유(플레이어가 보고 있음·경로 없음)를 적는다. */
-	bool IsSpawnPointUsable(const APDZombieSpawnPoint& Point, const FVector& NoiseLocation, FString* OutReason = nullptr) const;
+	bool IsSpawnPointUsable(const APDZombieSpawnPoint& Point, const FVector& PointLocation,
+		const FVector& NoiseLocation, FString* OutReason = nullptr) const;
+	bool RefreshRaidBudget();
 	bool HasServerAuthority() const;
 
 	TMap<TWeakObjectPtr<APDZombieNoiseZone>, FZoneState> Zones;
 	FGameplayMessageListenerHandle NoiseListener;
 	FTimerHandle DecayTimer;
+	FGuid BudgetRaidId;
 	int32 RemainingBudget = INDEX_NONE;
 	int32 SpawnedCount = 0;
 };
