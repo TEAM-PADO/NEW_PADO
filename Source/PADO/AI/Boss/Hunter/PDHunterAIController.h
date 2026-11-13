@@ -1,7 +1,9 @@
 // 포함 기능
 // - 공용 감지 컴포넌트로 시야 표적 수집(머리만 노출된 플레이어 포함)
 // - 공원 안 30m 이내 0.5초 연속 목격 또는 플레이어의 유효 선제 피해로 전투 시작
-// - 가장 가까운 유효 플레이어를 10초 유지, 표적 무효화 시 즉시 재선정, 유지 종료 후 재선정
+// - 교전 표적: 0.5초마다 보이는 유효 플레이어를 점수(거리·최근 공격·근접 위협·현재 표적 유지)로 재평가.
+//   실제로 바뀐 뒤 2초는 유지하고, 점수 차이가 임계값 이상일 때만 바꾼다. 무효화 시 즉시, 현재 표적이 가려지면 유예 뒤 재선정.
+//   우선순위: 무효화 정리 → 진행 중 고정 사격 → 덫 반응 요청 → 점수 선정
 // - 교전 중 시야는 발견 거리와 분리. 사격 거리까지 추격(공원 밖 포함), 시야 상실 시 마지막 목격 위치 이동·수색
 // - 이동 실패·중단 시 수색은 그 자리에서 진행, 추격·귀환은 대기 후 재요청
 // - 수색 실패 시 공원 귀환, 귀환 중 재발견·유효 피격 시 재교전, 귀환 완료 시 대기
@@ -50,7 +52,10 @@ enum class EPDHunterTransitionSignal : uint8
 	 * 수색에서는 요청만 남고 표적 적용·추격·공격은 Hunter Combat 진입 뒤에 한다.
 	 */
 	CombatRequested UMETA(DisplayName="Combat Requested"),
-	/** 교전: 표적 무효화 후 대체 표적 없음, 또는 추적 조준이 아닐 때 시야 상실. 고정 사격 중 엄폐는 해당하지 않는다. */
+	/**
+	 * 교전: 표적 무효화 후 대체 표적 없음, 또는 추적 조준이 아닐 때 시야 상실이고 보이는 다른 플레이어도 없음.
+	 * 고정 사격 중 엄폐는 해당하지 않는다. 다른 플레이어가 보이면 시야 상실 유예 뒤 그중에서 다시 고른다.
+	 */
 	TargetLost UMETA(DisplayName="Target Lost"),
 	/** 수색: 마지막 목격 위치에 도착(또는 이동 종료)한 뒤 수색 시간을 채움. */
 	SearchFinished UMETA(DisplayName="Search Finished"),
@@ -70,12 +75,14 @@ public:
 	EPDHunterBehavior GetBehavior() const { return Behavior; }
 	AActor* GetCurrentTarget() const { return CurrentTarget.Get(); }
 	bool IsTargetVisible() const { return bTargetVisible; }
-	/** 현재 표적 유지시간이 남았다. 끝나면 다음 갱신에서 가장 가까운 유효 플레이어를 다시 고른다. */
-	bool IsTargetLocked() const { return BehaviorTime < TargetLockEndTime; }
+	/** 일반 표적 전환 뒤 최소 유지시간이 남았다. 이 동안 점수 차이로는 바꾸지 않는다(무효화·덫·시야 상실 유예 뒤는 예외). */
+	bool IsTargetLocked() const { return BehaviorTime < TargetHoldEndTime; }
 
 	/**
-	 * 덫 반응 등 우선 표적 전환. 유효한 플레이어면 즉시 표적으로 삼고 유지시간을 처음부터 센다.
-	 * 교전 중이면 바로 바꾼다. 대기·수색·귀환 중이면 교전 요청만 남기고, 다음 StateTree 갱신에서 교전 상태로 들어간다
+	 * 덫 반응 우선 표적 전환. 유효한 플레이어면 일반 점수·최소 유지시간보다 우선한다. 일반 유지시간은 새로 세지 않는다
+	 * (덫 처리가 끝나면 다음 재평가가 현재 상황으로 다시 고른다).
+	 * 교전 중이면 바로 바꾼다. 단, 진행 중인 고정 사격은 끊지 않는다. 덫 요청은 공격 컴포넌트 대기열에 남고 고정 사격이 끝난 뒤 적용된다.
+	 * 대기·수색·귀환 중이면 교전 요청만 남기고, 다음 StateTree 갱신에서 교전 상태로 들어간다
 	 * (그때까지 GetCurrentTarget은 바뀌지 않는다). 반환값은 요청이 받아들여졌는지다.
 	 */
 	bool SetPriorityTarget(AActor* NewTarget);
@@ -102,6 +109,7 @@ protected:
 	friend class FPDHunterSightBoundaryTest;
 	friend class FPDHunterMoveRecoveryTest;
 	friend class FPDHunterStateTreeTransitionTest;
+	friend class FPDHunterTargetPriorityTest;
 #endif
 	virtual void OnPossess(APawn* InPawn) override;
 	virtual void OnUnPossess() override;
@@ -128,8 +136,42 @@ protected:
 	/** 발견에 필요한 연속 목격 시간. */
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Target", meta=(ClampMin="0.0", Units="s"))
 	float DetectionSeconds = 0.5f;
+	/**
+	 * 교전 표적 점수. 각 항목은 0~가중치 범위의 점수(무단위)이고 총점은 그 합이다(기본 최대 110).
+	 * - 거리: 사냥꾼과의 거리가 0이면 가중치 전부, AttackRange(스나이퍼 사거리) 이상이면 0. 선형.
+	 * - 최근 공격: 마지막 실제 피해 직후 가중치 전부, RecentAttackSeconds에 걸쳐 0까지 선형 감소. 피해량·횟수는 세지 않는다.
+	 * - 근접 위협: CloseThreatRange 안에서 거리 0이면 가중치 전부, 경계에서 0. 선형.
+	 * - 현재 표적 유지: 현재 표적에만 더한다.
+	 * 새 후보 총점 ≥ 현재 표적 총점(유지 가산 포함) + TargetSwitchScoreMargin 이고 최소 유지시간이 지났을 때만 바꾼다.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Target", meta=(ClampMin="0.0"))
+	float DistanceScoreWeight = 30.0f;
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Target", meta=(ClampMin="0.0"))
+	float RecentAttackScoreWeight = 40.0f;
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Target", meta=(ClampMin="0.0"))
+	float CloseThreatScoreWeight = 30.0f;
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Target", meta=(ClampMin="0.0"))
+	float CurrentTargetScoreBonus = 10.0f;
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Target", meta=(ClampMin="0.0"))
+	float TargetSwitchScoreMargin = 10.0f;
+	/** 최근 공격 가산점이 유지되는 시간. 이 시간 동안 선형으로 줄어 0이 된다. */
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Target", meta=(ClampMin="0.0", Units="s"))
-	float TargetLockSeconds = 10.0f;
+	float RecentAttackSeconds = 5.0f;
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Target", meta=(ClampMin="0.0", Units="cm"))
+	float CloseThreatRange = 1000.0f;
+	/** 일반 표적 재평가 간격. 무효화·덫 요청·표적 없음은 기다리지 않는다. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Target", meta=(ClampMin="0.1", Units="s"))
+	float TargetEvaluationSeconds = 0.5f;
+	/** 일반 표적이 실제로 바뀐 뒤 점수 차이로 다시 바꾸지 않는 최소 시간. 같은 표적을 다시 골라도 새로 세지 않는다. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Target", meta=(ClampMin="0.0", Units="s"))
+	float MinTargetHoldSeconds = 2.0f;
+	/**
+	 * 현재 표적이 가려진 뒤 다른 보이는 플레이어로 재선정하기까지의 유예. 가려진 표적은 위치를 모르므로 점수로 비교하지 않고,
+	 * 유예가 지나면 보이는 후보 중 최고 점수로 바꾼다(최소 유지시간과 점수 차이는 보지 않는다). 진행 중인 고정 사격에는 쓰지 않는다.
+	 * 보이는 다른 플레이어가 없으면 기존처럼 바로 마지막 목격 위치를 수색한다.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Target", meta=(ClampMin="0.0", Units="s"))
+	float LostSightGraceSeconds = 1.0f;
 	/** 보이는 표적과 이 거리 안이면 멈춰서 조준 위치를 유지한다. 스나이퍼 사거리 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Chase", meta=(ClampMin="0.0", Units="cm"))
 	float AttackRange = 3000.0f;
@@ -207,14 +249,14 @@ private:
 	enum class ECombatRequestSource : uint8 { Sight, Damage, Priority };
 	/**
 	 * 교전 요청. 요청 표적은 Combat Requested 조건과 교전 진입이 같은 규칙(IsCombatRequestValid)으로 쓴다.
-	 * bEngage: 진입 시 교전 단계 전환과 표적 유지(대기·귀환). bLockTarget: 진입 시 이 표적으로 유지시간을 새로 센다.
+	 * bEngage: 진입 시 교전 단계 전환(대기·귀환). 진입 시 표적이 실제로 바뀌면 일반 최소 유지시간을 센다(우선 표적 제외).
 	 * 먼저 들어온 유효 요청을 유지하고, 우선 표적은 덮어쓴다.
 	 */
-	bool RequestCombat(AActor* Target, bool bEngage, bool bLockTarget, ECombatRequestSource Source);
+	bool RequestCombat(AActor* Target, bool bEngage, ECombatRequestSource Source);
 	/** 대기·귀환에서 교전 요청. bFromSight: 발견(시야)인지, 피격인지. */
 	bool RequestEngage(AActor* Target, bool bFromSight);
 	/** 수색 중 교전할 표적을 찾음. 표적 적용·추격·공격은 Hunter Combat 진입 뒤에 한다. */
-	void RequestResumeFromSearch(AActor& Target, bool bLockTarget);
+	void RequestResumeFromSearch(AActor& Target);
 	/** 요청 표적이 유효하고, 교전 단계 전환이 필요하면 가능하다. */
 	bool IsCombatRequestValid() const;
 	void ClearTransitionSignals();
@@ -224,8 +266,32 @@ private:
 	/** 이번 판단에서 공격·재배치가 따를 행동. 표적 상실·수색 완료 신호를 반영한다. */
 	EPDHunterBehavior GetStepBehavior() const;
 
-	bool Engage(AActor* Target);
-	void LockTarget(AActor* Target);
+	bool Engage(AActor* Target, bool bStartHold);
+
+	/** 표적 점수 항목. 모두 0~해당 가중치 범위다. */
+	struct FTargetScore
+	{
+		float Distance = 0.0f;
+		float RecentAttack = 0.0f;
+		float CloseThreat = 0.0f;
+		float Current = 0.0f;
+		float Total() const { return Distance + RecentAttack + CloseThreat + Current; }
+	};
+	FTargetScore ScoreTarget(AActor& Candidate) const;
+	/**
+	 * 후보 중 최고 점수. 같으면 현재 표적, 그다음 가까운 쪽, 그다음 객체 고유 번호 순이라 배열 순서와 무관하다.
+	 * 후보는 호출자가 거른 유효 플레이어다.
+	 */
+	AActor* SelectBestTarget(const TArray<AActor*>& Candidates) const;
+	/** 교전 중(고정 사격 아님) 표적 결정. 덫 반응 요청이 먼저이고, 없으면 재평가 간격마다 점수로 고른다. */
+	void UpdateTargetChoice(const TArray<AActor*>& EligibleVisible);
+	/**
+	 * 표적을 쓰는 유일한 경로(지우기는 ClearTarget). 같은 표적이면 아무것도 갱신하지 않는다.
+	 * bStartHold: 일반 전환이면 최소 유지시간을 센다. 공격·이동 정리는 기존 경로(공격 컴포넌트의 표적 변경 정리, 추격 재요청)가 한다.
+	 */
+	void SwitchTarget(AActor* Target, bool bStartHold, const TCHAR* Reason);
+	/** 전환 보류 이유가 바뀔 때만 로그를 남긴다. nullptr이면 보류 없음. */
+	void NoteTargetHold(const TCHAR* Reason);
 	void ApproachTarget(AActor& Target);
 	/**
 	 * 덫 반응 대상이 가려졌을 때 수색 대신 사격 위치로 옮긴다. 사거리 밖이면 기존 추격으로 거리만 좁힌다.
@@ -263,7 +329,19 @@ private:
 	bool bTargetVisible = false;
 	/** 판단에 쓰는 누적 시간. 갱신 주기마다 같은 간격으로 늘어난다. */
 	float BehaviorTime = 0.0f;
-	float TargetLockEndTime = 0.0f;
+	/** 일반 전환 최소 유지가 끝나는 판단 시간. */
+	float TargetHoldEndTime = 0.0f;
+	/** 다음 일반 점수 재평가 판단 시간. */
+	float NextTargetEvaluationTime = 0.0f;
+	/** 현재 표적을 마지막으로 본(또는 표적으로 삼은) 판단 시간. 시야 상실 유예에 쓴다. */
+	float CurrentTargetSeenTime = 0.0f;
+	/**
+	 * 플레이어별 마지막 실제 피해 판단 시간. 피해량·횟수는 쌓지 않으므로 펠릿·같은 프레임 피해는 같은 값으로 덮어쓴다.
+	 * 위치는 저장하지 않는다(보이는 후보에만 점수로 쓴다). 귀환 완료·정지 시 지운다.
+	 */
+	TMap<TWeakObjectPtr<AActor>, float> LastAttackTimes;
+	/** 마지막으로 로그에 남긴 전환 보류 이유. 같은 이유는 다시 남기지 않는다. */
+	const TCHAR* LastTargetHoldReason = nullptr;
 	float SearchElapsed = 0.0f;
 	float NextReturnMoveTime = 0.0f;
 	float NextChaseMoveTime = 0.0f;
@@ -290,8 +368,8 @@ private:
 	bool bCombatRequested = false;
 	/** 대기·귀환에서 온 요청이라 교전 진입 시 Engage(교전 단계 전환 + 표적 유지)를 한다. */
 	bool bCombatRequestEngages = false;
-	/** 수색 중 새로 고른 표적이라 교전 진입 시 유지시간을 새로 센다. 유지 중인 표적을 다시 본 경우는 거짓이다. */
-	bool bCombatRequestLocks = false;
+	/** 우선 표적(덫) 요청이다. 진입 시 표적이 바뀌어도 일반 최소 유지시간을 세지 않는다. */
+	bool bCombatRequestPriority = false;
 	/** 시야로 생긴 요청이다. 판단 시작에 지우고, 그 판단에서 여전히 보이면 다시 세운다. */
 	bool bCombatRequestFromSight = false;
 	TWeakObjectPtr<AActor> CombatRequestTarget;
