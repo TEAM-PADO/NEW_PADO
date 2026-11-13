@@ -29,6 +29,7 @@
 #include "UI/Common/PDUIAuthoredLayout.h"
 #include "UI/Common/PDUITheme.h"
 #include "UI/Loading/PDLoadingScreenWidget.h"
+#include "UI/Loading/PDPortalLoadingIndicator.h"
 #include "UI/Map/PDMapScreenWidget.h"
 #include "UI/Raid/PDRaidLoadingWidget.h"
 #include "UI/Raid/PDRaidHUDWidget.h"
@@ -86,8 +87,10 @@ bool FPDDesignDViewsTest::RunTest(const FString& Case)
 		TestTrue(TEXT("Station composes the existing common RaidHUD"),CommonHUD&&CommonHUD->IsA<UPDRaidHUDWidget>());
 		auto* Loading=CreateWidget<UPDLoadingScreenWidget>(World); const auto LoadingSlate=Loading->TakeWidget();
 		TestNotNull(TEXT("Native travel screen binds its authored title"),Loading->GetWidgetFromName(TEXT("TitleText")));
+		TestNotNull(TEXT("Travel screen contains the shared portal indicator"),Cast<UPDPortalLoadingIndicator>(Loading->GetWidgetFromName(TEXT("PortalIndicator"))));
 		auto* Raid=CreateWidget<UPDRaidLoadingWidget>(World); const auto RaidSlate=Raid->TakeWidget();
 		TestNotNull(TEXT("Native raid wait binds its authored status"),Raid->StatusText.Get());
+		TestNotNull(TEXT("Participant wait contains the same portal indicator"),Cast<UPDPortalLoadingIndicator>(Raid->GetWidgetFromName(TEXT("PortalIndicator"))));
 		auto* Save=CreateWidget<UPDSaveStatusWidget>(World); const auto SaveSlate=Save->TakeWidget();
 		TestTrue(TEXT("Native save status binds existing authored panel/label"),Save->Panel&&Save->Label);
 		TestEqual(TEXT("Save status remains display-only"),Save->GetVisibility(),ESlateVisibility::HitTestInvisible);
