@@ -84,6 +84,7 @@ void UPDStationHUDWidget::InitializeMenuHub()
 	});
 	Bind(TEXT("HubTradersButton"), [this] { ShowTraderDirectory(true); });
 	Bind(TEXT("HubHomeButton"), [this] { ShowTraderDirectory(false); });
+	Bind(TEXT("HubJournalButton"),[this] {if(auto* Player=GetOwningLocalPlayer())if(auto* UI=Player->GetSubsystem<UPDUISubsystem>())UI->OpenJournal();});
 	Bind(TEXT("HubTrashButton"), [this]
 	{
 		if (auto* Controller = GetOwningPlayer())

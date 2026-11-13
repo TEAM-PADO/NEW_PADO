@@ -613,6 +613,11 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		Screen->ShowQuestTab();
 		TestFalse(TEXT("Completed quests leave the current list"), SelectQuest(TEXT("Quest_FirstAmmo")));
 		TestTrue(TEXT("A newly unlocked quest enters the station list"), SelectQuest(TEXT("Quest_Shotgun")));
+		const FPDNPCMenuBookmark QuestBookmark=Screen->CaptureMenuBookmark();
+		TestEqual(TEXT("Quest bookmark retains the inspected quest"),QuestBookmark.OfferId,FName(TEXT("Quest_Shotgun")));
+		TestTrue(TEXT("Another actionable quest can be inspected"),SelectQuest(TEXT("Quest_Rifle")));
+		Screen->RestoreMenuBookmark(QuestBookmark);
+		TestEqual(TEXT("Returning from journal restores the same quest rather than the first sorted row"),Screen->CaptureMenuBookmark().OfferId,QuestBookmark.OfferId);
 		Capture(TEXT("StationActionableQuests.png"));
 		NPC->SetData(NPCs, TEXT("NPC_CoreSpecialist"));
 		Screen->BindNPCService(*NPC);

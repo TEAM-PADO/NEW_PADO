@@ -27,6 +27,7 @@ class PADO_API UPDStationHUDWidget : public UPDActivatableWidget
 public:
 	UPDStationHUDWidget(const FObjectInitializer& ObjectInitializer);
 	static class ACameraActor* FindMenuCamera(const UObject* Context);
+	void ShowStationSection(bool bTraders) { ShowTraderDirectory(bTraders); }
 	virtual TOptional<FUIInputConfig> GetDesiredInputConfig() const override;
 
 protected:

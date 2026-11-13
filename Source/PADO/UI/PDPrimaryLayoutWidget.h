@@ -30,6 +30,7 @@ public:
 	UCommonActivatableWidgetStack* GetLayerStack(EPDUILayer Layer) const;
 
 protected:
+	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual void NativeOnInitialized() override;
 	virtual void NativeConstruct() override;
 	virtual void NativeDestruct() override;

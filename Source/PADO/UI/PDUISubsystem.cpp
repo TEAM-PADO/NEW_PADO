@@ -86,6 +86,7 @@ namespace
 			{
 				return false;
 			}
+			if (Owner->HandleJournalShortcut(Event.GetKey())) return true;
 			if (Owner->HandleRaidHUDKey(Event.GetKey())) return true;
 			return Event.GetKey() == EKeys::Escape && Owner->OpenGameMenu();
 		}
@@ -875,6 +876,10 @@ bool UPDUISubsystem::OpenInventoryFromStationService(UPDNPCTradeWidget& Screen)
 	const TWeakObjectPtr<UPDInventoryScreenWidget> WeakInventory(Inventory);
 	Inventory->OnDeactivated().AddWeakLambda(this, [this, WeakNPC, WeakInventory, OriginalWorld, Bookmark]
 	{
+		// A journal pushed above inventory covers it temporarily; return to the NPC only when inventory closes.
+		if (const auto* Stack=PrimaryLayout?PrimaryLayout->GetLayerStack(EPDUILayer::GameMenu):nullptr)
+			if (auto* Covered=WeakInventory.Get();Covered && Stack->GetWidgetList().Contains(Covered)
+				&& !Stack->GetWidgetList().IsEmpty() && Stack->GetWidgetList().Last()!=Covered) return;
 		// Unbinding destroys this delegate's captures. Copy the continuation first.
 		auto* UI = this;
 		const auto ReturnNPC = WeakNPC;

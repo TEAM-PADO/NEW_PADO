@@ -55,6 +55,9 @@ class UPDNPCQuestPage : public UPDNPCServicePage
 	GENERATED_BODY()
 
 public:
+	void AcknowledgeCompletion();
+	void CaptureMenuBookmark(FPDNPCMenuBookmark& Bookmark) const;
+	void RestoreMenuBookmark(const FPDNPCMenuBookmark& Bookmark);
 	void ResetSelection() { SelectedServiceQuest = NAME_None; CompletedPresentation = NAME_None; bSelectedQuestWasAccepted = false; }
 	void Refresh();
 

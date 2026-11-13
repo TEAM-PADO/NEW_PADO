@@ -8,6 +8,11 @@
 
 void UPDNPCTradeWidget::BindStationNavigation()
 {
+	if(auto* Button=Cast<UPDButtonBase>(PDNPCDesigner::FindWidget(this,TEXT("StationJournalButton"))))
+	{
+		Button->OnClicked().RemoveAll(this);
+		Button->OnClicked().AddWeakLambda(this,[this]{if(!IsBusy())if(auto* Player=GetOwningLocalPlayer())if(auto* UI=Player->GetSubsystem<UPDUISubsystem>())UI->OpenJournal();});
+	}
 	const TPair<const TCHAR*, FName> Shortcuts[] = {
 		{TEXT("StationSupplierShortcut"), TEXT("NPC_Supplier")},
 		{TEXT("StationBlacksmithShortcut"), TEXT("NPC_Blacksmith")},

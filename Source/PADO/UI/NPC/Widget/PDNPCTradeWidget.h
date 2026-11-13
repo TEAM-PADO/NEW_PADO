@@ -52,6 +52,7 @@ public:
 	bool RefreshServiceTrade();
 	FPDNPCMenuBookmark CaptureMenuBookmark() const;
 	void RestoreMenuBookmark(const FPDNPCMenuBookmark& Bookmark);
+	void AcknowledgeQuestCompletion();
 	virtual TOptional<FUIInputConfig> GetDesiredInputConfig() const override;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC") TSubclassOf<UPDTradeViewModel> ViewModelClass;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC") TSubclassOf<UPDButtonBase> ButtonClass;
@@ -139,6 +140,11 @@ protected:
 	UFUNCTION(BlueprintImplementableEvent) void OnQuestTabRequested();
 	UFUNCTION(BlueprintImplementableEvent) void OnPresentationChanged();
 private:
+	void InitializeJournalFeedback();
+	void ShutdownJournalFeedback();
+	void HandleJournalFeedback(const struct FPDQuestFeedback& Feedback);
+	TWeakObjectPtr<class UPDJournalViewModel> JournalModel;
+	FDelegateHandle JournalFeedbackHandle;
 	friend class FPDTradeInventoryVMDragTest;
 	friend class UPDNPCServicePage;
 	friend class UPDNPCTradePage;

@@ -72,6 +72,8 @@ void UPDInventoryScreenWidget::NativeOnInitialized()
 
 	Widget_EquipmentPanel->SetScreen(this);
 	Widget_PlayerInventory->SetPanelTitle(PDInventoryUI::GetText(TEXT("Inventory.CarriedTitle")));
+	if(auto* Journal=Cast<UPDButtonBase>(GetWidgetFromName(TEXT("Button_Journal"))))
+		Journal->OnClicked().AddWeakLambda(this,[this]{if(!IsRequestPending())if(auto* Player=GetOwningLocalPlayer())if(auto* UI=Player->GetSubsystem<UPDUISubsystem>())UI->OpenJournal();});
 	if (auto* Close = Cast<UPDButtonBase>(GetWidgetFromName(TEXT("Button_Close"))))
 		Close->OnClicked().AddWeakLambda(this, [this]() { if (!bInventorySalePending) DeactivateWidget(); });
 	if (auto* Ready = Cast<UPDButtonBase>(GetWidgetFromName(TEXT("DepartureReadyButton"))))
@@ -714,6 +716,7 @@ void UPDInventoryScreenWidget::NativeTick(const FGeometry& MyGeometry, const flo
 	AdvanceInventorySale(DeltaTime);
 	UpdateStashColumns(MyGeometry);
 	UpdateAuthoredLayout(MyGeometry);
+	UpdateLootFeedback(DeltaTime);
 	if (bTooltipVisible && Tooltip)
 		Tooltip->PositionAtCursor(UWidgetLayoutLibrary::GetMousePositionOnViewport(this), UWidgetLayoutLibrary::GetViewportWidgetGeometry(this).GetLocalSize());
 }

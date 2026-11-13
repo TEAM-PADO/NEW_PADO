@@ -53,6 +53,9 @@ public:
 	/** Opens the real inventory, then revalidates the station vendor and restores the UI location on close. */
 	bool OpenInventoryFromStationService(class UPDNPCTradeWidget& Screen);
 	void OpenStationQuest(FName NpcId);
+	UFUNCTION(BlueprintCallable, Category="PADO|UI") bool OpenJournal(FName FocusRecord = NAME_None);
+	void RestoreStationServiceBookmark(FName NpcId,const FPDNPCMenuBookmark& Bookmark);
+	bool HandleJournalShortcut(FKey Key);
 
 	bool IsGameplayWorld() const;
 	/** GameMenu·Menu·Modal 레이어에 열린 창이 있는지다. 새 창을 열거나 월드 안내를 숨길 때 쓴다. HUD는 창으로 보지 않는다. */

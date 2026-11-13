@@ -72,6 +72,11 @@ FPDNPCMenuBookmark UPDNPCTradeWidget::CaptureMenuBookmark() const
 	FPDNPCMenuBookmark Result;
 	Result.ServiceTab = GetActiveTab();
 	Result.ShopTab = GetActiveShopTab();
+	if (Result.ServiceTab == EPDServiceTab::Quest)
+	{
+		ServiceQuestPage->CaptureMenuBookmark(Result);
+		return Result;
+	}
 	if (Result.ServiceTab == EPDServiceTab::Upgrade)
 	{
 		ResearchPage->CaptureMenuBookmark(Result);
@@ -97,6 +102,11 @@ FPDNPCMenuBookmark UPDNPCTradeWidget::CaptureMenuBookmark() const
 void UPDNPCTradeWidget::RestoreMenuBookmark(const FPDNPCMenuBookmark& Bookmark)
 {
 	ShowServiceTab(Bookmark.ServiceTab);
+	if (Bookmark.ServiceTab == EPDServiceTab::Quest)
+	{
+		if (GetActiveTab() == Bookmark.ServiceTab) ServiceQuestPage->RestoreMenuBookmark(Bookmark);
+		return;
+	}
 	if (Bookmark.ServiceTab == EPDServiceTab::Upgrade)
 	{
 		if (GetActiveTab() == Bookmark.ServiceTab) ResearchPage->RestoreMenuBookmark(Bookmark);
@@ -173,6 +183,7 @@ TOptional<FUIInputConfig> UPDNPCTradeWidget::GetDesiredInputConfig() const
 void UPDNPCTradeWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
+	InitializeJournalFeedback();
 	if (auto* Player = GetOwningLocalPlayer())
 	{
 		if (auto* UI = Player->GetSubsystem<UPDUISubsystem>())
@@ -208,6 +219,7 @@ void UPDNPCTradeWidget::NativeConstruct()
 
 void UPDNPCTradeWidget::NativeDestruct()
 {
+	ShutdownJournalFeedback();
 	PendingConversationNPC.Reset();
 	ConversationCamera.Stop();
 	if (ServiceBinding) ServiceBinding->Shutdown();
@@ -490,6 +502,7 @@ bool UPDNPCTradeWidget::IsTabLocked(const EPDServiceTab Tab) const
 
 FReply UPDNPCTradeWidget::NativeOnPreviewKeyDown(const FGeometry& Geometry, const FKeyEvent& Event)
 {
+	if(auto* Player=GetOwningLocalPlayer())if(auto* UI=Player->GetSubsystem<UPDUISubsystem>())if(UI->HandleJournalShortcut(Event.GetKey()))return FReply::Handled();
 	// 버튼에 초점이 있으면 Tab은 초점 이동으로 먼저 쓰인다. 창의 키는 버튼까지 내려가기 전에 받는다.
 	// 메뉴 입력 모드라 게임 입력(E 상호작용·Tab 인벤토리)은 오지 않는다. 키를 누르고 있어도 한 번만 처리한다.
 	const auto* Settings = GetDefault<UPDUISettings>();

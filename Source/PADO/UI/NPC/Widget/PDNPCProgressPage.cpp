@@ -1,4 +1,7 @@
 #include "UI/NPC/Widget/PDNPCServicePages.h"
+#include "UI/Journal/PDJournalViewModel.h"
+#include "UI/PDUISubsystem.h"
+#include "Engine/LocalPlayer.h"
 #include "UI/NPC/Widget/PDNPCTradeWidget.h"
 #include "UI/NPC/Widget/PDNPCDesigner.h"
 #include "UI/NPC/Widget/PDNPCServiceItemWidget.h"
@@ -243,7 +246,10 @@ void UPDNPCQuestPage::Refresh()
 			if (!CurrentBinding || Screen().IsBusy() || Screen().IsServiceLocked()) return;
 			const UPDServiceComponent* Current = CurrentBinding->GetService();
 			const bool bAlreadyAccepted = Current && Current->GetRuntimeState().AcceptedQuests.Contains(SelectedServiceQuest);
-			CurrentBinding->RequestProgress(bAlreadyAccepted ? EPDServiceType::QuestSubmit : EPDServiceType::QuestAccept, SelectedServiceQuest);
+			const auto Type=bAlreadyAccepted?EPDServiceType::QuestSubmit:EPDServiceType::QuestAccept;
+			if(auto* Player=Screen().GetOwningLocalPlayer())if(auto* UI=Player->GetSubsystem<UPDUISubsystem>())
+				UI->FindOrCreateViewModel<UPDJournalViewModel>()->ObserveIntent(Type,SelectedServiceQuest);
+			CurrentBinding->RequestProgress(Type, SelectedServiceQuest);
 		});
 	}
 
