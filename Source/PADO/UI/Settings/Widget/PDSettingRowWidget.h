@@ -10,6 +10,8 @@ class UCommonTextBlock;
 class UPDSettingItemViewModel;
 class UPDSettingRowFrameWidget;
 
+DECLARE_MULTICAST_DELEGATE_OneParam(FPDSettingRowInspected, UPDSettingItemViewModel*);
+
 /**
  * 옵션 창 한 줄의 공용 부모다. 왼쪽에 항목 이름을, 오른쪽에 종류별 조작 위젯을 둔다.
  * 항목 상태가 바뀔 때마다 RefreshFromItem으로 조작 위젯을 다시 맞추고,
@@ -28,8 +30,13 @@ public:
 	/** 키보드·게임패드 초점을 받을 조작 위젯이다. */
 	virtual UWidget* GetFocusTarget() const { return nullptr; }
 
+	/** Mouse hover and descendant keyboard focus share the same contextual description. */
+	FPDSettingRowInspected OnInspected;
+
 protected:
 	virtual void NativePreConstruct() override;
+	virtual void NativeOnMouseEnter(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
+	virtual void NativeOnAddedToFocusPath(const FFocusEvent& InFocusEvent) override;
 	/** 켠 줄만 공통 글자·색 테마를 사용한다. 기본 디자인은 WBP에서 정한다. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|UI|Theme")
 	bool bApplyUITheme = false;

@@ -7,6 +7,7 @@
 #include "Blueprint/WidgetTree.h"
 #include "CommonInputSettings.h"
 #include "CommonAnimatedSwitcher.h"
+#include "CommonTextBlock.h"
 #include "UI/Settings/Widget/PDSettingsPanelWidget.h"
 #include "Components/ScrollBox.h"
 #include "ICommonInputModule.h"
@@ -53,7 +54,21 @@ bool FPDSettingsRenderTest::RunTest(const FString&)
   Tabs->SelectTabByID(TEXT("Display"), true); Switcher->SetActiveWidgetIndex(1); Capture(Slate, TEXT("Display.png"));
   if (auto* Panel = Cast<UPDSettingsPanelWidget>(Switcher->GetActiveWidget()))
    if (auto* Scroll = Cast<UScrollBox>(Panel->WidgetTree->FindWidget(TEXT("Panel_Rows"))))
-   { Scroll->SetScrollOffset(400); Capture(Slate, TEXT("DisplayGraphics.png")); }
+   {
+    int32 LabeledRows=0;
+    for (UWidget* SettingRowWidget : Scroll->GetAllChildren())
+    {
+     const auto* SettingRowView=Cast<UUserWidget>(SettingRowWidget); if (!SettingRowView) continue;
+     const auto* ItemNameLabel=Cast<UCommonTextBlock>(SettingRowView->GetWidgetFromName(TEXT("Text_Label")));
+     if (!ItemNameLabel)
+      if (const auto* SettingFrameView=Cast<UUserWidget>(SettingRowView->GetWidgetFromName(TEXT("Frame_Row"))))
+       ItemNameLabel=Cast<UCommonTextBlock>(SettingFrameView->GetWidgetFromName(TEXT("Text_Label")));
+     if (TestNotNull(TEXT("Every displayed settings row retains its visible item name"),ItemNameLabel))
+     { TestFalse(TEXT("Settings item names are populated from their view models"),ItemNameLabel->GetText().IsEmpty());++LabeledRows; }
+    }
+    TestTrue(TEXT("The display panel exposes multiple named controls"),LabeledRows>=4);
+    Scroll->SetScrollOffset(400); Capture(Slate, TEXT("DisplayGraphics.png"));
+   }
   Tabs->SelectTabByID(TEXT("Controls"), true); Switcher->SetActiveWidgetIndex(3); Capture(Slate, TEXT("Controls.png"));
  }
  auto* DialogClass = LoadClass<UPDConfirmDialogWidget>(nullptr, TEXT("/Game/PADO/UI/Common/WBP_ConfirmDialog.WBP_ConfirmDialog_C"));

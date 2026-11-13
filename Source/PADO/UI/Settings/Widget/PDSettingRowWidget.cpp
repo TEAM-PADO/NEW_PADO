@@ -13,6 +13,18 @@ void UPDSettingRowWidget::NativePreConstruct()
 	Super::NativePreConstruct();
 }
 
+void UPDSettingRowWidget::NativeOnMouseEnter(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
+{
+	Super::NativeOnMouseEnter(InGeometry, InMouseEvent);
+	if (Item) OnInspected.Broadcast(Item);
+}
+
+void UPDSettingRowWidget::NativeOnAddedToFocusPath(const FFocusEvent& InFocusEvent)
+{
+	Super::NativeOnAddedToFocusPath(InFocusEvent);
+	if (Item) OnInspected.Broadcast(Item);
+}
+
 void UPDSettingRowWidget::SetItem(UPDSettingItemViewModel* InItem)
 {
 	if (Item)
