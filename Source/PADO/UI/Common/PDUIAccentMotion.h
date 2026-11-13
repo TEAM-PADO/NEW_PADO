@@ -14,6 +14,8 @@ struct FPDUIAccentMotion
 	TWeakPtr<FActiveTimerHandle> Timer;
 
 	void SetTarget(UUserWidget& Owner, bool bFocused, bool bPulse);
+	/** Item selection stays warm; hover/focus adds a separate travelling highlight. */
+	void SetItemState(UUserWidget& Owner, bool bSelected, bool bAttention, bool bPulse);
 	void Advance(UUserWidget& Owner, float DeltaSeconds);
 	void Reset(UUserWidget& Owner);
 };

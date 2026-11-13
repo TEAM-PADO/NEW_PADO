@@ -8,6 +8,7 @@
 #include "PDButtonBase.generated.h"
 
 class UCommonTextBlock;
+enum class EPDQuestMarker : uint8;
 
 /**
  * PADO UI 공용 버튼이다. 표시 문구는 String Table 항목을 ButtonText에 지정해 로컬라이징한다.
@@ -21,6 +22,8 @@ class PADO_API UPDButtonBase : public UCommonButtonBase
 public:
 	UFUNCTION(BlueprintCallable, Category = "PADO|UI")
 	void SetButtonText(const FText& InText);
+	/** Presentation only; quest eligibility comes from the existing service rules. */
+	void SetQuestNotification(EPDQuestMarker Marker);
 
 	/** 화면에서 명시한 스타일이다. 비우면 WBP의 Style로 돌아간다. WBP에 Style이 없으면 켜 둔 공통 테마, 그것도 없으면 CommonUI 기본 스타일을 쓴다. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|UI")
@@ -44,6 +47,8 @@ protected:
 	virtual void NativeOnSelected(bool bBroadcast) override;
 	virtual void NativeOnDeselected(bool bBroadcast) override;
 	virtual void NativeDestruct() override;
+	virtual void NativeOnAddedToFocusPath(const FFocusEvent& InFocusEvent) override;
+	virtual void NativeOnRemovedFromFocusPath(const FFocusEvent& InFocusEvent) override;
 
 	/** 버튼에 표시할 문구다. String Table 항목을 지정한다. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "PADO|UI")
@@ -61,4 +66,7 @@ private:
 	TSubclassOf<UCommonButtonStyle> AuthoredStyle;
 	bool bCapturedAuthoredStyle = false;
 	FPDUIAccentMotion AccentMotion;
+	bool bInteractionFocus = false;
+	uint8 QuestNotificationState = 0;
+	FText QuestNotificationOriginalToolTip;
 };

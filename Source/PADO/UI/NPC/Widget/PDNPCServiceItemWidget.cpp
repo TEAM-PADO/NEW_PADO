@@ -83,7 +83,7 @@ void UPDNPCServiceItemWidget::RefreshItem()
 	ItemStatus->SetVisibility(!bShortage && !StatusText.IsEmpty() ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	ItemShortage->SetVisibility(bShortage && !StatusText.IsEmpty() ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	ServiceLock->SetVisibility(bServiceLocked ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
-	if (ItemVisual) { ItemVisual->SetSelected(GetSelected()); ItemVisual->SetPreviewHovered(IsHovered()); }
+	if (ItemVisual) { ItemVisual->SetSelected(GetSelected()); ItemVisual->SetPreviewHovered(IsHovered() || HasAnyUserFocus()); }
 	NativeOnCurrentTextStyleChanged();
 }
 
@@ -119,5 +119,17 @@ void UPDNPCServiceItemWidget::NativeOnMouseEnter(const FGeometry& Geometry, cons
 void UPDNPCServiceItemWidget::NativeOnMouseLeave(const FPointerEvent& Event)
 {
 	Super::NativeOnMouseLeave(Event);
-	if (ItemVisual) ItemVisual->SetPreviewHovered(false);
+	if (ItemVisual) ItemVisual->SetPreviewHovered(HasAnyUserFocus());
+}
+
+void UPDNPCServiceItemWidget::NativeOnAddedToFocusPath(const FFocusEvent& Event)
+{
+	Super::NativeOnAddedToFocusPath(Event);
+	if (ItemVisual) ItemVisual->SetPreviewHovered(true);
+}
+
+void UPDNPCServiceItemWidget::NativeOnRemovedFromFocusPath(const FFocusEvent& Event)
+{
+	Super::NativeOnRemovedFromFocusPath(Event);
+	if (ItemVisual) ItemVisual->SetPreviewHovered(IsHovered());
 }

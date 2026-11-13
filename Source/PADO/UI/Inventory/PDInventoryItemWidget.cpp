@@ -125,7 +125,7 @@ void UPDInventoryItemWidget::SetSelected(const bool bInSelected)
 	const bool bNewSelection = bInSelected && !bSelected;
 	bSelected = bInSelected;
 	RefreshBackground();
-	AccentMotion.SetTarget(*this, !bUnrevealed && (bSelected || IsHovered() || bPreviewHovered), bNewSelection && !bUnrevealed);
+	AccentMotion.SetItemState(*this, bSelected && !bUnrevealed, (IsHovered() || bPreviewHovered) && !bUnrevealed, bNewSelection && !bUnrevealed);
 }
 
 void UPDInventoryItemWidget::SetPreviewHovered(const bool bHovered)
@@ -133,7 +133,7 @@ void UPDInventoryItemWidget::SetPreviewHovered(const bool bHovered)
 	const bool bEntered = bHovered && !bPreviewHovered;
 	bPreviewHovered = bHovered;
 	RefreshBackground();
-	AccentMotion.SetTarget(*this, !bUnrevealed && (bSelected || bHovered), bEntered && !bUnrevealed);
+	AccentMotion.SetItemState(*this, bSelected && !bUnrevealed, (IsHovered() || bHovered) && !bUnrevealed, bEntered && !bUnrevealed);
 }
 
 void UPDInventoryItemWidget::NativeDestruct()
@@ -342,7 +342,7 @@ void UPDInventoryItemWidget::NativeOnMouseEnter(const FGeometry& InGeometry, con
 {
 	Super::NativeOnMouseEnter(InGeometry, InMouseEvent);
 	RefreshBackground();
-	AccentMotion.SetTarget(*this, !bUnrevealed, !bUnrevealed);
+	AccentMotion.SetItemState(*this, bSelected && !bUnrevealed, !bUnrevealed, !bUnrevealed);
 
 	if (UPDInventoryScreenWidget* OwnerScreen = Screen.Get(); OwnerScreen && !bUnrevealed)
 	{
@@ -354,7 +354,7 @@ void UPDInventoryItemWidget::NativeOnMouseLeave(const FPointerEvent& InMouseEven
 {
 	Super::NativeOnMouseLeave(InMouseEvent);
 	RefreshBackground();
-	AccentMotion.SetTarget(*this, bSelected && !bUnrevealed, false);
+	AccentMotion.SetItemState(*this, bSelected && !bUnrevealed, bPreviewHovered && !bUnrevealed, false);
 
 	if (UPDInventoryScreenWidget* OwnerScreen = Screen.Get())
 	{

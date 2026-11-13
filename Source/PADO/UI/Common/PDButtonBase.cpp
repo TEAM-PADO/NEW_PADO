@@ -3,6 +3,9 @@
 #include "UI/Common/PDButtonBase.h"
 
 #include "CommonTextBlock.h"
+#include "Components/Image.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "UI/NPC/Enum/PDQuestMarker.h"
 #include "UI/Common/PDUITheme.h"
 
 void UPDButtonBase::SetButtonText(const FText& InText)
@@ -30,30 +33,63 @@ void UPDButtonBase::NativeOnCurrentTextStyleChanged()
 void UPDButtonBase::NativeOnHovered()
 {
 	Super::NativeOnHovered();
-	if (bUseAuthoredInteractionFx) AccentMotion.SetTarget(*this, true, true);
+	if (bUseAuthoredInteractionFx) AccentMotion.SetItemState(*this, GetSelected(), true, true);
 }
 
 void UPDButtonBase::NativeOnUnhovered()
 {
 	Super::NativeOnUnhovered();
-	if (bUseAuthoredInteractionFx) AccentMotion.SetTarget(*this, GetSelected(), false);
+	if (bUseAuthoredInteractionFx) AccentMotion.SetItemState(*this, GetSelected(), bInteractionFocus, false);
 }
 
 void UPDButtonBase::NativeOnSelected(const bool bBroadcast)
 {
 	Super::NativeOnSelected(bBroadcast);
-	if (bUseAuthoredInteractionFx) AccentMotion.SetTarget(*this, true, false);
+	if (bUseAuthoredInteractionFx) AccentMotion.SetItemState(*this, true, IsHovered() || bInteractionFocus, false);
 }
 
 void UPDButtonBase::NativeOnDeselected(const bool bBroadcast)
 {
 	Super::NativeOnDeselected(bBroadcast);
-	if (bUseAuthoredInteractionFx) AccentMotion.SetTarget(*this, IsHovered(), false);
+	if (bUseAuthoredInteractionFx) AccentMotion.SetItemState(*this, false, IsHovered() || bInteractionFocus, false);
+}
+
+void UPDButtonBase::NativeOnAddedToFocusPath(const FFocusEvent& InFocusEvent)
+{
+	Super::NativeOnAddedToFocusPath(InFocusEvent);
+	bInteractionFocus = true;
+	if (bUseAuthoredInteractionFx) AccentMotion.SetItemState(*this, GetSelected(), true, true);
+}
+
+void UPDButtonBase::NativeOnRemovedFromFocusPath(const FFocusEvent& InFocusEvent)
+{
+	Super::NativeOnRemovedFromFocusPath(InFocusEvent);
+	bInteractionFocus = false;
+	if (bUseAuthoredInteractionFx) AccentMotion.SetItemState(*this, GetSelected(), IsHovered(), false);
+}
+
+void UPDButtonBase::SetQuestNotification(const EPDQuestMarker Marker)
+{
+	const uint8 State = static_cast<uint8>(Marker);
+	if (QuestNotificationState == State) return;
+	auto* Image = Cast<UImage>(GetWidgetFromName(TEXT("FX_QuestNotification")));
+	if (!Image) return;
+	if (QuestNotificationState == 0) QuestNotificationOriginalToolTip = GetToolTipText();
+	QuestNotificationState = State;
+	Image->SetVisibility(Marker == EPDQuestMarker::None ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+	if (auto* Material = Image->GetDynamicMaterial())
+		Material->SetScalarParameterValue(TEXT("Ready"), Marker == EPDQuestMarker::Ready ? 1.f : 0.f);
+	SetToolTipText(Marker == EPDQuestMarker::Ready
+		? NSLOCTEXT("PADO.UI", "QuestNotification.Ready", "완료 보고 가능한 의뢰가 있습니다")
+		: Marker == EPDQuestMarker::Available
+		? NSLOCTEXT("PADO.UI", "QuestNotification.Available", "수락 가능한 의뢰가 있습니다") : QuestNotificationOriginalToolTip);
 }
 
 void UPDButtonBase::NativeDestruct()
 {
 	if (bUseAuthoredInteractionFx) AccentMotion.Reset(*this);
+	SetQuestNotification(EPDQuestMarker::None);
+	bInteractionFocus = false;
 	Super::NativeDestruct();
 }
 

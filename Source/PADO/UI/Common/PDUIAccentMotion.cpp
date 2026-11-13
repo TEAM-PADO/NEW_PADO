@@ -20,11 +20,22 @@ void PDUIAccent::Paint(UUserWidget& Owner, const FName ImageName, const float Fo
 	}
 }
 
+void FPDUIAccentMotion::SetItemState(UUserWidget& Owner, const bool bSelected, const bool bAttention, const bool bPulse)
+{
+	if (auto* Image = Cast<UImage>(Owner.GetWidgetFromName(TEXT("FX_Interaction"))))
+		if (auto* Material = Image->GetDynamicMaterial())
+		{
+			Material->SetScalarParameterValue(TEXT("Selected"), bSelected ? 1.f : 0.f);
+			Material->SetScalarParameterValue(TEXT("Attention"), bAttention ? 1.f : 0.f);
+		}
+	SetTarget(Owner, bSelected || bAttention, bPulse);
+}
+
 void FPDUIAccentMotion::SetTarget(UUserWidget& Owner, const bool bFocused, const bool bPulse)
 {
 	const float NewTarget = bFocused ? 1.f : 0.f;
 	if (!Owner.GetWidgetFromName(TEXT("FX_Interaction"))) return;
-	if (!bPulse && Elapsed >= .32f && FMath::IsNearlyEqual(Level, NewTarget, .001f)) return;
+	if (!bPulse && Elapsed >= .32f && FMath::IsNearlyEqual(Target, NewTarget, .001f) && FMath::IsNearlyEqual(Level, NewTarget, .001f)) return;
 	Target = NewTarget;
 	if (bPulse) Elapsed = 0.f;
 	if (Timer.IsValid()) return;
@@ -40,6 +51,13 @@ void FPDUIAccentMotion::SetTarget(UUserWidget& Owner, const bool bFocused, const
 				return Elapsed < .32f || !FMath::IsNearlyEqual(Level, Target, .001f)
 					? EActiveTimerReturnType::Continue : EActiveTimerReturnType::Stop;
 			}));
+	}
+	else
+	{
+		// Initial selection may be supplied before the authored Slate tree is cached.
+		Level = Target;
+		Elapsed = .32f;
+		PDUIAccent::Paint(Owner, TEXT("FX_Interaction"), Level, 0.f, 1.f);
 	}
 }
 
