@@ -17,7 +17,7 @@ class UCommonTextBlock;
 /**
  * 레이드 지도 화면입니다(UI 문서 §11·12). 내 위치·방향과 파티 핑(찍은 사람 색·이니셜)을 실제 좌표에 맞춰 그립니다.
  * 우클릭으로 내 핑을 찍고, 내 핑 자리를 다시 우클릭하면 취소합니다. 좌클릭 드래그로 옮기고 휠로 확대·축소합니다.
- * 왼쪽 패널에서 본인이 수락한 의뢰를 펼쳐 보면서 가운데 지도를 계속 조작합니다.
+ * 창 전체 지도 위의 왼쪽 패널에서 본인이 수락한 의뢰를 펼쳐 봅니다.
  * M·Tab·Esc로 닫습니다. 열려 있는 동안 UI 전용 입력으로 캐릭터 이동·사격·조준·상호작용을 막습니다.
  */
 UCLASS()
@@ -30,7 +30,8 @@ public:
 
 	/** 휠 한 칸의 확대 비율입니다. */
 	static constexpr float ZoomStep = 1.25f;
-	UPROPERTY(EditDefaultsOnly,Category="PADO|Map|Rendering",meta=(ClampMin="0.1",ClampMax="1")) float FitMargin=.9f;
+	/** Uniform cover scale: the map extends behind both overlays without empty side gutters. */
+	UPROPERTY(EditDefaultsOnly,Category="PADO|Map|Rendering",meta=(ClampMin="1",ClampMax="2")) float FitMargin=1.f;
 	UPROPERTY(EditDefaultsOnly,Category="PADO|Map|Rendering",meta=(ClampMin="1")) float PingSize=24.f;
 	UPROPERTY(EditDefaultsOnly,Category="PADO|Map|Rendering",meta=(ClampMin="1")) float GridStep=256.f;
 	UPROPERTY(EditDefaultsOnly,Category="PADO|Map|Rendering") FSlateFontInfo PingFont;

@@ -5,7 +5,6 @@
 #include "Components/CanvasPanelSlot.h"
 #include "Components/WidgetSwitcher.h"
 #include "Components/SizeBox.h"
-#include "Components/Border.h"
 #include "CommonTextBlock.h"
 #include "Core/Raid/PDRaidExtractionPoint.h"
 #include "Core/Raid/PDRaidGameState.h"
@@ -80,11 +79,14 @@ void UPDMapViewport::UpdateMapGeometry(const FGeometry& Geometry) const
 		ViewOrigin=Bounds.Min;
 	}
 	else { ViewOrigin=FVector2D::ZeroVector; ViewSize=Size; }
+	ClampView();
 	OverlayBounds.Reset();
 	for (const TCHAR* Name : {TEXT("QuestPanel"),TEXT("LegendPanel")})
 	{
+		const UWidget* Panel=Screen().GetWidgetFromName(Name);
+		if (!Panel || !Panel->IsVisible()) continue;
 		FBox2D Overlay;
-		if (Screen().ResolveCanvasArea(Screen().GetWidgetFromName(Name),Geometry,Overlay)) OverlayBounds.Add(Overlay);
+		if (Screen().ResolveCanvasArea(Panel,Geometry,Overlay)) OverlayBounds.Add(Overlay);
 	}
 }
 
@@ -122,8 +124,8 @@ void UPDMapViewport::SetMap(const UPDMapData* InMap)
 float UPDMapViewport::GetScale() const
 {
 	if (!Map || Map->ImageSize.X <= 0 || Map->ImageSize.Y <= 0) return 1.f;
-	const float Fit = FMath::Min(ViewSize.X / Map->ImageSize.X,
-		ViewSize.Y / Map->ImageSize.Y) * Screen().FitMargin;
+	const float Fit = FMath::Max(ViewSize.X / Map->ImageSize.X,
+		ViewSize.Y / Map->ImageSize.Y) * FMath::Max(1.f,Screen().FitMargin);
 	return FMath::Max(Fit * Zoom, UE_KINDA_SMALL_NUMBER);
 }
 
@@ -151,10 +153,10 @@ bool UPDMapViewport::ProjectTeammate(const FPDRaidMapPosition& Position, const A
 		&& WorldToLocal(FVector2D(Position.Location), OutLocal);
 }
 
-void UPDMapViewport::ClampView()
+void UPDMapViewport::ClampView() const
 {
 	if (!Map) return;
-	// 확대하지 않으면 지도 전체가 가운데에 보이고, 확대하면 지도 밖으로 끌려 나가지 않는다.
+	// The uniform cover transform may crop an axis at zoom 1; keep panning within the image.
 	const FVector2D Half = ViewSize * .5f / GetScale();
 	const FVector2D Image2D(Map->ImageSize);
 	for (int32 Axis = 0; Axis < 2; ++Axis)
@@ -315,24 +317,6 @@ int32 UPDMapViewport::Paint(const FGeometry& AllottedGeometry, FSlateWindowEleme
 		if (Image)
 		{
 			Box(MapLayer, Origin, Extent, FLinearColor::White, &ImageBrush);
-			// Presentation-only edge blend; the original map texture/calibration stay intact.
-			if (const auto* Window=Cast<UBorder>(Screen().GetWidgetFromName(TEXT("MapWindow"))))
-			{
-				const FLinearColor Face=Window->Background.GetTint(InWidgetStyle)*Window->GetBrushColor();
-				FLinearColor Clear=Face;Clear.A=0;
-				const float Fade=FMath::Min(Extent.X,Extent.Y)*.06f;
-				const auto Edge=[&](FVector2D Position,FVector2D Size,EOrientation Direction,bool bReverse)
-				{
-					const FVector2D End=Size;
-					FSlateDrawElement::MakeGradient(OutDrawElements,MapLayer+1,AllottedGeometry.ToPaintGeometry(Size,FSlateLayoutTransform(Position)),
-						{FSlateGradientStop(FVector2D::ZeroVector,bReverse?Clear:Face),FSlateGradientStop(End,bReverse?Face:Clear)},Direction);
-				};
-				// Slate's orientation describes the stop lines, perpendicular to the fade.
-				Edge(Origin,{Fade,Extent.Y},Orient_Vertical,false);
-				Edge(Origin+FVector2D(Extent.X-Fade,0),{Fade,Extent.Y},Orient_Vertical,true);
-				Edge(Origin,{Extent.X,Fade},Orient_Horizontal,false);
-				Edge(Origin+FVector2D(0,Extent.Y-Fade),{Extent.X,Fade},Orient_Horizontal,true);
-			}
 		}
 		else
 		{

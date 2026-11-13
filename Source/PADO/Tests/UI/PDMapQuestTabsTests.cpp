@@ -7,6 +7,10 @@
 #include "Misc/App.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#include "Serialization/JsonReader.h"
+#include "Serialization/JsonSerializer.h"
 #include "HAL/FileManager.h"
 #include "Serialization/BufferArchive.h"
 #include "Slate/WidgetRenderer.h"
@@ -179,6 +183,14 @@ bool FPDMapQuestTabsTest::RunTest(const FString&)
 	if (TestNotNull(TEXT("Ruined city map data"), CityMap))
 	{
 		TestTrue(TEXT("City map has valid coordinate calibration"), CityMap->IsValidMap());
+		TestTrue(TEXT("Latest lit city capture uses a landscape composition"),CityMap->ImageSize.X>CityMap->ImageSize.Y*1.3);
+		for (const auto& Reference : CityMap->ReferencePoints)
+		{
+			FVector2D Pixel,WorldPoint;
+			TestTrue(TEXT("Recaptured reference points round trip in world space"),CityMap->WorldToImage(Reference.World,Pixel)&&CityMap->ImageToWorld(Pixel,WorldPoint)&&WorldPoint.Equals(Reference.World,.01));
+			const FVector2D Expected(Reference.Pixel.X,CityMap->bFlipVertically ? CityMap->ImageSize.Y-Reference.Pixel.Y : Reference.Pixel.Y);
+			TestTrue(TEXT("World projection agrees with the authored capture pixels"),Pixel.Equals(Expected,2.));
+		}
 		TestEqual(TEXT("City map targets the raid level"), CityMap->Level.ToSoftObjectPath().GetLongPackageName(), FString(TEXT("/Game/PADO/Levels/L_RaidJGE")));
 		TestNotNull(TEXT("City map image"), CityMap->Image.LoadSynchronous());
 		TestTrue(TEXT("City map is registered for runtime lookup"), GetDefault<UPDUISettings>()->Maps.ContainsByPredicate(
@@ -192,6 +204,36 @@ bool FPDMapQuestTabsTest::RunTest(const FString&)
 		Screen->Viewport->UpdateMapGeometry(FGeometry::MakeRoot(FVector2D(1600,900), FSlateLayoutTransform(1.5f, FVector2D(900,400))));
 		TestTrue(TEXT("Map origin is independent of window position and DPI"), Screen->Viewport->ViewOrigin.Equals(FVector2D(40,117), .01));
 		TestTrue(TEXT("Map fills the whole common window"), Screen->Viewport->ViewSize.Equals(FVector2D(1520,693), .01));
+	}
+	// Optional editor-only render fixture from the reviewed capture. Never loads a profile or starts a raid.
+	FString CaptureReference;
+	if (CityMap && FParse::Value(FCommandLine::Get(),TEXT("PDMapCaptureReference="),CaptureReference))
+	{
+		FString Json;TSharedPtr<FJsonObject> Reference;
+		if (!TestTrue(TEXT("Capture fixture is readable"),FFileHelper::LoadFileToString(Json,*CaptureReference)&&FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json),Reference)&&Reference.IsValid())) { PDTestWorldUtils::DestroyTestWorld(World);return false; }
+		const auto Location=[](const TSharedPtr<FJsonValue>& Value)
+		{
+			const auto& Coordinates=Value->AsObject()->GetArrayField(TEXT("world"));
+			return FVector(Coordinates[0]->AsNumber(),Coordinates[1]->AsNumber(),Coordinates[2]->AsNumber());
+		};
+		Screen->Viewport->ExtractionPoints.Reset();
+		for (const auto& Point : Reference->GetArrayField(TEXT("extraction_points")))
+		{
+			auto* Placed=World->SpawnActor<APDRaidExtractionPoint>();
+			Placed->ExitId=FName(*Point->AsObject()->GetStringField(TEXT("exit_id")));
+			const FVector Position=Location(Point);Placed->SetActorLocation(Position);
+			TestTrue(TEXT("Latest placed extraction point is inside the recaptured map"),CityMap->ContainsWorld(FVector2D(Position)));
+			Screen->Viewport->ExtractionPoints.Add(Placed);
+		}
+		const auto& Starts=Reference->GetArrayField(TEXT("player_starts"));
+		if (TestTrue(TEXT("Latest map has a player start"),!Starts.IsEmpty()))
+		{
+			const FVector Start=Location(Starts[0]);Controller->SetInitialLocationAndRotation(Start,FRotator::ZeroRotator);
+			TestTrue(TEXT("Latest player start is inside the recaptured map"),CityMap->ContainsWorld(FVector2D(Start)));
+			TestTrue(TEXT("Map viewer uses the latest start location"),Controller->GetFocalLocation().Equals(Start,.01));
+			FVector2D StartPixel;
+			TestTrue(TEXT("The latest player start appears in the lower right"),CityMap->WorldToImage(FVector2D(Start),StartPixel)&&StartPixel.X>CityMap->ImageSize.X*.5&&StartPixel.Y>CityMap->ImageSize.Y*.5);
+		}
 	}
 	const auto Capture = [&](const TCHAR* Filename,const FVector2D Size)
 	{
@@ -227,6 +269,12 @@ bool FPDMapQuestTabsTest::RunTest(const FString&)
 		TestTrue(TEXT("Quest overlay resolves"),Screen->ResolveCanvasArea(Screen->QuestPanel,Root,Left));
 		TestTrue(TEXT("Legend overlay resolves"),Screen->ResolveCanvasArea(Screen->GetWidgetFromName(TEXT("LegendPanel")),Root,Legend));
 		TestTrue(TEXT("Quest and compact legend live inside the map window"),Window.IsInsideOrOn(Left.Min)&&Window.IsInsideOrOn(Left.Max)&&Window.IsInsideOrOn(Legend.Min)&&Window.IsInsideOrOn(Legend.Max)&&Legend.GetSize().Y<Window.GetSize().Y*.7f);
+		if (CityMap && Screen->GetMap())
+		{
+			const FVector2D ImageMin=Screen->ImageToLocal(FVector2D::ZeroVector),ImageMax=Screen->ImageToLocal(FVector2D(CityMap->ImageSize));
+			TestTrue(TEXT("The map image covers the entire window behind both panels"),ImageMin.X<=Window.Min.X+.01&&ImageMin.Y<=Window.Min.Y+.01&&ImageMax.X>=Window.Max.X-.01&&ImageMax.Y>=Window.Max.Y-.01);
+			TestTrue(TEXT("Overlay backgrounds let the map continue behind them"),CastChecked<UBorder>(Screen->QuestPanel)->GetBrushColor().A<1.f&&CastChecked<UBorder>(Screen->GetWidgetFromName(TEXT("LegendPanel")))->GetBrushColor().A<1.f);
+		}
 		Screen->UpdateOutsideBlur(Root);
 		for (const TCHAR* Name : {TEXT("Blur_Top"),TEXT("Blur_Bottom"),TEXT("Blur_Left"),TEXT("Blur_Right")})
 		{
