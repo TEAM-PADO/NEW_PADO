@@ -7,6 +7,8 @@
 #include "Components/ScrollBox.h"
 #include "Components/VerticalBox.h"
 #include "Components/WidgetSwitcher.h"
+#include "Components/CanvasPanelSlot.h"
+#include "Components/SizeBox.h"
 #include "Core/Raid/PDRaidGameState.h"
 #include "Engine/World.h"
 #include "UI/Common/PDUIAuthoredLayout.h"
@@ -42,6 +44,8 @@ TSharedRef<SWidget> UPDMapScreenWidget::RebuildWidget()
 	PD_MAP_BIND(QuestList,UVerticalBox);
 	PD_MAP_BIND(QuestEntryTemplate,UBorder);
 	PD_MAP_BIND(ObjectiveTemplate,UCommonTextBlock);
+	PD_MAP_BIND(ObjectiveRowTemplate,UBorder);
+	PD_MAP_BIND(QuestPanel,UWidget);
 #undef PD_MAP_BIND
 	if (!bControlsBound && Button_MapTab && Button_QuestTab)
 	{
@@ -59,6 +63,7 @@ void UPDMapScreenWidget::NativeConstruct()
 	ForceVolatile(true);
 	SetVisibility(ESlateVisibility::Visible);
 	Viewport->Initialize();
+	QuestPage->Open();
 	SelectTab(false);
 }
 
@@ -66,13 +71,10 @@ void UPDMapScreenWidget::SelectTab(const bool bQuests)
 {
 	bQuestTab = bQuests;
 	Viewport->CancelDrag();
-	if (BodySwitcher) BodySwitcher->SetActiveWidgetIndex(bQuests?1:0);
-	QuestPage->ResetScroll();
-	if (Text_Hint) Text_Hint->SetText(PDMapUI::Text(bQuests?TEXT("Quest.Hint"):TEXT("Map.Hint")));
+	if (BodySwitcher) BodySwitcher->SetActiveWidgetIndex(0);
+	if (Text_Hint) Text_Hint->SetText(PDMapUI::Text(TEXT("Map.CombinedHint")));
 	if (Selected_MapTab) Selected_MapTab->SetVisibility(bQuests?ESlateVisibility::Collapsed:ESlateVisibility::HitTestInvisible);
 	if (Selected_QuestTab) Selected_QuestTab->SetVisibility(bQuests?ESlateVisibility::HitTestInvisible:ESlateVisibility::Collapsed);
-	if (bQuestTab) QuestPage->Open();
-	else QuestPage->Close();
 }
 
 void UPDMapScreenWidget::HandleMapTabClicked() { SelectTab(false); }
@@ -81,7 +83,7 @@ void UPDMapScreenWidget::HandleQuestTabClicked() { SelectTab(true); }
 void UPDMapScreenWidget::NativeOnActivated()
 {
 	Super::NativeOnActivated();
-	if (bQuestTab) QuestPage->Open();
+	QuestPage->Open();
 }
 
 void UPDMapScreenWidget::NativeOnDeactivated()
@@ -103,6 +105,7 @@ void UPDMapScreenWidget::NativeTick(const FGeometry& MyGeometry, const float InD
 	Super::NativeTick(MyGeometry, InDeltaTime);
 	Viewport->UpdateMapGeometry(MyGeometry);
 	Viewport->ClampView();
+	QuestPage->RefreshSources();
 	// 레이드가 끝나면 지도도 닫는다(캠프에는 지도가 없다).
 	const APDRaidGameState* Raid = GetWorld() ? GetWorld()->GetGameState<APDRaidGameState>() : nullptr;
 	if (IsActivated() && (!Raid || Raid->HasMatchEnded())) DeactivateWidget();
@@ -130,12 +133,12 @@ void UPDMapScreenWidget::PanBy(const FVector2D& LocalDelta)
 
 void UPDMapScreenWidget::HandleRightClick(const FVector2D& Local)
 {
-	if (!bQuestTab) Viewport->HandleRightClick(Local);
+	Viewport->HandleRightClick(Local);
 }
 
 FReply UPDMapScreenWidget::NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
 {
-	return bQuestTab ? FReply::Handled() : Viewport->OnMouseButtonDown(InGeometry, InMouseEvent);
+	return Viewport->OnMouseButtonDown(InGeometry, InMouseEvent);
 }
 
 FReply UPDMapScreenWidget::NativeOnMouseButtonDoubleClick(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
@@ -155,14 +158,44 @@ FReply UPDMapScreenWidget::NativeOnMouseButtonUp(const FGeometry& InGeometry, co
 
 FReply UPDMapScreenWidget::NativeOnMouseWheel(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
 {
-	if (!bQuestTab) return Viewport->OnMouseWheel(InGeometry, InMouseEvent);
-
-	Viewport->UpdateMapGeometry(InGeometry);
-	if (Viewport->IsInsideMapArea(InGeometry.AbsoluteToLocal(InMouseEvent.GetScreenSpacePosition())))
+	if (IsInsideQuestArea(InGeometry,InMouseEvent.GetScreenSpacePosition()))
 	{
 		QuestPage->Scroll(InMouseEvent.GetWheelDelta());
+		return FReply::Handled();
 	}
-	return FReply::Handled();
+	return Viewport->OnMouseWheel(InGeometry, InMouseEvent);
+}
+
+bool UPDMapScreenWidget::IsInsideQuestArea(const FGeometry& Geometry,const FVector2D& ScreenPosition) const
+{
+	if (!QuestPanel) return false;
+	FBox2D Bounds;
+	if (ResolveCanvasArea(QuestPanel,Geometry,Bounds)) return Bounds.IsInsideOrOn(Geometry.AbsoluteToLocal(ScreenPosition));
+	return QuestPanel->GetCachedGeometry().IsUnderLocation(ScreenPosition);
+}
+
+bool UPDMapScreenWidget::ResolveCanvasArea(const UWidget* Widget,const FGeometry& Geometry,FBox2D& Bounds) const
+{
+	if (const auto* Layout=Widget ? Cast<UCanvasPanelSlot>(Widget->Slot) : nullptr)
+	{
+		const auto Anchors=Layout->GetAnchors(); const auto Offsets=Layout->GetOffsets();
+		const FVector2D Allotted=Geometry.GetLocalSize();
+		FVector2D Whole=Allotted; float Scale=1.f;
+		// The saved design size also drives the WBP ScaleBox. Resolve in this paint's
+		// coordinates instead of borrowing child geometry from a previous window/DPI.
+		if (const auto* Reference=Cast<USizeBox>(GetWidgetFromName(TEXT("Size_MapDesign"))))
+		{
+			const FVector2D Design(Reference->GetWidthOverride(),Reference->GetHeightOverride());
+			if (Design.X>0 && Design.Y>0) { Whole=Design; Scale=FMath::Min(Allotted.X/Design.X,Allotted.Y/Design.Y); }
+		}
+		const FVector2D Span=Whole*(FVector2D(Anchors.Maximum)-FVector2D(Anchors.Minimum));
+		const FVector2D Size(Anchors.IsStretchedHorizontal()?Span.X-Offsets.Left-Offsets.Right:Offsets.Right,
+			Anchors.IsStretchedVertical()?Span.Y-Offsets.Top-Offsets.Bottom:Offsets.Bottom);
+		const FVector2D Origin=(Allotted-Whole*Scale)*.5f+
+			(Whole*FVector2D(Anchors.Minimum)+FVector2D(Offsets.Left,Offsets.Top)-Size*FVector2D(Layout->GetAlignment()))*Scale;
+		Bounds=FBox2D(Origin,Origin+Size*Scale);return true;
+	}
+	return false;
 }
 
 void UPDMapScreenWidget::NativeOnMouseCaptureLost(const FCaptureLostEvent& CaptureLostEvent)
@@ -192,5 +225,5 @@ int32 UPDMapScreenWidget::NativePaint(const FPaintArgs& Args,const FGeometry& Al
 	FSlateWindowElementList& OutDrawElements,int32 LayerId,const FWidgetStyle& InWidgetStyle,bool bParentEnabled) const
 {
 	const int32 BaseLayer=Super::NativePaint(Args,AllottedGeometry,MyCullingRect,OutDrawElements,LayerId,InWidgetStyle,bParentEnabled);
-	return bQuestTab ? BaseLayer : Viewport->Paint(AllottedGeometry, OutDrawElements, BaseLayer, InWidgetStyle);
+	return Viewport->Paint(AllottedGeometry, OutDrawElements, BaseLayer, InWidgetStyle);
 }

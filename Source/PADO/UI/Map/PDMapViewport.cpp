@@ -4,9 +4,11 @@
 
 #include "Components/CanvasPanelSlot.h"
 #include "Components/WidgetSwitcher.h"
+#include "Components/SizeBox.h"
 #include "CommonTextBlock.h"
 #include "Core/Raid/PDRaidExtractionPoint.h"
 #include "Core/Raid/PDRaidGameState.h"
+#include "Core/GameFlow/PDGameFlowSettings.h"
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -69,15 +71,12 @@ void UPDMapViewport::UpdateMapGeometry(const FGeometry& Geometry) const
 	const FVector2D Size=Geometry.GetLocalSize();
 	// Resolve the authored viewport in this paint's local coordinates. Cached child geometry
 	// can belong to the previous window/DPI transform and shifts both the map and click positions.
-	if (auto* Layout=Screen().BodySwitcher?Cast<UCanvasPanelSlot>(Screen().BodySwitcher->Slot):nullptr)
+	FBox2D Bounds;
+	if (Screen().ResolveCanvasArea(Screen().BodySwitcher,Geometry,Bounds))
 	{
-		const auto Anchors=Layout->GetAnchors(); const auto Offsets=Layout->GetOffsets();
-		const auto Alignment=Layout->GetAlignment();
-		const FVector2D Span=Size*(FVector2D(Anchors.Maximum)-FVector2D(Anchors.Minimum));
-		ViewSize=FVector2D(Anchors.IsStretchedHorizontal()?Span.X-Offsets.Left-Offsets.Right:Offsets.Right,
-			Anchors.IsStretchedVertical()?Span.Y-Offsets.Top-Offsets.Bottom:Offsets.Bottom);
+		ViewSize=Bounds.GetSize();
 		ViewSize=FVector2D(FMath::Max(1.f,ViewSize.X),FMath::Max(1.f,ViewSize.Y));
-		ViewOrigin=Size*FVector2D(Anchors.Minimum)+FVector2D(Offsets.Left,Offsets.Top)-ViewSize*FVector2D(Alignment);
+		ViewOrigin=Bounds.Min;
 	}
 	else { ViewOrigin=FVector2D::ZeroVector; ViewSize=Size; }
 }
@@ -103,6 +102,13 @@ void UPDMapViewport::SetMap(const UPDMapData* InMap)
 	ViewCenter = Map ? FVector2D(Map->ImageSize) * .5f : FVector2D::ZeroVector;
 	bDragging = false;
 	if (Screen().Text_NoMap) Screen().Text_NoMap->SetVisibility(Map?ESlateVisibility::Collapsed:ESlateVisibility::HitTestInvisible);
+	if (auto* Region=Cast<UCommonTextBlock>(Screen().GetWidgetFromName(TEXT("Text_RegionName"))))
+	{
+		FText Name=PDMapUI::Text(TEXT("Map.Region"));
+		if (Map) for (const auto& Definition : GetDefault<UPDGameFlowSettings>()->Regions)
+			if (!Definition.Level.IsNull() && Definition.Level.ToSoftObjectPath()==Map->Level.ToSoftObjectPath()) { Name=Definition.DisplayName; break; }
+		Region->SetText(Name);
+	}
 }
 
 float UPDMapViewport::GetScale() const
@@ -264,6 +270,12 @@ int32 UPDMapViewport::Paint(const FGeometry& AllottedGeometry, FSlateWindowEleme
 {
 	if (!Map) return BaseLayer;
 	UpdateMapGeometry(AllottedGeometry);
+	float PresentationScale=1.f;
+	if (const auto* Reference=Cast<USizeBox>(Screen().GetWidgetFromName(TEXT("Size_MapDesign"))))
+	{
+		const FVector2D Design(Reference->GetWidthOverride(),Reference->GetHeightOverride());
+		if (Design.X>0 && Design.Y>0) PresentationScale=FMath::Min(AllottedGeometry.GetLocalSize().X/Design.X,AllottedGeometry.GetLocalSize().Y/Design.Y);
+	}
 	const auto* Theme=UPDUITheme::Resolve(&Screen());
 	const auto* White=FCoreStyle::Get().GetBrush(TEXT("WhiteBrush"));
 	const FLinearColor Shadow=Screen().MarkerShadow;
@@ -275,14 +287,15 @@ int32 UPDMapViewport::Paint(const FGeometry& AllottedGeometry, FSlateWindowEleme
 	{
 		FSlateDrawElement::MakeLines(OutDrawElements,Layer,AllottedGeometry.ToPaintGeometry(),Points,ESlateDrawEffect::None,Color,true,Thickness);
 	};
-	const auto Font=Screen().PingFont.FontObject?Screen().PingFont:FCoreStyle::GetDefaultFontStyle("Regular",Screen().PingFont.Size);
+	auto Font=Screen().PingFont.FontObject?Screen().PingFont:FCoreStyle::GetDefaultFontStyle("Regular",Screen().PingFont.Size);
+	Font.Size*=PresentationScale;
 	const auto TextSize=[&](const FText& Text,int32)
 	{
 		return FSlateApplication::Get().GetRenderer()->GetFontMeasureService()->Measure(Text,Font);
 	};
 	const auto Label=[&](int32 Layer,const FVector2D& Position,const FText& Text,int32,const FLinearColor& Color)
 	{
-		FSlateDrawElement::MakeText(OutDrawElements,Layer,AllottedGeometry.ToPaintGeometry(FVector2D(1),FSlateLayoutTransform(Position+FVector2D(1))),Text,Font,ESlateDrawEffect::None,Shadow);
+		FSlateDrawElement::MakeText(OutDrawElements,Layer,AllottedGeometry.ToPaintGeometry(FVector2D(1),FSlateLayoutTransform(Position+FVector2D(PresentationScale))),Text,Font,ESlateDrawEffect::None,Shadow);
 		FSlateDrawElement::MakeText(OutDrawElements,Layer+1,AllottedGeometry.ToPaintGeometry(FVector2D(1),FSlateLayoutTransform(Position)),Text,Font,ESlateDrawEffect::None,Color);
 	};
 	const int32 MapLayer = BaseLayer + 1;
@@ -314,7 +327,7 @@ int32 UPDMapViewport::Paint(const FGeometry& AllottedGeometry, FSlateWindowEleme
 		const APDRaidGameState* Raid = World ? World->GetGameState<APDRaidGameState>() : nullptr;
 		if (Raid && Controller && Controller->PlayerState)
 		{
-			const FVector2D DotSize(Screen().PingSize * .55f);
+			const FVector2D DotSize(Screen().PingSize * .55f * PresentationScale);
 			for (const FPDRaidMapPosition& Position : Raid->GetRaidMapPositions())
 			{
 				FVector2D Center;
@@ -327,7 +340,7 @@ int32 UPDMapViewport::Paint(const FGeometry& AllottedGeometry, FSlateWindowEleme
 						AllottedGeometry.ToPaintGeometry(Size, FSlateLayoutTransform(Center - Size * .5f)), White,
 						ESlateDrawEffect::None, UE_PI * .25f, TOptional<FVector2f>(), FSlateDrawElement::RelativeToElement, Tint);
 				};
-				Diamond(DotSize + FVector2D(4.f), Shadow);
+				Diamond(DotSize + FVector2D(4.f * PresentationScale), Shadow);
 				Diamond(DotSize, Color);
 				const FText Initial = PDMapUI::Initial(Position.PlayerState);
 				const FVector2D Size = TextSize(Initial, Screen().PingFont.Size);
@@ -341,10 +354,10 @@ int32 UPDMapViewport::Paint(const FGeometry& AllottedGeometry, FSlateWindowEleme
 			const auto* Point = WeakPoint.Get();
 			FVector2D Center;
 			if (!Point || !WorldToLocal(FVector2D(Point->GetActorLocation()), Center)) continue;
-			const FVector2D MarkerSize(Screen().ExtractionMarkerBrush.ImageSize);
+			const FVector2D MarkerSize(FVector2D(Screen().ExtractionMarkerBrush.ImageSize)*PresentationScale);
 			if (Screen().ExtractionMarkerBrush.GetResourceObject())
 				Box(MarkerLayer, Center - MarkerSize * .5f, MarkerSize, Screen().ExtractionMarkerBrush.GetTint(InWidgetStyle), &Screen().ExtractionMarkerBrush);
-			Label(MarkerLayer + 2, Center + Screen().ExtractionLabelOffset, FText::FromName(Point->ExitId), Screen().PingFont.Size, Theme->Foreground);
+			Label(MarkerLayer + 2, Center + Screen().ExtractionLabelOffset*PresentationScale, FText::FromName(Point->ExitId), Screen().PingFont.Size, Theme->Foreground);
 		}
 
 		// 파티 핑: 찍은 사람 색·이니셜. 내 핑은 흰 테두리로 구분한다.
@@ -354,10 +367,11 @@ int32 UPDMapViewport::Paint(const FGeometry& AllottedGeometry, FSlateWindowEleme
 		{
 			FVector2D Center;
 			if (!WorldToLocal(FVector2D(Ping.Location), Center)) continue;
-			const float Half = Screen().PingSize * .5f;
+			const float PingSize=Screen().PingSize*PresentationScale;
+			const float Half = PingSize * .5f;
 			const bool bMine = Controller && Ping.Owner == Controller->PlayerState;
-			Box(MarkerLayer, Center - FVector2D(Half + 3.f), FVector2D(Screen().PingSize + 6.f), bMine ? FLinearColor::White : Shadow);
-			Box(MarkerLayer + 1, Center - FVector2D(Half), FVector2D(Screen().PingSize), PDMapUI::PingColor(World, Ping.Owner));
+			Box(MarkerLayer, Center - FVector2D(Half + 3.f*PresentationScale), FVector2D(PingSize + 6.f*PresentationScale), bMine ? FLinearColor::White : Shadow);
+			Box(MarkerLayer + 1, Center - FVector2D(Half), FVector2D(PingSize), PDMapUI::PingColor(World, Ping.Owner));
 			const FText Initial = PDMapUI::Initial(Ping.Owner);
 			Label(MarkerLayer + 2, Center - TextSize(Initial, 13) * .5f, Initial, 13, FLinearColor::White);
 		}
@@ -371,7 +385,7 @@ int32 UPDMapViewport::Paint(const FGeometry& AllottedGeometry, FSlateWindowEleme
 		if (Controller && WorldToLocal(FVector2D(ViewLocation), Center))
 		{
 			const FVector2D Forward = Map->WorldDirectionToImage(FVector2D(FMath::Cos(FMath::DegreesToRadians(ViewRotation.Yaw)), FMath::Sin(FMath::DegreesToRadians(ViewRotation.Yaw))));
-			const FVector2D MarkerSize(Screen().PlayerMarkerBrush.ImageSize);
+			const FVector2D MarkerSize(FVector2D(Screen().PlayerMarkerBrush.ImageSize)*PresentationScale);
 			if (Screen().PlayerMarkerBrush.GetResourceObject())
 				FSlateDrawElement::MakeRotatedBox(OutDrawElements, MarkerLayer + 4,
 					AllottedGeometry.ToPaintGeometry(MarkerSize, FSlateLayoutTransform(Center - MarkerSize * .5f)),
@@ -379,7 +393,7 @@ int32 UPDMapViewport::Paint(const FGeometry& AllottedGeometry, FSlateWindowEleme
 					TOptional<FVector2f>(), FSlateDrawElement::RelativeToElement, Screen().PlayerMarkerBrush.GetTint(InWidgetStyle));
 			if (Screen().PlayerCenterBrush.GetResourceObject())
 			{
-				const FVector2D DotSize(Screen().PlayerCenterBrush.ImageSize);
+				const FVector2D DotSize(FVector2D(Screen().PlayerCenterBrush.ImageSize)*PresentationScale);
 				Box(MarkerLayer + 5, Center - DotSize * .5f, DotSize,
 					PDMapUI::PingColor(World, Controller->PlayerState) * Screen().PlayerCenterBrush.GetTint(InWidgetStyle), &Screen().PlayerCenterBrush);
 			}

@@ -149,11 +149,13 @@ bool FPDDesignDViewsTest::RunTest(const FString& Case)
 	{
 		auto* Map=CreateWidget<UPDMapScreenWidget>(World); QuietBack(Map); const auto MapSlate=Map->TakeWidget();
 		auto* Layout=CastChecked<UCanvasPanelSlot>(Map->BodySwitcher->Slot);
+		Layout->SetAnchors(FAnchors(0,0,1,1));
 		Layout->SetOffsets(FMargin(70,150,110,130));
 		const FGeometry Geometry=FGeometry::MakeRoot(FVector2D(1600,900),FSlateLayoutTransform());
 		Map->Viewport->UpdateMapGeometry(Geometry);
-		TestTrue(TEXT("Map origin follows the WBP body slot"),Map->Viewport->ViewOrigin.Equals(FVector2D(70,150)));
-		TestTrue(TEXT("Map dimensions follow authored margins"),Map->Viewport->ViewSize.Equals(FVector2D(1420,620)));
+		const float DesignScale=1600.f/1920.f;
+		TestTrue(TEXT("Map origin follows the WBP design slot and its scale"),Map->Viewport->ViewOrigin.Equals(FVector2D(70,150)*DesignScale,.01));
+		TestTrue(TEXT("Map dimensions follow scaled authored margins"),Map->Viewport->ViewSize.Equals(FVector2D(1740,800)*DesignScale,.01));
 		const auto* Data=LoadObject<UPDMapData>(nullptr,TEXT("/Game/PADO/UI/Map/DA_Map_TestBlockOut.DA_Map_TestBlockOut"));
 		if (!TestNotNull(TEXT("Existing map data"),Data)) return false;
 		Map->Viewport->SetMap(Data);
@@ -165,10 +167,11 @@ bool FPDDesignDViewsTest::RunTest(const FString& Case)
 		Map->NativeOnMouseButtonDown(Geometry,FPointerEvent(0,FVector2D(10,40),FVector2D(10,40),{EKeys::LeftMouseButton},EKeys::LeftMouseButton,0,FModifierKeysState()));
 		TestFalse(TEXT("Clicking outside the authored area never drags the map"),Map->Viewport->bDragging);
 		Map->Button_QuestTab->OnClicked.Broadcast();
-		TestTrue(TEXT("Authored quest button selects the existing quest view"),Map->bQuestTab&&Map->BodySwitcher->GetActiveWidgetIndex()==1);
+		TestTrue(TEXT("Authored quest button retains the live map beside quests"),Map->bQuestTab&&Map->BodySwitcher->GetActiveWidgetIndex()==0);
+		Map->ZoomAt(Center,-1);
 		const float Zoom=Map->GetZoom();
 		Map->NativeOnMouseWheel(Geometry,FPointerEvent(0,Center,Center,{},EKeys::Invalid,2,FModifierKeysState()));
-		TestEqual(TEXT("Quest scrolling never zooms the map"),Map->GetZoom(),Zoom);
+		TestTrue(TEXT("The central map still zooms with quests focused"),Map->GetZoom()>Zoom);
 		Map->Button_MapTab->OnClicked.Broadcast();
 		TestFalse(TEXT("Authored map button restores the map"),Map->bQuestTab);
 		Capture(*Map,TEXT("MovedMapViewport.png"));

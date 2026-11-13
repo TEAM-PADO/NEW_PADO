@@ -18,7 +18,7 @@ class UButton;
 /**
  * 레이드 지도 화면입니다(UI 문서 §11·12). 내 위치·방향과 파티 핑(찍은 사람 색·이니셜)을 실제 좌표에 맞춰 그립니다.
  * 우클릭으로 내 핑을 찍고, 내 핑 자리를 다시 우클릭하면 취소합니다. 좌클릭 드래그로 옮기고 휠로 확대·축소합니다.
- * 상단 퀘스트 탭은 본인이 수락하고 아직 완료하지 않은 의뢰 이름과 목표를 보여 줍니다.
+ * 왼쪽 패널에서 본인이 수락한 의뢰를 펼쳐 보면서 가운데 지도를 계속 조작합니다.
  * M·Tab·Esc로 닫습니다. 열려 있는 동안 UI 전용 입력으로 캐릭터 이동·사격·조준·상호작용을 막습니다.
  */
 UCLASS()
@@ -94,9 +94,14 @@ private:
 	UPROPERTY(meta=(BindWidget)) TObjectPtr<UVerticalBox> QuestList;
 	UPROPERTY(meta=(BindWidget)) TObjectPtr<UBorder> QuestEntryTemplate;
 	UPROPERTY(meta=(BindWidget)) TObjectPtr<UCommonTextBlock> ObjectiveTemplate;
+	UPROPERTY(meta=(BindWidgetOptional)) TObjectPtr<UBorder> ObjectiveRowTemplate;
+	UPROPERTY(meta=(BindWidgetOptional)) TObjectPtr<UWidget> QuestPanel;
 	bool bControlsBound=false;
 	void SelectTab(bool bQuests);
+	/** Focus preference only; both panels remain visible. */
 	bool bQuestTab = false;
+	bool IsInsideQuestArea(const FGeometry& Geometry,const FVector2D& ScreenPosition) const;
+	bool ResolveCanvasArea(const UWidget* Widget,const FGeometry& Geometry,FBox2D& Bounds) const;
 	UPROPERTY(Transient) TObjectPtr<UPDMapViewport> Viewport;
 	UPROPERTY(Transient) TObjectPtr<UPDMapQuestPage> QuestPage;
 };

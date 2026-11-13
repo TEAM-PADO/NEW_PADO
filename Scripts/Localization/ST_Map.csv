@@ -3,10 +3,25 @@ Map.Title,지도
 Map.Hint,우클릭 핑 · 내 핑 다시 우클릭 취소 · 좌클릭 드래그 이동 · 휠 확대/축소 · M/Tab/Esc 닫기
 Map.NoMap,이 지역의 지도가 아직 없습니다
 Map.Distance,{0}m
-Quest.Tab,퀘스트
-Quest.Empty,진행 중인 퀘스트가 없습니다
-Quest.Unavailable,퀘스트 정보를 불러오는 중입니다
+Quest.Tab,진행 중 의뢰
+Quest.Empty,진행 중인 의뢰가 없습니다. 정거장에서 의뢰를 수락해 주세요.
+Quest.Unavailable,의뢰 정보를 확인할 수 없습니다.
 Quest.Hint,휠 목록 이동 · M/Tab/Esc 닫기
 Quest.GoalMaterial,목표: {0} {1}개 모아 제출
 Quest.GoalDescription,목표: {0}
 Quest.GoalUnavailable,목표 정보를 확인할 수 없습니다
+Map.CombinedHint,지도: 드래그 이동 · 휠 확대/축소 · 우클릭 핑 / 의뢰: 클릭 펼침 · 휠 목록 이동
+Map.Region,지역 지도
+Map.Legend,범례
+Map.Player,내 위치 · 방향
+Map.Teammate,파티원 · 식별 색상
+Map.Ping,파티 핑 · 색상과 이니셜
+Map.Extraction,탈출 지점
+Map.Focus,지도
+Map.Close,M / TAB / ESC  닫기
+Map.Eyebrow,RAID MAP
+Quest.Eyebrow,ACCEPTED CONTRACTS
+Quest.BagCount,가방 {0} / {1}
+Quest.RequiredCount,필요 {0}개
+Quest.BagHint,가방 보유량 기준입니다. 정거장에서 제출해야 의뢰가 완료됩니다.
+Quest.ToggleHint,의뢰 제목을 눌러 목표 펼치기 / 접기
