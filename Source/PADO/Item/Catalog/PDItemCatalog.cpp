@@ -176,3 +176,17 @@ TArray<const UPDItemDefinition*> UPDItemCatalog::FindAmmoFor(const UPDItemMagazi
 	});
 	return Result;
 }
+
+int32 UPDItemCatalog::FindLootBundleSize(FGameplayTag ItemId) const
+{
+	const UPDItemDefinition* Definition = FindDefinition(ItemId);
+	if (!Definition) return 0;
+	if (!Definition->FindTrait<UPDItemAmmoTrait>()) return 1;
+	int32 Capacity = MAX_int32;
+	for (const auto& Pair : Definitions)
+	{
+		const auto* Magazine = Pair.Value->FindTrait<UPDItemMagazineTrait>();
+		if (Magazine && IsAmmoFor(ItemId, *Magazine)) Capacity = FMath::Min(Capacity, Magazine->Capacity);
+	}
+	return Capacity == MAX_int32 ? 0 : Capacity;
+}
