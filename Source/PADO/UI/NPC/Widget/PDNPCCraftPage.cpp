@@ -14,6 +14,8 @@
 #include "Components/Image.h"
 #include "Components/EditableTextBox.h"
 #include "Components/ScrollBox.h"
+#include "Components/SizeBox.h"
+#include "Components/WrapBox.h"
 #include "UI/Common/PDButtonBase.h"
 #include "UI/NPC/Service/PDServiceTradeBinding.h"
 #include "UI/NPC/Service/PDServiceViewModel.h"
@@ -215,6 +217,36 @@ void UPDNPCCraftPage::Refresh()
 		if (UWidget* Band = Find(TEXT("CraftActionReasonBand")))
 			Band->SetVisibility(ReasonKey ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	}
+}
+
+void UPDNPCCraftPage::UpdateRecipeGridSize()
+{
+	if (!PageView || Screen().IsDialogShown()
+		|| (Screen().GetActiveTab() != EPDServiceTab::Craft && Screen().GetActiveTab() != EPDServiceTab::CoreCraft)) return;
+	auto* Grid = Cast<UWrapBox>(PageView->GetWidgetFromName(TEXT("CraftItemSlots")));
+	const auto* Prototype = Cast<UUserWidget>(PageView->GetWidgetFromName(TEXT("CraftRecipePrototype")));
+	const auto* Reference = Prototype ? Cast<USizeBox>(Prototype->GetWidgetFromName(TEXT("SizeBox_0"))) : nullptr;
+	if (!Grid || !Reference || Grid->GetChildrenCount() == 0) return;
+	const float Available = Grid->GetCachedGeometry().GetLocalSize().X;
+	const float AuthoredWidth = Reference->GetWidthOverride();
+	const float Gap = Grid->GetInnerSlotPadding().X;
+	if (!FMath::IsFinite(Available) || Available <= 1.f || AuthoredWidth <= 1.f) return;
+	const int32 Columns = FMath::Clamp(FMath::FloorToInt((Available + Gap) / (AuthoredWidth + Gap)), 2, 3);
+	const float Width = FMath::Max(1.f, FMath::Min(AuthoredWidth, (Available - Gap * (Columns - 1)) / Columns));
+	const float WrapWidth = Columns * Width + Gap * (Columns - 1);
+	if (!Grid->UseExplicitWrapSize() || !FMath::IsNearlyEqual(Grid->GetWrapSize(), WrapWidth, .1f))
+	{
+		Grid->SetWrapSize(WrapWidth);
+		Grid->SetExplicitWrapSize(true);
+	}
+	for (UWidget* Child : Grid->GetAllChildren())
+		if (const auto* Card = Cast<UUserWidget>(Child))
+			if (auto* Size = Cast<USizeBox>(Card->GetWidgetFromName(TEXT("SizeBox_0")));
+				Size && !FMath::IsNearlyEqual(Size->GetWidthOverride(), Width, .1f))
+			{
+				Size->SetMinDesiredWidth(Width);
+				Size->SetWidthOverride(Width);
+			}
 }
 
 void UPDNPCCraftPage::ResetSelection()

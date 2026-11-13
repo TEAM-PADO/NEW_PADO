@@ -60,7 +60,7 @@ void UPDNPCResearchPage::Refresh()
 	};
 	auto* Tracks = Cast<UHorizontalBox>(Find(TEXT("ResearchTracks")));
 	const bool bRadial = Find(TEXT("ResearchOrbitCanvas")) != nullptr;
-	auto* StagePicker = Cast<UHorizontalBox>(Find(TEXT("ResearchStagePicker")));
+	auto* StagePicker = Cast<UPanelWidget>(Find(TEXT("ResearchStagePicker")));
 	auto* Purchase = Cast<UPDButtonBase>(Find(TEXT("ResearchPurchase")));
 	auto* Cancel = Cast<UPDButtonBase>(Find(TEXT("ResearchCancel")));
 	if ((!Tracks && !bRadial) || (bRadial && !StagePicker) || !Purchase || !Cancel || !Screen().ResearchTrackClass || !Screen().ResearchStageRowClass) return;

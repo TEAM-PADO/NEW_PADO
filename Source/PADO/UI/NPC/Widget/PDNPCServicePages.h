@@ -98,6 +98,7 @@ class UPDNPCCraftPage : public UPDNPCServicePage
 public:
 	void ResetSelection();
 	void Refresh();
+	void UpdateRecipeGridSize();
 	void CaptureMenuBookmark(FPDNPCMenuBookmark& Bookmark) const;
 	void RestoreMenuBookmark(const FPDNPCMenuBookmark& Bookmark);
 

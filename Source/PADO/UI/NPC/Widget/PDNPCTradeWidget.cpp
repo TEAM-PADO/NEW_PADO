@@ -281,6 +281,7 @@ void UPDNPCTradeWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTim
 	}
 	TradePage->UpdateSaleGridSize();
 	TradePage->UpdateOfferGridSize();
+	CraftPage->UpdateRecipeGridSize();
 }
 
 bool UPDNPCTradeWidget::ReturnSaleToInventory(const FName StackId)
@@ -599,9 +600,11 @@ void UPDNPCTradeWidget::BuildPendingPage()
 
 void UPDNPCTradeWidget::UpdateArtisanLayout()
 {
-	// The authored shell owns both compositions. Research gives its eight selectors
-	// more room; returning to another service restores that service's composition.
+	// The authored guides share the station's NPC and detail proportions while
+	// keeping each service's inner composition editable in its WBP.
 	const bool bResearchComposition = !bDialogShown && ActiveTab == EPDServiceTab::Upgrade;
+	const bool bTradeComposition = !bDialogShown && ActiveTab == EPDServiceTab::Trade
+		&& PDNPCDesigner::FindWidget(this, TEXT("TradeGuide_ScreenSize"));
 	const bool bCraftComposition = !bDialogShown && (ActiveTab == EPDServiceTab::Craft || ActiveTab == EPDServiceTab::CoreCraft)
 		&& PDNPCDesigner::FindWidget(this, TEXT("CraftGuide_ScreenSize"));
 	if (UWidget* CraftBackdrop = PDNPCDesigner::FindWidget(this, TEXT("CraftBackdropLayer")))
@@ -611,10 +614,12 @@ void UPDNPCTradeWidget::UpdateArtisanLayout()
 			if (UWidget* Backdrop = PDNPCDesigner::FindWidget(this, Name))
 				Backdrop->SetVisibility(bCraftComposition ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 	}
-	for (const TCHAR* Name : {TEXT("ScreenSize"), TEXT("StationRightBackdrop"), TEXT("NavigationRow"), TEXT("Header")})
+	const TCHAR* GuidePrefix = bCraftComposition ? TEXT("CraftGuide_") : bResearchComposition ? TEXT("ResearchGuide_")
+		: bTradeComposition ? TEXT("TradeGuide_") : TEXT("DefaultGuide_");
+	for (const TCHAR* Name : {TEXT("ScreenSize"), TEXT("StationRightBackdrop"), TEXT("StationScreenEdge"), TEXT("NavigationRow"), TEXT("Header")})
 	{
 		UWidget* Target = PDNPCDesigner::FindWidget(this, Name);
-		UWidget* Guide = PDNPCDesigner::FindWidget(this, *(FString(bCraftComposition ? TEXT("CraftGuide_") : bResearchComposition ? TEXT("ResearchGuide_") : TEXT("DefaultGuide_")) + Name));
+		UWidget* Guide = PDNPCDesigner::FindWidget(this, *(FString(GuidePrefix) + Name));
 		auto* TargetSlot = Target ? Cast<UCanvasPanelSlot>(Target->Slot) : nullptr;
 		const auto* GuideSlot = Guide ? Cast<UCanvasPanelSlot>(Guide->Slot) : nullptr;
 		if (TargetSlot && GuideSlot) TargetSlot->SetLayout(GuideSlot->GetLayout());
