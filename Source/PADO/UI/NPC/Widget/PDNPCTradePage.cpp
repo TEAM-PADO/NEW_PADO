@@ -629,6 +629,8 @@ void UPDNPCTradePage::Refresh()
 				: Item && !Item->bAffordable && !bSell ? UPDServiceViewModel::Text(TEXT("Reject.NotEnoughMoney")) : FText::GetEmpty();
 			Reason->SetText(Message);
 			Reason->SetVisibility(Message.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+			if (UWidget* Band = PDNPCDesigner::FindWidget(&Screen(), TEXT("TradeActionReasonBand")))
+				Band->SetVisibility(Message.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 		}
 	}
 	if (UWidget* DescriptionHost = PDNPCDesigner::FindWidget(&Screen(), TEXT("ItemDescriptionHost")))

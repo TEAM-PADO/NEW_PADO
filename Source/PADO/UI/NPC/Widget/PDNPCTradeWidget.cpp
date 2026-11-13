@@ -1,4 +1,5 @@
 #include "UI/NPC/Widget/PDNPCTradeWidget.h"
+#include "UI/NPC/Widget/PDNPCShortcutButton.h"
 #include "UI/NPC/Widget/PDNPCTradePage.h"
 #include "UI/NPC/Widget/PDNPCServicePages.h"
 #include "UI/NPC/Widget/PDNPCServiceItemWidget.h"
@@ -642,7 +643,11 @@ void UPDNPCTradeWidget::BindNPCService(const APDServiceNPC& NPC)
 		{TEXT("StationResearchShortcut"), TEXT("NPC_CoreSpecialist")}};
 	for (const auto& Shortcut : Shortcuts)
 		if (auto* Button = Cast<UPDButtonBase>(PDNPCDesigner::FindWidget(this, Shortcut.Key)))
-			Button->SetIsSelected(NPC.GetDataHandle().RowName == Shortcut.Value, false);
+		{
+			const bool bCurrentNPC = NPC.GetDataHandle().RowName == Shortcut.Value;
+			if (auto* Portrait = Cast<UPDNPCShortcutButton>(Button)) Portrait->SetNPCSelected(bCurrentNPC);
+			else Button->SetIsSelected(bCurrentNPC, false);
+		}
 	TradePage->ResetPreview();
 	bArtisanLayout = NPC.GetServiceRole() == EPDServiceNPCRole::Blacksmith;
 	CraftPage->ResetSelection();

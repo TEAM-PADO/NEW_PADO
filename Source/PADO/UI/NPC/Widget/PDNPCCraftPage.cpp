@@ -91,6 +91,7 @@ void UPDNPCCraftPage::Refresh()
 		Quantity->OnTextCommitted.AddDynamic(this, &ThisClass::HandleCraftQuantityCommitted);
 	}
 	if (Reason) { Reason->SetText(FText::GetEmpty()); Reason->SetVisibility(ESlateVisibility::Collapsed); }
+	if (UWidget* Band = Find(TEXT("CraftActionReasonBand"))) Band->SetVisibility(ESlateVisibility::Collapsed);
 	TArray<const FPDServiceItemData*> Recipes;
 	for (FName Id : Items->GetRowNames())
 	{
@@ -211,6 +212,8 @@ void UPDNPCCraftPage::Refresh()
 		const TCHAR* ReasonKey = Screen().IsBusy() ? TEXT("Status.Pending") : Screen().IsServiceLocked() ? TEXT("Reject.ReadyLocked") : !bUnlocked ? TEXT("Reject.Locked") : CraftMaximum < CraftQuantity ? TEXT("Reject.NotEnoughItems") : nullptr;
 		Reason->SetText(ReasonKey ? UPDServiceViewModel::Text(ReasonKey) : FText::GetEmpty());
 		Reason->SetVisibility(ReasonKey ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+		if (UWidget* Band = Find(TEXT("CraftActionReasonBand")))
+			Band->SetVisibility(ReasonKey ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	}
 }
 
