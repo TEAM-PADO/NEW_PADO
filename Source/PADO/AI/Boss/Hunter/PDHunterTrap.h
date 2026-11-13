@@ -156,4 +156,9 @@ private:
 	/** 비행 제한·활성화 대기·속박 시간 중 현재 상태의 하나만 쓴다. */
 	FTimerHandle StateTimer;
 	FDelegateHandle DamagedHandle;
+#if WITH_DEV_AUTOMATION_TESTS
+	// 시험은 덫 효과 없이 붙잡은 플레이어만 바꿔 덫 반응 순서·해제를 확인한다.
+	friend class FPDHunterTargetPriorityTest;
+	friend class FPDHunterTrapShotTest;
+#endif
 };
