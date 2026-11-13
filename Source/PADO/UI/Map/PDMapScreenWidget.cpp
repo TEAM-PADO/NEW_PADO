@@ -3,7 +3,6 @@
 
 #include "CommonTextBlock.h"
 #include "Components/Border.h"
-#include "Components/Button.h"
 #include "Components/ScrollBox.h"
 #include "Components/VerticalBox.h"
 #include "Components/WidgetSwitcher.h"
@@ -36,10 +35,6 @@ TSharedRef<SWidget> UPDMapScreenWidget::RebuildWidget()
 	PD_MAP_BIND(Text_NoMap,UCommonTextBlock);
 	PD_MAP_BIND(Text_QuestEmpty,UCommonTextBlock);
 	PD_MAP_BIND(Text_Hint,UCommonTextBlock);
-	PD_MAP_BIND(Button_MapTab,UButton);
-	PD_MAP_BIND(Button_QuestTab,UButton);
-	PD_MAP_BIND(Selected_MapTab,UWidget);
-	PD_MAP_BIND(Selected_QuestTab,UWidget);
 	PD_MAP_BIND(QuestScrollBox,UScrollBox);
 	PD_MAP_BIND(QuestList,UVerticalBox);
 	PD_MAP_BIND(QuestEntryTemplate,UBorder);
@@ -47,12 +42,6 @@ TSharedRef<SWidget> UPDMapScreenWidget::RebuildWidget()
 	PD_MAP_BIND(ObjectiveRowTemplate,UBorder);
 	PD_MAP_BIND(QuestPanel,UWidget);
 #undef PD_MAP_BIND
-	if (!bControlsBound && Button_MapTab && Button_QuestTab)
-	{
-		Button_MapTab->OnClicked.AddUniqueDynamic(this,&ThisClass::HandleMapTabClicked);
-		Button_QuestTab->OnClicked.AddUniqueDynamic(this,&ThisClass::HandleQuestTabClicked);
-		bControlsBound=true;
-	}
 	return Super::RebuildWidget();
 }
 
@@ -64,21 +53,9 @@ void UPDMapScreenWidget::NativeConstruct()
 	SetVisibility(ESlateVisibility::Visible);
 	Viewport->Initialize();
 	QuestPage->Open();
-	SelectTab(false);
-}
-
-void UPDMapScreenWidget::SelectTab(const bool bQuests)
-{
-	bQuestTab = bQuests;
-	Viewport->CancelDrag();
 	if (BodySwitcher) BodySwitcher->SetActiveWidgetIndex(0);
-	if (Text_Hint) Text_Hint->SetText(PDMapUI::Text(TEXT("Map.CombinedHint")));
-	if (Selected_MapTab) Selected_MapTab->SetVisibility(bQuests?ESlateVisibility::Collapsed:ESlateVisibility::HitTestInvisible);
-	if (Selected_QuestTab) Selected_QuestTab->SetVisibility(bQuests?ESlateVisibility::HitTestInvisible:ESlateVisibility::Collapsed);
+	if (Text_Hint) Text_Hint->SetText(PDMapUI::Text(TEXT("Map.Hint")));
 }
-
-void UPDMapScreenWidget::HandleMapTabClicked() { SelectTab(false); }
-void UPDMapScreenWidget::HandleQuestTabClicked() { SelectTab(true); }
 
 void UPDMapScreenWidget::NativeOnActivated()
 {

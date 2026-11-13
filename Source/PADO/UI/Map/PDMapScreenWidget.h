@@ -13,7 +13,6 @@ class UScrollBox;
 class UVerticalBox;
 class UBorder;
 class UCommonTextBlock;
-class UButton;
 
 /**
  * 레이드 지도 화면입니다(UI 문서 §11·12). 내 위치·방향과 파티 핑(찍은 사람 색·이니셜)을 실제 좌표에 맞춰 그립니다.
@@ -84,22 +83,12 @@ private:
 	UPROPERTY(meta=(BindWidget)) TObjectPtr<UCommonTextBlock> Text_NoMap;
 	UPROPERTY(meta=(BindWidget)) TObjectPtr<UCommonTextBlock> Text_QuestEmpty;
 	UPROPERTY(meta=(BindWidget)) TObjectPtr<UCommonTextBlock> Text_Hint;
-	UPROPERTY(meta=(BindWidget)) TObjectPtr<UButton> Button_MapTab;
-	UPROPERTY(meta=(BindWidget)) TObjectPtr<UButton> Button_QuestTab;
-	UPROPERTY(meta=(BindWidget)) TObjectPtr<UWidget> Selected_MapTab;
-	UPROPERTY(meta=(BindWidget)) TObjectPtr<UWidget> Selected_QuestTab;
-	UFUNCTION() void HandleMapTabClicked();
-	UFUNCTION() void HandleQuestTabClicked();
 	UPROPERTY(meta=(BindWidget)) TObjectPtr<UScrollBox> QuestScrollBox;
 	UPROPERTY(meta=(BindWidget)) TObjectPtr<UVerticalBox> QuestList;
 	UPROPERTY(meta=(BindWidget)) TObjectPtr<UBorder> QuestEntryTemplate;
 	UPROPERTY(meta=(BindWidget)) TObjectPtr<UCommonTextBlock> ObjectiveTemplate;
 	UPROPERTY(meta=(BindWidgetOptional)) TObjectPtr<UBorder> ObjectiveRowTemplate;
 	UPROPERTY(meta=(BindWidgetOptional)) TObjectPtr<UWidget> QuestPanel;
-	bool bControlsBound=false;
-	void SelectTab(bool bQuests);
-	/** Focus preference only; both panels remain visible. */
-	bool bQuestTab = false;
 	bool IsInsideQuestArea(const FGeometry& Geometry,const FVector2D& ScreenPosition) const;
 	bool ResolveCanvasArea(const UWidget* Widget,const FGeometry& Geometry,FBox2D& Bounds) const;
 	UPROPERTY(Transient) TObjectPtr<UPDMapViewport> Viewport;

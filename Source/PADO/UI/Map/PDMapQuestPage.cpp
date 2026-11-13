@@ -169,8 +169,8 @@ void UPDMapQuestPage::RefreshQuestView()
 			if (auto* Label=Cast<UCommonTextBlock>(PDUIAuthored::FindDescendant(*Goal,TEXT("ObjectiveText")))) Label->SetText(Detail.Description);
 			if (auto* Count=Cast<UCommonTextBlock>(PDUIAuthored::FindDescendant(*Goal,TEXT("ObjectiveCount"))))
 			{
-				Count->SetText(Detail.bHasBagCount ? FText::Format(PDMapUI::Text(TEXT("Quest.BagCount")),Detail.BagCount,Detail.Required) :
-					Detail.Required>0 ? FText::Format(PDMapUI::Text(TEXT("Quest.RequiredCount")),Detail.Required) : FText::GetEmpty());
+				Count->SetText(Detail.bHasBagCount ? FText::Format(PDMapUI::Text(TEXT("Quest.Count")),Detail.BagCount,Detail.Required) :
+					Detail.Required>0 ? FText::Format(PDMapUI::Text(TEXT("Quest.UnknownCount")),Detail.Required) : FText::GetEmpty());
 				Count->SetVisibility(Detail.Required>0 ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 			}
 			if (auto* Progress=Cast<UProgressBar>(PDUIAuthored::FindDescendant(*Goal,TEXT("ObjectiveProgress"))))

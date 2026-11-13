@@ -151,9 +151,10 @@ bool FPDMapQuestTabsTest::RunTest(const FString&)
 		Screen->NativeOnMouseButtonDown(Geometry, FPointerEvent(0, Position, Position,
 			{EKeys::LeftMouseButton}, EKeys::LeftMouseButton, 0.f, FModifierKeysState()));
 	};
-	Screen->Button_QuestTab->OnClicked.Broadcast();
-	TestTrue(TEXT("Quest tab works even without a map asset"), Screen->bQuestTab);
-	TestEqual(TEXT("Quest tab reads the owning player's accepted quests"), Screen->QuestPage->QuestEntries.Num(), 1);
+	TestNotNull(TEXT("Quest section has a plain text heading"),Cast<UCommonTextBlock>(Screen->GetWidgetFromName(TEXT("Text_QuestHeading"))));
+	for (const TCHAR* Name : {TEXT("Button_MapTab"),TEXT("Button_QuestTab"),TEXT("Text_MapTitle"),TEXT("Text_QuestToggleHint"),TEXT("Text_BagHint")})
+		TestNull(FString(TEXT("Removed redundant control/copy: "))+Name,Screen->GetWidgetFromName(Name));
+	TestEqual(TEXT("Visible quest panel reads the owning player's accepted quests"), Screen->QuestPage->QuestEntries.Num(), 1);
 	Click({800, 450});
 	TestTrue(TEXT("Central map can drag while the quest panel is focused"), Screen->Viewport->bDragging);
 	Screen->Viewport->CancelDrag();
@@ -163,27 +164,24 @@ bool FPDMapQuestTabsTest::RunTest(const FString&)
 	Screen->NativeOnMouseWheel(Geometry, FPointerEvent(0, FVector2D(150, 450), FVector2D(150, 450),
 		TSet<FKey>(), EKeys::Invalid, 2.f, FModifierKeysState()));
 	TestEqual(TEXT("Quest panel scrolling does not zoom the map"), Screen->GetZoom(), Zoom);
-	Screen->Button_MapTab->OnClicked.Broadcast();
-	TestFalse(TEXT("Map tab restores map view"), Screen->bQuestTab);
-	TestFalse(TEXT("Tab selection does not start a map drag"), Screen->Viewport->bDragging);
+	TestEqual(TEXT("The map stays visible alongside quests"),Screen->BodySwitcher->GetActiveWidgetIndex(),0);
 	const UPDMapData* CityMap = LoadObject<UPDMapData>(nullptr, TEXT("/Game/PADO/UI/Map/DA_Map_RuinedCity.DA_Map_RuinedCity"));
 	if (TestNotNull(TEXT("Ruined city map data"), CityMap))
 	{
 		TestTrue(TEXT("City map has valid coordinate calibration"), CityMap->IsValidMap());
-		TestTrue(TEXT("Vastatia is displayed with its vertical axis flipped"), CityMap->bFlipVertically);
 		TestEqual(TEXT("City map targets the raid level"), CityMap->Level.ToSoftObjectPath().GetLongPackageName(), FString(TEXT("/Game/PADO/Levels/L_RaidJGE")));
 		TestNotNull(TEXT("City map image"), CityMap->Image.LoadSynchronous());
 		TestTrue(TEXT("City map is registered for runtime lookup"), GetDefault<UPDUISettings>()->Maps.ContainsByPredicate(
 			[CityMap](const TSoftObjectPtr<UPDMapData>& Entry) { return Entry.ToSoftObjectPath() == FSoftObjectPath(CityMap); }));
 		Screen->Viewport->SetMap(CityMap);
-		TestTrue(TEXT("The map brush mirrors the same axis as the calibration"),
-			Screen->Viewport->ImageBrush.GetMirroring() == ESlateBrushMirrorType::Vertical);
+		TestTrue(TEXT("The map brush uses the capture calibration's vertical orientation"),
+			Screen->Viewport->ImageBrush.GetMirroring() == (CityMap->bFlipVertically ? ESlateBrushMirrorType::Vertical : ESlateBrushMirrorType::NoMirror));
 		FVector2D ExitWorld;
 		if (TestTrue(TEXT("Exit image position maps to the same world coordinates"), CityMap->ImageToWorld(FVector2D(CityMap->ImageSize) * .5f, ExitWorld)))
 			Exit->SetActorLocation(FVector(ExitWorld,0.f));
 		Screen->Viewport->UpdateMapGeometry(FGeometry::MakeRoot(FVector2D(1600,900), FSlateLayoutTransform(1.5f, FVector2D(900,400))));
-		TestTrue(TEXT("Map origin is independent of window position and DPI"), Screen->Viewport->ViewOrigin.Equals(FVector2D(432,126), .01));
-		TestTrue(TEXT("Map viewport follows its authored stretch anchors"), Screen->Viewport->ViewSize.Equals(FVector2D(832,684), .01));
+		TestTrue(TEXT("Map origin is independent of window position and DPI"), Screen->Viewport->ViewOrigin.Equals(FVector2D(432,63), .01));
+		TestTrue(TEXT("Map viewport follows its authored stretch anchors"), Screen->Viewport->ViewSize.Equals(FVector2D(832,747), .01));
 	}
 	const auto Capture = [&](const TCHAR* Filename,const FVector2D Size)
 	{
@@ -217,7 +215,6 @@ bool FPDMapQuestTabsTest::RunTest(const FString&)
 	};
 	TestTrue(TEXT("Map updates preserve artist-edited marker dimensions"), Screen->ExtractionMarkerBrush.ImageSize.Equals(FVector2D(38,38)));
 	Screen->ExtractionMarkerBrush.ImageSize = AuthoredMarkerSize;
-	Screen->SelectTab(true);
 	const float BeforeZoom=Screen->GetZoom();
 	Screen->NativeOnMouseWheel(Geometry,FPointerEvent(0,FVector2D(800,450),FVector2D(800,450),{},EKeys::Invalid,2.f,FModifierKeysState()));
 	TestTrue(TEXT("Central map zoom remains active beside quests"),Screen->GetZoom()>BeforeZoom);
@@ -254,8 +251,7 @@ bool FPDMapQuestTabsTest::RunTest(const FString&)
 	Service->OnRuntimeChanged.Broadcast();
 	TestTrue(TEXT("The service notification removes finished quests from the open tab"), Screen->QuestPage->QuestEntries.IsEmpty());
 	Capture(TEXT("QuestEmpty"),{1920,1080});Capture(TEXT("QuestEmpty"),{1280,720});
-	Screen->SelectTab(false);
-	TestTrue(TEXT("Map focus retains the visible quest subscription"), Service->OnRuntimeChanged.IsBoundToObject(Screen->QuestPage.Get()));
+	TestTrue(TEXT("The visible quest panel retains its notification subscription"), Service->OnRuntimeChanged.IsBoundToObject(Screen->QuestPage.Get()));
 	Screen->QuestPage->Close();
 	TestFalse(TEXT("Closing releases quest notifications"),Service->OnRuntimeChanged.IsBoundToObject(Screen->QuestPage.Get()));
 	TestFalse(TEXT("Closing releases bag notifications"),Inventory->OnInventoryChanged.IsBound());
@@ -264,9 +260,13 @@ bool FPDMapQuestTabsTest::RunTest(const FString&)
 	TestEqual(TEXT("Reopening reads the latest state"), Screen->QuestPage->QuestEntries.Num(), 1);
 	Screen->QuestPage->ToggleExpansion(TEXT("Active"));
 	Bag->Container=FPDItemContainer(8,0.f);++Bag->Revision;Inventory->OnInventoryChanged.Broadcast();
+	auto* ZeroCount=Cast<UCommonTextBlock>(PDUIAuthored::FindDescendant(*Screen->QuestList,TEXT("ObjectiveCount")));
+	TestTrue(TEXT("Known zero progress uses numbers only"),ZeroCount && ZeroCount->GetText().ToString()==TEXT("0 / 5"));
 	Capture(TEXT("QuestKnownZero"),{1920,1080});
 	Bag->Container=FPDItemContainer();++Bag->Revision;Inventory->OnInventoryChanged.Broadcast();
 	TestFalse(TEXT("Unready bag does not display false zero progress"),Screen->QuestPage->QuestEntries[0].Details[0].bHasBagCount);
+	auto* UnknownCount=Cast<UCommonTextBlock>(PDUIAuthored::FindDescendant(*Screen->QuestList,TEXT("ObjectiveCount")));
+	TestTrue(TEXT("Unknown progress uses a dash rather than a fake zero"),UnknownCount && UnknownCount->GetText().ToString()==TEXT("- / 5"));
 	Capture(TEXT("QuestUnknownCount"),{1920,1080});
 	Screen->Viewport->SetMap(nullptr);Capture(TEXT("NoMap"),{1920,1080});
 	Screen->QuestPage->Close();

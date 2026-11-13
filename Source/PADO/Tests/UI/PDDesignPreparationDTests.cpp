@@ -92,7 +92,8 @@ bool FPDDesignDViewsTest::RunTest(const FString& Case)
 		TestTrue(TEXT("Native save status binds existing authored panel/label"),Save->Panel&&Save->Label);
 		TestEqual(TEXT("Save status remains display-only"),Save->GetVisibility(),ESlateVisibility::HitTestInvisible);
 		auto* Map=CreateWidget<UPDMapScreenWidget>(World); QuietBack(Map); const auto MapSlate=Map->TakeWidget();
-		TestTrue(TEXT("Native map binds WBP tabs and viewport"),Map->BodySwitcher&&Map->Button_MapTab&&Map->Button_QuestTab&&Map->MapViewport);
+		TestTrue(TEXT("Native map binds simultaneous viewport and quest panel"),Map->BodySwitcher&&Map->QuestPanel&&Map->MapViewport);
+		TestNotNull(TEXT("Quest heading is plain text"),Cast<UCommonTextBlock>(Map->GetWidgetFromName(TEXT("Text_QuestHeading"))));
 		Capture(*HUD,TEXT("StationHUD.png")); Capture(*Loading,TEXT("Loading.png")); Capture(*Raid,TEXT("RaidLoading.png"));
 	}
 	else if (Case==TEXT("SharedPreparation"))
@@ -166,14 +167,11 @@ bool FPDDesignDViewsTest::RunTest(const FString& Case)
 		TestTrue(TEXT("Zoom anchors the same map point inside a moved viewport"),Map->LocalToImage(Point).Equals(Anchor,.01));
 		Map->NativeOnMouseButtonDown(Geometry,FPointerEvent(0,FVector2D(10,40),FVector2D(10,40),{EKeys::LeftMouseButton},EKeys::LeftMouseButton,0,FModifierKeysState()));
 		TestFalse(TEXT("Clicking outside the authored area never drags the map"),Map->Viewport->bDragging);
-		Map->Button_QuestTab->OnClicked.Broadcast();
-		TestTrue(TEXT("Authored quest button retains the live map beside quests"),Map->bQuestTab&&Map->BodySwitcher->GetActiveWidgetIndex()==0);
+		TestEqual(TEXT("Map remains the visible central page beside quests"),Map->BodySwitcher->GetActiveWidgetIndex(),0);
 		Map->ZoomAt(Center,-1);
 		const float Zoom=Map->GetZoom();
 		Map->NativeOnMouseWheel(Geometry,FPointerEvent(0,Center,Center,{},EKeys::Invalid,2,FModifierKeysState()));
 		TestTrue(TEXT("The central map still zooms with quests focused"),Map->GetZoom()>Zoom);
-		Map->Button_MapTab->OnClicked.Broadcast();
-		TestFalse(TEXT("Authored map button restores the map"),Map->bQuestTab);
 		Capture(*Map,TEXT("MovedMapViewport.png"));
 	}
 	else if (Case==TEXT("MemberPrototype"))
