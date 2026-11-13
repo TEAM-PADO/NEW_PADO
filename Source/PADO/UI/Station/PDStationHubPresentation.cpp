@@ -15,6 +15,10 @@
 #include "GameFramework/Pawn.h"
 #include "InputCoreTypes.h"
 #include "Inventory/PDInventoryCommandComponent.h"
+#include "Inventory/PDInventoryComponent.h"
+#include "GameFramework/PlayerState.h"
+#include "UI/NPC/PDServiceNPCUIUtils.h"
+#include "UI/NPC/Enum/PDQuestMarker.h"
 #include "NPC/PDServiceNPC.h"
 #include "NPC/Service/PDServiceComponent.h"
 #include "NPC/Service/Struct/PDServiceQuestData.h"
@@ -220,6 +224,8 @@ void UPDStationHUDWidget::EstablishMenuCamera()
 void UPDStationHUDWidget::RefreshMenuHub()
 {
 	if (!MenuCamera.IsValid() || !ViewModel) return;
+	BindQuestInventory();
+	RefreshQuestNotifications();
 	if (auto* Credits = PDUIAuthored::Find<UCommonTextBlock>(*this, TEXT("HubCreditsText")))
 		Credits->SetText(MenuServices.IsValid()
 			? FText::AsNumber(MenuServices->GetRuntimeState().Money) : FText::FromString(TEXT("—")));
@@ -288,6 +294,45 @@ void UPDStationHUDWidget::NativeOnActivated()
 {
 	Super::NativeOnActivated();
 	if (MenuCamera.IsValid()) SetVisibility(ESlateVisibility::Visible);
+	RefreshMenuHub();
+}
+
+bool UPDStationHUDWidget::BindQuestInventory()
+{
+	auto* Controller = GetOwningPlayer();
+	auto* Inventory = Controller && Controller->PlayerState ? Controller->PlayerState->FindComponentByClass<UPDInventoryComponent>() : nullptr;
+	if (Inventory == QuestInventory.Get()) return false;
+	if (auto* Previous = QuestInventory.Get()) Previous->OnInventoryChanged.RemoveDynamic(this, &ThisClass::HandleQuestInventoryChanged);
+	QuestInventory = Inventory;
+	if (Inventory) Inventory->OnInventoryChanged.AddUniqueDynamic(this, &ThisClass::HandleQuestInventoryChanged);
+	return Inventory != nullptr;
+}
+
+void UPDStationHUDWidget::HandleQuestInventoryChanged()
+{
+	RefreshQuestNotifications();
+}
+
+void UPDStationHUDWidget::RefreshQuestNotifications()
+{
+	const auto* Service = MenuServices.Get();
+	EPDQuestMarker Aggregate = EPDQuestMarker::None;
+	const FName Ids[] = {TEXT("NPC_Supplier"), TEXT("NPC_Blacksmith"), TEXT("NPC_CoreSpecialist")};
+	const TCHAR* Buttons[] = {TEXT("HubSupplierButton"), TEXT("HubBlacksmithButton"), TEXT("HubCoreSpecialistButton")};
+	for (int32 Index = 0; Index < UE_ARRAY_COUNT(Ids); ++Index)
+	{
+		EPDQuestMarker Marker = EPDQuestMarker::None;
+		if (Service)
+			for (TActorIterator<APDServiceNPC> It(GetWorld()); It; ++It)
+				if (It->ActorHasTag(TEXT("PD.Station.MenuService")) && It->GetDataHandle().RowName == Ids[Index])
+				{
+					Marker = PDServiceNPCUI::GetQuestMarker(**It, *Service, QuestInventory.Get());
+					break;
+				}
+		if (auto* Button = PDUIAuthored::Find<UPDButtonBase>(*this, Buttons[Index])) Button->SetQuestNotification(Marker);
+		if (static_cast<uint8>(Marker) > static_cast<uint8>(Aggregate)) Aggregate = Marker;
+	}
+	if (auto* Button = PDUIAuthored::Find<UPDButtonBase>(*this, TEXT("HubTradersButton"))) Button->SetQuestNotification(Aggregate);
 }
 
 UWidget* UPDStationHUDWidget::NativeGetDesiredFocusTarget() const

@@ -30,6 +30,7 @@
 #include "UI/Station/PDStationWidgetHelpers.h"
 #include "UI/Station/ViewModel/PDStationViewModel.h"
 #include "NPC/Service/PDServiceComponent.h"
+#include "Inventory/PDInventoryComponent.h"
 
 UPDStationHUDWidget::UPDStationHUDWidget(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
@@ -90,6 +91,8 @@ void UPDStationHUDWidget::NativeDestruct()
 	if (auto* Service = MenuServices.Get()) Service->OnRuntimeChanged.Remove(MenuServiceChangedHandle);
 	MenuServiceChangedHandle.Reset();
 	MenuServices.Reset();
+	if (auto* Inventory = QuestInventory.Get()) Inventory->OnInventoryChanged.RemoveDynamic(this, &ThisClass::HandleQuestInventoryChanged);
+	QuestInventory.Reset();
 	if (auto* Camera = HomePresentationCamera.Get()) Camera->Destroy();
 	HomePresentationCamera.Reset();
 	MenuCamera.Reset();
@@ -111,6 +114,8 @@ void UPDStationHUDWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaT
 	Super::NativeTick(MyGeometry, InDeltaTime);
 	EstablishMenuCamera();
 	UpdateTraderMarkers(MyGeometry);
+	// Bind once when late PlayerState replication supplies the local inventory.
+	if (MenuCamera.IsValid() && !QuestInventory.IsValid() && BindQuestInventory()) RefreshQuestNotifications();
 	// 투표 남은 시간은 서버 시각으로 줄어들어 변경 알림이 없다. 투표 중에만 상태 줄을 다시 쓴다.
 	CountdownRemaining -= InDeltaTime;
 	if (ViewModel && StatusText && CountdownRemaining <= 0.f && ViewModel->IsExitVoteActive())

@@ -10,6 +10,8 @@
 #include "UI/Common/PDInputKeyWidget.h"
 #include "UI/Inventory/PDInventoryUISettings.h"
 #include "UI/NPC/PDTradeViewModel.h"
+#include "UI/NPC/PDServiceNPCUIUtils.h"
+#include "UI/NPC/Enum/PDQuestMarker.h"
 #include "UI/NPC/Service/PDServiceViewModel.h"
 #include "PADO/Inventory/PDInventoryCommandComponent.h"
 #include "UI/NPC/Widget/PDTradeItemButton.h"
@@ -382,6 +384,13 @@ void UPDNPCTradeWidget::UpdateTabSelection()
 			Button->SetIsToggleable(true);
 			Button->SetIsSelected(!bDialogShown && Index == static_cast<int32>(ActiveTab), false);
 		}
+	}
+	if (auto* QuestButton = FindTabButton(EPDServiceTab::Quest))
+	{
+		const auto* NPC = ServiceBinding ? ServiceBinding->GetNPC() : nullptr;
+		const auto* Service = ServiceBinding ? ServiceBinding->GetService() : nullptr;
+		QuestButton->SetQuestNotification(NPC && Service
+			? PDServiceNPCUI::GetQuestMarker(*NPC, *Service, ServiceBinding->GetInventory()) : EPDQuestMarker::None);
 	}
 }
 
