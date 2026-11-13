@@ -83,6 +83,7 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UCommonTextBlock> DetailsRegion;
 	UPROPERTY(Transient) TObjectPtr<UCommonTextBlock> DetailsStats;
 	UPROPERTY(Transient) TObjectPtr<UCommonTextBlock> DetailsCount;
+	UPROPERTY(Transient) TObjectPtr<UCommonTextBlock> DetailsEmpty;
 	UPROPERTY(Transient) TObjectPtr<class UUniformGridPanel> ReturnedGrid;
 	UPROPERTY(Transient) TObjectPtr<class UScrollBox> ReturnedScroll;
 	UPROPERTY(Transient) TObjectPtr<UPDButtonBase> DetailsContinue;
