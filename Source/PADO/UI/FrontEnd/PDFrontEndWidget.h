@@ -47,6 +47,8 @@ private:
 	friend class FPDFrontEndSessionSearchTest;
 	friend class FPDFrontEndAuthoredViewTest;
 	void Render();
+	/** Optional named fields in the authored station-panel view; no save/session policy. */
+	void RenderPresentation();
 	void HandleStateChanged(UObject*, UE::FieldNotification::FFieldId);
 	void BindControls();
 	void BindButton(FName Name, TFunction<void()> Action);
