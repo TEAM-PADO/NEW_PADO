@@ -66,7 +66,7 @@ void UPDJournalWidget::NativeOnActivated() {Super::NativeOnActivated();Transitio
 void UPDJournalWidget::NativeTick(const FGeometry& Geometry,float Delta)
 {
 	Super::NativeTick(Geometry,Delta);TransitionAge+=Delta;
-	if(auto* Pages=GetWidgetFromName(TEXT("JournalPages"))) {const float Alpha=FMath::Clamp(TransitionAge/.18f,0.f,1.f);Pages->SetRenderOpacity(Alpha);Pages->SetRenderTranslation(FVector2D(0,10*(1-Alpha)*(1-Alpha)));}
+	if(auto* JournalPages=GetWidgetFromName(TEXT("JournalPages"))) {const float Alpha=FMath::Clamp(TransitionAge/.18f,0.f,1.f);JournalPages->SetRenderOpacity(Alpha);JournalPages->SetRenderTranslation(FVector2D(0,10*(1-Alpha)*(1-Alpha)));}
 }
 void UPDJournalWidget::SetReturnContext(FName Id,const FPDNPCMenuBookmark& Bookmark) {ReturnNPC=Id;ReturnBookmark=Bookmark;bFinished=false;bCompletion=false;bStationNavigation=false;bDetail=false;}
 void UPDJournalWidget::OpenRecord(FName Id)
@@ -110,8 +110,8 @@ void UPDJournalWidget::Refresh()
 	if (auto* Backdrop=GetWidgetFromName(TEXT("JournalBackdrop"))) Backdrop->SetVisibility(bCompletion?ESlateVisibility::Collapsed:ESlateVisibility::HitTestInvisible);
 	if (auto* Header=GetWidgetFromName(TEXT("JournalHeader"))) Header->SetVisibility(bCompletion?ESlateVisibility::Collapsed:ESlateVisibility::SelfHitTestInvisible);
 	if(auto* Tab=PDUIAuthored::Find<UPDButtonBase>(*this,TEXT("JournalTab"))){Tab->SetIsSelectable(true);Tab->SetIsSelected(true,false);}
-	auto* Pages=PDUIAuthored::Find<UWidgetSwitcher>(*this,TEXT("JournalPages"));if (!Pages) return;
-	Pages->SetActiveWidgetIndex(bCompletion?2:bDetail?1:0);
+	auto* JournalPages=PDUIAuthored::Find<UWidgetSwitcher>(*this,TEXT("JournalPages"));if (!JournalPages) return;
+	JournalPages->SetActiveWidgetIndex(bCompletion?2:bDetail?1:0);
 	if (bCompletion)
 	{
 		SetLabel(TEXT("CompletionTitle"),Completion.Title);FillItems(PDUIAuthored::Find<UPanelWidget>(*this,TEXT("CompletionRewards")),Completion.Rewards);return;
@@ -142,7 +142,7 @@ void UPDJournalWidget::Refresh()
 			Button->SetIsSelectable(true);Button->SetIsSelected(SelectedId==Entry.Id,false);Button->OnClicked().AddWeakLambda(this,[this,Id=Entry.Id]{Select(Id);});
 		}
 	}
-	FPDJournalEntry Entry;if (!Model || !Model->GetEntry(SelectedId,Entry)) {bDetail=false;Pages->SetActiveWidgetIndex(0);return;}
+	FPDJournalEntry Entry;if (!Model || !Model->GetEntry(SelectedId,Entry)) {bDetail=false;JournalPages->SetActiveWidgetIndex(0);return;}
 	SetLabel(TEXT("JournalTitle"),Entry.Title);SetLabel(TEXT("JournalGiver"),Entry.Giver);SetLabel(TEXT("JournalStory"),Entry.Story);
 	SetArtwork(PDUIAuthored::Find<UImage>(*this,TEXT("JournalStoryImage")));
 	FString Goals;for (int32 Index=0;Index<Entry.Objectives.Num();++Index)
