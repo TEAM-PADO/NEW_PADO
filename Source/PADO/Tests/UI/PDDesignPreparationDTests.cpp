@@ -155,8 +155,10 @@ bool FPDDesignDViewsTest::RunTest(const FString& Case)
 		const FGeometry Geometry=FGeometry::MakeRoot(FVector2D(1600,900),FSlateLayoutTransform());
 		Map->Viewport->UpdateMapGeometry(Geometry);
 		const float DesignScale=1600.f/1920.f;
-		TestTrue(TEXT("Map origin follows the WBP design slot and its scale"),Map->Viewport->ViewOrigin.Equals(FVector2D(70,150)*DesignScale,.01));
-		TestTrue(TEXT("Map dimensions follow scaled authored margins"),Map->Viewport->ViewSize.Equals(FVector2D(1740,800)*DesignScale,.01));
+		FBox2D Frame;
+		TestTrue(TEXT("Common map window resolves through the authored hierarchy"),Map->ResolveCanvasArea(Map->GetWidgetFromName(TEXT("MapWindow")),Geometry,Frame));
+		TestTrue(TEXT("Map origin follows margins inside the common window"),Map->Viewport->ViewOrigin.Equals(Frame.Min+FVector2D(70,150)*DesignScale,.01));
+		TestTrue(TEXT("Map dimensions follow margins inside the common window"),Map->Viewport->ViewSize.Equals(Frame.GetSize()-FVector2D(180,280)*DesignScale,.01));
 		const auto* Data=LoadObject<UPDMapData>(nullptr,TEXT("/Game/PADO/UI/Map/DA_Map_TestBlockOut.DA_Map_TestBlockOut"));
 		if (!TestNotNull(TEXT("Existing map data"),Data)) return false;
 		Map->Viewport->SetMap(Data);

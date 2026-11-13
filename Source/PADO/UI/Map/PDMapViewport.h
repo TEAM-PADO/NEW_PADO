@@ -66,6 +66,7 @@ private:
 	/** Last known widget size; mouse handlers and tests use it before the next paint. */
 	mutable FVector2D ViewSize = FVector2D(1600.f, 900.f);
 	mutable FVector2D ViewOrigin = FVector2D::ZeroVector;
+	mutable TArray<FBox2D> OverlayBounds;
 	bool bDragging = false;
 	int32 DragUserIndex = INDEX_NONE;
 	FVector2D LastDragPosition = FVector2D::ZeroVector;

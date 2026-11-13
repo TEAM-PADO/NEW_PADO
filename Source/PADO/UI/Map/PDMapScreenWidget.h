@@ -60,8 +60,6 @@ protected:
 	virtual void NativeOnActivated() override;
 	virtual void NativeOnDeactivated() override;
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
-	virtual int32 NativePaint(const FPaintArgs& Args, const FGeometry& AllottedGeometry, const FSlateRect& MyCullingRect,
-		FSlateWindowElementList& OutDrawElements, int32 LayerId, const FWidgetStyle& InWidgetStyle, bool bParentEnabled) const override;
 	virtual FReply NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
 	virtual FReply NativeOnMouseButtonDoubleClick(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
 	virtual FReply NativeOnMouseMove(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
@@ -91,6 +89,7 @@ private:
 	UPROPERTY(meta=(BindWidgetOptional)) TObjectPtr<UWidget> QuestPanel;
 	bool IsInsideQuestArea(const FGeometry& Geometry,const FVector2D& ScreenPosition) const;
 	bool ResolveCanvasArea(const UWidget* Widget,const FGeometry& Geometry,FBox2D& Bounds) const;
+	void UpdateOutsideBlur(const FGeometry& Geometry);
 	UPROPERTY(Transient) TObjectPtr<UPDMapViewport> Viewport;
 	UPROPERTY(Transient) TObjectPtr<UPDMapQuestPage> QuestPage;
 };

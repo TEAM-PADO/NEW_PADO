@@ -8,11 +8,33 @@
 #include "Components/WidgetSwitcher.h"
 #include "Components/CanvasPanelSlot.h"
 #include "Components/SizeBox.h"
+#include "Components/NativeWidgetHost.h"
+#include "Widgets/SLeafWidget.h"
 #include "Core/Raid/PDRaidGameState.h"
 #include "Engine/World.h"
 #include "UI/Common/PDUIAuthoredLayout.h"
 #include "UI/Map/PDMapUIUtils.h"
 #include "UI/PDUISettings.h"
+
+namespace
+{
+	/** A real child paint layer: the authored quest/legend siblings render above it. */
+	class SPDMapDrawing final : public SLeafWidget
+	{
+	public:
+		SLATE_BEGIN_ARGS(SPDMapDrawing) {} SLATE_ARGUMENT(UPDMapScreenWidget*, Screen) SLATE_ARGUMENT(UPDMapViewport*, Viewport) SLATE_END_ARGS()
+		void Construct(const FArguments& Args) { Owner=Args._Screen; Viewport=Args._Viewport; SetVisibility(EVisibility::HitTestInvisible); }
+		virtual FVector2D ComputeDesiredSize(float) const override { return FVector2D::ZeroVector; }
+		virtual int32 OnPaint(const FPaintArgs&,const FGeometry&,const FSlateRect&,FSlateWindowElementList& Elements,int32 Layer,const FWidgetStyle& Style,bool) const override
+		{
+			// Slate caches the root's current paint geometry before visiting its children.
+			return Owner.IsValid() && Viewport.IsValid() ? Viewport->Paint(Owner->GetPaintSpaceGeometry(),Elements,Layer,Style) : Layer;
+		}
+	private:
+		TWeakObjectPtr<UPDMapScreenWidget> Owner;
+		TWeakObjectPtr<UPDMapViewport> Viewport;
+	};
+}
 
 UPDMapScreenWidget::UPDMapScreenWidget(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
@@ -42,6 +64,8 @@ TSharedRef<SWidget> UPDMapScreenWidget::RebuildWidget()
 	PD_MAP_BIND(ObjectiveRowTemplate,UBorder);
 	PD_MAP_BIND(QuestPanel,UWidget);
 #undef PD_MAP_BIND
+	if (auto* Host=Cast<UNativeWidgetHost>(GetWidgetFromName(TEXT("MapDrawing"))))
+		Host->SetContent(SNew(SPDMapDrawing).Screen(this).Viewport(Viewport.Get()));
 	return Super::RebuildWidget();
 }
 
@@ -82,6 +106,7 @@ void UPDMapScreenWidget::NativeTick(const FGeometry& MyGeometry, const float InD
 	Super::NativeTick(MyGeometry, InDeltaTime);
 	Viewport->UpdateMapGeometry(MyGeometry);
 	Viewport->ClampView();
+	UpdateOutsideBlur(MyGeometry);
 	QuestPage->RefreshSources();
 	// 레이드가 끝나면 지도도 닫는다(캠프에는 지도가 없다).
 	const APDRaidGameState* Raid = GetWorld() ? GetWorld()->GetGameState<APDRaidGameState>() : nullptr;
@@ -153,26 +178,70 @@ bool UPDMapScreenWidget::IsInsideQuestArea(const FGeometry& Geometry,const FVect
 
 bool UPDMapScreenWidget::ResolveCanvasArea(const UWidget* Widget,const FGeometry& Geometry,FBox2D& Bounds) const
 {
-	if (const auto* Layout=Widget ? Cast<UCanvasPanelSlot>(Widget->Slot) : nullptr)
+	if (!Widget) return false;
+	const FVector2D Allotted=Geometry.GetLocalSize();
+	FVector2D Design=Allotted; float Scale=1.f;
+	if (const auto* Reference=Cast<USizeBox>(GetWidgetFromName(TEXT("Size_MapDesign"))))
 	{
-		const auto Anchors=Layout->GetAnchors(); const auto Offsets=Layout->GetOffsets();
-		const FVector2D Allotted=Geometry.GetLocalSize();
-		FVector2D Whole=Allotted; float Scale=1.f;
-		// The saved design size also drives the WBP ScaleBox. Resolve in this paint's
-		// coordinates instead of borrowing child geometry from a previous window/DPI.
-		if (const auto* Reference=Cast<USizeBox>(GetWidgetFromName(TEXT("Size_MapDesign"))))
-		{
-			const FVector2D Design(Reference->GetWidthOverride(),Reference->GetHeightOverride());
-			if (Design.X>0 && Design.Y>0) { Whole=Design; Scale=FMath::Min(Allotted.X/Design.X,Allotted.Y/Design.Y); }
-		}
-		const FVector2D Span=Whole*(FVector2D(Anchors.Maximum)-FVector2D(Anchors.Minimum));
-		const FVector2D Size(Anchors.IsStretchedHorizontal()?Span.X-Offsets.Left-Offsets.Right:Offsets.Right,
-			Anchors.IsStretchedVertical()?Span.Y-Offsets.Top-Offsets.Bottom:Offsets.Bottom);
-		const FVector2D Origin=(Allotted-Whole*Scale)*.5f+
-			(Whole*FVector2D(Anchors.Minimum)+FVector2D(Offsets.Left,Offsets.Top)-Size*FVector2D(Layout->GetAlignment()))*Scale;
-		Bounds=FBox2D(Origin,Origin+Size*Scale);return true;
+		const FVector2D Size(Reference->GetWidthOverride(),Reference->GetHeightOverride());
+		if (Size.X>0 && Size.Y>0) { Design=Size;Scale=FMath::Min(Allotted.X/Size.X,Allotted.Y/Size.Y); }
 	}
-	return false;
+	TFunction<bool(const UWidget*,FBox2D&)> Resolve;
+	Resolve=[&](const UWidget* Current,FBox2D& Result)
+	{
+		if (!Current) return false;
+		if (Current->GetFName()==TEXT("MapComposition"))
+		{
+			const FVector2D Origin=(Allotted-Design*Scale)*.5f;
+			Result=FBox2D(Origin,Origin+Design*Scale);return true;
+		}
+		const auto* Parent=Current->GetParent();FBox2D ParentBounds;
+		if (!Resolve(Parent,ParentBounds)) return false;
+		if (const auto* Border=Cast<UBorder>(Parent))
+		{
+			const auto Padding=Border->GetPadding();
+			ParentBounds.Min+=FVector2D(Padding.Left,Padding.Top)*Scale;
+			ParentBounds.Max-=FVector2D(Padding.Right,Padding.Bottom)*Scale;
+		}
+		if (const auto* Layout=Cast<UCanvasPanelSlot>(Current->Slot))
+		{
+			const auto Anchors=Layout->GetAnchors();const auto Offsets=Layout->GetOffsets();
+			const FVector2D Whole=ParentBounds.GetSize();
+			const FVector2D Span=Whole*(FVector2D(Anchors.Maximum)-FVector2D(Anchors.Minimum));
+			FVector2D Size(Anchors.IsStretchedHorizontal()?Span.X-(Offsets.Left+Offsets.Right)*Scale:Offsets.Right*Scale,
+				Anchors.IsStretchedVertical()?Span.Y-(Offsets.Top+Offsets.Bottom)*Scale:Offsets.Bottom*Scale);
+			if (Layout->GetAutoSize())
+			{
+				const FVector2D Desired=Current->GetDesiredSize()*Scale;
+				if (!Anchors.IsStretchedHorizontal() && Desired.X>0) Size.X=Desired.X;
+				if (!Anchors.IsStretchedVertical() && Desired.Y>0) Size.Y=Desired.Y;
+			}
+			const FVector2D Origin=ParentBounds.Min+Whole*FVector2D(Anchors.Minimum)+FVector2D(Offsets.Left,Offsets.Top)*Scale-Size*FVector2D(Layout->GetAlignment());
+			Result=FBox2D(Origin,Origin+Size);return true;
+		}
+		Result=ParentBounds;return true;
+	};
+	return Resolve(Widget,Bounds);
+}
+
+void UPDMapScreenWidget::UpdateOutsideBlur(const FGeometry& Geometry)
+{
+	FBox2D Window;
+	if (!ResolveCanvasArea(GetWidgetFromName(TEXT("MapWindow")),Geometry,Window)) return;
+	const FVector2D Size=Geometry.GetLocalSize();
+	const FBox2D Regions[]={{{0,0},{Size.X,Window.Min.Y}},{{0,Window.Max.Y},Size},{{0,Window.Min.Y},{Window.Min.X,Window.Max.Y}},{{Window.Max.X,Window.Min.Y},{Size.X,Window.Max.Y}}};
+	const TCHAR* Names[]={TEXT("Blur_Top"),TEXT("Blur_Bottom"),TEXT("Blur_Left"),TEXT("Blur_Right")};
+	for (int32 Index=0;Index<4;++Index)
+		if (auto* Blur=GetWidgetFromName(Names[Index]))
+			if (auto* Layout=Cast<UCanvasPanelSlot>(Blur->Slot))
+			{
+				const auto Anchors=Layout->GetAnchors();
+				if (!Layout->GetPosition().Equals(Regions[Index].Min) || !Layout->GetSize().Equals(Regions[Index].GetSize()) ||
+					Anchors.Minimum!=FVector2D::ZeroVector || Anchors.Maximum!=FVector2D::ZeroVector)
+				{
+					Layout->SetAnchors(FAnchors(0,0));Layout->SetPosition(Regions[Index].Min);Layout->SetSize(Regions[Index].GetSize());
+				}
+			}
 }
 
 void UPDMapScreenWidget::NativeOnMouseCaptureLost(const FCaptureLostEvent& CaptureLostEvent)
@@ -196,11 +265,4 @@ bool UPDMapScreenWidget::NativeOnHandleBackAction()
 {
 	DeactivateWidget();
 	return true;
-}
-
-int32 UPDMapScreenWidget::NativePaint(const FPaintArgs& Args,const FGeometry& AllottedGeometry,const FSlateRect& MyCullingRect,
-	FSlateWindowElementList& OutDrawElements,int32 LayerId,const FWidgetStyle& InWidgetStyle,bool bParentEnabled) const
-{
-	const int32 BaseLayer=Super::NativePaint(Args,AllottedGeometry,MyCullingRect,OutDrawElements,LayerId,InWidgetStyle,bParentEnabled);
-	return Viewport->Paint(AllottedGeometry, OutDrawElements, BaseLayer, InWidgetStyle);
 }

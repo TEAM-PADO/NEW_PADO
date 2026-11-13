@@ -19,6 +19,9 @@
 #include "Components/ScrollBox.h"
 #include "Components/VerticalBox.h"
 #include "Components/WidgetSwitcher.h"
+#include "Components/CanvasPanelSlot.h"
+#include "Components/NativeWidgetHost.h"
+#include "Components/BackgroundBlur.h"
 #include "GameFramework/PlayerState.h"
 #include "Inventory/PDInventoryComponent.h"
 #include "Item/Catalog/PDItemCatalog.h"
@@ -165,6 +168,13 @@ bool FPDMapQuestTabsTest::RunTest(const FString&)
 		TSet<FKey>(), EKeys::Invalid, 2.f, FModifierKeysState()));
 	TestEqual(TEXT("Quest panel scrolling does not zoom the map"), Screen->GetZoom(), Zoom);
 	TestEqual(TEXT("The map stays visible alongside quests"),Screen->BodySwitcher->GetActiveWidgetIndex(),0);
+	TestNotNull(TEXT("Map paints as a child below the overlay panels"),Cast<UNativeWidgetHost>(Screen->GetWidgetFromName(TEXT("MapDrawing"))));
+	TestEqual(TEXT("Map and quests share the same window canvas"),Screen->BodySwitcher->GetParent(),Screen->QuestPanel->GetParent());
+	TestEqual(TEXT("Legend shares the same window canvas"),Screen->GetWidgetFromName(TEXT("LegendPanel"))->GetParent(),Screen->QuestPanel->GetParent());
+	Screen->Viewport->UpdateMapGeometry(Geometry);
+	TestFalse(TEXT("Legend excludes map clicks"),Screen->Viewport->IsInsideMapArea({1450,170}));
+	Click({1450,170});TestFalse(TEXT("Legend cannot start map dragging"),Screen->Viewport->bDragging);
+	Click({1450,730});TestTrue(TEXT("Space below the compact legend belongs to the map"),Screen->Viewport->bDragging);Screen->Viewport->CancelDrag();
 	const UPDMapData* CityMap = LoadObject<UPDMapData>(nullptr, TEXT("/Game/PADO/UI/Map/DA_Map_RuinedCity.DA_Map_RuinedCity"));
 	if (TestNotNull(TEXT("Ruined city map data"), CityMap))
 	{
@@ -180,12 +190,13 @@ bool FPDMapQuestTabsTest::RunTest(const FString&)
 		if (TestTrue(TEXT("Exit image position maps to the same world coordinates"), CityMap->ImageToWorld(FVector2D(CityMap->ImageSize) * .5f, ExitWorld)))
 			Exit->SetActorLocation(FVector(ExitWorld,0.f));
 		Screen->Viewport->UpdateMapGeometry(FGeometry::MakeRoot(FVector2D(1600,900), FSlateLayoutTransform(1.5f, FVector2D(900,400))));
-		TestTrue(TEXT("Map origin is independent of window position and DPI"), Screen->Viewport->ViewOrigin.Equals(FVector2D(432,63), .01));
-		TestTrue(TEXT("Map viewport follows its authored stretch anchors"), Screen->Viewport->ViewSize.Equals(FVector2D(832,747), .01));
+		TestTrue(TEXT("Map origin is independent of window position and DPI"), Screen->Viewport->ViewOrigin.Equals(FVector2D(40,117), .01));
+		TestTrue(TEXT("Map fills the whole common window"), Screen->Viewport->ViewSize.Equals(FVector2D(1520,693), .01));
 	}
 	const auto Capture = [&](const TCHAR* Filename,const FVector2D Size)
 	{
 		if (!FApp::CanEverRender()) return;
+		Screen->UpdateOutsideBlur(FGeometry::MakeRoot(Size,FSlateLayoutTransform()));
 		const FString Directory = FPaths::ProjectSavedDir() / TEXT("RaidMapQuest/20261112/Screens");
 		IFileManager::Get().MakeDirectory(*Directory, true);
 #if WITH_EDITOR
@@ -210,8 +221,21 @@ bool FPDMapQuestTabsTest::RunTest(const FString&)
 		if (!TestTrue(TEXT("Native map pixels readable"),Target->GameThread_GetRenderTargetResource()->ReadPixels(Pixels,Flags))) return;
 		TArray64<uint8> Bytes;const FImageView Image(Pixels.GetData(),FMath::RoundToInt(Size.X),FMath::RoundToInt(Size.Y),EGammaSpace::sRGB);
 		TestTrue(TEXT("Native map screenshot saved"),FImageUtils::CompressImage(Bytes,TEXT("png"),Image) && FFileHelper::SaveArrayToFile(Bytes,*(Directory/FString::Printf(TEXT("%s-%d.png"),Filename,FMath::RoundToInt(Size.X)))));
-		const auto Left=Screen->QuestPanel->GetCachedGeometry();
-		TestTrue(TEXT("Quest panel stays to the left of the map at both resolutions"),Left.LocalToAbsolute(Left.GetLocalSize()).X<Screen->Viewport->ViewOrigin.X);
+		const auto Root=FGeometry::MakeRoot(Size,FSlateLayoutTransform());
+		FBox2D Window,Left,Legend;
+		TestTrue(TEXT("Common map window resolves"),Screen->ResolveCanvasArea(Screen->GetWidgetFromName(TEXT("MapWindow")),Root,Window));
+		TestTrue(TEXT("Quest overlay resolves"),Screen->ResolveCanvasArea(Screen->QuestPanel,Root,Left));
+		TestTrue(TEXT("Legend overlay resolves"),Screen->ResolveCanvasArea(Screen->GetWidgetFromName(TEXT("LegendPanel")),Root,Legend));
+		TestTrue(TEXT("Quest and compact legend live inside the map window"),Window.IsInsideOrOn(Left.Min)&&Window.IsInsideOrOn(Left.Max)&&Window.IsInsideOrOn(Legend.Min)&&Window.IsInsideOrOn(Legend.Max)&&Legend.GetSize().Y<Window.GetSize().Y*.7f);
+		Screen->UpdateOutsideBlur(Root);
+		for (const TCHAR* Name : {TEXT("Blur_Top"),TEXT("Blur_Bottom"),TEXT("Blur_Left"),TEXT("Blur_Right")})
+		{
+			auto* Blur=Cast<UBackgroundBlur>(Screen->GetWidgetFromName(Name));
+			if (!TestNotNull(TEXT("Four outside-only blur regions"),Blur)) continue;
+			auto* Layout=CastChecked<UCanvasPanelSlot>(Blur->Slot);
+			const FBox2D Area(Layout->GetPosition(),Layout->GetPosition()+Layout->GetSize());
+			TestTrue(TEXT("Blur never covers the interior map window"),Area.Max.X<=Window.Min.X+.01 || Area.Min.X>=Window.Max.X-.01 || Area.Max.Y<=Window.Min.Y+.01 || Area.Min.Y>=Window.Max.Y-.01);
+		}
 	};
 	TestTrue(TEXT("Map updates preserve artist-edited marker dimensions"), Screen->ExtractionMarkerBrush.ImageSize.Equals(FVector2D(38,38)));
 	Screen->ExtractionMarkerBrush.ImageSize = AuthoredMarkerSize;

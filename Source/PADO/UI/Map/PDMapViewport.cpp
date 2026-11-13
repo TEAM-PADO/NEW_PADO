@@ -5,6 +5,7 @@
 #include "Components/CanvasPanelSlot.h"
 #include "Components/WidgetSwitcher.h"
 #include "Components/SizeBox.h"
+#include "Components/Border.h"
 #include "CommonTextBlock.h"
 #include "Core/Raid/PDRaidExtractionPoint.h"
 #include "Core/Raid/PDRaidGameState.h"
@@ -79,11 +80,18 @@ void UPDMapViewport::UpdateMapGeometry(const FGeometry& Geometry) const
 		ViewOrigin=Bounds.Min;
 	}
 	else { ViewOrigin=FVector2D::ZeroVector; ViewSize=Size; }
+	OverlayBounds.Reset();
+	for (const TCHAR* Name : {TEXT("QuestPanel"),TEXT("LegendPanel")})
+	{
+		FBox2D Overlay;
+		if (Screen().ResolveCanvasArea(Screen().GetWidgetFromName(Name),Geometry,Overlay)) OverlayBounds.Add(Overlay);
+	}
 }
 
 bool UPDMapViewport::IsInsideMapArea(const FVector2D& Local) const
 {
-	return FBox2D(ViewOrigin,ViewOrigin+ViewSize).IsInsideOrOn(Local);
+	return FBox2D(ViewOrigin,ViewOrigin+ViewSize).IsInsideOrOn(Local) &&
+		!OverlayBounds.ContainsByPredicate([&](const FBox2D& Overlay) { return Overlay.IsInsideOrOn(Local); });
 }
 
 void UPDMapViewport::SetMap(const UPDMapData* InMap)
@@ -307,6 +315,24 @@ int32 UPDMapViewport::Paint(const FGeometry& AllottedGeometry, FSlateWindowEleme
 		if (Image)
 		{
 			Box(MapLayer, Origin, Extent, FLinearColor::White, &ImageBrush);
+			// Presentation-only edge blend; the original map texture/calibration stay intact.
+			if (const auto* Window=Cast<UBorder>(Screen().GetWidgetFromName(TEXT("MapWindow"))))
+			{
+				const FLinearColor Face=Window->Background.GetTint(InWidgetStyle)*Window->GetBrushColor();
+				FLinearColor Clear=Face;Clear.A=0;
+				const float Fade=FMath::Min(Extent.X,Extent.Y)*.06f;
+				const auto Edge=[&](FVector2D Position,FVector2D Size,EOrientation Direction,bool bReverse)
+				{
+					const FVector2D End=Size;
+					FSlateDrawElement::MakeGradient(OutDrawElements,MapLayer+1,AllottedGeometry.ToPaintGeometry(Size,FSlateLayoutTransform(Position)),
+						{FSlateGradientStop(FVector2D::ZeroVector,bReverse?Clear:Face),FSlateGradientStop(End,bReverse?Face:Clear)},Direction);
+				};
+				// Slate's orientation describes the stop lines, perpendicular to the fade.
+				Edge(Origin,{Fade,Extent.Y},Orient_Vertical,false);
+				Edge(Origin+FVector2D(Extent.X-Fade,0),{Fade,Extent.Y},Orient_Vertical,true);
+				Edge(Origin,{Extent.X,Fade},Orient_Horizontal,false);
+				Edge(Origin+FVector2D(0,Extent.Y-Fade),{Extent.X,Fade},Orient_Horizontal,true);
+			}
 		}
 		else
 		{
