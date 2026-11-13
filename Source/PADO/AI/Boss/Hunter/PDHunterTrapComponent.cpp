@@ -1,0 +1,228 @@
+#include "PDHunterTrapComponent.h"
+
+#include "PDHunter.h"
+#include "PDHunterCombatComponent.h"
+#include "PDHunterTrap.h"
+#include "AIController.h"
+#include "Engine/World.h"
+#include "GameFramework/GameStateBase.h"
+#include "GameFramework/PlayerState.h"
+#include "Kismet/GameplayStatics.h"
+#include "Net/UnrealNetwork.h"
+#include "EnvironmentQuery/EnvQuery.h"
+#include "EnvironmentQuery/EnvQueryManager.h"
+#include "EnvironmentQuery/EnvQueryTypes.h"
+#include "UObject/ConstructorHelpers.h"
+
+UPDHunterTrapComponent::UPDHunterTrapComponent()
+{
+	PrimaryComponentTick.bCanEverTick = false;
+	SetIsReplicatedByDefault(true);
+	TrapClass = APDHunterTrap::StaticClass();
+	static ConstructorHelpers::FObjectFinder<UEnvQuery> Query(TEXT("/Game/PADO/AI/EQS/EQS_HunterTrap.EQS_HunterTrap"));
+	TrapQuery = Query.Object;
+}
+
+void UPDHunterTrapComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (GetOwner()->HasAuthority()) ClearTraps();
+	Super::EndPlay(EndPlayReason);
+}
+
+void UPDHunterTrapComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME(UPDHunterTrapComponent, ThrowStartServerTime);
+}
+
+void UPDHunterTrapComponent::UpdateThrow(AActor* Target)
+{
+	if (!GetOwner()->HasAuthority()) return;
+	const float Now = GetWorld()->GetTimeSeconds();
+	if (IsThrowing())
+	{
+		if (!Target) { EndThrow(); return; }
+		// 실제로 생성해 놓은 시점부터 쿨타임을 센다. 생성에 실패하면 투척으로 세지 않는다.
+		if (!bReleased && Now >= ThrowStartServerTime + ReleaseSeconds)
+		{
+			bReleased = true;
+			if (ReleaseTrap()) NextThrowTime = Now + ThrowCooldown;
+		}
+		if (Now >= ThrowStartServerTime + ThrowSeconds) EndThrow();
+		return;
+	}
+	if (!Target) { CancelQuery(); return; }
+	if (QueryTarget.Get() != Target) CancelQuery();
+	if (NextThrowTime <= 0.0f) NextThrowTime = Now + FirstThrowDelay;
+	const APDHunter* Hunter = CastChecked<APDHunter>(GetOwner());
+	const int32 PlayerIndex = Hunter->GetStartingPlayerCount() - 1;
+	// 상한·후보 없음이면 보류하고 다음 판단에서 다시 본다. 이미 시작한 고정 사격과 덫 반응 사격은 먼저 마친다.
+	if (Now < NextThrowTime || !MaxTrapsByStartingPlayerCount.IsValidIndex(PlayerIndex)
+		|| CountTraps() >= MaxTrapsByStartingPlayerCount[PlayerIndex] || !Hunter->GetCombatComponent()->CanPauseForThrow()) { CancelQuery(); return; }
+	if (QueryID != INDEX_NONE) return;
+	if (QueryLocations.IsEmpty())
+	{
+		if (!TrapQuery || Now < NextQueryTime) return;
+		NextQueryTime = Now + QueryRetrySeconds;
+		QueryTarget = Target;
+		QueryID = FEnvQueryRequest(TrapQuery, GetOwner())
+			.SetFloatParam(TEXT("TrapMinRadius"), MinThrowDistance)
+			.SetFloatParam(TEXT("TrapMaxRadius"), MaxThrowDistance)
+			.Execute(EEnvQueryRunMode::AllMatching, this, &ThisClass::OnQueryFinished);
+		return;
+	}
+	const bool bFound = FindThrowGoal(*Target, ThrowGoal);
+	QueryLocations.Reset();
+	if (!bFound) return;
+
+	// 다른 공격은 멈춘다. 탄창·재장전·후딜 시각은 공격 컴포넌트가 유지하므로 투척 뒤 기존 규칙으로 재개한다.
+	Hunter->GetCombatComponent()->StopAttack();
+	if (AAIController* AI = Cast<AAIController>(Hunter->GetController()))
+	{
+		AI->StopMovement();
+		AI->SetFocalPoint(ThrowGoal);
+	}
+	bReleased = false;
+	ThrowStartServerTime = Now;
+	GetOwner()->ForceNetUpdate();
+}
+
+void UPDHunterTrapComponent::EndThrow()
+{
+	ThrowStartServerTime = 0.0f;
+	GetOwner()->ForceNetUpdate();
+}
+
+FVector UPDHunterTrapComponent::GetThrowStart() const
+{
+	return GetOwner()->GetActorLocation() + FVector::UpVector * ThrowHeight;
+}
+
+bool UPDHunterTrapComponent::ReleaseTrap()
+{
+	// 고른 후보만 놓는 순간의 손 위치에서 다시 확인한다. 그사이 막혔거나 플레이어·덫이 가까워졌으면 던지지 않는다.
+	FVector Velocity;
+	if (!CanThrowTo(ThrowGoal, GetPlayerFeet(), Velocity)) return false;
+	APDHunter* Hunter = CastChecked<APDHunter>(GetOwner());
+	const FTransform Start(GetThrowStart());
+	APDHunterTrap* Trap = GetWorld()->SpawnActorDeferred<APDHunterTrap>(TrapClass, Start, Hunter, Hunter,
+		ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+	if (!Trap) return false;
+	UGameplayStatics::FinishSpawningActor(Trap, Start);
+	Trap->Launch(Velocity);
+	Traps.Add(Trap);
+	return true;
+}
+
+int32 UPDHunterTrapComponent::CountTraps()
+{
+	// 제거된 덫(파괴·발동 종료·착지 불가)은 자리를 비운다.
+	Traps.RemoveAll([](const TWeakObjectPtr<APDHunterTrap>& Trap) { return !Trap.IsValid(); });
+	return Traps.Num();
+}
+
+void UPDHunterTrapComponent::ClearTraps()
+{
+	CancelQuery();
+	for (const TWeakObjectPtr<APDHunterTrap>& Trap : Traps)
+	{
+		if (Trap.IsValid()) Trap->Destroy();
+	}
+	Traps.Reset();
+	NextThrowTime = 0.0f;
+	NextQueryTime = 0.0f;
+	if (IsThrowing()) EndThrow();
+}
+
+TArray<FVector> UPDHunterTrapComponent::GetPlayerFeet() const
+{
+	TArray<FVector> PlayerFeet;
+	if (const AGameStateBase* GameState = GetWorld()->GetGameState())
+	{
+		for (const APlayerState* PlayerState : GameState->PlayerArray)
+		{
+			if (const APawn* Pawn = PlayerState ? PlayerState->GetPawn() : nullptr) PlayerFeet.Add(Pawn->GetNavAgentLocation());
+		}
+	}
+	return PlayerFeet;
+}
+
+bool UPDHunterTrapComponent::CanThrowTo(const FVector& Goal, const TArray<FVector>& PlayerFeet, FVector& OutVelocity) const
+{
+	const float Distance = FVector::Dist(GetOwner()->GetActorLocation(), Goal);
+	if (Distance < MinThrowDistance || Distance > MaxThrowDistance) return false;
+	auto IsTooClose = [this, &Goal](const FVector& Other) { return FVector::Dist(Goal, Other) < MinSpacing; };
+	if (PlayerFeet.ContainsByPredicate(IsTooClose)) return false;
+	if (Traps.ContainsByPredicate([&IsTooClose](const TWeakObjectPtr<APDHunterTrap>& Trap)
+		{ return Trap.IsValid() && IsTooClose(Trap->GetActorLocation()); })) return false;
+
+	const FVector Start = GetThrowStart();
+	if (!UGameplayStatics::SuggestProjectileVelocity_CustomArc(this, OutVelocity, Start, Goal, 0.0f, ThrowArc)) return false;
+	// 덫 비행 충돌과 같은 대상(바닥·벽)만 본다. 사냥꾼과 든 무기는 덫도 무시한다.
+	FPredictProjectilePathParams Params(20.0f, Start, OutVelocity, 3.0f, UEngineTypes::ConvertToObjectType(ECC_WorldStatic));
+	Params.ObjectTypes.Add(UEngineTypes::ConvertToObjectType(ECC_WorldDynamic));
+	TArray<AActor*> Ignored;
+	GetOwner()->GetAttachedActors(Ignored, true, true);
+	Ignored.Add(GetOwner());
+	Params.ActorsToIgnore.Append(Ignored);
+	FPredictProjectilePathResult Result;
+	// 도중에 막히지 않고 후보 근처 바닥에 닿아야 경로가 열린 것이다.
+	return UGameplayStatics::PredictProjectilePath(this, Params, Result)
+		&& FVector::Dist(Result.HitResult.ImpactPoint, Goal) <= 100.0f;
+}
+
+bool UPDHunterTrapComponent::FindThrowGoal(const AActor& Target, FVector& OutGoal) const
+{
+	const APDHunter* Hunter = CastChecked<APDHunter>(GetOwner());
+	const TArray<FVector> PlayerFeet = GetPlayerFeet();
+	// 표적의 횡이동(사냥꾼을 잇는 방향에 수직인 속도) 방향으로 약 2m 앞. 거의 서 있으면 1순위를 쓰지 않는다.
+	const FVector ToTarget = (Target.GetActorLocation() - Hunter->GetActorLocation()).GetSafeNormal2D();
+	FVector Lateral = Target.GetVelocity();
+	Lateral = (Lateral - ToTarget * FVector::DotProduct(Lateral, ToTarget)).GetSafeNormal2D();
+	const bool bHasLead = !Lateral.IsNearlyZero() && Target.GetVelocity().Size2D() > 50.0f;
+	const FVector Lead = Target.GetActorLocation() + Lateral * LeadDistance;
+
+	struct FCandidate { FVector Location; int32 Priority; double Distance; };
+	TArray<FCandidate> Candidates;
+	for (const FVector& Location : QueryLocations)
+	{
+		const float LeadDistanceToCandidate = FVector::Dist2D(Location, Lead);
+		if (bHasLead && LeadDistanceToCandidate <= LeadRadius)
+		{
+			Candidates.Add({Location, 0, LeadDistanceToCandidate});
+			continue;
+		}
+		const bool bNearPlayer = PlayerFeet.ContainsByPredicate([this, &Location](const FVector& Feet)
+			{ return FVector::Dist(Location, Feet) <= NearPlayerRadius; });
+		Candidates.Add({Location, bNearPlayer ? 1 : 2, FVector::Dist(Location, Target.GetActorLocation())});
+	}
+	Candidates.Sort([](const FCandidate& A, const FCandidate& B)
+		{ return A.Priority != B.Priority ? A.Priority < B.Priority : A.Distance < B.Distance; });
+
+	// 우선순위가 높은 후보부터 첫 성공까지만 검사한다.
+	FVector Velocity;
+	for (const FCandidate& Candidate : Candidates)
+	{
+		if (!CanThrowTo(Candidate.Location, PlayerFeet, Velocity)) continue;
+		OutGoal = Candidate.Location;
+		return true;
+	}
+	return false;
+}
+
+void UPDHunterTrapComponent::CancelQuery()
+{
+	const int32 PreviousID = QueryID;
+	QueryID = INDEX_NONE;
+	QueryTarget.Reset();
+	QueryLocations.Reset();
+	if (PreviousID != INDEX_NONE)
+		if (UEnvQueryManager* Manager = UEnvQueryManager::GetCurrent(GetWorld())) Manager->AbortQuery(PreviousID);
+}
+
+void UPDHunterTrapComponent::OnQueryFinished(TSharedPtr<FEnvQueryResult> Result)
+{
+	if (!Result.IsValid() || Result->QueryID != QueryID) return;
+	QueryID = INDEX_NONE;
+	if (Result->IsSuccessful() && QueryTarget.IsValid()) Result->GetAllAsLocations(QueryLocations);
+}

@@ -5,6 +5,7 @@
 #include "Tests/PDCharacterTestUtils.h"
 #include "AI/Boss/Hunter/PDHunter.h"
 #include "AI/Boss/Hunter/PDHunterAIController.h"
+#include "AI/Boss/Hunter/PDHunterCombatComponent.h"
 #include "AI/Boss/PDBossArena.h"
 #include "AI/Components/PDAITargetSensingComponent.h"
 #include "AbilitySystem/Attribute/PDHealthAttributeSet.h"
@@ -25,21 +26,31 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDHunterSightBoundaryTest, "PADO.AI.Hunter.Sig
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDHunterMoveRecoveryTest, "PADO.AI.Hunter.MoveRecovery",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDHunterStateTreeTransitionTest, "PADO.AI.Hunter.StateTreeTransitions",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
 namespace PDHunterTestRules
 {
 	constexpr float Step = 0.1f;
 
-	/** 사냥꾼과 전용 AIController. 자동 빙의가 없으면 직접 빙의시킨다. */
+	/**
+	 * 사냥꾼과 전용 AIController. 판단 시험은 ST_Hunter를 시작하지 않는다.
+	 * ST_Hunter의 실행 문맥은 BP_PDHunter라서 C++ 사냥꾼으로 시작하면 문맥 오류만 남고 트리는 돌지 않는다.
+	 * 자동 빙의를 끄고 시험용 컨트롤러로 직접 빙의시킨다(공격 시험과 같은 방식).
+	 */
 	APDHunterAIController* SpawnHunter(UWorld& World, const FActorSpawnParameters& Spawn, APDHunter*& OutHunter)
 	{
-		OutHunter = World.SpawnActor<APDHunter>(FVector::ZeroVector, FRotator::ZeroRotator, Spawn);
+		OutHunter = World.SpawnActorDeferred<APDHunter>(APDHunter::StaticClass(), FTransform::Identity, nullptr, nullptr,
+			ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
 		if (!OutHunter) return nullptr;
-		APDHunterAIController* AI = Cast<APDHunterAIController>(OutHunter->GetController());
-		if (!AI)
-		{
-			AI = World.SpawnActor<APDHunterAIController>(Spawn);
-			if (AI) AI->Possess(OutHunter);
-		}
+		OutHunter->AutoPossessAI = EAutoPossessAI::Disabled;
+		OutHunter->FinishSpawning(FTransform::Identity);
+		APDHunterAIController* AI = World.SpawnActorDeferred<APDHunterAIController>(APDHunterAIController::StaticClass(),
+			FTransform::Identity, nullptr, nullptr, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+		if (!AI) return nullptr;
+		AI->SetSkipStateTreeStartForTests(true);
+		AI->FinishSpawning(FTransform::Identity);
+		AI->Possess(OutHunter);
 		return AI;
 	}
 
@@ -67,7 +78,57 @@ namespace PDHunterTestRules
 	}
 }
 
-/** 지각·NavMesh 없이 보이는 대상 목록과 시간만 넣어 대기→발견→추격→수색→귀환→재교전 판단을 검증한다. */
+/**
+ * StateTree 실행기 대신 ST_Hunter의 전환 표와 순서(판단 → 전환 조건 평가 → 상태 진입)를 따라 한다.
+ * 같은 상태 안에서는 위에 있는 전환이 먼저다. 전환 표가 바뀌면 ST_Hunter와 함께 고친다.
+ */
+struct FPDHunterTestDriver
+{
+	using ESignal = EPDHunterTransitionSignal;
+	using EState = EPDHunterBehavior;
+
+	static void Transition(APDHunterAIController& AI)
+	{
+		switch (AI.GetBehavior())
+		{
+		case EState::Idle:
+			if (AI.HasTransitionSignal(ESignal::CombatRequested)) AI.EnterStateTreeBehavior(EState::Chase);
+			break;
+		case EState::Chase:
+			if (AI.HasTransitionSignal(ESignal::TargetLost)) AI.EnterStateTreeBehavior(EState::Search);
+			break;
+		case EState::Search:
+			if (AI.HasTransitionSignal(ESignal::CombatRequested)) AI.EnterStateTreeBehavior(EState::Chase);
+			else if (AI.HasTransitionSignal(ESignal::SearchFinished)) AI.EnterStateTreeBehavior(EState::Return);
+			break;
+		case EState::Return:
+			if (AI.HasTransitionSignal(ESignal::CombatRequested)) AI.EnterStateTreeBehavior(EState::Chase);
+			else if (AI.HasTransitionSignal(ESignal::ArrivedHome)) AI.EnterStateTreeBehavior(EState::Idle);
+			break;
+		default:
+			break;
+		}
+	}
+
+	/** 보이는 대상 목록을 직접 넣어 한 번 판단하고 전환한다. */
+	static void Step(APDHunterAIController& AI, const TArray<AActor*>& Visible, const float DeltaSeconds)
+	{
+		AI.UpdateBehavior(Visible, DeltaSeconds);
+		Transition(AI);
+	}
+
+	/** 감지 컴포넌트의 실제 수집 경로로 한 번 판단하고 전환한다. */
+	static void Refresh(APDHunterAIController& AI, const float DeltaSeconds)
+	{
+		AI.RefreshBehavior(DeltaSeconds);
+		Transition(AI);
+	}
+};
+
+/**
+ * 지각·NavMesh 없이 보이는 대상 목록과 시간만 넣어 대기→발견→추격→수색→귀환→재교전 판단을 검증한다.
+ * 전환은 FPDHunterTestDriver가 판단마다 ST_Hunter 전환 표로 적용한다.
+ */
 bool FPDHunterBehaviorTest::RunTest(const FString& Parameters)
 {
 	FWorldContext* Context = nullptr;
@@ -80,9 +141,10 @@ bool FPDHunterBehaviorTest::RunTest(const FString& Parameters)
 	const float ExpectedMaxHealth[] = {1600.0f, 2720.0f, 3840.0f, 4960.0f};
 	for (int32 Count = 1; Count <= 4; ++Count)
 	{
-		APDHunter* Sample = World->SpawnActor<APDHunter>(Spawn);
+		APDHunter* Sample = nullptr;
+		APDHunterAIController* SampleAI = PDHunterTestRules::SpawnHunter(*World, Spawn, Sample);
 		UPDAbilitySystemComponent* SampleASC = Sample ? Sample->GetPDAbilitySystemComponent() : nullptr;
-		if (!SampleASC || !Sample->InitializeForRaid(Count))
+		if (!SampleAI || !SampleASC || !Sample->InitializeForRaid(Count))
 		{
 			AddError(FString::Printf(TEXT("%d인 사냥꾼 초기화 실패"), Count));
 			PDTestWorldUtils::DestroyTestWorld(World);
@@ -91,9 +153,11 @@ bool FPDHunterBehaviorTest::RunTest(const FString& Parameters)
 		TestEqual(FString::Printf(TEXT("%d인 최대 체력"), Count),
 			SampleASC->GetNumericAttribute(UPDHealthAttributeSet::GetMaxHealthAttribute()), ExpectedMaxHealth[Count - 1]);
 		Sample->Destroy();
+		SampleAI->Destroy();
 	}
 
-	APDHunter* Hunter = World->SpawnActor<APDHunter>(FVector::ZeroVector, FRotator::ZeroRotator, Spawn);
+	APDHunter* Hunter = nullptr;
+	APDHunterAIController* AI = PDHunterTestRules::SpawnHunter(*World, Spawn, Hunter);
 	APDBossArena* Park = World->SpawnActor<APDBossArena>(Spawn);
 	ATPSCharacterBase* PlayerA = PDCharacterTestUtils::SpawnPlayerCharacter(World, FVector(2000, 0, 0));
 	ATPSCharacterBase* PlayerB = PDCharacterTestUtils::SpawnPlayerCharacter(World, FVector(300, 0, 0));
@@ -104,12 +168,6 @@ bool FPDHunterBehaviorTest::RunTest(const FString& Parameters)
 		AddError(TEXT("사냥꾼 시험 액터 생성 실패"));
 		PDTestWorldUtils::DestroyTestWorld(World);
 		return false;
-	}
-	APDHunterAIController* AI = Cast<APDHunterAIController>(Hunter->GetController());
-	if (!AI)
-	{
-		AI = World->SpawnActor<APDHunterAIController>(Spawn);
-		if (AI) AI->Possess(Hunter);
 	}
 	UPDAbilitySystemComponent* HunterASC = Hunter->GetPDAbilitySystemComponent();
 	if (!TestNotNull(TEXT("전용 AIController"), AI) || !TestNotNull(TEXT("사냥꾼 ASC"), HunterASC))
@@ -128,7 +186,7 @@ bool FPDHunterBehaviorTest::RunTest(const FString& Parameters)
 	auto Run = [AI](const TArray<AActor*>& Visible, const float Seconds)
 	{
 		const int32 Steps = FMath::RoundToInt(Seconds / PDHunterTestRules::Step);
-		for (int32 Index = 0; Index < Steps; ++Index) AI->UpdateBehavior(Visible, PDHunterTestRules::Step);
+		for (int32 Index = 0; Index < Steps; ++Index) FPDHunterTestDriver::Step(*AI, Visible, PDHunterTestRules::Step);
 	};
 	const TArray<AActor*> None;
 	const TArray<AActor*> OnlyA = {PlayerA};
@@ -176,9 +234,10 @@ bool FPDHunterBehaviorTest::RunTest(const FString& Parameters)
 	Run(None, 3.0f);
 	TestEqual(TEXT("경로 이동 실패에도 귀환을 다시 시도"), AI->GetBehavior(), EPDHunterBehavior::Return);
 
-	// 귀환 중 유효 피격은 공격자와 재교전한다.
+	// 귀환 중 유효 피격은 교전 요청을 남기고, 다음 전환에서 공격자와 재교전한다.
 	UPDAbilitySystemComponent* PlayerASC = CastChecked<APDPlayerState>(PlayerA->GetPlayerState())->GetPDAbilitySystemComponent();
 	UPDGE_Damage::ApplyDamage(*PlayerASC, *HunterASC, 10.0f, PlayerA);
+	FPDHunterTestDriver::Transition(*AI);
 	TestEqual(TEXT("귀환 중 피격으로 재교전"), AI->GetBehavior(), EPDHunterBehavior::Chase);
 	TestEqual(TEXT("재교전 단계"), Hunter->GetEncounterPhase(), EPDBossEncounterPhase::Engaged);
 	TestTrue(TEXT("공격자가 표적"), AI->GetCurrentTarget() == PlayerA);
@@ -218,6 +277,7 @@ bool FPDHunterBehaviorTest::RunTest(const FString& Parameters)
 
 /**
  * 실제 수집 경로(RefreshBehavior → UPDAITargetSensingComponent::CollectVisibleTargets)로 시야 경계를 검증한다.
+ * 전환은 FPDHunterTestDriver가 판단마다 적용한다.
  * 한계: 지각 시스템의 Sight 쿼리는 시험 월드에서 돌지 않으므로, 감지 컴포넌트가 직접 수행하는
  * 시야 반경·시야각·Visibility 선 검사 경로만 사용한다. NavMesh 이동은 하지 않는다.
  */
@@ -249,7 +309,7 @@ bool FPDHunterSightBoundaryTest::RunTest(const FString& Parameters)
 	auto Refresh = [AI](const float Seconds)
 	{
 		const int32 Steps = FMath::RoundToInt(Seconds / Step);
-		for (int32 Index = 0; Index < Steps; ++Index) AI->RefreshBehavior(0.1f);
+		for (int32 Index = 0; Index < Steps; ++Index) FPDHunterTestDriver::Refresh(*AI, Step);
 	};
 
 	// 최초 발견은 30m 이내만. 공원 안 35m 플레이어는 보이더라도 교전하지 않는다.
@@ -299,10 +359,11 @@ bool FPDHunterSightBoundaryTest::RunTest(const FString& Parameters)
 	Unassigned->DispatchBeginPlay();
 	TestTrue(TEXT("공원 미지정 사냥꾼 초기화"), Unassigned->InitializeForRaid(1));
 	TestFalse(TEXT("공원 미지정이면 공원 안으로 보지 않음"), Unassigned->IsInsidePark(Unassigned->GetActorLocation()));
-	for (int32 Index = 0; Index < 10; ++Index) UnassignedAI->RefreshBehavior(0.1f);
+	for (int32 Index = 0; Index < 10; ++Index) FPDHunterTestDriver::Refresh(*UnassignedAI, Step);
 	TestEqual(TEXT("공원 미지정이면 시야 교전 없음"), UnassignedAI->GetBehavior(), EPDHunterBehavior::Idle);
 	UPDAbilitySystemComponent* PlayerASC = CastChecked<APDPlayerState>(PlayerB->GetPlayerState())->GetPDAbilitySystemComponent();
 	UPDGE_Damage::ApplyDamage(*PlayerASC, *Unassigned->GetPDAbilitySystemComponent(), 10.0f, PlayerB);
+	FPDHunterTestDriver::Transition(*UnassignedAI);
 	TestEqual(TEXT("공원 미지정이어도 유효 피격은 교전"), UnassignedAI->GetBehavior(), EPDHunterBehavior::Chase);
 
 	PDTestWorldUtils::DestroyTestWorld(World);
@@ -341,7 +402,7 @@ bool FPDHunterMoveRecoveryTest::RunTest(const FString& Parameters)
 	auto Run = [AI](const TArray<AActor*>& Visible, const float Seconds)
 	{
 		const int32 Steps = FMath::RoundToInt(Seconds / Step);
-		for (int32 Index = 0; Index < Steps; ++Index) AI->UpdateBehavior(Visible, Step);
+		for (int32 Index = 0; Index < Steps; ++Index) FPDHunterTestDriver::Step(*AI, Visible, Step);
 	};
 	// 방금 보낸 이동 요청이 경로 추종으로 진행 중인 것처럼 만든다. 요청을 보낸 직후에만 부른다.
 	auto SimulatePendingMove = [AI](const uint32 RequestID)
@@ -399,7 +460,7 @@ bool FPDHunterMoveRecoveryTest::RunTest(const FString& Parameters)
 	// 귀환 요청을 보낸 바로 그 판단에서 멈춰야 진행 중인 귀환 이동을 흉내 낼 수 있다.
 	for (int32 Index = 0; Index < 41 && AI->GetBehavior() != EPDHunterBehavior::Return; ++Index)
 	{
-		AI->UpdateBehavior(None, Step);
+		FPDHunterTestDriver::Step(*AI, None, Step);
 	}
 	TestEqual(TEXT("중단된 자리에서 수색 후 귀환"), AI->GetBehavior(), EPDHunterBehavior::Return);
 	TestEqual(TEXT("귀환 단계"), Hunter->GetEncounterPhase(), EPDBossEncounterPhase::Returning);
@@ -431,6 +492,216 @@ bool FPDHunterMoveRecoveryTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("시작 위치 도착으로 귀환 종료"), AI->GetBehavior(), EPDHunterBehavior::Idle);
 	TestEqual(TEXT("대기 단계"), Hunter->GetEncounterPhase(), EPDBossEncounterPhase::Dormant);
 	TestEqual(TEXT("귀환 완료 후 피해 참여 정리"), Hunter->GetDamageContribution(PlayerA->GetPlayerState()), 0.0f);
+
+	PDTestWorldUtils::DestroyTestWorld(World);
+	return true;
+}
+
+/**
+ * 상태별 태스크의 전환 시점. StateTree가 프레임마다 하는 순서(현재 상태 태스크 갱신 → 전환 조건 평가 → 상태 진입)를
+ * TickStateTreeBehavior·FPDHunterTestDriver::Transition으로 따라 한다. 감지는 실제 수집 경로(시야 반경·시야각·선 검사)다.
+ * 한 프레임은 0.05초라 판단(0.1초)은 두 프레임마다 한 번 일어나고, 그 사이 프레임에도 전환 조건을 평가한다.
+ * 한계: StateTree 에셋과 실행기는 쓰지 않는다. 실제 트리의 연결·트리거 설정은 PIE로 확인한다.
+ * NavMesh가 없어 이동 요청은 모두 즉시 실패한다.
+ * 시험 무기를 들지 않으므로 공격은 공격 단계가 대기로 남는지만 확인한다.
+ */
+bool FPDHunterStateTreeTransitionTest::RunTest(const FString& Parameters)
+{
+	using namespace PDHunterTestRules;
+	using ESignal = EPDHunterTransitionSignal;
+	using EState = EPDHunterBehavior;
+	FWorldContext* Context = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(Context);
+	if (!TestNotNull(TEXT("StateTree 전환 시험 월드"), World)) return false;
+	// 감지 컴포넌트가 시야 설정을 쓰려면 AI 지각 시스템이 있어야 한다. 컨트롤러 생성 전에 만든다.
+	World->CreateAISystem();
+	FActorSpawnParameters Spawn;
+	Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+
+	APDHunter* Hunter = nullptr;
+	APDHunterAIController* AI = SpawnHunter(*World, Spawn, Hunter);
+	APDBossArena* Park = World->SpawnActor<APDBossArena>(Spawn);
+	ATPSCharacterBase* PlayerA = SpawnPossessedPlayer(*World, Spawn, FVector(-1000, 0, 0));
+	ATPSCharacterBase* PlayerB = SpawnPossessedPlayer(*World, Spawn, FVector(-1000, 300, 0));
+	if (!AI || !Park || !PlayerA || !PlayerB)
+	{
+		AddError(TEXT("StateTree 전환 시험 액터 생성 실패"));
+		PDTestWorldUtils::DestroyTestWorld(World);
+		return false;
+	}
+	// 기본 Box 5000의 1/4: 가로·세로 ±12.5m 공원.
+	Park->SetActorScale3D(FVector(0.25f, 0.25f, 1.0f));
+	Hunter->Park = Park;
+	Hunter->DispatchBeginPlay();
+	UPDAbilitySystemComponent* HunterASC = Hunter->GetPDAbilitySystemComponent();
+	UPDAbilitySystemComponent* PlayerASC = CastChecked<APDPlayerState>(PlayerA->GetPlayerState())->GetPDAbilitySystemComponent();
+	const UPDHunterCombatComponent* Combat = Hunter->GetCombatComponent();
+
+	// 사냥꾼은 +X를 본다. 앞은 시야 안, 뒤(-X)는 시야각 밖이다. 플레이어는 사냥꾼 기준으로 둔다.
+	auto Place = [Hunter](AActor* Player, const float Forward, const float Side)
+	{
+		Player->SetActorLocation(Hunter->GetActorLocation() + FVector(Forward, Side, 0.0f));
+	};
+	auto Transition = [AI]() { FPDHunterTestDriver::Transition(*AI); };
+	// StateTree 한 프레임. 판단이 일어났으면 참. bEvaluate가 거짓이면 전환을 보류한다(전환 지연·다른 조건 대기와 같은 상황).
+	// 중복 판단 방지는 시험의 프레임 번호로 확인한다. 엔진 전역 프레임 번호는 건드리지 않는다.
+	constexpr float Frame = 0.05f;
+	uint64 FrameNumber = 1;
+	auto Tick = [AI, &Transition, &FrameNumber](const bool bEvaluate)
+	{
+		const float Before = AI->BehaviorTime;
+		AI->TickStateTreeBehaviorAtFrame(AI->GetBehavior(), Frame, ++FrameNumber);
+		if (bEvaluate) Transition();
+		return AI->BehaviorTime != Before;
+	};
+	auto RunSteps = [&Tick](const int32 Steps, const bool bEvaluate)
+	{
+		for (int32 Done = 0, Guard = 0; Done < Steps && Guard < Steps * 4; ++Guard)
+		{
+			if (Tick(bEvaluate)) ++Done;
+		}
+	};
+
+	// 시작 상태 진입. 이미 대기라 시작 동작은 다시 하지 않는다.
+	TestTrue(TEXT("대기 상태 진입"), AI->EnterStateTreeBehavior(EState::Idle));
+	TestEqual(TEXT("대기 상태"), AI->GetBehavior(), EState::Idle);
+
+	// 갱신 주기와 중복 방지: 같은 프레임의 두 번째 호출과 다른 상태 태스크(부모 상태 등)의 호출은 판단하지 않는다.
+	{
+		const float Before = AI->BehaviorTime;
+		++FrameNumber;
+		AI->TickStateTreeBehaviorAtFrame(EState::Idle, 0.1f, FrameNumber);
+		AI->TickStateTreeBehaviorAtFrame(EState::Idle, 0.1f, FrameNumber);
+		AI->TickStateTreeBehaviorAtFrame(EState::Search, 0.1f, ++FrameNumber);
+		TestEqual(TEXT("한 프레임에 한 번, 현재 상태 태스크만 판단"), AI->BehaviorTime, Before + 0.1f);
+	}
+
+	// 레이드 초기화 전에는 공원 안 발견도 교전 신호가 없다.
+	Place(PlayerA, 1000, 0);
+	RunSteps(10, true);
+	TestEqual(TEXT("초기화 전 대기"), AI->GetBehavior(), EState::Idle);
+	TestFalse(TEXT("초기화 전 교전 신호 없음"), AI->HasTransitionSignal(ESignal::CombatRequested));
+	TestTrue(TEXT("1인 레이드 초기화"), Hunter->InitializeForRaid(1));
+	// 공원 밖으로 한 번 벗어나 연속 목격 시간을 처음부터 센다.
+	Place(PlayerA, 2000, 0);
+	RunSteps(2, true);
+	TestEqual(TEXT("공원 밖 목격은 대기"), AI->GetBehavior(), EState::Idle);
+	Place(PlayerA, 1000, 0);
+	RunSteps(4, true);
+	TestEqual(TEXT("0.4초 목격은 대기"), AI->GetBehavior(), EState::Idle);
+
+	// 대기 → 교전: 판단은 신호만 내고, 교전 단계 전환과 표적 결정은 교전 상태 진입이 한다.
+	RunSteps(1, false);
+	TestTrue(TEXT("0.5초 목격으로 교전 신호"), AI->HasTransitionSignal(ESignal::CombatRequested));
+	TestEqual(TEXT("C++은 상태를 바꾸지 않음"), AI->GetBehavior(), EState::Idle);
+	TestEqual(TEXT("진입 전에는 대기 단계"), Hunter->GetEncounterPhase(), EPDBossEncounterPhase::Dormant);
+	TestNull(TEXT("진입 전에는 표적 없음"), AI->GetCurrentTarget());
+	Transition();
+	TestEqual(TEXT("교전 상태 진입"), AI->GetBehavior(), EState::Chase);
+	TestEqual(TEXT("교전 단계"), Hunter->GetEncounterPhase(), EPDBossEncounterPhase::Engaged);
+	TestTrue(TEXT("요청 표적으로 교전"), AI->GetCurrentTarget() == PlayerA);
+	TestFalse(TEXT("진입하면 신호를 지움"), AI->HasTransitionSignal(ESignal::CombatRequested));
+	// 교전 중 피격은 상태를 바꾸지 않고 피해 참여만 남긴다. 이후 귀환 정리 확인에 쓴다.
+	UPDGE_Damage::ApplyDamage(*PlayerASC, *HunterASC, 10.0f, PlayerA);
+	TestEqual(TEXT("교전 중 피해 참여"), Hunter->GetDamageContribution(PlayerA->GetPlayerState()), 10.0f);
+
+	// 교전 → 수색: 시야를 잃은 판단에서 신호만 내고, 수색 진입이 마지막 목격 위치로 간다.
+	Place(PlayerA, -1000, 0);
+	RunSteps(1, false);
+	TestTrue(TEXT("시야 상실 신호"), AI->HasTransitionSignal(ESignal::TargetLost));
+	TestEqual(TEXT("신호만으로는 교전 유지"), AI->GetBehavior(), EState::Chase);
+	Transition();
+	TestEqual(TEXT("수색 상태 진입"), AI->GetBehavior(), EState::Search);
+
+	// 수색 중 재발견: 전환을 보류하는 동안 표적을 바꾸거나 쫓거나 공격하지 않는다.
+	Place(PlayerA, 4000, 0);
+	RunSteps(1, false);
+	TestTrue(TEXT("수색 중 재발견 신호"), AI->HasTransitionSignal(ESignal::CombatRequested));
+	RunSteps(3, false);
+	TestEqual(TEXT("보류 중 수색 유지"), AI->GetBehavior(), EState::Search);
+	TestTrue(TEXT("보류 중 표적 유지"), AI->GetCurrentTarget() == PlayerA);
+	TestFalse(TEXT("보류 중 추격 이동 없음"), AI->MoveGoalActor.Get() == PlayerA);
+	TestEqual(TEXT("보류 중 공격 없음"), Combat->GetPhase(), EPDHunterAttackPhase::Idle);
+	TestFalse(TEXT("보류 중 수색 완료 없음"), AI->HasTransitionSignal(ESignal::SearchFinished));
+
+	// 시야로 생긴 요청은 판단마다 다시 확인한다. 보류 중에 가려지면 다음 판단에서 사라진다.
+	Place(PlayerA, -1000, 0);
+	RunSteps(1, false);
+	TestFalse(TEXT("가려진 뒤에는 이전 발견 요청이 남지 않음"), AI->HasTransitionSignal(ESignal::CombatRequested));
+	TestEqual(TEXT("요청이 사라져도 수색 유지"), AI->GetBehavior(), EState::Search);
+
+	// 요청 표적과 교전 표적은 같은 규칙: 우선 표적이 앞선 요청을 바꾸면 진입이 그 표적을 적용한다.
+	Place(PlayerB, 4000, 300);
+	TestTrue(TEXT("수색 중 우선 표적 요청"), AI->SetPriorityTarget(PlayerB));
+	TestTrue(TEXT("진입 전에는 현재 표적 유지"), AI->GetCurrentTarget() == PlayerA);
+	TestTrue(TEXT("우선 표적 교전 신호"), AI->HasTransitionSignal(ESignal::CombatRequested));
+	Transition();
+	TestEqual(TEXT("수색 → 교전"), AI->GetBehavior(), EState::Chase);
+	TestTrue(TEXT("진입이 요청 표적을 적용"), AI->GetCurrentTarget() == PlayerB);
+	TestTrue(TEXT("요청 표적의 유지시간 시작"), AI->IsTargetLocked());
+	RunSteps(1, true);
+	TestTrue(TEXT("교전 진입 뒤에 추격"), AI->MoveGoalActor.Get() == PlayerB);
+
+	// 교전 → 수색 → 귀환. 귀환 도착을 보려고 시작 위치에서 떨어뜨린다.
+	Hunter->SetActorLocation(FVector(-2000, 0, 0));
+	Place(PlayerA, -1000, 0);
+	Place(PlayerB, -1000, 300);
+	RunSteps(1, true);
+	TestEqual(TEXT("다시 수색"), AI->GetBehavior(), EState::Search);
+	RunSteps(38, true);
+	TestEqual(TEXT("수색 시간 동안 수색"), AI->GetBehavior(), EState::Search);
+	RunSteps(3, true);
+	TestEqual(TEXT("수색을 마치면 귀환"), AI->GetBehavior(), EState::Return);
+	TestEqual(TEXT("귀환 단계"), Hunter->GetEncounterPhase(), EPDBossEncounterPhase::Returning);
+
+	// 판단 사이에 시작 위치에 도착해도 다음 판단 전에는 대기로 가지 않는다. 같은 판단에서는 재발견이 먼저다.
+	Place(PlayerA, 1000, 0);
+	RunSteps(4, true);
+	TestEqual(TEXT("귀환 중 0.4초 목격은 귀환"), AI->GetBehavior(), EState::Return);
+	Hunter->SetActorLocation(FVector::ZeroVector);
+	Place(PlayerA, 1000, 0);
+	TestFalse(TEXT("판단 사이 프레임"), Tick(true));
+	TestEqual(TEXT("판단 사이 도착으로는 대기로 가지 않음"), AI->GetBehavior(), EState::Return);
+	TestFalse(TEXT("판단 전에는 도착 신호 없음"), AI->HasTransitionSignal(ESignal::ArrivedHome));
+	TestTrue(TEXT("다음 판단 프레임"), Tick(true));
+	TestEqual(TEXT("같은 판단의 재발견이 귀환 완료보다 먼저"), AI->GetBehavior(), EState::Chase);
+	TestEqual(TEXT("재교전 단계"), Hunter->GetEncounterPhase(), EPDBossEncounterPhase::Engaged);
+	TestTrue(TEXT("재발견한 플레이어가 표적"), AI->GetCurrentTarget() == PlayerA);
+	TestEqual(TEXT("재교전 시 피해 참여 유지"), Hunter->GetDamageContribution(PlayerA->GetPlayerState()), 10.0f);
+
+	// 귀환 → 대기: 도착 신호를 낸 판단 뒤에만 진입하고, 진입이 체력 유지·피해 참여 정리를 한다.
+	Place(PlayerA, -1000, 0);
+	Place(PlayerB, -1000, 300);
+	RunSteps(1, true);
+	TestEqual(TEXT("시작 위치에서 수색"), AI->GetBehavior(), EState::Search);
+	for (int32 Guard = 0; Guard < 200 && AI->GetBehavior() == EState::Search; ++Guard) Tick(true);
+	TestEqual(TEXT("수색 후 귀환"), AI->GetBehavior(), EState::Return);
+	TestFalse(TEXT("귀환 진입 직후에는 도착 신호 없음"), AI->HasTransitionSignal(ESignal::ArrivedHome));
+	TestEqual(TEXT("귀환 진입 직후 피해 참여 유지"), Hunter->GetDamageContribution(PlayerA->GetPlayerState()), 10.0f);
+	TestFalse(TEXT("귀환 뒤 판단 사이 프레임"), Tick(true));
+	TestEqual(TEXT("판단 전에는 귀환 유지"), AI->GetBehavior(), EState::Return);
+	TestTrue(TEXT("귀환 뒤 판단 프레임"), Tick(true));
+	TestEqual(TEXT("도착 판단으로 대기"), AI->GetBehavior(), EState::Idle);
+	TestEqual(TEXT("대기 단계"), Hunter->GetEncounterPhase(), EPDBossEncounterPhase::Dormant);
+	TestEqual(TEXT("귀환 후 남은 체력 유지"), HunterASC->GetNumericAttribute(UPDHealthAttributeSet::GetHealthAttribute()), 1590.0f);
+	TestEqual(TEXT("귀환 후 피해 참여 정리"), Hunter->GetDamageContribution(PlayerA->GetPlayerState()), 0.0f);
+
+	// 피격 요청은 공격자가 보이지 않아도 교전 진입이 소비할 때까지 유지한다.
+	UPDGE_Damage::ApplyDamage(*PlayerASC, *HunterASC, 10.0f, PlayerA);
+	RunSteps(2, false);
+	TestTrue(TEXT("피격 요청은 판단 뒤에도 유지"), AI->HasTransitionSignal(ESignal::CombatRequested));
+	TestEqual(TEXT("보류 중에는 대기 유지"), AI->GetBehavior(), EState::Idle);
+	Transition();
+	TestEqual(TEXT("피격으로 교전"), AI->GetBehavior(), EState::Chase);
+	TestTrue(TEXT("공격자가 표적"), AI->GetCurrentTarget() == PlayerA);
+
+	// 처치되면 기존 정지 경로가 멈추고 더는 판단·전환하지 않는다.
+	UPDGE_Damage::ApplyDamage(*PlayerASC, *HunterASC, 5000.0f, PlayerA);
+	PDTestWorldUtils::AdvanceTimers(*World, 0.1f);
+	TestEqual(TEXT("처치 후 행동 정지"), AI->GetBehavior(), EState::Stopped);
+	TestFalse(TEXT("처치 후 교전 신호 없음"), AI->HasTransitionSignal(ESignal::CombatRequested));
+	TestFalse(TEXT("처치 후 상태 진입 거부"), AI->EnterStateTreeBehavior(EState::Chase));
+	TestFalse(TEXT("처치 후 판단 없음"), Tick(true));
 
 	PDTestWorldUtils::DestroyTestWorld(World);
 	return true;

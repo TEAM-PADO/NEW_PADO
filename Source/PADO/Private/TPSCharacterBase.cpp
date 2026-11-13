@@ -20,6 +20,7 @@
 #include "PADO/AbilitySystem/Tag/PDAbilityGameplayTags.h"
 #include "PADO/Character/PDCharacterAbilityData.h"
 #include "PADO/Character/PDPlayerState.h"
+#include "PADO/Character/PDFirstPersonAimComponent.h"
 #include "PADO/Character/PDRecoilComponent.h"
 #include "PADO/Character/PDRunNoiseComponent.h"
 #include "PADO/Character/PDClothingMaterialComponent.h"
@@ -27,6 +28,7 @@
 #include "Sound/SoundBase.h"
 #include "PADO/Interaction/Component/PDInteractionComponent.h"
 #include "PADO/Item/Component/PDHeldItemComponent.h"
+#include "PADO/Item/Component/PDWeaponMagazineComponent.h"
 #include "PADO/Item/Definition/PDItemDefinition.h"
 #include "PADO/Item/PDWorldItemActor.h"
 #include "TimerManager.h"
@@ -108,6 +110,7 @@ ATPSCharacterBase::ATPSCharacterBase(const FObjectInitializer& ObjectInitializer
     Flashlight->SetVisibility(false);
     // Subobject names are the keys of values saved in derived Blueprints. Do not rename.
     RecoilComponent = CreateDefaultSubobject<UPDRecoilComponent>(TEXT("Recoil"));
+    FirstPersonAim = CreateDefaultSubobject<UPDFirstPersonAimComponent>(TEXT("FirstPersonAim"));
     RunNoiseComponent = CreateDefaultSubobject<UPDRunNoiseComponent>(TEXT("RunNoise"));
     CharacterAbilitySource = CreateDefaultSubobject<UPDAbilitySourceComponent>(TEXT("CharacterAbilitySource"));
     ClothingMaterialComponent = CreateDefaultSubobject<UPDClothingMaterialComponent>(TEXT("ClothingMaterials"));
@@ -143,7 +146,7 @@ void ATPSCharacterBase::NotifyControllerChanged()
     // Intent held by the previous local controller must not outlive it.
     if (!IsLocallyControlled())
     {
-        SetAimState(EPDAimState::Idle);
+        if (HasAuthority()) SetAimState(EPDAimState::Idle);
         SetSprintIntent(false);
         SetWalkIntent(false);
         SetCrouchIntent(false);
@@ -259,10 +262,25 @@ void ATPSCharacterBase::AddCrouchCameraOffset(float HeightAdjustment)
 
 void ATPSCharacterBase::UpdateCrouchCamera(float DeltaSeconds)
 {
-    if (!CameraBoom || FMath::IsNearlyZero(CrouchCameraOffset)) return;
+    if (!CameraBoom) return;
     const float NewOffset = DecayCrouchCameraOffset(CrouchCameraOffset, DeltaSeconds, CrouchCameraInterpSpeed);
-    CameraBoom->TargetOffset.Z += NewOffset - CrouchCameraOffset;
+    float TargetMoveHeight = 0.f;
+    const UCharacterMovementComponent* Movement = GetCharacterMovement();
+    if (bIsCrouched && Movement->IsMovingOnGround())
+    {
+        const float MaxSpeed = Movement->GetMaxSpeed();
+        const float GroundSpeed = Movement->Velocity.Size2D();
+        if (MaxSpeed > SMALL_NUMBER)
+        {
+            TargetMoveHeight = CrouchMoveCameraHeight * FMath::Clamp(GroundSpeed / MaxSpeed, 0.f, 1.f);
+        }
+    }
+    const float NewMoveOffset = TargetMoveHeight + DecayCrouchCameraOffset(
+        CrouchMoveCameraOffset - TargetMoveHeight, DeltaSeconds, CrouchCameraInterpSpeed);
+    // TargetOffset is world-space, so the height stays vertical at every camera pitch.
+    CameraBoom->TargetOffset.Z += (NewOffset - CrouchCameraOffset) + (NewMoveOffset - CrouchMoveCameraOffset);
     CrouchCameraOffset = NewOffset;
+    CrouchMoveCameraOffset = NewMoveOffset;
 }
 
 void ATPSCharacterBase::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
@@ -295,6 +313,11 @@ void ATPSCharacterBase::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
     OutResult.Location = LastCameraLocation = Smoothed;
     ActionCameraOffset = Smoothed - Desired;
     UpdateSpectatingCamera(DeltaTime, OutResult);
+    // 1인칭 조준은 3인칭 카메라 계산이 끝난 뒤 시점을 눈으로 옮긴다. 3인칭 보간 상태는 건드리지 않는다.
+    if (FirstPersonAim)
+    {
+        FirstPersonAim->ApplyToView(DeltaTime, OutResult);
+    }
 }
 
 void ATPSCharacterBase::BecomeViewTarget(APlayerController* PC)
@@ -616,11 +639,22 @@ void ATPSCharacterBase::ToggleAiming()
 
 void ATPSCharacterBase::SetAimState(EPDAimState NewAimState)
 {
+    // 재장전과 조준은 함께 하지 않는다. 재장전 중의 조준 입력은 무시하고 지금 단계를 유지한다.
+    if (NewAimState == EPDAimState::Aiming && IsHeldItemReloading())
+    {
+        return;
+    }
     if (NewAimState != EPDAimState::Idle && !CanEnterAimState())
     {
         NewAimState = EPDAimState::Idle;
     }
+    const bool bChanged = AimState != NewAimState;
     AimState = NewAimState;
+    if (bChanged)
+    {
+        if (HasAuthority()) ForceNetUpdate();
+        else if (IsLocallyControlled()) ServerSetAimState(NewAimState);
+    }
     // Both raised states share the predicted aim intent, so the server replays the same speed.
     // A throw in progress keeps it raised after the input lets go.
     SetAimIntent(NewAimState != EPDAimState::Idle || IsAimHeldByAction());
@@ -628,9 +662,30 @@ void ATPSCharacterBase::SetAimState(EPDAimState NewAimState)
 
 EPDAimState ATPSCharacterBase::GetAimState() const
 {
+    if (!IsAlive()) return EPDAimState::Idle;
     if (AimState != EPDAimState::Idle) return AimState;
     if (IsAimHeldByAction()) return EPDAimState::Shouldered;
     return GetTPSMovement()->IsAiming() ? EPDAimState::Aiming : EPDAimState::Idle;
+}
+
+void ATPSCharacterBase::ServerSetAimState_Implementation(EPDAimState NewAimState)
+{
+    if (NewAimState != EPDAimState::Idle && NewAimState != EPDAimState::Shouldered
+        && NewAimState != EPDAimState::Aiming) return;
+    if (NewAimState != EPDAimState::Idle && !CanEnterAimState()) NewAimState = EPDAimState::Idle;
+    if (AimState == NewAimState) return;
+    // 이동 속도/예측은 기존 CMC 이동 패킷을 따릅니다. 이 RPC는 표시 단계만 전달합니다.
+    AimState = NewAimState;
+    ForceNetUpdate();
+}
+
+bool ATPSCharacterBase::IsHeldItemReloading() const
+{
+    const UPDHeldItemComponent* HeldItems = GetHeldItemComponent();
+    const APDWorldItemActor* HeldItem = HeldItems ? HeldItems->GetHeldItem() : nullptr;
+    const UPDWeaponMagazineComponent* Magazine = HeldItem ? HeldItem->GetMagazineComponent() : nullptr;
+    // 요청한 순간부터 본다. 소유 클라이언트는 서버의 재장전 상태가 오기 전에 조준을 푼다.
+    return Magazine && (Magazine->IsReloading() || Magazine->IsReloadRequested());
 }
 
 bool ATPSCharacterBase::IsAimHeldByAction() const
@@ -655,8 +710,13 @@ bool ATPSCharacterBase::CanEnterAimState() const
 void ATPSCharacterBase::UpdateAimState()
 {
     // Losing the weapon while raised leaves nothing to aim; drop and destruction both end here.
-    // Only the machine that chose the state resets it, so the server never overrides predicted intent.
-    if (AimState != EPDAimState::Idle && !CanEnterAimState())
+    // 원격 프록시는 보유품 복제 도착 순서 때문에 수신한 조준 단계를 지우면 안 됩니다.
+    if ((HasAuthority() || IsLocallyControlled()) && AimState != EPDAimState::Idle && !CanEnterAimState())
+    {
+        SetAimState(EPDAimState::Idle);
+    }
+    // 조준 중에 재장전을 요청하면 조준을 풀고 평상시로 돌아간다. 재장전이 끝나도 다시 조준하지 않는다.
+    if ((HasAuthority() || IsLocallyControlled()) && AimState == EPDAimState::Aiming && IsHeldItemReloading())
     {
         SetAimState(EPDAimState::Idle);
     }
@@ -829,6 +889,7 @@ void ATPSCharacterBase::MulticastAnimationPulse_Implementation(UAnimMontage* Mon
 void ATPSCharacterBase::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+    DOREPLIFETIME_CONDITION(ATPSCharacterBase, AimState, COND_SkipOwner);
     DOREPLIFETIME_CONDITION(ATPSCharacterBase, ReplicatedAimRotation, COND_SkipOwner);
     DOREPLIFETIME(ATPSCharacterBase, AnimationProfile);
     DOREPLIFETIME(ATPSCharacterBase, AnimationAction);

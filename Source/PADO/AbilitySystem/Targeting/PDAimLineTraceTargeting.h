@@ -133,6 +133,7 @@ private:
 	/**
 	 * 화면 중앙 방향에 퍼짐을 적용한 지점이다. 2단계 판정의 목표점이 된다.
 	 * OutViewStart는 시선 위에서 사수의 몸과 같은 깊이로 앞당긴 지점이다.
+	 * 시점이 사수의 몸(캡슐) 안이면(1인칭 조준 카메라) 앞당기지 않고 시점 그대로다.
 	 */
 	bool ResolveAimPoint(
 		const FPDActionTargetingContext& Context,

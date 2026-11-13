@@ -66,6 +66,14 @@ void UPDAIRangedAttackAbility::BeginPreparation()
 	}
 	// 무기가 없으면 준비하지 않고 무기를 들 때까지 기다린다. 빈 탄창이면 1.5초 준비 없이 재장전부터 한다.
 	if (TryWaitForWeapon() || TryHandleEmptyMagazine()) return;
+	if (auto* Controller = Cast<APDRangedEnemyController>(Enemy->GetController()))
+	{
+		FName AimBone;
+		if (!Controller->IsMovingToFirePosition() && Controller->CanFireFromCurrentPosition(&AimBone))
+		{
+			Controller->SetShotSpread(0.0f, AimBone);
+		}
+	}
 	LastWaitReason.Reset();
 	GetWorld()->GetTimerManager().SetTimer(AttackTimer, this, &UPDAIRangedAttackAbility::FireOnce, PreparationSeconds, false);
 }
@@ -102,6 +110,17 @@ void UPDAIRangedAttackAbility::FireOnce()
 		return;
 	}
 
+	FName AimBone;
+	if (Controller->IsMovingToFirePosition() || !Controller->CanFireFromCurrentPosition(&AimBone))
+	{
+		if (!Controller->HasSelectedCover())
+		{
+			Controller->TryMoveToFirePosition();
+		}
+		ScheduleRecheck(TEXT("사격 위치의 사선 또는 발사 공간이 막혔습니다"), WeaponRecheckSeconds);
+		return;
+	}
+
 	// 이번 교전에서 아직 경고하지 않았으면 일반 연발 대신 경고사격을 한다.
 	const bool bWarning = !Enemy->HasFiredWarningShot();
 	if (bWarning)
@@ -113,7 +132,7 @@ void UPDAIRangedAttackAbility::FireOnce()
 	}
 	else
 	{
-		Controller->SetShotSpread(BurstSpreadHalfAngle);
+		Controller->SetShotSpread(BurstSpreadHalfAngle, AimBone);
 		ShotsRemaining = FireDefinition->FireMode == EPDFireMode::Automatic ? 0
 			: (FireDefinition->FireMode == EPDFireMode::Burst ? FireDefinition->BurstCount : 1);
 	}

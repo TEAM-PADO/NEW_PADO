@@ -38,11 +38,11 @@ APDRangedEnemy::APDRangedEnemy(const FObjectInitializer& ObjectInitializer)
 void APDRangedEnemy::GetActorEyesViewPoint(FVector& OutLocation, FRotator& OutRotation) const
 {
 	Super::GetActorEyesViewPoint(OutLocation, OutRotation);
-	if (bInvestigationScanActive)
+	if (!bCombatAiming)
 	{
-		// AI Perception이 읽는 방향만 돌린다. 캐릭터 몸의 회전은 유지한다.
+		// 순찰과 수색 시 몸 방향에 ABP와 같은 살피기 오프셋을 더한다.
 		OutRotation = GetActorRotation();
-		OutRotation.Yaw += InvestigationScanYaw;
+		if (bInvestigationScanActive) OutRotation.Yaw += InvestigationScanYaw;
 	}
 }
 

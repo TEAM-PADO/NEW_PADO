@@ -41,7 +41,10 @@ public:
 	FVector GetCoverHideLocation() const { return SelectedCover.HideLocation; }
 	FVector GetCoverFireLocation() const { return SelectedCover.FireLocation; }
 	const FPDAICoverSelection& GetSelectedCover() const { return SelectedCover; }
-	bool CanFireFromCurrentPosition() const;
+	bool CanFireFromCurrentPosition(FName* OutBone = nullptr) const;
+	bool TryMoveToFirePosition();
+	bool IsMovingToFirePosition() const;
+	void StopFirePositionMove();
 	float GetCoverMoveSpeed() const { return FMath::Max(1.0f, CoverMoveSpeed); }
 	/** StateTree가 복사한 위치와 현재 선정 결과가 같은 세대인지 확인한다. */
 	uint32 BeginCoverCycle();
@@ -50,6 +53,10 @@ public:
 	bool HasVisibleTarget() const { return IsValid(CurrentTarget); }
 	bool HasNoiseToInvestigate() const { return TargetSensing->HasNoise(); }
 	FVector GetInvestigateLocation() const { return TargetSensing->GetNoiseLocation(); }
+	bool HasNewInvestigationNoise() const
+	{
+		return HasNoiseToInvestigate() && FVector::DistSquared(GetInvestigateLocation(), InvestigationNoiseLocation) > FMath::Square(150.0f);
+	}
 	void ClearInvestigateNoise();
 	bool HasLastSeenLocationToInvestigate() const { return TargetSensing->HasLastSeenLocation(); }
 	FVector GetLastSeenLocation() const { return TargetSensing->GetLastSeenLocation(); }
@@ -64,6 +71,12 @@ public:
 	/** EQS에는 피격 순간의 위협 눈 위치만 제공한다. 현재 공격자 위치는 다시 읽지 않는다. */
 	bool GetHitCoverQueryThreat(int32 QueryID, FVector& OutLocation) const;
 	void FailHitCoverResponse(bool bNotify = true);
+	void ContinueHitApproach();
+	uint32 GetHitRevision() const { return HitRevision; }
+	bool HasStartedHitApproach() const { return bHitApproaching; }
+	bool FindHitApproachGoal(FVector& OutGoal, bool bEvade) const;
+	float GetHitSearchSeconds() const { return HitSearchSeconds; }
+	float GetHitAlertSeconds() const { return HitAlertSeconds; }
 	UFUNCTION(BlueprintCallable, Category="AI Test|Investigation") void ClearHitDirectionInvestigation();
 	void BeginCombatFocus();
 	void EndCombatFocus();
@@ -75,6 +88,7 @@ public:
 	 * 일반 연발: 발마다 원뿔 안에서 방향을 새로 뽑는다(0이면 퍼짐 없음).
 	 */
 	void SetShotSpread(float HalfAngleDegrees);
+	void SetShotSpread(float HalfAngleDegrees, FName AimBone);
 	/**
 	 * 경고사격: 표적의 머리 위를 겨눈다. 판정마다 표적의 현재 위치로 다시 계산한다.
 	 * MissAngleDegrees는 무기 퍼짐보다 커야 하고, ClearanceCm는 총구가 눈보다 낮아 생기는 차이를 덮는다.
@@ -82,6 +96,7 @@ public:
 	void SetWarningShotAim(AActor* Target, float MissAngleDegrees, float ClearanceCm);
 	void ClearShotAim();
 	virtual void GetPlayerViewPoint(FVector& OutLocation, FRotator& OutRotation) const override;
+	virtual FVector GetFocalPointOnActor(const AActor* Actor) const override;
 
 	UFUNCTION(BlueprintNativeEvent, Category="AI Test")
 	bool IsHostile(AActor* Candidate) const;
@@ -119,7 +134,8 @@ protected:
 	void ResetHitCoverSearch();
 	void OnHitCoverQueryFinished(TSharedPtr<FEnvQueryResult> Result);
 	bool TrySelectHitCover(const FVector& Candidate, EPDAICoverPosture Posture, FPDAICoverSelection& OutCover, float& OutScore) const;
-	bool HasFireLine(const FVector& Fire, AActor* Target, bool bActualPosition = false) const;
+	bool HasFireLine(const FVector& Fire, AActor* Target, bool bActualPosition = false,
+		FName* OutBone = nullptr) const;
 	void UpdateInvestigationScan();
 	void ResetCombatCover();
 	void RefreshSelectedCover();
@@ -138,6 +154,10 @@ protected:
 
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="AI Test|Target")
 	TObjectPtr<AActor> CurrentTarget;
+	TWeakObjectPtr<AActor> ShotAimTarget;
+	FName ShotAimBone;
+	FAIRequestID FirePositionMoveId = FAIRequestID::InvalidRequest;
+	float NextFirePositionSearchTime = 0.0f;
 	/** EQS는 위치 후보만 반환한다. 최종 가림·사선·경로는 C++에서 검사한다. */
 	UPROPERTY(EditDefaultsOnly, Category="AI Test|Cover") TObjectPtr<UEnvQuery> CoverQuery;
 	/** 직선거리순으로 검사하되 경로 점수가 가장 낮은 후보를 선택한다. 0이면 개수 제한이 없다. */
@@ -180,6 +200,16 @@ protected:
 	/** 시야 밖 피격 대응 전용 탐색 반경. 교전용 엄폐 탐색과 별도로 제한한다. */
 	UPROPERTY(EditDefaultsOnly, Category="AI Test|Hit Cover", meta=(ClampMin="50.0", Units="cm"))
 	float HitCoverSearchRadiusCm = 800.0f;
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Hit Cover", meta=(ClampMin="100", Units="cm"))
+	float MaxHitApproachDistanceCm = 3000.0f;
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Hit Cover", meta=(ClampMin="0.1", Units="s"))
+	float HitSearchSeconds = 6.0f;
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Hit Cover", meta=(ClampMin="0.1", Units="s"))
+	float HitAlertSeconds = 8.0f;
+	FVector HitApproachOrigin = FVector::ZeroVector;
+	TArray<FVector> VisitedHitCover;
+	uint32 HitRevision = 0;
+	bool bHitApproaching = false;
 	EPDAICoverSearchStatus HitCoverSearchStatus = EPDAICoverSearchStatus::Idle;
 	FPDAICoverSelection SelectedHitCover;
 	FVector HitThreatEyeLocation = FVector::ZeroVector;
@@ -194,6 +224,8 @@ protected:
 	bool bPreviousUseControllerDesiredRotation = false;
 	FTimerHandle InvestigationScanTimer;
 	float InvestigationScanStartTime = 0.0f;
+	FVector InvestigationNoiseLocation = FVector::ZeroVector;
+	float InvestigationScanDirection = -1.0f;
 
 	float ShotSpreadHalfAngle = 0.0f;
 	TWeakObjectPtr<AActor> WarningShotTarget;

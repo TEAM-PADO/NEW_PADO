@@ -1,4 +1,5 @@
 #include "PDRangedEnemyController.h"
+#include "AI/PDAIAim.h"
 #include "PDRangedEnemy.h"
 #include "PADO/AI/Components/PDAITargetSensingComponent.h"
 #include "PDAICoverPoint.h"
@@ -25,6 +26,7 @@
 #include "EnvironmentQuery/EnvQueryTypes.h"
 #include "NavigationSystem.h"
 #include "NavigationPath.h"
+#include "Navigation/PathFollowingComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/MeshComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -65,12 +67,20 @@ APDRangedEnemyController::APDRangedEnemyController()
 
 void APDRangedEnemyController::SetShotSpread(const float HalfAngleDegrees)
 {
+	SetShotSpread(HalfAngleDegrees, GetPawn() && CurrentTarget ? PDAIAim::SelectBone(*GetPawn(), *CurrentTarget) : NAME_None);
+}
+
+void APDRangedEnemyController::SetShotSpread(const float HalfAngleDegrees, const FName AimBone)
+{
 	WarningShotTarget.Reset();
+	ShotAimTarget = CurrentTarget;
+	ShotAimBone = AimBone;
 	ShotSpreadHalfAngle = FMath::Clamp(HalfAngleDegrees, 0.0f, 45.0f);
 }
 
 void APDRangedEnemyController::SetWarningShotAim(AActor* Target, const float MissAngleDegrees, const float ClearanceCm)
 {
+	ShotAimTarget.Reset();
 	ShotSpreadHalfAngle = 0.0f;
 	WarningShotTarget = Target;
 	WarningShotMissAngle = FMath::Clamp(MissAngleDegrees, 0.0f, 89.0f);
@@ -79,6 +89,7 @@ void APDRangedEnemyController::SetWarningShotAim(AActor* Target, const float Mis
 
 void APDRangedEnemyController::ClearShotAim()
 {
+	ShotAimTarget.Reset();
 	ShotSpreadHalfAngle = 0.0f;
 	WarningShotTarget.Reset();
 }
@@ -99,6 +110,8 @@ void APDRangedEnemyController::GetPlayerViewPoint(FVector& OutLocation, FRotator
 		OutRotation = (Center + FVector::UpVector * Lift - OutLocation).Rotation();
 		return;
 	}
+	if (const AActor* Target = ShotAimTarget.Get())
+		OutRotation = (PDAIAim::GetPoint(*Target, ShotAimBone) - OutLocation).Rotation();
 	const APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn());
 	const float Spread = FMath::Clamp(ShotSpreadHalfAngle + (Enemy ? Enemy->GetHitAimPunchSpreadDegrees() : 0.0f), 0.0f, 45.0f);
 	if (Spread > 0.0f)
@@ -106,6 +119,13 @@ void APDRangedEnemyController::GetPlayerViewPoint(FVector& OutLocation, FRotator
 		// 매 발 현재 추가 퍼짐을 읽어 연발 도중의 피격도 반영한다. 지각/몸 회전은 바꾸지 않는다.
 		OutRotation = FMath::VRandCone(OutRotation.Vector(), FMath::DegreesToRadians(Spread)).Rotation();
 	}
+}
+
+FVector APDRangedEnemyController::GetFocalPointOnActor(const AActor* Actor) const
+{
+	if (Actor && Actor == CurrentTarget)
+		return PDAIAim::GetPoint(*Actor, Actor == ShotAimTarget.Get() ? ShotAimBone : NAME_None);
+	return Super::GetFocalPointOnActor(Actor);
 }
 
 void APDRangedEnemyController::OnPossess(APawn* InPawn)
@@ -401,78 +421,151 @@ bool APDRangedEnemyController::IsHiddenFromThreat(const FVector& Hide, const FVe
 		&& GetWorld()->LineTraceTestByChannel(ThreatEye, Head, ShotChannel, Params);
 }
 
-bool APDRangedEnemyController::HasFireLine(const FVector& Fire, AActor* Target, const bool bActualPosition) const
+bool APDRangedEnemyController::HasFireLine(const FVector& Fire, AActor* Target, const bool bActualPosition,
+	FName* OutBone) const
 {
 	const APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn());
 	if (!Enemy || !IsValid(Target)) return false;
-	FVector Eye;
-	FRotator Rotation;
-	Enemy->GetActorEyesViewPoint(Eye, Rotation);
-	const float HalfHeight = Enemy->GetCoverHalfHeight(EPDAICoverPosture::Standing);
-	const FVector ExpectedActorLocation = Fire + FVector(0, 0, HalfHeight);
-	FVector TargetEye;
-	Target->GetActorEyesViewPoint(TargetEye, Rotation);
-	const FRotator ExpectedAim = (TargetEye - ExpectedActorLocation).Rotation();
-	const APDRangedEnemy* Defaults = Enemy->GetClass()->GetDefaultObject<APDRangedEnemy>();
-	FVector Origin = bActualPosition ? Eye : ExpectedActorLocation
-		+ FVector(0, 0, Defaults->BaseEyeHeight * Enemy->GetActorScale3D().Z);
+
+	const UPDHeldItemComponent* HeldItems = Enemy->GetHeldItemComponent();
+	const APDWorldItemActor* Item = HeldItems ? HeldItems->GetHeldItem() : nullptr;
 	const UPDAimLineTraceTargeting* Targeting = GetHeldShotTargeting(*Enemy);
-	if (Targeting)
+	const EPDAimTraceOrigin* Override = Targeting ? Targeting->OriginByAimState.Find(EPDAimState::Shouldered) : nullptr;
+	const EPDAimTraceOrigin TraceOrigin = Override ? *Override
+		: Targeting ? Targeting->TraceOrigin : EPDAimTraceOrigin::SourceViewPoint;
+	const FVector ActorLocation = bActualPosition ? Enemy->GetActorLocation()
+		: Fire + FVector(0, 0, Enemy->GetCoverHalfHeight(EPDAICoverPosture::Standing));
+	FVector Eye;
+	FRotator EyeRotation;
+	Enemy->GetActorEyesViewPoint(Eye, EyeRotation);
+	if (!bActualPosition)
 	{
-		const EPDAimTraceOrigin* Override = Targeting->OriginByAimState.Find(EPDAimState::Shouldered);
-		const EPDAimTraceOrigin TraceOrigin = Override ? *Override : Targeting->TraceOrigin;
+		const APDRangedEnemy* Defaults = Enemy->GetClass()->GetDefaultObject<APDRangedEnemy>();
+		Eye = ActorLocation + FVector(0, 0, Defaults->BaseEyeHeight * Enemy->GetActorScale3D().Z);
+	}
+
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(PDAICoverFire), true, Enemy);
+	Params.AddIgnoredActor(Target);
+	if (Item) Params.AddIgnoredActor(Item);
+	TArray<AActor*> Attached;
+	Enemy->GetAttachedActors(Attached, true, true);
+	Params.AddIgnoredActors(Attached);
+	Attached.Reset();
+	Target->GetAttachedActors(Attached, true, true);
+	Params.AddIgnoredActors(Attached);
+	const ECollisionChannel Channel = GetHeldShotChannel(*Enemy);
+	const auto CanReach = [&](const FVector& Point)
+	{
+		const FRotator Aim = (Point - Eye).Rotation();
+		if (GetWorld()->LineTraceTestByChannel(Eye, Point, Channel, Params)) return false;
+
+		FVector Origin = Eye;
 		if (TraceOrigin == EPDAimTraceOrigin::SourceActor)
 		{
-			Origin = ExpectedActorLocation;
+			Origin = ActorLocation;
 		}
 		else if (TraceOrigin == EPDAimTraceOrigin::ItemSocket)
 		{
-			if (!bActualPosition)
+			if (bActualPosition)
 			{
-				// 후보 검사는 고정된 기립 조준 기준을 쓰고 현재 자세·애니메이션을 읽지 않는다.
-				const FTransform ExpectedTransform(FRotator(0, ExpectedAim.Yaw, 0),
-					ExpectedActorLocation, Enemy->GetActorScale3D());
-				Origin = ExpectedTransform.TransformPosition(CoverStandingMuzzleOffset);
-			}
-			else
-			{
-				// 도착 후에는 기준값을 쓰지 않고 실제 총구 사선을 다시 확인한다.
-				const UPDHeldItemComponent* HeldItems = Enemy->GetHeldItemComponent();
-				const APDWorldItemActor* Item = HeldItems ? HeldItems->GetHeldItem() : nullptr;
-				const UMeshComponent* Mesh = IsValid(Item) ? Item->GetItemMesh() : nullptr;
+				const UMeshComponent* Mesh = Item ? Item->GetItemMesh() : nullptr;
 				if (Mesh && Mesh->DoesSocketExist(Targeting->ItemSocketName))
 				{
 					Origin = Mesh->GetSocketLocation(Targeting->ItemSocketName);
 				}
 			}
+			else
+			{
+				const FTransform Standing(FRotator(0, Aim.Yaw, 0), ActorLocation, Enemy->GetActorScale3D());
+				Origin = Standing.TransformPosition(CoverStandingMuzzleOffset);
+			}
+			if (FVector::DotProduct(Point - Origin, Aim.Vector()) <= 0.0f) Origin = Eye;
 		}
-		Origin += ExpectedAim.RotateVector(Targeting->OriginOffset);
-	}
-	FCollisionQueryParams Params(SCENE_QUERY_STAT(PDAICoverFire), false);
-	Params.AddIgnoredActor(Enemy);
-	Params.AddIgnoredActor(Target);
-	if (const UPDHeldItemComponent* HeldItems = Enemy->GetHeldItemComponent())
+		if (Targeting) Origin += Aim.RotateVector(Targeting->OriginOffset);
+		return Origin.Equals(Eye) || !GetWorld()->LineTraceTestByChannel(Origin, Point, Channel, Params);
+	};
+	if (bActualPosition && ShotAimTarget.Get() == Target && CanReach(PDAIAim::GetPoint(*Target, ShotAimBone)))
 	{
-		if (const APDWorldItemActor* Item = HeldItems->GetHeldItem()) Params.AddIgnoredActor(Item);
+		if (OutBone) *OutBone = ShotAimBone;
+		return true;
 	}
-	FHitResult Hit;
-	const bool bBlocked = GetWorld()->LineTraceSingleByChannel(Hit, Origin, TargetEye, GetHeldShotChannel(*Enemy), Params);
-	if (bBlocked && CVarCoverDebug.GetValueOnGameThread() > 1)
-	{
-		UE_LOG(LogTemp, Log, TEXT("[CoverFireLine] %s mode=%s origin=%s target=%s hit=%s component=%s impact=%s penetrating=%d"),
-			*GetName(), bActualPosition ? TEXT("Actual") : TEXT("Candidate"), *Origin.ToCompactString(),
-			*TargetEye.ToCompactString(), *GetNameSafe(Hit.GetActor()), *GetNameSafe(Hit.GetComponent()),
-			*Hit.ImpactPoint.ToCompactString(), Hit.bStartPenetrating != 0);
-	}
-	return !bBlocked;
+	return PDAIAim::SelectReachableBone(*Target, CanReach, OutBone);
 }
 
-bool APDRangedEnemyController::CanFireFromCurrentPosition() const
+bool APDRangedEnemyController::CanFireFromCurrentPosition(FName* OutBone) const
 {
 	const APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn());
-	if (!Enemy || !Enemy->HasCoverPosture(EPDAICoverPosture::Standing) || !IsValid(CurrentTarget)) return false;
-	const FVector Floor = Enemy->GetActorLocation() - FVector(0, 0, Enemy->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
-	return HasFireLine(Floor, CurrentTarget, true);
+	if (!Enemy || !Enemy->HasCoverPosture(EPDAICoverPosture::Standing)
+		|| !HasFireLine(FVector::ZeroVector, CurrentTarget, true, OutBone)) return false;
+	UPDHeldItemComponent* HeldItems = Enemy->GetHeldItemComponent();
+	return !HeldItems || !HeldItems->IsFireObstructed();
+}
+
+bool APDRangedEnemyController::IsMovingToFirePosition() const
+{
+	const UPathFollowingComponent* Path = GetPathFollowingComponent();
+	return FirePositionMoveId.IsValid() && Path && Path->GetCurrentRequestId() == FirePositionMoveId;
+}
+
+void APDRangedEnemyController::StopFirePositionMove()
+{
+	if (IsMovingToFirePosition()) StopMovement();
+	FirePositionMoveId = FAIRequestID::InvalidRequest;
+}
+
+bool APDRangedEnemyController::TryMoveToFirePosition()
+{
+	if (IsMovingToFirePosition()) return true;
+	const APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn());
+	const UNavigationSystemV1* Nav = UNavigationSystemV1::GetCurrent(GetWorld());
+	if (!Enemy || !Nav || !IsValid(CurrentTarget) || !Enemy->HasCoverPosture(EPDAICoverPosture::Standing)
+		|| GetMoveStatus() != EPathFollowingStatus::Idle) return false;
+
+	const float Now = GetWorld()->GetTimeSeconds();
+	if (Now < NextFirePositionSearchTime) return false;
+	NextFirePositionSearchTime = Now + 1.0f;
+
+	const FVector Feet = Enemy->GetActorLocation() - FVector(0, 0, Enemy->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+	const FVector Away = (Feet - CurrentTarget->GetActorLocation()).GetSafeNormal2D();
+	if (Away.IsNearlyZero()) return false;
+	const FVector Side = FVector::CrossProduct(FVector::UpVector, Away);
+	const FVector Directions[] = {Side, -Side, Away, (Away + Side).GetSafeNormal(), (Away - Side).GetSafeNormal()};
+	for (const float Distance : {60.0f, 120.0f, 180.0f})
+	{
+		for (const FVector& Direction : Directions)
+		{
+			const FVector Candidate = Feet + Direction * Distance;
+			FNavLocation Projected;
+			if (!Nav->ProjectPointToNavigation(Candidate, Projected, FVector(35, 35, 60))
+				|| FVector::DistSquared2D(Feet, Projected.Location) < FMath::Square(35.0f)
+				|| !HasFireLine(Projected.Location, CurrentTarget))
+			{
+				continue;
+			}
+
+			TArray<FVector> Points;
+			if (!FindCoverRoute(Feet, Projected.Location, Points)) continue;
+			float PathLength = 0.0f;
+			for (int32 Index = 1; Index < Points.Num(); ++Index)
+			{
+				PathLength += FVector::Distance(Points[Index - 1], Points[Index]);
+			}
+			if (PathLength > MaxPeekPathLengthCm) continue;
+
+			FAIMoveRequest Request(Projected.Location);
+			Request.SetNavigationFilter(GetDefaultNavigationFilterClass());
+			Request.SetAcceptanceRadius(15.0f);
+			Request.SetReachTestIncludesAgentRadius(false);
+			Request.SetAllowPartialPath(false);
+			const FPathFollowingRequestResult Result = MoveTo(Request);
+			if (Result.Code == EPathFollowingRequestResult::RequestSuccessful)
+			{
+				FirePositionMoveId = Result.MoveId;
+				return true;
+			}
+		}
+	}
+	return false;
 }
 
 bool APDRangedEnemyController::TrySelectCoverPair(const FVector& HideCandidate, AActor* Target,
@@ -590,8 +683,6 @@ void APDRangedEnemyController::ResetHitCoverSearch()
 	HitCoverSearchStatus = EPDAICoverSearchStatus::Idle;
 	SelectedHitCover = FPDAICoverSelection();
 	HitReservation.Reset();
-	HitThreatEyeLocation = FVector::ZeroVector;
-	HitThreatActor.Reset();
 	if (PreviousQueryID != INDEX_NONE)
 	{
 		if (UEnvQueryManager* Manager = UEnvQueryManager::GetCurrent(GetWorld())) Manager->AbortQuery(PreviousQueryID);
@@ -623,6 +714,14 @@ bool APDRangedEnemyController::TrySelectHitCover(const FVector& Candidate, const
 		!Enemy->CanOccupyCoverPosture(Hide.Location, Posture) ||
 		(Posture == EPDAICoverPosture::Crouching &&
 			!Enemy->CanOccupyCoverPosture(Hide.Location, EPDAICoverPosture::Standing))) return false;
+	if (FVector::DistSquared2D(Hide.Location, HitApproachOrigin) > FMath::Square(MaxHitApproachDistanceCm)) return false;
+	if (bHitApproaching)
+	{
+		if (FVector::Dist2D(Hide.Location, HitDirectionLocation) + 150.0f >=
+			FVector::Dist2D(Enemy->GetActorLocation(), HitDirectionLocation)) return false;
+		for (const FVector& Visited : VisitedHitCover)
+			if (FVector::DistSquared2D(Hide.Location, Visited) < FMath::Square(150.0f)) return false;
+	}
 	// 서서 이동해 들어갈 공간은 필요하다. 방어 목적이므로 재노출 위치·사선은 요구하지 않는다.
 	OutCover.HideLocation = OutCover.FireLocation = Hide.Location;
 	OutCover.HidePosture = Posture;
@@ -632,14 +731,51 @@ bool APDRangedEnemyController::TrySelectHitCover(const FVector& Candidate, const
 	FPDAICoverRouteEvaluation Route;
 	FName Failure;
 	if (!FindCoverRoute(Feet, Hide.Location, Points)) return false;
+	for (const FVector& Point : Points)
+		if (FVector::DistSquared2D(Point, HitApproachOrigin) > FMath::Square(MaxHitApproachDistanceCm)) return false;
 	if (!EvaluateCoverRoute(Points, HitThreatEyeLocation, HitThreatActor.Get(), HitCoverSearchRadiusCm, false, Route, Failure))
 	{
 		if (CVarCoverDebug.GetValueOnGameThread() > 1)
 			UE_LOG(LogTemp, Log, TEXT("[HitCoverRoute] %s rejected=%s length=%.1f"), *GetName(), *Failure.ToString(), Route.Length);
 		return false;
 	}
-	OutScore = Route.Score;
+	OutScore = Route.Score + (bHitApproaching ? FVector::Dist2D(Hide.Location, HitDirectionLocation) : 0.0f);
 	return true;
+}
+
+void APDRangedEnemyController::ContinueHitApproach()
+{
+	if (HasSelectedHitCover()) VisitedHitCover.Add(SelectedHitCover.HideLocation);
+	ResetHitCoverSearch();
+	bHitApproaching = true;
+	StartHitCoverSearch();
+}
+
+bool APDRangedEnemyController::FindHitApproachGoal(FVector& OutGoal, const bool bEvade) const
+{
+	const APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn());
+	const UNavigationSystemV1* Nav = UNavigationSystemV1::GetCurrent(GetWorld());
+	if (!Enemy || !Nav || !bHasHitDirectionToInvestigate) return false;
+	const FVector Feet = Enemy->GetNavAgentLocation();
+	const FVector Toward = (HitDirectionLocation - Feet).GetSafeNormal2D();
+	const FVector Side = FVector::CrossProduct(FVector::UpVector, Toward);
+	for (const float Sign : {1.0f, -1.0f})
+	{
+		FNavLocation Goal;
+		const FVector ApproachGoal = HitApproachOrigin +
+			(HitDirectionLocation - HitApproachOrigin).GetClampedToMaxSize2D(MaxHitApproachDistanceCm);
+		const FVector Candidate = bEvade ? Feet + Side * Sign * 250.0f : ApproachGoal;
+		if (!Nav->ProjectPointToNavigation(Candidate, Goal, FVector(80, 80, 150))) continue;
+		TArray<FVector> Points;
+		if (!FindCoverRoute(Feet, Goal.Location, Points)) continue;
+		bool bWithinRange = true;
+		for (const FVector& Point : Points)
+			bWithinRange &= FVector::DistSquared2D(Point, HitApproachOrigin) <= FMath::Square(MaxHitApproachDistanceCm);
+		if (!bWithinRange) continue;
+		OutGoal = Goal.Location;
+		return true;
+	}
+	return false;
 }
 
 void APDRangedEnemyController::StartHitCoverSearch()
@@ -884,6 +1020,8 @@ void APDRangedEnemyController::BeginInvestigationScan()
 	APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn());
 	if (!HasAuthority() || !IsValid(Enemy) || !Enemy->IsAlive() || bCombatFocusActive) return;
 	InvestigationScanStartTime = GetWorld()->GetTimeSeconds();
+	InvestigationNoiseLocation = GetInvestigateLocation();
+	InvestigationScanDirection = -InvestigationScanDirection;
 	Enemy->SetInvestigationScan(0.0f, true);
 	GetWorldTimerManager().SetTimer(InvestigationScanTimer, this,
 		&APDRangedEnemyController::UpdateInvestigationScan, 0.05f, true);
@@ -907,11 +1045,12 @@ void APDRangedEnemyController::UpdateInvestigationScan()
 		return;
 	}
 	const float ElapsedSeconds = GetWorld()->GetTimeSeconds() - InvestigationScanStartTime;
-	Enemy->SetInvestigationScan(45.0f * FMath::Sin(ElapsedSeconds), true);
+	Enemy->SetInvestigationScan(InvestigationScanDirection * 45.0f * FMath::Sin(ElapsedSeconds), true);
 }
 
 void APDRangedEnemyController::EndCombatFocus()
 {
+	StopFirePositionMove();
 	// 엄폐 무효화가 상위 전투 상태까지 종료시켜도, 재관측 중인 표적의 재탐색 요청은 유지한다.
 	const APDRangedEnemy* ControlledEnemy = Cast<APDRangedEnemy>(GetPawn());
 	bCoverRefreshRequested = bCoverRefreshRequested && IsValid(CurrentTarget) && ControlledEnemy && ControlledEnemy->IsAlive();
@@ -960,13 +1099,15 @@ void APDRangedEnemyController::SelectVisibleTarget()
 		const APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn());
 		const APDCharacterBase* TargetCharacter = Cast<APDCharacterBase>(CurrentTarget.Get());
 		const UPDHealthComponent* TargetHealth = TargetCharacter ? TargetCharacter->GetHealthComponent() : nullptr;
-		if (Enemy && Enemy->IsCoverHoldActive() && !(TargetHealth && TargetHealth->IsDead()))
+		if (Enemy && (Enemy->IsCoverHoldActive() || IsMovingToFirePosition()) && !(TargetHealth && TargetHealth->IsDead()))
 		{
 			NewTarget = CurrentTarget;
 		}
 	}
 	if (CurrentTarget != NewTarget)
 	{
+		StopFirePositionMove();
+		NextFirePositionSearchTime = 0.0f;
 		if (bLostSightOfTarget && !NewTarget)
 		{
 			TargetSensing->MarkTargetLost();
@@ -1028,13 +1169,21 @@ void APDRangedEnemyController::RecordHitDirection(AActor* Attacker)
 {
 	const APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn());
 	if (!HasAuthority() || !IsValid(Enemy) || !Enemy->IsAlive() || !IsValid(Attacker) ||
-		!IsHostile(Attacker) || HasVisibleTarget() || bHasHitDirectionToInvestigate) return;
+		!IsHostile(Attacker) || HasVisibleTarget()) return;
+	if (!bHasHitDirectionToInvestigate)
+	{
+		HitApproachOrigin = Enemy->GetNavAgentLocation();
+		VisitedHitCover.Reset();
+	}
+	ResetHitCoverSearch();
+	bHitApproaching = false;
 	HitDirectionLocation = Attacker->GetActorLocation();
 	if (FVector::DistSquared2D(GetPawn()->GetActorLocation(), HitDirectionLocation) < 1.0f) return;
 	FRotator ThreatRotation;
 	Attacker->GetActorEyesViewPoint(HitThreatEyeLocation, ThreatRotation);
 	HitThreatActor = Attacker;
 	bHasHitDirectionToInvestigate = true;
+	++HitRevision;
 	StartHitCoverSearch();
 	OnDecisionChanged.Broadcast();
 }
@@ -1045,6 +1194,10 @@ void APDRangedEnemyController::ClearHitDirectionInvestigation()
 	EndInvestigationScan();
 	ResetHitCoverSearch();
 	bHasHitDirectionToInvestigate = false;
+	bHitApproaching = false;
+	VisitedHitCover.Reset();
+	HitThreatActor.Reset();
+	HitThreatEyeLocation = FVector::ZeroVector;
 	HitDirectionLocation = FVector::ZeroVector;
 	OnDecisionChanged.Broadcast();
 }

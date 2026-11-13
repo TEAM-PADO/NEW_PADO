@@ -31,12 +31,13 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="PD|Traversal") TObjectPtr<UPDTraversalDefinition> Definition;
 
     bool BuildPlan(const FVector& Direction, FPDTraversalState& OutPlan) const;
-    // Shared by runtime planning and the window's editor-only space preview. Does not select/play animation.
+    // Shared by runtime planning and the editor preview. Resolves the authored route and fixed montage; never plays it.
     static bool BuildWindowPlan(const APDTraversalWindow* Window, const ACharacter* Character,
         const UPDTraversalDefinition* Profile, const FVector& Feet, const FVector& Direction,
         float Radius, float HalfHeight, FPDTraversalState& Plan, const TCHAR*& Failure);
     static bool HasWindowLandingRoom(const ACharacter* Character, const UPDTraversalDefinition* Profile,
         const FPDTraversalState& Plan, const FVector& Landing, float Radius, float HalfHeight);
+    static bool SetWindowMontage(FPDTraversalState& Plan, const TCHAR*& Failure);
     bool BeginAbility(UPDGA_Traversal* Ability, const FPDTraversalState& Plan, bool bAuthority);
     void EndAbility(UPDGA_Traversal* Ability, bool bCancelled);
     const FPDTraversalState& GetPendingPlan() const { return PendingPlan; }

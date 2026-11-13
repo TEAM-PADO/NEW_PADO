@@ -21,6 +21,42 @@
 #include "Tests/PDTestWorldUtils.h"
 #include "UObject/UnrealType.h"
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTPSRemoteAimStateTest,
+    "PADO.TPS.Animation.RemoteAimState",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FTPSRemoteAimStateTest::RunTest(const FString&)
+{
+    FWorldContext* Context = nullptr;
+    UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(Context);
+    if (!TestNotNull(TEXT("Create world"), World)) return false;
+    ON_SCOPE_EXIT { PDTestWorldUtils::DestroyTestWorld(World); };
+    ATPSCharacterBase* Body = PDCharacterTestUtils::SpawnPlayerCharacter(World);
+    if (!TestNotNull(TEXT("Spawn body"), Body)) return false;
+    FBoolProperty* RequireItem = FindFProperty<FBoolProperty>(Body->GetClass(), TEXT("bRequireHeldItemToAim"));
+    UFunction* Receive = Body->FindFunction(TEXT("ServerSetAimState"));
+    if (!TestNotNull(TEXT("Aim policy"), RequireItem) || !TestNotNull(TEXT("Aim RPC"), Receive)) return false;
+    RequireItem->SetPropertyValue_InContainer(Body, false);
+    auto Send = [&](EPDAimState State)
+    {
+        struct { EPDAimState NewAimState; } Args{State};
+        Body->ProcessEvent(Receive, &Args);
+    };
+    Send(EPDAimState::Shouldered);
+    TestTrue(TEXT("Remote shouldered is not collapsed into aiming"), Body->GetAimState() == EPDAimState::Shouldered);
+    Send(EPDAimState::Aiming);
+    TestTrue(TEXT("Remote toggle aiming remains distinct"), Body->GetAimState() == EPDAimState::Aiming);
+    Send(static_cast<EPDAimState>(255));
+    TestTrue(TEXT("Invalid network enum does not replace state"), Body->GetAimState() == EPDAimState::Aiming);
+    Send(EPDAimState::Idle);
+    TestTrue(TEXT("Release clears remote state"), Body->GetAimState() == EPDAimState::Idle);
+    TestFalse(TEXT("Presentation RPC does not change movement intent"), Body->GetTPSMovement()->IsAiming());
+    RequireItem->SetPropertyValue_InContainer(Body, true);
+    Send(EPDAimState::Shouldered);
+    TestTrue(TEXT("Server refuses aim without required held item"), Body->GetAimState() == EPDAimState::Idle);
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTPSAnimInstanceHeldPoseTest,
 	"PADO.TPS.Animation.HeldPose",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
