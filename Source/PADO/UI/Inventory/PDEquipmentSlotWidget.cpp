@@ -215,6 +215,17 @@ void UPDEquipmentSlotWidget::RefreshLabel()
 	}
 
 	Text_SlotName->SetText(bHeld ? FText::Format(PDInventoryUI::GetText(TEXT("Equipment.HeldFormat")), SlotName) : SlotName);
+	if (auto* EmptyIcon = Cast<UImage>(GetWidgetFromName(TEXT("Image_EmptySlot"))))
+	{
+		const FName IconKey = EquipmentSlot == 2 ? TEXT("Headwear") : EquipmentSlot == 3 ? TEXT("Armor")
+			: EquipmentSlot == 4 ? TEXT("Backpack") : TEXT("Weapon");
+		const auto* Texture = PDInventoryUI::GetPresentation(this).CategoryIcons.Find(IconKey);
+		UTexture2D* Icon = Texture ? Texture->LoadSynchronous() : nullptr;
+		if (Icon) EmptyIcon->SetBrushFromTexture(Icon, true);
+		EmptyIcon->SetVisibility(!bHasItem && Icon ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+		Text_SlotName->SetVisibility(Icon ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+		SetToolTipText(bHasItem ? FText::GetEmpty() : SlotName);
+	}
 }
 
 void UPDEquipmentSlotWidget::RestoreSlotColor()
@@ -320,6 +331,7 @@ void UPDEquipmentSlotWidget::NativeOnDragLeave(const FDragDropEvent& InDragDropE
 	Super::NativeOnDragLeave(InDragDropEvent, InOperation);
 	RestoreSlotColor();
 }
+
 
 bool UPDEquipmentSlotWidget::NativeOnDrop(
 	const FGeometry& InGeometry,
