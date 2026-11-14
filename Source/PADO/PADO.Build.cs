@@ -40,6 +40,7 @@ public class PADO : ModuleRules
 		bool bSteamLobbyVisibility = Target.Platform == UnrealTargetPlatform.Win64
 			|| Target.Platform == UnrealTargetPlatform.Linux || Target.Platform == UnrealTargetPlatform.Mac;
 		PrivateDefinitions.Add("WITH_PD_STEAM_LOBBY_VISIBILITY=" + (bSteamLobbyVisibility ? "1" : "0"));
+		PrivateDefinitions.Add("WITH_PD_STEAM_PORTRAITS=" + (bSteamLobbyVisibility ? "1" : "0"));
 		if (bSteamLobbyVisibility)
 		{
 			PrivateDependencyModuleNames.Add("SteamShared");

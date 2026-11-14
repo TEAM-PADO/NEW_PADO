@@ -29,6 +29,7 @@ public:
 	static class ACameraActor* FindMenuCamera(const UObject* Context);
 	void ShowStationSection(bool bTraders) { ShowTraderDirectory(bTraders); }
 	virtual TOptional<FUIInputConfig> GetDesiredInputConfig() const override;
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Station") TSubclassOf<class UPDStationMemberWidget> MemberRowClass;
 
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;

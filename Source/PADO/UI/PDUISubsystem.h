@@ -46,6 +46,9 @@ public:
 	/** Opens settings on the gameplay menu layer; existing menus keep their own Back handling. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|UI")
 	bool OpenGameMenu();
+	/** Read-only roster and settings overlay preserve the active station/NPC screen beneath them. */
+	bool OpenStationParty();
+	bool OpenStationSettings();
 	/** Opens destination selection from the station home UI. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|UI")
 	bool OpenStationPreparation();

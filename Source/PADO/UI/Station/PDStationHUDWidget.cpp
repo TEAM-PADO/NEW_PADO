@@ -177,7 +177,7 @@ void UPDStationHUDWidget::Refresh()
 		NoticeText->SetText(ViewModel->GetNoticeText());
 		NoticeText->SetVisibility(ViewModel->GetNoticeText().IsEmpty()?ESlateVisibility::Collapsed:ESlateVisibility::HitTestInvisible);
 	}
-	PDStationUI::FillMembers(*this,*MemberList,Theme,ViewModel->GetMembers(),MemberTemplate,ViewModel->IsExitVoteActive());
+	PDStationUI::FillMembers(*this,*MemberList,Theme,ViewModel->GetMembers(),MemberTemplate,ViewModel->IsExitVoteActive(),MemberRowClass);
 	OpenExitVoteOnce();
 
 	const EPDStationPhase Phase = ViewModel->GetPhase();
