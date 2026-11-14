@@ -30,6 +30,7 @@ public:
 	void ShowStationSection(bool bTraders) { ShowTraderDirectory(bTraders); }
 	virtual TOptional<FUIInputConfig> GetDesiredInputConfig() const override;
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Station") TSubclassOf<class UPDStationMemberWidget> MemberRowClass;
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Station") TMap<FName,TObjectPtr<class UTexture2D>> ObjectivePortraits;
 
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;

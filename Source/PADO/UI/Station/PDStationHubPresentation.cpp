@@ -97,6 +97,9 @@ void UPDStationHUDWidget::InitializeMenuHub()
 		if (auto* Player = GetOwningLocalPlayer())
 			if (auto* UI = Player->GetSubsystem<UPDUISubsystem>()) UI->OpenStationQuest(ObjectiveNPC);
 	});
+	if (auto* Objective=Cast<UUserWidget>(GetWidgetFromName(TEXT("HubObjectiveButton"))))
+		if (auto* Title=Cast<UCommonTextBlock>(Objective->GetWidgetFromName(TEXT("Text_Label"))))
+			Title->SetJustification(ETextJustify::Left);
 	Bind(TEXT("HubDepartureButton"), [this]
 	{
 		if (ViewModel && ViewModel->IsLocalReady()) { ViewModel->RequestToggleReady(); return; }
@@ -107,6 +110,9 @@ void UPDStationHUDWidget::InitializeMenuHub()
 	{
 		if (auto* Controller = Cast<APDPlayerController>(GetOwningPlayer())) Controller->RequestToggleInventory();
 	});
+	Bind(TEXT("HubBackButton"),[this]{NativeOnHandleBackAction();});
+	Bind(TEXT("HubPartyButton"),[this]{if(auto* Player=GetOwningLocalPlayer())if(auto* UI=Player->GetSubsystem<UPDUISubsystem>())UI->OpenStationParty();});
+	Bind(TEXT("HubSettingsButton"),[this]{if(auto* Player=GetOwningLocalPlayer())if(auto* UI=Player->GetSubsystem<UPDUISubsystem>())UI->OpenStationSettings();});
 	if (auto* Controller = GetOwningPlayer())
 	{
 		MenuServices = Controller->FindComponentByClass<UPDServiceComponent>();
@@ -124,11 +130,14 @@ void UPDStationHUDWidget::InitializeMenuHub()
 void UPDStationHUDWidget::UpdateTraderMarkers(const FGeometry& Geometry)
 {
 	if (!bTraderDirectoryOpen) return;
+	const auto* Surface=GetWidgetFromName(TEXT("HubDirectorySurface"));
+	const FGeometry& Space=Surface?Surface->GetCachedGeometry():Geometry;
 	for (int32 Index = 0; Index < TraderEntrances.Num(); ++Index)
 	{
 		const auto* Entrance = TraderEntrances[Index].Get();
 		FVector2D Point;
 		if (!Entrance || !UWidgetLayoutLibrary::ProjectWorldLocationToWidgetPosition(GetOwningPlayer(), Entrance->GetActorLocation(), Point, true)) continue;
+		Point=Space.AbsoluteToLocal(Geometry.LocalToAbsolute(Point));
 		const auto Find = [this, Index](const TCHAR* Prefix) { return GetWidgetFromName(FName(*FString::Printf(TEXT("%s%d"), Prefix, Index))); };
 		if (auto* Dot = Find(TEXT("TraderDot")))
 			if (auto* DotSlot = Cast<UCanvasPanelSlot>(Dot->Slot)) DotSlot->SetPosition(Point);
@@ -137,7 +146,7 @@ void UPDStationHUDWidget::UpdateTraderMarkers(const FGeometry& Geometry)
 		auto* Tail = Find(TEXT("TraderLineB"));
 		if (!Card || !Card->IsVisible() || !Line) continue;
 		const auto& CardGeometry = Card->GetCachedGeometry();
-		const FVector2D TopLeft = Geometry.AbsoluteToLocal(CardGeometry.LocalToAbsolute(FVector2D::ZeroVector));
+		const FVector2D TopLeft = Space.AbsoluteToLocal(CardGeometry.LocalToAbsolute(FVector2D::ZeroVector));
 		const FVector2D CardSize = CardGeometry.GetLocalSize();
 		const bool bToLeft = Point.X < TopLeft.X + CardSize.X * .5f;
 		const FVector2D End = TopLeft + FVector2D(bToLeft ? 0.f : CardSize.X, CardSize.Y * .5f);
@@ -261,6 +270,14 @@ void UPDStationHUDWidget::RefreshMenuHub()
 		if (auto* Button = PDUIAuthored::Find<UPDButtonBase>(*this, TEXT("HubObjectiveButton"))) Button->SetIsEnabled(!ObjectiveNPC.IsNone());
 		if (auto* Label = PDUIAuthored::Find<UCommonTextBlock>(*this, TEXT("HubObjectiveTitle")))
 			Label->SetText(Title.IsEmpty() ? NSLOCTEXT("PADO.Station", "NextQuest", "상인에게서 다음 의뢰를 확인하세요") : Title);
+		if (auto* Button=PDUIAuthored::Find<UPDButtonBase>(*this,TEXT("HubObjectiveButton")))
+			Button->SetButtonText(Title.IsEmpty()?NSLOCTEXT("PADO.Station","NextQuest","상인에게서 다음 의뢰를 확인하세요"):Title);
+		if (auto* Portrait=PDUIAuthored::Find<UImage>(*this,TEXT("HubObjectivePortrait")))
+		{
+			const auto* Texture=ObjectivePortraits.Find(ObjectiveNPC);
+			if(Texture && *Texture)Portrait->SetBrushFromTexture(*Texture);
+			Portrait->SetVisibility(Texture && *Texture?ESlateVisibility::HitTestInvisible:ESlateVisibility::Collapsed);
+		}
 		if (auto* Label = PDUIAuthored::Find<UCommonTextBlock>(*this, TEXT("HubObjectiveStatus")))
 			Label->SetText(FText::Format(NSLOCTEXT("PADO.Station", "QuestOverview", "진행 중 {0}  ·  완료 {1}"), FText::AsNumber(Active), FText::AsNumber(Progress.CompletedQuests.Num())));
 	}
