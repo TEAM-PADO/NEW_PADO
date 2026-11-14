@@ -8,6 +8,7 @@ class FActiveTimerHandle;
 /** Short, event-driven accents. Settled inventory tiles do not register a timer. */
 struct FPDUIAccentMotion
 {
+	FName ImageName=TEXT("FX_Interaction");
 	float Level = 0.f;
 	float Target = 0.f;
 	float Elapsed = .32f;

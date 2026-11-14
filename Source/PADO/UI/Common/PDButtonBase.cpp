@@ -4,6 +4,8 @@
 
 #include "CommonTextBlock.h"
 #include "Components/Image.h"
+#include "Components/Border.h"
+#include "Components/TextBlock.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "UI/NPC/Enum/PDQuestMarker.h"
 #include "UI/Common/PDUITheme.h"
@@ -19,6 +21,10 @@ void UPDButtonBase::NativePreConstruct()
 	RefreshPresentationStyle();
 	if (bApplyUITheme) UPDUITheme::Apply(this);
 	RefreshButtonText();
+	if (auto* Keycap = Cast<UBorder>(GetWidgetFromName(TEXT("Border_Shortcut"))))
+		Keycap->SetVisibility(ShortcutKey.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+	if (auto* KeyLabel = Cast<UTextBlock>(GetWidgetFromName(TEXT("Text_Shortcut"))))
+		KeyLabel->SetText(ShortcutKey);
 	Super::NativePreConstruct();
 	NativeOnCurrentTextStyleChanged();
 }
@@ -34,6 +40,17 @@ void UPDButtonBase::NativeOnHovered()
 {
 	Super::NativeOnHovered();
 	if (bUseAuthoredInteractionFx) AccentMotion.SetItemState(*this, GetSelected(), true, true);
+}
+
+int32 UPDButtonBase::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry, const FSlateRect& CullingRect,
+	FSlateWindowElementList& Elements, const int32 Layer, const FWidgetStyle& WidgetStyle, const bool bParentEnabled) const
+{
+	if (bUseAuthoredInteractionFx && InteractionCornerRatio > 0.f)
+		if (auto* Image = Cast<UImage>(GetWidgetFromName(TEXT("FX_Interaction"))))
+			if (Image->IsVisible())
+				if (auto* Material = Image->GetDynamicMaterial())
+					Material->SetScalarParameterValue(TEXT("CornerRadius"), Geometry.GetAbsoluteSize().Y * InteractionCornerRatio);
+	return Super::NativePaint(Args, Geometry, CullingRect, Elements, Layer, WidgetStyle, bParentEnabled);
 }
 
 void UPDButtonBase::NativeOnUnhovered()

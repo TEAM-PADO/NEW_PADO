@@ -22,7 +22,7 @@ void PDUIAccent::Paint(UUserWidget& Owner, const FName ImageName, const float Fo
 
 void FPDUIAccentMotion::SetItemState(UUserWidget& Owner, const bool bSelected, const bool bAttention, const bool bPulse)
 {
-	if (auto* Image = Cast<UImage>(Owner.GetWidgetFromName(TEXT("FX_Interaction"))))
+	if (auto* Image = Cast<UImage>(Owner.GetWidgetFromName(ImageName)))
 		if (auto* Material = Image->GetDynamicMaterial())
 		{
 			Material->SetScalarParameterValue(TEXT("Selected"), bSelected ? 1.f : 0.f);
@@ -34,7 +34,7 @@ void FPDUIAccentMotion::SetItemState(UUserWidget& Owner, const bool bSelected, c
 void FPDUIAccentMotion::SetTarget(UUserWidget& Owner, const bool bFocused, const bool bPulse)
 {
 	const float NewTarget = bFocused ? 1.f : 0.f;
-	if (!Owner.GetWidgetFromName(TEXT("FX_Interaction"))) return;
+	if (!Owner.GetWidgetFromName(ImageName)) return;
 	if (!bPulse && Elapsed >= .32f && FMath::IsNearlyEqual(Target, NewTarget, .001f) && FMath::IsNearlyEqual(Level, NewTarget, .001f)) return;
 	Target = NewTarget;
 	if (bPulse) Elapsed = 0.f;
@@ -57,7 +57,7 @@ void FPDUIAccentMotion::SetTarget(UUserWidget& Owner, const bool bFocused, const
 		// Initial selection may be supplied before the authored Slate tree is cached.
 		Level = Target;
 		Elapsed = .32f;
-		PDUIAccent::Paint(Owner, TEXT("FX_Interaction"), Level, 0.f, 1.f);
+		PDUIAccent::Paint(Owner, ImageName, Level, 0.f, 1.f);
 	}
 }
 
@@ -66,7 +66,7 @@ void FPDUIAccentMotion::Advance(UUserWidget& Owner, const float DeltaSeconds)
 	Elapsed = FMath::Min(.32f, Elapsed + FMath::Max(0.f, DeltaSeconds));
 	Level = FMath::FInterpConstantTo(Level, Target, FMath::Max(0.f, DeltaSeconds), 10.f);
 	const float Phase = Elapsed / .32f;
-	PDUIAccent::Paint(Owner, TEXT("FX_Interaction"), Level, FMath::Sin(PI * Phase), Phase);
+	PDUIAccent::Paint(Owner, ImageName, Level, FMath::Sin(PI * Phase), Phase);
 }
 
 void FPDUIAccentMotion::Reset(UUserWidget& Owner)
@@ -76,5 +76,5 @@ void FPDUIAccentMotion::Reset(UUserWidget& Owner)
 	Timer.Reset();
 	Level = Target = 0.f;
 	Elapsed = .32f;
-	PDUIAccent::Paint(Owner, TEXT("FX_Interaction"), 0.f, 0.f, 1.f);
+	PDUIAccent::Paint(Owner, ImageName, 0.f, 0.f, 1.f);
 }

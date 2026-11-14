@@ -38,8 +38,16 @@ public:
 	bool bUseStyleTextColor = false;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "PADO|UI|Theme")
 	bool bUseAuthoredInteractionFx = false;
+	/** Optional rounded interaction contour, expressed as a fraction of the rendered button height. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "PADO|UI|Theme", meta = (ClampMin = "0", ClampMax = "0.5"))
+	float InteractionCornerRatio = 0.f;
+	/** Optional keycap in button templates that provide Border_Shortcut and Text_Shortcut. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "PADO|UI")
+	FText ShortcutKey;
 
 protected:
+	virtual int32 NativePaint(const FPaintArgs& Args, const FGeometry& Geometry, const FSlateRect& CullingRect,
+		FSlateWindowElementList& Elements, int32 Layer, const FWidgetStyle& WidgetStyle, bool bParentEnabled) const override;
 	virtual void NativePreConstruct() override;
 	virtual void NativeOnCurrentTextStyleChanged() override;
 	virtual void NativeOnHovered() override;
