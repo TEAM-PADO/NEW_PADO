@@ -517,6 +517,8 @@ void UPDInventoryScreenWidget::WithdrawSafePocket(const FPDItemInstance& Item, b
 
 void UPDInventoryScreenWidget::QuickMove(const FPDItemInstance& Item, const int32 SlotIndex, const bool bFromContainer)
 {
+	// The source tile may disappear before Slate sends a mouse-leave event.
+	HideTooltip();
 	if (HasCurrentView()) ViewModel->QuickMove(Item, SlotIndex, bFromContainer);
 }
 

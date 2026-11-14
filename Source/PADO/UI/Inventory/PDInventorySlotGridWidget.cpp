@@ -165,6 +165,12 @@ TSubclassOf<UPDInventoryItemWidget> UPDInventorySlotGridWidget::PrepareRefresh(
 	EnsureCells(SlotCount);
 	EnsurePreviewWidget();
 
+	// Rebuilding a hovered tile can remove it without delivering mouse leave.
+	if (UPDInventoryScreenWidget* OwnerScreen = Screen.Get(); OwnerScreen &&
+		ItemWidgets.ContainsByPredicate([](const auto& Tile) { return Tile && Tile->IsHovered(); }))
+	{
+		OwnerScreen->HideTooltip();
+	}
 	for (UPDInventoryItemWidget* ItemWidget : ItemWidgets)
 	{
 		ItemWidget->RemoveFromParent();
