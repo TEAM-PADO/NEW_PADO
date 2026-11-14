@@ -102,6 +102,35 @@ void UPDRaidResultWidget::BuildReturnDetails()
 		LeaveSlot->SetAnchors(FAnchors(.42f, .86f, .61f, .91f));
 		LeaveSlot->SetOffsets(FMargin(0));
 	}
+	TransitionRoot = WidgetTree->ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass(), TEXT("OutcomeTransition"));
+	auto* TransitionSlot = Host->AddChildToCanvas(TransitionRoot);
+	TransitionSlot->SetAnchors(FAnchors(0, 0, 1, 1));
+	TransitionSlot->SetOffsets(FMargin(0));
+	auto* Black = WidgetTree->ConstructWidget<UBorder>();
+	Black->SetBrushColor(FLinearColor::Black);
+	auto* BlackSlot = TransitionRoot->AddChildToCanvas(Black);
+	BlackSlot->SetAnchors(FAnchors(0, 0, 1, 1));
+	BlackSlot->SetOffsets(FMargin(0));
+	TransitionTitle = WidgetTree->ConstructWidget<UCommonTextBlock>(UCommonTextBlock::StaticClass(), TEXT("OutcomeTitle"));
+	FSlateFontInfo OutcomeFont = Title ? Title->GetFont() : UPDUITheme::Resolve(this)->BodyFont;
+	OutcomeFont.Size = 28;
+	TransitionTitle->SetFont(OutcomeFont);
+	TransitionTitle->SetJustification(ETextJustify::Center);
+	TransitionTitle->SetColorAndOpacity(FSlateColor(FLinearColor(.93f, .90f, .83f)));
+	auto* TitleSlot = TransitionRoot->AddChildToCanvas(TransitionTitle);
+	TitleSlot->SetAnchors(FAnchors(.33f, .5f, .67f, .5f));
+	TitleSlot->SetOffsets(FMargin(0, -24, 0, 48));
+	for (int32 Side = 0; Side < 2; ++Side)
+	{
+		for (int32 Stripe = 0; Stripe < 2; ++Stripe)
+		{
+			auto* Bar = WidgetTree->ConstructWidget<UBorder>();
+			TransitionBars.Add(Bar);
+			auto* BarSlot = TransitionRoot->AddChildToCanvas(Bar);
+			BarSlot->SetAnchors(FAnchors(Side == 0 ? .06f : .69f, .5f, Side == 0 ? .31f : .94f, .5f));
+			BarSlot->SetOffsets(FMargin(0, -6.f + Stripe * 6.f, 0, 6.f));
+		}
+	}
 }
 
 void UPDRaidResultWidget::RefreshReturnedItems()
@@ -121,7 +150,7 @@ void UPDRaidResultWidget::RefreshReturnedItems()
 	const FPDRegionDefinition* Region = GetDefault<UPDGameFlowSettings>()->FindRegion(Result.RegionId);
 	DetailsRegion->SetText(Region ? Region->DisplayName : Result.RegionId.IsNone()
 		? NSLOCTEXT("PDRaidResult", "RaidSummary", "레이드 결과") : FText::FromName(Result.RegionId));
-	DetailsTitle->SetColorAndOpacity(FSlateColor(Result.bExtracted
+	DetailsTitle->SetColorAndOpacity(FSlateColor(bSuccess
 		? FLinearColor(.38f, .70f, .53f) : FLinearColor(.88f, .39f, .31f)));
 	const int32 Seconds = FMath::Max(0, FMath::FloorToInt(Result.SurvivalSeconds));
 	const FText Kills = Result.bHasKillCount

@@ -9,6 +9,8 @@
 #include "Components/CanvasPanel.h"
 #include "Components/ScrollBox.h"
 #include "Core/Raid/PDRaidResultSubsystem.h"
+#include "Core/Raid/PDRaidGameState.h"
+#include "UI/PDUILog.h"
 #include "Engine/GameInstance.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
@@ -28,6 +30,7 @@ UPDRaidResultWidget::UPDRaidResultWidget(const FObjectInitializer& ObjectInitial
 	: Super(ObjectInitializer)
 {
 	bIsModal = true;
+	bIsBackHandler = true;
 	bApplyUITheme = true;
 }
 
@@ -46,7 +49,7 @@ FText UPDRaidResultWidget::ReturnText()
 	return LOCTEXT("Returning", "정거장으로 복귀 중");
 }
 
-void UPDRaidResultWidget::Setup(bool bExtracted, bool bPartyResolved, float DeathTransitionSeconds)
+void UPDRaidResultWidget::Setup(bool bExtracted, bool bPartyResolved, bool bShowTransition)
 {
 	ClearDeathTransition();
 	bSuccess = bExtracted;
@@ -54,18 +57,18 @@ void UPDRaidResultWidget::Setup(bool bExtracted, bool bPartyResolved, float Deat
 	bClosing = false;
 	LeaveDialog.Reset();
 	FadeElapsed = 0.0f;
-	if (UWorld* World = GetWorld(); World && DeathTransitionSeconds > 0.0f && !bExtracted)
-	{
-		World->GetTimerManager().SetTimer(DeathTransitionTimer, this, &ThisClass::FinishDeathTransition, DeathTransitionSeconds);
-		StartDeathCamera();
-	}
+	TransitionElapsed = 0.0f;
+	bShowingTransition = bShowTransition;
+	bResultConfirmed = false;
+	StartDeathCamera();
 	SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 	Refresh();
+	UE_LOG(LogPDUI, Log, TEXT("Raid outcome transition started: Success=%d PartyResolved=%d"), bSuccess, bPartyResolved);
 }
 
 void UPDRaidResultWidget::SetupForLoading(bool bExtracted)
 {
-	Setup(bExtracted, true);
+	Setup(bExtracted, true, false);
 	Presentation = EPresentation::Loading;
 	FadeElapsed = FadeInSeconds;
 	SetVisibility(ESlateVisibility::HitTestInvisible);
@@ -74,7 +77,7 @@ void UPDRaidResultWidget::SetupForLoading(bool bExtracted)
 
 void UPDRaidResultWidget::SetupForStation(bool bExtracted)
 {
-	Setup(bExtracted, true);
+	Setup(bExtracted, true, false);
 	Presentation = EPresentation::Station;
 	FadeElapsed = FadeInSeconds;
 	Refresh();
@@ -133,6 +136,12 @@ void UPDRaidResultWidget::NativeDestruct()
 void UPDRaidResultWidget::NativeOnActivated()
 {
 	Super::NativeOnActivated();
+	if (APDRaidGameState* State = GetWorld() ? GetWorld()->GetGameState<APDRaidGameState>() : nullptr)
+	{
+		RaidState = State;
+		State->OnRaidParticipantsChanged.AddUniqueDynamic(this, &ThisClass::HandlePartyChanged);
+		HandlePartyChanged();
+	}
 	FPDRaidResultPresentation Result;
 	if (UGameInstance* Instance = GetGameInstance<UGameInstance>())
 	{
@@ -153,6 +162,8 @@ void UPDRaidResultWidget::NativeOnDeactivated()
 		Results->OnRaidResultChanged.RemoveDynamic(this, &ThisClass::HandleRaidResultChanged);
 	}
 	RaidResults.Reset();
+	if (APDRaidGameState* State = RaidState.Get()) State->OnRaidParticipantsChanged.RemoveDynamic(this, &ThisClass::HandlePartyChanged);
+	RaidState.Reset();
 	ClearDeathTransition();
 	Super::NativeOnDeactivated();
 }
@@ -171,7 +182,7 @@ void UPDRaidResultWidget::HandleRaidResultChanged(const FPDRaidResultPresentatio
 
 void UPDRaidResultWidget::StartDeathCamera()
 {
-	if (!DeathTransitionTimer.IsValid() || DeathCamera.IsValid()) return;
+	if (!bShowingTransition || bSuccess || DeathCamera.IsValid()) return;
 	const APlayerController* Controller = GetOwningPlayer();
 	APlayerCameraManager* Camera = Controller ? Controller->PlayerCameraManager.Get() : nullptr;
 	if (Camera)
@@ -183,19 +194,34 @@ void UPDRaidResultWidget::StartDeathCamera()
 
 void UPDRaidResultWidget::ClearDeathTransition()
 {
-	if (UWorld* World = GetWorld()) World->GetTimerManager().ClearTimer(DeathTransitionTimer);
-	DeathTransitionTimer.Invalidate();
 	if (UPDRaidDeathCameraModifier* Modifier = DeathCamera.Get()) Modifier->ReleaseView();
 	DeathCamera.Reset();
 }
 
-void UPDRaidResultWidget::FinishDeathTransition()
+void UPDRaidResultWidget::AdvanceOutcomeTransition(float DeltaSeconds)
 {
+	if (!bShowingTransition) return;
+	TransitionElapsed += FMath::Max(0.f, DeltaSeconds);
+	const float Duration = bSuccess ? SuccessTransitionSeconds : FailureTransitionSeconds;
+	if (TransitionElapsed < Duration) return;
+	bShowingTransition = false;
+	FadeElapsed = 0.f;
 	ClearDeathTransition();
-	if (Title) Title->SetVisibility(ESlateVisibility::Collapsed);
-	if (KillCountText) KillCountText->SetVisibility(ESlateVisibility::Collapsed);
-	if (Dim) Dim->SetColorAndOpacity(FLinearColor::Black);
-	CloseWithFade();
+	Refresh();
+	if (DetailsContinue && GetOwningPlayer()) DetailsContinue->SetUserFocus(GetOwningPlayer());
+	UE_LOG(LogPDUI, Log, TEXT("Raid result card shown: Success=%d TransitionSeconds=%.3f"), bSuccess, TransitionElapsed);
+}
+
+void UPDRaidResultWidget::HandlePartyChanged()
+{
+	const APDRaidGameState* State = RaidState.Get();
+	if (!State || Presentation == EPresentation::Station || Presentation == EPresentation::Loading) return;
+	const bool bResolved = !State->GetRaidParticipants().ContainsByPredicate([](const FPDRaidParticipant& Participant)
+	{
+		return Participant.State == EPDRaidParticipantState::Active || Participant.State == EPDRaidParticipantState::Extracting;
+	});
+	const EPresentation Next = bResolved ? EPresentation::Returning : EPresentation::Spectating;
+	if (Presentation != Next) { Presentation = Next; Refresh(); }
 }
 
 void UPDRaidResultWidget::Refresh()
@@ -206,13 +232,25 @@ void UPDRaidResultWidget::Refresh()
 	const bool bAtStation = Presentation == EPresentation::Station;
 	const bool bLoading = Presentation == EPresentation::Loading;
 	if (LegacyRoot) LegacyRoot->SetVisibility(bLoading ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
-	if (DetailsRoot) DetailsRoot->SetVisibility(bLoading ? ESlateVisibility::Collapsed : ESlateVisibility::SelfHitTestInvisible);
+	if (DetailsRoot)
+	{
+		DetailsRoot->SetVisibility(bLoading || bShowingTransition ? ESlateVisibility::Collapsed : ESlateVisibility::SelfHitTestInvisible);
+		DetailsRoot->SetRenderOpacity(bAtStation ? 1.f : FMath::Min(FadeElapsed / FadeInSeconds, 1.f));
+	}
+	if (TransitionRoot) TransitionRoot->SetVisibility(bShowingTransition ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	if (TransitionTitle) TransitionTitle->SetText(ResultText(bSuccess));
+	for (int32 Index = 0; Index < TransitionBars.Num(); ++Index)
+	{
+		TransitionBars[Index]->SetBrushColor(bSuccess ? FLinearColor(.40f, .93f, .72f)
+			: Index % 2 == 0 ? FLinearColor(1.f, .74f, .18f) : FLinearColor(1.f, .35f, .08f));
+	}
 	if (DetailsTitle) DetailsTitle->SetText(ResultText(bSuccess));
 	if (DetailsContinue)
 	{
-		DetailsContinue->SetButtonText(bAtStation ? LOCTEXT("Continue", "계속")
-			: bSpectating ? LOCTEXT("Spectate", "관전하기") : ReturnText());
-		DetailsContinue->SetIsEnabled(bAtStation || bSpectating);
+		DetailsContinue->SetButtonText(bResultConfirmed ? LOCTEXT("WaitingForParty", "동료 확인 대기 중")
+			: bAtStation ? LOCTEXT("Continue", "계속")
+			: bSpectating ? LOCTEXT("Spectate", "관전하기") : LOCTEXT("ConfirmReturn", "확인 후 복귀"));
+		DetailsContinue->SetIsEnabled(!bShowingTransition && !bResultConfirmed && !bLoading);
 	}
 	if (DetailsLeave)
 	{
@@ -266,13 +304,21 @@ void UPDRaidResultWidget::Refresh()
 
 UWidget* UPDRaidResultWidget::NativeGetDesiredFocusTarget() const
 {
+	if (bShowingTransition) return nullptr;
 	if (Presentation != EPresentation::Loading) return DetailsContinue;
-	return PrimaryButton && PrimaryButton->IsVisible() ? PrimaryButton.Get() : nullptr;
+	return !bShowingTransition && PrimaryButton && PrimaryButton->IsVisible() ? PrimaryButton.Get() : nullptr;
+}
+
+bool UPDRaidResultWidget::NativeOnHandleBackAction()
+{
+	// Escape cannot dismiss the only confirmation surface or click through a transition.
+	return true;
 }
 
 void UPDRaidResultWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 {
 	Super::NativeTick(MyGeometry, InDeltaTime);
+	AdvanceOutcomeTransition(InDeltaTime);
 	if (ReturnedScroll && Presentation != EPresentation::Loading)
 	{
 		const float Width = ReturnedScroll->GetCachedGeometry().GetLocalSize().X;
@@ -288,27 +334,31 @@ void UPDRaidResultWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaT
 		FadeElapsed += InDeltaTime;
 		SetRenderOpacity(1.0f - FMath::Min(FadeElapsed / FadeOutSeconds, 1.0f));
 	}
-	else if (Card && FadeElapsed < FadeInSeconds)
+	else if (!bShowingTransition && FadeElapsed < FadeInSeconds)
 	{
 		FadeElapsed += InDeltaTime;
 		// The dim layer covers the camera immediately while the card fades in.
-		Card->SetRenderOpacity(FMath::Min(FadeElapsed / FadeInSeconds, 1.0f));
+		if (Card) Card->SetRenderOpacity(FMath::Min(FadeElapsed / FadeInSeconds, 1.0f));
+		if (DetailsRoot) DetailsRoot->SetRenderOpacity(FMath::Min(FadeElapsed / FadeInSeconds, 1.0f));
 	}
 }
 
 void UPDRaidResultWidget::HandleContinue()
 {
-	if (bClosing || Presentation == EPresentation::Loading || Presentation == EPresentation::Returning)
+	if (bClosing || bShowingTransition || bResultConfirmed || Presentation == EPresentation::Loading)
 	{
 		return;
 	}
-	if (Presentation == EPresentation::Spectating)
+	if (Presentation != EPresentation::Station)
 	{
 		ULocalPlayer* Player = GetOwningLocalPlayer();
 		if (UPDUISubsystem* UI = Player ? Player->GetSubsystem<UPDUISubsystem>() : nullptr)
 		{
 			UI->AcknowledgeRaidResult();
 		}
+		bResultConfirmed = true;
+		UE_LOG(LogPDUI, Log, TEXT("Raid result card confirmed: Success=%d Spectating=%d"), bSuccess, Presentation == EPresentation::Spectating);
+		if (Presentation == EPresentation::Returning) { Refresh(); return; }
 	}
 	CloseWithFade();
 }
@@ -322,7 +372,7 @@ void UPDRaidResultWidget::CloseWithFade()
 		World->GetTimerManager().SetTimer(CloseTimer, FTimerDelegate::CreateWeakLambda(this, [this]
 		{
 			SetRenderOpacity(0.0f);
-			if (!bSuccess)
+			if (Presentation != EPresentation::Station)
 			{
 				ULocalPlayer* Player = GetOwningLocalPlayer();
 				if (UPDUISubsystem* UI = Player ? Player->GetSubsystem<UPDUISubsystem>() : nullptr)

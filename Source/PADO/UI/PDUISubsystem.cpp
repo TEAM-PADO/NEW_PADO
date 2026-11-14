@@ -167,7 +167,7 @@ bool UPDUISubsystem::CanLeaveRaid() const
 	return Raid && PlayerState && !bRaidLeavePending && !Raid->HasMatchEnded() && !Raid->IsPlayerExiting(PlayerState);
 }
 
-void UPDUISubsystem::PresentRaidResult(bool bExtracted, bool bPartyResolved, float DeathTransitionSeconds)
+void UPDUISubsystem::PresentRaidResult(bool bExtracted, bool bPartyResolved)
 {
 	UWorld* World = GetWorld();
 	UGameInstance* Instance = World ? World->GetGameInstance() : nullptr;
@@ -181,14 +181,14 @@ void UPDUISubsystem::PresentRaidResult(bool bExtracted, bool bPartyResolved, flo
 	{
 		PDUIAudio::Spawn(World, EPDUIFeedbackSound::ExtractionSuccess, true);
 	}
-	if (Loading->IsShowingRaidReturn() || (!bExtracted && DeathTransitionSeconds <= 0.0f))
+	if (Loading->IsShowingRaidReturn())
 	{
 		return;
 	}
 
-	PushRaidResult([bExtracted, bPartyResolved, DeathTransitionSeconds](UPDRaidResultWidget& Widget)
+	PushRaidResult([bExtracted, bPartyResolved](UPDRaidResultWidget& Widget)
 	{
-		Widget.Setup(bExtracted, bPartyResolved, DeathTransitionSeconds);
+		Widget.Setup(bExtracted, bPartyResolved);
 	});
 }
 
@@ -198,6 +198,13 @@ void UPDUISubsystem::AcknowledgeRaidResult()
 	if (UPDLoadingScreenSubsystem* Loading = Instance ? Instance->GetSubsystem<UPDLoadingScreenSubsystem>() : nullptr)
 	{
 		Loading->AcknowledgeRaidResult(GetWorld());
+	}
+	if (APDPlayerController* Controller = GetWorld() ? Cast<APDPlayerController>(GetLocalPlayer()->GetPlayerController(GetWorld())) : nullptr)
+	{
+		if (const APDRaidGameState* State = GetWorld()->GetGameState<APDRaidGameState>())
+		{
+			Controller->ServerAcknowledgeRaidResult(State->GetRaidId());
+		}
 	}
 }
 

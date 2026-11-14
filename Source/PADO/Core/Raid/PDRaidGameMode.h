@@ -50,6 +50,8 @@ public:
 
 	/** 결과 확정 및 저장 연동 후 호출할 서버 전용 파티 귀환 진입점입니다. */
 	bool TryReturnPartyToStation(FString& OutError);
+	/** 현재 레이드의 확정 결과만 본인 Controller로 확인합니다. 동료가 남으면 관전을 유지합니다. */
+	void AcknowledgeRaidResult(class APDPlayerController* Controller, const FGuid& ResultRaidId);
 
 	/** 원래 레이드 월드가 남은 이동 실패에서 재시도를 허용합니다. */
 	void RestoreAfterTravelFailure();
@@ -155,7 +157,8 @@ private:
 	void PublishRaidResultPresentation(APlayerState* PlayerState, bool bExtracted, EPDRaidResultEndReason EndReason,
 		const FPDPersonalItemSnapshot& BeforeResolutionItems);
 	/** 플레이어 몸을 레이드 결과에 맞춰 남기거나 숨기고 관전 상태로 전환합니다. */
-	void EnterSpectating(APlayerState* PlayerState, bool bHidePawn, bool bShowDeathTransition = false);
+	void EnterSpectating(APlayerState* PlayerState, bool bHidePawn);
+	bool AreRaidResultsAcknowledged() const;
 	/** 기존 대상을 유지하고 사망·탈출·이탈로 무효가 된 경우에만 다음 동료를 선택합니다. */
 	void RefreshRaidSpectatingTargets();
 	/** 현재 몸의 서버 생명 상태에서 사망 여부를 확인합니다. */
@@ -192,9 +195,7 @@ private:
 	bool bRaidBossesEnded = false;
 	/** 결과는 유지한 채 실패한 귀환만 재시도할 수 있는 다음 서버 시각입니다. */
 	double NextReturnRetryServerTime = 0.0;
-	UPROPERTY(EditDefaultsOnly, Category = "PADO|Raid|Presentation", meta = (ClampMin = "0.0"))
-	float DeathTransitionSeconds = 3.0f;
-	double DeathTransitionEndServerTime = 0.0;
+	TSet<TWeakObjectPtr<APlayerState>> AcknowledgedRaidResults;
 	/** 다음 Tick에서 사망 판정 후 처리할 플레이어별 탈출구 완료 요청입니다. */
 	TMap<TWeakObjectPtr<APlayerState>, FName> PendingExtractionCompletions;
 	/** 종료 시 Delegate를 해제할 수 있도록 현재 연결된 탈출구를 보관합니다. */

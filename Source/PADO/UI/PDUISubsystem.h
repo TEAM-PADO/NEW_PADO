@@ -72,7 +72,7 @@ public:
 	bool IsInRaid() const;
 	/** 로컬 플레이어가 지금 레이드에서 나가기를 요청할 수 있는지다. 이미 나가는 중이거나 레이드가 끝나는 중이면 거짓이다. 최종 판정은 서버가 한다. */
 	bool CanLeaveRaid() const;
-	void PresentRaidResult(bool bExtracted, bool bPartyResolved, float DeathTransitionSeconds);
+	void PresentRaidResult(bool bExtracted, bool bPartyResolved);
 	void AcknowledgeRaidResult();
 	bool PresentStationRaidResult(bool bExtracted);
 	void DismissRaidResult();

@@ -119,7 +119,10 @@ public:
 	void ClientReturnToMainMenu(const FPDProfileCheckpoint& FinalCheckpoint, bool bApplyRaidLoss = false);
 
 	UFUNCTION(Client, Reliable)
-	void ClientNotifyRaidResult(bool bExtracted, bool bPartyResolved, float DeathTransitionSeconds);
+	void ClientNotifyRaidResult(bool bExtracted, bool bPartyResolved);
+	/** 소유 클라이언트의 표시 확인이며 결과·물품·저장을 다시 적용하지 않습니다. */
+	UFUNCTION(Server, Reliable)
+	void ServerAcknowledgeRaidResult(FGuid ResultRaidId);
 	/** 서버가 확정한 표시 자료를 맵 이동 전 소유 클라이언트의 GameInstance에 보관합니다. */
 	UFUNCTION(Client, Reliable)
 	void ClientReceiveRaidResultPresentation(const FPDRaidResultPresentation& Result);

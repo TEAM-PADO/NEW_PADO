@@ -23,7 +23,7 @@ class PADO_API UPDRaidResultWidget : public UPDActivatableWidget
 public:
 	UPDRaidResultWidget(const FObjectInitializer& ObjectInitializer);
 
-	void Setup(bool bExtracted, bool bPartyResolved, float DeathTransitionSeconds = 0.0f);
+	void Setup(bool bExtracted, bool bPartyResolved, bool bShowTransition = true);
 	void SetupForLoading(bool bExtracted);
 	void SetupForStation(bool bExtracted);
 	void CloseForTravel();
@@ -39,11 +39,16 @@ protected:
 	virtual void NativeOnDeactivated() override;
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
 	virtual UWidget* NativeGetDesiredFocusTarget() const override;
+	virtual bool NativeOnHandleBackAction() override;
 
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Animation", meta = (ClampMin = "0.01"))
 	float FadeInSeconds = 0.15f;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Animation", meta = (ClampMin = "0.01"))
 	float FadeOutSeconds = 0.25f;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Animation", meta = (ClampMin = "0.01"))
+	float SuccessTransitionSeconds = 0.65f;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Animation", meta = (ClampMin = "0.01"))
+	float FailureTransitionSeconds = 0.85f;
 
 private:
 	enum class EPresentation : uint8 { Spectating, Returning, Loading, Station };
@@ -51,8 +56,10 @@ private:
 	void BuildReturnDetails();
 	void RefreshReturnedItems();
 	void StartDeathCamera();
-	void FinishDeathTransition();
+	void AdvanceOutcomeTransition(float DeltaSeconds);
 	void ClearDeathTransition();
+	UFUNCTION()
+	void HandlePartyChanged();
 	void CloseWithFade();
 	void HandleContinue();
 	void HandleLeave();
@@ -77,6 +84,10 @@ private:
 	TObjectPtr<UPDButtonBase> LeaveButton;
 	TWeakObjectPtr<UPDConfirmDialogWidget> LeaveDialog;
 	TWeakObjectPtr<UPDRaidResultSubsystem> RaidResults;
+	TWeakObjectPtr<class APDRaidGameState> RaidState;
+	UPROPERTY(Transient) TObjectPtr<class UCanvasPanel> TransitionRoot;
+	UPROPERTY(Transient) TObjectPtr<UCommonTextBlock> TransitionTitle;
+	UPROPERTY(Transient) TArray<TObjectPtr<UBorder>> TransitionBars;
 	UPROPERTY(Transient) TObjectPtr<UWidget> LegacyRoot;
 	UPROPERTY(Transient) TObjectPtr<class UCanvasPanel> DetailsRoot;
 	UPROPERTY(Transient) TObjectPtr<UCommonTextBlock> DetailsTitle;
@@ -92,10 +103,12 @@ private:
 	int32 ReturnedColumns = 6;
 
 	FTimerHandle CloseTimer;
-	FTimerHandle DeathTransitionTimer;
 	TWeakObjectPtr<UPDRaidDeathCameraModifier> DeathCamera;
 	TOptional<FLinearColor> AuthoredCardBrushColor;
 	float FadeElapsed = 0.0f;
+	float TransitionElapsed = 0.0f;
+	bool bShowingTransition = false;
+	bool bResultConfirmed = false;
 	bool bSuccess = false;
 	bool bClosing = false;
 	EPresentation Presentation = EPresentation::Spectating;
