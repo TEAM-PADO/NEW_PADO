@@ -3,6 +3,7 @@
 #include "UI/Journal/PDJournalViewModel.h"
 #include "UI/NPC/Widget/PDNPCTradeWidget.h"
 #include "UI/PDPrimaryLayoutWidget.h"
+#include "UI/Station/PDStationHUDWidget.h"
 #include "Widgets/CommonActivatableWidgetContainer.h"
 #include "Inventory/PDInventoryCommandComponent.h"
 #include "NPC/PDServiceNPC.h"
@@ -16,19 +17,19 @@
 
 bool UPDUISubsystem::OpenJournal(FName FocusRecord)
 {
-	if (!IsGameplayWorld() || (ServiceScreen.IsValid() && ServiceScreen->IsBusy())) return false;
+	if (!IsInStation() || (ServiceScreen.IsValid() && ServiceScreen->IsActivated())) return false;
+	const auto* HUD = PrimaryLayout ? PrimaryLayout->GetLayerStack(EPDUILayer::HUD) : nullptr;
+	const auto* Home = HUD ? Cast<UPDStationHUDWidget>(HUD->GetActiveWidget()) : nullptr;
+	if (!Home || !Home->IsHomeSection()) return false;
 	const auto* Modal=PrimaryLayout?PrimaryLayout->GetLayerStack(EPDUILayer::Modal):nullptr;
 	if (Modal && Modal->GetActiveWidget()) return false;
 	const auto* Layer=PrimaryLayout?PrimaryLayout->GetLayerStack(EPDUILayer::GameMenu):nullptr;
 	if (auto* Existing=Layer?Cast<UPDJournalWidget>(Layer->GetActiveWidget()):nullptr) {Existing->OpenRecord(FocusRecord);return true;}
-	FName ReturnId;FPDNPCMenuBookmark Bookmark;
-	if (auto* Screen=ServiceScreen.Get();Screen && Screen->IsActivated())
-	{
-		if (const auto* NPC=Cast<APDServiceNPC>(ServiceScreenNPC.Get())) ReturnId=NPC->GetDataHandle().RowName;
-		Bookmark=Screen->CaptureMenuBookmark();Screen->DeactivateWidget();
-	}
+	if (Layer && Layer->GetActiveWidget()) return false;
+	const auto* Menu = PrimaryLayout ? PrimaryLayout->GetLayerStack(EPDUILayer::Menu) : nullptr;
+	if (Menu && Menu->GetActiveWidget()) return false;
 	auto* Journal=Cast<UPDJournalWidget>(PushWidgetToLayer(EPDUILayer::GameMenu,UPDJournalWidget::StaticClass()));
-	if (!Journal) return false;Journal->SetReturnContext(ReturnId,Bookmark);Journal->OpenRecord(FocusRecord);return true;
+	if (!Journal) return false;Journal->SetReturnContext(NAME_None,FPDNPCMenuBookmark());Journal->OpenRecord(FocusRecord);return true;
 }
 void UPDUISubsystem::RestoreStationServiceBookmark(FName NpcId,const FPDNPCMenuBookmark& Bookmark)
 {

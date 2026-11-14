@@ -13,7 +13,7 @@
 
 namespace
 {
-	FText ItemName(FName Id,const UPDItemCatalog* Catalog)
+	FText JournalItemName(FName Id,const UPDItemCatalog* Catalog)
 	{
 		const auto Tag=FGameplayTag::RequestGameplayTag(Id,false);
 		const auto* Definition=Catalog && Tag.IsValid()?Catalog->FindDefinition(Tag):nullptr;
@@ -31,7 +31,7 @@ bool UPDJournalViewModel::MakeEntry(FName Id,const UDataTable* Table,const UPDIt
 	if (const auto* NPCs=LoadObject<UDataTable>(nullptr,TEXT("/Game/PADO/NPC/DT_NPCs.DT_NPCs")))
 		if (const auto* NPC=NPCs->FindRow<FPDNPCData>(Quest->NpcId,TEXT("Journal giver"),false)) Out.Giver=NPC->DisplayName;
 	for (const auto& Item:Quest->Materials)
-		Out.Objectives.Add(FText::Format(NSLOCTEXT("PADO.Journal","MaterialGoal","{0} {1}개 전달"),ItemName(Item.ItemId,Catalog),Item.Count));
+		Out.Objectives.Add(FText::Format(NSLOCTEXT("PADO.Journal","MaterialGoal","{0} {1}개 전달"),JournalItemName(Item.ItemId,Catalog),Item.Count));
 	if (Out.Objectives.IsEmpty()) Out.Objectives.Add(UPDServiceViewModel::Text(*Quest->AcceptLineKey.ToString()));
 	Out.Rewards=Quest->Rewards;Out.UnlockItems=Quest->UnlockItems;Out.Materials=Quest->Materials;
 	if (bCompleted) for (const auto& Goal:Quest->Materials) Out.Counts.Add(Goal.Count);
@@ -161,7 +161,7 @@ void UPDJournalViewModel::Refresh()
 			{
 				FPDQuestFeedback Feedback;Feedback.Kind=EPDQuestFeedbackKind::Progress;GetEntry(Id,Feedback.Entry);
 				Feedback.ObjectiveItem=Goal.ItemId;Feedback.Required=Goal.Count;Feedback.Count=Count;
-				Feedback.Objective=FText::Format(NSLOCTEXT("PADO.Journal","CollectGoal","{0} {1}개 획득하기"),ItemName(Goal.ItemId,Bag->GetCatalog()),Goal.Count);
+				Feedback.Objective=FText::Format(NSLOCTEXT("PADO.Journal","CollectGoal","{0} {1}개 획득하기"),JournalItemName(Goal.ItemId,Bag->GetCatalog()),Goal.Count);
 				OnFeedback.Broadcast(Feedback);
 			}
 		}

@@ -177,6 +177,8 @@ void UPDStationHUDWidget::ShowTraderDirectory(const bool bShow)
 			if (It->ActorHasTag(TEXT("PD.Station.TradersCamera"))) { Target = *It; break; }
 	}
 	bTraderDirectoryOpen = bShow;
+	if (auto* Journal = PDUIAuthored::Find<UWidget>(*this, TEXT("HubJournalButton")))
+		Journal->SetVisibility(bShow ? ESlateVisibility::Collapsed : ESlateVisibility::Visible);
 	for (const auto& Entry : { TPair<const TCHAR*, bool>(TEXT("HubHomeButton"), !bShow), TPair<const TCHAR*, bool>(TEXT("HubTradersButton"), bShow) })
 		if (auto* Button = PDUIAuthored::Find<UPDButtonBase>(*this, Entry.Key))
 		{

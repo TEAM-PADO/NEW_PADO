@@ -28,6 +28,7 @@ public:
 	UPDStationHUDWidget(const FObjectInitializer& ObjectInitializer);
 	static class ACameraActor* FindMenuCamera(const UObject* Context);
 	void ShowStationSection(bool bTraders) { ShowTraderDirectory(bTraders); }
+	bool IsHomeSection() const { return !bTraderDirectoryOpen; }
 	virtual TOptional<FUIInputConfig> GetDesiredInputConfig() const override;
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Station") TSubclassOf<class UPDStationMemberWidget> MemberRowClass;
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Station") TMap<FName,TObjectPtr<class UTexture2D>> ObjectivePortraits;
