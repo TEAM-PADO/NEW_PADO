@@ -16,13 +16,36 @@ void UPDSettingRowWidget::NativePreConstruct()
 void UPDSettingRowWidget::NativeOnMouseEnter(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
 {
 	Super::NativeOnMouseEnter(InGeometry, InMouseEvent);
+	bRowHovered = true;
 	if (Item) OnInspected.Broadcast(Item);
+	RefreshHighlight();
+}
+
+void UPDSettingRowWidget::NativeOnMouseLeave(const FPointerEvent& InMouseEvent)
+{
+	Super::NativeOnMouseLeave(InMouseEvent);
+	bRowHovered = false;
+	RefreshHighlight();
 }
 
 void UPDSettingRowWidget::NativeOnAddedToFocusPath(const FFocusEvent& InFocusEvent)
 {
 	Super::NativeOnAddedToFocusPath(InFocusEvent);
+	bRowFocused = true;
 	if (Item) OnInspected.Broadcast(Item);
+	RefreshHighlight();
+}
+
+void UPDSettingRowWidget::NativeOnRemovedFromFocusPath(const FFocusEvent& InFocusEvent)
+{
+	Super::NativeOnRemovedFromFocusPath(InFocusEvent);
+	bRowFocused = false;
+	RefreshHighlight();
+}
+
+void UPDSettingRowWidget::RefreshHighlight()
+{
+	if (Frame_Row) Frame_Row->SetHighlighted(GetIsEnabled() && (bRowHovered || bRowFocused));
 }
 
 void UPDSettingRowWidget::SetItem(UPDSettingItemViewModel* InItem)
@@ -53,8 +76,9 @@ void UPDSettingRowWidget::RefreshFromItem()
 	}
 
 	SetIsEnabled(Item->IsEditable());
-	SetToolTipText(Item->GetDisabledReason());
-	if (Item->IsEditable()) SetToolTipText(Item->GetDescription());
+	// The contextual panel already owns editable-row explanations.
+	SetToolTipText(Item->IsEditable() ? FText::GetEmpty() : Item->GetDisabledReason());
+	RefreshHighlight();
 }
 
 void UPDSettingRowWidget::HandleItemStateChanged(UPDSettingItemViewModel* ChangedItem)

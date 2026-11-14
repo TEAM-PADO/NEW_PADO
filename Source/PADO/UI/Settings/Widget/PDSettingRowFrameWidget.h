@@ -4,6 +4,8 @@
 
 #include "CoreMinimal.h"
 #include "CommonUserWidget.h"
+#include "Styling/SlateBrush.h"
+#include "UI/Common/PDUIAccentMotion.h"
 #include "PDSettingRowFrameWidget.generated.h"
 
 class UCommonTextBlock;
@@ -19,7 +21,11 @@ class PADO_API UPDSettingRowFrameWidget : public UCommonUserWidget
 
 public:
 	void SetLabel(const FText& InLabel);
+	void SetHighlighted(bool bHighlighted);
 	virtual void NativePreConstruct() override;
+	virtual void NativeDestruct() override;
+	virtual int32 NativePaint(const FPaintArgs& Args, const FGeometry& Geometry, const FSlateRect& CullingRect,
+		FSlateWindowElementList& Elements, int32 Layer, const FWidgetStyle& Style, bool bParentEnabled) const override;
 
 protected:
 	/** 켠 틀만 공통 글자·색 테마를 사용한다. 높이·여백은 WBP에서 정한다. */
@@ -27,6 +33,9 @@ protected:
 	bool bApplyUITheme = false;
 
 private:
+	TOptional<FSlateBrush> RestingBrush;
+	FPDUIAccentMotion AccentMotion;
+	bool bWasHighlighted = false;
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UCommonTextBlock> Text_Label;
 };

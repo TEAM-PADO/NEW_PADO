@@ -36,7 +36,9 @@ public:
 protected:
 	virtual void NativePreConstruct() override;
 	virtual void NativeOnMouseEnter(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
+	virtual void NativeOnMouseLeave(const FPointerEvent& InMouseEvent) override;
 	virtual void NativeOnAddedToFocusPath(const FFocusEvent& InFocusEvent) override;
+	virtual void NativeOnRemovedFromFocusPath(const FFocusEvent& InFocusEvent) override;
 	/** 켠 줄만 공통 글자·색 테마를 사용한다. 기본 디자인은 WBP에서 정한다. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|UI|Theme")
 	bool bApplyUITheme = false;
@@ -50,6 +52,9 @@ protected:
 	bool IsRefreshing() const { return bIsRefreshing; }
 
 private:
+	void RefreshHighlight();
+	bool bRowFocused = false;
+	bool bRowHovered = false;
 	void HandleItemStateChanged(UPDSettingItemViewModel* ChangedItem);
 
 	/** 줄 공통 틀이다. 있으면 항목 이름을 틀에 넣는다. */
