@@ -13,6 +13,7 @@ class UCanvasPanel;
 class UPanelWidget;
 class UVerticalBox;
 class UPDInventoryScreenWidget;
+class UPDAuthoredButtonAccent;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FPDItemActionMenuDismissedSignature);
 
@@ -65,6 +66,8 @@ public:
 	FPDItemActionMenuDismissedSignature OnDismissed;
 
 protected:
+	virtual void NativeConstruct() override;
+	virtual void NativeDestruct() override;
 	virtual void NativeOnInitialized() override;
 	virtual FReply NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
 
@@ -110,6 +113,8 @@ protected:
 	UPROPERTY(meta = (BindWidget)) TObjectPtr<UButton> Button_Quickslot6;
 
 private:
+	UPROPERTY(Transient) TArray<TObjectPtr<UPDAuthoredButtonAccent>> ActionAccents;
+	void RefreshItemHeader();
 	void RefreshSaleAction();
 	UFUNCTION() void HandleSellClicked();
 	void ApplyActions(const struct FPDItemActionData& Data);

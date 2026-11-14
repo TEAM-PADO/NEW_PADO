@@ -1,6 +1,7 @@
 // Copyright PADO. All Rights Reserved.
 
 #include "UI/Inventory/PDItemActionMenuWidget.h"
+#include "UI/Common/PDAuthoredButtonAccent.h"
 
 #include "Blueprint/WidgetLayoutLibrary.h"
 #include "Components/Border.h"
@@ -8,12 +9,24 @@
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
 #include "Components/VerticalBox.h"
+#include "Components/TextBlock.h"
+#include "Components/Image.h"
 #include "Engine/World.h"
 #include "Core/Station/PDStationGameState.h"
 #include "UI/Inventory/PDItemPresentationData.h"
 #include "UI/Inventory/PDInventoryScreenWidget.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
 
+void UPDItemActionMenuWidget::NativeConstruct()
+{
+	Super::NativeConstruct();
+	UPDAuthoredButtonAccent::BindAll(*this,ActionAccents);
+}
+void UPDItemActionMenuWidget::NativeDestruct()
+{
+	for(const auto& Binding:ActionAccents)if(Binding)Binding->Shutdown();
+	ActionAccents.Reset();Super::NativeDestruct();
+}
 void UPDItemActionMenuWidget::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
@@ -79,6 +92,7 @@ void UPDItemActionMenuWidget::Configure(
 	RegisteredQuickslot = InRegisteredQuickslot;
 	bPickingQuickslot = false;
 	MenuPosition = Position;
+	RefreshItemHeader();
 
 	ApplyActions(PDItemPresentation::MakeActions(this, Item, bEquipment, bInHeld, false,
 		RegisteredQuickslot, GetOwningLocalPlayer()));
@@ -111,12 +125,24 @@ void UPDItemActionMenuWidget::ConfigureForStash(
 	RegisteredQuickslot = INDEX_NONE;
 	bPickingQuickslot = false;
 	MenuPosition = Position;
+	RefreshItemHeader();
 
 	ApplyActions(PDItemPresentation::MakeActions(this, Item, false, false, true));
 	if (Panel_QuickslotNumbers) Panel_QuickslotNumbers->SetVisibility(ESlateVisibility::Collapsed);
 
 	RefreshSaleAction();
 	PositionMenu(MenuPosition);
+}
+
+void UPDItemActionMenuWidget::RefreshItemHeader()
+{
+	const auto* Definition = PDInventoryUI::FindDefinition(this, Item);
+	if (auto* Name = Cast<UTextBlock>(GetWidgetFromName(TEXT("Text_ItemName"))))
+		Name->SetText(PDInventoryUI::GetDisplayName(Definition, Item));
+	if (auto* Category = Cast<UTextBlock>(GetWidgetFromName(TEXT("Text_ItemCategory"))))
+		Category->SetText(PDItemPresentation::MakeCategory(Definition));
+	if (auto* Icon = Cast<UImage>(GetWidgetFromName(TEXT("Image_ItemIcon"))))
+		PDItemPresentation::SetItemIcon(*Icon, PDItemPresentation::ResolveItemIcon(Definition));
 }
 
 void UPDItemActionMenuWidget::RefreshSaleAction()
@@ -126,6 +152,7 @@ void UPDItemActionMenuWidget::RefreshSaleAction()
 	const int64 Price = !bEquipment && OwnerScreen ? OwnerScreen->GetInventorySaleUnitPrice(Item) : 0;
 	const bool bStation = GetWorld() && GetWorld()->GetGameState<APDStationGameState>();
 	Button_Sell->SetVisibility(!bEquipment && bStation ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+	if (auto* Sale = GetWidgetFromName(TEXT("Panel_Sale"))) Sale->SetVisibility(Button_Sell->GetVisibility());
 	Button_Sell->SetIsEnabled(Price > 0);
 	Button_Sell->SetToolTipText(Price > 0 ? FText::GetEmpty() : NSLOCTEXT("PADO.Inventory", "CannotSellReason", "판매할 수 없는 물품이거나 지금은 거래할 수 없습니다. 장전된 무기는 탄약을 먼저 비워 주세요."));
 	PDInventoryUI::SetButtonLabel(Button_Sell, Price > 0 ? FText::Format(NSLOCTEXT("PADO.Inventory", "SellMenu", "판매 (+{0})    S"),
