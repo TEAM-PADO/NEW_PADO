@@ -18,6 +18,8 @@
 #include "UI/Inventory/PDInventoryUIUtils.h"
 #include "UI/Inventory/PDItemTooltipWidget.h"
 #include "UI/Inventory/PDItemPresentationData.h"
+#include "Inventory/Loot/PDLootContainerComponent.h"
+#include "GameFramework/PlayerController.h"
 
 void UPDInventoryItemWidget::NativePreConstruct()
 {
@@ -40,6 +42,7 @@ void UPDInventoryItemWidget::Setup(
 	bFromContainer = false;
 	bStashTile = false;
 	bUnrevealed = false;
+	if (auto* InfoStrip = GetWidgetFromName(TEXT("InfoStripSize"))) InfoStrip->SetVisibility(ESlateVisibility::HitTestInvisible);
 
 	// 끄는 모양에는 캔버스 슬롯이 없으므로 루트 크기가 유일한 크기 근거다.
 	SizeBox_Root->SetWidthOverride(InCellSize);
@@ -151,6 +154,7 @@ void UPDInventoryItemWidget::SetContainerState(const bool bInUnrevealed, const b
 	bFromContainer = true;
 	bUnrevealed = bInUnrevealed;
 	bSearching = bUnrevealed && bInRevealing;
+	if (auto* InfoStrip = GetWidgetFromName(TEXT("InfoStripSize"))) InfoStrip->SetVisibility(bUnrevealed ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 	if (auto* Search = GetWidgetFromName(TEXT("Panel_Searching"))) Search->SetVisibility(bSearching ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	if (auto* Unknown = GetWidgetFromName(TEXT("Text_Unidentified"))) Unknown->SetVisibility(bUnrevealed && !bSearching ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 
@@ -203,14 +207,15 @@ void UPDInventoryItemWidget::RefreshBackground()
 	FSlateBrush Brush = bApplyUITheme ? Border_Background->Background : AuthoredBackgroundBrush;
 	if (bApplyUITheme || bSelected || IsHovered() || bPreviewHovered)
 	{
-		// The authored material owns hover interpolation; preserve the regular frame beneath it.
-		const bool bStaticHover = bPreviewHovered || (!GetWidgetFromName(TEXT("FX_Interaction")) && IsHovered());
+		// Keep a readable bright frame under the moving accent for the whole hover.
+		const bool bStaticHover = (IsHovered() || bPreviewHovered) && !bUnrevealed;
 		Brush.OutlineSettings.Width = bSelected || bStaticHover
 			? Presentation.ItemStateOutlineWidth : Presentation.ItemBaseOutlineWidth;
 		Brush.OutlineSettings.Color = bSelected ? Theme.Accent : bStaticHover ? Theme.Foreground : Theme.Line;
 	}
 	Border_Background->SetBrush(Brush);
-	Border_Background->SetBrushColor(bSelected ? Selection : ItemColor);
+	const bool bAttention = (IsHovered() || bPreviewHovered) && !bUnrevealed;
+	Border_Background->SetBrushColor(bSelected ? Selection : bAttention ? FMath::Lerp(ItemColor, Theme.Foreground, .14f) : ItemColor);
 }
 
 void UPDInventoryItemWidget::CaptureAuthoredAppearance()
@@ -416,12 +421,16 @@ void UPDInventoryItemWidget::UpdateLootVisuals(const double Now)
 {
 	if (bSearching)
 	{
-		if (auto* Glyph = GetWidgetFromName(TEXT("Panel_Searching")))
+		if (auto* Sweep = Cast<UImage>(GetWidgetFromName(TEXT("Panel_Searching"))))
 		{
-			// Absolute UI time keeps the motion continuous when another loot row refreshes.
-			const float Angle = float(FMath::Fmod(Now, 1.2) * (2. * PI / 1.2));
-			Glyph->SetRenderTranslation(FVector2D(FMath::Sin(Angle) * 2.f, FMath::Cos(Angle) * 1.5f));
-			Glyph->SetRenderOpacity(.78f + .22f * FMath::Square(FMath::Sin(Angle)));
+			const auto* OwnerScreen = Screen.Get();
+			const auto* Container = OwnerScreen ? OwnerScreen->GetOpenedContainer() : nullptr;
+			const auto* Controller = GetOwningPlayer();
+			FGuid RevealingId; float Remaining = 0.f;
+			if (Container && Container->GetRevealProgress(Controller ? Controller->PlayerState : nullptr, RevealingId, Remaining)
+				&& RevealingId == Item.InstanceId)
+				if (auto* Material = Sweep->GetDynamicMaterial())
+					Material->SetScalarParameterValue(TEXT("Phase"), FMath::Clamp(1.f - Remaining / FMath::Max(.01f, Container->GetRevealSecondsPerItem()), 0.f, 1.f));
 		}
 	}
 	if (DiscoveryStartedAt < 0.) return;
