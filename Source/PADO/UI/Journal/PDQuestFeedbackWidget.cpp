@@ -5,6 +5,7 @@
 #include "Engine/LocalPlayer.h"
 #include "CommonTextBlock.h"
 #include "UObject/ConstructorHelpers.h"
+#include "UI/NPC/Service/PDServiceRequestSubsystem.h"
 
 UPDQuestFeedbackWidget::UPDQuestFeedbackWidget(const FObjectInitializer& Initializer):Super(Initializer)
 {
@@ -20,9 +21,22 @@ void UPDQuestFeedbackWidget::NativeConstruct()
 	Super::NativeConstruct();SetVisibility(ESlateVisibility::HitTestInvisible);
 	if (auto* Player=GetOwningLocalPlayer()) if (auto* UI=Player->GetSubsystem<UPDUISubsystem>()) Model=UI->FindOrCreateViewModel<UPDJournalViewModel>();
 	if (Model) FeedbackHandle=Model->OnFeedback.AddUObject(this,&ThisClass::Feedback);
+	if (auto* Player=GetOwningLocalPlayer())
+	{
+		ServiceRequests=Player->GetSubsystem<UPDServiceRequestSubsystem>();
+		ServiceHandle=ServiceRequests->OnPresentationComplete.AddUObject(this,&ThisClass::ServiceCompleted);
+	}
 	PaintToast(TEXT("AcceptedToast"),100,4.5f);PaintToast(TEXT("ProgressToast"),100,3.f);
+	PaintToast(TEXT("ServiceToast"),100,2.6f);
 }
-void UPDQuestFeedbackWidget::NativeDestruct() {if(Model)Model->OnFeedback.Remove(FeedbackHandle);FeedbackHandle.Reset();Super::NativeDestruct();}
+void UPDQuestFeedbackWidget::NativeDestruct()
+{
+	if(Model)Model->OnFeedback.Remove(FeedbackHandle);FeedbackHandle.Reset();
+	if(ServiceRequests)ServiceRequests->OnPresentationComplete.Remove(ServiceHandle);
+	ServiceHandle.Reset();ServiceRequests=nullptr;
+	ServiceQueue.Reset();ServiceAge=100.f;
+	Super::NativeDestruct();
+}
 void UPDQuestFeedbackWidget::Feedback(const FPDQuestFeedback& Event)
 {
 	const auto Label=[this](const TCHAR* Name,const FText& Value){if(auto* Text=PDUIAuthored::Find<UCommonTextBlock>(*this,Name))Text->SetText(Value);};
@@ -54,4 +68,7 @@ void UPDQuestFeedbackWidget::NativeTick(const FGeometry& Geometry,float Delta)
 	AcceptedAge+=Delta;ProgressAge+=Delta;
 	if (ProgressAge>=3.f && !ProgressQueue.IsEmpty()) {const auto Next=ProgressQueue[0];ProgressQueue.RemoveAt(0);Feedback(Next);}
 	PaintToast(TEXT("AcceptedToast"),AcceptedAge,4.5f);PaintToast(TEXT("ProgressToast"),ProgressAge,3.f);
+	ServiceAge+=Delta;
+	if(ServiceAge>=2.6f && !ServiceQueue.IsEmpty()) ShowNextServiceToast();
+	PaintToast(TEXT("ServiceToast"),ServiceAge,2.6f);
 }
