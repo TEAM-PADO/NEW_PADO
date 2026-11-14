@@ -1,6 +1,7 @@
 // Copyright PADO. All Rights Reserved.
 
 #include "UI/Inventory/PDEquipmentSlotWidget.h"
+#include "UI/Inventory/PDInventoryDropIndicator.h"
 #include "PADO/Inventory/PDInventoryComponent.h"
 
 #include "Components/Border.h"
@@ -230,6 +231,7 @@ void UPDEquipmentSlotWidget::RefreshLabel()
 
 void UPDEquipmentSlotWidget::RestoreSlotColor()
 {
+	bInvalidDropPreview = false;
 	if (auto* Preview = GetWidgetFromName(TEXT("Image_Preview"))) Preview->SetVisibility(ESlateVisibility::Collapsed);
 	CaptureAuthoredAppearance();
 	Border_Slot->SetBrush(AuthoredSlotBrush);
@@ -315,6 +317,7 @@ void UPDEquipmentSlotWidget::NativeOnDragEnter(
 	if (Operation && OwnerScreen)
 	{
 		const bool bValid = OwnerScreen->CanDropOnEquipmentSlot(*Operation, EquipmentSlot);
+		bInvalidDropPreview = !bValid;
 		const FLinearColor Color = PDInventoryUI::GetDropColor(PDInventoryUI::GetTheme(this), bValid);
 		if (auto* Preview = Cast<UImage>(GetWidgetFromName(TEXT("Image_Preview"))))
 		{
@@ -332,6 +335,13 @@ void UPDEquipmentSlotWidget::NativeOnDragLeave(const FDragDropEvent& InDragDropE
 	RestoreSlotColor();
 }
 
+int32 UPDEquipmentSlotWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry, const FSlateRect& CullingRect,
+	FSlateWindowElementList& Elements, int32 Layer, const FWidgetStyle& Style, const bool bParentEnabled) const
+{
+	Layer = Super::NativePaint(Args, Geometry, CullingRect, Elements, Layer, Style, bParentEnabled);
+	return bInvalidDropPreview && Border_Slot
+		? PDInventoryDropIndicator::Paint(Geometry, Border_Slot->GetCachedGeometry(), Elements, Layer) : Layer;
+}
 
 bool UPDEquipmentSlotWidget::NativeOnDrop(
 	const FGeometry& InGeometry,
