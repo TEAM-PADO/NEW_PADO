@@ -262,7 +262,6 @@ private:
 	/** Optional authored loadout hosts; reads existing inventory data only. */
 	void RefreshAuthoredQuickslots();
 	void UpdateAuthoredLayout(const FGeometry& Geometry);
-	void UpdateLootFeedback(float Delta);
 	TOptional<bool> bCompactAuthoredLayout;
 	void HandleQuantityRequest(const FPDInventoryQuantityRequest& Request);
 	void HandleContainerRevealed(const FPDItemInstance& Item, bool bHighlight);
