@@ -27,6 +27,13 @@ void UPDItemActionMenuWidget::NativeDestruct()
 	for(const auto& Binding:ActionAccents)if(Binding)Binding->Shutdown();
 	ActionAccents.Reset();Super::NativeDestruct();
 }
+int32 UPDItemActionMenuWidget::NativePaint(const FPaintArgs& Args,const FGeometry& Geometry,const FSlateRect& CullingRect,
+	FSlateWindowElementList& Elements,int32 Layer,const FWidgetStyle& Style,const bool bParentEnabled) const
+{
+	Layer=Super::NativePaint(Args,Geometry,CullingRect,Elements,Layer,Style,bParentEnabled);
+	for(const auto& Binding:ActionAccents)if(Binding)Layer=Binding->Paint(Geometry,Elements,Layer,Style,bParentEnabled);
+	return Layer;
+}
 void UPDItemActionMenuWidget::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();

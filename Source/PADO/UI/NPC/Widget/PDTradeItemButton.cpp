@@ -85,7 +85,7 @@ void UPDTradeItemButton::RefreshEntry()
 	if (!ItemName || !ItemPrice || !ItemImage || !SelectionLine) return;
 	if (auto* SelectedFill = GetWidgetFromName(TEXT("CatalogSelectedFill")))
 		SelectedFill->SetVisibility(GetSelected() ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
-	if (GetWidgetFromName(TEXT("FX_Interaction"))) CatalogAccent.SetTarget(*this, GetSelected() || IsHovered(), false);
+	if (!bUseAuthoredInteractionFx && GetWidgetFromName(TEXT("FX_Interaction"))) CatalogAccent.SetTarget(*this, GetSelected() || IsHovered(), false);
 	if (auto* Lock = GetWidgetFromName(TEXT("LockBadge")))
 		Lock->SetVisibility(Entry.bLocked ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	if (const auto* Ink = Cast<UCommonTextBlock>(GetWidgetFromName(Entry.bAffordable ? TEXT("PriceNormalStyle") : TEXT("PriceInsufficientStyle"))))
@@ -159,14 +159,14 @@ void UPDTradeItemButton::NativeOnMouseEnter(const FGeometry& Geometry, const FPo
 {
 	Super::NativeOnMouseEnter(Geometry, Event);
 	if (ItemVisual) ItemVisual->SetPreviewHovered(true);
-	if (GetWidgetFromName(TEXT("FX_Interaction"))) CatalogAccent.SetTarget(*this, true, true);
+	if (!bUseAuthoredInteractionFx && GetWidgetFromName(TEXT("FX_Interaction"))) CatalogAccent.SetTarget(*this, true, true);
 }
 
 void UPDTradeItemButton::NativeOnMouseLeave(const FPointerEvent& Event)
 {
 	Super::NativeOnMouseLeave(Event);
 	if (ItemVisual) ItemVisual->SetPreviewHovered(false);
-	if (GetWidgetFromName(TEXT("FX_Interaction"))) CatalogAccent.SetTarget(*this, GetSelected(), false);
+	if (!bUseAuthoredInteractionFx && GetWidgetFromName(TEXT("FX_Interaction"))) CatalogAccent.SetTarget(*this, GetSelected(), false);
 }
 
 void UPDTradeItemButton::NativeDestruct()

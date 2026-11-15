@@ -15,6 +15,7 @@ class UPDAuthoredButtonAccent : public UObject
 public:
 	static void BindAll(UUserWidget& Owner,TArray<TObjectPtr<UPDAuthoredButtonAccent>>& Bindings);
 	void Shutdown();
+	int32 Paint(const FGeometry& Root, FSlateWindowElementList& Elements, int32 Layer, const FWidgetStyle& Style, bool bEnabled) const;
 private:
 	UFUNCTION() void Hovered();
 	UFUNCTION() void Unhovered();

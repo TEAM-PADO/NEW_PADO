@@ -26,6 +26,7 @@ void UPDButtonBase::NativePreConstruct()
 	if (auto* KeyLabel = Cast<UTextBlock>(GetWidgetFromName(TEXT("Text_Shortcut"))))
 		KeyLabel->SetText(ShortcutKey);
 	Super::NativePreConstruct();
+	if (bUseAuthoredInteractionFx) PDUIAccent::UseSurfaceGeometry(*this, TEXT("FX_Interaction"));
 	NativeOnCurrentTextStyleChanged();
 }
 
@@ -45,12 +46,15 @@ void UPDButtonBase::NativeOnHovered()
 int32 UPDButtonBase::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry, const FSlateRect& CullingRect,
 	FSlateWindowElementList& Elements, const int32 Layer, const FWidgetStyle& WidgetStyle, const bool bParentEnabled) const
 {
-	if (bUseAuthoredInteractionFx && InteractionCornerRatio > 0.f)
-		if (auto* Image = Cast<UImage>(GetWidgetFromName(TEXT("FX_Interaction"))))
-			if (Image->IsVisible())
-				if (auto* Material = Image->GetDynamicMaterial())
-					Material->SetScalarParameterValue(TEXT("CornerRadius"), Geometry.GetAbsoluteSize().Y * InteractionCornerRatio);
-	return Super::NativePaint(Args, Geometry, CullingRect, Elements, Layer, WidgetStyle, bParentEnabled);
+	const int32 Painted = Super::NativePaint(Args, Geometry, CullingRect, Elements, Layer, WidgetStyle, bParentEnabled);
+	const auto* ButtonStyle = GetStyle();
+	if (!bUseAuthoredInteractionFx || !ButtonStyle) return Painted;
+	const bool bAttention = IsHovered() || bInteractionFocus;
+	const FSlateBrush& Surface = GetSelected()
+		? IsPressed() ? ButtonStyle->SelectedPressed : bAttention ? ButtonStyle->SelectedHovered : ButtonStyle->SelectedBase
+		: IsPressed() ? ButtonStyle->NormalPressed : bAttention ? ButtonStyle->NormalHovered : ButtonStyle->NormalBase;
+	return PDUIAccent::PaintSurface(*this, TEXT("FX_Interaction"), Geometry, Geometry, Surface, Elements,
+		Painted, WidgetStyle, bParentEnabled && GetIsEnabled(), InteractionCornerRatio);
 }
 
 void UPDButtonBase::NativeOnUnhovered()
