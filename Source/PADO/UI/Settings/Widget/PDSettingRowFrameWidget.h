@@ -31,6 +31,9 @@ protected:
 	/** 켠 틀만 공통 글자·색 테마를 사용한다. 높이·여백은 WBP에서 정한다. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|UI|Theme")
 	bool bApplyUITheme = false;
+	/** Hover/focus appearance belongs to the frame WBP, alongside Border_Row's resting brush. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|UI|Appearance")
+	FSlateBrush HighlightedBrush;
 
 private:
 	TOptional<FSlateBrush> RestingBrush;

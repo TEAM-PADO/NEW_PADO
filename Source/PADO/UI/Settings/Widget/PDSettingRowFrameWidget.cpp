@@ -12,6 +12,7 @@ void UPDSettingRowFrameWidget::NativePreConstruct()
 {
 	if (bApplyUITheme) UPDUITheme::Apply(this);
 	Super::NativePreConstruct();
+	PDUIAccent::UseSurfaceGeometry(*this, TEXT("FX_Interaction"));
 }
 
 void UPDSettingRowFrameWidget::SetLabel(const FText& InLabel)
@@ -26,14 +27,7 @@ void UPDSettingRowFrameWidget::SetHighlighted(const bool bHighlighted)
 	if (auto* Border = Cast<UBorder>(GetWidgetFromName(TEXT("Border_Row"))))
 	{
 		if (!RestingBrush.IsSet()) RestingBrush = Border->Background;
-		FSlateBrush Brush = RestingBrush.GetValue();
-		if (bHighlighted)
-		{
-			Brush.OutlineSettings.Width = 2.f;
-			Brush.OutlineSettings.Color = FSlateColor(FLinearColor::FromSRGBColor(FColor(237,230,219)));
-			Brush.TintColor = FSlateColor(FLinearColor::FromSRGBColor(FColor(9,10,23)));
-		}
-		Border->SetBrush(Brush);
+		Border->SetBrush(bHighlighted ? HighlightedBrush : RestingBrush.GetValue());
 	}
 }
 
@@ -48,9 +42,8 @@ int32 UPDSettingRowFrameWidget::NativePaint(const FPaintArgs& Args, const FGeome
 	const FSlateRect& CullingRect, FSlateWindowElementList& Elements, const int32 Layer,
 	const FWidgetStyle& Style, const bool bParentEnabled) const
 {
-	if (auto* Image = Cast<UImage>(GetWidgetFromName(TEXT("FX_Interaction"))))
-		if (Image->IsVisible())
-			if (auto* Material = Image->GetDynamicMaterial())
-				Material->SetScalarParameterValue(TEXT("CornerRadius"), Image->GetCachedGeometry().GetAbsoluteSize().Y * .5f);
-	return Super::NativePaint(Args, Geometry, CullingRect, Elements, Layer, Style, bParentEnabled);
+	const int32 Painted = Super::NativePaint(Args, Geometry, CullingRect, Elements, Layer, Style, bParentEnabled);
+	const auto* Border = Cast<UBorder>(GetWidgetFromName(TEXT("Border_Row")));
+	return Border ? PDUIAccent::PaintSurface(*this, TEXT("FX_Interaction"), Geometry,
+		Border->GetPaintSpaceGeometry(), Border->Background, Elements, Painted, Style, bParentEnabled && GetIsEnabled()) : Painted;
 }
