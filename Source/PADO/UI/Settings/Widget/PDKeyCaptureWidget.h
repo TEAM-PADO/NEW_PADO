@@ -12,7 +12,7 @@ class UCommonTextBlock;
 
 /**
  * 키 설정에서 새 키를 기다리는 창이다. 옵션 창의 대화상자 스택에 올린다.
- * 떠 있는 동안 모든 키보드·마우스 입력을 가로채고, 키 하나를 받으면 닫은 뒤 결과를 넘긴다. Esc는 취소다.
+ * 소유 플레이어와 초점이 있는 캡처 창 범위의 입력만 받고, 키 하나를 받으면 결과를 넘긴다. Esc는 취소다.
  */
 UCLASS(Abstract, Blueprintable)
 class PADO_API UPDKeyCaptureWidget : public UPDActivatableWidget
@@ -28,6 +28,9 @@ public:
 protected:
 	virtual void NativeOnActivated() override;
 	virtual void NativeOnDeactivated() override;
+	virtual void NativeDestruct() override;
+	virtual void NativeOnRemovedFromFocusPath(const FFocusEvent& Event) override;
+	virtual UWidget* NativeGetDesiredFocusTarget() const override { return const_cast<UPDKeyCaptureWidget*>(this); }
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
 
 private:
