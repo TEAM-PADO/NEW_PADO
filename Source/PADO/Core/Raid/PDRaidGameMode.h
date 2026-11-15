@@ -108,6 +108,7 @@ private:
 	friend class FPDRaidSpectatingTest;
 	friend class FPDRaidBossLifecycleTest;
 	friend class FPDRaidStartInfoTest;
+	friend class FPDRaidResultConfirmationTest;
 	/** 실제 시작 참가자 수로 배치된 보스를 한 번 초기화하고 종료할 인스턴스를 보관합니다. */
 	void InitializeRaidBosses();
 	/** 전원 결과 확정과 호스트 전체 종료가 동일한 보스 정리 경로를 사용합니다. */

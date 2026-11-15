@@ -58,6 +58,7 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Items", meta = (ClampMin = "1")) int32 MaxReturnedColumns = 6;
 
 private:
+	friend class FPDRaidResultPresentationTimingTest;
 	enum class EPresentation : uint8 { Spectating, Returning, Loading, Station };
 	void Refresh();
 	void BuildReturnDetails();
