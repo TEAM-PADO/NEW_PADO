@@ -49,6 +49,13 @@ protected:
 	float SuccessTransitionSeconds = 0.65f;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Animation", meta = (ClampMin = "0.01"))
 	float FailureTransitionSeconds = 0.85f;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Appearance") FSlateColor SuccessTitleColor;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Appearance") FSlateColor FailureTitleColor;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Appearance") TArray<FLinearColor> SuccessTransitionColors;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Appearance") TArray<FLinearColor> FailureTransitionColors;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Appearance") FLinearColor FailureDimColor;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Items", meta = (ClampMin = "1")) float ReturnedCellPitch = 144.f;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Items", meta = (ClampMin = "1")) int32 MaxReturnedColumns = 6;
 
 private:
 	enum class EPresentation : uint8 { Spectating, Returning, Loading, Station };
@@ -97,8 +104,9 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UCommonTextBlock> DetailsEmpty;
 	UPROPERTY(Transient) TObjectPtr<class UUniformGridPanel> ReturnedGrid;
 	UPROPERTY(Transient) TObjectPtr<class UScrollBox> ReturnedScroll;
-	UPROPERTY(Transient) TObjectPtr<UPDButtonBase> DetailsContinue;
-	UPROPERTY(Transient) TObjectPtr<UPDButtonBase> DetailsLeave;
+	UPROPERTY(Transient) TObjectPtr<class USizeBox> ReturnedItemPrototype;
+	UPROPERTY(Transient, meta = (BindWidgetOptional)) TObjectPtr<UPDButtonBase> DetailsContinue;
+	UPROPERTY(Transient, meta = (BindWidgetOptional)) TObjectPtr<UPDButtonBase> DetailsLeave;
 	UPROPERTY(Transient) FPDRaidResultPresentation DisplayedResult;
 	int32 ReturnedColumns = 6;
 

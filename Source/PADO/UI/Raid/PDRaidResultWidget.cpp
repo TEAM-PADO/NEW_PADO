@@ -31,7 +31,7 @@ UPDRaidResultWidget::UPDRaidResultWidget(const FObjectInitializer& ObjectInitial
 {
 	bIsModal = true;
 	bIsBackHandler = true;
-	bApplyUITheme = true;
+	bApplyUITheme = false;
 }
 
 TSubclassOf<UPDRaidResultWidget> UPDRaidResultWidget::GetPresentationClass()
@@ -85,6 +85,7 @@ void UPDRaidResultWidget::SetupForStation(bool bExtracted)
 
 TSharedRef<SWidget> UPDRaidResultWidget::RebuildWidget()
 {
+	PDUIAuthored::Install(*this, TEXT("/Game/PADO/UI/Raid/WBP_RaidResult.WBP_RaidResult_C"));
 	Card = PDUIAuthored::Find<UBorder>(*this, TEXT("Border_Dialog"));
 	Dim = PDUIAuthored::Find<UImage>(*this, TEXT("Image_Dim"));
 	Title = PDUIAuthored::Find<UCommonTextBlock>(*this, TEXT("Text_Title"));
@@ -241,10 +242,14 @@ void UPDRaidResultWidget::Refresh()
 	if (TransitionTitle) TransitionTitle->SetText(ResultText(bSuccess));
 	for (int32 Index = 0; Index < TransitionBars.Num(); ++Index)
 	{
-		TransitionBars[Index]->SetBrushColor(bSuccess ? FLinearColor(.40f, .93f, .72f)
-			: Index % 2 == 0 ? FLinearColor(1.f, .74f, .18f) : FLinearColor(1.f, .35f, .08f));
+		const auto& Colors = bSuccess ? SuccessTransitionColors : FailureTransitionColors;
+		if (!Colors.IsEmpty()) TransitionBars[Index]->SetBrushColor(Colors[Index % Colors.Num()]);
 	}
-	if (DetailsTitle) DetailsTitle->SetText(ResultText(bSuccess));
+	if (DetailsTitle)
+	{
+		DetailsTitle->SetText(ResultText(bSuccess));
+		DetailsTitle->SetColorAndOpacity(bSuccess ? SuccessTitleColor : FailureTitleColor);
+	}
 	if (DetailsContinue)
 	{
 		DetailsContinue->SetButtonText(bResultConfirmed ? LOCTEXT("WaitingForParty", "동료 확인 대기 중")
@@ -261,7 +266,7 @@ void UPDRaidResultWidget::Refresh()
 	if (Dim)
 	{
 		Dim->SetVisibility(Presentation == EPresentation::Loading ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
-		const FLinearColor RaidDim = bSuccess ? UPDUITheme::Resolve(this)->Dim : FLinearColor(0.0f, 0.0f, 0.0f, 0.25f);
+		const FLinearColor RaidDim = bSuccess ? UPDUITheme::Resolve(this)->Dim : FailureDimColor;
 		Dim->SetColorAndOpacity(bAtStation ? FLinearColor::Black : RaidDim);
 	}
 	if (Card)
@@ -322,7 +327,7 @@ void UPDRaidResultWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaT
 	if (ReturnedScroll && Presentation != EPresentation::Loading)
 	{
 		const float Width = ReturnedScroll->GetCachedGeometry().GetLocalSize().X;
-		const int32 Columns = FMath::Clamp(FMath::FloorToInt(Width / 144.f), 1, 6);
+		const int32 Columns = FMath::Clamp(FMath::FloorToInt(Width / FMath::Max(1.f, ReturnedCellPitch)), 1, FMath::Max(1, MaxReturnedColumns));
 		if (Width > 0.f && ReturnedColumns != Columns)
 		{
 			ReturnedColumns = Columns;
