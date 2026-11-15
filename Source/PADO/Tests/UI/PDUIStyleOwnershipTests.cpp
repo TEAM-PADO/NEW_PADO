@@ -19,6 +19,7 @@
 #include "Inventory/PDItemContainer.h"
 #include "ICommonInputModule.h"
 #include "UI/Common/PDButtonBase.h"
+#include "CommonTextBlock.h"
 #include "UI/Common/PDUITheme.h"
 #include "UI/PDPrimaryLayoutWidget.h"
 #include "UI/NPC/Service/PDServiceViewModel.h"
@@ -32,6 +33,8 @@
 #include "UI/Inventory/PDItemActionMenuWidget.h"
 #include "UI/Inventory/PDInventoryUISettings.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
+#include "UI/Inventory/PDInventoryPartWidget.h"
+#include "UI/Inventory/PDInventoryPresentation.h"
 #include "UI/NPC/Widget/PDTradeInventoryPanel.h"
 #include "UObject/UnrealType.h"
 
@@ -73,6 +76,7 @@ bool FPDUIDesignerStyleTest::RunTest(const FString&)
 		TEXT("/Game/PADO/UI/Common/WBP_PDButton"),
 		TEXT("/Game/PADO/UI/Settings/WBP_SettingsButton"),
 		TEXT("/Game/PADO/UI/Settings/WBP_SettingRowFrame"),
+		TEXT("/Game/PADO/UI/Journal/WBP_JournalRecordCard"),
 		TEXT("/Game/PADO/UI/Inventory/WBP_InventorySection"),
 		TEXT("/Game/PADO/UI/Inventory/WBP_InventoryCell"),
 		TEXT("/Game/PADO/UI/Inventory/WBP_ItemActionMenu"),
@@ -96,8 +100,16 @@ bool FPDUIDesignerStyleTest::RunTest(const FString&)
 			if (!TestNotNull(TEXT("Authored text remains in the runtime tree"), Actual)) return;
 			++ComparedTexts;
 			const FString Label = FString::Printf(TEXT("%s / %s"), Path, *Template->GetName());
-			TestTrue(Label + TEXT(" keeps authored font"), Actual->GetFont() == Expected->GetFont());
-			TestTrue(Label + TEXT(" keeps authored color"), Actual->GetColorAndOpacity() == Expected->GetColorAndOpacity());
+			FSlateFontInfo ExpectedFont=Expected->GetFont();FSlateColor ExpectedColor=Expected->GetColorAndOpacity();
+			// Explicit presentation/style assets are authored design owners too.
+			if(Cast<UPDInventoryPartWidget>(Widget))
+				for(const auto& Part:PDInventoryUI::GetPresentation(Widget).Appearance)
+					if(Part.WidgetClass && Widget->IsA(Part.WidgetClass))for(const auto& Value:Part.Widgets)
+						if(Value.WidgetName==Template->GetFName()){if(Value.bOverrideFont)ExpectedFont=Value.Font;if(Value.bOverrideTextColor)ExpectedColor=Value.TextColor;}
+			if(const auto* Button=Cast<UPDButtonBase>(Widget);Button && Button->bUseStyleTextColor && Template->GetFName()==TEXT("Text_Label"))
+				if(const auto* Style=Button->GetStyle())if(const auto* TextStyle=Style->NormalTextStyle.GetDefaultObject())ExpectedColor=FSlateColor(TextStyle->Color);
+			TestTrue(Label + TEXT(" keeps authored font"), Actual->GetFont() == ExpectedFont);
+			TestTrue(Label + TEXT(" keeps authored color"), Actual->GetColorAndOpacity() == ExpectedColor);
 		});
 		if (!FString(Path).EndsWith(TEXT("WBP_InventoryCell")))
 			TestTrue(TEXT("At least one authored text was compared"), ComparedTexts > 0);
