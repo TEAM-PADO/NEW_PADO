@@ -15,7 +15,8 @@ class UWidget;
  *
  * HUD를 이식하기 전까지 쓰는 C++ 기본 모양이다. 조종하는 몸의 ASC에 붙은 시간 행동 상태
  * (UPDAbilitySystemComponent::GetTimedActionProgress)를 매 프레임 읽는다. 입력을 가로막지 않는다.
- * HUD를 만들면 같은 함수를 읽는 위젯으로 바꾸고 이것은 지운다.
+ * 현행 RaidHUD/Inventory ViewModel은 같은 상태를 직접 표시한다. 이 클래스는 호환용으로
+ * 남겨 두며 초기화 직후 숨긴다. Blueprint/외부 모듈 참조 확인 없이 삭제하지 않는다.
  *
  *   Panel_Progress (선택) : 진행 중일 때만 보이는 묶음
  *   Bar_Progress   (선택) : 진행률
