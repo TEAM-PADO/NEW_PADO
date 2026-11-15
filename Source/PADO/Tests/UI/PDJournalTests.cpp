@@ -1,4 +1,18 @@
 #if WITH_DEV_AUTOMATION_TESTS
+#include "UI/Journal/PDJournalWidget.h"
+#include "CommonTextBlock.h"
+#include "Components/Image.h"
+#include "Engine/Engine.h"
+#include "Engine/GameInstance.h"
+#include "Engine/GameViewportClient.h"
+#include "Engine/LocalPlayer.h"
+#include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
+#include "Widgets/SOverlay.h"
+#include "ICommonInputModule.h"
+#include "CommonInputSettings.h"
+#include "Misc/ScopeExit.h"
+#include "UObject/UnrealType.h"
 #include "Misc/AutomationTest.h"
 #include "UI/Journal/PDJournalViewModel.h"
 #include "NPC/Service/Struct/PDServiceRuntimeState.h"
@@ -50,5 +64,68 @@ bool FPDJournalFeedbackGuardTest::RunTest(const FString&)
 	Model->OnWorldChanged();TestFalse(TEXT("Travel cancels obsolete pending feedback"),Model->bAwaitingResult);
 	TestTrue(TEXT("Travel does not replay a previous acceptance shortcut"),Model->GetShortcutQuest().IsNone());
 	Model->OnFeedback.Clear();Model->RemoveFromRoot();return true;
+}
+struct FJournalAppearanceAccess : UPDJournalWidget { using UPDJournalWidget::NativeTick; };
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDJournalAppearanceTest, "PADO.UI.Journal.AuthoredAppearance",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPDJournalAppearanceTest::RunTest(const FString&)
+{
+	ICommonInputModule::GetSettings().LoadData();
+	auto* Instance = NewObject<UGameInstance>(GEngine);
+	Instance->AddToRoot();
+	Instance->InitializeStandalone();
+	auto* World = Instance->GetWorld();
+	ON_SCOPE_EXIT
+	{
+		Instance->Shutdown();
+		GEngine->DestroyWorldContext(World);
+		World->DestroyWorld(false);
+		Instance->RemoveFromRoot();
+	};
+	auto* Viewport = NewObject<UGameViewportClient>(GEngine);
+	Instance->GetWorldContext()->GameViewport = Viewport;
+	Viewport->Init(*Instance->GetWorldContext(), Instance, false);
+	Viewport->SetViewportOverlayWidget(nullptr, SNew(SOverlay));
+	FString Error;
+	auto* Player = Instance->CreateLocalPlayer(0, Error, false);
+	if (!TestNotNull(TEXT("Journal has a real local player"), Player)) return false;
+	World->InitializeActorsForPlay(FURL());
+	auto* Controller = World->SpawnActor<APlayerController>();
+	Controller->SetPlayer(Player);
+	UClass* Class = UPDJournalWidget::GetPresentationClass();
+	if (!TestNotNull(TEXT("Existing journal WBP is the presentation class"), Class)) return false;
+	auto* Journal = CreateWidget<UPDJournalWidget>(Controller, Class);
+	Journal->AddToRoot();
+	ON_SCOPE_EXIT { Journal->RemoveFromRoot(); };
+	const auto Slate = Journal->TakeWidget();
+	auto* Image = Cast<UImage>(Journal->GetWidgetFromName(TEXT("JournalStoryImage")));
+	auto* Title = Cast<UCommonTextBlock>(Journal->GetWidgetFromName(TEXT("CompletionTitle")));
+	auto* Pages = Journal->GetWidgetFromName(TEXT("JournalPages"));
+	if (!TestNotNull(TEXT("Authored story image"), Image)
+		|| !TestNotNull(TEXT("Completion title"), Title)
+		|| !TestNotNull(TEXT("Authored pages"), Pages)) return false;
+	FSlateBrush EditedBrush = Image->GetBrush();
+	TestNotNull(TEXT("Artwork is saved in the WBP"), EditedBrush.GetResourceObject());
+	EditedBrush.TintColor = FSlateColor(FLinearColor(.23f, .61f, .41f));
+	Image->SetBrush(EditedBrush);
+	FPDJournalEntry Entry;
+	Entry.Title = FText::FromString(TEXT("의뢰 완료"));
+	Journal->PresentCompletion(Entry, nullptr);
+	TestTrue(TEXT("Record refresh preserves an edited artwork brush"), Image->GetBrush() == EditedBrush);
+	TestEqual(TEXT("Completion still receives actual entry data"), Title->GetText().ToString(), Entry.Title.ToString());
+
+	auto* Duration = FindFProperty<FFloatProperty>(Class, TEXT("EntranceSeconds"));
+	auto* Offset = FindFProperty<FStructProperty>(Class, TEXT("EntranceOffset"));
+	if (!TestNotNull(TEXT("Editable entrance duration"), Duration)
+		|| !TestNotNull(TEXT("Editable entrance offset"), Offset)) return false;
+	const float AuthoredOpacity = Pages->GetRenderOpacity();
+	const FVector2D AuthoredTranslation = Pages->GetRenderTransform().Translation;
+	const FVector2D EditedOffset(3, 20);
+	Duration->SetPropertyValue_InContainer(Journal, .4f);
+	*Offset->ContainerPtrToValuePtr<FVector2D>(Journal) = EditedOffset;
+	(Journal->* &FJournalAppearanceAccess::NativeTick)(FGeometry(), .2f);
+	TestTrue(TEXT("Edited timing controls the entrance fade"), FMath::IsNearlyEqual(Pages->GetRenderOpacity(), AuthoredOpacity * .5f));
+	TestTrue(TEXT("Edited offset retains the authored position"), Pages->GetRenderTransform().Translation.Equals(AuthoredTranslation + EditedOffset * .25, .001));
+	return true;
 }
 #endif
