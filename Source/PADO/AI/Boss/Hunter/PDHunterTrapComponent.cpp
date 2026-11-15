@@ -55,10 +55,11 @@ void UPDHunterTrapComponent::UpdateThrow(AActor* Target)
 	if (QueryTarget.Get() != Target) CancelQuery();
 	if (NextThrowTime <= 0.0f) NextThrowTime = Now + FirstThrowDelay;
 	const APDHunter* Hunter = CastChecked<APDHunter>(GetOwner());
-	const int32 PlayerIndex = Hunter->GetStartingPlayerCount() - 1;
+	const int32 Limit = GetTrapLimit();
+	// 상한에서는 교체할 미발동 활성 덫이 있을 때만 던진다(놓는 순간 다시 확인한다).
 	// 상한·후보 없음이면 보류하고 다음 판단에서 다시 본다. 이미 시작한 고정 사격과 덫 반응 사격은 먼저 마친다.
-	if (Now < NextThrowTime || !MaxTrapsByStartingPlayerCount.IsValidIndex(PlayerIndex)
-		|| CountTraps() >= MaxTrapsByStartingPlayerCount[PlayerIndex] || !Hunter->GetCombatComponent()->CanPauseForThrow()) { CancelQuery(); return; }
+	if (Now < NextThrowTime || Limit == INDEX_NONE || (CountTraps() >= Limit && !FindReplaceableTrap())
+		|| !Hunter->GetCombatComponent()->CanPauseForThrow()) { CancelQuery(); return; }
 	if (QueryID != INDEX_NONE) return;
 	if (QueryLocations.IsEmpty())
 	{
@@ -103,15 +104,44 @@ bool UPDHunterTrapComponent::ReleaseTrap()
 	// 고른 후보만 놓는 순간의 손 위치에서 다시 확인한다. 그사이 막혔거나 플레이어·덫이 가까워졌으면 던지지 않는다.
 	FVector Velocity;
 	if (!CanThrowTo(ThrowGoal, GetPlayerFeet(), Velocity)) return false;
+	// 상한이면 교체할 덫을 놓는 순간 다시 고른다. 그사이 모두 발동했거나 사라졌으면 던지지 않는다.
+	const int32 Limit = GetTrapLimit();
+	if (Limit == INDEX_NONE) return false;
+	APDHunterTrap* Replaced = nullptr;
+	if (CountTraps() >= Limit)
+	{
+		Replaced = FindReplaceableTrap();
+		if (!Replaced) return false;
+	}
 	APDHunter* Hunter = CastChecked<APDHunter>(GetOwner());
 	const FTransform Start(GetThrowStart());
 	APDHunterTrap* Trap = GetWorld()->SpawnActorDeferred<APDHunterTrap>(TrapClass, Start, Hunter, Hunter,
 		ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+	// 새 덫 생성에 실패하면 기존 덫은 그대로 둔다.
 	if (!Trap) return false;
 	UGameplayStatics::FinishSpawningActor(Trap, Start);
 	Trap->Launch(Velocity);
+	// 새 덫이 나간 뒤에 가장 오래된 미발동 덫을 제거한다. 제거는 다른 덫 제거와 같은 경로(EndPlay)로 복제·정리된다.
+	if (Replaced) Replaced->Destroy();
 	Traps.Add(Trap);
 	return true;
+}
+
+int32 UPDHunterTrapComponent::GetTrapLimit() const
+{
+	const int32 PlayerIndex = CastChecked<APDHunter>(GetOwner())->GetStartingPlayerCount() - 1;
+	return MaxTrapsByStartingPlayerCount.IsValidIndex(PlayerIndex) ? MaxTrapsByStartingPlayerCount[PlayerIndex] : INDEX_NONE;
+}
+
+APDHunterTrap* UPDHunterTrapComponent::FindReplaceableTrap() const
+{
+	// Traps는 생성 순서다. 활성 상태(Armed)는 아직 아무도 붙잡지 않은 덫이다.
+	// 비행·활성화 대기·속박(Triggered) 중인 덫은 교체하지 않는다. 덫 반응 사격 요청은 속박 중인 덫에만 있으므로 겹치지 않는다.
+	for (const TWeakObjectPtr<APDHunterTrap>& Trap : Traps)
+	{
+		if (Trap.IsValid() && Trap->GetTrapState() == EPDHunterTrapState::Armed && !Trap->GetCapturedPlayer()) return Trap.Get();
+	}
+	return nullptr;
 }
 
 int32 UPDHunterTrapComponent::CountTraps()
