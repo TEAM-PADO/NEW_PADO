@@ -22,7 +22,7 @@ void UPDNPCTradeWidget::HandleJournalFeedback(const FPDQuestFeedback& Feedback)
 {
 	if(Feedback.Kind!=EPDQuestFeedbackKind::Completed || !IsActivated() || IsDialogShown() || GetActiveTab()!=EPDServiceTab::Quest)return;
 	if(auto* Player=GetOwningLocalPlayer())if(auto* UI=Player->GetSubsystem<UPDUISubsystem>())
-		if(auto* Popup=Cast<UPDJournalWidget>(UI->PushWidgetToLayer(EPDUILayer::Modal,UPDJournalWidget::StaticClass())))Popup->PresentCompletion(Feedback.Entry,this);
+		if(auto* Popup=Cast<UPDJournalWidget>(UI->PushWidgetToLayer(EPDUILayer::Modal,UPDJournalWidget::GetPresentationClass())))Popup->PresentCompletion(Feedback.Entry,this);
 }
 void UPDNPCTradeWidget::AcknowledgeQuestCompletion() {if(ServiceQuestPage)ServiceQuestPage->AcknowledgeCompletion();}
 void UPDNPCQuestPage::CaptureMenuBookmark(FPDNPCMenuBookmark& Bookmark) const {Bookmark.OfferId=SelectedServiceQuest;}

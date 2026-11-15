@@ -31,13 +31,15 @@
 UPDJournalWidget::UPDJournalWidget(const FObjectInitializer& Initializer):Super(Initializer)
 {
 	bIsBackHandler=true;bApplyUITheme=false;InputMode=EPDUIInputMode::Menu;SetIsFocusable(true);
-	static ConstructorHelpers::FClassFinder<UUserWidget> Layout(TEXT("/Game/PADO/UI/Journal/WBP_JournalLayout"));LayoutClass=Layout.Class;
 	static ConstructorHelpers::FClassFinder<UPDButtonBase> Cards(TEXT("/Game/PADO/UI/Journal/WBP_JournalRecordCard"));RecordCardClass=Cards.Class;
 	static ConstructorHelpers::FClassFinder<UPDButtonBase> Rows(TEXT("/Game/PADO/UI/Station/Controls/WBP_StationNavigation"));RecordRowClass=Rows.Class;
 	static ConstructorHelpers::FClassFinder<UPDNPCServiceItemWidget> Rewards(TEXT("/Game/PADO/UI/Journal/WBP_JournalReward"));RewardClass=Rewards.Class;
-	static ConstructorHelpers::FObjectFinder<UTexture2D> Art(TEXT("/Game/PADO/UI/Station/T_StationPrepAtlas.T_StationPrepAtlas"));Artwork=Art.Object;
 	static ConstructorHelpers::FObjectFinder<UDataTable> Quests(TEXT("/Game/PADO/NPC/DT_ServiceQuests.DT_ServiceQuests"));QuestTableForCooking=Quests.Object;
 	static ConstructorHelpers::FObjectFinder<UDataTable> NPCs(TEXT("/Game/PADO/NPC/DT_NPCs.DT_NPCs"));NPCTableForCooking=NPCs.Object;
+}
+TSubclassOf<UPDJournalWidget> UPDJournalWidget::GetPresentationClass()
+{
+	return LoadClass<UPDJournalWidget>(nullptr,TEXT("/Game/PADO/UI/Journal/WBP_JournalLayout.WBP_JournalLayout_C"));
 }
 TSharedRef<SWidget> UPDJournalWidget::RebuildWidget()
 {
@@ -46,6 +48,7 @@ TSharedRef<SWidget> UPDJournalWidget::RebuildWidget()
 void UPDJournalWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
+	if(!bCapturedPagesAppearance) if(auto* Pages=GetWidgetFromName(TEXT("JournalPages"))){AuthoredPagesTranslation=Pages->GetRenderTransform().Translation;AuthoredPagesOpacity=Pages->GetRenderOpacity();bCapturedPagesAppearance=true;}
 	if (auto* Player=GetOwningLocalPlayer()) if (auto* UI=Player->GetSubsystem<UPDUISubsystem>()) Model=UI->FindOrCreateViewModel<UPDJournalViewModel>();
 	if (Model) {JournalHandle=Model->OnJournalChanged.AddUObject(this,&ThisClass::Refresh);Model->Refresh();}
 	const auto Bind=[this](const TCHAR* Name,TFunction<void()> Action)
@@ -66,7 +69,7 @@ void UPDJournalWidget::NativeOnActivated() {Super::NativeOnActivated();Transitio
 void UPDJournalWidget::NativeTick(const FGeometry& Geometry,float Delta)
 {
 	Super::NativeTick(Geometry,Delta);TransitionAge+=Delta;
-	if(auto* JournalPages=GetWidgetFromName(TEXT("JournalPages"))) {const float Alpha=FMath::Clamp(TransitionAge/.18f,0.f,1.f);JournalPages->SetRenderOpacity(Alpha);JournalPages->SetRenderTranslation(FVector2D(0,10*(1-Alpha)*(1-Alpha)));}
+	if(auto* JournalPages=GetWidgetFromName(TEXT("JournalPages"))) {const float Alpha=FMath::Clamp(TransitionAge/FMath::Max(UE_SMALL_NUMBER,EntranceSeconds),0.f,1.f);JournalPages->SetRenderOpacity(AuthoredPagesOpacity*Alpha);JournalPages->SetRenderTranslation(AuthoredPagesTranslation+EntranceOffset*(1-Alpha)*(1-Alpha));}
 }
 void UPDJournalWidget::SetReturnContext(FName Id,const FPDNPCMenuBookmark& Bookmark) {ReturnNPC=Id;ReturnBookmark=Bookmark;bFinished=false;bCompletion=false;bStationNavigation=false;bDetail=false;}
 void UPDJournalWidget::OpenRecord(FName Id)
@@ -83,11 +86,6 @@ void UPDJournalWidget::PresentCompletion(const FPDJournalEntry& Entry,UPDNPCTrad
 void UPDJournalWidget::SetLabel(const TCHAR* Name,const FText& Text)
 {
 	if (auto* Block=PDUIAuthored::Find<UCommonTextBlock>(*this,Name)) Block->SetText(Text);
-}
-void UPDJournalWidget::SetArtwork(UImage* Image) const
-{
-	if (!Image || !Artwork) return;FSlateBrush Brush;Brush.SetResourceObject(Artwork);Brush.DrawAs=ESlateBrushDrawType::Image;Brush.ImageSize=FVector2D(512,256);
-	Brush.SetUVRegion(FBox2D(FVector2D(1./3.,.5),FVector2D(2./3.,1.)));Image->SetBrush(Brush);
 }
 void UPDJournalWidget::FillItems(UPanelWidget* Parent,const TArray<FPDServiceQuestItem>& Items,bool bUnlocks)
 {
@@ -128,7 +126,6 @@ void UPDJournalWidget::Refresh()
 		{
 			auto* Card=CreateWidget<UPDButtonBase>(this,RecordCardClass);Grid->AddChild(Card);
 			if (auto* Title=Cast<UCommonTextBlock>(Card->GetWidgetFromName(TEXT("RecordTitle")))) Title->SetText(Entry.Title);
-			SetArtwork(Cast<UImage>(Card->GetWidgetFromName(TEXT("RecordImage"))));
 			Card->OnClicked().AddWeakLambda(this,[this,Id=Entry.Id]{Select(Id);});
 		}
 	}
@@ -144,7 +141,6 @@ void UPDJournalWidget::Refresh()
 	}
 	FPDJournalEntry Entry;if (!Model || !Model->GetEntry(SelectedId,Entry)) {bDetail=false;JournalPages->SetActiveWidgetIndex(0);return;}
 	SetLabel(TEXT("JournalTitle"),Entry.Title);SetLabel(TEXT("JournalGiver"),Entry.Giver);SetLabel(TEXT("JournalStory"),Entry.Story);
-	SetArtwork(PDUIAuthored::Find<UImage>(*this,TEXT("JournalStoryImage")));
 	FString Goals;for (int32 Index=0;Index<Entry.Objectives.Num();++Index)
 	{
 		if (!Goals.IsEmpty()) Goals+=TEXT("\n\n");Goals+=Entry.bCompleted?TEXT("완료 · "):TEXT("•  ");Goals+=Entry.Objectives[Index].ToString();

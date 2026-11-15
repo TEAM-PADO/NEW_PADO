@@ -28,7 +28,7 @@ bool UPDUISubsystem::OpenJournal(FName FocusRecord)
 	if (Layer && Layer->GetActiveWidget()) return false;
 	const auto* Menu = PrimaryLayout ? PrimaryLayout->GetLayerStack(EPDUILayer::Menu) : nullptr;
 	if (Menu && Menu->GetActiveWidget()) return false;
-	auto* Journal=Cast<UPDJournalWidget>(PushWidgetToLayer(EPDUILayer::GameMenu,UPDJournalWidget::StaticClass()));
+	auto* Journal=Cast<UPDJournalWidget>(PushWidgetToLayer(EPDUILayer::GameMenu,UPDJournalWidget::GetPresentationClass()));
 	if (!Journal) return false;Journal->SetReturnContext(NAME_None,FPDNPCMenuBookmark());Journal->OpenRecord(FocusRecord);return true;
 }
 void UPDUISubsystem::RestoreStationServiceBookmark(FName NpcId,const FPDNPCMenuBookmark& Bookmark)

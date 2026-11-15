@@ -17,6 +17,7 @@ class PADO_API UPDJournalWidget : public UPDActivatableWidget
 	GENERATED_BODY()
 public:
 	UPDJournalWidget(const FObjectInitializer& Initializer);
+	static TSubclassOf<UPDJournalWidget> GetPresentationClass();
 	void SetReturnContext(FName NpcId,const FPDNPCMenuBookmark& Bookmark);
 	void OpenRecord(FName Id);
 	void PresentCompletion(const FPDJournalEntry& Entry,UPDNPCTradeWidget* Source);
@@ -30,6 +31,9 @@ protected:
 	virtual bool NativeOnHandleBackAction() override;
 	virtual FReply NativeOnPreviewKeyDown(const FGeometry&,const FKeyEvent&) override;
 	virtual UWidget* NativeGetDesiredFocusTarget() const override;
+	/** The saved screen owns entrance timing and displacement. */
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|Journal|Motion", meta = (ClampMin = "0")) float EntranceSeconds = .18f;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|Journal|Motion") FVector2D EntranceOffset = FVector2D(0,10);
 private:
 	void Refresh();
 	void Select(FName Id);
@@ -39,15 +43,12 @@ private:
 	void NavigateStation(bool bTraders);
 	void FillItems(class UPanelWidget* Parent,const TArray<struct FPDServiceQuestItem>& Items,bool bUnlocks=false);
 	void SetLabel(const TCHAR* Name,const FText& Text);
-	void SetArtwork(class UImage* Image) const;
 	UPROPERTY(Transient) TObjectPtr<UPDJournalViewModel> Model;
 	UPROPERTY() TSubclassOf<UPDButtonBase> RecordCardClass;
 	UPROPERTY() TSubclassOf<UPDButtonBase> RecordRowClass;
 	UPROPERTY() TSubclassOf<UPDNPCServiceItemWidget> RewardClass;
-	UPROPERTY() TObjectPtr<UTexture2D> Artwork;
 	UPROPERTY() TObjectPtr<class UDataTable> QuestTableForCooking;
 	UPROPERTY() TObjectPtr<class UDataTable> NPCTableForCooking;
-	UPROPERTY() TSubclassOf<UUserWidget> LayoutClass;
 	TArray<FPDJournalEntry> Entries;
 	FPDJournalEntry Completion;
 	FName SelectedId;
@@ -61,4 +62,7 @@ private:
 	bool bFinished=false;
 	bool bStationNavigation=false;
 	float TransitionAge=0;
+	FVector2D AuthoredPagesTranslation;
+	float AuthoredPagesOpacity=1.f;
+	bool bCapturedPagesAppearance=false;
 };
