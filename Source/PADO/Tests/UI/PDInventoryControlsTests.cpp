@@ -10,6 +10,9 @@
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
 #include "Components/TextBlock.h"
+#include "Components/Border.h"
+#include "CommonTextBlock.h"
+#include "AssetCompilingManager.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
@@ -31,6 +34,11 @@
 #include "Misc/App.h"
 #include "Input/Events.h"
 #include "Widgets/Layout/SBox.h"
+#include "Widgets/SVirtualWindow.h"
+#include "Widgets/SNullWidget.h"
+#include "Framework/Application/SlateApplication.h"
+#include "Input/HittestGrid.h"
+#include "Materials/MaterialRenderProxy.h"
 
 namespace PDInventoryControlsTests
 {
@@ -54,16 +62,52 @@ namespace PDInventoryControlsTests
 		}
 	};
 
-	void Capture(UUserWidget& Widget, const TCHAR* Name, FVector2D Size)
+	bool Capture(const TSharedRef<SWidget>& Slate, const TCHAR* Name, FVector2D Size, float DeltaSeconds)
 	{
-		if (!FApp::CanEverRender()) return;
-		FWidgetRenderer Renderer(true, false);
-		UTextureRenderTarget2D* Target = Renderer.DrawWidget(Widget.TakeWidget(), Size);
-		FBufferArchive Bytes;
+		if (!FApp::CanEverRender()) return true;
+		FAssetCompilingManager::Get().FinishAllCompilation();
+		FWidgetRenderer Renderer(false, false);
+		auto* Target=NewObject<UTextureRenderTarget2D>();
+		Target->ClearColor=FLinearColor::Transparent; Target->TargetGamma=1.f;
+		Target->InitCustomFormat(FMath::RoundToInt(Size.X),FMath::RoundToInt(Size.Y),PF_FloatRGBA,true);
+		Target->UpdateResourceImmediate(true);
+		const auto PreviousParent=Slate->GetParentWidget();
+		const auto Window=SNew(SVirtualWindow).Size(Size);
+		Window->SetAllowFastUpdate(false); Window->SetContent(Slate);
+		FSlateApplication::Get().RegisterVirtualWindow(Window);
+		FHittestGrid Grid;
+		for(int32 Pass=0;Pass<3;++Pass)
+		{
+			FSlateApplication::Get().InvalidateAllWidgets(true);
+			Window->InvalidateRootChildOrder(); Window->InvalidateRootLayout(); Window->ProcessWindowInvalidation();
+			ENQUEUE_RENDER_COMMAND(PDInventoryCaptureUniforms)([](FRHICommandListImmediate& Commands)
+			{FMaterialRenderProxy::UpdateDeferredCachedUniformExpressions(Commands);});
+			Renderer.DrawWindow(Target,Grid,Window,1.f,Size,Pass==0 ? DeltaSeconds : 0.f,false);
+			FlushRenderingCommands();
+			if(Pass==0)FAssetCompilingManager::Get().FinishAllCompilation();
+		}
+		Window->SetContent(SNullWidget::NullWidget);
+		FSlateApplication::Get().UnregisterVirtualWindow(Window);
+		if(PreviousParent.IsValid())Slate->AssignParentWidget(PreviousParent);
 		const FString Directory = FPaths::ProjectSavedDir() / TEXT("Automation/InventoryControls");
 		IFileManager::Get().MakeDirectory(*Directory, true);
-		if (Target && FImageUtils::ExportRenderTarget2DAsPNG(Target, Bytes))
-			FFileHelper::SaveArrayToFile(Bytes, *(Directory / Name));
+		FImage Image; TArray64<uint8> Bytes;
+		if(!FImageUtils::GetRenderTargetImage(Target,Image))return false;
+		TArray64<FColor> Pixels;
+		if(Image.Format!=ERawImageFormat::RGBA16F)return false;
+		Pixels.Reserve(Image.GetNumPixels());
+		for(const auto& Pixel:Image.AsRGBA16F())Pixels.Add(Pixel.GetFloats().ToFColorSRGB());
+		return FImageUtils::CompressImage(Bytes,TEXT("PNG"),FImageView(Pixels.GetData(),Image.SizeX,Image.SizeY)) && FFileHelper::SaveArrayToFile(Bytes,*(Directory/Name));
+	}
+
+	bool Capture(const TSharedRef<SWidget>& Slate, const TCHAR* Name, FVector2D Size)
+	{
+		return Capture(Slate,Name,Size,0.f);
+	}
+
+	void Capture(UUserWidget& Widget, const TCHAR* Name, FVector2D Size)
+	{
+		Capture(Widget.TakeWidget(),Name,Size);
 	}
 }
 
@@ -256,6 +300,26 @@ bool FPDInventorySaleDialogTest::RunTest(const FString&)
 	TestFalse(TEXT("Reused split prompt has no stale sale total"), Body->GetText().ToString().Contains(TEXT("판매 금액")));
 	Confirm->OnClicked().Broadcast();
 	TestEqual(TEXT("Reused prompt preserves the existing quantity callback"), Submitted, 5);
+	const auto* Label = CastChecked<UTextBlock>(Confirm->GetWidgetFromName(TEXT("Text_Label")));
+	const auto AuthoredFont = Confirm->GetStyle()->NormalTextStyle.GetDefaultObject()->Font;
+	const auto PanelBrush = CastChecked<UBorder>(Dialog->GetWidgetFromName(TEXT("Border_Dialog")))->Background;
+	const auto InputStyle = Input->GetWidgetStyle();
+	Dialog->Setup(FText::FromString(TEXT("아이템 판매")), FText::FromString(TEXT("경량 조끼")), 1, 1, 1,
+		[&Submitted](const int32 Quantity) { Submitted = Quantity; });
+	Dialog->SetSaleUnitPrice(140);
+	TestTrue(TEXT("Sale price updates keep the dialog action's own font"), Label->GetFont() == AuthoredFont);
+	PDInventoryControlsTests::Capture(*Dialog, TEXT("SaleConfirmation.png"), FVector2D(1280, 720));
+	Input->SetText(FText::GetEmpty()); Input->OnTextChanged.Broadcast(Input->GetText());
+	TestTrue(TEXT("Disabled sale action keeps its authored font"), Label->GetFont() == AuthoredFont);
+	PDInventoryControlsTests::Capture(*Dialog, TEXT("SaleDisabled.png"), FVector2D(1280, 720));
+	static_cast<UWidget*>(Dialog)->ReleaseSlateResources(true); Dialog->TakeWidget();
+	Dialog->Setup(FText::FromString(TEXT("아이템 판매")), FText::FromString(TEXT("경량 조끼")), 1, 1, 1,
+		[&Submitted](const int32 Quantity) { Submitted = Quantity; });
+	Dialog->SetSaleUnitPrice(140);
+	TestTrue(TEXT("Reentry preserves the authored dialog contour"), CastChecked<UBorder>(Dialog->GetWidgetFromName(TEXT("Border_Dialog")))->Background == PanelBrush);
+	TestTrue(TEXT("Reentry preserves the editable input appearance"), Input->GetWidgetStyle().BackgroundImageNormal == InputStyle.BackgroundImageNormal);
+	TestTrue(TEXT("Reentry and price updates preserve the compact action font"), Label->GetFont() == AuthoredFont);
+	Dialog->Cancel();
 	return true;
 }
 
