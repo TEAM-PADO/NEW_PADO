@@ -8,6 +8,7 @@
 #include "PDButtonBase.generated.h"
 
 class UCommonTextBlock;
+class UMaterialInterface;
 enum class EPDQuestMarker : uint8;
 
 /**
@@ -36,8 +37,17 @@ public:
 	/** Opt-in for authored station buttons; font size and layout remain in WBP. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "PADO|UI|Theme")
 	bool bUseStyleTextColor = false;
+	/** Opt in when the assigned CommonUI style owns the label's font as well as its colour. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "PADO|UI|Theme")
+	bool bUseStyleTextFont = false;
+	/** Optional per-control effect preset; the WBP image remains the default owner. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "PADO|UI|Theme")
+	TObjectPtr<UMaterialInterface> InteractionMaterialOverride;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "PADO|UI|Theme")
 	bool bUseAuthoredInteractionFx = false;
+	/** Keep pointer-click focus from latching a hover accent on opt-in controls. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "PADO|UI|Theme")
+	bool bAccentNavigationFocusOnly = false;
 	/** Optional rounded interaction contour, expressed as a fraction of the rendered button height. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "PADO|UI|Theme", meta = (ClampMin = "0", ClampMax = "0.5"))
 	float InteractionCornerRatio = 0.f;

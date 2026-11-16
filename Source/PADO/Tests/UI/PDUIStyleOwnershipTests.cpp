@@ -20,6 +20,8 @@
 #include "ICommonInputModule.h"
 #include "UI/Common/PDButtonBase.h"
 #include "CommonTextBlock.h"
+#include "Components/Image.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "UI/Common/PDUITheme.h"
 #include "UI/PDPrimaryLayoutWidget.h"
 #include "UI/NPC/Service/PDServiceViewModel.h"
@@ -151,6 +153,13 @@ bool FPDUIThemeBoundaryTest::RunTest(const FString&)
 	return true;
 }
 
+struct FPDButtonFocusAccess : UPDButtonBase
+{
+	using UPDButtonBase::NativeOnAddedToFocusPath;
+	using UPDButtonBase::NativeOnRemovedFromFocusPath;
+	using UPDButtonBase::NativeOnUnhovered;
+};
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDUIButtonStylePriorityTest, "PADO.UI.StyleOwnership.ButtonPriority",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
@@ -181,6 +190,22 @@ bool FPDUIButtonStylePriorityTest::RunTest(const FString&)
 	Unstyled->SetPresentationStyle(Override);
 	Unstyled->SetPresentationStyle(nullptr);
 	TestTrue(TEXT("An originally empty preset resets cached brushes to CommonUI defaults"), Unstyled->GetStyle()->GetClass() == UCommonButtonStyle::StaticClass());
+
+	Button->SetIsSelectable(false);
+	Button->bAccentNavigationFocusOnly = true;
+	Button->bUseAuthoredInteractionFx = true;
+	auto* Image = Cast<UImage>(Button->GetWidgetFromName(TEXT("FX_Interaction")));
+	if (TestNotNull(TEXT("Focus regression exercises the authored accent"), Image))
+	{
+		auto* Effect = Image->GetDynamicMaterial();
+		if (!TestNotNull(TEXT("Focus regression uses a real accent material"), Effect)) return false;
+		(Button->* &FPDButtonFocusAccess::NativeOnAddedToFocusPath)(FFocusEvent(EFocusCause::Mouse, 0));
+		(Button->* &FPDButtonFocusAccess::NativeOnUnhovered)();
+		TestEqual(TEXT("Mouse-click focus does not latch hover after leaving"), Effect->K2_GetScalarParameterValue(TEXT("Attention")), 0.f);
+		(Button->* &FPDButtonFocusAccess::NativeOnAddedToFocusPath)(FFocusEvent(EFocusCause::Navigation, 0));
+		TestEqual(TEXT("Navigation still receives a visible focus accent"), Effect->K2_GetScalarParameterValue(TEXT("Attention")), 1.f);
+		(Button->* &FPDButtonFocusAccess::NativeOnRemovedFromFocusPath)(FFocusEvent(EFocusCause::Cleared, 0));
+	}
 	return true;
 }
 

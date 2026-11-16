@@ -26,6 +26,14 @@ void UPDButtonBase::NativePreConstruct()
 	if (auto* KeyLabel = Cast<UTextBlock>(GetWidgetFromName(TEXT("Text_Shortcut"))))
 		KeyLabel->SetText(ShortcutKey);
 	Super::NativePreConstruct();
+	if (InteractionMaterialOverride)
+		if (auto* Image = Cast<UImage>(GetWidgetFromName(TEXT("FX_Interaction"))))
+		{
+			const auto* Dynamic = Cast<UMaterialInstanceDynamic>(Image->GetBrush().GetResourceObject());
+			if (Image->GetBrush().GetResourceObject() != InteractionMaterialOverride &&
+				(!Dynamic || Dynamic->Parent != InteractionMaterialOverride))
+				Image->SetBrushFromMaterial(InteractionMaterialOverride);
+		}
 	if (bUseAuthoredInteractionFx) PDUIAccent::UseSurfaceGeometry(*this, TEXT("FX_Interaction"));
 	NativeOnCurrentTextStyleChanged();
 }
@@ -33,8 +41,12 @@ void UPDButtonBase::NativePreConstruct()
 void UPDButtonBase::NativeOnCurrentTextStyleChanged()
 {
 	Super::NativeOnCurrentTextStyleChanged();
-	if (bUseStyleTextColor && Text_Label)
-		if (const auto* TextStyle = GetCurrentTextStyle()) Text_Label->SetColorAndOpacity(FSlateColor(TextStyle->Color));
+	if ((bUseStyleTextColor || bUseStyleTextFont) && Text_Label)
+		if (const auto* TextStyle = GetCurrentTextStyle())
+		{
+			if (bUseStyleTextColor) Text_Label->SetColorAndOpacity(FSlateColor(TextStyle->Color));
+			if (bUseStyleTextFont) Text_Label->SetFont(TextStyle->Font);
+		}
 }
 
 void UPDButtonBase::NativeOnHovered()
@@ -78,8 +90,8 @@ void UPDButtonBase::NativeOnDeselected(const bool bBroadcast)
 void UPDButtonBase::NativeOnAddedToFocusPath(const FFocusEvent& InFocusEvent)
 {
 	Super::NativeOnAddedToFocusPath(InFocusEvent);
-	bInteractionFocus = true;
-	if (bUseAuthoredInteractionFx) AccentMotion.SetItemState(*this, GetSelected(), true, true);
+	bInteractionFocus = !bAccentNavigationFocusOnly || InFocusEvent.GetCause() == EFocusCause::Navigation;
+	if (bUseAuthoredInteractionFx) AccentMotion.SetItemState(*this, GetSelected(), IsHovered() || bInteractionFocus, bInteractionFocus);
 }
 
 void UPDButtonBase::NativeOnRemovedFromFocusPath(const FFocusEvent& InFocusEvent)

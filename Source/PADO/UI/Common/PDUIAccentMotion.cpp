@@ -27,6 +27,7 @@ int32 PDUIAccent::PaintSurface(const UUserWidget& Owner, const FName ImageName, 
 	if (LocalSize.X <= 0.f || LocalSize.Y <= 0.f) return Layer;
 	const FVector2D PixelSize = Surface.GetAbsoluteSize();
 	const float Scale = PixelSize.Y / LocalSize.Y;
+	float Outset = 0.f;
 	float Radius = PixelSize.Y * FallbackCornerRatio;
 	// Quiet states can suppress their fill while retaining the authored contour.
 	// Keep that contour during hover entry, release and keyboard transitions too.
@@ -42,9 +43,16 @@ int32 PDUIAccent::PaintSurface(const UUserWidget& Owner, const FName ImageName, 
 			: FixedRadius * Scale;
 	}
 	if (auto* Material = Cast<UMaterialInstanceDynamic>(Image->GetBrush().GetResourceObject()))
+	{
+		// Read the saved preset, never the scaled value written by the preceding paint.
+		if (Material->Parent)
+			Material->Parent->GetScalarParameterValue(FMaterialParameterInfo(TEXT("SurfaceOutset")), Outset);
+		Outset = FMath::Max(0.f, Outset);
+		Material->SetScalarParameterValue(TEXT("SurfaceOutset"), Outset * Scale);
 		Material->SetScalarParameterValue(TEXT("CornerRadius"), FMath::Clamp(Radius, 0.f, float(FMath::Min(PixelSize.X, PixelSize.Y) * .5f)));
-	const FVector2D Position = Root.AbsoluteToLocal(Surface.LocalToAbsolute(FVector2D::ZeroVector));
-	const FVector2D Size = Root.AbsoluteToLocal(Surface.LocalToAbsolute(LocalSize)) - Position;
+	}
+	const FVector2D Position = Root.AbsoluteToLocal(Surface.LocalToAbsolute(FVector2D(-Outset)));
+	const FVector2D Size = Root.AbsoluteToLocal(Surface.LocalToAbsolute(LocalSize + FVector2D(Outset))) - Position;
 	FSlateBrush Brush = Image->GetBrush();
 	Brush.DrawAs = ESlateBrushDrawType::Image;
 	FLinearColor Tint = Style.GetColorAndOpacityTint() * Image->GetColorAndOpacity() * Brush.GetTint(Style);
