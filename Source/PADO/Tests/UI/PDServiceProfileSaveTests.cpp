@@ -7,6 +7,7 @@
 #include "Engine/LocalPlayer.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
 #include "Inventory/PDInventoryComponent.h"
 #include "Item/Catalog/PDItemCatalog.h"
 #include "Item/Definition/PDItemDefinition.h"
@@ -18,6 +19,16 @@
 #include "UI/NPC/Service/PDServiceViewModel.h"
 #include "UI/PDUISubsystem.h"
 #include "UI/Save/ViewModel/PDSaveStatusViewModel.h"
+#include "UI/Save/PDSaveStatusWidget.h"
+#include "Blueprint/WidgetTree.h"
+#include "Engine/TextureRenderTarget2D.h"
+#include "Slate/WidgetRenderer.h"
+#include "ImageUtils.h"
+#include "Serialization/BufferArchive.h"
+#include "Misc/App.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "HAL/FileManager.h"
 #include "UObject/StrongObjectPtr.h"
 #include "Widgets/SViewport.h"
 
@@ -43,6 +54,9 @@ public:
 		Viewport->Viewport = SceneViewport.Get();
 		FString Error;
 		Player = Instance->CreateLocalPlayer(0, Error, false);
+		auto* Controller = World->SpawnActor<APlayerController>();
+		Controller->Player = Player;
+		Player->PlayerController = Controller;
 		World->InitializeActorsForPlay(FURL());
 		Profile = Instance->GetSubsystem<UPDProfileSubsystem>();
 		Requests = Player->GetSubsystem<UPDServiceRequestSubsystem>();
@@ -58,6 +72,7 @@ public:
 	~FRun()
 	{
 		CloseWindow();
+		CornerWidget.Reset();
 		Instance->Shutdown();
 		Viewport->Viewport = nullptr;
 		SceneViewport.Reset();
@@ -97,17 +112,20 @@ public:
 			Test->TestEqual(TEXT("Accepted progress waits without a file write"), Corner->GetStatus(), EPDSaveStatus::Waiting);
 			Test->TestTrue(TEXT("Waiting is unsaved progress"), Corner->IsSaveAtRisk());
 			Test->TestFalse(TEXT("Receipt alone does not schedule saving"), Profile->IsBusy());
+			CaptureCorner(TEXT("Waiting"), EPDSaveStatus::Waiting);
 			CloseWindow();
 			Profile->SetDebugSaveFailures(1);
 			FirstAttempt = Profile->RequestSave(Error, true);
 			Test->TestTrue(TEXT("Real file queued"), FirstAttempt > 0);
 			Test->TestEqual(TEXT("Closed window still shows corner saving"), Corner->GetStatus(), EPDSaveStatus::Saving);
+			CaptureCorner(TEXT("Saving"), EPDSaveStatus::Saving);
 			Profile->ReleaseSessionBinding(); // 메뉴에서 Controller·서비스 전송 없이 재시도
 			++Stage;
 		}
 		else if (Stage == 1 && Profile->IsSaveRetryPending())
 		{
 			Test->TestEqual(TEXT("Failure automatically retries with window closed"), Corner->GetStatus(), EPDSaveStatus::Retrying);
+			CaptureCorner(TEXT("Retrying"), EPDSaveStatus::Retrying);
 			OpenWindow();
 			CheckLine(TEXT("Save.Retrying"));
 			Test->TestFalse(TEXT("Automatic retry does not offer another retry"), Model->bCanRetrySave);
@@ -117,6 +135,7 @@ public:
 		else if (Stage == 2 && !Profile->IsBusy())
 		{
 			CheckLine(TEXT("Save.Saved"));
+			CaptureCorner(TEXT("Saved"), EPDSaveStatus::Saved);
 			CheckSnapshot(Profile->GetProfile());
 			Test->TestTrue(TEXT("Retry gets a new file attempt"), Requests->GetLatestSave().SaveRequestId > FirstAttempt);
 			const double ChangedAt = Requests->GetLatestSaveChangedAt();
@@ -143,6 +162,7 @@ public:
 		else if (Stage == 3 && !Profile->IsBusy())
 		{
 			CheckLine(TEXT("Save.Failed"));
+			CaptureCorner(TEXT("Failed"), EPDSaveStatus::Failed);
 			Test->TestTrue(TEXT("Existing save retry button available"), Model->bCanRetrySave);
 			Profile->ReleaseSessionBinding();
 			Test->TestTrue(TEXT("Existing UI retries only file save without Controller"), Model->RetrySave());
@@ -186,6 +206,43 @@ private:
 		Model->RemoveFromRoot();
 		Model = nullptr;
 	}
+	void CaptureCorner(const TCHAR* Name, EPDSaveStatus Expected)
+	{
+		if (!FApp::CanEverRender()) return;
+		if (!CornerWidget.IsValid())
+		{
+			auto* Class=LoadClass<UPDSaveStatusWidget>(nullptr,TEXT("/Game/PADO/UI/Save/WBP_SaveStatus.WBP_SaveStatus_C"));
+			CornerWidget.Reset(CreateWidget<UPDSaveStatusWidget>(Instance,Class));
+			if (CornerWidget.IsValid()) CornerWidget->SetPlayerContext(FLocalPlayerContext(Player));
+		}
+		if (!Test->TestNotNull(TEXT("Real local player's save indicator"),CornerWidget.Get())) return;
+		Test->TestEqual(TEXT("Save indicator has the actual owning local player"),CornerWidget->GetOwningLocalPlayer(),Player);
+		const auto Slate=CornerWidget->TakeWidget();
+		CornerWidget->Tick(FGeometry::MakeRoot(FVector2D(1600,900),FSlateLayoutTransform()),.016f);
+		Test->TestEqual(TEXT("Rendered indicator uses the actual profile status"),Corner->GetStatus(),Expected);
+		FWidgetRenderer Renderer(false);
+		auto* Target=Renderer.DrawWidget(Slate,FVector2D(1600,900));
+		if (!Test->TestNotNull(TEXT("Save indicator render target"),Target)) return;
+		Renderer.DrawWidget(Target,Slate,FVector2D(1600,900),.016f);
+		TArray<FColor> Pixels;
+		Test->TestTrue(TEXT("Read real save indicator pixels"),Target->GameThread_GetRenderTargetResource()->ReadPixels(Pixels));
+		const bool bVisible=Pixels.ContainsByPredicate([](const FColor& Pixel){return FMath::Max3(Pixel.R,Pixel.G,Pixel.B)>32;});
+		if (bVisible!=(Expected!=EPDSaveStatus::Waiting))
+		{
+			CornerWidget->WidgetTree->ForEachWidget([&](UWidget* Widget)
+			{
+				Test->AddInfo(FString::Printf(TEXT("Save icon layout %s: visibility=%d opacity=%.2f desired=%s local=%s position=%s"),
+					*Widget->GetName(),int32(Widget->GetVisibility()),Widget->GetRenderOpacity(),*Widget->GetDesiredSize().ToString(),
+					*Widget->GetCachedGeometry().GetLocalSize().ToString(),*Widget->GetCachedGeometry().GetAbsolutePosition().ToString()));
+			});
+		}
+		Test->TestEqual(TEXT("Only actual file saving/results draw corner pixels"),bVisible,Expected!=EPDSaveStatus::Waiting);
+		const FString Folder=FPaths::ProjectSavedDir()/TEXT("Automation/SaveStatus");
+		IFileManager::Get().MakeDirectory(*Folder,true);
+		FBufferArchive Bytes;
+		Test->TestTrue(TEXT("Save indicator capture exported"),FImageUtils::ExportRenderTarget2DAsPNG(Target,Bytes)
+			&& FFileHelper::SaveArrayToFile(Bytes,*(Folder/FString(Name)+TEXT(".png"))));
+	}
 	void CheckLine(const TCHAR* Key)
 	{
 		const FString Expected = FText::Format(UPDServiceViewModel::Text(TEXT("Save.Line")), UPDServiceViewModel::Text(Key)).ToString();
@@ -224,6 +281,7 @@ private:
 	UPDServiceRequestSubsystem* Requests = nullptr;
 	UPDServiceViewModel* Model = nullptr;
 	UPDSaveStatusViewModel* Corner = nullptr;
+	TStrongObjectPtr<UPDSaveStatusWidget> CornerWidget;
 	TStrongObjectPtr<UPDInventoryComponent> Validator{NewObject<UPDInventoryComponent>()};
 	FPDProfileCheckpoint Checkpoint;
 	FString Owner = TEXT("AutomationUIProfileSave"), Slot = FGuid::NewGuid().ToString(EGuidFormats::Digits), File;

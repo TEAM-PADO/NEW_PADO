@@ -92,7 +92,7 @@ bool FPDDesignDViewsTest::RunTest(const FString& Case)
 		TestNotNull(TEXT("Native raid wait binds its authored status"),Raid->StatusText.Get());
 		TestNotNull(TEXT("Participant wait contains the same portal indicator"),Cast<UPDPortalLoadingIndicator>(Raid->GetWidgetFromName(TEXT("PortalIndicator"))));
 		auto* Save=CreateWidget<UPDSaveStatusWidget>(World); const auto SaveSlate=Save->TakeWidget();
-		TestTrue(TEXT("Native save status binds existing authored panel/label"),Save->Panel&&Save->Label);
+		TestTrue(TEXT("Native save status binds authored icon states"),Save->Panel&&Save->StatusIcons);
 		TestEqual(TEXT("Save status remains display-only"),Save->GetVisibility(),ESlateVisibility::HitTestInvisible);
 		auto* Map=CreateWidget<UPDMapScreenWidget>(World); QuietBack(Map); const auto MapSlate=Map->TakeWidget();
 		TestTrue(TEXT("Native map binds simultaneous viewport and quest panel"),Map->BodySwitcher&&Map->QuestPanel&&Map->MapViewport);
@@ -144,10 +144,25 @@ bool FPDDesignDViewsTest::RunTest(const FString& Case)
 		TestEqual(TEXT("Raid state updates preserve authored font"),Status->GetFont().Size,29.f);
 		auto* Save=CreateWidget<UPDSaveStatusWidget>(World); const auto SaveSlate=Save->TakeWidget();
 		Save->Panel->SetPadding(FMargin(21,13));
-		Font=Save->Label->GetFont();Font.Size=27;Save->Label->SetFont(Font);
+		auto* IconBounds=Cast<USizeBox>(Save->GetWidgetFromName(TEXT("IconBounds")));
+		if (!TestNotNull(TEXT("Saved WBP owns icon sizing"),IconBounds)) return false;
+		IconBounds->SetWidthOverride(54);
 		Save->NativeTick(FGeometry::MakeRoot(FVector2D(1600,900),FSlateLayoutTransform()),.1f);
-		TestEqual(TEXT("Save polling preserves authored typography"),Save->Label->GetFont().Size,27.f);
+		TestEqual(TEXT("Save polling preserves authored icon size"),IconBounds->GetWidthOverride(),54.f);
 		TestTrue(TEXT("Save polling preserves authored padding"),Save->Panel->GetPadding()==FMargin(21,13));
+		for (const auto State : {EPDSaveStatus::Saving,EPDSaveStatus::Retrying,EPDSaveStatus::Failed,EPDSaveStatus::Saved})
+		{
+			Save->ApplyStatus(State,false);
+			TestTrue(TEXT("Actual save states show an icon"),Save->Panel->GetVisibility()!=ESlateVisibility::Collapsed);
+			TestEqual(TEXT("State changes preserve authored sizing"),IconBounds->GetWidthOverride(),54.f);
+			const FString Name=UEnum::GetValueAsString(State).RightChop(FString(TEXT("EPDSaveStatus::")).Len());
+			TestEqual(TEXT("Correct authored icon is selected"),Save->StatusIcons->GetActiveWidget()->GetName(),Name+TEXT("Icon"));
+		}
+		Save->ApplyStatus(EPDSaveStatus::Waiting,false);
+		TestEqual(TEXT("Unscheduled save has no corner text or icon"),Save->Panel->GetVisibility(),ESlateVisibility::Collapsed);
+		Save->ApplyStatus(EPDSaveStatus::Hidden,false);
+		TestEqual(TEXT("Idle indicator is hidden"),Save->Panel->GetVisibility(),ESlateVisibility::Collapsed);
+		TestNull(TEXT("Text panel is removed from the real authored tree"),Save->GetWidgetFromName(TEXT("Label")));
 	}
 	else if (Case==TEXT("MapViewport"))
 	{
