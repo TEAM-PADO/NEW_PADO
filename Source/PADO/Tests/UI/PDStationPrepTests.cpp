@@ -16,6 +16,8 @@
 #include "CommonTextBlock.h"
 #include "Components/Border.h"
 #include "Components/Image.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Layout/WidgetPath.h"
 #include "Components/Button.h"
 #include "Components/VerticalBox.h"
 #include "Camera/CameraActor.h"
@@ -44,6 +46,9 @@
 #include "Widgets/CommonActivatableWidgetContainer.h"
 #include "EnhancedPlayerInput.h"
 #include "EnhancedInputComponent.h"
+#include "AssetCompilingManager.h"
+
+namespace PDInventoryControlsTests { bool Capture(const TSharedRef<SWidget>& Slate,const TCHAR* Name,FVector2D Size); }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDStationPrepTest,"PADO.UI.Station.Preparation",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
 bool FPDStationPrepTest::RunTest(const FString&)
@@ -95,16 +100,7 @@ bool FPDStationPrepTest::RunTest(const FString&)
 	MapInput->OnClicked.Broadcast(); TestNotNull(TEXT("Guest can browse regions through map button input"),Screen->RegionPicker.Get());
 	for(const auto& Card:Screen->RegionCards)TestFalse(TEXT("Guest cannot change region"),Card->GetIsEnabled());
 	Screen->CloseRegionPicker(); VM->bLocalHost=true; Screen->Refresh();
-	const auto Capture=[&](const TSharedRef<SWidget>& Content,FVector2D Size,const TCHAR* File)
-	{
-		if(!FApp::CanEverRender())return;
-		FWidgetRenderer Renderer(false); Renderer.DrawWidget(Content,Size);
-		if(auto* Target=Renderer.DrawWidget(Content,Size))
-		{
-			FBufferArchive Bytes; IFileManager::Get().MakeDirectory(*(FPaths::ProjectSavedDir()/TEXT("StationPreparation")),true);
-			if(FImageUtils::ExportRenderTarget2DAsPNG(Target,Bytes))FFileHelper::SaveArrayToFile(Bytes,*(FPaths::ProjectSavedDir()/TEXT("StationPreparation")/File));
-		}
-	};
+	const auto Capture=[](const TSharedRef<SWidget>& Content,FVector2D Size,const TCHAR* File){PDInventoryControlsTests::Capture(Content,File,Size);};
 	Capture(Slate,FVector2D(1600,900),TEXT("Preparation-900p.png")); Capture(Slate,FVector2D(1280,720),TEXT("Preparation-720p.png"));
 	Screen->OpenRegionPicker(); Capture(Slate,FVector2D(1600,900),TEXT("RegionPicker-900p.png")); Screen->CloseRegionPicker();
 	Screen->ViewModel=nullptr;
@@ -226,6 +222,29 @@ bool FPDStationDoorUITest::RunTest(const FString&)
 	TestTrue(TEXT("First activation explicitly targets the focusable hub"), Hub->GetDesiredFocusTarget() == Hub && HubSlate->SupportsKeyboardFocus());
 	TestTrue(TEXT("The hub background can receive blank clicks"), Hub->GetVisibility() == ESlateVisibility::Visible &&
 		Hub->GetRootWidget() && Hub->GetRootWidget()->GetVisibility() == ESlateVisibility::Visible);
+	auto* HomeTab=CastChecked<UPDButtonBase>(Hub->GetWidgetFromName(TEXT("HubHomeButton")));
+	auto* TradersTab=CastChecked<UPDButtonBase>(Hub->GetWidgetFromName(TEXT("HubTradersButton")));
+	const auto* NavStyle=TradersTab->GetStyle();
+	TestTrue(TEXT("Only selection draws the top menu capsule"),NavStyle->NormalHovered.DrawAs==ESlateBrushDrawType::NoDrawType && NavStyle->SelectedHovered==NavStyle->SelectedBase);
+	TestFalse(TEXT("The selected capsule does not receive a second accent ring"),TradersTab->bUseAuthoredInteractionFx);
+	const auto* TraderLabel=CastChecked<UTextBlock>(TradersTab->GetWidgetFromName(TEXT("Text_Label")));
+	const auto IdleInk=TraderLabel->GetColorAndOpacity();
+	// CommonUI's internal UButton wraps its Slate button in a sizing box.
+	// Enter both the real button and its owning UserWidget, as a routed pointer path does.
+	const auto TraderInput=TradersTab->GetRootWidget()->TakeWidget()->GetChildren()->GetChildAt(0);
+	TraderInput->OnMouseEnter(TradersTab->GetCachedGeometry(),FPointerEvent());
+	TradersTab->TakeWidget()->OnMouseEnter(TradersTab->GetCachedGeometry(),FPointerEvent());
+	TestTrue(TEXT("The input fixture reaches CommonUI's real hover state"),TradersTab->IsHovered());
+	TestTrue(TEXT("Hovering traders keeps home selected"),HomeTab->GetSelected() && !TradersTab->GetSelected());
+	TestTrue(TEXT("Hover uses the brighter authored text style"),TraderLabel->GetColorAndOpacity()!=IdleInk);
+	PDInventoryControlsTests::Capture(HubSlate,TEXT("Hub-Home-Hover.png"),FVector2D(1920,1080));
+	TraderInput->OnMouseLeave(FPointerEvent());
+	TradersTab->TakeWidget()->OnMouseLeave(FPointerEvent());
+	TestTrue(TEXT("Leaving traders restores the authored idle text"),TraderLabel->GetColorAndOpacity()==IdleInk);
+	TradersTab->OnClicked().Broadcast();
+	TestTrue(TEXT("Clicking traders moves the selected capsule"),!HomeTab->GetSelected() && TradersTab->GetSelected());
+	PDInventoryControlsTests::Capture(HubSlate,TEXT("Hub-Traders-Selected.png"),FVector2D(1920,1080));
+	HomeTab->OnClicked().Broadcast();
 
 	auto* InventoryStack = UI->GetPrimaryLayout()->GetLayerStack(EPDUILayer::GameMenu);
 	InventoryStack->SetTransitionDuration(0.f);
@@ -237,6 +256,19 @@ bool FPDStationDoorUITest::RunTest(const FString&)
 		if (TestNotNull(TEXT("Trash tab opens the inventory"), TrashScreen))
 		{
 			TestTrue(TEXT("The inventory shows the station trash"), TrashScreen->GetOpenedContainer() == State->GetStationTrash());
+			auto* StorageButton=CastChecked<UPDButtonBase>(TrashScreen->GetWidgetFromName(TEXT("StationTrashButton")));
+			const auto StorageSlate=StorageButton->TakeWidget();
+			const auto StorageInput=StorageButton->GetRootWidget()->TakeWidget()->GetChildren()->GetChildAt(0);
+			StorageInput->OnMouseEnter(FGeometry(),FPointerEvent());
+			StorageSlate->OnMouseEnter(FGeometry(),FPointerEvent());
+			FWidgetPath StorageFocus; StorageFocus.Widgets.AddWidget(FArrangedWidget(StorageSlate,FGeometry()));
+			StorageSlate->OnFocusChanging(FWeakWidgetPath(),StorageFocus,FFocusEvent(EFocusCause::Mouse,0));
+			StorageInput->OnMouseLeave(FPointerEvent());
+			StorageSlate->OnMouseLeave(FPointerEvent());
+			auto* StorageFX=CastChecked<UImage>(StorageButton->GetWidgetFromName(TEXT("FX_Interaction")))->GetDynamicMaterial();
+			if(TestNotNull(TEXT("The actual storage action uses its authored effect"),StorageFX))
+				TestEqual(TEXT("Mouse focus cannot retain storage hover after leaving"),StorageFX->K2_GetScalarParameterValue(TEXT("Attention")),0.f);
+			StorageSlate->OnFocusChanging(FWeakWidgetPath(StorageFocus),FWidgetPath(),FFocusEvent(EFocusCause::Cleared,0));
 			TrashScreen->DeactivateWidget();
 		}
 	}
