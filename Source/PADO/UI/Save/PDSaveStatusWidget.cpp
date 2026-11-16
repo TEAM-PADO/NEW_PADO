@@ -9,6 +9,7 @@
 #include "UI/PDUISubsystem.h"
 #include "UI/Save/ViewModel/PDSaveStatusViewModel.h"
 #include "UI/Settings/PDSettingsText.h"
+#include "Widgets/SWidget.h"
 
 FText UPDSaveStatusWidget::GetStatusText(const EPDSaveStatus Status, const bool bHideRetryHint)
 {
@@ -73,6 +74,7 @@ void UPDSaveStatusWidget::ApplyStatus(const EPDSaveStatus Status, const bool bHi
 	Panel->SetVisibility(IconName ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	if (IconName) StatusIcons->SetActiveWidget(GetWidgetFromName(IconName));
 #if WITH_ACCESSIBILITY
-	AccessibleText = GetStatusText(Status, bHideRetryHint);
+	if (const auto Accessible = GetAccessibleWidget())
+		Accessible->SetAccessibleBehavior(EAccessibleBehavior::Custom, GetStatusText(Status, bHideRetryHint), EAccessibleType::Main);
 #endif
 }

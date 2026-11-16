@@ -29,6 +29,10 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "HAL/FileManager.h"
+#include "RenderingThread.h"
+#if WITH_EDITOR
+#include "AssetCompilingManager.h"
+#endif
 #include "UObject/StrongObjectPtr.h"
 #include "Widgets/SViewport.h"
 
@@ -218,6 +222,11 @@ private:
 		if (!Test->TestNotNull(TEXT("Real local player's save indicator"),CornerWidget.Get())) return;
 		Test->TestEqual(TEXT("Save indicator has the actual owning local player"),CornerWidget->GetOwningLocalPlayer(),Player);
 		const auto Slate=CornerWidget->TakeWidget();
+#if WITH_EDITOR
+		// A cold editor may still be compiling UI textures after the WBP has loaded.
+		FAssetCompilingManager::Get().FinishAllCompilation();
+#endif
+		FlushRenderingCommands();
 		CornerWidget->Tick(FGeometry::MakeRoot(FVector2D(1600,900),FSlateLayoutTransform()),.016f);
 		Test->TestEqual(TEXT("Rendered indicator uses the actual profile status"),Corner->GetStatus(),Expected);
 		FWidgetRenderer Renderer(false);
