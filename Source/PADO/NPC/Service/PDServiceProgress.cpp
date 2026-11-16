@@ -105,7 +105,9 @@ FPDServiceResult UPDServiceComponent::ExecuteProgress(const FPDServiceRequest& R
 		if (Quest->bAutoAccept && (Quest->Objectives.IsEmpty() || Request.Service==EPDServiceType::QuestAccept))
 			return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Automatic quest acceptance is owned by progression"));
 		if (RuntimeState.CompletedQuests.Contains(Request.DefinitionId)) return Fail(EPDServiceResultCode::AlreadyCompleted, TEXT("Quest already completed"));
-		if (!HasQuestPrerequisite(*Quest)) return Fail(EPDServiceResultCode::PrerequisiteMissing, TEXT("Quest prerequisite is missing"));
+		// Acceptance is the durable entitlement. Updated prerequisites must not strand an already accepted quest.
+		if (Request.Service == EPDServiceType::QuestAccept && !HasQuestPrerequisite(*Quest))
+			return Fail(EPDServiceResultCode::PrerequisiteMissing, TEXT("Quest prerequisite is missing"));
 		if (Request.Service == EPDServiceType::QuestAccept)
 		{
 			if (RuntimeState.AcceptedQuests.Contains(Request.DefinitionId)) return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Quest already accepted"));

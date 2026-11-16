@@ -21,6 +21,7 @@ UCLASS()
 class PADO_API APDRaidGameMode : public AGameMode
 {
 	GENERATED_BODY()
+	friend class FPDServiceProgressTest;
 
 public:
 	APDRaidGameMode();

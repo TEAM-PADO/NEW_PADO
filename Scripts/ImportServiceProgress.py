@@ -79,6 +79,24 @@ def main(source='runtime', dry_run=False):
         unreal.TopLevelAssetPath('/Script/PADO', 'PDItemDefinition'), True)
     runtime_items = {str(a.get_asset().get_editor_property('ItemId').get_editor_property('TagName')) for a in definitions}
     validate(rows, targets, {r['Name'] for r in npcs}, regions, runtime_items)
+    for row in rows:
+        old_goals = {g['Id'] for g in previous.get(row['Name'], {}).get('Objectives', [])}
+        if not old_goals.issubset({g['Id'] for g in row.get('Objectives', [])}):
+            raise ValueError('Objective ID removal needs an explicit save migration: ' + row['Name'])
+    # NPC services, portraits and other authored fields stay on their existing rows.
+    # The explicit quest assignment/order comes from the same authoring source as the rollout.
+    npc_source = read(PM / 'NPCs.csv')
+    if len({r['Name'] for r in npc_source}) != len(npc_source):
+        raise ValueError('Duplicate NPC source ID')
+    assignments = {r['Name']: [q for q in r['Quests'].split(';') if q] for r in npc_source}
+    if set(assignments) != {r['Name'] for r in npcs}:
+        raise ValueError('NPC source IDs differ from the existing runtime NPCs')
+    for npc in npcs:
+        ids = assignments[npc['Name']]
+        owned = {r['Name'] for r in rows if r['NpcId'] == npc['Name']}
+        if len(ids) != len(set(ids)) or set(ids) != owned:
+            raise ValueError('NPC quest assignment mismatch: ' + npc['Name'])
+        npc['Quests'] = ids
     strings = {r['Key']: r['SourceString'] for r in read(STRINGS)}
     allowed = {'Name', 'NpcId', 'TitleKey', 'AcceptLineKey', 'CompleteLineKey', 'Artwork', 'BriefingKey', 'RecordTextKey',
                'RegionId', 'DisplayOrder', 'Objectives', 'RewardMoney', 'GoalUnlockRegions', 'Prerequisites',
@@ -123,10 +141,6 @@ def main(source='runtime', dry_run=False):
                                   Costs=costs, CostItemId=items['Core_Lesser']))
     for row in item_source:
         strings.setdefault('Item.' + row['ItemId'], row['DisplayName'])
-    for npc in npcs:
-        for row in compiled:
-            if row['NpcId'] == npc['Name'] and row['Name'] not in npc['Quests']:
-                npc['Quests'].append(row['Name'])
     for struct, values in [('PDServiceQuestData', compiled), ('PDQuestTargetData', [dict(Name=k, **v) for k, v in targets.items()]),
                            ('PDServiceResearchData', research_rows), ('PDNPCData', npcs)]:
         transient = unreal.new_object(unreal.DataTable, outer=unreal.find_object(None, '/Engine/Transient'))

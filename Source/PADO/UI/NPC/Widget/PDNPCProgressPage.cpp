@@ -140,7 +140,7 @@ void UPDNPCQuestPage::Refresh()
 		const FPDServiceQuestData* Quest = Table->FindRow<FPDServiceQuestData>(Id, TEXT("Quest UI"), false);
 		if (!Quest) return 5;
 		if (State.CompletedQuests.Contains(Id)) return 4;
-		if ((Quest->bAutoAccept && Quest->Objectives.IsEmpty()) || !Service->HasQuestPrerequisite(*Quest)) return 3;
+		if ((Quest->bAutoAccept && Quest->Objectives.IsEmpty()) || (!State.AcceptedQuests.Contains(Id) && !Service->HasQuestPrerequisite(*Quest))) return 3;
 		if (State.AcceptedQuests.Contains(Id)) return CanSubmit(Id,*Quest) ? 0 : 2;
 		return 1;
 	};
@@ -182,11 +182,11 @@ void UPDNPCQuestPage::Refresh()
 		const FPDServiceQuestData* Quest = Table->FindRow<FPDServiceQuestData>(Id, TEXT("Quest UI"), false);
 		if (!Quest) continue;
 		const TCHAR* StateKey = State.CompletedQuests.Contains(Id) ? TEXT("Quest.Completed") : (Quest->bAutoAccept && Quest->Objectives.IsEmpty()) ? TEXT("Quest.Automatic") :
-			!Service->HasQuestPrerequisite(*Quest) ? TEXT("Quest.Locked") : State.AcceptedQuests.Contains(Id) ? (CanSubmit(Id,*Quest) ? TEXT("Quest.Ready") : TEXT("Quest.Accepted")) : TEXT("Quest.Available");
+			!State.AcceptedQuests.Contains(Id) && !Service->HasQuestPrerequisite(*Quest) ? TEXT("Quest.Locked") : State.AcceptedQuests.Contains(Id) ? (CanSubmit(Id,*Quest) ? TEXT("Quest.Ready") : TEXT("Quest.Accepted")) : TEXT("Quest.Available");
 		UPDButtonBase* Button = AddListEntry(List,
 			bFiltered ? Text(Quest->TitleKey) : FText::Format(UPDServiceViewModel::Text(TEXT("Quest.ListRow")), Text(Quest->TitleKey), UPDServiceViewModel::Text(StateKey)),
 			FText::GetEmpty(), [this, Id] { SelectQuest(Id); },
-			!State.CompletedQuests.Contains(Id) && !Service->HasQuestPrerequisite(*Quest), State.CompletedQuests.Contains(Id));
+				!State.CompletedQuests.Contains(Id) && !State.AcceptedQuests.Contains(Id) && !Service->HasQuestPrerequisite(*Quest), State.CompletedQuests.Contains(Id));
 		if (Button)
 		{
 			Button->SetIsSelectable(true);
@@ -296,7 +296,7 @@ void UPDNPCQuestPage::Refresh()
 		if (Screen().IsServiceLocked()) Label(TEXT("QuestNotice"), UPDServiceViewModel::Text(TEXT("Reject.ReadyLocked")));
 		Action->SetVisibility(ESlateVisibility::Visible);
 		Action->SetButtonText(Text(bAccepted ? TEXT("Quest.Submit") : TEXT("Quest.Accept")));
-		Action->SetIsEnabled(!Screen().IsBusy() && !Screen().IsServiceLocked() && Service->HasQuestPrerequisite(*Quest) && (!bAccepted || CanSubmit(SelectedServiceQuest,*Quest)));
+		Action->SetIsEnabled(!Screen().IsBusy() && !Screen().IsServiceLocked() && (bAccepted || Service->HasQuestPrerequisite(*Quest)) && (!bAccepted || CanSubmit(SelectedServiceQuest,*Quest)));
 		BindRowAction(*Action, [this] {
 			UPDServiceTradeBinding* CurrentBinding = GetServiceBinding();
 			if (!CurrentBinding || Screen().IsBusy() || Screen().IsServiceLocked()) return;

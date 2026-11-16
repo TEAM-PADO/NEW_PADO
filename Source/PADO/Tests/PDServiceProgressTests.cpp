@@ -18,6 +18,10 @@
 #include "AI/RangedEnemy/PDRangedEnemy.h"
 #include "Core/Profile/PDProfileSaveGame.h"
 #include "Kismet/GameplayStatics.h"
+#include "Engine/AssetManager.h"
+#include "GameFramework/WorldSettings.h"
+#include "Core/Raid/PDRaidGameMode.h"
+#include "Core/GameFlow/PDGameFlowSettings.h"
 
 namespace PDServiceProgressTests
 {
@@ -172,6 +176,9 @@ bool FPDServiceProgressTest::RunTest(const FString&)
 	TestTrue(TEXT("Different ID cannot accept twice"), Send().Code == EPDServiceResultCode::InvalidRequest);
 	TestTrue(TEXT("No marker while the accepted quest lacks materials and nothing else is open"), PDServiceNPCUI::GetQuestMarker(*NPC, *Service, Inventory) == EPDQuestMarker::None);
 	Request.Service = EPDServiceType::QuestSubmit;
+	// A content rollout may add a prerequisite after this profile accepted the quest.
+	Quests->FindRow<FPDServiceQuestData>(TEXT("Q_A"),TEXT("Accepted migration"))->Prerequisites = {Group({Requirement(TEXT("Q_AddedLater"))})};
+	TestFalse(TEXT("Edited prerequisite is still unmet for new acceptance"),Service->HasQuestPrerequisite(*Quests->FindRow<FPDServiceQuestData>(TEXT("Q_A"),TEXT("Accepted migration"))));
 	const FPDServiceResult Missing = Send();
 	TestTrue(TEXT("Submission reports missing materials"), Missing.Code == EPDServiceResultCode::NotEnoughItems && Missing.Missing.Num() == 1 && Missing.Missing[0].Count == 3);
 	Inventory->ServerCreateItem(Material, 1);
@@ -314,6 +321,82 @@ bool FPDServiceProgressTest::RunTest(const FString&)
 	{
 		TestTrue(TEXT("Objective IDs/counts/raid identity survive save loading"),Loaded->Profile.NPCProgress.QuestObjectives==Progress.QuestObjectives);
 		TestTrue(TEXT("Prior event history survives save loading"),Loaded->Profile.NPCProgress.QuestHistory==Progress.QuestHistory);
+	}
+	// Exercise the imported rollout through the same real server request/event/save paths.
+	{
+		auto* LiveQuests=LoadObject<UDataTable>(nullptr,TEXT("/Game/PADO/NPC/DT_ServiceQuests.DT_ServiceQuests"));
+		auto* LiveTargets=LoadObject<UDataTable>(nullptr,TEXT("/Game/PADO/NPC/DT_QuestTargets.DT_QuestTargets"));
+		auto* LiveNPCs=LoadObject<UDataTable>(nullptr,TEXT("/Game/PADO/NPC/DT_NPCs.DT_NPCs"));
+		if(!TestTrue(TEXT("Imported Bastatia rollout has nineteen actual rows"),LiveQuests && LiveQuests->GetRowNames().Num()==19) || !LiveTargets || !LiveNPCs) return false;
+		TArray<FPrimaryAssetId> AssetIds;UAssetManager::Get().GetPrimaryAssetIdList(UPDItemDefinition::PrimaryAssetType,AssetIds);
+		TArray<UPDItemDefinition*> LiveDefinitions;
+		for(const auto& Id:AssetIds) if(auto* Definition=Cast<UPDItemDefinition>(UAssetManager::Get().GetPrimaryAssetPath(Id).TryLoad())) LiveDefinitions.Add(Definition);
+		auto* LiveCatalog=NewObject<UPDItemCatalog>();
+		if(!TestTrue(TEXT("Production item catalog loads"),LiveCatalog->Initialize(LiveDefinitions,Error)))return false;
+		Inventory->SetCatalogOverride(LiveCatalog);State->Container=FPDItemContainer(64,0.f);State->Stash=FPDItemContainer(128,0.f);
+		Service->ServiceQuests=LiveQuests;Service->QuestTargets=LiveTargets;Service->ServiceResearch=LoadObject<UDataTable>(nullptr,TEXT("/Game/PADO/NPC/DT_ServiceResearch.DT_ServiceResearch"));
+		Service->RuntimeState=FPDServiceRuntimeState();
+		auto* RaidMode=World->SpawnActor<APDRaidGameMode>();
+		FindFProperty<FObjectProperty>(UWorld::StaticClass(),TEXT("AuthorityGameMode"))->SetObjectPropertyValue_InContainer(World,RaidMode);
+		if(!TestNotNull(TEXT("Quest events use the real raid region authority"),RaidMode))return false;
+		RaidMode->RaidRegionId=TEXT("RuinedCity");
+		World->SetGameState(Station);
+		const auto* NextDefinition=GetDefault<UPDGameFlowSettings>()->FindRegion(TEXT("Region_Next"));
+		TestTrue(TEXT("Actual settings keep Carcass locked for a new profile"),NextDefinition && !NextDefinition->bDefaultUnlocked);
+		const auto LiveSend=[&](FName Id,EPDServiceType Type)
+		{
+			const auto* Definition=LiveQuests->FindRow<FPDServiceQuestData>(Id,TEXT("Rollout request"));
+			NPC->SetData(LiveNPCs,Definition->NpcId);Commands->ServerOpenService(NPC);
+			Request.NpcId=Definition->NpcId;Request.DefinitionId=Id;Request.Service=Type;return Send();
+		};
+		const auto Supply=[&](FName Id)
+		{
+			for(const auto& Item:LiveQuests->FindRow<FPDServiceQuestData>(Id,TEXT("Rollout materials"))->Materials)
+				TestTrue(TEXT("Actual rollout material supplied"),Inventory->ServerCreateInStash(FGameplayTag::RequestGameplayTag(Item.ItemId),Item.Count)==EPDItemContainerResult::Success);
+		};
+		Service->RefreshQuestGoals();
+		TestTrue(TEXT("New profile automatically accepts first return"),Service->RuntimeState.AcceptedQuests.Contains(TEXT("Quest_FirstReturn")));
+		TestFalse(TEXT("New profile has no Carcass permission"),Service->HasUnlockedRegion(TEXT("Region_Next")));
+		const FGuid ReturnRaid=FGuid::NewGuid();Service->BeginQuestRaid(ReturnRaid);Service->ResolveQuestRaid(ReturnRaid,true,TEXT("RuinedCity"));
+		TestTrue(TEXT("Personal return achieves the imported first-return objective"),Service->AreQuestGoalsMet(TEXT("Quest_FirstReturn")));
+		TestTrue(TEXT("Gunpowder quest accepts"),LiveSend(TEXT("Quest_FirstAmmo"),EPDServiceType::QuestAccept).IsSuccess());Supply(TEXT("Quest_FirstAmmo"));
+		TestTrue(TEXT("Gunpowder submits through the real transaction"),LiveSend(TEXT("Quest_FirstAmmo"),EPDServiceType::QuestSubmit).IsSuccess());
+		TestTrue(TEXT("Firearm quest accepts"),LiveSend(TEXT("Quest_Shotgun"),EPDServiceType::QuestAccept).IsSuccess());Supply(TEXT("Quest_Shotgun"));
+		TestTrue(TEXT("Firearm and its ammunition are awarded"),LiveSend(TEXT("Quest_Shotgun"),EPDServiceType::QuestSubmit).IsSuccess());
+		TestTrue(TEXT("Park survey opens without side quests, research or tactical gear"),Service->RuntimeState.AcceptedQuests.Contains(TEXT("Quest_ParkSurvey")) && !Service->RuntimeState.CompletedQuests.Contains(TEXT("Quest_ArmorT2")) && !Service->RuntimeState.CompletedQuests.Contains(TEXT("Quest_FirstCore")));
+		const FGuid ParkRaid=FGuid::NewGuid();Service->BeginQuestRaid(ParkRaid);
+		Service->RecordQuestVisit(TEXT("Vastatia_ParkOuterLookout"),ParkRaid);
+		TestTrue(TEXT("Survey achievement opens hunter in the field before claiming survey reward"),Service->RuntimeState.AcceptedQuests.Contains(TEXT("Quest_Boss_CityHall")) && !Service->RuntimeState.CompletedQuests.Contains(TEXT("Quest_ParkSurvey")));
+		const FGuid HunterEvent=FGuid::NewGuid();Service->RecordQuestEvent(EPDQuestObjectiveType::Kill,TEXT("Hunter"),ParkRaid,HunterEvent);Service->RecordQuestEvent(EPDQuestObjectiveType::Kill,TEXT("Hunter"),ParkRaid,HunterEvent);
+		TestTrue(TEXT("Hunter goal grants Carcass before NPC reward claim"),Service->AreQuestGoalsMet(TEXT("Quest_Boss_CityHall")) && Service->HasUnlockedRegion(TEXT("Region_Next")));
+		TestEqual(TEXT("Repeated hunter event does not increase the objective"),Service->GetObjectiveCount(TEXT("Quest_Boss_CityHall"),TEXT("BossKill")),1);
+		const int64 BeforeHunterReward=Service->RuntimeState.Money;
+		TestTrue(TEXT("Hunter reward claimed normally"),LiveSend(TEXT("Quest_Boss_CityHall"),EPDServiceType::QuestSubmit).IsSuccess());
+		TestEqual(TEXT("Hunter reward paid once"),Service->RuntimeState.Money,BeforeHunterReward+400);
+		TestTrue(TEXT("Repeated hunter claim rejected"),LiveSend(TEXT("Quest_Boss_CityHall"),EPDServiceType::QuestSubmit).Code==EPDServiceResultCode::AlreadyCompleted);
+		Service->RuntimeState.AcceptedQuests.AddUnique(TEXT("Quest_ParkRoundTrip"));
+		Service->RecordQuestVisit(TEXT("Vastatia_ParkOuterLookout"),ParkRaid);Service->ResolveQuestRaid(ParkRaid,false,TEXT("RuinedCity"));
+		TestEqual(TEXT("Imported round-trip resets after failure"),Service->GetObjectiveCount(TEXT("Quest_ParkRoundTrip"),TEXT("VisitParkWays")),0);
+		const FGuid SurveyRaid=FGuid::NewGuid();Service->BeginQuestRaid(SurveyRaid);
+		Service->RecordQuestVisit(TEXT("Vastatia_ParkOuterLookout"),SurveyRaid);Service->RecordQuestVisit(TEXT("Vastatia_ParkOuterLookout"),SurveyRaid);
+		TestEqual(TEXT("Round-trip requires distinct locations"),Service->GetObjectiveCount(TEXT("Quest_ParkRoundTrip"),TEXT("VisitParkWays")),1);
+		Service->RecordQuestVisit(TEXT("Vastatia_ParkBypass"),SurveyRaid);Service->ResolveQuestRaid(SurveyRaid,true,TEXT("RuinedCity"));
+		TestTrue(TEXT("Both survey points followed by personal extraction complete the imported round-trip"),Service->AreQuestGoalsMet(TEXT("Quest_ParkRoundTrip")));
+		Service->RuntimeState.AcceptedQuests.AddUnique(TEXT("Quest_AlternateWayHome"));
+		const FGuid ExitRaidA=FGuid::NewGuid();Service->BeginQuestRaid(ExitRaidA);Service->RecordQuestVisit(TEXT("Vastatia_Exit_01"),ExitRaidA);Service->RecordQuestVisit(TEXT("Vastatia_Exit_01"),ExitRaidA);Service->ResolveQuestRaid(ExitRaidA,false,TEXT("RuinedCity"));
+		const FGuid ExitRaidB=FGuid::NewGuid();Service->BeginQuestRaid(ExitRaidB);Service->RecordQuestVisit(TEXT("Vastatia_Exit_02"),ExitRaidB);
+		TestTrue(TEXT("Imported distinct-exit objective accumulates across raids and failure"),Service->AreQuestGoalsMet(TEXT("Quest_AlternateWayHome")));
+		const auto LiveProgress=Service->MakeProgressData();
+		TestTrue(*FString::Printf(TEXT("Imported progress validates for save: %s"),*Error),Service->ValidateProgress(LiveProgress,Error)==EPDServiceRestoreCode::Success);
+		auto* LiveSave=NewObject<UPDProfileSaveGame>();LiveSave->Profile.NPCProgress=LiveProgress;Bytes.Reset();
+		TestTrue(TEXT("Imported progression serializes"),UGameplayStatics::SaveGameToMemory(LiveSave,Bytes));
+		auto* LiveLoaded=Cast<UPDProfileSaveGame>(UGameplayStatics::LoadGameFromMemory(Bytes));
+		TestTrue(TEXT("Money, completion and region permissions survive reload"),LiveLoaded && LiveLoaded->Profile.NPCProgress.Money==LiveProgress.Money && LiveLoaded->Profile.NPCProgress.CompletedQuests==LiveProgress.CompletedQuests && LiveLoaded->Profile.NPCProgress.UnlockedRegions==LiveProgress.UnlockedRegions);
+		Service->RuntimeState=FPDServiceRuntimeState();Service->RuntimeState.QuestHistory=LiveProgress.QuestHistory;
+		Service->RuntimeState.CompletedQuests={TEXT("Quest_FirstAmmo"),TEXT("Quest_Shotgun")};
+		Service->RuntimeState.AcceptedQuests={TEXT("Quest_FirstReturn")};Service->RuntimeState.GoalCompletedQuests={TEXT("Quest_FirstReturn")};
+		Service->RefreshQuestGoals();Service->BeginQuestRaid(FGuid::NewGuid());Service->RecordQuestVisit(TEXT("Vastatia_ParkOuterLookout"),Service->RuntimeState.QuestRaidId);
+		TestTrue(TEXT("Actual prior hunter history credits the newly unlocked hunter quest"),Service->AreQuestGoalsMet(TEXT("Quest_Boss_CityHall")));
 	}
 	PDTestWorldUtils::DestroyTestWorld(World);
 	return true;
