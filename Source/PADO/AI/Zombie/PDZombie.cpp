@@ -1,6 +1,12 @@
 #include "PDZombie.h"
 
 #include "PDZombieController.h"
+#include "PDZombieStatsData.h"
+#include "PDZombieCorpseComponent.h"
+#include "PDZombieProjectile.h"
+#include "PDZombieBalanceData.h"
+#include "Camera/PlayerCameraManager.h"
+#include "Kismet/GameplayStatics.h"
 #include "PADO/AbilitySystem/Attribute/PDHealthAttributeSet.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "PADO/AbilitySystem/Effect/PDGE_Damage.h"
@@ -11,6 +17,7 @@
 #include "Sound/SoundConcurrency.h"
 #include "Components/AudioComponent.h"
 #include "Components/CapsuleComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "HAL/IConsoleManager.h"
@@ -22,6 +29,12 @@
 #include "TimerManager.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogPDZombieAttack, Log, All);
+
+namespace PDZombieAnimationRules
+{
+	/** 화면 밖 애니메이션 갱신 방식(거리)을 다시 정하는 간격. */
+	constexpr float OffscreenCheckInterval = 0.5f;
+}
 
 namespace PDZombieVoiceRules
 {
@@ -35,12 +48,23 @@ namespace PDZombieAttackRules
 	constexpr float MontageEndBlendSeconds = 0.3f;
 }
 
+namespace PDZombieThrowRules
+{
+	/** 시야 검사 및 손이 없는 모델의 발사 기준점. */
+	constexpr float OriginForward = 40.0f;
+	constexpr float OriginHeightScale = 0.6f;
+	const FName HandBones[] = {TEXT("hand_l"), TEXT("hand_r")};
+	const FName PalmEndBones[] = {TEXT("middle_01_l"), TEXT("middle_01_r")};
+}
+
+// 좀비 시체는 열 수 없다(아이템 없음): 공통 시체 컴포넌트 자리를 상호작용하지 않는 좀비용으로 바꾼다.
 APDZombie::APDZombie(const FObjectInitializer& ObjectInitializer)
-	: Super(ObjectInitializer)
+	: Super(ObjectInitializer.SetDefaultSubobjectClass<UPDZombieCorpseComponent>(TEXT("CorpseLoot")))
 {
 	bReplicates = true;
-	// 공격 중 몸을 표적·판정 방향으로 천천히 돌릴 때 쓴다(Tick).
+	// 공격 중 몸을 표적·판정 방향으로 천천히 돌릴 때 쓴다(Tick). 성능: 공격 중(서버)에만 켠다(SetAttackState).
 	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.bStartWithTickEnabled = false;
 	AIControllerClass = APDZombieController::StaticClass();
 	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
 	bUseControllerRotationYaw = false;
@@ -56,12 +80,17 @@ APDZombie::APDZombie(const FObjectInitializer& ObjectInitializer)
 	Movement->BrakingDecelerationWalking = 900.0f;
 	Movement->bUseSeparateBrakingFriction = true;
 	Movement->BrakingFriction = 0.0f;
+	// 성능: 서 있는 좀비는 매 프레임 바닥을 다시 찾지 않는다(움직이기 시작하면 다시 찾음).
+	Movement->bAlwaysCheckFloor = false;
 	// 플레이어 몸처럼 카메라를 막지 않는다. 막으면 좀비가 붙을 때 플레이어 카메라 암이 걸려 갑자기 당겨진다.
 	GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
 	GetMesh()->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
 	// 성능: 멀리·작게 보이면 애니메이션 갱신을 줄이고(URO), 화면 밖에서는 몽타주만 갱신한다(전용 서버 기준).
 	// 소리를 내는 기기는 BeginPlay에서 자세 갱신까지 켠다. 사망 래그돌 때는 체력 컴포넌트가 다시 바꾼다.
 	GetMesh()->bEnableUpdateRateOptimizations = true;
+	// URO가 보간하는 프레임에는 물리 뼈(피격 판정용)·경계 갱신을 건너뛴다(먼 좀비만 해당, 판정은 평가 프레임마다 맞춰짐).
+	GetMesh()->bSkipKinematicUpdateWhenInterpolating = true;
+	GetMesh()->bSkipBoundsUpdateWhenInterpolating = true;
 	GetMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::OnlyTickMontagesWhenNotRendered;
 	// 좀비가 많아도 대역폭을 아끼도록 복제 빈도를 낮춘다. 공격 상태·목소리 상태는 바뀔 때 바로 보낸다(ForceNetUpdate).
 	SetNetUpdateFrequency(30.0f);
@@ -96,10 +125,18 @@ void APDZombie::BeginPlay()
 			}
 		}
 		if (UPDZombieSubsystem* Zombies = UPDZombieSubsystem::Get(this)) Zombies->Register(*this);
+#if WITH_EDITOR
+		StatsEditedHandle = UPDZombieStatsData::OnEdited.AddUObject(this, &ThisClass::HandleStatsEdited);
+#endif
 	}
-	// 화면 밖 좀비도 이동 애니메이션의 발소리 알림이 나도록 자세 갱신은 하되 뼈 갱신은 건너뛴다.
-	// 소리를 내지 않는 전용 서버는 몽타주만 갱신한다(생성자 기본값).
-	if (GetNetMode() != NM_DedicatedServer) GetMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPose;
+	// 화면 밖 좀비도 가까우면 이동 애니메이션의 발소리 알림이 나도록 자세 갱신을 하고(뼈 갱신은 건너뜀),
+	// 멀면 몽타주만 갱신한다(좀비 밸런스 데이터 '화면 밖 애니메이션 갱신 거리'). 소리를 내지 않는 전용 서버는 항상 몽타주만(생성자 기본값).
+	if (GetNetMode() != NM_DedicatedServer)
+	{
+		UpdateOffscreenAnimation();
+		GetWorldTimerManager().SetTimer(OffscreenAnimationTimer, this, &ThisClass::UpdateOffscreenAnimation,
+			PDZombieAnimationRules::OffscreenCheckInterval, true, FMath::FRandRange(0.0f, PDZombieAnimationRules::OffscreenCheckInterval));
+	}
 	// 가까운 몇 마리만 목소리를 내고 넘치면 먼 것부터 끈다(동시 재생 제한 에셋).
 	if (VoiceConcurrency) VoiceAudio->ConcurrencySet.Add(VoiceConcurrency);
 	VoiceAudio->SetVolumeMultiplier(VoiceVolume);
@@ -123,12 +160,15 @@ void APDZombie::Tick(float DeltaSeconds)
 	const FRotator Target(0.0f, Facing.Rotation().Yaw, 0.0f);
 	if (!Current.Equals(Target, 0.5f))
 	{
-		SetActorRotation(FMath::RInterpConstantTo(Current, Target, DeltaSeconds, AttackTurnRateDegrees));
+		SetActorRotation(FMath::RInterpConstantTo(Current, Target, DeltaSeconds, GetStats().AttackTurnRateDegrees));
 	}
 }
 
 void APDZombie::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+#if WITH_EDITOR
+	UPDZombieStatsData::OnEdited.Remove(StatsEditedHandle);
+#endif
 	if (DamagedHandle.IsValid())
 	{
 		if (const UPDAbilitySystemComponent* ASC = GetPDAbilitySystemComponent())
@@ -187,7 +227,7 @@ bool APDZombie::TurnInPlaceStep(const FVector& Direction, const float DeltaSecon
 	const FRotator Target(0.0f, Flat.Rotation().Yaw, 0.0f);
 	if (GetYawDeltaTo(Flat) > FacingTolerance)
 	{
-		SetActorRotation(FMath::RInterpConstantTo(GetActorRotation(), Target, DeltaSeconds, TurnInPlaceDegreesPerSecond));
+		SetActorRotation(FMath::RInterpConstantTo(GetActorRotation(), Target, DeltaSeconds, GetStats().TurnInPlaceDegreesPerSecond));
 	}
 	return GetYawDeltaTo(Flat) <= FacingTolerance;
 }
@@ -249,33 +289,65 @@ void APDZombie::ApplyMaxHealth()
 	if (bHealthApplied || !IsAlive()) return;
 	UPDAbilitySystemComponent* ASC = GetPDAbilitySystemComponent();
 	if (!ASC || !ASC->GetSet<UPDHealthAttributeSet>()) return;
-		ASC->SetNumericAttributeBase(UPDHealthAttributeSet::GetMaxHealthAttribute(), MaxHealth);
+	const float MaxHealth = GetStats().MaxHealth;
+	ASC->SetNumericAttributeBase(UPDHealthAttributeSet::GetMaxHealthAttribute(), MaxHealth);
 	ASC->SetNumericAttributeBase(UPDHealthAttributeSet::GetHealthAttribute(), MaxHealth);
 	bHealthApplied = true;
 }
+
+const UPDZombieStatsData& APDZombie::GetStats() const
+{
+	return Stats ? *Stats : *GetDefault<UPDZombieStatsData>();
+}
+
+#if WITH_EDITOR
+void APDZombie::HandleStatsEdited(const UPDZombieStatsData& Edited)
+{
+	if (&Edited != &GetStats() || !HasAuthority() || !IsAlive()) return;
+	// PIE 중 기획 조정: 최대 체력은 지금 체력 비율을 유지해 바꾸고, 이동 속도는 지금 단계로 다시 적용한다.
+	if (UPDAbilitySystemComponent* ASC = GetPDAbilitySystemComponent(); ASC && ASC->GetSet<UPDHealthAttributeSet>())
+	{
+		const float OldMax = ASC->GetNumericAttribute(UPDHealthAttributeSet::GetMaxHealthAttribute());
+		const float Ratio = OldMax > 0.0f ? ASC->GetNumericAttribute(UPDHealthAttributeSet::GetHealthAttribute()) / OldMax : 1.0f;
+		ASC->SetNumericAttributeBase(UPDHealthAttributeSet::GetMaxHealthAttribute(), Edited.MaxHealth);
+		ASC->SetNumericAttributeBase(UPDHealthAttributeSet::GetHealthAttribute(), FMath::Max(1.0f, Edited.MaxHealth * Ratio));
+	}
+	ApplyWalkSpeed();
+}
+#endif
 
 void APDZombie::GetAttackMontageTiming(const FPDZombieAttackAnim& Anim, float& OutStartSeconds, float& OutPlayRate) const
 {
 	OutStartSeconds = 0.0f;
 	OutPlayRate = 1.0f;
-	if (Anim.StrikeSeconds <= 0.0f || WindupSeconds <= 0.0f) return;
-	if (WindupSeconds < Anim.StrikeSeconds)
+	const float Windup = GetCurrentWindupSeconds();
+	if (Anim.StrikeSeconds <= 0.0f || Windup <= 0.0f) return;
+	if (Windup < Anim.StrikeSeconds)
 	{
 		// 앞부분(팔을 드는 동작)을 건너뛰어 원래 속도를 유지한다.
-		OutStartSeconds = Anim.StrikeSeconds - WindupSeconds;
+		OutStartSeconds = Anim.StrikeSeconds - Windup;
 	}
 	else
 	{
-		OutPlayRate = Anim.StrikeSeconds / WindupSeconds;
+		OutPlayRate = Anim.StrikeSeconds / Windup;
 	}
 }
 
-int32 APDZombie::PickAttackAnimIndex()
+float APDZombie::GetCurrentWindupSeconds() const
 {
-	const int32 Count = AttackAnims.Num();
+	return AttackState.bThrow ? GetStats().ThrowWindupSeconds : GetStats().WindupSeconds;
+}
+
+const TArray<FPDZombieAttackAnim>& APDZombie::GetCurrentAttackAnims() const
+{
+	return AttackState.bThrow && ThrowAnims.Num() > 0 ? ThrowAnims : AttackAnims;
+}
+
+int32 APDZombie::PickAttackAnimIndex(const int32 Count)
+{
 	if (Count <= 1) return 0;
 	int32 Index = 0;
-	if (AttackAnims.IsValidIndex(LastAttackAnimIndex))
+	if (LastAttackAnimIndex >= 0 && LastAttackAnimIndex < Count)
 	{
 		// 직전 동작을 뺀 나머지 중에서 고른다.
 		Index = FMath::RandRange(0, Count - 2);
@@ -291,8 +363,9 @@ int32 APDZombie::PickAttackAnimIndex()
 
 const FPDZombieAttackAnim* APDZombie::GetCurrentAttackAnim() const
 {
-	if (AttackAnims.IsValidIndex(AttackState.AnimIndex)) return &AttackAnims[AttackState.AnimIndex];
-	return AttackAnims.Num() > 0 ? &AttackAnims[0] : nullptr;
+	const TArray<FPDZombieAttackAnim>& Anims = GetCurrentAttackAnims();
+	if (Anims.IsValidIndex(AttackState.AnimIndex)) return &Anims[AttackState.AnimIndex];
+	return Anims.Num() > 0 ? &Anims[0] : nullptr;
 }
 
 void APDZombie::EndAttackMontage()
@@ -304,20 +377,36 @@ void APDZombie::EndAttackMontage()
 
 bool APDZombie::IsAtHome() const
 {
-	return FVector::DistSquared2D(GetActorLocation(), HomeLocation) <= FMath::Square(HomeAcceptanceRadius);
+	return FVector::DistSquared2D(GetActorLocation(), HomeLocation) <= FMath::Square(GetStats().HomeAcceptanceRadius);
 }
 
-void APDZombie::SetMovementPace(const bool bChasing, const bool bSearching)
+void APDZombie::SetMovementPace(const bool bChasing, const bool bSearching, const bool bInvestigating)
 {
 	bSweepingSearchArea = bSearching && !bChasing;
-	PaceSpeed = bChasing ? ChaseSpeed : (bSearching ? SearchSpeed : WalkSpeed);
+	Pace = bChasing ? EPace::Chase : (bSearching ? EPace::Search : (bInvestigating ? EPace::Investigate : EPace::Walk));
 	ApplyWalkSpeed();
+}
+
+float APDZombie::GetPaceSpeed() const
+{
+	const UPDZombieStatsData& Values = GetStats();
+	switch (Pace)
+	{
+	case EPace::Chase: return Values.ChaseSpeed;
+	case EPace::Search: return Values.SearchSpeed;
+	case EPace::Investigate: return Values.InvestigateSpeed;
+	default: return Values.WalkSpeed;
+	}
 }
 
 void APDZombie::ApplyWalkSpeed()
 {
-	const float AttackScale = IsAttacking() ? AttackMoveSpeedScale : 1.0f;
-	GetCharacterMovement()->MaxWalkSpeed = PaceSpeed * AttackScale * GetMoveSpeedScale();
+	float Speed = GetPaceSpeed();
+	if (IsAttacking())
+	{
+		Speed *= AttackState.bThrow ? 0.0f : GetStats().AttackMoveSpeedScale;
+	}
+	GetCharacterMovement()->MaxWalkSpeed = Speed * GetMoveSpeedScale();
 }
 
 void APDZombie::SetVoiceAgitated(const bool bAgitated)
@@ -413,17 +502,17 @@ bool APDZombie::HasClearLine(const AActor* Target) const
 
 bool APDZombie::CanSenseCloseTarget(const AActor* Target) const
 {
-	if (!IsValid(Target) || CloseAwarenessRange <= 0.0f || !IsAlive()) return false;
-	if (GetSurfaceDistance2D(Target) > CloseAwarenessRange) return false;
+	if (!IsValid(Target) || GetStats().CloseAwarenessRange <= 0.0f || !IsAlive()) return false;
+	if (GetSurfaceDistance2D(Target) > GetStats().CloseAwarenessRange) return false;
 	// 위아래 층이나 벽 너머는 바로 곁이어도 모른다.
-	if (FMath::Abs(Target->GetActorLocation().Z - GetActorLocation().Z) > MaxAttackHeightDifference) return false;
+	if (FMath::Abs(Target->GetActorLocation().Z - GetActorLocation().Z) > GetStats().MaxAttackHeightDifference) return false;
 	return HasClearLine(Target);
 }
 
 bool APDZombie::CanStartAttack(const AActor* Target) const
 {
 	if (!HasAuthority() || !IsAlive() || IsAttacking() || !IsValidAttackTarget(Target)) return false;
-	if (FMath::Abs(Target->GetActorLocation().Z - GetActorLocation().Z) > MaxAttackHeightDifference) return false;
+	if (FMath::Abs(Target->GetActorLocation().Z - GetActorLocation().Z) > GetStats().MaxAttackHeightDifference) return false;
 	return GetSurfaceDistance2D(Target) <= GetAttackStartDistance(Target) && HasClearLine(Target);
 }
 
@@ -435,9 +524,9 @@ float APDZombie::GetAttackStartDistance(const AActor* Target) const
 	const FVector ToTarget = (Target->GetActorLocation() - GetActorLocation()).GetSafeNormal2D();
 	const float ZombieClosing = FMath::Max(0.0f, static_cast<float>(FVector::DotProduct(GetVelocity(), ToTarget)));
 	const float TargetAway = FMath::Max(0.0f, static_cast<float>(FVector::DotProduct(Target->GetVelocity(), ToTarget)));
-	const float WindupMoveSpeed = GetCharacterMovement()->MaxWalkSpeed * AttackMoveSpeedScale;
+	const float WindupMoveSpeed = GetCharacterMovement()->MaxWalkSpeed * GetStats().AttackMoveSpeedScale;
 	const float Closing = FMath::Max(0.0f, FMath::Min(ZombieClosing, WindupMoveSpeed) - TargetAway);
-	return AttackStartRange + Closing * WindupSeconds;
+	return GetStats().AttackStartRange + Closing * GetStats().WindupSeconds;
 }
 
 bool APDZombie::StartAttack(AActor* Target)
@@ -447,11 +536,12 @@ bool APDZombie::StartAttack(AActor* Target)
 	if (Direction.IsNearlyZero()) Direction = GetActorForwardVector().GetSafeNormal2D();
 	// 준비 동안 공격 태스크가 표적을 따라 걷게 하고, 몸은 Tick에서 표적 쪽으로 돈다. 판정 방향은 타격 순간 정한다.
 	AttackTarget = Target;
-	AttackState.AnimIndex = static_cast<uint8>(PickAttackAnimIndex());
+	AttackState.bThrow = false;
+	AttackState.AnimIndex = static_cast<uint8>(PickAttackAnimIndex(AttackAnims.Num()));
 	// 팩 공격 동작이 대부분 왼손이라 반반 확률로 좌우를 뒤집는다(ABP Mirror 노드).
 	AttackState.bMirrored = FMath::RandBool();
 	SetAttackState(EPDZombieAttackPhase::Windup, Direction);
-	GetWorldTimerManager().SetTimer(AttackTimer, this, &ThisClass::FinishWindup, WindupSeconds, false);
+	GetWorldTimerManager().SetTimer(AttackTimer, this, &ThisClass::FinishWindup, GetStats().WindupSeconds, false);
 	return true;
 }
 
@@ -465,14 +555,172 @@ void APDZombie::FinishWindup()
 	// 지금 바라보는 방향으로 휘두른다. 몸이 다 돌지 못했으면 옆으로 빠진 대상은 맞지 않는다.
 	const FVector StrikeDirection = GetActorForwardVector().GetSafeNormal2D();
 	if (!StrikeDirection.IsNearlyZero()) AttackState.LockedDirection = StrikeDirection;
-	ApplyStrike();
+	float Recovery = GetStats().RecoverySeconds;
+	if (AttackState.bThrow)
+	{
+		ThrowProjectile();
+		NextThrowTime = GetWorld()->GetTimeSeconds() + GetStats().ThrowCooldownSeconds;
+		Recovery = GetStats().ThrowRecoverySeconds;
+	}
+	else
+	{
+		ApplyStrike();
+	}
 	SetAttackState(EPDZombieAttackPhase::Recovery, AttackState.LockedDirection);
-	if (RecoverySeconds <= 0.0f)
+	if (Recovery <= 0.0f)
 	{
 		FinishRecovery();
 		return;
 	}
-	GetWorldTimerManager().SetTimer(AttackTimer, this, &ThisClass::FinishRecovery, RecoverySeconds, false);
+	GetWorldTimerManager().SetTimer(AttackTimer, this, &ThisClass::FinishRecovery, Recovery, false);
+}
+
+FVector APDZombie::GetThrowOrigin() const
+{
+	return GetThrowOrigin(GetActorLocation(), GetActorForwardVector());
+}
+
+FVector APDZombie::GetThrowOrigin(const FVector& Position, const FVector& Forward) const
+{
+	const float HalfHeight = GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	return Position + Forward * PDZombieThrowRules::OriginForward + FVector(0.0, 0.0, HalfHeight * PDZombieThrowRules::OriginHeightScale);
+}
+
+static TOptional<FVector> FindThrowPalmLocation(USkeletalMeshComponent* Body, const FPDZombieAttackAnim* Anim, const bool bRightHand)
+{
+	UAnimInstance* AnimInstance = Body ? Body->GetAnimInstance() : nullptr;
+	const int32 HandIndex = bRightHand ? 1 : 0;
+	const FName Hand = PDZombieThrowRules::HandBones[HandIndex];
+	if (!AnimInstance || !Body->GetSkeletalMeshAsset() || !Body->DoesSocketExist(Hand)) return {};
+
+	// Sample the authored release frame even if the server timer and montage tick ran in different frames.
+	if (Anim && IsValid(Anim->Montage) && Anim->StrikeSeconds > 0.0f && AnimInstance->Montage_IsActive(Anim->Montage))
+	{
+		AnimInstance->Montage_SetPosition(Anim->Montage, FMath::Min(Anim->StrikeSeconds, Anim->Montage->GetPlayLength()));
+	}
+	TGuardValue<EVisibilityBasedAnimTickOption> TickOption(Body->VisibilityBasedAnimTickOption,
+		EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones);
+	const bool bUseUpdateRateOptimizations = Body->bEnableUpdateRateOptimizations;
+	Body->bEnableUpdateRateOptimizations = false;
+	Body->TickAnimation(0.0f, false);
+	Body->RefreshBoneTransforms();
+	Body->bEnableUpdateRateOptimizations = bUseUpdateRateOptimizations;
+
+	const FVector Wrist = Body->GetSocketLocation(Hand);
+	const FName PalmEnd = PDZombieThrowRules::PalmEndBones[HandIndex];
+	return Body->DoesSocketExist(PalmEnd) ? FMath::Lerp(Wrist, Body->GetSocketLocation(PalmEnd), 0.55) : Wrist;
+}
+
+bool APDZombie::IsInThrowRange(const AActor* Target, const FVector& Position) const
+{
+	const UPDZombieStatsData& Values = GetStats();
+	if (!Values.bCanThrow || !IsValidAttackTarget(Target)) return false;
+	const FVector TargetLocation = Target->GetActorLocation();
+	if (FVector::DistSquared(Position, TargetLocation) > FMath::Square(Values.ThrowMaxRange)) return false;
+	// 근접 공격이 닿지 않는 높이(지붕 위 등)면 거리와 관계없이 던지고, 같은 높이면 최소 거리 밖에서만 던진다(가까우면 쫓아가 근접 공격).
+	if (FMath::Abs(TargetLocation.Z - Position.Z) > Values.MaxAttackHeightDifference || Values.ThrowMinRange <= 0.0f) return true;
+	const double MinCenterDistance = Values.ThrowMinRange + GetCapsuleComponent()->GetScaledCapsuleRadius() +
+		Target->GetSimpleCollisionRadius();
+	return FVector::DistSquared2D(Position, TargetLocation) >= FMath::Square(MinCenterDistance);
+}
+
+bool APDZombie::HasClearThrowLine(const AActor& Target, const FVector& Position, const FVector& Origin) const
+{
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(PDZombieThrow), false, this);
+	Params.AddIgnoredActor(&Target);
+	return !GetWorld()->LineTraceTestByChannel(Position, Origin, ECC_Visibility, Params) &&
+		!GetWorld()->LineTraceTestByChannel(Origin, Target.GetActorLocation(), ECC_Visibility, Params);
+}
+
+bool APDZombie::CanThrowAt(const AActor* Target) const
+{
+	const FVector Position = GetActorLocation();
+	return IsInThrowRange(Target, Position) && HasClearThrowLine(*Target, Position, GetThrowOrigin());
+}
+
+bool APDZombie::CanThrowFrom(const AActor* Target, const FVector& Position) const
+{
+	if (!IsInThrowRange(Target, Position)) return false;
+	const FVector Forward = (Target->GetActorLocation() - Position).GetSafeNormal2D();
+	return HasClearThrowLine(*Target, Position, GetThrowOrigin(Position, Forward));
+}
+
+bool APDZombie::ShouldHoldToThrow(const AActor* Target) const
+{
+	return GetStats().bCanThrow && IsValid(Target) &&
+		FMath::Abs(Target->GetActorLocation().Z - GetActorLocation().Z) > GetStats().MaxAttackHeightDifference && CanThrowAt(Target);
+}
+
+bool APDZombie::CanStartThrow(const AActor* Target) const
+{
+	if (!HasAuthority() || !IsAlive() || IsAttacking()) return false;
+	return GetWorld()->GetTimeSeconds() >= NextThrowTime && CanThrowAt(Target);
+}
+
+bool APDZombie::StartThrow(AActor* Target)
+{
+	if (!CanStartThrow(Target)) return false;
+	FVector Direction = (Target->GetActorLocation() - GetActorLocation()).GetSafeNormal2D();
+	if (Direction.IsNearlyZero()) Direction = GetActorForwardVector().GetSafeNormal2D();
+	// 준비 동안 Tick이 몸을 표적 쪽으로 돌린다. 겨누는 위치는 손을 놓는 순간 정한다(그 사이 움직이면 빗나간다).
+	AttackTarget = Target;
+	// The current throw montages swing left before mirroring. Alternate consecutive throws.
+	AttackState.bMirrored = AttackState.bThrow && !AttackState.bMirrored;
+	AttackState.bThrow = true;
+	AttackState.AnimIndex = static_cast<uint8>(PickAttackAnimIndex(GetCurrentAttackAnims().Num()));
+	GetCharacterMovement()->StopMovementImmediately();
+	SetAttackState(EPDZombieAttackPhase::Windup, Direction);
+	GetWorldTimerManager().SetTimer(AttackTimer, this, &ThisClass::FinishWindup, GetStats().ThrowWindupSeconds, false);
+	return true;
+}
+
+bool APDZombie::ComputeThrowVelocity(const FVector& Start, const FVector& End, const float Speed, const float GravityZ, FVector& OutVelocity)
+{
+	const float Gravity = FMath::Abs(GravityZ);
+	if (Speed <= 0.0f || Gravity <= UE_KINDA_SMALL_NUMBER) return false;
+	const FVector Delta = End - Start;
+	const float Flat = Delta.Size2D();
+	if (Flat < 1.0f)
+	{
+		OutVelocity = FVector(0.0, 0.0, Delta.Z >= 0.0 ? Speed : -Speed);
+		return true;
+	}
+	// 정해진 속도로 그 지점을 지나는 두 포물선 중 낮은 쪽(빨리 닿는 쪽)의 각도.
+	const double SpeedSquared = FMath::Square(static_cast<double>(Speed));
+	const double Discriminant = SpeedSquared * SpeedSquared - Gravity * (Gravity * Flat * Flat + 2.0 * Delta.Z * SpeedSquared);
+	if (Discriminant < 0.0) return false;
+	const double Angle = FMath::Atan((SpeedSquared - FMath::Sqrt(Discriminant)) / (Gravity * Flat));
+	OutVelocity = Delta.GetSafeNormal2D() * (Speed * FMath::Cos(Angle)) + FVector(0.0, 0.0, Speed * FMath::Sin(Angle));
+	return true;
+}
+
+void APDZombie::ThrowProjectile()
+{
+	const AActor* Target = AttackTarget.Get();
+	if (!HasAuthority() || !IsValid(Target)) return;
+	const FVector TargetLocation = Target->GetActorLocation();
+	const FPDZombieAttackAnim* Anim = GetCurrentAttackAnim();
+	const bool bRightHand = AttackState.bMirrored;
+	const TOptional<FVector> Hand = FindThrowPalmLocation(GetMesh(), Anim, bRightHand);
+	const FVector Origin = Hand.Get(GetThrowOrigin());
+	FCollisionQueryParams ReleaseTrace(SCENE_QUERY_STAT(PDZombieThrowRelease), false, this);
+	ReleaseTrace.AddIgnoredActor(Target);
+	if (GetWorld()->LineTraceTestByChannel(GetActorLocation(), Origin, ECC_Visibility, ReleaseTrace)) return;
+	FVector Velocity;
+	if (!ComputeThrowVelocity(Origin, TargetLocation, GetStats().ThrowSpeed, GetWorld()->GetGravityZ(), Velocity)) return;
+	FActorSpawnParameters Params;
+	Params.Owner = this;
+	Params.Instigator = this;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	UClass* Class = ProjectileClass ? ProjectileClass.Get() : APDZombieProjectile::StaticClass();
+	if (APDZombieProjectile* Projectile = GetWorld()->SpawnActor<APDZombieProjectile>(Class, Origin, Velocity.Rotation(), Params))
+	{
+		Projectile->Launch(*this, Velocity, GetStats().ThrowDamage, GetStats().ThrowPenetration);
+		UE_LOG(LogPDZombieAttack, Verbose, TEXT("%s throws %s at %s (%.0f cm) from %s %s (montage %s)"),
+			*GetName(), *Projectile->GetName(), *GetNameSafe(Target), FVector::Dist(Origin, TargetLocation),
+			!Hand.IsSet() ? TEXT("fallback") : (bRightHand ? TEXT("right palm") : TEXT("left palm")),
+			*Origin.ToCompactString(), Anim ? *GetNameSafe(Anim->Montage) : TEXT("None"));
+	}
 }
 
 void APDZombie::FinishRecovery()
@@ -485,21 +733,21 @@ int32 APDZombie::ApplyStrike()
 {
 	UPDAbilitySystemComponent* SourceASC = GetPDAbilitySystemComponent();
 	if (!SourceASC) return 0;
-	const float MinDot = FMath::Cos(FMath::DegreesToRadians(AttackAngleDegrees * 0.5f));
+	const float MinDot = FMath::Cos(FMath::DegreesToRadians(GetStats().AttackAngleDegrees * 0.5f));
 	int32 Hits = 0;
 	// 플레이어마다 한 번만 검사하므로 한 공격의 피해는 대상별 최대 1회다. 빈사자도 범위 안이면 맞는다.
 	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
 	{
 		APDCharacterBase* Candidate = It->IsValid() ? Cast<APDCharacterBase>(It->Get()->GetPawn()) : nullptr;
 		if (!Candidate || Candidate == this || Candidate->IsDead()) continue;
-		if (GetSurfaceDistance2D(Candidate) > AttackReach) continue;
-		if (FMath::Abs(Candidate->GetActorLocation().Z - GetActorLocation().Z) > MaxAttackHeightDifference) continue;
+		if (GetSurfaceDistance2D(Candidate) > GetStats().AttackReach) continue;
+		if (FMath::Abs(Candidate->GetActorLocation().Z - GetActorLocation().Z) > GetStats().MaxAttackHeightDifference) continue;
 		const FVector ToCandidate = (Candidate->GetActorLocation() - GetActorLocation()).GetSafeNormal2D();
 		if (!ToCandidate.IsNearlyZero() && FVector::DotProduct(AttackState.LockedDirection, ToCandidate) < MinDot) continue;
 		if (!HasClearLine(Candidate)) continue;
 		if (UPDAbilitySystemComponent* TargetASC = Candidate->GetPDAbilitySystemComponent())
 		{
-			if (UPDGE_Damage::ApplyDamage(*SourceASC, *TargetASC, AttackDamage, this)) ++Hits;
+			if (UPDGE_Damage::ApplyDamage(*SourceASC, *TargetASC, GetStats().AttackDamage, this, GetStats().AttackPenetration)) ++Hits;
 		}
 	}
 	return Hits;
@@ -526,8 +774,28 @@ void APDZombie::HandleLifeStateChanged(EPDLifeState PreviousState, EPDLifeState 
 		bDeathProcessed = true;
 		OnZombieDied.Broadcast(this);
 		BP_OnDied();
+		// 좀비 시체는 열 수 없고 잠시 뒤 사라진다(서버가 없애면 모든 기기에서 사라짐).
+		if (GetStats().CorpseLifeSeconds > 0.0f) SetLifeSpan(GetStats().CorpseLifeSeconds);
 	}
 	SetActorTickEnabled(false);
+	// 래그돌 중에는 체력 컴포넌트가 정한 애니메이션 갱신 방식을 그대로 둔다.
+	GetWorldTimerManager().ClearTimer(OffscreenAnimationTimer);
+}
+
+void APDZombie::UpdateOffscreenAnimation()
+{
+	// 이 기기의 듣는 위치(카메라)에서 가까운지 본다. 카메라가 없으면 내 캐릭터 위치.
+	if (const APlayerCameraManager* Camera = UGameplayStatics::GetPlayerCameraManager(this, 0)) ApplyOffscreenAnimation(Camera->GetCameraLocation());
+	else if (const APawn* Local = UGameplayStatics::GetPlayerPawn(this, 0)) ApplyOffscreenAnimation(Local->GetActorLocation());
+}
+
+void APDZombie::ApplyOffscreenAnimation(const FVector& Listener)
+{
+	USkeletalMeshComponent* Body = GetMesh();
+	if (!Body || !IsAlive()) return;
+	const float Distance = UPDZombieBalanceData::Get().OffscreenAnimationDistance;
+	Body->VisibilityBasedAnimTickOption = FVector::DistSquared(Listener, GetActorLocation()) <= FMath::Square(Distance)
+		? EVisibilityBasedAnimTickOption::AlwaysTickPose : EVisibilityBasedAnimTickOption::OnlyTickMontagesWhenNotRendered;
 }
 
 void APDZombie::SetAttackState(const EPDZombieAttackPhase Phase, const FVector& LockedDirection)
@@ -539,7 +807,7 @@ void APDZombie::SetAttackState(const EPDZombieAttackPhase Phase, const FVector& 
 		if (Previous.Phase == EPDZombieAttackPhase::None && Phase != EPDZombieAttackPhase::None)
 		{
 			MoveBrakingDeceleration = Movement->BrakingDecelerationWalking;
-			Movement->BrakingDecelerationWalking = AttackBrakingDeceleration;
+			Movement->BrakingDecelerationWalking = GetStats().AttackBrakingDeceleration;
 			bMoveOrientsToMovement = Movement->bOrientRotationToMovement;
 			Movement->bOrientRotationToMovement = false;
 		}
@@ -551,7 +819,11 @@ void APDZombie::SetAttackState(const EPDZombieAttackPhase Phase, const FVector& 
 		}
 	}
 	AttackState.Phase = Phase;
-	if ((Previous.Phase == EPDZombieAttackPhase::None) != (Phase == EPDZombieAttackPhase::None)) ApplyWalkSpeed();
+	if ((Previous.Phase == EPDZombieAttackPhase::None) != (Phase == EPDZombieAttackPhase::None))
+	{
+		ApplyWalkSpeed();
+		SetActorTickEnabled(Phase != EPDZombieAttackPhase::None && IsAlive());
+	}
 	AttackState.PhaseStartServerTime = GetServerTime();
 	AttackState.LockedDirection = LockedDirection;
 	PresentAttackState(Previous);
@@ -576,7 +848,7 @@ void APDZombie::PresentAttackState(const FPDZombieAttackState& PreviousState)
 		*UEnum::GetValueAsString(PreviousState.Phase), *UEnum::GetValueAsString(AttackState.Phase),
 		HasAuthority() ? TEXT("server") : TEXT("client"));
 	const FPDZombieAttackAnim* Anim = GetCurrentAttackAnim();
-	if (Anim && IsValid(Anim->Montage) && GetNetMode() != NM_DedicatedServer)
+	if (Anim && IsValid(Anim->Montage) && (GetNetMode() != NM_DedicatedServer || AttackState.bThrow))
 	{
 		const bool bNewWindup = AttackState.Phase == EPDZombieAttackPhase::Windup &&
 			(PreviousState.Phase != EPDZombieAttackPhase::Windup || PreviousState.PhaseStartServerTime != AttackState.PhaseStartServerTime);
@@ -584,31 +856,66 @@ void APDZombie::PresentAttackState(const FPDZombieAttackState& PreviousState)
 		if (bNewWindup || bMissedWindup)
 		{
 			GetWorldTimerManager().ClearTimer(AttackMontageEndTimer);
-			if (UAnimInstance* AnimInstance = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr)
+			GetWorldTimerManager().ClearTimer(AttackMontageStartTimer);
+			const float PhaseElapsed = FMath::Max(0.0f, GetServerTime() - AttackState.PhaseStartServerTime);
+			const float Elapsed = PhaseElapsed + (bMissedWindup ? GetCurrentWindupSeconds() : 0.0f);
+			float StartSeconds = 0.0f;
+			float PlayRate = 1.0f;
+			float Delay = 0.0f;
+			if (AttackState.bThrow && Anim->StrikeSeconds > 0.0f)
 			{
-				float StartSeconds = 0.0f;
-				float PlayRate = 1.0f;
+				// 던지기는 준비 시간에 맞춰 느리게 늘이지 않는다(돌을 놓은 뒤 휘두름까지 슬로 모션이 된다).
+				// 준비 초반은 동작 없이 표적 쪽으로 돌아서고, 손을 놓는 순간이 준비 끝에 오도록 늦게 시작해 원래 속도로 재생한다.
+				ComputeThrowMontageStart(GetCurrentWindupSeconds(), Anim->StrikeSeconds, Elapsed, Delay, StartSeconds);
+			}
+			else
+			{
 				GetAttackMontageTiming(*Anim, StartSeconds, PlayRate);
-				const float PhaseElapsed = FMath::Max(0.0f, GetServerTime() - AttackState.PhaseStartServerTime);
-				StartSeconds += (PhaseElapsed + (bMissedWindup ? WindupSeconds : 0.0f)) * PlayRate;
-				const float MontageEnd = Anim->EndSeconds > 0.0f ? Anim->EndSeconds : Anim->Montage->GetPlayLength();
-				if (StartSeconds < MontageEnd && PlayRate > 0.0f &&
-					AnimInstance->Montage_Play(Anim->Montage, PlayRate, EMontagePlayReturnType::MontageLength, StartSeconds) > 0.0f &&
-					Anim->EndSeconds > 0.0f)
-				{
-					GetWorldTimerManager().SetTimer(AttackMontageEndTimer, this, &ThisClass::EndAttackMontage,
-						(Anim->EndSeconds - StartSeconds) / PlayRate, false);
-				}
+				StartSeconds += Elapsed * PlayRate;
+			}
+			if (Delay > 0.0f)
+			{
+				GetWorldTimerManager().SetTimer(AttackMontageStartTimer,
+					FTimerDelegate::CreateUObject(this, &ThisClass::PlayAttackMontage, StartSeconds, PlayRate), Delay, false);
+			}
+			else
+			{
+				PlayAttackMontage(StartSeconds, PlayRate);
 			}
 		}
 		else if (AttackState.Phase == EPDZombieAttackPhase::None && PreviousState.Phase == EPDZombieAttackPhase::Windup)
 		{
-			// 타격 전에 끊긴 공격은 동작도 멈춘다.
+			// 타격 전에 끊긴 공격은 동작도 멈춘다(아직 시작하지 않은 던지기 동작은 예약을 지운다).
 			GetWorldTimerManager().ClearTimer(AttackMontageEndTimer);
+			GetWorldTimerManager().ClearTimer(AttackMontageStartTimer);
 			StopAnimMontage(Anim->Montage);
 		}
 	}
 	BP_AttackStateChanged(AttackState);
+}
+
+void APDZombie::ComputeThrowMontageStart(const float WindupSeconds, const float StrikeSeconds, const float ElapsedSeconds,
+	float& OutDelay, float& OutStartSeconds)
+{
+	// 준비를 시작한 뒤 (준비 시간 - 손 놓는 시각)이 지났을 때 동작의 처음이 온다. 준비가 더 짧으면 앞부분을 건너뛴다.
+	const float Position = ElapsedSeconds - (WindupSeconds - StrikeSeconds);
+	OutDelay = FMath::Max(0.0f, -Position);
+	OutStartSeconds = FMath::Max(0.0f, Position);
+}
+
+void APDZombie::PlayAttackMontage(const float StartSeconds, const float PlayRate)
+{
+	const FPDZombieAttackAnim* Anim = GetCurrentAttackAnim();
+	UAnimInstance* AnimInstance = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr;
+	if (!IsAttacking() || !Anim || !IsValid(Anim->Montage) || !AnimInstance) return;
+	const float MontageEnd = Anim->EndSeconds > 0.0f ? Anim->EndSeconds : Anim->Montage->GetPlayLength();
+	if (StartSeconds < MontageEnd && PlayRate > 0.0f &&
+		AnimInstance->Montage_Play(Anim->Montage, PlayRate, EMontagePlayReturnType::MontageLength, StartSeconds) > 0.0f &&
+		Anim->EndSeconds > 0.0f)
+	{
+		GetWorldTimerManager().SetTimer(AttackMontageEndTimer, this, &ThisClass::EndAttackMontage,
+			(Anim->EndSeconds - StartSeconds) / PlayRate, false);
+	}
 }
 
 #if !UE_BUILD_SHIPPING

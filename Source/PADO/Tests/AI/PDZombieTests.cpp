@@ -5,21 +5,25 @@
 #include "GameplayEffect.h"
 #include "AI/Components/PDAITargetSensingComponent.h"
 #include "AI/Zombie/PDZombie.h"
+#include "AI/Zombie/PDZombieStatsData.h"
 #include "AI/Zombie/PDZombieController.h"
+#include "AI/Zombie/PDZombieProjectile.h"
 #include "AI/Zombie/Animation/PDZombieAnimInstance.h"
 #include "AI/Zombie/PDZombieSubsystem.h"
 #include "AI/Noise/PDNoiseMessage.h"
 #include "AI/Zombie/Dispatch/PDZombieDispatchPoint.h"
 #include "AI/Zombie/Dispatch/PDZombieDispatchSubsystem.h"
-#include "AI/Zombie/Noise/PDZombieNoiseSettings.h"
+#include "AI/Zombie/PDZombieBalanceData.h"
 #include "AI/Zombie/Noise/PDZombieNoiseSubsystem.h"
 #include "AI/Zombie/Noise/PDZombieNoiseZone.h"
 #include "AI/Zombie/Noise/PDZombieSpawnPoint.h"
 #include "EngineUtils.h"
+#include "AbilitySystem/Attribute/PDCombatAttributeSet.h"
 #include "AbilitySystem/Attribute/PDHealthAttributeSet.h"
 #include "AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "AbilitySystem/Effect/PDGE_Damage.h"
 #include "Character/PDHealthComponent.h"
+#include "Components/BoxComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
@@ -47,7 +51,10 @@ namespace PDZombieTests
 		Zombie->AutoPossessAI = EAutoPossessAI::Disabled;
 		if (MaxHealth > 0.0f)
 		{
-			FindFProperty<FFloatProperty>(APDZombie::StaticClass(), TEXT("MaxHealth"))->SetPropertyValue_InContainer(Zombie, MaxHealth);
+			// 종류별 수치 에셋을 하나 만들어 체력만 바꾼다(좀비가 참조해 GC에서 지켜진다).
+			UPDZombieStatsData* Stats = NewObject<UPDZombieStatsData>(Zombie);
+			Stats->MaxHealth = MaxHealth;
+			FindFProperty<FObjectProperty>(APDZombie::StaticClass(), TEXT("Stats"))->SetObjectPropertyValue_InContainer(Zombie, Stats);
 		}
 		Zombie->FinishSpawning(Transform);
 		Zombie->DispatchBeginPlay();
@@ -73,6 +80,14 @@ namespace PDZombieTests
 		return ASC ? ASC->GetNumericAttribute(UPDHealthAttributeSet::GetHealthAttribute()) : -1.0f;
 	}
 
+	/** 디자이너가 DA_ZombieBalance 값을 바꿔도 테스트는 코드 기본값(필요하면 테스트가 정한 값)으로 검증한다. */
+	struct FBalanceScope
+	{
+		UPDZombieBalanceData* Data = NewObject<UPDZombieBalanceData>(GetTransientPackage());
+		FBalanceScope() { Data->AddToRoot(); UPDZombieBalanceData::SetOverride(Data); }
+		~FBalanceScope() { UPDZombieBalanceData::SetOverride(nullptr); Data->RemoveFromRoot(); }
+	};
+
 	/** 좀비 정면(+X)에서 캡슐 표면 사이가 Gap인 위치. */
 	FVector InFront(const APDZombie& Zombie, const APawn& Body, const float Gap)
 	{
@@ -94,8 +109,9 @@ bool FPDZombieAttackTest::RunTest(const FString& Parameters)
 
 	APDZombie* Zombie = SpawnZombie(World, FVector(0.0f, 0.0f, 100.0f), 70.0f);
 	TestTrue(TEXT("애니메이션 갱신 빈도 자동 조절"), Zombie->GetMesh()->bEnableUpdateRateOptimizations);
-	TestTrue(TEXT("소리를 내는 기기는 화면 밖에서도 자세 갱신(발소리 알림 유지)"),
-		Zombie->GetMesh()->VisibilityBasedAnimTickOption == EVisibilityBasedAnimTickOption::AlwaysTickPose);
+	// 소리를 내는 기기는 듣는 위치에서 가까운 화면 밖 좀비만 자세까지 갱신한다(Balance 테스트). 듣는 위치가 없으면 먼 것으로 본다.
+	TestTrue(TEXT("듣는 위치가 없으면 화면 밖은 몽타주만 갱신"),
+		Zombie->GetMesh()->VisibilityBasedAnimTickOption == EVisibilityBasedAnimTickOption::OnlyTickMontagesWhenNotRendered);
 	TestTrue(TEXT("전용 서버 기본값은 몽타주만 갱신"),
 		GetDefault<APDZombie>()->GetMesh()->VisibilityBasedAnimTickOption == EVisibilityBasedAnimTickOption::OnlyTickMontagesWhenNotRendered);
 	TestEqual(TEXT("복제 빈도를 낮춤"), Zombie->GetNetUpdateFrequency(), 30.0f);
@@ -116,26 +132,26 @@ bool FPDZombieAttackTest::RunTest(const FString& Parameters)
 	FPDZombieAttackAnim Anim;
 	Zombie->GetAttackMontageTiming(Anim, StartSeconds, PlayRate);
 	TestTrue(TEXT("휘두름 시각이 없으면 처음부터 원래 속도"), StartSeconds == 0.0f && PlayRate == 1.0f);
-	Anim.StrikeSeconds = Zombie->WindupSeconds + 0.5f;
+	Anim.StrikeSeconds = Zombie->GetStats().WindupSeconds + 0.5f;
 	Zombie->GetAttackMontageTiming(Anim, StartSeconds, PlayRate);
 	TestEqual(TEXT("휘두름이 늦으면 앞부분을 건너뜀"), StartSeconds, 0.5f);
 	TestEqual(TEXT("앞부분을 건너뛰면 원래 속도"), PlayRate, 1.0f);
-	Anim.StrikeSeconds = Zombie->WindupSeconds * 0.5f;
+	Anim.StrikeSeconds = Zombie->GetStats().WindupSeconds * 0.5f;
 	Zombie->GetAttackMontageTiming(Anim, StartSeconds, PlayRate);
 	TestEqual(TEXT("휘두름이 이르면 처음부터"), StartSeconds, 0.0f);
 	TestEqual(TEXT("휘두름이 이르면 느리게 재생"), PlayRate, 0.5f);
 
 	// 공격 동작은 무작위로 고르되 직전 동작은 반복하지 않는다. 하나뿐이거나 없으면 0번.
-	TestEqual(TEXT("동작이 없으면 0번"), Zombie->PickAttackAnimIndex(), 0);
+	TestEqual(TEXT("동작이 없으면 0번"), Zombie->PickAttackAnimIndex(Zombie->AttackAnims.Num()), 0);
 	TestNull(TEXT("동작이 없으면 재생할 동작 없음"), Zombie->GetCurrentAttackAnim());
 	Zombie->AttackAnims.SetNum(4);
-	int32 PreviousIndex = Zombie->PickAttackAnimIndex();
+	int32 PreviousIndex = Zombie->PickAttackAnimIndex(Zombie->AttackAnims.Num());
 	bool bInRange = Zombie->AttackAnims.IsValidIndex(PreviousIndex);
 	bool bNoRepeat = true;
 	TSet<int32> Seen{PreviousIndex};
 	for (int32 Index = 0; Index < 60; ++Index)
 	{
-		const int32 Next = Zombie->PickAttackAnimIndex();
+		const int32 Next = Zombie->PickAttackAnimIndex(Zombie->AttackAnims.Num());
 		bInRange &= Zombie->AttackAnims.IsValidIndex(Next);
 		bNoRepeat &= Next != PreviousIndex;
 		Seen.Add(Next);
@@ -145,7 +161,7 @@ bool FPDZombieAttackTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("직전 동작은 반복하지 않음"), bNoRepeat);
 	TestEqual(TEXT("모든 동작이 나옴"), Seen.Num(), 4);
 	Zombie->AttackAnims.SetNum(1);
-	TestEqual(TEXT("하나뿐이면 0번"), Zombie->PickAttackAnimIndex(), 0);
+	TestEqual(TEXT("하나뿐이면 0번"), Zombie->PickAttackAnimIndex(Zombie->AttackAnims.Num()), 0);
 	Zombie->AttackAnims.Reset();
 
 	TestFalse(TEXT("사거리 밖 표적에게는 공격을 시작하지 않음"), Zombie->CanStartAttack(Target));
@@ -157,24 +173,24 @@ bool FPDZombieAttackTest::RunTest(const FString& Parameters)
 	UCharacterMovementComponent* Movement = Zombie->GetCharacterMovement();
 	Zombie->SetMovementPace(true);
 	const float ChaseMaxSpeed = Movement->MaxWalkSpeed;
-	const float WindupLead = ChaseMaxSpeed * Zombie->AttackMoveSpeedScale * Zombie->WindupSeconds;
-	Target->SetActorLocation(InFront(*Zombie, *Target, Zombie->AttackStartRange + WindupLead * 0.5f));
+	const float WindupLead = ChaseMaxSpeed * Zombie->GetStats().AttackMoveSpeedScale * Zombie->GetStats().WindupSeconds;
+	Target->SetActorLocation(InFront(*Zombie, *Target, Zombie->GetStats().AttackStartRange + WindupLead * 0.5f));
 	TestFalse(TEXT("서 있으면 늘어나지 않은 시작 거리 밖"), Zombie->CanStartAttack(Target));
-	Movement->Velocity = FVector(Zombie->ChaseSpeed, 0.0f, 0.0f);
+	Movement->Velocity = FVector(Zombie->GetStats().ChaseSpeed, 0.0f, 0.0f);
 	TestTrue(TEXT("다가오는 중이면 준비 동안 걸어갈 거리만큼 일찍 시작"), Zombie->CanStartAttack(Target));
-	Movement->Velocity = FVector(-Zombie->ChaseSpeed, 0.0f, 0.0f);
+	Movement->Velocity = FVector(-Zombie->GetStats().ChaseSpeed, 0.0f, 0.0f);
 	TestFalse(TEXT("멀어지는 중에는 늘지 않음"), Zombie->CanStartAttack(Target));
-	Movement->Velocity = FVector(Zombie->ChaseSpeed * 2.0f, 0.0f, 0.0f);
-	Target->SetActorLocation(InFront(*Zombie, *Target, Zombie->AttackStartRange + WindupLead + 20.0f));
+	Movement->Velocity = FVector(Zombie->GetStats().ChaseSpeed * 2.0f, 0.0f, 0.0f);
+	Target->SetActorLocation(InFront(*Zombie, *Target, Zombie->GetStats().AttackStartRange + WindupLead + 20.0f));
 	TestFalse(TEXT("빨라도 공격 이동 속도로 걸어갈 거리까지만 늘어남"), Zombie->CanStartAttack(Target));
 	// 표적이 기본 이동으로 멀어지면 줄어드는 거리만큼만 일찍 시작한다(멀리서 헛휘두르지 않음).
-	TestTrue(TEXT("공격 이동 속도가 플레이어 기본 이동(350)보다 빠름"), ChaseMaxSpeed * Zombie->AttackMoveSpeedScale > 350.0f);
-	Movement->Velocity = FVector(Zombie->ChaseSpeed, 0.0f, 0.0f);
-	Target->GetCharacterMovement()->Velocity = FVector(ChaseMaxSpeed * Zombie->AttackMoveSpeedScale, 0.0f, 0.0f);
-	Target->SetActorLocation(InFront(*Zombie, *Target, Zombie->AttackStartRange + 20.0f));
+	TestTrue(TEXT("공격 이동 속도가 플레이어 기본 이동(350)보다 빠름"), ChaseMaxSpeed * Zombie->GetStats().AttackMoveSpeedScale > 350.0f);
+	Movement->Velocity = FVector(Zombie->GetStats().ChaseSpeed, 0.0f, 0.0f);
+	Target->GetCharacterMovement()->Velocity = FVector(ChaseMaxSpeed * Zombie->GetStats().AttackMoveSpeedScale, 0.0f, 0.0f);
+	Target->SetActorLocation(InFront(*Zombie, *Target, Zombie->GetStats().AttackStartRange + 20.0f));
 	TestFalse(TEXT("같은 속도로 도망치는 표적에게는 시작 거리가 늘지 않음"), Zombie->CanStartAttack(Target));
 	Target->GetCharacterMovement()->Velocity = FVector(-500.0f, 0.0f, 0.0f);
-	Target->SetActorLocation(InFront(*Zombie, *Target, Zombie->AttackStartRange + WindupLead + 20.0f));
+	Target->SetActorLocation(InFront(*Zombie, *Target, Zombie->GetStats().AttackStartRange + WindupLead + 20.0f));
 	TestFalse(TEXT("다가오는 표적은 서 있는 것으로 봄"), Zombie->CanStartAttack(Target));
 	Target->GetCharacterMovement()->Velocity = FVector::ZeroVector;
 	Movement->Velocity = FVector::ZeroVector;
@@ -184,25 +200,27 @@ bool FPDZombieAttackTest::RunTest(const FString& Parameters)
 	const float MoveBraking = Movement->BrakingDecelerationWalking;
 	TestTrue(TEXT("공격 시작"), Zombie->StartAttack(Target));
 	TestEqual(TEXT("준비 단계"), Zombie->GetAttackState().Phase, EPDZombieAttackPhase::Windup);
-	TestEqual(TEXT("공격 중에는 공격 감속 사용"), Movement->BrakingDecelerationWalking, Zombie->AttackBrakingDeceleration);
-	TestEqual(TEXT("준비 동안 공격 이동 속도로 따라 걸음"), Movement->MaxWalkSpeed, ChaseMaxSpeed * Zombie->AttackMoveSpeedScale);
+	TestTrue(TEXT("공격 중에만 좀비 액터 틱(몸 회전) 켬"), Zombie->IsActorTickEnabled());
+	TestEqual(TEXT("공격 중에는 공격 감속 사용"), Movement->BrakingDecelerationWalking, Zombie->GetStats().AttackBrakingDeceleration);
+	TestEqual(TEXT("준비 동안 공격 이동 속도로 따라 걸음"), Movement->MaxWalkSpeed, ChaseMaxSpeed * Zombie->GetStats().AttackMoveSpeedScale);
 	TestFalse(TEXT("공격 중에는 몸 방향을 이동 방향에 맡기지 않음"), Movement->bOrientRotationToMovement);
 	Zombie->SetMovementPace(true);
-	TestEqual(TEXT("공격 중 판단 갱신에도 공격 이동 속도 유지"), Movement->MaxWalkSpeed, ChaseMaxSpeed * Zombie->AttackMoveSpeedScale);
+	TestEqual(TEXT("공격 중 판단 갱신에도 공격 이동 속도 유지"), Movement->MaxWalkSpeed, ChaseMaxSpeed * Zombie->GetStats().AttackMoveSpeedScale);
 	TestTrue(TEXT("시작 방향은 표적 방향"), Zombie->GetAttackState().LockedDirection.Equals(FVector::ForwardVector, 0.01f));
 	TestFalse(TEXT("공격 중에는 새 공격 불가"), Zombie->CanStartAttack(Target));
 	// 바로 옆으로 빠지면 몸이 회전 속도만큼만 따라 돈다.
 	Target->SetActorLocation(Zombie->GetActorLocation() + FVector(0.0f, 150.0f, 0.0f));
 	Zombie->Tick(0.1f);
-	TestEqual(TEXT("표적 쪽으로 회전 속도만큼만 돎"), static_cast<float>(Zombie->GetActorRotation().Yaw), Zombie->AttackTurnRateDegrees * 0.1f, 0.5f);
-	PDTestWorldUtils::AdvanceTimers(World, Zombie->WindupSeconds + 0.01f);
+	TestEqual(TEXT("표적 쪽으로 회전 속도만큼만 돎"), static_cast<float>(Zombie->GetActorRotation().Yaw), Zombie->GetStats().AttackTurnRateDegrees * 0.1f, 0.5f);
+	PDTestWorldUtils::AdvanceTimers(World, Zombie->GetStats().WindupSeconds + 0.01f);
 	TestEqual(TEXT("옆으로 피하면 피해 없음"), GetHealth(*Target), 100.0f);
 	TestEqual(TEXT("판정 방향 뒤쪽은 피해 없음"), GetHealth(*Behind), 100.0f);
 	TestTrue(TEXT("판정 방향은 타격 순간 바라본 방향"),
 		Zombie->GetAttackState().LockedDirection.Equals(Zombie->GetActorForwardVector().GetSafeNormal2D(), 0.01f));
 	TestEqual(TEXT("타격 뒤 후딜"), Zombie->GetAttackState().Phase, EPDZombieAttackPhase::Recovery);
-	PDTestWorldUtils::AdvanceTimers(World, Zombie->RecoverySeconds + 0.01f);
+	PDTestWorldUtils::AdvanceTimers(World, Zombie->GetStats().RecoverySeconds + 0.01f);
 	TestFalse(TEXT("후딜이 끝나면 공격 종료"), Zombie->IsAttacking());
+	TestFalse(TEXT("공격이 끝나면 좀비 액터 틱 끔"), Zombie->IsActorTickEnabled());
 	TestEqual(TEXT("공격이 끝나면 이동 감속 복구"), Movement->BrakingDecelerationWalking, MoveBraking);
 	TestEqual(TEXT("공격이 끝나면 이동 속도 복구"), Movement->MaxWalkSpeed, ChaseMaxSpeed);
 	TestTrue(TEXT("공격이 끝나면 이동 방향 회전 복구"), Movement->bOrientRotationToMovement);
@@ -211,11 +229,29 @@ bool FPDZombieAttackTest::RunTest(const FString& Parameters)
 	// 정면에 남아 있으면 타격 한 번에 한 번만 맞는다.
 	Target->SetActorLocation(InFront(*Zombie, *Target, 50.0f));
 	TestTrue(TEXT("다시 공격 시작"), Zombie->StartAttack(Target));
-	PDTestWorldUtils::AdvanceTimers(World, Zombie->WindupSeconds + 0.01f);
-	TestEqual(TEXT("정면 대상은 한 번 피해"), GetHealth(*Target), 100.0f - Zombie->AttackDamage);
+	PDTestWorldUtils::AdvanceTimers(World, Zombie->GetStats().WindupSeconds + 0.01f);
+	TestEqual(TEXT("정면 대상은 한 번 피해"), GetHealth(*Target), 100.0f - Zombie->GetStats().AttackDamage);
 	TestEqual(TEXT("뒤쪽 대상은 계속 피해 없음"), GetHealth(*Behind), 100.0f);
-	PDTestWorldUtils::AdvanceTimers(World, Zombie->RecoverySeconds + 0.01f);
-	TestEqual(TEXT("후딜 동안 추가 피해 없음"), GetHealth(*Target), 100.0f - Zombie->AttackDamage);
+	PDTestWorldUtils::AdvanceTimers(World, Zombie->GetStats().RecoverySeconds + 0.01f);
+	TestEqual(TEXT("후딜 동안 추가 피해 없음"), GetHealth(*Target), 100.0f - Zombie->GetStats().AttackDamage);
+
+	// 관통력 2: 조끼 3등급 대상은 피해가 절반(2등급 이하는 그대로).
+	UAbilitySystemComponent* BehindASC = Behind->GetPlayerState() ? Behind->GetPlayerState()->FindComponentByClass<UAbilitySystemComponent>() : nullptr;
+	if (TestNotNull(TEXT("뒤쪽 플레이어 ASC"), BehindASC))
+	{
+		TestEqual(TEXT("좀비 공격 관통력 기본 2"), Zombie->GetStats().AttackPenetration, 2.0f);
+		BehindASC->SetNumericAttributeBase(UPDCombatAttributeSet::GetBodyArmorGradeAttribute(), 3.0f);
+		const FVector TargetSpot = Target->GetActorLocation();
+		const FVector BehindSpot = Behind->GetActorLocation();
+		Target->SetActorLocation(TargetSpot + FVector(0.0f, 3000.0f, 0.0f));
+		Behind->SetActorLocation(InFront(*Zombie, *Behind, 50.0f));
+		TestTrue(TEXT("조끼 3등급 대상 공격 시작"), Zombie->StartAttack(Behind));
+		PDTestWorldUtils::AdvanceTimers(World, Zombie->GetStats().WindupSeconds + 0.01f);
+		TestEqual(TEXT("조끼 3등급은 피해 절반"), GetHealth(*Behind), 100.0f - Zombie->GetStats().AttackDamage * 0.5f);
+		PDTestWorldUtils::AdvanceTimers(World, Zombie->GetStats().RecoverySeconds + 0.01f);
+		Behind->SetActorLocation(BehindSpot);
+		Target->SetActorLocation(TargetSpot);
+	}
 
 	// 맞을 때마다 피격 반응 순번이 오르고, 공격자에게서 멀어지는 방향을 기록한다(애니메이션 튕김·사망 방향).
 	const uint8 HitSequence = Zombie->GetHitReaction().Sequence;
@@ -235,7 +271,7 @@ bool FPDZombieAttackTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("옆 방향까지 90도"), Zombie->GetYawDeltaTo(FVector::RightVector), 90.0f, 0.1f);
 	TestFalse(TEXT("한 번에 다 돌지 않음"), Zombie->TurnInPlaceStep(FVector::RightVector, 0.1f));
 	TestEqual(TEXT("회전 속도만큼 돎"), Zombie->GetYawDeltaTo(FVector::RightVector),
-		90.0f - Zombie->TurnInPlaceDegreesPerSecond * 0.1f, 0.5f);
+		90.0f - Zombie->GetStats().TurnInPlaceDegreesPerSecond * 0.1f, 0.5f);
 	bool bTurned = false;
 	for (int32 Index = 0; Index < 20 && !bTurned; ++Index) bTurned = Zombie->TurnInPlaceStep(FVector::RightVector, 0.1f);
 	TestTrue(TEXT("다 돌면 완료"), bTurned && Zombie->GetYawDeltaTo(FVector::RightVector) < 3.0f);
@@ -256,8 +292,8 @@ bool FPDZombieAttackTest::RunTest(const FString& Parameters)
 	Zombie->GetHealthComponent()->Kill(nullptr, nullptr);
 	TestFalse(TEXT("사망하면 공격 정리"), Zombie->IsAttacking());
 	TestEqual(TEXT("공격이 끊겨도 이동 감속 복구"), Zombie->GetCharacterMovement()->BrakingDecelerationWalking, MoveBraking);
-	PDTestWorldUtils::AdvanceTimers(World, Zombie->WindupSeconds + 0.01f);
-	TestEqual(TEXT("사망 후 늦은 피해 없음"), GetHealth(*Target), 100.0f - Zombie->AttackDamage);
+	PDTestWorldUtils::AdvanceTimers(World, Zombie->GetStats().WindupSeconds + 0.01f);
+	TestEqual(TEXT("사망 후 늦은 피해 없음"), GetHealth(*Target), 100.0f - Zombie->GetStats().AttackDamage);
 	TestFalse(TEXT("죽은 좀비는 공격 불가"), Zombie->CanStartAttack(Target));
 	return true;
 }
@@ -269,6 +305,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDZombieDecisionTest,
 bool FPDZombieDecisionTest::RunTest(const FString& Parameters)
 {
 	using namespace PDZombieTests;
+	FBalanceScope Balance;
 	FWorldScope Scope;
 	if (!TestNotNull(TEXT("테스트 World"), Scope.World)) return false;
 	UWorld& World = *Scope.World;
@@ -341,6 +378,17 @@ bool FPDZombieDecisionTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("수색을 마치면 목소리가 가라앉음"), Zombie->IsVoiceAgitated());
 	TestFalse(TEXT("원래 자리에서는 복귀 불필요"), AI->ShouldReturnHome());
 
+	// 소리를 들으면 소리 조사 속도로 가고, 큰 소리(폭발)는 추적 속도로 간다. 조사를 마치면 보행 속도.
+	AI->InvestigateNoise(FVector(800.0f, 0.0f, 100.0f), TEXT("Gunshot"));
+	TestEqual(TEXT("총성은 소리 조사 속도"), Movement->MaxWalkSpeed, Zombie->GetStats().InvestigateSpeed);
+	TestTrue(TEXT("소리 조사는 보행보다 빠르고 추적보다 느림"), WalkSpeed < Zombie->GetStats().InvestigateSpeed && Zombie->GetStats().InvestigateSpeed < ChaseSpeed);
+	AI->InvestigateNoise(FVector(800.0f, 0.0f, 100.0f), TEXT("Explosion"));
+	TestEqual(TEXT("폭발은 추적 속도"), Movement->MaxWalkSpeed, ChaseSpeed);
+	AI->FinishInvestigation();
+	TestEqual(TEXT("조사를 마치면 보행 속도"), Movement->MaxWalkSpeed, WalkSpeed);
+	TestEqual(TEXT("일반 좀비 체력 기본 200"), GetDefault<UPDZombieStatsData>()->MaxHealth, 200.0f);
+	TestEqual(TEXT("못 닿는 표적 위협 5초·무시 30초"), Zombie->GetUnreachableTauntSeconds() + Zombie->GetUnreachableIgnoreSeconds(), 35.0f);
+
 	UPDAbilitySystemComponent* PlayerASC = Player->GetPDAbilitySystemComponent();
 	UPDAbilitySystemComponent* ZombieASC = Zombie->GetPDAbilitySystemComponent();
 	if (!TestNotNull(TEXT("플레이어 ASC"), PlayerASC) || !TestNotNull(TEXT("좀비 ASC"), ZombieASC)) return false;
@@ -387,10 +435,62 @@ bool FPDZombieDecisionTest::RunTest(const FString& Parameters)
 	AI->RefreshDecision();
 	TestTrue(TEXT("쫓던 표적이 바로 등 뒤면 어그로 유지"), AI->IsTargetVisible());
 	TestTrue(TEXT("보이는 표적을 바라봄(소리·단서보다 우선)"), Zombie->GetLookTarget().Actor == Player);
-	Player->SetActorLocation(Zombie->GetActorLocation() + Backward * (Contact + Zombie->CloseAwarenessRange + 300.0f));
+	Player->SetActorLocation(Zombie->GetActorLocation() + Backward * (Contact + Zombie->GetStats().CloseAwarenessRange + 300.0f));
 	AI->RefreshDecision();
 	TestFalse(TEXT("등 뒤로 멀어지면 놓침"), AI->IsTargetVisible());
 	TestTrue(TEXT("놓친 위치를 수색 단서로 기억"), AI->HasLastSeen());
+	AI->FinishSearch();
+	AI->NotifyReturnedHome();
+
+	// 포위: 못 닿는 표적을 숨어 기다리는 동안은 표적이 안 보여도 유지하고, 벽 너머를 쳐다보지 않는다.
+	using ESiege = APDZombieController::ESiege;
+	TestTrue(TEXT("숨어 기다리기 기본 켬·20초"),
+		GetDefault<UPDZombieStatsData>()->bHideWhenUnreachable && GetDefault<UPDZombieStatsData>()->HideWaitSeconds == 20.0f);
+	const FVector Unseen = Zombie->GetActorLocation() + Backward * 1000.0f;
+	Player->SetActorLocation(Unseen);
+	AI->CurrentTarget = Player;
+	AI->BeginSiege(*Player);
+	AI->RefreshDecision();
+	TestTrue(TEXT("숨어 기다리는 동안 안 보이는 표적 유지"), AI->IsHiding() && AI->IsTargetVisible() && AI->GetTarget() == Player);
+	TestFalse(TEXT("숨어 기다리는 동안 표적을 쳐다보지 않음"), Zombie->GetLookTarget().bActive);
+	AI->NoticeDamageSource(*Player);
+	TestTrue(TEXT("숨은 채 맞으면 자리 다시 고르기 신호"), AI->ConsumeHideCompromised());
+	TestFalse(TEXT("신호는 한 번만"), AI->ConsumeHideCompromised());
+	Player->SetActorLocation(Zombie->GetActorLocation() +
+		Backward * (Zombie->GetLoseSightRadius() + Zombie->GetStats().HideSearchRadius + 500.0f));
+	AI->RefreshDecision();
+	TestTrue(TEXT("표적이 멀리 떠나면 포위를 끝냄"), AI->GetSiege() == ESiege::None && !AI->IsTargetVisible());
+	AI->FinishSearch();
+	AI->NotifyReturnedHome();
+
+	// 길이 생기면 뛰쳐나가 쫓는다: 다시 보일 때까지 표적을 유지하고, 시간이 지나면 뛰쳐나온 순간의 위치부터 수색한다.
+	Player->SetActorLocation(Unseen);
+	AI->CurrentTarget = Player;
+	AI->BeginSiege(*Player);
+	AI->BeginPounce();
+	AI->RefreshDecision();
+	TestTrue(TEXT("뛰쳐나가는 동안 표적 유지"), AI->GetSiege() == ESiege::Pouncing && AI->IsTargetVisible());
+	TestTrue(TEXT("뛰쳐나가면 표적을 바라봄"), Zombie->GetLookTarget().Actor == Player);
+	AI->PounceUntil = -1.0f;
+	AI->RefreshDecision();
+	TestTrue(TEXT("시간 안에 못 보면 평소 시야 규칙으로"), AI->GetSiege() == ESiege::None && !AI->IsTargetVisible());
+	TestTrue(TEXT("뛰쳐나온 순간의 표적 위치를 수색"), AI->HasLastSeen() && AI->GetLastSeenLocation().Equals(Unseen, 1.0f));
+	AI->FinishSearch();
+	AI->NotifyReturnedHome();
+
+	// 길이 끝까지 이어지지 않는 표적이 가려져 안 보이게 되면 수색 대신 숨어 기다린다. 흥미를 잃은 뒤에는 다시 포위하지 않는다.
+	AI->CurrentTarget = Player;
+	AI->SetChasePathPartial(true);
+	AI->RefreshDecision();
+	TestTrue(TEXT("못 닿는 표적을 놓치면 숨어 기다림"), AI->IsHiding() && AI->IsTargetVisible());
+	AI->FinishBlockedChase(*Player);
+	TestTrue(TEXT("기다리기가 끝나면 흥미를 잃음"), AI->GetSiege() == ESiege::None && !AI->IsTargetVisible());
+	AI->CurrentTarget = Player;
+	AI->SetChasePathPartial(true);
+	AI->RefreshDecision();
+	TestFalse(TEXT("무시 중인 표적은 다시 포위하지 않음"), AI->IsHiding() || AI->IsTargetVisible());
+	AI->BlockedTarget.Reset();
+	AI->SetChasePathPartial(false);
 	AI->FinishSearch();
 	AI->NotifyReturnedHome();
 
@@ -452,6 +552,33 @@ bool FPDZombieCrowdTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("모든 자리가 앞쪽 반원 안"), bAllFront);
 	TestTrue(TEXT("자리 범위는 최대 180도"), MaxYaw - MinYaw <= 180.0f + 0.5f);
 	TestTrue(TEXT("일곱 마리는 반원을 고르게 나눔"), FMath::IsNearlyEqual(MaxYaw - MinYaw, 180.0f, 1.0f));
+
+	// 숨을 자리: 표적 눈에서 가슴·머리가 모두 벽에 가려지는 후보만, 이미 잡힌 자리와 떨어진 가까운 순으로 고른다.
+	PDZombieTests::FWorldScope Scope;
+	if (!TestNotNull(TEXT("테스트 World"), Scope.World)) return false;
+	UWorld& World = *Scope.World;
+	AActor* Wall = World.SpawnActor<AActor>();
+	UBoxComponent* WallBox = NewObject<UBoxComponent>(Wall);
+	Wall->SetRootComponent(WallBox);
+	WallBox->SetMobility(EComponentMobility::Static);
+	WallBox->InitBoxExtent(FVector(20.0f, 300.0f, 150.0f));
+	WallBox->SetWorldLocation(FVector(500.0f, 0.0f, 150.0f));
+	WallBox->SetCollisionObjectType(ECC_WorldStatic);
+	WallBox->SetCollisionResponseToAllChannels(ECR_Block);
+	WallBox->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+	WallBox->RegisterComponent();
+	const FVector Eye(0.0f, 0.0f, 160.0f);
+	const float HalfHeight = 90.0f;
+	const TArray<FVector> Candidates = {FVector(1000.0f, 2000.0f, 0.0f), FVector(1000.0f, 0.0f, 0.0f), FVector(1000.0f, 100.0f, 0.0f)};
+	const FCollisionQueryParams Params;
+	TestEqual(TEXT("벽 옆으로 보이는 자리는 건너뛰고 벽 뒤 자리를 고름"),
+		UPDZombieSubsystem::PickHiddenPoint(World, Eye, Candidates, 0, HalfHeight, {}, 200.0f, Params), 1);
+	TestEqual(TEXT("다른 좀비가 잡은 자리 근처는 고르지 않음"),
+		UPDZombieSubsystem::PickHiddenPoint(World, Eye, Candidates, 0, HalfHeight, {FVector(1000.0f, 0.0f, 0.0f)}, 200.0f, Params), static_cast<int32>(INDEX_NONE));
+	TestEqual(TEXT("충분히 떨어진 벽 뒤 자리는 따로 고름"),
+		UPDZombieSubsystem::PickHiddenPoint(World, Eye, Candidates, 0, HalfHeight, {FVector(1000.0f, 0.0f, 0.0f)}, 50.0f, Params), 2);
+	TestEqual(TEXT("높은 곳에서 내려다보면 낮은 벽 뒤도 보임"),
+		UPDZombieSubsystem::PickHiddenPoint(World, FVector(0.0f, 0.0f, 1000.0f), Candidates, 0, HalfHeight, {}, 200.0f, Params), static_cast<int32>(INDEX_NONE));
 	return true;
 }
 
@@ -472,6 +599,11 @@ bool FPDZombieAnimTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("오른쪽 회전은 오른쪽으로 기욺"), Anim::ComputeLeanDegrees(100.0f, 1.0f, 10.0f, 0.05f) > 0.0f);
 	TestEqual(TEXT("제자리 회전은 기울지 않음"), Anim::ComputeLeanDegrees(300.0f, 0.0f, 10.0f, 0.05f), 0.0f);
 	TestEqual(TEXT("기울기 최대 제한"), Anim::ComputeLeanDegrees(-2000.0f, 1.0f, 10.0f, 0.05f), -10.0f);
+	// 제자리에서 돌 때만 다리에 걸음 속도를 넣는다(회전 속도에 비례, 상한까지). 걷는 중이거나 느린 회전은 0.
+	TestEqual(TEXT("제자리에서 돌면 걸음 속도"), Anim::ComputeTurnStepSpeed(-130.0f, 0.0f, 20.0f, 0.5f, 70.0f), 65.0f);
+	TestEqual(TEXT("제자리걸음 속도 상한"), Anim::ComputeTurnStepSpeed(400.0f, 0.0f, 20.0f, 0.5f, 70.0f), 70.0f);
+	TestEqual(TEXT("느린 회전은 제자리걸음 없음"), Anim::ComputeTurnStepSpeed(15.0f, 0.0f, 20.0f, 0.5f, 70.0f), 0.0f);
+	TestEqual(TEXT("걷는 중에는 제자리걸음 없음"), Anim::ComputeTurnStepSpeed(130.0f, 70.0f, 20.0f, 0.5f, 70.0f), 0.0f);
 	// 기울이기 회전은 위쪽을 지정한 방향으로 그 각도만큼 기울인다.
 	const FVector Tilted = Anim::MakeTilt(FVector::UpVector, FVector::RightVector, 10.0f).RotateVector(FVector::UpVector);
 	TestTrue(TEXT("오른쪽으로 기울이면 위쪽이 오른쪽으로"), Tilted.Y > 0.0f);
@@ -521,17 +653,14 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDZombieNoiseTest,
 bool FPDZombieNoiseTest::RunTest(const FString& Parameters)
 {
 	using namespace PDZombieTests;
-	// 프로젝트 설정을 바꾼 에디터에서도 테스트의 생성 예산은 일정하게 유지한다.
-	UPDZombieNoiseSettings* Settings = GetMutableDefault<UPDZombieNoiseSettings>();
-	const TGuardValue<int32> OnePlayerBudget(Settings->OnePlayerBudget, 4);
-	const TGuardValue<int32> TwoPlayerBudget(Settings->TwoPlayerBudget, 13);
-	const TGuardValue<int32> ThreePlayerBudget(Settings->ThreePlayerBudget, 0);
-	const TGuardValue<int32> FourPlayerBudget(Settings->FourPlayerBudget, 10);
+	FBalanceScope Balance;
+	// 생성 예산은 데이터 에셋의 1~4인 값을 따른다.
+	Balance.Data->RaidSpawnBudget = FPDZombiePlayerCountValues(4, 13, 0, 10);
 	TestEqual(TEXT("총성 1점"), PDZombieNoiseRules::GetPoints(TEXT("Gunshot")), 1);
 	TestEqual(TEXT("폭발 3점"), PDZombieNoiseRules::GetPoints(TEXT("Explosion")), 3);
 	TestEqual(TEXT("그 밖의 소음은 0점"), PDZombieNoiseRules::GetPoints(TEXT("Run")), 0);
 	TestEqual(TEXT("1명 예산 4"), PDZombieNoiseRules::GetRaidBudget(1), 4);
-	TestEqual(TEXT("2명 예산은 프로젝트 설정 반영"), PDZombieNoiseRules::GetRaidBudget(2), 13);
+	TestEqual(TEXT("2명 예산은 데이터 에셋 값 반영"), PDZombieNoiseRules::GetRaidBudget(2), 13);
 	TestEqual(TEXT("3명 예산은 0으로 설정 가능"), PDZombieNoiseRules::GetRaidBudget(3), 0);
 	TestEqual(TEXT("4명 예산 10"), PDZombieNoiseRules::GetRaidBudget(4), 10);
 	TestEqual(TEXT("범위 밖 인원은 가까운 값"), PDZombieNoiseRules::GetRaidBudget(0), 4);
@@ -545,7 +674,7 @@ bool FPDZombieNoiseTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("등 뒤는 화면 밖"), PDZombieNoiseRules::IsInView(Eye, FRotator::ZeroRotator, FVector(-2000.0f, 0.0f, 0.0f)));
 	TestTrue(TEXT("내려다봐도 앞쪽은 화면 안"), PDZombieNoiseRules::IsInView(Eye, FRotator(-60.0f, 0.0f, 0.0f), FVector(2000.0f, 0.0f, 0.0f)));
 	TestTrue(TEXT("가까운 제외 거리는 확인 거리보다 짧음"),
-		PDZombieNoiseRules::SpawnNearBlockDistance < PDZombieNoiseRules::SpawnVisibleDistance);
+		Balance.Data->SpawnNearBlockDistance < Balance.Data->SpawnVisibleDistance);
 
 	FWorldScope Scope;
 	if (!TestNotNull(TEXT("테스트 World"), Scope.World)) return false;
@@ -555,7 +684,7 @@ bool FPDZombieNoiseTest::RunTest(const FString& Parameters)
 	APDZombieNoiseZone* Zone = World.SpawnActor<APDZombieNoiseZone>(FVector(0.0f, 0.0f, 100.0f), FRotator::ZeroRotator);
 	// 플레이어 시야 확인 거리 밖에 둬 보이는 포인트로 걸러지지 않게 한다.
 	APDZombieSpawnPoint* Point = World.SpawnActor<APDZombieSpawnPoint>(
-		FVector(PDZombieNoiseRules::SpawnVisibleDistance + 500.0f, 0.0f, 100.0f), FRotator::ZeroRotator);
+		FVector(Balance.Data->SpawnVisibleDistance + 500.0f, 0.0f, 100.0f), FRotator::ZeroRotator);
 	if (!TestNotNull(TEXT("소음 서브시스템"), Noise) || !TestNotNull(TEXT("플레이어"), Player) ||
 		!TestNotNull(TEXT("소음 구역"), Zone) || !TestNotNull(TEXT("생성 포인트"), Point))
 	{
@@ -677,6 +806,7 @@ bool FPDZombieDispatchTest::RunTest(const FString& Parameters)
 {
 	using namespace PDZombieTests;
 	using namespace PDZombieDispatchRules;
+	FBalanceScope Balance;
 	// 회차당 마리 수와 동시 생존 상한(레이드 시작 인원 기준).
 	TestEqual(TEXT("1명 회차당 1마리"), GetWaveCount(1), 1);
 	TestEqual(TEXT("4명 회차당 4마리"), GetWaveCount(4), 4);
@@ -828,6 +958,124 @@ bool FPDZombieDispatchTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Now 명령도 레이드 시작 확정 전에 바로 파견"), Dispatch->GetDispatchedTotal(), BeforeDev + 1 + NowWave);
 	Dispatch->StopSchedule(true);
 	World.SetGameState(nullptr);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDZombieThrowTest,
+	"PADO.AI.Zombie.Throw",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDZombieThrowTest::RunTest(const FString& Parameters)
+{
+	using namespace PDZombieTests;
+
+	// 포물선: 정해진 속도로 던져 같은 높이·높은 곳(지붕)의 표적 위치를 지난다. 너무 멀면 닿지 않는다.
+	const FVector Start(0.0f, 0.0f, 100.0f);
+	const float Gravity = -980.0f;
+	FVector Velocity = FVector::ZeroVector;
+	auto HeightAt = [&Start, &Velocity, Gravity](const FVector& End)
+	{
+		const float Time = FVector::Dist2D(Start, End) / Velocity.Size2D();
+		return Start.Z + Velocity.Z * Time + 0.5f * Gravity * Time * Time;
+	};
+	const FVector Level(1000.0f, 0.0f, 100.0f);
+	TestTrue(TEXT("같은 높이 10m에 닿는 포물선"), APDZombie::ComputeThrowVelocity(Start, Level, 1800.0f, Gravity, Velocity));
+	TestTrue(TEXT("던지는 속도는 지정한 속도"), FMath::IsNearlyEqual(static_cast<float>(Velocity.Size()), 1800.0f, 1.0f));
+	TestTrue(TEXT("같은 높이 표적 위치를 지남"), FMath::IsNearlyEqual(static_cast<float>(HeightAt(Level)), 100.0f, 2.0f));
+	const FVector Roof(1000.0f, 0.0f, 500.0f);
+	TestTrue(TEXT("4m 높은 지붕에 닿는 포물선"), APDZombie::ComputeThrowVelocity(Start, Roof, 1800.0f, Gravity, Velocity));
+	TestTrue(TEXT("지붕 위 표적 위치를 지남"), FMath::IsNearlyEqual(static_cast<float>(HeightAt(Roof)), 500.0f, 2.0f));
+	TestFalse(TEXT("속도로 닿지 않는 거리는 던지지 않음"), APDZombie::ComputeThrowVelocity(Start, FVector(5000.0f, 0.0f, 100.0f), 1800.0f, Gravity, Velocity));
+
+	// 던지기 동작은 느리게 늘이지 않는다: 손 놓는 순간이 준비 끝에 오도록 늦게 시작해 원래 속도로 재생한다.
+	float Delay = -1.0f;
+	float MontageStart = -1.0f;
+	APDZombie::ComputeThrowMontageStart(1.0f, 0.4f, 0.0f, Delay, MontageStart);
+	TestTrue(TEXT("준비 1초·손 놓기 0.4초면 0.6초 뒤 처음부터"), FMath::IsNearlyEqual(Delay, 0.6f, 0.001f) && MontageStart == 0.0f);
+	APDZombie::ComputeThrowMontageStart(1.0f, 0.4f, 0.8f, Delay, MontageStart);
+	TestTrue(TEXT("늦게 받으면 지난 만큼 건너뛰어 바로 재생"), Delay == 0.0f && FMath::IsNearlyEqual(MontageStart, 0.2f, 0.001f));
+	APDZombie::ComputeThrowMontageStart(0.3f, 0.4f, 0.0f, Delay, MontageStart);
+	TestTrue(TEXT("준비가 더 짧으면 앞부분을 건너뜀"), Delay == 0.0f && FMath::IsNearlyEqual(MontageStart, 0.1f, 0.001f));
+	APDZombie::ComputeThrowMontageStart(1.0f, 0.4f, 1.3f, Delay, MontageStart);
+	TestTrue(TEXT("후딜에 처음 받으면 손 놓은 뒤 위치"), Delay == 0.0f && FMath::IsNearlyEqual(MontageStart, 0.7f, 0.001f));
+
+	FWorldScope Scope;
+	if (!TestNotNull(TEXT("테스트 World"), Scope.World)) return false;
+	UWorld& World = *Scope.World;
+	APDZombie* Zombie = SpawnZombie(World, FVector(0.0f, 0.0f, 100.0f), 150.0f);
+	ATPSCharacterBase* Player = SpawnPlayer(World, FVector(1000.0f, 0.0f, 100.0f));
+	if (!TestNotNull(TEXT("좀비"), Zombie) || !TestNotNull(TEXT("플레이어"), Player)) return false;
+	UPDZombieStatsData& Stats = const_cast<UPDZombieStatsData&>(Zombie->GetStats());
+	TestFalse(TEXT("일반 좀비 수치 기본은 던지지 않음"), GetDefault<UPDZombieStatsData>()->bCanThrow);
+	TestFalse(TEXT("던지기를 끄면 던지지 않음"), Zombie->CanStartThrow(Player));
+	Stats.bCanThrow = true;
+
+	// 던질 조건: 최대 거리 안에서, 같은 높이면 최소 거리 밖, 근접이 안 닿는 높이면 가까워도.
+	TestTrue(TEXT("10m 같은 높이 표적에게 던짐"), Zombie->CanStartThrow(Player));
+	Player->SetActorLocation(FVector(300.0f, 0.0f, 100.0f));
+	TestFalse(TEXT("가까운 같은 높이 표적에게는 던지지 않음(근접 공격)"), Zombie->CanStartThrow(Player));
+	Player->SetActorLocation(FVector(300.0f, 0.0f, 100.0f + Stats.MaxAttackHeightDifference + 200.0f));
+	TestTrue(TEXT("가까워도 못 닿는 높이면 던짐"), Zombie->CanStartThrow(Player));
+	TestTrue(TEXT("못 닿는 높이의 보이는 표적은 자리를 지키며 던짐"), Zombie->ShouldHoldToThrow(Player));
+	Player->SetActorLocation(FVector(1000.0f, 0.0f, 100.0f));
+	TestFalse(TEXT("같은 높이의 표적은 고지대 전용 원호 이동 대상이 아님"), Zombie->ShouldHoldToThrow(Player));
+	Player->SetActorLocation(FVector(Stats.ThrowMaxRange + 500.0f, 0.0f, 100.0f));
+	TestFalse(TEXT("최대 거리 밖은 던지지 않음"), Zombie->CanStartThrow(Player));
+
+	// 던지기: 서서 준비 → 손을 놓는 순간 돌 하나 → 후딜 → 재사용 대기.
+	Player->SetActorLocation(FVector(1000.0f, 0.0f, 100.0f));
+	AActor* Cover = World.SpawnActor<AActor>();
+	if (!TestNotNull(TEXT("투척 시야를 가리는 엄폐물"), Cover)) return false;
+	UBoxComponent* CoverBox = NewObject<UBoxComponent>(Cover);
+	Cover->SetRootComponent(CoverBox);
+	CoverBox->InitBoxExtent(FVector(20.0f, 80.0f, 150.0f));
+	CoverBox->SetWorldLocation(FVector(500.0f, 0.0f, 150.0f));
+	CoverBox->SetCollisionObjectType(ECC_WorldStatic);
+	CoverBox->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+	CoverBox->SetCollisionResponseToAllChannels(ECR_Block);
+	CoverBox->RegisterComponent();
+	TestTrue(TEXT("엄폐물이 있어도 거리는 사거리 안"), Zombie->IsInThrowRange(Player, Zombie->GetActorLocation()));
+	TestFalse(TEXT("엄폐물 뒤 현재 위치에서는 투척 불가"), Zombie->CanThrowAt(Player));
+	TestFalse(TEXT("엄폐물 뒤 예정 위치도 제외"), Zombie->CanThrowFrom(Player, FVector(0.0f, 40.0f, 100.0f)));
+	TestTrue(TEXT("엄폐물 옆에서 표적까지 열린 위치는 사용 가능"), Zombie->CanThrowFrom(Player, FVector(0.0f, 350.0f, 100.0f)));
+	Cover->Destroy();
+
+	auto CountProjectiles = [&World]()
+	{
+		int32 Count = 0;
+		for (TActorIterator<APDZombieProjectile> It(&World); It; ++It) ++Count;
+		return Count;
+	};
+	TestTrue(TEXT("던지기 시작"), Zombie->StartThrow(Player));
+	TestTrue(TEXT("던지기 준비 상태를 복제 상태에 표시"),
+		Zombie->GetAttackState().bThrow && Zombie->GetAttackState().Phase == EPDZombieAttackPhase::Windup);
+	TestEqual(TEXT("던지는 동안은 서 있음"), Zombie->GetCharacterMovement()->MaxWalkSpeed, 0.0f);
+	TestEqual(TEXT("준비 중에는 아직 돌 없음"), CountProjectiles(), 0);
+	Zombie->FinishWindup();
+	TestEqual(TEXT("손을 놓는 순간 돌 하나"), CountProjectiles(), 1);
+	TestEqual(TEXT("던지는 순간에는 피해 없음"), GetHealth(*Player), 100.0f);
+	TestTrue(TEXT("던진 뒤 후딜"), Zombie->GetAttackState().Phase == EPDZombieAttackPhase::Recovery);
+	Zombie->FinishRecovery();
+	TestTrue(TEXT("후딜이 끝나면 다시 움직임"), Zombie->GetCharacterMovement()->MaxWalkSpeed > 0.0f);
+	TestTrue(TEXT("재사용 대기 중에는 던지지 않음"), Zombie->CanThrowAt(Player) && !Zombie->CanStartThrow(Player));
+	Zombie->NextThrowTime = 0.0f;
+	TestTrue(TEXT("대기가 끝나면 다시 던짐"), Zombie->CanStartThrow(Player));
+
+	// 돌: 맞은 플레이어에게 한 번 피해(관통력 2 → 조끼 3등급은 절반), 좀비는 맞지 않는다.
+	APDZombieProjectile* Rock = nullptr;
+	for (TActorIterator<APDZombieProjectile> It(&World); It; ++It) Rock = *It;
+	if (!TestNotNull(TEXT("던진 돌"), Rock)) return false;
+	Rock->HandleHit(nullptr, Player, nullptr, FVector::ZeroVector, FHitResult());
+	TestEqual(TEXT("돌에 맞으면 투척 피해"), GetHealth(*Player), 100.0f - Stats.ThrowDamage);
+	Rock->HandleHit(nullptr, Player, nullptr, FVector::ZeroVector, FHitResult());
+	TestEqual(TEXT("돌 하나는 한 번만 피해"), GetHealth(*Player), 100.0f - Stats.ThrowDamage);
+	UAbilitySystemComponent* PlayerASC = Player->GetPlayerState() ? Player->GetPlayerState()->FindComponentByClass<UAbilitySystemComponent>() : nullptr;
+	APDZombieProjectile* Second = World.SpawnActor<APDZombieProjectile>();
+	if (!TestNotNull(TEXT("플레이어 ASC"), PlayerASC) || !TestNotNull(TEXT("두 번째 돌"), Second)) return false;
+	PlayerASC->SetNumericAttributeBase(UPDCombatAttributeSet::GetBodyArmorGradeAttribute(), 3.0f);
+	Second->Launch(*Zombie, FVector(100.0f, 0.0f, 0.0f), Stats.ThrowDamage, Stats.ThrowPenetration);
+	Second->HandleHit(nullptr, Player, nullptr, FVector::ZeroVector, FHitResult());
+	TestEqual(TEXT("조끼 3등급은 투척 피해 절반"), GetHealth(*Player), 100.0f - Stats.ThrowDamage * 1.5f);
 	return true;
 }
 

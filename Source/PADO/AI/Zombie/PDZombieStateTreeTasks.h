@@ -61,6 +61,17 @@ struct FPDZombieMoveData
 	float PhaseEndTime = 0.0f;
 	bool bWaiting = false;
 	bool bSearching = false;
+	/** 추적: 포위 자리가 닿지 않는 곳(부분 경로)이라 직접 추적으로 막힘을 판정 중. 표적이 움직이면 해제. */
+	bool bApproachBlocked = false;
+	/** 추적: 닿지 못하는 표적을 올려다보며 위협하는 시간이 끝나는 시각. 0이면 위협 중 아님. */
+	float HoldUntil = 0.0f;
+	/** 추적(숨어 기다리기): 표적까지 길이 생겼는지, 자리가 아직 가려지는지 다시 볼 시각과 자리를 다시 고를 수 있는 시각. 자리는 Goal·bHasGoal에 둔다. */
+	float NextPathCheckTime = 0.0f;
+	float NextCoverCheckTime = 0.0f;
+	float NextHidePickTime = 0.0f;
+	/** 추적(투척 좀비): 높이가 다른 표적까지 걸어갈 길이 있다(있으면 자리를 지키지 않고 쫓는다). NextPathCheckTime 간격으로 다시 본다. */
+	bool bThrowTargetReachable = false;
+	bool bSeekingThrowPosition = false;
 };
 
 /**
@@ -80,10 +91,7 @@ struct FPDZombieIdleData : public FPDZombieMoveData
 	/** 배회 출발 전 제자리에서 돌아서는 중. 다 돌면 걷기 시작한다. */
 	bool bTurning = false;
 	FVector TurnDirection = FVector::ForwardVector;
-	/** 원래 자리에서 짧게 배회하는 반경. 0이면 제자리에 서 있는다. 좀비의 이탈 거리보다 작게 둔다. */
-	UPROPERTY(EditAnywhere, Category="Wander", meta=(ClampMin="0.0", Units="cm")) float WanderRadius = 300.0f;
-	UPROPERTY(EditAnywhere, Category="Wander", meta=(ClampMin="0.0", Units="s")) float MinWanderWaitSeconds = 3.0f;
-	UPROPERTY(EditAnywhere, Category="Wander", meta=(ClampMin="0.0", Units="s")) float MaxWanderWaitSeconds = 6.0f;
+	// 배회 반경·대기 시간은 좀비 종류별 수치 에셋(배회)에 있다.
 	UPROPERTY(EditAnywhere, Category="Wander", meta=(ClampMin="10.0", Units="cm")) float AcceptanceRadius = 100.0f;
 };
 
@@ -108,12 +116,7 @@ struct FPDZombieInvestigateData : public FPDZombieMoveData
 	bool bHasNoiseGoal = false;
 	FVector SweepOrigin = FVector::ZeroVector;
 	float CurrentSweepRadius = 0.0f;
-	/** 소리 위치에 도착한 뒤 주변을 돌아보는 시간(총성 기준). 폭발처럼 큰 소리는 LoudNoiseScale배. */
-	UPROPERTY(EditAnywhere, Category="Investigate", meta=(ClampMin="0.0", Units="s")) float LookSeconds = 4.0f;
-	/** 도착 후 돌아볼 무작위 지점 반경(총성 기준). */
-	UPROPERTY(EditAnywhere, Category="Investigate", meta=(ClampMin="0.0", Units="cm")) float SweepRadius = 400.0f;
-	/** 폭발처럼 큰 소리일 때 돌아보는 시간·반경 배율. */
-	UPROPERTY(EditAnywhere, Category="Investigate", meta=(ClampMin="1.0")) float LoudNoiseScale = 1.5f;
+	// 둘러보는 시간·반경·큰 소리 배율은 좀비 종류별 수치 에셋(소리 조사)에 있다.
 	UPROPERTY(EditAnywhere, Category="Investigate", meta=(ClampMin="10.0", Units="cm")) float AcceptanceRadius = 150.0f;
 };
 
@@ -133,7 +136,10 @@ struct FPDZombieInvestigateTask : public FStateTreeTaskCommonBase
 	virtual void ExitState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
 };
 
-/** 보이는 표적에게 이동 가능한 경로로 접근한다. 표적이 없어지면 성공으로 끝난다. */
+/**
+ * 보이는 표적에게 이동 가능한 경로로 접근한다. 표적이 없어지면 성공으로 끝난다.
+ * 길이 없어 닿지 못하면 표적에게서 안 보이는 자리에 숨어 기다리고(컨트롤러 포위 상태), 길이 생기면 다시 쫓는다. 숨을 자리가 없으면 올려다보며 위협한다.
+ */
 USTRUCT(meta=(DisplayName="Zombie Chase Target", Category="PADO|Zombie"))
 struct FPDZombieChaseTask : public FStateTreeTaskCommonBase
 {
@@ -147,7 +153,7 @@ struct FPDZombieChaseTask : public FStateTreeTaskCommonBase
 };
 
 /**
- * 좀비에 근접 공격을 요청하고 준비·타격·후딜이 끝날 때까지 기다린다.
+ * 좀비에 근접 공격(안 닿으면 투척 좀비는 돌 던지기)을 요청하고 준비·타격·후딜이 끝날 때까지 기다린다.
  * 준비 동작 동안은 멈추지 않고 표적을 따라 걷고(좀비의 공격 이동 속도), 후딜에는 멈춘다.
  * 시작하지 못하면 Failed. 상태를 벗어나도 이미 시작한 공격은 취소하지 않는다.
  */
@@ -172,9 +178,7 @@ struct FPDZombieSearchData : public FPDZombieMoveData
 	float NextClueUpdateTime = 0.0f;
 	bool bHasApproachGoal = false;
 	bool bTriedFallbackGoal = false;
-	/** 마지막 목격 위치 도착 후 주변을 수색하는 시간. 끝나면 복귀한다. */
-	UPROPERTY(EditAnywhere, Category="Search", meta=(ClampMin="0.0", Units="s")) float SearchSeconds = 4.0f;
-	UPROPERTY(EditAnywhere, Category="Search", meta=(ClampMin="0.0", Units="cm")) float SearchRadius = 600.0f;
+	// 수색 시간·반경은 좀비 종류별 수치 에셋(수색)에 있다.
 	/** 수색 지점 도착 거리. 마지막 목격 위치는 1.2배로 본다. */
 	UPROPERTY(EditAnywhere, Category="Search", meta=(ClampMin="10.0", Units="cm")) float AcceptanceRadius = 100.0f;
 };
