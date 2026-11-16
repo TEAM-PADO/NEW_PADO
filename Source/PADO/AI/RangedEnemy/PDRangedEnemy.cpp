@@ -26,7 +26,17 @@ APDRangedEnemy::APDRangedEnemy(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
 {
 	bReplicates = true;
-	GetCharacterMovement()->GetNavAgentPropertiesRef().bCanCrouch = true;
+	UCharacterMovementComponent* Movement = GetCharacterMovement();
+	Movement->GetNavAgentPropertiesRef().bCanCrouch = true;
+	// 경로 이동도 출발부터 최고 속도로 뛰지 않고 가속한다. 500cm/s까지 약 0.63초.
+	// 최고 속도는 기존 순찰/엄폐 상태가 정하고, 아래 기본값은 BP의 CharacterMovement에서 조정한다.
+	Movement->GetNavMovementProperties()->bUseAccelerationForPaths = true;
+	Movement->bRequestedMoveUseAcceleration = true;
+	Movement->MaxAcceleration = 800.0f;
+	// 마찰에 의한 급정지 대신 일정한 감속을 사용한다. 500cm/s에서 약 0.42초.
+	Movement->BrakingDecelerationWalking = 1200.0f;
+	Movement->bUseSeparateBrakingFriction = true;
+	Movement->BrakingFriction = 0.0f;
 	AttackAbilityClass = UPDAIRangedAttackAbility::StaticClass();
 	AIEquipment = CreateDefaultSubobject<UPDAIEquipmentComponent>(TEXT("AIEquipment"));
 	AIWeaponControl = CreateDefaultSubobject<UPDAIWeaponControlComponent>(TEXT("AIWeaponControl"));
