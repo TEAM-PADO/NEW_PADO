@@ -15,6 +15,9 @@
 #include "Tests/PDCharacterTestUtils.h"
 #include "UI/NPC/PDServiceNPCUIUtils.h"
 #include "UObject/UnrealType.h"
+#include "AI/RangedEnemy/PDRangedEnemy.h"
+#include "Core/Profile/PDProfileSaveGame.h"
+#include "Kismet/GameplayStatics.h"
 
 namespace PDServiceProgressTests
 {
@@ -238,6 +241,80 @@ bool FPDServiceProgressTest::RunTest(const FString&)
 	TestTrue(TEXT("Late close for previous NPC preserves the new session"), Commands->GetOpenedService() == NewNPC);
 	Commands->CloseService(NewNPC);
 	TestNull(TEXT("Current NPC close ends only its own session"), Commands->GetOpenedService());
+	// Event goals reuse this authority/NPC/inventory fixture; no test definitions enter game assets.
+	StationState->Participants[0].bLeaving=false;
+	auto* Targets=NewObject<UDataTable>();Targets->RowStruct=FPDQuestTargetData::StaticStruct();
+	FPDQuestTargetData Target;Target.Type=EPDQuestObjectiveType::Visit;
+	Targets->AddRow(TEXT("GateA"),Target);Targets->AddRow(TEXT("GateB"),Target);
+	Target.Type=EPDQuestObjectiveType::Kill;Target.ActorClass=APDRangedEnemy::StaticClass();Targets->AddRow(TEXT("Vigilante"),Target);
+	Target.Type=EPDQuestObjectiveType::Extract;Target.ActorClass=nullptr;Targets->AddRow(TEXT("Home"),Target);Service->QuestTargets=Targets;
+	FPDQuestObjective Visit;Visit.Id=TEXT("TwoGates");Visit.Targets={TEXT("GateA"),TEXT("GateB")};Visit.Count=2;
+	FPDServiceQuestData EventQuest;EventQuest.NpcId=TEXT("NPC_Test");EventQuest.Objectives={Visit};Quests->AddRow(TEXT("Q_Visit"),EventQuest);
+	FPDQuestObjective Kill;Kill.Id=TEXT("PersonalKills");Kill.Type=EPDQuestObjectiveType::Kill;Kill.Targets={TEXT("Vigilante")};Kill.Count=2;
+	EventQuest.Objectives={Kill};EventQuest.bAutoAccept=true;EventQuest.RewardMoney=17;EventQuest.GoalUnlockRegions={TEXT("Region_Objective")};
+	EventQuest.Prerequisites={Group({Requirement(TEXT("Q_Visit"),EPDServiceQuestState::GoalCompleted)})};Quests->AddRow(TEXT("Q_KillFollow"),EventQuest);
+	NPCData.Quests.Append({FName(TEXT("Q_Visit")),FName(TEXT("Q_KillFollow"))});NPCs->AddRow(TEXT("NPC_Test"),NPCData);
+	TestTrue(TEXT("Event quests use the existing NPC request session"),Commands->ServerOpenService(NPC));
+	const FGuid FirstRaid=FGuid::NewGuid();Service->BeginQuestRaid(FirstRaid);Service->RecordQuestVisit(TEXT("GateA"),FirstRaid);
+	TestEqual(TEXT("Default policy does not credit an unaccepted visit"),Service->GetObjectiveCount(TEXT("Q_Visit"),Visit.Id),0);
+	Request.Service=EPDServiceType::QuestAccept;Request.DefinitionId=TEXT("Q_Visit");TestTrue(TEXT("Visit quest accepts normally"),Send().IsSuccess());
+	Service->RecordQuestVisit(TEXT("GateA"),FirstRaid);Service->RecordQuestVisit(TEXT("GateA"),FirstRaid);
+	TestEqual(TEXT("Repeated entry is one distinct target"),Service->GetObjectiveCount(TEXT("Q_Visit"),Visit.Id),1);
+	Service->RecordQuestVisit(TEXT("GateB"),FirstRaid);
+	TestTrue(TEXT("Goal achievement unlocks automatic follower without reward claim"),Service->AreQuestGoalsMet(TEXT("Q_Visit")) && Service->RuntimeState.AcceptedQuests.Contains(TEXT("Q_KillFollow")));
+	TestFalse(TEXT("Field achievement is not completed reward history"),Service->RuntimeState.CompletedQuests.Contains(TEXT("Q_Visit")));
+	FActorSpawnParameters Spawn;Spawn.SpawnCollisionHandlingOverride=ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	auto* Enemy=World->SpawnActor<APDRangedEnemy>(Spawn);if(!TestNotNull(TEXT("Actual enemy type fixture"),Enemy))return false;
+	const FGuid DeathEvent=FGuid::NewGuid();Service->RecordQuestKill(*Enemy,FirstRaid,DeathEvent);Service->RecordQuestKill(*Enemy,FirstRaid,DeathEvent);
+	TestEqual(TEXT("One server death event advances once"),Service->GetObjectiveCount(TEXT("Q_KillFollow"),Kill.Id),1);
+	TestEqual(TEXT("Another player's objective stays unchanged"),Other->FindComponentByClass<UPDServiceComponent>()->GetObjectiveCount(TEXT("Q_KillFollow"),Kill.Id),0);
+	const int64 MoneyBeforeGoal=Service->RuntimeState.Money;
+	Service->RecordQuestKill(*Enemy,FirstRaid,FGuid::NewGuid());
+	TestTrue(TEXT("Specified kills achieve the goal"),Service->AreQuestGoalsMet(TEXT("Q_KillFollow")));
+	TestEqual(TEXT("Achievement does not pay a reward"),Service->RuntimeState.Money,MoneyBeforeGoal);
+	TestTrue(TEXT("Goal unlock uses the existing personal region permission"),Service->HasUnlockedRegion(TEXT("Region_Objective")));
+	Request.Service=EPDServiceType::QuestSubmit;Request.DefinitionId=TEXT("Q_KillFollow");
+	TestTrue(TEXT("Automatic event quest claims through the normal NPC transaction"),Send().IsSuccess());
+	TestEqual(TEXT("Money reward is granted once"),Service->RuntimeState.Money,MoneyBeforeGoal+17);
+	Service->HandleRequest(Request);TestEqual(TEXT("Replayed reward request cannot pay twice"),Service->RuntimeState.Money,MoneyBeforeGoal+17);
+	TestTrue(TEXT("New request cannot claim a completed event quest"),Send().Code==EPDServiceResultCode::AlreadyCompleted);
+	// All ordered goals in one raid; a failed or interrupted raid cannot be merged into the next one.
+	Visit.bSameRaid=true;Visit.bPersistOnFailure=false;
+	FPDQuestObjective Extract;Extract.Id=TEXT("ReturnAfterVisits");Extract.Type=EPDQuestObjectiveType::Extract;Extract.Targets={TEXT("Home")};Extract.RequiresObjectives={Visit.Id};Extract.bSameRaid=true;Extract.bPersistOnFailure=false;
+	EventQuest=FPDServiceQuestData();EventQuest.NpcId=TEXT("NPC_Test");EventQuest.Objectives={Visit,Extract};Quests->AddRow(TEXT("Q_Combo"),EventQuest);Service->RuntimeState.AcceptedQuests.Add(TEXT("Q_Combo"));
+	Service->RecordQuestEvent(EPDQuestObjectiveType::Extract,TEXT("Home"),FirstRaid,FGuid::NewGuid());
+	TestEqual(TEXT("Extraction before prerequisites does not advance"),Service->GetObjectiveCount(TEXT("Q_Combo"),Extract.Id),0);
+	Service->RecordQuestVisit(TEXT("GateA"),FirstRaid);Service->ResolveQuestRaid(FirstRaid,false,NAME_None);
+	TestEqual(TEXT("Failure resets the authored failure policy"),Service->GetObjectiveCount(TEXT("Q_Combo"),Visit.Id),0);
+	TestEqual(TEXT("Cumulative persistent goal survives failure"),Service->GetObjectiveCount(TEXT("Q_Visit"),Visit.Id),2);
+	const FGuid SecondRaid=FGuid::NewGuid();Service->BeginQuestRaid(SecondRaid);Service->RecordQuestVisit(TEXT("GateB"),SecondRaid);
+	TestEqual(TEXT("A visit from another raid does not complete the pair"),Service->GetObjectiveCount(TEXT("Q_Combo"),Visit.Id),1);
+	const FGuid ThirdRaid=FGuid::NewGuid();Service->BeginQuestRaid(ThirdRaid);
+	TestEqual(TEXT("Interrupted same-raid progress resets on a new raid"),Service->GetObjectiveCount(TEXT("Q_Combo"),Visit.Id),0);
+	Service->RecordQuestVisit(TEXT("GateA"),ThirdRaid);Service->RecordQuestVisit(TEXT("GateB"),ThirdRaid);Service->ResolveQuestRaid(ThirdRaid,true,NAME_None);
+	TestTrue(TEXT("Distinct visits followed by personal extraction achieve the compound goal"),Service->AreQuestGoalsMet(TEXT("Q_Combo")));
+	const int64 ResolvedRevision=Service->RuntimeState.Revision;Service->ResolveQuestRaid(ThirdRaid,true,NAME_None);
+	TestEqual(TEXT("Duplicate personal extraction does not change progress"),Service->RuntimeState.Revision,ResolvedRevision);
+	EventQuest.Objectives.Swap(0,1);Quests->AddRow(TEXT("Q_Combo"),EventQuest);
+	TestEqual(TEXT("Reordering definitions preserves stable objective IDs"),Service->GetObjectiveCount(TEXT("Q_Combo"),Visit.Id),2);
+	EventQuest.Objectives={Kill};EventQuest.Objectives[0].bAllowPriorCompletion=true;Quests->AddRow(TEXT("Q_Prior"),EventQuest);Service->RuntimeState.AcceptedQuests.Add(TEXT("Q_Prior"));
+	EventQuest.Objectives[0].bAllowPriorCompletion=false;Quests->AddRow(TEXT("Q_Fresh"),EventQuest);Service->RuntimeState.AcceptedQuests.Add(TEXT("Q_Fresh"));Service->RefreshQuestGoals();
+	TestEqual(TEXT("Opt-in prior completion reads actual server history"),Service->GetObjectiveCount(TEXT("Q_Prior"),Kill.Id),2);
+	TestEqual(TEXT("Default acceptance does not replay prior kills"),Service->GetObjectiveCount(TEXT("Q_Fresh"),Kill.Id),0);
+	auto Progress=Service->MakeProgressData();
+	// This fixture deliberately uses Test.* item permissions, which real profiles reject.
+	// Isolate the new objective snapshot from those non-game item IDs.
+	Progress.UnlockedItems.Reset();
+	const auto RestoreCode=Service->ValidateProgress(Progress,Error);
+	TestEqual(*FString::Printf(TEXT("New progress validates without changing schema-1 saves: %s"),*Error),RestoreCode,EPDServiceRestoreCode::Success);
+	auto* Save=NewObject<UPDProfileSaveGame>();Save->Profile.NPCProgress=Progress;TArray<uint8> Bytes;
+	TestTrue(TEXT("Actual Unreal save serialization accepts objective progress"),UGameplayStatics::SaveGameToMemory(Save,Bytes));
+	auto* Loaded=Cast<UPDProfileSaveGame>(UGameplayStatics::LoadGameFromMemory(Bytes));
+	if(TestNotNull(TEXT("Serialized profile loads"),Loaded))
+	{
+		TestTrue(TEXT("Objective IDs/counts/raid identity survive save loading"),Loaded->Profile.NPCProgress.QuestObjectives==Progress.QuestObjectives);
+		TestTrue(TEXT("Prior event history survives save loading"),Loaded->Profile.NPCProgress.QuestHistory==Progress.QuestHistory);
+	}
 	PDTestWorldUtils::DestroyTestWorld(World);
 	return true;
 }

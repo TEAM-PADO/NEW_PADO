@@ -6,6 +6,8 @@
 #include "Core/GameFlow/PDGameFlowSubsystem.h"
 #include "Core/GameFlow/PDGameFlowSettings.h"
 #include "Core/Raid/PDRaidExtractionPoint.h"
+#include "NPC/Service/PDServiceComponent.h"
+#include "NPC/Service/PDQuestVisitPoint.h"
 #include "Core/Raid/PDRaidGameState.h"
 #include "Core/Raid/Struct/PDRaidResultPresentation.h"
 #include "Core/Raid/PDLootPlacementComponent.h"
@@ -347,8 +349,11 @@ void APDRaidGameMode::HandleMatchHasStarted()
 			if (APDPlayerController* Player = Cast<APDPlayerController>(It->Get()))
 			{
 				Player->ClientClearRaidResultPresentation(StartedRaidId);
+				if(auto* Service=Player->FindComponentByClass<UPDServiceComponent>()) Service->BeginQuestRaid(StartedRaidId);
 			}
 		}
+		for(TActorIterator<APDQuestVisitPoint> It(GetWorld());It;++It) It->RefreshPresentPlayers();
+		for(TActorIterator<APDRaidExtractionPoint> It(GetWorld());It;++It) It->RefreshQuestVisits();
 	}
 	InitializeRaidBosses();
 	UE_LOG(LogPDSession, Display, TEXT("Raid: all remaining players loaded. Match started. Players=%d"), NumPlayers);

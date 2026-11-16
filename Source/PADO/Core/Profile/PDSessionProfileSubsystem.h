@@ -36,6 +36,8 @@ public:
 	/** 서버 내부 NPC 확정 사본만 접수합니다. 물품·진행을 함께 반영하며 파일 저장은 예약하지 않습니다. */
 	bool AcceptNPCCommittedSnapshot(const FString& ParticipantId, const FPDServiceCommittedSnapshot& Snapshot,
 		const UPDInventoryComponent* Inventory, FPDServiceCheckpointReceipt& OutReceipt, FString& OutError);
+	/** Pulls server objective progress from the restored endpoint; never fabricates an NPC request/receipt. */
+	bool CaptureQuestProgress(const FString& ParticipantId, const UPDServiceComponent& Services, FString& OutError);
 	/** 해당 소유자의 알려진 접수에만 파일 상태를 반영하고 현재 NPC API에 전달합니다. */
 	bool ApplyNPCFileSaveState(const FString& ParticipantId, const FPDServiceSaveNotification& Notification);
 	/** 완료된 현재 NPC 문맥에 접수·파일 상태를 재전달합니다. 프로필이나 거래를 다시 적용하지 않습니다. */

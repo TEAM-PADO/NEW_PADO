@@ -2,6 +2,7 @@
 #include "CoreMinimal.h"
 #include "GameplayTagContainer.h"
 #include "NPC/Service/Struct/PDServiceResearchLevel.h"
+#include "NPC/Service/Struct/PDQuestObjective.h"
 #include "PDServiceRuntimeState.generated.h"
 
 /** Session-only state. Persistence/profile restoration is intentionally not implied. */
@@ -15,6 +16,12 @@ public:
 	UPROPERTY(BlueprintReadOnly) int64 Revision = 0;
 	UPROPERTY(BlueprintReadOnly) TArray<FName> AcceptedQuests;
 	UPROPERTY(BlueprintReadOnly) TArray<FName> CompletedQuests;
+	UPROPERTY(BlueprintReadOnly) TArray<FName> GoalCompletedQuests;
+	UPROPERTY(BlueprintReadOnly) TArray<FPDQuestObjectiveProgress> QuestObjectives;
+	UPROPERTY(BlueprintReadOnly) TArray<FPDQuestEventHistory> QuestHistory;
+	UPROPERTY(BlueprintReadOnly) FGuid QuestRaidId;
+	UPROPERTY(BlueprintReadOnly) FGuid ResolvedQuestRaidId;
+	UPROPERTY(BlueprintReadOnly) TArray<FGuid> ProcessedQuestEvents;
 	UPROPERTY(BlueprintReadOnly) TArray<FName> UnlockedServices;
 	UPROPERTY(BlueprintReadOnly) TArray<FName> UnlockedRegions;
 	/** Array rather than a replicated TMap. IDs remain unique through SetResearchLevel. */

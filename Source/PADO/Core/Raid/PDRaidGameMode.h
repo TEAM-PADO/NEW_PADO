@@ -24,6 +24,7 @@ class PADO_API APDRaidGameMode : public AGameMode
 
 public:
 	APDRaidGameMode();
+	FName GetQuestRegionId() const { return RaidRegionId; }
 	virtual void Tick(float DeltaSeconds) override;
 
 	/** 레이드와 로딩 중에는 새 연결을 허용하지 않습니다. */

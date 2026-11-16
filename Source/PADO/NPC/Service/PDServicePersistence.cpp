@@ -43,7 +43,10 @@ namespace PDServicePersistence
 			&& A.UnlockedItems.Num() == B.UnlockedItems.Num() && A.UnlockedItems.HasAllExact(B.UnlockedItems)
 			&& SameNames(A.AcceptedQuests, B.AcceptedQuests) && SameNames(A.CompletedQuests, B.CompletedQuests)
 			&& SameNames(A.UnlockedServices, B.UnlockedServices) && SameNames(A.UnlockedRegions, B.UnlockedRegions)
-			&& SameResearch(A.ResearchLevels, B.ResearchLevels);
+			&& SameResearch(A.ResearchLevels, B.ResearchLevels)
+			&& SameNames(A.GoalCompletedQuests,B.GoalCompletedQuests) && A.QuestObjectives==B.QuestObjectives
+			&& A.QuestHistory==B.QuestHistory && A.QuestRaidId==B.QuestRaidId && A.ResolvedQuestRaidId==B.ResolvedQuestRaidId
+			&& A.ProcessedQuestEvents==B.ProcessedQuestEvents;
 	}
 
 	bool HasUniqueNames(const TArray<FName>& Names, const TCHAR* Field, FString& OutError)
@@ -81,6 +84,12 @@ FPDServiceProgressData UPDServiceComponent::MakeProgressData() const
 	Progress.Revision = RuntimeState.Revision;
 	Progress.AcceptedQuests = RuntimeState.AcceptedQuests;
 	Progress.CompletedQuests = RuntimeState.CompletedQuests;
+	Progress.GoalCompletedQuests=RuntimeState.GoalCompletedQuests;
+	Progress.QuestObjectives=RuntimeState.QuestObjectives;
+	Progress.QuestHistory=RuntimeState.QuestHistory;
+	Progress.QuestRaidId=RuntimeState.QuestRaidId;
+	Progress.ResolvedQuestRaidId=RuntimeState.ResolvedQuestRaidId;
+	Progress.ProcessedQuestEvents=RuntimeState.ProcessedQuestEvents;
 	Progress.UnlockedItems = RuntimeState.UnlockedItems;
 	Progress.UnlockedServices = RuntimeState.UnlockedServices;
 	Progress.UnlockedRegions = RuntimeState.UnlockedRegions;
@@ -96,6 +105,7 @@ EPDServiceRestoreCode UPDServiceComponent::ValidateProgress(const FPDServiceProg
 		OutError = FString::Printf(TEXT("Schema version %d is newer than %d"), Progress.SchemaVersion, FPDServiceProgressData::CurrentSchemaVersion);
 		return EPDServiceRestoreCode::UnsupportedVersion;
 	}
+	if(!Progress.ValidateObjectiveState(OutError)) return EPDServiceRestoreCode::InvalidData;
 	if (Progress.SchemaVersion < 1 || Progress.Money < 0 || Progress.Revision < 0)
 	{
 		OutError = TEXT("Schema version, money or revision is out of range");
@@ -110,6 +120,27 @@ EPDServiceRestoreCode UPDServiceComponent::ValidateProgress(const FPDServiceProg
 	{
 		OutError = FString::Printf(TEXT("Quest '%s' is both accepted and completed"), *Both->ToString());
 		return EPDServiceRestoreCode::InvalidData;
+	}
+	const auto* ObjectiveDefinitions=GetServiceQuests();
+	const auto* TargetDefinitions=Progress.QuestHistory.IsEmpty() ? nullptr : GetQuestTargets();
+	for(const auto& History:Progress.QuestHistory)
+	{
+		const auto* Target=TargetDefinitions ? TargetDefinitions->FindRow<FPDQuestTargetData>(History.TargetId,TEXT("Restore quest event history"),false) : nullptr;
+		if(!Target || Target->Type!=History.Type)
+		{
+			OutError=TEXT("Saved event target is absent from the registry; original retained");
+			return EPDServiceRestoreCode::UnknownDefinition;
+		}
+	}
+	for(const auto& P:Progress.QuestObjectives)
+	{
+		const auto* Q=ObjectiveDefinitions ? ObjectiveDefinitions->FindRow<FPDServiceQuestData>(P.QuestId,TEXT("Restore quest objective"),false) : nullptr;
+		const auto* Goal=Q ? Q->Objectives.FindByPredicate([&](const auto& G){return G.Id==P.ObjectiveId;}) : nullptr;
+		if(!Goal || P.VisitedTargets.ContainsByPredicate([&](FName Id){return !Goal->Targets.Contains(Id);}))
+		{
+			OutError=TEXT("Saved objective/visit ID is not in the current quest definition; original retained");
+			return EPDServiceRestoreCode::UnknownDefinition;
+		}
 	}
 	TSet<FName> ResearchIds;
 	for (const FPDServiceResearchLevel& Entry : Progress.ResearchLevels)
@@ -150,6 +181,7 @@ EPDServiceRestoreCode UPDServiceComponent::ValidateProgress(const FPDServiceProg
 		{
 			KnownServices.Append(Quest->UnlockServices);
 			KnownRegions.Append(Quest->UnlockRegions);
+			KnownRegions.Append(Quest->GoalUnlockRegions);
 		}
 	}
 	const auto FindUnknown = [](const TArray<FName>& Names, const TFunctionRef<bool(FName)> IsKnown) -> const FName*
@@ -159,6 +191,7 @@ EPDServiceRestoreCode UPDServiceComponent::ValidateProgress(const FPDServiceProg
 	const auto IsQuest = [Quests](FName Id) { return Quests->FindRow<FPDServiceQuestData>(Id, TEXT("NPC restore"), false) != nullptr; };
 	const FName* Unknown = FindUnknown(Progress.AcceptedQuests, IsQuest);
 	Unknown = Unknown ? Unknown : FindUnknown(Progress.CompletedQuests, IsQuest);
+	Unknown = Unknown ? Unknown : FindUnknown(Progress.GoalCompletedQuests, IsQuest);
 	Unknown = Unknown ? Unknown : FindUnknown(Progress.UnlockedServices, [&KnownServices](FName Id) { return KnownServices.Contains(Id); });
 	Unknown = Unknown ? Unknown : FindUnknown(Progress.UnlockedRegions, [&KnownRegions](FName Id) { return KnownRegions.Contains(Id); });
 	if (Unknown)
@@ -273,6 +306,12 @@ FPDServiceRestoreResult UPDServiceComponent::ApplyPreparedProgressRestore(const 
 	RuntimeState.Revision = PreparedProgress.Revision;
 	RuntimeState.AcceptedQuests = PreparedProgress.AcceptedQuests;
 	RuntimeState.CompletedQuests = PreparedProgress.CompletedQuests;
+	RuntimeState.GoalCompletedQuests=PreparedProgress.GoalCompletedQuests;
+	RuntimeState.QuestObjectives=PreparedProgress.QuestObjectives;
+	RuntimeState.QuestHistory=PreparedProgress.QuestHistory;
+	RuntimeState.QuestRaidId=PreparedProgress.QuestRaidId;
+	RuntimeState.ResolvedQuestRaidId=PreparedProgress.ResolvedQuestRaidId;
+	RuntimeState.ProcessedQuestEvents=PreparedProgress.ProcessedQuestEvents;
 	RuntimeState.UnlockedItems = PreparedProgress.UnlockedItems;
 	RuntimeState.UnlockedServices = PreparedProgress.UnlockedServices;
 	RuntimeState.UnlockedRegions = PreparedProgress.UnlockedRegions;

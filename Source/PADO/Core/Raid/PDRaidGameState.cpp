@@ -1,4 +1,6 @@
 #include "Core/Raid/PDRaidGameState.h"
+#include "Core/Raid/PDRaidGameMode.h"
+#include "NPC/Service/PDServiceComponent.h"
 
 #include "AI/PDAIKillCountSubsystem.h"
 #include "Core/GameplayMessage/PDGameplayMessageTags.h"
@@ -265,6 +267,8 @@ bool APDRaidGameState::CompleteExtraction(APlayerState* PlayerState)
 	}
 
 	Participant->State = EPDRaidParticipantState::Extracted;
+	if(auto* Service=UPDServiceComponent::Find(PlayerState))
+		if(const auto* Mode=GetWorld()->GetAuthGameMode<APDRaidGameMode>()) Service->ResolveQuestRaid(Mode->GetRaidId(),true,Mode->GetQuestRegionId());
 	PublishRaidParticipants();
 	return true;
 }
@@ -283,6 +287,8 @@ bool APDRaidGameState::FailParticipant(APlayerState* PlayerState)
 	}
 
 	Participant->State = EPDRaidParticipantState::Failed;
+	if(auto* Service=UPDServiceComponent::Find(PlayerState))
+		if(const auto* Mode=GetWorld()->GetAuthGameMode<APDRaidGameMode>()) Service->ResolveQuestRaid(Mode->GetRaidId(),false,Mode->GetQuestRegionId());
 	Participant->ExtractionId = NAME_None;
 	Participant->ExtractionDurationSeconds = 0.0f;
 	Participant->ExtractionEndServerTime = 0.0;

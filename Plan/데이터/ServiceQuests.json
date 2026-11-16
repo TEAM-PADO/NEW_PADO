@@ -1,0 +1,570 @@
+[
+  {
+    "Name": "Quest_FirstAmmo",
+    "NpcId": "NPC_Blacksmith",
+    "TitleKey": "Quest.Quest_FirstAmmo.Title",
+    "AcceptLineKey": "Quest.Quest_FirstAmmo.Accept",
+    "CompleteLineKey": "Quest.Quest_FirstAmmo.Complete",
+    "Prerequisites": [],
+    "Materials": [
+      {
+        "ItemId": "Item.Id.Material.Gunpowder",
+        "Count": 2
+      }
+    ],
+    "Rewards": [
+      {
+        "ItemId": "Item.Id.Ammo.Pistol.Advanced",
+        "Count": 12
+      }
+    ],
+    "UnlockItems": [
+      "Item.Id.Ammo.Pistol.Basic",
+      "Item.Id.Ammo.Pistol.Advanced"
+    ],
+    "UnlockServices": [],
+    "UnlockRegions": [],
+    "bAutoAccept": false,
+    "Title": "첫 탄약",
+    "AcceptLine": "빈손으로 나가면 빈손으로 못 돌아와. 화약 좀 구해 와.",
+    "CompleteLine": "몸은 또 찍으면 되지만 장비는 아니다. 이제 탄은 직접 만들어 써.",
+    "Briefing": "탄약을 직접 제작할 수 있도록 브루노의 보급 준비를 돕습니다. 필요한 화약을 모아 전달하세요.",
+    "RecordText": "",
+    "Artwork": "",
+    "RegionId": "",
+    "DisplayOrder": 0,
+    "Objectives": [],
+    "RewardMoney": 0,
+    "GoalUnlockRegions": []
+  },
+  {
+    "Name": "Quest_FirstCore",
+    "NpcId": "NPC_CoreSpecialist",
+    "TitleKey": "Quest.Quest_FirstCore.Title",
+    "AcceptLineKey": "Quest.Quest_FirstCore.Accept",
+    "CompleteLineKey": "Quest.Quest_FirstCore.Complete",
+    "Prerequisites": [
+      {
+        "AllOf": [
+          {
+            "QuestId": "Quest_FirstAmmo",
+            "State": "Completed"
+          }
+        ]
+      }
+    ],
+    "Materials": [
+      {
+        "ItemId": "Item.Id.Material.CoreFragment",
+        "Count": 4
+      }
+    ],
+    "Rewards": [
+      {
+        "ItemId": "Item.Id.Core.Lesser",
+        "Count": 1
+      }
+    ],
+    "UnlockItems": [
+      "Item.Id.Core.Lesser"
+    ],
+    "UnlockServices": [
+      "Research"
+    ],
+    "UnlockRegions": [],
+    "bAutoAccept": false,
+    "Title": "첫 코어",
+    "AcceptLine": "조각 넷이면 코어 하나예요. 당신 복제체를 찍는 것과 같은 물질이죠.",
+    "CompleteLine": "다음에 찍히는 당신은 조금 더 튼튼할 거예요.",
+    "Briefing": "코어 응용 연구를 시작하기 위한 첫 분석 의뢰입니다. 코어 파편을 모아 엘리오 박사에게 전달하세요.",
+    "RecordText": "",
+    "Artwork": "",
+    "RegionId": "",
+    "DisplayOrder": 0,
+    "Objectives": [],
+    "RewardMoney": 0,
+    "GoalUnlockRegions": []
+  },
+  {
+    "Name": "Quest_Shotgun",
+    "NpcId": "NPC_Blacksmith",
+    "TitleKey": "Quest.Quest_Shotgun.Title",
+    "AcceptLineKey": "Quest.Quest_Shotgun.Accept",
+    "CompleteLineKey": "Quest.Quest_Shotgun.Complete",
+    "Prerequisites": [
+      {
+        "AllOf": [
+          {
+            "QuestId": "Quest_FirstAmmo",
+            "State": "Completed"
+          }
+        ]
+      }
+    ],
+    "Materials": [
+      {
+        "ItemId": "Item.Id.Material.ScrapMetal",
+        "Count": 2
+      },
+      {
+        "ItemId": "Item.Id.Material.EquipmentParts",
+        "Count": 1
+      }
+    ],
+    "Rewards": [
+      {
+        "ItemId": "Item.Id.Weapon.Shotgun",
+        "Count": 1
+      },
+      {
+        "ItemId": "Item.Id.Ammo.Shotgun.Basic",
+        "Count": 8
+      }
+    ],
+    "UnlockItems": [
+      "Item.Id.Weapon.Shotgun",
+      "Item.Id.Ammo.Shotgun.Basic",
+      "Item.Id.Ammo.Shotgun.Advanced",
+      "Item.Id.Consumable.Grenade"
+    ],
+    "UnlockServices": [],
+    "UnlockRegions": [],
+    "bAutoAccept": false,
+    "Title": "샷건",
+    "AcceptLine": "시청 쪽은 권총으로 안 돼.",
+    "CompleteLine": "하나 끝냈으면 수류탄도 만들어 주지.",
+    "Briefing": "좁은 통로에서 사용할 샷건의 제작 준비를 돕습니다. 금속 조각과 장비 부품을 모아 브루노에게 전달하세요.",
+    "RecordText": "",
+    "Artwork": "/Game/PADO/UI/Inventory/Texture/ItemIcons/T_Icon_Shotgun",
+    "RegionId": "",
+    "DisplayOrder": 0,
+    "Objectives": [],
+    "RewardMoney": 0,
+    "GoalUnlockRegions": []
+  },
+  {
+    "Name": "Quest_Rifle",
+    "NpcId": "NPC_Blacksmith",
+    "TitleKey": "Quest.Quest_Rifle.Title",
+    "AcceptLineKey": "Quest.Quest_Rifle.Accept",
+    "CompleteLineKey": "Quest.Quest_Rifle.Complete",
+    "Prerequisites": [
+      {
+        "AllOf": [
+          {
+            "QuestId": "Quest_FirstAmmo",
+            "State": "Completed"
+          }
+        ]
+      }
+    ],
+    "Materials": [
+      {
+        "ItemId": "Item.Id.Material.ScrapMetal",
+        "Count": 2
+      },
+      {
+        "ItemId": "Item.Id.Material.EquipmentParts",
+        "Count": 2
+      }
+    ],
+    "Rewards": [
+      {
+        "ItemId": "Item.Id.Weapon.AssaultRifle",
+        "Count": 1
+      },
+      {
+        "ItemId": "Item.Id.Ammo.Rifle.Basic",
+        "Count": 24
+      }
+    ],
+    "UnlockItems": [
+      "Item.Id.Weapon.AssaultRifle",
+      "Item.Id.Ammo.Rifle.Basic",
+      "Item.Id.Ammo.Rifle.Advanced",
+      "Item.Id.Consumable.Grenade"
+    ],
+    "UnlockServices": [],
+    "UnlockRegions": [],
+    "bAutoAccept": false,
+    "Title": "라이플",
+    "AcceptLine": "시청 쪽은 권총으로 안 돼.",
+    "CompleteLine": "하나 끝냈으면 수류탄도 만들어 주지.",
+    "Briefing": "시청 일대의 교전에 대비해 라이플 제작을 준비합니다. 금속 조각과 장비 부품을 모아 브루노에게 전달하세요.",
+    "RecordText": "",
+    "Artwork": "/Game/PADO/UI/Inventory/Texture/ItemIcons/T_Icon_AssaultRifle",
+    "RegionId": "",
+    "DisplayOrder": 0,
+    "Objectives": [],
+    "RewardMoney": 0,
+    "GoalUnlockRegions": []
+  },
+  {
+    "Name": "Quest_Sniper",
+    "NpcId": "NPC_Blacksmith",
+    "TitleKey": "Quest.Quest_Sniper.Title",
+    "AcceptLineKey": "Quest.Quest_Sniper.Accept",
+    "CompleteLineKey": "Quest.Quest_Sniper.Complete",
+    "Prerequisites": [
+      {
+        "AllOf": [
+          {
+            "QuestId": "Quest_BackpackT2",
+            "State": "Completed"
+          }
+        ]
+      }
+    ],
+    "Materials": [
+      {
+        "ItemId": "Item.Id.Material.ScrapMetal",
+        "Count": 2
+      },
+      {
+        "ItemId": "Item.Id.Material.EquipmentParts",
+        "Count": 2
+      },
+      {
+        "ItemId": "Item.Id.Material.PrecisionParts",
+        "Count": 1
+      }
+    ],
+    "Rewards": [
+      {
+        "ItemId": "Item.Id.Weapon.SniperRifle",
+        "Count": 1
+      },
+      {
+        "ItemId": "Item.Id.Ammo.Sniper.Basic",
+        "Count": 6
+      }
+    ],
+    "UnlockItems": [
+      "Item.Id.Weapon.SniperRifle",
+      "Item.Id.Ammo.Sniper.Basic",
+      "Item.Id.Ammo.Sniper.Advanced"
+    ],
+    "UnlockServices": [],
+    "UnlockRegions": [],
+    "bAutoAccept": false,
+    "Title": "스나이퍼",
+    "AcceptLine": "북쪽 놈들은 멀리서 쏜다. 너도 멀리서 쏴.",
+    "CompleteLine": "아껴 쏴. 탄이 비싸.",
+    "Briefing": "멀리 있는 위협에 대응할 저격총 제작을 준비합니다. 금속 조각과 장비 부품, 정밀 부품을 모아 브루노에게 전달하세요.",
+    "RecordText": "",
+    "Artwork": "/Game/PADO/UI/Inventory/Texture/ItemIcons/T_Icon_SniperRifle",
+    "RegionId": "",
+    "DisplayOrder": 0,
+    "Objectives": [],
+    "RewardMoney": 0,
+    "GoalUnlockRegions": []
+  },
+  {
+    "Name": "Quest_ArmorT2",
+    "NpcId": "NPC_Supplier",
+    "TitleKey": "Quest.Quest_ArmorT2.Title",
+    "AcceptLineKey": "Quest.Quest_ArmorT2.Accept",
+    "CompleteLineKey": "Quest.Quest_ArmorT2.Complete",
+    "Prerequisites": [
+      {
+        "AllOf": [
+          {
+            "QuestId": "Quest_FirstAmmo",
+            "State": "Completed"
+          }
+        ]
+      }
+    ],
+    "Materials": [
+      {
+        "ItemId": "Item.Id.Material.Fabric",
+        "Count": 2
+      },
+      {
+        "ItemId": "Item.Id.Material.ArmorPlate",
+        "Count": 2
+      },
+      {
+        "ItemId": "Item.Id.Material.ReinforcedFiber",
+        "Count": 1
+      },
+      {
+        "ItemId": "Item.Id.Material.ScrapMetal",
+        "Count": 2
+      }
+    ],
+    "Rewards": [
+      {
+        "ItemId": "Item.Id.Equipment.Vest.Advanced",
+        "Count": 1
+      }
+    ],
+    "UnlockItems": [
+      "Item.Id.Equipment.Vest.Advanced",
+      "Item.Id.Equipment.Helmet.Advanced"
+    ],
+    "UnlockServices": [],
+    "UnlockRegions": [],
+    "bAutoAccept": false,
+    "Title": "2단계 방어구",
+    "AcceptLine": "새 거래처를 뚫으려면 견본이 필요해.",
+    "CompleteLine": "좋아, 이제 2단계 방어구가 들어와.",
+    "Briefing": "더 깊은 구역으로 진입하기 위한 방어구 보급 의뢰입니다. 방어구 제작 재료를 모아 리비아에게 전달하세요.",
+    "RecordText": "",
+    "Artwork": "",
+    "RegionId": "",
+    "DisplayOrder": 0,
+    "Objectives": [],
+    "RewardMoney": 0,
+    "GoalUnlockRegions": []
+  },
+  {
+    "Name": "Quest_BackpackT2",
+    "NpcId": "NPC_Supplier",
+    "TitleKey": "Quest.Quest_BackpackT2.Title",
+    "AcceptLineKey": "Quest.Quest_BackpackT2.Accept",
+    "CompleteLineKey": "Quest.Quest_BackpackT2.Complete",
+    "Prerequisites": [
+      {
+        "AllOf": [
+          {
+            "QuestId": "Quest_Shotgun",
+            "State": "Completed"
+          }
+        ]
+      },
+      {
+        "AllOf": [
+          {
+            "QuestId": "Quest_Rifle",
+            "State": "Completed"
+          }
+        ]
+      }
+    ],
+    "Materials": [
+      {
+        "ItemId": "Item.Id.Material.Fabric",
+        "Count": 2
+      },
+      {
+        "ItemId": "Item.Id.Material.ReinforcedFiber",
+        "Count": 1
+      },
+      {
+        "ItemId": "Item.Id.Material.FrameParts",
+        "Count": 1
+      },
+      {
+        "ItemId": "Item.Id.Material.EquipmentParts",
+        "Count": 1
+      }
+    ],
+    "Rewards": [
+      {
+        "ItemId": "Item.Id.Equipment.Backpack.Advanced",
+        "Count": 1
+      }
+    ],
+    "UnlockItems": [
+      "Item.Id.Equipment.Backpack.Advanced"
+    ],
+    "UnlockServices": [],
+    "UnlockRegions": [],
+    "bAutoAccept": false,
+    "Title": "2단계 가방",
+    "AcceptLine": "더 담아 와야 더 벌지.",
+    "CompleteLine": "두고 온 몸이 어떻게 되냐고? 그건 내 장사가 아니라서.",
+    "Briefing": "원정에서 회수할 수 있는 물품을 늘리기 위한 가방 보급 의뢰입니다. 가방 제작 재료를 모아 리비아에게 전달하세요.",
+    "RecordText": "",
+    "Artwork": "",
+    "RegionId": "",
+    "DisplayOrder": 0,
+    "Objectives": [],
+    "RewardMoney": 0,
+    "GoalUnlockRegions": []
+  },
+  {
+    "Name": "Quest_ArmorT3",
+    "NpcId": "NPC_Supplier",
+    "TitleKey": "Quest.Quest_ArmorT3.Title",
+    "AcceptLineKey": "Quest.Quest_ArmorT3.Accept",
+    "CompleteLineKey": "Quest.Quest_ArmorT3.Complete",
+    "Prerequisites": [
+      {
+        "AllOf": [
+          {
+            "QuestId": "Quest_BackpackT2",
+            "State": "Completed"
+          }
+        ]
+      }
+    ],
+    "Materials": [
+      {
+        "ItemId": "Item.Id.Material.ArmorPlate",
+        "Count": 2
+      },
+      {
+        "ItemId": "Item.Id.Material.ReinforcedFiber",
+        "Count": 1
+      },
+      {
+        "ItemId": "Item.Id.Material.PrecisionParts",
+        "Count": 1
+      },
+      {
+        "ItemId": "Item.Id.Material.ScrapMetal",
+        "Count": 2
+      }
+    ],
+    "Rewards": [
+      {
+        "ItemId": "Item.Id.Equipment.Vest.Elite",
+        "Count": 1
+      }
+    ],
+    "UnlockItems": [
+      "Item.Id.Equipment.Vest.Elite",
+      "Item.Id.Equipment.Helmet.Elite"
+    ],
+    "UnlockServices": [],
+    "UnlockRegions": [],
+    "bAutoAccept": false,
+    "Title": "3단계 방어구",
+    "AcceptLine": "시청 북쪽 놈들 탄은 조끼를 뚫어. 더 두꺼운 걸 받으려면 재료부터 가져와.",
+    "CompleteLine": "3단계가 들어왔어. 비싸다고 투덜대지 마, 살아 돌아오는 값이니까.",
+    "Briefing": "시청의 강한 위협에 대비할 상위 방어구를 준비합니다. 방어판과 보강 섬유 등 필요한 제작 재료를 리비아에게 전달하세요.",
+    "RecordText": "",
+    "Artwork": "",
+    "RegionId": "",
+    "DisplayOrder": 0,
+    "Objectives": [],
+    "RewardMoney": 0,
+    "GoalUnlockRegions": []
+  },
+  {
+    "Name": "Quest_BackpackT3",
+    "NpcId": "NPC_Supplier",
+    "TitleKey": "Quest.Quest_BackpackT3.Title",
+    "AcceptLineKey": "Quest.Quest_BackpackT3.Accept",
+    "CompleteLineKey": "Quest.Quest_BackpackT3.Complete",
+    "Prerequisites": [
+      {
+        "AllOf": [
+          {
+            "QuestId": "Quest_BackpackT2",
+            "State": "Completed"
+          }
+        ]
+      }
+    ],
+    "Materials": [
+      {
+        "ItemId": "Item.Id.Material.Fabric",
+        "Count": 2
+      },
+      {
+        "ItemId": "Item.Id.Material.ReinforcedFiber",
+        "Count": 1
+      },
+      {
+        "ItemId": "Item.Id.Material.FrameParts",
+        "Count": 1
+      },
+      {
+        "ItemId": "Item.Id.Material.EquipmentParts",
+        "Count": 1
+      }
+    ],
+    "Rewards": [
+      {
+        "ItemId": "Item.Id.Equipment.Backpack.Elite",
+        "Count": 1
+      }
+    ],
+    "UnlockItems": [
+      "Item.Id.Equipment.Backpack.Elite"
+    ],
+    "UnlockServices": [],
+    "UnlockRegions": [],
+    "bAutoAccept": false,
+    "Title": "3단계 가방",
+    "AcceptLine": "북쪽까지 갔다 오면서 반은 버리고 오더라. 큰 가방 견본 재료 좀 모아 와.",
+    "CompleteLine": "이 정도면 시청 바닥을 통째로 담아 오겠네.",
+    "Briefing": "더 많은 물품을 회수할 수 있는 상위 가방을 준비합니다. 필요한 제작 재료를 모아 리비아에게 전달하세요.",
+    "RecordText": "",
+    "Artwork": "",
+    "RegionId": "",
+    "DisplayOrder": 0,
+    "Objectives": [],
+    "RewardMoney": 0,
+    "GoalUnlockRegions": []
+  },
+  {
+    "Name": "Quest_Boss_CityHall",
+    "NpcId": "NPC_CoreSpecialist",
+    "TitleKey": "Quest.Quest_Boss_CityHall.Title",
+    "AcceptLineKey": "Quest.Quest_Boss_CityHall.Accept",
+    "CompleteLineKey": "Quest.Quest_Boss_CityHall.Complete",
+    "Prerequisites": [
+      {
+        "AllOf": [
+          {
+            "QuestId": "Quest_Sniper",
+            "State": "Accepted"
+          }
+        ]
+      },
+      {
+        "AllOf": [
+          {
+            "QuestId": "Quest_ArmorT3",
+            "State": "Accepted"
+          }
+        ]
+      },
+      {
+        "AllOf": [
+          {
+            "QuestId": "Quest_BackpackT3",
+            "State": "Accepted"
+          }
+        ]
+      }
+    ],
+    "Materials": [],
+    "Rewards": [],
+    "UnlockItems": [],
+    "UnlockServices": [],
+    "UnlockRegions": [
+      "Region_Next"
+    ],
+    "bAutoAccept": true,
+    "Title": "시청 보스",
+    "AcceptLine": "시청 한가운데 코어 반응이 비정상적으로 많이 쌓여 있어요. 다음 좌표로 가는 길이 거기서 막혀요.",
+    "CompleteLine": "길이 열렸어요. 그런데 이 반응… 어디서 본 패턴인데요.",
+    "Briefing": "도시 중심부의 강한 코어 반응을 조사합니다. 지정된 사냥꾼을 처치하고 엘리오 박사에게 결과를 보고하세요.",
+    "RecordText": "",
+    "Artwork": "",
+    "RegionId": "",
+    "DisplayOrder": 0,
+    "Objectives": [
+      {
+        "Id": "BossKill",
+        "Type": "Kill",
+        "Targets": [
+          "Hunter"
+        ],
+        "Count": 1,
+        "Description": "시청 보스 처치",
+        "RequiresObjectives": [],
+        "bSameRaid": false,
+        "bPersistOnFailure": true,
+        "bAllowPriorCompletion": false
+      }
+    ],
+    "RewardMoney": 0,
+    "GoalUnlockRegions": []
+  }
+]

@@ -176,3 +176,19 @@ Research.Research_CarryWeight.Title,휴대 무게 한도
 Research.Research_CarryWeight.Unit,kg
 Research.Research_RunNoise.Title,달리기 소리 반경
 Research.Research_RunNoise.Unit,m
+Quest.Quest_FirstAmmo.Briefing,탄약을 직접 제작할 수 있도록 브루노의 보급 준비를 돕습니다. 필요한 화약을 모아 전달하세요.
+Quest.Quest_FirstCore.Briefing,코어 응용 연구를 시작하기 위한 첫 분석 의뢰입니다. 코어 파편을 모아 엘리오 박사에게 전달하세요.
+Quest.Quest_Shotgun.Briefing,좁은 통로에서 사용할 샷건의 제작 준비를 돕습니다. 금속 조각과 장비 부품을 모아 브루노에게 전달하세요.
+Quest.Quest_Rifle.Briefing,시청 일대의 교전에 대비해 라이플 제작을 준비합니다. 금속 조각과 장비 부품을 모아 브루노에게 전달하세요.
+Quest.Quest_Sniper.Briefing,"멀리 있는 위협에 대응할 저격총 제작을 준비합니다. 금속 조각과 장비 부품, 정밀 부품을 모아 브루노에게 전달하세요."
+Quest.Quest_ArmorT2.Briefing,더 깊은 구역으로 진입하기 위한 방어구 보급 의뢰입니다. 방어구 제작 재료를 모아 리비아에게 전달하세요.
+Quest.Quest_BackpackT2.Briefing,원정에서 회수할 수 있는 물품을 늘리기 위한 가방 보급 의뢰입니다. 가방 제작 재료를 모아 리비아에게 전달하세요.
+Quest.Quest_ArmorT3.Briefing,시청의 강한 위협에 대비할 상위 방어구를 준비합니다. 방어판과 보강 섬유 등 필요한 제작 재료를 리비아에게 전달하세요.
+Quest.Quest_BackpackT3.Briefing,더 많은 물품을 회수할 수 있는 상위 가방을 준비합니다. 필요한 제작 재료를 모아 리비아에게 전달하세요.
+Quest.Quest_Boss_CityHall.Briefing,도시 중심부의 강한 코어 반응을 조사합니다. 지정된 사냥꾼을 처치하고 엘리오 박사에게 결과를 보고하세요.
+Item.Item.Id.Consumable.Medkit,구급상자
+Item.Item.Id.Material.Record.WestMaintenance,서쪽 정비 기록
+Item.Item.Id.Material.Record.ProtectiveEquipment,보호장비 자료
+Item.Item.Id.Material.Record.FirearmMaintenance,화기 정비 기록
+Item.Item.Id.Material.Record.StunGrenade,충격탄 제작 기록
+Item.Item.Id.Consumable.StunGrenade,충격 수류탄

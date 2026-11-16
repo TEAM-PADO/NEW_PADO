@@ -48,6 +48,13 @@ namespace PDSessionProfiles
 		SortNames(Snapshot.Progress.CompletedQuests);
 		SortNames(Snapshot.Progress.UnlockedServices);
 		SortNames(Snapshot.Progress.UnlockedRegions);
+		SortNames(Snapshot.Progress.GoalCompletedQuests);
+		for(auto& P:Snapshot.Progress.QuestObjectives) SortNames(P.VisitedTargets);
+		Snapshot.Progress.QuestObjectives.Sort([](const auto& A,const auto& B)
+			{return A.QuestId==B.QuestId ? A.ObjectiveId.LexicalLess(B.ObjectiveId) : A.QuestId.LexicalLess(B.QuestId);});
+		Snapshot.Progress.QuestHistory.Sort([](const auto& A,const auto& B)
+			{return A.Type==B.Type ? A.TargetId.LexicalLess(B.TargetId) : A.Type<B.Type;});
+		Snapshot.Progress.ProcessedQuestEvents.Sort([](const FGuid& A,const FGuid& B){return A.ToString()<B.ToString();});
 		Snapshot.Progress.ResearchLevels.RemoveAll([](const FPDServiceResearchLevel& Entry) { return Entry.Level == 0; });
 		Snapshot.Progress.ResearchLevels.Sort([](const FPDServiceResearchLevel& A, const FPDServiceResearchLevel& B)
 		{
@@ -420,6 +427,17 @@ bool UPDSessionProfileSubsystem::AcceptNPCCommittedSnapshot(const FString& Parti
 	if (Profile->NPCReceipts.Num() == PDSessionProfiles::MaxNPCReceipts) { Profile->NPCReceipts.RemoveAt(0); }
 	OutReceipt = Entry.Receipt;
 	Profile->NPCReceipts.Add(MoveTemp(Entry));
+	return true;
+}
+
+bool UPDSessionProfileSubsystem::CaptureQuestProgress(const FString& ParticipantId,const UPDServiceComponent& Services,FString& OutError)
+{
+	auto* Profile=Profiles.Find(ParticipantId);
+	FPDServiceProgressData Progress;
+	if(!Profile || Profile->NPCServiceEndpoint.Get()!=&Services || Profile->NPCContext!=Services.GetPersistenceContext()
+		|| !Services.TryMakeProgressSnapshot(Progress) || Progress.Revision<Profile->RuntimeNPCProgress.Revision
+		|| !FPDProfileData::ValidatePersistentProgress(Progress,Profile->LastSelectedAbility,OutError)) return false;
+	Profile->RuntimeNPCProgress=MoveTemp(Progress);
 	return true;
 }
 

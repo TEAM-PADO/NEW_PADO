@@ -3,6 +3,10 @@
 #include "Misc/ScopeExit.h"
 #include "AI/PDAIKillCountSubsystem.h"
 #include "AI/Boss/BigOne/PDBigOne.h"
+#include "AI/RangedEnemy/PDRangedEnemy.h"
+#include "Character/PDPlayerController.h"
+#include "NPC/Service/PDServiceComponent.h"
+#include "NPC/Service/Struct/PDServiceQuestData.h"
 #include "Character/PDHealthComponent.h"
 #include "Character/Struct/PDLifeStateChangedMessage.h"
 #include "Character/Tag/PDCharacterGameplayTags.h"
@@ -62,6 +66,7 @@ bool FPDAIKillCountTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Null player returns zero"), Counts->GetKillCount(nullptr), 0);
 	APDRaidGameState* Raid = World->SpawnActor<APDRaidGameState>();
 	if (!TestNotNull(TEXT("Raid state"), Raid)) return false;
+	World->SetGameState(Raid);
 	const FGuid RaidId = FGuid::NewGuid();
 	Raid->SetRaidStartPending(RaidId, true);
 	TestFalse(TEXT("Pending raid does not start"), Raid->ConfirmRaidStart(RaidId, 2));
@@ -75,11 +80,33 @@ bool FPDAIKillCountTest::RunTest(const FString& Parameters)
 	NextEnemy->GetHealthComponent()->Kill(First, nullptr);
 	TestFalse(TEXT("Same raid cannot start twice"), Raid->ConfirmRaidStart(RaidId, 2));
 	TestEqual(TEXT("Repeated start preserves the count"), Counts->GetKillCount(First), 1);
+	// Exercise the actual health -> personal kill listener -> service objective path.
+	auto* FirstOwner=World->SpawnActor<APDPlayerController>();FirstOwner->PlayerState=First;First->SetOwner(FirstOwner);
+	auto* SecondOwner=World->SpawnActor<APDPlayerController>();SecondOwner->PlayerState=Second;Second->SetOwner(SecondOwner);
+	auto* Quests=NewObject<UDataTable>();Quests->RowStruct=FPDServiceQuestData::StaticStruct();
+	FPDQuestObjective Goal;Goal.Id=TEXT("EnemyKills");Goal.Type=EPDQuestObjectiveType::Kill;Goal.Targets={TEXT("RangedEnemy")};Goal.Count=2;
+	FPDServiceQuestData Quest;Quest.Objectives={Goal};Quests->AddRow(TEXT("PersonalKillQuest"),Quest);
+	auto* Targets=NewObject<UDataTable>();Targets->RowStruct=FPDQuestTargetData::StaticStruct();
+	FPDQuestTargetData Target;Target.Type=EPDQuestObjectiveType::Kill;Target.ActorClass=APDRangedEnemy::StaticClass();Targets->AddRow(TEXT("RangedEnemy"),Target);
+	for(auto* Owner:{FirstOwner,SecondOwner})
+	{
+		auto* Service=Owner->FindComponentByClass<UPDServiceComponent>();Service->ServiceQuests=Quests;Service->QuestTargets=Targets;
+		Service->RuntimeState.AcceptedQuests={TEXT("PersonalKillQuest")};Service->BeginQuestRaid(RaidId);
+	}
+	auto* ActualEnemy=World->SpawnActor<APDRangedEnemy>(Spawn);
+	if(!TestNotNull(TEXT("Normal enemy for quest integration"),ActualEnemy))return false;
+	TestTrue(TEXT("Actual personal kill event succeeds"),ActualEnemy->GetHealthComponent()->Kill(First,nullptr));
+	auto* FirstService=FirstOwner->FindComponentByClass<UPDServiceComponent>();
+	TestEqual(TEXT("Actual health death reaches the killer's quest"),FirstService->GetObjectiveCount(TEXT("PersonalKillQuest"),Goal.Id),1);
+	TestEqual(TEXT("Actual health death does not advance the teammate's quest"),SecondOwner->FindComponentByClass<UPDServiceComponent>()->GetObjectiveCount(TEXT("PersonalKillQuest"),Goal.Id),0);
+	Message.Character=ActualEnemy;Message.Instigator=First;Message.NewState=EPDLifeState::Dead;Broadcast();
+	TestEqual(TEXT("Replayed actual death does not advance the quest"),FirstService->GetObjectiveCount(TEXT("PersonalKillQuest"),Goal.Id),1);
+	const int32 BeforeUnregister=Counts->GetKillCount(First);
 	Counts->Deinitialize();
 	Message.Character = Enemy;
 	Message.NewState = EPDLifeState::Dead;
 	Broadcast();
-	TestEqual(TEXT("Unregistered subsystem receives no messages"), Counts->GetKillCount(First), 1);
+	TestEqual(TEXT("Unregistered subsystem receives no messages"), Counts->GetKillCount(First), BeforeUnregister);
 	return true;
 }
 #endif
