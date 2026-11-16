@@ -49,6 +49,13 @@ int32 PDUIAccent::PaintSurface(const UUserWidget& Owner, const FName ImageName, 
 			Material->Parent->GetScalarParameterValue(FMaterialParameterInfo(TEXT("SurfaceOutset")), Outset);
 		Outset = FMath::Max(0.f, Outset);
 		Material->SetScalarParameterValue(TEXT("SurfaceOutset"), Outset * Scale);
+		if(Outset>0.f && Material->Parent)
+			for(const FName Parameter:{FName(TEXT("OutlineOffset")),FName(TEXT("OutlineWidth")),FName(TEXT("GlowWidth")),FName(TEXT("SurfaceGap"))})
+			{
+				float AuthoredValue=0.f;
+				if(Material->Parent->GetScalarParameterValue(FMaterialParameterInfo(Parameter),AuthoredValue))
+					Material->SetScalarParameterValue(Parameter,AuthoredValue*Scale);
+			}
 		Material->SetScalarParameterValue(TEXT("CornerRadius"), FMath::Clamp(Radius, 0.f, float(FMath::Min(PixelSize.X, PixelSize.Y) * .5f)));
 	}
 	const FVector2D Position = Root.AbsoluteToLocal(Surface.LocalToAbsolute(FVector2D(-Outset)));

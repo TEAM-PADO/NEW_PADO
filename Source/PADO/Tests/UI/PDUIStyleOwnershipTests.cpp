@@ -244,7 +244,14 @@ bool FPDUIInventoryStateStyleTest::RunTest(const FString&)
 	const FSlateBrush AuthoredBrush = TileBorder->Background;
 	Tile->SetPreviewHovered(true);
 	Tile->TakeWidget();
-	TestEqual(TEXT("Initial construction preserves an already requested hover state"), TileBorder->Background.OutlineSettings.Width, 2.f);
+	if(Trade.bShowItemHoverOutline)
+		TestEqual(TEXT("Initial construction preserves the configured static hover frame"),TileBorder->Background.OutlineSettings.Width,Trade.ItemStateOutlineWidth);
+	else
+	{
+		TestTrue(TEXT("Initial construction keeps the authored frame under exterior hover"),TileBorder->Background==AuthoredBrush);
+		auto* Effect=CastChecked<UImage>(Tile->GetWidgetFromName(TEXT("FX_Interaction")))->GetDynamicMaterial();
+		TestEqual(TEXT("Initial construction preserves requested exterior hover"),Effect->K2_GetScalarParameterValue(TEXT("Attention")),1.f);
+	}
 	Tile->SetPreviewHovered(false);
 	TestTrue(TEXT("Hover reset restores the authored item outline"), TileBorder->Background == AuthoredBrush);
 

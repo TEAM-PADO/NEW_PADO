@@ -216,10 +216,9 @@ void UPDInventoryItemWidget::RefreshBackground()
 		return;
 	}
 	FSlateBrush Brush = bApplyUITheme ? Border_Background->Background : AuthoredBackgroundBrush;
-	if (bApplyUITheme || bSelected || IsHovered() || bPreviewHovered)
+	if (bApplyUITheme || bSelected || (Presentation.bShowItemHoverOutline && (IsHovered() || bPreviewHovered)))
 	{
-		// Keep a readable bright frame under the moving accent for the whole hover.
-		const bool bStaticHover = (IsHovered() || bPreviewHovered) && !bUnrevealed;
+		const bool bStaticHover = Presentation.bShowItemHoverOutline && (IsHovered() || bPreviewHovered) && !bUnrevealed;
 		Brush.OutlineSettings.Width = bSelected || bStaticHover
 			? Presentation.ItemStateOutlineWidth : Presentation.ItemBaseOutlineWidth;
 		Brush.OutlineSettings.Color = bSelected ? Theme.Accent : bStaticHover ? Theme.Foreground : Theme.Line;
