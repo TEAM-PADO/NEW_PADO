@@ -115,6 +115,7 @@ protected:
 	virtual void NativeOnDragLeave(const FDragDropEvent& InDragDropEvent, UDragDropOperation* InOperation) override;
 	virtual bool NativeOnDragOver(const FGeometry& InGeometry, const FDragDropEvent& InDragDropEvent, UDragDropOperation* InOperation) override;
 	virtual bool NativeOnDrop(const FGeometry& InGeometry, const FDragDropEvent& InDragDropEvent, UDragDropOperation* InOperation) override;
+	virtual int32 NativePaint(const FPaintArgs& Args, const FGeometry& Geometry, const FSlateRect& CullingRect, FSlateWindowElementList& Elements, int32 Layer, const FWidgetStyle& Style, bool bParentEnabled) const override;
 
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<USizeBox> SizeBox_Grid;
@@ -133,6 +134,7 @@ protected:
 	TObjectPtr<UImage> Image_Preview;
 
 private:
+	bool bInvalidDropPreview = false;
 	friend class FPDLootPresentationTest;
 	TWeakObjectPtr<const UObject> LootPresentationContext;
 	TMap<FGuid, double> DiscoveryStarts;

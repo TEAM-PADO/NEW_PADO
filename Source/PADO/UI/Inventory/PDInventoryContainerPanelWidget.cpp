@@ -17,6 +17,7 @@
 void UPDInventoryContainerPanelWidget::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
+	// Current presentations keep their saved WBP. The branch below is an explicit legacy opt-in.
 	if (PDInventoryUI::GetPresentation(this).bPreserveAuthoredLayout) return;
 	UScrollBox* Sections = WidgetTree->ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("InventorySectionsScroll"));
 	Sections->SetConsumeMouseWheel(EConsumeMouseWheel::WhenScrollingPossible);

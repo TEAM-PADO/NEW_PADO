@@ -229,8 +229,11 @@ void UPDLootPlacementComponent::HandleRaidStarted(const FGuid& RaidId, const int
 					UPDLootContainerComponent* Container = Box->GetLootContainer();
 					if (!Container) { Box->Destroy(); continue; }
 					/** 맵 총량과 상자 자체의 테이블을 이중 지급하지 않습니다. */
-					Container->SetRollLootAtBeginPlay(false);
-					Container->SetLootTable(nullptr);
+					if (Budget)
+					{
+						Container->SetRollLootAtBeginPlay(false);
+						Container->SetLootTable(nullptr);
+					}
 					UGameplayStatics::FinishSpawningActor(Box, Transform);
 					if (!IsValid(Box)) { continue; }
 					if (Budget)
@@ -267,16 +270,30 @@ void UPDLootPlacementComponent::HandleRaidStarted(const FGuid& RaidId, const int
 			if (!Budget->PopulateZone(Zone.ZoneId, StartingPlayerCount, *Catalog, Random, Plans, Error))
 			{
 				UE_LOG(LogPDSession, Error, TEXT("상자 내용물 배분 실패: %s"), *Error);
+				if (Containers) for (auto* Container : *Containers)
+				{
+					Container->GetOwner()->Destroy();
+					--TotalSpawned;
+				}
 				continue;
 			}
 			int32 Quantity = 0;
+			int32 Filled = 0;
 			for (int32 I = 0; I < Plans.Num(); ++I)
 			{
+				if (Plans[I].IsEmpty())
+				{
+					// There may be more candidate shells than indivisible loot bundles.
+					(*Containers)[I]->GetOwner()->Destroy();
+					--TotalSpawned;
+					continue;
+				}
 				for (const FPDItemContainerEntry& Entry : Plans[I].GetEntries()) Quantity += Entry.Item.Quantity;
 				(*Containers)[I]->ServerCommitContainer(MoveTemp(Plans[I]));
+				++Filled;
 			}
 			UE_LOG(LogPDSession, Display, TEXT("상자 구역 총량: Raid=%s Zone=%s 시작인원=%d 상자=%d 물품수량=%d"),
-				*RaidId.ToString(), *Zone.ZoneId.ToString(), StartingPlayerCount, Plans.Num(), Quantity);
+				*RaidId.ToString(), *Zone.ZoneId.ToString(), StartingPlayerCount, Filled, Quantity);
 		}
 	}
 	UE_LOG(LogPDSession, Display, TEXT("상자 배치: Raid=%s 시작인원=%d 건물=%d 추첨합계=%d 생성=%d. 맵 총량=%s"),

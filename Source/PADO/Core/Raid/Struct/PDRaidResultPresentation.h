@@ -85,7 +85,7 @@ struct PADO_API FPDRaidResultPresentation
 	UPROPERTY(BlueprintReadOnly, Category = "PADO|Raid|Result")
 	float SurvivalSeconds = 0.0f;
 
-	/** 전투/AI가 서버 확정 처치 수를 제공하기 전까지 false입니다. 0을 실제 처치 수로 해석하지 않습니다. */
+	/** 서버에서 AI 처치 수를 확정한 경우 true입니다. true일 때 0은 실제 0킬입니다. */
 	UPROPERTY(BlueprintReadOnly, Category = "PADO|Raid|Result")
 	bool bHasKillCount = false;
 
@@ -95,6 +95,13 @@ struct PADO_API FPDRaidResultPresentation
 	/** 결과 확정 뒤 실제로 보존되는 전체 개인 물품입니다. */
 	UPROPERTY(BlueprintReadOnly, Category = "PADO|Raid|Result")
 	TArray<FPDRaidResultItem> FinalItems;
+
+	/** 결과 확정 시 휴대품. 인벤토리·장비·안전주머니를 포함하며 정거장 창고는 제외합니다. */
+	UPROPERTY(BlueprintReadOnly, Category = "PADO|Raid|Result")
+	TArray<FPDRaidResultItem> ReturnedItems;
+
+	UPROPERTY(BlueprintReadOnly, Category = "PADO|Raid|Result")
+	int32 ReturnedItemCount = 0;
 
 	/** 시작 후 늘어난 물품입니다. 실패한 레이드에서는 잃기 전의 서버 스냅샷과 비교합니다. */
 	UPROPERTY(BlueprintReadOnly, Category = "PADO|Raid|Result")

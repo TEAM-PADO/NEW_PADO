@@ -40,6 +40,7 @@
 #include "UI/Map/PDMapScreenWidget.h"
 #include "UI/Save/PDSaveStatusWidget.h"
 #include "NPC/PDServiceNPC.h"
+#include "EngineUtils.h"
 #include "PADO/Inventory/PDInventoryCommandComponent.h"
 #include "UI/NPC/PDServiceNPCUIUtils.h"
 #include "UI/NPC/PDTradeViewModel.h"
@@ -85,6 +86,7 @@ namespace
 			{
 				return false;
 			}
+			if (Owner->HandleJournalShortcut(Event.GetKey())) return true;
 			if (Owner->HandleRaidHUDKey(Event.GetKey())) return true;
 			return Event.GetKey() == EKeys::Escape && Owner->OpenGameMenu();
 		}
@@ -165,7 +167,7 @@ bool UPDUISubsystem::CanLeaveRaid() const
 	return Raid && PlayerState && !bRaidLeavePending && !Raid->HasMatchEnded() && !Raid->IsPlayerExiting(PlayerState);
 }
 
-void UPDUISubsystem::PresentRaidResult(bool bExtracted, bool bPartyResolved, float DeathTransitionSeconds)
+void UPDUISubsystem::PresentRaidResult(bool bExtracted, bool bPartyResolved)
 {
 	UWorld* World = GetWorld();
 	UGameInstance* Instance = World ? World->GetGameInstance() : nullptr;
@@ -179,14 +181,14 @@ void UPDUISubsystem::PresentRaidResult(bool bExtracted, bool bPartyResolved, flo
 	{
 		PDUIAudio::Spawn(World, EPDUIFeedbackSound::ExtractionSuccess, true);
 	}
-	if (Loading->IsShowingRaidReturn() || (!bExtracted && DeathTransitionSeconds <= 0.0f))
+	if (Loading->IsShowingRaidReturn())
 	{
 		return;
 	}
 
-	PushRaidResult([bExtracted, bPartyResolved, DeathTransitionSeconds](UPDRaidResultWidget& Widget)
+	PushRaidResult([bExtracted, bPartyResolved](UPDRaidResultWidget& Widget)
 	{
-		Widget.Setup(bExtracted, bPartyResolved, DeathTransitionSeconds);
+		Widget.Setup(bExtracted, bPartyResolved);
 	});
 }
 
@@ -196,6 +198,13 @@ void UPDUISubsystem::AcknowledgeRaidResult()
 	if (UPDLoadingScreenSubsystem* Loading = Instance ? Instance->GetSubsystem<UPDLoadingScreenSubsystem>() : nullptr)
 	{
 		Loading->AcknowledgeRaidResult(GetWorld());
+	}
+	if (APDPlayerController* Controller = GetWorld() ? Cast<APDPlayerController>(GetLocalPlayer()->GetPlayerController(GetWorld())) : nullptr)
+	{
+		if (const APDRaidGameState* State = GetWorld()->GetGameState<APDRaidGameState>())
+		{
+			Controller->ServerAcknowledgeRaidResult(State->GetRaidId());
+		}
 	}
 }
 
@@ -758,11 +767,14 @@ void UPDUISubsystem::HandleOpenedServiceChanged()
 	}
 
 	// 서버가 이용을 끝냈거나(거리를 벗어남·출격 준비) 다른 NPC로 바뀌었다. 먼저 비워서 이 닫힘이 서버로 다시 가지 않게 한다.
-	ServiceScreen.Reset();
-	ServiceScreenNPC.Reset();
-	if (Screen && Screen->IsActivated())
+	const bool bRetarget = Screen && Screen->IsActivated() && NPC &&
+		NPC->ActorHasTag(TEXT("PD.Station.MenuService")) && ServiceScreenNPC.IsValid() &&
+		ServiceScreenNPC->ActorHasTag(TEXT("PD.Station.MenuService"));
+	if (!bRetarget)
 	{
-		RemoveWidget(Screen);
+		ServiceScreen.Reset();
+		ServiceScreenNPC.Reset();
+		if (Screen && Screen->IsActivated()) RemoveWidget(Screen);
 	}
 	if (!NPC)
 	{
@@ -780,7 +792,7 @@ void UPDUISubsystem::HandleOpenedServiceChanged()
 	{
 		ScreenClass = LoadClass<UPDNPCTradeWidget>(nullptr, PDUISubsystem::DefaultNPCScreenPath);
 	}
-	Screen = ScreenClass ? Cast<UPDNPCTradeWidget>(PushWidgetToLayer(EPDUILayer::Menu, ScreenClass)) : nullptr;
+	if (!bRetarget) Screen = ScreenClass ? Cast<UPDNPCTradeWidget>(PushWidgetToLayer(EPDUILayer::Menu, ScreenClass)) : nullptr;
 	if (!Screen)
 	{
 		UE_LOG(LogPDUI, Warning, TEXT("NPC screen could not be opened (class %s)."), *GetNameSafe(ScreenClass));
@@ -790,9 +802,10 @@ void UPDUISubsystem::HandleOpenedServiceChanged()
 	ServiceScreen = Screen;
 	ServiceScreenNPC = NPC;
 	// 창은 다시 쓰일 수 있다(CommonUI 풀). 이전 연결을 지우고 이번 창에만 묶는다.
-	Screen->OnDeactivated().RemoveAll(this);
-	Screen->OnDeactivated().AddUObject(this, &ThisClass::HandleServiceScreenDeactivated, TWeakObjectPtr<UPDNPCTradeWidget>(Screen), TWeakObjectPtr<const APDServiceNPC>(NPC));
-	if (NPC->ActorHasTag(TEXT("PD.Station.MenuService")) && PrimaryLayout)
+	if (bRetarget) Screen->OnDeactivated().Remove(ServiceScreenDeactivatedHandle);
+	else Screen->OnDeactivated().RemoveAll(this);
+	ServiceScreenDeactivatedHandle = Screen->OnDeactivated().AddUObject(this, &ThisClass::HandleServiceScreenDeactivated, TWeakObjectPtr<UPDNPCTradeWidget>(Screen), TWeakObjectPtr<const APDServiceNPC>(NPC));
+	if (!bRetarget && NPC->ActorHasTag(TEXT("PD.Station.MenuService")) && PrimaryLayout)
 	{
 		const auto* HUDLayer = PrimaryLayout->GetLayerStack(EPDUILayer::HUD);
 		if (auto* Hub = HUDLayer ? HUDLayer->GetActiveWidget() : nullptr)
@@ -836,6 +849,23 @@ void UPDUISubsystem::HandleOpenedServiceChanged()
 	}
 }
 
+void UPDUISubsystem::OpenStationQuest(const FName NpcId,const FName QuestId)
+{
+	auto* Commands = ServiceCommands.Get();
+	if (!IsInStation() || !Commands || NpcId.IsNone()) return;
+	for (TActorIterator<APDServiceNPC> It(GetWorld()); It; ++It)
+	{
+		if (!It->ActorHasTag(TEXT("PD.Station.MenuService")) || It->GetDataHandle().RowName != NpcId || !Commands->CanAccessService(**It)) continue;
+		StationReturnNPC = *It;
+		StationReturnBookmark = FPDNPCMenuBookmark();
+		StationReturnBookmark.ServiceTab = EPDServiceTab::Quest;
+		StationReturnBookmark.OfferId = QuestId;
+		bStationServiceReturnPending = true;
+		Commands->RequestOpenStationService(NpcId);
+		return;
+	}
+}
+
 bool UPDUISubsystem::OpenInventoryFromStationService(UPDNPCTradeWidget& Screen)
 {
 	auto* Controller = Cast<APDPlayerController>(Screen.GetOwningPlayer());
@@ -854,6 +884,10 @@ bool UPDUISubsystem::OpenInventoryFromStationService(UPDNPCTradeWidget& Screen)
 	const TWeakObjectPtr<UPDInventoryScreenWidget> WeakInventory(Inventory);
 	Inventory->OnDeactivated().AddWeakLambda(this, [this, WeakNPC, WeakInventory, OriginalWorld, Bookmark]
 	{
+		// A journal pushed above inventory covers it temporarily; return to the NPC only when inventory closes.
+		if (const auto* Stack=PrimaryLayout?PrimaryLayout->GetLayerStack(EPDUILayer::GameMenu):nullptr)
+			if (auto* Covered=WeakInventory.Get();Covered && Stack->GetWidgetList().Contains(Covered)
+				&& !Stack->GetWidgetList().IsEmpty() && Stack->GetWidgetList().Last()!=Covered) return;
 		// Unbinding destroys this delegate's captures. Copy the continuation first.
 		auto* UI = this;
 		const auto ReturnNPC = WeakNPC;

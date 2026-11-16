@@ -161,6 +161,17 @@ bool UPDSettingsScreenWidget::NativeOnHandleBackAction()
 	return true;
 }
 
+FReply UPDSettingsScreenWidget::NativeOnKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent)
+{
+	if (InKeyEvent.GetKey() == EKeys::R && !InKeyEvent.IsControlDown() && !InKeyEvent.IsAltDown()
+		&& Button_Defaults->GetIsEnabled() && (!Stack_Dialogs || !Stack_Dialogs->GetActiveWidget()))
+	{
+		HandleDefaultsClicked();
+		return FReply::Handled();
+	}
+	return Super::NativeOnKeyDown(InGeometry, InKeyEvent);
+}
+
 UWidget* UPDSettingsScreenWidget::NativeGetDesiredFocusTarget() const
 {
 	if (const TObjectPtr<UPDSettingsPanelWidget>* Panel = Panels.Find(GetActiveTab()))
@@ -257,6 +268,7 @@ void UPDSettingsScreenWidget::HandleViewModelFieldChanged(UObject* ViewModel, UE
 
 void UPDSettingsScreenWidget::RefreshButtons()
 {
+	Button_Apply->SetVisibility(SettingsViewModel->HasPendingChanges() ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 	Button_Apply->SetIsEnabled(!bGameExitPending && !SettingsViewModel->IsVideoConfirmationPending() && SettingsViewModel->HasPendingChanges());
 	Button_Defaults->SetIsEnabled(!bGameExitPending && (SettingsViewModel->IsAvailable() || GetActiveTab() == EPDSettingsTab::KeyBindings));
 	Button_Cancel->SetIsEnabled(!bGameExitPending);

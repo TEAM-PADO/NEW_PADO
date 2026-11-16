@@ -117,6 +117,9 @@ public:
 	/** 이 플레이어의 몸이 이 컨테이너를 쓸 수 있는가. 살아 있고, 손이 닿고, 가려지지 않아야 한다. */
 	bool CanAccessContainer(const UPDLootContainerComponent& Container) const;
 
+	/** 정거장 휴지통 탭에서 현재 정거장의 공용함을 연다. */
+	void RequestOpenStationTrash();
+
 	// ── 개인 창고 열람 세션 ─────────────────────────────────────
 
 	/**
@@ -185,6 +188,9 @@ private:
 	void ServerOpenStationService(FName NpcId);
 
 	UFUNCTION(Server, Reliable)
+	void ServerOpenStationTrash();
+
+	UFUNCTION(Server, Reliable)
 	void ServerSubmitCommand(int32 RequestId, const FPDInventoryCommand& Command);
 
 	UFUNCTION(Client, Reliable)
@@ -223,7 +229,7 @@ private:
 	void OnRep_OpenedContainer();
 
 	/** 열어 둔 컨테이너와 창고를 모두 닫는다. */
-	void CloseContainerAuthority();
+	void CloseContainerAuthority(bool bCloseService = true);
 	void SetOpenedContainer(UPDLootContainerComponent* Container);
 	void SetOpenedStashAccess(UPDStashAccessComponent* Access);
 

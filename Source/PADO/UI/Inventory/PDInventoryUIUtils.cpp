@@ -433,6 +433,8 @@ namespace PDInventoryUI
 			return GetText(TEXT("Status.NotReady"));
 		case EPDInventoryCommandStatus::DropFailed:
 			return GetText(TEXT("Result.DropFailed"));
+		case EPDInventoryCommandStatus::StationTrashFull:
+			return NSLOCTEXT("PDInventory", "StationTrashFull", "휴지통이 가득 찼습니다.");
 		case EPDInventoryCommandStatus::Rejected:
 		default:
 			break;

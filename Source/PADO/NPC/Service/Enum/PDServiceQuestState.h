@@ -9,5 +9,7 @@ enum class EPDServiceQuestState : uint8
 	/** Completed */
 	Completed,
 	/** Accepted or completed (`A:Accepted`) */
-	Accepted
+	Accepted,
+	/** Goals achieved, reward may still be unclaimed. */
+	GoalCompleted
 };

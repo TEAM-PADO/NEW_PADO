@@ -201,7 +201,7 @@ namespace PDServiceNPCUI
 				Stack.ItemId = Entry.Item.ItemId.GetTagName();
 				Stack.DisplayName = PDInventoryUI::GetDisplayName(Definition, Entry.Item);
 				Stack.Description = UPDTradeViewModel::Text(TEXT("Sell.PricePending"));
-				Stack.Icon = Definition ? TSoftObjectPtr<UTexture2D>(Definition->Icon.Get()) : nullptr;
+				Stack.Icon = Definition ? Definition->Icon : nullptr;
 				Stack.AvailableQuantity = FMath::Max(Entry.Item.Quantity, 1);
 				// 판매 칸을 가방과 같은 타일로 그린다.
 				Stack.Item = Entry.Item;
@@ -210,8 +210,9 @@ namespace PDServiceNPCUI
 		return Snapshot;
 	}
 
-	bool CanSubmitQuest(const FPDServiceQuestData& Quest, const UPDInventoryComponent* Inventory)
+	bool CanSubmitQuest(const FPDServiceQuestData& Quest, const UPDInventoryComponent* Inventory,const UPDServiceComponent* Service,FName QuestId)
 	{
+		if(!Quest.Objectives.IsEmpty() && (!Service || !Service->AreQuestGoalsMet(QuestId))) return false;
 		const UPDItemCatalog* Catalog = Inventory ? Inventory->GetCatalog() : nullptr;
 		if (!Catalog) return false;
 		const auto Defined = [Catalog](FName Id, FGameplayTag& OutTag)
@@ -246,10 +247,10 @@ namespace PDServiceNPCUI
 		for (const FName Id : Data->Quests)
 		{
 			const FPDServiceQuestData* Quest = Quests->FindRow<FPDServiceQuestData>(Id, TEXT("Quest marker"), false);
-			if (!Quest || Quest->bAutoAccept || State.CompletedQuests.Contains(Id)) continue;
+			if (!Quest || (Quest->bAutoAccept && Quest->Objectives.IsEmpty()) || State.CompletedQuests.Contains(Id)) continue;
 			if (State.AcceptedQuests.Contains(Id))
 			{
-				if (CanSubmitQuest(*Quest, Inventory)) return EPDQuestMarker::Ready;
+				if (CanSubmitQuest(*Quest, Inventory,&Service,Id)) return EPDQuestMarker::Ready;
 			}
 			else if (Service.HasQuestPrerequisite(*Quest))
 			{

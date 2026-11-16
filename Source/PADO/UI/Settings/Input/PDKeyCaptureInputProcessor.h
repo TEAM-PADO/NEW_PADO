@@ -15,6 +15,9 @@
 class FPDKeyCaptureInputProcessor : public IInputProcessor
 {
 public:
+	using FCaptureScope = TFunction<bool(FSlateApplication&, uint32, const TOptional<FVector2D>&)>;
+	void SetCaptureScope(FCaptureScope InScope) { CaptureScope = MoveTemp(InScope); PressedKeys.Reset(); }
+	void ResetPendingKeys() { PressedKeys.Reset(); }
 	virtual void Tick(const float DeltaTime, FSlateApplication& SlateApp, TSharedRef<ICursor> Cursor) override {}
 	virtual bool HandleKeyDownEvent(FSlateApplication& SlateApp, const FKeyEvent& InKeyEvent) override;
 	virtual bool HandleKeyUpEvent(FSlateApplication& SlateApp, const FKeyEvent& InKeyEvent) override;
@@ -31,6 +34,8 @@ public:
 	bool IsCancelled() const { return bIsCancelled; }
 
 private:
+	bool Accepts(FSlateApplication& App, uint32 User, const TOptional<FVector2D>& Position = {});
+	FCaptureScope CaptureScope;
 	void HandlePressed(const FKey& Key);
 	void HandleReleased(const FKey& Key);
 	bool IsFinished() const { return CapturedKey.IsSet() || bIsCancelled; }

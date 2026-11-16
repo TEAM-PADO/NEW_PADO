@@ -52,12 +52,16 @@
 #include "AssetCompilingManager.h"
 #include "UI/Inventory/PDItemPresentationData.h"
 #include "UI/Inventory/PDItemTooltipWidget.h"
+#include "UI/Inventory/PDItemActionMenuWidget.h"
+#include "Components/Button.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
 #include "UI/Inventory/PDInventoryPresentation.h"
 #include "AbilitySystemComponent.h"
 #include "AbilitySystem/Attribute/PDCombatAttributeSet.h"
 #include "Widgets/SOverlay.h"
 #include "Materials/MaterialInstanceDynamic.h"
+
+namespace PDInventoryControlsTests { bool Capture(const TSharedRef<SWidget>& Slate,const TCHAR* Name,FVector2D Size,float DeltaSeconds); }
 
 /** Only replaces transport in UI tests; inventory state and its change notifications remain real. */
 struct FPDInventoryViewModelTestAccess
@@ -588,7 +592,10 @@ bool FPDInteractionDetailsTest::RunTest(const FString&)
 	Tile->Setup(nullptr, Item, 0, 96.f, false);
 	auto* FX = Cast<UImage>(Tile->GetWidgetFromName(TEXT("FX_Interaction")));
 	if (!TestNotNull(TEXT("The authored interaction layer exists"), FX)) return false;
+	const auto RestingTileBrush=CastChecked<UBorder>(Tile->GetWidgetFromName(TEXT("Border_Background")))->Background;
 	Tile->SetPreviewHovered(true);
+	if(!PDInventoryUI::GetPresentation(Tile).bShowItemHoverOutline)
+		TestTrue(TEXT("Exterior hover does not add a second static stroke"),CastChecked<UBorder>(Tile->GetWidgetFromName(TEXT("Border_Background")))->Background==RestingTileBrush);
 	Tile->AccentMotion.Advance(*Tile, .05f);
 	TestTrue(TEXT("Hover fades in between zero and full focus"), Tile->AccentMotion.Level > 0.f && Tile->AccentMotion.Level < 1.f);
 	TestEqual(TEXT("The effect cannot intercept pointer input"), FX->GetVisibility(), ESlateVisibility::HitTestInvisible);
@@ -620,11 +627,6 @@ bool FPDInteractionDetailsTest::RunTest(const FString&)
 			+ SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Top).Padding(FMargin(20,130,0,0))[TileSlate]
 			+ SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Top).Padding(FMargin(144,16,0,0))[HoverSlate];
 		FAssetCompilingManager::Get().FinishAllCompilation();
-		FWidgetRenderer Renderer(false);
-		const FString Directory = FPaths::ProjectSavedDir() / TEXT("Automation/InteractionDetails");
-		IFileManager::Get().MakeDirectory(*Directory, true);
-		auto* Target = FWidgetRenderer::CreateTargetFor(FVector2D(540,420), TF_Bilinear, false);
-		Target->AddToRoot();
 		for (int32 Frame = 0; Frame <= 41; ++Frame)
 		{
 			if (Frame == 1) { Tile->SetPreviewHovered(true); Hover->SetVisibility(ESlateVisibility::HitTestInvisible); Hover->BeginEntrance(); }
@@ -632,23 +634,32 @@ bool FPDInteractionDetailsTest::RunTest(const FString&)
 			if (Frame == 33) { Tile->SetPreviewHovered(false); Hover->SetVisibility(ESlateVisibility::Collapsed); }
 			if (Frame == 34) Tile->SetSelected(false);
 			Tile->AccentMotion.Advance(*Tile, Frame == 0 ? 0.f : .02f);
-			Renderer.DrawWidget(Target, Composite, FVector2D(540,420), .02f);
-			Renderer.DrawWidget(Target, Composite, FVector2D(540,420), 0.f);
-			{
-				FImage Image; TArray64<uint8> Bytes;
-				if (FImageUtils::GetRenderTargetImage(Target, Image))
-				{
-					if (Image.Format == ERawImageFormat::BGRA8)
-					{
-						for (FColor& Pixel : Image.AsBGRA8()) Pixel = FLinearColor(Pixel.R/255.f,Pixel.G/255.f,Pixel.B/255.f,Pixel.A/255.f).ToFColorSRGB();
-						Image.GammaSpace = EGammaSpace::sRGB;
-					}
-					FImageUtils::CompressImage(Bytes, TEXT("PNG"), Image);
-					TestTrue(TEXT("Actual interaction animation frame saves"), FFileHelper::SaveArrayToFile(Bytes, *(Directory / FString::Printf(TEXT("Frame_%02d.png"), Frame))));
-				}
-			}
+			TestTrue(TEXT("Actual interaction frame saves"),PDInventoryControlsTests::Capture(Composite,*FString::Printf(TEXT("Frame_%02d.png"),Frame),FVector2D(540,420),.02f));
 		}
-		Target->RemoveFromRoot();
+		auto* Menu = CreateWidget<UPDItemActionMenuWidget>(C.Controller, PDInventoryUI::GetPresentation(Tile).ActionMenuClass.LoadSynchronous());
+		const auto MenuSlate=Menu->TakeWidget();
+		Menu->Configure(nullptr,Item,0,false,false,INDEX_NONE,FVector2D(144,16));
+		const TSharedRef<SWidget> ContextState=SNew(SOverlay)
+			+ SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Top).Padding(FMargin(20,130,0,0))[TileSlate]
+			+ SOverlay::Slot()[MenuSlate];
+		auto* Drop=CastChecked<UButton>(Menu->GetWidgetFromName(TEXT("Button_Drop")));
+		const auto MenuBrush=CastChecked<UBorder>(Menu->GetWidgetFromName(TEXT("Panel_Menu")))->Background;
+		FVector2D RestingMenuSize=FVector2D::ZeroVector;
+		for (const bool Hovered : {false,true})
+		{
+			if (Hovered) Drop->TakeWidget()->OnMouseEnter(Drop->GetCachedGeometry(),FPointerEvent());
+			TestTrue(TEXT("Actual context state saves"),PDInventoryControlsTests::Capture(ContextState,Hovered ? TEXT("Context-Hover.png") : TEXT("Context-Resting.png"),FVector2D(540,420),0.f));
+			const auto Size=Menu->GetWidgetFromName(TEXT("Panel_Menu"))->GetDesiredSize();
+			if(!Hovered)RestingMenuSize=Size;
+			else TestTrue(TEXT("Hover cannot change the menu panel size"),Size.Equals(RestingMenuSize,.1f));
+		}
+		const float ActionHeight=Drop->GetCachedGeometry().GetLocalSize().Y;
+		for(const FName Name:{FName(TEXT("Button_Use")),FName(TEXT("Button_Split")),FName(TEXT("Button_Quickslot"))})
+			if(const auto* Action=Menu->GetWidgetFromName(Name);Action && Action->IsVisible())
+				TestTrue(TEXT("Visible context actions share one authored row height"),FMath::IsNearlyEqual(Action->GetCachedGeometry().GetLocalSize().Y,ActionHeight,.1f));
+		Drop->TakeWidget()->OnMouseLeave(FPointerEvent());
+		Menu->ConfigureForStash(nullptr,Item,0,FVector2D(144,16));
+		TestTrue(TEXT("Context reuse preserves its authored panel contour"),CastChecked<UBorder>(Menu->GetWidgetFromName(TEXT("Panel_Menu")))->Background==MenuBrush);
 	}
 	Tile->AccentMotion.Reset(*Tile);
 	return true;
@@ -688,11 +699,14 @@ bool FPDLootPresentationTest::RunTest(const FString&)
     if (!TestNotNull(TEXT("Existing container data reaches the screen"), Searching)) return false;
     const FGuid Id = Searching->GetItem().InstanceId;
     TestEqual(TEXT("Opening known loot does not queue discovery"), Grid->DiscoveryStarts.Num(), 0);
-    TestEqual(TEXT("Existing revealing flag drives the magnifier"), Searching->GetWidgetFromName(TEXT("Panel_Searching"))->GetVisibility(), ESlateVisibility::HitTestInvisible);
+    TestNotNull(TEXT("Search is a slot-local sweep image"), Cast<UImage>(Searching->GetWidgetFromName(TEXT("Panel_Searching"))));
+    TestNull(TEXT("Inventory has no duplicate journal entry"), Screen->GetWidgetFromName(TEXT("Button_Journal")));
+    TestNull(TEXT("Container has no added search progress bar"), Screen->GetWidgetFromName(TEXT("LootSearchProgress")));
+    TestEqual(TEXT("Existing revealing flag drives the slot-local search"), Searching->GetWidgetFromName(TEXT("Panel_Searching"))->GetVisibility(), ESlateVisibility::HitTestInvisible);
     TestEqual(TEXT("Search hides the actual item icon"), Searching->Image_Icon->GetVisibility(), ESlateVisibility::Collapsed);
     TestEqual(TEXT("Search hides actual quantity"), Searching->Text_Count->GetVisibility(), ESlateVisibility::Collapsed);
     TestTrue(TEXT("Search animation has a running timer"), Searching->LootMotionTimer.IsValid());
-    TestEqual(TEXT("Waiting loot has the unidentified symbol"), FindTile(Grenade)->GetWidgetFromName(TEXT("Text_Unidentified"))->GetVisibility(), ESlateVisibility::HitTestInvisible);
+    TestTrue(TEXT("Waiting loot stays blank until searched"), CastChecked<UTextBlock>(FindTile(Grenade)->GetWidgetFromName(TEXT("Text_Unidentified")))->GetText().IsEmpty());
     int32 Notifications = 0;
     Model->OnContainerItemRevealed.AddLambda([&Notifications](const auto&, bool) { ++Notifications; });
     Container->ServerRevealItemKindFor(C.State, Heal);
@@ -703,7 +717,7 @@ bool FPDLootPresentationTest::RunTest(const FString&)
     auto* Revealed = FindTile(Heal);
     TestEqual(TEXT("A grid refresh resumes the original animation time"), Revealed->DiscoveryStartedAt, OriginalStart);
     TestEqual(TEXT("Existing ViewModel deduplicates reveal notifications"), Notifications, 1);
-    TestEqual(TEXT("Completion removes the magnifier"), Revealed->GetWidgetFromName(TEXT("Panel_Searching"))->GetVisibility(), ESlateVisibility::Collapsed);
+    TestEqual(TEXT("Completion removes the search sweep"), Revealed->GetWidgetFromName(TEXT("Panel_Searching"))->GetVisibility(), ESlateVisibility::Collapsed);
     TestEqual(TEXT("Discovery cannot intercept pointer input"), Revealed->GetWidgetFromName(TEXT("FX_Discovery"))->GetVisibility(), ESlateVisibility::HitTestInvisible);
     Revealed->SetPreviewHovered(true); Revealed->SetPreviewHovered(false);
     TestEqual(TEXT("Hover does not cancel discovery"), Revealed->DiscoveryStartedAt, OriginalStart);
@@ -719,6 +733,19 @@ bool FPDLootPresentationTest::RunTest(const FString&)
     Opened->SetObjectPropertyValue_InContainer(C.Commands, Container); C.Commands->OnOpenedContainerChanged.Broadcast();
     TestEqual(TEXT("Reopening known loot does not replay effects"), Grid->DiscoveryStarts.Num(), 0);
     TestEqual(TEXT("Reopening does not emit an extra reveal notification"), Notifications, 1);
+	// Dispatch the real tile double-click handler without a mouse-leave event.
+	auto* QuickMoveTile = FindTile(Known);
+	if (!TestNotNull(TEXT("Known loot is available for stationary-pointer quick move"), QuickMoveTile)) return false;
+	const FPDItemInstance MovingItem = QuickMoveTile->GetItem();
+	Screen->ShowTooltip(MovingItem);
+	auto* TooltipProperty = FindFProperty<FObjectProperty>(Screen->GetClass(), TEXT("Tooltip"));
+	auto* ActiveTooltip = Cast<UPDItemTooltipWidget>(TooltipProperty->GetObjectPropertyValue_InContainer(Screen));
+	if (!TestNotNull(TEXT("Hover card exists before moving"), ActiveTooltip)) return false;
+	TestEqual(TEXT("Hover card is visible before moving"), ActiveTooltip->GetVisibility(), ESlateVisibility::HitTestInvisible);
+	const FPointerEvent DoubleClick(0, FVector2D::ZeroVector, FVector2D::ZeroVector,
+		TSet<FKey>(), EKeys::LeftMouseButton, 0.f, FModifierKeysState());
+	TestTrue(TEXT("The real double-click handler consumes quick move"), QuickMoveTile->NativeOnMouseButtonDoubleClick(FGeometry(), DoubleClick).IsEventHandled());
+	TestEqual(TEXT("Quick move clears the tooltip without mouse leave"), ActiveTooltip->GetVisibility(), ESlateVisibility::Collapsed);
     Model->OnContainerItemRevealed.Clear(); Screen->DeactivateWidget();
     return true;
 }

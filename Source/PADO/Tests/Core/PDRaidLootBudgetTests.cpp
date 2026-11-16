@@ -1,5 +1,6 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
+#include "Misc/ScopeExit.h"
 #include "NativeGameplayTags.h"
 #include "Engine/StaticMesh.h"
 #include "Inventory/Loot/PDRaidLootDefinition.h"
@@ -15,11 +16,15 @@
 #include "AI/RangedEnemy/Equipment/PDAIEquipmentComponent.h"
 #include "AI/RangedEnemy/Equipment/PDAIEquipmentPreset.h"
 #include "Item/Trait/PDItemMagazineTrait.h"
+#include "Item/Trait/PDItemAmmoTrait.h"
 
 namespace PDRaidLootBudgetTests
 {
 	UE_DEFINE_GAMEPLAY_TAG_STATIC(MaterialA, "Item.Id.Test.RaidLoot.MaterialA");
 	UE_DEFINE_GAMEPLAY_TAG_STATIC(MaterialB, "Item.Id.Test.RaidLoot.MaterialB");
+	UE_DEFINE_GAMEPLAY_TAG_STATIC(Ammo, "Item.Id.Test.RaidLoot.Ammo");
+	UE_DEFINE_GAMEPLAY_TAG_STATIC(Weapon, "Item.Id.Test.RaidLoot.Weapon");
+	UE_DEFINE_GAMEPLAY_TAG_STATIC(Caliber, "Item.Caliber.Test.RaidLoot");
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDRaidLootBudgetTest, "PADO.Core.Raid.LootBudget",
@@ -90,6 +95,78 @@ bool FPDRaidLootBudgetTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDRaidLootBundleTest, "PADO.Core.Raid.LootBundles",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDRaidLootBundleTest::RunTest(const FString& Parameters)
+{
+	using namespace PDRaidLootBudgetTests;
+	auto* Material = NewObject<UPDItemDefinition>();
+	Material->ItemId = MaterialA;
+	Material->MaxStackSize = 20;
+	Material->Presentation.StaticMesh = NewObject<UStaticMesh>(Material);
+	auto* Ammunition = NewObject<UPDItemDefinition>();
+	Ammunition->ItemId = Ammo;
+	Ammunition->MaxStackSize = 60; // Deliberately not divisible by a 24-round magazine.
+	Ammunition->Presentation.StaticMesh = NewObject<UStaticMesh>(Ammunition);
+	auto* AmmoTrait = NewObject<UPDItemAmmoTrait>(Ammunition);
+	AmmoTrait->Caliber = Caliber;
+	Ammunition->Traits.Add(AmmoTrait);
+	auto* Gun = NewObject<UPDItemDefinition>();
+	Gun->ItemId = Weapon;
+	Gun->MaxStackSize = 1;
+	Gun->Presentation.StaticMesh = NewObject<UStaticMesh>(Gun);
+	auto* Magazine = NewObject<UPDItemMagazineTrait>(Gun);
+	Magazine->Caliber = Caliber;
+	Magazine->Capacity = 24;
+	Magazine->StartingAmmoItemId = Ammo;
+	Gun->Traits.Add(Magazine);
+	auto* Catalog = NewObject<UPDItemCatalog>();
+	FString Error;
+	if (!TestTrue(TEXT("Magazine fixture initializes"), Catalog->Initialize({Material, Ammunition, Gun}, Error))) { AddError(Error); return false; }
+	TestEqual(TEXT("Ammo bundle reads the actual weapon capacity"), Catalog->FindLootBundleSize(Ammo), 24);
+	TestEqual(TEXT("Ordinary materials remain individual units"), Catalog->FindLootBundleSize(MaterialA), 1);
+	auto* Budget = NewObject<UPDRaidLootDefinition>();
+	auto& Zone = Budget->Zones.AddDefaulted_GetRef();
+	Zone.ZoneId = TEXT("Bundles");
+	auto& MaterialGoal = Zone.Items.AddDefaulted_GetRef(); MaterialGoal.ItemId = MaterialA; MaterialGoal.GoalPerPlayer = 20;
+	auto& AmmoGoal = Zone.Items.AddDefaulted_GetRef(); AmmoGoal.ItemId = Ammo; AmmoGoal.GoalPerPlayer = 17;
+	TSet<FString> Layouts;
+	bool bMultipleMaterials = false, bDifferentKinds = false;
+	for (int32 Players = 1; Players <= 4; ++Players)
+	{
+		for (int32 Seed = 0; Seed < 32; ++Seed)
+		{
+			TArray<FPDItemContainer> Boxes; Boxes.Init(FPDItemContainer(3, 0.f), 12);
+			FRandomStream Random(Seed);
+			if (!TestTrue(TEXT("All bundles fit"), Budget->PopulateZone(Zone.ZoneId, Players, *Catalog, Random, Boxes, Error))) { AddError(Error); return false; }
+			int32 TotalMaterial = 0, TotalAmmo = 0;
+			FString Layout;
+			TSet<int32> KindCounts;
+			for (const auto& Box : Boxes)
+			{
+				TestFalse(TEXT("Enough bundles fill every box"), Box.IsEmpty());
+				TestTrue(TEXT("Distributed stacks stay valid"), Box.Validate(*Catalog, Error));
+				const int32 Materials = Box.CountByItemId(MaterialA), Rounds = Box.CountByItemId(Ammo);
+				TotalMaterial += Materials; TotalAmmo += Rounds;
+				bMultipleMaterials |= Materials > 1;
+				KindCounts.Add((Materials > 0 ? 1 : 0) + (Rounds > 0 ? 1 : 0));
+				Layout += FString::Printf(TEXT("%d/%d;"), Materials, Rounds);
+				for (const auto& Entry : Box.GetEntries())
+					if (Entry.Item.ItemId == Ammo) TestEqual(TEXT("Every ammo stack contains full magazines, including after merging"), Entry.Item.Quantity % 24, 0);
+			}
+			TestEqual(TEXT("Material supply is conserved"), TotalMaterial, 30 * Players);
+			TestEqual(TEXT("Ammo rounds up once for the zone, never once per box"), TotalAmmo, FMath::CeilToInt32(17 * Players * 1.5 / 24) * 24);
+			if (Players == 1) Layouts.Add(Layout);
+			bDifferentKinds |= KindCounts.Num() > 1;
+		}
+	}
+	TestTrue(TEXT("The seed changes the loot layout"), Layouts.Num() > 1);
+	TestTrue(TEXT("Materials can appear in multi-item bundles"), bMultipleMaterials);
+	TestTrue(TEXT("Boxes have different numbers of item kinds"), bDifferentKinds);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDVastatiaPlaySetupTest, "PADO.Core.Raid.VastatiaPlaySetup",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
@@ -107,8 +184,19 @@ bool FPDVastatiaPlaySetupTest::RunTest(const FString& Parameters)
 	FString Error;
 	if (!TestTrue(TEXT("Real item catalog initializes"), Catalog->Initialize(Definitions, Error))) { AddError(Error); return false; }
 	if (!TestTrue(TEXT("All configured loot is present in the real catalog"), Budget->ValidateBudget(Catalog, Error))) { AddError(Error); return false; }
-	auto* Map = LoadObject<UWorld>(nullptr, TEXT("/Game/PADO/Levels/L_RaidJGE.L_RaidJGE"));
-	auto* AIMap = LoadObject<UWorld>(nullptr, TEXT("/Game/PADO/Levels/L_RaidJGE_ETC.L_RaidJGE_ETC"));
+	const TCHAR* MapPath=TEXT("/Game/PADO/Levels/L_RaidJGE.L_RaidJGE");
+	const TCHAR* AIMapPath=TEXT("/Game/PADO/Levels/L_RaidJGE_ETC.L_RaidJGE_ETC");
+	const bool bMapWasLoaded=FindObject<UWorld>(nullptr,MapPath)!=nullptr;
+	const bool bAIMapWasLoaded=FindObject<UWorld>(nullptr,AIMapPath)!=nullptr;
+	auto* Map = LoadObject<UWorld>(nullptr,MapPath);
+	auto* AIMap = LoadObject<UWorld>(nullptr,AIMapPath);
+	// Loading a world asset initializes world subsystems. Deinitialize only worlds this
+	// fixture loaded, so a later UI test's GC cannot destroy an initialized subsystem.
+	ON_SCOPE_EXIT
+	{
+		if (AIMap && !bAIMapWasLoaded) AIMap->CleanupWorld();
+		if (Map && !bMapWasLoaded) Map->CleanupWorld();
+	};
 	if (!TestNotNull(TEXT("Vastatia map"), Map) || !TestNotNull(TEXT("Vastatia enemy sublevel"), AIMap)) return false;
 	const APDRaidLootZoneLayout* Layout = nullptr;
 	for (const AActor* Actor : AIMap->PersistentLevel->Actors)
@@ -166,10 +254,13 @@ bool FPDVastatiaPlaySetupTest::RunTest(const FString& Parameters)
 			for (const auto& Goal : Zone.Items)
 			{
 				int32 Actual = 0, Expected = 0;
-				Budget->GetQuantity(Goal, N, Expected);
+				Budget->GetQuantity(Goal, N, Expected, Catalog);
 				for (const auto& Box : Boxes) Actual += Box.CountByItemId(Goal.ItemId);
 				TestEqual(TEXT("No configured material, ammo or consumable was lost"), Actual, Expected);
 			}
+			for (const auto& Box : Boxes)
+				for (const auto& Entry : Box.GetEntries())
+					TestEqual(TEXT("Real loot never splits an ammo magazine"), Entry.Item.Quantity % Catalog->FindLootBundleSize(Entry.Item.ItemId), 0);
 		}
 	}
 	int32 Enemies = 0, Wanderers = 0;

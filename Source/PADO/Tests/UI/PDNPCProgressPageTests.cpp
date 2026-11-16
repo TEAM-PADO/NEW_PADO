@@ -40,6 +40,10 @@
 #include "Item/Definition/PDItemDefinition.h"
 #include "Blueprint/WidgetTree.h"
 #include "CommonTextBlock.h"
+#include "Components/Image.h"
+#include "UI/Journal/PDQuestPresentation.h"
+
+namespace PDInventoryControlsTests { bool Capture(const TSharedRef<SWidget>& Slate,const TCHAR* Name,FVector2D Size); }
 #include "Components/VerticalBox.h"
 #include "CommonInputSettings.h"
 #include "ICommonInputModule.h"
@@ -158,6 +162,10 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	BlacksmithShot->GetCameraComponent()->bOverrideAspectRatioAxisConstraint = true;
 	BlacksmithShot->GetCameraComponent()->AspectRatioAxisConstraint = AspectRatio_MaintainXFOV;
 	NPC->Tags.Add(TEXT("PD.Station.MenuService"));
+	ACameraActor* DirectoryShot = World->SpawnActor<ACameraActor>();
+	DirectoryShot->Tags.Add(TEXT("PD.Station.TradersCamera"));
+	ACameraActor* HomeShot = World->SpawnActor<ACameraActor>();
+	Controller->SetViewTarget(HomeShot);
 	Screen->ActivateWidget();
 	Screen->BindNPCService(*NPC);
 	if (const ACameraActor* Shot = Cast<ACameraActor>(Controller->GetViewTarget()))
@@ -168,6 +176,21 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	}
 	else AddError(TEXT("Menu NPC did not open its conversation camera"));
 	Screen->DeactivateWidget();
+	TestTrue(TEXT("Home shortcut returns to its entry camera even when directory camera exists"), Controller->GetViewTarget() == HomeShot);
+	Controller->SetViewTarget(DirectoryShot);
+	Screen->ActivateWidget();
+	Screen->BindNPCService(*NPC);
+	Screen->DeactivateWidget();
+	TestTrue(TEXT("Directory entry returns to the directory camera"), Controller->GetViewTarget() == DirectoryShot);
+	// CommonUI's replacement entry is configured before its transition activates it.
+	Screen->BindNPCService(*NPC);
+	TestTrue(TEXT("Configuring an inactive pooled screen keeps its entry camera"), Controller->GetViewTarget() == DirectoryShot);
+	Screen->ActivateWidget();
+	TestTrue(TEXT("Activation starts the pending NPC camera"), Controller->GetViewTarget() && Controller->GetViewTarget()->GetActorTransform().Equals(BlacksmithShot->GetActorTransform(), .01f));
+	Screen->DeactivateWidget();
+	TestTrue(TEXT("Deferred NPC camera returns to the directory"), Controller->GetViewTarget() == DirectoryShot);
+	Controller->SetViewTarget(Body);
+	HomeShot->Destroy(); DirectoryShot->Destroy();
 	NPC->Tags.Remove(TEXT("PD.Station.MenuService"));
 	SupplierShot->Destroy();
 	BlacksmithShot->Destroy();
@@ -178,7 +201,7 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	const UDataTable* Quests = Service->GetServiceQuests();
 	const UDataTable* Research = Service->GetServiceResearch();
 	if (!TestNotNull(TEXT("Real quest definitions"), Quests) || !TestNotNull(TEXT("Real research definitions"), Research)) return false;
-	TestEqual(TEXT("All ten planning quests imported"), Quests->GetRowNames().Num(), 10);
+	TestEqual(TEXT("All nineteen rollout quests imported"), Quests->GetRowNames().Num(), 19);
 	TestEqual(TEXT("All eight research entries imported"), Research->GetRowNames().Num(), 8);
 	const FPDServiceQuestData* Shotgun = Quests->FindRow<FPDServiceQuestData>(TEXT("Quest_Shotgun"), TEXT("UI test"));
 	if (!TestNotNull(TEXT("Shotgun quest definition"), Shotgun)) return false;
@@ -187,8 +210,9 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	const FPDServiceQuestData* Backpack = Quests->FindRow<FPDServiceQuestData>(TEXT("Quest_BackpackT2"), TEXT("UI test"));
 	TestTrue(TEXT("OR prerequisite imported as groups"), Backpack && Backpack->Prerequisites.Num() == 2);
 	const FPDServiceQuestData* Boss = Quests->FindRow<FPDServiceQuestData>(TEXT("Quest_Boss_CityHall"), TEXT("UI test"));
-	TestTrue(TEXT("Accepted prerequisite state imported"), Boss && Boss->Prerequisites.Num() == 3
-		&& Boss->Prerequisites[0].AllOf.Num() == 1 && Boss->Prerequisites[0].AllOf[0].State == EPDServiceQuestState::Accepted);
+	TestTrue(TEXT("Hunter follows the park survey goal without a station claim"), Boss && Boss->Prerequisites.Num() == 1
+		&& Boss->Prerequisites[0].AllOf.Num() == 1 && Boss->Prerequisites[0].AllOf[0].State == EPDServiceQuestState::GoalCompleted
+		&& Boss->Prerequisites[0].AllOf[0].QuestId == FName(TEXT("Quest_ParkSurvey")));
 	TArray<UWidget*> Widgets;
 	GatherNPCWidgets(Screen, Widgets);
 	const FTextProperty* ButtonText = FindFProperty<FTextProperty>(UPDButtonBase::StaticClass(), TEXT("ButtonText"));
@@ -594,6 +618,11 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		Screen->ShowQuestTab();
 		TestFalse(TEXT("Completed quests leave the current list"), SelectQuest(TEXT("Quest_FirstAmmo")));
 		TestTrue(TEXT("A newly unlocked quest enters the station list"), SelectQuest(TEXT("Quest_Shotgun")));
+		const FPDNPCMenuBookmark QuestBookmark=Screen->CaptureMenuBookmark();
+		TestEqual(TEXT("Quest bookmark retains the inspected quest"),QuestBookmark.OfferId,FName(TEXT("Quest_Shotgun")));
+		TestTrue(TEXT("Another actionable quest can be inspected"),SelectQuest(TEXT("Quest_Rifle")));
+		Screen->RestoreMenuBookmark(QuestBookmark);
+		TestEqual(TEXT("Returning from journal restores the same quest rather than the first sorted row"),Screen->CaptureMenuBookmark().OfferId,QuestBookmark.OfferId);
 		Capture(TEXT("StationActionableQuests.png"));
 		NPC->SetData(NPCs, TEXT("NPC_CoreSpecialist"));
 		Screen->BindNPCService(*NPC);
@@ -615,6 +644,12 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		FindFProperty<FBoolProperty>(UCommonActivatableWidget::StaticClass(), TEXT("bIsBackHandler"))->SetPropertyValue_InContainer(Authored, false);
 		const TSharedRef<SWidget> AuthoredSlate = Authored->TakeWidget();
 		Authored->ActivateWidget();
+		FindFProperty<FSoftObjectProperty>(UPDServiceComponent::StaticClass(), TEXT("ServiceResearch"))
+			->SetPropertyValue_InContainer(Service, FSoftObjectPtr(Research));
+		const auto CaptureAuthored = [&](const TCHAR* File)
+		{
+			TestTrue(TEXT("Station feedback capture saves"),PDInventoryControlsTests::Capture(AuthoredSlate,File,FVector2D(1920,1080)));
+		};
 		PDServiceNPCUI::ConfigureScreen(*Authored, *NPC);
 		Authored->ShowServiceTab(EPDServiceTab::Upgrade);
 		const auto VerifyComposition = [&](FIntPoint Size)
@@ -657,6 +692,53 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		VerifyComposition(FIntPoint(1920,1080));
 		VerifyComposition(FIntPoint(1280,960));
 		VerifyComposition(FIntPoint(2560,1080));
+		Runtime->UnlockedServices.Remove(TEXT("Research"));
+		Authored->ShowServiceTab(EPDServiceTab::Upgrade);
+		const auto* ResearchNotice = Cast<UCommonTextBlock>(FindNPCWidget(Authored, TEXT("ResearchNotice")));
+		TestTrue(TEXT("Locked research displays the notice in the inspector"), ResearchNotice && ResearchNotice->IsVisible() &&
+			ResearchNotice->GetParent() && ResearchNotice->GetParent()->GetFName() == TEXT("ResearchInfoBody"));
+		CaptureAuthored(TEXT("StationFeedback-Research-Locked.png"));
+		const auto ResearchAnchors = [&]
+		{
+			TArray<UWidget*> All; GatherNPCWidgets(Authored, All);
+			TMap<FName, FSlateRect> Anchors;
+			for (const UWidget* Widget : All)
+			{
+				const FName Name = Widget->GetFName();
+				if (Name != TEXT("ResearchBalance") && Name != TEXT("ResearchBoardScale") &&
+					!Widget->GetName().StartsWith(TEXT("ResearchOrbit_"))) continue;
+				const FGeometry& G = Widget->GetCachedGeometry();
+				Anchors.Add(Name, FSlateRect(G.GetAbsolutePosition(), G.LocalToAbsolute(G.GetLocalSize())));
+			}
+			return Anchors;
+		};
+		const auto LockedAnchors = ResearchAnchors();
+		Runtime->UnlockedServices.AddUnique(TEXT("Research"));
+		const auto* BalanceName = Cast<UCommonTextBlock>(FindNPCWidget(Authored, TEXT("ResearchBalance")));
+		const auto* BalanceCount = Cast<UCommonTextBlock>(FindNPCWidget(Authored, TEXT("ResearchBalanceCount")));
+		const FText InitialName = BalanceName ? BalanceName->GetText() : FText::GetEmpty();
+		const FText InitialCount = BalanceCount ? BalanceCount->GetText() : FText::GetEmpty();
+		const auto* MaxHealth = Research->FindRow<FPDServiceResearchData>(TEXT("Research_MaxHealth"), TEXT("Research board balance"));
+		if (!TestNotNull(TEXT("Production research cost"), MaxHealth)) return false;
+		const FGameplayTag RealCostTag = FGameplayTag::RequestGameplayTag(MaxHealth->CostItemId);
+		TestTrue(TEXT("Station fixture receives enough cores to change the balance width"), Inventory->ServerCreateInStash(RealCostTag, 12) == EPDItemContainerResult::Success);
+		Authored->RefreshServiceTrade();
+		Authored->ShowServiceTab(EPDServiceTab::Upgrade);
+		TestTrue(TEXT("Unlocking research hides the notice"), ResearchNotice && !ResearchNotice->IsVisible());
+		CaptureAuthored(TEXT("StationFeedback-Research-Ready.png"));
+		const auto ReadyAnchors = ResearchAnchors();
+		TestTrue(TEXT("Core name is independent of the quantity"), BalanceName && BalanceCount && !InitialName.IsEmpty() &&
+			BalanceName->GetText().EqualTo(InitialName) && !BalanceCount->GetText().EqualTo(InitialCount));
+		TestEqual(TEXT("Core label, board and all eight selectors measured"), LockedAnchors.Num(), 10);
+		for (const auto& Anchor : LockedAnchors)
+		{
+			const FSlateRect* Ready = ReadyAnchors.Find(Anchor.Key);
+			TestTrue(FString::Printf(TEXT("%s stays within half a pixel as the notice and quantity change"), *Anchor.Key.ToString()),
+				Ready && FMath::IsNearlyEqual(Ready->Left, Anchor.Value.Left, .5f) &&
+				FMath::IsNearlyEqual(Ready->Top, Anchor.Value.Top, .5f) &&
+				FMath::IsNearlyEqual(Ready->Right, Anchor.Value.Right, .5f) &&
+				FMath::IsNearlyEqual(Ready->Bottom, Anchor.Value.Bottom, .5f));
+		}
 		NPC->SetData(NPCs, TEXT("NPC_Blacksmith"));
 		PDServiceNPCUI::ConfigureScreen(*Authored, *NPC);
 		Authored->ShowServiceTab(EPDServiceTab::Craft);
@@ -747,7 +829,7 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 			UTextureRenderTarget2D* Target = nullptr;
 			for (int32 Frame = 0; Frame < 3; ++Frame) Target = Renderer.DrawWidget(AuthoredSlate, FVector2D(Size));
 			auto* Action = FindNPCWidget(Authored, TEXT("QuestAction"));
-			auto* Scroll = Cast<UScrollBox>(FindNPCWidget(Authored, TEXT("QuestInfoScroll")));
+			auto* Scroll = Cast<UScrollBox>(FindNPCWidget(Authored, TEXT("QuestObjectivesScroll")));
 			if (!TestNotNull(TEXT("Production quest action"), Action) || !TestNotNull(TEXT("Production quest scroll"), Scroll)) return false;
 			const auto Bounds = [Authored](const UWidget& Widget)
 			{
@@ -768,6 +850,114 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 			const FString File = FPaths::ProjectSavedDir() / TEXT("Automation/NPCProgress") / FString::Printf(TEXT("StationQuest-%dx%d.png"), Size.X, Size.Y);
 			TestTrue(TEXT("Production quest capture saves"), Target && FImageUtils::ExportRenderTarget2DAsPNG(Target, Bytes) && FFileHelper::SaveArrayToFile(Bytes, *File));
 		}
+		const FName FirstAmmoId(TEXT("Quest_FirstAmmo")), ShotgunId(TEXT("Quest_Shotgun")), RifleId(TEXT("Quest_Rifle"));
+		Runtime->CompletedQuests = {FirstAmmoId};
+		Runtime->AcceptedQuests = {ShotgunId};
+		const auto SupplyQuestMaterials = [&](const FPDServiceQuestData& Quest)
+		{
+			for (const auto& Material : Quest.Materials)
+			{
+				const auto Tag = FGameplayTag::RequestGameplayTag(Material.ItemId);
+				TestTrue(TEXT("Fixture receives actual quest materials"), Inventory->ServerCreateInStash(Tag, Material.Count) == EPDItemContainerResult::Success);
+			}
+		};
+		SupplyQuestMaterials(*Shotgun);
+		Authored->ShowDialog();
+		Authored->ShowQuestTab();
+		auto* QuestAction = Cast<UPDButtonBase>(FindNPCWidget(Authored, TEXT("QuestAction")));
+		const auto* Title = Cast<UCommonTextBlock>(FindNPCWidget(Authored, TEXT("QuestTitle")));
+		const auto* Notice = Cast<UCommonTextBlock>(FindNPCWidget(Authored, TEXT("QuestNotice")));
+		if (!TestNotNull(TEXT("Authored quest action"), QuestAction) || !TestNotNull(TEXT("Authored quest title"), Title) ||
+			!TestNotNull(TEXT("Authored quest notice"), Notice)) return false;
+		TestTrue(TEXT("Shotgun quest is ready to submit"), Title->GetText().EqualTo(QuestTitle(TEXT("Quest_Shotgun"))) && QuestAction->GetIsEnabled());
+		QuestAction->OnClicked().Broadcast();
+		TestTrue(TEXT("Shotgun submission completes through the real service"), Runtime->CompletedQuests.Contains(ShotgunId));
+		TestTrue(TEXT("After completion a sole available successor gets a visible button"),
+			QuestAction->IsVisible() && QuestAction->GetIsEnabled() &&
+			ButtonText->GetPropertyValue_InContainer(QuestAction).EqualTo(NSLOCTEXT("PADO.NPC", "ViewNextQuest", "다음 의뢰 보기")));
+		CaptureAuthored(TEXT("StationFeedback-Quest-Next.png"));
+		QuestAction->OnClicked().Broadcast();
+		TestTrue(TEXT("Next quest opens without implicitly accepting"),
+			Title->GetText().EqualTo(QuestTitle(TEXT("Quest_Rifle"))) && !Runtime->AcceptedQuests.Contains(RifleId) &&
+			ButtonText->GetPropertyValue_InContainer(QuestAction).EqualTo(UPDServiceViewModel::Text(TEXT("Quest.Accept"))));
+		CaptureAuthored(TEXT("StationFeedback-Quest-Rifle.png"));
+		QuestAction->OnClicked().Broadcast();
+		TestTrue(TEXT("Rifle acceptance uses the normal service"), Runtime->AcceptedQuests.Contains(RifleId));
+		const auto* Rifle = Quests->FindRow<FPDServiceQuestData>(RifleId, TEXT("Station feedback"));
+		if (!TestNotNull(TEXT("Rifle quest definition"), Rifle)) return false;
+		SupplyQuestMaterials(*Rifle);
+		Authored->RefreshServiceTrade();
+		QuestAction->OnClicked().Broadcast();
+		TestTrue(TEXT("Rifle submission completes through the real service"), Runtime->CompletedQuests.Contains(RifleId));
+		const auto ShowsNextLockedRequirement = [&]
+		{
+			const FString Text = Notice->GetText().ToString();
+			for(const FName Id:NPC->GetData()->Quests)
+			{
+				const auto* Definition=Quests->FindRow<FPDServiceQuestData>(Id,TEXT("Locked successor"));
+				if(Definition && !Runtime->CompletedQuests.Contains(Id) && !Service->HasQuestPrerequisite(*Definition))
+					return Notice->IsVisible() && Text.Contains(UPDServiceViewModel::Text(*Definition->TitleKey.ToString()).ToString());
+			}
+			return false;
+		};
+		TestTrue(TEXT("Rifle completion explains the next locked quest in the actual NPC assignment"), ShowsNextLockedRequirement() && !QuestAction->IsVisible());
+		CaptureAuthored(TEXT("StationFeedback-Quest-Locked.png"));
+		Authored->ShowDialog();
+		Authored->ShowQuestTab();
+		TestTrue(TEXT("Reopening the tab retains the locked quest explanation"), ShowsNextLockedRequirement() && !QuestAction->IsVisible());
+		CaptureAuthored(TEXT("StationFeedback-Quest-Reopened.png"));
+		Runtime->CompletedQuests.AddUnique(TEXT("Quest_BackpackT2"));
+		Authored->ShowQuestTab();
+		TestTrue(TEXT("Completing the original prerequisite makes the sniper quest actionable"),
+			Title->GetText().EqualTo(QuestTitle(TEXT("Quest_Sniper"))) && QuestAction->IsVisible() && QuestAction->GetIsEnabled());
+		Runtime->CompletedQuests={TEXT("Quest_FirstAmmo"),TEXT("Quest_BackpackT2")};
+		Runtime->AcceptedQuests={TEXT("Quest_Shotgun"),TEXT("Quest_Rifle"),TEXT("Quest_Sniper")};
+		for(const FName Id:{FName(TEXT("Quest_Shotgun")),FName(TEXT("Quest_Rifle")),FName(TEXT("Quest_Sniper"))})
+		{
+			FPDNPCMenuBookmark Bookmark;Bookmark.ServiceTab=EPDServiceTab::Quest;Bookmark.OfferId=Id;
+			Authored->RestoreMenuBookmark(Bookmark);
+			const auto* Definition=Quests->FindRow<FPDServiceQuestData>(Id,TEXT("Artwork switching"));
+			const auto* Art=Cast<UImage>(FindNPCWidget(Authored,TEXT("QuestArtwork")));
+			const auto* BodyText=Cast<UCommonTextBlock>(FindNPCWidget(Authored,TEXT("QuestBriefing")));
+			TestTrue(TEXT("NPC inspector keeps representative artwork hidden for every quest"),Art && Art->GetVisibility()==ESlateVisibility::Collapsed);
+			TestTrue(TEXT("NPC briefing uses the same story as the journal"),BodyText && BodyText->GetText().EqualTo(PDQuestPresentation::Story(*Definition,false)));
+			CaptureAuthored(*FString::Printf(TEXT("Quest-Artwork-%s.png"),*Id.ToString()));
+		}
+		const auto* PictureBounds=FindNPCWidget(Authored,TEXT("QuestArtworkBounds"));
+		TestTrue(TEXT("NPC quest design omits artwork"),PictureBounds && PictureBounds->GetVisibility()==ESlateVisibility::Collapsed);
+		auto* CompletedFilter=Cast<UPDButtonBase>(FindNPCWidget(Authored,TEXT("QuestFilterCompleted")));
+		auto* ActiveFilter=Cast<UPDButtonBase>(FindNPCWidget(Authored,TEXT("QuestFilterActive")));
+		auto* AvailableFilter=Cast<UPDButtonBase>(FindNPCWidget(Authored,TEXT("QuestFilterAvailable")));
+		auto* QuestList=Cast<UVerticalBox>(FindNPCWidget(Authored,TEXT("QuestList")));
+		if(!TestNotNull(TEXT("Completed quest filter"),CompletedFilter) || !TestNotNull(TEXT("Active quest filter"),ActiveFilter) || !TestNotNull(TEXT("Available quest filter"),AvailableFilter) || !TestNotNull(TEXT("Filtered list"),QuestList)) return false;
+		const auto SavedHistory=Runtime->CompletedQuests;
+		CompletedFilter->OnClicked().Broadcast();
+		TestEqual(TEXT("Completed view contains this NPC's saved history"),QuestList->GetChildrenCount(),1);
+		TestTrue(TEXT("Completed detail reads existing saved quest"),Title->GetText().EqualTo(QuestTitle(TEXT("Quest_FirstAmmo"))));
+		CaptureAuthored(TEXT("Quest-Filter-Completed.png"));
+		AvailableFilter->OnClicked().Broadcast();
+		TestEqual(TEXT("Available view excludes accepted and completed quests"),QuestList->GetChildrenCount(),0);
+		TestFalse(TEXT("Empty filter cannot accept or submit another quest"),QuestAction->IsVisible());
+		const auto* GoalsSurface=FindNPCWidget(Authored,TEXT("QuestGoalsSurface"));
+		TestTrue(TEXT("Empty filter hides the goals panel"),GoalsSurface && GoalsSurface->GetVisibility()==ESlateVisibility::Collapsed);
+		CaptureAuthored(TEXT("Quest-Filter-Available-Empty.png"));
+		ActiveFilter->OnClicked().Broadcast();
+		TestEqual(TEXT("Active view lists all three accepted quests"),QuestList->GetChildrenCount(),3);
+		TestTrue(TEXT("Only the active filter remains selected"),ActiveFilter->GetSelected() && !AvailableFilter->GetSelected() && !CompletedFilter->GetSelected());
+		TestTrue(TEXT("Selecting a quest restores its goals panel"),GoalsSurface && GoalsSurface->IsVisible());
+		TestTrue(TEXT("Filtering never rewrites completed history"),Runtime->CompletedQuests==SavedHistory);
+		CaptureAuthored(TEXT("Quest-Filter-Active.png"));
+		// Real long briefing and compound objectives must remain tied to the selected ID.
+		NPC->SetData(NPCs,TEXT("NPC_CoreSpecialist"));Authored->BindNPCService(*NPC);
+		Runtime->AcceptedQuests.AddUnique(TEXT("Quest_ParkRoundTrip"));
+		FPDNPCMenuBookmark SurveyBookmark;SurveyBookmark.ServiceTab=EPDServiceTab::Quest;SurveyBookmark.OfferId=TEXT("Quest_ParkRoundTrip");
+		Authored->RestoreMenuBookmark(SurveyBookmark);
+		const auto* SurveyDefinition=Quests->FindRow<FPDServiceQuestData>(SurveyBookmark.OfferId,TEXT("Compound UI"));
+		const auto* Briefing=Cast<UCommonTextBlock>(FindNPCWidget(Authored,TEXT("QuestBriefing")));
+		const auto* Dialogue=Cast<UCommonTextBlock>(FindNPCWidget(Authored,TEXT("QuestDialogue")));
+		TestTrue(TEXT("Compound quest title and briefing come from the same ID"),SurveyDefinition && Title->GetText().EqualTo(QuestTitle(TEXT("Quest_ParkRoundTrip"))) && Briefing && Briefing->GetText().EqualTo(PDQuestPresentation::Story(*SurveyDefinition,false)));
+		TestTrue(TEXT("NPC response remains separate from the briefing"),Dialogue && !Dialogue->GetText().EqualTo(Briefing->GetText()));
+		CaptureAuthored(TEXT("Quest-Compound-NoArtwork.png"));
 	}
 	return true;
 }

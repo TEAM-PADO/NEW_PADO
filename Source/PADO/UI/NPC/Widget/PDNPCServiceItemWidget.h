@@ -30,6 +30,8 @@ protected:
 	virtual void NativeOnDeselected(bool bBroadcast) override;
 	virtual void NativeOnMouseEnter(const FGeometry& Geometry, const FPointerEvent& Event) override;
 	virtual void NativeOnMouseLeave(const FPointerEvent& Event) override;
+	virtual void NativeOnAddedToFocusPath(const FFocusEvent& Event) override;
+	virtual void NativeOnRemovedFromFocusPath(const FFocusEvent& Event) override;
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UPDInventoryItemWidget> ItemVisual;
 	/** Crafting can author a compact card independently of square inventory cells. */
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UImage> RecipeIcon;

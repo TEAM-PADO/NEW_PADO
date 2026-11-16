@@ -24,18 +24,25 @@
 #include "Components/WidgetSwitcher.h"
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
+#include "Components/ScrollBox.h"
 #include "Engine/World.h"
 #include "Engine/TextureRenderTarget2D.h"
+#include "Engine/Texture2D.h"
 #include "Slate/WidgetRenderer.h"
 #include "ImageUtils.h"
 #include "Serialization/BufferArchive.h"
+#include "ImageCore.h"
+#include "RenderingThread.h"
+#if WITH_EDITOR
+#include "AssetCompilingManager.h"
+#endif
 #include "UObject/UnrealType.h"
 
 IMPLEMENT_COMPLEX_AUTOMATION_TEST(FPDFrontEndAuthoredViewTest, "PADO.UI.FrontEnd.AuthoredView",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 void FPDFrontEndAuthoredViewTest::GetTests(TArray<FString>& Names, TArray<FString>& Commands) const
 {
-	for (const TCHAR* Name : {TEXT("LayoutAndInputs"), TEXT("ProfilesAndRecovery"), TEXT("SessionPrototype"), TEXT("NativeCompatibility")})
+	for (const TCHAR* Name : {TEXT("LayoutAndInputs"), TEXT("ProfilesAndRecovery"), TEXT("SessionPrototype"), TEXT("NativeCompatibility"), TEXT("StationPanelPresentation")})
 	{
 		Names.Add(Name);
 		Commands.Add(Name);
@@ -172,6 +179,120 @@ bool FPDFrontEndAuthoredViewTest::RunTest(const FString& Case)
 		TestTrue(TEXT("Repeated row initializes its existing common button view"), Row->GetWidgetFromName(TEXT("Text_Label"))!=nullptr);
 		Row->OnClicked().Broadcast();
 		TestTrue(TEXT("Prototype row forwards the original session identity"), Requests.Num()==1 && Requests.Last().Destination==Entry.SessionId);
+	}
+	else if (Case==TEXT("StationPanelPresentation"))
+	{
+		FPDFrontEndSlot Saved; Saved.bOccupied=true; Saved.DisplayName=UPDFrontEndViewModel::Text(TEXT("Slots.Saved"));
+		Saved.LastSavedAtUtc=FDateTime(2026,11,11,13,18,0);
+		auto Unfinished=Saved; Unfinished.SlotIndex=1; Unfinished.bHasUnfinishedRaid=true;
+		Unfinished.Description=UPDFrontEndViewModel::Text(TEXT("Slots.UnfinishedRaid"));
+		FPDFrontEndSlot Empty; Empty.SlotIndex=2;
+		VM->Slots={Saved,Unfinished,Empty}; VM->bSlotsKnown=true; VM->bProfileSelected=true;
+		for (int32 Index=0;Index<12;++Index)
+		{
+			FPDFrontEndSession Room; Room.SessionId=FString::Printf(TEXT("design-fixture-%d"),Index);
+			Room.DisplayName=FText::FromString(Index==1 ? TEXT("천천히 같이 원정 갈 분들을 환영합니다 · 긴 방 이름 표시 확인") : FString::Printf(TEXT("함께하는 원정 %02d"),Index+1));
+			Room.Players=Index==3 ? 4 : 1+Index%3; Room.bRequiresPassword=Index==2; Room.bCanJoin=Index!=4;
+			VM->Sessions.Add(Room);
+		}
+		VM->bSessionsKnown=true;
+		Screen->Page=TEXT("Join"); Screen->Render();
+		auto* Row=CastChecked<UPDButtonBase>(Screen->SessionResults->GetChildAt(2)); Row->TakeWidget();
+		auto* CountLabel=Cast<UCommonTextBlock>(Row->GetWidgetFromName(TEXT("Text_Players")));
+		auto* AccessLabel=Cast<UCommonTextBlock>(Row->GetWidgetFromName(TEXT("Text_Access")));
+		if (!TestNotNull(TEXT("Room row exposes real count column"),CountLabel) || !TestNotNull(TEXT("Room row exposes access column"),AccessLabel)) return false;
+		TestEqual(TEXT("Count column uses existing players and capacity"),CountLabel->GetText().ToString(),FString(TEXT("3 / 4")));
+		TestEqual(TEXT("Protected room label matches password policy"),AccessLabel->GetText().ToString(),UPDFrontEndViewModel::Text(TEXT("Room.ProtectedShort")).ToString());
+		TestFalse(TEXT("Full room is disabled"),Screen->SessionResults->GetChildAt(3)->GetIsEnabled());
+		TestFalse(TEXT("Unavailable room is disabled"),Screen->SessionResults->GetChildAt(4)->GetIsEnabled());
+		auto* Scroll=Cast<UScrollBox>(Screen->GetWidgetFromName(TEXT("Scroll_Sessions")));
+		if (!TestNotNull(TEXT("Room rows live in a real scroll view"),Scroll)) return false;
+		if (!FApp::CanEverRender()) return true;
+		TestTrue(TEXT("Menu fixture keeps its background mode"),Screen->bUseMenuBackground);
+		auto* Background=Cast<UTexture2D>(Screen->Image_Background->GetBrush().GetResourceObject());
+		if (!TestNotNull(TEXT("Saved view hard-references its station backdrop"),Background)) return false;
+#if WITH_EDITOR
+		// A test run on its own must wait for newly loaded texture/material asset compilation.
+		FAssetCompilingManager::Get().FinishAllCompilation();
+#endif
+		Background->SetForceMipLevelsToBeResident(30.f); Background->WaitForStreaming();
+		FlushRenderingCommands();
+		if (!TestNotNull(TEXT("Station backdrop has a ready render resource"),Background->GetResource())) return false;
+		FWidgetRenderer Renderer(true);
+		const FString Folder=FPaths::ProjectSavedDir()/TEXT("FrontEndA/20261112/Screens");
+		IFileManager::Get().MakeDirectory(*Folder,true);
+		const auto Capture=[&](const TCHAR* Name,const FVector2D Size)
+		{
+			Screen->Render();
+			if (FString(Name)==TEXT("MainWithoutShade")) Screen->GetWidgetFromName(TEXT("Image_MenuShade"))->SetVisibility(ESlateVisibility::Collapsed);
+			// Each capture uses a fresh virtual window. Drop cached clipping from the previous one.
+			TFunction<void(UUserWidget*)> InvalidateTree;
+			InvalidateTree=[&](UUserWidget* Owner)
+			{
+				Owner->WidgetTree->ForEachWidget([&](UWidget* Widget)
+				{
+					Widget->InvalidateLayoutAndVolatility();
+					if (auto Cached=Widget->GetCachedWidget()) Cached->Invalidate(EInvalidateWidgetReason::Paint);
+					if (auto* Child=Cast<UUserWidget>(Widget)) if (Child->WidgetTree) InvalidateTree(Child);
+				});
+			};
+			InvalidateTree(Screen);
+			// Slate supplies the sRGB conversion; a linear target avoids applying it twice.
+			auto* Target=FWidgetRenderer::CreateTargetFor(Size,TF_Bilinear,false);
+			if (!TestNotNull(TEXT("Station frontend render target"),Target)) return;
+			Renderer.DrawWidget(Target,Slate,Size,0.f);
+			// Standalone paints over successive frames; warm newly registered Slate textures here too.
+			FlushRenderingCommands();
+			InvalidateTree(Screen);
+			Renderer.DrawWidget(Target,Slate,Size,0.f);
+			TArray<FColor> Pixels;
+			FReadSurfaceDataFlags Flags(RCM_UNorm); Flags.SetLinearToGamma(false);
+			if (!TestTrue(TEXT("Native frontend pixels are readable"),Target->GameThread_GetRenderTargetResource()->ReadPixels(Pixels,Flags))) return;
+			TArray64<uint8> Bytes;
+			const FImageView Image(Pixels.GetData(),FMath::RoundToInt(Size.X),FMath::RoundToInt(Size.Y),EGammaSpace::sRGB);
+			TestTrue(TEXT("Native frontend capture saved"),FImageUtils::CompressImage(Bytes,TEXT("png"),Image) && FFileHelper::SaveArrayToFile(Bytes,*(Folder/FString::Printf(TEXT("%s-%d.png"),Name,FMath::RoundToInt(Size.X)))));
+			if (FString(Name)==TEXT("Main"))
+			{
+				uint8 Minimum=255,Maximum=0;
+				for (int32 Y=400;Y<=800;Y+=100) for (int32 X=200;X<=900;X+=100)
+				{
+					const auto Pixel=Pixels[FMath::RoundToInt(Y*Size.Y/1080.)*FMath::RoundToInt(Size.X)+FMath::RoundToInt(X*Size.X/1920.)];
+					Minimum=FMath::Min(Minimum,Pixel.R); Maximum=FMath::Max(Maximum,Pixel.R);
+				}
+				TestTrue(TEXT("Station backdrop is visible rather than a flat missing image"),Maximum-Minimum>20);
+			}
+			if (Screen->Page!=TEXT("Main"))
+			{
+				auto* Body=Screen->GetWidgetFromName(FName(*(TEXT("Border_Page")+Screen->Page.ToString())));
+				auto* Back=Screen->FindButton(FName(*(TEXT("Button_")+Screen->Page.ToString()+TEXT("Back"))));
+				const auto& B=Body->GetCachedGeometry(); const auto& F=Back->GetCachedGeometry();
+				const auto Bottom=B.LocalToAbsolute(B.GetLocalSize());
+				TestTrue(TEXT("Right panel leaves footer space at both resolutions"),Bottom.Y<F.GetAbsolutePosition().Y && Bottom.X<=Size.X+1.f);
+			}
+		};
+		for (const FVector2D Size : {FVector2D(1920,1080),FVector2D(1280,720)})
+		{
+			Screen->Page=TEXT("Main"); Capture(TEXT("MainWithoutShade"),Size);
+			for (const TCHAR* Page : {TEXT("Main"),TEXT("Start"),TEXT("Multi"),TEXT("Create"),TEXT("Join"),TEXT("Password")})
+			{
+				Screen->Page=Page; Screen->SelectedSession=VM->Sessions[2].SessionId; Capture(Page,Size);
+			}
+			Screen->Page=TEXT("Create"); Screen->bFriendsOnly=true; Capture(TEXT("CreateProtected"),Size); Screen->bFriendsOnly=false;
+			Screen->Page=TEXT("Start"); Screen->SelectedSlot=1; Capture(TEXT("Unfinished"),Size);
+			VM->Slots[1].bReadable=false; VM->Slots[1].Description=UPDFrontEndViewModel::Text(TEXT("Slots.UnreadableHint"));
+			Capture(TEXT("Unreadable"),Size);
+			TestTrue(TEXT("Unreadable slot stays occupied with load disabled"),Screen->Panel_SlotOccupied->IsVisible() && !Screen->FindButton(TEXT("Button_SlotLoad"))->GetIsEnabled());
+			VM->Slots[1]=Unfinished; Screen->SelectedSlot=2; Capture(TEXT("Empty"),Size);
+			Screen->SelectedSlot=0; VM->bSlotsKnown=false; Capture(TEXT("Checking"),Size);
+			auto* UnknownMeta=Cast<UCommonTextBlock>(Screen->FindButton(TEXT("Button_Profile0"))->GetWidgetFromName(TEXT("Text_Secondary")));
+			TestTrue(TEXT("A finished failed query does not keep claiming it is loading"),UnknownMeta && UnknownMeta->GetText().IsEmpty());
+			VM->bSlotsKnown=true;
+			Screen->Page=TEXT("Join"); Screen->DraftSessionSearch=TEXT("no room matches"); Capture(TEXT("NoMatches"),Size); Screen->DraftSessionSearch.Reset();
+			VM->bJoinCleanupFailed=true; Capture(TEXT("Recovery"),Size); VM->bJoinCleanupFailed=false;
+			Screen->Page=TEXT("Multi"); VM->bPendingJoinReady=true; Capture(TEXT("Pending"),Size); VM->bPendingJoinReady=false;
+			Screen->Page=TEXT("Create"); VM->bSupportsFriendsPassword=false; Capture(TEXT("Unsupported"),Size); VM->bSupportsFriendsPassword=true;
+			Screen->Page=TEXT("Join"); VM->bBusy=true; VM->StatusText=UPDFrontEndViewModel::Text(TEXT("Status.Working")); Capture(TEXT("Busy"),Size); VM->bBusy=false; VM->StatusText=FText::GetEmpty();
+		}
 	}
 	else if (Case==TEXT("NativeCompatibility"))
 	{

@@ -1,0 +1,16 @@
+﻿Name,Type,RegionId,DisplayName,ActorClass,ExtractionId,ActorPath
+Vastatia_Exit_02,Visit,RuinedCity,거주구역 탈출구 02,,Exit_02,/Game/PADO/Levels/L_RaidJGE_ETC.L_RaidJGE_ETC:PersistentLevel.BP_Blockout_ExtractionPoint_C_0
+Vastatia_Exit_03,Visit,RuinedCity,거주구역 탈출구 03,,Exit_03,/Game/PADO/Levels/L_RaidJGE_ETC.L_RaidJGE_ETC:PersistentLevel.BP_Blockout_ExtractionPoint_C_1
+Vastatia_Exit_01,Visit,RuinedCity,거주구역 탈출구 01,,Exit_01,/Game/PADO/Levels/L_RaidJGE_ETC.L_RaidJGE_ETC:PersistentLevel.BP_Blockout_ExtractionPoint_C_2
+Carcass_Exit_01,Visit,Region_Next,카르카스 탈출구 01,,Exit_01,/Game/PADO/Levels/L_RaidCarcass_ETC.L_RaidCarcass_ETC:PersistentLevel.BP_Blockout_ExtractionPoint_C_2
+Carcass_Exit_02,Visit,Region_Next,카르카스 탈출구 02,,Exit_02,/Game/PADO/Levels/L_RaidCarcass_ETC.L_RaidCarcass_ETC:PersistentLevel.BP_Blockout_ExtractionPoint_C_0
+Carcass_Exit_03,Visit,Region_Next,카르카스 탈출구 03,,Exit_03,/Game/PADO/Levels/L_RaidCarcass_ETC.L_RaidCarcass_ETC:PersistentLevel.BP_Blockout_ExtractionPoint_C_1
+Vigilante,Kill,RuinedCity,자경단,/Game/PADO/AI/BluePrints/RangedEnemy/BP_PDRangedEnemy.BP_PDRangedEnemy_C,,
+Hunter,Kill,RuinedCity,공원의 사냥꾼,/Game/PADO/AI/BluePrints/Hunter/BP_PDHunter.BP_PDHunter_C,,
+BigOne,Kill,Region_Next,빅원,/Game/PADO/AI/BluePrints/BigOne/BP_PDBigOne.BP_PDBigOne_C,,
+Zombie,Kill,Region_Next,좀비,/Game/PADO/AI/BluePrints/Zombie/BP_PDZombie.BP_PDZombie_C,,
+RuinedCity,Extract,RuinedCity,바스타티아 거주구역,,,
+Region_Next,Extract,Region_Next,카르카스,,,
+Vastatia_ResidentialRooftop,Visit,RuinedCity,주거 건물 옥상,,,/Game/PADO/Levels/L_RaidJGE_ETC.L_RaidJGE_ETC:PersistentLevel.PDQuestVisitPoint_0
+Vastatia_ParkOuterLookout,Visit,RuinedCity,공원 외곽 관찰점,,,/Game/PADO/Levels/L_RaidJGE_ETC.L_RaidJGE_ETC:PersistentLevel.PDQuestVisitPoint_1
+Vastatia_ParkBypass,Visit,RuinedCity,공원 옆 우회로,,,/Game/PADO/Levels/L_RaidJGE_ETC.L_RaidJGE_ETC:PersistentLevel.PDQuestVisitPoint_2

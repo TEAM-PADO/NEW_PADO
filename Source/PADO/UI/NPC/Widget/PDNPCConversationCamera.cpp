@@ -12,7 +12,9 @@
 
 void FPDNPCConversationCamera::Start(const UPDNPCTradeWidget& Screen, const APDServiceNPC& NPC)
 {
-	Stop();
+	const auto ReturnTarget = PreviousViewTarget;
+	const bool bRetarget = ConversationCamera.IsValid();
+	Stop(!bRetarget);
 	APlayerController* Controller = Screen.GetOwningPlayer();
 	UWorld* World = Screen.GetWorld();
 	const USceneComponent* Anchor = NPC.GetConversationCameraAnchor();
@@ -41,26 +43,25 @@ void FPDNPCConversationCamera::Start(const UPDNPCTradeWidget& Screen, const APDS
 			Camera->GetCameraComponent()->AspectRatioAxisConstraint = AuthoredCamera->GetCameraComponent()->AspectRatioAxisConstraint;
 		}
 	}
-	PreviousViewTarget = Controller->GetViewTarget();
-	if (NPC.ActorHasTag(TEXT("PD.Station.MenuService")))
-		for (TActorIterator<ACameraActor> It(World); It; ++It)
-			if (It->ActorHasTag(TEXT("PD.Station.TradersCamera"))) { PreviousViewTarget = *It; break; }
+	PreviousViewTarget = bRetarget && ReturnTarget.IsValid() ? ReturnTarget.Get() : Controller->GetViewTarget();
+	// Return to the actual entry view. Home shortcuts and the trader directory
+	// have different HUD selections, so forcing the directory camera desynchronizes them.
 	CameraController = Controller;
 	ConversationCamera = Camera;
 	bMenuPresentationCamera = NPC.ActorHasTag(TEXT("PD.Station.MenuService"));
 	if (bMenuPresentationCamera)
 	{
 		Controller->SetViewTarget(Camera);
-		Controller->PlayerCameraManager->StartCameraFade(1.f, 0.f, .22f, FLinearColor::Black, false, false);
+		Controller->PlayerCameraManager->StartCameraFade(bRetarget ? .3f : 1.f, 0.f, .16f, FLinearColor::Black, false, false);
 	}
 	else Controller->SetViewTargetWithBlend(Camera, .45f, VTBlend_EaseInOut, 2.f);
 }
 
-void FPDNPCConversationCamera::Stop()
+void FPDNPCConversationCamera::Stop(const bool bRestoreView)
 {
 	ACameraActor* Camera = ConversationCamera.Get();
 	APlayerController* Controller = CameraController.Get();
-	if (Camera && Controller && Controller->GetViewTarget() == Camera)
+	if (bRestoreView && Camera && Controller && Controller->GetViewTarget() == Camera)
 	{
 		AActor* Restore = PreviousViewTarget.Get();
 		if (bMenuPresentationCamera)

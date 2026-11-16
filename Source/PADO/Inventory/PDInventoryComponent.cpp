@@ -9,6 +9,7 @@
 #include "PADO/AbilitySystem/Definition/PDTimedActionDefinition.h"
 #include "PADO/Character/PDCharacterBase.h"
 #include "PADO/Character/PDPlayerState.h"
+#include "PADO/Core/Station/PDStationGameState.h"
 #include "PADO/Inventory/Loot/PDLootContainerComponent.h"
 #include "PADO/Inventory/PDItemExchangePolicy.h"
 #include "PADO/Item/Catalog/PDItemCatalog.h"
@@ -22,6 +23,20 @@ DEFINE_LOG_CATEGORY_STATIC(LogPDInventory, Log, All);
 
 namespace PDInventory
 {
+	EPDItemContainerResult UnloadAmmo(FPDItemContainer& Container, int32 Slot, const UPDItemCatalog& Catalog)
+	{
+		const auto* Stored=Container.FindBySlot(Slot);
+		const auto* Definition=Stored ? Catalog.FindDefinition(Stored->ItemId) : nullptr;
+		const auto* Magazine=Definition ? Definition->FindTrait<UPDItemMagazineTrait>() : nullptr;
+		if(!Stored || !Magazine || Stored->LoadedAmmo<=0 || Stored->LoadedAmmo>Magazine->Capacity || !Stored->LoadedAmmoItemId.IsValid())
+			return EPDItemContainerResult::InvalidRequest;
+		if(!Catalog.FindAmmoFor(*Magazine).ContainsByPredicate([&](const auto* Ammo){return Ammo && Ammo->ItemId==Stored->LoadedAmmoItemId;}))
+			return EPDItemContainerResult::InvalidRequest;
+		const auto Weapon=*Stored;
+		const auto Added=Container.TryAddAll(FPDItemInstance::MakeNew(Weapon.LoadedAmmoItemId,Weapon.LoadedAmmo),Catalog);
+		if(Added!=EPDItemContainerResult::Success) return Added;
+		return Container.TrySetLoadedAmmo(Weapon.InstanceId,0,FGameplayTag(),Catalog);
+	}
 	bool IsEquipmentCommand(EPDInventoryCommandType Type)
 	{
 		return Type == EPDInventoryCommandType::Equip ||
@@ -512,6 +527,9 @@ FPDInventoryCommandResult UPDInventoryComponent::ServerExecuteCommand(
 	TArray<APDWorldItemActor*> SpawnedOverflow;
 	switch (Type)
 	{
+	case EPDInventoryCommandType::UnloadAmmo:
+		ContainerResult = PDInventory::UnloadAmmo(Plan.Container,Command.SourceSlot,*Catalog);
+		break;
 	case EPDInventoryCommandType::Move:
 		ContainerResult = Plan.Container.TryMove(Command.SourceSlot, Command.TargetSlot);
 		break;
@@ -678,7 +696,10 @@ FPDInventoryCommandResult UPDInventoryComponent::ServerExecuteContainerCommand(
 
 	if (ContainerResult == EPDItemContainerResult::Success && (bToEquipment || bFromEquipment))
 	{
-		ContainerResult = PlanEquipmentStorage(Plan, *Catalog, true, &StorageOverflow);
+		const APDStationGameState* Station = Cast<APDStationGameState>(LootContainer.GetOwner());
+		const bool bStationTrash = Station && Station->GetStationTrash() == &LootContainer;
+		// 휴지통으로 장비를 옮길 때 착용 수납칸의 내용물을 흘리지 않는다.
+		ContainerResult = PlanEquipmentStorage(Plan, *Catalog, true, bStationTrash ? nullptr : &StorageOverflow);
 	}
 
 	Result.ContainerResult = ContainerResult;
@@ -811,7 +832,7 @@ bool UPDInventoryComponent::IsStashCommand(EPDInventoryCommandType Type)
 		Type == EPDInventoryCommandType::SwapInStash ||
 		Type == EPDInventoryCommandType::MergeInStash ||
 		Type == EPDInventoryCommandType::SplitInStash ||
-		Type == EPDInventoryCommandType::SortStash;
+		Type == EPDInventoryCommandType::SortStash || Type == EPDInventoryCommandType::DropFromStash || Type == EPDInventoryCommandType::UnloadAmmoInStash;
 }
 
 int32 UPDInventoryComponent::GetSortCategory(const FGameplayTag& ItemId)
@@ -819,7 +840,8 @@ int32 UPDInventoryComponent::GetSortCategory(const FGameplayTag& ItemId)
 	return PDInventory::GetSortCategory(ItemId);
 }
 
-FPDInventoryCommandResult UPDInventoryComponent::ServerExecuteStashCommand(const FPDInventoryCommand& Command)
+FPDInventoryCommandResult UPDInventoryComponent::ServerExecuteStashCommand(const FPDInventoryCommand& Command,
+	const FPDInventoryDropHandler& DropHandler)
 {
 	FPDInventoryCommandResult Result;
 	Result.Revision = State.Revision;
@@ -837,6 +859,12 @@ FPDInventoryCommandResult UPDInventoryComponent::ServerExecuteStashCommand(const
 	}
 
 	const EPDInventoryCommandType Type = Command.Type;
+	if (Type == EPDInventoryCommandType::DropFromStash &&
+		(!DropHandler.IsBound() || !PDItemExchangePolicy::CanExchangeItems(GetOwner())))
+	{
+		Result.Status = EPDInventoryCommandStatus::NotAllowed;
+		return Result;
+	}
 	if (Type == EPDInventoryCommandType::SortStash)
 	{
 		// 정렬은 원본 칸이 없다. 창고 사본을 정렬해 성공할 때만 반영한다.
@@ -906,6 +934,12 @@ FPDInventoryCommandResult UPDInventoryComponent::ServerExecuteStashCommand(const
 		break;
 
 	case EPDInventoryCommandType::MoveInStash:
+	case EPDInventoryCommandType::UnloadAmmoInStash:
+		if(Type==EPDInventoryCommandType::UnloadAmmoInStash)
+		{
+			ContainerResult=PDInventory::UnloadAmmo(Plan.Stash,Command.SourceSlot,*Catalog);
+			break;
+		}
 		ContainerResult = Plan.Stash.TryMove(Command.SourceSlot, Command.TargetSlot);
 		break;
 
@@ -920,6 +954,17 @@ FPDInventoryCommandResult UPDInventoryComponent::ServerExecuteStashCommand(const
 			break;
 		}
 
+	case EPDInventoryCommandType::DropFromStash:
+		{
+			FPDItemInstance Removed;
+			ContainerResult = Plan.Stash.TryRemove(Command.SourceSlot, Command.Quantity, Removed);
+			if (ContainerResult == EPDItemContainerResult::Success && !DropHandler.Execute(Removed))
+			{
+				Result.Status = EPDInventoryCommandStatus::DropFailed;
+				return Result;
+			}
+			break;
+		}
 	case EPDInventoryCommandType::SplitInStash:
 		{
 			int32 NewSlot = INDEX_NONE;

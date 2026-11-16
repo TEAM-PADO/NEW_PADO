@@ -11,6 +11,7 @@
 
 bool UPDServiceComponent::IsQuestRequirementMet(const FPDServiceQuestRequirement& Requirement) const
 {
+	if(Requirement.State==EPDServiceQuestState::GoalCompleted) return AreQuestGoalsMet(Requirement.QuestId);
 	// A completed quest leaves AcceptedQuests, so Accepted also checks CompletedQuests.
 	return RuntimeState.CompletedQuests.Contains(Requirement.QuestId)
 		|| (Requirement.State == EPDServiceQuestState::Accepted && RuntimeState.AcceptedQuests.Contains(Requirement.QuestId));
@@ -39,7 +40,7 @@ void UPDServiceComponent::FindQuestsUnlockingRegion(FName RegionId, TArray<FName
 	if (!Quests || RegionId.IsNone()) return;
 	Quests->ForeachRow<FPDServiceQuestData>(TEXT("Region unlock"), [RegionId, &OutQuestIds](const FName& Id, const FPDServiceQuestData& Quest)
 	{
-		if (Quest.UnlockRegions.Contains(RegionId)) OutQuestIds.Add(Id);
+		if (Quest.UnlockRegions.Contains(RegionId) || Quest.GoalUnlockRegions.Contains(RegionId)) OutQuestIds.Add(Id);
 	});
 }
 
@@ -101,23 +102,33 @@ FPDServiceResult UPDServiceComponent::ExecuteProgress(const FPDServiceRequest& R
 		const FPDNPCData* NPCData = NPC.GetData();
 		if (!Quest || !NPCData || !NPCData->Quests.Contains(Request.DefinitionId) || Quest->NpcId != Request.NpcId)
 			return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Quest does not belong to this NPC"));
-		if (Quest->bAutoAccept) return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Automatic/boss quest is owned by core progression"));
+		if (Quest->bAutoAccept && (Quest->Objectives.IsEmpty() || Request.Service==EPDServiceType::QuestAccept))
+			return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Automatic quest acceptance is owned by progression"));
 		if (RuntimeState.CompletedQuests.Contains(Request.DefinitionId)) return Fail(EPDServiceResultCode::AlreadyCompleted, TEXT("Quest already completed"));
-		if (!HasQuestPrerequisite(*Quest)) return Fail(EPDServiceResultCode::PrerequisiteMissing, TEXT("Quest prerequisite is missing"));
+		// Acceptance is the durable entitlement. Updated prerequisites must not strand an already accepted quest.
+		if (Request.Service == EPDServiceType::QuestAccept && !HasQuestPrerequisite(*Quest))
+			return Fail(EPDServiceResultCode::PrerequisiteMissing, TEXT("Quest prerequisite is missing"));
 		if (Request.Service == EPDServiceType::QuestAccept)
 		{
 			if (RuntimeState.AcceptedQuests.Contains(Request.DefinitionId)) return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Quest already accepted"));
 			Next.AcceptedQuests.AddUnique(Request.DefinitionId);
 			RuntimeState = MoveTemp(Next);
+			RefreshQuestGoals(false);
 			// No inventory change, so no fake inventory commit: capture right after the progress commit under the guard.
 			CaptureCommit(Request, Inventory);
 			Result.Code = EPDServiceResultCode::Success;
 			Result.NewRevision = RuntimeState.Revision;
 			Result.InventoryRevision = Inventory ? Inventory->GetRevision() : 0;
 			OnRuntimeChanged.Broadcast();
+			NotifyRegionUnlocksIfChanged(RegionsBefore);
 			return Result;
 		}
 		if (!RuntimeState.AcceptedQuests.Contains(Request.DefinitionId)) return Fail(EPDServiceResultCode::NotAccepted, TEXT("Quest was not accepted"));
+		if(!Quest->Objectives.IsEmpty() && !AreQuestGoalsMet(Request.DefinitionId))
+			return Fail(EPDServiceResultCode::NotEnoughItems,TEXT("Quest objectives are incomplete"));
+		if(Quest->RewardMoney<0 || Next.Money>MAX_int64-Quest->RewardMoney)
+			return Fail(EPDServiceResultCode::InvalidRequest,TEXT("Quest money reward is invalid or would overflow"));
+		Next.Money+=Quest->RewardMoney;
 		for (const FPDServiceQuestItem& Item : Quest->Materials)
 		{
 			if (!Consume(Item.ItemId, Item.Count)) return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Material definition is unavailable or duplicated"));
@@ -148,6 +159,7 @@ FPDServiceResult UPDServiceComponent::ExecuteProgress(const FPDServiceRequest& R
 		for (FName Id : Quest->UnlockRegions) Next.UnlockedRegions.AddUnique(Id);
 		Next.AcceptedQuests.Remove(Request.DefinitionId);
 		Next.CompletedQuests.AddUnique(Request.DefinitionId);
+		Next.GoalCompletedQuests.AddUnique(Request.DefinitionId);
 	}
 	else if (Request.Service == EPDServiceType::ResearchUpgrade)
 	{
@@ -169,6 +181,7 @@ FPDServiceResult UPDServiceComponent::ExecuteProgress(const FPDServiceRequest& R
 	const EPDItemContainerResult Applied = Inventory->ServerApplyServiceTransaction(Transaction, bStash, [this, &Next, &Request, Inventory]
 	{
 		RuntimeState = MoveTemp(Next);
+		RefreshQuestGoals(false);
 		CaptureCommit(Request, Inventory);
 	});
 	if (Applied != EPDItemContainerResult::Success)

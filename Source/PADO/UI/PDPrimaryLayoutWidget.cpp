@@ -14,6 +14,30 @@
 #include "Kismet/GameplayStatics.h"
 #include "Sound/SoundBase.h"
 #include "UI/NPC/Service/PDServiceRequestSubsystem.h"
+#include "UI/Journal/PDQuestFeedbackWidget.h"
+#include "Blueprint/WidgetTree.h"
+#include "Components/CanvasPanel.h"
+#include "Components/CanvasPanelSlot.h"
+
+TSharedRef<SWidget> UPDPrimaryLayoutWidget::RebuildWidget()
+{
+	if (GetOwningPlayer() && WidgetTree && !GetWidgetFromName(TEXT("QuestFeedback")))
+	{
+		auto* Canvas=Cast<UCanvasPanel>(WidgetTree->RootWidget);
+		if (!Canvas)
+		{
+			UWidget* Previous=WidgetTree->RootWidget;
+			Canvas=WidgetTree->ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass(),TEXT("QuestFeedbackCanvas"));
+			WidgetTree->RootWidget=Canvas;
+			if (Previous) {auto* PreviousSlot=Canvas->AddChildToCanvas(Previous);PreviousSlot->SetAnchors(FAnchors(0,0,1,1));PreviousSlot->SetOffsets(FMargin(0));}
+		}
+		if (auto* Feedback=CreateWidget<UPDQuestFeedbackWidget>(GetOwningPlayer(),UPDQuestFeedbackWidget::StaticClass(),TEXT("QuestFeedback")))
+		{
+			auto* FeedbackSlot=Canvas->AddChildToCanvas(Feedback);FeedbackSlot->SetAnchors(FAnchors(0,0,1,1));FeedbackSlot->SetOffsets(FMargin(0));FeedbackSlot->SetZOrder(100);
+		}
+	}
+	return Super::RebuildWidget();
+}
 
 void UPDPrimaryLayoutWidget::NativeConstruct()
 {
