@@ -39,6 +39,8 @@
 #include "Framework/Application/SlateApplication.h"
 #include "Input/HittestGrid.h"
 #include "Materials/MaterialRenderProxy.h"
+#include "HAL/IConsoleManager.h"
+#include "Misc/ScopeExit.h"
 
 namespace PDInventoryControlsTests
 {
@@ -65,8 +67,12 @@ namespace PDInventoryControlsTests
 	bool Capture(const TSharedRef<SWidget>& Slate, const TCHAR* Name, FVector2D Size, float DeltaSeconds)
 	{
 		if (!FApp::CanEverRender()) return true;
+		auto* PanelCache=IConsoleManager::Get().FindConsoleVariable(TEXT("Slate.EnableInvalidationPanels"));
+		const int32 PreviousCache=PanelCache ? PanelCache->GetInt() : 0;
+		if(PanelCache)PanelCache->Set(0,ECVF_SetByCode);
+		ON_SCOPE_EXIT {if(PanelCache)PanelCache->Set(PreviousCache,ECVF_SetByCode);};
 		FAssetCompilingManager::Get().FinishAllCompilation();
-		FWidgetRenderer Renderer(false, false);
+		FWidgetRenderer Renderer(false, true);
 		auto* Target=NewObject<UTextureRenderTarget2D>();
 		Target->ClearColor=FLinearColor::Transparent; Target->TargetGamma=1.f;
 		Target->InitCustomFormat(FMath::RoundToInt(Size.X),FMath::RoundToInt(Size.Y),PF_FloatRGBA,true);

@@ -38,6 +38,8 @@
 #include "Engine/Texture2D.h"
 #include "Engine/UserInterfaceSettings.h"
 #include "Widgets/Layout/SDPIScaler.h"
+#include "Widgets/Layout/SBox.h"
+#include "Widgets/SNullWidget.h"
 #include "Slate/SceneViewport.h"
 #include "Widgets/SViewport.h"
 #include "UI/PDUISubsystem.h"
@@ -73,6 +75,20 @@ bool FPDStationPrepTest::RunTest(const FString&)
 	auto* Screen=CreateWidget<UPDStationPrepWidget>(World); Screen->ViewModel=VM;
 	FindFProperty<FBoolProperty>(UCommonActivatableWidget::StaticClass(),TEXT("bIsBackHandler"))->SetPropertyValue_InContainer(Screen,false);
 	const auto Slate=Screen->TakeWidget(); Screen->Refresh();
+	if(Screen->MapButton->bUseAuthoredInteractionFx)
+	{
+		const auto* Effect=CastChecked<UImage>(Screen->MapButton->GetWidgetFromName(TEXT("FX_Interaction")));
+		TestTrue(TEXT("Map accent image stores state without drawing a second effect"),Effect->GetBrush().DrawAs==ESlateBrushDrawType::NoDrawType);
+		Screen->MapButton->SetConfirmed(false);
+		auto* Frame=CastChecked<UBorder>(Screen->MapButton->GetWidgetFromName(TEXT("Outline")));
+		const auto RestingFrame=Frame->Background;
+		const auto Input=Screen->MapButton->GetRootWidget()->TakeWidget()->GetChildren()->GetChildAt(0);
+		Input->OnMouseEnter(FGeometry(),FPointerEvent());Screen->MapButton->TakeWidget()->OnMouseEnter(FGeometry(),FPointerEvent());
+		TestTrue(TEXT("Map hover does not add a second static highlight"),Frame->Background==RestingFrame);
+		PDUIAccent::Paint(*Screen->MapButton,TEXT("FX_Interaction"),1.f,0.f,1.f);
+		PDInventoryControlsTests::Capture(Slate,TEXT("Map-ExteriorHover.png"),FVector2D(1206,748));
+		Input->OnMouseLeave(FPointerEvent());Screen->MapButton->TakeWidget()->OnMouseLeave(FPointerEvent());
+	}
 	TestNotNull(TEXT("Preparation uses an actual shared authored child view"),Screen->PreparationView.Get());
 	TestTrue(TEXT("The main map card belongs to the authored view"),Screen->PreparationView->GetWidgetFromName(TEXT("MapButton"))==Screen->MapButton);
 	TestNull(TEXT("Character chooser is absent from the authored view"),Screen->PreparationView->GetWidgetFromName(TEXT("CharacterPicker")));
@@ -137,6 +153,19 @@ bool FPDStationPrepTest::RunTest(const FString&)
 	TestTrue(TEXT("A menu station opens destination selection"),MenuScreen->bMenuDepartureFlow);
 	TestNotNull(TEXT("Destination confirmation is authored in WBP"),MenuScreen->PreparationView->GetWidgetFromName(TEXT("DepartureConfirmButton")));
 	TestNull(TEXT("The menu route does not show the old preparation map card"),MenuScreen->PreparationView->GetWidgetFromName(TEXT("MapButton")));
+	if(TestTrue(TEXT("Destination list has its actual region card"),!MenuScreen->RegionCards.IsEmpty()))
+	{
+		auto* Card=MenuScreen->RegionCards[0].Get();
+		auto* Frame=CastChecked<UBorder>(Card->GetWidgetFromName(TEXT("Outline")));
+		const auto RestingFrame=Frame->Background;
+		const auto Input=Card->GetRootWidget()->TakeWidget()->GetChildren()->GetChildAt(0);
+		Input->OnMouseEnter(FGeometry(),FPointerEvent());Card->TakeWidget()->OnMouseEnter(FGeometry(),FPointerEvent());
+		TestTrue(TEXT("Destination hover preserves the authored base frame"),Frame->Background==RestingFrame);
+		PDUIAccent::Paint(*Card,TEXT("FX_Interaction"),1.f,0.f,1.f);
+		const float DPI=GetDefault<UUserInterfaceSettings>()->GetDPIScaleBasedOnSize(FIntPoint(1206,748));
+		PDInventoryControlsTests::Capture(SNew(SDPIScaler).DPIScale(DPI)[MenuSlate],TEXT("Destination-ExteriorHover-1206x748.png"),FVector2D(1206,748));
+		Input->OnMouseLeave(FPointerEvent());Card->TakeWidget()->OnMouseLeave(FPointerEvent());
+	}
 	const FName BeforePreview=VM->GetSelectedRegionId();
 	MenuScreen->PreviewDepartureRegion(CoreRegion.Access.RegionId);
 	TestEqual(TEXT("Preview does not commit the server destination"),VM->GetSelectedRegionId(),BeforePreview);
@@ -245,6 +274,25 @@ bool FPDStationDoorUITest::RunTest(const FString&)
 	TestTrue(TEXT("Clicking traders moves the selected capsule"),!HomeTab->GetSelected() && TradersTab->GetSelected());
 	PDInventoryControlsTests::Capture(HubSlate,TEXT("Hub-Traders-Selected.png"),FVector2D(1920,1080));
 	HomeTab->OnClicked().Broadcast();
+	for(const FIntPoint Size:{FIntPoint(1920,1080),FIntPoint(1206,748)})
+	{
+		const float DPI=GetDefault<UUserInterfaceSettings>()->GetDPIScaleBasedOnSize(Size);
+		const auto PreviousParent=HubSlate->GetParentWidget();
+		const auto Content=SNew(SBox)[HubSlate];
+		const TSharedRef<SWidget> Scaled=SNew(SDPIScaler).DPIScale(DPI)[Content];
+		PDInventoryControlsTests::Capture(Scaled,*FString::Printf(TEXT("Hub-DPI-%dx%d.png"),Size.X,Size.Y),FVector2D(Size));
+		const auto* HomeLabel=CastChecked<UTextBlock>(HomeTab->GetWidgetFromName(TEXT("Text_Label")));
+		const float TextScale=HomeLabel->GetCachedGeometry().GetAccumulatedLayoutTransform().GetScale();
+		for(const FName Name:{FName(TEXT("HubTradersButton")),FName(TEXT("HubJournalButton"))})
+		{
+			const auto* Tab=CastChecked<UUserWidget>(Hub->GetWidgetFromName(Name));
+			const auto* Label=CastChecked<UTextBlock>(Tab->GetWidgetFromName(TEXT("Text_Label")));
+			TestTrue(TEXT("Top menu fonts remain identical after resolution changes"),Label->GetFont()==HomeLabel->GetFont());
+			TestTrue(TEXT("Top menu labels share one effective DPI scale"),FMath::IsNearlyEqual(Label->GetCachedGeometry().GetAccumulatedLayoutTransform().GetScale(),TextScale,.001f));
+		}
+		Content->SetContent(SNullWidget::NullWidget);
+		if(PreviousParent.IsValid())HubSlate->AssignParentWidget(PreviousParent);
+	}
 
 	auto* InventoryStack = UI->GetPrimaryLayout()->GetLayerStack(EPDUILayer::GameMenu);
 	InventoryStack->SetTransitionDuration(0.f);
@@ -257,18 +305,25 @@ bool FPDStationDoorUITest::RunTest(const FString&)
 		{
 			TestTrue(TEXT("The inventory shows the station trash"), TrashScreen->GetOpenedContainer() == State->GetStationTrash());
 			auto* StorageButton=CastChecked<UPDButtonBase>(TrashScreen->GetWidgetFromName(TEXT("StationTrashButton")));
+			const auto StorageVisibility=StorageButton->GetVisibility();StorageButton->SetVisibility(ESlateVisibility::Visible);
+			TestTrue(TEXT("Storage hover keeps the quiet background without yellow fill"),StorageButton->GetStyle()->NormalHovered==StorageButton->GetStyle()->NormalBase);
 			const auto StorageSlate=StorageButton->TakeWidget();
 			const auto StorageInput=StorageButton->GetRootWidget()->TakeWidget()->GetChildren()->GetChildAt(0);
 			StorageInput->OnMouseEnter(FGeometry(),FPointerEvent());
 			StorageSlate->OnMouseEnter(FGeometry(),FPointerEvent());
 			FWidgetPath StorageFocus; StorageFocus.Widgets.AddWidget(FArrangedWidget(StorageSlate,FGeometry()));
 			StorageSlate->OnFocusChanging(FWeakWidgetPath(),StorageFocus,FFocusEvent(EFocusCause::Mouse,0));
+			PDUIAccent::Paint(*StorageButton,TEXT("FX_Interaction"),1.f,0.f,1.f);
+			PDInventoryControlsTests::Capture(TrashScreen->TakeWidget(),TEXT("Inventory-Trash-Hover.png"),FVector2D(1280,720));
 			StorageInput->OnMouseLeave(FPointerEvent());
 			StorageSlate->OnMouseLeave(FPointerEvent());
 			auto* StorageFX=CastChecked<UImage>(StorageButton->GetWidgetFromName(TEXT("FX_Interaction")))->GetDynamicMaterial();
 			if(TestNotNull(TEXT("The actual storage action uses its authored effect"),StorageFX))
 				TestEqual(TEXT("Mouse focus cannot retain storage hover after leaving"),StorageFX->K2_GetScalarParameterValue(TEXT("Attention")),0.f);
 			StorageSlate->OnFocusChanging(FWeakWidgetPath(StorageFocus),FWidgetPath(),FFocusEvent(EFocusCause::Cleared,0));
+			PDUIAccent::Paint(*StorageButton,TEXT("FX_Interaction"),0.f,0.f,1.f);
+			PDInventoryControlsTests::Capture(TrashScreen->TakeWidget(),TEXT("Inventory-Trash-Released.png"),FVector2D(1280,720));
+			StorageButton->SetVisibility(StorageVisibility);
 			TrashScreen->DeactivateWidget();
 		}
 	}

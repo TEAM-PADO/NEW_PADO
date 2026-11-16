@@ -592,7 +592,10 @@ bool FPDInteractionDetailsTest::RunTest(const FString&)
 	Tile->Setup(nullptr, Item, 0, 96.f, false);
 	auto* FX = Cast<UImage>(Tile->GetWidgetFromName(TEXT("FX_Interaction")));
 	if (!TestNotNull(TEXT("The authored interaction layer exists"), FX)) return false;
+	const auto RestingTileBrush=CastChecked<UBorder>(Tile->GetWidgetFromName(TEXT("Border_Background")))->Background;
 	Tile->SetPreviewHovered(true);
+	if(!PDInventoryUI::GetPresentation(Tile).bShowItemHoverOutline)
+		TestTrue(TEXT("Exterior hover does not add a second static stroke"),CastChecked<UBorder>(Tile->GetWidgetFromName(TEXT("Border_Background")))->Background==RestingTileBrush);
 	Tile->AccentMotion.Advance(*Tile, .05f);
 	TestTrue(TEXT("Hover fades in between zero and full focus"), Tile->AccentMotion.Level > 0.f && Tile->AccentMotion.Level < 1.f);
 	TestEqual(TEXT("The effect cannot intercept pointer input"), FX->GetVisibility(), ESlateVisibility::HitTestInvisible);
@@ -641,11 +644,19 @@ bool FPDInteractionDetailsTest::RunTest(const FString&)
 			+ SOverlay::Slot()[MenuSlate];
 		auto* Drop=CastChecked<UButton>(Menu->GetWidgetFromName(TEXT("Button_Drop")));
 		const auto MenuBrush=CastChecked<UBorder>(Menu->GetWidgetFromName(TEXT("Panel_Menu")))->Background;
+		FVector2D RestingMenuSize=FVector2D::ZeroVector;
 		for (const bool Hovered : {false,true})
 		{
 			if (Hovered) Drop->TakeWidget()->OnMouseEnter(Drop->GetCachedGeometry(),FPointerEvent());
 			TestTrue(TEXT("Actual context state saves"),PDInventoryControlsTests::Capture(ContextState,Hovered ? TEXT("Context-Hover.png") : TEXT("Context-Resting.png"),FVector2D(540,420),0.f));
+			const auto Size=Menu->GetWidgetFromName(TEXT("Panel_Menu"))->GetDesiredSize();
+			if(!Hovered)RestingMenuSize=Size;
+			else TestTrue(TEXT("Hover cannot change the menu panel size"),Size.Equals(RestingMenuSize,.1f));
 		}
+		const float ActionHeight=Drop->GetCachedGeometry().GetLocalSize().Y;
+		for(const FName Name:{FName(TEXT("Button_Use")),FName(TEXT("Button_Split")),FName(TEXT("Button_Quickslot"))})
+			if(const auto* Action=Menu->GetWidgetFromName(Name);Action && Action->IsVisible())
+				TestTrue(TEXT("Visible context actions share one authored row height"),FMath::IsNearlyEqual(Action->GetCachedGeometry().GetLocalSize().Y,ActionHeight,.1f));
 		Drop->TakeWidget()->OnMouseLeave(FPointerEvent());
 		Menu->ConfigureForStash(nullptr,Item,0,FVector2D(144,16));
 		TestTrue(TEXT("Context reuse preserves its authored panel contour"),CastChecked<UBorder>(Menu->GetWidgetFromName(TEXT("Panel_Menu")))->Background==MenuBrush);
