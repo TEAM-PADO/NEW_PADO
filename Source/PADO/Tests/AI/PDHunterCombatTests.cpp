@@ -4,6 +4,7 @@
 #include "AIController.h"
 #include "AI/Boss/Hunter/PDHunter.h"
 #include "AI/Boss/Hunter/PDHunterCombatComponent.h"
+#include "AI/Boss/Hunter/PDHunterTrap.h"
 #include "AbilitySystem/Definition/PDFireActionDefinition.h"
 #include "AbilitySystem/Fragment/PDApplyGameplayEffectFragment.h"
 #include "AbilitySystem/Targeting/PDAimLineTraceTargeting.h"
@@ -94,7 +95,20 @@ bool FPDHunterCombatTest::RunTest(const FString& Parameters)
 	Advance(.7f, false);
 	TestEqual(TEXT("Common fire consumes exactly one round"), Ammo(), 1);
 	TestEqual(TEXT("Actual shot begins recovery"), Combat->GetPhase(), EPDHunterAttackPhase::Recovery);
-	Advance(2.f);
+	Combat->GetShotView(Location, Before);
+	Target->SetActorLocation(FVector(1500, -500, 0));
+	Advance(.1f);
+	Combat->GetShotView(Location, After);
+	TestFalse(TEXT("Recovery view follows the moving visible target instead of the shot direction"), Before.Equals(After));
+	TestTrue(TEXT("Recovery focus follows the current visible target"),
+		Hunter->GetController<AAIController>()->GetFocalPoint().Equals(Combat->GetAimPoint()));
+	Before = After;
+	Target->SetActorLocation(FVector(1500, 800, 0));
+	Advance(.1f, false);
+	Combat->GetShotView(Location, After);
+	TestTrue(TEXT("Recovery does not track a hidden target's new location"), Before.Equals(After));
+	TestEqual(TEXT("Following the target keeps recovery active"), Combat->GetPhase(), EPDHunterAttackPhase::Recovery);
+	Advance(1.8f); // 위 추적 검증의 0.2초를 포함해 기존 후딜 검증 시점을 유지한다.
 	TestEqual(TEXT("Recovery cannot fire early"), Ammo(), 1);
 	Combat->StopAttack();
 	Combat->UpdateAttack(Target, true, 0.f, 3000.f);
@@ -466,6 +480,91 @@ bool FPDHunterShotgunReachTest::RunTest(const FString& Parameters)
 	Target->SetActorLocation(FVector(1500, 0, 0));
 	TestEqual(TEXT("No pellet reaches a target at 15m"), CountHits(40, FarthestEnd), 0);
 	TestTrue(TEXT("Pellet trace ends within 10m"), FarthestEnd > 0.f && FarthestEnd <= 1000.f + 1.f);
+	return true;
+}
+
+/**
+ * 덫 반응 사격: 차례가 된 덫의 플레이어를 머리 위치로 고정하고, 고정 중 그 속박이 먼저 풀리면 쏘지 않고 취소한다.
+ * 한계: 덫 효과(속박 GE)와 발동 판정은 쓰지 않고 붙잡은 플레이어만 바꾼다. 컨트롤러가 없어 우선 표적 전환은 일어나지 않는다
+ * (표적 선정과의 순서는 PADO.AI.Hunter.TargetPriority에서 확인한다).
+ */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDHunterTrapShotTest, "PADO.AI.Hunter.TrapShot",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPDHunterTrapShotTest::RunTest(const FString& Parameters)
+{
+	FWorldContext* Context = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(Context);
+	ON_SCOPE_EXIT { PDTestWorldUtils::DestroyTestWorld(World); };
+	auto* Hunter = World->SpawnActorDeferred<APDHunter>(APDHunter::StaticClass(), FTransform());
+	Hunter->AutoPossessAI = EAutoPossessAI::Disabled;
+	Hunter->FinishSpawning(FTransform());
+	World->SpawnActor<AAIController>()->Possess(Hunter);
+	if (!TestTrue(TEXT("Test hand attachment"), PDCharacterTestUtils::ConfigureHolderSocket(Hunter))) return false;
+	Hunter->InitializeAbilitySystem(Cast<UPDAbilitySystemComponent>(Hunter->GetAbilitySystemComponent()), Hunter);
+	Hunter->DispatchBeginPlay();
+	Hunter->InitializeForRaid(1);
+	Hunter->SetEncounterPhase(EPDBossEncounterPhase::Engaged);
+	auto* Combat = Hunter->GetCombatComponent();
+	auto* Inventory = Hunter->GetInventoryComponent();
+	auto* Definition = PDItemTestUtils::MakeHeldItemDefinition(World, 2);
+	auto* Fire = NewObject<UPDFireActionDefinition>(Definition);
+	Fire->FireMode = EPDFireMode::SemiAutomatic;
+	Fire->ActionTargeting = NewObject<UPDSelfTargeting>(Fire);
+	auto& Hook = Fire->ActionHooks.AddDefaulted_GetRef();
+	Hook.HookTag = TAG_PD_ActionHook_OnExecuteStart;
+	Hook.Fragments.Add(NewObject<UPDConsumeMagazineAmmoFragment>(Fire));
+	Definition->UseAction = Fire;
+	auto* Catalog = NewObject<UPDItemCatalog>(); FString Error;
+	if (!TestTrue(*Error, Catalog->Initialize({Definition}, Error))) return false;
+	Inventory->SetCatalogOverride(Catalog);
+	auto Snapshot = Inventory->MakeSnapshot();
+	auto& Entry = Snapshot.Equipment.AddDefaulted_GetRef();
+	Entry.SlotIndex = Combat->SniperSlot;
+	Entry.Item = FPDItemInstance::MakeNew(Definition->ItemId, 1);
+	Entry.Item.LoadedAmmo = 2;
+	if (!TestTrue(*Error, Inventory->ServerApplySnapshot(Snapshot, Error))) return false;
+
+	// 스나이퍼 거리(샷건 전환 거리 밖)의 플레이어 둘. 덫 두 개가 차례로 붙잡는다.
+	ATPSCharacterBase* PlayerA = PDCharacterTestUtils::SpawnPlayerCharacter(World, FVector(1500, 0, 0));
+	ATPSCharacterBase* PlayerB = PDCharacterTestUtils::SpawnPlayerCharacter(World, FVector(1500, 300, 0));
+	APDHunterTrap* TrapA = World->SpawnActor<APDHunterTrap>();
+	APDHunterTrap* TrapB = World->SpawnActor<APDHunterTrap>();
+	if (!TestTrue(TEXT("Trap test actors"), PlayerA && PlayerB && TrapA && TrapB)) return false;
+	ON_SCOPE_EXIT { if (IsValid(TrapA)) TrapA->CapturedPlayer = nullptr; if (IsValid(TrapB)) TrapB->CapturedPlayer = nullptr; };
+	auto Ammo = [&] { FPDItemInstance Item; Inventory->GetEquippedItem(Combat->SniperSlot, Item); return Item.LoadedAmmo; };
+	auto Advance = [&](AActor* Target, const float Seconds)
+	{
+		for (int32 I = 0; I < FMath::RoundToInt(Seconds * 10.f); ++I)
+		{
+			++GFrameCounter;
+			World->Tick(LEVELTICK_TimeOnly, .1f);
+			Combat->UpdateAttack(Target, true, .1f, 3000.f);
+		}
+	};
+
+	TrapA->CapturedPlayer = PlayerA;
+	Combat->QueueTrapShot(*TrapA);
+	TrapB->CapturedPlayer = PlayerB;
+	Combat->QueueTrapShot(*TrapB);
+	TestTrue(TEXT("First triggered trap is processed first"), Combat->GetTrapShotTarget() == PlayerA);
+	TestFalse(TEXT("No normal attack may pause for a throw while a trap shot waits"), Combat->CanPauseForThrow());
+	// 차례가 아닌 표적으로는 덫 고정을 시작하지 않는다.
+	Combat->UpdateAttack(PlayerB, true, 0.f, 3000.f);
+	TestTrue(TEXT("Second trap waits for its turn"), Combat->GetPhase() != EPDHunterAttackPhase::Locked);
+	Combat->StopAttack();
+	Combat->UpdateAttack(PlayerA, true, 0.f, 3000.f);
+	TestEqual(TEXT("Trap shot locks without tracking"), Combat->GetPhase(), EPDHunterAttackPhase::Locked);
+	TestTrue(TEXT("Locked trap shot keeps its target"), Combat->HasTrapShotFor(*PlayerA));
+	TestTrue(TEXT("Next trap waits behind the locked one"), Combat->GetTrapShotTarget() == PlayerA);
+
+	// 고정 중 이 덫의 속박이 먼저 풀리면 쏘지 않고 취소한다. 일반 공격 규칙은 처음부터(추적) 다시 시작한다.
+	TrapA->CapturedPlayer = nullptr;
+	Advance(PlayerA, .1f);
+	TestFalse(TEXT("Early release cancels the trap lock"), Combat->HasTrapShotFor(*PlayerA));
+	TestTrue(TEXT("Cancelled trap lock does not stay locked"), Combat->GetPhase() != EPDHunterAttackPhase::Locked);
+	Advance(PlayerA, .9f);
+	TestEqual(TEXT("Released trap shot never fires"), Ammo(), 2);
+	TestTrue(TEXT("Released request is skipped and the next trap is next"), Combat->GetTrapShotTarget() == PlayerB);
 	return true;
 }
 #endif

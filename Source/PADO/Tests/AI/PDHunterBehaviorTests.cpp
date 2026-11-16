@@ -6,7 +6,9 @@
 #include "AI/Boss/Hunter/PDHunter.h"
 #include "AI/Boss/Hunter/PDHunterAIController.h"
 #include "AI/Boss/Hunter/PDHunterCombatComponent.h"
+#include "AI/Boss/Hunter/PDHunterTrap.h"
 #include "AI/Boss/PDBossArena.h"
+#include "Misc/ScopeExit.h"
 #include "AI/Components/PDAITargetSensingComponent.h"
 #include "AbilitySystem/Attribute/PDHealthAttributeSet.h"
 #include "AbilitySystem/Component/PDAbilitySystemComponent.h"
@@ -209,11 +211,11 @@ bool FPDHunterBehaviorTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("교전 단계"), Hunter->GetEncounterPhase(), EPDBossEncounterPhase::Engaged);
 	TestTrue(TEXT("발견한 플레이어가 표적"), AI->GetCurrentTarget() == PlayerA);
 
-	// 더 가까운 플레이어가 생겨도 10초 유지.
-	Run(Both, 9.4f);
-	TestTrue(TEXT("유지시간 안에는 같은 표적"), AI->GetCurrentTarget() == PlayerA);
-	Run(Both, 0.7f);
-	TestTrue(TEXT("유지시간이 끝나면 가장 가까운 플레이어"), AI->GetCurrentTarget() == PlayerB);
+	// 더 가까운 플레이어(3m, 근접 위협)가 생겨도 교전 시작 후 최소 유지시간(2초)은 유지하고, 그 뒤 재평가에서 바꾼다.
+	Run(Both, 1.8f);
+	TestTrue(TEXT("최소 유지시간 안에는 같은 표적"), AI->GetCurrentTarget() == PlayerA);
+	Run(Both, 1.0f);
+	TestTrue(TEXT("유지시간 뒤 점수가 충분히 높은 근접 플레이어로 전환"), AI->GetCurrentTarget() == PlayerB);
 
 	// 탈출·접속 종료로 조작할 수 없게 된 표적은 즉시 재선정한다.
 	APlayerState* PlayerStateB = PlayerB->GetPlayerState();
@@ -254,7 +256,7 @@ bool FPDHunterBehaviorTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("귀환 후 남은 체력 유지"), HunterASC->GetNumericAttribute(UPDHealthAttributeSet::GetHealthAttribute()), 1590.0f);
 	TestEqual(TEXT("귀환 후 피해 참여 정리"), Hunter->GetDamageContribution(PlayerA->GetPlayerState()), 0.0f);
 
-	// 대기에서 다시 발견하면 남은 체력으로 재교전하고, 덫 반응용 우선 표적 전환은 유지시간을 다시 센다.
+	// 대기에서 다시 발견하면 남은 체력으로 재교전한다. 덫 반응용 우선 표적 전환은 일반 유지시간을 세지 않는다.
 	Run(OnlyA, 0.5f);
 	TestEqual(TEXT("재발견으로 재교전"), AI->GetBehavior(), EPDHunterBehavior::Chase);
 	// 시험용 PlayerController에는 PlayerState가 없어 재빙의가 몸의 PlayerState를 비운다. 실제 접속처럼 되돌린다.
@@ -262,8 +264,9 @@ bool FPDHunterBehaviorTest::RunTest(const FString& Parameters)
 	PlayerB->SetPlayerState(PlayerStateB);
 	TestTrue(TEXT("우선 표적 전환"), AI->SetPriorityTarget(PlayerB));
 	TestTrue(TEXT("우선 표적이 현재 표적"), AI->GetCurrentTarget() == PlayerB);
-	Run(Both, 9.9f);
-	TestTrue(TEXT("우선 표적도 10초 유지"), AI->GetCurrentTarget() == PlayerB);
+	TestFalse(TEXT("우선 표적 전환은 일반 유지시간을 세지 않음"), AI->IsTargetLocked());
+	Run(Both, 3.0f);
+	TestTrue(TEXT("재평가에서도 점수가 높은 우선 표적 유지"), AI->GetCurrentTarget() == PlayerB);
 
 	// 처치되면 행동을 멈춘다.
 	UPDGE_Damage::ApplyDamage(*PlayerASC, *HunterASC, 5000.0f, PlayerA);
@@ -638,7 +641,7 @@ bool FPDHunterStateTreeTransitionTest::RunTest(const FString& Parameters)
 	Transition();
 	TestEqual(TEXT("수색 → 교전"), AI->GetBehavior(), EState::Chase);
 	TestTrue(TEXT("진입이 요청 표적을 적용"), AI->GetCurrentTarget() == PlayerB);
-	TestTrue(TEXT("요청 표적의 유지시간 시작"), AI->IsTargetLocked());
+	TestFalse(TEXT("우선 표적 요청은 일반 유지시간을 세지 않음"), AI->IsTargetLocked());
 	RunSteps(1, true);
 	TestTrue(TEXT("교전 진입 뒤에 추격"), AI->MoveGoalActor.Get() == PlayerB);
 
@@ -704,6 +707,251 @@ bool FPDHunterStateTreeTransitionTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("처치 후 판단 없음"), Tick(true));
 
 	PDTestWorldUtils::DestroyTestWorld(World);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDHunterTargetPriorityTest, "PADO.AI.Hunter.TargetPriority",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+/**
+ * 다인전 표적 우선순위: 점수(거리·최근 공격·근접 위협·현재 표적 유지), 최소 유지시간, 왕복 방지,
+ * 시야 상실 유예, 고정 사격·후딜·덫 반응 요청과의 순서, 무효화, 귀환 완료 정리.
+ * 판단은 보이는 대상 목록을 직접 넣고 FPDHunterTestDriver로 전환한다. 피해는 실제 피해 GE 경로로 준다.
+ * 한계: 무기를 들지 않아 고정 사격·후딜은 공격 단계 값만 직접 넣어 흉내 내고, 덫은 붙잡은 플레이어만 바꾼다(속박 효과 없음).
+ * 실제 고정 사격·덫 고정 취소의 무기 경로는 PADO.AI.Hunter.Combat·PADO.AI.Hunter.TrapShot에서 본다. NavMesh가 없어 이동은 즉시 실패한다.
+ */
+bool FPDHunterTargetPriorityTest::RunTest(const FString& Parameters)
+{
+	using namespace PDHunterTestRules;
+	FWorldContext* Context = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(Context);
+	if (!TestNotNull(TEXT("표적 우선순위 시험 월드"), World)) return false;
+	ON_SCOPE_EXIT { PDTestWorldUtils::DestroyTestWorld(World); };
+	FActorSpawnParameters Spawn;
+	Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+
+	APDHunter* Hunter = nullptr;
+	APDHunterAIController* AI = SpawnHunter(*World, Spawn, Hunter);
+	APDBossArena* Park = World->SpawnActor<APDBossArena>(Spawn);
+	ATPSCharacterBase* A = SpawnPossessedPlayer(*World, Spawn, FVector(2000, 0, 0));
+	ATPSCharacterBase* B = SpawnPossessedPlayer(*World, Spawn, FVector(2000, 500, 0));
+	ATPSCharacterBase* C = SpawnPossessedPlayer(*World, Spawn, FVector(2500, -2000, 0));
+	APDHunterTrap* TrapA = World->SpawnActor<APDHunterTrap>(FVector(0, 0, -1000), FRotator::ZeroRotator, Spawn);
+	APDHunterTrap* TrapB = World->SpawnActor<APDHunterTrap>(FVector(0, 0, -1000), FRotator::ZeroRotator, Spawn);
+	APDHunterTrap* TrapC = World->SpawnActor<APDHunterTrap>(FVector(0, 0, -1000), FRotator::ZeroRotator, Spawn);
+	if (!AI || !Park || !A || !B || !C || !TrapA || !TrapB || !TrapC)
+	{
+		AddError(TEXT("표적 우선순위 시험 액터 생성 실패"));
+		return false;
+	}
+	// 월드 정리 때 덫이 속박 해제 경로를 타지 않게 먼저 비운다.
+	ON_SCOPE_EXIT { for (APDHunterTrap* Trap : {TrapA, TrapB, TrapC}) if (IsValid(Trap)) Trap->CapturedPlayer = nullptr; };
+	// 기본 Box: 가로·세로 ±50m 공원. 사냥꾼은 원점이다.
+	Hunter->Park = Park;
+	Hunter->DispatchBeginPlay();
+	TestTrue(TEXT("3인 레이드 초기화"), Hunter->InitializeForRaid(3));
+	UPDAbilitySystemComponent* HunterASC = Hunter->GetPDAbilitySystemComponent();
+	UPDHunterCombatComponent* Combat = Hunter->GetCombatComponent();
+
+	auto Run = [AI](const TArray<AActor*>& Visible, const float Seconds)
+	{
+		const int32 Steps = FMath::RoundToInt(Seconds / Step);
+		for (int32 Index = 0; Index < Steps; ++Index) FPDHunterTestDriver::Step(*AI, Visible, Step);
+	};
+	auto RunCountingSwitches = [AI](const TArray<AActor*>& Visible, const float Seconds)
+	{
+		int32 Switches = 0;
+		const AActor* Last = AI->GetCurrentTarget();
+		const int32 Steps = FMath::RoundToInt(Seconds / Step);
+		for (int32 Index = 0; Index < Steps; ++Index)
+		{
+			FPDHunterTestDriver::Step(*AI, Visible, Step);
+			if (AI->GetCurrentTarget() != Last) { ++Switches; Last = AI->GetCurrentTarget(); }
+		}
+		return Switches;
+	};
+	// 실제 피해 GE 경로. 같은 판단 사이에 여러 번 주면 펠릿·같은 프레임 피해와 같다.
+	auto Hit = [HunterASC](ATPSCharacterBase* Player, const int32 Times)
+	{
+		UPDAbilitySystemComponent* PlayerASC = CastChecked<APDPlayerState>(Player->GetPlayerState())->GetPDAbilitySystemComponent();
+		for (int32 Index = 0; Index < Times; ++Index) UPDGE_Damage::ApplyDamage(*PlayerASC, *HunterASC, 1.0f, Player);
+	};
+	auto IsTarget = [AI](const AActor* Player) { return AI->GetCurrentTarget() == Player; };
+	const TArray<AActor*> OnlyA = {A};
+	const TArray<AActor*> AB = {A, B};
+	const TArray<AActor*> ABC = {A, B, C};
+	const TArray<AActor*> None;
+
+	// 교전 시작(A 발견)은 실제 전환이라 최소 유지시간을 센다.
+	Run(OnlyA, 0.5f);
+	TestEqual(TEXT("교전 시작"), AI->GetBehavior(), EPDHunterBehavior::Chase);
+	TestTrue(TEXT("발견한 A가 표적"), IsTarget(A));
+	TestTrue(TEXT("교전 시작 표적의 최소 유지"), AI->IsTargetLocked());
+	const float HoldEnd = AI->TargetHoldEndTime;
+
+	// 같은 표적을 다시 고르거나 우선 표적으로 다시 지정해도 유지시간을 연장하지 않는다.
+	Run(AB, 1.0f);
+	TestTrue(TEXT("비슷한 거리의 B가 보여도 A 유지"), IsTarget(A));
+	TestTrue(TEXT("같은 표적 우선 지정"), AI->SetPriorityTarget(A));
+	TestEqual(TEXT("같은 표적 재선정은 유지시간을 연장하지 않음"), AI->TargetHoldEndTime, HoldEnd);
+
+	// 최근 공격은 마지막 시각만 남는다. 펠릿 여러 발·같은 프레임 여러 피해도 한 번과 같은 점수다.
+	Hit(B, 1);
+	const float OneHit = AI->ScoreTarget(*B).RecentAttack;
+	TestEqual(TEXT("직후 공격 가산점은 가중치 전부"), OneHit, AI->RecentAttackScoreWeight);
+	Hit(B, 8);
+	TestEqual(TEXT("공격자당 이력 하나"), AI->LastAttackTimes.Num(), 1);
+	TestEqual(TEXT("펠릿·같은 프레임 피해는 점수가 쌓이지 않음"), AI->ScoreTarget(*B).RecentAttack, OneHit);
+
+	// 최근 공격자라도 최소 유지시간 안에는 바꾸지 않는다. 유지시간 뒤 재평가에서 점수 차이가 임계값 이상이면 바꾼다.
+	Run(AB, 0.5f);
+	TestTrue(TEXT("최소 유지시간 안에는 최근 공격자로 바꾸지 않음"), IsTarget(A));
+	Run(AB, 1.5f);
+	TestTrue(TEXT("현재 표적이 아닌 최근 공격자로 전환"), IsTarget(B));
+	TestTrue(TEXT("실제 전환은 최소 유지시간을 새로 셈"), AI->IsTargetLocked());
+
+	// 공격 가산점은 5초에 걸쳐 선형으로 줄고 이후 사라진다. 비슷한 위협 사이에서는 그동안 왕복하지 않는다.
+	const float HitTime = AI->LastAttackTimes.FindRef(B);
+	const float Age = AI->BehaviorTime - HitTime;
+	TestEqual(TEXT("공격 가산점 선형 감소"), AI->ScoreTarget(*B).RecentAttack,
+		AI->RecentAttackScoreWeight * (1.0f - Age / AI->RecentAttackSeconds), 0.01f);
+	TestTrue(TEXT("시간이 지나면 공격 가산점이 줄어듦"), AI->ScoreTarget(*B).RecentAttack < OneHit);
+	TestEqual(TEXT("비슷한 위협 사이 왕복 없음"), RunCountingSwitches(AB, 4.6f), 0);
+	TestEqual(TEXT("5초 뒤 공격 가산점 없음"), AI->ScoreTarget(*B).RecentAttack, 0.0f);
+	TestFalse(TEXT("만료된 이력은 재평가에서 지움"), AI->LastAttackTimes.Contains(B));
+
+	// 두 사람이 1초마다 번갈아 쏴도 직전 공격자에게 매번 넘어가지 않는다.
+	int32 Switches = 0;
+	for (int32 Round = 0; Round < 6; ++Round)
+	{
+		Hit(Round % 2 == 0 ? A : B, 1);
+		Switches += RunCountingSwitches(AB, 1.0f);
+	}
+	TestTrue(TEXT("번갈아 공격해도 왕복 전환 없음(최대 1회)"), Switches <= 1);
+
+	// 공격 이력이 사라진 뒤 근접 위협: 9m는 점수 차이가 임계값보다 작아 유지하고, 6m는 바꾼다.
+	Run(AB, 5.5f);
+	AActor* BeforeThreat = AI->GetCurrentTarget();
+	C->SetActorLocation(FVector(900, 0, 0));
+	Run(ABC, 1.0f);
+	TestTrue(TEXT("점수 차이가 작은 근접 플레이어로는 바꾸지 않음"), IsTarget(BeforeThreat));
+	C->SetActorLocation(FVector(600, 0, 0));
+	Run(ABC, 1.0f);
+	TestTrue(TEXT("충분히 가까운 위협으로 전환"), IsTarget(C));
+
+	// 같은 후보 구성이면 배열 순서와 관계없다. 동점이면 현재 표적 → 가까운 쪽 → 고유 번호 순이다.
+	TestTrue(TEXT("후보 배열 순서와 무관"), AI->SelectBestTarget({A, B, C}) == AI->SelectBestTarget({C, B, A}));
+	A->SetActorLocation(FVector(2000, 0, 0));
+	B->SetActorLocation(FVector(0, 2000, 0));
+	TestTrue(TEXT("동점 후보도 배열 순서와 무관"), AI->SelectBestTarget({A, B}) == AI->SelectBestTarget({B, A}));
+	C->SetActorLocation(FVector(0, -2000, 0));
+	const float Bonus = AI->CurrentTargetScoreBonus;
+	AI->CurrentTargetScoreBonus = 0.0f;
+	TestTrue(TEXT("동점이면 현재 표적 우선"), AI->SelectBestTarget({A, C}) == C && AI->SelectBestTarget({C, A}) == C);
+	AI->CurrentTargetScoreBonus = Bonus;
+	B->SetActorLocation(FVector(2000, 500, 0));
+	C->SetActorLocation(FVector(600, 0, 0));
+
+	// 현재 표적(C)이 가려지고 다른 플레이어가 보이면 수색하지 않고 유예(1초) 뒤 보이는 후보 중 최고 점수로 바꾼다.
+	Run(AB, 0.5f);
+	TestEqual(TEXT("유예 중에는 수색하지 않음"), AI->GetBehavior(), EPDHunterBehavior::Chase);
+	TestTrue(TEXT("유예 중에는 가려진 표적 유지"), IsTarget(C));
+	Run(AB, 1.5f);
+	TestTrue(TEXT("유예 뒤 보이는 후보 중 최고 점수"), IsTarget(A));
+	// 보이는 다른 플레이어가 없으면 기존처럼 바로 수색하고, 다시 보이면 같은 표적으로 교전을 재개한다.
+	Run(None, 0.1f);
+	TestEqual(TEXT("다른 플레이어가 없으면 수색"), AI->GetBehavior(), EPDHunterBehavior::Search);
+	Run(OnlyA, 0.1f);
+	TestEqual(TEXT("다시 보이면 교전 재개"), AI->GetBehavior(), EPDHunterBehavior::Chase);
+	TestTrue(TEXT("재개 표적 유지"), IsTarget(A));
+
+	// 진행 중인 고정 사격은 최근 공격자·근접 위협이 있어도 표적·조준점을 바꾸지 않고, 공격 이력은 계속 남긴다.
+	const FVector LockedAim(1, 2, 3);
+	Combat->AimPoint = LockedAim;
+	Combat->Phase = EPDHunterAttackPhase::Locked;
+	Combat->PhaseEndServerTime = 1.0e9f;
+	C->SetActorLocation(FVector(300, 0, 0));
+	Hit(C, 1);
+	Run(ABC, 2.5f);
+	TestTrue(TEXT("고정 사격 중 표적 유지"), IsTarget(A));
+	TestEqual(TEXT("고정 사격 유지"), Combat->GetPhase(), EPDHunterAttackPhase::Locked);
+	TestEqual(TEXT("고정 사격 조준점 유지"), Combat->GetAimPoint(), LockedAim);
+	TestTrue(TEXT("고정 사격 중에도 공격 이력 기록"), AI->LastAttackTimes.Contains(C));
+	Combat->Phase = EPDHunterAttackPhase::Idle;
+	Run(ABC, 0.6f);
+	TestTrue(TEXT("고정 사격이 끝난 뒤 재평가로 전환"), IsTarget(C));
+
+	// 표적 변경으로 후딜을 줄이거나 다시 시작하지 않는다.
+	const float Now = Combat->ServerTime();
+	Combat->Phase = EPDHunterAttackPhase::Recovery;
+	Combat->PhaseEndServerTime = Combat->RecoveryEndServerTime = Now + 100.0f;
+	A->SetActorLocation(FVector(300, 0, 0));
+	C->SetActorLocation(FVector(2500, 0, 0));
+	Hit(A, 1);
+	Run(ABC, 3.0f);
+	TestTrue(TEXT("후딜 중 표적 전환"), IsTarget(A));
+	TestEqual(TEXT("표적 변경 후에도 후딜 유지"), Combat->GetPhase(), EPDHunterAttackPhase::Recovery);
+	TestEqual(TEXT("후딜 종료 시각 유지"), Combat->RecoveryEndServerTime, Now + 100.0f);
+	TestEqual(TEXT("후딜 단계 종료 시각 유지"), Combat->PhaseEndServerTime, Now + 100.0f);
+	Combat->Phase = EPDHunterAttackPhase::Idle;
+	Combat->PhaseEndServerTime = Combat->RecoveryEndServerTime = 0.0f;
+
+	// 덫 반응 요청은 점수·최소 유지시간보다 먼저이고, 발동 순서대로, 풀린 요청은 건너뛴다.
+	TestTrue(TEXT("덫 전 표적은 최소 유지 중"), AI->IsTargetLocked());
+	TrapB->CapturedPlayer = B;
+	Combat->QueueTrapShot(*TrapB);
+	TestTrue(TEXT("덫 요청은 최소 유지시간·점수보다 먼저"), IsTarget(B));
+	TestFalse(TEXT("덫 전환은 일반 유지시간을 세지 않음"), AI->IsTargetLocked());
+	TrapC->CapturedPlayer = C;
+	Combat->QueueTrapShot(*TrapC);
+	Run(ABC, 1.0f);
+	TestTrue(TEXT("먼저 발동한 덫의 플레이어부터"), IsTarget(B));
+	TrapB->CapturedPlayer = nullptr;
+	Run(ABC, 0.1f);
+	TestTrue(TEXT("풀린 덫 요청은 건너뛰고 다음 덫"), IsTarget(C));
+	// 덫 처리가 끝나면 덫 전 일반 표적(A)으로 무조건 돌아가지 않고 현재 상황으로 다시 고른다.
+	A->SetActorLocation(FVector(2500, 0, 0));
+	B->SetActorLocation(FVector(300, 0, 0));
+	TrapC->CapturedPlayer = nullptr;
+	Run(ABC, 1.0f);
+	TestTrue(TEXT("덫 처리 뒤 현재 상황으로 재평가"), IsTarget(B));
+
+	// 진행 중인 일반 고정 사격은 덫 발동이 끊지 않는다. 고정 사격이 끝난 판단에서 덫 요청을 적용한다.
+	Combat->Phase = EPDHunterAttackPhase::Locked;
+	Combat->PhaseEndServerTime = 1.0e9f;
+	TrapA->CapturedPlayer = A;
+	Combat->QueueTrapShot(*TrapA);
+	Run(ABC, 1.0f);
+	TestTrue(TEXT("고정 사격 중 덫 발동으로 표적을 바꾸지 않음"), IsTarget(B));
+	TestEqual(TEXT("고정 사격 중 덫 발동으로 사격을 끊지 않음"), Combat->GetPhase(), EPDHunterAttackPhase::Locked);
+	Combat->Phase = EPDHunterAttackPhase::Idle;
+	Run(ABC, 0.1f);
+	TestTrue(TEXT("고정 사격 뒤 덫 요청 적용"), IsTarget(A));
+	TrapA->CapturedPlayer = nullptr;
+
+	// 표적 무효화는 최소 유지시간을 기다리지 않는다. 고정 사격 중이면 기존 규칙대로 사격을 취소한다.
+	AI->TargetHoldEndTime = AI->BehaviorTime + 10.0f;
+	Combat->Phase = EPDHunterAttackPhase::Locked;
+	Combat->PhaseEndServerTime = 1.0e9f;
+	A->GetController()->UnPossess();
+	Run(ABC, 0.1f);
+	TestFalse(TEXT("무효 표적은 유지시간과 관계없이 즉시 재선정"), IsTarget(A));
+	TestNotNull(TEXT("남은 플레이어로 재선정"), AI->GetCurrentTarget());
+	TestEqual(TEXT("무효 표적의 고정 사격은 취소"), Combat->GetPhase(), EPDHunterAttackPhase::Idle);
+
+	// 귀환을 시작할 때는 공격 이력을 남기고, 귀환을 마치면 지운다.
+	Hit(B, 1);
+	Run(None, 0.1f);
+	TestEqual(TEXT("모두 가려지면 수색"), AI->GetBehavior(), EPDHunterBehavior::Search);
+	for (int32 Guard = 0; Guard < 60 && AI->GetBehavior() == EPDHunterBehavior::Search; ++Guard)
+	{
+		FPDHunterTestDriver::Step(*AI, None, Step);
+	}
+	TestEqual(TEXT("수색 후 귀환"), AI->GetBehavior(), EPDHunterBehavior::Return);
+	TestTrue(TEXT("귀환 시작 시 공격 이력 유지"), AI->LastAttackTimes.Contains(B));
+	FPDHunterTestDriver::Step(*AI, None, Step);
+	TestEqual(TEXT("귀환 완료"), AI->GetBehavior(), EPDHunterBehavior::Idle);
+	TestEqual(TEXT("귀환 완료 시 공격 이력 정리"), AI->LastAttackTimes.Num(), 0);
 	return true;
 }
 

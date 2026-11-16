@@ -29,6 +29,8 @@ public:
 	bool CanPauseForThrow() const;
 	/** Target이 지금 처리할 덫 반응 사격의 대상이다(고정 중이거나 대기열의 첫 유효 요청). 컨트롤러가 사격 위치 확보에 쓴다. */
 	bool HasTrapShotFor(const AActor& Target) const;
+	/** 지금 처리할 덫 반응 사격의 대상(고정 중인 덫, 없으면 대기열의 첫 유효 요청). 컨트롤러 표적 선정이 일반 점수보다 먼저 쓴다. */
+	AActor* GetTrapShotTarget() const;
 	void ClearTrapShots() { TrapShots.Reset(); }
 	bool IsFixedShot() const { return Phase == EPDHunterAttackPhase::Locked || Phase == EPDHunterAttackPhase::Firing; }
 	bool IsTracking() const { return Phase == EPDHunterAttackPhase::Tracking; }
@@ -94,4 +96,7 @@ private:
 	/** 지금 고정 중인 덫 반응 사격의 덫. 고정 종료 시 같은 덫이 같은 표적을 붙잡고 있어야 쏜다. */
 	TWeakObjectPtr<APDHunterTrap> LockedTrap;
 	bool bTrapShot = false;
+#if WITH_DEV_AUTOMATION_TESTS
+	friend class FPDHunterTargetPriorityTest;
+#endif
 };
