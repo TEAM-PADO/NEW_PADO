@@ -26,6 +26,9 @@
 #include "UI/Settings/Input/PDKeyCaptureInputProcessor.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Input/Events.h"
+#include "UI/Common/PDButtonBase.h"
+#include "Components/HorizontalBox.h"
+#include "Components/Image.h"
 
 namespace PDInventoryControlsTests { bool Capture(const TSharedRef<SWidget>& Slate,const TCHAR* Name,FVector2D Size); }
 
@@ -39,6 +42,17 @@ bool FPDSettingsRenderTest::RunTest(const FString&)
  if (!Class) { AddError(TEXT("Settings WBP missing")); return false; }
  auto* Screen = CreateWidget<UPDSettingsScreenWidget>(Instance, Class); Screen->AddToRoot();
  const auto Slate = Screen->TakeWidget();
+
+ auto* Exit=Cast<UPDButtonBase>(Screen->GetWidgetFromName(TEXT("Button_MainMenu")));
+ if(TestNotNull(TEXT("Existing session action is retained"),Exit))
+ {
+  TestNotNull(TEXT("Exit action includes an authored power icon"),Exit->GetWidgetFromName(TEXT("Image_Power")));
+  Screen->GetWidgetFromName(TEXT("HBox_GameActions"))->SetVisibility(ESlateVisibility::Visible);
+  Exit->SetButtonText(PDSettingsText::Get(TEXT("GameMenu.StartStationVote")));
+  PDInventoryControlsTests::Capture(Slate,TEXT("Settings-SessionExit.png"),FVector2D(1600,900));
+  const auto* Label=CastChecked<UCommonTextBlock>(Exit->GetWidgetFromName(TEXT("Text_Label")));
+  TestTrue(TEXT("Session action fits its text and power icon"),Exit->GetCachedGeometry().GetLocalSize().X>=Label->GetCachedGeometry().GetLocalSize().X+50 && Exit->GetCachedGeometry().GetLocalSize().Y>=Label->GetCachedGeometry().GetLocalSize().Y);
+ }
  auto* Tabs = Cast<UPDTabListWidget>(Screen->WidgetTree->FindWidget(TEXT("TabList_Settings")));
  auto* Switcher = Cast<UCommonAnimatedSwitcher>(Screen->WidgetTree->FindWidget(TEXT("Switcher_Panels")));
  if (Switcher) Switcher->SetDisableTransitionAnimation(true);
