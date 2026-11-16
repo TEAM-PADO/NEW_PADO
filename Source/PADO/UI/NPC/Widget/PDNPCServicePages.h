@@ -58,7 +58,8 @@ public:
 	void AcknowledgeCompletion();
 	void CaptureMenuBookmark(FPDNPCMenuBookmark& Bookmark) const;
 	void RestoreMenuBookmark(const FPDNPCMenuBookmark& Bookmark);
-	void ResetSelection() { SelectedServiceQuest = NAME_None; CompletedPresentation = NAME_None; bSelectedQuestWasAccepted = false; }
+	void ShowCompletedQuest(FName Id) { SelectQuest(Id); }
+	void ResetSelection() { SelectedServiceQuest = NAME_None; CompletedPresentation = NAME_None; bSelectedQuestWasAccepted = false; QuestFilter = INDEX_NONE; }
 	void Refresh();
 
 private:
@@ -66,6 +67,8 @@ private:
 	FName SelectedServiceQuest;
 	FName CompletedPresentation;
 	bool bSelectedQuestWasAccepted = false;
+	int32 QuestFilter = INDEX_NONE;
+	TWeakObjectPtr<UUserWidget> BoundFilterView;
 	TWeakObjectPtr<UPDButtonBase> BoundQuestBack;
 	TWeakObjectPtr<class UImage> AuthoredQuestImage;
 	UPROPERTY(Transient) FSlateBrush QuestArtworkFallback;

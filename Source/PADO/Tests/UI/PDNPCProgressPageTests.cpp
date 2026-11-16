@@ -828,7 +828,7 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 			UTextureRenderTarget2D* Target = nullptr;
 			for (int32 Frame = 0; Frame < 3; ++Frame) Target = Renderer.DrawWidget(AuthoredSlate, FVector2D(Size));
 			auto* Action = FindNPCWidget(Authored, TEXT("QuestAction"));
-			auto* Scroll = Cast<UScrollBox>(FindNPCWidget(Authored, TEXT("QuestInfoScroll")));
+			auto* Scroll = Cast<UScrollBox>(FindNPCWidget(Authored, TEXT("QuestObjectivesScroll")));
 			if (!TestNotNull(TEXT("Production quest action"), Action) || !TestNotNull(TEXT("Production quest scroll"), Scroll)) return false;
 			const auto Bounds = [Authored](const UWidget& Widget)
 			{
@@ -917,6 +917,30 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 			TestTrue(TEXT("NPC briefing uses the same story as the journal"),BodyText && BodyText->GetText().EqualTo(PDQuestPresentation::Story(*Definition,false)));
 			CaptureAuthored(*FString::Printf(TEXT("Quest-Artwork-%s.png"),*Id.ToString()));
 		}
+		const auto* PictureBounds=FindNPCWidget(Authored,TEXT("QuestArtworkBounds"));
+		TestTrue(TEXT("NPC quest design omits artwork"),PictureBounds && PictureBounds->GetVisibility()==ESlateVisibility::Collapsed);
+		auto* CompletedFilter=Cast<UPDButtonBase>(FindNPCWidget(Authored,TEXT("QuestFilterCompleted")));
+		auto* ActiveFilter=Cast<UPDButtonBase>(FindNPCWidget(Authored,TEXT("QuestFilterActive")));
+		auto* AvailableFilter=Cast<UPDButtonBase>(FindNPCWidget(Authored,TEXT("QuestFilterAvailable")));
+		auto* QuestList=Cast<UVerticalBox>(FindNPCWidget(Authored,TEXT("QuestList")));
+		if(!TestNotNull(TEXT("Completed quest filter"),CompletedFilter) || !TestNotNull(TEXT("Active quest filter"),ActiveFilter) || !TestNotNull(TEXT("Available quest filter"),AvailableFilter) || !TestNotNull(TEXT("Filtered list"),QuestList)) return false;
+		const auto SavedHistory=Runtime->CompletedQuests;
+		CompletedFilter->OnClicked().Broadcast();
+		TestEqual(TEXT("Completed view contains this NPC's saved history"),QuestList->GetChildrenCount(),1);
+		TestTrue(TEXT("Completed detail reads existing saved quest"),Title->GetText().EqualTo(QuestTitle(TEXT("Quest_FirstAmmo"))));
+		CaptureAuthored(TEXT("Quest-Filter-Completed.png"));
+		AvailableFilter->OnClicked().Broadcast();
+		TestEqual(TEXT("Available view excludes accepted and completed quests"),QuestList->GetChildrenCount(),0);
+		TestFalse(TEXT("Empty filter cannot accept or submit another quest"),QuestAction->IsVisible());
+		const auto* GoalsSurface=FindNPCWidget(Authored,TEXT("QuestGoalsSurface"));
+		TestTrue(TEXT("Empty filter hides the goals panel"),GoalsSurface && GoalsSurface->GetVisibility()==ESlateVisibility::Collapsed);
+		CaptureAuthored(TEXT("Quest-Filter-Available-Empty.png"));
+		ActiveFilter->OnClicked().Broadcast();
+		TestEqual(TEXT("Active view lists all three accepted quests"),QuestList->GetChildrenCount(),3);
+		TestTrue(TEXT("Only the active filter remains selected"),ActiveFilter->GetSelected() && !AvailableFilter->GetSelected() && !CompletedFilter->GetSelected());
+		TestTrue(TEXT("Selecting a quest restores its goals panel"),GoalsSurface && GoalsSurface->IsVisible());
+		TestTrue(TEXT("Filtering never rewrites completed history"),Runtime->CompletedQuests==SavedHistory);
+		CaptureAuthored(TEXT("Quest-Filter-Active.png"));
 	}
 	return true;
 }

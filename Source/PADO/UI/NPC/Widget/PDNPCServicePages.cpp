@@ -175,7 +175,10 @@ UCommonTextBlock* UPDNPCServicePage::AddText(UVerticalBox* Parent, FText Label, 
 
 UPDButtonBase* UPDNPCServicePage::AddListEntry(UVerticalBox* Parent, FText Label, FText Hint, TFunction<void()> Action, bool bLocked, bool bCompleted)
 {
-	UUserWidget* Row = UseRow(Parent, Screen().ListEntryClass);
+	auto Class=Screen().ListEntryClass;
+	if(Parent && Parent->GetFName()==TEXT("QuestList"))
+		if(auto* Prototype=Cast<UUserWidget>(PDNPCDesigner::FindWidget(&Screen(),TEXT("QuestEntryPrototype")))) Class=Prototype->GetClass();
+	UUserWidget* Row = UseRow(Parent, Class);
 	if (!Row || !Parent) return nullptr;
 	auto* Button = Cast<UPDButtonBase>(Row->GetWidgetFromName(TEXT("EntryButton")));
 	auto* HintText = Cast<UCommonTextBlock>(Row->GetWidgetFromName(TEXT("EntryHint")));

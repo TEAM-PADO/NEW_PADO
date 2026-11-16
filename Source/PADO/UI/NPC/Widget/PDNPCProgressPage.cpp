@@ -72,6 +72,8 @@ void UPDNPCQuestPage::SelectQuest(FName Id)
 {
 	ResetSelection();
 	SelectedServiceQuest = Id;
+	if (const auto* Binding=GetServiceBinding()) if (const auto* Service=Binding->GetService())
+		QuestFilter=Service->GetRuntimeState().CompletedQuests.Contains(Id)?2:Service->GetRuntimeState().AcceptedQuests.Contains(Id)?1:0;
 	Refresh();
 	NotifyPresentationChanged();
 }
@@ -115,6 +117,22 @@ void UPDNPCQuestPage::Refresh()
 	const UPDItemCatalog* Catalog = Inventory ? Inventory->GetCatalog() : nullptr;
 	if (!Table || !NPCData) { Label(TEXT("QuestNotice"), UPDServiceViewModel::Text(TEXT("Progress.Unavailable"))); return; }
 	const FPDServiceRuntimeState& State = Service->GetRuntimeState();
+	const bool bFiltered = Find(TEXT("QuestFilterAvailable")) != nullptr;
+	if (QuestFilter==INDEX_NONE) QuestFilter=NPCData->Quests.ContainsByPredicate([&](FName Id){return State.AcceptedQuests.Contains(Id) && !State.CompletedQuests.Contains(Id);})?1:0;
+	if (bFiltered && !SelectedServiceQuest.IsNone() && QuestFilter==0 && State.AcceptedQuests.Contains(SelectedServiceQuest)) QuestFilter=1;
+	if (bFiltered && bSelectedQuestWasAccepted && State.CompletedQuests.Contains(SelectedServiceQuest)) QuestFilter=2;
+	const TCHAR* FilterNames[]={TEXT("QuestFilterAvailable"),TEXT("QuestFilterActive"),TEXT("QuestFilterCompleted")};
+	for (int32 Index=0;bFiltered && Index<3;++Index)
+		if (auto* Button=Cast<UPDButtonBase>(Find(FilterNames[Index])))
+		{
+			if (BoundFilterView.Get()!=View) Button->OnClicked().AddWeakLambda(this,[this,Index]
+			{
+				if (Screen().IsBusy()) return;
+				ResetSelection();QuestFilter=Index;Refresh();NotifyPresentationChanged();
+			});
+			Button->SetIsSelectable(true);Button->SetIsSelected(QuestFilter==Index,false);Button->SetIsEnabled(!Screen().IsBusy());
+		}
+	if(bFiltered) BoundFilterView=View;
 	const bool bStationQuestView = PDNPCDesigner::FindWidget(&Screen(), TEXT("StationCatalogLayout")) != nullptr;
 	const auto CanSubmit = [Inventory,Service](FName Id,const FPDServiceQuestData& Quest) { return PDServiceNPCUI::CanSubmitQuest(Quest, Inventory,Service,Id); };
 	const auto Rank = [&](FName Id)
@@ -131,14 +149,23 @@ void UPDNPCQuestPage::Refresh()
 	Ids.RemoveAll([&](FName Id)
 	{
 		const auto* Row = Table->FindRow<FPDServiceQuestData>(Id, TEXT("Available NPC quests"), false);
+		if(bFiltered)
+		{
+			if(!Row) return true;
+			if(QuestFilter==2) return !State.CompletedQuests.Contains(Id);
+			if(State.CompletedQuests.Contains(Id)) return true;
+			if(QuestFilter==1) return !State.AcceptedQuests.Contains(Id);
+			return State.AcceptedQuests.Contains(Id) || !Service->HasQuestPrerequisite(*Row) || (Row->bAutoAccept && Row->Objectives.IsEmpty());
+		}
 		return !Row || State.CompletedQuests.Contains(Id)
 			|| (!State.AcceptedQuests.Contains(Id) && !Service->HasQuestPrerequisite(*Row));
 	});
 	Ids.StableSort([&](FName A, FName B) { return Rank(A) < Rank(B); });
 	if (CompletedPresentation.IsNone() && !Ids.Contains(SelectedServiceQuest)) SelectedServiceQuest = Ids.IsEmpty() ? NAME_None : Ids[0];
-	if (UWidget* Host = Find(TEXT("QuestListHost"))) Host->SetVisibility(Ids.Num() > 1 ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+	if (UWidget* Host = Find(TEXT("QuestListHost"))) Host->SetVisibility(bFiltered || Ids.Num() > 1 ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+	Label(TEXT("QuestListEmpty"),Ids.IsEmpty()?NSLOCTEXT("PADO.NPC","EmptyQuestFilter","해당하는 의뢰가 없습니다"):FText::GetEmpty());
 	FText LockedQuestNotice;
-	if (bStationQuestView && Ids.IsEmpty())
+	if (bStationQuestView && (Ids.IsEmpty() || (bFiltered && QuestFilter==2)))
 	{
 		for (FName Id : NPCData->Quests)
 		{
@@ -157,7 +184,7 @@ void UPDNPCQuestPage::Refresh()
 		const TCHAR* StateKey = State.CompletedQuests.Contains(Id) ? TEXT("Quest.Completed") : (Quest->bAutoAccept && Quest->Objectives.IsEmpty()) ? TEXT("Quest.Automatic") :
 			!Service->HasQuestPrerequisite(*Quest) ? TEXT("Quest.Locked") : State.AcceptedQuests.Contains(Id) ? (CanSubmit(Id,*Quest) ? TEXT("Quest.Ready") : TEXT("Quest.Accepted")) : TEXT("Quest.Available");
 		UPDButtonBase* Button = AddListEntry(List,
-			FText::Format(UPDServiceViewModel::Text(TEXT("Quest.ListRow")), Text(Quest->TitleKey), UPDServiceViewModel::Text(StateKey)),
+			bFiltered ? Text(Quest->TitleKey) : FText::Format(UPDServiceViewModel::Text(TEXT("Quest.ListRow")), Text(Quest->TitleKey), UPDServiceViewModel::Text(StateKey)),
 			FText::GetEmpty(), [this, Id] { SelectQuest(Id); },
 			!State.CompletedQuests.Contains(Id) && !Service->HasQuestPrerequisite(*Quest), State.CompletedQuests.Contains(Id));
 		if (Button)
@@ -166,13 +193,15 @@ void UPDNPCQuestPage::Refresh()
 			Button->SetIsToggleable(true);
 			Button->SetIsSelected(Id == SelectedServiceQuest, false);
 			Button->SetIsEnabled(!Screen().IsBusy());
+			if(bFiltered) Button->SetToolTipText(UPDServiceViewModel::Text(StateKey));
 		}
 	}
 	const FPDServiceQuestData* Quest = SelectedServiceQuest.IsNone() ? nullptr : Table->FindRow<FPDServiceQuestData>(SelectedServiceQuest, TEXT("Quest UI"), false);
+	if (UWidget* Goals = Find(TEXT("QuestGoalsSurface"))) Goals->SetVisibility(Quest ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
 	if (!Quest)
 	{
-		Label(TEXT("QuestTitle"), NSLOCTEXT("PADO.NPC", "QuestEmptyTitle", "현재 진행할 의뢰가 없습니다"));
-		Label(TEXT("QuestDialogue"), NSLOCTEXT("PADO.NPC", "NoCurrentQuest", "지금 맡길 일이 없어."));
+		Label(TEXT("QuestTitle"), bFiltered?NSLOCTEXT("PADO.NPC","EmptyQuestCategory","의뢰를 선택하세요"):NSLOCTEXT("PADO.NPC", "QuestEmptyTitle", "현재 진행할 의뢰가 없습니다"));
+		if(!bFiltered) Label(TEXT("QuestDialogue"), NSLOCTEXT("PADO.NPC", "NoCurrentQuest", "지금 맡길 일이 없어."));
 		Label(TEXT("QuestNotice"), LockedQuestNotice);
 		for (const TCHAR* Section : {TEXT("QuestMaterialSection"), TEXT("QuestRewardSection"), TEXT("QuestUnlockSection")})
 			if (UWidget* Widget = Find(Section)) Widget->SetVisibility(ESlateVisibility::Collapsed);
@@ -206,7 +235,7 @@ void UPDNPCQuestPage::Refresh()
 		if (MaterialSlots && Definition)
 		{
 			const FText CountText = bAccepted || bCompleted
-				? FText::Format(NSLOCTEXT("PADO.NPC", "ServiceOwnedRequired", "{0} / {1}"), FText::AsNumber(Owned), FText::AsNumber(Item.Count))
+				? FText::Format(NSLOCTEXT("PADO.NPC", "ServiceOwnedRequired", "{0} / {1}"), FText::AsNumber(bCompleted?Item.Count:Owned), FText::AsNumber(Item.Count))
 				: FText::AsNumber(Item.Count);
 			const bool bMissing = bAccepted && !bCompleted && Owned < Item.Count;
 			const FText Status = bMissing ? FText::Format(NSLOCTEXT("PADO.NPC", "ServiceItemShortage", "{0}개 부족"), FText::AsNumber(Item.Count - Owned)) : FText::GetEmpty();
@@ -239,7 +268,7 @@ void UPDNPCQuestPage::Refresh()
 	}
 	for (FName ServiceId : Quest->UnlockServices)
 		AddText(Rewards, FText::Format(UPDServiceViewModel::Text(TEXT("Quest.Unlock")), UPDServiceViewModel::Text(*(TEXT("Service.") + ServiceId.ToString()))));
-	for (const auto& Section : {TPair<FName, bool>(TEXT("QuestMaterialSection"), (!bCompleted && !Quest->Materials.IsEmpty()) || !Quest->Objectives.IsEmpty()),
+	for (const auto& Section : {TPair<FName, bool>(TEXT("QuestMaterialSection"), ((bFiltered || !bCompleted) && !Quest->Materials.IsEmpty()) || !Quest->Objectives.IsEmpty()),
 		TPair<FName, bool>(TEXT("QuestRewardSection"), !Quest->Rewards.IsEmpty() || !Quest->UnlockServices.IsEmpty() || Quest->RewardMoney>0),
 		TPair<FName, bool>(TEXT("QuestUnlockSection"), !Quest->UnlockItems.IsEmpty())})
 		if (UWidget* Widget = Find(*Section.Key.ToString())) Widget->SetVisibility(Section.Value ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
@@ -247,12 +276,16 @@ void UPDNPCQuestPage::Refresh()
 	if (bStationQuestView && bCompleted)
 	{
 		Label(TEXT("QuestNotice"), LockedQuestNotice);
-		if (!Ids.IsEmpty())
+		auto NextIds=NPCData->Quests;
+		NextIds.RemoveAll([&](FName Id){const auto* Row=Table->FindRow<FPDServiceQuestData>(Id,TEXT("Next quest"),false);return !Row || State.CompletedQuests.Contains(Id) || !Service->HasQuestPrerequisite(*Row) || (Row->bAutoAccept && Row->Objectives.IsEmpty());});
+		NextIds.StableSort([&](FName A,FName B){return Rank(A)<Rank(B);});
+		if(bFiltered && !NextIds.IsEmpty()) Label(TEXT("QuestNotice"),FText::GetEmpty());
+		if (!NextIds.IsEmpty())
 		{
 			Action->SetVisibility(ESlateVisibility::Visible);
 			Action->SetButtonText(NSLOCTEXT("PADO.NPC", "ViewNextQuest", "다음 의뢰 보기"));
 			Action->SetIsEnabled(!Screen().IsBusy());
-			BindRowAction(*Action, [this, Next = Ids[0]] { if (!Screen().IsBusy()) SelectQuest(Next); });
+			BindRowAction(*Action, [this, Next = NextIds[0]] { if (!Screen().IsBusy()) SelectQuest(Next); });
 		}
 	}
 	else if ((!Quest->bAutoAccept || !Quest->Objectives.IsEmpty()) && !bCompleted)

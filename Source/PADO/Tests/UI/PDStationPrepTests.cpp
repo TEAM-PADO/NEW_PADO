@@ -296,7 +296,7 @@ bool FPDStationDoorUITest::RunTest(const FString&)
 		PDInventoryControlsTests::Capture(Scaled,*FString::Printf(TEXT("Hub-DPI-%dx%d.png"),Size.X,Size.Y),FVector2D(Size));
 		const auto* HomeLabel=CastChecked<UTextBlock>(HomeTab->GetWidgetFromName(TEXT("Text_Label")));
 		const float TextScale=HomeLabel->GetCachedGeometry().GetAccumulatedLayoutTransform().GetScale();
-		for(const FName Name:{FName(TEXT("HubTradersButton")),FName(TEXT("HubJournalButton"))})
+		for(const FName Name:{FName(TEXT("HubTradersButton"))})
 		{
 			const auto* Tab=CastChecked<UUserWidget>(Hub->GetWidgetFromName(Name));
 			const auto* Label=CastChecked<UTextBlock>(Tab->GetWidgetFromName(TEXT("Text_Label")));

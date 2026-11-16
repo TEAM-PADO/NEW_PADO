@@ -864,7 +864,6 @@ void UPDUISubsystem::OpenStationQuest(const FName NpcId,const FName QuestId)
 		Commands->RequestOpenStationService(NpcId);
 		return;
 	}
-	if(!QuestId.IsNone()) OpenJournal(QuestId);
 }
 
 bool UPDUISubsystem::OpenInventoryFromStationService(UPDNPCTradeWidget& Screen)

@@ -14,22 +14,24 @@
 #include "Engine/LocalPlayer.h"
 #include "InputCoreTypes.h"
 #include "Framework/Application/SlateApplication.h"
+#include "NPC/Service/PDServiceComponent.h"
+#include "NPC/Service/Struct/PDServiceQuestData.h"
 
 bool UPDUISubsystem::OpenJournal(FName FocusRecord)
 {
 	if (!IsInStation() || (ServiceScreen.IsValid() && ServiceScreen->IsActivated())) return false;
-	const auto* HUD = PrimaryLayout ? PrimaryLayout->GetLayerStack(EPDUILayer::HUD) : nullptr;
-	const auto* Home = HUD ? Cast<UPDStationHUDWidget>(HUD->GetActiveWidget()) : nullptr;
-	if (!Home || !Home->IsHomeSection()) return false;
-	const auto* Modal=PrimaryLayout?PrimaryLayout->GetLayerStack(EPDUILayer::Modal):nullptr;
-	if (Modal && Modal->GetActiveWidget()) return false;
-	const auto* Layer=PrimaryLayout?PrimaryLayout->GetLayerStack(EPDUILayer::GameMenu):nullptr;
-	if (auto* Existing=Layer?Cast<UPDJournalWidget>(Layer->GetActiveWidget()):nullptr) {Existing->OpenRecord(FocusRecord);return true;}
-	if (Layer && Layer->GetActiveWidget()) return false;
-	const auto* Menu = PrimaryLayout ? PrimaryLayout->GetLayerStack(EPDUILayer::Menu) : nullptr;
-	if (Menu && Menu->GetActiveWidget()) return false;
-	auto* Journal=Cast<UPDJournalWidget>(PushWidgetToLayer(EPDUILayer::GameMenu,UPDJournalWidget::GetPresentationClass()));
-	if (!Journal) return false;Journal->SetReturnContext(NAME_None,FPDNPCMenuBookmark());Journal->OpenRecord(FocusRecord);return true;
+	// Retain legacy shortcuts, routing an actual record to its NPC page.
+	if(FocusRecord.IsNone()) return false;
+	const auto* PC=GetLocalPlayer()->GetPlayerController(GetWorld());
+	const auto* Services=PC?PC->FindComponentByClass<UPDServiceComponent>():nullptr;
+	const auto* Table=Services?Services->GetServiceQuests():nullptr;
+	const auto* Quest=Table?Table->FindRow<FPDServiceQuestData>(FocusRecord,TEXT("Quest shortcut"),false):nullptr;
+	const auto* Commands=ServiceCommands.Get();
+	if(!Quest || !Commands) return false;
+	for(TActorIterator<APDServiceNPC> It(GetWorld());It;++It)
+		if(It->ActorHasTag(TEXT("PD.Station.MenuService")) && It->GetDataHandle().RowName==Quest->NpcId && Commands->CanAccessService(**It))
+		{OpenStationQuest(Quest->NpcId,FocusRecord);return true;}
+	return false;
 }
 void UPDUISubsystem::RestoreStationServiceBookmark(FName NpcId,const FPDNPCMenuBookmark& Bookmark)
 {
