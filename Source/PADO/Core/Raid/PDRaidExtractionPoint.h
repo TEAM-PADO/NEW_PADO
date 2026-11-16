@@ -25,6 +25,8 @@ class PADO_API APDRaidExtractionPoint : public AActor
 public:
 	APDRaidExtractionPoint();
 	virtual void Tick(float DeltaSeconds) override;
+	/** Raid start rechecks players already standing in an authored extraction box. */
+	void RefreshQuestVisits();
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PADO|Raid|Extraction")
 	TObjectPtr<UBoxComponent> ExtractionBox;
@@ -80,6 +82,7 @@ private:
 	bool IsCurrentStay(APlayerController* Controller, const FPlayerStay& Stay) const;
 	double GetServerTime() const;
 	void TrackPlayer(APawn* Pawn);
+	void ReportQuestVisit(APawn& Pawn);
 	void CancelPlayer(const TWeakObjectPtr<APlayerController>& Controller);
 	void CompletePlayerStay(TWeakObjectPtr<APlayerController> Controller);
 

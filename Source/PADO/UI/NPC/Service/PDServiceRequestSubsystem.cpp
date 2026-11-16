@@ -250,10 +250,12 @@ bool UPDServiceRequestSubsystem::NotifyResult(const FPDServiceResult& Result)
 		return false;
 	}
 	StopTimeout();
+	const FPDServiceRequest CompletedRequest=bPending?PendingRequest:RetryRequest;
 	PendingRequest = FPDServiceRequest();
 	RetryRequest = FPDServiceRequest();
 	LastCompletedResult = Result;
 	OnServiceRequestComplete.Broadcast(Result);
+	OnPresentationComplete.Broadcast(CompletedRequest,Result);
 	return true;
 }
 

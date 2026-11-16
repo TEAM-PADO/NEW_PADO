@@ -6,14 +6,19 @@
 #include "Misc/DataValidation.h"
 #endif
 
-bool UPDRaidLootDefinition::GetQuantity(const FPDRaidLootGoal& Goal, int32 StartingPlayers, int32& OutQuantity) const
+bool UPDRaidLootDefinition::GetQuantity(const FPDRaidLootGoal& Goal, int32 StartingPlayers, int32& OutQuantity,
+	const UPDItemCatalog* Catalog) const
 {
 	OutQuantity = 0;
 	const double Total = static_cast<double>(Goal.GoalPerPlayer) * StartingPlayers * SupplyMultiplier;
 	if (StartingPlayers < 1 || StartingPlayers > 4 || Goal.GoalPerPlayer < 1
 		|| !FMath::IsFinite(SupplyMultiplier) || SupplyMultiplier <= 0.f
 		|| !FMath::IsFinite(Total) || Total <= 0.0 || Total > MAX_int32) return false;
-	OutQuantity = FMath::CeilToInt32(Total);
+	const int32 Bundle = Catalog ? Catalog->FindLootBundleSize(Goal.ItemId) : 1;
+	if (Bundle < 1) return false;
+	const int64 Rounded = static_cast<int64>(FMath::CeilToInt32(Total / Bundle)) * Bundle;
+	if (Rounded > MAX_int32) return false;
+	OutQuantity = static_cast<int32>(Rounded);
 	return OutQuantity > 0;
 }
 
@@ -38,7 +43,7 @@ bool UPDRaidLootDefinition::ValidateBudget(const UPDItemCatalog* Catalog, FStrin
 		for (const FPDRaidLootGoal& Goal : Zone.Items)
 		{
 			int32 Quantity = 0;
-			if (!Goal.ItemId.IsValid() || SeenItems.Contains(Goal.ItemId) || !GetQuantity(Goal, 4, Quantity)
+			if (!Goal.ItemId.IsValid() || SeenItems.Contains(Goal.ItemId) || !GetQuantity(Goal, 4, Quantity, Catalog)
 				|| (Catalog && !Catalog->FindDefinition(Goal.ItemId)))
 			{
 				OutError = FString::Printf(TEXT("Invalid loot goal: %s / %s"), *Zone.ZoneId.ToString(), *Goal.ItemId.ToString());
@@ -65,30 +70,50 @@ bool UPDRaidLootDefinition::PopulateZone(FName ZoneId, int32 StartingPlayers, co
 	Order.Reserve(Containers.Num());
 	for (int32 I = 0; I < Containers.Num(); ++I) Order.Add(I);
 	for (int32 I = Order.Num() - 1; I > 0; --I) Order.Swap(I, Random.RandRange(0, I));
-	const auto TryPlan = [&](bool bSpread)
+	TArray<int32> GoalOrder;
+	for (int32 I = 0; I < Zone->Items.Num(); ++I) GoalOrder.Add(I);
+	for (int32 I = GoalOrder.Num() - 1; I > 0; --I) GoalOrder.Swap(I, Random.RandRange(0, I));
+	// Adding a whole magazine must not merge into a partial stack (e.g. rifle 60 + 12).
+	const auto TryAddBundle = [&](FPDItemContainer& Box, FGameplayTag ItemId, int32 Count, int32 Bundle)
+	{
+		FPDItemContainer Candidate = Box;
+		if (Candidate.TryAddAll(FPDItemInstance::MakeNew(ItemId, Count), Catalog) != EPDItemContainerResult::Success) return false;
+		for (const auto& Entry : Candidate.GetEntries())
+			if (Entry.Item.ItemId == ItemId && Entry.Item.Quantity % Bundle != 0) return false;
+		Box = MoveTemp(Candidate);
+		return true;
+	};
+	const auto TryPlan = [&](bool bRandomBundles)
 	{
 		Plan = Containers;
 		int32 Offset = 0;
-		for (const FPDRaidLootGoal& Goal : Zone->Items)
+		for (const int32 GoalIndex : GoalOrder)
 		{
+			const FPDRaidLootGoal& Goal = Zone->Items[GoalIndex];
 			int32 Remaining = 0;
-			if (!GetQuantity(Goal, StartingPlayers, Remaining)) return false;
-			if (bSpread)
-			{
-				for (int32 I = 0; I < Order.Num() && Remaining > 0; ++I)
-				{
-					const int32 Divisor = Order.Num() - I;
-					const int32 Share = Remaining / Divisor + (Remaining % Divisor != 0 ? 1 : 0);
-					Remaining -= Plan[Order[(I + Offset) % Order.Num()]].AddUpTo(Goal.ItemId, Share, Catalog);
-				}
-			}
+			if (!GetQuantity(Goal, StartingPlayers, Remaining, &Catalog)) return false;
+			const int32 Bundle = Catalog.FindLootBundleSize(Goal.ItemId);
 			const int32 Stack = FMath::Max(1, Catalog.FindDefinition(Goal.ItemId)->MaxStackSize);
 			while (Remaining > 0)
 			{
-				const int32 Before = Remaining;
-				for (int32 I = 0; I < Order.Num() && Remaining > 0; ++I)
-					Remaining -= Plan[Order[(I + Offset) % Order.Num()]].AddUpTo(Goal.ItemId, FMath::Min(Stack, Remaining), Catalog);
-				if (Before == Remaining)
+				if (bRandomBundles)
+					for (int32 I = Order.Num() - 1; I > 0; --I) Order.Swap(I, Random.RandRange(0, I));
+				const int32 MaxUnits = FMath::Min(Remaining / Bundle, FMath::Max(1, Stack / Bundle));
+				int32 Units = bRandomBundles ? Random.RandRange(1, FMath::Min(Bundle > 1 ? 1 : 4, MaxUnits)) : MaxUnits;
+				bool bAdded = false;
+				for (; Units > 0 && !bAdded; --Units)
+				{
+					for (int32 I = 0; I < Order.Num(); ++I)
+					{
+						if (TryAddBundle(Plan[Order[(I + Offset) % Order.Num()]], Goal.ItemId, Units * Bundle, Bundle))
+						{
+							Remaining -= Units * Bundle;
+							bAdded = true;
+							break;
+						}
+					}
+				}
+				if (!bAdded)
 				{
 					OutError = FString::Printf(TEXT("Zone %s has insufficient capacity for %s: %d remaining"),
 						*ZoneId.ToString(), *Goal.ItemId.ToString(), Remaining);
@@ -99,8 +124,32 @@ bool UPDRaidLootDefinition::PopulateZone(FName ZoneId, int32 StartingPlayers, co
 		}
 		return true;
 	};
-	// A spread-out partial stack must not crowd out a later required kind. Retry packed if necessary.
+	// Retry packed if random partial stacks crowd out another required kind.
 	if (!TryPlan(true) && !TryPlan(false)) return false;
+	// Fill empty boxes from existing bundles without creating extra materials or splitting magazines.
+	for (const int32 EmptyIndex : Order)
+	{
+		if (!Plan[EmptyIndex].IsEmpty()) continue;
+		for (const int32 DonorIndex : Order)
+		{
+			if (DonorIndex == EmptyIndex) continue;
+			const TArray<FPDItemContainerEntry> Entries = Plan[DonorIndex].GetEntries();
+			for (const auto& Entry : Entries)
+			{
+				const int32 Bundle = Catalog.FindLootBundleSize(Entry.Item.ItemId);
+				if (Bundle < 1 || Entry.Item.Quantity < Bundle
+					|| (Entries.Num() == 1 && Entry.Item.Quantity <= Bundle)) continue;
+				FPDItemContainer Donor = Plan[DonorIndex], Receiver = Plan[EmptyIndex];
+				FPDItemInstance Moved;
+				if (Donor.TryRemove(Entry.SlotIndex, Bundle, Moved) != EPDItemContainerResult::Success
+					|| Receiver.TryAddAll(Moved, Catalog) != EPDItemContainerResult::Success) continue;
+				Plan[DonorIndex] = MoveTemp(Donor);
+				Plan[EmptyIndex] = MoveTemp(Receiver);
+				break;
+			}
+			if (!Plan[EmptyIndex].IsEmpty()) break;
+		}
+	}
 	OutError.Reset();
 	Containers = MoveTemp(Plan);
 	return true;

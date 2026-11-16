@@ -13,7 +13,7 @@ class FPDNPCConversationCamera
 {
 public:
 	void Start(const UPDNPCTradeWidget& Screen, const APDServiceNPC& NPC);
-	void Stop();
+	void Stop(bool bRestoreView = true);
 
 private:
 	TWeakObjectPtr<ACameraActor> ConversationCamera;

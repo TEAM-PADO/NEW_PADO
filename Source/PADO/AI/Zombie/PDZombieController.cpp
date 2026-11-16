@@ -1,6 +1,8 @@
 #include "PDZombieController.h"
 
 #include "PDZombie.h"
+#include "PADO/AI/Zombie/Dispatch/PDZombieDispatchSubsystem.h"
+#include "PADO/AI/Zombie/Hearing/PDZombieHearingSubsystem.h"
 #include "PADO/AI/Zombie/Noise/PDZombieNoiseSubsystem.h"
 #include "PADO/AI/Components/PDAITargetSensingComponent.h"
 #include "Components/StateTreeAIComponent.h"
@@ -112,6 +114,24 @@ void APDZombieController::RefreshTarget()
 		if (Current && Body->CanSenseCloseTarget(Current)) TargetSensing->RememberVisibleTarget(*Current);
 		return;
 	}
+	if (IsDispatched())
+	{
+		// 파견 개체는 시야와 관계없이 배정된 표적을 유효한 동안 계속 쫓는다. 기절·사망·탈출·이탈하면 가장 가까운 유효 참가자로 바꾼다.
+		AActor* Next = UPDZombieDispatchSubsystem::IsValidTarget(Current)
+			? Current : UPDZombieDispatchSubsystem::FindNearestTarget(*GetWorld(), Body->GetActorLocation());
+		if (Next)
+		{
+			DamageClue.Reset();
+			bReturnPending = false;
+		}
+		else
+		{
+			// 유효 표적이 없으면 그 자리에서 다음 표적을 기다린다(동굴로 돌아가지 않음).
+			Body->SetHomeLocation(Body->GetActorLocation());
+		}
+		CurrentTarget = Next;
+		return;
+	}
 	TArray<AActor*> SeenActors;
 	TargetSensing->CollectVisibleTargets(*this, *Body, *Perception, Current,
 		[this](AActor* Candidate) { return IsHostile(Candidate); }, SeenActors);
@@ -162,6 +182,13 @@ APDZombieController::FDecision APDZombieController::BuildDecision() const
 	}
 	Result.bShouldReturnHome = bReturnPending ||
 		FVector::DistSquared2D(Body->GetActorLocation(), Body->GetHomeLocation()) > FMath::Square(Body->GetLeashRadius());
+	if (IsDispatched())
+	{
+		// 파견 개체는 표적 추적만 한다. 소리 조사·수색·복귀로 빠지지 않는다.
+		Result.bHasNoise = false;
+		Result.SearchClue = ESearchClue::None;
+		Result.bShouldReturnHome = false;
+	}
 	return Result;
 }
 
@@ -192,7 +219,9 @@ void APDZombieController::RefreshDecision()
 void APDZombieController::OnTargetPerceptionUpdated(AActor* Actor, FAIStimulus Stimulus)
 {
 	if (!HasAuthority() || bBehaviorStopped || !Zombie.IsValid()) return;
-	if (Stimulus.Type == UAISense::GetSenseID<UAISense_Hearing>() && Stimulus.WasSuccessfullySensed() && IsHostile(Actor))
+	// 플레이어 총성·폭발은 좀비 BP의 청각 거리로 따로 판정한다(UPDZombieHearingSubsystem). 무기 데이터의 소음 거리를 따르는 엔진 청각은 무시한다.
+	if (Stimulus.Type == UAISense::GetSenseID<UAISense_Hearing>() && Stimulus.WasSuccessfullySensed() && IsHostile(Actor) &&
+		PDZombieHearingRules::Classify(Stimulus.Tag) == PDZombieHearingRules::ENoiseKind::None)
 	{
 		TargetSensing->RememberNoise(Stimulus.StimulusLocation);
 		NoiseTime = GetWorld()->GetTimeSeconds();
@@ -301,10 +330,29 @@ void APDZombieController::FinishSearch()
 
 void APDZombieController::FinishBlockedChase(AActor& Target)
 {
+	// 파견 개체는 길이 끊겨도 표적을 유효한 동안 유지한다. 추적 태스크가 재시도 간격(1초)마다 다시 길을 찾는다.
+	if (IsDispatched())
+	{
+		RefreshDecision();
+		return;
+	}
 	BlockedTarget = &Target;
 	BlockedTargetLocation = Target.GetActorLocation();
 	BlockedTargetUntil = GetWorld()->GetTimeSeconds() + PDZombieAIRules::BlockedTargetRetrySeconds;
 	RefreshDecision();
+}
+
+bool APDZombieController::IsDispatched() const
+{
+	const APDZombie* Body = Zombie.Get();
+	return Body && Body->GetZombieRole() == EPDZombieRole::Disruptor;
+}
+
+bool APDZombieController::GetDispatchExit(FVector& OutLocation) const
+{
+	if (!DispatchExit.IsSet()) return false;
+	OutLocation = DispatchExit.GetValue();
+	return true;
 }
 
 void APDZombieController::NotifyReturnedHome()

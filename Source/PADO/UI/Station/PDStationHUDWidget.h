@@ -27,13 +27,20 @@ class PADO_API UPDStationHUDWidget : public UPDActivatableWidget
 public:
 	UPDStationHUDWidget(const FObjectInitializer& ObjectInitializer);
 	static class ACameraActor* FindMenuCamera(const UObject* Context);
+	void ShowStationSection(bool bTraders) { ShowTraderDirectory(bTraders); }
+	bool IsHomeSection() const { return !bTraderDirectoryOpen; }
 	virtual TOptional<FUIInputConfig> GetDesiredInputConfig() const override;
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Station") TSubclassOf<class UPDStationMemberWidget> MemberRowClass;
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Station") TMap<FName,TObjectPtr<class UTexture2D>> ObjectivePortraits;
 
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual void NativeConstruct() override;
 	virtual void NativeDestruct() override;
+	virtual void NativeOnActivated() override;
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
+	virtual UWidget* NativeGetDesiredFocusTarget() const override;
+	virtual FReply NativeOnMouseButtonDown(const FGeometry& Geometry, const FPointerEvent& Event) override;
 	virtual FReply NativeOnPreviewKeyDown(const FGeometry& Geometry, const FKeyEvent& Event) override;
 	virtual bool NativeOnHandleBackAction() override;
 
@@ -48,6 +55,11 @@ private:
 	void ExpireHostReadyBanner();
 	void InitializeMenuHub();
 	void RefreshMenuHub();
+	void RefreshQuestNotifications();
+	bool BindQuestInventory();
+	UFUNCTION() void HandleQuestInventoryChanged();
+	TWeakObjectPtr<class UPDInventoryComponent> QuestInventory;
+	FName ObjectiveNPC;
 	void UpdateTraderMarkers(const FGeometry& Geometry);
 	TArray<TWeakObjectPtr<AActor>> TraderEntrances;
 	void EstablishMenuCamera();

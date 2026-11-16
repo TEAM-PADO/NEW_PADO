@@ -1,6 +1,9 @@
 #include "AI/PDAIKillCountSubsystem.h"
 
 #include "AI/PDAICharacterBase.h"
+#include "AI/Boss/PDBossCharacterBase.h"
+#include "Core/Raid/PDRaidGameState.h"
+#include "NPC/Service/PDServiceComponent.h"
 #include "Character/Struct/PDLifeStateChangedMessage.h"
 #include "Character/Tag/PDCharacterGameplayTags.h"
 #include "Engine/World.h"
@@ -45,4 +48,13 @@ void UPDAIKillCountSubsystem::HandleLifeStateChanged(FGameplayTag Channel, const
 
 	CountedEnemies.Add(Enemy);
 	++KillCounts.FindOrAdd(Killer);
+	// Normal enemies use the same final-blow owner as the existing personal kill count.
+	// Boss objectives use confirmed damage contributors after FinalizeDeath instead.
+	if(!Enemy->IsA<APDBossCharacterBase>())
+		if(auto* Service=UPDServiceComponent::Find(Killer))
+			if(const auto* State=GetWorld()->GetGameState<APDRaidGameState>())
+			{
+				FGuid RaidId;int32 Players=0;
+				if(State->TryGetRaidStartInfo(RaidId,Players)) Service->RecordQuestKill(*Enemy,RaidId,FGuid::NewGuid());
+			}
 }

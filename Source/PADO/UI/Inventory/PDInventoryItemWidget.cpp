@@ -18,12 +18,25 @@
 #include "UI/Inventory/PDInventoryUIUtils.h"
 #include "UI/Inventory/PDItemTooltipWidget.h"
 #include "UI/Inventory/PDItemPresentationData.h"
+#include "Inventory/Loot/PDLootContainerComponent.h"
+#include "GameFramework/PlayerController.h"
 
 void UPDInventoryItemWidget::NativePreConstruct()
 {
 	Super::NativePreConstruct();
 	// A declared base brush must not erase selection/hover already set before first construction.
 	if (bCapturedBackgroundBrush) RefreshBackground();
+	PDUIAccent::UseSurfaceGeometry(*this, TEXT("FX_Interaction"));
+}
+
+int32 UPDInventoryItemWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry,
+	const FSlateRect& CullingRect, FSlateWindowElementList& Elements, const int32 Layer,
+	const FWidgetStyle& Style, const bool bParentEnabled) const
+{
+	const int32 Painted = Super::NativePaint(Args, Geometry, CullingRect, Elements, Layer, Style, bParentEnabled);
+	return Border_Background && !bUnrevealed ? PDUIAccent::PaintSurface(*this, TEXT("FX_Interaction"), Geometry,
+		Border_Background->GetPaintSpaceGeometry(), Border_Background->Background, Elements, Painted, Style,
+		bParentEnabled && GetIsEnabled()) : Painted;
 }
 
 void UPDInventoryItemWidget::Setup(
@@ -40,6 +53,7 @@ void UPDInventoryItemWidget::Setup(
 	bFromContainer = false;
 	bStashTile = false;
 	bUnrevealed = false;
+	if (auto* InfoStrip = GetWidgetFromName(TEXT("InfoStripSize"))) InfoStrip->SetVisibility(ESlateVisibility::HitTestInvisible);
 
 	// 끄는 모양에는 캔버스 슬롯이 없으므로 루트 크기가 유일한 크기 근거다.
 	SizeBox_Root->SetWidthOverride(InCellSize);
@@ -53,9 +67,9 @@ void UPDInventoryItemWidget::Setup(
 	RefreshBackground();
 	SetQuickslot(INDEX_NONE, false);
 
-	if (UTexture2D* Icon = Definition ? Definition->Icon.Get() : nullptr)
+	if (UTexture2D* Icon = PDItemPresentation::ResolveItemIcon(Definition))
 	{
-		Image_Icon->SetBrushFromTexture(Icon);
+		PDItemPresentation::SetItemIcon(*Image_Icon, Icon);
 		Image_Icon->SetVisibility(ESlateVisibility::HitTestInvisible);
 	}
 	else
@@ -71,8 +85,10 @@ void UPDInventoryItemWidget::Setup(
 	if (Text_Category)
 	{
 		Text_Category->SetText(PDItemPresentation::MakeCategory(Definition));
-		Text_Category->SetVisibility(ESlateVisibility::HitTestInvisible);
+		Text_Category->SetVisibility(GetWidgetFromName(TEXT("Image_Category")) ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 	}
+	if (auto* NamePlate = GetWidgetFromName(TEXT("NamePlate")))
+		NamePlate->SetVisibility(PDItemPresentation::ResolveItemIcon(Definition) ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 	if (auto* CategoryIcon = Cast<UImage>(GetWidgetFromName(TEXT("Image_Category"))))
 	{
 		UTexture2D* Texture = PDItemPresentation::ResolveCategoryIcon(this, Definition);
@@ -105,7 +121,7 @@ void UPDInventoryItemWidget::SetupPreview(const FPDItemInstance& InItem, const F
 	Setup(nullptr, InItem, INDEX_NONE, InCellSize, false);
 	if (Text_Label) Text_Label->SetText(Name);
 	if (Text_Count) Text_Count->SetVisibility(ESlateVisibility::Collapsed);
-	if (Icon) Image_Icon->SetBrushFromTexture(Icon);
+	if (Icon) PDItemPresentation::SetItemIcon(*Image_Icon, Icon);
 	Image_Icon->SetVisibility(Icon ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	SetToolTip(nullptr);
 	SetVisibility(ESlateVisibility::HitTestInvisible);
@@ -123,7 +139,7 @@ void UPDInventoryItemWidget::SetSelected(const bool bInSelected)
 	const bool bNewSelection = bInSelected && !bSelected;
 	bSelected = bInSelected;
 	RefreshBackground();
-	AccentMotion.SetTarget(*this, !bUnrevealed && (bSelected || IsHovered() || bPreviewHovered), bNewSelection && !bUnrevealed);
+	AccentMotion.SetItemState(*this, bSelected && !bUnrevealed, (IsHovered() || bPreviewHovered) && !bUnrevealed, bNewSelection && !bUnrevealed);
 }
 
 void UPDInventoryItemWidget::SetPreviewHovered(const bool bHovered)
@@ -131,7 +147,7 @@ void UPDInventoryItemWidget::SetPreviewHovered(const bool bHovered)
 	const bool bEntered = bHovered && !bPreviewHovered;
 	bPreviewHovered = bHovered;
 	RefreshBackground();
-	AccentMotion.SetTarget(*this, !bUnrevealed && (bSelected || bHovered), bEntered && !bUnrevealed);
+	AccentMotion.SetItemState(*this, bSelected && !bUnrevealed, (IsHovered() || bHovered) && !bUnrevealed, bEntered && !bUnrevealed);
 }
 
 void UPDInventoryItemWidget::NativeDestruct()
@@ -149,6 +165,7 @@ void UPDInventoryItemWidget::SetContainerState(const bool bInUnrevealed, const b
 	bFromContainer = true;
 	bUnrevealed = bInUnrevealed;
 	bSearching = bUnrevealed && bInRevealing;
+	if (auto* InfoStrip = GetWidgetFromName(TEXT("InfoStripSize"))) InfoStrip->SetVisibility(bUnrevealed ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 	if (auto* Search = GetWidgetFromName(TEXT("Panel_Searching"))) Search->SetVisibility(bSearching ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	if (auto* Unknown = GetWidgetFromName(TEXT("Text_Unidentified"))) Unknown->SetVisibility(bUnrevealed && !bSearching ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 
@@ -199,16 +216,16 @@ void UPDInventoryItemWidget::RefreshBackground()
 		return;
 	}
 	FSlateBrush Brush = bApplyUITheme ? Border_Background->Background : AuthoredBackgroundBrush;
-	if (bApplyUITheme || bSelected || IsHovered() || bPreviewHovered)
+	if (bApplyUITheme || bSelected || (Presentation.bShowItemHoverOutline && (IsHovered() || bPreviewHovered)))
 	{
-		// The authored material owns hover interpolation; preserve the regular frame beneath it.
-		const bool bStaticHover = bPreviewHovered || (!GetWidgetFromName(TEXT("FX_Interaction")) && IsHovered());
+		const bool bStaticHover = Presentation.bShowItemHoverOutline && (IsHovered() || bPreviewHovered) && !bUnrevealed;
 		Brush.OutlineSettings.Width = bSelected || bStaticHover
 			? Presentation.ItemStateOutlineWidth : Presentation.ItemBaseOutlineWidth;
 		Brush.OutlineSettings.Color = bSelected ? Theme.Accent : bStaticHover ? Theme.Foreground : Theme.Line;
 	}
 	Border_Background->SetBrush(Brush);
-	Border_Background->SetBrushColor(bSelected ? Selection : ItemColor);
+	const bool bAttention = (IsHovered() || bPreviewHovered) && !bUnrevealed;
+	Border_Background->SetBrushColor(bSelected ? Selection : bAttention ? FMath::Lerp(ItemColor, Theme.Foreground, Presentation.HoverTintBlend) : ItemColor);
 }
 
 void UPDInventoryItemWidget::CaptureAuthoredAppearance()
@@ -272,7 +289,7 @@ FReply UPDInventoryItemWidget::NativeOnMouseButtonDown(const FGeometry& InGeomet
 		return FReply::Handled().DetectDrag(TakeWidget(), EKeys::LeftMouseButton);
 	}
 
-	// 상자·시체의 아이템에는 메뉴가 없다. 가져와서 정리한다. 창고의 아이템은 나누기만 있다.
+	// 상자·시체는 가져와서 정리한다. 창고에는 나누기·판매·버리기 메뉴를 연다.
 	if (InMouseEvent.GetEffectingButton() == EKeys::RightMouseButton && bFromSafePocket)
 	{
 		OwnerScreen->WithdrawSafePocket(Item, true);
@@ -340,7 +357,7 @@ void UPDInventoryItemWidget::NativeOnMouseEnter(const FGeometry& InGeometry, con
 {
 	Super::NativeOnMouseEnter(InGeometry, InMouseEvent);
 	RefreshBackground();
-	AccentMotion.SetTarget(*this, !bUnrevealed, !bUnrevealed);
+	AccentMotion.SetItemState(*this, bSelected && !bUnrevealed, !bUnrevealed, !bUnrevealed);
 
 	if (UPDInventoryScreenWidget* OwnerScreen = Screen.Get(); OwnerScreen && !bUnrevealed)
 	{
@@ -352,7 +369,7 @@ void UPDInventoryItemWidget::NativeOnMouseLeave(const FPointerEvent& InMouseEven
 {
 	Super::NativeOnMouseLeave(InMouseEvent);
 	RefreshBackground();
-	AccentMotion.SetTarget(*this, bSelected && !bUnrevealed, false);
+	AccentMotion.SetItemState(*this, bSelected && !bUnrevealed, bPreviewHovered && !bUnrevealed, false);
 
 	if (UPDInventoryScreenWidget* OwnerScreen = Screen.Get())
 	{
@@ -414,12 +431,16 @@ void UPDInventoryItemWidget::UpdateLootVisuals(const double Now)
 {
 	if (bSearching)
 	{
-		if (auto* Glyph = GetWidgetFromName(TEXT("Panel_Searching")))
+		if (auto* Sweep = Cast<UImage>(GetWidgetFromName(TEXT("Panel_Searching"))))
 		{
-			// Absolute UI time keeps the motion continuous when another loot row refreshes.
-			const float Angle = float(FMath::Fmod(Now, 1.2) * (2. * PI / 1.2));
-			Glyph->SetRenderTranslation(FVector2D(FMath::Sin(Angle) * 2.f, FMath::Cos(Angle) * 1.5f));
-			Glyph->SetRenderOpacity(.78f + .22f * FMath::Square(FMath::Sin(Angle)));
+			const auto* OwnerScreen = Screen.Get();
+			const auto* Container = OwnerScreen ? OwnerScreen->GetOpenedContainer() : nullptr;
+			const auto* Controller = GetOwningPlayer();
+			FGuid RevealingId; float Remaining = 0.f;
+			if (Container && Container->GetRevealProgress(Controller ? Controller->PlayerState : nullptr, RevealingId, Remaining)
+				&& RevealingId == Item.InstanceId)
+				if (auto* Material = Sweep->GetDynamicMaterial())
+					Material->SetScalarParameterValue(TEXT("Phase"), FMath::Clamp(1.f - Remaining / FMath::Max(.01f, Container->GetRevealSecondsPerItem()), 0.f, 1.f));
 		}
 	}
 	if (DiscoveryStartedAt < 0.) return;

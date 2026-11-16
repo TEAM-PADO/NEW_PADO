@@ -269,7 +269,14 @@ bool FPDRaidHUDRenderTest::RunTest(const FString&)
 	Screen->KillSoundVolume = 0.f;
 	const auto SpectatingGeometry = FGeometry::MakeRoot(FVector2D(1280,720), FSlateLayoutTransform());
 	PC->ChangeState(NAME_Spectating);
+	auto* AuthoredSpectating=Screen->GetWidgetFromName(TEXT("Group_Spectating"));
+	TestNotNull(TEXT("Spectating surface exists in the saved HUD before entering spectating"),AuthoredSpectating);
+	const auto SpectatingFont=CastChecked<UTextBlock>(Screen->GetWidgetFromName(TEXT("Text_SpectatingTarget")))->GetFont();
 	Screen->RefreshVisuals(*VM, SpectatingGeometry, false, 0.f);
+	TestEqual(TEXT("Entering spectating reuses the authored group"),Screen->GetWidgetFromName(TEXT("Group_Spectating")),AuthoredSpectating);
+	TestTrue(TEXT("Spectating text retains its authored font"),CastChecked<UTextBlock>(Screen->GetWidgetFromName(TEXT("Text_SpectatingTarget")))->GetFont()==SpectatingFont);
+	auto* NativeHUD=CreateWidget<UPDRaidHUDWidget>(Instance,UPDRaidHUDWidget::StaticClass());const auto NativeSlate=NativeHUD->TakeWidget();
+	TestNotNull(TEXT("The used native compatibility path also installs the authored spectating group"),NativeHUD->GetWidgetFromName(TEXT("Group_Spectating")));
 	auto* ItemsGroup = Screen->GetWidgetFromName(TEXT("Group_Items"));
 	auto* ItemsShade = Screen->GetWidgetFromName(TEXT("Adaptive_Items"));
 	TestNotNull(TEXT("The authored item contrast layer exists"), ItemsShade);

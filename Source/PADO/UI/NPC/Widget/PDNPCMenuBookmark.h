@@ -12,7 +12,7 @@ struct FPDNPCMenuBookmark
 	EPDServiceTab ServiceTab = EPDServiceTab::Trade;
 	EPDShopTab ShopTab = EPDShopTab::Other;
 	EPDTradeMode Mode = EPDTradeMode::Buy;
-	// Trade offer row, or recipe item tag name on Craft/CoreCraft pages.
+	// Trade offer row, quest row, or recipe item tag name on Craft/CoreCraft pages.
 	// Upgrade stores a research row; Quantity is its inspected stage (0 follows next).
 	FName OfferId;
 	int32 Quantity = 1;

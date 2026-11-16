@@ -68,6 +68,8 @@ public:
 	bool CaptureSessionProfile(FString& OutError, bool bForRaidReturn = false);
 	/** 서버가 확정한 결과를 기존 개인 저장 경로로 전달합니다. */
 	bool TrySaveProfileCheckpoint(FString& OutError, bool bRaidExtraction = false, bool bRaidResult = false);
+	/** Server objective changes use the existing session cache/checkpoint path, independently of NPC requests. */
+	void NotifyQuestProgressChanged();
 	/** 레이드 서버가 발급한 출격 기록을 기존 저장 RPC와 완료 ACK로 연결합니다. */
 	bool TrySaveRaidStartCheckpoint(const FGuid& RaidId, FString& OutError);
 	/** 탈출 저장 RPC가 GameState 복제보다 먼저 도착해도 현재 레이드의 성공 판정을 유지합니다. */
@@ -119,7 +121,10 @@ public:
 	void ClientReturnToMainMenu(const FPDProfileCheckpoint& FinalCheckpoint, bool bApplyRaidLoss = false);
 
 	UFUNCTION(Client, Reliable)
-	void ClientNotifyRaidResult(bool bExtracted, bool bPartyResolved, float DeathTransitionSeconds);
+	void ClientNotifyRaidResult(bool bExtracted, bool bPartyResolved);
+	/** 소유 클라이언트의 표시 확인이며 결과·물품·저장을 다시 적용하지 않습니다. */
+	UFUNCTION(Server, Reliable)
+	void ServerAcknowledgeRaidResult(FGuid ResultRaidId);
 	/** 서버가 확정한 표시 자료를 맵 이동 전 소유 클라이언트의 GameInstance에 보관합니다. */
 	UFUNCTION(Client, Reliable)
 	void ClientReceiveRaidResultPresentation(const FPDRaidResultPresentation& Result);
@@ -216,6 +221,9 @@ private:
 	FTimerHandle ProfileInitializationFailureTimer;
 	/** 같은 틱에 바뀐 여러 결과를 한 번에 보고해 Reliable RPC가 결과 수만큼 몰리지 않게 합니다. */
 	FTimerHandle NPCFileStateReportTimer;
+	FTimerHandle QuestProgressSaveTimer;
+	bool bQuestProgressSavePending = false;
+	void FlushQuestProgressSave();
 	bool bProfileInitializationFailed = false;
 	/** 최초 제출·맵 복원이 같은 NPC 구독과 복원 조율 진입점을 사용합니다. */
 	bool InitializeNPCSessionProfile(UPDSessionProfileSubsystem* Profiles, const FPDProfileData* Submitted, FString& OutError);

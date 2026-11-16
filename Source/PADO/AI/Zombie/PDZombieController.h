@@ -63,6 +63,16 @@ public:
 	/** 원래 자리에 도착했다. */
 	void NotifyReturnedHome();
 
+	/** 빅원이 파견한 개체(역할 Disruptor)다. 시야와 관계없이 유효 참가자를 계속 쫓고, 수색·복귀를 하지 않는다. */
+	bool IsDispatched() const;
+	/** 파견 시 배정한 표적. 유효한 동안 유지하고, 무효가 되면 가장 가까운 유효 참가자로 바꾼다. */
+	void AssignDispatchTarget(AActor* Target) { CurrentTarget = Target; }
+	/** 파견 개체가 표적에게 가기 전에 먼저 지날 동굴 출구. */
+	void SetDispatchExit(const FVector& Location) { DispatchExit = Location; }
+	bool GetDispatchExit(FVector& OutLocation) const;
+	/** 출구를 지났거나 출구로 갈 길이 없다. */
+	void ClearDispatchExit() { DispatchExit.Reset(); }
+
 	/** 해당 이동 요청이 경로 이동 중 실패했으면 실패 시각을 돌려준다. 중단·새 요청 교체는 실패로 보지 않는다. */
 	bool GetMoveFailureTime(FAIRequestID RequestID, float& OutFailureTime) const;
 	virtual void OnMoveCompleted(FAIRequestID RequestID, const FPathFollowingResult& Result) override;
@@ -77,6 +87,7 @@ public:
 protected:
 #if WITH_DEV_AUTOMATION_TESTS
 	friend class FPDZombieDecisionTest;
+	friend class FPDZombieHearingTest;
 #endif
 	virtual void OnPossess(APawn* InPawn) override;
 	virtual void OnUnPossess() override;
@@ -127,6 +138,7 @@ private:
 	TWeakObjectPtr<APDZombie> Zombie;
 	TWeakObjectPtr<AActor> CurrentTarget;
 	TWeakObjectPtr<AActor> BlockedTarget;
+	TOptional<FVector> DispatchExit;
 	FVector BlockedTargetLocation = FVector::ZeroVector;
 	float BlockedTargetUntil = 0.0f;
 	FDecision Decision;

@@ -34,12 +34,13 @@ public class PADO : ModuleRules
 		});
 
 
-		PrivateDependencyModuleNames.AddRange(new string[] { "NavigationSystem" });
+		PrivateDependencyModuleNames.AddRange(new string[] { "NavigationSystem", "Json" });
 
 		/** 기존 OSS가 초기화한 Steam SDK로 호스트 로비 유형만 변경합니다. */
 		bool bSteamLobbyVisibility = Target.Platform == UnrealTargetPlatform.Win64
 			|| Target.Platform == UnrealTargetPlatform.Linux || Target.Platform == UnrealTargetPlatform.Mac;
 		PrivateDefinitions.Add("WITH_PD_STEAM_LOBBY_VISIBILITY=" + (bSteamLobbyVisibility ? "1" : "0"));
+		PrivateDefinitions.Add("WITH_PD_STEAM_PORTRAITS=" + (bSteamLobbyVisibility ? "1" : "0"));
 		if (bSteamLobbyVisibility)
 		{
 			PrivateDependencyModuleNames.Add("SteamShared");

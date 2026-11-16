@@ -1,5 +1,8 @@
 #include "Core/Raid/PDRaidGameState.h"
+#include "Core/Raid/PDRaidGameMode.h"
+#include "NPC/Service/PDServiceComponent.h"
 
+#include "AI/PDAIKillCountSubsystem.h"
 #include "Core/GameplayMessage/PDGameplayMessageTags.h"
 #include "Core/GameFlow/PDGameFlowSubsystem.h"
 #include "Core/Raid/Struct/PDRaidExtractionMessage.h"
@@ -61,6 +64,10 @@ bool APDRaidGameState::ConfirmRaidStart(const FGuid& InRaidId, const int32 Start
 	}
 	/** 콜백 안에서 조회하거나 재진입해도 확정값과 중복 방지가 먼저 적용됩니다. */
 	RaidStartingPlayerCount = StartingPlayerCount;
+	if (UPDAIKillCountSubsystem* KillCounts = World->GetSubsystem<UPDAIKillCountSubsystem>())
+	{
+		KillCounts->ResetKillCounts();
+	}
 	RaidStarted.Broadcast(RaidId, RaidStartingPlayerCount);
 	return true;
 }
@@ -260,6 +267,8 @@ bool APDRaidGameState::CompleteExtraction(APlayerState* PlayerState)
 	}
 
 	Participant->State = EPDRaidParticipantState::Extracted;
+	if(auto* Service=UPDServiceComponent::Find(PlayerState))
+		if(const auto* Mode=GetWorld()->GetAuthGameMode<APDRaidGameMode>()) Service->ResolveQuestRaid(Mode->GetRaidId(),true,Mode->GetQuestRegionId());
 	PublishRaidParticipants();
 	return true;
 }
@@ -278,6 +287,8 @@ bool APDRaidGameState::FailParticipant(APlayerState* PlayerState)
 	}
 
 	Participant->State = EPDRaidParticipantState::Failed;
+	if(auto* Service=UPDServiceComponent::Find(PlayerState))
+		if(const auto* Mode=GetWorld()->GetAuthGameMode<APDRaidGameMode>()) Service->ResolveQuestRaid(Mode->GetRaidId(),false,Mode->GetQuestRegionId());
 	Participant->ExtractionId = NAME_None;
 	Participant->ExtractionDurationSeconds = 0.0f;
 	Participant->ExtractionEndServerTime = 0.0;

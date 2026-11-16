@@ -130,8 +130,8 @@ bool UPDLoadingScreenSubsystem::RememberRaidResult(UWorld* RaidWorld, bool bExtr
 
 	RaidResultWorld = RaidWorld;
 	RaidResult = bExtracted;
-	// Failure is shown only during the death transition. Retain the result for travel routing.
-	bRaidResultAcknowledged = !bExtracted;
+	// Both outcomes remain unread until the player confirms the result card.
+	bRaidResultAcknowledged = false;
 	if (bShowing && !bPreview)
 	{
 		SetDestination(DestinationMap);

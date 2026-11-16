@@ -64,7 +64,7 @@ public:
 	/** Continue a UI-only discovery from its original real-time timestamp after grid rebuilding. */
 	void PlayDiscovery(double StartedAt, FLinearColor ColorOverride = FLinearColor::Transparent);
 
-	/** 창고 컬럼의 타일로 쓴다. 내 물건이라 다 보이고, 끌기·더블클릭과 우클릭 나누기가 된다. */
+	/** 창고 컬럼의 타일이다. 끌기·더블클릭 이동과 우클릭 나누기·판매·버리기를 제공한다. */
 	void SetStashState();
 	void SetSafePocketState() { bFromSafePocket = true; }
 
@@ -78,6 +78,8 @@ public:
 	FPDItemTileAction OnExternalClick;
 
 protected:
+	virtual int32 NativePaint(const FPaintArgs& Args, const FGeometry& Geometry, const FSlateRect& CullingRect,
+		FSlateWindowElementList& Elements, int32 Layer, const FWidgetStyle& Style, bool bParentEnabled) const override;
 	virtual void NativeConstruct() override;
 	virtual void NativePreConstruct() override;
 	virtual void NativeDestruct() override;

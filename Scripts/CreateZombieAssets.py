@@ -537,7 +537,8 @@ def create_state_tree():
     if state_tree is None:
         raise RuntimeError(f"Failed to create {path}")
     editor_data = unreal.StateTreeEditorData.get_editor_data(state_tree)
-    editor_data.set_editor_property("global_tasks", [])
+    # 하위 상태의 진입 조건이 최초 선택 때도 판단 데이터를 읽을 수 있게 한다.
+    editor_data.set_editor_property("global_tasks", [task("PDZombieObserveTask", "PDZombieObserveData")])
     editor_data.set_editor_property("evaluators", [])
     schema = editor_data.get_editor_property("schema")
     schema.set_editor_property("ai_controller_class", unreal.PDZombieController.static_class())
@@ -546,7 +547,7 @@ def create_state_tree():
     sub_trees = list(editor_data.get_editor_property("sub_trees"))[:1]
     root = sub_trees[0]
     root.set_editor_property("name", "Root")
-    root.set_editor_property("tasks", [task("PDZombieObserveTask", "PDZombieObserveData")])
+    root.set_editor_property("tasks", [])
     root.set_editor_property("enter_conditions", [])
     root_id = guid_text(root.get_editor_property("id"))
     # 판단 정보가 바뀌면(Observe의 OnDecisionChanged) Root부터 다시 고른다.

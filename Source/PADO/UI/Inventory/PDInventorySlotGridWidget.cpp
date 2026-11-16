@@ -1,6 +1,7 @@
 // Copyright PADO. All Rights Reserved.
 
 #include "UI/Inventory/PDInventorySlotGridWidget.h"
+#include "UI/Inventory/PDInventoryDropIndicator.h"
 
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
@@ -164,6 +165,12 @@ TSubclassOf<UPDInventoryItemWidget> UPDInventorySlotGridWidget::PrepareRefresh(
 	EnsureCells(SlotCount);
 	EnsurePreviewWidget();
 
+	// Rebuilding a hovered tile can remove it without delivering mouse leave.
+	if (UPDInventoryScreenWidget* OwnerScreen = Screen.Get(); OwnerScreen &&
+		ItemWidgets.ContainsByPredicate([](const auto& Tile) { return Tile && Tile->IsHovered(); }))
+	{
+		OwnerScreen->HideTooltip();
+	}
 	for (UPDInventoryItemWidget* ItemWidget : ItemWidgets)
 	{
 		ItemWidget->RemoveFromParent();
@@ -338,6 +345,7 @@ void UPDInventorySlotGridWidget::UpdatePreview(
 		? OwnerScreen->CanDropOnContainerSlot(Operation, SlotIndex, InDragDropEvent.IsControlDown())
 		: OwnerScreen->CanDropOnInventorySlot(Operation, SlotIndex, InDragDropEvent.IsControlDown());
 	PreviewSlot->SetPosition(GetSlotPosition(SlotIndex - SlotOffset));
+	bInvalidDropPreview = !bValid;
 	PreviewSlot->SetSize(FVector2D(PDInventoryUI::GetPresentation(this).GetItemPaintSize(CellSize)));
 	auto* Material = Image_Preview->GetDynamicMaterial();
 	if (Material) Material->SetScalarParameterValue(TEXT("Invalid"), bValid ? 0.f : 1.f);
@@ -347,10 +355,19 @@ void UPDInventorySlotGridWidget::UpdatePreview(
 
 void UPDInventorySlotGridWidget::HidePreview()
 {
+	bInvalidDropPreview = false;
 	if (Image_Preview)
 	{
 		Image_Preview->SetVisibility(ESlateVisibility::Collapsed);
 	}
+}
+
+int32 UPDInventorySlotGridWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry, const FSlateRect& CullingRect,
+	FSlateWindowElementList& Elements, int32 Layer, const FWidgetStyle& Style, const bool bParentEnabled) const
+{
+	Layer = Super::NativePaint(Args, Geometry, CullingRect, Elements, Layer, Style, bParentEnabled);
+	return bInvalidDropPreview && Image_Preview && Image_Preview->IsVisible()
+		? PDInventoryDropIndicator::Paint(Geometry, Image_Preview->GetCachedGeometry(), Elements, Layer) : Layer;
 }
 
 void UPDInventorySlotGridWidget::NativeOnDragEnter(

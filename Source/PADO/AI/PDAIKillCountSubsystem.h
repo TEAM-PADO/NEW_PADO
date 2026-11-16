@@ -19,6 +19,8 @@ public:
 	virtual void OnWorldBeginPlay(UWorld& World) override;
 	virtual void Deinitialize() override;
 
+	bool IsTrackingKills() const { return LifeStateHandle.IsValid(); }
+
 	/** 서버에서 조회한다. 기록이 없으면 정상적인 0킬이다. 클라이언트로 복제하지 않는다. */
 	UFUNCTION(BlueprintPure, BlueprintAuthorityOnly, Category = "PADO|AI|KillCount")
 	int32 GetKillCount(APlayerState* Player) const;
