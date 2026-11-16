@@ -14,6 +14,11 @@ struct PADO_API FPDJournalEntry
 	UPROPERTY(BlueprintReadOnly) FText Title;
 	UPROPERTY(BlueprintReadOnly) FText Giver;
 	UPROPERTY(BlueprintReadOnly) FText Story;
+	UPROPERTY(BlueprintReadOnly) TSoftObjectPtr<class UTexture2D> Artwork;
+	UPROPERTY(BlueprintReadOnly) FName RegionId;
+	UPROPERTY(BlueprintReadOnly) int64 RewardMoney = 0;
+	UPROPERTY(BlueprintReadOnly) TArray<int32> RequiredCounts;
+	UPROPERTY(BlueprintReadOnly) bool bGoalsMet = false;
 	UPROPERTY(BlueprintReadOnly) TArray<FText> Objectives;
 	UPROPERTY(BlueprintReadOnly) TArray<FPDServiceQuestItem> Materials;
 	UPROPERTY(BlueprintReadOnly) TArray<int32> Counts;

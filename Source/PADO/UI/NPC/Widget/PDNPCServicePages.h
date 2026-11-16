@@ -67,6 +67,8 @@ private:
 	FName CompletedPresentation;
 	bool bSelectedQuestWasAccepted = false;
 	TWeakObjectPtr<UPDButtonBase> BoundQuestBack;
+	TWeakObjectPtr<class UImage> AuthoredQuestImage;
+	UPROPERTY(Transient) FSlateBrush QuestArtworkFallback;
 };
 
 UCLASS()

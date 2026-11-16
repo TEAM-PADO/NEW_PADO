@@ -18,6 +18,15 @@
 #include "NPC/Service/Struct/PDServiceRuntimeState.h"
 #include "NPC/Service/Struct/PDServiceQuestData.h"
 #include "Engine/DataTable.h"
+#include "UI/Journal/PDQuestPresentation.h"
+#include "UI/NPC/Service/PDServiceViewModel.h"
+#include "Engine/Texture2D.h"
+#include "Character/PDPlayerController.h"
+#include "Character/PDPlayerState.h"
+#include "NPC/Service/PDServiceComponent.h"
+#include "UI/PDUISubsystem.h"
+
+namespace PDInventoryControlsTests { bool Capture(const TSharedRef<SWidget>& Slate,const TCHAR* Name,FVector2D Size); }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDJournalProjectionTest,"PADO.UI.Journal.SavedRecordProjection",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
 bool FPDJournalProjectionTest::RunTest(const FString&)
@@ -45,6 +54,15 @@ bool FPDJournalProjectionTest::RunTest(const FString&)
 		}
 	}
 	FPDServiceRuntimeState Empty;TestTrue(TEXT("A new profile has empty history"),UPDJournalViewModel::BuildCompleted(Empty,Table,nullptr).IsEmpty());
+	FPDServiceRuntimeState WeaponState;WeaponState.CompletedQuests={TEXT("Quest_Shotgun"),TEXT("Quest_Rifle"),TEXT("Quest_Sniper")};
+	const auto WeaponRecords=UPDJournalViewModel::BuildCompleted(WeaponState,Table,nullptr);
+	TestEqual(TEXT("Three actual quest records remain available"),WeaponRecords.Num(),3);
+	for(const auto& Record:WeaponRecords)
+	{
+		const auto* Definition=Table->FindRow<FPDServiceQuestData>(Record.Id,TEXT("Quest content"));
+		TestTrue(TEXT("Artwork comes from the actual service definition"),Record.Artwork==Definition->Artwork && !Record.Artwork.IsNull());
+		TestTrue(TEXT("Completed records keep the briefing instead of the NPC response"),Record.Story.EqualTo(PDQuestPresentation::Story(*Definition,true)));
+	}
 	return true;
 }
 
@@ -90,8 +108,10 @@ bool FPDJournalAppearanceTest::RunTest(const FString&)
 	auto* Player = Instance->CreateLocalPlayer(0, Error, false);
 	if (!TestNotNull(TEXT("Journal has a real local player"), Player)) return false;
 	World->InitializeActorsForPlay(FURL());
-	auto* Controller = World->SpawnActor<APlayerController>();
-	Controller->SetPlayer(Player);
+	auto* Controller = World->SpawnActor<APDPlayerController>();
+	Controller->Player=Player;Player->PlayerController=Controller;Controller->SetAsLocalPlayerController();
+	Controller->PlayerState=World->SpawnActor<APDPlayerState>();
+	Player->GetSubsystem<UPDUISubsystem>()->PlayerControllerChanged(Controller);
 	UClass* Class = UPDJournalWidget::GetPresentationClass();
 	if (!TestNotNull(TEXT("Existing journal WBP is the presentation class"), Class)) return false;
 	auto* Journal = CreateWidget<UPDJournalWidget>(Controller, Class);
@@ -113,6 +133,23 @@ bool FPDJournalAppearanceTest::RunTest(const FString&)
 	Journal->PresentCompletion(Entry, nullptr);
 	TestTrue(TEXT("Record refresh preserves an edited artwork brush"), Image->GetBrush() == EditedBrush);
 	TestEqual(TEXT("Completion still receives actual entry data"), Title->GetText().ToString(), Entry.Title.ToString());
+	const auto* Quests=LoadObject<UDataTable>(nullptr,TEXT("/Game/PADO/NPC/DT_ServiceQuests.DT_ServiceQuests"));
+	FPDServiceRuntimeState Completed;Completed.Revision=1;Completed.CompletedQuests={TEXT("Quest_Shotgun"),TEXT("Quest_Rifle"),TEXT("Quest_Sniper")};
+	auto* Service=Controller->FindComponentByClass<UPDServiceComponent>();
+	*FindFProperty<FStructProperty>(UPDServiceComponent::StaticClass(),TEXT("RuntimeState"))->ContainerPtrToValuePtr<FPDServiceRuntimeState>(Service)=Completed;
+	Service->OnRuntimeChanged.Broadcast();
+	Journal->SetReturnContext(NAME_None,{});
+	(Journal->* &FJournalAppearanceAccess::NativeTick)(FGeometry(),1.f);
+	for(const auto& Record:UPDJournalViewModel::BuildCompleted(Completed,Quests,nullptr))
+	{
+		Journal->OpenRecord(Record.Id);
+		TestTrue(TEXT("Switching records replaces the actual image resource"),Image->GetBrush().GetResourceObject()==Record.Artwork.LoadSynchronous());
+		TestTrue(TEXT("Artwork switches preserve edited tint and dimensions"),Image->GetBrush().TintColor==EditedBrush.TintColor && Image->GetBrush().ImageSize==EditedBrush.ImageSize);
+		PDInventoryControlsTests::Capture(Slate,*FString::Printf(TEXT("Journal-%s.png"),*Record.Id.ToString()),FVector2D(1920,1080));
+	}
+	PDQuestPresentation::SetArtwork(*Image,nullptr,EditedBrush);
+	TestTrue(TEXT("A record without artwork restores the saved atlas UV"),Image->GetBrush().GetResourceObject()==EditedBrush.GetResourceObject() && FBox2f(Image->GetBrush().GetUVRegion())==FBox2f(EditedBrush.GetUVRegion()));
+	Journal->ActivateWidget();
 
 	auto* Duration = FindFProperty<FFloatProperty>(Class, TEXT("EntranceSeconds"));
 	auto* Offset = FindFProperty<FStructProperty>(Class, TEXT("EntranceOffset"));

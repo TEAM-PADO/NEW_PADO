@@ -40,6 +40,10 @@
 #include "Item/Definition/PDItemDefinition.h"
 #include "Blueprint/WidgetTree.h"
 #include "CommonTextBlock.h"
+#include "Components/Image.h"
+#include "UI/Journal/PDQuestPresentation.h"
+
+namespace PDInventoryControlsTests { bool Capture(const TSharedRef<SWidget>& Slate,const TCHAR* Name,FVector2D Size); }
 #include "Components/VerticalBox.h"
 #include "CommonInputSettings.h"
 #include "ICommonInputModule.h"
@@ -643,14 +647,7 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 			->SetPropertyValue_InContainer(Service, FSoftObjectPtr(Research));
 		const auto CaptureAuthored = [&](const TCHAR* File)
 		{
-			FWidgetRenderer Renderer(false);
-			const FVector2D Size(1920, 1080);
-			UTextureRenderTarget2D* Target = Renderer.DrawWidget(AuthoredSlate, Size);
-			if (Target)
-				for (int32 Frame = 0; Frame < 2; ++Frame) Renderer.DrawWidget(Target, AuthoredSlate, Size, 0.f);
-			FBufferArchive Bytes;
-			const FString Path = FPaths::ProjectSavedDir() / TEXT("Automation/NPCProgress") / File;
-			TestTrue(TEXT("Station feedback capture saves"), Target && FImageUtils::ExportRenderTarget2DAsPNG(Target, Bytes) && FFileHelper::SaveArrayToFile(Bytes, *Path));
+			TestTrue(TEXT("Station feedback capture saves"),PDInventoryControlsTests::Capture(AuthoredSlate,File,FVector2D(1920,1080)));
 		};
 		PDServiceNPCUI::ConfigureScreen(*Authored, *NPC);
 		Authored->ShowServiceTab(EPDServiceTab::Upgrade);
@@ -907,6 +904,19 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		Authored->ShowQuestTab();
 		TestTrue(TEXT("Completing the original prerequisite makes the sniper quest actionable"),
 			Title->GetText().EqualTo(QuestTitle(TEXT("Quest_Sniper"))) && QuestAction->IsVisible() && QuestAction->GetIsEnabled());
+		Runtime->CompletedQuests={TEXT("Quest_FirstAmmo"),TEXT("Quest_BackpackT2")};
+		Runtime->AcceptedQuests={TEXT("Quest_Shotgun"),TEXT("Quest_Rifle"),TEXT("Quest_Sniper")};
+		for(const FName Id:{FName(TEXT("Quest_Shotgun")),FName(TEXT("Quest_Rifle")),FName(TEXT("Quest_Sniper"))})
+		{
+			FPDNPCMenuBookmark Bookmark;Bookmark.ServiceTab=EPDServiceTab::Quest;Bookmark.OfferId=Id;
+			Authored->RestoreMenuBookmark(Bookmark);
+			const auto* Definition=Quests->FindRow<FPDServiceQuestData>(Id,TEXT("Artwork switching"));
+			const auto* Art=Cast<UImage>(FindNPCWidget(Authored,TEXT("QuestArtwork")));
+			const auto* BodyText=Cast<UCommonTextBlock>(FindNPCWidget(Authored,TEXT("QuestBriefing")));
+			TestTrue(TEXT("NPC inspector switches to each real quest's artwork"),Art && Art->GetBrush().GetResourceObject()==Definition->Artwork.LoadSynchronous());
+			TestTrue(TEXT("NPC briefing uses the same story as the journal"),BodyText && BodyText->GetText().EqualTo(PDQuestPresentation::Story(*Definition,false)));
+			CaptureAuthored(*FString::Printf(TEXT("Quest-Artwork-%s.png"),*Id.ToString()));
+		}
 	}
 	return true;
 }

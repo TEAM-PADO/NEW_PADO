@@ -849,7 +849,7 @@ void UPDUISubsystem::HandleOpenedServiceChanged()
 	}
 }
 
-void UPDUISubsystem::OpenStationQuest(const FName NpcId)
+void UPDUISubsystem::OpenStationQuest(const FName NpcId,const FName QuestId)
 {
 	auto* Commands = ServiceCommands.Get();
 	if (!IsInStation() || !Commands || NpcId.IsNone()) return;
@@ -859,10 +859,12 @@ void UPDUISubsystem::OpenStationQuest(const FName NpcId)
 		StationReturnNPC = *It;
 		StationReturnBookmark = FPDNPCMenuBookmark();
 		StationReturnBookmark.ServiceTab = EPDServiceTab::Quest;
+		StationReturnBookmark.OfferId = QuestId;
 		bStationServiceReturnPending = true;
 		Commands->RequestOpenStationService(NpcId);
 		return;
 	}
+	if(!QuestId.IsNone()) OpenJournal(QuestId);
 }
 
 bool UPDUISubsystem::OpenInventoryFromStationService(UPDNPCTradeWidget& Screen)

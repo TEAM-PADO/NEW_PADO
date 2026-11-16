@@ -1,5 +1,8 @@
 #include "UI/NPC/Widget/PDNPCServicePages.h"
 #include "UI/Journal/PDJournalViewModel.h"
+#include "UI/Journal/PDQuestPresentation.h"
+#include "Components/Image.h"
+#include "Engine/Texture2D.h"
 #include "UI/PDUISubsystem.h"
 #include "Engine/LocalPlayer.h"
 #include "UI/NPC/Widget/PDNPCTradeWidget.h"
@@ -103,7 +106,7 @@ void UPDNPCQuestPage::Refresh()
 	BeginRows({List, Materials, Rewards, MaterialSlots, RewardSlots, UnlockSlots});
 	ON_SCOPE_EXIT { EndRows(); };
 	Action->SetVisibility(ESlateVisibility::Collapsed);
-	for (const TCHAR* Name : {TEXT("QuestTitle"),TEXT("QuestDialogue"),TEXT("QuestAutomatic"),TEXT("QuestPrerequisites"),TEXT("QuestNotice")}) Label(Name,FText::GetEmpty());
+	for (const TCHAR* Name : {TEXT("QuestTitle"),TEXT("QuestDialogue"),TEXT("QuestBriefing"),TEXT("QuestAutomatic"),TEXT("QuestPrerequisites"),TEXT("QuestNotice")}) Label(Name,FText::GetEmpty());
 	UPDServiceComponent* Service = Binding->GetService();
 	const APDServiceNPC* NPC = Binding->GetNPC();
 	const UDataTable* Table = Service ? Service->GetServiceQuests() : nullptr;
@@ -113,14 +116,14 @@ void UPDNPCQuestPage::Refresh()
 	if (!Table || !NPCData) { Label(TEXT("QuestNotice"), UPDServiceViewModel::Text(TEXT("Progress.Unavailable"))); return; }
 	const FPDServiceRuntimeState& State = Service->GetRuntimeState();
 	const bool bStationQuestView = PDNPCDesigner::FindWidget(&Screen(), TEXT("StationCatalogLayout")) != nullptr;
-	const auto CanSubmit = [Inventory](const FPDServiceQuestData& Quest) { return PDServiceNPCUI::CanSubmitQuest(Quest, Inventory); };
+	const auto CanSubmit = [Inventory,Service](FName Id,const FPDServiceQuestData& Quest) { return PDServiceNPCUI::CanSubmitQuest(Quest, Inventory,Service,Id); };
 	const auto Rank = [&](FName Id)
 	{
 		const FPDServiceQuestData* Quest = Table->FindRow<FPDServiceQuestData>(Id, TEXT("Quest UI"), false);
 		if (!Quest) return 5;
 		if (State.CompletedQuests.Contains(Id)) return 4;
-		if (Quest->bAutoAccept || !Service->HasQuestPrerequisite(*Quest)) return 3;
-		if (State.AcceptedQuests.Contains(Id)) return CanSubmit(*Quest) ? 0 : 2;
+		if ((Quest->bAutoAccept && Quest->Objectives.IsEmpty()) || !Service->HasQuestPrerequisite(*Quest)) return 3;
+		if (State.AcceptedQuests.Contains(Id)) return CanSubmit(Id,*Quest) ? 0 : 2;
 		return 1;
 	};
 	if (bSelectedQuestWasAccepted && State.CompletedQuests.Contains(SelectedServiceQuest)) CompletedPresentation = SelectedServiceQuest;
@@ -151,8 +154,8 @@ void UPDNPCQuestPage::Refresh()
 	{
 		const FPDServiceQuestData* Quest = Table->FindRow<FPDServiceQuestData>(Id, TEXT("Quest UI"), false);
 		if (!Quest) continue;
-		const TCHAR* StateKey = State.CompletedQuests.Contains(Id) ? TEXT("Quest.Completed") : Quest->bAutoAccept ? TEXT("Quest.Automatic") :
-			!Service->HasQuestPrerequisite(*Quest) ? TEXT("Quest.Locked") : State.AcceptedQuests.Contains(Id) ? (CanSubmit(*Quest) ? TEXT("Quest.Ready") : TEXT("Quest.Accepted")) : TEXT("Quest.Available");
+		const TCHAR* StateKey = State.CompletedQuests.Contains(Id) ? TEXT("Quest.Completed") : (Quest->bAutoAccept && Quest->Objectives.IsEmpty()) ? TEXT("Quest.Automatic") :
+			!Service->HasQuestPrerequisite(*Quest) ? TEXT("Quest.Locked") : State.AcceptedQuests.Contains(Id) ? (CanSubmit(Id,*Quest) ? TEXT("Quest.Ready") : TEXT("Quest.Accepted")) : TEXT("Quest.Available");
 		UPDButtonBase* Button = AddListEntry(List,
 			FText::Format(UPDServiceViewModel::Text(TEXT("Quest.ListRow")), Text(Quest->TitleKey), UPDServiceViewModel::Text(StateKey)),
 			FText::GetEmpty(), [this, Id] { SelectQuest(Id); },
@@ -179,8 +182,20 @@ void UPDNPCQuestPage::Refresh()
 	const bool bAccepted = State.AcceptedQuests.Contains(SelectedServiceQuest);
 	bSelectedQuestWasAccepted = bAccepted && !bCompleted;
 	Label(TEXT("QuestTitle"), Text(Quest->TitleKey));
-	Label(TEXT("QuestDialogue"), Text(bCompleted ? Quest->CompleteLineKey : Quest->AcceptLineKey));
-	if (Quest->bAutoAccept) Label(TEXT("QuestAutomatic"), UPDServiceViewModel::Text(TEXT("Quest.BossManaged")));
+	if(Find(TEXT("QuestBriefing")))
+	{
+		Label(TEXT("QuestBriefing"),PDQuestPresentation::Story(*Quest,bCompleted));
+		Label(TEXT("QuestDialogue"),bCompleted ? Text(Quest->CompleteLineKey) : bAccepted ? Text(Quest->AcceptLineKey) : FText::GetEmpty());
+	}
+	else Label(TEXT("QuestDialogue"),PDQuestPresentation::Story(*Quest,bCompleted));
+	if(auto* Image=Cast<UImage>(Find(TEXT("QuestArtwork"))))
+	{
+		if(AuthoredQuestImage.Get()!=Image){AuthoredQuestImage=Image;QuestArtworkFallback=Image->GetBrush();}
+		PDQuestPresentation::SetArtwork(*Image,Quest->Artwork.LoadSynchronous(),QuestArtworkFallback);
+	}
+	if (Quest->bAutoAccept && Quest->Objectives.IsEmpty()) Label(TEXT("QuestAutomatic"), UPDServiceViewModel::Text(TEXT("Quest.BossManaged")));
+	else if(Quest->Objectives.ContainsByPredicate([](const auto& G){return G.bSameRaid;}))
+		Label(TEXT("QuestAutomatic"),NSLOCTEXT("PADO.Quest","SameRaid","같은 레이드에서 달성"));
 	Label(TEXT("QuestPrerequisites"), PrerequisiteText(*Table, *Quest));
 	bool bDefinitions = Catalog != nullptr;
 	for (const FPDServiceQuestItem& Item : Quest->Materials)
@@ -201,6 +216,13 @@ void UPDNPCQuestPage::Refresh()
 			FText::AsNumber(Count(Item.ItemId, Inventory, false)), FText::AsNumber(Count(Item.ItemId, Inventory, true)), FText::AsNumber(Item.Count)), false, false,
 			static_cast<int64>(Count(Item.ItemId, Inventory, false)) + Count(Item.ItemId, Inventory, true) < Item.Count ? FName(TEXT("RowNegative")) : NAME_None);
 	}
+	for(const auto& Goal:Quest->Objectives)
+	{
+		const int32 Count=bCompleted ? Goal.Count : Service->GetObjectiveCount(SelectedServiceQuest,Goal.Id);
+		AddText(Materials,FText::Format(NSLOCTEXT("PADO.Quest","ObjectiveProgress","{0}  {1} / {2}"),
+			PDQuestPresentation::Objective(Goal,Service->GetQuestTargets()),FText::AsNumber(Count),FText::AsNumber(Goal.Count)));
+	}
+	if(Quest->RewardMoney>0) AddText(Rewards,FText::Format(NSLOCTEXT("PADO.Quest","MoneyReward","◇ {0}"),FText::AsNumber(Quest->RewardMoney)));
 	for (const FPDServiceQuestItem& Item : Quest->Rewards)
 	{
 		bDefinitions &= HasItem(Item.ItemId, Catalog);
@@ -217,8 +239,8 @@ void UPDNPCQuestPage::Refresh()
 	}
 	for (FName ServiceId : Quest->UnlockServices)
 		AddText(Rewards, FText::Format(UPDServiceViewModel::Text(TEXT("Quest.Unlock")), UPDServiceViewModel::Text(*(TEXT("Service.") + ServiceId.ToString()))));
-	for (const auto& Section : {TPair<FName, bool>(TEXT("QuestMaterialSection"), !bCompleted && !Quest->Materials.IsEmpty()),
-		TPair<FName, bool>(TEXT("QuestRewardSection"), !Quest->Rewards.IsEmpty() || !Quest->UnlockServices.IsEmpty()),
+	for (const auto& Section : {TPair<FName, bool>(TEXT("QuestMaterialSection"), (!bCompleted && !Quest->Materials.IsEmpty()) || !Quest->Objectives.IsEmpty()),
+		TPair<FName, bool>(TEXT("QuestRewardSection"), !Quest->Rewards.IsEmpty() || !Quest->UnlockServices.IsEmpty() || Quest->RewardMoney>0),
 		TPair<FName, bool>(TEXT("QuestUnlockSection"), !Quest->UnlockItems.IsEmpty())})
 		if (UWidget* Widget = Find(*Section.Key.ToString())) Widget->SetVisibility(Section.Value ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
 	if (!bDefinitions && !bCompleted && !Quest->bAutoAccept) Label(TEXT("QuestNotice"), UPDServiceViewModel::Text(TEXT("Progress.Unavailable")));
@@ -233,14 +255,15 @@ void UPDNPCQuestPage::Refresh()
 			BindRowAction(*Action, [this, Next = Ids[0]] { if (!Screen().IsBusy()) SelectQuest(Next); });
 		}
 	}
-	else if (!Quest->bAutoAccept && !bCompleted)
+	else if ((!Quest->bAutoAccept || !Quest->Objectives.IsEmpty()) && !bCompleted)
 	{
-		if (bAccepted && !CanSubmit(*Quest)) Label(TEXT("QuestNotice"), UPDServiceViewModel::Text(TEXT("Reject.NotEnoughItems")));
+		if (bAccepted && !CanSubmit(SelectedServiceQuest,*Quest)) Label(TEXT("QuestNotice"),Quest->Objectives.IsEmpty()
+			? UPDServiceViewModel::Text(TEXT("Reject.NotEnoughItems")) : NSLOCTEXT("PADO.Quest","GoalsIncomplete","목표와 제출 물품을 확인한 뒤 보상을 받을 수 있습니다."));
 		if (Screen().IsBusy()) Label(TEXT("QuestNotice"), UPDServiceViewModel::Text(TEXT("Status.Pending")));
 		if (Screen().IsServiceLocked()) Label(TEXT("QuestNotice"), UPDServiceViewModel::Text(TEXT("Reject.ReadyLocked")));
 		Action->SetVisibility(ESlateVisibility::Visible);
 		Action->SetButtonText(Text(bAccepted ? TEXT("Quest.Submit") : TEXT("Quest.Accept")));
-		Action->SetIsEnabled(!Screen().IsBusy() && !Screen().IsServiceLocked() && Service->HasQuestPrerequisite(*Quest) && (!bAccepted || CanSubmit(*Quest)));
+		Action->SetIsEnabled(!Screen().IsBusy() && !Screen().IsServiceLocked() && Service->HasQuestPrerequisite(*Quest) && (!bAccepted || CanSubmit(SelectedServiceQuest,*Quest)));
 		BindRowAction(*Action, [this] {
 			UPDServiceTradeBinding* CurrentBinding = GetServiceBinding();
 			if (!CurrentBinding || Screen().IsBusy() || Screen().IsServiceLocked()) return;

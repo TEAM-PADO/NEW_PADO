@@ -55,7 +55,7 @@ public:
 	bool OpenStationLoadoutReview(class UPDStationPrepWidget& Source, bool bReadyStep = true);
 	/** Opens the real inventory, then revalidates the station vendor and restores the UI location on close. */
 	bool OpenInventoryFromStationService(class UPDNPCTradeWidget& Screen);
-	void OpenStationQuest(FName NpcId);
+	void OpenStationQuest(FName NpcId,FName QuestId=NAME_None);
 	UFUNCTION(BlueprintCallable, Category="PADO|UI") bool OpenJournal(FName FocusRecord = NAME_None);
 	void RestoreStationServiceBookmark(FName NpcId,const FPDNPCMenuBookmark& Bookmark);
 	bool HandleJournalShortcut(FKey Key);

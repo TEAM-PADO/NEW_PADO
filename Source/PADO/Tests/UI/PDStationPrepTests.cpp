@@ -49,6 +49,7 @@
 #include "EnhancedPlayerInput.h"
 #include "EnhancedInputComponent.h"
 #include "AssetCompilingManager.h"
+#include "NPC/Service/PDServiceComponent.h"
 
 namespace PDInventoryControlsTests { bool Capture(const TSharedRef<SWidget>& Slate,const TCHAR* Name,FVector2D Size); }
 
@@ -274,6 +275,18 @@ bool FPDStationDoorUITest::RunTest(const FString&)
 	TestTrue(TEXT("Clicking traders moves the selected capsule"),!HomeTab->GetSelected() && TradersTab->GetSelected());
 	PDInventoryControlsTests::Capture(HubSlate,TEXT("Hub-Traders-Selected.png"),FVector2D(1920,1080));
 	HomeTab->OnClicked().Broadcast();
+	auto* Service=Controller->FindComponentByClass<UPDServiceComponent>();
+	auto* Runtime=FindFProperty<FStructProperty>(UPDServiceComponent::StaticClass(),TEXT("RuntimeState"))->ContainerPtrToValuePtr<FPDServiceRuntimeState>(Service);
+	const auto OriginalProgress=*Runtime;
+	Runtime->CompletedQuests.Reset();Runtime->AcceptedQuests={TEXT("Quest_Shotgun"),TEXT("Quest_Rifle"),TEXT("Quest_Sniper"),TEXT("Quest_Rifle")};
+	Service->OnRuntimeChanged.Broadcast();
+	auto* Objectives=Cast<UVerticalBox>(Hub->GetWidgetFromName(TEXT("HubObjectiveList")));
+	if(TestNotNull(TEXT("Authored home quest list"),Objectives))
+	{
+		TestEqual(TEXT("Every active quest is shown once"),Objectives->GetChildrenCount(),3);
+		Service->OnRuntimeChanged.Broadcast();
+		TestEqual(TEXT("Data refresh never duplicates active quest rows"),Objectives->GetChildrenCount(),3);
+	}
 	for(const FIntPoint Size:{FIntPoint(1920,1080),FIntPoint(1206,748)})
 	{
 		const float DPI=GetDefault<UUserInterfaceSettings>()->GetDPIScaleBasedOnSize(Size);
@@ -293,6 +306,7 @@ bool FPDStationDoorUITest::RunTest(const FString&)
 		Content->SetContent(SNullWidget::NullWidget);
 		if(PreviousParent.IsValid())HubSlate->AssignParentWidget(PreviousParent);
 	}
+	*Runtime=OriginalProgress;Service->OnRuntimeChanged.Broadcast();
 
 	auto* InventoryStack = UI->GetPrimaryLayout()->GetLayerStack(EPDUILayer::GameMenu);
 	InventoryStack->SetTransitionDuration(0.f);

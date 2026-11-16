@@ -1,4 +1,5 @@
 #include "UI/Journal/PDJournalViewModel.h"
+#include "UI/Journal/PDQuestPresentation.h"
 #include "UI/NPC/Service/PDServiceRequestSubsystem.h"
 #include "UI/NPC/Service/PDServiceViewModel.h"
 #include "NPC/Service/PDServiceComponent.h"
@@ -27,14 +28,20 @@ bool UPDJournalViewModel::MakeEntry(FName Id,const UDataTable* Table,const UPDIt
 	if (!Quest) return false;
 	Out=FPDJournalEntry();Out.Id=Id;Out.NpcId=Quest->NpcId;Out.bCompleted=bCompleted;
 	Out.Title=UPDServiceViewModel::Text(*Quest->TitleKey.ToString());
-	Out.Story=UPDServiceViewModel::Text(*(bCompleted?Quest->CompleteLineKey:Quest->AcceptLineKey).ToString());
+	Out.Story=PDQuestPresentation::Story(*Quest,bCompleted);
+	Out.Artwork=Quest->Artwork;Out.RegionId=Quest->RegionId;Out.RewardMoney=Quest->RewardMoney;
 	if (const auto* NPCs=LoadObject<UDataTable>(nullptr,TEXT("/Game/PADO/NPC/DT_NPCs.DT_NPCs")))
 		if (const auto* NPC=NPCs->FindRow<FPDNPCData>(Quest->NpcId,TEXT("Journal giver"),false)) Out.Giver=NPC->DisplayName;
 	for (const auto& Item:Quest->Materials)
+	{
 		Out.Objectives.Add(FText::Format(NSLOCTEXT("PADO.Journal","MaterialGoal","{0} {1}개 전달"),JournalItemName(Item.ItemId,Catalog),Item.Count));
+		Out.RequiredCounts.Add(Item.Count);
+	}
+	const auto* Targets=LoadObject<UDataTable>(nullptr,TEXT("/Game/PADO/NPC/DT_QuestTargets.DT_QuestTargets"));
+	for(const auto& Goal:Quest->Objectives){Out.Objectives.Add(PDQuestPresentation::Objective(Goal,Targets));Out.RequiredCounts.Add(Goal.Count);}
 	if (Out.Objectives.IsEmpty()) Out.Objectives.Add(UPDServiceViewModel::Text(*Quest->AcceptLineKey.ToString()));
 	Out.Rewards=Quest->Rewards;Out.UnlockItems=Quest->UnlockItems;Out.Materials=Quest->Materials;
-	if (bCompleted) for (const auto& Goal:Quest->Materials) Out.Counts.Add(Goal.Count);
+	if (bCompleted) {Out.Counts=Out.RequiredCounts;Out.bGoalsMet=true;}
 	return true;
 }
 
@@ -100,6 +107,12 @@ bool UPDJournalViewModel::GetEntry(FName Id,FPDJournalEntry& Out) const
 	{
 		const auto Tag=FGameplayTag::RequestGameplayTag(Goal.ItemId,false);
 		Out.Counts.Add(Bag && Tag.IsValid()?static_cast<int32>(FMath::Clamp<int64>(static_cast<int64>(Bag->CountByItemId(Tag))+Bag->CountInStash(Tag),0,MAX_int32)):0);
+	}
+	if(!Out.bCompleted)
+	{
+		const auto* Quest=Source->GetServiceQuests()->FindRow<FPDServiceQuestData>(Id,TEXT("Journal objective progress"),false);
+		if(Quest) for(const auto& Goal:Quest->Objectives) Out.Counts.Add(Source->GetObjectiveCount(Id,Goal.Id));
+		Out.bGoalsMet=Source->AreQuestGoalsMet(Id);
 	}
 	return true;
 }

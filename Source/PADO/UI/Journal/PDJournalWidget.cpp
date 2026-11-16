@@ -1,5 +1,6 @@
 #include "UI/Journal/PDJournalWidget.h"
 #include "UI/Journal/PDJournalViewModel.h"
+#include "UI/Journal/PDQuestPresentation.h"
 #include "UI/Common/PDUIAuthoredLayout.h"
 #include "UI/Common/PDButtonBase.h"
 #include "UI/NPC/Widget/PDNPCServiceItemWidget.h"
@@ -48,6 +49,8 @@ TSharedRef<SWidget> UPDJournalWidget::RebuildWidget()
 void UPDJournalWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
+	if(!bCapturedStoryArtwork) if(auto* Image=Cast<UImage>(GetWidgetFromName(TEXT("JournalStoryImage"))))
+		{StoryArtworkFallback=Image->GetBrush();bCapturedStoryArtwork=true;}
 	if(!bCapturedPagesAppearance) if(auto* Pages=GetWidgetFromName(TEXT("JournalPages"))){AuthoredPagesTranslation=Pages->GetRenderTransform().Translation;AuthoredPagesOpacity=Pages->GetRenderOpacity();bCapturedPagesAppearance=true;}
 	if (auto* Player=GetOwningLocalPlayer()) if (auto* UI=Player->GetSubsystem<UPDUISubsystem>()) Model=UI->FindOrCreateViewModel<UPDJournalViewModel>();
 	if (Model) {JournalHandle=Model->OnJournalChanged.AddUObject(this,&ThisClass::Refresh);Model->Refresh();}
@@ -112,7 +115,8 @@ void UPDJournalWidget::Refresh()
 	JournalPages->SetActiveWidgetIndex(bCompletion?2:bDetail?1:0);
 	if (bCompletion)
 	{
-		SetLabel(TEXT("CompletionTitle"),Completion.Title);FillItems(PDUIAuthored::Find<UPanelWidget>(*this,TEXT("CompletionRewards")),Completion.Rewards);return;
+		SetLabel(TEXT("CompletionTitle"),Completion.Title);FillItems(PDUIAuthored::Find<UPanelWidget>(*this,TEXT("CompletionRewards")),Completion.Rewards);
+		SetLabel(TEXT("CompletionMoney"),Completion.RewardMoney>0 ? FText::Format(NSLOCTEXT("PADO.Quest","MoneyReward","◇ {0}"),FText::AsNumber(Completion.RewardMoney)) : FText::GetEmpty());return;
 	}
 	Entries=Model?(bCompletedFilter?Model->GetCompletedEntries():Model->GetActiveEntries()):TArray<FPDJournalEntry>();
 	SetLabel(TEXT("JournalCount"),FText::Format(NSLOCTEXT("PADO.Journal","RecordCount","{0}개 기록"),Entries.Num()));
@@ -126,6 +130,8 @@ void UPDJournalWidget::Refresh()
 		{
 			auto* Card=CreateWidget<UPDButtonBase>(this,RecordCardClass);Grid->AddChild(Card);
 			if (auto* Title=Cast<UCommonTextBlock>(Card->GetWidgetFromName(TEXT("RecordTitle")))) Title->SetText(Entry.Title);
+			if(auto* Image=Cast<UImage>(Card->GetWidgetFromName(TEXT("RecordImage"))))
+				PDQuestPresentation::SetArtwork(*Image,Entry.Artwork.LoadSynchronous(),Image->GetBrush());
 			Card->OnClicked().AddWeakLambda(this,[this,Id=Entry.Id]{Select(Id);});
 		}
 	}
@@ -141,12 +147,15 @@ void UPDJournalWidget::Refresh()
 	}
 	FPDJournalEntry Entry;if (!Model || !Model->GetEntry(SelectedId,Entry)) {bDetail=false;JournalPages->SetActiveWidgetIndex(0);return;}
 	SetLabel(TEXT("JournalTitle"),Entry.Title);SetLabel(TEXT("JournalGiver"),Entry.Giver);SetLabel(TEXT("JournalStory"),Entry.Story);
+	if(auto* Image=Cast<UImage>(GetWidgetFromName(TEXT("JournalStoryImage"))))
+		PDQuestPresentation::SetArtwork(*Image,Entry.Artwork.LoadSynchronous(),StoryArtworkFallback);
+	SetLabel(TEXT("JournalMoneyReward"),Entry.RewardMoney>0 ? FText::Format(NSLOCTEXT("PADO.Quest","MoneyReward","◇ {0}"),FText::AsNumber(Entry.RewardMoney)) : FText::GetEmpty());
 	FString Goals;for (int32 Index=0;Index<Entry.Objectives.Num();++Index)
 	{
 		if (!Goals.IsEmpty()) Goals+=TEXT("\n\n");Goals+=Entry.bCompleted?TEXT("완료 · "):TEXT("•  ");Goals+=Entry.Objectives[Index].ToString();
-		if (!Entry.bCompleted && Entry.Materials.IsValidIndex(Index)) Goals+=FString::Printf(TEXT("  %d / %d"),Entry.Counts.IsValidIndex(Index)?Entry.Counts[Index]:0,Entry.Materials[Index].Count);
+		if (Entry.RequiredCounts.IsValidIndex(Index)) Goals+=FString::Printf(TEXT("  %d / %d"),Entry.bCompleted?Entry.RequiredCounts[Index]:Entry.Counts.IsValidIndex(Index)?Entry.Counts[Index]:0,Entry.RequiredCounts[Index]);
 	}
-	SetLabel(TEXT("JournalGoals"),FText::FromString(Goals));SetLabel(TEXT("JournalState"),Entry.bCompleted?NSLOCTEXT("PADO.Journal","Completed","완료"):NSLOCTEXT("PADO.Journal","InProgress","진행 중"));
+	SetLabel(TEXT("JournalGoals"),FText::FromString(Goals));SetLabel(TEXT("JournalState"),Entry.bCompleted?NSLOCTEXT("PADO.Journal","Completed","완료"):Entry.bGoalsMet?NSLOCTEXT("PADO.Journal","GoalsMet","목표 달성 · 보상 수령 대기"):NSLOCTEXT("PADO.Journal","InProgress","진행 중"));
 	FillItems(PDUIAuthored::Find<UPanelWidget>(*this,TEXT("JournalRewards")),Entry.Rewards);
 	TArray<FPDServiceQuestItem> Unlocks;for (FName Id:Entry.UnlockItems){auto& Item=Unlocks.AddDefaulted_GetRef();Item.ItemId=Id;Item.Count=1;}
 	FillItems(PDUIAuthored::Find<UPanelWidget>(*this,TEXT("JournalUnlocks")),Unlocks,true);

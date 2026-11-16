@@ -65,4 +65,6 @@ private:
 	FVector2D AuthoredPagesTranslation;
 	float AuthoredPagesOpacity=1.f;
 	bool bCapturedPagesAppearance=false;
+	UPROPERTY(Transient) FSlateBrush StoryArtworkFallback;
+	bool bCapturedStoryArtwork=false;
 };

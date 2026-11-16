@@ -210,8 +210,9 @@ namespace PDServiceNPCUI
 		return Snapshot;
 	}
 
-	bool CanSubmitQuest(const FPDServiceQuestData& Quest, const UPDInventoryComponent* Inventory)
+	bool CanSubmitQuest(const FPDServiceQuestData& Quest, const UPDInventoryComponent* Inventory,const UPDServiceComponent* Service,FName QuestId)
 	{
+		if(!Quest.Objectives.IsEmpty() && (!Service || !Service->AreQuestGoalsMet(QuestId))) return false;
 		const UPDItemCatalog* Catalog = Inventory ? Inventory->GetCatalog() : nullptr;
 		if (!Catalog) return false;
 		const auto Defined = [Catalog](FName Id, FGameplayTag& OutTag)
@@ -246,10 +247,10 @@ namespace PDServiceNPCUI
 		for (const FName Id : Data->Quests)
 		{
 			const FPDServiceQuestData* Quest = Quests->FindRow<FPDServiceQuestData>(Id, TEXT("Quest marker"), false);
-			if (!Quest || Quest->bAutoAccept || State.CompletedQuests.Contains(Id)) continue;
+			if (!Quest || (Quest->bAutoAccept && Quest->Objectives.IsEmpty()) || State.CompletedQuests.Contains(Id)) continue;
 			if (State.AcceptedQuests.Contains(Id))
 			{
-				if (CanSubmitQuest(*Quest, Inventory)) return EPDQuestMarker::Ready;
+				if (CanSubmitQuest(*Quest, Inventory,&Service,Id)) return EPDQuestMarker::Ready;
 			}
 			else if (Service.HasQuestPrerequisite(*Quest))
 			{
