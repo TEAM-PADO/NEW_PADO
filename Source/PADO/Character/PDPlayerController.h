@@ -221,6 +221,7 @@ private:
 	FTimerHandle ProfileInitializationFailureTimer;
 	/** 같은 틱에 바뀐 여러 결과를 한 번에 보고해 Reliable RPC가 결과 수만큼 몰리지 않게 합니다. */
 	FTimerHandle NPCFileStateReportTimer;
+	/** Coalesces station progress only; raid progress is included in result/exit checkpoints. */
 	FTimerHandle QuestProgressSaveTimer;
 	bool bQuestProgressSavePending = false;
 	void FlushQuestProgressSave();

@@ -477,6 +477,14 @@ void APDPlayerController::NotifyQuestProgressChanged()
 	{
 		UE_LOG(LogPDSession,Warning,TEXT("Quest progress cache rejected: %s"),*Error);return;
 	}
+	if (GetWorld()->GetAuthGameMode<APDRaidGameMode>())
+	{
+		// Keep combat progress in the server cache. Extraction, death and exit already
+		// capture it in their checkpoint; a kill must not serialize the entire profile.
+		bQuestProgressSavePending = false;
+		GetWorldTimerManager().ClearTimer(QuestProgressSaveTimer);
+		return;
+	}
 	bQuestProgressSavePending=true;
 	if(!GetWorldTimerManager().IsTimerActive(QuestProgressSaveTimer))
 		GetWorldTimerManager().SetTimer(QuestProgressSaveTimer,this,&ThisClass::FlushQuestProgressSave,.5f,true);
