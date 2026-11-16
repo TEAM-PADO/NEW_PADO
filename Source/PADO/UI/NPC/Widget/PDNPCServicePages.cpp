@@ -169,7 +169,10 @@ void UPDNPCServicePage::BindRowAction(UCommonButtonBase& Button, TFunction<void(
 
 UCommonTextBlock* UPDNPCServicePage::AddText(UVerticalBox* Parent, FText Label, bool bMuted, bool bTitle, FName Variant)
 {
-	UUserWidget* Row = UseRow(Parent, Screen().TextRowClass);
+	auto Class=Screen().TextRowClass;
+	if(Parent && (Parent->GetFName()==TEXT("QuestMaterials") || Parent->GetFName()==TEXT("QuestRewards")))
+		if(auto* Prototype=Cast<UUserWidget>(PDNPCDesigner::FindWidget(&Screen(),TEXT("QuestTextRowPrototype")))) Class=Prototype->GetClass();
+	UUserWidget* Row = UseRow(Parent, Class);
 	return Row ? PDNPCDesigner::ConfigureTextRow(*Row, Label, bMuted, bTitle, Variant) : nullptr;
 }
 

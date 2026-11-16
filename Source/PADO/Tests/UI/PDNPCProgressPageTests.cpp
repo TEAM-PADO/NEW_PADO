@@ -201,7 +201,7 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	const UDataTable* Quests = Service->GetServiceQuests();
 	const UDataTable* Research = Service->GetServiceResearch();
 	if (!TestNotNull(TEXT("Real quest definitions"), Quests) || !TestNotNull(TEXT("Real research definitions"), Research)) return false;
-	TestEqual(TEXT("All ten planning quests imported"), Quests->GetRowNames().Num(), 10);
+	TestEqual(TEXT("All nineteen rollout quests imported"), Quests->GetRowNames().Num(), 19);
 	TestEqual(TEXT("All eight research entries imported"), Research->GetRowNames().Num(), 8);
 	const FPDServiceQuestData* Shotgun = Quests->FindRow<FPDServiceQuestData>(TEXT("Quest_Shotgun"), TEXT("UI test"));
 	if (!TestNotNull(TEXT("Shotgun quest definition"), Shotgun)) return false;
@@ -210,8 +210,9 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	const FPDServiceQuestData* Backpack = Quests->FindRow<FPDServiceQuestData>(TEXT("Quest_BackpackT2"), TEXT("UI test"));
 	TestTrue(TEXT("OR prerequisite imported as groups"), Backpack && Backpack->Prerequisites.Num() == 2);
 	const FPDServiceQuestData* Boss = Quests->FindRow<FPDServiceQuestData>(TEXT("Quest_Boss_CityHall"), TEXT("UI test"));
-	TestTrue(TEXT("Accepted prerequisite state imported"), Boss && Boss->Prerequisites.Num() == 3
-		&& Boss->Prerequisites[0].AllOf.Num() == 1 && Boss->Prerequisites[0].AllOf[0].State == EPDServiceQuestState::Accepted);
+	TestTrue(TEXT("Hunter follows the park survey goal without a station claim"), Boss && Boss->Prerequisites.Num() == 1
+		&& Boss->Prerequisites[0].AllOf.Num() == 1 && Boss->Prerequisites[0].AllOf[0].State == EPDServiceQuestState::GoalCompleted
+		&& Boss->Prerequisites[0].AllOf[0].QuestId == FName(TEXT("Quest_ParkSurvey")));
 	TArray<UWidget*> Widgets;
 	GatherNPCWidgets(Screen, Widgets);
 	const FTextProperty* ButtonText = FindFProperty<FTextProperty>(UPDButtonBase::StaticClass(), TEXT("ButtonText"));
@@ -888,17 +889,22 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		Authored->RefreshServiceTrade();
 		QuestAction->OnClicked().Broadcast();
 		TestTrue(TEXT("Rifle submission completes through the real service"), Runtime->CompletedQuests.Contains(RifleId));
-		const auto ShowsSniperRequirement = [&]
+		const auto ShowsNextLockedRequirement = [&]
 		{
 			const FString Text = Notice->GetText().ToString();
-			return Notice->IsVisible() && Text.Contains(QuestTitle(TEXT("Quest_Sniper")).ToString()) &&
-				Text.Contains(QuestTitle(TEXT("Quest_BackpackT2")).ToString());
+			for(const FName Id:NPC->GetData()->Quests)
+			{
+				const auto* Definition=Quests->FindRow<FPDServiceQuestData>(Id,TEXT("Locked successor"));
+				if(Definition && !Runtime->CompletedQuests.Contains(Id) && !Service->HasQuestPrerequisite(*Definition))
+					return Notice->IsVisible() && Text.Contains(UPDServiceViewModel::Text(*Definition->TitleKey.ToString()).ToString());
+			}
+			return false;
 		};
-		TestTrue(TEXT("Rifle completion explains the locked sniper quest"), ShowsSniperRequirement() && !QuestAction->IsVisible());
+		TestTrue(TEXT("Rifle completion explains the next locked quest in the actual NPC assignment"), ShowsNextLockedRequirement() && !QuestAction->IsVisible());
 		CaptureAuthored(TEXT("StationFeedback-Quest-Locked.png"));
 		Authored->ShowDialog();
 		Authored->ShowQuestTab();
-		TestTrue(TEXT("Reopening the tab retains the locked quest explanation"), ShowsSniperRequirement() && !QuestAction->IsVisible());
+		TestTrue(TEXT("Reopening the tab retains the locked quest explanation"), ShowsNextLockedRequirement() && !QuestAction->IsVisible());
 		CaptureAuthored(TEXT("StationFeedback-Quest-Reopened.png"));
 		Runtime->CompletedQuests.AddUnique(TEXT("Quest_BackpackT2"));
 		Authored->ShowQuestTab();
@@ -913,7 +919,7 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 			const auto* Definition=Quests->FindRow<FPDServiceQuestData>(Id,TEXT("Artwork switching"));
 			const auto* Art=Cast<UImage>(FindNPCWidget(Authored,TEXT("QuestArtwork")));
 			const auto* BodyText=Cast<UCommonTextBlock>(FindNPCWidget(Authored,TEXT("QuestBriefing")));
-			TestTrue(TEXT("NPC inspector switches to each real quest's artwork"),Art && Art->GetBrush().GetResourceObject()==Definition->Artwork.LoadSynchronous());
+			TestTrue(TEXT("NPC inspector keeps representative artwork hidden for every quest"),Art && Art->GetVisibility()==ESlateVisibility::Collapsed);
 			TestTrue(TEXT("NPC briefing uses the same story as the journal"),BodyText && BodyText->GetText().EqualTo(PDQuestPresentation::Story(*Definition,false)));
 			CaptureAuthored(*FString::Printf(TEXT("Quest-Artwork-%s.png"),*Id.ToString()));
 		}
@@ -941,6 +947,17 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		TestTrue(TEXT("Selecting a quest restores its goals panel"),GoalsSurface && GoalsSurface->IsVisible());
 		TestTrue(TEXT("Filtering never rewrites completed history"),Runtime->CompletedQuests==SavedHistory);
 		CaptureAuthored(TEXT("Quest-Filter-Active.png"));
+		// Real long briefing and compound objectives must remain tied to the selected ID.
+		NPC->SetData(NPCs,TEXT("NPC_CoreSpecialist"));Authored->BindNPCService(*NPC);
+		Runtime->AcceptedQuests.AddUnique(TEXT("Quest_ParkRoundTrip"));
+		FPDNPCMenuBookmark SurveyBookmark;SurveyBookmark.ServiceTab=EPDServiceTab::Quest;SurveyBookmark.OfferId=TEXT("Quest_ParkRoundTrip");
+		Authored->RestoreMenuBookmark(SurveyBookmark);
+		const auto* SurveyDefinition=Quests->FindRow<FPDServiceQuestData>(SurveyBookmark.OfferId,TEXT("Compound UI"));
+		const auto* Briefing=Cast<UCommonTextBlock>(FindNPCWidget(Authored,TEXT("QuestBriefing")));
+		const auto* Dialogue=Cast<UCommonTextBlock>(FindNPCWidget(Authored,TEXT("QuestDialogue")));
+		TestTrue(TEXT("Compound quest title and briefing come from the same ID"),SurveyDefinition && Title->GetText().EqualTo(QuestTitle(TEXT("Quest_ParkRoundTrip"))) && Briefing && Briefing->GetText().EqualTo(PDQuestPresentation::Story(*SurveyDefinition,false)));
+		TestTrue(TEXT("NPC response remains separate from the briefing"),Dialogue && !Dialogue->GetText().EqualTo(Briefing->GetText()));
+		CaptureAuthored(TEXT("Quest-Compound-NoArtwork.png"));
 	}
 	return true;
 }

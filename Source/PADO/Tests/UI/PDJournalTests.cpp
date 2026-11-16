@@ -1,7 +1,9 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "UI/Journal/PDJournalWidget.h"
+#include "UI/Common/PDButtonBase.h"
 #include "CommonTextBlock.h"
 #include "Components/Image.h"
+#include "Components/PanelWidget.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
 #include "Engine/GameViewportClient.h"
@@ -60,7 +62,7 @@ bool FPDJournalProjectionTest::RunTest(const FString&)
 	for(const auto& Record:WeaponRecords)
 	{
 		const auto* Definition=Table->FindRow<FPDServiceQuestData>(Record.Id,TEXT("Quest content"));
-		TestTrue(TEXT("Artwork comes from the actual service definition"),Record.Artwork==Definition->Artwork && !Record.Artwork.IsNull());
+		TestTrue(TEXT("Optional artwork data remains compatible with the actual service definition"),Record.Artwork==Definition->Artwork);
 		TestTrue(TEXT("Completed records keep the briefing instead of the NPC response"),Record.Story.EqualTo(PDQuestPresentation::Story(*Definition,true)));
 	}
 	return true;
@@ -139,11 +141,25 @@ bool FPDJournalAppearanceTest::RunTest(const FString&)
 	*FindFProperty<FStructProperty>(UPDServiceComponent::StaticClass(),TEXT("RuntimeState"))->ContainerPtrToValuePtr<FPDServiceRuntimeState>(Service)=Completed;
 	Service->OnRuntimeChanged.Broadcast();
 	Journal->SetReturnContext(NAME_None,{});
+	if(auto* Filter=Cast<UPDButtonBase>(Journal->GetWidgetFromName(TEXT("JournalCompleted")))) Filter->OnClicked().Broadcast();
 	(Journal->* &FJournalAppearanceAccess::NativeTick)(FGeometry(),1.f);
+	if(const auto* Grid=Cast<UPanelWidget>(Journal->GetWidgetFromName(TEXT("JournalOverviewGrid"))))
+	{
+		TestEqual(TEXT("Completed records still create three cards"),Grid->GetChildrenCount(),3);
+		for(int32 Index=0;Index<Grid->GetChildrenCount();++Index)
+		{
+			const auto* Card=Cast<UUserWidget>(Grid->GetChildAt(Index));
+			const auto* Picture=Card?Card->GetWidgetFromName(TEXT("RecordImageSize")):nullptr;
+			TestTrue(TEXT("Record cards leave no representative-picture area"),Picture && Picture->GetVisibility()==ESlateVisibility::Collapsed);
+		}
+		PDInventoryControlsTests::Capture(Slate,TEXT("Journal-Cards-NoArtwork.png"),FVector2D(1920,1080));
+	}
 	for(const auto& Record:UPDJournalViewModel::BuildCompleted(Completed,Quests,nullptr))
 	{
 		Journal->OpenRecord(Record.Id);
-		TestTrue(TEXT("Switching records replaces the actual image resource"),Image->GetBrush().GetResourceObject()==Record.Artwork.LoadSynchronous());
+		TestTrue(TEXT("Story artwork stays collapsed when switching records"),Image->GetVisibility()==ESlateVisibility::Collapsed);
+		const auto* ImageBounds=Journal->GetWidgetFromName(TEXT("JournalStoryImageSize"));
+		TestTrue(TEXT("Story image leaves no layout gap"),ImageBounds && ImageBounds->GetVisibility()==ESlateVisibility::Collapsed);
 		TestTrue(TEXT("Artwork switches preserve edited tint and dimensions"),Image->GetBrush().TintColor==EditedBrush.TintColor && Image->GetBrush().ImageSize==EditedBrush.ImageSize);
 		PDInventoryControlsTests::Capture(Slate,*FString::Printf(TEXT("Journal-%s.png"),*Record.Id.ToString()),FVector2D(1920,1080));
 	}
