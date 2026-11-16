@@ -52,12 +52,16 @@
 #include "AssetCompilingManager.h"
 #include "UI/Inventory/PDItemPresentationData.h"
 #include "UI/Inventory/PDItemTooltipWidget.h"
+#include "UI/Inventory/PDItemActionMenuWidget.h"
+#include "Components/Button.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
 #include "UI/Inventory/PDInventoryPresentation.h"
 #include "AbilitySystemComponent.h"
 #include "AbilitySystem/Attribute/PDCombatAttributeSet.h"
 #include "Widgets/SOverlay.h"
 #include "Materials/MaterialInstanceDynamic.h"
+
+namespace PDInventoryControlsTests { bool Capture(const TSharedRef<SWidget>& Slate,const TCHAR* Name,FVector2D Size,float DeltaSeconds); }
 
 /** Only replaces transport in UI tests; inventory state and its change notifications remain real. */
 struct FPDInventoryViewModelTestAccess
@@ -620,11 +624,6 @@ bool FPDInteractionDetailsTest::RunTest(const FString&)
 			+ SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Top).Padding(FMargin(20,130,0,0))[TileSlate]
 			+ SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Top).Padding(FMargin(144,16,0,0))[HoverSlate];
 		FAssetCompilingManager::Get().FinishAllCompilation();
-		FWidgetRenderer Renderer(false);
-		const FString Directory = FPaths::ProjectSavedDir() / TEXT("Automation/InteractionDetails");
-		IFileManager::Get().MakeDirectory(*Directory, true);
-		auto* Target = FWidgetRenderer::CreateTargetFor(FVector2D(540,420), TF_Bilinear, false);
-		Target->AddToRoot();
 		for (int32 Frame = 0; Frame <= 41; ++Frame)
 		{
 			if (Frame == 1) { Tile->SetPreviewHovered(true); Hover->SetVisibility(ESlateVisibility::HitTestInvisible); Hover->BeginEntrance(); }
@@ -632,23 +631,24 @@ bool FPDInteractionDetailsTest::RunTest(const FString&)
 			if (Frame == 33) { Tile->SetPreviewHovered(false); Hover->SetVisibility(ESlateVisibility::Collapsed); }
 			if (Frame == 34) Tile->SetSelected(false);
 			Tile->AccentMotion.Advance(*Tile, Frame == 0 ? 0.f : .02f);
-			Renderer.DrawWidget(Target, Composite, FVector2D(540,420), .02f);
-			Renderer.DrawWidget(Target, Composite, FVector2D(540,420), 0.f);
-			{
-				FImage Image; TArray64<uint8> Bytes;
-				if (FImageUtils::GetRenderTargetImage(Target, Image))
-				{
-					if (Image.Format == ERawImageFormat::BGRA8)
-					{
-						for (FColor& Pixel : Image.AsBGRA8()) Pixel = FLinearColor(Pixel.R/255.f,Pixel.G/255.f,Pixel.B/255.f,Pixel.A/255.f).ToFColorSRGB();
-						Image.GammaSpace = EGammaSpace::sRGB;
-					}
-					FImageUtils::CompressImage(Bytes, TEXT("PNG"), Image);
-					TestTrue(TEXT("Actual interaction animation frame saves"), FFileHelper::SaveArrayToFile(Bytes, *(Directory / FString::Printf(TEXT("Frame_%02d.png"), Frame))));
-				}
-			}
+			TestTrue(TEXT("Actual interaction frame saves"),PDInventoryControlsTests::Capture(Composite,*FString::Printf(TEXT("Frame_%02d.png"),Frame),FVector2D(540,420),.02f));
 		}
-		Target->RemoveFromRoot();
+		auto* Menu = CreateWidget<UPDItemActionMenuWidget>(C.Controller, PDInventoryUI::GetPresentation(Tile).ActionMenuClass.LoadSynchronous());
+		const auto MenuSlate=Menu->TakeWidget();
+		Menu->Configure(nullptr,Item,0,false,false,INDEX_NONE,FVector2D(144,16));
+		const TSharedRef<SWidget> ContextState=SNew(SOverlay)
+			+ SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Top).Padding(FMargin(20,130,0,0))[TileSlate]
+			+ SOverlay::Slot()[MenuSlate];
+		auto* Drop=CastChecked<UButton>(Menu->GetWidgetFromName(TEXT("Button_Drop")));
+		const auto MenuBrush=CastChecked<UBorder>(Menu->GetWidgetFromName(TEXT("Panel_Menu")))->Background;
+		for (const bool Hovered : {false,true})
+		{
+			if (Hovered) Drop->TakeWidget()->OnMouseEnter(Drop->GetCachedGeometry(),FPointerEvent());
+			TestTrue(TEXT("Actual context state saves"),PDInventoryControlsTests::Capture(ContextState,Hovered ? TEXT("Context-Hover.png") : TEXT("Context-Resting.png"),FVector2D(540,420),0.f));
+		}
+		Drop->TakeWidget()->OnMouseLeave(FPointerEvent());
+		Menu->ConfigureForStash(nullptr,Item,0,FVector2D(144,16));
+		TestTrue(TEXT("Context reuse preserves its authored panel contour"),CastChecked<UBorder>(Menu->GetWidgetFromName(TEXT("Panel_Menu")))->Background==MenuBrush);
 	}
 	Tile->AccentMotion.Reset(*Tile);
 	return true;

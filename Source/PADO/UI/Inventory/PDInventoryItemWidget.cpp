@@ -26,6 +26,17 @@ void UPDInventoryItemWidget::NativePreConstruct()
 	Super::NativePreConstruct();
 	// A declared base brush must not erase selection/hover already set before first construction.
 	if (bCapturedBackgroundBrush) RefreshBackground();
+	PDUIAccent::UseSurfaceGeometry(*this, TEXT("FX_Interaction"));
+}
+
+int32 UPDInventoryItemWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry,
+	const FSlateRect& CullingRect, FSlateWindowElementList& Elements, const int32 Layer,
+	const FWidgetStyle& Style, const bool bParentEnabled) const
+{
+	const int32 Painted = Super::NativePaint(Args, Geometry, CullingRect, Elements, Layer, Style, bParentEnabled);
+	return Border_Background && !bUnrevealed ? PDUIAccent::PaintSurface(*this, TEXT("FX_Interaction"), Geometry,
+		Border_Background->GetPaintSpaceGeometry(), Border_Background->Background, Elements, Painted, Style,
+		bParentEnabled && GetIsEnabled()) : Painted;
 }
 
 void UPDInventoryItemWidget::Setup(
@@ -215,7 +226,7 @@ void UPDInventoryItemWidget::RefreshBackground()
 	}
 	Border_Background->SetBrush(Brush);
 	const bool bAttention = (IsHovered() || bPreviewHovered) && !bUnrevealed;
-	Border_Background->SetBrushColor(bSelected ? Selection : bAttention ? FMath::Lerp(ItemColor, Theme.Foreground, .14f) : ItemColor);
+	Border_Background->SetBrushColor(bSelected ? Selection : bAttention ? FMath::Lerp(ItemColor, Theme.Foreground, Presentation.HoverTintBlend) : ItemColor);
 }
 
 void UPDInventoryItemWidget::CaptureAuthoredAppearance()
