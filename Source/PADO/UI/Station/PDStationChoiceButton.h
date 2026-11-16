@@ -16,6 +16,8 @@ public:
 protected:
 	virtual UCommonButtonInternalBase* ConstructInternalButton() override;
 	virtual void NativePreConstruct() override;
+	virtual int32 NativePaint(const FPaintArgs& Args,const FGeometry& Geometry,const FSlateRect& CullingRect,
+		FSlateWindowElementList& Elements,int32 Layer,const FWidgetStyle& WidgetStyle,bool bParentEnabled) const override;
 	virtual void NativeOnHovered() override;
 	virtual void NativeOnUnhovered() override;
 	virtual void NativeOnAddedToFocusPath(const FFocusEvent& InFocusEvent) override;
@@ -26,7 +28,7 @@ private:
 	UPROPERTY(meta=(BindWidget)) TObjectPtr<class UImage> Art;
 	UPROPERTY(meta=(BindWidget)) TObjectPtr<class UCommonTextBlock> TitleText;
 	UPROPERTY(meta=(BindWidget)) TObjectPtr<class UCommonTextBlock> SubtitleText;
-	FLinearColor AuthoredOutlineColor=FLinearColor::White;
+	FSlateBrush AuthoredOutlineBrush;
 	bool bCapturedOutline=false;
 	bool bConfirmed=false;
 	UPROPERTY(Transient) FSlateBrush ImageBrush;
