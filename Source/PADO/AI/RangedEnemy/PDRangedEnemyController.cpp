@@ -32,12 +32,14 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
+#include "DrawDebugHelpers.h"
 #include "EngineUtils.h"
 
 namespace
 {
 	TAutoConsoleVariable<int32> CVarCoverDebug(TEXT("pd.AI.CoverDebug"), 0,
-		TEXT("Cover search diagnostics: 0=off, 1=summary, 2=each rejected candidate."));
+		TEXT("Cover search diagnostics: 0=off, 1=summary + held-cover exposure, 2=each rejected candidate with failing probe, ")
+		TEXT("3=also draw all 6 cover probes and their traces (no early exit)."));
 
 	const UPDAimLineTraceTargeting* GetHeldShotTargeting(const APDRangedEnemy& Enemy)
 	{
@@ -63,6 +65,10 @@ APDRangedEnemyController::APDRangedEnemyController()
 	Perception = CreateDefaultSubobject<UAIPerceptionComponent>(TEXT("AIPerception"));
 	TargetSensing = CreateDefaultSubobject<UPDAITargetSensingComponent>(TEXT("TargetSensing"));
 	Perception->OnTargetPerceptionUpdated.AddDynamic(this, &APDRangedEnemyController::OnTargetPerceptionUpdated);
+	// 웅크림 캡슐(반높이 40)에 맞춘 대표 위치. 무릎은 앞으로 접혀 몸통 가까이 올라오고 좌우로 벌어진다.
+	CrouchingCoverProbes.ElbowHeightRatio = 0.55f;
+	CrouchingCoverProbes.KneeHeightRatio = 0.45f;
+	CrouchingCoverProbes.KneeHalfWidthCm = 25.0f;
 }
 
 void APDRangedEnemyController::SetShotSpread(const float HalfAngleDegrees)
@@ -223,6 +229,7 @@ void APDRangedEnemyController::ResetCombatCover()
 	CoverSearchStatus = EPDAICoverSearchStatus::Idle;
 	SelectedCover = FPDAICoverSelection();
 	CombatReservation.Reset();
+	CombatCoverHold.Reset();
 	++CoverRevision;
 	if (PreviousQueryID != INDEX_NONE)
 	{
@@ -258,10 +265,14 @@ void APDRangedEnemyController::RefreshSelectedCover()
 {
 	APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn());
 	if (!HasAuthority() || !Enemy || !Enemy->IsAlive()) return;
+	// 표적 무효화·예약 상실은 즉시 해제한다. 위협 사선 노출만 짧게 유예해 가장자리에서 반복 재탐색하지 않는다.
 	if (CoverSearchStatus == EPDAICoverSearchStatus::Ready &&
-		(!IsValid(CurrentTarget) || !CombatReservation.IsSet() || !IsHiddenFromThreat(SelectedCover.HideLocation, TargetSensing->GetLastSeenEyeLocation(),
-			SelectedCover.HidePosture, CurrentTarget)))
+		(!IsValid(CurrentTarget) || !CombatReservation.IsSet() || !IsHeldCoverStillHidden(SelectedCover,
+			TargetSensing->GetLastSeenEyeLocation(), CurrentTarget, CombatCoverHold, TEXT("CombatCover"))))
 	{
+		UE_CLOG(CVarCoverDebug.GetValueOnGameThread() > 0 && (!IsValid(CurrentTarget) || !CombatReservation.IsSet()), LogTemp, Log,
+			TEXT("[CoverHold] %s CombatCover invalidated: %s"), *GetName(),
+			!IsValid(CurrentTarget) ? TEXT("target invalid") : TEXT("reservation lost"));
 		ResetCombatCover();
 		CoverSearchStatus = EPDAICoverSearchStatus::Failed;
 		bCoverRefreshRequested = IsValid(CurrentTarget);
@@ -270,9 +281,11 @@ void APDRangedEnemyController::RefreshSelectedCover()
 		OnDecisionChanged.Broadcast();
 	}
 	if (HitCoverSearchStatus == EPDAICoverSearchStatus::Ready &&
-		(!HitReservation.IsSet() || !IsHiddenFromThreat(SelectedHitCover.HideLocation,
-			HitThreatEyeLocation, SelectedHitCover.HidePosture, HitThreatActor.Get())))
+		(!HitReservation.IsSet() || !IsHeldCoverStillHidden(SelectedHitCover, HitThreatEyeLocation,
+			HitThreatActor.Get(), HitCoverHold, TEXT("HitCover"))))
 	{
+		UE_CLOG(CVarCoverDebug.GetValueOnGameThread() > 0 && !HitReservation.IsSet(), LogTemp, Log,
+			TEXT("[CoverHold] %s HitCover invalidated: reservation lost"), *GetName());
 		StopMovement();
 		FailHitCoverResponse();
 	}
@@ -377,48 +390,208 @@ bool APDRangedEnemyController::EvaluateCoverRoute(const TArray<FVector>& Points,
 	return true;
 }
 
-bool APDRangedEnemyController::IsHiddenFromTarget(const FVector& Hide, AActor* Target, const EPDAICoverPosture Posture) const
+bool APDRangedEnemyController::IsHiddenFromCombatThreat(const FVector& Hide, AActor* Target, const EPDAICoverPosture Posture,
+	FName* OutFailure) const
 {
-	if (!IsValid(Target)) return false;
-	FVector ThreatEye;
-	FRotator ThreatRotation;
-	Target->GetActorEyesViewPoint(ThreatEye, ThreatRotation);
-	return IsHiddenFromThreat(Hide, ThreatEye, Posture, Target);
+	if (!IsValid(Target))
+	{
+		if (OutFailure) *OutFailure = TEXT("InvalidTarget");
+		return false;
+	}
+	// 후보 평가·확정 기준·유지 재검사가 같은 위협 위치를 쓴다. 보이는 동안 판단(0.25초)마다 표적의 눈 위치로 갱신되는
+	// 마지막 관측 위치다. 표적의 현재 위치를 따로 읽지 않으므로 평가는 통과했는데 확정 기준은 실패하는 일이 없다.
+	return IsHiddenFromThreat(Hide, TargetSensing->GetLastSeenEyeLocation(), Posture, Target, OutFailure);
 }
 
 bool APDRangedEnemyController::IsHiddenFromThreat(const FVector& Hide, const FVector& ThreatEye,
-	const EPDAICoverPosture Posture, const AActor* IgnoredThreat) const
+	const EPDAICoverPosture Posture, const AActor* IgnoredThreat, FName* OutFailure,
+	TArray<TWeakObjectPtr<UPrimitiveComponent>>* OutBlockers) const
 {
+	if (OutBlockers) OutBlockers->Reset();
 	const APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn());
-	if (!Enemy) return false;
-	const float HalfHeight = Enemy->GetCoverHalfHeight(Posture);
+	if (!Enemy)
+	{
+		if (OutFailure) *OutFailure = TEXT("NoPawn");
+		return false;
+	}
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(PDAICoverHide), false);
 	Params.AddIgnoredActor(Enemy);
 	if (IgnoredThreat) Params.AddIgnoredActor(IgnoredThreat);
+	// 든 무기와 몸에 붙은 장비(넣어 둔 무기 등)는 엄폐물로 세지 않는다.
 	if (const UPDHeldItemComponent* HeldItems = Enemy->GetHeldItemComponent())
 	{
 		if (const APDWorldItemActor* Item = HeldItems->GetHeldItem()) Params.AddIgnoredActor(Item);
 	}
-	// NavMesh 위치는 발밑이다. 캡슐 중심을 기준으로 몸통과 머리 높이를 만든다.
-	const FVector Body = Hide + FVector(0, 0, HalfHeight);
-	const FVector Head = Hide + FVector(0, 0, HalfHeight * 1.8f);
+	TArray<AActor*> Attached;
+	Enemy->GetAttachedActors(Attached, true, true);
+	Params.AddIgnoredActors(Attached);
+
+	// 검사점은 아직 도착하지 않은 후보에서도 같게 나오도록 현재 액터 위치·회전·애니메이션을 쓰지 않는다.
+	// NavMesh 위치(발밑)에서 자세별 캡슐 높이(스케일 적용)의 비율로 높이를 정하고, 좌우 폭에는 캡슐 스케일만 곱한다.
+	// 좌우는 위협을 정면으로 보는 몸 기준이다. 교전 중에는 컨트롤러가 표적에 초점을 두고 몸을 돌리며,
+	// 위협에서 보았을 때 가장 넓게 드러나는 방향이라 다른 방향을 볼 때보다 보수적이다.
+	const FPDAICoverProbeLayout& Layout = Posture == EPDAICoverPosture::Crouching ? CrouchingCoverProbes : StandingCoverProbes;
+	const float FullHeight = Enemy->GetCoverHalfHeight(Posture) * 2.0f;
+	const float WidthScale = Enemy->GetCapsuleComponent()->GetShapeScale();
+	FVector Toward = (ThreatEye - Hide).GetSafeNormal2D();
+	if (Toward.IsNearlyZero()) Toward = FVector::ForwardVector;
+	const FVector Right(-Toward.Y, Toward.X, 0.0f);
+	const auto At = [&Hide, FullHeight](const float HeightRatio) { return Hide + FVector(0, 0, FullHeight * HeightRatio); };
+	struct FProbe { const TCHAR* Name; FVector Location; };
+	const FProbe Probes[] = {
+		{TEXT("Head"), At(Layout.HeadHeightRatio)},
+		{TEXT("Torso"), At(Layout.TorsoHeightRatio)},
+		{TEXT("LeftElbow"), At(Layout.ElbowHeightRatio) - Right * Layout.ElbowHalfWidthCm * WidthScale},
+		{TEXT("RightElbow"), At(Layout.ElbowHeightRatio) + Right * Layout.ElbowHalfWidthCm * WidthScale},
+		{TEXT("LeftKnee"), At(Layout.KneeHeightRatio) - Right * Layout.KneeHalfWidthCm * WidthScale},
+		{TEXT("RightKnee"), At(Layout.KneeHeightRatio) + Right * Layout.KneeHalfWidthCm * WidthScale},
+	};
+
 	const ECollisionChannel ShotChannel = GetHeldShotChannel(*Enemy);
-	if (Posture == EPDAICoverPosture::Crouching)
+	const bool bCrouching = Posture == EPDAICoverPosture::Crouching;
+	const float MaxWallDistance = Enemy->GetCapsuleComponent()->GetScaledCapsuleRadius() + FMath::Max(0.0f, MaxCrouchCoverWallGapCm);
+	// 디버그 3: 첫 노출에서 멈추지 않고 6개를 모두 검사해 그린다.
+	const bool bDraw = CVarCoverDebug.GetValueOnGameThread() > 2;
+	bool bAllProbesHidden = true;
+	for (const FProbe& Probe : Probes)
 	{
-		// 숨는 위치에서 역방향으로 검사해야 먼 장애물 뒤의 빈 공간을 엄폐로 오인하지 않는다.
-		// 머리와 몸통 각각을 가리는 가장 가까운 면이 캡슐 가까이에 있어야 한다.
-		const float MaxWallDistance = Enemy->GetCapsuleComponent()->GetScaledCapsuleRadius()
-			+ FMath::Max(0.0f, MaxCrouchCoverWallGapCm);
-		FHitResult BodyHit, HeadHit;
-		return GetWorld()->LineTraceSingleByChannel(BodyHit, Body, ThreatEye, ShotChannel, Params)
-			&& !BodyHit.bStartPenetrating
-			&& FVector::DistSquared2D(Body, BodyHit.ImpactPoint) <= FMath::Square(MaxWallDistance)
-			&& GetWorld()->LineTraceSingleByChannel(HeadHit, Head, ThreatEye, ShotChannel, Params)
-			&& !HeadHit.bStartPenetrating
-			&& FVector::DistSquared2D(Head, HeadHit.ImpactPoint) <= FMath::Square(MaxWallDistance);
+		FHitResult Hit;
+		const TCHAR* Result = nullptr;
+		if (bCrouching)
+		{
+			// 숨는 위치에서 위협 쪽으로 검사해야 먼 장애물 뒤의 빈 공간을 엄폐로 오인하지 않는다.
+			// 각 검사점을 가리는 가장 가까운 면이 캡슐 가까이에 있어야 하고, 검사점이 장애물 안에서 시작하면 안 된다.
+			if (!GetWorld()->LineTraceSingleByChannel(Hit, Probe.Location, ThreatEye, ShotChannel, Params)) Result = TEXT("Exposed");
+			else if (Hit.bStartPenetrating) Result = TEXT("InsideObstacle");
+			else if (FVector::DistSquared2D(Probe.Location, Hit.ImpactPoint) > FMath::Square(MaxWallDistance)) Result = TEXT("WallTooFar");
+		}
+		else if (!GetWorld()->LineTraceSingleByChannel(Hit, ThreatEye, Probe.Location, ShotChannel, Params))
+		{
+			Result = TEXT("Exposed");
+		}
+		if (bDraw)
+		{
+			const FColor Color = !Result ? FColor::Green
+				: FCString::Strcmp(Result, TEXT("Exposed")) == 0 ? FColor::Red
+				: FCString::Strcmp(Result, TEXT("InsideObstacle")) == 0 ? FColor::Orange : FColor::Yellow;
+			DrawDebugSphere(GetWorld(), Probe.Location, 6.0f, 6, Color, false, 0.3f);
+			DrawDebugLine(GetWorld(), Probe.Location, Hit.bBlockingHit ? FVector(Hit.ImpactPoint) : ThreatEye, Color, false, 0.3f);
+		}
+		if (!Result)
+		{
+			// 이 검사점을 실제로 가린 컴포넌트. 유지 중 엄폐물 소실을 위협 위치와 무관하게 판정하는 기준이다.
+			if (OutBlockers && Hit.GetComponent()) OutBlockers->AddUnique(Hit.GetComponent());
+			continue;
+		}
+		if (bAllProbesHidden && OutFailure)
+		{
+			// 노출은 Exposed<검사점>, 웅크림 조건 실패는 <검사점><사유>로 남긴다.
+			*OutFailure = FCString::Strcmp(Result, TEXT("Exposed")) == 0
+				? FName(*FString::Printf(TEXT("Exposed%s"), Probe.Name)) : FName(*FString::Printf(TEXT("%s%s"), Probe.Name, Result));
+		}
+		bAllProbesHidden = false;
+		if (!bDraw) break;
 	}
-	return GetWorld()->LineTraceTestByChannel(ThreatEye, Body, ShotChannel, Params)
-		&& GetWorld()->LineTraceTestByChannel(ThreatEye, Head, ShotChannel, Params);
+	return bAllProbesHidden;
+}
+
+bool APDRangedEnemyController::BeginCoverHold(FPDAICoverHoldState& State, const FPDAICoverSelection& Cover,
+	const FVector& ThreatEye, const AActor* Threat) const
+{
+	// 확정 직후 첫 재검사 전에 엄폐물이 사라져도 비교할 기준이 있도록, 유지 검사와 같은 위협 위치로 기준을 저장한다.
+	State.Reset();
+	TArray<TWeakObjectPtr<UPrimitiveComponent>> Blockers;
+	if (!IsHiddenFromThreat(Cover.HideLocation, ThreatEye, Cover.HidePosture, Threat, nullptr, &Blockers)) return false;
+	State.HiddenThreatEye = ThreatEye;
+	State.Blockers = MoveTemp(Blockers);
+	return true;
+}
+
+bool APDRangedEnemyController::TryConfirmCover(const FPDAICoverSelection& Cover, const bool bHitCover)
+{
+	const FVector ThreatEye = bHitCover ? HitThreatEyeLocation : TargetSensing->GetLastSeenEyeLocation();
+	const AActor* Threat = bHitCover ? HitThreatActor.Get() : CurrentTarget.Get();
+	FPDAICoverHoldState Hold;
+	if (!BeginCoverHold(Hold, Cover, ThreatEye, Threat))
+	{
+		UE_CLOG(CVarCoverDebug.GetValueOnGameThread() > 0, LogTemp, Log, TEXT("[CoverConfirm] %s %s rejected: not hidden at %s"),
+			*GetName(), bHitCover ? TEXT("HitCover") : TEXT("CombatCover"), *ThreatEye.ToCompactString());
+		return false;
+	}
+	if (!TryReserveCover(Cover, bHitCover)) return false;
+	// 아래 대입은 Cover가 SelectedCover·SelectedHitCover를 가리켜도 같은 값이다.
+	if (bHitCover)
+	{
+		SelectedHitCover = Cover;
+		HitCoverHold = MoveTemp(Hold);
+		HitCoverSearchStatus = EPDAICoverSearchStatus::Ready;
+	}
+	else
+	{
+		SelectedCover = Cover;
+		CombatCoverHold = MoveTemp(Hold);
+		CoverSearchStatus = EPDAICoverSearchStatus::Ready;
+	}
+	return true;
+}
+
+bool APDRangedEnemyController::IsCoverBlockerLost(const FPDAICoverHoldState& State) const
+{
+	const APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn());
+	if (!Enemy) return false;
+	const ECollisionChannel Channel = GetHeldShotChannel(*Enemy);
+	for (const TWeakObjectPtr<UPrimitiveComponent>& Blocker : State.Blockers)
+	{
+		// 파괴(액터 제거 포함)·충돌 해제(액터 충돌 끄기 포함)·사격 채널 통과로 바뀐 엄폐물은 더 이상 막지 않는다.
+		const UPrimitiveComponent* Component = Blocker.Get();
+		if (!IsValid(Component) || !IsValid(Component->GetOwner()) || Component->GetOwner()->IsActorBeingDestroyed()
+			|| !Component->IsRegistered() || !Component->IsQueryCollisionEnabled()
+			|| Component->GetCollisionResponseToChannel(Channel) != ECR_Block) return true;
+	}
+	return false;
+}
+
+bool APDRangedEnemyController::IsHeldCoverStillHidden(const FPDAICoverSelection& Cover, const FVector& ThreatEye,
+	const AActor* Threat, FPDAICoverHoldState& State, const TCHAR* Label)
+{
+	const float Now = GetWorld()->GetTimeSeconds();
+	const bool bLog = CVarCoverDebug.GetValueOnGameThread() > 0;
+	FName Failure;
+	TArray<TWeakObjectPtr<UPrimitiveComponent>> Blockers;
+	if (IsHiddenFromThreat(Cover.HideLocation, ThreatEye, Cover.HidePosture, Threat, &Failure, &Blockers))
+	{
+		UE_CLOG(bLog && State.ExposedSince >= 0.0f, LogTemp, Log, TEXT("[CoverHold] %s %s hidden again after %.2fs"),
+			*GetName(), Label, Now - State.ExposedSince);
+		State.ExposedSince = -1.0f;
+		State.HiddenThreatEye = ThreatEye;
+		State.Blockers = MoveTemp(Blockers);
+		return true;
+	}
+	// 가렸던 엄폐물이 사라졌거나 더 이상 막지 않으면, 위협이 함께 움직였더라도 유예하지 않는다.
+	if (IsCoverBlockerLost(State))
+	{
+		UE_CLOG(bLog, LogTemp, Log, TEXT("[CoverHold] %s %s invalidated: %s, covering component removed or no longer blocking"),
+			*GetName(), Label, *Failure.ToString());
+		return false;
+	}
+	// 위협 위치가 가려졌던 그대로인데 드러났으면 엄폐물이 사라지거나 바뀐 것이다. 유예하지 않는다.
+	if (State.HiddenThreatEye.IsSet() && State.HiddenThreatEye.GetValue().Equals(ThreatEye, 1.0f))
+	{
+		UE_CLOG(bLog, LogTemp, Log, TEXT("[CoverHold] %s %s invalidated: %s with unchanged threat position (cover lost)"),
+			*GetName(), Label, *Failure.ToString());
+		return false;
+	}
+	// 가장자리에서 관측된 위협이 조금 움직인 일시적 노출은 유지한다. 그동안 재탐색·자세·이동·사격 보류를 바꾸지 않는다.
+	if (State.ExposedSince < 0.0f)
+	{
+		State.ExposedSince = Now;
+		UE_CLOG(bLog, LogTemp, Log, TEXT("[CoverHold] %s %s exposed (%s), grace %.2fs"), *GetName(), Label,
+			*Failure.ToString(), CoverExposureGraceSeconds);
+	}
+	if (Now - State.ExposedSince < CoverExposureGraceSeconds) return true;
+	UE_CLOG(bLog, LogTemp, Log, TEXT("[CoverHold] %s %s invalidated: %s exposed for %.2fs"), *GetName(), Label,
+		*Failure.ToString(), Now - State.ExposedSince);
+	return false;
 }
 
 bool APDRangedEnemyController::HasFireLine(const FVector& Fire, AActor* Target, const bool bActualPosition,
@@ -587,13 +760,19 @@ bool APDRangedEnemyController::TrySelectCoverPair(const FVector& HideCandidate, 
 	if (!Nav->ProjectPointToNavigation(HideCandidate, HideNav, FVector(60, 60, 100)) ||
 		FVector::DistSquared2D(HideCandidate, HideNav.Location) > FMath::Square(80.0f))
 		return Reject(TEXT("NavigationProjection"));
-	const bool bStandingHidden = IsHiddenFromTarget(HideNav.Location, Target, EPDAICoverPosture::Standing);
+	FName StandingProbeFailure;
+	const bool bStandingHidden = IsHiddenFromCombatThreat(HideNav.Location, Target, EPDAICoverPosture::Standing, &StandingProbeFailure);
 	const FVector Feet = Enemy->GetActorLocation() - FVector(0, 0, Enemy->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
 	if (!bStandingHidden)
 	{
 		if (!Enemy->GetCharacterMovement()->CanEverCrouch()) return Reject(TEXT("CrouchDisabled"));
-		if (!IsHiddenFromTarget(HideNav.Location, Target, EPDAICoverPosture::Crouching))
+		FName CrouchProbeFailure;
+		if (!IsHiddenFromCombatThreat(HideNav.Location, Target, EPDAICoverPosture::Crouching, &CrouchProbeFailure))
+		{
+			UE_CLOG(CVarCoverDebug.GetValueOnGameThread() > 1, LogTemp, Log, TEXT("[CoverProbe] %s %s standing=%s crouching=%s"),
+				*GetName(), *HideNav.Location.ToCompactString(), *StandingProbeFailure.ToString(), *CrouchProbeFailure.ToString());
 			return Reject(TEXT("CrouchNotHiddenOrWallTooFar"));
+		}
 		if (!Enemy->CanOccupyCoverPosture(HideNav.Location, EPDAICoverPosture::Crouching))
 			return Reject(TEXT("CrouchSpaceBlocked"));
 		if (!Enemy->CanOccupyCoverPosture(HideNav.Location, EPDAICoverPosture::Standing))
@@ -683,6 +862,7 @@ void APDRangedEnemyController::ResetHitCoverSearch()
 	HitCoverSearchStatus = EPDAICoverSearchStatus::Idle;
 	SelectedHitCover = FPDAICoverSelection();
 	HitReservation.Reset();
+	HitCoverHold.Reset();
 	if (PreviousQueryID != INDEX_NONE)
 	{
 		if (UEnvQueryManager* Manager = UEnvQueryManager::GetCurrent(GetWorld())) Manager->AbortQuery(PreviousQueryID);
@@ -783,15 +963,16 @@ void APDRangedEnemyController::StartHitCoverSearch()
 	HitCoverSearchStatus = EPDAICoverSearchStatus::Failed;
 	SelectedHitCover = FPDAICoverSelection();
 	HitReservation.Reset();
+	HitCoverHold.Reset();
 	const APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn());
 	if (!HasAuthority() || !Enemy || !Enemy->IsAlive() || HasVisibleTarget() || !bHasHitDirectionToInvestigate) return;
 	if (const APDAICoverPoint* Manual = Enemy->GetCoverPoint())
 	{
 		float Score;
-		if (TrySelectHitCover(Manual->GetHideLocation(), Manual->GetHidePosture(), SelectedHitCover, Score)
-			&& TryReserveCover(SelectedHitCover, true))
+		FPDAICoverSelection ManualCover;
+		if (TrySelectHitCover(Manual->GetHideLocation(), Manual->GetHidePosture(), ManualCover, Score)
+			&& TryConfirmCover(ManualCover, true))
 		{
-			HitCoverSearchStatus = EPDAICoverSearchStatus::Ready;
 			if (CVarCoverDebug.GetValueOnGameThread() > 0)
 				UE_LOG(LogTemp, Log, TEXT("[HitCoverSearch] %s manual score=%.1f"), *GetName(), Score);
 			return;
@@ -839,11 +1020,8 @@ void APDRangedEnemyController::OnHitCoverQueryFinished(TSharedPtr<FEnvQueryResul
 			}
 		}
 	}
-	if (BestScore < TNumericLimits<float>::Max() && TryReserveCover(BestCover, true))
-	{
-		SelectedHitCover = BestCover;
-		HitCoverSearchStatus = EPDAICoverSearchStatus::Ready;
-	}
+	// 확정(기준 저장·예약)에 실패하면 위에서 정한 탐색 실패 상태가 그대로 남는다.
+	if (BestScore < TNumericLimits<float>::Max()) TryConfirmCover(BestCover, true);
 	if (CVarCoverDebug.GetValueOnGameThread() > 0)
 	{
 		UE_LOG(LogTemp, Log, TEXT("[HitCoverSearch] %s ready=%d threat=%s hide=%s score=%.1f"), *GetName(),
@@ -883,7 +1061,7 @@ void APDRangedEnemyController::StartCoverSearch(AActor* Target)
 			(Posture != EPDAICoverPosture::Crouching || Enemy->GetCharacterMovement()->CanEverCrouch()) &&
 			Enemy->CanOccupyCoverPosture(Hide.Location, Posture) &&
 			Enemy->CanOccupyCoverPosture(Fire.Location, EPDAICoverPosture::Standing) &&
-			IsHiddenFromTarget(Hide.Location, Target, Posture) && HasFireLine(Fire.Location, Target))
+			IsHiddenFromCombatThreat(Hide.Location, Target, Posture) && HasFireLine(Fire.Location, Target))
 		{
 			SelectedCover.HideLocation = Hide.Location;
 			SelectedCover.FireLocation = Fire.Location;
@@ -898,9 +1076,8 @@ void APDRangedEnemyController::StartCoverSearch(AActor* Target)
 				&& EvaluateCoverRoute(PeekPoints, TargetSensing->GetLastSeenEyeLocation(), Target, MaxPeekPathLengthCm, true, Peek, Failure)
 				&& FindCoverRoute(Fire.Location, Hide.Location, ReturnPoints)
 				&& EvaluateCoverRoute(ReturnPoints, TargetSensing->GetLastSeenEyeLocation(), Target, MaxPeekPathLengthCm, true, ReturnRoute, Failure)
-				&& TryReserveCover(SelectedCover, false))
+				&& TryConfirmCover(SelectedCover, false))
 			{
-				CoverSearchStatus = EPDAICoverSearchStatus::Ready;
 				if (CVarCoverDebug.GetValueOnGameThread() > 0)
 					UE_LOG(LogTemp, Log, TEXT("[CoverSearch] %s manual entry=%.1f peek=%.1f return=%.1f score=%.1f"),
 						*GetName(), Entry.Length, Peek.Length, ReturnRoute.Length, Entry.Score + Peek.Score + ReturnRoute.Score);
@@ -967,11 +1144,8 @@ void APDRangedEnemyController::OnCoverQueryFinished(TSharedPtr<FEnvQueryResult> 
 			}
 		}
 	}
-	if (BestScore < TNumericLimits<float>::Max() && TryReserveCover(BestCover, false))
-	{
-		SelectedCover = BestCover;
-		CoverSearchStatus = EPDAICoverSearchStatus::Ready;
-	}
+	// 확정(기준 저장·예약)에 실패하면 위에서 정한 탐색 실패 상태가 그대로 남는다.
+	if (BestScore < TNumericLimits<float>::Max()) TryConfirmCover(BestCover, false);
 	if (DebugLevel > 0)
 	{
 		const bool bReady = CoverSearchStatus == EPDAICoverSearchStatus::Ready;
