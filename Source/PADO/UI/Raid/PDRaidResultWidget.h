@@ -66,6 +66,12 @@ private:
 	void StartDeathCamera();
 	void AdvanceOutcomeTransition(float DeltaSeconds);
 	void ClearDeathTransition();
+	float OutcomeDuration() const;
+	float DismissDuration() const;
+	void PlayResultMotion(class UWidgetAnimation* Animation);
+	UPROPERTY(Transient, meta=(BindWidgetAnimOptional)) TObjectPtr<class UWidgetAnimation> OutcomeSweep;
+	UPROPERTY(Transient, meta=(BindWidgetAnimOptional)) TObjectPtr<class UWidgetAnimation> ResultReveal;
+	UPROPERTY(Transient, meta=(BindWidgetAnimOptional)) TObjectPtr<class UWidgetAnimation> ResultDismiss;
 	UFUNCTION()
 	void HandlePartyChanged();
 	void CloseWithFade();

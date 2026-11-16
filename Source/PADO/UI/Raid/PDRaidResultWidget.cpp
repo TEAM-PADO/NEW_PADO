@@ -7,6 +7,7 @@
 #include "Components/Border.h"
 #include "Components/Image.h"
 #include "Components/CanvasPanel.h"
+#include "Animation/WidgetAnimation.h"
 #include "Components/ScrollBox.h"
 #include "Core/Raid/PDRaidResultSubsystem.h"
 #include "Core/Raid/PDRaidGameState.h"
@@ -51,6 +52,7 @@ FText UPDRaidResultWidget::ReturnText()
 
 void UPDRaidResultWidget::Setup(bool bExtracted, bool bPartyResolved, bool bShowTransition)
 {
+	StopAllAnimations();
 	ClearDeathTransition();
 	bSuccess = bExtracted;
 	Presentation = bPartyResolved ? EPresentation::Returning : EPresentation::Spectating;
@@ -63,6 +65,7 @@ void UPDRaidResultWidget::Setup(bool bExtracted, bool bPartyResolved, bool bShow
 	StartDeathCamera();
 	SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 	Refresh();
+	PlayResultMotion(bShowingTransition ? OutcomeSweep.Get() : ResultReveal.Get());
 	UE_LOG(LogPDUI, Log, TEXT("Raid outcome transition started: Success=%d PartyResolved=%d"), bSuccess, bPartyResolved);
 }
 
@@ -114,6 +117,7 @@ void UPDRaidResultWidget::NativeConstruct()
 	}
 	StartDeathCamera();
 	Refresh();
+	if(bShowingTransition) PlayResultMotion(OutcomeSweep);
 }
 
 void UPDRaidResultWidget::NativeDestruct()
@@ -199,16 +203,35 @@ void UPDRaidResultWidget::ClearDeathTransition()
 	DeathCamera.Reset();
 }
 
+void UPDRaidResultWidget::PlayResultMotion(UWidgetAnimation* Animation)
+{
+	if(!Animation) return;
+	StopAnimation(Animation);
+	PlayAnimation(Animation,0.f,1,EUMGSequencePlayMode::Forward,1.f,false);
+}
+
+float UPDRaidResultWidget::OutcomeDuration() const
+{
+	return OutcomeSweep ? FMath::Max(UE_SMALL_NUMBER,OutcomeSweep->GetEndTime()-OutcomeSweep->GetStartTime())
+		: bSuccess ? SuccessTransitionSeconds : FailureTransitionSeconds;
+}
+
+float UPDRaidResultWidget::DismissDuration() const
+{
+	return ResultDismiss ? FMath::Max(UE_SMALL_NUMBER,ResultDismiss->GetEndTime()-ResultDismiss->GetStartTime()) : FadeOutSeconds;
+}
+
 void UPDRaidResultWidget::AdvanceOutcomeTransition(float DeltaSeconds)
 {
 	if (!bShowingTransition) return;
 	TransitionElapsed += FMath::Max(0.f, DeltaSeconds);
-	const float Duration = bSuccess ? SuccessTransitionSeconds : FailureTransitionSeconds;
+	const float Duration = OutcomeDuration();
 	if (TransitionElapsed < Duration) return;
 	bShowingTransition = false;
 	FadeElapsed = 0.f;
 	ClearDeathTransition();
 	Refresh();
+	PlayResultMotion(ResultReveal);
 	if (DetailsContinue && GetOwningPlayer()) DetailsContinue->SetUserFocus(GetOwningPlayer());
 	UE_LOG(LogPDUI, Log, TEXT("Raid result card shown: Success=%d TransitionSeconds=%.3f"), bSuccess, TransitionElapsed);
 }
@@ -227,7 +250,7 @@ void UPDRaidResultWidget::HandlePartyChanged()
 
 void UPDRaidResultWidget::Refresh()
 {
-	SetRenderOpacity(1.0f);
+	if(!ResultReveal) SetRenderOpacity(1.0f);
 	const bool bSpectating = Presentation == EPresentation::Spectating;
 	const bool bCanChoose = bSuccess && bSpectating;
 	const bool bAtStation = Presentation == EPresentation::Station;
@@ -236,7 +259,7 @@ void UPDRaidResultWidget::Refresh()
 	if (DetailsRoot)
 	{
 		DetailsRoot->SetVisibility(bLoading || bShowingTransition ? ESlateVisibility::Collapsed : ESlateVisibility::SelfHitTestInvisible);
-		DetailsRoot->SetRenderOpacity(bAtStation ? 1.f : FMath::Min(FadeElapsed / FadeInSeconds, 1.f));
+		if(!ResultReveal) DetailsRoot->SetRenderOpacity(bAtStation ? 1.f : FMath::Min(FadeElapsed / FadeInSeconds, 1.f));
 	}
 	if (TransitionRoot) TransitionRoot->SetVisibility(bShowingTransition ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	if (TransitionTitle) TransitionTitle->SetText(ResultText(bSuccess));
@@ -337,14 +360,14 @@ void UPDRaidResultWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaT
 	if (bClosing)
 	{
 		FadeElapsed += InDeltaTime;
-		SetRenderOpacity(1.0f - FMath::Min(FadeElapsed / FadeOutSeconds, 1.0f));
+		if(!ResultDismiss) SetRenderOpacity(1.0f - FMath::Min(FadeElapsed / FadeOutSeconds, 1.0f));
 	}
 	else if (!bShowingTransition && FadeElapsed < FadeInSeconds)
 	{
 		FadeElapsed += InDeltaTime;
 		// The dim layer covers the camera immediately while the card fades in.
 		if (Card) Card->SetRenderOpacity(FMath::Min(FadeElapsed / FadeInSeconds, 1.0f));
-		if (DetailsRoot) DetailsRoot->SetRenderOpacity(FMath::Min(FadeElapsed / FadeInSeconds, 1.0f));
+		if (DetailsRoot && !ResultReveal) DetailsRoot->SetRenderOpacity(FMath::Min(FadeElapsed / FadeInSeconds, 1.0f));
 	}
 }
 
@@ -372,11 +395,12 @@ void UPDRaidResultWidget::CloseWithFade()
 {
 	bClosing = true;
 	FadeElapsed = 0.0f;
+	PlayResultMotion(ResultDismiss);
 	if (UWorld* World = GetWorld())
 	{
 		World->GetTimerManager().SetTimer(CloseTimer, FTimerDelegate::CreateWeakLambda(this, [this]
 		{
-			SetRenderOpacity(0.0f);
+			if(!ResultDismiss) SetRenderOpacity(0.0f);
 			if (Presentation != EPresentation::Station)
 			{
 				ULocalPlayer* Player = GetOwningLocalPlayer();
@@ -387,7 +411,7 @@ void UPDRaidResultWidget::CloseWithFade()
 				}
 			}
 			DeactivateWidget();
-		}), FadeOutSeconds, false);
+		}), DismissDuration(), false);
 	}
 	else
 	{

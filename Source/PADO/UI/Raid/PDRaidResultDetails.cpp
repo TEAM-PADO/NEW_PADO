@@ -55,6 +55,12 @@ void UPDRaidResultWidget::RefreshReturnedItems()
 	const FText Kills = Result.bHasKillCount
 		? FText::Format(NSLOCTEXT("PDRaidResult", "KillCountUnit", "{0}킬"), FText::AsNumber(Result.KillCount))
 		: FText::FromString(TEXT("—"));
+	const auto SetStat=[this](const TCHAR* Name,const FText& Value)
+	{if(auto* Text=Cast<UCommonTextBlock>(GetWidgetFromName(Name))) Text->SetText(Value);};
+	SetStat(TEXT("ResultKillValue"),Result.bHasKillCount ? FText::AsNumber(Result.KillCount) : FText::FromString(TEXT("—")));
+	SetStat(TEXT("ResultSurvivalValue"),Result.RaidId.IsValid() ? FText::FromString(FString::Printf(TEXT("%02d:%02d"),Seconds/60,Seconds%60)) : FText::FromString(TEXT("—")));
+	SetStat(TEXT("ResultCargoValue"),Result.RaidId.IsValid() ? FText::AsNumber(Result.ReturnedItems.Num()) : FText::FromString(TEXT("—")));
+	SetStat(TEXT("ResultCargoLabel"),Result.bExtracted ? NSLOCTEXT("PDRaidResult","ReturnedStacks","귀환 물품 · 스택") : NSLOCTEXT("PDRaidResult","PreservedStacks","보존 물품 · 스택"));
 	DetailsStats->SetText(FText::Format(NSLOCTEXT("PDRaidResult", "ReturnStats", "생존 시간 {0}    ·    AI 처치 {1}"),
 		Result.RaidId.IsValid() ? FText::FromString(FString::Printf(TEXT("%02d:%02d"), Seconds / 60, Seconds % 60))
 			: FText::FromString(TEXT("—")), Kills));
