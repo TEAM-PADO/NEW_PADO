@@ -43,6 +43,7 @@ void UPDItemActionMenuWidget::NativeOnInitialized()
 	Button_Split->OnClicked.AddDynamic(this, &ThisClass::HandleSplitClicked);
 	Button_Drop->OnClicked.AddDynamic(this, &ThisClass::HandleDropClicked);
 	if (Button_Sell) Button_Sell->OnClicked.AddDynamic(this, &ThisClass::HandleSellClicked);
+	if(Button_UnloadAmmo) Button_UnloadAmmo->OnClicked.AddDynamic(this,&ThisClass::HandleUnloadAmmoClicked);
 
 	PDInventoryUI::SetButtonLabel(Button_Hold, PDInventoryUI::GetText(TEXT("Action.Hold")));
 	PDInventoryUI::SetButtonLabel(Button_Split, PDInventoryUI::GetText(TEXT("Action.Split")));
@@ -154,6 +155,11 @@ void UPDItemActionMenuWidget::RefreshItemHeader()
 
 void UPDItemActionMenuWidget::RefreshSaleAction()
 {
+	if(Button_UnloadAmmo)
+	{
+		Button_UnloadAmmo->SetVisibility(!bEquipment && Item.LoadedAmmo>0 ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+		PDInventoryUI::SetButtonLabel(Button_UnloadAmmo,NSLOCTEXT("PADO.Inventory","UnloadAmmo","탄약 비우기"));
+	}
 	if (!Button_Sell) return;
 	const auto* OwnerScreen = Screen.Get();
 	const int64 Price = !bEquipment && OwnerScreen ? OwnerScreen->GetInventorySaleUnitPrice(Item) : 0;
@@ -164,6 +170,13 @@ void UPDItemActionMenuWidget::RefreshSaleAction()
 	Button_Sell->SetToolTipText(Price > 0 ? FText::GetEmpty() : NSLOCTEXT("PADO.Inventory", "CannotSellReason", "판매할 수 없는 물품이거나 지금은 거래할 수 없습니다. 장전된 무기는 탄약을 먼저 비워 주세요."));
 	PDInventoryUI::SetButtonLabel(Button_Sell, Price > 0 ? FText::Format(NSLOCTEXT("PADO.Inventory", "SellMenu", "판매 (+{0})    S"),
 		FText::AsNumber(Price * static_cast<int64>(FMath::Max(Item.Quantity, 1)))) : NSLOCTEXT("PADO.Inventory", "CannotSell", "판매 불가"));
+}
+
+void UPDItemActionMenuWidget::HandleUnloadAmmoClicked()
+{
+	const auto Copy=Item;const int32 SourceIndex=SlotIndex;const bool Stash=bStash;
+	OnDismissed.Broadcast();
+	if(auto* Owner=Screen.Get()) Owner->RequestUnloadAmmo(Copy,SourceIndex,Stash);
 }
 
 void UPDItemActionMenuWidget::RequestSale()

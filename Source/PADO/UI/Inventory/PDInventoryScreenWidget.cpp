@@ -552,6 +552,11 @@ void UPDInventoryScreenWidget::RequestDrop(const FPDItemInstance& Item, const in
 	if (HasCurrentView()) ViewModel->RequestDrop(Item, SlotIndex, bEquipment);
 }
 
+void UPDInventoryScreenWidget::RequestUnloadAmmo(const FPDItemInstance& Item,int32 SourceIndex,bool bStash)
+{
+	if(HasCurrentView()) ViewModel->RequestUnloadAmmo(Item,SourceIndex,bStash);
+}
+
 void UPDInventoryScreenWidget::RequestStashDrop(const FPDItemInstance& Item, const int32 StashSlot)
 {
 	if (HasCurrentView()) ViewModel->RequestStashDrop(Item, StashSlot);

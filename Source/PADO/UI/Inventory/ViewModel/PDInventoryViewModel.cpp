@@ -577,6 +577,12 @@ void UPDInventoryViewModel::RequestStashDrop(const FPDItemInstance& Item, const 
 	else AskQuantity(PDInventoryUI::GetText(TEXT("Dialog.DropTitle")), Item, 1, Item.Quantity, Item.Quantity, Command);
 }
 
+void UPDInventoryViewModel::RequestUnloadAmmo(const FPDItemInstance& Item,int32 Slot,bool bStash)
+{
+	if(Item.LoadedAmmo>0 && (!bStash || IsStashOpen()))
+		Submit(MakeCommand(bStash?EPDInventoryCommandType::UnloadAmmoInStash:EPDInventoryCommandType::UnloadAmmo,Item,Slot));
+}
+
 bool UPDInventoryViewModel::CanDropOnInventorySlot(
 	const FPDInventoryDragData& Operation,
 	const int32 TargetSlot,

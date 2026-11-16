@@ -69,6 +69,7 @@ public:
 	UFUNCTION(BlueprintCallable) void RequestStashSplit(const FPDItemInstance& Item, int32 StashSlot);
 	UFUNCTION(BlueprintCallable) void RequestDrop(const FPDItemInstance& Item, int32 SlotIndex, bool bEquipment);
 	UFUNCTION(BlueprintCallable) void RequestStashDrop(const FPDItemInstance& Item, int32 StashSlot);
+	void RequestUnloadAmmo(const FPDItemInstance& Item,int32 Slot,bool bStash);
 	UFUNCTION(BlueprintCallable) void RequestRegisterQuickslot(const FPDItemInstance& Item, int32 InventorySlot, int32 Quickslot);
 	UFUNCTION(BlueprintCallable) void RequestUnregisterQuickslot(int32 Quickslot);
 	UFUNCTION(BlueprintCallable) void RequestUse(const FPDItemInstance& Item, int32 InventorySlot);

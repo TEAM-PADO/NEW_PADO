@@ -167,6 +167,7 @@ public:
 	/** 바닥에 버린다. 2개 이상 쌓인 묶음은 수량을 묻는다. */
 	void RequestDrop(const FPDItemInstance& Item, int32 SlotIndex, bool bEquipment);
 	void RequestStashDrop(const FPDItemInstance& Item, int32 StashSlot);
+	void RequestUnloadAmmo(const FPDItemInstance& Item,int32 SourceIndex,bool bStash);
 	void RefreshStationStorageButton();
 
 	/**

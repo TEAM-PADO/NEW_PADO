@@ -30,6 +30,7 @@
 #include "UI/NPC/Widget/PDNPCTradeWidget.h"
 #include "UI/NPC/Widget/PDTradeInventoryPanel.h"
 
+namespace PDInventoryControlsTests { bool Capture(const TSharedRef<SWidget>& Slate,const TCHAR* Name,FVector2D Size); }
 IMPLEMENT_COMPLEX_AUTOMATION_TEST(FPDDesignEViewsTest, "PADO.UI.DesignPreparationE",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 void FPDDesignEViewsTest::GetTests(TArray<FString>& Names, TArray<FString>& Commands) const
@@ -172,6 +173,14 @@ bool FPDDesignEViewsTest::RunTest(const FString& Case)
 		TestTrue(TEXT("Consumable uses the existing use/quickslot controls"), Button(TEXT("Button_Use"))->IsVisible() && Button(TEXT("Button_QuickslotRemove"))->IsVisible());
 		Menu->ConfigureForStash(nullptr, HealItem, 83, FVector2D::ZeroVector);
 		TestTrue(TEXT("Stash exposes split and discard without carried-item use actions"), Button(TEXT("Button_Split"))->IsVisible() && Button(TEXT("Button_Drop"))->IsVisible() && !Button(TEXT("Button_Use"))->IsVisible());
+		auto LoadedWeapon=WeaponItem;LoadedWeapon.LoadedAmmo=7;
+		Menu->Configure(nullptr,LoadedWeapon,1,false,false,INDEX_NONE,FVector2D::ZeroVector);
+		TestTrue(TEXT("Loaded bag weapon exposes unloading"),Button(TEXT("Button_UnloadAmmo")) && Button(TEXT("Button_UnloadAmmo"))->IsVisible());
+		PDInventoryControlsTests::Capture(MenuSlate,TEXT("LoadedWeapon-UnloadMenu.png"),FVector2D(800,600));
+		Menu->ConfigureForStash(nullptr,LoadedWeapon,1,FVector2D::ZeroVector);
+		TestTrue(TEXT("Loaded stash weapon exposes unloading"),Button(TEXT("Button_UnloadAmmo"))->IsVisible());
+		Menu->Configure(nullptr,WeaponItem,1,false,false,INDEX_NONE,FVector2D::ZeroVector);
+		TestFalse(TEXT("Empty weapon hides unloading on menu reuse"),Button(TEXT("Button_UnloadAmmo"))->IsVisible());
 		Menu->Configure(nullptr, WeaponItem, 1, true, false, INDEX_NONE, FVector2D::ZeroVector);
 		TestTrue(TEXT("Equipment reuse restores hold/equip/drop and clears consumable actions"), Button(TEXT("Button_Hold"))->IsVisible() && Button(TEXT("Button_Equip"))->IsVisible() && Button(TEXT("Button_Drop"))->IsVisible() && !Button(TEXT("Button_Use"))->IsVisible());
 	}

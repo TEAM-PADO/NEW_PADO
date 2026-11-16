@@ -91,6 +91,7 @@ protected:
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UButton> Button_Drop;
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UButton> Button_Sell;
+	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UButton> Button_UnloadAmmo;
 
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UBorder> Border_ClickCatcher;
@@ -119,6 +120,7 @@ private:
 	void RefreshItemHeader();
 	void RefreshSaleAction();
 	UFUNCTION() void HandleSellClicked();
+	UFUNCTION() void HandleUnloadAmmoClicked();
 	void ApplyActions(const struct FPDItemActionData& Data);
 	UFUNCTION()
 	void HandleUseClicked();

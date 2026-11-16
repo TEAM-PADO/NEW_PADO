@@ -23,6 +23,20 @@ DEFINE_LOG_CATEGORY_STATIC(LogPDInventory, Log, All);
 
 namespace PDInventory
 {
+	EPDItemContainerResult UnloadAmmo(FPDItemContainer& Container, int32 Slot, const UPDItemCatalog& Catalog)
+	{
+		const auto* Stored=Container.FindBySlot(Slot);
+		const auto* Definition=Stored ? Catalog.FindDefinition(Stored->ItemId) : nullptr;
+		const auto* Magazine=Definition ? Definition->FindTrait<UPDItemMagazineTrait>() : nullptr;
+		if(!Stored || !Magazine || Stored->LoadedAmmo<=0 || Stored->LoadedAmmo>Magazine->Capacity || !Stored->LoadedAmmoItemId.IsValid())
+			return EPDItemContainerResult::InvalidRequest;
+		if(!Catalog.FindAmmoFor(*Magazine).ContainsByPredicate([&](const auto* Ammo){return Ammo && Ammo->ItemId==Stored->LoadedAmmoItemId;}))
+			return EPDItemContainerResult::InvalidRequest;
+		const auto Weapon=*Stored;
+		const auto Added=Container.TryAddAll(FPDItemInstance::MakeNew(Weapon.LoadedAmmoItemId,Weapon.LoadedAmmo),Catalog);
+		if(Added!=EPDItemContainerResult::Success) return Added;
+		return Container.TrySetLoadedAmmo(Weapon.InstanceId,0,FGameplayTag(),Catalog);
+	}
 	bool IsEquipmentCommand(EPDInventoryCommandType Type)
 	{
 		return Type == EPDInventoryCommandType::Equip ||
@@ -513,6 +527,9 @@ FPDInventoryCommandResult UPDInventoryComponent::ServerExecuteCommand(
 	TArray<APDWorldItemActor*> SpawnedOverflow;
 	switch (Type)
 	{
+	case EPDInventoryCommandType::UnloadAmmo:
+		ContainerResult = PDInventory::UnloadAmmo(Plan.Container,Command.SourceSlot,*Catalog);
+		break;
 	case EPDInventoryCommandType::Move:
 		ContainerResult = Plan.Container.TryMove(Command.SourceSlot, Command.TargetSlot);
 		break;
@@ -815,7 +832,7 @@ bool UPDInventoryComponent::IsStashCommand(EPDInventoryCommandType Type)
 		Type == EPDInventoryCommandType::SwapInStash ||
 		Type == EPDInventoryCommandType::MergeInStash ||
 		Type == EPDInventoryCommandType::SplitInStash ||
-		Type == EPDInventoryCommandType::SortStash || Type == EPDInventoryCommandType::DropFromStash;
+		Type == EPDInventoryCommandType::SortStash || Type == EPDInventoryCommandType::DropFromStash || Type == EPDInventoryCommandType::UnloadAmmoInStash;
 }
 
 int32 UPDInventoryComponent::GetSortCategory(const FGameplayTag& ItemId)
@@ -917,6 +934,12 @@ FPDInventoryCommandResult UPDInventoryComponent::ServerExecuteStashCommand(const
 		break;
 
 	case EPDInventoryCommandType::MoveInStash:
+	case EPDInventoryCommandType::UnloadAmmoInStash:
+		if(Type==EPDInventoryCommandType::UnloadAmmoInStash)
+		{
+			ContainerResult=PDInventory::UnloadAmmo(Plan.Stash,Command.SourceSlot,*Catalog);
+			break;
+		}
 		ContainerResult = Plan.Stash.TryMove(Command.SourceSlot, Command.TargetSlot);
 		break;
 

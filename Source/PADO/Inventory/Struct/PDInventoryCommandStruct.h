@@ -95,7 +95,9 @@ enum class EPDInventoryCommandType : uint8
 	/** SourceLocation과 TargetLocation 중 한쪽은 반드시 SafePocket이다. Quantity=0은 전체다. */
 	TransferSafePocket,
 	/** 개인 창고에서 지정 수량을 버린다. 정거장에서는 공용 휴지통으로 이동한다. */
-	DropFromStash
+	DropFromStash,
+	UnloadAmmo,
+	UnloadAmmoInStash
 };
 
 UENUM(BlueprintType)

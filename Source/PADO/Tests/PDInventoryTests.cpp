@@ -639,6 +639,27 @@ bool FPDInventoryComponentServerApiTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("불러오기에 실패하면 Revision이 그대로다."), Inventory->GetRevision(), RevisionBeforeRestore);
 
 	// 게임 인스턴스가 없는 World에서는 카탈로그를 찾지 못한다.
+	// Unloading is an atomic container command, including its ammo delivery.
+	auto* AmmoDefinition=MakeDefinition(TAG_Test_Ammo,60,.01f);
+	auto* AmmoTrait=NewObject<UPDItemAmmoTrait>(AmmoDefinition);AmmoTrait->Caliber=TAG_Test_Ammo;AmmoDefinition->Traits.Add(AmmoTrait);
+	auto* WeaponDefinition=MakeDefinition(TAG_Test_Weapon,1,1.f,12);
+	auto* Magazine=const_cast<UPDItemMagazineTrait*>(WeaponDefinition->FindTrait<UPDItemMagazineTrait>());
+	Magazine->Caliber=TAG_Test_Ammo;Magazine->StartingAmmoItemId=TAG_Test_Ammo;
+	auto* UnloadCatalog=NewObject<UPDItemCatalog>();FString UnloadError;
+	TestTrue(TEXT("Unload fixture catalog validates"),UnloadCatalog->Initialize({AmmoDefinition,WeaponDefinition},UnloadError));
+	Inventory->SetCatalogOverride(UnloadCatalog);
+	auto* StoredState=FindFProperty<FStructProperty>(UPDInventoryComponent::StaticClass(),TEXT("State"))->ContainerPtrToValuePtr<FPDInventoryReplicatedState>(Inventory);
+	StoredState->Container=FPDItemContainer(1,20.f);
+	auto LoadedWeapon=FPDItemInstance::MakeNew(TAG_Test_Weapon,1);LoadedWeapon.LoadedAmmo=7;LoadedWeapon.LoadedAmmoItemId=TAG_Test_Ammo;
+	StoredState->Container.TryAddAll(LoadedWeapon,*UnloadCatalog);
+	auto Unload=MakeCommand(*Inventory,EPDInventoryCommandType::UnloadAmmo,0,INDEX_NONE);
+	TestTrue(TEXT("No room rejects unloading without losing rounds"),Inventory->ServerExecuteCommand(Unload).Status==EPDInventoryCommandStatus::Rejected);
+	TestEqual(TEXT("Rejected unload preserves magazine"),Inventory->GetContainer().FindBySlot(0)->LoadedAmmo,7);
+	StoredState->Container=FPDItemContainer(3,20.f);StoredState->Container.TryAddAll(LoadedWeapon,*UnloadCatalog);
+	TestTrue(TEXT("Unload succeeds with space"),Inventory->ServerExecuteCommand(Unload).Status==EPDInventoryCommandStatus::Applied);
+	TestEqual(TEXT("Magazine empties"),Inventory->GetContainer().FindBySlot(0)->LoadedAmmo,0);
+	TestEqual(TEXT("All rounds return"),Inventory->CountByItemId(TAG_Test_Ammo),7);
+	Inventory->ServerExecuteCommand(Unload);TestEqual(TEXT("Replay cannot duplicate rounds"),Inventory->CountByItemId(TAG_Test_Ammo),7);
 	APDPlayerState* NoCatalogState = PDCharacterTestUtils::SpawnPlayerState(World);
 	UPDInventoryComponent* NoCatalog = NoCatalogState ? NoCatalogState->GetInventoryComponent() : nullptr;
 	TestTrue(TEXT("카탈로그가 없으면 담지 않는다."),
