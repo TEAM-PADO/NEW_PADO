@@ -31,7 +31,7 @@ void UPDSettingRowWidget::NativeOnMouseLeave(const FPointerEvent& InMouseEvent)
 void UPDSettingRowWidget::NativeOnAddedToFocusPath(const FFocusEvent& InFocusEvent)
 {
 	Super::NativeOnAddedToFocusPath(InFocusEvent);
-	bRowFocused = true;
+	bRowFocused = !bAccentNavigationFocusOnly || InFocusEvent.GetCause() == EFocusCause::Navigation;
 	if (Item) OnInspected.Broadcast(Item);
 	RefreshHighlight();
 }

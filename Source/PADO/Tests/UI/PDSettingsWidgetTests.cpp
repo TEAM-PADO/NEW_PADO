@@ -9,6 +9,10 @@
 #include "CommonAnimatedSwitcher.h"
 #include "CommonTextBlock.h"
 #include "UI/Settings/Widget/PDSettingsPanelWidget.h"
+#include "UI/Settings/Widget/PDSettingRowFrameWidget.h"
+#include "UI/Common/PDUITheme.h"
+#include "Components/Border.h"
+#include "AssetCompilingManager.h"
 #include "Components/ScrollBox.h"
 #include "ICommonInputModule.h"
 #include "Engine/Engine.h"
@@ -22,6 +26,8 @@
 #include "UI/Settings/Input/PDKeyCaptureInputProcessor.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Input/Events.h"
+
+namespace PDInventoryControlsTests { bool Capture(const TSharedRef<SWidget>& Slate,const TCHAR* Name,FVector2D Size); }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDSettingsRenderTest, "PADO.UI.Settings.Widget.Render",
  EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -38,19 +44,7 @@ bool FPDSettingsRenderTest::RunTest(const FString&)
  if (Switcher) Switcher->SetDisableTransitionAnimation(true);
  const auto Capture = [this](TSharedRef<SWidget> Widget, const TCHAR* Name)
  {
-  FWidgetRenderer Renderer(false);
-  const FVector2D Size(1600, 900);
-  auto* Target = Renderer.DrawWidget(Widget, Size);
-  // 그래픽 장치 없이(-NullRHI) 실행하면 렌더 대상이 없으므로 이미지 저장만 건너뛴다.
-  if (!Target) { AddInfo(TEXT("Render target unavailable; screenshot skipped.")); return; }
-  Renderer.DrawWidget(Target, Widget, Size, 0.f);
-  FBufferArchive Bytes;
-  if (TestTrue(TEXT("Settings screenshot export"), FImageUtils::ExportRenderTarget2DAsPNG(Target, Bytes)))
-  {
-   const FString Directory = FPaths::ProjectSavedDir() / TEXT("Automation/SettingsScreens");
-   IFileManager::Get().MakeDirectory(*Directory, true);
-   FFileHelper::SaveArrayToFile(Bytes, *(Directory / Name));
-  }
+  TestTrue(TEXT("Settings screenshot export"),PDInventoryControlsTests::Capture(Widget,Name,FVector2D(1600,900)));
  };
  if (TestNotNull(TEXT("Settings tabs"), Tabs))
  {
@@ -70,6 +64,25 @@ bool FPDSettingsRenderTest::RunTest(const FString&)
      { TestFalse(TEXT("Settings item names are populated from their view models"),ItemNameLabel->GetText().IsEmpty());++LabeledRows; }
     }
     TestTrue(TEXT("The display panel exposes multiple named controls"),LabeledRows>=4);
+    for (UWidget* Row : Scroll->GetAllChildren())
+     if (auto* View=Cast<UUserWidget>(Row))
+      if (auto* Frame=Cast<UPDSettingRowFrameWidget>(View->GetWidgetFromName(TEXT("Frame_Row"))))
+      {
+	   TestTrue(TEXT("Dynamically created rows inherit the screen's editable motion theme"),UPDUITheme::Resolve(Frame)==UPDUITheme::Resolve(Screen));
+       auto* Border=CastChecked<UBorder>(Frame->GetWidgetFromName(TEXT("Border_Row")));
+       const auto Resting=Border->Background;
+       Frame->SetHighlighted(true);
+       const auto Highlight=Border->Background;
+       Frame->SetLabel(CastChecked<UCommonTextBlock>(Frame->GetWidgetFromName(TEXT("Text_Label")))->GetText());
+       Frame->SetHighlighted(true);
+       TestTrue(TEXT("Data refresh preserves the authored hover brush"),Border->Background==Highlight);
+       PDUIAccent::Paint(*Frame,TEXT("FX_Interaction"),1.f,0.f,1.f);
+       Capture(Slate,TEXT("DisplayHover.png"));
+       Frame->SetHighlighted(false);
+       PDUIAccent::Paint(*Frame,TEXT("FX_Interaction"),0.f,0.f,1.f);
+       TestTrue(TEXT("Hover release restores the authored row brush"),Border->Background==Resting);
+       break;
+      }
     Scroll->SetScrollOffset(400); Capture(Slate, TEXT("DisplayGraphics.png"));
    }
   Tabs->SelectTabByID(TEXT("Controls"), true); Switcher->SetActiveWidgetIndex(3); Capture(Slate, TEXT("Controls.png"));
