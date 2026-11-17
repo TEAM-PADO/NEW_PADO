@@ -50,14 +50,7 @@ UPDFrontEndWidget::UPDFrontEndWidget(const FObjectInitializer& Initializer) : Su
 
 TSharedRef<SWidget> UPDFrontEndWidget::RebuildWidget()
 {
-	// Native compatibility hosts use the SAME authored tree, never a second C++ layout.
-	if (WidgetTree && !WidgetTree->RootWidget)
-	{
-		auto* Class = LoadClass<UPDFrontEndWidget>(nullptr, TEXT("/Game/PADO/UI/FrontEnd/WBP_FrontEnd.WBP_FrontEnd_C"));
-		auto* Generated = Cast<UWidgetBlueprintGeneratedClass>(Class);
-		if (Generated && Generated->GetWidgetTreeArchetype())
-			DuplicateAndInitializeFromWidgetTree(Generated->GetWidgetTreeArchetype(), {});
-	}
+	PDUIAuthored::Install(*this, TEXT("/Game/PADO/UI/FrontEnd/WBP_FrontEnd.WBP_FrontEnd_C"));
 	BindControls();
 	return Super::RebuildWidget();
 }
