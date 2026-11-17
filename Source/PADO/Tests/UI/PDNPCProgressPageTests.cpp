@@ -41,6 +41,16 @@
 #include "Blueprint/WidgetTree.h"
 #include "CommonTextBlock.h"
 #include "Components/Image.h"
+#include "Components/Button.h"
+#include "Components/CanvasPanelSlot.h"
+#include "Components/BackgroundBlur.h"
+#include "Components/Border.h"
+#include "Widgets/Images/SImage.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#include "UI/NPC/Widget/PDTradeItemButton.h"
+#include "Widgets/SOverlay.h"
+#include "Widgets/Colors/SColorBlock.h"
 #include "UI/Journal/PDQuestPresentation.h"
 
 namespace PDInventoryControlsTests { bool Capture(const TSharedRef<SWidget>& Slate,const TCHAR* Name,FVector2D Size); }
@@ -599,7 +609,7 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	Capture(TEXT("QuestBossPrerequisite.png"));
 	// The station catalog uses the same actionable quest list as the NPC page.
 	UUserWidget* StationLayout = PDNPCDesigner::GetLayout(Screen);
-	if (auto* Overlay = StationLayout ? Cast<UOverlay>(StationLayout->GetRootWidget()) : nullptr)
+	if (auto* Overlay = StationLayout ? Cast<UOverlay>(StationLayout->GetWidgetFromName(TEXT("Overlay_0"))) : nullptr)
 	{
 		auto* Marker = StationLayout->WidgetTree->ConstructWidget<USpacer>(USpacer::StaticClass(), TEXT("StationCatalogLayout"));
 		Marker->SetVisibility(ESlateVisibility::Collapsed);
@@ -643,6 +653,21 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		ON_SCOPE_EXIT { Authored->DeactivateWidget(); Authored->RemoveFromRoot(); };
 		FindFProperty<FBoolProperty>(UCommonActivatableWidget::StaticClass(), TEXT("bIsBackHandler"))->SetPropertyValue_InContainer(Authored, false);
 		const TSharedRef<SWidget> AuthoredSlate = Authored->TakeWidget();
+		// An optional captured scene gives the existing renderer a detailed backdrop
+		// for checking blur. It is transient and never imported as a game asset.
+		FString BackdropPath;
+		TStrongObjectPtr<UTexture2D> SceneBackdrop;
+		FSlateBrush SceneBrush;
+		if(FParse::Value(FCommandLine::Get(),TEXT("PADOUIBackdrop="),BackdropPath))
+		{
+			SceneBackdrop.Reset(FImageUtils::ImportFileAsTexture2D(BackdropPath));
+			if(TestNotNull(TEXT("Requested scene backdrop loads"),SceneBackdrop.Get()))
+			{
+				SceneBrush.SetResourceObject(SceneBackdrop.Get());
+				SceneBrush.ImageSize=FVector2D(SceneBackdrop->GetSizeX(),SceneBackdrop->GetSizeY());
+				SceneBrush.DrawAs=ESlateBrushDrawType::Image;
+			}
+		}
 		Authored->ActivateWidget();
 		FindFProperty<FSoftObjectProperty>(UPDServiceComponent::StaticClass(), TEXT("ServiceResearch"))
 			->SetPropertyValue_InContainer(Service, FSoftObjectPtr(Research));
@@ -947,6 +972,52 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		TestTrue(TEXT("Selecting a quest restores its goals panel"),GoalsSurface && GoalsSurface->IsVisible());
 		TestTrue(TEXT("Filtering never rewrites completed history"),Runtime->CompletedQuests==SavedHistory);
 		CaptureAuthored(TEXT("Quest-Filter-Active.png"));
+		const auto EntryButton=[&](int32 Index)
+		{
+			auto* Row=Cast<UUserWidget>(QuestList->GetChildAt(Index));
+			return Row?Cast<UPDButtonBase>(Row->GetWidgetFromName(TEXT("EntryButton"))):nullptr;
+		};
+		auto* FirstEntry=EntryButton(0);auto* SecondEntry=EntryButton(1);
+		if(!TestNotNull(TEXT("First real quest button"),FirstEntry) || !TestNotNull(TEXT("Second real quest button"),SecondEntry)) return false;
+		const auto NativeClick=[&](UPDButtonBase* Button)
+		{
+			auto* Root=Cast<UButton>(Button->WidgetTree->RootWidget);
+			if(TestNotNull(TEXT("Native CommonUI click path"),Root)) Root->OnClicked.Broadcast();
+		};
+		NativeClick(FirstEntry);NativeClick(FirstEntry);
+		TestTrue(TEXT("Clicking the current quest keeps its selected state"),FirstEntry->GetSelected());
+		NativeClick(SecondEntry);
+		TestTrue(TEXT("Selection highlight moves to the clicked quest"),!FirstEntry->GetSelected() && SecondEntry->GetSelected());
+		TestTrue(TEXT("Selected quest uses the same light background as the active filter"),SecondEntry->GetStyle()
+			&& ActiveFilter->GetStyle() && SecondEntry->GetStyle()->SelectedBase.TintColor==ActiveFilter->GetStyle()->SelectedBase.TintColor);
+		const auto* SelectedTextStyle=SecondEntry->GetStyle()?SecondEntry->GetStyle()->SelectedTextStyle.GetDefaultObject():nullptr;
+		const auto* EntryLabel=Cast<UCommonTextBlock>(SecondEntry->GetWidgetFromName(TEXT("Text_Label")));
+		TestTrue(TEXT("Selected quest label uses its authored dark text style"),SelectedTextStyle && EntryLabel
+			&& EntryLabel->GetColorAndOpacity().GetSpecifiedColor()==SelectedTextStyle->Color);
+		const FText SelectedTitle=Title->GetText();Authored->ShowQuestTab();
+		TestTrue(TEXT("Refreshing retains selected quest and its detail"),SecondEntry->GetSelected() && Title->GetText().EqualTo(SelectedTitle));
+		auto* Backdrop=FindNPCWidget(Authored,TEXT("StationRightBackdrop"));
+		auto* Header=FindNPCWidget(Authored,TEXT("StationHeaderSurface"));
+		const auto* BackdropSlot=Backdrop?Cast<UCanvasPanelSlot>(Backdrop->Slot):nullptr;
+		const auto* HeaderSlot=Header?Cast<UCanvasPanelSlot>(Header->Slot):nullptr;
+		if(!TestNotNull(TEXT("Runtime right backdrop slot"),BackdropSlot) || !TestNotNull(TEXT("Runtime header slot"),HeaderSlot)) return false;
+		TestEqual(TEXT("Refreshed right panel starts at the screen top"),BackdropSlot->GetOffsets().Top,0.f);
+		TestTrue(TEXT("Right panel draws above the header"),BackdropSlot->GetZOrder()>HeaderSlot->GetZOrder());
+		TestTrue(TEXT("Opaque header ends at the NPC area"),HeaderSlot->GetAnchors().Maximum.X<=BackdropSlot->GetAnchors().Minimum.X);
+		const auto* BackdropBlur=Cast<UBackgroundBlur>(FindNPCWidget(Authored,TEXT("BackdropBlur")));
+		const auto* BackdropTint=Cast<UBorder>(FindNPCWidget(Authored,TEXT("BackdropTint")));
+		TestTrue(TEXT("NPC background blurs the scene"),BackdropBlur && BackdropBlur->GetBlurStrength()>0);
+		TestTrue(TEXT("NPC tint leaves only a subdued scene behind it"),BackdropTint
+			&& BackdropTint->Background.TintColor.GetSpecifiedColor().A>0
+			&& BackdropTint->Background.TintColor.GetSpecifiedColor().A<1);
+		auto* OldOpaqueLayer=FindNPCWidget(Authored,TEXT("StationScreenEdge"));
+		const auto* EdgeBrush=FindFProperty<FStructProperty>(OldOpaqueLayer->GetClass(),TEXT("Background"))->ContainerPtrToValuePtr<FSlateBrush>(OldOpaqueLayer);
+		TestEqual(TEXT("Old opaque layer cannot cover the scene"),EdgeBrush->DrawAs,ESlateBrushDrawType::NoDrawType);
+		CaptureAuthored(TEXT("Quest-Selected-Highlight.png"));
+		const auto TransparencyView=SNew(SOverlay)
+			+SOverlay::Slot()[SNew(SColorBlock).Color(FLinearColor(.15f,.25f,.35f,1))]
+			+SOverlay::Slot()[AuthoredSlate];
+		TestTrue(TEXT("Runtime panel translucency capture"),PDInventoryControlsTests::Capture(TransparencyView,TEXT("Quest-Panel-Layer-Transparency.png"),FVector2D(1920,1080)));
 		// Real long briefing and compound objectives must remain tied to the selected ID.
 		NPC->SetData(NPCs,TEXT("NPC_CoreSpecialist"));Authored->BindNPCService(*NPC);
 		Runtime->AcceptedQuests.AddUnique(TEXT("Quest_ParkRoundTrip"));
@@ -958,6 +1029,38 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		TestTrue(TEXT("Compound quest title and briefing come from the same ID"),SurveyDefinition && Title->GetText().EqualTo(QuestTitle(TEXT("Quest_ParkRoundTrip"))) && Briefing && Briefing->GetText().EqualTo(PDQuestPresentation::Story(*SurveyDefinition,false)));
 		TestTrue(TEXT("NPC response remains separate from the briefing"),Dialogue && !Dialogue->GetText().EqualTo(Briefing->GetText()));
 		CaptureAuthored(TEXT("Quest-Compound-NoArtwork.png"));
+		// Exercise the real supplier catalog as well as the legacy trade layout.
+		NPC->SetData(NPCs,TEXT("NPC_Supplier"));
+		TestTrue(TEXT("Supplier service session opens"),Controller->GetInventoryCommandComponent()->ServerOpenService(NPC));
+		PDServiceNPCUI::ConfigureScreen(*Authored,*NPC);
+		Authored->ShowTradeTab();Authored->RefreshServiceTrade();
+		TArray<UWidget*> CatalogWidgets;GatherNPCWidgets(Authored,CatalogWidgets);
+		int32 CatalogTiles=0;
+		for(UWidget* Widget:CatalogWidgets)
+			if(const auto* Tile=Cast<UPDTradeItemButton>(Widget))
+			{
+				++CatalogTiles;
+				TestNull(TEXT("Supplier card contains no second inventory slot"),Tile->GetWidgetFromName(TEXT("ItemVisual")));
+				TestNotNull(TEXT("Supplier card retains its direct item icon"),Tile->GetWidgetFromName(TEXT("ItemImage")));
+			}
+		TestTrue(TEXT("Production supplier catalog contains real offers"),CatalogTiles>0);
+		CaptureAuthored(TEXT("StationTrade-SingleSlots.png"));
+		if(SceneBackdrop.IsValid())
+		{
+			// Use a fresh screen: the previous Slate tree has already been hosted
+			// by several virtual windows during the geometry/state captures.
+			auto* SceneScreen=CreateWidget<UPDNPCTradeWidget>(Controller,StationClass);
+			SceneScreen->AddToRoot();
+			ON_SCOPE_EXIT {SceneScreen->DeactivateWidget();SceneScreen->RemoveFromRoot();};
+			FindFProperty<FBoolProperty>(UCommonActivatableWidget::StaticClass(),TEXT("bIsBackHandler"))->SetPropertyValue_InContainer(SceneScreen,false);
+			const auto SceneSlate=SceneScreen->TakeWidget();SceneScreen->ActivateWidget();
+			PDServiceNPCUI::ConfigureScreen(*SceneScreen,*NPC);
+			SceneScreen->ShowTradeTab();SceneScreen->RefreshServiceTrade();
+			const auto SceneView=SNew(SOverlay)
+				+SOverlay::Slot()[SNew(SImage).Image(&SceneBrush)]
+				+SOverlay::Slot()[SceneSlate];
+			TestTrue(TEXT("Production NPC blur over a detailed scene capture"),PDInventoryControlsTests::Capture(SceneView,TEXT("StationTrade-SceneBlur.png"),FVector2D(1920,1080)));
+		}
 	}
 	return true;
 }

@@ -20,6 +20,7 @@
 #include "Layout/WidgetPath.h"
 #include "Components/Button.h"
 #include "Components/VerticalBox.h"
+#include "Components/ScrollBox.h"
 #include "Camera/CameraActor.h"
 #include "CommonInputSettings.h"
 #include "ICommonInputModule.h"
@@ -287,6 +288,11 @@ bool FPDStationDoorUITest::RunTest(const FString&)
 		Service->OnRuntimeChanged.Broadcast();
 		TestEqual(TEXT("Data refresh never duplicates active quest rows"),Objectives->GetChildrenCount(),3);
 	}
+	Runtime->AcceptedQuests=Service->GetServiceQuests()->GetRowNames();
+	Service->OnRuntimeChanged.Broadcast();
+	auto* ObjectiveScroll=Cast<UScrollBox>(Hub->GetWidgetFromName(TEXT("HubObjectiveScroll")));
+	if(!TestNotNull(TEXT("Home quest overflow has a scroll viewport"),ObjectiveScroll) || !Objectives) return false;
+	TestEqual(TEXT("Large home quest list retains every accepted quest"),Objectives->GetChildrenCount(),Runtime->AcceptedQuests.Num());
 	for(const FIntPoint Size:{FIntPoint(1920,1080),FIntPoint(1206,748)})
 	{
 		const float DPI=GetDefault<UUserInterfaceSettings>()->GetDPIScaleBasedOnSize(Size);
@@ -294,6 +300,17 @@ bool FPDStationDoorUITest::RunTest(const FString&)
 		const auto Content=SNew(SBox)[HubSlate];
 		const TSharedRef<SWidget> Scaled=SNew(SDPIScaler).DPIScale(DPI)[Content];
 		PDInventoryControlsTests::Capture(Scaled,*FString::Printf(TEXT("Hub-DPI-%dx%d.png"),Size.X,Size.Y),FVector2D(Size));
+		TestTrue(TEXT("Long quest list has content below its viewport"),ObjectiveScroll->GetScrollOffsetOfEnd()>0.f);
+		const auto& ScrollGeometry=ObjectiveScroll->GetCachedGeometry();
+		const auto* QuestPanel=Hub->GetWidgetFromName(TEXT("HubObjectivePanel"));
+		const auto& PanelGeometry=QuestPanel->GetCachedGeometry();
+		TestTrue(TEXT("Quest viewport remains inside the home panel"),
+			ScrollGeometry.GetAbsolutePosition().Y+ScrollGeometry.GetAbsoluteSize().Y
+			<=PanelGeometry.GetAbsolutePosition().Y+PanelGeometry.GetAbsoluteSize().Y+1.f);
+		ObjectiveScroll->ScrollToEnd();
+		PDInventoryControlsTests::Capture(Scaled,*FString::Printf(TEXT("Hub-QuestScrollEnd-%dx%d.png"),Size.X,Size.Y),FVector2D(Size));
+		TestTrue(TEXT("Last accepted quest can be reached"),ObjectiveScroll->GetScrollOffset()>0.f);
+		ObjectiveScroll->ScrollToStart();
 		const auto* HomeLabel=CastChecked<UTextBlock>(HomeTab->GetWidgetFromName(TEXT("Text_Label")));
 		const float TextScale=HomeLabel->GetCachedGeometry().GetAccumulatedLayoutTransform().GetScale();
 		for(const FName Name:{FName(TEXT("HubTradersButton"))})
