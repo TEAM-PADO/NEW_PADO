@@ -68,6 +68,29 @@ protected:
 	 */
 	UPROPERTY(BlueprintReadOnly, Category="PADO|Zombie|Animation")
 	float UpperFreeAlpha = 1.0f;
+	/**
+	 * 제자리에서 돌 때 다리에 넣는 걸음 속도(cm/s). ABP가 이동 속도와 이 값 중 큰 쪽을 이동 블렌드스페이스에 넣는다.
+	 * 걷지 않고 몸만 돌면 다리가 대기 자세라 발이 바닥을 쓸며 돈다. 도는 동안 걷기 동작을 제자리에서 재생해 발을 뗐다 딛게 한다.
+	 */
+	UPROPERTY(BlueprintReadOnly, Category="PADO|Zombie|Animation")
+	float TurnStepSpeed = 0.0f;
+	/** 이보다 느린 회전은 제자리걸음을 하지 않는다(작은 방향 보정). */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Zombie|Animation|TurnStep", meta=(ClampMin="0.0"))
+	float TurnStepMinYawRate = 20.0f;
+	/** 회전 속도 1도/초당 걸음 속도(cm/s). 0.5면 초당 130도로 돌 때 65(걷기 동작 원래 속도 근처). */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Zombie|Animation|TurnStep", meta=(ClampMin="0.0"))
+	float TurnStepSpeedPerYawRate = 0.5f;
+	/** 제자리걸음 속도 상한. 걷기 동작 범위를 넘으면 조깅이 섞여 제자리에서 뛰는 것처럼 보인다. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Zombie|Animation|TurnStep", meta=(ClampMin="0.0", Units="cm/s"))
+	float TurnStepMaxSpeed = 70.0f;
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Zombie|Animation|TurnStep", meta=(ClampMin="0.1"))
+	float TurnStepInterpSpeed = 8.0f;
+
+public:
+	/** 제자리 회전 중 걸음 속도: 걷는 중이거나 회전이 느리면 0, 아니면 회전 속도에 비례(상한까지). */
+	static float ComputeTurnStepSpeed(float YawRateDegreesPerSecond, float MoveSpeed, float MinYawRate, float SpeedPerYawRate, float MaxSpeed);
+
+protected:
 	/** 상체 공격 동작을 좌우 반전한다(ABP UpperBody 슬롯 뒤 Mirror 노드, MDT_Zombie). */
 	UPROPERTY(BlueprintReadOnly, Category="PADO|Zombie|Animation")
 	bool bMirrorAttack = false;
@@ -172,6 +195,8 @@ private:
 	bool bHasPreviousYaw = false;
 	float LeanDegrees = 0.0f;
 	float SmoothedYawRate = 0.0f;
+	/** 이번 프레임의 몸 회전 속도(도/초, 고르지 않은 값). UpdateLean이 잰다. */
+	float RawYawRate = 0.0f;
 	bool bUpperMoving = false;
 	float UpperStoppedSeconds = 0.0f;
 	FRotator LookAngles = FRotator::ZeroRotator;

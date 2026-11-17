@@ -21,7 +21,7 @@
 namespace
 {
 	FText FrontEndText(const TCHAR* Key) { return UPDFrontEndViewModel::Text(Key); }
-	const FName Pages[] = {TEXT("Main"), TEXT("Start"), TEXT("Multi"), TEXT("Create"), TEXT("Join"), TEXT("Password")};
+	const FName FrontEndPages[] = {TEXT("Main"), TEXT("Start"), TEXT("Multi"), TEXT("Create"), TEXT("Join"), TEXT("Password")};
 	void Show(UWidget* Widget, bool bShow)
 	{
 		if (Widget) Widget->SetVisibility(bShow ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
@@ -131,7 +131,7 @@ void UPDFrontEndWidget::BindControls()
 	BindButton(TEXT("Button_PasswordJoin"), [this] { Submit(EPDFrontEndOperation::JoinSession); });
 	BindButton(TEXT("Button_JoinRetryCleanup"), [this] { if (ViewModel) ViewModel->RetryJoinCleanup(); });
 	BindButton(TEXT("Button_JoinRecoveryCancel"), [this] { if (ViewModel) ViewModel->CancelPendingJoin(); });
-	for (const FName Name : Pages)
+	for (const FName Name : FrontEndPages)
 		BindButton(FName(*(TEXT("Button_")+Name.ToString()+TEXT("Back"))), [this] { NativeOnHandleBackAction(); });
 	SessionSearch->OnTextChanged.AddUniqueDynamic(this, &ThisClass::HandleSessionSearchChanged);
 	SessionSearch->OnTextCommitted.AddUniqueDynamic(this, &ThisClass::HandleSessionSearchCommitted);
@@ -212,7 +212,7 @@ void UPDFrontEndWidget::Render()
 	const bool bCleanup=ViewModel && ViewModel->bJoinCleanupFailed && (Page==TEXT("Join") || Page==TEXT("Password"));
 	const FName VisiblePage=bCleanup ? FName(TEXT("Join")) : Page;
 	int32 Index=0;
-	for (int32 I=0; I<UE_ARRAY_COUNT(Pages); ++I) if (Pages[I]==VisiblePage) Index=I;
+	for (int32 I=0; I<UE_ARRAY_COUNT(FrontEndPages); ++I) if (FrontEndPages[I]==VisiblePage) Index=I;
 	Switcher_Pages->SetActiveWidgetIndex(Index);
 	Show(Image_Background, bUseMenuBackground);
 	Show(Image_InGameDim, !bUseMenuBackground);
@@ -229,7 +229,7 @@ void UPDFrontEndWidget::Render()
 	RenderSlots();
 	RenderMultiplayer();
 	RenderPresentation();
-	for (const FName Name : Pages)
+	for (const FName Name : FrontEndPages)
 	{
 		if (auto* Back=FindButton(FName(*(TEXT("Button_")+Name.ToString()+TEXT("Back")))))
 		{
