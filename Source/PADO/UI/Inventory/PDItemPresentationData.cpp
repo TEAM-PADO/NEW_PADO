@@ -26,12 +26,9 @@ UTexture2D* PDItemPresentation::ResolveItemIcon(const UPDItemDefinition* Definit
 
 void PDItemPresentation::SetItemIcon(UImage& Image, UTexture2D* Texture)
 {
-	Image.SetBrushFromTexture(Texture, true);
-	if (Texture)
-	{
-		const FVector2D Source(Texture->GetSizeX(), Texture->GetSizeY());
-		Image.SetDesiredSizeOverride(Source * (84.f / FMath::Max(Source.X, Source.Y)));
-	}
+	// Authored image bounds and ScaleBox own size and aspect fitting. Binding a
+	// different item must not replace those values with source texture dimensions.
+	Image.SetBrushFromTexture(Texture, false);
 	Image.SetVisibility(Texture ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 }
 

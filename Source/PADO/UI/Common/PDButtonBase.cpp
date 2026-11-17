@@ -94,6 +94,18 @@ void UPDButtonBase::NativeOnAddedToFocusPath(const FFocusEvent& InFocusEvent)
 	if (bUseAuthoredInteractionFx) AccentMotion.SetItemState(*this, GetSelected(), IsHovered() || bInteractionFocus, bInteractionFocus);
 }
 
+void UPDButtonBase::NativeOnEnabled()
+{
+	Super::NativeOnEnabled();
+	if (bUseAuthoredInteractionFx) AccentMotion.SetItemState(*this, GetSelected(), IsHovered() || bInteractionFocus, false);
+}
+
+void UPDButtonBase::NativeOnDisabled()
+{
+	Super::NativeOnDisabled();
+	if (bUseAuthoredInteractionFx) AccentMotion.Reset(*this);
+}
+
 void UPDButtonBase::NativeOnRemovedFromFocusPath(const FFocusEvent& InFocusEvent)
 {
 	Super::NativeOnRemovedFromFocusPath(InFocusEvent);

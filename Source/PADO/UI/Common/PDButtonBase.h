@@ -47,7 +47,7 @@ public:
 	bool bUseAuthoredInteractionFx = false;
 	/** Keep pointer-click focus from latching a hover accent on opt-in controls. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "PADO|UI|Theme")
-	bool bAccentNavigationFocusOnly = false;
+	bool bAccentNavigationFocusOnly = true;
 	/** Optional rounded interaction contour, expressed as a fraction of the rendered button height. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "PADO|UI|Theme", meta = (ClampMin = "0", ClampMax = "0.5"))
 	float InteractionCornerRatio = 0.f;
@@ -64,6 +64,8 @@ protected:
 	virtual void NativeOnUnhovered() override;
 	virtual void NativeOnSelected(bool bBroadcast) override;
 	virtual void NativeOnDeselected(bool bBroadcast) override;
+	virtual void NativeOnEnabled() override;
+	virtual void NativeOnDisabled() override;
 	virtual void NativeDestruct() override;
 	virtual void NativeOnAddedToFocusPath(const FFocusEvent& InFocusEvent) override;
 	virtual void NativeOnRemovedFromFocusPath(const FFocusEvent& InFocusEvent) override;
