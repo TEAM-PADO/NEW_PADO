@@ -1456,17 +1456,22 @@ bool FPDInventoryExchangeDropGuardTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("공간이 없으면 물품을 소유한 채로 남는다."), Inventory->CountByItemId(TAG_Test_Rare), 1);
 	TestEqual(TEXT("공간이 없을 때 바닥에 물품을 만들지 않는다."), FindGroundItems(World, TAG_Test_Rare).Num(), 0);
 
-	TestTrue(TEXT("손에 없는 장착 무기도 버린다."), Inventory->ServerExecuteCommand(
+	TestTrue(TEXT("휴지통이 가득 차면 장착 무기도 그대로 둔다."), Inventory->ServerExecuteCommand(
 		MakeEquipmentCommand(*Inventory, EPDInventoryCommandType::DropEquipment, 0), DropToGround).Status ==
-			EPDInventoryCommandStatus::Applied);
+			EPDInventoryCommandStatus::StationTrashFull);
+	Body->DropHeldItem();
+	TestTrue(TEXT("휴지통이 가득 차면 손의 무기도 그대로다."), Hand->HasHeldItem());
+	TestEqual(TEXT("정거장 버리기는 바닥 처리기를 호출하지 않는다."), SpawnCalls, 0);
+	Trash->ServerCommitContainer(FPDItemContainer(100, FPDItemContainer::UnlimitedWeight));
+	Commands->SubmitCommand(MakeEquipmentCommand(*Inventory, EPDInventoryCommandType::DropEquipment, 0));
 	Body->DropHeldItem();
 	TestFalse(TEXT("허용된 손 버리기는 손을 비운다."), Hand->HasHeldItem());
 	TestTrue(TEXT("버린 장착칸을 비운다."), Inventory->GetEquipment().IsEmpty());
 	const TArray<APDWorldItemActor*> GroundWeapons = FindGroundItems(World, First.ItemId);
-	TestEqual(TEXT("무기 두 개가 바닥에 있다."), GroundWeapons.Num(), 2);
+	TestEqual(TEXT("정거장 무기는 바닥에 생기지 않는다."), GroundWeapons.Num(), 0);
 	TestTrue(TEXT("버린 무기의 ID와 잔탄을 보존한다."),
-		GroundWeapons.ContainsByPredicate([&First](const APDWorldItemActor* Item) { return Item->GetItemInstance() == First; }) &&
-		GroundWeapons.ContainsByPredicate([&Second](const APDWorldItemActor* Item) { return Item->GetItemInstance() == Second; }));
+		Trash->GetContainer().FindByInstanceId(First.InstanceId) && *Trash->GetContainer().FindByInstanceId(First.InstanceId) == First &&
+		Trash->GetContainer().FindByInstanceId(Second.InstanceId) && *Trash->GetContainer().FindByInstanceId(Second.InstanceId) == Second);
 	PDTestWorldUtils::DestroyTestWorld(World);
 	return true;
 }
@@ -3339,10 +3344,14 @@ bool FPDInventoryStashDiscardTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Discard reaches the shared station trash"), Trash->GetContainer().CountByItemId(TAG_Test_Material), 4);
 	TestEqual(TEXT("Discard does not route through carried storage"), Inventory->CountByItemId(TAG_Test_Material), 0);
 	const int32 Revision = Inventory->GetRevision();
-	const auto Reject = FPDInventoryDropHandler::CreateLambda([](const FPDItemInstance&) { return false; });
+	// Use nonstacking items in every slot; the discarded material must have no merge room either.
+	FPDItemContainer FullTrash(Trash->GetContainer().GetSlotCapacity(), FPDItemContainer::UnlimitedWeight);
+	while (FullTrash.GetUsedSlotCount() < FullTrash.GetSlotCapacity())
+		check(FullTrash.TryAddAll(MakeInstance(TAG_Test_Rare, 1), *Items.World.Catalog) == EPDItemContainerResult::Success);
+	Trash->ServerCommitContainer(MoveTemp(FullTrash));
 	const auto Result = Inventory->ServerExecuteStashCommand(
-		MakeStashCommand(*Inventory, EPDInventoryCommandType::DropFromStash, Slot, INDEX_NONE, 3), Reject);
-	TestTrue(TEXT("Rejected destination reports failure"), Result.Status == EPDInventoryCommandStatus::DropFailed);
+		MakeStashCommand(*Inventory, EPDInventoryCommandType::DropFromStash, Slot, INDEX_NONE, 3));
+	TestTrue(TEXT("Full station trash reports failure"), Result.Status == EPDInventoryCommandStatus::StationTrashFull);
 	TestEqual(TEXT("Rejected destination preserves source quantity"), Inventory->CountInStash(TAG_Test_Material), 11);
 	TestEqual(TEXT("Rejected destination preserves revision"), Inventory->GetRevision(), Revision);
 	SetExchangeAllowed(*Station, Body->GetPlayerState(), false);
@@ -3678,16 +3687,13 @@ bool FPDInventoryTradePanelTest::RunTest(const FString& Parameters)
 	}
 	TestEqual(TEXT("묶음마다 판매 ID가 다르다."), StackIds.Num(), Inventory->GetEntries().Num());
 
-	// 창고는 StashPageSize칸씩 탭으로 나눠 한 탭만 그린다. 창고가 커지면 탭이 늘어난다.
-	const int32 PageSize = GetDefault<UPDInventoryUISettings>()->StashPageSize;
-	TestEqual(TEXT("창고 탭 수는 창고 칸 ÷ 탭 칸(올림)이다."), Panel->GetStashPageCount(),
-		FMath::DivideAndRoundUp(Inventory->GetStashSlotCapacity(), PageSize));
-	// 탭 범위는 인벤토리 화면과 NPC 창이 같이 쓴다. 범위 밖 탭은 끝 탭으로 맞춘다.
+	// Current stash uses one scrolling range; serialized legacy page settings do not partition it.
+	TestEqual(TEXT("창고는 하나의 스크롤 영역이다."), Panel->GetStashPageCount(), 1);
 	const int32 PageCount = UPDStashPageTabsWidget::GetPageCount(*Inventory);
 	int32 PageFirst = 0;
 	int32 PageSlots = 0;
 	UPDStashPageTabsWidget::GetPageRange(*Inventory, PageCount - 1, PageFirst, PageSlots);
-	TestTrue(TEXT("마지막 탭은 창고 끝까지다."), PageFirst == (PageCount - 1) * PageSize && PageFirst + PageSlots == Inventory->GetStashSlotCapacity());
+	TestTrue(TEXT("스크롤 범위는 창고 전체다."), PageFirst == 0 && PageSlots == Inventory->GetStashSlotCapacity());
 	int32 ClampedFirst = 0;
 	UPDStashPageTabsWidget::GetPageRange(*Inventory, PageCount + 5, ClampedFirst, PageSlots);
 	TestEqual(TEXT("범위 밖 탭은 마지막 탭이다."), ClampedFirst, PageFirst);
@@ -3695,7 +3701,7 @@ bool FPDInventoryTradePanelTest::RunTest(const FString& Parameters)
 	Inventory->ServerCreateInStash(TAG_Test_Rare, 1);
 	TestEqual(TEXT("창고 아이템도 첫 탭에 그린다."), CountTiles(), TilesBeforeStash + 1);
 	Panel->SetStashPage(1);
-	TestEqual(TEXT("다른 탭에는 그 칸이 없다."), CountTiles(), TilesBeforeStash);
+	TestEqual(TEXT("구형 페이지 요청으로 물품이 숨겨지지 않는다."), CountTiles(), TilesBeforeStash + 1);
 	Panel->SetStashPage(0);
 
 	// 끌어 놓은 칸으로 실제로 옮긴다: 가방 빈 칸, 가방 → 창고 지정 칸, 창고 → 가방 지정 칸.

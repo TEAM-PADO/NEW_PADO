@@ -34,6 +34,7 @@ UPDEquipmentTestEffect::UPDEquipmentTestEffect()
 #include "PADO/Core/Station/PDStationGameState.h"
 #include "PADO/Inventory/Loot/PDLootContainerComponent.h"
 #include "PADO/Inventory/PDInventoryComponent.h"
+#include "UObject/UnrealType.h"
 #include "PADO/Item/Definition/PDItemDefinition.h"
 #include "PADO/Item/PDWorldItemActor.h"
 #include "EngineUtils.h"
@@ -451,17 +452,22 @@ bool FPDWornStorageTest::RunTest(const FString&)
 	{
 		FFixture F;
 		Setup(F);
-		UPDLootContainerComponent* Trash = F.World->SpawnActor<APDStationGameState>()->GetStationTrash();
+		auto* Station = F.World->SpawnActor<APDStationGameState>(); F.World->SetGameState(Station);
+		auto* Snapshot = FindFProperty<FStructProperty>(APDStationGameState::StaticClass(), TEXT("Snapshot"))->ContainerPtrToValuePtr<FPDStationSnapshot>(Station);
+		Snapshot->Phase = EPDStationPhase::StationOpen;
+		Snapshot->Participants.AddDefaulted_GetRef().PlayerState = F.Body->GetPlayerState();
+		UPDLootContainerComponent* Trash = Station->GetStationTrash(); Trash->SetCatalogOverride(F.Catalog);
 		for (int32 Slot : {UPDInventoryComponent::BackpackSlot, UPDInventoryComponent::BodyArmorSlot})
 		{
 			const FPDInventoryCommandResult Result = F.Inventory->ServerExecuteContainerCommand(
 				F.FromEquipment(EPDInventoryCommandType::PutEquipmentIntoContainer, Slot), *Trash);
-			TestEqual(TEXT("The station trash rejects a worn container with contents"),
-				Result.ContainerResult, EPDItemContainerResult::ContainerNotEmpty);
-			TestNotNull(TEXT("Rejected equipment remains worn"), F.Inventory->GetEquipment().FindBySlot(Slot));
+			TestEqual(TEXT("Station trash receives the worn container and its contents"),
+				Result.Status, EPDInventoryCommandStatus::Applied);
+			TestNull(TEXT("Discarded equipment leaves its slot"), F.Inventory->GetEquipment().FindBySlot(Slot));
 		}
-		TestTrue(TEXT("Rejected equipment does not enter the trash"), Trash->GetContainer().IsEmpty());
-		TestEqual(TEXT("The cargo stays in the inventory"), F.Inventory->CountByItemId(CargoId), 14);
+		TestEqual(TEXT("Both worn containers enter trash"), Trash->GetContainer().CountByItemId(BagId) + Trash->GetContainer().CountByItemId(VestId), 2);
+		TestEqual(TEXT("Only the eight pocket cargo stacks remain"), F.Inventory->CountByItemId(CargoId), 8);
+		TestEqual(TEXT("Six cargo stacks enter trash with their containers"), Trash->GetContainer().CountByItemId(CargoId), 6);
 		TestEqual(TEXT("Nothing spills to the ground"), WorldItems(F.World), 0);
 	}
 	{

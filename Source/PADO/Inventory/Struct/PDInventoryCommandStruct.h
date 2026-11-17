@@ -21,7 +21,7 @@ enum class EPDInventoryCommandType : uint8
 	Merge,
 	/** 수량을 떼어 첫 빈 슬롯에 둔다. */
 	Split,
-	/** 수량(1~전체)을 꺼내 몸 앞 바닥에 내려놓는다. */
+	/** 수량(1~전체)을 버린다. 정거장은 공용 휴지통, 정거장 밖은 몸 앞 바닥이다. */
 	Drop,
 	/**
 	 * 인벤토리 슬롯(Source)의 무기를 장착칸(Target)에 넣는다. 장착칸이 차 있으면 그 무기는
@@ -35,7 +35,7 @@ enum class EPDInventoryCommandType : uint8
 	Unequip,
 	/** 장착칸(Source)의 무기를 다른 장착칸(Target)으로 옮기거나 맞바꾼다. 손의 무기는 그대로다. */
 	MoveEquipment,
-	/** 장착칸(Source)의 무기를 몸 앞 바닥에 내려놓는다. 손에 든 무기면 손에서 내려놓는다. */
+	/** 장착칸(Source)의 장비를 버린다. 정거장은 내용물과 함께 휴지통, 밖에서는 기존 바닥 드롭이다. */
 	DropEquipment,
 	/**
 	 * 인벤토리 슬롯(Source)의 아이템 종류를 퀵슬롯(Target, 0~3 = 3~6번)에 등록한다. 등록할 수 있는

@@ -582,18 +582,11 @@ void UPDInventoryCommandComponent::HandleCommand(int32 RequestId, const FPDInven
 		const UPDStashAccessComponent* StashAccess = OpenedStashAccess ? OpenedStashAccess.Get() : FindServiceStash();
 		if (StashAccess && HasUsableBody() && CanAccessStash(*StashAccess))
 		{
-			const auto* Station = GetWorld() ? GetWorld()->GetGameState<APDStationGameState>() : nullptr;
-			auto* Trash = Station ? Station->GetStationTrash() : nullptr;
-			EPDItemContainerResult TrashResult = EPDItemContainerResult::Success;
 			Result = Inventory->ServerExecuteStashCommand(Command, FPDInventoryDropHandler::CreateLambda(
-				[this, Inventory, Trash, &TrashResult](const FPDItemInstance& Item)
+				[this, Inventory](const FPDItemInstance& Item)
 				{
-					if (!Trash) return DropInFrontOfBody(Item, Inventory);
-					TrashResult = Trash->ServerAddItem(Item);
-					return TrashResult == EPDItemContainerResult::Success;
+					return DropInFrontOfBody(Item, Inventory);
 				}));
-			if (Result.Status == EPDInventoryCommandStatus::DropFailed && TrashResult == EPDItemContainerResult::NotEnoughSlots)
-				Result.Status = EPDInventoryCommandStatus::StationTrashFull;
 		}
 		else
 		{
@@ -628,26 +621,13 @@ void UPDInventoryCommandComponent::HandleCommand(int32 RequestId, const FPDInven
 	}
 	else
 	{
-		const UWorld* World = GetWorld();
-		const APDStationGameState* Station = World && Command.Type == EPDInventoryCommandType::Drop
-			? World->GetGameState<APDStationGameState>() : nullptr;
-		UPDLootContainerComponent* Trash = Station ? Station->GetStationTrash() : nullptr;
-		EPDItemContainerResult TrashResult = EPDItemContainerResult::Success;
+		// Inventory owns the station transaction; the callback is only used outside the station.
 		Result = Inventory->ServerExecuteCommand(
 			Command,
-			FPDInventoryDropHandler::CreateLambda([this, Inventory, Trash, &TrashResult](const FPDItemInstance& Item)
+			FPDInventoryDropHandler::CreateLambda([this, Inventory](const FPDItemInstance& Item)
 			{
-				if (Trash)
-				{
-					TrashResult = Trash->ServerAddItem(Item);
-					return TrashResult == EPDItemContainerResult::Success;
-				}
 				return DropInFrontOfBody(Item, Inventory);
 			}));
-		if (Result.Status == EPDInventoryCommandStatus::DropFailed && TrashResult == EPDItemContainerResult::NotEnoughSlots)
-		{
-			Result.Status = EPDInventoryCommandStatus::StationTrashFull;
-		}
 	}
 	Result.RequestId = RequestId;
 

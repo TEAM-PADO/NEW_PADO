@@ -349,7 +349,8 @@ public:
 
 	/**
 	 * 클라이언트 요청을 처리한다. 명령 컴포넌트가 서버에서 부른다.
-	 * Drop은 DropHandler가 바닥 아이템을 만든 뒤에만 인벤토리에서 뺀다. 없으면 NotAllowed다.
+	 * 정거장 버리기는 장비·내용물 전체를 휴지통 사본에 담은 뒤 함께 반영한다.
+	 * 정거장 밖에서는 DropHandler가 바닥 아이템을 만든 뒤에만 인벤토리에서 뺀다.
 	 * 장착칸 조작은 손에 든 무기를 선택에 맞춰 넣고 꺼낸다.
 	 */
 	FPDInventoryCommandResult ServerExecuteCommand(
@@ -482,6 +483,11 @@ private:
 	void TakeStoredItems(FPDInventoryReplicatedState& Plan, int32 EquipmentSlot, TArray<FPDItemInstance>& OutItems) const;
 	/** Spawn a complete overflow batch; destroy every created actor if any spawn fails. */
 	bool SpawnStorageOverflow(const TArray<FPDItemInstance>& Items, TArray<APDWorldItemActor*>& OutSpawned) const;
+	/** 정거장 버리기의 원본·목적지를 모두 계획한 뒤 반영한다. 바닥 생성 처리기를 사용하지 않는다. */
+	FPDInventoryCommandResult ExecuteStationDiscard(const FPDInventoryCommand& Command);
+	/** 정거장의 초과 물품도 휴지통에 계획한다. 정거장 밖/빈 목록은 OutTrash=nullptr이다. */
+	EPDItemContainerResult PlanStationTrashItems(const TArray<FPDItemInstance>& Items,
+		UPDLootContainerComponent*& OutTrash, FPDItemContainer& OutPlan, int32 PreferredSlot = INDEX_NONE) const;
 	bool RestoreSnapshotPlan(const FPDPersonalItemSnapshot& Snapshot, FPDInventoryReplicatedState& Plan, FString& OutError) const;
 	void InterruptEquipmentChange();
 	void RevokeEquipmentGrant(FPDEquipmentGrant& Grant);

@@ -496,6 +496,10 @@ FPDInventoryCommandResult UPDInventoryComponent::ServerExecuteCommand(
 	}
 
 	const bool bDrops = Type == EPDInventoryCommandType::Drop || Type == EPDInventoryCommandType::DropEquipment;
+	if (bDrops && GetWorld() && GetWorld()->GetGameState<APDStationGameState>())
+	{
+		return ExecuteStationDiscard(Command);
+	}
 	if (bDrops && (!DropHandler.IsBound() || !PDItemExchangePolicy::CanExchangeItems(GetOwner())))
 	{
 		Result.Status = EPDInventoryCommandStatus::NotAllowed;
@@ -525,6 +529,8 @@ FPDInventoryCommandResult UPDInventoryComponent::ServerExecuteCommand(
 	EPDItemContainerResult ContainerResult = EPDItemContainerResult::InvalidRequest;
 	bool bDropFailed = false;
 	TArray<APDWorldItemActor*> SpawnedOverflow;
+	UPDLootContainerComponent* OverflowTrash = nullptr;
+	FPDItemContainer OverflowTrashPlan;
 	switch (Type)
 	{
 	case EPDInventoryCommandType::UnloadAmmo:
@@ -581,7 +587,9 @@ FPDInventoryCommandResult UPDInventoryComponent::ServerExecuteCommand(
 		ContainerResult = PlanEquipmentStorage(Plan, *Catalog, true, &StorageOverflow);
 		if (ContainerResult == EPDItemContainerResult::Success)
 		{
-			bDropFailed = !SpawnStorageOverflow(StorageOverflow, SpawnedOverflow);
+			ContainerResult = PlanStationTrashItems(StorageOverflow, OverflowTrash, OverflowTrashPlan);
+			if (ContainerResult == EPDItemContainerResult::Success && !OverflowTrash)
+				bDropFailed = !SpawnStorageOverflow(StorageOverflow, SpawnedOverflow);
 		}
 		if (!bDropFailed && ContainerResult == EPDItemContainerResult::Success && Type == EPDInventoryCommandType::DropEquipment)
 		{
@@ -599,12 +607,13 @@ FPDInventoryCommandResult UPDInventoryComponent::ServerExecuteCommand(
 	Result.ContainerResult = ContainerResult;
 	if (ContainerResult != EPDItemContainerResult::Success)
 	{
-		Result.Status = EPDInventoryCommandStatus::Rejected;
+		Result.Status = OverflowTrash && ContainerResult == EPDItemContainerResult::NotEnoughSlots
+			? EPDInventoryCommandStatus::StationTrashFull : EPDInventoryCommandStatus::Rejected;
 		return Result;
 	}
 
 	if (PDInventory::IsEquipmentCommand(Type)) InterruptEquipmentChange();
-	CommitState(MoveTemp(Plan));
+	CommitState(MoveTemp(Plan), [&] { if (OverflowTrash) OverflowTrash->ServerCommitContainer(MoveTemp(OverflowTrashPlan)); });
 	if (PDInventory::IsEquipmentCommand(Type))
 	{
 		SyncHandWithSelection();
@@ -640,6 +649,17 @@ FPDInventoryCommandResult UPDInventoryComponent::ServerExecuteContainerCommand(
 	{
 		Result.Status = EPDInventoryCommandStatus::NotReady;
 		return Result;
+	}
+	if (const auto* Station = GetWorld() ? GetWorld()->GetGameState<APDStationGameState>() : nullptr;
+		Station && Station->GetStationTrash() == &LootContainer &&
+		(Command.Type == EPDInventoryCommandType::PutIntoContainer || Command.Type == EPDInventoryCommandType::PutEquipmentIntoContainer))
+	{
+		FPDInventoryCommand Discard = Command;
+		Discard.Type = Command.Type == EPDInventoryCommandType::PutEquipmentIntoContainer
+			? EPDInventoryCommandType::DropEquipment : EPDInventoryCommandType::Drop;
+		const auto& SourceStore = Discard.Type == EPDInventoryCommandType::DropEquipment ? State.Equipment : State.Container;
+		if (const auto* Source = SourceStore.FindBySlot(Command.SourceSlot)) Discard.Quantity = Source->Quantity;
+		return ExecuteStationDiscard(Discard);
 	}
 
 	const EPDInventoryCommandType Type = Command.Type;
@@ -709,15 +729,27 @@ FPDInventoryCommandResult UPDInventoryComponent::ServerExecuteContainerCommand(
 		return Result;
 	}
 
+	UPDLootContainerComponent* OverflowTrash = nullptr;
+	FPDItemContainer OverflowTrashPlan;
+	Result.ContainerResult = PlanStationTrashItems(StorageOverflow, OverflowTrash, OverflowTrashPlan);
+	if (Result.ContainerResult != EPDItemContainerResult::Success)
+	{
+		Result.Status = Result.ContainerResult == EPDItemContainerResult::NotEnoughSlots
+			? EPDInventoryCommandStatus::StationTrashFull : EPDInventoryCommandStatus::Rejected;
+		return Result;
+	}
 	TArray<APDWorldItemActor*> SpawnedOverflow;
-	if (!SpawnStorageOverflow(StorageOverflow, SpawnedOverflow))
+	if (!OverflowTrash && !SpawnStorageOverflow(StorageOverflow, SpawnedOverflow))
 	{
 		Result.Status = EPDInventoryCommandStatus::DropFailed;
 		return Result;
 	}
 	if (bToEquipment || bFromEquipment) InterruptEquipmentChange();
-	CommitState(MoveTemp(Plan));
-	LootContainer.ServerCommitContainer(MoveTemp(LootPlan));
+	CommitState(MoveTemp(Plan), [&]
+	{
+		if (OverflowTrash) OverflowTrash->ServerCommitContainer(MoveTemp(OverflowTrashPlan));
+		LootContainer.ServerCommitContainer(MoveTemp(LootPlan));
+	});
 	if (!bTake)
 	{
 		LootContainer.ServerRevealItemKindFor(Viewer, MovedItemId);
@@ -859,6 +891,10 @@ FPDInventoryCommandResult UPDInventoryComponent::ServerExecuteStashCommand(const
 	}
 
 	const EPDInventoryCommandType Type = Command.Type;
+	if (Type == EPDInventoryCommandType::DropFromStash && GetWorld() && GetWorld()->GetGameState<APDStationGameState>())
+	{
+		return ExecuteStationDiscard(Command);
+	}
 	if (Type == EPDInventoryCommandType::DropFromStash &&
 		(!DropHandler.IsBound() || !PDItemExchangePolicy::CanExchangeItems(GetOwner())))
 	{
@@ -989,14 +1025,23 @@ FPDInventoryCommandResult UPDInventoryComponent::ServerExecuteStashCommand(const
 		return Result;
 	}
 
+	UPDLootContainerComponent* OverflowTrash = nullptr;
+	FPDItemContainer OverflowTrashPlan;
+	Result.ContainerResult = PlanStationTrashItems(StorageOverflow, OverflowTrash, OverflowTrashPlan);
+	if (Result.ContainerResult != EPDItemContainerResult::Success)
+	{
+		Result.Status = Result.ContainerResult == EPDItemContainerResult::NotEnoughSlots
+			? EPDInventoryCommandStatus::StationTrashFull : EPDInventoryCommandStatus::Rejected;
+		return Result;
+	}
 	TArray<APDWorldItemActor*> SpawnedOverflow;
-	if (!SpawnStorageOverflow(StorageOverflow, SpawnedOverflow))
+	if (!OverflowTrash && !SpawnStorageOverflow(StorageOverflow, SpawnedOverflow))
 	{
 		Result.Status = EPDInventoryCommandStatus::DropFailed;
 		return Result;
 	}
 	if (bFromEquipment || Type == EPDInventoryCommandType::TakeFromStashToEquipment) InterruptEquipmentChange();
-	CommitState(MoveTemp(Plan));
+	CommitState(MoveTemp(Plan), [&] { if (OverflowTrash) OverflowTrash->ServerCommitContainer(MoveTemp(OverflowTrashPlan)); });
 	if (bFromEquipment || Type == EPDInventoryCommandType::TakeFromStashToEquipment)
 	{
 		SyncHandWithSelection();
