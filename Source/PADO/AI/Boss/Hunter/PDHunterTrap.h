@@ -159,6 +159,7 @@ private:
 #if WITH_DEV_AUTOMATION_TESTS
 	// 시험은 덫 효과 없이 붙잡은 플레이어만 바꿔 덫 반응 순서·해제를 확인한다.
 	friend class FPDHunterTargetPriorityTest;
+	friend class FPDHunterTrapThrowTest;
 	friend class FPDHunterTrapShotTest;
 #endif
 };

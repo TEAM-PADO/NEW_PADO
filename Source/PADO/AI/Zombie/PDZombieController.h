@@ -3,7 +3,8 @@
 // - 시야(머리 노출 포함)·청각으로 표적·소리·마지막 목격 위치를 공용 감지 컴포넌트에 기록
 // - 판단 정보(공격 가능·표적 보임·최근 단서의 소리/목격·복귀 필요) 계산과 변경 시 OnDecisionChanged
 // - 이동 요청 ID별 경로 이동 실패 기록
-// - 군중 회피 경로 이동(Detour Crowd), 주변에 플레이어가 없고 할 일이 없으면 판단 간격을 늘림
+// - 포위: 못 닿는 표적을 숨어 기다리는 동안 시야와 관계없이 표적 유지, 길이 생기면 뛰쳐나가 추적
+// - 군중 회피 경로 이동(Detour Crowd), 주변에 플레이어가 없고 할 일이 없으면 판단 간격·StateTree 틱 간격을 늘림(좀비 밸런스 데이터)
 #pragma once
 
 #include "CoreMinimal.h"
@@ -15,6 +16,8 @@ class UAIPerceptionComponent;
 class UAISenseConfig_Hearing;
 class UAISenseConfig_Sight;
 class UPDAITargetSensingComponent;
+class UPDZombieBalanceData;
+class UPDZombieStatsData;
 class UStateTreeAIComponent;
 struct FAIStimulus;
 
@@ -52,11 +55,39 @@ public:
 	void NoticeDamageSource(const AActor& Attacker);
 	/** 소리 위치를 조사 단서로 기억하고 바로 판단한다(소음으로 생성된 좀비가 먼저 소음 위치를 조사할 때). */
 	void InvestigateNoise(const FVector& Location, FName NoiseTag = NAME_None);
+	/** 발소리를 다시 들을 수 있다(마지막으로 들은 뒤 좀비 BP의 다시 듣기 대기가 지났다). */
+	bool CanHearFootstep() const;
+	/** 발소리 위치를 조사하고 다시 듣기 대기를 시작한다. */
+	void HearFootstep(const FVector& Location);
 	/** 소리 위치 조사를 마쳤다. 단서를 지우고 바로 판단 정보를 갱신한다. */
 	void FinishInvestigation();
 	/** 마지막 목격 위치 수색을 마쳤다. */
 	void FinishSearch();
 	void FinishBlockedChase(AActor& Target);
+
+	/**
+	 * 포위: 길이 없어 닿지 못하는 표적(지붕 위 등) 아래에 서 있지 않고, 표적에게서 안 보이는 자리에 숨어 기다린다(Hiding).
+	 * 숨으면 표적이 안 보이므로 포위 동안은 시야와 관계없이 표적을 유지한다. 표적까지 길이 생기면 뛰쳐나가 쫓는다(Pouncing).
+	 * 자리 고르기·이동·길 확인은 추적 태스크가 한다.
+	 */
+	enum class ESiege : uint8 { None, Hiding, Pouncing };
+	/** 숨어 기다리기를 시작한다. 이미 같은 표적을 포위 중이면 기다리는 시간은 이어 간다. */
+	void BeginSiege(AActor& Target);
+	/** 표적까지 길이 생겼다. 다시 보일 때까지(최대 PounceSeconds) 표적을 유지하며 쫓는다. */
+	void BeginPounce();
+	void EndSiege();
+	bool IsHiding() const { return Siege == ESiege::Hiding; }
+	ESiege GetSiege() const { return Siege; }
+	/** 숨어 기다리기가 끝나는 시각. 파견 개체는 쓰지 않는다(계속 기다림). */
+	float GetHideEndTime() const { return HideEndTime; }
+	/** 숨은 채 맞았으면 한 번 true(자리를 다시 고르게). */
+	bool ConsumeHideCompromised();
+	/** 추적 태스크가 알린다: 지금 표적까지 경로가 끝까지 이어지지 않는다(부분 경로). 이 상태로 시야를 잃으면 수색 대신 포위로 들어간다. */
+	void SetChasePathPartial(bool bPartial) { bChasePathPartial = bPartial; }
+	/** 투척 좀비가 못 닿는 높은 표적 주변을 도는 방향(true면 반대 방향). 막히면 추적 태스크가 뒤집는다. */
+	bool IsThrowOrbitReversed() const { return bThrowOrbitReversed; }
+	void SetThrowOrbitReversed(bool bReversed) { bThrowOrbitReversed = bReversed; }
+
 	enum class ESearchMovement { None, Approach, Sweep };
 	/** 수색 태스크가 마지막 목격 위치로 이동하는 단계와 도착 후 주변을 살피는 단계를 구분한다. 소리 조사도 도착 후 Sweep을 쓴다. */
 	void SetSearchMovement(ESearchMovement Movement);
@@ -88,9 +119,12 @@ protected:
 #if WITH_DEV_AUTOMATION_TESTS
 	friend class FPDZombieDecisionTest;
 	friend class FPDZombieHearingTest;
+	friend class FPDZombieBalanceTest;
 #endif
 	virtual void OnPossess(APawn* InPawn) override;
 	virtual void OnUnPossess() override;
+	/** 좀비 BP의 시야·청각 수치를 인지 설정에 옮긴다. */
+	void ApplySenseSettings(const APDZombie& Body);
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="PADO|Zombie|AI")
@@ -122,6 +156,8 @@ private:
 	UFUNCTION()
 	void HandleZombieDied(APDZombie* DeadZombie);
 	void RefreshTarget();
+	/** 포위를 이어 갈 수 있는 표적: 살아 있는 적대 플레이어이고 놓치는 거리 + 숨을 자리 반경 안. */
+	bool IsSiegeTargetValid(AActor* Target) const;
 	FDecision BuildDecision() const;
 	void ApplyMovementPace(APDZombie& Body, const FDecision& CurrentDecision) const;
 	void ApplyLookTarget(APDZombie& Body, const FDecision& CurrentDecision) const;
@@ -132,8 +168,15 @@ private:
 	/** 다음 판단 갱신을 예약한다. 할 일이 없고 근처에 플레이어가 없으면 간격을 늘린다. */
 	void ScheduleRefresh(const FDecision& Current);
 	float GetNearestPlayerDistance() const;
-	/** 할 일(표적·단서·복귀)이 있거나 플레이어가 가까우면 기본 간격, 아니면 긴 간격. */
+	/** 할 일(표적·단서·복귀)이 있거나 플레이어가 가까우면 기본 간격, 아니면 긴 간격(좀비 밸런스 데이터). */
 	static float ChooseRefreshInterval(bool bBusy, float NearestPlayerDistance);
+	/** 가장 가까운 플레이어가 먼 좀비 기준 거리보다 멀다. */
+	static bool IsQuietDistance(float NearestPlayerDistance, const UPDZombieBalanceData& Balance);
+#if WITH_EDITOR
+	/** 에디터에서 이 좀비의 수치 에셋이 바뀌면 시야·청각 설정을 다시 적용한다. */
+	void HandleStatsEdited(const UPDZombieStatsData& Edited);
+	FDelegateHandle StatsEditedHandle;
+#endif
 
 	TWeakObjectPtr<APDZombie> Zombie;
 	TWeakObjectPtr<AActor> CurrentTarget;
@@ -141,10 +184,19 @@ private:
 	TOptional<FVector> DispatchExit;
 	FVector BlockedTargetLocation = FVector::ZeroVector;
 	float BlockedTargetUntil = 0.0f;
+	ESiege Siege = ESiege::None;
+	TWeakObjectPtr<AActor> SiegeTarget;
+	float HideEndTime = 0.0f;
+	float PounceUntil = 0.0f;
+	bool bHideCompromised = false;
+	bool bChasePathPartial = false;
+	bool bThrowOrbitReversed = false;
 	FDecision Decision;
 	/** 최근 단서를 고르기 위한 시각. 둘 다 있으면 더 늦게 생긴 쪽만 판단 정보에 낸다. */
 	float NoiseTime = -1.0f;
 	bool bLoudNoise = false;
+	/** 이 시각 전에는 발소리를 듣지 않는다. */
+	float FootstepRestUntil = 0.0f;
 	float LostSightTime = -1.0f;
 	TOptional<FVector> DamageClue;
 	float DamageTime = -1.0f;

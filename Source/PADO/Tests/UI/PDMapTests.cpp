@@ -169,7 +169,7 @@ bool FPDMapPingServerTest::RunTest(const FString&)
 	TestTrue(TEXT("Colors follow the participant order"), Colors.Num() >= 2 && PDMapUI::PingColor(World, Alpha) == Colors[0] && PDMapUI::PingColor(World, Bravo) == Colors[1]);
 	TestEqual(TEXT("Initial"), PDMapUI::Initial(Alpha).ToString(), TEXT("A"));
 
-	// 지도 화면: 확대 한도, 확대하지 않으면 이동 없음, 확대하면 지도 안에서만 이동, 좌표 왕복.
+	// Cover layout, bounded panning, zoom limit and shared coordinate round trips.
 	TestTrue(TEXT("Bravo pings again"), State->SetPing(Bravo, {-3000, 2500, 0}) == EPDMapPingResult::Success);
 	UPDMapScreenWidget* Screen = CreateWidget<UPDMapScreenWidget>(World);
 	if (!TestNotNull(TEXT("Map screen"), Screen)) return false;
@@ -199,21 +199,31 @@ bool FPDMapPingServerTest::RunTest(const FString&)
 	};
 	CheckProjection(TEXT("Team markers use the ping and extraction transform"));
 	const FVector2D Middle = Screen->Viewport->ViewSize * .5f;
-	TestTrue(TEXT("Zoom 1 shows the whole map centred"), Screen->LocalToImage(Middle).Equals({500, 500}, .01));
+	TestTrue(TEXT("Zoom 1 centres the map behind the full window"), Screen->LocalToImage(Middle).Equals({500, 500}, .01));
+	const FVector2D TopLeft=Screen->LocalToImage(FVector2D::ZeroVector);
+	const FVector2D BottomRight=Screen->LocalToImage(Screen->Viewport->ViewSize);
+	TestTrue(TEXT("Cover scale leaves no empty gutters"),TopLeft.X>=-.01&&TopLeft.Y>=-.01&&BottomRight.X<=1000.01&&BottomRight.Y<=1000.01);
 	Screen->PanBy({300, 200});
-	TestTrue(TEXT("No panning at zoom 1"), Screen->LocalToImage(Middle).Equals({500, 500}, .01));
+	TestTrue(TEXT("At zoom 1 only the cropped axis can pan"),FMath::IsNearlyEqual(Screen->LocalToImage(Middle).X,500.,.01)&&Screen->LocalToImage(Middle).Y<500.);
 	Screen->ZoomAt(Middle + FVector2D(200, 0), 100.f);
 	TestTrue(TEXT("Zoom stops at the limit"), FMath::IsNearlyEqual(Screen->GetZoom(), GetDefault<UPDUISettings>()->MapMaxZoom));
 	CheckProjection(TEXT("The teammate still uses the common transform after zoom"));
 	Screen->PanBy({-100000, -100000});
 	const FVector2D Corner = Screen->LocalToImage(Screen->Viewport->ViewSize);
 	TestTrue(TEXT("Panning stops at the map edge"), Corner.X <= 1000.01 && Corner.Y <= 1000.01);
+	const FVector2D OriginalSize = Screen->Viewport->ViewSize;
+	Screen->Viewport->UpdateMapGeometry(FGeometry::MakeRoot(FVector2D(900,1600), FSlateLayoutTransform()));
+	const FVector2D ResizedMin = Screen->LocalToImage(Screen->Viewport->ViewOrigin);
+	const FVector2D ResizedMax = Screen->LocalToImage(Screen->Viewport->ViewOrigin + Screen->Viewport->ViewSize);
+	TestTrue(TEXT("Changing aspect ratio after panning leaves no empty gutters"),
+		ResizedMin.X >= -.01 && ResizedMin.Y >= -.01 && ResizedMax.X <= 1000.01 && ResizedMax.Y <= 1000.01);
+	Screen->Viewport->UpdateMapGeometry(FGeometry::MakeRoot(OriginalSize, FSlateLayoutTransform()));
 	TestTrue(TEXT("Screen and image positions round trip"), Screen->ImageToLocal(Screen->LocalToImage({123, 456})).Equals({123, 456}, .01));
 	Screen->ZoomAt(Middle, -100.f);
-	TestTrue(TEXT("Zoom out stops at the whole map"), FMath::IsNearlyEqual(Screen->GetZoom(), 1.f));
+	TestTrue(TEXT("Zoom out stops at the cover scale"), FMath::IsNearlyEqual(Screen->GetZoom(), 1.f));
 	// Exercise actual mouse routing: left drag pans, wheel zooms; losing capture ends the drag.
 	const FGeometry Geometry = FGeometry::MakeRoot(Screen->Viewport->ViewSize, FSlateLayoutTransform());
-	// The tab header reserves vertical space; zoom far enough that a square map exceeds the viewport width.
+	// Zoom far enough to move both axes of the map.
 	const FPointerEvent Wheel(0, Middle, Middle, TSet<FKey>(), EKeys::Invalid, 8.f, FModifierKeysState());
 	TestTrue(TEXT("Mouse wheel is consumed by the map"), Screen->NativeOnMouseWheel(Geometry, Wheel).IsEventHandled());
 	const FVector2D BeforeDrag = Screen->LocalToImage(Middle);

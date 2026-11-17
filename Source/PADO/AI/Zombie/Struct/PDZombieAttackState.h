@@ -59,4 +59,8 @@ struct FPDZombieAttackState
 	/** 이번 공격 동작을 좌우 반전해 재생한다(왼손 동작 → 오른손). */
 	UPROPERTY(BlueprintReadOnly)
 	bool bMirrored = false;
+
+	/** 이번 공격은 돌 던지기다(투척 좀비). 준비가 끝나는 순간 근접 판정 대신 돌을 던진다. 동작은 APDZombie::ThrowAnims에서 고른다. */
+	UPROPERTY(BlueprintReadOnly)
+	bool bThrow = false;
 };

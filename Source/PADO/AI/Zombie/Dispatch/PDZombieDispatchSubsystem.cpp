@@ -1,6 +1,7 @@
 #include "PDZombieDispatchSubsystem.h"
 
 #include "PDZombieDispatchPoint.h"
+#include "PADO/AI/Zombie/PDZombieBalanceData.h"
 #include "PADO/AI/Zombie/PDZombie.h"
 #include "PADO/AI/Zombie/PDZombieController.h"
 #include "PADO/Character/PDCharacterBase.h"
@@ -15,14 +16,18 @@ DEFINE_LOG_CATEGORY_STATIC(LogPDZombieDispatch, Log, All);
 
 namespace PDZombieDispatchRules
 {
+	float GetFirstDispatchDelay() { return UPDZombieBalanceData::Get().FirstDispatchDelay; }
+	float GetDispatchInterval() { return UPDZombieBalanceData::Get().DispatchInterval; }
+	float GetWarningLeadSeconds() { return UPDZombieBalanceData::Get().GetWarningLeadSeconds(); }
+
 	int32 GetWaveCount(const int32 StartingPlayerCount)
 	{
-		return FMath::Clamp(StartingPlayerCount, 1, 4);
+		return UPDZombieBalanceData::Get().DispatchWaveCount.Get(StartingPlayerCount);
 	}
 
 	int32 GetAliveCap(const int32 StartingPlayerCount)
 	{
-		return 2 + 2 * FMath::Clamp(StartingPlayerCount, 1, 4);
+		return UPDZombieBalanceData::Get().DispatchAliveCap.Get(StartingPlayerCount);
 	}
 }
 
@@ -116,14 +121,15 @@ void UPDZombieDispatchSubsystem::StartSchedule(const FGuid& RaidId, const int32 
 	if (!HasServerAuthority()) return;
 	if (RaidId.IsValid() && RaidId == StartedRaidId) return;
 	StartedRaidId = RaidId;
-	StartingPlayers = PDZombieDispatchRules::GetWaveCount(StartingPlayerCount);
+	StartingPlayers = FMath::Clamp(StartingPlayerCount, 1, 4);
+	Balance = &UPDZombieBalanceData::Get();
 	bIgnoreBigOne = bInIgnoreBigOne;
 	bDevOverride = bInDevOverride;
 	bScheduleActive = true;
 	WarningCount = 0;
-	ScheduleWarning(PDZombieDispatchRules::FirstDispatchDelay - PDZombieDispatchRules::WarningLeadSeconds);
+	ScheduleWarning(PDZombieDispatchRules::GetFirstDispatchDelay() - PDZombieDispatchRules::GetWarningLeadSeconds());
 	UE_LOG(LogPDZombieDispatch, Display, TEXT("dispatch scheduled: %d player(s), first wave in %.0fs%s%s"), StartingPlayers,
-		PDZombieDispatchRules::FirstDispatchDelay, bIgnoreBigOne ? TEXT(" (ignoring BigOne)") : TEXT(""),
+		PDZombieDispatchRules::GetFirstDispatchDelay(), bIgnoreBigOne ? TEXT(" (ignoring BigOne)") : TEXT(""),
 		bDevOverride ? TEXT(" (dev command)") : TEXT(""));
 }
 
@@ -226,14 +232,14 @@ void UPDZombieDispatchSubsystem::HandleWarning()
 	{
 		// 상한·유효 참가자 없음·지점 없음이면 이번 회차를 건너뛰고 다음 주기까지 기다린다(헛 포효 없음).
 		UE_LOG(LogPDZombieDispatch, Log, TEXT("wave skipped (points %d, free slots %d, targets %d)"), Active.Num(), FreeSlots, Targets);
-		ScheduleWarning(PDZombieDispatchRules::DispatchInterval);
+		ScheduleWarning(PDZombieDispatchRules::GetDispatchInterval());
 		return;
 	}
 	for (APDZombieDispatchPoint* Point : Active) Point->MulticastPlayWarning();
 	++WarningCount;
 	GetWorld()->GetTimerManager().SetTimer(SpawnTimer, FTimerDelegate::CreateUObject(this, &ThisClass::HandleSpawn),
-		PDZombieDispatchRules::WarningLeadSeconds, false);
-	UE_LOG(LogPDZombieDispatch, Display, TEXT("warning %d: dispatch in %.0fs"), WarningCount, PDZombieDispatchRules::WarningLeadSeconds);
+		PDZombieDispatchRules::GetWarningLeadSeconds(), false);
+	UE_LOG(LogPDZombieDispatch, Display, TEXT("warning %d: dispatch in %.0fs"), WarningCount, PDZombieDispatchRules::GetWarningLeadSeconds());
 }
 
 void UPDZombieDispatchSubsystem::HandleSpawn()
@@ -266,7 +272,7 @@ void UPDZombieDispatchSubsystem::HandleSpawn()
 	}
 	UE_LOG(LogPDZombieDispatch, Display, TEXT("dispatched %d (alive %d / cap %d)"), Spawned, GetAliveDispatchedCount(),
 		PDZombieDispatchRules::GetAliveCap(StartingPlayers));
-	ScheduleWarning(PDZombieDispatchRules::DispatchInterval - PDZombieDispatchRules::WarningLeadSeconds);
+	ScheduleWarning(PDZombieDispatchRules::GetDispatchInterval() - PDZombieDispatchRules::GetWarningLeadSeconds());
 }
 
 APDZombie* UPDZombieDispatchSubsystem::SpawnAt(APDZombieDispatchPoint& Point, const int32 Index)

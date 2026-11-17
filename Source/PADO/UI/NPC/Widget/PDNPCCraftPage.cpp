@@ -14,6 +14,8 @@
 #include "Components/Image.h"
 #include "Components/EditableTextBox.h"
 #include "Components/ScrollBox.h"
+#include "Components/SizeBox.h"
+#include "Components/WrapBox.h"
 #include "UI/Common/PDButtonBase.h"
 #include "UI/NPC/Service/PDServiceTradeBinding.h"
 #include "UI/NPC/Service/PDServiceViewModel.h"
@@ -91,6 +93,7 @@ void UPDNPCCraftPage::Refresh()
 		Quantity->OnTextCommitted.AddDynamic(this, &ThisClass::HandleCraftQuantityCommitted);
 	}
 	if (Reason) { Reason->SetText(FText::GetEmpty()); Reason->SetVisibility(ESlateVisibility::Collapsed); }
+	if (UWidget* Band = Find(TEXT("CraftActionReasonBand"))) Band->SetVisibility(ESlateVisibility::Collapsed);
 	TArray<const FPDServiceItemData*> Recipes;
 	for (FName Id : Items->GetRowNames())
 	{
@@ -172,11 +175,11 @@ void UPDNPCCraftPage::Refresh()
 			Text->SetText(Field.Value);
 			Text->SetVisibility(Field.Value.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 		}
-	if (auto* Hero = Cast<UImage>(Find(TEXT("CraftHeroImage")))) { Hero->SetBrushFromTexture(Definition->Icon, true); Hero->SetVisibility(ESlateVisibility::HitTestInvisible); }
+	if (auto* Hero = Cast<UImage>(Find(TEXT("CraftHeroImage")))) PDItemPresentation::SetItemIcon(*Hero, PDItemPresentation::ResolveItemIcon(Definition));
 	if (UWidget* HeroHost = Find(TEXT("CraftHeroSize"))) HeroHost->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 	if (auto* Owned = Cast<UCommonTextBlock>(Find(TEXT("CraftOwned"))))
 		Owned->SetText(FText::Format(NSLOCTEXT("PADO.NPC", "CraftOwnedCounts", "창고 {0}  ·  휴대 {1}"), FText::AsNumber(Inventory->CountInStash(Selected->ItemId)), FText::AsNumber(Inventory->CountByItemId(Selected->ItemId))));
-	Icon->SetBrushFromTexture(Definition->Icon);
+	PDItemPresentation::SetItemIcon(*Icon, PDItemPresentation::ResolveItemIcon(Definition));
 	Icon->SetVisibility(!ResultSlots && Definition->Icon ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	if (UWidget* IconHost = Find(TEXT("CraftIconSize"))) IconHost->SetVisibility(!ResultSlots && Definition->Icon ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	if (ResultSlots) AddItemSlot(ResultSlots, Definition, FText::AsNumber(static_cast<int64>(Selected->CraftYield) * CraftQuantity));
@@ -211,7 +214,39 @@ void UPDNPCCraftPage::Refresh()
 		const TCHAR* ReasonKey = Screen().IsBusy() ? TEXT("Status.Pending") : Screen().IsServiceLocked() ? TEXT("Reject.ReadyLocked") : !bUnlocked ? TEXT("Reject.Locked") : CraftMaximum < CraftQuantity ? TEXT("Reject.NotEnoughItems") : nullptr;
 		Reason->SetText(ReasonKey ? UPDServiceViewModel::Text(ReasonKey) : FText::GetEmpty());
 		Reason->SetVisibility(ReasonKey ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+		if (UWidget* Band = Find(TEXT("CraftActionReasonBand")))
+			Band->SetVisibility(ReasonKey ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	}
+}
+
+void UPDNPCCraftPage::UpdateRecipeGridSize()
+{
+	if (!PageView || Screen().IsDialogShown()
+		|| (Screen().GetActiveTab() != EPDServiceTab::Craft && Screen().GetActiveTab() != EPDServiceTab::CoreCraft)) return;
+	auto* Grid = Cast<UWrapBox>(PageView->GetWidgetFromName(TEXT("CraftItemSlots")));
+	const auto* Prototype = Cast<UUserWidget>(PageView->GetWidgetFromName(TEXT("CraftRecipePrototype")));
+	const auto* Reference = Prototype ? Cast<USizeBox>(Prototype->GetWidgetFromName(TEXT("SizeBox_0"))) : nullptr;
+	if (!Grid || !Reference || Grid->GetChildrenCount() == 0) return;
+	const float Available = Grid->GetCachedGeometry().GetLocalSize().X;
+	const float AuthoredWidth = Reference->GetWidthOverride();
+	const float Gap = Grid->GetInnerSlotPadding().X;
+	if (!FMath::IsFinite(Available) || Available <= 1.f || AuthoredWidth <= 1.f) return;
+	const int32 Columns = FMath::Clamp(FMath::FloorToInt((Available + Gap) / (AuthoredWidth + Gap)), 2, 3);
+	const float Width = FMath::Max(1.f, FMath::Min(AuthoredWidth, (Available - Gap * (Columns - 1)) / Columns));
+	const float WrapWidth = Columns * Width + Gap * (Columns - 1);
+	if (!Grid->UseExplicitWrapSize() || !FMath::IsNearlyEqual(Grid->GetWrapSize(), WrapWidth, .1f))
+	{
+		Grid->SetWrapSize(WrapWidth);
+		Grid->SetExplicitWrapSize(true);
+	}
+	for (UWidget* Child : Grid->GetAllChildren())
+		if (const auto* Card = Cast<UUserWidget>(Child))
+			if (auto* Size = Cast<USizeBox>(Card->GetWidgetFromName(TEXT("SizeBox_0")));
+				Size && !FMath::IsNearlyEqual(Size->GetWidthOverride(), Width, .1f))
+			{
+				Size->SetMinDesiredWidth(Width);
+				Size->SetWidthOverride(Width);
+			}
 }
 
 void UPDNPCCraftPage::ResetSelection()

@@ -25,6 +25,7 @@ public:
 	/** 실제 새 레이드가 시작되면 지난 레이드 결과가 다음 결과 화면에 보이지 않게 정리합니다. */
 	void ClearForNewRaid(const FGuid& NewRaidId);
 
+	/** 새 결과를 알립니다. 이전 결과가 정리되면 유효하지 않은 RaidId를 전달합니다. */
 	UPROPERTY(BlueprintAssignable, Category = "PADO|Raid|Result")
 	FPDRaidResultPresentationChanged OnRaidResultChanged;
 

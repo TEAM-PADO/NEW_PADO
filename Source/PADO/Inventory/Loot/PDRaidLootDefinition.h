@@ -41,10 +41,12 @@ public:
 	TArray<FPDRaidLootZone> Zones;
 
 	bool ValidateBudget(const UPDItemCatalog* Catalog, FString& OutError) const;
-	/** On failure, all supplied containers remain unchanged. Never discards excess items. */
+	/** Random bundles preserve the zone budget. Unfillable empty shells are removed by placement. Failure is atomic. */
 	bool PopulateZone(FName ZoneId, int32 StartingPlayers, const UPDItemCatalog& Catalog,
 		FRandomStream& Random, TArray<FPDItemContainer>& Containers, FString& OutError) const;
-	bool GetQuantity(const FPDRaidLootGoal& Goal, int32 StartingPlayers, int32& OutQuantity) const;
+	/** With a catalog, ammunition rounds up to whole compatible magazines. Material totals are unchanged. */
+	bool GetQuantity(const FPDRaidLootGoal& Goal, int32 StartingPlayers, int32& OutQuantity,
+		const UPDItemCatalog* Catalog = nullptr) const;
 #if WITH_EDITOR
 	virtual EDataValidationResult IsDataValid(class FDataValidationContext& Context) const override;
 #endif

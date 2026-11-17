@@ -209,6 +209,7 @@ bool APDPlayerController::InitializeNPCSessionProfile(UPDSessionProfileSubsystem
 	SetSessionProfileReady(bReady);
 	if (bReady)
 	{
+		NPCServices->RefreshQuestGoals();
 		TArray<FPDServiceCheckpointReceipt> Receipts;
 		for (const FPDSessionNPCReceipt& Entry : Profiles->FindProfile(ProfileParticipantId)->NPCReceipts) { Receipts.Add(Entry.Receipt); }
 		ClientSyncNPCProfileReceipts(Profiles->GetSessionId(), Receipts);
@@ -466,6 +467,29 @@ bool APDPlayerController::TrySaveProfileCheckpoint(FString& OutError, const bool
 	}
 	ClientSaveProfileCheckpoint(Checkpoint, bRaidExtraction);
 	return true;
+}
+
+void APDPlayerController::NotifyQuestProgressChanged()
+{
+	if(!HasAuthority() || !IsSessionProfileReady() || !NPCServices) return;
+	auto* Profiles=GetServerProfileSubsystem(); FString Error;
+	if(!Profiles || !Profiles->CaptureQuestProgress(ProfileParticipantId,*NPCServices,Error))
+	{
+		UE_LOG(LogPDSession,Warning,TEXT("Quest progress cache rejected: %s"),*Error);return;
+	}
+	bQuestProgressSavePending=true;
+	if(!GetWorldTimerManager().IsTimerActive(QuestProgressSaveTimer))
+		GetWorldTimerManager().SetTimer(QuestProgressSaveTimer,this,&ThisClass::FlushQuestProgressSave,.5f,true);
+}
+
+void APDPlayerController::FlushQuestProgressSave()
+{
+	if(bQuestProgressSavePending)
+	{
+		FString Error;
+		if(IsSessionProfileReady() && TrySaveProfileCheckpoint(Error)) bQuestProgressSavePending=false;
+	}
+	if(!bQuestProgressSavePending) GetWorldTimerManager().ClearTimer(QuestProgressSaveTimer);
 }
 
 bool APDPlayerController::TrySaveRaidStartCheckpoint(const FGuid& RaidId, FString& OutError)
@@ -767,13 +791,21 @@ void APDPlayerController::ServerLeaveStation_Implementation()
 	ClientStationRequestResult(TEXT("Leave"), bSuccess, Mode ? Error : TEXT("정거장에서만 요청할 수 있습니다."));
 }
 
-void APDPlayerController::ClientNotifyRaidResult_Implementation(bool bExtracted, bool bPartyResolved, float DeathTransitionSeconds)
+void APDPlayerController::ServerAcknowledgeRaidResult_Implementation(FGuid ResultRaidId)
+{
+	if (APDRaidGameMode* Mode = GetWorld() ? GetWorld()->GetAuthGameMode<APDRaidGameMode>() : nullptr)
+	{
+		Mode->AcknowledgeRaidResult(this, ResultRaidId);
+	}
+}
+
+void APDPlayerController::ClientNotifyRaidResult_Implementation(bool bExtracted, bool bPartyResolved)
 {
 	if (ULocalPlayer* LocalPlayer = GetLocalPlayer())
 	{
 		if (UPDUISubsystem* UI = LocalPlayer->GetSubsystem<UPDUISubsystem>())
 		{
-			UI->PresentRaidResult(bExtracted, bPartyResolved, DeathTransitionSeconds);
+			UI->PresentRaidResult(bExtracted, bPartyResolved);
 		}
 	}
 }
@@ -962,6 +994,7 @@ void APDPlayerController::SetupInputComponent()
 
 void APDPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	GetWorldTimerManager().ClearTimer(QuestProgressSaveTimer);
 	GetWorldTimerManager().ClearTimer(RegionPreparationTimer);
 	ServerRegionPreparationId.Invalidate();
 	LocalRegionAssetRequestId.Invalidate();

@@ -74,6 +74,11 @@ bool FPDRangedEnemyCoverLifecycleTest::RunTest(const FString& Parameters)
 	A->TargetSensing->RememberVisibleTarget(*Threat); // Simulate a new visual observation.
 	EnemyA->SetCoverHold(true);
 	A->RefreshSelectedCover();
+	// An exposure caused by a new observed threat position is held for the short grace (default 0.3s) before invalidation.
+	TestTrue(TEXT("A brief newly observed exposure keeps the cover during the grace"), A->IsCoverCycleCurrent(OldRevision));
+	TestTrue(TEXT("The grace keeps the reservation"), A->CombatReservation.IsSet());
+	for (int32 Step = 0; Step < 7; ++Step) World->Tick(LEVELTICK_TimeOnly, 0.05f);
+	A->RefreshSelectedCover();
 	TestFalse(TEXT("Newly observed exposure invalidates the old StateTree coordinates"), A->IsCoverCycleCurrent(OldRevision));
 	TestFalse(TEXT("Exposed cover releases its reservation immediately"), A->CombatReservation.IsSet());
 	TestTrue(TEXT("Exposure requests another search"), A->bCoverRefreshRequested);

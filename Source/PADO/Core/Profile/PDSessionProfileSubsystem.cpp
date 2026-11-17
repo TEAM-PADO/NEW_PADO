@@ -48,6 +48,13 @@ namespace PDSessionProfiles
 		SortNames(Snapshot.Progress.CompletedQuests);
 		SortNames(Snapshot.Progress.UnlockedServices);
 		SortNames(Snapshot.Progress.UnlockedRegions);
+		SortNames(Snapshot.Progress.GoalCompletedQuests);
+		for(auto& P:Snapshot.Progress.QuestObjectives) SortNames(P.VisitedTargets);
+		Snapshot.Progress.QuestObjectives.Sort([](const auto& A,const auto& B)
+			{return A.QuestId==B.QuestId ? A.ObjectiveId.LexicalLess(B.ObjectiveId) : A.QuestId.LexicalLess(B.QuestId);});
+		Snapshot.Progress.QuestHistory.Sort([](const auto& A,const auto& B)
+			{return A.Type==B.Type ? A.TargetId.LexicalLess(B.TargetId) : A.Type<B.Type;});
+		Snapshot.Progress.ProcessedQuestEvents.Sort([](const FGuid& A,const FGuid& B){return A.ToString()<B.ToString();});
 		Snapshot.Progress.ResearchLevels.RemoveAll([](const FPDServiceResearchLevel& Entry) { return Entry.Level == 0; });
 		Snapshot.Progress.ResearchLevels.Sort([](const FPDServiceResearchLevel& A, const FPDServiceResearchLevel& B)
 		{
@@ -90,7 +97,7 @@ namespace PDSessionProfiles
 		return Result;
 	}
 
-	void AppendSnapshotItems(const FPDPersonalItemSnapshot& Snapshot, TArray<FPDItemInstance>& OutItems)
+	void AppendSnapshotItems(const FPDPersonalItemSnapshot& Snapshot, TArray<FPDItemInstance>& OutItems, const bool bIncludeStash = true)
 	{
 		const auto Append = [&OutItems](const TArray<FPDItemContainerEntry>& Entries)
 		{
@@ -101,7 +108,7 @@ namespace PDSessionProfiles
 		};
 		Append(Snapshot.Inventory);
 		Append(Snapshot.Equipment);
-		Append(Snapshot.Stash);
+		if (bIncludeStash) { Append(Snapshot.Stash); }
 		Append(Snapshot.SafePocket);
 	}
 
@@ -423,6 +430,17 @@ bool UPDSessionProfileSubsystem::AcceptNPCCommittedSnapshot(const FString& Parti
 	return true;
 }
 
+bool UPDSessionProfileSubsystem::CaptureQuestProgress(const FString& ParticipantId,const UPDServiceComponent& Services,FString& OutError)
+{
+	auto* Profile=Profiles.Find(ParticipantId);
+	FPDServiceProgressData Progress;
+	if(!Profile || Profile->NPCServiceEndpoint.Get()!=&Services || Profile->NPCContext!=Services.GetPersistenceContext()
+		|| !Services.TryMakeProgressSnapshot(Progress) || Progress.Revision<Profile->RuntimeNPCProgress.Revision
+		|| !FPDProfileData::ValidatePersistentProgress(Progress,Profile->LastSelectedAbility,OutError)) return false;
+	Profile->RuntimeNPCProgress=MoveTemp(Progress);
+	return true;
+}
+
 void UPDSessionProfileSubsystem::ReplayNPCFileSaveStates(const FString& ParticipantId)
 {
 	const FPDSessionPlayerProfile* Profile = Profiles.Find(ParticipantId);
@@ -676,6 +694,10 @@ bool UPDSessionProfileSubsystem::BuildRaidResultPresentation(const FString& Part
 	PDSessionProfiles::AppendSnapshotItems(BeforeResolutionItems, BeforeResolution);
 	PDSessionProfiles::AppendSnapshotItems(FinalItems, Final);
 	for (const FPDItemInstance& Item : Final) { OutResult.FinalItems.Add(PDSessionProfiles::MakeResultItem(Item)); }
+	TArray<FPDItemInstance> Returned;
+	PDSessionProfiles::AppendSnapshotItems(FinalItems, Returned, false);
+	for (const FPDItemInstance& Item : Returned) { OutResult.ReturnedItems.Add(PDSessionProfiles::MakeResultItem(Item)); }
+	OutResult.ReturnedItemCount = PDSessionProfiles::SumQuantity(OutResult.ReturnedItems);
 	/** 시작→결과 직전 비교에서는 얻은 물품만 표시한다. 소비·사용은 손실 화면의 대상이 아니다. */
 	TArray<FPDRaidResultItem> ConsumedDuringRaid;
 	PDSessionProfiles::BuildItemDelta(StartItems, BeforeResolution, OutResult.AcquiredItems, ConsumedDuringRaid);

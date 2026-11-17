@@ -13,6 +13,7 @@
 #include "Components/ContentWidget.h"
 #include "Components/ScrollBox.h"
 #include "Components/ScrollBoxSlot.h"
+#include "Components/UniformGridSlot.h"
 #include "UI/Inventory/PDInventoryLayout.h"
 #include "UI/Inventory/PDInventoryUISettings.h"
 
@@ -77,6 +78,17 @@ void UPDEquipmentPanelWidget::NativePreConstruct()
 void UPDEquipmentPanelWidget::SetCellSize(const float CellSize)
 {
 	for (UPDEquipmentSlotWidget* SlotWidget : GetEquipmentSlots()) SlotWidget->SetCellSize(CellSize);
+}
+
+void UPDEquipmentPanelWidget::SetColumnCount(const int32 Columns)
+{
+	const TArray<UPDEquipmentSlotWidget*> Slots = {Slot_Headwear, Slot_UpperBody, Slot_Backpack, Slot_PrimaryWeapon, Slot_SecondaryWeapon};
+	for (int32 I = 0; I < Slots.Num(); ++I)
+		if (Slots[I])
+			if (auto* GridSlot = Cast<UUniformGridSlot>(Slots[I]->Slot))
+			{
+				GridSlot->SetRow(I / FMath::Max(Columns, 1)); GridSlot->SetColumn(I % FMath::Max(Columns, 1));
+			}
 }
 
 void UPDEquipmentPanelWidget::SetScreen(UPDInventoryScreenWidget* InScreen)

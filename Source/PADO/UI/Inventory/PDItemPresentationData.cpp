@@ -9,6 +9,7 @@
 #include "Item/Trait/PDItemContainerTrait.h"
 #include "AbilitySystem/Definition/PDTimedActionDefinition.h"
 #include "Engine/Texture2D.h"
+#include "Components/Image.h"
 #include "AbilitySystemGlobals.h"
 #include "AbilitySystem/Fragment/PDRestoreHealthFragment.h"
 #include "AbilitySystem/Rules/PDUserValueRules.h"
@@ -18,9 +19,25 @@
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerState.h"
 
+UTexture2D* PDItemPresentation::ResolveItemIcon(const UPDItemDefinition* Definition)
+{
+	return Definition ? Definition->Icon.Get() : nullptr;
+}
+
+void PDItemPresentation::SetItemIcon(UImage& Image, UTexture2D* Texture)
+{
+	Image.SetBrushFromTexture(Texture, true);
+	if (Texture)
+	{
+		const FVector2D Source(Texture->GetSizeX(), Texture->GetSizeY());
+		Image.SetDesiredSizeOverride(Source * (84.f / FMath::Max(Source.X, Source.Y)));
+	}
+	Image.SetVisibility(Texture ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+}
+
 namespace PDItemTooltip
 {
-	/** 규격 태그의 마지막 이름이다. Item.Caliber.Rifle → Rifle */
+	/** Player-facing names for known calibers; preserve custom tag names as fallback. */
 	FText GetCaliberName(const FGameplayTag& Caliber)
 	{
 		FString Name = Caliber.GetTagName().ToString();
@@ -29,6 +46,10 @@ namespace PDItemTooltip
 		{
 			Name.RightChopInline(LastDot + 1);
 		}
+		if (Name == TEXT("Pistol")) return NSLOCTEXT("PADO.Inventory", "CaliberPistol", "권총");
+		if (Name == TEXT("Rifle")) return NSLOCTEXT("PADO.Inventory", "CaliberRifle", "라이플");
+		if (Name == TEXT("Shotgun")) return NSLOCTEXT("PADO.Inventory", "CaliberShotgun", "샷건");
+		if (Name == TEXT("Sniper")) return NSLOCTEXT("PADO.Inventory", "CaliberSniper", "저격총");
 		return FText::FromString(Name);
 	}
 }
@@ -203,7 +224,7 @@ FPDItemActionData PDItemPresentation::MakeActions(const UObject* Context, const 
 {
 	FPDItemActionData Data;
 	Data.bSplit = !bEquipment && Item.Quantity >= 2;
-	if (bStash) return Data;
+	if (bStash) { Data.bDrop = true; return Data; }
 	const UPDItemDefinition* Definition = PDInventoryUI::FindDefinition(Context, Item);
 	Data.bHold = bEquipment && Definition && Definition->IsWeapon() && !bHeld;
 	Data.bUse = !bEquipment && Definition && Definition->CanRegisterQuickslot()

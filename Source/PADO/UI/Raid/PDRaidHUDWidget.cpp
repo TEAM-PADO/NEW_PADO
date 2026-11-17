@@ -6,6 +6,7 @@
 #include "Character/PDPlayerController.h"
 #include "Components/AudioComponent.h"
 #include "UI/Common/PDUIAudio.h"
+#include "UI/Common/PDUIAuthoredLayout.h"
 #include "UI/Raid/PDHUDContrast.h"
 
 #include "Blueprint/WidgetTree.h"
@@ -47,6 +48,8 @@ UPDRaidHUDWidget::UPDRaidHUDWidget(const FObjectInitializer& ObjectInitializer) 
 
 TSharedRef<SWidget> UPDRaidHUDWidget::RebuildWidget()
 {
+	// The configured screen and the native compatibility path share one saved layout.
+	PDUIAuthored::Install(*this, TEXT("/Game/PADO/UI/Raid/WBP_RaidHUD.WBP_RaidHUD_C"));
 	AuthoredScales.Reset();
 	AuthoredTranslations.Reset();
 	bWeaponStackInitialized = false;

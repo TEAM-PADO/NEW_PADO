@@ -7,6 +7,7 @@ struct FPDItemInstance;
 class ULocalPlayer;
 class UPDItemDefinition;
 class UTexture2D;
+class UImage;
 
 /** Display content only. Widget layout, fonts and state colors remain in existing WBP/presentation assets. */
 struct FPDItemTooltipData
@@ -38,6 +39,9 @@ struct FPDItemActionData
 
 namespace PDItemPresentation
 {
+	PADO_API UTexture2D* ResolveItemIcon(const UPDItemDefinition* Definition);
+	/** One intrinsic aspect ratio and image source for inventory, equipment and service tiles. */
+	PADO_API void SetItemIcon(UImage& Image, UTexture2D* Texture);
 	PADO_API FText MakeCategory(const UPDItemDefinition* Definition);
 	PADO_API FName GetCategoryIconKey(const UPDItemDefinition* Definition);
 	PADO_API UTexture2D* ResolveCategoryIcon(const UObject* Context, const UPDItemDefinition* Definition);

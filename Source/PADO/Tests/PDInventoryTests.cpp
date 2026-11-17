@@ -639,6 +639,27 @@ bool FPDInventoryComponentServerApiTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("불러오기에 실패하면 Revision이 그대로다."), Inventory->GetRevision(), RevisionBeforeRestore);
 
 	// 게임 인스턴스가 없는 World에서는 카탈로그를 찾지 못한다.
+	// Unloading is an atomic container command, including its ammo delivery.
+	auto* AmmoDefinition=MakeDefinition(TAG_Test_Ammo,60,.01f);
+	auto* AmmoTrait=NewObject<UPDItemAmmoTrait>(AmmoDefinition);AmmoTrait->Caliber=TAG_Test_Ammo;AmmoDefinition->Traits.Add(AmmoTrait);
+	auto* WeaponDefinition=MakeDefinition(TAG_Test_Weapon,1,1.f,12);
+	auto* Magazine=const_cast<UPDItemMagazineTrait*>(WeaponDefinition->FindTrait<UPDItemMagazineTrait>());
+	Magazine->Caliber=TAG_Test_Ammo;Magazine->StartingAmmoItemId=TAG_Test_Ammo;
+	auto* UnloadCatalog=NewObject<UPDItemCatalog>();FString UnloadError;
+	TestTrue(TEXT("Unload fixture catalog validates"),UnloadCatalog->Initialize({AmmoDefinition,WeaponDefinition},UnloadError));
+	Inventory->SetCatalogOverride(UnloadCatalog);
+	auto* StoredState=FindFProperty<FStructProperty>(UPDInventoryComponent::StaticClass(),TEXT("State"))->ContainerPtrToValuePtr<FPDInventoryReplicatedState>(Inventory);
+	StoredState->Container=FPDItemContainer(1,20.f);
+	auto LoadedWeapon=FPDItemInstance::MakeNew(TAG_Test_Weapon,1);LoadedWeapon.LoadedAmmo=7;LoadedWeapon.LoadedAmmoItemId=TAG_Test_Ammo;
+	StoredState->Container.TryAddAll(LoadedWeapon,*UnloadCatalog);
+	auto Unload=MakeCommand(*Inventory,EPDInventoryCommandType::UnloadAmmo,0,INDEX_NONE);
+	TestTrue(TEXT("No room rejects unloading without losing rounds"),Inventory->ServerExecuteCommand(Unload).Status==EPDInventoryCommandStatus::Rejected);
+	TestEqual(TEXT("Rejected unload preserves magazine"),Inventory->GetContainer().FindBySlot(0)->LoadedAmmo,7);
+	StoredState->Container=FPDItemContainer(3,20.f);StoredState->Container.TryAddAll(LoadedWeapon,*UnloadCatalog);
+	TestTrue(TEXT("Unload succeeds with space"),Inventory->ServerExecuteCommand(Unload).Status==EPDInventoryCommandStatus::Applied);
+	TestEqual(TEXT("Magazine empties"),Inventory->GetContainer().FindBySlot(0)->LoadedAmmo,0);
+	TestEqual(TEXT("All rounds return"),Inventory->CountByItemId(TAG_Test_Ammo),7);
+	Inventory->ServerExecuteCommand(Unload);TestEqual(TEXT("Replay cannot duplicate rounds"),Inventory->CountByItemId(TAG_Test_Ammo),7);
 	APDPlayerState* NoCatalogState = PDCharacterTestUtils::SpawnPlayerState(World);
 	UPDInventoryComponent* NoCatalog = NoCatalogState ? NoCatalogState->GetInventoryComponent() : nullptr;
 	TestTrue(TEXT("카탈로그가 없으면 담지 않는다."),
@@ -1285,7 +1306,7 @@ bool FPDInventoryEquipmentPickUpAndSelectTest::RunTest(const FString& Parameters
 namespace PDInventoryTests
 {
 	/** 기존 판정 API의 허용/거절을 재현한다. 실제 준비 상태 전환 구현은 건드리지 않는다. */
-	void SetExchangeAllowed(APDStationGameState& Station, APlayerState* Player, bool bAllowed)
+	void SetExchangeAllowed(APDStationGameState& Station, APlayerState* Player, bool bAllowed, APlayerState* Guest = nullptr)
 	{
 		const FStructProperty* Property = FindFProperty<FStructProperty>(
 			APDStationGameState::StaticClass(), TEXT("Snapshot"));
@@ -1294,6 +1315,7 @@ namespace PDInventoryTests
 		Snapshot->Phase = bAllowed ? EPDStationPhase::StationOpen : EPDStationPhase::Closing;
 		Snapshot->Participants.Reset();
 		Snapshot->Participants.AddDefaulted_GetRef().PlayerState = Player;
+		if (Guest) Snapshot->Participants.AddDefaulted_GetRef().PlayerState = Guest;
 	}
 }
 
@@ -1323,6 +1345,9 @@ bool FPDInventoryExchangeDropGuardTest::RunTest(const FString& Parameters)
 	Controller->PlayerState = Body->GetPlayerState();
 	Controller->SetPawn(Body);
 	SetExchangeAllowed(*Station, Body->GetPlayerState(), true);
+	UPDInventoryCommandComponent* Commands = Controller->GetInventoryCommandComponent();
+	UPDLootContainerComponent* Trash = Station->GetStationTrash();
+	Trash->SetCatalogOverride(Items.Catalog);
 	UPDHeldItemComponent* Hand = Body->GetHeldItemComponent();
 	UPDInteractionComponent* Interaction = Body->GetInteractionComponent();
 	const FPDItemInstance Material = MakeInstance(TAG_Test_Material, 15);
@@ -1358,7 +1383,10 @@ bool FPDInventoryExchangeDropGuardTest::RunTest(const FString& Parameters)
 	}
 	TestFalse(TEXT("손 버리기 확정을 거절한다."), Hand->DropHeldItemUsingSettings(FVector::ZeroVector));
 	Body->DropHeldItem();
-	Controller->GetInventoryCommandComponent()->SubmitCommand(DropMaterial);
+	Commands->SubmitCommand(DropMaterial);
+	Commands->RequestOpenStationTrash();
+	TestNull(TEXT("잠긴 정거장에서는 휴지통을 열 수 없다."), Commands->GetOpenedContainer());
+	TestTrue(TEXT("거절한 물품은 휴지통에도 생기지 않는다."), Trash->GetContainer().IsEmpty());
 	TestEqual(TEXT("거절하면 바닥 생성 처리기를 호출하지 않는다."), SpawnCalls, 0);
 	TestEqual(TEXT("거절하면 Revision이 그대로다."), Inventory->GetRevision(), RevisionBefore);
 	TestTrue(TEXT("재료 ID와 수량이 그대로다."),
@@ -1377,10 +1405,57 @@ bool FPDInventoryExchangeDropGuardTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("선택한 무기 ID를 유지한다."), HeldInstanceId(*Hand) == Second.InstanceId);
 
 	SetExchangeAllowed(*Station, Body->GetPlayerState(), true);
-	TestTrue(TEXT("다시 허용되면 재료를 버린다."), Inventory->ServerExecuteCommand(
-		MakeCommand(*Inventory, EPDInventoryCommandType::Drop, 5, INDEX_NONE, 4), DropToGround).Status ==
-			EPDInventoryCommandStatus::Applied);
+	Commands->SubmitCommand(MakeCommand(*Inventory, EPDInventoryCommandType::Drop, 5, INDEX_NONE, 4));
 	TestEqual(TEXT("버린 수량만 줄어든다."), Inventory->CountByItemId(Material.ItemId), 11);
+	TestEqual(TEXT("공용 휴지통은 100칸이다."), Trash->GetContainer().GetSlotCapacity(), 100);
+	const FPDItemInstance* Trashed = Trash->GetContainer().FindBySlot(0);
+	TestTrue(TEXT("상자를 열지 않아도 지정 수량이 휴지통에 들어간다."),
+		Trashed && Trashed->ItemId == Material.ItemId && Trashed->Quantity == 4);
+	TestEqual(TEXT("일반 인벤토리에서 버린 물품은 바닥에 생기지 않는다."),
+		FindGroundItems(World, Material.ItemId).Num(), 0);
+	Commands->RequestOpenStationTrash();
+	TestTrue(TEXT("휴지통을 메뉴에서 열면 바로 물품을 볼 수 있다."),
+		Commands->GetOpenedContainer() == Trash && Trashed &&
+		Trash->IsRevealedFor(Body->GetPlayerState(), Trashed->InstanceId));
+
+	UPDInventoryComponent* GuestInventory = nullptr;
+	ATPSCharacterBase* GuestBody = SpawnPicker(World, Items.Catalog, GuestInventory);
+	APDPlayerController* Guest = World->SpawnActor<APDPlayerController>();
+	if (Trashed && TestNotNull(TEXT("다른 참가자의 몸을 만든다."), GuestBody) &&
+		TestNotNull(TEXT("다른 참가자의 컨트롤러를 만든다."), Guest))
+	{
+		Guest->PlayerState = GuestBody->GetPlayerState();
+		Guest->SetPawn(GuestBody);
+		SetExchangeAllowed(*Station, Body->GetPlayerState(), true, Guest->PlayerState);
+		UPDInventoryCommandComponent* GuestCommands = Guest->GetInventoryCommandComponent();
+		GuestCommands->RequestOpenStationTrash();
+		TestTrue(TEXT("파티원도 같은 휴지통을 연다."), GuestCommands->GetOpenedContainer() == Trash);
+		FPDInventoryCommand Take;
+		Take.Type = EPDInventoryCommandType::TakeFromContainer;
+		Take.SourceSlot = 0;
+		Take.ExpectedSourceId = Trashed->InstanceId;
+		Take.ExpectedSourceQuantity = Trashed->Quantity;
+		GuestCommands->SubmitCommand(Take);
+		Commands->SubmitCommand(Take);
+		TestEqual(TEXT("먼저 요청한 파티원만 가져간다."), GuestInventory->CountByItemId(Material.ItemId), 4);
+		TestEqual(TEXT("늦은 요청으로 물품이 복제되지 않는다."), Inventory->CountByItemId(Material.ItemId), 11);
+		TestTrue(TEXT("가져간 묶음은 공용함에서 사라진다."), Trash->GetContainer().IsEmpty());
+	}
+
+	FPDItemContainer FullTrash = Trash->GetContainer();
+	while (FullTrash.GetUsedSlotCount() < FullTrash.GetSlotCapacity())
+	{
+		if (FullTrash.TryAddAll(MakeInstance(TAG_Test_Rare, 1), *Items.Catalog) != EPDItemContainerResult::Success) break;
+	}
+	TestEqual(TEXT("무게 제한 없이 100칸을 모두 채운다."), FullTrash.GetUsedSlotCount(), 100);
+	Trash->ServerCommitContainer(MoveTemp(FullTrash));
+	Inventory->ServerAddItem(MakeInstance(TAG_Test_Rare, 1));
+	const int32 BeforeFullDrop = Inventory->GetRevision();
+	Commands->SubmitCommand(MakeCommand(*Inventory, EPDInventoryCommandType::Drop, 0, INDEX_NONE, 1));
+	TestEqual(TEXT("가득 찬 휴지통에 버리면 인벤토리가 바뀌지 않는다."), Inventory->GetRevision(), BeforeFullDrop);
+	TestEqual(TEXT("공간이 없으면 물품을 소유한 채로 남는다."), Inventory->CountByItemId(TAG_Test_Rare), 1);
+	TestEqual(TEXT("공간이 없을 때 바닥에 물품을 만들지 않는다."), FindGroundItems(World, TAG_Test_Rare).Num(), 0);
+
 	TestTrue(TEXT("손에 없는 장착 무기도 버린다."), Inventory->ServerExecuteCommand(
 		MakeEquipmentCommand(*Inventory, EPDInventoryCommandType::DropEquipment, 0), DropToGround).Status ==
 			EPDInventoryCommandStatus::Applied);
@@ -3229,6 +3304,50 @@ bool FPDInventoryStashCommandsTest::RunTest(const FString& Parameters)
 	AdvanceWorldTime(*World, 0.3f);
 	TestNull(TEXT("죽으면 다음 검사에서 창고가 닫힌다."), Commands->GetOpenedStashAccess());
 
+	PDTestWorldUtils::DestroyTestWorld(World);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDInventoryStashDiscardTest, "PADO.Inventory.Stash.Discard",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDInventoryStashDiscardTest::RunTest(const FString& Parameters)
+{
+	using namespace PDInventoryTests;
+	FWorldContext* Context = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(Context);
+	const FQuickslotItemSet Items = MakeQuickslotItemSet();
+	UPDInventoryComponent* Inventory = nullptr;
+	auto* Body = SpawnPicker(World, Items.World.Catalog, Inventory);
+	auto* Controller = World->SpawnActor<APDPlayerController>();
+	Controller->PlayerState = Body->GetPlayerState(); Controller->SetPawn(Body); Body->Controller = Controller;
+	auto* Station = World->SpawnActor<APDStationGameState>(); World->SetGameState(Station);
+	SetExchangeAllowed(*Station, Body->GetPlayerState(), true);
+	auto* Commands = Controller->GetInventoryCommandComponent();
+	auto* Access = SpawnStashKeeper(World, FVector(150.f, 0.f, 0.f));
+	auto* Trash = Station->GetStationTrash(); Trash->SetCatalogOverride(Items.World.Catalog);
+	Inventory->ServerAddToStash(MakeInstance(TAG_Test_Material, 15));
+	const int32 Slot = FindStashSlotOf(*Inventory, TAG_Test_Material);
+	auto Drop = MakeStashCommand(*Inventory, EPDInventoryCommandType::DropFromStash, Slot, INDEX_NONE, 4);
+	Commands->SubmitCommand(Drop);
+	TestEqual(TEXT("Unopened stash cannot discard"), Inventory->CountInStash(TAG_Test_Material), 15);
+	TestTrue(TEXT("Open actual stash endpoint"), Commands->ServerOpenStash(Access));
+	auto Stale = Drop; Stale.ExpectedSourceId = FGuid::NewGuid(); Commands->SubmitCommand(Stale);
+	TestEqual(TEXT("Stale item cannot enter trash"), Trash->GetContainer().CountByItemId(TAG_Test_Material), 0);
+	Commands->SubmitCommand(Drop);
+	TestEqual(TEXT("Discard subtracts only requested stash quantity"), Inventory->CountInStash(TAG_Test_Material), 11);
+	TestEqual(TEXT("Discard reaches the shared station trash"), Trash->GetContainer().CountByItemId(TAG_Test_Material), 4);
+	TestEqual(TEXT("Discard does not route through carried storage"), Inventory->CountByItemId(TAG_Test_Material), 0);
+	const int32 Revision = Inventory->GetRevision();
+	const auto Reject = FPDInventoryDropHandler::CreateLambda([](const FPDItemInstance&) { return false; });
+	const auto Result = Inventory->ServerExecuteStashCommand(
+		MakeStashCommand(*Inventory, EPDInventoryCommandType::DropFromStash, Slot, INDEX_NONE, 3), Reject);
+	TestTrue(TEXT("Rejected destination reports failure"), Result.Status == EPDInventoryCommandStatus::DropFailed);
+	TestEqual(TEXT("Rejected destination preserves source quantity"), Inventory->CountInStash(TAG_Test_Material), 11);
+	TestEqual(TEXT("Rejected destination preserves revision"), Inventory->GetRevision(), Revision);
+	SetExchangeAllowed(*Station, Body->GetPlayerState(), false);
+	Commands->SubmitCommand(MakeStashCommand(*Inventory, EPDInventoryCommandType::DropFromStash, Slot, INDEX_NONE, 1));
+	TestEqual(TEXT("Ready lock preserves stash"), Inventory->CountInStash(TAG_Test_Material), 11);
 	PDTestWorldUtils::DestroyTestWorld(World);
 	return true;
 }

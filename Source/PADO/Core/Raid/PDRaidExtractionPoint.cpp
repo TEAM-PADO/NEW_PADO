@@ -1,4 +1,6 @@
 #include "Core/Raid/PDRaidExtractionPoint.h"
+#include "NPC/Service/PDServiceComponent.h"
+#include "Core/Raid/PDRaidGameState.h"
 
 #include "Components/BoxComponent.h"
 #include "Engine/World.h"
@@ -123,6 +125,31 @@ void APDRaidExtractionPoint::TrackPlayer(APawn* Pawn)
 		*GetNameSafe(this), *ExitId.ToString(), *GetNameSafe(Controller), *GetNameSafe(Pawn),
 		ExtractionDuration, Stay.EndServerTime, OnExtractionStartRequested.IsBound() ? 1 : 0);
 	OnExtractionStartRequested.Broadcast(Controller, Pawn, ExitId, ExtractionDuration, Stay.EndServerTime);
+	ReportQuestVisit(*Pawn);
+}
+
+void APDRaidExtractionPoint::RefreshQuestVisits()
+{
+	if(!CanDetectPlayers()) return;
+	TArray<AActor*> Players;ExtractionBox->GetOverlappingActors(Players,APawn::StaticClass());
+	for(auto* Actor:Players) if(auto* Pawn=Cast<APawn>(Actor)) ReportQuestVisit(*Pawn);
+}
+
+void APDRaidExtractionPoint::ReportQuestVisit(APawn& Pawn)
+{
+	if(!CanDetectPlayers()) return;
+	if(auto* Service=UPDServiceComponent::Find(Pawn.GetPlayerState()))
+		if(const auto* State=GetWorld()->GetGameState<APDRaidGameState>())
+		{
+			const auto* Participant=State->FindRaidParticipant(Pawn.GetPlayerState());
+			if(!Participant || (Participant->State!=EPDRaidParticipantState::Active && Participant->State!=EPDRaidParticipantState::Extracting)) return;
+			FGuid RaidId;int32 Players=0;const auto* Targets=Service->GetQuestTargets();
+			if(Targets && State->TryGetRaidStartInfo(RaidId,Players)) for(FName Id:Targets->GetRowNames())
+			{
+				const auto* Target=Targets->FindRow<FPDQuestTargetData>(Id,TEXT("Quest exit visit"),false);
+				if(Target && Target->Type==EPDQuestObjectiveType::Visit && Target->ExtractionId==ExitId) Service->RecordQuestVisit(Id,RaidId);
+			}
+		}
 }
 
 void APDRaidExtractionPoint::CancelPlayer(const TWeakObjectPtr<APlayerController>& Controller)

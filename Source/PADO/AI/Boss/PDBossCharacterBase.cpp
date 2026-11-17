@@ -7,6 +7,9 @@
 #include "GameFramework/PlayerState.h"
 #include "Net/UnrealNetwork.h"
 #include "TimerManager.h"
+#include "Engine/World.h"
+#include "Core/Raid/PDRaidGameState.h"
+#include "NPC/Service/PDServiceComponent.h"
 
 APDBossCharacterBase::APDBossCharacterBase(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
@@ -157,6 +160,16 @@ void APDBossCharacterBase::FinalizeDeath()
 	EncounterPhase = EPDBossEncounterPhase::Dead;
 	NotifyPhaseChanged(PreviousPhase);
 	OnBossDied.Broadcast(this);
+	if(const auto* State=GetWorld()->GetGameState<APDRaidGameState>())
+	{
+		FGuid RaidId;int32 Players=0;
+		if(State->TryGetRaidStartInfo(RaidId,Players))
+		{
+			TArray<APlayerState*> Contributors;GetDamageContributors(Contributors);
+			const FGuid EventId=FGuid::NewGuid();
+			for(auto* Player:Contributors) if(auto* Service=UPDServiceComponent::Find(Player)) Service->RecordQuestKill(*this,RaidId,EventId);
+		}
+	}
 }
 
 void APDBossCharacterBase::OnRep_EncounterPhase(const EPDBossEncounterPhase PreviousPhase)

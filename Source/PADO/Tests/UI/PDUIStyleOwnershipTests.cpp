@@ -19,6 +19,9 @@
 #include "Inventory/PDItemContainer.h"
 #include "ICommonInputModule.h"
 #include "UI/Common/PDButtonBase.h"
+#include "CommonTextBlock.h"
+#include "Components/Image.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "UI/Common/PDUITheme.h"
 #include "UI/PDPrimaryLayoutWidget.h"
 #include "UI/NPC/Service/PDServiceViewModel.h"
@@ -32,6 +35,8 @@
 #include "UI/Inventory/PDItemActionMenuWidget.h"
 #include "UI/Inventory/PDInventoryUISettings.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
+#include "UI/Inventory/PDInventoryPartWidget.h"
+#include "UI/Inventory/PDInventoryPresentation.h"
 #include "UI/NPC/Widget/PDTradeInventoryPanel.h"
 #include "UObject/UnrealType.h"
 
@@ -73,6 +78,7 @@ bool FPDUIDesignerStyleTest::RunTest(const FString&)
 		TEXT("/Game/PADO/UI/Common/WBP_PDButton"),
 		TEXT("/Game/PADO/UI/Settings/WBP_SettingsButton"),
 		TEXT("/Game/PADO/UI/Settings/WBP_SettingRowFrame"),
+		TEXT("/Game/PADO/UI/Journal/WBP_JournalRecordCard"),
 		TEXT("/Game/PADO/UI/Inventory/WBP_InventorySection"),
 		TEXT("/Game/PADO/UI/Inventory/WBP_InventoryCell"),
 		TEXT("/Game/PADO/UI/Inventory/WBP_ItemActionMenu"),
@@ -96,8 +102,16 @@ bool FPDUIDesignerStyleTest::RunTest(const FString&)
 			if (!TestNotNull(TEXT("Authored text remains in the runtime tree"), Actual)) return;
 			++ComparedTexts;
 			const FString Label = FString::Printf(TEXT("%s / %s"), Path, *Template->GetName());
-			TestTrue(Label + TEXT(" keeps authored font"), Actual->GetFont() == Expected->GetFont());
-			TestTrue(Label + TEXT(" keeps authored color"), Actual->GetColorAndOpacity() == Expected->GetColorAndOpacity());
+			FSlateFontInfo ExpectedFont=Expected->GetFont();FSlateColor ExpectedColor=Expected->GetColorAndOpacity();
+			// Explicit presentation/style assets are authored design owners too.
+			if(Cast<UPDInventoryPartWidget>(Widget))
+				for(const auto& Part:PDInventoryUI::GetPresentation(Widget).Appearance)
+					if(Part.WidgetClass && Widget->IsA(Part.WidgetClass))for(const auto& Value:Part.Widgets)
+						if(Value.WidgetName==Template->GetFName()){if(Value.bOverrideFont)ExpectedFont=Value.Font;if(Value.bOverrideTextColor)ExpectedColor=Value.TextColor;}
+			if(const auto* Button=Cast<UPDButtonBase>(Widget);Button && Button->bUseStyleTextColor && Template->GetFName()==TEXT("Text_Label"))
+				if(const auto* Style=Button->GetStyle())if(const auto* TextStyle=Style->NormalTextStyle.GetDefaultObject())ExpectedColor=FSlateColor(TextStyle->Color);
+			TestTrue(Label + TEXT(" keeps authored font"), Actual->GetFont() == ExpectedFont);
+			TestTrue(Label + TEXT(" keeps authored color"), Actual->GetColorAndOpacity() == ExpectedColor);
 		});
 		if (!FString(Path).EndsWith(TEXT("WBP_InventoryCell")))
 			TestTrue(TEXT("At least one authored text was compared"), ComparedTexts > 0);
@@ -139,6 +153,13 @@ bool FPDUIThemeBoundaryTest::RunTest(const FString&)
 	return true;
 }
 
+struct FPDButtonFocusAccess : UPDButtonBase
+{
+	using UPDButtonBase::NativeOnAddedToFocusPath;
+	using UPDButtonBase::NativeOnRemovedFromFocusPath;
+	using UPDButtonBase::NativeOnUnhovered;
+};
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDUIButtonStylePriorityTest, "PADO.UI.StyleOwnership.ButtonPriority",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
@@ -169,6 +190,22 @@ bool FPDUIButtonStylePriorityTest::RunTest(const FString&)
 	Unstyled->SetPresentationStyle(Override);
 	Unstyled->SetPresentationStyle(nullptr);
 	TestTrue(TEXT("An originally empty preset resets cached brushes to CommonUI defaults"), Unstyled->GetStyle()->GetClass() == UCommonButtonStyle::StaticClass());
+
+	Button->SetIsSelectable(false);
+	Button->bAccentNavigationFocusOnly = true;
+	Button->bUseAuthoredInteractionFx = true;
+	auto* Image = Cast<UImage>(Button->GetWidgetFromName(TEXT("FX_Interaction")));
+	if (TestNotNull(TEXT("Focus regression exercises the authored accent"), Image))
+	{
+		auto* Effect = Image->GetDynamicMaterial();
+		if (!TestNotNull(TEXT("Focus regression uses a real accent material"), Effect)) return false;
+		(Button->* &FPDButtonFocusAccess::NativeOnAddedToFocusPath)(FFocusEvent(EFocusCause::Mouse, 0));
+		(Button->* &FPDButtonFocusAccess::NativeOnUnhovered)();
+		TestEqual(TEXT("Mouse-click focus does not latch hover after leaving"), Effect->K2_GetScalarParameterValue(TEXT("Attention")), 0.f);
+		(Button->* &FPDButtonFocusAccess::NativeOnAddedToFocusPath)(FFocusEvent(EFocusCause::Navigation, 0));
+		TestEqual(TEXT("Navigation still receives a visible focus accent"), Effect->K2_GetScalarParameterValue(TEXT("Attention")), 1.f);
+		(Button->* &FPDButtonFocusAccess::NativeOnRemovedFromFocusPath)(FFocusEvent(EFocusCause::Cleared, 0));
+	}
 	return true;
 }
 
@@ -207,7 +244,14 @@ bool FPDUIInventoryStateStyleTest::RunTest(const FString&)
 	const FSlateBrush AuthoredBrush = TileBorder->Background;
 	Tile->SetPreviewHovered(true);
 	Tile->TakeWidget();
-	TestEqual(TEXT("Initial construction preserves an already requested hover state"), TileBorder->Background.OutlineSettings.Width, 2.f);
+	if(Trade.bShowItemHoverOutline)
+		TestEqual(TEXT("Initial construction preserves the configured static hover frame"),TileBorder->Background.OutlineSettings.Width,Trade.ItemStateOutlineWidth);
+	else
+	{
+		TestTrue(TEXT("Initial construction keeps the authored frame under exterior hover"),TileBorder->Background==AuthoredBrush);
+		auto* Effect=CastChecked<UImage>(Tile->GetWidgetFromName(TEXT("FX_Interaction")))->GetDynamicMaterial();
+		TestEqual(TEXT("Initial construction preserves requested exterior hover"),Effect->K2_GetScalarParameterValue(TEXT("Attention")),1.f);
+	}
 	Tile->SetPreviewHovered(false);
 	TestTrue(TEXT("Hover reset restores the authored item outline"), TileBorder->Background == AuthoredBrush);
 

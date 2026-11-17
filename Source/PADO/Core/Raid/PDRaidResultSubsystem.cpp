@@ -24,10 +24,11 @@ void UPDRaidResultSubsystem::PublishConfirmedResult(const FPDRaidResultPresentat
 	LatestResult = Result;
 	bHasLatestResult = true;
 	UE_LOG(LogPDSession, Display,
-		TEXT("PD.Raid.ResultPresentation.ClientStored: Raid=%s Extracted=%d EndReason=%s PartyResolved=%d Acquired=%d Final=%d Lost=%d"),
+		TEXT("PD.Raid.ResultPresentation.ClientStored: Raid=%s Extracted=%d EndReason=%s PartyResolved=%d Acquired=%d Final=%d Lost=%d HasKillCount=%d KillCount=%d"),
 		*LatestResult.RaidId.ToString(EGuidFormats::Digits), LatestResult.bExtracted,
 		PDRaidResultPresentation::ToLogString(LatestResult.EndReason), LatestResult.bPartyResolved,
-		LatestResult.AcquiredItemCount, LatestResult.FinalItemCount, LatestResult.LostItemCount);
+		LatestResult.AcquiredItemCount, LatestResult.FinalItemCount, LatestResult.LostItemCount,
+		LatestResult.bHasKillCount, LatestResult.KillCount);
 	OnRaidResultChanged.Broadcast(LatestResult);
 }
 
@@ -43,5 +44,6 @@ void UPDRaidResultSubsystem::ClearForNewRaid(const FGuid& NewRaidId)
 	{
 		LatestResult = FPDRaidResultPresentation();
 		bHasLatestResult = false;
+		OnRaidResultChanged.Broadcast(LatestResult);
 	}
 }

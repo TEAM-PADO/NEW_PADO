@@ -21,7 +21,7 @@
 namespace
 {
 	FText FrontEndText(const TCHAR* Key) { return UPDFrontEndViewModel::Text(Key); }
-	const FName Pages[] = {TEXT("Main"), TEXT("Start"), TEXT("Multi"), TEXT("Create"), TEXT("Join"), TEXT("Password")};
+	const FName FrontEndPages[] = {TEXT("Main"), TEXT("Start"), TEXT("Multi"), TEXT("Create"), TEXT("Join"), TEXT("Password")};
 	void Show(UWidget* Widget, bool bShow)
 	{
 		if (Widget) Widget->SetVisibility(bShow ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
@@ -122,6 +122,8 @@ void UPDFrontEndWidget::BindControls()
 	BindButton(TEXT("Button_SlotLoad"), [this] { Submit(EPDFrontEndOperation::LoadSlot); });
 	BindButton(TEXT("Button_SlotDelete"), [this] { ConfirmDelete(); });
 	BindButton(TEXT("Button_SlotCreate"), [this] { Submit(EPDFrontEndOperation::CreateSlot); });
+	if (FindButton(TEXT("Button_SlotRefresh")))
+		BindButton(TEXT("Button_SlotRefresh"), [this] { Query(EPDFrontEndOperation::QuerySlots); });
 	BindButton(TEXT("Button_MultiCreate"), [this] { Page=TEXT("Create"); Render(); });
 	BindButton(TEXT("Button_MultiJoin"), [this] { ShowJoinGame(); });
 	BindButton(TEXT("Button_JoinContinue"), [this] { if (ViewModel) ViewModel->ContinueSelectedJoin(); });
@@ -136,7 +138,7 @@ void UPDFrontEndWidget::BindControls()
 	BindButton(TEXT("Button_PasswordJoin"), [this] { Submit(EPDFrontEndOperation::JoinSession); });
 	BindButton(TEXT("Button_JoinRetryCleanup"), [this] { if (ViewModel) ViewModel->RetryJoinCleanup(); });
 	BindButton(TEXT("Button_JoinRecoveryCancel"), [this] { if (ViewModel) ViewModel->CancelPendingJoin(); });
-	for (const FName Name : Pages)
+	for (const FName Name : FrontEndPages)
 		BindButton(FName(*(TEXT("Button_")+Name.ToString()+TEXT("Back"))), [this] { NativeOnHandleBackAction(); });
 	SessionSearch->OnTextChanged.AddUniqueDynamic(this, &ThisClass::HandleSessionSearchChanged);
 	SessionSearch->OnTextCommitted.AddUniqueDynamic(this, &ThisClass::HandleSessionSearchCommitted);
@@ -217,7 +219,7 @@ void UPDFrontEndWidget::Render()
 	const bool bCleanup=ViewModel && ViewModel->bJoinCleanupFailed && (Page==TEXT("Join") || Page==TEXT("Password"));
 	const FName VisiblePage=bCleanup ? FName(TEXT("Join")) : Page;
 	int32 Index=0;
-	for (int32 I=0; I<UE_ARRAY_COUNT(Pages); ++I) if (Pages[I]==VisiblePage) Index=I;
+	for (int32 I=0; I<UE_ARRAY_COUNT(FrontEndPages); ++I) if (FrontEndPages[I]==VisiblePage) Index=I;
 	Switcher_Pages->SetActiveWidgetIndex(Index);
 	Show(Image_Background, bUseMenuBackground);
 	Show(Image_InGameDim, !bUseMenuBackground);
@@ -233,7 +235,8 @@ void UPDFrontEndWidget::Render()
 	SessionSearch->SetIsReadOnly(false);
 	RenderSlots();
 	RenderMultiplayer();
-	for (const FName Name : Pages)
+	RenderPresentation();
+	for (const FName Name : FrontEndPages)
 	{
 		if (auto* Back=FindButton(FName(*(TEXT("Button_")+Name.ToString()+TEXT("Back")))))
 		{
@@ -310,6 +313,7 @@ void UPDFrontEndWidget::HandleSessionSearchChanged(const FText& Text)
 {
 	DraftSessionSearch=Text.ToString();
 	RenderSessionResults();
+	RenderPresentation();
 }
 
 void UPDFrontEndWidget::HandleSessionSearchCommitted(const FText& Text, ETextCommit::Type CommitMethod)
@@ -333,7 +337,18 @@ void UPDFrontEndWidget::RenderSessionResults()
 	{
 		auto* Button=PDUIAuthored::Clone(*this,SessionRowTemplate.Get());
 		Button->SetVisibility(ESlateVisibility::Visible);
-		Button->SetButtonText(FText::Format(FrontEndText(Entry.bRequiresPassword ? TEXT("Session.ProtectedFormat") : TEXT("Session.Format")),Entry.DisplayName,Entry.Players,Entry.Capacity));
+		// The authored row owns column widths/fonts. Older views keep the single-label format.
+		if (auto* Count=Cast<UCommonTextBlock>(Button->GetWidgetFromName(TEXT("Text_Players"))))
+		{
+			Button->SetButtonText(Entry.DisplayName);
+			Count->SetText(FText::Format(FrontEndText(TEXT("Session.PlayerCount")),Entry.Players,Entry.Capacity));
+			if (auto* Access=Cast<UCommonTextBlock>(Button->GetWidgetFromName(TEXT("Text_Access"))))
+				Access->SetText(FrontEndText(Entry.bRequiresPassword ? TEXT("Room.ProtectedShort") : TEXT("Room.PublicShort")));
+			if (auto* Action=Cast<UCommonTextBlock>(Button->GetWidgetFromName(TEXT("Text_Action"))))
+				Action->SetText(FrontEndText(Entry.Players>=Entry.Capacity ? TEXT("Session.FullShort") : !Entry.bCanJoin ? TEXT("Session.UnavailableShort") : TEXT("Session.Join")));
+		}
+		else Button->SetButtonText(FText::Format(FrontEndText(Entry.bRequiresPassword ? TEXT("Session.ProtectedFormat") : TEXT("Session.Format")),Entry.DisplayName,Entry.Players,Entry.Capacity));
+		Button->SetToolTipText(FText::Format(FrontEndText(Entry.bRequiresPassword ? TEXT("Session.ProtectedFormat") : TEXT("Session.Format")),Entry.DisplayName,Entry.Players,Entry.Capacity));
 		Button->SetIsEnabled(Entry.bCanJoin && Entry.Players<Entry.Capacity);
 		Button->OnClicked().AddWeakLambda(this,[this,Id=Entry.SessionId] { SelectedSession=Id; Submit(EPDFrontEndOperation::JoinSession); });
 		auto* RowSlot=SessionResults->AddChildToVerticalBox(Button);

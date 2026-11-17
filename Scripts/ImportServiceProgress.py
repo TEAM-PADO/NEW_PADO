@@ -1,13 +1,16 @@
-"""Project PM quest/research CSVs into NPC-owned tables; preserve unresolved item IDs as names.
-Updates only DT_ServiceQuests, DT_ServiceResearch and ST_Service source/asset. No tags or PM edits.
+"""Full preflight before writing service tables/strings. Saved player progress is never imported.
+Default source: Plan/데이터/ServiceQuests.json. Explicit planning projection: main(source='plan').
 """
 import csv
 import io
 import json
+import sys
 from pathlib import Path
 import unreal
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / 'Scripts'))
+from ServiceQuestData import parse_prerequisites, check_prerequisite_cycles, plan_rows, validate
 PM = ROOT / 'Plan' / '데이터'
 STRINGS = ROOT / 'Scripts' / 'Localization' / 'ST_Service.csv'
 
@@ -17,10 +20,16 @@ def read(path):
         return list(csv.DictReader(stream))
 
 
+def export(name):
+    table = unreal.load_asset('/Game/PADO/NPC/' + name)
+    return json.loads(unreal.DataTableFunctionLibrary.export_data_table_to_json_string(table)) if table else []
+
+
 def save_table(name, struct_name, rows):
     folder = '/Game/PADO/NPC'
-    path = folder + '/' + name
-    table = unreal.load_asset(path) if unreal.EditorAssetLibrary.does_asset_exist(path) else None
+    table = unreal.load_asset(folder + '/' + name)
+    if table and export(name) == rows:
+        return
     if not table:
         factory = unreal.DataTableFactory()
         factory.set_editor_property('struct', unreal.load_object(None, '/Script/PADO.' + struct_name))
@@ -30,138 +39,132 @@ def save_table(name, struct_name, rows):
     unreal.EditorAssetLibrary.save_loaded_asset(table, only_if_is_dirty=False)
 
 
-item_rows = read(PM / 'Items.csv')
-items = {row['Name']: row['ItemId'] for row in item_rows}
-quests = read(PM / 'Quests.csv')
-# The current runtime row has no event objectives or money rewards. Reject the
-# expanded PM data before importing strings or tables, so empty Materials never
-# turns an exploration/boss quest into an immediately claimable submission.
-unsupported_quests = [row['Name'] for row in quests if
-                      row.get('ObjectiveType', 'Submit') != 'Submit'
-                      or int(row.get('RewardMoney') or 0) != 0
-                      or row.get('GoalUnlockRegions')
-                      or ':GoalCompleted' in row['Prerequisite']]
-if unsupported_quests:
-    raise RuntimeError(
-        'Quest data requires event-objective, GoalCompleted, money-reward and goal-region-unlock '
-        'runtime integration before import. No strings or tables were changed. Affected quests: '
-        + ', '.join(unsupported_quests))
-research = read(PM / 'Research.csv')
-cost_rows = sorted(read(PM / 'ResearchCost.csv'), key=lambda row: int(row['Level']))
-if [int(row['Level']) for row in cost_rows] != list(range(1, len(cost_rows) + 1)):
-    raise RuntimeError('Research costs must cover consecutive levels')
-costs = [int(row['CoreCost']) for row in cost_rows]
-if not costs or any(cost <= 0 for cost in costs):
-    raise RuntimeError('Research costs must be positive')
-strings = {row['Key']: row['SourceString'] for row in read(STRINGS)}
-for row in item_rows:
-    strings['Item.' + row['ItemId']] = row['DisplayName']
-titles = dict(zip(
-    ['Quest_FirstAmmo', 'Quest_FirstCore', 'Quest_Shotgun', 'Quest_Rifle', 'Quest_Sniper',
-     'Quest_ArmorT2', 'Quest_BackpackT2', 'Quest_ArmorT3', 'Quest_BackpackT3', 'Quest_Boss_CityHall'],
-    ['첫 탄약', '첫 코어', '샷건', '라이플', '스나이퍼', '2단계 방어구', '2단계 가방', '3단계 방어구', '3단계 가방', '시청 보스']))
+def main(source='runtime', dry_run=False):
+    if source not in ('runtime', 'plan'):
+        raise ValueError('source must be runtime or plan')
+    item_source = read(PM / 'Items.csv')
+    items = {r['Name']: r['ItemId'] for r in item_source}
+    previous = {r['Name']: r for r in export('DT_ServiceQuests')}
+    npcs = export('DT_NPCs')
+    flow_settings = unreal.get_default_object(unreal.load_class(None, '/Script/PADO.PDGameFlowSettings'))
+    regions = {str(r.get_editor_property('RegionId')) for r in flow_settings.get_editor_property('Regions')}
+    targets = {}
+    for raw in read(PM / 'QuestTargets.csv'):
+        name = raw['Name']
+        if not name or name in targets:
+            raise ValueError('Empty/duplicate target: ' + name)
+        row = {k: raw[k] for k in ('Type', 'RegionId', 'DisplayName', 'ActorClass', 'ExtractionId')}
+        if row['Type'] not in ('Visit', 'Kill', 'Extract') or (row['RegionId'] and row['RegionId'] not in regions):
+            raise ValueError('Unknown target type/region: ' + name)
+        if row['Type'] == 'Kill':
+            cls = unreal.load_class(None, row['ActorClass']) if row['ActorClass'] else None
+            if not cls or not isinstance(unreal.get_default_object(cls), unreal.PDAICharacterBase):
+                raise ValueError('Kill target needs a real AI class: ' + name)
+        elif row['Type'] == 'Visit':
+            actor = unreal.load_object(None, raw['ActorPath']) if raw.get('ActorPath') else None
+            if not actor:
+                raise ValueError('Visit target has no actual placed actor: ' + name)
+            if row['ExtractionId']:
+                if not isinstance(actor, unreal.PDRaidExtractionPoint) or str(actor.get_editor_property('ExitId')) != row['ExtractionId']:
+                    raise ValueError('Placed extraction ID mismatch: ' + name)
+            elif not isinstance(actor, unreal.PDQuestVisitPoint) or str(actor.get_editor_property('TargetId')) != name:
+                raise ValueError('Placed visit TargetId mismatch: ' + name)
+        targets[name] = row
+    rows = json.loads((PM / 'ServiceQuests.json').read_text(encoding='utf-8-sig'))
+    if source == 'plan':
+        rows = plan_rows(read(PM / 'Quests.csv'), items, previous)
+    if not set(previous).issubset({r['Name'] for r in rows}):
+        raise ValueError('Quest ID removal needs an explicit save migration; no assets changed')
+    definitions = unreal.AssetRegistryHelpers.get_asset_registry().get_assets_by_class(
+        unreal.TopLevelAssetPath('/Script/PADO', 'PDItemDefinition'), True)
+    runtime_items = {str(a.get_asset().get_editor_property('ItemId').get_editor_property('TagName')) for a in definitions}
+    validate(rows, targets, {r['Name'] for r in npcs}, regions, runtime_items)
+    for row in rows:
+        old_goals = {g['Id'] for g in previous.get(row['Name'], {}).get('Objectives', [])}
+        if not old_goals.issubset({g['Id'] for g in row.get('Objectives', [])}):
+            raise ValueError('Objective ID removal needs an explicit save migration: ' + row['Name'])
+    # NPC services, portraits and other authored fields stay on their existing rows.
+    # The explicit quest assignment/order comes from the same authoring source as the rollout.
+    npc_source = read(PM / 'NPCs.csv')
+    if len({r['Name'] for r in npc_source}) != len(npc_source):
+        raise ValueError('Duplicate NPC source ID')
+    assignments = {r['Name']: [q for q in r['Quests'].split(';') if q] for r in npc_source}
+    if set(assignments) != {r['Name'] for r in npcs}:
+        raise ValueError('NPC source IDs differ from the existing runtime NPCs')
+    for npc in npcs:
+        ids = assignments[npc['Name']]
+        owned = {r['Name'] for r in rows if r['NpcId'] == npc['Name']}
+        if len(ids) != len(set(ids)) or set(ids) != owned:
+            raise ValueError('NPC quest assignment mismatch: ' + npc['Name'])
+        npc['Quests'] = ids
+    strings = {r['Key']: r['SourceString'] for r in read(STRINGS)}
+    allowed = {'Name', 'NpcId', 'TitleKey', 'AcceptLineKey', 'CompleteLineKey', 'Artwork', 'BriefingKey', 'RecordTextKey',
+               'RegionId', 'DisplayOrder', 'Objectives', 'RewardMoney', 'GoalUnlockRegions', 'Prerequisites',
+               'Materials', 'Rewards', 'UnlockItems', 'UnlockServices', 'UnlockRegions', 'bAutoAccept'}
+    compiled = []
+    for raw in rows:
+        row = dict(raw)
+        old = previous.get(row['Name'], {})
+        key = 'Quest.' + row['Name']
+        for content, field, suffix in [('Title', 'TitleKey', '.Title'), ('AcceptLine', 'AcceptLineKey', '.Accept'),
+                                       ('CompleteLine', 'CompleteLineKey', '.Complete'), ('Briefing', 'BriefingKey', '.Briefing'),
+                                       ('RecordText', 'RecordTextKey', '.Record')]:
+            if content in row:
+                row[field] = key + suffix if row[content] else ''
+                if row[content]:
+                    strings[key + suffix] = row[content]
+            elif field not in row:
+                row[field] = old.get(field, '')
+            if row.get(field) and row[field] not in strings:
+                raise ValueError('%s: missing text key %s' % (row['Name'], row[field]))
+        row.setdefault('Artwork', old.get('Artwork', ''))
+        if row['Artwork'] and row['Artwork'] != 'None' and not unreal.EditorAssetLibrary.does_asset_exist(row['Artwork']):
+            raise ValueError('%s: artwork does not exist' % row['Name'])
+        if row['Artwork'] and row['Artwork'] != 'None':
+            artwork = unreal.load_asset(row['Artwork'])
+            if not isinstance(artwork, unreal.Texture2D):
+                raise ValueError('%s: artwork must be a Texture2D' % row['Name'])
+            row['Artwork'] = artwork.get_path_name()
+        compiled.append({k: v for k, v in row.items() if k in allowed})
+    cost_rows = sorted(read(PM / 'ResearchCost.csv'), key=lambda r: int(r['Level']))
+    if [int(r['Level']) for r in cost_rows] != list(range(1, len(cost_rows) + 1)):
+        raise ValueError('Research costs must cover consecutive levels')
+    costs = [int(r['CoreCost']) for r in cost_rows]
+    if not costs or any(c <= 0 for c in costs):
+        raise ValueError('Research costs must be positive')
+    research_rows = []
+    for row in read(PM / 'Research.csv'):
+        key = 'Research.' + row['Name']
+        strings[key + '.Title'], strings[key + '.Unit'] = row['DisplayName'], row['Unit']
+        research_rows.append(dict(Name=row['Name'], TitleKey=key + '.Title', UnitKey=key + '.Unit',
+                                  bPercent=row['Mode'] == 'Percent', Values=[float(row['Value' + str(n)]) for n in range(1, len(costs) + 1)],
+                                  Costs=costs, CostItemId=items['Core_Lesser']))
+    for row in item_source:
+        strings.setdefault('Item.' + row['ItemId'], row['DisplayName'])
+    for struct, values in [('PDServiceQuestData', compiled), ('PDQuestTargetData', [dict(Name=k, **v) for k, v in targets.items()]),
+                           ('PDServiceResearchData', research_rows), ('PDNPCData', npcs)]:
+        transient = unreal.new_object(unreal.DataTable, outer=unreal.find_object(None, '/Engine/Transient'))
+        row_struct = unreal.load_object(None, '/Script/PADO.' + struct)
+        if not unreal.DataTableFunctionLibrary.fill_data_table_from_json_string(transient, json.dumps(values, ensure_ascii=False), row_struct):
+            raise ValueError('Data preflight failed: ' + struct)
+    if dry_run:
+        return compiled
+    output = io.StringIO(newline='')
+    writer = csv.writer(output, lineterminator='\r\n')
+    writer.writerow(['Key', 'SourceString'])
+    writer.writerows(strings.items())
+    STRINGS.write_bytes(output.getvalue().encode('utf-8'))
+    table = unreal.load_asset('/Game/PADO/UI/Localization/ST_Service')
+    if not table or not unreal.StringTableLibrary.import_table_from_csv_file(unreal.StringTableLibrary.get_table_id(table), str(STRINGS)):
+        raise RuntimeError('Failed importing ST_Service')
+    unreal.EditorAssetLibrary.save_loaded_asset(table, only_if_is_dirty=False)
+    save_table('DT_ServiceQuests', 'PDServiceQuestData', compiled)
+    save_table('DT_QuestTargets', 'PDQuestTargetData', [dict(Name=k, **v) for k, v in targets.items()])
+    save_table('DT_ServiceResearch', 'PDServiceResearchData', research_rows)
+    save_table('DT_NPCs', 'PDNPCData', npcs)
+    unreal.log('ImportServiceProgress: %d quests, %d targets; saved progress unchanged' % (len(compiled), len(targets)))
+    return compiled
 
 
-def item_list(value):
-    result = []
-    for token in filter(None, value.split(';')):
-        name, count = token.rsplit(':', 1)
-        count = int(count)
-        if count <= 0:
-            raise RuntimeError('Invalid item count: ' + token)
-        result.append({'ItemId': items[name], 'Count': count})
-    return result
-
-
-def parse_prerequisites(owner, value, known_quests):
-    """`A&B|C:Accepted` -> OR of AND groups. `A` = A:Completed; `&` binds before `|`.
-    No parentheses, spaces or empty tokens. Unknown quest, bad state or self reference fails."""
-    if not value:
-        return []
-    if any(char.isspace() or char in '()' for char in value):
-        raise RuntimeError('%s: spaces/parentheses are not allowed in prerequisite "%s"' % (owner, value))
-    groups = []
-    for group in value.split('|'):
-        requirements = []
-        for token in group.split('&'):
-            name, separator, state = token.partition(':')
-            if not separator:
-                state = 'Completed'
-            if not name or state not in ('Completed', 'Accepted'):
-                raise RuntimeError('%s: invalid prerequisite token "%s" in "%s"' % (owner, token, value))
-            if name not in known_quests:
-                raise RuntimeError('%s: unknown prerequisite quest "%s"' % (owner, name))
-            if name == owner:
-                raise RuntimeError('%s: quest cannot require itself' % owner)
-            requirements.append({'QuestId': name, 'State': state})
-        groups.append({'AllOf': requirements})
-    return groups
-
-
-def check_prerequisite_cycles(groups_by_quest):
-    """Any reference (completed or accepted) counts as an edge; a cycle can never open."""
-    visiting, done = set(), set()
-
-    def visit(quest, path):
-        if quest in done:
-            return
-        if quest in visiting:
-            raise RuntimeError('Prerequisite cycle: ' + ' -> '.join(path[path.index(quest):] + [quest]))
-        visiting.add(quest)
-        for group in groups_by_quest.get(quest, []):
-            for requirement in group['AllOf']:
-                visit(requirement['QuestId'], path + [quest])
-        visiting.discard(quest)
-        done.add(quest)
-
-    for quest in groups_by_quest:
-        visit(quest, [])
-
-
-quest_rows = []
-known_quests = {row['Name'] for row in quests}
-prerequisites_by_quest = {row['Name']: parse_prerequisites(row['Name'], row['Prerequisite'], known_quests) for row in quests}
-check_prerequisite_cycles(prerequisites_by_quest)
-for row in quests:
-    key = 'Quest.' + row['Name']
-    strings[key + '.Title'] = titles.get(row['Name'], row['Name'])
-    strings[key + '.Accept'] = row['AcceptLine']
-    strings[key + '.Complete'] = row['CompleteLine']
-    unlock_items, services, regions = [], [], []
-    for name in filter(None, row['Unlocks'].split(';')):
-        if name in items:
-            unlock_items.append(items[name])
-        elif name == 'Research':
-            services.append(name)
-        elif name.startswith('Region_'):
-            regions.append(name)
-        else:
-            raise RuntimeError('Unknown unlock: ' + name)
-    quest_rows.append({
-        'Name': row['Name'], 'NpcId': 'NPC_' + row['NPC'], 'TitleKey': key + '.Title',
-        'AcceptLineKey': key + '.Accept', 'CompleteLineKey': key + '.Complete',
-        'Prerequisites': prerequisites_by_quest[row['Name']], 'Materials': item_list(row['Materials']), 'Rewards': item_list(row['Rewards']),
-        'UnlockItems': unlock_items, 'UnlockServices': services, 'UnlockRegions': regions,
-        'bAutoAccept': row['AutoAccept'].lower() == 'true',
-    })
-research_rows = []
-for row in research:
-    key = 'Research.' + row['Name']
-    strings[key + '.Title'] = row['DisplayName']
-    strings[key + '.Unit'] = row['Unit']
-    research_rows.append({'Name': row['Name'], 'TitleKey': key + '.Title', 'UnitKey': key + '.Unit',
-                          'bPercent': row['Mode'] == 'Percent', 'Values': [float(row['Value' + str(level)]) for level in range(1, len(costs) + 1)],
-                          'Costs': costs, 'CostItemId': items['Core_Lesser']})
-
-output = io.StringIO(newline='')
-writer = csv.writer(output, lineterminator='\r\n')
-writer.writerow(['Key', 'SourceString'])
-writer.writerows(strings.items())
-STRINGS.write_bytes(output.getvalue().encode('utf-8'))
-table = unreal.load_asset('/Game/PADO/UI/Localization/ST_Service')
-if not table or not unreal.StringTableLibrary.import_table_from_csv_file(unreal.StringTableLibrary.get_table_id(table), str(STRINGS)):
-    raise RuntimeError('Failed importing ST_Service')
-unreal.EditorAssetLibrary.save_loaded_asset(table, only_if_is_dirty=False)
-save_table('DT_ServiceQuests', 'PDServiceQuestData', quest_rows)
-save_table('DT_ServiceResearch', 'PDServiceResearchData', research_rows)
-unreal.log('ImportServiceProgress: %d quests, %d research definitions; PM/item definitions unchanged' % (len(quest_rows), len(research_rows)))
+if __name__ == '__main__':
+    main()

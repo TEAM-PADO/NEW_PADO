@@ -13,12 +13,11 @@ class UScrollBox;
 class UVerticalBox;
 class UBorder;
 class UCommonTextBlock;
-class UButton;
 
 /**
  * 레이드 지도 화면입니다(UI 문서 §11·12). 내 위치·방향과 파티 핑(찍은 사람 색·이니셜)을 실제 좌표에 맞춰 그립니다.
  * 우클릭으로 내 핑을 찍고, 내 핑 자리를 다시 우클릭하면 취소합니다. 좌클릭 드래그로 옮기고 휠로 확대·축소합니다.
- * 상단 퀘스트 탭은 본인이 수락하고 아직 완료하지 않은 의뢰 이름과 목표를 보여 줍니다.
+ * 창 전체 지도 위의 왼쪽 패널에서 본인이 수락한 의뢰를 펼쳐 봅니다.
  * M·Tab·Esc로 닫습니다. 열려 있는 동안 UI 전용 입력으로 캐릭터 이동·사격·조준·상호작용을 막습니다.
  */
 UCLASS()
@@ -31,7 +30,8 @@ public:
 
 	/** 휠 한 칸의 확대 비율입니다. */
 	static constexpr float ZoomStep = 1.25f;
-	UPROPERTY(EditDefaultsOnly,Category="PADO|Map|Rendering",meta=(ClampMin="0.1",ClampMax="1")) float FitMargin=.9f;
+	/** Uniform cover scale: the map extends behind both overlays without empty side gutters. */
+	UPROPERTY(EditDefaultsOnly,Category="PADO|Map|Rendering",meta=(ClampMin="1",ClampMax="2")) float FitMargin=1.f;
 	UPROPERTY(EditDefaultsOnly,Category="PADO|Map|Rendering",meta=(ClampMin="1")) float PingSize=24.f;
 	UPROPERTY(EditDefaultsOnly,Category="PADO|Map|Rendering",meta=(ClampMin="1")) float GridStep=256.f;
 	UPROPERTY(EditDefaultsOnly,Category="PADO|Map|Rendering") FSlateFontInfo PingFont;
@@ -61,8 +61,6 @@ protected:
 	virtual void NativeOnActivated() override;
 	virtual void NativeOnDeactivated() override;
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
-	virtual int32 NativePaint(const FPaintArgs& Args, const FGeometry& AllottedGeometry, const FSlateRect& MyCullingRect,
-		FSlateWindowElementList& OutDrawElements, int32 LayerId, const FWidgetStyle& InWidgetStyle, bool bParentEnabled) const override;
 	virtual FReply NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
 	virtual FReply NativeOnMouseButtonDoubleClick(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
 	virtual FReply NativeOnMouseMove(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
@@ -84,19 +82,15 @@ private:
 	UPROPERTY(meta=(BindWidget)) TObjectPtr<UCommonTextBlock> Text_NoMap;
 	UPROPERTY(meta=(BindWidget)) TObjectPtr<UCommonTextBlock> Text_QuestEmpty;
 	UPROPERTY(meta=(BindWidget)) TObjectPtr<UCommonTextBlock> Text_Hint;
-	UPROPERTY(meta=(BindWidget)) TObjectPtr<UButton> Button_MapTab;
-	UPROPERTY(meta=(BindWidget)) TObjectPtr<UButton> Button_QuestTab;
-	UPROPERTY(meta=(BindWidget)) TObjectPtr<UWidget> Selected_MapTab;
-	UPROPERTY(meta=(BindWidget)) TObjectPtr<UWidget> Selected_QuestTab;
-	UFUNCTION() void HandleMapTabClicked();
-	UFUNCTION() void HandleQuestTabClicked();
 	UPROPERTY(meta=(BindWidget)) TObjectPtr<UScrollBox> QuestScrollBox;
 	UPROPERTY(meta=(BindWidget)) TObjectPtr<UVerticalBox> QuestList;
 	UPROPERTY(meta=(BindWidget)) TObjectPtr<UBorder> QuestEntryTemplate;
 	UPROPERTY(meta=(BindWidget)) TObjectPtr<UCommonTextBlock> ObjectiveTemplate;
-	bool bControlsBound=false;
-	void SelectTab(bool bQuests);
-	bool bQuestTab = false;
+	UPROPERTY(meta=(BindWidgetOptional)) TObjectPtr<UBorder> ObjectiveRowTemplate;
+	UPROPERTY(meta=(BindWidgetOptional)) TObjectPtr<UWidget> QuestPanel;
+	bool IsInsideQuestArea(const FGeometry& Geometry,const FVector2D& ScreenPosition) const;
+	bool ResolveCanvasArea(const UWidget* Widget,const FGeometry& Geometry,FBox2D& Bounds) const;
+	void UpdateOutsideBlur(const FGeometry& Geometry);
 	UPROPERTY(Transient) TObjectPtr<UPDMapViewport> Viewport;
 	UPROPERTY(Transient) TObjectPtr<UPDMapQuestPage> QuestPage;
 };
