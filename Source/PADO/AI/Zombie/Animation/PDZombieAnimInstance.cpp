@@ -15,6 +15,8 @@ namespace PDZombieAnimRules
 	constexpr float MaxDeltaSeconds = 0.1f;
 	/** 이보다 느리게 움직이면 서 있는 것으로 보고 제자리 회전 걸음을 쓴다. */
 	constexpr float TurnStepStoppedSpeed = 10.0f;
+	/** 걷기 시작할 때 회전 동작을 푸는 시간. */
+	constexpr float TurnMontageStopBlendSeconds = 0.2f;
 }
 
 float UPDZombieAnimInstance::ComputeLeanDegrees(const float YawRateDegreesPerSecond, const float SpeedRatio,
@@ -97,9 +99,16 @@ void UPDZombieAnimInstance::NativeUpdateAnimation(const float DeltaSeconds)
 	// 수색 지점 사이에서 잠시 멈춰도 상체를 같은 낮은 강도로 유지한다.
 	const float TargetWalkAlpha = bSweeping ? SearchUpperWalkAlpha : (bUpperMoving ? 1.0f : 0.0f);
 	UpperWalkAlpha = FMath::FInterpTo(UpperWalkAlpha, TargetWalkAlpha, Delta, UpperWalkBlendSpeed);
-	bMirrorAttack = ResolveMirrorAttack(bMirrorAttack, Body->IsAttacking(), Body->GetAttackState().bMirrored, IsAnyMontagePlaying());
+	// 회전 동작(다리 슬롯)은 공격 동작이 아니다. 그 동작만 재생 중이면 반전을 붙잡아 두지 않는다.
+	const UAnimMontage* TurnMontage = Body->GetTurnMontage();
+	const bool bTurnMontagePlaying = TurnMontage && Montage_IsPlaying(TurnMontage);
+	const bool bAttackMontagePlaying = IsAnyMontagePlaying() && !(bTurnMontagePlaying && GetCurrentActiveMontage() == TurnMontage);
+	bMirrorAttack = ResolveMirrorAttack(bMirrorAttack, Body->IsAttacking(), Body->GetAttackState().bMirrored, bAttackMontagePlaying);
+	// 걷기 시작하면 회전 동작의 마무리 자세를 풀어 다리가 이동 동작으로 넘어가게 한다.
+	if (bTurnMontagePlaying && Speed >= UpperWalkFullSpeed * 0.5f) Montage_Stop(PDZombieAnimRules::TurnMontageStopBlendSeconds, TurnMontage);
 	// 제자리에서 도는 동안(던지기 전후, 배회 출발 전) 다리가 제자리걸음을 하게 한다.
-	const float TurnStepTarget = Body->IsAlive()
+	// 회전 동작이 다리를 움직이는 동안에는 쓰지 않는다.
+	const float TurnStepTarget = Body->IsAlive() && !bTurnMontagePlaying
 		? ComputeTurnStepSpeed(RawYawRate, Speed, TurnStepMinYawRate, TurnStepSpeedPerYawRate, TurnStepMaxSpeed) : 0.0f;
 	TurnStepSpeed = FMath::FInterpTo(TurnStepSpeed, TurnStepTarget, Delta, TurnStepInterpSpeed);
 }

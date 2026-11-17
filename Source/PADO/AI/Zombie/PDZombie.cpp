@@ -13,6 +13,7 @@
 #include "PADO/Character/PDHealthComponent.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
+#include "Animation/AnimSequence.h"
 #include "PDZombieSubsystem.h"
 #include "Sound/SoundConcurrency.h"
 #include "Components/AudioComponent.h"
@@ -55,6 +56,8 @@ namespace PDZombieThrowRules
 	constexpr float OriginHeightScale = 0.6f;
 	const FName HandBones[] = {TEXT("hand_l"), TEXT("hand_r")};
 	const FName PalmEndBones[] = {TEXT("middle_01_l"), TEXT("middle_01_r")};
+	/** 던지기 준비 초반에 회전 동작으로 돌아서는 시간의 하한(동작을 너무 빨리 돌리지 않게). */
+	constexpr float MinTurnSeconds = 0.3f;
 }
 
 // 좀비 시체는 열 수 없다(아이템 없음): 공통 시체 컴포넌트 자리를 상호작용하지 않는 좀비용으로 바꾼다.
@@ -147,7 +150,14 @@ void APDZombie::BeginPlay()
 void APDZombie::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
-	if (!HasAuthority() || !IsAttacking()) return;
+	if (!HasAuthority()) return;
+	// 회전 동작으로 도는 동안은 그 동작의 회전 곡선이 몸 방향을 정한다(던지기 준비 초반 포함).
+	if (IsTurning())
+	{
+		TickTurn();
+		return;
+	}
+	if (!IsAttacking()) return;
 	// 준비 동작 동안은 걸어가며 표적 쪽으로 일정 속도로 돈다(가까이에서 옆으로 빠지면 못 따라온다). 후딜에는 판정 방향을 유지한다.
 	// 공격 중에는 이동 방향 회전을 꺼 두므로 몸 방향은 여기서만 정한다. 회전은 이동 복제로 클라이언트에 전달된다.
 	FVector Facing = AttackState.LockedDirection;
@@ -209,6 +219,7 @@ void APDZombie::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetim
 	DOREPLIFETIME(APDZombie, bVoiceAgitated);
 	DOREPLIFETIME(APDZombie, LookTarget);
 	DOREPLIFETIME(APDZombie, HitReaction);
+	DOREPLIFETIME(APDZombie, TurnState);
 	DOREPLIFETIME(APDZombie, bSweepingSearchArea);
 }
 
@@ -230,6 +241,151 @@ bool APDZombie::TurnInPlaceStep(const FVector& Direction, const float DeltaSecon
 		SetActorRotation(FMath::RInterpConstantTo(GetActorRotation(), Target, DeltaSeconds, GetStats().TurnInPlaceDegreesPerSecond));
 	}
 	return GetYawDeltaTo(Flat) <= FacingTolerance;
+}
+
+namespace PDZombieTurnRules
+{
+	/** 회전 동작의 루트 회전을 읽는 간격. */
+	constexpr float SampleSeconds = 1.0f / 30.0f;
+	/** 이 비율만큼 돌았으면 '거의 다 돌았다'(재생 속도를 정하는 기준), '다 돌았다'(회전 종료)로 본다. */
+	constexpr float MostlyTurnedRatio = 0.9f;
+	constexpr float TurnedRatio = 0.98f;
+	constexpr float BlendInSeconds = 0.15f;
+	constexpr float BlendOutSeconds = 0.25f;
+}
+
+int32 APDZombie::PickTurnAnim(const TArray<float>& ClipAngles, const float DeltaYaw)
+{
+	int32 Best = INDEX_NONE;
+	float BestDifference = TNumericLimits<float>::Max();
+	for (int32 Index = 0; Index < ClipAngles.Num(); ++Index)
+	{
+		// 도는 방향이 같은 동작만 쓴다(각도 0인 동작은 회전 동작이 아니다).
+		if (ClipAngles[Index] * DeltaYaw <= 0.0f) continue;
+		const float Difference = FMath::Abs(FMath::Abs(ClipAngles[Index]) - FMath::Abs(DeltaYaw));
+		if (Difference < BestDifference)
+		{
+			BestDifference = Difference;
+			Best = Index;
+		}
+	}
+	return Best;
+}
+
+const TArray<APDZombie::FTurnClip>& APDZombie::GetTurnClips()
+{
+	if (bTurnClipsCached) return TurnClips;
+	bTurnClipsCached = true;
+	TurnClips.SetNum(TurnAnims.Num());
+	for (int32 Index = 0; Index < TurnAnims.Num(); ++Index)
+	{
+		const UAnimSequence* Anim = TurnAnims[Index];
+		FTurnClip& Clip = TurnClips[Index];
+		if (!IsValid(Anim)) continue;
+		// 180° 동작도 방향을 잃지 않게 짧은 구간의 회전을 이어 더한다.
+		const float Length = Anim->GetPlayLength();
+		const int32 Steps = FMath::Max(1, FMath::CeilToInt(Length / PDZombieTurnRules::SampleSeconds));
+		Clip.Yaw.Add(0.0f);
+		for (int32 Step = 1; Step <= Steps; ++Step)
+		{
+			const double From = FMath::Min<double>(Length, (Step - 1) * PDZombieTurnRules::SampleSeconds);
+			const double To = FMath::Min<double>(Length, Step * PDZombieTurnRules::SampleSeconds);
+			const FTransform Delta = Anim->ExtractRootMotionFromRange(From, To, FAnimExtractContext());
+			Clip.Yaw.Add(Clip.Yaw.Last() + FRotator::NormalizeAxis(Delta.Rotator().Yaw));
+		}
+		Clip.Angle = Clip.Yaw.Last();
+		Clip.MostlyTurnedSeconds = Length;
+		Clip.TurnedSeconds = Length;
+		bool bMostly = false;
+		for (int32 Step = 0; Step < Clip.Yaw.Num() && !FMath::IsNearlyZero(Clip.Angle); ++Step)
+		{
+			const float Ratio = Clip.Yaw[Step] / Clip.Angle;
+			if (!bMostly && Ratio >= PDZombieTurnRules::MostlyTurnedRatio)
+			{
+				bMostly = true;
+				Clip.MostlyTurnedSeconds = Step * PDZombieTurnRules::SampleSeconds;
+			}
+			if (Ratio >= PDZombieTurnRules::TurnedRatio)
+			{
+				Clip.TurnedSeconds = Step * PDZombieTurnRules::SampleSeconds;
+				break;
+			}
+		}
+	}
+	return TurnClips;
+}
+
+bool APDZombie::StartTurn(const FVector& Direction, const float MaxSeconds)
+{
+	const FVector Flat = Direction.GetSafeNormal2D();
+	if (!HasAuthority() || !IsAlive() || Flat.IsNearlyZero() || TurnAnims.IsEmpty()) return false;
+	const float DeltaYaw = FMath::FindDeltaAngleDegrees(GetActorRotation().Yaw, Flat.Rotation().Yaw);
+	if (FMath::Abs(DeltaYaw) < TurnAnimMinAngle) return false;
+	const TArray<FTurnClip>& Clips = GetTurnClips();
+	TArray<float> Angles;
+	for (const FTurnClip& Clip : Clips) Angles.Add(Clip.Angle);
+	const int32 Index = PickTurnAnim(Angles, DeltaYaw);
+	if (Index == INDEX_NONE) return false;
+	// 몸이 거의 다 도는 시각이 정한 시간 안에 오도록 필요한 만큼만 빠르게 재생한다.
+	const float Limit = MaxSeconds > 0.0f ? MaxSeconds : TurnAnimMaxSeconds;
+	const float PlayRate = FMath::Clamp(Clips[Index].MostlyTurnedSeconds / FMath::Max(0.05f, Limit), 1.0f, TurnAnimMaxPlayRate);
+	TurnState.bActive = true;
+	TurnState.AnimIndex = static_cast<uint8>(Index);
+	TurnState.StartYaw = GetActorRotation().Yaw;
+	TurnState.DeltaYaw = DeltaYaw;
+	TurnState.StartServerTime = GetServerTime();
+	TurnState.PlayRate = PlayRate;
+	SetActorTickEnabled(true);
+	PresentTurnState();
+	ForceNetUpdate();
+	return true;
+}
+
+void APDZombie::TickTurn()
+{
+	const TArray<FTurnClip>& Clips = GetTurnClips();
+	if (!Clips.IsValidIndex(TurnState.AnimIndex) || FMath::IsNearlyZero(Clips[TurnState.AnimIndex].Angle))
+	{
+		CancelTurn();
+		return;
+	}
+	const FTurnClip& Clip = Clips[TurnState.AnimIndex];
+	const float ClipTime = FMath::Max(0.0f, GetServerTime() - TurnState.StartServerTime) * TurnState.PlayRate;
+	const float Position = ClipTime / PDZombieTurnRules::SampleSeconds;
+	const int32 Step = FMath::Clamp(FMath::FloorToInt(Position), 0, Clip.Yaw.Num() - 1);
+	const int32 Next = FMath::Min(Step + 1, Clip.Yaw.Num() - 1);
+	const float ClipYaw = FMath::Lerp(Clip.Yaw[Step], Clip.Yaw[Next], FMath::Clamp(Position - Step, 0.0f, 1.0f));
+	const bool bDone = ClipTime >= Clip.TurnedSeconds;
+	// 동작이 도는 비율만큼 실제로 돌 각도를 돈다(동작 각도와 조금 달라도 발이 거의 맞는다). 끝에는 정확한 방향으로 맞춘다.
+	const float Alpha = bDone ? 1.0f : FMath::Clamp(ClipYaw / Clip.Angle, 0.0f, 1.0f);
+	SetActorRotation(FRotator(0.0f, TurnState.StartYaw + TurnState.DeltaYaw * Alpha, 0.0f));
+	if (bDone) CancelTurn();
+}
+
+void APDZombie::CancelTurn()
+{
+	if (!HasAuthority() || !TurnState.bActive) return;
+	// 몸 회전만 끝낸다. 재생 중인 동작의 마무리 자세는 이어지고, 걷거나 공격을 시작하면 풀린다.
+	TurnState.bActive = false;
+	if (!IsAttacking()) SetActorTickEnabled(false);
+	ForceNetUpdate();
+}
+
+void APDZombie::OnRep_TurnState()
+{
+	PresentTurnState();
+}
+
+void APDZombie::PresentTurnState()
+{
+	if (!TurnState.bActive || GetNetMode() == NM_DedicatedServer || !TurnAnims.IsValidIndex(TurnState.AnimIndex)) return;
+	UAnimSequence* Anim = TurnAnims[TurnState.AnimIndex];
+	UAnimInstance* AnimInstance = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr;
+	if (!IsValid(Anim) || !AnimInstance) return;
+	const float StartAt = FMath::Max(0.0f, GetServerTime() - TurnState.StartServerTime) * TurnState.PlayRate;
+	if (StartAt >= Anim->GetPlayLength()) return;
+	TurnMontage = AnimInstance->PlaySlotAnimationAsDynamicMontage(Anim, TurnSlotName, PDZombieTurnRules::BlendInSeconds,
+		PDZombieTurnRules::BlendOutSeconds, TurnState.PlayRate, 1, -1.0f, StartAt);
 }
 
 void APDZombie::SetLookTarget(AActor* Actor, const FVector& Location, const bool bActive)
@@ -552,6 +708,7 @@ void APDZombie::FinishWindup()
 		CancelAttack();
 		return;
 	}
+	CancelTurn();
 	// 지금 바라보는 방향으로 휘두른다. 몸이 다 돌지 못했으면 옆으로 빠진 대상은 맞지 않는다.
 	const FVector StrikeDirection = GetActorForwardVector().GetSafeNormal2D();
 	if (!StrikeDirection.IsNearlyZero()) AttackState.LockedDirection = StrikeDirection;
@@ -670,6 +827,10 @@ bool APDZombie::StartThrow(AActor* Target)
 	AttackState.AnimIndex = static_cast<uint8>(PickAttackAnimIndex(GetCurrentAttackAnims().Num()));
 	GetCharacterMovement()->StopMovementImmediately();
 	SetAttackState(EPDZombieAttackPhase::Windup, Direction);
+	// 던지기 동작이 시작되기 전(준비 초반)에 회전 동작으로 표적 쪽으로 돌아선다. 각도가 작거나 동작이 없으면 Tick이 일정 속도로 돌린다.
+	const FPDZombieAttackAnim* ThrowAnim = GetCurrentAttackAnim();
+	const float Lead = GetStats().ThrowWindupSeconds - (ThrowAnim ? ThrowAnim->StrikeSeconds : 0.0f);
+	StartTurn(Direction, FMath::Max(PDZombieThrowRules::MinTurnSeconds, Lead));
 	GetWorldTimerManager().SetTimer(AttackTimer, this, &ThisClass::FinishWindup, GetStats().ThrowWindupSeconds, false);
 	return true;
 }
@@ -766,6 +927,7 @@ void APDZombie::HandleLifeStateChanged(EPDLifeState PreviousState, EPDLifeState 
 {
 	if (NewState == EPDLifeState::Alive) return;
 	CancelAttack();
+	CancelTurn();
 	if (NewState != EPDLifeState::Dead) return;
 	// BeginPlay에서 이미 죽은 상태로 들어온 경우(늦은 접속 등)는 사망 소리를 내지 않는다.
 	if (PreviousState != EPDLifeState::Dead) PlayDeathVoice();
@@ -822,7 +984,7 @@ void APDZombie::SetAttackState(const EPDZombieAttackPhase Phase, const FVector& 
 	if ((Previous.Phase == EPDZombieAttackPhase::None) != (Phase == EPDZombieAttackPhase::None))
 	{
 		ApplyWalkSpeed();
-		SetActorTickEnabled(Phase != EPDZombieAttackPhase::None && IsAlive());
+		SetActorTickEnabled((Phase != EPDZombieAttackPhase::None || IsTurning()) && IsAlive());
 	}
 	AttackState.PhaseStartServerTime = GetServerTime();
 	AttackState.LockedDirection = LockedDirection;

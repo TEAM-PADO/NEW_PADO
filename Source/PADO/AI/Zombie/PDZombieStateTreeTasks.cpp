@@ -546,6 +546,12 @@ EStateTreeRunStatus FPDZombieIdleTask::Tick(FStateTreeExecutionContext& Context,
 	}
 	if (Data.bTurning)
 	{
+		// 회전 동작이 있으면 그 동작으로 발을 떼고 딛으며 돌고, 각도가 작거나 동작이 없으면 일정 속도로 돈다.
+		if (Zombie->IsTurning()) return EStateTreeRunStatus::Running;
+		if (Zombie->GetYawDeltaTo(Data.TurnDirection) > Zombie->GetTurnInPlaceMinAngle() && Zombie->StartTurn(Data.TurnDirection))
+		{
+			return EStateTreeRunStatus::Running;
+		}
 		if (Zombie->TurnInPlaceStep(Data.TurnDirection, DeltaTime)) Data.bTurning = false;
 		return EStateTreeRunStatus::Running;
 	}
@@ -711,7 +717,9 @@ EStateTreeRunStatus FPDZombieChaseTask::Tick(FStateTreeExecutionContext& Context
 			if (Data.bHasGoal)
 			{
 				const FVector WalkDirection = Data.Goal - Zombie->GetNavAgentLocation();
-				Zombie->TurnInPlaceStep(WalkDirection, DeltaTime);
+				// 크게 돌 때는 회전 동작으로 발을 떼고 딛으며 돈다. 남은 작은 각도나 동작이 없을 때는 일정 속도로 돈다.
+				if (Zombie->IsTurning()) return EStateTreeRunStatus::Running;
+				if (!Zombie->StartTurn(WalkDirection)) Zombie->TurnInPlaceStep(WalkDirection, DeltaTime);
 				// 거의 다 돌아선 뒤에 출발한다. 덜 돈 채 걸으면 남은 각도를 이동 회전(빠름)이 한 번에 채워 몸이 휙 돈다.
 				if (Zombie->GetYawDeltaTo(WalkDirection) > PDZombieTaskRules::ThrowOrbitStartAngle) return EStateTreeRunStatus::Running;
 				Data.bHasGoal = false;

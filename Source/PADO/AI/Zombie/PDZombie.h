@@ -21,6 +21,7 @@
 class APDZombie;
 class APDZombieProjectile;
 class UAnimMontage;
+class UAnimSequence;
 class UAudioComponent;
 class USoundBase;
 class USoundConcurrency;
@@ -118,6 +119,20 @@ public:
 	/** 걷기 전에 먼저 돌아설 최소 각도. 이보다 작으면 걸으면서 돈다. */
 	float GetTurnInPlaceMinAngle() const { return GetStats().TurnInPlaceMinAngle; }
 
+	/**
+	 * 서버: 제자리에서 이 수평 방향으로 회전 동작을 재생하며 돈다(발을 떼고 딛는다). 서버가 동작의 루트 회전 곡선대로 몸을 돌린다.
+	 * 돌 각도가 TurnAnimMinAngle보다 작거나 맞는 동작이 없으면 false(호출자가 TurnInPlaceStep으로 돈다).
+	 * MaxSeconds가 0보다 크면 그 시간 안에 거의 다 돌도록 동작을 빠르게 재생한다(0이면 TurnAnimMaxSeconds).
+	 */
+	bool StartTurn(const FVector& Direction, float MaxSeconds = 0.0f);
+	/** 회전 동작으로 도는 중이다(몸이 다 돌 때까지. 동작의 마무리 자세는 그 뒤에도 이어질 수 있다). */
+	bool IsTurning() const { return TurnState.bActive; }
+	void CancelTurn();
+	/** 이 기기에서 재생 중인 회전 동작(없으면 null). 걷기 시작하면 애님 인스턴스가 풀어 준다. */
+	UAnimMontage* GetTurnMontage() const { return TurnMontage.Get(); }
+	/** 돌 각도(도, 오른쪽 +)에 가장 가까운 같은 방향 회전 동작의 순번. ClipAngles는 동작별 회전 각도. 없으면 INDEX_NONE. */
+	static int32 PickTurnAnim(const TArray<float>& ClipAngles, float DeltaYaw);
+
 	/** 서버에서 바라볼 대상을 정한다(컨트롤러 판단 때). 바뀔 때만 복제된다. */
 	void SetLookTarget(AActor* Actor, const FVector& Location, bool bActive);
 	const FPDZombieLookTarget& GetLookTarget() const { return LookTarget; }
@@ -171,6 +186,25 @@ protected:
 	/** 던지는 돌(투척 좀비). 비우면 기본 투사체(임시 외형)를 쓴다. */
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Zombie|Attack")
 	TSubclassOf<APDZombieProjectile> ProjectileClass;
+
+	/**
+	 * 제자리 회전 동작 목록(좌·우 45°·90°·135°·180°). 각 동작의 회전 각도와 걸리는 시간은 루트 회전에서 읽는다.
+	 * 루트 고정(Force Root Lock)으로 다리만 제자리에서 딛고, 몸은 서버가 같은 곡선으로 돌린다. 비우면 회전 동작 없이 돈다.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Zombie|Animation")
+	TArray<TObjectPtr<UAnimSequence>> TurnAnims;
+	/** 회전 동작을 재생할 애님 BP 슬롯(다리 쪽, 상하체 섞기 전). */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Zombie|Animation")
+	FName TurnSlotName = TEXT("LowerBody");
+	/** 돌 각도가 이보다 작으면 회전 동작을 쓰지 않는다. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Zombie|Animation", meta=(ClampMin="0.0", Units="deg"))
+	float TurnAnimMinAngle = 30.0f;
+	/** 몸이 거의 다 도는 데 걸리는 최대 시간. 더 오래 걸리는 동작은 빠르게 재생한다. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Zombie|Animation", meta=(ClampMin="0.1", Units="s"))
+	float TurnAnimMaxSeconds = 0.9f;
+	/** 회전 동작의 최대 재생 속도. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Zombie|Animation", meta=(ClampMin="1.0"))
+	float TurnAnimMaxPlayRate = 2.0f;
 
 	/** 사망 래그돌을 마지막 피격 방향으로 미는 속도 변화(cm/s). 이 시간 안의 피격만 쓴다(DeathImpulseWindowSeconds). */
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Zombie|Animation", meta=(ClampMin="0.0", Units="cm/s"))
@@ -263,6 +297,27 @@ private:
 	FPDZombieLookTarget LookTarget;
 	UPROPERTY(Replicated)
 	FPDZombieHitReaction HitReaction;
+	UPROPERTY(ReplicatedUsing=OnRep_TurnState)
+	FPDZombieTurnState TurnState;
+	UFUNCTION()
+	void OnRep_TurnState();
+	/** 회전 동작을 이 기기에서 재생한다(전용 서버 제외). 늦게 받았으면 지난 만큼 건너뛴다. */
+	void PresentTurnState();
+	/** 서버: 회전 동작의 루트 회전 곡선을 따라 몸을 돌린다. 다 돌면 끝낸다. */
+	void TickTurn();
+	/** 회전 동작 하나의 루트 회전(1/30초 간격 누적 각도), 전체 각도, 거의 다 도는 시각·다 도는 시각. */
+	struct FTurnClip
+	{
+		TArray<float> Yaw;
+		float Angle = 0.0f;
+		float MostlyTurnedSeconds = 0.0f;
+		float TurnedSeconds = 0.0f;
+	};
+	/** TurnAnims의 루트 회전을 한 번 읽어 둔다(서버). */
+	const TArray<FTurnClip>& GetTurnClips();
+	TArray<FTurnClip> TurnClips;
+	bool bTurnClipsCached = false;
+	TWeakObjectPtr<UAnimMontage> TurnMontage;
 	UPROPERTY(Replicated)
 	bool bSweepingSearchArea = false;
 	/** 서버에서 피격 반응을 기록한다(밀리는 방향 = 공격 출처에서 멀어지는 쪽). */

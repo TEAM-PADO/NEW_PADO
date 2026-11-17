@@ -999,11 +999,20 @@ bool FPDZombieThrowTest::RunTest(const FString& Parameters)
 	APDZombie::ComputeThrowMontageStart(1.0f, 0.4f, 1.3f, Delay, MontageStart);
 	TestTrue(TEXT("후딜에 처음 받으면 손 놓은 뒤 위치"), Delay == 0.0f && FMath::IsNearlyEqual(MontageStart, 0.7f, 0.001f));
 
+	// 회전 동작 고르기: 도는 방향이 같은 동작 중 각도가 가장 가까운 것. 순서는 좌 45·우 45·좌 90·우 90·좌 180·우 180.
+	const TArray<float> TurnAngles = {-45.0f, 45.0f, -90.0f, 90.0f, -180.0f, 180.0f};
+	TestEqual(TEXT("오른쪽 88°는 우 90 동작"), APDZombie::PickTurnAnim(TurnAngles, 88.0f), 3);
+	TestEqual(TEXT("왼쪽 85°는 좌 90 동작"), APDZombie::PickTurnAnim(TurnAngles, -85.0f), 2);
+	TestEqual(TEXT("오른쪽 50°는 우 45 동작"), APDZombie::PickTurnAnim(TurnAngles, 50.0f), 1);
+	TestEqual(TEXT("왼쪽 170°는 좌 180 동작"), APDZombie::PickTurnAnim(TurnAngles, -170.0f), 4);
+	TestEqual(TEXT("같은 방향 동작이 없으면 없음"), APDZombie::PickTurnAnim({-45.0f, -90.0f}, 60.0f), static_cast<int32>(INDEX_NONE));
+
 	FWorldScope Scope;
 	if (!TestNotNull(TEXT("테스트 World"), Scope.World)) return false;
 	UWorld& World = *Scope.World;
 	APDZombie* Zombie = SpawnZombie(World, FVector(0.0f, 0.0f, 100.0f), 150.0f);
 	ATPSCharacterBase* Player = SpawnPlayer(World, FVector(1000.0f, 0.0f, 100.0f));
+	TestFalse(TEXT("회전 동작이 없으면 일정 속도 회전을 쓰게 false"), Zombie->StartTurn(FVector::RightVector) || Zombie->IsTurning());
 	if (!TestNotNull(TEXT("좀비"), Zombie) || !TestNotNull(TEXT("플레이어"), Player)) return false;
 	UPDZombieStatsData& Stats = const_cast<UPDZombieStatsData&>(Zombie->GetStats());
 	TestFalse(TEXT("일반 좀비 수치 기본은 던지지 않음"), GetDefault<UPDZombieStatsData>()->bCanThrow);
