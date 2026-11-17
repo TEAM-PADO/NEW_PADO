@@ -23,7 +23,9 @@ namespace PDZombieProjectileRules
 
 APDZombieProjectile::APDZombieProjectile()
 {
-	PrimaryActorTick.bCanEverTick = false;
+	// 틱은 외형 회전에만 쓴다(전용 서버·회전 0이면 BeginPlay에서 끈다).
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.bStartWithTickEnabled = true;
 	bReplicates = true;
 	SetReplicateMovement(true);
 
@@ -36,8 +38,11 @@ APDZombieProjectile::APDZombieProjectile()
 	Collision->SetCanEverAffectNavigation(false);
 	Collision->OnComponentHit.AddDynamic(this, &ThisClass::HandleHit);
 
+	VisualRoot = CreateDefaultSubobject<USceneComponent>(TEXT("VisualRoot"));
+	VisualRoot->SetupAttachment(Collision);
+
 	Mesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Mesh"));
-	Mesh->SetupAttachment(Collision);
+	Mesh->SetupAttachment(VisualRoot);
 	Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	Mesh->SetGenerateOverlapEvents(false);
 	Mesh->SetCanEverAffectNavigation(false);
@@ -62,14 +67,24 @@ APDZombieProjectile::APDZombieProjectile()
 void APDZombieProjectile::BeginPlay()
 {
 	Super::BeginPlay();
+	// 회전은 보이는 기기에서만 한다. 축은 기기마다 달라도 된다(연출).
+	const bool bSpin = SpinDegreesPerSecond > 0.0f && GetNetMode() != NM_DedicatedServer;
+	SetActorTickEnabled(bSpin);
+	if (bSpin) SpinAxis = FMath::VRand();
 	if (HasAuthority())
 	{
 		SetLifeSpan(LifeSeconds);
 		return;
 	}
-	// 판정은 서버만 한다. 클라이언트는 복제된 위치 사이를 메시로 보간한다.
+	// 판정은 서버만 한다. 클라이언트는 복제된 위치 사이를 외형 기준점으로 보간한다(그 아래 메시 회전은 덮지 않는다).
 	Movement->bSimulationEnabled = false;
-	Movement->SetInterpolatedComponent(Mesh);
+	Movement->SetInterpolatedComponent(VisualRoot);
+}
+
+void APDZombieProjectile::Tick(const float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	Mesh->AddLocalRotation(FQuat(SpinAxis, FMath::DegreesToRadians(SpinDegreesPerSecond * DeltaSeconds)));
 }
 
 void APDZombieProjectile::Launch(APDZombie& Thrower, const FVector& Velocity, const float InDamage, const float InPenetration)
