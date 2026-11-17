@@ -2,6 +2,7 @@
 #include "AI/PDAIAim.h"
 #include "PDRangedEnemy.h"
 #include "PADO/AI/Components/PDAITargetSensingComponent.h"
+#include "PADO/AI/Components/PDAISearchSweepComponent.h"
 #include "PDAICoverPoint.h"
 #include "PADO/AbilitySystem/Definition/PDFireActionDefinition.h"
 #include "PADO/AbilitySystem/Targeting/PDAimLineTraceTargeting.h"
@@ -64,6 +65,7 @@ APDRangedEnemyController::APDRangedEnemyController()
 	StateTreeAI->SetStartLogicAutomatically(false);
 	Perception = CreateDefaultSubobject<UAIPerceptionComponent>(TEXT("AIPerception"));
 	TargetSensing = CreateDefaultSubobject<UPDAITargetSensingComponent>(TEXT("TargetSensing"));
+	SearchSweep = CreateDefaultSubobject<UPDAISearchSweepComponent>(TEXT("SearchSweep"));
 	Perception->OnTargetPerceptionUpdated.AddDynamic(this, &APDRangedEnemyController::OnTargetPerceptionUpdated);
 	// 웅크림 캡슐(반높이 40)에 맞춘 대표 위치. 무릎은 앞으로 접혀 몸통 가까이 올라오고 좌우로 벌어진다.
 	CrouchingCoverProbes.ElbowHeightRatio = 0.55f;
@@ -151,6 +153,7 @@ void APDRangedEnemyController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	ResetCombatCover();
 	GetWorldTimerManager().ClearTimer(TargetRefreshTimer);
 	EndInvestigationScan();
+	EndSearchSweep();
 	EndCombatFocus();
 	Super::EndPlay(EndPlayReason);
 }
@@ -163,6 +166,8 @@ void APDRangedEnemyController::OnUnPossess()
 		Enemy->StopAttack();
 		Enemy->SetCoverHold(false);
 	}
+	// 빙의가 풀리기 전에 수색 속도를 원래 몸에 되돌린다.
+	EndSearchSweep();
 	ResetHitCoverSearch();
 	EndCombatFocus();
 	bCoverRefreshRequested = false;
@@ -1173,6 +1178,8 @@ void APDRangedEnemyController::BeginCombatFocus()
 {
 	if (bCombatFocusActive || !IsValid(CurrentTarget)) return;
 	EndInvestigationScan();
+	// 교전으로 넘어가면 수색 이동·속도를 남기지 않는다(수색 상태의 종료보다 먼저 올 수 있다).
+	EndSearchSweep();
 	ACharacter* EnemyCharacter = Cast<ACharacter>(GetPawn());
 	UCharacterMovementComponent* Movement = EnemyCharacter ? EnemyCharacter->GetCharacterMovement() : nullptr;
 	if (!Movement) return;
@@ -1220,6 +1227,30 @@ void APDRangedEnemyController::UpdateInvestigationScan()
 	}
 	const float ElapsedSeconds = GetWorld()->GetTimeSeconds() - InvestigationScanStartTime;
 	Enemy->SetInvestigationScan(InvestigationScanDirection * 45.0f * FMath::Sin(ElapsedSeconds), true);
+}
+
+void APDRangedEnemyController::BeginSearchSweep(const FVector& Center)
+{
+	const APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn());
+	if (!IsValid(Enemy) || !Enemy->IsAlive()) return;
+	SearchSweep->BeginSearch(Center);
+}
+
+void APDRangedEnemyController::UpdateSearchSweep(const float DeltaSeconds)
+{
+	if (!SearchSweep->IsSearching()) return;
+	const APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn());
+	if (!IsValid(Enemy) || !Enemy->IsAlive())
+	{
+		EndSearchSweep();
+		return;
+	}
+	SearchSweep->UpdateSearch(DeltaSeconds);
+}
+
+void APDRangedEnemyController::EndSearchSweep()
+{
+	SearchSweep->EndSearch();
 }
 
 void APDRangedEnemyController::EndCombatFocus()
@@ -1382,6 +1413,7 @@ void APDRangedEnemyController::OnControlledEnemyDied(AActor* Killer)
 	ResetCombatCover();
 	GetWorldTimerManager().ClearTimer(TargetRefreshTimer);
 	EndInvestigationScan();
+	EndSearchSweep();
 	EndCombatFocus();
 	CurrentTarget = nullptr;
 	TargetSensing->ClearLastSeen();

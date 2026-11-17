@@ -50,6 +50,7 @@ protected:
 	friend class FPDHunterMoveRecoveryTest;
 	friend class FPDHunterStateTreeTransitionTest;
 	friend class FPDHunterTargetPriorityTest;
+	friend class FPDHunterSearchSweepTest;
 #endif
 	virtual void BeginPlay() override;
 	virtual void PossessedBy(AController* NewController) override;

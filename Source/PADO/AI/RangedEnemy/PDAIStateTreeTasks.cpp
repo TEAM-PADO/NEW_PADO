@@ -532,8 +532,41 @@ EStateTreeRunStatus FPDAIClearLastSeenTask::EnterState(FStateTreeExecutionContex
 	return EStateTreeRunStatus::Succeeded;
 }
 
+EStateTreeRunStatus FPDAISearchAroundClueTask::EnterState(FStateTreeExecutionContext& Context,
+	const FStateTreeTransitionResult& Transition) const
+{
+	FInstanceDataType& Data = Context.GetInstanceData(*this);
+	Data.bStarted = false;
+	if (!IsValid(Data.Controller) || !IsValid(Data.Enemy) || !Data.Controller->HasAuthority() ||
+		Data.Controller->GetPawn() != Data.Enemy.Get() || !Data.Enemy->IsAlive()) return EStateTreeRunStatus::Failed;
+	// 중심은 단서 접근을 마친 발밑이다. 수색 중 도착한 지점으로 옮기지 않는다.
+	Data.Controller->BeginSearchSweep(Data.Enemy->GetNavAgentLocation());
+	Data.bStarted = true;
+	return EStateTreeRunStatus::Running;
+}
+
+EStateTreeRunStatus FPDAISearchAroundClueTask::Tick(FStateTreeExecutionContext& Context, const float DeltaTime) const
+{
+	const FInstanceDataType& Data = Context.GetInstanceData(*this);
+	// 수색 시간은 같은 상태의 Delay가 센다. 이 태스크는 이동만 맡고 실패해도 상태를 끝내지 않는다.
+	if (Data.bStarted && IsValid(Data.Controller) && Data.Controller->GetPawn() == Data.Enemy.Get())
+	{
+		Data.Controller->UpdateSearchSweep(DeltaTime);
+	}
+	return EStateTreeRunStatus::Running;
+}
+
+void FPDAISearchAroundClueTask::ExitState(FStateTreeExecutionContext& Context,
+	const FStateTreeTransitionResult& Transition) const
+{
+	FInstanceDataType& Data = Context.GetInstanceData(*this);
+	if (Data.bStarted && IsValid(Data.Controller)) Data.Controller->EndSearchSweep();
+	Data.bStarted = false;
+}
+
 void FPDAIHitCoverTask::ContinueApproach(FInstanceDataType& Data)
 {
+	Data.Controller->EndSearchSweep();
 	Data.Controller->EndInvestigationScan();
 	Data.Controller->ClearFocus(EAIFocusPriority::Gameplay);
 	Data.Enemy->RequestCoverPosture(EPDAICoverPosture::Standing);
@@ -549,13 +582,30 @@ void FPDAIHitCoverTask::ContinueApproach(FInstanceDataType& Data)
 
 void FPDAIHitCoverTask::BeginSearch(FInstanceDataType& Data)
 {
+	// 단서 접근(이 태스크의 이동)을 마친 자리에서 주변 이동 수색을 시작한다.
 	Data.Controller->StopMovement();
 	Data.Enemy->RequestCoverPosture(EPDAICoverPosture::Standing);
-	Data.Controller->SetFocalPoint(Data.Controller->GetHitDirectionLocation());
+	// 이동 중에는 몸이 이동 방향을 따른다. 피격 방향 주시는 수색 시간이 끝난 뒤 경계 단계에서 한다.
+	Data.Controller->ClearFocus(EAIFocusPriority::Gameplay);
+	if (UCharacterMovementComponent* Movement = Data.SavedMovement.Get())
+	{
+		Movement->bOrientRotationToMovement = Data.bPreviousOrientRotationToMovement;
+		Movement->bUseControllerDesiredRotation = Data.bPreviousUseControllerDesiredRotation;
+	}
+	Data.Controller->BeginInvestigationScan();
+	Data.Controller->BeginSearchSweep(Data.Enemy->GetNavAgentLocation());
+	Data.Phase = EPDAIHitCoverPhase::Searching;
+	Data.ElapsedSeconds = 0.0f;
+}
+
+void FPDAIHitCoverTask::BeginAlert(FInstanceDataType& Data)
+{
+	// 수색 시간이 끝나면 주변 이동을 멈추고 기존처럼 피격 방향을 주시하며 경계한다.
+	Data.Controller->EndSearchSweep();
 	Data.Enemy->GetCharacterMovement()->bOrientRotationToMovement = false;
 	Data.Enemy->GetCharacterMovement()->bUseControllerDesiredRotation = true;
-	Data.Controller->BeginInvestigationScan();
-	Data.Phase = EPDAIHitCoverPhase::Searching;
+	Data.Controller->SetFocalPoint(Data.Controller->GetHitDirectionLocation());
+	Data.Phase = EPDAIHitCoverPhase::Alerting;
 	Data.ElapsedSeconds = 0.0f;
 }
 
@@ -602,6 +652,7 @@ EStateTreeRunStatus FPDAIHitCoverTask::Tick(FStateTreeExecutionContext& Context,
 	if (Data.HitRevision != Data.Controller->GetHitRevision())
 	{
 		Data.HitRevision = Data.Controller->GetHitRevision();
+		Data.Controller->EndSearchSweep();
 		Data.Controller->StopMovement();
 		Data.Controller->EndInvestigationScan();
 		Data.Controller->ClearFocus(EAIFocusPriority::Gameplay);
@@ -701,11 +752,13 @@ EStateTreeRunStatus FPDAIHitCoverTask::Tick(FStateTreeExecutionContext& Context,
 		return EStateTreeRunStatus::Running;
 
 	case EPDAIHitCoverPhase::Searching:
+		// 수색 시간은 이동·실패·재시도와 관계없이 흐른다. 새 지점을 골라도 다시 세지 않는다.
 		if (Data.ElapsedSeconds >= Data.Controller->GetHitSearchSeconds())
 		{
-			Data.Phase = EPDAIHitCoverPhase::Alerting;
-			Data.ElapsedSeconds = 0.0f;
+			BeginAlert(Data);
+			return EStateTreeRunStatus::Running;
 		}
+		Data.Controller->UpdateSearchSweep(DeltaTime);
 		return EStateTreeRunStatus::Running;
 
 	case EPDAIHitCoverPhase::Alerting:
@@ -723,6 +776,8 @@ void FPDAIHitCoverTask::ExitState(FStateTreeExecutionContext& Context,
 	if (!Data.bStarted) return;
 	if (IsValid(Data.Controller))
 	{
+		// 수색 속도를 먼저 되돌린 뒤 아래에서 이 태스크가 적용한 이동 속도를 복원한다.
+		Data.Controller->EndSearchSweep();
 		Data.Controller->StopMovement();
 		if (Data.bOwnsFocus)
 		{

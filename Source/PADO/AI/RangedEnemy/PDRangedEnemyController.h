@@ -4,11 +4,13 @@
 #include "AIController.h"
 #include "PDAICoverTypes.h"
 #include "PADO/AI/Components/PDAITargetSensingComponent.h"
+#include "PADO/AI/Components/PDAISearchSweepComponent.h"
 #include "PDRangedEnemyController.generated.h"
 
 class UAIPerceptionComponent;
 class UPrimitiveComponent;
 class UPDAITargetSensingComponent;
+class UPDAISearchSweepComponent;
 class UStateTreeAIComponent;
 class UEnvQuery;
 struct FEnvQueryResult;
@@ -100,6 +102,17 @@ public:
 	UFUNCTION(BlueprintCallable, Category="AI Test|Investigation") void EndInvestigationScan();
 
 	/**
+	 * 수색 단계(목격·소리 조사 뒤 살피기, 피격 수색)의 주변 이동을 시작한다(SearchSweep 컴포넌트). 살아 있는 몸에만 시작한다.
+	 * Center(보통 단서 접근을 마친 발밑)는 끝날 때까지 고정이다. 수색 시간은 호출한 상태가 따로 센다.
+	 */
+	void BeginSearchSweep(const FVector& Center);
+	/** 수색 상태의 갱신마다 부른다. 몸이 죽었으면 수색 이동을 끝낸다. */
+	void UpdateSearchSweep(float DeltaSeconds);
+	/** 수색 이동을 끝낸다. 자기 이동 요청이 아직 진행 중일 때만 멈추고, 수색 전 속도로 되돌린다. */
+	void EndSearchSweep();
+	UPDAISearchSweepComponent* GetSearchSweep() const { return SearchSweep; }
+
+	/**
 	 * 사격 판정이 읽는 시점(GetPlayerViewPoint)의 방향만 바꾼다. AI Perception은 눈 시점을 따로 읽으므로 영향이 없다.
 	 * 일반 연발: 발마다 원뿔 안에서 방향을 새로 뽑는다(0이면 퍼짐 없음).
 	 */
@@ -124,6 +137,7 @@ protected:
 	friend class FPDRangedEnemyCoverLifecycleTest;
 	friend class FPDRangedEnemyCoverSelectionTest;
 	friend class FPDRangedEnemyCoverProbeTest;
+	friend class FPDRangedEnemySearchSweepTest;
 #endif
 	virtual void OnPossess(APawn* InPawn) override;
 	virtual void OnUnPossess() override;
@@ -196,6 +210,9 @@ protected:
 	TObjectPtr<UAIPerceptionComponent> Perception;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="AI Test|Components")
 	TObjectPtr<UPDAITargetSensingComponent> TargetSensing;
+	/** 수색 단계 주변 이동. 반경·속도 등 수색 이동 설정은 이 컴포넌트에서 조절한다. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="AI Test|Components")
+	TObjectPtr<UPDAISearchSweepComponent> SearchSweep;
 
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="AI Test|Target")
 	TObjectPtr<AActor> CurrentTarget;
