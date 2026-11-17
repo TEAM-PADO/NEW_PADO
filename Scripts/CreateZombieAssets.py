@@ -10,9 +10,16 @@
 #   바인딩(조건의 Left ← Observe 출력, Root 전환 ← OnDecisionChanged)은 Python에서 만들 수 없어 StateTree 에디터에서 연결한다.
 #   이미 있으면 바인딩이 지워지지 않게 그대로 둔다.
 # - BP_PDZombieController (AI/BluePrints/Zombie): StateTreeAI에 ST_Zombie 지정
-# - BP_PDZombie (AI/BluePrints/Zombie): 일반 좀비. SK_Zombie_Type1, ABP_Zombie, 공격 몽타주, AI 컨트롤러 지정
-# - BP_PDZombie_Disruptor (AI/BluePrints/Zombie): BP_PDZombie 자식. SK_Zombie, 방해 좀비 시험값(행동은 3단계)
+# - DA_ZombieStats_Normal·DA_ZombieStats_Disruptor (AI/BluePrints/Zombie): 종류별 밸런스 수치(승인안 §20). 일반은 코드 기본값,
+#   방해는 DISRUPTOR_VALUES. 이미 있으면 기획이 고친 값을 지키도록 그대로 둔다.
+# - BP_PDZombie (AI/BluePrints/Zombie): 일반 좀비. SK_Zombie_Type1, ABP_Zombie, 공격 몽타주, AI 컨트롤러, 수치 에셋 지정
+# - BP_PDZombie_Disruptor (AI/BluePrints/Zombie): BP_PDZombie 자식. SK_Zombie, 방해 좀비 수치 에셋(행동은 3단계)
+# - BP_PDZombie_Thrower·DA_ZombieStats_Thrower·BP_PDZombieProjectile_Rock (AI/BluePrints/Zombie): 투척 좀비(BP_PDZombie 자식)와 던지는 돌.
+#   돌 외형·던지기 동작은 임시(엔진 기본 도형·공격 동작)다. 교체는 돌 BP의 Mesh, 좀비 BP의 ThrowAnims.
 # 실행: UnrealEditor-Cmd PADO.uproject -run=pythonscript -script=Scripts/CreateZombieAssets.py
+# 투척 좀비 에셋만: -script="Scripts/CreateZombieAssets.py thrower"
+# 제자리 회전 걸음(ABP_Zombie 이벤트 그래프)만: -script="Scripts/CreateZombieAssets.py turnstep"
+import sys
 import uuid
 import unreal
 
@@ -81,8 +88,10 @@ SPRINT = (f"{PACK}/Animations/Anim_Zombie_Run_B", 601.0)
 # 블렌드스페이스 입력이 목표값을 따라가는 시간. 너무 길면 실제 걸음보다 동작이 늦게 바뀐다.
 LOCOMOTION_SMOOTHING_SECONDS = 0.25
 SCHEMA_SOURCE = "/Game/PADO/AI/StateTree/ST_BigOne"
-# 승인안 §6 방해 좀비 시험값(추적은 11-09 사용자 결정 475). 배회 속도는 일반 좀비와 같다.
-DISRUPTOR_VALUES = {"max_health": 60.0, "chase_speed": 475.0, "windup_seconds": 0.6, "attack_damage": 10.0}
+# 승인안 §6 방해 좀비 시험값(추적은 11-09 사용자 결정 475, 체력은 11-16 사용자 결정으로 80). 배회 속도는 일반 좀비와 같다. DA_ZombieStats_Disruptor에 넣는다.
+DISRUPTOR_VALUES = {"max_health": 80.0, "chase_speed": 475.0, "windup_seconds": 0.6, "attack_damage": 10.0}
+# 승인안 §23 투척 좀비 시험값. 일반보다 무르고 느리며 멀리 본다(던지려면 보여야 함). 투척 거리·피해 등은 코드 기본값. DA_ZombieStats_Thrower에 넣는다.
+THROWER_VALUES = {"max_health": 150.0, "chase_speed": 350.0, "sight_radius": 2000.0, "lose_sight_radius": 2300.0, "can_throw": True}
 
 asset_tools = unreal.AssetToolsHelpers.get_asset_tools()
 ALWAYS_NOTIFY = unreal.PropertyAccessChangeNotifyMode.ALWAYS
@@ -431,7 +440,7 @@ def set_locomotion_samples(blend_space, walk_speed, chase_speed, sprint_speed):
 def update_locomotion_blend_space():
     """기존 블렌드스페이스의 샘플만 바꾼다. 실행 데이터는 블렌드스페이스 에디터를 열어야 다시 만들어지므로 에디터(GUI)에서 실행한다."""
     blend_space = assets.load_asset(f"{ANIMATION_FOLDER}/BS_Zombie_Locomotion")
-    normal = unreal.get_default_object(unreal.PDZombie)
+    normal = unreal.get_default_object(unreal.PDZombieStatsData)
     blend_space.modify()
     set_locomotion_samples(blend_space, normal.get_editor_property("walk_speed"), normal.get_editor_property("chase_speed"),
                            DISRUPTOR_VALUES["chase_speed"])
@@ -612,9 +621,24 @@ def set_mesh(default_object, mesh_path, anim_class=None):
     mesh.set_editor_property("relative_rotation", unreal.Rotator(roll=0.0, pitch=0.0, yaw=-90.0))
 
 
+def create_stats(name, overrides):
+    """종류별 수치 에셋을 만든다. 이미 있으면 기획이 고친 값을 지키도록 그대로 쓴다."""
+    path = f"{BLUEPRINT_FOLDER}/{name}"
+    if assets.does_asset_exist(path):
+        return unreal.load_asset(path)
+    factory = unreal.DataAssetFactory()
+    factory.set_editor_property("data_asset_class", unreal.PDZombieStatsData)
+    data = asset_tools.create_asset(name, BLUEPRINT_FOLDER, unreal.PDZombieStatsData, factory)
+    for prop, value in overrides.items():
+        data.set_editor_property(prop, value)
+    assets.save_loaded_asset(data, False)
+    return data
+
+
 def create_zombie(attack_anims, controller_class, anim_class):
     blueprint, generated, default_object = create_blueprint("BP_PDZombie", unreal.PDZombie)
     set_mesh(default_object, NORMAL_MESH, anim_class)
+    default_object.set_editor_property("stats", create_stats("DA_ZombieStats_Normal", {}))
     default_object.set_editor_property("attack_anims", attack_anims)
     default_object.set_editor_property("ai_controller_class", controller_class)
     set_voices(default_object, NORMAL_VOICES)
@@ -625,13 +649,32 @@ def create_zombie(attack_anims, controller_class, anim_class):
 def create_disruptor(parent_class, attack_anims):
     blueprint, generated, default_object = create_blueprint("BP_PDZombie_Disruptor", parent_class)
     set_mesh(default_object, DISRUPTOR_MESH)
-    for name, value in DISRUPTOR_VALUES.items():
-        default_object.set_editor_property(name, value)
+    default_object.set_editor_property("stats", create_stats("DA_ZombieStats_Disruptor", DISRUPTOR_VALUES))
     # 같은 공격 동작들을 쓰고, 짧은 준비 시간에 맞춰 시작 지점만 달라진다.
     default_object.set_editor_property("attack_anims", attack_anims)
     set_voices(default_object, DISRUPTOR_VOICES)
     save_blueprint(blueprint)
     return generated
+
+
+def create_thrower(parent_class):
+    """투척 좀비(승인안 §23): 일반 좀비 자식. 외형·공격 동작·목소리는 일반 좀비를 물려받고 수치 에셋과 돌만 다르다."""
+    rock_blueprint, rock_class, _ = create_blueprint("BP_PDZombieProjectile_Rock", unreal.PDZombieProjectile)
+    save_blueprint(rock_blueprint)
+    blueprint, generated, default_object = create_blueprint("BP_PDZombie_Thrower", parent_class)
+    default_object.set_editor_property("stats", create_stats("DA_ZombieStats_Thrower", THROWER_VALUES))
+    default_object.set_editor_property("projectile_class", rock_class)
+    save_blueprint(blueprint)
+    return generated
+
+
+def main_thrower():
+    """투척 좀비 에셋만 만든다(다른 에셋은 건드리지 않음). BP_PDZombie가 이미 있어야 한다."""
+    normal = unreal.load_asset(f"{BLUEPRINT_FOLDER}/BP_PDZombie")
+    if normal is None:
+        raise RuntimeError("BP_PDZombie not found; run the full script first")
+    thrower_class = create_thrower(unreal.BlueprintEditorLibrary.generated_class(normal))
+    unreal.log(f"[CreateZombieAssets] thrower done: {thrower_class.get_path_name()}")
 
 
 # 절차적 보정 층(승인안 §11): 값은 UPDZombieAnimInstance가 매 프레임 계산하고, 그래프는 컴포넌트 공간에서 그대로 더한다.
@@ -992,15 +1035,52 @@ def mirror_upper_attacks():
     unreal.log(f"[CreateZombieAssets] ABP_Zombie upper attack mirror -> {table.get_name()} (inertial blend {MIRROR_BLEND_SECONDS}s)")
 
 
+def add_turn_step_speed():
+    """승인안 §24: 제자리에서 도는 동안 다리가 제자리걸음을 하게 한다.
+    이벤트 그래프의 Speed에 폰 속도 대신 max(폰 속도, TurnStepSpeed)를 넣는다(TurnStepSpeed는 UPDZombieAnimInstance가 계산).
+    이미 연결돼 있으면 그대로 둔다. ABP_Zombie_Thrower 같은 자식 애님 BP는 이 그래프를 물려받는다."""
+    abp = unreal.load_asset(f"{ANIMATION_FOLDER}/ABP_Zombie")
+    events = unreal.BlueprintGraphEditor.get_graph_editor_by_name(abp, "EventGraph")
+
+    def pin_names(node):
+        return [str(p.get_pin_name()) for p in node.list_all_pins()]
+
+    nodes = events.list_all_nodes()
+    if any({"A", "B", "ReturnValue"} <= set(pin_names(n)) for n in nodes):
+        unreal.log("[CreateZombieAssets] ABP_Zombie turn step speed already wired")
+        return
+    setters = [n for n in nodes if "VariableSet" in n.get_class().get_name() and "Speed" in pin_names(n)]
+    if len(setters) != 1:
+        raise RuntimeError(f"ABP_Zombie event graph: expected one Set Speed node, found {len(setters)}")
+    speed_input = pin(setters[0], "Speed")
+    sources = speed_input.list_connected_pins()
+    if len(sources) != 1:
+        raise RuntimeError("ABP_Zombie Set Speed input changed; expected one source (velocity length)")
+    larger = events.add_call_function_node("/Script/Engine.KismetMathLibrary:FMax")
+    turn_step = events.add_get_member_variable_node("TurnStepSpeed")
+    larger.set_node_pos(unreal.IntPoint(880, 300))
+    turn_step.set_node_pos(unreal.IntPoint(650, 420))
+    speed_input.break_pin_links()
+    if not sources[0].try_create_connection(pin(larger, "A")):
+        raise RuntimeError("connect velocity length -> FMax.A failed")
+    connect(turn_step, "TurnStepSpeed", larger, "B")
+    connect(larger, "ReturnValue", setters[0], "Speed")
+    unreal.BlueprintEditorLibrary.compile_blueprint(abp)
+    if not assets.save_loaded_asset(abp):
+        raise RuntimeError("ABP_Zombie save failed")
+    unreal.log("[CreateZombieAssets] ABP_Zombie Speed = max(pawn speed, TurnStepSpeed)")
+
+
 def main():
     for folder in (BLUEPRINT_FOLDER, STATE_TREE_FOLDER, ANIMATION_FOLDER):
         if not assets.does_directory_exist(folder):
             assets.make_directory(folder)
-    normal = unreal.get_default_object(unreal.PDZombie)
+    normal = unreal.get_default_object(unreal.PDZombieStatsData)
     blend_space = create_blend_space(normal.get_editor_property("walk_speed"), normal.get_editor_property("chase_speed"),
                                      DISRUPTOR_VALUES["chase_speed"])
     anim_class = create_anim_blueprint(blend_space)
     add_procedural_layers()
+    add_turn_step_speed()
     add_locomotion_sync_markers()
     use_slow_walk_upper_body()
     cap_upper_walk_tempo()
@@ -1011,8 +1091,14 @@ def main():
     controller_class = create_controller(state_tree)
     normal_class = create_zombie(attack_anims, controller_class, anim_class)
     disruptor_class = create_disruptor(normal_class, attack_anims)
+    thrower_class = create_thrower(normal_class)
     unreal.log(f"[CreateZombieAssets] done: {state_tree.get_path_name()} {controller_class.get_path_name()} "
-               f"{normal_class.get_path_name()} {disruptor_class.get_path_name()}")
+               f"{normal_class.get_path_name()} {disruptor_class.get_path_name()} {thrower_class.get_path_name()}")
 
 
-main()
+if "thrower" in sys.argv[1:]:
+    main_thrower()
+elif "turnstep" in sys.argv[1:]:
+    add_turn_step_speed()
+else:
+    main()
