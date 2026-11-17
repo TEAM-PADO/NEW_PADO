@@ -51,7 +51,7 @@ void UPDJournalWidget::NativeConstruct()
 	Super::NativeConstruct();
 	if(!bCapturedStoryArtwork) if(auto* Image=Cast<UImage>(GetWidgetFromName(TEXT("JournalStoryImage"))))
 		{StoryArtworkFallback=Image->GetBrush();bCapturedStoryArtwork=true;}
-	if(!bCapturedPagesAppearance) if(auto* Pages=GetWidgetFromName(TEXT("JournalPages"))){AuthoredPagesTranslation=Pages->GetRenderTransform().Translation;AuthoredPagesOpacity=Pages->GetRenderOpacity();bCapturedPagesAppearance=true;}
+	if(!bCapturedPagesAppearance) if(auto* JournalPages=GetWidgetFromName(TEXT("JournalPages"))){AuthoredPagesTranslation=JournalPages->GetRenderTransform().Translation;AuthoredPagesOpacity=JournalPages->GetRenderOpacity();bCapturedPagesAppearance=true;}
 	if (auto* Player=GetOwningLocalPlayer()) if (auto* UI=Player->GetSubsystem<UPDUISubsystem>()) Model=UI->FindOrCreateViewModel<UPDJournalViewModel>();
 	if (Model) {JournalHandle=Model->OnJournalChanged.AddUObject(this,&ThisClass::Refresh);Model->Refresh();}
 	const auto Bind=[this](const TCHAR* Name,TFunction<void()> Action)
