@@ -1189,6 +1189,8 @@ void APDRangedEnemyController::BeginCombatFocus()
 	bCombatFocusActive = true;
 	if (APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(EnemyCharacter))
 	{
+		// Combat 진입만 새 교전을 시작한다. 표적 교체·수색 후 복귀는 같은 교전을 유지한다.
+		Enemy->BeginEngagement();
 		Enemy->SetCombatAiming(true);
 	}
 	Movement->bOrientRotationToMovement = false;

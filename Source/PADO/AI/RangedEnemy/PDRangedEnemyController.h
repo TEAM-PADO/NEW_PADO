@@ -138,6 +138,7 @@ protected:
 	friend class FPDRangedEnemyCoverSelectionTest;
 	friend class FPDRangedEnemyCoverProbeTest;
 	friend class FPDRangedEnemySearchSweepTest;
+	friend class FPDRangedEnemyEngagementTest;
 	friend class FPDRangedEnemyDownedTargetTest;
 #endif
 	virtual void OnPossess(APawn* InPawn) override;

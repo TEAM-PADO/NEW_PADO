@@ -67,9 +67,12 @@ public:
 	 * 교전 단위 경고사격 상태다. 일시적인 표적 상실·재발견은 같은 교전이고,
 	 * 마지막 목격 위치 조사까지 끝나 순찰 상태로 돌아가면(EndEngagement) 다음 발견이 새 교전이다.
 	 */
+	/** Combat 진입에서만 시작한다. 표적 교체·수색 후 재진입은 진행 중인 교전을 초기화하지 않는다. */
+	void BeginEngagement();
+	bool ShouldFireWarningShot() const { return bEngagementActive && !bWarningShotFiredThisEngagement; }
 	bool HasFiredWarningShot() const { return bWarningShotFiredThisEngagement; }
-	void MarkWarningShotFired() { bWarningShotFiredThisEngagement = true; }
-	void EndEngagement() { bWarningShotFiredThisEngagement = false; }
+	void MarkWarningShotFired() { if (bEngagementActive) bWarningShotFiredThisEngagement = true; }
+	void EndEngagement();
 	/**
 	 * 엄폐 이동·대기 중이다. 사격 능력은 새 발을 쏘지 않고 준비도 멈추며,
 	 * 컨트롤러는 벽에 가려진 현재 표적을 놓지 않는다. 풀리면 사격 능력이 준비부터 다시 한다.
@@ -148,6 +151,8 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="AI Test|Equipment") TObjectPtr<UPDAIWeaponControlComponent> AIWeaponControl;
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="AI Test|Combat") TObjectPtr<AActor> AttackTarget;
 	bool bDeathProcessed = false;
+	/** 수색까지 같은 교전이다. 순찰에 복귀할 때만 종료한다. */
+	bool bEngagementActive = false;
 	/** 이번 교전에서 경고사격을 이미 쐈는가. 순찰로 돌아가 교전이 끝나면 풀린다. */
 	bool bWarningShotFiredThisEngagement = false;
 	bool bCombatAiming = false;
