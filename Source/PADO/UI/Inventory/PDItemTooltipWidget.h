@@ -35,6 +35,7 @@ public:
 
 protected:
 	virtual void NativeOnInitialized() override;
+	virtual void NativeDestruct() override;
 	virtual void NativeTick(const FGeometry& MyGeometry, float DeltaSeconds) override;
 
 	UPROPERTY(meta = (BindWidget))
@@ -61,5 +62,6 @@ protected:
 private:
 	FSlateColor AuthoredNameColor;
 	bool bNameTintApplied = false;
-	float EntranceElapsed = .12f;
+	float EntranceElapsed = MAX_flt;
+	TOptional<float> AuthoredEntranceOpacity;
 };

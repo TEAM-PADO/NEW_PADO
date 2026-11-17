@@ -132,6 +132,7 @@ bool FPDInventoryStashControlsTest::RunTest(const FString&)
 	Controls->SetKeyHints(EKeys::Q, EKeys::E);
 	auto* Input = CastChecked<UEditableTextBox>(Controls->GetWidgetFromName(TEXT("SearchBox")));
 	auto* Sort = CastChecked<UPDButtonBase>(Controls->GetWidgetFromName(TEXT("SortButton")));
+	TestTrue(TEXT("Real sort instance uses the shared mouse/navigation focus rule"), Sort->bAccentNavigationFocusOnly);
 	auto* Row = CastChecked<UHorizontalBox>(Controls->GetWidgetFromName(TEXT("TabRow")));
 	auto* Template = Cast<UPDStashPageTabButton>(Controls->GetWidgetFromName(TEXT("TabTemplate")));
 	if (!TestNotNull(TEXT("Dynamic pages preserve the authored template"), Template)) return false;

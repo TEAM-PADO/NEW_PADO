@@ -44,7 +44,6 @@ namespace PDInventoryScreen
 {
 	constexpr int32 ItemMenuZOrder = 50;
 	constexpr int32 TooltipZOrder = 60;
-	constexpr float StashScrollbarAllowance = 16.0f;
 }
 
 UPDInventoryScreenWidget::UPDInventoryScreenWidget(const FObjectInitializer& ObjectInitializer)
@@ -136,10 +135,10 @@ void UPDInventoryScreenWidget::NativeOnInitialized()
 	BodyArmorSection = CreateWidget<UPDInventorySectionWidget>(this, SectionClass);
 	BodyArmorGrid = CreateWidget<UPDInventorySlotGridWidget>(this, GridClass);
 	BodyArmorGrid->SetScreen(this);
-	BodyArmorGrid->SetColumnOverride(2);
+	BodyArmorGrid->SetColumnOverride(Presentation.ArmorColumns);
 	BodyArmorSection->SetContent(BodyArmorGrid);
 	BodyArmorSection->SetVisibility(ESlateVisibility::Collapsed);
-	Accessories->AddChildToHorizontalBox(BodyArmorSection)->SetPadding(FMargin(0, 0, 16, 0));
+	Accessories->AddChildToHorizontalBox(BodyArmorSection)->SetPadding(FMargin(0, 0, Presentation.AccessorySectionSpacing, 0));
 	SafePocketSection = CreateWidget<UPDInventorySectionWidget>(this, SectionClass);
 	SafePocketGrid = CreateWidget<UPDInventorySlotGridWidget>(this, GridClass);
 	SafePocketGrid->SetScreen(this);
@@ -424,7 +423,7 @@ void UPDInventoryScreenWidget::UpdateStashColumns(const FGeometry& ScreenGeometr
 	const float PanelRight = PanelLeft + PanelGeometry.GetAbsoluteSize().X;
 	const float GridLeft = GridGeometry.GetAbsolutePosition().X;
 	const float Inset = FMath::Max(0.0f, GridLeft - PanelLeft);
-	const float Available = (PanelRight - GridLeft - Inset) / GridGeometry.Scale - PDInventoryScreen::StashScrollbarAllowance;
+	const float Available = (PanelRight - GridLeft - Inset) / GridGeometry.Scale - PDInventoryUI::GetPresentation(this).StashScrollbarAllowance;
 	// Child geometry can lag a viewport resize by one frame. Cache the measured
 	// usable width, so the following layout pass can correct the column count.
 	if (FMath::IsNearlyEqual(Available, StashColumnsAvailableWidth, 1.0f)) return;
@@ -847,7 +846,7 @@ void UPDInventoryScreenWidget::UpdateAuthoredLayout(const FGeometry& Geometry)
 	if (bCompactAuthoredLayout.IsSet() && bCompactAuthoredLayout.GetValue() == bCompact) return;
 	bCompactAuthoredLayout = bCompact;
 	const FVector Widths = bCompact ? CompactColumnWidths : WideColumnWidths;
-	Widget_EquipmentPanel->SetColumnCount(bCompact ? 2 : 3);
+	Widget_EquipmentPanel->SetColumnCount(bCompact ? CompactEquipmentColumns : WideEquipmentColumns);
 	const TCHAR* Hosts[] = {TEXT("InventoryEquipmentWidth1080"), TEXT("InventoryCarriedWidth1080"), TEXT("InventoryUtilityWidth1080")};
 	for (int32 Index = 0; Index < 3; ++Index)
 		if (auto* Host = Cast<USizeBox>(GetWidgetFromName(Hosts[Index])); Host && Widths[Index] > 0.f) Host->SetWidthOverride(Widths[Index]);

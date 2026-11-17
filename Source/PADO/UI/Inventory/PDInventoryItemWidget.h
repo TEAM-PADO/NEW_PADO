@@ -112,6 +112,12 @@ protected:
 
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|Inventory|Discovery", meta = (ClampMin = "0.05", ClampMax = "2"))
 	float DiscoverySeconds = .65f;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|Inventory|Discovery", meta = (ClampMin = "0.001", ClampMax = "1"))
+	float DiscoveryRevealFraction = .28f;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|Inventory|Discovery", meta = (ClampMin = "0", ClampMax = "1"))
+	float DiscoveryStartOpacity = .2f;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|Inventory|Discovery", meta = (ClampMin = "0"))
+	float DiscoveryStartScale = .9f;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|Inventory|Discovery", meta = (ClampMin = "0", ClampMax = "3"))
 	float DiscoveryStrength = 1.f;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|Inventory|Discovery")

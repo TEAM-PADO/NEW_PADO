@@ -454,9 +454,9 @@ void UPDInventoryItemWidget::UpdateLootVisuals(const double Now)
 		Image_Icon->SetRenderScale(AuthoredIconScale);
 		return;
 	}
-	const float Appear = FMath::SmoothStep(0.f, 1.f, FMath::Clamp(Phase / .28f, 0.f, 1.f));
-	Image_Icon->SetRenderOpacity(AuthoredIconOpacity * FMath::Lerp(.2f, 1.f, Appear));
-	Image_Icon->SetRenderScale(AuthoredIconScale * FMath::Lerp(.9f, 1.f, Appear));
+	const float Appear = FMath::SmoothStep(0.f, 1.f, FMath::Clamp(Phase / FMath::Max(UE_SMALL_NUMBER,DiscoveryRevealFraction), 0.f, 1.f));
+	Image_Icon->SetRenderOpacity(AuthoredIconOpacity * FMath::Lerp(DiscoveryStartOpacity, 1.f, Appear));
+	Image_Icon->SetRenderScale(AuthoredIconScale * FMath::Lerp(DiscoveryStartScale, 1.f, Appear));
 	if (Image)
 	{
 		Image->SetVisibility(ESlateVisibility::HitTestInvisible);

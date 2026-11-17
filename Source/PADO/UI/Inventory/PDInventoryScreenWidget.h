@@ -67,6 +67,10 @@ public:
 	FVector CompactColumnWidths = FVector::ZeroVector;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Inventory Layout", meta=(ClampMin="1"))
 	int32 CompactInventoryColumns = 3;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Inventory Layout", meta=(ClampMin="1"))
+	int32 WideEquipmentColumns = 3;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Inventory Layout", meta=(ClampMin="1"))
+	int32 CompactEquipmentColumns = 2;
 
 	UPDInventoryComponent* GetInventory() const;
 	UFUNCTION(BlueprintPure, Category = "PADO|Inventory")

@@ -90,23 +90,36 @@ void UPDItemTooltipWidget::Configure(const FPDItemInstance& Item, const int32 Qu
 void UPDItemTooltipWidget::BeginEntrance()
 {
 	EntranceElapsed = 0.f;
-	SetRenderOpacity(.45f);
+	if (!AuthoredEntranceOpacity.IsSet()) AuthoredEntranceOpacity=GetRenderOpacity();
+	const auto& Theme=*UPDUITheme::Get();
+	SetRenderOpacity(AuthoredEntranceOpacity.GetValue()*(Theme.TooltipEntranceSeconds>0.f?Theme.TooltipStartOpacity:1.f));
+	if (Theme.TooltipEntranceSeconds<=0.f) PDUIAccent::Paint(*this,TEXT("FX_Interaction"),0.f,0.f,1.f);
+}
+
+void UPDItemTooltipWidget::NativeDestruct()
+{
+	if (AuthoredEntranceOpacity.IsSet()) SetRenderOpacity(AuthoredEntranceOpacity.GetValue());
+	EntranceElapsed=MAX_flt;
+	PDUIAccent::Paint(*this,TEXT("FX_Interaction"),0.f,0.f,1.f);
+	Super::NativeDestruct();
 }
 
 void UPDItemTooltipWidget::NativeTick(const FGeometry& MyGeometry, const float DeltaSeconds)
 {
 	Super::NativeTick(MyGeometry, DeltaSeconds);
-	if (EntranceElapsed >= .12f) return;
-	EntranceElapsed = FMath::Min(.12f, EntranceElapsed + FMath::Max(0.f, DeltaSeconds));
-	const float Progress = EntranceElapsed / .12f;
-	SetRenderOpacity(FMath::Lerp(.45f, 1.f, Progress * (2.f - Progress)));
-	PDUIAccent::Paint(*this, TEXT("FX_Interaction"), 0.f, FMath::Sin(PI * Progress) * .4f, Progress);
+	const auto& Theme=*UPDUITheme::Get();
+	if (Theme.TooltipEntranceSeconds<=0.f || EntranceElapsed >= Theme.TooltipEntranceSeconds) return;
+	EntranceElapsed = FMath::Min(Theme.TooltipEntranceSeconds, EntranceElapsed + FMath::Max(0.f, DeltaSeconds));
+	const float Progress = EntranceElapsed / Theme.TooltipEntranceSeconds;
+	SetRenderOpacity(AuthoredEntranceOpacity.Get(1.f)*FMath::Lerp(Theme.TooltipStartOpacity, 1.f, Progress * (2.f - Progress)));
+	PDUIAccent::Paint(*this, TEXT("FX_Interaction"), 0.f, FMath::Sin(PI * Progress) * Theme.TooltipEntrancePulse, Progress);
 }
 
 FVector2D UPDItemTooltipWidget::CalculatePosition(const FVector2D MousePosition, const FVector2D TooltipSize, const FVector2D ViewportSize)
 {
-	constexpr float Edge = 8.f;
-	const FVector2D Offset(16.f, 18.f);
+	const auto& Theme=*UPDUITheme::Get();
+	const float Edge = FMath::Max(0.f,Theme.TooltipScreenMargin);
+	const FVector2D Offset=Theme.TooltipCursorOffset;
 	FVector2D Position = MousePosition + Offset;
 	if (Position.X + TooltipSize.X > ViewportSize.X - Edge) Position.X = MousePosition.X - TooltipSize.X - Offset.X;
 	if (Position.Y + TooltipSize.Y > ViewportSize.Y - Edge) Position.Y = MousePosition.Y - TooltipSize.Y - Offset.Y;
