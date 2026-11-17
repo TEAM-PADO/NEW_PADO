@@ -57,54 +57,6 @@ namespace
 		}
 	}
 
-	UVerticalBox* AddSpectatingOverlay(UWidgetTree& Tree, UCanvasPanel& Canvas, const UTextBlock* Notice,
-		const FPDRaidHUDPresentation& Style)
-	{
-		auto* Group = Tree.ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("Group_Spectating"));
-		auto* CanvasSlot = Canvas.AddChildToCanvas(Group);
-		CanvasSlot->SetAnchors(FAnchors(.5f, 1.f));
-		CanvasSlot->SetAlignment(FVector2D(.5f, 1.f));
-		CanvasSlot->SetPosition(FVector2D(0.f, -16.f));
-		CanvasSlot->SetAutoSize(true);
-		Group->SetRenderTransformPivot(FVector2D(.5f, 1.f));
-
-		const auto AddText = [&](FName Name, const FText& Value, int32 Size, bool bBold)
-		{
-			auto* Label = Tree.ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), Name);
-			FSlateFontInfo Font = Notice ? Notice->GetFont() : FCoreStyle::GetDefaultFontStyle(TEXT("Regular"), Size);
-			Font.Size = Size;
-			if (bBold) Font.TypefaceFontName = TEXT("Bold");
-			Label->SetFont(Font);
-			Label->SetText(Value);
-			Label->SetColorAndOpacity(FSlateColor(bBold ? Style.Foreground : Style.Muted));
-			Label->SetShadowOffset(FVector2D(1.f, 1.f));
-			Label->SetShadowColorAndOpacity(FLinearColor(0.f, 0.f, 0.f, .85f));
-			return Label;
-		};
-		auto* Title = AddText(TEXT("Text_SpectatingTarget"), FText::GetEmpty(), 18, true);
-		Title->SetJustification(ETextJustify::Center);
-		Group->AddChildToVerticalBox(Title);
-
-		auto* Hints = Tree.ConstructWidget<UHorizontalBox>();
-		auto* HintsSlot = Group->AddChildToVerticalBox(Hints);
-		HintsSlot->SetHorizontalAlignment(HAlign_Center);
-		HintsSlot->SetPadding(FMargin(0.f, 4.f, 0.f, 0.f));
-		const auto AddHint = [&](const FText& Key, const FText& Action, float Gap)
-		{
-			auto* Keycap = Tree.ConstructWidget<UBorder>();
-			Keycap->SetPadding(FMargin(6.f, 1.f));
-			Keycap->SetBrush(FSlateRoundedBoxBrush(Style.Surface.CopyWithNewOpacity(.75f), 4.f,
-				Style.Muted.CopyWithNewOpacity(.55f), 1.f));
-			Keycap->SetContent(AddText(NAME_None, Key, 13, false));
-			auto* KeySlot = Hints->AddChildToHorizontalBox(Keycap);
-			KeySlot->SetPadding(FMargin(Gap, 0.f, 6.f, 0.f));
-			KeySlot->SetVerticalAlignment(VAlign_Center);
-			Hints->AddChildToHorizontalBox(AddText(NAME_None, Action, 13, false))->SetVerticalAlignment(VAlign_Center);
-		};
-		AddHint(NSLOCTEXT("PDRaidHUD", "SpectateLeftClick", "좌클릭"), NSLOCTEXT("PDRaidHUD", "SpectateNext", "다음 대상"), 0.f);
-		AddHint(NSLOCTEXT("PDRaidHUD", "SpectateRightClick", "우클릭"), NSLOCTEXT("PDRaidHUD", "SpectatePrevious", "이전 대상"), 16.f);
-		return Group;
-	}
 }
 
 void UPDRaidHUDWidget::UpdateResponsiveScale(const FGeometry& Geometry, bool bPreview)
@@ -253,11 +205,6 @@ void UPDRaidHUDWidget::RefreshVisuals(UPDRaidHUDViewModel& Data, const FGeometry
 	const APlayerController* Viewer = Data.GetOwningPlayerController();
 	const bool bSpectating = !bPreview && State && Viewer && Viewer->IsInState(NAME_Spectating);
 	auto* SpectatingGroup = Find<UVerticalBox>(this, TEXT("Group_Spectating"));
-	if (bSpectating && !SpectatingGroup && WidgetTree)
-	{
-		if (auto* Canvas = Find<UCanvasPanel>(this, TEXT("Canvas_HUD")))
-			SpectatingGroup = AddSpectatingOverlay(*WidgetTree, *Canvas, Find<UTextBlock>(this, TEXT("Text_Notice")), Presentation);
-	}
 	Show(SpectatingGroup, bSpectating);
 	if (bSpectating && SpectatingGroup)
 	{

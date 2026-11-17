@@ -35,6 +35,7 @@ public:
 	void Refresh(const UPDInventoryComponent& Inventory);
 	void RefreshViewData(const TArray<FPDInventoryItemViewData>& Items);
 	void SetCellSize(float CellSize);
+	void SetColumnCount(int32 Columns);
 	/** The protected storage remains owned by the screen; its host is authored in WBP. */
 	void SetSafePocketContent(UWidget* Content);
 

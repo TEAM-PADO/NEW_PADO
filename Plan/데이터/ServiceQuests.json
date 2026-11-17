@@ -1,0 +1,1027 @@
+[
+  {
+    "Name": "Quest_FirstReturn",
+    "NpcId": "NPC_CoreSpecialist",
+    "RegionId": "RuinedCity",
+    "DisplayOrder": 10,
+    "Prerequisites": [],
+    "Materials": [],
+    "Rewards": [],
+    "UnlockItems": [],
+    "UnlockServices": [],
+    "UnlockRegions": [],
+    "GoalUnlockRegions": [],
+    "Objectives": [
+      {
+        "Id": "ExtractFirstReturn",
+        "Type": "Extract",
+        "Targets": [
+          "RuinedCity"
+        ],
+        "Count": 1,
+        "Description": "바스타티아에서 탈출하기",
+        "RequiresObjectives": [],
+        "bSameRaid": true,
+        "bPersistOnFailure": false,
+        "bAllowPriorCompletion": false
+      }
+    ],
+    "RewardMoney": 120,
+    "bAutoAccept": true,
+    "Artwork": "",
+    "RecordText": "",
+    "Title": "첫 귀환",
+    "Briefing": "바스타티아에서 물자를 찾는 일보다 먼저 익혀야 할 것은 돌아오는 방법입니다. 이번에는 많이 챙기려 하지 않아도 됩니다. 탈출 지점을 찾아 살아 돌아오세요. 다음 원정은 그 뒤에 준비하면 됩니다.",
+    "AcceptLine": "많이 챙기는 건 다음에도 할 수 있어요. 우선 돌아올 길부터 익혀 주세요.",
+    "CompleteLine": "돌아왔군요. 회수품은 잠깐 내려놓고, 다음에 무엇을 챙길지 같이 살펴봅시다."
+  },
+  {
+    "Name": "Quest_FirstAmmo",
+    "NpcId": "NPC_Blacksmith",
+    "TitleKey": "Quest.Quest_FirstAmmo.Title",
+    "AcceptLineKey": "Quest.Quest_FirstAmmo.Accept",
+    "CompleteLineKey": "Quest.Quest_FirstAmmo.Complete",
+    "Prerequisites": [],
+    "Materials": [
+      {
+        "ItemId": "Item.Id.Material.Gunpowder",
+        "Count": 2
+      }
+    ],
+    "Rewards": [],
+    "UnlockItems": [
+      "Item.Id.Ammo.Pistol.Basic",
+      "Item.Id.Ammo.Pistol.Advanced"
+    ],
+    "UnlockServices": [],
+    "UnlockRegions": [],
+    "bAutoAccept": false,
+    "Title": "화약부터",
+    "AcceptLine": "탄이 떨어진 뒤에 생각하면 늦어. 화약 두 개만 챙겨 와.",
+    "CompleteLine": "이 정도면 됐어. 이제 필요한 탄은 직접 만들거나 보급받을 수 있을 거야.",
+    "Briefing": "브루노는 지급받는 탄약만으로 매번 원정을 버티기 어렵다고 말합니다. 화약을 가져오면 탄약 제작에 필요한 준비를 도와주겠다고 합니다. 바스타티아에서 화약 두 개를 회수해 전달하세요.",
+    "RecordText": "",
+    "Artwork": "",
+    "RegionId": "RuinedCity",
+    "DisplayOrder": 20,
+    "Objectives": [],
+    "RewardMoney": 100,
+    "GoalUnlockRegions": []
+  },
+  {
+    "Name": "Quest_PrivacyCurtain",
+    "NpcId": "NPC_Supplier",
+    "RegionId": "RuinedCity",
+    "DisplayOrder": 30,
+    "Prerequisites": [],
+    "Materials": [
+      {
+        "ItemId": "Item.Id.Material.Fabric",
+        "Count": 2
+      }
+    ],
+    "Rewards": [
+      {
+        "ItemId": "Item.Id.Consumable.Heal",
+        "Count": 2
+      }
+    ],
+    "UnlockItems": [],
+    "UnlockServices": [],
+    "UnlockRegions": [],
+    "GoalUnlockRegions": [],
+    "Objectives": [],
+    "RewardMoney": 0,
+    "bAutoAccept": false,
+    "Artwork": "",
+    "RecordText": "리비아에게 가림막을 만들 직물을 전달했다. 캠프의 부탁이 모두 다음 원정을 위한 것은 아니다.",
+    "Title": "가림막 하나쯤",
+    "Briefing": "리비아는 모두가 오가는 캠프에도 잠깐 혼자 있을 자리가 필요하다고 생각합니다. 튼튼한 장비를 만들 천이 아니라, 시선을 조금 가려 줄 천이면 된다고 합니다. 바스타티아에서 남는 직물 두 개를 가져다주세요.",
+    "AcceptLine": "쓸 만한 천이 남으면 두 장만 부탁해. 이번엔 가방 만들려는 건 아니야.",
+    "CompleteLine": "고마워. 별것 아닌데, 이런 게 있으면 하루가 조금 낫더라. 붕대는 챙겨 가."
+  },
+  {
+    "Name": "Quest_Shotgun",
+    "NpcId": "NPC_Blacksmith",
+    "TitleKey": "Quest.Quest_Shotgun.Title",
+    "AcceptLineKey": "Quest.Quest_Shotgun.Accept",
+    "CompleteLineKey": "Quest.Quest_Shotgun.Complete",
+    "Prerequisites": [
+      {
+        "AllOf": [
+          {
+            "QuestId": "Quest_FirstAmmo",
+            "State": "Completed"
+          }
+        ]
+      }
+    ],
+    "Materials": [
+      {
+        "ItemId": "Item.Id.Material.ScrapMetal",
+        "Count": 2
+      },
+      {
+        "ItemId": "Item.Id.Material.EquipmentParts",
+        "Count": 1
+      }
+    ],
+    "Rewards": [
+      {
+        "ItemId": "Item.Id.Weapon.Shotgun",
+        "Count": 1
+      },
+      {
+        "ItemId": "Item.Id.Ammo.Shotgun.Basic",
+        "Count": 12
+      }
+    ],
+    "UnlockItems": [
+      "Item.Id.Weapon.Shotgun",
+      "Item.Id.Ammo.Shotgun.Basic",
+      "Item.Id.Ammo.Shotgun.Advanced",
+      "Item.Id.Consumable.Grenade"
+    ],
+    "UnlockServices": [],
+    "UnlockRegions": [],
+    "bAutoAccept": false,
+    "Title": "가까운 거리",
+    "AcceptLine": "골목 모퉁이에서 마주치면 긴 설명할 시간은 없지. 가까이서 쓸 걸 맞춰 주마.",
+    "CompleteLine": "샷건이야. 탄도 두 번 장전할 만큼 챙겼어. 가까이 붙을 때도 돌아설 자리는 남겨 둬.",
+    "Briefing": "좁은 골목에서는 상대와 거리를 벌리기 어려울 때가 있습니다. 브루노가 가까운 거리에서 쓸 샷건을 준비해 주기로 했습니다. 금속 조각과 장비 부품을 가져오세요.",
+    "RecordText": "",
+    "Artwork": "",
+    "RegionId": "RuinedCity",
+    "DisplayOrder": 40,
+    "Objectives": [],
+    "RewardMoney": 0,
+    "GoalUnlockRegions": []
+  },
+  {
+    "Name": "Quest_Rifle",
+    "NpcId": "NPC_Blacksmith",
+    "TitleKey": "Quest.Quest_Rifle.Title",
+    "AcceptLineKey": "Quest.Quest_Rifle.Accept",
+    "CompleteLineKey": "Quest.Quest_Rifle.Complete",
+    "Prerequisites": [
+      {
+        "AllOf": [
+          {
+            "QuestId": "Quest_FirstAmmo",
+            "State": "Completed"
+          }
+        ]
+      }
+    ],
+    "Materials": [
+      {
+        "ItemId": "Item.Id.Material.ScrapMetal",
+        "Count": 2
+      },
+      {
+        "ItemId": "Item.Id.Material.EquipmentParts",
+        "Count": 2
+      }
+    ],
+    "Rewards": [
+      {
+        "ItemId": "Item.Id.Weapon.AssaultRifle",
+        "Count": 1
+      },
+      {
+        "ItemId": "Item.Id.Ammo.Rifle.Basic",
+        "Count": 48
+      }
+    ],
+    "UnlockItems": [
+      "Item.Id.Weapon.AssaultRifle",
+      "Item.Id.Ammo.Rifle.Basic",
+      "Item.Id.Ammo.Rifle.Advanced",
+      "Item.Id.Consumable.Grenade"
+    ],
+    "UnlockServices": [],
+    "UnlockRegions": [],
+    "bAutoAccept": false,
+    "Title": "거리를 두는 법",
+    "AcceptLine": "멀리 있는 상대를 보겠다고 도로 한가운데 서 있지는 마. 화기는 내가 준비할 테니 엄폐는 네가 골라.",
+    "CompleteLine": "라이플과 탄 두 탄창이다. 싸울 거리도, 물러날 거리도 네가 정해.",
+    "Briefing": "넓은 도로를 건널 때는 사선을 먼저 살펴야 합니다. 브루노는 조금 떨어진 상대에게 대응할 라이플을 준비하고 있습니다. 금속 조각 두 개와 장비 부품 두 개를 전달하세요.",
+    "RecordText": "",
+    "Artwork": "",
+    "RegionId": "RuinedCity",
+    "DisplayOrder": 50,
+    "Objectives": [],
+    "RewardMoney": 0,
+    "GoalUnlockRegions": []
+  },
+  {
+    "Name": "Quest_FirstCore",
+    "NpcId": "NPC_CoreSpecialist",
+    "TitleKey": "Quest.Quest_FirstCore.Title",
+    "AcceptLineKey": "Quest.Quest_FirstCore.Accept",
+    "CompleteLineKey": "Quest.Quest_FirstCore.Complete",
+    "Prerequisites": [
+      {
+        "AllOf": [
+          {
+            "QuestId": "Quest_FirstReturn",
+            "State": "GoalCompleted"
+          }
+        ]
+      }
+    ],
+    "Materials": [
+      {
+        "ItemId": "Item.Id.Material.CoreFragment",
+        "Count": 4
+      }
+    ],
+    "Rewards": [
+      {
+        "ItemId": "Item.Id.Core.Lesser",
+        "Count": 1
+      }
+    ],
+    "UnlockItems": [
+      "Item.Id.Core.Lesser"
+    ],
+    "UnlockServices": [
+      "Research"
+    ],
+    "UnlockRegions": [],
+    "bAutoAccept": false,
+    "Title": "네 조각의 값",
+    "AcceptLine": "조각 네 개를 가져오세요. 가져온 물자를 다음 원정에 남기는 방법을 보여드릴게요.",
+    "CompleteLine": "정제됐어요. 코어를 어느 연구에 쓸지는 직접 골라 주세요.",
+    "Briefing": "바스타티아에서 회수한 코어 조각은 원정 장비 연구에 사용할 수 있습니다. 엘리오 박사는 조각 네 개를 하급 코어 하나로 정제해 보겠다고 합니다. 정제한 코어로 완성한 연구 설계는 장비를 잃더라도 캠프에 남습니다.",
+    "RecordText": "",
+    "Artwork": "",
+    "RegionId": "RuinedCity",
+    "DisplayOrder": 60,
+    "Objectives": [],
+    "RewardMoney": 0,
+    "GoalUnlockRegions": []
+  },
+  {
+    "Name": "Quest_OldToolbox",
+    "NpcId": "NPC_Blacksmith",
+    "RegionId": "RuinedCity",
+    "DisplayOrder": 70,
+    "Prerequisites": [
+      {
+        "AllOf": [
+          {
+            "QuestId": "Quest_FirstReturn",
+            "State": "GoalCompleted"
+          }
+        ]
+      }
+    ],
+    "Materials": [
+      {
+        "ItemId": "Item.Id.Material.ScrapMetal",
+        "Count": 3
+      },
+      {
+        "ItemId": "Item.Id.Material.EquipmentParts",
+        "Count": 1
+      }
+    ],
+    "Rewards": [],
+    "UnlockItems": [],
+    "UnlockServices": [],
+    "UnlockRegions": [],
+    "GoalUnlockRegions": [],
+    "Objectives": [],
+    "RewardMoney": 120,
+    "bAutoAccept": false,
+    "Artwork": "",
+    "RecordText": "브루노의 공구함 수리를 도왔다. 새 무기를 만드는 사람도 자기 물건은 쉽게 버리지 못한다.",
+    "Title": "버리기엔 아직",
+    "Briefing": "브루노의 오래된 공구함은 경첩이 망가져 자꾸 벌어집니다. 새것을 구하는 편이 빠를 것 같지만, 그는 손에 익은 물건을 바꿀 생각이 없어 보입니다. 금속 조각과 장비 부품을 조금 나눠 주세요.",
+    "AcceptLine": "공구함이 또 벌어졌어. 새걸 쓰라고? 이게 손에 제일 잘 잡혀.",
+    "CompleteLine": "됐다. 앞으로도 한참 쓰겠군. 남는 돈 조금 챙겨 가."
+  },
+  {
+    "Name": "Quest_OpenSky",
+    "NpcId": "NPC_Supplier",
+    "RegionId": "RuinedCity",
+    "DisplayOrder": 80,
+    "Prerequisites": [
+      {
+        "AllOf": [
+          {
+            "QuestId": "Quest_PrivacyCurtain",
+            "State": "Completed"
+          },
+          {
+            "QuestId": "Quest_FirstReturn",
+            "State": "GoalCompleted"
+          }
+        ]
+      }
+    ],
+    "Materials": [],
+    "Rewards": [],
+    "UnlockItems": [],
+    "UnlockServices": [],
+    "UnlockRegions": [],
+    "GoalUnlockRegions": [],
+    "Objectives": [
+      {
+        "Id": "VisitRooftop",
+        "Type": "Visit",
+        "Targets": [
+          "Vastatia_ResidentialRooftop"
+        ],
+        "Count": 1,
+        "Description": "주택 옥상에서 하늘 바라보기",
+        "RequiresObjectives": [],
+        "bSameRaid": false,
+        "bPersistOnFailure": true,
+        "bAllowPriorCompletion": false
+      }
+    ],
+    "RewardMoney": 100,
+    "bAutoAccept": false,
+    "Artwork": "",
+    "RecordText": "회수품 없이도 보고할 수 있는 일이 있었다. 리비아는 하늘 이야기에 잠시 귀를 기울였다.",
+    "Title": "하늘이 보이는 곳",
+    "Briefing": "가림막 이야기를 나누던 리비아가 바깥 하늘은 어땠는지 물었습니다. 늘 물자와 적만 살피다 보면 대답하기 어려운 질문입니다. 바스타티아의 지정 주거 건물 옥상에 올라 잠시 하늘을 보고 와 주세요. 특별한 물건을 가져올 필요는 없습니다.",
+    "AcceptLine": "다음에 여유가 나면 높은 데서 하늘 좀 보고 와. 물건 얘기 말고, 그런 얘기도 듣고 싶어서.",
+    "CompleteLine": "고마워. 여기는 위를 봐도 늘 천장이니까. 가끔은 그런 얘기가 필요해."
+  },
+  {
+    "Name": "Quest_ArmorT2",
+    "NpcId": "NPC_Supplier",
+    "TitleKey": "Quest.Quest_ArmorT2.Title",
+    "AcceptLineKey": "Quest.Quest_ArmorT2.Accept",
+    "CompleteLineKey": "Quest.Quest_ArmorT2.Complete",
+    "Prerequisites": [
+      {
+        "AllOf": [
+          {
+            "QuestId": "Quest_Shotgun",
+            "State": "Completed"
+          }
+        ]
+      },
+      {
+        "AllOf": [
+          {
+            "QuestId": "Quest_Rifle",
+            "State": "Completed"
+          }
+        ]
+      }
+    ],
+    "Materials": [
+      {
+        "ItemId": "Item.Id.Material.Fabric",
+        "Count": 2
+      },
+      {
+        "ItemId": "Item.Id.Material.ArmorPlate",
+        "Count": 2
+      },
+      {
+        "ItemId": "Item.Id.Material.ReinforcedFiber",
+        "Count": 1
+      },
+      {
+        "ItemId": "Item.Id.Material.ScrapMetal",
+        "Count": 2
+      }
+    ],
+    "Rewards": [
+      {
+        "ItemId": "Item.Id.Equipment.Vest.Advanced",
+        "Count": 1
+      }
+    ],
+    "UnlockItems": [
+      "Item.Id.Equipment.Vest.Advanced",
+      "Item.Id.Equipment.Helmet.Advanced"
+    ],
+    "UnlockServices": [],
+    "UnlockRegions": [],
+    "bAutoAccept": false,
+    "Title": "한 겹 더",
+    "AcceptLine": "무기를 마련했으면 네 몸을 챙길 차례야. 필요한 재료를 적어 둘게.",
+    "CompleteLine": "전술 조끼야. 헬멧도 준비할 수 있게 해 뒀어. 그래도 맞아 가면서 싸우라는 뜻은 아니야.",
+    "Briefing": "리비아는 이제 화기만큼 보호 장비도 챙길 때라고 말합니다. 보강판과 직물, 강화 섬유를 모아 전술 조끼를 준비하세요. 더 위험한 곳으로 가기 위한 준비지만, 이 부탁을 마쳐야만 공원에 갈 수 있는 것은 아닙니다.",
+    "RecordText": "",
+    "Artwork": "",
+    "RegionId": "RuinedCity",
+    "DisplayOrder": 90,
+    "Objectives": [],
+    "RewardMoney": 0,
+    "GoalUnlockRegions": []
+  },
+  {
+    "Name": "Quest_BackpackT2",
+    "NpcId": "NPC_Supplier",
+    "TitleKey": "Quest.Quest_BackpackT2.Title",
+    "AcceptLineKey": "Quest.Quest_BackpackT2.Accept",
+    "CompleteLineKey": "Quest.Quest_BackpackT2.Complete",
+    "Prerequisites": [
+      {
+        "AllOf": [
+          {
+            "QuestId": "Quest_Shotgun",
+            "State": "Completed"
+          }
+        ]
+      },
+      {
+        "AllOf": [
+          {
+            "QuestId": "Quest_Rifle",
+            "State": "Completed"
+          }
+        ]
+      }
+    ],
+    "Materials": [
+      {
+        "ItemId": "Item.Id.Material.Fabric",
+        "Count": 2
+      },
+      {
+        "ItemId": "Item.Id.Material.ReinforcedFiber",
+        "Count": 1
+      },
+      {
+        "ItemId": "Item.Id.Material.FrameParts",
+        "Count": 1
+      },
+      {
+        "ItemId": "Item.Id.Material.EquipmentParts",
+        "Count": 1
+      }
+    ],
+    "Rewards": [
+      {
+        "ItemId": "Item.Id.Equipment.Backpack.Advanced",
+        "Count": 1
+      }
+    ],
+    "UnlockItems": [
+      "Item.Id.Equipment.Backpack.Advanced"
+    ],
+    "UnlockServices": [],
+    "UnlockRegions": [],
+    "bAutoAccept": false,
+    "Title": "챙겨 올 자리",
+    "AcceptLine": "좋은 걸 찾고도 내려놓는 건 아깝잖아. 가방을 하나 맞춰 보자.",
+    "CompleteLine": "전술 가방이야. 자리가 늘었다고 꼭 끝까지 채우고 돌아올 필요는 없어.",
+    "Briefing": "물자를 발견하고도 넣을 자리가 없어 두고 오는 일이 생깁니다. 리비아가 수납과 휴대에 여유가 있는 전술 가방을 준비해 주기로 했습니다. 직물과 강화 섬유, 프레임 부품, 장비 부품을 전달하세요.",
+    "RecordText": "",
+    "Artwork": "",
+    "RegionId": "RuinedCity",
+    "DisplayOrder": 100,
+    "Objectives": [],
+    "RewardMoney": 0,
+    "GoalUnlockRegions": []
+  },
+  {
+    "Name": "Quest_PersonalCuriosity",
+    "NpcId": "NPC_CoreSpecialist",
+    "RegionId": "RuinedCity",
+    "DisplayOrder": 110,
+    "Prerequisites": [
+      {
+        "AllOf": [
+          {
+            "QuestId": "Quest_FirstCore",
+            "State": "Completed"
+          }
+        ]
+      }
+    ],
+    "Materials": [
+      {
+        "ItemId": "Item.Id.Material.CoreFragment",
+        "Count": 2
+      }
+    ],
+    "Rewards": [],
+    "UnlockItems": [],
+    "UnlockServices": [],
+    "UnlockRegions": [],
+    "GoalUnlockRegions": [],
+    "Objectives": [],
+    "RewardMoney": 100,
+    "bAutoAccept": false,
+    "Artwork": "",
+    "RecordText": "엘리오 박사의 개인적인 호기심에 코어 조각 두 개를 보탰다. 새 연구 항목이 생기지는 않았다.",
+    "Title": "계산에 없는 조각",
+    "Briefing": "엘리오 박사는 정해진 정제 작업이 끝난 뒤에도 코어 조각을 들여다보고 있습니다. 이번에는 장비를 개량하려는 것이 아니라 개인적으로 확인하고 싶은 것이 있다고 합니다. 연구에 쓸 조각이 여유로울 때 두 개를 전달하세요.",
+    "AcceptLine": "이번 건 연구 목록에 올라갈 일은 아니에요. 그냥… 제가 궁금해서요. 여유가 있을 때만 부탁할게요.",
+    "CompleteLine": "네, 생각보다 더 들여다봐야겠어요. 맡아 주셔서 고마워요. 사례는 제 몫에서 드릴게요."
+  },
+  {
+    "Name": "Quest_AlternateWayHome",
+    "NpcId": "NPC_Supplier",
+    "RegionId": "RuinedCity",
+    "DisplayOrder": 120,
+    "Prerequisites": [
+      {
+        "AllOf": [
+          {
+            "QuestId": "Quest_OpenSky",
+            "State": "Completed"
+          },
+          {
+            "QuestId": "Quest_Shotgun",
+            "State": "Completed"
+          }
+        ]
+      },
+      {
+        "AllOf": [
+          {
+            "QuestId": "Quest_OpenSky",
+            "State": "Completed"
+          },
+          {
+            "QuestId": "Quest_Rifle",
+            "State": "Completed"
+          }
+        ]
+      }
+    ],
+    "Materials": [],
+    "Rewards": [
+      {
+        "ItemId": "Item.Id.Consumable.Medkit",
+        "Count": 1
+      }
+    ],
+    "UnlockItems": [],
+    "UnlockServices": [],
+    "UnlockRegions": [],
+    "GoalUnlockRegions": [],
+    "Objectives": [
+      {
+        "Id": "VisitTwoExits",
+        "Type": "Visit",
+        "Targets": [
+          "Vastatia_Exit_01",
+          "Vastatia_Exit_02",
+          "Vastatia_Exit_03"
+        ],
+        "Count": 2,
+        "Description": "서로 다른 탈출구 두 곳 확인하기",
+        "RequiresObjectives": [],
+        "bSameRaid": false,
+        "bPersistOnFailure": true,
+        "bAllowPriorCompletion": false
+      }
+    ],
+    "RewardMoney": 80,
+    "bAutoAccept": false,
+    "Artwork": "",
+    "RecordText": "",
+    "Title": "다른 귀갓길",
+    "Briefing": "리비아는 익숙한 탈출 지점 하나만 믿고 다니는 것을 걱정합니다. 바스타티아의 서로 다른 탈출구 두 곳을 확인해 주세요. 한 번의 원정에서 모두 갈 필요는 없고, 해당 지점으로 실제 탈출할 필요도 없습니다.",
+    "AcceptLine": "늘 가던 길이 막히면 다른 길이 있어야지. 돌아올 곳을 두 군데쯤 알아 두면 좋겠어.",
+    "CompleteLine": "이제 하나가 여의치 않아도 다른 쪽을 생각할 수 있겠네. 구급상자도 챙겨 가."
+  },
+  {
+    "Name": "Quest_GunfireBehind",
+    "NpcId": "NPC_Blacksmith",
+    "RegionId": "RuinedCity",
+    "DisplayOrder": 130,
+    "Prerequisites": [
+      {
+        "AllOf": [
+          {
+            "QuestId": "Quest_OldToolbox",
+            "State": "Completed"
+          },
+          {
+            "QuestId": "Quest_Shotgun",
+            "State": "Completed"
+          }
+        ]
+      },
+      {
+        "AllOf": [
+          {
+            "QuestId": "Quest_OldToolbox",
+            "State": "Completed"
+          },
+          {
+            "QuestId": "Quest_Rifle",
+            "State": "Completed"
+          }
+        ]
+      }
+    ],
+    "Materials": [],
+    "Rewards": [
+      {
+        "ItemId": "Item.Id.Consumable.Grenade",
+        "Count": 1
+      }
+    ],
+    "UnlockItems": [],
+    "UnlockServices": [],
+    "UnlockRegions": [],
+    "GoalUnlockRegions": [],
+    "Objectives": [
+      {
+        "Id": "VigilanteKills",
+        "Type": "Kill",
+        "Targets": [
+          "Vigilante"
+        ],
+        "Count": 3,
+        "Description": "자경단 처치하기",
+        "RequiresObjectives": [],
+        "bSameRaid": false,
+        "bPersistOnFailure": true,
+        "bAllowPriorCompletion": false
+      }
+    ],
+    "RewardMoney": 80,
+    "bAutoAccept": false,
+    "Artwork": "",
+    "RecordText": "",
+    "Title": "등 뒤의 총성",
+    "Briefing": "브루노는 회수품을 챙겨 돌아오는 순간에 벌어지는 교전을 걱정합니다. 바스타티아 자경단과 피할 수 없는 싸움을 벌이게 된다면 대응한 기록을 남겨 주세요. 이 부탁 때문에 모든 순찰대와 싸울 필요는 없습니다.",
+    "AcceptLine": "일부러 시비 걸고 다니라는 건 아니야. 돌아오는 길에 부딪힐 때를 말하는 거지.",
+    "CompleteLine": "수고했다. 다음에는 이걸 쓸 일 없이 돌아오면 더 좋겠군."
+  },
+  {
+    "Name": "Quest_ParkRoundTrip",
+    "NpcId": "NPC_CoreSpecialist",
+    "RegionId": "RuinedCity",
+    "DisplayOrder": 140,
+    "Prerequisites": [
+      {
+        "AllOf": [
+          {
+            "QuestId": "Quest_PersonalCuriosity",
+            "State": "Completed"
+          },
+          {
+            "QuestId": "Quest_Shotgun",
+            "State": "Completed"
+          }
+        ]
+      },
+      {
+        "AllOf": [
+          {
+            "QuestId": "Quest_PersonalCuriosity",
+            "State": "Completed"
+          },
+          {
+            "QuestId": "Quest_Rifle",
+            "State": "Completed"
+          }
+        ]
+      }
+    ],
+    "Materials": [],
+    "Rewards": [
+      {
+        "ItemId": "Item.Id.Consumable.Heal",
+        "Count": 2
+      }
+    ],
+    "UnlockItems": [],
+    "UnlockServices": [],
+    "UnlockRegions": [],
+    "GoalUnlockRegions": [],
+    "Objectives": [
+      {
+        "Id": "VisitParkWays",
+        "Type": "Visit",
+        "Targets": [
+          "Vastatia_ParkOuterLookout",
+          "Vastatia_ParkBypass"
+        ],
+        "Count": 2,
+        "Description": "공원 외곽 관찰점과 우회로 확인하기",
+        "RequiresObjectives": [],
+        "bSameRaid": true,
+        "bPersistOnFailure": false,
+        "bAllowPriorCompletion": false
+      },
+      {
+        "Id": "ExtractAfterSurvey",
+        "Type": "Extract",
+        "Targets": [
+          "RuinedCity"
+        ],
+        "Count": 1,
+        "Description": "조사 후 탈출하기",
+        "RequiresObjectives": [
+          "VisitParkWays"
+        ],
+        "bSameRaid": true,
+        "bPersistOnFailure": false,
+        "bAllowPriorCompletion": false
+      }
+    ],
+    "RewardMoney": 180,
+    "bAutoAccept": false,
+    "Artwork": "",
+    "RecordText": "",
+    "Title": "들렀다 가는 길",
+    "Briefing": "공원으로 들어가는 길만큼 빠져나올 길도 살펴볼 필요가 있습니다. 엘리오 박사는 공원 외곽 관찰점과 옆 우회로를 같은 원정에서 확인한 뒤 돌아와 달라고 부탁했습니다. 사냥꾼을 상대하지 않고 조사를 마쳐도 됩니다.",
+    "AcceptLine": "들어가는 쪽과 돌아서는 쪽을 함께 봐 주세요. 싸움은 이번 부탁에 들어 있지 않아요.",
+    "CompleteLine": "두 방향을 한 번에 살펴봤군요. 돌아올 길까지 확인한 기록이라 더 도움이 돼요."
+  },
+  {
+    "Name": "Quest_ParkSurvey",
+    "NpcId": "NPC_CoreSpecialist",
+    "RegionId": "RuinedCity",
+    "DisplayOrder": 150,
+    "Prerequisites": [
+      {
+        "AllOf": [
+          {
+            "QuestId": "Quest_FirstReturn",
+            "State": "GoalCompleted"
+          },
+          {
+            "QuestId": "Quest_Shotgun",
+            "State": "Completed"
+          }
+        ]
+      },
+      {
+        "AllOf": [
+          {
+            "QuestId": "Quest_FirstReturn",
+            "State": "GoalCompleted"
+          },
+          {
+            "QuestId": "Quest_Rifle",
+            "State": "Completed"
+          }
+        ]
+      }
+    ],
+    "Materials": [],
+    "Rewards": [],
+    "UnlockItems": [],
+    "UnlockServices": [],
+    "UnlockRegions": [],
+    "GoalUnlockRegions": [],
+    "Objectives": [
+      {
+        "Id": "VisitParkOutlook",
+        "Type": "Visit",
+        "Targets": [
+          "Vastatia_ParkOuterLookout"
+        ],
+        "Count": 1,
+        "Description": "공원 외곽 관찰점 확인하기",
+        "RequiresObjectives": [],
+        "bSameRaid": false,
+        "bPersistOnFailure": true,
+        "bAllowPriorCompletion": false
+      }
+    ],
+    "RewardMoney": 100,
+    "bAutoAccept": true,
+    "Artwork": "",
+    "RecordText": "",
+    "Title": "공원에서 들리는 총성",
+    "Briefing": "공원 쪽으로 접근한 원정자들이 먼 거리에서 날아오는 총성과 무장한 경계 인원을 목격했습니다. 엘리오 박사는 곧바로 안쪽에 들어가기보다 외곽에서 접근 방향을 확인해 달라고 부탁했습니다. 지정된 관찰 지점까지만 접근하세요.",
+    "AcceptLine": "안으로 들어갈 필요는 없어요. 외곽에서 접근로부터 확인해 주세요.",
+    "CompleteLine": "확인했어요. 그 일대를 지키는 사냥꾼을 더는 피해 다니기 어렵겠군요."
+  },
+  {
+    "Name": "Quest_Boss_CityHall",
+    "NpcId": "NPC_CoreSpecialist",
+    "TitleKey": "Quest.Quest_Boss_CityHall.Title",
+    "AcceptLineKey": "Quest.Quest_Boss_CityHall.Accept",
+    "CompleteLineKey": "Quest.Quest_Boss_CityHall.Complete",
+    "Prerequisites": [
+      {
+        "AllOf": [
+          {
+            "QuestId": "Quest_ParkSurvey",
+            "State": "GoalCompleted"
+          }
+        ]
+      }
+    ],
+    "Materials": [],
+    "Rewards": [],
+    "UnlockItems": [],
+    "UnlockServices": [],
+    "UnlockRegions": [],
+    "bAutoAccept": true,
+    "Title": "공원의 사냥꾼",
+    "AcceptLine": "준비가 됐을 때 도전하세요. 무리해서 오늘 끝낼 필요는 없어요.",
+    "CompleteLine": "사냥꾼에 대응한 기록을 확인했어요. 이제 카르카스 원정을 준비할 수 있어요.",
+    "Briefing": "공원의 사냥꾼은 접근한 원정자를 멀리서 노리고, 가까워지면 다른 무기로 대응합니다. 엘리오 박사는 바스타티아 원정의 큰 위협에 대응한 뒤 카르카스 조사를 준비하려 합니다. 충분한 탄약과 회복품, 돌아올 길을 마련하고 사냥꾼에게 도전하세요.",
+    "RecordText": "공원의 사냥꾼을 상대하고 카르카스 원정을 준비할 수 있게 되었다. 바스타티아의 물자는 여전히 필요하다. 다음 방문이 반드시 마지막 방문일 필요는 없다.",
+    "Artwork": "",
+    "RegionId": "RuinedCity",
+    "DisplayOrder": 160,
+    "Objectives": [
+      {
+        "Id": "BossKill",
+        "Type": "Kill",
+        "Targets": [
+          "Hunter"
+        ],
+        "Count": 1,
+        "Description": "공원의 사냥꾼 처치하기",
+        "RequiresObjectives": [],
+        "bSameRaid": false,
+        "bPersistOnFailure": true,
+        "bAllowPriorCompletion": true
+      }
+    ],
+    "RewardMoney": 400,
+    "GoalUnlockRegions": [
+      "Region_Next"
+    ]
+  },
+  {
+    "Name": "Quest_Sniper",
+    "NpcId": "NPC_Blacksmith",
+    "TitleKey": "Quest.Quest_Sniper.Title",
+    "AcceptLineKey": "Quest.Quest_Sniper.Accept",
+    "CompleteLineKey": "Quest.Quest_Sniper.Complete",
+    "Prerequisites": [
+      {
+        "AllOf": [
+          {
+            "QuestId": "Quest_BackpackT2",
+            "State": "Completed"
+          }
+        ]
+      }
+    ],
+    "Materials": [
+      {
+        "ItemId": "Item.Id.Material.ScrapMetal",
+        "Count": 2
+      },
+      {
+        "ItemId": "Item.Id.Material.EquipmentParts",
+        "Count": 2
+      },
+      {
+        "ItemId": "Item.Id.Material.PrecisionParts",
+        "Count": 1
+      }
+    ],
+    "Rewards": [
+      {
+        "ItemId": "Item.Id.Weapon.SniperRifle",
+        "Count": 1
+      },
+      {
+        "ItemId": "Item.Id.Ammo.Sniper.Basic",
+        "Count": 6
+      }
+    ],
+    "UnlockItems": [
+      "Item.Id.Weapon.SniperRifle",
+      "Item.Id.Ammo.Sniper.Basic",
+      "Item.Id.Ammo.Sniper.Advanced"
+    ],
+    "UnlockServices": [],
+    "UnlockRegions": [],
+    "bAutoAccept": false,
+    "Title": "스나이퍼",
+    "AcceptLine": "북쪽 놈들은 멀리서 쏜다. 너도 멀리서 쏴.",
+    "CompleteLine": "아껴 쏴. 탄이 비싸.",
+    "Briefing": "멀리 있는 위협에 대응할 저격총 제작을 준비합니다. 금속 조각과 장비 부품, 정밀 부품을 모아 브루노에게 전달하세요.",
+    "RecordText": "",
+    "Artwork": "",
+    "RegionId": "",
+    "DisplayOrder": 0,
+    "Objectives": [],
+    "RewardMoney": 0,
+    "GoalUnlockRegions": []
+  },
+  {
+    "Name": "Quest_ArmorT3",
+    "NpcId": "NPC_Supplier",
+    "TitleKey": "Quest.Quest_ArmorT3.Title",
+    "AcceptLineKey": "Quest.Quest_ArmorT3.Accept",
+    "CompleteLineKey": "Quest.Quest_ArmorT3.Complete",
+    "Prerequisites": [
+      {
+        "AllOf": [
+          {
+            "QuestId": "Quest_BackpackT2",
+            "State": "Completed"
+          }
+        ]
+      }
+    ],
+    "Materials": [
+      {
+        "ItemId": "Item.Id.Material.ArmorPlate",
+        "Count": 2
+      },
+      {
+        "ItemId": "Item.Id.Material.ReinforcedFiber",
+        "Count": 1
+      },
+      {
+        "ItemId": "Item.Id.Material.PrecisionParts",
+        "Count": 1
+      },
+      {
+        "ItemId": "Item.Id.Material.ScrapMetal",
+        "Count": 2
+      }
+    ],
+    "Rewards": [
+      {
+        "ItemId": "Item.Id.Equipment.Vest.Elite",
+        "Count": 1
+      }
+    ],
+    "UnlockItems": [
+      "Item.Id.Equipment.Vest.Elite",
+      "Item.Id.Equipment.Helmet.Elite"
+    ],
+    "UnlockServices": [],
+    "UnlockRegions": [],
+    "bAutoAccept": false,
+    "Title": "3단계 방어구",
+    "AcceptLine": "시청 북쪽 놈들 탄은 조끼를 뚫어. 더 두꺼운 걸 받으려면 재료부터 가져와.",
+    "CompleteLine": "3단계가 들어왔어. 비싸다고 투덜대지 마, 살아 돌아오는 값이니까.",
+    "Briefing": "시청의 강한 위협에 대비할 상위 방어구를 준비합니다. 방어판과 보강 섬유 등 필요한 제작 재료를 리비아에게 전달하세요.",
+    "RecordText": "",
+    "Artwork": "",
+    "RegionId": "",
+    "DisplayOrder": 0,
+    "Objectives": [],
+    "RewardMoney": 0,
+    "GoalUnlockRegions": []
+  },
+  {
+    "Name": "Quest_BackpackT3",
+    "NpcId": "NPC_Supplier",
+    "TitleKey": "Quest.Quest_BackpackT3.Title",
+    "AcceptLineKey": "Quest.Quest_BackpackT3.Accept",
+    "CompleteLineKey": "Quest.Quest_BackpackT3.Complete",
+    "Prerequisites": [
+      {
+        "AllOf": [
+          {
+            "QuestId": "Quest_BackpackT2",
+            "State": "Completed"
+          }
+        ]
+      }
+    ],
+    "Materials": [
+      {
+        "ItemId": "Item.Id.Material.Fabric",
+        "Count": 2
+      },
+      {
+        "ItemId": "Item.Id.Material.ReinforcedFiber",
+        "Count": 1
+      },
+      {
+        "ItemId": "Item.Id.Material.FrameParts",
+        "Count": 1
+      },
+      {
+        "ItemId": "Item.Id.Material.EquipmentParts",
+        "Count": 1
+      }
+    ],
+    "Rewards": [
+      {
+        "ItemId": "Item.Id.Equipment.Backpack.Elite",
+        "Count": 1
+      }
+    ],
+    "UnlockItems": [
+      "Item.Id.Equipment.Backpack.Elite"
+    ],
+    "UnlockServices": [],
+    "UnlockRegions": [],
+    "bAutoAccept": false,
+    "Title": "3단계 가방",
+    "AcceptLine": "북쪽까지 갔다 오면서 반은 버리고 오더라. 큰 가방 견본 재료 좀 모아 와.",
+    "CompleteLine": "이 정도면 시청 바닥을 통째로 담아 오겠네.",
+    "Briefing": "더 많은 물품을 회수할 수 있는 상위 가방을 준비합니다. 필요한 제작 재료를 모아 리비아에게 전달하세요.",
+    "RecordText": "",
+    "Artwork": "",
+    "RegionId": "",
+    "DisplayOrder": 0,
+    "Objectives": [],
+    "RewardMoney": 0,
+    "GoalUnlockRegions": []
+  }
+]

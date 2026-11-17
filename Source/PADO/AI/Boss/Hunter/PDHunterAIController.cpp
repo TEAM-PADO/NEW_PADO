@@ -24,6 +24,8 @@
 #include "Perception/AISenseConfig_Sight.h"
 #include "CoreGlobals.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogPDHunterTarget, Log, All);
+
 APDHunterAIController::APDHunterAIController()
 {
 	// AAIController::Tick이 Focus를 ControlRotation에 반영한다.
@@ -90,11 +92,17 @@ bool APDHunterAIController::SetPriorityTarget(AActor* NewTarget)
 	if (!HasAuthority() || !Hunter.IsValid() || Behavior == EPDHunterBehavior::Stopped || !IsEligibleTarget(NewTarget)) return false;
 	if (Behavior == EPDHunterBehavior::Idle || Behavior == EPDHunterBehavior::Return)
 	{
-		return RequestCombat(NewTarget, true, true, ECombatRequestSource::Priority);
+		return RequestCombat(NewTarget, true, ECombatRequestSource::Priority);
 	}
 	// 수색 중에는 교전 진입 때 이 표적을 적용한다. 앞선 요청보다 우선한다.
-	if (Behavior == EPDHunterBehavior::Search) return RequestCombat(NewTarget, false, true, ECombatRequestSource::Priority);
-	LockTarget(NewTarget);
+	if (Behavior == EPDHunterBehavior::Search) return RequestCombat(NewTarget, false, ECombatRequestSource::Priority);
+	// 진행 중인 고정 사격은 끊지 않는다. 덫 요청은 대기열에 남아 고정 사격이 끝난 뒤 UpdateTargetChoice가 적용한다.
+	if (Hunter->GetCombatComponent()->IsFixedShot() && CurrentTarget.Get() != NewTarget)
+	{
+		NoteTargetHold(TEXT("priority waits for fixed shot"));
+		return true;
+	}
+	SwitchTarget(NewTarget, false, TEXT("priority"));
 	return true;
 }
 
@@ -111,7 +119,7 @@ bool APDHunterAIController::EnterStateTreeBehavior(const EPDHunterBehavior State
 	const bool bRequestValid = IsCombatRequestValid();
 	AActor* RequestTarget = CombatRequestTarget.Get();
 	const bool bEngage = bCombatRequestEngages;
-	const bool bLockRequest = bCombatRequestLocks;
+	const bool bStartHold = !bCombatRequestPriority;
 	ClearTransitionSignals();
 	// 시작 상태 진입(이미 대기)과 같은 상태 재선택은 시작 동작을 다시 하지 않는다.
 	if (State == Previous) return true;
@@ -137,10 +145,10 @@ bool APDHunterAIController::EnterStateTreeBehavior(const EPDHunterBehavior State
 		if (bHasRequest)
 		{
 			if (!bRequestValid) return false;
-			// 대기·귀환: 교전 단계로 전환하고 요청 표적을 유지한다.
-			if (bEngage) return Engage(RequestTarget);
-			// 수색: 새로 고른 표적이거나 현재 표적과 다르면 요청 표적으로 유지시간을 새로 센다.
-			if (bLockRequest || CurrentTarget.Get() != RequestTarget) LockTarget(RequestTarget);
+			// 대기·귀환: 교전 단계로 전환하고 요청 표적을 쓴다.
+			if (bEngage) return Engage(RequestTarget, bStartHold);
+			// 수색: 요청 표적이 현재 표적과 다를 때만 바꾼다. 같은 표적을 다시 본 경우 유지시간을 새로 세지 않는다.
+			SwitchTarget(RequestTarget, bStartHold, TEXT("resume from search"));
 		}
 		Behavior = EPDHunterBehavior::Chase;
 		SearchElapsed = 0.0f;
@@ -196,16 +204,15 @@ bool APDHunterAIController::HasTransitionSignal(const EPDHunterTransitionSignal 
 
 bool APDHunterAIController::RequestEngage(AActor* Target, const bool bFromSight)
 {
-	return RequestCombat(Target, true, true, bFromSight ? ECombatRequestSource::Sight : ECombatRequestSource::Damage);
+	return RequestCombat(Target, true, bFromSight ? ECombatRequestSource::Sight : ECombatRequestSource::Damage);
 }
 
-void APDHunterAIController::RequestResumeFromSearch(AActor& Target, const bool bLockTarget)
+void APDHunterAIController::RequestResumeFromSearch(AActor& Target)
 {
-	RequestCombat(&Target, false, bLockTarget, ECombatRequestSource::Sight);
+	RequestCombat(&Target, false, ECombatRequestSource::Sight);
 }
 
-bool APDHunterAIController::RequestCombat(AActor* Target, const bool bEngage, const bool bLockTarget,
-	const ECombatRequestSource Source)
+bool APDHunterAIController::RequestCombat(AActor* Target, const bool bEngage, const ECombatRequestSource Source)
 {
 	if (!IsEligibleTarget(Target) || (bEngage && !CanEngage())) return false;
 	// 유효한 요청이 있으면 유지한다. 단, 우선 표적은 항상 바꾸고, 피격은 다음 판단에 사라질 시야 요청을 바꾼다.
@@ -217,7 +224,7 @@ bool APDHunterAIController::RequestCombat(AActor* Target, const bool bEngage, co
 	}
 	bCombatRequested = true;
 	bCombatRequestEngages = bEngage;
-	bCombatRequestLocks = bLockTarget;
+	bCombatRequestPriority = Source == ECombatRequestSource::Priority;
 	bCombatRequestFromSight = Source == ECombatRequestSource::Sight;
 	CombatRequestTarget = Target;
 	return true;
@@ -232,7 +239,7 @@ void APDHunterAIController::ClearTransitionSignals()
 {
 	bCombatRequested = false;
 	bCombatRequestEngages = false;
-	bCombatRequestLocks = false;
+	bCombatRequestPriority = false;
 	bCombatRequestFromSight = false;
 	CombatRequestTarget.Reset();
 	bTargetLostSignal = false;
@@ -299,7 +306,7 @@ void APDHunterAIController::UpdateBehavior(const TArray<AActor*>& VisibleActors,
 	{
 		bCombatRequested = false;
 		bCombatRequestEngages = false;
-		bCombatRequestLocks = false;
+		bCombatRequestPriority = false;
 		bCombatRequestFromSight = false;
 		CombatRequestTarget.Reset();
 	}
@@ -338,18 +345,17 @@ void APDHunterAIController::UpdateBehavior(const TArray<AActor*>& VisibleActors,
 
 void APDHunterAIController::UpdateCombat(const TArray<AActor*>& EligibleVisible, const float DeltaSeconds)
 {
-	auto IsEligible = [this](AActor* Candidate) { return IsEligibleTarget(Candidate); };
 	const bool bSearching = Behavior == EPDHunterBehavior::Search;
 
-	// 기절·사망·탈출·접속 종료한 표적은 유지시간과 관계없이 즉시 다시 고른다.
+	// 1) 기절·사망·탈출·접속 종료한 표적은 최소 유지시간과 관계없이 즉시 다시 고른다.
 	if (CurrentTarget.IsValid() && !IsEligibleTarget(CurrentTarget.Get()))
 	{
 		ClearTarget();
-		if (AActor* Next = TargetSensing->SelectNearestTarget(*Hunter, EligibleVisible, IsEligible, false))
+		if (AActor* Next = SelectBestTarget(EligibleVisible))
 		{
 			// 수색 중 새 표적은 교전 재개다. 교전 중이면 바로 바꿔 이어서 쫓는다.
-			if (bSearching) { RequestResumeFromSearch(*Next, true); return; }
-			LockTarget(Next);
+			if (bSearching) { RequestResumeFromSearch(*Next); return; }
+			SwitchTarget(Next, true, TEXT("target invalid"));
 		}
 		else if (Behavior == EPDHunterBehavior::Chase)
 		{
@@ -358,20 +364,33 @@ void APDHunterAIController::UpdateCombat(const TArray<AActor*>& EligibleVisible,
 			return;
 		}
 	}
-	// 고정 사격은 표적 유지시간이 끝나거나 엄폐해도 정해진 방향으로 마친다. 무효 표적은 위에서 먼저 제외한다.
+	// 2) 고정 사격은 최근 공격자·근접 위협·덫 발동·엄폐와 관계없이 정해진 방향으로 마친다. 무효 표적은 위에서 먼저 제외한다.
+	// 공격자 이력과 덫 요청은 HandleDamaged·공격 컴포넌트가 계속 기록하고, 고정 사격이 끝난 판단부터 반영한다.
 	bTargetVisible = CurrentTarget.IsValid() && EligibleVisible.Contains(CurrentTarget.Get());
 	if (CurrentTarget.IsValid() && Hunter->GetCombatComponent()->IsFixedShot())
 	{
-		if (bTargetVisible) TargetSensing->RememberVisibleTarget(*CurrentTarget);
+		if (bTargetVisible)
+		{
+			TargetSensing->RememberVisibleTarget(*CurrentTarget);
+			CurrentTargetSeenTime = BehaviorTime;
+		}
 		SetFocalPoint(Hunter->GetCombatComponent()->GetAimPoint());
+		NoteTargetHold(TEXT("fixed shot"));
 		return;
 	}
-	if (!IsTargetLocked() && !EligibleVisible.IsEmpty())
+	if (bSearching)
 	{
-		AActor* Nearest = TargetSensing->SelectNearestTarget(*Hunter, EligibleVisible, IsEligible, false);
-		// 수색 중 유지시간이 끝난 뒤 보이는 사람이 있으면 그 사람과 교전을 재개한다.
-		if (bSearching && Nearest) { RequestResumeFromSearch(*Nearest, true); return; }
-		LockTarget(Nearest);
+		// 수색 중 현재 표적은 가려져 있다. 다른 플레이어가 보이면 시야 상실 유예가 지난 뒤 그중 최고 점수와 교전을 재개한다.
+		const bool bGraceOver = !CurrentTarget.IsValid() || BehaviorTime - CurrentTargetSeenTime >= LostSightGraceSeconds;
+		if (!bTargetVisible && bGraceOver)
+		{
+			if (AActor* Best = SelectBestTarget(EligibleVisible)) { RequestResumeFromSearch(*Best); return; }
+		}
+	}
+	else
+	{
+		// 3) 덫 반응 요청, 4) 점수 선정.
+		UpdateTargetChoice(EligibleVisible);
 	}
 
 	AActor* Target = CurrentTarget.Get();
@@ -379,8 +398,9 @@ void APDHunterAIController::UpdateCombat(const TArray<AActor*>& EligibleVisible,
 	if (bTargetVisible)
 	{
 		TargetSensing->RememberVisibleTarget(*Target);
-		// 수색 중 유지 중인 표적을 다시 보면 유지시간을 이어서 교전을 재개한다.
-		if (bSearching) { RequestResumeFromSearch(*Target, false); return; }
+		CurrentTargetSeenTime = BehaviorTime;
+		// 수색 중 현재 표적을 다시 보면 같은 표적으로 교전을 재개한다(유지시간을 새로 세지 않는다).
+		if (bSearching) { RequestResumeFromSearch(*Target); return; }
 		SearchElapsed = 0.0f;
 		// 덫에 붙잡힌 표적은 몸이 보여도 머리까지 사선이 막히면 쏠 수 없는 것으로 보고 사격 위치로 옮긴다.
 		if (Hunter->GetCombatComponent()->HasTrapShotFor(*Target)
@@ -400,6 +420,13 @@ void APDHunterAIController::UpdateCombat(const TArray<AActor*>& EligibleVisible,
 		if (Hunter->GetCombatComponent()->IsTracking()) return;
 		// 덫에 붙잡힌 표적은 수색하지 않고 사격할 수 있는 자리로 옮긴다. 속박이 끝나면 다음 판단부터 일반 규칙을 따른다.
 		if (Target && Hunter->GetCombatComponent()->HasTrapShotFor(*Target)) { SecureTrapShotPosition(*Target); return; }
+		// 다른 플레이어가 보이면 수색으로 빠지지 않고, 시야 상실 유예 뒤 재평가(UpdateTargetChoice)가 그중에서 다시 고른다.
+		// 가려진 표적을 따라가는 이동(실제 위치 추적)은 마지막 목격 위치로 바꾼다.
+		if (Target && !EligibleVisible.IsEmpty())
+		{
+			if (MoveGoalActor.Get() == Target) MoveToGoal(TargetSensing->GetLastSeenLocation(), SearchAcceptanceRadius);
+			return;
+		}
 		bTargetLostSignal = true;
 		return;
 	}
@@ -411,9 +438,9 @@ void APDHunterAIController::UpdateCombat(const TArray<AActor*>& EligibleVisible,
 		TargetSensing->GetLastSeenLocation(), SearchAcceptanceRadius);
 	if (!bArrived) return;
 	// 도착 후 주변을 살피는 동안 유효 플레이어를 발견하면 그 사람과 교전한다.
-	if (AActor* Found = TargetSensing->SelectNearestTarget(*Hunter, EligibleVisible, IsEligible, false))
+	if (AActor* Found = SelectBestTarget(EligibleVisible))
 	{
-		RequestResumeFromSearch(*Found, true);
+		RequestResumeFromSearch(*Found);
 		return;
 	}
 	SearchElapsed += DeltaSeconds;
@@ -556,24 +583,155 @@ AActor* APDHunterAIController::UpdateDiscovery(const TArray<AActor*>& EligibleVi
 // ---------------------------------------------------------------------------
 // 행동
 
-bool APDHunterAIController::Engage(AActor* Target)
+bool APDHunterAIController::Engage(AActor* Target, const bool bStartHold)
 {
 	// 레이드 초기화 전에는 공통 기반이 교전 전환을 거부하므로 대기에 머문다.
 	if (!Target || !Hunter->SetEncounterPhase(EPDBossEncounterPhase::Engaged)) return false;
 	NextReturnMoveTime = 0.0f;
-	LockTarget(Target);
+	SwitchTarget(Target, bStartHold, TEXT("engage"));
 	Behavior = EPDHunterBehavior::Chase;
 	return true;
 }
 
-void APDHunterAIController::LockTarget(AActor* Target)
+// ---------------------------------------------------------------------------
+// 표적 선정
+
+APDHunterAIController::FTargetScore APDHunterAIController::ScoreTarget(AActor& Candidate) const
 {
-	if (!Target) return;
+	FTargetScore Score;
+	const float Distance = FVector::Dist(Hunter->GetActorLocation(), Candidate.GetActorLocation());
+	if (AttackRange > 0.0f) Score.Distance = DistanceScoreWeight * (1.0f - FMath::Min(Distance / AttackRange, 1.0f));
+	if (Distance < CloseThreatRange) Score.CloseThreat = CloseThreatScoreWeight * (1.0f - Distance / CloseThreatRange);
+	if (const float* AttackTime = LastAttackTimes.Find(&Candidate))
+	{
+		const float Age = BehaviorTime - *AttackTime;
+		if (Age < RecentAttackSeconds) Score.RecentAttack = RecentAttackScoreWeight * (1.0f - Age / RecentAttackSeconds);
+	}
+	if (&Candidate == CurrentTarget.Get()) Score.Current = CurrentTargetScoreBonus;
+	return Score;
+}
+
+AActor* APDHunterAIController::SelectBestTarget(const TArray<AActor*>& Candidates) const
+{
+	AActor* Best = nullptr;
+	float BestScore = 0.0f;
+	float BestDistanceSquared = 0.0f;
+	for (AActor* Candidate : Candidates)
+	{
+		if (!IsEligibleTarget(Candidate)) continue;
+		const float Score = ScoreTarget(*Candidate).Total();
+		const float DistanceSquared = FVector::DistSquared(Hunter->GetActorLocation(), Candidate->GetActorLocation());
+		bool bBetter = !Best || Score > BestScore;
+		if (Best && Score == BestScore)
+		{
+			// 동점: 현재 표적 → 가까운 쪽 → 객체 고유 번호. 후보 배열 순서로는 결과가 바뀌지 않는다.
+			if (Candidate == CurrentTarget.Get()) bBetter = true;
+			else if (Best != CurrentTarget.Get())
+			{
+				bBetter = DistanceSquared < BestDistanceSquared
+					|| (DistanceSquared == BestDistanceSquared && Candidate->GetUniqueID() < Best->GetUniqueID());
+			}
+		}
+		if (!bBetter) continue;
+		Best = Candidate;
+		BestScore = Score;
+		BestDistanceSquared = DistanceSquared;
+	}
+	return Best;
+}
+
+void APDHunterAIController::UpdateTargetChoice(const TArray<AActor*>& EligibleVisible)
+{
+	// 3) 유효한 덫 반응 요청은 점수와 최소 유지시간보다 먼저다. 순서·해제 판정은 공격 컴포넌트 대기열이 맡는다.
+	AActor* TrapTarget = Hunter->GetCombatComponent()->GetTrapShotTarget();
+	if (IsEligibleTarget(TrapTarget))
+	{
+		if (TrapTarget != CurrentTarget.Get()) SwitchTarget(TrapTarget, false, TEXT("trap"));
+		else NoteTargetHold(TEXT("trap shot"));
+		return;
+	}
+
+	// 4) 일반 점수 선정. 표적이 없을 때만 간격을 기다리지 않는다.
+	AActor* Current = CurrentTarget.Get();
+	if (Current && BehaviorTime < NextTargetEvaluationTime) return;
+	NextTargetEvaluationTime = BehaviorTime + TargetEvaluationSeconds;
+	// 만료된 공격 이력은 점수에 쓰이지 않으므로 지운다.
+	for (auto It = LastAttackTimes.CreateIterator(); It; ++It)
+	{
+		if (!It->Key.IsValid() || BehaviorTime - It->Value >= RecentAttackSeconds) It.RemoveCurrent();
+	}
+	AActor* Best = SelectBestTarget(EligibleVisible);
+#if !NO_LOGGING
+	if (UE_LOG_ACTIVE(LogPDHunterTarget, VeryVerbose))
+	{
+		for (AActor* Candidate : EligibleVisible)
+		{
+			const FTargetScore Score = ScoreTarget(*Candidate);
+			UE_LOG(LogPDHunterTarget, VeryVerbose, TEXT("%s candidate %s: distance %.1f + attack %.1f + threat %.1f + current %.1f = %.1f"),
+				*GetNameSafe(Hunter.Get()), *GetNameSafe(Candidate), Score.Distance, Score.RecentAttack, Score.CloseThreat,
+				Score.Current, Score.Total());
+		}
+	}
+#endif
+	if (!Best || Best == Current)
+	{
+		NoteTargetHold(nullptr);
+		return;
+	}
+	if (!Current)
+	{
+		SwitchTarget(Best, true, TEXT("no target"));
+		return;
+	}
+	// 가려진 현재 표적은 위치를 모르므로 점수로 비교하지 않는다. 유예가 지나면 보이는 후보 중 최고 점수로 바꾼다.
+	if (!EligibleVisible.Contains(Current))
+	{
+		if (BehaviorTime - CurrentTargetSeenTime < LostSightGraceSeconds) NoteTargetHold(TEXT("lost sight grace"));
+		else SwitchTarget(Best, true, TEXT("current target hidden"));
+		return;
+	}
+	if (IsTargetLocked())
+	{
+		NoteTargetHold(TEXT("min hold"));
+		return;
+	}
+	if (ScoreTarget(*Best).Total() < ScoreTarget(*Current).Total() + TargetSwitchScoreMargin)
+	{
+		NoteTargetHold(TEXT("score margin"));
+		return;
+	}
+	SwitchTarget(Best, true, TEXT("score"));
+}
+
+void APDHunterAIController::SwitchTarget(AActor* Target, const bool bStartHold, const TCHAR* Reason)
+{
+	// 같은 표적을 다시 고르면 유지시간·재평가·시야 시각을 새로 세지 않는다.
+	if (!Target || Target == CurrentTarget.Get()) return;
+#if !NO_LOGGING
+	if (UE_LOG_ACTIVE(LogPDHunterTarget, Verbose))
+	{
+		AActor* Previous = CurrentTarget.Get();
+		UE_LOG(LogPDHunterTarget, Verbose, TEXT("%s target %s (%.1f) -> %s (%.1f): %s"), *GetNameSafe(Hunter.Get()),
+			*GetNameSafe(Previous), Previous ? ScoreTarget(*Previous).Total() : 0.0f, *GetNameSafe(Target),
+			ScoreTarget(*Target).Total(), Reason);
+	}
+#endif
 	CurrentTarget = Target;
-	TargetLockEndTime = BehaviorTime + TargetLockSeconds;
+	TargetHoldEndTime = bStartHold ? BehaviorTime + MinTargetHoldSeconds : 0.0f;
+	NextTargetEvaluationTime = BehaviorTime + TargetEvaluationSeconds;
+	CurrentTargetSeenTime = BehaviorTime;
+	LastTargetHoldReason = nullptr;
 	SearchElapsed = 0.0f;
-	// 고른 순간의 위치를 기억한다. 피격으로 시작해 보이지 않으면 이 위치부터 수색한다.
+	// 고른 순간의 위치를 기억한다. 피격·덫으로 고른 표적이 보이지 않으면 이 위치부터 수색한다.
 	TargetSensing->RememberVisibleTarget(*Target);
+}
+
+void APDHunterAIController::NoteTargetHold(const TCHAR* Reason)
+{
+	if (Reason == LastTargetHoldReason) return;
+	LastTargetHoldReason = Reason;
+	if (Reason) UE_LOG(LogPDHunterTarget, Verbose, TEXT("%s keeps target %s: %s"), *GetNameSafe(Hunter.Get()),
+		*GetNameSafe(CurrentTarget.Get()), Reason);
 }
 
 void APDHunterAIController::ApproachTarget(AActor& Target)
@@ -581,7 +739,8 @@ void APDHunterAIController::ApproachTarget(AActor& Target)
 	// 투척 동작 중에는 덫 목적지를 바라보고 서 있는다. 추격 이동은 투척이 끝난 뒤 다시 요청한다.
 	if (Hunter->GetTrapComponent()->IsThrowing()) return;
 	const auto* Combat = Hunter->GetCombatComponent();
-	SetFocalPoint(Combat->GetPhase() == EPDHunterAttackPhase::Idle
+	SetFocalPoint((Combat->GetPhase() == EPDHunterAttackPhase::Idle
+		|| Combat->GetPhase() == EPDHunterAttackPhase::Recovery)
 		? PDAIAim::GetPoint(Target, NAME_None) : Combat->GetAimPoint());
 	if (FVector::Dist(Hunter->GetActorLocation(), Target.GetActorLocation()) <= AttackRange)
 	{
@@ -761,6 +920,8 @@ void APDHunterAIController::FinishReturn()
 	SetControlRotation(Hunter->GetHomeRotation());
 	// 체력은 유지하고 이번 전투의 피해 참여만 정리한다. 이후 단계의 덫·속박·공격 정리도 이 경로를 쓴다.
 	Hunter->ResetEncounterAtHome();
+	// 귀환 완료로 이번 전투가 끝났다. 귀환을 시작할 때는 남겨 두어 귀환 중 재교전이 이어서 쓴다(5초 뒤 만료).
+	LastAttackTimes.Reset();
 	SightSeconds.Reset();
 	Behavior = EPDHunterBehavior::Idle;
 }
@@ -808,7 +969,10 @@ void APDHunterAIController::ClearTarget()
 	if (Hunter.IsValid()) Hunter->GetCombatComponent()->StopAttack();
 	CurrentTarget.Reset();
 	bTargetVisible = false;
-	TargetLockEndTime = 0.0f;
+	TargetHoldEndTime = 0.0f;
+	NextTargetEvaluationTime = 0.0f;
+	CurrentTargetSeenTime = 0.0f;
+	LastTargetHoldReason = nullptr;
 	ClearFocus(EAIFocusPriority::Gameplay);
 }
 
@@ -822,6 +986,9 @@ void APDHunterAIController::HandleDamaged(const FPDDamageEvent& Event)
 	AActor* Attacker = InstigatorState ? InstigatorState->GetPawn() : Event.Instigator;
 	if (!IsEligibleTarget(Attacker) && Event.EffectCauser) Attacker = Event.EffectCauser->GetOwner();
 	if (!IsEligibleTarget(Attacker)) return;
+	// 최근 공격 시각만 남긴다(피해량·횟수 누적 없음). 같은 판단 사이의 여러 펠릿·피해 이벤트는 같은 값으로 덮어쓴다.
+	// 교전·고정 사격·전환 보류 중에도 기록하고, 점수는 보이는 후보에만 쓰므로 가려진 공격자의 위치를 주지 않는다.
+	LastAttackTimes.Add(Attacker, BehaviorTime);
 
 	// 대기·귀환 중 유효 피격은 공격자와 교전을 시작한다. 보이지 않으면 피격 순간 위치부터 수색한다.
 	// 교전 요청만 남기고, 다음 StateTree 갱신의 Combat Requested 전환이 교전 상태로 보낸다.
@@ -831,7 +998,7 @@ void APDHunterAIController::HandleDamaged(const FPDDamageEvent& Event)
 	}
 	else if (!CurrentTarget.IsValid() && Behavior == EPDHunterBehavior::Search)
 	{
-		RequestCombat(Attacker, false, true, ECombatRequestSource::Damage);
+		RequestCombat(Attacker, false, ECombatRequestSource::Damage);
 	}
 }
 
@@ -863,4 +1030,5 @@ void APDHunterAIController::StopBehavior()
 	MoveGoalActor.Reset();
 	StopMovement();
 	SightSeconds.Reset();
+	LastAttackTimes.Reset();
 }

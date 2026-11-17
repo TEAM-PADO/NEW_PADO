@@ -29,6 +29,7 @@
 #include "UI/Common/PDUIAuthoredLayout.h"
 #include "UI/Common/PDUITheme.h"
 #include "UI/Loading/PDLoadingScreenWidget.h"
+#include "UI/Loading/PDPortalLoadingIndicator.h"
 #include "UI/Map/PDMapScreenWidget.h"
 #include "UI/Raid/PDRaidLoadingWidget.h"
 #include "UI/Raid/PDRaidHUDWidget.h"
@@ -86,13 +87,16 @@ bool FPDDesignDViewsTest::RunTest(const FString& Case)
 		TestTrue(TEXT("Station composes the existing common RaidHUD"),CommonHUD&&CommonHUD->IsA<UPDRaidHUDWidget>());
 		auto* Loading=CreateWidget<UPDLoadingScreenWidget>(World); const auto LoadingSlate=Loading->TakeWidget();
 		TestNotNull(TEXT("Native travel screen binds its authored title"),Loading->GetWidgetFromName(TEXT("TitleText")));
+		TestNotNull(TEXT("Travel screen contains the shared portal indicator"),Cast<UPDPortalLoadingIndicator>(Loading->GetWidgetFromName(TEXT("PortalIndicator"))));
 		auto* Raid=CreateWidget<UPDRaidLoadingWidget>(World); const auto RaidSlate=Raid->TakeWidget();
 		TestNotNull(TEXT("Native raid wait binds its authored status"),Raid->StatusText.Get());
+		TestNotNull(TEXT("Participant wait contains the same portal indicator"),Cast<UPDPortalLoadingIndicator>(Raid->GetWidgetFromName(TEXT("PortalIndicator"))));
 		auto* Save=CreateWidget<UPDSaveStatusWidget>(World); const auto SaveSlate=Save->TakeWidget();
 		TestTrue(TEXT("Native save status binds existing authored panel/label"),Save->Panel&&Save->Label);
 		TestEqual(TEXT("Save status remains display-only"),Save->GetVisibility(),ESlateVisibility::HitTestInvisible);
 		auto* Map=CreateWidget<UPDMapScreenWidget>(World); QuietBack(Map); const auto MapSlate=Map->TakeWidget();
-		TestTrue(TEXT("Native map binds WBP tabs and viewport"),Map->BodySwitcher&&Map->Button_MapTab&&Map->Button_QuestTab&&Map->MapViewport);
+		TestTrue(TEXT("Native map binds simultaneous viewport and quest panel"),Map->BodySwitcher&&Map->QuestPanel&&Map->MapViewport);
+		TestNotNull(TEXT("Quest heading is plain text"),Cast<UCommonTextBlock>(Map->GetWidgetFromName(TEXT("Text_QuestHeading"))));
 		Capture(*HUD,TEXT("StationHUD.png")); Capture(*Loading,TEXT("Loading.png")); Capture(*Raid,TEXT("RaidLoading.png"));
 	}
 	else if (Case==TEXT("SharedPreparation"))
@@ -149,11 +153,15 @@ bool FPDDesignDViewsTest::RunTest(const FString& Case)
 	{
 		auto* Map=CreateWidget<UPDMapScreenWidget>(World); QuietBack(Map); const auto MapSlate=Map->TakeWidget();
 		auto* Layout=CastChecked<UCanvasPanelSlot>(Map->BodySwitcher->Slot);
+		Layout->SetAnchors(FAnchors(0,0,1,1));
 		Layout->SetOffsets(FMargin(70,150,110,130));
 		const FGeometry Geometry=FGeometry::MakeRoot(FVector2D(1600,900),FSlateLayoutTransform());
 		Map->Viewport->UpdateMapGeometry(Geometry);
-		TestTrue(TEXT("Map origin follows the WBP body slot"),Map->Viewport->ViewOrigin.Equals(FVector2D(70,150)));
-		TestTrue(TEXT("Map dimensions follow authored margins"),Map->Viewport->ViewSize.Equals(FVector2D(1420,620)));
+		const float DesignScale=1600.f/1920.f;
+		FBox2D Frame;
+		TestTrue(TEXT("Common map window resolves through the authored hierarchy"),Map->ResolveCanvasArea(Map->GetWidgetFromName(TEXT("MapWindow")),Geometry,Frame));
+		TestTrue(TEXT("Map origin follows margins inside the common window"),Map->Viewport->ViewOrigin.Equals(Frame.Min+FVector2D(70,150)*DesignScale,.01));
+		TestTrue(TEXT("Map dimensions follow margins inside the common window"),Map->Viewport->ViewSize.Equals(Frame.GetSize()-FVector2D(180,280)*DesignScale,.01));
 		const auto* Data=LoadObject<UPDMapData>(nullptr,TEXT("/Game/PADO/UI/Map/DA_Map_TestBlockOut.DA_Map_TestBlockOut"));
 		if (!TestNotNull(TEXT("Existing map data"),Data)) return false;
 		Map->Viewport->SetMap(Data);
@@ -164,13 +172,11 @@ bool FPDDesignDViewsTest::RunTest(const FString& Case)
 		TestTrue(TEXT("Zoom anchors the same map point inside a moved viewport"),Map->LocalToImage(Point).Equals(Anchor,.01));
 		Map->NativeOnMouseButtonDown(Geometry,FPointerEvent(0,FVector2D(10,40),FVector2D(10,40),{EKeys::LeftMouseButton},EKeys::LeftMouseButton,0,FModifierKeysState()));
 		TestFalse(TEXT("Clicking outside the authored area never drags the map"),Map->Viewport->bDragging);
-		Map->Button_QuestTab->OnClicked.Broadcast();
-		TestTrue(TEXT("Authored quest button selects the existing quest view"),Map->bQuestTab&&Map->BodySwitcher->GetActiveWidgetIndex()==1);
+		TestEqual(TEXT("Map remains the visible central page beside quests"),Map->BodySwitcher->GetActiveWidgetIndex(),0);
+		Map->ZoomAt(Center,-1);
 		const float Zoom=Map->GetZoom();
 		Map->NativeOnMouseWheel(Geometry,FPointerEvent(0,Center,Center,{},EKeys::Invalid,2,FModifierKeysState()));
-		TestEqual(TEXT("Quest scrolling never zooms the map"),Map->GetZoom(),Zoom);
-		Map->Button_MapTab->OnClicked.Broadcast();
-		TestFalse(TEXT("Authored map button restores the map"),Map->bQuestTab);
+		TestTrue(TEXT("The central map still zooms with quests focused"),Map->GetZoom()>Zoom);
 		Capture(*Map,TEXT("MovedMapViewport.png"));
 	}
 	else if (Case==TEXT("MemberPrototype"))

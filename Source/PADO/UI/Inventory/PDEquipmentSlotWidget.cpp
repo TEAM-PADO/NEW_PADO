@@ -1,6 +1,7 @@
 // Copyright PADO. All Rights Reserved.
 
 #include "UI/Inventory/PDEquipmentSlotWidget.h"
+#include "UI/Inventory/PDInventoryDropIndicator.h"
 #include "PADO/Inventory/PDInventoryComponent.h"
 
 #include "Components/Border.h"
@@ -144,6 +145,8 @@ void UPDEquipmentSlotWidget::SetItem(const FPDItemInstance* InItem, const bool b
 	bHeld = bHasItem && bInHeld;
 
 	const UPDItemDefinition* Definition = bHasItem ? PDInventoryUI::FindDefinition(this, Item) : nullptr;
+	if (auto* NamePlate = GetWidgetFromName(TEXT("NamePlate")))
+		NamePlate->SetVisibility(PDItemPresentation::ResolveItemIcon(Definition) ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 	if (auto* CategoryIcon = Cast<UImage>(GetWidgetFromName(TEXT("Image_Category"))))
 	{
 		UTexture2D* Texture = bHasItem ? PDItemPresentation::ResolveCategoryIcon(this, Definition) : nullptr;
@@ -152,9 +155,9 @@ void UPDEquipmentSlotWidget::SetItem(const FPDItemInstance* InItem, const bool b
 		CategoryIcon->SetToolTipText(bHasItem ? PDItemPresentation::MakeCategory(Definition) : FText::GetEmpty());
 		Text_SlotName->SetVisibility(bHasItem ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 	}
-	if (UTexture2D* Icon = Definition ? Definition->Icon.Get() : nullptr)
+	if (UTexture2D* Icon = PDItemPresentation::ResolveItemIcon(Definition))
 	{
-		Image_Icon->SetBrushFromTexture(Icon);
+		PDItemPresentation::SetItemIcon(*Image_Icon, Icon);
 		Image_Icon->SetVisibility(ESlateVisibility::HitTestInvisible);
 	}
 	else
@@ -213,10 +216,22 @@ void UPDEquipmentSlotWidget::RefreshLabel()
 	}
 
 	Text_SlotName->SetText(bHeld ? FText::Format(PDInventoryUI::GetText(TEXT("Equipment.HeldFormat")), SlotName) : SlotName);
+	if (auto* EmptyIcon = Cast<UImage>(GetWidgetFromName(TEXT("Image_EmptySlot"))))
+	{
+		const FName IconKey = EquipmentSlot == 2 ? TEXT("Headwear") : EquipmentSlot == 3 ? TEXT("Armor")
+			: EquipmentSlot == 4 ? TEXT("Backpack") : TEXT("Weapon");
+		const auto* Texture = PDInventoryUI::GetPresentation(this).CategoryIcons.Find(IconKey);
+		UTexture2D* Icon = Texture ? Texture->LoadSynchronous() : nullptr;
+		if (Icon) EmptyIcon->SetBrushFromTexture(Icon, true);
+		EmptyIcon->SetVisibility(!bHasItem && Icon ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+		Text_SlotName->SetVisibility(Icon ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+		SetToolTipText(bHasItem ? FText::GetEmpty() : SlotName);
+	}
 }
 
 void UPDEquipmentSlotWidget::RestoreSlotColor()
 {
+	bInvalidDropPreview = false;
 	if (auto* Preview = GetWidgetFromName(TEXT("Image_Preview"))) Preview->SetVisibility(ESlateVisibility::Collapsed);
 	CaptureAuthoredAppearance();
 	Border_Slot->SetBrush(AuthoredSlotBrush);
@@ -302,6 +317,7 @@ void UPDEquipmentSlotWidget::NativeOnDragEnter(
 	if (Operation && OwnerScreen)
 	{
 		const bool bValid = OwnerScreen->CanDropOnEquipmentSlot(*Operation, EquipmentSlot);
+		bInvalidDropPreview = !bValid;
 		const FLinearColor Color = PDInventoryUI::GetDropColor(PDInventoryUI::GetTheme(this), bValid);
 		if (auto* Preview = Cast<UImage>(GetWidgetFromName(TEXT("Image_Preview"))))
 		{
@@ -317,6 +333,14 @@ void UPDEquipmentSlotWidget::NativeOnDragLeave(const FDragDropEvent& InDragDropE
 {
 	Super::NativeOnDragLeave(InDragDropEvent, InOperation);
 	RestoreSlotColor();
+}
+
+int32 UPDEquipmentSlotWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry, const FSlateRect& CullingRect,
+	FSlateWindowElementList& Elements, int32 Layer, const FWidgetStyle& Style, const bool bParentEnabled) const
+{
+	Layer = Super::NativePaint(Args, Geometry, CullingRect, Elements, Layer, Style, bParentEnabled);
+	return bInvalidDropPreview && Border_Slot
+		? PDInventoryDropIndicator::Paint(Geometry, Border_Slot->GetCachedGeometry(), Elements, Layer) : Layer;
 }
 
 bool UPDEquipmentSlotWidget::NativeOnDrop(

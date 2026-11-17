@@ -7,15 +7,27 @@
 class UPDMapScreenWidget;
 class UPDServiceComponent;
 class UDataTable;
+class UPDInventoryComponent;
+class UBorder;
 struct FPDServiceRuntimeState;
+
+struct FPDMapQuestObjective
+{
+	FText Description;
+	int32 Required=0;
+	int32 BagCount=0;
+	bool bHasBagCount=false;
+};
 
 struct FPDMapQuestEntry
 {
+	FName Id;
 	FText Title;
 	TArray<FText> Objectives;
+	TArray<FPDMapQuestObjective> Details;
 };
 
-/** Populates the authored quest list while its tab is open. */
+/** Read-only quest/bag presentation. Expansion is local UI state. */
 UCLASS()
 class UPDMapQuestPage : public UObject
 {
@@ -26,16 +38,27 @@ public:
 	void Close();
 	void ResetScroll();
 	void Scroll(float WheelDelta);
+	void RefreshSources();
 
 private:
 	friend class FPDMapQuestTabsTest;
 	UPDMapScreenWidget& Screen() const;
 	void RefreshQuests();
 	void RefreshQuestView();
-	static TArray<FPDMapQuestEntry> BuildQuestEntries(const FPDServiceRuntimeState& State, const UDataTable* Table);
+	void ToggleExpansion(FName Id);
+	void ApplyExpansion();
+	UFUNCTION() void HandleInventoryChanged();
+	static TArray<FPDMapQuestEntry> BuildQuestEntries(const FPDServiceRuntimeState& State, const UDataTable* Table,const UPDInventoryComponent* Inventory=nullptr);
 	TWeakObjectPtr<UPDServiceComponent> QuestService;
+	TWeakObjectPtr<UPDInventoryComponent> BagInventory;
 	FDelegateHandle RuntimeChangedHandle;
 	TArray<FPDMapQuestEntry> QuestEntries;
+	TSet<FName> ExpandedQuests;
+	TMap<FName,TWeakObjectPtr<UBorder>> RenderedRows;
 	int64 QuestRevision = INDEX_NONE;
+	int32 InventoryRevision=INDEX_NONE;
+	bool bInventoryReady=false;
+	bool bOpen=false;
+	bool bInitialExpansion=false;
 	bool bQuestsAvailable = false;
 };

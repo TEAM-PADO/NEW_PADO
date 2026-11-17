@@ -52,6 +52,7 @@ public:
 	bool RefreshServiceTrade();
 	FPDNPCMenuBookmark CaptureMenuBookmark() const;
 	void RestoreMenuBookmark(const FPDNPCMenuBookmark& Bookmark);
+	void AcknowledgeQuestCompletion();
 	virtual TOptional<FUIInputConfig> GetDesiredInputConfig() const override;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC") TSubclassOf<UPDTradeViewModel> ViewModelClass;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC") TSubclassOf<UPDButtonBase> ButtonClass;
@@ -124,6 +125,7 @@ public:
 	const TArray<EPDServiceTab>& GetServiceTabs() const { return ServiceTabs; }
 	UFUNCTION(BlueprintCallable) void CloseScreen();
 protected:
+	virtual void NativeOnActivated() override;
 	virtual void NativeOnDeactivated() override;
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual void NativeConstruct() override;
@@ -138,6 +140,11 @@ protected:
 	UFUNCTION(BlueprintImplementableEvent) void OnQuestTabRequested();
 	UFUNCTION(BlueprintImplementableEvent) void OnPresentationChanged();
 private:
+	void InitializeJournalFeedback();
+	void ShutdownJournalFeedback();
+	void HandleJournalFeedback(const struct FPDQuestFeedback& Feedback);
+	TWeakObjectPtr<class UPDJournalViewModel> JournalModel;
+	FDelegateHandle JournalFeedbackHandle;
 	friend class FPDTradeInventoryVMDragTest;
 	friend class UPDNPCServicePage;
 	friend class UPDNPCTradePage;
@@ -147,6 +154,8 @@ private:
 	void HandleStateChanged(UObject*, UE::FieldNotification::FFieldId);
 	UCommonTextBlock* AddText(UVerticalBox* Parent, FText Label, bool bMuted = false, bool bTitle = false, FName Variant = NAME_None);
 	void UpdateTabSelection();
+	void BindStationNavigation();
+	void SwitchStationNPC(FName NpcId);
 	void ApplyServiceTabs();
 	struct FAuthoredTabSlot
 	{
@@ -167,6 +176,7 @@ private:
 	UPROPERTY(Transient) TObjectPtr<USizeBox> TradeSize;
 	bool bArtisanLayout = false;
 	FPDNPCConversationCamera ConversationCamera;
+	TWeakObjectPtr<const APDServiceNPC> PendingConversationNPC;
 	UPROPERTY(Transient) TObjectPtr<class UImage> ScreenShade;
 	UPROPERTY(Transient) TObjectPtr<class USizeBox> ScreenSize;
 	UPROPERTY(Transient) TObjectPtr<class UBorder> ScreenBorder;

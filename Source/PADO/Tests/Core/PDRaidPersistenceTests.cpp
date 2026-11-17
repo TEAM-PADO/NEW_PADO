@@ -387,6 +387,9 @@ bool FPDRaidResultPresentationTest::RunTest(const FString& Parameters)
 	FPDItemContainerEntry Protected = Carried;
 	Protected.Item = FPDItemInstance::MakeNew(PDRaidPersistenceTests::TAG_RaidMaterial, 5);
 	StartItems.SafePocket.Add(Protected);
+	FPDItemContainerEntry Stashed = Carried;
+	Stashed.Item = FPDItemInstance::MakeNew(PDRaidPersistenceTests::TAG_RaidMaterial, 7);
+	StartItems.Stash.Add(Stashed);
 	TestTrue(TEXT("기존 스냅샷 복원으로 시작 물품 구성"), Context.Inventory->ServerApplySnapshot(StartItems, Error));
 
 	FPDProfileData Submitted;
@@ -408,7 +411,10 @@ bool FPDRaidResultPresentationTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("생존 시간은 서버 시각 차이"), Extracted.SurvivalSeconds, 30.0f);
 	TestEqual(TEXT("시작 뒤 늘어난 수량만 획득품"), Extracted.AcquiredItemCount, 3);
 	TestEqual(TEXT("정상 탈출은 손실 없음"), Extracted.LostItemCount, 0);
-	TestEqual(TEXT("탈출 후 보존 물품 총량"), Extracted.FinalItemCount, 10);
+	TestEqual(TEXT("탈출 후 보존 물품 총량"), Extracted.FinalItemCount, 17);
+	TestEqual(TEXT("귀환 휴대품은 창고 제외"), Extracted.ReturnedItemCount, 10);
+	TestFalse(TEXT("같은 종류의 창고 개체도 귀환 목록에서 제외"), Extracted.ReturnedItems.ContainsByPredicate(
+		[&](const FPDRaidResultItem& Item) { return Item.InstanceId == Stashed.Item.InstanceId; }));
 
 	const FPDPersonalItemSnapshot Failed = UPDProfileSubsystem::MakeFailedRaidSnapshot(BeforeResolution);
 	FPDRaidResultPresentation FailedResult;
@@ -419,7 +425,8 @@ bool FPDRaidResultPresentationTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("전원 결과 확정 상태 전달"), FailedResult.bPartyResolved);
 	TestEqual(TEXT("실패 전 획득품은 별도 표시"), FailedResult.AcquiredItemCount, 3);
 	TestEqual(TEXT("실패로 사라진 휴대품만 손실"), FailedResult.LostItemCount, 5);
-	TestEqual(TEXT("안전주머니 보존 뒤 최종 물품 총량"), FailedResult.FinalItemCount, 5);
+	TestEqual(TEXT("안전주머니 보존 뒤 최종 물품 총량"), FailedResult.FinalItemCount, 12);
+	TestEqual(TEXT("실패 귀환 목록은 안전주머니만 포함"), FailedResult.ReturnedItemCount, 5);
 	TestTrue(TEXT("안전주머니는 손실 목록에 없음"), FailedResult.LostItems.Num() == 1 && FailedResult.LostItems[0].Quantity == 5);
 	FPDRaidResultPresentation Disconnected;
 	TestTrue(TEXT("연결 종료 결과 표시 자료 생성"), Context.Server->BuildRaidResultPresentation(TEXT("ResultOwner"), RaidId,

@@ -11,6 +11,7 @@
 #include "UI/Common/PDUITheme.h"
 #include "UI/Station/ViewModel/PDStationViewModel.h"
 #include "Engine/Texture2D.h"
+#include "UI/Station/PDStationPartyWidget.h"
 
 FSlateBrush PDStationUI::RegionThumbnail(const FPDStationRegionOption& Region)
 {
@@ -28,11 +29,18 @@ FSlateBrush PDStationUI::RegionThumbnail(const FPDStationRegionOption& Region)
 	return Brush;
 }
 
-void PDStationUI::FillMembers(UUserWidget& Owner,UVerticalBox& List,const UPDUITheme& Theme,const TArray<FPDStationMemberView>& Members,UCommonTextBlock* Prototype,bool bExitVote)
+void PDStationUI::FillMembers(UUserWidget& Owner,UVerticalBox& List,const UPDUITheme& Theme,const TArray<FPDStationMemberView>& Members,UCommonTextBlock* Prototype,bool bExitVote,TSubclassOf<UPDStationMemberWidget> MemberClass)
 {
 	List.ClearChildren();
 	for (const FPDStationMemberView& Member : Members)
 	{
+		if (!bExitVote && MemberClass)
+		{
+			auto* Row=CreateWidget<UPDStationMemberWidget>(&Owner,MemberClass);
+			Row->SetMember(Member);
+			List.AddChildToVerticalBox(Row)->SetPadding(FMargin(0,0,0,10));
+			continue;
+		}
 		if (auto* RowTemplate = Owner.GetWidgetFromName(TEXT("StationMemberRowTemplate")); RowTemplate && !bExitVote)
 		{
 			if (auto* Row = PDUIAuthored::CloneBranch(Owner, *RowTemplate))

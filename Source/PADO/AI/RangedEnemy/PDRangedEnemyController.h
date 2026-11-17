@@ -7,6 +7,7 @@
 #include "PDRangedEnemyController.generated.h"
 
 class UAIPerceptionComponent;
+class UPrimitiveComponent;
 class UPDAITargetSensingComponent;
 class UStateTreeAIComponent;
 class UEnvQuery;
@@ -22,6 +23,21 @@ struct FPDAICoverRouteEvaluation
 	float ExposedLength = 0.0f;
 	float NearestThreatDistance = 0.0f;
 	float Score = 0.0f;
+};
+
+/**
+ * 이미 고른 엄폐의 유지 상태. 엄폐를 확정할 때 기준을 저장하고, 유지 중 재검사에서 가려질 때마다 갱신한다.
+ * 엄폐·표적이 바뀌면 Reset으로 지워 이전 노출 시간을 넘기지 않는다.
+ */
+struct FPDAICoverHoldState
+{
+	/** 연속 노출이 시작된 월드 시각. 노출이 아니면 음수. */
+	float ExposedSince = -1.0f;
+	/** 마지막으로 가려졌다고 확인한(또는 확정 시점의) 위협 위치. */
+	TOptional<FVector> HiddenThreatEye;
+	/** 그때 6개 검사점을 실제로 가린 컴포넌트. 사라지거나 더 이상 막지 않으면 엄폐물 소실로 본다. */
+	TArray<TWeakObjectPtr<UPrimitiveComponent>> Blockers;
+	void Reset() { ExposedSince = -1.0f; HiddenThreatEye.Reset(); Blockers.Reset(); }
 };
 
 DECLARE_MULTICAST_DELEGATE(FPDAIDecisionChanged);
@@ -107,6 +123,7 @@ protected:
 	friend class FPDRangedEnemyHitCoverTest;
 	friend class FPDRangedEnemyCoverLifecycleTest;
 	friend class FPDRangedEnemyCoverSelectionTest;
+	friend class FPDRangedEnemyCoverProbeTest;
 #endif
 	virtual void OnPossess(APawn* InPawn) override;
 	virtual void OnUnPossess() override;
@@ -127,9 +144,37 @@ protected:
 	bool EvaluateCoverRoute(const TArray<FVector>& Points, const FVector& ThreatEye, const AActor* Threat,
 		float MaxLength, bool bPeek, FPDAICoverRouteEvaluation& OutRoute, FName& OutFailureReason) const;
 	bool IsRoutePointExposed(const FVector& Feet, const FVector& ThreatEye, const AActor* Threat) const;
-	bool IsHiddenFromTarget(const FVector& Hide, AActor* Target, EPDAICoverPosture Posture) const;
+	/** 교전 엄폐 후보 평가. 위협 위치는 유지 재검사·확정 기준과 같은 마지막 관측 눈 위치다(표적의 현재 위치를 읽지 않는다). */
+	bool IsHiddenFromCombatThreat(const FVector& Hide, AActor* Target, EPDAICoverPosture Posture, FName* OutFailure = nullptr) const;
+	/**
+	 * Hide(발밑)에 Posture로 섰을 때 6개 검사점(머리·몸통·좌우 팔꿈치·좌우 무릎)이 모두 ThreatEye에서 가려지는지.
+	 * 웅크림은 검사점마다 장애물 내부 시작이 아니고 가리는 면이 캡슐 가까이 있어야 한다. 첫 노출에서 멈춘다(디버그 3 제외).
+	 * OutFailure: 처음 실패한 검사점과 사유(예: ExposedLeftKnee, LeftKneeWallTooFar).
+	 * OutBlockers: 검사점을 가린 컴포넌트(중복 없음). 유지 중 엄폐물 소실 판정의 기준이다.
+	 */
 	bool IsHiddenFromThreat(const FVector& Hide, const FVector& ThreatEye, EPDAICoverPosture Posture,
-		const AActor* IgnoredThreat) const;
+		const AActor* IgnoredThreat, FName* OutFailure = nullptr,
+		TArray<TWeakObjectPtr<UPrimitiveComponent>>* OutBlockers = nullptr) const;
+	/**
+	 * 유지 기준(위협 위치, 6점을 가린 컴포넌트)을 계산한다. 6점이 모두 가려질 때만 참이고 State에 저장한다.
+	 * 실패하면 State는 비운 채 거짓이다(불완전한 기준을 남기지 않는다).
+	 */
+	bool BeginCoverHold(FPDAICoverHoldState& State, const FPDAICoverSelection& Cover, const FVector& ThreatEye, const AActor* Threat) const;
+	/**
+	 * 엄폐 확정의 유일한 경로. 기준 저장(6점) → 예약 순서로 모두 성공해야 선택 결과·유지 기준을 저장하고 Ready로 게시한다.
+	 * 실패하면 예약·선택·상태를 바꾸지 않고 거짓이다(호출부의 기존 실패 처리를 따른다).
+	 * 위협 위치: 교전 엄폐는 마지막 관측 눈 위치, 피격 엄폐는 피격 순간 기록한 위치(유지 재검사와 같다).
+	 */
+	bool TryConfirmCover(const FPDAICoverSelection& Cover, bool bHitCover);
+	/**
+	 * 유지 중 재검사. 가려지면 노출 시각을 지우고 그때의 위협 위치·가린 컴포넌트를 기억한다.
+	 * 노출이어도 기준 컴포넌트가 사라졌거나 충돌을 끄거나 사격 채널을 막지 않게 되면(엄폐물 소실), 또는 위협 위치가
+	 * 기준과 같으면 바로 거짓이다. 관측된 위협 위치 변화로만 생긴 노출은 CoverExposureGraceSeconds 동안 유지한다.
+	 */
+	bool IsHeldCoverStillHidden(const FPDAICoverSelection& Cover, const FVector& ThreatEye, const AActor* Threat,
+		FPDAICoverHoldState& State, const TCHAR* Label);
+	/** 기준 컴포넌트 중 하나라도 사라졌거나 더 이상 사격 채널을 막지 않는다. */
+	bool IsCoverBlockerLost(const FPDAICoverHoldState& State) const;
 	void StartHitCoverSearch();
 	void ResetHitCoverSearch();
 	void OnHitCoverQueryFinished(TSharedPtr<FEnvQueryResult> Result);
@@ -177,6 +222,18 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category="AI Test|Cover Path", meta=(ClampMin="25.0", Units="cm")) float CoverRouteSampleSpacingCm = 100.0f;
 	/** 웅크림 엄폐에서 캡슐 가장자리부터 표적 방향의 가림 벽까지 허용하는 수평 간격. */
 	UPROPERTY(EditDefaultsOnly, Category="AI Test|Cover", meta=(ClampMin="0.0", Units="cm")) float MaxCrouchCoverWallGapCm = 50.0f;
+	/** 기립 엄폐의 6개 가림 검사점. 캡슐 높이 176cm 기준 머리 158·몸통 88·팔꿈치 106(좌우 35)·무릎 49(좌우 15)cm. */
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Cover") FPDAICoverProbeLayout StandingCoverProbes;
+	/** 웅크림 엄폐의 6개 가림 검사점. 웅크림 캡슐 높이 80cm 기준 머리 72·몸통 40·팔꿈치 44(좌우 35)·무릎 36(좌우 25)cm. */
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Cover") FPDAICoverProbeLayout CrouchingCoverProbes;
+	/**
+	 * 이미 고른 엄폐가 유지 중 재검사에서 관측된 위협 위치 변화로 노출되면 이 시간 동안 연속으로 노출될 때만 무효화한다.
+	 * 다시 가려지면 처음부터 센다. 표적 무효화·예약 상실·엄폐물 소실(가린 컴포넌트 소실·충돌 해제, 위협 위치 그대로 노출)은 유예하지 않는다.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Cover", meta=(ClampMin="0.0", Units="s")) float CoverExposureGraceSeconds = 0.3f;
+	/** 교전 엄폐·피격 엄폐 각각의 유지 상태. 엄폐·표적이 바뀌면 지운다. */
+	FPDAICoverHoldState CombatCoverHold;
+	FPDAICoverHoldState HitCoverHold;
 	/** 후보 검사 전용 기립 조준 총구. 캡슐 중심 기준 액터 로컬 좌표(cm), 현재 애니메이션과 무관하다. */
 	UPROPERTY(EditDefaultsOnly, Category="AI Test|Cover", meta=(Units="cm"))
 	FVector CoverStandingMuzzleOffset = FVector(85.0f, 0.0f, 56.0f);

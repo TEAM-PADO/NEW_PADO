@@ -31,6 +31,7 @@ UPDEquipmentTestEffect::UPDEquipmentTestEffect()
 #include "PADO/AbilitySystem/Attribute/PDHealthAttributeSet.h"
 #include "PADO/AbilitySystem/Attribute/PDCombatAttributeSet.h"
 #include "PADO/AbilitySystem/Effect/PDGE_Damage.h"
+#include "PADO/Core/Station/PDStationGameState.h"
 #include "PADO/Inventory/Loot/PDLootContainerComponent.h"
 #include "PADO/Inventory/PDInventoryComponent.h"
 #include "PADO/Item/Definition/PDItemDefinition.h"
@@ -447,6 +448,22 @@ bool FPDWornStorageTest::RunTest(const FString&)
 				F.Catalog->FindDefinition(Item.ItemId), Item, FTransform::Identity) != nullptr;
 		});
 	};
+	{
+		FFixture F;
+		Setup(F);
+		UPDLootContainerComponent* Trash = F.World->SpawnActor<APDStationGameState>()->GetStationTrash();
+		for (int32 Slot : {UPDInventoryComponent::BackpackSlot, UPDInventoryComponent::BodyArmorSlot})
+		{
+			const FPDInventoryCommandResult Result = F.Inventory->ServerExecuteContainerCommand(
+				F.FromEquipment(EPDInventoryCommandType::PutEquipmentIntoContainer, Slot), *Trash);
+			TestEqual(TEXT("The station trash rejects a worn container with contents"),
+				Result.ContainerResult, EPDItemContainerResult::ContainerNotEmpty);
+			TestNotNull(TEXT("Rejected equipment remains worn"), F.Inventory->GetEquipment().FindBySlot(Slot));
+		}
+		TestTrue(TEXT("Rejected equipment does not enter the trash"), Trash->GetContainer().IsEmpty());
+		TestEqual(TEXT("The cargo stays in the inventory"), F.Inventory->CountByItemId(CargoId), 14);
+		TestEqual(TEXT("Nothing spills to the ground"), WorldItems(F.World), 0);
+	}
 	{
 		FFixture F;
 		UPDItemDefinition* StoringVest = Definition(VestId, EPDEquipmentType::BodyArmor);

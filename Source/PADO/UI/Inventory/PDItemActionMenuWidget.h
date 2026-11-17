@@ -13,6 +13,7 @@ class UCanvasPanel;
 class UPanelWidget;
 class UVerticalBox;
 class UPDInventoryScreenWidget;
+class UPDAuthoredButtonAccent;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FPDItemActionMenuDismissedSignature);
 
@@ -65,6 +66,10 @@ public:
 	FPDItemActionMenuDismissedSignature OnDismissed;
 
 protected:
+	virtual void NativeConstruct() override;
+	virtual void NativeDestruct() override;
+	virtual int32 NativePaint(const FPaintArgs& Args,const FGeometry& Geometry,const FSlateRect& CullingRect,
+		FSlateWindowElementList& Elements,int32 Layer,const FWidgetStyle& Style,bool bParentEnabled) const override;
 	virtual void NativeOnInitialized() override;
 	virtual FReply NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
 
@@ -86,6 +91,7 @@ protected:
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UButton> Button_Drop;
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UButton> Button_Sell;
+	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UButton> Button_UnloadAmmo;
 
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<UBorder> Border_ClickCatcher;
@@ -110,8 +116,11 @@ protected:
 	UPROPERTY(meta = (BindWidget)) TObjectPtr<UButton> Button_Quickslot6;
 
 private:
+	UPROPERTY(Transient) TArray<TObjectPtr<UPDAuthoredButtonAccent>> ActionAccents;
+	void RefreshItemHeader();
 	void RefreshSaleAction();
 	UFUNCTION() void HandleSellClicked();
+	UFUNCTION() void HandleUnloadAmmoClicked();
 	void ApplyActions(const struct FPDItemActionData& Data);
 	UFUNCTION()
 	void HandleUseClicked();

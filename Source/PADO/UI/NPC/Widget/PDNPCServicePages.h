@@ -55,15 +55,23 @@ class UPDNPCQuestPage : public UPDNPCServicePage
 	GENERATED_BODY()
 
 public:
-	void ResetSelection() { SelectedServiceQuest = NAME_None; CompletedPresentation = NAME_None; bSelectedQuestWasAccepted = false; }
+	void AcknowledgeCompletion();
+	void CaptureMenuBookmark(FPDNPCMenuBookmark& Bookmark) const;
+	void RestoreMenuBookmark(const FPDNPCMenuBookmark& Bookmark);
+	void ShowCompletedQuest(FName Id) { SelectQuest(Id); }
+	void ResetSelection() { SelectedServiceQuest = NAME_None; CompletedPresentation = NAME_None; bSelectedQuestWasAccepted = false; QuestFilter = INDEX_NONE; }
 	void Refresh();
 
 private:
+	void SelectQuest(FName Id);
 	FName SelectedServiceQuest;
 	FName CompletedPresentation;
 	bool bSelectedQuestWasAccepted = false;
-	TWeakObjectPtr<UPDButtonBase> BoundQuestAction;
+	int32 QuestFilter = INDEX_NONE;
+	TWeakObjectPtr<UUserWidget> BoundFilterView;
 	TWeakObjectPtr<UPDButtonBase> BoundQuestBack;
+	TWeakObjectPtr<class UImage> AuthoredQuestImage;
+	UPROPERTY(Transient) FSlateBrush QuestArtworkFallback;
 };
 
 UCLASS()
@@ -98,6 +106,7 @@ class UPDNPCCraftPage : public UPDNPCServicePage
 public:
 	void ResetSelection();
 	void Refresh();
+	void UpdateRecipeGridSize();
 	void CaptureMenuBookmark(FPDNPCMenuBookmark& Bookmark) const;
 	void RestoreMenuBookmark(const FPDNPCMenuBookmark& Bookmark);
 

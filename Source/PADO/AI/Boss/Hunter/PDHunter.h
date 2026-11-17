@@ -49,6 +49,7 @@ protected:
 	friend class FPDHunterSightBoundaryTest;
 	friend class FPDHunterMoveRecoveryTest;
 	friend class FPDHunterStateTreeTransitionTest;
+	friend class FPDHunterTargetPriorityTest;
 #endif
 	virtual void BeginPlay() override;
 	virtual void PossessedBy(AController* NewController) override;

@@ -7,6 +7,7 @@
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FPDStationStateChanged);
 
+class UPDLootContainerComponent;
 class UPDStashAccessComponent;
 
 /** 서버 정거장 판정 결과를 복제하고 UI에 읽기 API를 제공합니다. */
@@ -19,6 +20,7 @@ public:
 	APDStationGameState();
 	/** 캠프 공용 접근점입니다. 내용물은 각 참가자의 개인 인벤토리에만 있습니다. */
 	UPDStashAccessComponent* GetInventoryStashAccess() const { return InventoryStashAccess; }
+	UPDLootContainerComponent* GetStationTrash() const { return StationTrash; }
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 	/** UI는 현재 상태를 먼저 읽은 뒤 변경 알림을 구독합니다. */
@@ -67,6 +69,10 @@ private:
 	/** 창고지기 NPC나 맵 배치 없이도 호스트와 참가자에 같은 기본 컴포넌트가 생깁니다. */
 	UPROPERTY(VisibleAnywhere, Category = "PADO|Station")
 	TObjectPtr<UPDStashAccessComponent> InventoryStashAccess;
+
+	/** 파티 공용 휴지통은 이 정거장 월드에서만 유지됩니다. */
+	UPROPERTY(VisibleAnywhere, Category = "PADO|Station")
+	TObjectPtr<UPDLootContainerComponent> StationTrash;
 
 	friend class APDStationGameMode;
 	friend class FPDStationRegionsTest;

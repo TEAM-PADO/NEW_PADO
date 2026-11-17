@@ -46,12 +46,19 @@ public:
 	/** Opens settings on the gameplay menu layer; existing menus keep their own Back handling. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|UI")
 	bool OpenGameMenu();
+	/** Read-only roster and settings overlay preserve the active station/NPC screen beneath them. */
+	bool OpenStationParty();
+	bool OpenStationSettings();
 	/** Opens destination selection from the station home UI. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|UI")
 	bool OpenStationPreparation();
 	bool OpenStationLoadoutReview(class UPDStationPrepWidget& Source, bool bReadyStep = true);
 	/** Opens the real inventory, then revalidates the station vendor and restores the UI location on close. */
 	bool OpenInventoryFromStationService(class UPDNPCTradeWidget& Screen);
+	void OpenStationQuest(FName NpcId,FName QuestId=NAME_None);
+	UFUNCTION(BlueprintCallable, Category="PADO|UI") bool OpenJournal(FName FocusRecord = NAME_None);
+	void RestoreStationServiceBookmark(FName NpcId,const FPDNPCMenuBookmark& Bookmark);
+	bool HandleJournalShortcut(FKey Key);
 
 	bool IsGameplayWorld() const;
 	/** GameMenu·Menu·Modal 레이어에 열린 창이 있는지다. 새 창을 열거나 월드 안내를 숨길 때 쓴다. HUD는 창으로 보지 않는다. */
@@ -68,7 +75,7 @@ public:
 	bool IsInRaid() const;
 	/** 로컬 플레이어가 지금 레이드에서 나가기를 요청할 수 있는지다. 이미 나가는 중이거나 레이드가 끝나는 중이면 거짓이다. 최종 판정은 서버가 한다. */
 	bool CanLeaveRaid() const;
-	void PresentRaidResult(bool bExtracted, bool bPartyResolved, float DeathTransitionSeconds);
+	void PresentRaidResult(bool bExtracted, bool bPartyResolved);
 	void AcknowledgeRaidResult();
 	bool PresentStationRaidResult(bool bExtracted);
 	void DismissRaidResult();
@@ -157,6 +164,7 @@ private:
 	TWeakObjectPtr<class UPDInventoryCommandComponent> ServiceCommands;
 	FDelegateHandle ServiceChangedHandle;
 	TWeakObjectPtr<class UPDNPCTradeWidget> ServiceScreen;
+	FDelegateHandle ServiceScreenDeactivatedHandle;
 	TWeakObjectPtr<const AActor> ServiceScreenNPC;
 	TWeakObjectPtr<const class APDServiceNPC> StationReturnNPC;
 	FPDNPCMenuBookmark StationReturnBookmark;
