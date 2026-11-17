@@ -1285,8 +1285,9 @@ void APDRangedEnemyController::SelectVisibleTarget()
 	TargetSensing->CollectVisibleTargets(*this, *ControlledEnemy, *Perception, CurrentTarget.Get(),
 		[this](AActor* Candidate) { return IsHostile(Candidate); }, SeenActors);
 
+	// 기절한 플레이어는 공격 대상이 아니다. 활동 가능한 표적이 없어도 기절자를 대신 고르지 않는다.
 	AActor* NewTarget = TargetSensing->SelectNearestTarget(*ControlledEnemy, SeenActors,
-		[this](AActor* Candidate) { return IsHostile(Candidate); });
+		[this](AActor* Candidate) { return IsHostile(Candidate); }, false);
 	const bool bLostSightOfTarget = IsValid(CurrentTarget) && !SeenActors.Contains(CurrentTarget.Get());
 	if (NewTarget)
 	{
@@ -1304,7 +1305,8 @@ void APDRangedEnemyController::SelectVisibleTarget()
 		const APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn());
 		const APDCharacterBase* TargetCharacter = Cast<APDCharacterBase>(CurrentTarget.Get());
 		const UPDHealthComponent* TargetHealth = TargetCharacter ? TargetCharacter->GetHealthComponent() : nullptr;
-		if (Enemy && (Enemy->IsCoverHoldActive() || IsMovingToFirePosition()) && !(TargetHealth && TargetHealth->IsDead()))
+		// 기절·사망한 표적은 가려져 있어도 유지하지 않는다.
+		if (Enemy && (Enemy->IsCoverHoldActive() || IsMovingToFirePosition()) && !(TargetHealth && !TargetHealth->IsAlive()))
 		{
 			NewTarget = CurrentTarget;
 		}
