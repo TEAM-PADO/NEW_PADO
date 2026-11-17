@@ -22,6 +22,7 @@ public:
 	UFUNCTION(BlueprintPure) TArray<FPDJournalEntry> GetCompletedEntries() const { return CompletedEntries; }
 	TArray<FPDJournalEntry> GetActiveEntries() const;
 	FName GetShortcutQuest() const;
+	void DismissShortcut() { ShortcutUntil=0; ShortcutQuest=NAME_None; }
 	bool GetEntry(FName Id, FPDJournalEntry& Out) const;
 	FPDJournalChanged OnJournalChanged;
 	FPDQuestFeedbackRaised OnFeedback;

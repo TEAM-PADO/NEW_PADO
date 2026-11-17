@@ -24,6 +24,8 @@
 #include "Framework/Application/SlateApplication.h"
 #include "Engine/GameViewportClient.h"
 #include "UnrealClient.h"
+#include "Widgets/SViewport.h"
+#include "Layout/WidgetPath.h"
 #include "InputCoreTypes.h"
 #include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetSystemLibrary.h"
@@ -97,9 +99,16 @@ namespace
 				!Player->ViewportClient->Viewport || !Player->ViewportClient->Viewport->HasFocus()) return false;
 			return UI->HandleRaidHUDWheel(Event.GetWheelDelta());
 		}
-		virtual bool HandleMouseButtonDownEvent(FSlateApplication&, const FPointerEvent& Event) override
+		virtual bool HandleMouseButtonDownEvent(FSlateApplication& App, const FPointerEvent& Event) override
 		{
 			const auto* Player = UI.IsValid() ? UI->GetLocalPlayer() : nullptr;
+			if (Player && Event.GetUserIndex()==Player->GetControllerId() && Player->ViewportClient && Event.GetEffectingButton()==EKeys::LeftMouseButton)
+				if (const auto ViewportWidget=Player->ViewportClient->GetGameViewportWidget(); ViewportWidget.IsValid()
+					&& ViewportWidget->GetTickSpaceGeometry().IsUnderLocation(Event.GetScreenSpacePosition()))
+				{
+					const FWidgetPath PointerPath=App.LocateWindowUnderMouse(Event.GetScreenSpacePosition(),App.GetInteractiveTopLevelWindows(),false,Event.GetUserIndex());
+					if(PointerPath.IsValid() && PointerPath.GetWindow()==App.FindWidgetWindow(ViewportWidget.ToSharedRef())) UI->DismissQuestNotice();
+				}
 			if (Player && Event.GetUserIndex() == Player->GetControllerId() && Player->ViewportClient &&
 				Player->ViewportClient->Viewport && Player->ViewportClient->Viewport->HasFocus()) UI->CancelRaidHUDLists();
 			return false; // 원래 사격·회복 입력은 그대로 전투 코드에 전달한다.

@@ -739,6 +739,8 @@ bool UPDNPCTradeWidget::NativeOnDrop(const FGeometry& Geometry, const FDragDropE
 
 FReply UPDNPCTradeWidget::NativeOnPreviewMouseButtonDown(const FGeometry& Geometry, const FPointerEvent& Event)
 {
+	if (Event.GetEffectingButton()==EKeys::LeftMouseButton)
+		if(auto* Player=GetOwningLocalPlayer())if(auto* UI=Player->GetSubsystem<UPDUISubsystem>())UI->DismissQuestNotice();
 	TradePage->OnPreviewMouseButtonDown(Event);
 	return Super::NativeOnPreviewMouseButtonDown(Geometry, Event);
 }
