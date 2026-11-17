@@ -453,7 +453,8 @@ void UPDRaidHUDViewModel::NotifyConfirmedHit(const EPDHitMarkerKind Kind, const 
 	if (Settings && Settings->IsDamageNumbersEnabled() && FMath::IsFinite(Damage) && Damage > 0.f)
 	{
 		if (DamageNumbers.Num() >= MaxDamageNumbers) DamageNumbers.RemoveAt(0);
-		DamageNumbers.Add({WorldLocation, Damage, Kind, DamageNumberSeconds});
+		const float Duration=FMath::Max(UE_SMALL_NUMBER,DamageNumberDuration);
+		DamageNumbers.Add({WorldLocation, Damage, Kind, Duration, Duration});
 	}
 	OnConfirmedHit.Broadcast();
 }

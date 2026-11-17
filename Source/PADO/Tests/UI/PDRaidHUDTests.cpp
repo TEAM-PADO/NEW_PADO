@@ -440,12 +440,14 @@ bool FPDRaidHUDRenderTest::RunTest(const FString&)
 	TestTrue(TEXT("Selected weapon is painted in front after swapping"), CastChecked<UCanvasPanelSlot>(SecondWeapon->Slot)->GetZOrder() > CastChecked<UCanvasPanelSlot>(FirstWeapon->Slot)->GetZOrder());
 	TestEqual(TEXT("Rear appearance never changes the slot layout dimensions"), FVector2D(WeaponSize->GetWidthOverride(), WeaponSize->GetHeightOverride()), WeaponDimensions);
 	const FGeometry PreviewGeometry = FGeometry::MakeRoot(FVector2D(1280,720), FSlateLayoutTransform());
+	const FVector2D AuthoredAmmoPosition = CastChecked<UCanvasPanelSlot>(Screen->GetWidgetFromName(TEXT("Ammo_Area"))->Slot)->GetPosition();
 	Screen->RefreshVisuals(*PoseData, PreviewGeometry);
 	auto* AmmoIcon = CastChecked<UImage>(Screen->GetWidgetFromName(TEXT("Image_Bullet")));
 	TestTrue(TEXT("The normal ammo icon uses loaded ammo grade, not the list candidate"), AmmoIcon->GetColorAndOpacity().Equals(Screen->AmmoGradeColors[3]));
 	const auto* AmmoAnchor = CastChecked<UCanvasPanelSlot>(Screen->GetWidgetFromName(TEXT("Ammo_Area"))->Slot);
 	const auto* FrontAnchor = CastChecked<UCanvasPanelSlot>(FrontPose->Slot);
-	TestEqual(TEXT("Compact ammo ends one gap before the front weapon"), AmmoAnchor->GetPosition().X, FrontAnchor->GetPosition().X - 8.0);
+	TestTrue(TEXT("Viewport refresh preserves the WBP-authored ammo position"), AmmoAnchor->GetPosition().Equals(AuthoredAmmoPosition));
+	TestTrue(TEXT("Compact ammo ends before the front weapon"), AmmoAnchor->GetPosition().X < FrontAnchor->GetPosition().X);
 	TestEqual(TEXT("Ammo bottom aligns with the weapon bottom"), AmmoAnchor->GetPosition().Y, FrontAnchor->GetPosition().Y + WeaponDimensions.Y);
 	TestEqual(TEXT("Ammo row uses bottom anchoring"), AmmoAnchor->GetAlignment().Y, 1.0);
 	TestTrue(TEXT("Compact ammo remains above the quickslot row"), AmmoAnchor->GetPosition().Y < -96.f);
@@ -718,12 +720,17 @@ bool FPDRaidHUDRenderTest::RunTest(const FString&)
 		if (UserSettings)
 		{
 			UserSettings->SetDamageNumbersEnabled(true);
+			const float OriginalNumberDuration=Screen->DamageNumberDuration;
+			Screen->DamageNumberDuration=1.4f;
+			Screen->NativeTick(FGeometry::MakeRoot(FVector2D(1280,720),FSlateLayoutTransform()),0.f);
 			VM->NotifyConfirmedHit(EPDHitMarkerKind::Head, 30.f, FVector::ZeroVector);
 			TestTrue(TEXT("Enabled option queues my confirmed damage"), VM->DamageNumbers.Num() == 1 && VM->DamageNumbers[0].Damage == 30.f
 				&& VM->DamageNumbers[0].Kind == EPDHitMarkerKind::Head);
+			TestTrue(TEXT("The HUD's edited presentation lifetime reaches new confirmed numbers"),VM->DamageNumbers.Num()==1 && FMath::IsNearlyEqual(VM->DamageNumbers[0].Duration,1.4f));
+			Screen->DamageNumberDuration=OriginalNumberDuration;
 			UserSettings->SetDamageNumbersEnabled(bPreviousDamageNumbers);
 		}
-		VM->AdvanceUI(1.f);
+		VM->AdvanceUI(1.5f);
 		TestEqual(TEXT("Hit confirmation fades and clears"), VM->HitFeedbackRemaining, 0.f);
 		TestTrue(TEXT("Damage numbers expire"), VM->DamageNumbers.IsEmpty());
 

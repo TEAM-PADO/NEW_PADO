@@ -290,12 +290,12 @@ void UPDRaidResultWidget::Refresh()
 	{
 		Dim->SetVisibility(Presentation == EPresentation::Loading ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 		const FLinearColor RaidDim = bSuccess ? UPDUITheme::Resolve(this)->Dim : FailureDimColor;
-		Dim->SetColorAndOpacity(bAtStation ? FLinearColor::Black : RaidDim);
+		Dim->SetColorAndOpacity(bAtStation ? StationDimColor : RaidDim);
 	}
 	if (Card)
 	{
 		if (!AuthoredCardBrushColor.IsSet()) AuthoredCardBrushColor = Card->GetBrushColor();
-		Card->SetBrushColor(bSuccess ? AuthoredCardBrushColor.GetValue() : FLinearColor::Transparent);
+		Card->SetBrushColor(bSuccess ? AuthoredCardBrushColor.GetValue() : FailureCardColor);
 		Card->SetRenderOpacity(FMath::Min(FadeElapsed / FadeInSeconds, 1.0f));
 	}
 	if (Title)
