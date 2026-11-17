@@ -13,6 +13,10 @@ namespace PDZombieAnimRules
 	constexpr float SpringStepSeconds = 1.0f / 120.0f;
 	/** 한 프레임에서 처리하는 최대 시간(멈췄다 돌아올 때 큰 한 번에 튀지 않게). */
 	constexpr float MaxDeltaSeconds = 0.1f;
+	/** 이보다 느리게 움직이면 서 있는 것으로 보고 제자리 회전 걸음을 쓴다. */
+	constexpr float TurnStepStoppedSpeed = 10.0f;
+	/** 걷기 시작할 때 회전 동작을 푸는 시간. */
+	constexpr float TurnMontageStopBlendSeconds = 0.2f;
 }
 
 float UPDZombieAnimInstance::ComputeLeanDegrees(const float YawRateDegreesPerSecond, const float SpeedRatio,
@@ -95,7 +99,27 @@ void UPDZombieAnimInstance::NativeUpdateAnimation(const float DeltaSeconds)
 	// 수색 지점 사이에서 잠시 멈춰도 상체를 같은 낮은 강도로 유지한다.
 	const float TargetWalkAlpha = bSweeping ? SearchUpperWalkAlpha : (bUpperMoving ? 1.0f : 0.0f);
 	UpperWalkAlpha = FMath::FInterpTo(UpperWalkAlpha, TargetWalkAlpha, Delta, UpperWalkBlendSpeed);
-	bMirrorAttack = ResolveMirrorAttack(bMirrorAttack, Body->IsAttacking(), Body->GetAttackState().bMirrored, IsAnyMontagePlaying());
+	// 회전 동작(다리 슬롯)은 공격 동작이 아니다. 그 동작만 재생 중이면 반전을 붙잡아 두지 않는다.
+	const UAnimMontage* TurnMontage = Body->GetTurnMontage();
+	const bool bTurnMontagePlaying = TurnMontage && Montage_IsPlaying(TurnMontage);
+	const bool bAttackMontagePlaying = IsAnyMontagePlaying() && !(bTurnMontagePlaying && GetCurrentActiveMontage() == TurnMontage);
+	bMirrorAttack = ResolveMirrorAttack(bMirrorAttack, Body->IsAttacking(), Body->GetAttackState().bMirrored, bAttackMontagePlaying);
+	// 걷기 시작하면 회전 동작의 마무리 자세를 풀어 다리가 이동 동작으로 넘어가게 한다.
+	if (bTurnMontagePlaying && Speed >= UpperWalkFullSpeed * 0.5f) Montage_Stop(PDZombieAnimRules::TurnMontageStopBlendSeconds, TurnMontage);
+	// 제자리에서 도는 동안(던지기 전후, 배회 출발 전) 다리가 제자리걸음을 하게 한다.
+	// 회전 동작이 다리를 움직이는 동안에는 쓰지 않는다.
+	const float TurnStepTarget = Body->IsAlive() && !bTurnMontagePlaying
+		? ComputeTurnStepSpeed(RawYawRate, Speed, TurnStepMinYawRate, TurnStepSpeedPerYawRate, TurnStepMaxSpeed) : 0.0f;
+	TurnStepSpeed = FMath::FInterpTo(TurnStepSpeed, TurnStepTarget, Delta, TurnStepInterpSpeed);
+}
+
+float UPDZombieAnimInstance::ComputeTurnStepSpeed(const float YawRateDegreesPerSecond, const float MoveSpeed, const float MinYawRate,
+	const float SpeedPerYawRate, const float MaxSpeed)
+{
+	const float Rate = FMath::Abs(YawRateDegreesPerSecond);
+	// 걷는 중에는 이동 속도가 다리를 움직인다. 서서 도는 동안에만 쓴다.
+	if (MoveSpeed >= PDZombieAnimRules::TurnStepStoppedSpeed || Rate < MinYawRate) return 0.0f;
+	return FMath::Min(MaxSpeed, Rate * SpeedPerYawRate);
 }
 
 bool UPDZombieAnimInstance::ResolveMirrorAttack(const bool bCurrent, const bool bAttacking, const bool bAttackMirrored,
@@ -129,8 +153,13 @@ void UPDZombieAnimInstance::UpdateLook(const APDZombie& Body, const FQuat& Compo
 	float Yaw = 0.0f;
 	float Pitch = 0.0f;
 	const FRotator BodyRotation(0.0f, Body.GetActorRotation().Yaw, 0.0f);
-	const bool bLook = Body.IsAlive() && Body.GetLookAtLocation(Target) &&
-		ComputeLookAngles(BodyRotation, Body.GetPawnViewLocation(), Target, LookMaxYawDegrees, LookMaxPitchDegrees,
+	const FVector Eyes = Body.GetPawnViewLocation();
+	const bool bHasTarget = Body.IsAlive() && Body.GetLookAtLocation(Target);
+	// Let the chest and head keep the elevated target in view while the legs walk along the orbit.
+	const float MaxYaw = bHasTarget && Body.GetStats().bCanThrow && !Body.IsAttacking() &&
+		Target.Z - Eyes.Z > Body.GetStats().MaxAttackHeightDifference ? FMath::Max(90.0f, LookMaxYawDegrees) : LookMaxYawDegrees;
+	const bool bLook = bHasTarget &&
+		ComputeLookAngles(BodyRotation, Eyes, Target, MaxYaw, LookMaxPitchDegrees,
 			LookGiveUpYawDegrees, Yaw, Pitch);
 	// 대상이 사라지거나 등 뒤로 가면 마지막 각도를 유지한 채 서서히 풀어 고개가 툭 돌아가지 않게 한다.
 	if (bLook) LookAngles = FMath::RInterpTo(LookAngles, FRotator(Pitch, Yaw, 0.0f), DeltaSeconds, LookInterpSpeed);
@@ -163,6 +192,7 @@ void UPDZombieAnimInstance::UpdateLean(const APDZombie& Body, const FQuat& Compo
 	}
 	PreviousYaw = Yaw;
 	bHasPreviousYaw = true;
+	RawYawRate = YawRate;
 	const float Blend = 1.0f - FMath::Exp(-RawDeltaSeconds / FMath::Max(0.01f, LeanYawRateSmoothingSeconds));
 	SmoothedYawRate = FMath::Lerp(SmoothedYawRate, YawRate, FMath::Clamp(Blend, 0.0f, 1.0f));
 	// 작은 방향 보정은 무시하고, 넘는 만큼만 기울기로 쓴다(경계에서 툭 튀지 않게).

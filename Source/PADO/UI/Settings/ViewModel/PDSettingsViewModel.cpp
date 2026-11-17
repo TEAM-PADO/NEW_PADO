@@ -409,7 +409,9 @@ void UPDSettingsViewModel::BuildItems(const TArray<FPDKeyBindingEntry>& InKeyBin
 		TEXT("Accessibility.CameraShake"), TEXT("General.SubtitleSize"), TEXT("General.SubtitleBackground"), TEXT("General.Language") };
 	for (UPDSettingItemViewModel* Item : Items)
 	{
-		Item->SetDescription(PDSettingsText::GetOrFallback(Item->GetItemId().ToString() + TEXT(".Hint"), FText()));
+		const FText Fallback = Item->IsA<UPDSettingKeyBindingViewModel>()
+			? PDSettingsText::Get(TEXT("KeyBindings.Binding.Hint")) : FText::GetEmpty();
+		Item->SetDescription(PDSettingsText::GetOrFallback(Item->GetItemId().ToString() + TEXT(".Hint"), Fallback));
 		if (Unavailable.Contains(Item->GetItemId()))
 		{
 			Item->InitializeItem(Item->GetItemId(), Item->GetTab(), FText::Format(PDSettingsText::Get(TEXT("Common.PlannedLabel")), Item->GetDisplayName()));
@@ -495,6 +497,7 @@ void UPDSettingsViewModel::BuildDisplayItems()
 {
 	using namespace PDSettingsViewModel;
 	constexpr EPDSettingsTab Tab = EPDSettingsTab::Display;
+	AddItem<UPDSettingHeaderViewModel>(Tab, PDSettingsText::Key::TabDisplay);
 
 	TArray<FText> WindowModeTexts;
 	for (const FWindowModeOption& Option : WindowModeOptions)
@@ -597,6 +600,7 @@ void UPDSettingsViewModel::BuildGraphicsItems(const EPDSettingsTab Tab)
 
 void UPDSettingsViewModel::BuildAudioItems()
 {
+	AddItem<UPDSettingHeaderViewModel>(EPDSettingsTab::Audio, PDSettingsText::Key::TabAudio);
 	for (const PDSettingsViewModel::FVolumeOption& Option : PDSettingsViewModel::VolumeOptions)
 	{
 		const EPDVolumeCategory Category = Option.Category;
@@ -610,6 +614,7 @@ void UPDSettingsViewModel::BuildControlsItems()
 {
 	using namespace PDSettingsViewModel;
 	constexpr EPDSettingsTab Tab = EPDSettingsTab::Controls;
+	AddItem<UPDSettingHeaderViewModel>(Tab, PDSettingsText::Key::TabControls);
 
 	UPDSettingSliderViewModel* MouseSensitivityItem = AddItem<UPDSettingSliderViewModel>(Tab, ControlsMouseSensitivity);
 	MouseSensitivityItem->SetRange(UPDGameUserSettings::MinMouseSensitivity, UPDGameUserSettings::MaxMouseSensitivity, SensitivityStep);
@@ -662,6 +667,7 @@ void UPDSettingsViewModel::BuildAccessibilityItems()
 {
 	using namespace PDSettingsViewModel;
 	constexpr EPDSettingsTab Tab = EPDSettingsTab::Accessibility;
+	AddItem<UPDSettingHeaderViewModel>(Tab, PDSettingsText::Key::TabAccessibility);
 
 	TArray<FText> ColorVisionTexts;
 	for (const FColorVisionOption& Option : ColorVisionOptions)

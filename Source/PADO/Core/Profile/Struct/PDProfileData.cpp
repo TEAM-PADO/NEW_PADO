@@ -26,8 +26,10 @@ namespace PDProfileProgress
 bool FPDProfileData::ValidatePersistentProgress(const FPDServiceProgressData& Progress, const FName AbilityId, FString& OutError)
 {
 	OutError.Reset();
+	if(!Progress.ValidateObjectiveState(OutError)) return false;
 	const int64 EntryCount = int64(Progress.AcceptedQuests.Num()) + Progress.CompletedQuests.Num()
-		+ Progress.UnlockedItems.Num() + Progress.UnlockedServices.Num() + Progress.UnlockedRegions.Num() + Progress.ResearchLevels.Num();
+		+ Progress.UnlockedItems.Num() + Progress.UnlockedServices.Num() + Progress.UnlockedRegions.Num() + Progress.ResearchLevels.Num()
+		+ Progress.GoalCompletedQuests.Num()+Progress.QuestObjectives.Num()+Progress.QuestHistory.Num()+Progress.ProcessedQuestEvents.Num();
 	if (Progress.SchemaVersion != FPDServiceProgressData::CurrentSchemaVersion || Progress.Money < 0
 		|| Progress.Revision < 0 || EntryCount > PDProfileProgress::MaxEntries
 		|| AbilityId.GetStringLength() > PDProfileProgress::MaxIdentifierLength)

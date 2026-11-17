@@ -39,6 +39,8 @@ void UPDItemTooltipWidget::Configure(const FPDItemInstance& Item, const int32 Qu
 	const FPDItemTooltipData Data = PDItemPresentation::MakeTooltip(this, Item, Quickslot, GetOwningLocalPlayer());
 	Text_Name->SetText(Data.Name);
 	const UPDItemDefinition* Definition = PDInventoryUI::FindDefinition(this, Item);
+	if (auto* Icon = Cast<UImage>(GetWidgetFromName(TEXT("Image_Item"))))
+		PDItemPresentation::SetItemIcon(*Icon, PDItemPresentation::ResolveItemIcon(Definition));
 	if (PDInventoryUI::GetPresentation(this).bTintTooltipNameByItemType)
 	{
 		if (!bNameTintApplied) AuthoredNameColor = Text_Name->GetColorAndOpacity();

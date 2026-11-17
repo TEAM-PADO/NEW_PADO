@@ -10,6 +10,7 @@ class UPDUITheme;
 class UVerticalBox;
 class UWidgetTree;
 class UUserWidget;
+class UPDStationMemberWidget;
 struct FPDStationMemberView;
 struct FPDStationRegionOption;
 struct FSlateBrush;
@@ -23,5 +24,5 @@ namespace PDStationUI
 	 * 참가자 목록을 다시 채운다. 준비한 참가자는 기본 글자색, 준비 전은 보조색으로 표시한다.
 	 * bExitVote면 준비 대신 종료 투표 응답(동의·반대·응답 대기)을 보인다. 반대는 경고색이다.
 	 */
-	void FillMembers(UUserWidget& Owner,UVerticalBox& List,const UPDUITheme& Theme,const TArray<FPDStationMemberView>& Members,UCommonTextBlock* Prototype,bool bExitVote = false);
+	void FillMembers(UUserWidget& Owner,UVerticalBox& List,const UPDUITheme& Theme,const TArray<FPDStationMemberView>& Members,UCommonTextBlock* Prototype,bool bExitVote = false,TSubclassOf<UPDStationMemberWidget> MemberClass=nullptr);
 }

@@ -92,10 +92,15 @@ bool UPDHunterCombatComponent::CanPauseForThrow() const
 {
 	return !IsFixedShot() && !FindPendingTrap();
 }
-bool UPDHunterCombatComponent::HasTrapShotFor(const AActor& Target) const
+AActor* UPDHunterCombatComponent::GetTrapShotTarget() const
 {
 	const APDHunterTrap* Trap = bTrapShot ? LockedTrap.Get() : FindPendingTrap();
-	return Trap && Trap->GetCapturedPlayer() == &Target;
+	return Trap ? Trap->GetCapturedPlayer() : nullptr;
+}
+bool UPDHunterCombatComponent::HasTrapShotFor(const AActor& Target) const
+{
+	const AActor* Player = GetTrapShotTarget();
+	return Player && Player == &Target;
 }
 bool UPDHunterCombatComponent::PrepareTrapSniper()
 {
@@ -269,6 +274,13 @@ void UPDHunterCombatComponent::UpdateAttack(AActor* Target, bool bVisible, float
 	if (AttackWeapon.IsValid() && AttackWeapon.Get() != Control->GetHeldWeapon()) StopAttack();
 	if (Phase == EPDHunterAttackPhase::Recovery)
 	{
+		// 발사는 끝났다. 후딜과 재장전은 유지하면서 보이는 현재 표적을 계속 주시한다.
+		// 가려진 표적의 실제 위치는 새로 읽지 않는다.
+		if (bVisible)
+		{
+			AimPoint = PDAIAim::GetPoint(*Target, NAME_None);
+			if (auto* AI = Cast<AAIController>(Hunter->GetController())) AI->SetFocalPoint(AimPoint);
+		}
 		// 빈 탄창의 재장전은 반격 기회인 후딜 동안 먼저 요청한다.
 		auto* Magazine = Control->GetHeldMagazine();
 		if (Magazine && Magazine->GetCurrentMagazineAmmo() == 0 && !Magazine->IsReloading() && ServerTime() >= NextReloadAttempt)

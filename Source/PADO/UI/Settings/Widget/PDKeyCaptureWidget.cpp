@@ -4,6 +4,9 @@
 
 #include "CommonTextBlock.h"
 #include "Framework/Application/SlateApplication.h"
+#include "Framework/Application/SlateUser.h"
+#include "Engine/LocalPlayer.h"
+#include "Widgets/SWindow.h"
 #include "UI/Settings/Input/PDKeyCaptureInputProcessor.h"
 #include "UI/Settings/PDSettingsText.h"
 
@@ -13,6 +16,7 @@ UPDKeyCaptureWidget::UPDKeyCaptureWidget(const FObjectInitializer& ObjectInitial
 	// Esc는 입력 가로채기에서 취소로 처리하므로 뒤로가기 처리기로 두지 않는다.
 	bIsBackHandler = false;
 	bIsModal = true;
+	SetIsFocusable(true);
 }
 
 void UPDKeyCaptureWidget::Setup(const FText& ActionName, TFunction<void(const FKey&)> InOnKeyCaptured)
@@ -31,6 +35,19 @@ void UPDKeyCaptureWidget::NativeOnActivated()
 	if (FSlateApplication::IsInitialized())
 	{
 		InputProcessor = MakeShared<FPDKeyCaptureInputProcessor>();
+		InputProcessor->SetCaptureScope([Weak=TWeakObjectPtr<UPDKeyCaptureWidget>(this)](FSlateApplication& App,uint32 User,const TOptional<FVector2D>& Position)
+		{
+			const auto* Owner=Weak.Get();
+			if (!Owner || !Owner->IsActivated() || !Owner->GetIsEnabled()) return false;
+			const auto* Player=Owner->GetOwningLocalPlayer();const auto SlateUser=Player?Player->GetSlateUser():nullptr;
+			if (!SlateUser || User!=SlateUser->GetUserIndex()) return false;
+			const auto Slate=Owner->GetCachedWidget();if (!Slate) return false;
+			const auto Window=App.FindWidgetWindow(Slate.ToSharedRef());
+			if (!Window || Window!=App.GetActiveTopLevelWindow()) return false;
+			auto* Controller=Owner->GetOwningPlayer();
+			if (!Owner->HasUserFocus(Controller) && !Owner->HasUserFocusedDescendants(Controller)) return false;
+			return !Position.IsSet() || Owner->GetPaintSpaceGeometry().IsUnderLocation(Position.GetValue());
+		});
 		FSlateApplication::Get().RegisterInputPreProcessor(InputProcessor, 0);
 	}
 }
@@ -40,6 +57,18 @@ void UPDKeyCaptureWidget::NativeOnDeactivated()
 	StopCapture();
 
 	Super::NativeOnDeactivated();
+}
+
+void UPDKeyCaptureWidget::NativeDestruct()
+{
+	StopCapture();
+	Super::NativeDestruct();
+}
+
+void UPDKeyCaptureWidget::NativeOnRemovedFromFocusPath(const FFocusEvent& Event)
+{
+	if (InputProcessor) InputProcessor->ResetPendingKeys();
+	Super::NativeOnRemovedFromFocusPath(Event);
 }
 
 void UPDKeyCaptureWidget::NativeTick(const FGeometry& MyGeometry, const float InDeltaTime)

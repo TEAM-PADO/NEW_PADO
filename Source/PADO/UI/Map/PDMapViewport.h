@@ -27,7 +27,7 @@ public:
 	void Initialize();
 	void UpdateMapGeometry(const FGeometry& Geometry) const;
 	bool IsInsideMapArea(const FVector2D& Local) const;
-	void ClampView();
+	void ClampView() const;
 	void CancelDrag();
 	void ClearDrag();
 	void SetMap(const UPDMapData* InMap);
@@ -61,11 +61,12 @@ private:
 	FSlateBrush ImageBrush;
 	TArray<TWeakObjectPtr<APDRaidExtractionPoint>> ExtractionPoints;
 	float Zoom = 1.f;
-	/** Image pixel shown at the centre of the widget. */
-	FVector2D ViewCenter = FVector2D::ZeroVector;
+	/** Image pixel shown at the centre; constrained again when paint/input geometry changes. */
+	mutable FVector2D ViewCenter = FVector2D::ZeroVector;
 	/** Last known widget size; mouse handlers and tests use it before the next paint. */
 	mutable FVector2D ViewSize = FVector2D(1600.f, 900.f);
 	mutable FVector2D ViewOrigin = FVector2D::ZeroVector;
+	mutable TArray<FBox2D> OverlayBounds;
 	bool bDragging = false;
 	int32 DragUserIndex = INDEX_NONE;
 	FVector2D LastDragPosition = FVector2D::ZeroVector;

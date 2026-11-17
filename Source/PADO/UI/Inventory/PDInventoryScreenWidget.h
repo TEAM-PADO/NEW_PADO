@@ -140,7 +140,7 @@ public:
 	/** 우클릭 메뉴를 누른 위치(Slate 화면 좌표)에 띄운다. */
 	void ShowItemMenu(const FPDItemInstance& Item, int32 SlotIndex, bool bEquipment, const FVector2D& ScreenPosition);
 
-	/** 창고 아이템의 우클릭 메뉴다. 나누기만 있다. 나눌 수 없는 1개 묶음이면 띄우지 않는다. */
+	/** 창고 아이템의 나누기·버리기·판매 메뉴다. */
 	void ShowStashItemMenu(const FPDItemInstance& Item, int32 StashSlot, const FVector2D& ScreenPosition);
 	void HideItemMenu();
 
@@ -166,6 +166,9 @@ public:
 
 	/** 바닥에 버린다. 2개 이상 쌓인 묶음은 수량을 묻는다. */
 	void RequestDrop(const FPDItemInstance& Item, int32 SlotIndex, bool bEquipment);
+	void RequestStashDrop(const FPDItemInstance& Item, int32 StashSlot);
+	void RequestUnloadAmmo(const FPDItemInstance& Item,int32 SourceIndex,bool bStash);
+	void RefreshStationStorageButton();
 
 	/**
 	 * 아이템 종류를 퀵슬롯(0~3 = 3~6번)에 등록한다. 다른 번호의 기존 등록은 새 번호로 옮긴다.

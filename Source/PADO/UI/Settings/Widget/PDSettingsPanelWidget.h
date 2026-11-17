@@ -8,6 +8,7 @@
 #include "PDSettingsPanelWidget.generated.h"
 
 class UPanelWidget;
+class UCommonTextBlock;
 class UPDSettingChoiceRowWidget;
 class UPDSettingItemViewModel;
 class UPDSettingKeyBindingRowWidget;
@@ -64,10 +65,16 @@ protected:
 
 private:
 	void BuildRows(const TArray<UPDSettingItemViewModel*>& Items);
+	void InspectItem(UPDSettingItemViewModel* Item);
 	TSubclassOf<UPDSettingRowWidget> GetRowClass(const UPDSettingItemViewModel& Item) const;
 
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UPanelWidget> Panel_Rows;
+
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UCommonTextBlock> Text_DescriptionTitle;
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UCommonTextBlock> Text_Description;
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UPDSettingRowWidget>> Rows;

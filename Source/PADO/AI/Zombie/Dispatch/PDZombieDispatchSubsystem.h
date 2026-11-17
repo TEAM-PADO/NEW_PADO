@@ -12,20 +12,20 @@
 class APDRaidGameState;
 class APDZombie;
 class APDZombieDispatchPoint;
+class UPDZombieBalanceData;
 
-/** 기획 첫 플레이 시험값과 계산. */
+/** 파견 계산. 시간·마리 수 같은 밸런스 값은 데이터 에셋(UPDZombieBalanceData, DA_ZombieBalance)에서 읽는다. */
 namespace PDZombieDispatchRules
 {
 	/** 레이드 시작부터 첫 파견까지. */
-	constexpr float FirstDispatchDelay = 60.0f;
+	PADO_API float GetFirstDispatchDelay();
 	/** 파견 사이 간격. */
-	constexpr float DispatchInterval = 30.0f;
-	/** 파견 몇 초 전에 포효로 알린다. */
-	constexpr float WarningLeadSeconds = 3.0f;
-
-	/** 시작 인원 1~4명 → 회차당 1~4마리. 범위 밖은 가까운 값을 쓴다. */
+	PADO_API float GetDispatchInterval();
+	/** 파견 몇 초 전에 포효로 알리는지(첫 파견·간격보다 길지 않게). */
+	PADO_API float GetWarningLeadSeconds();
+	/** 시작 인원별 회차당 마리 수(기본 1~4). 범위 밖은 가까운 값을 쓴다. */
 	PADO_API int32 GetWaveCount(int32 StartingPlayerCount);
-	/** 시작 인원 1~4명 → 동시에 살아 있는 파견 개체 상한 4/6/8/10. */
+	/** 시작 인원별 동시에 살아 있는 파견 개체 상한(기본 4/6/8/10). */
 	PADO_API int32 GetAliveCap(int32 StartingPlayerCount);
 }
 
@@ -97,6 +97,9 @@ private:
 	FDelegateHandle RaidStartedHandle;
 	FTimerHandle WarningTimer;
 	FTimerHandle SpawnTimer;
+	/** 레이드 동안 밸런스 에셋을 메모리에 잡아 둔다. 값은 매번 UPDZombieBalanceData::Get()으로 읽는다. */
+	UPROPERTY(Transient)
+	TObjectPtr<const UPDZombieBalanceData> Balance;
 	FGuid StartedRaidId;
 	int32 StartingPlayers = 0;
 	int32 WarningCount = 0;

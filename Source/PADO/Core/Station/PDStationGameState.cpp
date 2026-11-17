@@ -5,6 +5,7 @@
 #include "Core/GameFlow/PDGameFlowSubsystem.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
+#include "Inventory/Loot/PDLootContainerComponent.h"
 #include "Inventory/Stash/PDStashAccessComponent.h"
 
 APDStationGameState::APDStationGameState()
@@ -12,6 +13,11 @@ APDStationGameState::APDStationGameState()
 	InventoryStashAccess = CreateDefaultSubobject<UPDStashAccessComponent>(TEXT("InventoryStashAccess"));
 	InventoryStashAccess->SetOpenWithInventory(true);
 	InventoryStashAccess->SetIsReplicated(true);
+
+	StationTrash = CreateDefaultSubobject<UPDLootContainerComponent>(TEXT("StationTrash"));
+	StationTrash->SetSlotCapacity(100);
+	StationTrash->SetRevealSecondsPerItem(0.0f);
+	StationTrash->SetDisplayName(NSLOCTEXT("PDStation", "Trash", "휴지통"));
 }
 
 void APDStationGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const

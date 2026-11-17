@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "GameplayTagContainer.h"
 #include "NPC/Service/Struct/PDServiceResearchLevel.h"
+#include "NPC/Service/Struct/PDQuestObjective.h"
 #include "PDServiceProgressData.generated.h"
 
 /**
@@ -18,6 +19,7 @@ struct PADO_API FPDServiceProgressData
 	GENERATED_BODY()
 
 	static constexpr int32 CurrentSchemaVersion = 1;
+	bool ValidateObjectiveState(FString& OutError) const;
 
 	/** 1만 해석합니다. 0을 "필드 없음"으로 보지 않습니다. 필드가 없는 옛 프로필은 코어가 기본값을 명시적으로 만듭니다. */
 	UPROPERTY(BlueprintReadOnly)
@@ -36,6 +38,13 @@ struct PADO_API FPDServiceProgressData
 
 	UPROPERTY(BlueprintReadOnly)
 	TArray<FName> CompletedQuests;
+	/** Additive fields: older schema-1 profiles deserialize with empty progress/history. */
+	UPROPERTY(BlueprintReadOnly) TArray<FName> GoalCompletedQuests;
+	UPROPERTY(BlueprintReadOnly) TArray<FPDQuestObjectiveProgress> QuestObjectives;
+	UPROPERTY(BlueprintReadOnly) TArray<FPDQuestEventHistory> QuestHistory;
+	UPROPERTY(BlueprintReadOnly) FGuid QuestRaidId;
+	UPROPERTY(BlueprintReadOnly) FGuid ResolvedQuestRaidId;
+	UPROPERTY(BlueprintReadOnly) TArray<FGuid> ProcessedQuestEvents;
 
 	/** `Item.Id.*` 태그입니다. */
 	UPROPERTY(BlueprintReadOnly)

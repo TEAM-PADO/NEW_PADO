@@ -105,8 +105,11 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Style") bool bCompactText = true;
 	UPROPERTY(EditAnywhere, Category = "Style") bool bTintTooltipNameByItemType = true;
 	UPROPERTY(EditAnywhere, Category = "Style") bool bShowItemOutlineStates = false;
+	/** Static hover frame is optional when the item WBP provides an exterior accent. */
+	UPROPERTY(EditAnywhere, Category = "Style", meta = (EditCondition = "bShowItemOutlineStates")) bool bShowItemHoverOutline = true;
 	UPROPERTY(EditAnywhere, Category = "Style") bool bUseHSVSelectionTint = true;
 	UPROPERTY(EditAnywhere, Category = "Style", meta = (ClampMin = "0", ClampMax = "1")) float SelectedTintBlend = .5f;
+	UPROPERTY(EditAnywhere, Category = "Style", meta = (ClampMin = "0", ClampMax = "1")) float HoverTintBlend = .14f;
 	/** 켜면 이 표시 설정의 팔레트를 쓴다. 끄면 기존 프로젝트 색 설정을 사용하는 호환 경로다. */
 	UPROPERTY(EditAnywhere, Category = "Item Colors") bool bUsePresentationPalette = false;
 	UPROPERTY(EditAnywhere, Category = "Item Colors", meta = (EditCondition = "bUsePresentationPalette")) FPDInventoryItemPalette ItemPalette;

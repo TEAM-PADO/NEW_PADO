@@ -9,14 +9,16 @@ public:
 	void Construct(const FArguments&) {}
 	void Update(const UPDResearchProgressRing& Source)
 	{
-		Diameter = FMath::Max(24.f, Source.Diameter);
+		const float NewDiameter = FMath::Max(24.f, Source.Diameter);
+		const bool bSizeChanged = Diameter != NewDiameter;
+		Diameter = NewDiameter;
 		Thickness = FMath::Clamp(Source.Thickness, 1.f, Diameter / 8.f);
 		Maximum = FMath::Clamp(Source.MaximumLevels, 1, 64);
 		Completed = FMath::Clamp(Source.CompletedLevels, 0, Maximum);
 		Gap = FMath::Clamp(Source.SegmentGapDegrees, 0.f, 180.f / Maximum);
 		Empty = Source.EmptyColor; Progress = Source.ProgressColor; Focus = Source.FocusColor;
 		bFocused = Source.bFocused;
-		Invalidate(EInvalidateWidgetReason::Layout | EInvalidateWidgetReason::Paint);
+		Invalidate(bSizeChanged ? EInvalidateWidgetReason::Layout | EInvalidateWidgetReason::Paint : EInvalidateWidgetReason::Paint);
 	}
 	virtual FVector2D ComputeDesiredSize(float) const override { return FVector2D(Diameter); }
 	virtual int32 OnPaint(const FPaintArgs&, const FGeometry& Geometry, const FSlateRect&, FSlateWindowElementList& Out,

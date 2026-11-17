@@ -32,6 +32,15 @@ public:
 	const UDataTable* GetServiceItems() const;
 	const UDataTable* GetServiceQuests() const { return ServiceQuests.LoadSynchronous(); }
 	const UDataTable* GetServiceResearch() const { return ServiceResearch.LoadSynchronous(); }
+	const UDataTable* GetQuestTargets() const { return QuestTargets.LoadSynchronous(); }
+	int32 GetObjectiveCount(FName QuestId, FName ObjectiveId) const;
+	bool AreQuestGoalsMet(FName QuestId) const;
+	/** Server-only entry points; no client RPC or UI owns objective progress. */
+	void BeginQuestRaid(const FGuid& RaidId);
+	void ResolveQuestRaid(const FGuid& RaidId, bool bExtracted, FName RegionId);
+	void RecordQuestVisit(FName TargetId, const FGuid& RaidId);
+	void RecordQuestKill(const AActor& Enemy, const FGuid& RaidId, const FGuid& EventId);
+	void RefreshQuestGoals(bool bCommit = true);
 	/** Any `|` group whose requirements are all met. Unknown quest IDs and empty groups are never met. */
 	bool HasQuestPrerequisite(const struct FPDServiceQuestData& Quest) const;
 	/** Accepted is met by an accepted or completed quest. */
@@ -92,6 +101,7 @@ private:
 	friend class FPDServiceServerBoundaryTest;
 	friend class FPDServiceEconomyTest;
 	friend class FPDServiceProgressTest;
+	friend class FPDAIKillCountTest;
 	friend class FPDServicePersistenceTest;
 	friend class FPDNPCProgressPageTest;
 	friend class FPDServiceSaveStateTest;
@@ -155,6 +165,13 @@ private:
 	bool bExecuting = false;
 	UPROPERTY(ReplicatedUsing = OnRep_RuntimeState)
 	FPDServiceRuntimeState RuntimeState;
+	void RecordQuestEvent(EPDQuestObjectiveType Type, FName TargetId, const FGuid& RaidId, const FGuid& EventId);
+	void CommitQuestProgress();
+	void BindQuestInventory();
+	UFUNCTION() void HandleQuestInventoryChanged();
+	TWeakObjectPtr<class UPDInventoryComponent> ObjectiveInventory;
+	UPROPERTY(EditDefaultsOnly, Category="PADO|NPC")
+	TSoftObjectPtr<UDataTable> QuestTargets = TSoftObjectPtr<UDataTable>(FSoftObjectPath(TEXT("/Game/PADO/NPC/DT_QuestTargets.DT_QuestTargets")));
 	UFUNCTION() void OnRep_RuntimeState();
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC")
 	TSoftObjectPtr<UDataTable> ServiceItems = TSoftObjectPtr<UDataTable>(FSoftObjectPath(TEXT("/Game/PADO/NPC/DT_ServiceItems.DT_ServiceItems")));

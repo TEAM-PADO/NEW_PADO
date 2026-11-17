@@ -2,9 +2,12 @@
 
 #include "PADO.h"
 #include "AI/Boss/PDBossCharacterBase.h"
+#include "AI/PDAIKillCountSubsystem.h"
 #include "Core/GameFlow/PDGameFlowSubsystem.h"
 #include "Core/GameFlow/PDGameFlowSettings.h"
 #include "Core/Raid/PDRaidExtractionPoint.h"
+#include "NPC/Service/PDServiceComponent.h"
+#include "NPC/Service/PDQuestVisitPoint.h"
 #include "Core/Raid/PDRaidGameState.h"
 #include "Core/Raid/Struct/PDRaidResultPresentation.h"
 #include "Core/Raid/PDLootPlacementComponent.h"
@@ -346,8 +349,11 @@ void APDRaidGameMode::HandleMatchHasStarted()
 			if (APDPlayerController* Player = Cast<APDPlayerController>(It->Get()))
 			{
 				Player->ClientClearRaidResultPresentation(StartedRaidId);
+				if(auto* Service=Player->FindComponentByClass<UPDServiceComponent>()) Service->BeginQuestRaid(StartedRaidId);
 			}
 		}
+		for(TActorIterator<APDQuestVisitPoint> It(GetWorld());It;++It) It->RefreshPresentPlayers();
+		for(TActorIterator<APDRaidExtractionPoint> It(GetWorld());It;++It) It->RefreshQuestVisits();
 	}
 	InitializeRaidBosses();
 	UE_LOG(LogPDSession, Display, TEXT("Raid: all remaining players loaded. Match started. Players=%d"), NumPlayers);
@@ -426,6 +432,11 @@ bool APDRaidGameMode::TryReturnPartyToStation(FString& OutError)
 	if (!State || HasUnresolvedParticipant(State->GetRaidParticipants()))
 	{
 		OutError = TEXT("미탈출 참가자의 결과를 확정한 뒤 정거장으로 귀환할 수 있습니다.");
+		return false;
+	}
+	if (!bRaidResultFinalized || !AreRaidResultsAcknowledged())
+	{
+		OutError = TEXT("레이드 결과 확인을 기다리고 있습니다.");
 		return false;
 	}
 	UPDGameFlowSubsystem* Flow = GetGameInstance() ? GetGameInstance()->GetSubsystem<UPDGameFlowSubsystem>() : nullptr;
@@ -630,7 +641,7 @@ void APDRaidGameMode::InitializeRaidParticipants()
 	State->InitializeRaidParticipants(PlayerStates);
 	bRaidResultFinalized = false;
 	NextReturnRetryServerTime = 0.0;
-	DeathTransitionEndServerTime = 0.0;
+	AcknowledgedRaidResults.Reset();
 }
 
 void APDRaidGameMode::EvaluateRaidParticipants()
@@ -657,7 +668,7 @@ void APDRaidGameMode::EvaluateRaidParticipants()
 		PendingExtractionCompletions.Remove(PlayerState);
 		if (State->FailParticipant(PlayerState))
 		{
-			EnterSpectating(PlayerState, false, true);
+			EnterSpectating(PlayerState, false);
 			UE_LOG(LogPDSession, Display, TEXT("Raid participant failed by death: Player=%s"), *GetNameSafe(PlayerState));
 		}
 	}
@@ -678,7 +689,7 @@ void APDRaidGameMode::EvaluateRaidParticipants()
 			PendingExtractionCompletions.Remove(PlayerState);
 			if (State->FailParticipant(PlayerState))
 			{
-				EnterSpectating(PlayerState, false, true);
+				EnterSpectating(PlayerState, false);
 			}
 		}
 		UE_LOG(LogPDSession, Display, TEXT("Raid wipe confirmed: RemainingPlayers=%d"), WipedPlayers.Num());
@@ -760,7 +771,7 @@ void APDRaidGameMode::FinalizeRaidIfResolved()
 		}
 	}
 	const double Now = State->GetServerWorldTimeSeconds();
-	if (bReturnRequested || Now < NextReturnRetryServerTime || Now < DeathTransitionEndServerTime)
+	if (bReturnRequested || Now < NextReturnRetryServerTime || !AreRaidResultsAcknowledged())
 	{
 		return;
 	}
@@ -826,15 +837,53 @@ void APDRaidGameMode::PublishRaidResultPresentation(APlayerState* PlayerState, c
 			*GetNameSafe(PlayerState), *Error);
 		return;
 	}
+	FGuid StartedRaidId;
+	int32 StartingPlayerCount = 0;
+	const UPDAIKillCountSubsystem* KillCounts = GetWorld()->GetSubsystem<UPDAIKillCountSubsystem>();
+	if (KillCounts && KillCounts->IsTrackingKills()
+		&& State->TryGetRaidStartInfo(StartedRaidId, StartingPlayerCount) && StartedRaidId == Result.RaidId)
+	{
+		Result.KillCount = KillCounts->GetKillCount(PlayerState);
+		Result.bHasKillCount = true;
+	}
 	UE_LOG(LogPDSession, Display,
-		TEXT("PD.Raid.ResultPresentation.Server: Raid=%s Player=%s Extracted=%d EndReason=%s PartyResolved=%d Acquired=%d Final=%d Lost=%d"),
+		TEXT("PD.Raid.ResultPresentation.Server: Raid=%s Player=%s Extracted=%d EndReason=%s PartyResolved=%d Acquired=%d Final=%d Lost=%d HasKillCount=%d KillCount=%d"),
 		*Result.RaidId.ToString(EGuidFormats::Digits), *GetNameSafe(PlayerState), Result.bExtracted,
 		PDRaidResultPresentation::ToLogString(Result.EndReason), Result.bPartyResolved,
-		Result.AcquiredItemCount, Result.FinalItemCount, Result.LostItemCount);
+		Result.AcquiredItemCount, Result.FinalItemCount, Result.LostItemCount, Result.bHasKillCount, Result.KillCount);
 	Controller->ClientReceiveRaidResultPresentation(Result);
 }
 
-void APDRaidGameMode::EnterSpectating(APlayerState* PlayerState, const bool bHidePawn, const bool bShowDeathTransition)
+void APDRaidGameMode::AcknowledgeRaidResult(APDPlayerController* Controller, const FGuid& ResultRaidId)
+{
+	const APDRaidGameState* State = GetGameState<APDRaidGameState>();
+	APlayerState* Player = Controller ? Controller->PlayerState.Get() : nullptr;
+	const FPDRaidParticipant* Participant = State ? State->FindRaidParticipant(Player) : nullptr;
+	if (!HasAuthority() || !IsMatchInProgress() || bHostClosing || bReturnRequested
+		|| !RaidId.IsValid() || ResultRaidId != RaidId || !Controller || Controller->GetWorld() != GetWorld()
+		|| !Player || Player->GetPlayerController() != Controller || !Participant || Participant->bLeaving
+		|| (Participant->State != EPDRaidParticipantState::Extracted && Participant->State != EPDRaidParticipantState::Failed)) return;
+	AcknowledgedRaidResults.Add(Player);
+	UE_LOG(LogPDSession, Display, TEXT("Raid result acknowledged: Raid=%s Player=%s"),
+		*RaidId.ToString(EGuidFormats::Digits), *GetNameSafe(Player));
+	// The next normal server tick performs the existing finalization/return once everyone is ready.
+}
+
+bool APDRaidGameMode::AreRaidResultsAcknowledged() const
+{
+	const APDRaidGameState* State = GetGameState<APDRaidGameState>();
+	if (!State || State->GetRaidParticipants().IsEmpty() || HasUnresolvedParticipant(State->GetRaidParticipants())) return false;
+	for (const FPDRaidParticipant& Participant : State->GetRaidParticipants())
+	{
+		APlayerState* Player = Participant.PlayerState;
+		// Disconnect and explicit-leave cleanup must not leave the party waiting for an absent owner.
+		if (!Participant.bLeaving && IsValid(Player) && IsValid(Player->GetPlayerController())
+			&& !Player->GetPlayerController()->IsPendingKillPending() && !AcknowledgedRaidResults.Contains(Player)) return false;
+	}
+	return true;
+}
+
+void APDRaidGameMode::EnterSpectating(APlayerState* PlayerState, const bool bHidePawn)
 {
 	APlayerController* Controller = PlayerState ? PlayerState->GetPlayerController() : nullptr;
 	APawn* Pawn = Controller ? Controller->GetPawn() : nullptr;
@@ -848,13 +897,8 @@ void APDRaidGameMode::EnterSpectating(APlayerState* PlayerState, const bool bHid
 	const FPDRaidParticipant* Participant = State ? State->FindRaidParticipant(PlayerState) : nullptr;
 	if (APDPlayerController* Player = Cast<APDPlayerController>(Controller); Player && Participant)
 	{
-		const float TransitionSeconds = bShowDeathTransition ? DeathTransitionSeconds : 0.0f;
-		if (TransitionSeconds > 0.0f)
-		{
-			DeathTransitionEndServerTime = State->GetServerWorldTimeSeconds() + TransitionSeconds;
-		}
 		Player->ClientNotifyRaidResult(Participant->State == EPDRaidParticipantState::Extracted,
-			!HasUnresolvedParticipant(State->GetRaidParticipants()), TransitionSeconds);
+			!HasUnresolvedParticipant(State->GetRaidParticipants()));
 	}
 
 	if (bHidePawn && Pawn)

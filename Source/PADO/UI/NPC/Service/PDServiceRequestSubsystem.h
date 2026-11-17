@@ -18,6 +18,7 @@ struct FPDProfileSaveResult;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDServiceRequestComplete, const FPDServiceResult&, Result);
 DECLARE_MULTICAST_DELEGATE(FPDServiceSaveStateChanged);
+DECLARE_MULTICAST_DELEGATE_TwoParams(FPDServicePresentationComplete,const FPDServiceRequest&,const FPDServiceResult&);
 
 /**
  * 로컬 플레이어의 NPC 서비스 요청 창구입니다(프로필 요청 `UPDProfileSubsystem`과 같은 방식).
@@ -32,6 +33,8 @@ class PADO_API UPDServiceRequestSubsystem : public ULocalPlayerSubsystem
 	GENERATED_BODY()
 
 public:
+	/** Completed request context for local presentation only; emits no gameplay operation. */
+	FPDServicePresentationComplete OnPresentationComplete;
 	/** 결과를 기다리는 시간(초)입니다. 시험값입니다. */
 	static constexpr float ResponseTimeout = 5.f;
 

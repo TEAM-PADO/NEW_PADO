@@ -1,12 +1,20 @@
 Key,SourceString
 Map.Title,지도
-Map.Hint,우클릭 핑 · 내 핑 다시 우클릭 취소 · 좌클릭 드래그 이동 · 휠 확대/축소 · M/Tab/Esc 닫기
+Map.Hint,드래그 이동 · 휠 확대/축소 · 우클릭 핑
 Map.NoMap,이 지역의 지도가 아직 없습니다
 Map.Distance,{0}m
-Quest.Tab,퀘스트
-Quest.Empty,진행 중인 퀘스트가 없습니다
-Quest.Unavailable,퀘스트 정보를 불러오는 중입니다
-Quest.Hint,휠 목록 이동 · M/Tab/Esc 닫기
+Quest.Title,진행 중 의뢰
+Quest.Empty,진행 중인 의뢰가 없습니다
+Quest.Unavailable,의뢰 정보를 확인할 수 없습니다.
 Quest.GoalMaterial,목표: {0} {1}개 모아 제출
 Quest.GoalDescription,목표: {0}
 Quest.GoalUnavailable,목표 정보를 확인할 수 없습니다
+Map.Region,지역 지도
+Map.Legend,범례
+Map.Player,내 위치
+Map.Teammate,파티원
+Map.Ping,파티 핑
+Map.Extraction,탈출 지점
+Map.Close,M / TAB / ESC  닫기
+Quest.Count,{0} / {1}
+Quest.UnknownCount,- / {0}

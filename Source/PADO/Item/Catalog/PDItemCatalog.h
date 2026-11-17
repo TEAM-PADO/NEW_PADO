@@ -41,6 +41,9 @@ public:
 	/** 이 탄창 규격의 탄 정의들이다. 고르는 순서(SelectionOrder), 같으면 ItemId 순이다. */
 	TArray<const UPDItemDefinition*> FindAmmoFor(const UPDItemMagazineTrait& Magazine) const;
 
+	/** Smallest compatible weapon magazine; 1 for non-ammunition, 0 for orphan ammunition. */
+	int32 FindLootBundleSize(FGameplayTag ItemId) const;
+
 private:
 	UPROPERTY()
 	TMap<FGameplayTag, TObjectPtr<UPDItemDefinition>> Definitions;

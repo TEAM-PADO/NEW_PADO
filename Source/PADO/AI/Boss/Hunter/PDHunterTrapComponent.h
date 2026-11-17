@@ -1,6 +1,8 @@
 // 포함 기능
 // - 사냥꾼 덫 투척 주기: 교전 8초 뒤 첫 투척, 이후 손에서 놓은 시점부터 8초. 1회 1개, 동작 0.8초(0.4초에 놓음)
 // - 시작 인원별 동시 상한 4/6/8/10. 비행·활성화 대기·활성·속박 중인 덫을 모두 센다
+// - 상한에서는 가장 오래된 미발동 활성 덫을 교체한다. 새 덫이 실제로 생성된 뒤에 제거하고,
+//   비행·활성화 대기·속박 중인 덫은 교체하지 않는다(교체할 덫이 없으면 투척 보류)
 // - 후보: 사냥꾼 중심 Donut EQS. 투척 가능 시에만 비동기 조회한다
 // - 보스 사망·귀환 완료·레이드 종료 시 남은 덫과 속박 전체 정리
 #pragma once
@@ -83,6 +85,9 @@ protected:
 	float ThrowArc = 0.5f;
 
 private:
+#if WITH_DEV_AUTOMATION_TESTS
+	friend class FPDHunterTrapThrowTest;
+#endif
 	void CancelQuery();
 	void OnQueryFinished(TSharedPtr<FEnvQueryResult> Result);
 	int32 QueryID = INDEX_NONE;
@@ -98,6 +103,10 @@ private:
 	bool ReleaseTrap();
 	void EndThrow();
 	int32 CountTraps();
+	/** 시작 인원으로 정한 동시 상한. 설정 범위 밖이면 INDEX_NONE(투척 안 함). */
+	int32 GetTrapLimit() const;
+	/** 상한에서 교체할 덫: 가장 먼저 생성된 미발동 활성(Armed) 덫. 없으면 nullptr. */
+	APDHunterTrap* FindReplaceableTrap() const;
 
 	TArray<TWeakObjectPtr<APDHunterTrap>> Traps;
 	/** 0이면 이번 교전의 첫 투척 시각을 아직 정하지 않았다. 서버 시각. */

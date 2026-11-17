@@ -13,7 +13,7 @@ UCommonButtonInternalBase* UPDStationChoiceButton::ConstructInternalButton()
 	Art=PDUIAuthored::Find<UImage>(*this,TEXT("Art"));
 	TitleText=PDUIAuthored::Find<UCommonTextBlock>(*this,TEXT("TitleText"));
 	SubtitleText=PDUIAuthored::Find<UCommonTextBlock>(*this,TEXT("SubtitleText"));
-	if (Outline && !bCapturedOutline) { AuthoredOutlineColor=Outline->GetBrushColor(); bCapturedOutline=true; }
+	if (Outline && !bCapturedOutline) { AuthoredOutlineBrush=Outline->Background; bCapturedOutline=true; }
 	RefreshOutline();
 	if (!IsDesignTime()) SetPresentation(ImageBrush,TitleLabel,SubtitleLabel);
 	return Super::ConstructInternalButton();
@@ -21,8 +21,17 @@ UCommonButtonInternalBase* UPDStationChoiceButton::ConstructInternalButton()
 
 void UPDStationChoiceButton::NativePreConstruct()
 {
-	// 카드의 이미지/명암은 전용 구성에서 지정한다. 공용 버튼의 배경 일괄 적용을 피한다.
-	UCommonButtonBase::NativePreConstruct();
+	// Reuse the common effect setup so its storage image is not painted a second time.
+	Super::NativePreConstruct();
+}
+
+int32 UPDStationChoiceButton::NativePaint(const FPaintArgs& Args,const FGeometry& Geometry,const FSlateRect& CullingRect,
+	FSlateWindowElementList& Elements,const int32 Layer,const FWidgetStyle& WidgetStyle,const bool bParentEnabled) const
+{
+	// The card surface is inside CommonUI's padding, so the outer button bounds are not its contour.
+	const int32 Painted=UCommonButtonBase::NativePaint(Args,Geometry,CullingRect,Elements,Layer,WidgetStyle,bParentEnabled);
+	return Outline && bUseAuthoredInteractionFx ? PDUIAccent::PaintSurface(*this,TEXT("FX_Interaction"),Geometry,
+		Outline->GetPaintSpaceGeometry(),Outline->Background,Elements,Painted,WidgetStyle,bParentEnabled && GetIsEnabled()) : Painted;
 }
 
 void UPDStationChoiceButton::SetPresentation(const FSlateBrush& Brush, const FText& Title, const FText& Subtitle)
@@ -50,11 +59,13 @@ void UPDStationChoiceButton::SetConfirmed(bool bInConfirmed)
 void UPDStationChoiceButton::RefreshOutline()
 {
 	if (!Outline) return;
-	FSlateBrush Frame=Outline->Background;
-	Frame.OutlineSettings.Color=FSlateColor(bConfirmed || IsHovered() || HasAnyUserFocus() || HasFocusedDescendants()
-		? UPDUITheme::Resolve(this)->Accent : AuthoredOutlineColor);
+	FSlateBrush Frame=AuthoredOutlineBrush;
+	if(bConfirmed)
+	{
+		if(const auto* Confirmed=PDUIAuthored::Find<UImage>(*this,TEXT("Style_ConfirmedOutline")))Frame=Confirmed->GetBrush();
+		else Frame.OutlineSettings.Color=FSlateColor(UPDUITheme::Resolve(this)->Accent); // Legacy authored layouts without a state template.
+	}
 	Outline->SetBrush(Frame);
-	Outline->SetBrushColor(FLinearColor::White);
 }
 
 void UPDStationChoiceButton::NativeOnHovered()
