@@ -26,8 +26,8 @@ NOISE_SPAWN_POINTS = (("ZombieSpawnPoint_1", unreal.Vector(-3900.0, 2800.0, 0.0)
 DISPATCH_POINT = ("DispatchPoint_Test", unreal.Vector(-6000.0, 1000.0, 0.0))
 DISPATCH_EXIT = unreal.Vector(1000.0, 0.0, 0.0)
 # 예고 포효(팩 음원, 팀 라이선스 확인 전 시험용)와 감쇠.
-DISPATCH_WARNING_SOUND = "/Game/Zombie/Sound/Zombie/Roar/S_Zombie_Roar_A"
-DISPATCH_WARNING_ATTENUATION = "/Game/Zombie/Sound/SA_Zombie_NaturalSound"
+DISPATCH_WARNING_SOUND = "/Game/PADO/Audio/Zombie/SW_BigOne_DispatchRoar"
+DISPATCH_WARNING_ATTENUATION = "/Game/PADO/Audio/Zombie/SA_BigOne_DispatchRoar"
 REPORT = unreal.Paths.project_saved_dir() + "ZombieTestMap.txt"
 
 assets = unreal.EditorAssetLibrary

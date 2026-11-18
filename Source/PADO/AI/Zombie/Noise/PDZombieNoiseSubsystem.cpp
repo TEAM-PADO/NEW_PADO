@@ -1,6 +1,6 @@
 #include "PDZombieNoiseSubsystem.h"
 
-#include "PDZombieNoiseSettings.h"
+#include "PADO/AI/Zombie/PDZombieBalanceData.h"
 #include "PDZombieNoiseZone.h"
 #include "PDZombieSpawnPoint.h"
 #include "PADO/AI/Noise/PDNoiseMessage.h"
@@ -22,17 +22,14 @@ namespace PDZombieNoiseRules
 	{
 		static const FName Gunshot(TEXT("Gunshot"));
 		static const FName Explosion(TEXT("Explosion"));
-		if (NoiseTag == Gunshot) return GunshotPoints;
-		if (NoiseTag == Explosion) return ExplosionPoints;
+		if (NoiseTag == Gunshot) return UPDZombieBalanceData::Get().GunshotPoints;
+		if (NoiseTag == Explosion) return UPDZombieBalanceData::Get().ExplosionPoints;
 		return 0;
 	}
 
 	int32 GetRaidBudget(const int32 StartingPlayerCount)
 	{
-		const UPDZombieNoiseSettings* Settings = GetDefault<UPDZombieNoiseSettings>();
-		const int32 Budgets[] = {Settings->OnePlayerBudget, Settings->TwoPlayerBudget, Settings->ThreePlayerBudget, Settings->FourPlayerBudget};
-		constexpr int32 MaxPlayers = UE_ARRAY_COUNT(Budgets);
-		return FMath::Max(0, Budgets[FMath::Clamp(StartingPlayerCount, 1, MaxPlayers) - 1]);
+		return UPDZombieBalanceData::Get().RaidSpawnBudget.Get(StartingPlayerCount);
 	}
 
 	FVector GetSlotLocation(const FVector& PointLocation, const FVector& PointRight, const int32 Slot)
@@ -48,7 +45,7 @@ namespace PDZombieNoiseRules
 		const FVector Forward = ViewRotation.Vector().GetSafeNormal2D();
 		const FVector ToPoint = (Point - Eye).GetSafeNormal2D();
 		if (Forward.IsNearlyZero() || ToPoint.IsNearlyZero()) return true;
-		return FVector::DotProduct(Forward, ToPoint) >= FMath::Cos(FMath::DegreesToRadians(SpawnViewHalfAngleDegrees));
+		return FVector::DotProduct(Forward, ToPoint) >= FMath::Cos(FMath::DegreesToRadians(UPDZombieBalanceData::Get().SpawnViewHalfAngleDegrees));
 	}
 }
 
@@ -78,8 +75,10 @@ void UPDZombieNoiseSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 		NoiseListener = UGameplayMessageSubsystem::Get(&InWorld).RegisterListener(
 			TAG_PD_Message_AI_Noise, this, &ThisClass::HandleNoiseMessage);
 	}
+	// 레이드 동안 밸런스 에셋이 메모리에서 내려가지 않게 잡아 둔다.
+	Balance = &UPDZombieBalanceData::Get();
 	InWorld.GetTimerManager().SetTimer(DecayTimer, FTimerDelegate::CreateUObject(this, &ThisClass::DecayScores),
-		PDZombieNoiseRules::DecayInterval, true);
+		UPDZombieBalanceData::Get().ScoreDecayInterval, true);
 }
 
 void UPDZombieNoiseSubsystem::Deinitialize()
@@ -114,10 +113,10 @@ void UPDZombieNoiseSubsystem::ReceiveNoise(const FPDNoiseMessage& Message)
 	APDZombieNoiseZone* Zone = FindZone(Message.Location);
 	if (!Zone || !RefreshRaidBudget()) return;
 	FZoneState& State = Zones.FindOrAdd(Zone);
-	State.Score = FMath::Min(PDZombieNoiseRules::SpawnScore, State.Score + Points);
+	State.Score = FMath::Min(UPDZombieBalanceData::Get().SpawnScore, State.Score + Points);
 	UE_LOG(LogPDZombieNoise, Verbose, TEXT("%s: %s +%d -> %d/%d"), *Zone->GetName(), *Message.NoiseTag.ToString(),
-		Points, State.Score, PDZombieNoiseRules::SpawnScore);
-	if (State.Score < PDZombieNoiseRules::SpawnScore) return;
+		Points, State.Score, UPDZombieBalanceData::Get().SpawnScore);
+	if (State.Score < UPDZombieBalanceData::Get().SpawnScore) return;
 	const float Now = GetWorld()->GetTimeSeconds();
 	FString Blocked;
 	if (Now < State.ReuseTime)
@@ -130,7 +129,7 @@ void UPDZombieNoiseSubsystem::ReceiveNoise(const FPDNoiseMessage& Message)
 		if (TrySpawn(*Zone, Message.Location, Message.NoiseTag, Blocked) > 0)
 		{
 			State.Score = 0;
-			State.ReuseTime = Now + PDZombieNoiseRules::ZoneReuseSeconds;
+			State.ReuseTime = Now + UPDZombieBalanceData::Get().ZoneReuseSeconds;
 			State.NextBlockedLogTime = 0.0f;
 			return;
 		}
@@ -139,7 +138,7 @@ void UPDZombieNoiseSubsystem::ReceiveNoise(const FPDNoiseMessage& Message)
 	// 사격마다 남기지 않고 감소 간격마다 한 번 이유를 남긴다.
 	if (!Blocked.IsEmpty() && Now >= State.NextBlockedLogTime)
 	{
-		State.NextBlockedLogTime = Now + PDZombieNoiseRules::DecayInterval;
+		State.NextBlockedLogTime = Now + UPDZombieBalanceData::Get().ScoreDecayInterval;
 		UE_LOG(LogPDZombieNoise, Log, TEXT("%s: score %d but not spawning (%s)"), *Zone->GetName(), State.Score, *Blocked);
 	}
 }
@@ -215,8 +214,8 @@ bool UPDZombieNoiseSubsystem::IsSpawnPointUsable(const APDZombieSpawnPoint& Poin
 		const APawn* Player = It->IsValid() ? It->Get()->GetPawn() : nullptr;
 		if (!Player) continue;
 		const float Distance = FVector::Dist(Player->GetActorLocation(), PointLocation);
-		if (Distance > PDZombieNoiseRules::SpawnVisibleDistance) continue;
-		if (Distance <= PDZombieNoiseRules::SpawnNearBlockDistance)
+		if (Distance > UPDZombieBalanceData::Get().SpawnVisibleDistance) continue;
+		if (Distance <= UPDZombieBalanceData::Get().SpawnNearBlockDistance)
 		{
 			if (OutReason)
 			{
@@ -281,7 +280,7 @@ int32 UPDZombieNoiseSubsystem::TrySpawn(const APDZombieNoiseZone& Zone, const FV
 	{
 		return FVector::DistSquared(A.GetActorLocation(), NoiseLocation) < FVector::DistSquared(B.GetActorLocation(), NoiseLocation);
 	});
-	const int32 Count = FMath::Min(Budget, FMath::RandRange(PDZombieNoiseRules::MinSpawnCount, PDZombieNoiseRules::MaxSpawnCount));
+	const int32 Count = FMath::Min(Budget, FMath::RandRange(UPDZombieBalanceData::Get().MinSpawnCount, UPDZombieBalanceData::Get().GetMaxSpawnCount()));
 	int32 Spawned = 0;
 	TArray<FString> UsedPoints;
 	// 자리가 막히면(먼저 나온 개체·플레이어가 서 있음) 같은 포인트의 옆자리, 그다음 가까운 다른 유효 포인트 순으로 빈 자리를 찾는다.

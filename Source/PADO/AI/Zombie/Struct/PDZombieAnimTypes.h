@@ -44,3 +44,32 @@ struct FPDZombieHitReaction
 	UPROPERTY(BlueprintReadOnly)
 	uint8 Sequence = 0;
 };
+
+/**
+ * 서버가 정한 제자리 회전(회전 동작 재생). 서버는 이 동작의 루트 회전 곡선을 따라 몸을 돌리고,
+ * 모든 기기는 같은 동작을 다리(LowerBody 슬롯)에 재생해 발을 떼고 딛으며 돈다.
+ */
+USTRUCT(BlueprintType)
+struct FPDZombieTurnState
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly)
+	bool bActive = false;
+
+	/** 재생할 회전 동작(APDZombie::TurnAnims 순번). */
+	UPROPERTY(BlueprintReadOnly)
+	uint8 AnimIndex = 0;
+
+	/** 시작할 때의 몸 방향과 돌 각도(도, 오른쪽 +). 동작의 각도와 다르면 그 비율만큼 줄이거나 늘려 돈다. */
+	UPROPERTY(BlueprintReadOnly)
+	float StartYaw = 0.0f;
+	UPROPERTY(BlueprintReadOnly)
+	float DeltaYaw = 0.0f;
+
+	/** 시작한 서버 시각과 재생 속도. 늦게 받은 클라이언트가 동작 위치를 맞춘다. */
+	UPROPERTY(BlueprintReadOnly)
+	float StartServerTime = 0.0f;
+	UPROPERTY(BlueprintReadOnly)
+	float PlayRate = 1.0f;
+};
