@@ -250,6 +250,22 @@ void APDRangedEnemy::PossessedBy(AController* NewController)
 	if (HasAuthority()) AIEquipment->RefreshEquipment();
 }
 
+void APDRangedEnemy::BeginEngagement()
+{
+	if (!HasAuthority() || !IsAlive() || bEngagementActive) return;
+	bEngagementActive = true;
+	bWarningShotFiredThisEngagement = false;
+}
+
+void APDRangedEnemy::EndEngagement()
+{
+	if (!HasAuthority()) return;
+	bEngagementActive = false;
+	bWarningShotFiredThisEngagement = false;
+	bAllyAlertSentThisEngagement = false;
+	bJoinedByAllyAlertThisEngagement = false;
+}
+
 bool APDRangedEnemy::StartAttack(AActor* NewTarget)
 {
 	if (!HasAuthority() || !IsAlive() || !IsValid(NewTarget) || !AttackAbilityClass) return false;

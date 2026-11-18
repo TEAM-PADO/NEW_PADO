@@ -21,6 +21,7 @@ class APDBossCharacterBase;
 class UAIPerceptionComponent;
 class UAISenseConfig_Sight;
 class UPDAITargetSensingComponent;
+class UPDAISearchSweepComponent;
 class UStateTreeAIComponent;
 class UNavigationPath;
 struct FPDDamageEvent;
@@ -110,6 +111,7 @@ protected:
 	friend class FPDHunterMoveRecoveryTest;
 	friend class FPDHunterStateTreeTransitionTest;
 	friend class FPDHunterTargetPriorityTest;
+	friend class FPDHunterSearchSweepTest;
 #endif
 	virtual void OnPossess(APawn* InPawn) override;
 	virtual void OnUnPossess() override;
@@ -121,6 +123,9 @@ protected:
 	TObjectPtr<UAISenseConfig_Sight> SightConfig;
 	UPROPERTY(VisibleAnywhere, Category="PADO|Boss|Hunter")
 	TObjectPtr<UPDAITargetSensingComponent> TargetSensing;
+	/** 수색 단계 주변 이동. 반경·속도 등 수색 이동 설정은 이 컴포넌트에서 조절한다. */
+	UPROPERTY(VisibleAnywhere, Category="PADO|Boss|Hunter")
+	TObjectPtr<UPDAISearchSweepComponent> SearchSweep;
 	UPROPERTY(VisibleAnywhere, Category="PADO|Boss|Hunter")
 	TObjectPtr<UStateTreeAIComponent> StateTreeAI;
 
@@ -236,6 +241,12 @@ private:
 	void WaitBeforePatrol(bool bAfterArrival);
 	void SetPatrolSpeed(bool bEnabled);
 	TOptional<float> SavedWalkSpeed;
+
+	/**
+	 * 마지막 목격 위치 접근을 마친 판단(도착·이동 종료)을 내렸다. 이후 주변 이동(SearchSweep)을 시작하고 도착 조건을 다시 보지 않는다.
+	 * 수색 시간(SearchElapsed)은 이 판단부터 주변 이동 상태와 관계없이 흐른다.
+	 */
+	bool bSearchApproachDone = false;
 
 	/** 수평 반경 안이고 높이 차가 보스 캡슐 반 높이 이내다. 위아래로 겹친 다른 층은 도착으로 보지 않는다. */
 	bool IsSameFloorNear(const FVector& Location, const FVector& Goal, float Radius) const;

@@ -35,6 +35,13 @@ public:
 	bool IsFixedShot() const { return Phase == EPDHunterAttackPhase::Locked || Phase == EPDHunterAttackPhase::Firing; }
 	bool IsTracking() const { return Phase == EPDHunterAttackPhase::Tracking; }
 	bool IsInRecoveryDelay() const;
+	/**
+	 * 샷건 한 발을 지금 쏴도 되는지. 공용 발사 반복이 발마다 사냥꾼 조준 상태(APDHunter::GetAimState)로 묻는다.
+	 * 투척·무기 복귀 중이거나 몸이 조준점에서 ShotgunFireStopAngleDegrees 넘게 돌아가 있으면 거짓이다(그 발만 막고 간격은 유지된다).
+	 */
+	bool IsShotgunShotAllowed() const;
+	/** 몸 정면(수평)과 현재 조준점(수평)의 사잇각이 MaxAngleDegrees 이하인지. 높이 차는 보지 않는다. */
+	bool IsBodyFacingAim(float MaxAngleDegrees) const;
 	bool GetShotView(FVector& Location, FRotator& Rotation) const;
 	UFUNCTION(BlueprintPure, Category="Hunter|Attack") EPDHunterAttackPhase GetPhase() const { return Phase; }
 	UFUNCTION(BlueprintPure, Category="Hunter|Attack") FVector GetAimPoint() const { return AimPoint; }
@@ -54,6 +61,12 @@ public:
 	/** 스나이퍼 발사 후 다음 공격을 시작하기까지의 최소 대기 시간이다. */
 	UPROPERTY(EditDefaultsOnly, Category="Hunter|Attack", meta=(ClampMin="0.0", Units="s")) float SniperRecoverySeconds = 2.5f;
 	UPROPERTY(EditDefaultsOnly, Category="Hunter|Attack") TObjectPtr<USoundBase> LockSound;
+	/** 몸 정면과 조준점의 수평 사잇각이 이 이하일 때만 샷건 방아쇠를 누른다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Hunter|Attack|Shotgun", meta=(ClampMin="0.0", ClampMax="180.0", Units="deg"))
+	float ShotgunFireStartAngleDegrees = 15.f;
+	/** 누르고 있는 동안 이 각을 넘으면 그 발을 막고 다음 판단에서 방아쇠를 놓는다. 시작 각보다 작으면 시작 각을 쓴다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Hunter|Attack|Shotgun", meta=(ClampMin="0.0", ClampMax="180.0", Units="deg"))
+	float ShotgunFireStopAngleDegrees = 30.f;
 protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
@@ -98,5 +111,6 @@ private:
 	bool bTrapShot = false;
 #if WITH_DEV_AUTOMATION_TESTS
 	friend class FPDHunterTargetPriorityTest;
+	friend class FPDHunterShotgunGateTest;
 #endif
 };
