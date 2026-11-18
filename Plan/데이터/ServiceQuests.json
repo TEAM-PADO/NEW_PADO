@@ -303,6 +303,51 @@
     "CompleteLine": "됐다. 앞으로도 한참 쓰겠군. 남는 돈 조금 챙겨 가."
   },
   {
+    "Name": "Quest_OldWorkshop",
+    "NpcId": "NPC_Blacksmith",
+    "RegionId": "RuinedCity",
+    "DisplayOrder": 75,
+    "Prerequisites": [
+      {
+        "AllOf": [
+          {
+            "QuestId": "Quest_FirstAmmo",
+            "State": "Completed"
+          }
+        ]
+      }
+    ],
+    "Materials": [],
+    "Rewards": [],
+    "UnlockItems": [],
+    "UnlockServices": [],
+    "UnlockRegions": [],
+    "GoalUnlockRegions": [],
+    "Objectives": [
+      {
+        "Id": "VisitWorkshop",
+        "Type": "Visit",
+        "Targets": [
+          "Vastatia_OldWorkshop"
+        ],
+        "Count": 1,
+        "Description": "시작 지점에서 가장 먼 쪽 건물의 지하 작업실 확인하기",
+        "RequiresObjectives": [],
+        "bSameRaid": false,
+        "bPersistOnFailure": true,
+        "bAllowPriorCompletion": false
+      }
+    ],
+    "RewardMoney": 100,
+    "bAutoAccept": false,
+    "Artwork": "",
+    "Title": "오래된 거래처",
+    "Briefing": "브루노는 바스타티아와 교류하던 시절, 고장 난 물건을 맡기던 지하 작업실을 기억합니다. 원정 시작 지점에서 가장 먼 쪽 건물의 지하로 내려가 작업실이 남아 있는지 확인해 주세요. 계단 입구의 낡은 공방 간판과 지하 작업대 위 라디오가 그곳을 알아볼 단서입니다.",
+    "AcceptLine": "시작 지점에서 가장 먼 쪽 건물의 지하야. 계단 입구 벽에 낡은 공방 간판이 남아 있을 거야. 우리 쪽 물건이 고장 나면 거기에 맡기곤 했지. 작업대 위 라디오도 아직 있는지 봐 줘.",
+    "CompleteLine": "다 부서져 있었군. 거긴 우리 물건도 손봐 주던 곳이야. 돈 대신 부품을 주고받던 때가 있었지.",
+    "RecordText": "원정 시작 지점에서 가장 먼 쪽 건물의 지하에서 파괴된 작업실을 확인했다. 남아 있는 작업대와 라디오는 바스타티아와 물건과 기술을 주고받던 교류의 흔적이었다."
+  },
+  {
     "Name": "Quest_OpenSky",
     "NpcId": "NPC_Supplier",
     "RegionId": "RuinedCity",

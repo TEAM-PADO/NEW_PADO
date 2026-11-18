@@ -233,3 +233,8 @@ Quest.Quest_ParkSurvey.Accept,안으로 들어갈 필요는 없어요. 외곽에
 Quest.Quest_ParkSurvey.Complete,확인했어요. 그 일대를 지키는 사냥꾼을 더는 피해 다니기 어렵겠군요.
 Quest.Quest_ParkSurvey.Briefing,공원 쪽으로 접근한 원정자들이 먼 거리에서 날아오는 총성과 무장한 경계 인원을 목격했습니다. 엘리오 박사는 곧바로 안쪽에 들어가기보다 외곽에서 접근 방향을 확인해 달라고 부탁했습니다. 지정된 관찰 지점까지만 접근하세요.
 Quest.Quest_Boss_CityHall.Record,공원의 사냥꾼을 상대하고 카르카스 원정을 준비할 수 있게 되었다. 바스타티아의 물자는 여전히 필요하다. 다음 방문이 반드시 마지막 방문일 필요는 없다.
+Quest.Quest_OldWorkshop.Title,오래된 거래처
+Quest.Quest_OldWorkshop.Briefing,"브루노는 바스타티아와 교류하던 시절, 고장 난 물건을 맡기던 지하 작업실을 기억합니다. 원정 시작 지점에서 가장 먼 쪽 건물의 지하로 내려가 작업실이 남아 있는지 확인해 주세요. 계단 입구의 낡은 공방 간판과 지하 작업대 위 라디오가 그곳을 알아볼 단서입니다."
+Quest.Quest_OldWorkshop.Accept,시작 지점에서 가장 먼 쪽 건물의 지하야. 계단 입구 벽에 낡은 공방 간판이 남아 있을 거야. 우리 쪽 물건이 고장 나면 거기에 맡기곤 했지. 작업대 위 라디오도 아직 있는지 봐 줘.
+Quest.Quest_OldWorkshop.Complete,다 부서져 있었군. 거긴 우리 물건도 손봐 주던 곳이야. 돈 대신 부품을 주고받던 때가 있었지.
+Quest.Quest_OldWorkshop.Record,원정 시작 지점에서 가장 먼 쪽 건물의 지하에서 파괴된 작업실을 확인했다. 남아 있는 작업대와 라디오는 바스타티아와 물건과 기술을 주고받던 교류의 흔적이었다.

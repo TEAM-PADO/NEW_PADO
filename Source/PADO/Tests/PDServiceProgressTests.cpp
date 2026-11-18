@@ -327,7 +327,7 @@ bool FPDServiceProgressTest::RunTest(const FString&)
 		auto* LiveQuests=LoadObject<UDataTable>(nullptr,TEXT("/Game/PADO/NPC/DT_ServiceQuests.DT_ServiceQuests"));
 		auto* LiveTargets=LoadObject<UDataTable>(nullptr,TEXT("/Game/PADO/NPC/DT_QuestTargets.DT_QuestTargets"));
 		auto* LiveNPCs=LoadObject<UDataTable>(nullptr,TEXT("/Game/PADO/NPC/DT_NPCs.DT_NPCs"));
-		if(!TestTrue(TEXT("Imported Bastatia rollout has nineteen actual rows"),LiveQuests && LiveQuests->GetRowNames().Num()==19) || !LiveTargets || !LiveNPCs) return false;
+		if(!TestTrue(TEXT("Imported Bastatia rollout has twenty actual rows"),LiveQuests && LiveQuests->GetRowNames().Num()==20) || !LiveTargets || !LiveNPCs) return false;
 		TArray<FPrimaryAssetId> AssetIds;UAssetManager::Get().GetPrimaryAssetIdList(UPDItemDefinition::PrimaryAssetType,AssetIds);
 		TArray<UPDItemDefinition*> LiveDefinitions;
 		for(const auto& Id:AssetIds) if(auto* Definition=Cast<UPDItemDefinition>(UAssetManager::Get().GetPrimaryAssetPath(Id).TryLoad())) LiveDefinitions.Add(Definition);
