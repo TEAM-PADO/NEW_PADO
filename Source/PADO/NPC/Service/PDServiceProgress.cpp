@@ -1,4 +1,5 @@
 #include "NPC/Service/PDServiceComponent.h"
+#include "NPC/Service/PDQuestEvaluation.h"
 #include "NPC/Service/Struct/PDServiceQuestData.h"
 #include "NPC/Service/Struct/PDServiceResearchData.h"
 #include "NPC/PDServiceNPC.h"
@@ -90,7 +91,7 @@ FPDServiceResult UPDServiceComponent::ExecuteProgress(const FPDServiceRequest& R
 	{
 		const FGameplayTag Tag = FGameplayTag::RequestGameplayTag(Id, false);
 		if (!Catalog || !Tag.IsValid() || Count <= 0 || !Catalog->FindDefinition(Tag) || Transaction.Consume.Contains(Tag)) return false;
-		const int64 Owned = static_cast<int64>(Inventory->CountByItemId(Tag)) + Inventory->CountInStash(Tag);
+		const int64 Owned = Inventory->CountIncludingStash(Tag);
 		if (Owned < Count) Result.Missing.Add({Tag, static_cast<int32>(Count - Owned)});
 		Transaction.Consume.Add(Tag, Count);
 		return true;
@@ -100,16 +101,14 @@ FPDServiceResult UPDServiceComponent::ExecuteProgress(const FPDServiceRequest& R
 		const UDataTable* Quests = GetServiceQuests();
 		const FPDServiceQuestData* Quest = Quests ? Quests->FindRow<FPDServiceQuestData>(Request.DefinitionId, TEXT("NPC quest"), false) : nullptr;
 		const FPDNPCData* NPCData = NPC.GetData();
-		if (!Quest || !NPCData || !NPCData->Quests.Contains(Request.DefinitionId) || Quest->NpcId != Request.NpcId)
-			return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Quest does not belong to this NPC"));
-		if (Quest->bAutoAccept && (Quest->Objectives.IsEmpty() || Request.Service==EPDServiceType::QuestAccept))
-			return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Automatic quest acceptance is owned by progression"));
-		if (RuntimeState.CompletedQuests.Contains(Request.DefinitionId)) return Fail(EPDServiceResultCode::AlreadyCompleted, TEXT("Quest already completed"));
-		// Acceptance is the durable entitlement. Updated prerequisites must not strand an already accepted quest.
-		if (Request.Service == EPDServiceType::QuestAccept && !HasQuestPrerequisite(*Quest))
-			return Fail(EPDServiceResultCode::PrerequisiteMissing, TEXT("Quest prerequisite is missing"));
 		if (Request.Service == EPDServiceType::QuestAccept)
 		{
+			if (!Quest || !NPCData || !NPCData->Quests.Contains(Request.DefinitionId) || Quest->NpcId != Request.NpcId)
+				return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Quest does not belong to this NPC"));
+			if (Quest->bAutoAccept) return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Automatic quest acceptance is owned by progression"));
+			if (RuntimeState.CompletedQuests.Contains(Request.DefinitionId)) return Fail(EPDServiceResultCode::AlreadyCompleted, TEXT("Quest already completed"));
+			// Acceptance is the durable entitlement. Updated prerequisites must not strand an accepted quest.
+			if (!HasQuestPrerequisite(*Quest)) return Fail(EPDServiceResultCode::PrerequisiteMissing, TEXT("Quest prerequisite is missing"));
 			if (RuntimeState.AcceptedQuests.Contains(Request.DefinitionId)) return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Quest already accepted"));
 			Next.AcceptedQuests.AddUnique(Request.DefinitionId);
 			RuntimeState = MoveTemp(Next);
@@ -123,36 +122,18 @@ FPDServiceResult UPDServiceComponent::ExecuteProgress(const FPDServiceRequest& R
 			NotifyRegionUnlocksIfChanged(RegionsBefore);
 			return Result;
 		}
-		if (!RuntimeState.AcceptedQuests.Contains(Request.DefinitionId)) return Fail(EPDServiceResultCode::NotAccepted, TEXT("Quest was not accepted"));
-		if(!Quest->Objectives.IsEmpty() && !AreQuestGoalsMet(Request.DefinitionId))
-			return Fail(EPDServiceResultCode::NotEnoughItems,TEXT("Quest objectives are incomplete"));
-		if(Quest->RewardMoney<0 || Next.Money>MAX_int64-Quest->RewardMoney)
-			return Fail(EPDServiceResultCode::InvalidRequest,TEXT("Quest money reward is invalid or would overflow"));
+		auto Evaluation = EvaluateQuest(Request.DefinitionId);
+		if (!Evaluation.bCanSubmit)
+		{
+			Result.Missing = MoveTemp(Evaluation.Missing);
+			Result.QuestBlockReason=Evaluation.Reason;
+			return Fail(Evaluation.ResultCode, PDQuestEvaluation::Diagnostic(Evaluation.Reason));
+		}
+		Transaction = MoveTemp(Evaluation.Submission);
 		Next.Money+=Quest->RewardMoney;
-		for (const FPDServiceQuestItem& Item : Quest->Materials)
-		{
-			if (!Consume(Item.ItemId, Item.Count)) return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Material definition is unavailable or duplicated"));
-		}
-		if (!Catalog) return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Inventory catalog is unavailable"));
-		for (const FPDServiceQuestItem& Item : Quest->Rewards)
-		{
-			const FGameplayTag Tag = FGameplayTag::RequestGameplayTag(Item.ItemId, false);
-			const UPDItemDefinition* Definition = Catalog->FindDefinition(Tag);
-			if (!Definition || Item.Count <= 0 || Definition->MaxStackSize <= 0) return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Reward definition is unavailable"));
-			int32 Remaining = Item.Count;
-			if ((static_cast<int64>(Remaining) + Definition->MaxStackSize - 1) / Definition->MaxStackSize + Transaction.Grant.Num() > 256)
-				return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Reward batch too large"));
-			while (Remaining > 0)
-			{
-				const int32 Count = FMath::Min(Remaining, Definition->MaxStackSize);
-				Transaction.Grant.Add(FPDItemInstance::MakeNew(Tag, Count));
-				Remaining -= Count;
-			}
-		}
 		for (FName Item : Quest->UnlockItems)
 		{
 			const FGameplayTag Tag = FGameplayTag::RequestGameplayTag(Item, false);
-			if (!Tag.IsValid()) return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Unlock tag is not registered; no progress was discarded"));
 			Next.UnlockedItems.AddTag(Tag);
 		}
 		for (FName Id : Quest->UnlockServices) Next.UnlockedServices.AddUnique(Id);
@@ -187,6 +168,7 @@ FPDServiceResult UPDServiceComponent::ExecuteProgress(const FPDServiceRequest& R
 	if (Applied != EPDItemContainerResult::Success)
 	{
 		const bool bSpace = Applied == EPDItemContainerResult::OverWeight || Applied == EPDItemContainerResult::NotEnoughSlots;
+		if(Request.Service==EPDServiceType::QuestSubmit)Result.QuestBlockReason=bSpace?EPDQuestBlockReason::RewardSpace:EPDQuestBlockReason::InvalidDefinition;
 		return Fail(bSpace ? EPDServiceResultCode::NoSpace : EPDServiceResultCode::InvalidRequest, TEXT("Progress transaction rejected without changes"));
 	}
 	Result.Code = EPDServiceResultCode::Success;

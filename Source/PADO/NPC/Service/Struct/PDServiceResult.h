@@ -29,6 +29,10 @@ struct PADO_API FPDServiceResult
 	UPROPERTY(BlueprintReadOnly)
 	EPDServiceResultCode Code = EPDServiceResultCode::Success;
 
+	/** Authoritative quest reason; local UI must not reconstruct it from a newer snapshot. */
+	UPROPERTY(BlueprintReadOnly)
+	EPDQuestBlockReason QuestBlockReason = EPDQuestBlockReason::None;
+
 	/** NotEnoughItems일 때 아이템별 부족분입니다. */
 	UPROPERTY(BlueprintReadOnly)
 	TArray<FPDServiceMissing> Missing;

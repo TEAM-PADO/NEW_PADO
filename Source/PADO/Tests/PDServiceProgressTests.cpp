@@ -2,6 +2,7 @@
 #include "Misc/AutomationTest.h"
 #include "NativeGameplayTags.h"
 #include "NPC/Service/PDServiceComponent.h"
+#include "NPC/Service/PDQuestEvaluation.h"
 #include "NPC/Service/Struct/PDServiceQuestData.h"
 #include "NPC/Service/Struct/PDServiceResearchData.h"
 #include "NPC/PDServiceNPC.h"
@@ -180,13 +181,40 @@ bool FPDServiceProgressTest::RunTest(const FString&)
 	Quests->FindRow<FPDServiceQuestData>(TEXT("Q_A"),TEXT("Accepted migration"))->Prerequisites = {Group({Requirement(TEXT("Q_AddedLater"))})};
 	TestFalse(TEXT("Edited prerequisite is still unmet for new acceptance"),Service->HasQuestPrerequisite(*Quests->FindRow<FPDServiceQuestData>(TEXT("Q_A"),TEXT("Accepted migration"))));
 	const FPDServiceResult Missing = Send();
+	const auto MissingEvaluation=Service->EvaluateQuest(TEXT("Q_A"));
+	TestEqual(TEXT("Server rejection uses the shared evaluation code"),Missing.Code,MissingEvaluation.ResultCode);
+	TestEqual(TEXT("Shared evaluation explains material shortage"),MissingEvaluation.Reason,EPDQuestBlockReason::MissingMaterials);
+	TestEqual(TEXT("Owner response carries authoritative reason for remote UI"),Missing.QuestBlockReason,MissingEvaluation.Reason);
 	TestTrue(TEXT("Submission reports missing materials"), Missing.Code == EPDServiceResultCode::NotEnoughItems && Missing.Missing.Num() == 1 && Missing.Missing[0].Count == 3);
 	Inventory->ServerCreateItem(Material, 1);
-	Inventory->ServerCreateInStash(Material, 2);
-	TestTrue(TEXT("Name tag shows ? once bag + stash cover the materials"), PDServiceNPCUI::GetQuestMarker(*NPC, *Service, Inventory) == EPDQuestMarker::Ready);
+	Inventory->ServerCreateInStash(Material, 1);
+	auto WithPocket = Inventory->MakeSnapshot();
+	FPDItemContainerEntry ProtectedMaterial; ProtectedMaterial.SlotIndex = 0; ProtectedMaterial.Item = FPDItemInstance::MakeNew(Material, 1);
+	WithPocket.SafePocket = {ProtectedMaterial};
+	TestTrue(TEXT("Protected material applied"), Inventory->ServerApplySnapshot(WithPocket, Error));
+	TestTrue(TEXT("Quest goal evaluation includes protected materials"), Service->AreQuestGoalsMet(TEXT("Q_A")));
+	TestTrue(TEXT("Name tag includes protected quest materials"), PDServiceNPCUI::GetQuestMarker(*NPC, *Service, Inventory) == EPDQuestMarker::Ready);
+	{
+		auto* InventoryState=FindFProperty<FStructProperty>(Inventory->GetClass(),TEXT("State"))->ContainerPtrToValuePtr<FPDInventoryReplicatedState>(Inventory);
+		const auto Saved=*InventoryState;
+		InventoryState->Container=FPDItemContainer(1,20.f);InventoryState->Stash=FPDItemContainer(1,0.f);InventoryState->SafePocket=FPDItemContainer(1,0.f);
+		InventoryState->Container.TryAddAll(FPDItemInstance::MakeNew(Product,20),*Catalog);
+		InventoryState->Stash.TryAddAll(FPDItemInstance::MakeNew(Product,20),*Catalog);
+		InventoryState->SafePocket.TryAddAll(FPDItemInstance::MakeNew(Material,3),*Catalog);
+		const auto NoSpace=Service->EvaluateQuest(TEXT("Q_A"));
+		TestEqual(TEXT("Shared evaluator reports exact reward-space rejection"),NoSpace.Reason,EPDQuestBlockReason::RewardSpace);
+		const auto Rejected=Send();
+		TestEqual(TEXT("Actual server submission uses the same no-space reason"),Rejected.QuestBlockReason,NoSpace.Reason);
+		TestEqual(TEXT("Actual server no-space code matches preview"),Rejected.Code,NoSpace.ResultCode);
+		TestEqual(TEXT("Failed actual submission preserves protected materials"),Inventory->GetSafePocket().CountByItemId(Material),3);
+		TestEqual(TEXT("Failed actual submission does not commit inventory"),Inventory->GetRevision(),Saved.Revision);
+		*InventoryState=Saved;
+	}
 	const int32 BeforeSubmit = Inventory->GetRevision();
+	TestTrue(TEXT("Shared submission decision enables the actual request"),Service->EvaluateQuest(TEXT("Q_A")).bCanSubmit);
 	const FPDServiceResult Submitted = Send();
 	TestTrue(TEXT("Submit commits materials and reward"), Submitted.IsSuccess());
+	TestTrue(TEXT("Actual quest submission consumes the protected remainder"), Inventory->GetSafePocket().IsEmpty());
 	TestEqual(TEXT("One inventory commit"), Inventory->GetRevision(), BeforeSubmit + 1);
 	TestEqual(TEXT("Uses bag then stash"), Inventory->CountIncludingStash(Material), 0);
 	TestEqual(TEXT("Reward granted once"), Inventory->CountIncludingStash(Product), 2);

@@ -48,14 +48,16 @@ void UPDQuestFeedbackWidget::Feedback(const FPDQuestFeedback& Event)
 	}
 	if (Event.Kind!=EPDQuestFeedbackKind::Progress) return;
 	const auto& Theme = *UPDUITheme::Get();
-	if (ProgressAge<Theme.ProgressNoticeSeconds && (CurrentProgress.Entry.Id!=Event.Entry.Id || CurrentProgress.ObjectiveItem!=Event.ObjectiveItem))
+	if (ProgressAge<Theme.ProgressNoticeSeconds && (CurrentProgress.Entry.Id!=Event.Entry.Id || CurrentProgress.ObjectiveItem!=Event.ObjectiveItem
+		|| CurrentProgress.bMaterialObjective!=Event.bMaterialObjective))
 	{
-		if (auto* Queued=ProgressQueue.FindByPredicate([&Event](const auto& Item){return Item.Entry.Id==Event.Entry.Id && Item.ObjectiveItem==Event.ObjectiveItem;}))*Queued=Event;
+		if (auto* Queued=ProgressQueue.FindByPredicate([&Event](const auto& Item){return Item.Entry.Id==Event.Entry.Id && Item.ObjectiveItem==Event.ObjectiveItem && Item.bMaterialObjective==Event.bMaterialObjective;}))*Queued=Event;
 		else if (ProgressQueue.Num()<8) ProgressQueue.Add(Event);return;
 	}
 	const bool bUpdate=ProgressAge<Theme.ProgressNoticeSeconds;CurrentProgress=Event;ProgressAge=bUpdate?Theme.NoticeFadeInSeconds:0.f;
 	Label(TEXT("ProgressTitle"),Event.Entry.Title);Label(TEXT("ProgressObjective"),Event.Objective);
-	Label(TEXT("ProgressCount"),FText::Format(NSLOCTEXT("PADO.Journal","ProgressCount","{0}/{1}"),Event.Count,Event.Required));
+	const auto* Goal=Event.Entry.Evaluation.Goals.FindByPredicate([&](const auto& Value){return Value.Id==Event.ObjectiveItem && Value.bMaterial==Event.bMaterialObjective;});
+	Label(TEXT("ProgressCount"),FText::Format(NSLOCTEXT("PADO.Journal","ProgressCount","{0}/{1}"),Goal?Goal->Current:Event.Count,Goal?Goal->Required:Event.Required));
 }
 bool UPDQuestFeedbackWidget::DismissAcceptedNotice()
 {

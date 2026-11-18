@@ -55,3 +55,12 @@ enum class EPDServiceResultCode : uint8
 	/** (클라이언트) 정한 시간 안에 결과가 오지 않았습니다. 같은 RequestId로 다시 보낼 수 있습니다. */
 	TimedOut
 };
+
+/** Shared quest rejection category. Also carried by FPDServiceResult for remote-owner notifications. */
+UENUM(BlueprintType)
+enum class EPDQuestBlockReason : uint8
+{
+	None, UnknownQuest, AlreadyCompleted, AutomaticQuest, NotAccepted, InventoryLoading,
+	InvalidDefinition, MissingMaterials, ObjectivesIncomplete, RewardSpace,
+	NotInStation, ReadyLocked, ProfileLoading, ProgressLoading, VendorUnavailable
+};

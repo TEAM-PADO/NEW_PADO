@@ -1,6 +1,7 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "NPC/Service/Struct/PDServiceQuestItem.h"
+#include "NPC/Service/PDQuestEvaluation.h"
 #include "PDJournalTypes.generated.h"
 
 /** Presentation records have a section ID so later record types can reuse the same browser. */
@@ -25,6 +26,8 @@ struct PADO_API FPDJournalEntry
 	UPROPERTY(BlueprintReadOnly) TArray<FPDServiceQuestItem> Rewards;
 	UPROPERTY(BlueprintReadOnly) TArray<FName> UnlockItems;
 	UPROPERTY(BlueprintReadOnly) bool bCompleted = false;
+	/** Local read model, derived from authority-owned sources; never persisted or replicated. */
+	FPDQuestEvaluation Evaluation;
 };
 
 UENUM()
@@ -40,4 +43,5 @@ struct PADO_API FPDQuestFeedback
 	UPROPERTY() FText Objective;
 	UPROPERTY() int32 Count = 0;
 	UPROPERTY() int32 Required = 0;
+	bool bMaterialObjective = true;
 };

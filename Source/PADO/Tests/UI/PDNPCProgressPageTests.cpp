@@ -52,6 +52,7 @@
 #include "Widgets/SOverlay.h"
 #include "Widgets/Colors/SColorBlock.h"
 #include "UI/Journal/PDQuestPresentation.h"
+#include "NPC/Service/PDQuestEvaluation.h"
 
 namespace PDInventoryControlsTests { bool Capture(const TSharedRef<SWidget>& Slate,const TCHAR* Name,FVector2D Size); }
 #include "Components/VerticalBox.h"
@@ -294,6 +295,10 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	};
 	TestFalse(TEXT("Future locked quests are absent from the active NPC list"), SelectQuest(TEXT("Quest_Shotgun")));
 	const UWidget* ActiveListHost = FindNPCWidget(Screen, TEXT("QuestListHost"));
+	const auto Evaluation=Service->EvaluateQuest(TEXT("Quest_FirstAmmo"));
+	TestTrue(TEXT("Actual NPC notice uses the common submission reason"),HasText(PDQuestPresentation::SubmissionReason(Evaluation)));
+	if(const auto* Submit=Cast<UPDButtonBase>(FindNPCWidget(Screen,TEXT("QuestAction"))))
+		TestEqual(TEXT("NPC action availability matches the common evaluation"),Submit->GetIsEnabled(),Evaluation.bCanSubmit);
 	TestTrue(TEXT("One active quest opens directly without an empty list column"), ActiveListHost && ActiveListHost->GetVisibility() == ESlateVisibility::Collapsed);
 	const auto* QuestMaterialSlots = Cast<UPanelWidget>(FindNPCWidget(Screen, TEXT("QuestMaterialSlots")));
 	TestTrue(TEXT("Accepted quest renders actual material slots"), QuestMaterialSlots && QuestMaterialSlots->GetChildrenCount() > 0);

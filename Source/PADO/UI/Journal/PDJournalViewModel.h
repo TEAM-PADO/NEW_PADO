@@ -48,6 +48,7 @@ private:
 	FDelegateHandle RuntimeHandle;
 	UPROPERTY(Transient) TArray<FPDJournalEntry> CompletedEntries;
 	TMap<FName,int32> GoalCounts;
+	int32 ProfileRestoreRevision = INDEX_NONE;
 	TSet<int64> DeliveredRequests;
 	EPDServiceType IntentType = EPDServiceType::None;
 	FName IntentQuest;

@@ -3,6 +3,7 @@
 #include "Containers/Ticker.h"
 #include "UObject/Object.h"
 #include "NPC/Service/Struct/PDServiceResult.h"
+#include "NPC/Service/PDQuestEvaluation.h"
 #include "UI/NPC/Struct/PDTradeSnapshot.h"
 #include "UI/NPC/Struct/PDTradeRequest.h"
 #include "PDServiceTradeBinding.generated.h"
@@ -46,5 +47,6 @@ private:
 	int64 LastProgressRevision = -1;
 	int32 LastInventoryRevision = -1;
 	bool bLastLocked = false;
+	TOptional<EPDQuestBlockReason> LastAvailability;
 	FTSTicker::FDelegateHandle RefreshTicker;
 };

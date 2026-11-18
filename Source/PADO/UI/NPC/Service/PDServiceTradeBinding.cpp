@@ -124,13 +124,16 @@ bool UPDServiceTradeBinding::Refresh()
 	const APlayerController* Controller = Cast<APlayerController>(Service->GetOwner());
 	const UPDInventoryCommandComponent* Commands = Controller ? Controller->FindComponentByClass<UPDInventoryCommandComponent>() : nullptr;
 	const bool bLocked = !Commands || Commands->IsStationServiceLocked();
-	if (LastInventoryRevision == Inventory->GetRevision() && LastProgressRevision == Progress && bLastLocked == bLocked) return true;
+	const auto Availability=Service->GetServiceAvailability(NPC->GetDataHandle().RowName);
+	if (LastInventoryRevision == Inventory->GetRevision() && LastProgressRevision == Progress && bLastLocked == bLocked
+		&& LastAvailability.IsSet() && LastAvailability.GetValue()==Availability) return true;
 	const FPDTradeSnapshot Snapshot = MakeSnapshot();
 	if (!Snapshot.ShopId.IsNone() && Model->SetSnapshot(Snapshot))
 	{
 		LastInventoryRevision = Inventory->GetRevision();
 		LastProgressRevision = Progress;
 		bLastLocked = bLocked;
+		LastAvailability=Availability;
 	}
 	return true;
 }

@@ -1,6 +1,8 @@
 // Copyright PADO. All Rights Reserved.
 
 #include "UI/NPC/Service/PDServiceViewModel.h"
+#include "UI/Journal/PDQuestPresentation.h"
+#include "NPC/Service/PDQuestEvaluation.h"
 
 #include "Engine/LocalPlayer.h"
 #include "PADO/Item/Catalog/PDItemCatalog.h"
@@ -65,6 +67,11 @@ FText UPDServiceViewModel::DescribeSave(const EPDServiceFileSaveState State)
 
 FText UPDServiceViewModel::DescribeResult(const FPDServiceResult& Result, const UObject* WorldContext)
 {
+	if(Result.Service==EPDServiceType::QuestSubmit && Result.QuestBlockReason!=EPDQuestBlockReason::None)
+	{
+		FPDQuestEvaluation Evaluation;Evaluation.Reason=Result.QuestBlockReason;
+		return PDQuestPresentation::SubmissionReason(Evaluation);
+	}
 	switch (Result.Code)
 	{
 	case EPDServiceResultCode::Pending:

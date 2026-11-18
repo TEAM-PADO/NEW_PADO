@@ -153,9 +153,14 @@ void UPDJournalWidget::Refresh()
 	FString Goals;for (int32 Index=0;Index<Entry.Objectives.Num();++Index)
 	{
 		if (!Goals.IsEmpty()) Goals+=TEXT("\n\n");Goals+=Entry.bCompleted?TEXT("완료 · "):TEXT("•  ");Goals+=Entry.Objectives[Index].ToString();
-		if (Entry.RequiredCounts.IsValidIndex(Index)) Goals+=FString::Printf(TEXT("  %d / %d"),Entry.bCompleted?Entry.RequiredCounts[Index]:Entry.Counts.IsValidIndex(Index)?Entry.Counts[Index]:0,Entry.RequiredCounts[Index]);
+		if (Entry.Evaluation.Goals.IsValidIndex(Index))
+		{
+			const auto& Goal=Entry.Evaluation.Goals[Index];
+			Goals+=Goal.bKnown?FString::Printf(TEXT("  %d / %d"),Goal.Current,Goal.Required):FString::Printf(TEXT("  - / %d"),Goal.Required);
+		}
 	}
 	SetLabel(TEXT("JournalGoals"),FText::FromString(Goals));SetLabel(TEXT("JournalState"),Entry.bCompleted?NSLOCTEXT("PADO.Journal","Completed","완료"):Entry.bGoalsMet?NSLOCTEXT("PADO.Journal","GoalsMet","목표 달성 · 보상 수령 대기"):NSLOCTEXT("PADO.Journal","InProgress","진행 중"));
+	if(auto* StateLabel=GetWidgetFromName(TEXT("JournalState")))StateLabel->SetToolTipText(PDQuestPresentation::SubmissionReason(Entry.Evaluation));
 	FillItems(PDUIAuthored::Find<UPanelWidget>(*this,TEXT("JournalRewards")),Entry.Rewards);
 	TArray<FPDServiceQuestItem> Unlocks;for (FName Id:Entry.UnlockItems){auto& Item=Unlocks.AddDefaulted_GetRef();Item.ItemId=Id;Item.Count=1;}
 	FillItems(PDUIAuthored::Find<UPanelWidget>(*this,TEXT("JournalUnlocks")),Unlocks,true);

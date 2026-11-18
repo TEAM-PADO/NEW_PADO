@@ -16,6 +16,8 @@ DECLARE_MULTICAST_DELEGATE(FPDServiceRuntimeChanged);
 /** Server-local hand-off of a committed value copy to core. Not a file-save event. */
 DECLARE_MULTICAST_DELEGATE_OneParam(FPDServiceProgressCommitted, const FPDServiceCommittedSnapshot&);
 class UPDServiceComponent;
+struct FPDQuestEvaluation;
+enum class EPDQuestBlockReason : uint8;
 /** Server-local: HasUnlockedRegion answers may have changed for this player. Re-query; no added/removed list. */
 DECLARE_MULTICAST_DELEGATE_OneParam(FPDServiceRegionUnlocksChanged, UPDServiceComponent&);
 
@@ -35,6 +37,9 @@ public:
 	const UDataTable* GetQuestTargets() const { return QuestTargets.LoadSynchronous(); }
 	int32 GetObjectiveCount(FName QuestId, FName ObjectiveId) const;
 	bool AreQuestGoalsMet(FName QuestId) const;
+	FPDQuestEvaluation EvaluateQuest(FName QuestId) const;
+	/** Shared interaction gate used by submission, server transport and presentation invalidation. */
+	EPDQuestBlockReason GetServiceAvailability(FName NpcId) const;
 	/** Server-only entry points; no client RPC or UI owns objective progress. */
 	void BeginQuestRaid(const FGuid& RaidId);
 	void ResolveQuestRaid(const FGuid& RaidId, bool bExtracted, FName RegionId);
