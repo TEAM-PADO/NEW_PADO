@@ -2541,7 +2541,17 @@ bool FPDInventoryQuickslotHealTeammateTest::RunTest(const FString& Parameters)
 	Patient->SetActorLocation(FVector(150.0f, 0.0f, 0.0f));
 	TestTrue(TEXT("동료에게 시작한다."), Hand->UseHeldItemWithTarget(Patient));
 	TestTrue(TEXT("시간 행동이 진행 중이다."), AbilitySystem->IsTimedActionActive());
+	float RecipientRemaining = 0.f, RecipientDuration = 0.f, SourceRemaining = 0.f, SourceDuration = 0.f;
+	bool bReceivingHealing = false;
+	auto* PatientASC = AbilitySystemOf(Patient);
+	TestTrue(TEXT("Recipient observes the real healing ability"), PatientASC->GetReceivedTimedActionProgress(RecipientRemaining, RecipientDuration, bReceivingHealing));
+	TestTrue(TEXT("Recipient action is identified as healing"), bReceivingHealing);
+	TestFalse(TEXT("Receiving treatment does not block the patient's own actions"), PatientASC->IsTimedActionActive());
+	AbilitySystem->GetTimedActionProgress(SourceRemaining, SourceDuration);
+	TestEqual(TEXT("Both sides share the effective duration"), RecipientDuration, SourceDuration, .001f);
+	TestEqual(TEXT("Both sides share the same initial remaining time"), RecipientRemaining, SourceRemaining, .01f);
 	PDTestWorldUtils::AdvanceTimers(*World, HealDuration + 0.1f);
+	TestFalse(TEXT("Completion removes recipient progress"), PatientASC->GetReceivedTimedActionProgress(RecipientRemaining, RecipientDuration, bReceivingHealing));
 	TestEqual(TEXT("동료가 40을 회복한다."), HealthOf(Patient), 90.0f, 0.01f);
 	TestEqual(TEXT("내 체력은 그대로다."), HealthOf(Healer), 100.0f, 0.01f);
 	TestEqual(TEXT("내 회복품을 1개 쓴다."), Inventory->CountByItemId(TAG_Test_Heal), 2);
@@ -2551,6 +2561,7 @@ bool FPDInventoryQuickslotHealTeammateTest::RunTest(const FString& Parameters)
 	Patient->SetActorLocation(FVector(300.0f, 0.0f, 0.0f));
 	PDTestWorldUtils::AdvanceTimers(*World, 0.2f);
 	TestFalse(TEXT("동료가 벗어나면 중단한다."), AbilitySystem->IsTimedActionActive());
+	TestFalse(TEXT("Cancellation removes recipient progress"), PatientASC->GetReceivedTimedActionProgress(RecipientRemaining, RecipientDuration, bReceivingHealing));
 	PDTestWorldUtils::AdvanceTimers(*World, HealDuration);
 	TestEqual(TEXT("벗어나면 회복하지 않는다."), HealthOf(Patient), 90.0f, 0.01f);
 	TestEqual(TEXT("벗어나면 소모하지 않는다."), Inventory->CountByItemId(TAG_Test_Heal), 2);
@@ -2563,6 +2574,7 @@ bool FPDInventoryQuickslotHealTeammateTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("동료가 쓰러진다."), Patient->IsAlive());
 	PDTestWorldUtils::AdvanceTimers(*World, 0.2f);
 	TestFalse(TEXT("동료가 쓰러지면 중단한다."), AbilitySystem->IsTimedActionActive());
+	TestFalse(TEXT("Patient downing removes recipient progress"), PatientASC->GetReceivedTimedActionProgress(RecipientRemaining, RecipientDuration, bReceivingHealing));
 	TestEqual(TEXT("쓰러지면 소모하지 않는다."), Inventory->CountByItemId(TAG_Test_Heal), 2);
 	TestFalse(TEXT("쓰러진 동료는 대상이 아니다."), Hand->IsUsableTeammate(Patient));
 
@@ -3508,10 +3520,13 @@ bool FPDInventoryServiceSessionTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("연 NPC가 이 플레이어의 서비스로 기록된다."), Commands->GetOpenedService() == Near);
 	TestEqual(TEXT("열림을 화면에 알린다."), ServiceChanges, 1);
 
-	// 창고를 열면 NPC 창은 닫힌다. 한 번에 화면 하나다.
+	// 인벤토리의 창고 열람은 아래 NPC 서비스와 독립적으로 열린다.
 	Commands->RequestOpenInventoryStash();
 	TestTrue(TEXT("창고가 열린다."), Commands->IsStashOpen());
-	TestNull(TEXT("창고를 열면 NPC 창이 닫힌다."), Commands->GetOpenedService());
+	TestTrue(TEXT("창고를 열어도 아래 NPC 서비스는 유지된다."), Commands->GetOpenedService() == Near);
+	Commands->CloseInventoryStorage();
+	TestFalse(TEXT("인벤토리를 닫으면 창고 열람만 끝난다."), Commands->IsStashOpen());
+	TestTrue(TEXT("인벤토리를 닫아도 NPC 서비스는 유지된다."), Commands->GetOpenedService() == Near);
 	Commands->CloseContainer();
 
 	// NPC 창을 쓰는 동안에는 창고 세션을 열지 않아도 인벤토리 창고(정거장·거점)에 넣고 꺼낸다. 창고 세션은 열리지 않는다.

@@ -83,7 +83,7 @@ float FPDItemContainer::GetTotalWeight(const UPDItemCatalog& Catalog) const
 
 EPDItemContainerResult FPDItemContainer::TryAddAll(
 	const FPDItemInstance& Incoming,
-	const UPDItemCatalog& Catalog)
+	const UPDItemCatalog& Catalog, const TSet<FGuid>* MergeableStacks, TArray<FGuid>* OutChangedStacks)
 {
 	const UPDItemDefinition* Definition = Catalog.FindDefinition(Incoming.ItemId);
 	if (!Definition)
@@ -113,6 +113,7 @@ EPDItemContainerResult FPDItemContainer::TryAddAll(
 	}
 
 	FPDItemContainer Plan = *this;
+	TArray<FGuid> ChangedStacks;
 	int32 Remaining = Incoming.Quantity;
 	if (Definition->SupportsStacking())
 	{
@@ -122,7 +123,7 @@ EPDItemContainerResult FPDItemContainer::TryAddAll(
 			{
 				break;
 			}
-			if (Entry.Item.ItemId != Incoming.ItemId)
+			if (Entry.Item.ItemId != Incoming.ItemId || (MergeableStacks && !MergeableStacks->Contains(Entry.Item.InstanceId)))
 			{
 				continue;
 			}
@@ -130,6 +131,7 @@ EPDItemContainerResult FPDItemContainer::TryAddAll(
 			if (Moved > 0)
 			{
 				Entry.Item.Quantity += Moved;
+				ChangedStacks.AddUnique(Entry.Item.InstanceId);
 				Remaining -= Moved;
 			}
 		}
@@ -152,11 +154,18 @@ EPDItemContainerResult FPDItemContainer::TryAddAll(
 		}
 		bIncomingIdUsed = true;
 		Plan.AddEntrySorted(SlotIndex, Placed);
+		ChangedStacks.AddUnique(Placed.InstanceId);
 		Remaining -= Placed.Quantity;
 	}
 
 	*this = MoveTemp(Plan);
+	if (OutChangedStacks) *OutChangedStacks = MoveTemp(ChangedStacks);
 	return EPDItemContainerResult::Success;
+}
+
+void FPDItemContainer::CompactSlots()
+{
+	for (int32 Index = 0; Index < Entries.Num(); ++Index) Entries[Index].SlotIndex = Index;
 }
 
 EPDItemContainerResult FPDItemContainer::TryRemove(
