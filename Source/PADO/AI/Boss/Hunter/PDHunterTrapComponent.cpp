@@ -90,8 +90,17 @@ void UPDHunterTrapComponent::UpdateThrow(AActor* Target)
 
 void UPDHunterTrapComponent::EndThrow()
 {
+	if (!IsThrowing()) return;
 	ThrowStartServerTime = 0.0f;
+	// 완료·취소 모두 손이 무기 자세로 돌아오는 시간을 둔다. 종료 시각은 여기서 한 번만 정한다.
+	WeaponReturnEndTime = GetWorld()->GetTimeSeconds() + WeaponReturnSeconds;
 	GetOwner()->ForceNetUpdate();
+}
+
+bool UPDHunterTrapComponent::IsWeaponReturning() const
+{
+	const UWorld* World = GetWorld();
+	return World && World->GetTimeSeconds() < WeaponReturnEndTime;
 }
 
 FVector UPDHunterTrapComponent::GetThrowStart() const
@@ -162,6 +171,8 @@ void UPDHunterTrapComponent::ClearTraps()
 	NextThrowTime = 0.0f;
 	NextQueryTime = 0.0f;
 	if (IsThrowing()) EndThrow();
+	// 사망·귀환·레이드 종료로 전부 정리하면 복귀 대기도 남기지 않는다.
+	WeaponReturnEndTime = 0.0f;
 }
 
 TArray<FVector> UPDHunterTrapComponent::GetPlayerFeet() const

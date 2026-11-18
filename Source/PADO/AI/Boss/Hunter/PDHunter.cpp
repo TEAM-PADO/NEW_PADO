@@ -52,7 +52,10 @@ EPDAimState APDHunter::GetAimState() const
 	switch (Combat->GetPhase())
 	{
 	case EPDHunterAttackPhase::Idle: return EPDAimState::Idle;
-	case EPDHunterAttackPhase::Shotgun: return EPDAimState::Shouldered;
+	// 공용 발사 반복은 발마다 이 값을 본다. Idle이면 그 발만 막히고(탄약·반동 없음) 방아쇠와 발 간격은 유지된다.
+	// 투척·무기 복귀 중이거나 몸이 조준점에서 크게 벗어났으면 판단 사이의 후속 발도 여기서 막는다.
+	case EPDHunterAttackPhase::Shotgun:
+		return Combat->IsShotgunShotAllowed() ? EPDAimState::Shouldered : EPDAimState::Idle;
 	default: return EPDAimState::Aiming;
 	}
 }
