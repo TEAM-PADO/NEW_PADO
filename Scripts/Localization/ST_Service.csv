@@ -207,10 +207,10 @@ Quest.Quest_OldToolbox.Complete,됐다. 앞으로도 한참 쓰겠군. 남는 �
 Quest.Quest_OldToolbox.Briefing,"브루노의 오래된 공구함은 경첩이 망가져 자꾸 벌어집니다. 새것을 구하는 편이 빠를 것 같지만, 그는 손에 익은 물건을 바꿀 생각이 없어 보입니다. 금속 조각과 장비 부품을 조금 나눠 주세요."
 Quest.Quest_OldToolbox.Record,브루노의 공구함 수리를 도왔다. 새 무기를 만드는 사람도 자기 물건은 쉽게 버리지 못한다.
 Quest.Quest_OpenSky.Title,하늘이 보이는 곳
-Quest.Quest_OpenSky.Accept,"다음에 여유가 나면 높은 데서 하늘 좀 보고 와. 물건 얘기 말고, 그런 얘기도 듣고 싶어서."
-Quest.Quest_OpenSky.Complete,고마워. 여기는 위를 봐도 늘 천장이니까. 가끔은 그런 얘기가 필요해.
-Quest.Quest_OpenSky.Briefing,가림막 이야기를 나누던 리비아가 바깥 하늘은 어땠는지 물었습니다. 늘 물자와 적만 살피다 보면 대답하기 어려운 질문입니다. 바스타티아의 지정 주거 건물 옥상에 올라 잠시 하늘을 보고 와 주세요. 특별한 물건을 가져올 필요는 없습니다.
-Quest.Quest_OpenSky.Record,회수품 없이도 보고할 수 있는 일이 있었다. 리비아는 하늘 이야기에 잠시 귀를 기울였다.
+Quest.Quest_OpenSky.Accept,바스타티아 사람들과 물자를 바꾸러 갔을 때 말이야. 일이 끝나면 같이 옥상에서 별을 보곤 했어. 입구에 가로등이 켜진 집이 있어. 그 옥상에 의자가 아직 남아 있는지 봐 줘.
+Quest.Quest_OpenSky.Complete,"그 의자가 아직 있었구나. 처음엔 물건 얘기만 했는데, 나중엔 별을 보면서 이런저런 얘기도 나눴어. 고마워. 잠깐 그때 생각이 났네."
+Quest.Quest_OpenSky.Briefing,리비아는 바스타티아 사람들과 물자를 주고받던 때를 기억합니다. 거래가 끝난 밤이면 그들과 옥상 의자에 앉아 별을 보곤 했다고 합니다. 입구 가로등이 켜져 있는 주거 건물의 옥상으로 올라가 남아 있는 의자 자리를 찾아 주세요.
+Quest.Quest_OpenSky.Record,"입구에 가로등이 켜진 집 옥상에서 남아 있는 의자 자리를 찾았다. 리비아는 바스타티아 사람들과 물자를 거래하고, 그곳에서 함께 별을 보며 이야기를 나누곤 했다."
 Quest.Quest_PersonalCuriosity.Title,계산에 없는 조각
 Quest.Quest_PersonalCuriosity.Accept,이번 건 연구 목록에 올라갈 일은 아니에요. 그냥… 제가 궁금해서요. 여유가 있을 때만 부탁할게요.
 Quest.Quest_PersonalCuriosity.Complete,"네, 생각보다 더 들여다봐야겠어요. 맡아 주셔서 고마워요. 사례는 제 몫에서 드릴게요."

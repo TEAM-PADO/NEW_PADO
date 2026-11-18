@@ -4,6 +4,8 @@
 
 `Quest_OldWorkshop`은 브루노의 수동 수락 방문 의뢰다. `Quest_FirstAmmo` 보상 수령 후 열리며 `Vastatia_OldWorkshop`을 방문하고 브루노에게 보고하면 100을 받는다. 누적 방문은 실패 후에도 보존하며 메인 진행이나 지역 해금의 선행 조건은 아니다. 대상은 `Villa_N_0_2`의 한 방짜리 지하이며 작업대·라디오·파손 흔적·입구 공방 간판과 방문 액터는 `L_RaidJGE_ETC`에 저장한다. NPC 안내는 원정 시작 지점에서 가장 먼 쪽 건물의 지하와 계단 입구의 낡은 간판을 단서로 사용한다.
 
+`Quest_OpenSky`의 대상은 `Villa_Mixed_EastVillas0` 옥상이다. 리비아가 바스타티아 사람들과 거래 후 별을 보던 의자와 입구의 켜진 가로등을 안내 단서로 사용한다. 판정은 옮겨진 의자와 옥상 계단참을 포함하되 아래층은 포함하지 않는다. 정확한 좌표·박스 반경은 `QuestVisitPoints.csv`를 따른다.
+
 ## 편집과 가져오기
 
 1. `ServiceQuests.json`에서 해당 `Name` 행을 편집한다. 기존 `Name`과 `Objectives[].Id`를 바꾸거나 삭제하면 저장 이력 연결이 끊어질 수 있다.

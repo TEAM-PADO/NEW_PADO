@@ -1,5 +1,5 @@
 ﻿Name,Map,DisplayName,X,Y,Z,ExtentX,ExtentY,ExtentZ,PlacementState,Reference
-Vastatia_ResidentialRooftop,/Game/PADO/Levels/L_RaidJGE_ETC,주거 건물 옥상,1546.29,12158.82,1040,100,80,80,SavedVerified,주거 건물 옥상 계단참 바닥 Z940
+Vastatia_ResidentialRooftop,/Game/PADO/Levels/L_RaidJGE_ETC,별을 보던 옥상 의자,-3153.709862,12165,1040,155,100,95,SavedVerified,Villa_Mixed_EastVillas0 옥상 의자와 계단참; 입구 가로등; 바닥 Z940
 Vastatia_ParkOuterLookout,/Game/PADO/Levels/L_RaidJGE_ETC,공원 외곽 관찰점,-6000,13900,120,120,140,90,SavedVerified,공원 울타리 동쪽 바깥 및 보스 구역 바깥
 Vastatia_ParkBypass,/Game/PADO/Levels/L_RaidJGE_ETC,공원 옆 우회로,-6200,19000,120,140,140,90,SavedVerified,공원 남동쪽 도로 및 보스 구역 바깥
 Vastatia_OldWorkshop,/Game/PADO/Levels/L_RaidJGE_ETC,파괴된 지하 작업실,-20132.94998,7884.54189,-160.0,140,195,95,SavedVerified,Villa_N_0_2 한 방짜리 지하; 시작 지점에서 가장 먼 쪽 건물; 바닥 Z-260
