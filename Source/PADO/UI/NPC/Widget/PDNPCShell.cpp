@@ -65,9 +65,9 @@ TSharedRef<SWidget> UPDNPCTradeWidget::RebuildWidget()
 			TabButtons.Add(Button); DesignerDialogButtons.Add(DialogButton);
 		}
 		auto* DialogClose = Cast<UPDButtonBase>(PDNPCDesigner::FindWidget(this, TEXT("Dialog_Close")));
-		if (DialogClose) DialogClose->OnClicked().AddWeakLambda(this, [this] { CloseScreen(); });
+		if (DialogClose) DialogClose->OnClicked().AddWeakLambda(this, [this] { RequestBack(); });
 		DesignerDialogButtons.Add(DialogClose);
-		CloseButton->OnClicked().AddWeakLambda(this, [this] { CloseScreen(); });
+		CloseButton->OnClicked().AddWeakLambda(this, [this] { RequestBack(); });
 		RetryButton->OnClicked().AddWeakLambda(this, [this] { if (ServiceViewModel) ServiceViewModel->Retry(); });
 		SaveRetryButton->OnClicked().AddWeakLambda(this, [this] { if (ServiceViewModel) ServiceViewModel->RetrySave(); });
 		RetryButton->SetButtonText(UPDServiceViewModel::Text(TEXT("Button.Retry")));

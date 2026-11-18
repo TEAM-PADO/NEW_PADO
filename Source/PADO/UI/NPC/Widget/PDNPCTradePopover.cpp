@@ -39,6 +39,7 @@ void UPDNPCTradePage::PinOffer(FName EntryId, UPDTradeItemButton* Tile)
 		Screen().ViewModel->ResetDraft();
 		Screen().ViewModel->SetMode(EPDTradeMode::Buy);
 	}
+	if (!bOfferPinned) Screen().CapturePopupFocus();
 	PreviewOfferId = EntryId;
 	PreviewOfferTile = Tile;
 	bOfferPinned = true;
@@ -50,12 +51,14 @@ void UPDNPCTradePage::PinOffer(FName EntryId, UPDTradeItemButton* Tile)
 bool UPDNPCTradePage::DismissOfferPreview()
 {
 	if (PreviewOfferId.IsNone() || Screen().IsBusy()) return false;
+	const bool bRestoreFocus = bOfferPinned;
 	PreviewOfferId = NAME_None;
 	PreviewOfferTile.Reset();
 	bOfferPinned = false;
 	bOfferPreviewFromFocus = false;
 	PreviewLeaveTime = 0.;
 	Screen().Render();
+	if (bRestoreFocus) Screen().RestorePopupFocus();
 	return true;
 }
 

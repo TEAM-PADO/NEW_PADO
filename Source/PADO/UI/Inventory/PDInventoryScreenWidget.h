@@ -201,7 +201,7 @@ protected:
 	virtual void NativeOnActivated() override;
 	virtual void NativeOnDeactivated() override;
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
-	virtual bool NativeOnHandleBackAction() override;
+	virtual bool HandleScreenBackAction() override;
 	virtual UWidget* NativeGetDesiredFocusTarget() const override;
 	virtual FReply NativeOnPreviewKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent) override;
 	virtual FReply NativeOnKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent) override;
@@ -248,6 +248,7 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UPDTradeViewModel> InventorySaleModel;
 	UPROPERTY(Transient) TObjectPtr<UPDServiceTradeBinding> InventorySaleBinding;
 	TWeakObjectPtr<APDServiceNPC> InventorySaleNPC;
+	TWeakObjectPtr<APDServiceNPC> InventorySalePreviousNPC;
 	FPDItemInstance InventorySaleItem;
 	int32 InventorySaleSlot = INDEX_NONE;
 	int32 InventorySaleQuantity = 0;

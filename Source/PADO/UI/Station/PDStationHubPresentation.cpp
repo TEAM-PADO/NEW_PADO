@@ -191,7 +191,7 @@ void UPDStationHUDWidget::ShowTraderDirectory(const bool bShow)
 	}
 }
 
-bool UPDStationHUDWidget::NativeOnHandleBackAction()
+bool UPDStationHUDWidget::HandleScreenBackAction()
 {
 	if (bTraderDirectoryOpen) { ShowTraderDirectory(false); return true; }
 	if (MenuCamera.IsValid())
@@ -200,7 +200,7 @@ bool UPDStationHUDWidget::NativeOnHandleBackAction()
 			if (auto* UI = Player->GetSubsystem<UPDUISubsystem>()) UI->OpenGameMenu();
 		return true;
 	}
-	return Super::NativeOnHandleBackAction();
+	return Super::HandleScreenBackAction();
 }
 
 ACameraActor* UPDStationHUDWidget::GetHomePresentationCamera()

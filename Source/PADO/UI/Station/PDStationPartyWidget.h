@@ -55,7 +55,7 @@ protected:
 	virtual void NativeOnInitialized() override;
 	virtual void NativeConstruct() override;
 	virtual void NativeDestruct() override;
-	virtual bool NativeOnHandleBackAction() override;
+	virtual bool HandleScreenBackAction() override;
 	virtual UWidget* NativeGetDesiredFocusTarget() const override;
 	UPROPERTY(EditDefaultsOnly) TSubclassOf<UPDStationMemberWidget> MemberRowClass;
 private:

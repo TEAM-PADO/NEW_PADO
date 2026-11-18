@@ -337,7 +337,7 @@ UWidget* UPDRaidResultWidget::NativeGetDesiredFocusTarget() const
 	return !bShowingTransition && PrimaryButton && PrimaryButton->IsVisible() ? PrimaryButton.Get() : nullptr;
 }
 
-bool UPDRaidResultWidget::NativeOnHandleBackAction()
+bool UPDRaidResultWidget::HandleScreenBackAction()
 {
 	// Escape cannot dismiss the only confirmation surface or click through a transition.
 	return true;

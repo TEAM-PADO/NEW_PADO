@@ -502,6 +502,7 @@ bool UPDNPCTradeWidget::IsTabLocked(const EPDServiceTab Tab) const
 
 FReply UPDNPCTradeWidget::NativeOnPreviewKeyDown(const FGeometry& Geometry, const FKeyEvent& Event)
 {
+	if (Event.GetKey() == EKeys::Escape || HasTextInputFocus()) return Super::NativeOnPreviewKeyDown(Geometry, Event);
 	if(auto* Player=GetOwningLocalPlayer())if(auto* UI=Player->GetSubsystem<UPDUISubsystem>())if(UI->HandleJournalShortcut(Event.GetKey()))return FReply::Handled();
 	// 버튼에 초점이 있으면 Tab은 초점 이동으로 먼저 쓰인다. 창의 키는 버튼까지 내려가기 전에 받는다.
 	// 메뉴 입력 모드라 게임 입력(E 상호작용·Tab 인벤토리)은 오지 않는다. 키를 누르고 있어도 한 번만 처리한다.
@@ -514,19 +515,9 @@ FReply UPDNPCTradeWidget::NativeOnPreviewKeyDown(const FGeometry& Geometry, cons
 				if (auto* UI = Player->GetSubsystem<UPDUISubsystem>()) UI->OpenInventoryFromStationService(*this);
 		return FReply::Handled();
 	}
-	if (Key == EKeys::Escape && PDNPCDesigner::FindWidget(this, TEXT("StationCatalogLayout")))
-	{
-		if (!Event.IsRepeat()) CloseScreen();
-		return FReply::Handled();
-	}
-	if (Key == EKeys::Escape && TradePage->HasOfferPreview())
-	{
-		if (!Event.IsRepeat()) { TradePage->DismissOfferPreview(); if (IsActivated()) SetFocus(); }
-		return FReply::Handled();
-	}
 	if (Key == Settings->NPCCloseKey)
 	{
-		if (!Event.IsRepeat()) CloseScreen();
+		if (!Event.IsRepeat()) RequestBack();
 		return FReply::Handled();
 	}
 	const int32 Step = Key == Settings->NPCPreviousTabKey ? -1 : Key == Settings->NPCNextTabKey ? 1 : 0;
@@ -708,11 +699,11 @@ void UPDNPCTradeWidget::CloseScreen()
 	DeactivateWidget();
 }
 
-bool UPDNPCTradeWidget::NativeOnHandleBackAction()
+bool UPDNPCTradeWidget::HandleScreenBackAction()
 {
 	if (IsBusy()) return true;
+	if (TradePage->DismissOfferPreview()) return true;
 	if (PDNPCDesigner::FindWidget(this, TEXT("StationCatalogLayout"))) { CloseScreen(); return true; }
-	if (TradePage->DismissOfferPreview()) { if (IsActivated()) SetFocus(); return true; }
 	if (bArtisanLayout && !bDialogShown) ShowDialog();
 	else CloseScreen();
 	return true;

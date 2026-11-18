@@ -53,8 +53,9 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "PADO|UI")
 	bool OpenStationPreparation();
 	bool OpenStationLoadoutReview(class UPDStationPrepWidget& Source, bool bReadyStep = true);
-	/** Opens the real inventory, then revalidates the station vendor and restores the UI location on close. */
+	/** Temporarily overlays inventory while preserving the merchant screen and its state. */
 	bool OpenInventoryFromStationService(class UPDNPCTradeWidget& Screen);
+	void RefreshServiceScreen() { HandleOpenedServiceChanged(); }
 	void OpenStationQuest(FName NpcId,FName QuestId=NAME_None);
 	UFUNCTION(BlueprintCallable, Category="PADO|UI") bool OpenJournal(FName FocusRecord = NAME_None);
 	void RestoreStationServiceBookmark(FName NpcId,const FPDNPCMenuBookmark& Bookmark);
@@ -63,7 +64,7 @@ public:
 	bool DismissQuestNotice();
 
 	bool IsGameplayWorld() const;
-	/** GameMenu·Menu·Modal 레이어에 열린 창이 있는지다. 새 창을 열거나 월드 안내를 숨길 때 쓴다. HUD는 창으로 보지 않는다. */
+	/** HUD 이외 레이어에 열린 창이 있는지다. 새 창을 열거나 월드 안내를 숨길 때 쓴다. */
 	bool IsWindowOpen() const;
 	/** HUD 목록은 게임 입력을 유지한다. Esc는 목록 하나를 닫고 같은 입력으로 메뉴를 열지 않는다. */
 	bool HandleRaidHUDKey(FKey Key);

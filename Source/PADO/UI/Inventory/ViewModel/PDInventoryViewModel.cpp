@@ -54,7 +54,7 @@ void UPDInventoryViewModel::EndView(const int32 Session)
 	ActiveSession = 0;
 	UPDInventoryCommandComponent* PreviousCommands = Commands;
 	UnbindInventory();
-	if (PreviousCommands) PreviousCommands->CloseContainer();
+	if (PreviousCommands) PreviousCommands->CloseInventoryStorage();
 	ResetContext();
 	Refresh();
 }

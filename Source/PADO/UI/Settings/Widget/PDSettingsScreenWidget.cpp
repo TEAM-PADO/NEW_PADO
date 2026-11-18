@@ -64,10 +64,10 @@ void UPDSettingsScreenWidget::NativeOnInitialized()
 
 	if (Button_Close)
 	{
-		Button_Close->OnClicked().AddUObject(this, &ThisClass::RequestClose);
+		Button_Close->OnClicked().AddWeakLambda(this, [this] { RequestBack(); });
 	}
 	Button_Defaults->OnClicked().AddUObject(this, &ThisClass::HandleDefaultsClicked);
-	Button_Cancel->OnClicked().AddUObject(this, &ThisClass::RequestClose);
+	Button_Cancel->OnClicked().AddWeakLambda(this, [this] { RequestBack(); });
 	Button_Apply->OnClicked().AddUObject(this, &ThisClass::HandleApplyClicked);
 	if (Button_MainMenu)
 	{
@@ -155,15 +155,21 @@ void UPDSettingsScreenWidget::NativeOnDeactivated()
 	Super::NativeOnDeactivated();
 }
 
-bool UPDSettingsScreenWidget::NativeOnHandleBackAction()
+bool UPDSettingsScreenWidget::HandleScreenBackAction()
 {
 	RequestClose();
 	return true;
 }
 
+UPDActivatableWidget* UPDSettingsScreenWidget::GetLocalBackTarget() const
+{
+	return Stack_Dialogs ? Cast<UPDActivatableWidget>(Stack_Dialogs->GetActiveWidget()) : nullptr;
+}
+
 FReply UPDSettingsScreenWidget::NativeOnKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent)
 {
 	if (InKeyEvent.GetKey() == EKeys::R && !InKeyEvent.IsControlDown() && !InKeyEvent.IsAltDown()
+		&& !HasTextInputFocus()
 		&& Button_Defaults->GetIsEnabled() && (!Stack_Dialogs || !Stack_Dialogs->GetActiveWidget()))
 	{
 		HandleDefaultsClicked();

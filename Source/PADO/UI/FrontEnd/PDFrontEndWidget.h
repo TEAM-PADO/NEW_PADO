@@ -38,7 +38,7 @@ protected:
 	virtual void NativeConstruct() override;
 	virtual void NativeTick(const FGeometry& Geometry, float DeltaTime) override;
 	virtual void NativeDestruct() override;
-	virtual bool NativeOnHandleBackAction() override;
+	virtual bool HandleScreenBackAction() override;
 	virtual UWidget* NativeGetDesiredFocusTarget() const override;
 	/** A redesigned WBP can implement its own view and call the same viewmodel. */
 	UFUNCTION(BlueprintImplementableEvent) void OnPresentationChanged();

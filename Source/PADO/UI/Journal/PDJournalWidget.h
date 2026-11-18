@@ -28,7 +28,7 @@ protected:
 	virtual void NativeOnActivated() override;
 	virtual void NativeDestruct() override;
 	virtual void NativeOnDeactivated() override;
-	virtual bool NativeOnHandleBackAction() override;
+	virtual bool HandleScreenBackAction() override;
 	virtual FReply NativeOnPreviewKeyDown(const FGeometry&,const FKeyEvent&) override;
 	virtual UWidget* NativeGetDesiredFocusTarget() const override;
 	/** The saved screen owns entrance timing and displacement. */

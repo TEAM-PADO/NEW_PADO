@@ -69,7 +69,7 @@ protected:
 	virtual void NativeOnMouseCaptureLost(const FCaptureLostEvent& CaptureLostEvent) override;
 	virtual UWidget* NativeGetDesiredFocusTarget() const override { return const_cast<UPDMapScreenWidget*>(this); }
 	virtual FReply NativeOnKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent) override;
-	virtual bool NativeOnHandleBackAction() override;
+	virtual bool HandleScreenBackAction() override;
 
 private:
 	friend class FPDMapPingServerTest;

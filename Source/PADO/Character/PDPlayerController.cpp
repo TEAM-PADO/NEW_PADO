@@ -1387,7 +1387,13 @@ void APDPlayerController::HandleOpenedContainerChanged()
 	}
 }
 
-void APDPlayerController::OpenInventoryScreen()
+void APDPlayerController::RequestOpenInventoryOverlay()
+{
+	if (auto* Screen = InventoryScreen.Get(); Screen && Screen->IsActivated()) return;
+	OpenInventoryScreen(true);
+}
+
+void APDPlayerController::OpenInventoryScreen(bool bOverMenu)
 {
     if (GetTPSCharacter() && !GetTPSCharacter()->IsAlive()) return;
 	const TSubclassOf<UPDInventoryScreenWidget> ScreenClass = GetDefault<UPDInventoryUISettings>()->InventoryScreenClass.LoadSynchronous();
@@ -1400,7 +1406,7 @@ void APDPlayerController::OpenInventoryScreen()
 
 	// 화면을 열면 진행 중인 시간 행동(재장전, 회복품 사용)은 끝난다.
 	InventoryCommands->NotifyInventoryOpened();
-	InventoryScreen = UISubsystem->PushWidgetToLayer(EPDUILayer::GameMenu, ScreenClass);
+	InventoryScreen = UISubsystem->PushWidgetToLayer(bOverMenu ? EPDUILayer::Overlay : EPDUILayer::GameMenu, ScreenClass);
 }
 
 void APDPlayerController::HandleInteractReleased()

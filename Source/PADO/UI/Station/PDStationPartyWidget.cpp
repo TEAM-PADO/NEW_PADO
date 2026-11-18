@@ -131,5 +131,5 @@ void UPDStationPartyWidget::SetMembers(const TArray<FPDStationMemberView>& Membe
 		Panel_Members->AddChildToVerticalBox(Row)->SetPadding(UPDUITheme::Get()->PartyRowPadding);
 	}
 }
-bool UPDStationPartyWidget::NativeOnHandleBackAction() { DeactivateWidget(); return true; }
+bool UPDStationPartyWidget::HandleScreenBackAction() { DeactivateWidget(); return true; }
 UWidget* UPDStationPartyWidget::NativeGetDesiredFocusTarget() const { return Button_Close; }

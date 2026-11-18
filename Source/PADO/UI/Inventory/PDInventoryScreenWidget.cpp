@@ -180,10 +180,11 @@ void UPDInventoryScreenWidget::NativeOnInitialized()
 	}
 }
 
-bool UPDInventoryScreenWidget::NativeOnHandleBackAction()
+bool UPDInventoryScreenWidget::HandleScreenBackAction()
 {
 	if (bInventorySalePending) return true;
-	if (ItemMenu && ItemMenu->IsInViewport()) { HideItemMenu(); SetFocus(); return true; }
+	if (QuantityDialog.IsValid() && QuantityDialog->IsActivated()) { CloseQuantityDialog(); return true; }
+	if (ItemMenu && ItemMenu->IsInViewport()) { HideItemMenu(); return true; }
 	DeactivateWidget();
 	return true;
 }
@@ -199,23 +200,19 @@ FReply UPDInventoryScreenWidget::NativeOnPreviewKeyDown(const FGeometry& InGeome
 	// 버튼(창고 정렬 등)에 초점이 있으면 Tab은 초점 이동으로 먼저 쓰여 화면까지 오지 않는다.
 	// 닫기 키는 버튼까지 내려가기 전에 받는다. 검색칸에 입력하는 동안에는 글자로 둔다.
 	const FKey Key = InKeyEvent.GetKey();
+	if (Key == EKeys::Escape) return Super::NativeOnPreviewKeyDown(InGeometry, InKeyEvent);
 	if (bInventorySalePending) return FReply::Handled();
-	if (Key == EKeys::S && ItemMenu && ItemMenu->IsInViewport())
+	const bool bTyping = HasTextInputFocus();
+	if (Key == EKeys::S && !bTyping && ItemMenu && ItemMenu->IsInViewport())
 	{
 		if (!InKeyEvent.IsRepeat()) ItemMenu->RequestSale();
 		return FReply::Handled();
 	}
-	if (Key == EKeys::Escape && ItemMenu && ItemMenu->IsInViewport())
-	{
-		if (!InKeyEvent.IsRepeat()) { HideItemMenu(); SetFocus(); }
-		return FReply::Handled();
-	}
-	const bool bTyping = StashTabs && StashTabs->IsSearchFocused();
 	if ((Key == EKeys::Tab || Key == EKeys::I) && !bTyping)
 	{
 		if (!InKeyEvent.IsRepeat())
 		{
-			DeactivateWidget();
+			RequestBack();
 		}
 		return FReply::Handled();
 	}
@@ -225,6 +222,7 @@ FReply UPDInventoryScreenWidget::NativeOnPreviewKeyDown(const FGeometry& InGeome
 FReply UPDInventoryScreenWidget::NativeOnKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent)
 {
 	const FKey Key = InKeyEvent.GetKey();
+	if (HasTextInputFocus()) return Super::NativeOnKeyDown(InGeometry, InKeyEvent);
 
 	// 퀵슬롯 키(기본 3~6, 재지정한 키를 따른다)는 등록이다. 우클릭 메뉴가 열려 있으면 그 아이템,
 	// 아니면 커서 아래 가방 아이템, 그것도 없으면 선택한 아이템이다.
@@ -264,7 +262,7 @@ FReply UPDInventoryScreenWidget::NativeOnKeyDown(const FGeometry& InGeometry, co
 	{
 		if (!InKeyEvent.IsRepeat())
 		{
-			DeactivateWidget();
+			RequestBack();
 		}
 		return FReply::Handled();
 	}
@@ -367,6 +365,7 @@ bool UPDInventoryScreenWidget::PrepareItemMenu(const FVector2D& ScreenPosition, 
 	// 위젯 트리는 화면에 올릴 때 만들어지므로 먼저 올린 뒤 내용을 채운다.
 	if (!ItemMenu->IsInViewport())
 	{
+		CapturePopupFocus();
 		ItemMenu->AddToPlayerScreen(PDInventoryScreen::ItemMenuZOrder);
 	}
 
@@ -382,11 +381,7 @@ void UPDInventoryScreenWidget::HideItemMenu()
 	{
 		ItemMenu->RemoveFromParent();
 
-		// 메뉴 버튼이 가져간 초점을 돌려받아야 Tab·I로 닫을 수 있다.
-		if (IsActivated())
-		{
-			SetFocus();
-		}
+		RestorePopupFocus();
 	}
 }
 
@@ -962,11 +957,13 @@ void UPDInventoryScreenWidget::HandleQuantityRequest(const FPDInventoryQuantityR
 	const auto* Player = GetOwningLocalPlayer();
 	UPDUISubsystem* UI = Player ? Player->GetSubsystem<UPDUISubsystem>() : nullptr;
 	const auto Class = GetDefault<UPDInventoryUISettings>()->QuantityDialogClass.LoadSynchronous();
+	CapturePopupFocus();
 	UPDQuantityDialogWidget* Dialog = UI && Class ? Cast<UPDQuantityDialogWidget>(UI->PushWidgetToLayer(EPDUILayer::Modal, Class)) : nullptr;
 	if (!Dialog)
 	{
 		UE_LOG(LogPDUI, Error, TEXT("Cannot open the configured inventory quantity WBP."));
 		ViewModel->CancelQuantity(Prompt.Id);
+		RestorePopupFocus();
 		return;
 	}
 	const TWeakObjectPtr<UPDInventoryViewModel> WeakModel(ViewModel);
@@ -985,4 +982,5 @@ void UPDInventoryScreenWidget::CloseQuantityDialog()
 	QuantityDialog.Reset();
 	if (Dialog && Dialog->IsActivated()) Dialog->Cancel();
 	if (ViewModel && Id) ViewModel->CancelQuantity(Id);
+	if (Dialog || Id) RestorePopupFocus();
 }

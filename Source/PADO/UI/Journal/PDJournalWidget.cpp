@@ -164,10 +164,10 @@ void UPDJournalWidget::Refresh()
 void UPDJournalWidget::Select(FName Id) {SelectedId=Id;bDetail=true;TransitionAge=0;Refresh();}
 void UPDJournalWidget::SetFilter(bool bCompleted) {bCompletedFilter=bCompleted;SelectedId=NAME_None;Refresh();}
 void UPDJournalWidget::Overview() {bDetail=false;Refresh();}
-bool UPDJournalWidget::NativeOnHandleBackAction() {if (bCompletion)Finish();else if(bDetail)Overview();else Finish();return true;}
+bool UPDJournalWidget::HandleScreenBackAction() {if (bCompletion)Finish();else if(bDetail)Overview();else Finish();return true;}
 FReply UPDJournalWidget::NativeOnPreviewKeyDown(const FGeometry& G,const FKeyEvent& Event)
 {
-	if (Event.GetKey()==EKeys::Escape) {NativeOnHandleBackAction();return FReply::Handled();}
+	if (Event.GetKey()==EKeys::Escape || HasTextInputFocus()) return Super::NativeOnPreviewKeyDown(G,Event);
 	if (bCompletion && (Event.GetKey()==EKeys::Enter || Event.GetKey()==EKeys::E)) {Finish();return FReply::Handled();}
 	if (!bCompletion && bDetail && !Entries.IsEmpty() && (Event.GetKey()==EKeys::Q || Event.GetKey()==EKeys::E))
 	{

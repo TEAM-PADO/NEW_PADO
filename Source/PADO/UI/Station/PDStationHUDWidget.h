@@ -42,7 +42,7 @@ protected:
 	virtual UWidget* NativeGetDesiredFocusTarget() const override;
 	virtual FReply NativeOnMouseButtonDown(const FGeometry& Geometry, const FPointerEvent& Event) override;
 	virtual FReply NativeOnPreviewKeyDown(const FGeometry& Geometry, const FKeyEvent& Event) override;
-	virtual bool NativeOnHandleBackAction() override;
+	virtual bool HandleScreenBackAction() override;
 
 private:
 	friend class FPDStationRegionUITest;

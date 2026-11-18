@@ -253,15 +253,15 @@ void UPDMapScreenWidget::NativeOnMouseCaptureLost(const FCaptureLostEvent& Captu
 FReply UPDMapScreenWidget::NativeOnKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent)
 {
 	const FKey Key = InKeyEvent.GetKey();
-	if (Key == GetDefault<UPDUISettings>()->MapKey || Key == EKeys::Tab || Key == EKeys::Escape)
+	if (!HasTextInputFocus() && (Key == GetDefault<UPDUISettings>()->MapKey || Key == EKeys::Tab))
 	{
-		if (!InKeyEvent.IsRepeat()) DeactivateWidget();
+		if (!InKeyEvent.IsRepeat()) RequestBack();
 		return FReply::Handled();
 	}
 	return Super::NativeOnKeyDown(InGeometry, InKeyEvent);
 }
 
-bool UPDMapScreenWidget::NativeOnHandleBackAction()
+bool UPDMapScreenWidget::HandleScreenBackAction()
 {
 	DeactivateWidget();
 	return true;

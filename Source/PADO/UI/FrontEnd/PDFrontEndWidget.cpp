@@ -365,7 +365,7 @@ void UPDFrontEndWidget::Close()
 void UPDFrontEndWidget::ShowMainMenu() {ClearPasswords();Page=RootPage;if(ViewModel)ViewModel->CancelPendingJoin();Render();}
 void UPDFrontEndWidget::ShowStartGame() {Page=TEXT("Start");if(ViewModel)ViewModel->BeginProfileSelection();Render();Query(EPDFrontEndOperation::QuerySlots);}
 void UPDFrontEndWidget::ShowJoinGame() {Page=TEXT("Join");Render();Query(EPDFrontEndOperation::QuerySessions);}
-bool UPDFrontEndWidget::NativeOnHandleBackAction()
+bool UPDFrontEndWidget::HandleScreenBackAction()
 {
 	if (ViewModel && ViewModel->bBusy) return true;
 	if(Page==TEXT("Password")) {ClearPasswords();Page=TEXT("Join");if(ViewModel)ViewModel->CancelPendingJoin();Render();}

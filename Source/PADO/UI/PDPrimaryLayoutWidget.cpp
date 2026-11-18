@@ -121,6 +121,8 @@ UCommonActivatableWidgetStack* UPDPrimaryLayoutWidget::GetLayerStack(EPDUILayer 
 		return MenuLayer;
 	case EPDUILayer::Modal:
 		return ModalLayer;
+	case EPDUILayer::Overlay:
+		return OverlayLayer;
 	default:
 		return nullptr;
 	}
@@ -193,10 +195,10 @@ void UPDPrimaryLayoutWidget::HandleDisplayedWidgetChanged(UCommonActivatableWidg
 	}
 }
 
-TArray<UCommonActivatableWidgetStack*, TInlineAllocator<4>> UPDPrimaryLayoutWidget::GetLayerStacks() const
+TArray<UCommonActivatableWidgetStack*, TInlineAllocator<5>> UPDPrimaryLayoutWidget::GetLayerStacks() const
 {
-	TArray<UCommonActivatableWidgetStack*, TInlineAllocator<4>> LayerStacks;
-	for (UCommonActivatableWidgetStack* LayerStack : { HUDLayer.Get(), GameMenuLayer.Get(), MenuLayer.Get(), ModalLayer.Get() })
+	TArray<UCommonActivatableWidgetStack*, TInlineAllocator<5>> LayerStacks;
+	for (UCommonActivatableWidgetStack* LayerStack : { HUDLayer.Get(), GameMenuLayer.Get(), MenuLayer.Get(), OverlayLayer.Get(), ModalLayer.Get() })
 	{
 		if (LayerStack)
 		{
