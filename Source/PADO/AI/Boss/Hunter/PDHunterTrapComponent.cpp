@@ -192,13 +192,17 @@ bool UPDHunterTrapComponent::CanThrowTo(const FVector& Goal, const TArray<FVecto
 	FPredictProjectilePathParams Params(20.0f, Start, OutVelocity, 3.0f, UEngineTypes::ConvertToObjectType(ECC_WorldStatic));
 	Params.ObjectTypes.Add(UEngineTypes::ConvertToObjectType(ECC_WorldDynamic));
 	TArray<AActor*> Ignored;
-	GetOwner()->GetAttachedActors(Ignored, true, true);
-	Ignored.Add(GetOwner());
+	APDHunterTrap::GetThrowerIgnoredActors(GetOwner(), Ignored);
 	Params.ActorsToIgnore.Append(Ignored);
 	FPredictProjectilePathResult Result;
-	// 도중에 막히지 않고 후보 근처 바닥에 닿아야 경로가 열린 것이다.
-	return UGameplayStatics::PredictProjectilePath(this, Params, Result)
-		&& FVector::Dist(Result.HitResult.ImpactPoint, Goal) <= 100.0f;
+	// 도중에 막히지 않고 후보 근처에 닿아야 경로가 열린 것이다.
+	if (!UGameplayStatics::PredictProjectilePath(this, Params, Result)
+		|| FVector::Dist(Result.HitResult.ImpactPoint, Goal) > 100.0f) return false;
+	// 예상 착지점도 실제 착지와 같은 판정(경사·지지면·설치 표면)을 통과해야 한다. 예측의 충돌 결과를 그대로 쓴다.
+	const APDHunterTrap* TrapDefaults = TrapClass ? TrapClass->GetDefaultObject<APDHunterTrap>() : nullptr;
+	FTransform Landing;
+	return TrapDefaults
+		&& TrapDefaults->ValidateLanding(*GetWorld(), Result.HitResult, Ignored, Landing) == EPDHunterTrapLandingResult::Valid;
 }
 
 bool UPDHunterTrapComponent::FindThrowGoal(const AActor& Target, FVector& OutGoal) const

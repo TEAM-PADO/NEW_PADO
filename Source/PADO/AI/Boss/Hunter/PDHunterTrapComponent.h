@@ -87,6 +87,7 @@ protected:
 private:
 #if WITH_DEV_AUTOMATION_TESTS
 	friend class FPDHunterTrapThrowTest;
+	friend class FPDHunterTrapLandingTest;
 #endif
 	void CancelQuery();
 	void OnQueryFinished(TSharedPtr<FEnvQueryResult> Result);
