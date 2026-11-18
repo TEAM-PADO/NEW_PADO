@@ -37,6 +37,12 @@ public:
 	/** 투척 동작을 시작한 서버 시각. 애니메이션 연결용이다. 0이면 투척 중이 아니다. */
 	UFUNCTION(BlueprintPure, Category="PADO|Boss|Hunter|Trap")
 	float GetThrowStartServerTime() const { return ThrowStartServerTime; }
+	/**
+	 * 서버. 투척 동작이 끝난(완료·취소) 뒤 무기 자세가 돌아오는 중이다. 투척 중이거나 이 동안에는 공격을 시작·발사하지 않는다.
+	 * 종료 시각은 투척이 끝날 때 한 번만 정하고, 시간이 지나면 저절로 풀린다(애니메이션 신호를 기다리지 않는다).
+	 */
+	bool IsWeaponReturning() const;
+	bool IsThrowingOrReturning() const { return IsThrowing() || IsWeaponReturning(); }
 
 protected:
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap")
@@ -61,6 +67,12 @@ protected:
 	/** 투척 동작 중 손에서 놓는 시점. 명세에 없어 시험값이다. */
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap", meta=(ClampMin="0.0", Units="s"))
 	float ReleaseSeconds = 0.4f;
+	/**
+	 * 투척 동작이 끝난 뒤 사격을 다시 허용하기까지의 무기 자세 복귀 시간(서버 시각).
+	 * ABP는 투척 클립(1.53초)을 ThrowSeconds 안에 재생하고 투척 가중치를 FInterpTo로 내린다. 그 복귀 속도에 맞춰 조정한다. 시험값.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap", meta=(ClampMin="0.0", Units="s"))
+	float WeaponReturnSeconds = 0.3f;
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap", meta=(ClampMin="0.0", Units="cm"))
 	float MinThrowDistance = 300.0f;
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Hunter|Trap", meta=(ClampMin="0.0", Units="cm"))
@@ -87,6 +99,8 @@ protected:
 private:
 #if WITH_DEV_AUTOMATION_TESTS
 	friend class FPDHunterTrapThrowTest;
+	friend class FPDHunterTrapLandingTest;
+	friend class FPDHunterShotgunGateTest;
 #endif
 	void CancelQuery();
 	void OnQueryFinished(TSharedPtr<FEnvQueryResult> Result);
@@ -114,6 +128,8 @@ private:
 	/** 투척을 시작할 때 고른 후보 위치. 손에서 놓는 순간 다시 확인한다. */
 	FVector ThrowGoal = FVector::ZeroVector;
 	bool bReleased = false;
+	/** 무기 자세 복귀가 끝나는 월드 시각(서버). 투척 종료 때만 정한다. */
+	float WeaponReturnEndTime = 0.0f;
 	/** 서버에서는 월드 시각이 GameState 서버 시각과 같다. */
 	UPROPERTY(Replicated)
 	float ThrowStartServerTime = 0.0f;

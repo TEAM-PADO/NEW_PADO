@@ -20,6 +20,26 @@
 #include "PADO/Core/PDCollisionChannels.h"
 #include "TimerManager.h"
 #include "UObject/ConstructorHelpers.h"
+#include "DrawDebugHelpers.h"
+#include "HAL/IConsoleManager.h"
+#include "PhysicalMaterials/PhysicalMaterial.h"
+#include "Kismet/GameplayStatics.h"
+#include "Sound/SoundWave.h"
+#include "Sound/SoundAttenuation.h"
+
+namespace
+{
+	TAutoConsoleVariable<int32> CVarHunterTrapLandingDebug(TEXT("PD.Hunter.TrapLandingDebug"), 0,
+		TEXT("1: 실제 착지에 실패한 덫마다 사유를 한 번 기록하고 충돌 지점을 2초 그린다. 투척 예측은 기록하지 않는다."));
+
+	/** Foliage 모듈 의존 없이 칠한 Foliage 인스턴스를 구분한다. 찾을 때까지만 다시 조회한다. */
+	bool IsFoliageInstanceComponent(const UPrimitiveComponent& Component)
+	{
+		static const UClass* FoliageClass = nullptr;
+		if (!FoliageClass) FoliageClass = FindObject<UClass>(nullptr, TEXT("/Script/Foliage.FoliageInstancedStaticMeshComponent"));
+		return FoliageClass && Component.IsA(FoliageClass);
+	}
+}
 
 UE_DEFINE_GAMEPLAY_TAG_COMMENT(TAG_PD_State_Rooted, "State.Rooted", "사냥꾼 덫에 속박됨. 점프·Traversal 차단 연결용");
 UE_DEFINE_GAMEPLAY_TAG_COMMENT(TAG_PD_State_RootProtected, "State.RootProtected", "덫 속박 해제 후 재속박 보호");
@@ -55,6 +75,9 @@ APDHunterTrap::APDHunterTrap()
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> Cube(TEXT("/Engine/BasicShapes/Cube.Cube"));
 	if (Cube.Succeeded()) Mesh->SetStaticMesh(Cube.Object);
 	Mesh->SetRelativeScale3D(FVector(0.5f, 0.5f, 0.1f));
+	static ConstructorHelpers::FObjectFinder<USoundWave> CatchAudio(
+		TEXT("/Game/PADO/AI/BluePrints/SW_AI_Trap_Catch.SW_AI_Trap_Catch"));
+	CatchSound = CatchAudio.Object;
 
 	Trigger = CreateDefaultSubobject<USphereComponent>(TEXT("Trigger"));
 	Trigger->SetupAttachment(Body);
@@ -116,13 +139,9 @@ void APDHunterTrap::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLif
 void APDHunterTrap::Launch(const FVector& Velocity)
 {
 	// 던진 사냥꾼과 든 무기에 손에서 바로 막히지 않게 한다.
-	if (AActor* Thrower = GetOwner())
-	{
-		TArray<AActor*> Ignored;
-		Thrower->GetAttachedActors(Ignored, true, true);
-		Ignored.Add(Thrower);
-		for (AActor* Actor : Ignored) Body->IgnoreActorWhenMoving(Actor, true);
-	}
+	TArray<AActor*> Ignored;
+	GetThrowerIgnoredActors(GetOwner(), Ignored);
+	for (AActor* Actor : Ignored) Body->IgnoreActorWhenMoving(Actor, true);
 	Movement->Velocity = Velocity;
 	Movement->Activate(true);
 	SetState(EPDHunterTrapState::Flying);
@@ -144,16 +163,144 @@ void APDHunterTrap::OnRep_State()
 	BP_TrapStateChanged(State);
 }
 
+void APDHunterTrap::GetThrowerIgnoredActors(const AActor* Thrower, TArray<AActor*>& OutActors)
+{
+	OutActors.Reset();
+	if (!Thrower) return;
+	Thrower->GetAttachedActors(OutActors, true, true);
+	OutActors.Add(const_cast<AActor*>(Thrower));
+}
+
+bool APDHunterTrap::IsPlaceableSurface(const FHitResult& Hit) const
+{
+	const UPrimitiveComponent* Component = Hit.GetComponent();
+	if (!Component) return false;
+	const AActor* Actor = Hit.GetActor();
+	auto HasTag = [Component, Actor](const FName Tag)
+	{
+		return !Tag.IsNone() && (Component->ComponentHasTag(Tag) || (Actor && Actor->ActorHasTag(Tag)));
+	};
+	// 태그 → 컴포넌트 종류 → 메시 경로 → 물리 표면 순서로 저렴한 것부터 본다. 이름 문자열은 보지 않는다.
+	if (HasTag(NonPlaceableSurfaceTag)) return false;
+	if (HasTag(PlaceableSurfaceTag)) return true;
+	if (bRejectFoliageInstances && IsFoliageInstanceComponent(*Component)) return false;
+	if (!NonPlaceableMeshes.IsEmpty())
+	{
+		// ISM·HISM도 StaticMeshComponent다. 인스턴스마다 메시가 같으므로 컴포넌트 단위로 충분하다.
+		const UStaticMeshComponent* MeshComponent = Cast<UStaticMeshComponent>(Component);
+		if (const UStaticMesh* HitMesh = MeshComponent ? MeshComponent->GetStaticMesh() : nullptr)
+		{
+			const FSoftObjectPath HitPath(HitMesh);
+			for (const TSoftObjectPtr<UStaticMesh>& Blocked : NonPlaceableMeshes)
+			{
+				if (Blocked.ToSoftObjectPath() == HitPath) return false;
+			}
+		}
+	}
+	if (!NonPlaceableSurfaces.IsEmpty())
+	{
+		// 물리 재질은 지지면 검사에서만 요청한다(비행 충돌 결과에는 없다).
+		if (const UPhysicalMaterial* Material = Hit.PhysMaterial.Get())
+		{
+			if (NonPlaceableSurfaces.Contains(Material->SurfaceType)) return false;
+		}
+	}
+	return true;
+}
+
+EPDHunterTrapLandingResult APDHunterTrap::CheckSurface(const FHitResult& Hit) const
+{
+	const float MinNormalZ = FMath::Cos(FMath::DegreesToRadians(FMath::Clamp(MaxLandingSlopeDegrees, 0.0f, 89.0f)));
+	// 충돌면 법선과 쓸기 법선을 함께 본다. 줄기·벽·가지 모서리에 걸친 접촉은 쓸기 법선이 기운다.
+	if (Hit.ImpactNormal.Z < MinNormalZ || Hit.Normal.Z < MinNormalZ) return EPDHunterTrapLandingResult::TooSteep;
+	return IsPlaceableSurface(Hit) ? EPDHunterTrapLandingResult::Valid : EPDHunterTrapLandingResult::NonPlaceableSurface;
+}
+
+EPDHunterTrapLandingResult APDHunterTrap::ValidateLanding(const UWorld& World, const FHitResult& Hit,
+	const TArray<AActor*>& IgnoredActors, FTransform& OutLanding) const
+{
+	// 1) 질의 없는 검사: 막힘·관통·경사·표면.
+	if (!Hit.bBlockingHit) return EPDHunterTrapLandingResult::NoHit;
+	if (Hit.bStartPenetrating) return EPDHunterTrapLandingResult::Embedded;
+	const EPDHunterTrapLandingResult HitSurface = CheckSurface(Hit);
+	if (HitSurface != EPDHunterTrapLandingResult::Valid) return HitSurface;
+
+	// 비행 충돌과 같은 채널·응답으로 질의한다. 덫 자신·던진 사냥꾼·붙은 장비는 지지면이 아니다.
+	// 기본 객체(투척 예측)에서도 같은 값이 나오도록 크기는 상대 배율로 계산한다.
+	const FVector Extent = Body->GetUnscaledBoxExtent() * Body->GetRelativeScale3D().GetAbs();
+	const ECollisionChannel Channel = Body->GetCollisionObjectType();
+	const FCollisionResponseParams Responses(Body->GetCollisionResponseToChannels());
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(PDHunterTrapLanding), false);
+	Params.AddIgnoredActors(IgnoredActors);
+	if (!HasAnyFlags(RF_ClassDefaultObject)) Params.AddIgnoredActor(this);
+	Params.bReturnPhysicalMaterial = !NonPlaceableSurfaces.IsEmpty();
+
+	// 2) 지지면: 접촉면이 만드는 평면을 기준으로, 덫 중심과 가장자리 4점 아래를 ±Gap 안에서만 짧게 본다.
+	//    중심 한 점은 가지·난간 끝에 반쯤 걸친 경우를 막지 못해 가장자리 4점을 고정으로 더한다(최대 5회).
+	//    검사 구간이 짧아 가지·수관을 건너 아래 바닥으로 옮기지 않는다.
+	const float Gap = FMath::Max(1.0f, MaxSupportGapCm);
+	const FVector Contact = Hit.ImpactPoint;
+	const FVector Normal = Hit.ImpactNormal;
+	auto PlaneZ = [&Contact, &Normal](const FVector2D& XY)
+	{
+		return Contact.Z - (Normal.X * (XY.X - Contact.X) + Normal.Y * (XY.Y - Contact.Y)) / Normal.Z;
+	};
+	// 쓸기 모양의 중심 아래가 덫 중심이다(비행 상자·예측 구 모두 같다).
+	const FVector2D Center(Hit.Location.X, Hit.Location.Y);
+	const FVector2D Probe(Extent.X * SupportProbeExtentRatio, Extent.Y * SupportProbeExtentRatio);
+	const FVector2D Offsets[] = {FVector2D::ZeroVector, {Probe.X, Probe.Y}, {Probe.X, -Probe.Y}, {-Probe.X, Probe.Y}, {-Probe.X, -Probe.Y}};
+	FHitResult CenterSupport;
+	for (int32 Index = 0; Index < UE_ARRAY_COUNT(Offsets); ++Index)
+	{
+		const FVector2D XY = Center + Offsets[Index];
+		const double ExpectedZ = PlaneZ(XY);
+		FHitResult Support;
+		const bool bHit = World.LineTraceSingleByChannel(Support, FVector(XY, ExpectedZ + Gap), FVector(XY, ExpectedZ - Gap),
+			Channel, Params, Responses);
+		if (!bHit) return Index == 0 ? EPDHunterTrapLandingResult::NoSupport : EPDHunterTrapLandingResult::EdgeUnsupported;
+		const EPDHunterTrapLandingResult SupportSurface = CheckSurface(Support);
+		if (SupportSurface != EPDHunterTrapLandingResult::Valid) return SupportSurface;
+		if (Index == 0) CenterSupport = Support;
+	}
+
+	// 3) 덫이 놓일 자리에 다른 충돌체(줄기·뿌리·벽)가 박혀 있지 않은지 한 번 확인한다(지지면에서 살짝 띄운 상자).
+	//    지지면 자체의 작은 굴곡은 위 검사가 Gap으로 허용했으므로 중심 지지 컴포넌트는 제외한다.
+	const FVector Up = CenterSupport.ImpactNormal;
+	const FQuat Rotation = FRotationMatrix::MakeFromZX(Up, FVector::ForwardVector).ToQuat();
+	const FVector Location = CenterSupport.ImpactPoint + Up * Extent.Z;
+	const FVector ProbeExtent = (Extent - FVector(1.0f)).ComponentMax(FVector(1.0f));
+	FCollisionQueryParams OverlapParams = Params;
+	OverlapParams.AddIgnoredComponent(CenterSupport.GetComponent());
+	if (World.OverlapBlockingTestByChannel(Location + Up * 2.0f, Rotation, Channel, FCollisionShape::MakeBox(ProbeExtent),
+		OverlapParams, Responses)) return EPDHunterTrapLandingResult::Embedded;
+
+	OutLanding = FTransform(Rotation, Location);
+	return EPDHunterTrapLandingResult::Valid;
+}
+
 void APDHunterTrap::HandleProjectileStop(const FHitResult& Hit)
 {
-	if (State != EPDHunterTrapState::Flying) return;
-	// 벽·천장에 막혀 멈추면 공중에서 활성화하지 않고 착지 불가로 제거한다.
-	if (Hit.ImpactNormal.Z < FloorNormalZ)
+	// 같은 정지 알림이 여러 번 와도 착지 판정·제거는 한 번만 한다.
+	if (!HasAuthority() || State != EPDHunterTrapState::Flying || IsActorBeingDestroyed()) return;
+	// 충돌만으로 착지하지 않는다. 예측과 같은 판정을 실제 충돌로 다시 본다(예상과 다른 물체에 맞았을 때 포함).
+	TArray<AActor*> Ignored;
+	GetThrowerIgnoredActors(GetOwner(), Ignored);
+	FTransform Landing;
+	const EPDHunterTrapLandingResult Result = ValidateLanding(*GetWorld(), Hit, Ignored, Landing);
+	if (Result != EPDHunterTrapLandingResult::Valid)
 	{
+		if (CVarHunterTrapLandingDebug.GetValueOnGameThread() > 0)
+		{
+			UE_LOG(LogTemp, Log, TEXT("[HunterTrap] %s landing rejected: %s on %s"), *GetName(),
+				*UEnum::GetValueAsString(Result), *GetNameSafe(Hit.GetComponent()));
+			DrawDebugSphere(GetWorld(), Hit.ImpactPoint, 15.0f, 8, FColor::Red, false, 2.0f);
+		}
+		// 착지 불가: 활성화하지 않고 기존 제거 경로로 정리한다(덫 수는 투척 컴포넌트가 유효성으로 센다).
 		Destroy();
 		return;
 	}
-	SetActorRotation(FRotationMatrix::MakeFromZX(Hit.ImpactNormal, GetActorForwardVector()).Rotator());
+	// 지지면 검사로 확인한 위치·기울기로 맞춘다(보정 폭은 Gap 이내).
+	SetActorLocationAndRotation(Landing.GetLocation(), Landing.GetRotation());
 	SetState(EPDHunterTrapState::Arming);
 	GetWorldTimerManager().SetTimer(StateTimer, this, &ThisClass::Arm, ArmSeconds);
 }
@@ -217,8 +364,25 @@ void APDHunterTrap::Capture(APDCharacterBase& Player, UAbilitySystemComponent& P
 	Player.OnDestroyed.AddDynamic(this, &ThisClass::HandleCapturedDestroyed);
 	Player.ReceiveControllerChangedDelegate.AddDynamic(this, &ThisClass::HandleCapturedControllerChanged);
 	SetState(EPDHunterTrapState::Triggered);
+	MulticastPlayCatchSound(GetActorLocation());
 	GetWorldTimerManager().SetTimer(StateTimer, this, &ThisClass::Expire, RootSeconds);
 	if (const APDHunter* Hunter = Cast<APDHunter>(GetOwner())) Hunter->GetCombatComponent()->QueueTrapShot(*this);
+}
+
+void APDHunterTrap::MulticastPlayCatchSound_Implementation(const FVector Location)
+{
+	if (GetNetMode() == NM_DedicatedServer || !CatchSound) return;
+	// 발동 이벤트에서만 만든다. 덫이 사라져도 끝까지 들리도록 부착하지 않는 위치 사운드를 사용한다.
+	CatchSoundAttenuation = NewObject<USoundAttenuation>(this);
+	FSoundAttenuationSettings& Settings = CatchSoundAttenuation->Attenuation;
+	Settings.bAttenuate = true;
+	Settings.bSpatialize = true;
+	Settings.DistanceAlgorithm = EAttenuationDistanceModel::Linear;
+	Settings.AttenuationShape = EAttenuationShape::Sphere;
+	Settings.AttenuationShapeExtents = FVector(FMath::Max(0.0f, CatchSoundInnerRadius), 0.0f, 0.0f);
+	Settings.FalloffDistance = FMath::Max(1.0f, CatchSoundFalloffDistance);
+	UGameplayStatics::PlaySoundAtLocation(this, CatchSound, Location, FRotator::ZeroRotator,
+		1.0f, 1.0f, 0.0f, CatchSoundAttenuation);
 }
 
 void APDHunterTrap::ReleaseCapture(const bool bApplyProtection)
