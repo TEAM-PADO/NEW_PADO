@@ -2,6 +2,9 @@
 #include "Misc/AutomationTest.h"
 #include "NativeGameplayTags.h"
 #include "NPC/Service/PDServiceComponent.h"
+#include "NPC/Service/PDServicePurchaseRules.h"
+#include "Item/Trait/PDItemAmmoTrait.h"
+#include "Item/Trait/PDItemMagazineTrait.h"
 #include "NPC/PDServiceNPC.h"
 #include "Character/PDPlayerController.h"
 #include "Inventory/PDInventoryComponent.h"
@@ -200,6 +203,25 @@ bool FPDServiceEconomyTest::RunTest(const FString&)
 	Request.RequestId++;
 	Request.ViewRevision = Service->RuntimeState.Revision + 1;
 	TestTrue(TEXT("Stale progress snapshot rejects without execution"), Service->HandleRequest(Request).Code == EPDServiceResultCode::StaleRevision);
+	// The same ammunition bundle rule supplies the shop preview and authoritative grant.
+	auto* Ammo = NewObject<UPDItemAmmoTrait>(Definitions[0]); Ammo->Caliber=Material; Definitions[0]->Traits.Add(Ammo);
+	Definitions[0]->MaxStackSize=60; Definitions[0]->Weight=.01f;
+	auto* Magazine = NewObject<UPDItemMagazineTrait>(Definitions[1]); Magazine->Capacity=24; Magazine->Caliber=Material;
+	Magazine->StartingAmmoItemId=Product; Definitions[1]->Traits.Add(Magazine); Definitions[1]->MaxStackSize=1;
+	Catalog=NewObject<UPDItemCatalog>();
+	if(!TestTrue(TEXT("Ammunition catalog initializes"),Catalog->Initialize(Definitions,Error))) {AddError(Error);PDTestWorldUtils::DestroyTestWorld(World);return false;}
+	Inventory->SetCatalogOverride(Catalog);
+	const auto Purchase=FPDServicePurchaseUnit::Resolve(*Catalog,ProductRow);
+	TestEqual(TEXT("One purchase means one compatible magazine"),Purchase.Items,24);
+	TestEqual(TEXT("Bundle price preserves the existing per-round price"),Purchase.Price,240);
+	State->Container=FPDItemContainer(4,0.f);State->Stash=FPDItemContainer(4,0.f);Service->RuntimeState.Money=5000;
+	Request.Service=EPDServiceType::Buy;Request.Quantity=3;
+	TestTrue(TEXT("Three ammunition bundles purchase successfully"),Send().IsSuccess());
+	TestEqual(TEXT("Three bundles grant 72 actual rounds across stacks"),Inventory->CountByItemId(Product),72);
+	TestEqual(TEXT("Only the bundled total is charged"),Service->RuntimeState.Money,int64(4280));
+	const auto BundleReceipt=Service->HandleRequest(Request);
+	TestTrue(TEXT("Bundle request replay stays successful"),BundleReceipt.IsSuccess());
+	TestEqual(TEXT("Replay never duplicates the bundled grant"),Inventory->CountByItemId(Product),72);
 	PDTestWorldUtils::DestroyTestWorld(World);
 	return true;
 }

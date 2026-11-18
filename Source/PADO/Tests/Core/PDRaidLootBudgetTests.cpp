@@ -124,8 +124,8 @@ bool FPDRaidLootBundleTest::RunTest(const FString& Parameters)
 	auto* Catalog = NewObject<UPDItemCatalog>();
 	FString Error;
 	if (!TestTrue(TEXT("Magazine fixture initializes"), Catalog->Initialize({Material, Ammunition, Gun}, Error))) { AddError(Error); return false; }
-	TestEqual(TEXT("Ammo bundle reads the actual weapon capacity"), Catalog->FindLootBundleSize(Ammo), 24);
-	TestEqual(TEXT("Ordinary materials remain individual units"), Catalog->FindLootBundleSize(MaterialA), 1);
+	TestEqual(TEXT("Ammo bundle reads the actual weapon capacity"), Catalog->FindBundleSize(Ammo), 24);
+	TestEqual(TEXT("Ordinary materials remain individual units"), Catalog->FindBundleSize(MaterialA), 1);
 	auto* Budget = NewObject<UPDRaidLootDefinition>();
 	auto& Zone = Budget->Zones.AddDefaulted_GetRef();
 	Zone.ZoneId = TEXT("Bundles");
@@ -147,6 +147,8 @@ bool FPDRaidLootBundleTest::RunTest(const FString& Parameters)
 			{
 				TestFalse(TEXT("Enough bundles fill every box"), Box.IsEmpty());
 				TestTrue(TEXT("Distributed stacks stay valid"), Box.Validate(*Catalog, Error));
+				int32 ExpectedSlot = 0;
+				for (const auto& Entry : Box.GetEntries()) TestEqual(TEXT("Initial loot has no leading or internal slot gaps"), Entry.SlotIndex, ExpectedSlot++);
 				const int32 Materials = Box.CountByItemId(MaterialA), Rounds = Box.CountByItemId(Ammo);
 				TotalMaterial += Materials; TotalAmmo += Rounds;
 				bMultipleMaterials |= Materials > 1;
@@ -260,7 +262,7 @@ bool FPDVastatiaPlaySetupTest::RunTest(const FString& Parameters)
 			}
 			for (const auto& Box : Boxes)
 				for (const auto& Entry : Box.GetEntries())
-					TestEqual(TEXT("Real loot never splits an ammo magazine"), Entry.Item.Quantity % Catalog->FindLootBundleSize(Entry.Item.ItemId), 0);
+					TestEqual(TEXT("Real loot never splits an ammo magazine"), Entry.Item.Quantity % Catalog->FindBundleSize(Entry.Item.ItemId), 0);
 		}
 	}
 	int32 Enemies = 0, Wanderers = 0;

@@ -109,7 +109,7 @@ void UPDNPCTradePage::RefreshOfferPreview()
 	Text(TEXT("ContextOwned"), FText::Format(NSLOCTEXT("PADO.NPC", "ContextOwned", "보유 {0}"), FText::AsNumber(Owned)));
 	const bool bPricesKnown = !Model->Snapshot.bPreviewOnly;
 	Text(TEXT("ContextPrice"), bPricesKnown
-		? FText::Format(NSLOCTEXT("PADO.NPC", "ContextPrice", "가격 · ◇ {0}"), FText::AsNumber(Item->UnitPrice))
+		? FText::Format(Item->UnitsPerPurchase > 1 ? NSLOCTEXT("PADO.NPC", "AmmoBundlePrice", "묶음 가격 · ◇ {0}") : NSLOCTEXT("PADO.NPC", "ContextPrice", "가격 · ◇ {0}"), FText::AsNumber(Item->UnitPrice))
 		: UPDTradeViewModel::Text(TEXT("Price.Unknown")));
 	if (UWidget* Actions = PDNPCDesigner::FindWidget(&Screen(), TEXT("ContextActions")))
 		Actions->SetVisibility(bOfferPinned ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
@@ -117,7 +117,7 @@ void UPDNPCTradePage::RefreshOfferPreview()
 		Hint->SetVisibility(bOfferPinned ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 	const bool bBusy = Screen().IsBusy();
 	const int32 Maximum = Model->GetMaxBuyQuantity();
-	Text(TEXT("ContextQuantity"), FText::AsNumber(Model->BuyQuantity));
+	Text(TEXT("ContextQuantity"), UPDTradeViewModel::DescribeQuantity(Item, Model->BuyQuantity));
 	int64 Total = 0;
 	const bool bTotalKnown = bPricesKnown && Model->GetTotalPrice(Total);
 	Text(TEXT("ContextTotal"), bTotalKnown
@@ -134,8 +134,8 @@ void UPDNPCTradePage::RefreshOfferPreview()
 	}
 	if (auto* Confirm = Cast<UPDButtonBase>(PDNPCDesigner::FindWidget(&Screen(), TEXT("ContextConfirm"))))
 	{
-		Confirm->SetButtonText(FText::Format(NSLOCTEXT("PADO.NPC", "ContextBuy", "{0}개 구매 · ◇ {1}"),
-			FText::AsNumber(Model->BuyQuantity), FText::AsNumber(bTotalKnown ? Total : 0)));
+		Confirm->SetButtonText(FText::Format(NSLOCTEXT("PADO.NPC", "ContextBuyUnit", "{0} 구매 · ◇ {1}"),
+			UPDTradeViewModel::DescribeCount(Item, Model->BuyQuantity), FText::AsNumber(bTotalKnown ? Total : 0)));
 		Confirm->SetIsEnabled(bOfferPinned && Model->CanConfirm());
 	}
 	FText Reason;

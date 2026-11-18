@@ -53,6 +53,10 @@ bool FPDNPCTradeCompositionTest::RunTest(const FString&)
 	auto* Screen = CreateWidget<UPDNPCTradeWidget>(Instance, WidgetClass);
 	TestNotNull(TEXT("Localization table referenced for cooking"), Screen->TradeTextTable.Get());
 	Screen->AddToRoot();
+	auto* VM = NewObject<UPDTradeViewModel>();
+	VM->AddToRoot();
+	VM->OnNativeRequest.AddLambda([](const FPDTradeRequest&) {});
+	Screen->ViewModel = VM; // NativeConstruct binds the same presentation notifications as the live screen.
 	const auto SlateWidget = Screen->TakeWidget();
 	TestNotNull(TEXT("Native screen composition exists for WBP child"), Screen->GetRootWidget());
 	const auto* Window = Cast<UBorder>(PDNPCDesigner::FindWidget(Screen, TEXT("Border_Window")));
@@ -63,10 +67,6 @@ bool FPDNPCTradeCompositionTest::RunTest(const FString&)
 		AddInfo(FString::Printf(TEXT("Resolved theme: %s, panel RGB %.4f %.4f %.4f"),
 			*Theme->GetPathName(), Theme->Panel.R, Theme->Panel.G, Theme->Panel.B));
 	}
-	auto* VM = NewObject<UPDTradeViewModel>();
-	VM->AddToRoot();
-	VM->OnNativeRequest.AddLambda([](const FPDTradeRequest&) {});
-	Screen->ViewModel = VM;
 	FPDTradeSnapshot State;
 	State.ShopId = TEXT("CompositionShop");
 	State.ShopName = UPDTradeViewModel::Text(TEXT("Title.Shop"));
@@ -134,6 +134,21 @@ bool FPDNPCTradeCompositionTest::RunTest(const FString&)
 		TestTrue(TEXT("Switching source clears the previous sale draft"), VM->SellLines.IsEmpty());
 		TestFalse(TEXT("Selecting items never submits a transaction"), VM->bBusy);
 		Capture(TEXT("Combined-Buy.png"));
+		const auto OriginalOffer=State.Offers[1];
+		++State.Revision;State.Offers[1].UnitsPerPurchase=30;State.Offers[1].UnitPrice=600;
+		State.Offers[1].DisplayName=FText::FromString(TEXT("라이플 일반탄"));State.Offers[1].ItemId=TEXT("Item.Id.Ammo.Rifle.Basic");
+		VM->SetSnapshot(State);
+		Offers=Cast<UUniformGridPanel>(PDNPCDesigner::FindWidget(Screen,TEXT("OfferGrid")));
+		CastChecked<UPDTradeItemButton>(Offers->GetChildAt(1))->OnClicked().Broadcast();
+		CastChecked<UPDButtonBase>(PDNPCDesigner::FindWidget(Screen,TEXT("PlusButton")))->OnClicked().Broadcast();
+		TestEqual(TEXT("Actual shop increment counts bundles"),VM->BuyQuantity,2);
+		TestTrue(TEXT("Actual shared controls expose rounds as well as bundle count"),CastChecked<UCommonTextBlock>(PDNPCDesigner::FindWidget(Screen,TEXT("QuantityLabel")))->GetText().EqualTo(UPDTradeViewModel::DescribeQuantity(&State.Offers[1],2)));
+		Capture(TEXT("Combined-AmmoBundles.png"));
+		State.Offers[1]=OriginalOffer;State.SellableStacks[0].AvailableQuantity=1;++State.Revision;VM->SetSnapshot(State);
+		TestTrue(TEXT("Singleton item can be selected for sale"),Screen->SellFromInventory(State.SellableStacks[0].EntryId,1));
+		TestEqual(TEXT("Singleton shop sale hides quantity controls"),PDNPCDesigner::FindWidget(Screen,TEXT("PlusButton"))->GetVisibility(),ESlateVisibility::Collapsed);
+		Capture(TEXT("Combined-SingletonSale.png"));
+		State.SellableStacks[0].AvailableQuantity=20;++State.Revision;VM->SetSnapshot(State);VM->ResetDraft();
 	}
 	else if (TestNotNull(TEXT("Context card exists"), Popover) && TestNotNull(TEXT("Shop has hoverable offers"), SecondOffer))
 	{
@@ -151,6 +166,14 @@ bool FPDNPCTradeCompositionTest::RunTest(const FString&)
 		const auto* ContextName = Cast<UCommonTextBlock>(PDNPCDesigner::FindWidget(Screen, TEXT("ContextName")));
 		TestTrue(TEXT("Hovering another offer cannot replace a pinned purchase"), ContextName && ContextName->GetText().EqualTo(State.Offers[1].DisplayName));
 		Capture(TEXT("Buy-Pinned.png"));
+		++State.Revision;State.Offers[1].UnitsPerPurchase=30;State.Offers[1].UnitPrice=600;
+		VM->SetSnapshot(State);VM->SetBuyQuantity(2);
+		const auto* BundleQuantity=Cast<UCommonTextBlock>(PDNPCDesigner::FindWidget(Screen,TEXT("ContextQuantity")));
+		if(BundleQuantity && BundleQuantity->IsVisible())
+		{
+			TestTrue(TEXT("Real purchase card identifies bundles and actual rounds"),BundleQuantity->GetText().EqualTo(UPDTradeViewModel::DescribeQuantity(&State.Offers[1],2)));
+			Capture(TEXT("Buy-AmmoBundles.png"));
+		}
 		auto* Maximum = Cast<UPDButtonBase>(PDNPCDesigner::FindWidget(Screen, TEXT("ContextMax")));
 		if (TestNotNull(TEXT("Pinned purchase supports maximum quantity"), Maximum)) Maximum->OnClicked().Broadcast();
 		TestEqual(TEXT("Maximum respects available credits and quantity"), VM->BuyQuantity, VM->GetMaxBuyQuantity());

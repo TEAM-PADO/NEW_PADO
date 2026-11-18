@@ -1,4 +1,5 @@
 #include "NPC/Service/PDServiceComponent.h"
+#include "NPC/Service/PDServicePurchaseRules.h"
 #include "Character/PDPlayerController.h"
 #include "GameFramework/PlayerState.h"
 #include "Inventory/PDInventoryComponent.h"
@@ -76,8 +77,11 @@ FPDServiceResult UPDServiceComponent::ExecuteEconomy(const FPDServiceRequest& Re
 		int64 GrantCount = Request.Quantity;
 		if (Request.Service == EPDServiceType::Buy)
 		{
-			if (Row->BuyPrice <= 0) return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Invalid purchase price"));
-			const int64 Cost = static_cast<int64>(Row->BuyPrice) * Request.Quantity;
+			const auto Unit = FPDServicePurchaseUnit::Resolve(*Catalog, *Row);
+			if (!Unit.IsValid() || Request.Quantity < 1 || Request.Quantity > Unit.Maximum)
+				return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Invalid purchase unit or quantity"));
+			GrantCount = int64(Unit.Items) * Request.Quantity;
+			const int64 Cost = int64(Unit.Price) * Request.Quantity;
 			if (RuntimeState.Money < Cost) return Fail(EPDServiceResultCode::NotEnoughMoney, TEXT("Not enough money"));
 			MoneyDelta = -Cost;
 		}

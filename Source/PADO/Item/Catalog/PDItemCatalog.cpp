@@ -177,7 +177,7 @@ TArray<const UPDItemDefinition*> UPDItemCatalog::FindAmmoFor(const UPDItemMagazi
 	return Result;
 }
 
-int32 UPDItemCatalog::FindLootBundleSize(FGameplayTag ItemId) const
+int32 UPDItemCatalog::FindBundleSize(FGameplayTag ItemId) const
 {
 	const UPDItemDefinition* Definition = FindDefinition(ItemId);
 	if (!Definition) return 0;
