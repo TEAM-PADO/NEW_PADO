@@ -16,5 +16,12 @@ Map.Teammate,파티원
 Map.Ping,파티 핑
 Map.Extraction,탈출 지점
 Map.Close,M / TAB / ESC  닫기
+Map.MyLocation,내 위치
+Map.North,북 ↑
+Map.EntireMap,전체 지도
+Map.ShowLegend,범례 +
+Map.HideLegend,범례 −
+Quest.Show,의뢰 +
+Quest.Hide,의뢰 −
 Quest.Count,{0} / {1}
 Quest.UnknownCount,- / {0}

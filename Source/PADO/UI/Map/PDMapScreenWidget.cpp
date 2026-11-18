@@ -3,21 +3,43 @@
 
 #include "CommonTextBlock.h"
 #include "Components/Border.h"
+#include "Components/Button.h"
 #include "Components/ScrollBox.h"
 #include "Components/VerticalBox.h"
 #include "Components/WidgetSwitcher.h"
 #include "Components/CanvasPanelSlot.h"
-#include "Components/SizeBox.h"
+#include "Layout/ArrangedChildren.h"
 #include "Components/NativeWidgetHost.h"
 #include "Widgets/SLeafWidget.h"
 #include "Core/Raid/PDRaidGameState.h"
 #include "Engine/World.h"
 #include "UI/Common/PDUIAuthoredLayout.h"
 #include "UI/Map/PDMapUIUtils.h"
+#include "UI/Map/PDMapStyle.h"
 #include "UI/PDUISettings.h"
 
 namespace
 {
+	// Ask Slate to arrange the authored tree for this frame. Reading cached child
+	// geometry lags a resize; reimplementing panel layout ignores designer changes.
+	bool FindArrangedGeometry(const SWidget& Root,const FGeometry& Geometry,const SWidget& Target,FGeometry& Result)
+	{
+		if (&Root==&Target) {Result=Geometry;return true;}
+		FArrangedChildren Children(EVisibility::Visible);
+		Root.ArrangeChildren(Geometry,Children);
+		for (int32 Index=0;Index<Children.Num();++Index)
+		{
+			const auto& Child=Children[Index];
+			if (FindArrangedGeometry(Child.Widget.Get(),Child.Geometry,Target,Result)) return true;
+		}
+		return false;
+	}
+	bool ResolveAuthoredGeometry(const UUserWidget& Screen,const UWidget* Widget,const FGeometry& Geometry,FGeometry& Result)
+	{
+		const auto Root=Screen.GetCachedWidget();
+		const auto Target=Widget ? Widget->GetCachedWidget() : nullptr;
+		return Root.IsValid() && Target.IsValid() && FindArrangedGeometry(*Root,Geometry,*Target,Result);
+	}
 	/** A real child paint layer: the authored quest/legend siblings render above it. */
 	class SPDMapDrawing final : public SLeafWidget
 	{
@@ -43,7 +65,6 @@ UPDMapScreenWidget::UPDMapScreenWidget(const FObjectInitializer& ObjectInitializ
 	QuestPage = CreateDefaultSubobject<UPDMapQuestPage>(TEXT("QuestPage"));
 	InputMode = EPDUIInputMode::Menu;
 	bIsBackHandler = true;
-	PingFont.Size=13;
 	SetIsFocusable(true);
 	SetClipping(EWidgetClipping::ClipToBounds);
 }
@@ -51,6 +72,11 @@ UPDMapScreenWidget::UPDMapScreenWidget(const FObjectInitializer& ObjectInitializ
 TSharedRef<SWidget> UPDMapScreenWidget::RebuildWidget()
 {
 	PDUIAuthored::Install(*this,TEXT("/Game/PADO/UI/Map/WBP_MapScreen.WBP_MapScreen_C"));
+	// Native callers install the same WBP tree and use its style selection as well.
+	// Blueprint instances keep their own authored selection, including an intentionally empty one.
+	if (!MapStyle && !GetClass()->HasAnyClassFlags(CLASS_CompiledFromBlueprint))
+		if (const auto* Authored=LoadClass<UPDMapScreenWidget>(nullptr,TEXT("/Game/PADO/UI/Map/WBP_MapScreen.WBP_MapScreen_C")))
+			MapStyle=Authored->GetDefaultObject<UPDMapScreenWidget>()->MapStyle;
 #define PD_MAP_BIND(Name,Type) Name=PDUIAuthored::Find<Type>(*this,TEXT(#Name))
 	PD_MAP_BIND(BodySwitcher,UWidgetSwitcher);
 	PD_MAP_BIND(MapViewport,UWidget);
@@ -63,6 +89,11 @@ TSharedRef<SWidget> UPDMapScreenWidget::RebuildWidget()
 	PD_MAP_BIND(ObjectiveTemplate,UCommonTextBlock);
 	PD_MAP_BIND(ObjectiveRowTemplate,UBorder);
 	PD_MAP_BIND(QuestPanel,UWidget);
+	PD_MAP_BIND(LegendPanel,UWidget);
+	PD_MAP_BIND(Button_ToggleQuests,UButton);
+	PD_MAP_BIND(Button_ToggleLegend,UButton);
+	PD_MAP_BIND(Button_CenterOnPlayer,UButton);
+	PD_MAP_BIND(Button_ShowEntireMap,UButton);
 #undef PD_MAP_BIND
 	if (auto* Host=Cast<UNativeWidgetHost>(GetWidgetFromName(TEXT("MapDrawing"))))
 		Host->SetContent(SNew(SPDMapDrawing).Screen(this).Viewport(Viewport.Get()));
@@ -79,12 +110,61 @@ void UPDMapScreenWidget::NativeConstruct()
 	QuestPage->Open();
 	if (BodySwitcher) BodySwitcher->SetActiveWidgetIndex(0);
 	if (Text_Hint) Text_Hint->SetText(PDMapUI::Text(TEXT("Map.Hint")));
+	if (Button_ToggleQuests) Button_ToggleQuests->OnClicked.AddUniqueDynamic(this, &ThisClass::ToggleQuests);
+	if (Button_ToggleLegend) Button_ToggleLegend->OnClicked.AddUniqueDynamic(this, &ThisClass::ToggleLegend);
+	if (Button_CenterOnPlayer) Button_CenterOnPlayer->OnClicked.AddUniqueDynamic(this, &ThisClass::CenterOnPlayer);
+	if (Button_ShowEntireMap) Button_ShowEntireMap->OnClicked.AddUniqueDynamic(this, &ThisClass::ShowEntireMap);
+	ResetOpeningView();
 }
 
 void UPDMapScreenWidget::NativeOnActivated()
 {
 	Super::NativeOnActivated();
 	QuestPage->Open();
+	ResetOpeningView();
+}
+
+void UPDMapScreenWidget::ResetOpeningView()
+{
+	if (QuestPanel) QuestPanel->SetVisibility(ESlateVisibility::Collapsed);
+	if (LegendPanel) LegendPanel->SetVisibility(ESlateVisibility::Collapsed);
+	RefreshPanelControls();
+	bFocusPlayerOnNextTick = true;
+}
+
+void UPDMapScreenWidget::RefreshPanelControls()
+{
+	if (auto* Label = Cast<UCommonTextBlock>(GetWidgetFromName(TEXT("Text_ToggleQuests"))))
+		Label->SetText(PDMapUI::Text(QuestPanel && QuestPanel->IsVisible() ? TEXT("Quest.Hide") : TEXT("Quest.Show")));
+	if (auto* Label = Cast<UCommonTextBlock>(GetWidgetFromName(TEXT("Text_ToggleLegend"))))
+		Label->SetText(PDMapUI::Text(LegendPanel && LegendPanel->IsVisible() ? TEXT("Map.HideLegend") : TEXT("Map.ShowLegend")));
+	const bool bHasMap = Viewport->GetMap() != nullptr;
+	if (Button_CenterOnPlayer) Button_CenterOnPlayer->SetIsEnabled(bHasMap && GetOwningPlayer());
+	if (Button_ShowEntireMap) Button_ShowEntireMap->SetIsEnabled(bHasMap);
+}
+
+void UPDMapScreenWidget::ToggleQuests()
+{
+	if (QuestPanel) QuestPanel->SetVisibility(QuestPanel->IsVisible() ? ESlateVisibility::Collapsed : ESlateVisibility::Visible);
+	RefreshPanelControls();
+}
+
+void UPDMapScreenWidget::ToggleLegend()
+{
+	if (LegendPanel) LegendPanel->SetVisibility(LegendPanel->IsVisible() ? ESlateVisibility::Collapsed : ESlateVisibility::Visible);
+	RefreshPanelControls();
+}
+
+void UPDMapScreenWidget::CenterOnPlayer()
+{
+	bFocusPlayerOnNextTick = false;
+	Viewport->FocusOnPlayer();
+}
+
+void UPDMapScreenWidget::ShowEntireMap()
+{
+	bFocusPlayerOnNextTick = false;
+	Viewport->ShowEntireMap();
 }
 
 void UPDMapScreenWidget::NativeOnDeactivated()
@@ -105,6 +185,11 @@ void UPDMapScreenWidget::NativeTick(const FGeometry& MyGeometry, const float InD
 {
 	Super::NativeTick(MyGeometry, InDeltaTime);
 	Viewport->UpdateMapGeometry(MyGeometry);
+	if (bFocusPlayerOnNextTick)
+	{
+		Viewport->FocusOnPlayer();
+		bFocusPlayerOnNextTick = false;
+	}
 	Viewport->ClampView();
 	UpdateOutsideBlur(MyGeometry);
 	QuestPage->RefreshSources();
@@ -170,58 +255,27 @@ FReply UPDMapScreenWidget::NativeOnMouseWheel(const FGeometry& InGeometry, const
 
 bool UPDMapScreenWidget::IsInsideQuestArea(const FGeometry& Geometry,const FVector2D& ScreenPosition) const
 {
-	if (!QuestPanel) return false;
+	if (!QuestPanel || !QuestPanel->IsVisible()) return false;
 	FBox2D Bounds;
 	if (ResolveCanvasArea(QuestPanel,Geometry,Bounds)) return Bounds.IsInsideOrOn(Geometry.AbsoluteToLocal(ScreenPosition));
 	return QuestPanel->GetCachedGeometry().IsUnderLocation(ScreenPosition);
 }
 
+float UPDMapScreenWidget::GetDesignScale(const FGeometry& Geometry) const
+{
+	FGeometry Composition;
+	return ResolveAuthoredGeometry(*this,GetWidgetFromName(TEXT("MapComposition")),Geometry,Composition)
+		? Composition.GetAccumulatedLayoutTransform().GetScale()/FMath::Max(Geometry.GetAccumulatedLayoutTransform().GetScale(),UE_SMALL_NUMBER)
+		: 1.f;
+}
+
 bool UPDMapScreenWidget::ResolveCanvasArea(const UWidget* Widget,const FGeometry& Geometry,FBox2D& Bounds) const
 {
-	if (!Widget) return false;
-	const FVector2D Allotted=Geometry.GetLocalSize();
-	FVector2D Design=Allotted; float Scale=1.f;
-	if (const auto* Reference=Cast<USizeBox>(GetWidgetFromName(TEXT("Size_MapDesign"))))
-	{
-		const FVector2D Size(Reference->GetWidthOverride(),Reference->GetHeightOverride());
-		if (Size.X>0 && Size.Y>0) { Design=Size;Scale=FMath::Min(Allotted.X/Size.X,Allotted.Y/Size.Y); }
-	}
-	TFunction<bool(const UWidget*,FBox2D&)> Resolve;
-	Resolve=[&](const UWidget* Current,FBox2D& Result)
-	{
-		if (!Current) return false;
-		if (Current->GetFName()==TEXT("MapComposition"))
-		{
-			const FVector2D Origin=(Allotted-Design*Scale)*.5f;
-			Result=FBox2D(Origin,Origin+Design*Scale);return true;
-		}
-		const auto* Parent=Current->GetParent();FBox2D ParentBounds;
-		if (!Resolve(Parent,ParentBounds)) return false;
-		if (const auto* Border=Cast<UBorder>(Parent))
-		{
-			const auto Padding=Border->GetPadding();
-			ParentBounds.Min+=FVector2D(Padding.Left,Padding.Top)*Scale;
-			ParentBounds.Max-=FVector2D(Padding.Right,Padding.Bottom)*Scale;
-		}
-		if (const auto* Layout=Cast<UCanvasPanelSlot>(Current->Slot))
-		{
-			const auto Anchors=Layout->GetAnchors();const auto Offsets=Layout->GetOffsets();
-			const FVector2D Whole=ParentBounds.GetSize();
-			const FVector2D Span=Whole*(FVector2D(Anchors.Maximum)-FVector2D(Anchors.Minimum));
-			FVector2D Size(Anchors.IsStretchedHorizontal()?Span.X-(Offsets.Left+Offsets.Right)*Scale:Offsets.Right*Scale,
-				Anchors.IsStretchedVertical()?Span.Y-(Offsets.Top+Offsets.Bottom)*Scale:Offsets.Bottom*Scale);
-			if (Layout->GetAutoSize())
-			{
-				const FVector2D Desired=Current->GetDesiredSize()*Scale;
-				if (!Anchors.IsStretchedHorizontal() && Desired.X>0) Size.X=Desired.X;
-				if (!Anchors.IsStretchedVertical() && Desired.Y>0) Size.Y=Desired.Y;
-			}
-			const FVector2D Origin=ParentBounds.Min+Whole*FVector2D(Anchors.Minimum)+FVector2D(Offsets.Left,Offsets.Top)*Scale-Size*FVector2D(Layout->GetAlignment());
-			Result=FBox2D(Origin,Origin+Size);return true;
-		}
-		Result=ParentBounds;return true;
-	};
-	return Resolve(Widget,Bounds);
+	FGeometry Arranged;
+	if (!ResolveAuthoredGeometry(*this,Widget,Geometry,Arranged)) return false;
+	Bounds=FBox2D(Geometry.AbsoluteToLocal(Arranged.LocalToAbsolute(FVector2D::ZeroVector)),
+		Geometry.AbsoluteToLocal(Arranged.LocalToAbsolute(Arranged.GetLocalSize())));
+	return true;
 }
 
 void UPDMapScreenWidget::UpdateOutsideBlur(const FGeometry& Geometry)

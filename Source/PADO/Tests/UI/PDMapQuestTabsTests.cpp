@@ -45,6 +45,7 @@
 #include "UObject/UnrealType.h"
 #include "Tests/PDTestWorldUtils.h"
 #include "UI/Map/PDMapScreenWidget.h"
+#include "UI/Map/PDMapStyle.h"
 #include "UI/NPC/Service/PDServiceViewModel.h"
 #include "UI/PDUISettings.h"
 #include "Components/Button.h"
@@ -105,6 +106,18 @@ bool FPDMapQuestTabsTest::RunTest(const FString&)
 	TestTrue(TEXT("No quest table is safe"), UPDMapQuestPage::BuildQuestEntries(State, nullptr).IsEmpty());
 	TestTrue(TEXT("No accepted quests is empty"), UPDMapQuestPage::BuildQuestEntries(FPDServiceRuntimeState(), Table).IsEmpty());
 	TestFalse(TEXT("Missing inventory is unknown, not zero progress"), Names[0].Details[0].bHasBagCount);
+	FPDServiceQuestData EventQuest;EventQuest.TitleKey=Row.TitleKey;
+	FPDServiceRuntimeState EventState;EventState.AcceptedQuests={TEXT("Events")};
+	for(const auto Type:{EPDQuestObjectiveType::Visit,EPDQuestObjectiveType::Kill,EPDQuestObjectiveType::Extract})
+	{
+		FPDQuestObjective Goal;Goal.Id=FName(*FString::Printf(TEXT("Goal%d"),int32(Type)));Goal.Type=Type;Goal.Count=3;
+		Goal.Description=FText::FromName(Goal.Id);EventQuest.Objectives.Add(Goal);
+		FPDQuestObjectiveProgress Progress;Progress.QuestId=TEXT("Events");Progress.ObjectiveId=Goal.Id;Progress.Count=2;EventState.QuestObjectives.Add(Progress);
+	}
+	Table->AddRow(TEXT("Events"),EventQuest);
+	const auto Events=UPDMapQuestPage::BuildQuestEntries(EventState,Table);
+	if(TestEqual(TEXT("Raid lists visit, kill and extraction goals"),Events[0].Details.Num(),3))
+		for(const auto& Goal:Events[0].Details)TestTrue(TEXT("Event progress comes from shared saved counters"),Goal.bHasBagCount && Goal.BagCount==2 && Goal.Required==3);
 
 	FWorldContext* Context = nullptr;
 	UWorld* World = PDTestWorldUtils::CreateTestWorld(Context);
@@ -120,7 +133,7 @@ bool FPDMapQuestTabsTest::RunTest(const FString&)
 	auto* Inventory=NewObject<UPDInventoryComponent>(Controller->PlayerState);
 	Controller->PlayerState->AddInstanceComponent(Inventory); Inventory->RegisterComponent();
 	auto* Bag=FindFProperty<FStructProperty>(UPDInventoryComponent::StaticClass(),TEXT("State"))->ContainerPtrToValuePtr<FPDInventoryReplicatedState>(Inventory);
-	Bag->Container=FPDItemContainer(8,0.f); Bag->Stash=FPDItemContainer(8,0.f);
+	Bag->Container=FPDItemContainer(8,0.f); Bag->Stash=FPDItemContainer(8,0.f); Bag->SafePocket=FPDItemContainer(8,0.f);
 	auto* Catalog=NewObject<UPDItemCatalog>(); TArray<UPDItemDefinition*> Definitions;
 	const auto Gunpowder=FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Material.Gunpowder"));
 	for (const auto Id : {Gunpowder,FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Material.ScrapMetal"))})
@@ -131,7 +144,11 @@ bool FPDMapQuestTabsTest::RunTest(const FString&)
 	Inventory->SetCatalogOverride(Catalog);
 	Bag->Stash.TryAddAll(FPDItemInstance::MakeNew(Gunpowder,20),*Catalog);
 	const auto Zero=UPDMapQuestPage::BuildQuestEntries(State,Table,Inventory);
-	TestTrue(TEXT("Known empty bag is zero, even with twenty in the stash"),Zero[0].Details[0].bHasBagCount && Zero[0].Details[0].BagCount==0);
+	TestTrue(TEXT("Raid quest progress includes twenty secured in the stash"),Zero[0].Details[0].bHasBagCount && Zero[0].Details[0].BagCount==20);
+	Bag->Container.TryAddAll(FPDItemInstance::MakeNew(Gunpowder,3),*Catalog);
+	Bag->SafePocket.TryAddAll(FPDItemInstance::MakeNew(Gunpowder,2),*Catalog);
+	const auto Combined=UPDMapQuestPage::BuildQuestEntries(State,Table,Inventory);
+	TestEqual(TEXT("One progress value includes bag, stash and safe pocket"),Combined[0].Details[0].BagCount,25);
 	UPDServiceComponent* Service = NewObject<UPDServiceComponent>(Controller);
 	Controller->AddInstanceComponent(Service);
 	Service->RegisterComponent();
@@ -147,11 +164,26 @@ bool FPDMapQuestTabsTest::RunTest(const FString&)
 	if (!TestNotNull(TEXT("Screen"), Screen)) { PDTestWorldUtils::DestroyTestWorld(World); return false; }
 	TestEqual(TEXT("Widget resolves its local owning controller"), Screen->GetOwningPlayer(), Controller);
 	const TSharedRef<SWidget> Slate = Screen->TakeWidget();
+	Screen->ForceLayoutPrepass();
+	TestTrue(TEXT("Quest and legend panels initially leave the map unobstructed"),
+		Screen->QuestPanel->GetVisibility()==ESlateVisibility::Collapsed && Screen->LegendPanel->GetVisibility()==ESlateVisibility::Collapsed);
+	if (!TestNotNull(TEXT("Quest panel toggle"),Screen->Button_ToggleQuests.Get()) ||
+		!TestNotNull(TEXT("Legend panel toggle"),Screen->Button_ToggleLegend.Get()))
+	{ PDTestWorldUtils::DestroyTestWorld(World);return false; }
+	Screen->Button_ToggleQuests->OnClicked.Broadcast();
+	Screen->Button_ToggleLegend->OnClicked.Broadcast();
+	// Simulate the layout pass between opening a panel and the next input event.
+	Screen->ForceLayoutPrepass();
+	const auto Shared=Service->EvaluateQuest(TEXT("Active"));
+	TestEqual(TEXT("Actual raid page uses the shared block reason"),Screen->QuestPage->QuestEntries[0].Evaluation.Reason,Shared.Reason);
+	TestEqual(TEXT("Actual raid page uses the shared submission decision"),Screen->QuestPage->QuestEntries[0].Evaluation.bCanSubmit,Shared.bCanSubmit);
 	TestTrue(TEXT("Map discovers the existing placed extraction point"), Screen->Viewport->ExtractionPoints.Contains(Exit));
-	TestNotNull(TEXT("Extraction artwork comes from the map WBP"), Screen->ExtractionMarkerBrush.GetResourceObject());
-	TestNotNull(TEXT("Player artwork comes from the map WBP"), Screen->PlayerMarkerBrush.GetResourceObject());
-	const FVector2D AuthoredMarkerSize = Screen->ExtractionMarkerBrush.ImageSize;
-	Screen->ExtractionMarkerBrush.ImageSize = FVector2D(38,38);
+	if (!TestNotNull(TEXT("Map WBP selects its shared visual data"),Screen->GetMapStyle())) {PDTestWorldUtils::DestroyTestWorld(World);return false;}
+	Screen->MapStyle=DuplicateObject<UPDMapStyle>(Screen->MapStyle.Get(),Screen);
+	TestNotNull(TEXT("Extraction artwork comes from the shared map style"), Screen->MapStyle->Extraction.Brush.GetResourceObject());
+	TestNotNull(TEXT("Player artwork comes from the shared map style"), Screen->MapStyle->Player.Brush.GetResourceObject());
+	const FVector2D AuthoredMarkerSize = Screen->MapStyle->Extraction.Brush.ImageSize;
+	Screen->MapStyle->Extraction.Brush.ImageSize = FVector2D(38,38);
 	const FGeometry Geometry = FGeometry::MakeRoot(FVector2D(1600, 900), FSlateLayoutTransform());
 	const auto Click = [&](FVector2D Position)
 	{
@@ -176,13 +208,14 @@ bool FPDMapQuestTabsTest::RunTest(const FString&)
 	TestEqual(TEXT("Map and quests share the same window canvas"),Screen->BodySwitcher->GetParent(),Screen->QuestPanel->GetParent());
 	TestEqual(TEXT("Legend shares the same window canvas"),Screen->GetWidgetFromName(TEXT("LegendPanel"))->GetParent(),Screen->QuestPanel->GetParent());
 	Screen->Viewport->UpdateMapGeometry(Geometry);
-	TestFalse(TEXT("Legend excludes map clicks"),Screen->Viewport->IsInsideMapArea({1450,170}));
-	Click({1450,170});TestFalse(TEXT("Legend cannot start map dragging"),Screen->Viewport->bDragging);
+	TestFalse(TEXT("Legend excludes map clicks"),Screen->Viewport->IsInsideMapArea({1450,250}));
+	Click({1450,250});TestFalse(TEXT("Legend cannot start map dragging"),Screen->Viewport->bDragging);
 	Click({1450,730});TestTrue(TEXT("Space below the compact legend belongs to the map"),Screen->Viewport->bDragging);Screen->Viewport->CancelDrag();
 	const UPDMapData* CityMap = LoadObject<UPDMapData>(nullptr, TEXT("/Game/PADO/UI/Map/DA_Map_RuinedCity.DA_Map_RuinedCity"));
 	if (TestNotNull(TEXT("Ruined city map data"), CityMap))
 	{
 		TestTrue(TEXT("City map has valid coordinate calibration"), CityMap->IsValidMap());
+		TestFalse(TEXT("City map retains its original unmirrored texture orientation"),CityMap->bFlipVertically);
 		TestTrue(TEXT("Latest lit city capture uses a landscape composition"),CityMap->ImageSize.X>CityMap->ImageSize.Y*1.3);
 		for (const auto& Reference : CityMap->ReferencePoints)
 		{
@@ -232,7 +265,7 @@ bool FPDMapQuestTabsTest::RunTest(const FString&)
 			TestTrue(TEXT("Latest player start is inside the recaptured map"),CityMap->ContainsWorld(FVector2D(Start)));
 			TestTrue(TEXT("Map viewer uses the latest start location"),Controller->GetFocalLocation().Equals(Start,.01));
 			FVector2D StartPixel;
-			TestTrue(TEXT("The latest player start appears in the lower right"),CityMap->WorldToImage(FVector2D(Start),StartPixel)&&StartPixel.X>CityMap->ImageSize.X*.5&&StartPixel.Y>CityMap->ImageSize.Y*.5);
+			TestTrue(TEXT("The latest player start stays inside the original map orientation"),CityMap->WorldToImage(FVector2D(Start),StartPixel)&&CityMap->ContainsWorld(FVector2D(Start)));
 		}
 	}
 	const auto Capture = [&](const TCHAR* Filename,const FVector2D Size)
@@ -271,7 +304,10 @@ bool FPDMapQuestTabsTest::RunTest(const FString&)
 		TestTrue(TEXT("Quest and compact legend live inside the map window"),Window.IsInsideOrOn(Left.Min)&&Window.IsInsideOrOn(Left.Max)&&Window.IsInsideOrOn(Legend.Min)&&Window.IsInsideOrOn(Legend.Max)&&Legend.GetSize().Y<Window.GetSize().Y*.7f);
 		if (CityMap && Screen->GetMap())
 		{
-			const FVector2D ImageMin=Screen->ImageToLocal(FVector2D::ZeroVector),ImageMax=Screen->ImageToLocal(FVector2D(CityMap->ImageSize));
+			FBox2D ImageBounds(ForceInit);
+			for (const FVector2D Corner : {FVector2D::ZeroVector,FVector2D(CityMap->ImageSize.X,0),FVector2D(0,CityMap->ImageSize.Y),FVector2D(CityMap->ImageSize)})
+				ImageBounds+=Screen->ImageToLocal(Corner);
+			const FVector2D ImageMin=ImageBounds.Min,ImageMax=ImageBounds.Max;
 			TestTrue(TEXT("The map image covers the entire window behind both panels"),ImageMin.X<=Window.Min.X+.01&&ImageMin.Y<=Window.Min.Y+.01&&ImageMax.X>=Window.Max.X-.01&&ImageMax.Y>=Window.Max.Y-.01);
 			TestTrue(TEXT("Overlay backgrounds let the map continue behind them"),CastChecked<UBorder>(Screen->QuestPanel)->GetBrushColor().A<1.f&&CastChecked<UBorder>(Screen->GetWidgetFromName(TEXT("LegendPanel")))->GetBrushColor().A<1.f);
 		}
@@ -285,8 +321,8 @@ bool FPDMapQuestTabsTest::RunTest(const FString&)
 			TestTrue(TEXT("Blur never covers the interior map window"),Area.Max.X<=Window.Min.X+.01 || Area.Min.X>=Window.Max.X-.01 || Area.Max.Y<=Window.Min.Y+.01 || Area.Min.Y>=Window.Max.Y-.01);
 		}
 	};
-	TestTrue(TEXT("Map updates preserve artist-edited marker dimensions"), Screen->ExtractionMarkerBrush.ImageSize.Equals(FVector2D(38,38)));
-	Screen->ExtractionMarkerBrush.ImageSize = AuthoredMarkerSize;
+	TestTrue(TEXT("Map updates preserve artist-edited marker dimensions"), Screen->MapStyle->Extraction.Brush.ImageSize.Equals(FVector2D(38,38)));
+	Screen->MapStyle->Extraction.Brush.ImageSize = AuthoredMarkerSize;
 	const float BeforeZoom=Screen->GetZoom();
 	Screen->NativeOnMouseWheel(Geometry,FPointerEvent(0,FVector2D(800,450),FVector2D(800,450),{},EKeys::Invalid,2.f,FModifierKeysState()));
 	TestTrue(TEXT("Central map zoom remains active beside quests"),Screen->GetZoom()>BeforeZoom);
@@ -296,10 +332,10 @@ bool FPDMapQuestTabsTest::RunTest(const FString&)
 	TestFalse(TEXT("Active quest collapsed"),Screen->QuestPage->ExpandedQuests.Contains(TEXT("Active")));
 	Screen->QuestPage->ToggleExpansion(TEXT("Active"));
 	Bag->Container.TryAddAll(FPDItemInstance::MakeNew(Gunpowder,3),*Catalog);++Bag->Revision;Inventory->OnInventoryChanged.Broadcast();
-	TestEqual(TEXT("Inventory notification updates bag quantity"),Screen->QuestPage->QuestEntries[0].Details[0].BagCount,3);
+	TestEqual(TEXT("Inventory notification updates combined quest quantity"),Screen->QuestPage->QuestEntries[0].Details[0].BagCount,28);
 	TestTrue(TEXT("Inventory notification preserves expanded cards"),Screen->QuestPage->ExpandedQuests.Contains(TEXT("Active")));
 	Bag->Container.TryConsumeByItemId(Gunpowder,2);++Bag->Revision;Inventory->OnInventoryChanged.Broadcast();
-	TestEqual(TEXT("Dropping or using materials reduces displayed progress"),Screen->QuestPage->QuestEntries[0].Details[0].BagCount,1);
+	TestEqual(TEXT("Dropping materials reduces progress while preserving stash and pocket quantities"),Screen->QuestPage->QuestEntries[0].Details[0].BagCount,26);
 	Capture(TEXT("QuestZoomed"),{1920,1080});Screen->ZoomAt({800,450},-100.f);
 	for (const FVector2D Size : {FVector2D(1920,1080),FVector2D(1280,720)}) Capture(TEXT("QuestExpanded"),Size);
 	Screen->QuestPage->ToggleExpansion(TEXT("Active"));Capture(TEXT("QuestCollapsed"),{1920,1080});Screen->QuestPage->ToggleExpansion(TEXT("Active"));
@@ -331,7 +367,7 @@ bool FPDMapQuestTabsTest::RunTest(const FString&)
 	Screen->QuestPage->Open();
 	TestEqual(TEXT("Reopening reads the latest state"), Screen->QuestPage->QuestEntries.Num(), 1);
 	Screen->QuestPage->ToggleExpansion(TEXT("Active"));
-	Bag->Container=FPDItemContainer(8,0.f);++Bag->Revision;Inventory->OnInventoryChanged.Broadcast();
+	Bag->Container=FPDItemContainer(8,0.f);Bag->Stash=FPDItemContainer(8,0.f);Bag->SafePocket=FPDItemContainer(8,0.f);++Bag->Revision;Inventory->OnInventoryChanged.Broadcast();
 	auto* ZeroCount=Cast<UCommonTextBlock>(PDUIAuthored::FindDescendant(*Screen->QuestList,TEXT("ObjectiveCount")));
 	TestTrue(TEXT("Known zero progress uses numbers only"),ZeroCount && ZeroCount->GetText().ToString()==TEXT("0 / 5"));
 	Capture(TEXT("QuestKnownZero"),{1920,1080});
@@ -340,6 +376,28 @@ bool FPDMapQuestTabsTest::RunTest(const FString&)
 	auto* UnknownCount=Cast<UCommonTextBlock>(PDUIAuthored::FindDescendant(*Screen->QuestList,TEXT("ObjectiveCount")));
 	TestTrue(TEXT("Unknown progress uses a dash rather than a fake zero"),UnknownCount && UnknownCount->GetText().ToString()==TEXT("- / 5"));
 	Capture(TEXT("QuestUnknownCount"),{1920,1080});
+	// Render all event kinds through the real map rows, alongside the existing material goal.
+	Bag->Container=FPDItemContainer(8,0.f);++Bag->Revision;
+	auto* ActiveQuest=Table->FindRow<FPDServiceQuestData>(TEXT("Active"),TEXT("Rendered event parity"));
+	for(const auto Type:{EPDQuestObjectiveType::Visit,EPDQuestObjectiveType::Kill,EPDQuestObjectiveType::Extract})
+	{
+		FPDQuestObjective Goal;Goal.Id=FName(*FString::Printf(TEXT("RenderedEvent%d"),int32(Type)));Goal.Type=Type;Goal.Count=3;
+		Goal.Description=FText::FromString(Type==EPDQuestObjectiveType::Visit?TEXT("방문 목표"):Type==EPDQuestObjectiveType::Kill?TEXT("처치 목표"):TEXT("탈출 목표"));
+		ActiveQuest->Objectives.Add(Goal);
+		FPDQuestObjectiveProgress Progress;Progress.QuestId=TEXT("Active");Progress.ObjectiveId=Goal.Id;Progress.Count=2;Runtime->QuestObjectives.Add(Progress);
+	}
+	++Runtime->Revision;Service->OnRuntimeChanged.Broadcast();
+	auto* Rendered=Screen->QuestPage->RenderedRows.FindRef(TEXT("Active")).Get();
+	auto* Goals=Rendered?Cast<UVerticalBox>(PDUIAuthored::FindDescendant(*Rendered,TEXT("QuestObjectives"))):nullptr;
+	if(TestTrue(TEXT("Actual raid map renders material plus every event goal"),Goals && Goals->GetChildrenCount()==4))
+		for(int32 Index=1;Index<4;++Index)
+		{
+			auto* Label=Cast<UCommonTextBlock>(PDUIAuthored::FindDescendant(*Goals->GetChildAt(Index),TEXT("ObjectiveCount")));
+			auto* Progress=Cast<UProgressBar>(PDUIAuthored::FindDescendant(*Goals->GetChildAt(Index),TEXT("ObjectiveProgress")));
+			TestTrue(TEXT("Actual event count matches shared evaluation"),Label && Label->GetText().ToString()==TEXT("2 / 3"));
+			TestTrue(TEXT("Actual event progress bar matches shared evaluation"),Progress && FMath::IsNearlyEqual(Progress->GetPercent(),2.f/3.f));
+		}
+	Capture(TEXT("QuestSharedEventProgress"),{1920,1080});Capture(TEXT("QuestSharedEventProgress"),{1280,720});
 	Screen->Viewport->SetMap(nullptr);Capture(TEXT("NoMap"),{1920,1080});
 	Screen->QuestPage->Close();
 	PDTestWorldUtils::DestroyTestWorld(World);

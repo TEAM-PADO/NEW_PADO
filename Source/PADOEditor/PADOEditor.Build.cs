@@ -8,6 +8,6 @@ public class PADOEditor : ModuleRules
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 		PrivateIncludePaths.Add(ModuleDirectory);
 		PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine", "DataValidation" });
-		PrivateDependencyModuleNames.AddRange(new[] { "PADO", "UnrealEd", "EngineSettings", "MessageLog", "AssetRegistry", "StateTreeModule", "UMG", "UMGEditor", "Slate", "SlateCore", "ToolMenus", "InputCore" });
+		PrivateDependencyModuleNames.AddRange(new[] { "PADO", "UnrealEd", "EngineSettings", "MessageLog", "AssetRegistry", "StateTreeModule", "UMG", "UMGEditor", "Slate", "SlateCore", "ToolMenus", "InputCore", "CommonInput", "RenderCore", "RHI", "ImageCore" });
 	}
 }
