@@ -733,6 +733,29 @@ bool FPDRaidHUDRenderTest::RunTest(const FString&)
 		VM->AdvanceUI(1.5f);
 		TestEqual(TEXT("Hit confirmation fades and clears"), VM->HitFeedbackRemaining, 0.f);
 		TestTrue(TEXT("Damage numbers expire"), VM->DamageNumbers.IsEmpty());
+		auto* Healer=World->SpawnActor<AActor>();
+		const auto HealingId=AbilitySystem->BeginReceivedTimedAction(Healer,3.f,true);
+		VM->RefreshTimedAction();
+		TestTrue(TEXT("Receiving treatment exposes a HUD gauge"),VM->bTimedAction && !VM->bTimedActionIsBeingRevived);
+		TestEqual(TEXT("Receiving treatment uses the server duration"),VM->TimedActionDuration,3.f);
+		TestEqual(TEXT("Treatment recipient has an explicit label"),VM->TimedActionLabel.ToString(),FString(TEXT("치료받는 중")));
+		SavePNG(TEXT("HUD_BeingHealed.png"));
+		auto* OtherHealer=World->SpawnActor<AActor>();
+		const auto OtherHealingId=AbilitySystem->BeginReceivedTimedAction(OtherHealer,5.f,true);
+		const float BeforeHealingTick=VM->TimedActionRemaining;
+		World->Tick(LEVELTICK_All,.25f);VM->RefreshTimedAction();
+		TestTrue(TEXT("Recipient treatment progress advances with server time"),VM->TimedActionRemaining<BeforeHealingTick);
+		AbilitySystem->EndReceivedTimedAction(HealingId);VM->RefreshTimedAction();
+		TestTrue(TEXT("One healer ending does not clear another healer's progress"),VM->bTimedAction && VM->TimedActionDuration==5.f);
+		AbilitySystem->EndReceivedTimedAction(OtherHealingId);VM->RefreshTimedAction();
+		TestFalse(TEXT("Treatment cancellation removes the HUD gauge"),VM->bTimedAction);
+		auto OwnTimedState=AbilitySystem->BeginTimedActionState(4.f);
+		const auto OverlappingTreatment=AbilitySystem->BeginReceivedTimedAction(Healer,2.f,true);
+		VM->RefreshTimedAction();
+		TestTrue(TEXT("Receiving treatment remains visible during my own timed action"),VM->TimedActionLabel.ToString()==TEXT("치료받는 중") && VM->TimedActionDuration==2.f);
+		AbilitySystem->EndReceivedTimedAction(OverlappingTreatment);VM->RefreshTimedAction();
+		TestTrue(TEXT("My own action resumes its display when treatment ends"),VM->bTimedAction && VM->TimedActionDuration==4.f);
+		AbilitySystem->EndTimedActionState(OwnTimedState);VM->RefreshTimedAction();
 
 		UPDHealthComponent* Health = Body->FindComponentByClass<UPDHealthComponent>();
 		if (TestNotNull(TEXT("Test pawn has a health component"), Health))

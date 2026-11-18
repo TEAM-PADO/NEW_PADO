@@ -10,6 +10,18 @@ struct FGameplayEventData;
 class UAnimMontage;
 class UPDAbilityDefinition;
 
+/** An observed action uses the server's clock and never blocks the recipient's own abilities. */
+USTRUCT()
+struct FPDReceivedTimedAction
+{
+	GENERATED_BODY()
+	UPROPERTY() FGuid Id;
+	UPROPERTY() TObjectPtr<AActor> Source = nullptr;
+	UPROPERTY() float StartServerTime = 0.f;
+	UPROPERTY() float Duration = 0.f;
+	UPROPERTY() bool bHealing = false;
+};
+
 /** 소스 독립적인 Ability Binding을 정확한 SpecHandle 단위로 관리한다. */
 UCLASS(BlueprintType, Blueprintable, ClassGroup = (PD), meta = (BlueprintSpawnableComponent))
 class PADO_API UPDAbilitySystemComponent : public UAbilitySystemComponent
@@ -17,6 +29,10 @@ class PADO_API UPDAbilitySystemComponent : public UAbilitySystemComponent
 	GENERATED_BODY()
 
 public:
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+	FGuid BeginReceivedTimedAction(AActor* Source, float Duration, bool bHealing);
+	void EndReceivedTimedAction(const FGuid& Id);
+	bool GetReceivedTimedActionProgress(float& Remaining, float& Duration, bool& bHealing) const;
 	/** Grant 시점 전용이다. Definition 전체를 재귀 검증하므로 비용이 크다. */
 	static bool ResolveDefinitionFromSource(
 		const UObject* SourceObject,
@@ -169,6 +185,8 @@ protected:
 		uint32 InHitLagGeneration);
 
 private:
+	UPROPERTY(Replicated)
+	TArray<FPDReceivedTimedAction> ReceivedTimedActions;
 	/** 입력을 로컬 방아쇠로만 쓰는 Ability인가. */
 	static bool UsesLocalTriggerInput(const FGameplayAbilitySpec& Spec);
 

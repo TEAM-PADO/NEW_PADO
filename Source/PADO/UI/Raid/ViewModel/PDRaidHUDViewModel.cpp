@@ -501,6 +501,18 @@ void UPDRaidHUDViewModel::RefreshTimedAction()
 	TimedActionRemaining = bTimedAction ? Remaining : 0.f;
 	TimedActionDuration = bTimedAction ? Duration : 0.f;
 	TimedActionLabel = FText::GetEmpty();
+	bool bReceivedHealing = false;
+	float ReceivedRemaining = 0.f, ReceivedDuration = 0.f;
+	if (Life && Life->IsAlive() && AbilitySystem
+		&& AbilitySystem->GetReceivedTimedActionProgress(ReceivedRemaining, ReceivedDuration, bReceivedHealing)
+		&& (bReceivedHealing || !bAction))
+	{
+		UE_MVVM_SET_PROPERTY_VALUE(bTimedAction, true);
+		TimedActionRemaining = ReceivedRemaining; TimedActionDuration = ReceivedDuration;
+		TimedActionLabel = bReceivedHealing ? NSLOCTEXT("PADO.RaidHUD", "BeingHealed", "치료받는 중")
+			: NSLOCTEXT("PADO.RaidHUD", "ReceivingAction", "도움받는 중");
+		return;
+	}
 	if (bTimedActionIsBeingRevived)
 	{
 		TimedActionLabel = Text(TEXT("Gauge.BeingRevived"));
