@@ -379,9 +379,9 @@ bool FPDServiceProgressTest::RunTest(const FString&)
 		TestEqual(TEXT("Imported round-trip resets after failure"),Service->GetObjectiveCount(TEXT("Quest_ParkRoundTrip"),TEXT("VisitParkWays")),0);
 		const FGuid SurveyRaid=FGuid::NewGuid();Service->BeginQuestRaid(SurveyRaid);
 		Service->RecordQuestVisit(TEXT("Vastatia_ParkOuterLookout"),SurveyRaid);Service->RecordQuestVisit(TEXT("Vastatia_ParkOuterLookout"),SurveyRaid);
-		TestEqual(TEXT("Round-trip requires distinct locations"),Service->GetObjectiveCount(TEXT("Quest_ParkRoundTrip"),TEXT("VisitParkWays")),1);
-		Service->RecordQuestVisit(TEXT("Vastatia_ParkBypass"),SurveyRaid);Service->ResolveQuestRaid(SurveyRaid,true,TEXT("RuinedCity"));
-		TestTrue(TEXT("Both survey points followed by personal extraction complete the imported round-trip"),Service->AreQuestGoalsMet(TEXT("Quest_ParkRoundTrip")));
+		TestEqual(TEXT("A single park approach is sufficient; repeated entries stay at one"),Service->GetObjectiveCount(TEXT("Quest_ParkRoundTrip"),TEXT("VisitParkWays")),1);
+		Service->ResolveQuestRaid(SurveyRaid,true,TEXT("RuinedCity"));
+		TestTrue(TEXT("One park approach followed by personal extraction completes the imported round-trip"),Service->AreQuestGoalsMet(TEXT("Quest_ParkRoundTrip")));
 		Service->RuntimeState.AcceptedQuests.AddUnique(TEXT("Quest_AlternateWayHome"));
 		const FGuid ExitRaidA=FGuid::NewGuid();Service->BeginQuestRaid(ExitRaidA);Service->RecordQuestVisit(TEXT("Vastatia_Exit_01"),ExitRaidA);Service->RecordQuestVisit(TEXT("Vastatia_Exit_01"),ExitRaidA);Service->ResolveQuestRaid(ExitRaidA,false,TEXT("RuinedCity"));
 		const FGuid ExitRaidB=FGuid::NewGuid();Service->BeginQuestRaid(ExitRaidB);Service->RecordQuestVisit(TEXT("Vastatia_Exit_02"),ExitRaidB);

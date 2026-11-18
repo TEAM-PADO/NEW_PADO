@@ -6,6 +6,8 @@
 
 `Quest_OpenSky`의 대상은 `Villa_Mixed_EastVillas0` 옥상이다. 리비아가 바스타티아 사람들과 거래 후 별을 보던 의자와 입구의 켜진 가로등을 안내 단서로 사용한다. 판정은 옮겨진 의자와 옥상 계단참을 포함하되 아래층은 포함하지 않는다. 정확한 좌표·박스 반경은 `QuestVisitPoints.csv`를 따른다.
 
+`Quest_ParkSurvey`는 공원과 네 방향 둘레 도로를 포함하는 넓은 `Vastatia_ParkOuterLookout` 판정에 접근하면 달성한다. 특정 관찰점을 찾거나 울타리 안으로 들어갈 필요는 없다. `Quest_ParkRoundTrip`도 한 번 접근한 뒤 같은 원정에서 탈출하면 되며 실패 시 초기화한다. 기존 우회로 대상과 모든 의뢰·목표 ID는 저장 호환을 위해 유지한다.
+
 ## 편집과 가져오기
 
 1. `ServiceQuests.json`에서 해당 `Name` 행을 편집한다. 기존 `Name`과 `Objectives[].Id`를 바꾸거나 삭제하면 저장 이력 연결이 끊어질 수 있다.

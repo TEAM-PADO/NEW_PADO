@@ -225,13 +225,13 @@ Quest.Quest_GunfireBehind.Accept,일부러 시비 걸고 다니라는 건 아니
 Quest.Quest_GunfireBehind.Complete,수고했다. 다음에는 이걸 쓸 일 없이 돌아오면 더 좋겠군.
 Quest.Quest_GunfireBehind.Briefing,브루노는 회수품을 챙겨 돌아오는 순간에 벌어지는 교전을 걱정합니다. 바스타티아 자경단과 피할 수 없는 싸움을 벌이게 된다면 대응한 기록을 남겨 주세요. 이 부탁 때문에 모든 순찰대와 싸울 필요는 없습니다.
 Quest.Quest_ParkRoundTrip.Title,들렀다 가는 길
-Quest.Quest_ParkRoundTrip.Accept,들어가는 쪽과 돌아서는 쪽을 함께 봐 주세요. 싸움은 이번 부탁에 들어 있지 않아요.
-Quest.Quest_ParkRoundTrip.Complete,두 방향을 한 번에 살펴봤군요. 돌아올 길까지 확인한 기록이라 더 도움이 돼요.
-Quest.Quest_ParkRoundTrip.Briefing,공원으로 들어가는 길만큼 빠져나올 길도 살펴볼 필요가 있습니다. 엘리오 박사는 공원 외곽 관찰점과 옆 우회로를 같은 원정에서 확인한 뒤 돌아와 달라고 부탁했습니다. 사냥꾼을 상대하지 않고 조사를 마쳐도 됩니다.
+Quest.Quest_ParkRoundTrip.Accept,공원 근처에 들렀다가 무사히 돌아와 주세요. 둘레길 어느 쪽이든 괜찮아요. 싸움은 이번 부탁에 들어 있지 않아요.
+Quest.Quest_ParkRoundTrip.Complete,무사히 돌아왔군요. 공원 근처에 들렀다가 돌아올 수 있었다는 기록만으로도 도움이 돼요.
+Quest.Quest_ParkRoundTrip.Briefing,"엘리오 박사는 공원 근처를 오가는 길에 안전하게 돌아올 수 있는지 걱정합니다. 공원을 둘러싼 도로 중 어느 쪽이든 가까이 들른 뒤, 같은 원정에서 무사히 탈출해 주세요. 사냥꾼을 상대할 필요는 없습니다."
 Quest.Quest_ParkSurvey.Title,공원에서 들리는 총성
-Quest.Quest_ParkSurvey.Accept,안으로 들어갈 필요는 없어요. 외곽에서 접근로부터 확인해 주세요.
+Quest.Quest_ParkSurvey.Accept,큰 공원을 둘러싼 길까지 가 주세요. 어느 쪽 길이든 괜찮아요. 총성이 주변 길까지 위협하는지 살펴봐 주세요. 울타리 안으로 들어갈 필요는 없어요.
 Quest.Quest_ParkSurvey.Complete,확인했어요. 그 일대를 지키는 사냥꾼을 더는 피해 다니기 어렵겠군요.
-Quest.Quest_ParkSurvey.Briefing,공원 쪽으로 접근한 원정자들이 먼 거리에서 날아오는 총성과 무장한 경계 인원을 목격했습니다. 엘리오 박사는 곧바로 안쪽에 들어가기보다 외곽에서 접근 방향을 확인해 달라고 부탁했습니다. 지정된 관찰 지점까지만 접근하세요.
+Quest.Quest_ParkSurvey.Briefing,공원 근처를 지난 원정자들이 총성과 무장한 경계 인원을 목격했습니다. 엘리오 박사는 그 위협이 주변 길까지 미치는지 걱정합니다. 큰 공원을 둘러싼 도로 중 어느 쪽이든 가까이 가서 주변을 살펴봐 주세요. 울타리 안으로 들어가거나 사냥꾼과 싸울 필요는 없습니다.
 Quest.Quest_Boss_CityHall.Record,공원의 사냥꾼을 상대하고 카르카스 원정을 준비할 수 있게 되었다. 바스타티아의 물자는 여전히 필요하다. 다음 방문이 반드시 마지막 방문일 필요는 없다.
 Quest.Quest_OldWorkshop.Title,오래된 거래처
 Quest.Quest_OldWorkshop.Briefing,"브루노는 바스타티아와 교류하던 시절, 고장 난 물건을 맡기던 지하 작업실을 기억합니다. 원정 시작 지점에서 가장 먼 쪽 건물의 지하로 내려가 작업실이 남아 있는지 확인해 주세요. 계단 입구의 낡은 공방 간판과 지하 작업대 위 라디오가 그곳을 알아볼 단서입니다."

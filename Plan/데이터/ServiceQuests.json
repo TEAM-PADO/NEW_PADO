@@ -749,8 +749,8 @@
           "Vastatia_ParkOuterLookout",
           "Vastatia_ParkBypass"
         ],
-        "Count": 2,
-        "Description": "공원 외곽 관찰점과 우회로 확인하기",
+        "Count": 1,
+        "Description": "공원 근처 들르기",
         "RequiresObjectives": [],
         "bSameRaid": true,
         "bPersistOnFailure": false,
@@ -763,7 +763,7 @@
           "RuinedCity"
         ],
         "Count": 1,
-        "Description": "조사 후 탈출하기",
+        "Description": "공원 근처에 들른 원정에서 탈출하기",
         "RequiresObjectives": [
           "VisitParkWays"
         ],
@@ -777,9 +777,9 @@
     "Artwork": "",
     "RecordText": "",
     "Title": "들렀다 가는 길",
-    "Briefing": "공원으로 들어가는 길만큼 빠져나올 길도 살펴볼 필요가 있습니다. 엘리오 박사는 공원 외곽 관찰점과 옆 우회로를 같은 원정에서 확인한 뒤 돌아와 달라고 부탁했습니다. 사냥꾼을 상대하지 않고 조사를 마쳐도 됩니다.",
-    "AcceptLine": "들어가는 쪽과 돌아서는 쪽을 함께 봐 주세요. 싸움은 이번 부탁에 들어 있지 않아요.",
-    "CompleteLine": "두 방향을 한 번에 살펴봤군요. 돌아올 길까지 확인한 기록이라 더 도움이 돼요."
+    "Briefing": "엘리오 박사는 공원 근처를 오가는 길에 안전하게 돌아올 수 있는지 걱정합니다. 공원을 둘러싼 도로 중 어느 쪽이든 가까이 들른 뒤, 같은 원정에서 무사히 탈출해 주세요. 사냥꾼을 상대할 필요는 없습니다.",
+    "AcceptLine": "공원 근처에 들렀다가 무사히 돌아와 주세요. 둘레길 어느 쪽이든 괜찮아요. 싸움은 이번 부탁에 들어 있지 않아요.",
+    "CompleteLine": "무사히 돌아왔군요. 공원 근처에 들렀다가 돌아올 수 있었다는 기록만으로도 도움이 돼요."
   },
   {
     "Name": "Quest_ParkSurvey",
@@ -826,7 +826,7 @@
           "Vastatia_ParkOuterLookout"
         ],
         "Count": 1,
-        "Description": "공원 외곽 관찰점 확인하기",
+        "Description": "공원 근처까지 가서 주변 살펴보기",
         "RequiresObjectives": [],
         "bSameRaid": false,
         "bPersistOnFailure": true,
@@ -838,8 +838,8 @@
     "Artwork": "",
     "RecordText": "",
     "Title": "공원에서 들리는 총성",
-    "Briefing": "공원 쪽으로 접근한 원정자들이 먼 거리에서 날아오는 총성과 무장한 경계 인원을 목격했습니다. 엘리오 박사는 곧바로 안쪽에 들어가기보다 외곽에서 접근 방향을 확인해 달라고 부탁했습니다. 지정된 관찰 지점까지만 접근하세요.",
-    "AcceptLine": "안으로 들어갈 필요는 없어요. 외곽에서 접근로부터 확인해 주세요.",
+    "Briefing": "공원 근처를 지난 원정자들이 총성과 무장한 경계 인원을 목격했습니다. 엘리오 박사는 그 위협이 주변 길까지 미치는지 걱정합니다. 큰 공원을 둘러싼 도로 중 어느 쪽이든 가까이 가서 주변을 살펴봐 주세요. 울타리 안으로 들어가거나 사냥꾼과 싸울 필요는 없습니다.",
+    "AcceptLine": "큰 공원을 둘러싼 길까지 가 주세요. 어느 쪽 길이든 괜찮아요. 총성이 주변 길까지 위협하는지 살펴봐 주세요. 울타리 안으로 들어갈 필요는 없어요.",
     "CompleteLine": "확인했어요. 그 일대를 지키는 사냥꾼을 더는 피해 다니기 어렵겠군요."
   },
   {

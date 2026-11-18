@@ -12,6 +12,6 @@ Zombie,Kill,Region_Next,좀비,/Game/PADO/AI/BluePrints/Zombie/BP_PDZombie.BP_PD
 RuinedCity,Extract,RuinedCity,바스타티아 거주구역,,,
 Region_Next,Extract,Region_Next,카르카스,,,
 Vastatia_ResidentialRooftop,Visit,RuinedCity,별을 보던 옥상 의자,,,/Game/PADO/Levels/L_RaidJGE_ETC.L_RaidJGE_ETC:PersistentLevel.PDQuestVisitPoint_0
-Vastatia_ParkOuterLookout,Visit,RuinedCity,공원 외곽 관찰점,,,/Game/PADO/Levels/L_RaidJGE_ETC.L_RaidJGE_ETC:PersistentLevel.PDQuestVisitPoint_1
+Vastatia_ParkOuterLookout,Visit,RuinedCity,공원과 둘레 도로,,,/Game/PADO/Levels/L_RaidJGE_ETC.L_RaidJGE_ETC:PersistentLevel.PDQuestVisitPoint_1
 Vastatia_ParkBypass,Visit,RuinedCity,공원 옆 우회로,,,/Game/PADO/Levels/L_RaidJGE_ETC.L_RaidJGE_ETC:PersistentLevel.PDQuestVisitPoint_2
 Vastatia_OldWorkshop,Visit,RuinedCity,멀리 떨어진 지하 작업실,,,/Game/PADO/Levels/L_RaidJGE_ETC.L_RaidJGE_ETC:PersistentLevel.PDQuestVisitPoint_3
