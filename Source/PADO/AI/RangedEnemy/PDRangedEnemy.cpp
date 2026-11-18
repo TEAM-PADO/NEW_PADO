@@ -262,6 +262,8 @@ void APDRangedEnemy::EndEngagement()
 	if (!HasAuthority()) return;
 	bEngagementActive = false;
 	bWarningShotFiredThisEngagement = false;
+	bAllyAlertSentThisEngagement = false;
+	bJoinedByAllyAlertThisEngagement = false;
 }
 
 bool APDRangedEnemy::StartAttack(AActor* NewTarget)

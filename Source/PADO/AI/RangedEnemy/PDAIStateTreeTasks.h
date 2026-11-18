@@ -225,6 +225,12 @@ struct FPDAICoverFireData
 	UPROPERTY(EditAnywhere, Category="Parameter", meta=(ClampMin="0.0", Units="cm/s")) float StoppedSpeed = 10.0f;
 	bool bHoldReleased = false;
 	UPROPERTY(EditAnywhere, Category="Parameter", meta=(ClampMin="0.1", Units="s")) float ReadyTimeoutSeconds = 2.0f;
+	/** 준비 상태의 사선 검사 간격. 실제 연발 시작 직전 검사는 공격 능력이 별도로 수행한다. */
+	UPROPERTY(EditAnywhere, Category="Parameter", meta=(ClampMin="0.02", Units="s")) float ReadyCheckIntervalSeconds = 0.1f;
+	float ReadyCheckRemainingSeconds = 0.0f;
+	bool bHasReadyCheck = false;
+	bool bCachedCanFire = false;
+	TWeakObjectPtr<AActor> ReadyCheckTarget;
 	float ReadyWaitSeconds = 0.0f;
 	FDelegateHandle BurstEndedHandle;
 };

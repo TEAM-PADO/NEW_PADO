@@ -155,6 +155,7 @@ void APDRangedEnemyController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	EndInvestigationScan();
 	EndSearchSweep();
 	EndCombatFocus();
+	ResetAllyAlertResponse();
 	Super::EndPlay(EndPlayReason);
 }
 
@@ -169,6 +170,8 @@ void APDRangedEnemyController::OnUnPossess()
 	// 빙의가 풀리기 전에 수색 속도를 원래 몸에 되돌린다.
 	EndSearchSweep();
 	ResetHitCoverSearch();
+	ResetCombatCover();
+	NextCoverQueryTime = 0.0;
 	EndCombatFocus();
 	bCoverRefreshRequested = false;
 	ActiveCoverCycle.Reset();
@@ -178,6 +181,7 @@ void APDRangedEnemyController::OnUnPossess()
 	bHasHitDirectionToInvestigate = false;
 	TargetSensing->ClearNoise();
 	TargetSensing->ClearLastSeen();
+	ResetAllyAlertResponse();
 	Super::OnUnPossess();
 }
 
@@ -228,6 +232,7 @@ bool APDRangedEnemyController::TryReserveCover(const FPDAICoverSelection& Cover,
 
 void APDRangedEnemyController::ResetCombatCover()
 {
+	GetWorldTimerManager().ClearTimer(CombatCoverQueryTimer);
 	const int32 PreviousQueryID = CoverQueryID;
 	CoverQueryID = INDEX_NONE;
 	CoverQueryTarget.Reset();
@@ -861,6 +866,7 @@ bool APDRangedEnemyController::GetHitCoverQueryThreat(const int32 QueryID, FVect
 
 void APDRangedEnemyController::ResetHitCoverSearch()
 {
+	GetWorldTimerManager().ClearTimer(HitCoverQueryTimer);
 	// AbortQuery도 완료 콜백을 호출할 수 있으므로 식별자/상태부터 무효화한다.
 	const int32 PreviousQueryID = HitCoverQueryID;
 	HitCoverQueryID = INDEX_NONE;
@@ -985,10 +991,7 @@ void APDRangedEnemyController::StartHitCoverSearch()
 	}
 	if (!CoverQuery) return;
 	HitCoverSearchStatus = EPDAICoverSearchStatus::Searching;
-	FEnvQueryRequest Request(CoverQuery, this);
-	HitCoverQueryID = Request.Execute(EEnvQueryRunMode::AllMatching, this,
-		&APDRangedEnemyController::OnHitCoverQueryFinished);
-	if (HitCoverQueryID == INDEX_NONE) HitCoverSearchStatus = EPDAICoverSearchStatus::Failed;
+	ScheduleCoverQuery(true);
 }
 
 void APDRangedEnemyController::OnHitCoverQueryFinished(TSharedPtr<FEnvQueryResult> Result)
@@ -1092,9 +1095,51 @@ void APDRangedEnemyController::StartCoverSearch(AActor* Target)
 	}
 	if (!CoverQuery) return;
 	CoverSearchStatus = EPDAICoverSearchStatus::Searching;
+	ScheduleCoverQuery(false);
+}
+
+void APDRangedEnemyController::ScheduleCoverQuery(const bool bHitCover)
+{
+	const double Now = GetWorld()->GetTimeSeconds();
+	const float Delay = static_cast<float>(FMath::Max(0.0, NextCoverQueryTime - Now))
+		+ FMath::FRandRange(0.0f, FMath::Max(0.0f, CoverQueryStartJitterSeconds));
+	if (Delay <= KINDA_SMALL_NUMBER)
+	{
+		ExecuteCoverQuery(bHitCover);
+		return;
+	}
+	GetWorldTimerManager().SetTimer(bHitCover ? HitCoverQueryTimer : CombatCoverQueryTimer,
+		FTimerDelegate::CreateUObject(this, &ThisClass::ExecuteCoverQuery, bHitCover), Delay, false);
+}
+
+void APDRangedEnemyController::ExecuteCoverQuery(const bool bHitCover)
+{
+	const APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn());
+	if (!HasAuthority() || !Enemy || !Enemy->IsAlive() || !CoverQuery) return;
+	if (bHitCover)
+	{
+		if (!IsHitCoverSearchPending() || !bHasHitDirectionToInvestigate || HasVisibleTarget()) return;
+	}
+	else if (CoverSearchStatus != EPDAICoverSearchStatus::Searching || !IsValid(CurrentTarget)
+		|| CoverQueryTarget.Get() != CurrentTarget.Get()) return;
+	// 교전/피격 요청 중 다른 쪽이 먼저 실행됐을 수도 있으므로 실제 실행 시점에도 간격을 확인한다.
+	if (GetWorld()->GetTimeSeconds() < NextCoverQueryTime)
+	{
+		ScheduleCoverQuery(bHitCover);
+		return;
+	}
+	NextCoverQueryTime = GetWorld()->GetTimeSeconds() + FMath::Max(0.0f, CoverQueryMinIntervalSeconds);
 	FEnvQueryRequest Request(CoverQuery, this);
-	CoverQueryID = Request.Execute(EEnvQueryRunMode::AllMatching, this, &APDRangedEnemyController::OnCoverQueryFinished);
-	if (CoverQueryID == INDEX_NONE) CoverSearchStatus = EPDAICoverSearchStatus::Failed;
+	if (bHitCover)
+	{
+		HitCoverQueryID = Request.Execute(EEnvQueryRunMode::AllMatching, this, &ThisClass::OnHitCoverQueryFinished);
+		if (HitCoverQueryID == INDEX_NONE) HitCoverSearchStatus = EPDAICoverSearchStatus::Failed;
+	}
+	else
+	{
+		CoverQueryID = Request.Execute(EEnvQueryRunMode::AllMatching, this, &ThisClass::OnCoverQueryFinished);
+		if (CoverQueryID == INDEX_NONE) CoverSearchStatus = EPDAICoverSearchStatus::Failed;
+	}
 }
 
 void APDRangedEnemyController::OnCoverQueryFinished(TSharedPtr<FEnvQueryResult> Result)
@@ -1196,6 +1241,65 @@ void APDRangedEnemyController::BeginCombatFocus()
 	Movement->bOrientRotationToMovement = false;
 	Movement->bUseControllerDesiredRotation = true;
 	SetFocus(CurrentTarget.Get());
+	// 직접 발견으로 시작한 교전이면 주변 동료에게 한 번 알린다(재진입·지원 대응은 SendAllyAlert가 거른다).
+	SendAllyAlert(*CurrentTarget);
+}
+
+void APDRangedEnemyController::SendAllyAlert(AActor& Target)
+{
+	APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn());
+	if (!HasAuthority() || !IsValid(Enemy) || !Enemy->IsAlive() || !Enemy->IsEngagementActive() || !Enemy->CanSendAllyAlert()) return;
+	Enemy->MarkAllyAlertSent();
+	// 교전 표적은 시야 안에서만 고르므로, 마지막 관측 위치가 곧 발견 당시 위치다(수색 코드와 같은 액터 위치 기준).
+	const FVector SeenLocation = TargetSensing->GetLastSeenLocation();
+	const FVector Origin = Enemy->GetActorLocation();
+	const float RadiusSquared = FMath::Square(FMath::Max(0.0f, AllyAlertRadiusCm));
+	TArray<APDRangedEnemyController*> Receivers;
+	for (TActorIterator<APDRangedEnemy> It(GetWorld()); It; ++It)
+	{
+		APDRangedEnemy* Ally = *It;
+		if (Ally == Enemy || !IsValid(Ally) || !Ally->IsAlive() || IsHostile(Ally)) continue;
+		if (FVector::DistSquared(Ally->GetActorLocation(), Origin) > RadiusSquared) continue;
+		if (APDRangedEnemyController* AllyAI = Cast<APDRangedEnemyController>(Ally->GetController()))
+		{
+			Receivers.Add(AllyAI);
+		}
+	}
+	// 수신 처리(표적 재선정)가 액터 목록을 바꾸지 않도록 순회를 마친 뒤 전달한다.
+	for (APDRangedEnemyController* AllyAI : Receivers)
+	{
+		if (IsValid(AllyAI)) AllyAI->ReceiveAllyAlert(*Enemy, Target, SeenLocation);
+	}
+}
+
+bool APDRangedEnemyController::ReceiveAllyAlert(const APawn& Sender, AActor& Target, const FVector& SeenLocation)
+{
+	APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn());
+	if (!HasAuthority() || !IsValid(Enemy) || !Enemy->IsAlive() || Enemy == &Sender) return false;
+	const APDCharacterBase* TargetCharacter = Cast<APDCharacterBase>(&Target);
+	const UPDHealthComponent* TargetHealth = TargetCharacter ? TargetCharacter->GetHealthComponent() : nullptr;
+	if (!IsValid(&Target) || !IsHostile(&Target) || (TargetHealth && !TargetHealth->IsAlive())) return false;
+	// 단서 우선순위: 직접 관측·진행 중 교전 > 피격 대응 > 소리·직접 목격 단서 > 동료 알림.
+	// 이미 대응 중이면 추가 알림을 무시해 이동·수색을 다시 시작하지 않는다.
+	if (HasVisibleTarget() || Enemy->IsEngagementActive() || Enemy->HasJoinedByAllyAlert() || bHasAllyAlert
+		|| bHasHitDirectionToInvestigate || TargetSensing->HasNoise() || TargetSensing->HasLastSeenLocation()) return false;
+	// 이번 교전에서 이 적은 다시 알리지 않는다(직접 재발견해도 같은 지원 대응이다).
+	Enemy->MarkJoinedByAllyAlert();
+	// 지금 직접 보이면 기존 표적 선정 규칙으로 교전한다. 알림은 시야 판정을 바꾸지 않는다.
+	SelectVisibleTarget();
+	if (HasVisibleTarget()) return true;
+	bHasAllyAlert = true;
+	AllyAlertLocation = SeenLocation;
+	AllyAlertTarget = &Target;
+	OnDecisionChanged.Broadcast();
+	return true;
+}
+
+void APDRangedEnemyController::ResetAllyAlertResponse()
+{
+	bHasAllyAlert = false;
+	AllyAlertLocation = FVector::ZeroVector;
+	AllyAlertTarget.Reset();
 }
 
 void APDRangedEnemyController::BeginInvestigationScan()
@@ -1297,6 +1401,8 @@ void APDRangedEnemyController::SelectVisibleTarget()
 		ResetHitCoverSearch();
 		// 시야 안에서 선택한 표적의 위치만 기록한다. 시야 상실 후 위치는 갱신하지 않는다.
 		TargetSensing->RememberVisibleTarget(*NewTarget);
+		// 직접 관측이 동료 알림 위치보다 우선한다. 지원 대응 여부(재전파 금지)는 교전 끝까지 유지한다.
+		ResetAllyAlertResponse();
 		bHasHitDirectionToInvestigate = false;
 		HitDirectionLocation = FVector::ZeroVector;
 	}
@@ -1368,7 +1474,14 @@ void APDRangedEnemyController::ClearInvestigateNoise()
 void APDRangedEnemyController::ClearLastSeenInvestigation()
 {
 	EndInvestigationScan();
-	if (!TargetSensing->HasLastSeenLocation()) return;
+	const bool bHadAllyAlert = bHasAllyAlert;
+	ResetAllyAlertResponse();
+	if (!TargetSensing->HasLastSeenLocation())
+	{
+		// 동료 알림만 조사했다면 직접 목격 기록(과 그 시점의 소리 기준)은 건드리지 않는다.
+		if (bHadAllyAlert) OnDecisionChanged.Broadcast();
+		return;
+	}
 	// 교전 이전에 남은 소리만 함께 소비하고, 시야 상실 뒤 들린 새 소리는 유지한다.
 	TargetSensing->ClearLastSeenInvestigation();
 	OnDecisionChanged.Broadcast();
@@ -1423,6 +1536,7 @@ void APDRangedEnemyController::OnControlledEnemyDied(AActor* Killer)
 	TargetSensing->ClearLastSeen();
 	bHasHitDirectionToInvestigate = false;
 	TargetSensing->ClearNoise();
+	ResetAllyAlertResponse();
 	StopMovement();
 	StateTreeAI->StopLogic(TEXT("Enemy died"));
 	ActiveCoverCycle.Reset();

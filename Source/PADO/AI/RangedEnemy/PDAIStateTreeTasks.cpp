@@ -417,6 +417,10 @@ EStateTreeRunStatus FPDAICoverFireTask::EnterState(FStateTreeExecutionContext& C
 	}
 	Data.bHoldReleased = false;
 	Data.ReadyWaitSeconds = 0.0f;
+	Data.ReadyCheckRemainingSeconds = 0.0f;
+	Data.bHasReadyCheck = false;
+	Data.bCachedCanFire = false;
+	Data.ReadyCheckTarget.Reset();
 	Data.Enemy->SetCoverHold(true);
 	Data.Enemy->RequestCoverPosture(EPDAICoverPosture::Standing);
 	Data.BurstEndedHandle = Data.Enemy->OnBurstEnded.AddLambda([WeakContext = Context.MakeWeakExecutionContext()]()
@@ -440,8 +444,25 @@ EStateTreeRunStatus FPDAICoverFireTask::Tick(FStateTreeExecutionContext& Context
 	APDRangedEnemyController* Controller = Cast<APDRangedEnemyController>(Data.Enemy->GetController());
 	const bool bSettled = Data.Enemy->HasCoverPosture(EPDAICoverPosture::Standing)
 		&& Data.Enemy->GetVelocity().SizeSquared2D() <= FMath::Square(Data.StoppedSpeed);
-	const bool bReady = Controller && bSettled && !Controller->IsMovingToFirePosition()
-		&& Controller->CanFireFromCurrentPosition();
+	const bool bCanCheck = Controller && bSettled && !Controller->IsMovingToFirePosition();
+	Data.ReadyCheckRemainingSeconds = FMath::Max(0.0f, Data.ReadyCheckRemainingSeconds - FMath::Max(0.0f, DeltaTime));
+	if (!bCanCheck)
+	{
+		// 이동·자세 변경은 매 프레임 반영하고, 정지 후에는 이전 성공 결과 대신 즉시 다시 검사한다.
+		Data.bHasReadyCheck = false;
+		Data.bCachedCanFire = false;
+		Data.ReadyCheckRemainingSeconds = 0.0f;
+		Data.ReadyCheckTarget.Reset();
+	}
+	else if (!Data.bHasReadyCheck || Data.ReadyCheckRemainingSeconds <= 0.0f
+		|| Data.ReadyCheckTarget.Get() != Controller->GetCurrentTarget())
+	{
+		Data.bCachedCanFire = Controller->CanFireFromCurrentPosition();
+		Data.bHasReadyCheck = true;
+		Data.ReadyCheckTarget = Controller->GetCurrentTarget();
+		Data.ReadyCheckRemainingSeconds = FMath::Max(0.02f, Data.ReadyCheckIntervalSeconds);
+	}
+	const bool bReady = bCanCheck && Data.bCachedCanFire;
 	if (!bReady)
 	{
 		Data.Enemy->SetCoverHold(true);
