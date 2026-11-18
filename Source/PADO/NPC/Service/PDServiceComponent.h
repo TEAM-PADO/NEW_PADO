@@ -102,6 +102,7 @@ private:
 	friend class FPDServiceEconomyTest;
 	friend class FPDServiceProgressTest;
 	friend class FPDAIKillCountTest;
+	friend class FPDQuestWorldCompletionTest;
 	friend class FPDServicePersistenceTest;
 	friend class FPDNPCProgressPageTest;
 	friend class FPDServiceSaveStateTest;

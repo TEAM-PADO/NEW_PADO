@@ -8,6 +8,8 @@
 
 `Quest_ParkSurvey`는 공원과 네 방향 둘레 도로를 포함하는 넓은 `Vastatia_ParkOuterLookout` 판정에 접근하면 달성한다. 특정 관찰점을 찾거나 울타리 안으로 들어갈 필요는 없다. `Quest_ParkRoundTrip`도 한 번 접근한 뒤 같은 원정에서 탈출하면 되며 실패 시 초기화한다. 기존 우회로 대상과 모든 의뢰·목표 ID는 저장 호환을 위해 유지한다.
 
+`Hunter` 처치 대상은 `/Script/PADO.PDHunter`다. 맵의 `BP_PDHunter70`과 이전 `BP_PDHunter`는 형제 클래스이므로 이전 BP만 지정하면 실제 배치된 사냥꾼의 처치를 놓친다. 공통 기반 클래스로 두 종류를 인정하며 실제 피해 기여자에게만 기존 보스 사망 경로로 기록한다. 회귀 검사는 `PADO.NPC.Service.WorldCompletion`에서 실제 저장 맵·DT의 배치와 플레이어 충돌 진입, BP70에 대한 GAS 피해·사망, NPC 제출·중복 보상 거절·저장 직렬화를 다룬다.
+
 ## 편집과 가져오기
 
 1. `ServiceQuests.json`에서 해당 `Name` 행을 편집한다. 기존 `Name`과 `Objectives[].Id`를 바꾸거나 삭제하면 저장 이력 연결이 끊어질 수 있다.
