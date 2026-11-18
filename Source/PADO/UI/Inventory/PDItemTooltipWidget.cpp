@@ -6,6 +6,7 @@
 #include "Components/Image.h"
 #include "UI/Inventory/PDItemPresentationData.h"
 #include "PADO/Item/Struct/PDItemInstance.h"
+#include "Inventory/Struct/PDInventoryCommandStruct.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
 #include "UI/Common/PDUITheme.h"
 #include "UI/Common/PDUIAccentMotion.h"
@@ -36,7 +37,18 @@ void UPDItemTooltipWidget::NativeOnInitialized()
 
 void UPDItemTooltipWidget::Configure(const FPDItemInstance& Item, const int32 Quickslot, const bool bShowContextHint)
 {
-	const FPDItemTooltipData Data = PDItemPresentation::MakeTooltip(this, Item, Quickslot, GetOwningLocalPlayer());
+	if (bShowContextHint) ConfigureForLocation(Item, EPDInventoryLocation::Inventory, Quickslot);
+	else ApplyData(Item, PDItemPresentation::MakeTooltip(this, Item, Quickslot, GetOwningLocalPlayer()));
+}
+
+void UPDItemTooltipWidget::ConfigureForLocation(const FPDItemInstance& Item, const EPDInventoryLocation Location,
+	const int32 Quickslot, const FText& SourceName)
+{
+	ApplyData(Item, PDItemPresentation::MakeTooltipForLocation(this, Item, Location, Quickslot, GetOwningLocalPlayer(), SourceName));
+}
+
+void UPDItemTooltipWidget::ApplyData(const FPDItemInstance& Item, const FPDItemTooltipData& Data)
+{
 	Text_Name->SetText(Data.Name);
 	const UPDItemDefinition* Definition = PDInventoryUI::FindDefinition(this, Item);
 	if (auto* Icon = Cast<UImage>(GetWidgetFromName(TEXT("Image_Item"))))
@@ -69,7 +81,7 @@ void UPDItemTooltipWidget::Configure(const FPDItemInstance& Item, const int32 Qu
 	SetText(TEXT("TooltipUseTimeRowLabel"), PDInventoryUI::GetText(TEXT("Tooltip.UseTimeLabel")));
 	SetText(TEXT("TooltipQuantityRowLabel"), PDInventoryUI::GetText(TEXT("Tooltip.QuantityLabel")));
 	SetText(TEXT("TooltipWeightRowLabel"), PDInventoryUI::GetText(TEXT("Tooltip.WeightLabel")));
-	SetText(TEXT("TooltipHintLabel"), PDInventoryUI::GetText(TEXT("Tooltip.ContextHint")));
+	SetText(TEXT("TooltipHintLabel"), Data.ContextHint);
 	SetText(TEXT("Text_UseTimeValue"), Data.UseTime);
 	SetText(TEXT("Text_QuantityValue"), Data.Quantity);
 	SetText(TEXT("Text_WeightValue"), Data.TotalWeight);
@@ -77,7 +89,7 @@ void UPDItemTooltipWidget::Configure(const FPDItemInstance& Item, const int32 Qu
 	Show(TEXT("TooltipHealRow"), !Data.HealAmount.IsEmpty());
 	Show(TEXT("TooltipUseTimeRow"), !Data.UseTime.IsEmpty());
 	Show(TEXT("TooltipEffects"), !Data.HealAmount.IsEmpty() || !Data.UseTime.IsEmpty() || !Data.EquipmentStats.IsEmpty());
-	Show(TEXT("TooltipHint"), bShowContextHint);
+	Show(TEXT("TooltipHint"), !Data.ContextHint.IsEmpty());
 	PDItemTooltip::SetOptionalText(Text_Stats, GetWidgetFromName(TEXT("Text_QuantityValue")) ? FText::GetEmpty() : Data.Stats);
 	if (auto* Icon = Cast<UImage>(GetWidgetFromName(TEXT("Image_Category"))))
 	{

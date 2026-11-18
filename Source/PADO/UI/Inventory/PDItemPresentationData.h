@@ -4,6 +4,7 @@
 #include "CoreMinimal.h"
 
 struct FPDItemInstance;
+enum class EPDInventoryLocation : uint8;
 class ULocalPlayer;
 class UPDItemDefinition;
 class UTexture2D;
@@ -21,11 +22,21 @@ struct FPDItemTooltipData
 	FText Quantity;
 	FText TotalWeight;
 	FText EquipmentStats;
+	FText ContextHint;
+};
+
+/** One set of item intents, shared by every main-inventory surface. */
+enum class EPDItemAction : uint8
+{
+	Hold, Take, Use, Equip, Split, Drop, UnloadAmmo, RegisterQuickslot, UnregisterQuickslot
 };
 
 struct FPDItemActionData
 {
 	bool bHold = false;
+	bool bTake = false;
+	bool bUnloadAmmo = false;
+	bool bSell = false;
 	bool bUse = false;
 	bool bEquip = false;
 	bool bSplit = false;
@@ -33,6 +44,7 @@ struct FPDItemActionData
 	bool bQuickslot = false;
 	bool bQuickslotRemove = false;
 	FText EquipLabel;
+	FText HoldLabel;
 	FText QuickslotLabel;
 	FText QuickslotRemoveLabel;
 };
@@ -47,6 +59,12 @@ namespace PDItemPresentation
 	PADO_API UTexture2D* ResolveCategoryIcon(const UObject* Context, const UPDItemDefinition* Definition);
 	PADO_API FPDItemTooltipData MakeTooltip(const UObject* Context, const FPDItemInstance& Item,
 		int32 Quickslot = INDEX_NONE, const ULocalPlayer* Player = nullptr);
+	PADO_API FPDItemTooltipData MakeTooltipForLocation(const UObject* Context, const FPDItemInstance& Item,
+		EPDInventoryLocation Location, int32 Quickslot = INDEX_NONE, const ULocalPlayer* Player = nullptr,
+		const FText& SourceName = FText::GetEmpty());
 	PADO_API FPDItemActionData MakeActions(const UObject* Context, const FPDItemInstance& Item,
 		bool bEquipment, bool bHeld, bool bStash, int32 RegisteredQuickslot = INDEX_NONE, const ULocalPlayer* Player = nullptr);
+	PADO_API FPDItemActionData MakeActions(const UObject* Context, const FPDItemInstance& Item,
+		EPDInventoryLocation Location, bool bHeld = false, int32 RegisteredQuickslot = INDEX_NONE, const ULocalPlayer* Player = nullptr);
+	PADO_API bool CanPerformAction(const FPDItemActionData& Data, EPDItemAction Action);
 }

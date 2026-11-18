@@ -282,29 +282,28 @@ FReply UPDInventoryItemWidget::NativeOnMouseButtonDown(const FGeometry& InGeomet
 		// 누르면 선택한다. 선택한 채 3~6번 키를 누르면 퀵슬롯에 등록한다. 끌기도 여기서 시작한다.
 		// 상자·시체의 아이템은 등록 대상이 아니라 끌기만 한다.
 		OwnerScreen->HideItemMenu();
-		if (!bFromContainer && !bFromSafePocket)
+		if (InMouseEvent.IsControlDown())
 		{
-			OwnerScreen->SelectItem(Item, SlotIndex);
+			OwnerScreen->RequestQuickTransfer(Item, SlotIndex, bFromSafePocket ? EPDInventoryLocation::SafePocket
+				: bStashTile ? EPDInventoryLocation::Stash : bFromContainer ? EPDInventoryLocation::LootContainer : EPDInventoryLocation::Inventory);
+			return FReply::Handled();
 		}
+		OwnerScreen->SelectItem(Item, SlotIndex, bFromSafePocket ? EPDInventoryLocation::SafePocket
+			: bStashTile ? EPDInventoryLocation::Stash : bFromContainer ? EPDInventoryLocation::LootContainer : EPDInventoryLocation::Inventory);
 		return FReply::Handled().DetectDrag(TakeWidget(), EKeys::LeftMouseButton);
 	}
 
-	// 상자·시체는 가져와서 정리한다. 창고에는 나누기·판매·버리기 메뉴를 연다.
+	// Revealed items use one menu with their real source location. Safe-pocket withdrawal keeps its shortcut.
 	if (InMouseEvent.GetEffectingButton() == EKeys::RightMouseButton && bFromSafePocket)
 	{
 		OwnerScreen->WithdrawSafePocket(Item, true);
 		return FReply::Handled();
 	}
-	if (InMouseEvent.GetEffectingButton() == EKeys::RightMouseButton && (!bFromContainer || bStashTile))
+	if (InMouseEvent.GetEffectingButton() == EKeys::RightMouseButton)
 	{
-		if (bStashTile)
-		{
-			OwnerScreen->ShowStashItemMenu(Item, SlotIndex, InMouseEvent.GetScreenSpacePosition());
-		}
-		else
-		{
-			OwnerScreen->ShowItemMenu(Item, SlotIndex, false, InMouseEvent.GetScreenSpacePosition());
-		}
+		OwnerScreen->ShowItemMenuAtLocation(Item, SlotIndex, bStashTile ? EPDInventoryLocation::Stash
+			: bFromContainer ? EPDInventoryLocation::LootContainer : EPDInventoryLocation::Inventory,
+			InMouseEvent.GetScreenSpacePosition());
 		return FReply::Handled();
 	}
 
@@ -313,7 +312,7 @@ FReply UPDInventoryItemWidget::NativeOnMouseButtonDown(const FGeometry& InGeomet
 
 FReply UPDInventoryItemWidget::NativeOnMouseButtonDoubleClick(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
 {
-	// 더블클릭은 반대쪽 보관함으로 스택 전체를 빠르게 옮긴다. 반대쪽이 열려 있지 않으면 아무것도 하지 않는다.
+	// The default action depends on the item/source, never on whether the opposite panel is open.
 	UPDInventoryScreenWidget* OwnerScreen = Screen.Get();
 	if (OwnerScreen && !bUnrevealed && InMouseEvent.GetEffectingButton() == EKeys::LeftMouseButton)
 	{
@@ -322,7 +321,14 @@ FReply UPDInventoryItemWidget::NativeOnMouseButtonDoubleClick(const FGeometry& I
 			OwnerScreen->WithdrawSafePocket(Item, InMouseEvent.IsShiftDown());
 			return FReply::Handled();
 		}
-		OwnerScreen->QuickMove(Item, SlotIndex, bFromContainer);
+		if (InMouseEvent.IsControlDown())
+		{
+			OwnerScreen->RequestQuickTransfer(Item, SlotIndex, bStashTile ? EPDInventoryLocation::Stash
+				: bFromContainer ? EPDInventoryLocation::LootContainer : EPDInventoryLocation::Inventory);
+			return FReply::Handled();
+		}
+		OwnerScreen->RequestDefaultAction(Item, SlotIndex, bStashTile ? EPDInventoryLocation::Stash
+			: bFromContainer ? EPDInventoryLocation::LootContainer : EPDInventoryLocation::Inventory);
 		return FReply::Handled();
 	}
 	if (!OwnerScreen && OnExternalDoubleClick.IsBound() && !bUnrevealed && InMouseEvent.GetEffectingButton() == EKeys::LeftMouseButton)
@@ -361,7 +367,8 @@ void UPDInventoryItemWidget::NativeOnMouseEnter(const FGeometry& InGeometry, con
 
 	if (UPDInventoryScreenWidget* OwnerScreen = Screen.Get(); OwnerScreen && !bUnrevealed)
 	{
-		OwnerScreen->ShowTooltip(Item);
+		OwnerScreen->ShowTooltip(Item, bFromSafePocket ? EPDInventoryLocation::SafePocket : bStashTile ? EPDInventoryLocation::Stash
+			: bFromContainer ? EPDInventoryLocation::LootContainer : EPDInventoryLocation::Inventory);
 	}
 }
 

@@ -19,6 +19,10 @@
 #include "ICommonInputModule.h"
 #include "CommonInputSettings.h"
 #include "UI/Common/PDButtonBase.h"
+#include "UI/Inventory/PDItemTooltipWidget.h"
+#include "UI/Inventory/PDItemPresentationData.h"
+#include "UI/Inventory/PDInventoryUIUtils.h"
+#include "Item/Definition/PDItemDefinition.h"
 #include "UI/Inventory/PDInventoryUISettings.h"
 #include "UI/Inventory/PDInventoryPresentation.h"
 #include "UI/Inventory/PDInventorySlotGridWidget.h"
@@ -195,10 +199,14 @@ bool FPDInventoryQuantityDialogTest::RunTest(const FString&)
 	TestEqual(TEXT("Decrease"), Input->GetText().ToString(), FString(TEXT("4")));
 	Button(TEXT("Button_Max"))->OnClicked().Broadcast();
 	TestEqual(TEXT("Maximum"), Input->GetText().ToString(), FString(TEXT("10")));
+	TestFalse(TEXT("Increase is disabled at maximum"), Button(TEXT("Button_Increase"))->GetIsEnabled());
+	TestFalse(TEXT("Max is disabled at maximum"), Button(TEXT("Button_Max"))->GetIsEnabled());
 	Input->SetText(FText::FromString(TEXT("4x2")));
 	Input->OnTextChanged.Broadcast(Input->GetText());
 	TestEqual(TEXT("Input filters non-digits"), Input->GetText().ToString(), FString(TEXT("42")));
 	Input->SetText(FText::GetEmpty());
+	Input->OnTextChanged.Broadcast(Input->GetText());
+	TestFalse(TEXT("Empty input disables confirmation outside sale mode too"), Button(TEXT("Button_Confirm"))->GetIsEnabled());
 	Button(TEXT("Button_Confirm"))->OnClicked().Broadcast();
 	TestEqual(TEXT("Empty input does not submit"), Confirmations, 0);
 	Input->SetText(FText::FromString(TEXT("99")));
@@ -220,6 +228,58 @@ bool FPDInventoryQuantityDialogTest::RunTest(const FString&)
 	Setup();
 	PDInventoryControlsTests::Capture(*Dialog, TEXT("QuantityDialog.png"), FVector2D(1280, 720));
 	Dialog->Cancel();
+	Setup();
+	Input->SetText(FText::FromString(TEXT("0")));
+	Input->OnTextChanged.Broadcast(Input->GetText());
+	TestFalse(TEXT("Decrease is disabled at the effective minimum"), Button(TEXT("Button_Decrease"))->GetIsEnabled());
+	Button(TEXT("Button_Confirm"))->OnClicked().Broadcast();
+	TestEqual(TEXT("Lower-bound confirmation is consistent"), Quantity, 2);
+	Dialog->Setup(FText::GetEmpty(), FText::GetEmpty(), 1, MAX_int32, 1, [&](int32 Value) { Quantity = Value; });
+	Input->SetText(FText::FromString(TEXT("99999999999999999999999999999999999999")));
+	Button(TEXT("Button_Confirm"))->OnClicked().Broadcast();
+	TestEqual(TEXT("Very large pasted input saturates without wrapping or losing the leading digit"), Quantity, MAX_int32);
+	Dialog->Setup(FText::GetEmpty(), FText::GetEmpty(), 1, 0, 1, [&](int32) { ++Confirmations; });
+	TestFalse(TEXT("An unavailable range cannot confirm a fabricated item"), Button(TEXT("Button_Confirm"))->GetIsEnabled());
+	const int32 BeforeUnavailable = Confirmations;
+	Input->OnTextCommitted.Broadcast(Input->GetText(), ETextCommit::OnEnter);
+	TestEqual(TEXT("Unavailable range blocks Enter"), Confirmations, BeforeUnavailable);
+	Dialog->Cancel();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDInventoryTooltipContextTest, "PADO.UI.Inventory.Tooltip.SourceContext",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPDInventoryTooltipContextTest::RunTest(const FString&)
+{
+	PDInventoryControlsTests::FContext Context;
+	const auto Class = PDInventoryUI::GetPresentation(Context.Instance).TooltipClass.LoadSynchronous();
+	if (!TestNotNull(TEXT("Actual tooltip class"), Class)) return false;
+	auto* Tooltip = CreateWidget<UPDItemTooltipWidget>(Context.Instance, Class);
+	Tooltip->TakeWidget();
+	const auto* Heal = LoadObject<UPDItemDefinition>(nullptr, TEXT("/Game/PADO/Item/Definition/Consumable/DA_Item_Heal"));
+	if (!TestNotNull(TEXT("Real consumable definition"), Heal)) return false;
+	const auto Item = FPDItemInstance::MakeNew(Heal->ItemId, 5);
+	const EPDInventoryLocation Locations[] = {EPDInventoryLocation::Inventory, EPDInventoryLocation::Equipment,
+		EPDInventoryLocation::Stash, EPDInventoryLocation::LootContainer, EPDInventoryLocation::LootContainer, EPDInventoryLocation::SafePocket};
+	const TCHAR* Sources[] = {TEXT("가방"), TEXT("장비창"), TEXT("개인 창고"), TEXT("외부 시체"), TEXT("외부 상자"), TEXT("안전 주머니")};
+	for (int32 Index = 0; Index < UE_ARRAY_COUNT(Locations); ++Index)
+	{
+		Tooltip->ConfigureForLocation(Item, Locations[Index], 1, FText::FromString(Sources[Index]));
+		const auto Data = PDItemPresentation::MakeTooltipForLocation(Context.Instance, Item, Locations[Index], 1, nullptr, FText::FromString(Sources[Index]));
+		const auto* Category = CastChecked<UTextBlock>(Tooltip->GetWidgetFromName(TEXT("Text_Rarity")));
+		const auto* Hint = CastChecked<UTextBlock>(Tooltip->GetWidgetFromName(TEXT("TooltipHintLabel")));
+		TestTrue(TEXT("Reused widget displays its actual source"), Category->GetText().ToString().Contains(Sources[Index]));
+		TestTrue(TEXT("Footer is produced by the common context data"), Hint->GetText().EqualTo(Data.ContextHint));
+		PDInventoryControlsTests::Capture(*Tooltip, *FString::Printf(TEXT("TooltipSource-%d.png"), Index), FVector2D(430, 480));
+		if (Index >= 2 && Index <= 4)
+		{
+			TestFalse(TEXT("External consumables do not promise immediate use"), Hint->GetText().ToString().Contains(PDInventoryUI::GetText(TEXT("Action.Use")).ToString()));
+			TestFalse(TEXT("External copies do not inherit a bag quickslot"), Data.Category.ToString().Contains(PDInventoryUI::GetQuickslotKeyText(1).ToString()));
+		}
+	}
+	Tooltip->Configure(Item, INDEX_NONE, false);
+	TestEqual(TEXT("Trade preview reuse removes inventory instructions"), Tooltip->GetWidgetFromName(TEXT("TooltipHint"))->GetVisibility(), ESlateVisibility::Collapsed);
+	PDInventoryControlsTests::Capture(*Tooltip, TEXT("TooltipSource-Preview.png"), FVector2D(430, 480));
 	return true;
 }
 
@@ -283,6 +343,9 @@ bool FPDInventorySaleDialogTest::RunTest(const FString&)
 	Dialog->Setup(FText::FromString(TEXT("판매")), FText::FromString(TEXT("탄약")), 1, 20, 20,
 		[&Submitted](const int32 Quantity) { Submitted = Quantity; });
 	Dialog->SetSaleUnitPrice(300);
+	Dialog->SetSaleUnitPrice(MAX_int64);
+	TestFalse(TEXT("Overflowing sale preview cannot be confirmed"), Confirm->GetIsEnabled());
+	Dialog->SetSaleUnitPrice(300);
 	TestTrue(TEXT("Initial total includes the full stack"), Body->GetText().ToString().Contains(FText::AsNumber(6000).ToString()));
 	Input->SetText(FText::FromString(TEXT("3")));
 	Input->OnTextChanged.Broadcast(Input->GetText());
@@ -314,6 +377,9 @@ bool FPDInventorySaleDialogTest::RunTest(const FString&)
 	Dialog->Setup(FText::FromString(TEXT("아이템 판매")), FText::FromString(TEXT("경량 조끼")), 1, 1, 1,
 		[&Submitted](const int32 Quantity) { Submitted = Quantity; });
 	Dialog->SetSaleUnitPrice(140);
+	TestEqual(TEXT("Singleton sale hides the quantity input"), Input->GetVisibility(), ESlateVisibility::Collapsed);
+	TestEqual(TEXT("Singleton sale collapses the entire quantity row"), Dialog->GetWidgetFromName(TEXT("HorizontalBox_Input"))->GetVisibility(), ESlateVisibility::Collapsed);
+	TestTrue(TEXT("Singleton sale remains an explicit confirmation"), Confirm->GetIsEnabled());
 	TestTrue(TEXT("Sale price updates keep the dialog action's own font"), Label->GetFont() == AuthoredFont);
 	PDInventoryControlsTests::Capture(*Dialog, TEXT("SaleConfirmation.png"), FVector2D(1280, 720));
 	Input->SetText(FText::GetEmpty()); Input->OnTextChanged.Broadcast(Input->GetText());

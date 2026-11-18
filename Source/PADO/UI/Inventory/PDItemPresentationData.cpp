@@ -4,6 +4,9 @@
 #include "UI/Inventory/PDInventoryPresentation.h"
 #include "Item/Definition/PDItemDefinition.h"
 #include "Item/Struct/PDItemInstance.h"
+#include "Inventory/Struct/PDInventoryCommandStruct.h"
+#include "Core/Station/PDStationGameState.h"
+#include "Engine/World.h"
 #include "Item/Trait/PDItemAmmoTrait.h"
 #include "Item/Trait/PDItemMagazineTrait.h"
 #include "Item/Trait/PDItemContainerTrait.h"
@@ -216,22 +219,93 @@ FPDItemTooltipData PDItemPresentation::MakeTooltip(const UObject* Context, const
 	return Data;
 }
 
+FPDItemTooltipData PDItemPresentation::MakeTooltipForLocation(const UObject* Context, const FPDItemInstance& Item,
+	const EPDInventoryLocation Location, const int32 Quickslot, const ULocalPlayer* Player, const FText& SourceName)
+{
+	auto Data = MakeTooltip(Context, Item, Location == EPDInventoryLocation::Inventory ? Quickslot : INDEX_NONE, Player);
+	FText Source = SourceName;
+	if (Source.IsEmpty())
+	{
+		switch (Location)
+		{
+		case EPDInventoryLocation::Inventory: Source = NSLOCTEXT("PADO.Inventory", "TooltipSourceBag", "가방"); break;
+		case EPDInventoryLocation::Equipment: Source = NSLOCTEXT("PADO.Inventory", "TooltipSourceEquipment", "장비창"); break;
+		case EPDInventoryLocation::Stash: Source = PDInventoryUI::GetText(TEXT("Stash.Title")); break;
+		case EPDInventoryLocation::LootContainer: Source = PDInventoryUI::GetText(TEXT("Container.Title")); break;
+		case EPDInventoryLocation::SafePocket: Source = NSLOCTEXT("PADO.Inventory", "TooltipSourceSafePocket", "안전 주머니"); break;
+		}
+	}
+	Data.Category = FText::Format(NSLOCTEXT("PADO.Inventory", "TooltipCategorySource", "{0} · {1}"), Data.Category, Source);
+	if (Location == EPDInventoryLocation::SafePocket)
+	{
+		Data.ContextHint = NSLOCTEXT("PADO.Inventory", "TooltipSafePocketHint", "우클릭 · 가방으로 꺼내기");
+		return Data;
+	}
+	// Use the same supported actions as the menu; external items never inherit bag-use or quickslot hints.
+	const auto Actions = MakeActions(Context, Item, Location, false, Quickslot, Player);
+	TArray<FText> Hints;
+	if (Actions.bTake) Hints.Add(Actions.HoldLabel);
+	if (Actions.bUse) Hints.Add(PDInventoryUI::GetText(TEXT("Action.Use")));
+	if (Actions.bEquip) Hints.Add(Actions.EquipLabel);
+	if (Actions.bUnloadAmmo) Hints.Add(NSLOCTEXT("PADO.Inventory", "TooltipUnloadHint", "탄약 빼기"));
+	if (Actions.bSplit) Hints.Add(PDInventoryUI::GetText(TEXT("Action.Split")));
+	if (Actions.bQuickslot) Hints.Add(Actions.QuickslotLabel);
+	if (Actions.bDrop) Hints.Add(PDInventoryUI::GetText(TEXT("Action.Drop")));
+	if (Hints.Num() > 3) Hints.SetNum(3);
+	if (!Hints.IsEmpty()) Data.ContextHint = FText::Format(NSLOCTEXT("PADO.Inventory", "TooltipActionsHint", "우클릭 · {0}"),
+		FText::Join(FText::FromString(TEXT(" / ")), Hints));
+	return Data;
+}
+
 FPDItemActionData PDItemPresentation::MakeActions(const UObject* Context, const FPDItemInstance& Item,
 	const bool bEquipment, const bool bHeld, const bool bStash, const int32 RegisteredQuickslot, const ULocalPlayer* Player)
 {
+	return MakeActions(Context, Item, bEquipment ? EPDInventoryLocation::Equipment : bStash ? EPDInventoryLocation::Stash
+		: EPDInventoryLocation::Inventory, bHeld, RegisteredQuickslot, Player);
+}
+
+FPDItemActionData PDItemPresentation::MakeActions(const UObject* Context, const FPDItemInstance& Item,
+	const EPDInventoryLocation Location, const bool bHeld, const int32 RegisteredQuickslot, const ULocalPlayer* Player)
+{
 	FPDItemActionData Data;
-	Data.bSplit = !bEquipment && Item.Quantity >= 2;
-	if (bStash) { Data.bDrop = true; return Data; }
+	if (!Item.IsSet() || Location == EPDInventoryLocation::SafePocket) return Data;
+	const bool bEquipment = Location == EPDInventoryLocation::Equipment;
+	const bool bInventory = Location == EPDInventoryLocation::Inventory;
+	const bool bExternal = Location == EPDInventoryLocation::Stash || Location == EPDInventoryLocation::LootContainer;
 	const UPDItemDefinition* Definition = PDInventoryUI::FindDefinition(Context, Item);
+	const auto* Magazine = Definition ? Definition->FindTrait<UPDItemMagazineTrait>() : nullptr;
+	Data.bSplit = !bEquipment && Item.Quantity >= 2 && Definition && Definition->MaxStackSize > 1;
+	Data.bUnloadAmmo = Item.LoadedAmmo > 0 && Item.LoadedAmmoItemId.IsValid() && Magazine && Magazine->UsesInventoryAmmo();
+	Data.bTake = bExternal;
+	Data.HoldLabel = bExternal ? NSLOCTEXT("PADO.Inventory", "TakeItem", "가져오기") : PDInventoryUI::GetText(TEXT("Action.Hold"));
 	Data.bHold = bEquipment && Definition && Definition->IsWeapon() && !bHeld;
-	Data.bUse = !bEquipment && Definition && Definition->CanRegisterQuickslot()
+	Data.bUse = bInventory && Definition && Definition->CanRegisterQuickslot()
 		&& Cast<UPDTimedActionDefinition>(Definition->UseAction.Get()) != nullptr;
 	Data.bEquip = Definition && Definition->IsEquippable();
-	Data.bDrop = true;
-	Data.bQuickslot = !bEquipment && Definition && Definition->CanRegisterQuickslot();
-	Data.bQuickslotRemove = !bEquipment && RegisteredQuickslot != INDEX_NONE;
+	Data.bDrop = Location != EPDInventoryLocation::LootContainer;
+	Data.bSell = (bInventory || Location == EPDInventoryLocation::Stash) && Context && Context->GetWorld()
+		&& Context->GetWorld()->GetGameState<APDStationGameState>();
+	Data.bQuickslot = bInventory && Definition && Definition->CanRegisterQuickslot();
+	Data.bQuickslotRemove = bInventory && RegisteredQuickslot != INDEX_NONE;
 	Data.EquipLabel = PDInventoryUI::GetText(bEquipment ? TEXT("Action.Unequip") : TEXT("Action.Equip"));
 	Data.QuickslotLabel = PDInventoryUI::GetText(RegisteredQuickslot == INDEX_NONE ? TEXT("Action.Quickslot") : TEXT("Action.QuickslotChange"));
 	Data.QuickslotRemoveLabel = FText::Format(PDInventoryUI::GetText(TEXT("Action.QuickslotRemoveNumber")), PDInventoryUI::GetQuickslotKeyTextForPlayer(RegisteredQuickslot, Player));
 	return Data;
+}
+
+bool PDItemPresentation::CanPerformAction(const FPDItemActionData& Data, const EPDItemAction Action)
+{
+	switch (Action)
+	{
+	case EPDItemAction::Hold: return Data.bHold;
+	case EPDItemAction::Take: return Data.bTake;
+	case EPDItemAction::Use: return Data.bUse;
+	case EPDItemAction::Equip: return Data.bEquip;
+	case EPDItemAction::Split: return Data.bSplit;
+	case EPDItemAction::Drop: return Data.bDrop;
+	case EPDItemAction::UnloadAmmo: return Data.bUnloadAmmo;
+	case EPDItemAction::RegisterQuickslot: return Data.bQuickslot;
+	case EPDItemAction::UnregisterQuickslot: return Data.bQuickslotRemove;
+	default: return false;
+	}
 }

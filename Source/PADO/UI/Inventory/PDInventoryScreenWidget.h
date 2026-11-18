@@ -26,6 +26,7 @@ class UTextBlock;
 class APDServiceNPC;
 class UPDTradeViewModel;
 class UPDServiceTradeBinding;
+enum class EPDItemAction : uint8;
 
 /**
  * 인벤토리 화면 전체다. Tab·I로 GameMenu 레이어에 열고 Tab·I·Esc로 닫는다.
@@ -119,10 +120,12 @@ public:
 	bool DropOnFilteredStash(UPDInventoryDragDropOperation& Operation);
 
 	/**
-	 * 더블클릭으로 반대쪽 보관함에 스택 전체를 옮긴다. 상자·창고의 아이템은 가져오고(무기는 빈 장착칸이
-	 * 먼저), 인벤토리 아이템은 열어 둔 상자·창고에 넣는다. 반대쪽이 열려 있지 않으면 아무것도 하지 않는다.
+	 * Ctrl+클릭으로 반대쪽 보관함에 스택 전체를 옮긴다. 외부 아이템은 가방으로 가져온다.
+	 * 반대쪽이 닫혀 있으면 하지 않는다. 더블클릭 기본 행동과 구분한다.
 	 */
 	void QuickMove(const FPDItemInstance& Item, int32 SlotIndex, bool bFromContainer);
+	void RequestQuickTransfer(const FPDItemInstance& Item, int32 SlotIndex, EPDInventoryLocation Source);
+	void RequestDefaultAction(const FPDItemInstance& Item, int32 SlotIndex, EPDInventoryLocation Location);
 
 	/** 열어 둔 상자·시체다. 없으면 null이다. */
 	UPDLootContainerComponent* GetOpenedContainer() const;
@@ -146,9 +149,10 @@ public:
 
 	/** 창고 아이템의 나누기·버리기·판매 메뉴다. */
 	void ShowStashItemMenu(const FPDItemInstance& Item, int32 StashSlot, const FVector2D& ScreenPosition);
+	void ShowItemMenuAtLocation(const FPDItemInstance& Item, int32 SlotIndex, EPDInventoryLocation Location, const FVector2D& ScreenPosition);
 	void HideItemMenu();
 
-	void ShowTooltip(const FPDItemInstance& Item);
+	void ShowTooltip(const FPDItemInstance& Item, EPDInventoryLocation Location = EPDInventoryLocation::Inventory);
 	void HideTooltip();
 
 	// ── 메뉴 동작 ───────────────────────────────────────────────
@@ -172,6 +176,7 @@ public:
 	void RequestDrop(const FPDItemInstance& Item, int32 SlotIndex, bool bEquipment);
 	void RequestStashDrop(const FPDItemInstance& Item, int32 StashSlot);
 	void RequestUnloadAmmo(const FPDItemInstance& Item,int32 SourceIndex,bool bStash);
+	void RequestItemAction(EPDItemAction Action, const FPDItemInstance& Item, int32 SlotIndex, EPDInventoryLocation Location, int32 Quickslot = INDEX_NONE);
 	void RefreshStationStorageButton();
 
 	/**
@@ -189,7 +194,7 @@ public:
 	// ── 선택 ────────────────────────────────────────────────────
 
 	/** 인벤토리 아이템을 선택한다. 선택한 채 3~6번 키를 누르면 퀵슬롯에 등록한다. */
-	void SelectItem(const FPDItemInstance& Item, int32 SlotIndex);
+	void SelectItem(const FPDItemInstance& Item, int32 SlotIndex, EPDInventoryLocation Location = EPDInventoryLocation::Inventory);
 	void ClearItemSelection();
 	bool IsItemSelected(const FPDItemInstance& Item, int32 SlotIndex) const;
 

@@ -21,6 +21,7 @@
 #include "Engine/TextureRenderTarget2D.h"
 #include "Engine/World.h"
 #include "TextureResource.h"
+#include "Item/Definition/PDItemDefinition.h"
 #include "Slate/WidgetRenderer.h"
 #include "UI/Common/PDInputKeyWidget.h"
 #include "UI/Common/PDUITheme.h"
@@ -120,8 +121,9 @@ bool FPDDesignBControlsTest::RunTest(const FString&)
 			TestTrue(TEXT("Added labels keep the old per-screen Drop font/color"), Label && Label->GetFont() == DropText->GetFont()
 				&& Label->GetColorAndOpacity() == DropText->GetColorAndOpacity());
 		}
-		FPDItemInstance Item;
-		Item.Quantity = 5;
+		const auto* Definition = LoadObject<UPDItemDefinition>(nullptr, TEXT("/Game/PADO/Item/Definition/Consumable/DA_Item_Heal.DA_Item_Heal"));
+		if (!TestNotNull(TEXT("Real stackable item for shared action rules"), Definition)) return false;
+		const FPDItemInstance Item = FPDItemInstance::MakeNew(Definition->ItemId, 5);
 		Menu->Configure(nullptr, Item, 0, false, false, INDEX_NONE, FVector2D(100.f));
 		TestTrue(TEXT("Split remains available for a stack"), Menu->GetWidgetFromName(TEXT("Button_Split"))->IsVisible());
 		auto* Pick = Cast<UButton>(Menu->GetWidgetFromName(TEXT("Button_Quickslot")));

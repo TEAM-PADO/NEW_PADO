@@ -272,6 +272,12 @@ FReply UPDEquipmentSlotWidget::NativeOnMouseButtonDown(const FGeometry& InGeomet
 	if (InMouseEvent.GetEffectingButton() == EKeys::LeftMouseButton)
 	{
 		OwnerScreen->HideItemMenu();
+		if (InMouseEvent.IsControlDown())
+		{
+			OwnerScreen->RequestQuickTransfer(Item, EquipmentSlot, EPDInventoryLocation::Equipment);
+			return FReply::Handled();
+		}
+		OwnerScreen->SelectItem(Item, EquipmentSlot, EPDInventoryLocation::Equipment);
 		return FReply::Handled().DetectDrag(TakeWidget(), EKeys::LeftMouseButton);
 	}
 
@@ -286,11 +292,12 @@ FReply UPDEquipmentSlotWidget::NativeOnMouseButtonDown(const FGeometry& InGeomet
 
 FReply UPDEquipmentSlotWidget::NativeOnMouseButtonDoubleClick(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
 {
-	// 두 번 누르면 그 칸의 무기를 손에 든다. 1·2번 키와 같다.
+	// Default actions and fast transfers share the same source policy as bag tiles.
 	UPDInventoryScreenWidget* OwnerScreen = Screen.Get();
-	if (OwnerScreen && UPDInventoryComponent::IsWeaponSlot(EquipmentSlot) && bHasItem && !bHeld && InMouseEvent.GetEffectingButton() == EKeys::LeftMouseButton)
+	if (OwnerScreen && bHasItem && InMouseEvent.GetEffectingButton() == EKeys::LeftMouseButton)
 	{
-		OwnerScreen->RequestHold(EquipmentSlot);
+		if (InMouseEvent.IsControlDown()) OwnerScreen->RequestQuickTransfer(Item, EquipmentSlot, EPDInventoryLocation::Equipment);
+		else OwnerScreen->RequestDefaultAction(Item, EquipmentSlot, EPDInventoryLocation::Equipment);
 		return FReply::Handled();
 	}
 	return FReply::Unhandled();
@@ -369,7 +376,7 @@ void UPDEquipmentSlotWidget::NativeOnMouseEnter(const FGeometry& InGeometry, con
 	UPDInventoryScreenWidget* OwnerScreen = Screen.Get();
 	if (OwnerScreen && bHasItem)
 	{
-		OwnerScreen->ShowTooltip(Item);
+		OwnerScreen->ShowTooltip(Item, EPDInventoryLocation::Equipment);
 	}
 }
 
