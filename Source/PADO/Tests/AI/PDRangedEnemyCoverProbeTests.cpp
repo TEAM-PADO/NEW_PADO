@@ -54,7 +54,7 @@ bool FPDRangedEnemyCoverProbeTest::RunTest(const FString& Parameters)
 	auto Check = [&](const EPDAICoverPosture Posture)
 	{
 		Failure = NAME_None;
-		return AI->IsHiddenFromThreat(Hide, Threat, Posture, nullptr, &Failure);
+		return AI->GetCoverComponent()->IsHiddenFromThreat(Hide, Threat, Posture, nullptr, &Failure);
 	};
 	auto FailureContains = [&Failure](const TCHAR* Text) { return Failure.ToString().Contains(Text); };
 
@@ -125,7 +125,7 @@ bool FPDRangedEnemyCoverProbeTest::RunTest(const FString& Parameters)
 		for (int32 Step = 0; Step < FMath::RoundToInt(Seconds * 20.0f); ++Step) World->Tick(LEVELTICK_TimeOnly, 0.05f);
 	};
 	FPDAICoverHoldState State;
-	auto Hold = [&](const FVector& Eye) { return AI->IsHeldCoverStillHidden(Held, Eye, nullptr, State, TEXT("Test")); };
+	auto Hold = [&](const FVector& Eye) { return AI->GetCoverComponent()->IsHeldCoverStillHidden(Held, Eye, nullptr, State, TEXT("Test")); };
 	TestEqual(TEXT("Default exposure grace"), AI->CoverExposureGraceSeconds, 0.3f);
 	TestTrue(TEXT("Hidden cover stays"), Hold(Threat));
 	TestTrue(TEXT("Hidden cover has no exposure timer"), State.ExposedSince < 0.0f);
@@ -145,42 +145,42 @@ bool FPDRangedEnemyCoverProbeTest::RunTest(const FString& Parameters)
 
 	// 엄폐물 소실은 위협 위치와 무관하게 유예하지 않는다. 기준은 확정 시점(BeginCoverHold)에 저장되므로
 	// 확정 직후 첫 재검사 전에 사라져도 같다.
-	AI->BeginCoverHold(State, Held, Threat, nullptr);
+	AI->GetCoverComponent()->BeginCoverHold(State, Held, Threat, nullptr);
 	TestTrue(TEXT("Confirming the cover stores the threat baseline"), State.HiddenThreatEye.IsSet() && State.ExposedSince < 0.0f);
 	TestTrue(TEXT("Confirming the cover stores the covering wall"), State.Blockers.Num() == 1);
 	Wall->SetActorEnableCollision(false);
 	TestFalse(TEXT("Cover lost before the first re-check is not delayed"), Hold(Threat));
 	Wall->SetActorEnableCollision(true);
-	AI->BeginCoverHold(State, Held, Threat, nullptr);
+	AI->GetCoverComponent()->BeginCoverHold(State, Held, Threat, nullptr);
 	Wall->SetActorEnableCollision(false);
 	TestFalse(TEXT("Cover lost while the threat also moves is not delayed"), Hold(SideThreat));
 	Wall->SetActorEnableCollision(true);
-	AI->BeginCoverHold(State, Held, Threat, nullptr);
+	AI->GetCoverComponent()->BeginCoverHold(State, Held, Threat, nullptr);
 	UBoxComponent* WallShape = CastChecked<UBoxComponent>(Wall->GetRootComponent());
 	WallShape->SetCollisionResponseToChannel(PDCollisionChannel::Weapon, ECR_Ignore);
 	TestFalse(TEXT("Cover that stops blocking shots is lost immediately"), Hold(SideThreat));
 	WallShape->SetCollisionResponseToChannel(PDCollisionChannel::Weapon, ECR_Block);
 	AActor* Destroyed = SpawnBox(FVector(70, 0, 150), FVector(10, 200, 150));
 	Wall->Destroy();
-	AI->BeginCoverHold(State, Held, Threat, nullptr);
+	AI->GetCoverComponent()->BeginCoverHold(State, Held, Threat, nullptr);
 	Destroyed->Destroy();
 	TestFalse(TEXT("Destroyed cover with a moving threat is not delayed"), Hold(SideThreat));
 	Wall = SpawnBox(FVector(70, 0, 150), FVector(10, 200, 150));
 
 	// 엄폐·표적이 바뀌면(기존 초기화 경로) 이전 노출 시간·기준을 넘기지 않는다.
-	AI->BeginCoverHold(AI->CombatCoverHold, Held, Threat, nullptr);
-	AI->BeginCoverHold(AI->HitCoverHold, Held, Threat, nullptr);
-	AI->CombatCoverHold.ExposedSince = 1.0f;
-	AI->HitCoverHold.ExposedSince = 1.0f;
+	AI->GetCoverComponent()->BeginCoverHold(AI->GetCoverComponent()->CombatCoverHold, Held, Threat, nullptr);
+	AI->GetCoverComponent()->BeginCoverHold(AI->GetCoverComponent()->HitCoverHold, Held, Threat, nullptr);
+	AI->GetCoverComponent()->CombatCoverHold.ExposedSince = 1.0f;
+	AI->GetCoverComponent()->HitCoverHold.ExposedSince = 1.0f;
 	AI->ResetCombatCover();
 	AI->ResetHitCoverSearch();
-	TestTrue(TEXT("Combat cover reset clears its hold state"), AI->CombatCoverHold.ExposedSince < 0.0f
-		&& !AI->CombatCoverHold.HiddenThreatEye.IsSet() && AI->CombatCoverHold.Blockers.IsEmpty());
-	TestTrue(TEXT("Hit cover reset clears its hold state"), AI->HitCoverHold.ExposedSince < 0.0f
-		&& !AI->HitCoverHold.HiddenThreatEye.IsSet() && AI->HitCoverHold.Blockers.IsEmpty());
+	TestTrue(TEXT("Combat cover reset clears its hold state"), AI->GetCoverComponent()->CombatCoverHold.ExposedSince < 0.0f
+		&& !AI->GetCoverComponent()->CombatCoverHold.HiddenThreatEye.IsSet() && AI->GetCoverComponent()->CombatCoverHold.Blockers.IsEmpty());
+	TestTrue(TEXT("Hit cover reset clears its hold state"), AI->GetCoverComponent()->HitCoverHold.ExposedSince < 0.0f
+		&& !AI->GetCoverComponent()->HitCoverHold.HiddenThreatEye.IsSet() && AI->GetCoverComponent()->HitCoverHold.Blockers.IsEmpty());
 	// 기준 저장은 6점이 모두 가려질 때만 성공하고, 실패하면 불완전한 기준을 남기지 않는다.
 	FPDAICoverHoldState Baseline;
-	TestFalse(TEXT("Baseline fails when the cover is exposed"), AI->BeginCoverHold(Baseline, Held, SideThreat, nullptr));
+	TestFalse(TEXT("Baseline fails when the cover is exposed"), AI->GetCoverComponent()->BeginCoverHold(Baseline, Held, SideThreat, nullptr));
 	TestTrue(TEXT("Failed baseline leaves no partial state"), !Baseline.HiddenThreatEye.IsSet() && Baseline.Blockers.IsEmpty());
 
 	// 확정: 후보 평가·확정 기준·유지 재검사가 같은 위협 위치(마지막 관측 눈 위치)를 쓴다.
@@ -192,33 +192,33 @@ bool FPDRangedEnemyCoverProbeTest::RunTest(const FString& Parameters)
 	AI->TargetSensing->RememberVisibleTarget(*ThreatActor);
 	ThreatActor->SetActorLocation(FVector(0, 1000, 90));
 	TestTrue(TEXT("Candidate evaluation uses the observed threat position, not the unobserved current one"),
-		AI->IsHiddenFromCombatThreat(Hide, ThreatActor, EPDAICoverPosture::Standing));
-	TestTrue(TEXT("Combat cover confirms at the same observed position"), AI->TryConfirmCover(Held, false));
+		AI->GetCoverComponent()->IsHiddenFromCombatThreat(Hide, ThreatActor, EPDAICoverPosture::Standing));
+	TestTrue(TEXT("Combat cover confirms at the same observed position"), AI->GetCoverComponent()->TryConfirmCover(Held, false));
 	TestEqual(TEXT("Confirmed combat cover is Ready"), AI->GetCoverSearchStatus(), EPDAICoverSearchStatus::Ready);
-	TestTrue(TEXT("Confirmed combat cover is reserved"), AI->CombatReservation.IsSet());
-	TestTrue(TEXT("Confirmed combat cover stores the observed threat baseline"), AI->CombatCoverHold.HiddenThreatEye.IsSet()
-		&& AI->CombatCoverHold.HiddenThreatEye.GetValue().Equals(AI->TargetSensing->GetLastSeenEyeLocation())
-		&& !AI->CombatCoverHold.Blockers.IsEmpty());
+	TestTrue(TEXT("Confirmed combat cover is reserved"), AI->GetCoverComponent()->CombatReservation.IsSet());
+	TestTrue(TEXT("Confirmed combat cover stores the observed threat baseline"), AI->GetCoverComponent()->CombatCoverHold.HiddenThreatEye.IsSet()
+		&& AI->GetCoverComponent()->CombatCoverHold.HiddenThreatEye.GetValue().Equals(AI->TargetSensing->GetLastSeenEyeLocation())
+		&& !AI->GetCoverComponent()->CombatCoverHold.Blockers.IsEmpty());
 	AI->ResetCombatCover();
 	// 관측 위치에서 드러나는 자리는 현재 위치에서 가려져도 평가·확정 모두 실패하고 예약·Ready가 남지 않는다.
 	AI->TargetSensing->RememberVisibleTarget(*ThreatActor);
 	ThreatActor->SetActorLocation(FVector(1000, 0, 90));
 	TestFalse(TEXT("Candidate exposed at the observed position is rejected"),
-		AI->IsHiddenFromCombatThreat(Hide, ThreatActor, EPDAICoverPosture::Standing));
-	TestFalse(TEXT("Combat cover is not confirmed when the baseline fails"), AI->TryConfirmCover(Held, false));
+		AI->GetCoverComponent()->IsHiddenFromCombatThreat(Hide, ThreatActor, EPDAICoverPosture::Standing));
+	TestFalse(TEXT("Combat cover is not confirmed when the baseline fails"), AI->GetCoverComponent()->TryConfirmCover(Held, false));
 	TestTrue(TEXT("Failed confirmation does not publish Ready"), AI->GetCoverSearchStatus() != EPDAICoverSearchStatus::Ready);
-	TestFalse(TEXT("Failed confirmation leaves no reservation"), AI->CombatReservation.IsSet());
-	TestTrue(TEXT("Failed confirmation stores no baseline"), !AI->CombatCoverHold.HiddenThreatEye.IsSet() && AI->CombatCoverHold.Blockers.IsEmpty());
+	TestFalse(TEXT("Failed confirmation leaves no reservation"), AI->GetCoverComponent()->CombatReservation.IsSet());
+	TestTrue(TEXT("Failed confirmation stores no baseline"), !AI->GetCoverComponent()->CombatCoverHold.HiddenThreatEye.IsSet() && AI->GetCoverComponent()->CombatCoverHold.Blockers.IsEmpty());
 	// 피격 엄폐도 기록한 피격 위치로 같은 규칙을 따른다.
 	AI->CurrentTarget = nullptr;
 	AI->HitThreatEyeLocation = SideThreat;
-	TestFalse(TEXT("Hit cover is not confirmed when exposed at the recorded threat"), AI->TryConfirmCover(Held, true));
-	TestTrue(TEXT("Failed hit confirmation publishes nothing"), !AI->HasSelectedHitCover() && !AI->HitReservation.IsSet()
-		&& AI->HitCoverSearchStatus != EPDAICoverSearchStatus::Ready);
+	TestFalse(TEXT("Hit cover is not confirmed when exposed at the recorded threat"), AI->GetCoverComponent()->TryConfirmCover(Held, true));
+	TestTrue(TEXT("Failed hit confirmation publishes nothing"), !AI->HasSelectedHitCover() && !AI->GetCoverComponent()->HitReservation.IsSet()
+		&& AI->GetCoverComponent()->HitCoverSearchStatus != EPDAICoverSearchStatus::Ready);
 	AI->HitThreatEyeLocation = Threat;
-	TestTrue(TEXT("Hit cover confirms when hidden from the recorded threat"), AI->TryConfirmCover(Held, true));
-	TestTrue(TEXT("Confirmed hit cover is Ready, reserved and has a baseline"), AI->HitCoverSearchStatus == EPDAICoverSearchStatus::Ready
-		&& AI->HitReservation.IsSet() && AI->HitCoverHold.HiddenThreatEye.IsSet());
+	TestTrue(TEXT("Hit cover confirms when hidden from the recorded threat"), AI->GetCoverComponent()->TryConfirmCover(Held, true));
+	TestTrue(TEXT("Confirmed hit cover is Ready, reserved and has a baseline"), AI->GetCoverComponent()->HitCoverSearchStatus == EPDAICoverSearchStatus::Ready
+		&& AI->GetCoverComponent()->HitReservation.IsSet() && AI->GetCoverComponent()->HitCoverHold.HiddenThreatEye.IsSet());
 	AI->ResetHitCoverSearch();
 
 	// 유예 0이면 기존처럼 첫 노출에서 바로 무효화한다.
