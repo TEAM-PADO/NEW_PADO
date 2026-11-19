@@ -370,24 +370,9 @@ void UPDInventoryViewModel::StoreAllInStash()
 	Submit(Command);
 }
 
-void UPDInventoryViewModel::RequestDefaultAction(const FPDItemInstance& Item, int32 Slot, EPDInventoryLocation Location)
-{
-	if (Location == EPDInventoryLocation::SafePocket) { WithdrawSafePocket(Item); return; }
-	const auto Actions = PDItemPresentation::MakeActions(this, Item, Location);
-	if (Location == EPDInventoryLocation::Equipment)
-	{
-		RequestItemAction(Actions.bHold ? EPDItemAction::Hold : EPDItemAction::Equip, Item, Slot, Location);
-		return;
-	}
-	if (Actions.bTake) RequestItemAction(EPDItemAction::Take, Item, Slot, Location);
-	else if (Actions.bEquip) RequestItemAction(EPDItemAction::Equip, Item, Slot, Location);
-	else if (Actions.bUse) RequestItemAction(EPDItemAction::Use, Item, Slot, Location);
-}
-
 void UPDInventoryViewModel::HandleInventoryChanged()
 {
 	if (PendingRevision != INDEX_NONE && Inventory && Inventory->GetRevision() >= PendingRevision) ClearPending();
-	OnInteractionInvalidated.Broadcast();
 	Refresh();
 }
 
@@ -990,10 +975,12 @@ void UPDInventoryViewModel::QuickMove(const FPDItemInstance& Item, const int32 S
 
 void UPDInventoryViewModel::RequestQuickTransfer(const FPDItemInstance& Item, const int32 SlotIndex, const EPDInventoryLocation Source)
 {
+	if (!Inventory || IsRequestPending()) return;
 	if (Source == EPDInventoryLocation::SafePocket) { WithdrawSafePocket(Item); return; }
-	// 반대쪽 보관함이 열려 있지 않으면 옮기지 않는다.
-	if (!Inventory || !HasExternal())
+	if (!HasExternal())
 	{
+		if (Source == EPDInventoryLocation::Inventory || Source == EPDInventoryLocation::Equipment)
+			ShowStatus(PDInventoryUI::GetText(TEXT("Status.QuickTransferNeedsStorage")));
 		return;
 	}
 
@@ -1005,7 +992,35 @@ void UPDInventoryViewModel::RequestQuickTransfer(const FPDItemInstance& Item, co
 		return;
 	}
 
+	if (Source != External) return;
+	if (const auto WeaponSlot = GetQuickTransferWeaponSlot(Item, Source); WeaponSlot && *WeaponSlot != INDEX_NONE)
+	{
+		FPDInventoryCommand Command;
+		if (BuildEquipmentCommand(Item, SlotIndex, Source, *WeaponSlot, Command))
+		{
+			Command.bAllowEquipmentSwap = false;
+			Submit(Command);
+		}
+		return;
+	}
+
 	TransferFromLocation(Item, SlotIndex, Source, EPDInventoryLocation::Inventory);
+}
+
+TOptional<int32> UPDInventoryViewModel::GetQuickTransferWeaponSlot(const FPDItemInstance& Item, const EPDInventoryLocation Source) const
+{
+	const bool bExternal = Source == EPDInventoryLocation::Stash || Source == EPDInventoryLocation::LootContainer;
+	if (!bExternal || !Inventory || !Inventory->CanEquipToSlot(Item, 0)) return {};
+	return Inventory->FindEquipmentSlotFor(Item);
+}
+
+FText UPDInventoryViewModel::GetQuickTransferHint(const FPDItemInstance& Item, const EPDInventoryLocation Source) const
+{
+	const auto WeaponSlot = GetQuickTransferWeaponSlot(Item, Source);
+	if (!WeaponSlot) return FText::GetEmpty();
+	if (*WeaponSlot == INDEX_NONE) return NSLOCTEXT("PADO.Inventory", "QuickTransferToBagHint", "빠른 이동 · 가방");
+	return FText::Format(NSLOCTEXT("PADO.Inventory", "QuickTransferEquipHint", "빠른 이동 · {0} 장착"),
+		PDInventoryUI::GetText(*WeaponSlot == 0 ? TEXT("Equipment.Primary") : TEXT("Equipment.Secondary")));
 }
 
 void UPDInventoryViewModel::RequestHold(const int32 EquipmentSlot)

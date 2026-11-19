@@ -13,6 +13,7 @@ class UPDEquipmentPanelWidget;
 class UPDInventoryComponent;
 class UPDInventoryViewModel;
 struct FPDInventoryQuantityRequest;
+struct FPDInventoryItemViewData;
 class UPDInventoryContainerPanelWidget;
 class UPDInventoryDragDropOperation;
 class UPDInventorySectionWidget;
@@ -120,12 +121,16 @@ public:
 	bool DropOnFilteredStash(UPDInventoryDragDropOperation& Operation);
 
 	/**
-	 * Ctrl+클릭으로 반대쪽 보관함에 스택 전체를 옮긴다. 외부 아이템은 가방으로 가져온다.
-	 * 반대쪽이 닫혀 있으면 하지 않는다. 더블클릭 기본 행동과 구분한다.
+	 * Shift+클릭과 더블클릭은 같은 빠른 이동이다. 외부 무기는 빈 무기 칸을 먼저 쓰고,
+	 * 무기 칸이 차 있거나 다른 종류면 가방으로 가져온다.
 	 */
 	void QuickMove(const FPDItemInstance& Item, int32 SlotIndex, bool bFromContainer);
 	void RequestQuickTransfer(const FPDItemInstance& Item, int32 SlotIndex, EPDInventoryLocation Source);
-	void RequestDefaultAction(const FPDItemInstance& Item, int32 SlotIndex, EPDInventoryLocation Location);
+	FReply HandleItemLeftPress(UUserWidget& Source, const FPDItemInstance& Item, int32 SlotIndex,
+		EPDInventoryLocation Location, const FPointerEvent& Event, bool bDoubleClick = false);
+	FReply HandleItemLeftRelease(const UUserWidget& Source, const FPDItemInstance& Item, int32 SlotIndex,
+		EPDInventoryLocation Location, const FGeometry& Geometry, const FPointerEvent& Event);
+	void CancelItemPress(const UUserWidget& Source);
 
 	/** 열어 둔 상자·시체다. 없으면 null이다. */
 	UPDLootContainerComponent* GetOpenedContainer() const;
@@ -338,4 +343,24 @@ private:
 	TWeakObjectPtr<UPDQuantityDialogWidget> QuantityDialog;
 
 	bool bTooltipVisible = false;
+	FPDItemInstance TooltipItem;
+	EPDInventoryLocation TooltipLocation = EPDInventoryLocation::Inventory;
+	int32 TooltipSlot = INDEX_NONE;
+	int32 TooltipQuickslot = INDEX_NONE;
+	FText TooltipExternalTitle;
+	FText TooltipQuickTransferHint;
+	const FPDInventoryItemViewData* FindTooltipRow() const;
+	void RefreshTooltip();
+	bool CanIssueItemCommand() const { return HasCurrentView() && !IsRequestPending(); }
+
+	struct FQuickTransferPress
+	{
+		TWeakObjectPtr<UUserWidget> Source;
+		FGuid ItemId;
+		int32 SlotIndex;
+		EPDInventoryLocation Location;
+		uint32 UserIndex;
+		uint32 PointerIndex;
+	};
+	TOptional<FQuickTransferPress> QuickTransferPress;
 };

@@ -52,7 +52,6 @@ public:
 	UFUNCTION(BlueprintCallable) void SetStashSearch(const FText& Text);
 	UFUNCTION(BlueprintCallable) void SortStash();
 	UFUNCTION(BlueprintCallable) void StoreAllInStash();
-	void RequestDefaultAction(const FPDItemInstance& Item, int32 Slot, EPDInventoryLocation Location);
 
 	bool CanDropOnInventorySlot(const FPDInventoryDragData& Operation, int32 TargetSlot, bool bForceSwap) const;
 	bool DropOnInventorySlot(const FPDInventoryDragData& Operation, int32 TargetSlot, bool bForceSwap);
@@ -66,6 +65,7 @@ public:
 	UFUNCTION(BlueprintCallable) void WithdrawSafePocket(const FPDItemInstance& Item, bool bChooseQuantity = false);
 	UFUNCTION(BlueprintCallable) void QuickMove(const FPDItemInstance& Item, int32 SlotIndex, bool bFromContainer);
 	void RequestQuickTransfer(const FPDItemInstance& Item, int32 SlotIndex, EPDInventoryLocation Source);
+	FText GetQuickTransferHint(const FPDItemInstance& Item, EPDInventoryLocation Source) const;
 	UFUNCTION(BlueprintCallable) void RequestHold(int32 EquipmentSlot);
 	UFUNCTION(BlueprintCallable) void RequestEquip(const FPDItemInstance& Item, int32 InventorySlot);
 	UFUNCTION(BlueprintCallable) void RequestUnequip(const FPDItemInstance& Item, int32 EquipmentSlot);
@@ -123,6 +123,8 @@ private:
 	void SetStatusText(const FText& Message);
 	void RefreshUseProgress();
 	int32 FindEquipmentSlotForAction(const FPDItemInstance& Item) const;
+	/** Set for incoming weapons; INDEX_NONE means both weapon slots are occupied. */
+	TOptional<int32> GetQuickTransferWeaponSlot(const FPDItemInstance& Item, EPDInventoryLocation Source) const;
 	EPDInventoryLocation GetDragSourceLocation(const FPDInventoryDragData& Operation) const;
 	bool IsDragSourceCurrent(const FPDInventoryDragData& Operation) const;
 	/** Preview, menus, drag/drop and quick move all use these same command builders. */

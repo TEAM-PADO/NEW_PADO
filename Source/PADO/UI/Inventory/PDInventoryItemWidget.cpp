@@ -16,6 +16,7 @@
 #include "UI/Inventory/PDInventoryDragDropOperation.h"
 #include "UI/Inventory/PDInventoryScreenWidget.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
+#include "UI/Inventory/PDInventoryViewData.h"
 #include "UI/Inventory/PDItemTooltipWidget.h"
 #include "UI/Inventory/PDItemPresentationData.h"
 #include "Inventory/Loot/PDLootContainerComponent.h"
@@ -39,72 +40,127 @@ int32 UPDInventoryItemWidget::NativePaint(const FPaintArgs& Args, const FGeometr
 		bParentEnabled && GetIsEnabled()) : Painted;
 }
 
+void UPDInventoryItemWidget::ResetPresentation()
+{
+	if (auto* OwnerScreen = Screen.Get()) OwnerScreen->CancelItemPress(*this);
+	Screen.Reset();
+	// Removing a hovered Slate widget need not deliver mouse leave. Clear it before pooling.
+	if (IsHovered()) if (auto Slate = GetCachedWidget()) Slate->OnMouseLeave(FPointerEvent());
+	ResetLootMotion();
+	AccentMotion.Reset(*this);
+	bBound = false;
+	bSelected = false;
+	bPreviewHovered = false;
+	bFromContainer = bStashTile = bFromSafePocket = bUnrevealed = bHighlighted = false;
+	BoundLocation.Reset();
+	DisplayedQuickslot = MIN_int32;
+	bPreviewConfigured = false;
+	OnExternalDrag.Unbind();
+	OnExternalDoubleClick.Unbind();
+	OnExternalClick.Unbind();
+	SetToolTip(nullptr);
+}
+
+void UPDInventoryItemWidget::ApplyViewData(UPDInventoryScreenWidget* InScreen, const FPDInventoryItemViewData& Row, const float InCellSize)
+{
+	if (BoundLocation.IsSet() && BoundLocation.GetValue() != static_cast<uint8>(Row.Location)) ResetPresentation();
+	UpdateBinding(InScreen, Row.GetDisplayItem(), Row.SlotIndex, InCellSize, true);
+	BoundLocation = static_cast<uint8>(Row.Location);
+	if (Row.Location == EPDInventoryLocation::LootContainer) SetContainerState(Row.bUnrevealed, Row.bRevealing, Row.bHighlight);
+	else if (Row.Location == EPDInventoryLocation::Stash) SetStashState();
+	else if (Row.Location == EPDInventoryLocation::SafePocket) SetSafePocketState();
+	else SetQuickslot(Row.Quickslot, Row.bHeld);
+}
+
 void UPDInventoryItemWidget::Setup(
+	UPDInventoryScreenWidget* InScreen, const FPDItemInstance& InItem, const int32 InSlotIndex,
+	const float InCellSize, const bool bShowTooltip)
+{
+	// Explicit setup also reapplies designer/presentation changes; data refreshes use UpdateBinding.
+	bBound = false;
+	UpdateBinding(InScreen, InItem, InSlotIndex, InCellSize, bShowTooltip);
+}
+
+void UPDInventoryItemWidget::UpdateBinding(
 	UPDInventoryScreenWidget* InScreen,
 	const FPDItemInstance& InItem,
 	const int32 InSlotIndex,
 	const float InCellSize, const bool bShowTooltip)
 {
-	ResetLootMotion();
-	AccentMotion.Reset(*this);
+	const bool bNewBinding = !bBound || Screen.Get() != InScreen || Item.InstanceId != InItem.InstanceId || Item.ItemId != InItem.ItemId;
+	const bool bItemChanged = Item != InItem;
+	const bool bTooltipChanged = bShowStandaloneTooltip != (!InScreen && bShowTooltip);
+	if (bNewBinding) ResetPresentation();
 	Screen = InScreen;
 	Item = InItem;
 	SlotIndex = InSlotIndex;
-	bFromContainer = false;
-	bStashTile = false;
-	bUnrevealed = false;
-	if (auto* InfoStrip = GetWidgetFromName(TEXT("InfoStripSize"))) InfoStrip->SetVisibility(ESlateVisibility::HitTestInvisible);
+	bBound = true;
+	bShowStandaloneTooltip = !InScreen && bShowTooltip;
 
 	// 끄는 모양에는 캔버스 슬롯이 없으므로 루트 크기가 유일한 크기 근거다.
-	SizeBox_Root->SetWidthOverride(InCellSize);
-	SizeBox_Root->SetHeightOverride(InCellSize);
+	if (SizeBox_Root->GetWidthOverride() != InCellSize) SizeBox_Root->SetWidthOverride(InCellSize);
+	if (SizeBox_Root->GetHeightOverride() != InCellSize) SizeBox_Root->SetHeightOverride(InCellSize);
+	if (bTooltipChanged && !bShowStandaloneTooltip) SetToolTip(nullptr);
+	if (bNewBinding || bItemChanged || bTooltipChanged) RefreshItemContents(bNewBinding);
+	if (bNewBinding) SetQuickslot(INDEX_NONE, false);
+}
+
+void UPDInventoryItemWidget::RefreshItemContents(const bool bFull)
+{
 	const UPDItemDefinition* Definition = PDInventoryUI::FindDefinition(this, Item);
+	if (bFull)
+	{
+		if (auto* InfoStrip = GetWidgetFromName(TEXT("InfoStripSize"))) InfoStrip->SetVisibility(ESlateVisibility::HitTestInvisible);
 
-	CaptureAuthoredAppearance();
-	ItemColor = PDInventoryUI::GetPresentation(this).bUseItemTypeBackground
-		? PDInventoryUI::GetItemColor(Definition, this) : AuthoredBackgroundColor;
-	bSelected = false;
-	RefreshBackground();
-	SetQuickslot(INDEX_NONE, false);
+		CaptureAuthoredAppearance();
+		ItemColor = PDInventoryUI::GetPresentation(this).bUseItemTypeBackground
+			? PDInventoryUI::GetItemColor(Definition, this) : AuthoredBackgroundColor;
+		RefreshBackground();
 
-	if (UTexture2D* Icon = PDItemPresentation::ResolveItemIcon(Definition))
-	{
-		PDItemPresentation::SetItemIcon(*Image_Icon, Icon);
-		Image_Icon->SetVisibility(ESlateVisibility::HitTestInvisible);
-	}
-	else
-	{
-		Image_Icon->SetVisibility(ESlateVisibility::Collapsed);
+		if (UTexture2D* Icon = PDItemPresentation::ResolveItemIcon(Definition))
+		{
+			PDItemPresentation::SetItemIcon(*Image_Icon, Icon);
+			Image_Icon->SetVisibility(ESlateVisibility::HitTestInvisible);
+		}
+		else
+		{
+			Image_Icon->SetVisibility(ESlateVisibility::Collapsed);
+		}
+
+		if (Text_Label)
+		{
+			Text_Label->SetText(PDInventoryUI::GetDisplayName(Definition, Item));
+			Text_Label->SetVisibility(ESlateVisibility::HitTestInvisible);
+		}
+		if (Text_Category)
+		{
+			Text_Category->SetText(PDItemPresentation::MakeCategory(Definition));
+			Text_Category->SetVisibility(GetWidgetFromName(TEXT("Image_Category")) ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+		}
+		if (auto* NamePlate = GetWidgetFromName(TEXT("NamePlate")))
+			NamePlate->SetVisibility(PDItemPresentation::ResolveItemIcon(Definition) ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+		if (auto* CategoryIcon = Cast<UImage>(GetWidgetFromName(TEXT("Image_Category"))))
+		{
+			UTexture2D* Texture = PDItemPresentation::ResolveCategoryIcon(this, Definition);
+			if (Texture) CategoryIcon->SetBrushFromTexture(Texture);
+			CategoryIcon->SetVisibility(Texture ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+			CategoryIcon->SetToolTipText(PDItemPresentation::MakeCategory(Definition));
+		}
 	}
 
-	if (Text_Label)
-	{
-		Text_Label->SetText(PDInventoryUI::GetDisplayName(Definition, Item));
-		Text_Label->SetVisibility(ESlateVisibility::HitTestInvisible);
-	}
-	if (Text_Category)
-	{
-		Text_Category->SetText(PDItemPresentation::MakeCategory(Definition));
-		Text_Category->SetVisibility(GetWidgetFromName(TEXT("Image_Category")) ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
-	}
-	if (auto* NamePlate = GetWidgetFromName(TEXT("NamePlate")))
-		NamePlate->SetVisibility(PDItemPresentation::ResolveItemIcon(Definition) ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
-	if (auto* CategoryIcon = Cast<UImage>(GetWidgetFromName(TEXT("Image_Category"))))
-	{
-		UTexture2D* Texture = PDItemPresentation::ResolveCategoryIcon(this, Definition);
-		if (Texture) CategoryIcon->SetBrushFromTexture(Texture);
-		CategoryIcon->SetVisibility(Texture ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
-		CategoryIcon->SetToolTipText(PDItemPresentation::MakeCategory(Definition));
-	}
-
-	if (Text_Count)
+	if (Text_Count && !bUnrevealed)
 	{
 		const FText CornerText = PDInventoryUI::GetCornerText(Definition, Item);
 		Text_Count->SetText(CornerText);
 		Text_Count->SetVisibility(CornerText.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 	}
-	if (!InScreen && bShowTooltip)
+	if (bShowStandaloneTooltip && !bUnrevealed)
 	{
+		if (auto* Info = Cast<UPDItemTooltipWidget>(GetToolTip()))
+		{
+			Info->Configure(Item, INDEX_NONE, false);
+			return;
+		}
 		if (const auto TooltipClass = PDInventoryUI::GetPresentation(this).TooltipClass.LoadSynchronous())
 		{
 			if (auto* Info = CreateWidget<UPDItemTooltipWidget>(this, TooltipClass))
@@ -118,7 +174,12 @@ void UPDInventoryItemWidget::Setup(
 
 void UPDInventoryItemWidget::SetupPreview(const FPDItemInstance& InItem, const FText& Name, UTexture2D* Icon, const float InCellSize)
 {
-	Setup(nullptr, InItem, INDEX_NONE, InCellSize, false);
+	if (bPreviewConfigured && Item == InItem && PreviewName.EqualTo(Name) && PreviewIcon.Get() == Icon
+		&& SizeBox_Root->GetWidthOverride() == InCellSize && SizeBox_Root->GetHeightOverride() == InCellSize) return;
+	UpdateBinding(nullptr, InItem, INDEX_NONE, InCellSize, false);
+	bPreviewConfigured = true;
+	PreviewName = Name;
+	PreviewIcon = Icon;
 	if (Text_Label) Text_Label->SetText(Name);
 	if (Text_Count) Text_Count->SetVisibility(ESlateVisibility::Collapsed);
 	if (Icon) PDItemPresentation::SetItemIcon(*Image_Icon, Icon);
@@ -130,12 +191,16 @@ void UPDInventoryItemWidget::SetupPreview(const FPDItemInstance& InItem, const F
 void UPDInventoryItemWidget::SetQuickslot(const int32 Quickslot, const bool bHeld)
 {
 	if (!Key_Quickslot) return;
-	Key_Quickslot->SetKey(PDInventoryUI::GetQuickslotKey(Quickslot, this));
+	const FKey Key = PDInventoryUI::GetQuickslotKey(Quickslot, this);
+	if (Key_Quickslot->Key != Key) Key_Quickslot->SetKey(Key);
+	if (DisplayedQuickslot == Quickslot) return;
+	DisplayedQuickslot = Quickslot;
 	Key_Quickslot->SetVisibility(Quickslot == INDEX_NONE ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 }
 
 void UPDInventoryItemWidget::SetSelected(const bool bInSelected)
 {
+	if (bSelected == bInSelected) return;
 	const bool bNewSelection = bInSelected && !bSelected;
 	bSelected = bInSelected;
 	RefreshBackground();
@@ -159,12 +224,15 @@ void UPDInventoryItemWidget::NativeDestruct()
 
 void UPDInventoryItemWidget::SetContainerState(const bool bInUnrevealed, const bool bInRevealing, const bool bHighlight)
 {
-	if (bUnrevealed && !bInUnrevealed)
-		Setup(Screen.Get(), Item, SlotIndex, SizeBox_Root->GetWidthOverride(), false);
-	ResetLootMotion();
+	const bool bNextSearching = bInUnrevealed && bInRevealing;
+	if (bFromContainer && !bStashTile && bUnrevealed == bInUnrevealed && bSearching == bNextSearching && bHighlighted == bHighlight) return;
+	const bool bWasUnrevealed = bUnrevealed;
+	if (bUnrevealed != bInUnrevealed || bSearching != bNextSearching) ResetLootMotion();
 	bFromContainer = true;
 	bUnrevealed = bInUnrevealed;
-	bSearching = bUnrevealed && bInRevealing;
+	bSearching = bNextSearching;
+	bHighlighted = bHighlight;
+	if (bWasUnrevealed && !bUnrevealed) RefreshItemContents(true);
 	if (auto* InfoStrip = GetWidgetFromName(TEXT("InfoStripSize"))) InfoStrip->SetVisibility(bUnrevealed ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 	if (auto* Search = GetWidgetFromName(TEXT("Panel_Searching"))) Search->SetVisibility(bSearching ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	if (auto* Unknown = GetWidgetFromName(TEXT("Text_Unidentified"))) Unknown->SetVisibility(bUnrevealed && !bSearching ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
@@ -187,9 +255,11 @@ void UPDInventoryItemWidget::SetContainerState(const bool bInUnrevealed, const b
 			Text_Label->SetText(bInRevealing ? PDInventoryUI::GetText(TEXT("Item.Revealing")) : PDInventoryUI::GetText(TEXT("Item.Unrevealed")));
 		}
 	}
-	else if (bHighlight)
+	else
 	{
-		ItemColor = FLinearColor::LerpUsingHSV(ItemColor, PDInventoryUI::GetRevealHighlightColor(this),
+		ItemColor = PDInventoryUI::GetPresentation(this).bUseItemTypeBackground
+			? PDInventoryUI::GetItemColor(PDInventoryUI::FindDefinition(this, Item), this) : AuthoredBackgroundColor;
+		if (bHighlight) ItemColor = FLinearColor::LerpUsingHSV(ItemColor, PDInventoryUI::GetRevealHighlightColor(this),
 			PDInventoryUI::GetPresentation(this).RevealHighlightBlend);
 	}
 	RefreshBackground();
@@ -256,6 +326,13 @@ void UPDInventoryItemWidget::MakeHitTestInvisibleRecursive()
 	});
 }
 
+EPDInventoryLocation UPDInventoryItemWidget::GetItemLocation() const
+{
+	if (bFromSafePocket) return EPDInventoryLocation::SafePocket;
+	if (bStashTile) return EPDInventoryLocation::Stash;
+	return bFromContainer ? EPDInventoryLocation::LootContainer : EPDInventoryLocation::Inventory;
+}
+
 FReply UPDInventoryItemWidget::NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
 {
 	UPDInventoryScreenWidget* OwnerScreen = Screen.Get();
@@ -279,18 +356,7 @@ FReply UPDInventoryItemWidget::NativeOnMouseButtonDown(const FGeometry& InGeomet
 
 	if (InMouseEvent.GetEffectingButton() == EKeys::LeftMouseButton)
 	{
-		// 누르면 선택한다. 선택한 채 3~6번 키를 누르면 퀵슬롯에 등록한다. 끌기도 여기서 시작한다.
-		// 상자·시체의 아이템은 등록 대상이 아니라 끌기만 한다.
-		OwnerScreen->HideItemMenu();
-		if (InMouseEvent.IsControlDown())
-		{
-			OwnerScreen->RequestQuickTransfer(Item, SlotIndex, bFromSafePocket ? EPDInventoryLocation::SafePocket
-				: bStashTile ? EPDInventoryLocation::Stash : bFromContainer ? EPDInventoryLocation::LootContainer : EPDInventoryLocation::Inventory);
-			return FReply::Handled();
-		}
-		OwnerScreen->SelectItem(Item, SlotIndex, bFromSafePocket ? EPDInventoryLocation::SafePocket
-			: bStashTile ? EPDInventoryLocation::Stash : bFromContainer ? EPDInventoryLocation::LootContainer : EPDInventoryLocation::Inventory);
-		return FReply::Handled().DetectDrag(TakeWidget(), EKeys::LeftMouseButton);
+		return OwnerScreen->HandleItemLeftPress(*this, Item, SlotIndex, GetItemLocation(), InMouseEvent);
 	}
 
 	// Revealed items use one menu with their real source location. Safe-pocket withdrawal keeps its shortcut.
@@ -301,35 +367,34 @@ FReply UPDInventoryItemWidget::NativeOnMouseButtonDown(const FGeometry& InGeomet
 	}
 	if (InMouseEvent.GetEffectingButton() == EKeys::RightMouseButton)
 	{
-		OwnerScreen->ShowItemMenuAtLocation(Item, SlotIndex, bStashTile ? EPDInventoryLocation::Stash
-			: bFromContainer ? EPDInventoryLocation::LootContainer : EPDInventoryLocation::Inventory,
-			InMouseEvent.GetScreenSpacePosition());
+		OwnerScreen->ShowItemMenuAtLocation(Item, SlotIndex, GetItemLocation(), InMouseEvent.GetScreenSpacePosition());
 		return FReply::Handled();
 	}
 
 	return FReply::Unhandled();
 }
 
+FReply UPDInventoryItemWidget::NativeOnMouseButtonUp(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
+{
+	if (auto* OwnerScreen = Screen.Get(); OwnerScreen && InMouseEvent.GetEffectingButton() == EKeys::LeftMouseButton)
+	{
+		return OwnerScreen->HandleItemLeftRelease(*this, Item, SlotIndex, GetItemLocation(), InGeometry, InMouseEvent);
+	}
+	return Super::NativeOnMouseButtonUp(InGeometry, InMouseEvent);
+}
+
+void UPDInventoryItemWidget::NativeOnMouseCaptureLost(const FCaptureLostEvent& CaptureLostEvent)
+{
+	if (auto* OwnerScreen = Screen.Get()) OwnerScreen->CancelItemPress(*this);
+	Super::NativeOnMouseCaptureLost(CaptureLostEvent);
+}
+
 FReply UPDInventoryItemWidget::NativeOnMouseButtonDoubleClick(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
 {
-	// The default action depends on the item/source, never on whether the opposite panel is open.
 	UPDInventoryScreenWidget* OwnerScreen = Screen.Get();
 	if (OwnerScreen && !bUnrevealed && InMouseEvent.GetEffectingButton() == EKeys::LeftMouseButton)
 	{
-		if (bFromSafePocket)
-		{
-			OwnerScreen->WithdrawSafePocket(Item, InMouseEvent.IsShiftDown());
-			return FReply::Handled();
-		}
-		if (InMouseEvent.IsControlDown())
-		{
-			OwnerScreen->RequestQuickTransfer(Item, SlotIndex, bStashTile ? EPDInventoryLocation::Stash
-				: bFromContainer ? EPDInventoryLocation::LootContainer : EPDInventoryLocation::Inventory);
-			return FReply::Handled();
-		}
-		OwnerScreen->RequestDefaultAction(Item, SlotIndex, bStashTile ? EPDInventoryLocation::Stash
-			: bFromContainer ? EPDInventoryLocation::LootContainer : EPDInventoryLocation::Inventory);
-		return FReply::Handled();
+		return OwnerScreen->HandleItemLeftPress(*this, Item, SlotIndex, GetItemLocation(), InMouseEvent, true);
 	}
 	if (!OwnerScreen && OnExternalDoubleClick.IsBound() && !bUnrevealed && InMouseEvent.GetEffectingButton() == EKeys::LeftMouseButton)
 	{
@@ -367,8 +432,7 @@ void UPDInventoryItemWidget::NativeOnMouseEnter(const FGeometry& InGeometry, con
 
 	if (UPDInventoryScreenWidget* OwnerScreen = Screen.Get(); OwnerScreen && !bUnrevealed)
 	{
-		OwnerScreen->ShowTooltip(Item, bFromSafePocket ? EPDInventoryLocation::SafePocket : bStashTile ? EPDInventoryLocation::Stash
-			: bFromContainer ? EPDInventoryLocation::LootContainer : EPDInventoryLocation::Inventory);
+		OwnerScreen->ShowTooltip(Item, GetItemLocation());
 	}
 }
 

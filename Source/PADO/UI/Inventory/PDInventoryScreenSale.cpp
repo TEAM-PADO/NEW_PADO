@@ -84,7 +84,6 @@ void UPDInventoryScreenWidget::BeginInventorySale(const FPDItemInstance& Item, c
 	InventorySaleItem = Item; InventorySaleSlot = SlotIndex; InventorySaleQuantity = Quantity; bInventorySaleStash = bStash;
 	InventorySaleNPC = NPC; bInventorySalePending = true; bInventorySaleSubmitted = false; InventorySaleElapsed = 0.f;
 	CapturePopupFocus();
-	Panel_WorkArea->SetIsEnabled(false);
 	ViewModel->ShowServiceStatus(NSLOCTEXT("PADO.Inventory", "SalePending", "판매 처리 중…"), false);
 	Commands->RequestOpenStationService(NPC->GetDataHandle().RowName);
 }
@@ -157,7 +156,6 @@ void UPDInventoryScreenWidget::EndInventorySale(const FText& Message, const bool
 	InventorySalePreviousNPC.Reset();
 	if (auto* Controller = GetOwningPlayer(); Controller && Controller->HasAuthority())
 		if (auto* Player = GetOwningLocalPlayer()) Player->GetSubsystem<UPDUISubsystem>()->RefreshServiceScreen();
-	Panel_WorkArea->SetIsEnabled(true);
 	RestorePopupFocus();
 	if (HasCurrentView())
 	{

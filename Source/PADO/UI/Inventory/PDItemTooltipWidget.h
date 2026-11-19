@@ -32,7 +32,7 @@ public:
 	/** 아이템 정보를 채운다. 퀵슬롯에 등록된 종류면 그 번호(0~3)를 넘긴다. */
 	void Configure(const FPDItemInstance& Item, int32 Quickslot = INDEX_NONE, bool bShowContextHint = true);
 	void ConfigureForLocation(const FPDItemInstance& Item, EPDInventoryLocation Location, int32 Quickslot = INDEX_NONE,
-		const FText& SourceName = FText::GetEmpty());
+		const FText& SourceName = FText::GetEmpty(), const FText& QuickTransferHint = FText::GetEmpty());
 	void PositionAtCursor(FVector2D MousePosition, FVector2D ViewportSize);
 	static FVector2D CalculatePosition(FVector2D MousePosition, FVector2D TooltipSize, FVector2D ViewportSize);
 	void BeginEntrance();

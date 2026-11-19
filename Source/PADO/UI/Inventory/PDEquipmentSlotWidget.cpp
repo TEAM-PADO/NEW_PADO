@@ -140,31 +140,40 @@ void UPDEquipmentSlotWidget::Configure(const int32 InEquipmentSlot, const FText&
 
 void UPDEquipmentSlotWidget::SetItem(const FPDItemInstance* InItem, const bool bInHeld)
 {
+	const FPDItemInstance NextItem = InItem ? *InItem : FPDItemInstance();
+	const bool bIdentityChanged = !bPresentationApplied || bHasItem != (InItem != nullptr)
+		|| Item.InstanceId != NextItem.InstanceId || Item.ItemId != NextItem.ItemId;
+	const bool bHeldChanged = bHeld != (InItem && bInHeld);
+	if (!bIdentityChanged && Item == NextItem && !bHeldChanged) return;
+	bPresentationApplied = true;
 	bHasItem = InItem != nullptr;
-	Item = bHasItem ? *InItem : FPDItemInstance();
+	Item = NextItem;
 	bHeld = bHasItem && bInHeld;
 
 	const UPDItemDefinition* Definition = bHasItem ? PDInventoryUI::FindDefinition(this, Item) : nullptr;
-	if (auto* NamePlate = GetWidgetFromName(TEXT("NamePlate")))
-		NamePlate->SetVisibility(PDItemPresentation::ResolveItemIcon(Definition) ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
-	if (auto* CategoryIcon = Cast<UImage>(GetWidgetFromName(TEXT("Image_Category"))))
+	if (bIdentityChanged)
 	{
-		UTexture2D* Texture = bHasItem ? PDItemPresentation::ResolveCategoryIcon(this, Definition) : nullptr;
-		if (Texture) CategoryIcon->SetBrushFromTexture(Texture);
-		CategoryIcon->SetVisibility(Texture ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
-		CategoryIcon->SetToolTipText(bHasItem ? PDItemPresentation::MakeCategory(Definition) : FText::GetEmpty());
-		Text_SlotName->SetVisibility(bHasItem ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
-	}
-	if (UTexture2D* Icon = PDItemPresentation::ResolveItemIcon(Definition))
-	{
-		PDItemPresentation::SetItemIcon(*Image_Icon, Icon);
-		Image_Icon->SetVisibility(ESlateVisibility::HitTestInvisible);
-	}
-	else
-	{
-		Image_Icon->SetVisibility(ESlateVisibility::Collapsed);
-	}
+		if (auto* NamePlate = GetWidgetFromName(TEXT("NamePlate")))
+			NamePlate->SetVisibility(PDItemPresentation::ResolveItemIcon(Definition) ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+		if (auto* CategoryIcon = Cast<UImage>(GetWidgetFromName(TEXT("Image_Category"))))
+		{
+			UTexture2D* Texture = bHasItem ? PDItemPresentation::ResolveCategoryIcon(this, Definition) : nullptr;
+			if (Texture) CategoryIcon->SetBrushFromTexture(Texture);
+			CategoryIcon->SetVisibility(Texture ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+			CategoryIcon->SetToolTipText(bHasItem ? PDItemPresentation::MakeCategory(Definition) : FText::GetEmpty());
+			Text_SlotName->SetVisibility(bHasItem ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+		}
+		if (UTexture2D* Icon = PDItemPresentation::ResolveItemIcon(Definition))
+		{
+			PDItemPresentation::SetItemIcon(*Image_Icon, Icon);
+			Image_Icon->SetVisibility(ESlateVisibility::HitTestInvisible);
+		}
+		else
+		{
+			Image_Icon->SetVisibility(ESlateVisibility::Collapsed);
+		}
 
+	}
 	if (Text_ItemName)
 	{
 		auto* CountLabel = Cast<UTextBlock>(GetWidgetFromName(TEXT("Text_Count")));
@@ -187,14 +196,17 @@ void UPDEquipmentSlotWidget::SetItem(const FPDItemInstance* InItem, const bool b
 			? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	}
 
-	if (Panel_Occupied)
+	if (bIdentityChanged && Panel_Occupied)
 	{
 		Panel_Occupied->SetVisibility(bHasItem ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Hidden);
 	}
 
-	RefreshLabelColor();
-	RefreshLabel();
-	RestoreSlotColor();
+	if (bIdentityChanged || bHeldChanged)
+	{
+		RefreshLabelColor();
+		RefreshLabel();
+		RestoreSlotColor();
+	}
 }
 
 void UPDEquipmentSlotWidget::RefreshLabelColor()
@@ -271,14 +283,7 @@ FReply UPDEquipmentSlotWidget::NativeOnMouseButtonDown(const FGeometry& InGeomet
 
 	if (InMouseEvent.GetEffectingButton() == EKeys::LeftMouseButton)
 	{
-		OwnerScreen->HideItemMenu();
-		if (InMouseEvent.IsControlDown())
-		{
-			OwnerScreen->RequestQuickTransfer(Item, EquipmentSlot, EPDInventoryLocation::Equipment);
-			return FReply::Handled();
-		}
-		OwnerScreen->SelectItem(Item, EquipmentSlot, EPDInventoryLocation::Equipment);
-		return FReply::Handled().DetectDrag(TakeWidget(), EKeys::LeftMouseButton);
+		return OwnerScreen->HandleItemLeftPress(*this, Item, EquipmentSlot, EPDInventoryLocation::Equipment, InMouseEvent);
 	}
 
 	if (InMouseEvent.GetEffectingButton() == EKeys::RightMouseButton)
@@ -290,17 +295,28 @@ FReply UPDEquipmentSlotWidget::NativeOnMouseButtonDown(const FGeometry& InGeomet
 	return FReply::Unhandled();
 }
 
+FReply UPDEquipmentSlotWidget::NativeOnMouseButtonUp(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
+{
+	if (auto* OwnerScreen = Screen.Get(); OwnerScreen && InMouseEvent.GetEffectingButton() == EKeys::LeftMouseButton)
+	{
+		return OwnerScreen->HandleItemLeftRelease(*this, Item, EquipmentSlot, EPDInventoryLocation::Equipment, InGeometry, InMouseEvent);
+	}
+	return Super::NativeOnMouseButtonUp(InGeometry, InMouseEvent);
+}
+
+void UPDEquipmentSlotWidget::NativeOnMouseCaptureLost(const FCaptureLostEvent& CaptureLostEvent)
+{
+	if (auto* OwnerScreen = Screen.Get()) OwnerScreen->CancelItemPress(*this);
+	Super::NativeOnMouseCaptureLost(CaptureLostEvent);
+}
+
 FReply UPDEquipmentSlotWidget::NativeOnMouseButtonDoubleClick(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
 {
-	// Default actions and fast transfers share the same source policy as bag tiles.
-	UPDInventoryScreenWidget* OwnerScreen = Screen.Get();
-	if (OwnerScreen && bHasItem && InMouseEvent.GetEffectingButton() == EKeys::LeftMouseButton)
+	if (auto* OwnerScreen = Screen.Get(); OwnerScreen && bHasItem && InMouseEvent.GetEffectingButton() == EKeys::LeftMouseButton)
 	{
-		if (InMouseEvent.IsControlDown()) OwnerScreen->RequestQuickTransfer(Item, EquipmentSlot, EPDInventoryLocation::Equipment);
-		else OwnerScreen->RequestDefaultAction(Item, EquipmentSlot, EPDInventoryLocation::Equipment);
-		return FReply::Handled();
+		return OwnerScreen->HandleItemLeftPress(*this, Item, EquipmentSlot, EPDInventoryLocation::Equipment, InMouseEvent, true);
 	}
-	return FReply::Unhandled();
+	return Super::NativeOnMouseButtonDoubleClick(InGeometry, InMouseEvent);
 }
 
 void UPDEquipmentSlotWidget::NativeOnDragDetected(

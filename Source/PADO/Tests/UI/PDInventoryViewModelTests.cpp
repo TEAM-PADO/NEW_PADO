@@ -87,6 +87,7 @@
 #include "UI/NPC/Widget/PDNPCTradeWidget.h"
 #include "UI/NPC/PDTradeViewModel.h"
 #include "UI/Common/PDButtonBase.h"
+#include "Components/CanvasPanelSlot.h"
 
 namespace PDInventoryControlsTests { bool Capture(const TSharedRef<SWidget>& Slate,const TCHAR* Name,FVector2D Size,float DeltaSeconds); }
 
@@ -733,6 +734,9 @@ bool FPDLootPresentationTest::RunTest(const FString&)
     TestEqual(TEXT("Search hides the actual item icon"), Searching->Image_Icon->GetVisibility(), ESlateVisibility::Collapsed);
     TestEqual(TEXT("Search hides actual quantity"), Searching->Text_Count->GetVisibility(), ESlateVisibility::Collapsed);
     TestTrue(TEXT("Search animation has a running timer"), Searching->LootMotionTimer.IsValid());
+	const auto SearchTimer = Searching->LootMotionTimer.Pin();
+	Model->Refresh(true);
+	TestTrue(TEXT("An unchanged search retains its tile and timer"), FindTile(Heal) == Searching && Searching->LootMotionTimer.Pin() == SearchTimer);
     TestTrue(TEXT("Waiting loot stays blank until searched"), CastChecked<UTextBlock>(FindTile(Grenade)->GetWidgetFromName(TEXT("Text_Unidentified")))->GetText().IsEmpty());
     int32 Notifications = 0;
     Model->OnContainerItemRevealed.AddLambda([&Notifications](const auto&, bool) { ++Notifications; });
@@ -742,6 +746,7 @@ bool FPDLootPresentationTest::RunTest(const FString&)
     const double OriginalStart = Grid->DiscoveryStarts[Id] = FPlatformTime::Seconds() - .2;
     Model->Refresh(true);
     auto* Revealed = FindTile(Heal);
+	TestTrue(TEXT("Revealing updates the same unknown tile"), Revealed == Searching);
     TestEqual(TEXT("A grid refresh resumes the original animation time"), Revealed->DiscoveryStartedAt, OriginalStart);
     TestEqual(TEXT("Existing ViewModel deduplicates reveal notifications"), Notifications, 1);
     TestEqual(TEXT("Completion removes the search sweep"), Revealed->GetWidgetFromName(TEXT("Panel_Searching"))->GetVisibility(), ESlateVisibility::Collapsed);
@@ -760,18 +765,22 @@ bool FPDLootPresentationTest::RunTest(const FString&)
     Opened->SetObjectPropertyValue_InContainer(C.Commands, Container); C.Commands->OnOpenedContainerChanged.Broadcast();
     TestEqual(TEXT("Reopening known loot does not replay effects"), Grid->DiscoveryStarts.Num(), 0);
     TestEqual(TEXT("Reopening does not emit an extra reveal notification"), Notifications, 1);
-	// Dispatch the real tile double-click handler without a mouse-leave event.
+	// Click twice on the same tile without a mouse-leave event.
 	auto* QuickMoveTile = FindTile(Known);
 	if (!TestNotNull(TEXT("Known loot is available for stationary-pointer quick move"), QuickMoveTile)) return false;
 	const FPDItemInstance MovingItem = QuickMoveTile->GetItem();
-	Screen->ShowTooltip(MovingItem);
+	Screen->ShowTooltip(MovingItem, EPDInventoryLocation::LootContainer);
 	auto* TooltipProperty = FindFProperty<FObjectProperty>(Screen->GetClass(), TEXT("Tooltip"));
 	auto* ActiveTooltip = Cast<UPDItemTooltipWidget>(TooltipProperty->GetObjectPropertyValue_InContainer(Screen));
 	if (!TestNotNull(TEXT("Hover card exists before moving"), ActiveTooltip)) return false;
 	TestEqual(TEXT("Hover card is visible before moving"), ActiveTooltip->GetVisibility(), ESlateVisibility::HitTestInvisible);
 	const FPointerEvent DoubleClick(0, FVector2D::ZeroVector, FVector2D::ZeroVector,
 		TSet<FKey>(), EKeys::LeftMouseButton, 0.f, FModifierKeysState());
-	TestTrue(TEXT("The real double-click handler consumes quick move"), QuickMoveTile->NativeOnMouseButtonDoubleClick(FGeometry(), DoubleClick).IsEventHandled());
+	const FGeometry ItemGeometry = FGeometry::MakeRoot(FVector2D(80, 80), FSlateLayoutTransform());
+	const auto QuickMoveSlate = QuickMoveTile->TakeWidget();
+	QuickMoveSlate->OnMouseButtonDown(ItemGeometry, DoubleClick);
+	TestTrue(TEXT("The real double-click handler consumes quick move"), QuickMoveSlate->OnMouseButtonDoubleClick(ItemGeometry, DoubleClick).IsEventHandled());
+	QuickMoveSlate->OnMouseButtonUp(ItemGeometry, DoubleClick);
 	TestEqual(TEXT("Quick move clears the tooltip without mouse leave"), ActiveTooltip->GetVisibility(), ESlateVisibility::Collapsed);
     Model->OnContainerItemRevealed.Clear(); Screen->DeactivateWidget();
     return true;
@@ -779,6 +788,7 @@ bool FPDLootPresentationTest::RunTest(const FString&)
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDInventoryCommonActionsTest, "PADO.UI.Inventory.CommonActions.AllSurfaces",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+struct FInventoryPresentationNativeAccess : UPDInventoryScreenWidget { using UPDInventoryScreenWidget::NativeTick; };
 bool FPDInventoryCommonActionsTest::RunTest(const FString&)
 {
 	using namespace PDInventoryViewModelTests;
@@ -810,11 +820,13 @@ bool FPDInventoryCommonActionsTest::RunTest(const FString&)
 	Model->OnQuantityRequested.RemoveAll(Screen);
 	UPDLootContainerComponent* ActiveLoot = nullptr;
 	int32 Requests = 0;
+	bool bDelayReply = false;
 	FPDInventoryCommand Last;
 	FPDInventoryViewModelTestAccess::SetSender(*Model, [&](const FPDInventoryCommand& Command)
 	{
 		Last = Command;
 		const int32 Id = ++Requests;
+		if (bDelayReply) return Id;
 		auto Result = UPDInventoryComponent::IsContainerCommand(Command.Type)
 			? C.Inventory->ServerExecuteContainerCommand(Command, *ActiveLoot)
 			: UPDInventoryComponent::IsStashCommand(Command.Type) ? C.Inventory->ServerExecuteStashCommand(Command)
@@ -841,6 +853,10 @@ bool FPDInventoryCommonActionsTest::RunTest(const FString&)
 	const auto Button = [&](const TCHAR* Name) { return CastChecked<UButton>(Menu()->GetWidgetFromName(Name)); };
 	const FPointerEvent RightClick(0, FVector2D::ZeroVector, FVector2D::ZeroVector,
 		TSet<FKey>(), EKeys::RightMouseButton, 0.f, FModifierKeysState());
+	const FVector2D Inside(10, 10);
+	const FGeometry ItemGeometry = FGeometry::MakeRoot(FVector2D(80, 80), FSlateLayoutTransform());
+	const FPointerEvent ShiftClick(0, Inside, Inside, TSet<FKey>(), EKeys::LeftMouseButton, 0.f,
+		FModifierKeysState(true, false, false, false, false, false, false, false, false));
 	const auto CheckTooltip = [&](const TSharedRef<SWidget>& Slate, const FPDItemInstance& Item, const EPDInventoryLocation Location)
 	{
 		Slate->OnMouseEnter(FGeometry(), RightClick);
@@ -899,10 +915,12 @@ bool FPDInventoryCommonActionsTest::RunTest(const FString&)
 			TestTrue(TEXT("Unknown loot cannot open a menu"), !Menu() || !Menu()->IsInViewport());
 			ActiveLoot->ServerRevealItemKindFor(C.State, Weapon->ItemId);
 		}
+		UWidget* StableSource = nullptr;
 		if (Surface == 1)
 		{
 			auto* Equipment = CastChecked<UPDEquipmentPanelWidget>(Screen->GetWidgetFromName(TEXT("Widget_EquipmentPanel")));
 			auto* Slot = CastChecked<UPDEquipmentSlotWidget>(Equipment->GetWidgetFromName(TEXT("Slot_PrimaryWeapon")));
+			StableSource = Slot;
 			CheckTooltip(Slot->TakeWidget(), Loaded, Location);
 			TestTrue(TEXT("Equipment receives real right click"), Slot->TakeWidget()->OnMouseButtonDown(FGeometry(), RightClick).IsEventHandled());
 		}
@@ -910,6 +928,12 @@ bool FPDInventoryCommonActionsTest::RunTest(const FString&)
 		{
 			auto* Tile = FindTile(Grid(Surface == 0 ? TEXT("BagGrid") : TEXT("ExternalGrid")), Loaded.InstanceId);
 			if (!TestNotNull(TEXT("Actual source tile exists"), Tile)) return false;
+			StableSource = Tile;
+			const auto OriginalSlate = Tile->TakeWidget();
+			auto* OriginalSlot = Tile->Slot.Get();
+			Model->Refresh();
+			TestTrue(TEXT("Unchanged refresh retains the source item widget"), Tile == FindTile(Grid(Surface == 0 ? TEXT("BagGrid") : TEXT("ExternalGrid")), Loaded.InstanceId));
+			TestTrue(TEXT("Unchanged refresh retains the source Slate widget and canvas slot"), Tile->TakeWidget() == OriginalSlate && Tile->Slot == OriginalSlot);
 			CheckTooltip(Tile->TakeWidget(), Loaded, Location);
 			TestTrue(TEXT("Source receives real right click"), Tile->TakeWidget()->OnMouseButtonDown(FGeometry(), RightClick).IsEventHandled());
 		}
@@ -922,8 +946,36 @@ bool FPDInventoryCommonActionsTest::RunTest(const FString&)
 		TestTrue(TEXT("Actual screen and mounted context menu render"), PDInventoryControlsTests::Capture(Layers, Captures[Surface], FVector2D(1280, 720), 0.f));
 		TestEqual(TEXT("Every loaded weapon exposes unloading"), Button(TEXT("Button_UnloadAmmo"))->GetVisibility(), ESlateVisibility::Visible);
 		TestEqual(TEXT("Only external stores expose take"), PDItemPresentation::MakeActions(C.Instance, Loaded, Location).bTake, Surface >= 2);
+		const auto StableSlate = StableSource->TakeWidget();
+		bDelayReply = true;
 		Button(TEXT("Button_UnloadAmmo"))->OnClicked.Broadcast();
-		TestFalse(TEXT("Synchronous result does not leave input locked"), Model->IsRequestPending());
+		TestTrue(TEXT("Every source waits for its delayed reply"), Model->IsRequestPending());
+		(Screen->* &FInventoryPresentationNativeAccess::NativeTick)(FGeometry::MakeRoot(FVector2D(1280,720), FSlateLayoutTransform()), .016f);
+		TestTrue(TEXT("Pending requests keep the whole work area visually enabled"), Screen->GetWidgetFromName(TEXT("Panel_WorkArea"))->GetIsEnabled());
+		TestTrue(TEXT("Pending requests retain the same source Slate widget"), StableSource->TakeWidget() == StableSlate);
+		const TCHAR* PendingCaptures[] = {TEXT("Pending-Bag.png"), TEXT("Pending-Equipment.png"), TEXT("Pending-Stash.png"),
+			TEXT("Pending-Corpse.png"), TEXT("Pending-Box.png")};
+		TestTrue(TEXT("Every pending surface renders with the work area enabled"), PDInventoryControlsTests::Capture(Layers, PendingCaptures[Surface], FVector2D(1280, 720), 0.f));
+		const int32 PendingRequests = Requests;
+		StableSlate->OnMouseButtonDown(ItemGeometry, ShiftClick);
+		StableSlate->OnMouseButtonUp(ItemGeometry, ShiftClick);
+		Screen->RequestItemAction(EPDItemAction::UnloadAmmo, Loaded, Source.SlotIndex, Location);
+		Screen->RequestQuickTransfer(Loaded, Source.SlotIndex, Location);
+		Screen->RequestUnloadAmmo(Loaded, Source.SlotIndex, Surface == 2);
+		TestNull(TEXT("Pending request cannot begin another drag"), Screen->BeginDrag(Loaded, Source.SlotIndex, Surface == 1, Surface >= 2));
+		TestEqual(TEXT("Delayed requests block duplicate actions on all five surfaces"), Requests, PendingRequests);
+		bDelayReply = false;
+		auto Result = UPDInventoryComponent::IsContainerCommand(Last.Type) ? C.Inventory->ServerExecuteContainerCommand(Last, *ActiveLoot)
+			: UPDInventoryComponent::IsStashCommand(Last.Type) ? C.Inventory->ServerExecuteStashCommand(Last) : C.Inventory->ServerExecuteCommand(Last);
+		Result.RequestId = Requests;
+		C.Commands->OnCommandCompleted.Broadcast(Result);
+		TestFalse(TEXT("Matching result and replication release input"), Model->IsRequestPending());
+		if (Surface != 1)
+		{
+			auto* Updated = FindTile(Grid(Surface == 0 ? TEXT("BagGrid") : TEXT("ExternalGrid")), Loaded.InstanceId);
+			TestTrue(TEXT("Unloading updates the existing tile instead of replacing it"), Updated == StableSource);
+			if (Updated) TestEqual(TEXT("Reused source tile shows the authoritative ammunition"), Updated->GetItem().LoadedAmmo, 0);
+		}
 		const auto& ActualSource = ActiveLoot ? ActiveLoot->GetContainer() : Surface == 1 ? C.Inventory->GetEquipment()
 			: Surface == 2 ? C.Inventory->GetStash() : C.Inventory->GetContainer();
 		TestEqual(TEXT("UI action emptied the correct source weapon"), ActualSource.FindByInstanceId(Loaded.InstanceId)->LoadedAmmo, 0);
@@ -956,6 +1008,24 @@ bool FPDInventoryCommonActionsTest::RunTest(const FString&)
 			Button(TEXT("Button_Hold"))->OnClicked.Broadcast();
 			TestNotNull(TEXT("Take action returns the item to the bag"), C.Inventory->GetContainer().FindByInstanceId(Loaded.InstanceId));
 			TestNull(TEXT("Take action removes it from the correct external source"), ActualSource.FindByInstanceId(Loaded.InstanceId));
+			if (!ActiveLoot) C.Inventory->ServerAddToStash(Consumable);
+			auto* TransferTile = FindTile(Grid(TEXT("ExternalGrid")), Consumable.InstanceId);
+			if (!TestNotNull(TEXT("External stack for Shift transfer"), TransferTile)) return false;
+			const auto TransferSlate = TransferTile->TakeWidget();
+			const int32 BeforeTransfer = Requests;
+			if (ActiveLoot)
+			{
+				TransferSlate->OnMouseButtonDown(ItemGeometry, ShiftClick);
+				TransferSlate->OnMouseButtonUp(ItemGeometry, ShiftClick);
+				TestEqual(TEXT("Shift click cannot take uninvestigated loot"), Requests, BeforeTransfer);
+				ActiveLoot->ServerRevealItemKindFor(C.State, Consumable.ItemId);
+			}
+			TransferSlate->OnMouseButtonDown(ItemGeometry, ShiftClick);
+			TestEqual(TEXT("Shift press can still become a drag"), Requests, BeforeTransfer);
+			TransferSlate->OnMouseButtonUp(ItemGeometry, ShiftClick);
+			TestEqual(TEXT("Shift click sends one request from stash, corpse or box"), Requests, BeforeTransfer + 1);
+			TestNull(TEXT("Shift transfer removes the correct external stack"), ActualSource.FindByInstanceId(Consumable.InstanceId));
+			TestEqual(TEXT("Shift transfer takes the whole stack"), C.Inventory->GetContainer().CountByItemId(Consumable.ItemId), 3);
 			for (int32 EquipIndex = 0; EquipIndex < 3; ++EquipIndex)
 			{
 				const auto Incoming = FPDItemInstance::MakeNew(Weapon->ItemId, 1);
@@ -985,6 +1055,86 @@ bool FPDInventoryCommonActionsTest::RunTest(const FString&)
 			}
 		}
 	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDInventoryIncrementalTest, "PADO.UI.Inventory.IncrementalPresentation",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPDInventoryIncrementalTest::RunTest(const FString&)
+{
+	using namespace PDInventoryViewModelTests;
+	FContext C;
+	C.Local->ViewportClient = C.Instance->GetWorldContext()->GameViewport;
+	auto* Screen = CreateWidget<UPDInventoryScreenWidget>(C.Controller, GetDefault<UPDInventoryUISettings>()->InventoryScreenClass.LoadSynchronous());
+	const auto ScreenSlate = Screen->TakeWidget();
+	Screen->ActivateWidget();
+	ON_SCOPE_EXIT { Screen->DeactivateWidget(); };
+	auto* Model = Screen->GetInventoryViewModel();
+	auto* Grid = CastChecked<UPDInventorySlotGridWidget>(FindFProperty<FObjectProperty>(Screen->GetClass(), TEXT("BagGrid"))->GetObjectPropertyValue_InContainer(Screen));
+	const auto Id = C.Seed.Inventory[0].Item.InstanceId;
+	const auto FindTile = [Grid](const FGuid& InstanceId) -> UPDInventoryItemWidget*
+	{
+		const auto* Found = Grid->ItemWidgets.FindByPredicate([&](const auto& Tile) { return Tile->GetItem().InstanceId == InstanceId; });
+		return Found ? Found->Get() : nullptr;
+	};
+	auto* Tile = FindTile(Id);
+	if (!TestNotNull(TEXT("Initial bag tile"), Tile)) return false;
+	const auto TileSlate = Tile->TakeWidget();
+	auto* CanvasSlot = CastChecked<UCanvasPanelSlot>(Tile->Slot);
+	const auto Cells = Grid->CellWidgets;
+	Model->SelectItem(Tile->GetItem(), Tile->GetSlotIndex());
+	Tile->AccentMotion.Advance(*Tile, .08f);
+	const float AccentElapsed = Tile->AccentMotion.Elapsed;
+	Model->Refresh();
+	TestTrue(TEXT("No-op refresh retains tile, Slate and canvas slot"), FindTile(Id) == Tile && Tile->TakeWidget() == TileSlate && Tile->Slot == CanvasSlot);
+	TestTrue(TEXT("No-op refresh retains empty cells"), Cells == Grid->CellWidgets);
+	TestTrue(TEXT("No-op refresh preserves selection"), Tile->bSelected);
+	TestEqual(TEXT("No-op refresh does not restart selection animation"), Tile->AccentMotion.Elapsed, AccentElapsed);
+	Screen->ShowTooltip(Tile->GetItem());
+	auto* Info = CastChecked<UPDItemTooltipWidget>(FindFProperty<FObjectProperty>(Screen->GetClass(), TEXT("Tooltip"))->GetObjectPropertyValue_InContainer(Screen));
+	TestEqual(TEXT("Initial hover card is shown"), Info->GetVisibility(), ESlateVisibility::HitTestInvisible);
+	C.Seed.Stash[0].Item.Quantity += 1;
+	TestTrue(TEXT("Unrelated stash change applied"), C.Inventory->ServerApplySnapshot(C.Seed, C.Error));
+	TestEqual(TEXT("Unrelated changes preserve a visible hover card"), Info->GetVisibility(), ESlateVisibility::HitTestInvisible);
+	C.Seed.Inventory[0].Item.Quantity = 9;
+	TestTrue(TEXT("Quantity change applied"), C.Inventory->ServerApplySnapshot(C.Seed, C.Error));
+	TestTrue(TEXT("Quantity change reuses the selected tile"), FindTile(Id) == Tile && Tile->bSelected);
+	TestEqual(TEXT("Reused tile carries the new quantity"), Tile->GetItem().Quantity, 9);
+	TestEqual(TEXT("Quantity changes update the hover card without closing it"), Info->GetVisibility(), ESlateVisibility::HitTestInvisible);
+	const FVector2D PreviousPosition = CanvasSlot->GetPosition();
+	C.Seed.Inventory[0].SlotIndex = 1;
+	TestTrue(TEXT("Slot move applied"), C.Inventory->ServerApplySnapshot(C.Seed, C.Error));
+	TestTrue(TEXT("Moving retains the tile, Slate and canvas slot"), FindTile(Id) == Tile && Tile->TakeWidget() == TileSlate && Tile->Slot == CanvasSlot);
+	TestEqual(TEXT("Moved tile routes future commands to its new source slot"), Tile->GetSlotIndex(), 1);
+	TestTrue(TEXT("Moving changes only the canvas position"), CanvasSlot->GetPosition() != PreviousPosition);
+	TestEqual(TEXT("Moving the hovered source clears its old hover card"), Info->GetVisibility(), ESlateVisibility::Collapsed);
+	const auto OtherId = C.Seed.Inventory[1].Item.InstanceId;
+	auto* OtherTile = FindTile(OtherId);
+	const auto OtherSlate = OtherTile->TakeWidget();
+	OtherSlate->OnMouseEnter(FGeometry(), FPointerEvent());
+	C.Seed.Inventory.RemoveAt(1);
+	TestTrue(TEXT("Removed stack applied"), C.Inventory->ServerApplySnapshot(C.Seed, C.Error));
+	TestNull(TEXT("Removed tile leaves the grid"), FindTile(OtherId));
+	TestEqual(TEXT("Removed tile returns to the pool"), Grid->ItemWidgetPool.GetActiveWidgets().Num(), 1);
+	C.Seed.Inventory.Add(Entry(2, 4));
+	TestTrue(TEXT("New stack applied"), C.Inventory->ServerApplySnapshot(C.Seed, C.Error));
+	auto* Reused = FindTile(C.Seed.Inventory[1].Item.InstanceId);
+	TestTrue(TEXT("A new stack reuses the released UObject and Slate widget"), Reused == OtherTile && Reused->TakeWidget() == OtherSlate);
+	TestFalse(TEXT("Pooled tiles do not inherit selection"), Reused->bSelected);
+	TestFalse(TEXT("Pooled tiles do not inherit unknown-loot state"), Reused->bUnrevealed);
+	TestFalse(TEXT("Pooled tiles do not inherit Slate hover state"), Reused->IsHovered());
+	// Search/filter/column changes use the same reconciler as bag, stash and NPC trade grids.
+	C.OpenStash();
+	auto* External = CastChecked<UPDInventorySlotGridWidget>(FindFProperty<FObjectProperty>(Screen->GetClass(), TEXT("ExternalGrid"))->GetObjectPropertyValue_InContainer(Screen));
+	auto* StashTile = External->ItemWidgets[0].Get();
+	const auto StashSlate = StashTile->TakeWidget();
+	External->SetColumnOverride(3);
+	Model->Refresh(true);
+	TestTrue(TEXT("Changing stash columns retains its item and Slate widgets"), External->ItemWidgets[0] == StashTile && StashTile->TakeWidget() == StashSlate);
+	Model->SetStashSearch(FText::FromString(TEXT("no matching item")));
+	TestEqual(TEXT("Filtering releases invisible tiles"), External->ItemWidgets.Num(), 0);
+	Model->SetStashSearch(FText::GetEmpty());
+	TestTrue(TEXT("Clearing the filter reuses the pooled stash tile"), External->ItemWidgets[0] == StashTile);
 	return true;
 }
 
@@ -1048,17 +1198,15 @@ bool FPDInventoryInputParityTest::RunTest(const FString&)
 		for (bool bOccupied : {false, true})
 		{
 			FPDInventoryCommand MenuCommand;
-			for (int32 Input = 0; Input < (bOccupied || Surface != 0 ? 2 : 3); ++Input)
+			for (int32 Input = 0; Input < 2; ++Input)
 			{
 				Restore(bOccupied);
 				if (Input == 0) C.Model->RequestItemAction(EPDItemAction::Equip, Incoming, SourceSlot, Location);
-				else if (Input == 1)
+				else
 				{
 					TestTrue(TEXT("Drag preview accepts the same compatible occupied slot as the menu"), C.Model->CanDropOnEquipmentSlot(Drag, 0));
 					TestTrue(TEXT("Drag submits the same equipment intent"), C.Model->DropOnEquipmentSlot(Drag, 0));
 				}
-				else if (Surface == 0) C.Model->RequestDefaultAction(Incoming, SourceSlot, Location);
-				else C.Model->QuickMove(Incoming, SourceSlot, true);
 				if (Input == 0) MenuCommand = Last;
 				TestEqual(TEXT("Every equipment input reaches the same server command"), Last.Type, MenuCommand.Type);
 				TestEqual(TEXT("Every input retains the same source identity"), Last.ExpectedSourceId, MenuCommand.ExpectedSourceId);
@@ -1072,6 +1220,14 @@ bool FPDInventoryInputParityTest::RunTest(const FString&)
 		}
 		if (Surface != 0)
 		{
+			Restore(false);
+			C.Model->QuickMove(Incoming, SourceSlot, true);
+			TestEqual(TEXT("Incoming quick transfer chooses a free weapon slot directly"), Last.Type,
+				Surface == 1 ? EPDInventoryCommandType::TakeFromStashToEquipment : EPDInventoryCommandType::TakeFromContainerToEquipment);
+			TestFalse(TEXT("Quick transfer never authorizes an equipment swap"), Last.bAllowEquipmentSwap);
+			TestNotNull(TEXT("Incoming weapon reaches equipment without a bag stop"), C.Inventory->GetEquipment().FindByInstanceId(Incoming.InstanceId));
+			TestNull(TEXT("Direct equip does not occupy a bag slot"), C.Inventory->GetContainer().FindByInstanceId(Incoming.InstanceId));
+
 			Restore(true);
 			C.Model->QuickMove(Incoming, SourceSlot, true);
 			TestEqual(TEXT("Quick move deliberately falls back to the bag when all equipment slots are occupied"), Last.Type,
@@ -1395,6 +1551,11 @@ bool FPDInventoryClickRulesTest::RunTest(const FString&)
 	};
 	const FPointerEvent Click(0,FVector2D::ZeroVector,FVector2D::ZeroVector,TSet<FKey>(),EKeys::LeftMouseButton,0.f,FModifierKeysState());
 	const FPointerEvent CtrlClick(0,FVector2D::ZeroVector,FVector2D::ZeroVector,TSet<FKey>(),EKeys::LeftMouseButton,0.f,FModifierKeysState(false,false,true,false,false,false,false,false,false));
+	const FGeometry ItemGeometry = FGeometry::MakeRoot(FVector2D(80, 80), FSlateLayoutTransform());
+	const FVector2D Inside(10, 10), Outside(100, 100);
+	const FModifierKeysState Shift(true, false, false, false, false, false, false, false, false);
+	const FPointerEvent ShiftClick(0, Inside, Inside, TSet<FKey>(), EKeys::LeftMouseButton, 0.f, Shift);
+	const FPointerEvent OutsideRelease(0, Outside, Inside, TSet<FKey>(), EKeys::LeftMouseButton, 0.f, Shift);
 	TestFalse(TEXT("Plain raid-style inventory leaves external side empty"),Model->ViewData.bShowExternal);
 	TestEqual(TEXT("Empty external side reserves its layout space"),Screen->GetWidgetFromName(TEXT("InventoryStashPanel"))->GetVisibility(),ESlateVisibility::Hidden);
 	TestTrue(TEXT("Plain inventory renders with the external side empty"),PDInventoryControlsTests::Capture(Layers,TEXT("Raid-InventoryOnly.png"),FVector2D(1280,720),.016f));
@@ -1407,15 +1568,118 @@ bool FPDInventoryClickRulesTest::RunTest(const FString&)
 		Current->TakeWidget()->OnMouseButtonDown(FGeometry(),Click);
 		TestEqual(TEXT("Single click only selects"),Requests,Before);
 		TestTrue(TEXT("Single click stores selection"),Model->IsItemSelected(Item,0));
-		Current->TakeWidget()->OnMouseButtonDoubleClick(FGeometry(),Click);
-		TestEqual(TEXT("Double click equips regardless of opposite panel"),Last.Type,EPDInventoryCommandType::Equip);
-		TestNotNull(TEXT("Double click really equips"),C.Inventory->GetEquipment().FindByInstanceId(Item.InstanceId));
+		if (!WithStash)
+		{
+			Current->TakeWidget()->OnMouseButtonDown(ItemGeometry, ShiftClick);
+			Current->TakeWidget()->OnMouseButtonUp(ItemGeometry, ShiftClick);
+			TestEqual(TEXT("Shift click without a destination submits nothing"), Requests, Before);
+			TestTrue(TEXT("Missing destination explains how to move the item"),
+				Model->StatusText.EqualTo(PDInventoryUI::GetText(TEXT("Status.QuickTransferNeedsStorage"))));
+		}
+		Current->TakeWidget()->OnMouseButtonDoubleClick(ItemGeometry, Click);
+		TestEqual(TEXT("A double-click press still allows drag"), Requests, Before);
+		Current->TakeWidget()->OnMouseButtonUp(ItemGeometry, Click);
+		TestEqual(TEXT("Double click submits only when an external destination is open"), Requests, Before + (WithStash ? 1 : 0));
+		TestTrue(TEXT("Neither click gesture auto-equips a weapon already in the bag"), C.Inventory->GetEquipment().IsEmpty());
+		if (WithStash) TestNotNull(TEXT("Double click moves the weapon from bag to stash"), C.Inventory->GetStash().FindByInstanceId(Item.InstanceId));
 	}
-	TestTrue(TEXT("Restore for Ctrl transfer"),C.Inventory->ServerApplySnapshot(Seed,C.Error));
-	Tile()->TakeWidget()->OnMouseButtonDown(FGeometry(),CtrlClick);
-	TestEqual(TEXT("Ctrl click explicitly transfers to stash"),Last.Type,EPDInventoryCommandType::PutIntoStash);
-	TestNotNull(TEXT("Ctrl click reaches stash"),C.Inventory->GetStash().FindByInstanceId(Item.InstanceId));
+	auto* External = CastChecked<UPDInventorySlotGridWidget>(FindFProperty<FObjectProperty>(Screen->GetClass(), TEXT("ExternalGrid"))->GetObjectPropertyValue_InContainer(Screen));
+	const auto FindExternalTile = [&](const FGuid& Id) -> UPDInventoryItemWidget*
+	{
+		for (auto* Child : CastChecked<UCanvasPanel>(External->GetWidgetFromName(TEXT("Canvas_Items")))->GetAllChildren())
+			if (auto* ItemTile = Cast<UPDInventoryItemWidget>(Child); ItemTile && ItemTile->GetItem().InstanceId == Id) return ItemTile;
+		return nullptr;
+	};
+	auto* Stashed = FindExternalTile(Item.InstanceId);
+	if (!TestNotNull(TEXT("Double click placed the weapon in the external grid"), Stashed)) return false;
+	const auto StashSlate = Stashed->TakeWidget();
+	const int32 BeforeUnmatched = Requests;
+	StashSlate->OnMouseButtonDoubleClick(ItemGeometry, Click);
+	TestEqual(TEXT("A double event on a different item only selects it"), Requests, BeforeUnmatched);
+	StashSlate->OnMouseButtonDown(ItemGeometry, ShiftClick);
+	StashSlate->OnMouseButtonUp(ItemGeometry, ShiftClick);
+	TestEqual(TEXT("Shift click takes the stashed weapon directly to equipment"), Last.Type, EPDInventoryCommandType::TakeFromStashToEquipment);
+	TestNotNull(TEXT("Shift click equips the external weapon"), C.Inventory->GetEquipment().FindByInstanceId(Item.InstanceId));
+
+	auto* Equipment = CastChecked<UPDEquipmentPanelWidget>(Screen->GetWidgetFromName(TEXT("Widget_EquipmentPanel")));
+	const auto EquippedSlate = CastChecked<UUserWidget>(Equipment->GetWidgetFromName(TEXT("Slot_PrimaryWeapon")))->TakeWidget();
+	EquippedSlate->OnMouseButtonDown(ItemGeometry, ShiftClick);
+	EquippedSlate->OnMouseButtonUp(ItemGeometry, ShiftClick);
+	TestEqual(TEXT("Shift click transfers the equipped weapon to the open stash"), Last.Type, EPDInventoryCommandType::PutEquipmentIntoStash);
+	TestNotNull(TEXT("Equipped weapon reaches stash"), C.Inventory->GetStash().FindByInstanceId(Item.InstanceId));
+
+	TestTrue(TEXT("Restore for bag transfer"),C.Inventory->ServerApplySnapshot(Seed,C.Error));
+	auto* BagItem = Tile();
+	if (!TestNotNull(TEXT("Bag tile restored"), BagItem)) return false;
+	const auto BagSlate = BagItem->TakeWidget();
+	const int32 BeforeTransfer = Requests;
+	BagSlate->OnMouseButtonDown(ItemGeometry, CtrlClick);
+	BagSlate->OnMouseButtonDoubleClick(ItemGeometry, CtrlClick);
+	TestEqual(TEXT("Ctrl no longer triggers transfer or double-click action"), Requests, BeforeTransfer);
+	BagSlate->OnMouseButtonDown(ItemGeometry, ShiftClick);
+	BagSlate->OnMouseButtonUp(ItemGeometry, OutsideRelease);
+	TestEqual(TEXT("Releasing outside the tile cancels the click"), Requests, BeforeTransfer);
+	const auto Press = BagSlate->OnMouseButtonDown(ItemGeometry, ShiftClick);
+	TestTrue(TEXT("Shift press allows Slate drag detection"), Press.GetDetectDragRequest() == BagSlate);
+	TestEqual(TEXT("Shift press alone does not transfer"), Requests, BeforeTransfer);
+	BagSlate->OnMouseButtonUp(ItemGeometry, ShiftClick);
+	TestEqual(TEXT("Shift click explicitly transfers to stash"),Last.Type,EPDInventoryCommandType::PutIntoStash);
+	TestNotNull(TEXT("Shift click reaches stash"),C.Inventory->GetStash().FindByInstanceId(Item.InstanceId));
 	TestTrue(TEXT("No equipment side effect from fast transfer"),C.Inventory->GetEquipment().IsEmpty());
+
+	FPDPersonalItemSnapshot IncomingSnapshot;
+	auto Secondary = FPDItemInstance::MakeNew(Weapon->ItemId, 1);
+	FPDItemContainerEntry PrimaryEntry;
+	PrimaryEntry.SlotIndex = 0;
+	PrimaryEntry.Item = FPDItemInstance::MakeNew(Weapon->ItemId, 1);
+	FPDItemContainerEntry SecondaryEntry;
+	SecondaryEntry.SlotIndex = 1;
+	SecondaryEntry.Item = Secondary;
+	IncomingSnapshot.Equipment = {PrimaryEntry};
+	IncomingSnapshot.Stash = {Entry};
+	if (!TestTrue(TEXT("Weapon and one equipped gun restored"), C.Inventory->ServerApplySnapshot(IncomingSnapshot, C.Error))) return false;
+	auto* ExternalWeapon = FindExternalTile(Item.InstanceId);
+	if (!TestNotNull(TEXT("Actual external weapon tile"), ExternalWeapon)) return false;
+	Screen->ShowTooltip(Item, EPDInventoryLocation::Stash);
+	auto* Tooltip = CastChecked<UPDItemTooltipWidget>(FindFProperty<FObjectProperty>(Screen->GetClass(), TEXT("Tooltip"))->GetObjectPropertyValue_InContainer(Screen));
+	auto* Hint = CastChecked<UTextBlock>(Tooltip->GetWidgetFromName(TEXT("TooltipHintLabel")));
+	TestTrue(TEXT("Compact hint shows the free secondary weapon slot"),
+		Hint->GetText().ToString().Contains(PDInventoryUI::GetText(TEXT("Equipment.Secondary")).ToString()));
+	IncomingSnapshot.Equipment.Add(SecondaryEntry);
+	if (!TestTrue(TEXT("Both weapon slots fill while hovering the same item"), C.Inventory->ServerApplySnapshot(IncomingSnapshot, C.Error))) return false;
+	TestEqual(TEXT("Existing hover hint updates to bag when both slots fill"), Hint->GetText().ToString(), FString(TEXT("빠른 이동 · 가방")));
+	const auto ExternalSlate = ExternalWeapon->TakeWidget();
+	ExternalSlate->OnMouseButtonDown(ItemGeometry, Click);
+	ExternalSlate->OnMouseButtonDoubleClick(ItemGeometry, Click);
+	ExternalSlate->OnMouseButtonUp(ItemGeometry, Click);
+	TestEqual(TEXT("Double click falls back to bag when the weapon slots are occupied"), Last.Type, EPDInventoryCommandType::TakeFromStash);
+	TestNotNull(TEXT("The incoming weapon reaches the bag"), C.Inventory->GetContainer().FindByInstanceId(Item.InstanceId));
+	TestNotNull(TEXT("Both equipped weapons stay in place"), C.Inventory->GetEquipment().FindByInstanceId(Secondary.InstanceId));
+	TestNotNull(TEXT("The primary weapon stays equipped"), C.Inventory->GetEquipment().FindByInstanceId(PrimaryEntry.Item.InstanceId));
+
+	Seed.SafePocket = {FPDItemContainerEntry()};
+	Seed.SafePocket[0].SlotIndex = 0;
+	Seed.SafePocket[0].Item = FPDItemInstance::MakeNew(FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Ammo.Rifle.Basic")), 5);
+	if (!TestTrue(TEXT("Safe pocket stack restored"), C.Inventory->ServerApplySnapshot(Seed, C.Error))) return false;
+	auto* Pocket = CastChecked<UPDInventorySlotGridWidget>(FindFProperty<FObjectProperty>(Screen->GetClass(), TEXT("SafePocketGrid"))->GetObjectPropertyValue_InContainer(Screen));
+	auto* PocketCanvas = CastChecked<UCanvasPanel>(Pocket->GetWidgetFromName(TEXT("Canvas_Items")));
+	UPDInventoryItemWidget* PocketItem = nullptr;
+	for (auto* Child : PocketCanvas->GetAllChildren())
+		if (auto* Candidate = Cast<UPDInventoryItemWidget>(Child)) PocketItem = Candidate;
+	if (!TestNotNull(TEXT("Actual safe pocket tile"), PocketItem)) return false;
+	const auto PocketSlate = PocketItem->TakeWidget();
+	Model->OnQuantityRequested.RemoveAll(Screen); // Assert the real quantity prompt data.
+	PocketSlate->OnMouseButtonDown(ItemGeometry, ShiftClick);
+	// Start a drag through the same Slate handler that consumes DetectDrag.
+	const auto Drag = PocketSlate->OnDragDetected(ItemGeometry, ShiftClick);
+	if (!TestTrue(TEXT("Shift drag starts a real drag"), Drag.GetDragDropContent().IsValid())) return false;
+	auto* Operation = CastChecked<UPDInventoryDragDropOperation>(StaticCastSharedPtr<FUMGDragDropOp>(Drag.GetDragDropContent())->GetOperation());
+	TestTrue(TEXT("Shift drag keeps the quantity request"), Operation->bChooseQuantity);
+	const int32 BeforeDrop = Requests;
+	PocketSlate->OnMouseButtonUp(ItemGeometry, ShiftClick);
+	TestEqual(TEXT("Drag does not also trigger the Shift click"), Requests, BeforeDrop);
+	TestTrue(TEXT("Dropping the safe pocket stack opens the quantity picker"), Screen->DropOnInventorySlot(*Operation, 1, false));
+	TestEqual(TEXT("Safe pocket quantity picker shows full stack count"), Model->QuantityRequest.MaxQuantity, 5);
 	return true;
 }
 

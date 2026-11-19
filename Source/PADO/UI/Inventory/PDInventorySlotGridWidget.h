@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Blueprint/UserWidgetPool.h"
 #include "UI/Inventory/PDInventoryItemWidget.h"
 #include "UI/Inventory/PDInventoryPartWidget.h"
 #include "PDInventorySlotGridWidget.generated.h"
@@ -43,6 +44,8 @@ class PADO_API UPDInventorySlotGridWidget : public UPDInventoryPartWidget
 	GENERATED_BODY()
 
 public:
+	UPDInventorySlotGridWidget(const FObjectInitializer& ObjectInitializer);
+	virtual void ReleaseSlateResources(bool bReleaseChildren) override;
 	void SetScreen(UPDInventoryScreenWidget* InScreen);
 	/** Render prepared client data. Existing WBP hierarchy and input handlers are reused. */
 	void RefreshViewData(const FPDInventoryGridViewData& Data, float InCellSize);
@@ -105,7 +108,7 @@ public:
 	/** 타일의 선택 표시만 다시 그린다. 타일을 새로 만들지 않아 누르고 있는 타일의 끌기가 끊기지 않는다. */
 	void RefreshSelection();
 
-	/** 마우스 커서 아래 슬롯이다. 타일은 갱신 때마다 새로 만들어 마우스 진입 기록 대신 좌표로 찾는다. */
+	/** 마우스 커서 아래 슬롯을 실제 배치 좌표로 찾는다. */
 	int32 GetSlotUnderCursor() const;
 
 protected:
@@ -136,16 +139,16 @@ protected:
 private:
 	bool bInvalidDropPreview = false;
 	friend class FPDLootPresentationTest;
+	friend class FPDInventoryIncrementalTest;
 	TWeakObjectPtr<const UObject> LootPresentationContext;
 	TMap<FGuid, double> DiscoveryStarts;
 	/** 몸에 지닌 칸(가방·배낭) 중 FirstSlot부터 DisplayCount칸을 그린다. DisplayCount가 0이면 칸 수 제한이 없다. */
 	void RefreshCarriedRange(const UPDInventoryComponent& Inventory, float InCellSize, int32 FirstSlot, int32 DisplayCount,
 		const TMap<int32, int32>* ReservedQuantities);
 
-	/** 칸 수와 크기를 정하고 빈 칸을 맞춘 뒤 기존 타일을 지운다. 타일 클래스가 없으면 null이다. */
+	/** 칸 수와 크기가 달라졌을 때만 배경 배치를 맞춘다. 타일 클래스가 없으면 null이다. */
 	TSubclassOf<UPDInventoryItemWidget> PrepareRefresh(int32 InSlotCount, float InCellSize);
-	/** DisplayIndex는 그릴 칸이다. INDEX_NONE이면 실제 슬롯 자리에 그린다. */
-	UPDInventoryItemWidget* AddItemTile(TSubclassOf<UPDInventoryItemWidget> ItemClass, const FPDItemInstance& Item, int32 SlotIndex, int32 DisplayIndex = INDEX_NONE);
+	void ReleaseItemTile(UPDInventoryItemWidget* Tile);
 
 	/** 칸 수나 크기가 바뀌었을 때만 빈 칸을 다시 만든다. */
 	void EnsureCells(int32 InSlotCount);
@@ -165,6 +168,9 @@ private:
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UPDInventoryItemWidget>> ItemWidgets;
+
+	UPROPERTY(Transient)
+	FUserWidgetPool ItemWidgetPool;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UCanvasPanelSlot> PreviewSlot;

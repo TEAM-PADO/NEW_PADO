@@ -42,9 +42,11 @@ void UPDItemTooltipWidget::Configure(const FPDItemInstance& Item, const int32 Qu
 }
 
 void UPDItemTooltipWidget::ConfigureForLocation(const FPDItemInstance& Item, const EPDInventoryLocation Location,
-	const int32 Quickslot, const FText& SourceName)
+	const int32 Quickslot, const FText& SourceName, const FText& QuickTransferHint)
 {
-	ApplyData(Item, PDItemPresentation::MakeTooltipForLocation(this, Item, Location, Quickslot, GetOwningLocalPlayer(), SourceName));
+	auto Data = PDItemPresentation::MakeTooltipForLocation(this, Item, Location, Quickslot, GetOwningLocalPlayer(), SourceName);
+	if (!QuickTransferHint.IsEmpty()) Data.ContextHint = QuickTransferHint;
+	ApplyData(Item, Data);
 }
 
 void UPDItemTooltipWidget::ApplyData(const FPDItemInstance& Item, const FPDItemTooltipData& Data)
