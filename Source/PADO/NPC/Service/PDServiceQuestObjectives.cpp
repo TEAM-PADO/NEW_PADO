@@ -1,4 +1,5 @@
 #include "NPC/Service/PDServiceComponent.h"
+#include "NPC/Service/PDQuestEvaluation.h"
 #include "NPC/Service/Struct/PDServiceQuestData.h"
 #include "NPC/Service/Struct/PDServiceProgressData.h"
 #include "Character/PDPlayerController.h"
@@ -67,18 +68,8 @@ bool UPDServiceComponent::AreQuestGoalsMet(FName QuestId) const
 {
 	const auto* Table=GetServiceQuests();
 	const auto* Quest=Table ? Table->FindRow<FPDServiceQuestData>(QuestId,TEXT("Quest goals"),false) : nullptr;
-	if(!Quest) return false;
-	if(RuntimeState.CompletedQuests.Contains(QuestId) || RuntimeState.GoalCompletedQuests.Contains(QuestId)) return true;
-	if(!RuntimeState.AcceptedQuests.Contains(QuestId) || (Quest->bAutoAccept && Quest->Objectives.IsEmpty())) return false;
-	for(const auto& Goal:Quest->Objectives)
-		if(Goal.Id.IsNone() || Goal.Count<=0 || GetObjectiveCount(QuestId,Goal.Id)<Goal.Count) return false;
-	const auto* Bag=QuestBag(*this);
-	for(const auto& Material:Quest->Materials)
-	{
-		const auto Tag=FGameplayTag::RequestGameplayTag(Material.ItemId,false);
-		if(!Bag || !Tag.IsValid() || Material.Count<=0 || int64(Bag->CountByItemId(Tag))+Bag->CountInStash(Tag)<Material.Count) return false;
-	}
-	return true;
+	const auto Evaluation = PDQuestEvaluation::Evaluate(QuestId, Quest, RuntimeState, QuestBag(*this));
+	return Evaluation.bGoalReached || Evaluation.bGoalsMet;
 }
 
 void UPDServiceComponent::BindQuestInventory()

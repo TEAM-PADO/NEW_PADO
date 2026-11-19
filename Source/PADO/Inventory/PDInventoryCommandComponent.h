@@ -105,6 +105,8 @@ public:
 	/** 열어 둔 컨테이너나 창고를 닫는다. 인벤토리 화면을 닫을 때 부른다. */
 	UFUNCTION(BlueprintCallable, Category = "PD|Inventory|Container")
 	void CloseContainer();
+	/** Inventory owns storage browsing, not the merchant screen beneath it. */
+	void CloseInventoryStorage();
 
 	/** 이 플레이어가 열어 둔 컨테이너다. 서버와 이 플레이어의 머신이 안다. 없으면 null이다. */
 	UFUNCTION(BlueprintPure, Category = "PD|Inventory|Container")
@@ -207,6 +209,8 @@ private:
 
 	UFUNCTION(Server, Reliable)
 	void ServerCloseContainer();
+	UFUNCTION(Server, Reliable)
+	void ServerCloseInventoryStorage();
 	UFUNCTION(Server, Reliable)
 	void ServerCloseService(AActor* ExpectedService);
 

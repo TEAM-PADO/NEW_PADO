@@ -8,6 +8,8 @@
 
 class UTextBlock;
 struct FPDItemInstance;
+struct FPDItemTooltipData;
+enum class EPDInventoryLocation : uint8;
 
 /**
  * 커서를 따라다니는 아이템 정보 패널이다. 입력을 가로막지 않는다.
@@ -29,12 +31,15 @@ class PADO_API UPDItemTooltipWidget : public UPDInventoryPartWidget
 public:
 	/** 아이템 정보를 채운다. 퀵슬롯에 등록된 종류면 그 번호(0~3)를 넘긴다. */
 	void Configure(const FPDItemInstance& Item, int32 Quickslot = INDEX_NONE, bool bShowContextHint = true);
+	void ConfigureForLocation(const FPDItemInstance& Item, EPDInventoryLocation Location, int32 Quickslot = INDEX_NONE,
+		const FText& SourceName = FText::GetEmpty(), const FText& QuickTransferHint = FText::GetEmpty());
 	void PositionAtCursor(FVector2D MousePosition, FVector2D ViewportSize);
 	static FVector2D CalculatePosition(FVector2D MousePosition, FVector2D TooltipSize, FVector2D ViewportSize);
 	void BeginEntrance();
 
 protected:
 	virtual void NativeOnInitialized() override;
+	virtual void NativeDestruct() override;
 	virtual void NativeTick(const FGeometry& MyGeometry, float DeltaSeconds) override;
 
 	UPROPERTY(meta = (BindWidget))
@@ -59,7 +64,9 @@ protected:
 	TObjectPtr<UTextBlock> Text_Sell;
 
 private:
+	void ApplyData(const FPDItemInstance& Item, const FPDItemTooltipData& Data);
 	FSlateColor AuthoredNameColor;
 	bool bNameTintApplied = false;
-	float EntranceElapsed = .12f;
+	float EntranceElapsed = MAX_flt;
+	TOptional<float> AuthoredEntranceOpacity;
 };

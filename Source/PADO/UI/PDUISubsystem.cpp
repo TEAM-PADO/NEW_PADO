@@ -24,6 +24,8 @@
 #include "Framework/Application/SlateApplication.h"
 #include "Engine/GameViewportClient.h"
 #include "UnrealClient.h"
+#include "Widgets/SViewport.h"
+#include "Layout/WidgetPath.h"
 #include "InputCoreTypes.h"
 #include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetSystemLibrary.h"
@@ -97,9 +99,16 @@ namespace
 				!Player->ViewportClient->Viewport || !Player->ViewportClient->Viewport->HasFocus()) return false;
 			return UI->HandleRaidHUDWheel(Event.GetWheelDelta());
 		}
-		virtual bool HandleMouseButtonDownEvent(FSlateApplication&, const FPointerEvent& Event) override
+		virtual bool HandleMouseButtonDownEvent(FSlateApplication& App, const FPointerEvent& Event) override
 		{
 			const auto* Player = UI.IsValid() ? UI->GetLocalPlayer() : nullptr;
+			if (Player && Event.GetUserIndex()==Player->GetControllerId() && Player->ViewportClient && Event.GetEffectingButton()==EKeys::LeftMouseButton)
+				if (const auto ViewportWidget=Player->ViewportClient->GetGameViewportWidget(); ViewportWidget.IsValid()
+					&& ViewportWidget->GetTickSpaceGeometry().IsUnderLocation(Event.GetScreenSpacePosition()))
+				{
+					const FWidgetPath PointerPath=App.LocateWindowUnderMouse(Event.GetScreenSpacePosition(),App.GetInteractiveTopLevelWindows(),false,Event.GetUserIndex());
+					if(PointerPath.IsValid() && PointerPath.GetWindow()==App.FindWidgetWindow(ViewportWidget.ToSharedRef())) UI->DismissQuestNotice();
+				}
 			if (Player && Event.GetUserIndex() == Player->GetControllerId() && Player->ViewportClient &&
 				Player->ViewportClient->Viewport && Player->ViewportClient->Viewport->HasFocus()) UI->CancelRaidHUDLists();
 			return false; // 원래 사격·회복 입력은 그대로 전투 코드에 전달한다.
@@ -123,7 +132,7 @@ bool UPDUISubsystem::OpenGameMenu()
 	{
 		return false;
 	}
-	for (const EPDUILayer Layer : { EPDUILayer::GameMenu, EPDUILayer::Menu, EPDUILayer::Modal })
+	for (const EPDUILayer Layer : { EPDUILayer::GameMenu, EPDUILayer::Menu, EPDUILayer::Overlay, EPDUILayer::Modal })
 	{
 		if (const auto* Stack = PrimaryLayout->GetLayerStack(Layer); Stack && Stack->GetActiveWidget())
 		{
@@ -448,7 +457,7 @@ void UPDUISubsystem::RestoreGameplayInput()
 	// 원격 참가자의 임시 컨트롤러는 아직 Enhanced Input을 만들지 않았을 수 있습니다.
 	const APlayerController* Controller = PrimaryLayout->GetOwningPlayer();
 	if (!Controller || !Controller->PlayerInput) return;
-	for (const EPDUILayer Layer : { EPDUILayer::GameMenu, EPDUILayer::Menu, EPDUILayer::Modal })
+	for (const EPDUILayer Layer : { EPDUILayer::GameMenu, EPDUILayer::Menu, EPDUILayer::Overlay, EPDUILayer::Modal })
 	{
 		const auto* Stack = PrimaryLayout->GetLayerStack(Layer);
 		if (Stack && Stack->GetActiveWidget()) return;
@@ -693,7 +702,7 @@ bool UPDUISubsystem::IsWindowOpen() const
 	{
 		return false;
 	}
-	for (const EPDUILayer Layer : { EPDUILayer::GameMenu, EPDUILayer::Menu, EPDUILayer::Modal })
+	for (const EPDUILayer Layer : { EPDUILayer::GameMenu, EPDUILayer::Menu, EPDUILayer::Overlay, EPDUILayer::Modal })
 	{
 		const UCommonActivatableWidgetContainerBase* Stack = PrimaryLayout->GetLayerStack(Layer);
 		if (Stack && Stack->GetActiveWidget())
@@ -759,6 +768,8 @@ void UPDUISubsystem::HandleOpenedServiceChanged()
 	const APDServiceNPC* NPC = Commands ? Cast<APDServiceNPC>(Commands->GetOpenedService()) : nullptr;
 	const auto* InventoryLayer = PrimaryLayout ? PrimaryLayout->GetLayerStack(EPDUILayer::GameMenu) : nullptr;
 	const auto* Inventory = InventoryLayer ? Cast<UPDInventoryScreenWidget>(InventoryLayer->GetActiveWidget()) : nullptr;
+	if (!Inventory && PrimaryLayout)
+		if (const auto* Overlay = PrimaryLayout->GetLayerStack(EPDUILayer::Overlay)) Inventory = Cast<UPDInventoryScreenWidget>(Overlay->GetActiveWidget());
 	if (Inventory && Inventory->OwnsInventorySaleSession(NPC)) return;
 	UPDNPCTradeWidget* Screen = ServiceScreen.Get();
 	if (Screen && Screen->IsActivated() && ServiceScreenNPC.Get() == NPC)
@@ -872,46 +883,19 @@ bool UPDUISubsystem::OpenInventoryFromStationService(UPDNPCTradeWidget& Screen)
 	const auto* NPC = Cast<APDServiceNPC>(ServiceScreenNPC.Get());
 	if (!Controller || ServiceScreen.Get() != &Screen || !NPC || !NPC->ActorHasTag(TEXT("PD.Station.MenuService"))
 		|| !IsInStation() || Screen.IsBusy()) return false;
-	const FPDNPCMenuBookmark Bookmark = Screen.CaptureMenuBookmark();
-	const TWeakObjectPtr<const APDServiceNPC> WeakNPC(NPC);
-	const TWeakObjectPtr<UWorld> OriginalWorld(GetWorld());
-	Controller->RequestToggleInventory();
-	const auto* Layer = PrimaryLayout ? PrimaryLayout->GetLayerStack(EPDUILayer::GameMenu) : nullptr;
-	// CommonUI adds the entry before its animated transition activates it.
-	auto* Inventory = Layer && !Layer->GetWidgetList().IsEmpty() ? Cast<UPDInventoryScreenWidget>(Layer->GetWidgetList().Last()) : nullptr;
-	if (!Inventory) return false;
-	Inventory->OnDeactivated().RemoveAll(this);
-	const TWeakObjectPtr<UPDInventoryScreenWidget> WeakInventory(Inventory);
-	Inventory->OnDeactivated().AddWeakLambda(this, [this, WeakNPC, WeakInventory, OriginalWorld, Bookmark]
+	const auto* Layer = PrimaryLayout ? PrimaryLayout->GetLayerStack(EPDUILayer::Overlay) : nullptr;
+	if (!Layer || !Layer->GetWidgetList().IsEmpty()) return false;
+	Screen.CapturePopupFocus();
+	Controller->RequestOpenInventoryOverlay();
+	auto* Inventory = !Layer->GetWidgetList().IsEmpty() ? Cast<UPDInventoryScreenWidget>(Layer->GetWidgetList().Last()) : nullptr;
+	if (!Inventory) { Screen.RestorePopupFocus(); return false; }
+	// Keep the merchant instance and its draft; closing the overlay only restores focus.
+	Inventory->OnDeactivated().AddWeakLambda(&Screen, [Weak = TWeakObjectPtr<UPDNPCTradeWidget>(&Screen), WeakInventory = TWeakObjectPtr<UPDInventoryScreenWidget>(Inventory)]
 	{
-		// A journal pushed above inventory covers it temporarily; return to the NPC only when inventory closes.
-		if (const auto* Stack=PrimaryLayout?PrimaryLayout->GetLayerStack(EPDUILayer::GameMenu):nullptr)
-			if (auto* Covered=WeakInventory.Get();Covered && Stack->GetWidgetList().Contains(Covered)
-				&& !Stack->GetWidgetList().IsEmpty() && Stack->GetWidgetList().Last()!=Covered) return;
-		// Unbinding destroys this delegate's captures. Copy the continuation first.
-		auto* UI = this;
-		const auto ReturnNPC = WeakNPC;
-		const auto ReturnWorld = OriginalWorld;
-		const auto ReturnBookmark = Bookmark;
-		if (auto* Closed = WeakInventory.Get()) Closed->OnDeactivated().RemoveAll(UI);
-		// Inventory closes its stash endpoint during deactivation. Reopen only after that has completed.
-		if (auto* World = ReturnWorld.Get(); World && World == UI->GetWorld())
-			World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(UI, [UI, WeakNPC = ReturnNPC, OriginalWorld = ReturnWorld, Bookmark = ReturnBookmark]
-			{
-				auto* Commands = UI->ServiceCommands.Get();
-				const auto* ReturnNPC = WeakNPC.Get();
-				if (!OriginalWorld.IsValid() || OriginalWorld.Get() != UI->GetWorld() || !UI->IsInStation()
-					|| !ReturnNPC || !Commands || Commands->IsStationServiceLocked()) return;
-				if (auto* Existing = UI->ServiceScreen.Get(); Existing && Existing->IsActivated() && UI->ServiceScreenNPC.Get() == ReturnNPC)
-				{
-					Existing->RestoreMenuBookmark(Bookmark);
-					return;
-				}
-				UI->StationReturnNPC = WeakNPC;
-				UI->StationReturnBookmark = Bookmark;
-				UI->bStationServiceReturnPending = true;
-				Commands->RequestOpenStationService(ReturnNPC->GetDataHandle().RowName);
-			}));
+		auto* Merchant = Weak.Get();
+		auto* Closing = WeakInventory.Get();
+		if (Closing && Merchant) Closing->OnDeactivated().RemoveAll(Merchant);
+		if (Merchant) Merchant->RestorePopupFocus();
 	});
 	return true;
 }

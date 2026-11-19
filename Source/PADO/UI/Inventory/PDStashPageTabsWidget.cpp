@@ -51,6 +51,12 @@ void UPDStashPageTabsWidget::NativeOnInitialized()
 	Super::NativeOnInitialized();
 	SearchBox->OnTextChanged.AddUniqueDynamic(this, &ThisClass::HandleSearchChanged);
 	SortButton->OnClicked().AddUObject(this, &ThisClass::HandleSortClicked);
+	if (StoreAllButton)
+	{
+		StoreAllButton->SetButtonText(NSLOCTEXT("PADO.Inventory", "StoreAllToStash", "빠른 보관"));
+		StoreAllButton->OnClicked().AddWeakLambda(this, [this] { OnStoreAllRequested.Broadcast(); });
+		StoreAllButton->SetVisibility(ESlateVisibility::Collapsed);
+	}
 	Apply();
 }
 
@@ -85,6 +91,12 @@ void UPDStashPageTabsWidget::SetTabsEnabled(const bool bEnabled) { bTabsEnabled 
 void UPDStashPageTabsWidget::SetSearchEnabled(const bool bEnabled) { bSearchEnabled = bEnabled; Apply(); }
 void UPDStashPageTabsWidget::SetSearchText(const FText& Text) { if (SearchBox) SearchBox->SetText(Text); }
 void UPDStashPageTabsWidget::SetSearchCount(const FText& Text) { if (SearchCount) SearchCount->SetText(Text); }
+void UPDStashPageTabsWidget::SetBulkStoreState(bool bVisible, bool bEnabled)
+{
+	if (!StoreAllButton) return;
+	StoreAllButton->SetVisibility(bVisible ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+	StoreAllButton->SetIsEnabled(bEnabled);
+}
 bool UPDStashPageTabsWidget::IsSearchFocused() const { return SearchBox && (SearchBox->HasKeyboardFocus() || SearchBox->HasFocusedDescendants()); }
 
 void UPDStashPageTabsWidget::SetGridContent(UWidget* Content)

@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "UObject/Object.h"
+#include "NPC/Service/PDQuestEvaluation.h"
 #include "PDMapQuestPage.generated.h"
 
 class UPDMapScreenWidget;
@@ -25,6 +26,7 @@ struct FPDMapQuestEntry
 	FText Title;
 	TArray<FText> Objectives;
 	TArray<FPDMapQuestObjective> Details;
+	FPDQuestEvaluation Evaluation;
 };
 
 /** Read-only quest/bag presentation. Expansion is local UI state. */
@@ -42,13 +44,15 @@ public:
 
 private:
 	friend class FPDMapQuestTabsTest;
+	friend class FPDQuestProjectionParityTest;
 	UPDMapScreenWidget& Screen() const;
 	void RefreshQuests();
 	void RefreshQuestView();
 	void ToggleExpansion(FName Id);
 	void ApplyExpansion();
 	UFUNCTION() void HandleInventoryChanged();
-	static TArray<FPDMapQuestEntry> BuildQuestEntries(const FPDServiceRuntimeState& State, const UDataTable* Table,const UPDInventoryComponent* Inventory=nullptr);
+	static TArray<FPDMapQuestEntry> BuildQuestEntries(const FPDServiceRuntimeState& State, const UDataTable* Table,
+		const UPDInventoryComponent* Inventory=nullptr, const UPDServiceComponent* Service=nullptr);
 	TWeakObjectPtr<UPDServiceComponent> QuestService;
 	TWeakObjectPtr<UPDInventoryComponent> BagInventory;
 	FDelegateHandle RuntimeChangedHandle;
@@ -61,4 +65,6 @@ private:
 	bool bOpen=false;
 	bool bInitialExpansion=false;
 	bool bQuestsAvailable = false;
+	EPDQuestBlockReason ContextAvailability = EPDQuestBlockReason::UnknownQuest;
+	TWeakObjectPtr<AActor> ObservedVendor;
 };

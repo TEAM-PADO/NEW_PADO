@@ -59,6 +59,14 @@ void UPDKeyCaptureWidget::NativeOnDeactivated()
 	Super::NativeOnDeactivated();
 }
 
+bool UPDKeyCaptureWidget::HandleScreenBackAction()
+{
+	OnKeyCaptured = nullptr;
+	StopCapture();
+	DeactivateWidget();
+	return true;
+}
+
 void UPDKeyCaptureWidget::NativeDestruct()
 {
 	StopCapture();

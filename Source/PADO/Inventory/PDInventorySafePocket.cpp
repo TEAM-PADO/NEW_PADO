@@ -103,7 +103,10 @@ FPDInventoryCommandResult UPDInventoryComponent::ServerExecuteSafePocketCommand(
 		Other.Quantity += Removed.Quantity;
 		Removed = Other;
 	}
-	Result.ContainerResult = PDSafePocket::Insert(*To, Command.TargetSlot, Removed, *Catalog);
+	TArray<FGuid> KnownLootIds;
+	Result.ContainerResult = Command.TargetLocation == Location::LootContainer
+		? LootContainer->PlanKnownInsertion(*To, Removed, Command.TargetSlot, *Catalog, Viewer, KnownLootIds)
+		: PDSafePocket::Insert(*To, Command.TargetSlot, Removed, *Catalog);
 	if (Result.ContainerResult != EPDItemContainerResult::Success) return Result;
 	if (bSwap)
 	{
@@ -125,7 +128,7 @@ FPDInventoryCommandResult UPDInventoryComponent::ServerExecuteSafePocketCommand(
 	if (bLoot)
 	{
 		LootContainer->ServerCommitContainer(MoveTemp(LootPlan));
-		if (Command.TargetLocation == Location::LootContainer) LootContainer->ServerRevealItemKindFor(Viewer, Original.ItemId);
+		LootContainer->ServerRevealItemsFor(Viewer, KnownLootIds);
 	}
 	if (bEquipment) SyncHandWithSelection();
 	Result.Status = EPDInventoryCommandStatus::Applied;

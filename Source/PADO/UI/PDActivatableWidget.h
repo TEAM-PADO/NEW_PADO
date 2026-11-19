@@ -19,12 +19,26 @@ public:
 	/** Input config CommonUI applies while a screen with the given mode is active. */
 	static FUIInputConfig MakeInputConfig(EPDUIInputMode InInputMode, EMouseCaptureMode InGameMouseCaptureMode);
 
+	/** Keyboard, controller back and local back buttons all enter the same modal-first route. */
+	bool RequestBack();
+	bool HasTextInputFocus() const;
+	/** Local popovers use this stack; CommonUI continues to own focus between whole screens. */
+	void CapturePopupFocus();
+	void RestorePopupFocus();
+
 	const TSoftObjectPtr<UPDUITheme>& GetThemeOverride() const { return ThemeOverride; }
 	bool ShouldApplyUITheme() const { return bApplyUITheme; }
 
 protected:
 	virtual void NativePreConstruct() override;
 	virtual void NativeOnActivated() override;
+	virtual void NativeOnDeactivated() override;
+	virtual FReply NativeOnPreviewKeyDown(const FGeometry& Geometry, const FKeyEvent& Event) override;
+	virtual FReply NativeOnKeyDown(const FGeometry& Geometry, const FKeyEvent& Event) override;
+	virtual bool NativeOnHandleBackAction() override final;
+	/** Screen-specific back behavior runs only after the top modal has handled the request. */
+	virtual bool HandleScreenBackAction();
+	virtual UPDActivatableWidget* GetLocalBackTarget() const { return nullptr; }
 	/** One theme pass per screen; specialized screens can supply their own rules. */
 	virtual void ApplyUITheme();
 
@@ -42,4 +56,9 @@ protected:
 	/** Mouse capture used while this screen still passes input to the game. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|UI|Input", meta = (EditCondition = "InputMode != EPDUIInputMode::Menu"))
 	EMouseCaptureMode GameMouseCaptureMode = EMouseCaptureMode::CapturePermanently;
+
+private:
+	UCommonActivatableWidget* FindModalBackTarget() const;
+	bool TryHandleBackKey(const FKeyEvent& Event);
+	TArray<TWeakPtr<SWidget>> PopupFocusHistory;
 };

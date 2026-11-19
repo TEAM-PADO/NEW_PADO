@@ -59,29 +59,6 @@ namespace
 
 }
 
-void UPDRaidHUDWidget::UpdateResponsiveScale(const FGeometry& Geometry, bool bPreview)
-{
-	const FVector2D Size = bPreview ? FVector2D(1280.f, 720.f) : Geometry.GetLocalSize();
-	if (Size.X <= 0.f || Size.Y <= 0.f) return;
-	const float Scale = FMath::Min(FMath::Min(Size.X / 1280.f, Size.Y / 720.f) * GetHUDScale(),
-		FMath::Min(Size.X / 1024.f, Size.Y / 620.f));
-	for (const TCHAR* Name : { TEXT("Group_Players"), TEXT("Group_Items"), TEXT("Group_Compass"),
-		TEXT("Group_Context"), TEXT("Group_Reticle"), TEXT("Group_Exits"), TEXT("Group_Spectating") })
-	{
-		if (UWidget* Group = GetWidgetFromName(Name))
-		{
-			// 표시 배율만 곱하고 저장한 각 부품의 배치와 크기는 유지한다.
-			FVector2D* Authored = AuthoredScales.Find(Group);
-			if (!Authored) Authored = &AuthoredScales.Add(Group, Group->GetRenderTransform().Scale);
-			Group->SetRenderScale(*Authored * Scale);
-			FVector2D* Translation = AuthoredTranslations.Find(Group);
-			if (!Translation) Translation = &AuthoredTranslations.Add(Group, Group->GetRenderTransform().Translation);
-			if (const auto* GroupSlot = Cast<UCanvasPanelSlot>(Group->Slot))
-				Group->SetRenderTranslation(*Translation + GroupSlot->GetPosition() * (Scale - 1.f));
-		}
-	}
-}
-
 void UPDRaidHUDWidget::FMemberRow::Bind(UUserWidget* InRow, UWidget* InContainer)
 {
 	*this = FMemberRow();
@@ -224,7 +201,7 @@ void UPDRaidHUDWidget::RefreshVisuals(UPDRaidHUDViewModel& Data, const FGeometry
 		}
 		Text(this, TEXT("Text_SpectatingTarget"), TargetText);
 	}
-	UpdateResponsiveScale(Geometry, bPreview);
+	// The saved 1080 layout uses the viewport DPI, including the user's UI scale.
 	RefreshMemberRows(Data, bPreview);
 
 	const auto ItemSlot = [&](UUserWidget* ItemWidget, const FPDRaidHUDItem& Item, const FText& Key, bool bSelected, bool bWeapon)
@@ -300,8 +277,8 @@ void UPDRaidHUDWidget::RefreshVisuals(UPDRaidHUDViewModel& Data, const FGeometry
 		for (const TCHAR* Label : {TEXT("Text_Name"), TEXT("Text_Value")})
 			if (auto* TextWidget = Find<UTextBlock>(Row, Label))
 			{
-				TextWidget->SetColorAndOpacity(FSlateColor(bFocused ? FMath::Lerp(Presentation.Accent, FLinearColor::White, .65f) : Presentation.Foreground));
-				const FName Typeface(bFocused ? TEXT("Bold") : TEXT("Medium"));
+				TextWidget->SetColorAndOpacity(FSlateColor(bFocused ? Presentation.AmmoFocusedColor : Presentation.Foreground));
+				const FName Typeface = bFocused ? Presentation.AmmoFocusedTypeface : Presentation.AmmoNormalTypeface;
 				if (TextWidget->GetFont().TypefaceFontName != Typeface)
 				{
 					FSlateFontInfo Font = TextWidget->GetFont();
@@ -396,9 +373,7 @@ void UPDRaidHUDWidget::RefreshVisuals(UPDRaidHUDViewModel& Data, const FGeometry
 	if (auto* Bar = Find<UProgressBar>(this, TEXT("Bar_Extraction"))) Bar->SetPercent(bExtracting ? FMath::Clamp(1.f - Data.ExtractionRemaining / Data.ExtractionDuration, 0.f, 1.f) : 0.f);
 	Text(this, TEXT("Text_Notice"), Data.Notice);
 	Show(GetWidgetFromName(TEXT("Text_Notice")), !Data.Notice.IsEmpty());
-	const FVector2D Size = Geometry.GetLocalSize();
-	const float Scale = bPreview ? GetHUDScale() : FMath::Min(FMath::Min(Size.X / 1280.f, Size.Y / 720.f) * GetHUDScale(), FMath::Min(Size.X / 1024.f, Size.Y / 620.f));
-	RefreshCombat(Data, Geometry, Scale, bPreview);
+	RefreshCombat(Data, Geometry, 1.f, bPreview);
 }
 
 void UPDRaidHUDWidget::RefreshDesignerPreview()

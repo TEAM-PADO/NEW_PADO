@@ -21,6 +21,13 @@ void UPDSettingRowWidget::NativeOnMouseEnter(const FGeometry& InGeometry, const 
 	RefreshHighlight();
 }
 
+void UPDSettingRowWidget::NativeDestruct()
+{
+	bRowHovered = bRowFocused = false;
+	RefreshHighlight();
+	Super::NativeDestruct();
+}
+
 void UPDSettingRowWidget::NativeOnMouseLeave(const FPointerEvent& InMouseEvent)
 {
 	Super::NativeOnMouseLeave(InMouseEvent);

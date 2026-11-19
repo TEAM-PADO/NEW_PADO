@@ -9,6 +9,7 @@
 #include "PADO/AbilitySystem/Definition/PDTimedActionDefinition.h"
 #include "PADO/AbilitySystem/Fragment/PDActionExecutionContext.h"
 #include "PADO/AbilitySystem/Fragment/PDActionFragment.h"
+#include "PADO/AbilitySystem/Fragment/PDRestoreHealthFragment.h"
 #include "PADO/AbilitySystem/Rules/PDUserValueRules.h"
 #include "PADO/AbilitySystem/Tag/PDAbilityGameplayTags.h"
 #include "PADO/AbilitySystem/Targeting/PDActionTargeting.h"
@@ -37,6 +38,7 @@ void UPDGA_TimedAction::ActivateAbility(
 {
 	StopTimers();
 	TimedStateHandle.Invalidate();
+	EndTargetProgress();
 	bHasActivationTarget = TriggerEventData && TriggerEventData->Target != nullptr;
 
 	Super::ActivateAbility(Handle, ActorInfo, ActivationInfo, TriggerEventData);
@@ -74,6 +76,7 @@ void UPDGA_TimedAction::ActivateAbility(
 		TimedStateHandle = AbilitySystem->BeginTimedActionState(Duration);
 	}
 
+	BeginTargetProgress(*Definition, Duration);
 	FTimerManager& Timers = World->GetTimerManager();
 	Timers.SetTimer(
 		CheckTimerHandle,
@@ -97,6 +100,7 @@ void UPDGA_TimedAction::EndAbility(
 	bool bWasCancelled)
 {
 	StopTimers();
+	EndTargetProgress();
 	if (UPDAbilitySystemComponent* AbilitySystem = ActorInfo
 		? Cast<UPDAbilitySystemComponent>(ActorInfo->AbilitySystemComponent.Get())
 		: nullptr)
@@ -280,6 +284,30 @@ bool UPDGA_TimedAction::PassesRequiredFragments(
 	}
 
 	return true;
+}
+
+void UPDGA_TimedAction::BeginTargetProgress(const UPDTimedActionDefinition& Definition, float Duration)
+{
+	const auto* Targeting = Cast<UPDInstantActionTargeting>(Definition.ActionTargeting);
+	if (!Targeting) return;
+	const auto* Hook = Definition.FindActionHook(TAG_PD_ActionHook_OnExecute);
+	const bool bHealing = Hook && Hook->Fragments.ContainsByPredicate([](const auto& Fragment) { return Fragment && Fragment->IsA<UPDRestoreHealthFragment>(); });
+	FPDActionTargetingResult Targets;
+	Targeting->GatherTargets(BuildTargetingContext(), Targets);
+	for (const auto& Target : Targets.Targets)
+	{
+		auto* Receiver = Cast<UPDAbilitySystemComponent>(UAbilitySystemBlueprintLibrary::GetAbilitySystemComponent(Target.Actor));
+		if (!Receiver || TargetProgress.Contains(Receiver)) continue;
+		const auto Id = Receiver->BeginReceivedTimedAction(GetAvatarActorFromActorInfo(), Duration, bHealing);
+		if (Id.IsValid()) TargetProgress.Add(Receiver, Id);
+	}
+}
+
+void UPDGA_TimedAction::EndTargetProgress()
+{
+	for (const auto& Pair : TargetProgress)
+		if (auto* Receiver = Pair.Key.Get()) Receiver->EndReceivedTimedAction(Pair.Value);
+	TargetProgress.Reset();
 }
 
 void UPDGA_TimedAction::StopTimers()

@@ -201,6 +201,53 @@ void UPDLootContainerComponent::ServerEndViewing(APlayerState* Viewer)
 	UpdateRevealTimer();
 }
 
+EPDItemContainerResult UPDLootContainerComponent::PlanKnownInsertion(FPDItemContainer& Plan, const FPDItemInstance& Item,
+	int32 TargetSlot, const UPDItemCatalog& Catalog, const APlayerState* Viewer, TArray<FGuid>& OutKnownIds) const
+{
+	if (!Viewer) return EPDItemContainerResult::InvalidRequest;
+	if (TargetSlot != INDEX_NONE)
+	{
+		if (!Plan.IsValidSlotIndex(TargetSlot)) return EPDItemContainerResult::InvalidRequest;
+		const auto* Target = Plan.FindBySlot(TargetSlot);
+		if (Target && !IsRevealedFor(Viewer, Target->InstanceId)) return EPDItemContainerResult::InvalidRequest;
+		if (!Target)
+		{
+			FPDItemContainer Temporary(1, 0.f);
+			const auto Added = Temporary.TryAddAll(Item, Catalog);
+			if (Added != EPDItemContainerResult::Success) return Added;
+			const auto Result = FPDItemContainer::TryTransferToSlot(Temporary, 0, Plan, TargetSlot, Catalog);
+			if (Result == EPDItemContainerResult::Success) OutKnownIds.AddUnique(Item.InstanceId);
+			return Result;
+		}
+	}
+	TSet<FGuid> Mergeable;
+	for (const auto& Entry : Plan.GetEntries())
+		if (IsRevealedFor(Viewer, Entry.Item.InstanceId)) Mergeable.Add(Entry.Item.InstanceId);
+	TArray<FGuid> Changed;
+	const auto Result = Plan.TryAddAll(Item, Catalog, &Mergeable, &Changed);
+	if (Result == EPDItemContainerResult::Success)
+		for (const auto& Id : Changed) OutKnownIds.AddUnique(Id);
+	return Result;
+}
+
+void UPDLootContainerComponent::ServerRevealItemsFor(APlayerState* Viewer, const TArray<FGuid>& InstanceIds)
+{
+	if (!HasServerAuthority() || !Viewer || InstanceIds.IsEmpty()) return;
+	auto& Record = FindOrAddRecord(Viewer);
+	bool bChanged = false;
+	for (const auto& Id : InstanceIds)
+	{
+		if (!State.Container.FindByInstanceId(Id) || Record.Revealed.Contains(Id)) continue;
+		Record.Revealed.AddUnique(Id);
+		bChanged = true;
+		if (Record.Revealing == Id) Record.Revealing.Invalidate();
+	}
+	if (!bChanged) return;
+	if (IsViewedBy(Viewer)) AdvanceReveal(Record);
+	MarkChanged();
+	UpdateRevealTimer();
+}
+
 void UPDLootContainerComponent::ServerRevealItemKindFor(APlayerState* Viewer, FGameplayTag ItemId)
 {
 	if (!HasServerAuthority() || !Viewer || !ItemId.IsValid())

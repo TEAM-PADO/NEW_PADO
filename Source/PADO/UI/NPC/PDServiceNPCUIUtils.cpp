@@ -1,6 +1,7 @@
 // Copyright PADO. All Rights Reserved.
 
 #include "UI/NPC/PDServiceNPCUIUtils.h"
+#include "NPC/Service/PDQuestEvaluation.h"
 #include "UI/NPC/Widget/PDNPCDesigner.h"
 
 #include "Engine/Texture2D.h"
@@ -210,33 +211,6 @@ namespace PDServiceNPCUI
 		return Snapshot;
 	}
 
-	bool CanSubmitQuest(const FPDServiceQuestData& Quest, const UPDInventoryComponent* Inventory,const UPDServiceComponent* Service,FName QuestId)
-	{
-		if(!Quest.Objectives.IsEmpty() && (!Service || !Service->AreQuestGoalsMet(QuestId))) return false;
-		const UPDItemCatalog* Catalog = Inventory ? Inventory->GetCatalog() : nullptr;
-		if (!Catalog) return false;
-		const auto Defined = [Catalog](FName Id, FGameplayTag& OutTag)
-		{
-			OutTag = FGameplayTag::RequestGameplayTag(Id, false);
-			return OutTag.IsValid() && Catalog->FindDefinition(OutTag);
-		};
-		for (const FPDServiceQuestItem& Item : Quest.Materials)
-		{
-			FGameplayTag Tag;
-			if (!Defined(Item.ItemId, Tag) || static_cast<int64>(Inventory->CountByItemId(Tag)) + Inventory->CountInStash(Tag) < Item.Count) return false;
-		}
-		for (const FPDServiceQuestItem& Item : Quest.Rewards)
-		{
-			FGameplayTag Tag;
-			if (!Defined(Item.ItemId, Tag)) return false;
-		}
-		for (const FName Item : Quest.UnlockItems)
-		{
-			if (!FGameplayTag::RequestGameplayTag(Item, false).IsValid()) return false;
-		}
-		return true;
-	}
-
 	EPDQuestMarker GetQuestMarker(const APDServiceNPC& NPC, const UPDServiceComponent& Service, const UPDInventoryComponent* Inventory)
 	{
 		const FPDNPCData* Data = NPC.GetData();
@@ -250,7 +224,7 @@ namespace PDServiceNPCUI
 			if (!Quest || (Quest->bAutoAccept && Quest->Objectives.IsEmpty()) || State.CompletedQuests.Contains(Id)) continue;
 			if (State.AcceptedQuests.Contains(Id))
 			{
-				if (CanSubmitQuest(*Quest, Inventory,&Service,Id)) return EPDQuestMarker::Ready;
+				if (Service.EvaluateQuest(Id).bReadyToSubmit) return EPDQuestMarker::Ready;
 			}
 			else if (Service.HasQuestPrerequisite(*Quest))
 			{

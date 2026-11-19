@@ -6,6 +6,8 @@
 #include "Algo/Reverse.h"
 #include "Core/Profile/PDProfileSubsystem.h"
 #include "Core/Profile/PDSessionProfileSubsystem.h"
+#include "Core/Raid/PDRaidGameMode.h"
+#include "Core/Raid/PDRaidGameState.h"
 #include "Core/Station/PDStationGameMode.h"
 #include "Core/Station/PDStationGameState.h"
 #include "Engine/GameInstance.h"
@@ -47,10 +49,18 @@ namespace PDNPCProfileLinkTests
 		TStrongObjectPtr<UDataTable> NPCs{NewObject<UDataTable>()};
 		FPDProfileData Profile;
 		bool bValid = false;
+		bool bInstanceInitialized = false;
 
-		FContext()
+		explicit FContext(bool bInitializeInstance = false)
 		{
 			if (!World || !Controller || !Body || !Inventory || !Services || !Station) { return; }
+			if (bInitializeInstance)
+			{
+				World->SetGameInstance(Instance.Get());
+				Instance->Init();
+				bInstanceInitialized = true;
+				Server.Reset(Instance->GetSubsystem<UPDSessionProfileSubsystem>());
+			}
 			Controller->PlayerState = Body->GetPlayerState();
 			Controller->PlayerState->SetOwner(Controller);
 			Controller->Player = NewObject<ULocalPlayer>(GEngine);
@@ -116,7 +126,11 @@ namespace PDNPCProfileLinkTests
 			bValid = true;
 		}
 
-		~FContext() { PDTestWorldUtils::DestroyTestWorld(World); }
+		~FContext()
+		{
+			if (bInstanceInitialized) Instance->Shutdown();
+			PDTestWorldUtils::DestroyTestWorld(World);
+		}
 	};
 }
 
@@ -246,6 +260,77 @@ bool FPDNPCProfileLinkTest::RunTest(const FString& Parameters)
 	if (TestNotNull(TEXT("초기화 실패는 소유자 통지"), Failure))
 	{
 		TestTrue(TEXT("실패 통지는 Reliable Client RPC"), Failure->HasAllFunctionFlags(static_cast<EFunctionFlags>(FUNC_Net | FUNC_NetReliable | FUNC_NetClient)));
+	}
+	// Exercise real objective events through the Controller's actual game-instance cache.
+	// No local profile or file is created by these combat-only events.
+	for (bool bExtracted : {false, true})
+	{
+		FContext Combat(true);
+		if (!TestTrue(TEXT("Combat profile environment"), Combat.bValid)) return false;
+		TStrongObjectPtr<UDataTable> Targets{NewObject<UDataTable>()};
+		Targets->RowStruct = FPDQuestTargetData::StaticStruct();
+		FPDQuestTargetData Target;
+		Target.Type = EPDQuestObjectiveType::Kill;
+		Target.ActorClass = AActor::StaticClass();
+		Targets->AddRow(TEXT("EncounterEnemy"), Target);
+		FindFProperty<FSoftObjectProperty>(UPDServiceComponent::StaticClass(), TEXT("QuestTargets"))
+			->SetPropertyValue_InContainer(Combat.Services, FSoftObjectPtr(Targets.Get()));
+		FPDServiceQuestData Quest;
+		Quest.NpcId = TEXT("NPC_Test");
+		FPDQuestObjective Goal;
+		Goal.Id = TEXT("EncounterKills");
+		Goal.Type = EPDQuestObjectiveType::Kill;
+		Goal.Targets = {TEXT("EncounterEnemy")};
+		Goal.Count = 40;
+		Quest.Objectives = {Goal};
+		Combat.Quests->AddRow(TEXT("Q_Encounter"), Quest);
+		Combat.Profile.NPCProgress.AcceptedQuests.Add(TEXT("Q_Encounter"));
+		Combat.Controller->ProfileParticipantId = TEXT("CombatOwner");
+		if (!TestTrue(TEXT("Combat profile restored"), Combat.Controller->InitializeNPCSessionProfile(
+			Combat.Server.Get(), &Combat.Profile, Error))) return false;
+		Combat.Controller->NotifyQuestProgressChanged();
+		TestTrue(TEXT("Station progress still schedules a save"), Combat.World->GetTimerManager()
+			.IsTimerActive(Combat.Controller->QuestProgressSaveTimer));
+		auto* Mode = Combat.World->SpawnActor<APDRaidGameMode>();
+		FindFProperty<FObjectProperty>(UWorld::StaticClass(), TEXT("AuthorityGameMode"))
+			->SetObjectPropertyValue_InContainer(Combat.World, Mode);
+		Combat.World->SetGameState(Combat.World->SpawnActor<APDRaidGameState>());
+		const FGuid Raid = FGuid::NewGuid();
+		Combat.Services->BeginQuestRaid(Raid);
+		Combat.Controller->NotifyQuestProgressChanged();
+		FPDProfileCheckpoint Start;
+		if (!TestTrue(TEXT("Existing departure checkpoint"), Combat.Server->CreateRaidStartCheckpoint(
+			TEXT("CombatOwner"), Combat.Inventory, Raid, Start, Error))) return false;
+		TestTrue(TEXT("Departure acknowledgement"), Combat.Server->AcknowledgeCheckpoint(
+			TEXT("CombatOwner"), Start.ResultId, true, 2, Error));
+		auto* Enemy = Combat.World->SpawnActor<AActor>();
+		for (int32 Kill = 0; Kill < Goal.Count; ++Kill)
+		{
+			const FGuid Event = FGuid::NewGuid();
+			Combat.Services->RecordQuestKill(*Enemy, Raid, Event);
+			Combat.Services->RecordQuestKill(*Enemy, Raid, Event);
+			PDTestWorldUtils::AdvanceTimers(*Combat.World, .6f);
+		}
+		const auto* CachedCombat = Combat.Server->FindProfile(TEXT("CombatOwner"));
+		TestEqual(TEXT("Forty kills and duplicate events advance exactly forty"),
+			Combat.Services->GetObjectiveCount(TEXT("Q_Encounter"), Goal.Id), Goal.Count);
+		TestEqual(TEXT("Every combat update reaches server cache"), CachedCombat->RuntimeNPCProgress.Revision,
+			Combat.Services->GetRuntimeState().Revision);
+		TestEqual(TEXT("Combat produces zero additional checkpoints"), CachedCombat->Checkpoint.Sequence, Start.Sequence);
+		TestFalse(TEXT("Combat does not leave a pending file save"), CachedCombat->HasUnfinishedCheckpoint());
+		TestFalse(TEXT("Combat cancels the station timer"), Combat.World->GetTimerManager()
+			.IsTimerActive(Combat.Controller->QuestProgressSaveTimer));
+		Combat.Services->ResolveQuestRaid(Raid, bExtracted, NAME_None);
+		TestFalse(TEXT("Raid resolution does not schedule a duplicate automatic save"),
+			Combat.Controller->bQuestProgressSavePending);
+		FPDProfileCheckpoint Result;
+		if (!TestTrue(TEXT("Existing result checkpoint includes deferred progress"), Combat.Server->CreateRaidResultCheckpoint(
+			TEXT("CombatOwner"), Combat.Inventory, Raid, Result, Error))) return false;
+		const auto* SavedGoal = Result.NPCProgress.QuestObjectives.FindByPredicate([](const auto& Objective)
+			{ return Objective.QuestId == TEXT("Q_Encounter") && Objective.ObjectiveId == TEXT("EncounterKills"); });
+		if (TestNotNull(TEXT("Result retains kill objective after extraction or death"), SavedGoal))
+			TestEqual(TEXT("Result retains all kills"), SavedGoal->Count, Goal.Count);
+		TestEqual(TEXT("Result creates one checkpoint"), Result.Sequence, Start.Sequence + 1);
 	}
 	return true;
 }

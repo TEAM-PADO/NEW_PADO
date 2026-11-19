@@ -129,7 +129,7 @@ void UPDNPCResearchPage::Refresh()
 			SelectedResearch = Id; SelectedResearchStage = Stage; bResearchFollowNext = false; ConfirmResearch = NAME_None; Refresh(); NotifyPresentationChanged();
 			if (Screen().IsActivated() && ResearchFocusTarget) ResearchFocusTarget->SetFocus();
 		});
-		if (auto* Slot = Cast<UHorizontalBoxSlot>(StageRow->Slot)) Slot->SetPadding(FMargin(0,0,8,0));
+		if (auto* Slot = Cast<UHorizontalBoxSlot>(StageRow->Slot)) Slot->SetPadding(UPDUITheme::Get()->ResearchStepPadding);
 	};
 	int32 TotalLevels = 0, TotalMaximum = 0;
 	for (FName Id : Ids)

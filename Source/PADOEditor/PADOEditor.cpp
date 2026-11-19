@@ -1,4 +1,5 @@
 #include "PDLevelValidator.h"
+#include "UI/PDUIAudioTuning.h"
 
 #include "Core/GameFlow/PDGameFlowSettings.h"
 #include "Editor.h"
@@ -43,13 +44,16 @@ class FPADOEditorModule final : public IModuleInterface
 public:
 	virtual void StartupModule() override
 	{
+		if (!IsRunningCommandlet()) PDUIAudioTuning::Register();
+		AudioTuningCommand=MakeUnique<FAutoConsoleCommand>(TEXT("PD.UI.AudioTuning"),TEXT("UI 사운드 튜닝 패널 열기"),FConsoleCommandDelegate::CreateStatic(&PDUIAudioTuning::Open));
 		CheckCommand = MakeUnique<FAutoConsoleCommand>(TEXT("PD.Level.Check"),
 			TEXT("열린 제공 맵의 기본 Map Check와 PADO 설정·레벨 구성을 읽기 전용 검사"), FConsoleCommandDelegate::CreateStatic(&PDLevelCheck::Run));
 	}
-	virtual void ShutdownModule() override { CheckCommand.Reset(); }
+	virtual void ShutdownModule() override { AudioTuningCommand.Reset(); if (!IsRunningCommandlet()) PDUIAudioTuning::Unregister(); CheckCommand.Reset(); }
 
 private:
 	TUniquePtr<FAutoConsoleCommand> CheckCommand;
+	TUniquePtr<FAutoConsoleCommand> AudioTuningCommand;
 };
 
 IMPLEMENT_MODULE(FPADOEditorModule, PADOEditor)

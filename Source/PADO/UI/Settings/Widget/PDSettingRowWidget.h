@@ -35,6 +35,7 @@ public:
 
 protected:
 	virtual void NativePreConstruct() override;
+	virtual void NativeDestruct() override;
 	virtual void NativeOnMouseEnter(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
 	virtual void NativeOnMouseLeave(const FPointerEvent& InMouseEvent) override;
 	virtual void NativeOnAddedToFocusPath(const FFocusEvent& InFocusEvent) override;
@@ -44,7 +45,7 @@ protected:
 	bool bApplyUITheme = false;
 	/** A mouse click must not keep the row's hover treatment after the pointer leaves. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|UI|Theme")
-	bool bAccentNavigationFocusOnly = false;
+	bool bAccentNavigationFocusOnly = true;
 
 	/** 항목 상태에 맞춰 표시를 갱신한다. 파생 클래스는 Super를 먼저 호출한다. */
 	virtual void RefreshFromItem();

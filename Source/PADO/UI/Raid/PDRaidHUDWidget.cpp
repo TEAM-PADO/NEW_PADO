@@ -51,7 +51,6 @@ TSharedRef<SWidget> UPDRaidHUDWidget::RebuildWidget()
 	// The configured screen and the native compatibility path share one saved layout.
 	PDUIAuthored::Install(*this, TEXT("/Game/PADO/UI/Raid/WBP_RaidHUD.WBP_RaidHUD_C"));
 	AuthoredScales.Reset();
-	AuthoredTranslations.Reset();
 	bWeaponStackInitialized = false;
 	if (!WidgetTree->RootWidget) WidgetTree->RootWidget = WidgetTree->ConstructWidget<UCanvasPanel>();
 	LootPrompt = Cast<UPDInteractionPromptWidget>(GetWidgetFromName(TEXT("LootPrompt")));
@@ -107,6 +106,7 @@ void UPDRaidHUDWidget::NativeConstruct()
 	}
 	if (ViewModel)
 	{
+		ViewModel->DamageNumberDuration=DamageNumberDuration;
 		ViewModel->Refresh();
 		HitFeedbackHandle = ViewModel->OnConfirmedHit.AddUObject(this, &ThisClass::HandleConfirmedHit);
 	}
@@ -118,6 +118,7 @@ void UPDRaidHUDWidget::NativeTick(const FGeometry& Geometry, float DeltaSeconds)
 	KillFeedbackRemaining = FMath::Max(0.f, KillFeedbackRemaining - DeltaSeconds);
 	RefreshLootPrompt(Geometry);
 	if (!ViewModel) return;
+	ViewModel->DamageNumberDuration=DamageNumberDuration;
 	ViewModel->AdvanceUI(DeltaSeconds);
 	RefreshRemaining -= DeltaSeconds;
 	if (RefreshRemaining <= 0.f)
@@ -186,12 +187,6 @@ void UPDRaidHUDWidget::NativePreConstruct()
 		HideLootPrompt();
 		RefreshDesignerPreview();
 	}
-}
-
-float UPDRaidHUDWidget::GetHUDScale()
-{
-	const UPDGameUserSettings* UserSettings = UPDGameUserSettings::Get();
-	return GetDefault<UPDUISettings>()->RaidHUDScale * (UserSettings ? UserSettings->GetUIScale() : 1.f);
 }
 
 void UPDRaidHUDWidget::HandleExtractionAudio(const FGameplayTag Tag, const FPDRaidExtractionMessage& Message)

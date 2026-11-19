@@ -12,6 +12,7 @@
 #include "UI/NPC/Widget/PDTradeItemButton.h"
 #include "UI/NPC/Widget/PDTradeInventoryPanel.h"
 #include "UI/Common/PDButtonBase.h"
+#include "UI/Common/PDQuantityRules.h"
 #include "CommonTextBlock.h"
 #include "Components/HorizontalBox.h"
 #include "Components/Image.h"
@@ -449,14 +450,15 @@ void UPDNPCTradePage::ChangeQuantity(int32 Delta)
 	if (!Model || Screen().IsBusy()) return;
 	if (Model->Mode == EPDTradeMode::Buy)
 	{
-		if (Delta > 0 && Model->BuyQuantity >= Model->GetMaxBuyQuantity()) return;
-		Model->SetBuyQuantity(Model->BuyQuantity + Delta);
+		const FPDQuantityRange Range(Model->GetMaxBuyQuantity());
+		if (Range.IsAvailable()) Model->SetBuyQuantity(Range.Step(Model->BuyQuantity, Delta));
 	}
 	else if (const auto* Line = Model->SellLines.FindByPredicate([this](const auto& Entry) { return Entry.EntryId == SelectedSaleId; }))
 	{
 		const auto* Stack = Model->FindStack(SelectedSaleId);
-		if (!Stack || (Delta > 0 && Line->Quantity >= Stack->AvailableQuantity)) return;
-		Model->SetSellQuantity(SelectedSaleId, Line->Quantity + Delta);
+		if (!Stack) return;
+		const FPDQuantityRange Range(Stack->AvailableQuantity);
+		if (Range.IsAvailable()) Model->SetSellQuantity(SelectedSaleId, Range.Step(Line->Quantity, Delta));
 	}
 }
 
@@ -678,8 +680,13 @@ void UPDNPCTradePage::Refresh()
 		Quantity = Line ? Line->Quantity : 0;
 		MaxQuantity = Item ? Item->AvailableQuantity : 0;
 	}
-	QuantityLabel->SetText(TradeText(bSell ? TEXT("Quantity.Sell") : TEXT("Quantity.Buy")));
+	QuantityLabel->SetText(!bSell && Item && Item->UnitsPerPurchase>1 ? UPDTradeViewModel::DescribeQuantity(Item,Quantity) : TradeText(bSell ? TEXT("Quantity.Sell") : TEXT("Quantity.Buy")));
 	QuantityText->SetText(FText::AsNumber(Quantity));
+	const auto QuantityVisibility = FPDQuantityRange(MaxQuantity).HasChoice() ? ESlateVisibility::Visible : ESlateVisibility::Collapsed;
+	QuantityLabel->SetVisibility(QuantityVisibility);
+	QuantityText->SetVisibility(QuantityVisibility);
+	if (MinusButton) MinusButton->SetVisibility(QuantityVisibility);
+	if (PlusButton) PlusButton->SetVisibility(QuantityVisibility);
 	int64 Total = 0;
 	// 미리보기(거래 연결 전)는 가격·크레딧이 없다. 0으로 보이지 않게 "확인 필요"로 둔다.
 	const bool bPricesKnown = Model && Model->bSnapshotKnown && !Model->Snapshot.bPreviewOnly;
@@ -690,7 +697,7 @@ void UPDNPCTradePage::Refresh()
 	if (ConfirmButton)
 	{
 		ConfirmButton->SetButtonText(TradeText(bSell ? TEXT("Button.SellConfirm") : TEXT("Button.BuyConfirm")));
-		if (bCombined && bHasTotal) ConfirmButton->SetButtonText(FText::Format(bSell ? NSLOCTEXT("PADO.NPC", "DirectSellConfirm", "{0}개 판매 · ◇ {1}") : NSLOCTEXT("PADO.NPC", "DirectBuyConfirm", "{0}개 구매 · ◇ {1}"), FText::AsNumber(Quantity), FText::AsNumber(Total)));
+		if (bCombined && bHasTotal) ConfirmButton->SetButtonText(FText::Format(bSell ? NSLOCTEXT("PADO.NPC", "DirectSellUnit", "{0} 판매 · ◇ {1}") : NSLOCTEXT("PADO.NPC", "DirectBuyUnit", "{0} 구매 · ◇ {1}"), UPDTradeViewModel::DescribeCount(bSell ? nullptr : Item, Quantity), FText::AsNumber(Total)));
 		ConfirmButton->SetIsEnabled(Model && Model->CanConfirm());
 	}
 	if (ResetButton) ResetButton->SetIsEnabled(!bBusy);

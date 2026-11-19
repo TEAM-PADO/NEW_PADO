@@ -209,6 +209,10 @@ bool APDPlayerController::InitializeNPCSessionProfile(UPDSessionProfileSubsystem
 	SetSessionProfileReady(bReady);
 	if (bReady)
 	{
+		if (APDPlayerState* State = GetPlayerState<APDPlayerState>(); State && GetWorld()->GetAuthGameMode<APDStationGameMode>())
+		{
+			State->RestoreRaidReturnWeapon();
+		}
 		NPCServices->RefreshQuestGoals();
 		TArray<FPDServiceCheckpointReceipt> Receipts;
 		for (const FPDSessionNPCReceipt& Entry : Profiles->FindProfile(ProfileParticipantId)->NPCReceipts) { Receipts.Add(Entry.Receipt); }
@@ -476,6 +480,14 @@ void APDPlayerController::NotifyQuestProgressChanged()
 	if(!Profiles || !Profiles->CaptureQuestProgress(ProfileParticipantId,*NPCServices,Error))
 	{
 		UE_LOG(LogPDSession,Warning,TEXT("Quest progress cache rejected: %s"),*Error);return;
+	}
+	if (GetWorld()->GetAuthGameMode<APDRaidGameMode>())
+	{
+		// Keep combat progress in the server cache. Extraction, death and exit already
+		// capture it in their checkpoint; a kill must not serialize the entire profile.
+		bQuestProgressSavePending = false;
+		GetWorldTimerManager().ClearTimer(QuestProgressSaveTimer);
+		return;
 	}
 	bQuestProgressSavePending=true;
 	if(!GetWorldTimerManager().IsTimerActive(QuestProgressSaveTimer))
@@ -1379,7 +1391,13 @@ void APDPlayerController::HandleOpenedContainerChanged()
 	}
 }
 
-void APDPlayerController::OpenInventoryScreen()
+void APDPlayerController::RequestOpenInventoryOverlay()
+{
+	if (auto* Screen = InventoryScreen.Get(); Screen && Screen->IsActivated()) return;
+	OpenInventoryScreen(true);
+}
+
+void APDPlayerController::OpenInventoryScreen(bool bOverMenu)
 {
     if (GetTPSCharacter() && !GetTPSCharacter()->IsAlive()) return;
 	const TSubclassOf<UPDInventoryScreenWidget> ScreenClass = GetDefault<UPDInventoryUISettings>()->InventoryScreenClass.LoadSynchronous();
@@ -1392,7 +1410,7 @@ void APDPlayerController::OpenInventoryScreen()
 
 	// 화면을 열면 진행 중인 시간 행동(재장전, 회복품 사용)은 끝난다.
 	InventoryCommands->NotifyInventoryOpened();
-	InventoryScreen = UISubsystem->PushWidgetToLayer(EPDUILayer::GameMenu, ScreenClass);
+	InventoryScreen = UISubsystem->PushWidgetToLayer(bOverMenu ? EPDUILayer::Overlay : EPDUILayer::GameMenu, ScreenClass);
 }
 
 void APDPlayerController::HandleInteractReleased()

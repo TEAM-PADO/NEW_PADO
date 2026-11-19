@@ -62,6 +62,7 @@
 #include "Misc/App.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "Misc/ScopeExit.h"
 #include "Serialization/BufferArchive.h"
 #include "Slate/WidgetRenderer.h"
 #include "UObject/UObjectIterator.h"
@@ -1456,17 +1457,22 @@ bool FPDInventoryExchangeDropGuardTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("공간이 없으면 물품을 소유한 채로 남는다."), Inventory->CountByItemId(TAG_Test_Rare), 1);
 	TestEqual(TEXT("공간이 없을 때 바닥에 물품을 만들지 않는다."), FindGroundItems(World, TAG_Test_Rare).Num(), 0);
 
-	TestTrue(TEXT("손에 없는 장착 무기도 버린다."), Inventory->ServerExecuteCommand(
+	TestTrue(TEXT("휴지통이 가득 차면 장착 무기도 그대로 둔다."), Inventory->ServerExecuteCommand(
 		MakeEquipmentCommand(*Inventory, EPDInventoryCommandType::DropEquipment, 0), DropToGround).Status ==
-			EPDInventoryCommandStatus::Applied);
+			EPDInventoryCommandStatus::StationTrashFull);
+	Body->DropHeldItem();
+	TestTrue(TEXT("휴지통이 가득 차면 손의 무기도 그대로다."), Hand->HasHeldItem());
+	TestEqual(TEXT("정거장 버리기는 바닥 처리기를 호출하지 않는다."), SpawnCalls, 0);
+	Trash->ServerCommitContainer(FPDItemContainer(100, FPDItemContainer::UnlimitedWeight));
+	Commands->SubmitCommand(MakeEquipmentCommand(*Inventory, EPDInventoryCommandType::DropEquipment, 0));
 	Body->DropHeldItem();
 	TestFalse(TEXT("허용된 손 버리기는 손을 비운다."), Hand->HasHeldItem());
 	TestTrue(TEXT("버린 장착칸을 비운다."), Inventory->GetEquipment().IsEmpty());
 	const TArray<APDWorldItemActor*> GroundWeapons = FindGroundItems(World, First.ItemId);
-	TestEqual(TEXT("무기 두 개가 바닥에 있다."), GroundWeapons.Num(), 2);
+	TestEqual(TEXT("정거장 무기는 바닥에 생기지 않는다."), GroundWeapons.Num(), 0);
 	TestTrue(TEXT("버린 무기의 ID와 잔탄을 보존한다."),
-		GroundWeapons.ContainsByPredicate([&First](const APDWorldItemActor* Item) { return Item->GetItemInstance() == First; }) &&
-		GroundWeapons.ContainsByPredicate([&Second](const APDWorldItemActor* Item) { return Item->GetItemInstance() == Second; }));
+		Trash->GetContainer().FindByInstanceId(First.InstanceId) && *Trash->GetContainer().FindByInstanceId(First.InstanceId) == First &&
+		Trash->GetContainer().FindByInstanceId(Second.InstanceId) && *Trash->GetContainer().FindByInstanceId(Second.InstanceId) == Second);
 	PDTestWorldUtils::DestroyTestWorld(World);
 	return true;
 }
@@ -1516,7 +1522,7 @@ bool FPDInventoryExchangePickupGuardTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("직접 상호작용으로도 무기를 주울 수 없다."), IPDInteractable::Execute_Interact(RifleActor, Context));
 	bool bHeld = true;
 	TestTrue(TEXT("무기 줍기 서버 API도 거절한다."),
-		Inventory->ServerPickUpWeapon(*RifleActor, *Hand, bHeld) == EPDItemContainerResult::InvalidRequest);
+		Inventory->ServerPickUpWorldItem(*RifleActor, *Hand, bHeld) == EPDItemContainerResult::InvalidRequest);
 	TestFalse(TEXT("거절된 무기는 들지 않았다."), bHeld);
 	TestEqual(TEXT("거절하면 Revision이 그대로다."), Inventory->GetRevision(), RevisionBefore);
 	TestTrue(TEXT("바닥 재료를 보존한다."), MaterialActor->CanBePickedUp() && MaterialActor->GetItemInstance() == Material);
@@ -2536,7 +2542,17 @@ bool FPDInventoryQuickslotHealTeammateTest::RunTest(const FString& Parameters)
 	Patient->SetActorLocation(FVector(150.0f, 0.0f, 0.0f));
 	TestTrue(TEXT("동료에게 시작한다."), Hand->UseHeldItemWithTarget(Patient));
 	TestTrue(TEXT("시간 행동이 진행 중이다."), AbilitySystem->IsTimedActionActive());
+	float RecipientRemaining = 0.f, RecipientDuration = 0.f, SourceRemaining = 0.f, SourceDuration = 0.f;
+	bool bReceivingHealing = false;
+	auto* PatientASC = AbilitySystemOf(Patient);
+	TestTrue(TEXT("Recipient observes the real healing ability"), PatientASC->GetReceivedTimedActionProgress(RecipientRemaining, RecipientDuration, bReceivingHealing));
+	TestTrue(TEXT("Recipient action is identified as healing"), bReceivingHealing);
+	TestFalse(TEXT("Receiving treatment does not block the patient's own actions"), PatientASC->IsTimedActionActive());
+	AbilitySystem->GetTimedActionProgress(SourceRemaining, SourceDuration);
+	TestEqual(TEXT("Both sides share the effective duration"), RecipientDuration, SourceDuration, .001f);
+	TestEqual(TEXT("Both sides share the same initial remaining time"), RecipientRemaining, SourceRemaining, .01f);
 	PDTestWorldUtils::AdvanceTimers(*World, HealDuration + 0.1f);
+	TestFalse(TEXT("Completion removes recipient progress"), PatientASC->GetReceivedTimedActionProgress(RecipientRemaining, RecipientDuration, bReceivingHealing));
 	TestEqual(TEXT("동료가 40을 회복한다."), HealthOf(Patient), 90.0f, 0.01f);
 	TestEqual(TEXT("내 체력은 그대로다."), HealthOf(Healer), 100.0f, 0.01f);
 	TestEqual(TEXT("내 회복품을 1개 쓴다."), Inventory->CountByItemId(TAG_Test_Heal), 2);
@@ -2546,6 +2562,7 @@ bool FPDInventoryQuickslotHealTeammateTest::RunTest(const FString& Parameters)
 	Patient->SetActorLocation(FVector(300.0f, 0.0f, 0.0f));
 	PDTestWorldUtils::AdvanceTimers(*World, 0.2f);
 	TestFalse(TEXT("동료가 벗어나면 중단한다."), AbilitySystem->IsTimedActionActive());
+	TestFalse(TEXT("Cancellation removes recipient progress"), PatientASC->GetReceivedTimedActionProgress(RecipientRemaining, RecipientDuration, bReceivingHealing));
 	PDTestWorldUtils::AdvanceTimers(*World, HealDuration);
 	TestEqual(TEXT("벗어나면 회복하지 않는다."), HealthOf(Patient), 90.0f, 0.01f);
 	TestEqual(TEXT("벗어나면 소모하지 않는다."), Inventory->CountByItemId(TAG_Test_Heal), 2);
@@ -2558,6 +2575,7 @@ bool FPDInventoryQuickslotHealTeammateTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("동료가 쓰러진다."), Patient->IsAlive());
 	PDTestWorldUtils::AdvanceTimers(*World, 0.2f);
 	TestFalse(TEXT("동료가 쓰러지면 중단한다."), AbilitySystem->IsTimedActionActive());
+	TestFalse(TEXT("Patient downing removes recipient progress"), PatientASC->GetReceivedTimedActionProgress(RecipientRemaining, RecipientDuration, bReceivingHealing));
 	TestEqual(TEXT("쓰러지면 소모하지 않는다."), Inventory->CountByItemId(TAG_Test_Heal), 2);
 	TestFalse(TEXT("쓰러진 동료는 대상이 아니다."), Hand->IsUsableTeammate(Patient));
 
@@ -3339,10 +3357,14 @@ bool FPDInventoryStashDiscardTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Discard reaches the shared station trash"), Trash->GetContainer().CountByItemId(TAG_Test_Material), 4);
 	TestEqual(TEXT("Discard does not route through carried storage"), Inventory->CountByItemId(TAG_Test_Material), 0);
 	const int32 Revision = Inventory->GetRevision();
-	const auto Reject = FPDInventoryDropHandler::CreateLambda([](const FPDItemInstance&) { return false; });
+	// Use nonstacking items in every slot; the discarded material must have no merge room either.
+	FPDItemContainer FullTrash(Trash->GetContainer().GetSlotCapacity(), FPDItemContainer::UnlimitedWeight);
+	while (FullTrash.GetUsedSlotCount() < FullTrash.GetSlotCapacity())
+		check(FullTrash.TryAddAll(MakeInstance(TAG_Test_Rare, 1), *Items.World.Catalog) == EPDItemContainerResult::Success);
+	Trash->ServerCommitContainer(MoveTemp(FullTrash));
 	const auto Result = Inventory->ServerExecuteStashCommand(
-		MakeStashCommand(*Inventory, EPDInventoryCommandType::DropFromStash, Slot, INDEX_NONE, 3), Reject);
-	TestTrue(TEXT("Rejected destination reports failure"), Result.Status == EPDInventoryCommandStatus::DropFailed);
+		MakeStashCommand(*Inventory, EPDInventoryCommandType::DropFromStash, Slot, INDEX_NONE, 3));
+	TestTrue(TEXT("Full station trash reports failure"), Result.Status == EPDInventoryCommandStatus::StationTrashFull);
 	TestEqual(TEXT("Rejected destination preserves source quantity"), Inventory->CountInStash(TAG_Test_Material), 11);
 	TestEqual(TEXT("Rejected destination preserves revision"), Inventory->GetRevision(), Revision);
 	SetExchangeAllowed(*Station, Body->GetPlayerState(), false);
@@ -3499,10 +3521,13 @@ bool FPDInventoryServiceSessionTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("연 NPC가 이 플레이어의 서비스로 기록된다."), Commands->GetOpenedService() == Near);
 	TestEqual(TEXT("열림을 화면에 알린다."), ServiceChanges, 1);
 
-	// 창고를 열면 NPC 창은 닫힌다. 한 번에 화면 하나다.
+	// 인벤토리의 창고 열람은 아래 NPC 서비스와 독립적으로 열린다.
 	Commands->RequestOpenInventoryStash();
 	TestTrue(TEXT("창고가 열린다."), Commands->IsStashOpen());
-	TestNull(TEXT("창고를 열면 NPC 창이 닫힌다."), Commands->GetOpenedService());
+	TestTrue(TEXT("창고를 열어도 아래 NPC 서비스는 유지된다."), Commands->GetOpenedService() == Near);
+	Commands->CloseInventoryStorage();
+	TestFalse(TEXT("인벤토리를 닫으면 창고 열람만 끝난다."), Commands->IsStashOpen());
+	TestTrue(TEXT("인벤토리를 닫아도 NPC 서비스는 유지된다."), Commands->GetOpenedService() == Near);
 	Commands->CloseContainer();
 
 	// NPC 창을 쓰는 동안에는 창고 세션을 열지 않아도 인벤토리 창고(정거장·거점)에 넣고 꺼낸다. 창고 세션은 열리지 않는다.
@@ -3678,16 +3703,13 @@ bool FPDInventoryTradePanelTest::RunTest(const FString& Parameters)
 	}
 	TestEqual(TEXT("묶음마다 판매 ID가 다르다."), StackIds.Num(), Inventory->GetEntries().Num());
 
-	// 창고는 StashPageSize칸씩 탭으로 나눠 한 탭만 그린다. 창고가 커지면 탭이 늘어난다.
-	const int32 PageSize = GetDefault<UPDInventoryUISettings>()->StashPageSize;
-	TestEqual(TEXT("창고 탭 수는 창고 칸 ÷ 탭 칸(올림)이다."), Panel->GetStashPageCount(),
-		FMath::DivideAndRoundUp(Inventory->GetStashSlotCapacity(), PageSize));
-	// 탭 범위는 인벤토리 화면과 NPC 창이 같이 쓴다. 범위 밖 탭은 끝 탭으로 맞춘다.
+	// Current stash uses one scrolling range; serialized legacy page settings do not partition it.
+	TestEqual(TEXT("창고는 하나의 스크롤 영역이다."), Panel->GetStashPageCount(), 1);
 	const int32 PageCount = UPDStashPageTabsWidget::GetPageCount(*Inventory);
 	int32 PageFirst = 0;
 	int32 PageSlots = 0;
 	UPDStashPageTabsWidget::GetPageRange(*Inventory, PageCount - 1, PageFirst, PageSlots);
-	TestTrue(TEXT("마지막 탭은 창고 끝까지다."), PageFirst == (PageCount - 1) * PageSize && PageFirst + PageSlots == Inventory->GetStashSlotCapacity());
+	TestTrue(TEXT("스크롤 범위는 창고 전체다."), PageFirst == 0 && PageSlots == Inventory->GetStashSlotCapacity());
 	int32 ClampedFirst = 0;
 	UPDStashPageTabsWidget::GetPageRange(*Inventory, PageCount + 5, ClampedFirst, PageSlots);
 	TestEqual(TEXT("범위 밖 탭은 마지막 탭이다."), ClampedFirst, PageFirst);
@@ -3695,7 +3717,7 @@ bool FPDInventoryTradePanelTest::RunTest(const FString& Parameters)
 	Inventory->ServerCreateInStash(TAG_Test_Rare, 1);
 	TestEqual(TEXT("창고 아이템도 첫 탭에 그린다."), CountTiles(), TilesBeforeStash + 1);
 	Panel->SetStashPage(1);
-	TestEqual(TEXT("다른 탭에는 그 칸이 없다."), CountTiles(), TilesBeforeStash);
+	TestEqual(TEXT("구형 페이지 요청으로 물품이 숨겨지지 않는다."), CountTiles(), TilesBeforeStash + 1);
 	Panel->SetStashPage(0);
 
 	// 끌어 놓은 칸으로 실제로 옮긴다: 가방 빈 칸, 가방 → 창고 지정 칸, 창고 → 가방 지정 칸.
@@ -3882,6 +3904,59 @@ bool FPDInventoryStashSnapshotTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDRaidReturnWeaponTest, "PADO.Core.Raid.ReturnWeapon",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPDRaidReturnWeaponTest::RunTest(const FString&)
+{
+	using namespace PDInventoryTests;
+	FWorldContext* WorldContext = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(WorldContext);
+	ON_SCOPE_EXIT { PDTestWorldUtils::DestroyTestWorld(World); };
+	const FQuickslotItemSet Items = MakeQuickslotItemSet();
+	UPDInventoryComponent* RaidInventory = nullptr;
+	UPDInventoryComponent* StationInventory = nullptr;
+	auto* RaidBody = SpawnPicker(World, Items.World.Catalog, RaidInventory);
+	auto* StationBody = SpawnPicker(World, Items.World.Catalog, StationInventory);
+	if (!TestNotNull(TEXT("Raid pawn"), RaidBody) || !TestNotNull(TEXT("Station pawn"), StationBody)) return false;
+	auto* RaidPlayer = RaidBody->GetPlayerState<APDPlayerState>();
+	auto* StationPlayer = StationBody->GetPlayerState<APDPlayerState>();
+	const auto* StationHand = StationBody->GetHeldItemComponent();
+
+	FPDPersonalItemSnapshot Loadout;
+	const auto Primary = MakeInstance(Items.World.Rifle->ItemId, 1, 2);
+	const auto Secondary = MakeInstance(Items.World.Rifle->ItemId, 1, 5);
+	Loadout.Equipment = { {0, Primary}, {1, Secondary} };
+	FString Error;
+	if (!TestTrue(TEXT("Equip both weapon slots"), RaidInventory->ServerApplySnapshot(Loadout, Error))) return false;
+	if (!TestTrue(TEXT("Draw the secondary in the raid"), RaidInventory->ServerSelectEquipmentSlot(1))) return false;
+	RaidPlayer->RememberRaidReturnWeapon();
+	const FPDPersonalItemSnapshot Extracted = RaidInventory->MakeSnapshot();
+	TestTrue(TEXT("Extraction puts away the old pawn's weapon"), RaidInventory->ServerApplySnapshot(Extracted, Error));
+	TestNull(TEXT("Old pawn has an empty hand before spectating"), RaidBody->GetHeldItemComponent()->GetHeldItem());
+	RaidPlayer->SeamlessTravelTo(StationPlayer);
+	if (!TestTrue(TEXT("Restore extracted loadout for the new pawn"), StationInventory->ServerApplySnapshot(Extracted, Error, true))) return false;
+	StationPlayer->RestoreRaidReturnWeapon();
+	const auto* Held = StationHand->GetHeldItem();
+	TestTrue(TEXT("New pawn holds the same secondary and ammo"), Held && Held->GetItemInstance() == Secondary);
+	TestEqual(TEXT("Both weapons remain in their original slots"), StationInventory->GetEquipment().GetUsedSlotCount(), 2);
+	TestTrue(TEXT("Switch to the primary after returning"), StationInventory->ServerSelectEquipmentSlot(0));
+	StationPlayer->RestoreRaidReturnWeapon();
+	TestEqual(TEXT("The travel selection is consumed"), StationInventory->GetSelectedEquipmentSlot(), 0);
+
+	RaidPlayer->RememberRaidReturnWeapon();
+	RaidPlayer->SeamlessTravelTo(StationPlayer);
+	if (!TestTrue(TEXT("Restore the holstered loadout"), StationInventory->ServerApplySnapshot(Extracted, Error, true))) return false;
+	StationPlayer->RestoreRaidReturnWeapon();
+	Held = StationHand->GetHeldItem();
+	TestTrue(TEXT("A holstered loadout returns with the first equipped weapon in hand"), Held && Held->GetItemInstance() == Primary);
+
+	RaidPlayer->SeamlessTravelTo(StationPlayer);
+	if (!TestTrue(TEXT("Restore a loadout without the remembered weapon"), StationInventory->ServerApplySnapshot(FPDPersonalItemSnapshot(), Error, true))) return false;
+	StationPlayer->RestoreRaidReturnWeapon();
+	TestNull(TEXT("A remembered weapon cannot draw without a matching restored item"), StationHand->GetHeldItem());
+	return true;
+}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FPDInventoryQuickslotThrowTest,

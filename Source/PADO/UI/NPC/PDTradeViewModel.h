@@ -56,6 +56,8 @@ public:
 	const FPDTradeItem* FindStack(FName EntryId) const;
 	static FText Text(const TCHAR* Key);
 	static bool IsValidSnapshot(const FPDTradeSnapshot& Value);
+	static FText DescribeQuantity(const FPDTradeItem* Offer, int32 Quantity);
+	static FText DescribeCount(const FPDTradeItem* Offer, int32 Quantity);
 
 protected:
 	virtual void OnViewModelDeinitialized() override;

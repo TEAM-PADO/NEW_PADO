@@ -24,7 +24,7 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "PADO|UI")
 	void SetButtonText(const FText& InText);
 	/** Presentation only; quest eligibility comes from the existing service rules. */
-	void SetQuestNotification(EPDQuestMarker Marker);
+	void SetQuestNotification(EPDQuestMarker Marker, bool bShowReadyAsDot = false);
 
 	/** 화면에서 명시한 스타일이다. 비우면 WBP의 Style로 돌아간다. WBP에 Style이 없으면 켜 둔 공통 테마, 그것도 없으면 CommonUI 기본 스타일을 쓴다. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|UI")
@@ -47,7 +47,7 @@ public:
 	bool bUseAuthoredInteractionFx = false;
 	/** Keep pointer-click focus from latching a hover accent on opt-in controls. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "PADO|UI|Theme")
-	bool bAccentNavigationFocusOnly = false;
+	bool bAccentNavigationFocusOnly = true;
 	/** Optional rounded interaction contour, expressed as a fraction of the rendered button height. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "PADO|UI|Theme", meta = (ClampMin = "0", ClampMax = "0.5"))
 	float InteractionCornerRatio = 0.f;
@@ -64,6 +64,8 @@ protected:
 	virtual void NativeOnUnhovered() override;
 	virtual void NativeOnSelected(bool bBroadcast) override;
 	virtual void NativeOnDeselected(bool bBroadcast) override;
+	virtual void NativeOnEnabled() override;
+	virtual void NativeOnDisabled() override;
 	virtual void NativeDestruct() override;
 	virtual void NativeOnAddedToFocusPath(const FFocusEvent& InFocusEvent) override;
 	virtual void NativeOnRemovedFromFocusPath(const FFocusEvent& InFocusEvent) override;
@@ -86,5 +88,6 @@ private:
 	FPDUIAccentMotion AccentMotion;
 	bool bInteractionFocus = false;
 	uint8 QuestNotificationState = 0;
+	bool bQuestNotificationUsesCheck = false;
 	FText QuestNotificationOriginalToolTip;
 };

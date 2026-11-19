@@ -41,7 +41,13 @@ bool UPDJournalViewModel::MakeEntry(FName Id,const UDataTable* Table,const UPDIt
 	for(const auto& Goal:Quest->Objectives){Out.Objectives.Add(PDQuestPresentation::Objective(Goal,Targets));Out.RequiredCounts.Add(Goal.Count);}
 	if (Out.Objectives.IsEmpty()) Out.Objectives.Add(UPDServiceViewModel::Text(*Quest->AcceptLineKey.ToString()));
 	Out.Rewards=Quest->Rewards;Out.UnlockItems=Quest->UnlockItems;Out.Materials=Quest->Materials;
-	if (bCompleted) {Out.Counts=Out.RequiredCounts;Out.bGoalsMet=true;}
+	if (bCompleted)
+	{
+		FPDServiceRuntimeState Completed; Completed.CompletedQuests.Add(Id);
+		Out.Evaluation=PDQuestEvaluation::Evaluate(Id,Quest,Completed,nullptr);
+		for(const auto& Goal:Out.Evaluation.Goals)Out.Counts.Add(Goal.Current);
+		Out.bGoalsMet=Out.Evaluation.bGoalsMet;
+	}
 	return true;
 }
 
@@ -103,17 +109,10 @@ bool UPDJournalViewModel::GetEntry(FName Id,FPDJournalEntry& Out) const
 {
 	const auto* Source=Service.Get();const auto* Bag=Inventory.Get();
 	if (!Source || !MakeEntry(Id,Source->GetServiceQuests(),Bag?Bag->GetCatalog():nullptr,Source->GetRuntimeState().CompletedQuests.Contains(Id),Out)) return false;
-	if (!Out.bCompleted) for (const auto& Goal:Out.Materials)
-	{
-		const auto Tag=FGameplayTag::RequestGameplayTag(Goal.ItemId,false);
-		Out.Counts.Add(Bag && Tag.IsValid()?static_cast<int32>(FMath::Clamp<int64>(static_cast<int64>(Bag->CountByItemId(Tag))+Bag->CountInStash(Tag),0,MAX_int32)):0);
-	}
-	if(!Out.bCompleted)
-	{
-		const auto* Quest=Source->GetServiceQuests()->FindRow<FPDServiceQuestData>(Id,TEXT("Journal objective progress"),false);
-		if(Quest) for(const auto& Goal:Quest->Objectives) Out.Counts.Add(Source->GetObjectiveCount(Id,Goal.Id));
-		Out.bGoalsMet=Source->AreQuestGoalsMet(Id);
-	}
+	Out.Evaluation=Source->EvaluateQuest(Id);
+	Out.Counts.Reset();
+	for(const auto& Goal:Out.Evaluation.Goals)Out.Counts.Add(Goal.Current);
+	Out.bGoalsMet=Out.Evaluation.bGoalsMet;
 	return true;
 }
 TArray<FPDJournalEntry> UPDJournalViewModel::GetActiveEntries() const
@@ -155,26 +154,32 @@ void UPDJournalViewModel::Refresh()
 	if (!Source) {if (!CompletedEntries.IsEmpty()) {CompletedEntries.Reset();OnJournalChanged.Broadcast();}return;}
 	const auto& State=Source->GetRuntimeState();const auto* Table=Source->GetServiceQuests();
 	const int32 CurrentBagRevision=Bag?Bag->GetRevision():INDEX_NONE;
+	const int32 RestoreRevision=Bag?Bag->GetProfileRestoreRevision():INDEX_NONE;
+	if (ProfileRestoreRevision!=RestoreRevision) {GoalCounts.Reset();ProfileRestoreRevision=RestoreRevision;}
 	if (JournalRevision!=State.Revision || BagRevision!=CurrentBagRevision)
 	{
 		CompletedEntries=BuildCompleted(State,Table,Bag?Bag->GetCatalog():nullptr);JournalRevision=State.Revision;BagRevision=CurrentBagRevision;OnJournalChanged.Broadcast();
 	}
 	TMap<FName,int32> Current;
-	if (Bag && Bag->GetRevision()>0 && Bag->GetContainer().GetSlotCapacity()>0 && Table) for (FName Id:State.AcceptedQuests)
+	if (Table) for (FName Id:State.AcceptedQuests)
 	{
 		if (State.CompletedQuests.Contains(Id)) continue;
 		const auto* Quest=Table->FindRow<FPDServiceQuestData>(Id,TEXT("Quest progress toast"),false);if (!Quest) continue;
-		for (const auto& Goal:Quest->Materials)
+		const auto Evaluation=Source->EvaluateQuest(Id);
+		for (const auto& Goal:Evaluation.Goals)
 		{
-			if (Goal.Count<=0) continue;
-			const auto Tag=FGameplayTag::RequestGameplayTag(Goal.ItemId,false);if (!Tag.IsValid()) continue;
-			const int32 Count=FMath::Clamp(Bag->CountByItemId(Tag),0,Goal.Count);
-			const FName Key(*(Id.ToString()+TEXT("/")+Goal.ItemId.ToString()));Current.Add(Key,Count);
+			if (!Goal.bKnown || Goal.Required<=0) continue;
+			const int32 Count=Goal.DisplayCount();
+			const FName Key(*(Id.ToString()+(Goal.bMaterial?TEXT("/M/"):TEXT("/E/"))+Goal.Id.ToString()));
+			if(Current.Contains(Key))continue;
+			Current.Add(Key,Count);
 			if (const auto* Before=GoalCounts.Find(Key);Before && Count>*Before)
 			{
 				FPDQuestFeedback Feedback;Feedback.Kind=EPDQuestFeedbackKind::Progress;GetEntry(Id,Feedback.Entry);
-				Feedback.ObjectiveItem=Goal.ItemId;Feedback.Required=Goal.Count;Feedback.Count=Count;
-				Feedback.Objective=FText::Format(NSLOCTEXT("PADO.Journal","CollectGoal","{0} {1}개 획득하기"),JournalItemName(Goal.ItemId,Bag->GetCatalog()),Goal.Count);
+				Feedback.ObjectiveItem=Goal.Id;Feedback.Required=Goal.Required;Feedback.Count=Goal.Current;Feedback.bMaterialObjective=Goal.bMaterial;
+				Feedback.Entry.Evaluation=Evaluation;
+				const FText Label=PDQuestPresentation::GoalLabel(Goal,*Quest,Bag?Bag->GetCatalog():nullptr,Source->GetQuestTargets());
+				Feedback.Objective=Goal.bMaterial ? FText::Format(NSLOCTEXT("PADO.Journal","CollectGoal","{0} {1}개 획득하기"),Label,Goal.Required) : Label;
 				OnFeedback.Broadcast(Feedback);
 			}
 		}

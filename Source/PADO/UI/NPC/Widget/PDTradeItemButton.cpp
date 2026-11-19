@@ -90,7 +90,8 @@ void UPDTradeItemButton::RefreshEntry()
 		Lock->SetVisibility(Entry.bLocked ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	if (const auto* Ink = Cast<UCommonTextBlock>(GetWidgetFromName(Entry.bAffordable ? TEXT("PriceNormalStyle") : TEXT("PriceInsufficientStyle"))))
 		ItemPrice->SetColorAndOpacity(Ink->GetColorAndOpacity());
-	ItemImage->SetRenderOpacity(Entry.bLocked ? .42f : 1.f);
+	if (!AuthoredIconOpacity.IsSet()) AuthoredIconOpacity=ItemImage->GetRenderOpacity();
+	ItemImage->SetRenderOpacity(AuthoredIconOpacity.GetValue()*(Entry.bLocked ? LockedIconOpacity : 1.f));
 	if (ItemVisual) ItemVisual->SetRenderOpacity(Entry.bLocked ? .42f : 1.f);
 	FPDItemInstance IconItem = Entry.Item;
 	if (!IconItem.ItemId.IsValid()) IconItem.ItemId = FGameplayTag::RequestGameplayTag(Entry.ItemId, false);

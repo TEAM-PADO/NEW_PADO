@@ -17,6 +17,8 @@ class UTextBlock;
 class UPDInventoryScreenWidget;
 class UDragDropOperation;
 class UTexture2D;
+struct FPDInventoryItemViewData;
+enum class EPDInventoryLocation : uint8;
 
 /** 인벤토리 화면 없이 쓰는 타일(NPC 창 등)의 끌기다. 끌기 작업을 만들어 돌려준다. */
 DECLARE_DELEGATE_RetVal_TwoParams(UDragDropOperation*, FPDItemTileDrag, const FPDItemInstance& /*Item*/, int32 /*SlotIndex*/);
@@ -41,6 +43,10 @@ class PADO_API UPDInventoryItemWidget : public UPDInventoryPartWidget
 	GENERATED_BODY()
 
 public:
+	/** Keep the tile and its interaction/animation state; only changed presentation values are written. */
+	void ApplyViewData(UPDInventoryScreenWidget* InScreen, const FPDInventoryItemViewData& Row, float InCellSize);
+	/** Stop item-specific work before returning this tile to its owner's pool. */
+	void ResetPresentation();
 	/** 슬롯의 아이템을 그린다. 끄는 모양으로 쓸 때는 Screen이 없어도 된다. */
 	void Setup(UPDInventoryScreenWidget* InScreen, const FPDItemInstance& InItem, int32 InSlotIndex, float InCellSize, bool bShowTooltip = true);
 	/** Same square tile in a shop button; price and input belong to the outer control. */
@@ -84,6 +90,8 @@ protected:
 	virtual void NativePreConstruct() override;
 	virtual void NativeDestruct() override;
 	virtual FReply NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
+	virtual FReply NativeOnMouseButtonUp(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
+	virtual void NativeOnMouseCaptureLost(const FCaptureLostEvent& CaptureLostEvent) override;
 	virtual FReply NativeOnMouseButtonDoubleClick(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
 	virtual void NativeOnDragDetected(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent, UDragDropOperation*& OutOperation) override;
 	virtual void NativeOnMouseEnter(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
@@ -112,17 +120,35 @@ protected:
 
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|Inventory|Discovery", meta = (ClampMin = "0.05", ClampMax = "2"))
 	float DiscoverySeconds = .65f;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|Inventory|Discovery", meta = (ClampMin = "0.001", ClampMax = "1"))
+	float DiscoveryRevealFraction = .28f;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|Inventory|Discovery", meta = (ClampMin = "0", ClampMax = "1"))
+	float DiscoveryStartOpacity = .2f;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|Inventory|Discovery", meta = (ClampMin = "0"))
+	float DiscoveryStartScale = .9f;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|Inventory|Discovery", meta = (ClampMin = "0", ClampMax = "3"))
 	float DiscoveryStrength = 1.f;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|Inventory|Discovery")
 	FLinearColor DiscoveryColor = FLinearColor::FromSRGBColor(FColor(168, 218, 220));
 
 private:
+	EPDInventoryLocation GetItemLocation() const;
+	void UpdateBinding(UPDInventoryScreenWidget* InScreen, const FPDItemInstance& InItem, int32 InSlotIndex, float InCellSize, bool bShowTooltip);
+	void RefreshItemContents(bool bFull);
+	bool bBound = false;
+	bool bShowStandaloneTooltip = false;
+	bool bHighlighted = false;
+	int32 DisplayedQuickslot = MIN_int32;
+	TOptional<uint8> BoundLocation;
+	bool bPreviewConfigured = false;
+	FText PreviewName;
+	TWeakObjectPtr<UTexture2D> PreviewIcon;
 	void CaptureAuthoredAppearance();
 	void RefreshBackground();
 	FPDUIAccentMotion AccentMotion;
 	friend class FPDInteractionDetailsTest;
 	friend class FPDLootPresentationTest;
+	friend class FPDInventoryIncrementalTest;
 	void EnsureLootMotionTimer();
 	void UpdateLootVisuals(double Now);
 	void ResetLootMotion();

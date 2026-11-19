@@ -42,7 +42,7 @@ protected:
 	virtual UWidget* NativeGetDesiredFocusTarget() const override;
 	virtual FReply NativeOnMouseButtonDown(const FGeometry& Geometry, const FPointerEvent& Event) override;
 	virtual FReply NativeOnPreviewKeyDown(const FGeometry& Geometry, const FKeyEvent& Event) override;
-	virtual bool NativeOnHandleBackAction() override;
+	virtual bool HandleScreenBackAction() override;
 
 private:
 	friend class FPDStationRegionUITest;
@@ -59,7 +59,7 @@ private:
 	bool BindQuestInventory();
 	UFUNCTION() void HandleQuestInventoryChanged();
 	TWeakObjectPtr<class UPDInventoryComponent> QuestInventory;
-	FName ObjectiveNPC;
+	TMap<FName, TWeakObjectPtr<class UPDButtonBase>> ObjectiveQuestButtons;
 	void UpdateTraderMarkers(const FGeometry& Geometry);
 	TArray<TWeakObjectPtr<AActor>> TraderEntrances;
 	void EstablishMenuCamera();

@@ -1,5 +1,6 @@
 #include "UI/NPC/Service/PDServiceTradeBinding.h"
 #include "NPC/Service/PDServiceComponent.h"
+#include "NPC/Service/PDServicePurchaseRules.h"
 #include "NPC/PDServiceNPC.h"
 #include "GameFramework/PlayerController.h"
 #include "UI/Common/PDUIAudio.h"
@@ -88,6 +89,8 @@ FPDTradeSnapshot UPDServiceTradeBinding::MakeSnapshot()
 		Rows.Add(Row->ItemId, Row);
 		const UPDItemDefinition* Definition = Catalog->FindDefinition(Row->ItemId);
 		if (!Row->bBuyable || Row->BuyPrice <= 0 || !Definition) continue;
+		const auto Purchase = FPDServicePurchaseUnit::Resolve(*Catalog, *Row);
+		if (!Purchase.IsValid()) continue;
 		FPDTradeItem& Offer = Snapshot.Offers.AddDefaulted_GetRef();
 		Offer.EntryId = Row->ItemId.GetTagName();
 		Offer.ItemId = Offer.EntryId;
@@ -95,13 +98,14 @@ FPDTradeSnapshot UPDServiceTradeBinding::MakeSnapshot()
 		Offer.Description = PDItemPresentation::MakeTooltip(NPC.Get(), FPDItemInstance::MakeNew(Row->ItemId, 1)).Description;
 		Offer.Category = PDItemPresentation::MakeCategory(Definition);
 		Offer.Icon = Definition->Icon;
-		Offer.UnitPrice = Row->BuyPrice;
+		Offer.UnitsPerPurchase = Purchase.Items;
+		Offer.UnitPrice = Purchase.Price;
 		Offer.ShopTab = Row->ShopTab;
-		Offer.AvailableQuantity = static_cast<int32>(FMath::Min<int64>(MAX_int32, static_cast<int64>(Definition->MaxStackSize) * 256));
+		Offer.AvailableQuantity = Purchase.Maximum;
 		Offer.bLocked = !IsUnlocked(*Row);
-		Offer.bAffordable = Row->BuyPrice <= Snapshot.Credits;
+		Offer.bAffordable = Purchase.IsValid() && Purchase.Price <= Snapshot.Credits;
 		Offer.UnavailableReason = Offer.bLocked ? PDServiceNPCUI::GetItemUnlockText(*Row, Service->GetServiceQuests()) : FText::GetEmpty();
-		Offer.bCanTrade = !bLocked && !Offer.bLocked;
+		Offer.bCanTrade = !bLocked && !Offer.bLocked && Purchase.IsValid();
 	}
 	for (FPDTradeItem& Stack : Snapshot.SellableStacks)
 	{
@@ -124,13 +128,16 @@ bool UPDServiceTradeBinding::Refresh()
 	const APlayerController* Controller = Cast<APlayerController>(Service->GetOwner());
 	const UPDInventoryCommandComponent* Commands = Controller ? Controller->FindComponentByClass<UPDInventoryCommandComponent>() : nullptr;
 	const bool bLocked = !Commands || Commands->IsStationServiceLocked();
-	if (LastInventoryRevision == Inventory->GetRevision() && LastProgressRevision == Progress && bLastLocked == bLocked) return true;
+	const auto Availability=Service->GetServiceAvailability(NPC->GetDataHandle().RowName);
+	if (LastInventoryRevision == Inventory->GetRevision() && LastProgressRevision == Progress && bLastLocked == bLocked
+		&& LastAvailability.IsSet() && LastAvailability.GetValue()==Availability) return true;
 	const FPDTradeSnapshot Snapshot = MakeSnapshot();
 	if (!Snapshot.ShopId.IsNone() && Model->SetSnapshot(Snapshot))
 	{
 		LastInventoryRevision = Inventory->GetRevision();
 		LastProgressRevision = Progress;
 		bLastLocked = bLocked;
+		LastAvailability=Availability;
 	}
 	return true;
 }
