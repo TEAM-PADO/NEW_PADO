@@ -160,5 +160,7 @@ void UPDInventoryScreenWidget::EndInventorySale(const FText& Message, const bool
 	if (HasCurrentView())
 	{
 		ViewModel->ShowServiceStatus(ResultMessage, bRestoreStash && IsActivated());
+		// The stash may already be open, so ending the sale might not fire another container change.
+		if (IsActivated()) RefreshExternal();
 	}
 }

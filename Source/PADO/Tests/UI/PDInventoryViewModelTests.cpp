@@ -24,6 +24,7 @@
 #include "Inventory/Loot/PDLootContainerComponent.h"
 #include "Inventory/Loot/PDCorpseLootComponent.h"
 #include "Inventory/Stash/PDStashAccessComponent.h"
+#include "Inventory/Struct/PDInventoryServiceTransaction.h"
 #include "Item/Catalog/PDItemCatalog.h"
 #include "Item/Catalog/PDItemCatalogSubsystem.h"
 #include "Item/Definition/PDItemDefinition.h"
@@ -198,6 +199,60 @@ namespace PDInventoryViewModelTests
 			Commands->OnOpenedContainerChanged.Broadcast();
 		}
 	};
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDInventorySaleRefreshTest, "PADO.UI.Inventory.SaleRefresh",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPDInventorySaleRefreshTest::RunTest(const FString&)
+{
+	using namespace PDInventoryViewModelTests;
+	FContext C;
+	C.Local->ViewportClient = C.Instance->GetWorldContext()->GameViewport;
+	auto* Screen = CreateWidget<UPDInventoryScreenWidget>(C.Controller, GetDefault<UPDInventoryUISettings>()->InventoryScreenClass.LoadSynchronous());
+	if (!TestNotNull(TEXT("Inventory screen"), Screen)) return false;
+	const auto Slate = Screen->TakeWidget();
+	Screen->ActivateWidget();
+	C.OpenStash();
+	const auto* Cells = CastChecked<UCanvasPanel>(Screen->ExternalGrid->GetWidgetFromName(TEXT("Canvas_Items")));
+	const FPDItemContainerEntry& Entry = C.Seed.Stash[0];
+	const auto FindTile = [&]() -> const UPDInventoryItemWidget*
+	{
+		for (const auto* Child : Cells->GetAllChildren())
+		{
+			if (const auto* Tile = Cast<UPDInventoryItemWidget>(Child); Tile && Tile->GetItem().InstanceId == Entry.Item.InstanceId)
+				return Tile;
+		}
+		return nullptr;
+	};
+	const auto* OriginalTile = FindTile();
+	if (!TestNotNull(TEXT("Stash starts with the stack"), OriginalTile)) return false;
+	int32 Remaining = Entry.Item.Quantity;
+	for (const int32 Quantity : {3, Entry.Item.Quantity - 3})
+	{
+		// A sale through the already open supplier can complete without a stash open/close notification.
+		Screen->bInventorySalePending = true;
+		FPDInventoryServiceTransaction Sale;
+		Sale.ExpectedRevision = C.Inventory->GetRevision();
+		auto& Removal = Sale.Remove.AddDefaulted_GetRef();
+		Removal.bStash = true;
+		Removal.SlotIndex = Entry.SlotIndex;
+		Removal.InstanceId = Entry.Item.InstanceId;
+		Removal.ItemId = Entry.Item.ItemId;
+		Removal.Quantity = Quantity;
+		bool bDeliveredToStash = false;
+		TestEqual(TEXT("Service commits the sale"), C.Inventory->ServerApplyServiceTransaction(Sale, bDeliveredToStash), EPDItemContainerResult::Success);
+		Screen->EndInventorySale(FText::GetEmpty(), true);
+		TestFalse(TEXT("Inventory accepts input again"), Screen->IsRequestPending());
+		Remaining -= Quantity;
+		const auto* Tile = FindTile();
+		if (Remaining > 0)
+		{
+			TestTrue(TEXT("Partial sale reuses the stack tile with the confirmed quantity"),
+				Tile && Tile == OriginalTile && Tile->GetItem().Quantity == Remaining);
+		}
+		else TestNull(TEXT("The sold stack is removed when the sale completes"), Tile);
+	}
+	return true;
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDInventoryVMSourceTest, "PADO.UI.Inventory.ViewModel.SourceLifecycle",

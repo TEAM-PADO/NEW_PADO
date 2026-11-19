@@ -251,6 +251,9 @@ protected:
 	float PendingTimeout = 3.0f;
 
 private:
+#if WITH_DEV_AUTOMATION_TESTS
+	friend class FPDInventorySaleRefreshTest;
+#endif
 	APDServiceNPC* FindInventorySaleNPC() const;
 	void BeginInventorySale(const FPDItemInstance& Item, int32 SlotIndex, bool bStash, int32 Quantity);
 	void AdvanceInventorySale(float DeltaSeconds);
