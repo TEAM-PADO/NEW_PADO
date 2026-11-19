@@ -1,0 +1,126 @@
+// 포함 기능
+// - 옥토 공격 공통 틀의 종류·단계·결과와 복제 상태(서버가 확정한 단계·타격 순번·시작 서버 시각·고정 방향·고른 동작).
+// - 근접 설정 묶음: 타격 하나의 범위·피해·넉백, 동작 하나와 휘두르는 순간.
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Engine/NetSerialization.h"
+#include "PDOctoAttackTypes.generated.h"
+
+class UAnimSequenceBase;
+
+UENUM(BlueprintType)
+enum class EPDOctoAttackType : uint8
+{
+	None,
+	/** 일반 타격 2회 + 큰 마무리 1회의 연타. */
+	Melee
+};
+
+UENUM(BlueprintType)
+enum class EPDOctoAttackPhase : uint8
+{
+	None,
+	/** 전조. 고정 전에는 표적 쪽으로 돌고, 고정 시점에 방향을 굳힌다. 끝나는 순간 첫 타격을 판정한다. */
+	Windup,
+	/** 실행. Step번째 타격까지의 간격이다. 끝나는 순간 그 타격을 판정한다. */
+	Execute,
+	/** 회복(후딜). 마무리 동작의 남은 부분을 원래 속도로 재생한다. */
+	Recovery
+};
+
+UENUM(BlueprintType)
+enum class EPDOctoAttackResult : uint8
+{
+	None,
+	/** 모든 타격과 회복을 마쳤다. */
+	Completed,
+	/** 사망·레이드 종료·귀환 초기화·상태 이탈로 즉시 정리됐다. */
+	Cancelled
+};
+
+/** 근접 동작 하나. 휘두르는 순간이 서버 판정 시각에 오도록 재생 시작 지점·속도를 맞춘다. */
+USTRUCT(BlueprintType)
+struct FPDOctoMeleeAnim
+{
+	GENERATED_BODY()
+
+	/** 원본 애니메이션 시퀀스(또는 몽타주). 옥토 ABP의 근접 슬롯(MeleeAnimSlot)에서 재생한다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	TObjectPtr<UAnimSequenceBase> Animation;
+
+	/** 원래 속도로 재생할 때 휘두르는(맞는) 순간. 0이면 처음부터 원래 속도로 재생한다. 시험값. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0.0", Units="s"))
+	float StrikeSeconds = 0.0f;
+};
+
+/** 타격 하나의 판정 범위와 효과. 범위는 고정 방향 기준 부채꼴이다. */
+USTRUCT(BlueprintType)
+struct FPDOctoMeleeStrike
+{
+	GENERATED_BODY()
+
+	/** 옥토 캡슐 표면에서 대상 캡슐 표면까지의 수평 거리 한계. 시험값. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0.0", Units="cm"))
+	float Reach = 250.0f;
+
+	/** 고정 방향을 가운데로 둔 부채꼴 전체 각도. 시험값. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="1.0", ClampMax="360.0", Units="deg"))
+	float AngleDegrees = 120.0f;
+
+	/** 시험값. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0.0"))
+	float Damage = 10.0f;
+
+	/** 방어구 관통력(공용 피해 계산의 Data.Damage.Penetration). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0.0"))
+	float Penetration = 0.0f;
+
+	/** 옥토에서 대상 쪽 수평 넉백 속도. 수평·수직이 모두 0이면 넉백하지 않는다. 기절·사망 대상은 공용 넉백이 거부한다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0.0", Units="cm/s"))
+	float KnockbackHorizontalSpeed = 0.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0.0", Units="cm/s"))
+	float KnockbackVerticalSpeed = 0.0f;
+
+	bool HasKnockback() const { return KnockbackHorizontalSpeed > 0.0f || KnockbackVerticalSpeed > 0.0f; }
+};
+
+/** 서버가 확정한 공격 상태. 참가자는 이 값으로 동작을 맞춘다(단계가 바뀔 때만 복제된다). */
+USTRUCT(BlueprintType)
+struct FPDOctoAttackState
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly)
+	EPDOctoAttackType Type = EPDOctoAttackType::None;
+
+	UPROPERTY(BlueprintReadOnly)
+	EPDOctoAttackPhase Phase = EPDOctoAttackPhase::None;
+
+	/** Windup은 0, Execute는 이번 간격 끝에 판정할 타격 순번(1부터). */
+	UPROPERTY(BlueprintReadOnly)
+	uint8 Step = 0;
+
+	/** 현재 단계를 시작한 서버 시각. 늦게 받은 참가자가 동작 위치를 맞춘다. */
+	UPROPERTY(BlueprintReadOnly)
+	float PhaseStartServerTime = 0.0f;
+
+	/** 고정한 수평 방향. 고정 전에는 시작 순간 표적 방향이다. 예고 표시와 판정이 같은 값을 쓴다. */
+	UPROPERTY(BlueprintReadOnly)
+	FVector_NetQuantizeNormal LockedDirection = FVector::ForwardVector;
+
+	UPROPERTY(BlueprintReadOnly)
+	bool bLocked = false;
+
+	/** 공격마다 바뀐다. 참가자가 같은 단계의 새 공격을 구분한다. */
+	UPROPERTY(BlueprintReadOnly)
+	uint8 AttackId = 0;
+
+	/** 1·2타에 고른 일반 타격 동작(설정 MeleeNormalAnims 순번). 모든 기기가 같은 동작을 재생한다. */
+	UPROPERTY(BlueprintReadOnly)
+	uint8 FirstAnim = 0;
+
+	UPROPERTY(BlueprintReadOnly)
+	uint8 SecondAnim = 0;
+};

@@ -1,12 +1,13 @@
 // 포함 기능
 // - 옥토 전용 조절 수치(DA_OctoConfig). 옥토 BP가 참조하고, 판단·이동이 같은 값을 읽는다.
 // - 인원별 HP·귀환 회복·헤드샷·낙하 피해 등 기존 보스 설정은 여기에 두지 않는다(기존 BP 속성).
-// - 1단계: 판단 주기·발견·추격·수색·귀환. 공격·패턴 선택·페이즈 항목은 해당 단계에서 추가한다.
+// - 1단계: 판단 주기·발견·추격·수색·귀환. 2단계: 근접(전조·고정·연타·회복·범위·피해·넉백·동작). 나머지 패턴·페이즈는 해당 단계에서 추가한다.
 // - 공유 설정만 담는다. 현재 표적·쿨타임 같은 개체별 상태는 저장하지 않는다.
 #pragma once
 
 #include "CoreMinimal.h"
 #include "Engine/DataAsset.h"
+#include "PDOctoAttackTypes.h"
 #include "PDOctoConfigData.generated.h"
 
 UCLASS(BlueprintType)
@@ -37,9 +38,12 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category="Target", meta=(ClampMin="0.0", Units="cm"))
 	float CombatSightRange = 6000.0f;
 
-	/** 보이는 표적과 이 거리 안이면 추격을 멈추고 주시한다(1단계에는 공격이 없다). 시험값. */
+	/**
+	 * 보이는 표적과 캡슐 표면 사이 수평 거리가 이 안이면 추격을 멈추고 주시한다. 추격 이동의 도착 거리도 같은 값이다.
+	 * 근접 시작 거리(MeleeStartRange)보다 크면 멈춘 자리에서 근접을 시작하지 못하므로 그보다 작게 둔다. 시험값.
+	 */
 	UPROPERTY(EditDefaultsOnly, Category="Chase", meta=(ClampMin="0.0", Units="cm"))
-	float ChaseStopDistance = 400.0f;
+	float ChaseStopDistance = 150.0f;
 	/** 추격 이동이 실패·중단된 뒤 다시 요청하기까지의 시간. */
 	UPROPERTY(EditDefaultsOnly, Category="Chase", meta=(ClampMin="0.1", Units="s"))
 	float ChaseRetrySeconds = 1.0f;
@@ -57,4 +61,67 @@ public:
 	/** 귀환 이동이 시작 위치에 닿지 못하고 끝난 뒤 다시 요청하기까지의 시간. */
 	UPROPERTY(EditDefaultsOnly, Category="Return", meta=(ClampMin="0.1", Units="s"))
 	float ReturnRetrySeconds = 2.0f;
+
+	// ---- 근접: 전조 → 고정 → 1타 → 2타 → 마무리 → 회복. 모든 시간은 서버 판정 기준이고 동작은 맞춰 재생한다. ----
+
+	/** 표적과 캡슐 표면 사이 수평 거리가 이 안이면 근접을 시작한다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Melee", meta=(ClampMin="0.0", Units="cm"))
+	float MeleeStartRange = 200.0f;
+	/** 시작·판정에서 옥토와 대상 캡슐의 세로 범위가 겹쳐야 하는 여유. 0이면 실제로 겹쳐야 한다(다른 층 제외). 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Melee", meta=(ClampMin="0.0", Units="cm"))
+	float MeleeHeightTolerance = 0.0f;
+
+	/** 전조 시간(공격 시작 → 1타 판정). 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Melee", meta=(ClampMin="0.05", Units="s"))
+	float MeleeWindupSeconds = 1.2f;
+	/**
+	 * 공격 시작 후 방향을 고정하는 시각. 전조 시간보다 크면 1타 직전에 고정한다. 시작한 공격은 취소하지 않으며,
+	 * 고정 시점에 표적이 사라졌으면(기절·사망·탈출·구역 이탈) 몸이 보는 방향으로 고정한다. 시험값.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category="Melee", meta=(ClampMin="0.0", Units="s"))
+	float MeleeLockSeconds = 0.8f;
+	/** 1타 판정 → 2타 판정 간격. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Melee", meta=(ClampMin="0.05", Units="s"))
+	float MeleeSecondStrikeSeconds = 0.6f;
+	/** 2타 판정 → 마무리 판정 간격. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Melee", meta=(ClampMin="0.05", Units="s"))
+	float MeleeFinisherSeconds = 0.9f;
+	/** 마무리 판정 뒤 회복(후딜). 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Melee", meta=(ClampMin="0.0", Units="s"))
+	float MeleeRecoverySeconds = 1.2f;
+	/** 근접이 끝난 뒤 다음 근접까지의 대기. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Melee", meta=(ClampMin="0.0", Units="s"))
+	float MeleeCooldownSeconds = 3.0f;
+	/** 전조·실행 중 몸 회전 속도(고정 전에는 표적 쪽, 고정 후에는 고정 방향 쪽). 판정은 몸이 아닌 고정 방향을 쓴다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Melee", meta=(ClampMin="0.0", Units="deg/s"))
+	float MeleeTurnRateDegrees = 180.0f;
+
+	/** 1·2타. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Melee")
+	FPDOctoMeleeStrike MeleeNormalStrike;
+	/** 큰 마무리. 넉백은 이 타격만 쓴다(D06). 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Melee")
+	FPDOctoMeleeStrike MeleeFinisherStrike = MakeDefaultFinisher();
+
+	/** 1·2타 동작 후보(이족 Attack_Biped_Melee_A/B). 공격마다 직전과 다른 동작을 랜덤으로 고른다. */
+	UPROPERTY(EditDefaultsOnly, Category="Melee|Animation")
+	TArray<FPDOctoMeleeAnim> MeleeNormalAnims;
+	/** 마무리 동작(Ability_RMB_Smash). */
+	UPROPERTY(EditDefaultsOnly, Category="Melee|Animation")
+	FPDOctoMeleeAnim MeleeFinisherAnim;
+	/** 근접 동작을 재생할 ABP_Octo의 슬롯 이름. ABP 애님 그래프에 같은 이름의 Slot 노드가 있어야 보인다. */
+	UPROPERTY(EditDefaultsOnly, Category="Melee|Animation")
+	FName MeleeAnimSlot = TEXT("DefaultSlot");
+
+private:
+	static FPDOctoMeleeStrike MakeDefaultFinisher()
+	{
+		FPDOctoMeleeStrike Strike;
+		Strike.Reach = 300.0f;
+		Strike.AngleDegrees = 100.0f;
+		Strike.Damage = 25.0f;
+		Strike.KnockbackHorizontalSpeed = 900.0f;
+		Strike.KnockbackVerticalSpeed = 300.0f;
+		return Strike;
+	}
 };

@@ -1,0 +1,532 @@
+#include "PDOctoAttackComponent.h"
+
+#include "PDOcto.h"
+#include "PDOctoAIController.h"
+#include "PDOctoConfigData.h"
+#include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
+#include "PADO/AbilitySystem/Component/PDKnockbackComponent.h"
+#include "PADO/AbilitySystem/Effect/PDGE_Damage.h"
+#include "PADO/Character/PDCharacterBase.h"
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
+#include "Animation/AnimSequenceBase.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Engine/World.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/GameStateBase.h"
+#include "GameFramework/PlayerController.h"
+#include "Net/UnrealNetwork.h"
+#include "TimerManager.h"
+
+namespace PDOctoAttack
+{
+	constexpr float AnimBlendInSeconds = 0.1f;
+	/** 연타에서 이전 동작의 팔로스루와 다음 동작이 섞이는 시간. */
+	constexpr float ChainBlendInSeconds = 0.2f;
+	constexpr float AnimBlendOutSeconds = 0.25f;
+	/** 0초 구간도 다음 프레임 타이머로 처리한다(같은 호출 안에서 단계가 연쇄되지 않게). */
+	constexpr float MinTimerSeconds = 0.001f;
+}
+
+UPDOctoAttackComponent::UPDOctoAttackComponent()
+{
+	// 몸 회전만 Tick에서 한다. 공격 중(서버)에만 켠다.
+	PrimaryComponentTick.bCanEverTick = true;
+	PrimaryComponentTick.bStartWithTickEnabled = false;
+	SetIsReplicatedByDefault(true);
+}
+
+APDOcto* UPDOctoAttackComponent::GetOcto() const
+{
+	return Cast<APDOcto>(GetOwner());
+}
+
+const UPDOctoConfigData& UPDOctoAttackComponent::GetConfig() const
+{
+	const APDOcto* Octo = GetOcto();
+	return Octo ? Octo->GetConfig() : *GetDefault<UPDOctoConfigData>();
+}
+
+float UPDOctoAttackComponent::GetServerTime() const
+{
+	const UWorld* World = GetWorld();
+	const AGameStateBase* GameState = World ? World->GetGameState() : nullptr;
+	return GameState ? static_cast<float>(GameState->GetServerWorldTimeSeconds()) : (World ? World->GetTimeSeconds() : 0.0f);
+}
+
+// ---------------------------------------------------------------------------
+// 시작·진행·취소 (서버)
+
+bool UPDOctoAttackComponent::CanStartMelee(const AActor* Target) const
+{
+	const APDOcto* Octo = GetOcto();
+	const UWorld* World = GetWorld();
+	if (!Octo || !World || !Octo->HasAuthority() || IsAttacking() || !Octo->IsAlive() || !IsValid(Target)
+		|| World->GetTimeSeconds() < NextMeleeTime)
+	{
+		return false;
+	}
+	const UPDOctoConfigData& Config = GetConfig();
+	return Octo->GetSurfaceDistance2D(*Target) <= Config.MeleeStartRange && OverlapsVertically(*Target, Config.MeleeHeightTolerance);
+}
+
+bool UPDOctoAttackComponent::StartMelee(AActor* Target)
+{
+	if (!CanStartMelee(Target) || !IsEligibleTarget(Target)) return false;
+	APDOcto* Octo = GetOcto();
+	const UPDOctoConfigData& Config = GetConfig();
+	FVector Direction = (Target->GetActorLocation() - Octo->GetActorLocation()).GetSafeNormal2D();
+	if (Direction.IsNearlyZero()) Direction = Octo->GetActorForwardVector().GetSafeNormal2D();
+
+	AttackTarget = Target;
+	LastResult = EPDOctoAttackResult::None;
+	StrikeHits.Reset();
+	State.Type = EPDOctoAttackType::Melee;
+	State.LockedDirection = Direction;
+	State.bLocked = false;
+	++State.AttackId;
+	// 1타는 직전 공격의 2타와, 2타는 1타와 다른 동작을 고른다(후보가 하나면 같은 동작).
+	const int32 First = PickNormalAnim(LastNormalAnim);
+	const int32 Second = PickNormalAnim(First);
+	State.FirstAnim = static_cast<uint8>(FMath::Max(0, First));
+	State.SecondAnim = static_cast<uint8>(FMath::Max(0, Second));
+	LastNormalAnim = Second;
+
+	if (UCharacterMovementComponent* Movement = Octo->GetCharacterMovement()) Movement->StopMovementImmediately();
+	BeginRotationControl();
+	SetComponentTickEnabled(true);
+	SetPhase(EPDOctoAttackPhase::Windup, 0);
+
+	FTimerManager& Timers = GetWorld()->GetTimerManager();
+	Timers.SetTimer(PhaseTimer, this, &ThisClass::AdvancePhase,
+		FMath::Max(Config.MeleeWindupSeconds, PDOctoAttack::MinTimerSeconds), false);
+	// 전조 끝 이후의 고정 시각은 1타 직전 고정으로 본다(AdvancePhase).
+	if (Config.MeleeLockSeconds < Config.MeleeWindupSeconds)
+	{
+		Timers.SetTimer(LockTimer, this, &ThisClass::LockTarget,
+			FMath::Max(Config.MeleeLockSeconds, PDOctoAttack::MinTimerSeconds), false);
+	}
+	return true;
+}
+
+void UPDOctoAttackComponent::LockTarget()
+{
+	if (UWorld* World = GetWorld()) World->GetTimerManager().ClearTimer(LockTimer);
+	if (State.Phase != EPDOctoAttackPhase::Windup || State.bLocked) return;
+	const APDOcto* Octo = GetOcto();
+	if (!Octo) return;
+	const AActor* Target = AttackTarget.Get();
+	// 시작한 공격은 끝까지 한다(고정 전에도 취소하지 않는다). 표적이 유효하면 그 방향으로,
+	// 기절·사망·탈출·구역 이탈로 사라졌으면 지금 몸이 보는 방향으로 고정한다.
+	const FVector Direction = IsEligibleTarget(Target)
+		? (Target->GetActorLocation() - Octo->GetActorLocation()).GetSafeNormal2D()
+		: Octo->GetActorForwardVector().GetSafeNormal2D();
+	if (!Direction.IsNearlyZero()) State.LockedDirection = Direction;
+	// 단계는 그대로다. 이후에는 표적의 현재 위치로 방향을 바꾸지 않는다.
+	State.bLocked = true;
+}
+
+void UPDOctoAttackComponent::AdvancePhase()
+{
+	if (!IsAttacking()) return;
+	if (State.Phase == EPDOctoAttackPhase::Recovery)
+	{
+		Finish(EPDOctoAttackResult::Completed);
+		return;
+	}
+	// 전조 끝까지 고정하지 않았으면(고정 시각 ≥ 전조) 1타 직전에 고정한다.
+	if (State.Phase == EPDOctoAttackPhase::Windup && !State.bLocked) LockTarget();
+
+	const int32 StrikeIndex = State.Phase == EPDOctoAttackPhase::Windup ? 0 : State.Step;
+	StrikeHits.Reset();
+	ApplyMeleeStrike(StrikeIndex);
+
+	FTimerManager& Timers = GetWorld()->GetTimerManager();
+	const int32 NextStrike = StrikeIndex + 1;
+	if (NextStrike < MeleeStrikeCount)
+	{
+		SetPhase(EPDOctoAttackPhase::Execute, static_cast<uint8>(NextStrike));
+		Timers.SetTimer(PhaseTimer, this, &ThisClass::AdvancePhase,
+			FMath::Max(GetMeleeSegmentSeconds(NextStrike), PDOctoAttack::MinTimerSeconds), false);
+		return;
+	}
+	SetPhase(EPDOctoAttackPhase::Recovery, 0);
+	Timers.SetTimer(PhaseTimer, this, &ThisClass::AdvancePhase,
+		FMath::Max(GetConfig().MeleeRecoverySeconds, PDOctoAttack::MinTimerSeconds), false);
+}
+
+void UPDOctoAttackComponent::CancelAttack()
+{
+	if (!IsAttacking()) return;
+	Finish(EPDOctoAttackResult::Cancelled);
+}
+
+void UPDOctoAttackComponent::Finish(const EPDOctoAttackResult Result)
+{
+	UWorld* World = GetWorld();
+	if (World)
+	{
+		World->GetTimerManager().ClearTimer(PhaseTimer);
+		World->GetTimerManager().ClearTimer(LockTimer);
+	}
+	LastResult = Result;
+	const UPDOctoConfigData& Config = GetConfig();
+	// 끝난 방식과 관계없이 재사용 대기를 둔다(같은 공격을 바로 다시 시작하지 않는다).
+	NextMeleeTime = (World ? World->GetTimeSeconds() : 0.0f) + Config.MeleeCooldownSeconds;
+	AttackTarget.Reset();
+	StrikeHits.Reset();
+	EndRotationControl();
+	SetComponentTickEnabled(false);
+	State.bLocked = false;
+	State.Type = EPDOctoAttackType::None;
+	SetPhase(EPDOctoAttackPhase::None, 0);
+}
+
+void UPDOctoAttackComponent::SetPhase(const EPDOctoAttackPhase Phase, const uint8 Step)
+{
+	const FPDOctoAttackState Previous = State;
+	State.Phase = Phase;
+	State.Step = Step;
+	State.PhaseStartServerTime = GetServerTime();
+	PresentState(Previous);
+}
+
+// ---------------------------------------------------------------------------
+// 시간
+
+float UPDOctoAttackComponent::GetMeleeSegmentSeconds(const int32 Step) const
+{
+	const UPDOctoConfigData& Config = GetConfig();
+	switch (Step)
+	{
+	case 0: return Config.MeleeWindupSeconds;
+	case 1: return Config.MeleeSecondStrikeSeconds;
+	default: return Config.MeleeFinisherSeconds;
+	}
+}
+
+float UPDOctoAttackComponent::GetMeleeStrikeTime(const int32 StrikeIndex) const
+{
+	float Seconds = 0.0f;
+	for (int32 Step = 0; Step <= FMath::Min(StrikeIndex, MeleeStrikeCount - 1); ++Step) Seconds += GetMeleeSegmentSeconds(Step);
+	return Seconds;
+}
+
+void UPDOctoAttackComponent::GetAnimTiming(const FPDOctoMeleeAnim& Anim, const float SegmentSeconds, float& OutStartSeconds, float& OutPlayRate)
+{
+	OutStartSeconds = 0.0f;
+	OutPlayRate = 1.0f;
+	if (Anim.StrikeSeconds <= 0.0f || SegmentSeconds <= 0.0f) return;
+	if (SegmentSeconds < Anim.StrikeSeconds)
+	{
+		// 구간이 짧으면 앞부분(팔을 드는 동작)을 건너뛰어 원래 속도를 유지한다.
+		OutStartSeconds = Anim.StrikeSeconds - SegmentSeconds;
+	}
+	else
+	{
+		// 구간이 길면 휘두르기 전 부분을 느리게 재생해 휘두르는 순간을 판정 시각에 맞춘다(전조를 늘린다).
+		OutPlayRate = Anim.StrikeSeconds / SegmentSeconds;
+	}
+}
+
+// ---------------------------------------------------------------------------
+// 판정 (서버)
+
+const FPDOctoMeleeStrike& UPDOctoAttackComponent::GetMeleeStrike(const int32 StrikeIndex) const
+{
+	const UPDOctoConfigData& Config = GetConfig();
+	return StrikeIndex >= MeleeStrikeCount - 1 ? Config.MeleeFinisherStrike : Config.MeleeNormalStrike;
+}
+
+int32 UPDOctoAttackComponent::ApplyMeleeStrike(const int32 StrikeIndex)
+{
+	APDOcto* Octo = GetOcto();
+	UPDAbilitySystemComponent* SourceASC = Octo ? Octo->GetPDAbilitySystemComponent() : nullptr;
+	if (!SourceASC || !Octo->HasAuthority()) return 0;
+	const FPDOctoMeleeStrike& Strike = GetMeleeStrike(StrikeIndex);
+	int32 Hits = 0;
+	// 플레이어 몸만 맞는다(최대 4명, 액터 전체 순회 없음). 기절자도 범위 안이면 피해를 받고, 넉백은 공용 넉백이 거부한다(D06).
+	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	{
+		const APlayerController* PlayerController = It->Get();
+		APDCharacterBase* Candidate = PlayerController ? Cast<APDCharacterBase>(PlayerController->GetPawn()) : nullptr;
+		if (!Candidate || Candidate == Octo || Candidate->IsDead()) continue;
+		const TObjectKey<AActor> Key(Candidate);
+		if (StrikeHits.Contains(Key) || !IsInStrikeArea(*Candidate, Strike)) continue;
+		UPDAbilitySystemComponent* TargetASC = Candidate->GetPDAbilitySystemComponent();
+		if (!TargetASC) continue;
+		// 이번 타격의 기록. 같은 타격이 같은 대상에게 다시 적용되지 않는다.
+		StrikeHits.Add(Key);
+		// Instigator는 옥토 ASC의 소유자(옥토), EffectCauser는 옥토다. 플레이어 사망 기록의 처치자가 옥토로 남는다.
+		if (!UPDGE_Damage::ApplyDamage(*SourceASC, *TargetASC, Strike.Damage, Octo, Strike.Penetration)) continue;
+		++Hits;
+		if (!Strike.HasKnockback()) continue;
+		if (UPDKnockbackComponent* Knockback = Candidate->FindComponentByClass<UPDKnockbackComponent>())
+		{
+			FPDKnockbackRequest Request;
+			Request.Direction = (Candidate->GetActorLocation() - Octo->GetActorLocation()).GetSafeNormal2D();
+			if (Request.Direction.IsNearlyZero()) Request.Direction = State.LockedDirection;
+			Request.HorizontalSpeed = Strike.KnockbackHorizontalSpeed;
+			Request.VerticalSpeed = Strike.KnockbackVerticalSpeed;
+			// 피해로 기절·사망했으면 공용 진입 조건이 거부한다.
+			Knockback->ApplyKnockback(Request);
+		}
+	}
+	return Hits;
+}
+
+bool UPDOctoAttackComponent::IsInStrikeArea(const AActor& Candidate, const FPDOctoMeleeStrike& Strike) const
+{
+	const APDOcto* Octo = GetOcto();
+	if (!Octo || Octo->GetSurfaceDistance2D(Candidate) > Strike.Reach
+		|| !OverlapsVertically(Candidate, GetConfig().MeleeHeightTolerance))
+	{
+		return false;
+	}
+	if (Strike.AngleDegrees < 360.0f)
+	{
+		// 예고와 같은 고정 방향을 쓴다. 몸이 다 돌지 못했어도 판정 범위는 바뀌지 않는다.
+		const FVector ToCandidate = (Candidate.GetActorLocation() - Octo->GetActorLocation()).GetSafeNormal2D();
+		const float MinDot = FMath::Cos(FMath::DegreesToRadians(Strike.AngleDegrees * 0.5f));
+		if (!ToCandidate.IsNearlyZero() && FVector::DotProduct(State.LockedDirection, ToCandidate) < MinDot) return false;
+	}
+	return HasClearLine(Candidate);
+}
+
+bool UPDOctoAttackComponent::IsEligibleTarget(const AActor* Target) const
+{
+	const APDOcto* Octo = GetOcto();
+	const APDOctoAIController* Controller = Octo ? Cast<APDOctoAIController>(Octo->GetController()) : nullptr;
+	return Controller && Controller->IsEligibleTarget(Target);
+}
+
+bool UPDOctoAttackComponent::OverlapsVertically(const AActor& Other, const float Tolerance) const
+{
+	const APDOcto* Octo = GetOcto();
+	if (!Octo) return false;
+	// 두 캡슐의 세로 범위가 겹쳐야 한다(+여유). 몸이 커지면 범위도 함께 커진다.
+	float OtherRadius = 0.0f;
+	float OtherHalfHeight = 0.0f;
+	Other.GetSimpleCollisionCylinder(OtherRadius, OtherHalfHeight);
+	const float OwnHalfHeight = Octo->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	return FMath::Abs(Other.GetActorLocation().Z - Octo->GetActorLocation().Z) <= OwnHalfHeight + OtherHalfHeight + Tolerance;
+}
+
+bool UPDOctoAttackComponent::HasClearLine(const AActor& Other) const
+{
+	const AActor* Owner = GetOwner();
+	if (!Owner) return false;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(PDOctoMelee), false, Owner);
+	Params.AddIgnoredActor(&Other);
+	return !GetWorld()->LineTraceTestByChannel(Owner->GetActorLocation(), Other.GetActorLocation(), ECC_Visibility, Params);
+}
+
+// ---------------------------------------------------------------------------
+// 몸 회전 (서버)
+
+void UPDOctoAttackComponent::TickComponent(const float DeltaTime, const ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
+{
+	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+	const APDOcto* Octo = GetOcto();
+	if (!Octo || !Octo->HasAuthority() || !IsAttacking())
+	{
+		SetComponentTickEnabled(false);
+		return;
+	}
+	if (State.Phase == EPDOctoAttackPhase::Windup && !State.bLocked)
+	{
+		// 고정 전에는 표적 쪽으로 돈다. 표적이 기절·사망·탈출·구역 이탈로 사라졌으면 그 자리에서 멈추고 공격은 계속한다.
+		const AActor* Target = AttackTarget.Get();
+		if (IsEligibleTarget(Target)) TurnToward((Target->GetActorLocation() - Octo->GetActorLocation()).GetSafeNormal2D(), DeltaTime);
+		return;
+	}
+	if (State.Phase == EPDOctoAttackPhase::Windup || State.Phase == EPDOctoAttackPhase::Execute)
+	{
+		TurnToward(State.LockedDirection, DeltaTime);
+	}
+}
+
+void UPDOctoAttackComponent::TurnToward(const FVector& Direction, const float DeltaTime)
+{
+	APDOcto* Octo = GetOcto();
+	const float TurnStep = GetConfig().MeleeTurnRateDegrees * DeltaTime;
+	if (!Octo || Direction.IsNearlyZero() || TurnStep <= 0.0f) return;
+	const float CurrentYaw = Octo->GetActorRotation().Yaw;
+	const float NewYaw = FMath::FixedTurn(CurrentYaw, Direction.Rotation().Yaw, TurnStep);
+	if (!FMath::IsNearlyEqual(NewYaw, CurrentYaw)) Octo->SetActorRotation(FRotator(0.0f, NewYaw, 0.0f));
+}
+
+void UPDOctoAttackComponent::BeginRotationControl()
+{
+	APDOcto* Octo = GetOcto();
+	if (!Octo || bRotationControlled) return;
+	// 주시(Focus)는 그대로 두고 몸 회전만 공격이 맡는다. 끝나면 BP 설정으로 되돌린다.
+	bSavedUseControllerRotationYaw = Octo->bUseControllerRotationYaw;
+	Octo->bUseControllerRotationYaw = false;
+	if (UCharacterMovementComponent* Movement = Octo->GetCharacterMovement())
+	{
+		bSavedOrientRotationToMovement = Movement->bOrientRotationToMovement;
+		bSavedUseControllerDesiredRotation = Movement->bUseControllerDesiredRotation;
+		Movement->bOrientRotationToMovement = false;
+		Movement->bUseControllerDesiredRotation = false;
+	}
+	bRotationControlled = true;
+}
+
+void UPDOctoAttackComponent::EndRotationControl()
+{
+	APDOcto* Octo = GetOcto();
+	if (!Octo || !bRotationControlled) return;
+	Octo->bUseControllerRotationYaw = bSavedUseControllerRotationYaw;
+	if (UCharacterMovementComponent* Movement = Octo->GetCharacterMovement())
+	{
+		Movement->bOrientRotationToMovement = bSavedOrientRotationToMovement;
+		Movement->bUseControllerDesiredRotation = bSavedUseControllerDesiredRotation;
+	}
+	bRotationControlled = false;
+}
+
+// ---------------------------------------------------------------------------
+// 동작 연출 (모든 기기, 판정과 무관)
+
+void UPDOctoAttackComponent::OnRep_State(const FPDOctoAttackState& PreviousState)
+{
+	PresentState(PreviousState);
+}
+
+void UPDOctoAttackComponent::PresentState(const FPDOctoAttackState& PreviousState)
+{
+	if (GetNetMode() == NM_DedicatedServer) return;
+	// 고정 방향만 바뀐 복제(같은 공격·같은 단계)는 동작을 다시 시작하지 않는다.
+	const bool bChanged = State.AttackId != PreviousState.AttackId || State.Phase != PreviousState.Phase || State.Step != PreviousState.Step;
+	if (!bChanged) return;
+
+	// 단계가 바뀌면 이전 단계에서 예약한 늦은 동작 시작은 버린다.
+	if (UWorld* World = GetWorld()) World->GetTimerManager().ClearTimer(AnimStartTimer);
+	const APDOcto* Octo = GetOcto();
+	USkeletalMeshComponent* Mesh = Octo ? Octo->GetMesh() : nullptr;
+	UAnimInstance* AnimInstance = Mesh ? Mesh->GetAnimInstance() : nullptr;
+	switch (State.Phase)
+	{
+	case EPDOctoAttackPhase::None:
+		StopAttackAnim(PDOctoAttack::AnimBlendOutSeconds);
+		return;
+	case EPDOctoAttackPhase::Recovery:
+		// 마무리 동작의 남은 부분은 원래 속도로 재생한다.
+		if (UAnimMontage* Montage = ActiveMontage.Get(); Montage && AnimInstance) AnimInstance->Montage_SetPlayRate(Montage, 1.0f);
+		return;
+	default:
+		break;
+	}
+
+	if (!AnimInstance) return;
+	const FPDOctoMeleeAnim* Anim = GetMeleeAnimForStep(State.Step);
+	// 늦게 받은 참가자는 서버 단계 시작 이후 흐른 만큼 앞에서 시작한다.
+	const float Elapsed = FMath::Max(0.0f, GetServerTime() - State.PhaseStartServerTime);
+	const float SegmentSeconds = GetMeleeSegmentSeconds(State.Step);
+	if (State.Phase == EPDOctoAttackPhase::Windup)
+	{
+		// 전조: 휘두르는 순간이 전조 끝에 오도록 앞부분을 늦춰(또는 건너뛰어) 처음부터 재생한다.
+		if (!Anim || !IsValid(Anim->Animation)) return;
+		float StartSeconds = 0.0f;
+		float PlayRate = 1.0f;
+		GetAnimTiming(*Anim, SegmentSeconds, StartSeconds, PlayRate);
+		PlayStepAnim(State.AttackId, State.Step, StartSeconds + Elapsed * PlayRate, PlayRate, PDOctoAttack::AnimBlendInSeconds);
+		return;
+	}
+
+	// 실행(다음 타격까지의 간격): 방금 휘두른 동작은 끊지 않고 원래 속도로 팔로스루를 이어 간다.
+	if (UAnimMontage* Previous = ActiveMontage.Get()) AnimInstance->Montage_SetPlayRate(Previous, 1.0f);
+	if (!Anim || !IsValid(Anim->Animation)) return;
+	// 다음 동작은 원래 속도로, 휘두르는 순간이 다음 판정 시각에 오도록 늦게 시작해 이전 동작에서 섞여 들어온다.
+	float Delay = 0.0f;
+	float StartSeconds = 0.0f;
+	GetChainedAnimTiming(*Anim, SegmentSeconds, Elapsed, Delay, StartSeconds);
+	if (Delay > 0.0f)
+	{
+		GetWorld()->GetTimerManager().SetTimer(AnimStartTimer, FTimerDelegate::CreateUObject(this, &ThisClass::PlayStepAnim,
+			State.AttackId, State.Step, StartSeconds, 1.0f, PDOctoAttack::ChainBlendInSeconds), Delay, false);
+		return;
+	}
+	PlayStepAnim(State.AttackId, State.Step, StartSeconds, 1.0f, PDOctoAttack::ChainBlendInSeconds);
+}
+
+void UPDOctoAttackComponent::GetChainedAnimTiming(const FPDOctoMeleeAnim& Anim, const float SegmentSeconds, const float ElapsedSeconds,
+	float& OutDelay, float& OutStartSeconds)
+{
+	// 구간 시작 후 (구간 - 휘두르는 순간)이 지났을 때 동작의 처음이 온다. 구간이 더 짧으면 앞부분을 건너뛴다.
+	// 휘두르는 순간을 정하지 않은 동작은 구간 시작부터 원래 속도로 재생한다.
+	const float Position = Anim.StrikeSeconds > 0.0f ? ElapsedSeconds - (SegmentSeconds - Anim.StrikeSeconds) : ElapsedSeconds;
+	OutDelay = FMath::Max(0.0f, -Position);
+	OutStartSeconds = FMath::Max(0.0f, Position);
+}
+
+void UPDOctoAttackComponent::PlayStepAnim(const uint8 AttackId, const uint8 Step, const float StartSeconds, const float PlayRate,
+	const float BlendInSeconds)
+{
+	// 늦게 시작하는 동안 공격이 끝나거나 다음 단계로 넘어갔으면 재생하지 않는다.
+	if (State.AttackId != AttackId || State.Step != Step
+		|| (State.Phase != EPDOctoAttackPhase::Windup && State.Phase != EPDOctoAttackPhase::Execute))
+	{
+		return;
+	}
+	const FPDOctoMeleeAnim* Anim = GetMeleeAnimForStep(Step);
+	const APDOcto* Octo = GetOcto();
+	UAnimInstance* AnimInstance = Octo && Octo->GetMesh() ? Octo->GetMesh()->GetAnimInstance() : nullptr;
+	if (!AnimInstance || !Anim || !IsValid(Anim->Animation) || PlayRate <= 0.0f
+		|| StartSeconds >= Anim->Animation->GetPlayLength())
+	{
+		return;
+	}
+	// 같은 슬롯의 이전 동작은 새 동작의 블렌드 인 동안 섞이며 빠진다.
+	ActiveMontage = AnimInstance->PlaySlotAnimationAsDynamicMontage(Anim->Animation, GetConfig().MeleeAnimSlot,
+		BlendInSeconds, PDOctoAttack::AnimBlendOutSeconds, PlayRate, 1, -1.0f, StartSeconds);
+}
+
+const FPDOctoMeleeAnim* UPDOctoAttackComponent::GetMeleeAnimForStep(const int32 Step) const
+{
+	const UPDOctoConfigData& Config = GetConfig();
+	if (Step >= MeleeStrikeCount - 1) return &Config.MeleeFinisherAnim;
+	const int32 Index = Step == 0 ? State.FirstAnim : State.SecondAnim;
+	return Config.MeleeNormalAnims.IsValidIndex(Index) ? &Config.MeleeNormalAnims[Index] : nullptr;
+}
+
+void UPDOctoAttackComponent::StopAttackAnim(const float BlendOutSeconds)
+{
+	if (UWorld* World = GetWorld()) World->GetTimerManager().ClearTimer(AnimStartTimer);
+	UAnimMontage* Montage = ActiveMontage.Get();
+	ActiveMontage.Reset();
+	const APDOcto* Octo = GetOcto();
+	UAnimInstance* AnimInstance = Octo && Octo->GetMesh() ? Octo->GetMesh()->GetAnimInstance() : nullptr;
+	if (Montage && AnimInstance && AnimInstance->Montage_IsActive(Montage)) AnimInstance->Montage_Stop(BlendOutSeconds, Montage);
+}
+
+int32 UPDOctoAttackComponent::PickNormalAnim(const int32 Exclude) const
+{
+	const int32 Count = GetConfig().MeleeNormalAnims.Num();
+	if (Count <= 0) return INDEX_NONE;
+	if (Count == 1) return 0;
+	if (Exclude < 0 || Exclude >= Count) return FMath::RandRange(0, Count - 1);
+	const int32 Pick = FMath::RandRange(0, Count - 2);
+	return Pick >= Exclude ? Pick + 1 : Pick;
+}
+
+// ---------------------------------------------------------------------------
+
+void UPDOctoAttackComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(PhaseTimer);
+		World->GetTimerManager().ClearTimer(LockTimer);
+		World->GetTimerManager().ClearTimer(AnimStartTimer);
+	}
+	Super::EndPlay(EndPlayReason);
+}
+
+void UPDOctoAttackComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME(ThisClass, State);
+}

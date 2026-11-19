@@ -1,10 +1,11 @@
 // 포함 기능
-// - 옥토 StateTree 상태 태스크(대기·추격·수색·귀환)와 전환 조건(Octo Has Target).
+// - 옥토 StateTree 상태 태스크(대기·추격·근접·수색·귀환)와 전환 조건(Octo Has Target, Octo Can Melee).
 // - 각 태스크가 자기 상태의 시작 동작·판단·종료 정리를 맡는다. 컨트롤러는 감지·표적·이동 서비스만 제공한다.
 // - 판단은 설정의 DecisionIntervalSeconds마다 한 번 한다. 현재 상태의 태스크만 판단하므로 감지 비용이 겹치지 않는다.
 // - 완료 규칙(ST_Octo 전환 연결 기준):
 //   Idle      : 끝나지 않는다. 교전을 시작하면 표적이 생기고 Octo Has Target 조건으로 Chase로 간다.
-//   Chase     : 표적을 잃으면 Succeeded → Search.
+//   Chase     : 표적을 잃으면 Succeeded → Search. Octo Can Melee면 Melee로 간다.
+//   Melee     : 공격을 마치면 Succeeded, 시작 실패면 Failed. 둘 다 → Chase. 시작한 공격은 끝까지 한다.
 //   Search    : 수색 시간을 채우면 Succeeded → Return. 재발견·유효 피격이면 표적이 생겨 Octo Has Target으로 Chase.
 //   Return    : 시작 위치에 도착해 귀환 초기화를 마치면 Succeeded → Idle. 재발견·유효 피격이면 Octo Has Target으로 Chase.
 //   Failed    : 컨트롤러·옥토가 없을 때만 나온다.
@@ -54,7 +55,7 @@ struct FPDOctoChaseTaskData
 };
 
 /**
- * 추격. 보이는 표적을 정지 거리까지 쫓고, 안이면 멈춰 주시한다(1단계에는 공격이 없다).
+ * 추격. 보이는 표적을 정지 거리(표면 기준)까지 쫓고, 안이면 멈춰 주시한다. 근접 조건이 맞으면 ST가 Melee로 보낸다.
  * 표적이 무효(기절·구역 이탈 등)이거나 가려지면 보이는 다른 유효 플레이어로 바꾸고, 없으면 마지막 목격 위치를 남기고 끝난다.
  */
 USTRUCT(meta=(DisplayName="Octo Chase", Category="PADO|Boss|Octo"))
@@ -130,11 +131,44 @@ struct PADO_API FPDOctoReturnTask : public FStateTreeTaskCommonBase
 	static EStateTreeRunStatus Step(APDOctoAIController& Controller, FInstanceDataType& Data, float StepSeconds);
 };
 
-/** StateTree 컴파일러는 모든 노드에 인스턴스 데이터를 요구한다. 조건은 저장할 값이 없다. */
+/** StateTree 컴파일러는 모든 노드에 인스턴스 데이터를 요구한다. 조건·근접 태스크는 저장할 값이 없다. */
 USTRUCT()
 struct FPDOctoConditionData
 {
 	GENERATED_BODY()
+};
+
+/**
+ * 근접(전조 → 고정 → 1타 → 2타 → 마무리 → 회복). 시작·완료 확인·이탈 시 정리만 한다.
+ * 진행·판정·타이머는 옥토의 공격 컴포넌트 한 곳이 맡는다(같은 시간을 태스크가 다시 세지 않는다).
+ * 완료: 모든 타격·회복을 마치면 Succeeded, 시작 실패면 Failed. ST_Octo는 둘 다 Chase로 보낸다.
+ */
+USTRUCT(meta=(DisplayName="Octo Melee", Category="PADO|Boss|Octo"))
+struct PADO_API FPDOctoMeleeTask : public FStateTreeTaskCommonBase
+{
+	GENERATED_BODY()
+	using FInstanceDataType = FPDOctoConditionData;
+	FPDOctoMeleeTask() { bShouldStateChangeOnReselect = false; }
+	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
+	virtual EStateTreeRunStatus EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
+	virtual EStateTreeRunStatus Tick(FStateTreeExecutionContext& Context, float DeltaTime) const override;
+	virtual void ExitState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
+
+	static bool Begin(APDOctoAIController& Controller);
+	static EStateTreeRunStatus Step(const APDOctoAIController& Controller);
+	static void End(const APDOctoAIController& Controller);
+};
+
+/** 현재 표적에게 근접을 시작할 수 있다(시작 거리·세로 겹침·재사용 대기). 추격 → 근접 전환에 쓴다. 값만 읽는다. */
+USTRUCT(meta=(DisplayName="Octo Can Melee", Category="PADO|Boss|Octo"))
+struct PADO_API FPDOctoCanMeleeCondition : public FStateTreeConditionCommonBase
+{
+	GENERATED_BODY()
+	using FInstanceDataType = FPDOctoConditionData;
+	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
+	virtual bool TestCondition(FStateTreeExecutionContext& Context) const override;
+
+	static bool Test(const APDOctoAIController& Controller);
 };
 
 /** 옥토에 유효한 현재 표적이 있다. 값만 읽는다. 대기·수색·귀환 → 추격 전환에 쓴다. */

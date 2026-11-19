@@ -4,6 +4,7 @@
 // - 시작 위치·방향(대기·귀환 기준), 옥토 전용 설정 DA 참조, 전용 AIController 연결
 // - 헤드샷 끔(HeadHitBones 비움)·낙하 피해 끔(bEnableFallDamage)은 BP 설정으로 한다.
 // - 감지 시야 기준(GetActorEyesViewPoint): 캡슐 중심 + 설정 눈 높이, 몸 Yaw만. 조준·주시 시점과 분리한다.
+// - 공격 공통 틀 컴포넌트(UPDOctoAttackComponent) 보유. 사망·레이드 종료·귀환 초기화 시 진행 중 공격을 정리한다.
 #pragma once
 
 #include "CoreMinimal.h"
@@ -11,6 +12,7 @@
 #include "PDOcto.generated.h"
 
 class APDBossArena;
+class UPDOctoAttackComponent;
 class UPDOctoConfigData;
 
 UCLASS()
@@ -40,11 +42,22 @@ public:
 	FVector GetHomeLocation() const { return HomeLocation; }
 	FRotator GetHomeRotation() const { return HomeRotation; }
 
+	/** 공격 공통 틀(단계 진행·판정·복제·동작). */
+	UPDOctoAttackComponent* GetAttack() const { return Attack; }
+	/** 옥토 캡슐 표면에서 대상 충돌 원기둥 표면까지의 수평 거리. 추격 정지·근접 범위가 같은 기준을 쓴다. */
+	float GetSurfaceDistance2D(const AActor& Other) const;
+
 protected:
 #if WITH_DEV_AUTOMATION_TESTS
 	friend class FPDOctoLifecycleTest;
+	friend class FPDOctoMeleeTest;
 #endif
 	virtual void BeginPlay() override;
+	/** 사망·레이드 종료·귀환 초기화에서 진행 중 공격을 즉시 정리한다. */
+	virtual void StopBossActions_Implementation() override;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="PADO|Boss|Octo")
+	TObjectPtr<UPDOctoAttackComponent> Attack;
 
 	/** 레벨에 배치한 보스 구역. 표적 자격·발견·추격의 공간 범위다. */
 	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category="PADO|Boss|Octo")

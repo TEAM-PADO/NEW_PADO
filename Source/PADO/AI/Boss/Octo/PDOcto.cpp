@@ -1,14 +1,32 @@
 #include "PDOcto.h"
 
 #include "PDOctoAIController.h"
+#include "PDOctoAttackComponent.h"
 #include "PDOctoConfigData.h"
 #include "PADO/AI/Boss/PDBossArena.h"
+#include "Components/CapsuleComponent.h"
 
 APDOcto::APDOcto(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
 {
 	AIControllerClass = APDOctoAIController::StaticClass();
 	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
+	Attack = CreateDefaultSubobject<UPDOctoAttackComponent>(TEXT("Attack"));
+}
+
+float APDOcto::GetSurfaceDistance2D(const AActor& Other) const
+{
+	float OtherRadius = 0.0f;
+	float OtherHalfHeight = 0.0f;
+	Other.GetSimpleCollisionCylinder(OtherRadius, OtherHalfHeight);
+	const float CenterDistance = FVector::Dist2D(GetActorLocation(), Other.GetActorLocation());
+	return FMath::Max(0.0f, CenterDistance - GetCapsuleComponent()->GetScaledCapsuleRadius() - OtherRadius);
+}
+
+void APDOcto::StopBossActions_Implementation()
+{
+	Super::StopBossActions_Implementation();
+	if (Attack) Attack->CancelAttack();
 }
 
 const UPDOctoConfigData& APDOcto::GetConfig() const

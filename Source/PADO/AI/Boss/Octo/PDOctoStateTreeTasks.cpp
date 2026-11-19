@@ -2,6 +2,7 @@
 
 #include "PDOcto.h"
 #include "PDOctoAIController.h"
+#include "PDOctoAttackComponent.h"
 #include "PDOctoConfigData.h"
 #include "PADO/AI/Components/PDAISearchSweepComponent.h"
 #include "PADO/AI/Components/PDAITargetSensingComponent.h"
@@ -131,7 +132,8 @@ EStateTreeRunStatus FPDOctoChaseTask::Step(APDOctoAIController& Controller, FIns
 	}
 
 	const APDOcto* Octo = Controller.GetOcto();
-	if (FVector::DistSquared(Octo->GetActorLocation(), Target->GetActorLocation()) <= FMath::Square(Config.ChaseStopDistance))
+	// 표면 거리 기준이다(액터 추적 이동의 도착 거리와 같은 기준). 몸이 커져도 정지 간격이 유지된다.
+	if (Octo->GetSurfaceDistance2D(*Target) <= Config.ChaseStopDistance)
 	{
 		// 정지 거리 안이면 멈춰 주시한다. 다음 이동은 대기 없이 요청할 수 있다.
 		if (!Controller.IsMoveEnded()) Controller.StopOwnMove();
@@ -321,6 +323,70 @@ EStateTreeRunStatus FPDOctoReturnTask::Tick(FStateTreeExecutionContext& Context,
 		return EStateTreeRunStatus::Running;
 	}
 	return Step(*Controller, Data, StepSeconds);
+}
+
+// ---------------------------------------------------------------------------
+// Melee
+
+bool FPDOctoMeleeTask::Begin(APDOctoAIController& Controller)
+{
+	// 추격 이동을 멈추고 현재 표적에게 근접을 시작한다. 진행·판정·타이머는 공격 컴포넌트가 맡는다.
+	Controller.StopOwnMove();
+	UPDOctoAttackComponent* Attack = Controller.GetOcto()->GetAttack();
+	return Attack && Controller.HasCombatTarget() && Attack->StartMelee(Controller.GetCurrentTarget());
+}
+
+EStateTreeRunStatus FPDOctoMeleeTask::Step(const APDOctoAIController& Controller)
+{
+	const UPDOctoAttackComponent* Attack = Controller.GetOcto() ? Controller.GetOcto()->GetAttack() : nullptr;
+	if (!Attack) return EStateTreeRunStatus::Failed;
+	if (Attack->IsAttacking()) return EStateTreeRunStatus::Running;
+	return Attack->GetLastResult() == EPDOctoAttackResult::Completed ? EStateTreeRunStatus::Succeeded : EStateTreeRunStatus::Failed;
+}
+
+void FPDOctoMeleeTask::End(const APDOctoAIController& Controller)
+{
+	// 공격이 끝나기 전에 상태를 떠나면(정지·다른 전환) 즉시 정리한다. 끝난 공격에는 아무것도 하지 않는다.
+	if (UPDOctoAttackComponent* Attack = Controller.GetOcto() ? Controller.GetOcto()->GetAttack() : nullptr)
+	{
+		Attack->CancelAttack();
+	}
+}
+
+EStateTreeRunStatus FPDOctoMeleeTask::EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
+{
+	APDOctoAIController* Controller = PDOctoStateTree::GetActiveController(Context);
+	if (!Controller) return Cast<APDOctoAIController>(Context.GetOwner()) ? EStateTreeRunStatus::Running : EStateTreeRunStatus::Failed;
+	return Begin(*Controller) ? EStateTreeRunStatus::Running : EStateTreeRunStatus::Failed;
+}
+
+EStateTreeRunStatus FPDOctoMeleeTask::Tick(FStateTreeExecutionContext& Context, const float DeltaTime) const
+{
+	// 완료 여부만 읽는다(판단 간격 없음). 정지(사망·레이드 종료)는 컨트롤러가 StateTree를 멈춘다.
+	const APDOctoAIController* Controller = PDOctoStateTree::GetActiveController(Context);
+	return Controller ? Step(*Controller) : EStateTreeRunStatus::Running;
+}
+
+void FPDOctoMeleeTask::ExitState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
+{
+	if (const APDOctoAIController* Controller = Cast<APDOctoAIController>(Context.GetOwner()); Controller && Controller->GetOcto())
+	{
+		End(*Controller);
+	}
+}
+
+bool FPDOctoCanMeleeCondition::Test(const APDOctoAIController& Controller)
+{
+	// 가벼운 검사만 한다(거리·높이·대기). 가림 검사는 고정 시점에 한다.
+	const APDOcto* Octo = Controller.GetOcto();
+	const UPDOctoAttackComponent* Attack = Octo ? Octo->GetAttack() : nullptr;
+	return Attack && !Controller.IsStopped() && Controller.HasCombatTarget() && Attack->CanStartMelee(Controller.GetCurrentTarget());
+}
+
+bool FPDOctoCanMeleeCondition::TestCondition(FStateTreeExecutionContext& Context) const
+{
+	const APDOctoAIController* Controller = Cast<APDOctoAIController>(Context.GetOwner());
+	return Controller && Test(*Controller);
 }
 
 // ---------------------------------------------------------------------------

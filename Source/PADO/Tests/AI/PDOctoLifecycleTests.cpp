@@ -3,6 +3,7 @@
 #include "Misc/AutomationTest.h"
 #include "Tests/PDTestWorldUtils.h"
 #include "Tests/PDCharacterTestUtils.h"
+#include "Tests/AI/PDOctoTestUtils.h"
 #include "AI/Boss/Octo/PDOcto.h"
 #include "AI/Boss/Octo/PDOctoAIController.h"
 #include "AI/Boss/Octo/PDOctoConfigData.h"
@@ -87,36 +88,9 @@ namespace PDOctoLifecycleTests
 		}
 	};
 
-	APDOctoAIController* SpawnOcto(UWorld& World, APDOcto*& OutOcto)
-	{
-		OutOcto = World.SpawnActorDeferred<APDOcto>(APDOcto::StaticClass(), FTransform::Identity, nullptr, nullptr,
-			ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
-		if (!OutOcto) return nullptr;
-		OutOcto->AutoPossessAI = EAutoPossessAI::Disabled;
-		OutOcto->FinishSpawning(FTransform::Identity);
-		APDOctoAIController* AI = World.SpawnActorDeferred<APDOctoAIController>(APDOctoAIController::StaticClass(),
-			FTransform::Identity, nullptr, nullptr, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
-		if (!AI) return nullptr;
-		AI->SetSkipStateTreeStartForTests(true);
-		AI->FinishSpawning(FTransform::Identity);
-		AI->Possess(OutOcto);
-		return AI;
-	}
-
-	ATPSCharacterBase* SpawnPossessedPlayer(UWorld& World, const FActorSpawnParameters& Spawn, const FVector& Location)
-	{
-		ATPSCharacterBase* Player = PDCharacterTestUtils::SpawnPlayerCharacter(&World, Location);
-		APlayerController* Controller = World.SpawnActor<APlayerController>(Spawn);
-		if (!Player || !Controller) return nullptr;
-		Controller->Possess(Player);
-		return Player;
-	}
-
-	UPDAbilitySystemComponent* GetPlayerASC(const ATPSCharacterBase& Player)
-	{
-		const APDPlayerState* State = Cast<APDPlayerState>(Player.GetPlayerState());
-		return State ? State->GetPDAbilitySystemComponent() : nullptr;
-	}
+	using PDOctoTestUtils::SpawnOcto;
+	using PDOctoTestUtils::SpawnPossessedPlayer;
+	using PDOctoTestUtils::GetPlayerASC;
 }
 
 /**
