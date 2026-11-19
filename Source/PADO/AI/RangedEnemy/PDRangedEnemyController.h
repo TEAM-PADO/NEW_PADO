@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "AIController.h"
 #include "PDAICoverTypes.h"
+#include "PDRangedCoverComponent.h"
 #include "PADO/AI/Components/PDAITargetSensingComponent.h"
 #include "PADO/AI/Components/PDAISearchSweepComponent.h"
 #include "PDRangedEnemyController.generated.h"
@@ -16,32 +17,6 @@ class UEnvQuery;
 struct FEnvQueryResult;
 struct FAIStimulus;
 
-enum class EPDAICoverSearchStatus : uint8 { Idle, Searching, Ready, Failed };
-
-/** 후보 평가 중에만 사용하는 값이다. 런타임 엄폐 위치/StateTree 바인딩은 변경하지 않는다. */
-struct FPDAICoverRouteEvaluation
-{
-	float Length = 0.0f;
-	float ExposedLength = 0.0f;
-	float NearestThreatDistance = 0.0f;
-	float Score = 0.0f;
-};
-
-/**
- * 이미 고른 엄폐의 유지 상태. 엄폐를 확정할 때 기준을 저장하고, 유지 중 재검사에서 가려질 때마다 갱신한다.
- * 엄폐·표적이 바뀌면 Reset으로 지워 이전 노출 시간을 넘기지 않는다.
- */
-struct FPDAICoverHoldState
-{
-	/** 연속 노출이 시작된 월드 시각. 노출이 아니면 음수. */
-	float ExposedSince = -1.0f;
-	/** 마지막으로 가려졌다고 확인한(또는 확정 시점의) 위협 위치. */
-	TOptional<FVector> HiddenThreatEye;
-	/** 그때 6개 검사점을 실제로 가린 컴포넌트. 사라지거나 더 이상 막지 않으면 엄폐물 소실로 본다. */
-	TArray<TWeakObjectPtr<UPrimitiveComponent>> Blockers;
-	void Reset() { ExposedSince = -1.0f; HiddenThreatEye.Reset(); Blockers.Reset(); }
-};
-
 DECLARE_MULTICAST_DELEGATE(FPDAIDecisionChanged);
 
 UCLASS()
@@ -51,14 +26,15 @@ class PADO_API APDRangedEnemyController : public AAIController
 
 public:
 	APDRangedEnemyController();
+	UPDRangedCoverComponent* GetCoverComponent() const { return Cover; }
 
 	FPDAIDecisionChanged OnDecisionChanged;
 	AActor* GetCurrentTarget() const { return CurrentTarget; }
-	EPDAICoverSearchStatus GetCoverSearchStatus() const { return CoverSearchStatus; }
+	EPDAICoverSearchStatus GetCoverSearchStatus() const { return Cover->GetSearchStatus(); }
 	bool HasSelectedCover() const;
-	FVector GetCoverHideLocation() const { return SelectedCover.HideLocation; }
-	FVector GetCoverFireLocation() const { return SelectedCover.FireLocation; }
-	const FPDAICoverSelection& GetSelectedCover() const { return SelectedCover; }
+	FVector GetCoverHideLocation() const { return Cover->GetSelectedCover().HideLocation; }
+	FVector GetCoverFireLocation() const { return Cover->GetSelectedCover().FireLocation; }
+	const FPDAICoverSelection& GetSelectedCover() const { return Cover->GetSelectedCover(); }
 	bool CanFireFromCurrentPosition(FName* OutBone = nullptr) const;
 	bool TryMoveToFirePosition();
 	bool IsMovingToFirePosition() const;
@@ -89,7 +65,6 @@ public:
 	void ClearLastSeenInvestigation();
 	/** 동료가 알려 준 위치를 조사하는 중이다(직접 목격 위치가 생기면 그쪽이 우선한다). */
 	bool IsInvestigatingAllyAlert() const { return bHasAllyAlert && !TargetSensing->HasLastSeenLocation(); }
-	FVector GetAllyAlertLocation() const { return AllyAlertLocation; }
 	AActor* GetAllyAlertTarget() const { return AllyAlertTarget.Get(); }
 	/**
 	 * 동료의 직접 발견 알림을 받는다(서버 전용). Target은 신원 확인에만 쓰고, 위치는 SeenLocation으로 고정한다.
@@ -99,10 +74,10 @@ public:
 	bool HasHitDirectionToInvestigate() const { return bHasHitDirectionToInvestigate; }
 	FVector GetHitDirectionLocation() const { return HitDirectionLocation; }
 	void RecordHitDirection(AActor* Attacker);
-	bool IsHitCoverSearchPending() const { return HitCoverSearchStatus == EPDAICoverSearchStatus::Searching; }
+	bool IsHitCoverSearchPending() const { return Cover->GetHitSearchStatus() == EPDAICoverSearchStatus::Searching; }
 	bool HasSelectedHitCover() const;
-	bool HasHitCoverSearchFailed() const { return HitCoverSearchStatus == EPDAICoverSearchStatus::Failed; }
-	const FPDAICoverSelection& GetSelectedHitCover() const { return SelectedHitCover; }
+	bool HasHitCoverSearchFailed() const { return Cover->GetHitSearchStatus() == EPDAICoverSearchStatus::Failed; }
+	const FPDAICoverSelection& GetSelectedHitCover() const { return Cover->GetSelectedHitCover(); }
 	/** EQS에는 피격 순간의 위협 눈 위치만 제공한다. 현재 공격자 위치는 다시 읽지 않는다. */
 	bool GetHitCoverQueryThreat(int32 QueryID, FVector& OutLocation) const;
 	void FailHitCoverResponse(bool bNotify = true);
@@ -149,6 +124,7 @@ public:
 	virtual bool IsHostile_Implementation(AActor* Candidate) const;
 
 protected:
+	friend class UPDRangedCoverComponent;
 #if WITH_DEV_AUTOMATION_TESTS
 	friend class FPDRangedEnemyHitCoverTest;
 	friend class FPDRangedEnemyCoverLifecycleTest;
@@ -158,6 +134,7 @@ protected:
 	friend class FPDRangedEnemyEngagementTest;
 	friend class FPDRangedEnemyDownedTargetTest;
 	friend class FPDRangedEnemyAllyAlertTest;
+	friend class FPDRangedEnemySchedulingTest;
 #endif
 	virtual void OnPossess(APawn* InPawn) override;
 	virtual void OnUnPossess() override;
@@ -170,63 +147,22 @@ protected:
 	void OnControlledEnemyDied(AActor* Killer);
 
 	void SelectVisibleTarget();
+	/** 지각 이벤트와 주기 갱신을 다음 틱의 평가 한 번으로 합친다. */
+	void RequestTargetRefresh();
+	void FlushTargetRefresh();
+	void CancelPendingTargetRefresh();
 	void StartCoverSearch(AActor* Target);
-	void ScheduleCoverQuery(bool bHitCover);
-	void ExecuteCoverQuery(bool bHitCover);
-	void OnCoverQueryFinished(TSharedPtr<FEnvQueryResult> Result);
-	bool TrySelectCoverPair(const FVector& HideCandidate, AActor* Target, FPDAICoverSelection& OutCover,
-		FName& OutFailureReason, float& OutScore) const;
-	bool FindCoverRoute(const FVector& From, const FVector& To, TArray<FVector>& OutPoints) const;
-	bool EvaluateCoverRoute(const TArray<FVector>& Points, const FVector& ThreatEye, const AActor* Threat,
-		float MaxLength, bool bPeek, FPDAICoverRouteEvaluation& OutRoute, FName& OutFailureReason) const;
-	bool IsRoutePointExposed(const FVector& Feet, const FVector& ThreatEye, const AActor* Threat) const;
-	/** 교전 엄폐 후보 평가. 위협 위치는 유지 재검사·확정 기준과 같은 마지막 관측 눈 위치다(표적의 현재 위치를 읽지 않는다). */
-	bool IsHiddenFromCombatThreat(const FVector& Hide, AActor* Target, EPDAICoverPosture Posture, FName* OutFailure = nullptr) const;
-	/**
-	 * Hide(발밑)에 Posture로 섰을 때 6개 검사점(머리·몸통·좌우 팔꿈치·좌우 무릎)이 모두 ThreatEye에서 가려지는지.
-	 * 웅크림은 검사점마다 장애물 내부 시작이 아니고 가리는 면이 캡슐 가까이 있어야 한다. 첫 노출에서 멈춘다(디버그 3 제외).
-	 * OutFailure: 처음 실패한 검사점과 사유(예: ExposedLeftKnee, LeftKneeWallTooFar).
-	 * OutBlockers: 검사점을 가린 컴포넌트(중복 없음). 유지 중 엄폐물 소실 판정의 기준이다.
-	 */
-	bool IsHiddenFromThreat(const FVector& Hide, const FVector& ThreatEye, EPDAICoverPosture Posture,
-		const AActor* IgnoredThreat, FName* OutFailure = nullptr,
-		TArray<TWeakObjectPtr<UPrimitiveComponent>>* OutBlockers = nullptr) const;
-	/**
-	 * 유지 기준(위협 위치, 6점을 가린 컴포넌트)을 계산한다. 6점이 모두 가려질 때만 참이고 State에 저장한다.
-	 * 실패하면 State는 비운 채 거짓이다(불완전한 기준을 남기지 않는다).
-	 */
-	bool BeginCoverHold(FPDAICoverHoldState& State, const FPDAICoverSelection& Cover, const FVector& ThreatEye, const AActor* Threat) const;
-	/**
-	 * 엄폐 확정의 유일한 경로. 기준 저장(6점) → 예약 순서로 모두 성공해야 선택 결과·유지 기준을 저장하고 Ready로 게시한다.
-	 * 실패하면 예약·선택·상태를 바꾸지 않고 거짓이다(호출부의 기존 실패 처리를 따른다).
-	 * 위협 위치: 교전 엄폐는 마지막 관측 눈 위치, 피격 엄폐는 피격 순간 기록한 위치(유지 재검사와 같다).
-	 */
-	bool TryConfirmCover(const FPDAICoverSelection& Cover, bool bHitCover);
-	/**
-	 * 유지 중 재검사. 가려지면 노출 시각을 지우고 그때의 위협 위치·가린 컴포넌트를 기억한다.
-	 * 노출이어도 기준 컴포넌트가 사라졌거나 충돌을 끄거나 사격 채널을 막지 않게 되면(엄폐물 소실), 또는 위협 위치가
-	 * 기준과 같으면 바로 거짓이다. 관측된 위협 위치 변화로만 생긴 노출은 CoverExposureGraceSeconds 동안 유지한다.
-	 */
-	bool IsHeldCoverStillHidden(const FPDAICoverSelection& Cover, const FVector& ThreatEye, const AActor* Threat,
-		FPDAICoverHoldState& State, const TCHAR* Label);
-	/** 기준 컴포넌트 중 하나라도 사라졌거나 더 이상 사격 채널을 막지 않는다. */
-	bool IsCoverBlockerLost(const FPDAICoverHoldState& State) const;
-	void StartHitCoverSearch();
-	void ResetHitCoverSearch();
-	void OnHitCoverQueryFinished(TSharedPtr<FEnvQueryResult> Result);
-	bool TrySelectHitCover(const FVector& Candidate, EPDAICoverPosture Posture, FPDAICoverSelection& OutCover, float& OutScore) const;
-	bool HasFireLine(const FVector& Fire, AActor* Target, bool bActualPosition = false,
-		FName* OutBone = nullptr) const;
-	void UpdateInvestigationScan();
 	void ResetCombatCover();
 	void RefreshSelectedCover();
-	bool IsCoverAvailable(const FPDAICoverSelection& Cover) const;
-	bool TryReserveCover(const FPDAICoverSelection& Cover, bool bHitCover);
-	float GetCoverReservationRadius() const;
-	// 임시 Base를 쓰는 대상은 생존 상태를 읽는다. 일반 플레이어 Pawn은 현재 활동 가능 대상으로 본다.
+	void StartHitCoverSearch();
+	void ResetHitCoverSearch();
+	void UpdateInvestigationScan();
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="AI Test|Components")
 	TObjectPtr<UStateTreeAIComponent> StateTreeAI;
+	/** 원거리 적 전용 엄폐 실행·평가 상태. 기존 BP 설정은 컨트롤러에 유지한다. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="AI Test|Components")
+	TObjectPtr<UPDRangedCoverComponent> Cover;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="AI Test|Components")
 	TObjectPtr<UAIPerceptionComponent> Perception;
@@ -240,8 +176,6 @@ protected:
 	TObjectPtr<AActor> CurrentTarget;
 	TWeakObjectPtr<AActor> ShotAimTarget;
 	FName ShotAimBone;
-	FAIRequestID FirePositionMoveId = FAIRequestID::InvalidRequest;
-	float NextFirePositionSearchTime = 0.0f;
 	/** EQS는 위치 후보만 반환한다. 최종 가림·사선·경로는 C++에서 검사한다. */
 	UPROPERTY(EditDefaultsOnly, Category="AI Test|Cover") TObjectPtr<UEnvQuery> CoverQuery;
 	/** 직선거리순으로 검사하되 경로 점수가 가장 낮은 후보를 선택한다. 0이면 개수 제한이 없다. */
@@ -252,9 +186,6 @@ protected:
 	/** 동일 적의 자동 엄폐 EQS 요청 사이 최소 간격. 수동 엄폐점 검사는 지연하지 않는다. */
 	UPROPERTY(EditDefaultsOnly, Category="AI Test|Cover", meta=(ClampMin="0.0", Units="s"))
 	float CoverQueryMinIntervalSeconds = 0.75f;
-	FTimerHandle CombatCoverQueryTimer;
-	FTimerHandle HitCoverQueryTimer;
-	double NextCoverQueryTime = 0.0;
 	UPROPERTY(EditDefaultsOnly, Category="AI Test|Cover", meta=(ClampMin="50.0", Units="cm")) float FireSideStepCm = 180.0f;
 	UPROPERTY(EditDefaultsOnly, Category="AI Test|Cover", meta=(ClampMin="50.0", Units="cm")) float MaxCoverDistanceCm = 2000.0f;
 	/** 기존 StateTree에 저장된 600도 이 속도로 제한한다. 장비의 이동 배율은 유지한다. */
@@ -279,24 +210,12 @@ protected:
 	 * 다시 가려지면 처음부터 센다. 표적 무효화·예약 상실·엄폐물 소실(가린 컴포넌트 소실·충돌 해제, 위협 위치 그대로 노출)은 유예하지 않는다.
 	 */
 	UPROPERTY(EditDefaultsOnly, Category="AI Test|Cover", meta=(ClampMin="0.0", Units="s")) float CoverExposureGraceSeconds = 0.3f;
-	/** 교전 엄폐·피격 엄폐 각각의 유지 상태. 엄폐·표적이 바뀌면 지운다. */
-	FPDAICoverHoldState CombatCoverHold;
-	FPDAICoverHoldState HitCoverHold;
 	/** 후보 검사 전용 기립 조준 총구. 캡슐 중심 기준 액터 로컬 좌표(cm), 현재 애니메이션과 무관하다. */
 	UPROPERTY(EditDefaultsOnly, Category="AI Test|Cover", meta=(Units="cm"))
 	FVector CoverStandingMuzzleOffset = FVector(85.0f, 0.0f, 56.0f);
-	EPDAICoverSearchStatus CoverSearchStatus = EPDAICoverSearchStatus::Idle;
-	FPDAICoverSelection SelectedCover;
-	TWeakObjectPtr<AActor> CoverQueryTarget;
-	int32 CoverQueryID = INDEX_NONE;
 	/** 각 자리의 캡슐 반경 외 여유. 숨는 자리와 사격 자리 모두 예약한다. */
 	UPROPERTY(EditDefaultsOnly, Category="AI Test|Cover", meta=(ClampMin="0.0", Units="cm"))
 	float CoverReservationPaddingCm = 40.0f;
-	TOptional<FPDAICoverSelection> CombatReservation;
-	TOptional<FPDAICoverSelection> HitReservation;
-	uint32 CoverRevision = 0;
-	TOptional<uint32> ActiveCoverCycle;
-	bool bCoverRefreshRequested = false;
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="AI Test|Investigation")
 	FVector HitDirectionLocation = FVector::ZeroVector;
 
@@ -315,15 +234,17 @@ protected:
 	TArray<FVector> VisitedHitCover;
 	uint32 HitRevision = 0;
 	bool bHitApproaching = false;
-	EPDAICoverSearchStatus HitCoverSearchStatus = EPDAICoverSearchStatus::Idle;
-	FPDAICoverSelection SelectedHitCover;
 	FVector HitThreatEyeLocation = FVector::ZeroVector;
 	// 충돌 무시용 신원만 보관하며, 공격자의 위치/시야를 추적하는 용도로 사용하지 않는다.
 	TWeakObjectPtr<AActor> HitThreatActor;
-	int32 HitCoverQueryID = INDEX_NONE;
 
 	/** GAS의 기절·사망 태그가 바뀌어도 표적 순위를 다시 계산한다. */
 	FTimerHandle TargetRefreshTimer;
+	FTimerHandle TargetRefreshRequestTimer;
+	bool bTargetRefreshQueued = false;
+#if WITH_DEV_AUTOMATION_TESTS
+	int32 TargetRefreshCountForTests = 0;
+#endif
 	bool bCombatFocusActive = false;
 	bool bPreviousOrientRotationToMovement = false;
 	bool bPreviousUseControllerDesiredRotation = false;

@@ -7,11 +7,14 @@
 #include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "PADO/AbilitySystem/Attribute/PDHealthAttributeSet.h"
 #include "PADO/Character/PDHealthComponent.h"
+#include "PADO/Character/Struct/PDLifeStateChangedMessage.h"
+#include "PADO/Character/Tag/PDCharacterGameplayTags.h"
 #include "PADO/Item/Component/PDHeldItemComponent.h"
 #include "PADO/Item/Component/PDWeaponMagazineComponent.h"
 #include "PADO/Item/PDWorldItemActor.h"
 #include "Abilities/GameplayAbility.h"
 #include "GameFramework/PlayerState.h"
+#include "GameFramework/Controller.h"
 #include "GameFramework/GameStateBase.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Net/UnrealNetwork.h"
@@ -21,6 +24,21 @@
 #include "Animation/AnimSequence.h"
 #include "Engine/SkeletalMesh.h"
 #include "UObject/ConstructorHelpers.h"
+
+namespace
+{
+	AActor* ResolveRangedDamageSource(AActor* Instigator, const AActor* EffectCauser)
+	{
+		AActor* Source = IsValid(Instigator) ? Instigator : nullptr;
+		if (!Source && IsValid(EffectCauser))
+			Source = EffectCauser->GetInstigator() ? EffectCauser->GetInstigator() : EffectCauser->GetOwner();
+		if (const APlayerState* Player = Cast<APlayerState>(Source))
+			return IsValid(Player->GetPawn()) ? Player->GetPawn() : Source;
+		if (const AController* Controller = Cast<AController>(Source))
+			return IsValid(Controller->GetPawn()) ? Controller->GetPawn() : Source;
+		return IsValid(Source) ? Source : nullptr;
+	}
+}
 
 APDRangedEnemy::APDRangedEnemy(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
@@ -208,12 +226,21 @@ void APDRangedEnemy::BeginPlay()
 	PatrolOrigin = GetActorLocation();
 	bPatrolOriginSet = true;
 	Super::BeginPlay();
+	if (HasAuthority() && UGameplayMessageSubsystem::HasInstance(this))
+	{
+		LifeStateMessageHandle = UGameplayMessageSubsystem::Get(this).RegisterListener<FPDLifeStateChangedMessage>(
+			TAG_PD_Message_Character_LifeStateChanged, this, &ThisClass::HandleLifeStateMessage);
+	}
 	if (UPDHealthComponent* Health = GetHealthComponent())
 	{
 		Health->OnLifeStateChanged.AddDynamic(this, &ThisClass::HandleLifeStateChanged);
 		Health->OnRagdollStarted.AddUObject(this, &ThisClass::HandleRagdollStarted);
 		// 초기 복제로 사망/래그돌 처리가 BeginPlay보다 먼저 끝난 경우도 정리한다.
-		if (Health->IsDead()) HandleLifeStateChanged(EPDLifeState::Dead, EPDLifeState::Dead);
+		if (Health->IsDead())
+		{
+			FinishDeath(nullptr);
+			SetActorTickEnabled(false);
+		}
 		if (Health->HasStartedRagdoll()) HandleRagdollStarted();
 	}
 	if (HasAuthority())
@@ -222,7 +249,7 @@ void APDRangedEnemy::BeginPlay()
 		{
 			if (const UPDHealthAttributeSet* HealthSet = PDAbilitySystem->GetSet<UPDHealthAttributeSet>())
 			{
-				HealthSet->OnDamaged.AddUObject(this, &ThisClass::HandleDamaged);
+				DamagedHandle = HealthSet->OnDamaged.AddUObject(this, &ThisClass::HandleDamaged);
 			}
 		}
 		// 기반 클래스가 ASC Avatar를 초기화한 뒤 장비를 맞춘다. 이미 맞춰져 있으면 바뀌지 않는다.
@@ -230,12 +257,29 @@ void APDRangedEnemy::BeginPlay()
 	}
 }
 
+void APDRangedEnemy::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	LifeStateMessageHandle.Unregister();
+	if (const UPDAbilitySystemComponent* ASC = GetPDAbilitySystemComponent())
+		if (const UPDHealthAttributeSet* HealthSet = ASC->GetSet<UPDHealthAttributeSet>())
+			HealthSet->OnDamaged.Remove(DamagedHandle);
+	if (UPDHealthComponent* Health = GetHealthComponent())
+	{
+		Health->OnLifeStateChanged.RemoveDynamic(this, &ThisClass::HandleLifeStateChanged);
+		Health->OnRagdollStarted.RemoveAll(this);
+	}
+	Super::EndPlay(EndPlayReason);
+}
+
 void APDRangedEnemy::HandleDamaged(const FPDDamageEvent& Event)
 {
-	if (!HasAuthority() || bDeathProcessed || !IsAlive() || Event.Damage <= 0.0f || Event.NewHealth <= 0.0f) return;
-	const APlayerState* AttackerPlayerState = Cast<APlayerState>(Event.Instigator);
-	AActor* Attacker = AttackerPlayerState ? AttackerPlayerState->GetPawn() : Cast<APawn>(Event.Instigator);
-	if (!IsValid(Attacker) && IsValid(Event.EffectCauser)) Attacker = Event.EffectCauser->GetOwner();
+	if (!HasAuthority() || Event.Damage <= 0.0f) return;
+	const float AppliedDamage = FMath::Min(Event.Damage, FMath::Max(0.0f, Event.OldHealth - Event.NewHealth));
+	if (AppliedDamage <= 0.0f) return;
+	AActor* Attacker = ResolveRangedDamageSource(Event.Instigator, Event.EffectCauser);
+	// Health가 먼저 사망을 처리한 치명타도 확정된 실제 감소량으로 알린다.
+	OnEnemyDamaged.Broadcast(Attacker, AppliedDamage);
+	if (bDeathProcessed || !IsAlive() || Event.NewHealth <= 0.0f) return;
 	ApplyHitFeedback(Attacker);
 	if (APDRangedEnemyController* AIController = Cast<APDRangedEnemyController>(GetController()))
 	{
@@ -296,36 +340,30 @@ void APDRangedEnemy::StopAttack()
 	BP_AimTargetChanged(nullptr);
 }
 
-void APDRangedEnemy::RecordDamage(AActor* DamageSource, float AppliedDamage)
+void APDRangedEnemy::HandleLifeStateMessage(FGameplayTag Channel, const FPDLifeStateChangedMessage& Message)
 {
-	if (!HasAuthority() || bDeathProcessed || !IsValid(DamageSource) || AppliedDamage <= 0.0f) return;
-	LastDamageSource = DamageSource;
-	DamageContributions.FindOrAdd(TWeakObjectPtr<AActor>(DamageSource)) += AppliedDamage;
-	OnEnemyDamaged.Broadcast(DamageSource, AppliedDamage);
+	if (Message.Character == this && Message.NewState == EPDLifeState::Dead && IsDead())
+		FinishDeath(ResolveRangedDamageSource(Message.Instigator, Message.EffectCauser));
 }
 
-void APDRangedEnemy::NotifyProjectDeath(AActor* Killer)
+void APDRangedEnemy::FinishDeath(AActor* Killer)
 {
 	if (!HasAuthority() || bDeathProcessed) return;
-	if (IsValid(Killer)) LastDamageSource = Killer;
-	if (UPDHealthComponent* Health = GetHealthComponent())
-	{
-		Health->Kill(Killer, nullptr);
-	}
+	bDeathProcessed = true;
+	LifeStateMessageHandle.Unregister();
+	HitAimPunchStartServerTime = -1.0f;
+	HitReaction = FPDRangedHitReactionState();
+	StopAttack();
+	OnEnemyDied.Broadcast(Killer);
+	BP_OnDied();
 }
 
 void APDRangedEnemy::HandleLifeStateChanged(EPDLifeState PreviousState, EPDLifeState NewState)
 {
 	if (NewState != EPDLifeState::Dead) return;
-	if (HasAuthority() && !bDeathProcessed)
-	{
-		bDeathProcessed = true;
-		HitAimPunchStartServerTime = -1.0f;
-		HitReaction = FPDRangedHitReactionState();
-		StopAttack();
-		OnEnemyDied.Broadcast(LastDamageSource.Get());
-		BP_OnDied();
-	}
+	// 같은 동기식 Health 처리 안에서 뒤이어 오는 메시지에 실제 막타/즉사 주체가 있다.
+	// GameInstance가 없는 시험 월드에서만 문맥 없이 기존 정리 경로를 즉시 실행한다.
+	if (!LifeStateMessageHandle.IsValid()) FinishDeath(nullptr);
 	// 클라이언트에서도 Actor 틱만 중단한다. 사망 모션의 메시 틱/타이머는 유지한다.
 	SetActorTickEnabled(false);
 }
