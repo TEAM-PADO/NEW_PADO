@@ -3,6 +3,7 @@
 #include "Engine/DataAsset.h"
 #include "Fonts/SlateFontInfo.h"
 #include "Styling/SlateBrush.h"
+#include "InputCoreTypes.h"
 #include "PDUITheme.generated.h"
 
 class UUserWidget;
@@ -36,6 +37,8 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Color") FLinearColor Muted = FLinearColor(.48f,.6f,.62f,1);
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Color") FLinearColor Line = FLinearColor(.15f,.22f,.24f,1);
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Color") FLinearColor Dim = FLinearColor(0,0,0,.7f);
+	/** Multiplies item artwork only; local frames, quantities and state tints remain authored. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Items") FLinearColor ItemIconTint = FLinearColor::White;
 	/** 할 수 있음·놓을 수 있음을 알리는 색이다. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Color") FLinearColor Positive = FLinearColor(.16f,.6f,.38f,1);
 	/** 할 수 없음·놓을 수 없음을 알리는 색이다. */
@@ -43,6 +46,23 @@ public:
 	/** Shared interaction motion is editable in the same theme as the authored appearance. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Interaction", meta = (ClampMin = "0.001")) float InteractionDuration = .32f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Interaction", meta = (ClampMin = "0.001")) float InteractionFocusSpeed = 10.f;
+
+	/** Shared notice timing and offsets. Used by every station/raid feedback host. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Notices", meta = (ClampMin = "0")) float AcceptedNoticeSeconds = 4.5f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Notices", meta = (ClampMin = "0")) float ProgressNoticeSeconds = 3.f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Notices", meta = (ClampMin = "0")) float ServiceNoticeSeconds = 2.6f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Notices", meta = (ClampMin = "0")) float NoticeFadeInSeconds = .18f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Notices", meta = (ClampMin = "0")) float NoticeFadeOutSeconds = .25f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Notices") FVector2D NoticeEntranceOffset = FVector2D(0.f, -16.f);
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tooltips", meta = (ClampMin = "0")) float TooltipEntranceSeconds = .12f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tooltips", meta = (ClampMin = "0", ClampMax = "1")) float TooltipStartOpacity = .45f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tooltips", meta = (ClampMin = "0")) float TooltipEntrancePulse = .4f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tooltips") FVector2D TooltipCursorOffset = FVector2D(16.f,18.f);
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Tooltips", meta = (ClampMin = "0")) float TooltipScreenMargin = 8.f;
+	/** Lists share these role presets without changing the existing compact/expanded layouts. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lists") FMargin MemberRowPadding = FMargin(0.f, 0.f, 0.f, 10.f);
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lists") FMargin PartyRowPadding = FMargin(0.f, 0.f, 0.f, 12.f);
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Lists") FMargin ResearchStepPadding = FMargin(0.f, 0.f, 8.f, 0.f);
 
 	/** 창 배경 그림이다. Image가 비어 있으면 Panel 색으로 칠한다. 이미지를 넣을 때는 Draw As를 Box로 하고 Margin을 주면 모서리가 늘어나지 않는다. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Background") FSlateBrush PanelImage;
@@ -66,6 +86,12 @@ public:
 	/** 글꼴 종류를 지정한다. 실제 크기는 키 높이 × InputKeyFontScale이며 비우면 기존 Bold 글꼴이다. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Input Keys") FSlateFontInfo InputKeyFont;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Input Keys", meta = (ClampMin = "0.1", ClampMax = "1")) float InputKeyFontScale = .43f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Input Keys", meta = (ClampMin = "0", ClampMax = "0.5")) float InputKeyCornerRatio = .16f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Input Keys", meta = (ClampMin = "0")) float InputKeyShadowRatio = .065f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Input Keys", meta = (ClampMin = "0")) float InputKeyMinimumShadow = 1.5f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Input Keys", meta = (ClampMin = "0")) float InputKeyLabelPaddingRatio = .48f;
+	/** Optional complete keycap artwork; an empty entry retains the existing generated glyph. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Input Keys") TMap<FKey, FSlateBrush> InputKeyIcons;
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Size") FVector2D MenuSize = FVector2D(1080,720);
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Size") FVector2D MainMenuSize = FVector2D(1600,900);

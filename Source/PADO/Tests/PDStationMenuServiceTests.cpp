@@ -3,6 +3,10 @@
 #include "Character/PDPlayerController.h"
 #include "Core/Station/PDStationGameState.h"
 #include "Inventory/PDInventoryCommandComponent.h"
+#include "Inventory/PDInventoryComponent.h"
+#include "Inventory/Stash/PDStashAccessComponent.h"
+#include "Item/Catalog/PDItemCatalogSubsystem.h"
+#include "Item/Definition/PDItemDefinition.h"
 #include "NPC/PDServiceNPC.h"
 #include "Tests/PDTestWorldUtils.h"
 #include "Tests/PDCharacterTestUtils.h"
@@ -48,6 +52,24 @@ bool FPDStationMenuServiceTest::RunTest(const FString&)
     TestNull(TEXT("Unknown ID cannot open an arbitrary actor"),Commands->GetOpenedService());
     Commands->RequestOpenStationService(TEXT("NPC_Supplier"));
     TestEqual(TEXT("Server resolves the real supplier"),Commands->GetOpenedService(),static_cast<AActor*>(NPC));
+    auto* Access=Station->GetInventoryStashAccess();
+    if (!TestNotNull(TEXT("Station has an explicit inventory stash endpoint"),Access)) return false;
+    auto* Inventory=Commands->GetTargetInventory();
+    auto* Definition=LoadObject<UPDItemDefinition>(nullptr,TEXT("/Game/PADO/Item/Definition/Consumable/DA_Item_Heal"));
+    if (!TestNotNull(TEXT("Actual stackable item"),Definition)) return false;
+    if (!TestTrue(TEXT("Fixture catalog initialized"),PDCharacterTestUtils::GiveItemCatalog(Body,{Definition}))) return false;
+    const auto Item=FPDItemInstance::MakeNew(Definition->ItemId,1);
+    TestEqual(TEXT("Seed bag for explicit bulk access"),Inventory->ServerAddItem(Item),EPDItemContainerResult::Success);
+    FPDInventoryCommand Bulk;Bulk.Type=EPDInventoryCommandType::StoreAllInStash;Bulk.ExpectedRevision=Inventory->GetRevision();
+    Commands->SubmitCommand(Bulk);
+    TestNotNull(TEXT("Merchant access alone cannot bulk store"),Inventory->GetContainer().FindByInstanceId(Item.InstanceId));
+    TestTrue(TEXT("Storage opens independently over a merchant"),Commands->ServerOpenStash(Access));
+    TestEqual(TEXT("Opening storage preserves merchant"),Commands->GetOpenedService(),static_cast<AActor*>(NPC));
+    Commands->SubmitCommand(Bulk);
+    TestNotNull(TEXT("Explicit open stash permits bulk store"),Inventory->GetStash().FindByInstanceId(Item.InstanceId));
+    Commands->CloseInventoryStorage();
+    TestNull(TEXT("Closing inventory ends its storage access"),Commands->GetOpenedStashAccess());
+    TestEqual(TEXT("Closing inventory preserves merchant endpoint"),Commands->GetOpenedService(),static_cast<AActor*>(NPC));
     Snapshot->Participants[0].bLeaving=true;
     TestFalse(TEXT("Leaving member loses access"),Commands->CanAccessService(*NPC));
     Snapshot->Participants[0].bLeaving=false;

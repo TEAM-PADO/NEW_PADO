@@ -49,6 +49,8 @@ USTRUCT()
 struct FPDInventoryReplicatedState
 {
 	GENERATED_BODY()
+	/** Replicated with restored contents so observers cannot mistake login restoration for acquisition. */
+	UPROPERTY() int32 ProfileRestoreRevision = INDEX_NONE;
 
 	UPROPERTY()
 	FPDItemContainer Container;
@@ -286,6 +288,9 @@ public:
 	/** 인벤토리와 창고를 합한 수량이다. 퀘스트 제출을 할 수 있는지 볼 때 쓴다. */
 	UFUNCTION(BlueprintPure, Category = "PD|Inventory|Stash")
 	int32 CountIncludingStash(FGameplayTag ItemId) const;
+	/** Quest material ownership includes the protected pocket; equipment is never submitted. */
+	UFUNCTION(BlueprintPure, Category = "PD|Inventory|Quest")
+	int32 CountForQuestSubmission(FGameplayTag ItemId) const;
 
 	// ── 서버 API ───────────────────────────────────────────────
 
@@ -345,11 +350,13 @@ public:
 	 * 인벤토리에 없는 종류의 등록은 풀린다(등록은 인벤토리 보유량 기준이다).
 	 */
 	UFUNCTION(BlueprintCallable, BlueprintAuthorityOnly, Category = "PD|Inventory|Snapshot")
-	bool ServerApplySnapshot(const FPDPersonalItemSnapshot& Snapshot, FString& OutError);
+	bool ServerApplySnapshot(const FPDPersonalItemSnapshot& Snapshot, FString& OutError, bool bProfileRestore = false);
+	int32 GetProfileRestoreRevision() const { return State.ProfileRestoreRevision; }
 
 	/**
 	 * 클라이언트 요청을 처리한다. 명령 컴포넌트가 서버에서 부른다.
-	 * Drop은 DropHandler가 바닥 아이템을 만든 뒤에만 인벤토리에서 뺀다. 없으면 NotAllowed다.
+	 * 정거장 버리기는 장비·내용물 전체를 휴지통 사본에 담은 뒤 함께 반영한다.
+	 * 정거장 밖에서는 DropHandler가 바닥 아이템을 만든 뒤에만 인벤토리에서 뺀다.
 	 * 장착칸 조작은 손에 든 무기를 선택에 맞춰 넣고 꺼낸다.
 	 */
 	FPDInventoryCommandResult ServerExecuteCommand(
@@ -412,11 +419,11 @@ public:
 	void HandleQuickslotItemLeftHand(FGameplayTag ItemId);
 
 	/**
-	 * 바닥의 무기를 줍는다. 빈 장착칸이 있으면 장착하고, 손이 비어 있으면 그 칸을 골라
-	 * 이 액터를 그대로 손에 든다. 빈 장착칸이 없으면 인벤토리에 담는다. 담았으면 Success다.
+	 * 바닥 아이템을 빈 호환 장착칸에 넣거나 인벤토리에 담는다. 무기는 손이 비어 있으면
+	 * 그 칸을 골라 이 액터를 그대로 손에 든다.
 	 * bOutHeld가 false면 바닥 액터는 더 쓰지 않으므로 호출자가 없앤다.
 	 */
-	EPDItemContainerResult ServerPickUpWeapon(APDWorldItemActor& Weapon, UPDHeldItemComponent& Hand, bool& bOutHeld);
+	EPDItemContainerResult ServerPickUpWorldItem(APDWorldItemActor& Item, UPDHeldItemComponent& Hand, bool& bOutHeld);
 
 	/**
 	 * 손에 든 장착 무기가 손을 떠났다. 무기 액터가 부른다.
@@ -455,6 +462,8 @@ public:
 	/** NPC server only: validate copies, update both stores once, then notify. No RPC or equipment changes. */
 	EPDItemContainerResult ServerApplyServiceTransaction(const FPDInventoryServiceTransaction& Transaction,
 		bool& bOutDeliveredToStash, TFunction<void()> BeforeNotify = {});
+	/** Same plan as commit, without mutating state. Used by shared quest submission evaluation. */
+	EPDItemContainerResult PreviewServiceTransaction(const FPDInventoryServiceTransaction& Transaction, bool& bOutDeliveredToStash) const;
 
 protected:
 	/** 슬롯 수다. 0이면 제한 없음. 기본값은 가방 없는 기본 휴대량 시험값(8슬롯)이다. */
@@ -474,6 +483,8 @@ protected:
 	int32 StashSlotCapacity = 200;
 
 private:
+	EPDItemContainerResult PlanServiceTransaction(const FPDInventoryServiceTransaction& Transaction,
+		FPDInventoryReplicatedState& OutPlan, bool& bOutDeliveredToStash) const;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	/** PreviousBaseSlotCapacity: Plan.Container를 만든 기본 칸 수. 기본 칸이 바뀔 때만 준다. */
 	EPDItemContainerResult PlanEquipmentStorage(FPDInventoryReplicatedState& Plan, const UPDItemCatalog& Catalog, bool bCheckRemoval = true,
@@ -482,6 +493,11 @@ private:
 	void TakeStoredItems(FPDInventoryReplicatedState& Plan, int32 EquipmentSlot, TArray<FPDItemInstance>& OutItems) const;
 	/** Spawn a complete overflow batch; destroy every created actor if any spawn fails. */
 	bool SpawnStorageOverflow(const TArray<FPDItemInstance>& Items, TArray<APDWorldItemActor*>& OutSpawned) const;
+	/** 정거장 버리기의 원본·목적지를 모두 계획한 뒤 반영한다. 바닥 생성 처리기를 사용하지 않는다. */
+	FPDInventoryCommandResult ExecuteStationDiscard(const FPDInventoryCommand& Command);
+	/** 정거장의 초과 물품도 휴지통에 계획한다. 정거장 밖/빈 목록은 OutTrash=nullptr이다. */
+	EPDItemContainerResult PlanStationTrashItems(const TArray<FPDItemInstance>& Items,
+		UPDLootContainerComponent*& OutTrash, FPDItemContainer& OutPlan, int32 PreferredSlot = INDEX_NONE) const;
 	bool RestoreSnapshotPlan(const FPDPersonalItemSnapshot& Snapshot, FPDInventoryReplicatedState& Plan, FString& OutError) const;
 	void InterruptEquipmentChange();
 	void RevokeEquipmentGrant(FPDEquipmentGrant& Grant);
@@ -521,15 +537,16 @@ private:
 	void CommitContainer(FPDItemContainer&& NewContainer);
 
 	/**
-	 * From(상자·창고)의 장비를 장착칸으로 옮긴다. EquipmentSlot이 INDEX_NONE이면 종류에 맞는 첫 빈 칸이다. 빈 장착칸만
-	 * 되고, 손이 비어 있으면 그 칸을 골라 바로 든다(장착과 같은 규칙).
+	 * Shared equipment transaction for the bag, stash and loot containers. Replacement returns the old item to
+	 * the bag. Callers validate final storage before committing; ordinary loot dragging still requires an empty slot.
 	 */
 	EPDItemContainerResult PlanTakeEquipmentToSlot(
 		FPDItemContainer& From,
 		int32 FromSlot,
 		int32 EquipmentSlot,
 		FPDInventoryReplicatedState& Plan,
-		const UPDItemCatalog& Catalog) const;
+		const UPDItemCatalog& Catalog,
+		bool bAllowSwap = false) const;
 
 	/** 장착칸 조작을 계획 상태에 적용한다. Equip·Unequip·MoveEquipment·DropEquipment(손에 없는 칸)만 다룬다. */
 	EPDItemContainerResult PlanEquipmentCommand(

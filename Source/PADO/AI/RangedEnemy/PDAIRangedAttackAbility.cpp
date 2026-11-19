@@ -121,8 +121,8 @@ void UPDAIRangedAttackAbility::FireOnce()
 		return;
 	}
 
-	// 이번 교전에서 아직 경고하지 않았으면 일반 연발 대신 경고사격을 한다.
-	const bool bWarning = !Enemy->HasFiredWarningShot();
+	// Combat 진입에서 허용한 첫 경고만 실행한다. 새 표적 발견 자체는 경고를 다시 허용하지 않는다.
+	const bool bWarning = Enemy->ShouldFireWarningShot();
 	if (bWarning)
 	{
 		const float MissAngle = GetWeaponSpreadHalfAngle(*Enemy) + WarningShotMissMarginDegrees;

@@ -28,6 +28,7 @@ public:
 protected:
 	virtual void NativeOnActivated() override;
 	virtual void NativeOnDeactivated() override;
+	virtual bool HandleScreenBackAction() override;
 	virtual void NativeDestruct() override;
 	virtual void NativeOnRemovedFromFocusPath(const FFocusEvent& Event) override;
 	virtual UWidget* NativeGetDesiredFocusTarget() const override { return const_cast<UPDKeyCaptureWidget*>(this); }

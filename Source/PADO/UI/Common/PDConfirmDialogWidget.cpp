@@ -75,7 +75,7 @@ void UPDConfirmDialogWidget::NativeTick(const FGeometry& MyGeometry, const float
 	RefreshCountdownText();
 }
 
-bool UPDConfirmDialogWidget::NativeOnHandleBackAction()
+bool UPDConfirmDialogWidget::HandleScreenBackAction()
 {
 	Close(EPDConfirmDialogResult::Cancelled);
 	return true;

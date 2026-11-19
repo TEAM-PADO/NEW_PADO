@@ -4,11 +4,13 @@
 #include "AIController.h"
 #include "PDAICoverTypes.h"
 #include "PADO/AI/Components/PDAITargetSensingComponent.h"
+#include "PADO/AI/Components/PDAISearchSweepComponent.h"
 #include "PDRangedEnemyController.generated.h"
 
 class UAIPerceptionComponent;
 class UPrimitiveComponent;
 class UPDAITargetSensingComponent;
+class UPDAISearchSweepComponent;
 class UStateTreeAIComponent;
 class UEnvQuery;
 struct FEnvQueryResult;
@@ -74,9 +76,26 @@ public:
 		return HasNoiseToInvestigate() && FVector::DistSquared(GetInvestigateLocation(), InvestigationNoiseLocation) > FMath::Square(150.0f);
 	}
 	void ClearInvestigateNoise();
-	bool HasLastSeenLocationToInvestigate() const { return TargetSensing->HasLastSeenLocation(); }
-	FVector GetLastSeenLocation() const { return TargetSensing->GetLastSeenLocation(); }
+	/**
+	 * 목격 위치 조사 경로(StateTree LastSeen)의 입력. 직접 목격한 위치가 있으면 그것을, 없으면 동료가 알려 준 위치를 쓴다.
+	 * 동료 위치는 직접 관측 기록(TargetSensing)에 넣지 않고 따로 보관한다.
+	 */
+	bool HasLastSeenLocationToInvestigate() const { return TargetSensing->HasLastSeenLocation() || bHasAllyAlert; }
+	FVector GetLastSeenLocation() const
+	{
+		return !TargetSensing->HasLastSeenLocation() && bHasAllyAlert ? AllyAlertLocation : TargetSensing->GetLastSeenLocation();
+	}
+	/** 직접 목격 위치와 동료 알림 위치를 함께 소비한다. */
 	void ClearLastSeenInvestigation();
+	/** 동료가 알려 준 위치를 조사하는 중이다(직접 목격 위치가 생기면 그쪽이 우선한다). */
+	bool IsInvestigatingAllyAlert() const { return bHasAllyAlert && !TargetSensing->HasLastSeenLocation(); }
+	FVector GetAllyAlertLocation() const { return AllyAlertLocation; }
+	AActor* GetAllyAlertTarget() const { return AllyAlertTarget.Get(); }
+	/**
+	 * 동료의 직접 발견 알림을 받는다(서버 전용). Target은 신원 확인에만 쓰고, 위치는 SeenLocation으로 고정한다.
+	 * 이미 관측 표적·교전·피격 대응·소리/목격 단서·지원 대응이 있으면 무시한다. 받아들였으면 참이다.
+	 */
+	bool ReceiveAllyAlert(const APawn& Sender, AActor& Target, const FVector& SeenLocation);
 	bool HasHitDirectionToInvestigate() const { return bHasHitDirectionToInvestigate; }
 	FVector GetHitDirectionLocation() const { return HitDirectionLocation; }
 	void RecordHitDirection(AActor* Attacker);
@@ -98,6 +117,17 @@ public:
 	void EndCombatFocus();
 	UFUNCTION(BlueprintCallable, Category="AI Test|Investigation") void BeginInvestigationScan();
 	UFUNCTION(BlueprintCallable, Category="AI Test|Investigation") void EndInvestigationScan();
+
+	/**
+	 * 수색 단계(목격·소리 조사 뒤 살피기, 피격 수색)의 주변 이동을 시작한다(SearchSweep 컴포넌트). 살아 있는 몸에만 시작한다.
+	 * Center(보통 단서 접근을 마친 발밑)는 끝날 때까지 고정이다. 수색 시간은 호출한 상태가 따로 센다.
+	 */
+	void BeginSearchSweep(const FVector& Center);
+	/** 수색 상태의 갱신마다 부른다. 몸이 죽었으면 수색 이동을 끝낸다. */
+	void UpdateSearchSweep(float DeltaSeconds);
+	/** 수색 이동을 끝낸다. 자기 이동 요청이 아직 진행 중일 때만 멈추고, 수색 전 속도로 되돌린다. */
+	void EndSearchSweep();
+	UPDAISearchSweepComponent* GetSearchSweep() const { return SearchSweep; }
 
 	/**
 	 * 사격 판정이 읽는 시점(GetPlayerViewPoint)의 방향만 바꾼다. AI Perception은 눈 시점을 따로 읽으므로 영향이 없다.
@@ -124,6 +154,10 @@ protected:
 	friend class FPDRangedEnemyCoverLifecycleTest;
 	friend class FPDRangedEnemyCoverSelectionTest;
 	friend class FPDRangedEnemyCoverProbeTest;
+	friend class FPDRangedEnemySearchSweepTest;
+	friend class FPDRangedEnemyEngagementTest;
+	friend class FPDRangedEnemyDownedTargetTest;
+	friend class FPDRangedEnemyAllyAlertTest;
 #endif
 	virtual void OnPossess(APawn* InPawn) override;
 	virtual void OnUnPossess() override;
@@ -137,6 +171,8 @@ protected:
 
 	void SelectVisibleTarget();
 	void StartCoverSearch(AActor* Target);
+	void ScheduleCoverQuery(bool bHitCover);
+	void ExecuteCoverQuery(bool bHitCover);
 	void OnCoverQueryFinished(TSharedPtr<FEnvQueryResult> Result);
 	bool TrySelectCoverPair(const FVector& HideCandidate, AActor* Target, FPDAICoverSelection& OutCover,
 		FName& OutFailureReason, float& OutScore) const;
@@ -196,6 +232,9 @@ protected:
 	TObjectPtr<UAIPerceptionComponent> Perception;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="AI Test|Components")
 	TObjectPtr<UPDAITargetSensingComponent> TargetSensing;
+	/** 수색 단계 주변 이동. 반경·속도 등 수색 이동 설정은 이 컴포넌트에서 조절한다. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="AI Test|Components")
+	TObjectPtr<UPDAISearchSweepComponent> SearchSweep;
 
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="AI Test|Target")
 	TObjectPtr<AActor> CurrentTarget;
@@ -206,7 +245,16 @@ protected:
 	/** EQS는 위치 후보만 반환한다. 최종 가림·사선·경로는 C++에서 검사한다. */
 	UPROPERTY(EditDefaultsOnly, Category="AI Test|Cover") TObjectPtr<UEnvQuery> CoverQuery;
 	/** 직선거리순으로 검사하되 경로 점수가 가장 낮은 후보를 선택한다. 0이면 개수 제한이 없다. */
-	UPROPERTY(EditDefaultsOnly, Category="AI Test|Cover", meta=(ClampMin="0")) int32 MaxCoverCandidates = 0;
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Cover", meta=(ClampMin="0")) int32 MaxCoverCandidates = 32;
+	/** EQS 시작을 분산하는 최대 추가 지연. 0이면 분산하지 않는다. */
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Cover", meta=(ClampMin="0.0", Units="s"))
+	float CoverQueryStartJitterSeconds = 0.25f;
+	/** 동일 적의 자동 엄폐 EQS 요청 사이 최소 간격. 수동 엄폐점 검사는 지연하지 않는다. */
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Cover", meta=(ClampMin="0.0", Units="s"))
+	float CoverQueryMinIntervalSeconds = 0.75f;
+	FTimerHandle CombatCoverQueryTimer;
+	FTimerHandle HitCoverQueryTimer;
+	double NextCoverQueryTime = 0.0;
 	UPROPERTY(EditDefaultsOnly, Category="AI Test|Cover", meta=(ClampMin="50.0", Units="cm")) float FireSideStepCm = 180.0f;
 	UPROPERTY(EditDefaultsOnly, Category="AI Test|Cover", meta=(ClampMin="50.0", Units="cm")) float MaxCoverDistanceCm = 2000.0f;
 	/** 기존 StateTree에 저장된 600도 이 속도로 제한한다. 장비의 이동 배율은 유지한다. */
@@ -283,6 +331,19 @@ protected:
 	float InvestigationScanStartTime = 0.0f;
 	FVector InvestigationNoiseLocation = FVector::ZeroVector;
 	float InvestigationScanDirection = -1.0f;
+
+	/** 직접 발견으로 새 교전을 시작할 때 이 반경 안의 원거리 적에게 알린다(발견한 적 위치 기준, 3D 거리). */
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Ally Alert", meta=(ClampMin="0.0", Units="cm"))
+	float AllyAlertRadiusCm = 1500.0f;
+	/** 이번 교전의 첫 알림만 보낸다. 서버에서 주변 원거리 적의 컨트롤러를 직접 호출한다. */
+	void SendAllyAlert(AActor& Target);
+	/** 지원 대응 위치·대상을 지운다(교전 단위 플래그는 적의 EndEngagement가 관리한다). */
+	void ResetAllyAlertResponse();
+	bool bHasAllyAlert = false;
+	/** 알림 당시 동료가 직접 본 위치. 직접 재발견 전까지 바꾸지 않는다. */
+	FVector AllyAlertLocation = FVector::ZeroVector;
+	/** 신원 확인용. 이 참조로 현재 위치를 읽지 않는다. */
+	TWeakObjectPtr<AActor> AllyAlertTarget;
 
 	float ShotSpreadHalfAngle = 0.0f;
 	TWeakObjectPtr<AActor> WarningShotTarget;

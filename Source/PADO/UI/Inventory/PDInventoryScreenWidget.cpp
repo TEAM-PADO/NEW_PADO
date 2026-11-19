@@ -44,7 +44,6 @@ namespace PDInventoryScreen
 {
 	constexpr int32 ItemMenuZOrder = 50;
 	constexpr int32 TooltipZOrder = 60;
-	constexpr float StashScrollbarAllowance = 16.0f;
 }
 
 UPDInventoryScreenWidget::UPDInventoryScreenWidget(const FObjectInitializer& ObjectInitializer)
@@ -136,10 +135,10 @@ void UPDInventoryScreenWidget::NativeOnInitialized()
 	BodyArmorSection = CreateWidget<UPDInventorySectionWidget>(this, SectionClass);
 	BodyArmorGrid = CreateWidget<UPDInventorySlotGridWidget>(this, GridClass);
 	BodyArmorGrid->SetScreen(this);
-	BodyArmorGrid->SetColumnOverride(2);
+	BodyArmorGrid->SetColumnOverride(Presentation.ArmorColumns);
 	BodyArmorSection->SetContent(BodyArmorGrid);
 	BodyArmorSection->SetVisibility(ESlateVisibility::Collapsed);
-	Accessories->AddChildToHorizontalBox(BodyArmorSection)->SetPadding(FMargin(0, 0, 16, 0));
+	Accessories->AddChildToHorizontalBox(BodyArmorSection)->SetPadding(FMargin(0, 0, Presentation.AccessorySectionSpacing, 0));
 	SafePocketSection = CreateWidget<UPDInventorySectionWidget>(this, SectionClass);
 	SafePocketGrid = CreateWidget<UPDInventorySlotGridWidget>(this, GridClass);
 	SafePocketGrid->SetScreen(this);
@@ -169,6 +168,7 @@ void UPDInventoryScreenWidget::NativeOnInitialized()
 			StashTabs = CreateWidget<UPDStashPageTabsWidget>(this, ControlsClass);
 			StashTabs->OnSearchChanged.AddUObject(this, &ThisClass::HandleStashSearchChanged);
 			StashTabs->OnSortRequested.AddUObject(this, &ThisClass::HandleStashSortClicked);
+			StashTabs->OnStoreAllRequested.AddWeakLambda(this, [this] { if (CanIssueItemCommand()) ViewModel->StoreAllInStash(); });
 			StashTabs->SetGridContent(ExternalGrid);
 			ExternalSection->SetContent(StashTabs, true);
 		}
@@ -181,10 +181,11 @@ void UPDInventoryScreenWidget::NativeOnInitialized()
 	}
 }
 
-bool UPDInventoryScreenWidget::NativeOnHandleBackAction()
+bool UPDInventoryScreenWidget::HandleScreenBackAction()
 {
 	if (bInventorySalePending) return true;
-	if (ItemMenu && ItemMenu->IsInViewport()) { HideItemMenu(); SetFocus(); return true; }
+	if (QuantityDialog.IsValid() && QuantityDialog->IsActivated()) { CloseQuantityDialog(); return true; }
+	if (ItemMenu && ItemMenu->IsInViewport()) { HideItemMenu(); return true; }
 	DeactivateWidget();
 	return true;
 }
@@ -200,23 +201,19 @@ FReply UPDInventoryScreenWidget::NativeOnPreviewKeyDown(const FGeometry& InGeome
 	// 버튼(창고 정렬 등)에 초점이 있으면 Tab은 초점 이동으로 먼저 쓰여 화면까지 오지 않는다.
 	// 닫기 키는 버튼까지 내려가기 전에 받는다. 검색칸에 입력하는 동안에는 글자로 둔다.
 	const FKey Key = InKeyEvent.GetKey();
+	if (Key == EKeys::Escape) return Super::NativeOnPreviewKeyDown(InGeometry, InKeyEvent);
 	if (bInventorySalePending) return FReply::Handled();
-	if (Key == EKeys::S && ItemMenu && ItemMenu->IsInViewport())
+	const bool bTyping = HasTextInputFocus();
+	if (Key == EKeys::S && !bTyping && ItemMenu && ItemMenu->IsInViewport())
 	{
 		if (!InKeyEvent.IsRepeat()) ItemMenu->RequestSale();
 		return FReply::Handled();
 	}
-	if (Key == EKeys::Escape && ItemMenu && ItemMenu->IsInViewport())
-	{
-		if (!InKeyEvent.IsRepeat()) { HideItemMenu(); SetFocus(); }
-		return FReply::Handled();
-	}
-	const bool bTyping = StashTabs && StashTabs->IsSearchFocused();
 	if ((Key == EKeys::Tab || Key == EKeys::I) && !bTyping)
 	{
 		if (!InKeyEvent.IsRepeat())
 		{
-			DeactivateWidget();
+			RequestBack();
 		}
 		return FReply::Handled();
 	}
@@ -226,6 +223,7 @@ FReply UPDInventoryScreenWidget::NativeOnPreviewKeyDown(const FGeometry& InGeome
 FReply UPDInventoryScreenWidget::NativeOnKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent)
 {
 	const FKey Key = InKeyEvent.GetKey();
+	if (HasTextInputFocus()) return Super::NativeOnKeyDown(InGeometry, InKeyEvent);
 
 	// 퀵슬롯 키(기본 3~6, 재지정한 키를 따른다)는 등록이다. 우클릭 메뉴가 열려 있으면 그 아이템,
 	// 아니면 커서 아래 가방 아이템, 그것도 없으면 선택한 아이템이다.
@@ -246,16 +244,16 @@ FReply UPDInventoryScreenWidget::NativeOnKeyDown(const FGeometry& InGeometry, co
 				const FPDItemInstance MenuItem = ItemMenu->GetItem();
 				const int32 MenuSlot = ItemMenu->GetSlotIndex();
 				HideItemMenu();
-				RequestRegisterQuickslot(MenuItem, MenuSlot, Quickslot);
+				RequestItemAction(EPDItemAction::RegisterQuickslot, MenuItem, MenuSlot, EPDInventoryLocation::Inventory, Quickslot);
 			}
 		}
 		else if (const FPDItemInstance* Hovered = FindHoveredBagItem(HoveredSlot))
 		{
-			RequestRegisterQuickslot(*Hovered, HoveredSlot, Quickslot);
+			RequestItemAction(EPDItemAction::RegisterQuickslot, *Hovered, HoveredSlot, EPDInventoryLocation::Inventory, Quickslot);
 		}
-		else if (const FPDItemInstance* Selected = FindSelectedItem())
+		else if (const FPDItemInstance* Selected = ViewModel->GetSelectedLocation() == EPDInventoryLocation::Inventory ? FindSelectedItem() : nullptr)
 		{
-			RequestRegisterQuickslot(*Selected, ViewModel->SelectedSlotIndex, Quickslot);
+			RequestItemAction(EPDItemAction::RegisterQuickslot, *Selected, ViewModel->SelectedSlotIndex, EPDInventoryLocation::Inventory, Quickslot);
 		}
 		return FReply::Handled();
 	}
@@ -265,7 +263,7 @@ FReply UPDInventoryScreenWidget::NativeOnKeyDown(const FGeometry& InGeometry, co
 	{
 		if (!InKeyEvent.IsRepeat())
 		{
-			DeactivateWidget();
+			RequestBack();
 		}
 		return FReply::Handled();
 	}
@@ -310,6 +308,7 @@ UPDInventoryDragDropOperation* UPDInventoryScreenWidget::BeginDrag(
 	const bool bFromEquipment,
 	const bool bFromContainer)
 {
+	QuickTransferPress.Reset();
 	if (!GetInventory() || IsRequestPending() || (bFromContainer && !HasExternal()))
 	{
 		return nullptr;
@@ -323,6 +322,9 @@ UPDInventoryDragDropOperation* UPDInventoryScreenWidget::BeginDrag(
 	Operation->SourceSlot = SourceSlot;
 	Operation->bFromEquipment = bFromEquipment;
 	Operation->bFromContainer = bFromContainer;
+	Operation->SourceLocation = bFromEquipment ? EPDInventoryLocation::Equipment : bFromContainer
+		? (IsStashOpen() ? EPDInventoryLocation::Stash : EPDInventoryLocation::LootContainer) : EPDInventoryLocation::Inventory;
+	Operation->SourceContainer = bFromContainer && !IsStashOpen() ? GetOpenedContainer() : nullptr;
 	Operation->Pivot = EDragPivot::CenterCenter;
 	Operation->OnDragCancelled.AddDynamic(this, &ThisClass::HandleDragCancelled);
 
@@ -347,7 +349,7 @@ void UPDInventoryScreenWidget::HandleDragCancelled(UDragDropOperation* InOperati
 		return;
 	}
 
-	if (HasCurrentView()) ViewModel->SubmitDrop(Operation->Item, Operation->SourceSlot, Operation->bFromEquipment, Operation->Item.Quantity);
+	if (CanIssueItemCommand()) ViewModel->SubmitDrop(Operation->Item, Operation->SourceSlot, Operation->bFromEquipment, Operation->Item.Quantity);
 }
 
 bool UPDInventoryScreenWidget::PrepareItemMenu(const FVector2D& ScreenPosition, FVector2D& OutViewportPosition)
@@ -368,6 +370,7 @@ bool UPDInventoryScreenWidget::PrepareItemMenu(const FVector2D& ScreenPosition, 
 	// 위젯 트리는 화면에 올릴 때 만들어지므로 먼저 올린 뒤 내용을 채운다.
 	if (!ItemMenu->IsInViewport())
 	{
+		CapturePopupFocus();
 		ItemMenu->AddToPlayerScreen(PDInventoryScreen::ItemMenuZOrder);
 	}
 
@@ -383,11 +386,7 @@ void UPDInventoryScreenWidget::HideItemMenu()
 	{
 		ItemMenu->RemoveFromParent();
 
-		// 메뉴 버튼이 가져간 초점을 돌려받아야 Tab·I로 닫을 수 있다.
-		if (IsActivated())
-		{
-			SetFocus();
-		}
+		RestorePopupFocus();
 	}
 }
 
@@ -424,7 +423,7 @@ void UPDInventoryScreenWidget::UpdateStashColumns(const FGeometry& ScreenGeometr
 	const float PanelRight = PanelLeft + PanelGeometry.GetAbsoluteSize().X;
 	const float GridLeft = GridGeometry.GetAbsolutePosition().X;
 	const float Inset = FMath::Max(0.0f, GridLeft - PanelLeft);
-	const float Available = (PanelRight - GridLeft - Inset) / GridGeometry.Scale - PDInventoryScreen::StashScrollbarAllowance;
+	const float Available = (PanelRight - GridLeft - Inset) / GridGeometry.Scale - PDInventoryUI::GetPresentation(this).StashScrollbarAllowance;
 	// Child geometry can lag a viewport resize by one frame. Cache the measured
 	// usable width, so the following layout pass can correct the column count.
 	if (FMath::IsNearlyEqual(Available, StashColumnsAvailableWidth, 1.0f)) return;
@@ -444,7 +443,7 @@ bool UPDInventoryScreenWidget::CanDropOnInventorySlot(
 	const int32 TargetSlot,
 	const bool bForceSwap) const
 {
-	return HasCurrentView() && ViewModel->CanDropOnInventorySlot(Operation.GetIntent(), TargetSlot, bForceSwap);
+	return CanIssueItemCommand() && ViewModel->CanDropOnInventorySlot(Operation.GetIntent(), TargetSlot, bForceSwap);
 }
 
 bool UPDInventoryScreenWidget::DropOnInventorySlot(
@@ -452,31 +451,31 @@ bool UPDInventoryScreenWidget::DropOnInventorySlot(
 	const int32 TargetSlot,
 	const bool bForceSwap)
 {
-	return HasCurrentView() && ViewModel->DropOnInventorySlot(Operation.GetIntent(), TargetSlot, bForceSwap);
+	return CanIssueItemCommand() && ViewModel->DropOnInventorySlot(Operation.GetIntent(), TargetSlot, bForceSwap);
 }
 
 bool UPDInventoryScreenWidget::CanDropOnSafePocket(const UPDInventoryDragDropOperation& Operation) const
 {
-	return HasCurrentView() && ViewModel->CanDropOnSafePocket(Operation.GetIntent());
+	return CanIssueItemCommand() && ViewModel->CanDropOnSafePocket(Operation.GetIntent());
 }
 
 bool UPDInventoryScreenWidget::DropOnSafePocket(UPDInventoryDragDropOperation& Operation, bool bForceSwap)
 {
-	return HasCurrentView() && ViewModel->DropOnSafePocket(Operation.GetIntent(), bForceSwap);
+	return CanIssueItemCommand() && ViewModel->DropOnSafePocket(Operation.GetIntent(), bForceSwap);
 }
 
 bool UPDInventoryScreenWidget::CanDropOnEquipmentSlot(
 	const UPDInventoryDragDropOperation& Operation,
 	const int32 EquipmentSlot) const
 {
-	return HasCurrentView() && ViewModel->CanDropOnEquipmentSlot(Operation.GetIntent(), EquipmentSlot);
+	return CanIssueItemCommand() && ViewModel->CanDropOnEquipmentSlot(Operation.GetIntent(), EquipmentSlot);
 }
 
 bool UPDInventoryScreenWidget::DropOnEquipmentSlot(
 	UPDInventoryDragDropOperation& Operation,
 	const int32 EquipmentSlot)
 {
-	return HasCurrentView() && ViewModel->DropOnEquipmentSlot(Operation.GetIntent(), EquipmentSlot);
+	return CanIssueItemCommand() && ViewModel->DropOnEquipmentSlot(Operation.GetIntent(), EquipmentSlot);
 }
 
 bool UPDInventoryScreenWidget::CanDropOnContainerSlot(
@@ -484,7 +483,7 @@ bool UPDInventoryScreenWidget::CanDropOnContainerSlot(
 	const int32 ContainerSlot,
 	const bool bForceSwap) const
 {
-	return HasCurrentView() && ViewModel->CanDropOnContainerSlot(Operation.GetIntent(), ContainerSlot, bForceSwap);
+	return CanIssueItemCommand() && ViewModel->CanDropOnContainerSlot(Operation.GetIntent(), ContainerSlot, bForceSwap);
 }
 
 bool UPDInventoryScreenWidget::DropOnContainerSlot(
@@ -492,12 +491,12 @@ bool UPDInventoryScreenWidget::DropOnContainerSlot(
 	const int32 ContainerSlot,
 	const bool bForceSwap)
 {
-	return HasCurrentView() && ViewModel->DropOnContainerSlot(Operation.GetIntent(), ContainerSlot, bForceSwap);
+	return CanIssueItemCommand() && ViewModel->DropOnContainerSlot(Operation.GetIntent(), ContainerSlot, bForceSwap);
 }
 
 bool UPDInventoryScreenWidget::DropOnFilteredStash(UPDInventoryDragDropOperation& Operation)
 {
-	return HasCurrentView() && ViewModel->DropOnFilteredStash(Operation.GetIntent());
+	return CanIssueItemCommand() && ViewModel->DropOnFilteredStash(Operation.GetIntent());
 }
 
 bool UPDInventoryScreenWidget::IsItemSelected(const FPDItemInstance& Item, const int32 SlotIndex) const
@@ -512,54 +511,110 @@ bool UPDInventoryScreenWidget::MoveStashPage(const int32 Step)
 
 void UPDInventoryScreenWidget::WithdrawSafePocket(const FPDItemInstance& Item, bool bChooseQuantity)
 {
-	if (HasCurrentView()) ViewModel->WithdrawSafePocket(Item, bChooseQuantity);
+	if (CanIssueItemCommand()) ViewModel->WithdrawSafePocket(Item, bChooseQuantity);
 }
 
 void UPDInventoryScreenWidget::QuickMove(const FPDItemInstance& Item, const int32 SlotIndex, const bool bFromContainer)
 {
 	// The source tile may disappear before Slate sends a mouse-leave event.
 	HideTooltip();
-	if (HasCurrentView()) ViewModel->QuickMove(Item, SlotIndex, bFromContainer);
+	if (CanIssueItemCommand()) ViewModel->QuickMove(Item, SlotIndex, bFromContainer);
 }
 
 void UPDInventoryScreenWidget::RequestHold(const int32 EquipmentSlot)
 {
-	if (HasCurrentView()) ViewModel->RequestHold(EquipmentSlot);
+	if (CanIssueItemCommand()) ViewModel->RequestHold(EquipmentSlot);
+}
+
+FReply UPDInventoryScreenWidget::HandleItemLeftPress(UUserWidget& Source, const FPDItemInstance& Item,
+	const int32 SlotIndex, const EPDInventoryLocation Location, const FPointerEvent& Event, const bool bDoubleClick)
+{
+	QuickTransferPress.Reset();
+	HideItemMenu();
+	// Slate can deliver a double click to a neighbouring tile. Only move the same item the first click selected.
+	const bool bQuickDoubleClick = bDoubleClick && !Event.IsControlDown() && !Event.IsAltDown() && !Event.IsCommandDown()
+		&& IsItemSelected(Item, SlotIndex) && ViewModel->GetSelectedLocation() == Location;
+	if (Event.IsShiftDown() || bQuickDoubleClick)
+	{
+		if (!CanIssueItemCommand()) return FReply::Handled();
+		// Drag takes precedence. Commit the shortcut only if the button is released on the same tile.
+		QuickTransferPress = FQuickTransferPress{&Source, Item.InstanceId, SlotIndex, Location, Event.GetUserIndex(), Event.GetPointerIndex()};
+		const auto Slate = Source.TakeWidget();
+		return FReply::Handled().CaptureMouse(Slate).DetectDrag(Slate, EKeys::LeftMouseButton);
+	}
+	SelectItem(Item, SlotIndex, Location);
+	return FReply::Handled().DetectDrag(Source.TakeWidget(), EKeys::LeftMouseButton);
+}
+
+FReply UPDInventoryScreenWidget::HandleItemLeftRelease(const UUserWidget& Source, const FPDItemInstance& Item,
+	const int32 SlotIndex, const EPDInventoryLocation Location, const FGeometry& Geometry, const FPointerEvent& Event)
+{
+	if (!QuickTransferPress || QuickTransferPress->Source.Get() != &Source
+		|| QuickTransferPress->UserIndex != Event.GetUserIndex() || QuickTransferPress->PointerIndex != Event.GetPointerIndex())
+	{
+		return FReply::Unhandled();
+	}
+	const FQuickTransferPress Press = QuickTransferPress.GetValue();
+	QuickTransferPress.Reset();
+	if (Press.ItemId == Item.InstanceId && Press.SlotIndex == SlotIndex && Press.Location == Location
+		&& Geometry.IsUnderLocation(Event.GetScreenSpacePosition()))
+	{
+		RequestQuickTransfer(Item, SlotIndex, Location);
+	}
+	return FReply::Handled().ReleaseMouseCapture();
+}
+
+void UPDInventoryScreenWidget::CancelItemPress(const UUserWidget& Source)
+{
+	if (QuickTransferPress && QuickTransferPress->Source.Get() == &Source) QuickTransferPress.Reset();
+}
+
+void UPDInventoryScreenWidget::RequestQuickTransfer(const FPDItemInstance& Item, int32 SlotIndex, EPDInventoryLocation Source)
+{
+	if (!CanIssueItemCommand()) return;
+	HideItemMenu(); HideTooltip();
+	ViewModel->RequestQuickTransfer(Item, SlotIndex, Source);
 }
 
 void UPDInventoryScreenWidget::RequestEquip(const FPDItemInstance& Item, const int32 InventorySlot)
 {
-	if (HasCurrentView()) ViewModel->RequestEquip(Item, InventorySlot);
+	if (CanIssueItemCommand()) ViewModel->RequestEquip(Item, InventorySlot);
 }
 
 void UPDInventoryScreenWidget::RequestUnequip(const FPDItemInstance& Item, const int32 EquipmentSlot)
 {
-	if (HasCurrentView()) ViewModel->RequestUnequip(Item, EquipmentSlot);
+	if (CanIssueItemCommand()) ViewModel->RequestUnequip(Item, EquipmentSlot);
 }
 
 void UPDInventoryScreenWidget::RequestSplit(const FPDItemInstance& Item, const int32 InventorySlot)
 {
-	if (HasCurrentView()) ViewModel->RequestSplit(Item, InventorySlot);
+	if (CanIssueItemCommand()) ViewModel->RequestSplit(Item, InventorySlot);
 }
 
 void UPDInventoryScreenWidget::RequestStashSplit(const FPDItemInstance& Item, const int32 StashSlot)
 {
-	if (HasCurrentView()) ViewModel->RequestStashSplit(Item, StashSlot);
+	if (CanIssueItemCommand()) ViewModel->RequestStashSplit(Item, StashSlot);
 }
 
 void UPDInventoryScreenWidget::RequestDrop(const FPDItemInstance& Item, const int32 SlotIndex, const bool bEquipment)
 {
-	if (HasCurrentView()) ViewModel->RequestDrop(Item, SlotIndex, bEquipment);
+	if (CanIssueItemCommand()) ViewModel->RequestDrop(Item, SlotIndex, bEquipment);
 }
 
 void UPDInventoryScreenWidget::RequestUnloadAmmo(const FPDItemInstance& Item,int32 SourceIndex,bool bStash)
 {
-	if(HasCurrentView()) ViewModel->RequestUnloadAmmo(Item,SourceIndex,bStash);
+	if(CanIssueItemCommand()) ViewModel->RequestUnloadAmmo(Item,SourceIndex,bStash);
+}
+
+void UPDInventoryScreenWidget::RequestItemAction(const EPDItemAction Action, const FPDItemInstance& Item,
+	const int32 SlotIndex, const EPDInventoryLocation Location, const int32 Quickslot)
+{
+	if (CanIssueItemCommand()) ViewModel->RequestItemAction(Action, Item, SlotIndex, Location, Quickslot);
 }
 
 void UPDInventoryScreenWidget::RequestStashDrop(const FPDItemInstance& Item, const int32 StashSlot)
 {
-	if (HasCurrentView()) ViewModel->RequestStashDrop(Item, StashSlot);
+	if (CanIssueItemCommand()) ViewModel->RequestStashDrop(Item, StashSlot);
 }
 
 void UPDInventoryScreenWidget::RefreshStationStorageButton()
@@ -573,22 +628,22 @@ void UPDInventoryScreenWidget::RequestRegisterQuickslot(
 	const int32 InventorySlot,
 	const int32 Quickslot)
 {
-	if (HasCurrentView()) ViewModel->RequestRegisterQuickslot(Item, InventorySlot, Quickslot);
+	if (CanIssueItemCommand()) ViewModel->RequestRegisterQuickslot(Item, InventorySlot, Quickslot);
 }
 
 void UPDInventoryScreenWidget::RequestUnregisterQuickslot(const int32 Quickslot)
 {
-	if (HasCurrentView()) ViewModel->RequestUnregisterQuickslot(Quickslot);
+	if (CanIssueItemCommand()) ViewModel->RequestUnregisterQuickslot(Quickslot);
 }
 
 void UPDInventoryScreenWidget::RequestUse(const FPDItemInstance& Item, const int32 InventorySlot)
 {
-	if (HasCurrentView()) ViewModel->RequestUse(Item, InventorySlot);
+	if (CanIssueItemCommand()) ViewModel->RequestUse(Item, InventorySlot);
 }
 
-void UPDInventoryScreenWidget::SelectItem(const FPDItemInstance& Item, const int32 SlotIndex)
+void UPDInventoryScreenWidget::SelectItem(const FPDItemInstance& Item, const int32 SlotIndex, EPDInventoryLocation Location)
 {
-	if (HasCurrentView()) ViewModel->SelectItem(Item, SlotIndex);
+	if (HasCurrentView()) ViewModel->SelectItem(Item, SlotIndex, Location);
 }
 
 void UPDInventoryScreenWidget::ClearItemSelection()
@@ -625,6 +680,7 @@ void UPDInventoryScreenWidget::EnsureViewModel()
 	ViewModel->OnDataChanged.AddUObject(this, &ThisClass::ApplyViewData);
 	ViewModel->OnSelectionChanged.AddUObject(this, &ThisClass::RefreshSelection);
 	ViewModel->OnInteractionInvalidated.AddUObject(this, &ThisClass::HideItemMenu);
+	ViewModel->OnInteractionInvalidated.AddUObject(this, &ThisClass::HideTooltip);
 	ViewModel->OnContainerItemRevealed.AddUObject(this, &ThisClass::HandleContainerRevealed);
 	ViewModel->OnQuantityRequested.AddUObject(this, &ThisClass::HandleQuantityRequest);
 	ViewModel->OnQuantityDismissed.AddUObject(this, &ThisClass::CloseQuantityDialog);
@@ -655,6 +711,7 @@ void UPDInventoryScreenWidget::NativeConstruct()
 
 void UPDInventoryScreenWidget::NativeDestruct()
 {
+	QuickTransferPress.Reset();
 	EndInventorySale(FText::GetEmpty(), false);
 	CloseQuantityDialog();
 	if (ViewModel) ViewModel->EndView(ViewSession);
@@ -680,6 +737,7 @@ void UPDInventoryScreenWidget::NativeOnActivated()
 
 void UPDInventoryScreenWidget::NativeOnDeactivated()
 {
+	QuickTransferPress.Reset();
 	EndInventorySale(FText::GetEmpty(), false);
 	DepartureReadyAction.Unbind();
 	bDepartureReview = false;
@@ -719,6 +777,8 @@ void UPDInventoryScreenWidget::NativeTick(const FGeometry& MyGeometry, const flo
 	Super::NativeTick(MyGeometry, DeltaTime);
 	if (HasCurrentView()) ViewModel->Advance(DeltaTime);
 	AdvanceInventorySale(DeltaTime);
+	// Pending state gates commands, not the visual enabled state of the entire work area.
+	if (StashTabs) StashTabs->SetBulkStoreState(IsStashOpen(), !IsRequestPending() && GetInventory() && !GetInventory()->GetContainer().IsEmpty());
 	UpdateStashColumns(MyGeometry);
 	UpdateAuthoredLayout(MyGeometry);
 	if (bTooltipVisible && Tooltip)
@@ -758,6 +818,8 @@ int32 UPDInventoryScreenWidget::GetStashPage() const
 void UPDInventoryScreenWidget::ApplyViewData(const bool bExternalOnly)
 {
 	if (!HasCurrentView()) return;
+	HideItemMenu();
+	RefreshTooltip();
 	RefreshStationStorageButton();
 	const auto& Data = ViewModel->ViewData;
 	if (!bExternalOnly)
@@ -785,7 +847,7 @@ void UPDInventoryScreenWidget::ApplyViewData(const bool bExternalOnly)
 	// Keep the authored stash frame steady while the sale temporarily owns the service endpoint.
 	if (bInventorySalePending || !Widget_ExternalInventory || !ExternalGrid) return;
 	if (UWidget* StashPanel = GetWidgetFromName(TEXT("InventoryStashPanel")))
-		StashPanel->SetVisibility(Data.bShowExternal ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+		StashPanel->SetVisibility(Data.bShowExternal ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Hidden);
 	Widget_ExternalInventory->SetVisibility(Data.bShowExternal ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
 	Widget_ExternalInventory->SetPanelTitle(Data.ExternalTitle);
 	if (ExternalSection) ExternalSection->SetSectionTitle(Data.ExternalSectionTitle);
@@ -847,7 +909,7 @@ void UPDInventoryScreenWidget::UpdateAuthoredLayout(const FGeometry& Geometry)
 	if (bCompactAuthoredLayout.IsSet() && bCompactAuthoredLayout.GetValue() == bCompact) return;
 	bCompactAuthoredLayout = bCompact;
 	const FVector Widths = bCompact ? CompactColumnWidths : WideColumnWidths;
-	Widget_EquipmentPanel->SetColumnCount(bCompact ? 2 : 3);
+	Widget_EquipmentPanel->SetColumnCount(bCompact ? CompactEquipmentColumns : WideEquipmentColumns);
 	const TCHAR* Hosts[] = {TEXT("InventoryEquipmentWidth1080"), TEXT("InventoryCarriedWidth1080"), TEXT("InventoryUtilityWidth1080")};
 	for (int32 Index = 0; Index < 3; ++Index)
 		if (auto* Host = Cast<USizeBox>(GetWidgetFromName(Hosts[Index])); Host && Widths[Index] > 0.f) Host->SetWidthOverride(Widths[Index]);
@@ -863,6 +925,8 @@ void UPDInventoryScreenWidget::RefreshSelection()
 	if (BagGrid) BagGrid->RefreshSelection();
 	if (BackpackGrid) BackpackGrid->RefreshSelection();
 	if (BodyArmorGrid) BodyArmorGrid->RefreshSelection();
+	if (SafePocketGrid) SafePocketGrid->RefreshSelection();
+	if (ExternalGrid) ExternalGrid->RefreshSelection();
 	const FPDItemInstance* Selected = FindSelectedItem();
 	const FPDItemTooltipData Info = Selected ? PDItemPresentation::MakeTooltip(this, *Selected) : FPDItemTooltipData();
 	const auto SetSummary = [this](const TCHAR* Name, const FText& Text)
@@ -884,7 +948,7 @@ void UPDInventoryScreenWidget::HandleStashSearchChanged(const FText& Text)
 
 void UPDInventoryScreenWidget::HandleStashSortClicked()
 {
-	if (HasCurrentView()) ViewModel->SortStash();
+	if (CanIssueItemCommand()) ViewModel->SortStash();
 }
 
 void UPDInventoryScreenWidget::HandleContainerRevealed(const FPDItemInstance& Item, const bool bHighlight)
@@ -905,21 +969,43 @@ void UPDInventoryScreenWidget::HandleContainerRevealed(const FPDItemInstance& It
 
 void UPDInventoryScreenWidget::ShowItemMenu(const FPDItemInstance& Item, const int32 SlotIndex, const bool bEquipment, const FVector2D& ScreenPosition)
 {
-	FVector2D Position;
-	if (!GetInventory() || IsRequestPending() || !PrepareItemMenu(ScreenPosition, Position)) return;
-	ItemMenu->Configure(this, Item, SlotIndex, bEquipment, bEquipment && ViewModel->IsHeldEquipment(SlotIndex),
-		bEquipment ? INDEX_NONE : ViewModel->FindQuickslot(Item), Position);
+	ShowItemMenuAtLocation(Item, SlotIndex, bEquipment ? EPDInventoryLocation::Equipment : EPDInventoryLocation::Inventory, ScreenPosition);
 }
 
 void UPDInventoryScreenWidget::ShowStashItemMenu(const FPDItemInstance& Item, const int32 StashSlot, const FVector2D& ScreenPosition)
 {
-	FVector2D Position;
-	if (!GetInventory() || IsRequestPending() || !PrepareItemMenu(ScreenPosition, Position)) return;
-	ItemMenu->ConfigureForStash(this, Item, StashSlot, Position);
+	ShowItemMenuAtLocation(Item, StashSlot, EPDInventoryLocation::Stash, ScreenPosition);
 }
 
-void UPDInventoryScreenWidget::ShowTooltip(const FPDItemInstance& Item)
+void UPDInventoryScreenWidget::ShowItemMenuAtLocation(const FPDItemInstance& Item, const int32 SlotIndex,
+	const EPDInventoryLocation Location, const FVector2D& ScreenPosition)
 {
+	FVector2D Position;
+	if (!HasCurrentView() || !GetInventory() || IsRequestPending()) return;
+	if (Location == EPDInventoryLocation::Stash && !IsStashOpen()) return;
+	if (Location == EPDInventoryLocation::LootContainer)
+	{
+		const auto* Container = GetOpenedContainer();
+		const auto* Controller = GetOwningPlayer();
+		if (!Container || !Container->IsRevealedFor(Controller ? Controller->PlayerState.Get() : nullptr, Item.InstanceId)) return;
+	}
+	if (!PrepareItemMenu(ScreenPosition, Position)) return;
+	ItemMenu->ConfigureForLocation(this, Item, SlotIndex, Location, Position,
+		Location == EPDInventoryLocation::Equipment && ViewModel->IsHeldEquipment(SlotIndex),
+		Location == EPDInventoryLocation::Inventory ? ViewModel->FindQuickslot(Item) : INDEX_NONE);
+}
+
+void UPDInventoryScreenWidget::ShowTooltip(const FPDItemInstance& Item, const EPDInventoryLocation Location)
+{
+	if (!HasCurrentView() || !GetInventory()) return;
+	if (Location == EPDInventoryLocation::Stash && !IsStashOpen()) return;
+	if (Location == EPDInventoryLocation::LootContainer)
+	{
+		const auto* Container = GetOpenedContainer();
+		const auto* Controller = GetOwningPlayer();
+		if (!Container || !Container->GetContainer().FindByInstanceId(Item.InstanceId)
+			|| !Container->IsRevealedFor(Controller ? Controller->PlayerState.Get() : nullptr, Item.InstanceId)) return;
+	}
 	// A hovered slot can receive another enter event while the modal is being mounted.
 	if (IsRequestPending() || (QuantityDialog.IsValid() && QuantityDialog->IsActivated())) return;
 	if (ItemMenu && ItemMenu->IsInViewport()) return;
@@ -930,12 +1016,55 @@ void UPDInventoryScreenWidget::ShowTooltip(const FPDItemInstance& Item)
 		Tooltip = CreateWidget<UPDItemTooltipWidget>(this, Class);
 	}
 	if (!Tooltip->IsInViewport()) Tooltip->AddToPlayerScreen(PDInventoryScreen::TooltipZOrder);
-	Tooltip->Configure(Item, HasCurrentView() ? ViewModel->FindQuickslot(Item) : INDEX_NONE);
+	const bool bExternal = Location == EPDInventoryLocation::Stash || Location == EPDInventoryLocation::LootContainer;
+	TooltipItem = Item;
+	TooltipLocation = Location;
+	const auto* Row = FindTooltipRow();
+	TooltipSlot = Row ? Row->SlotIndex : INDEX_NONE;
+	TooltipQuickslot = Location == EPDInventoryLocation::Inventory ? ViewModel->FindQuickslot(Item) : INDEX_NONE;
+	TooltipExternalTitle = bExternal ? ViewModel->ViewData.ExternalTitle : FText::GetEmpty();
+	TooltipQuickTransferHint = ViewModel->GetQuickTransferHint(Item, Location);
+	Tooltip->ConfigureForLocation(Item, Location, TooltipQuickslot, TooltipExternalTitle, TooltipQuickTransferHint);
 	Tooltip->BeginEntrance();
 	Tooltip->SetVisibility(ESlateVisibility::HitTestInvisible);
 	Tooltip->ForceLayoutPrepass();
 	Tooltip->PositionAtCursor(UWidgetLayoutLibrary::GetMousePositionOnViewport(this), UWidgetLayoutLibrary::GetViewportWidgetGeometry(this).GetLocalSize());
 	bTooltipVisible = true;
+}
+
+const FPDInventoryItemViewData* UPDInventoryScreenWidget::FindTooltipRow() const
+{
+	if (!HasCurrentView()) return nullptr;
+	const auto& Data = ViewModel->ViewData;
+	const auto Find = [this](const auto& Rows)
+	{
+		return Rows.FindByPredicate([this](const auto& Row) { return Row.SourceItem.InstanceId == TooltipItem.InstanceId; });
+	};
+	if (TooltipLocation == EPDInventoryLocation::Equipment) return Find(Data.Equipment);
+	if (TooltipLocation == EPDInventoryLocation::SafePocket) return Find(Data.SafePocket.Items);
+	if (TooltipLocation != EPDInventoryLocation::Inventory)
+		return Data.bShowExternal && Data.External.Location == TooltipLocation ? Find(Data.External.Items) : nullptr;
+	if (auto* Row = Find(Data.Bag.Items)) return Row;
+	if (Data.bShowBackpack) if (auto* Row = Find(Data.Backpack.Items)) return Row;
+	return Data.bShowBodyArmor ? Find(Data.BodyArmor.Items) : nullptr;
+}
+
+void UPDInventoryScreenWidget::RefreshTooltip()
+{
+	if (!bTooltipVisible || !Tooltip) return;
+	const auto* Row = FindTooltipRow();
+	if (!Row || Row->bUnrevealed || Row->SlotIndex != TooltipSlot) { HideTooltip(); return; }
+	const int32 Quickslot = TooltipLocation == EPDInventoryLocation::Inventory ? Row->Quickslot : INDEX_NONE;
+	const bool bExternal = TooltipLocation == EPDInventoryLocation::Stash || TooltipLocation == EPDInventoryLocation::LootContainer;
+	const FText Title = bExternal ? ViewModel->ViewData.ExternalTitle : FText::GetEmpty();
+	const FText QuickTransferHint = ViewModel->GetQuickTransferHint(Row->SourceItem, TooltipLocation);
+	if (TooltipItem == Row->SourceItem && TooltipQuickslot == Quickslot
+		&& TooltipExternalTitle.EqualTo(Title) && TooltipQuickTransferHint.EqualTo(QuickTransferHint)) return;
+	TooltipItem = Row->SourceItem;
+	TooltipQuickslot = Quickslot;
+	TooltipExternalTitle = Title;
+	TooltipQuickTransferHint = QuickTransferHint;
+	Tooltip->ConfigureForLocation(TooltipItem, TooltipLocation, Quickslot, Title, QuickTransferHint);
 }
 
 const FPDItemInstance* UPDInventoryScreenWidget::FindHoveredBagItem(int32& OutSlot) const
@@ -963,11 +1092,13 @@ void UPDInventoryScreenWidget::HandleQuantityRequest(const FPDInventoryQuantityR
 	const auto* Player = GetOwningLocalPlayer();
 	UPDUISubsystem* UI = Player ? Player->GetSubsystem<UPDUISubsystem>() : nullptr;
 	const auto Class = GetDefault<UPDInventoryUISettings>()->QuantityDialogClass.LoadSynchronous();
+	CapturePopupFocus();
 	UPDQuantityDialogWidget* Dialog = UI && Class ? Cast<UPDQuantityDialogWidget>(UI->PushWidgetToLayer(EPDUILayer::Modal, Class)) : nullptr;
 	if (!Dialog)
 	{
 		UE_LOG(LogPDUI, Error, TEXT("Cannot open the configured inventory quantity WBP."));
 		ViewModel->CancelQuantity(Prompt.Id);
+		RestorePopupFocus();
 		return;
 	}
 	const TWeakObjectPtr<UPDInventoryViewModel> WeakModel(ViewModel);
@@ -986,4 +1117,5 @@ void UPDInventoryScreenWidget::CloseQuantityDialog()
 	QuantityDialog.Reset();
 	if (Dialog && Dialog->IsActivated()) Dialog->Cancel();
 	if (ViewModel && Id) ViewModel->CancelQuantity(Id);
+	if (Dialog || Id) RestorePopupFocus();
 }

@@ -19,6 +19,7 @@
 #include "Engine/TextureRenderTarget2D.h"
 #include "Framework/Application/SlateApplication.h"
 #include "InputCoreTypes.h"
+#include "Input/HittestGrid.h"
 #include "Layout/WidgetPath.h"
 #include "Slate/WidgetRenderer.h"
 #include "Widgets/SNullWidget.h"
@@ -81,6 +82,7 @@ namespace PDDesignF
 			if (!bRegistered) World->AddController(Controller);
 			Screen->SetPlayerContext(FLocalPlayerContext(Controller));
 			Window->SetContent(Slate.ToSharedRef());
+			Window->SetAllowFastUpdate(false);
 			PreviousFocus = FSlateApplication::Get().GetKeyboardFocusedWidget();
 			FSlateApplication::Get().RegisterVirtualWindow(Window);
 		}
@@ -100,6 +102,8 @@ namespace PDDesignF
 			for (int32 I=0; I<3; ++I)
 			{
 				++GFrameCounter;
+				FSlateApplication::Get().InvalidateAllWidgets(true);
+				Window->InvalidateRootChildOrder(); Window->InvalidateRootLayout(); Window->ProcessWindowInvalidation();
 				Renderer.DrawWindow(Target.Get(),Window->GetHittestGrid(),Window,Scale,Size,.016f);
 			}
 		}
@@ -213,18 +217,27 @@ bool FPDDesignFInputTest::RunTest(const FString& Case)
 	{
 		struct FSize { FVector2D Size; float Scale; };
 		const FSize Sizes[]={{{1280,720},1.f},{{1280,720},1.5f},{{1920,1080},.75f},{{1920,1080},1.f},{{1920,1080},1.5f},{{2560,1440},1.25f}};
-		const auto Fits=[&](UWidget* Widget,const FSize& V,const TCHAR* Label)
+		const auto Fits=[&](UWidget* Widget,const FSize& V,const TCHAR* Label,bool bCheckHit=false)
 		{
 			if (!TestNotNull(Label,Widget)) return;
-			const FGeometry& G=Widget->GetCachedGeometry();
+			// This renderer paints synchronously, without a Slate application Tick.
+			const FGeometry& G=Widget->GetPaintSpaceGeometry();
 			const FVector2D Start=G.GetAbsolutePosition(), End=G.LocalToAbsolute(G.GetLocalSize());
 			TestTrue(FString::Printf(TEXT("%s fits %.0fx%.0f at %.2f: %.1f,%.1f - %.1f,%.1f"),Label,V.Size.X,V.Size.Y,V.Scale,Start.X,Start.Y,End.X,End.Y),
 				G.GetLocalSize().X>0 && G.GetLocalSize().Y>0 && Start.X>=-1 && Start.Y>=-1 && End.X<=V.Size.X+1 && End.Y<=V.Size.Y+1);
+			if (bCheckHit)
+			{
+				const auto Hit=F.Window->GetHittestGrid().GetBubblePath((Start+End)*.5,0,true);
+				const auto Target=Widget->GetCachedWidget();
+				TestTrue(FString(Label)+TEXT(" has a matching visible input region"),Hit.ContainsByPredicate([&](const FWidgetAndPointer& W){return W.Widget==Target;}));
+			}
 		};
 		auto* Prep=CreateWidget<UPDStationPrepWidget>(F.World);
 		auto* Vote=CreateWidget<UPDStationExitVoteWidget>(F.World);
 		auto* Map=CreateWidget<UPDMapScreenWidget>(F.World,LoadClass<UPDMapScreenWidget>(nullptr,TEXT("/Game/PADO/UI/Map/WBP_MapScreen.WBP_MapScreen_C")));
 		const auto PrepSlate=Prep->TakeWidget(), VoteSlate=Vote->TakeWidget(), MapSlate=Map->TakeWidget();
+		// Layer stacks activate these in production; the standalone renderer must do so too.
+		Prep->ActivateWidget(); Vote->ActivateWidget();
 		for (const FSize& V : Sizes)
 		{
 			F.Window->SetContent(F.Slate.ToSharedRef()); F.Screen->ShowMainMenu(); F.Draw(V.Size,V.Scale);
@@ -235,8 +248,10 @@ bool FPDDesignFInputTest::RunTest(const FString& Case)
 			for (const TCHAR* Name : {TEXT("SessionSearch"),TEXT("Button_SessionRefresh"),TEXT("Button_JoinBack")}) Fits(F.Screen->GetWidgetFromName(Name),V,Name);
 			F.Window->SetContent(PrepSlate); F.Draw(V.Size,V.Scale);
 			Fits(CastChecked<UUserWidget>(Prep->GetRootWidget())->GetWidgetFromName(TEXT("MainPanel")),V,TEXT("Preparation panel"));
+			Fits(CastChecked<UUserWidget>(Prep->GetRootWidget())->GetWidgetFromName(TEXT("CloseButton")),V,TEXT("Preparation close"),true);
 			F.Window->SetContent(VoteSlate); F.Draw(V.Size,V.Scale);
 			Fits(CastChecked<UUserWidget>(Vote->GetRootWidget())->GetWidgetFromName(TEXT("Size_Vote")),V,TEXT("Exit vote panel"));
+			Fits(CastChecked<UUserWidget>(Vote->GetRootWidget())->GetWidgetFromName(TEXT("VoteCloseButton")),V,TEXT("Exit vote close"),true);
 			F.Window->SetContent(MapSlate); F.Draw(V.Size,V.Scale);
 			Fits(Map->GetWidgetFromName(TEXT("MapViewport")),V,TEXT("Map viewport"));
 		}

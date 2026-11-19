@@ -96,6 +96,9 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Layout", meta = (ClampMin = "0")) float ItemGap = 0.f;
 	UPROPERTY(EditAnywhere, Category = "Layout", meta = (ClampMin = "0")) float EmptyCellGap = 1.f;
 	UPROPERTY(EditAnywhere, Category = "Layout", meta = (ClampMin = "0")) float SectionSpacing = 5.f;
+	UPROPERTY(EditAnywhere, Category = "Layout", meta = (ClampMin = "0")) float AccessorySectionSpacing = 16.f;
+	UPROPERTY(EditAnywhere, Category = "Layout", meta = (ClampMin = "0")) float StashScrollbarAllowance = 16.f;
+	UPROPERTY(EditAnywhere, Category = "Layout", meta = (ClampMin = "1")) int32 ArmorColumns = 2;
 	UPROPERTY(EditAnywhere, Category = "Layout") bool bFitStashColumnsToWidth = true;
 	UPROPERTY(EditAnywhere, Category = "Layout", meta = (ClampMin = "1")) int32 StashMinColumns = 4;
 	UPROPERTY(EditAnywhere, Category = "Layout", meta = (ClampMin = "1")) int32 StashMaxColumns = 14;

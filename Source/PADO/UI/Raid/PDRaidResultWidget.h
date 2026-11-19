@@ -39,7 +39,7 @@ protected:
 	virtual void NativeOnDeactivated() override;
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
 	virtual UWidget* NativeGetDesiredFocusTarget() const override;
-	virtual bool NativeOnHandleBackAction() override;
+	virtual bool HandleScreenBackAction() override;
 
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Animation", meta = (ClampMin = "0.01"))
 	float FadeInSeconds = 0.15f;
@@ -54,6 +54,8 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Appearance") TArray<FLinearColor> SuccessTransitionColors;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Appearance") TArray<FLinearColor> FailureTransitionColors;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Appearance") FLinearColor FailureDimColor;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Appearance") FLinearColor StationDimColor = FLinearColor::Black;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Appearance") FLinearColor FailureCardColor = FLinearColor::Transparent;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Items", meta = (ClampMin = "1")) float ReturnedCellPitch = 144.f;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Items", meta = (ClampMin = "1")) int32 MaxReturnedColumns = 6;
 

@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "UI/Inventory/PDInventoryPartWidget.h"
 #include "PADO/Item/Struct/PDItemInstance.h"
+#include "Inventory/Struct/PDInventoryCommandStruct.h"
 #include "PDItemActionMenuWidget.generated.h"
 
 class UBorder;
@@ -14,6 +15,7 @@ class UPanelWidget;
 class UVerticalBox;
 class UPDInventoryScreenWidget;
 class UPDAuthoredButtonAccent;
+enum class EPDItemAction : uint8;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FPDItemActionMenuDismissedSignature);
 
@@ -50,8 +52,10 @@ public:
 		int32 InRegisteredQuickslot,
 		const FVector2D& Position);
 
-	/** 창고 아이템의 메뉴로 쓴다. 나누기만 보인다. */
+	/** These entry points reuse the same location-aware configuration. */
 	void ConfigureForStash(UPDInventoryScreenWidget* InScreen, const FPDItemInstance& InItem, int32 InStashSlot, const FVector2D& Position);
+	void ConfigureForLocation(UPDInventoryScreenWidget* InScreen, const FPDItemInstance& InItem, int32 InSlot,
+		EPDInventoryLocation InLocation, const FVector2D& Position, bool bHeld = false, int32 InRegisteredQuickslot = INDEX_NONE);
 
 	/** 번호 버튼(3~6)을 보이고 있다. 이때 3~6번 키는 이 메뉴의 아이템을 등록한다. */
 	bool IsPickingQuickslot() const { return bPickingQuickslot; }
@@ -59,7 +63,7 @@ public:
 	const FPDItemInstance& GetItem() const { return Item; }
 	int32 GetSlotIndex() const { return SlotIndex; }
 	/** 가방 아이템의 메뉴다. 장착칸·창고 메뉴면 false다. */
-	bool IsBagItemMenu() const { return !bEquipment && !bStash; }
+	bool IsBagItemMenu() const { return Location == EPDInventoryLocation::Inventory; }
 	void RequestSale();
 
 	UPROPERTY(BlueprintAssignable, Category = "PADO|Inventory")
@@ -118,7 +122,8 @@ protected:
 private:
 	UPROPERTY(Transient) TArray<TObjectPtr<UPDAuthoredButtonAccent>> ActionAccents;
 	void RefreshItemHeader();
-	void RefreshSaleAction();
+	void RefreshSaleAction(const struct FPDItemActionData& Data);
+	void ExecuteAction(EPDItemAction Action, int32 Quickslot = INDEX_NONE);
 	UFUNCTION() void HandleSellClicked();
 	UFUNCTION() void HandleUnloadAmmoClicked();
 	void ApplyActions(const struct FPDItemActionData& Data);
@@ -169,8 +174,5 @@ private:
 	TWeakObjectPtr<UPDInventoryScreenWidget> Screen;
 	FPDItemInstance Item;
 	int32 SlotIndex = INDEX_NONE;
-	bool bEquipment = false;
-
-	/** 창고 아이템의 메뉴다. SlotIndex는 창고 칸이다. */
-	bool bStash = false;
+	EPDInventoryLocation Location = EPDInventoryLocation::Inventory;
 };

@@ -20,6 +20,8 @@ class PADO_API UPDTradeItemButton : public UPDButtonBase, public IPDInventoryPre
 	GENERATED_BODY()
 public:
 	UPDTradeItemButton(const FObjectInitializer& ObjectInitializer);
+	UPROPERTY(EditDefaultsOnly, Category="PADO|UI|Appearance", meta=(ClampMin="0",ClampMax="1"))
+	float LockedIconOpacity = .42f;
 	virtual const TSoftObjectPtr<UPDInventoryPresentation>& GetInventoryPresentationOverride() const override { return InventoryPresentation; }
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Inventory Presentation")
 	TSoftObjectPtr<UPDInventoryPresentation> InventoryPresentation;
@@ -53,4 +55,5 @@ private:
 	UPROPERTY(Transient) TObjectPtr<USizeBox> TileSize;
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<USizeBox> IconSize;
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UPDInventoryItemWidget> ItemVisual;
+	TOptional<float> AuthoredIconOpacity;
 };

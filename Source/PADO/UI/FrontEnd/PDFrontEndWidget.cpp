@@ -50,14 +50,7 @@ UPDFrontEndWidget::UPDFrontEndWidget(const FObjectInitializer& Initializer) : Su
 
 TSharedRef<SWidget> UPDFrontEndWidget::RebuildWidget()
 {
-	// Native compatibility hosts use the SAME authored tree, never a second C++ layout.
-	if (WidgetTree && !WidgetTree->RootWidget)
-	{
-		auto* Class = LoadClass<UPDFrontEndWidget>(nullptr, TEXT("/Game/PADO/UI/FrontEnd/WBP_FrontEnd.WBP_FrontEnd_C"));
-		auto* Generated = Cast<UWidgetBlueprintGeneratedClass>(Class);
-		if (Generated && Generated->GetWidgetTreeArchetype())
-			DuplicateAndInitializeFromWidgetTree(Generated->GetWidgetTreeArchetype(), {});
-	}
+	PDUIAuthored::Install(*this, TEXT("/Game/PADO/UI/FrontEnd/WBP_FrontEnd.WBP_FrontEnd_C"));
 	BindControls();
 	return Super::RebuildWidget();
 }
@@ -372,7 +365,7 @@ void UPDFrontEndWidget::Close()
 void UPDFrontEndWidget::ShowMainMenu() {ClearPasswords();Page=RootPage;if(ViewModel)ViewModel->CancelPendingJoin();Render();}
 void UPDFrontEndWidget::ShowStartGame() {Page=TEXT("Start");if(ViewModel)ViewModel->BeginProfileSelection();Render();Query(EPDFrontEndOperation::QuerySlots);}
 void UPDFrontEndWidget::ShowJoinGame() {Page=TEXT("Join");Render();Query(EPDFrontEndOperation::QuerySessions);}
-bool UPDFrontEndWidget::NativeOnHandleBackAction()
+bool UPDFrontEndWidget::HandleScreenBackAction()
 {
 	if (ViewModel && ViewModel->bBusy) return true;
 	if(Page==TEXT("Password")) {ClearPasswords();Page=TEXT("Join");if(ViewModel)ViewModel->CancelPendingJoin();Render();}

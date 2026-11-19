@@ -97,6 +97,16 @@ protected:
 	float KillFadeSeconds = 0.f;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat")
 	FLinearColor KillMarkerColor;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat", meta = (ClampMin = "0"))
+	float NormalHitScaleBoost = .25f;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat", meta = (ClampMin = "0"))
+	float HeadHitScaleBoost = .45f;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat", meta = (ClampMin = "0"))
+	float HitFadeSeconds = .06f;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat")
+	float DamageNumberRise = 18.f;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat", meta = (ClampMin = "0.001"))
+	float DamageNumberDuration = .8f;
 	/** 소프트 경로만 쓰면 cook에서 빠질 수 있으므로 기본 클래스가 테이블을 참조한다. */
 	UPROPERTY() TObjectPtr<UStringTable> TextTable;
 	UPROPERTY(Transient) TObjectPtr<UPDRaidHUDViewModel> ViewModel;
@@ -133,11 +143,9 @@ private:
 	float WeaponDepth[2] = {0.f, 1.f};
 	float WeaponDepthStart[2] = {0.f, 1.f};
 	void RefreshDesignerPreview();
-	void UpdateResponsiveScale(const FGeometry& Geometry, bool bPreview);
 	void RefreshCombat(UPDRaidHUDViewModel& Data, const FGeometry& Geometry, float Scale, bool bPreview);
 	UPROPERTY(Transient) TArray<TObjectPtr<UUserWidget>> DamageNumberWidgets;
 	TMap<TWeakObjectPtr<UWidget>, FVector2D> AuthoredScales;
-	TMap<TWeakObjectPtr<UWidget>, FVector2D> AuthoredTranslations;
 	/** 기존 E 대상 조회만 사용한다. 상호작용 요청이나 아이템 상태를 변경하지 않는다. */
 	void RefreshLootPrompt(const FGeometry& Geometry);
 	void HideLootPrompt();
@@ -156,8 +164,6 @@ private:
 	FGameplayMessageListenerHandle LifeStateHandle;
 	void HandleLifeStateMessage(FGameplayTag Channel, const FPDLifeStateChangedMessage& Message);
 	float KillFeedbackRemaining = 0.f;
-	/** 설정의 HUD 배율과 사용자 UI 크기를 곱한 값이다. */
-	static float GetHUDScale();
 	float RefreshRemaining = 0.f;
 	friend class FPDRaidHUDRenderTest;
 };

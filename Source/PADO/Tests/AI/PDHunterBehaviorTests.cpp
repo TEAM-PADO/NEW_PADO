@@ -10,12 +10,15 @@
 #include "AI/Boss/PDBossArena.h"
 #include "Misc/ScopeExit.h"
 #include "AI/Components/PDAITargetSensingComponent.h"
+#include "AI/Components/PDAISearchSweepComponent.h"
+#include "Tests/AI/PDSearchSweepTestDriver.h"
 #include "AbilitySystem/Attribute/PDHealthAttributeSet.h"
 #include "AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "AbilitySystem/Effect/PDGE_Damage.h"
 #include "Character/PDPlayerState.h"
 #include "Components/BoxComponent.h"
 #include "Engine/CollisionProfile.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Navigation/PathFollowingComponent.h"
 
@@ -952,6 +955,150 @@ bool FPDHunterTargetPriorityTest::RunTest(const FString& Parameters)
 	FPDHunterTestDriver::Step(*AI, None, Step);
 	TestEqual(TEXT("귀환 완료"), AI->GetBehavior(), EPDHunterBehavior::Idle);
 	TestEqual(TEXT("귀환 완료 시 공격 이력 정리"), AI->LastAttackTimes.Num(), 0);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDHunterSearchSweepTest, "PADO.AI.Hunter.SearchSweep",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+/**
+ * 마지막 목격 위치 접근 뒤 주변 이동 수색(UPDAISearchSweepComponent)과 사냥꾼 행동의 연결.
+ * 한계: NavMesh가 없어 후보는 시험 대역이 넣고, 수색 이동의 요청 ID·진행 상태·정지·완료 알림도 대역(FPDSearchSweepTestDriver)이 흉내 낸다.
+ * 사냥꾼 자신의 이동(추격·접근·귀환)은 경로가 없어 즉시 끝난다. 실제 경로 이동·도착, 경로 추종 컴포넌트의 요청 교체,
+ * 이동 방향 회전은 확인하지 못한다.
+ */
+bool FPDHunterSearchSweepTest::RunTest(const FString& Parameters)
+{
+	using namespace PDHunterTestRules;
+	FWorldContext* Context = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(Context);
+	if (!TestNotNull(TEXT("수색 이동 시험 월드"), World)) return false;
+	FActorSpawnParameters Spawn;
+	Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+
+	APDHunter* Hunter = nullptr;
+	APDHunterAIController* AI = SpawnHunter(*World, Spawn, Hunter);
+	APDBossArena* Park = World->SpawnActor<APDBossArena>(Spawn);
+	ATPSCharacterBase* PlayerA = SpawnPossessedPlayer(*World, Spawn, FVector(1000, 0, 0));
+	if (!AI || !Park || !PlayerA)
+	{
+		AddError(TEXT("수색 이동 시험 액터 생성 실패"));
+		PDTestWorldUtils::DestroyTestWorld(World);
+		return false;
+	}
+	Hunter->Park = Park;
+	Hunter->DispatchBeginPlay();
+	TestTrue(TEXT("1인 레이드 초기화"), Hunter->InitializeForRaid(1));
+	UPDAISearchSweepComponent* Sweep = AI->SearchSweep;
+	FPDSearchSweepTestDriver Driver;
+	Driver.Install(*Sweep);
+	int32 StepCount = 0;
+	auto Run = [AI, &StepCount](const TArray<AActor*>& Visible, const float Seconds)
+	{
+		const int32 Steps = FMath::RoundToInt(Seconds / Step);
+		for (int32 Index = 0; Index < Steps; ++Index, ++StepCount) FPDHunterTestDriver::Step(*AI, Visible, Step);
+	};
+	const TArray<AActor*> None;
+	const TArray<AActor*> OnlyA = {PlayerA};
+	const FPathFollowingResult Aborted(EPathFollowingResult::Aborted, FPathFollowingResultFlags::UserAbort);
+
+	Run(OnlyA, 0.5f);
+	TestEqual(TEXT("교전 시작"), AI->GetBehavior(), EPDHunterBehavior::Chase);
+	UCharacterMovementComponent* Movement = Hunter->GetCharacterMovement();
+	const float ChaseSpeed = Movement->MaxWalkSpeed;
+
+	// 시야 상실 → 수색 진입은 마지막 목격 위치 접근부터 한다(주변 이동 아님).
+	Hunter->SetActorLocation(FVector(2000, 0, 0));
+	Run(None, 0.1f);
+	TestEqual(TEXT("시야 상실 시 수색"), AI->GetBehavior(), EPDHunterBehavior::Search);
+	TestFalse(TEXT("진입 판단에서는 접근 단계"), Sweep->IsSearching());
+	// 시험 월드에는 경로가 없어 접근 이동이 즉시 끝나므로 다음 판단에서 그 자리부터 주변 이동 수색을 시작한다.
+	StepCount = 0;
+	Run(None, 0.1f);
+	TestTrue(TEXT("접근을 마치면 주변 이동 수색 시작"), Sweep->IsSearching());
+	const FVector Center = Hunter->GetNavAgentLocation();
+	TestTrue(TEXT("수색 중심은 접근을 마친 발밑"), Sweep->GetCenter().Equals(Center, 1.0f));
+	TestEqual(TEXT("수색 속도 적용(배율 한 번)"), Movement->MaxWalkSpeed, Sweep->Speed * Hunter->GetMoveSpeedScale(), 0.01f);
+	TestEqual(TEXT("후보가 없으면 제한된 횟수만 시도"), Driver.SourceCalls, UPDAISearchSweepComponent::MaxCandidateAttempts);
+	TestTrue(TEXT("후보가 없으면 재시도 대기"), Driver.WaitSeconds() > 0.0f);
+	TestEqual(TEXT("후보가 없으면 이동 요청 없음"), Driver.Requests.Num(), 0);
+
+	// 후보 규칙: 고정 중심 반경 안, 같은 층(사냥꾼은 캡슐 반 높이 기준), 현재 위치·직전 목적지에서 충분히 떨어짐.
+	TestTrue(TEXT("사냥꾼은 캡슐 반 높이로 같은 층 판단"), Sweep->bUseCapsuleHalfHeightAsMaxHeight);
+	const float OtherFloor = Hunter->GetSimpleCollisionHalfHeight() + 100.0f;
+	TestFalse(TEXT("반경 밖 제외"), Driver.IsCandidateValid(Center + FVector(400, 0, 0), Center));
+	TestFalse(TEXT("다른 층 제외"), Driver.IsCandidateValid(Center + FVector(200, 0, OtherFloor), Center));
+	TestFalse(TEXT("현재 위치와 너무 가까운 지점 제외"), Driver.IsCandidateValid(Center + FVector(60, 0, 0), Center));
+	TestTrue(TEXT("반경 안 떨어진 지점 허용"), Driver.IsCandidateValid(Center + FVector(0, 250, 0), Center));
+	Driver.SetPreviousGoal(Center + FVector(0, 250, 0));
+	TestFalse(TEXT("직전 목적지 반복 제외"), Driver.IsCandidateValid(Center + FVector(30, 240, 0), Center));
+	Driver.SetPreviousGoal(NullOpt);
+
+	// 재시도 간격 뒤 첫 이동을 요청한다. 진행 중인 자기 이동은 다시 요청하지 않고, 그동안에도 수색 시간이 흐른다.
+	Driver.Candidates = {Center + FVector(0, 250, 0), Center + FVector(0, -250, 0)};
+	Driver.SourceCalls = 0;
+	Run(None, Sweep->RetrySeconds);
+	TestEqual(TEXT("재시도 간격 뒤 이동 요청"), Driver.Requests.Num(), 1);
+	const FAIRequestID FirstMove = Driver.MoveRequestID();
+	TestTrue(TEXT("자기 요청 ID 기록"), FirstMove.IsValid() && FirstMove == Driver.Active);
+	const int32 CallsAfterRequest = Driver.SourceCalls;
+	const float ElapsedBeforeMove = AI->SearchElapsed;
+	Run(None, 0.5f);
+	TestEqual(TEXT("이동 중에는 새 지점을 고르지 않음"), Driver.SourceCalls, CallsAfterRequest);
+	TestEqual(TEXT("이동 중에는 다시 요청하지 않음"), Driver.Requests.Num(), 1);
+	TestTrue(TEXT("이동 중 목적지 유지"), Sweep->GetGoal().IsSet());
+	TestEqual(TEXT("이동 중에도 수색 시간이 흐름"), AI->SearchElapsed, ElapsedBeforeMove + 0.5f, 0.01f);
+
+	// 사냥꾼의 OnMoveCompleted는 자기 이동(ActiveMoveRequestID)만 처리하므로 수색 이동 알림이 사냥꾼 이동 상태를 바꾸지 않는다.
+	const bool bHunterMoveEndedBefore = AI->bMoveEnded;
+	AI->OnMoveCompleted(FirstMove, Aborted);
+	TestEqual(TEXT("수색 이동 알림은 사냥꾼 이동 상태를 바꾸지 않음"), AI->bMoveEnded, bHunterMoveEndedBefore);
+	// 늦게 온 이전 요청의 완료 알림은 현재 수색 이동을 끝내지 않는다.
+	Driver.Finish(FAIRequestID(90), Aborted);
+	TestTrue(TEXT("이전 요청의 완료는 수색 이동을 끝내지 않음"), Sweep->GetGoal().IsSet() && Driver.MoveRequestID() == FirstMove);
+
+	// 다른 행동의 이동으로 교체되면 재시도 시간이 지나도 그 이동이 끝날 때까지 새 수색 이동을 요청하지 않는다.
+	const FAIRequestID OtherMove(500);
+	Driver.ReplaceWithOtherMove(OtherMove);
+	TestTrue(TEXT("교체된 수색 이동 기록"), Sweep->GetLastMoveEnd() == EPDAISearchSweepMoveEnd::Replaced && !Sweep->GetGoal().IsSet());
+	Run(None, Sweep->RetrySeconds + 0.2f);
+	TestEqual(TEXT("다른 이동이 진행 중이면 수색 이동을 요청하지 않음"), Driver.Requests.Num(), 1);
+	TestEqual(TEXT("다른 이동을 멈추지 않음"), Driver.Stops, 0);
+	TestTrue(TEXT("다른 이동 유지"), Driver.Active == OtherMove);
+	// 그 이동이 끝나면 다음 판단에서 다른 지점을 고른다.
+	Driver.Finish(OtherMove, FPathFollowingResult(EPathFollowingResult::Success, FPathFollowingResultFlags::None));
+	Run(None, 0.1f);
+	TestEqual(TEXT("다른 이동이 끝나면 수색 이동 재개"), Driver.Requests.Num(), 2);
+
+	// 후보와 관계없이 수색 시간(접근을 마친 판단부터 SearchSeconds)이 끝나면 귀환하고, 자기 이동만 멈추고 속도를 되돌린다.
+	int32 Guard = 0;
+	for (; Guard < 100 && AI->GetBehavior() == EPDHunterBehavior::Search; ++Guard) Run(None, Step);
+	TestEqual(TEXT("수색 시간이 끝나면 귀환"), AI->GetBehavior(), EPDHunterBehavior::Return);
+	const int32 SearchSteps = FMath::RoundToInt(AI->SearchSeconds / Step);
+	TestTrue(TEXT("수색 시간은 접근을 마친 판단부터 SearchSeconds"), StepCount >= SearchSteps && StepCount <= SearchSteps + 1);
+	TestFalse(TEXT("귀환하면 수색 이동 정리"), Sweep->IsSearching());
+	TestEqual(TEXT("귀환하면 진행 중이던 자기 수색 이동만 멈춤"), Driver.Stops, 1);
+	TestEqual(TEXT("귀환하면 수색 속도 복원"), Movement->MaxWalkSpeed, ChaseSpeed, 0.01f);
+
+	// 수색 중 재발견은 기존 교전 요청 경로로 돌아가고, 수색 이동·속도를 남기지 않는다.
+	Run(OnlyA, 0.5f);
+	TestEqual(TEXT("귀환 중 재발견으로 교전"), AI->GetBehavior(), EPDHunterBehavior::Chase);
+	Run(None, 0.2f);
+	TestTrue(TEXT("다시 주변 이동 수색"), AI->GetBehavior() == EPDHunterBehavior::Search && Sweep->IsSearching());
+	Run(OnlyA, 0.1f);
+	TestEqual(TEXT("수색 중 재발견으로 교전 복귀"), AI->GetBehavior(), EPDHunterBehavior::Chase);
+	TestFalse(TEXT("교전 복귀 시 수색 이동 정리"), Sweep->IsSearching());
+	TestFalse(TEXT("교전 복귀 시 수색 목적지 없음"), Sweep->GetGoal().IsSet());
+	TestEqual(TEXT("교전 복귀 시 수색 속도 복원"), Movement->MaxWalkSpeed, ChaseSpeed, 0.01f);
+
+	// 정지(사망·레이드 종료·빙의 해제·EndPlay 경로)도 수색 이동·속도를 정리한다.
+	Run(None, 0.2f);
+	TestTrue(TEXT("정지 전 주변 이동 수색"), Sweep->IsSearching());
+	AI->StopBehavior();
+	TestFalse(TEXT("정지하면 수색 이동 정리"), Sweep->IsSearching());
+	TestEqual(TEXT("정지하면 수색 속도 복원"), Movement->MaxWalkSpeed, ChaseSpeed, 0.01f);
+
+	PDTestWorldUtils::DestroyTestWorld(World);
 	return true;
 }
 

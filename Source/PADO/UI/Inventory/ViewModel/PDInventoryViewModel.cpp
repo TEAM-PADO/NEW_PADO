@@ -1,8 +1,10 @@
 // Copyright PADO. All Rights Reserved.
 
 #include "UI/Inventory/ViewModel/PDInventoryViewModel.h"
+#include "UI/Inventory/PDItemPresentationData.h"
 #include "UI/PDUISettings.h"
 #include "UI/Common/PDUIAudio.h"
+#include "UI/Common/PDQuantityRules.h"
 
 #include "AbilitySystemGlobals.h"
 #include "AbilitySystem/Component/PDAbilitySystemComponent.h"
@@ -54,7 +56,7 @@ void UPDInventoryViewModel::EndView(const int32 Session)
 	ActiveSession = 0;
 	UPDInventoryCommandComponent* PreviousCommands = Commands;
 	UnbindInventory();
-	if (PreviousCommands) PreviousCommands->CloseContainer();
+	if (PreviousCommands) PreviousCommands->CloseInventoryStorage();
 	ResetContext();
 	Refresh();
 }
@@ -204,9 +206,11 @@ void UPDInventoryViewModel::Advance(const float DeltaTime)
 		{
 			UE_LOG(LogPDUI, Warning, TEXT("Inventory request %d got no result in %.1fs. Accepting input again."), PendingRequestId, PendingTimeout);
 			ClearPending();
+			ShowStatus(NSLOCTEXT("PADO.Inventory", "RequestTimeout", "응답이 늦어지고 있습니다. 아이템 상태를 확인한 뒤 다시 시도하세요."));
+			return; // Preserve the notice for its full duration, even after a long frame.
 		}
 	}
-	if (StatusRemaining > 0.0f)
+	if (StatusRemaining > 0.0f && !IsRequestPending())
 	{
 		StatusRemaining -= DeltaTime;
 		if (StatusRemaining <= 0.0f) SetStatusText(FText::GetEmpty());
@@ -236,6 +240,7 @@ void UPDInventoryViewModel::ShowServiceStatus(const FText& Message, const bool b
 
 void UPDInventoryViewModel::Refresh(const bool bExternalOnly)
 {
+	if (SelectedSlotIndex != INDEX_NONE && !FindSelectedItem()) ClearItemSelection();
 	if (!bExternalOnly)
 	{
 		ViewData = FPDInventoryScreenViewData();
@@ -357,10 +362,17 @@ void UPDInventoryViewModel::SortStash()
 		Submit(MakeCommand(EPDInventoryCommandType::SortStash, FPDItemInstance(), INDEX_NONE));
 }
 
+void UPDInventoryViewModel::StoreAllInStash()
+{
+	if (!Inventory || !IsStashOpen() || Inventory->GetContainer().IsEmpty()) return;
+	auto Command = MakeCommand(EPDInventoryCommandType::StoreAllInStash, FPDItemInstance(), INDEX_NONE);
+	Command.ExpectedRevision = Inventory->GetRevision();
+	Submit(Command);
+}
+
 void UPDInventoryViewModel::HandleInventoryChanged()
 {
 	if (PendingRevision != INDEX_NONE && Inventory && Inventory->GetRevision() >= PendingRevision) ClearPending();
-	OnInteractionInvalidated.Broadcast();
 	Refresh();
 }
 
@@ -383,7 +395,9 @@ void UPDInventoryViewModel::HandleCommandCompleted(const FPDInventoryCommandResu
 	}
 	if (Inventory && Inventory->GetRevision() < Result.Revision) PendingRevision = Result.Revision;
 	else ClearPending();
-	const FText Message = PDInventoryUI::DescribeResult(Result);
+	const FText Message = PendingCommandType == EPDInventoryCommandType::StoreAllInStash && Result.Status == EPDInventoryCommandStatus::Applied
+		? FText::Format(NSLOCTEXT("PADO.Inventory", "BulkStoreResult", "창고에 {0}묶음 보관 · 가방에 {1}묶음 남음"), Result.AffectedStacks, Result.RemainingStacks)
+		: PDInventoryUI::DescribeResult(Result);
 	if (!Message.IsEmpty()) ShowStatus(Message);
 }
 
@@ -417,10 +431,17 @@ bool UPDInventoryViewModel::Submit(const FPDInventoryCommand& Command)
 		SynchronousResults.Reset();
 		return false;
 	}
+	if (RequestId <= 0)
+	{
+		SynchronousResults.Reset();
+		ShowStatus(PDInventoryUI::GetText(TEXT("Status.NotReady")));
+		return false;
+	}
 	PendingRequestId = RequestId;
 	PendingCommandType = Command.Type;
 	PendingRevision = INDEX_NONE;
 	PendingElapsed = 0.0f;
+	ShowStatus(PDInventoryUI::GetText(TEXT("Status.Pending")));
 	// A listen host can answer during SubmitCommand. Match the returned ID before handling any queued result.
 	const auto Completed = MoveTemp(SynchronousResults);
 	SynchronousResults.Reset();
@@ -431,6 +452,11 @@ bool UPDInventoryViewModel::Submit(const FPDInventoryCommand& Command)
 
 void UPDInventoryViewModel::ClearPending()
 {
+	if (StatusText.EqualTo(PDInventoryUI::GetText(TEXT("Status.Pending"))))
+	{
+		StatusRemaining = 0.f;
+		SetStatusText(FText::GetEmpty());
+	}
 	PendingRequestId = INDEX_NONE;
 	PendingRevision = INDEX_NONE;
 	PendingElapsed = 0.0f;
@@ -463,7 +489,7 @@ void UPDInventoryViewModel::RefreshUseProgress()
 	const auto* AbilitySystem = Cast<UPDAbilitySystemComponent>(UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(Controller ? Controller->GetPawn() : nullptr));
 	float Remaining = 0.0f, Duration = 0.0f;
 	const bool bActive = AbilitySystem && AbilitySystem->GetTimedActionProgress(Remaining, Duration) && Duration > 0.0f;
-	if (bActive && StatusRemaining <= 0.0f)
+	if (bActive && StatusRemaining <= 0.0f && !IsRequestPending())
 	{
 		FNumberFormattingOptions Format;
 		Format.MinimumFractionalDigits = 1;
@@ -481,9 +507,10 @@ void UPDInventoryViewModel::RefreshUseProgress()
 	}
 }
 
-void UPDInventoryViewModel::SelectItem(const FPDItemInstance& Item, const int32 SlotIndex)
+void UPDInventoryViewModel::SelectItem(const FPDItemInstance& Item, const int32 SlotIndex, EPDInventoryLocation Location)
 {
 	SelectedItemId = Item.InstanceId;
+	SelectedLocation = Location;
 	UE_MVVM_SET_PROPERTY_VALUE(SelectedSlotIndex, SlotIndex);
 	OnSelectionChanged.Broadcast();
 }
@@ -534,7 +561,9 @@ bool UPDInventoryViewModel::ConfirmQuantity(const int64 RequestId, const int32 Q
 {
 	if (!ActiveSession || RequestId == 0 || RequestId != QuantityRequest.Id) return false;
 	FPDInventoryCommand Command = QuantityCommand;
-	Command.Quantity = FMath::Clamp(Quantity, QuantityRequest.MinQuantity, QuantityRequest.MaxQuantity);
+	const FPDQuantityRange Range(QuantityRequest.MaxQuantity, QuantityRequest.MinQuantity);
+	if (!Range.IsAvailable()) return false;
+	Command.Quantity = Range.Clamp(Quantity);
 	CancelQuantity(RequestId);
 	return Submit(Command);
 }
@@ -579,8 +608,151 @@ void UPDInventoryViewModel::RequestStashDrop(const FPDItemInstance& Item, const 
 
 void UPDInventoryViewModel::RequestUnloadAmmo(const FPDItemInstance& Item,int32 Slot,bool bStash)
 {
-	if(Item.LoadedAmmo>0 && (!bStash || IsStashOpen()))
-		Submit(MakeCommand(bStash?EPDInventoryCommandType::UnloadAmmoInStash:EPDInventoryCommandType::UnloadAmmo,Item,Slot));
+	RequestItemAction(EPDItemAction::UnloadAmmo, Item, Slot, bStash ? EPDInventoryLocation::Stash : EPDInventoryLocation::Inventory);
+}
+
+void UPDInventoryViewModel::RequestItemAction(const EPDItemAction Action, const FPDItemInstance& Item,
+	const int32 Slot, const EPDInventoryLocation Location, const int32 Quickslot)
+{
+	if (!ActiveSession || !Inventory) return;
+	if (IsRequestPending()) { ShowStatus(PDInventoryUI::GetText(TEXT("Status.Pending"))); return; }
+	const bool bStash = Location == EPDInventoryLocation::Stash;
+	const bool bLoot = Location == EPDInventoryLocation::LootContainer;
+	const bool bEquipment = Location == EPDInventoryLocation::Equipment;
+	if ((bStash && !IsStashOpen()) || (bLoot && !BoundContainer)) return;
+	if (bLoot)
+	{
+		const auto* Controller = GetOwningPlayerController();
+		if (!BoundContainer->IsRevealedFor(Controller ? Controller->PlayerState.Get() : nullptr, Item.InstanceId)) return;
+	}
+	const auto Actions = PDItemPresentation::MakeActions(this, Item, Location,
+		bEquipment && IsHeldEquipment(Slot), Location == EPDInventoryLocation::Inventory ? FindQuickslot(Item) : INDEX_NONE,
+		GetOwningLocalPlayer());
+	if (!PDItemPresentation::CanPerformAction(Actions, Action)) return;
+	const auto CommandFor = [&](const EPDInventoryCommandType Type)
+	{
+		auto Command = MakeCommand(Type, Item, Slot);
+		if (bLoot) Command.ExpectedContainer = BoundContainer;
+		return Command;
+	};
+	switch (Action)
+	{
+	case EPDItemAction::Hold: RequestHold(Slot); break;
+	case EPDItemAction::Use: RequestUse(Item, Slot); break;
+	case EPDItemAction::Take:
+		TransferFromLocation(Item, Slot, Location, EPDInventoryLocation::Inventory);
+		break;
+	case EPDItemAction::Equip:
+		if (bEquipment) RequestUnequip(Item, Slot);
+		else EquipFromLocation(Item, Slot, Location);
+		break;
+	case EPDItemAction::Split:
+		if (bStash) RequestStashSplit(Item, Slot);
+		else if (bLoot) AskQuantity(PDInventoryUI::GetText(TEXT("Dialog.SplitTitle")), Item, 1, Item.Quantity - 1, Item.Quantity / 2,
+			CommandFor(EPDInventoryCommandType::SplitInContainer));
+		else RequestSplit(Item, Slot);
+		break;
+	case EPDItemAction::Drop:
+		if (bStash) RequestStashDrop(Item, Slot);
+		else RequestDrop(Item, Slot, bEquipment);
+		break;
+	case EPDItemAction::UnloadAmmo:
+		Submit(CommandFor(bEquipment ? EPDInventoryCommandType::UnloadAmmoFromEquipment
+			: bStash ? EPDInventoryCommandType::UnloadAmmoInStash
+			: bLoot ? EPDInventoryCommandType::UnloadAmmoInContainer : EPDInventoryCommandType::UnloadAmmo));
+		break;
+	case EPDItemAction::RegisterQuickslot: RequestRegisterQuickslot(Item, Slot, Quickslot); break;
+	case EPDItemAction::UnregisterQuickslot: RequestUnregisterQuickslot(FindQuickslot(Item)); break;
+	}
+}
+
+EPDInventoryLocation UPDInventoryViewModel::GetDragSourceLocation(const FPDInventoryDragData& Operation) const
+{
+	return Operation.bFromSafePocket ? EPDInventoryLocation::SafePocket : Operation.SourceLocation.Get(
+		Operation.bFromEquipment ? EPDInventoryLocation::Equipment : Operation.bFromContainer
+			? (IsStashOpen() ? EPDInventoryLocation::Stash : EPDInventoryLocation::LootContainer) : EPDInventoryLocation::Inventory);
+}
+
+bool UPDInventoryViewModel::IsDragSourceCurrent(const FPDInventoryDragData& Operation) const
+{
+	if (!Inventory || IsRequestPending()) return false;
+	const auto Source = GetDragSourceLocation(Operation);
+	if (Source == EPDInventoryLocation::Stash) return IsStashOpen();
+	if (Source == EPDInventoryLocation::LootContainer)
+		return BoundContainer && (!Operation.SourceLocation.IsSet() || Operation.SourceContainer.Get() == BoundContainer);
+	return true;
+}
+
+bool UPDInventoryViewModel::BuildEquipmentCommand(const FPDItemInstance& Item, const int32 SourceSlot,
+	const EPDInventoryLocation Source, const int32 EquipmentSlot, FPDInventoryCommand& OutCommand) const
+{
+	if (!Inventory || IsRequestPending() || !Inventory->CanEquipToSlot(Item, EquipmentSlot)) return false;
+	FPDItemInstance Current;
+	const bool bOccupied = Inventory->GetEquippedItem(EquipmentSlot, Current);
+	EPDInventoryCommandType Type;
+	switch (Source)
+	{
+	case EPDInventoryLocation::Inventory: Type = EPDInventoryCommandType::Equip; break;
+	case EPDInventoryLocation::Equipment:
+		if (bOccupied && SourceSlot != EquipmentSlot && !Inventory->CanEquipToSlot(Current, SourceSlot)) return false;
+		Type = EPDInventoryCommandType::MoveEquipment;
+		break;
+	case EPDInventoryLocation::Stash:
+		if (!IsStashOpen()) return false;
+		Type = EPDInventoryCommandType::TakeFromStashToEquipment;
+		break;
+	case EPDInventoryLocation::LootContainer:
+	{
+		const auto* Controller = GetOwningPlayerController();
+		if (!BoundContainer || !BoundContainer->IsRevealedFor(Controller ? Controller->PlayerState.Get() : nullptr, Item.InstanceId)) return false;
+		Type = EPDInventoryCommandType::TakeFromContainerToEquipment;
+		break;
+	}
+	default: return false;
+	}
+	OutCommand = MakeCommand(Type, Item, SourceSlot);
+	OutCommand.TargetSlot = EquipmentSlot;
+	OutCommand.ExpectedTargetId = bOccupied ? Current.InstanceId : FGuid();
+	OutCommand.bAllowEquipmentSwap = Source != EPDInventoryLocation::Equipment;
+	if (Source == EPDInventoryLocation::LootContainer) OutCommand.ExpectedContainer = BoundContainer;
+	return true;
+}
+
+bool UPDInventoryViewModel::EquipFromLocation(const FPDItemInstance& Item, const int32 SourceSlot,
+	const EPDInventoryLocation Source, const int32 EquipmentSlot)
+{
+	const int32 Target = EquipmentSlot == INDEX_NONE ? FindEquipmentSlotForAction(Item) : EquipmentSlot;
+	FPDInventoryCommand Command;
+	return BuildEquipmentCommand(Item, SourceSlot, Source, Target, Command) && Submit(Command);
+}
+
+bool UPDInventoryViewModel::BuildTransferCommand(const FPDItemInstance& Item, const int32 SourceSlot,
+	const EPDInventoryLocation Source, const EPDInventoryLocation Target, const int32 TargetSlot, FPDInventoryCommand& OutCommand) const
+{
+	if (!Inventory || IsRequestPending()) return false;
+	const bool bStash = Source == EPDInventoryLocation::Stash || Target == EPDInventoryLocation::Stash;
+	const bool bLoot = Source == EPDInventoryLocation::LootContainer || Target == EPDInventoryLocation::LootContainer;
+	if ((bStash && !IsStashOpen()) || (bLoot && !BoundContainer)) return false;
+	EPDInventoryCommandType Type;
+	if (Target == EPDInventoryLocation::Inventory && (Source == EPDInventoryLocation::Stash || Source == EPDInventoryLocation::LootContainer))
+		Type = bStash ? EPDInventoryCommandType::TakeFromStash : EPDInventoryCommandType::TakeFromContainer;
+	else if ((Source == EPDInventoryLocation::Inventory || Source == EPDInventoryLocation::Equipment) &&
+		(Target == EPDInventoryLocation::Stash || Target == EPDInventoryLocation::LootContainer))
+		Type = Source == EPDInventoryLocation::Equipment
+			? (bStash ? EPDInventoryCommandType::PutEquipmentIntoStash : EPDInventoryCommandType::PutEquipmentIntoContainer)
+			: (bStash ? EPDInventoryCommandType::PutIntoStash : EPDInventoryCommandType::PutIntoContainer);
+	else return false;
+	OutCommand = MakeCommand(Type, Item, SourceSlot);
+	OutCommand.TargetSlot = TargetSlot;
+	if (bLoot) OutCommand.ExpectedContainer = BoundContainer;
+	return true;
+}
+
+bool UPDInventoryViewModel::TransferFromLocation(const FPDItemInstance& Item, const int32 SourceSlot,
+	const EPDInventoryLocation Source, const EPDInventoryLocation Target, const int32 TargetSlot)
+{
+	FPDInventoryCommand Command;
+	return BuildTransferCommand(Item, SourceSlot, Source, Target, TargetSlot, Command) && Submit(Command);
 }
 
 bool UPDInventoryViewModel::CanDropOnInventorySlot(
@@ -588,7 +760,7 @@ bool UPDInventoryViewModel::CanDropOnInventorySlot(
 	const int32 TargetSlot,
 	const bool bForceSwap) const
 {
-	if (!Inventory || IsRequestPending())
+	if (!IsDragSourceCurrent(Operation))
 	{
 		return false;
 	}
@@ -596,7 +768,8 @@ bool UPDInventoryViewModel::CanDropOnInventorySlot(
 	// 상자·창고의 아이템은 빈 칸이면 그 자리, 아니면 같은 종류부터 채워 가져온다.
 	if (Operation.bFromContainer)
 	{
-		return HasExternal();
+		FPDInventoryCommand Command;
+		return BuildTransferCommand(Operation.Item, Operation.SourceSlot, GetDragSourceLocation(Operation), EPDInventoryLocation::Inventory, TargetSlot, Command);
 	}
 
 	const FPDItemInstance* Target = Inventory->GetContainer().FindBySlot(TargetSlot);
@@ -615,7 +788,7 @@ bool UPDInventoryViewModel::DropOnInventorySlot(
 	const int32 TargetSlot,
 	const bool bForceSwap)
 {
-	if (!Inventory)
+	if (!IsDragSourceCurrent(Operation))
 	{
 		return false;
 	}
@@ -623,11 +796,7 @@ bool UPDInventoryViewModel::DropOnInventorySlot(
 
 	if (Operation.bFromContainer)
 	{
-		FPDInventoryCommand Command = IsStashOpen()
-			? PDInventoryUICommands::MakeStashTransferCommand(Operation.Item, Operation.SourceSlot, TargetSlot, true)
-			: MakeCommand(EPDInventoryCommandType::TakeFromContainer, Operation.Item, Operation.SourceSlot);
-		Command.TargetSlot = TargetSlot;
-		return Submit(Command);
+		return TransferFromLocation(Operation.Item, Operation.SourceSlot, GetDragSourceLocation(Operation), EPDInventoryLocation::Inventory, TargetSlot);
 	}
 
 	const FPDItemInstance* Target = Inventory->GetContainer().FindBySlot(TargetSlot);
@@ -645,9 +814,7 @@ bool UPDInventoryViewModel::DropOnInventorySlot(
 
 	if (!Target)
 	{
-		FPDInventoryCommand Command = MakeCommand(EPDInventoryCommandType::Unequip, Operation.Item, Operation.SourceSlot);
-		Command.TargetSlot = TargetSlot;
-		return Submit(Command);
+		return UnequipToInventory(Operation.Item, Operation.SourceSlot, TargetSlot);
 	}
 
 	if (!Inventory->CanEquipToSlot(*Target, Operation.SourceSlot))
@@ -657,15 +824,15 @@ bool UPDInventoryViewModel::DropOnInventorySlot(
 	}
 
 	// 그 슬롯의 무기를 장착하고, 끌어 온 장착 무기는 그 슬롯으로 간다.
-	FPDInventoryCommand Command = MakeCommand(EPDInventoryCommandType::Equip, *Target, TargetSlot);
-	Command.TargetSlot = Operation.SourceSlot;
+	FPDInventoryCommand Command;
+	if (!BuildEquipmentCommand(*Target, TargetSlot, EPDInventoryLocation::Inventory, Operation.SourceSlot, Command)) return false;
 	Command.ExpectedTargetId = Operation.Item.InstanceId;
 	return Submit(Command);
 }
 
 bool UPDInventoryViewModel::CanDropOnSafePocket(const FPDInventoryDragData& Operation) const
 {
-	if (!Inventory || IsRequestPending() || Operation.bFromSafePocket) return false;
+	if (!IsDragSourceCurrent(Operation) || Operation.bFromSafePocket) return false;
 	const FPDItemInstance* Stored = Inventory->GetSafePocket().FindBySlot(0);
 	return !Operation.bFromEquipment || !Stored || Inventory->CanEquipToSlot(*Stored, Operation.SourceSlot);
 }
@@ -678,11 +845,9 @@ bool UPDInventoryViewModel::DropOnSafePocket(const FPDInventoryDragData& Operati
 bool UPDInventoryViewModel::TransferSafePocket(const FPDInventoryDragData& Operation,
 	EPDInventoryLocation Target, int32 TargetSlot, bool bForceSwap)
 {
-	if (!Inventory || IsRequestPending()) return false;
+	if (!IsDragSourceCurrent(Operation)) return false;
 	FPDInventoryCommand Command = MakeCommand(EPDInventoryCommandType::TransferSafePocket, Operation.Item, Operation.SourceSlot);
-	Command.SourceLocation = Operation.bFromSafePocket ? EPDInventoryLocation::SafePocket :
-		Operation.bFromEquipment ? EPDInventoryLocation::Equipment : Operation.bFromContainer ?
-		(IsStashOpen() ? EPDInventoryLocation::Stash : EPDInventoryLocation::LootContainer) : EPDInventoryLocation::Inventory;
+	Command.SourceLocation = GetDragSourceLocation(Operation);
 	Command.TargetLocation = Target;
 	Command.TargetSlot = TargetSlot;
 	Command.bForceSwap = bForceSwap;
@@ -720,79 +885,20 @@ bool UPDInventoryViewModel::CanDropOnEquipmentSlot(
 	const FPDInventoryDragData& Operation,
 	const int32 EquipmentSlot) const
 {
-	if (!Inventory || IsRequestPending() || EquipmentSlot == INDEX_NONE)
-	{
-		return false;
-	}
-
-	// 상자·창고의 무기는 빈 장착칸에만 넣는다.
-	if (Operation.bFromContainer)
-	{
-		FPDItemInstance Current;
-		return HasExternal() && Inventory->CanEquipToSlot(Operation.Item, EquipmentSlot) && !Inventory->GetEquippedItem(EquipmentSlot, Current);
-	}
-	if (!Inventory->CanEquipToSlot(Operation.Item, EquipmentSlot)) return false;
-	FPDItemInstance Other;
-	return !Operation.bFromEquipment || !Inventory->GetEquippedItem(EquipmentSlot, Other) || Inventory->CanEquipToSlot(Other, Operation.SourceSlot);
+	if (!IsDragSourceCurrent(Operation)) return false;
+	if (Operation.bFromSafePocket) return Inventory->CanEquipToSlot(Operation.Item, EquipmentSlot);
+	FPDInventoryCommand Command;
+	return BuildEquipmentCommand(Operation.Item, Operation.SourceSlot, GetDragSourceLocation(Operation), EquipmentSlot, Command);
 }
 
 bool UPDInventoryViewModel::DropOnEquipmentSlot(
 	const FPDInventoryDragData& Operation,
 	const int32 EquipmentSlot)
 {
-	if (!Inventory || EquipmentSlot == INDEX_NONE)
-	{
-		return false;
-	}
+	if (!IsDragSourceCurrent(Operation) || EquipmentSlot == INDEX_NONE) return false;
 	if (Operation.bFromSafePocket) return TransferSafePocket(Operation, EPDInventoryLocation::Equipment, EquipmentSlot, false);
-
-	FPDItemInstance Current;
-	const bool bOccupied = Inventory->GetEquippedItem(EquipmentSlot, Current);
-
-	if (Operation.bFromContainer)
-	{
-		if (!Inventory->CanEquipToSlot(Operation.Item, EquipmentSlot))
-		{
-			ShowStatus(PDInventoryUI::GetText(TEXT("Status.EquipNeedsWeapon")));
-			return false;
-		}
-		if (bOccupied)
-		{
-			ShowStatus(PDInventoryUI::GetText(TEXT("Status.TakeNeedsEmptyEquipment")));
-			return false;
-		}
-
-		const EPDInventoryCommandType Type = IsStashOpen()
-			? EPDInventoryCommandType::TakeFromStashToEquipment
-			: EPDInventoryCommandType::TakeFromContainerToEquipment;
-		FPDInventoryCommand Command = MakeCommand(Type, Operation.Item, Operation.SourceSlot);
-		Command.TargetSlot = EquipmentSlot;
-		return Submit(Command);
-	}
-
-	if (Operation.bFromEquipment)
-	{
-		if (EquipmentSlot == Operation.SourceSlot)
-		{
-			return true;
-		}
-
-		FPDInventoryCommand Command = MakeCommand(EPDInventoryCommandType::MoveEquipment, Operation.Item, Operation.SourceSlot);
-		Command.TargetSlot = EquipmentSlot;
-		Command.ExpectedTargetId = bOccupied ? Current.InstanceId : FGuid();
-		return Submit(Command);
-	}
-
-	if (!Inventory->CanEquipToSlot(Operation.Item, EquipmentSlot))
-	{
-		ShowStatus(PDInventoryUI::GetText(TEXT("Status.EquipNeedsWeapon")));
-		return false;
-	}
-
-	FPDInventoryCommand Command = MakeCommand(EPDInventoryCommandType::Equip, Operation.Item, Operation.SourceSlot);
-	Command.TargetSlot = EquipmentSlot;
-	Command.ExpectedTargetId = bOccupied ? Current.InstanceId : FGuid();
-	return Submit(Command);
+	if (Operation.bFromEquipment && EquipmentSlot == Operation.SourceSlot) return true;
+	return EquipFromLocation(Operation.Item, Operation.SourceSlot, GetDragSourceLocation(Operation), EquipmentSlot);
 }
 
 bool UPDInventoryViewModel::CanDropOnContainerSlot(
@@ -800,7 +906,11 @@ bool UPDInventoryViewModel::CanDropOnContainerSlot(
 	const int32 ContainerSlot,
 	const bool bForceSwap) const
 {
-	return Inventory && HasExternal() && !IsRequestPending() && ContainerSlot != INDEX_NONE;
+	if (!IsDragSourceCurrent(Operation) || !HasExternal() || ContainerSlot == INDEX_NONE) return false;
+	if (Operation.bFromContainer || Operation.bFromSafePocket) return true;
+	FPDInventoryCommand Command;
+	return BuildTransferCommand(Operation.Item, Operation.SourceSlot, GetDragSourceLocation(Operation),
+		IsStashOpen() ? EPDInventoryLocation::Stash : EPDInventoryLocation::LootContainer, ContainerSlot, Command);
 }
 
 bool UPDInventoryViewModel::DropOnContainerSlot(
@@ -808,7 +918,7 @@ bool UPDInventoryViewModel::DropOnContainerSlot(
 	const int32 ContainerSlot,
 	const bool bForceSwap)
 {
-	if (!Inventory || !HasExternal())
+	if (!IsDragSourceCurrent(Operation) || !HasExternal())
 	{
 		return false;
 	}
@@ -819,12 +929,7 @@ bool UPDInventoryViewModel::DropOnContainerSlot(
 	{
 		if (!Operation.bFromContainer)
 		{
-			FPDInventoryCommand Command = MakeCommand(
-				Operation.bFromEquipment ? EPDInventoryCommandType::PutEquipmentIntoStash : EPDInventoryCommandType::PutIntoStash,
-				Operation.Item,
-				Operation.SourceSlot);
-			Command.TargetSlot = ContainerSlot;
-			return Submit(Command);
+			return TransferFromLocation(Operation.Item, Operation.SourceSlot, GetDragSourceLocation(Operation), EPDInventoryLocation::Stash, ContainerSlot);
 		}
 
 		// 창고 안 정리는 인벤토리 안과 같다. 빈 칸은 옮기기, 같은 종류는 합치기, 그 밖은 바꾸기다.
@@ -844,17 +949,12 @@ bool UPDInventoryViewModel::DropOnContainerSlot(
 		return true;
 	}
 
-	FPDInventoryCommand Command = MakeCommand(
-		Operation.bFromEquipment ? EPDInventoryCommandType::PutEquipmentIntoContainer : EPDInventoryCommandType::PutIntoContainer,
-		Operation.Item,
-		Operation.SourceSlot);
-	Command.TargetSlot = ContainerSlot;
-	return Submit(Command);
+	return TransferFromLocation(Operation.Item, Operation.SourceSlot, GetDragSourceLocation(Operation), EPDInventoryLocation::LootContainer, ContainerSlot);
 }
 
 bool UPDInventoryViewModel::DropOnFilteredStash(const FPDInventoryDragData& Operation)
 {
-	if (!Inventory || !IsStashOpen())
+	if (!IsDragSourceCurrent(Operation) || !IsStashOpen())
 	{
 		return false;
 	}
@@ -865,51 +965,69 @@ bool UPDInventoryViewModel::DropOnFilteredStash(const FPDInventoryDragData& Oper
 		ShowStatus(PDInventoryUI::GetText(TEXT("Stash.SearchMoveBlocked")));
 		return true;
 	}
-	FPDInventoryCommand Command = MakeCommand(
-		Operation.bFromEquipment ? EPDInventoryCommandType::PutEquipmentIntoStash : EPDInventoryCommandType::PutIntoStash,
-		Operation.Item,
-		Operation.SourceSlot);
-	Command.TargetSlot = INDEX_NONE;
-	return Submit(Command);
+	return TransferFromLocation(Operation.Item, Operation.SourceSlot, GetDragSourceLocation(Operation), EPDInventoryLocation::Stash);
 }
 
 void UPDInventoryViewModel::QuickMove(const FPDItemInstance& Item, const int32 SlotIndex, const bool bFromContainer)
 {
-	// 반대쪽 보관함이 열려 있지 않으면 옮기지 않는다.
-	if (!Inventory || !HasExternal())
+	RequestQuickTransfer(Item, SlotIndex, bFromContainer ? (IsStashOpen() ? EPDInventoryLocation::Stash : EPDInventoryLocation::LootContainer) : EPDInventoryLocation::Inventory);
+}
+
+void UPDInventoryViewModel::RequestQuickTransfer(const FPDItemInstance& Item, const int32 SlotIndex, const EPDInventoryLocation Source)
+{
+	if (!Inventory || IsRequestPending()) return;
+	if (Source == EPDInventoryLocation::SafePocket) { WithdrawSafePocket(Item); return; }
+	const auto EquipmentSlot = GetQuickTransferEquipmentSlot(Item, Source);
+	if (EquipmentSlot && *EquipmentSlot != INDEX_NONE)
 	{
+		FPDInventoryCommand Command;
+		if (BuildEquipmentCommand(Item, SlotIndex, Source, *EquipmentSlot, Command))
+		{
+			Command.ExpectedTargetId.Invalidate();
+			Command.bAllowEquipmentSwap = false;
+			Submit(Command);
+		}
 		return;
 	}
 
-	OnInteractionInvalidated.Broadcast();
-	const bool bStash = IsStashOpen();
-	if (!bFromContainer)
+	if (HasExternal())
 	{
-		FPDInventoryCommand Command = MakeCommand(
-			bStash ? EPDInventoryCommandType::PutIntoStash : EPDInventoryCommandType::PutIntoContainer,
-			Item,
-			SlotIndex);
-		Command.TargetSlot = INDEX_NONE;
-		Submit(Command);
-		return;
+		const auto External = IsStashOpen() ? EPDInventoryLocation::Stash : EPDInventoryLocation::LootContainer;
+		if (Source == External) TransferFromLocation(Item, SlotIndex, Source, EPDInventoryLocation::Inventory);
+		else if (Source == EPDInventoryLocation::Inventory || Source == EPDInventoryLocation::Equipment)
+			TransferFromLocation(Item, SlotIndex, Source, External);
 	}
+	else if (Source == EPDInventoryLocation::Inventory || Source == EPDInventoryLocation::Equipment)
+	{
+		ShowStatus(EquipmentSlot ? NSLOCTEXT("PADO.Inventory", "QuickTransferEquipmentFull", "착용할 빈 장착칸이 없습니다.")
+			: PDInventoryUI::GetText(TEXT("Status.QuickTransferNeedsStorage")));
+	}
+}
 
-	// 무기는 바닥에서 주울 때처럼 빈 장착칸이 먼저다. 없으면 인벤토리로 가져온다.
-	const bool bToEquipment = Inventory->FindEquipmentSlotFor(Item) != INDEX_NONE;
-	EPDInventoryCommandType Type = bToEquipment
-		? EPDInventoryCommandType::TakeFromContainerToEquipment
-		: EPDInventoryCommandType::TakeFromContainer;
-	if (bStash)
-	{
-		Type = bToEquipment ? EPDInventoryCommandType::TakeFromStashToEquipment : EPDInventoryCommandType::TakeFromStash;
-	}
-	FPDInventoryCommand Command = MakeCommand(Type, Item, SlotIndex);
-	Command.TargetSlot = INDEX_NONE;
-	Submit(Command);
+TOptional<int32> UPDInventoryViewModel::GetQuickTransferEquipmentSlot(const FPDItemInstance& Item, const EPDInventoryLocation Source) const
+{
+	const auto EquipmentSource = IsStashOpen() ? EPDInventoryLocation::Stash
+		: BoundContainer ? EPDInventoryLocation::LootContainer : EPDInventoryLocation::Inventory;
+	if (!Inventory || Source != EquipmentSource) return {};
+	const int32 Slot = Inventory->FindEquipmentSlotFor(Item);
+	if (Slot == INDEX_NONE && Inventory->FindEquipmentSlotFor(Item, false) == INDEX_NONE) return {};
+	return Slot;
+}
+
+FText UPDInventoryViewModel::GetQuickTransferHint(const FPDItemInstance& Item, const EPDInventoryLocation Source) const
+{
+	const auto Slot = GetQuickTransferEquipmentSlot(Item, Source);
+	if (!Slot) return FText::GetEmpty();
+	if (*Slot == INDEX_NONE)
+		return Source == EPDInventoryLocation::Inventory ? FText::GetEmpty()
+			: NSLOCTEXT("PADO.Inventory", "QuickTransferToBagHint", "빠른 이동 · 가방");
+	return FText::Format(NSLOCTEXT("PADO.Inventory", "QuickTransferEquipHint", "빠른 이동 · {0} 장착"),
+		PDInventoryUI::GetEquipmentSlotLabel(*Slot));
 }
 
 void UPDInventoryViewModel::RequestHold(const int32 EquipmentSlot)
 {
+	if (IsRequestPending()) { ShowStatus(PDInventoryUI::GetText(TEXT("Status.Pending"))); return; }
 	if (Commands)
 	{
 		OnInteractionInvalidated.Broadcast();
@@ -917,33 +1035,33 @@ void UPDInventoryViewModel::RequestHold(const int32 EquipmentSlot)
 	}
 }
 
-void UPDInventoryViewModel::RequestEquip(const FPDItemInstance& Item, const int32 InventorySlot)
+int32 UPDInventoryViewModel::FindEquipmentSlotForAction(const FPDItemInstance& Item) const
 {
-	if (!Inventory)
-	{
-		return;
-	}
-
+	if (!Inventory) return INDEX_NONE;
 	int32 TargetSlot = Inventory->FindEquipmentSlotFor(Item);
 	if (TargetSlot == INDEX_NONE)
 	{
 		const int32 Selected = Inventory->GetSelectedEquipmentSlot();
 		TargetSlot = Inventory->CanEquipToSlot(Item, Selected) ? Selected : Inventory->FindEquipmentSlotFor(Item, false);
 	}
-	if (TargetSlot == INDEX_NONE) return;
+	return TargetSlot;
+}
 
-	FPDItemInstance Current;
-	FPDInventoryCommand Command = MakeCommand(EPDInventoryCommandType::Equip, Item, InventorySlot);
-	Command.TargetSlot = TargetSlot;
-	Command.ExpectedTargetId = Inventory->GetEquippedItem(TargetSlot, Current) ? Current.InstanceId : FGuid();
-	Submit(Command);
+void UPDInventoryViewModel::RequestEquip(const FPDItemInstance& Item, const int32 InventorySlot)
+{
+	EquipFromLocation(Item, InventorySlot, EPDInventoryLocation::Inventory);
 }
 
 void UPDInventoryViewModel::RequestUnequip(const FPDItemInstance& Item, const int32 EquipmentSlot)
 {
+	UnequipToInventory(Item, EquipmentSlot);
+}
+
+bool UPDInventoryViewModel::UnequipToInventory(const FPDItemInstance& Item, const int32 EquipmentSlot, const int32 TargetSlot)
+{
 	FPDInventoryCommand Command = MakeCommand(EPDInventoryCommandType::Unequip, Item, EquipmentSlot);
-	Command.TargetSlot = INDEX_NONE;
-	Submit(Command);
+	Command.TargetSlot = TargetSlot;
+	return Submit(Command);
 }
 
 void UPDInventoryViewModel::RequestRegisterQuickslot(
@@ -1015,9 +1133,17 @@ bool UPDInventoryViewModel::IsItemSelected(const FPDItemInstance& Item, const in
 
 const FPDItemInstance* UPDInventoryViewModel::FindSelectedItem() const
 {
-	const FPDItemInstance* Item = Inventory && SelectedSlotIndex != INDEX_NONE
-		? Inventory->GetContainer().FindBySlot(SelectedSlotIndex)
-		: nullptr;
+	if (!Inventory || SelectedSlotIndex == INDEX_NONE) return nullptr;
+	const FPDItemContainer* Store = nullptr;
+	switch (SelectedLocation)
+	{
+	case EPDInventoryLocation::Inventory: Store = &Inventory->GetContainer(); break;
+	case EPDInventoryLocation::Equipment: Store = &Inventory->GetEquipment(); break;
+	case EPDInventoryLocation::SafePocket: Store = &Inventory->GetSafePocket(); break;
+	case EPDInventoryLocation::Stash: if (IsStashOpen()) Store = &Inventory->GetStash(); break;
+	case EPDInventoryLocation::LootContainer: if (BoundContainer) Store = &BoundContainer->GetContainer(); break;
+	}
+	const FPDItemInstance* Item = Store ? Store->FindBySlot(SelectedSlotIndex) : nullptr;
 	return Item && Item->InstanceId == SelectedItemId ? Item : nullptr;
 }
 

@@ -6,6 +6,7 @@
 #include "PDGA_TimedAction.generated.h"
 
 class UPDTimedActionDefinition;
+class UPDAbilitySystemComponent;
 
 /**
  * 한 번 누르면 Definition의 시간 동안 진행하고, 끝까지 가면 결과를 내는 ServerOnly Action이다.
@@ -51,6 +52,9 @@ protected:
 	virtual bool ShouldDeferActionExecutionStart() const override { return true; }
 
 private:
+	void BeginTargetProgress(const UPDTimedActionDefinition& Definition, float Duration);
+	void EndTargetProgress();
+	TMap<TWeakObjectPtr<UPDAbilitySystemComponent>, FGuid> TargetProgress;
 	void HandleCheckInterval();
 	void HandleDurationElapsed();
 

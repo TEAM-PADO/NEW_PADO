@@ -51,6 +51,8 @@ public:
 	explicit APDPlayerController(const FObjectInitializer& ObjectInitializer);
 	/** Shared menu entry; uses the same inventory opening/closing rules as the bound input. */
 	void RequestToggleInventory();
+	/** Open above an existing merchant without replacing/deactivating its screen. */
+	void RequestOpenInventoryOverlay();
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	/** 엔진이 Pawn·PlayerState를 파괴하기 전에 레이드 연결 종료 결과를 서버에 전달합니다. */
 	virtual void Destroyed() override;
@@ -221,6 +223,7 @@ private:
 	FTimerHandle ProfileInitializationFailureTimer;
 	/** 같은 틱에 바뀐 여러 결과를 한 번에 보고해 Reliable RPC가 결과 수만큼 몰리지 않게 합니다. */
 	FTimerHandle NPCFileStateReportTimer;
+	/** Coalesces station progress only; raid progress is included in result/exit checkpoints. */
 	FTimerHandle QuestProgressSaveTimer;
 	bool bQuestProgressSavePending = false;
 	void FlushQuestProgressSave();
@@ -341,7 +344,7 @@ private:
 	void HandleInventoryToggle();
 
 	/** 인벤토리 화면을 GameMenu 레이어에 연다. 열 때 진행 중인 시간 행동은 끝난다. */
-	void OpenInventoryScreen();
+	void OpenInventoryScreen(bool bOverMenu = false);
 
 	UFUNCTION()
 	void HandleOpenedContainerChanged();

@@ -46,7 +46,7 @@ private:
 	/** CommonUI keeps the last screen's input config when every screen closes, so restore game input ourselves. */
 	void HandleDisplayedWidgetChanged(UCommonActivatableWidget* DisplayedWidget);
 
-	TArray<UCommonActivatableWidgetStack*, TInlineAllocator<4>> GetLayerStacks() const;
+	TArray<UCommonActivatableWidgetStack*, TInlineAllocator<5>> GetLayerStacks() const;
 
 	/** True while any layer shows a screen; game input is restored only when this turns false. */
 	bool bAnyLayerDisplayed = false;
@@ -62,4 +62,6 @@ private:
 
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UCommonActivatableWidgetStack> ModalLayer;
+	UPROPERTY(meta = (BindWidget))
+	TObjectPtr<UCommonActivatableWidgetStack> OverlayLayer;
 };

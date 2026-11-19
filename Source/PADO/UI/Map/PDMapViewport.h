@@ -38,6 +38,9 @@ public:
 	void HandleRightClick(const FVector2D& Local);
 	void ZoomAt(const FVector2D& Local, float Steps);
 	void PanBy(const FVector2D& LocalDelta);
+	/** Focus once; subsequent movement and zoom remain under the player's control. */
+	bool FocusOnPlayer();
+	void ShowEntireMap();
 	FReply OnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent);
 	FReply OnMouseMove(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent);
 	FReply OnMouseButtonUp(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent);
@@ -48,11 +51,16 @@ public:
 private:
 	friend class FPDMapPingServerTest;
 	friend class FPDMapQuestTabsTest;
+	friend class FPDMapNavigationTest;
+	friend class FPDMapStyleDesignerTest;
 	friend class FPDDesignDViewsTest;
 	const UPDMapScreenWidget& Screen() const;
 	bool WorldToLocal(const FVector2D& World, FVector2D& OutLocal) const;
 	bool ProjectTeammate(const FPDRaidMapPosition& Position, const APlayerState* Viewer, FVector2D& OutLocal) const;
 	float GetScale() const;
+	FVector2D RotateToDisplay(const FVector2D& Vector) const;
+	FVector2D RotateFromDisplay(const FVector2D& Vector) const;
+	FVector2D GetDisplayImageSize() const;
 	float FindGroundZ(const FVector2D& World, float FallbackZ) const;
 	UPROPERTY(Transient)
 	TObjectPtr<const UPDMapData> Map;
@@ -61,6 +69,9 @@ private:
 	FSlateBrush ImageBrush;
 	TArray<TWeakObjectPtr<APDRaidExtractionPoint>> ExtractionPoints;
 	float Zoom = 1.f;
+	bool bFitWholeMap = false;
+	/** Rotation only: world +X (HUD north) points up without reflecting the texture. */
+	FVector2D DisplayRotationCS = FVector2D(1., 0.);
 	/** Image pixel shown at the centre; constrained again when paint/input geometry changes. */
 	mutable FVector2D ViewCenter = FVector2D::ZeroVector;
 	/** Last known widget size; mouse handlers and tests use it before the next paint. */

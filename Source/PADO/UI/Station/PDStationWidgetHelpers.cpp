@@ -38,7 +38,7 @@ void PDStationUI::FillMembers(UUserWidget& Owner,UVerticalBox& List,const UPDUIT
 		{
 			auto* Row=CreateWidget<UPDStationMemberWidget>(&Owner,MemberClass);
 			Row->SetMember(Member);
-			List.AddChildToVerticalBox(Row)->SetPadding(FMargin(0,0,0,10));
+			List.AddChildToVerticalBox(Row)->SetPadding(UPDUITheme::Get()->MemberRowPadding);
 			continue;
 		}
 		if (auto* RowTemplate = Owner.GetWidgetFromName(TEXT("StationMemberRowTemplate")); RowTemplate && !bExitVote)
@@ -103,7 +103,8 @@ void PDStationUI::FillMembers(UUserWidget& Owner,UVerticalBox& List,const UPDUIT
 		Line->SetText(FText::Format(UPDStationViewModel::Text(TEXT("Station.Member.Format")),Args));
 		List.AddChildToVerticalBox(Line);
 		PDUIAuthored::CopyVerticalSlot(*Prototype,*Line);
-		const bool bRejected = bExitVote && !Member.bLeaving && Member.ExitVoteResponse == EPDStationExitVoteResponse::Disagree;
-		Line->SetColorAndOpacity(bRejected ? Theme.Negative : bPositive ? Theme.Foreground : Theme.Muted);
+		// Vote rows use the light panel's authored text style. Dark HUD colours
+		// must not overwrite it when responses refresh or the screen reopens.
+		if (!bExitVote) Line->SetColorAndOpacity(bPositive ? Theme.Foreground : Theme.Muted);
 	}
 }

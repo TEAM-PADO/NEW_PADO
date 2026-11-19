@@ -225,6 +225,12 @@ struct FPDAICoverFireData
 	UPROPERTY(EditAnywhere, Category="Parameter", meta=(ClampMin="0.0", Units="cm/s")) float StoppedSpeed = 10.0f;
 	bool bHoldReleased = false;
 	UPROPERTY(EditAnywhere, Category="Parameter", meta=(ClampMin="0.1", Units="s")) float ReadyTimeoutSeconds = 2.0f;
+	/** 준비 상태의 사선 검사 간격. 실제 연발 시작 직전 검사는 공격 능력이 별도로 수행한다. */
+	UPROPERTY(EditAnywhere, Category="Parameter", meta=(ClampMin="0.02", Units="s")) float ReadyCheckIntervalSeconds = 0.1f;
+	float ReadyCheckRemainingSeconds = 0.0f;
+	bool bHasReadyCheck = false;
+	bool bCachedCanFire = false;
+	TWeakObjectPtr<AActor> ReadyCheckTarget;
 	float ReadyWaitSeconds = 0.0f;
 	FDelegateHandle BurstEndedHandle;
 };
@@ -328,6 +334,39 @@ struct FPDAIClearLastSeenTask : public FStateTreeTaskCommonBase
 };
 
 USTRUCT()
+struct FPDAISearchAroundClueData
+{
+	GENERATED_BODY()
+	UPROPERTY(EditAnywhere, Category="Context") TObjectPtr<APDRangedEnemyController> Controller;
+	UPROPERTY(EditAnywhere, Category="Context") TObjectPtr<APDRangedEnemy> Enemy;
+	bool bStarted = false;
+};
+
+/**
+ * 단서(마지막 목격·소리) 접근을 마친 뒤의 살피기 상태(Wait(LastSeen), Wait(Investigating))에 추가한다.
+ * 진입한 발밑을 중심으로 컨트롤러의 수색 반경 안 도달 가능한 지점을 수색 속도로 천천히 돌아다닌다.
+ * 스스로 끝나지 않으며 상태 완료에 관여하지 않는다(수색 시간은 같은 상태의 기존 Delay가 정한다).
+ * 상태를 나가면(시간 종료·새 단서·교전·사망) 자기 이동만 멈추고 속도를 되돌린다.
+ */
+USTRUCT(meta=(DisplayName="Search Around Clue", Category="AI Test"))
+struct FPDAISearchAroundClueTask : public FStateTreeTaskCommonBase
+{
+	GENERATED_BODY()
+	using FInstanceDataType = FPDAISearchAroundClueData;
+	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
+	FPDAISearchAroundClueTask()
+	{
+		bShouldStateChangeOnReselect = false;
+#if WITH_EDITORONLY_DATA
+		bConsideredForCompletion = false;
+#endif
+	}
+	virtual EStateTreeRunStatus EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
+	virtual EStateTreeRunStatus Tick(FStateTreeExecutionContext& Context, float DeltaTime) const override;
+	virtual void ExitState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
+};
+
+USTRUCT()
 struct FPDAIHitCoverData
 {
 	GENERATED_BODY()
@@ -367,4 +406,5 @@ struct FPDAIHitCoverTask : public FStateTreeTaskCommonBase
 private:
 	static void ContinueApproach(FInstanceDataType& Data);
 	static void BeginSearch(FInstanceDataType& Data);
+	static void BeginAlert(FInstanceDataType& Data);
 };

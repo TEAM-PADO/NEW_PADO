@@ -53,6 +53,43 @@ void APDPlayerState::SetOwner(AActor* NewOwner)
 	}
 }
 
+void APDPlayerState::SeamlessTravelTo(APlayerState* NewPlayerState)
+{
+	Super::SeamlessTravelTo(NewPlayerState);
+	if (APDPlayerState* Player = Cast<APDPlayerState>(NewPlayerState))
+	{
+		Player->RaidReturnWeaponId = RaidReturnWeaponId;
+	}
+}
+
+void APDPlayerState::RememberRaidReturnWeapon()
+{
+	RaidReturnWeaponId.Invalidate();
+	FPDItemInstance Weapon;
+	if (Inventory->GetEquippedItem(Inventory->GetSelectedEquipmentSlot(), Weapon))
+	{
+		RaidReturnWeaponId = Weapon.InstanceId;
+		return;
+	}
+	for (int32 Slot = 0; Slot < UPDInventoryComponent::WeaponSlotCount; ++Slot)
+	{
+		if (Inventory->GetEquippedItem(Slot, Weapon))
+		{
+			RaidReturnWeaponId = Weapon.InstanceId;
+			return;
+		}
+	}
+}
+
+void APDPlayerState::RestoreRaidReturnWeapon()
+{
+	if (!RaidReturnWeaponId.IsValid()) return;
+	int32 Slot = INDEX_NONE;
+	Inventory->GetEquipment().FindByInstanceId(RaidReturnWeaponId, &Slot);
+	RaidReturnWeaponId.Invalidate();
+	if (UPDInventoryComponent::IsWeaponSlot(Slot)) Inventory->ServerSelectEquipmentSlot(Slot);
+}
+
 void APDPlayerState::ResetForRespawn()
 {
 	if (!HasAuthority() || !AbilitySystemComponent)
