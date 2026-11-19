@@ -62,6 +62,7 @@
 #include "Misc/App.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "Misc/ScopeExit.h"
 #include "Serialization/BufferArchive.h"
 #include "Slate/WidgetRenderer.h"
 #include "UObject/UObjectIterator.h"
@@ -3903,6 +3904,59 @@ bool FPDInventoryStashSnapshotTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDRaidReturnWeaponTest, "PADO.Core.Raid.ReturnWeapon",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPDRaidReturnWeaponTest::RunTest(const FString&)
+{
+	using namespace PDInventoryTests;
+	FWorldContext* WorldContext = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(WorldContext);
+	ON_SCOPE_EXIT { PDTestWorldUtils::DestroyTestWorld(World); };
+	const FQuickslotItemSet Items = MakeQuickslotItemSet();
+	UPDInventoryComponent* RaidInventory = nullptr;
+	UPDInventoryComponent* StationInventory = nullptr;
+	auto* RaidBody = SpawnPicker(World, Items.World.Catalog, RaidInventory);
+	auto* StationBody = SpawnPicker(World, Items.World.Catalog, StationInventory);
+	if (!TestNotNull(TEXT("Raid pawn"), RaidBody) || !TestNotNull(TEXT("Station pawn"), StationBody)) return false;
+	auto* RaidPlayer = RaidBody->GetPlayerState<APDPlayerState>();
+	auto* StationPlayer = StationBody->GetPlayerState<APDPlayerState>();
+	const auto* StationHand = StationBody->GetHeldItemComponent();
+
+	FPDPersonalItemSnapshot Loadout;
+	const auto Primary = MakeInstance(Items.World.Rifle->ItemId, 1, 2);
+	const auto Secondary = MakeInstance(Items.World.Rifle->ItemId, 1, 5);
+	Loadout.Equipment = { {0, Primary}, {1, Secondary} };
+	FString Error;
+	if (!TestTrue(TEXT("Equip both weapon slots"), RaidInventory->ServerApplySnapshot(Loadout, Error))) return false;
+	if (!TestTrue(TEXT("Draw the secondary in the raid"), RaidInventory->ServerSelectEquipmentSlot(1))) return false;
+	RaidPlayer->RememberRaidReturnWeapon();
+	const FPDPersonalItemSnapshot Extracted = RaidInventory->MakeSnapshot();
+	TestTrue(TEXT("Extraction puts away the old pawn's weapon"), RaidInventory->ServerApplySnapshot(Extracted, Error));
+	TestNull(TEXT("Old pawn has an empty hand before spectating"), RaidBody->GetHeldItemComponent()->GetHeldItem());
+	RaidPlayer->SeamlessTravelTo(StationPlayer);
+	if (!TestTrue(TEXT("Restore extracted loadout for the new pawn"), StationInventory->ServerApplySnapshot(Extracted, Error, true))) return false;
+	StationPlayer->RestoreRaidReturnWeapon();
+	const auto* Held = StationHand->GetHeldItem();
+	TestTrue(TEXT("New pawn holds the same secondary and ammo"), Held && Held->GetItemInstance() == Secondary);
+	TestEqual(TEXT("Both weapons remain in their original slots"), StationInventory->GetEquipment().GetUsedSlotCount(), 2);
+	TestTrue(TEXT("Switch to the primary after returning"), StationInventory->ServerSelectEquipmentSlot(0));
+	StationPlayer->RestoreRaidReturnWeapon();
+	TestEqual(TEXT("The travel selection is consumed"), StationInventory->GetSelectedEquipmentSlot(), 0);
+
+	RaidPlayer->RememberRaidReturnWeapon();
+	RaidPlayer->SeamlessTravelTo(StationPlayer);
+	if (!TestTrue(TEXT("Restore the holstered loadout"), StationInventory->ServerApplySnapshot(Extracted, Error, true))) return false;
+	StationPlayer->RestoreRaidReturnWeapon();
+	Held = StationHand->GetHeldItem();
+	TestTrue(TEXT("A holstered loadout returns with the first equipped weapon in hand"), Held && Held->GetItemInstance() == Primary);
+
+	RaidPlayer->SeamlessTravelTo(StationPlayer);
+	if (!TestTrue(TEXT("Restore a loadout without the remembered weapon"), StationInventory->ServerApplySnapshot(FPDPersonalItemSnapshot(), Error, true))) return false;
+	StationPlayer->RestoreRaidReturnWeapon();
+	TestNull(TEXT("A remembered weapon cannot draw without a matching restored item"), StationHand->GetHeldItem());
+	return true;
+}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FPDInventoryQuickslotThrowTest,

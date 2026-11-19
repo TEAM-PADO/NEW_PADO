@@ -209,6 +209,10 @@ bool APDPlayerController::InitializeNPCSessionProfile(UPDSessionProfileSubsystem
 	SetSessionProfileReady(bReady);
 	if (bReady)
 	{
+		if (APDPlayerState* State = GetPlayerState<APDPlayerState>(); State && GetWorld()->GetAuthGameMode<APDStationGameMode>())
+		{
+			State->RestoreRaidReturnWeapon();
+		}
 		NPCServices->RefreshQuestGoals();
 		TArray<FPDServiceCheckpointReceipt> Receipts;
 		for (const FPDSessionNPCReceipt& Entry : Profiles->FindProfile(ProfileParticipantId)->NPCReceipts) { Receipts.Add(Entry.Receipt); }
