@@ -147,7 +147,7 @@ bool UPDHeldItemComponent::TryPickUp(APDWorldItemActor* Item)
 		// 몸이 인벤토리를 직접 소유하면(AI) BP 지급도 장착칸에 기록한다.
 		// PlayerState 소유 물품은 기존 상호작용·인벤토리가 거래를 시작하며, 손 자체의 보유 계약은 유지한다.
 		bool bHeld = false;
-		if (Inventory->ServerPickUpWeapon(*Item, *this, bHeld) != EPDItemContainerResult::Success) return false;
+		if (Inventory->ServerPickUpWorldItem(*Item, *this, bHeld) != EPDItemContainerResult::Success) return false;
 		if (!bHeld) Item->Destroy();
 		return bHeld;
 	}

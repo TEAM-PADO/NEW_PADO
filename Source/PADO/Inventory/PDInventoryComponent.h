@@ -419,11 +419,11 @@ public:
 	void HandleQuickslotItemLeftHand(FGameplayTag ItemId);
 
 	/**
-	 * 바닥의 무기를 줍는다. 빈 장착칸이 있으면 장착하고, 손이 비어 있으면 그 칸을 골라
-	 * 이 액터를 그대로 손에 든다. 빈 장착칸이 없으면 인벤토리에 담는다. 담았으면 Success다.
+	 * 바닥 아이템을 빈 호환 장착칸에 넣거나 인벤토리에 담는다. 무기는 손이 비어 있으면
+	 * 그 칸을 골라 이 액터를 그대로 손에 든다.
 	 * bOutHeld가 false면 바닥 액터는 더 쓰지 않으므로 호출자가 없앤다.
 	 */
-	EPDItemContainerResult ServerPickUpWeapon(APDWorldItemActor& Weapon, UPDHeldItemComponent& Hand, bool& bOutHeld);
+	EPDItemContainerResult ServerPickUpWorldItem(APDWorldItemActor& Item, UPDHeldItemComponent& Hand, bool& bOutHeld);
 
 	/**
 	 * 손에 든 장착 무기가 손을 떠났다. 무기 액터가 부른다.

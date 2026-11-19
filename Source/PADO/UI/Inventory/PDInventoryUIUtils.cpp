@@ -182,6 +182,14 @@ namespace PDInventoryUI
 		return FText::FromStringTable(TextTableId, Key, EStringTableLoadingPolicy::FindOrFullyLoad);
 	}
 
+	FText GetEquipmentSlotLabel(int32 Slot)
+	{
+		static const TCHAR* const Keys[] = { TEXT("Equipment.Primary"), TEXT("Equipment.Secondary"),
+			TEXT("Equipment.Headwear"), TEXT("Equipment.BodyArmor"), TEXT("Equipment.Backpack") };
+		static_assert(UE_ARRAY_COUNT(Keys) == UPDInventoryComponent::EquipmentSlotCount);
+		return Slot >= 0 && Slot < UE_ARRAY_COUNT(Keys) ? GetText(Keys[Slot]) : FText::GetEmpty();
+	}
+
 	FText MakeBagTitle(const UPDInventoryComponent& Inventory)
 	{
 		// 메고 있는 배낭 칸은 가방 칸에 이어 붙어 한 묶음으로 센다.

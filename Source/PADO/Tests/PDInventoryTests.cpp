@@ -1521,7 +1521,7 @@ bool FPDInventoryExchangePickupGuardTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("직접 상호작용으로도 무기를 주울 수 없다."), IPDInteractable::Execute_Interact(RifleActor, Context));
 	bool bHeld = true;
 	TestTrue(TEXT("무기 줍기 서버 API도 거절한다."),
-		Inventory->ServerPickUpWeapon(*RifleActor, *Hand, bHeld) == EPDItemContainerResult::InvalidRequest);
+		Inventory->ServerPickUpWorldItem(*RifleActor, *Hand, bHeld) == EPDItemContainerResult::InvalidRequest);
 	TestFalse(TEXT("거절된 무기는 들지 않았다."), bHeld);
 	TestEqual(TEXT("거절하면 Revision이 그대로다."), Inventory->GetRevision(), RevisionBefore);
 	TestTrue(TEXT("바닥 재료를 보존한다."), MaterialActor->CanBePickedUp() && MaterialActor->GetItemInstance() == Material);

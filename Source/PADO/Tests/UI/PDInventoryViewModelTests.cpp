@@ -1179,18 +1179,28 @@ bool FPDInventoryInputParityTest::RunTest(const FString&)
 			C.Commands->OnCommandCompleted.Broadcast(LastResult);
 			return Requests;
 		});
-		const auto Restore = [&](bool bOccupied)
+		const auto RestoreSource = [&](const FPDItemInstance& Item, TArray<FPDItemContainerEntry> Equipped, bool bFillBag = false)
 		{
 			FPDPersonalItemSnapshot Seed;
-			if (Surface == 0) Seed.Inventory = {At(SourceSlot, Incoming)};
-			if (Surface == 1) Seed.Stash = {At(SourceSlot, Incoming)};
-			if (bOccupied) Seed.Equipment = {At(0, Old), At(1, Other)};
+			if (Surface == 0) Seed.Inventory = {At(SourceSlot, Item)};
+			if (Surface == 1) Seed.Stash = {At(SourceSlot, Item)};
+			Seed.Equipment = MoveTemp(Equipped);
+			if (bFillBag)
+			{
+				const FGameplayTag Ammo = FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Ammo.Rifle.Basic"));
+				for (int32 Slot = 0; Slot < C.Inventory->GetBaseSlotCapacity(); ++Slot)
+					Seed.Inventory.Add(At(Slot, FPDItemInstance::MakeNew(Ammo, 1)));
+			}
 			check(C.Inventory->ServerApplySnapshot(Seed, C.Error));
 			if (Loot)
 			{
 				Loot->ServerCommitContainer(FPDItemContainer(8, FPDItemContainer::UnlimitedWeight));
-				Loot->ServerAddItem(Incoming); Loot->ServerBeginViewing(C.State); Loot->ServerRevealItemKindFor(C.State, Incoming.ItemId);
+				Loot->ServerAddItem(Item); Loot->ServerBeginViewing(C.State); Loot->ServerRevealItemKindFor(C.State, Item.ItemId);
 			}
+		};
+		const auto Restore = [&](bool bOccupied)
+		{
+			RestoreSource(Incoming, bOccupied ? TArray{At(0, Old), At(1, Other)} : TArray<FPDItemContainerEntry>());
 		};
 		FPDInventoryDragData Drag;
 		Drag.Item = Incoming; Drag.SourceSlot = SourceSlot; Drag.bFromContainer = Surface != 0;
@@ -1241,6 +1251,36 @@ bool FPDInventoryInputParityTest::RunTest(const FString&)
 			TestTrue(TEXT("Explicit inventory drop submits transfer"), C.Model->DropOnInventorySlot(Drag, INDEX_NONE, false));
 			TestEqual(TEXT("Take menu and drag share a transfer command"), Last.Type, MenuTake.Type);
 			TestEqual(TEXT("Take menu and drag share the original container"), Last.ExpectedContainer.Get(), MenuTake.ExpectedContainer.Get());
+		}
+		const TCHAR* WearableTags[] = {TEXT("Item.Id.Equipment.Helmet.Basic"), TEXT("Item.Id.Equipment.Vest.Basic"), TEXT("Item.Id.Equipment.Backpack.Basic")};
+		for (int32 Index = 0; Index < UE_ARRAY_COUNT(WearableTags); ++Index)
+		{
+			const int32 TargetSlot = Index + 2;
+			const auto Gear = FPDItemInstance::MakeNew(FGameplayTag::RequestGameplayTag(WearableTags[Index]), 1);
+			const auto Worn = FPDItemInstance::MakeNew(Gear.ItemId, 1);
+			RestoreSource(Gear, {}, Surface != 0);
+			TestTrue(TEXT("Quick move hint names the wearable slot"), C.Model->GetQuickTransferHint(Gear, Location).ToString()
+				.Contains(PDInventoryUI::GetEquipmentSlotLabel(TargetSlot).ToString()));
+			C.Model->RequestQuickTransfer(Gear, SourceSlot, Location);
+			TestEqual(TEXT("Quick wear request is applied"), LastResult.Status, EPDInventoryCommandStatus::Applied);
+			TestEqual(TEXT("Quick move uses the matching wearable slot"), Last.TargetSlot, TargetSlot);
+			TestFalse(TEXT("Quick wear never authorizes replacement"), Last.bAllowEquipmentSwap);
+			TestNotNull(TEXT("Quick wear equips directly even when the receiving bag is full"), C.Inventory->GetEquipment().FindByInstanceId(Gear.InstanceId));
+			TestNull(TEXT("Quick wear leaves no copy in the bag"), C.Inventory->GetContainer().FindByInstanceId(Gear.InstanceId));
+			RestoreSource(Gear, {At(TargetSlot, Worn)});
+			const int32 Before = Requests;
+			C.Model->RequestQuickTransfer(Gear, SourceSlot, Location);
+			TestEqual(TEXT("Occupied gear quick moves to the bag only from outside"), Requests, Before + (Surface != 0 ? 1 : 0));
+			TestNotNull(TEXT("Spare wearable remains in the bag"), C.Inventory->GetContainer().FindByInstanceId(Gear.InstanceId));
+			TestNotNull(TEXT("Worn gear is never replaced by quick move"), C.Inventory->GetEquipment().FindByInstanceId(Worn.InstanceId));
+			if (Surface != 0 && TargetSlot == 2)
+			{
+				RestoreSource(Gear, {At(TargetSlot, Worn)}, true);
+				C.Model->RequestQuickTransfer(Gear, SourceSlot, Location);
+				TestEqual(TEXT("Occupied helmet slot and full bag reject the transfer"), LastResult.ContainerResult, EPDItemContainerResult::NotEnoughSlots);
+				const auto& SourceContainer = Loot ? Loot->GetContainer() : C.Inventory->GetStash();
+				TestNotNull(TEXT("Rejected wearable stays at the source"), SourceContainer.FindByInstanceId(Gear.InstanceId));
+			}
 		}
 		if (Loot)
 		{
@@ -1572,16 +1612,25 @@ bool FPDInventoryClickRulesTest::RunTest(const FString&)
 		{
 			Current->TakeWidget()->OnMouseButtonDown(ItemGeometry, ShiftClick);
 			Current->TakeWidget()->OnMouseButtonUp(ItemGeometry, ShiftClick);
-			TestEqual(TEXT("Shift click without a destination submits nothing"), Requests, Before);
-			TestTrue(TEXT("Missing destination explains how to move the item"),
-				Model->StatusText.EqualTo(PDInventoryUI::GetText(TEXT("Status.QuickTransferNeedsStorage"))));
+			TestEqual(TEXT("Shift click in the standalone bag submits once"), Requests, Before + 1);
+			TestEqual(TEXT("Shift click in the standalone bag equips the weapon"), Last.Type, EPDInventoryCommandType::Equip);
+			TestNotNull(TEXT("Shift click equips into the empty slot"), C.Inventory->GetEquipment().FindByInstanceId(Item.InstanceId));
+			TestTrue(TEXT("Weapon restored for the second gesture"), C.Inventory->ServerApplySnapshot(Seed, C.Error));
+			Current = Tile();
+			if (!TestNotNull(TEXT("Bag tile restored"), Current)) return false;
+			Current->TakeWidget()->OnMouseButtonDown(FGeometry(), Click);
 		}
+		const int32 BeforeDoubleClick = Requests;
 		Current->TakeWidget()->OnMouseButtonDoubleClick(ItemGeometry, Click);
-		TestEqual(TEXT("A double-click press still allows drag"), Requests, Before);
+		TestEqual(TEXT("A double-click press still allows drag"), Requests, BeforeDoubleClick);
 		Current->TakeWidget()->OnMouseButtonUp(ItemGeometry, Click);
-		TestEqual(TEXT("Double click submits only when an external destination is open"), Requests, Before + (WithStash ? 1 : 0));
-		TestTrue(TEXT("Neither click gesture auto-equips a weapon already in the bag"), C.Inventory->GetEquipment().IsEmpty());
-		if (WithStash) TestNotNull(TEXT("Double click moves the weapon from bag to stash"), C.Inventory->GetStash().FindByInstanceId(Item.InstanceId));
+		TestEqual(TEXT("Double click submits once in each context"), Requests, BeforeDoubleClick + 1);
+		if (WithStash)
+		{
+			TestNotNull(TEXT("Double click moves the weapon from bag to stash"), C.Inventory->GetStash().FindByInstanceId(Item.InstanceId));
+			TestTrue(TEXT("Moving from bag to the open stash skips equipment"), C.Inventory->GetEquipment().IsEmpty());
+		}
+		else TestNotNull(TEXT("Double click equips the weapon in the standalone bag"), C.Inventory->GetEquipment().FindByInstanceId(Item.InstanceId));
 	}
 	auto* External = CastChecked<UPDInventorySlotGridWidget>(FindFProperty<FObjectProperty>(Screen->GetClass(), TEXT("ExternalGrid"))->GetObjectPropertyValue_InContainer(Screen));
 	const auto FindExternalTile = [&](const FGuid& Id) -> UPDInventoryItemWidget*

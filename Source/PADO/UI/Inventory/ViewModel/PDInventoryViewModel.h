@@ -124,7 +124,7 @@ private:
 	void RefreshUseProgress();
 	int32 FindEquipmentSlotForAction(const FPDItemInstance& Item) const;
 	/** Set for incoming weapons; INDEX_NONE means both weapon slots are occupied. */
-	TOptional<int32> GetQuickTransferWeaponSlot(const FPDItemInstance& Item, EPDInventoryLocation Source) const;
+	TOptional<int32> GetQuickTransferEquipmentSlot(const FPDItemInstance& Item, EPDInventoryLocation Source) const;
 	EPDInventoryLocation GetDragSourceLocation(const FPDInventoryDragData& Operation) const;
 	bool IsDragSourceCurrent(const FPDInventoryDragData& Operation) const;
 	/** Preview, menus, drag/drop and quick move all use these same command builders. */

@@ -1494,41 +1494,53 @@ FPDInventoryCommandResult UPDInventoryComponent::ExecuteQuickslotCommand(
 	return Result;
 }
 
-EPDItemContainerResult UPDInventoryComponent::ServerPickUpWeapon(
-	APDWorldItemActor& Weapon,
+EPDItemContainerResult UPDInventoryComponent::ServerPickUpWorldItem(
+	APDWorldItemActor& Item,
 	UPDHeldItemComponent& Hand,
 	bool& bOutHeld)
 {
 	bOutHeld = false;
 	const UPDItemCatalog* Catalog = GetCatalog();
-	if (!HasServerAuthority() || !Catalog || !PDItemExchangePolicy::CanExchangeItems(GetOwner()))
+	if (!HasServerAuthority() || !Catalog || !Item.CanBePickedUp() || !PDItemExchangePolicy::CanExchangeItems(GetOwner()))
 	{
 		return EPDItemContainerResult::InvalidRequest;
 	}
 
-	const FPDItemInstance Instance = Weapon.GetItemInstance();
-	if (!PDInventory::IsWeapon(Instance, *Catalog) || FindEquipmentSlotFor(Instance) == INDEX_NONE)
+	const FPDItemInstance Instance = Item.GetItemInstance();
+	const int32 EquipmentSlot = FindEquipmentSlotFor(Instance);
+	if (EquipmentSlot == INDEX_NONE)
 	{
-		// 빈 장착칸이 없으면 인벤토리에 담는다.
 		return ServerAddItem(Instance);
 	}
 
 	FPDInventoryReplicatedState Plan = State;
-	const EPDItemContainerResult Result = Plan.Equipment.TryAddAll(Instance, *Catalog);
+	FPDItemContainer PickedUp(1, FPDItemContainer::UnlimitedWeight);
+	EPDItemContainerResult Result = PickedUp.TryAddAll(Instance, *Catalog);
+	if (Result == EPDItemContainerResult::Success)
+	{
+		Result = FPDItemContainer::TryTransferToSlot(PickedUp, 0, Plan.Equipment, EquipmentSlot, *Catalog);
+	}
+	if (Result == EPDItemContainerResult::Success)
+	{
+		Result = PlanEquipmentStorage(Plan, *Catalog, false);
+	}
 	if (Result != EPDItemContainerResult::Success)
 	{
 		return Result;
 	}
 
-	// 손이 비어 있으면 그 칸을 골라 바닥의 액터를 그대로 든다. 손의 물건은 줍기로 바뀌지 않는다.
-	Weapon.SetEquippedInventory(this);
-	if (Hand.CanPickUpItem(&Weapon) && Hand.TryPickUp(&Weapon))
+	// 손이 비어 있으면 무기 액터를 그대로 든다. 착용 장비는 손의 물건에 영향을 주지 않는다.
+	if (IsWeaponSlot(EquipmentSlot))
 	{
-		Plan.Equipment.FindByInstanceId(Instance.InstanceId, &Plan.SelectedEquipmentSlot);
-		Plan.SelectedQuickslot = INDEX_NONE;
-		bOutHeld = true;
+		Item.SetEquippedInventory(this);
+		if (Hand.TryPickUp(&Item))
+		{
+			Plan.SelectedEquipmentSlot = EquipmentSlot;
+			Plan.SelectedQuickslot = INDEX_NONE;
+			bOutHeld = true;
+		}
+		else Item.SetEquippedInventory(nullptr);
 	}
-	else Weapon.SetEquippedInventory(nullptr);
 	CommitState(MoveTemp(Plan));
 	return EPDItemContainerResult::Success;
 }

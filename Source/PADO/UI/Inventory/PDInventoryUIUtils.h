@@ -29,6 +29,7 @@ namespace PDInventoryUI
 
 	/** ST_Inventory의 문구다. 원문은 Scripts/Localization/ST_Inventory.csv에서 고친다. */
 	FText GetText(const TCHAR* Key);
+	FText GetEquipmentSlotLabel(int32 Slot);
 
 	/** 가방 칸 제목이다(쓴 칸/전체 칸, 무게/최대 무게). 메고 있는 배낭 칸도 함께 센다. 인벤토리 화면과 NPC 창이 같이 쓴다. */
 	FText MakeBagTitle(const UPDInventoryComponent& Inventory);
