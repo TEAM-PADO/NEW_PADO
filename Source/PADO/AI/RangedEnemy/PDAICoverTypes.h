@@ -37,3 +37,31 @@ struct FPDAICoverSelection
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Cover") FVector FireLocation = FVector::ZeroVector;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Cover") EPDAICoverPosture HidePosture = EPDAICoverPosture::Standing;
 };
+
+class UPrimitiveComponent;
+
+enum class EPDAICoverSearchStatus : uint8 { Idle, Searching, Ready, Failed };
+
+/** 후보 평가 중에만 사용하는 값이다. 런타임 엄폐 위치/StateTree 바인딩은 변경하지 않는다. */
+struct FPDAICoverRouteEvaluation
+{
+	float Length = 0.0f;
+	float ExposedLength = 0.0f;
+	float NearestThreatDistance = 0.0f;
+	float Score = 0.0f;
+};
+
+/**
+ * 이미 고른 엄폐의 유지 상태. 엄폐를 확정할 때 기준을 저장하고, 유지 중 재검사에서 가려질 때마다 갱신한다.
+ * 엄폐·표적이 바뀌면 Reset으로 지워 이전 노출 시간을 넘기지 않는다.
+ */
+struct FPDAICoverHoldState
+{
+	/** 연속 노출이 시작된 월드 시각. 노출이 아니면 음수. */
+	float ExposedSince = -1.0f;
+	/** 마지막으로 가려졌다고 확인한(또는 확정 시점의) 위협 위치. */
+	TOptional<FVector> HiddenThreatEye;
+	/** 그때 6개 검사점을 실제로 가린 컴포넌트. 사라지거나 더 이상 막지 않으면 엄폐물 소실로 본다. */
+	TArray<TWeakObjectPtr<UPrimitiveComponent>> Blockers;
+	void Reset() { ExposedSince = -1.0f; HiddenThreatEye.Reset(); Blockers.Reset(); }
+};

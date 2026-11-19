@@ -31,7 +31,7 @@ bool FPDRangedEnemyCoverSelectionTest::RunTest(const FString& Parameters)
 	const FVector FarThreat(-1000, 0, 100);
 	const TArray<FVector> ShortRoute = {FVector::ZeroVector, FVector(0, 500, 0)};
 	TestTrue(TEXT("An exposed entry route is allowed, with a cost"),
-		AI->EvaluateCoverRoute(ShortRoute, FarThreat, nullptr, 2000.0f, false, Route, Failure));
+		AI->GetCoverComponent()->EvaluateCoverRoute(ShortRoute, FarThreat, nullptr, 2000.0f, false, Route, Failure));
 	TestEqual(TEXT("Route length is measured along the path"), Route.Length, 500.0f);
 	TestTrue(TEXT("Open route exposure covers its entire sampled length"), FMath::IsNearlyEqual(Route.ExposedLength, Route.Length, 0.01f));
 	const float OpenScore = Route.Score;
@@ -39,46 +39,46 @@ bool FPDRangedEnemyCoverSelectionTest::RunTest(const FString& Parameters)
 
 	const TArray<FVector> WallDetour = {FVector::ZeroVector, FVector(0, 900, 0), FVector(100, 900, 0), FVector(100, 0, 0)};
 	TestTrue(TEXT("An initial detour may be allowed within the entry limit"),
-		AI->EvaluateCoverRoute(WallDetour, FarThreat, nullptr, 2000.0f, false, Route, Failure));
+		AI->GetCoverComponent()->EvaluateCoverRoute(WallDetour, FarThreat, nullptr, 2000.0f, false, Route, Failure));
 	TestEqual(TEXT("A destination only 100cm away actually requires 1900cm travel"), Route.Length, 1900.0f);
 	TestTrue(TEXT("A farther direct destination outranks the large detour"), OpenScore < Route.Score);
 	TestFalse(TEXT("Entry travel exceeding the radius budget is rejected"),
-		AI->EvaluateCoverRoute(WallDetour, FarThreat, nullptr, 800.0f, false, Route, Failure));
+		AI->GetCoverComponent()->EvaluateCoverRoute(WallDetour, FarThreat, nullptr, 800.0f, false, Route, Failure));
 	TestTrue(TEXT("Long entry reports the correct reason"), Failure == FName(TEXT("EntryRouteTooLong")));
 	TestFalse(TEXT("A building-sized detour cannot be a peek route"),
-		AI->EvaluateCoverRoute(WallDetour, FarThreat, nullptr, AI->MaxPeekPathLengthCm, true, Route, Failure));
+		AI->GetCoverComponent()->EvaluateCoverRoute(WallDetour, FarThreat, nullptr, AI->MaxPeekPathLengthCm, true, Route, Failure));
 
 	const TArray<FVector> ShortCorner = {FVector::ZeroVector, FVector(100, 50, 0), FVector(200, 0, 0)};
 	TestTrue(TEXT("A small corner movement is a valid peek"),
-		AI->EvaluateCoverRoute(ShortCorner, FarThreat, nullptr, AI->MaxPeekPathLengthCm, true, Route, Failure));
+		AI->GetCoverComponent()->EvaluateCoverRoute(ShortCorner, FarThreat, nullptr, AI->MaxPeekPathLengthCm, true, Route, Failure));
 	const TArray<FVector> AroundWall = {FVector::ZeroVector, FVector(0, 100, 0), FVector(200, 100, 0), FVector(200, 0, 0)};
 	TestFalse(TEXT("Even a short absolute path is rejected when its detour ratio is excessive"),
-		AI->EvaluateCoverRoute(AroundWall, FarThreat, nullptr, AI->MaxPeekPathLengthCm, true, Route, Failure));
+		AI->GetCoverComponent()->EvaluateCoverRoute(AroundWall, FarThreat, nullptr, AI->MaxPeekPathLengthCm, true, Route, Failure));
 	TestTrue(TEXT("Excessive peek detour reports the correct reason"), Failure == FName(TEXT("PeekRouteDetour")));
 	TestTrue(TEXT("Standing up in the same crouch-cover location needs no travel"),
-		AI->EvaluateCoverRoute({FVector::ZeroVector, FVector::ZeroVector}, FarThreat, nullptr, 400.0f, true, Route, Failure));
+		AI->GetCoverComponent()->EvaluateCoverRoute({FVector::ZeroVector, FVector::ZeroVector}, FarThreat, nullptr, 400.0f, true, Route, Failure));
 	TestEqual(TEXT("No-travel peek has zero cost"), Route.Score, 0.0f);
 
 	AI->CoverRouteSampleSpacingCm = 1000.0f;
 	TestFalse(TEXT("Continuous segment distance catches passing through the threat between samples"),
-		AI->EvaluateCoverRoute({FVector(-500, 0, 0), FVector(500, 0, 0)}, FVector::ZeroVector,
+		AI->GetCoverComponent()->EvaluateCoverRoute({FVector(-500, 0, 0), FVector(500, 0, 0)}, FVector::ZeroVector,
 			nullptr, 2000.0f, false, Route, Failure));
 	TestTrue(TEXT("Threat crossing reports the correct reason"), Failure == FName(TEXT("RouteApproachesThreat")));
 	TestTrue(TEXT("An enemy already near the threat may move away"),
-		AI->EvaluateCoverRoute({FVector(100, 0, 0), FVector(1000, 0, 0)}, FVector::ZeroVector,
+		AI->GetCoverComponent()->EvaluateCoverRoute({FVector(100, 0, 0), FVector(1000, 0, 0)}, FVector::ZeroVector,
 			nullptr, 2000.0f, false, Route, Failure));
 	TestFalse(TEXT("Being initially close does not allow moving through the threat first"),
-		AI->EvaluateCoverRoute({FVector(100, 0, 0), FVector::ZeroVector, FVector(1000, 0, 0)}, FVector::ZeroVector,
+		AI->GetCoverComponent()->EvaluateCoverRoute({FVector(100, 0, 0), FVector::ZeroVector, FVector(1000, 0, 0)}, FVector::ZeroVector,
 			nullptr, 2000.0f, false, Route, Failure));
 	AI->CoverRouteSampleSpacingCm = 100.0f;
 	TestTrue(TEXT("A nearby route that moves away can be evaluated"),
-		AI->EvaluateCoverRoute(ShortRoute, FVector(-200, 0, 0), nullptr, 2000.0f, false, Route, Failure));
+		AI->GetCoverComponent()->EvaluateCoverRoute(ShortRoute, FVector(-200, 0, 0), nullptr, 2000.0f, false, Route, Failure));
 	TestTrue(TEXT("Travel near the threat adds a proximity penalty"), Route.Score > OpenScore);
 	TestTrue(TEXT("Duplicate nav points do not break route sampling"),
-		AI->EvaluateCoverRoute({FVector::ZeroVector, FVector::ZeroVector, FVector(0, 500, 0)},
+		AI->GetCoverComponent()->EvaluateCoverRoute({FVector::ZeroVector, FVector::ZeroVector, FVector(0, 500, 0)},
 			FarThreat, nullptr, 2000.0f, false, Route, Failure));
 	TestTrue(TEXT("Duplicate points keep the same cost"), FMath::IsNearlyEqual(Route.Score, OpenScore, 0.01f));
-	TestFalse(TEXT("An empty navigation route is rejected"), AI->EvaluateCoverRoute({}, FarThreat, nullptr, 2000.0f, false, Route, Failure));
+	TestFalse(TEXT("An empty navigation route is rejected"), AI->GetCoverComponent()->EvaluateCoverRoute({}, FarThreat, nullptr, 2000.0f, false, Route, Failure));
 
 	AActor* Wall = World->SpawnActor<AActor>(Spawn);
 	if (TestNotNull(TEXT("Exposure test wall"), Wall))
@@ -91,7 +91,7 @@ bool FPDRangedEnemyCoverSelectionTest::RunTest(const FString& Parameters)
 		Box->RegisterComponent();
 		Wall->SetActorLocation(FVector(-500, 0, 250));
 		TestTrue(TEXT("A route behind a real wall can be evaluated"),
-			AI->EvaluateCoverRoute({FVector::ZeroVector, FVector(0, 600, 0)}, FarThreat, nullptr, 2000.0f, false, Route, Failure));
+			AI->GetCoverComponent()->EvaluateCoverRoute({FVector::ZeroVector, FVector(0, 600, 0)}, FarThreat, nullptr, 2000.0f, false, Route, Failure));
 		TestEqual(TEXT("The wall removes sampled exposure"), Route.ExposedLength, 0.0f);
 		TestTrue(TEXT("A longer protected route outranks a shorter fully exposed route"), Route.Score < OpenScore);
 	}
