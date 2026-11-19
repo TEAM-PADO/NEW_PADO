@@ -34,8 +34,8 @@ bool FPDRangedEnemyHitCoverTest::RunTest(const FString& Parameters)
 	Attacker->SetActorLocation(FVector(500, 0, 100));
 	int32 Decisions = 0;
 	const FDelegateHandle Listener = AI->OnDecisionChanged.AddLambda([&Decisions]() { ++Decisions; });
-	AI->SelectedCover.HideLocation = FVector(10, 20, 0);
-	AI->CoverSearchStatus = EPDAICoverSearchStatus::Ready;
+	AI->GetCoverComponent()->SelectedCover.HideLocation = FVector(10, 20, 0);
+	AI->GetCoverComponent()->CoverSearchStatus = EPDAICoverSearchStatus::Ready;
 
 	AI->RecordHitDirection(nullptr);
 	TestFalse(TEXT("잘못된 공격자는 대응을 시작하지 않음"), AI->HasHitDirectionToInvestigate());
@@ -46,7 +46,7 @@ bool FPDRangedEnemyHitCoverTest::RunTest(const FString& Parameters)
 	TestNull(TEXT("피격만으로 현재 표적을 생성하지 않음"), AI->GetCurrentTarget());
 	TestTrue(TEXT("EQS가 없으면 직접 접근을 위한 탐색 실패 상태"), AI->HasHitCoverSearchFailed());
 	TestTrue(TEXT("실패해도 돌아볼 방향은 유지"), AI->HasHitDirectionToInvestigate());
-	TestTrue(TEXT("교전용 선정 결과를 덮어쓰지 않음"), AI->SelectedCover.HideLocation.Equals(FVector(10, 20, 0)));
+	TestTrue(TEXT("교전용 선정 결과를 덮어쓰지 않음"), AI->GetCoverComponent()->SelectedCover.HideLocation.Equals(FVector(10, 20, 0)));
 	TestEqual(TEXT("교전용 탐색 상태를 덮어쓰지 않음"), AI->GetCoverSearchStatus(), EPDAICoverSearchStatus::Ready);
 	const int32 BeforeRepeatedHit = Decisions;
 	Attacker->SetActorLocation(FVector(900, 200, 100));
@@ -59,19 +59,19 @@ bool FPDRangedEnemyHitCoverTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("재피격으로 새 판단 세대 생성"), AI->GetHitRevision(), PreviousRevision + 1);
 	TestEqual(TEXT("재피격으로 상태 재평가 방송"), Decisions, BeforeRepeatedHit + 1);
 	Attacker->SetActorLocation(FVector(1400, 400, 100));
-	AI->HitCoverQueryID = 77;
-	AI->HitCoverSearchStatus = EPDAICoverSearchStatus::Searching;
+	AI->GetCoverComponent()->HitCoverQueryID = 77;
+	AI->GetCoverComponent()->HitCoverSearchStatus = EPDAICoverSearchStatus::Searching;
 	FVector QueryThreat;
 	TestTrue(TEXT("피격 쿼리에만 기록한 위협 위치 제공"), AI->GetHitCoverQueryThreat(77, QueryThreat));
 	TestTrue(TEXT("EQS도 이동한 공격자가 아닌 마지막 피격 순간 눈 위치 사용"), QueryThreat.Equals(UpdatedEye));
 	TestFalse(TEXT("다른 쿼리에는 피격 정보를 섞지 않음"), AI->GetHitCoverQueryThreat(78, QueryThreat));
-	AI->HitCoverQueryID = INDEX_NONE;
-	AI->HitCoverSearchStatus = EPDAICoverSearchStatus::Failed;
+	AI->GetCoverComponent()->HitCoverQueryID = INDEX_NONE;
+	AI->GetCoverComponent()->HitCoverSearchStatus = EPDAICoverSearchStatus::Failed;
 
 	// 완료된/취소된 EQS의 늦은 결과는 새로운 대응에 반영되지 않아야 한다.
 	TSharedPtr<FEnvQueryResult> Late = MakeShared<FEnvQueryResult>();
 	Late->QueryID = 123;
-	AI->OnHitCoverQueryFinished(Late);
+	AI->GetCoverComponent()->OnHitCoverQueryFinished(Late);
 	TestTrue(TEXT("늦은 쿼리 결과를 무시"), AI->HasHitCoverSearchFailed());
 	AI->ClearHitDirectionInvestigation();
 	TestFalse(TEXT("경계 완료 시 피격 정보 소비"), AI->HasHitDirectionToInvestigate());

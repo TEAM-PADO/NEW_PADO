@@ -4,6 +4,7 @@
 #include "PADO/AbilitySystem/Interface/PDAimStateProvider.h"
 #include "PADO/Character/Enum/PDLifeState.h"
 #include "PDAICoverTypes.h"
+#include "GameFramework/GameplayMessageSubsystem.h"
 #include "PDRangedEnemy.generated.h"
 
 class APDAICoverPoint;
@@ -11,8 +12,8 @@ class UGameplayAbility;
 class UAnimSequence;
 class UPDAIEquipmentComponent;
 class UPDAIWeaponControlComponent;
-class UPDCombatAttributeSet;
 struct FPDDamageEvent;
+struct FPDLifeStateChangedMessage;
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FPDAIEnemyDamaged, AActor*, DamageSource, float, AppliedDamage);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDAIEnemyDied, AActor*, Killer);
 DECLARE_MULTICAST_DELEGATE_OneParam(FPDAICoverHoldChanged, bool /*bHold*/);
@@ -50,6 +51,7 @@ public:
 	FVector GetPatrolOrigin() const { return bPatrolOriginSet ? PatrolOrigin : GetActorLocation(); }
 	virtual void PossessedBy(AController* NewController) override;
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual void GetActorEyesViewPoint(FVector& OutLocation, FRotator& OutRotation) const override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	bool StartAttack(AActor* NewTarget);
@@ -105,15 +107,12 @@ public:
 	FSimpleMulticastDelegate OnBurstEnded;
 	void NotifyBurstEnded() { bOpeningBurstCompleted = true; OnBurstEnded.Broadcast(); }
 	UPDAIEquipmentComponent* GetAIEquipmentComponent() const { return AIEquipment; }
-	/** 별도 피해 참여 집계가 확정한 피해량을 서버에서 전달한다. */
-	void RecordDamage(AActor* DamageSource, float AppliedDamage);
-	/** 테스트나 별도 즉사 규칙에서 공용 Health 경로로 사망시킨다. */
-	void NotifyProjectDeath(AActor* Killer);
 	UPROPERTY(BlueprintAssignable, Category="AI Test|Combat") FPDAIEnemyDied OnEnemyDied;
 	UPROPERTY(BlueprintAssignable, Category="AI Test|Combat") FPDAIEnemyDamaged OnEnemyDamaged;
 protected:
 #if WITH_DEV_AUTOMATION_TESTS
 	friend class FPDRangedEnemyHitFeedbackTest;
+	friend class FPDRangedEnemyDamageSignalsTest;
 #endif
 	void ApplyHitFeedback(const AActor* Attacker);
 	float GetHitFeedbackServerTime() const;
@@ -174,12 +173,14 @@ protected:
 	UPROPERTY(Replicated, VisibleInstanceOnly, BlueprintReadOnly, Category="AI Test|Investigation")
 	float InvestigationScanYaw = 0.0f;
 	bool bInvestigationScanActive = false;
-	TMap<TWeakObjectPtr<AActor>, float> DamageContributions;
-	TWeakObjectPtr<AActor> LastDamageSource;
+	FGameplayMessageListenerHandle LifeStateMessageHandle;
+	FDelegateHandle DamagedHandle;
 	UFUNCTION()
 	void HandleLifeStateChanged(EPDLifeState PreviousState, EPDLifeState NewState);
 	void HandleRagdollStarted();
 	void HandleDamaged(const FPDDamageEvent& Event);
+	void HandleLifeStateMessage(FGameplayTag Channel, const FPDLifeStateChangedMessage& Message);
+	void FinishDeath(AActor* Killer);
 	UFUNCTION(BlueprintImplementableEvent, Category="AI Test|Signals") void BP_AimTargetChanged(AActor* NewTarget);
 	/** 더 이상 부르지 않는다(경고음 → 경고사격). BP의 이벤트 노드를 지운 뒤 함께 삭제한다. */
 	UFUNCTION(BlueprintImplementableEvent, Category="AI Test|Signals") void BP_FirstEngagement();
