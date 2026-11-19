@@ -3,9 +3,10 @@
 //   StateTree 태스크는 시작·완료 확인·이탈 시 취소만 한다.
 // - 판정은 서버 시각(서버 타이머)으로 한다. 동작은 복제된 단계·시작 서버 시각으로 맞춰 재생하고 판정에 관여하지 않는다.
 //   전조 동작은 늦춰 재생하고, 연타의 다음 동작은 원래 속도로 늦게 시작해 이전 동작의 팔로스루와 섞는다.
+//   타격 FX도 같은 시각으로 각 기기가 띄운다(일반 타격: 휘두른 손, 마무리: 판정 원의 중심·테두리 바닥).
 // - 타격별 피격 기록(같은 타격이 한 대상에게 두 번 적용되지 않음), 피해는 공용 UPDGE_Damage::ApplyDamage, 넉백은 공용 넉백 컴포넌트.
 // - 시작한 공격은 끝까지 한다. 고정 시점에 표적이 사라졌으면 몸이 보는 방향으로 고정한다. 사망·레이드 종료·상태 이탈만 즉시 정리한다.
-// - 근접(1·2타 일반, 마무리 넉백)이 첫 공격이다. 다른 패턴은 같은 단계·복제·피격 기록 위에 판정만 더한다.
+// - 근접(1·2타 일반 부채꼴, 마무리 옥토 앞 원형·넉백)이 첫 공격이다. 다른 패턴은 같은 단계·복제·피격 기록 위에 판정만 더한다.
 #pragma once
 
 #include "CoreMinimal.h"
@@ -78,13 +79,18 @@ private:
 
 	/** StrikeIndex번째 타격을 판정해 피해·넉백을 적용한다. 이번 타격에 이미 맞은 대상은 건너뛴다. 적용한 대상 수를 돌려준다. */
 	int32 ApplyMeleeStrike(int32 StrikeIndex);
-	const FPDOctoMeleeStrike& GetMeleeStrike(int32 StrikeIndex) const;
-	/** 고정 방향 기준 부채꼴·표면 거리·세로 겹침·가림 검사(판정용). */
-	bool IsInStrikeArea(const AActor& Candidate, const FPDOctoMeleeStrike& Strike) const;
+	/** 고정한 수평 방향(없으면 몸 정면). 판정·넉백·FX가 같은 값을 쓴다. */
+	FVector GetStrikeDirection() const;
+	/** 마무리 원 중심(옥토 캡슐 중심 높이). 옥토와 중심 사이에 벽이 있으면 벽 앞까지 당긴다. 판정과 FX가 같은 값을 쓴다. */
+	FVector GetFinisherCenter() const;
+	/** 1·2타: 고정 방향 기준 부채꼴·표면 거리·세로 겹침·옥토에서의 가림. */
+	bool IsInNormalStrikeArea(const AActor& Candidate) const;
+	/** 마무리: 대상 캡슐이 원에 닿음·세로 겹침·원 중심에서의 가림. */
+	bool IsInFinisherArea(const AActor& Candidate, const FVector& Center) const;
 	/** 표적 자격(옥토 컨트롤러 기준: 조작 가능·기절 아님·구역 안). */
 	bool IsEligibleTarget(const AActor* Target) const;
 	bool OverlapsVertically(const AActor& Other, float Tolerance) const;
-	bool HasClearLine(const AActor& Other) const;
+	bool HasClearLine(const FVector& Start, const AActor& Other) const;
 
 	void BeginRotationControl();
 	void EndRotationControl();
@@ -99,6 +105,13 @@ private:
 	/** 같은 공격·같은 단계일 때만 그 단계의 동작을 재생한다(늦은 시작 예약에서도 부른다). */
 	void PlayStepAnim(uint8 AttackId, uint8 Step, float StartSeconds, float PlayRate, float BlendInSeconds);
 	void StopAttackAnim(float BlendOutSeconds);
+	/**
+	 * 타격 FX(연출 전용). 일반 타격은 휘두른 손 본 위치, 마무리는 판정 원의 중심(균열)과 테두리(흙먼지) 바닥에 띄운다.
+	 * 각 기기가 서버 판정 시각에 맞춰 예약해 띄운다(통신 없음). 같은 공격이 진행 중일 때만 띄운다.
+	 */
+	void SpawnStrikeFX(uint8 AttackId, uint8 Step);
+	/** 늦은 동작 시작·타격 FX 예약을 지운다(공격 종료·정리·EndPlay). */
+	void ClearPresentationTimers();
 	int32 PickNormalAnim(int32 Exclude) const;
 
 	UPROPERTY(ReplicatedUsing=OnRep_State)
@@ -123,4 +136,6 @@ private:
 	TWeakObjectPtr<UAnimMontage> ActiveMontage;
 	/** 연타의 다음 동작을 늦게 시작하는 연출 타이머(모든 기기). 단계가 바뀌면 지운다. */
 	FTimerHandle AnimStartTimer;
+	/** 타격별 FX 예약(연출, 모든 기기). 단계가 바뀌어도 지우지 않아 판정 순간과 단계 복제가 겹쳐도 빠지지 않는다. */
+	FTimerHandle StrikeFXTimers[MeleeStrikeCount];
 };

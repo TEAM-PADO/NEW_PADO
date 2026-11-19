@@ -13,6 +13,7 @@
 #include "AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "AbilitySystem/Effect/PDGE_Damage.h"
 #include "Character/PDHealthComponent.h"
+#include "Components/CapsuleComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "TimerManager.h"
 #include "TPSCharacterBase.h"
@@ -50,12 +51,13 @@ namespace PDOctoMeleeTests
 		Config->MeleeCooldownSeconds = 3.0f;
 		Config->MeleeNormalStrike.Reach = 200.0f;
 		Config->MeleeNormalStrike.AngleDegrees = 90.0f;
-		Config->MeleeNormalStrike.Damage = 10.0f;
-		Config->MeleeFinisherStrike.Reach = 250.0f;
-		Config->MeleeFinisherStrike.AngleDegrees = 90.0f;
-		Config->MeleeFinisherStrike.Damage = 20.0f;
-		Config->MeleeFinisherStrike.KnockbackHorizontalSpeed = 600.0f;
-		Config->MeleeFinisherStrike.KnockbackVerticalSpeed = 200.0f;
+		Config->MeleeNormalStrike.Effect.Damage = 10.0f;
+		// 마무리 원: 옥토(원점, 캡슐 반경 34) 앞 +X 134에 중심, 반경 150(+대상 캡슐 반경).
+		Config->MeleeFinisherStrike.CenterDistance = 100.0f;
+		Config->MeleeFinisherStrike.Radius = 150.0f;
+		Config->MeleeFinisherStrike.Effect.Damage = 20.0f;
+		Config->MeleeFinisherStrike.Effect.KnockbackHorizontalSpeed = 600.0f;
+		Config->MeleeFinisherStrike.Effect.KnockbackVerticalSpeed = 200.0f;
 		return Config;
 	}
 }
@@ -189,7 +191,12 @@ bool FPDOctoMeleeTest::RunTest(const FString& Parameters)
 	Attack->AdvancePhase();
 	TestTrue(TEXT("The finisher damages more than a normal strike"),
 		HealthAfterSecond - GetHealth(*Front) > HealthStart - HealthAfterSecond);
-	TestTrue(TEXT("The finisher knocks the player away from Octo"), Front->GetCharacterMovement()->PendingLaunchVelocity.X > 0.0f);
+	TestTrue(TEXT("The finisher knocks the player away from the impact center"), Front->GetCharacterMovement()->PendingLaunchVelocity.X > 0.0f);
+	TestTrue(TEXT("The finisher circle is in front of Octo"),
+		Attack->GetFinisherCenter().Equals(Octo->GetActorLocation()
+			+ FVector(Octo->GetCapsuleComponent()->GetScaledCapsuleRadius() + 100.0f, 0.0f, 0.0f), 1.0f));
+	TestFalse(TEXT("A side player outside the circle is not hit by the finisher"), Attack->StrikeHits.Contains(TObjectKey<AActor>(Side)));
+	TestFalse(TEXT("A far player outside the circle is not hit by the finisher"), Attack->StrikeHits.Contains(TObjectKey<AActor>(Far)));
 	TestTrue(TEXT("The downed player is not knocked back"),
 		Downed->GetCharacterMovement()->PendingLaunchVelocity.Equals(DownedLaunchBefore));
 	TestTrue(TEXT("Recovery after the finisher"), Attack->GetAttackState().Phase == EPDOctoAttackPhase::Recovery);

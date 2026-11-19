@@ -52,9 +52,37 @@ struct FPDOctoMeleeAnim
 	/** 원래 속도로 재생할 때 휘두르는(맞는) 순간. 0이면 처음부터 원래 속도로 재생한다. 시험값. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0.0", Units="s"))
 	float StrikeSeconds = 0.0f;
+
+	/** 휘두르는 손 본. 일반 타격 FX를 휘두르는 순간 이 본 위치에 띄운다. 메시에 없으면 옥토 앞쪽에 띄운다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	FName StrikeBone = TEXT("hand_r");
 };
 
-/** 타격 하나의 판정 범위와 효과. 범위는 고정 방향 기준 부채꼴이다. */
+/** 타격 하나가 맞은 대상에게 주는 효과. */
+USTRUCT(BlueprintType)
+struct FPDOctoStrikeEffect
+{
+	GENERATED_BODY()
+
+	/** 시험값. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0.0"))
+	float Damage = 10.0f;
+
+	/** 방어구 관통력(공용 피해 계산의 Data.Damage.Penetration). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0.0"))
+	float Penetration = 0.0f;
+
+	/** 타격 중심(일반 타격은 옥토, 마무리는 원 중심)에서 대상 쪽 수평 넉백 속도. 수평·수직이 모두 0이면 넉백하지 않는다. 기절·사망 대상은 공용 넉백이 거부한다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0.0", Units="cm/s"))
+	float KnockbackHorizontalSpeed = 0.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0.0", Units="cm/s"))
+	float KnockbackVerticalSpeed = 0.0f;
+
+	bool HasKnockback() const { return KnockbackHorizontalSpeed > 0.0f || KnockbackVerticalSpeed > 0.0f; }
+};
+
+/** 일반 타격(1·2타). 범위는 고정 방향 기준 부채꼴이다. */
 USTRUCT(BlueprintType)
 struct FPDOctoMeleeStrike
 {
@@ -68,22 +96,26 @@ struct FPDOctoMeleeStrike
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="1.0", ClampMax="360.0", Units="deg"))
 	float AngleDegrees = 120.0f;
 
-	/** 시험값. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0.0"))
-	float Damage = 10.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	FPDOctoStrikeEffect Effect;
+};
 
-	/** 방어구 관통력(공용 피해 계산의 Data.Damage.Penetration). */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0.0"))
-	float Penetration = 0.0f;
+/** 큰 마무리(내려찍기). 범위는 옥토 앞 바닥 지점을 중심으로 한 원이다. 균열 FX는 원 중심, 흙먼지 FX는 원 테두리에 띄운다. */
+USTRUCT(BlueprintType)
+struct FPDOctoFinisherStrike
+{
+	GENERATED_BODY()
 
-	/** 옥토에서 대상 쪽 수평 넉백 속도. 수평·수직이 모두 0이면 넉백하지 않는다. 기절·사망 대상은 공용 넉백이 거부한다. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0.0", Units="cm/s"))
-	float KnockbackHorizontalSpeed = 0.0f;
+	/** 옥토 캡슐 표면에서 고정 방향으로 원 중심까지의 거리. 중간에 벽이 있으면 벽 앞까지 당긴다. 시험값. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0.0", Units="cm"))
+	float CenterDistance = 150.0f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0.0", Units="cm/s"))
-	float KnockbackVerticalSpeed = 0.0f;
+	/** 원 반경. 대상 캡슐이 원에 닿으면 맞는다(수평). 시험값. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="1.0", Units="cm"))
+	float Radius = 220.0f;
 
-	bool HasKnockback() const { return KnockbackHorizontalSpeed > 0.0f || KnockbackVerticalSpeed > 0.0f; }
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	FPDOctoStrikeEffect Effect;
 };
 
 /** 서버가 확정한 공격 상태. 참가자는 이 값으로 동작을 맞춘다(단계가 바뀔 때만 복제된다). */

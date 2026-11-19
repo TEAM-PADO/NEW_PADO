@@ -17,6 +17,8 @@
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/PlayerController.h"
 #include "Net/UnrealNetwork.h"
+#include "NiagaraFunctionLibrary.h"
+#include "NiagaraSystem.h"
 #include "TimerManager.h"
 
 namespace PDOctoAttack
@@ -233,10 +235,25 @@ void UPDOctoAttackComponent::GetAnimTiming(const FPDOctoMeleeAnim& Anim, const f
 // ---------------------------------------------------------------------------
 // 판정 (서버)
 
-const FPDOctoMeleeStrike& UPDOctoAttackComponent::GetMeleeStrike(const int32 StrikeIndex) const
+FVector UPDOctoAttackComponent::GetStrikeDirection() const
 {
-	const UPDOctoConfigData& Config = GetConfig();
-	return StrikeIndex >= MeleeStrikeCount - 1 ? Config.MeleeFinisherStrike : Config.MeleeNormalStrike;
+	const FVector Locked = FVector(State.LockedDirection).GetSafeNormal2D();
+	const APDOcto* Octo = GetOcto();
+	return !Locked.IsNearlyZero() || !Octo ? Locked : Octo->GetActorForwardVector().GetSafeNormal2D();
+}
+
+FVector UPDOctoAttackComponent::GetFinisherCenter() const
+{
+	const APDOcto* Octo = GetOcto();
+	const UWorld* World = GetWorld();
+	if (!Octo || !World) return FVector::ZeroVector;
+	// 옥토 캡슐 중심 높이에서 고정 방향으로 (캡슐 반경 + 중심 거리). 사이에 벽이 있으면 벽 앞까지 당긴다(벽 너머 판정·FX 방지).
+	const FVector Origin = Octo->GetActorLocation();
+	const float Distance = Octo->GetCapsuleComponent()->GetScaledCapsuleRadius() + GetConfig().MeleeFinisherStrike.CenterDistance;
+	const FVector Center = Origin + GetStrikeDirection() * Distance;
+	FHitResult Wall;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(PDOctoFinisherCenter), false, Octo);
+	return World->LineTraceSingleByChannel(Wall, Origin, Center, ECC_Visibility, Params) ? Wall.Location : Center;
 }
 
 int32 UPDOctoAttackComponent::ApplyMeleeStrike(const int32 StrikeIndex)
@@ -244,7 +261,11 @@ int32 UPDOctoAttackComponent::ApplyMeleeStrike(const int32 StrikeIndex)
 	APDOcto* Octo = GetOcto();
 	UPDAbilitySystemComponent* SourceASC = Octo ? Octo->GetPDAbilitySystemComponent() : nullptr;
 	if (!SourceASC || !Octo->HasAuthority()) return 0;
-	const FPDOctoMeleeStrike& Strike = GetMeleeStrike(StrikeIndex);
+	const UPDOctoConfigData& Config = GetConfig();
+	// 1·2타는 옥토 기준 부채꼴, 마무리는 옥토 앞 원. 넉백은 각 타격 중심에서 대상 쪽으로 민다.
+	const bool bFinisher = StrikeIndex >= MeleeStrikeCount - 1;
+	const FPDOctoStrikeEffect& Effect = bFinisher ? Config.MeleeFinisherStrike.Effect : Config.MeleeNormalStrike.Effect;
+	const FVector StrikeOrigin = bFinisher ? GetFinisherCenter() : Octo->GetActorLocation();
 	int32 Hits = 0;
 	// 플레이어 몸만 맞는다(최대 4명, 액터 전체 순회 없음). 기절자도 범위 안이면 피해를 받고, 넉백은 공용 넉백이 거부한다(D06).
 	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
@@ -253,22 +274,23 @@ int32 UPDOctoAttackComponent::ApplyMeleeStrike(const int32 StrikeIndex)
 		APDCharacterBase* Candidate = PlayerController ? Cast<APDCharacterBase>(PlayerController->GetPawn()) : nullptr;
 		if (!Candidate || Candidate == Octo || Candidate->IsDead()) continue;
 		const TObjectKey<AActor> Key(Candidate);
-		if (StrikeHits.Contains(Key) || !IsInStrikeArea(*Candidate, Strike)) continue;
+		if (StrikeHits.Contains(Key)) continue;
+		if (bFinisher ? !IsInFinisherArea(*Candidate, StrikeOrigin) : !IsInNormalStrikeArea(*Candidate)) continue;
 		UPDAbilitySystemComponent* TargetASC = Candidate->GetPDAbilitySystemComponent();
 		if (!TargetASC) continue;
 		// 이번 타격의 기록. 같은 타격이 같은 대상에게 다시 적용되지 않는다.
 		StrikeHits.Add(Key);
 		// Instigator는 옥토 ASC의 소유자(옥토), EffectCauser는 옥토다. 플레이어 사망 기록의 처치자가 옥토로 남는다.
-		if (!UPDGE_Damage::ApplyDamage(*SourceASC, *TargetASC, Strike.Damage, Octo, Strike.Penetration)) continue;
+		if (!UPDGE_Damage::ApplyDamage(*SourceASC, *TargetASC, Effect.Damage, Octo, Effect.Penetration)) continue;
 		++Hits;
-		if (!Strike.HasKnockback()) continue;
+		if (!Effect.HasKnockback()) continue;
 		if (UPDKnockbackComponent* Knockback = Candidate->FindComponentByClass<UPDKnockbackComponent>())
 		{
 			FPDKnockbackRequest Request;
-			Request.Direction = (Candidate->GetActorLocation() - Octo->GetActorLocation()).GetSafeNormal2D();
-			if (Request.Direction.IsNearlyZero()) Request.Direction = State.LockedDirection;
-			Request.HorizontalSpeed = Strike.KnockbackHorizontalSpeed;
-			Request.VerticalSpeed = Strike.KnockbackVerticalSpeed;
+			Request.Direction = (Candidate->GetActorLocation() - StrikeOrigin).GetSafeNormal2D();
+			if (Request.Direction.IsNearlyZero()) Request.Direction = GetStrikeDirection();
+			Request.HorizontalSpeed = Effect.KnockbackHorizontalSpeed;
+			Request.VerticalSpeed = Effect.KnockbackVerticalSpeed;
 			// 피해로 기절·사망했으면 공용 진입 조건이 거부한다.
 			Knockback->ApplyKnockback(Request);
 		}
@@ -276,9 +298,10 @@ int32 UPDOctoAttackComponent::ApplyMeleeStrike(const int32 StrikeIndex)
 	return Hits;
 }
 
-bool UPDOctoAttackComponent::IsInStrikeArea(const AActor& Candidate, const FPDOctoMeleeStrike& Strike) const
+bool UPDOctoAttackComponent::IsInNormalStrikeArea(const AActor& Candidate) const
 {
 	const APDOcto* Octo = GetOcto();
+	const FPDOctoMeleeStrike& Strike = GetConfig().MeleeNormalStrike;
 	if (!Octo || Octo->GetSurfaceDistance2D(Candidate) > Strike.Reach
 		|| !OverlapsVertically(Candidate, GetConfig().MeleeHeightTolerance))
 	{
@@ -286,12 +309,24 @@ bool UPDOctoAttackComponent::IsInStrikeArea(const AActor& Candidate, const FPDOc
 	}
 	if (Strike.AngleDegrees < 360.0f)
 	{
-		// 예고와 같은 고정 방향을 쓴다. 몸이 다 돌지 못했어도 판정 범위는 바뀌지 않는다.
+		// 고정 방향을 쓴다. 몸이 다 돌지 못했어도 판정 범위는 바뀌지 않는다.
 		const FVector ToCandidate = (Candidate.GetActorLocation() - Octo->GetActorLocation()).GetSafeNormal2D();
 		const float MinDot = FMath::Cos(FMath::DegreesToRadians(Strike.AngleDegrees * 0.5f));
-		if (!ToCandidate.IsNearlyZero() && FVector::DotProduct(State.LockedDirection, ToCandidate) < MinDot) return false;
+		if (!ToCandidate.IsNearlyZero() && FVector::DotProduct(GetStrikeDirection(), ToCandidate) < MinDot) return false;
 	}
-	return HasClearLine(Candidate);
+	return HasClearLine(Octo->GetActorLocation(), Candidate);
+}
+
+bool UPDOctoAttackComponent::IsInFinisherArea(const AActor& Candidate, const FVector& Center) const
+{
+	// 대상 캡슐이 원에 닿으면 맞는다(수평). 세로 겹침은 옥토 기준, 가림은 원 중심에서 본다.
+	float CandidateRadius = 0.0f;
+	float CandidateHalfHeight = 0.0f;
+	Candidate.GetSimpleCollisionCylinder(CandidateRadius, CandidateHalfHeight);
+	const UPDOctoConfigData& Config = GetConfig();
+	return FVector::Dist2D(Center, Candidate.GetActorLocation()) <= Config.MeleeFinisherStrike.Radius + CandidateRadius
+		&& OverlapsVertically(Candidate, Config.MeleeHeightTolerance)
+		&& HasClearLine(Center, Candidate);
 }
 
 bool UPDOctoAttackComponent::IsEligibleTarget(const AActor* Target) const
@@ -313,13 +348,13 @@ bool UPDOctoAttackComponent::OverlapsVertically(const AActor& Other, const float
 	return FMath::Abs(Other.GetActorLocation().Z - Octo->GetActorLocation().Z) <= OwnHalfHeight + OtherHalfHeight + Tolerance;
 }
 
-bool UPDOctoAttackComponent::HasClearLine(const AActor& Other) const
+bool UPDOctoAttackComponent::HasClearLine(const FVector& Start, const AActor& Other) const
 {
 	const AActor* Owner = GetOwner();
 	if (!Owner) return false;
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(PDOctoMelee), false, Owner);
 	Params.AddIgnoredActor(&Other);
-	return !GetWorld()->LineTraceTestByChannel(Owner->GetActorLocation(), Other.GetActorLocation(), ECC_Visibility, Params);
+	return !GetWorld()->LineTraceTestByChannel(Start, Other.GetActorLocation(), ECC_Visibility, Params);
 }
 
 // ---------------------------------------------------------------------------
@@ -420,11 +455,19 @@ void UPDOctoAttackComponent::PresentState(const FPDOctoAttackState& PreviousStat
 		break;
 	}
 
-	if (!AnimInstance) return;
-	const FPDOctoMeleeAnim* Anim = GetMeleeAnimForStep(State.Step);
 	// 늦게 받은 참가자는 서버 단계 시작 이후 흐른 만큼 앞에서 시작한다.
 	const float Elapsed = FMath::Max(0.0f, GetServerTime() - State.PhaseStartServerTime);
 	const float SegmentSeconds = GetMeleeSegmentSeconds(State.Step);
+	// 이 구간 끝(서버 판정 시각)에 타격 FX를 띄운다. 이미 지났으면(늦게 받음) 띄우지 않는다.
+	const float StrikeDelay = SegmentSeconds - Elapsed;
+	if (State.Step < MeleeStrikeCount && StrikeDelay > 0.0f)
+	{
+		GetWorld()->GetTimerManager().SetTimer(StrikeFXTimers[State.Step], FTimerDelegate::CreateUObject(this,
+			&ThisClass::SpawnStrikeFX, State.AttackId, State.Step), StrikeDelay, false);
+	}
+
+	if (!AnimInstance) return;
+	const FPDOctoMeleeAnim* Anim = GetMeleeAnimForStep(State.Step);
 	if (State.Phase == EPDOctoAttackPhase::Windup)
 	{
 		// 전조: 휘두르는 순간이 전조 끝에 오도록 앞부분을 늦춰(또는 건너뛰어) 처음부터 재생한다.
@@ -450,6 +493,67 @@ void UPDOctoAttackComponent::PresentState(const FPDOctoAttackState& PreviousStat
 		return;
 	}
 	PlayStepAnim(State.AttackId, State.Step, StartSeconds, 1.0f, PDOctoAttack::ChainBlendInSeconds);
+}
+
+void UPDOctoAttackComponent::SpawnStrikeFX(const uint8 AttackId, const uint8 Step)
+{
+	// 같은 공격이 아직 진행 중일 때만 띄운다(사망·레이드 종료 정리는 예약을 지운다).
+	// 서버 단계 진행이 같은 순간 먼저 일어날 수 있으므로 단계는 비교하지 않는다.
+	const APDOcto* Octo = GetOcto();
+	UWorld* World = GetWorld();
+	if (!Octo || !World || !IsAttacking() || State.AttackId != AttackId) return;
+	const UPDOctoConfigData& Config = GetConfig();
+	const FVector Direction = GetStrikeDirection();
+	const FRotator Facing(0.0f, Direction.Rotation().Yaw, 0.0f);
+	const float CapsuleRadius = Octo->GetCapsuleComponent()->GetScaledCapsuleRadius();
+
+	if (Step < MeleeStrikeCount - 1)
+	{
+		// 일반 타격: 휘두른 손 위치. 손 본이 없으면 옥토 앞쪽 캡슐 표면.
+		if (!Config.MeleeStrikeFX) return;
+		const FPDOctoMeleeAnim* Anim = GetMeleeAnimForStep(Step);
+		const USkeletalMeshComponent* Mesh = Octo->GetMesh();
+		const FName Bone = Anim ? Anim->StrikeBone : NAME_None;
+		const FVector Location = Mesh && !Bone.IsNone() && Mesh->DoesSocketExist(Bone)
+			? Mesh->GetSocketLocation(Bone)
+			: Octo->GetActorLocation() + Direction * CapsuleRadius;
+		UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, Config.MeleeStrikeFX, Location, Facing,
+			FVector(Config.MeleeStrikeFXScale), true, true, ENCPoolMethod::AutoRelease, true);
+		return;
+	}
+
+	// 마무리: 판정과 같은 원. 중심 바닥에 균열, 테두리 바닥에 흙먼지(바깥쪽을 봄).
+	const float HalfHeight = Octo->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(PDOctoFinisherFX), false, Octo);
+	// 바닥은 아래로 한 번 트레이스하고, 없으면 옥토 발밑 높이를 쓴다.
+	auto ToGround = [World, &Params, HalfHeight](FVector Point)
+	{
+		FHitResult Ground;
+		if (World->LineTraceSingleByChannel(Ground, Point + FVector(0.0f, 0.0f, HalfHeight),
+			Point - FVector(0.0f, 0.0f, HalfHeight * 2.0f), ECC_Visibility, Params))
+		{
+			return FVector(Ground.ImpactPoint);
+		}
+		Point.Z -= HalfHeight;
+		return Point;
+	};
+	const FVector Center = GetFinisherCenter();
+	if (Config.MeleeFinisherCenterFX)
+	{
+		UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, Config.MeleeFinisherCenterFX, ToGround(Center), Facing,
+			FVector(Config.MeleeFinisherCenterFXScale), true, true, ENCPoolMethod::AutoRelease, true);
+	}
+	if (!Config.MeleeFinisherEdgeFX) return;
+	const int32 Count = FMath::Clamp(Config.MeleeFinisherEdgeFXCount, 1, 16);
+	const float EdgeRadius = Config.MeleeFinisherStrike.Radius + Config.MeleeFinisherEdgeFXOffset;
+	for (int32 Index = 0; Index < Count; ++Index)
+	{
+		// 고정 방향(정면)부터 같은 간격으로 돈다.
+		const float Yaw = Facing.Yaw + 360.0f * Index / Count;
+		const FVector Outward = FRotator(0.0f, Yaw, 0.0f).Vector();
+		UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, Config.MeleeFinisherEdgeFX, ToGround(Center + Outward * EdgeRadius),
+			FRotator(0.0f, Yaw, 0.0f), FVector(Config.MeleeFinisherEdgeFXScale), true, true, ENCPoolMethod::AutoRelease, true);
+	}
 }
 
 void UPDOctoAttackComponent::GetChainedAnimTiming(const FPDOctoMeleeAnim& Anim, const float SegmentSeconds, const float ElapsedSeconds,
@@ -494,7 +598,7 @@ const FPDOctoMeleeAnim* UPDOctoAttackComponent::GetMeleeAnimForStep(const int32 
 
 void UPDOctoAttackComponent::StopAttackAnim(const float BlendOutSeconds)
 {
-	if (UWorld* World = GetWorld()) World->GetTimerManager().ClearTimer(AnimStartTimer);
+	ClearPresentationTimers();
 	UAnimMontage* Montage = ActiveMontage.Get();
 	ActiveMontage.Reset();
 	const APDOcto* Octo = GetOcto();
@@ -520,9 +624,17 @@ void UPDOctoAttackComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	{
 		World->GetTimerManager().ClearTimer(PhaseTimer);
 		World->GetTimerManager().ClearTimer(LockTimer);
-		World->GetTimerManager().ClearTimer(AnimStartTimer);
 	}
+	ClearPresentationTimers();
 	Super::EndPlay(EndPlayReason);
+}
+
+void UPDOctoAttackComponent::ClearPresentationTimers()
+{
+	UWorld* World = GetWorld();
+	if (!World) return;
+	World->GetTimerManager().ClearTimer(AnimStartTimer);
+	for (FTimerHandle& Timer : StrikeFXTimers) World->GetTimerManager().ClearTimer(Timer);
 }
 
 void UPDOctoAttackComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const

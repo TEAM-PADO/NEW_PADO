@@ -10,6 +10,8 @@
 #include "PDOctoAttackTypes.h"
 #include "PDOctoConfigData.generated.h"
 
+class UNiagaraSystem;
+
 UCLASS(BlueprintType)
 class PADO_API UPDOctoConfigData : public UDataAsset
 {
@@ -99,9 +101,9 @@ public:
 	/** 1·2타. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Melee")
 	FPDOctoMeleeStrike MeleeNormalStrike;
-	/** 큰 마무리. 넉백은 이 타격만 쓴다(D06). 시험값. */
+	/** 큰 마무리(옥토 앞 원형 범위). 넉백은 이 타격만 쓴다(D06). 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Melee")
-	FPDOctoMeleeStrike MeleeFinisherStrike = MakeDefaultFinisher();
+	FPDOctoFinisherStrike MeleeFinisherStrike = MakeDefaultFinisher();
 
 	/** 1·2타 동작 후보(이족 Attack_Biped_Melee_A/B). 공격마다 직전과 다른 동작을 랜덤으로 고른다. */
 	UPROPERTY(EditDefaultsOnly, Category="Melee|Animation")
@@ -113,15 +115,37 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category="Melee|Animation")
 	FName MeleeAnimSlot = TEXT("DefaultSlot");
 
+	// ---- 근접 FX(연출 전용, 판정과 무관). 데디케이티드 서버는 띄우지 않는다. ----
+
+	/** 1·2타 휘두르는 순간 손(동작의 StrikeBone) 위치에 띄운다. */
+	UPROPERTY(EditDefaultsOnly, Category="Melee|FX")
+	TObjectPtr<UNiagaraSystem> MeleeStrikeFX;
+	UPROPERTY(EditDefaultsOnly, Category="Melee|FX", meta=(ClampMin="0.01"))
+	float MeleeStrikeFXScale = 1.0f;
+	/** 마무리 판정 순간 원 중심 바닥에 띄운다(균열·눌린 자국). 방향은 고정 방향이다. */
+	UPROPERTY(EditDefaultsOnly, Category="Melee|FX")
+	TObjectPtr<UNiagaraSystem> MeleeFinisherCenterFX;
+	UPROPERTY(EditDefaultsOnly, Category="Melee|FX", meta=(ClampMin="0.01"))
+	float MeleeFinisherCenterFXScale = 1.0f;
+	/** 마무리 판정 순간 원 테두리 바닥에 같은 간격으로 여러 개 띄운다(흙먼지). 각 FX는 원 바깥쪽을 본다. */
+	UPROPERTY(EditDefaultsOnly, Category="Melee|FX")
+	TObjectPtr<UNiagaraSystem> MeleeFinisherEdgeFX;
+	UPROPERTY(EditDefaultsOnly, Category="Melee|FX", meta=(ClampMin="0.01"))
+	float MeleeFinisherEdgeFXScale = 1.0f;
+	/** 테두리 FX 개수. */
+	UPROPERTY(EditDefaultsOnly, Category="Melee|FX", meta=(ClampMin="1", ClampMax="16"))
+	int32 MeleeFinisherEdgeFXCount = 6;
+	/** 테두리 FX를 원 반경에서 바깥쪽으로 더 미는 거리. 음수면 안쪽이다. */
+	UPROPERTY(EditDefaultsOnly, Category="Melee|FX", meta=(Units="cm"))
+	float MeleeFinisherEdgeFXOffset = 0.0f;
+
 private:
-	static FPDOctoMeleeStrike MakeDefaultFinisher()
+	static FPDOctoFinisherStrike MakeDefaultFinisher()
 	{
-		FPDOctoMeleeStrike Strike;
-		Strike.Reach = 300.0f;
-		Strike.AngleDegrees = 100.0f;
-		Strike.Damage = 25.0f;
-		Strike.KnockbackHorizontalSpeed = 900.0f;
-		Strike.KnockbackVerticalSpeed = 300.0f;
+		FPDOctoFinisherStrike Strike;
+		Strike.Effect.Damage = 25.0f;
+		Strike.Effect.KnockbackHorizontalSpeed = 900.0f;
+		Strike.Effect.KnockbackVerticalSpeed = 300.0f;
 		return Strike;
 	}
 };
