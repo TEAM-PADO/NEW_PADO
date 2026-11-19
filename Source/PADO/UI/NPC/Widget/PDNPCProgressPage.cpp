@@ -225,7 +225,7 @@ void UPDNPCQuestPage::Refresh()
 	if(Find(TEXT("QuestBriefing")))
 	{
 		Label(TEXT("QuestBriefing"),PDQuestPresentation::Story(*Quest,bCompleted));
-		Label(TEXT("QuestDialogue"),bCompleted ? Text(Quest->CompleteLineKey) : bAccepted ? Text(Quest->AcceptLineKey) : FText::GetEmpty());
+		Label(TEXT("QuestDialogue"), Text(bCompleted ? Quest->CompleteLineKey : Quest->AcceptLineKey));
 	}
 	else Label(TEXT("QuestDialogue"),PDQuestPresentation::Story(*Quest,bCompleted));
 	if(auto* Image=Cast<UImage>(Find(TEXT("QuestArtwork"))))
@@ -287,7 +287,27 @@ void UPDNPCQuestPage::Refresh()
 		Label(TEXT("QuestNotice"), LockedQuestNotice);
 		auto NextIds=NPCData->Quests;
 		NextIds.RemoveAll([&](FName Id){const auto* Row=Table->FindRow<FPDServiceQuestData>(Id,TEXT("Next quest"),false);return !Row || State.CompletedQuests.Contains(Id) || !Service->HasQuestPrerequisite(*Row) || (Row->bAutoAccept && Row->Objectives.IsEmpty());});
-		NextIds.StableSort([&](FName A,FName B){return Rank(A)<Rank(B);});
+		const auto IsNewFollowUp = [&](FName Id)
+		{
+			if (State.AcceptedQuests.Contains(Id)) return false;
+			const auto* Row = Table->FindRow<FPDServiceQuestData>(Id, TEXT("Quest follow-up"), false);
+			return Row && Row->Prerequisites.ContainsByPredicate([&](const FPDServiceQuestPrerequisite& Group)
+			{
+				return Group.AllOf.ContainsByPredicate([&](const FPDServiceQuestRequirement& Requirement)
+				{
+					return Requirement.QuestId == SelectedServiceQuest;
+				}) && !Group.AllOf.ContainsByPredicate([&](const FPDServiceQuestRequirement& Requirement)
+				{
+					return !Service->IsQuestRequirementMet(Requirement);
+				});
+			});
+		};
+		NextIds.StableSort([&](FName A, FName B)
+		{
+			const bool bAFollowUp = IsNewFollowUp(A);
+			const bool bBFollowUp = IsNewFollowUp(B);
+			return bAFollowUp != bBFollowUp ? bAFollowUp : Rank(A) < Rank(B);
+		});
 		if(bFiltered && !NextIds.IsEmpty()) Label(TEXT("QuestNotice"),FText::GetEmpty());
 		if (!NextIds.IsEmpty())
 		{

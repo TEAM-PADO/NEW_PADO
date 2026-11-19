@@ -1038,6 +1038,39 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		TestTrue(TEXT("Runtime panel translucency capture"),PDInventoryControlsTests::Capture(TransparencyView,TEXT("Quest-Panel-Layer-Transparency.png"),FVector2D(1920,1080)));
 		// Real long briefing and compound objectives must remain tied to the selected ID.
 		NPC->SetData(NPCs,TEXT("NPC_CoreSpecialist"));Authored->BindNPCService(*NPC);
+		{
+			const FPDServiceRuntimeState Previous = *Runtime;
+			const FName FirstReturnId(TEXT("Quest_FirstReturn")), SurveyId(TEXT("Quest_ParkSurvey")), HunterId(TEXT("Quest_Boss_CityHall"));
+			Runtime->CompletedQuests.Remove(HunterId);
+			Runtime->CompletedQuests.Remove(SurveyId);
+			Runtime->CompletedQuests.Remove(FirstReturnId);
+			Runtime->AcceptedQuests.AddUnique(FirstReturnId);
+			Runtime->AcceptedQuests.AddUnique(SurveyId);
+			for (const FName Id : {FirstReturnId, SurveyId})
+			{
+				const auto* Definition = Quests->FindRow<FPDServiceQuestData>(Id, TEXT("Follow-up UI"));
+				auto& Goal = Runtime->QuestObjectives.AddDefaulted_GetRef();
+				Goal.QuestId = Id;
+				Goal.ObjectiveId = Definition->Objectives[0].Id;
+				Goal.Count = Definition->Objectives[0].Count;
+			}
+			Authored->RefreshServiceTrade();
+			FPDNPCMenuBookmark Report;
+			Report.ServiceTab = EPDServiceTab::Quest;
+			Report.OfferId = SurveyId;
+			Authored->RestoreMenuBookmark(Report);
+			TestTrue(TEXT("Elio can receive a completed field survey"),
+				Title->GetText().EqualTo(QuestTitle(TEXT("Quest_ParkSurvey"))) && QuestAction->GetIsEnabled());
+			QuestAction->OnClicked().Broadcast();
+			TestTrue(TEXT("Park reporting opens a follow-up button"), Runtime->CompletedQuests.Contains(SurveyId) && QuestAction->GetIsEnabled());
+			QuestAction->OnClicked().Broadcast();
+			const auto* OfferDialogue = Cast<UCommonTextBlock>(FindNPCWidget(Authored, TEXT("QuestDialogue")));
+			TestTrue(TEXT("Hunter is the suggested follow-up in the same conversation and is still unaccepted"),
+				Title->GetText().EqualTo(QuestTitle(TEXT("Quest_Boss_CityHall"))) && !Runtime->AcceptedQuests.Contains(HunterId));
+			TestTrue(TEXT("Elio's offer line is available before accepting Hunter"),
+				OfferDialogue && OfferDialogue->GetText().EqualTo(UPDServiceViewModel::Text(TEXT("Quest.Quest_Boss_CityHall.Accept"))));
+			*Runtime = Previous;
+		}
 		Runtime->AcceptedQuests.AddUnique(TEXT("Quest_ParkRoundTrip"));
 		FPDNPCMenuBookmark SurveyBookmark;SurveyBookmark.ServiceTab=EPDServiceTab::Quest;SurveyBookmark.OfferId=TEXT("Quest_ParkRoundTrip");
 		Authored->RestoreMenuBookmark(SurveyBookmark);
