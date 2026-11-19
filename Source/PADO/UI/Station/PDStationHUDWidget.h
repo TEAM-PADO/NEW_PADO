@@ -59,7 +59,7 @@ private:
 	bool BindQuestInventory();
 	UFUNCTION() void HandleQuestInventoryChanged();
 	TWeakObjectPtr<class UPDInventoryComponent> QuestInventory;
-	FName ObjectiveNPC;
+	TMap<FName, TWeakObjectPtr<class UPDButtonBase>> ObjectiveQuestButtons;
 	void UpdateTraderMarkers(const FGeometry& Geometry);
 	TArray<TWeakObjectPtr<AActor>> TraderEntrances;
 	void EstablishMenuCamera();

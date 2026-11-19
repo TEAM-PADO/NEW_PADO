@@ -21,6 +21,7 @@
 #include "UI/NPC/PDServiceNPCUIUtils.h"
 #include "UI/NPC/Enum/PDQuestMarker.h"
 #include "NPC/PDServiceNPC.h"
+#include "NPC/Service/PDQuestEvaluation.h"
 #include "NPC/Service/PDServiceComponent.h"
 #include "NPC/Service/Struct/PDServiceQuestData.h"
 #include "UI/NPC/Service/PDServiceViewModel.h"
@@ -230,7 +231,6 @@ void UPDStationHUDWidget::RefreshMenuHub()
 {
 	if (!MenuCamera.IsValid() || !ViewModel) return;
 	BindQuestInventory();
-	RefreshQuestNotifications();
 	if (auto* Credits = PDUIAuthored::Find<UCommonTextBlock>(*this, TEXT("HubCreditsText")))
 		Credits->SetText(MenuServices.IsValid()
 			? FText::AsNumber(MenuServices->GetRuntimeState().Money) : FText::FromString(TEXT("—")));
@@ -238,7 +238,7 @@ void UPDStationHUDWidget::RefreshMenuHub()
 	{
 		const auto& Progress = Service->GetRuntimeState();
 		TArray<FName> Active;
-		ObjectiveNPC = NAME_None;
+		ObjectiveQuestButtons.Reset();
 		const auto* Quests = Service->GetServiceQuests();
 		for (const FName Id : Progress.AcceptedQuests)
 		{
@@ -252,16 +252,6 @@ void UPDStationHUDWidget::RefreshMenuHub()
 			const auto* QB=Quests->FindRow<FPDServiceQuestData>(B,TEXT("Quest ordering"),false);
 			return QA->DisplayOrder==QB->DisplayOrder ? A.LexicalLess(B) : QA->DisplayOrder<QB->DisplayOrder;
 		});
-		if (Active.IsEmpty() && Quests)
-		{
-			auto Ids = Quests->GetRowNames(); Ids.Sort(FNameLexicalLess());
-			for (const FName Id : Ids)
-			{
-				const auto* Quest = Quests->FindRow<FPDServiceQuestData>(Id, TEXT("Next station objective"), false);
-				if (!Quest || Progress.CompletedQuests.Contains(Id) || !Service->HasQuestPrerequisite(*Quest)) continue;
-				Active.Add(Id);break;
-			}
-		}
 		if(auto* List=PDUIAuthored::Find<UVerticalBox>(*this,TEXT("HubObjectiveList")))
 		{
 			List->ClearChildren();
@@ -274,11 +264,11 @@ void UPDStationHUDWidget::RefreshMenuHub()
 				PDUIAuthored::CopyVerticalSlot(*Prototype,*Row);
 				const auto* Quest=Quests && !Id.IsNone() ? Quests->FindRow<FPDServiceQuestData>(Id,TEXT("Station quest row"),false) : nullptr;
 				const FName Npc=Quest ? Quest->NpcId : NAME_None;
-				if(ObjectiveNPC.IsNone()) ObjectiveNPC=Npc;
 				if(auto* Button=Cast<UPDButtonBase>(PDUIAuthored::FindDescendant(*Row,TEXT("HubObjectiveButton"))))
 				{
 					Button->SetButtonText(Quest ? UPDServiceViewModel::Text(*Quest->TitleKey.ToString()) : NSLOCTEXT("PADO.Station","NextQuest","상인에게서 다음 의뢰를 확인하세요"));
 					Button->SetIsEnabled(Quest!=nullptr);
+					if (Quest) ObjectiveQuestButtons.Add(Id, Button);
 					Button->OnClicked().AddWeakLambda(this,[this,Npc,Id]
 					{if(auto* Player=GetOwningLocalPlayer()) if(auto* UI=Player->GetSubsystem<UPDUISubsystem>()) UI->OpenStationQuest(Npc,Id);});
 				}
@@ -293,6 +283,7 @@ void UPDStationHUDWidget::RefreshMenuHub()
 		if (auto* Label = PDUIAuthored::Find<UCommonTextBlock>(*this, TEXT("HubObjectiveStatus")))
 			Label->SetText(FText::Format(NSLOCTEXT("PADO.Station", "QuestOverview", "진행 중 {0}  ·  완료 {1}"), FText::AsNumber(ActiveCount), FText::AsNumber(Progress.CompletedQuests.Num())));
 	}
+	RefreshQuestNotifications();
 	const bool bAvailable = ViewModel->IsInStation() && !ViewModel->IsLocalLeaving()
 		&& ViewModel->GetPhase() == EPDStationPhase::StationOpen;
 	if (auto* Button = PDUIAuthored::Find<UPDButtonBase>(*this, TEXT("HubTrashButton")))
@@ -346,6 +337,14 @@ void UPDStationHUDWidget::HandleQuestInventoryChanged()
 void UPDStationHUDWidget::RefreshQuestNotifications()
 {
 	const auto* Service = MenuServices.Get();
+	for (const auto& Entry : ObjectiveQuestButtons)
+	{
+		if (auto* Button = Entry.Value.Get())
+		{
+			const bool bReady = Service && Service->EvaluateQuest(Entry.Key).bReadyToSubmit;
+			Button->SetQuestNotification(bReady ? EPDQuestMarker::Ready : EPDQuestMarker::None, true);
+		}
+	}
 	EPDQuestMarker Aggregate = EPDQuestMarker::None;
 	const FName Ids[] = {TEXT("NPC_Supplier"), TEXT("NPC_Blacksmith"), TEXT("NPC_CoreSpecialist")};
 	const TCHAR* Buttons[] = {TEXT("HubSupplierButton"), TEXT("HubBlacksmithButton"), TEXT("HubCoreSpecialistButton")};

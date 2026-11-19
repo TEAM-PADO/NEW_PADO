@@ -24,7 +24,7 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "PADO|UI")
 	void SetButtonText(const FText& InText);
 	/** Presentation only; quest eligibility comes from the existing service rules. */
-	void SetQuestNotification(EPDQuestMarker Marker);
+	void SetQuestNotification(EPDQuestMarker Marker, bool bShowReadyAsDot = false);
 
 	/** 화면에서 명시한 스타일이다. 비우면 WBP의 Style로 돌아간다. WBP에 Style이 없으면 켜 둔 공통 테마, 그것도 없으면 CommonUI 기본 스타일을 쓴다. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|UI")
@@ -88,5 +88,6 @@ private:
 	FPDUIAccentMotion AccentMotion;
 	bool bInteractionFocus = false;
 	uint8 QuestNotificationState = 0;
+	bool bQuestNotificationUsesCheck = false;
 	FText QuestNotificationOriginalToolTip;
 };

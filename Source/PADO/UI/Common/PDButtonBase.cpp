@@ -113,17 +113,19 @@ void UPDButtonBase::NativeOnRemovedFromFocusPath(const FFocusEvent& InFocusEvent
 	if (bUseAuthoredInteractionFx) AccentMotion.SetItemState(*this, GetSelected(), IsHovered(), false);
 }
 
-void UPDButtonBase::SetQuestNotification(const EPDQuestMarker Marker)
+void UPDButtonBase::SetQuestNotification(const EPDQuestMarker Marker, const bool bShowReadyAsDot)
 {
 	const uint8 State = static_cast<uint8>(Marker);
-	if (QuestNotificationState == State) return;
+	const bool bShowCheck = Marker == EPDQuestMarker::Ready && !bShowReadyAsDot;
+	if (QuestNotificationState == State && bQuestNotificationUsesCheck == bShowCheck) return;
 	auto* Image = Cast<UImage>(GetWidgetFromName(TEXT("FX_QuestNotification")));
 	if (!Image) return;
 	if (QuestNotificationState == 0) QuestNotificationOriginalToolTip = GetToolTipText();
 	QuestNotificationState = State;
+	bQuestNotificationUsesCheck = bShowCheck;
 	Image->SetVisibility(Marker == EPDQuestMarker::None ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 	if (auto* Material = Image->GetDynamicMaterial())
-		Material->SetScalarParameterValue(TEXT("Ready"), Marker == EPDQuestMarker::Ready ? 1.f : 0.f);
+		Material->SetScalarParameterValue(TEXT("Ready"), bShowCheck ? 1.f : 0.f);
 	SetToolTipText(Marker == EPDQuestMarker::Ready
 		? NSLOCTEXT("PADO.UI", "QuestNotification.Ready", "완료 보고 가능한 의뢰가 있습니다")
 		: Marker == EPDQuestMarker::Available

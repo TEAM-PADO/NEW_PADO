@@ -9,6 +9,8 @@
 #include "UI/Station/ViewModel/PDStationViewModel.h"
 #include "Blueprint/WidgetTree.h"
 #include "UI/Common/PDButtonBase.h"
+#include "UI/Common/PDUIAuthoredLayout.h"
+#include "UI/NPC/Service/PDServiceViewModel.h"
 #include "Tests/PDTestWorldUtils.h"
 #include "Tests/PDCharacterTestUtils.h"
 #include "Character/PDPlayerController.h"
@@ -279,15 +281,55 @@ bool FPDStationDoorUITest::RunTest(const FString&)
 	auto* Service=Controller->FindComponentByClass<UPDServiceComponent>();
 	auto* Runtime=FindFProperty<FStructProperty>(UPDServiceComponent::StaticClass(),TEXT("RuntimeState"))->ContainerPtrToValuePtr<FPDServiceRuntimeState>(Service);
 	const auto OriginalProgress=*Runtime;
-	Runtime->CompletedQuests.Reset();Runtime->AcceptedQuests={TEXT("Quest_Shotgun"),TEXT("Quest_Rifle"),TEXT("Quest_Sniper"),TEXT("Quest_Rifle")};
-	Service->OnRuntimeChanged.Broadcast();
 	auto* Objectives=Cast<UVerticalBox>(Hub->GetWidgetFromName(TEXT("HubObjectiveList")));
-	if(TestNotNull(TEXT("Authored home quest list"),Objectives))
+	if (!TestNotNull(TEXT("Authored home quest list"), Objectives)) return false;
+	const auto FirstObjectiveButton = [&]() -> UPDButtonBase*
 	{
-		TestEqual(TEXT("Every active quest is shown once"),Objectives->GetChildrenCount(),3);
-		Service->OnRuntimeChanged.Broadcast();
-		TestEqual(TEXT("Data refresh never duplicates active quest rows"),Objectives->GetChildrenCount(),3);
-	}
+		auto* Row = Objectives->GetChildAt(0);
+		return Row ? Cast<UPDButtonBase>(PDUIAuthored::FindDescendant(*Row, TEXT("HubObjectiveButton"))) : nullptr;
+	};
+	const FName FirstReturnId(TEXT("Quest_FirstReturn"));
+	const auto FirstReturnTitle = UPDServiceViewModel::Text(TEXT("Quest.Quest_FirstReturn.Title"));
+	Runtime->CompletedQuests.Reset();
+	Runtime->AcceptedQuests.Reset();
+	Runtime->QuestObjectives.Reset();
+	Service->OnRuntimeChanged.Broadcast();
+	const auto* EmptyRow = FirstObjectiveButton();
+	if (!TestNotNull(TEXT("Home keeps a generic hint when no quest is accepted"), EmptyRow)) return false;
+	const auto* EmptyLabel = Cast<UTextBlock>(EmptyRow->GetWidgetFromName(TEXT("Text_Label")));
+	TestTrue(TEXT("An unaccepted First Return is absent from Home"), EmptyLabel && !EmptyLabel->GetText().EqualTo(FirstReturnTitle) && !EmptyRow->GetIsEnabled());
+
+	Runtime->AcceptedQuests.Add(FirstReturnId);
+	Service->OnRuntimeChanged.Broadcast();
+	auto* Accepted = FirstObjectiveButton();
+	if (!TestNotNull(TEXT("An accepted quest has a home row"), Accepted)) return false;
+	const auto* AcceptedLabel = Cast<UTextBlock>(Accepted->GetWidgetFromName(TEXT("Text_Label")));
+	auto* Dot = Cast<UImage>(Accepted->GetWidgetFromName(TEXT("FX_QuestNotification")));
+	TestTrue(TEXT("Accepted First Return is listed"), AcceptedLabel && AcceptedLabel->GetText().EqualTo(FirstReturnTitle));
+	if (!TestNotNull(TEXT("Home quest uses the authored notification brush"), Dot)) return false;
+	TestEqual(TEXT("An unfinished quest has no dot"), Dot->GetVisibility(), ESlateVisibility::Collapsed);
+	auto& Goal = Runtime->QuestObjectives.AddDefaulted_GetRef();
+	Goal.QuestId = FirstReturnId;
+	Goal.ObjectiveId = TEXT("ExtractFirstReturn");
+	Goal.Count = 1;
+	Service->OnRuntimeChanged.Broadcast();
+	auto* Ready = FirstObjectiveButton();
+	Dot = Ready ? Cast<UImage>(Ready->GetWidgetFromName(TEXT("FX_QuestNotification"))) : nullptr;
+	if (!TestNotNull(TEXT("Ready quest keeps the notification brush"), Dot)) return false;
+	TestEqual(TEXT("Only a report-ready quest displays its dot"), Dot->GetVisibility(), ESlateVisibility::HitTestInvisible);
+	if (auto* Marker = Dot->GetDynamicMaterial())
+		TestEqual(TEXT("The home notification uses the yellow dot style"), Marker->K2_GetScalarParameterValue(TEXT("Ready")), 0.f);
+	else AddError(TEXT("Home notification material is missing"));
+	Runtime->CompletedQuests.Add(FirstReturnId);
+	Service->OnRuntimeChanged.Broadcast();
+	TestTrue(TEXT("Reporting the quest removes its home row"), FirstObjectiveButton() && !FirstObjectiveButton()->GetIsEnabled());
+
+	Runtime->CompletedQuests.Reset();
+	Runtime->AcceptedQuests={TEXT("Quest_Shotgun"),TEXT("Quest_Rifle"),TEXT("Quest_Sniper"),TEXT("Quest_Rifle")};
+	Service->OnRuntimeChanged.Broadcast();
+	TestEqual(TEXT("Every active quest is shown once"),Objectives->GetChildrenCount(),3);
+	Service->OnRuntimeChanged.Broadcast();
+	TestEqual(TEXT("Data refresh never duplicates active quest rows"),Objectives->GetChildrenCount(),3);
 	Runtime->AcceptedQuests=Service->GetServiceQuests()->GetRowNames();
 	Service->OnRuntimeChanged.Broadcast();
 	auto* ObjectiveScroll=Cast<UScrollBox>(Hub->GetWidgetFromName(TEXT("HubObjectiveScroll")));
