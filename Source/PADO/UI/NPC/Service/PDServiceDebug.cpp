@@ -120,6 +120,37 @@ namespace PDServiceDebug
 			UE_LOG(LogPDUI, Display, TEXT("PD.Service.Runtime applied=%d (session-only, not saved)"), bApplied);
 		}));
 
+	void GiveMoney(const TArray<FString>& Args, UWorld* World)
+	{
+		int64 Amount = 0;
+		if (Args.Num() != 1 || !LexTryParseString(Amount, *Args[0]) || Amount <= 0)
+		{
+			UE_LOG(LogPDUI, Warning, TEXT("Usage: PD.Service.GiveMoney <PositiveAmount>"));
+			return;
+		}
+
+		APlayerController* Controller = World ? World->GetFirstPlayerController() : nullptr;
+		UPDServiceComponent* Service = Controller && Controller->IsLocalController()
+			? Controller->FindComponentByClass<UPDServiceComponent>() : nullptr;
+		if (!Service || !Controller->HasAuthority())
+		{
+			UE_LOG(LogPDUI, Warning, TEXT("PD.Service.GiveMoney requires a local host with an NPC service component."));
+			return;
+		}
+
+		const int64 PreviousMoney = Service->GetRuntimeState().Money;
+		if (PreviousMoney > MAX_int64 - Amount || !Service->SetDebugRuntimeState(PreviousMoney + Amount))
+		{
+			UE_LOG(LogPDUI, Warning, TEXT("PD.Service.GiveMoney rejected. Balance remains %lld."), PreviousMoney);
+			return;
+		}
+		UE_LOG(LogPDUI, Display, TEXT("PD.Service.GiveMoney +%lld -> %lld"), Amount, Service->GetRuntimeState().Money);
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs GiveMoneyCommand(TEXT("PD.Service.GiveMoney"),
+		TEXT("Adds money to the local host's runtime wallet: PD.Service.GiveMoney <PositiveAmount>."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GiveMoney));
+
 	FAutoConsoleCommandWithWorldAndArgs FakeCoreCommand(TEXT("PD.Service.FakeCore"),
 		TEXT("Authority-only stand-in for core saving: <1|0>. 1 restores the current values and accepts every committed trade (저장 대기)."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
