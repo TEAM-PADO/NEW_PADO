@@ -11,6 +11,12 @@
 
 namespace PDInputKey
 {
+ static const FSlateBrush* Artwork(const FKey& Key, const UPDUITheme* Theme)
+ {
+  const auto* Brush=Theme?Theme->InputKeyIcons.Find(Key):nullptr;
+  if (!Brush && Theme!=UPDUITheme::Get()) Brush=UPDUITheme::Get()->InputKeyIcons.Find(Key);
+  return Brush && Brush->GetResourceObject() && Brush->ImageSize.Y>0.f?Brush:nullptr;
+ }
  static FText KeyLabel(const FKey& Key)
  {
   // Standard hardware glyph labels, intentionally invariant across UI languages.
@@ -29,10 +35,11 @@ namespace PDInputKey
  FVector2D Measure(const FText& Label, float Height, const UPDUITheme* Theme)
  {
   const float Width = FSlateApplication::IsInitialized() ? FSlateApplication::Get().GetRenderer()->GetFontMeasureService()->Measure(Label,Font(Height,*(Theme?Theme:UPDUITheme::Get()))).X : Height;
-  return FVector2D(FMath::Max(Height,Width+Height*.48f),Height);
+  return FVector2D(FMath::Max(Height,Width+Height*(Theme?Theme:UPDUITheme::Get())->InputKeyLabelPaddingRatio),Height);
  }
  FVector2D Measure(const FKey& Key,float Height,const UPDUITheme* Theme)
  {
+  if (const auto* Brush=Artwork(Key,Theme)) return FVector2D(Height*Brush->ImageSize.X/Brush->ImageSize.Y,Height);
   if(Key==EKeys::LeftMouseButton || Key==EKeys::RightMouseButton || Key==EKeys::MiddleMouseButton)
   {
    float Width=Height*1.7f;
@@ -47,13 +54,18 @@ namespace PDInputKey
  {
   Theme=Theme?Theme:UPDUITheme::Get();
   const FVector2D Size=Key.IsValid()?Measure(Key,Height,Theme):Measure(Label,Height,Theme);
-  const float Depth=FMath::Max(1.5f,Height*.065f);
+  if (const auto* Brush=Artwork(Key,Theme))
+  {
+   FSlateDrawElement::MakeBox(Out,Layer,Geometry.ToPaintGeometry(Size*Scale,FSlateLayoutTransform(Position*Scale)),Brush,ESlateDrawEffect::None,Brush->GetTint(FWidgetStyle()));
+   return;
+  }
+  const float Depth=FMath::Clamp(FMath::Max(Theme->InputKeyMinimumShadow,Height*Theme->InputKeyShadowRatio),0.f,Height*.5f);
   const auto Box=[&](FVector2D P,FVector2D S,FLinearColor C,float Radius)
   {
    const FSlateRoundedBoxBrush Brush(FLinearColor::White,FMath::Min(Radius,float(FMath::Min(S.X,S.Y)*.5)));
    FSlateDrawElement::MakeBox(Out,Layer,Geometry.ToPaintGeometry(S*Scale,FSlateLayoutTransform((Position+P)*Scale)),&Brush,ESlateDrawEffect::None,C);
   };
-  const float Radius=Height*.16f;
+  const float Radius=Height*Theme->InputKeyCornerRatio;
   const FLinearColor Ink=Theme->InputKeyInk;
   Box({0,Depth},Size-FVector2D(0,Depth),Theme->InputKeyShadow,Radius);
   Box({0,0},Size-FVector2D(0,Depth),Theme->InputKeyFace,Radius);

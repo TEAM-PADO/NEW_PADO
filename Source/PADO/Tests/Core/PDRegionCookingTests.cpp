@@ -117,6 +117,12 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDRegionCookingIntegrationTest, "PADO.Core.Reg
 /** @brief 기존 쿠킹 공급자의 포함·제외 결정을 보존하고 Item의 기존 Asset Manager 규칙을 확인합니다. */
 bool FPDRegionCookingIntegrationTest::RunTest(const FString& Parameters)
 {
+	TArray<FName> RuntimePackages;
+	TArray<FText> RuntimeErrors;
+	TestTrue(TEXT("Production cook settings collect required gameplay assets"),
+		GetDefault<UPDGameFlowSettings>()->GetCookPackages(RuntimePackages, RuntimeErrors));
+	TestTrue(TEXT("Packaged extraction, visit and kill quests include their target registry"),
+		RuntimePackages.Contains(FName(TEXT("/Game/PADO/NPC/DT_QuestTargets"))));
 	const FName Existing(TEXT("/Game/ExistingCookProvider"));
 	TArray<FName> Packages{Existing};
 	TArray<FName> NeverCook;

@@ -23,6 +23,17 @@
 #include "UI/Inventory/PDInventoryUISettings.h"
 #include "UI/PDUILog.h"
 
+UPDInventorySlotGridWidget::UPDInventorySlotGridWidget(const FObjectInitializer& ObjectInitializer)
+	: Super(ObjectInitializer), ItemWidgetPool(*this)
+{
+}
+
+void UPDInventorySlotGridWidget::ReleaseSlateResources(const bool bReleaseChildren)
+{
+	Super::ReleaseSlateResources(bReleaseChildren);
+	ItemWidgetPool.ReleaseAllSlateResources();
+}
+
 void UPDInventorySlotGridWidget::SetScreen(UPDInventoryScreenWidget* InScreen)
 {
 	Screen = InScreen;
@@ -96,9 +107,11 @@ void UPDInventorySlotGridWidget::RefreshContainer(
 
 void UPDInventorySlotGridWidget::SetLootPresentationContext(const UObject* Context)
 {
-	if (LootPresentationContext.Get() == Context && Context) return;
+	if (LootPresentationContext.Get() == Context) return;
 	LootPresentationContext = Context;
 	DiscoveryStarts.Reset();
+	// Reveal and hover state must never cross container/view sessions, even if an item returns.
+	for (UPDInventoryItemWidget* Tile : ItemWidgets) Tile->ResetPresentation();
 }
 
 void UPDInventorySlotGridWidget::QueueDiscovery(const FGuid& ItemId)
@@ -133,19 +146,41 @@ void UPDInventorySlotGridWidget::RefreshViewData(const FPDInventoryGridViewData&
 	const TSubclassOf<UPDInventoryItemWidget> ItemClass = PrepareRefresh(Data.GetDisplaySlotCount(InColumns), InCellSize);
 	bFilteredView = Data.bFiltered;
 	if (!ItemClass) return;
+	TSet<FGuid> VisibleIds;
+	for (const auto& Row : Data.Items) VisibleIds.Add(Row.SourceItem.InstanceId);
+	TMap<FGuid, UPDInventoryItemWidget*> Existing;
+	for (UPDInventoryItemWidget* Tile : ItemWidgets)
+	{
+		const bool bStillVisible = Tile->GetClass() == ItemClass && VisibleIds.Contains(Tile->GetItem().InstanceId);
+		if (bStillVisible) Existing.Add(Tile->GetItem().InstanceId, Tile);
+		else ReleaseItemTile(Tile);
+	}
+	ItemWidgets.Reset(Data.Items.Num());
+	const float PaintSize = PDInventoryUI::GetPresentation(this).GetItemPaintSize(CellSize);
 	for (const FPDInventoryItemViewData& Row : Data.Items)
 	{
 		if (bFilteredView) DisplaySlots.Add(Row.SlotIndex);
-		UPDInventoryItemWidget* Tile = AddItemTile(ItemClass, Row.GetDisplayItem(), Row.SlotIndex, Row.DisplayIndex);
-		if (bSafePocketGrid) Tile->SetSafePocketState();
-		else if (Data.Location == EPDInventoryLocation::Stash) Tile->SetStashState();
-		else if (Data.Location == EPDInventoryLocation::LootContainer)
+		UPDInventoryItemWidget* Tile = Existing.FindRef(Row.SourceItem.InstanceId);
+		if (!Tile) Tile = ItemWidgetPool.GetOrCreateInstance(ItemClass);
+		if (!Tile) continue;
+		Tile->ApplyViewData(Screen.Get(), Row, PaintSize);
+		Tile->OnExternalDrag = ExternalDrag;
+		Tile->OnExternalDoubleClick = ExternalDoubleClick;
+		Tile->OnExternalClick = ExternalClick;
+		auto* ItemSlot = Cast<UCanvasPanelSlot>(Tile->Slot);
+		if (!ItemSlot)
 		{
-			Tile->SetContainerState(Row.bUnrevealed, Row.bRevealing, Row.bHighlight);
-			if (!Row.bUnrevealed)
-				if (const double* Started = DiscoveryStarts.Find(Row.SourceItem.InstanceId)) Tile->PlayDiscovery(*Started);
+			ItemSlot = Canvas_Items->AddChildToCanvas(Tile);
+			ItemSlot->SetZOrder(1);
 		}
-		else Tile->SetQuickslot(Row.Quickslot, Row.bHeld);
+		const FVector2D Position = GetSlotPosition(Row.DisplayIndex != INDEX_NONE ? Row.DisplayIndex : Row.SlotIndex - SlotOffset);
+		if (ItemSlot->GetPosition() != Position) ItemSlot->SetPosition(Position);
+		if (ItemSlot->GetSize() != FVector2D(PaintSize)) ItemSlot->SetSize(FVector2D(PaintSize));
+		ItemWidgets.Add(Tile);
+		if (Data.Location == EPDInventoryLocation::LootContainer && !Row.bUnrevealed)
+		{
+			if (const double* Started = DiscoveryStarts.Find(Row.SourceItem.InstanceId)) Tile->PlayDiscovery(*Started);
+		}
 	}
 	RefreshSelection();
 }
@@ -160,22 +195,10 @@ TSubclassOf<UPDInventoryItemWidget> UPDInventorySlotGridWidget::PrepareRefresh(
 	SlotCount = InSlotCount;
 
 	const int32 Rows = FMath::DivideAndRoundUp(FMath::Max(SlotCount, 1), Columns);
-	SizeBox_Grid->SetWidthOverride(Columns * CellSize);
-	SizeBox_Grid->SetHeightOverride(Rows * CellSize);
+	if (SizeBox_Grid->GetWidthOverride() != Columns * CellSize) SizeBox_Grid->SetWidthOverride(Columns * CellSize);
+	if (SizeBox_Grid->GetHeightOverride() != Rows * CellSize) SizeBox_Grid->SetHeightOverride(Rows * CellSize);
 	EnsureCells(SlotCount);
 	EnsurePreviewWidget();
-
-	// Rebuilding a hovered tile can remove it without delivering mouse leave.
-	if (UPDInventoryScreenWidget* OwnerScreen = Screen.Get(); OwnerScreen &&
-		ItemWidgets.ContainsByPredicate([](const auto& Tile) { return Tile && Tile->IsHovered(); }))
-	{
-		OwnerScreen->HideTooltip();
-	}
-	for (UPDInventoryItemWidget* ItemWidget : ItemWidgets)
-	{
-		ItemWidget->RemoveFromParent();
-	}
-	ItemWidgets.Reset();
 
 	const TSubclassOf<UPDInventoryItemWidget> ItemClass = PDInventoryUI::GetPresentation(this).ItemClass.LoadSynchronous();
 	if (!ItemClass)
@@ -185,25 +208,11 @@ TSubclassOf<UPDInventoryItemWidget> UPDInventorySlotGridWidget::PrepareRefresh(
 	return ItemClass;
 }
 
-UPDInventoryItemWidget* UPDInventorySlotGridWidget::AddItemTile(
-	const TSubclassOf<UPDInventoryItemWidget> ItemClass,
-	const FPDItemInstance& Item,
-	const int32 SlotIndex,
-	const int32 DisplayIndex)
+void UPDInventorySlotGridWidget::ReleaseItemTile(UPDInventoryItemWidget* Tile)
 {
-	UPDInventoryItemWidget* ItemWidget = CreateWidget<UPDInventoryItemWidget>(this, ItemClass);
-	const float PaintSize = PDInventoryUI::GetPresentation(this).GetItemPaintSize(CellSize);
-	ItemWidget->Setup(Screen.Get(), Item, SlotIndex, PaintSize);
-	ItemWidget->OnExternalDrag = ExternalDrag;
-	ItemWidget->OnExternalDoubleClick = ExternalDoubleClick;
-	ItemWidget->OnExternalClick = ExternalClick;
-
-	UCanvasPanelSlot* ItemSlot = Canvas_Items->AddChildToCanvas(ItemWidget);
-	ItemSlot->SetPosition(GetSlotPosition(DisplayIndex != INDEX_NONE ? DisplayIndex : SlotIndex - SlotOffset));
-	ItemSlot->SetSize(FVector2D(PaintSize));
-	ItemSlot->SetZOrder(1);
-	ItemWidgets.Add(ItemWidget);
-	return ItemWidget;
+	Tile->RemoveFromParent();
+	Tile->ResetPresentation();
+	ItemWidgetPool.Release(Tile);
 }
 
 void UPDInventorySlotGridWidget::RefreshSelection()

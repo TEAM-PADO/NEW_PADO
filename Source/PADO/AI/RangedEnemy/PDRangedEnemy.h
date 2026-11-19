@@ -4,6 +4,7 @@
 #include "PADO/AbilitySystem/Interface/PDAimStateProvider.h"
 #include "PADO/Character/Enum/PDLifeState.h"
 #include "PDAICoverTypes.h"
+#include "GameFramework/GameplayMessageSubsystem.h"
 #include "PDRangedEnemy.generated.h"
 
 class APDAICoverPoint;
@@ -11,8 +12,8 @@ class UGameplayAbility;
 class UAnimSequence;
 class UPDAIEquipmentComponent;
 class UPDAIWeaponControlComponent;
-class UPDCombatAttributeSet;
 struct FPDDamageEvent;
+struct FPDLifeStateChangedMessage;
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FPDAIEnemyDamaged, AActor*, DamageSource, float, AppliedDamage);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDAIEnemyDied, AActor*, Killer);
 DECLARE_MULTICAST_DELEGATE_OneParam(FPDAICoverHoldChanged, bool /*bHold*/);
@@ -50,6 +51,7 @@ public:
 	FVector GetPatrolOrigin() const { return bPatrolOriginSet ? PatrolOrigin : GetActorLocation(); }
 	virtual void PossessedBy(AController* NewController) override;
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual void GetActorEyesViewPoint(FVector& OutLocation, FRotator& OutRotation) const override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	bool StartAttack(AActor* NewTarget);
@@ -67,9 +69,23 @@ public:
 	 * 교전 단위 경고사격 상태다. 일시적인 표적 상실·재발견은 같은 교전이고,
 	 * 마지막 목격 위치 조사까지 끝나 순찰 상태로 돌아가면(EndEngagement) 다음 발견이 새 교전이다.
 	 */
+	/** Combat 진입에서만 시작한다. 표적 교체·수색 후 재진입은 진행 중인 교전을 초기화하지 않는다. */
+	void BeginEngagement();
+	bool ShouldFireWarningShot() const { return bEngagementActive && !bWarningShotFiredThisEngagement; }
 	bool HasFiredWarningShot() const { return bWarningShotFiredThisEngagement; }
-	void MarkWarningShotFired() { bWarningShotFiredThisEngagement = true; }
-	void EndEngagement() { bWarningShotFiredThisEngagement = false; }
+	void MarkWarningShotFired() { if (bEngagementActive) bWarningShotFiredThisEngagement = true; }
+	/** 교전 중이다(Combat 진입부터 순찰 복귀까지, 수색 포함). */
+	bool IsEngagementActive() const { return bEngagementActive; }
+	/**
+	 * 동료 지원 알림 상태. 경고사격과 따로 기록하고, 둘 다 EndEngagement(순찰 복귀)에서만 풀린다.
+	 * 직접 발견으로 이번 교전 알림을 이미 보냈거나, 동료 알림을 받아 대응했으면 이번 교전에서 다시 알리지 않는다.
+	 */
+	bool CanSendAllyAlert() const { return !bAllyAlertSentThisEngagement && !bJoinedByAllyAlertThisEngagement; }
+	bool HasSentAllyAlert() const { return bAllyAlertSentThisEngagement; }
+	bool HasJoinedByAllyAlert() const { return bJoinedByAllyAlertThisEngagement; }
+	void MarkAllyAlertSent() { bAllyAlertSentThisEngagement = true; }
+	void MarkJoinedByAllyAlert() { bJoinedByAllyAlertThisEngagement = true; }
+	void EndEngagement();
 	/**
 	 * 엄폐 이동·대기 중이다. 사격 능력은 새 발을 쏘지 않고 준비도 멈추며,
 	 * 컨트롤러는 벽에 가려진 현재 표적을 놓지 않는다. 풀리면 사격 능력이 준비부터 다시 한다.
@@ -91,15 +107,12 @@ public:
 	FSimpleMulticastDelegate OnBurstEnded;
 	void NotifyBurstEnded() { bOpeningBurstCompleted = true; OnBurstEnded.Broadcast(); }
 	UPDAIEquipmentComponent* GetAIEquipmentComponent() const { return AIEquipment; }
-	/** 별도 피해 참여 집계가 확정한 피해량을 서버에서 전달한다. */
-	void RecordDamage(AActor* DamageSource, float AppliedDamage);
-	/** 테스트나 별도 즉사 규칙에서 공용 Health 경로로 사망시킨다. */
-	void NotifyProjectDeath(AActor* Killer);
 	UPROPERTY(BlueprintAssignable, Category="AI Test|Combat") FPDAIEnemyDied OnEnemyDied;
 	UPROPERTY(BlueprintAssignable, Category="AI Test|Combat") FPDAIEnemyDamaged OnEnemyDamaged;
 protected:
 #if WITH_DEV_AUTOMATION_TESTS
 	friend class FPDRangedEnemyHitFeedbackTest;
+	friend class FPDRangedEnemyDamageSignalsTest;
 #endif
 	void ApplyHitFeedback(const AActor* Attacker);
 	float GetHitFeedbackServerTime() const;
@@ -148,18 +161,26 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="AI Test|Equipment") TObjectPtr<UPDAIWeaponControlComponent> AIWeaponControl;
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="AI Test|Combat") TObjectPtr<AActor> AttackTarget;
 	bool bDeathProcessed = false;
+	/** 수색까지 같은 교전이다. 순찰에 복귀할 때만 종료한다. */
+	bool bEngagementActive = false;
 	/** 이번 교전에서 경고사격을 이미 쐈는가. 순찰로 돌아가 교전이 끝나면 풀린다. */
 	bool bWarningShotFiredThisEngagement = false;
+	/** 이번 교전에서 직접 발견으로 동료에게 알렸는가. 순찰 복귀에서만 풀린다. */
+	bool bAllyAlertSentThisEngagement = false;
+	/** 이번 교전이 동료 알림으로 시작된 지원 대응인가. 재전파를 막고 추가 알림을 무시한다. 순찰 복귀에서만 풀린다. */
+	bool bJoinedByAllyAlertThisEngagement = false;
 	bool bCombatAiming = false;
 	UPROPERTY(Replicated, VisibleInstanceOnly, BlueprintReadOnly, Category="AI Test|Investigation")
 	float InvestigationScanYaw = 0.0f;
 	bool bInvestigationScanActive = false;
-	TMap<TWeakObjectPtr<AActor>, float> DamageContributions;
-	TWeakObjectPtr<AActor> LastDamageSource;
+	FGameplayMessageListenerHandle LifeStateMessageHandle;
+	FDelegateHandle DamagedHandle;
 	UFUNCTION()
 	void HandleLifeStateChanged(EPDLifeState PreviousState, EPDLifeState NewState);
 	void HandleRagdollStarted();
 	void HandleDamaged(const FPDDamageEvent& Event);
+	void HandleLifeStateMessage(FGameplayTag Channel, const FPDLifeStateChangedMessage& Message);
+	void FinishDeath(AActor* Killer);
 	UFUNCTION(BlueprintImplementableEvent, Category="AI Test|Signals") void BP_AimTargetChanged(AActor* NewTarget);
 	/** 더 이상 부르지 않는다(경고음 → 경고사격). BP의 이벤트 노드를 지운 뒤 함께 삭제한다. */
 	UFUNCTION(BlueprintImplementableEvent, Category="AI Test|Signals") void BP_FirstEngagement();

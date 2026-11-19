@@ -22,6 +22,7 @@ class PADO_API APDRaidGameMode : public AGameMode
 {
 	GENERATED_BODY()
 	friend class FPDServiceProgressTest;
+	friend class FPDQuestWorldCompletionTest;
 
 public:
 	APDRaidGameMode();

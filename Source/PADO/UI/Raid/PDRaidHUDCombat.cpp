@@ -45,12 +45,12 @@ void UPDRaidHUDWidget::RefreshCombat(UPDRaidHUDViewModel& Data, const FGeometry&
 		if (!Group || !bHit || Kind != Part.Value) continue;
 		const float Progress = 1.f - Data.HitFeedbackRemaining / FMath::Max(UE_SMALL_NUMBER, GetHitMarkerSeconds(Kind));
 		const float Pop = Kind == EPDHitMarkerKind::Blocked ? 1.f
-			: 1.f + (Kind == EPDHitMarkerKind::Head ? .45f : .25f) * FMath::Sin(PI * FMath::Clamp(Progress, 0.f, 1.f));
+			: 1.f + (Kind == EPDHitMarkerKind::Head ? HeadHitScaleBoost : NormalHitScaleBoost) * FMath::Sin(PI * FMath::Clamp(Progress, 0.f, 1.f));
 		FVector2D* Authored = AuthoredScales.Find(Group);
 		if (!Authored) Authored = &AuthoredScales.Add(Group, Group->GetRenderTransform().Scale);
 		Group->SetRenderScale(*Authored * Pop);
 		FLinearColor Color = MarkerColor(Kind);
-		Color.A *= FMath::Min(1.f, Data.HitFeedbackRemaining / .06f);
+		Color.A *= FMath::Min(1.f, Data.HitFeedbackRemaining / FMath::Max(UE_SMALL_NUMBER, HitFadeSeconds));
 		Group->SetColorAndOpacity(Color);
 	}
 
@@ -77,10 +77,11 @@ void UPDRaidHUDWidget::RefreshCombat(UPDRaidHUDViewModel& Data, const FGeometry&
 		Show(Number, bProjected);
 		if (!bProjected) continue;
 		const auto& Damage = Data.DamageNumbers[I];
-		const float Age = 1.f - Damage.Remaining / UPDRaidHUDViewModel::DamageNumberSeconds;
+		const float Age = 1.f - Damage.Remaining / FMath::Max(UE_SMALL_NUMBER,Damage.Duration);
 		const FVector2D Local = Screen / Viewport * Geometry.GetLocalSize();
-		if (auto* NumberSlot = Cast<UCanvasPanelSlot>(Number->Slot)) NumberSlot->SetPosition(Local - FVector2D(0.f, 18.f * Age * Scale));
-		Number->SetRenderScale(FVector2D(Scale));
+		if (auto* NumberSlot = Cast<UCanvasPanelSlot>(Number->Slot)) NumberSlot->SetPosition(Local - FVector2D(0.f, DamageNumberRise * Age * Scale));
+		const FVector2D Authored = AuthoredScales.FindOrAdd(Number, Number->GetRenderTransform().Scale);
+		Number->SetRenderScale(Authored * Scale);
 		FLinearColor Color = MarkerColor(Damage.Kind);
 		Color.A *= FMath::Clamp(Damage.Remaining / .25f, 0.f, 1.f);
 		Number->SetColorAndOpacity(Color);

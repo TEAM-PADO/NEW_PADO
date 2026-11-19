@@ -16,6 +16,7 @@
 #include "Engine/World.h"
 #include "Item/Definition/PDItemDefinition.h"
 #include "Item/Struct/PDItemInstance.h"
+#include "Item/Trait/PDItemMagazineTrait.h"
 #include "UI/Common/PDButtonBase.h"
 #include "UI/Inventory/PDInventoryPresentation.h"
 #include "UI/Inventory/PDInventoryUISettings.h"
@@ -174,6 +175,7 @@ bool FPDDesignEViewsTest::RunTest(const FString& Case)
 		Menu->ConfigureForStash(nullptr, HealItem, 83, FVector2D::ZeroVector);
 		TestTrue(TEXT("Stash exposes split and discard without carried-item use actions"), Button(TEXT("Button_Split"))->IsVisible() && Button(TEXT("Button_Drop"))->IsVisible() && !Button(TEXT("Button_Use"))->IsVisible());
 		auto LoadedWeapon=WeaponItem;LoadedWeapon.LoadedAmmo=7;
+		LoadedWeapon.LoadedAmmoItemId = Weapon->FindTrait<UPDItemMagazineTrait>()->StartingAmmoItemId;
 		Menu->Configure(nullptr,LoadedWeapon,1,false,false,INDEX_NONE,FVector2D::ZeroVector);
 		TestTrue(TEXT("Loaded bag weapon exposes unloading"),Button(TEXT("Button_UnloadAmmo")) && Button(TEXT("Button_UnloadAmmo"))->IsVisible());
 		PDInventoryControlsTests::Capture(MenuSlate,TEXT("LoadedWeapon-UnloadMenu.png"),FVector2D(800,600));

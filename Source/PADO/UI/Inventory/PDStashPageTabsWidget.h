@@ -56,6 +56,7 @@ public:
 	void SetSearchEnabled(bool bEnabled);
 	void SetSearchText(const FText& Text);
 	void SetSearchCount(const FText& Text);
+	void SetBulkStoreState(bool bVisible, bool bEnabled);
 	bool IsSearchFocused() const;
 	void SetGridContent(UWidget* Content);
 
@@ -65,6 +66,7 @@ public:
 	FPDStashPageChosen OnPageChosen;
 	FPDStashSearchChanged OnSearchChanged;
 	FSimpleMulticastDelegate OnSortRequested;
+	FSimpleMulticastDelegate OnStoreAllRequested;
 
 protected:
 	virtual void NativeOnInitialized() override;
@@ -74,6 +76,7 @@ protected:
 	UPROPERTY(meta = (BindWidget)) TObjectPtr<UEditableTextBox> SearchBox;
 	UPROPERTY(meta = (BindWidget)) TObjectPtr<UTextBlock> SearchCount;
 	UPROPERTY(meta = (BindWidget)) TObjectPtr<UPDButtonBase> SortButton;
+	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UPDButtonBase> StoreAllButton;
 	UPROPERTY(meta = (BindWidget)) TObjectPtr<UWidget> PageRow;
 	UPROPERTY(meta = (BindWidget)) TObjectPtr<UWidget> PageGridSpacing;
 	UPROPERTY(meta = (BindWidget)) TObjectPtr<UHorizontalBox> TabRow;

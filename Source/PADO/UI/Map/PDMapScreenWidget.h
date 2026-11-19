@@ -13,6 +13,8 @@ class UScrollBox;
 class UVerticalBox;
 class UBorder;
 class UCommonTextBlock;
+class UButton;
+class UPDMapStyle;
 
 /**
  * 레이드 지도 화면입니다(UI 문서 §11·12). 내 위치·방향과 파티 핑(찍은 사람 색·이니셜)을 실제 좌표에 맞춰 그립니다.
@@ -32,16 +34,13 @@ public:
 	static constexpr float ZoomStep = 1.25f;
 	/** Uniform cover scale: the map extends behind both overlays without empty side gutters. */
 	UPROPERTY(EditDefaultsOnly,Category="PADO|Map|Rendering",meta=(ClampMin="1",ClampMax="2")) float FitMargin=1.f;
-	UPROPERTY(EditDefaultsOnly,Category="PADO|Map|Rendering",meta=(ClampMin="1")) float PingSize=24.f;
-	UPROPERTY(EditDefaultsOnly,Category="PADO|Map|Rendering",meta=(ClampMin="1")) float GridStep=256.f;
-	UPROPERTY(EditDefaultsOnly,Category="PADO|Map|Rendering") FSlateFontInfo PingFont;
-	UPROPERTY(EditDefaultsOnly,Category="PADO|Map|Rendering") FLinearColor MarkerShadow=FLinearColor(0,0,0,.85f);
+	/** Zoom relative to the window-cover scale when opening or selecting My Location. */
+	UPROPERTY(EditDefaultsOnly,Category="PADO|Map|Rendering",meta=(ClampMin="1")) float PlayerFocusZoom=2.f;
 	UPROPERTY(EditDefaultsOnly,Category="PADO|Map|Rendering",meta=(ClampMin="1")) float QuestScrollStep=48.f;
-	/** Marker artwork, tint and dimensions are authored in the map WBP/materials. */
-	UPROPERTY(EditDefaultsOnly,Category="PADO|Map|Markers") FSlateBrush ExtractionMarkerBrush;
-	UPROPERTY(EditDefaultsOnly,Category="PADO|Map|Markers") FVector2D ExtractionLabelOffset = FVector2D::ZeroVector;
-	UPROPERTY(EditDefaultsOnly,Category="PADO|Map|Markers") FSlateBrush PlayerMarkerBrush;
-	UPROPERTY(EditDefaultsOnly,Category="PADO|Map|Markers") FSlateBrush PlayerCenterBrush;
+	/** Edit map markers in this shared asset; edit panels and templates in the widget designer. */
+	UPROPERTY(EditDefaultsOnly,BlueprintReadOnly,Category="PADO|Map|Design") TObjectPtr<UPDMapStyle> MapStyle;
+	float GetDesignScale(const FGeometry& Geometry) const;
+	const UPDMapStyle* GetMapStyle() const { return MapStyle; }
 
 	/** 위젯 위치 ↔ 지도 이미지 픽셀입니다. */
 	FVector2D LocalToImage(const FVector2D& Local) const;
@@ -69,11 +68,13 @@ protected:
 	virtual void NativeOnMouseCaptureLost(const FCaptureLostEvent& CaptureLostEvent) override;
 	virtual UWidget* NativeGetDesiredFocusTarget() const override { return const_cast<UPDMapScreenWidget*>(this); }
 	virtual FReply NativeOnKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent) override;
-	virtual bool NativeOnHandleBackAction() override;
+	virtual bool HandleScreenBackAction() override;
 
 private:
 	friend class FPDMapPingServerTest;
 	friend class FPDMapQuestTabsTest;
+	friend class FPDMapNavigationTest;
+	friend class FPDMapStyleDesignerTest;
 	friend class FPDDesignDViewsTest;
 	friend class UPDMapViewport;
 	friend class UPDMapQuestPage;
@@ -88,6 +89,18 @@ private:
 	UPROPERTY(meta=(BindWidget)) TObjectPtr<UCommonTextBlock> ObjectiveTemplate;
 	UPROPERTY(meta=(BindWidgetOptional)) TObjectPtr<UBorder> ObjectiveRowTemplate;
 	UPROPERTY(meta=(BindWidgetOptional)) TObjectPtr<UWidget> QuestPanel;
+	UPROPERTY(meta=(BindWidgetOptional)) TObjectPtr<UWidget> LegendPanel;
+	UPROPERTY(meta=(BindWidgetOptional)) TObjectPtr<UButton> Button_ToggleQuests;
+	UPROPERTY(meta=(BindWidgetOptional)) TObjectPtr<UButton> Button_ToggleLegend;
+	UPROPERTY(meta=(BindWidgetOptional)) TObjectPtr<UButton> Button_CenterOnPlayer;
+	UPROPERTY(meta=(BindWidgetOptional)) TObjectPtr<UButton> Button_ShowEntireMap;
+	UFUNCTION() void ToggleQuests();
+	UFUNCTION() void ToggleLegend();
+	UFUNCTION() void CenterOnPlayer();
+	UFUNCTION() void ShowEntireMap();
+	void RefreshPanelControls();
+	void ResetOpeningView();
+	bool bFocusPlayerOnNextTick = false;
 	bool IsInsideQuestArea(const FGeometry& Geometry,const FVector2D& ScreenPosition) const;
 	bool ResolveCanvasArea(const UWidget* Widget,const FGeometry& Geometry,FBox2D& Bounds) const;
 	void UpdateOutsideBlur(const FGeometry& Geometry);

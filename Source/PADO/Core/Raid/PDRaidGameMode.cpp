@@ -722,8 +722,9 @@ void APDRaidGameMode::CompletePlayerExtraction(APlayerState* PlayerState)
 
 	FString SaveError;
 	/** 관전 빙의 해제 전에 손 무기의 현재 장전 탄도 기존 스냅샷 복원 API로 런타임에 확정합니다. */
-	const APDPlayerState* Player = Cast<APDPlayerState>(PlayerState);
+	APDPlayerState* Player = Cast<APDPlayerState>(PlayerState);
 	UPDInventoryComponent* Inventory = Player ? Player->GetInventoryComponent() : nullptr;
+	if (Player) Player->RememberRaidReturnWeapon();
 	if (Inventory && !Inventory->ServerApplySnapshot(Inventory->MakeSnapshot(), SaveError))
 	{
 		UE_LOG(LogPDSession, Error, TEXT("Raid extraction runtime capture failed: Player=%s Error=%s"), *GetNameSafe(PlayerState), *SaveError);

@@ -29,6 +29,8 @@ public:
 		Intent.bFromSafePocket = bFromSafePocket;
 		Intent.bChooseQuantity = bChooseQuantity;
 		Intent.bFromContainer = bFromContainer;
+		Intent.SourceLocation = bFromSafePocket ? EPDInventoryLocation::SafePocket : SourceLocation;
+		Intent.SourceContainer = SourceContainer;
 		return Intent;
 	}
 	/** 끌기 시작할 때 본 아이템이다. 요청의 기대값(ID·수량)으로 쓴다. */
@@ -43,6 +45,8 @@ public:
 
 	/** 열어 둔 상자·시체·창고의 칸에서 끌었다. SourceSlot은 그 칸이다. 바닥에 버리지 않는다. */
 	bool bFromContainer = false;
+	EPDInventoryLocation SourceLocation = EPDInventoryLocation::Inventory;
+	TWeakObjectPtr<UPDLootContainerComponent> SourceContainer;
 
 	/** 화면의 작업 영역 안에 놓았다. 받아 주는 칸이 없었어도 아이템은 제자리에 남는다. */
 	bool bDroppedInsideScreen = false;

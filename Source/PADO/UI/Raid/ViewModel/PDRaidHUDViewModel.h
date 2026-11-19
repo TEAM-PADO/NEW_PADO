@@ -96,9 +96,12 @@ public:
 		float Damage = 0.f;
 		EPDHitMarkerKind Kind = EPDHitMarkerKind::Penetrated;
 		float Remaining = 0.f;
+		float Duration = .8f;
 	};
 	/** 피해 숫자가 떠 있는 시간(초)과 한 번에 남기는 최대 개수입니다. 시험값입니다. */
 	static constexpr float DamageNumberSeconds = .8f;
+	/** Presentation supplied by the owning HUD. Does not affect damage or replication. */
+	float DamageNumberDuration = DamageNumberSeconds;
 	static constexpr int32 MaxDamageNumbers = 16;
 	TArray<FDamageNumber> DamageNumbers;
 	void AdvanceUI(float DeltaSeconds);

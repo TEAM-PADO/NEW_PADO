@@ -1,6 +1,7 @@
 // Copyright PADO. All Rights Reserved.
 #include "UI/Journal/PDQuestFeedbackWidget.h"
 #include "UI/Common/PDUIAuthoredLayout.h"
+#include "UI/Common/PDUITheme.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
 #include "UI/Inventory/PDItemPresentationData.h"
 #include "Item/Definition/PDItemDefinition.h"
@@ -38,7 +39,7 @@ void UPDQuestFeedbackWidget::ServiceCompleted(const FPDServiceRequest& Request,c
 	}
 	if (bCountKnown) Entry.Quantity=FText::Format(NSLOCTEXT("PADO.ServiceToast","Quantity","× {0}"),FText::AsNumber(Count));
 	ServiceQueue.Add(MoveTemp(Entry));
-	if (ServiceAge>=2.6f) ShowNextServiceToast();
+	if (ServiceAge>=UPDUITheme::Get()->ServiceNoticeSeconds) ShowNextServiceToast();
 }
 
 void UPDQuestFeedbackWidget::ShowNextServiceToast()
@@ -54,5 +55,5 @@ void UPDQuestFeedbackWidget::ShowNextServiceToast()
 		Image->SetVisibility(Entry.Icon?ESlateVisibility::HitTestInvisible:ESlateVisibility::Collapsed);
 	}
 	ServiceAge=0.f;
-	PaintToast(TEXT("ServiceToast"),0.f,2.6f);
+	PaintToast(TEXT("ServiceToast"),0.f,UPDUITheme::Get()->ServiceNoticeSeconds);
 }

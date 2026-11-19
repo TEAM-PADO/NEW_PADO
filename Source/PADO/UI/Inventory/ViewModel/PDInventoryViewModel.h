@@ -11,6 +11,7 @@
 class UPDInventoryCommandComponent;
 class UPDInventoryComponent;
 class UPDLootContainerComponent;
+enum class EPDItemAction : uint8;
 
 DECLARE_MULTICAST_DELEGATE_OneParam(FPDInventoryDataChanged, bool /*ExternalOnly*/);
 DECLARE_MULTICAST_DELEGATE_TwoParams(FPDInventoryRevealed, const FPDItemInstance&, bool /*Highlight*/);
@@ -50,6 +51,7 @@ public:
 	UFUNCTION(BlueprintCallable) bool MoveStashPage(int32 Step);
 	UFUNCTION(BlueprintCallable) void SetStashSearch(const FText& Text);
 	UFUNCTION(BlueprintCallable) void SortStash();
+	UFUNCTION(BlueprintCallable) void StoreAllInStash();
 
 	bool CanDropOnInventorySlot(const FPDInventoryDragData& Operation, int32 TargetSlot, bool bForceSwap) const;
 	bool DropOnInventorySlot(const FPDInventoryDragData& Operation, int32 TargetSlot, bool bForceSwap);
@@ -62,6 +64,8 @@ public:
 	bool DropOnFilteredStash(const FPDInventoryDragData& Operation);
 	UFUNCTION(BlueprintCallable) void WithdrawSafePocket(const FPDItemInstance& Item, bool bChooseQuantity = false);
 	UFUNCTION(BlueprintCallable) void QuickMove(const FPDItemInstance& Item, int32 SlotIndex, bool bFromContainer);
+	void RequestQuickTransfer(const FPDItemInstance& Item, int32 SlotIndex, EPDInventoryLocation Source);
+	FText GetQuickTransferHint(const FPDItemInstance& Item, EPDInventoryLocation Source) const;
 	UFUNCTION(BlueprintCallable) void RequestHold(int32 EquipmentSlot);
 	UFUNCTION(BlueprintCallable) void RequestEquip(const FPDItemInstance& Item, int32 InventorySlot);
 	UFUNCTION(BlueprintCallable) void RequestUnequip(const FPDItemInstance& Item, int32 EquipmentSlot);
@@ -70,10 +74,13 @@ public:
 	UFUNCTION(BlueprintCallable) void RequestDrop(const FPDItemInstance& Item, int32 SlotIndex, bool bEquipment);
 	UFUNCTION(BlueprintCallable) void RequestStashDrop(const FPDItemInstance& Item, int32 StashSlot);
 	void RequestUnloadAmmo(const FPDItemInstance& Item,int32 Slot,bool bStash);
+	/** Shared context-menu entry point. The location always describes the real source slot. */
+	void RequestItemAction(EPDItemAction Action, const FPDItemInstance& Item, int32 Slot, EPDInventoryLocation Location, int32 Quickslot = INDEX_NONE);
 	UFUNCTION(BlueprintCallable) void RequestRegisterQuickslot(const FPDItemInstance& Item, int32 InventorySlot, int32 Quickslot);
 	UFUNCTION(BlueprintCallable) void RequestUnregisterQuickslot(int32 Quickslot);
 	UFUNCTION(BlueprintCallable) void RequestUse(const FPDItemInstance& Item, int32 InventorySlot);
-	UFUNCTION(BlueprintCallable) void SelectItem(const FPDItemInstance& Item, int32 SlotIndex);
+	UFUNCTION(BlueprintCallable) void SelectItem(const FPDItemInstance& Item, int32 SlotIndex, EPDInventoryLocation Location = EPDInventoryLocation::Inventory);
+	EPDInventoryLocation GetSelectedLocation() const { return SelectedLocation; }
 	UFUNCTION(BlueprintCallable) void ClearItemSelection();
 	bool IsItemSelected(const FPDItemInstance& Item, int32 SlotIndex) const;
 	const FPDItemInstance* FindSelectedItem() const;
@@ -115,6 +122,20 @@ private:
 	void ShowStatus(const FText& Message);
 	void SetStatusText(const FText& Message);
 	void RefreshUseProgress();
+	int32 FindEquipmentSlotForAction(const FPDItemInstance& Item) const;
+	/** Set for incoming weapons; INDEX_NONE means both weapon slots are occupied. */
+	TOptional<int32> GetQuickTransferEquipmentSlot(const FPDItemInstance& Item, EPDInventoryLocation Source) const;
+	EPDInventoryLocation GetDragSourceLocation(const FPDInventoryDragData& Operation) const;
+	bool IsDragSourceCurrent(const FPDInventoryDragData& Operation) const;
+	/** Preview, menus, drag/drop and quick move all use these same command builders. */
+	bool BuildEquipmentCommand(const FPDItemInstance& Item, int32 SourceSlot, EPDInventoryLocation Source,
+		int32 EquipmentSlot, FPDInventoryCommand& OutCommand) const;
+	bool EquipFromLocation(const FPDItemInstance& Item, int32 SourceSlot, EPDInventoryLocation Source, int32 EquipmentSlot = INDEX_NONE);
+	bool UnequipToInventory(const FPDItemInstance& Item, int32 EquipmentSlot, int32 TargetSlot = INDEX_NONE);
+	bool BuildTransferCommand(const FPDItemInstance& Item, int32 SourceSlot, EPDInventoryLocation Source,
+		EPDInventoryLocation Target, int32 TargetSlot, FPDInventoryCommand& OutCommand) const;
+	bool TransferFromLocation(const FPDItemInstance& Item, int32 SourceSlot, EPDInventoryLocation Source,
+		EPDInventoryLocation Target, int32 TargetSlot = INDEX_NONE);
 	bool TransferSafePocket(const FPDInventoryDragData& Operation, EPDInventoryLocation Target, int32 TargetSlot, bool bForceSwap);
 	void AskQuantity(const FText& Title, const FPDItemInstance& Item, int32 Min, int32 Max, int32 Default,
 		const FPDInventoryCommand& Command);
@@ -124,6 +145,7 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UPDLootContainerComponent> BoundContainer;
 	TSet<FGuid> KnownRevealedIds;
 	FGuid SelectedItemId;
+	EPDInventoryLocation SelectedLocation = EPDInventoryLocation::Inventory;
 	int32 StashPage = 0;
 	FString StashFilter;
 	int32 SessionSerial = 0;

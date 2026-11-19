@@ -22,6 +22,7 @@ public:
 	UFUNCTION(BlueprintPure) TArray<FPDJournalEntry> GetCompletedEntries() const { return CompletedEntries; }
 	TArray<FPDJournalEntry> GetActiveEntries() const;
 	FName GetShortcutQuest() const;
+	void DismissShortcut() { ShortcutUntil=0; ShortcutQuest=NAME_None; }
 	bool GetEntry(FName Id, FPDJournalEntry& Out) const;
 	FPDJournalChanged OnJournalChanged;
 	FPDQuestFeedbackRaised OnFeedback;
@@ -47,6 +48,7 @@ private:
 	FDelegateHandle RuntimeHandle;
 	UPROPERTY(Transient) TArray<FPDJournalEntry> CompletedEntries;
 	TMap<FName,int32> GoalCounts;
+	int32 ProfileRestoreRevision = INDEX_NONE;
 	TSet<int64> DeliveredRequests;
 	EPDServiceType IntentType = EPDServiceType::None;
 	FName IntentQuest;

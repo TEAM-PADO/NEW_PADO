@@ -11,10 +11,10 @@ Base.Title,기본 인벤토리 · 기본 + 연구
 Base.UnlimitedTitle,기본 인벤토리 · 기본 + 연구
 Backpack.Title,가방
 SafePocket.Title,안전주머니
-SafePocket.Hint,무게 제외 · 사망 시 보존. 드래그로 이동·교환하며 Shift+드래그로 수량을 선택합니다. 우클릭으로 꺼낼 수량을 선택합니다.
+SafePocket.Hint,무게 제외 · 사망 시 보존. 의뢰 집계·제출에 포함되며 가방과 창고 다음에 소모합니다. 빠른 이동으로 가방에 꺼내고 Shift+드래그나 우클릭으로 수량을 선택합니다.
 SafePocket.TransferTitle,안전주머니 아이템 이동
 Screen.Close,Esc 닫기
-Screen.Controls,드래그 이동    ·    더블클릭 빠른 이동    ·    우클릭 메뉴    ·    3–6 퀵슬롯 등록
+Screen.Controls,[ESC] 뒤로   [TAB] 닫기   Shift+클릭 / 더블클릭 빠른 이동   드래그 칸 지정   우클릭 메뉴
 Equipment.Title,장비
 Equipment.Primary,무기 1
 Equipment.Secondary,무기 2
@@ -62,6 +62,7 @@ Dialog.Confirm,확인
 Dialog.Cancel,취소
 Status.NotReady,인벤토리가 아직 준비되지 않았습니다.
 Status.Pending,이전 요청을 처리하는 중입니다.
+Status.QuickTransferNeedsStorage,빠른 이동을 하려면 창고나 루팅 창을 여세요.
 Status.SwapNeedsWeapon,이 장착칸에 맞는 장비와만 교체할 수 있습니다.
 Status.EquipNeedsWeapon,이 장착칸에 맞지 않는 아이템입니다.
 Status.TakeNeedsEmptyEquipment,상자·창고의 무기는 빈 장착칸에만 넣을 수 있습니다.

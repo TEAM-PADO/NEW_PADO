@@ -19,6 +19,8 @@
 #include "PADO/AbilitySystem/Targeting/PDActionTargeting.h"
 #include "PADO/Character/PDCharacterBase.h"
 #include "PADO/Core/PDViewPoint.h"
+#include "Core/Station/PDStationGameState.h"
+#include "Inventory/Loot/PDLootContainerComponent.h"
 #include "PADO/Inventory/PDItemExchangePolicy.h"
 #include "PADO/Inventory/PDInventoryComponent.h"
 #include "PADO/Item/Component/PDWeaponMagazineComponent.h"
@@ -81,6 +83,41 @@ bool UPDHeldItemComponent::DropHeldItemUsingSettings(
 		return false;
 	}
 
+	if (const auto* Station = GetWorld() ? GetWorld()->GetGameState<APDStationGameState>() : nullptr)
+	{
+		// A quickslot actor only represents an item which is still in carried storage.
+		if (AreHandsBlocked() || HeldItem->IsQuickslotItem()) return false;
+		const FPDItemInstance Item = HeldItem->GetItemInstance();
+		auto* Inventory = UPDInventoryComponent::FindForPawn(Cast<APawn>(Holder));
+		if (Inventory && HeldItem->IsEquippedBy(Inventory))
+		{
+			int32 Slot = INDEX_NONE;
+			const auto* Stored = Inventory->GetEquipment().FindByInstanceId(Item.InstanceId, &Slot);
+			if (!Stored) return false;
+			FPDInventoryCommand Command;
+			Command.Type = EPDInventoryCommandType::DropEquipment;
+			Command.SourceSlot = Slot;
+			Command.ExpectedSourceId = Stored->InstanceId;
+			Command.ExpectedSourceQuantity = Stored->Quantity;
+			return Inventory->ServerExecuteCommand(Command).Status == EPDInventoryCommandStatus::Applied;
+		}
+		if (Inventory && (Inventory->GetContainer().FindByInstanceId(Item.InstanceId) ||
+			Inventory->GetEquipment().FindByInstanceId(Item.InstanceId) || Inventory->GetSafePocket().FindByInstanceId(Item.InstanceId) ||
+			Inventory->GetStash().FindByInstanceId(Item.InstanceId))) return false;
+		// BP-issued/AI held items may have no inventory entry. Reserve the destination
+		// before destroying that actual item, without creating a world pickup.
+		auto* Trash = Station->GetStationTrash();
+		const auto* Catalog = Trash ? Trash->GetCatalog() : nullptr;
+		if (!Catalog) return false;
+		FPDItemContainer Plan = Trash->GetContainer();
+		if (Plan.TryAddAll(Item, *Catalog) != EPDItemContainerResult::Success) return false;
+		auto* DiscardedActor = HeldItem.Get();
+		if (!ClearHeldItemForDestruction(DiscardedActor, [&] { Trash->ServerCommitContainer(MoveTemp(Plan)); })) return false;
+		DiscardedActor->Destroy();
+		if (auto* Pawn = Cast<APawn>(Holder)) Trash->ServerRevealItemKindFor(Pawn->GetPlayerState(), Item.ItemId);
+		return true;
+	}
+
 	return DropHeldItem(
 		MakeDropTransform(),
 		Holder->GetActorForwardVector() * DropForwardImpulse +
@@ -110,7 +147,7 @@ bool UPDHeldItemComponent::TryPickUp(APDWorldItemActor* Item)
 		// 몸이 인벤토리를 직접 소유하면(AI) BP 지급도 장착칸에 기록한다.
 		// PlayerState 소유 물품은 기존 상호작용·인벤토리가 거래를 시작하며, 손 자체의 보유 계약은 유지한다.
 		bool bHeld = false;
-		if (Inventory->ServerPickUpWeapon(*Item, *this, bHeld) != EPDItemContainerResult::Success) return false;
+		if (Inventory->ServerPickUpWorldItem(*Item, *this, bHeld) != EPDItemContainerResult::Success) return false;
 		if (!bHeld) Item->Destroy();
 		return bHeld;
 	}
@@ -637,7 +674,7 @@ FTransform UPDHeldItemComponent::MakeDropTransform() const
 }
 
 bool UPDHeldItemComponent::ClearHeldItemForDestruction(
-	APDWorldItemActor* Item)
+	APDWorldItemActor* Item, TFunction<void()> BeforeNotify)
 {
 	AActor* Holder = GetOwner();
 	if (!Holder || !Holder->HasAuthority() || !IsValid(Item) ||
@@ -662,6 +699,7 @@ bool UPDHeldItemComponent::ClearHeldItemForDestruction(
 	}
 
 	HeldItem = nullptr;
+	if (BeforeNotify) BeforeNotify();
 	Holder->ForceNetUpdate();
 	RefreshDrawPresentation();
 	BroadcastHeldItemChanged();

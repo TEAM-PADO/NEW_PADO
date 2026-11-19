@@ -21,7 +21,7 @@ enum class EPDInventoryCommandType : uint8
 	Merge,
 	/** 수량을 떼어 첫 빈 슬롯에 둔다. */
 	Split,
-	/** 수량(1~전체)을 꺼내 몸 앞 바닥에 내려놓는다. */
+	/** 수량(1~전체)을 버린다. 정거장은 공용 휴지통, 정거장 밖은 몸 앞 바닥이다. */
 	Drop,
 	/**
 	 * 인벤토리 슬롯(Source)의 무기를 장착칸(Target)에 넣는다. 장착칸이 차 있으면 그 무기는
@@ -35,7 +35,7 @@ enum class EPDInventoryCommandType : uint8
 	Unequip,
 	/** 장착칸(Source)의 무기를 다른 장착칸(Target)으로 옮기거나 맞바꾼다. 손의 무기는 그대로다. */
 	MoveEquipment,
-	/** 장착칸(Source)의 무기를 몸 앞 바닥에 내려놓는다. 손에 든 무기면 손에서 내려놓는다. */
+	/** 장착칸(Source)의 장비를 버린다. 정거장은 내용물과 함께 휴지통, 밖에서는 기존 바닥 드롭이다. */
 	DropEquipment,
 	/**
 	 * 인벤토리 슬롯(Source)의 아이템 종류를 퀵슬롯(Target, 0~3 = 3~6번)에 등록한다. 등록할 수 있는
@@ -97,7 +97,15 @@ enum class EPDInventoryCommandType : uint8
 	/** 개인 창고에서 지정 수량을 버린다. 정거장에서는 공용 휴지통으로 이동한다. */
 	DropFromStash,
 	UnloadAmmo,
-	UnloadAmmoInStash
+	UnloadAmmoInStash,
+	/** 장착 무기의 탄약을 가방으로 반환하고 손의 탄창도 비운다. */
+	UnloadAmmoFromEquipment,
+	/** 열어 둔 상자·시체 안에서 탄약을 같은 보관함으로 반환한다. */
+	UnloadAmmoInContainer,
+	/** 열어 둔 상자·시체 안에서 수량을 나눈다. */
+	SplitInContainer,
+	/** Move carried stacks to the explicitly opened stash; equipped gear and safe pocket are excluded. */
+	StoreAllInStash
 };
 
 UENUM(BlueprintType)
@@ -183,6 +191,16 @@ struct PADO_API FPDInventoryCommand
 	/** 같은 종류도 합치지 않고 교환한다(Ctrl 드래그). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PD|Inventory")
 	bool bForceSwap = false;
+
+	/** Context-menu equipment requests may replace occupied slots; overflow rejects the whole request. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "PD|Inventory")
+	bool bAllowEquipmentSwap = false;
+
+	/** A delayed menu/quantity request must still refer to the same opened loot container. */
+	UPROPERTY()
+	TObjectPtr<class UPDLootContainerComponent> ExpectedContainer = nullptr;
+	/** Whole-inventory operations validate the snapshot rather than a single source slot. */
+	UPROPERTY() int32 ExpectedRevision = INDEX_NONE;
 };
 
 /**
@@ -195,6 +213,8 @@ USTRUCT(BlueprintType)
 struct PADO_API FPDInventoryCommandResult
 {
 	GENERATED_BODY()
+	UPROPERTY(BlueprintReadOnly, Category = "PD|Inventory") int32 AffectedStacks = 0;
+	UPROPERTY(BlueprintReadOnly, Category = "PD|Inventory") int32 RemainingStacks = 0;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PD|Inventory")
 	int32 RequestId = 0;

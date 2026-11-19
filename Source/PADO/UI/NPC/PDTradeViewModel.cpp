@@ -1,6 +1,22 @@
 #include "UI/NPC/PDTradeViewModel.h"
+#include "UI/Common/PDQuantityRules.h"
 
 #include "Containers/Ticker.h"
+
+FText UPDTradeViewModel::DescribeQuantity(const FPDTradeItem* Offer, int32 Quantity)
+{
+	return Offer && Offer->UnitsPerPurchase > 1
+		? FText::Format(NSLOCTEXT("PADO.NPC", "AmmoPurchaseQuantity", "{0}묶음 · {1}발"),
+			FText::AsNumber(Quantity), FText::AsNumber(int64(Quantity) * Offer->UnitsPerPurchase))
+		: FText::Format(NSLOCTEXT("PADO.NPC", "PurchaseQuantity", "{0}개"), FText::AsNumber(Quantity));
+}
+
+FText UPDTradeViewModel::DescribeCount(const FPDTradeItem* Offer, int32 Quantity)
+{
+	return Offer && Offer->UnitsPerPurchase > 1
+		? FText::Format(NSLOCTEXT("PADO.NPC", "BundleCount", "{0}묶음"), FText::AsNumber(Quantity))
+		: DescribeQuantity(nullptr, Quantity);
+}
 
 FText UPDTradeViewModel::Text(const TCHAR* Key)
 {
@@ -17,7 +33,7 @@ bool UPDTradeViewModel::IsValidSnapshot(const FPDTradeSnapshot& Value)
 		for (const auto& Item : Items)
 		{
 			if (Item.EntryId.IsNone() || Item.ItemId.IsNone() || Item.UnitPrice < 0 ||
-				Item.AvailableQuantity < 0 || Ids.Contains(Item.EntryId)) return false;
+				Item.AvailableQuantity < 0 || Item.UnitsPerPurchase < 1 || Ids.Contains(Item.EntryId)) return false;
 			Ids.Add(Item.EntryId);
 		}
 		return true;
@@ -83,7 +99,7 @@ void UPDTradeViewModel::ReconcileDraft()
 	{
 		SelectedOfferId = Snapshot.Offers.IsEmpty() ? NAME_None : Snapshot.Offers[0].EntryId;
 	}
-	BuyQuantity = FMath::Clamp(BuyQuantity, 1, FMath::Max(1, GetMaxBuyQuantity()));
+	BuyQuantity = FPDQuantityRange(FMath::Max(1, GetMaxBuyQuantity())).Clamp(BuyQuantity);
 	for (int32 Index = SellLines.Num() - 1; Index >= 0; --Index)
 	{
 		const auto* Stack = FindStack(SellLines[Index].EntryId);
@@ -130,7 +146,7 @@ int32 UPDTradeViewModel::GetMaxBuyQuantity() const
 bool UPDTradeViewModel::SetBuyQuantity(int32 Quantity)
 {
 	if (bBusy) return false;
-	if (Quantity < 1 || Quantity > GetMaxBuyQuantity()) return Reject(TEXT("Status.QuantityUnavailable"));
+	if (!FPDQuantityRange(GetMaxBuyQuantity()).Contains(Quantity)) return Reject(TEXT("Status.QuantityUnavailable"));
 	BuyQuantity = Quantity;
 	StatusText = FText::GetEmpty();
 	NotifyState();
@@ -167,7 +183,7 @@ bool UPDTradeViewModel::SetSellQuantity(FName StackId, int32 Quantity)
 	if (bBusy) return false;
 	const auto* Stack = FindStack(StackId);
 	auto* Line = SellLines.FindByPredicate([StackId](const auto& Entry) { return Entry.EntryId == StackId; });
-	if (!Line || !Stack || !Stack->bCanTrade || Quantity < 1 || Quantity > Stack->AvailableQuantity)
+	if (!Line || !Stack || !Stack->bCanTrade || !FPDQuantityRange(Stack->AvailableQuantity).Contains(Quantity))
 		return Reject(TEXT("Status.QuantityUnavailable"));
 	Line->Quantity = Quantity;
 	StatusText = FText::GetEmpty();

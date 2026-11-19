@@ -34,6 +34,8 @@ UPDEquipmentTestEffect::UPDEquipmentTestEffect()
 #include "PADO/Core/Station/PDStationGameState.h"
 #include "PADO/Inventory/Loot/PDLootContainerComponent.h"
 #include "PADO/Inventory/PDInventoryComponent.h"
+#include "PADO/Interaction/Component/PDInteractionComponent.h"
+#include "UObject/UnrealType.h"
 #include "PADO/Item/Definition/PDItemDefinition.h"
 #include "PADO/Item/PDWorldItemActor.h"
 #include "EngineUtils.h"
@@ -214,6 +216,50 @@ bool FPDEquipmentHealthTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Reduced max health clamps once"), F.ASC->GetNumericAttribute(UPDHealthAttributeSet::GetHealthAttribute()), 75.0f);
 	F.Equip(F.Add(VestId), 3);
 	TestEqual(TEXT("Unrelated stat replacement does not lose health"), F.ASC->GetNumericAttribute(UPDHealthAttributeSet::GetHealthAttribute()), 75.0f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDEquipmentGroundPickupTest, "PADO.Inventory.Equipment.GroundPickup",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPDEquipmentGroundPickupTest::RunTest(const FString& Parameters)
+{
+	using namespace PDEquipmentTests;
+	FFixture F;
+	const auto Spawn = [&](const FPDItemInstance& Item)
+	{
+		return APDWorldItemActor::SpawnFromInstance(F.World, APDWorldItemActor::StaticClass(),
+			F.Catalog->FindDefinition(Item.ItemId), Item, FTransform(F.Body->GetActorLocation()));
+	};
+	auto* Interaction = F.Body->GetInteractionComponent();
+	const FGameplayTag Wearables[] = {HelmetId, VestId, BagId};
+	for (int32 Index = 0; Index < UE_ARRAY_COUNT(Wearables); ++Index)
+	{
+		const auto Item = FPDItemInstance::MakeNew(Wearables[Index], 1);
+		auto* Ground = Spawn(Item);
+		if (!TestNotNull(TEXT("Wearable is spawned on the ground"), Ground)) return false;
+		TestTrue(TEXT("Player picks up the wearable"), Interaction->InteractWithTarget(Ground, nullptr));
+		FPDItemInstance Worn;
+		TestTrue(TEXT("Wearable goes directly into its own slot"), F.Inventory->GetEquippedItem(Index + 2, Worn));
+		TestEqual(TEXT("Wearing preserves item identity"), Worn.InstanceId, Item.InstanceId);
+		TestTrue(TEXT("Successful pickup removes the world actor"), Ground->IsActorBeingDestroyed());
+	}
+	TestTrue(TEXT("Direct wear skips the bag"), F.Inventory->GetContainer().IsEmpty());
+	TestEqual(TEXT("Wearing never selects a weapon slot"), F.Inventory->GetSelectedEquipmentSlot(), INDEX_NONE);
+	TestEqual(TEXT("Picking up a backpack immediately increases carry capacity"), F.Inventory->GetBackpackSlotCapacity(), 4);
+	TestEqual(TEXT("Picking up a helmet applies its stats"), F.ASC->GetNumericAttribute(UPDCombatAttributeSet::GetHeadArmorGradeAttribute()), 1.0f);
+	const auto Spare = FPDItemInstance::MakeNew(BagId, 1);
+	auto* Ground = Spawn(Spare);
+	if (!TestNotNull(TEXT("Spare backpack spawned"), Ground)) return false;
+	TestTrue(TEXT("Occupied slot falls back to the bag"), Interaction->InteractWithTarget(Ground, nullptr));
+	TestNotNull(TEXT("Spare backpack stays in the bag"), F.Inventory->GetContainer().FindByInstanceId(Spare.InstanceId));
+	for (int32 Slot = 1; Slot < F.Inventory->GetSlotCapacity(); ++Slot) F.Add(CargoId);
+	const auto Rejected = FPDItemInstance::MakeNew(VestId, 1);
+	Ground = Spawn(Rejected);
+	if (!TestNotNull(TEXT("Spare vest spawned"), Ground)) return false;
+	const int32 Before = F.Inventory->GetRevision();
+	TestFalse(TEXT("A full bag and occupied slot reject the pickup"), Interaction->InteractWithTarget(Ground, nullptr));
+	TestTrue(TEXT("Rejected item is still on the floor"), Ground->CanBePickedUp() && Ground->GetItemInstance() == Rejected);
+	TestEqual(TEXT("Failed pickup does not replace equipment or mutate the bag"), F.Inventory->GetRevision(), Before);
 	return true;
 }
 
@@ -451,17 +497,22 @@ bool FPDWornStorageTest::RunTest(const FString&)
 	{
 		FFixture F;
 		Setup(F);
-		UPDLootContainerComponent* Trash = F.World->SpawnActor<APDStationGameState>()->GetStationTrash();
+		auto* Station = F.World->SpawnActor<APDStationGameState>(); F.World->SetGameState(Station);
+		auto* Snapshot = FindFProperty<FStructProperty>(APDStationGameState::StaticClass(), TEXT("Snapshot"))->ContainerPtrToValuePtr<FPDStationSnapshot>(Station);
+		Snapshot->Phase = EPDStationPhase::StationOpen;
+		Snapshot->Participants.AddDefaulted_GetRef().PlayerState = F.Body->GetPlayerState();
+		UPDLootContainerComponent* Trash = Station->GetStationTrash(); Trash->SetCatalogOverride(F.Catalog);
 		for (int32 Slot : {UPDInventoryComponent::BackpackSlot, UPDInventoryComponent::BodyArmorSlot})
 		{
 			const FPDInventoryCommandResult Result = F.Inventory->ServerExecuteContainerCommand(
 				F.FromEquipment(EPDInventoryCommandType::PutEquipmentIntoContainer, Slot), *Trash);
-			TestEqual(TEXT("The station trash rejects a worn container with contents"),
-				Result.ContainerResult, EPDItemContainerResult::ContainerNotEmpty);
-			TestNotNull(TEXT("Rejected equipment remains worn"), F.Inventory->GetEquipment().FindBySlot(Slot));
+			TestEqual(TEXT("Station trash receives the worn container and its contents"),
+				Result.Status, EPDInventoryCommandStatus::Applied);
+			TestNull(TEXT("Discarded equipment leaves its slot"), F.Inventory->GetEquipment().FindBySlot(Slot));
 		}
-		TestTrue(TEXT("Rejected equipment does not enter the trash"), Trash->GetContainer().IsEmpty());
-		TestEqual(TEXT("The cargo stays in the inventory"), F.Inventory->CountByItemId(CargoId), 14);
+		TestEqual(TEXT("Both worn containers enter trash"), Trash->GetContainer().CountByItemId(BagId) + Trash->GetContainer().CountByItemId(VestId), 2);
+		TestEqual(TEXT("Only the eight pocket cargo stacks remain"), F.Inventory->CountByItemId(CargoId), 8);
+		TestEqual(TEXT("Six cargo stacks enter trash with their containers"), Trash->GetContainer().CountByItemId(CargoId), 6);
 		TestEqual(TEXT("Nothing spills to the ground"), WorldItems(F.World), 0);
 	}
 	{

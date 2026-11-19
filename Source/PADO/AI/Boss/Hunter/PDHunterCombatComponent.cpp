@@ -197,6 +197,31 @@ bool UPDHunterCombatComponent::IsInRecoveryDelay() const
 	return Phase == EPDHunterAttackPhase::Recovery && ServerTime() < PhaseEndServerTime;
 }
 
+bool UPDHunterCombatComponent::IsBodyFacingAim(const float MaxAngleDegrees) const
+{
+	// 실제 몸 방향(컨트롤러 시선이 아님)과 조준점의 수평 방향만 비교한다. 위아래 조준은 발사 방향이 맡는다.
+	const FVector Location = GetOwner()->GetActorLocation();
+	const FVector ToAim(AimPoint.X - Location.X, AimPoint.Y - Location.Y, 0.0);
+	const double AimLengthSquared = ToAim.SizeSquared();
+	// 거의 바로 위·아래면 수평 방향이 정해지지 않는다. 높이만 다른 표적을 막지 않는다.
+	if (AimLengthSquared < FMath::Square(50.0)) return true;
+	FVector Forward = GetOwner()->GetActorForwardVector();
+	Forward.Z = 0.0;
+	const double ForwardLengthSquared = Forward.SizeSquared();
+	if (ForwardLengthSquared < UE_KINDA_SMALL_NUMBER) return true;
+	// 각도 대신 코사인과 내적으로 비교한다(acos 없음).
+	const double MinCos = FMath::Cos(FMath::DegreesToRadians(FMath::Clamp(MaxAngleDegrees, 0.f, 180.f)));
+	return FVector::DotProduct(Forward, ToAim) >= MinCos * FMath::Sqrt(ForwardLengthSquared * AimLengthSquared);
+}
+
+bool UPDHunterCombatComponent::IsShotgunShotAllowed() const
+{
+	const auto* Hunter = Cast<APDHunter>(GetOwner());
+	const auto* Traps = Hunter ? Hunter->GetTrapComponent() : nullptr;
+	if (Traps && Traps->IsThrowingOrReturning()) return false;
+	return IsBodyFacingAim(FMath::Max(ShotgunFireStartAngleDegrees, ShotgunFireStopAngleDegrees));
+}
+
 bool UPDHunterCombatComponent::GetShotView(FVector& Location, FRotator& Rotation) const
 {
 	if (Phase == EPDHunterAttackPhase::Idle) return false;
@@ -253,6 +278,12 @@ void UPDHunterCombatComponent::UpdateShotgun(AActor& Target, const bool bVisible
 		if (ServerTime() >= NextReloadAttempt) { Control->TryReload(); NextReloadAttempt = ServerTime() + .5f; }
 		return;
 	}
+	// 몸이 조준점 쪽으로 돌아선 뒤에만 쏜다. 누를 때는 시작 각, 누르고 있는 동안은 더 넓은 중단 각으로 봐서
+	// 경계에서 누름·놓음이 반복되지 않게 한다. 몸은 기존 시선 회전으로만 돌린다(순간 회전 없음).
+	// 판단 사이의 발은 공용 발사 반복이 발마다 IsShotgunShotAllowed로 막는다.
+	const float AlignAngle = bTriggerHeld ? FMath::Max(ShotgunFireStartAngleDegrees, ShotgunFireStopAngleDegrees)
+		: ShotgunFireStartAngleDegrees;
+	if (!IsBodyFacingAim(AlignAngle)) { ReleaseTrigger(); return; }
 	if (!bTriggerHeld && ServerTime() >= NextShotgunShotServerTime) bTriggerHeld = Control->PressTrigger();
 }
 void UPDHunterCombatComponent::MulticastLockSound_Implementation(float StartServerTime)
@@ -268,8 +299,9 @@ void UPDHunterCombatComponent::UpdateAttack(AActor* Target, bool bVisible, float
 	if (!Hunter->HasAuthority()) return;
 	if (!IsValid(Target) || !Hunter->IsAlive() || Hunter->GetEncounterPhase() != EPDBossEncounterPhase::Engaged)
 	{ StopAttack(); return; }
-	// 덫 투척 동작 중에는 공격하지 않는다. 투척 시작이 진행 중인 공격을 멈췄다.
-	if (Hunter->GetTrapComponent()->IsThrowing()) return;
+	// 덫 투척 동작과 그 뒤 무기 자세 복귀 동안에는 공격하지 않는다. 투척 시작이 진행 중인 공격을 멈췄다.
+	// 컨트롤러가 투척을 먼저 갱신하므로 투척이 끝난 같은 판단에서도 복귀 대기가 남아 바로 쏘지 않는다.
+	if (Hunter->GetTrapComponent()->IsThrowingOrReturning()) return;
 	auto* Control = Hunter->FindComponentByClass<UPDAIWeaponControlComponent>();
 	if (AttackWeapon.IsValid() && AttackWeapon.Get() != Control->GetHeldWeapon()) StopAttack();
 	if (Phase == EPDHunterAttackPhase::Recovery)

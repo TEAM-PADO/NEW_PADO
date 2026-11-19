@@ -80,6 +80,7 @@ private:
 	friend class FPDRaidStartInfoTest;
 	friend class FPDRaidResultConfirmationTest;
 	friend class FPDAIKillCountTest;
+	friend class FPDQuestWorldCompletionTest;
 	friend class FPDMapPingServerTest;
 
 	void RefreshRaidMapPositions();

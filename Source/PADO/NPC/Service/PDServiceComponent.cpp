@@ -1,5 +1,6 @@
 // Copyright PADO. All Rights Reserved.
 #include "NPC/Service/PDServiceComponent.h"
+#include "NPC/Service/PDQuestEvaluation.h"
 
 #include "Character/PDPlayerController.h"
 #include "Core/Station/PDStationGameState.h"
@@ -149,34 +150,14 @@ FPDServiceResult UPDServiceComponent::ValidateAndPlan(const FPDServiceRequest& R
 		}
 	}
 	const APDPlayerController* Controller = Cast<APDPlayerController>(GetOwner());
-	const APDStationGameState* Station = GetWorld() ? GetWorld()->GetGameState<APDStationGameState>() : nullptr;
-	if (!Controller || !Station)
+	const auto Availability = GetServiceAvailability(Request.NpcId);
+	if (Availability != EPDQuestBlockReason::None)
 	{
-		return Reject(Request, EPDServiceResultCode::NotInCamp, TEXT("No station context"));
+		auto Result=Reject(Request, PDQuestEvaluation::ResultCode(Availability), PDQuestEvaluation::Diagnostic(Availability));
+		if(Request.Service==EPDServiceType::QuestSubmit)Result.QuestBlockReason=Availability;
+		return Result;
 	}
-	const UPDInventoryCommandComponent* Inventory = Controller->GetInventoryCommandComponent();
-	if (Inventory && Inventory->IsStationServiceLocked())
-	{
-		return Reject(Request, EPDServiceResultCode::ReadyLocked, TEXT("Player is ready"));
-	}
-	// Every state-changing service (trade, craft, quest, research) uses the station exchange rule, as agreed with JGE. Dialog and viewing do not.
-	if (!Station->CanExchangeItems(Controller->PlayerState))
-	{
-		return Reject(Request, EPDServiceResultCode::NotInCamp, TEXT("Station exchange is unavailable"));
-	}
-	if (!Controller->IsSessionProfileReady())
-	{
-		return Reject(Request, EPDServiceResultCode::InvalidRequest, TEXT("Session profile is not ready"));
-	}
-	if (!AllowsServiceByPersistence())
-	{
-		return Reject(Request, EPDServiceResultCode::InvalidRequest, TEXT("NPC progress restore is not complete"));
-	}
-	const APDServiceNPC* NPC = Inventory ? Cast<APDServiceNPC>(Inventory->GetOpenedService()) : nullptr;
-	if (!IsValid(NPC) || NPC->GetDataHandle().RowName != Request.NpcId || !Inventory->CanAccessService(*NPC))
-	{
-		return Reject(Request, EPDServiceResultCode::InvalidRequest, TEXT("NPC session is closed, mismatched or inaccessible"));
-	}
+	const auto* NPC = CastChecked<APDServiceNPC>(Controller->GetInventoryCommandComponent()->GetOpenedService());
 	const FPDNPCData* Data = NPC->GetData();
 	if (!Data || !SupportsRequest(Request, *Data))
 	{

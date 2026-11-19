@@ -192,7 +192,7 @@ bool FPDUIButtonStylePriorityTest::RunTest(const FString&)
 	TestTrue(TEXT("An originally empty preset resets cached brushes to CommonUI defaults"), Unstyled->GetStyle()->GetClass() == UCommonButtonStyle::StaticClass());
 
 	Button->SetIsSelectable(false);
-	Button->bAccentNavigationFocusOnly = true;
+	TestTrue(TEXT("Saved button defaults separate navigation focus from mouse clicks"), Button->bAccentNavigationFocusOnly);
 	Button->bUseAuthoredInteractionFx = true;
 	auto* Image = Cast<UImage>(Button->GetWidgetFromName(TEXT("FX_Interaction")));
 	if (TestNotNull(TEXT("Focus regression exercises the authored accent"), Image))
@@ -204,6 +204,10 @@ bool FPDUIButtonStylePriorityTest::RunTest(const FString&)
 		TestEqual(TEXT("Mouse-click focus does not latch hover after leaving"), Effect->K2_GetScalarParameterValue(TEXT("Attention")), 0.f);
 		(Button->* &FPDButtonFocusAccess::NativeOnAddedToFocusPath)(FFocusEvent(EFocusCause::Navigation, 0));
 		TestEqual(TEXT("Navigation still receives a visible focus accent"), Effect->K2_GetScalarParameterValue(TEXT("Attention")), 1.f);
+		Button->SetIsEnabled(false);
+		TestFalse(TEXT("Disabling a focused button clears its accent"), Image->IsVisible());
+		Button->SetIsEnabled(true);
+		TestEqual(TEXT("Re-enabling restores the current navigation state"), Effect->K2_GetScalarParameterValue(TEXT("Attention")), 1.f);
 		(Button->* &FPDButtonFocusAccess::NativeOnRemovedFromFocusPath)(FFocusEvent(EFocusCause::Cleared, 0));
 	}
 	return true;

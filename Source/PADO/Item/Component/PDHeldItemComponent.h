@@ -264,7 +264,7 @@ private:
 	friend class APDWorldItemActor;
 
 	USceneComponent* ResolveAttachmentComponent(FName SocketName) const;
-	bool ClearHeldItemForDestruction(APDWorldItemActor* Item);
+	bool ClearHeldItemForDestruction(APDWorldItemActor* Item, TFunction<void()> BeforeNotify = {});
 	bool ReloadHeldItemAuthority(FGameplayTag AmmoItemId);
 
 	/** 손 아이템의 사용 행동이 이벤트 대상을 받으면 그 Targeting이다. 아니면 null이다. */

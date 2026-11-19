@@ -87,6 +87,9 @@ struct PADO_API FPDInventoryDragData
 	bool bFromSafePocket = false;
 	bool bChooseQuantity = false;
 	bool bFromContainer = false;
+	/** Captured by real drags; legacy/test callers can still provide the flags above. */
+	TOptional<EPDInventoryLocation> SourceLocation;
+	TWeakObjectPtr<UPDLootContainerComponent> SourceContainer;
 };
 
 /** A quantity prompt belongs to one view session; confirmation uses the prepared source expectations. */

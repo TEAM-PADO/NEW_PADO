@@ -135,8 +135,13 @@ public:
 	/** 플레이어가 닫았다. 확인 중이던 아이템은 다음에 처음부터 다시 확인한다. */
 	void ServerEndViewing(APlayerState* Viewer);
 
-	/** 이 플레이어가 이 종류의 아이템을 안다(자기가 넣었다). 같은 종류 스택을 모두 확인한 것으로 둔다. */
+	/** Bulk reveal for authored/debug setup. Deposits must use instance IDs instead. */
 	void ServerRevealItemKindFor(APlayerState* Viewer, FGameplayTag ItemId);
+	void ServerRevealItemsFor(APlayerState* Viewer, const TArray<FGuid>& InstanceIds);
+
+	/** Never merge deposited items into a stack the depositor has not investigated. */
+	EPDItemContainerResult PlanKnownInsertion(FPDItemContainer& Plan, const FPDItemInstance& Item,
+		int32 TargetSlot, const UPDItemCatalog& Catalog, const APlayerState* Viewer, TArray<FGuid>& OutKnownIds) const;
 
 	/** 바뀐 내용을 반영한다. 플레이어 명령은 인벤토리 컴포넌트가 두 쪽을 함께 검사한 뒤 부른다. */
 	void ServerCommitContainer(FPDItemContainer&& NewContainer);

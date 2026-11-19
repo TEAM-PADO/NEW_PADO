@@ -57,14 +57,19 @@ void UPDInventoryScreenWidget::RequestInventorySale(const FPDItemInstance& Item,
 	const auto* Player = GetOwningLocalPlayer();
 	auto* UI = Player ? Player->GetSubsystem<UPDUISubsystem>() : nullptr;
 	const auto Class = GetDefault<UPDInventoryUISettings>()->QuantityDialogClass.LoadSynchronous();
+	CapturePopupFocus();
 	auto* Dialog = UI && Class ? Cast<UPDQuantityDialogWidget>(UI->PushWidgetToLayer(EPDUILayer::Modal, Class)) : nullptr;
-	if (!Dialog) return;
+	if (!Dialog) { RestorePopupFocus(); return; }
 	const TWeakObjectPtr<UPDInventoryScreenWidget> WeakScreen(this);
 	Dialog->Setup(NSLOCTEXT("PADO.Inventory", "SaleTitle", "아이템 판매"), PDInventoryUI::GetDisplayName(PDInventoryUI::FindDefinition(this, Item), Item),
 		1, Item.Quantity, Item.Quantity, [WeakScreen, Item, SlotIndex, bStash](const int32 Quantity)
 		{
-			if (auto* Screen = WeakScreen.Get(); Screen && Screen->IsActivated()) Screen->BeginInventorySale(Item, SlotIndex, bStash, Quantity);
-		});
+			if (auto* Screen = WeakScreen.Get(); Screen && Screen->IsActivated())
+			{
+				Screen->CloseQuantityDialog();
+				Screen->BeginInventorySale(Item, SlotIndex, bStash, Quantity);
+			}
+		}, [WeakScreen] { if (auto* Screen = WeakScreen.Get()) Screen->CloseQuantityDialog(); });
 	Dialog->SetSaleUnitPrice(GetInventorySaleUnitPrice(Item));
 	QuantityDialog = Dialog;
 }
@@ -75,16 +80,18 @@ void UPDInventoryScreenWidget::BeginInventorySale(const FPDItemInstance& Item, c
 	auto* NPC = FindInventorySaleNPC();
 	auto* Commands = GetOwningPlayer()->FindComponentByClass<UPDInventoryCommandComponent>();
 	if (!NPC || !Commands) return;
+	InventorySalePreviousNPC = Cast<APDServiceNPC>(Commands->GetOpenedService());
 	InventorySaleItem = Item; InventorySaleSlot = SlotIndex; InventorySaleQuantity = Quantity; bInventorySaleStash = bStash;
 	InventorySaleNPC = NPC; bInventorySalePending = true; bInventorySaleSubmitted = false; InventorySaleElapsed = 0.f;
-	Panel_WorkArea->SetIsEnabled(false);
+	CapturePopupFocus();
 	ViewModel->ShowServiceStatus(NSLOCTEXT("PADO.Inventory", "SalePending", "판매 처리 중…"), false);
 	Commands->RequestOpenStationService(NPC->GetDataHandle().RowName);
 }
 
 bool UPDInventoryScreenWidget::OwnsInventorySaleSession(const APDServiceNPC* NPC) const
 {
-	return bInventorySalePending && (!NPC || NPC == InventorySaleNPC.Get());
+	// A temporary sale must not retarget the merchant screen underneath the inventory.
+	return bInventorySalePending;
 }
 
 void UPDInventoryScreenWidget::AdvanceInventorySale(const float DeltaSeconds)
@@ -136,13 +143,24 @@ void UPDInventoryScreenWidget::EndInventorySale(const FText& Message, const bool
 	if (InventorySaleBinding) InventorySaleBinding->Shutdown();
 	InventorySaleBinding = nullptr; InventorySaleModel = nullptr;
 	if (auto* Controller = GetOwningPlayer())
-		if (auto* Commands = Controller->FindComponentByClass<UPDInventoryCommandComponent>(); Commands && NPC && Commands->GetOpenedService() == NPC)
-			Commands->CloseService(NPC);
+		if (auto* Commands = Controller->FindComponentByClass<UPDInventoryCommandComponent>())
+		{
+			auto* Previous = InventorySalePreviousNPC.Get();
+			if (Previous && Previous->ActorHasTag(TEXT("PD.Station.MenuService")) && Commands->CanAccessService(*Previous))
+			{
+				if (Commands->GetOpenedService() != Previous) Commands->RequestOpenStationService(Previous->GetDataHandle().RowName);
+			}
+			else if (NPC && Commands->GetOpenedService() == NPC) Commands->CloseService(NPC);
+		}
 	bInventorySalePending = false; bInventorySaleSubmitted = false; InventorySaleNPC.Reset();
-	Panel_WorkArea->SetIsEnabled(true);
-	if (IsActivated()) SetFocus();
+	InventorySalePreviousNPC.Reset();
+	if (auto* Controller = GetOwningPlayer(); Controller && Controller->HasAuthority())
+		if (auto* Player = GetOwningLocalPlayer()) Player->GetSubsystem<UPDUISubsystem>()->RefreshServiceScreen();
+	RestorePopupFocus();
 	if (HasCurrentView())
 	{
 		ViewModel->ShowServiceStatus(ResultMessage, bRestoreStash && IsActivated());
+		// The stash may already be open, so ending the sale might not fire another container change.
+		if (IsActivated()) RefreshExternal();
 	}
 }

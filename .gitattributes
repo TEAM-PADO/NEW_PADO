@@ -1,3 +1,4 @@
 Content/PADO/MHC/Bruno/Source/MH_Bruno.uasset filter=lfs diff=lfs merge=lfs -text
 Content/MAEOakForest/Maps/Map_Oak_Forest_A.umap filter=lfs diff=lfs merge=lfs -text
 Content/Rain_material/Cafeteria_content/Sounds/Rain.uasset filter=lfs diff=lfs merge=lfs -text
+Content/Megascans/3D/Wooden_Table_uc1kebzfa/Raw/uc1kebzfa_tier_0/StaticMeshes/uc1kebzfa_tier_0.uasset filter=lfs diff=lfs merge=lfs -text

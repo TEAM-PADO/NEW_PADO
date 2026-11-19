@@ -19,6 +19,8 @@ struct PADO_API FPDTradeItem
 	UPROPERTY(EditAnywhere, BlueprintReadWrite) FText Description;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite) TSoftObjectPtr<UTexture2D> Icon;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (ClampMin = "0")) int32 UnitPrice = 0;
+	/** Offer quantity counts purchases; an ammunition purchase grants this many rounds. Owned stacks stay in items. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (ClampMin = "1")) int32 UnitsPerPurchase = 1;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, meta = (ClampMin = "0")) int32 AvailableQuantity = 0;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite) bool bCanTrade = true;
 	/** Catalog entries remain inspectable while their action is locked. */

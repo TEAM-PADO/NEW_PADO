@@ -13,6 +13,7 @@ class UPDEquipmentPanelWidget;
 class UPDInventoryComponent;
 class UPDInventoryViewModel;
 struct FPDInventoryQuantityRequest;
+struct FPDInventoryItemViewData;
 class UPDInventoryContainerPanelWidget;
 class UPDInventoryDragDropOperation;
 class UPDInventorySectionWidget;
@@ -26,6 +27,7 @@ class UTextBlock;
 class APDServiceNPC;
 class UPDTradeViewModel;
 class UPDServiceTradeBinding;
+enum class EPDItemAction : uint8;
 
 /**
  * 인벤토리 화면 전체다. Tab·I로 GameMenu 레이어에 열고 Tab·I·Esc로 닫는다.
@@ -67,6 +69,10 @@ public:
 	FVector CompactColumnWidths = FVector::ZeroVector;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Inventory Layout", meta=(ClampMin="1"))
 	int32 CompactInventoryColumns = 3;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Inventory Layout", meta=(ClampMin="1"))
+	int32 WideEquipmentColumns = 3;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Inventory Layout", meta=(ClampMin="1"))
+	int32 CompactEquipmentColumns = 2;
 
 	UPDInventoryComponent* GetInventory() const;
 	UFUNCTION(BlueprintPure, Category = "PADO|Inventory")
@@ -115,10 +121,16 @@ public:
 	bool DropOnFilteredStash(UPDInventoryDragDropOperation& Operation);
 
 	/**
-	 * 더블클릭으로 반대쪽 보관함에 스택 전체를 옮긴다. 상자·창고의 아이템은 가져오고(무기는 빈 장착칸이
-	 * 먼저), 인벤토리 아이템은 열어 둔 상자·창고에 넣는다. 반대쪽이 열려 있지 않으면 아무것도 하지 않는다.
+	 * Shift+클릭과 더블클릭은 같은 빠른 이동이다. 외부 무기는 빈 무기 칸을 먼저 쓰고,
+	 * 무기 칸이 차 있거나 다른 종류면 가방으로 가져온다.
 	 */
 	void QuickMove(const FPDItemInstance& Item, int32 SlotIndex, bool bFromContainer);
+	void RequestQuickTransfer(const FPDItemInstance& Item, int32 SlotIndex, EPDInventoryLocation Source);
+	FReply HandleItemLeftPress(UUserWidget& Source, const FPDItemInstance& Item, int32 SlotIndex,
+		EPDInventoryLocation Location, const FPointerEvent& Event, bool bDoubleClick = false);
+	FReply HandleItemLeftRelease(const UUserWidget& Source, const FPDItemInstance& Item, int32 SlotIndex,
+		EPDInventoryLocation Location, const FGeometry& Geometry, const FPointerEvent& Event);
+	void CancelItemPress(const UUserWidget& Source);
 
 	/** 열어 둔 상자·시체다. 없으면 null이다. */
 	UPDLootContainerComponent* GetOpenedContainer() const;
@@ -142,9 +154,10 @@ public:
 
 	/** 창고 아이템의 나누기·버리기·판매 메뉴다. */
 	void ShowStashItemMenu(const FPDItemInstance& Item, int32 StashSlot, const FVector2D& ScreenPosition);
+	void ShowItemMenuAtLocation(const FPDItemInstance& Item, int32 SlotIndex, EPDInventoryLocation Location, const FVector2D& ScreenPosition);
 	void HideItemMenu();
 
-	void ShowTooltip(const FPDItemInstance& Item);
+	void ShowTooltip(const FPDItemInstance& Item, EPDInventoryLocation Location = EPDInventoryLocation::Inventory);
 	void HideTooltip();
 
 	// ── 메뉴 동작 ───────────────────────────────────────────────
@@ -168,6 +181,7 @@ public:
 	void RequestDrop(const FPDItemInstance& Item, int32 SlotIndex, bool bEquipment);
 	void RequestStashDrop(const FPDItemInstance& Item, int32 StashSlot);
 	void RequestUnloadAmmo(const FPDItemInstance& Item,int32 SourceIndex,bool bStash);
+	void RequestItemAction(EPDItemAction Action, const FPDItemInstance& Item, int32 SlotIndex, EPDInventoryLocation Location, int32 Quickslot = INDEX_NONE);
 	void RefreshStationStorageButton();
 
 	/**
@@ -185,7 +199,7 @@ public:
 	// ── 선택 ────────────────────────────────────────────────────
 
 	/** 인벤토리 아이템을 선택한다. 선택한 채 3~6번 키를 누르면 퀵슬롯에 등록한다. */
-	void SelectItem(const FPDItemInstance& Item, int32 SlotIndex);
+	void SelectItem(const FPDItemInstance& Item, int32 SlotIndex, EPDInventoryLocation Location = EPDInventoryLocation::Inventory);
 	void ClearItemSelection();
 	bool IsItemSelected(const FPDItemInstance& Item, int32 SlotIndex) const;
 
@@ -197,7 +211,7 @@ protected:
 	virtual void NativeOnActivated() override;
 	virtual void NativeOnDeactivated() override;
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
-	virtual bool NativeOnHandleBackAction() override;
+	virtual bool HandleScreenBackAction() override;
 	virtual UWidget* NativeGetDesiredFocusTarget() const override;
 	virtual FReply NativeOnPreviewKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent) override;
 	virtual FReply NativeOnKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent) override;
@@ -237,6 +251,9 @@ protected:
 	float PendingTimeout = 3.0f;
 
 private:
+#if WITH_DEV_AUTOMATION_TESTS
+	friend class FPDInventorySaleRefreshTest;
+#endif
 	APDServiceNPC* FindInventorySaleNPC() const;
 	void BeginInventorySale(const FPDItemInstance& Item, int32 SlotIndex, bool bStash, int32 Quantity);
 	void AdvanceInventorySale(float DeltaSeconds);
@@ -244,6 +261,7 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UPDTradeViewModel> InventorySaleModel;
 	UPROPERTY(Transient) TObjectPtr<UPDServiceTradeBinding> InventorySaleBinding;
 	TWeakObjectPtr<APDServiceNPC> InventorySaleNPC;
+	TWeakObjectPtr<APDServiceNPC> InventorySalePreviousNPC;
 	FPDItemInstance InventorySaleItem;
 	int32 InventorySaleSlot = INDEX_NONE;
 	int32 InventorySaleQuantity = 0;
@@ -328,4 +346,24 @@ private:
 	TWeakObjectPtr<UPDQuantityDialogWidget> QuantityDialog;
 
 	bool bTooltipVisible = false;
+	FPDItemInstance TooltipItem;
+	EPDInventoryLocation TooltipLocation = EPDInventoryLocation::Inventory;
+	int32 TooltipSlot = INDEX_NONE;
+	int32 TooltipQuickslot = INDEX_NONE;
+	FText TooltipExternalTitle;
+	FText TooltipQuickTransferHint;
+	const FPDInventoryItemViewData* FindTooltipRow() const;
+	void RefreshTooltip();
+	bool CanIssueItemCommand() const { return HasCurrentView() && !IsRequestPending(); }
+
+	struct FQuickTransferPress
+	{
+		TWeakObjectPtr<UUserWidget> Source;
+		FGuid ItemId;
+		int32 SlotIndex;
+		EPDInventoryLocation Location;
+		uint32 UserIndex;
+		uint32 PointerIndex;
+	};
+	TOptional<FQuickTransferPress> QuickTransferPress;
 };

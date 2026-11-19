@@ -7,6 +7,7 @@
 #include "PADO/Core/PDCollisionChannels.h"
 #include "AI/PDAIAim.h"
 #include "PADO/AI/Components/PDAITargetSensingComponent.h"
+#include "PADO/AI/Components/PDAISearchSweepComponent.h"
 #include "PADO/AbilitySystem/Attribute/PDHealthAttributeSet.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "PADO/Character/PDCharacterBase.h"
@@ -40,6 +41,9 @@ APDHunterAIController::APDHunterAIController()
 	Perception->ConfigureSense(*SightConfig);
 	Perception->SetDominantSense(SightConfig->GetSenseImplementation());
 	TargetSensing = CreateDefaultSubobject<UPDAITargetSensingComponent>(TEXT("TargetSensing"));
+	SearchSweep = CreateDefaultSubobject<UPDAISearchSweepComponent>(TEXT("SearchSweep"));
+	// 같은 층 판단은 마지막 목격 위치 도착 판정(IsSameFloorNear)과 같은 캡슐 반 높이 기준이다.
+	SearchSweep->bUseCapsuleHalfHeightAsMaxHeight = true;
 	StateTreeAI = CreateDefaultSubobject<UStateTreeAIComponent>(TEXT("StateTreeAI"));
 	StateTreeAI->SetStartLogicAutomatically(false);
 }
@@ -123,6 +127,8 @@ bool APDHunterAIController::EnterStateTreeBehavior(const EPDHunterBehavior State
 	ClearTransitionSignals();
 	// 시작 상태 진입(이미 대기)과 같은 상태 재선택은 시작 동작을 다시 하지 않는다.
 	if (State == Previous) return true;
+	// 수색을 벗어나면(재발견·귀환) 수색 이동·속도를 정리한다. 다음 상태의 이동 요청보다 먼저라 그 이동을 멈추지 않는다.
+	if (Previous == EPDHunterBehavior::Search) SearchSweep->EndSearch();
 	if (Previous == EPDHunterBehavior::Idle) SetPatrolSpeed(false);
 	// 대기를 벗어나면 남은 순찰 이동을 멈춘다. 교전 이동·후딜 재배치가 순찰 목적지로 이어지지 않게 한다.
 	if (Previous == EPDHunterBehavior::Idle && bPatrolMoving)
@@ -434,17 +440,31 @@ void APDHunterAIController::UpdateCombat(const TArray<AActor*>& EligibleVisible,
 	// 마지막 목격 위치로 이동 중에는 유지 중인 표적을 계속 쫓는다.
 	// 이동이 실패·중단되면 더 다가가지 못한 자리에서 살피기로 넘어간다.
 	// 마지막 목격 위치는 표적 캡슐 중심이므로 보스도 캡슐 중심으로 비교한다.
-	const bool bArrived = bMoveEnded || IsSameFloorNear(Hunter->GetActorLocation(),
-		TargetSensing->GetLastSeenLocation(), SearchAcceptanceRadius);
-	if (!bArrived) return;
+	// 주변 이동 수색을 시작한 뒤에는 도착 조건을 다시 보지 않는다(수색 이동이 마지막 목격 위치에서 멀어져도 시간이 흐른다).
+	if (!bSearchApproachDone)
+	{
+		const bool bArrived = bMoveEnded || IsSameFloorNear(Hunter->GetActorLocation(),
+			TargetSensing->GetLastSeenLocation(), SearchAcceptanceRadius);
+		if (!bArrived) return;
+		bSearchApproachDone = true;
+		// 중심은 접근을 마친 발밑으로 고정한다. 접근 이동이 아직 진행 중이면 컴포넌트가 그 이동이 끝난 뒤 주변 이동을 요청한다.
+		SearchSweep->BeginSearch(Hunter->GetNavAgentLocation());
+	}
 	// 도착 후 주변을 살피는 동안 유효 플레이어를 발견하면 그 사람과 교전한다.
 	if (AActor* Found = SelectBestTarget(EligibleVisible))
 	{
 		RequestResumeFromSearch(*Found);
 		return;
 	}
+	// 수색 시간은 접근을 마친 판단부터 이동·실패·재시도와 관계없이 흐른다. 새 지점을 골라도 다시 세지 않는다.
 	SearchElapsed += DeltaSeconds;
-	if (SearchElapsed >= SearchSeconds) bSearchFinishedSignal = true;
+	if (SearchElapsed >= SearchSeconds)
+	{
+		bSearchFinishedSignal = true;
+		return;
+	}
+	// 교전 진입을 기다리는 동안에는 새 수색 이동을 시작하지 않는다.
+	SearchSweep->UpdateSearch(DeltaSeconds, !IsCombatRequestValid());
 }
 
 void APDHunterAIController::UpdateReturn()
@@ -894,6 +914,9 @@ void APDHunterAIController::UpdateRecoveryReposition()
 
 void APDHunterAIController::BeginSearch()
 {
+	// 주변 이동은 마지막 목격 위치 접근을 마친 판단에서 시작한다.
+	SearchSweep->EndSearch();
+	bSearchApproachDone = false;
 	Behavior = EPDHunterBehavior::Search;
 	bTargetVisible = false;
 	SearchElapsed = 0.0f;
@@ -1010,6 +1033,7 @@ void APDHunterAIController::HandleBossDied(APDBossCharacterBase* DeadBoss)
 void APDHunterAIController::StopBehavior()
 {
 	if (Behavior == EPDHunterBehavior::Stopped) return;
+	SearchSweep->EndSearch();
 	SetPatrolSpeed(false);
 	Behavior = EPDHunterBehavior::Stopped;
 	StateTreeAI->StopLogic(TEXT("Hunter stopped"));
