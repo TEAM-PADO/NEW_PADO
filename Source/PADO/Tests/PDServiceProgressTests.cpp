@@ -424,8 +424,39 @@ bool FPDServiceProgressTest::RunTest(const FString&)
 		TestTrue(TEXT("Repeated hunter claim rejected"),LiveSend(TEXT("Quest_Boss_CityHall"),EPDServiceType::QuestSubmit).Code==EPDServiceResultCode::AlreadyCompleted);
 		Supply(TEXT("Quest_FirstAmmo"));
 		TestTrue(TEXT("Gunpowder submits through the real transaction"),LiveSend(TEXT("Quest_FirstAmmo"),EPDServiceType::QuestSubmit).IsSuccess());
-		TestTrue(TEXT("Firearm quest accepts"),LiveSend(TEXT("Quest_Shotgun"),EPDServiceType::QuestAccept).IsSuccess());Supply(TEXT("Quest_Shotgun"));
-		TestTrue(TEXT("Firearm and its ammunition are awarded"),LiveSend(TEXT("Quest_Shotgun"),EPDServiceType::QuestSubmit).IsSuccess());
+		const FName ShotgunId(TEXT("Quest_Shotgun")), RifleId(TEXT("Quest_Rifle"));
+		const FName ToolboxId(TEXT("Quest_OldToolbox")), SniperId(TEXT("Quest_Sniper"));
+		const auto CheckBrunoOffers = [&](const TArray<FName>& Expected)
+		{
+			const auto* Bruno = LiveNPCs->FindRow<FPDNPCData>(TEXT("NPC_Blacksmith"), TEXT("Bruno offer pacing"));
+			TArray<FName> Offers;
+			for (const FName Id : Bruno->Quests)
+			{
+				const auto* Quest = LiveQuests->FindRow<FPDServiceQuestData>(Id, TEXT("Bruno offer pacing"));
+				if (!Service->RuntimeState.CompletedQuests.Contains(Id) && !Service->RuntimeState.AcceptedQuests.Contains(Id)
+					&& Service->HasQuestPrerequisite(*Quest))
+				{
+					Offers.Add(Id);
+				}
+			}
+			TestTrue(TEXT("Bruno has exactly the expected fresh offers"), Offers == Expected);
+		};
+		CheckBrunoOffers({ShotgunId});
+		TestTrue(TEXT("Only the shotgun can be accepted after the gunpowder report"), LiveSend(ShotgunId, EPDServiceType::QuestAccept).IsSuccess());
+		Supply(ShotgunId);
+		TestEqual(TEXT("Materials ready but rifle awaits the shotgun report"), LiveSend(RifleId, EPDServiceType::QuestAccept).Code,
+			EPDServiceResultCode::PrerequisiteMissing);
+		TestEqual(TEXT("Materials ready but toolbox awaits the shotgun report"), LiveSend(ToolboxId, EPDServiceType::QuestAccept).Code,
+			EPDServiceResultCode::PrerequisiteMissing);
+		TestTrue(TEXT("Firearm and its ammunition are awarded"), LiveSend(ShotgunId, EPDServiceType::QuestSubmit).IsSuccess());
+		CheckBrunoOffers({RifleId, ToolboxId});
+		TestTrue(TEXT("Rifle can be accepted after the shotgun report"), LiveSend(RifleId, EPDServiceType::QuestAccept).IsSuccess());
+		TestTrue(TEXT("Toolbox can also be accepted while rifle is active"), LiveSend(ToolboxId, EPDServiceType::QuestAccept).IsSuccess());
+		TestEqual(TEXT("Hunter report alone does not offer the sniper after shotgun"), LiveSend(SniperId, EPDServiceType::QuestAccept).Code,
+			EPDServiceResultCode::PrerequisiteMissing);
+		Supply(RifleId);
+		TestTrue(TEXT("Rifle report succeeds"), LiveSend(RifleId, EPDServiceType::QuestSubmit).IsSuccess());
+		CheckBrunoOffers({SniperId});
 		TestTrue(TEXT("Park follow-up is offered after claiming Hunter"), LiveSend(TEXT("Quest_ParkRoundTrip"), EPDServiceType::QuestAccept).IsSuccess());
 		Service->RecordQuestVisit(TEXT("Vastatia_ParkOuterLookout"),ParkRaid);Service->ResolveQuestRaid(ParkRaid,false,TEXT("RuinedCity"));
 		TestEqual(TEXT("Imported round-trip resets after failure"),Service->GetObjectiveCount(TEXT("Quest_ParkRoundTrip"),TEXT("VisitParkWays")),0);

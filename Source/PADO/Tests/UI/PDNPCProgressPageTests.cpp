@@ -635,9 +635,14 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		Screen->ShowQuestTab();
 		TestFalse(TEXT("Completed quests leave the current list"), SelectQuest(TEXT("Quest_FirstAmmo")));
 		TestTrue(TEXT("A newly unlocked quest enters the station list"), SelectQuest(TEXT("Quest_Shotgun")));
+		TestFalse(TEXT("Rifle is hidden after the gunpowder report"), SelectQuest(TEXT("Quest_Rifle")));
+		TestFalse(TEXT("Toolbox is hidden after the gunpowder report"), SelectQuest(TEXT("Quest_OldToolbox")));
+		Runtime->CompletedQuests.AddUnique(TEXT("Quest_Shotgun"));
+		Screen->ShowQuestTab();
+		TestTrue(TEXT("Rifle is offered after the shotgun report"), SelectQuest(TEXT("Quest_Rifle")));
 		const FPDNPCMenuBookmark QuestBookmark=Screen->CaptureMenuBookmark();
-		TestEqual(TEXT("Quest bookmark retains the inspected quest"),QuestBookmark.OfferId,FName(TEXT("Quest_Shotgun")));
-		TestTrue(TEXT("Another actionable quest can be inspected"),SelectQuest(TEXT("Quest_Rifle")));
+		TestEqual(TEXT("Quest bookmark retains the inspected quest"),QuestBookmark.OfferId,FName(TEXT("Quest_Rifle")));
+		TestTrue(TEXT("Toolbox is also offered after the shotgun report"), SelectQuest(TEXT("Quest_OldToolbox")));
 		Screen->RestoreMenuBookmark(QuestBookmark);
 		TestEqual(TEXT("Returning from journal restores the same quest rather than the first sorted row"),Screen->CaptureMenuBookmark().OfferId,QuestBookmark.OfferId);
 		Capture(TEXT("StationActionableQuests.png"));
@@ -910,6 +915,7 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		if (!TestNotNull(TEXT("Authored quest action"), QuestAction) || !TestNotNull(TEXT("Authored quest title"), Title) ||
 			!TestNotNull(TEXT("Authored quest notice"), Notice)) return false;
 		TestTrue(TEXT("Shotgun quest is ready to submit"), Title->GetText().EqualTo(QuestTitle(TEXT("Quest_Shotgun"))) && QuestAction->GetIsEnabled());
+		TestEqual(TEXT("Submitting a quest is labeled as completion"), ButtonText->GetPropertyValue_InContainer(QuestAction).ToString(), FString(TEXT("의뢰 완료")));
 		QuestAction->OnClicked().Broadcast();
 		TestTrue(TEXT("Shotgun submission completes through the real service"), Runtime->CompletedQuests.Contains(ShotgunId));
 		TestTrue(TEXT("After completion a sole available successor gets a visible button"),
@@ -948,7 +954,7 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		CaptureAuthored(TEXT("StationFeedback-Quest-Reopened.png"));
 		Runtime->CompletedQuests.AddUnique(TEXT("Quest_Boss_CityHall"));
 		Authored->ShowQuestTab();
-		TestTrue(TEXT("A firearm and the Hunter report make the sniper quest actionable"),
+		TestTrue(TEXT("The rifle and Hunter reports make the sniper quest actionable"),
 			Title->GetText().EqualTo(QuestTitle(TEXT("Quest_Sniper"))) && QuestAction->IsVisible() && QuestAction->GetIsEnabled());
 		Runtime->CompletedQuests={TEXT("Quest_FirstAmmo"),TEXT("Quest_BackpackT2")};
 		Runtime->AcceptedQuests={TEXT("Quest_Shotgun"),TEXT("Quest_Rifle"),TEXT("Quest_Sniper")};

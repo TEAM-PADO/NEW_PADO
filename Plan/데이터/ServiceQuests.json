@@ -185,7 +185,7 @@
       {
         "AllOf": [
           {
-            "QuestId": "Quest_FirstAmmo",
+            "QuestId": "Quest_Shotgun",
             "State": "Completed"
           }
         ]
@@ -289,7 +289,7 @@
       {
         "AllOf": [
           {
-            "QuestId": "Quest_FirstAmmo",
+            "QuestId": "Quest_Shotgun",
             "State": "Completed"
           }
         ]
@@ -316,7 +316,7 @@
     "Artwork": "",
     "RecordText": "브루노의 공구함 수리를 도왔다. 새 무기를 만드는 사람도 자기 물건은 쉽게 버리지 못한다.",
     "Title": "버리기엔 아직",
-    "Briefing": "화약을 건네받은 브루노가 탄약을 준비하는 사이, 오래된 공구함의 경첩이 또 벌어졌습니다. 금속 조각과 장비 부품을 가져다주면 공구함을 수리할 수 있습니다.",
+    "Briefing": "산탄총을 손봐 준 브루노가 오래된 공구함의 경첩이 또 벌어진 걸 발견합니다. 금속 조각과 장비 부품을 가져다주면 공구함을 수리할 수 있습니다.",
     "AcceptLine": "공구함 경첩이 또 벌어졌어. 금속 조각하고 장비 부품 좀 가져다줘. 이건 오래 써서 손에 잘 맞거든.",
     "CompleteLine": "이제 닫히네. 예전엔 고장 나면 바스타티아의 지하 공방에 맡겼지. 문득 그곳이 어떻게 됐는지 궁금하군."
   },
@@ -865,18 +865,6 @@
     "AcceptLineKey": "Quest.Quest_Sniper.Accept",
     "CompleteLineKey": "Quest.Quest_Sniper.Complete",
     "Prerequisites": [
-      {
-        "AllOf": [
-          {
-            "QuestId": "Quest_Boss_CityHall",
-            "State": "Completed"
-          },
-          {
-            "QuestId": "Quest_Shotgun",
-            "State": "Completed"
-          }
-        ]
-      },
       {
         "AllOf": [
           {

@@ -15,7 +15,7 @@ Quest.RequirementAccepted,{0} 수락
 Quest.Reward,보상: {0} × {1}
 Quest.Unlock,해금: {0}
 Quest.Accept,의뢰 수락
-Quest.Submit,재료 제출
+Quest.Submit,의뢰 완료
 Service.Research,복제 패턴 강화
 Research.Locked,첫 코어 의뢰를 완료하면 복제 패턴 강화가 열립니다
 Research.EffectsPending,시험 기능 · 강화 효과 적용은 아직 연결되지 않았습니다
@@ -204,7 +204,7 @@ Quest.Quest_PrivacyCurtain.Record,리비아에게 가림막을 만들 직물을 
 Quest.Quest_OldToolbox.Title,버리기엔 아직
 Quest.Quest_OldToolbox.Accept,공구함 경첩이 또 벌어졌어. 금속 조각하고 장비 부품 좀 가져다줘. 이건 오래 써서 손에 잘 맞거든.
 Quest.Quest_OldToolbox.Complete,이제 닫히네. 예전엔 고장 나면 바스타티아의 지하 공방에 맡겼지. 문득 그곳이 어떻게 됐는지 궁금하군.
-Quest.Quest_OldToolbox.Briefing,"화약을 건네받은 브루노가 탄약을 준비하는 사이, 오래된 공구함의 경첩이 또 벌어졌습니다. 금속 조각과 장비 부품을 가져다주면 공구함을 수리할 수 있습니다."
+Quest.Quest_OldToolbox.Briefing,산탄총을 손봐 준 브루노가 오래된 공구함의 경첩이 또 벌어진 걸 발견합니다. 금속 조각과 장비 부품을 가져다주면 공구함을 수리할 수 있습니다.
 Quest.Quest_OldToolbox.Record,브루노의 공구함 수리를 도왔다. 새 무기를 만드는 사람도 자기 물건은 쉽게 버리지 못한다.
 Quest.Quest_OpenSky.Title,하늘이 보이는 곳
 Quest.Quest_OpenSky.Accept,바스타티아 사람들과 물자를 바꾸러 갔을 때 말이야. 일이 끝나면 같이 옥상에서 별을 보곤 했어. 입구에 가로등이 켜진 집이 있어. 그 옥상에 의자가 아직 남아 있는지 봐 줘.
