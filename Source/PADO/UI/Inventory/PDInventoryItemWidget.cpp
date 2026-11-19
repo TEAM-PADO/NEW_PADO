@@ -291,7 +291,8 @@ void UPDInventoryItemWidget::RefreshBackground()
 		const bool bStaticHover = Presentation.bShowItemHoverOutline && (IsHovered() || bPreviewHovered) && !bUnrevealed;
 		Brush.OutlineSettings.Width = bSelected || bStaticHover
 			? Presentation.ItemStateOutlineWidth : Presentation.ItemBaseOutlineWidth;
-		Brush.OutlineSettings.Color = bSelected ? Theme.Accent : bStaticHover ? Theme.Foreground : Theme.Line;
+		Brush.OutlineSettings.Color = bSelected ? Presentation.GetSelectionOutlineColor(Theme.Accent)
+			: bStaticHover ? Theme.Foreground : Theme.Line;
 	}
 	Border_Background->SetBrush(Brush);
 	const bool bAttention = (IsHovered() || bPreviewHovered) && !bUnrevealed;

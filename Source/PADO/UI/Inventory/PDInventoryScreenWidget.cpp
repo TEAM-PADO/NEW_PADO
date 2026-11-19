@@ -65,6 +65,12 @@ void UPDInventoryScreenWidget::ApplyUITheme()
 	PDInventoryUI::ApplyTheme(*this);
 }
 
+void UPDInventoryScreenWidget::NativePreConstruct()
+{
+	Super::NativePreConstruct();
+	PDInventoryUI::GetPresentation(this).ApplyAppearance(*this);
+}
+
 void UPDInventoryScreenWidget::NativeOnInitialized()
 {
 	Super::NativeOnInitialized();
@@ -166,6 +172,7 @@ void UPDInventoryScreenWidget::NativeOnInitialized()
 		if (const auto ControlsClass = Settings->StashControlsClass.LoadSynchronous())
 		{
 			StashTabs = CreateWidget<UPDStashPageTabsWidget>(this, ControlsClass);
+			Presentation.ApplyAppearance(*StashTabs);
 			StashTabs->OnSearchChanged.AddUObject(this, &ThisClass::HandleStashSearchChanged);
 			StashTabs->OnSortRequested.AddUObject(this, &ThisClass::HandleStashSortClicked);
 			StashTabs->OnStoreAllRequested.AddWeakLambda(this, [this] { if (CanIssueItemCommand()) ViewModel->StoreAllInStash(); });

@@ -17,6 +17,7 @@ class UPDInventoryItemWidget;
 class UPDItemActionMenuWidget;
 class UPDItemTooltipWidget;
 class UPDUITheme;
+class UCommonButtonStyle;
 class UUserWidget;
 class UTexture2D;
 
@@ -34,6 +35,17 @@ public:
 	virtual const TSoftObjectPtr<UPDInventoryPresentation>& GetInventoryPresentationOverride() const = 0;
 };
 
+UENUM(BlueprintType)
+enum class EPDInventoryChromeColor : uint8
+{
+	None,
+	StashPanel,
+	LoadoutPanel,
+	Slot,
+	Line,
+	Selection
+};
+
 /** 공통 WBP의 구조를 복제하지 않고 화면별로 바꿀 디자인 값이다. 지정한 속성만 재정의한다. */
 USTRUCT(BlueprintType)
 struct FPDInventoryWidgetAppearance
@@ -48,6 +60,10 @@ struct FPDInventoryWidgetAppearance
 	UPROPERTY(EditAnywhere, meta = (EditCondition = "bOverrideBrush")) FSlateBrush Brush;
 	UPROPERTY(EditAnywhere, meta = (InlineEditConditionToggle)) bool bOverrideBrushColor = false;
 	UPROPERTY(EditAnywhere, meta = (EditCondition = "bOverrideBrushColor")) FLinearColor BrushColor = FLinearColor::White;
+	/** Color roles change only the tint of the authored brush, including search field backgrounds. */
+	UPROPERTY(EditAnywhere) EPDInventoryChromeColor FillColorRole = EPDInventoryChromeColor::None;
+	UPROPERTY(EditAnywhere) EPDInventoryChromeColor OutlineColorRole = EPDInventoryChromeColor::None;
+	UPROPERTY(EditAnywhere) TSubclassOf<UCommonButtonStyle> ButtonStyle;
 };
 
 USTRUCT(BlueprintType)
@@ -122,9 +138,12 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Style", meta = (ClampMin = "0")) float ItemBaseOutlineWidth = 1.f;
 	UPROPERTY(EditAnywhere, Category = "Style", meta = (ClampMin = "0")) float ItemStateOutlineWidth = 2.f;
 	UPROPERTY(EditAnywhere, Category = "Style", meta = (ClampMin = "0", EditCondition = "bTintTooltipNameByItemType")) float TooltipNameTintBoost = 2.5f;
+	/** Screen chrome colors, independent of the item palette and state colors in ThemeOverride. */
+	UPROPERTY(EditAnywhere, Category = "Style") TMap<EPDInventoryChromeColor, FLinearColor> ChromeColors;
 	UPROPERTY(EditAnywhere, Category = "Style") TArray<FPDInventoryPartAppearance> Appearance;
 
 	float GetItemPaintSize(float Pitch) const { return FMath::Max(1.f, Pitch - ItemGap); }
 	float GetCellPaintSize(float Pitch) const { return FMath::Max(1.f, Pitch - EmptyCellGap); }
+	FLinearColor GetSelectionOutlineColor(const FLinearColor& Fallback) const;
 	void ApplyAppearance(UUserWidget& Widget) const;
 };

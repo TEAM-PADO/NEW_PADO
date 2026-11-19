@@ -259,7 +259,8 @@ void UPDEquipmentSlotWidget::RestoreSlotColor()
 	FSlateBrush Brush = Border_Slot->Background;
 	const auto& Presentation = PDInventoryUI::GetPresentation(this);
 	Brush.OutlineSettings.Width = bHeld || IsHovered() ? Presentation.ItemStateOutlineWidth : Presentation.ItemBaseOutlineWidth;
-	Brush.OutlineSettings.Color = bHeld ? Theme.Accent : IsHovered() ? Theme.Foreground : Theme.Line;
+	Brush.OutlineSettings.Color = bHeld ? Presentation.GetSelectionOutlineColor(Theme.Accent)
+		: IsHovered() ? Theme.Foreground : Theme.Line;
 	Border_Slot->SetBrush(Brush);
 }
 
