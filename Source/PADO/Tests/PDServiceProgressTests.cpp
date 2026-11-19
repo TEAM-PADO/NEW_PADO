@@ -383,18 +383,38 @@ bool FPDServiceProgressTest::RunTest(const FString&)
 				TestTrue(TEXT("Actual rollout material supplied"),Inventory->ServerCreateInStash(FGameplayTag::RequestGameplayTag(Item.ItemId),Item.Count)==EPDItemContainerResult::Success);
 		};
 		Service->RefreshQuestGoals();
-		TestTrue(TEXT("New profile automatically accepts first return"),Service->RuntimeState.AcceptedQuests.Contains(TEXT("Quest_FirstReturn")));
+		for (FName Id : LiveQuests->GetRowNames())
+		{
+			const auto* Definition = LiveQuests->FindRow<FPDServiceQuestData>(Id, TEXT("Manual quest rollout"));
+			TestFalse(*FString::Printf(TEXT("Production quest %s is manual"), *Id.ToString()), Definition->bAutoAccept);
+			TestEqual(*FString::Printf(TEXT("Initial offer eligibility for %s"), *Id.ToString()),
+				Service->HasQuestPrerequisite(*Definition), Id == TEXT("Quest_FirstReturn"));
+		}
+		TestTrue(TEXT("New profile has no accepted quests"), Service->RuntimeState.AcceptedQuests.IsEmpty());
 		TestFalse(TEXT("New profile has no Carcass permission"),Service->HasUnlockedRegion(TEXT("Region_Next")));
+		TestTrue(TEXT("First return can be accepted from Elio"), LiveSend(TEXT("Quest_FirstReturn"), EPDServiceType::QuestAccept).IsSuccess());
+		const FGuid FailedRaid = FGuid::NewGuid();
+		Service->BeginQuestRaid(FailedRaid);
+		Service->ResolveQuestRaid(FailedRaid, false, TEXT("RuinedCity"));
+		TestEqual(TEXT("A failed raid does not offer the park survey"),
+			LiveSend(TEXT("Quest_ParkSurvey"), EPDServiceType::QuestAccept).Code, EPDServiceResultCode::PrerequisiteMissing);
 		const FGuid ReturnRaid=FGuid::NewGuid();Service->BeginQuestRaid(ReturnRaid);Service->ResolveQuestRaid(ReturnRaid,true,TEXT("RuinedCity"));
 		TestTrue(TEXT("Personal return achieves the imported first-return objective"),Service->AreQuestGoalsMet(TEXT("Quest_FirstReturn")));
-		TestTrue(TEXT("Gunpowder quest accepts"),LiveSend(TEXT("Quest_FirstAmmo"),EPDServiceType::QuestAccept).IsSuccess());Supply(TEXT("Quest_FirstAmmo"));
-		TestTrue(TEXT("Gunpowder submits through the real transaction"),LiveSend(TEXT("Quest_FirstAmmo"),EPDServiceType::QuestSubmit).IsSuccess());
-		TestTrue(TEXT("Firearm quest accepts"),LiveSend(TEXT("Quest_Shotgun"),EPDServiceType::QuestAccept).IsSuccess());Supply(TEXT("Quest_Shotgun"));
-		TestTrue(TEXT("Firearm and its ammunition are awarded"),LiveSend(TEXT("Quest_Shotgun"),EPDServiceType::QuestSubmit).IsSuccess());
-		TestTrue(TEXT("Park survey opens without side quests, research or tactical gear"),Service->RuntimeState.AcceptedQuests.Contains(TEXT("Quest_ParkSurvey")) && !Service->RuntimeState.CompletedQuests.Contains(TEXT("Quest_ArmorT2")) && !Service->RuntimeState.CompletedQuests.Contains(TEXT("Quest_FirstCore")));
+		TestEqual(TEXT("One successful return only offers the three NPC requests"), Service->RuntimeState.AcceptedQuests.Num(), 1);
+		TestTrue(TEXT("Park survey can be accepted before crafting a firearm or turning in First Return"),
+			LiveSend(TEXT("Quest_ParkSurvey"), EPDServiceType::QuestAccept).IsSuccess());
+		TestTrue(TEXT("Bruno's first request can be accepted"), LiveSend(TEXT("Quest_FirstAmmo"), EPDServiceType::QuestAccept).IsSuccess());
+		TestTrue(TEXT("Rivia's first request can be accepted"), LiveSend(TEXT("Quest_PrivacyCurtain"), EPDServiceType::QuestAccept).IsSuccess());
+		TestEqual(TEXT("Pacing does not impose a simultaneous quest limit"), Service->RuntimeState.AcceptedQuests.Num(), 4);
 		const FGuid ParkRaid=FGuid::NewGuid();Service->BeginQuestRaid(ParkRaid);
 		Service->RecordQuestVisit(TEXT("Vastatia_ParkOuterLookout"),ParkRaid);
-		TestTrue(TEXT("Survey achievement opens hunter in the field before claiming survey reward"),Service->RuntimeState.AcceptedQuests.Contains(TEXT("Quest_Boss_CityHall")) && !Service->RuntimeState.CompletedQuests.Contains(TEXT("Quest_ParkSurvey")));
+		TestTrue(TEXT("Park visit reaches the survey goal"), Service->AreQuestGoalsMet(TEXT("Quest_ParkSurvey")));
+		TestEqual(TEXT("Hunter stays locked until the park report"),
+			LiveSend(TEXT("Quest_Boss_CityHall"), EPDServiceType::QuestAccept).Code, EPDServiceResultCode::PrerequisiteMissing);
+		TestTrue(TEXT("Survey report is accepted by Elio"), LiveSend(TEXT("Quest_ParkSurvey"), EPDServiceType::QuestSubmit).IsSuccess());
+		TestFalse(TEXT("Reporting the park survey does not automatically accept Hunter"), Service->RuntimeState.AcceptedQuests.Contains(TEXT("Quest_Boss_CityHall")));
+		TestTrue(TEXT("Hunter is manually accepted after the park report without completing equipment requests"),
+			LiveSend(TEXT("Quest_Boss_CityHall"), EPDServiceType::QuestAccept).IsSuccess());
 		const FGuid HunterEvent=FGuid::NewGuid();Service->RecordQuestEvent(EPDQuestObjectiveType::Kill,TEXT("Hunter"),ParkRaid,HunterEvent);Service->RecordQuestEvent(EPDQuestObjectiveType::Kill,TEXT("Hunter"),ParkRaid,HunterEvent);
 		TestTrue(TEXT("Hunter goal grants Carcass before NPC reward claim"),Service->AreQuestGoalsMet(TEXT("Quest_Boss_CityHall")) && Service->HasUnlockedRegion(TEXT("Region_Next")));
 		TestEqual(TEXT("Repeated hunter event does not increase the objective"),Service->GetObjectiveCount(TEXT("Quest_Boss_CityHall"),TEXT("BossKill")),1);
@@ -402,7 +422,11 @@ bool FPDServiceProgressTest::RunTest(const FString&)
 		TestTrue(TEXT("Hunter reward claimed normally"),LiveSend(TEXT("Quest_Boss_CityHall"),EPDServiceType::QuestSubmit).IsSuccess());
 		TestEqual(TEXT("Hunter reward paid once"),Service->RuntimeState.Money,BeforeHunterReward+400);
 		TestTrue(TEXT("Repeated hunter claim rejected"),LiveSend(TEXT("Quest_Boss_CityHall"),EPDServiceType::QuestSubmit).Code==EPDServiceResultCode::AlreadyCompleted);
-		Service->RuntimeState.AcceptedQuests.AddUnique(TEXT("Quest_ParkRoundTrip"));
+		Supply(TEXT("Quest_FirstAmmo"));
+		TestTrue(TEXT("Gunpowder submits through the real transaction"),LiveSend(TEXT("Quest_FirstAmmo"),EPDServiceType::QuestSubmit).IsSuccess());
+		TestTrue(TEXT("Firearm quest accepts"),LiveSend(TEXT("Quest_Shotgun"),EPDServiceType::QuestAccept).IsSuccess());Supply(TEXT("Quest_Shotgun"));
+		TestTrue(TEXT("Firearm and its ammunition are awarded"),LiveSend(TEXT("Quest_Shotgun"),EPDServiceType::QuestSubmit).IsSuccess());
+		TestTrue(TEXT("Park follow-up is offered after claiming Hunter"), LiveSend(TEXT("Quest_ParkRoundTrip"), EPDServiceType::QuestAccept).IsSuccess());
 		Service->RecordQuestVisit(TEXT("Vastatia_ParkOuterLookout"),ParkRaid);Service->ResolveQuestRaid(ParkRaid,false,TEXT("RuinedCity"));
 		TestEqual(TEXT("Imported round-trip resets after failure"),Service->GetObjectiveCount(TEXT("Quest_ParkRoundTrip"),TEXT("VisitParkWays")),0);
 		const FGuid SurveyRaid=FGuid::NewGuid();Service->BeginQuestRaid(SurveyRaid);
@@ -421,9 +445,11 @@ bool FPDServiceProgressTest::RunTest(const FString&)
 		auto* LiveLoaded=Cast<UPDProfileSaveGame>(UGameplayStatics::LoadGameFromMemory(Bytes));
 		TestTrue(TEXT("Money, completion and region permissions survive reload"),LiveLoaded && LiveLoaded->Profile.NPCProgress.Money==LiveProgress.Money && LiveLoaded->Profile.NPCProgress.CompletedQuests==LiveProgress.CompletedQuests && LiveLoaded->Profile.NPCProgress.UnlockedRegions==LiveProgress.UnlockedRegions);
 		Service->RuntimeState=FPDServiceRuntimeState();Service->RuntimeState.QuestHistory=LiveProgress.QuestHistory;
-		Service->RuntimeState.CompletedQuests={TEXT("Quest_FirstAmmo"),TEXT("Quest_Shotgun")};
-		Service->RuntimeState.AcceptedQuests={TEXT("Quest_FirstReturn")};Service->RuntimeState.GoalCompletedQuests={TEXT("Quest_FirstReturn")};
-		Service->RefreshQuestGoals();Service->BeginQuestRaid(FGuid::NewGuid());Service->RecordQuestVisit(TEXT("Vastatia_ParkOuterLookout"),Service->RuntimeState.QuestRaidId);
+		Service->RuntimeState.CompletedQuests={TEXT("Quest_ParkSurvey")};
+		Service->RefreshQuestGoals();
+		TestTrue(TEXT("Prior successful return can be reported after manually accepting it"),
+			LiveSend(TEXT("Quest_FirstReturn"), EPDServiceType::QuestAccept).IsSuccess() && Service->AreQuestGoalsMet(TEXT("Quest_FirstReturn")));
+		TestTrue(TEXT("Hunter can be accepted by a returning player"), LiveSend(TEXT("Quest_Boss_CityHall"), EPDServiceType::QuestAccept).IsSuccess());
 		TestTrue(TEXT("Actual prior hunter history credits the newly unlocked hunter quest"),Service->AreQuestGoalsMet(TEXT("Quest_Boss_CityHall")));
 	}
 	PDTestWorldUtils::DestroyTestWorld(World);

@@ -134,8 +134,8 @@ Quest.Quest_FirstAmmo.Title,화약부터
 Quest.Quest_FirstAmmo.Accept,탄이 떨어진 뒤에 생각하면 늦어. 화약 두 개만 챙겨 와.
 Quest.Quest_FirstAmmo.Complete,이 정도면 됐어. 이제 필요한 탄은 직접 만들거나 보급받을 수 있을 거야.
 Quest.Quest_FirstCore.Title,네 조각의 값
-Quest.Quest_FirstCore.Accept,조각 네 개를 가져오세요. 가져온 물자를 다음 원정에 남기는 방법을 보여드릴게요.
-Quest.Quest_FirstCore.Complete,정제됐어요. 코어를 어느 연구에 쓸지는 직접 골라 주세요.
+Quest.Quest_FirstCore.Accept,가져온 물자를 다음 원정에도 남기는 방법이 있어요. 코어 조각 네 개를 가져오면 정제부터 보여드릴게요.
+Quest.Quest_FirstCore.Complete,정제됐어요. 이 코어를 어느 연구에 쓸지는 직접 골라 주세요.
 Quest.Quest_Shotgun.Title,가까운 거리
 Quest.Quest_Shotgun.Accept,골목 모퉁이에서 마주치면 긴 설명할 시간은 없지. 가까이서 쓸 걸 맞춰 주마.
 Quest.Quest_Shotgun.Complete,샷건이야. 탄도 두 번 장전할 만큼 챙겼어. 가까이 붙을 때도 돌아설 자리는 남겨 둬.
@@ -158,8 +158,8 @@ Quest.Quest_BackpackT3.Title,3단계 가방
 Quest.Quest_BackpackT3.Accept,북쪽까지 갔다 오면서 반은 버리고 오더라. 큰 가방 견본 재료 좀 모아 와.
 Quest.Quest_BackpackT3.Complete,이 정도면 시청 바닥을 통째로 담아 오겠네.
 Quest.Quest_Boss_CityHall.Title,공원의 사냥꾼
-Quest.Quest_Boss_CityHall.Accept,준비가 됐을 때 도전하세요. 무리해서 오늘 끝낼 필요는 없어요.
-Quest.Quest_Boss_CityHall.Complete,사냥꾼에 대응한 기록을 확인했어요. 이제 카르카스 원정을 준비할 수 있어요.
+Quest.Quest_Boss_CityHall.Accept,공원에서 확인한 사냥꾼 말이에요. 준비가 됐다면 그를 상대해 주세요. 이미 처치했다면 기록부터 확인하겠습니다.
+Quest.Quest_Boss_CityHall.Complete,사냥꾼 처치를 확인했어요. 이제 카르카스 원정을 준비할 수 있어요.
 Research.Research_MaxHealth.Title,최대 체력
 Research.Research_MaxHealth.Unit,HP
 Research.Research_HealAmount.Title,회복 아이템 회복량
@@ -177,7 +177,7 @@ Research.Research_CarryWeight.Unit,kg
 Research.Research_RunNoise.Title,달리기 소리 반경
 Research.Research_RunNoise.Unit,m
 Quest.Quest_FirstAmmo.Briefing,브루노는 지급받는 탄약만으로 매번 원정을 버티기 어렵다고 말합니다. 화약을 가져오면 탄약 제작에 필요한 준비를 도와주겠다고 합니다. 바스타티아에서 화약 두 개를 회수해 전달하세요.
-Quest.Quest_FirstCore.Briefing,바스타티아에서 회수한 코어 조각은 원정 장비 연구에 사용할 수 있습니다. 엘리오 박사는 조각 네 개를 하급 코어 하나로 정제해 보겠다고 합니다. 정제한 코어로 완성한 연구 설계는 장비를 잃더라도 캠프에 남습니다.
+Quest.Quest_FirstCore.Briefing,공원 조사 보고를 들은 엘리오 박사는 다음 원정에 남길 수 있는 준비를 보여주려 합니다. 바스타티아에서 회수한 코어 조각 네 개를 전달해 하급 코어 하나로 정제하고 연구를 시작하세요.
 Quest.Quest_Shotgun.Briefing,좁은 골목에서는 상대와 거리를 벌리기 어려울 때가 있습니다. 브루노가 가까운 거리에서 쓸 샷건을 준비해 주기로 했습니다. 금속 조각과 장비 부품을 가져오세요.
 Quest.Quest_Rifle.Briefing,넓은 도로를 건널 때는 사선을 먼저 살펴야 합니다. 브루노는 조금 떨어진 상대에게 대응할 라이플을 준비하고 있습니다. 금속 조각 두 개와 장비 부품 두 개를 전달하세요.
 Quest.Quest_Sniper.Briefing,"멀리 있는 위협에 대응할 저격총 제작을 준비합니다. 금속 조각과 장비 부품, 정밀 부품을 모아 브루노에게 전달하세요."
@@ -185,7 +185,7 @@ Quest.Quest_ArmorT2.Briefing,"리비아는 이제 화기만큼 보호 장비도 
 Quest.Quest_BackpackT2.Briefing,"물자를 발견하고도 넣을 자리가 없어 두고 오는 일이 생깁니다. 리비아가 수납과 휴대에 여유가 있는 전술 가방을 준비해 주기로 했습니다. 직물과 강화 섬유, 프레임 부품, 장비 부품을 전달하세요."
 Quest.Quest_ArmorT3.Briefing,시청의 강한 위협에 대비할 상위 방어구를 준비합니다. 방어판과 보강 섬유 등 필요한 제작 재료를 리비아에게 전달하세요.
 Quest.Quest_BackpackT3.Briefing,더 많은 물품을 회수할 수 있는 상위 가방을 준비합니다. 필요한 제작 재료를 모아 리비아에게 전달하세요.
-Quest.Quest_Boss_CityHall.Briefing,"공원의 사냥꾼은 접근한 원정자를 멀리서 노리고, 가까워지면 다른 무기로 대응합니다. 엘리오 박사는 바스타티아 원정의 큰 위협에 대응한 뒤 카르카스 조사를 준비하려 합니다. 충분한 탄약과 회복품, 돌아올 길을 마련하고 사냥꾼에게 도전하세요."
+Quest.Quest_Boss_CityHall.Briefing,공원 조사를 보고받은 엘리오 박사는 둘레길을 지나는 원정자들이 계속 사냥꾼의 위협을 받을 것으로 봅니다. 준비가 되면 공원의 사냥꾼을 상대하세요. 그를 처치한 기록이 확인되면 카르카스 원정을 떠날 수 있습니다.
 Item.Item.Id.Consumable.Medkit,구급상자
 Item.Item.Id.Material.Record.WestMaintenance,서쪽 정비 기록
 Item.Item.Id.Material.Record.ProtectiveEquipment,보호장비 자료
@@ -193,18 +193,18 @@ Item.Item.Id.Material.Record.FirearmMaintenance,화기 정비 기록
 Item.Item.Id.Material.Record.StunGrenade,충격탄 제작 기록
 Item.Item.Id.Consumable.StunGrenade,충격 수류탄
 Quest.Quest_FirstReturn.Title,첫 귀환
-Quest.Quest_FirstReturn.Accept,많이 챙기는 건 다음에도 할 수 있어요. 우선 돌아올 길부터 익혀 주세요.
-Quest.Quest_FirstReturn.Complete,"돌아왔군요. 회수품은 잠깐 내려놓고, 다음에 무엇을 챙길지 같이 살펴봅시다."
-Quest.Quest_FirstReturn.Briefing,바스타티아에서 물자를 찾는 일보다 먼저 익혀야 할 것은 돌아오는 방법입니다. 이번에는 많이 챙기려 하지 않아도 됩니다. 탈출 지점을 찾아 살아 돌아오세요. 다음 원정은 그 뒤에 준비하면 됩니다.
+Quest.Quest_FirstReturn.Accept,첫 원정에선 많이 챙기려 하지 않아도 돼요. 돌아올 길을 익히고 무사히 돌아와 주세요.
+Quest.Quest_FirstReturn.Complete,돌아왔군요. 공원 근처에서 총성이 들렸다는 사람이 있어요. 다음에 그쪽을 지나게 되면 주변을 한번 봐 주실래요?
+Quest.Quest_FirstReturn.Briefing,엘리오 박사는 첫 원정에서 돌아오는 길부터 익혀 두길 바랍니다. 바스타티아에서 탈출 지점을 찾아 살아 돌아오세요. 이미 무사히 돌아온 적이 있다면 엘리오에게 그 이야기를 들려주세요.
 Quest.Quest_PrivacyCurtain.Title,가림막 하나쯤
 Quest.Quest_PrivacyCurtain.Accept,쓸 만한 천이 남으면 두 장만 부탁해. 이번엔 가방 만들려는 건 아니야.
 Quest.Quest_PrivacyCurtain.Complete,"고마워. 별것 아닌데, 이런 게 있으면 하루가 조금 낫더라. 붕대는 챙겨 가."
 Quest.Quest_PrivacyCurtain.Briefing,"리비아는 모두가 오가는 캠프에도 잠깐 혼자 있을 자리가 필요하다고 생각합니다. 튼튼한 장비를 만들 천이 아니라, 시선을 조금 가려 줄 천이면 된다고 합니다. 바스타티아에서 남는 직물 두 개를 가져다주세요."
 Quest.Quest_PrivacyCurtain.Record,리비아에게 가림막을 만들 직물을 전달했다. 캠프의 부탁이 모두 다음 원정을 위한 것은 아니다.
 Quest.Quest_OldToolbox.Title,버리기엔 아직
-Quest.Quest_OldToolbox.Accept,공구함이 또 벌어졌어. 새걸 쓰라고? 이게 손에 제일 잘 잡혀.
-Quest.Quest_OldToolbox.Complete,됐다. 앞으로도 한참 쓰겠군. 남는 돈 조금 챙겨 가.
-Quest.Quest_OldToolbox.Briefing,"브루노의 오래된 공구함은 경첩이 망가져 자꾸 벌어집니다. 새것을 구하는 편이 빠를 것 같지만, 그는 손에 익은 물건을 바꿀 생각이 없어 보입니다. 금속 조각과 장비 부품을 조금 나눠 주세요."
+Quest.Quest_OldToolbox.Accept,공구함 경첩이 또 벌어졌어. 금속 조각하고 장비 부품 좀 가져다줘. 이건 오래 써서 손에 잘 맞거든.
+Quest.Quest_OldToolbox.Complete,이제 닫히네. 예전엔 고장 나면 바스타티아의 지하 공방에 맡겼지. 문득 그곳이 어떻게 됐는지 궁금하군.
+Quest.Quest_OldToolbox.Briefing,"화약을 건네받은 브루노가 탄약을 준비하는 사이, 오래된 공구함의 경첩이 또 벌어졌습니다. 금속 조각과 장비 부품을 가져다주면 공구함을 수리할 수 있습니다."
 Quest.Quest_OldToolbox.Record,브루노의 공구함 수리를 도왔다. 새 무기를 만드는 사람도 자기 물건은 쉽게 버리지 못한다.
 Quest.Quest_OpenSky.Title,하늘이 보이는 곳
 Quest.Quest_OpenSky.Accept,바스타티아 사람들과 물자를 바꾸러 갔을 때 말이야. 일이 끝나면 같이 옥상에서 별을 보곤 했어. 입구에 가로등이 켜진 집이 있어. 그 옥상에 의자가 아직 남아 있는지 봐 줘.
@@ -217,24 +217,24 @@ Quest.Quest_PersonalCuriosity.Complete,"네, 생각보다 더 들여다봐야겠
 Quest.Quest_PersonalCuriosity.Briefing,엘리오 박사는 정해진 정제 작업이 끝난 뒤에도 코어 조각을 들여다보고 있습니다. 이번에는 장비를 개량하려는 것이 아니라 개인적으로 확인하고 싶은 것이 있다고 합니다. 연구에 쓸 조각이 여유로울 때 두 개를 전달하세요.
 Quest.Quest_PersonalCuriosity.Record,엘리오 박사의 개인적인 호기심에 코어 조각 두 개를 보탰다. 새 연구 항목이 생기지는 않았다.
 Quest.Quest_AlternateWayHome.Title,다른 귀갓길
-Quest.Quest_AlternateWayHome.Accept,늘 가던 길이 막히면 다른 길이 있어야지. 돌아올 곳을 두 군데쯤 알아 두면 좋겠어.
-Quest.Quest_AlternateWayHome.Complete,이제 하나가 여의치 않아도 다른 쪽을 생각할 수 있겠네. 구급상자도 챙겨 가.
-Quest.Quest_AlternateWayHome.Briefing,"리비아는 익숙한 탈출 지점 하나만 믿고 다니는 것을 걱정합니다. 바스타티아의 서로 다른 탈출구 두 곳을 확인해 주세요. 한 번의 원정에서 모두 갈 필요는 없고, 해당 지점으로 실제 탈출할 필요도 없습니다."
+Quest.Quest_AlternateWayHome.Accept,별을 보고 내려오면 사람들이 돌아갈 길을 알려 주곤 했어. 늘 가던 길이 막힐 때를 생각해서 다른 출구도 두 곳쯤 알아 둬.
+Quest.Quest_AlternateWayHome.Complete,이제 한 길이 막혀도 다른 쪽을 생각할 수 있겠네. 구급상자도 챙겨 가.
+Quest.Quest_AlternateWayHome.Briefing,옥상 의자 소식을 들은 리비아는 예전에 주민들이 알려준 귀갓길을 떠올립니다. 바스타티아에서 서로 다른 탈출구 두 곳을 찾아가 위치를 확인하세요. 여러 원정에 나눠 들를 수 있습니다.
 Quest.Quest_GunfireBehind.Title,등 뒤의 총성
-Quest.Quest_GunfireBehind.Accept,일부러 시비 걸고 다니라는 건 아니야. 돌아오는 길에 부딪힐 때를 말하는 거지.
-Quest.Quest_GunfireBehind.Complete,수고했다. 다음에는 이걸 쓸 일 없이 돌아오면 더 좋겠군.
-Quest.Quest_GunfireBehind.Briefing,브루노는 회수품을 챙겨 돌아오는 순간에 벌어지는 교전을 걱정합니다. 바스타티아 자경단과 피할 수 없는 싸움을 벌이게 된다면 대응한 기록을 남겨 주세요. 이 부탁 때문에 모든 순찰대와 싸울 필요는 없습니다.
+Quest.Quest_GunfireBehind.Accept,공방에서 나온 뒤 무사히 오는 길도 중요해. 자경단과 부딪힐 때가 있으면 대응한 기록을 남겨 줘.
+Quest.Quest_GunfireBehind.Complete,수고했다. 다음엔 그 길이 조금이라도 덜 위험했으면 좋겠군.
+Quest.Quest_GunfireBehind.Briefing,지하 공방 소식을 들은 브루노는 원정자들이 물자를 가지고 돌아오는 길을 걱정합니다. 바스타티아 자경단과 맞닥뜨린 원정에서 처치 세 건을 기록하고 브루노에게 보고하세요.
 Quest.Quest_ParkRoundTrip.Title,들렀다 가는 길
-Quest.Quest_ParkRoundTrip.Accept,공원 근처에 들렀다가 무사히 돌아와 주세요. 둘레길 어느 쪽이든 괜찮아요. 싸움은 이번 부탁에 들어 있지 않아요.
-Quest.Quest_ParkRoundTrip.Complete,무사히 돌아왔군요. 공원 근처에 들렀다가 돌아올 수 있었다는 기록만으로도 도움이 돼요.
-Quest.Quest_ParkRoundTrip.Briefing,"엘리오 박사는 공원 근처를 오가는 길에 안전하게 돌아올 수 있는지 걱정합니다. 공원을 둘러싼 도로 중 어느 쪽이든 가까이 들른 뒤, 같은 원정에서 무사히 탈출해 주세요. 사냥꾼을 상대할 필요는 없습니다."
+Quest.Quest_ParkRoundTrip.Accept,이제 공원 근처를 지나서 돌아오는 길을 한번 확인해 주세요. 둘레길 어느 쪽에서 들러도 괜찮아요.
+Quest.Quest_ParkRoundTrip.Complete,공원 옆길을 지나 돌아올 수 있었군요. 다음에 그쪽으로 가는 사람들에게도 알려 둘게요.
+Quest.Quest_ParkRoundTrip.Briefing,사냥꾼을 상대하고 돌아왔지만 공원 둘레길이 실제로 오가기 편한지는 아직 모릅니다. 엘리오 박사는 공원 근처에 들렀다가 같은 원정에서 무사히 돌아와 달라고 부탁합니다.
 Quest.Quest_ParkSurvey.Title,공원에서 들리는 총성
-Quest.Quest_ParkSurvey.Accept,큰 공원을 둘러싼 길까지 가 주세요. 어느 쪽 길이든 괜찮아요. 총성이 주변 길까지 위협하는지 살펴봐 주세요. 울타리 안으로 들어갈 필요는 없어요.
-Quest.Quest_ParkSurvey.Complete,확인했어요. 그 일대를 지키는 사냥꾼을 더는 피해 다니기 어렵겠군요.
-Quest.Quest_ParkSurvey.Briefing,공원 근처를 지난 원정자들이 총성과 무장한 경계 인원을 목격했습니다. 엘리오 박사는 그 위협이 주변 길까지 미치는지 걱정합니다. 큰 공원을 둘러싼 도로 중 어느 쪽이든 가까이 가서 주변을 살펴봐 주세요. 울타리 안으로 들어가거나 사냥꾼과 싸울 필요는 없습니다.
+Quest.Quest_ParkSurvey.Accept,큰 공원을 둘러싼 길까지 가 주세요. 어느 쪽이든 괜찮아요. 울타리 밖에서 주변을 살피고 돌아오면 그때 다시 이야기해요.
+Quest.Quest_ParkSurvey.Complete,그 길까지 총성이 들렸군요. 공원을 지키는 사냥꾼이 있어요. 원정자들이 계속 그 길을 쓰려면 이제 그를 상대할 방법을 생각해야겠어요.
+Quest.Quest_ParkSurvey.Briefing,"바스타티아에서 돌아온 뒤, 엘리오 박사는 원정자들이 공원 부근에서 들었다는 총성 이야기를 꺼냅니다. 공원을 둘러싼 길 중 어느 쪽이든 가까이 가서 주변을 살핀 뒤, 정거장으로 돌아와 보고하세요."
 Quest.Quest_Boss_CityHall.Record,공원의 사냥꾼을 상대하고 카르카스 원정을 준비할 수 있게 되었다. 바스타티아의 물자는 여전히 필요하다. 다음 방문이 반드시 마지막 방문일 필요는 없다.
 Quest.Quest_OldWorkshop.Title,오래된 거래처
-Quest.Quest_OldWorkshop.Briefing,"브루노는 바스타티아와 교류하던 시절, 고장 난 물건을 맡기던 지하 작업실을 기억합니다. 원정 시작 지점에서 가장 먼 쪽 건물의 지하로 내려가 작업실이 남아 있는지 확인해 주세요. 계단 입구의 낡은 공방 간판과 지하 작업대 위 라디오가 그곳을 알아볼 단서입니다."
-Quest.Quest_OldWorkshop.Accept,시작 지점에서 가장 먼 쪽 건물의 지하야. 계단 입구 벽에 낡은 공방 간판이 남아 있을 거야. 우리 쪽 물건이 고장 나면 거기에 맡기곤 했지. 작업대 위 라디오도 아직 있는지 봐 줘.
+Quest.Quest_OldWorkshop.Briefing,공구함을 고친 브루노가 바스타티아 주민들과 물건과 부품을 주고받던 지하 공방을 떠올립니다. 시작 지점에서 가장 먼 쪽 건물의 낮은 계단으로 내려가세요. 입구 벽의 낡은 공방 간판과 작업대 위 라디오가 그곳을 알아볼 단서입니다.
+Quest.Quest_OldWorkshop.Accept,"그 공방은 시작 지점에서 가장 먼 쪽 건물 지하에 있었어. 계단 입구 벽에 낡은 공방 간판이 있고, 작업대엔 라디오를 뒀지. 아직 남아 있는지 봐 줘."
 Quest.Quest_OldWorkshop.Complete,다 부서져 있었군. 거긴 우리 물건도 손봐 주던 곳이야. 돈 대신 부품을 주고받던 때가 있었지.
 Quest.Quest_OldWorkshop.Record,원정 시작 지점에서 가장 먼 쪽 건물의 지하에서 파괴된 작업실을 확인했다. 남아 있는 작업대와 라디오는 바스타티아와 물건과 기술을 주고받던 교류의 흔적이었다.

@@ -209,10 +209,12 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	Screen->BindNPCService(*NPC);
 	Screen->ShowQuestTab();
 	UPDServiceComponent* Service = Controller->FindComponentByClass<UPDServiceComponent>();
+	Service->RuntimeState.CompletedQuests.AddUnique(TEXT("Quest_FirstReturn"));
+	Screen->ShowQuestTab();
 	const UDataTable* Quests = Service->GetServiceQuests();
 	const UDataTable* Research = Service->GetServiceResearch();
 	if (!TestNotNull(TEXT("Real quest definitions"), Quests) || !TestNotNull(TEXT("Real research definitions"), Research)) return false;
-	TestEqual(TEXT("All nineteen rollout quests imported"), Quests->GetRowNames().Num(), 19);
+	TestEqual(TEXT("All twenty current quests imported"), Quests->GetRowNames().Num(), 20);
 	TestEqual(TEXT("All eight research entries imported"), Research->GetRowNames().Num(), 8);
 	const FPDServiceQuestData* Shotgun = Quests->FindRow<FPDServiceQuestData>(TEXT("Quest_Shotgun"), TEXT("UI test"));
 	if (!TestNotNull(TEXT("Shotgun quest definition"), Shotgun)) return false;
@@ -221,8 +223,8 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	const FPDServiceQuestData* Backpack = Quests->FindRow<FPDServiceQuestData>(TEXT("Quest_BackpackT2"), TEXT("UI test"));
 	TestTrue(TEXT("OR prerequisite imported as groups"), Backpack && Backpack->Prerequisites.Num() == 2);
 	const FPDServiceQuestData* Boss = Quests->FindRow<FPDServiceQuestData>(TEXT("Quest_Boss_CityHall"), TEXT("UI test"));
-	TestTrue(TEXT("Hunter follows the park survey goal without a station claim"), Boss && Boss->Prerequisites.Num() == 1
-		&& Boss->Prerequisites[0].AllOf.Num() == 1 && Boss->Prerequisites[0].AllOf[0].State == EPDServiceQuestState::GoalCompleted
+	TestTrue(TEXT("Hunter is a manual offer after the park survey report"), Boss && !Boss->bAutoAccept && Boss->Prerequisites.Num() == 1
+		&& Boss->Prerequisites[0].AllOf.Num() == 1 && Boss->Prerequisites[0].AllOf[0].State == EPDServiceQuestState::Completed
 		&& Boss->Prerequisites[0].AllOf[0].QuestId == FName(TEXT("Quest_ParkSurvey")));
 	TArray<UWidget*> Widgets;
 	GatherNPCWidgets(Screen, Widgets);
@@ -881,8 +883,16 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 			TestTrue(TEXT("Production quest capture saves"), Target && FImageUtils::ExportRenderTarget2DAsPNG(Target, Bytes) && FFileHelper::SaveArrayToFile(Bytes, *File));
 		}
 		const FName FirstAmmoId(TEXT("Quest_FirstAmmo")), ShotgunId(TEXT("Quest_Shotgun")), RifleId(TEXT("Quest_Rifle"));
+		const auto CompleteOtherAssignedQuests = [&]
+		{
+			// Isolate this three-weapon sequence from additional quests added to the same NPC.
+			for (const FName Id : NPC->GetData()->Quests)
+				if (Id != FirstAmmoId && Id != ShotgunId && Id != RifleId && Id != FName(TEXT("Quest_Sniper")))
+					Runtime->CompletedQuests.AddUnique(Id);
+		};
 		Runtime->CompletedQuests = {FirstAmmoId};
 		Runtime->AcceptedQuests = {ShotgunId};
+		CompleteOtherAssignedQuests();
 		const auto SupplyQuestMaterials = [&](const FPDServiceQuestData& Quest)
 		{
 			for (const auto& Material : Quest.Materials)
@@ -936,12 +946,13 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		Authored->ShowQuestTab();
 		TestTrue(TEXT("Reopening the tab retains the locked quest explanation"), ShowsNextLockedRequirement() && !QuestAction->IsVisible());
 		CaptureAuthored(TEXT("StationFeedback-Quest-Reopened.png"));
-		Runtime->CompletedQuests.AddUnique(TEXT("Quest_BackpackT2"));
+		Runtime->CompletedQuests.AddUnique(TEXT("Quest_Boss_CityHall"));
 		Authored->ShowQuestTab();
-		TestTrue(TEXT("Completing the original prerequisite makes the sniper quest actionable"),
+		TestTrue(TEXT("A firearm and the Hunter report make the sniper quest actionable"),
 			Title->GetText().EqualTo(QuestTitle(TEXT("Quest_Sniper"))) && QuestAction->IsVisible() && QuestAction->GetIsEnabled());
 		Runtime->CompletedQuests={TEXT("Quest_FirstAmmo"),TEXT("Quest_BackpackT2")};
 		Runtime->AcceptedQuests={TEXT("Quest_Shotgun"),TEXT("Quest_Rifle"),TEXT("Quest_Sniper")};
+		CompleteOtherAssignedQuests();
 		for(const FName Id:{FName(TEXT("Quest_Shotgun")),FName(TEXT("Quest_Rifle")),FName(TEXT("Quest_Sniper"))})
 		{
 			FPDNPCMenuBookmark Bookmark;Bookmark.ServiceTab=EPDServiceTab::Quest;Bookmark.OfferId=Id;
@@ -962,7 +973,9 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		if(!TestNotNull(TEXT("Completed quest filter"),CompletedFilter) || !TestNotNull(TEXT("Active quest filter"),ActiveFilter) || !TestNotNull(TEXT("Available quest filter"),AvailableFilter) || !TestNotNull(TEXT("Filtered list"),QuestList)) return false;
 		const auto SavedHistory=Runtime->CompletedQuests;
 		CompletedFilter->OnClicked().Broadcast();
-		TestEqual(TEXT("Completed view contains this NPC's saved history"),QuestList->GetChildrenCount(),1);
+		int32 CompletedForNPC = 0;
+		for (const FName Id : NPC->GetData()->Quests) if (SavedHistory.Contains(Id)) ++CompletedForNPC;
+		TestEqual(TEXT("Completed view contains this NPC's saved history"),QuestList->GetChildrenCount(),CompletedForNPC);
 		TestTrue(TEXT("Completed detail reads existing saved quest"),Title->GetText().EqualTo(QuestTitle(TEXT("Quest_FirstAmmo"))));
 		CaptureAuthored(TEXT("Quest-Filter-Completed.png"));
 		AvailableFilter->OnClicked().Broadcast();

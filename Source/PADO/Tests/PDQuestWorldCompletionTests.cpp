@@ -87,7 +87,7 @@ bool FPDQuestWorldCompletionTest::RunTest(const FString&)
   auto* BagState=FindFProperty<FStructProperty>(Bag->GetClass(),TEXT("State"))->ContainerPtrToValuePtr<FPDInventoryReplicatedState>(Bag);
   BagState->Container=FPDItemContainer(64,0.f);BagState->Stash=FPDItemContainer(128,0.f);
   auto* Service=PC->FindComponentByClass<UPDServiceComponent>();Service->ServiceQuests=Quests;Service->QuestTargets=Targets;
-  Service->RuntimeState.CompletedQuests={TEXT("Quest_FirstAmmo"),TEXT("Quest_PrivacyCurtain"),TEXT("Quest_Shotgun"),TEXT("Quest_PersonalCuriosity")};
+  Service->RuntimeState.CompletedQuests={TEXT("Quest_FirstAmmo"),TEXT("Quest_PrivacyCurtain"),TEXT("Quest_OldToolbox")};
   Service->RuntimeState.GoalCompletedQuests=Service->RuntimeState.CompletedQuests;
   Service->RuntimeState.AcceptedQuests={TEXT("Quest_FirstReturn")};Service->RuntimeState.GoalCompletedQuests.Add(TEXT("Quest_FirstReturn"));
   Service->RefreshQuestGoals();
@@ -107,7 +107,7 @@ bool FPDQuestWorldCompletionTest::RunTest(const FString&)
   Request.NpcId=Definition->NpcId;Request.DefinitionId=Id;Request.Service=Type;
   return Service->HandleRequest(Request);
  };
- for(FName Id:{FName(TEXT("Quest_OpenSky")),FName(TEXT("Quest_OldWorkshop")),FName(TEXT("Quest_ParkRoundTrip"))})
+ for(FName Id:{FName(TEXT("Quest_OpenSky")),FName(TEXT("Quest_OldWorkshop")),FName(TEXT("Quest_ParkSurvey"))})
   if(!TestTrue(*FString::Printf(TEXT("NPC accepts %s"),*Id.ToString()),Send(Id,EPDServiceType::QuestAccept).IsSuccess()))return false;
  World->SetGameState(Raid);Raid->InitializeRaidParticipants(Players);
  const FGuid RaidId=FGuid::NewGuid();Raid->SetRaidStartPending(RaidId,false);
@@ -144,11 +144,18 @@ bool FPDQuestWorldCompletionTest::RunTest(const FString&)
  {
   Move(FVector(100000,0,100));Service->RuntimeState=BeforePark;Move(Approach);
   TestTrue(*FString::Printf(TEXT("Park road approach %s completes survey via real overlap"),*Approach.ToString()),Service->AreQuestGoalsMet(TEXT("Quest_ParkSurvey")));
-  TestFalse(TEXT("Round-trip still requires a successful return"),Service->AreQuestGoalsMet(TEXT("Quest_ParkRoundTrip")));
  }
+ Move(FVector(100000,0,100));
+ TestTrue(TEXT("A park visit leaves Hunter unavailable before the report"),
+  Send(TEXT("Quest_Boss_CityHall"),EPDServiceType::QuestAccept).Code==EPDServiceResultCode::PrerequisiteMissing);
+ const int64 BeforeSurveyReward=Service->RuntimeState.Money;
+ TestTrue(TEXT("Actual park survey report is accepted"),Send(TEXT("Quest_ParkSurvey"),EPDServiceType::QuestSubmit).IsSuccess());
+ TestEqual(TEXT("Park survey report pays once"),Service->RuntimeState.Money,BeforeSurveyReward+100);
+ TestFalse(TEXT("Survey report offers Hunter without accepting it"),Service->RuntimeState.AcceptedQuests.Contains(TEXT("Quest_Boss_CityHall")));
+ TestTrue(TEXT("Elio accepts the explicit Hunter request after the report"),Send(TEXT("Quest_Boss_CityHall"),EPDServiceType::QuestAccept).IsSuccess());
+ World->SetGameState(Raid);
  for(int32 Index=1;Index<Services.Num();++Index)
  {Services[Index]->RuntimeState.AcceptedQuests.AddUnique(TEXT("Quest_Boss_CityHall"));}
- TestTrue(TEXT("Actual park overlap automatically opens hunter quest"),Service->RuntimeState.AcceptedQuests.Contains(TEXT("Quest_Boss_CityHall")));
  auto* Boss=World->SpawnActorDeferred<APDHunter>(PlacedHunter->GetClass(),FTransform(FVector(0,2000,100)),nullptr,nullptr,ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
  if(!TestNotNull(TEXT("Spawn actual placed hunter Blueprint"),Boss))return false;
  Boss->AutoPossessAI=EAutoPossessAI::Disabled;
@@ -168,9 +175,8 @@ bool FPDQuestWorldCompletionTest::RunTest(const FString&)
  PDTestWorldUtils::AdvanceTimers(*World,0.1f);
  TestEqual(TEXT("Deferred death is processed once"),Service->GetObjectiveCount(TEXT("Quest_Boss_CityHall"),TEXT("BossKill")),1);
  Service->ResolveQuestRaid(RaidId,true,TEXT("RuinedCity"));
- TestTrue(TEXT("Park approach plus same-raid return completes round-trip"),Service->AreQuestGoalsMet(TEXT("Quest_ParkRoundTrip")));
  Move(FVector(100000,0,100));
- for(FName Id:{FName(TEXT("Quest_OpenSky")),FName(TEXT("Quest_OldWorkshop")),FName(TEXT("Quest_ParkSurvey")),FName(TEXT("Quest_ParkRoundTrip")),FName(TEXT("Quest_Boss_CityHall"))})
+ for(FName Id:{FName(TEXT("Quest_OpenSky")),FName(TEXT("Quest_OldWorkshop")),FName(TEXT("Quest_Boss_CityHall"))})
  {
   const int64 Money=Service->RuntimeState.Money;
   const int64 Reward=Quests->FindRow<FPDServiceQuestData>(Id,TEXT("Reward"))->RewardMoney;
