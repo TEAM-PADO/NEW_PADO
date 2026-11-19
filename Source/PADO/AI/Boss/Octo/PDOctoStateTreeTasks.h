@@ -1,0 +1,148 @@
+// 포함 기능
+// - 옥토 StateTree 상태 태스크(대기·추격·수색·귀환)와 전환 조건(Octo Has Target).
+// - 각 태스크가 자기 상태의 시작 동작·판단·종료 정리를 맡는다. 컨트롤러는 감지·표적·이동 서비스만 제공한다.
+// - 판단은 설정의 DecisionIntervalSeconds마다 한 번 한다. 현재 상태의 태스크만 판단하므로 감지 비용이 겹치지 않는다.
+// - 완료 규칙(ST_Octo 전환 연결 기준):
+//   Idle      : 끝나지 않는다. 교전을 시작하면 표적이 생기고 Octo Has Target 조건으로 Chase로 간다.
+//   Chase     : 표적을 잃으면 Succeeded → Search.
+//   Search    : 수색 시간을 채우면 Succeeded → Return. 재발견·유효 피격이면 표적이 생겨 Octo Has Target으로 Chase.
+//   Return    : 시작 위치에 도착해 귀환 초기화를 마치면 Succeeded → Idle. 재발견·유효 피격이면 Octo Has Target으로 Chase.
+//   Failed    : 컨트롤러·옥토가 없을 때만 나온다.
+// - 시험이 StateTree 실행 없이 같은 규칙을 돌릴 수 있도록 Begin/Step/End를 정적 함수로 둔다.
+#pragma once
+
+#include "CoreMinimal.h"
+#include "StateTreeConditionBase.h"
+#include "StateTreeTaskBase.h"
+#include "PDOctoStateTreeTasks.generated.h"
+
+class APDOctoAIController;
+
+USTRUCT()
+struct FPDOctoIdleTaskData
+{
+	GENERATED_BODY()
+	float DecisionElapsed = 0.0f;
+};
+
+/** 시작 위치 대기. 구역 안 플레이어를 보거나 그 플레이어에게 피격되면 교전을 시작한다. */
+USTRUCT(meta=(DisplayName="Octo Idle", Category="PADO|Boss|Octo"))
+struct PADO_API FPDOctoIdleTask : public FStateTreeTaskCommonBase
+{
+	GENERATED_BODY()
+	using FInstanceDataType = FPDOctoIdleTaskData;
+	FPDOctoIdleTask() { bShouldStateChangeOnReselect = false; }
+	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
+	virtual EStateTreeRunStatus EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
+	virtual EStateTreeRunStatus Tick(FStateTreeExecutionContext& Context, float DeltaTime) const override;
+
+	static void Begin(APDOctoAIController& Controller, FInstanceDataType& Data);
+	static EStateTreeRunStatus Step(APDOctoAIController& Controller, FInstanceDataType& Data, float StepSeconds);
+};
+
+USTRUCT()
+struct FPDOctoChaseTaskData
+{
+	GENERATED_BODY()
+	float DecisionElapsed = 0.0f;
+	/** 이 태스크의 판단 누적 시간. 재요청 대기에 쓴다. */
+	float TaskTime = 0.0f;
+	/** 이 시각 전에는 실패한 추격 이동을 다시 요청하지 않는다. */
+	float NextMoveTime = 0.0f;
+	/** 추격 이동을 요청했고 아직 그 종료를 처리하지 않았다. */
+	bool bMoveRequested = false;
+};
+
+/**
+ * 추격. 보이는 표적을 정지 거리까지 쫓고, 안이면 멈춰 주시한다(1단계에는 공격이 없다).
+ * 표적이 무효(기절·구역 이탈 등)이거나 가려지면 보이는 다른 유효 플레이어로 바꾸고, 없으면 마지막 목격 위치를 남기고 끝난다.
+ */
+USTRUCT(meta=(DisplayName="Octo Chase", Category="PADO|Boss|Octo"))
+struct PADO_API FPDOctoChaseTask : public FStateTreeTaskCommonBase
+{
+	GENERATED_BODY()
+	using FInstanceDataType = FPDOctoChaseTaskData;
+	FPDOctoChaseTask() { bShouldStateChangeOnReselect = false; }
+	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
+	virtual EStateTreeRunStatus EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
+	virtual EStateTreeRunStatus Tick(FStateTreeExecutionContext& Context, float DeltaTime) const override;
+
+	static void Begin(APDOctoAIController& Controller, FInstanceDataType& Data);
+	static EStateTreeRunStatus Step(APDOctoAIController& Controller, FInstanceDataType& Data, float StepSeconds);
+};
+
+USTRUCT()
+struct FPDOctoSearchTaskData
+{
+	GENERATED_BODY()
+	float DecisionElapsed = 0.0f;
+	/** 접근을 마친 뒤 흐른 수색 시간. 주변 이동 상태와 관계없이 흐른다. */
+	float SearchElapsed = 0.0f;
+	/** 마지막 목격 위치 접근을 마치고 주변 이동을 시작했다. */
+	bool bApproachDone = false;
+};
+
+/**
+ * 수색. 마지막 목격 위치로 간 뒤(이동이 끝나면 그 자리에서) 주변을 살피며 수색 시간을 센다.
+ * 보이는 유효 플레이어나 유효 피격이 있으면 그 플레이어를 표적으로 정한다(보이지 않는 플레이어 위치는 읽지 않는다).
+ */
+USTRUCT(meta=(DisplayName="Octo Search", Category="PADO|Boss|Octo"))
+struct PADO_API FPDOctoSearchTask : public FStateTreeTaskCommonBase
+{
+	GENERATED_BODY()
+	using FInstanceDataType = FPDOctoSearchTaskData;
+	FPDOctoSearchTask() { bShouldStateChangeOnReselect = false; }
+	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
+	virtual EStateTreeRunStatus EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
+	virtual EStateTreeRunStatus Tick(FStateTreeExecutionContext& Context, float DeltaTime) const override;
+	virtual void ExitState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
+
+	static void Begin(APDOctoAIController& Controller, FInstanceDataType& Data);
+	static EStateTreeRunStatus Step(APDOctoAIController& Controller, FInstanceDataType& Data, float StepSeconds);
+	static void End(APDOctoAIController& Controller);
+};
+
+USTRUCT()
+struct FPDOctoReturnTaskData
+{
+	GENERATED_BODY()
+	float DecisionElapsed = 0.0f;
+	float TaskTime = 0.0f;
+	float NextMoveTime = 0.0f;
+	bool bMoveRequested = false;
+};
+
+/**
+ * 귀환. 표적·마지막 목격 위치를 지우고 귀환 단계로 바꾼 뒤 시작 위치로 간다. 이동이 닿지 못하면 잠시 뒤 다시 요청한다.
+ * 같은 판단에서 재발견·유효 피격이 도착보다 먼저다. 도착하면 기반의 귀환 초기화(HP 회복·피해 참여 초기화·대기 단계)를 한다.
+ */
+USTRUCT(meta=(DisplayName="Octo Return", Category="PADO|Boss|Octo"))
+struct PADO_API FPDOctoReturnTask : public FStateTreeTaskCommonBase
+{
+	GENERATED_BODY()
+	using FInstanceDataType = FPDOctoReturnTaskData;
+	FPDOctoReturnTask() { bShouldStateChangeOnReselect = false; }
+	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
+	virtual EStateTreeRunStatus EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
+	virtual EStateTreeRunStatus Tick(FStateTreeExecutionContext& Context, float DeltaTime) const override;
+
+	static void Begin(APDOctoAIController& Controller, FInstanceDataType& Data);
+	static EStateTreeRunStatus Step(APDOctoAIController& Controller, FInstanceDataType& Data, float StepSeconds);
+};
+
+/** StateTree 컴파일러는 모든 노드에 인스턴스 데이터를 요구한다. 조건은 저장할 값이 없다. */
+USTRUCT()
+struct FPDOctoConditionData
+{
+	GENERATED_BODY()
+};
+
+/** 옥토에 유효한 현재 표적이 있다. 값만 읽는다. 대기·수색·귀환 → 추격 전환에 쓴다. */
+USTRUCT(meta=(DisplayName="Octo Has Target", Category="PADO|Boss|Octo"))
+struct PADO_API FPDOctoHasTargetCondition : public FStateTreeConditionCommonBase
+{
+	GENERATED_BODY()
+	using FInstanceDataType = FPDOctoConditionData;
+	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
+	virtual bool TestCondition(FStateTreeExecutionContext& Context) const override;
+};
