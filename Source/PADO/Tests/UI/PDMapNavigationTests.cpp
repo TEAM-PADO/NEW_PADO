@@ -67,8 +67,8 @@ bool FPDMapNavigationTest::RunTest(const FString&)
 	const auto Capture = [&](const TCHAR* Name, const FVector2D Size)
 	{
 		FString Directory;
-		if (!FParse::Value(FCommandLine::Get(),TEXT("PDMapNavigationCaptures="),Directory) || !FApp::CanEverRender()) return;
-		IFileManager::Get().MakeDirectory(*Directory,true);
+		const bool bExport = FParse::Value(FCommandLine::Get(),TEXT("PDMapNavigationCaptures="),Directory);
+		if (!FApp::CanEverRender()) return;
 #if WITH_EDITOR
 		FAssetCompilingManager::Get().FinishAllCompilation();
 #endif
@@ -77,6 +77,11 @@ bool FPDMapNavigationTest::RunTest(const FString&)
 		FWidgetRenderer Renderer(true);
 		auto* Target = FWidgetRenderer::CreateTargetFor(Size,TF_Bilinear,false);
 		Renderer.DrawWidget(Target,Slate,Size,0.f);FlushRenderingCommands();
+		// Authored panel geometry is required for input assertions even without image exports.
+		Screen->Viewport->UpdateMapGeometry(Geometry);
+		Screen->UpdateOutsideBlur(Geometry);
+		if (!bExport) return;
+		IFileManager::Get().MakeDirectory(*Directory,true);
 		Renderer.DrawWidget(Target,Slate,Size,0.f);FlushRenderingCommands();
 		TArray<FColor> Pixels;FReadSurfaceDataFlags Flags(RCM_UNorm);Flags.SetLinearToGamma(false);
 		if (!TestTrue(TEXT("Navigation preview pixels readable"),Target->GameThread_GetRenderTargetResource()->ReadPixels(Pixels,Flags))) return;
@@ -84,8 +89,6 @@ bool FPDMapNavigationTest::RunTest(const FString&)
 		const FImageView Image(Pixels.GetData(),FMath::RoundToInt(Size.X),FMath::RoundToInt(Size.Y),EGammaSpace::sRGB);
 		TestTrue(TEXT("Navigation preview exported"),FImageUtils::CompressImage(Bytes,TEXT("png"),Image) &&
 			FFileHelper::SaveArrayToFile(Bytes,*(Directory/(FString(Name)+TEXT(".png")))));
-		Screen->Viewport->UpdateMapGeometry(Geometry);
-		Screen->UpdateOutsideBlur(Geometry);
 	};
 	Capture(TEXT("PlayerFocus-1920"),{1920,1080});
 	const FVector2D Middle = Screen->Viewport->ViewOrigin+Screen->Viewport->ViewSize*.5;

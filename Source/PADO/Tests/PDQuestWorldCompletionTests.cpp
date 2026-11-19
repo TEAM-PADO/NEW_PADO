@@ -35,8 +35,18 @@ bool FPDQuestWorldCompletionTest::RunTest(const FString&)
  auto* Quests=LoadObject<UDataTable>(nullptr,TEXT("/Game/PADO/NPC/DT_ServiceQuests.DT_ServiceQuests"));
  auto* Targets=LoadObject<UDataTable>(nullptr,TEXT("/Game/PADO/NPC/DT_QuestTargets.DT_QuestTargets"));
  auto* NPCs=LoadObject<UDataTable>(nullptr,TEXT("/Game/PADO/NPC/DT_NPCs.DT_NPCs"));
- auto* Props=LoadObject<UWorld>(nullptr,TEXT("/Game/PADO/Levels/L_RaidJGE_ETC.L_RaidJGE_ETC"));
- auto* City=LoadObject<UWorld>(nullptr,TEXT("/Game/PADO/Levels/L_RaidJGE.L_RaidJGE"));
+ const TCHAR* PropsPath=TEXT("/Game/PADO/Levels/L_RaidJGE_ETC.L_RaidJGE_ETC");
+ const TCHAR* CityPath=TEXT("/Game/PADO/Levels/L_RaidJGE.L_RaidJGE");
+ const bool bPropsWasLoaded=FindObject<UWorld>(nullptr,PropsPath)!=nullptr;
+ const bool bCityWasLoaded=FindObject<UWorld>(nullptr,CityPath)!=nullptr;
+ auto* Props=LoadObject<UWorld>(nullptr,PropsPath);
+ auto* City=LoadObject<UWorld>(nullptr,CityPath);
+ // Map packages initialize world subsystems even without a play session. Own their cleanup.
+ ON_SCOPE_EXIT
+ {
+  if(City && !bCityWasLoaded)City->CleanupWorld();
+  if(Props && !bPropsWasLoaded)Props->CleanupWorld();
+ };
  if(!TestTrue(TEXT("Production quest tables and both authored map packages load"),Quests && Targets && NPCs && Props && City)) return false;
  TMap<FName,APDQuestVisitPoint*> AuthoredPoints;
  AActor* Chair=nullptr;AActor* RoofBuilding=nullptr;AActor* WorkshopBuilding=nullptr;APDHunter* PlacedHunter=nullptr;
