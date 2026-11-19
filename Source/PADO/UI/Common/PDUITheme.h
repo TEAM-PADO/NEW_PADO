@@ -12,6 +12,40 @@ class UTexture2D;
 class UCommonButtonStyle;
 class UStringTable;
 
+USTRUCT()
+struct FPDNPCTradeTheme
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, Category = "NPC Trade")
+	bool bEnabled = false;
+
+	UPROPERTY(EditAnywhere, Category = "NPC Trade", meta = (HideAlphaChannel))
+	FLinearColor DetailBackground = FLinearColor::Black;
+
+	UPROPERTY(EditAnywhere, Category = "NPC Trade")
+	FLinearColor DetailText = FLinearColor::White;
+
+	UPROPERTY(EditAnywhere, Category = "NPC Trade")
+	FLinearColor DetailSecondaryText = FLinearColor::White;
+
+	UPROPERTY(EditAnywhere, Category = "NPC Trade", meta = (HideAlphaChannel))
+	FLinearColor DetailLine = FLinearColor::Black;
+
+	UPROPERTY(EditAnywhere, Category = "NPC Trade", meta = (HideAlphaChannel))
+	FLinearColor SelectedOfferOutline = FLinearColor::White;
+
+	/** CommonUI styles keep the original brush geometry, padding, and sounds. */
+	UPROPERTY(EditAnywhere, Category = "NPC Trade")
+	TSubclassOf<UCommonButtonStyle> StationPurchaseButtonStyle;
+
+	UPROPERTY(EditAnywhere, Category = "NPC Trade")
+	TSubclassOf<UCommonButtonStyle> PurchaseButtonStyle;
+
+	UPROPERTY(EditAnywhere, Category = "NPC Trade")
+	TSubclassOf<UCommonButtonStyle> StationShopFilterStyle;
+};
+
 /**
  * 공통 디자인 값을 모아 둔 테마다. WBP의 Apply UI Theme을 켠 화면·부품만 자동 적용한다.
  * 기본 디자인과 크기·여백은 WBP가 소유한다. 테마를 켜도 자식 부품의 디자인은 그 부품이 결정한다.
@@ -106,6 +140,10 @@ public:
 	/** 버튼 모양(평소·올림·누름·비활성 그림과 여백)은 이 Common Button Style에서 바꾼다. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Button") TSubclassOf<UCommonButtonStyle> ButtonStyle;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Button") TSubclassOf<UCommonButtonStyle> AccentButtonStyle;
+
+	/** Shared color overrides for the NPC purchase UI. */
+	UPROPERTY(EditAnywhere, Category = "NPC Trade", meta = (ShowOnlyInnerProperties))
+	FPDNPCTradeTheme NPCTrade;
 
 	/** Hard reference also makes the menu's String Table discoverable during cooking. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Text") TObjectPtr<UStringTable> FrontEndTextTable;

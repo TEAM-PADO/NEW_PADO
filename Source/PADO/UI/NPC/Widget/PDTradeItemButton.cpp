@@ -80,6 +80,23 @@ void UPDTradeItemButton::SetMinimalOffer(bool bMinimal)
 	RefreshEntry();
 }
 
+void UPDTradeItemButton::SetOfferSelectionOutline(const FLinearColor& Color)
+{
+	if (auto* Selected = Cast<UImage>(GetWidgetFromName(TEXT("CatalogSelectedFill"))))
+	{
+		FSlateBrush Brush = Selected->GetBrush();
+		Brush.OutlineSettings.Color = Color.CopyWithNewOpacity(Brush.OutlineSettings.Color.GetSpecifiedColor().A);
+		Selected->SetBrush(Brush);
+	}
+	if (SelectionLine)
+	{
+		FSlateBrush Brush = SelectionLine->Background;
+		Brush.OutlineSettings.Color = Color.CopyWithNewOpacity(Brush.OutlineSettings.Color.GetSpecifiedColor().A);
+		Brush.TintColor = Color.CopyWithNewOpacity(Brush.TintColor.GetSpecifiedColor().A);
+		SelectionLine->SetBrush(Brush);
+	}
+}
+
 void UPDTradeItemButton::RefreshEntry()
 {
 	if (!ItemName || !ItemPrice || !ItemImage || !SelectionLine) return;

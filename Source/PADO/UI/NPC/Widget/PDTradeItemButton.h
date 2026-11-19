@@ -30,6 +30,7 @@ public:
 	void SetEmptySlot();
 	/** Shop tiles show their thumbnail and price; a missing thumbnail retains a readable name. */
 	void SetMinimalOffer(bool bMinimal = true);
+	void SetOfferSelectionOutline(const FLinearColor& Color);
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual void NativePreConstruct() override;
