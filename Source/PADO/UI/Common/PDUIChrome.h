@@ -6,6 +6,7 @@
 class UUserWidget;
 class UWidget;
 class UCommonButtonStyle;
+struct FSlateBrush;
 
 UENUM(BlueprintType)
 enum class EPDUIChromeColor : uint8
@@ -91,6 +92,7 @@ struct FPDUIChromeBindings
 	void Apply(UUserWidget& Widget) const;
 	static TSubclassOf<UCommonButtonStyle> ResolveButton(const UWidget& Widget, EPDUIChromeButton Role);
 	static FLinearColor ResolveColor(EPDUIChromeColor Role, const FLinearColor& Fallback, const UWidget* Widget = nullptr);
+	static void TintBrush(FSlateBrush& Brush, const FLinearColor* Fill, const FLinearColor* Outline);
 };
 
 /** Stateful strokes are separate from the brush used at rest. */

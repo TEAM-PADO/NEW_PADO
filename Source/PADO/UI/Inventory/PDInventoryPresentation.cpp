@@ -7,17 +7,7 @@
 #include "Components/EditableTextBox.h"
 #include "Components/TextBlock.h"
 #include "UI/Common/PDButtonBase.h"
-
-namespace
-{
-	void TintBrush(FSlateBrush& Brush, const FLinearColor* Fill, const FLinearColor* Outline)
-	{
-		if (Fill)
-			Brush.TintColor = Fill->CopyWithNewOpacity(Brush.TintColor.GetSpecifiedColor().A);
-		if (Outline)
-			Brush.OutlineSettings.Color = Outline->CopyWithNewOpacity(Brush.OutlineSettings.Color.GetSpecifiedColor().A);
-	}
-}
+#include "UI/Common/PDUIChrome.h"
 
 FLinearColor UPDInventoryPresentation::GetSelectionOutlineColor(const FLinearColor& Fallback) const
 {
@@ -47,7 +37,7 @@ void UPDInventoryPresentation::ApplyAppearance(UUserWidget& Widget) const
 				if (Value.bOverrideBrush || Fill || Outline)
 				{
 					FSlateBrush Brush = Value.bOverrideBrush ? Value.Brush : Border->Background;
-					TintBrush(Brush, Fill, Outline);
+					FPDUIChromeBindings::TintBrush(Brush, Fill, Outline);
 					Border->SetBrush(Brush);
 				}
 				if (Value.bOverrideBrushColor) Border->SetBrushColor(Value.BrushColor);
@@ -60,10 +50,10 @@ void UPDInventoryPresentation::ApplyAppearance(UUserWidget& Widget) const
 			{
 				// UE 5.8 Slate retains the argument address, so use the input widget's own style storage.
 				auto& Style = const_cast<FEditableTextBoxStyle&>(Search->GetWidgetStyle());
-				TintBrush(Style.BackgroundImageNormal, Fill, Outline);
-				TintBrush(Style.BackgroundImageHovered, Fill, Outline);
-				TintBrush(Style.BackgroundImageFocused, Fill, ChromeColors.Find(EPDInventoryChromeColor::Selection));
-				TintBrush(Style.BackgroundImageReadOnly, Fill, Outline);
+				FPDUIChromeBindings::TintBrush(Style.BackgroundImageNormal, Fill, Outline);
+				FPDUIChromeBindings::TintBrush(Style.BackgroundImageHovered, Fill, Outline);
+				FPDUIChromeBindings::TintBrush(Style.BackgroundImageFocused, Fill, ChromeColors.Find(EPDInventoryChromeColor::Selection));
+				FPDUIChromeBindings::TintBrush(Style.BackgroundImageReadOnly, Fill, Outline);
 				Search->SetWidgetStyle(Style);
 			}
 		}

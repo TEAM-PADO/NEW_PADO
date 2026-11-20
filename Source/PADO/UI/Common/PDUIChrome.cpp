@@ -21,12 +21,12 @@ namespace
 		if (const FLinearColor* Color = Theme.ChromeColors.Find(Role)) return Color;
 		return UPDUITheme::Get()->ChromeColors.Find(Role);
 	}
+}
 
-	void TintBrush(FSlateBrush& Brush, const FLinearColor* Fill, const FLinearColor* Outline)
-	{
-		if (Fill) Brush.TintColor = Fill->CopyWithNewOpacity(Brush.TintColor.GetSpecifiedColor().A);
-		if (Outline) Brush.OutlineSettings.Color = Outline->CopyWithNewOpacity(Brush.OutlineSettings.Color.GetSpecifiedColor().A);
-	}
+void FPDUIChromeBindings::TintBrush(FSlateBrush& Brush, const FLinearColor* Fill, const FLinearColor* Outline)
+{
+	if (Fill) Brush.TintColor = Fill->CopyWithNewOpacity(Brush.TintColor.GetSpecifiedColor().A);
+	if (Outline) Brush.OutlineSettings.Color = Outline->CopyWithNewOpacity(Brush.OutlineSettings.Color.GetSpecifiedColor().A);
 }
 
 TSubclassOf<UCommonButtonStyle> FPDUIChromeBindings::ResolveButton(const UWidget& Widget, EPDUIChromeButton Role)
