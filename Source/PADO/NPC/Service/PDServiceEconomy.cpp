@@ -48,7 +48,8 @@ FPDServiceResult UPDServiceComponent::ExecuteEconomy(const FPDServiceRequest& Re
 		{
 			const FPDItemInstance* Item = (Slot.bStash ? Inventory->GetStash() : Inventory->GetContainer()).FindBySlot(Slot.SlotIndex);
 			const int64 Key = static_cast<int64>(Slot.SlotIndex) * 2 + (Slot.bStash ? 1 : 0);
-			if (Slots.Contains(Key) || !Item || Item->InstanceId != Slot.InstanceId || Slot.Quantity <= 0 || Item->Quantity < Slot.Quantity)
+			if (Slots.Contains(Key) || !Item || Item->InstanceId != Slot.InstanceId || Slot.Quantity <= 0 || Item->Quantity < Slot.Quantity
+				|| (Request.bInventorySale && Item->ItemId != Request.TargetId))
 				return Fail(EPDServiceResultCode::NotOwned, TEXT("Sale slot identity/quantity changed"));
 			Slots.Add(Key);
 			const FPDServiceItemData* Row = Definitions.FindRef(Item->ItemId);

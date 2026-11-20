@@ -241,7 +241,7 @@ bool FPDInventorySaleRefreshTest::RunTest(const FString&)
 		Removal.Quantity = Quantity;
 		bool bDeliveredToStash = false;
 		TestEqual(TEXT("Service commits the sale"), C.Inventory->ServerApplyServiceTransaction(Sale, bDeliveredToStash), EPDItemContainerResult::Success);
-		Screen->EndInventorySale(FText::GetEmpty(), true);
+		Screen->EndInventorySale(FText::GetEmpty());
 		TestFalse(TEXT("Inventory accepts input again"), Screen->IsRequestPending());
 		Remaining -= Quantity;
 		const auto* Tile = FindTile();

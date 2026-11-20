@@ -134,6 +134,13 @@ FPDQuestEvaluation PDQuestEvaluation::Evaluate(const FName Id, const FPDServiceQ
 EPDQuestBlockReason UPDServiceComponent::GetServiceAvailability(const FName NpcId) const
 {
 	const auto* Controller = Cast<APDPlayerController>(GetOwner());
+	const auto* Commands = Controller ? Controller->GetInventoryCommandComponent() : nullptr;
+	return GetServiceAvailability(NpcId, Commands ? Cast<APDServiceNPC>(Commands->GetOpenedService()) : nullptr);
+}
+
+EPDQuestBlockReason UPDServiceComponent::GetServiceAvailability(const FName NpcId, const APDServiceNPC* NPC) const
+{
+	const auto* Controller = Cast<APDPlayerController>(GetOwner());
 	const auto* Station = GetWorld() ? GetWorld()->GetGameState<APDStationGameState>() : nullptr;
 	if (!Controller || !Station) return EPDQuestBlockReason::NotInStation;
 	const auto* Commands = Controller->GetInventoryCommandComponent();
@@ -141,8 +148,7 @@ EPDQuestBlockReason UPDServiceComponent::GetServiceAvailability(const FName NpcI
 	if (!Station->CanExchangeItems(Controller->PlayerState)) return EPDQuestBlockReason::NotInStation;
 	if (!Controller->IsSessionProfileReady()) return EPDQuestBlockReason::ProfileLoading;
 	if (!AllowsServiceByPersistence()) return EPDQuestBlockReason::ProgressLoading;
-	const auto* NPC = Commands ? Cast<APDServiceNPC>(Commands->GetOpenedService()) : nullptr;
-	if (!IsValid(NPC) || NPC->GetDataHandle().RowName != NpcId || !Commands->CanAccessService(*NPC))
+	if (!Commands || !IsValid(NPC) || NPC->GetDataHandle().RowName != NpcId || !Commands->CanAccessService(*NPC))
 		return EPDQuestBlockReason::VendorUnavailable;
 	return EPDQuestBlockReason::None;
 }

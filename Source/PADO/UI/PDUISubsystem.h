@@ -57,7 +57,6 @@ public:
 	bool OpenStationLoadoutReview(class UPDStationPrepWidget& Source, bool bReadyStep = true);
 	/** Temporarily overlays inventory while preserving the merchant screen and its state. */
 	bool OpenInventoryFromStationService(class UPDNPCTradeWidget& Screen);
-	void RefreshServiceScreen() { HandleOpenedServiceChanged(); }
 	void OpenStationQuest(FName NpcId,FName QuestId=NAME_None);
 	UFUNCTION(BlueprintCallable, Category="PADO|UI") bool OpenJournal(FName FocusRecord = NAME_None);
 	void RestoreStationServiceBookmark(FName NpcId,const FPDNPCMenuBookmark& Bookmark);

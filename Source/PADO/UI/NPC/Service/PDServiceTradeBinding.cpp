@@ -190,7 +190,6 @@ void UPDServiceTradeBinding::Submit(const FPDTradeRequest& Trade)
 		return;
 	}
 	PendingTrade = Trade.RequestId;
-	bLastRequestSucceeded = false;
 	PendingService = 0;
 	bHasResult = false;
 	const FPDServiceResult Receipt = Requests->RequestService(Request);
@@ -220,7 +219,6 @@ void UPDServiceTradeBinding::CompleteIfReady()
 	PendingTrade.Invalidate();
 	bHasResult = false;
 	const bool bDelivered = Model->CompleteRequest(CompletedTrade, PendingResult.IsSuccess(), UPDServiceViewModel::DescribeResult(PendingResult, this), Snapshot);
-	bLastRequestSucceeded = bDelivered && PendingResult.IsSuccess();
 	if (bDelivered) PDUIAudio::Play(NPC.Get(), PendingResult.IsSuccess() ? EPDUIFeedbackSound::ActionSuccess : EPDUIFeedbackSound::ActionFailure);
 	if (Inventory)
 	{

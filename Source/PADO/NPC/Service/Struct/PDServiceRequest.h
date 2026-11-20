@@ -47,4 +47,8 @@ struct PADO_API FPDServiceRequest
 	/** 판매할 칸입니다. 판매가 아니면 비웁니다. */
 	UPROPERTY(BlueprintReadOnly)
 	TArray<FPDServiceSlot> SourceSlots;
+
+	/** A single-stack sale from the station inventory, without opening an NPC screen. */
+	UPROPERTY(BlueprintReadOnly)
+	bool bInventorySale = false;
 };

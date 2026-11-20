@@ -707,7 +707,7 @@ void UPDInventoryScreenWidget::NativeConstruct()
 void UPDInventoryScreenWidget::NativeDestruct()
 {
 	QuickTransferPress.Reset();
-	EndInventorySale(FText::GetEmpty(), false);
+	EndInventorySale(FText::GetEmpty());
 	CloseQuantityDialog();
 	if (ViewModel) ViewModel->EndView(ViewSession);
 	ViewSession = 0;
@@ -733,7 +733,7 @@ void UPDInventoryScreenWidget::NativeOnActivated()
 void UPDInventoryScreenWidget::NativeOnDeactivated()
 {
 	QuickTransferPress.Reset();
-	EndInventorySale(FText::GetEmpty(), false);
+	EndInventorySale(FText::GetEmpty());
 	DepartureReadyAction.Unbind();
 	bDepartureReview = false;
 	if (auto* Bar = GetWidgetFromName(TEXT("DepartureReviewBar"))) Bar->SetVisibility(ESlateVisibility::Collapsed);
@@ -771,7 +771,7 @@ void UPDInventoryScreenWidget::NativeTick(const FGeometry& MyGeometry, const flo
 {
 	Super::NativeTick(MyGeometry, DeltaTime);
 	if (HasCurrentView()) ViewModel->Advance(DeltaTime);
-	AdvanceInventorySale(DeltaTime);
+	AdvanceInventorySale();
 	// Pending state gates commands, not the visual enabled state of the entire work area.
 	if (StashTabs) StashTabs->SetBulkStoreState(IsStashOpen(), !IsRequestPending() && GetInventory() && !GetInventory()->GetContainer().IsEmpty());
 	UpdateStashColumns(MyGeometry);

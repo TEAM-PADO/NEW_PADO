@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "NPC/Service/Struct/PDServiceResult.h"
 #include "PADO/Inventory/Struct/PDInventoryCommandStruct.h"
 #include "UI/PDActivatableWidget.h"
 #include "UI/Common/PDUIChrome.h"
@@ -25,9 +26,8 @@ class UPDLootContainerComponent;
 class UPDQuantityDialogWidget;
 class UPDStashPageTabsWidget;
 class UTextBlock;
-class APDServiceNPC;
-class UPDTradeViewModel;
-class UPDServiceTradeBinding;
+class UPDServiceRequestSubsystem;
+struct FPDServiceRequest;
 enum class EPDItemAction : uint8;
 
 /**
@@ -85,8 +85,6 @@ public:
 	/** Station inventory sale reuses the authoritative NPC trade endpoint. */
 	int64 GetInventorySaleUnitPrice(const FPDItemInstance& Item) const;
 	void RequestInventorySale(const FPDItemInstance& Item, int32 SlotIndex, bool bStash);
-	/** Allows the inventory to own its short-lived sale session without opening the NPC screen. */
-	bool OwnsInventorySaleSession(const APDServiceNPC* NPC) const;
 
 	// ── 끌어 놓기 ───────────────────────────────────────────────
 
@@ -249,21 +247,18 @@ private:
 #if WITH_DEV_AUTOMATION_TESTS
 	friend class FPDInventorySaleRefreshTest;
 #endif
-	APDServiceNPC* FindInventorySaleNPC() const;
 	void BeginInventorySale(const FPDItemInstance& Item, int32 SlotIndex, bool bStash, int32 Quantity);
-	void AdvanceInventorySale(float DeltaSeconds);
-	void EndInventorySale(const FText& Message, bool bRestoreStash);
-	UPROPERTY(Transient) TObjectPtr<UPDTradeViewModel> InventorySaleModel;
-	UPROPERTY(Transient) TObjectPtr<UPDServiceTradeBinding> InventorySaleBinding;
-	TWeakObjectPtr<APDServiceNPC> InventorySaleNPC;
-	TWeakObjectPtr<APDServiceNPC> InventorySalePreviousNPC;
-	FPDItemInstance InventorySaleItem;
-	int32 InventorySaleSlot = INDEX_NONE;
-	int32 InventorySaleQuantity = 0;
-	bool bInventorySaleStash = false;
+	bool HandlePreviousInventorySale(UPDServiceRequestSubsystem& Requests);
+	void ConfirmInventorySaleRetry(UPDServiceRequestSubsystem& Requests, int64 RequestId);
+	void SubmitInventorySale(UPDServiceRequestSubsystem& Requests, const FPDServiceRequest& Request);
+	UFUNCTION()
+	void HandleInventorySaleResult(const FPDServiceResult& Result);
+	void AdvanceInventorySale();
+	void EndInventorySale(const FText& Message);
+	TWeakObjectPtr<UPDServiceRequestSubsystem> InventorySaleRequests;
+	int64 InventorySaleRequestId = 0;
+	TOptional<FPDServiceResult> InventorySaleResult;
 	bool bInventorySalePending = false;
-	bool bInventorySaleSubmitted = false;
-	float InventorySaleElapsed = 0.f;
 	FSimpleDelegate DepartureReadyAction;
 	bool bDepartureReview = false;
 	void EnsureViewModel();

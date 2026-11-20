@@ -791,11 +791,6 @@ void UPDUISubsystem::HandleOpenedServiceChanged()
 {
 	UPDInventoryCommandComponent* Commands = ServiceCommands.Get();
 	const APDServiceNPC* NPC = Commands ? Cast<APDServiceNPC>(Commands->GetOpenedService()) : nullptr;
-	const auto* InventoryLayer = PrimaryLayout ? PrimaryLayout->GetLayerStack(EPDUILayer::GameMenu) : nullptr;
-	const auto* Inventory = InventoryLayer ? Cast<UPDInventoryScreenWidget>(InventoryLayer->GetActiveWidget()) : nullptr;
-	if (!Inventory && PrimaryLayout)
-		if (const auto* Overlay = PrimaryLayout->GetLayerStack(EPDUILayer::Overlay)) Inventory = Cast<UPDInventoryScreenWidget>(Overlay->GetActiveWidget());
-	if (Inventory && Inventory->OwnsInventorySaleSession(NPC)) return;
 	UPDNPCTradeWidget* Screen = ServiceScreen.Get();
 	if (Screen && Screen->IsActivated() && ServiceScreenNPC.Get() == NPC)
 	{

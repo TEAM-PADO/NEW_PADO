@@ -354,16 +354,22 @@ void UPDInventoryCommandComponent::RequestOpenStationService(const FName NpcId)
 
 void UPDInventoryCommandComponent::ServerOpenStationService_Implementation(const FName NpcId)
 {
-	if (NpcId.IsNone() || !GetWorld() || !GetWorld()->GetGameState<APDStationGameState>()) return;
+	if (auto* Target = FindStationMenuService(NpcId)) ServerOpenService(Target);
+}
+
+APDServiceNPC* UPDInventoryCommandComponent::FindStationMenuService(const FName NpcId) const
+{
+	auto* World = GetWorld();
+	if (NpcId.IsNone() || !World || !World->GetGameState<APDStationGameState>()) return nullptr;
 	APDServiceNPC* Target = nullptr;
-	for (TActorIterator<APDServiceNPC> It(GetWorld()); It; ++It)
+	for (TActorIterator<APDServiceNPC> It(World); It; ++It)
 	{
 		if (!It->ActorHasTag(TEXT("PD.Station.MenuService")) || It->GetDataHandle().RowName != NpcId) continue;
 		// Ambiguous authoring fails closed rather than selecting an arbitrary vendor.
-		if (Target) return;
+		if (Target) return nullptr;
 		Target = *It;
 	}
-	if (Target && CanAccessService(*Target)) ServerOpenService(Target);
+	return Target && CanAccessService(*Target) ? Target : nullptr;
 }
 
 UPDStashAccessComponent* UPDInventoryCommandComponent::FindServiceStash() const
