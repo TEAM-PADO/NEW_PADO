@@ -143,6 +143,7 @@ public:
 	static FText Text(const TCHAR* Key);
 	/** 네트워크 코어의 거절 사유 문장을 화면 문구로 바꾼다. 모르는 사유는 일반 안내로 바꾼다. 종료 저장 실패(ExitSave)는 따로 안내한다. */
 	static FText ReasonText(const FString& Reason, FName Request = NAME_None);
+	static FText LeaveFailureText(EPDSessionResultCode Code);
 	/** 스냅샷 참가자를 화면용 목록으로 바꾼다. 방장이 맨 앞에 온다. */
 	static TArray<FPDStationMemberView> BuildMembers(const FPDStationSnapshot& Snapshot, const APlayerState* LocalPlayerState);
 

@@ -103,6 +103,7 @@ public:
 	/** UI의 맵 공통 나가기 진입점입니다. 서버가 정거장 투표 또는 레이드 결과 규칙을 선택합니다. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|Game Flow")
 	void RequestLeaveSession();
+	bool CanRetryApprovedMenuReturn() const;
 	/** 서버 승인 후에만 호출합니다. 실패 시 같은 승인으로 재시도할 수 있습니다. */
 	void BeginApprovedMainMenuReturn();
 	/** 맵 누락을 저장·세션 파기 이전에 검사합니다. */

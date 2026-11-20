@@ -173,7 +173,10 @@ bool UPDUISubsystem::CanLeaveRaid() const
 	const APlayerController* Controller = World ? GetLocalPlayer()->GetPlayerController(World) : nullptr;
 	const APlayerState* PlayerState = Controller ? Controller->PlayerState.Get() : nullptr;
 	// 서버는 로딩 중과 진행 중에만 받는다. 이미 나가는 중이거나 방장이 레이드를 닫는 중이면 다시 보내지 않는다.
-	return Raid && PlayerState && !bRaidLeavePending && !Raid->HasMatchEnded() && !Raid->IsPlayerExiting(PlayerState);
+	if (!Raid || !PlayerState || bRaidLeavePending) return false;
+	const auto* Instance = GetLocalPlayer()->GetGameInstance();
+	const auto* Flow = Instance ? Instance->GetSubsystem<UPDGameFlowSubsystem>() : nullptr;
+	return (Flow && Flow->CanRetryApprovedMenuReturn()) || (!Raid->HasMatchEnded() && !Raid->IsPlayerExiting(PlayerState));
 }
 
 void UPDUISubsystem::PresentRaidResult(bool bExtracted, bool bPartyResolved)
@@ -480,12 +483,13 @@ bool UPDUISubsystem::RequestLeaveRaid()
 	{
 		return false;
 	}
-	if (APDPlayerController* Previous = RaidLeaveController.Get())
+	if (!Flow->CanRetryApprovedMenuReturn())
 	{
-		Previous->OnStationRequestResult.RemoveDynamic(this, &ThisClass::HandleRaidLeaveResult);
+		RaidLeaveController = Controller;
+		Controller->OnStationRequestResult.AddUniqueDynamic(this, &ThisClass::HandleRaidLeaveResult);
 	}
-	RaidLeaveController = Controller;
-	Controller->OnStationRequestResult.AddUniqueDynamic(this, &ThisClass::HandleRaidLeaveResult);
+	RaidLeaveFlow = Flow;
+	Flow->OnFlowFailureDetailed.AddUniqueDynamic(this, &ThisClass::HandleRaidLeaveFlowFailure);
 	bRaidLeavePending = true;
 	// 가이드의 통합 나가기다. 레이드면 서버가 개인 이탈(방장은 레이드 종료)을 판정하고, 승인 뒤 복귀 재시도도 맡는다.
 	Flow->RequestLeaveSession();
@@ -495,7 +499,7 @@ bool UPDUISubsystem::RequestLeaveRaid()
 void UPDUISubsystem::HandleRaidLeaveResult(const FName Request, const bool bSuccess, const FString& Reason)
 {
 	static const FName LeaveRaidRequest(TEXT("LeaveRaid"));
-	if (Request != LeaveRaidRequest)
+	if (!bRaidLeavePending || Request != LeaveRaidRequest)
 	{
 		return;
 	}
@@ -509,9 +513,31 @@ void UPDUISubsystem::HandleRaidLeaveResult(const FName Request, const bool bSucc
 		// 승인되면 서버가 결과를 확정하고 개인 거점으로 보낸다. 이동하면 메뉴가 함께 사라진다.
 		return;
 	}
-	bRaidLeavePending = false;
+	ResetRaidLeaveRequest();
 	UE_LOG(LogPDUI, Log, TEXT("Raid leave rejected: %s"), *Reason);
 	NotifyGameExitFailed(UPDStationViewModel::ReasonText(Reason, Request).ToString());
+}
+
+void UPDUISubsystem::HandleRaidLeaveFlowFailure(const FPDSessionOperationResult& Result)
+{
+	const auto* Flow = RaidLeaveFlow.Get();
+	if (!bRaidLeavePending || !Flow || !Result.RequestId.IsValid() || Result.RequestId != Flow->GetActiveRequestId()
+		|| (Result.Operation != EPDSessionOperation::Leave && Result.Operation != EPDSessionOperation::ReturnToMenu)
+		|| Result.Code == EPDSessionResultCode::None || Result.Code == EPDSessionResultCode::Success) return;
+
+	ResetRaidLeaveRequest();
+	NotifyGameExitFailed(UPDStationViewModel::LeaveFailureText(Result.Code).ToString());
+}
+
+void UPDUISubsystem::ResetRaidLeaveRequest()
+{
+	if (auto* Controller = RaidLeaveController.Get())
+		Controller->OnStationRequestResult.RemoveDynamic(this, &ThisClass::HandleRaidLeaveResult);
+	if (auto* Flow = RaidLeaveFlow.Get())
+		Flow->OnFlowFailureDetailed.RemoveDynamic(this, &ThisClass::HandleRaidLeaveFlowFailure);
+	RaidLeaveController.Reset();
+	RaidLeaveFlow.Reset();
+	bRaidLeavePending = false;
 }
 
 UPDConfirmDialogWidget* UPDUISubsystem::ShowConfirmDialog(FPDConfirmDialogArgs Args)
@@ -542,8 +568,7 @@ void UPDUISubsystem::HandlePostLoadMap(UWorld* LoadedWorld)
 		return;
 	}
 	// 맵이 바뀌면 지난 맵의 레이드 나가기 대기는 끝났다.
-	bRaidLeavePending = false;
-	RaidLeaveController.Reset();
+	ResetRaidLeaveRequest();
 	APlayerController* PlayerController = LocalPlayer && LoadedWorld ? LocalPlayer->GetPlayerController(LoadedWorld) : nullptr;
 	if (!PlayerController)
 	{
@@ -917,6 +942,7 @@ void UPDUISubsystem::HandleServiceScreenDeactivated(TWeakObjectPtr<UPDNPCTradeWi
 
 void UPDUISubsystem::DestroyPrimaryLayout()
 {
+	ResetRaidLeaveRequest();
 	if (GameMenuInputProcessor && FSlateApplication::IsInitialized())
 	{
 		FSlateApplication::Get().UnregisterInputPreProcessor(GameMenuInputProcessor);

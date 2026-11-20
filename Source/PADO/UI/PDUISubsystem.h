@@ -9,6 +9,7 @@
 
 class APDPlayerController;
 class APlayerController;
+class UPDGameFlowSubsystem;
 class UCommonActivatableWidget;
 class UPDConfirmDialogWidget;
 class UInputMappingContext;
@@ -16,6 +17,7 @@ class UPDPrimaryLayoutWidget;
 class UPDRaidResultWidget;
 class UPDViewModelBase;
 class IInputProcessor;
+struct FPDSessionOperationResult;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDGameExitRequested, bool, bQuitApplication);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDGameExitFailed, const FString&, Error);
@@ -140,7 +142,11 @@ private:
 	bool RequestLeaveRaid();
 	UFUNCTION()
 	void HandleRaidLeaveResult(FName Request, bool bSuccess, const FString& Reason);
+	UFUNCTION()
+	void HandleRaidLeaveFlowFailure(const FPDSessionOperationResult& Result);
+	void ResetRaidLeaveRequest();
 	TWeakObjectPtr<APDPlayerController> RaidLeaveController;
+	TWeakObjectPtr<UPDGameFlowSubsystem> RaidLeaveFlow;
 	/** 레이드 나가기를 보냈고 아직 이동하지 않았다. 같은 요청을 다시 보내지 않게 한다. */
 	bool bRaidLeavePending = false;
 	TWeakObjectPtr<UPDRaidResultWidget> RaidResultWidget;

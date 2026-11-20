@@ -179,10 +179,11 @@ bool UPDStationViewModel::CanToggleReady() const
 
 bool UPDStationViewModel::CanLeaveStation() const
 {
-	if (!bInStation || bRequestPending)
+	if (!bInStation || bRequestPending || bExitRequested)
 	{
 		return false;
 	}
+	if (const auto* Flow = BoundFlow.Get(); Flow && Flow->CanRetryApprovedMenuReturn()) return true;
 	// 방장의 나가기는 종료 투표 시작이다. 일반 참가자는 투표 중에도 혼자 나갈 수 있고 서버가 투표 대상에서 뺀다.
 	return bLocalHost ? CanStartExitVote() : Phase == EPDStationPhase::StationOpen && !bLocalLeaving;
 }
@@ -318,10 +319,11 @@ bool UPDStationViewModel::RequestLeaveStation()
 	}
 	bRequestPending = true;
 	// 방장은 투표만 시작하고 아직 떠나지 않는다. 승인되면 서버가 모두를 함께 돌려보낸다.
-	bExitRequested = !bLocalHost;
+	auto* Flow = BoundFlow.Get();
+	bExitRequested = !bLocalHost || (Flow && Flow->CanRetryApprovedMenuReturn());
 	NoticeText = FText::GetEmpty();
 	// 가이드의 통합 나가기다. 승인 뒤 이동이 실패했으면 같은 승인으로 복귀를 다시 시도한다.
-	if (UPDGameFlowSubsystem* Flow = BoundFlow.Get())
+	if (Flow)
 	{
 		Flow->RequestLeaveSession();
 	}
@@ -467,8 +469,19 @@ void UPDStationViewModel::HandleFlowFailureDetailed(const FPDSessionOperationRes
 		|| Result.Code == EPDSessionResultCode::None || Result.Code == EPDSessionResultCode::Success) return;
 	bExitRequested = false;
 	bRequestPending = false;
+	NoticeText = LeaveFailureText(Result.Code);
+	UE_LOG(LogPDUI, Log, TEXT("Station GameFlow failure %s/%s Request=%s: %s"),
+		*UEnum::GetValueAsString(Result.Operation), *UEnum::GetValueAsString(Result.Code),
+		*Result.RequestId.ToString(), *Result.Error);
+	if (auto* Player = GetOwningLocalPlayer())
+		if (auto* UI = Player->GetSubsystem<UPDUISubsystem>()) UI->NotifyGameExitFailed(NoticeText.ToString());
+	OnStationViewChanged.Broadcast();
+}
+
+FText UPDStationViewModel::LeaveFailureText(const EPDSessionResultCode Code)
+{
 	const TCHAR* Key = TEXT("Station.Reason.Unknown");
-	switch (Result.Code)
+	switch (Code)
 	{
 	case EPDSessionResultCode::OperationInProgress: Key = TEXT("Station.Reason.SessionBusy"); break;
 	case EPDSessionResultCode::InvalidMapConfiguration: Key = TEXT("Station.Reason.BaseUnavailable"); break;
@@ -479,15 +492,12 @@ void UPDStationViewModel::HandleFlowFailureDetailed(const FPDSessionOperationRes
 	case EPDSessionResultCode::NotHost: Key = TEXT("Station.Reason.NotHost"); break;
 	default: break;
 	}
-	NoticeText = Text(Key);
-	UE_LOG(LogPDUI, Log, TEXT("Station GameFlow failure %s/%s Request=%s: %s"),
-		*UEnum::GetValueAsString(Result.Operation), *UEnum::GetValueAsString(Result.Code),
-		*Result.RequestId.ToString(), *Result.Error);
-	OnStationViewChanged.Broadcast();
+	return Text(Key);
 }
 
 void UPDStationViewModel::Unbind()
 {
+	bExitRequested = false;
 	ResetDeparture();
 	bDepartureStartPending = false;
 	ResetSelection();
