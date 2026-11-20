@@ -1,0 +1,462 @@
+#include "PDOctoStateTreeTasks.h"
+
+#include "PDOcto.h"
+#include "PDOctoAIController.h"
+#include "PDOctoAttackComponent.h"
+#include "PDOctoConfigData.h"
+#include "PADO/AI/Components/PDAISearchSweepComponent.h"
+#include "PADO/AI/Components/PDAITargetSensingComponent.h"
+#include "StateTreeExecutionContext.h"
+
+namespace PDOctoStateTree
+{
+	/** 컨텍스트 오너가 판단할 수 있는 옥토 컨트롤러면 돌려준다. 정지 판단(사망·레이드 종료)도 여기서 한다. */
+	APDOctoAIController* GetActiveController(FStateTreeExecutionContext& Context)
+	{
+		APDOctoAIController* Controller = Cast<APDOctoAIController>(Context.GetOwner());
+		return IsValid(Controller) && Controller->CanAct() ? Controller : nullptr;
+	}
+
+	/** 판단 간격이 찼으면 누적 시간을 판단 한 번의 경과로 돌려준다. */
+	bool ConsumeDecision(float& Elapsed, const float DeltaTime, const float Interval, float& OutStep)
+	{
+		Elapsed += DeltaTime;
+		if (Elapsed < Interval) return false;
+		OutStep = Elapsed;
+		Elapsed = 0.0f;
+		return true;
+	}
+
+	/**
+	 * 끝난 이동을 재요청 대기로 바꾸고, 대기가 지났으면 다시 요청한다(추격·귀환 공용).
+	 * 도착으로 끝난 이동은 대기 없이 다음 요청을 허용한다.
+	 */
+	void UpdateRetryMove(APDOctoAIController& Controller, float& TaskTime, float& NextMoveTime, bool& bMoveRequested,
+		const float StepSeconds, const float RetrySeconds, const TFunctionRef<void()> RequestMove)
+	{
+		TaskTime += StepSeconds;
+		if (!Controller.IsMoveEnded()) return;
+		if (bMoveRequested)
+		{
+			bMoveRequested = false;
+			if (!Controller.DidMoveReachGoal()) NextMoveTime = TaskTime + RetrySeconds;
+		}
+		if (TaskTime < NextMoveTime) return;
+		RequestMove();
+		bMoveRequested = true;
+		// 요청 즉시 실패했으면 다음 판단부터 대기한다.
+		if (Controller.IsMoveEnded() && !Controller.DidMoveReachGoal())
+		{
+			bMoveRequested = false;
+			NextMoveTime = TaskTime + RetrySeconds;
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Idle
+
+void FPDOctoIdleTask::Begin(APDOctoAIController& Controller, FInstanceDataType& Data)
+{
+	Data = FInstanceDataType();
+	Controller.ClearTarget();
+}
+
+EStateTreeRunStatus FPDOctoIdleTask::Step(APDOctoAIController& Controller, FInstanceDataType& Data, const float StepSeconds)
+{
+	// 레이드 초기화 전이면 단서를 남겨 두지 않는다(초기화 뒤 오래된 피격으로 교전하지 않는다).
+	if (!Controller.CanEngage())
+	{
+		Controller.ClearEngageClues();
+		return EStateTreeRunStatus::Running;
+	}
+	if (AActor* Found = Controller.FindEngageTarget(StepSeconds)) Controller.Engage(Found);
+	return EStateTreeRunStatus::Running;
+}
+
+EStateTreeRunStatus FPDOctoIdleTask::EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
+{
+	APDOctoAIController* Controller = PDOctoStateTree::GetActiveController(Context);
+	if (!Controller) return Cast<APDOctoAIController>(Context.GetOwner()) ? EStateTreeRunStatus::Running : EStateTreeRunStatus::Failed;
+	Begin(*Controller, Context.GetInstanceData(*this));
+	return EStateTreeRunStatus::Running;
+}
+
+EStateTreeRunStatus FPDOctoIdleTask::Tick(FStateTreeExecutionContext& Context, const float DeltaTime) const
+{
+	APDOctoAIController* Controller = PDOctoStateTree::GetActiveController(Context);
+	if (!Controller) return EStateTreeRunStatus::Running;
+	FInstanceDataType& Data = Context.GetInstanceData(*this);
+	float StepSeconds = 0.0f;
+	if (!PDOctoStateTree::ConsumeDecision(Data.DecisionElapsed, DeltaTime, Controller->GetConfig().DecisionIntervalSeconds, StepSeconds))
+	{
+		return EStateTreeRunStatus::Running;
+	}
+	return Step(*Controller, Data, StepSeconds);
+}
+
+// ---------------------------------------------------------------------------
+// Chase
+
+void FPDOctoChaseTask::Begin(APDOctoAIController& Controller, FInstanceDataType& Data)
+{
+	Data = FInstanceDataType();
+}
+
+EStateTreeRunStatus FPDOctoChaseTask::Step(APDOctoAIController& Controller, FInstanceDataType& Data, const float StepSeconds)
+{
+	const UPDOctoConfigData& Config = Controller.GetConfig();
+	AActor* Target = Controller.GetCurrentTarget();
+	// 무효 표적(기절·사망·탈출·구역 이탈)이거나 가려졌으면 보이는 다른 유효 플레이어로 바꾼다.
+	// 1단계 표적 규칙은 가장 가까운 플레이어다(최근 공격자·유지 시간 규칙은 다인전 단계에서 더한다).
+	const bool bTargetVisible = Controller.HasCombatTarget() && Controller.GetVisibleTargets().Contains(Target);
+	if (!bTargetVisible)
+	{
+		if (AActor* Next = Controller.SelectNearestVisible())
+		{
+			Controller.SetCurrentTarget(Next);
+			Target = Next;
+		}
+		else
+		{
+			// 마지막 목격 위치(마지막으로 본 순간의 위치)부터 수색한다.
+			Controller.GetTargetSensing()->MarkTargetLost();
+			Controller.StopOwnMove();
+			Controller.ClearTarget();
+			return EStateTreeRunStatus::Succeeded;
+		}
+	}
+	else
+	{
+		Controller.SetCurrentTarget(Target);
+	}
+
+	const APDOcto* Octo = Controller.GetOcto();
+	// 표면 거리 기준이다(액터 추적 이동의 도착 거리와 같은 기준). 몸이 커져도 정지 간격이 유지된다.
+	if (Octo->GetSurfaceDistance2D(*Target) <= Config.ChaseStopDistance)
+	{
+		// 정지 거리 안이면 멈춰 주시한다. 다음 이동은 대기 없이 요청할 수 있다.
+		if (!Controller.IsMoveEnded()) Controller.StopOwnMove();
+		Data.bMoveRequested = false;
+		Data.NextMoveTime = 0.0f;
+		Data.TaskTime += StepSeconds;
+		return EStateTreeRunStatus::Running;
+	}
+	// 같은 표적을 향한 진행 중 이동은 다시 요청하지 않는다(액터 추적 이동이 표적을 따라간다).
+	// 다른 표적을 향하던 이동은 멈추고 재요청 대기 없이 바로 새 표적으로 출발한다.
+	if (!Controller.IsMoveEnded() && Controller.GetMoveGoalActor() != Target)
+	{
+		Controller.StopOwnMove();
+		Data.bMoveRequested = false;
+		Data.NextMoveTime = 0.0f;
+	}
+	PDOctoStateTree::UpdateRetryMove(Controller, Data.TaskTime, Data.NextMoveTime, Data.bMoveRequested, StepSeconds,
+		Config.ChaseRetrySeconds, [&Controller, Target, &Config]()
+		{
+			Controller.MoveToGoal(Target->GetActorLocation(), Config.ChaseStopDistance, Target);
+		});
+	return EStateTreeRunStatus::Running;
+}
+
+EStateTreeRunStatus FPDOctoChaseTask::EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
+{
+	APDOctoAIController* Controller = PDOctoStateTree::GetActiveController(Context);
+	if (!Controller) return Cast<APDOctoAIController>(Context.GetOwner()) ? EStateTreeRunStatus::Running : EStateTreeRunStatus::Failed;
+	FInstanceDataType& Data = Context.GetInstanceData(*this);
+	Begin(*Controller, Data);
+	// 진입 판단을 바로 한 번 해 표적 쪽으로 출발한다.
+	return Step(*Controller, Data, 0.0f);
+}
+
+EStateTreeRunStatus FPDOctoChaseTask::Tick(FStateTreeExecutionContext& Context, const float DeltaTime) const
+{
+	APDOctoAIController* Controller = PDOctoStateTree::GetActiveController(Context);
+	if (!Controller) return EStateTreeRunStatus::Running;
+	FInstanceDataType& Data = Context.GetInstanceData(*this);
+	float StepSeconds = 0.0f;
+	if (!PDOctoStateTree::ConsumeDecision(Data.DecisionElapsed, DeltaTime, Controller->GetConfig().DecisionIntervalSeconds, StepSeconds))
+	{
+		return EStateTreeRunStatus::Running;
+	}
+	return Step(*Controller, Data, StepSeconds);
+}
+
+// ---------------------------------------------------------------------------
+// Search
+
+void FPDOctoSearchTask::Begin(APDOctoAIController& Controller, FInstanceDataType& Data)
+{
+	Data = FInstanceDataType();
+	Controller.ClearTarget();
+	const UPDAITargetSensingComponent* Sensing = Controller.GetTargetSensing();
+	if (Sensing->HasLastSeenLocation())
+	{
+		Controller.MoveToGoal(Sensing->GetLastSeenLocation(), Controller.GetConfig().SearchAcceptanceRadius);
+	}
+	else
+	{
+		// 단서가 없으면 이동하지 않은 것으로 보고 현재 자리에서 살핀다.
+		Controller.StopOwnMove();
+	}
+}
+
+EStateTreeRunStatus FPDOctoSearchTask::Step(APDOctoAIController& Controller, FInstanceDataType& Data, const float StepSeconds)
+{
+	// 보이는 유효 플레이어가 먼저, 없으면 유효 피격의 공격자. 표적이 생기면 Octo Has Target 조건이 추격으로 보낸다.
+	AActor* Found = Controller.SelectNearestVisible();
+	if (!Found) Found = Controller.ConsumePendingAttacker();
+	if (Found)
+	{
+		Controller.SetCurrentTarget(Found);
+		return EStateTreeRunStatus::Running;
+	}
+
+	const UPDOctoConfigData& Config = Controller.GetConfig();
+	if (!Data.bApproachDone)
+	{
+		// 이동이 실패·중단되면 더 다가가지 못한 자리에서 살핀다. 마지막 목격 위치는 표적 캡슐 중심이므로 캡슐 중심으로 비교한다.
+		const UPDAITargetSensingComponent* Sensing = Controller.GetTargetSensing();
+		const bool bArrived = Controller.IsMoveEnded() || (Sensing->HasLastSeenLocation()
+			&& Controller.IsSameFloorNear(Controller.GetOcto()->GetActorLocation(), Sensing->GetLastSeenLocation(), Config.SearchAcceptanceRadius));
+		if (!bArrived) return EStateTreeRunStatus::Running;
+		Data.bApproachDone = true;
+		// 중심은 접근을 마친 발밑으로 고정한다. 접근 이동이 아직 진행 중이면 컴포넌트가 그 이동이 끝난 뒤 주변 이동을 요청한다.
+		Controller.GetSearchSweep()->BeginSearch(Controller.GetOcto()->GetNavAgentLocation());
+	}
+	// 수색 시간은 접근을 마친 판단부터 이동·실패·재시도와 관계없이 흐른다.
+	Data.SearchElapsed += StepSeconds;
+	if (Data.SearchElapsed >= Config.SearchSeconds) return EStateTreeRunStatus::Succeeded;
+	Controller.GetSearchSweep()->UpdateSearch(StepSeconds);
+	return EStateTreeRunStatus::Running;
+}
+
+void FPDOctoSearchTask::End(APDOctoAIController& Controller)
+{
+	// 수색 이동·속도만 정리한다. 다음 상태(추격·귀환)의 이동 요청은 그 상태가 낸다.
+	Controller.GetSearchSweep()->EndSearch();
+}
+
+EStateTreeRunStatus FPDOctoSearchTask::EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
+{
+	APDOctoAIController* Controller = PDOctoStateTree::GetActiveController(Context);
+	if (!Controller) return Cast<APDOctoAIController>(Context.GetOwner()) ? EStateTreeRunStatus::Running : EStateTreeRunStatus::Failed;
+	Begin(*Controller, Context.GetInstanceData(*this));
+	return EStateTreeRunStatus::Running;
+}
+
+EStateTreeRunStatus FPDOctoSearchTask::Tick(FStateTreeExecutionContext& Context, const float DeltaTime) const
+{
+	APDOctoAIController* Controller = PDOctoStateTree::GetActiveController(Context);
+	if (!Controller) return EStateTreeRunStatus::Running;
+	FInstanceDataType& Data = Context.GetInstanceData(*this);
+	float StepSeconds = 0.0f;
+	if (!PDOctoStateTree::ConsumeDecision(Data.DecisionElapsed, DeltaTime, Controller->GetConfig().DecisionIntervalSeconds, StepSeconds))
+	{
+		return EStateTreeRunStatus::Running;
+	}
+	return Step(*Controller, Data, StepSeconds);
+}
+
+void FPDOctoSearchTask::ExitState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
+{
+	if (APDOctoAIController* Controller = Cast<APDOctoAIController>(Context.GetOwner())) End(*Controller);
+}
+
+// ---------------------------------------------------------------------------
+// Return
+
+void FPDOctoReturnTask::Begin(APDOctoAIController& Controller, FInstanceDataType& Data)
+{
+	Data = FInstanceDataType();
+	Controller.ClearTarget();
+	Controller.GetTargetSensing()->ClearLastSeen();
+	APDOcto* Octo = Controller.GetOcto();
+	Octo->SetEncounterPhase(EPDBossEncounterPhase::Returning);
+	Controller.MoveToGoal(Octo->GetHomeLocation(), Controller.GetConfig().HomeAcceptanceRadius);
+	Data.bMoveRequested = true;
+}
+
+EStateTreeRunStatus FPDOctoReturnTask::Step(APDOctoAIController& Controller, FInstanceDataType& Data, const float StepSeconds)
+{
+	// 재발견·유효 피격이 도착보다 먼저다. 교전 단계로 바꾸고 표적을 정한다.
+	if (AActor* Found = Controller.FindEngageTarget(StepSeconds))
+	{
+		if (Controller.Engage(Found)) return EStateTreeRunStatus::Running;
+	}
+	APDOcto* Octo = Controller.GetOcto();
+	const UPDOctoConfigData& Config = Controller.GetConfig();
+	// 귀환 완료는 실제 시작 위치까지의 거리로만 판정한다. 이동 성공 알림은 부분 경로 끝일 수 있다.
+	if (Controller.IsSameFloorNear(Octo->GetNavAgentLocation(), Octo->GetHomeLocation(), Config.HomeAcceptanceRadius))
+	{
+		Controller.StopOwnMove();
+		Octo->SetActorRotation(Octo->GetHomeRotation());
+		Controller.SetControlRotation(Octo->GetHomeRotation());
+		// 기반의 귀환 초기화: HP 회복(bRestoreHealthOnReturn), 피해 참여 초기화, 대기 단계. 옥토 전용 상태 초기화는 이후 단계에서 더한다.
+		Octo->ResetEncounterAtHome();
+		Controller.ClearEngageClues();
+		return EStateTreeRunStatus::Succeeded;
+	}
+	PDOctoStateTree::UpdateRetryMove(Controller, Data.TaskTime, Data.NextMoveTime, Data.bMoveRequested, StepSeconds,
+		Config.ReturnRetrySeconds, [&Controller, Octo, &Config]()
+		{
+			Controller.MoveToGoal(Octo->GetHomeLocation(), Config.HomeAcceptanceRadius);
+		});
+	return EStateTreeRunStatus::Running;
+}
+
+EStateTreeRunStatus FPDOctoReturnTask::EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
+{
+	APDOctoAIController* Controller = PDOctoStateTree::GetActiveController(Context);
+	if (!Controller) return Cast<APDOctoAIController>(Context.GetOwner()) ? EStateTreeRunStatus::Running : EStateTreeRunStatus::Failed;
+	Begin(*Controller, Context.GetInstanceData(*this));
+	return EStateTreeRunStatus::Running;
+}
+
+EStateTreeRunStatus FPDOctoReturnTask::Tick(FStateTreeExecutionContext& Context, const float DeltaTime) const
+{
+	APDOctoAIController* Controller = PDOctoStateTree::GetActiveController(Context);
+	if (!Controller) return EStateTreeRunStatus::Running;
+	FInstanceDataType& Data = Context.GetInstanceData(*this);
+	float StepSeconds = 0.0f;
+	if (!PDOctoStateTree::ConsumeDecision(Data.DecisionElapsed, DeltaTime, Controller->GetConfig().DecisionIntervalSeconds, StepSeconds))
+	{
+		return EStateTreeRunStatus::Running;
+	}
+	return Step(*Controller, Data, StepSeconds);
+}
+
+// ---------------------------------------------------------------------------
+// Melee
+
+bool FPDOctoMeleeTask::Begin(APDOctoAIController& Controller)
+{
+	// 추격 이동을 멈추고 근접을 시작한다. 진행·판정·타이머는 공격 컴포넌트가 맡는다.
+	Controller.StopOwnMove();
+	UPDOctoAttackComponent* Attack = Controller.GetOcto()->GetAttack();
+	if (!Attack) return false;
+	// 돌진 정상 종료 뒤 예약된 연계 대상이 있으면 그 대상을 표적·주시로 삼는다(공격 사이의 표적 변경, D07·D10).
+	if (AActor* Combo = Attack->GetPendingComboTarget(); Combo && Controller.IsEligibleTarget(Combo))
+	{
+		Controller.SetCurrentTarget(Combo);
+		return Attack->StartMelee(Combo);
+	}
+	return Controller.HasCombatTarget() && Attack->StartMelee(Controller.GetCurrentTarget());
+}
+
+// ---------------------------------------------------------------------------
+// Charge
+
+bool FPDOctoChargeTask::Begin(APDOctoAIController& Controller)
+{
+	// 추격 이동을 멈추고 현재 표적에게 돌진을 시작한다. 진행·이동·판정은 공격 컴포넌트가 맡는다.
+	Controller.StopOwnMove();
+	UPDOctoAttackComponent* Attack = Controller.GetOcto()->GetAttack();
+	return Attack && Controller.HasCombatTarget() && Attack->StartCharge(Controller.GetCurrentTarget());
+}
+
+EStateTreeRunStatus FPDOctoChargeTask::Step(const APDOctoAIController& Controller)
+{
+	UPDOctoAttackComponent* Attack = Controller.GetOcto() ? Controller.GetOcto()->GetAttack() : nullptr;
+	if (!Attack) return EStateTreeRunStatus::Failed;
+	if (Attack->IsAttacking()) return EStateTreeRunStatus::Running;
+	// 정상 종료이고 연계 대상이 있으면 Succeeded(→ 연계 근접), 아니면 Failed(→ 추격).
+	return Attack->PrepareCombo() ? EStateTreeRunStatus::Succeeded : EStateTreeRunStatus::Failed;
+}
+
+EStateTreeRunStatus FPDOctoChargeTask::EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
+{
+	APDOctoAIController* Controller = PDOctoStateTree::GetActiveController(Context);
+	if (!Controller) return Cast<APDOctoAIController>(Context.GetOwner()) ? EStateTreeRunStatus::Running : EStateTreeRunStatus::Failed;
+	return Begin(*Controller) ? EStateTreeRunStatus::Running : EStateTreeRunStatus::Failed;
+}
+
+EStateTreeRunStatus FPDOctoChargeTask::Tick(FStateTreeExecutionContext& Context, const float DeltaTime) const
+{
+	const APDOctoAIController* Controller = PDOctoStateTree::GetActiveController(Context);
+	return Controller ? Step(*Controller) : EStateTreeRunStatus::Running;
+}
+
+void FPDOctoChargeTask::ExitState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
+{
+	// 끝나기 전에 상태를 떠나면 즉시 정리한다. 끝난 공격(연계 예약 포함)에는 아무것도 하지 않는다.
+	if (const APDOctoAIController* Controller = Cast<APDOctoAIController>(Context.GetOwner()); Controller && Controller->GetOcto())
+	{
+		if (UPDOctoAttackComponent* Attack = Controller->GetOcto()->GetAttack()) Attack->CancelAttack();
+	}
+}
+
+bool FPDOctoCanChargeCondition::Test(const APDOctoAIController& Controller)
+{
+	// 거리·재사용 대기는 매번, 직선 경로 검사는 설정 간격마다만 한다.
+	const APDOcto* Octo = Controller.GetOcto();
+	const UPDOctoAttackComponent* Attack = Octo ? Octo->GetAttack() : nullptr;
+	return Attack && !Controller.IsStopped() && Controller.HasCombatTarget() && Attack->CanStartCharge(Controller.GetCurrentTarget());
+}
+
+bool FPDOctoCanChargeCondition::TestCondition(FStateTreeExecutionContext& Context) const
+{
+	const APDOctoAIController* Controller = Cast<APDOctoAIController>(Context.GetOwner());
+	return Controller && Test(*Controller);
+}
+
+EStateTreeRunStatus FPDOctoMeleeTask::Step(const APDOctoAIController& Controller)
+{
+	const UPDOctoAttackComponent* Attack = Controller.GetOcto() ? Controller.GetOcto()->GetAttack() : nullptr;
+	if (!Attack) return EStateTreeRunStatus::Failed;
+	if (Attack->IsAttacking()) return EStateTreeRunStatus::Running;
+	return Attack->GetLastResult() == EPDOctoAttackResult::Completed ? EStateTreeRunStatus::Succeeded : EStateTreeRunStatus::Failed;
+}
+
+void FPDOctoMeleeTask::End(const APDOctoAIController& Controller)
+{
+	// 공격이 끝나기 전에 상태를 떠나면(정지·다른 전환) 즉시 정리한다. 끝난 공격에는 아무것도 하지 않는다.
+	if (UPDOctoAttackComponent* Attack = Controller.GetOcto() ? Controller.GetOcto()->GetAttack() : nullptr)
+	{
+		Attack->CancelAttack();
+	}
+}
+
+EStateTreeRunStatus FPDOctoMeleeTask::EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
+{
+	APDOctoAIController* Controller = PDOctoStateTree::GetActiveController(Context);
+	if (!Controller) return Cast<APDOctoAIController>(Context.GetOwner()) ? EStateTreeRunStatus::Running : EStateTreeRunStatus::Failed;
+	return Begin(*Controller) ? EStateTreeRunStatus::Running : EStateTreeRunStatus::Failed;
+}
+
+EStateTreeRunStatus FPDOctoMeleeTask::Tick(FStateTreeExecutionContext& Context, const float DeltaTime) const
+{
+	// 완료 여부만 읽는다(판단 간격 없음). 정지(사망·레이드 종료)는 컨트롤러가 StateTree를 멈춘다.
+	const APDOctoAIController* Controller = PDOctoStateTree::GetActiveController(Context);
+	return Controller ? Step(*Controller) : EStateTreeRunStatus::Running;
+}
+
+void FPDOctoMeleeTask::ExitState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
+{
+	if (const APDOctoAIController* Controller = Cast<APDOctoAIController>(Context.GetOwner()); Controller && Controller->GetOcto())
+	{
+		End(*Controller);
+	}
+}
+
+bool FPDOctoCanMeleeCondition::Test(const APDOctoAIController& Controller)
+{
+	// 가벼운 검사만 한다(거리·높이·대기). 가림 검사는 고정 시점에 한다.
+	const APDOcto* Octo = Controller.GetOcto();
+	const UPDOctoAttackComponent* Attack = Octo ? Octo->GetAttack() : nullptr;
+	return Attack && !Controller.IsStopped() && Controller.HasCombatTarget() && Attack->CanStartMelee(Controller.GetCurrentTarget());
+}
+
+bool FPDOctoCanMeleeCondition::TestCondition(FStateTreeExecutionContext& Context) const
+{
+	const APDOctoAIController* Controller = Cast<APDOctoAIController>(Context.GetOwner());
+	return Controller && Test(*Controller);
+}
+
+// ---------------------------------------------------------------------------
+// Condition
+
+bool FPDOctoHasTargetCondition::TestCondition(FStateTreeExecutionContext& Context) const
+{
+	const APDOctoAIController* Controller = Cast<APDOctoAIController>(Context.GetOwner());
+	return Controller && !Controller->IsStopped() && Controller->HasCombatTarget();
+}
