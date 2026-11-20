@@ -55,7 +55,10 @@ enum class EPDUIChromeButton : uint8
 	RaidContinue,
 	JournalConfirm,
 	QuestCompact,
-	StorageAction
+	StorageAction,
+	StationFooterQuiet,
+	StationFooterLight,
+	SettingsExitAction
 };
 
 /** Roles assigned in a WBP. None keeps the value authored in the Designer. */

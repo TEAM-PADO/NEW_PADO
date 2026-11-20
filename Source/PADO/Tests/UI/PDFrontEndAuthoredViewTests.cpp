@@ -81,6 +81,19 @@ bool FPDFrontEndAuthoredViewTest::RunTest(const FString& Case)
 	if (Case==TEXT("LayoutAndInputs"))
 	{
 		TestEqual(TEXT("One saved WBP owns all six pages"), Screen->Switcher_Pages->GetChildrenCount(), 6);
+		const TPair<const TCHAR*, EPDUIChromeButton> MainButtons[] = {
+			{TEXT("Button_MainStart"), EPDUIChromeButton::FrontEndPrimary},
+			{TEXT("Button_MainOptions"), EPDUIChromeButton::FrontEndSecondary},
+			{TEXT("Button_MainQuit"), EPDUIChromeButton::FrontEndSecondary},
+		};
+		for (const auto& [Name, Role] : MainButtons)
+		{
+			auto* Button = Screen->FindButton(Name);
+			if (!TestNotNull(FString(TEXT("Main menu button ")) + Name, Button)) continue;
+			const auto Expected = FPDUIChromeBindings::ResolveButton(*Button, Role);
+			TestTrue(FString(TEXT("Placed main menu button follows the shared style ")) + Name,
+				Expected && Button->GetStyle() && Button->GetStyle()->GetClass() == Expected.Get());
+		}
 		auto* Template = CastChecked<UWidgetBlueprintGeneratedClass>(Class)->GetWidgetTreeArchetype();
 		TestNotNull(TEXT("Saved input control, not a runtime fallback"), Template->FindWidget(TEXT("RoomName")));
 		auto* Input=Screen->RoomName.Get();
