@@ -5,9 +5,12 @@
 #include "Camera/PlayerCameraManager.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/GameplayMessageSubsystem.h"
+#include "GameFramework/PlayerState.h"
+#include "GameplayEffect.h"
 #include "Net/UnrealNetwork.h"
 #include "PADO/AbilitySystem/Attribute/PDHealthAttributeSet.h"
 #include "PADO/AbilitySystem/Rules/PDCampRules.h"
@@ -23,6 +26,7 @@
 #include "PADO/Core/PDCollisionChannels.h"
 #include "PADO/Item/Component/PDHeldItemComponent.h"
 #include "Settings/PDGameUserSettings.h"
+#include "UI/PDUISubsystem.h"
 #include "TimerManager.h"
 #include "Animation/AnimSequence.h"
 #include "Engine/SkeletalMesh.h"
@@ -42,6 +46,29 @@ namespace PDHealth
 	const FLinearColor DamageFlashColor(1.0f, 0.0f, 0.0f);
 	constexpr float DamageFlashStartAlpha = 0.3f;
 	constexpr float DamageFlashSeconds = 0.35f;
+
+	FVector GetDamageDirection(const AActor& Victim, const FPDDamageEvent& Event)
+	{
+		const AActor* Source = Event.EffectCauser;
+		if (const auto* PlayerState = Cast<APlayerState>(Source)) Source = PlayerState->GetPawn();
+
+		// 총격은 명중 판정 선분의 시작점, 폭발은 서버에서 피해를 적용하는 투사체의 위치를 쓴다.
+		FVector Origin;
+		const FHitResult* Hit = Event.EffectSpec.GetEffectContext().GetHitResult();
+		if (!Event.IsExplosion() && Hit && Hit->bBlockingHit && !Hit->TraceStart.Equals(Hit->TraceEnd))
+		{
+			Origin = Hit->TraceStart;
+		}
+		else if (IsValid(Source) && Source != &Victim)
+		{
+			Origin = Source->GetActorLocation();
+		}
+		else
+		{
+			return FVector::ZeroVector;
+		}
+		return Origin.ContainsNaN() ? FVector::ZeroVector : (Origin - Victim.GetActorLocation()).GetSafeNormal2D();
+	}
 }
 
 UPDHealthComponent::UPDHealthComponent()
@@ -252,15 +279,40 @@ void UPDHealthComponent::HandleDamaged(const FPDDamageEvent& Event)
 
 	// 같은 프레임에 먼저 들어온 약한 피해(도트 틱 등)가 뒤따른 공격의 흔들림을 지우지 않게 한다.
 	const float ShakeScale = Event.GetHitShakeScale();
-	if (LastDamageNoticeFrame != GFrameCounter || ShakeScale > LastNoticeShakeScale)
+	const bool bNewFrame = LastDamageNoticeFrame != GFrameCounter;
+	const bool bPlayCameraFeedback = bNewFrame || ShakeScale > LastNoticeShakeScale;
+	if (bNewFrame)
 	{
 		LastDamageNoticeFrame = GFrameCounter;
+		LastNoticeDirectionMask = 0;
+	}
+	if (bPlayCameraFeedback)
+	{
 		LastNoticeShakeScale = ShakeScale;
-		ClientNotifyDamageTaken(ShakeScale);
+	}
+
+	FVector Direction = FVector::ZeroVector;
+	const APawn* Pawn = Cast<APawn>(Owner);
+	if (LifeState.State == EPDLifeState::Alive && Pawn && Pawn->IsPlayerControlled())
+	{
+		Direction = PDHealth::GetDamageDirection(*Owner, Event);
+		if (!Direction.IsNearlyZero())
+		{
+			// 같은 쪽에서 한 프레임에 들어온 산탄은 묶고, 여러 방향에서 맞으면 각각 알린다.
+			const int32 Sector = FMath::RoundToInt(FMath::Atan2(Direction.Y, Direction.X) * (4.0 / UE_PI));
+			const uint8 Mask = 1u << ((Sector + 4) % 8);
+			if (LastNoticeDirectionMask & Mask) Direction = FVector::ZeroVector;
+			LastNoticeDirectionMask |= Mask;
+		}
+	}
+	if (bPlayCameraFeedback || !Direction.IsNearlyZero())
+	{
+		ClientNotifyDamageTaken(ShakeScale, Direction, bPlayCameraFeedback);
 	}
 }
 
-void UPDHealthComponent::ClientNotifyDamageTaken_Implementation(float ShakeScale)
+void UPDHealthComponent::ClientNotifyDamageTaken_Implementation(
+	float ShakeScale, FVector_NetQuantizeNormal WorldDirection, bool bPlayCameraFeedback)
 {
 	// 화면은 이 몸을 조종하는 로컬 플레이어에게만 있다. 서버에서 실행되는 AI 몸은 여기서 끝난다.
 	const APawn* Pawn = Cast<APawn>(GetOwner());
@@ -269,6 +321,18 @@ void UPDHealthComponent::ClientNotifyDamageTaken_Implementation(float ShakeScale
 	{
 		return;
 	}
+
+	if (!WorldDirection.IsNearlyZero() && Controller->GetPawn() == Pawn)
+	{
+		if (const ULocalPlayer* Player = Controller->GetLocalPlayer())
+		{
+			if (UPDUISubsystem* UI = Player->GetSubsystem<UPDUISubsystem>())
+			{
+				UI->NotifyDamageDirection(FVector2D(WorldDirection.X, WorldDirection.Y));
+			}
+		}
+	}
+	if (!bPlayCameraFeedback) return;
 
 	// 시험용 표시다. 진짜 연출로 바꿀 때 이 호출만 바꾼다.
 	Controller->PlayerCameraManager->StartCameraFade(

@@ -1,4 +1,9 @@
 #include "UI/Raid/PDRaidHUDWidget.h"
+#include "Character/PDCharacterBase.h"
+#include "Core/Raid/PDRaidGameState.h"
+#include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
+#include "Rendering/DrawElements.h"
 #include "UI/Raid/PDRaidHUDUMG.h"
 
 #include "Blueprint/WidgetLayoutLibrary.h"
@@ -7,6 +12,93 @@
 #include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "UI/Raid/ViewModel/PDRaidHUDViewModel.h"
+
+const APDCharacterBase* UPDRaidHUDWidget::GetDamageDirectionPawn() const
+{
+	const auto* Raid = GetWorld() ? GetWorld()->GetGameState<APDRaidGameState>() : nullptr;
+	const auto* Player = GetOwningPlayer();
+	const auto* Pawn = Player ? Cast<APDCharacterBase>(Player->GetPawn()) : nullptr;
+	return Raid && Raid->HasMatchStarted() && !Raid->HasMatchEnded() && Pawn && Pawn->IsAlive() &&
+		!Player->IsInState(NAME_Spectating) ? Pawn : nullptr;
+}
+
+void UPDRaidHUDWidget::ShowDamageDirection(const FVector2D& WorldDirection)
+{
+	const APDCharacterBase* Pawn = GetDamageDirectionPawn();
+	if (!Pawn || WorldDirection.IsNearlyZero() || DamageDirectionDuration <= 0.f) return;
+
+	if (DamageDirectionPawn.Get() != Pawn)
+	{
+		DamageDirections.Reset();
+		DamageDirectionPawn = Pawn;
+	}
+	const FVector2D Direction = WorldDirection.GetSafeNormal();
+	DamageDirections.RemoveAll([&Direction](const FDamageDirection& Entry)
+	{
+		return FVector2D::DotProduct(Entry.WorldDirection, Direction) >= .966; // 15 degrees
+	});
+	if (DamageDirections.Num() == 8) DamageDirections.RemoveAt(0);
+	DamageDirections.Add({Direction, DamageDirectionDuration});
+	if (const TSharedPtr<SWidget> Widget = GetCachedWidget()) Widget->Invalidate(EInvalidateWidgetReason::Paint);
+}
+
+void UPDRaidHUDWidget::AdvanceDamageDirections(float DeltaSeconds)
+{
+	if (DamageDirections.IsEmpty()) return;
+	if (!DamageDirectionPawn.IsValid() || DamageDirectionPawn.Get() != GetDamageDirectionPawn())
+	{
+		DamageDirections.Reset();
+		DamageDirectionPawn.Reset();
+		return;
+	}
+	for (FDamageDirection& Entry : DamageDirections) Entry.Remaining -= DeltaSeconds;
+	DamageDirections.RemoveAll([](const FDamageDirection& Entry) { return Entry.Remaining <= 0.f; });
+}
+
+int32 UPDRaidHUDWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry, const FSlateRect& CullingRect,
+	FSlateWindowElementList& Elements, int32 Layer, const FWidgetStyle& WidgetStyle, bool bParentEnabled) const
+{
+	Layer = Super::NativePaint(Args, Geometry, CullingRect, Elements, Layer, WidgetStyle, bParentEnabled);
+	if (DamageDirections.IsEmpty() || !DamageDirectionPawn.IsValid() || DamageDirectionPawn.Get() != GetDamageDirectionPawn()) return Layer;
+
+	const FVector2D Size = Geometry.GetLocalSize();
+	const double ShortSide = FMath::Min(Size.X, Size.Y);
+	if (ShortSide <= 1.0) return Layer;
+
+	FVector ViewLocation;
+	FRotator ViewRotation;
+	GetOwningPlayer()->GetPlayerViewPoint(ViewLocation, ViewRotation);
+	const double Yaw = FMath::DegreesToRadians(ViewRotation.Yaw);
+	const FVector2D Forward(FMath::Cos(Yaw), FMath::Sin(Yaw));
+	const FVector2D Right(-Forward.Y, Forward.X);
+	const FVector2D Center = Size * .5;
+	const FVector2D Radius = Center - FVector2D(ShortSide * .03);
+	const FPaintGeometry Paint = Geometry.ToPaintGeometry();
+	const float Width = FMath::Max(2.f, static_cast<float>(ShortSide * .005));
+	TArray<FVector2D> Points;
+	Points.SetNumUninitialized(9);
+	for (const FDamageDirection& Entry : DamageDirections)
+	{
+		const double Side = FVector2D::DotProduct(Entry.WorldDirection, Right);
+		const double Ahead = FVector2D::DotProduct(Entry.WorldDirection, Forward);
+		const double Angle = FMath::Atan2(-Ahead * Radius.X, Side * Radius.Y);
+		// Convert a fixed screen-relative width to an angular span on this ellipse.
+		const FVector2D Tangent(-Radius.X * FMath::Sin(Angle), Radius.Y * FMath::Cos(Angle));
+		const double HalfSpan = ShortSide * .057 / Tangent.Size();
+		for (int32 Index = 0; Index < Points.Num(); ++Index)
+		{
+			const double Sample = Angle + FMath::Lerp(-HalfSpan, HalfSpan, Index / 8.0);
+			Points[Index] = Center + FVector2D(Radius.X * FMath::Cos(Sample), Radius.Y * FMath::Sin(Sample));
+		}
+		const float Alpha = FMath::Clamp(Entry.Remaining / (DamageDirectionDuration * .75f), 0.f, 1.f);
+		FLinearColor Color = DamageDirectionColor * WidgetStyle.GetColorAndOpacityTint();
+		Color.A *= Alpha;
+		FSlateDrawElement::MakeLines(Elements, Layer + 1, Paint, Points, ESlateDrawEffect::None,
+			FLinearColor(.13f, .006f, .002f, Color.A * .7f), true, Width * 1.7f);
+		FSlateDrawElement::MakeLines(Elements, Layer + 2, Paint, Points, ESlateDrawEffect::None, Color, true, Width);
+	}
+	return Layer + 2;
+}
 
 using namespace PDRaidHUDUMG;
 

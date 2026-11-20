@@ -2,6 +2,8 @@
 
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
+#include "AbilitySystem/Component/PDAbilitySystemComponent.h"
+#include "AbilitySystem/Effect/PDGE_Damage.h"
 #include "Tests/PDTestWorldUtils.h"
 #include "Tests/PDCharacterTestUtils.h"
 #include "Tests/PDItemTestUtils.h"
@@ -217,6 +219,51 @@ bool FPDLootInteractionPromptTest::RunTest(const FString&)
 	Refresh();
 	TestFalse(TEXT("Removing the last item clears the corpse prompt"), HUD->LootPrompt->IsVisible());
 
+	auto* Attacker = PDCharacterTestUtils::SpawnPlayerCharacter(World, FVector(0, 500, 100));
+	if (!TestNotNull(TEXT("Damage source"), Attacker)) return false;
+	auto& VictimAbilitySystem = *Pawn->GetPDAbilitySystemComponent();
+	auto& AttackerAbilitySystem = *Attacker->GetPDAbilitySystemComponent();
+	TestTrue(TEXT("Damage without an attack origin is applied"), UPDGE_Damage::ApplyDamage(VictimAbilitySystem, VictimAbilitySystem, 1.f, nullptr));
+	TestTrue(TEXT("Unknown origin shows no directional indicator"), HUD->DamageDirections.IsEmpty());
+	TestTrue(TEXT("Directed damage is applied in the same frame"), UPDGE_Damage::ApplyDamage(AttackerAbilitySystem, VictimAbilitySystem, 1.f, Attacker));
+	if (TestEqual(TEXT("Victim HUD receives one direction"), HUD->DamageDirections.Num(), 1))
+	{
+		TestTrue(TEXT("The recorded direction points back to the attack"), HUD->DamageDirections[0].WorldDirection.Equals(FVector2D(0, 1), .01));
+	}
+	UPDGE_Damage::ApplyDamage(AttackerAbilitySystem, VictimAbilitySystem, 1.f, Attacker);
+	TestEqual(TEXT("Multiple hits from the same side produce a single indicator"), HUD->DamageDirections.Num(), 1);
+	const auto CheckRenderedEdge = [&](bool bLeft)
+	{
+		FImage Frame;
+		if (!TestTrue(TEXT("Directional HUD frame can be read"), FImageUtils::GetRenderTargetImage(RenderTarget, Frame) &&
+			Frame.Format == ERawImageFormat::BGRA8)) return;
+		const auto Pixels = Frame.AsBGRA8();
+		const int32 EdgeBand = Frame.SizeX / 16;
+		const auto CountRed = [&](int32 Start)
+		{
+			int32 Count = 0;
+			for (int32 Y = Frame.SizeY * 2 / 5; Y < Frame.SizeY * 3 / 5; ++Y)
+			{
+				for (int32 X = Start; X < Start + EdgeBand; ++X)
+				{
+					const FColor& Pixel = Pixels[Y * Frame.SizeX + X];
+					if (Pixel.R > 120 && Pixel.R > Pixel.G * 2 && Pixel.R > Pixel.B * 2) ++Count;
+				}
+			}
+			return Count;
+		};
+		const int32 RightStart = Frame.SizeX - EdgeBand;
+		TestTrue(TEXT("Red damage arc renders at the camera-relative edge"), CountRed(bLeft ? 0 : RightStart) > 16);
+		TestEqual(TEXT("The opposite edge stays clear"), CountRed(bLeft ? RightStart : 0), 0);
+	};
+	Capture(TEXT("DamageRight-720p.png"));
+	CheckRenderedEdge(false);
+	Camera->SetActorRotation(FRotator(0, 180, 0));
+	Controller->PlayerCameraManager->UpdateCamera(0.f);
+	Capture(TEXT("DamageLeft-720p.png"));
+	CheckRenderedEdge(true);
+	HUD->AdvanceDamageDirections(HUD->DamageDirectionDuration);
+	TestTrue(TEXT("The directional indicator expires"), HUD->DamageDirections.IsEmpty());
 	Controller->UnPossess(); Refresh(); TestFalse(TEXT("No pawn clears prompt"), HUD->LootPrompt->IsVisible());
 	UI->PlayerControllerChanged(nullptr);
 	return true;

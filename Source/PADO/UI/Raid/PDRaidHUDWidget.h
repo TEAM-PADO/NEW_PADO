@@ -8,6 +8,7 @@
 #include "PDRaidHUDWidget.generated.h"
 
 class UPDRaidHUDViewModel;
+class APDCharacterBase;
 class UImage;
 class UProgressBar;
 class UStringTable;
@@ -30,12 +31,15 @@ public:
 	UPDRaidHUDWidget(const FObjectInitializer& ObjectInitializer);
 	UFUNCTION(BlueprintPure, Category = "PADO|UI|Raid")
 	UPDRaidHUDViewModel* GetRaidViewModel() const { return ViewModel; }
+	void ShowDamageDirection(const FVector2D& WorldDirection);
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual void NativePreConstruct() override;
 	virtual void NativeConstruct() override;
 	virtual void NativeDestruct() override;
 	virtual void NativeTick(const FGeometry& Geometry, float DeltaSeconds) override;
+	virtual int32 NativePaint(const FPaintArgs& Args, const FGeometry& Geometry, const FSlateRect& CullingRect,
+		FSlateWindowElementList& Elements, int32 Layer, const FWidgetStyle& WidgetStyle, bool bParentEnabled) const override;
 	/** 디자이너에서만 쓰는 예시다. 게임의 체력·수량·상태를 변경하지 않는다. */
 	UPROPERTY(EditAnywhere, Category = "PADO|HUD Designer|Preview")
 	EPDRaidHUDPreview PreviewState = EPDRaidHUDPreview::Equipped;
@@ -112,10 +116,23 @@ protected:
 	float DamageNumberRise = 18.f;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat", meta = (ClampMin = "0.001"))
 	float DamageNumberDuration = .8f;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat", meta = (ClampMin = "0", Units = "s"))
+	float DamageDirectionDuration = .45f;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat")
+	FLinearColor DamageDirectionColor = FLinearColor(1.f, .065f, .035f);
 	/** 소프트 경로만 쓰면 cook에서 빠질 수 있으므로 기본 클래스가 테이블을 참조한다. */
 	UPROPERTY() TObjectPtr<UStringTable> TextTable;
 	UPROPERTY(Transient) TObjectPtr<UPDRaidHUDViewModel> ViewModel;
 private:
+	struct FDamageDirection
+	{
+		FVector2D WorldDirection;
+		float Remaining;
+	};
+	TArray<FDamageDirection, TInlineAllocator<8>> DamageDirections;
+	TWeakObjectPtr<const APDCharacterBase> DamageDirectionPawn;
+	const APDCharacterBase* GetDamageDirectionPawn() const;
+	void AdvanceDamageDirections(float DeltaSeconds);
 	TSharedPtr<class FPDHUDContrast> AdaptiveContrast;
 	void RefreshVisuals(UPDRaidHUDViewModel& Data, const FGeometry& Geometry, bool bPreview = false, float DeltaSeconds = 0.f);
 	struct FMemberRow
