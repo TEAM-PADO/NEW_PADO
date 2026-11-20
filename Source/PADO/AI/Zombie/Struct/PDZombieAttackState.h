@@ -63,4 +63,8 @@ struct FPDZombieAttackState
 	/** 이번 공격은 돌 던지기다(투척 좀비). 준비가 끝나는 순간 근접 판정 대신 돌을 던진다. 동작은 APDZombie::ThrowAnims에서 고른다. */
 	UPROPERTY(BlueprintReadOnly)
 	bool bThrow = false;
+
+	/** 걷던 중에 시작한 던지기다. 멈추지 않고 걸으며 던진다(투척 좀비, 추적 이동이 이어짐). */
+	UPROPERTY(BlueprintReadOnly)
+	bool bWhileMoving = false;
 };

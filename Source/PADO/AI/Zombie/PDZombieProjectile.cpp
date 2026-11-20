@@ -4,6 +4,7 @@
 #include "PDZombieSubsystem.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "PADO/AbilitySystem/Effect/PDGE_Damage.h"
+#include "Components/CapsuleComponent.h"
 #include "Components/SphereComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -74,6 +75,7 @@ void APDZombieProjectile::BeginPlay()
 	if (HasAuthority())
 	{
 		SetLifeSpan(LifeSeconds);
+		Movement->OnProjectileStop.AddUniqueDynamic(this, &ThisClass::HandleStop);
 		return;
 	}
 	// 판정은 서버만 한다. 클라이언트는 복제된 위치 사이를 외형 기준점으로 보간한다(그 아래 메시 회전은 덮지 않는다).
@@ -87,28 +89,76 @@ void APDZombieProjectile::Tick(const float DeltaSeconds)
 	Mesh->AddLocalRotation(FQuat(SpinAxis, FMath::DegreesToRadians(SpinDegreesPerSecond * DeltaSeconds)));
 }
 
+void APDZombieProjectile::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	// 좀비 캡슐에 걸어 둔 무시를 푼다(사라진 돌을 계속 무시 목록에 들고 있지 않게).
+	for (const TWeakObjectPtr<UPrimitiveComponent>& Entry : IgnoringComponents)
+	{
+		if (UPrimitiveComponent* Component = Entry.Get()) Component->IgnoreComponentWhenMoving(Collision, false);
+	}
+	IgnoringComponents.Reset();
+	Super::EndPlay(EndPlayReason);
+}
+
+void APDZombieProjectile::PostNetReceiveLocationAndRotation()
+{
+	// 기본 구현은 복제 위치를 바로 대입해 업데이트마다 튄다. 보간 대상이 붙은 클라이언트는 목표만 옮기고 외형이 따라오게 한다.
+	if (!Movement || !Movement->bInterpMovement || !Movement->GetInterpolatedComponent())
+	{
+		Super::PostNetReceiveLocationAndRotation();
+		return;
+	}
+	const FRepMovement& Replicated = GetReplicatedMovement();
+	Movement->MoveInterpolationTarget(FRepMovement::RebaseOntoLocalOrigin(Replicated.Location, this), Replicated.Rotation);
+}
+
 void APDZombieProjectile::Launch(APDZombie& Thrower, const FVector& Velocity, const float InDamage, const float InPenetration)
 {
 	if (!HasAuthority()) return;
 	Source = &Thrower;
 	Damage = InDamage;
 	Penetration = InPenetration;
-	Collision->IgnoreActorWhenMoving(&Thrower, true);
+	IgnoreZombie(Thrower);
 	if (const UPDZombieSubsystem* Zombies = UPDZombieSubsystem::Get(this))
 	{
 		for (const TWeakObjectPtr<APDZombie>& Entry : Zombies->GetZombies())
 		{
-			if (APDZombie* Other = Entry.Get()) Collision->IgnoreActorWhenMoving(Other, true);
+			if (APDZombie* Other = Entry.Get()) IgnoreZombie(*Other);
 		}
 	}
 	Movement->Velocity = Velocity;
 	Movement->UpdateComponentVelocity();
 }
 
+void APDZombieProjectile::IgnoreZombie(APDZombie& Zombie)
+{
+	Collision->IgnoreActorWhenMoving(&Zombie, true);
+	UCapsuleComponent* Capsule = Zombie.GetCapsuleComponent();
+	const TWeakObjectPtr<UPrimitiveComponent> Entry(Capsule);
+	if (!Capsule || IgnoringComponents.Contains(Entry)) return;
+	Capsule->IgnoreComponentWhenMoving(Collision, true);
+	IgnoringComponents.Add(Entry);
+}
+
+void APDZombieProjectile::HandleStop(const FHitResult& ImpactResult)
+{
+	if (!HasAuthority() || bHitHandled) return;
+	bHitHandled = true;
+	UE_LOG(LogPDZombieProjectile, Verbose, TEXT("%s stopped by %s without a hit"), *GetName(), *GetNameSafe(ImpactResult.GetActor()));
+	Destroy();
+}
+
 void APDZombieProjectile::HandleHit(UPrimitiveComponent* HitComponent, AActor* OtherActor, UPrimitiveComponent* OtherComponent,
 	FVector NormalImpulse, const FHitResult& Hit)
 {
 	if (!HasAuthority() || bHitHandled) return;
+	// 좀비는 맞지 않고 통과한다(던진 뒤 나온 좀비나 걸어 들어온 좀비도). 서로 무시하게 해 다음 이동부터 막지 않는다.
+	// 돌이 그 좀비에 먼저 부딪혀 멈췄으면 HandleStop이 없앤다.
+	if (APDZombie* Zombie = Cast<APDZombie>(OtherActor))
+	{
+		IgnoreZombie(*Zombie);
+		return;
+	}
 	bHitHandled = true;
 	// 활동 가능한 플레이어만 맞는다(빈사자는 근접 공격과 달리 맞지 않는다 — 소생할 틈). 던진 좀비가 사라졌으면 피해 없이 사라진다.
 	APDZombie* Thrower = Source.Get();

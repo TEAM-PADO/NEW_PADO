@@ -56,6 +56,12 @@ public:
 	/** 걷기 전에 먼저 돌아설 최소 각도. 이보다 작으면 걸으면서 돈다. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="이동", meta=(DisplayName="제자리 회전 시작 각도", ClampMin="0.0", ClampMax="180.0", Units="deg"))
 	float TurnInPlaceMinAngle = 30.0f;
+	/** 제자리에서 돌다가 갈 방향과 이 각도 안으로 들어오면 다 돈 것으로 본다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="이동", meta=(DisplayName="제자리 회전 완료 각도", ClampMin="0.1", ClampMax="45.0", Units="deg"))
+	float TurnInPlaceFacingTolerance = 3.0f;
+	/** 걷거나 뛰는 중 가는 방향으로 몸이 도는 속도(쫓아가다 방향을 바꿀 때 등). 느리면 크게 돌 때 옆으로 미끄러지며 돈다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="이동", meta=(DisplayName="이동 중 회전 속도(도/초)", ClampMin="1.0"))
+	float MoveTurnRateDegrees = 540.0f;
 
 	// ── 공격 ──
 
@@ -91,6 +97,9 @@ public:
 	/** 준비 동작 동안 플레이어 쪽으로 도는 속도. 느릴수록 가까이에서 옆으로 빠지기 쉽다. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="공격", meta=(DisplayName="준비 중 회전 속도(도/초)", ClampMin="1.0"))
 	float AttackTurnRateDegrees = 180.0f;
+	/** 반복 공격 동작을 한 번 휘두른 뒤 평소 자세로 섞어 돌아가는 시간. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="공격", meta=(DisplayName="공격 동작 끝 섞기 시간", ClampMin="0.0", Units="s"))
+	float AttackEndBlendSeconds = 0.3f;
 
 	// ── 투척 ──
 
@@ -119,6 +128,36 @@ public:
 	/** 돌의 처음 속도. 던지는 순간의 플레이어 위치를 겨눈다(예측 없음) — 느릴수록 움직여서 피하기 쉽다. 너무 느리면 최대 거리까지 닿지 않아 던지지 못한다. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="투척", meta=(DisplayName="돌 속도", ClampMin="1.0", Units="cm/s", EditCondition="bCanThrow"))
 	float ThrowSpeed = 1800.0f;
+	/** 켜면 걷던 중에는 멈추지 않고 걸으며 던지고, 던진 뒤 제자리에서 돌지 않고 이어 걷는다. 서 있을 때는 서서 던진다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="투척", meta=(DisplayName="걸으며 던지기", EditCondition="bCanThrow"))
+	bool bThrowWhileMoving = true;
+	/** 걸으며 던지는 동안의 이동 속도 배율(지금 이동 속도 기준). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="투척", meta=(DisplayName="걸으며 던질 때 속도 배율", ClampMin="0.0", ClampMax="1.0", EditCondition="bCanThrow && bThrowWhileMoving"))
+	float ThrowMoveSpeedScale = 0.7f;
+	/** 이보다 느리게 움직이고 있으면 걸으며 던지지 않고 서서 던진다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="투척", meta=(DisplayName="걸으며 던지기 최소 속도", ClampMin="0.0", Units="cm/s", EditCondition="bCanThrow && bThrowWhileMoving"))
+	float ThrowWhileMovingMinSpeed = 40.0f;
+	/** 걸으며 던질 때 몸이 가는 방향에서 표적 쪽으로 돌 수 있는 최대 각도. 남은 각도는 가슴을 돌려 던진다. 클수록 표적을 바로 보지만 옆걸음처럼 발이 미끄러진다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="투척", meta=(DisplayName="걸으며 던질 때 몸 돌림 최대", ClampMin="0.0", ClampMax="180.0", Units="deg", EditCondition="bCanThrow && bThrowWhileMoving"))
+	float ThrowMaxStrafeDegrees = 35.0f;
+	/** 던지기 준비 초반에 회전 동작으로 돌아서는 시간의 하한(동작을 너무 빨리 돌리지 않게). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="투척", meta=(DisplayName="던지기 전 회전 최소 시간", ClampMin="0.0", Units="s", EditCondition="bCanThrow"))
+	float ThrowTurnMinSeconds = 0.3f;
+	/** 못 닿는 높은 표적 둘레를 돌 때 한 번에 걸어가는 원호 길이. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="투척", meta=(DisplayName="표적 둘레 돌기 한 걸음", ClampMin="10.0", Units="cm", EditCondition="bCanThrow"))
+	float ThrowOrbitStep = 200.0f;
+	/** 표적 둘레를 도는 최소 반경(표적 바로 밑에서 제자리 맴돌지 않게). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="투척", meta=(DisplayName="표적 둘레 돌기 최소 반경", ClampMin="0.0", Units="cm", EditCondition="bCanThrow"))
+	float ThrowOrbitMinRadius = 300.0f;
+	/** 둘레를 돌다 방향을 바꿀 때 제자리에서 돌아서다가 갈 방향과 이 각도 안으로 들어오면 걷기 시작한다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="투척", meta=(DisplayName="표적 둘레 돌기 출발 각도", ClampMin="0.0", ClampMax="90.0", Units="deg", EditCondition="bCanThrow"))
+	float ThrowOrbitStartAngle = 10.0f;
+	/** 던질 거리 안이지만 지금 자리에서 조준선이 막히고(지붕 난간 뒤 등) 옆으로 옮길 던질 자리도 못 찾은 채 이 시간이 지나면 던지기를 잠시 접고 평소처럼 쫓는다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="투척", meta=(DisplayName="던질 자리 없을 때 포기 시간", ClampMin="0.1", Units="s", EditCondition="bCanThrow"))
+	float ThrowPositionGiveUpSeconds = 1.5f;
+	/** 던지기를 접은 뒤 던질 자리를 찾지 않고 평소처럼 쫓는(다가가기·길 찾기·위협) 시간. 끝나면 다시 던질 자리를 찾는다. 그동안에도 던질 수 있게 되면 바로 던진다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="투척", meta=(DisplayName="던지기 포기 뒤 쫓는 시간", ClampMin="0.0", Units="s", EditCondition="bCanThrow"))
+	float ThrowPositionRetrySeconds = 4.0f;
 
 	// ── 시야 ──
 
@@ -216,6 +255,24 @@ public:
 	/** 무시 중이라도 그 플레이어가 이 거리 넘게 움직이면 다시 쫓는다. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="못 닿는 표적", meta=(DisplayName="무시 해제 이동 거리", ClampMin="0.0", Units="cm"))
 	float UnreachableResumeDistance = 200.0f;
+	/** 숨어 기다리다 길이 생겨 뛰쳐나갈 때, 표적이 다시 보이기 전까지 표적을 놓지 않는 최대 시간. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="못 닿는 표적", meta=(DisplayName="뛰쳐나간 뒤 표적 유지 시간", ClampMin="0.0", Units="s"))
+	float PounceHoldSeconds = 6.0f;
+	/** 숨을 자리를 다시 고르는 최소 간격(계속 옮겨 다니지 않게). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="못 닿는 표적", meta=(DisplayName="숨을 자리 다시 고르는 간격", ClampMin="0.1", Units="s"))
+	float HideRepickSeconds = 2.0f;
+	/** 숨어 기다리는 동안 표적까지 길이 생겼는지 다시 보는 간격. 짧을수록 빨리 뛰쳐나온다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="못 닿는 표적", meta=(DisplayName="길 생겼는지 확인 간격", ClampMin="0.1", Units="s"))
+	float HidePathCheckSeconds = 1.0f;
+	/** 숨은 자리가 아직 표적 눈에 안 보이는지 다시 보는 간격. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="못 닿는 표적", meta=(DisplayName="숨은 자리 가림 확인 간격", ClampMin="0.1", Units="s"))
+	float HideCoverCheckSeconds = 0.5f;
+	/**
+	 * 못 닿는 플레이어를 숨어 기다리거나(포위) 던질 자리에서 노리는 동안, 다른 플레이어가 이 시간 안에 때리면(근처를 지난 탄 포함) 그 플레이어로 표적을 바꾼다.
+	 * 다른 플레이어가 근접 감각 거리 안에서 공격할 수 있게 다가와도 바꾼다. 0이면 맞아도 바꾸지 않는다(다가오면 바꿈).
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="못 닿는 표적", meta=(DisplayName="다른 플레이어에게 맞으면 바꾸는 시간", ClampMin="0.0", Units="s"))
+	float RetargetOnHitSeconds = 3.0f;
 
 	// ── 사망 ──
 
@@ -231,4 +288,7 @@ public:
 	/** 대기 중 원래 자리에서 이보다 멀어지면 돌아간다. 배회 반경보다 크게 둔다. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="복귀", meta=(DisplayName="복귀 거리", ClampMin="10.0", Units="cm"))
 	float LeashRadius = 450.0f;
+	/** 원래 자리로 가는 길이 연달아 막혔을 때 다시 시도하기까지 기다리는 시간. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="복귀", meta=(DisplayName="복귀 실패 뒤 다시 시도", ClampMin="0.0", Units="s"))
+	float ReturnRetrySeconds = 5.0f;
 };

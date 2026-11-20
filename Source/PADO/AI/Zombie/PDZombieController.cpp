@@ -1,5 +1,7 @@
 #include "PDZombieController.h"
 
+#include "BrainComponent.h"
+
 #include "PDZombie.h"
 #include "PADO/AI/Zombie/PDZombieBalanceData.h"
 #include "PADO/AI/Zombie/PDZombieStatsData.h"
@@ -26,15 +28,37 @@ namespace PDZombieAIRules
 {
 	/** 좀비 BP가 없을 때(테스트 등) 막힌 표적을 무시하는 시간. */
 	constexpr float BlockedTargetRetrySeconds = 10.0f;
-	/** 숨어 기다리다 길이 생겨 뛰쳐나갈 때, 표적이 다시 보이기 전까지 표적을 유지하는 최대 시간. */
+	/** 좀비가 없을 때만 쓰는 대체값. 실제 값은 밸런스 데이터 '뛰쳐나간 뒤 표적 유지 시간'. */
 	constexpr float PounceSeconds = 6.0f;
 }
+
+// ---------------------------------------------------------------------------
+// 좀비 StateTree 컴포넌트
+
+void UPDZombieStateTreeAIComponent::SetQuietTickInterval(const float Interval)
+{
+	QuietTickInterval = FMath::Max(0.0f, Interval);
+	if (!FMath::IsNearlyEqual(GetComponentTickInterval(), QuietTickInterval)) SetComponentTickIntervalAndCooldown(QuietTickInterval);
+}
+
+void UPDZombieStateTreeAIComponent::TickComponent(const float DeltaTime, const ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
+{
+	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+	// 엔진이 방금 다음 틱을 매 프레임으로 예약했어도(태스크가 매 프레임 틱을 원함) 조용한 동안은 늘린 간격으로 되돌린다.
+	if (QuietTickInterval > 0.0f && IsComponentTickEnabled() && !FMath::IsNearlyEqual(GetComponentTickInterval(), QuietTickInterval))
+	{
+		SetComponentTickIntervalAndCooldown(QuietTickInterval);
+	}
+}
+
+// ---------------------------------------------------------------------------
+// 좀비 컨트롤러
 
 // 경로 이동을 군중 회피(Detour Crowd)로 해 좀비끼리 밀치거나 겹치지 않고 비켜 가게 한다.
 APDZombieController::APDZombieController(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer.SetDefaultSubobjectClass<UCrowdFollowingComponent>(TEXT("PathFollowingComponent")))
 {
-	StateTreeAI = CreateDefaultSubobject<UStateTreeAIComponent>(TEXT("StateTreeAI"));
+	StateTreeAI = CreateDefaultSubobject<UPDZombieStateTreeAIComponent>(TEXT("StateTreeAI"));
 	StateTreeAI->SetStartLogicAutomatically(false);
 
 	Perception = CreateDefaultSubobject<UAIPerceptionComponent>(TEXT("AIPerception"));
@@ -43,8 +67,9 @@ APDZombieController::APDZombieController(const FObjectInitializer& ObjectInitial
 	SightConfig->SightRadius = 1500.0f;
 	SightConfig->LoseSightRadius = 1800.0f;
 	SightConfig->PeripheralVisionAngleDegrees = 70.0f;
+	// 성능: 좀비끼리는 아군(GetTeamAttitudeTowards)이라 시야 판정 쌍을 만들지 않는다. 플레이어는 팀이 없어 중립(또는 적대)으로 감지한다.
 	SightConfig->DetectionByAffiliation.bDetectEnemies = true;
-	SightConfig->DetectionByAffiliation.bDetectFriendlies = true;
+	SightConfig->DetectionByAffiliation.bDetectFriendlies = false;
 	SightConfig->DetectionByAffiliation.bDetectNeutrals = true;
 	SightConfig->SetMaxAge(1.0f);
 	HearingConfig = CreateDefaultSubobject<UAISenseConfig_Hearing>(TEXT("Hearing"));
@@ -124,6 +149,20 @@ bool APDZombieController::IsHostile_Implementation(AActor* Candidate) const
 	return CandidatePawn && CandidatePawn->IsPlayerControlled();
 }
 
+ETeamAttitude::Type APDZombieController::GetTeamAttitudeTowards(const AActor& Other) const
+{
+	// 몸의 종류로 본다(죽었거나 엘리트에게 들려 컨트롤러가 없는 좀비도 아군). 플레이어 감지는 이 결과가 아군이 아니기만 하면 된다.
+	if (Other.IsA<APDZombie>()) return ETeamAttitude::Friendly;
+	if (const APawn* OtherPawn = Cast<APawn>(&Other))
+	{
+		if (const IGenericTeamAgentInterface* OtherTeam = Cast<const IGenericTeamAgentInterface>(OtherPawn->GetController()))
+		{
+			return FGenericTeamId::GetAttitude(GetGenericTeamId(), OtherTeam->GetGenericTeamId());
+		}
+	}
+	return Super::GetTeamAttitudeTowards(Other);
+}
+
 FVector APDZombieController::GetNoiseLocation() const { return TargetSensing->GetNoiseLocation(); }
 FVector APDZombieController::GetLastSeenLocation() const { return TargetSensing->GetLastSeenLocation(); }
 
@@ -163,8 +202,25 @@ void APDZombieController::RefreshTarget()
 		CurrentTarget = Next;
 		return;
 	}
+	const bool bHoldToThrow = IsHoldingToThrow(*Body, Current);
+	// 협동: 못 닿는 표적에게 붙잡혀 있는 동안(던질 자리 지키기·포위)에도 다른 플레이어가 방금 때렸거나 바로 곁에서 공격할 수 있으면 그쪽으로 바꾼다.
+	if (bHoldToThrow || Siege != ESiege::None)
+	{
+		if (AActor* Breaker = FindLockBreaker(*Body, Siege != ESiege::None ? SiegeTarget.Get() : Current))
+		{
+			UE_LOG(LogPDZombie, Verbose, TEXT("%s retarget from locked %s to %s"), *GetNameSafe(Body), *GetNameSafe(Current), *GetNameSafe(Breaker));
+			EndSiege();
+			// 한 번 맞은 것으로는 한 번만 바꾼다(다시 보이지 않는 공격자와 원래 표적 사이를 번갈아 고르지 않게).
+			LastAttacker.Reset();
+			TargetSensing->RememberVisibleTarget(*Breaker);
+			DamageClue.Reset();
+			bReturnPending = false;
+			CurrentTarget = Breaker;
+			return;
+		}
+	}
 	// An elevated target already in view stays locked while the zombie walks across its own sight cone.
-	if (Current && Current->GetActorLocation().Z > Body->GetActorLocation().Z && Body->ShouldHoldToThrow(Current))
+	if (bHoldToThrow)
 	{
 		TargetSensing->RememberVisibleTarget(*Current);
 		DamageClue.Reset();
@@ -191,12 +247,15 @@ void APDZombieController::RefreshTarget()
 		}
 		EndSiege();
 	}
-	if (AActor* Blocked = BlockedTarget.Get())
+	// 흥미를 잃은 표적은 표적마다 무시 시간 동안(그 자리에서 크게 움직이지 않으면) 고르지 않는다. 바로 공격할 수 있게 되면 무시를 푼다.
+	const float Now = GetWorld()->GetTimeSeconds();
+	for (auto It = BlockedTarget.CreateIterator(); It; ++It)
 	{
-		const bool bStillBlocked = GetWorld()->GetTimeSeconds() < BlockedTargetUntil &&
-			Blocked->GetActorLocation().Equals(BlockedTargetLocation, Body->GetUnreachableResumeDistance());
+		AActor* Blocked = It.Key().Get();
+		const bool bStillBlocked = Blocked && Now < It.Value().Until &&
+			Blocked->GetActorLocation().Equals(It.Value().Location, Body->GetUnreachableResumeDistance());
 		if (bStillBlocked && !Body->CanStartAttack(Blocked)) SeenActors.Remove(Blocked);
-		else BlockedTarget.Reset();
+		else It.RemoveCurrent();
 	}
 	// 빈사자는 표적으로 삼지 않는다. 쓰러진 동료를 소생할 틈을 둔다.
 	AActor* NewTarget = TargetSensing->SelectNearestTarget(*Body, SeenActors,
@@ -211,7 +270,7 @@ void APDZombieController::RefreshTarget()
 	{
 		// 못 닿는 표적(지붕 위 등)이 가장자리에 가려져 안 보이게 된 것이면 수색하러 트인 곳에 나서지 않고 숨어 기다린다.
 		if (bChasePathPartial && !Body->GetStats().bCanThrow && Body->GetStats().bHideWhenUnreachable &&
-			BlockedTarget.Get() != Lost && IsSiegeTargetValid(Lost))
+			!BlockedTarget.Contains(Lost) && IsSiegeTargetValid(Lost))
 		{
 			BeginSiege(*Lost);
 			return;
@@ -219,7 +278,52 @@ void APDZombieController::RefreshTarget()
 		TargetSensing->MarkTargetLost();
 		LostSightTime = GetWorld()->GetTimeSeconds();
 	}
+	// 부분 경로 여부는 쫓던 표적의 것이다. 표적이 바뀌거나 없어지면 지운다(추적 태스크가 새 표적 기준으로 다시 알린다).
+	if (NewTarget != Current) bChasePathPartial = false;
 	CurrentTarget = NewTarget;
+}
+
+AActor* APDZombieController::FindLockBreaker(const APDZombie& Body, const AActor* Locked) const
+{
+	auto IsCandidate = [this, Locked](AActor* Candidate)
+	{
+		if (!IsValid(Candidate) || Candidate == Locked || !IsHostile(Candidate)) return false;
+		// 빈사자는 표적으로 삼지 않는다.
+		const APDCharacterBase* CandidateBody = Cast<APDCharacterBase>(Candidate);
+		return !CandidateBody || CandidateBody->IsAlive();
+	};
+	// 방금 때린 다른 플레이어. 흥미를 잃은(못 닿는) 플레이어는 맞아도 다시 고르지 않는다.
+	AActor* Attacker = LastAttacker.Get();
+	const float HitSeconds = Body.GetStats().RetargetOnHitSeconds;
+	if (HitSeconds > 0.0f && Attacker && GetWorld()->GetTimeSeconds() - LastAttackTime <= HitSeconds &&
+		!BlockedTarget.Contains(Attacker) && IsCandidate(Attacker))
+	{
+		return Attacker;
+	}
+	// 바로 곁에서 공격할 수 있는 다른 플레이어(근접 감각 거리·공격 가능 높이 차 안, 가리지 않음).
+	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	{
+		APawn* Player = It->IsValid() ? It->Get()->GetPawn() : nullptr;
+		if (Player && IsCandidate(Player) && Body.CanSenseCloseTarget(Player)) return Player;
+	}
+	return nullptr;
+}
+
+bool APDZombieController::IsHoldingToThrow(const APDZombie& Body, const AActor* Target) const
+{
+	if (!Target || Target->GetActorLocation().Z <= Body.GetActorLocation().Z) return false;
+	// 판단 한 번에 표적 고르기와 이동 속도 정하기가 같은 검사를 하므로 같은 프레임·같은 위치면 결과를 다시 쓴다(선 추적 2번 절약).
+	const float Time = GetWorld()->GetTimeSeconds();
+	if (HoldCheckTarget.Get() != Target || HoldCheckTime != Time ||
+		!HoldCheckBodyLocation.Equals(Body.GetActorLocation()) || !HoldCheckTargetLocation.Equals(Target->GetActorLocation()))
+	{
+		HoldCheckTarget = Target;
+		HoldCheckTime = Time;
+		HoldCheckBodyLocation = Body.GetActorLocation();
+		HoldCheckTargetLocation = Target->GetActorLocation();
+		bHoldCheckResult = Body.ShouldHoldToThrow(Target);
+	}
+	return bHoldCheckResult;
 }
 
 APDZombieController::FDecision APDZombieController::BuildDecision() const
@@ -230,7 +334,9 @@ APDZombieController::FDecision APDZombieController::BuildDecision() const
 	const AActor* Target = CurrentTarget.Get();
 	Result.bTargetVisible = Target != nullptr;
 	// 투척 좀비는 근접이 안 닿아도 던질 수 있으면 공격 상태로 간다(공격 태스크가 근접을 먼저 시도하고, 안 되면 던진다).
-	Result.bCanAttack = Body->IsAttacking() || (Target && (Body->CanStartAttack(Target) || Body->CanStartThrow(Target)));
+	// 걷는 투척 좀비는 공격 상태로 가지 않는다: 추적 태스크가 걸으며 던지기를 시작하고 이동을 이어 간다.
+	Result.bCanAttack = (Body->IsAttacking() && !Body->IsThrowingWhileMoving()) ||
+		(Target && (Body->CanStartAttack(Target) || (Body->CanStartThrow(Target) && !Body->ShouldThrowWhileMoving())));
 	const bool bNoiseMemory = TargetSensing->HasNoise();
 	const bool bLastSeenMemory = TargetSensing->HasLastSeenLocation();
 	// 같은 시각에 들어온 총성·시야 상실보다 직접 피격 단서를 우선한다.
@@ -281,8 +387,11 @@ void APDZombieController::RefreshDecision()
 void APDZombieController::OnTargetPerceptionUpdated(AActor* Actor, FAIStimulus Stimulus)
 {
 	if (!HasAuthority() || bBehaviorStopped || !Zombie.IsValid()) return;
+	// 성능: 적대가 아닌 것(다른 AI·적대가 풀린 몸)의 감지 변화로는 판단하지 않는다. 쫓던 표적이면 놓친 것을 바로 반영한다.
+	const bool bHostile = IsHostile(Actor);
+	if (!bHostile && (!Actor || Actor != CurrentTarget.Get())) return;
 	// 플레이어 총성·폭발은 좀비 BP의 청각 거리로 따로 판정한다(UPDZombieHearingSubsystem). 무기 데이터의 소음 거리를 따르는 엔진 청각은 무시한다.
-	if (Stimulus.Type == UAISense::GetSenseID<UAISense_Hearing>() && Stimulus.WasSuccessfullySensed() && IsHostile(Actor) &&
+	if (Stimulus.Type == UAISense::GetSenseID<UAISense_Hearing>() && Stimulus.WasSuccessfullySensed() && bHostile &&
 		PDZombieHearingRules::Classify(Stimulus.Tag) == PDZombieHearingRules::ENoiseKind::None)
 	{
 		TargetSensing->RememberNoise(Stimulus.StimulusLocation);
@@ -349,9 +458,13 @@ void APDZombieController::FinishInvestigation()
 void APDZombieController::NoticeDamageSource(const AActor& Attacker)
 {
 	if (!HasAuthority() || bBehaviorStopped || !Zombie.IsValid()) return;
-	const bool bReactImmediately = !DamageClue.IsSet() && !Decision.bTargetVisible;
+	// 다른 플레이어를 포위하던 중에 맞았으면 바로 판단해 그 공격자로 바꿀 수 있게 한다(FindLockBreaker).
+	const bool bReactImmediately = (!DamageClue.IsSet() && !Decision.bTargetVisible) ||
+		(Siege != ESiege::None && SiegeTarget.Get() != &Attacker);
 	DamageClue = Attacker.GetActorLocation();
 	DamageTime = GetWorld()->GetTimeSeconds();
+	LastAttacker = const_cast<AActor*>(&Attacker);
+	LastAttackTime = DamageTime;
 	bReturnPending = false;
 	if (Siege == ESiege::Hiding) bHideCompromised = true;
 	if (bReactImmediately) RefreshDecision();
@@ -359,14 +472,15 @@ void APDZombieController::NoticeDamageSource(const AActor& Attacker)
 
 void APDZombieController::ApplyMovementPace(APDZombie& Body, const FDecision& CurrentDecision) const
 {
+	// StateTree가 멈춘 동안(엘리트가 부르거나 들고 던지는 중)은 그 처리가 속도를 정한다. 판단 갱신이 덮어쓰지 않게 한다.
+	if (const UBrainComponent* Brain = GetBrainComponent(); Brain && Brain->IsPaused()) return;
 	// 소리를 들으면 소리 조사 속도로 그 위치에 간다. 소음으로 생성된 좀비와 큰 소리(폭발)는 추적 속도로 온다. 도착 후 돌아볼 때는 수색 속도다.
 	const bool bGoingToNoise = CurrentDecision.bHasNoise && SearchMovement != ESearchMovement::Sweep;
 	const bool bRushToNoise = bGoingToNoise && (bLoudNoise || Body.GetZombieRole() == EPDZombieRole::NoiseSpawned);
 	const bool bChasing = CurrentDecision.bTargetVisible || CurrentDecision.bCanAttack ||
 		SearchMovement == ESearchMovement::Approach || bRushToNoise;
 	const AActor* Target = CurrentTarget.Get();
-	const bool bWalkAroundThrowTarget = CurrentDecision.bTargetVisible && Target &&
-		Target->GetActorLocation().Z > Body.GetActorLocation().Z && Body.ShouldHoldToThrow(Target);
+	const bool bWalkAroundThrowTarget = CurrentDecision.bTargetVisible && IsHoldingToThrow(Body, Target);
 	Body.SetMovementPace(bChasing && !bWalkAroundThrowTarget, SearchMovement == ESearchMovement::Sweep, bGoingToNoise);
 }
 
@@ -408,10 +522,11 @@ void APDZombieController::FinishBlockedChase(AActor& Target)
 		return;
 	}
 	EndSiege();
-	BlockedTarget = &Target;
-	BlockedTargetLocation = Target.GetActorLocation();
 	const APDZombie* Body = Zombie.Get();
-	BlockedTargetUntil = GetWorld()->GetTimeSeconds() + (Body ? Body->GetUnreachableIgnoreSeconds() : PDZombieAIRules::BlockedTargetRetrySeconds);
+	FBlockedTargetInfo Info;
+	Info.Location = Target.GetActorLocation();
+	Info.Until = GetWorld()->GetTimeSeconds() + (Body ? Body->GetUnreachableIgnoreSeconds() : PDZombieAIRules::BlockedTargetRetrySeconds);
+	BlockedTarget.Add(TWeakObjectPtr<AActor>(&Target), Info);
 	RefreshDecision();
 }
 
@@ -452,9 +567,9 @@ void APDZombieController::BeginPounce()
 		return;
 	}
 	Siege = ESiege::Pouncing;
-	PounceUntil = GetWorld()->GetTimeSeconds() + PDZombieAIRules::PounceSeconds;
-	UE_LOG(LogPDZombie, Verbose, TEXT("%s siege: pounce"), *GetNameSafe(GetPawn()));
 	APDZombie* Body = Zombie.Get();
+	PounceUntil = GetWorld()->GetTimeSeconds() + (Body ? Body->GetStats().PounceHoldSeconds : PDZombieAIRules::PounceSeconds);
+	UE_LOG(LogPDZombie, Verbose, TEXT("%s siege: pounce"), *GetNameSafe(GetPawn()));
 	if (UPDZombieSubsystem* Crowd = UPDZombieSubsystem::Get(this); Crowd && Body) Crowd->ReleaseHidePoint(*Body);
 	// 시간 안에 못 찾으면 뛰쳐나온 순간의 표적 위치부터 수색한다.
 	if (const AActor* Target = SiegeTarget.Get()) TargetSensing->RememberVisibleTarget(*Target);
@@ -531,11 +646,16 @@ void APDZombieController::HearFootstep(const FVector& Location)
 void APDZombieController::OnMoveCompleted(FAIRequestID RequestID, const FPathFollowingResult& Result)
 {
 	Super::OnMoveCompleted(RequestID, Result);
-	if (Result.IsFailure() && !Result.IsInterrupted())
+	if (!Result.IsFailure() || Result.IsInterrupted()) return;
+	// 군중에 끼어 제자리에서 못 움직인 것(Blocked)은 길이 없는 것이 아니다. 따로 기록해 추적이 '닿지 못함'으로 세지 않게 한다.
+	if (Result.HasFlag(FPathFollowingResultFlags::Blocked))
 	{
-		LastFailedMoveRequestID = RequestID;
-		LastMoveFailureTime = GetWorld()->GetTimeSeconds();
+		LastBlockedMoveRequestID = RequestID;
+		LastMoveBlockedTime = GetWorld()->GetTimeSeconds();
+		return;
 	}
+	LastFailedMoveRequestID = RequestID;
+	LastMoveFailureTime = GetWorld()->GetTimeSeconds();
 }
 
 bool APDZombieController::GetMoveFailureTime(const FAIRequestID RequestID, float& OutFailureTime) const
@@ -543,6 +663,18 @@ bool APDZombieController::GetMoveFailureTime(const FAIRequestID RequestID, float
 	if (!RequestID.IsValid() || RequestID.GetID() != LastFailedMoveRequestID.GetID()) return false;
 	OutFailureTime = LastMoveFailureTime;
 	return true;
+}
+
+bool APDZombieController::GetMoveBlockedTime(const FAIRequestID RequestID, float& OutBlockedTime) const
+{
+	if (!RequestID.IsValid() || RequestID.GetID() != LastBlockedMoveRequestID.GetID()) return false;
+	OutBlockedTime = LastMoveBlockedTime;
+	return true;
+}
+
+bool APDZombieController::IsThrowPositioningPaused() const
+{
+	return GetWorld()->GetTimeSeconds() < ThrowPositioningPausedUntil;
 }
 
 void APDZombieController::HandleZombieDied(APDZombie* DeadZombie)
@@ -558,8 +690,8 @@ void APDZombieController::ScheduleRefresh(const FDecision& Current)
 	// 할 일이 있으면 거리를 잴 필요 없이 기본 간격이다.
 	const bool bQuiet = !bBusy && IsQuietDistance(GetNearestPlayerDistance(), Balance);
 	// 성능: 할 일 없이 먼 좀비는 StateTree(배회)도 덜 자주 돌린다. 할 일이 생기면 바로 매 프레임으로 되돌린다(판단 알림보다 먼저).
-	const float TreeInterval = bQuiet ? Balance.QuietStateTreeTickInterval : 0.0f;
-	if (!FMath::IsNearlyEqual(StateTreeAI->GetComponentTickInterval(), TreeInterval)) StateTreeAI->SetComponentTickIntervalAndCooldown(TreeInterval);
+	// 엔진이 틱마다 간격을 0으로 되돌리므로 컴포넌트가 틱 뒤에 다시 건다(UPDZombieStateTreeAIComponent).
+	StateTreeAI->SetQuietTickInterval(bQuiet ? Balance.QuietStateTreeTickInterval : 0.0f);
 	const float MoveInterval = bQuiet ? Balance.QuietMovementTickInterval : 0.0f;
 	UCharacterMovementComponent* Movement = Zombie.IsValid() ? Zombie->GetCharacterMovement() : nullptr;
 	if (Movement && !FMath::IsNearlyEqual(Movement->GetComponentTickInterval(), MoveInterval)) Movement->SetComponentTickIntervalAndCooldown(MoveInterval);
@@ -603,6 +735,7 @@ void APDZombieController::StopBehavior()
 	CurrentTarget.Reset();
 	BlockedTarget.Reset();
 	DamageClue.Reset();
+	LastAttacker.Reset();
 	TargetSensing->ClearLastSeen();
 	TargetSensing->ClearNoise();
 	StopMovement();

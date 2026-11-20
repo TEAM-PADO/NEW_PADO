@@ -5,6 +5,8 @@
 #include "PADO/Character/PDCharacterBase.h"
 #include "Components/ArrowComponent.h"
 #include "Components/SceneComponent.h"
+#include "Engine/AssetManager.h"
+#include "Engine/StreamableManager.h"
 #include "Kismet/GameplayStatics.h"
 
 namespace PDZombieDispatchPointRules
@@ -40,6 +42,14 @@ TSubclassOf<APDZombie> APDZombieDispatchPoint::GetZombieClass() const
 void APDZombieDispatchPoint::SetZombieClass(TSubclassOf<APDZombie> InClass)
 {
 	ZombieClass = InClass.Get();
+	ZombieClassLoad.Reset();
+}
+
+void APDZombieDispatchPoint::PreloadZombieClass()
+{
+	if (ZombieClass.IsNull() || ZombieClassLoad.IsValid() || !UAssetManager::IsInitialized()) return;
+	// 이미 메모리에 있으면 바로 끝난다. 핸들을 들고 있는 동안 클래스가 내려가지 않는다. 생성은 그대로 GetZombieClass로 한다.
+	ZombieClassLoad = UAssetManager::GetStreamableManager().RequestAsyncLoad(ZombieClass.ToSoftObjectPath());
 }
 
 bool APDZombieDispatchPoint::IsBigOneAlive() const
@@ -77,5 +87,6 @@ void APDZombieDispatchPoint::BeginPlay()
 void APDZombieDispatchPoint::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	if (UPDZombieDispatchSubsystem* Dispatch = UPDZombieDispatchSubsystem::Get(this)) Dispatch->UnregisterPoint(*this);
+	ZombieClassLoad.Reset();
 	Super::EndPlay(EndPlayReason);
 }
