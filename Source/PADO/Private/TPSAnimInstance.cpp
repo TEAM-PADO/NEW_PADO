@@ -9,6 +9,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Character/PDCharacterBase.h"
 #include "Character/PDHealthComponent.h"
+#include "Character/Experiments/PDPointFireTestComponent.h"
 #include "Item/Component/PDHeldItemComponent.h"
 #include "Item/Definition/PDItemDefinition.h"
 #include "Item/PDWorldItemActor.h"
@@ -125,16 +126,18 @@ void UTPSAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	HeldPose = IsValid(ItemDefinition) ? ItemDefinition->Presentation.HeldPose : EPDHeldPose::Default;
 
 	const ATPSCharacterBase* TPSCharacter = Cast<ATPSCharacterBase>(Character);
+	const UPDPointFireTestComponent* PointFire = Character->FindComponentByClass<UPDPointFireTestComponent>();
+	const bool bPointFirePose = PointFire && PointFire->IsPointFireRaised();
 	bTPSCharacterOwner = TPSCharacter != nullptr;
 	const UTPSCharacterMovementComponent* TPSMovement = Cast<UTPSCharacterMovementComponent>(Movement);
 	NewState.AimRotation = TPSCharacter ? TPSCharacter->GetAimViewRotation() : Character->GetBaseAimRotation();
 	NewState.AimRotation.Normalize();
-	NewState.bAiming = TPSMovement && TPSMovement->IsAiming();
+	NewState.bAiming = bPointFirePose || (TPSMovement && TPSMovement->IsAiming());
 	if (TPSMovement)
 	{
 		NewState.bWantsToWalk = TPSMovement->IsWalkingRequested();
 		NewState.bWantsToSprint = TPSMovement->IsSprintingRequested();
-		NewState.bWantsToAim = TPSMovement->IsAimingRequested();
+		NewState.bWantsToAim = bPointFirePose || TPSMovement->IsAimingRequested();
 		NewState.Gait = TPSMovement->IsSprinting() ? ETPSGait::Sprint
 			: (NewState.bCrouched || NewState.bAiming || TPSMovement->IsWalkingRequested()) ? ETPSGait::Walk
 			: ETPSGait::Run;
@@ -177,6 +180,11 @@ void UTPSAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	TPSHoldArmsWeight = CurrentDatabaseTags.Contains(GetWeaponBodyDatabaseTag()) ? 0.0f : 1.0f;
 	TPSState = NewState;
 	AimState = TPSCharacter && !bWeaponObstructed ? TPSCharacter->GetAimState() : EPDAimState::Idle;
+	if (bPointFirePose && !bWeaponObstructed)
+	{
+		// The animation Blueprint already has a raised, non-ADS upper-body pose.
+		AimState = EPDAimState::Shouldered;
+	}
 	bAiming = NewState.bAiming;
 	bWantsToAim = NewState.bWantsToAim;
 	AimRotation = NewState.AimRotation;
