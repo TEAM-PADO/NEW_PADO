@@ -84,6 +84,8 @@ void UPDZombieDispatchSubsystem::Deinitialize()
 void UPDZombieDispatchSubsystem::RegisterPoint(APDZombieDispatchPoint& Point)
 {
 	Points.AddUnique(&Point);
+	// 일정이 이미 돌고 있을 때 나중에 들어온 지점(스트리밍 등)도 첫 파견 전에 개체 클래스를 미리 불러 둔다.
+	if (bScheduleActive && HasServerAuthority()) Point.PreloadZombieClass();
 }
 
 void UPDZombieDispatchSubsystem::UnregisterPoint(APDZombieDispatchPoint& Point)
@@ -127,6 +129,11 @@ void UPDZombieDispatchSubsystem::StartSchedule(const FGuid& RaidId, const int32 
 	bDevOverride = bInDevOverride;
 	bScheduleActive = true;
 	WarningCount = 0;
+	// 성능: 파견 개체 클래스(방해 좀비 BP)를 지금 비동기로 불러 둔다. 첫 파견(60초) 때 동기 로드로 멈칫하지 않게 한다.
+	for (const TWeakObjectPtr<APDZombieDispatchPoint>& Entry : Points)
+	{
+		if (APDZombieDispatchPoint* Point = Entry.Get()) Point->PreloadZombieClass();
+	}
 	ScheduleWarning(PDZombieDispatchRules::GetFirstDispatchDelay() - PDZombieDispatchRules::GetWarningLeadSeconds());
 	UE_LOG(LogPDZombieDispatch, Display, TEXT("dispatch scheduled: %d player(s), first wave in %.0fs%s%s"), StartingPlayers,
 		PDZombieDispatchRules::GetFirstDispatchDelay(), bIgnoreBigOne ? TEXT(" (ignoring BigOne)") : TEXT(""),

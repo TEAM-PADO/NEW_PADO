@@ -604,6 +604,11 @@ bool FPDZombieAnimTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("제자리걸음 속도 상한"), Anim::ComputeTurnStepSpeed(400.0f, 0.0f, 20.0f, 0.5f, 70.0f), 70.0f);
 	TestEqual(TEXT("느린 회전은 제자리걸음 없음"), Anim::ComputeTurnStepSpeed(15.0f, 0.0f, 20.0f, 0.5f, 70.0f), 0.0f);
 	TestEqual(TEXT("걷는 중에는 제자리걸음 없음"), Anim::ComputeTurnStepSpeed(130.0f, 70.0f, 20.0f, 0.5f, 70.0f), 0.0f);
+	// 달리기 상체: 시작 속도 이하 0, 최대 속도 이상 최대 비율, 그 사이 직선.
+	TestEqual(TEXT("느리면 달리기 상체 없음"), Anim::ComputeUpperRunAlpha(150.0f, 300.0f, 500.0f, 0.6f), 0.0f);
+	TestEqual(TEXT("중간 속도는 비례"), Anim::ComputeUpperRunAlpha(400.0f, 300.0f, 500.0f, 0.6f), 0.3f);
+	TestEqual(TEXT("빠르면 최대 비율"), Anim::ComputeUpperRunAlpha(600.0f, 300.0f, 500.0f, 0.6f), 0.6f);
+	TestEqual(TEXT("최대 비율 0이면 끔"), Anim::ComputeUpperRunAlpha(600.0f, 300.0f, 500.0f, 0.0f), 0.0f);
 	// 기울이기 회전은 위쪽을 지정한 방향으로 그 각도만큼 기울인다.
 	const FVector Tilted = Anim::MakeTilt(FVector::UpVector, FVector::RightVector, 10.0f).RotateVector(FVector::UpVector);
 	TestTrue(TEXT("오른쪽으로 기울이면 위쪽이 오른쪽으로"), Tilted.Y > 0.0f);
@@ -627,6 +632,26 @@ bool FPDZombieAnimTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("밀린 방향으로 꺾임"), Angle.X > 5.0f && FMath::Abs(Angle.Y) < 0.01f);
 	for (int32 Index = 0; Index < 12; ++Index) Anim::StepHitSpring(Angle, Velocity, 180.0f, 0.45f, 0.1f);
 	TestTrue(TEXT("1초 안에 거의 원래대로"), Angle.Size() < 1.0f);
+	// 기본 피격 값(520도/초, 강성 120, 감쇠 0.5): 한 발에 약 25도까지 꺾이고 1초 안에 돌아온다.
+	Angle = FVector2D::ZeroVector;
+	Velocity = FVector2D(520.0f, 0.0f);
+	Anim::StepHitSpring(Angle, Velocity, 120.0f, 0.5f, 0.11f);
+	TestTrue(TEXT("한 발에 20~30도 꺾임"), Angle.X > 20.0f && Angle.X < 30.0f);
+	for (int32 Index = 0; Index < 9; ++Index) Anim::StepHitSpring(Angle, Velocity, 120.0f, 0.5f, 0.1f);
+	TestTrue(TEXT("기본 값도 1초 안에 원래대로"), Angle.Size() < 1.0f);
+	// 던지기 자세: 처음 0, 준비 중 뒤로 젖힘, 손 놓은 직후 가장 숙이고 골반을 낮춤, 끝난 뒤 일부 유지, 시점 없으면 0.
+	float Lean = 0.0f;
+	float Dip = 0.0f;
+	Anim::ComputeThrowPose(0.0f, 0.4f, 0.7f, Lean, Dip);
+	TestTrue(TEXT("던지기 시작은 바른 자세"), Lean == 0.0f && Dip == 0.0f);
+	Anim::ComputeThrowPose(0.22f, 0.4f, 0.7f, Lean, Dip);
+	TestEqual(TEXT("준비 중 가장 젖힘"), Lean, -1.0f, 0.001f);
+	Anim::ComputeThrowPose(0.52f, 0.4f, 0.7f, Lean, Dip);
+	TestTrue(TEXT("손 놓은 직후 가장 숙이고 낮춤"), FMath::IsNearlyEqual(Lean, 1.0f, 0.001f) && FMath::IsNearlyEqual(Dip, 1.0f, 0.001f));
+	Anim::ComputeThrowPose(2.0f, 0.4f, 0.7f, Lean, Dip);
+	TestTrue(TEXT("동작 끝 뒤 일부 유지(몽타주가 풀며 0)"), FMath::IsNearlyEqual(Lean, 0.6f) && FMath::IsNearlyEqual(Dip, 0.7f));
+	Anim::ComputeThrowPose(0.3f, 0.0f, 0.7f, Lean, Dip);
+	TestTrue(TEXT("손 놓는 시점이 없으면 보정 없음"), Lean == 0.0f && Dip == 0.0f);
 	// 상체 동작 걸쇠: 빨라지면 바로 켜지고, 잠깐 느려져서는 꺼지지 않으며, 오래 느리면 꺼진다.
 	bool bLatch = false;
 	float Below = 0.0f;
@@ -1085,6 +1110,13 @@ bool FPDZombieThrowTest::RunTest(const FString& Parameters)
 	Second->Launch(*Zombie, FVector(100.0f, 0.0f, 0.0f), Stats.ThrowDamage, Stats.ThrowPenetration);
 	Second->HandleHit(nullptr, Player, nullptr, FVector::ZeroVector, FHitResult());
 	TestEqual(TEXT("조끼 3등급은 투척 피해 절반"), GetHealth(*Player), 100.0f - Stats.ThrowDamage * 1.5f);
+
+	// 걸으며 던지기: 서 있던 좀비는 허용해도 서서 던지고, 몸은 가는 방향에서 표적 쪽으로 정해진 각도까지만 돈다.
+	TestFalse(TEXT("서 있으면 걸으며 던지지 않음"), Zombie->ShouldThrowWhileMoving());
+	TestEqual(TEXT("표적이 옆(90°)이면 35°까지만 돎"), APDZombie::ComputeWalkingThrowYaw(0.0f, 90.0f, 35.0f), 35.0f, 0.01f);
+	TestEqual(TEXT("제한 안쪽이면 표적을 바로 봄"), APDZombie::ComputeWalkingThrowYaw(0.0f, -20.0f, 35.0f), -20.0f, 0.01f);
+	TestEqual(TEXT("180° 경계를 넘어도 가까운 쪽으로 돎"), APDZombie::ComputeWalkingThrowYaw(170.0f, -170.0f, 35.0f), -170.0f, 0.01f);
+	TestEqual(TEXT("0°면 가는 방향 그대로"), APDZombie::ComputeWalkingThrowYaw(40.0f, 120.0f, 0.0f), 40.0f, 0.01f);
 	return true;
 }
 
