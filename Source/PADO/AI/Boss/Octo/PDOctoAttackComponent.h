@@ -171,6 +171,8 @@ private:
 	 * 각 기기가 서버 판정 시각에 맞춰 예약해 띄운다(통신 없음). 같은 공격이 진행 중일 때만 띄운다.
 	 */
 	void SpawnStrikeFX(uint8 AttackId, uint8 Step);
+	/** FX를 놓을 바닥(Point 아래, 없으면 옥토 발밑 높이). 연출 전용. */
+	FVector FindFXGround(FVector Point) const;
 	/** 돌진 단계별 동작: 전조(전조 시간에 맞춤) → 구르기 반복 → 끝난 방식별 회복 동작. */
 	void PresentCharge(float ElapsedSeconds);
 	/** 돌진 동작 구간 목록(ChargeClipSet: 0 전조, 1 구르기, 2 멈춤, 3 벽 충돌). */

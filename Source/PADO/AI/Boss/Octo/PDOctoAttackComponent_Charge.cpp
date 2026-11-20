@@ -1,6 +1,6 @@
 // UPDOctoAttackComponent 구현 중 돌진(BigOne 돌진·겹침 완화를 옮겨 고침):
 // 시작 조건·직선 경로 검사, 전조 뒤 고정 방향 구르기(코드 이동, 루트 이동 미적용), 구간 Sweep 피해(돌진당 1회),
-// 종료 방식(정상·벽·경계/정지)별 회복, 연계 근접 예약, 돌진 중·후 플레이어 캡슐 차단 해제와 복원, 돌진 동작 연출.
+// 종료 방식(정상·벽·경계/정지)별 회복, 연계 근접 예약, 돌진 중·후 플레이어 캡슐 차단 해제와 복원, 돌진 동작 연출, 벽 충돌 FX.
 #include "PDOctoAttackComponent.h"
 
 #include "PDOcto.h"
@@ -18,6 +18,8 @@
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
+#include "NiagaraFunctionLibrary.h"
+#include "NiagaraSystem.h"
 #include "TimerManager.h"
 
 namespace PDOctoChargeRules
@@ -43,6 +45,8 @@ namespace PDOctoChargeRules
 	constexpr uint8 ClipWall = 3;
 	/** 구간 사이(다음 구간·반복)를 섞는 시간. */
 	constexpr float ClipBlendSeconds = 0.1f;
+	/** 단계 시작 뒤 이 시간이 지나 받은 참가자에게는 그 순간의 FX를 띄우지 않는다. */
+	constexpr float LateFXSeconds = 0.3f;
 	constexpr float ChargeBlendInSeconds = 0.15f;
 	constexpr float ChargeBlendOutSeconds = 0.25f;
 }
@@ -516,6 +520,15 @@ void UPDOctoAttackComponent::PresentCharge(const float ElapsedSeconds)
 	case EPDOctoAttackPhase::Recovery:
 	{
 		// 벽 충돌은 쓰러짐·기절, 정상 종료·경계 도달·정지는 멈춤. 동작이 없으면 구르기를 끊고 기본 자세로 돌아간다.
+		// 벽 충돌 FX: 부딪힌 순간 정면 바닥(캡슐 앞). 늦게 받은 참가자에게는 지난 충돌을 다시 띄우지 않는다.
+		const APDOcto* Octo = GetOcto();
+		if (State.ChargeEnd == EPDOctoChargeEnd::Wall && Config.ChargeWallFX && Octo && ElapsedSeconds < PDOctoChargeRules::LateFXSeconds)
+		{
+			const FVector Direction = GetStrikeDirection();
+			const FVector Front = Octo->GetActorLocation() + Direction * Octo->GetCapsuleComponent()->GetScaledCapsuleRadius();
+			UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, Config.ChargeWallFX, FindFXGround(Front),
+				FRotator(0.0f, Direction.Rotation().Yaw, 0.0f), FVector(Config.ChargeWallFXScale), true, true, ENCPoolMethod::AutoRelease, true);
+		}
 		const uint8 ClipSet = State.ChargeEnd == EPDOctoChargeEnd::Wall ? PDOctoChargeRules::ClipWall : PDOctoChargeRules::ClipStop;
 		const TArray<FPDOctoAnimClip>* Clips = GetChargeClips(ClipSet);
 		if (!Clips || Clips->IsEmpty())

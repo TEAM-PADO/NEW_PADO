@@ -609,20 +609,7 @@ void UPDOctoAttackComponent::SpawnStrikeFX(const uint8 AttackId, const uint8 Ste
 	}
 
 	// 마무리: 판정과 같은 원. 중심 바닥에 균열, 테두리 바닥에 흙먼지(바깥쪽을 봄).
-	const float HalfHeight = Octo->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
-	FCollisionQueryParams Params(SCENE_QUERY_STAT(PDOctoFinisherFX), false, Octo);
-	// 바닥은 아래로 한 번 트레이스하고, 없으면 옥토 발밑 높이를 쓴다.
-	auto ToGround = [World, &Params, HalfHeight](FVector Point)
-	{
-		FHitResult Ground;
-		if (World->LineTraceSingleByChannel(Ground, Point + FVector(0.0f, 0.0f, HalfHeight),
-			Point - FVector(0.0f, 0.0f, HalfHeight * 2.0f), ECC_Visibility, Params))
-		{
-			return FVector(Ground.ImpactPoint);
-		}
-		Point.Z -= HalfHeight;
-		return Point;
-	};
+	auto ToGround = [this](const FVector& Point) { return FindFXGround(Point); };
 	const FVector Center = GetFinisherCenter();
 	if (Config.MeleeFinisherCenterFX)
 	{
@@ -640,6 +627,24 @@ void UPDOctoAttackComponent::SpawnStrikeFX(const uint8 AttackId, const uint8 Ste
 		UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, Config.MeleeFinisherEdgeFX, ToGround(Center + Outward * EdgeRadius),
 			FRotator(0.0f, Yaw, 0.0f), FVector(Config.MeleeFinisherEdgeFXScale), true, true, ENCPoolMethod::AutoRelease, true);
 	}
+}
+
+FVector UPDOctoAttackComponent::FindFXGround(FVector Point) const
+{
+	// 옥토 캡슐 높이 범위에서 아래로 한 번 트레이스하고, 바닥이 없으면 옥토 발밑 높이를 쓴다(FX 위치 전용).
+	const APDOcto* Octo = GetOcto();
+	const UWorld* World = GetWorld();
+	if (!Octo || !World) return Point;
+	const float HalfHeight = Octo->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(PDOctoFXGround), false, Octo);
+	FHitResult Ground;
+	if (World->LineTraceSingleByChannel(Ground, Point + FVector(0.0f, 0.0f, HalfHeight),
+		Point - FVector(0.0f, 0.0f, HalfHeight * 2.0f), ECC_Visibility, Params))
+	{
+		return FVector(Ground.ImpactPoint);
+	}
+	Point.Z -= HalfHeight;
+	return Point;
 }
 
 void UPDOctoAttackComponent::GetChainedAnimTiming(const FPDOctoMeleeAnim& Anim, const float SegmentSeconds, const float ElapsedSeconds,

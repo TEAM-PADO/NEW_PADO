@@ -215,6 +215,12 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category="Charge|Animation")
 	TArray<FPDOctoAnimClip> ChargeWallClips;
 
+	/** 벽 충돌 순간 옥토 정면 바닥(캡슐 앞)에 띄운다(연출 전용, 데디케이티드 서버 제외). 전조·구르기·멈춤 FX는 추후 추가. */
+	UPROPERTY(EditDefaultsOnly, Category="Charge|FX")
+	TObjectPtr<UNiagaraSystem> ChargeWallFX;
+	UPROPERTY(EditDefaultsOnly, Category="Charge|FX", meta=(ClampMin="0.01"))
+	float ChargeWallFXScale = 1.0f;
+
 private:
 	static FPDOctoStrikeEffect MakeDefaultChargeEffect()
 	{
