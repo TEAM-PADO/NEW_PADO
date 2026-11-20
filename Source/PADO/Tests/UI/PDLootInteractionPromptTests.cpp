@@ -16,6 +16,7 @@
 #include "Character/PDPlayerController.h"
 #include "Core/Raid/PDRaidGameState.h"
 #include "Interaction/Component/PDInteractionComponent.h"
+#include "Inventory/Loot/PDCorpseLootComponent.h"
 #include "Inventory/Loot/PDLootBoxActor.h"
 #include "Inventory/Loot/PDLootContainerComponent.h"
 #include "Inventory/PDInventoryCommandComponent.h"
@@ -27,6 +28,7 @@
 #include "Engine/GameInstance.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/LocalPlayer.h"
+#include "Engine/TextureRenderTarget2D.h"
 #include "EnhancedPlayerInput.h"
 #include "EnhancedInputComponent.h"
 #include "CommonInputSettings.h"
@@ -80,7 +82,10 @@ bool FPDLootInteractionPromptTest::RunTest(const FString&)
 	Controller->SetViewTarget(Camera); Controller->PlayerCameraManager->UpdateCamera(0.f);
 	auto* UI = Player->GetSubsystem<UPDUISubsystem>(); UI->PlayerControllerChanged(Controller);
 	if (!TestNotNull(TEXT("Real gameplay layout"), UI->GetPrimaryLayout())) return false;
-	for (const auto Layer : {EPDUILayer::Menu, EPDUILayer::GameMenu, EPDUILayer::Modal}) UI->GetPrimaryLayout()->GetLayerStack(Layer)->SetTransitionDuration(0.f);
+	for (const auto Layer : {EPDUILayer::HUD, EPDUILayer::Menu, EPDUILayer::GameMenu, EPDUILayer::Modal})
+	{
+		UI->GetPrimaryLayout()->GetLayerStack(Layer)->SetTransitionDuration(0.f);
+	}
 	auto* HUD = Cast<UPDRaidHUDWidget>(UI->GetPrimaryLayout()->GetLayerStack(EPDUILayer::HUD)->GetActiveWidget());
 	if (!TestNotNull(TEXT("Common HUD owns the prompt"), HUD)) return false;
 	if (!TestNotNull(TEXT("Reuses NPC prompt widget"), HUD->LootPrompt.Get())) return false;
@@ -98,7 +103,11 @@ bool FPDLootInteractionPromptTest::RunTest(const FString&)
 	};
 	const auto Capture = [&](const TCHAR* Name)
 	{
-		Refresh(); ++GFrameCounter; Renderer.DrawWindow(RenderTarget, HitTestGrid, RenderWindow, 1.f, FVector2D(1280, 720), 1.f/60.f);
+		Refresh();
+		++GFrameCounter;
+		RenderWindow->InvalidateRootLayout();
+		RenderWindow->ProcessWindowInvalidation();
+		Renderer.DrawWindow(RenderTarget, HitTestGrid, RenderWindow, 1.f, FVector2D(1280, 720), 1.f/60.f);
 		FBufferArchive Bytes; const FString Folder = FPaths::ProjectSavedDir() / TEXT("LootPrompt"); IFileManager::Get().MakeDirectory(*Folder, true);
 		if (RenderTarget && FImageUtils::ExportRenderTarget2DAsPNG(RenderTarget, Bytes)) FFileHelper::SaveArrayToFile(Bytes, *(Folder / Name));
 	};
@@ -156,6 +165,9 @@ bool FPDLootInteractionPromptTest::RunTest(const FString&)
 	TestEqual(TEXT("Stack instance really contains five items"), Item->GetItemInstance().Quantity, 5);
 	TestEqual(TEXT("Pickup prompt refreshes actual stack quantity"), HUD->LootPrompt->ActionText->GetText().ToString(), FString(TEXT("줍기 (5개)")));
 	Capture(TEXT("Item-720p.png"));
+	FPDItemInstance CorpseItem = Item->GetItemInstance();
+	CorpseItem.InstanceId = FGuid::NewGuid();
+	CorpseItem.Quantity = 1;
 	// 실제 카메라 가림을 만들어 안내가 벽 뒤로 비치지 않는지 검사한다.
 	auto* Wall = World->SpawnActor<AActor>(); auto* WallBody = NewObject<UBoxComponent>(Wall);
 	Wall->SetRootComponent(WallBody); WallBody->SetBoxExtent(FVector(10, 1000, 1000)); WallBody->SetCollisionProfileName(TEXT("BlockAll")); WallBody->RegisterComponent(); Wall->SetActorLocation(FVector(80, 0, 100));
@@ -179,6 +191,32 @@ bool FPDLootInteractionPromptTest::RunTest(const FString&)
 	TestFalse(TEXT("HUD does not duplicate NPC prompt or choose loot behind it"), HUD->LootPrompt->IsVisible());
 	NPC->Destroy(); Box->Destroy();
 	Refresh(); TestFalse(TEXT("No stale target after destruction"), HUD->LootPromptTarget.IsValid());
+
+	auto* CorpseBody = PDCharacterTestUtils::SpawnPlayerCharacter(World, FVector(150, 0, 100));
+	auto* Corpse = CorpseBody ? CorpseBody->GetCorpseLootComponent() : nullptr;
+	if (!TestNotNull(TEXT("Corpse container"), Corpse)) return false;
+	TestTrue(TEXT("Corpse is initialized"), Corpse->ServerBecomeCorpse());
+	Refresh();
+	TestTrue(TEXT("The corpse is the actual E target"), Selected() == CorpseBody);
+	TestFalse(TEXT("Empty corpse does not show a card"), HUD->LootPrompt->IsVisible());
+	UPDItemCatalog* CorpseCatalog = NewObject<UPDItemCatalog>();
+	if (!TestTrue(TEXT("Corpse catalog configured"), CorpseCatalog->Initialize({Definition}, Error))) return false;
+	Corpse->SetCatalogOverride(CorpseCatalog);
+	FPDItemContainer CorpseContents = Corpse->GetContainer();
+	if (!TestTrue(TEXT("One item is added to the corpse"),
+		CorpseContents.TryAddAll(CorpseItem, *CorpseCatalog) == EPDItemContainerResult::Success)) return false;
+	Corpse->ServerCommitContainer(MoveTemp(CorpseContents));
+	Refresh();
+	TestTrue(TEXT("Lootable corpse uses the same card"), HUD->LootPromptTarget.Get() == CorpseBody && HUD->LootPrompt->IsPromptVisible());
+	TestEqual(TEXT("Corpse card uses the search action"), HUD->LootPrompt->ActionText->GetText().ToString(), FString(TEXT("조사")));
+	Capture(TEXT("Corpse-720p.png"));
+	TestTrue(TEXT("Existing E interaction opens the displayed corpse"), Interaction->TryInteract());
+	TestTrue(TEXT("Server opened the corpse"), Commands->GetOpenedContainer() == Corpse);
+	Commands->CloseContainer();
+	Corpse->ServerCommitContainer(FPDItemContainer(Corpse->GetContainer().GetSlotCapacity(), FPDItemContainer::UnlimitedWeight));
+	Refresh();
+	TestFalse(TEXT("Removing the last item clears the corpse prompt"), HUD->LootPrompt->IsVisible());
+
 	Controller->UnPossess(); Refresh(); TestFalse(TEXT("No pawn clears prompt"), HUD->LootPrompt->IsVisible());
 	UI->PlayerControllerChanged(nullptr);
 	return true;

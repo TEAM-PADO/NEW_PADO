@@ -11,6 +11,7 @@
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "Interaction/Component/PDInteractionComponent.h"
+#include "Inventory/Loot/PDCorpseLootComponent.h"
 #include "Inventory/Loot/PDLootBoxActor.h"
 #include "Inventory/Loot/PDLootContainerComponent.h"
 #include "Item/Definition/PDItemDefinition.h"
@@ -34,7 +35,7 @@ void UPDRaidHUDWidget::HideLootPrompt()
 void UPDRaidHUDWidget::RefreshLootPrompt(const FGeometry& Geometry)
 {
 	APlayerController* Player = GetOwningPlayer();
-	const auto* Character = Player ? Cast<APDCharacterBase>(Player->GetPawn()) : nullptr;
+	auto* Character = Player ? Cast<APDCharacterBase>(Player->GetPawn()) : nullptr;
 	const auto* Interaction = Character ? Character->GetInteractionComponent() : nullptr;
 	const auto* LocalPlayer = Player ? Player->GetLocalPlayer() : nullptr;
 	const auto* UI = LocalPlayer ? LocalPlayer->GetSubsystem<UPDUISubsystem>() : nullptr;
@@ -57,6 +58,7 @@ void UPDRaidHUDWidget::RefreshLootPrompt(const FGeometry& Geometry)
 		return;
 	}
 	FText Name, Action;
+	const UPDCorpseLootComponent* Corpse = nullptr;
 	if (const auto* Item = Cast<APDWorldItemActor>(Target))
 	{
 		const auto Instance = Item->GetItemInstance();
@@ -73,14 +75,30 @@ void UPDRaidHUDWidget::RefreshLootPrompt(const FGeometry& Geometry)
 	}
 	else
 	{
-		// NPC 안내와 소생 등 다른 상호작용 표시는 각 기존 화면이 담당한다.
-		HideLootPrompt();
-		return;
+		FPDInteractionContextStruct Context;
+		Context.Instigator = Character;
+		Context.AimedComponent = AimedComponent;
+		Corpse = Cast<UPDCorpseLootComponent>(UPDInteractionComponent::FindInteractable(Target, Context));
+		if (!Corpse || Corpse->GetContainer().IsEmpty())
+		{
+			HideLootPrompt();
+			return;
+		}
+		Name = Corpse->GetDisplayName();
+		Action = UPDInteractionPromptWidget::Text(TEXT("Prompt.Search"));
 	}
 
-	FVector Center, Extent;
-	Target->GetActorBounds(true, Center, Extent);
-	const FVector Anchor = Center + FVector(0.f, 0.f, Extent.Z + 18.f);
+	FVector Anchor;
+	if (Corpse)
+	{
+		Anchor = Corpse->GetAccessLocation() + FVector(0.f, 0.f, 18.f);
+	}
+	else
+	{
+		FVector Center, Extent;
+		Target->GetActorBounds(true, Center, Extent);
+		Anchor = Center + FVector(0.f, 0.f, Extent.Z + 18.f);
+	}
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(PDLootPromptVisibility), false, Character);
 	Params.AddIgnoredActor(Target);
 	FVector2D ScreenPosition, Position;
