@@ -1,0 +1,625 @@
+// UPDOctoAttackComponent 구현 중 돌진(BigOne 돌진·겹침 완화를 옮겨 고침):
+// 시작 조건·직선 경로 검사, 전조 뒤 고정 방향 구르기(코드 이동, 루트 이동 미적용), 구간 Sweep 피해(돌진당 1회),
+// 종료 방식(정상·벽·경계/정지)별 회복, 연계 근접 예약, 돌진 중·후 플레이어 캡슐 차단 해제와 복원, 돌진 동작 연출, 벽 충돌 FX.
+#include "PDOctoAttackComponent.h"
+
+#include "PDOcto.h"
+#include "PDOctoConfigData.h"
+#include "PADO/Character/PDCharacterBase.h"
+#include "AI/NavigationSystemBase.h"
+#include "AI/Navigation/NavigationDataInterface.h"
+#include "AI/Navigation/NavigationTypes.h"
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
+#include "Animation/AnimSequenceBase.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Engine/OverlapResult.h"
+#include "Engine/World.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/PlayerController.h"
+#include "NiagaraFunctionLibrary.h"
+#include "NiagaraSystem.h"
+#include "TimerManager.h"
+
+namespace PDOctoChargeRules
+{
+	/** 출발 공간 검사에서 캡슐을 바닥 위로 살짝 띄워 바닥과의 접촉을 장애물로 세지 않는다. */
+	constexpr float GroundClearance = 5.0f;
+	/** 표적 캡슐 중심에서 아래로 지면을 찾는 거리. */
+	constexpr float GroundSearchDepth = 500.0f;
+	/** 사전 경로 검사에서 지면을 다시 찾는 수평 간격. */
+	constexpr float PathCheckStep = 100.0f;
+	/** 한 구간 안에서 걸을 수 있는 면을 넘어 이어서 검사하는 최대 횟수. */
+	constexpr int32 SegmentSweepAttempts = 4;
+	/** 남은 거리가 이 안이면 도착으로 본다. */
+	constexpr float ArrivalTolerance = 50.0f;
+	/** 돌진 종료 뒤 겹침 해소 확인 주기. */
+	constexpr float OverlapGraceCheckInterval = 0.1f;
+	/** 연계 예약 유효 시간. 돌진 상태가 끝나자마자 근접 상태가 시작하므로 짧게 둔다. */
+	constexpr float ComboReserveSeconds = 1.0f;
+	/** 돌진 동작 구간 목록 종류. */
+	constexpr uint8 ClipWindup = 0;
+	constexpr uint8 ClipRoll = 1;
+	constexpr uint8 ClipStop = 2;
+	constexpr uint8 ClipWall = 3;
+	/** 구간 사이(다음 구간·반복)를 섞는 시간. */
+	constexpr float ClipBlendSeconds = 0.1f;
+	/** 단계 시작 뒤 이 시간이 지나 받은 참가자에게는 그 순간의 FX를 띄우지 않는다. */
+	constexpr float LateFXSeconds = 0.3f;
+	constexpr float ChargeBlendInSeconds = 0.15f;
+	constexpr float ChargeBlendOutSeconds = 0.25f;
+}
+
+// ---------------------------------------------------------------------------
+// 시작 조건·경로 검사
+
+bool UPDOctoAttackComponent::CanStartCharge(const AActor* Target) const
+{
+	const APDOcto* Octo = GetOcto();
+	const UWorld* World = GetWorld();
+	if (!Octo || !World || !Octo->HasAuthority() || IsAttacking() || !Octo->IsAlive() || !IsValid(Target)) return false;
+	const float Now = World->GetTimeSeconds();
+	if (Now < NextChargeTime) return false;
+	const UPDOctoConfigData& Config = GetConfig();
+	const float Distance = Octo->GetSurfaceDistance2D(*Target);
+	if (Distance < Config.ChargeMinRange || Distance > Config.ChargeMaxRange) return false;
+	const UCharacterMovementComponent* Movement = Octo->GetCharacterMovement();
+	if (!Movement || !Movement->IsMovingOnGround()) return false;
+	// 경로 검사는 비싸므로 표적별로 일정 간격마다만 다시 한다. 표적까지의 직선이 굴러갈 수 있어야 한다(D10).
+	if (CachedChargePathTarget.Get() != Target || Now >= NextChargePathCheckTime)
+	{
+		FVector Goal;
+		bCachedChargePathClear = FindChargeTargetPoint(*Target, Goal) && IsChargePathClear(Octo->GetActorLocation(), Goal);
+		CachedChargePathTarget = Target;
+		NextChargePathCheckTime = Now + Config.ChargePathCheckIntervalSeconds;
+	}
+	return bCachedChargePathClear;
+}
+
+bool UPDOctoAttackComponent::StartCharge(AActor* Target)
+{
+	if (!CanStartCharge(Target) || !IsEligibleTarget(Target)) return false;
+	const UPDOctoConfigData& Config = GetConfig();
+	PendingComboTarget.Reset();
+	LastChargeEnd = EPDOctoChargeEnd::None;
+	State.bCombo = false;
+	BeginAttack(EPDOctoAttackType::Charge, Target, Config.ChargeWindupSeconds, Config.ChargeLockSeconds);
+	return true;
+}
+
+bool UPDOctoAttackComponent::FindChargeTargetPoint(const AActor& Target, FVector& OutPoint) const
+{
+	ECollisionChannel Channel;
+	FCollisionQueryParams Params;
+	FCollisionResponseParams Responses;
+	GetObstacleQuery(Channel, Params, Responses);
+	const FVector Start = Target.GetActorLocation();
+	FHitResult Hit;
+	const APDOcto* Octo = GetOcto();
+	if (!Octo || !GetWorld()->LineTraceSingleByChannel(Hit, Start, Start - FVector(0.0f, 0.0f, PDOctoChargeRules::GroundSearchDepth),
+		Channel, Params, Responses)) return false;
+	if (!Octo->GetCharacterMovement()->IsWalkable(Hit)) return false;
+	// 수평 좌표는 표적 위치, 높이는 표적 아래 지면.
+	OutPoint = FVector(Start.X, Start.Y, Hit.ImpactPoint.Z);
+	return true;
+}
+
+void UPDOctoAttackComponent::GetObstacleQuery(ECollisionChannel& OutChannel, FCollisionQueryParams& OutParams,
+	FCollisionResponseParams& OutResponses) const
+{
+	const APDOcto* Octo = GetOcto();
+	const UCapsuleComponent* Capsule = Octo->GetCapsuleComponent();
+	OutChannel = Capsule->GetCollisionObjectType();
+	OutParams = FCollisionQueryParams(SCENE_QUERY_STAT(PDOctoCharge), false, Octo);
+	OutResponses = FCollisionResponseParams(Capsule->GetCollisionResponseToChannels());
+	// 차단 해제 중이어도 원래 Pawn 응답으로 검사한다. 플레이어가 아닌 Pawn은 장애물이다.
+	OutResponses.CollisionResponse.SetResponse(ECC_Pawn, DefaultPawnResponse.GetValue());
+	// 플레이어만 경로의 장애물로 보지 않는다(돌진은 플레이어를 통과한다).
+	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	{
+		if (const APawn* PlayerPawn = It->IsValid() ? It->Get()->GetPawn() : nullptr) OutParams.AddIgnoredActor(PlayerPawn);
+	}
+}
+
+bool UPDOctoAttackComponent::IsChargePathClear(const FVector& StartCenter, const FVector& Goal) const
+{
+	const APDOcto* Octo = GetOcto();
+	const UCharacterMovementComponent* Movement = Octo ? Octo->GetCharacterMovement() : nullptr;
+	// 출발 바닥과 활동 구역.
+	if (!Movement || !Movement->IsMovingOnGround() || !Octo->IsInsideArena(StartCenter) || !Octo->IsInsideArena(Goal)) return false;
+
+	const UCapsuleComponent* Capsule = Octo->GetCapsuleComponent();
+	const float Radius = Capsule->GetScaledCapsuleRadius();
+	const float HalfHeight = Capsule->GetScaledCapsuleHalfHeight();
+	// 도착점이 NavMesh와 가까운지만 확인한다. 직선 전체가 NavMesh 경로일 필요는 없다. 범위는 옥토 캡슐 크기를 따른다.
+	const INavigationDataInterface* NavData = FNavigationSystem::GetNavDataForActor(*Octo);
+	FNavLocation Projected;
+	if (!NavData || !NavData->ProjectPoint(Goal, Projected, FVector(FMath::Max(100.0f, Radius), FMath::Max(100.0f, Radius),
+		FMath::Max(150.0f, HalfHeight)))) return false;
+
+	ECollisionChannel Channel;
+	FCollisionQueryParams Params;
+	FCollisionResponseParams Responses;
+	GetObstacleQuery(Channel, Params, Responses);
+	const FCollisionShape Shape = Capsule->GetCollisionShape();
+
+	// 출발 공간: 지금 옥토 캡슐이 이미 장애물과 겹쳐 있으면 출발할 수 없다.
+	const FVector GroundLift(0.0f, 0.0f, PDOctoChargeRules::GroundClearance);
+	if (GetWorld()->OverlapBlockingTestByChannel(StartCenter + GroundLift, FQuat::Identity, Channel, Shape, Params, Responses)) return false;
+
+	// 직선 전 구간: 짧은 구간마다 지면을 찾아 걷기 이동처럼 높이를 이어 간다. 경사·계단은 통과,
+	// 걸을 수 없는 면(벽)이나 걸어서 내려갈 수 없는 낭떠러지에서만 막힌 것으로 본다.
+	const float StepHeight = Movement->MaxStepHeight;
+	const FVector StepLift(0.0f, 0.0f, StepHeight + PDOctoChargeRules::GroundClearance);
+	const FVector Direction = (Goal - StartCenter).GetSafeNormal2D();
+	const float TotalDistance = FVector::Dist2D(StartCenter, Goal);
+	const int32 Steps = FMath::Max(1, FMath::CeilToInt(TotalDistance / PDOctoChargeRules::PathCheckStep));
+	// 걸을 수 있는 가장 가파른 경사에서 수평 1cm당 높이 변화.
+	const float WalkableZ = FMath::Clamp(Movement->GetWalkableFloorZ(), KINDA_SMALL_NUMBER, 1.0f);
+	const float MaxSlopeRisePerUnit = FMath::Sqrt(1.0f - WalkableZ * WalkableZ) / WalkableZ;
+
+	// 한 구간을 옥토 캡슐로 검사한다. 걸을 수 있는 면에 먼저 닿으면 그 위로 한 걸음 올라 나머지를 이어서 검사한다.
+	auto IsSegmentClear = [&](FVector From, const FVector& To)
+	{
+		for (int32 Attempt = 0; Attempt < PDOctoChargeRules::SegmentSweepAttempts; ++Attempt)
+		{
+			FHitResult Hit;
+			if (!GetWorld()->SweepSingleByChannel(Hit, From, To, FQuat::Identity, Channel, Shape, Params, Responses)) return true;
+			if (!Movement->IsWalkable(Hit)) return false;
+			From = Hit.Location + FVector(0.0f, 0.0f, StepHeight);
+		}
+		// 걸을 수 있는 면이 계속 앞을 막으면 넘을 수 있는지 확신할 수 없으므로 막힌 것으로 본다.
+		return false;
+	};
+
+	FVector Previous = StartCenter;
+	float PreviousDistance = 0.0f;
+	for (int32 Index = 1; Index <= Steps; ++Index)
+	{
+		const float Distance = FMath::Min(Index * PDOctoChargeRules::PathCheckStep, TotalDistance);
+		const FVector SampleXY = StartCenter + Direction * Distance;
+		const float PreviousBottomZ = Previous.Z - HalfHeight;
+		const float HeightRange = StepHeight + (Distance - PreviousDistance) * MaxSlopeRisePerUnit + PDOctoChargeRules::GroundClearance;
+		FHitResult GroundHit;
+		if (!GetWorld()->LineTraceSingleByChannel(GroundHit, FVector(SampleXY.X, SampleXY.Y, PreviousBottomZ + HeightRange),
+			FVector(SampleXY.X, SampleXY.Y, PreviousBottomZ - HeightRange), Channel, Params, Responses) || !Movement->IsWalkable(GroundHit))
+		{
+			return false;
+		}
+		// 한 걸음보다 많이 내려가면 구간 중간의 지면이 양 끝 높이 중간 근처(경사)인지, 한쪽에 붙어 있는지(낭떠러지) 본다.
+		const float GroundZ = GroundHit.ImpactPoint.Z;
+		if (PreviousBottomZ - GroundZ > StepHeight)
+		{
+			const FVector MidXY = StartCenter + Direction * ((PreviousDistance + Distance) * 0.5f);
+			FHitResult MidHit;
+			if (!GetWorld()->LineTraceSingleByChannel(MidHit, FVector(MidXY.X, MidXY.Y, PreviousBottomZ + PDOctoChargeRules::GroundClearance),
+				FVector(MidXY.X, MidXY.Y, GroundZ - PDOctoChargeRules::GroundClearance), Channel, Params, Responses) ||
+				!Movement->IsWalkable(MidHit) || FMath::Abs(MidHit.ImpactPoint.Z - (PreviousBottomZ + GroundZ) * 0.5f) > StepHeight)
+			{
+				return false;
+			}
+		}
+		const FVector Next(SampleXY.X, SampleXY.Y, GroundZ + HalfHeight);
+		if (!IsSegmentClear(Previous + StepLift, Next + StepLift)) return false;
+		Previous = Next;
+		PreviousDistance = Distance;
+	}
+	return true;
+}
+
+bool UPDOctoAttackComponent::IsChargeWallHit(const FHitResult& Hit) const
+{
+	// 걸을 수 있는 바닥·경사는 벽이 아니다. 플레이어는 장애물이 아니다.
+	const APDOcto* Octo = GetOcto();
+	if (!Octo || !Hit.bBlockingHit || Octo->GetCharacterMovement()->IsWalkable(Hit)) return false;
+	const APawn* HitPawn = Cast<APawn>(Hit.GetActor());
+	return !(HitPawn && HitPawn->IsPlayerControlled());
+}
+
+bool UPDOctoAttackComponent::IsChargeBlockedAhead(const float StepDistance) const
+{
+	ECollisionChannel Channel;
+	FCollisionQueryParams Params;
+	FCollisionResponseParams Responses;
+	GetObstacleQuery(Channel, Params, Responses);
+	const APDOcto* Octo = GetOcto();
+	const FVector StepLift(0.0f, 0.0f, Octo->GetCharacterMovement()->MaxStepHeight + PDOctoChargeRules::GroundClearance);
+	const FVector Start = Octo->GetActorLocation() + StepLift;
+	const FVector End = Start + GetStrikeDirection() * StepDistance;
+	FHitResult Hit;
+	return GetWorld()->SweepSingleByChannel(Hit, Start, End, FQuat::Identity, Channel,
+		Octo->GetCapsuleComponent()->GetCollisionShape(), Params, Responses) && IsChargeWallHit(Hit);
+}
+
+// ---------------------------------------------------------------------------
+// 구르기·피해·종료 (서버)
+
+void UPDOctoAttackComponent::BeginChargeMove()
+{
+	APDOcto* Octo = GetOcto();
+	UCharacterMovementComponent* Movement = Octo ? Octo->GetCharacterMovement() : nullptr;
+	if (!Movement) return;
+	const UPDOctoConfigData& Config = GetConfig();
+	ChargeStartCenter = Octo->GetActorLocation();
+	ChargeLastSweepCenter = ChargeStartCenter;
+	ChargeElapsed = 0.0f;
+	ChargeTimeoutSeconds = Config.ChargeDistance / FMath::Max(Config.ChargeSpeed, 1.0f) + Config.ChargeTimeoutPaddingSeconds;
+	bChargeWallBlocked = false;
+	ChargeWallHitCenter = ChargeStartCenter;
+	StrikeHits.Reset();
+	// 걷기 이동으로 고정 방향만 간다(몸 회전은 이 컴포넌트가 맡고 있다). 속도는 끝날 때 되돌린다.
+	SavedMaxWalkSpeed = Movement->MaxWalkSpeed;
+	Movement->MaxWalkSpeed = Config.ChargeSpeed;
+	bCharging = true;
+	// 플레이어 캡슐을 막지 않는다(벽·지형 충돌은 유지). 피해는 별도 Sweep으로 판정한다(D07).
+	SetPawnOverlapGrace(true);
+	SetPhase(EPDOctoAttackPhase::Execute, 0);
+	// 출발 위치에 이미 겹친 플레이어도 맞는다.
+	ApplyChargeDamage(ChargeStartCenter, ChargeStartCenter);
+}
+
+void UPDOctoAttackComponent::UpdateCharge(const float DeltaSeconds)
+{
+	APDOcto* Octo = GetOcto();
+	if (!Octo || !Octo->IsAlive()) return;
+	const UPDOctoConfigData& Config = GetConfig();
+
+	// 고정 직선 기준의 진행 거리와 옆 방향 이탈.
+	const FVector Current = Octo->GetActorLocation();
+	const FVector Direction = GetStrikeDirection();
+	FVector Offset = Current - ChargeStartCenter;
+	Offset.Z = 0.0f;
+	const float Progress = FVector::DotProduct(Offset, Direction);
+	const float Lateral = (Offset - Direction * Progress).Size2D();
+	const float Remaining = Config.ChargeDistance - Progress;
+
+	// 지난 갱신 이후 고정 직선 위에서 실제로 지나간 구간에만 피해를 준다.
+	// 벽에 부딪혔으면 충돌 순간 위치까지, 옆으로 밀렸으면 고정 직선에 투영한 위치까지만 검사한다.
+	FVector DamageEnd = Current;
+	if (bChargeWallBlocked)
+	{
+		DamageEnd = ChargeWallHitCenter;
+	}
+	else if (Lateral > Config.ChargeMaxLateralDeviation)
+	{
+		DamageEnd = ChargeStartCenter + Direction * FMath::Clamp(Progress, 0.0f, Config.ChargeDistance);
+		DamageEnd.Z = Current.Z;
+	}
+	ApplyChargeDamage(ChargeLastSweepCenter, DamageEnd);
+	ChargeLastSweepCenter = DamageEnd;
+	ChargeElapsed += DeltaSeconds;
+
+	if (Remaining <= PDOctoChargeRules::ArrivalTolerance)
+	{
+		EndCharge(EPDOctoChargeEnd::Arrived);
+		return;
+	}
+	// 벽 충돌 알림이나 벽을 따라 미끄러진 흔적이 있으면 벽 충돌로 끝낸다(긴 회복).
+	if (bChargeWallBlocked || Lateral > Config.ChargeMaxLateralDeviation)
+	{
+		EndCharge(EPDOctoChargeEnd::Wall);
+		return;
+	}
+	// 벽이 아닌데도 움직이지 못해 시간을 넘기면 정지로 끝낸다(일반 회복).
+	if (ChargeElapsed > ChargeTimeoutSeconds)
+	{
+		EndCharge(EPDOctoChargeEnd::Halted);
+		return;
+	}
+	const float Speed = FMath::Max(Octo->GetCharacterMovement()->Velocity.Size2D(), Config.ChargeSpeed);
+	const float StepDistance = FMath::Min(Speed * DeltaSeconds, Remaining);
+	// 이번 갱신 뒤 위치가 아레나 밖이면 경계에서 멈춘다(일반 회복, 연계 없음).
+	if (!Octo->IsInsideArena(Current + Direction * StepDistance))
+	{
+		EndCharge(EPDOctoChargeEnd::Halted);
+		return;
+	}
+	// 이번 갱신의 예상 이동 구간에 벽이 있으면 움직이기 전에 벽 충돌로 끝낸다.
+	if (IsChargeBlockedAhead(StepDistance))
+	{
+		EndCharge(EPDOctoChargeEnd::Wall);
+		return;
+	}
+	// 종료점을 지나치지 않도록 남은 거리만큼만 속도를 요청한다.
+	const float RequestedSpeed = FMath::Min(Config.ChargeSpeed, Remaining / FMath::Max(DeltaSeconds, KINDA_SMALL_NUMBER));
+	Octo->GetCharacterMovement()->RequestDirectMove(Direction * RequestedSpeed, false);
+}
+
+void UPDOctoAttackComponent::NotifyMoveBlocked(const FHitResult& Impact)
+{
+	// 보조 신호. 엔진은 같은 이동 안에서 벽을 따라 미끄러질 수 있으므로 옆 이탈 검사와 함께 쓴다.
+	// 미끄러지기 전 첫 충돌 순간의 캡슐 중심을 피해 판정 끝점으로 쓴다.
+	const APDOcto* Octo = GetOcto();
+	if (Octo && Octo->HasAuthority() && bCharging && !bChargeWallBlocked && IsChargeWallHit(Impact))
+	{
+		bChargeWallBlocked = true;
+		ChargeWallHitCenter = Impact.Location;
+	}
+}
+
+void UPDOctoAttackComponent::ApplyChargeDamage(const FVector& From, const FVector& To)
+{
+	APDOcto* Octo = GetOcto();
+	if (!Octo) return;
+	const FCollisionShape Shape = Octo->GetCapsuleComponent()->GetCollisionShape();
+	const FCollisionObjectQueryParams PawnQuery(ECC_Pawn);
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(PDOctoChargeDamage), false, Octo);
+
+	// 캡슐 응답과 관계없이 Pawn 오브젝트를 직접 질의한다. 이동이 없으면 현재 위치 겹침만 본다.
+	TArray<AActor*> HitActors;
+	if (FVector::DistSquared(From, To) < 1.0f)
+	{
+		TArray<FOverlapResult> Overlaps;
+		GetWorld()->OverlapMultiByObjectType(Overlaps, To, FQuat::Identity, PawnQuery, Shape, Params);
+		for (const FOverlapResult& Overlap : Overlaps) HitActors.AddUnique(Overlap.GetActor());
+	}
+	else
+	{
+		TArray<FHitResult> Hits;
+		GetWorld()->SweepMultiByObjectType(Hits, From, To, FQuat::Identity, PawnQuery, Shape, Params);
+		for (const FHitResult& Hit : Hits) HitActors.AddUnique(Hit.GetActor());
+	}
+
+	// 한 돌진에서 플레이어마다 최대 한 번만 피해를 준다. 기절자도 피해를 받는다(D06).
+	const FPDOctoStrikeEffect& Effect = GetConfig().ChargeEffect;
+	for (AActor* HitActor : HitActors)
+	{
+		APDCharacterBase* Candidate = Cast<APDCharacterBase>(HitActor);
+		if (!Candidate || !Candidate->IsPlayerControlled() || Candidate->IsDead()) continue;
+		const TObjectKey<AActor> Key(Candidate);
+		if (StrikeHits.Contains(Key)) continue;
+		StrikeHits.Add(Key);
+		ApplyStrikeEffect(*Candidate, Effect, Octo->GetActorLocation());
+	}
+}
+
+void UPDOctoAttackComponent::EndCharge(const EPDOctoChargeEnd End)
+{
+	bCharging = false;
+	RestoreChargeMovement();
+	if (const APDOcto* Octo = GetOcto(); Octo && Octo->GetCharacterMovement()) Octo->GetCharacterMovement()->StopMovementImmediately();
+	LastChargeEnd = End;
+	State.ChargeEnd = End;
+	SetPhase(EPDOctoAttackPhase::Recovery, 0);
+	const UPDOctoConfigData& Config = GetConfig();
+	const float Recovery = End == EPDOctoChargeEnd::Arrived ? Config.ChargeArrivedRecoverySeconds
+		: End == EPDOctoChargeEnd::Wall ? Config.ChargeWallRecoverySeconds
+		: Config.ChargeHaltedRecoverySeconds;
+	GetWorld()->GetTimerManager().SetTimer(PhaseTimer, this, &ThisClass::AdvancePhase,
+		FMath::Max(Recovery, 0.001f), false);
+	// 겹친 플레이어가 빠질 때까지 차단 해제를 유지하고, 빠지면 복원한다.
+	BeginPawnOverlapGraceCheck();
+}
+
+void UPDOctoAttackComponent::RestoreChargeMovement()
+{
+	const APDOcto* Octo = GetOcto();
+	if (UCharacterMovementComponent* Movement = Octo ? Octo->GetCharacterMovement() : nullptr)
+	{
+		if (SavedMaxWalkSpeed > 0.0f) Movement->MaxWalkSpeed = SavedMaxWalkSpeed;
+	}
+	SavedMaxWalkSpeed = 0.0f;
+}
+
+bool UPDOctoAttackComponent::PrepareCombo()
+{
+	PendingComboTarget.Reset();
+	if (LastChargeEnd != EPDOctoChargeEnd::Arrived || LastResult != EPDOctoAttackResult::Completed) return false;
+	AActor* Target = FindComboTarget();
+	if (!Target) return false;
+	PendingComboTarget = Target;
+	PendingComboExpireTime = GetWorld()->GetTimeSeconds() + PDOctoChargeRules::ComboReserveSeconds;
+	return true;
+}
+
+// ---------------------------------------------------------------------------
+// 돌진 중·후 플레이어 캡슐 차단 해제
+
+void UPDOctoAttackComponent::SetPawnOverlapGrace(const bool bEnable)
+{
+	if (bPawnOverlapGrace == bEnable) return;
+	bPawnOverlapGrace = bEnable;
+	ApplyPawnCollisionResponse();
+	if (AActor* Owner = GetOwner()) Owner->ForceNetUpdate();
+}
+
+void UPDOctoAttackComponent::ApplyPawnCollisionResponse()
+{
+	// 해제 중에도 Overlap으로 두어 겹침은 계속 감지하고, 막지만 않는다.
+	if (const APDOcto* Octo = GetOcto())
+	{
+		Octo->GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Pawn,
+			bPawnOverlapGrace ? ECR_Overlap : DefaultPawnResponse.GetValue());
+	}
+}
+
+void UPDOctoAttackComponent::OnRep_PawnOverlapGrace()
+{
+	ApplyPawnCollisionResponse();
+}
+
+void UPDOctoAttackComponent::BeginPawnOverlapGraceCheck()
+{
+	const APDOcto* Octo = GetOcto();
+	if (!Octo || !Octo->HasAuthority() || !bPawnOverlapGrace) return;
+	GetWorld()->GetTimerManager().SetTimer(OverlapGraceTimer, this, &ThisClass::CheckPawnOverlapGrace,
+		PDOctoChargeRules::OverlapGraceCheckInterval, true);
+	CheckPawnOverlapGrace();
+}
+
+void UPDOctoAttackComponent::CheckPawnOverlapGrace()
+{
+	const APDOcto* Octo = GetOcto();
+	// 사망하면 이동과 캡슐 충돌이 꺼지므로 더 확인하지 않는다.
+	if (!Octo || !Octo->IsAlive())
+	{
+		EndPawnOverlapGrace();
+		return;
+	}
+	// 굴러가는 중·낙하 중에는 복원하지 않는다. 복원하면 플레이어가 몸에 막히거나 내려오면서 겹칠 수 있다.
+	const UCharacterMovementComponent* Movement = Octo->GetCharacterMovement();
+	if (bCharging || (Movement && (Movement->IsFalling() || Movement->IsFlying()))) return;
+	if (IsOverlappingAnyPlayer()) return;
+	EndPawnOverlapGrace();
+}
+
+void UPDOctoAttackComponent::EndPawnOverlapGrace()
+{
+	if (UWorld* World = GetWorld()) World->GetTimerManager().ClearTimer(OverlapGraceTimer);
+	SetPawnOverlapGrace(false);
+}
+
+bool UPDOctoAttackComponent::IsOverlappingAnyPlayer() const
+{
+	// 캡슐의 충돌 응답과 관계없이 Pawn 오브젝트를 직접 질의한다.
+	const APDOcto* Octo = GetOcto();
+	if (!Octo) return false;
+	const UCapsuleComponent* Capsule = Octo->GetCapsuleComponent();
+	TArray<FOverlapResult> Overlaps;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(PDOctoOverlapGrace), false, Octo);
+	GetWorld()->OverlapMultiByObjectType(Overlaps, Capsule->GetComponentLocation(), Capsule->GetComponentQuat(),
+		FCollisionObjectQueryParams(ECC_Pawn), Capsule->GetCollisionShape(), Params);
+	for (const FOverlapResult& Overlap : Overlaps)
+	{
+		const APawn* Pawn = Cast<APawn>(Overlap.GetActor());
+		if (Pawn && Pawn->IsPlayerControlled()) return true;
+	}
+	return false;
+}
+
+// ---------------------------------------------------------------------------
+// 돌진 동작 연출 (모든 기기, 데디케이티드 서버 제외)
+
+float FPDOctoAnimClip::GetEndSeconds() const
+{
+	if (!IsValid(Animation)) return 0.0f;
+	const float Length = Animation->GetPlayLength();
+	return EndSeconds > StartSeconds && EndSeconds < Length ? EndSeconds : Length;
+}
+
+void UPDOctoAttackComponent::PresentCharge(const float ElapsedSeconds)
+{
+	const UPDOctoConfigData& Config = GetConfig();
+	switch (State.Phase)
+	{
+	case EPDOctoAttackPhase::Windup:
+	{
+		// 전조 구간 목록 전체를 전조 시간에 맞춰 늘이거나 줄여 재생한다.
+		float Total = 0.0f;
+		for (const FPDOctoAnimClip& Clip : Config.ChargeWindupClips) Total += Clip.GetLength();
+		if (Total <= 0.0f) return;
+		const float Rate = Total / FMath::Max(Config.ChargeWindupSeconds, 0.05f);
+		PlayChargeClips(PDOctoChargeRules::ClipWindup, ElapsedSeconds * Rate, Rate);
+		return;
+	}
+	case EPDOctoAttackPhase::Execute:
+		// 구르기: 들어가는 구간 뒤 반복 구간을 돌진이 끝날 때까지 반복한다(이동은 코드가 한다).
+		PlayChargeClips(PDOctoChargeRules::ClipRoll, ElapsedSeconds, 1.0f);
+		return;
+	case EPDOctoAttackPhase::Recovery:
+	{
+		// 벽 충돌은 쓰러짐·기절, 정상 종료·경계 도달·정지는 멈춤. 동작이 없으면 구르기를 끊고 기본 자세로 돌아간다.
+		// 벽 충돌 FX: 부딪힌 순간 정면 바닥(캡슐 앞). 늦게 받은 참가자에게는 지난 충돌을 다시 띄우지 않는다.
+		const APDOcto* Octo = GetOcto();
+		if (State.ChargeEnd == EPDOctoChargeEnd::Wall && Config.ChargeWallFX && Octo && ElapsedSeconds < PDOctoChargeRules::LateFXSeconds)
+		{
+			const FVector Direction = GetStrikeDirection();
+			const FVector Front = Octo->GetActorLocation() + Direction * Octo->GetCapsuleComponent()->GetScaledCapsuleRadius();
+			UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, Config.ChargeWallFX, FindFXGround(Front),
+				FRotator(0.0f, Direction.Rotation().Yaw, 0.0f), FVector(Config.ChargeWallFXScale), true, true, ENCPoolMethod::AutoRelease, true);
+		}
+		const uint8 ClipSet = State.ChargeEnd == EPDOctoChargeEnd::Wall ? PDOctoChargeRules::ClipWall : PDOctoChargeRules::ClipStop;
+		const TArray<FPDOctoAnimClip>* Clips = GetChargeClips(ClipSet);
+		if (!Clips || Clips->IsEmpty())
+		{
+			StopAttackAnim(PDOctoChargeRules::ChargeBlendOutSeconds);
+			return;
+		}
+		PlayChargeClips(ClipSet, ElapsedSeconds, 1.0f);
+		return;
+	}
+	default:
+		return;
+	}
+}
+
+const TArray<FPDOctoAnimClip>* UPDOctoAttackComponent::GetChargeClips(const uint8 ClipSet) const
+{
+	const UPDOctoConfigData& Config = GetConfig();
+	switch (ClipSet)
+	{
+	case PDOctoChargeRules::ClipWindup: return &Config.ChargeWindupClips;
+	case PDOctoChargeRules::ClipRoll: return &Config.ChargeRollClips;
+	case PDOctoChargeRules::ClipStop: return &Config.ChargeStopClips;
+	case PDOctoChargeRules::ClipWall: return &Config.ChargeWallClips;
+	default: return nullptr;
+	}
+}
+
+void UPDOctoAttackComponent::PlayChargeClips(const uint8 ClipSet, float SequenceSeconds, const float PlayRate)
+{
+	const TArray<FPDOctoAnimClip>* Clips = GetChargeClips(ClipSet);
+	if (!Clips || PlayRate <= 0.0f) return;
+	// 늦게 받은 참가자는 흐른 만큼 앞선 구간·위치에서 시작한다. 마지막 반복 구간은 반복 위치로 맞춘다.
+	for (int32 Index = 0; Index < Clips->Num(); ++Index)
+	{
+		const FPDOctoAnimClip& Clip = (*Clips)[Index];
+		const float Length = Clip.GetLength();
+		if (Length <= 0.0f) continue;
+		const bool bLoopClip = Clip.bLoop && Index == Clips->Num() - 1;
+		if (SequenceSeconds < Length || bLoopClip)
+		{
+			PlayChargeClip(State.AttackId, State.Phase, ClipSet, Index, bLoopClip ? FMath::Fmod(SequenceSeconds, Length) : SequenceSeconds, PlayRate);
+			return;
+		}
+		SequenceSeconds -= Length;
+	}
+}
+
+void UPDOctoAttackComponent::PlayChargeClip(const uint8 AttackId, const EPDOctoAttackPhase Phase, const uint8 ClipSet, const int32 Index,
+	const float OffsetSeconds, const float PlayRate)
+{
+	// 예약된 다음 구간이면 공격이 끝나거나 다음 단계로 넘어갔을 때 재생하지 않는다.
+	if (State.AttackId != AttackId || State.Phase != Phase || State.Type != EPDOctoAttackType::Charge) return;
+	const TArray<FPDOctoAnimClip>* Clips = GetChargeClips(ClipSet);
+	const APDOcto* Octo = GetOcto();
+	UAnimInstance* AnimInstance = Octo && Octo->GetMesh() ? Octo->GetMesh()->GetAnimInstance() : nullptr;
+	if (!Clips || !Clips->IsValidIndex(Index) || !AnimInstance || PlayRate <= 0.0f) return;
+	const FPDOctoAnimClip& Clip = (*Clips)[Index];
+	const float Length = Clip.GetLength();
+	if (Length <= 0.0f || OffsetSeconds >= Length) return;
+	// 같은 슬롯의 이전 구간(또는 이전 단계 동작)은 새 구간의 블렌드 인 동안 섞이며 빠진다.
+	const float BlendIn = Index == 0 && OffsetSeconds <= 0.0f ? PDOctoChargeRules::ChargeBlendInSeconds : PDOctoChargeRules::ClipBlendSeconds;
+	// 뒤에 다음 구간·반복이 이어지면 원본 끝에서도 미리 빠지지 않게 한다(기본은 끝나기 전 블렌드 아웃 시간만큼 먼저 기본 자세로 섞인다).
+	// 그래야 앞 구간의 마지막 자세에서 다음 구간이 바로 섞여 들어온다.
+	const bool bLast = Index == Clips->Num() - 1;
+	const float BlendOutTrigger = !bLast || Clip.bLoop ? 0.0f : -1.0f;
+	ActiveMontage = AnimInstance->PlaySlotAnimationAsDynamicMontage(Clip.Animation, GetConfig().MeleeAnimSlot,
+		BlendIn, PDOctoChargeRules::ChargeBlendOutSeconds, PlayRate, 1, BlendOutTrigger, Clip.StartSeconds + OffsetSeconds);
+
+	// 구간이 끝날 때: 마지막 반복 구간이면 처음부터 다시, 다음 구간이 있으면 이어서, 원본 끝보다 앞에서 끝나는 마지막 구간이면 멈춘다.
+	const float Remaining = (Length - OffsetSeconds) / PlayRate;
+	FTimerManager& Timers = GetWorld()->GetTimerManager();
+	if (bLast && Clip.bLoop)
+	{
+		Timers.SetTimer(AnimStartTimer, FTimerDelegate::CreateUObject(this, &ThisClass::PlayChargeClip,
+			AttackId, Phase, ClipSet, Index, 0.0f, PlayRate), Remaining, false);
+	}
+	else if (!bLast)
+	{
+		Timers.SetTimer(AnimStartTimer, FTimerDelegate::CreateUObject(this, &ThisClass::PlayChargeClip,
+			AttackId, Phase, ClipSet, Index + 1, 0.0f, PlayRate), Remaining, false);
+	}
+	else if (Clip.GetEndSeconds() < Clip.Animation->GetPlayLength() - KINDA_SMALL_NUMBER)
+	{
+		Timers.SetTimer(AnimStartTimer, FTimerDelegate::CreateUObject(this, &ThisClass::StopChargeClip,
+			AttackId, Phase), Remaining, false);
+	}
+}
+
+void UPDOctoAttackComponent::StopChargeClip(const uint8 AttackId, const EPDOctoAttackPhase Phase)
+{
+	if (State.AttackId != AttackId || State.Phase != Phase) return;
+	StopAttackAnim(PDOctoChargeRules::ChargeBlendOutSeconds);
+}
