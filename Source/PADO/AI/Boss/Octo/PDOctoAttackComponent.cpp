@@ -115,6 +115,7 @@ void UPDOctoAttackComponent::BeginAttack(const EPDOctoAttackType Type, AActor* T
 	State.LockedDirection = Direction;
 	State.bLocked = false;
 	State.ChargeEnd = EPDOctoChargeEnd::None;
+	State.LeapEnd = EPDOctoLeapEnd::None;
 	++State.AttackId;
 
 	if (UCharacterMovementComponent* Movement = Octo->GetCharacterMovement()) Movement->StopMovementImmediately();
@@ -140,9 +141,16 @@ void UPDOctoAttackComponent::LockTarget()
 	const AActor* Target = AttackTarget.Get();
 	// 시작한 공격은 끝까지 한다(고정 전에도 취소하지 않는다). 표적이 유효하면 그 방향으로,
 	// 기절·사망·탈출·구역 이탈로 사라졌으면 지금 몸이 보는 방향으로 고정한다.
-	const FVector Direction = IsEligibleTarget(Target)
+	FVector Direction = IsEligibleTarget(Target)
 		? (Target->GetActorLocation() - Octo->GetActorLocation()).GetSafeNormal2D()
 		: Octo->GetActorForwardVector().GetSafeNormal2D();
+	if (State.Type == EPDOctoAttackType::Leap)
+	{
+		// 도약: 표적 발밑을 한 번 더 검사하고(유효할 때만 바뀐다) 마지막으로 유효했던 착지점을 굳힌다. 방향은 착지점 쪽이다.
+		UpdateLeapGoal(true);
+		const FVector ToGoal = (LeapGoal - Octo->GetActorLocation()).GetSafeNormal2D();
+		if (!ToGoal.IsNearlyZero()) Direction = ToGoal;
+	}
 	if (!Direction.IsNearlyZero()) State.LockedDirection = Direction;
 	// 단계는 그대로다. 이후에는 표적의 현재 위치로 방향을 바꾸지 않는다.
 	State.bLocked = true;
@@ -162,6 +170,12 @@ void UPDOctoAttackComponent::AdvancePhase()
 	{
 		// 돌진: 전조가 끝나면 굴러가기 시작한다. 끝은 이동 갱신이 정한다(EndCharge).
 		if (State.Phase == EPDOctoAttackPhase::Windup) BeginChargeMove();
+		return;
+	}
+	if (State.Type == EPDOctoAttackType::Leap)
+	{
+		// 도약: 전조가 끝나면 날아가기 시작한다. 끝은 비행·낙하 갱신이 정한다(BeginLeapRecovery).
+		if (State.Phase == EPDOctoAttackPhase::Windup) BeginLeapFlight();
 		return;
 	}
 
@@ -188,6 +202,7 @@ void UPDOctoAttackComponent::CancelAttack()
 	if (!IsAttacking()) return;
 	PendingComboTarget.Reset();
 	if (State.Type == EPDOctoAttackType::Charge && State.Phase != EPDOctoAttackPhase::Recovery) LastChargeEnd = EPDOctoChargeEnd::None;
+	if (State.Type == EPDOctoAttackType::Leap && State.Phase != EPDOctoAttackPhase::Recovery) LastLeapEnd = EPDOctoLeapEnd::None;
 	Finish(EPDOctoAttackResult::Cancelled);
 }
 
@@ -205,6 +220,9 @@ void UPDOctoAttackComponent::Finish(const EPDOctoAttackResult Result)
 	// 끝난 방식과 관계없이 그 공격의 재사용 대기를 둔다(같은 공격을 바로 다시 시작하지 않는다).
 	if (State.Type == EPDOctoAttackType::Melee) NextMeleeTime = Now + Config.MeleeCooldownSeconds;
 	if (State.Type == EPDOctoAttackType::Charge) NextChargeTime = Now + Config.ChargeCooldownSeconds;
+	if (State.Type == EPDOctoAttackType::Leap) NextLeapTime = Now + Config.LeapCooldownSeconds;
+	// 날아가는 중·떨어지는 중 정리(사망·레이드 종료·상태 이탈): 살아 있으면 중력을 되돌린다.
+	if (bLeapFlying || bLeapFalling) StopLeapMovement();
 	if (bCharging)
 	{
 		// 굴러가는 중 정리(사망·레이드 종료·상태 이탈): 이동 설정을 되돌리고 멈춘다.
@@ -446,6 +464,7 @@ void UPDOctoAttackComponent::TickComponent(const float DeltaTime, const ELevelTi
 		// 고정 전에는 표적 쪽으로 돈다. 표적이 기절·사망·탈출·구역 이탈로 사라졌으면 그 자리에서 멈추고 공격은 계속한다.
 		const AActor* Target = AttackTarget.Get();
 		if (IsEligibleTarget(Target)) TurnToward((Target->GetActorLocation() - Octo->GetActorLocation()).GetSafeNormal2D(), DeltaTime);
+		if (State.Type == EPDOctoAttackType::Leap) UpdateLeapGoal(false);
 		return;
 	}
 	if (State.Phase == EPDOctoAttackPhase::Windup || State.Phase == EPDOctoAttackPhase::Execute)
@@ -453,12 +472,19 @@ void UPDOctoAttackComponent::TickComponent(const float DeltaTime, const ELevelTi
 		TurnToward(State.LockedDirection, DeltaTime);
 	}
 	if (bCharging) UpdateCharge(DeltaTime);
+	if (bLeapFlying) UpdateLeapFlight(DeltaTime);
+	else if (bLeapFalling) UpdateLeapFall(DeltaTime);
 }
 
 float UPDOctoAttackComponent::GetTurnRateDegrees() const
 {
 	const UPDOctoConfigData& Config = GetConfig();
-	return State.Type == EPDOctoAttackType::Charge ? Config.ChargeTurnRateDegrees : Config.MeleeTurnRateDegrees;
+	switch (State.Type)
+	{
+	case EPDOctoAttackType::Charge: return Config.ChargeTurnRateDegrees;
+	case EPDOctoAttackType::Leap: return Config.LeapTurnRateDegrees;
+	default: return Config.MeleeTurnRateDegrees;
+	}
 }
 
 void UPDOctoAttackComponent::TurnToward(const FVector& Direction, const float DeltaTime)
@@ -529,6 +555,12 @@ void UPDOctoAttackComponent::PresentState(const FPDOctoAttackState& PreviousStat
 	if (State.Type == EPDOctoAttackType::Charge)
 	{
 		if (AnimInstance) PresentCharge(FMath::Max(0.0f, GetServerTime() - State.PhaseStartServerTime));
+		return;
+	}
+	if (State.Type == EPDOctoAttackType::Leap)
+	{
+		// 착지 FX는 동작이 없어도 띄운다.
+		PresentLeap(FMath::Max(0.0f, GetServerTime() - State.PhaseStartServerTime));
 		return;
 	}
 	switch (State.Phase)

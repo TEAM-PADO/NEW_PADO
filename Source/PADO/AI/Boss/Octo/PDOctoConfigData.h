@@ -1,7 +1,7 @@
 // 포함 기능
 // - 옥토 전용 조절 수치(DA_OctoConfig). 옥토 BP가 참조하고, 판단·이동이 같은 값을 읽는다.
 // - 인원별 HP·귀환 회복·헤드샷·낙하 피해 등 기존 보스 설정은 여기에 두지 않는다(기존 BP 속성).
-// - 1단계: 판단 주기·발견·추격·수색·귀환. 2단계: 근접(전조·고정·연타·회복·범위·피해·넉백·동작·FX). 3단계: 돌진·연계 근접. 나머지 패턴·페이즈는 해당 단계에서 추가한다.
+// - 1단계: 판단 주기·발견·추격·수색·귀환. 2단계: 근접(전조·고정·연타·회복·범위·피해·넉백·동작·FX). 3단계: 돌진·연계 근접. 4단계: 도약. 나머지 패턴·페이즈는 해당 단계에서 추가한다.
 // - 공유 설정만 담는다. 현재 표적·쿨타임 같은 개체별 상태는 저장하지 않는다.
 #pragma once
 
@@ -221,7 +221,82 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category="Charge|FX", meta=(ClampMin="0.01"))
 	float ChargeWallFXScale = 1.0f;
 
+	// ---- 도약: 전조(표적 쪽 회전, 착지점 추적 → 고정) → 포물선 비행(코드 이동, 루트 이동 미적용) → 착지 범위 피해·넉백 → 회복 ----
+	// 착지점은 표적 발밑 바닥이다(구역 안·NavMesh 근처·옥토 캡슐이 들어감·포물선이 막히지 않음).
+
+	/** 표적과 캡슐 표면 사이 수평 거리가 이 구간 안이면 도약을 시작할 수 있다. 돌진 구간과 겹치지 않게 둔다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Leap", meta=(ClampMin="0.0", Units="cm"))
+	float LeapMinRange = 2000.0f;
+	UPROPERTY(EditDefaultsOnly, Category="Leap", meta=(ClampMin="0.0", Units="cm"))
+	float LeapMaxRange = 3500.0f;
+	/** 켜면 돌진 거리 구간에서도 돌진 직선 경로가 막혀 있으면 도약을 시작할 수 있다. */
+	UPROPERTY(EditDefaultsOnly, Category="Leap")
+	bool bLeapWhenChargePathBlocked = true;
+	/** 착지점 검사 간격(시작 조건과 전조 중 착지점 추적). 매 프레임 비싼 검사를 하지 않는다. */
+	UPROPERTY(EditDefaultsOnly, Category="Leap", meta=(ClampMin="0.05", Units="s"))
+	float LeapGoalCheckIntervalSeconds = 0.5f;
+	/** 전조 시간. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Leap", meta=(ClampMin="0.05", Units="s"))
+	float LeapWindupSeconds = 1.2f;
+	/**
+	 * 착지점 고정 시각(시작 후). 고정 전에는 표적 발밑을 따라가며 유효한 지점일 때만 착지점을 바꾸고,
+	 * 고정 순간에는 마지막으로 유효했던 지점을 쓴다(취소하지 않는다). 전조보다 크면 도약 직전에 고정한다. 시험값.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category="Leap", meta=(ClampMin="0.0", Units="s"))
+	float LeapLockSeconds = 0.9f;
+	/** 전조·비행 중 몸 회전 속도. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Leap", meta=(ClampMin="0.0", Units="deg/s"))
+	float LeapTurnRateDegrees = 270.0f;
+	/** 이륙부터 착지까지 시간(거리와 무관하게 고정). 공중 동작 길이에 맞춘다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Leap", meta=(ClampMin="0.1", Units="s"))
+	float LeapFlightSeconds = 0.9f;
+	/** 출발·착지 높이를 잇는 직선 위로 포물선 꼭대기가 올라가는 높이. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Leap", meta=(ClampMin="0.0", Units="cm"))
+	float LeapArcHeight = 400.0f;
+	/** 착지 범위·피해·넉백. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Leap")
+	FPDOctoLeapStrike LeapStrike = MakeDefaultLeapStrike();
+	/** 착지 성공 뒤 회복. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Leap", meta=(ClampMin="0.0", Units="s"))
+	float LeapRecoverySeconds = 1.5f;
+	/** 공중에서 막히거나 착지에 실패해 떨어진 뒤, 바닥에 닿고 나서의 회복. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Leap", meta=(ClampMin="0.0", Units="s"))
+	float LeapFailedRecoverySeconds = 1.0f;
+	/** 도약이 끝난 뒤 다음 도약까지의 대기. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Leap", meta=(ClampMin="0.0", Units="s"))
+	float LeapCooldownSeconds = 10.0f;
+
+	/** 전조: 목록 전체를 전조 시간에 맞춰 늘이거나 줄여 재생한다. */
+	UPROPERTY(EditDefaultsOnly, Category="Leap|Animation")
+	TArray<FPDOctoAnimClip> LeapWindupClips;
+	/** 비행: 원래 속도. 마지막 구간의 반복을 켜면 착지까지 반복한다. */
+	UPROPERTY(EditDefaultsOnly, Category="Leap|Animation")
+	TArray<FPDOctoAnimClip> LeapFlightClips;
+	/** 착지 성공 회복: 원래 속도, 착지 순간부터 재생한다(내려찍기). */
+	UPROPERTY(EditDefaultsOnly, Category="Leap|Animation")
+	TArray<FPDOctoAnimClip> LeapLandClips;
+	/** 실패 낙하(공중에서 막힘·착지 실패 뒤 바닥에 닿기까지): 원래 속도. 비우면 비행 동작을 이어 쓴다. */
+	UPROPERTY(EditDefaultsOnly, Category="Leap|Animation")
+	TArray<FPDOctoAnimClip> LeapFallClips;
+	/** 실패 회복(바닥에 닿은 뒤): 원래 속도. */
+	UPROPERTY(EditDefaultsOnly, Category="Leap|Animation")
+	TArray<FPDOctoAnimClip> LeapFailClips;
+
+	/** 착지 성공 순간 옥토 발밑 바닥에 띄운다(연출 전용, 데디케이티드 서버 제외). 이륙·비행 FX와 착지점 예고는 추후 추가. */
+	UPROPERTY(EditDefaultsOnly, Category="Leap|FX")
+	TObjectPtr<UNiagaraSystem> LeapLandFX;
+	UPROPERTY(EditDefaultsOnly, Category="Leap|FX", meta=(ClampMin="0.01"))
+	float LeapLandFXScale = 1.0f;
+
 private:
+	static FPDOctoLeapStrike MakeDefaultLeapStrike()
+	{
+		FPDOctoLeapStrike Strike;
+		Strike.Effect.Damage = 40.0f;
+		Strike.Effect.KnockbackHorizontalSpeed = 900.0f;
+		Strike.Effect.KnockbackVerticalSpeed = 300.0f;
+		return Strike;
+	}
 	static FPDOctoStrikeEffect MakeDefaultChargeEffect()
 	{
 		FPDOctoStrikeEffect Effect;

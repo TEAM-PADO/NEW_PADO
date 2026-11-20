@@ -1,0 +1,335 @@
+// UPDOctoAttackComponent 구현 중 도약(BigOne 도약을 옮겨 고침):
+// 시작 조건(거리 구간·돌진 경로 막힘 시 허용·착지점 검사), 전조 중 착지점 추적과 고정(마지막 유효 지점, 취소 없음),
+// 중력 없는 포물선 비행(코드 이동, 루트 이동 미적용, 매 갱신 충돌 Sweep), 착지 확인 뒤 범위 피해·넉백(착지당 1회),
+// 공중 막힘·착지 실패 시 피해 없는 낙하와 바닥 도달 뒤 실패 회복, 비행·착지 중 플레이어 캡슐 차단 해제, 도약 동작 연출과 착지 FX.
+#include "PDOctoAttackComponent.h"
+
+#include "PDOcto.h"
+#include "PDOctoConfigData.h"
+#include "PADO/Character/PDCharacterBase.h"
+#include "AI/NavigationSystemBase.h"
+#include "AI/Navigation/NavigationDataInterface.h"
+#include "AI/Navigation/NavigationTypes.h"
+#include "Components/CapsuleComponent.h"
+#include "Engine/World.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/PlayerController.h"
+#include "NiagaraFunctionLibrary.h"
+#include "NiagaraSystem.h"
+#include "TimerManager.h"
+
+namespace PDOctoLeapRules
+{
+	/** 포물선·착지 공간 검사에서 캡슐을 바닥 위로 띄우는 높이(바닥 접촉을 장애물로 세지 않는다). */
+	constexpr float GroundClearance = 10.0f;
+	/** 포물선 사전 검사 구간 수. */
+	constexpr int32 PathSegments = 12;
+	/** 비행이 끝났을 때 착지점과의 수평 거리가 이 안이어야 착지 성공이다. */
+	constexpr float LandingTolerance = 100.0f;
+	/** 착지 범위 가림 검사를 시작하는 착지점 바닥 위 높이. */
+	constexpr float LineOriginHeight = 50.0f;
+	/** 실패 낙하가 이 시간 안에 바닥에 닿지 않아도 실패 회복으로 넘어간다(낙하가 끝나지 않는 경우 대비). */
+	constexpr float FallTimeoutSeconds = 3.0f;
+	/** 단계 시작 뒤 이 시간이 지나 받은 참가자에게는 그 순간의 FX를 띄우지 않는다. */
+	constexpr float LateFXSeconds = 0.3f;
+}
+
+// ---------------------------------------------------------------------------
+// 시작 조건·착지점 검사
+
+bool UPDOctoAttackComponent::CanStartLeap(const AActor* Target) const
+{
+	const APDOcto* Octo = GetOcto();
+	const UWorld* World = GetWorld();
+	if (!Octo || !World || !Octo->HasAuthority() || IsAttacking() || !Octo->IsAlive() || !IsValid(Target)) return false;
+	const float Now = World->GetTimeSeconds();
+	if (Now < NextLeapTime) return false;
+	const UCharacterMovementComponent* Movement = Octo->GetCharacterMovement();
+	if (!Movement || !Movement->IsMovingOnGround()) return false;
+
+	// 거리: 도약 구간이거나, 돌진 구간인데 돌진 직선 경로가 막혀 있다(설정).
+	const UPDOctoConfigData& Config = GetConfig();
+	const float Distance = Octo->GetSurfaceDistance2D(*Target);
+	const bool bLeapRange = Distance >= Config.LeapMinRange && Distance <= Config.LeapMaxRange;
+	const bool bChargeRange = Distance >= Config.ChargeMinRange && Distance <= Config.ChargeMaxRange;
+	if (!bLeapRange && !(Config.bLeapWhenChargePathBlocked && bChargeRange && !IsChargePathClearCached(*Target))) return false;
+
+	// 착지점 검사는 비싸므로 표적별로 일정 간격마다만 다시 한다.
+	if (CachedLeapGoalTarget.Get() != Target || Now >= NextLeapGoalCacheTime)
+	{
+		bCachedLeapGoalValid = FindLeapGoal(*Target, CachedLeapGoal);
+		CachedLeapGoalTarget = Target;
+		NextLeapGoalCacheTime = Now + Config.LeapGoalCheckIntervalSeconds;
+	}
+	return bCachedLeapGoalValid;
+}
+
+bool UPDOctoAttackComponent::StartLeap(AActor* Target)
+{
+	if (!CanStartLeap(Target) || !IsEligibleTarget(Target)) return false;
+	const UPDOctoConfigData& Config = GetConfig();
+	PendingComboTarget.Reset();
+	LastLeapEnd = EPDOctoLeapEnd::None;
+	State.bCombo = false;
+	// 시작 조건에서 검사한 착지점으로 시작하고, 전조 동안 표적을 따라 갱신한다.
+	LeapGoal = CachedLeapGoal;
+	NextLeapGoalCheckTime = GetWorld()->GetTimeSeconds() + Config.LeapGoalCheckIntervalSeconds;
+	BeginAttack(EPDOctoAttackType::Leap, Target, Config.LeapWindupSeconds, Config.LeapLockSeconds);
+	return true;
+}
+
+bool UPDOctoAttackComponent::FindLeapGoal(const AActor& Target, FVector& OutGoal) const
+{
+	// 표적 발밑 바닥(걸을 수 있는 면)을 착지점으로 쓴다(돌진 목표 지점과 같은 검사).
+	FVector Goal;
+	const APDOcto* Octo = GetOcto();
+	if (!Octo || !FindChargeTargetPoint(Target, Goal) || !IsLeapGoalValid(Goal)
+		|| !HasClearLeapPath(Octo->GetActorLocation(), Goal)) return false;
+	OutGoal = Goal;
+	return true;
+}
+
+bool UPDOctoAttackComponent::IsLeapGoalValid(const FVector& Goal) const
+{
+	const APDOcto* Octo = GetOcto();
+	if (!Octo || !Octo->IsInsideArena(Goal)) return false;
+	const UCapsuleComponent* Capsule = Octo->GetCapsuleComponent();
+	const float Radius = Capsule->GetScaledCapsuleRadius();
+	const float HalfHeight = Capsule->GetScaledCapsuleHalfHeight();
+	// NavMesh와 가까운지만 확인한다. 투영한 위치로 착지점을 옮기지 않는다.
+	const INavigationDataInterface* NavData = FNavigationSystem::GetNavDataForActor(*Octo);
+	FNavLocation Projected;
+	if (!NavData || !NavData->ProjectPoint(Goal, Projected, FVector(FMath::Max(100.0f, Radius), FMath::Max(100.0f, Radius),
+		FMath::Max(150.0f, HalfHeight)))) return false;
+	// 착지 공간: 옥토 캡슐이 장애물(플레이어 제외)과 겹치지 않고 들어간다.
+	ECollisionChannel Channel;
+	FCollisionQueryParams Params;
+	FCollisionResponseParams Responses;
+	GetObstacleQuery(Channel, Params, Responses);
+	const FVector Center = Goal + FVector(0.0f, 0.0f, HalfHeight + PDOctoLeapRules::GroundClearance);
+	return !GetWorld()->OverlapBlockingTestByChannel(Center, FQuat::Identity, Channel, Capsule->GetCollisionShape(), Params, Responses);
+}
+
+FVector UPDOctoAttackComponent::GetLeapArcPoint(const FVector& StartCenter, const FVector& Goal, const float Alpha) const
+{
+	const APDOcto* Octo = GetOcto();
+	const float HalfHeight = Octo ? Octo->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() : 0.0f;
+	const FVector End = Goal + FVector(0.0f, 0.0f, HalfHeight + PDOctoLeapRules::GroundClearance);
+	// 출발·착지를 잇는 직선 위로 꼭대기(Alpha 0.5)가 LeapArcHeight만큼 올라가는 포물선.
+	FVector Point = FMath::Lerp(StartCenter, End, Alpha);
+	Point.Z += GetConfig().LeapArcHeight * 4.0f * Alpha * (1.0f - Alpha);
+	return Point;
+}
+
+bool UPDOctoAttackComponent::HasClearLeapPath(const FVector& StartCenter, const FVector& Goal) const
+{
+	const APDOcto* Octo = GetOcto();
+	if (!Octo) return false;
+	ECollisionChannel Channel;
+	FCollisionQueryParams Params;
+	FCollisionResponseParams Responses;
+	GetObstacleQuery(Channel, Params, Responses);
+	const FCollisionShape Shape = Octo->GetCapsuleComponent()->GetCollisionShape();
+	// 출발 바닥 접촉을 피하도록 살짝 띄운 위치부터 포물선을 구간마다 옥토 캡슐로 검사한다(천장·벽·상부 장애물).
+	const FVector Lift(0.0f, 0.0f, PDOctoLeapRules::GroundClearance);
+	FVector Previous = StartCenter + Lift;
+	for (int32 Index = 1; Index <= PDOctoLeapRules::PathSegments; ++Index)
+	{
+		const FVector Next = GetLeapArcPoint(StartCenter + Lift, Goal, static_cast<float>(Index) / PDOctoLeapRules::PathSegments);
+		FHitResult Hit;
+		if (GetWorld()->SweepSingleByChannel(Hit, Previous, Next, FQuat::Identity, Channel, Shape, Params, Responses)) return false;
+		Previous = Next;
+	}
+	return true;
+}
+
+void UPDOctoAttackComponent::UpdateLeapGoal(const bool bForce)
+{
+	const UWorld* World = GetWorld();
+	if (!World || State.Type != EPDOctoAttackType::Leap || State.bLocked) return;
+	const float Now = World->GetTimeSeconds();
+	if (!bForce && Now < NextLeapGoalCheckTime) return;
+	NextLeapGoalCheckTime = Now + GetConfig().LeapGoalCheckIntervalSeconds;
+	// 표적이 유효하고 그 발밑이 유효한 착지점일 때만 바꾼다. 아니면 마지막으로 유효했던 착지점을 그대로 둔다(D05: 취소 없음).
+	const AActor* Target = AttackTarget.Get();
+	FVector Goal;
+	if (IsEligibleTarget(Target) && FindLeapGoal(*Target, Goal)) LeapGoal = Goal;
+}
+
+// ---------------------------------------------------------------------------
+// 비행·착지·실패 (서버)
+
+void UPDOctoAttackComponent::BeginLeapFlight()
+{
+	APDOcto* Octo = GetOcto();
+	UCharacterMovementComponent* Movement = Octo ? Octo->GetCharacterMovement() : nullptr;
+	if (!Movement) return;
+	LeapStartCenter = Octo->GetActorLocation();
+	LeapElapsed = 0.0f;
+	StrikeHits.Reset();
+	Movement->StopMovementImmediately();
+	// 중력 없이 서버가 정한 포물선 위치로만 움직인다. 플레이어 캡슐은 막지 않는다(벽·지형 충돌은 유지).
+	Movement->SetMovementMode(MOVE_Flying);
+	bLeapFlying = true;
+	SetPawnOverlapGrace(true);
+	SetPhase(EPDOctoAttackPhase::Execute, 0);
+}
+
+void UPDOctoAttackComponent::UpdateLeapFlight(const float DeltaSeconds)
+{
+	APDOcto* Octo = GetOcto();
+	if (!Octo || !Octo->IsAlive()) return;
+	LeapElapsed += DeltaSeconds;
+	const float Alpha = FMath::Clamp(LeapElapsed / FMath::Max(GetConfig().LeapFlightSeconds, 0.1f), 0.0f, 1.0f);
+	// 다음 위치까지 충돌 Sweep으로 옮긴다. 벽·천장을 통과하거나 착지점으로 순간이동하지 않는다.
+	FHitResult Hit;
+	Octo->SetActorLocation(GetLeapArcPoint(LeapStartCenter, LeapGoal, Alpha), true, &Hit);
+	if (Hit.bBlockingHit)
+	{
+		AbortLeapInFlight();
+		return;
+	}
+	if (Alpha >= 1.0f) CompleteLeapLanding();
+}
+
+void UPDOctoAttackComponent::CompleteLeapLanding()
+{
+	APDOcto* Octo = GetOcto();
+	UCharacterMovementComponent* Movement = Octo ? Octo->GetCharacterMovement() : nullptr;
+	if (!Movement) return;
+	bLeapFlying = false;
+	// 착지점에서 허용 거리 안이고 발밑에 걸을 수 있는 바닥이 있어야 착지 성공이다. 시간 도달만으로 피해를 주지 않는다(D08).
+	FFindFloorResult Floor;
+	Movement->FindFloor(Movement->UpdatedComponent->GetComponentLocation(), Floor, false);
+	const bool bNearGoal = FVector::DistSquared2D(Octo->GetActorLocation(), LeapGoal) <= FMath::Square(PDOctoLeapRules::LandingTolerance);
+	if (!bNearGoal || !Floor.IsWalkableFloor())
+	{
+		AbortLeapInFlight();
+		return;
+	}
+	Movement->SetMovementMode(MOVE_Walking);
+	ApplyLeapDamage();
+	BeginLeapRecovery(EPDOctoLeapEnd::Landed);
+}
+
+void UPDOctoAttackComponent::AbortLeapInFlight()
+{
+	// 피해 없이 중력으로 떨어뜨린다. 바닥에 닿은 뒤 실패 회복을 시작한다(UpdateLeapFall).
+	bLeapFlying = false;
+	bLeapFalling = true;
+	LeapElapsed = 0.0f;
+	if (const APDOcto* Octo = GetOcto(); Octo && Octo->GetCharacterMovement()) Octo->GetCharacterMovement()->SetMovementMode(MOVE_Falling);
+	State.LeapEnd = EPDOctoLeapEnd::Failed;
+	SetPhase(EPDOctoAttackPhase::Execute, 1);
+}
+
+void UPDOctoAttackComponent::UpdateLeapFall(const float DeltaSeconds)
+{
+	const APDOcto* Octo = GetOcto();
+	if (!Octo || !Octo->IsAlive()) return;
+	LeapElapsed += DeltaSeconds;
+	const UCharacterMovementComponent* Movement = Octo->GetCharacterMovement();
+	if ((Movement && Movement->IsMovingOnGround()) || LeapElapsed >= PDOctoLeapRules::FallTimeoutSeconds)
+	{
+		BeginLeapRecovery(EPDOctoLeapEnd::Failed);
+	}
+}
+
+void UPDOctoAttackComponent::BeginLeapRecovery(const EPDOctoLeapEnd End)
+{
+	bLeapFlying = false;
+	bLeapFalling = false;
+	LastLeapEnd = End;
+	State.LeapEnd = End;
+	SetPhase(EPDOctoAttackPhase::Recovery, 0);
+	const UPDOctoConfigData& Config = GetConfig();
+	const float Recovery = End == EPDOctoLeapEnd::Landed ? Config.LeapRecoverySeconds : Config.LeapFailedRecoverySeconds;
+	GetWorld()->GetTimerManager().SetTimer(PhaseTimer, this, &ThisClass::AdvancePhase, FMath::Max(Recovery, 0.001f), false);
+	// 착지점에 겹친 플레이어가 빠질 때까지 차단 해제를 유지하고, 빠지면 복원한다.
+	BeginPawnOverlapGraceCheck();
+}
+
+void UPDOctoAttackComponent::StopLeapMovement()
+{
+	const bool bWasFlying = bLeapFlying;
+	bLeapFlying = false;
+	bLeapFalling = false;
+	// 날던 중이면 중력을 되돌린다. 사망은 체력 컴포넌트가 이동을 이미 멈췄으므로 이동 모드를 바꾸지 않는다.
+	const APDOcto* Octo = GetOcto();
+	if (bWasFlying && Octo && Octo->IsAlive() && Octo->GetCharacterMovement())
+	{
+		Octo->GetCharacterMovement()->SetMovementMode(MOVE_Falling);
+	}
+}
+
+int32 UPDOctoAttackComponent::ApplyLeapDamage()
+{
+	const APDOcto* Octo = GetOcto();
+	if (!Octo || !Octo->HasAuthority()) return 0;
+	const FPDOctoLeapStrike& Strike = GetConfig().LeapStrike;
+	const FVector Center = LeapGoal;
+	const FVector LineOrigin = Center + FVector(0.0f, 0.0f, PDOctoLeapRules::LineOriginHeight);
+	int32 Hits = 0;
+	// 플레이어 몸만 맞는다(최대 4명). 기절자도 범위 안이면 피해를 받고, 넉백은 공용 넉백이 거부한다(D06).
+	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	{
+		const APlayerController* PlayerController = It->Get();
+		APDCharacterBase* Candidate = PlayerController ? Cast<APDCharacterBase>(PlayerController->GetPawn()) : nullptr;
+		if (!Candidate || Candidate->IsDead()) continue;
+		const TObjectKey<AActor> Key(Candidate);
+		if (StrikeHits.Contains(Key)) continue;
+		float CandidateRadius = 0.0f;
+		float CandidateHalfHeight = 0.0f;
+		Candidate->GetSimpleCollisionCylinder(CandidateRadius, CandidateHalfHeight);
+		// 대상 캡슐이 원에 닿는다(수평).
+		if (FVector::Dist2D(Center, Candidate->GetActorLocation()) > Strike.Radius + CandidateRadius) continue;
+		// 다른 층 제외: 발 높이 차이와 착지점에서의 가림(바닥·천장·벽)을 함께 본다.
+		const float FootZ = Candidate->GetActorLocation().Z - CandidateHalfHeight;
+		if (FMath::Abs(FootZ - Center.Z) > Strike.HeightTolerance) continue;
+		if (!HasClearLine(LineOrigin, *Candidate)) continue;
+		// 착지당 한 번만 적용한다.
+		StrikeHits.Add(Key);
+		if (ApplyStrikeEffect(*Candidate, Strike.Effect, Center)) ++Hits;
+	}
+	return Hits;
+}
+
+// ---------------------------------------------------------------------------
+// 도약 동작 연출 (모든 기기, 데디케이티드 서버 제외)
+
+void UPDOctoAttackComponent::PresentLeap(const float ElapsedSeconds)
+{
+	const UPDOctoConfigData& Config = GetConfig();
+	switch (State.Phase)
+	{
+	case EPDOctoAttackPhase::Windup:
+		PlayWindupClips(EClipSet::LeapWindup, Config.LeapWindupSeconds, ElapsedSeconds);
+		return;
+	case EPDOctoAttackPhase::Execute:
+		// Step 0 비행, Step 1 실패 낙하(동작이 없으면 비행 동작을 이어 쓴다).
+		if (State.Step == 1 && !Config.LeapFallClips.IsEmpty())
+		{
+			PlayClips(EClipSet::LeapFall, ElapsedSeconds, 1.0f);
+		}
+		else if (State.Step == 0)
+		{
+			PlayClips(EClipSet::LeapFlight, ElapsedSeconds, 1.0f);
+		}
+		return;
+	case EPDOctoAttackPhase::Recovery:
+	{
+		// 착지 FX: 착지 순간 옥토 발밑 바닥. 늦게 받은 참가자에게는 지난 착지를 다시 띄우지 않는다.
+		const APDOcto* Octo = GetOcto();
+		if (State.LeapEnd == EPDOctoLeapEnd::Landed && Config.LeapLandFX && Octo && ElapsedSeconds < PDOctoLeapRules::LateFXSeconds)
+		{
+			UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, Config.LeapLandFX, FindFXGround(Octo->GetActorLocation()),
+				FRotator(0.0f, GetStrikeDirection().Rotation().Yaw, 0.0f), FVector(Config.LeapLandFXScale), true, true,
+				ENCPoolMethod::AutoRelease, true);
+		}
+		PlayClips(State.LeapEnd == EPDOctoLeapEnd::Landed ? EClipSet::LeapLand : EClipSet::LeapFail, ElapsedSeconds, 1.0f);
+		return;
+	}
+	default:
+		return;
+	}
+}

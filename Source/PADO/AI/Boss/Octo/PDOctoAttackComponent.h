@@ -8,6 +8,7 @@
 // - 시작한 공격은 끝까지 한다. 고정 시점에 표적이 사라졌으면 몸이 보는 방향으로 고정한다. 사망·레이드 종료·상태 이탈만 즉시 정리한다.
 // - 근접(1·2타 일반 부채꼴, 마무리 옥토 앞 원형·넉백)과 돌진(코드 이동 구르기·구간 Sweep 피해·벽/경계/정상 종료)이 같은 단계·복제 위에 있다.
 //   돌진 정상 종료 뒤에는 연계 대상을 예약해 다음 근접을 짧은 전조의 연계 근접으로 시작한다.
+// - 도약(포물선 코드 이동·착지 범위 피해와 넉백·실패 낙하)도 같은 틀 위에 있다. 착지 뒤 연계는 없다.
 #pragma once
 
 #include "CoreMinimal.h"
@@ -63,6 +64,17 @@ public:
 	 */
 	bool PrepareCombo();
 	AActor* GetPendingComboTarget() const { return PendingComboTarget.Get(); }
+	/**
+	 * 도약 시작 조건(서버): 공격 중이 아니고 도약 재사용 대기가 끝났고 지상이며, 표적이 도약 거리 구간 안이거나
+	 * (설정이 켜져 있으면) 돌진 거리 구간 안인데 돌진 직선 경로가 막혀 있다. 그리고 표적 발밑에 유효한 착지점이 있다
+	 * (착지점 검사는 LeapGoalCheckIntervalSeconds마다 한 번).
+	 */
+	bool CanStartLeap(const AActor* Target) const;
+	/** 도약을 시작한다(서버). 전조 동안 표적 쪽으로 돌며 착지점을 따라가고, 고정 뒤 그 착지점으로 날아간다. */
+	bool StartLeap(AActor* Target);
+	/** 마지막 도약이 끝난 방식. */
+	EPDOctoLeapEnd GetLastLeapEnd() const { return LastLeapEnd; }
+
 	/** 캐릭터 이동이 막혔다(APDOcto::MoveBlockedBy가 전달). 돌진 중 벽 충돌 신호로 쓴다. */
 	void NotifyMoveBlocked(const FHitResult& Impact);
 	/** 공격을 즉시 정리한다(서버: 사망·레이드 종료·귀환 초기화·StateTree 상태 이탈). 결과는 Cancelled다. */
@@ -82,6 +94,7 @@ protected:
 #if WITH_DEV_AUTOMATION_TESTS
 	friend class FPDOctoMeleeTest;
 	friend class FPDOctoChargeTest;
+	friend class FPDOctoLeapTest;
 #endif
 	virtual void BeginPlay() override;
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
@@ -141,7 +154,34 @@ private:
 	/** 굴러가기를 끝내고 끝난 방식별 회복으로 넘어간다. 겹친 플레이어가 빠질 때까지 차단 해제를 유지한다. */
 	void EndCharge(EPDOctoChargeEnd End);
 	void RestoreChargeMovement();
+	/** 돌진 직선 경로 검사 결과(표적별, ChargePathCheckIntervalSeconds마다만 다시 검사). 돌진·도약 시작 조건이 같이 쓴다. */
+	bool IsChargePathClearCached(const AActor& Target) const;
 	float GetTurnRateDegrees() const;
+
+	// ---- 도약 (PDOctoAttackComponent_Leap.cpp, BigOne 도약을 옮겨 고침) ----
+	/** 표적 발밑 바닥이 착지점으로 유효하면(구역·NavMesh·캡슐 공간·포물선 경로) OutGoal(바닥 높이)에 담는다. */
+	bool FindLeapGoal(const AActor& Target, FVector& OutGoal) const;
+	/** 착지점: 구역 안, NavMesh 근처, 옥토 캡슐이 장애물과 겹치지 않고 들어간다. 착지점을 옮기지는 않는다. */
+	bool IsLeapGoalValid(const FVector& Goal) const;
+	/** 지금 위치에서 Goal까지 포물선을 옥토 캡슐로 구간마다 검사한다(플레이어는 장애물이 아니다). */
+	bool HasClearLeapPath(const FVector& StartCenter, const FVector& Goal) const;
+	/** 포물선 위 위치(캡슐 중심). Alpha 0 출발, 1 착지점 바닥 위. */
+	FVector GetLeapArcPoint(const FVector& StartCenter, const FVector& Goal, float Alpha) const;
+	/** 고정 전 착지점 추적: 검사 간격마다 표적 발밑을 검사해 유효하면 착지점을 바꾼다. bForce면 간격과 관계없이 검사한다. */
+	void UpdateLeapGoal(bool bForce);
+	/** 전조가 끝났다: 중력 없이 서버가 정한 포물선으로 날아가기 시작한다(플레이어 차단 해제). */
+	void BeginLeapFlight();
+	void UpdateLeapFlight(float DeltaSeconds);
+	/** 비행 끝: 착지점 근처 걸을 수 있는 바닥이면 착지 피해 후 회복, 아니면 실패 낙하. */
+	void CompleteLeapLanding();
+	/** 피해 없이 중력으로 떨어뜨린다. 바닥에 닿으면 실패 회복을 시작한다. */
+	void AbortLeapInFlight();
+	void UpdateLeapFall(float DeltaSeconds);
+	void BeginLeapRecovery(EPDOctoLeapEnd End);
+	/** 착지점 원 안(수평·높이·가림)의 플레이어에게 착지당 1회 피해·넉백. 적용한 대상 수를 돌려준다. */
+	int32 ApplyLeapDamage();
+	/** 도약 이동 상태를 끝낸다(정리 경로). 살아 있으면 중력을 되돌린다. */
+	void StopLeapMovement();
 
 	// ---- 돌진 중·후 플레이어 캡슐 차단 해제(BigOne 겹침 완화를 옮겨 고침) ----
 	void SetPawnOverlapGrace(bool bEnable);
@@ -173,19 +213,28 @@ private:
 	void SpawnStrikeFX(uint8 AttackId, uint8 Step);
 	/** FX를 놓을 바닥(Point 아래, 없으면 옥토 발밑 높이). 연출 전용. */
 	FVector FindFXGround(FVector Point) const;
+	/** 구간 목록 동작 종류(돌진·도약). */
+	enum class EClipSet : uint8
+	{
+		ChargeWindup, ChargeRoll, ChargeStop, ChargeWall,
+		LeapWindup, LeapFlight, LeapLand, LeapFall, LeapFail
+	};
 	/** 돌진 단계별 동작: 전조(전조 시간에 맞춤) → 구르기 반복 → 끝난 방식별 회복 동작. */
 	void PresentCharge(float ElapsedSeconds);
-	/** 돌진 동작 구간 목록(ChargeClipSet: 0 전조, 1 구르기, 2 멈춤, 3 벽 충돌). */
-	const TArray<FPDOctoAnimClip>* GetChargeClips(uint8 ClipSet) const;
-	/** 구간 목록을 목록 시간 SequenceSeconds(재생 속도 적용) 위치부터 이어 재생한다. */
-	void PlayChargeClips(uint8 ClipSet, float SequenceSeconds, float PlayRate);
+	/** 도약 단계별 동작: 전조(전조 시간에 맞춤) → 비행 → 착지(FX)·실패 낙하 → 회복 동작. */
+	void PresentLeap(float ElapsedSeconds);
+	/** 전조 구간 목록 전체를 전조 시간에 맞춰 늘이거나 줄여 재생한다. */
+	void PlayWindupClips(EClipSet ClipSet, float WindupSeconds, float ElapsedSeconds);
+	const TArray<FPDOctoAnimClip>* GetClips(EClipSet ClipSet) const;
+	/** 구간 목록을 목록 시간 SequenceSeconds(재생 속도 적용) 위치부터 이어 재생한다. 목록이 비면 동작을 끊는다. */
+	void PlayClips(EClipSet ClipSet, float SequenceSeconds, float PlayRate);
 	/**
 	 * 목록의 Index번째 구간을 OffsetSeconds부터 재생하고, 구간이 끝나면 다음 구간·반복·정지를 예약한다.
-	 * 예약에서 부를 때는 같은 공격·단계일 때만 재생한다.
+	 * 예약에서 부를 때는 같은 공격·단계·순번일 때만 재생한다.
 	 */
-	void PlayChargeClip(uint8 AttackId, EPDOctoAttackPhase Phase, uint8 ClipSet, int32 Index, float OffsetSeconds, float PlayRate);
+	void PlayClip(uint8 AttackId, EPDOctoAttackPhase Phase, uint8 Step, EClipSet ClipSet, int32 Index, float OffsetSeconds, float PlayRate);
 	/** 끝 지점이 원본 끝보다 앞인 마지막 구간을 그 지점에서 멈춘다. */
-	void StopChargeClip(uint8 AttackId, EPDOctoAttackPhase Phase);
+	void StopClip(uint8 AttackId, EPDOctoAttackPhase Phase, uint8 Step);
 	/** 늦은 동작 시작·타격 FX 예약을 지운다(공격 종료·정리·EndPlay). */
 	void ClearPresentationTimers();
 	int32 PickNormalAnim(int32 Exclude) const;
@@ -234,6 +283,22 @@ private:
 	mutable TWeakObjectPtr<const AActor> CachedChargePathTarget;
 	mutable float NextChargePathCheckTime = 0.0f;
 	mutable bool bCachedChargePathClear = false;
+
+	// ---- 도약 상태 (서버) ----
+	float NextLeapTime = 0.0f;
+	EPDOctoLeapEnd LastLeapEnd = EPDOctoLeapEnd::None;
+	/** 현재 착지점(바닥 높이). 고정 전에는 유효한 지점일 때만 바뀌고, 고정 뒤에는 바뀌지 않는다. */
+	FVector LeapGoal = FVector::ZeroVector;
+	float NextLeapGoalCheckTime = 0.0f;
+	bool bLeapFlying = false;
+	bool bLeapFalling = false;
+	FVector LeapStartCenter = FVector::ZeroVector;
+	float LeapElapsed = 0.0f;
+	/** 도약 시작 조건의 착지점 검사 결과(표적별, 일정 간격으로만 다시 검사). */
+	mutable TWeakObjectPtr<const AActor> CachedLeapGoalTarget;
+	mutable float NextLeapGoalCacheTime = 0.0f;
+	mutable bool bCachedLeapGoalValid = false;
+	mutable FVector CachedLeapGoal = FVector::ZeroVector;
 
 	/** 돌진 중·후 플레이어 캡슐을 막지 않는다(겹침은 감지). 모든 기기가 같은 응답을 쓰도록 복제한다. */
 	UPROPERTY(ReplicatedUsing=OnRep_PawnOverlapGrace)
