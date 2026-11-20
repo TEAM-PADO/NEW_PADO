@@ -1,0 +1,76 @@
+// 포함 기능
+// - 카르카스 보스 옥토. 보스 공통 기반(인원별 HP·교전 단계·피해 참여·사망·레이드 종료·귀환 초기화)을 상속한다.
+// - 레벨에 배치한 보스 구역(BossArena) 참조. 구역 밖 플레이어는 표적이 아니고 구역 밖으로 추격하지 않는다.
+// - 시작 위치·방향(대기·귀환 기준), 옥토 전용 설정 DA 참조, 전용 AIController 연결
+// - 헤드샷 끔(HeadHitBones 비움)·낙하 피해 끔(bEnableFallDamage)은 BP 설정으로 한다.
+// - 감지 시야 기준(GetActorEyesViewPoint): 캡슐 중심 + 설정 눈 높이, 몸 Yaw만. 조준·주시 시점과 분리한다.
+// - 공격 공통 틀 컴포넌트(UPDOctoAttackComponent) 보유. 사망·레이드 종료·귀환 초기화 시 진행 중 공격을 정리한다.
+#pragma once
+
+#include "CoreMinimal.h"
+#include "PADO/AI/Boss/PDBossCharacterBase.h"
+#include "PDOcto.generated.h"
+
+class APDBossArena;
+class UPDOctoAttackComponent;
+class UPDOctoConfigData;
+
+UCLASS()
+class PADO_API APDOcto : public APDBossCharacterBase
+{
+	GENERATED_BODY()
+
+public:
+	explicit APDOcto(const FObjectInitializer& ObjectInitializer);
+
+	/** 설정 DA가 비어 있으면 기본값(C++ 기본 객체)을 돌려준다. 호출자는 null을 검사하지 않는다. */
+	const UPDOctoConfigData& GetConfig() const;
+
+	/** 보스 구역이 지정되지 않았으면 어느 위치도 구역 안으로 보지 않는다(BeginPlay에서 경고). */
+	UFUNCTION(BlueprintPure, Category="PADO|Boss|Octo")
+	bool IsInsideArena(const FVector& Location) const;
+
+	/**
+	 * 감지 시야 기준(AI Perception과 공용 감지 컴포넌트가 함께 쓴다). 위치는 캡슐 중심 + 월드 수직 SightEyeHeightOffset,
+	 * 방향은 몸 Yaw만(Pitch·Roll 0). 주시로 기운 컨트롤 회전·머리 본·애니메이션을 쓰지 않는다.
+	 */
+	void GetSightViewPoint(FVector& OutLocation, FRotator& OutRotation) const;
+	/** 감지 경로(Perception·LineOfSight·감지 컴포넌트)가 이 값을 읽는다. 조준·주시 시점은 컨트롤러의 GetPlayerViewPoint가 따로 준다. */
+	virtual void GetActorEyesViewPoint(FVector& OutLocation, FRotator& OutRotation) const override;
+
+	UFUNCTION(BlueprintPure, Category="PADO|Boss|Octo")
+	FVector GetHomeLocation() const { return HomeLocation; }
+	FRotator GetHomeRotation() const { return HomeRotation; }
+
+	/** 공격 공통 틀(단계 진행·판정·복제·동작). */
+	UPDOctoAttackComponent* GetAttack() const { return Attack; }
+	/** 옥토 캡슐 표면에서 대상 충돌 원기둥 표면까지의 수평 거리. 추격 정지·근접 범위가 같은 기준을 쓴다. */
+	float GetSurfaceDistance2D(const AActor& Other) const;
+	/** 이동이 막힘을 공격 컴포넌트에 알린다(돌진 중 벽 충돌 신호). */
+	virtual void MoveBlockedBy(const FHitResult& Impact) override;
+
+protected:
+#if WITH_DEV_AUTOMATION_TESTS
+	friend class FPDOctoLifecycleTest;
+	friend class FPDOctoMeleeTest;
+	friend class FPDOctoChargeTest;
+#endif
+	virtual void BeginPlay() override;
+	/** 사망·레이드 종료·귀환 초기화에서 진행 중 공격을 즉시 정리한다. */
+	virtual void StopBossActions_Implementation() override;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="PADO|Boss|Octo")
+	TObjectPtr<UPDOctoAttackComponent> Attack;
+
+	/** 레벨에 배치한 보스 구역. 표적 자격·발견·추격의 공간 범위다. */
+	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category="PADO|Boss|Octo")
+	TObjectPtr<APDBossArena> Arena;
+
+	/** 옥토 전용 조절 수치. 비우면 C++ 기본값으로 동작한다. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category="PADO|Boss|Octo")
+	TObjectPtr<UPDOctoConfigData> Config;
+
+private:
+	FVector HomeLocation = FVector::ZeroVector;
+	FRotator HomeRotation = FRotator::ZeroRotator;
+};
