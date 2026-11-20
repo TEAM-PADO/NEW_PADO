@@ -330,10 +330,73 @@ EStateTreeRunStatus FPDOctoReturnTask::Tick(FStateTreeExecutionContext& Context,
 
 bool FPDOctoMeleeTask::Begin(APDOctoAIController& Controller)
 {
-	// 추격 이동을 멈추고 현재 표적에게 근접을 시작한다. 진행·판정·타이머는 공격 컴포넌트가 맡는다.
+	// 추격 이동을 멈추고 근접을 시작한다. 진행·판정·타이머는 공격 컴포넌트가 맡는다.
 	Controller.StopOwnMove();
 	UPDOctoAttackComponent* Attack = Controller.GetOcto()->GetAttack();
-	return Attack && Controller.HasCombatTarget() && Attack->StartMelee(Controller.GetCurrentTarget());
+	if (!Attack) return false;
+	// 돌진 정상 종료 뒤 예약된 연계 대상이 있으면 그 대상을 표적·주시로 삼는다(공격 사이의 표적 변경, D07·D10).
+	if (AActor* Combo = Attack->GetPendingComboTarget(); Combo && Controller.IsEligibleTarget(Combo))
+	{
+		Controller.SetCurrentTarget(Combo);
+		return Attack->StartMelee(Combo);
+	}
+	return Controller.HasCombatTarget() && Attack->StartMelee(Controller.GetCurrentTarget());
+}
+
+// ---------------------------------------------------------------------------
+// Charge
+
+bool FPDOctoChargeTask::Begin(APDOctoAIController& Controller)
+{
+	// 추격 이동을 멈추고 현재 표적에게 돌진을 시작한다. 진행·이동·판정은 공격 컴포넌트가 맡는다.
+	Controller.StopOwnMove();
+	UPDOctoAttackComponent* Attack = Controller.GetOcto()->GetAttack();
+	return Attack && Controller.HasCombatTarget() && Attack->StartCharge(Controller.GetCurrentTarget());
+}
+
+EStateTreeRunStatus FPDOctoChargeTask::Step(const APDOctoAIController& Controller)
+{
+	UPDOctoAttackComponent* Attack = Controller.GetOcto() ? Controller.GetOcto()->GetAttack() : nullptr;
+	if (!Attack) return EStateTreeRunStatus::Failed;
+	if (Attack->IsAttacking()) return EStateTreeRunStatus::Running;
+	// 정상 종료이고 연계 대상이 있으면 Succeeded(→ 연계 근접), 아니면 Failed(→ 추격).
+	return Attack->PrepareCombo() ? EStateTreeRunStatus::Succeeded : EStateTreeRunStatus::Failed;
+}
+
+EStateTreeRunStatus FPDOctoChargeTask::EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
+{
+	APDOctoAIController* Controller = PDOctoStateTree::GetActiveController(Context);
+	if (!Controller) return Cast<APDOctoAIController>(Context.GetOwner()) ? EStateTreeRunStatus::Running : EStateTreeRunStatus::Failed;
+	return Begin(*Controller) ? EStateTreeRunStatus::Running : EStateTreeRunStatus::Failed;
+}
+
+EStateTreeRunStatus FPDOctoChargeTask::Tick(FStateTreeExecutionContext& Context, const float DeltaTime) const
+{
+	const APDOctoAIController* Controller = PDOctoStateTree::GetActiveController(Context);
+	return Controller ? Step(*Controller) : EStateTreeRunStatus::Running;
+}
+
+void FPDOctoChargeTask::ExitState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
+{
+	// 끝나기 전에 상태를 떠나면 즉시 정리한다. 끝난 공격(연계 예약 포함)에는 아무것도 하지 않는다.
+	if (const APDOctoAIController* Controller = Cast<APDOctoAIController>(Context.GetOwner()); Controller && Controller->GetOcto())
+	{
+		if (UPDOctoAttackComponent* Attack = Controller->GetOcto()->GetAttack()) Attack->CancelAttack();
+	}
+}
+
+bool FPDOctoCanChargeCondition::Test(const APDOctoAIController& Controller)
+{
+	// 거리·재사용 대기는 매번, 직선 경로 검사는 설정 간격마다만 한다.
+	const APDOcto* Octo = Controller.GetOcto();
+	const UPDOctoAttackComponent* Attack = Octo ? Octo->GetAttack() : nullptr;
+	return Attack && !Controller.IsStopped() && Controller.HasCombatTarget() && Attack->CanStartCharge(Controller.GetCurrentTarget());
+}
+
+bool FPDOctoCanChargeCondition::TestCondition(FStateTreeExecutionContext& Context) const
+{
+	const APDOctoAIController* Controller = Cast<APDOctoAIController>(Context.GetOwner());
+	return Controller && Test(*Controller);
 }
 
 EStateTreeRunStatus FPDOctoMeleeTask::Step(const APDOctoAIController& Controller)

@@ -6,7 +6,8 @@
 //   타격 FX도 같은 시각으로 각 기기가 띄운다(일반 타격: 휘두른 손, 마무리: 판정 원의 중심·테두리 바닥).
 // - 타격별 피격 기록(같은 타격이 한 대상에게 두 번 적용되지 않음), 피해는 공용 UPDGE_Damage::ApplyDamage, 넉백은 공용 넉백 컴포넌트.
 // - 시작한 공격은 끝까지 한다. 고정 시점에 표적이 사라졌으면 몸이 보는 방향으로 고정한다. 사망·레이드 종료·상태 이탈만 즉시 정리한다.
-// - 근접(1·2타 일반 부채꼴, 마무리 옥토 앞 원형·넉백)이 첫 공격이다. 다른 패턴은 같은 단계·복제·피격 기록 위에 판정만 더한다.
+// - 근접(1·2타 일반 부채꼴, 마무리 옥토 앞 원형·넉백)과 돌진(코드 이동 구르기·구간 Sweep 피해·벽/경계/정상 종료)이 같은 단계·복제 위에 있다.
+//   돌진 정상 종료 뒤에는 연계 대상을 예약해 다음 근접을 짧은 전조의 연계 근접으로 시작한다.
 #pragma once
 
 #include "CoreMinimal.h"
@@ -15,8 +16,11 @@
 #include "PDOctoAttackTypes.h"
 #include "PDOctoAttackComponent.generated.h"
 
+class APDCharacterBase;
 class APDOcto;
+class UAnimInstance;
 class UAnimMontage;
+class UAnimSequenceBase;
 class UPDOctoConfigData;
 
 UCLASS(ClassGroup=(PADO), meta=(BlueprintSpawnableComponent))
@@ -41,8 +45,26 @@ public:
 	 * 표적이 시작 거리 안이며 세로 범위가 겹친다. 표적 자격(구역·기절)은 호출자가, 가림 검사는 타격 판정에서 한다.
 	 */
 	bool CanStartMelee(const AActor* Target) const;
-	/** 근접을 시작한다(서버). 이동을 멈추고 몸 회전을 이 컴포넌트가 맡는다. */
+	/** 근접을 시작한다(서버). 이동을 멈추고 몸 회전을 이 컴포넌트가 맡는다. 연계가 예약돼 있으면 그 대상에게 연계 근접을 시작한다. */
 	bool StartMelee(AActor* Target);
+
+	/**
+	 * 돌진 시작 조건(서버): 공격 중이 아니고 돌진 재사용 대기가 끝났고, 표적이 돌진 거리 구간 안이며
+	 * 지금 위치에서 표적까지 직선으로 굴러갈 수 있다(경로 검사는 ChargePathCheckIntervalSeconds마다 한 번).
+	 */
+	bool CanStartCharge(const AActor* Target) const;
+	/** 돌진을 시작한다(서버). 전조 동안 표적 쪽으로 돌고, 고정 뒤 ChargeDistance만큼 고정 방향으로 구른다. */
+	bool StartCharge(AActor* Target);
+	/** 마지막 돌진이 끝난 방식. */
+	EPDOctoChargeEnd GetLastChargeEnd() const { return LastChargeEnd; }
+	/**
+	 * 돌진 정상 종료 뒤 호출한다. 종료 지점 기준 근접 거리·몸 정면 각도 안의 활동 가능한 플레이어 중 가장 가까운 대상을
+	 * 연계 대상으로 예약한다(원래 돌진 표적이 아니어도 된다). 예약되면 다음 StartMelee가 연계 근접이 된다.
+	 */
+	bool PrepareCombo();
+	AActor* GetPendingComboTarget() const { return PendingComboTarget.Get(); }
+	/** 캐릭터 이동이 막혔다(APDOcto::MoveBlockedBy가 전달). 돌진 중 벽 충돌 신호로 쓴다. */
+	void NotifyMoveBlocked(const FHitResult& Impact);
 	/** 공격을 즉시 정리한다(서버: 사망·레이드 종료·귀환 초기화·StateTree 상태 이탈). 결과는 Cancelled다. */
 	void CancelAttack();
 
@@ -59,7 +81,9 @@ public:
 protected:
 #if WITH_DEV_AUTOMATION_TESTS
 	friend class FPDOctoMeleeTest;
+	friend class FPDOctoChargeTest;
 #endif
+	virtual void BeginPlay() override;
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
@@ -71,6 +95,10 @@ private:
 
 	/** 단계를 바꾸고 이 기기의 동작을 맞춘다(서버 자신의 화면 포함). */
 	void SetPhase(EPDOctoAttackPhase Phase, uint8 Step);
+	/** 공격 공통 시작: 상태 초기화·이동 정지·몸 회전 인수·전조 단계와 전조·고정 타이머. */
+	void BeginAttack(EPDOctoAttackType Type, AActor* Target, float WindupSeconds, float LockSeconds);
+	/** 근접 공통 시작(일반·연계). */
+	bool BeginMelee(AActor* Target, bool bCombo);
 	/** 고정 시점: 표적이 유효하면 그 방향으로, 사라졌으면 몸이 보는 방향으로 굳힌다. 취소하지 않는다. */
 	void LockTarget();
 	/** 현재 단계가 끝났다. 전조·실행은 해당 타격을 판정하고 다음 단계로, 회복은 공격을 끝낸다. */
@@ -91,6 +119,39 @@ private:
 	bool IsEligibleTarget(const AActor* Target) const;
 	bool OverlapsVertically(const AActor& Other, float Tolerance) const;
 	bool HasClearLine(const FVector& Start, const AActor& Other) const;
+	/** 맞은 플레이어에게 피해와(설정돼 있으면) Origin에서 바깥쪽 넉백을 준다. 피해를 적용했으면 true. */
+	bool ApplyStrikeEffect(APDCharacterBase& Candidate, const FPDOctoStrikeEffect& Effect, const FVector& Origin);
+	/** 연계 근접 대상(근접 거리·몸 정면 각도·활동 가능 플레이어 중 가장 가까움). */
+	AActor* FindComboTarget() const;
+
+	// ---- 돌진 (PDOctoAttackComponent_Charge.cpp, BigOne 돌진을 옮겨 고침) ----
+	/** 표적 아래 걸을 수 있는 지면 위 캡슐 중심 높이의 지점. */
+	bool FindChargeTargetPoint(const AActor& Target, FVector& OutPoint) const;
+	/** 출발 지점에서 Goal까지 옥토 캡슐이 걸어서(경사·계단 포함) 지나갈 수 있다. 출발·도착은 구역 안, 도착은 NavMesh 근처. */
+	bool IsChargePathClear(const FVector& StartCenter, const FVector& Goal) const;
+	bool IsChargeWallHit(const FHitResult& Hit) const;
+	bool IsChargeBlockedAhead(float StepDistance) const;
+	/** 장애물 검사: 옥토 캡슐 응답(겹침 완화 중에도 원래 Pawn 응답), 플레이어는 장애물이 아니다. */
+	void GetObstacleQuery(ECollisionChannel& OutChannel, FCollisionQueryParams& OutParams, FCollisionResponseParams& OutResponses) const;
+	/** 전조가 끝났다: 이동 설정을 바꾸고 플레이어 차단을 풀고 굴러가기 시작한다. */
+	void BeginChargeMove();
+	void UpdateCharge(float DeltaSeconds);
+	/** 지난 갱신 이후 지나간 구간(From→To)에 닿은 플레이어에게 돌진당 1회 피해. */
+	void ApplyChargeDamage(const FVector& From, const FVector& To);
+	/** 굴러가기를 끝내고 끝난 방식별 회복으로 넘어간다. 겹친 플레이어가 빠질 때까지 차단 해제를 유지한다. */
+	void EndCharge(EPDOctoChargeEnd End);
+	void RestoreChargeMovement();
+	float GetTurnRateDegrees() const;
+
+	// ---- 돌진 중·후 플레이어 캡슐 차단 해제(BigOne 겹침 완화를 옮겨 고침) ----
+	void SetPawnOverlapGrace(bool bEnable);
+	void ApplyPawnCollisionResponse();
+	UFUNCTION()
+	void OnRep_PawnOverlapGrace();
+	void BeginPawnOverlapGraceCheck();
+	void CheckPawnOverlapGrace();
+	void EndPawnOverlapGrace();
+	bool IsOverlappingAnyPlayer() const;
 
 	void BeginRotationControl();
 	void EndRotationControl();
@@ -110,6 +171,19 @@ private:
 	 * 각 기기가 서버 판정 시각에 맞춰 예약해 띄운다(통신 없음). 같은 공격이 진행 중일 때만 띄운다.
 	 */
 	void SpawnStrikeFX(uint8 AttackId, uint8 Step);
+	/** 돌진 단계별 동작: 전조(전조 시간에 맞춤) → 구르기 반복 → 끝난 방식별 회복 동작. */
+	void PresentCharge(float ElapsedSeconds);
+	/** 돌진 동작 구간 목록(ChargeClipSet: 0 전조, 1 구르기, 2 멈춤, 3 벽 충돌). */
+	const TArray<FPDOctoAnimClip>* GetChargeClips(uint8 ClipSet) const;
+	/** 구간 목록을 목록 시간 SequenceSeconds(재생 속도 적용) 위치부터 이어 재생한다. */
+	void PlayChargeClips(uint8 ClipSet, float SequenceSeconds, float PlayRate);
+	/**
+	 * 목록의 Index번째 구간을 OffsetSeconds부터 재생하고, 구간이 끝나면 다음 구간·반복·정지를 예약한다.
+	 * 예약에서 부를 때는 같은 공격·단계일 때만 재생한다.
+	 */
+	void PlayChargeClip(uint8 AttackId, EPDOctoAttackPhase Phase, uint8 ClipSet, int32 Index, float OffsetSeconds, float PlayRate);
+	/** 끝 지점이 원본 끝보다 앞인 마지막 구간을 그 지점에서 멈춘다. */
+	void StopChargeClip(uint8 AttackId, EPDOctoAttackPhase Phase);
 	/** 늦은 동작 시작·타격 FX 예약을 지운다(공격 종료·정리·EndPlay). */
 	void ClearPresentationTimers();
 	int32 PickNormalAnim(int32 Exclude) const;
@@ -138,4 +212,30 @@ private:
 	FTimerHandle AnimStartTimer;
 	/** 타격별 FX 예약(연출, 모든 기기). 단계가 바뀌어도 지우지 않아 판정 순간과 단계 복제가 겹쳐도 빠지지 않는다. */
 	FTimerHandle StrikeFXTimers[MeleeStrikeCount];
+
+	// ---- 연계·돌진 상태 (서버) ----
+	/** 돌진 정상 종료 뒤 예약된 연계 근접 대상. 다음 근접 시작이나 다른 공격 시작에서 비운다. */
+	TWeakObjectPtr<AActor> PendingComboTarget;
+	/** 이 월드 시각이 지나면 연계 예약은 무효다(오래된 예약으로 나중에 연계하지 않게). */
+	float PendingComboExpireTime = 0.0f;
+	float NextChargeTime = 0.0f;
+	EPDOctoChargeEnd LastChargeEnd = EPDOctoChargeEnd::None;
+	bool bCharging = false;
+	FVector ChargeStartCenter = FVector::ZeroVector;
+	FVector ChargeLastSweepCenter = FVector::ZeroVector;
+	float ChargeElapsed = 0.0f;
+	float ChargeTimeoutSeconds = 0.0f;
+	bool bChargeWallBlocked = false;
+	FVector ChargeWallHitCenter = FVector::ZeroVector;
+	float SavedMaxWalkSpeed = 0.0f;
+	/** 돌진 시작 조건의 경로 검사 결과(표적별, 일정 간격으로만 다시 검사). */
+	mutable TWeakObjectPtr<const AActor> CachedChargePathTarget;
+	mutable float NextChargePathCheckTime = 0.0f;
+	mutable bool bCachedChargePathClear = false;
+
+	/** 돌진 중·후 플레이어 캡슐을 막지 않는다(겹침은 감지). 모든 기기가 같은 응답을 쓰도록 복제한다. */
+	UPROPERTY(ReplicatedUsing=OnRep_PawnOverlapGrace)
+	bool bPawnOverlapGrace = false;
+	TEnumAsByte<ECollisionResponse> DefaultPawnResponse = ECR_Block;
+	FTimerHandle OverlapGraceTimer;
 };

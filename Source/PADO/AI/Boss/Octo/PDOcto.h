@@ -46,11 +46,14 @@ public:
 	UPDOctoAttackComponent* GetAttack() const { return Attack; }
 	/** 옥토 캡슐 표면에서 대상 충돌 원기둥 표면까지의 수평 거리. 추격 정지·근접 범위가 같은 기준을 쓴다. */
 	float GetSurfaceDistance2D(const AActor& Other) const;
+	/** 이동이 막힘을 공격 컴포넌트에 알린다(돌진 중 벽 충돌 신호). */
+	virtual void MoveBlockedBy(const FHitResult& Impact) override;
 
 protected:
 #if WITH_DEV_AUTOMATION_TESTS
 	friend class FPDOctoLifecycleTest;
 	friend class FPDOctoMeleeTest;
+	friend class FPDOctoChargeTest;
 #endif
 	virtual void BeginPlay() override;
 	/** 사망·레이드 종료·귀환 초기화에서 진행 중 공격을 즉시 정리한다. */

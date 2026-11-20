@@ -23,6 +23,12 @@ float APDOcto::GetSurfaceDistance2D(const AActor& Other) const
 	return FMath::Max(0.0f, CenterDistance - GetCapsuleComponent()->GetScaledCapsuleRadius() - OtherRadius);
 }
 
+void APDOcto::MoveBlockedBy(const FHitResult& Impact)
+{
+	Super::MoveBlockedBy(Impact);
+	if (Attack) Attack->NotifyMoveBlocked(Impact);
+}
+
 void APDOcto::StopBossActions_Implementation()
 {
 	Super::StopBossActions_Implementation();

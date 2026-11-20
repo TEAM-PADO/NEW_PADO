@@ -1,7 +1,7 @@
 // 포함 기능
 // - 옥토 전용 조절 수치(DA_OctoConfig). 옥토 BP가 참조하고, 판단·이동이 같은 값을 읽는다.
 // - 인원별 HP·귀환 회복·헤드샷·낙하 피해 등 기존 보스 설정은 여기에 두지 않는다(기존 BP 속성).
-// - 1단계: 판단 주기·발견·추격·수색·귀환. 2단계: 근접(전조·고정·연타·회복·범위·피해·넉백·동작). 나머지 패턴·페이즈는 해당 단계에서 추가한다.
+// - 1단계: 판단 주기·발견·추격·수색·귀환. 2단계: 근접(전조·고정·연타·회복·범위·피해·넉백·동작·FX). 3단계: 돌진·연계 근접. 나머지 패턴·페이즈는 해당 단계에서 추가한다.
 // - 공유 설정만 담는다. 현재 표적·쿨타임 같은 개체별 상태는 저장하지 않는다.
 #pragma once
 
@@ -10,6 +10,7 @@
 #include "PDOctoAttackTypes.h"
 #include "PDOctoConfigData.generated.h"
 
+class UAnimSequenceBase;
 class UNiagaraSystem;
 
 UCLASS(BlueprintType)
@@ -139,7 +140,88 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category="Melee|FX", meta=(Units="cm"))
 	float MeleeFinisherEdgeFXOffset = 0.0f;
 
+	// ---- 연계 근접: 돌진 정상 종료 뒤 다음 공격으로 시작하는 근접(같은 연타, 짧은 전조). 일반 근접 재사용 대기를 무시하고 시작한다. ----
+
+	/** 연계 근접 전조 시간. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Melee|Combo", meta=(ClampMin="0.05", Units="s"))
+	float MeleeComboWindupSeconds = 0.5f;
+	/** 연계 근접 방향 고정 시각(시작 후). 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Melee|Combo", meta=(ClampMin="0.0", Units="s"))
+	float MeleeComboLockSeconds = 0.3f;
+	/** 돌진 종료 지점에서 몸 정면 기준 이 각도(전체) 안, 근접 시작 거리 안의 활동 가능한 플레이어 중 가장 가까운 대상에게 연계한다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Melee|Combo", meta=(ClampMin="1.0", ClampMax="360.0", Units="deg"))
+	float MeleeComboAngleDegrees = 120.0f;
+
+	// ---- 돌진: 전조(표적 쪽 회전 → 고정) → 고정 방향으로 ChargeDistance만큼 구르기(코드 이동, 루트 이동 미적용) → 끝난 방식별 회복 ----
+
+	/** 표적과 캡슐 표면 사이 수평 거리가 이 구간 안이면 돌진을 시작할 수 있다(근접 거리 밖, 경로 유효, 재사용 대기 끝). 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Charge", meta=(ClampMin="0.0", Units="cm"))
+	float ChargeMinRange = 500.0f;
+	UPROPERTY(EditDefaultsOnly, Category="Charge", meta=(ClampMin="0.0", Units="cm"))
+	float ChargeMaxRange = 2000.0f;
+	/** 시작 시점 표적까지의 직선 경로 검사 간격(조건이 매 프레임 비싼 검사를 하지 않게). */
+	UPROPERTY(EditDefaultsOnly, Category="Charge", meta=(ClampMin="0.05", Units="s"))
+	float ChargePathCheckIntervalSeconds = 0.5f;
+	/** 전조 시간. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Charge", meta=(ClampMin="0.05", Units="s"))
+	float ChargeWindupSeconds = 1.2f;
+	/** 방향 고정 시각(시작 후). 전조보다 크면 출발 직전에 고정한다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Charge", meta=(ClampMin="0.0", Units="s"))
+	float ChargeLockSeconds = 0.9f;
+	/** 전조·돌진 중 몸 회전 속도. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Charge", meta=(ClampMin="0.0", Units="deg/s"))
+	float ChargeTurnRateDegrees = 270.0f;
+	/** 고정 방향으로 가는 거리(출발 지점 기준). 표적을 지나쳐 계속 간다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Charge", meta=(ClampMin="100.0", Units="cm"))
+	float ChargeDistance = 1500.0f;
+	/** 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Charge", meta=(ClampMin="1.0", Units="cm/s"))
+	float ChargeSpeed = 1400.0f;
+	/** 지나간 구간에 닿은 플레이어에게 돌진당 1회. 넉백은 첫 버전 없음(D06). 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Charge")
+	FPDOctoStrikeEffect ChargeEffect = MakeDefaultChargeEffect();
+	/** 정상 종료 뒤 회복. 이어서 연계 근접을 시도한다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Charge", meta=(ClampMin="0.0", Units="s"))
+	float ChargeArrivedRecoverySeconds = 0.3f;
+	/** 벽·지형 충돌 뒤 긴 회복(반격 기회). 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Charge", meta=(ClampMin="0.0", Units="s"))
+	float ChargeWallRecoverySeconds = 3.0f;
+	/** 아레나 경계 도달·정지 뒤 일반 회복. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Charge", meta=(ClampMin="0.0", Units="s"))
+	float ChargeHaltedRecoverySeconds = 1.0f;
+	/** 돌진이 끝난 뒤 다음 돌진까지의 대기. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Charge", meta=(ClampMin="0.0", Units="s"))
+	float ChargeCooldownSeconds = 8.0f;
+	/** 고정 직선에서 옆으로 이만큼 밀리면 벽을 타고 미끄러진 것으로 보고 벽 충돌로 끝낸다. */
+	UPROPERTY(EditDefaultsOnly, Category="Charge", meta=(ClampMin="1.0", Units="cm"))
+	float ChargeMaxLateralDeviation = 50.0f;
+	/** 예상 시간(거리 ÷ 속도)을 이만큼 넘겨도 끝나지 않으면 정지로 끝낸다(막힌 것 없이 못 움직이는 경우). */
+	UPROPERTY(EditDefaultsOnly, Category="Charge", meta=(ClampMin="0.0", Units="s"))
+	float ChargeTimeoutPaddingSeconds = 1.0f;
+
+	/**
+	 * 돌진 동작은 구간 목록으로 지정한다(순서대로 이어 재생, 마지막 구간의 반복 표시를 켜면 단계가 끝날 때까지 반복).
+	 * 전조: 목록 전체를 전조 시간에 맞춰 늘이거나 줄여 재생한다.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category="Charge|Animation")
+	TArray<FPDOctoAnimClip> ChargeWindupClips;
+	/** 구르기: 원래 속도. 들어가는 구간 뒤 반복 구간을 돌진이 끝날 때까지 반복한다. */
+	UPROPERTY(EditDefaultsOnly, Category="Charge|Animation")
+	TArray<FPDOctoAnimClip> ChargeRollClips;
+	/** 정상 종료·경계 도달·정지 회복: 원래 속도. 회복이 먼저 끝나면 다음 동작으로 넘어간다. */
+	UPROPERTY(EditDefaultsOnly, Category="Charge|Animation")
+	TArray<FPDOctoAnimClip> ChargeStopClips;
+	/** 벽 충돌 회복: 원래 속도(예: 쓰러짐 → 기절 반복). */
+	UPROPERTY(EditDefaultsOnly, Category="Charge|Animation")
+	TArray<FPDOctoAnimClip> ChargeWallClips;
+
 private:
+	static FPDOctoStrikeEffect MakeDefaultChargeEffect()
+	{
+		FPDOctoStrikeEffect Effect;
+		Effect.Damage = 30.0f;
+		return Effect;
+	}
 	static FPDOctoFinisherStrike MakeDefaultFinisher()
 	{
 		FPDOctoFinisherStrike Strike;

@@ -1,6 +1,7 @@
 // 포함 기능
 // - 옥토 공격 공통 틀의 종류·단계·결과와 복제 상태(서버가 확정한 단계·타격 순번·시작 서버 시각·고정 방향·고른 동작).
 // - 근접 설정 묶음: 타격 하나의 범위·피해·넉백, 동작 하나와 휘두르는 순간.
+// - 돌진 종료 방식(정상·벽·경계/정지).
 #pragma once
 
 #include "CoreMinimal.h"
@@ -13,8 +14,23 @@ UENUM(BlueprintType)
 enum class EPDOctoAttackType : uint8
 {
 	None,
-	/** 일반 타격 2회 + 큰 마무리 1회의 연타. */
-	Melee
+	/** 일반 타격 2회 + 큰 마무리 1회의 연타. 돌진 정상 종료 뒤의 연계 근접도 같은 연타(짧은 전조)다. */
+	Melee,
+	/** 전조 뒤 고정 방향으로 정해진 거리를 구르며 돌진한다(코드 이동). 지나간 구간의 플레이어에게 피해. */
+	Charge
+};
+
+/** 돌진이 끝난 방식. 회복 시간·동작과 연계 근접 여부가 달라진다. */
+UENUM(BlueprintType)
+enum class EPDOctoChargeEnd : uint8
+{
+	None,
+	/** 정해진 거리를 다 갔다(정상 종료). 짧은 회복 뒤 연계 근접을 시도한다. */
+	Arrived,
+	/** 벽·지형에 부딪혔다. 긴 회복(반격 기회), 연계 없음. */
+	Wall,
+	/** 아레나 경계에 닿았거나 막힌 것 없이 더 나아가지 못했다. 일반 회복, 연계 없음. */
+	Halted
 };
 
 UENUM(BlueprintType)
@@ -37,6 +53,32 @@ enum class EPDOctoAttackResult : uint8
 	Completed,
 	/** 사망·레이드 종료·귀환 초기화·상태 이탈로 즉시 정리됐다. */
 	Cancelled
+};
+
+/** 동작의 한 구간. 여러 구간을 순서대로 이어 재생한다(돌진 전조·구르기·멈춤·벽 충돌). */
+USTRUCT(BlueprintType)
+struct FPDOctoAnimClip
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	TObjectPtr<UAnimSequenceBase> Animation;
+
+	/** 구간 시작(원본 동작 시간, 초). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0.0", Units="s"))
+	float StartSeconds = 0.0f;
+
+	/** 구간 끝(원본 동작 시간, 초). 0이거나 시작보다 작으면 동작 끝까지다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0.0", Units="s"))
+	float EndSeconds = 0.0f;
+
+	/** 목록의 마지막 구간이면 단계가 끝날 때까지 이 구간을 반복한다. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	bool bLoop = false;
+
+	float GetEndSeconds() const;
+	/** 원래 속도 기준 구간 길이. 동작이 없으면 0. */
+	float GetLength() const { return FMath::Max(0.0f, GetEndSeconds() - StartSeconds); }
 };
 
 /** 근접 동작 하나. 휘두르는 순간이 서버 판정 시각에 오도록 재생 시작 지점·속도를 맞춘다. */
@@ -155,4 +197,12 @@ struct FPDOctoAttackState
 
 	UPROPERTY(BlueprintReadOnly)
 	uint8 SecondAnim = 0;
+
+	/** 근접: 돌진 정상 종료 뒤 연계 근접이다(짧은 전조). */
+	UPROPERTY(BlueprintReadOnly)
+	bool bCombo = false;
+
+	/** 돌진: 끝난 방식(회복 단계에서 정해진다). */
+	UPROPERTY(BlueprintReadOnly)
+	EPDOctoChargeEnd ChargeEnd = EPDOctoChargeEnd::None;
 };
