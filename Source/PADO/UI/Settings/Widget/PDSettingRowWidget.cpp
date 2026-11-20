@@ -3,15 +3,8 @@
 #include "UI/Settings/Widget/PDSettingRowWidget.h"
 
 #include "CommonTextBlock.h"
-#include "UI/Common/PDUITheme.h"
 #include "UI/Settings/ViewModel/PDSettingItemViewModel.h"
 #include "UI/Settings/Widget/PDSettingRowFrameWidget.h"
-
-void UPDSettingRowWidget::NativePreConstruct()
-{
-	if (bApplyUITheme) UPDUITheme::Apply(this);
-	Super::NativePreConstruct();
-}
 
 void UPDSettingRowWidget::NativeOnMouseEnter(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
 {

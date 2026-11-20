@@ -66,6 +66,7 @@ void UPDStashPageTabsWidget::NativePreConstruct()
 #if WITH_EDITOR
 	if (IsDesignTime())
 	{
+		ApplySharedAppearance();
 		PageCount = 1;
 		bSearchEnabled = bPreviewSearch;
 	}

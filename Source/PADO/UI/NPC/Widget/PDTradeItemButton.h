@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "UI/Common/PDUIAccentMotion.h"
 #include "UI/Common/PDButtonBase.h"
+#include "UI/Common/PDUIChrome.h"
 #include "UI/Inventory/PDInventoryPresentation.h"
 #include "UI/NPC/Struct/PDTradeItem.h"
 #include "PDTradeItemButton.generated.h"
@@ -30,8 +31,10 @@ public:
 	void SetEmptySlot();
 	/** Shop tiles show their thumbnail and price; a missing thumbnail retains a readable name. */
 	void SetMinimalOffer(bool bMinimal = true);
-	void SetOfferSelectionOutline(const FLinearColor& Color);
 protected:
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Shared Appearance")
+	FPDUIChromeBindings OfferAppearance;
+
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual void NativePreConstruct() override;
 	virtual void NativeDestruct() override;

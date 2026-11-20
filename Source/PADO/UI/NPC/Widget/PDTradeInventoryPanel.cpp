@@ -20,7 +20,6 @@
 
 UPDTradeInventoryPanel::UPDTradeInventoryPanel(const FObjectInitializer& Initializer) : Super(Initializer)
 {
-	bApplyUITheme = false;
 	InventoryPresentation = GetDefault<UPDInventoryUISettings>()->TradePresentation;
 	static ConstructorHelpers::FClassFinder<UUserWidget> Layout(TEXT("/Game/PADO/UI/NPC/WBP_NPCInventoryView"));
 	if (Layout.Succeeded()) LayoutClass = Layout.Class;

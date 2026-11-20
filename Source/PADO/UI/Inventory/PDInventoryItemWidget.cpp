@@ -285,14 +285,18 @@ void UPDInventoryItemWidget::RefreshBackground()
 		Border_Background->SetBrushColor(bSelected ? Selection : ItemColor);
 		return;
 	}
-	FSlateBrush Brush = bApplyUITheme ? Border_Background->Background : AuthoredBackgroundBrush;
-	if (bApplyUITheme || bSelected || (Presentation.bShowItemHoverOutline && (IsHovered() || bPreviewHovered)))
+	FSlateBrush Brush = AuthoredBackgroundBrush;
+	if (bSelected || (Presentation.bShowItemHoverOutline && (IsHovered() || bPreviewHovered)))
 	{
 		const bool bStaticHover = Presentation.bShowItemHoverOutline && (IsHovered() || bPreviewHovered) && !bUnrevealed;
 		Brush.OutlineSettings.Width = bSelected || bStaticHover
 			? Presentation.ItemStateOutlineWidth : Presentation.ItemBaseOutlineWidth;
-		Brush.OutlineSettings.Color = bSelected ? Presentation.GetSelectionOutlineColor(Theme.Accent)
-			: bStaticHover ? Theme.Foreground : Theme.Line;
+		if (bSelected)
+		{
+			const FLinearColor Fallback = Presentation.GetSelectionOutlineColor(Theme.Accent);
+			Brush.OutlineSettings.Color = Presentation.bUseSharedAppearance ? SelectionOutline.Resolve(*this, Fallback) : Fallback;
+		}
+		else Brush.OutlineSettings.Color = bStaticHover ? Theme.Foreground : Theme.Line;
 	}
 	Border_Background->SetBrush(Brush);
 	const bool bAttention = (IsHovered() || bPreviewHovered) && !bUnrevealed;
@@ -303,7 +307,7 @@ void UPDInventoryItemWidget::CaptureAuthoredAppearance()
 {
 	if (bCapturedBackgroundBrush) return;
 	// Preview widgets may not receive OnInitialized without a player context.
-	PDInventoryUI::GetPresentation(this).ApplyAppearance(*this);
+	ApplyPresentationAppearance();
 	AuthoredBackgroundBrush = Border_Background->Background;
 	AuthoredBackgroundColor = Border_Background->GetBrushColor();
 	AuthoredIconScale = Image_Icon->GetRenderTransform().Scale;

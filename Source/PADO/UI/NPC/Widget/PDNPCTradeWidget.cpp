@@ -17,8 +17,6 @@
 #include "PADO/Inventory/PDInventoryCommandComponent.h"
 #include "UI/NPC/Widget/PDTradeItemButton.h"
 #include "UI/Common/PDButtonBase.h"
-#include "UI/NPC/PDNPCButtonStyle.h"
-#include "UI/NPC/PDNPCPanel.h"
 #include "UI/PDUISettings.h"
 #include "UI/PDUISubsystem.h"
 #include "Character/PDPlayerController.h"
@@ -142,12 +140,8 @@ UPDNPCTradeWidget::UPDNPCTradeWidget(const FObjectInitializer& Initializer) : Su
 	ResearchPage = CreateDefaultSubobject<UPDNPCResearchPage>(TEXT("ResearchPage"));
 	bIsBackHandler = true;
 	InventoryPresentation = GetDefault<UPDInventoryUISettings>()->TradePresentation;
-	bApplyUITheme = false;
 	InputMode = EPDUIInputMode::Menu;
 	ViewModelClass = UPDTradeViewModel::StaticClass();
-	NPCPanelClass = UPDNPCPanel::StaticClass();
-	NPCButtonStyle = UPDNPCButtonStyle::StaticClass();
-	NPCPrimaryButtonStyle = UPDNPCPrimaryButtonStyle::StaticClass();
 	static ConstructorHelpers::FClassFinder<UUserWidget> CraftLayout(TEXT("/Game/PADO/UI/NPC/WBP_NPCCraftView"));
 	if (CraftLayout.Succeeded()) CraftViewClass = CraftLayout.Class;
 	static ConstructorHelpers::FClassFinder<UUserWidget> ShellViewClassAsset(TEXT("/Game/PADO/UI/NPC/WBP_NPCShell"));

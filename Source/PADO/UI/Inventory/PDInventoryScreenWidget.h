@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "PADO/Inventory/Struct/PDInventoryCommandStruct.h"
 #include "UI/PDActivatableWidget.h"
+#include "UI/Common/PDUIChrome.h"
 #include "UI/Inventory/PDInventoryPresentation.h"
 #include "PDInventoryScreenWidget.generated.h"
 
@@ -138,15 +139,6 @@ public:
 	/** 창고지기로 창고를 열어 두었다. */
 	bool IsStashOpen() const;
 
-	/**
-	 * 창고 탭이다. 창고를 StashPageSize칸씩 나눈 한 쪽만 그린다. Q·E(StashPreviousPageKey/StashNextPageKey)로
-	 * 옮기고 끝에서는 반대쪽 끝으로 돈다. 검색 중에는 모든 탭에서 찾고 탭은 고를 수 없다.
-	 */
-	int32 GetStashPage() const;
-	void SetStashPage(int32 Page);
-	/** 이전(-1)·다음(+1) 탭으로 간다. 창고가 열려 있고 검색 중이 아닐 때만 옮겼으면 참이다. */
-	bool MoveStashPage(int32 Step);
-
 	// ── 메뉴·툴팁 ───────────────────────────────────────────────
 
 	/** 우클릭 메뉴를 누른 위치(Slate 화면 좌표)에 띄운다. */
@@ -204,11 +196,13 @@ public:
 	bool IsItemSelected(const FPDItemInstance& Item, int32 SlotIndex) const;
 
 protected:
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Shared Appearance")
+	FPDUIChromeBindings SharedAppearance;
+
 	virtual void NativeOnInitialized() override;
 	virtual void NativePreConstruct() override;
 	virtual void NativeConstruct() override;
 	virtual void NativeDestruct() override;
-	virtual void ApplyUITheme() override;
 	virtual void NativeOnActivated() override;
 	virtual void NativeOnDeactivated() override;
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;

@@ -13,9 +13,7 @@
 #include "UI/NPC/Widget/PDTradeInventoryPanel.h"
 #include "UI/Common/PDButtonBase.h"
 #include "UI/Common/PDQuantityRules.h"
-#include "UI/Common/PDUITheme.h"
 #include "CommonTextBlock.h"
-#include "Components/Border.h"
 #include "Components/HorizontalBox.h"
 #include "Components/Image.h"
 #include "Components/ScrollBox.h"
@@ -121,7 +119,8 @@ bool UPDNPCTradePage::BindLayout(bool bBind)
 #undef NPC_SELF
 #undef NPC_BIND
 	if (!ensureMsgf(TradeSwitcher && InventoryHost && SelectedName, TEXT("NPC layout is missing required trade controls."))) return false;
-	ApplyTradeTheme();
+	if (UUserWidget* Layout = PDNPCDesigner::GetLayout(&Screen())) Screen().PurchaseAppearance.Apply(*Layout);
+	UpdatePurchaseButtonStyle(Screen().ViewModel && Screen().ViewModel->Mode == EPDTradeMode::Sell);
 	if (bBind)
 	{
 		ShopTabButtons.Reset();
@@ -157,69 +156,14 @@ bool UPDNPCTradePage::BindLayout(bool bBind)
 	return true;
 }
 
-void UPDNPCTradePage::ApplyTradeTheme()
-{
-	const FPDNPCTradeTheme& Theme = UPDUITheme::Get()->NPCTrade;
-	PurchaseButtonStyle = nullptr;
-	if (!Theme.bEnabled) return;
-
-	const UUserWidget* Layout = PDNPCDesigner::GetLayout(&Screen());
-	if (!Layout) return;
-	const bool bStationCatalog = Layout->GetWidgetFromName(TEXT("StationCatalogLayout")) != nullptr;
-	PurchaseButtonStyle = bStationCatalog ? Theme.StationPurchaseButtonStyle : Theme.PurchaseButtonStyle;
-	UpdatePurchaseButtonStyle(Screen().ViewModel && Screen().ViewModel->Mode == EPDTradeMode::Sell);
-	if (PurchaseButtonStyle)
-	{
-		if (auto* ContextConfirm = Cast<UPDButtonBase>(Layout->GetWidgetFromName(TEXT("ContextConfirm"))))
-			ContextConfirm->SetPresentationStyle(PurchaseButtonStyle);
-	}
-
-	const auto TintBorder = [Layout](const FName Name, const FLinearColor& Fill, const FLinearColor& Line)
-	{
-		if (auto* Border = Cast<UBorder>(Layout->GetWidgetFromName(Name)))
-		{
-			FSlateBrush Brush = Border->Background;
-			Brush.TintColor = Fill.CopyWithNewOpacity(Brush.TintColor.GetSpecifiedColor().A);
-			Brush.OutlineSettings.Color = Line.CopyWithNewOpacity(Brush.OutlineSettings.Color.GetSpecifiedColor().A);
-			Border->SetBrush(Brush);
-		}
-	};
-	TintBorder(TEXT("TradeDetailsPanel"), Theme.DetailBackground, Theme.DetailLine);
-	TintBorder(TEXT("TradePopoverFrame"), Theme.DetailBackground, Theme.DetailLine);
-	TintBorder(TEXT("StationTransactionWell"), Theme.DetailBackground, Theme.DetailLine);
-	TintBorder(TEXT("TradeCategoryChip"), Theme.DetailBackground, Theme.DetailLine);
-	TintBorder(TEXT("TradeDescriptionRule"), Theme.DetailLine, Theme.DetailLine);
-	TintBorder(TEXT("TradeTransactionRule"), Theme.DetailLine, Theme.DetailLine);
-
-	const auto TintLabels = [Layout](std::initializer_list<const TCHAR*> Names, const FLinearColor& Color)
-	{
-		for (const TCHAR* Name : Names)
-			if (auto* Label = Cast<UCommonTextBlock>(Layout->GetWidgetFromName(FName(Name))))
-				Label->SetColorAndOpacity(FSlateColor(Color));
-	};
-	// Only neutral labels use these colors. Affordability, item grades and status bands own their colors.
-	TintLabels({TEXT("SelectedName"), TEXT("TradeAttributes"), TEXT("TradeHealValue"), TEXT("TradeUseTimeValue"),
-		TEXT("TotalText"), TEXT("QuantityText"), TEXT("ContextName"), TEXT("ContextPrice"), TEXT("ContextTotal"),
-		TEXT("ContextQuantity")}, Theme.DetailText);
-	TintLabels({TEXT("SelectedDescription"), TEXT("TradeCategoryText"), TEXT("TradeHealLabel"), TEXT("TradeUseTimeLabel"),
-		TEXT("TradePriceHeading"), TEXT("QuantityLabel"), TEXT("ContextCategory"), TEXT("ContextDescription"),
-		TEXT("ContextOwned"), TEXT("ContextBalance"), TEXT("ContextQuantityLabel"), TEXT("ContextHoverHint")}, Theme.DetailSecondaryText);
-
-	if (bStationCatalog && Theme.StationShopFilterStyle)
-	{
-		for (const EPDShopTab Tab : ShopTabs)
-		{
-			if (auto* Filter = Cast<UPDButtonBase>(Layout->GetWidgetFromName(ShopFilterName(Tab))))
-				Filter->SetPresentationStyle(Theme.StationShopFilterStyle);
-		}
-	}
-}
-
 void UPDNPCTradePage::UpdatePurchaseButtonStyle(bool bSelling)
 {
-	const bool bUsePurchaseStyle = !bSelling && PurchaseButtonStyle != nullptr;
-	if (!ConfirmButton || bUsingPurchaseButtonStyle == bUsePurchaseStyle) return;
-	ConfirmButton->SetPresentationStyle(bUsePurchaseStyle ? PurchaseButtonStyle : TSubclassOf<UCommonButtonStyle>());
+	if (!ConfirmButton) return;
+	const auto PurchaseButtonStyle = bSelling ? TSubclassOf<UCommonButtonStyle>()
+		: FPDUIChromeBindings::ResolveButton(*ConfirmButton, Screen().PurchaseConfirmStyle);
+	const bool bUsePurchaseStyle = PurchaseButtonStyle != nullptr;
+	if (bUsingPurchaseButtonStyle == bUsePurchaseStyle) return;
+	ConfirmButton->SetPresentationStyle(PurchaseButtonStyle);
 	bUsingPurchaseButtonStyle = bUsePurchaseStyle;
 }
 
@@ -329,7 +273,6 @@ void UPDNPCTradePage::BuildItemLists()
 		OfferGrid->ClearChildren();
 		RenderedOfferIndices.Reset();
 		PreviewOfferTile.Reset();
-		const FPDNPCTradeTheme& Theme = UPDUITheme::Get()->NPCTrade;
 		for (int32 OfferIndex = 0; OfferIndex < Offers.Num(); ++OfferIndex)
 		{
 			const FPDTradeItem& Offer = Offers[OfferIndex];
@@ -338,8 +281,6 @@ void UPDNPCTradePage::BuildItemLists()
 			auto* Tile = CreateWidget<UPDTradeItemButton>(&Screen(), Screen().TradeItemClass);
 			Tile->SetEntry(Offer, Offer.AvailableQuantity);
 			Tile->SetMinimalOffer();
-			if (Theme.bEnabled)
-				Tile->SetOfferSelectionOutline(Theme.SelectedOfferOutline);
 			const TWeakObjectPtr<UPDTradeItemButton> WeakTile(Tile);
 			Tile->OnHovered().AddWeakLambda(this, [this, Id = Offer.EntryId, WeakTile] { PreviewOffer(Id, WeakTile.Get()); });
 			Tile->OnFocusReceived().AddWeakLambda(this, [this, Id = Offer.EntryId, WeakTile] { PreviewOffer(Id, WeakTile.Get(), true); });

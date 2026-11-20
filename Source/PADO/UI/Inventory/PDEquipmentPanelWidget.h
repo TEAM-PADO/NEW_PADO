@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "UI/Inventory/PDInventoryLayout.h"
 #include "UI/Inventory/PDInventoryPartWidget.h"
 #include "PDEquipmentPanelWidget.generated.h"
 
@@ -41,7 +42,9 @@ public:
 
 protected:
 	virtual void NativeOnInitialized() override;
-	virtual void NativePreConstruct() override;
+
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Appearance")
+	FPDInventoryFrameAppearance AssembledFrame;
 
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UPDEquipmentSlotWidget> Slot_PrimaryWeapon;

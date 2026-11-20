@@ -1,0 +1,110 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "PDUIChrome.generated.h"
+
+class UUserWidget;
+class UWidget;
+class UCommonButtonStyle;
+
+UENUM(BlueprintType)
+enum class EPDUIChromeColor : uint8
+{
+	None,
+	Panel,
+	RecessedPanel,
+	Slot,
+	Line,
+	SelectionOutline,
+	Text,
+	SecondaryText,
+	LightPanel,
+	LightInset,
+	LightLine,
+	OnLightText,
+	OnLightSecondaryText
+};
+
+UENUM(BlueprintType)
+enum class EPDUIChromeButton : uint8
+{
+	None,
+	Purchase,
+	StationPurchase,
+	ShopFilter,
+	Utility,
+	Back,
+	InventoryPrimary,
+	StationSecondary,
+	StationNavigation,
+	QuestFilter,
+	CraftQuantity,
+	FrontEndPrimary,
+	FrontEndSecondary,
+	SettingsAction,
+	SettingsAccent,
+	SettingsBack,
+	SettingsTab,
+	StationPrimary,
+	StationButton,
+	StationDetail,
+	QuantityPrimary,
+	QuantitySecondary,
+	StationTopNavigation,
+	SettingsShortcut,
+	RaidContinue,
+	JournalConfirm,
+	QuestCompact,
+	StorageAction
+};
+
+/** Roles assigned in a WBP. None keeps the value authored in the Designer. */
+USTRUCT()
+struct FPDUIChromeBinding
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere) FName WidgetName;
+	UPROPERTY(EditAnywhere) EPDUIChromeColor Fill = EPDUIChromeColor::None;
+	UPROPERTY(EditAnywhere) EPDUIChromeColor Outline = EPDUIChromeColor::None;
+	UPROPERTY(EditAnywhere) EPDUIChromeColor FocusedOutline = EPDUIChromeColor::None;
+	/** Optional state colors for a Designer-authored UButton style. */
+	UPROPERTY(EditAnywhere) EPDUIChromeColor HoveredFill = EPDUIChromeColor::None;
+	UPROPERTY(EditAnywhere) EPDUIChromeColor PressedFill = EPDUIChromeColor::None;
+	UPROPERTY(EditAnywhere) EPDUIChromeColor Text = EPDUIChromeColor::None;
+	/** Progress fill or slider thumb. The track uses Fill. */
+	UPROPERTY(EditAnywhere) EPDUIChromeColor Indicator = EPDUIChromeColor::None;
+	UPROPERTY(EditAnywhere) EPDUIChromeButton Button = EPDUIChromeButton::None;
+};
+
+USTRUCT()
+struct FPDUIChromeBindings
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, meta = (TitleProperty = "WidgetName"))
+	TArray<FPDUIChromeBinding> Widgets;
+
+	void Apply(UUserWidget& Widget) const;
+	static TSubclassOf<UCommonButtonStyle> ResolveButton(const UWidget& Widget, EPDUIChromeButton Role);
+	static FLinearColor ResolveColor(EPDUIChromeColor Role, const FLinearColor& Fallback, const UWidget* Widget = nullptr);
+};
+
+/** Stateful strokes are separate from the brush used at rest. */
+USTRUCT()
+struct FPDUIChromeSelection
+{
+	GENERATED_BODY()
+
+	/** None uses the authored stroke. */
+	UPROPERTY(EditAnywhere, meta = (EditCondition = "!bOverrideColor"))
+	EPDUIChromeColor Role = EPDUIChromeColor::SelectionOutline;
+
+	UPROPERTY(EditAnywhere, meta = (InlineEditConditionToggle))
+	bool bOverrideColor = false;
+
+	UPROPERTY(EditAnywhere, meta = (EditCondition = "bOverrideColor"))
+	FLinearColor Color = FLinearColor::Transparent;
+
+	FLinearColor Resolve(const UWidget& Widget, const FLinearColor& Fallback) const;
+};

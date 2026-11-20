@@ -33,7 +33,6 @@
 #include "UI/Inventory/PDItemActionMenuWidget.h"
 #include "UI/Inventory/PDItemTooltipWidget.h"
 #include "UObject/StrongObjectPtr.h"
-#include "UObject/UnrealType.h"
 
 namespace PDDesignBTests
 {
@@ -78,10 +77,6 @@ namespace PDDesignBTests
 			return P;
 		}
 	};
-	void SetThemeOptIn(UPDInventoryPartWidget& Widget, const bool Enabled)
-	{
-		FindFProperty<FBoolProperty>(Widget.GetClass(), TEXT("bApplyUITheme"))->SetPropertyValue_InContainer(&Widget, Enabled);
-	}
 	int32 CountWidgets(UUserWidget& Widget)
 	{
 		int32 Count = 0;
@@ -232,7 +227,6 @@ bool FPDDesignBAppearancePriorityTest::RunTest(const FString&)
 	auto* P = C.Profile();
 	auto* Menu = CreateWidget<UPDItemActionMenuWidget>(C.Controller, P->ActionMenuClass.LoadSynchronous());
 	Menu->InventoryPresentation = P;
-	SetThemeOptIn(*Menu, true);
 	auto* Drop = Cast<UButton>(Menu->GetWidgetFromName(TEXT("Button_Drop")));
 	auto* Label = PDInventoryUI::FindButtonLabel(Drop);
 	if (!TestNotNull(TEXT("Menu label"), Label)) return false;
@@ -247,8 +241,8 @@ bool FPDDesignBAppearancePriorityTest::RunTest(const FString&)
 	Part.Widgets.Add(Value);
 	P->Appearance = {Part};
 	const auto Slate = Menu->TakeWidget();
-	TestEqual(TEXT("Explicit screen font wins over opted-in generic theme"), Label->GetFont().Size, 31.f);
-	TestTrue(TEXT("Explicit screen color wins over opted-in generic theme"), Label->GetColorAndOpacity() == Value.TextColor);
+	TestEqual(TEXT("Explicit screen font is applied to the menu"), Label->GetFont().Size, 31.f);
+	TestTrue(TEXT("Explicit screen color is applied to the menu"), Label->GetColorAndOpacity() == Value.TextColor);
 	Menu->ConfigureForStash(nullptr, FPDItemInstance(), 83, FVector2D(50.f));
 	TestEqual(TEXT("Data configuration keeps the explicit font"), Label->GetFont().Size, 31.f);
 	for (const bool PreserveLayout : {true, false})
@@ -264,9 +258,7 @@ bool FPDDesignBAppearancePriorityTest::RunTest(const FString&)
 		P->Appearance = {SlotPart};
 		auto* SlotClass = LoadClass<UPDEquipmentSlotWidget>(nullptr, TEXT("/Game/PADO/UI/Inventory/WBP_EquipmentSlot.WBP_EquipmentSlot_C"));
 		if (!TestNotNull(TEXT("Existing equipment slot WBP"), SlotClass)) return false;
-		auto* Slot = CreateWidget<UPDEquipmentSlotWidget>(C.Controller, SlotClass);
-		Slot->InventoryPresentation = P;
-		SetThemeOptIn(*Slot, true);
+		auto* Slot = CreateWidget<UPDEquipmentSlotWidget>(Menu, SlotClass);
 		const auto SlotSlate = Slot->TakeWidget();
 		Slot->SetItem(nullptr, false);
 		auto* Border = Cast<UBorder>(Slot->GetWidgetFromName(TEXT("Border_Slot")));

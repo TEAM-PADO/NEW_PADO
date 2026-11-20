@@ -277,6 +277,17 @@ bool FPDRaidHUDRenderTest::RunTest(const FString&)
 	TestTrue(TEXT("Spectating text retains its authored font"),CastChecked<UTextBlock>(Screen->GetWidgetFromName(TEXT("Text_SpectatingTarget")))->GetFont()==SpectatingFont);
 	auto* NativeHUD=CreateWidget<UPDRaidHUDWidget>(Instance,UPDRaidHUDWidget::StaticClass());const auto NativeSlate=NativeHUD->TakeWidget();
 	TestNotNull(TEXT("The used native compatibility path also installs the authored spectating group"),NativeHUD->GetWidgetFromName(TEXT("Group_Spectating")));
+	for (auto* HUD : { Screen, NativeHUD })
+	{
+		auto* WeaponSlot = Cast<UUserWidget>(HUD->GetWidgetFromName(TEXT("Weapon_0")));
+		const auto* Frame = WeaponSlot ? Cast<UBorder>(WeaponSlot->GetWidgetFromName(TEXT("Frame_Selected"))) : nullptr;
+		if (TestNotNull(TEXT("The HUD retains its authored weapon selection frame"), Frame))
+		{
+			const FLinearColor Actual = Frame->Background.OutlineSettings.Color.GetSpecifiedColor();
+			const FLinearColor Shared = FPDUIChromeBindings::ResolveColor(EPDUIChromeColor::SelectionOutline, FLinearColor::Transparent);
+			TestTrue(TEXT("The embedded frame uses the project's shared selection outline"), Actual.Equals(Shared.CopyWithNewOpacity(Actual.A)));
+		}
+	}
 	auto* ItemsGroup = Screen->GetWidgetFromName(TEXT("Group_Items"));
 	auto* ItemsShade = Screen->GetWidgetFromName(TEXT("Adaptive_Items"));
 	TestNotNull(TEXT("The authored item contrast layer exists"), ItemsShade);
@@ -532,12 +543,15 @@ bool FPDRaidHUDRenderTest::RunTest(const FString&)
 		Screen->RefreshVisuals(*VM, PreviewGeometry);
 		const FGameplayTag LoadedBeforeBrowsing = VM->LoadedAmmoId;
 		const int32 RevisionBeforeBrowsing = Inventory->GetRevision();
+		TestTrue(TEXT("HUD uses the shared selection role for focused ammo"), Screen->AmmoFocusedColorRole == EPDUIChromeColor::SelectionOutline);
+		const FLinearColor FocusedInk = FPDUIChromeBindings::ResolveColor(EPDUIChromeColor::SelectionOutline, FLinearColor::Transparent);
+		const FLinearColor NormalInk = FPDUIChromeBindings::ResolveColor(EPDUIChromeColor::Text, FLinearColor::Transparent);
 		for (int32 I = 0; I < VM->AmmoChoices.Num(); ++I)
 		{
 			auto* Row = CastChecked<UUserWidget>(Screen->GetWidgetFromName(*FString::Printf(TEXT("AmmoRow_%d"), I)));
 			auto* Name = CastChecked<UTextBlock>(Row->GetWidgetFromName(TEXT("Text_Name")));
 			const bool bFocused = VM->AmmoChoices[I].ItemId == VM->CandidateAmmo;
-			TestTrue(TEXT("Candidate text color follows focus, never ammo grade"), Name->GetColorAndOpacity().GetSpecifiedColor().Equals(bFocused ? FMath::Lerp(Screen->Presentation.Accent, FLinearColor::White, .65f) : Screen->Presentation.Foreground));
+			TestTrue(TEXT("Candidate text color follows focus, never ammo grade"), Name->GetColorAndOpacity().GetSpecifiedColor().Equals(bFocused ? FocusedInk : NormalInk));
 			TestTrue(TEXT("Loaded ammo is marked by a pictogram"), Row->GetWidgetFromName(TEXT("Image_Loaded"))->IsVisible() == (VM->AmmoChoices[I].ItemId == LoadedBeforeBrowsing));
 			TestTrue(TEXT("The old loaded label is empty"), CastChecked<UTextBlock>(Row->GetWidgetFromName(TEXT("Text_Status")))->GetText().IsEmpty());
 		}
@@ -552,7 +566,7 @@ bool FPDRaidHUDRenderTest::RunTest(const FString&)
 		Screen->RefreshVisuals(*VM, PreviewGeometry);
 		const int32 FocusedIndex = VM->AmmoChoices.IndexOfByPredicate([VM](const auto& Choice) { return Choice.ItemId == VM->CandidateAmmo; });
 		auto* FocusedRow = CastChecked<UUserWidget>(Screen->GetWidgetFromName(*FString::Printf(TEXT("AmmoRow_%d"), FocusedIndex)));
-		TestTrue(TEXT("Browsing to advanced ammo uses the same focus color"), CastChecked<UTextBlock>(FocusedRow->GetWidgetFromName(TEXT("Text_Name")))->GetColorAndOpacity().GetSpecifiedColor().Equals(FMath::Lerp(Screen->Presentation.Accent, FLinearColor::White, .65f)));
+		TestTrue(TEXT("Browsing to advanced ammo uses the same focus color"), CastChecked<UTextBlock>(FocusedRow->GetWidgetFromName(TEXT("Text_Name")))->GetColorAndOpacity().GetSpecifiedColor().Equals(FocusedInk));
 		TestEqual(TEXT("Browsing never changes the loaded ammo"), VM->LoadedAmmoId, LoadedBeforeBrowsing);
 		TestEqual(TEXT("Browsing appearance never changes inventory data"), Inventory->GetRevision(), RevisionBeforeBrowsing);
 		auto* FocusMaterial = CastChecked<UBorder>(FocusedRow->GetWidgetFromName(TEXT("Selection")))->GetDynamicMaterial();

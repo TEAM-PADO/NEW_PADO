@@ -63,7 +63,6 @@ private:
 	UPDNPCTradeWidget& Screen() const;
 	void BuildInventoryFallback();
 	void BuildItemLists();
-	void ApplyTradeTheme();
 	void UpdatePurchaseButtonStyle(bool bSelling);
 	void ChangeQuantity(int32 Delta);
 	void UpdateTabSelection();
@@ -101,7 +100,6 @@ private:
 	UPROPERTY(Transient) TObjectPtr<USizeBox> SaleHost;
 	UPROPERTY(Transient) TObjectPtr<UPDButtonBase> ConfirmButton;
 	UPROPERTY(Transient) TObjectPtr<UPDButtonBase> ResetButton;
-	UPROPERTY(Transient) TSubclassOf<UCommonButtonStyle> PurchaseButtonStyle;
 	bool bUsingPurchaseButtonStyle = false;
 	FName SelectedSaleId;
 	int64 RenderedSnapshotRevision = -1;

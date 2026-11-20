@@ -31,10 +31,8 @@
 
 UPDRaidHUDWidget::UPDRaidHUDWidget(const FObjectInitializer& ObjectInitializer) : Super(ObjectInitializer)
 {
-	bApplyUITheme = false;
 	InputMode = EPDUIInputMode::Game;
 	GameMouseCaptureMode = EMouseCaptureMode::CapturePermanently_IncludingInitialMouseDown;
-	AmmoGradeColors = { FLinearColor::White, FLinearColor(.26f,.65f,1.f), FLinearColor(.6f,.27f,1.f), FLinearColor(1.f,.75f,.04f), FLinearColor(1.f,.06f,.06f) };
 	static ConstructorHelpers::FObjectFinder<UStringTable> Table(TEXT("/Game/PADO/UI/Localization/ST_RaidHUD.ST_RaidHUD"));
 	TextTable = Table.Object;
 	// 선택한 일반·머리·막힘 음원을 기본값과 쿠킹 참조로 유지한다.
@@ -49,7 +47,18 @@ UPDRaidHUDWidget::UPDRaidHUDWidget(const FObjectInitializer& ObjectInitializer) 
 TSharedRef<SWidget> UPDRaidHUDWidget::RebuildWidget()
 {
 	// The configured screen and the native compatibility path share one saved layout.
-	PDUIAuthored::Install(*this, TEXT("/Game/PADO/UI/Raid/WBP_RaidHUD.WBP_RaidHUD_C"));
+	const TCHAR* LayoutPath = TEXT("/Game/PADO/UI/Raid/WBP_RaidHUD.WBP_RaidHUD_C");
+	const bool bInstallDefaultLayout = !WidgetTree || !WidgetTree->RootWidget;
+	if (PDUIAuthored::Install(*this, LayoutPath) && bInstallDefaultLayout && !GetClass()->HasAnyClassFlags(CLASS_CompiledFromBlueprint))
+	{
+		if (const UClass* AuthoredClass = LoadClass<UPDRaidHUDWidget>(nullptr, LayoutPath))
+		{
+			const auto* SavedHUD = AuthoredClass->GetDefaultObject<UPDRaidHUDWidget>();
+			AmmoGradeColors = SavedHUD->AmmoGradeColors;
+			AmmoLabelColorRole = SavedHUD->AmmoLabelColorRole;
+			AmmoFocusedColorRole = SavedHUD->AmmoFocusedColorRole;
+		}
+	}
 	AuthoredScales.Reset();
 	bWeaponStackInitialized = false;
 	if (!WidgetTree->RootWidget) WidgetTree->RootWidget = WidgetTree->ConstructWidget<UCanvasPanel>();

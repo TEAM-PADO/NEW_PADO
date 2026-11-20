@@ -12,7 +12,6 @@
 UPDOTYInteractionPrompt::UPDOTYInteractionPrompt(const FObjectInitializer& Initializer) : Super(Initializer)
 {
  // Theme colors/family are applied manually below, using the normal screen-space font size.
- bApplyUITheme = false;
 }
 
 TSharedRef<SWidget> UPDOTYInteractionPrompt::RebuildWidget()

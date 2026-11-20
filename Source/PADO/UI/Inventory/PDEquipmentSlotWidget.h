@@ -43,6 +43,9 @@ public:
 	void SetCellSize(float CellSize);
 
 protected:
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Shared Appearance")
+	FPDUIChromeSelection SelectionOutline;
+
 	virtual void NativeOnInitialized() override;
 	virtual void NativePreConstruct() override;
 	virtual FReply NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;

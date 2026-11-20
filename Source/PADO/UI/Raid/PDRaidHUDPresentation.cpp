@@ -250,6 +250,8 @@ void UPDRaidHUDWidget::RefreshVisuals(UPDRaidHUDViewModel& Data, const FGeometry
 	const int32 AmmoCount = FMath::Min(5, Data.AmmoChoices.Num());
 	const int32 Candidate = Data.AmmoChoices.IndexOfByPredicate([&](const auto& Choice) { return Choice.ItemId == Data.CandidateAmmo; });
 	const int32 AmmoFirst = FMath::Clamp(Candidate - 2, 0, Data.AmmoChoices.Num() - AmmoCount);
+	const FLinearColor AmmoLabelColor = FPDUIChromeBindings::ResolveColor(AmmoLabelColorRole, Presentation.Foreground, this);
+	const FLinearColor AmmoFocusedColor = FPDUIChromeBindings::ResolveColor(AmmoFocusedColorRole, Presentation.AmmoFocusedColor, this);
 	for (int32 I = 0; I < 5; ++I)
 	{
 		auto* Row = Find<UUserWidget>(this, *FString::Printf(TEXT("AmmoRow_%d"), I));
@@ -277,7 +279,7 @@ void UPDRaidHUDWidget::RefreshVisuals(UPDRaidHUDViewModel& Data, const FGeometry
 		for (const TCHAR* Label : {TEXT("Text_Name"), TEXT("Text_Value")})
 			if (auto* TextWidget = Find<UTextBlock>(Row, Label))
 			{
-				TextWidget->SetColorAndOpacity(FSlateColor(bFocused ? Presentation.AmmoFocusedColor : Presentation.Foreground));
+				TextWidget->SetColorAndOpacity(FSlateColor(bFocused ? AmmoFocusedColor : AmmoLabelColor));
 				const FName Typeface = bFocused ? Presentation.AmmoFocusedTypeface : Presentation.AmmoNormalTypeface;
 				if (TextWidget->GetFont().TypefaceFontName != Typeface)
 				{

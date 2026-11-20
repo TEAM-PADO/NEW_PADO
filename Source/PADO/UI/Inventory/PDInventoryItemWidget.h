@@ -84,6 +84,9 @@ public:
 	FPDItemTileAction OnExternalClick;
 
 protected:
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Shared Appearance")
+	FPDUIChromeSelection SelectionOutline;
+
 	virtual int32 NativePaint(const FPaintArgs& Args, const FGeometry& Geometry, const FSlateRect& CullingRect,
 		FSlateWindowElementList& Elements, int32 Layer, const FWidgetStyle& Style, bool bParentEnabled) const override;
 	virtual void NativeConstruct() override;

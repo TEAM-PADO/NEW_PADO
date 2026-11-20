@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "Components/Button.h"
 #include "InputCoreTypes.h"
+#include "UI/Common/PDUIChrome.h"
 #include "UI/Common/PDUserWidget.h"
 #include "PDStashPageTabsWidget.generated.h"
 
@@ -48,6 +49,7 @@ class PADO_API UPDStashPageTabsWidget : public UPDUserWidget
 {
 	GENERATED_BODY()
 public:
+	void ApplySharedAppearance() { SharedAppearance.Apply(*this); }
 	static int32 GetPageCount(const UPDInventoryComponent& Inventory);
 	static void GetPageRange(const UPDInventoryComponent& Inventory, int32 Page, int32& OutFirstSlot, int32& OutCount);
 	void SetKeyHints(const FKey& PreviousKey, const FKey& NextKey);
@@ -69,6 +71,9 @@ public:
 	FSimpleMulticastDelegate OnStoreAllRequested;
 
 protected:
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Shared Appearance")
+	FPDUIChromeBindings SharedAppearance;
+
 	virtual void NativeOnInitialized() override;
 	virtual void NativePreConstruct() override;
 

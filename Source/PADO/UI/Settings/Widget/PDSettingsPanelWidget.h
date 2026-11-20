@@ -3,7 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "CommonUserWidget.h"
+#include "UI/Common/PDUserWidget.h"
 #include "UI/Settings/Enum/PDSettingsTab.h"
 #include "PDSettingsPanelWidget.generated.h"
 
@@ -23,7 +23,7 @@ class UPDSettingToggleRowWidget;
  * 이 WBP만 디자이너에서 열면 DesignerPreviewTab의 기본값 줄을 예시로 그린다.
  */
 UCLASS(Abstract, Blueprintable)
-class PADO_API UPDSettingsPanelWidget : public UCommonUserWidget
+class PADO_API UPDSettingsPanelWidget : public UPDUserWidget
 {
 	GENERATED_BODY()
 

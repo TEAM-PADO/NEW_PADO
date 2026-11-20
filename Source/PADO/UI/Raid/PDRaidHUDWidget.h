@@ -56,6 +56,11 @@ protected:
 	/** 상태 색상·이미지를 코드 수정 없이 바꿀 수 있다. 칸 크기는 WBP가 소유한다. */
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Raid|Presentation")
 	FPDRaidHUDPresentation Presentation;
+	/** None keeps the HUD WBP's authored ammo label color for that state. */
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Shared Appearance")
+	EPDUIChromeColor AmmoLabelColorRole = EPDUIChromeColor::None;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Shared Appearance")
+	EPDUIChromeColor AmmoFocusedColorRole = EPDUIChromeColor::None;
 	/** Display time per marker kind; configured by the HUD WBP, not by its ViewModel. */
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat", meta = (ClampMin = "0"))
 	TMap<EPDHitMarkerKind, float> HitMarkerDurations;

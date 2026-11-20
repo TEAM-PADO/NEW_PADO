@@ -60,15 +60,12 @@ float UPDInventoryScreenWidget::GetCellSize() const
 	return PDInventoryUI::GetPresentation(this).CellSize;
 }
 
-void UPDInventoryScreenWidget::ApplyUITheme()
-{
-	PDInventoryUI::ApplyTheme(*this);
-}
-
 void UPDInventoryScreenWidget::NativePreConstruct()
 {
 	Super::NativePreConstruct();
-	PDInventoryUI::GetPresentation(this).ApplyAppearance(*this);
+	const auto& Presentation = PDInventoryUI::GetPresentation(this);
+	Presentation.ApplyAppearance(*this);
+	if (Presentation.bUseSharedAppearance) SharedAppearance.Apply(*this);
 }
 
 void UPDInventoryScreenWidget::NativeOnInitialized()
@@ -173,6 +170,7 @@ void UPDInventoryScreenWidget::NativeOnInitialized()
 		{
 			StashTabs = CreateWidget<UPDStashPageTabsWidget>(this, ControlsClass);
 			Presentation.ApplyAppearance(*StashTabs);
+			if (Presentation.bUseSharedAppearance) StashTabs->ApplySharedAppearance();
 			StashTabs->OnSearchChanged.AddUObject(this, &ThisClass::HandleStashSearchChanged);
 			StashTabs->OnSortRequested.AddUObject(this, &ThisClass::HandleStashSortClicked);
 			StashTabs->OnStoreAllRequested.AddWeakLambda(this, [this] { if (CanIssueItemCommand()) ViewModel->StoreAllInStash(); });
@@ -511,11 +509,6 @@ bool UPDInventoryScreenWidget::IsItemSelected(const FPDItemInstance& Item, const
 	return HasCurrentView() && ViewModel->IsItemSelected(Item, SlotIndex);
 }
 
-bool UPDInventoryScreenWidget::MoveStashPage(const int32 Step)
-{
-	return HasCurrentView() && ViewModel->MoveStashPage(Step);
-}
-
 void UPDInventoryScreenWidget::WithdrawSafePocket(const FPDItemInstance& Item, bool bChooseQuantity)
 {
 	if (CanIssueItemCommand()) ViewModel->WithdrawSafePocket(Item, bChooseQuantity);
@@ -656,11 +649,6 @@ void UPDInventoryScreenWidget::SelectItem(const FPDItemInstance& Item, const int
 void UPDInventoryScreenWidget::ClearItemSelection()
 {
 	if (HasCurrentView()) ViewModel->ClearItemSelection();
-}
-
-void UPDInventoryScreenWidget::SetStashPage(const int32 Page)
-{
-	if (HasCurrentView()) ViewModel->SetStashPage(Page);
 }
 
 bool UPDInventoryScreenWidget::HasCurrentView() const
@@ -815,11 +803,6 @@ bool UPDInventoryScreenWidget::IsStashOpen() const
 bool UPDInventoryScreenWidget::HasExternal() const
 {
 	return HasCurrentView() && ViewModel->HasExternal();
-}
-
-int32 UPDInventoryScreenWidget::GetStashPage() const
-{
-	return ViewModel ? ViewModel->GetStashPage() : 0;
 }
 
 void UPDInventoryScreenWidget::ApplyViewData(const bool bExternalOnly)

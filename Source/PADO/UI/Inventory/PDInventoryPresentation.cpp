@@ -58,7 +58,8 @@ void UPDInventoryPresentation::ApplyAppearance(UUserWidget& Widget) const
 			}
 			else if (auto* Search = Cast<UEditableTextBox>(Target); Search && (Fill || Outline))
 			{
-				FEditableTextBoxStyle Style = Search->GetWidgetStyle();
+				// UE 5.8 Slate retains the argument address, so use the input widget's own style storage.
+				auto& Style = const_cast<FEditableTextBoxStyle&>(Search->GetWidgetStyle());
 				TintBrush(Style.BackgroundImageNormal, Fill, Outline);
 				TintBrush(Style.BackgroundImageHovered, Fill, Outline);
 				TintBrush(Style.BackgroundImageFocused, Fill, ChromeColors.Find(EPDInventoryChromeColor::Selection));

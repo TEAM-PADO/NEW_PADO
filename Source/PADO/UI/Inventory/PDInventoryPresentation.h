@@ -121,7 +121,6 @@ public:
 
 	/** 기본 디자인과 별개로 선택·드롭 등의 상태 표현이 참조할 테마다. 비우면 화면 테마를 따른다. */
 	UPROPERTY(EditAnywhere, Category = "Style") TSoftObjectPtr<UPDUITheme> ThemeOverride;
-	UPROPERTY(EditAnywhere, Category = "Style") bool bCompactText = true;
 	UPROPERTY(EditAnywhere, Category = "Style") bool bTintTooltipNameByItemType = true;
 	UPROPERTY(EditAnywhere, Category = "Style") bool bShowItemOutlineStates = false;
 	/** Static hover frame is optional when the item WBP provides an exterior accent. */
@@ -138,7 +137,9 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Style", meta = (ClampMin = "0")) float ItemBaseOutlineWidth = 1.f;
 	UPROPERTY(EditAnywhere, Category = "Style", meta = (ClampMin = "0")) float ItemStateOutlineWidth = 2.f;
 	UPROPERTY(EditAnywhere, Category = "Style", meta = (ClampMin = "0", EditCondition = "bTintTooltipNameByItemType")) float TooltipNameTintBoost = 2.5f;
-	/** Screen chrome colors, independent of the item palette and state colors in ThemeOverride. */
+	/** Lets reusable inventory WBPs apply the project chrome in this presentation. */
+	UPROPERTY(EditAnywhere, Category = "Style") bool bUseSharedAppearance = false;
+	/** Local chrome colors for existing custom presentations. */
 	UPROPERTY(EditAnywhere, Category = "Style") TMap<EPDInventoryChromeColor, FLinearColor> ChromeColors;
 	UPROPERTY(EditAnywhere, Category = "Style") TArray<FPDInventoryPartAppearance> Appearance;
 

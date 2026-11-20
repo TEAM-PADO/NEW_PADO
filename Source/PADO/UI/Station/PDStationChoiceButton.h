@@ -24,6 +24,8 @@ protected:
 	virtual void NativeOnRemovedFromFocusPath(const FFocusEvent& InFocusEvent) override;
 private:
 	void RefreshOutline();
+	UPROPERTY(EditAnywhere, Category = "PADO|UI|Shared Appearance")
+	EPDUIChromeColor ConfirmedOutlineRole = EPDUIChromeColor::None;
 	UPROPERTY(meta=(BindWidget)) TObjectPtr<class UBorder> Outline;
 	UPROPERTY(meta=(BindWidget)) TObjectPtr<class UImage> Art;
 	UPROPERTY(meta=(BindWidget)) TObjectPtr<class UCommonTextBlock> TitleText;

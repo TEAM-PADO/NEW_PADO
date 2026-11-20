@@ -8,7 +8,6 @@
 #include "Components/TextBlock.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "UI/NPC/Enum/PDQuestMarker.h"
-#include "UI/Common/PDUITheme.h"
 
 void UPDButtonBase::SetButtonText(const FText& InText)
 {
@@ -19,7 +18,6 @@ void UPDButtonBase::SetButtonText(const FText& InText)
 void UPDButtonBase::NativePreConstruct()
 {
 	RefreshPresentationStyle();
-	if (bApplyUITheme) UPDUITheme::Apply(this);
 	RefreshButtonText();
 	if (auto* Keycap = Cast<UBorder>(GetWidgetFromName(TEXT("Border_Shortcut"))))
 		Keycap->SetVisibility(ShortcutKey.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
@@ -153,21 +151,22 @@ void UPDButtonBase::SetPresentationStyle(TSubclassOf<UCommonButtonStyle> InStyle
 
 void UPDButtonBase::RefreshPresentationStyle()
 {
-	if (PresentationStyle)
+	const auto SharedStyle = PresentationStyle && !bPreferLocalStyle
+		? PresentationStyle : FPDUIChromeBindings::ResolveButton(*this, ChromeStyle);
+	if (SharedStyle)
 	{
-		SetStyle(PresentationStyle);
+		if (!bCapturedAuthoredStyle)
+		{
+			AuthoredStyle = Style;
+			bCapturedAuthoredStyle = true;
+		}
+		SetStyle(SharedStyle);
 	}
 	else if (bCapturedAuthoredStyle)
 	{
-		const TSubclassOf<UCommonButtonStyle> DefaultStyle = AuthoredStyle ? AuthoredStyle
-			: bApplyUITheme ? UPDUITheme::Resolve(this)->ButtonStyle : nullptr;
 		// SetStyle(nullptr) does not clear CommonUI's cached brushes. Use its base style when no preset exists.
-		if (DefaultStyle) SetStyle(DefaultStyle);
+		if (AuthoredStyle) SetStyle(AuthoredStyle);
 		else SetStyle(UCommonButtonStyle::StaticClass());
-	}
-	else if (!Style && bApplyUITheme)
-	{
-		SetStyle(UPDUITheme::Resolve(this)->ButtonStyle);
 	}
 }
 

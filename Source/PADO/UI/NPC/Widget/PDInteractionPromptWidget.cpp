@@ -29,7 +29,6 @@ UPDInteractionPromptWidget::UPDInteractionPromptWidget(const FObjectInitializer&
 	: Super(ObjectInitializer)
 {
 	// 이름 규칙으로 크기를 바꾸지 않고, 아래에서 화면 공간용 본문 크기를 직접 적용한다.
-	bApplyUITheme = false;
 	static ConstructorHelpers::FClassFinder<UUserWidget> Layout(TEXT("/Game/PADO/UI/NPC/WBP_NPCPrompt"));
 	if (Layout.Succeeded()) LayoutClass = Layout.Class;
 }

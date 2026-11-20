@@ -128,5 +128,6 @@ private:
 	bool bResultConfirmed = false;
 	bool bSuccess = false;
 	bool bClosing = false;
+	bool bLeavePending = false;
 	EPresentation Presentation = EPresentation::Spectating;
 };

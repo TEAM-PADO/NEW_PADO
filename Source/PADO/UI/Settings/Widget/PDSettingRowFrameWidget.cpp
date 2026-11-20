@@ -6,11 +6,9 @@
 #include "Components/Border.h"
 #include "Components/Image.h"
 #include "Materials/MaterialInstanceDynamic.h"
-#include "UI/Common/PDUITheme.h"
 
 void UPDSettingRowFrameWidget::NativePreConstruct()
 {
-	if (bApplyUITheme) UPDUITheme::Apply(this);
 	Super::NativePreConstruct();
 	PDUIAccent::UseSurfaceGeometry(*this, TEXT("FX_Interaction"));
 }
@@ -27,7 +25,17 @@ void UPDSettingRowFrameWidget::SetHighlighted(const bool bHighlighted)
 	if (auto* Border = Cast<UBorder>(GetWidgetFromName(TEXT("Border_Row"))))
 	{
 		if (!RestingBrush.IsSet()) RestingBrush = Border->Background;
-		Border->SetBrush(bHighlighted ? HighlightedBrush : RestingBrush.GetValue());
+		FSlateBrush Brush = bHighlighted ? HighlightedBrush : RestingBrush.GetValue();
+		if (bHighlighted)
+		{
+			const FLinearColor Fill = Brush.TintColor.GetSpecifiedColor();
+			const FLinearColor Outline = Brush.OutlineSettings.Color.GetSpecifiedColor();
+			if (HighlightedFillRole != EPDUIChromeColor::None)
+				Brush.TintColor = FPDUIChromeBindings::ResolveColor(HighlightedFillRole, Fill, this).CopyWithNewOpacity(Fill.A);
+			if (HighlightedOutlineRole != EPDUIChromeColor::None)
+				Brush.OutlineSettings.Color = FPDUIChromeBindings::ResolveColor(HighlightedOutlineRole, Outline, this).CopyWithNewOpacity(Outline.A);
+		}
+		Border->SetBrush(Brush);
 	}
 }
 

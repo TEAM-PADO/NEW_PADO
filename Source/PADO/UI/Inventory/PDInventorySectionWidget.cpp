@@ -8,24 +8,8 @@
 #include "Components/Border.h"
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
-#include "UI/Common/PDUITheme.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
 #include "UI/Inventory/PDInventoryUISettings.h"
-
-namespace
-{
-	void PaintGeneratedFrame(UBorder& Frame, const UPDUITheme& Theme)
-	{
-		FSlateBrush Brush;
-		Brush.DrawAs = ESlateBrushDrawType::RoundedBox;
-		Brush.OutlineSettings.RoundingType = ESlateBrushRoundingType::FixedRadius;
-		Brush.OutlineSettings.CornerRadii = FVector4(2);
-		Brush.OutlineSettings.Width = 1;
-		Brush.OutlineSettings.Color = Theme.Line;
-		Frame.SetBrush(Brush);
-		Frame.SetBrushColor(PDInventoryUI::GetBodyColor(Theme));
-	}
-}
 
 void UPDInventorySectionWidget::NativeOnInitialized()
 {
@@ -37,32 +21,9 @@ void UPDInventorySectionWidget::NativeOnInitialized()
 	Layout->AddChildToVerticalBox(Text_SectionName)->SetPadding(FMargin(0, 0, 0, PDInventoryUI::GetPresentation(this).SectionSpacing));
 	Layout->AddChildToVerticalBox(Panel_Content);
 	UBorder* Frame = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("InventorySectionFrame"));
-	Frame->SetPadding(FMargin(8));
 	Frame->SetContent(Layout);
-	// This frame is generated here; the authored title and content keep their own design.
-	PaintGeneratedFrame(*Frame, PDInventoryUI::GetTheme(this));
+	AssembledFrame.ApplyTo(*Frame);
 	WidgetTree->RootWidget = Frame;
-}
-
-void UPDInventorySectionWidget::NativePreConstruct()
-{
-	Super::NativePreConstruct();
-	if (!bApplyUITheme || PDInventoryUI::GetPresentation(this).bPreserveAuthoredLayout) return;
-	const UPDUITheme& Theme = PDInventoryUI::GetTheme(this);
-	auto Font = Text_SectionName->GetFont();
-	Font.Size = Theme.BodyFontSize;
-	Text_SectionName->SetFont(Font);
-	Text_SectionName->SetColorAndOpacity(Theme.Foreground);
-	if (UBorder* Frame = Cast<UBorder>(WidgetTree->RootWidget))
-	{
-		PaintGeneratedFrame(*Frame, Theme);
-	}
-	if (UBorder* Content = Cast<UBorder>(Panel_Content))
-	{
-		Content->SetPadding(FMargin(0));
-		Content->SetBrushColor(FLinearColor::Transparent);
-	}
-	PDInventoryUI::GetPresentation(this).ApplyAppearance(*this);
 }
 
 void UPDInventorySectionWidget::SetSectionTitle(const FText& InTitle)

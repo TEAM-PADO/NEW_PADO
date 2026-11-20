@@ -22,7 +22,6 @@ namespace { FText QuestText(const TCHAR* Key) { return UPDQuestViewModel::Text(K
 
 UPDNPCQuestWidget::UPDNPCQuestWidget(const FObjectInitializer& Initializer) : Super(Initializer)
 {
-	bApplyUITheme = false;
 	static ConstructorHelpers::FClassFinder<UUserWidget> Layout(TEXT("/Game/PADO/UI/NPC/WBP_NPCLegacyQuestView"));
 	if (Layout.Succeeded()) LayoutClass = Layout.Class;
 }

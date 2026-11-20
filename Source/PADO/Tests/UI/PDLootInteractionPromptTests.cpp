@@ -6,6 +6,7 @@
 #include "Tests/PDCharacterTestUtils.h"
 #include "Tests/PDItemTestUtils.h"
 #include "UI/Raid/PDRaidHUDWidget.h"
+#include "UI/Common/PDUIChrome.h"
 #include "UI/Common/PDUITheme.h"
 #include "UI/NPC/Widget/PDInteractionPromptWidget.h"
 #include "UI/PDUISubsystem.h"
@@ -122,8 +123,14 @@ bool FPDLootInteractionPromptTest::RunTest(const FString&)
 	TestEqual(TEXT("Box action is visible on the card"), HUD->LootPrompt->ActionText->GetText().ToString(), FString(TEXT("열기")));
 	UUserWidget* PromptDesign = CreateWidget<UUserWidget>(Controller, HUD->LootPrompt->LayoutClass);
 	const auto* DesignedAction = PromptDesign ? Cast<UCommonTextBlock>(PromptDesign->GetWidgetFromName(TEXT("ActionText"))) : nullptr;
-	TestTrue(TEXT("Shared card preserves designer text color after CommonUI initialization"), DesignedAction &&
-		HUD->LootPrompt->ActionText->GetColorAndOpacity().GetSpecifiedColor().Equals(DesignedAction->GetColorAndOpacity().GetSpecifiedColor()));
+	if (TestNotNull(TEXT("Designed card action"), DesignedAction))
+	{
+		const FLinearColor AuthoredColor = DesignedAction->GetColorAndOpacity().GetSpecifiedColor();
+		const FLinearColor ExpectedColor = FPDUIChromeBindings::ResolveColor(EPDUIChromeColor::SecondaryText,
+			AuthoredColor, HUD->LootPrompt.Get()).CopyWithNewOpacity(AuthoredColor.A);
+		TestTrue(TEXT("Shared card uses the current palette's secondary text color"),
+			HUD->LootPrompt->ActionText->GetColorAndOpacity().GetSpecifiedColor().Equals(ExpectedColor));
+	}
 	TestTrue(TEXT("Shared card has a real font even when the theme leaves its font empty"), HUD->LootPrompt->ActionText->GetFont().HasValidFont());
 	const FVector2D PromptPosition = CastChecked<UCanvasPanelSlot>(HUD->LootPrompt->Slot)->GetPosition();
 	TestTrue(TEXT("Card follows the projected object rather than the viewport origin"), PromptPosition.X > 200.f && PromptPosition.Y > 100.f);

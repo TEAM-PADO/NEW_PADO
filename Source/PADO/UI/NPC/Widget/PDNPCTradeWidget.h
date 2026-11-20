@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameplayTagContainer.h"
 #include "Components/EditableTextBox.h"
+#include "UI/Common/PDUIChrome.h"
 #include "UI/PDActivatableWidget.h"
 #include "UI/NPC/Enum/PDServiceTab.h"
 #include "UI/NPC/Widget/PDNPCConversationCamera.h"
@@ -31,7 +32,6 @@ class UWidgetSwitcher;
 class UImage;
 class UUserWidget;
 class UStringTable;
-class UPDNPCPanel;
 class UPDNPCServicePage;
 class UPDNPCTradePage;
 class UPDNPCQuestPage;
@@ -56,10 +56,12 @@ public:
 	virtual TOptional<FUIInputConfig> GetDesiredInputConfig() const override;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC") TSubclassOf<UPDTradeViewModel> ViewModelClass;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC") TSubclassOf<UPDButtonBase> ButtonClass;
-	/** NPC 화면에 쓰는 공통 패널과 버튼 스타일. WBP 기본값에서 교체할 수 있다. */
-	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Style") TSubclassOf<UPDNPCPanel> NPCPanelClass;
-	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Style") TSubclassOf<UCommonButtonStyle> NPCButtonStyle;
-	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Style") TSubclassOf<UCommonButtonStyle> NPCPrimaryButtonStyle;
+	/** Roles for widgets in ShellViewClass, authored separately on each screen WBP. */
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Shared Appearance")
+	FPDUIChromeBindings PurchaseAppearance;
+	/** The shared action can have a purchase-only preset; sale keeps the Designer style. */
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Shared Appearance")
+	EPDUIChromeButton PurchaseConfirmStyle = EPDUIChromeButton::None;
 	/** 제작 화면의 고정 배치와 디자인을 소유하는 WBP. C++은 데이터와 동작만 연결한다. */
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Layout") TSubclassOf<UUserWidget> CraftViewClass;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Layout") TSubclassOf<UUserWidget> ShellViewClass;

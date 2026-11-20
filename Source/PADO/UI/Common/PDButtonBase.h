@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "CommonButtonBase.h"
+#include "UI/Common/PDUIChrome.h"
 #include "UI/Common/PDUIAccentMotion.h"
 #include "PDButtonBase.generated.h"
 
@@ -26,13 +27,17 @@ public:
 	/** Presentation only; quest eligibility comes from the existing service rules. */
 	void SetQuestNotification(EPDQuestMarker Marker, bool bShowReadyAsDot = false);
 
-	/** 화면에서 명시한 스타일이다. 비우면 WBP의 Style로 돌아간다. WBP에 Style이 없으면 켜 둔 공통 테마, 그것도 없으면 CommonUI 기본 스타일을 쓴다. */
+	/** 화면이 지정한 스타일이다. 비우면 버튼의 공통 역할이나 디자이너 스타일을 사용한다. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|UI")
 	void SetPresentationStyle(TSubclassOf<UCommonButtonStyle> InStyle);
 
-	/** 켠 버튼만 공통 글자 테마를 사용한다. WBP의 Style은 공통 테마보다 우선한다. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "PADO|UI|Theme")
-	bool bApplyUITheme = false;
+	/** None uses this button's Designer Style. A screen may explicitly assign a presentation style. */
+	UPROPERTY(EditAnywhere, Category = "PADO|UI|Shared Appearance")
+	EPDUIChromeButton ChromeStyle = EPDUIChromeButton::None;
+
+	/** Use this widget's Chrome Style or Designer Style when the containing screen assigns a style. */
+	UPROPERTY(EditAnywhere, Category = "PADO|UI|Shared Appearance")
+	bool bPreferLocalStyle = false;
 
 	/** Opt-in for authored station buttons; font size and layout remain in WBP. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "PADO|UI|Theme")

@@ -31,7 +31,7 @@
 
 UPDJournalWidget::UPDJournalWidget(const FObjectInitializer& Initializer):Super(Initializer)
 {
-	bIsBackHandler=true;bApplyUITheme=false;InputMode=EPDUIInputMode::Menu;SetIsFocusable(true);
+	bIsBackHandler=true;InputMode=EPDUIInputMode::Menu;SetIsFocusable(true);
 	static ConstructorHelpers::FClassFinder<UPDButtonBase> Cards(TEXT("/Game/PADO/UI/Journal/WBP_JournalRecordCard"));RecordCardClass=Cards.Class;
 	static ConstructorHelpers::FClassFinder<UPDButtonBase> Rows(TEXT("/Game/PADO/UI/Station/Controls/WBP_StationNavigation"));RecordRowClass=Rows.Class;
 	static ConstructorHelpers::FClassFinder<UPDNPCServiceItemWidget> Rewards(TEXT("/Game/PADO/UI/Journal/WBP_JournalReward"));RewardClass=Rewards.Class;

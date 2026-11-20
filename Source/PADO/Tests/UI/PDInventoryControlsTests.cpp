@@ -6,7 +6,9 @@
 #include "Components/EditableTextBox.h"
 #include "Components/HorizontalBox.h"
 #include "Components/HorizontalBoxSlot.h"
+#include "Components/Image.h"
 #include "Components/SizeBox.h"
+#include "Components/UniformGridPanel.h"
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
 #include "Components/TextBlock.h"
@@ -19,6 +21,9 @@
 #include "ICommonInputModule.h"
 #include "CommonInputSettings.h"
 #include "UI/Common/PDButtonBase.h"
+#include "UI/Common/PDUITheme.h"
+#include "UI/Inventory/PDInventoryItemWidget.h"
+#include "UI/Inventory/PDInventoryScreenWidget.h"
 #include "UI/Inventory/PDItemTooltipWidget.h"
 #include "UI/Inventory/PDItemPresentationData.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
@@ -29,6 +34,10 @@
 #include "UI/Inventory/PDInventoryViewData.h"
 #include "UI/Inventory/PDQuantityDialogWidget.h"
 #include "UI/Inventory/PDStashPageTabsWidget.h"
+#include "UI/NPC/PDTradeViewModel.h"
+#include "UI/NPC/Widget/PDNPCDesigner.h"
+#include "UI/NPC/Widget/PDNPCTradeWidget.h"
+#include "UI/NPC/Widget/PDTradeItemButton.h"
 #include "Slate/WidgetRenderer.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "ImageUtils.h"
@@ -45,6 +54,7 @@
 #include "Materials/MaterialRenderProxy.h"
 #include "HAL/IConsoleManager.h"
 #include "Misc/ScopeExit.h"
+#include "UObject/UnrealType.h"
 
 namespace PDInventoryControlsTests
 {
@@ -121,6 +131,74 @@ namespace PDInventoryControlsTests
 	}
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDSharedPurchaseInventoryAppearanceTest, "PADO.UI.Inventory.SharedPurchaseAppearance",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDSharedPurchaseInventoryAppearanceTest::RunTest(const FString&)
+{
+	PDInventoryControlsTests::FContext Context;
+	const auto NPCClass = LoadClass<UPDNPCTradeWidget>(nullptr, TEXT("/Game/PADO/UI/NPC/WBP_NPCTrade_Station.WBP_NPCTrade_Station_C"));
+	const auto InventoryClass = LoadClass<UPDInventoryScreenWidget>(nullptr, TEXT("/Game/PADO/UI/Inventory/WBP_InventoryScreen.WBP_InventoryScreen_C"));
+	auto* Theme = const_cast<UPDUITheme*>(UPDUITheme::Get());
+	auto* Selection = Theme->ChromeColors.Find(EPDUIChromeColor::SelectionOutline);
+	if (!TestNotNull(TEXT("Station purchase WBP"), NPCClass) || !TestNotNull(TEXT("Inventory WBP"), InventoryClass) ||
+		!TestNotNull(TEXT("Project theme owns the shared selection outline"), Selection)) return false;
+
+	const auto VerifyScreens = [this, &Context, NPCClass, InventoryClass](const FLinearColor& Expected)
+	{
+		auto* NPC = CreateWidget<UPDNPCTradeWidget>(Context.Instance, NPCClass);
+		NPC->ViewModel = NewObject<UPDTradeViewModel>(NPC);
+		const auto NPCSlate = NPC->TakeWidget();
+		FPDTradeSnapshot Snapshot;
+		Snapshot.ShopId = TEXT("ThemeShop");
+		Snapshot.Revision = 1;
+		auto& Entry = Snapshot.Offers.AddDefaulted_GetRef();
+		Entry.EntryId = TEXT("ThemeOffer");
+		Entry.ItemId = TEXT("Item.Id.Ammo.Rifle.Basic");
+		Entry.UnitPrice = 100;
+		Entry.AvailableQuantity = 1;
+		Entry.bAffordable = false;
+		NPC->ViewModel->SetSnapshot(Snapshot);
+		NPC->ShowTradeTab();
+		auto* Grid = Cast<UUniformGridPanel>(PDNPCDesigner::FindWidget(NPC, TEXT("OfferGrid")));
+		auto* Offer = Grid ? Cast<UPDTradeItemButton>(Grid->GetChildAt(0)) : nullptr;
+		if (!TestNotNull(TEXT("Purchase screen builds offer via its usual grid"), Offer)) return;
+		Offer->SetIsSelected(true, false);
+		auto* Edge = Cast<UImage>(Offer->GetWidgetFromName(TEXT("CatalogSelectedFill")));
+		if (TestNotNull(TEXT("Station offer uses its WBP selection brush"), Edge))
+		{
+			const FLinearColor Actual = Edge->GetBrush().OutlineSettings.Color.GetSpecifiedColor();
+			TestTrue(TEXT("Selected offer outline reads the shared value"), Actual.Equals(Expected.CopyWithNewOpacity(Actual.A)));
+		}
+		auto* Price = Cast<UCommonTextBlock>(Offer->GetWidgetFromName(TEXT("ItemPrice")));
+		auto* Warning = Cast<UCommonTextBlock>(Offer->GetWidgetFromName(TEXT("PriceInsufficientStyle")));
+		TestTrue(TEXT("Unaffordable price keeps its authored warning color"),
+			Price && Warning && Price->GetColorAndOpacity() == Warning->GetColorAndOpacity());
+
+		auto* Inventory = CreateWidget<UPDInventoryScreenWidget>(Context.Instance, InventoryClass);
+		const auto TileClass = PDInventoryUI::GetPresentation(Inventory).ItemClass.LoadSynchronous();
+		if (!TestNotNull(TEXT("Inventory uses the configured item WBP"), TileClass)) return;
+		auto* Tile = CreateWidget<UPDInventoryItemWidget>(Inventory, TileClass);
+		Tile->SetSelected(true);
+		auto* Border = Cast<UBorder>(Tile->GetWidgetFromName(TEXT("Border_Background")));
+		if (!TestNotNull(TEXT("Inventory uses its WBP item border"), Border)) return;
+		TestTrue(TEXT("Selected inventory outline reads the same value"), Border->Background.OutlineSettings.Color.GetSpecifiedColor().Equals(Expected));
+
+		auto* Property = FindFProperty<FStructProperty>(TileClass, TEXT("SelectionOutline"));
+		if (!TestNotNull(TEXT("The item WBP exposes a local selection outline"), Property)) return;
+		auto& Local = *Property->ContainerPtrToValuePtr<FPDUIChromeSelection>(Tile);
+		Local.bOverrideColor = true;
+		Local.Color = FLinearColor::Blue;
+		Tile->SetSelected(false);
+		Tile->SetSelected(true);
+		TestTrue(TEXT("An explicit WBP override retains its own outline"), Border->Background.OutlineSettings.Color.GetSpecifiedColor().Equals(Local.Color));
+	};
+	VerifyScreens(*Selection);
+	const TGuardValue<FLinearColor> ChangeSharedSelection(*Selection, FLinearColor::Green);
+	VerifyScreens(FLinearColor::Green);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDInventoryStashControlsTest, "PADO.UI.Inventory.StashControls",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
@@ -185,6 +263,13 @@ bool FPDInventoryQuantityDialogTest::RunTest(const FString&)
 	if (!TestNotNull(TEXT("Quantity WBP is configured and loadable"), Class)) return false;
 	auto* Dialog = CreateWidget<UPDQuantityDialogWidget>(Context.Instance, Class);
 	Dialog->TakeWidget();
+	const auto* Panel = Cast<UBorder>(Dialog->GetWidgetFromName(TEXT("Border_Dialog")));
+	if (TestNotNull(TEXT("Quantity dialog keeps its authored panel"), Panel))
+	{
+		const FLinearColor Fill = Panel->Background.TintColor.GetSpecifiedColor();
+		const FLinearColor SharedFill = FPDUIChromeBindings::ResolveColor(EPDUIChromeColor::LightPanel, FLinearColor::Transparent);
+		TestTrue(TEXT("Quantity dialog reads the shared light surface"), Fill.Equals(SharedFill.CopyWithNewOpacity(Fill.A)));
+	}
 	auto* Input = CastChecked<UEditableTextBox>(Dialog->GetWidgetFromName(TEXT("Input_Quantity")));
 	auto Button = [Dialog](const TCHAR* Name) { return CastChecked<UPDButtonBase>(Dialog->GetWidgetFromName(Name)); };
 	int32 Quantity = 0;
@@ -256,6 +341,13 @@ bool FPDInventoryTooltipContextTest::RunTest(const FString&)
 	if (!TestNotNull(TEXT("Actual tooltip class"), Class)) return false;
 	auto* Tooltip = CreateWidget<UPDItemTooltipWidget>(Context.Instance, Class);
 	Tooltip->TakeWidget();
+	const auto* Panel = Cast<UBorder>(Tooltip->GetWidgetFromName(TEXT("Border_Tooltip")));
+	if (TestNotNull(TEXT("Tooltip keeps its authored panel"), Panel))
+	{
+		const FLinearColor Fill = Panel->Background.TintColor.GetSpecifiedColor();
+		const FLinearColor SharedFill = FPDUIChromeBindings::ResolveColor(EPDUIChromeColor::LightPanel, FLinearColor::Transparent);
+		TestTrue(TEXT("Tooltip reads the shared light surface"), Fill.Equals(SharedFill.CopyWithNewOpacity(Fill.A)));
+	}
 	const auto* Heal = LoadObject<UPDItemDefinition>(nullptr, TEXT("/Game/PADO/Item/Definition/Consumable/DA_Item_Heal"));
 	if (!TestNotNull(TEXT("Real consumable definition"), Heal)) return false;
 	const auto Item = FPDItemInstance::MakeNew(Heal->ItemId, 5);

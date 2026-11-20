@@ -1,7 +1,6 @@
 #include "UI/NPC/Widget/PDTradeItemButton.h"
 
 #include "UI/NPC/PDTradeViewModel.h"
-#include "UI/Common/PDUITheme.h"
 #include "Blueprint/WidgetTree.h"
 #include "CommonTextBlock.h"
 #include "Components/Border.h"
@@ -33,6 +32,7 @@ TSharedRef<SWidget> UPDTradeItemButton::RebuildWidget()
 void UPDTradeItemButton::NativePreConstruct()
 {
 	Super::NativePreConstruct();
+	if (IsDesignTime() || bMinimalOffer) OfferAppearance.Apply(*this);
 	RefreshEntry();
 	if (const auto TooltipClass = PDInventoryUI::GetPresentation(this).TooltipClass.LoadSynchronous())
 	{
@@ -77,24 +77,8 @@ void UPDTradeItemButton::SetEmptySlot()
 void UPDTradeItemButton::SetMinimalOffer(bool bMinimal)
 {
 	bMinimalOffer = bMinimal;
+	if (bMinimalOffer) OfferAppearance.Apply(*this);
 	RefreshEntry();
-}
-
-void UPDTradeItemButton::SetOfferSelectionOutline(const FLinearColor& Color)
-{
-	if (auto* Selected = Cast<UImage>(GetWidgetFromName(TEXT("CatalogSelectedFill"))))
-	{
-		FSlateBrush Brush = Selected->GetBrush();
-		Brush.OutlineSettings.Color = Color.CopyWithNewOpacity(Brush.OutlineSettings.Color.GetSpecifiedColor().A);
-		Selected->SetBrush(Brush);
-	}
-	if (SelectionLine)
-	{
-		FSlateBrush Brush = SelectionLine->Background;
-		Brush.OutlineSettings.Color = Color.CopyWithNewOpacity(Brush.OutlineSettings.Color.GetSpecifiedColor().A);
-		Brush.TintColor = Color.CopyWithNewOpacity(Brush.TintColor.GetSpecifiedColor().A);
-		SelectionLine->SetBrush(Brush);
-	}
 }
 
 void UPDTradeItemButton::RefreshEntry()

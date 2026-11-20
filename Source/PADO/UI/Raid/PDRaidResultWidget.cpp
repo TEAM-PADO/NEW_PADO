@@ -32,7 +32,6 @@ UPDRaidResultWidget::UPDRaidResultWidget(const FObjectInitializer& ObjectInitial
 {
 	bIsModal = true;
 	bIsBackHandler = true;
-	bApplyUITheme = false;
 }
 
 TSubclassOf<UPDRaidResultWidget> UPDRaidResultWidget::GetPresentationClass()
@@ -57,6 +56,7 @@ void UPDRaidResultWidget::Setup(bool bExtracted, bool bPartyResolved, bool bShow
 	bSuccess = bExtracted;
 	Presentation = bPartyResolved ? EPresentation::Returning : EPresentation::Spectating;
 	bClosing = false;
+	bLeavePending = false;
 	LeaveDialog.Reset();
 	FadeElapsed = 0.0f;
 	TransitionElapsed = 0.0f;
@@ -283,6 +283,7 @@ void UPDRaidResultWidget::Refresh()
 	if (DetailsLeave)
 	{
 		DetailsLeave->SetButtonText(PDSettingsText::Get(TEXT("GameMenu.LeaveRaid")));
+		DetailsLeave->SetIsEnabled(!bLeavePending);
 		DetailsLeave->SetVisibility(bCanChoose && GetWorld() && GetWorld()->GetNetMode() == NM_Client
 			? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 	}
@@ -325,7 +326,7 @@ void UPDRaidResultWidget::Refresh()
 	{
 		LeaveButton->SetButtonText(PDSettingsText::Get(TEXT("GameMenu.LeaveRaid")));
 		const bool bCanLeaveAlone = GetWorld() && GetWorld()->GetNetMode() == NM_Client;
-		LeaveButton->SetIsEnabled(true);
+		LeaveButton->SetIsEnabled(!bLeavePending);
 		LeaveButton->SetVisibility(bCanChoose && bCanLeaveAlone ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 	}
 }
@@ -423,7 +424,7 @@ void UPDRaidResultWidget::HandleLeave()
 {
 	ULocalPlayer* Player = GetOwningLocalPlayer();
 	UPDUISubsystem* UI = Player ? Player->GetSubsystem<UPDUISubsystem>() : nullptr;
-	if (!bSuccess || Presentation != EPresentation::Spectating || bClosing
+	if (!bSuccess || Presentation != EPresentation::Spectating || bClosing || bLeavePending || LeaveDialog.IsValid()
 		|| !GetWorld() || GetWorld()->GetNetMode() != NM_Client || !UI || !UI->CanLeaveRaid())
 	{
 		return;
@@ -442,8 +443,8 @@ void UPDRaidResultWidget::HandleLeave()
 		Widget->LeaveDialog.Reset();
 		if (OwnerUI && Result == EPDConfirmDialogResult::Confirmed)
 		{
-			Widget->LeaveButton->SetIsEnabled(false);
-			if (Widget->DetailsLeave) Widget->DetailsLeave->SetIsEnabled(false);
+			Widget->bLeavePending = true;
+			Widget->Refresh();
 			if (!OwnerUI->RequestGameExit(false)) Widget->HandleLeaveFailed(FString());
 		}
 	};
@@ -452,9 +453,9 @@ void UPDRaidResultWidget::HandleLeave()
 
 void UPDRaidResultWidget::HandleLeaveFailed(const FString& Error)
 {
-	if (!LeaveButton || LeaveButton->GetIsEnabled()) return;
-	LeaveButton->SetIsEnabled(true);
-	if (DetailsLeave) DetailsLeave->SetIsEnabled(true);
+	if (!bLeavePending) return;
+	bLeavePending = false;
+	Refresh();
 	ULocalPlayer* Player = GetOwningLocalPlayer();
 	if (UPDUISubsystem* UI = Player ? Player->GetSubsystem<UPDUISubsystem>() : nullptr)
 	{
