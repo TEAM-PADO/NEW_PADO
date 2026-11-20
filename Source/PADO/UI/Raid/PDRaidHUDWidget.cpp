@@ -85,6 +85,7 @@ TSharedRef<SWidget> UPDRaidHUDWidget::RebuildWidget()
 	}
 	TSharedRef<SWidget> Slate = Super::RebuildWidget();
 	BindMemberRows();
+	BindEquipmentAndLists();
 	return Slate;
 }
 

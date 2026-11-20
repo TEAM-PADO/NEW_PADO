@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "InputCoreTypes.h"
 #include "UI/PDActivatableWidget.h"
 #include "UI/Raid/Struct/PDRaidHUDTypes.h"
 #include "UI/Combat/Enum/PDHitMarkerKind.h"
@@ -10,6 +11,7 @@
 class UPDRaidHUDViewModel;
 class APDCharacterBase;
 class UImage;
+class UPDInputKeyWidget;
 class UProgressBar;
 class UStringTable;
 class UTextBlock;
@@ -157,7 +159,46 @@ private:
 	void RefreshMemberRows(const UPDRaidHUDViewModel& Data, bool bPreview);
 	FMemberRow TeamRows[3];
 	FMemberRow SelfRow;
+
+	struct FItemSlot
+	{
+		void Bind(UUserWidget* SlotWidget);
+		void Refresh(const FPDRaidHUDItem* Item, bool bSelected, bool bWeapon);
+
+		TWeakObjectPtr<UTextBlock> Key;
+		TWeakObjectPtr<UWidget> Count, Selected, Default, Missing;
+		TWeakObjectPtr<UImage> Icon, Shadow, Accent;
+		TOptional<int32> DisplayedCount;
+	};
+
+	struct FChoiceRow
+	{
+		void Bind(UUserWidget* Widget);
+
+		TWeakObjectPtr<UWidget> Row, Selection;
+		TWeakObjectPtr<UTextBlock> Name, Value, Status;
+		TWeakObjectPtr<UImage> Loaded;
+		TOptional<int32> DisplayedCount;
+	};
+
+	void BindEquipmentAndLists();
+	void RefreshEquipmentAndLists(const UPDRaidHUDViewModel& Data, bool bSpectating, bool bShowExitList,
+		bool bPreview, float DeltaSeconds);
+	void RefreshExitGauge(const UPDRaidHUDViewModel& Data, const FNumberFormattingOptions& Decimal);
 	void UpdateWeaponStack(const UPDRaidHUDViewModel& Data, float DeltaSeconds, bool bImmediate);
+
+	FItemSlot QuickSlots[4], WeaponSlots[2];
+	FChoiceRow AmmoRows[5], ExitRows[6];
+	TWeakObjectPtr<UWidget> WeaponSizes[2], WeaponFrontPose, WeaponBackPose;
+	TWeakObjectPtr<UWidget> ItemGroup, AmmoArea, ReloadText, AmmoList, ExitList, ExitGauge;
+	TWeakObjectPtr<UTextBlock> AmmoCountText, AmmoTitle, AmmoHint, ExitCountdown;
+	TWeakObjectPtr<UPDInputKeyWidget> AmmoKey;
+	TWeakObjectPtr<UImage> AmmoBullet;
+	TWeakObjectPtr<UProgressBar> ExitProgress;
+	TOptional<FIntPoint> DisplayedAmmoCount;
+	TOptional<FKey> DisplayedAmmoHintKey;
+	TOptional<float> DisplayedExitTime;
+
 	bool bWeaponStackInitialized = false;
 	int32 WeaponStackFront = INDEX_NONE;
 	int32 WeaponStackZFront = 0;
