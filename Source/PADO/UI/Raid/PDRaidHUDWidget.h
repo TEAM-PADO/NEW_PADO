@@ -33,7 +33,7 @@ public:
 	UPDRaidHUDWidget(const FObjectInitializer& ObjectInitializer);
 	UFUNCTION(BlueprintPure, Category = "PADO|UI|Raid")
 	UPDRaidHUDViewModel* GetRaidViewModel() const { return ViewModel; }
-	void ShowDamageDirection(const FVector2D& WorldDirection);
+	bool ShowDamageDirection(const FVector2D& WorldDirection);
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual void NativePreConstruct() override;
@@ -119,9 +119,9 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat", meta = (ClampMin = "0.001"))
 	float DamageNumberDuration = .8f;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat", meta = (ClampMin = "0", Units = "s"))
-	float DamageDirectionDuration = .45f;
+	float DamageDirectionDuration = .65f;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat")
-	FLinearColor DamageDirectionColor = FLinearColor(1.f, .065f, .035f);
+	FLinearColor DamageDirectionColor = FLinearColor(1.f, .16f, .09f);
 	/** 소프트 경로만 쓰면 cook에서 빠질 수 있으므로 기본 클래스가 테이블을 참조한다. */
 	UPROPERTY() TObjectPtr<UStringTable> TextTable;
 	UPROPERTY(Transient) TObjectPtr<UPDRaidHUDViewModel> ViewModel;

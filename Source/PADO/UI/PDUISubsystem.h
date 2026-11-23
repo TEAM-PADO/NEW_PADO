@@ -71,7 +71,7 @@ public:
 	bool HandleRaidHUDKey(FKey Key);
 	bool HandleRaidHUDWheel(float Delta);
 	void CancelRaidHUDLists();
-	void NotifyDamageDirection(const FVector2D& WorldDirection);
+	bool NotifyDamageDirection(const FVector2D& WorldDirection);
 	/** 정거장 맵인지다. 정거장 나가기는 네트워크 코어의 저장·개인 거점 복귀 흐름(RequestLeaveStation)을 쓴다. */
 	bool IsInStation() const;
 	/** 이미 만든 정거장 뷰모델이다. 정거장 HUD가 만들므로 정거장에서는 있다. */

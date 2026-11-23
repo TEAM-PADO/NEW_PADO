@@ -640,13 +640,14 @@ void UPDUISubsystem::OpenWorldScreens()
 	}
 }
 
-void UPDUISubsystem::NotifyDamageDirection(const FVector2D& WorldDirection)
+bool UPDUISubsystem::NotifyDamageDirection(const FVector2D& WorldDirection)
 {
 	const auto* HUDStack = PrimaryLayout ? PrimaryLayout->GetLayerStack(EPDUILayer::HUD) : nullptr;
 	if (auto* HUD = HUDStack ? Cast<UPDRaidHUDWidget>(HUDStack->GetActiveWidget()) : nullptr)
 	{
-		HUD->ShowDamageDirection(WorldDirection);
+		return HUD->ShowDamageDirection(WorldDirection);
 	}
+	return false;
 }
 
 bool UPDUISubsystem::HandleRaidHUDKey(FKey Key)

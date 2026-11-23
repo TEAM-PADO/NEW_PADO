@@ -163,7 +163,7 @@ private:
     void StartDownedDrain();
     float GetServerTime() const;
     void HandleDamaged(const FPDDamageEvent& Event);
-    /** 방향을 알 수 없거나 이미 알렸으면 WorldDirection은 0이다. 카메라 효과는 같은 프레임의 더 강한 피해에 갱신한다. */
+    /** 방향을 알 수 없는 피해의 WorldDirection은 0이다. 카메라 반응은 같은 프레임의 더 강한 피해에 갱신한다. */
     UFUNCTION(Client, Unreliable)
     void ClientNotifyDamageTaken(float ShakeScale, FVector_NetQuantizeNormal WorldDirection, bool bPlayCameraFeedback);
     void HandleDownedExpired();

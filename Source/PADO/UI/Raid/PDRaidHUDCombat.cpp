@@ -22,10 +22,10 @@ const APDCharacterBase* UPDRaidHUDWidget::GetDamageDirectionPawn() const
 		!Player->IsInState(NAME_Spectating) ? Pawn : nullptr;
 }
 
-void UPDRaidHUDWidget::ShowDamageDirection(const FVector2D& WorldDirection)
+bool UPDRaidHUDWidget::ShowDamageDirection(const FVector2D& WorldDirection)
 {
 	const APDCharacterBase* Pawn = GetDamageDirectionPawn();
-	if (!Pawn || WorldDirection.IsNearlyZero() || DamageDirectionDuration <= 0.f) return;
+	if (!Pawn || WorldDirection.IsNearlyZero() || DamageDirectionDuration <= 0.f) return false;
 
 	if (DamageDirectionPawn.Get() != Pawn)
 	{
@@ -40,6 +40,7 @@ void UPDRaidHUDWidget::ShowDamageDirection(const FVector2D& WorldDirection)
 	if (DamageDirections.Num() == 8) DamageDirections.RemoveAt(0);
 	DamageDirections.Add({Direction, DamageDirectionDuration});
 	if (const TSharedPtr<SWidget> Widget = GetCachedWidget()) Widget->Invalidate(EInvalidateWidgetReason::Paint);
+	return true;
 }
 
 void UPDRaidHUDWidget::AdvanceDamageDirections(float DeltaSeconds)
@@ -72,32 +73,35 @@ int32 UPDRaidHUDWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Geo
 	const FVector2D Forward(FMath::Cos(Yaw), FMath::Sin(Yaw));
 	const FVector2D Right(-Forward.Y, Forward.X);
 	const FVector2D Center = Size * .5;
-	const FVector2D Radius = Center - FVector2D(ShortSide * .03);
+	const double Radius = ShortSide * .09;
 	const FPaintGeometry Paint = Geometry.ToPaintGeometry();
-	const float Width = FMath::Max(2.f, static_cast<float>(ShortSide * .005));
+	const float StrokeWidth = FMath::Max(2.f, static_cast<float>(ShortSide * .0033));
+	const double HalfWidth = ShortSide * .027;
+	const double TipHeight = ShortSide * .007;
+	const double WingDepth = ShortSide * .0038;
+	constexpr double Samples[] = {-1.0, -.73, -.43, -.15, 0.0, .15, .43, .73, 1.0};
 	TArray<FVector2D> Points;
-	Points.SetNumUninitialized(9);
+	Points.SetNumUninitialized(UE_ARRAY_COUNT(Samples));
 	for (const FDamageDirection& Entry : DamageDirections)
 	{
 		const double Side = FVector2D::DotProduct(Entry.WorldDirection, Right);
 		const double Ahead = FVector2D::DotProduct(Entry.WorldDirection, Forward);
-		const double Angle = FMath::Atan2(-Ahead * Radius.X, Side * Radius.Y);
-		// Convert a fixed screen-relative width to an angular span on this ellipse.
-		const FVector2D Tangent(-Radius.X * FMath::Sin(Angle), Radius.Y * FMath::Cos(Angle));
-		const double HalfSpan = ShortSide * .057 / Tangent.Size();
+		const FVector2D Outward(Side, -Ahead);
+		const FVector2D Across(-Outward.Y, Outward.X);
+		const FVector2D Anchor = Center + Outward * Radius;
+		// The wings bend inward. The center rises toward the source as part of the same stroke.
 		for (int32 Index = 0; Index < Points.Num(); ++Index)
 		{
-			const double Sample = Angle + FMath::Lerp(-HalfSpan, HalfSpan, Index / 8.0);
-			Points[Index] = Center + FVector2D(Radius.X * FMath::Cos(Sample), Radius.Y * FMath::Sin(Sample));
+			const double Along = Samples[Index];
+			const double Offset = Index == Points.Num() / 2 ? TipHeight : -WingDepth * FMath::Square(Along);
+			Points[Index] = Anchor + Across * (HalfWidth * Along) + Outward * Offset;
 		}
 		const float Alpha = FMath::Clamp(Entry.Remaining / (DamageDirectionDuration * .75f), 0.f, 1.f);
 		FLinearColor Color = DamageDirectionColor * WidgetStyle.GetColorAndOpacityTint();
 		Color.A *= Alpha;
-		FSlateDrawElement::MakeLines(Elements, Layer + 1, Paint, Points, ESlateDrawEffect::None,
-			FLinearColor(.13f, .006f, .002f, Color.A * .7f), true, Width * 1.7f);
-		FSlateDrawElement::MakeLines(Elements, Layer + 2, Paint, Points, ESlateDrawEffect::None, Color, true, Width);
+		FSlateDrawElement::MakeLines(Elements, Layer + 1, Paint, Points, ESlateDrawEffect::None, Color, true, StrokeWidth);
 	}
-	return Layer + 2;
+	return Layer + 1;
 }
 
 using namespace PDRaidHUDUMG;
