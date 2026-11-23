@@ -1166,6 +1166,9 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 					TestTrue(TEXT("Locked offers follow the unlocked group"), Offers[Index].bLocked);
 				TestEqual(TEXT("The first unlocked offer is selected when the catalog opens"), Trade->SelectedOfferId, Offers[0].EntryId);
 				Trade->SelectOffer(Offers[FirstLocked].EntryId);
+				const auto* ReasonBand = FindNPCWidget(Authored, TEXT("TradeActionReasonBand"));
+				TestTrue(TEXT("Locked offers keep their purchase restriction"), !Trade->CanConfirm());
+				TestTrue(TEXT("Locked offers have no quest requirement banner"), ReasonBand && ReasonBand->GetVisibility() == ESlateVisibility::Collapsed);
 				CaptureAuthored(TEXT("StationTrade-SingleSlots.png"));
 			}
 			const auto* Unaffordable = Trade->Snapshot.Offers.FindByPredicate([](const FPDTradeItem& Item)
@@ -1175,6 +1178,9 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 			if (TestNotNull(TEXT("Supplier has an unlocked offer the player cannot afford"), Unaffordable))
 			{
 				Trade->SelectOffer(Unaffordable->EntryId);
+				const auto* Reason = Cast<UCommonTextBlock>(FindNPCWidget(Authored, TEXT("TradeActionReason")));
+				TestTrue(TEXT("Affordable-state feedback still distinguishes missing credits"),
+					Reason && Reason->IsVisible() && Reason->GetText().EqualTo(UPDServiceViewModel::Text(TEXT("Reject.NotEnoughMoney"))));
 				CaptureAuthored(TEXT("StationTrade-Insufficient.png"));
 			}
 		}

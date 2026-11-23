@@ -726,7 +726,7 @@ void UPDNPCTradePage::Refresh()
 		{
 			const bool bInsufficientCredits = !Screen().IsServiceLocked() && !bBusy && Item && !Item->bLocked && !Item->bAffordable && !bSell;
 			const FText Message = Screen().IsServiceLocked() ? UPDServiceViewModel::Text(TEXT("Reject.ReadyLocked"))
-				: bBusy ? UPDServiceViewModel::Text(TEXT("Status.Pending")) : Item && Item->bLocked ? Item->UnavailableReason
+				: bBusy ? UPDServiceViewModel::Text(TEXT("Status.Pending"))
 				: bInsufficientCredits ? UPDServiceViewModel::Text(TEXT("Reject.NotEnoughMoney")) : FText::GetEmpty();
 			Reason->SetText(Message);
 			Reason->SetVisibility(Message.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);

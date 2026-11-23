@@ -16,7 +16,6 @@
 #include "UI/Inventory/PDInventoryUIUtils.h"
 #include "UI/Inventory/PDInventoryViewData.h"
 #include "UI/NPC/PDTradeViewModel.h"
-#include "UI/NPC/Service/PDServiceViewModel.h"
 #include "UI/NPC/Widget/PDInteractionPromptWidget.h"
 #include "UI/NPC/Widget/PDNPCTradeWidget.h"
 #include "UI/NPC/Widget/PDTradeInventoryPanel.h"
@@ -133,19 +132,6 @@ namespace PDServiceNPCUI
 	{
 		const FString Role = StaticEnum<EPDServiceNPCRole>()->GetNameStringByValue(static_cast<int64>(NPC.GetServiceRole()));
 		return FName(*(TEXT("Service.") + Role));
-	}
-
-	FText GetItemUnlockText(const FPDServiceItemData& Item, const UDataTable* Quests)
-	{
-		TArray<FText> Titles;
-		if (Quests) for (const FName Id : Quests->GetRowNames())
-		{
-			const auto* Quest = Quests->FindRow<FPDServiceQuestData>(Id, TEXT("Catalog unlock"), false);
-			if (Quest && Quest->UnlockItems.Contains(Item.ItemId.GetTagName()))
-				Titles.Add(UPDServiceViewModel::Text(*Quest->TitleKey.ToString()));
-		}
-		return Titles.IsEmpty() ? UPDServiceViewModel::Text(TEXT("Reject.Locked"))
-			: FText::Format(UPDServiceViewModel::Text(TEXT("Craft.UnlockBy")), FText::Join(UPDServiceViewModel::Text(TEXT("Quest.Or")), Titles));
 	}
 
 	FPDTradeSnapshot MakeSellPreview(const UPDInventoryComponent& Inventory, const APDServiceNPC& NPC, const int64 Revision, const UObject* WorldContext)

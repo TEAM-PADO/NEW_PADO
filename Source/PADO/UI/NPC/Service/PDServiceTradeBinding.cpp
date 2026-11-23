@@ -104,7 +104,6 @@ FPDTradeSnapshot UPDServiceTradeBinding::MakeSnapshot()
 		Offer.AvailableQuantity = Purchase.Maximum;
 		Offer.bLocked = !IsUnlocked(*Row);
 		Offer.bAffordable = Purchase.IsValid() && Purchase.Price <= Snapshot.Credits;
-		Offer.UnavailableReason = Offer.bLocked ? PDServiceNPCUI::GetItemUnlockText(*Row, Service->GetServiceQuests()) : FText::GetEmpty();
 		Offer.bCanTrade = !bLocked && !Offer.bLocked && Purchase.IsValid();
 	}
 	// Keep the catalog order within each group. Credit changes must not move offers.
