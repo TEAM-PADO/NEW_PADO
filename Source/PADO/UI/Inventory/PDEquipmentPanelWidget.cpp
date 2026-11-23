@@ -2,7 +2,6 @@
 
 #include "UI/Inventory/PDEquipmentPanelWidget.h"
 
-#include "Components/Button.h"
 #include "Components/TextBlock.h"
 #include "PADO/Inventory/PDInventoryComponent.h"
 #include "UI/Inventory/PDEquipmentSlotWidget.h"
@@ -26,7 +25,6 @@ void UPDEquipmentPanelWidget::NativeOnInitialized()
 		Text_PanelTitle->SetText(PDInventoryUI::GetText(TEXT("Equipment.Title")));
 	}
 
-	if (Button_Stats) Button_Stats->SetVisibility(ESlateVisibility::Collapsed);
 	const TArray<UPDEquipmentSlotWidget*> WearSlots = { Slot_Headwear.Get(), Slot_UpperBody.Get(), Slot_Backpack.Get() };
 	for (int32 Index = 0; Index < WearSlots.Num(); ++Index)
 	{

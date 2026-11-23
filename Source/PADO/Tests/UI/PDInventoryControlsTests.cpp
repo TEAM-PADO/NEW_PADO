@@ -210,46 +210,31 @@ bool FPDInventoryStashControlsTest::RunTest(const FString&)
 	auto* Controls = CreateWidget<UPDStashPageTabsWidget>(Context.Instance, Class);
 	Controls->TakeWidget();
 	Controls->SetSearchEnabled(true);
-	Controls->SetPages(4, 2);
-	Controls->SetKeyHints(EKeys::Q, EKeys::E);
 	auto* Input = CastChecked<UEditableTextBox>(Controls->GetWidgetFromName(TEXT("SearchBox")));
 	auto* Sort = CastChecked<UPDButtonBase>(Controls->GetWidgetFromName(TEXT("SortButton")));
 	TestTrue(TEXT("Real sort instance uses the shared mouse/navigation focus rule"), Sort->bAccentNavigationFocusOnly);
-	auto* Row = CastChecked<UHorizontalBox>(Controls->GetWidgetFromName(TEXT("TabRow")));
-	auto* Template = Cast<UPDStashPageTabButton>(Controls->GetWidgetFromName(TEXT("TabTemplate")));
-	if (!TestNotNull(TEXT("Dynamic pages preserve the authored template"), Template)) return false;
-	const auto Font = CastChecked<UTextBlock>(Template->GetContent())->GetFont();
 	const auto SearchStyle = Input->GetWidgetStyle();
 	FString Query;
 	int32 SortRequests = 0;
-	int32 ChosenPage = INDEX_NONE;
 	Controls->OnSearchChanged.AddLambda([&](const FText& Text) { Query = Text.ToString(); });
 	Controls->OnSortRequested.AddLambda([&]() { ++SortRequests; });
-	Controls->OnPageChosen.AddLambda([&](int32 Page) { ChosenPage = Page; });
 	Controls->SetSearchText(FText::FromString(TEXT("ammo")));
 	Input->OnTextChanged.Broadcast(Input->GetText());
 	TestEqual(TEXT("Search change reaches the owning screen"), Query, FString(TEXT("ammo")));
 	Sort->OnClicked().Broadcast();
 	TestEqual(TEXT("Sort is forwarded once"), SortRequests, 1);
-	TestEqual(TEXT("No numbered page buttons are generated"), Row->GetChildrenCount(), 1);
-	TestEqual(TEXT("Legacy page requests remain one continuous surface"), Controls->GetPageCountShown(), 1);
-	TestEqual(TEXT("Page selection stays at zero"), Controls->GetSelectedPage(), 0);
-	TestEqual(TEXT("Page row is always collapsed"), Controls->GetWidgetFromName(TEXT("PageRow"))->GetVisibility(), ESlateVisibility::Collapsed);
-	TestEqual(TEXT("Q hint is collapsed"), Controls->GetWidgetFromName(TEXT("PreviousHint"))->GetVisibility(), ESlateVisibility::Collapsed);
-	TestEqual(TEXT("E hint is collapsed"), Controls->GetWidgetFromName(TEXT("NextHint"))->GetVisibility(), ESlateVisibility::Collapsed);
+	TestNull(TEXT("There is no pagination row in the stash layout"), Controls->GetWidgetFromName(TEXT("PageRow")));
+	TestNull(TEXT("There is no previous page hint"), Controls->GetWidgetFromName(TEXT("PreviousHint")));
+	TestNull(TEXT("There is no next page hint"), Controls->GetWidgetFromName(TEXT("NextHint")));
 	TestTrue(TEXT("Search font survives updates"), Input->GetWidgetStyle().TextStyle.Font == SearchStyle.TextStyle.Font);
 	TestEqual(TEXT("Search color survives updates"), Input->GetWidgetStyle().ForegroundColor, SearchStyle.ForegroundColor);
 	Controls->SetGridContent(NewObject<USizeBox>(Controls));
 	PDInventoryControlsTests::Capture(*Controls, TEXT("StashControls.png"), FVector2D(520, 140));
-	Controls->SetPages(1, 0);
-	TestEqual(TEXT("Single-page controls hide only the page row"), Controls->GetWidgetFromName(TEXT("PageRow"))->GetVisibility(), ESlateVisibility::Collapsed);
 	// The capture renderer's temporary window is gone; verify the row's authored state,
 	// rather than Slate's inherited visibility for an unmounted test widget.
-	TestEqual(TEXT("Search remains visible for a one-page stash"), Controls->GetWidgetFromName(TEXT("SearchRow"))->GetVisibility(), ESlateVisibility::SelfHitTestInvisible);
+	TestEqual(TEXT("Search remains visible for the scrolling stash"), Controls->GetWidgetFromName(TEXT("SearchRow"))->GetVisibility(), ESlateVisibility::SelfHitTestInvisible);
 	Controls->SetSearchEnabled(false);
 	TestEqual(TEXT("NPC use hides the search row"), Controls->GetWidgetFromName(TEXT("SearchRow"))->GetVisibility(), ESlateVisibility::Collapsed);
-	Controls->SetPages(3, 0);
-	TestEqual(TEXT("Capacity changes never add pagination"), Row->GetChildrenCount(), 1);
 	return true;
 }
 

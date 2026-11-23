@@ -540,9 +540,7 @@ bool FPDInventoryTacticalSurfaceTest::RunTest(const FString&)
 	TestEqual(TEXT("Healing items use their actual heal tag"), PDItemPresentation::GetCategoryIconKey(Definitions[5]), FName(TEXT("Medical")));
 	TestEqual(TEXT("Ammo uses its actual ammo trait"), PDItemPresentation::GetCategoryIconKey(Definitions[6]), FName(TEXT("Ammo")));
 	Screen->SelectItem(Tile->GetItem(), Tile->GetSlotIndex());
-	auto* SummaryName = Cast<UTextBlock>(Screen->GetWidgetFromName(TEXT("Text_SelectedName")));
-	if (!TestNotNull(TEXT("The selected-item information anchor exists"), SummaryName)) return false;
-	TestEqual(TEXT("The information anchor follows real selection"), SummaryName->GetText().ToString(), Definitions[5]->DisplayName.ToString());
+	TestNull(TEXT("The inventory has no retired item information overlay"), Screen->GetWidgetFromName(TEXT("InventoryDockOverlay")));
 	auto* Controls = CastChecked<UPDStashPageTabsWidget>(Object(TEXT("StashTabs")));
 	auto* Scroll = Cast<UScrollBox>(Controls->GetWidgetFromName(TEXT("StashContinuousScroll")));
 	TestNotNull(TEXT("Stash grid has its own continuous scroll"), Scroll);
@@ -677,14 +675,14 @@ bool FPDInteractionDetailsTest::RunTest(const FString&)
 	if (!TestNotNull(TEXT("The authored interaction layer exists"), FX)) return false;
 	const auto RestingTileBrush=CastChecked<UBorder>(Tile->GetWidgetFromName(TEXT("Border_Background")))->Background;
 	Tile->SetPreviewHovered(true);
-	if(!PDInventoryUI::GetPresentation(Tile).bShowItemHoverOutline)
-		TestTrue(TEXT("Exterior hover does not add a second static stroke"),CastChecked<UBorder>(Tile->GetWidgetFromName(TEXT("Border_Background")))->Background==RestingTileBrush);
+	TestTrue(TEXT("Hover leaves the resting stroke unchanged"), CastChecked<UBorder>(Tile->GetWidgetFromName(TEXT("Border_Background")))->Background == RestingTileBrush);
 	Tile->AccentMotion.Advance(*Tile, .05f);
-	TestTrue(TEXT("Hover fades in between zero and full focus"), Tile->AccentMotion.Level > 0.f && Tile->AccentMotion.Level < 1.f);
-	TestEqual(TEXT("The effect cannot intercept pointer input"), FX->GetVisibility(), ESlateVisibility::HitTestInvisible);
-	TestNotNull(TEXT("The effect owns a per-tile dynamic material"), FX->GetDynamicMaterial());
+	TestEqual(TEXT("Hover leaves the effect idle"), Tile->AccentMotion.Level, 0.f);
 	Tile->SetSelected(true);
 	Tile->AccentMotion.Advance(*Tile, .08f);
+	TestTrue(TEXT("Selection still fades in"), Tile->AccentMotion.Level > 0.f && Tile->AccentMotion.Level < 1.f);
+	TestEqual(TEXT("The effect cannot intercept pointer input"), FX->GetVisibility(), ESlateVisibility::HitTestInvisible);
+	TestNotNull(TEXT("The effect owns a per-tile dynamic material"), FX->GetDynamicMaterial());
 	const float BeforeRefresh = Tile->AccentMotion.Elapsed;
 	Tile->SetSelected(true);
 	TestEqual(TEXT("Refreshing the same selection does not restart the sweep"), Tile->AccentMotion.Elapsed, BeforeRefresh);

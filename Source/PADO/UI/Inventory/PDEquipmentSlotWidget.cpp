@@ -217,16 +217,12 @@ void UPDEquipmentSlotWidget::RestoreSlotColor()
 	Border_Slot->SetBrushColor(AuthoredSlotColor);
 	// Idle slots retain their authored contour and quiet stroke; only interaction adds emphasis.
 	const auto& Presentation = PDInventoryUI::GetPresentation(this);
-	if ((!bHeld && !IsHovered()) || !Presentation.bShowItemOutlineStates) return;
+	if (!bHeld || !Presentation.bShowItemOutlineStates) return;
 	const UPDUITheme& Theme = PDInventoryUI::GetTheme(this);
 	FSlateBrush Brush = Border_Slot->Background;
 	Brush.OutlineSettings.Width = Presentation.ItemStateOutlineWidth;
-	if (bHeld)
-	{
-		const FLinearColor Fallback = Presentation.GetSelectionOutlineColor(Theme.Accent);
-		Brush.OutlineSettings.Color = Presentation.bUseSharedAppearance ? SelectionOutline.Resolve(*this, Fallback) : Fallback;
-	}
-	else Brush.OutlineSettings.Color = IsHovered() ? Theme.Foreground : Theme.Line;
+	const FLinearColor Fallback = Presentation.GetSelectionOutlineColor(Theme.Accent);
+	Brush.OutlineSettings.Color = Presentation.bUseSharedAppearance ? SelectionOutline.Resolve(*this, Fallback) : Fallback;
 	Border_Slot->SetBrush(Brush);
 }
 

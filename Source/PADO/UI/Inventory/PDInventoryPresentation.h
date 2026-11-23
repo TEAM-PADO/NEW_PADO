@@ -124,7 +124,6 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Style") bool bTintTooltipNameByItemType = true;
 	UPROPERTY(EditAnywhere, Category = "Style") bool bShowItemOutlineStates = false;
 	/** Static hover frame is optional when the item WBP provides an exterior accent. */
-	UPROPERTY(EditAnywhere, Category = "Style", meta = (EditCondition = "bShowItemOutlineStates")) bool bShowItemHoverOutline = true;
 	UPROPERTY(EditAnywhere, Category = "Style") bool bUseHSVSelectionTint = true;
 	UPROPERTY(EditAnywhere, Category = "Style", meta = (ClampMin = "0", ClampMax = "1")) float SelectedTintBlend = .5f;
 	UPROPERTY(EditAnywhere, Category = "Style", meta = (ClampMin = "0", ClampMax = "1")) float HoverTintBlend = .14f;

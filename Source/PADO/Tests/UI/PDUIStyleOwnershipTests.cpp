@@ -232,6 +232,22 @@ bool FPDUIButtonStylePriorityTest::RunTest(const FString&)
 	Button->bPreferLocalStyle = false;
 	Button->SetPresentationStyle(nullptr);
 
+	auto* Theme = const_cast<UPDUITheme*>(UPDUITheme::Get());
+	const TSubclassOf<UCommonButtonStyle> OriginalStyle = Authored->GetClass();
+	auto* RegisteredStyle = Theme->ButtonStyleOverrides.Find(OriginalStyle);
+	if (TestNotNull(TEXT("Legacy authored style is registered in the project theme"), RegisteredStyle))
+	{
+		const TGuardValue<TSubclassOf<UCommonButtonStyle>> TemporarySharedStyle(*RegisteredStyle, Override);
+		auto* SharedButton = CreateWidget<UPDButtonBase>(Context.Instance, Class);
+		SharedButton->TakeWidget();
+		TestTrue(TEXT("Changing the registered preset updates a newly constructed button"),
+			SharedButton->GetStyle() && SharedButton->GetStyle()->GetClass() == Override);
+		auto* LocalButton = CreateWidget<UPDButtonBase>(Context.Instance, Class);
+		LocalButton->bPreferLocalStyle = true;
+		LocalButton->TakeWidget();
+		TestTrue(TEXT("WBP opt-out keeps its local style when the registered preset changes"), LocalButton->GetStyle() == Authored);
+	}
+
 	auto* Unstyled = CreateWidget<UPDButtonBase>(Context.Instance, Class);
 	FindFProperty<FObjectPropertyBase>(Unstyled->GetClass(), TEXT("Style"))->SetObjectPropertyValue_InContainer(Unstyled, nullptr);
 	Unstyled->SetPresentationStyle(Override);
@@ -297,14 +313,8 @@ bool FPDUIInventoryStateStyleTest::RunTest(const FString&)
 	const FSlateBrush AuthoredBrush = TileBorder->Background;
 	Tile->SetPreviewHovered(true);
 	Tile->TakeWidget();
-	if(Trade.bShowItemHoverOutline)
-		TestEqual(TEXT("Initial construction preserves the configured static hover frame"),TileBorder->Background.OutlineSettings.Width,Trade.ItemStateOutlineWidth);
-	else
-	{
-		TestTrue(TEXT("Initial construction keeps the authored frame under exterior hover"),TileBorder->Background==AuthoredBrush);
-		auto* Effect=CastChecked<UImage>(Tile->GetWidgetFromName(TEXT("FX_Interaction")))->GetDynamicMaterial();
-		TestEqual(TEXT("Initial construction preserves requested exterior hover"),Effect->K2_GetScalarParameterValue(TEXT("Attention")),1.f);
-	}
+	TestTrue(TEXT("Hover keeps the authored frame"), TileBorder->Background == AuthoredBrush);
+	TestTrue(TEXT("Hover leaves the interaction material hidden"), !Tile->GetWidgetFromName(TEXT("FX_Interaction"))->IsVisible());
 	Tile->SetPreviewHovered(false);
 	TestTrue(TEXT("Hover reset restores the authored item outline"), TileBorder->Background == AuthoredBrush);
 

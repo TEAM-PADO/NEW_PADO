@@ -54,7 +54,6 @@
 #include "PADO/UI/NPC/PDTradeViewModel.h"
 #include "PADO/UI/NPC/Widget/PDNPCTradeWidget.h"
 #include "PADO/UI/NPC/Widget/PDTradeInventoryPanel.h"
-#include "PADO/UI/Inventory/PDStashPageTabsWidget.h"
 #include "PADO/UI/PDUISettings.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "HAL/FileManager.h"
@@ -3705,17 +3704,9 @@ bool FPDInventoryTradePanelTest::RunTest(const FString& Parameters)
 
 	// Current stash uses one scrolling range; serialized legacy page settings do not partition it.
 	TestEqual(TEXT("창고는 하나의 스크롤 영역이다."), Panel->GetStashPageCount(), 1);
-	const int32 PageCount = UPDStashPageTabsWidget::GetPageCount(*Inventory);
-	int32 PageFirst = 0;
-	int32 PageSlots = 0;
-	UPDStashPageTabsWidget::GetPageRange(*Inventory, PageCount - 1, PageFirst, PageSlots);
-	TestTrue(TEXT("스크롤 범위는 창고 전체다."), PageFirst == 0 && PageSlots == Inventory->GetStashSlotCapacity());
-	int32 ClampedFirst = 0;
-	UPDStashPageTabsWidget::GetPageRange(*Inventory, PageCount + 5, ClampedFirst, PageSlots);
-	TestEqual(TEXT("범위 밖 탭은 마지막 탭이다."), ClampedFirst, PageFirst);
 	const int32 TilesBeforeStash = CountTiles();
 	Inventory->ServerCreateInStash(TAG_Test_Rare, 1);
-	TestEqual(TEXT("창고 아이템도 첫 탭에 그린다."), CountTiles(), TilesBeforeStash + 1);
+	TestEqual(TEXT("창고 아이템도 스크롤 영역에 그린다."), CountTiles(), TilesBeforeStash + 1);
 	Panel->SetStashPage(1);
 	TestEqual(TEXT("구형 페이지 요청으로 물품이 숨겨지지 않는다."), CountTiles(), TilesBeforeStash + 1);
 	Panel->SetStashPage(0);

@@ -844,8 +844,6 @@ void UPDInventoryScreenWidget::ApplyViewData(const bool bExternalOnly)
 	if (StashTabs)
 	{
 		StashTabs->SetSearchEnabled(Data.bStashOpen);
-		StashTabs->SetPages(Data.bStashOpen ? Data.StashPageCount : 1, Data.StashPage);
-		StashTabs->SetTabsEnabled(!Data.bSearching);
 		StashTabs->SetSearchCount(Data.SearchCount);
 		StashTabs->SetSearchText(Data.SearchText);
 	}
@@ -917,18 +915,6 @@ void UPDInventoryScreenWidget::RefreshSelection()
 	if (BodyArmorGrid) BodyArmorGrid->RefreshSelection();
 	if (SafePocketGrid) SafePocketGrid->RefreshSelection();
 	if (ExternalGrid) ExternalGrid->RefreshSelection();
-	const FPDItemInstance* Selected = FindSelectedItem();
-	const FPDItemTooltipData Info = Selected ? PDItemPresentation::MakeTooltip(this, *Selected) : FPDItemTooltipData();
-	const auto SetSummary = [this](const TCHAR* Name, const FText& Text)
-	{
-		if (auto* Label = Cast<UTextBlock>(GetWidgetFromName(Name))) Label->SetText(Text);
-	};
-	SetSummary(TEXT("Text_SelectedName"), Selected ? Info.Name : PDInventoryUI::GetText(TEXT("Selection.EmptyTitle")));
-	SetSummary(TEXT("Text_SelectedCategory"), Selected ? Info.Category : FText::GetEmpty());
-	SetSummary(TEXT("Text_SelectedDescription"), Selected ? Info.Description : PDInventoryUI::GetText(TEXT("Selection.EmptyHint")));
-	FString FirstStatLine;
-	Info.Stats.ToString().Split(TEXT("\n"), &FirstStatLine, nullptr);
-	SetSummary(TEXT("Text_SelectedStats"), FText::FromString(FirstStatLine.IsEmpty() ? Info.Stats.ToString() : FirstStatLine));
 }
 
 void UPDInventoryScreenWidget::HandleStashSearchChanged(const FText& Text)
