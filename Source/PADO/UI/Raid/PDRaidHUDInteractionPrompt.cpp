@@ -6,6 +6,7 @@
 #include "CollisionQueryParams.h"
 #include "Character/PDCharacterBase.h"
 #include "Components/CanvasPanelSlot.h"
+#include "Core/Raid/PDFieldExitGate.h"
 #include "Core/Raid/PDRaidGameState.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
@@ -97,7 +98,10 @@ void UPDRaidHUDWidget::RefreshLootPrompt(const FGeometry& Geometry, float DeltaS
 	LootPromptRefreshRemaining = RefreshInterval;
 	AActor* Target = nullptr;
 	UPrimitiveComponent* AimedComponent = nullptr;
-	const bool bReady = Interaction->FindInteractionTarget(Target, AimedComponent) && Interaction->CanReachTarget(Target);
+	const bool bHasTarget = Interaction->FindInteractionTarget(Target, AimedComponent);
+	const auto* Gate = Cast<APDFieldExitGate>(Target);
+	// The gate's CanInteract has already checked the offset console that E will use.
+	const bool bReady = bHasTarget && (Gate || Interaction->CanReachTarget(Target));
 	FVector VisibleAnchor = FVector::ZeroVector;
 	FText Name, Action;
 	const auto ProjectAnchor = [&](AActor* Candidate, const FVector& Anchor)
@@ -175,8 +179,18 @@ void UPDRaidHUDWidget::RefreshLootPrompt(const FGeometry& Geometry, float DeltaS
 		return true;
 	};
 	// E로 선택된 대상이 우선이다. 발견 범위는 전리품 안내에만 사용한다.
-	const bool bShow = bReady ? ProjectLoot(Target, AimedComponent)
-		: Interaction->FindInteractionPreviewTarget(LootPreviewDistance, ProjectLoot, Target);
+	bool bShow;
+	if (bReady && Gate)
+	{
+		bShow = ProjectAnchor(Target, Gate->GetConsolePromptLocation());
+		Name = NSLOCTEXT("PADO.FieldExit", "Name", "필드 탈출구");
+		Action = NSLOCTEXT("PADO.FieldExit", "Activate", "탈출구 가동");
+	}
+	else
+	{
+		bShow = bReady ? ProjectLoot(Target, AimedComponent)
+			: Interaction->FindInteractionPreviewTarget(LootPreviewDistance, ProjectLoot, Target);
+	}
 	if (!bShow)
 	{
 		HideLootPrompt();

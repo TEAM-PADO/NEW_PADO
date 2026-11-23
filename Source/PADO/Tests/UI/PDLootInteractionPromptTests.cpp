@@ -16,6 +16,7 @@
 #include "UI/Map/PDMapScreenWidget.h"
 #include "Widgets/CommonActivatableWidgetContainer.h"
 #include "Character/PDPlayerController.h"
+#include "Core/Raid/PDFieldExitGate.h"
 #include "Core/Raid/PDRaidGameState.h"
 #include "Interaction/Component/PDInteractionComponent.h"
 #include "Inventory/Loot/PDCorpseLootComponent.h"
@@ -248,6 +249,25 @@ bool FPDLootInteractionPromptTest::RunTest(const FString&)
 	TestFalse(TEXT("HUD does not duplicate NPC prompt or choose loot behind it"), HUD->LootPrompt->IsVisible());
 	NPC->Destroy(); Box->Destroy();
 	Refresh(); TestFalse(TEXT("No stale target after destruction"), HUD->LootPromptTarget.IsValid());
+
+	auto* Gate = World->SpawnActor<APDFieldExitGate>(FVector(0, -308, 0), FRotator::ZeroRotator);
+	if (!TestNotNull(TEXT("Field extraction gate"), Gate)) return false;
+	Gate->ExitId = TEXT("FieldGate_PromptTest");
+	Gate->ConsoleHousing->SetMobility(EComponentMobility::Movable);
+	Gate->ConsoleHousing->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube")));
+	Gate->ConsoleHousing->SetRelativeLocation(FVector(150, 308, 100));
+	Gate->PushCap->SetRelativeLocation(FVector(99, 308, 127));
+	Refresh();
+	TestTrue(TEXT("Field console uses the same raid card as loot"), HUD->LootPromptTarget.Get() == Gate
+		&& HUD->LootPrompt->IsPromptVisible() && HUD->LootPrompt->LootKeyText->IsVisible());
+	TestEqual(TEXT("Console card names the gate"), HUD->LootPrompt->NameText->GetText().ToString(), FString(TEXT("필드 탈출구")));
+	TestEqual(TEXT("Console card shows the activation action"), HUD->LootPrompt->ActionText->GetText().ToString(), FString(TEXT("탈출구 가동")));
+	TestTrue(TEXT("Console that shows the common card is the E target"), Selected() == Gate);
+	Capture(TEXT("FieldGate-720p.png"));
+	TestTrue(TEXT("Common E interaction activates the displayed console"), Interaction->TryInteract());
+	Refresh();
+	TestFalse(TEXT("Activation hides the interaction card"), HUD->LootPrompt->IsVisible());
+	Gate->Destroy();
 
 	auto* CorpseBody = PDCharacterTestUtils::SpawnPlayerCharacter(World, FVector(150, 0, 100));
 	auto* Corpse = CorpseBody ? CorpseBody->GetCorpseLootComponent() : nullptr;

@@ -204,7 +204,7 @@ void APDRaidExtractionPoint::HandleBeginOverlap(UPrimitiveComponent* OverlappedC
 {
 	APawn* Pawn = Cast<APawn>(OtherActor);
 	/** 메시와 무기의 overlap은 캡슐의 진입·이탈 기록에 영향을 주지 않습니다. */
-	if (Pawn && OtherComponent == Pawn->GetRootComponent())
+	if (TracksPlayersOnOverlap() && Pawn && OtherComponent == Pawn->GetRootComponent())
 	{
 		TrackPlayer(Pawn);
 	}
@@ -259,6 +259,10 @@ void APDRaidExtractionPoint::Tick(float DeltaSeconds)
 		}
 	}
 	/** BeginPlay 전에 겹쳐 있거나 영역 안에서 Controller 초기화가 끝난 플레이어도 감지합니다. */
+	if (!TracksPlayersOnOverlap())
+	{
+		return;
+	}
 	TArray<UPrimitiveComponent*> Components;
 	ExtractionBox->GetOverlappingComponents(Components);
 	for (UPrimitiveComponent* Component : Components)

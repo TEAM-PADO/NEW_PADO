@@ -71,6 +71,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "PD|Interaction")
 	bool CanReachTarget(const AActor* Target) const;
 
+	/** Uses the common reach rules for a control on a larger actor. */
+	bool CanReachTargetComponent(const UPrimitiveComponent* Component, const FVector& SightPoint) const;
+
 	/**
 	 * 대상 액터에서 지금 이 주체와 상호작용할 객체다. 액터가 IPDInteractable을 구현하고 받아들이면
 	 * 액터, 아니면 구현한 컴포넌트 중 받아들이는 첫 컴포넌트다. 없으면 null이다.
@@ -83,6 +86,8 @@ protected:
     UFUNCTION(Server, Reliable) void ServerReleaseInteract();
 
 private:
+	bool CanReachInteractionPoint(const AActor* Target, const UPrimitiveComponent* Component, const FVector& SightPoint) const;
+
 	/** 상호작용하는 쪽이 살아 있는가. 빈사·사망이면 아무것과도 상호작용하지 않는다. */
 	bool IsOwnerAbleToInteract() const;
 

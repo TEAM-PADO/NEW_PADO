@@ -66,6 +66,10 @@ public:
 protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+	/** Specialized exits can enter the same stay pipeline after a different admission condition. */
+	virtual bool TracksPlayersOnOverlap() const { return true; }
+	void TrackPlayer(APawn* Pawn);
+	double GetServerTime() const;
 
 private:
 	struct FPlayerStay
@@ -80,8 +84,6 @@ private:
 	bool bEndingPlay = false;
 	bool CanDetectPlayers() const;
 	bool IsCurrentStay(APlayerController* Controller, const FPlayerStay& Stay) const;
-	double GetServerTime() const;
-	void TrackPlayer(APawn* Pawn);
 	void ReportQuestVisit(APawn& Pawn);
 	void CancelPlayer(const TWeakObjectPtr<APlayerController>& Controller);
 	void CompletePlayerStay(TWeakObjectPtr<APlayerController> Controller);
