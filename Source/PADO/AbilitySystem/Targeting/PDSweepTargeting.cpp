@@ -22,6 +22,8 @@ namespace PDSweepTargeting
 UPDSweepTargeting::UPDSweepTargeting()
 {
 	TargetObjectTypes.Add(UEngineTypes::ConvertToObjectType(ECC_Pawn));
+	// 부서지는 오브젝트(APDBreakableActor)다.
+	TargetObjectTypes.Add(UEngineTypes::ConvertToObjectType(ECC_Destructible));
 	HitTraceChannel = UEngineTypes::ConvertToTraceType(PDCollisionChannel::Weapon);
 }
 
