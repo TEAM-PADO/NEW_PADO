@@ -10,8 +10,6 @@ class UCommonTextBlock;
 class UPDSettingItemViewModel;
 class UPDSettingRowFrameWidget;
 
-DECLARE_MULTICAST_DELEGATE_OneParam(FPDSettingRowInspected, UPDSettingItemViewModel*);
-
 /**
  * 옵션 창 한 줄의 공용 부모다. 왼쪽에 항목 이름을, 오른쪽에 종류별 조작 위젯을 둔다.
  * 항목 상태가 바뀔 때마다 RefreshFromItem으로 조작 위젯을 다시 맞추고,
@@ -29,9 +27,6 @@ public:
 
 	/** 키보드·게임패드 초점을 받을 조작 위젯이다. */
 	virtual UWidget* GetFocusTarget() const { return nullptr; }
-
-	/** Mouse hover and descendant keyboard focus share the same contextual description. */
-	FPDSettingRowInspected OnInspected;
 
 protected:
 	virtual void NativeDestruct() override;

@@ -18,10 +18,11 @@ void UPDSettingRowFrameWidget::SetLabel(const FText& InLabel)
 	Text_Label->SetText(InLabel);
 }
 
-void UPDSettingRowFrameWidget::SetHighlighted(const bool bHighlighted)
+void UPDSettingRowFrameWidget::SetHighlighted(const bool bHighlighted, const bool bShowOutline)
 {
-	AccentMotion.SetItemState(*this, false, bHighlighted, bHighlighted && !bWasHighlighted);
-	bWasHighlighted = bHighlighted;
+	const bool bFocused = bHighlighted && bShowOutline;
+	AccentMotion.SetItemState(*this, false, bFocused, bFocused && !bWasHighlighted);
+	bWasHighlighted = bFocused;
 	if (auto* Border = Cast<UBorder>(GetWidgetFromName(TEXT("Border_Row"))))
 	{
 		if (!RestingBrush.IsSet()) RestingBrush = Border->Background;
@@ -32,7 +33,9 @@ void UPDSettingRowFrameWidget::SetHighlighted(const bool bHighlighted)
 			const FLinearColor Outline = Brush.OutlineSettings.Color.GetSpecifiedColor();
 			if (HighlightedFillRole != EPDUIChromeColor::None)
 				Brush.TintColor = FPDUIChromeBindings::ResolveColor(HighlightedFillRole, Fill, this).CopyWithNewOpacity(Fill.A);
-			if (HighlightedOutlineRole != EPDUIChromeColor::None)
+			if (!bShowOutline)
+				Brush.OutlineSettings = RestingBrush->OutlineSettings;
+			else if (HighlightedOutlineRole != EPDUIChromeColor::None)
 				Brush.OutlineSettings.Color = FPDUIChromeBindings::ResolveColor(HighlightedOutlineRole, Outline, this).CopyWithNewOpacity(Outline.A);
 		}
 		Border->SetBrush(Brush);

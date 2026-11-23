@@ -10,6 +10,7 @@
 #include "CommonTextBlock.h"
 #include "UI/Settings/Widget/PDSettingsPanelWidget.h"
 #include "UI/Settings/Widget/PDSettingRowFrameWidget.h"
+#include "UI/Settings/ViewModel/PDSettingKeyBindingViewModel.h"
 #include "UI/Common/PDUITheme.h"
 #include "Components/Border.h"
 #include "AssetCompilingManager.h"
@@ -27,6 +28,7 @@
 #include "Framework/Application/SlateApplication.h"
 #include "Input/Events.h"
 #include "UI/Common/PDButtonBase.h"
+#include "UI/Common/PDInputKeyWidget.h"
 #include "Components/HorizontalBox.h"
 #include "Components/Image.h"
 
@@ -100,6 +102,44 @@ bool FPDSettingsRenderTest::RunTest(const FString&)
     Scroll->SetScrollOffset(400); Capture(Slate, TEXT("DisplayGraphics.png"));
    }
   Tabs->SelectTabByID(TEXT("Controls"), true); Switcher->SetActiveWidgetIndex(3); Capture(Slate, TEXT("Controls.png"));
+	  Tabs->SelectTabByID(TEXT("KeyBindings"), true);
+	  Switcher->SetActiveWidgetIndex(4);
+	  if (auto* KeyPanel = Cast<UPDSettingsPanelWidget>(Switcher->GetActiveWidget()))
+	  {
+	   // The offscreen game instance has no player input mappings.
+	   TArray<UPDSettingItemViewModel*> Bindings;
+	   for (const FKey& Sample : { EKeys::W, EKeys::LeftShift, EKeys::SpaceBar })
+	   {
+	    auto* Item = NewObject<UPDSettingKeyBindingViewModel>(KeyPanel);
+	    Item->InitializeItem(Sample.GetFName(), EPDSettingsTab::KeyBindings, Sample.GetDisplayName());
+	    Item->SetMapping(Sample.GetFName(), [Sample] { return Sample; });
+	    Item->Refresh();
+	    Bindings.Add(Item);
+	   }
+	   KeyPanel->SetItems(Bindings);
+	   Capture(Slate, TEXT("KeyBindings.png"));
+	   if (auto* KeyRows = Cast<UScrollBox>(KeyPanel->GetWidgetFromName(TEXT("Panel_Rows"))))
+	   {
+	    int32 CheckedKeys = 0;
+	    for (UWidget* Child : KeyRows->GetAllChildren())
+	    {
+	     const auto* Row = Cast<UUserWidget>(Child);
+	     if (!Row) continue;
+	     const auto* Key = Cast<UPDInputKeyWidget>(Row->GetWidgetFromName(TEXT("KeyGlyph")));
+	     const auto* Button = Row->GetWidgetFromName(TEXT("Button_Key"));
+	     if (!Key || !Button || !Key->IsVisible()) continue;
+	     const FGeometry& KeyGeometry = Key->GetCachedGeometry();
+	     const FGeometry& ButtonGeometry = Button->GetCachedGeometry();
+	     TestTrue(TEXT("The keycap is bound and rendered"), Key->Key.IsValid() && KeyGeometry.GetLocalSize().Y > 0.f);
+	     const FVector2D Center = ButtonGeometry.AbsoluteToLocal(KeyGeometry.LocalToAbsolute(KeyGeometry.GetLocalSize() * .5f));
+	     TestTrue(TEXT("The keycap is centered on its button"), Center.Equals(ButtonGeometry.GetLocalSize() * .5f, 2.f));
+	     TestTrue(TEXT("The keycap fits inside the button"), KeyGeometry.GetAbsoluteSize().X <= ButtonGeometry.GetAbsoluteSize().X
+	      && KeyGeometry.GetAbsoluteSize().Y <= ButtonGeometry.GetAbsoluteSize().Y);
+	     ++CheckedKeys;
+	    }
+	    TestEqual(TEXT("Every sample keycap was checked"), CheckedKeys, Bindings.Num());
+	   }
+	  }
  }
  auto* DialogClass = LoadClass<UPDConfirmDialogWidget>(nullptr, TEXT("/Game/PADO/UI/Common/WBP_ConfirmDialog.WBP_ConfirmDialog_C"));
  if (TestNotNull(TEXT("Confirmation dialog WBP"), DialogClass))

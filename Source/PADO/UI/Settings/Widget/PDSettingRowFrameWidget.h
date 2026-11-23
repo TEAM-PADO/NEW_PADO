@@ -21,7 +21,7 @@ class PADO_API UPDSettingRowFrameWidget : public UPDUserWidget
 
 public:
 	void SetLabel(const FText& InLabel);
-	void SetHighlighted(bool bHighlighted);
+	void SetHighlighted(bool bHighlighted, bool bShowOutline = true);
 	virtual void NativePreConstruct() override;
 	virtual void NativeDestruct() override;
 	virtual int32 NativePaint(const FPaintArgs& Args, const FGeometry& Geometry, const FSlateRect& CullingRect,
