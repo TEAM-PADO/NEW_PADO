@@ -10,8 +10,9 @@
 namespace
 {
 	constexpr float LastLockTime = 2.93f;
-	constexpr float SurfaceStartTime = 3.04f;
-	constexpr float OpenTime = 4.55f;
+	constexpr float ChargeCompleteTime = 4.3f;
+	constexpr float SurfaceStartTime = 4.45f;
+	constexpr float AnimationTimelineDuration = 5.f;
 	constexpr float ClosingRate = 1.45f;
 	constexpr float LockTravel = 12.5f;
 	constexpr float RotorDegrees = 26.f;
@@ -52,9 +53,8 @@ APDFieldExitGate::APDFieldExitGate()
 	PushCap = Mesh(TEXT("PushCap"), true, false);
 	PowerSupply = Mesh(TEXT("PowerSupply"), false, true);
 	Emitters = Mesh(TEXT("Emitters"), false, false);
-	TransferSurface = Mesh(TEXT("TransferSurface"), true, false);
+	TransferSurface = Mesh(TEXT("TransferSurface"), false, true);
 	TransferSurface->SetCastShadow(false);
-	TransferSurface->SetHiddenInGame(true);
 }
 
 void APDFieldExitGate::BeginPlay()
@@ -65,6 +65,9 @@ void APDFieldExitGate::BeginPlay()
 	LockRest[0] = LockA->GetRelativeLocation();
 	LockRest[1] = LockB->GetRelativeLocation();
 	LockRest[2] = LockC->GetRelativeLocation();
+	// Apply the solid backing to instances saved with the old visual-only membrane.
+	TransferSurface->SetCollisionProfileName(TEXT("BlockAll"));
+	TransferSurface->SetHiddenInGame(false);
 	OnRep_ActivationTime();
 }
 
@@ -111,7 +114,13 @@ bool APDFieldExitGate::Interact_Implementation(const FPDInteractionContextStruct
 bool APDFieldExitGate::IsGateOpen() const
 {
 	const double Age = GetServerTime() - ActivationTime;
-	return ActivationTime >= 0.0 && Age >= OpenTime && Age < OpenTime + OpenDuration;
+	const double Duration = GetActivationDuration();
+	return ActivationTime >= 0.0 && Age >= Duration && Age < Duration + OpenDuration;
+}
+
+float APDFieldExitGate::GetActivationDuration() const
+{
+	return FMath::Max(.1f, ActivationDuration);
 }
 
 void APDFieldExitGate::OnRep_ActivationTime()
@@ -130,10 +139,15 @@ void APDFieldExitGate::Tick(const float DeltaSeconds)
 	{
 		return;
 	}
-	const float Age = FMath::Max(0.f, static_cast<float>(GetServerTime() - ActivationTime));
-	const float ClosingAge = Age - (OpenTime + OpenDuration);
-	const bool bClosing = ClosingAge >= 0.f;
-	const float PoseTime = bClosing ? FMath::Max(0.f, OpenTime - ClosingAge * ClosingRate) : FMath::Min(OpenTime, Age);
+	const double Age = FMath::Max(0.0, GetServerTime() - ActivationTime);
+	const double Duration = GetActivationDuration();
+	const double ClosingAge = Age - (Duration + OpenDuration);
+	const bool bClosing = ClosingAge >= 0.0;
+	// Fit the authored charging sequence into the configured time. Rewind the
+	// visual sequence at its fixed closing rate after the open window.
+	const float PoseTime = bClosing
+		? FMath::Max(0.f, AnimationTimelineDuration - static_cast<float>(ClosingAge) * ClosingRate)
+		: AnimationTimelineDuration * static_cast<float>(FMath::Min(1.0, Age / Duration));
 	if (GetNetMode() != NM_DedicatedServer)
 	{
 		UpdateMechanism(PoseTime, bClosing);
@@ -142,7 +156,7 @@ void APDFieldExitGate::Tick(const float DeltaSeconds)
 	{
 		return;
 	}
-	if (Age >= OpenTime && !bClosing)
+	if (Age >= Duration && !bClosing)
 	{
 		DetectTraversals();
 	}
@@ -174,11 +188,10 @@ void APDFieldExitGate::UpdateMechanism(const float Seconds, const bool bClosing)
 		Locks[Index]->SetRelativeLocation(LockRest[Index] + Inward * LockTravel * Impressed);
 	}
 
-	const float Opening = Ease(Seconds, SurfaceStartTime, OpenTime);
-	const float ConsoleState = Seconds >= OpenTime && !bClosing ? 2.f : (Seconds >= .13f ? 1.f : 0.f);
+	const float Opening = Ease(Seconds, SurfaceStartTime, AnimationTimelineDuration);
+	const float ConsoleState = Seconds >= AnimationTimelineDuration && !bClosing ? 2.f : (Seconds >= .13f ? 1.f : 0.f);
 	ConsoleHousing->SetCustomPrimitiveDataFloat(0, ConsoleState);
-	Emitters->SetCustomPrimitiveDataFloat(0, Ease(Seconds, .42f, OpenTime));
-	TransferSurface->SetHiddenInGame(Opening <= 0.f);
+	Emitters->SetCustomPrimitiveDataFloat(0, Ease(Seconds, .42f, ChargeCompleteTime));
 	TransferSurface->SetCustomPrimitiveDataFloat(0, Opening);
 }
 
@@ -203,8 +216,8 @@ void APDFieldExitGate::DetectTraversals()
 		{
 			continue;
 		}
-		// The local positive Y side is the console side. Test the segment at the surface,
-		// not the position reached behind it, so walking around the side never qualifies.
+		// The positive Y side is the console side. The extraction plane is inside the
+		// recess, in front of the solid backing. Test the crossing point within the aperture.
 		const double AtPlane = Before->Y / (Before->Y - Current.Y);
 		const FVector Contact = FMath::Lerp(*Before, Current, AtPlane);
 		if (FMath::Square(Contact.X) + FMath::Square(Contact.Z) < FMath::Square(ApertureRadius))

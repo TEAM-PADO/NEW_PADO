@@ -37,6 +37,10 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PADO|Field Exit") TObjectPtr<UStaticMeshComponent> Emitters;
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PADO|Field Exit") TObjectPtr<UStaticMeshComponent> TransferSurface;
 
+	/** Seconds from pressing the console to opening the passage. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "PADO|Field Exit", meta = (ClampMin = "0.1", Units = "s"))
+	float ActivationDuration = 5.f;
+
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|Field Exit", meta = (ClampMin = "1.0", Units = "s"))
 	float OpenDuration = 15.f;
 
@@ -56,6 +60,7 @@ private:
 	void UpdateMechanism(float Seconds, bool bClosing);
 	void DetectTraversals();
 	bool CanUseConsole(const FPDInteractionContextStruct& Context) const;
+	float GetActivationDuration() const;
 
 	UPROPERTY()
 	TObjectPtr<USceneComponent> GateRoot;
