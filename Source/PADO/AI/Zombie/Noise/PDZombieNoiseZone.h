@@ -23,6 +23,7 @@ public:
 	float GetVolume() const;
 	const TArray<TObjectPtr<APDZombieSpawnPoint>>& GetSpawnPoints() const { return SpawnPoints; }
 	void SetSpawnPoints(const TArray<APDZombieSpawnPoint*>& Points);
+	float GetBlockedSpawnRetrySeconds() const { return BlockedSpawnRetrySeconds; }
 
 protected:
 	virtual void BeginPlay() override;
@@ -33,4 +34,10 @@ protected:
 	/** 이 구역에서 소음 점수가 차면 좀비가 나올 수 있는 생성 포인트. 소음 위치에 가까운 유효 포인트부터 쓴다. */
 	UPROPERTY(EditInstanceOnly, Category="PADO|Zombie|Noise")
 	TArray<TObjectPtr<APDZombieSpawnPoint>> SpawnPoints;
+	/**
+	 * 성능: 점수가 찼는데 생성하지 못했으면(모든 포인트가 보이거나 길이 없음 등) 이 시간 동안 다시 시도하지 않는다.
+	 * 시도마다 포인트·옆자리마다 길 찾기를 바로 하므로, 연사 중 0.25초마다 반복하지 않게 한다.
+	 */
+	UPROPERTY(EditAnywhere, Category="PADO|Zombie|Noise", meta=(ClampMin="0.25", Units="s"))
+	float BlockedSpawnRetrySeconds = 2.0f;
 };

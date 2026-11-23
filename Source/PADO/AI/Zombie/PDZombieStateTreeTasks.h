@@ -1,7 +1,8 @@
 // 포함 기능
 // - Root의 판단 관찰: Controller 판단 정보를 출력으로 복사하고 바뀌면 OnDecisionChanged 발신(하위 상태는 Bool Compare 조건으로 진입)
 // - 대기·배회, 소리 조사, 추적, 근접 공격, 마지막 목격 위치 수색, 원래 자리 복귀
-// - 이동 요청 ID로 결과를 연결하고, 경로 이동 실패 시 재시도 대기
+// - 이동 요청 ID로 결과를 연결하고, 경로 이동 실패 시 재시도 대기(군중에 끼어 멈춘 것은 추적에서 닿지 못함으로 세지 않음)
+// - 투척 좀비가 던질 자리를 못 찾으면 잠시 평소처럼 쫓은 뒤 다시 던질 자리를 찾음
 #pragma once
 
 #include "CoreMinimal.h"
@@ -72,6 +73,15 @@ struct FPDZombieMoveData
 	/** 추적(투척 좀비): 높이가 다른 표적까지 걸어갈 길이 있다(있으면 자리를 지키지 않고 쫓는다). NextPathCheckTime 간격으로 다시 본다. */
 	bool bThrowTargetReachable = false;
 	bool bSeekingThrowPosition = false;
+	/** 추적(투척 좀비): 선 추적이 드는 던지기 판정(높은 표적 자리 지키기·지금 자리에서 던질 수 있음)의 마지막 결과와 다시 볼 시각. 짧은 간격으로만 다시 검사한다. */
+	bool bHoldToThrow = false;
+	float NextHoldCheckTime = 0.0f;
+	bool bClearThrowHere = false;
+	float NextClearThrowCheckTime = 0.0f;
+	/** 추적(투척 좀비): 마지막으로 지금 자리에서 던질 수 있었거나 던질 자리로 출발한 시각. 오래 지나면 던질 자리 찾기를 접는다. */
+	float ThrowProgressTime = 0.0f;
+	/** 추적: 포위 접근 자리로 가는 중이다. 다음 자리 요청(NextApproachTime) 전까지 이 상태를 유지한다. */
+	bool bApproaching = false;
 };
 
 /**

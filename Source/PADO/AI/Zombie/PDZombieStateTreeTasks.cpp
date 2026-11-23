@@ -30,35 +30,26 @@ namespace PDZombieTaskRules
 	constexpr float SearchGoalChangeTolerance = 50.0f;
 	constexpr float SearchGoalUpdateInterval = 0.35f;
 	constexpr float NavFloorTolerance = 60.0f;
-	/** 투척 좀비가 못 닿는 높은 표적 주변을 돌 때 한 번에 잡는 원호 길이. */
-	constexpr float ThrowOrbitStep = 200.0f;
+	// 둘레 돌기 한 걸음·최소 반경·출발 각도, 숨기 확인 간격들, 복귀 재시도는 좀비 밸런스 데이터 값(§29).
 	/** 걷는 중 목적지가 이 거리 안에 들어오면 멈추지 않고 다음 자리를 잡는다. */
 	constexpr float ThrowOrbitLead = 85.0f;
 	constexpr float ThrowOrbitAcceptance = 12.0f;
 	/** 도는 반경을 이 간격으로 맞춰 같은 원을 유지한다(걸을수록 안쪽으로 말려들지 않게). */
 	constexpr float ThrowOrbitRadiusStep = 50.0f;
-	/** 표적 바로 밑에서 제자리 맴돌지 않게 하는 최소 반경. */
-	constexpr float ThrowOrbitMinRadius = 300.0f;
 	/** 다음 자리까지 곧게 갈 수 없을 때 받아 주는 돌아가는 길의 최대 길이(직선 거리 배율). */
 	constexpr float ThrowOrbitMaxDetourScale = 1.75f;
-	/** 제자리에서 돌아서다가 갈 방향과 이 각도 안으로 들어오면 걷기 시작한다. */
-	constexpr float ThrowOrbitStartAngle = 10.0f;
 	/** 가려진 표적에게 던질 자리를 탐색하는 옆걸음 간격. 가까운 자리부터 좌우로 검사한다. */
 	constexpr float ThrowClearanceStep = 175.0f;
 	constexpr float ThrowClearanceCheckInterval = 0.5f;
+	/** 투척 좀비의 조준선 판정(선 추적 2번)을 다시 하는 간격. 그 사이에는 마지막 결과를 쓴다. */
+	constexpr float ThrowLineCheckInterval = 0.1f;
 	constexpr float FallbackFloorExtent = 180.0f;
 	constexpr float FallbackSideOffset = 260.0f;
 	constexpr float MinFallbackProgress = 60.0f;
-	constexpr float ReturnRetryDelay = 5.0f;
-	/** 숨어 기다리는 동안 표적까지 길이 생겼는지 다시 보는 간격. */
-	constexpr float HidePathCheckInterval = 1.0f;
-	/** 숨은 자리가 아직 표적 눈에 안 보이는지 다시 보는 간격. */
-	constexpr float HideCoverCheckInterval = 0.5f;
-	/** 숨을 자리를 다시 고르는 최소 간격(계속 옮겨 다니지 않게). */
-	constexpr float HideRepickInterval = 2.0f;
 	constexpr float HidePointAcceptance = 60.0f;
 
-	enum class EMoveStatus : uint8 { None, Pending, Finished, Failed };
+	/** Blocked: 군중에 끼어 제자리에서 못 움직여 끝났다(길이 없는 Failed와 달리 실패 횟수를 세지 않는다). */
+	enum class EMoveStatus : uint8 { None, Pending, Finished, Failed, Blocked };
 
 	float Now(const AActor& Actor) { return Actor.GetWorld()->GetTimeSeconds(); }
 
@@ -77,6 +68,9 @@ namespace PDZombieTaskRules
 		Data.NextPathCheckTime = 0.0f;
 		Data.bThrowTargetReachable = false;
 		Data.bSeekingThrowPosition = false;
+		Data.NextHoldCheckTime = 0.0f;
+		Data.NextClearThrowCheckTime = 0.0f;
+		Data.bApproaching = false;
 		Data.NextCoverCheckTime = 0.0f;
 		Data.NextHidePickTime = 0.0f;
 	}
@@ -92,6 +86,13 @@ namespace PDZombieTaskRules
 			Data.MoveRequestID = FAIRequestID();
 			++Data.ConsecutiveMoveFailures;
 			return EMoveStatus::Failed;
+		}
+		// 군중에 끼어 멈춘 것은 길이 없는 것이 아니다. 실패 횟수는 세지 않고 잠시 뒤 다시 요청한다(목적지 포기는 호출자가 정한다).
+		if (Controller.GetMoveBlockedTime(Data.MoveRequestID, FailureTime))
+		{
+			Data.NextMoveRequestTime = FMath::Max(Data.NextMoveRequestTime, FailureTime + MoveRetrySeconds);
+			Data.MoveRequestID = FAIRequestID();
+			return EMoveStatus::Blocked;
 		}
 		if (Controller.GetCurrentMoveRequestID().GetID() == Data.MoveRequestID.GetID() &&
 			Controller.GetMoveStatus() != EPathFollowingStatus::Idle) return EMoveStatus::Pending;
@@ -147,7 +148,8 @@ namespace PDZombieTaskRules
 		}
 		const EMoveStatus Status = UpdateMove(Controller, Data);
 		if (Status == EMoveStatus::Pending) return false;
-		if (Status == EMoveStatus::Finished) ++Data.ConsecutiveMoveFailures;
+		// 목적지 이동(배회·조사·수색·숨을 자리·복귀)은 막혀도 센다: 몇 번 막히면 다른 자리를 고르거나 잠시 쉰다(닿지 못함 판정이 아님).
+		if (Status == EMoveStatus::Finished || Status == EMoveStatus::Blocked) ++Data.ConsecutiveMoveFailures;
 		const float Time = Now(Controller);
 		if (Time >= Data.NextMoveRequestTime)
 		{
@@ -289,13 +291,13 @@ namespace PDZombieTaskRules
 		if (Radius < 1.0) return false;
 		// 걸음마다 지금 반경을 그대로 쓰면 목적지에 닿기 전에 다음 자리를 잡는 만큼 원 안쪽으로 조금씩 말려든다.
 		// 반경을 일정 간격으로 맞춰 같은 원을 유지하고, 표적 바로 밑에서는 최소 반경까지 물러나며 돈다.
-		const double OrbitRadius = FMath::Max<double>(ThrowOrbitMinRadius, FMath::RoundToDouble(Radius / ThrowOrbitRadiusStep) * ThrowOrbitRadiusStep);
+		const double OrbitRadius = FMath::Max<double>(Zombie.GetStats().ThrowOrbitMinRadius, FMath::RoundToDouble(Radius / ThrowOrbitRadiusStep) * ThrowOrbitRadiusStep);
 		const FVector OrbitRadial = Radial.GetSafeNormal2D() * OrbitRadius;
 		const double Side = bReversed ? -1.0 : 1.0;
 		for (const double StepScale : {1.0, 0.5})
 		{
 			FNavLocation Goal;
-			const double Angle = FMath::Min(25.0, FMath::RadiansToDegrees(ThrowOrbitStep * StepScale / OrbitRadius));
+			const double Angle = FMath::Min(25.0, FMath::RadiansToDegrees(Zombie.GetStats().ThrowOrbitStep * StepScale / OrbitRadius));
 			const FVector Candidate = Center + OrbitRadial.RotateAngleAxis(Angle * Side, FVector::UpVector);
 			if (!Navigation->ProjectPointToNavigation(Candidate, Goal, FVector(30.0, 30.0, NavFloorTolerance), Nav) ||
 				FVector::DistSquared2D(Start, Goal.Location) < FMath::Square(ThrowOrbitAcceptance * 2.0f) ||
@@ -343,40 +345,68 @@ namespace PDZombieTaskRules
 		return false;
 	}
 
-	void TickThrowPosition(APDZombieController& Controller, APDZombie& Zombie, AActor& Target,
+	/**
+	 * 던질 거리 안에서 던질 자리를 지키는 한 틱. 지금 자리에서 조준선이 막히면 옆으로 옮길 자리를 찾는다.
+	 * 던질 수 없고 옮길 자리도 못 찾은 채 스탯 '던질 자리 없을 때 포기 시간'이 지나면(지붕 난간 뒤 등) 컨트롤러에 던지기 대기를 걸고 false를 돌려준다.
+	 * 그동안 추적 태스크는 평소처럼 쫓는다(다가가기·길 찾기·막히면 위협). 계속 맡으면 true.
+	 */
+	bool TickThrowPosition(APDZombieController& Controller, APDZombie& Zombie, AActor& Target,
 		FPDZombieMoveData& Data, const float DeltaTime)
 	{
+		// 걸으며 던지는 중이면 하던 이동(다가가기)을 던지기가 끝날 때까지 이어 가고, 끝난 뒤 이 자리에 선다.
+		const bool bKeepWalking = Zombie.IsThrowingWhileMoving();
+		const float Time = Now(Controller);
 		if (!Data.bSeekingThrowPosition)
 		{
-			StopOwnMove(&Controller, Data);
+			if (!bKeepWalking) StopOwnMove(&Controller, Data);
 			Data.bSeekingThrowPosition = true;
 			Data.NextMoveRequestTime = 0.0f;
 			Data.ConsecutiveMoveFailures = 0;
+			Data.NextClearThrowCheckTime = 0.0f;
+			Data.ThrowProgressTime = Time;
 		}
-		if (Zombie.CanThrowFrom(&Target, Zombie.GetActorLocation()))
+		// 지금 자리 조준선(선 추적 2번)은 짧은 간격으로만 다시 본다.
+		if (Time >= Data.NextClearThrowCheckTime)
 		{
+			Data.NextClearThrowCheckTime = Time + ThrowLineCheckInterval;
+			Data.bClearThrowHere = Zombie.CanThrowFrom(&Target, Zombie.GetActorLocation());
+		}
+		// 던지는 중에는 몸 방향을 공격이 정하므로 제자리에서 돌지 않는다.
+		if (Data.bClearThrowHere)
+		{
+			Data.ThrowProgressTime = Time;
+			if (bKeepWalking) return true;
 			StopOwnMove(&Controller, Data);
-			Zombie.TurnInPlaceStep(Target.GetActorLocation() - Zombie.GetActorLocation(), DeltaTime);
-			return;
+			if (!Zombie.IsAttacking()) Zombie.TurnInPlaceStep(Target.GetActorLocation() - Zombie.GetActorLocation(), DeltaTime);
+			return true;
 		}
 
 		const EMoveStatus Status = UpdateMove(Controller, Data);
-		if (Status != EMoveStatus::Pending)
+		const bool bMoving = Status == EMoveStatus::Pending;
+		// 던지는 중(걸으며 던지기 포함)이나 던질 자리로 가는 중에는 포기하지 않는다.
+		if (!bMoving && !Zombie.IsAttacking() && Time - Data.ThrowProgressTime >= Zombie.GetStats().ThrowPositionGiveUpSeconds)
+		{
+			StopOwnMove(&Controller, Data);
+			Controller.PauseThrowPositioning(Time + Zombie.GetStats().ThrowPositionRetrySeconds);
+			return false;
+		}
+		if (!bMoving && !Zombie.IsAttacking())
 		{
 			Zombie.TurnInPlaceStep(Target.GetActorLocation() - Zombie.GetActorLocation(), DeltaTime);
 		}
-		const float Time = Now(Controller);
-		if (Time < Data.NextMoveRequestTime) return;
+		if (Time < Data.NextMoveRequestTime) return true;
 		Data.NextMoveRequestTime = Time + ThrowClearanceCheckInterval;
 		const FVector BodyOffset = Zombie.GetActorLocation() - Zombie.GetNavAgentLocation();
-		if (Status == EMoveStatus::Pending && Zombie.CanThrowFrom(&Target, Data.Goal + BodyOffset)) return;
+		if (bMoving && Zombie.CanThrowFrom(&Target, Data.Goal + BodyOffset)) return true;
 		StopOwnMove(&Controller, Data);
 		if (FindClearThrowPosition(Controller, Zombie, Target, Data.Goal))
 		{
 			const auto Result = Controller.MoveToLocation(Data.Goal, ThrowOrbitAcceptance,
 				false, true, false, false, {}, false);
 			HandleMoveRequest(Controller, Data, Result, Time);
+			if (Result == EPathFollowingRequestResult::RequestSuccessful) Data.ThrowProgressTime = Time;
 		}
+		return true;
 	}
 
 	/**
@@ -408,7 +438,7 @@ namespace PDZombieTaskRules
 		}
 		if (Time >= Data.NextPathCheckTime)
 		{
-			Data.NextPathCheckTime = Time + HidePathCheckInterval;
+			Data.NextPathCheckTime = Time + Zombie.GetStats().HidePathCheckSeconds;
 			if (HasFullPath(Zombie, Target))
 			{
 				StopOwnMove(&Controller, Data);
@@ -422,7 +452,7 @@ namespace PDZombieTaskRules
 		const bool bCompromised = Controller.ConsumeHideCompromised();
 		if (Data.bHasGoal && Time >= Data.NextHidePickTime && (bCompromised || Time >= Data.NextCoverCheckTime))
 		{
-			Data.NextCoverCheckTime = Time + HideCoverCheckInterval;
+			Data.NextCoverCheckTime = Time + Zombie.GetStats().HideCoverCheckSeconds;
 			if (bCompromised || !Crowd || !Crowd->IsHidePointValid(Zombie, Target, Data.Goal))
 			{
 				StopOwnMove(&Controller, Data);
@@ -432,7 +462,7 @@ namespace PDZombieTaskRules
 		if (!Data.bHasGoal)
 		{
 			if (Time < Data.NextHidePickTime) return EStateTreeRunStatus::Running;
-			Data.NextHidePickTime = Time + HideRepickInterval;
+			Data.NextHidePickTime = Time + Zombie.GetStats().HideRepickSeconds;
 			Data.ConsecutiveMoveFailures = 0;
 			Data.NextMoveRequestTime = 0.0f;
 			Data.bHasGoal = Crowd && Crowd->FindHidePoint(Zombie, Target, Zombie.GetStats().HideSearchRadius, Data.Goal);
@@ -682,18 +712,38 @@ EStateTreeRunStatus FPDZombieChaseTask::Tick(FStateTreeExecutionContext& Context
 		Data.GoalActor = Target;
 	}
 	// 달리는 좀비는 시작 거리가 늘어난 곳에서 바로 공격해야 준비 동안 걸어갈 거리가 맞는다. 판단 주기(0.25초)를 기다리지 않고 다시 판단한다.
-	if (Zombie->CanStartAttack(Target) || Zombie->CanStartThrow(Target))
+	// 걷는 투척 좀비는 멈추지 않고 걸으며 던진다. 이동은 아래 돌기·추적이 그대로 이어 간다.
+	// 선 추적이 드는 판정(근접 시작·던지기 시작)은 한 틱에 한 번만 하고 아래에서 다시 쓴다.
+	const bool bCanThrow = Zombie->GetStats().bCanThrow;
+	const bool bCanMelee = Zombie->CanStartAttack(Target);
+	const bool bCanThrowNow = !bCanMelee && bCanThrow && Zombie->CanStartThrow(Target);
+	// 공격할 수 있는 곳까지 왔으면 지난 부분 경로 기록은 낡았다(이 뒤 시야를 잃어도 포위로 가지 않게).
+	if (bCanMelee) Controller->SetChasePathPartial(false);
+	const bool bThrowWhileMoving = bCanThrowNow && Zombie->ShouldThrowWhileMoving() && Zombie->StartThrow(Target, true);
+	if (!bThrowWhileMoving && (bCanMelee || bCanThrowNow))
 	{
 		Controller->RefreshDecision();
 		return EStateTreeRunStatus::Running;
 	}
-	// Circle an unreachable elevated target in the same direction between throws.
-	if (Target->GetActorLocation().Z > Zombie->GetActorLocation().Z && Zombie->ShouldHoldToThrow(Target))
+	const float TickTime = PDZombieTaskRules::Now(*Controller);
+	// 높은 표적을 지금 자리에서 던질 수 있는지(선 추적 2번)는 짧은 간격으로만 다시 본다.
+	bool bHoldToThrow = false;
+	if (bCanThrow && Target->GetActorLocation().Z > Zombie->GetActorLocation().Z)
 	{
-		const float HoldTime = PDZombieTaskRules::Now(*Controller);
+		if (TickTime >= Data.NextHoldCheckTime)
+		{
+			Data.NextHoldCheckTime = TickTime + PDZombieTaskRules::ThrowLineCheckInterval;
+			Data.bHoldToThrow = Zombie->ShouldHoldToThrow(Target);
+		}
+		bHoldToThrow = Data.bHoldToThrow;
+	}
+	// Circle an unreachable elevated target in the same direction between throws.
+	if (bHoldToThrow)
+	{
+		const float HoldTime = TickTime;
 		if (HoldTime >= Data.NextPathCheckTime)
 		{
-			Data.NextPathCheckTime = HoldTime + PDZombieTaskRules::HidePathCheckInterval;
+			Data.NextPathCheckTime = HoldTime + Zombie->GetStats().HidePathCheckSeconds;
 			Data.bThrowTargetReachable = PDZombieTaskRules::HasFullPath(*Zombie, *Target);
 		}
 		if (!Data.bThrowTargetReachable)
@@ -716,12 +766,14 @@ EStateTreeRunStatus FPDZombieChaseTask::Tick(FStateTreeExecutionContext& Context
 			// 바로 걸으면 몸이 도는 동안 옆으로 미끄러지며 출발한다. bHasGoal은 '자리를 잡았고 돌아서는 중'이다.
 			if (Data.bHasGoal)
 			{
+				// 던지는 중에는 제자리에서 돌지 않는다(몸 방향은 공격이 정함). 던지기가 끝나면 돌아선다.
+				if (Zombie->IsAttacking()) return EStateTreeRunStatus::Running;
 				const FVector WalkDirection = Data.Goal - Zombie->GetNavAgentLocation();
 				// 크게 돌 때는 회전 동작으로 발을 떼고 딛으며 돈다. 남은 작은 각도나 동작이 없을 때는 일정 속도로 돈다.
 				if (Zombie->IsTurning()) return EStateTreeRunStatus::Running;
 				if (!Zombie->StartTurn(WalkDirection)) Zombie->TurnInPlaceStep(WalkDirection, DeltaTime);
 				// 거의 다 돌아선 뒤에 출발한다. 덜 돈 채 걸으면 남은 각도를 이동 회전(빠름)이 한 번에 채워 몸이 휙 돈다.
-				if (Zombie->GetYawDeltaTo(WalkDirection) > PDZombieTaskRules::ThrowOrbitStartAngle) return EStateTreeRunStatus::Running;
+				if (Zombie->GetYawDeltaTo(WalkDirection) > Zombie->GetStats().ThrowOrbitStartAngle) return EStateTreeRunStatus::Running;
 				Data.bHasGoal = false;
 				RequestOrbitMove();
 				return EStateTreeRunStatus::Running;
@@ -733,7 +785,9 @@ EStateTreeRunStatus FPDZombieChaseTask::Tick(FStateTreeExecutionContext& Context
 				Data.NextMoveRequestTime = HoldTime + PDZombieTaskRules::ChaseRequestInterval;
 				if (PDZombieTaskRules::PickThrowOrbitGoal(*Controller, *Zombie, *Target, Data.Goal))
 				{
-					if (Zombie->GetYawDeltaTo(Data.Goal - Zombie->GetNavAgentLocation()) > Zombie->GetTurnInPlaceMinAngle())
+					// 걸으며 던지는 중에는 몸이 표적 쪽으로 돌아 있어도 멈춰 돌지 않고 그대로 이어 걷는다.
+					if (!Zombie->IsThrowingWhileMoving() &&
+						Zombie->GetYawDeltaTo(Data.Goal - Zombie->GetNavAgentLocation()) > Zombie->GetTurnInPlaceMinAngle())
 					{
 						PDZombieTaskRules::StopOwnMove(Controller, Data);
 						Data.bHasGoal = true;
@@ -745,7 +799,8 @@ EStateTreeRunStatus FPDZombieChaseTask::Tick(FStateTreeExecutionContext& Context
 				}
 			}
 			// 양쪽 다 갈 곳이 없으면 그 자리에서 표적을 향해 선다.
-			if (!Data.MoveRequestID.IsValid() && !Data.bHasGoal) Zombie->TurnInPlaceStep(Target->GetActorLocation() - Zombie->GetActorLocation(), DeltaTime);
+			if (!Data.MoveRequestID.IsValid() && !Data.bHasGoal && !Zombie->IsAttacking())
+				Zombie->TurnInPlaceStep(Target->GetActorLocation() - Zombie->GetActorLocation(), DeltaTime);
 			return EStateTreeRunStatus::Running;
 		}
 	}
@@ -774,10 +829,10 @@ EStateTreeRunStatus FPDZombieChaseTask::Tick(FStateTreeExecutionContext& Context
 		PDZombieTaskRules::ResetMove(Data);
 		Data.GoalActor = Target;
 	}
-	const bool bCanThrow = Zombie->GetStats().bCanThrow;
-	if (bCanThrow && Zombie->IsInThrowRange(Target, Zombie->GetActorLocation()))
+	// 던질 자리를 못 찾아 던지기를 잠시 접었으면(컨트롤러 대기) 그동안은 아래 평소 추적을 한다. 던질 수 있게 되면 위에서 바로 던진다.
+	if (bCanThrow && !Controller->IsThrowPositioningPaused() && Zombie->IsInThrowRange(Target, Zombie->GetActorLocation()) &&
+		PDZombieTaskRules::TickThrowPosition(*Controller, *Zombie, *Target, Data, DeltaTime))
 	{
-		PDZombieTaskRules::TickThrowPosition(*Controller, *Zombie, *Target, Data, DeltaTime);
 		return EStateTreeRunStatus::Running;
 	}
 	if (Data.bSeekingThrowPosition)
@@ -792,24 +847,39 @@ EStateTreeRunStatus FPDZombieChaseTask::Tick(FStateTreeExecutionContext& Context
 	// 뒤쪽은 비워 퇴로를 남긴다. 자리는 공격 시작 거리 안쪽이라 도착하면 그 자리에서 공격하고, 가까워지면 아래 직접 추적으로 붙는다.
 	FVector ApproachPoint;
 	UPDZombieSubsystem* Crowd = UPDZombieSubsystem::Get(Zombie);
-	if (!Data.bApproachBlocked && Crowd && Crowd->GetApproachPoint(*Zombie, *Target, ApproachPoint))
+	if (!Data.bApproachBlocked && Crowd)
 	{
+		// 성능: 접근 자리 계산(같은 표적을 쫓는 좀비를 모두 훑어 정렬)은 요청 간격마다 한 번만 한다.
+		// 그 사이에는 지난 계산의 방식을 이어 간다: 접근 자리로 가는 중이면 그대로 가고, 자리가 없었으면 아래 직접 추적.
 		const float ApproachTime = PDZombieTaskRules::Now(*Controller);
-		if (ApproachTime < Data.NextApproachTime) return EStateTreeRunStatus::Running;
-		Data.NextApproachTime = ApproachTime + PDZombieTaskRules::ChaseRequestInterval;
-		const auto Result = Controller->MoveToLocation(ApproachPoint, PDZombieTaskRules::ApproachAcceptance, true, true, true, true, {}, true);
-		const UPathFollowingComponent* PathFollowing = Controller->GetPathFollowingComponent();
-		const bool bPartial = Result == EPathFollowingRequestResult::RequestSuccessful && PathFollowing && PathFollowing->HasPartialPath();
-		if (Result != EPathFollowingRequestResult::Failed && !bPartial)
+		if (ApproachTime >= Data.NextApproachTime)
 		{
-			Data.MoveRequestID = Result == EPathFollowingRequestResult::RequestSuccessful ? Controller->GetCurrentMoveRequestID() : FAIRequestID();
-			return EStateTreeRunStatus::Running;
+			Data.NextApproachTime = ApproachTime + PDZombieTaskRules::ChaseRequestInterval;
+			Data.bApproaching = Crowd->GetApproachPoint(*Zombie, *Target, ApproachPoint);
+			if (Data.bApproaching)
+			{
+				const auto Result = Controller->MoveToLocation(ApproachPoint, PDZombieTaskRules::ApproachAcceptance, true, true, true, true, {}, true);
+				const UPathFollowingComponent* PathFollowing = Controller->GetPathFollowingComponent();
+				const bool bPartial = Result == EPathFollowingRequestResult::RequestSuccessful && PathFollowing && PathFollowing->HasPartialPath();
+				if (Result != EPathFollowingRequestResult::Failed && !bPartial)
+				{
+					Data.MoveRequestID = Result == EPathFollowingRequestResult::RequestSuccessful ? Controller->GetCurrentMoveRequestID() : FAIRequestID();
+					// 표적 앞 접근 자리까지 길이 끝까지 이어진다. 지난 직접 추적의 부분 경로 기록은 낡았다.
+					Controller->SetChasePathPartial(false);
+					return EStateTreeRunStatus::Running;
+				}
+				Data.bApproaching = false;
+				// 자리로 갈 길이 없거나 자리가 닿지 않는 곳(지붕 위 등, 부분 경로)이면 아래 직접 추적으로 바꿔 막힘을 판정한다.
+				if (bPartial)
+				{
+					PDZombieTaskRules::StopOwnMove(Controller, Data);
+					Data.bApproachBlocked = true;
+				}
+			}
 		}
-		// 자리로 갈 길이 없거나 자리가 닿지 않는 곳(지붕 위 등, 부분 경로)이면 아래 직접 추적으로 바꿔 막힘을 판정한다.
-		if (bPartial)
+		else if (Data.bApproaching)
 		{
-			PDZombieTaskRules::StopOwnMove(Controller, Data);
-			Data.bApproachBlocked = true;
+			return EStateTreeRunStatus::Running;
 		}
 	}
 	// MoveToActor는 진행 중에 움직이는 표적을 따라 경로를 갱신한다. 끝난 뒤 표적이 멀어지면 다시 요청한다.
@@ -824,6 +894,7 @@ EStateTreeRunStatus FPDZombieChaseTask::Tick(FStateTreeExecutionContext& Context
 	}
 	else if (MoveStatus == PDZombieTaskRules::EMoveStatus::Finished)
 	{
+		// 끝까지 갔는데 공격할 수 없다(닿지 않는 곳). 군중에 끼어 멈춘 것(Blocked)은 세지 않는다: 무리 뒤에 막힌 좀비가 서 있는 표적을 못 닿는다고 보지 않게.
 		++Data.ConsecutiveMoveFailures;
 	}
 	if (Data.ConsecutiveMoveFailures >= PDZombieTaskRules::MaxMoveFailures)
@@ -838,8 +909,8 @@ EStateTreeRunStatus FPDZombieChaseTask::Tick(FStateTreeExecutionContext& Context
 			Data.GoalActor = Target;
 			Data.Goal = HidePoint;
 			Data.bHasGoal = true;
-			Data.NextHidePickTime = Time + PDZombieTaskRules::HideRepickInterval;
-			Data.NextPathCheckTime = Time + PDZombieTaskRules::HidePathCheckInterval;
+			Data.NextHidePickTime = Time + Zombie->GetStats().HideRepickSeconds;
+			Data.NextPathCheckTime = Time + Zombie->GetStats().HidePathCheckSeconds;
 			Controller->BeginSiege(*Target);
 			return EStateTreeRunStatus::Running;
 		}
@@ -909,7 +980,12 @@ EStateTreeRunStatus FPDZombieAttackTask::EnterState(FStateTreeExecutionContext& 
 	APDZombie* Zombie = IsValid(Controller) ? Controller->GetZombie() : nullptr;
 	if (!Zombie || !Controller->HasAuthority()) return EStateTreeRunStatus::Failed;
 	PDZombieTaskRules::ResetMove(Data);
-	if (Zombie->IsAttacking() || Zombie->StartAttack(Controller->GetTarget()) || Zombie->StartThrow(Controller->GetTarget())) return Tick(Context, 0.0f);
+	if (Zombie->IsAttacking() || Zombie->StartAttack(Controller->GetTarget()) || Zombie->StartThrow(Controller->GetTarget()))
+	{
+		// 근접 공격이 닿는 곳까지 왔다. 지난 부분 경로 기록은 낡았다(이 뒤 시야를 잃어도 포위로 가지 않게).
+		if (!Zombie->GetAttackState().bThrow) Controller->SetChasePathPartial(false);
+		return Tick(Context, 0.0f);
+	}
 	Controller->StopMovement();
 	Controller->RefreshDecision();
 	return EStateTreeRunStatus::Failed;
@@ -1070,7 +1146,7 @@ EStateTreeRunStatus FPDZombieReturnTask::Tick(FStateTreeExecutionContext& Contex
 	if (!bArrived)
 	{
 		Data.ConsecutiveMoveFailures = 0;
-		Data.NextMoveRequestTime = PDZombieTaskRules::Now(*Controller) + PDZombieTaskRules::ReturnRetryDelay;
+		Data.NextMoveRequestTime = PDZombieTaskRules::Now(*Controller) + Zombie->GetStats().ReturnRetrySeconds;
 		return EStateTreeRunStatus::Running;
 	}
 	Controller->NotifyReturnedHome();

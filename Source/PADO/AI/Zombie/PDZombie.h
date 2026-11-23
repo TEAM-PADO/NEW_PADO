@@ -91,8 +91,20 @@ public:
 	bool ShouldHoldToThrow(const AActor* Target) const;
 	/** 서버에서 지금 이 표적에게 돌 던지기를 시작할 수 있는지(CanThrowAt + 재사용 대기·활동 가능). */
 	bool CanStartThrow(const AActor* Target) const;
-	/** 던지기 준비를 시작한다. 준비 동안 서서 표적 쪽으로 돌고, 끝나는 순간의 표적 위치로 돌을 던진다. */
-	bool StartThrow(AActor* Target);
+	/**
+	 * 던지기 준비를 시작한다. 준비 동안 서서 표적 쪽으로 돌고, 끝나는 순간의 표적 위치로 돌을 던진다.
+	 * bAllowWhileMoving(추적 태스크)이고 걷는 중이면(ShouldThrowWhileMoving) 멈추지 않고 걸으며 던진다.
+	 */
+	bool StartThrow(AActor* Target, bool bAllowWhileMoving = false);
+	/** 투척 좀비가 지금 걷고 있어 던지기를 시작하면 멈추지 않고 걸으며 던진다(스탯 '걸으며 던지기'). */
+	bool ShouldThrowWhileMoving() const;
+	/** 걸으며 던지는 중이다. 이동은 추적 태스크가 이어 가고 공격 상태로 넘어가지 않는다. */
+	bool IsThrowingWhileMoving() const { return IsAttacking() && AttackState.bThrow && AttackState.bWhileMoving; }
+	/**
+	 * 걸으며 던질 때 몸이 볼 방향(yaw, 도). 표적 쪽(TargetYaw)으로 돌되 가는 방향(MoveYaw)에서 MaxStrafeDegrees까지만 돈다.
+	 * 이동 블렌드스페이스에 옆걸음이 없어 몸을 표적으로 다 돌리면 발이 미끄러진다. 남은 각도는 애님이 가슴을 돌린다.
+	 */
+	static float ComputeWalkingThrowYaw(float MoveYaw, float TargetYaw, float MaxStrafeDegrees);
 	/**
 	 * Start에서 End로 Speed 속도의 낮은 포물선으로 던질 때의 처음 속도. 닿지 않으면 false.
 	 * GravityZ는 월드 중력(음수, cm/s²)이다.
@@ -108,6 +120,8 @@ public:
 	bool IsAttacking() const { return AttackState.Phase != EPDZombieAttackPhase::None; }
 	/** 사망·행동 정지 때 진행 중인 공격과 예약 타격을 지운다. */
 	void CancelAttack();
+	/** 지금 공격의 동작(범위를 벗어나면 첫 동작, 비어 있으면 없음). 애님 인스턴스가 던지기 자세 시점을 읽는다. */
+	const FPDZombieAttackAnim* GetCurrentAttackAnim() const;
 
 	UFUNCTION(BlueprintPure, Category="PADO|Zombie|Attack")
 	const FPDZombieAttackState& GetAttackState() const { return AttackState; }
@@ -137,6 +151,8 @@ public:
 	void SetLookTarget(AActor* Actor, const FVector& Location, bool bActive);
 	const FPDZombieLookTarget& GetLookTarget() const { return LookTarget; }
 	bool IsSweepingSearchArea() const { return bSweepingSearchArea; }
+	/** 다른 좀비를 손에 들고 있다(엘리트). 애님 인스턴스가 들고 이동하는 블렌드스페이스로 바꾸는 데 쓴다. */
+	virtual bool IsCarryingZombie() const { return false; }
 	/** 애니메이션이 머리를 돌릴 월드 위치. 바라볼 대상이 없으면 false. 표적이면 표적의 눈높이. */
 	bool GetLookAtLocation(FVector& OutLocation) const;
 	const FPDZombieHitReaction& GetHitReaction() const { return HitReaction; }
@@ -186,6 +202,12 @@ protected:
 	/** 던지는 돌(투척 좀비). 비우면 기본 투사체(임시 외형)를 쓴다. */
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Zombie|Attack")
 	TSubclassOf<APDZombieProjectile> ProjectileClass;
+	/**
+	 * 후딜 최소 시간. 수치 에셋의 후딜(근접·던지기)이 이보다 짧아도 이만큼은 후딜 상태로 둔다.
+	 * 한 프레임에 준비 → 후딜 → 끝이 되면 클라이언트는 준비 → 끝만 받아 끊긴 공격으로 보고 휘두르던 동작을 멈춘다. 0이면 보정하지 않는다.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Zombie|Attack", meta=(ClampMin="0.0", Units="s"))
+	float MinAttackRecoverySeconds = 0.1f;
 
 	/**
 	 * 제자리 회전 동작 목록(좌·우 45°·90°·135°·180°). 각 동작의 회전 각도와 걸리는 시간은 루트 회전에서 읽는다.
@@ -244,6 +266,15 @@ protected:
 	/** 대기 목소리를 키우며 시작하는 시간(초). */
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Zombie|Sound", meta=(ClampMin="0.0", Units="s"))
 	float VoiceIdleFadeInSeconds = 1.0f;
+	/** 발견했을 때 고함(하울링)을 키우는 시간(초). 바로 들려야 해서 딸깍 소리만 막을 만큼 짧게. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Zombie|Sound", meta=(ClampMin="0.0", Units="s"))
+	float VoiceAlertFadeInSeconds = 0.1f;
+	/**
+	 * 목소리가 끊긴 채 남지 않게 다시 확인하는 간격(좀비마다 첫 확인 시점을 흩뜨린다). 동시 재생 제한에 밀려 시작조차 못 한 소리는
+	 * 재생 종료 알림이 오지 않아 다음 목소리가 예약되지 않는다. 살아 있고 아무 소리도 나지 않으면 지금 상태의 목소리를 다시 낸다. 0이면 끈다.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Zombie|Sound", meta=(ClampMin="0.0", Units="s"))
+	float VoiceRetrySeconds = 3.0f;
 
 private:
 	void ApplyMaxHealth();
@@ -261,8 +292,6 @@ private:
 	bool HasClearThrowLine(const AActor& Target, const FVector& Position, const FVector& Origin) const;
 	/** 서버: 지금 표적 위치로 돌을 던진다. 닿지 않거나 표적이 없으면 던지지 않는다. */
 	void ThrowProjectile();
-	/** 지금 공격의 동작(범위를 벗어나면 첫 동작, 비어 있으면 없음). */
-	const FPDZombieAttackAnim* GetCurrentAttackAnim() const;
 	/** 반복 동작을 한 번 휘두른 뒤 풀어 평소 자세로 돌린다. */
 	void EndAttackMontage();
 	UFUNCTION()
@@ -305,7 +334,7 @@ private:
 	void PresentTurnState();
 	/** 서버: 회전 동작의 루트 회전 곡선을 따라 몸을 돌린다. 다 돌면 끝낸다. */
 	void TickTurn();
-	/** 회전 동작 하나의 루트 회전(1/30초 간격 누적 각도), 전체 각도, 거의 다 도는 시각·다 도는 시각. */
+	/** 회전 동작 하나의 루트 회전(1/30초 간격 누적 각도), 전체 각도, 거의 다 도는 시각·다 도는 시각. 동작 에셋에만 달려 모든 좀비가 나눠 쓴다. */
 	struct FTurnClip
 	{
 		TArray<float> Yaw;
@@ -313,9 +342,14 @@ private:
 		float MostlyTurnedSeconds = 0.0f;
 		float TurnedSeconds = 0.0f;
 	};
-	/** TurnAnims의 루트 회전을 한 번 읽어 둔다(서버). */
-	const TArray<FTurnClip>& GetTurnClips();
-	TArray<FTurnClip> TurnClips;
+	/** TurnAnims 순서대로 각 동작의 루트 회전(서버). 처음 쓸 때 공유 결과를 받아 둔다(GetSharedTurnClip). */
+	const TArray<TSharedRef<const FTurnClip>>& GetTurnClips();
+	/**
+	 * 동작 하나의 루트 회전을 프로세스에서 한 번만 읽는다. 동작 에셋을 약한 키로 공유해 두므로 에셋을 다시 불러오면 새로 읽는다.
+	 * 동작이 비었으면 빈 결과(각도 0 → 회전 동작으로 쓰지 않음).
+	 */
+	static TSharedRef<const FTurnClip> GetSharedTurnClip(const UAnimSequence* Anim);
+	TArray<TSharedRef<const FTurnClip>> TurnClips;
 	bool bTurnClipsCached = false;
 	TWeakObjectPtr<UAnimMontage> TurnMontage;
 	UPROPERTY(Replicated)
@@ -338,12 +372,21 @@ private:
 	 * 흥분하면 하울링으로 바로 바꾸고, 가라앉으면 하울링을 줄인 뒤 대기 목소리를 키우며 시작한다.
 	 */
 	void UpdateVoice();
+	/**
+	 * 목소리 컴포넌트 설정(동시 재생 제한·재생 종료 알림·볼륨)을 소리를 내기 전에 한 번 한다. 여러 번 불러도 된다.
+	 * 클라이언트는 복제된 흥분 상태(OnRep)가 BeginPlay보다 먼저 와 하울링을 낼 수 있어 UpdateVoice에서도 부른다.
+	 */
+	void EnsureVoiceSetup();
+	bool bVoiceSetUp = false;
 	/** 하울링을 줄이는 중이다. 끝나면(OnAudioFinished) 대기 목소리를 시작한다. */
 	bool bVoiceFadingOut = false;
 	UFUNCTION()
 	void HandleVoiceFinished();
 	void PlayDeathVoice();
+	/** VoiceRetrySeconds마다: 살아 있고 줄이는 중·다음 목소리 예약이 없는데 아무 소리도 나지 않으면 다시 낸다(시작하지 못한 소리 복구). */
+	void RetryVoice();
 	FTimerHandle VoiceTimer;
+	FTimerHandle VoiceRetryTimer;
 
 	FVector HomeLocation = FVector::ZeroVector;
 	FTimerHandle AttackTimer;

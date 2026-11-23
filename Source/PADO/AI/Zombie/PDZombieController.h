@@ -5,10 +5,14 @@
 // - 이동 요청 ID별 경로 이동 실패 기록
 // - 포위: 못 닿는 표적을 숨어 기다리는 동안 시야와 관계없이 표적 유지, 길이 생기면 뛰쳐나가 추적
 // - 군중 회피 경로 이동(Detour Crowd), 주변에 플레이어가 없고 할 일이 없으면 판단 간격·StateTree 틱 간격을 늘림(좀비 밸런스 데이터)
+// - 협동: 못 닿는 표적에게 붙잡혀 있어도(포위·던질 자리 지키기) 다른 플레이어가 때리거나 바로 곁에 오면 그쪽으로 바꿈
+// - 좀비 공용 팀: 좀비끼리는 아군이라 시야가 서로를 감지하지 않음
+// - 흥미를 잃은 못 닿는 표적은 표적마다 무시 시간을 둠(두 플레이어가 서로 다른 못 닿는 곳에 있어도 번갈아 쫓지 않음)
 #pragma once
 
 #include "CoreMinimal.h"
 #include "AIController.h"
+#include "Components/StateTreeAIComponent.h"
 #include "PDZombieController.generated.h"
 
 class APDZombie;
@@ -18,10 +22,29 @@ class UAISenseConfig_Sight;
 class UPDAITargetSensingComponent;
 class UPDZombieBalanceData;
 class UPDZombieStatsData;
-class UStateTreeAIComponent;
 struct FAIStimulus;
 
 DECLARE_MULTICAST_DELEGATE(FPDZombieDecisionChanged);
+
+/**
+ * 좀비 StateTree 컴포넌트. 할 일 없이 플레이어가 먼 좀비는 늘린 틱 간격을 유지한다.
+ * 엔진 StateTree 컴포넌트는 틱이 끝날 때마다 다음 틱을 예약하며(ScheduleTickFrame), 태스크가 매 프레임 틱을 원하면 간격을 0으로 되돌린다.
+ * 그래서 간격을 한 번 늘려도 다음 틱 뒤에는 매 프레임으로 돌아간다. 틱이 끝난 직후 조용한 간격을 다시 건다.
+ */
+UCLASS(ClassGroup=AI)
+class PADO_API UPDZombieStateTreeAIComponent : public UStateTreeAIComponent
+{
+	GENERATED_BODY()
+
+public:
+	/** 0보다 크면 이 간격(초)으로 틱하고, 0이면 엔진 예약대로(매 프레임) 틱한다. 바로 적용한다. */
+	void SetQuietTickInterval(float Interval);
+	float GetQuietTickInterval() const { return QuietTickInterval; }
+	virtual void TickComponent(float DeltaTime, enum ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
+
+private:
+	float QuietTickInterval = 0.0f;
+};
 
 UCLASS()
 class PADO_API APDZombieController : public AAIController
@@ -51,7 +74,7 @@ public:
 
 	/** 표적·단서를 다시 읽어 판단 정보를 갱신한다. 바뀌면 OnDecisionChanged를 보낸다. */
 	void RefreshDecision();
-	/** 피격 순간 공격자 위치를 수색 단서로 기억한다. */
+	/** 피격 순간 공격자 위치를 수색 단서로 기억한다. 공격자도 기억해 못 닿는 표적에게 붙잡혀 있을 때 그 공격자로 바꿀 수 있게 한다. */
 	void NoticeDamageSource(const AActor& Attacker);
 	/** 소리 위치를 조사 단서로 기억하고 바로 판단한다(소음으로 생성된 좀비가 먼저 소음 위치를 조사할 때). */
 	void InvestigateNoise(const FVector& Location, FName NoiseTag = NAME_None);
@@ -87,6 +110,12 @@ public:
 	/** 투척 좀비가 못 닿는 높은 표적 주변을 도는 방향(true면 반대 방향). 막히면 추적 태스크가 뒤집는다. */
 	bool IsThrowOrbitReversed() const { return bThrowOrbitReversed; }
 	void SetThrowOrbitReversed(bool bReversed) { bThrowOrbitReversed = bReversed; }
+	/**
+	 * 투척 좀비가 던질 자리를 못 찾아 던지기를 잠시 접었다. 이 시각까지 추적 태스크는 던질 자리를 찾지 않고 평소처럼 쫓는다.
+	 * 추적 태스크 데이터는 상태를 다시 들어오면 초기화되므로 컨트롤러가 기억한다.
+	 */
+	void PauseThrowPositioning(float Until) { ThrowPositioningPausedUntil = Until; }
+	bool IsThrowPositioningPaused() const;
 
 	enum class ESearchMovement { None, Approach, Sweep };
 	/** 수색 태스크가 마지막 목격 위치로 이동하는 단계와 도착 후 주변을 살피는 단계를 구분한다. 소리 조사도 도착 후 Sweep을 쓴다. */
@@ -104,13 +133,27 @@ public:
 	/** 출구를 지났거나 출구로 갈 길이 없다. */
 	void ClearDispatchExit() { DispatchExit.Reset(); }
 
-	/** 해당 이동 요청이 경로 이동 중 실패했으면 실패 시각을 돌려준다. 중단·새 요청 교체는 실패로 보지 않는다. */
+	/**
+	 * 해당 이동 요청이 경로 이동 중 실패했으면 실패 시각을 돌려준다. 중단·새 요청 교체는 실패로 보지 않는다.
+	 * 제자리에서 못 움직여 끝난 것(군중에 막힘, Blocked)도 길이 없는 실패가 아니라서 여기 넣지 않는다(GetMoveBlockedTime).
+	 */
 	bool GetMoveFailureTime(FAIRequestID RequestID, float& OutFailureTime) const;
+	/** 해당 이동 요청이 막혀(군중에 끼어 제자리에서 못 움직여) 끝났으면 그 시각을 돌려준다. */
+	bool GetMoveBlockedTime(FAIRequestID RequestID, float& OutBlockedTime) const;
 	virtual void OnMoveCompleted(FAIRequestID RequestID, const FPathFollowingResult& Result) override;
 
 	UFUNCTION(BlueprintNativeEvent, Category="PADO|Zombie")
 	bool IsHostile(AActor* Candidate) const;
 	virtual bool IsHostile_Implementation(AActor* Candidate) const;
+
+	/** 좀비 공용 팀 번호. 좀비 컨트롤러는 모두 이 팀이다(바꿀 수 없음). */
+	static constexpr uint8 ZombieTeamId = 1;
+	virtual FGenericTeamId GetGenericTeamId() const override { return FGenericTeamId(ZombieTeamId); }
+	/**
+	 * 엔진은 팀이 없는 몸(폰)을 중립으로 보고 컨트롤러의 팀을 찾지 않는다(FGenericTeamId::GetTeamIdentifier).
+	 * 좀비 몸(죽거나 들려 컨트롤러가 없어도)은 아군, 그 밖의 폰은 컨트롤러의 팀으로 본다. 시야는 아군을 감지하지 않으므로 좀비끼리 서로 보지 않는다.
+	 */
+	virtual ETeamAttitude::Type GetTeamAttitudeTowards(const AActor& Other) const override;
 
 	/** 판단 정보가 바뀌면 서버에서 발신한다. */
 	FPDZombieDecisionChanged OnDecisionChanged;
@@ -128,7 +171,7 @@ protected:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="PADO|Zombie|AI")
-	TObjectPtr<UStateTreeAIComponent> StateTreeAI;
+	TObjectPtr<UPDZombieStateTreeAIComponent> StateTreeAI;
 	UPROPERTY(VisibleAnywhere, Category="PADO|Zombie|Sense")
 	TObjectPtr<UAIPerceptionComponent> Perception;
 	UPROPERTY(VisibleAnywhere, Category="PADO|Zombie|Sense")
@@ -158,6 +201,13 @@ private:
 	void RefreshTarget();
 	/** 포위를 이어 갈 수 있는 표적: 살아 있는 적대 플레이어이고 놓치는 거리 + 숨을 자리 반경 안. */
 	bool IsSiegeTargetValid(AActor* Target) const;
+	/**
+	 * 못 닿는 표적(Locked)에게 붙잡혀 있는 동안 대신 쫓을 다른 플레이어: 방금(스탯 '다른 플레이어에게 맞으면 바꾸는 시간') 이 좀비를 때렸거나,
+	 * 바로 곁(근접 감각 거리·공격 가능 높이 차·가리지 않음)에 있다. 없으면 null.
+	 */
+	AActor* FindLockBreaker(const APDZombie& Body, const AActor* Locked) const;
+	/** 투척 좀비가 높은 표적을 지금 자리에서 던질 수 있어 자리를 지킨다(ShouldHoldToThrow). 같은 시각·같은 표적이면 선 추적을 다시 하지 않는다. */
+	bool IsHoldingToThrow(const APDZombie& Body, const AActor* Target) const;
 	FDecision BuildDecision() const;
 	void ApplyMovementPace(APDZombie& Body, const FDecision& CurrentDecision) const;
 	void ApplyLookTarget(APDZombie& Body, const FDecision& CurrentDecision) const;
@@ -178,12 +228,18 @@ private:
 	FDelegateHandle StatsEditedHandle;
 #endif
 
+	struct FBlockedTargetInfo
+	{
+		/** 흥미를 잃은 순간 표적 위치. 여기서 무시 해제 이동 거리 넘게 움직이면 다시 쫓는다. */
+		FVector Location = FVector::ZeroVector;
+		float Until = 0.0f;
+	};
+
 	TWeakObjectPtr<APDZombie> Zombie;
 	TWeakObjectPtr<AActor> CurrentTarget;
-	TWeakObjectPtr<AActor> BlockedTarget;
+	/** 흥미를 잃은 못 닿는 표적별 무시 정보(표적마다 따로). 이름은 테스트 호환으로 유지한다. */
+	TMap<TWeakObjectPtr<AActor>, FBlockedTargetInfo> BlockedTarget;
 	TOptional<FVector> DispatchExit;
-	FVector BlockedTargetLocation = FVector::ZeroVector;
-	float BlockedTargetUntil = 0.0f;
 	ESiege Siege = ESiege::None;
 	TWeakObjectPtr<AActor> SiegeTarget;
 	float HideEndTime = 0.0f;
@@ -191,6 +247,13 @@ private:
 	bool bHideCompromised = false;
 	bool bChasePathPartial = false;
 	bool bThrowOrbitReversed = false;
+	float ThrowPositioningPausedUntil = 0.0f;
+	/** 이번 판단에서 이미 본 '던질 자리 지키기' 결과(IsHoldingToThrow). */
+	mutable TWeakObjectPtr<const AActor> HoldCheckTarget;
+	mutable float HoldCheckTime = -1.0f;
+	mutable FVector HoldCheckBodyLocation = FVector::ZeroVector;
+	mutable FVector HoldCheckTargetLocation = FVector::ZeroVector;
+	mutable bool bHoldCheckResult = false;
 	FDecision Decision;
 	/** 최근 단서를 고르기 위한 시각. 둘 다 있으면 더 늦게 생긴 쪽만 판단 정보에 낸다. */
 	float NoiseTime = -1.0f;
@@ -200,10 +263,15 @@ private:
 	float LostSightTime = -1.0f;
 	TOptional<FVector> DamageClue;
 	float DamageTime = -1.0f;
+	/** 마지막으로 때린(또는 근처로 쏜) 플레이어와 그 시각. 표적을 골라도 지우지 않는다(수색 단서 DamageClue와 별개). 그 플레이어로 바꾸면 지운다. */
+	TWeakObjectPtr<AActor> LastAttacker;
+	float LastAttackTime = -1.0f;
 	bool bReturnPending = false;
 	bool bBehaviorStopped = false;
 	ESearchMovement SearchMovement = ESearchMovement::None;
 	FAIRequestID LastFailedMoveRequestID;
 	float LastMoveFailureTime = -1.0f;
+	FAIRequestID LastBlockedMoveRequestID;
+	float LastMoveBlockedTime = -1.0f;
 	FTimerHandle RefreshTimer;
 };
