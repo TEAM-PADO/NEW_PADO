@@ -179,7 +179,7 @@ UCommonTextBlock* UPDNPCServicePage::AddText(UVerticalBox* Parent, FText Label, 
 UPDButtonBase* UPDNPCServicePage::AddListEntry(UVerticalBox* Parent, FText Label, FText Hint, TFunction<void()> Action, bool bLocked, bool bCompleted)
 {
 	auto Class=Screen().ListEntryClass;
-	if(Parent && Parent->GetFName()==TEXT("QuestList"))
+	if (Parent && (Parent->GetFName() == TEXT("QuestList") || Parent->GetFName() == TEXT("QuestAvailableList")))
 		if(auto* Prototype=Cast<UUserWidget>(PDNPCDesigner::FindWidget(&Screen(),TEXT("QuestEntryPrototype")))) Class=Prototype->GetClass();
 	UUserWidget* Row = UseRow(Parent, Class);
 	if (!Row || !Parent) return nullptr;

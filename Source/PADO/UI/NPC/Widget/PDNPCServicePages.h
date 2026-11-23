@@ -59,15 +59,17 @@ public:
 	void CaptureMenuBookmark(FPDNPCMenuBookmark& Bookmark) const;
 	void RestoreMenuBookmark(const FPDNPCMenuBookmark& Bookmark);
 	void ShowCompletedQuest(FName Id) { SelectQuest(Id); }
-	void ResetSelection() { SelectedServiceQuest = NAME_None; CompletedPresentation = NAME_None; bSelectedQuestWasAccepted = false; QuestFilter = INDEX_NONE; }
+	void ResetSelection();
 	void Refresh();
 
 private:
+	enum class ESelectionState : uint8 { None, Available, Accepted };
+
 	void SelectQuest(FName Id);
 	FName SelectedServiceQuest;
 	FName CompletedPresentation;
-	bool bSelectedQuestWasAccepted = false;
-	int32 QuestFilter = INDEX_NONE;
+	ESelectionState SelectionState = ESelectionState::None;
+	bool bShowCompletedQuests = false;
 	TWeakObjectPtr<UUserWidget> BoundFilterView;
 	TWeakObjectPtr<UPDButtonBase> BoundQuestBack;
 };

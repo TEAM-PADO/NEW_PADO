@@ -937,22 +937,23 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		Authored->RefreshServiceTrade();
 		QuestAction->OnClicked().Broadcast();
 		TestTrue(TEXT("Rifle submission completes through the real service"), Runtime->CompletedQuests.Contains(RifleId));
-		const auto ShowsNextLockedRequirement = [&]
+		const auto ShowsNextLockedQuest = [&]
 		{
 			const FString Text = Notice->GetText().ToString();
 			for(const FName Id:NPC->GetData()->Quests)
 			{
 				const auto* Definition=Quests->FindRow<FPDServiceQuestData>(Id,TEXT("Locked successor"));
 				if(Definition && !Runtime->CompletedQuests.Contains(Id) && !Service->HasQuestPrerequisite(*Definition))
-					return Notice->IsVisible() && Text.Contains(UPDServiceViewModel::Text(*Definition->TitleKey.ToString()).ToString());
+					return Notice->IsVisible() && !Text.Contains(TEXT("\n"))
+						&& Text.Contains(UPDServiceViewModel::Text(*Definition->TitleKey.ToString()).ToString());
 			}
 			return false;
 		};
-		TestTrue(TEXT("Rifle completion explains the next locked quest in the actual NPC assignment"), ShowsNextLockedRequirement() && !QuestAction->IsVisible());
+		TestTrue(TEXT("Rifle completion names the next locked quest"), ShowsNextLockedQuest() && !QuestAction->IsVisible());
 		CaptureAuthored(TEXT("StationFeedback-Quest-Locked.png"));
 		Authored->ShowDialog();
 		Authored->ShowQuestTab();
-		TestTrue(TEXT("Reopening the tab retains the locked quest explanation"), ShowsNextLockedRequirement() && !QuestAction->IsVisible());
+		TestTrue(TEXT("Reopening the tab retains the locked quest notice"), ShowsNextLockedQuest() && !QuestAction->IsVisible());
 		CaptureAuthored(TEXT("StationFeedback-Quest-Reopened.png"));
 		Runtime->CompletedQuests.AddUnique(TEXT("Quest_Boss_CityHall"));
 		Authored->ShowQuestTab();
@@ -971,30 +972,34 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 			CaptureAuthored(*FString::Printf(TEXT("Quest-Artwork-%s.png"),*Id.ToString()));
 		}
 		TestNull(TEXT("The NPC quest layout has no retired artwork region"), FindNPCWidget(Authored,TEXT("QuestArtworkBounds")));
+		TestNull(TEXT("The NPC quest layout has no prerequisite text block"), FindNPCWidget(Authored,TEXT("QuestPrerequisites")));
 		auto* CompletedFilter=Cast<UPDButtonBase>(FindNPCWidget(Authored,TEXT("QuestFilterCompleted")));
-		auto* ActiveFilter=Cast<UPDButtonBase>(FindNPCWidget(Authored,TEXT("QuestFilterActive")));
-		auto* AvailableFilter=Cast<UPDButtonBase>(FindNPCWidget(Authored,TEXT("QuestFilterAvailable")));
+		auto* CurrentFilter=Cast<UPDButtonBase>(FindNPCWidget(Authored,TEXT("QuestFilterAvailable")));
 		auto* QuestList=Cast<UVerticalBox>(FindNPCWidget(Authored,TEXT("QuestList")));
-		if(!TestNotNull(TEXT("Completed quest filter"),CompletedFilter) || !TestNotNull(TEXT("Active quest filter"),ActiveFilter) || !TestNotNull(TEXT("Available quest filter"),AvailableFilter) || !TestNotNull(TEXT("Filtered list"),QuestList)) return false;
+		auto* AvailableList=Cast<UVerticalBox>(FindNPCWidget(Authored,TEXT("QuestAvailableList")));
+		if (!TestNotNull(TEXT("Completed quest tab"), CompletedFilter) || !TestNotNull(TEXT("Current quest tab"), CurrentFilter)
+			|| !TestNotNull(TEXT("Quest list"), QuestList) || !TestNotNull(TEXT("Available section list"), AvailableList)) return false;
+		const auto NativeClick = [&](UPDButtonBase* Button)
+		{
+			auto* Root = Cast<UButton>(Button->WidgetTree->RootWidget);
+			if (TestNotNull(TEXT("Native CommonUI click path"), Root)) Root->OnClicked.Broadcast();
+		};
+		TestNull(TEXT("The former in-progress tab has been removed"), FindNPCWidget(Authored, TEXT("QuestFilterActive")));
 		const auto SavedHistory=Runtime->CompletedQuests;
-		CompletedFilter->OnClicked().Broadcast();
+		NativeClick(CompletedFilter);
 		int32 CompletedForNPC = 0;
 		for (const FName Id : NPC->GetData()->Quests) if (SavedHistory.Contains(Id)) ++CompletedForNPC;
 		TestEqual(TEXT("Completed view contains this NPC's saved history"),QuestList->GetChildrenCount(),CompletedForNPC);
+		TestEqual(TEXT("Completed history has no available section rows"), AvailableList->GetChildrenCount(), 0);
 		TestTrue(TEXT("Completed detail reads existing saved quest"),Title->GetText().EqualTo(QuestTitle(TEXT("Quest_FirstAmmo"))));
 		CaptureAuthored(TEXT("Quest-Filter-Completed.png"));
-		AvailableFilter->OnClicked().Broadcast();
-		TestEqual(TEXT("Available view excludes accepted and completed quests"),QuestList->GetChildrenCount(),0);
-		TestFalse(TEXT("Empty filter cannot accept or submit another quest"),QuestAction->IsVisible());
-		const auto* GoalsSurface=FindNPCWidget(Authored,TEXT("QuestGoalsSurface"));
-		TestTrue(TEXT("Empty filter hides the goals panel"),GoalsSurface && GoalsSurface->GetVisibility()==ESlateVisibility::Collapsed);
-		CaptureAuthored(TEXT("Quest-Filter-Available-Empty.png"));
-		ActiveFilter->OnClicked().Broadcast();
-		TestEqual(TEXT("Active view lists all three accepted quests"),QuestList->GetChildrenCount(),3);
-		TestTrue(TEXT("Only the active filter remains selected"),ActiveFilter->GetSelected() && !AvailableFilter->GetSelected() && !CompletedFilter->GetSelected());
-		TestTrue(TEXT("Selecting a quest restores its goals panel"),GoalsSurface && GoalsSurface->IsVisible());
+		NativeClick(CurrentFilter);
+		NativeClick(CurrentFilter);
+		TestEqual(TEXT("Current view lists all three accepted quests"),QuestList->GetChildrenCount(),3);
+		TestEqual(TEXT("The available section excludes accepted quests"), AvailableList->GetChildrenCount(), 0);
+		TestTrue(TEXT("Only the Current tab remains selected"),CurrentFilter->GetSelected() && !CompletedFilter->GetSelected());
 		TestTrue(TEXT("Filtering never rewrites completed history"),Runtime->CompletedQuests==SavedHistory);
-		CaptureAuthored(TEXT("Quest-Filter-Active.png"));
+		CaptureAuthored(TEXT("Quest-Filter-Current.png"));
 		const auto EntryButton=[&](int32 Index)
 		{
 			auto* Row=Cast<UUserWidget>(QuestList->GetChildAt(Index));
@@ -1002,23 +1007,43 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		};
 		auto* FirstEntry=EntryButton(0);auto* SecondEntry=EntryButton(1);
 		if(!TestNotNull(TEXT("First real quest button"),FirstEntry) || !TestNotNull(TEXT("Second real quest button"),SecondEntry)) return false;
-		const auto NativeClick=[&](UPDButtonBase* Button)
-		{
-			auto* Root=Cast<UButton>(Button->WidgetTree->RootWidget);
-			if(TestNotNull(TEXT("Native CommonUI click path"),Root)) Root->OnClicked.Broadcast();
-		};
 		NativeClick(FirstEntry);NativeClick(FirstEntry);
 		TestTrue(TEXT("Clicking the current quest keeps its selected state"),FirstEntry->GetSelected());
 		NativeClick(SecondEntry);
 		TestTrue(TEXT("Selection highlight moves to the clicked quest"),!FirstEntry->GetSelected() && SecondEntry->GetSelected());
-		TestTrue(TEXT("Selected quest uses the same light background as the active filter"),SecondEntry->GetStyle()
-			&& ActiveFilter->GetStyle() && SecondEntry->GetStyle()->SelectedBase.TintColor==ActiveFilter->GetStyle()->SelectedBase.TintColor);
+		TestTrue(TEXT("Selected quest uses the same light background as the Current tab"),SecondEntry->GetStyle()
+			&& CurrentFilter->GetStyle() && SecondEntry->GetStyle()->SelectedBase.TintColor==CurrentFilter->GetStyle()->SelectedBase.TintColor);
 		const auto* SelectedTextStyle=SecondEntry->GetStyle()?SecondEntry->GetStyle()->SelectedTextStyle.GetDefaultObject():nullptr;
 		const auto* EntryLabel=Cast<UCommonTextBlock>(SecondEntry->GetWidgetFromName(TEXT("Text_Label")));
 		TestTrue(TEXT("Selected quest label uses its authored dark text style"),SelectedTextStyle && EntryLabel
 			&& EntryLabel->GetColorAndOpacity().GetSpecifiedColor()==SelectedTextStyle->Color);
 		const FText SelectedTitle=Title->GetText();Authored->ShowQuestTab();
 		TestTrue(TEXT("Refreshing retains selected quest and its detail"),SecondEntry->GetSelected() && Title->GetText().EqualTo(SelectedTitle));
+		{
+			auto* RifleOffer = Quests->FindRow<FPDServiceQuestData>(RifleId, TEXT("Consecutive quest acceptance"));
+			const TGuardValue<TArray<FPDServiceQuestPrerequisite>> UnlockRifle(RifleOffer->Prerequisites, {});
+			const FPDServiceRuntimeState Previous = *Runtime;
+			Runtime->AcceptedQuests = {TEXT("Quest_Sniper")};
+			Authored->ShowDialog();
+			Authored->ShowQuestTab();
+			TestEqual(TEXT("Current shows both available offers"), AvailableList->GetChildrenCount(), 2);
+			TestEqual(TEXT("Current shows the in-progress quest alongside the offers"), QuestList->GetChildrenCount(), 1);
+			CaptureAuthored(TEXT("Quest-Current-Sections.png"));
+			TestTrue(TEXT("The first available offer is selected for acceptance"), Title->GetText().EqualTo(QuestTitle(TEXT("Quest_Shotgun"))));
+			QuestAction->OnClicked().Broadcast();
+			TestTrue(TEXT("Acceptance updates the service"), Runtime->AcceptedQuests.Contains(ShotgunId));
+			TestTrue(TEXT("Acceptance stays on Current and selects the next offer"),
+				CurrentFilter->GetSelected() && Title->GetText().EqualTo(QuestTitle(TEXT("Quest_Rifle"))));
+			TestEqual(TEXT("The accepted offer moves into In Progress"), QuestList->GetChildrenCount(), 2);
+			QuestAction->OnClicked().Broadcast();
+			TestTrue(TEXT("The last offer can be accepted immediately"), Runtime->AcceptedQuests.Contains(RifleId));
+			TestTrue(TEXT("After accepting the last offer its objectives stay open"),
+				CurrentFilter->GetSelected() && Title->GetText().EqualTo(QuestTitle(TEXT("Quest_Rifle")))
+				&& ButtonText->GetPropertyValue_InContainer(QuestAction).EqualTo(UPDServiceViewModel::Text(TEXT("Quest.Submit"))));
+			TestEqual(TEXT("The available group is empty after both offers are accepted"), AvailableList->GetChildrenCount(), 0);
+			*Runtime = Previous;
+			Authored->ShowQuestTab();
+		}
 		auto* Backdrop=FindNPCWidget(Authored,TEXT("StationRightBackdrop"));
 		auto* Header=FindNPCWidget(Authored,TEXT("StationHeaderSurface"));
 		const auto* BackdropSlot=Backdrop?Cast<UCanvasPanelSlot>(Backdrop->Slot):nullptr;
