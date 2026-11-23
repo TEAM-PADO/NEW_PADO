@@ -831,9 +831,9 @@
     "UnlockRegions": [],
     "bAutoAccept": false,
     "Title": "공원의 사냥꾼",
-    "AcceptLine": "공원에서 확인한 사냥꾼 말이에요. 준비가 됐다면 그를 상대해 주세요. 이미 처치했다면 기록부터 확인하겠습니다.",
+    "AcceptLine": "공원에서 확인한 사냥꾼 말이에요. 의뢰를 받은 뒤 출격해서 그를 상대해 주세요.",
     "CompleteLine": "사냥꾼 처치를 확인했어요. 이제 카르카스 원정을 준비할 수 있어요.",
-    "Briefing": "공원 조사를 보고받은 엘리오 박사는 둘레길을 지나는 원정자들이 계속 사냥꾼의 위협을 받을 것으로 봅니다. 준비가 되면 공원의 사냥꾼을 상대하세요. 그를 처치한 기록이 확인되면 카르카스 원정을 떠날 수 있습니다.",
+    "Briefing": "공원 조사를 보고받은 엘리오 박사는 둘레길을 지나는 원정자들이 계속 사냥꾼의 위협을 받을 것으로 봅니다. 의뢰를 수락한 뒤 공원의 사냥꾼을 상대하세요. 처치가 확인되면 카르카스 원정을 떠날 수 있습니다.",
     "RecordText": "공원의 사냥꾼을 상대하고 카르카스 원정을 준비할 수 있게 되었다. 바스타티아의 물자는 여전히 필요하다. 다음 방문이 반드시 마지막 방문일 필요는 없다.",
     "Artwork": "",
     "RegionId": "RuinedCity",
@@ -850,7 +850,7 @@
         "RequiresObjectives": [],
         "bSameRaid": false,
         "bPersistOnFailure": true,
-        "bAllowPriorCompletion": true
+        "bAllowPriorCompletion": false
       }
     ],
     "RewardMoney": 400,

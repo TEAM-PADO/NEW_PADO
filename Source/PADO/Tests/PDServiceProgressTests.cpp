@@ -481,7 +481,15 @@ bool FPDServiceProgressTest::RunTest(const FString&)
 		TestTrue(TEXT("Prior successful return can be reported after manually accepting it"),
 			LiveSend(TEXT("Quest_FirstReturn"), EPDServiceType::QuestAccept).IsSuccess() && Service->AreQuestGoalsMet(TEXT("Quest_FirstReturn")));
 		TestTrue(TEXT("Hunter can be accepted by a returning player"), LiveSend(TEXT("Quest_Boss_CityHall"), EPDServiceType::QuestAccept).IsSuccess());
-		TestTrue(TEXT("Actual prior hunter history credits the newly unlocked hunter quest"),Service->AreQuestGoalsMet(TEXT("Quest_Boss_CityHall")));
+		TestEqual(TEXT("A recorded kill before acceptance gives no Hunter objective progress"),
+			Service->GetObjectiveCount(TEXT("Quest_Boss_CityHall"), TEXT("BossKill")), 0);
+		TestFalse(TEXT("Prior Hunter history cannot complete the newly accepted quest"), Service->AreQuestGoalsMet(TEXT("Quest_Boss_CityHall")));
+		TestFalse(TEXT("Prior Hunter history cannot unlock Carcass"), Service->HasUnlockedRegion(TEXT("Region_Next")));
+		const FGuid HunterRetryRaid = FGuid::NewGuid();
+		Service->BeginQuestRaid(HunterRetryRaid);
+		Service->RecordQuestEvent(EPDQuestObjectiveType::Kill, TEXT("Hunter"), HunterRetryRaid, FGuid::NewGuid());
+		TestTrue(TEXT("A new Hunter kill after acceptance completes the goal and unlocks Carcass"),
+			Service->AreQuestGoalsMet(TEXT("Quest_Boss_CityHall")) && Service->HasUnlockedRegion(TEXT("Region_Next")));
 	}
 	PDTestWorldUtils::DestroyTestWorld(World);
 	return true;
