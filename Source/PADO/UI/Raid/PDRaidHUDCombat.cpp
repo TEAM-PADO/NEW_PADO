@@ -3,6 +3,7 @@
 #include "Core/Raid/PDRaidGameState.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "Rendering/DrawElements.h"
 #include "UI/Raid/PDRaidHUDUMG.h"
 
@@ -66,11 +67,13 @@ int32 UPDRaidHUDWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Geo
 	const double ShortSide = FMath::Min(Size.X, Size.Y);
 	if (ShortSide <= 1.0) return Layer;
 
+	TRACE_CPUPROFILER_EVENT_SCOPE(PD_RaidHUD_DamageDirectionPaint);
 	FVector ViewLocation;
 	FRotator ViewRotation;
 	GetOwningPlayer()->GetPlayerViewPoint(ViewLocation, ViewRotation);
 	const double Yaw = FMath::DegreesToRadians(ViewRotation.Yaw);
-	const FVector2D Forward(FMath::Cos(Yaw), FMath::Sin(Yaw));
+	FVector2D Forward;
+	FMath::SinCos(&Forward.Y, &Forward.X, Yaw);
 	const FVector2D Right(-Forward.Y, Forward.X);
 	const FVector2D Center = Size * .5;
 	const double Radius = ShortSide * .09;
@@ -80,8 +83,8 @@ int32 UPDRaidHUDWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Geo
 	const double TipHeight = ShortSide * .007;
 	const double WingDepth = ShortSide * .0038;
 	constexpr double Samples[] = {-1.0, -.73, -.43, -.15, 0.0, .15, .43, .73, 1.0};
-	TArray<FVector2D> Points;
-	Points.SetNumUninitialized(UE_ARRAY_COUNT(Samples));
+	const FLinearColor BaseColor = DamageDirectionColor * WidgetStyle.GetColorAndOpacityTint();
+	const float FadeDuration = DamageDirectionDuration * .75f;
 	for (const FDamageDirection& Entry : DamageDirections)
 	{
 		const double Side = FVector2D::DotProduct(Entry.WorldDirection, Right);
@@ -89,17 +92,20 @@ int32 UPDRaidHUDWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Geo
 		const FVector2D Outward(Side, -Ahead);
 		const FVector2D Across(-Outward.Y, Outward.X);
 		const FVector2D Anchor = Center + Outward * Radius;
+		// Give Slate its point buffer directly, avoiding the extra double-precision array and conversion pass.
+		TArray<FVector2f> Points;
+		Points.SetNumUninitialized(UE_ARRAY_COUNT(Samples));
 		// The wings bend inward. The center rises toward the source as part of the same stroke.
 		for (int32 Index = 0; Index < Points.Num(); ++Index)
 		{
 			const double Along = Samples[Index];
 			const double Offset = Index == Points.Num() / 2 ? TipHeight : -WingDepth * FMath::Square(Along);
-			Points[Index] = Anchor + Across * (HalfWidth * Along) + Outward * Offset;
+			Points[Index] = FVector2f(Anchor + Across * (HalfWidth * Along) + Outward * Offset);
 		}
-		const float Alpha = FMath::Clamp(Entry.Remaining / (DamageDirectionDuration * .75f), 0.f, 1.f);
-		FLinearColor Color = DamageDirectionColor * WidgetStyle.GetColorAndOpacityTint();
+		const float Alpha = FMath::Clamp(Entry.Remaining / FadeDuration, 0.f, 1.f);
+		FLinearColor Color = BaseColor;
 		Color.A *= Alpha;
-		FSlateDrawElement::MakeLines(Elements, Layer + 1, Paint, Points, ESlateDrawEffect::None, Color, true, StrokeWidth);
+		FSlateDrawElement::MakeLines(Elements, Layer + 1, Paint, MoveTemp(Points), ESlateDrawEffect::None, Color, true, StrokeWidth);
 	}
 	return Layer + 1;
 }
