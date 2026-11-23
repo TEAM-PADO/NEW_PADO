@@ -3,6 +3,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "Misc/AutomationTest.h"
+#include "Blueprint/WidgetBlueprintGeneratedClass.h"
 #include "Components/EditableTextBox.h"
 #include "Components/HorizontalBox.h"
 #include "Components/HorizontalBoxSlot.h"
@@ -22,6 +23,7 @@
 #include "CommonInputSettings.h"
 #include "UI/Common/PDButtonBase.h"
 #include "UI/Common/PDUITheme.h"
+#include "UI/FrontEnd/PDFrontEndWidget.h"
 #include "UI/Inventory/PDInventoryItemWidget.h"
 #include "UI/Inventory/PDInventoryScreenWidget.h"
 #include "UI/Inventory/PDItemTooltipWidget.h"
@@ -38,6 +40,7 @@
 #include "UI/NPC/Widget/PDNPCDesigner.h"
 #include "UI/NPC/Widget/PDNPCTradeWidget.h"
 #include "UI/NPC/Widget/PDTradeItemButton.h"
+#include "UI/Raid/PDRaidHUDWidget.h"
 #include "Slate/WidgetRenderer.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "ImageUtils.h"
