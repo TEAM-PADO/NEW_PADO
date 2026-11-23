@@ -14,7 +14,7 @@ class UStringTable;
 
 /**
  * 공통 외형을 관리한다. 각 WBP의 Shared Appearance에서 적용할 역할을 지정한다.
- * 위젯의 기본 디자인과 크기·여백은 WBP에서 편집한다.
+ * 화면 배치는 WBP에서, 공통 부품의 외형과 내부 여백은 테마에서 편집한다.
  * 프로젝트 기본 테마는 Project Settings > Game > PADO UI > Theme이고,
  * 화면(UPDActivatableWidget)이나 부품(UPDUserWidget)의 Theme Override로 일부만 다른 테마를 쓸 수 있다.
  */
@@ -80,13 +80,25 @@ public:
 	/** Optional complete keycap artwork; an empty entry retains the existing generated glyph. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Input Keys") TMap<FKey, FSlateBrush> InputKeyIcons;
 
-	/** WBP bindings select these roles. Brushes, opacity and layout stay in the Designer. */
+	/** WBP bindings select these roles. Brush artwork and base opacity stay in the Designer. */
 	UPROPERTY(EditAnywhere, Category = "Shared Appearance")
 	TMap<EPDUIChromeColor, FLinearColor> ChromeColors;
+
+	/** Uniform inner padding applied by the project theme to bound detail panels. */
+	UPROPERTY(EditAnywhere, Category = "Shared Appearance", meta = (ClampMin = "0"))
+	float DetailPanelPadding = 24.f;
+
+	/** Slate outline width for bound detail panels with a rounded-box brush. */
+	UPROPERTY(EditAnywhere, Category = "Shared Appearance", meta = (ClampMin = "0"))
+	float DetailPanelOutlineWidth = 1.f;
 
 	/** WBP controls may opt into these CommonUI styles or keep their authored Style. */
 	UPROPERTY(EditAnywhere, Category = "Shared Appearance")
 	TMap<EPDUIChromeButton, TSubclassOf<UCommonButtonStyle>> ChromeButtonStyles;
+
+	/** Shared replacements for widgets that use a Designer-authored style without a button role. */
+	UPROPERTY(EditAnywhere, Category = "Shared Appearance")
+	TMap<TSubclassOf<UCommonButtonStyle>, TSubclassOf<UCommonButtonStyle>> ButtonStyleOverrides;
 
 	/** Hard reference also makes the menu's String Table discoverable during cooking. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Text") TObjectPtr<UStringTable> FrontEndTextTable;

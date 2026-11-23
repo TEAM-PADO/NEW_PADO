@@ -23,7 +23,14 @@ enum class EPDUIChromeColor : uint8
 	LightInset,
 	LightLine,
 	OnLightText,
-	OnLightSecondaryText
+	OnLightSecondaryText,
+	HUDSlotOutline,
+	NPCSceneBackdrop,
+	QuietAction,
+	LightAction,
+	PlayAction,
+	SettingsRow,
+	SettingsRowHover
 };
 
 UENUM(BlueprintType)
@@ -72,13 +79,15 @@ struct FPDUIChromeBinding
 	UPROPERTY(EditAnywhere) EPDUIChromeColor Fill = EPDUIChromeColor::None;
 	UPROPERTY(EditAnywhere) EPDUIChromeColor Outline = EPDUIChromeColor::None;
 	UPROPERTY(EditAnywhere) EPDUIChromeColor FocusedOutline = EPDUIChromeColor::None;
-	/** Optional state colors for a Designer-authored UButton style. */
+	/** Optional hover and press colors for the Designer-authored control style. */
 	UPROPERTY(EditAnywhere) EPDUIChromeColor HoveredFill = EPDUIChromeColor::None;
 	UPROPERTY(EditAnywhere) EPDUIChromeColor PressedFill = EPDUIChromeColor::None;
 	UPROPERTY(EditAnywhere) EPDUIChromeColor Text = EPDUIChromeColor::None;
-	/** Progress fill or slider thumb. The track uses Fill. */
+	/** Progress fill, slider thumb, checkbox glyphs or dropdown arrow. */
 	UPROPERTY(EditAnywhere) EPDUIChromeColor Indicator = EPDUIChromeColor::None;
 	UPROPERTY(EditAnywhere) EPDUIChromeButton Button = EPDUIChromeButton::None;
+	/** Shares the inner padding and outline width of a detail panel. Applies to Borders. */
+	UPROPERTY(EditAnywhere) bool bUseDetailPanelMetrics = false;
 };
 
 USTRUCT()

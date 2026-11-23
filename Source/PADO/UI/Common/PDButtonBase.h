@@ -30,6 +30,7 @@ public:
 	/** 화면이 지정한 스타일이다. 비우면 버튼의 공통 역할이나 디자이너 스타일을 사용한다. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|UI")
 	void SetPresentationStyle(TSubclassOf<UCommonButtonStyle> InStyle);
+	void SetPresentationAppearance(const FPDUIChromeBinding& Binding);
 
 	/** None uses this button's Designer Style. A screen may explicitly assign a presentation style. */
 	UPROPERTY(EditAnywhere, Category = "PADO|UI|Shared Appearance")
@@ -65,8 +66,6 @@ protected:
 		FSlateWindowElementList& Elements, int32 Layer, const FWidgetStyle& WidgetStyle, bool bParentEnabled) const override;
 	virtual void NativePreConstruct() override;
 	virtual void NativeOnCurrentTextStyleChanged() override;
-	virtual void NativeOnHovered() override;
-	virtual void NativeOnUnhovered() override;
 	virtual void NativeOnSelected(bool bBroadcast) override;
 	virtual void NativeOnDeselected(bool bBroadcast) override;
 	virtual void NativeOnEnabled() override;
@@ -81,6 +80,7 @@ protected:
 
 private:
 	void RefreshPresentationStyle();
+	void ApplyButtonStyle(TSubclassOf<UCommonButtonStyle> InStyle);
 	void RefreshButtonText();
 
 	UPROPERTY(meta = (BindWidgetOptional))
@@ -90,6 +90,7 @@ private:
 	UPROPERTY(Transient)
 	TSubclassOf<UCommonButtonStyle> AuthoredStyle;
 	bool bCapturedAuthoredStyle = false;
+	FPDUIChromeBinding PaletteAppearance;
 	FPDUIAccentMotion AccentMotion;
 	bool bInteractionFocus = false;
 	uint8 QuestNotificationState = 0;

@@ -4,6 +4,7 @@
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
 #include "Components/Button.h"
+#include "Components/CheckBox.h"
 #include "Components/ComboBoxString.h"
 #include "Components/EditableTextBox.h"
 #include "Components/Image.h"
@@ -77,10 +78,19 @@ void FPDUIChromeBindings::Apply(UUserWidget& Widget) const
 		const UPDUITheme& Theme = OwnerTree == Widget.WidgetTree ? OwnerTheme : *UPDUITheme::Resolve(Target);
 		const FLinearColor* Fill = FindColor(Theme, Binding.Fill);
 		const FLinearColor* Outline = FindColor(Theme, Binding.Outline);
-		if (auto* Border = Cast<UBorder>(Target); Border && (Fill || Outline))
+		if (auto* Border = Cast<UBorder>(Target); Border && (Fill || Outline || Binding.bUseDetailPanelMetrics))
 		{
 			FSlateBrush Brush = Border->Background;
 			TintBrush(Brush, Fill, Outline);
+			if (Binding.bUseDetailPanelMetrics)
+			{
+				const UPDUITheme& SharedTheme = *UPDUITheme::Get();
+				Border->SetPadding(FMargin(FMath::Max(0.f, SharedTheme.DetailPanelPadding)));
+				if (Brush.DrawAs == ESlateBrushDrawType::RoundedBox)
+				{
+					Brush.OutlineSettings.Width = FMath::Max(0.f, SharedTheme.DetailPanelOutlineWidth);
+				}
+			}
 			Border->SetBrush(Brush);
 		}
 		else if (auto* Image = Cast<UImage>(Target); Image && (Fill || Outline))
@@ -104,7 +114,9 @@ void FPDUIChromeBindings::Apply(UUserWidget& Widget) const
 		else if (auto* Text = Cast<UTextBlock>(Target))
 		{
 			if (const FLinearColor* Color = FindColor(Theme, Binding.Text))
+			{
 				Text->SetColorAndOpacity(FSlateColor(Color->CopyWithNewOpacity(Text->GetColorAndOpacity().GetSpecifiedColor().A)));
+			}
 		}
 		else if (auto* Slider = Cast<USlider>(Target))
 		{
@@ -123,11 +135,27 @@ void FPDUIChromeBindings::Apply(UUserWidget& Widget) const
 			if (const FLinearColor* Indicator = FindColor(Theme, Binding.Indicator))
 				Progress->SetFillColorAndOpacity(Indicator->CopyWithNewOpacity(Progress->GetFillColorAndOpacity().A));
 		}
+		else if (auto* CheckBox = Cast<UCheckBox>(Target))
+		{
+			const FLinearColor* Indicator = FindColor(Theme, Binding.Indicator);
+			const FLinearColor* Hovered = FindColor(Theme, Binding.HoveredFill);
+			const FLinearColor* Pressed = FindColor(Theme, Binding.PressedFill);
+			if (!Indicator && !Hovered && !Pressed) continue;
+			FCheckBoxStyle Style = CheckBox->GetWidgetStyle();
+			for (auto* Brush : {&Style.UncheckedImage, &Style.CheckedImage, &Style.UndeterminedImage})
+				TintBrush(*Brush, Indicator, nullptr);
+			for (auto* Brush : {&Style.UncheckedHoveredImage, &Style.CheckedHoveredImage, &Style.UndeterminedHoveredImage})
+				TintBrush(*Brush, Hovered, nullptr);
+			for (auto* Brush : {&Style.UncheckedPressedImage, &Style.CheckedPressedImage, &Style.UndeterminedPressedImage})
+				TintBrush(*Brush, Pressed, nullptr);
+			CheckBox->SetWidgetStyle(Style);
+		}
 		else if (Target->IsA<UButton>() || Target->IsA<UComboBoxString>())
 		{
 			const FLinearColor* Hovered = FindColor(Theme, Binding.HoveredFill);
 			const FLinearColor* Pressed = FindColor(Theme, Binding.PressedFill);
-			if (!Fill && !Outline && !Hovered && !Pressed) continue;
+			const FLinearColor* Indicator = FindColor(Theme, Binding.Indicator);
+			if (!Fill && !Outline && !Hovered && !Pressed && !Indicator) continue;
 			const auto TintButton = [&](FButtonStyle& Style)
 			{
 				TintBrush(Style.Normal, Fill, Outline);
@@ -145,12 +173,13 @@ void FPDUIChromeBindings::Apply(UUserWidget& Widget) const
 				FComboBoxStyle Style = Choice->GetWidgetStyle();
 				TintButton(Style.ComboButtonStyle.ButtonStyle);
 				TintBrush(Style.ComboButtonStyle.MenuBorderBrush, Fill, Outline);
+				TintBrush(Style.ComboButtonStyle.DownArrowImage, Indicator, nullptr);
 				Choice->SetWidgetStyle(Style);
 			}
 		}
 		else if (auto* Button = Cast<UPDButtonBase>(Target); Button && Binding.Button != EPDUIChromeButton::None)
 		{
-			Button->SetPresentationStyle(ResolveButton(*Button, Binding.Button));
+			Button->SetPresentationAppearance(Binding);
 		}
 	}
 }
