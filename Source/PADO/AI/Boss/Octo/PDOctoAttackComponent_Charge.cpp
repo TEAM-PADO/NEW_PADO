@@ -18,8 +18,6 @@
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
-#include "NiagaraFunctionLibrary.h"
-#include "NiagaraSystem.h"
 #include "TimerManager.h"
 
 namespace PDOctoChargeRules
@@ -523,8 +521,8 @@ void UPDOctoAttackComponent::PresentCharge(const float ElapsedSeconds)
 		{
 			const FVector Direction = GetStrikeDirection();
 			const FVector Front = Octo->GetActorLocation() + Direction * Octo->GetCapsuleComponent()->GetScaledCapsuleRadius();
-			UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, Config.ChargeWallFX, FindFXGround(Front),
-				FRotator(0.0f, Direction.Rotation().Yaw, 0.0f), FVector(Config.ChargeWallFXScale), true, true, ENCPoolMethod::AutoRelease, true);
+			SpawnFX(Config.ChargeWallFX, FindFXGround(Front),
+				FRotator(0.0f, Direction.Rotation().Yaw, 0.0f), Config.ChargeWallFXScale);
 		}
 		PlayClips(State.ChargeEnd == EPDOctoChargeEnd::Wall ? EClipSet::ChargeWall : EClipSet::ChargeStop, ElapsedSeconds, 1.0f);
 		return;

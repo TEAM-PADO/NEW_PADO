@@ -14,8 +14,6 @@
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
-#include "NiagaraFunctionLibrary.h"
-#include "NiagaraSystem.h"
 #include "TimerManager.h"
 
 namespace PDOctoLeapRules
@@ -322,9 +320,8 @@ void UPDOctoAttackComponent::PresentLeap(const float ElapsedSeconds)
 		const APDOcto* Octo = GetOcto();
 		if (State.LeapEnd == EPDOctoLeapEnd::Landed && Config.LeapLandFX && Octo && ElapsedSeconds < PDOctoLeapRules::LateFXSeconds)
 		{
-			UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, Config.LeapLandFX, FindFXGround(Octo->GetActorLocation()),
-				FRotator(0.0f, GetStrikeDirection().Rotation().Yaw, 0.0f), FVector(Config.LeapLandFXScale), true, true,
-				ENCPoolMethod::AutoRelease, true);
+			SpawnFX(Config.LeapLandFX, FindFXGround(Octo->GetActorLocation()),
+				FRotator(0.0f, GetStrikeDirection().Rotation().Yaw, 0.0f), Config.LeapLandFXScale);
 		}
 		PlayClips(State.LeapEnd == EPDOctoLeapEnd::Landed ? EClipSet::LeapLand : EClipSet::LeapFail, ElapsedSeconds, 1.0f);
 		return;

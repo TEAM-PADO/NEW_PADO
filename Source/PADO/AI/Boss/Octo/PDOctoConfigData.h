@@ -11,7 +11,7 @@
 #include "PDOctoConfigData.generated.h"
 
 class UAnimSequenceBase;
-class UNiagaraSystem;
+class UFXSystemAsset;
 
 UCLASS(BlueprintType)
 class PADO_API UPDOctoConfigData : public UDataAsset
@@ -116,21 +116,21 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category="Melee|Animation")
 	FName MeleeAnimSlot = TEXT("DefaultSlot");
 
-	// ---- 근접 FX(연출 전용, 판정과 무관). 데디케이티드 서버는 띄우지 않는다. ----
+	// ---- 근접 FX(연출 전용, 판정과 무관). 데디케이티드 서버는 띄우지 않는다. FX 항목은 나이아가라·Cascade(파티클 시스템) 둘 다 넣을 수 있다. ----
 
 	/** 1·2타 휘두르는 순간 손(동작의 StrikeBone) 위치에 띄운다. */
 	UPROPERTY(EditDefaultsOnly, Category="Melee|FX")
-	TObjectPtr<UNiagaraSystem> MeleeStrikeFX;
+	TObjectPtr<UFXSystemAsset> MeleeStrikeFX;
 	UPROPERTY(EditDefaultsOnly, Category="Melee|FX", meta=(ClampMin="0.01"))
 	float MeleeStrikeFXScale = 1.0f;
 	/** 마무리 판정 순간 원 중심 바닥에 띄운다(균열·눌린 자국). 방향은 고정 방향이다. */
 	UPROPERTY(EditDefaultsOnly, Category="Melee|FX")
-	TObjectPtr<UNiagaraSystem> MeleeFinisherCenterFX;
+	TObjectPtr<UFXSystemAsset> MeleeFinisherCenterFX;
 	UPROPERTY(EditDefaultsOnly, Category="Melee|FX", meta=(ClampMin="0.01"))
 	float MeleeFinisherCenterFXScale = 1.0f;
 	/** 마무리 판정 순간 원 테두리 바닥에 같은 간격으로 여러 개 띄운다(흙먼지). 각 FX는 원 바깥쪽을 본다. */
 	UPROPERTY(EditDefaultsOnly, Category="Melee|FX")
-	TObjectPtr<UNiagaraSystem> MeleeFinisherEdgeFX;
+	TObjectPtr<UFXSystemAsset> MeleeFinisherEdgeFX;
 	UPROPERTY(EditDefaultsOnly, Category="Melee|FX", meta=(ClampMin="0.01"))
 	float MeleeFinisherEdgeFXScale = 1.0f;
 	/** 테두리 FX 개수. */
@@ -217,7 +217,7 @@ public:
 
 	/** 벽 충돌 순간 옥토 정면 바닥(캡슐 앞)에 띄운다(연출 전용, 데디케이티드 서버 제외). 전조·구르기·멈춤 FX는 추후 추가. */
 	UPROPERTY(EditDefaultsOnly, Category="Charge|FX")
-	TObjectPtr<UNiagaraSystem> ChargeWallFX;
+	TObjectPtr<UFXSystemAsset> ChargeWallFX;
 	UPROPERTY(EditDefaultsOnly, Category="Charge|FX", meta=(ClampMin="0.01"))
 	float ChargeWallFXScale = 1.0f;
 
@@ -284,7 +284,7 @@ public:
 
 	/** 착지 성공 순간 옥토 발밑 바닥에 띄운다(연출 전용, 데디케이티드 서버 제외). 이륙·비행 FX와 착지점 예고는 추후 추가. */
 	UPROPERTY(EditDefaultsOnly, Category="Leap|FX")
-	TObjectPtr<UNiagaraSystem> LeapLandFX;
+	TObjectPtr<UFXSystemAsset> LeapLandFX;
 	UPROPERTY(EditDefaultsOnly, Category="Leap|FX", meta=(ClampMin="0.01"))
 	float LeapLandFXScale = 1.0f;
 

@@ -22,6 +22,7 @@ class APDOcto;
 class UAnimInstance;
 class UAnimMontage;
 class UAnimSequenceBase;
+class UFXSystemAsset;
 class UPDOctoConfigData;
 
 UCLASS(ClassGroup=(PADO), meta=(BlueprintSpawnableComponent))
@@ -213,6 +214,11 @@ private:
 	void SpawnStrikeFX(uint8 AttackId, uint8 Step);
 	/** FX를 놓을 바닥(Point 아래, 없으면 옥토 발밑 높이). 연출 전용. */
 	FVector FindFXGround(FVector Point) const;
+	/**
+	 * FX 하나를 띄운다(연출 전용). 나이아가라는 나이아가라로, Cascade(파티클 시스템)는 원본 그대로 띄운다.
+	 * 둘 다 풀에서 가져와 끝나면 자동으로 돌려준다. 다른 종류이거나 비어 있으면 아무것도 하지 않는다.
+	 */
+	void SpawnFX(UFXSystemAsset* System, const FVector& Location, const FRotator& Rotation, float Scale) const;
 	/** 구간 목록 동작 종류(돌진·도약). */
 	enum class EClipSet : uint8
 	{

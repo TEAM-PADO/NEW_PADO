@@ -16,9 +16,11 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/PlayerController.h"
+#include "Kismet/GameplayStatics.h"
 #include "Net/UnrealNetwork.h"
 #include "NiagaraFunctionLibrary.h"
 #include "NiagaraSystem.h"
+#include "Particles/ParticleSystem.h"
 #include "TimerManager.h"
 
 namespace PDOctoAttack
@@ -635,8 +637,7 @@ void UPDOctoAttackComponent::SpawnStrikeFX(const uint8 AttackId, const uint8 Ste
 		const FVector Location = Mesh && !Bone.IsNone() && Mesh->DoesSocketExist(Bone)
 			? Mesh->GetSocketLocation(Bone)
 			: Octo->GetActorLocation() + Direction * CapsuleRadius;
-		UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, Config.MeleeStrikeFX, Location, Facing,
-			FVector(Config.MeleeStrikeFXScale), true, true, ENCPoolMethod::AutoRelease, true);
+		SpawnFX(Config.MeleeStrikeFX, Location, Facing, Config.MeleeStrikeFXScale);
 		return;
 	}
 
@@ -645,8 +646,7 @@ void UPDOctoAttackComponent::SpawnStrikeFX(const uint8 AttackId, const uint8 Ste
 	const FVector Center = GetFinisherCenter();
 	if (Config.MeleeFinisherCenterFX)
 	{
-		UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, Config.MeleeFinisherCenterFX, ToGround(Center), Facing,
-			FVector(Config.MeleeFinisherCenterFXScale), true, true, ENCPoolMethod::AutoRelease, true);
+		SpawnFX(Config.MeleeFinisherCenterFX, ToGround(Center), Facing, Config.MeleeFinisherCenterFXScale);
 	}
 	if (!Config.MeleeFinisherEdgeFX) return;
 	const int32 Count = FMath::Clamp(Config.MeleeFinisherEdgeFXCount, 1, 16);
@@ -656,8 +656,8 @@ void UPDOctoAttackComponent::SpawnStrikeFX(const uint8 AttackId, const uint8 Ste
 		// 고정 방향(정면)부터 같은 간격으로 돈다.
 		const float Yaw = Facing.Yaw + 360.0f * Index / Count;
 		const FVector Outward = FRotator(0.0f, Yaw, 0.0f).Vector();
-		UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, Config.MeleeFinisherEdgeFX, ToGround(Center + Outward * EdgeRadius),
-			FRotator(0.0f, Yaw, 0.0f), FVector(Config.MeleeFinisherEdgeFXScale), true, true, ENCPoolMethod::AutoRelease, true);
+		SpawnFX(Config.MeleeFinisherEdgeFX, ToGround(Center + Outward * EdgeRadius),
+			FRotator(0.0f, Yaw, 0.0f), Config.MeleeFinisherEdgeFXScale);
 	}
 }
 
@@ -677,6 +677,23 @@ FVector UPDOctoAttackComponent::FindFXGround(FVector Point) const
 	}
 	Point.Z -= HalfHeight;
 	return Point;
+}
+
+void UPDOctoAttackComponent::SpawnFX(UFXSystemAsset* System, const FVector& Location, const FRotator& Rotation, const float Scale) const
+{
+	UWorld* World = GetWorld();
+	if (!System || !World) return;
+	// 판정과 무관한 일회성 FX: 풀에서 가져와 끝나면 자동으로 돌려준다.
+	if (UNiagaraSystem* Niagara = Cast<UNiagaraSystem>(System))
+	{
+		UNiagaraFunctionLibrary::SpawnSystemAtLocation(World, Niagara, Location, Rotation, FVector(Scale), true, true,
+			ENCPoolMethod::AutoRelease, true);
+	}
+	else if (UParticleSystem* Cascade = Cast<UParticleSystem>(System))
+	{
+		UGameplayStatics::SpawnEmitterAtLocation(World, Cascade, Location, Rotation, FVector(Scale), true,
+			EPSCPoolMethod::AutoRelease, true);
+	}
 }
 
 void UPDOctoAttackComponent::GetChainedAnimTiming(const FPDOctoMeleeAnim& Anim, const float SegmentSeconds, const float ElapsedSeconds,
