@@ -341,6 +341,45 @@ bool FPDInventoryStashControlsTest::RunTest(const FString&)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDDepartureInventoryTest, "PADO.UI.Inventory.DepartureReview",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDDepartureInventoryTest::RunTest(const FString&)
+{
+	PDInventoryControlsTests::FContext Context;
+	const auto Class = GetDefault<UPDInventoryUISettings>()->InventoryScreenClass.LoadSynchronous();
+	if (!TestNotNull(TEXT("Inventory review uses the configured inventory screen"), Class)) return false;
+	auto* Screen = CreateWidget<UPDInventoryScreenWidget>(Context.Instance, Class);
+	const auto Slate = Screen->TakeWidget();
+	const auto Find = [Screen](const TCHAR* Name) { return Screen->GetWidgetFromName(Name); };
+	const auto* Header = Cast<UTextBlock>(Find(TEXT("InventoryTitle1080")));
+	const auto* PanelTitle = Cast<UTextBlock>(Find(TEXT("InventoryLoadoutTitle")));
+	const auto* Panel = Find(TEXT("InventoryLoadoutPanel"));
+	const auto* Bar = Find(TEXT("DepartureReviewBar"));
+	const auto* Ready = Cast<UPDButtonBase>(Find(TEXT("DepartureReadyButton")));
+	if (!TestTrue(TEXT("Inventory review widgets are authored"), Header && PanelTitle && Panel && Bar && Ready)) return false;
+	TestEqual(TEXT("Regular inventory has no review footer"), Bar->GetVisibility(), ESlateVisibility::Collapsed);
+	Screen->ConfigureDepartureReview(FSimpleDelegate());
+	Screen->SetDepartureReviewAction(FText::FromString(TEXT("준비")), true, FText::GetEmpty());
+	TestEqual(TEXT("The departure heading says inventory review"), Header->GetText().ToString(), FString(TEXT("인벤토리 확인")));
+	TestEqual(TEXT("The carried panel heading says inventory"), PanelTitle->GetText().ToString(), FString(TEXT("인벤토리")));
+	const auto Style = FPDUIChromeBindings::ResolveButton(*Ready, EPDUIChromeButton::StationPrimary);
+	TestTrue(TEXT("Ready uses the shared primary action style"), Style && Ready->GetStyle() == Style.GetDefaultObject());
+	if (!FApp::CanEverRender()) return true;
+	for (const FVector2D Size : {FVector2D(1280, 720), FVector2D(1920, 1080)})
+	{
+		const FString Name = FString::Printf(TEXT("DepartureInventory-%dx%d.png"), int32(Size.X), int32(Size.Y));
+		TestTrue(TEXT("Departure inventory captured"), PDInventoryControlsTests::Capture(Slate, *Name, Size));
+		const auto& PanelGeometry = Panel->GetCachedGeometry();
+		const auto& ButtonGeometry = Ready->GetCachedGeometry();
+		const FVector2D PanelBottomRight = PanelGeometry.LocalToAbsolute(PanelGeometry.GetLocalSize());
+		const FVector2D ButtonTopRight = ButtonGeometry.LocalToAbsolute(FVector2D(ButtonGeometry.GetLocalSize().X, 0));
+		TestTrue(TEXT("The ready button is below the panel with a visible gap"), ButtonTopRight.Y - PanelBottomRight.Y >= 8.0);
+		TestTrue(TEXT("The button and inventory panel align on the right"), FMath::IsNearlyEqual(ButtonTopRight.X, PanelBottomRight.X, 1.0));
+	}
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDInventoryQuantityDialogTest, "PADO.UI.Inventory.QuantityDialog",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 

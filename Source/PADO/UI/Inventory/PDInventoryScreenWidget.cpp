@@ -754,7 +754,7 @@ void UPDInventoryScreenWidget::ConfigureDepartureReview(FSimpleDelegate ReadyAct
 	DepartureReadyAction = MoveTemp(ReadyAction);
 	if (auto* Trash = GetWidgetFromName(TEXT("StationTrashButton"))) Trash->SetVisibility(ESlateVisibility::Collapsed);
 	if (auto* Bar = GetWidgetFromName(TEXT("DepartureReviewBar"))) Bar->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
-	if (auto* Title = Cast<UTextBlock>(GetWidgetFromName(TEXT("InventoryTitle1080")))) Title->SetText(INVTEXT("로드아웃 확인"));
+	if (auto* Title = Cast<UTextBlock>(GetWidgetFromName(TEXT("InventoryTitle1080")))) Title->SetText(INVTEXT("인벤토리 확인"));
 }
 
 void UPDInventoryScreenWidget::SetDepartureReviewAction(const FText& Label, bool bEnabled, const FText& Reason)
@@ -764,7 +764,11 @@ void UPDInventoryScreenWidget::SetDepartureReviewAction(const FText& Label, bool
 	{
 		Ready->SetButtonText(Label); Ready->SetIsEnabled(bEnabled); Ready->SetToolTipText(Reason);
 	}
-	if (auto* Hint = Cast<UTextBlock>(GetWidgetFromName(TEXT("DepartureReviewReason")))) Hint->SetText(Reason);
+	if (auto* Hint = Cast<UTextBlock>(GetWidgetFromName(TEXT("DepartureReviewReason"))))
+	{
+		Hint->SetText(Reason);
+		Hint->SetVisibility(Reason.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+	}
 }
 
 void UPDInventoryScreenWidget::NativeTick(const FGeometry& MyGeometry, const float DeltaTime)
