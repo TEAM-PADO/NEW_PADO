@@ -43,6 +43,10 @@ public:
 	const FPDOctoAttackState& GetAttackState() const { return State; }
 	/** 마지막으로 끝난 공격의 결과(서버). 태스크가 성공·실패를 고른다. */
 	EPDOctoAttackResult GetLastResult() const { return LastResult; }
+	/** 마지막으로 끝난 공격의 종류(서버, 패턴 선택의 연속 금지용). 끝난 공격이 없으면 None. */
+	EPDOctoAttackType GetLastAttackType() const { return LastAttackType; }
+	/** 마지막 공격이 끝난 월드 시각(서버, 공격 사이 휴식용). 끝난 공격이 없으면 음수. */
+	float GetLastAttackEndTime() const { return LastAttackEndTime; }
 
 	/**
 	 * 근접 시작 조건(서버, 가벼운 검사만): 공격 중이 아니고 재사용 대기가 끝났고,
@@ -113,6 +117,7 @@ protected:
 	friend class FPDOctoChargeTest;
 	friend class FPDOctoLeapTest;
 	friend class FPDOctoThrowTest;
+	friend class FPDOctoSelectionTest;
 #endif
 	virtual void BeginPlay() override;
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
@@ -302,6 +307,8 @@ private:
 
 	TWeakObjectPtr<AActor> AttackTarget;
 	EPDOctoAttackResult LastResult = EPDOctoAttackResult::None;
+	EPDOctoAttackType LastAttackType = EPDOctoAttackType::None;
+	float LastAttackEndTime = -1.0f;
 	/** 이 월드 시각 전에는 근접을 시작하지 않는다(재사용·재시도 대기). */
 	float NextMeleeTime = 0.0f;
 	FTimerHandle PhaseTimer;

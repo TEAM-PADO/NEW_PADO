@@ -101,35 +101,25 @@ EStateTreeRunStatus FPDOctoIdleTask::Tick(FStateTreeExecutionContext& Context, c
 void FPDOctoChaseTask::Begin(APDOctoAIController& Controller, FInstanceDataType& Data)
 {
 	Data = FInstanceDataType();
+	Controller.ClearSelectedAttack();
 }
 
 EStateTreeRunStatus FPDOctoChaseTask::Step(APDOctoAIController& Controller, FInstanceDataType& Data, const float StepSeconds)
 {
 	const UPDOctoConfigData& Config = Controller.GetConfig();
-	AActor* Target = Controller.GetCurrentTarget();
-	// 무효 표적(기절·사망·탈출·구역 이탈)이거나 가려졌으면 보이는 다른 유효 플레이어로 바꾼다.
-	// 1단계 표적 규칙은 가장 가까운 플레이어다(최근 공격자·유지 시간 규칙은 다인전 단계에서 더한다).
-	const bool bTargetVisible = Controller.HasCombatTarget() && Controller.GetVisibleTargets().Contains(Target);
-	if (!bTargetVisible)
+	// 공격 사이의 표적 갱신(D10): 유지시간 동안은 현재 표적, 지났거나 무효·가려지면 점수(최근 피해·근접 위협·거리)로 다시 고른다.
+	AActor* Target = Controller.UpdateCombatTarget();
+	if (!Target)
 	{
-		if (AActor* Next = Controller.SelectNearestVisible())
-		{
-			Controller.SetCurrentTarget(Next);
-			Target = Next;
-		}
-		else
-		{
-			// 마지막 목격 위치(마지막으로 본 순간의 위치)부터 수색한다.
-			Controller.GetTargetSensing()->MarkTargetLost();
-			Controller.StopOwnMove();
-			Controller.ClearTarget();
-			return EStateTreeRunStatus::Succeeded;
-		}
+		// 보이는 유효 플레이어가 없다: 마지막 목격 위치(마지막으로 본 순간의 위치)부터 수색한다.
+		Controller.ClearSelectedAttack();
+		Controller.GetTargetSensing()->MarkTargetLost();
+		Controller.StopOwnMove();
+		Controller.ClearTarget();
+		return EStateTreeRunStatus::Succeeded;
 	}
-	else
-	{
-		Controller.SetCurrentTarget(Target);
-	}
+	// 패턴 선택(D10). 고른 공격은 Octo Selected Attack 조건이 그 공격 상태로 보낸다. 없으면 계속 추격한다.
+	Controller.UpdateSelectedAttack();
 
 	const APDOcto* Octo = Controller.GetOcto();
 	// 표면 거리 기준이다(액터 추적 이동의 도착 거리와 같은 기준). 몸이 커져도 정지 간격이 유지된다.
@@ -202,8 +192,8 @@ void FPDOctoSearchTask::Begin(APDOctoAIController& Controller, FInstanceDataType
 
 EStateTreeRunStatus FPDOctoSearchTask::Step(APDOctoAIController& Controller, FInstanceDataType& Data, const float StepSeconds)
 {
-	// 보이는 유효 플레이어가 먼저, 없으면 유효 피격의 공격자. 표적이 생기면 Octo Has Target 조건이 추격으로 보낸다.
-	AActor* Found = Controller.SelectNearestVisible();
+	// 보이는 유효 플레이어(표적 점수가 가장 높은 대상)가 먼저, 없으면 유효 피격의 공격자. 표적이 생기면 Octo Has Target 조건이 추격으로 보낸다.
+	AActor* Found = Controller.SelectBestTarget();
 	if (!Found) Found = Controller.ConsumePendingAttacker();
 	if (Found)
 	{
@@ -332,6 +322,7 @@ bool FPDOctoMeleeTask::Begin(APDOctoAIController& Controller)
 {
 	// 추격 이동을 멈추고 근접을 시작한다. 진행·판정·타이머는 공격 컴포넌트가 맡는다.
 	Controller.StopOwnMove();
+	Controller.ClearSelectedAttack();
 	UPDOctoAttackComponent* Attack = Controller.GetOcto()->GetAttack();
 	if (!Attack) return false;
 	// 돌진 정상 종료 뒤 예약된 연계 대상이 있으면 그 대상을 표적·주시로 삼는다(공격 사이의 표적 변경, D07·D10).
@@ -350,6 +341,7 @@ bool FPDOctoChargeTask::Begin(APDOctoAIController& Controller)
 {
 	// 추격 이동을 멈추고 현재 표적에게 돌진을 시작한다. 진행·이동·판정은 공격 컴포넌트가 맡는다.
 	Controller.StopOwnMove();
+	Controller.ClearSelectedAttack();
 	UPDOctoAttackComponent* Attack = Controller.GetOcto()->GetAttack();
 	return Attack && Controller.HasCombatTarget() && Attack->StartCharge(Controller.GetCurrentTarget());
 }
@@ -406,6 +398,7 @@ bool FPDOctoLeapTask::Begin(APDOctoAIController& Controller)
 {
 	// 추격 이동을 멈추고 현재 표적에게 도약을 시작한다. 진행·비행·판정은 공격 컴포넌트가 맡는다.
 	Controller.StopOwnMove();
+	Controller.ClearSelectedAttack();
 	UPDOctoAttackComponent* Attack = Controller.GetOcto()->GetAttack();
 	return Attack && Controller.HasCombatTarget() && Attack->StartLeap(Controller.GetCurrentTarget());
 }
@@ -461,6 +454,7 @@ bool FPDOctoThrowTask::Begin(APDOctoAIController& Controller)
 {
 	// 추격 이동을 멈추고 현재 표적에게 투척을 시작한다. 진행·돌·판정은 공격 컴포넌트가 맡는다.
 	Controller.StopOwnMove();
+	Controller.ClearSelectedAttack();
 	UPDOctoAttackComponent* Attack = Controller.GetOcto()->GetAttack();
 	return Attack && Controller.HasCombatTarget() && Attack->StartThrow(Controller.GetCurrentTarget());
 }
@@ -569,4 +563,15 @@ bool FPDOctoHasTargetCondition::TestCondition(FStateTreeExecutionContext& Contex
 {
 	const APDOctoAIController* Controller = Cast<APDOctoAIController>(Context.GetOwner());
 	return Controller && !Controller->IsStopped() && Controller->HasCombatTarget();
+}
+
+bool FPDOctoSelectedAttackCondition::Test(const APDOctoAIController& Controller, const EPDOctoAttackType AttackType)
+{
+	return !Controller.IsStopped() && AttackType != EPDOctoAttackType::None && Controller.GetSelectedAttack() == AttackType;
+}
+
+bool FPDOctoSelectedAttackCondition::TestCondition(FStateTreeExecutionContext& Context) const
+{
+	const APDOctoAIController* Controller = Cast<APDOctoAIController>(Context.GetOwner());
+	return Controller && Test(*Controller, AttackType);
 }

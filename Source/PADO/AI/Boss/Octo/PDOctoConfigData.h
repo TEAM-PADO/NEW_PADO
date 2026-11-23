@@ -1,7 +1,7 @@
 // 포함 기능
 // - 옥토 전용 조절 수치(DA_OctoConfig). 옥토 BP가 참조하고, 판단·이동이 같은 값을 읽는다.
 // - 인원별 HP·귀환 회복·헤드샷·낙하 피해 등 기존 보스 설정은 여기에 두지 않는다(기존 BP 속성).
-// - 1단계: 판단 주기·발견·추격·수색·귀환. 2단계: 근접(전조·고정·연타·회복·범위·피해·넉백·동작·FX). 3단계: 돌진·연계 근접. 4단계: 도약. 5단계: 돌 투척. 나머지 패턴·페이즈는 해당 단계에서 추가한다.
+// - 1단계: 판단 주기·발견·추격·수색·귀환. 2단계: 근접(전조·고정·연타·회복·범위·피해·넉백·동작·FX). 3단계: 돌진·연계 근접. 4단계: 도약. 5단계: 돌 투척. 6단계: 다인전 표적·패턴 선택. 페이즈는 해당 단계에서 추가한다.
 // - 공유 설정만 담는다. 현재 표적·쿨타임 같은 개체별 상태는 저장하지 않는다.
 #pragma once
 
@@ -41,6 +41,37 @@ public:
 	/** 교전 중 시야 한계. 지각 반경도 이 값과 발견 거리 중 큰 값으로 맞춘다. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Target", meta=(ClampMin="0.0", Units="cm"))
 	float CombatSightRange = 6000.0f;
+
+	// ---- 다인전 표적(D10): 공격 사이에 보이는 유효 플레이어 중 점수가 가장 높은 대상. 점수 = 최근 피해 + 근접 위협 + 거리. ----
+	/** 표적을 고른 뒤 이 시간 동안은 점수가 더 높은 대상이 생겨도 바꾸지 않는다. 표적이 무효·가려지면 바로 바꾼다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Target", meta=(ClampMin="0.0", Units="s"))
+	float TargetHoldSeconds = 4.0f;
+	/** 최근 피해로 셀 시간. 이 시간 안에 옥토에게 준 누적 피해량을 본다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Target", meta=(ClampMin="0.1", Units="s"))
+	float RecentDamageWindowSeconds = 5.0f;
+	/** 최근 피해 점수의 최대치. 후보 중 최근 피해가 가장 많은 대상이 이 점수를 받고, 나머지는 피해량 비율만큼 받는다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Target", meta=(ClampMin="0.0"))
+	float TargetRecentDamageScore = 3.0f;
+	/** 근접 위협 점수. 표면 거리가 근접 시작 거리(MeleeStartRange) 안이면 받는다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Target", meta=(ClampMin="0.0"))
+	float TargetMeleeThreatScore = 2.0f;
+	/** 거리 점수의 최대치. 붙어 있으면 이 점수, 교전 시야 한계(CombatSightRange)에서 0이다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Target", meta=(ClampMin="0.0"))
+	float TargetDistanceScore = 1.0f;
+
+	// ---- 패턴 선택(D10): 근접 가능하면 근접, 아니면 시작 가능한 돌진·도약·투척 중 가중치 무작위(직전 패턴 제외, 그것뿐이면 허용). ----
+	/** 공격이 끝난 뒤 다음 공격을 고르기 전 쉬는 시간(추격만 한다). 돌진 뒤 연계 근접에는 적용하지 않는다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Selection", meta=(ClampMin="0.0", Units="s"))
+	float AttackRestSeconds = 0.5f;
+	/** 돌진 선택 가중치. 0이면 고르지 않는다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Selection", meta=(ClampMin="0.0"))
+	float ChargeWeight = 1.0f;
+	/** 도약 선택 가중치. 0이면 고르지 않는다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Selection", meta=(ClampMin="0.0"))
+	float LeapWeight = 1.0f;
+	/** 돌 투척 선택 가중치(공격 시간이 길어 낮게 둔다). 0이면 고르지 않는다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Selection", meta=(ClampMin="0.0"))
+	float ThrowWeight = 0.7f;
 
 	/**
 	 * 보이는 표적과 캡슐 표면 사이 수평 거리가 이 안이면 추격을 멈추고 주시한다. 추격 이동의 도착 거리도 같은 값이다.

@@ -1,6 +1,7 @@
 #include "PDOctoAIController.h"
 
 #include "PDOcto.h"
+#include "PDOctoAttackComponent.h"
 #include "PDOctoConfigData.h"
 #include "PADO/AI/Components/PDAISearchSweepComponent.h"
 #include "PADO/AI/Components/PDAITargetSensingComponent.h"
@@ -216,6 +217,8 @@ void APDOctoAIController::SetCurrentTarget(AActor* Target)
 	TargetSensing->RememberVisibleTarget(*Target);
 	if (CurrentTarget.Get() == Target) return;
 	CurrentTarget = Target;
+	// 새 표적은 유지시간 동안 다른 대상으로 바꾸지 않는다(무효·가려짐 제외).
+	TargetChosenTime = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.0;
 	SetFocus(Target);
 }
 
@@ -223,6 +226,147 @@ void APDOctoAIController::ClearTarget()
 {
 	CurrentTarget.Reset();
 	ClearFocus(EAIFocusPriority::Gameplay);
+}
+
+AActor* APDOctoAIController::UpdateCombatTarget()
+{
+	AActor* Current = CurrentTarget.Get();
+	const bool bCurrentUsable = HasCombatTarget() && GetVisibleTargets().Contains(Current);
+	if (bCurrentUsable && !IsTargetHoldOver())
+	{
+		SetCurrentTarget(Current);
+		return Current;
+	}
+	// 유지시간이 지났거나 표적이 무효·가려졌다: 점수로 다시 고른다(같은 대상이면 유지).
+	AActor* Best = SelectBestTarget();
+	if (!Best) return nullptr;
+	SetCurrentTarget(Best);
+	return Best;
+}
+
+AActor* APDOctoAIController::SelectBestTarget()
+{
+	if (!Octo.IsValid()) return nullptr;
+	const TArray<AActor*>& Visible = GetVisibleTargets();
+	float MaxRecentDamage = 0.0f;
+	for (const AActor* Candidate : Visible) MaxRecentDamage = FMath::Max(MaxRecentDamage, GetRecentDamage(Candidate));
+	AActor* Best = nullptr;
+	float BestScore = 0.0f;
+	float BestDistance = 0.0f;
+	for (AActor* Candidate : Visible)
+	{
+		if (!IsEligibleTarget(Candidate)) continue;
+		const float Score = ScoreTarget(*Candidate, MaxRecentDamage);
+		const float Distance = Octo->GetSurfaceDistance2D(*Candidate);
+		bool bBetter = !Best || Score > BestScore + KINDA_SMALL_NUMBER;
+		if (Best && FMath::IsNearlyEqual(Score, BestScore, KINDA_SMALL_NUMBER))
+		{
+			// 같은 점수: 현재 표적을 유지하고, 그다음 가까운 대상.
+			const AActor* Current = CurrentTarget.Get();
+			bBetter = Candidate == Current || (Best != Current && Distance < BestDistance);
+		}
+		if (!bBetter) continue;
+		Best = Candidate;
+		BestScore = Score;
+		BestDistance = Distance;
+	}
+	return Best;
+}
+
+float APDOctoAIController::ScoreTarget(const AActor& Candidate, const float MaxRecentDamage) const
+{
+	if (!Octo.IsValid()) return 0.0f;
+	const UPDOctoConfigData& Config = GetConfig();
+	const float Distance = Octo->GetSurfaceDistance2D(Candidate);
+	float Score = Config.TargetDistanceScore * (1.0f - FMath::Clamp(Distance / FMath::Max(Config.CombatSightRange, 1.0f), 0.0f, 1.0f));
+	if (Distance <= Config.MeleeStartRange) Score += Config.TargetMeleeThreatScore;
+	if (MaxRecentDamage > KINDA_SMALL_NUMBER) Score += Config.TargetRecentDamageScore * GetRecentDamage(&Candidate) / MaxRecentDamage;
+	return Score;
+}
+
+float APDOctoAIController::GetRecentDamage(const AActor* Attacker) const
+{
+	const UWorld* World = GetWorld();
+	if (!Attacker || !World) return 0.0f;
+	const double Oldest = World->GetTimeSeconds() - GetConfig().RecentDamageWindowSeconds;
+	float Total = 0.0f;
+	for (const FRecentDamage& Record : RecentDamage)
+	{
+		if (Record.Time >= Oldest && Record.Attacker.Get() == Attacker) Total += Record.Damage;
+	}
+	return Total;
+}
+
+bool APDOctoAIController::IsTargetHoldOver() const
+{
+	const UWorld* World = GetWorld();
+	return !World || World->GetTimeSeconds() - TargetChosenTime >= GetConfig().TargetHoldSeconds;
+}
+
+// ---------------------------------------------------------------------------
+// 패턴 선택
+
+EPDOctoAttackType APDOctoAIController::ChooseAttack(const float Roll) const
+{
+	const APDOcto* Boss = Octo.Get();
+	const UPDOctoAttackComponent* Attack = Boss ? Boss->GetAttack() : nullptr;
+	const UWorld* World = GetWorld();
+	if (!Attack || !World || bStopped || Attack->IsAttacking() || !HasCombatTarget()) return EPDOctoAttackType::None;
+	const UPDOctoConfigData& Config = GetConfig();
+	// 공격 사이 휴식: 끝난 직후에는 추격만 한다(돌진 뒤 연계 근접은 이 선택을 거치지 않는다).
+	if (Attack->GetLastAttackEndTime() >= 0.0f && World->GetTimeSeconds() < Attack->GetLastAttackEndTime() + Config.AttackRestSeconds)
+	{
+		return EPDOctoAttackType::None;
+	}
+	const AActor* Target = CurrentTarget.Get();
+	const auto CanStart = [&](const EPDOctoAttackType Type)
+	{
+#if WITH_DEV_AUTOMATION_TESTS
+		if (bUseAttackAvailabilityForTests) return AttackAvailabilityForTests.Contains(Type);
+#endif
+		switch (Type)
+		{
+		case EPDOctoAttackType::Melee: return Attack->CanStartMelee(Target);
+		case EPDOctoAttackType::Charge: return Attack->CanStartCharge(Target);
+		case EPDOctoAttackType::Leap: return Attack->CanStartLeap(Target);
+		case EPDOctoAttackType::Throw: return Attack->CanStartThrow(Target);
+		default: return false;
+		}
+	};
+	// 근거리는 근접 우선(가중치 추첨 없음, 연속 금지 없음).
+	if (CanStart(EPDOctoAttackType::Melee)) return EPDOctoAttackType::Melee;
+
+	struct FOption
+	{
+		EPDOctoAttackType Type;
+		float Weight;
+	};
+	TArray<FOption, TInlineAllocator<3>> Options;
+	// 가중치가 0이면 시작 조건(경로 검사 포함)도 보지 않는다.
+	if (Config.ChargeWeight > 0.0f && CanStart(EPDOctoAttackType::Charge)) Options.Add({EPDOctoAttackType::Charge, Config.ChargeWeight});
+	if (Config.LeapWeight > 0.0f && CanStart(EPDOctoAttackType::Leap)) Options.Add({EPDOctoAttackType::Leap, Config.LeapWeight});
+	if (Config.ThrowWeight > 0.0f && CanStart(EPDOctoAttackType::Throw)) Options.Add({EPDOctoAttackType::Throw, Config.ThrowWeight});
+	// 같은 패턴은 연속으로 고르지 않는다. 그것밖에 없으면 허용한다.
+	if (Options.Num() > 1)
+	{
+		const EPDOctoAttackType Last = Attack->GetLastAttackType();
+		Options.RemoveAll([Last](const FOption& Option) { return Option.Type == Last; });
+	}
+	float Total = 0.0f;
+	for (const FOption& Option : Options) Total += Option.Weight;
+	if (Total <= 0.0f) return EPDOctoAttackType::None;
+	float Pick = FMath::Clamp(Roll, 0.0f, 1.0f) * Total;
+	for (const FOption& Option : Options)
+	{
+		if (Pick < Option.Weight) return Option.Type;
+		Pick -= Option.Weight;
+	}
+	return Options.Last().Type;
+}
+
+void APDOctoAIController::UpdateSelectedAttack()
+{
+	SelectedAttack = ChooseAttack(FMath::FRand());
 }
 
 // ---------------------------------------------------------------------------
@@ -298,10 +442,15 @@ void APDOctoAIController::HandleDamaged(const FPDDamageEvent& Event)
 	const APlayerState* InstigatorState = Cast<APlayerState>(Event.Instigator);
 	AActor* Attacker = InstigatorState ? InstigatorState->GetPawn() : Event.Instigator;
 	if (!IsEligibleTarget(Attacker) && Event.EffectCauser) Attacker = Event.EffectCauser->GetOwner();
-	// 구역 밖에서 쏜 플레이어는 교전 단서가 아니다. 최신 유효 공격자만 남긴다(피해량·횟수 누적 없음).
+	// 구역 밖에서 쏜 플레이어는 교전 단서·표적 점수에 넣지 않는다. 교전 단서는 최신 유효 공격자만 남긴다.
 	if (!IsEligibleTarget(Attacker)) return;
+	const double Now = GetWorld()->GetTimeSeconds();
 	PendingAttacker = Attacker;
-	PendingAttackerTime = GetWorld()->GetTimeSeconds();
+	PendingAttackerTime = Now;
+	// 표적 점수의 최근 피해: 시간 창이 지난 기록은 지우고 이번 피해를 더한다(보이지 않는 공격자도 기록해 두고, 보이면 점수에 반영).
+	const double Oldest = Now - GetConfig().RecentDamageWindowSeconds;
+	RecentDamage.RemoveAll([Oldest](const FRecentDamage& Record) { return Record.Time < Oldest || !Record.Attacker.IsValid(); });
+	RecentDamage.Add({Attacker, Now, Event.Damage});
 }
 
 void APDOctoAIController::HandleBossDied(APDBossCharacterBase* DeadBoss)
@@ -329,6 +478,8 @@ void APDOctoAIController::StopBehavior()
 	DamagedHandle.Reset();
 	ClearEngageClues();
 	ClearTarget();
+	RecentDamage.Reset();
+	SelectedAttack = EPDOctoAttackType::None;
 	TargetSensing->ClearLastSeen();
 	MoveGoalActor.Reset();
 	ActiveMoveRequestID = FAIRequestID::InvalidRequest;

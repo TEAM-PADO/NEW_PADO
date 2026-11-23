@@ -229,6 +229,12 @@ void UPDOctoAttackComponent::Finish(const EPDOctoAttackResult Result)
 	if (State.Type == EPDOctoAttackType::Charge) NextChargeTime = Now + Config.ChargeCooldownSeconds;
 	if (State.Type == EPDOctoAttackType::Leap) NextLeapTime = Now + Config.LeapCooldownSeconds;
 	if (State.Type == EPDOctoAttackType::Throw) NextThrowTime = Now + Config.ThrowCooldownSeconds;
+	// 패턴 선택(연속 금지·공격 사이 휴식)이 읽는다.
+	if (State.Type != EPDOctoAttackType::None)
+	{
+		LastAttackType = State.Type;
+		LastAttackEndTime = Now;
+	}
 	// 이번 투척의 돌 목록만 비운다. 날아가는 돌·꽂힌 돌은 그대로 두고(정리는 ClearRocks), 목록은 AllRocks에 남는다.
 	ThrowRocks.Reset();
 	bHasThrowGoal = false;
