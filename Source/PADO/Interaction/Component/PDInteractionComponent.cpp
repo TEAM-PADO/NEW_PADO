@@ -109,7 +109,28 @@ bool UPDInteractionComponent::FindInteractionTarget(
 	// 높이에서 수평으로 나가는 동안 바닥의 아이템은 그보다 한참 아래에 있어서
 	// 스쳐 지나간다. 그래서 시선에 걸린 것이 없으면 가장 가까운 후보를 고른다.
 	return FindAimedTarget(*World, BaseContext, OutTarget, OutAimedComponent) ||
-		FindNearestTarget(*World, BaseContext, OutTarget, OutAimedComponent);
+		FindNearestTarget(*World, InteractionReach, true,
+			[this, &BaseContext](AActor* Candidate, UPrimitiveComponent* Component)
+			{
+				FPDInteractionContextStruct Context = BaseContext;
+				Context.AimedComponent = Component;
+				return ResolveInteractable(Candidate, Context) != nullptr;
+			}, OutTarget, OutAimedComponent);
+}
+
+bool UPDInteractionComponent::FindInteractionPreviewTarget(float PreviewReach,
+	TFunctionRef<bool(AActor*, UPrimitiveComponent*)> AcceptTarget, AActor*& OutTarget) const
+{
+	OutTarget = nullptr;
+	const UWorld* World = GetWorld();
+	if (!World || !GetOwner() || !IsOwnerAbleToInteract() || !FMath::IsFinite(PreviewReach) ||
+		!FMath::IsFinite(InteractionReach) || InteractionReach <= 0.f || PreviewReach <= InteractionReach)
+	{
+		return false;
+	}
+
+	UPrimitiveComponent* Component = nullptr;
+	return FindNearestTarget(*World, PreviewReach, false, AcceptTarget, OutTarget, Component);
 }
 
 float UPDInteractionComponent::GetDistanceToTarget(const AActor* Target) const
@@ -234,7 +255,9 @@ bool UPDInteractionComponent::FindAimedTarget(
 
 bool UPDInteractionComponent::FindNearestTarget(
 	const UWorld& World,
-	const FPDInteractionContextStruct& BaseContext,
+	float Reach,
+	bool bIncludePawns,
+	TFunctionRef<bool(AActor*, UPrimitiveComponent*)> AcceptTarget,
 	AActor*& OutTarget,
 	UPrimitiveComponent*& OutAimedComponent) const
 {
@@ -246,21 +269,24 @@ bool UPDInteractionComponent::FindNearestTarget(
 		Owner->GetActorLocation(),
 		FQuat::Identity,
 		ECC_Visibility,
-		FCollisionShape::MakeSphere(InteractionReach),
+		FCollisionShape::MakeSphere(Reach),
 		QueryParams);
 
 	// Pawn 캡슐은 기본 프로필에서 Visibility를 무시한다. 빈사 동료는 그
 	// 설정을 바꾸지 않고 Pawn 객체 검사로도 찾는다. 유효성·거리·벽 검사는
 	// 대상의 HealthComponent가 판단한다.
-	TArray<FOverlapResult> PawnOverlaps;
-	World.OverlapMultiByObjectType(
-		PawnOverlaps,
-		Owner->GetActorLocation(),
-		FQuat::Identity,
-		FCollisionObjectQueryParams(ECC_Pawn),
-		FCollisionShape::MakeSphere(InteractionReach),
-		QueryParams);
-	Overlaps.Append(PawnOverlaps);
+	if (bIncludePawns)
+	{
+		TArray<FOverlapResult> PawnOverlaps;
+		World.OverlapMultiByObjectType(
+			PawnOverlaps,
+			Owner->GetActorLocation(),
+			FQuat::Identity,
+			FCollisionObjectQueryParams(ECC_Pawn),
+			FCollisionShape::MakeSphere(Reach),
+			QueryParams);
+		Overlaps.Append(PawnOverlaps);
+	}
 
 	// 한 대상의 여러 컴포넌트가 걸릴 수 있다. 컴포넌트 단위로 가장 가까운 것을 고른다.
 	float NearestDistance = TNumericLimits<float>::Max();
@@ -268,20 +294,18 @@ bool UPDInteractionComponent::FindNearestTarget(
 	{
 		AActor* Candidate = Overlap.GetActor();
 		UPrimitiveComponent* Component = Overlap.GetComponent();
-		if (!Component)
+		if (!Component || !IsValid(Candidate))
 		{
 			continue;
 		}
 
 		const float Distance = GetDistanceToComponent(*Component);
-		if (Distance > InteractionReach || Distance >= NearestDistance)
+		if (Distance > Reach || Distance >= NearestDistance)
 		{
 			continue;
 		}
 
-		FPDInteractionContextStruct Context = BaseContext;
-		Context.AimedComponent = Component;
-		if (ResolveInteractable(Candidate, Context))
+		if (AcceptTarget(Candidate, Component))
 		{
 			NearestDistance = Distance;
 			OutTarget = Candidate;

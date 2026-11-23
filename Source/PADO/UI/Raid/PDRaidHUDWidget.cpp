@@ -35,6 +35,8 @@ UPDRaidHUDWidget::UPDRaidHUDWidget(const FObjectInitializer& ObjectInitializer) 
 	GameMouseCaptureMode = EMouseCaptureMode::CapturePermanently_IncludingInitialMouseDown;
 	static ConstructorHelpers::FObjectFinder<UStringTable> Table(TEXT("/Game/PADO/UI/Localization/ST_RaidHUD.ST_RaidHUD"));
 	TextTable = Table.Object;
+	static ConstructorHelpers::FClassFinder<UUserWidget> DefaultLootPrompt(TEXT("/Game/PADO/UI/Raid/WBP_RaidLootPrompt"));
+	LootPromptLayoutClass = DefaultLootPrompt.Class;
 	// 선택한 일반·머리·막힘 음원을 기본값과 쿠킹 참조로 유지한다.
 	static ConstructorHelpers::FObjectFinder<USoundBase> DefaultHit(TEXT("/Game/PADO/Audio/HitFeedback/SW_Hit_Normal.SW_Hit_Normal"));
 	static ConstructorHelpers::FObjectFinder<USoundBase> DefaultHead(TEXT("/Game/PADO/Audio/HitFeedback/SW_Hit_Headshot.SW_Hit_Headshot"));
@@ -79,9 +81,16 @@ TSharedRef<SWidget> UPDRaidHUDWidget::RebuildWidget()
 		LootPrompt = WidgetTree->ConstructWidget<UPDInteractionPromptWidget>();
 		auto* PromptSlot = Canvas->AddChildToCanvas(LootPrompt);
 		PromptSlot->SetAutoSize(true);
-		PromptSlot->SetAlignment(FVector2D(.5f, 1.f));
 		PromptSlot->SetZOrder(20);
 		LootPrompt->SetVisibility(ESlateVisibility::Collapsed);
+	}
+	if (LootPromptLayoutClass)
+	{
+		LootPrompt->LayoutClass = LootPromptLayoutClass;
+	}
+	if (auto* PromptSlot = Cast<UCanvasPanelSlot>(LootPrompt->Slot))
+	{
+		PromptSlot->SetAlignment(FVector2D(.5f, .5f));
 	}
 	TSharedRef<SWidget> Slate = Super::RebuildWidget();
 	BindMemberRows();

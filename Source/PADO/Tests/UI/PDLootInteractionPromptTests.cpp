@@ -23,6 +23,7 @@
 #include "Inventory/Loot/PDLootContainerComponent.h"
 #include "Inventory/PDInventoryCommandComponent.h"
 #include "NPC/PDServiceNPC.h"
+#include "Components/Border.h"
 #include "Components/BoxComponent.h"
 #include "Components/CanvasPanelSlot.h"
 #include "Camera/CameraActor.h"
@@ -90,7 +91,13 @@ bool FPDLootInteractionPromptTest::RunTest(const FString&)
 	}
 	auto* HUD = Cast<UPDRaidHUDWidget>(UI->GetPrimaryLayout()->GetLayerStack(EPDUILayer::HUD)->GetActiveWidget());
 	if (!TestNotNull(TEXT("Common HUD owns the prompt"), HUD)) return false;
-	if (!TestNotNull(TEXT("Reuses NPC prompt widget"), HUD->LootPrompt.Get())) return false;
+	if (!TestNotNull(TEXT("Reuses the shared interaction prompt widget"), HUD->LootPrompt.Get())) return false;
+	if (!TestNotNull(TEXT("The raid layout binds a key inside the marker"), HUD->LootPrompt->LootKeyText.Get())) return false;
+	if (!TestNotNull(TEXT("The raid layout binds the name and action"),
+		HUD->LootPrompt->NameText && HUD->LootPrompt->ActionText ? HUD->LootPrompt->NameText.Get() : nullptr)) return false;
+	auto* Square = Cast<UBorder>(HUD->LootPrompt->LootKeyText->GetParent());
+	if (!TestNotNull(TEXT("The key is a child of the outline"), Square)) return false;
+	TestEqual(TEXT("The marker outline has a transparent interior"), Square->Background.TintColor.GetSpecifiedColor().A, 0.f);
 	FWidgetRenderer Renderer(false);
 	// 실제 화면처럼 같은 창과 렌더 대상을 유지하면서 갱신한다.
 	const TSharedRef<SVirtualWindow> RenderWindow = SNew(SVirtualWindow).Size(FVector2D(1280, 720));
@@ -113,9 +120,34 @@ bool FPDLootInteractionPromptTest::RunTest(const FString&)
 		FBufferArchive Bytes; const FString Folder = FPaths::ProjectSavedDir() / TEXT("LootPrompt"); IFileManager::Get().MakeDirectory(*Folder, true);
 		if (RenderTarget && FImageUtils::ExportRenderTarget2DAsPNG(RenderTarget, Bytes)) FFileHelper::SaveArrayToFile(Bytes, *(Folder / Name));
 	};
-	auto* Box = World->SpawnActor<APDLootBoxActor>(FVector(150, 0, 100), FRotator::ZeroRotator);
+	auto* Box = World->SpawnActor<APDLootBoxActor>(FVector(380, 0, 100), FRotator::ZeroRotator);
 	auto* BoxMesh = Box->FindComponentByClass<UStaticMeshComponent>();
 	BoxMesh->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"))); BoxMesh->SetWorldScale3D(FVector(.5f));
+	auto* Interaction = Pawn->GetInteractionComponent();
+	const auto Selected = [&]() { AActor* Target = nullptr; UPrimitiveComponent* Aimed = nullptr; Interaction->FindInteractionTarget(Target, Aimed); return Target; };
+	const auto IsPreview = [&](AActor* Target)
+	{
+		return HUD->LootPromptTarget.Get() == Target && HUD->LootPrompt->IsVisible() &&
+			!HUD->LootPrompt->IsPromptVisible() && !HUD->LootPrompt->LootKeyText->IsVisible() &&
+			HUD->LootPrompt->NameText->GetText().IsEmpty() && HUD->LootPrompt->ActionText->GetText().IsEmpty();
+	};
+	Refresh();
+	TestTrue(TEXT("A visible box in discovery range shows only the square"), IsPreview(Box));
+	TestNull(TEXT("Discovering a box does not make it the E target"), Selected());
+	auto* PromptSlot = CastChecked<UCanvasPanelSlot>(HUD->LootPrompt->Slot);
+	const FVector2D PreviewPosition = PromptSlot->GetPosition();
+	const FVector2D PreviewSize = HUD->LootPrompt->GetDesiredSize();
+	TestTrue(TEXT("The preview footprint is square"), PreviewSize.X > 0 && FMath::IsNearlyEqual(PreviewSize.X, PreviewSize.Y));
+	Capture(TEXT("LootPreview-720p.png"));
+	Pawn->SetActorLocation(FVector(170, 0, 100));
+	Refresh();
+	TestTrue(TEXT("Approaching enables E and details on the discovered box"), Selected() == Box &&
+		HUD->LootPrompt->IsPromptVisible() && HUD->LootPrompt->LootKeyText->IsVisible());
+	TestTrue(TEXT("The same square stays anchored when details appear"), PromptSlot->GetPosition().Equals(PreviewPosition) &&
+		HUD->LootPrompt->GetDesiredSize().Equals(PreviewSize));
+	Capture(TEXT("Box-720p.png"));
+	Pawn->SetActorLocation(FVector(0, 0, 100));
+	Box->SetActorLocation(FVector(150, 0, 100));
 	auto* Definition = PDItemTestUtils::MakeHeldItemDefinition(GetTransientPackage(), 0);
 	Definition->ItemId = FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Consumable.Heal")); Definition->DisplayName = FText::FromString(TEXT("회복 아이템"));
 	Definition->MaxStackSize = 10;
@@ -124,12 +156,11 @@ bool FPDLootInteractionPromptTest::RunTest(const FString&)
 	auto* Item = PDItemTestUtils::SpawnHeldItem(*World, *Definition);
 	if (!TestNotNull(TEXT("World item"), Item)) return false;
 	Item->SetActorLocation(FVector(160, 120, 100));
-	auto* Interaction = Pawn->GetInteractionComponent();
-	const auto Selected = [&]() { AActor* Target = nullptr; UPrimitiveComponent* Aimed = nullptr; Interaction->FindInteractionTarget(Target, Aimed); return Target; };
 	Refresh();
 	TestTrue(TEXT("Aimed box has precedence over other nearby loot"), Selected() == Box);
 	TestTrue(TEXT("Prompt belongs to the exact E target"), HUD->LootPromptTarget.Get() == Selected());
-	TestTrue(TEXT("Selected box shows the shared E card"), HUD->LootPrompt->IsPromptVisible());
+	TestTrue(TEXT("Selected box shows E inside the square"), HUD->LootPrompt->IsPromptVisible() &&
+		HUD->LootPrompt->LootKeyText->IsVisible() && HUD->LootPrompt->LootKeyText->GetText().EqualTo(EKeys::E.GetDisplayName()));
 	TestEqual(TEXT("Box name is visible on the card"), HUD->LootPrompt->NameText->GetText().ToString(), FString(TEXT("파밍 상자")));
 	TestEqual(TEXT("Box action is visible on the card"), HUD->LootPrompt->ActionText->GetText().ToString(), FString(TEXT("열기")));
 	UUserWidget* PromptDesign = CreateWidget<UUserWidget>(Controller, HUD->LootPrompt->LayoutClass);
@@ -145,7 +176,6 @@ bool FPDLootInteractionPromptTest::RunTest(const FString&)
 	TestTrue(TEXT("Shared card has a real font even when the theme leaves its font empty"), HUD->LootPrompt->ActionText->GetFont().HasValidFont());
 	const FVector2D PromptPosition = CastChecked<UCanvasPanelSlot>(HUD->LootPrompt->Slot)->GetPosition();
 	TestTrue(TEXT("Card follows the projected object rather than the viewport origin"), PromptPosition.X > 200.f && PromptPosition.Y > 100.f);
-	Capture(TEXT("Box-720p.png"));
 	TestTrue(TEXT("Existing E interaction opens that box"), Interaction->TryInteract());
 	auto* Commands = Controller->FindComponentByClass<UPDInventoryCommandComponent>();
 	TestTrue(TEXT("Server opened the displayed box"), Commands->GetOpenedContainer() == Box->GetLootContainer());
@@ -155,6 +185,10 @@ bool FPDLootInteractionPromptTest::RunTest(const FString&)
 	Refresh(); TestFalse(TEXT("Open windows hide the entire card"), HUD->LootPrompt->IsVisible());
 	UI->RemoveWidget(Window);
 	Box->SetActorLocation(FVector(5000, 0, 100));
+	Item->SetActorLocation(FVector(380, 120, 100));
+	Refresh();
+	TestTrue(TEXT("A distant ground item shows only the square"), IsPreview(Item));
+	Item->SetActorLocation(FVector(160, 120, 100));
 	Refresh();
 	TestTrue(TEXT("Nearby fallback chooses the item"), Selected() == Item);
 	TestTrue(TEXT("Only the newly selected item has a prompt"), HUD->LootPromptTarget.Get() == Item && HUD->LootPrompt->IsPromptVisible());
@@ -174,6 +208,11 @@ bool FPDLootInteractionPromptTest::RunTest(const FString&)
 	auto* Wall = World->SpawnActor<AActor>(); auto* WallBody = NewObject<UBoxComponent>(Wall);
 	Wall->SetRootComponent(WallBody); WallBody->SetBoxExtent(FVector(10, 1000, 1000)); WallBody->SetCollisionProfileName(TEXT("BlockAll")); WallBody->RegisterComponent(); Wall->SetActorLocation(FVector(80, 0, 100));
 	Refresh(); TestFalse(TEXT("Wall hides prompt"), HUD->LootPrompt->IsVisible());
+	Item->SetActorLocation(FVector(380, 120, 100));
+	Refresh(); TestFalse(TEXT("Wall hides the discovery square"), HUD->LootPrompt->IsVisible());
+	WallBody->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Refresh(); TestTrue(TEXT("The discovery square appears when the obstruction is cleared"), IsPreview(Item));
+	Item->SetActorLocation(FVector(160, 120, 100));
 	Wall->Destroy();
 	Camera->SetActorRotation(FRotator(0, 180, 0)); Controller->PlayerCameraManager->UpdateCamera(0.f);
 	Refresh(); TestFalse(TEXT("Offscreen item hides prompt"), HUD->LootPrompt->IsVisible());
@@ -186,7 +225,7 @@ bool FPDLootInteractionPromptTest::RunTest(const FString&)
 	Box->SetActorLocation(FVector(150, 0, 100));
 	Refresh(); TestTrue(TEXT("Remaining box prompt can return"), HUD->LootPrompt->IsVisible());
 	Pawn->SetActorLocation(FVector(5000, 0, 100));
-	Refresh(); TestFalse(TEXT("Moving out of reach clears prompt"), HUD->LootPrompt->IsVisible());
+	Refresh(); TestFalse(TEXT("Moving outside discovery range clears the prompt"), HUD->LootPrompt->IsVisible());
 	Pawn->SetActorLocation(FVector(0, 0, 100));
 	auto* NPC = World->SpawnActor<APDServiceNPC>(FVector(80, 0, 100), FRotator::ZeroRotator);
 	Refresh(); TestTrue(TEXT("NPC becomes actual E target"), Selected() == NPC);
@@ -201,6 +240,9 @@ bool FPDLootInteractionPromptTest::RunTest(const FString&)
 	Refresh();
 	TestTrue(TEXT("The corpse is the actual E target"), Selected() == CorpseBody);
 	TestFalse(TEXT("Empty corpse does not show a card"), HUD->LootPrompt->IsVisible());
+	CorpseBody->SetActorLocation(FVector(420, 0, 100));
+	Refresh();
+	TestFalse(TEXT("Empty corpse does not show a discovery square"), HUD->LootPrompt->IsVisible());
 	UPDItemCatalog* CorpseCatalog = NewObject<UPDItemCatalog>();
 	if (!TestTrue(TEXT("Corpse catalog configured"), CorpseCatalog->Initialize({Definition}, Error))) return false;
 	Corpse->SetCatalogOverride(CorpseCatalog);
@@ -208,6 +250,9 @@ bool FPDLootInteractionPromptTest::RunTest(const FString&)
 	if (!TestTrue(TEXT("One item is added to the corpse"),
 		CorpseContents.TryAddAll(CorpseItem, *CorpseCatalog) == EPDItemContainerResult::Success)) return false;
 	Corpse->ServerCommitContainer(MoveTemp(CorpseContents));
+	Refresh();
+	TestTrue(TEXT("A distant corpse with loot shows only the square"), IsPreview(CorpseBody));
+	CorpseBody->SetActorLocation(FVector(150, 0, 100));
 	Refresh();
 	TestTrue(TEXT("Lootable corpse uses the same card"), HUD->LootPromptTarget.Get() == CorpseBody && HUD->LootPrompt->IsPromptVisible());
 	TestEqual(TEXT("Corpse card uses the search action"), HUD->LootPrompt->ActionText->GetText().ToString(), FString(TEXT("조사")));
@@ -225,43 +270,61 @@ bool FPDLootInteractionPromptTest::RunTest(const FString&)
 	auto& AttackerAbilitySystem = *Attacker->GetPDAbilitySystemComponent();
 	TestTrue(TEXT("Damage without an attack origin is applied"), UPDGE_Damage::ApplyDamage(VictimAbilitySystem, VictimAbilitySystem, 1.f, nullptr));
 	TestTrue(TEXT("Unknown origin shows no directional indicator"), HUD->DamageDirections.IsEmpty());
+	TestTrue(TEXT("Unknown origin uses the fallback camera flash"), Controller->PlayerCameraManager->bEnableFading);
 	TestTrue(TEXT("Directed damage is applied in the same frame"), UPDGE_Damage::ApplyDamage(AttackerAbilitySystem, VictimAbilitySystem, 1.f, Attacker));
+	TestFalse(TEXT("A directional indicator clears the fallback flash in the same frame"), Controller->PlayerCameraManager->bEnableFading);
 	if (TestEqual(TEXT("Victim HUD receives one direction"), HUD->DamageDirections.Num(), 1))
 	{
 		TestTrue(TEXT("The recorded direction points back to the attack"), HUD->DamageDirections[0].WorldDirection.Equals(FVector2D(0, 1), .01));
 	}
 	UPDGE_Damage::ApplyDamage(AttackerAbilitySystem, VictimAbilitySystem, 1.f, Attacker);
 	TestEqual(TEXT("Multiple hits from the same side produce a single indicator"), HUD->DamageDirections.Num(), 1);
-	const auto CheckRenderedEdge = [&](bool bLeft)
+	const auto CheckRenderedDirection = [&](bool bLeft)
 	{
 		FImage Frame;
 		if (!TestTrue(TEXT("Directional HUD frame can be read"), FImageUtils::GetRenderTargetImage(RenderTarget, Frame) &&
 			Frame.Format == ERawImageFormat::BGRA8)) return;
 		const auto Pixels = Frame.AsBGRA8();
-		const int32 EdgeBand = Frame.SizeX / 16;
-		const auto CountRed = [&](int32 Start)
+		const int32 ShortSide = FMath::Min(Frame.SizeX, Frame.SizeY);
+		const FIntPoint Center(Frame.SizeX / 2, Frame.SizeY / 2);
+		const int32 InnerRadius = ShortSide * 7 / 100;
+		const int32 OuterRadius = ShortSide * 11 / 100;
+		const int32 HalfHeight = ShortSide / 29;
+		int32 MarkerPixels = 0;
+		int32 UnexpectedPixels = 0;
+		int32 TipDistance = 0;
+		int32 WingDistance = 0;
+		for (int32 Y = Center.Y - ShortSide / 12; Y < Center.Y + ShortSide / 12; ++Y)
 		{
-			int32 Count = 0;
-			for (int32 Y = Frame.SizeY * 2 / 5; Y < Frame.SizeY * 3 / 5; ++Y)
+			const int32 FromCenterLine = FMath::Abs(Y - Center.Y);
+			for (int32 X = 0; X < Frame.SizeX; ++X)
 			{
-				for (int32 X = Start; X < Start + EdgeBand; ++X)
+				const FColor& Pixel = Pixels[Y * Frame.SizeX + X];
+				if (Pixel.R <= 120 || Pixel.R <= Pixel.G * 2 || Pixel.R <= Pixel.B * 2) continue;
+				const int32 FromReticle = bLeft ? Center.X - X : X - Center.X;
+				if (FromReticle < InnerRadius || FromReticle > OuterRadius || FromCenterLine > HalfHeight)
 				{
-					const FColor& Pixel = Pixels[Y * Frame.SizeX + X];
-					if (Pixel.R > 120 && Pixel.R > Pixel.G * 2 && Pixel.R > Pixel.B * 2) ++Count;
+					++UnexpectedPixels;
+					continue;
 				}
+				++MarkerPixels;
+				if (FromCenterLine <= ShortSide / 240) TipDistance = FMath::Max(TipDistance, FromReticle);
+				if (FromCenterLine >= ShortSide / 60) WingDistance = FMath::Max(WingDistance, FromReticle);
 			}
-			return Count;
-		};
-		const int32 RightStart = Frame.SizeX - EdgeBand;
-		TestTrue(TEXT("Red damage arc renders at the camera-relative edge"), CountRed(bLeft ? 0 : RightStart) > 16);
-		TestEqual(TEXT("The opposite edge stays clear"), CountRed(bLeft ? RightStart : 0), 0);
+		}
+		TestTrue(TEXT("Red damage marker renders beside the reticle on the camera-relative side"), MarkerPixels > 16);
+		TestTrue(TEXT("The central tip points farther outward than the wings"),
+			WingDistance > 0 && TipDistance > WingDistance + ShortSide / 240);
+		TestEqual(TEXT("The marker stays compact and clear of the center, opposite side, and screen edges"), UnexpectedPixels, 0);
 	};
 	Capture(TEXT("DamageRight-720p.png"));
-	CheckRenderedEdge(false);
+	CheckRenderedDirection(false);
 	Camera->SetActorRotation(FRotator(0, 180, 0));
 	Controller->PlayerCameraManager->UpdateCamera(0.f);
 	Capture(TEXT("DamageLeft-720p.png"));
-	CheckRenderedEdge(true);
+	CheckRenderedDirection(true);
+	TestTrue(TEXT("Directed damage is applied on a new frame"), UPDGE_Damage::ApplyDamage(AttackerAbilitySystem, VictimAbilitySystem, 1.f, Attacker));
+	TestFalse(TEXT("A directed hit on its own does not start a full-screen flash"), Controller->PlayerCameraManager->bEnableFading);
 	HUD->AdvanceDamageDirections(HUD->DamageDirectionDuration);
 	TestTrue(TEXT("The directional indicator expires"), HUD->DamageDirections.IsEmpty());
 	Controller->UnPossess(); Refresh(); TestFalse(TEXT("No pawn clears prompt"), HUD->LootPrompt->IsVisible());

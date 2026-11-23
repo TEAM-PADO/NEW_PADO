@@ -7,6 +7,8 @@
 #include "UObject/ConstructorHelpers.h"
 #include "CommonTextBlock.h"
 #include "Components/Border.h"
+#include "Components/BorderSlot.h"
+#include "Components/CanvasPanelSlot.h"
 #include "Components/HorizontalBox.h"
 #include "Components/HorizontalBoxSlot.h"
 #include "Components/VerticalBox.h"
@@ -50,6 +52,17 @@ TSharedRef<SWidget> UPDInteractionPromptWidget::RebuildWidget()
 	NameText = Cast<UCommonTextBlock>(PDNPCDesigner::FindWidget(this, TEXT("NameText")));
 	PromptRow = Cast<UHorizontalBox>(PDNPCDesigner::FindWidget(this, TEXT("PromptRow")));
 	ActionText = Cast<UCommonTextBlock>(PDNPCDesigner::FindWidget(this, TEXT("ActionText")));
+	LootKeyText = Cast<UCommonTextBlock>(PDNPCDesigner::FindWidget(this, TEXT("LootKeyText")));
+	if (LootKeyText)
+	{
+		LootKeyText->SetText(EKeys::E.GetDisplayName());
+		LootKeyText->SetJustification(ETextJustify::Center);
+		if (auto* KeySlot = Cast<UBorderSlot>(LootKeyText->Slot))
+		{
+			KeySlot->SetHorizontalAlignment(HAlign_Center);
+			KeySlot->SetVerticalAlignment(VAlign_Center);
+		}
+	}
 	if (auto* Key = Cast<UPDInputKeyWidget>(PDNPCDesigner::FindWidget(this, TEXT("PromptKey")))) Key->SetKey(EKeys::E);
 	SetVisibility(ESlateVisibility::HitTestInvisible);
 	return Super::RebuildWidget();
@@ -89,13 +102,40 @@ void UPDInteractionPromptWidget::SetPrompt(const FText& Action, bool bShow)
 	{
 		ActionText->SetText(Action);
 	}
+	const auto PromptVisibility = bShow ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed;
 	if (PromptRow)
 	{
-		PromptRow->SetVisibility(bShow ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+		PromptRow->SetVisibility(PromptVisibility);
+	}
+	if (LootKeyText)
+	{
+		LootKeyText->SetVisibility(PromptVisibility);
 	}
 }
 
 bool UPDInteractionPromptWidget::IsPromptVisible() const
 {
 	return PromptRow && PromptRow->GetVisibility() != ESlateVisibility::Collapsed;
+}
+
+void UPDInteractionPromptWidget::FitLootDetailsToViewport(
+	const FVector2D& MarkerPosition, const FVector2D& ViewportSize, float Margin)
+{
+	if (!IsPromptVisible()) return;
+
+	const auto* DetailsSlot = Cast<UCanvasPanelSlot>(PromptRow->Slot);
+	if (!DetailsSlot) return;
+
+	const FVector2D MarkerSize = GetDesiredSize();
+	const FVector2D DetailsSize = PromptRow->GetDesiredSize();
+	const double Gap = DetailsSlot->GetPosition().X;
+	const double MarkerRight = MarkerPosition.X + .5 * MarkerSize.X;
+	const double MarkerLeft = MarkerRight - MarkerSize.X;
+	const bool bFitsOnRight = MarkerRight + Gap + DetailsSize.X <= ViewportSize.X - Margin;
+	const bool bFitsOnLeft = MarkerLeft - Gap - DetailsSize.X >= Margin;
+	const double ShiftX = !bFitsOnRight && (bFitsOnLeft || MarkerPosition.X > .5 * ViewportSize.X)
+		? -MarkerSize.X - DetailsSize.X - 2.0 * Gap : 0.0;
+	const double InsetY = FMath::Min(.5 * DetailsSize.Y + Margin, .5 * ViewportSize.Y);
+	const double ShiftY = FMath::Clamp(MarkerPosition.Y, InsetY, ViewportSize.Y - InsetY) - MarkerPosition.Y;
+	PromptRow->SetRenderTranslation(FVector2D(ShiftX, ShiftY));
 }

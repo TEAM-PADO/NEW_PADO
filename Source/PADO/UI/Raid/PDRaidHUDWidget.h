@@ -209,7 +209,11 @@ private:
 	void RefreshCombat(UPDRaidHUDViewModel& Data, const FGeometry& Geometry, float Scale, bool bPreview);
 	UPROPERTY(Transient) TArray<TObjectPtr<UUserWidget>> DamageNumberWidgets;
 	TMap<TWeakObjectPtr<UWidget>, FVector2D> AuthoredScales;
-	/** 기존 E 대상 조회만 사용한다. 상호작용 요청이나 아이템 상태를 변경하지 않는다. */
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|HUD Designer|Interaction")
+	TSubclassOf<UUserWidget> LootPromptLayoutClass;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|HUD Designer|Interaction", meta = (ClampMin = "0", Units = "cm"))
+	float LootPreviewDistance = 500.f;
+
 	void RefreshLootPrompt(const FGeometry& Geometry);
 	void HideLootPrompt();
 	UPROPERTY(Transient) TObjectPtr<class UPDInteractionPromptWidget> LootPrompt;

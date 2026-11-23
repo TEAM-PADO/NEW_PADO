@@ -53,6 +53,10 @@ public:
 		AActor*& OutTarget,
 		UPrimitiveComponent*& OutAimedComponent) const;
 
+	/** HUD 표시용 탐색이다. 후보의 표시 여부는 호출자가 정한다. */
+	bool FindInteractionPreviewTarget(float PreviewReach,
+		TFunctionRef<bool(AActor*, UPrimitiveComponent*)> AcceptTarget, AActor*& OutTarget) const;
+
 	/**
 	 * 몸의 기준점에서 대상 충돌체의 가장 가까운 점까지 거리다.
 	 * 잴 수 있는 충돌체가 없으면 기준점끼리 잰다.
@@ -95,7 +99,9 @@ private:
 		UPrimitiveComponent*& OutAimedComponent) const;
 	bool FindNearestTarget(
 		const UWorld& World,
-		const FPDInteractionContextStruct& BaseContext,
+		float Reach,
+		bool bIncludePawns,
+		TFunctionRef<bool(AActor*, UPrimitiveComponent*)> AcceptTarget,
 		AActor*& OutTarget,
 		UPrimitiveComponent*& OutAimedComponent) const;
 	float GetDistanceToComponent(const UPrimitiveComponent& Component) const;
