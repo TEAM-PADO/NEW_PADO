@@ -31,6 +31,8 @@
 #include "Tests/PDCharacterTestUtils.h"
 #include "UI/PDUISettings.h"
 #include "UI/Common/PDButtonBase.h"
+#include "UI/Common/PDUITheme.h"
+#include "UI/NPC/PDTradeViewModel.h"
 #include "UI/NPC/Widget/PDNPCTradeWidget.h"
 #include "UI/NPC/Service/PDServiceViewModel.h"
 #include "UI/NPC/Widget/PDResearchStageButton.h"
@@ -1086,6 +1088,31 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		TestTrue(TEXT("Supplier service session opens"),Controller->GetInventoryCommandComponent()->ServerOpenService(NPC));
 		PDServiceNPCUI::ConfigureScreen(*Authored,*NPC);
 		Authored->ShowTradeTab();Authored->RefreshServiceTrade();
+		const auto* ServiceProperty = FindFProperty<FObjectPropertyBase>(UPDNPCTradeWidget::StaticClass(), TEXT("ServiceViewModel"));
+		auto* ServiceStatus = Cast<UPDServiceViewModel>(ServiceProperty->GetObjectPropertyValue_InContainer(Authored));
+		const auto* StatusLabel = PDNPCDesigner::FindWidget(Authored, TEXT("StatusLabel"));
+		const auto* SaveLabel = PDNPCDesigner::FindWidget(Authored, TEXT("SaveLabel"));
+		if (TestNotNull(TEXT("Supplier service status model"), ServiceStatus) && StatusLabel && SaveLabel)
+		{
+			const TGuardValue<FPDServiceResult> Result(ServiceStatus->LastResult, FPDServiceResult());
+			const TGuardValue<FText> Status(ServiceStatus->StatusText, UPDServiceViewModel::Text(TEXT("Delivered.Inventory")));
+			const TGuardValue<FText> Save(ServiceStatus->SaveText, UPDServiceViewModel::Text(TEXT("Save.Pending")));
+			const TGuardValue<bool> Retry(ServiceStatus->bCanRetrySave, false);
+			ServiceStatus->LastResult.Code = EPDServiceResultCode::Success;
+			ServiceStatus->LastResult.DeliveredTo = EPDServiceDelivery::Inventory;
+			Authored->ShowTradeTab();
+			TestFalse(TEXT("Routine inventory delivery is hidden in the supplier footer"), StatusLabel->IsVisible());
+			TestFalse(TEXT("Routine saving status is hidden in the supplier footer"), SaveLabel->IsVisible());
+
+			ServiceStatus->LastResult.Code = EPDServiceResultCode::NotEnoughMoney;
+			ServiceStatus->StatusText = UPDServiceViewModel::Text(TEXT("Reject.NotEnoughMoney"));
+			ServiceStatus->SaveText = UPDServiceViewModel::Text(TEXT("Save.Failed"));
+			ServiceStatus->bCanRetrySave = true;
+			Authored->ShowTradeTab();
+			TestTrue(TEXT("Transaction rejection remains visible"), StatusLabel->IsVisible());
+			TestTrue(TEXT("Save failure remains visible"), SaveLabel->IsVisible());
+		}
+		Authored->ShowTradeTab();
 		TArray<UWidget*> CatalogWidgets;GatherNPCWidgets(Authored,CatalogWidgets);
 		int32 CatalogTiles=0;
 		for(UWidget* Widget:CatalogWidgets)
@@ -1094,9 +1121,93 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 				++CatalogTiles;
 				TestNull(TEXT("Supplier card contains no second inventory slot"),Tile->GetWidgetFromName(TEXT("ItemVisual")));
 				TestNotNull(TEXT("Supplier card retains its direct item icon"),Tile->GetWidgetFromName(TEXT("ItemImage")));
+				if (CatalogTiles == 1)
+				{
+					const auto* Frame = Cast<UBorder>(Tile->GetWidgetFromName(TEXT("ItemPanel")));
+					if (TestNotNull(TEXT("Supplier card has a slot surface"), Frame))
+						TestEqual(TEXT("Supplier card uses the shared inventory slot fill"), Frame->Background.TintColor.GetSpecifiedColor(),
+							FPDUIChromeBindings::ResolveColor(EPDUIChromeColor::Slot, FLinearColor::Transparent, Frame));
+				}
 			}
 		TestTrue(TEXT("Production supplier catalog contains real offers"),CatalogTiles>0);
-		CaptureAuthored(TEXT("StationTrade-SingleSlots.png"));
+		if (auto* Trade = Authored->ViewModel.Get())
+		{
+			const auto& Offers = Trade->Snapshot.Offers;
+			const int32 FirstLocked = Offers.IndexOfByPredicate([](const FPDTradeItem& Item) { return Item.bLocked; });
+			TestTrue(TEXT("The supplier lists unlocked items first even with no credits"), FirstLocked > 0 && !Offers[0].bAffordable);
+			if (Offers.IsValidIndex(FirstLocked))
+			{
+				for (int32 Index = FirstLocked; Index < Offers.Num(); ++Index)
+					TestTrue(TEXT("Locked offers follow the unlocked group"), Offers[Index].bLocked);
+				TestEqual(TEXT("The first unlocked offer is selected when the catalog opens"), Trade->SelectedOfferId, Offers[0].EntryId);
+				Trade->SelectOffer(Offers[FirstLocked].EntryId);
+				CaptureAuthored(TEXT("StationTrade-SingleSlots.png"));
+			}
+			const auto* Unaffordable = Trade->Snapshot.Offers.FindByPredicate([](const FPDTradeItem& Item)
+			{
+				return Item.bCanTrade && !Item.bLocked && !Item.bAffordable;
+			});
+			if (TestNotNull(TEXT("Supplier has an unlocked offer the player cannot afford"), Unaffordable))
+			{
+				Trade->SelectOffer(Unaffordable->EntryId);
+				CaptureAuthored(TEXT("StationTrade-Insufficient.png"));
+			}
+		}
+		const TGuardValue<int64> ReviewCredits(Runtime->Money, 1056);
+		const TGuardValue<int64> ReviewRevision(Runtime->Revision, Runtime->Revision + 1);
+		TestTrue(TEXT("Supplier refreshes with the fixture's review credits"), Authored->RefreshServiceTrade());
+		if (auto* Trade = Authored->ViewModel.Get(); TestNotNull(TEXT("Supplier view model"), Trade))
+		{
+			const auto* AvailableOffer = Trade->Snapshot.Offers.FindByPredicate([](const FPDTradeItem& Item)
+			{
+				return Item.bCanTrade && Item.AvailableQuantity > 1 && Item.UnitPrice > 0 && Item.UnitPrice <= 528;
+			});
+			if (TestNotNull(TEXT("Supplier fixture has an unlocked offer with a quantity choice"), AvailableOffer))
+				TestTrue(TEXT("Supplier selects an affordable offer"), Trade->SelectOffer(AvailableOffer->EntryId) && Trade->CanConfirm());
+		}
+		TestTrue(TEXT("Production supplier renders at 720p"),
+			PDInventoryControlsTests::Capture(AuthoredSlate, TEXT("StationTrade-1280x720.png"), FVector2D(1280, 720)));
+		const auto* Hero = Cast<UImage>(PDNPCDesigner::FindWidget(Authored, TEXT("SelectedImage")));
+		const auto* HeroTexture = Hero ? Cast<UTexture2D>(Hero->GetBrush().GetResourceObject()) : nullptr;
+		if (TestNotNull(TEXT("Supplier details use the real item icon"), HeroTexture))
+		{
+			const FVector2D DrawSize = Hero->GetCachedGeometry().GetAbsoluteSize();
+			const double SourceAspect = static_cast<double>(HeroTexture->GetSizeX()) / HeroTexture->GetSizeY();
+			TestTrue(TEXT("Supplier preserves the source icon aspect ratio at 720p"), DrawSize.Y > 0 &&
+				FMath::IsNearlyEqual(DrawSize.X / DrawSize.Y, SourceAspect, 0.02));
+		}
+		const auto* Detail = Cast<UBorder>(PDNPCDesigner::FindWidget(Authored, TEXT("TradeDetailsPanel")));
+		if (TestNotNull(TEXT("Supplier details have a reading surface"), Detail))
+		{
+			TestEqual(TEXT("Supplier details use the shared light panel"), Detail->Background.TintColor.GetSpecifiedColor(),
+				FPDUIChromeBindings::ResolveColor(EPDUIChromeColor::LightPanel, FLinearColor::Transparent, Detail));
+		}
+		for (const FName LabelName : { FName(TEXT("SelectedName")), FName(TEXT("TotalText")), FName(TEXT("QuantityText")) })
+		{
+			const auto* Label = Cast<UCommonTextBlock>(PDNPCDesigner::FindWidget(Authored, LabelName));
+			if (TestNotNull(LabelName.ToString(), Label))
+			{
+				TestTrue(TEXT("Supplier keeps this label visible in the review state"), Label->IsVisible());
+				TestEqual(TEXT("Supplier labels use the ink paired with the light panel"), Label->GetColorAndOpacity().GetSpecifiedColor(),
+					FPDUIChromeBindings::ResolveColor(EPDUIChromeColor::OnLightText, FLinearColor::Transparent, Label));
+			}
+		}
+		if (const auto* Confirm = PDNPCDesigner::FindWidget(Authored, TEXT("ConfirmButton")); TestNotNull(TEXT("Supplier purchase button"), Confirm))
+		{
+			const FGeometry& Geometry = Confirm->GetCachedGeometry();
+			const FVector2D Position = Geometry.GetAbsolutePosition();
+			const FVector2D Extent = Position + Geometry.GetAbsoluteSize();
+			TestTrue(TEXT("The purchase action fits inside the 720p supplier screen"),
+				Geometry.GetLocalSize().Y > 0 && Position.X >= 0 && Position.Y >= 0 && Extent.X <= 1281 && Extent.Y <= 721);
+			if (Detail)
+			{
+				const FGeometry& PanelGeometry = Detail->GetCachedGeometry();
+				const FVector2D PanelPosition = PanelGeometry.GetAbsolutePosition();
+				const FVector2D PanelExtent = PanelPosition + PanelGeometry.GetAbsoluteSize();
+				TestTrue(TEXT("The purchase action stays inside the detail panel"),
+					Position.X >= PanelPosition.X && Position.Y >= PanelPosition.Y && Extent.X <= PanelExtent.X + 1 && Extent.Y <= PanelExtent.Y + 1);
+			}
+		}
 		if(SceneBackdrop.IsValid())
 		{
 			// Use a fresh screen: the previous Slate tree has already been hosted

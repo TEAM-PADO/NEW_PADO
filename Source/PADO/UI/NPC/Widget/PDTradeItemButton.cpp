@@ -11,6 +11,7 @@
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
 #include "Engine/Texture2D.h"
+#include "UI/Common/PDUITheme.h"
 #include "UI/Inventory/PDInventoryUISettings.h"
 #include "UI/Inventory/PDItemTooltipWidget.h"
 #include "UI/Inventory/PDInventoryItemWidget.h"
@@ -74,11 +75,15 @@ void UPDTradeItemButton::SetEmptySlot()
 	RefreshEntry();
 }
 
-void UPDTradeItemButton::SetMinimalOffer(bool bMinimal)
+void UPDTradeItemButton::SetCatalogOffer(const FPDTradeItem& Offer)
 {
-	bMinimalOffer = bMinimal;
-	if (bMinimalOffer) OfferAppearance.Apply(*this);
-	RefreshEntry();
+	if (bMinimalOffer && FPDTradeItem::StaticStruct()->CompareScriptStruct(&Entry, &Offer, PPF_None)) return;
+	if (!bMinimalOffer)
+	{
+		bMinimalOffer = true;
+		OfferAppearance.Apply(*this);
+	}
+	SetEntry(Offer, Offer.AvailableQuantity);
 }
 
 void UPDTradeItemButton::RefreshEntry()
@@ -86,13 +91,25 @@ void UPDTradeItemButton::RefreshEntry()
 	if (!ItemName || !ItemPrice || !ItemImage || !SelectionLine) return;
 	if (auto* SelectedFill = GetWidgetFromName(TEXT("CatalogSelectedFill")))
 		SelectedFill->SetVisibility(GetSelected() ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
-	if (!bUseAuthoredInteractionFx && GetWidgetFromName(TEXT("FX_Interaction"))) CatalogAccent.SetTarget(*this, GetSelected() || IsHovered(), false);
-	if (auto* Lock = GetWidgetFromName(TEXT("LockBadge")))
-		Lock->SetVisibility(Entry.bLocked ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
-	if (const auto* Ink = Cast<UCommonTextBlock>(GetWidgetFromName(Entry.bAffordable ? TEXT("PriceNormalStyle") : TEXT("PriceInsufficientStyle"))))
+	if (!bUseAuthoredInteractionFx && GetWidgetFromName(TEXT("FX_Interaction"))) CatalogAccent.SetTarget(*this, GetSelected(), false);
+	UWidget* Lock = GetWidgetFromName(TEXT("LockBadge"));
+	const bool bOfferLocked = !bEmptySlot && Entry.bLocked;
+	const bool bStationCatalogTile = bMinimalOffer && Lock != nullptr;
+	const bool bInsufficientCredits = bStationCatalogTile && bPriceKnown && Entry.bCanTrade && !bOfferLocked && !Entry.bAffordable;
+	if (Lock) Lock->SetVisibility(bOfferLocked ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	if (bStationCatalogTile)
+	{
+		const auto& Theme = *UPDUITheme::Resolve(this);
+		const auto TextRole = bOfferLocked ? EPDUIChromeColor::SecondaryText : EPDUIChromeColor::Text;
+		const FLinearColor Ink = bInsufficientCredits ? Theme.Negative
+			: FPDUIChromeBindings::ResolveColor(TextRole,
+				ItemPrice->GetColorAndOpacity().GetSpecifiedColor(), this);
+		ItemPrice->SetColorAndOpacity(FSlateColor(Ink));
+	}
+	else if (const auto* Ink = Cast<UCommonTextBlock>(GetWidgetFromName(Entry.bAffordable ? TEXT("PriceNormalStyle") : TEXT("PriceInsufficientStyle"))))
 		ItemPrice->SetColorAndOpacity(Ink->GetColorAndOpacity());
 	if (!AuthoredIconOpacity.IsSet()) AuthoredIconOpacity=ItemImage->GetRenderOpacity();
-	ItemImage->SetRenderOpacity(AuthoredIconOpacity.GetValue()*(Entry.bLocked ? LockedIconOpacity : 1.f));
+	ItemImage->SetRenderOpacity(AuthoredIconOpacity.GetValue() * (bOfferLocked ? LockedIconOpacity : 1.f));
 	if (ItemVisual) ItemVisual->SetRenderOpacity(Entry.bLocked ? .42f : 1.f);
 	FPDItemInstance IconItem = Entry.Item;
 	if (!IconItem.ItemId.IsValid()) IconItem.ItemId = FGameplayTag::RequestGameplayTag(Entry.ItemId, false);
@@ -111,7 +128,8 @@ void UPDTradeItemButton::RefreshEntry()
 	// 가격을 모르는 미리보기(거래 연결 전)는 0 대신 수량만 보인다.
 	ItemPrice->SetText(bEmptySlot ? FText::GetEmpty() : !bPriceKnown
 		? FText::Format(UPDTradeViewModel::Text(TEXT("Item.QuantityFormat")), FText::AsNumber(DisplayQuantity))
-		: bMinimalOffer ? FText::Format(NSLOCTEXT("PADO.NPC", "OfferPriceOnly", "◇ {0}"), FText::AsNumber(Entry.UnitPrice))
+		: bMinimalOffer ? FText::Format(bInsufficientCredits ? NSLOCTEXT("PADO.NPC", "OfferPriceInsufficient", "◇ {0} !")
+			: NSLOCTEXT("PADO.NPC", "OfferPriceOnly", "◇ {0}"), FText::AsNumber(Entry.UnitPrice))
 		: FText::Format(UPDTradeViewModel::Text(bSale ? TEXT("Item.SaleFormat") : TEXT("Item.OfferFormat")),
 			FText::AsNumber(Entry.UnitPrice), FText::AsNumber(DisplayQuantity)));
 	if (Texture)
@@ -161,14 +179,12 @@ void UPDTradeItemButton::NativeOnMouseEnter(const FGeometry& Geometry, const FPo
 {
 	Super::NativeOnMouseEnter(Geometry, Event);
 	if (ItemVisual) ItemVisual->SetPreviewHovered(true);
-	if (!bUseAuthoredInteractionFx && GetWidgetFromName(TEXT("FX_Interaction"))) CatalogAccent.SetTarget(*this, true, true);
 }
 
 void UPDTradeItemButton::NativeOnMouseLeave(const FPointerEvent& Event)
 {
 	Super::NativeOnMouseLeave(Event);
 	if (ItemVisual) ItemVisual->SetPreviewHovered(false);
-	if (!bUseAuthoredInteractionFx && GetWidgetFromName(TEXT("FX_Interaction"))) CatalogAccent.SetTarget(*this, GetSelected(), false);
 }
 
 void UPDTradeItemButton::NativeDestruct()

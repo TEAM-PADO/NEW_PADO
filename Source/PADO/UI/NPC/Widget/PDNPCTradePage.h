@@ -23,8 +23,10 @@ class UUserWidget;
 class UVerticalBox;
 class UWidget;
 class UWidgetSwitcher;
+class SWidget;
 class FDragDropEvent;
 struct FPointerEvent;
+struct FPDTradeSnapshot;
 
 /** Owns the catalog, sale grid and offer preview inside the authored NPC shell. */
 UCLASS()
@@ -37,6 +39,8 @@ public:
 	void OnConstruct();
 	void Refresh();
 	void ResetPreview();
+	void ResetOfferTiles();
+	void ReleaseOfferTileSlateResources();
 	void SetInventoryWidget(UUserWidget* Widget);
 	bool RegisterSale(FName StackId, int32 Quantity = 1);
 	bool SellFromInventory(FName StackId, int32 Quantity, int32 TargetSlot);
@@ -63,6 +67,7 @@ private:
 	UPDNPCTradeWidget& Screen() const;
 	void BuildInventoryFallback();
 	void BuildItemLists();
+	void ReconcileOfferTiles(const FPDTradeSnapshot& Snapshot, bool bHasTabs);
 	void UpdatePurchaseButtonStyle(bool bSelling);
 	void ChangeQuantity(int32 Delta);
 	void UpdateTabSelection();
@@ -108,6 +113,9 @@ private:
 	EPDShopTab ActiveShopTab = EPDShopTab::Other;
 	EPDShopTab RenderedShopTab = EPDShopTab::Other;
 	TArray<int32> RenderedOfferIndices;
+	/** Entry IDs are unique within RenderedShopId. Detached tiles keep their built Slate tree while the shop is open. */
+	UPROPERTY(Transient) TMap<FName, TObjectPtr<UPDTradeItemButton>> OfferTiles;
+	TMap<UPDTradeItemButton*, TSharedPtr<SWidget>> DetachedOfferSlate;
 	bool bReconcilingShopSelection = false;
 	bool bShowInventoryInBuy = false;
 	FName PreviewOfferId;

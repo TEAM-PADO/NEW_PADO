@@ -107,6 +107,8 @@ FPDTradeSnapshot UPDServiceTradeBinding::MakeSnapshot()
 		Offer.UnavailableReason = Offer.bLocked ? PDServiceNPCUI::GetItemUnlockText(*Row, Service->GetServiceQuests()) : FText::GetEmpty();
 		Offer.bCanTrade = !bLocked && !Offer.bLocked && Purchase.IsValid();
 	}
+	// Keep the catalog order within each group. Credit changes must not move offers.
+	Snapshot.Offers.StableSort([](const FPDTradeItem& A, const FPDTradeItem& B) { return !A.bLocked && B.bLocked; });
 	for (FPDTradeItem& Stack : Snapshot.SellableStacks)
 	{
 		const FPDServiceItemData* Row = Rows.FindRef(Stack.Item.ItemId);

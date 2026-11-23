@@ -287,12 +287,31 @@ bool FPDNPCTradeCompositionTest::RunTest(const FString&)
 	TestTrue(TEXT("Classified offers show shop tabs"), Screen->HasShopTabs());
 	TestTrue(TEXT("All categories open first"), Screen->GetActiveShopTab() == EPDShopTab::Other);
 	TestEqual(TEXT("All tab lists every classified offer"), CountTiles(), 4);
+	auto* CatalogGrid = CastChecked<UUniformGridPanel>(PDNPCDesigner::FindWidget(Screen, TEXT("OfferGrid")));
+	auto* WeaponTile = CastChecked<UPDTradeItemButton>(CatalogGrid->GetChildAt(0));
+	const TWeakPtr<SWidget> WeaponSlate = WeaponTile->GetCachedWidget();
+	auto* AmmoTile = CastChecked<UPDTradeItemButton>(CatalogGrid->GetChildAt(2));
 	Screen->ShowShopTab(EPDShopTab::Weapon);
 	TestEqual(TEXT("Weapon tab lists only weapons"), CountTiles(), 2);
+	TestTrue(TEXT("Filtering keeps the existing weapon tile"), CatalogGrid->GetChildAt(0) == WeaponTile);
 	Capture(TEXT("Shop-Tabs.png"));
 	Screen->ShowShopTab(EPDShopTab::Ammo);
 	TestEqual(TEXT("Ammo tab lists only ammo"), CountTiles(), 1);
 	TestTrue(TEXT("Switching tabs selects an item of that tab"), VM->SelectedOfferId == FName(TEXT("Classified2")));
+	TestTrue(TEXT("Ammo tab reuses its tile from the full catalog"), CatalogGrid->GetChildAt(0) == AmmoTile);
+	WeaponTile->OnClicked().Broadcast();
+	TestEqual(TEXT("A detached tile cannot change the visible selection"), VM->SelectedOfferId, Classified.Offers[2].EntryId);
+	++Classified.Revision;
+	Classified.Offers[0].UnitPrice = 315;
+	VM->SetSnapshot(Classified);
+	TestTrue(TEXT("Refreshing inventory leaves the visible offer attached"), CatalogGrid->GetChildAt(0) == AmmoTile);
+	Screen->ShowShopTab(EPDShopTab::Weapon);
+	TestTrue(TEXT("Returning to a tab reuses its tile and its Slate tree"),
+		CatalogGrid->GetChildAt(0) == WeaponTile && WeaponSlate.IsValid() && WeaponTile->GetCachedWidget() == WeaponSlate.Pin());
+	const auto* UpdatedPrice = Cast<UCommonTextBlock>(WeaponTile->GetWidgetFromName(TEXT("ItemPrice")));
+	if (TestNotNull(TEXT("Reused offer has an authored price label"), UpdatedPrice))
+		TestTrue(TEXT("A detached offer picks up its new price when shown again"),
+			UpdatedPrice->GetText().ToString().Contains(FText::AsNumber(315).ToString()));
 	Screen->ShowShopTab(EPDShopTab::Gear);
 	TestEqual(TEXT("Chosen empty tab stays open and lists nothing"), CountTiles(), 0);
 	TestTrue(TEXT("An empty tab leaves nothing selected to buy"), VM->SelectedOfferId.IsNone());

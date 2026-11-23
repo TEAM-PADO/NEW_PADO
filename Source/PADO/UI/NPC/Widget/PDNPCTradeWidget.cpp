@@ -215,7 +215,14 @@ void UPDNPCTradeWidget::NativeDestruct()
 	ServiceBinding = nullptr;
 	if (ViewModel) ViewModel->RemoveAllFieldValueChangedDelegates(this);
 	if (ServiceViewModel) ServiceViewModel->RemoveAllFieldValueChangedDelegates(this);
+	TradePage->ResetOfferTiles();
 	Super::NativeDestruct();
+}
+
+void UPDNPCTradeWidget::ReleaseSlateResources(bool bReleaseChildren)
+{
+	if (TradePage) TradePage->ReleaseOfferTileSlateResources();
+	Super::ReleaseSlateResources(bReleaseChildren);
 }
 
 void UPDNPCTradeWidget::NativeOnActivated()
@@ -234,6 +241,7 @@ void UPDNPCTradeWidget::NativeOnDeactivated()
 	// Release the local draft before external OnDeactivated handlers can reuse the screen.
 	if (ServiceBinding) ServiceBinding->Shutdown();
 	ServiceBinding = nullptr;
+	TradePage->ResetOfferTiles();
 	Super::NativeOnDeactivated();
 }
 
