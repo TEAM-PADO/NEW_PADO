@@ -53,8 +53,6 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Appearance") FSlateColor FailureTitleColor;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Appearance") TArray<FLinearColor> SuccessTransitionColors;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Appearance") TArray<FLinearColor> FailureTransitionColors;
-	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Appearance") FLinearColor FailureDimColor;
-	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Appearance") FLinearColor StationDimColor = FLinearColor::Black;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Appearance") FLinearColor FailureCardColor = FLinearColor::Transparent;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Items", meta = (ClampMin = "1")) float ReturnedCellPitch = 144.f;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Items", meta = (ClampMin = "1")) int32 MaxReturnedColumns = 6;
@@ -87,24 +85,16 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UBorder> Card;
 	UPROPERTY(Transient)
-	TObjectPtr<class UImage> Dim;
-	UPROPERTY(Transient)
 	TObjectPtr<UCommonTextBlock> Title;
 	UPROPERTY(Transient)
 	TObjectPtr<UCommonTextBlock> Subtitle;
-	UPROPERTY(Transient)
-	TObjectPtr<UCommonTextBlock> KillCountText;
-	UPROPERTY(Transient)
-	TObjectPtr<UPDButtonBase> PrimaryButton;
-	UPROPERTY(Transient)
-	TObjectPtr<UPDButtonBase> LeaveButton;
 	TWeakObjectPtr<UPDConfirmDialogWidget> LeaveDialog;
 	TWeakObjectPtr<UPDRaidResultSubsystem> RaidResults;
 	TWeakObjectPtr<class APDRaidGameState> RaidState;
 	UPROPERTY(Transient) TObjectPtr<class UCanvasPanel> TransitionRoot;
 	UPROPERTY(Transient) TObjectPtr<UCommonTextBlock> TransitionTitle;
 	UPROPERTY(Transient) TArray<TObjectPtr<UBorder>> TransitionBars;
-	UPROPERTY(Transient) TObjectPtr<UWidget> LegacyRoot;
+	UPROPERTY(Transient) TObjectPtr<UWidget> LoadingRoot;
 	UPROPERTY(Transient) TObjectPtr<class UCanvasPanel> DetailsRoot;
 	UPROPERTY(Transient) TObjectPtr<UCommonTextBlock> DetailsTitle;
 	UPROPERTY(Transient) TObjectPtr<UCommonTextBlock> DetailsRegion;
