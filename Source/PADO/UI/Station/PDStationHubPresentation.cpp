@@ -86,7 +86,6 @@ void UPDStationHUDWidget::InitializeMenuHub()
 	});
 	Bind(TEXT("HubTradersButton"), [this] { ShowTraderDirectory(true); });
 	Bind(TEXT("HubHomeButton"), [this] { ShowTraderDirectory(false); });
-	Bind(TEXT("HubJournalButton"),[this] {if(auto* Player=GetOwningLocalPlayer())if(auto* UI=Player->GetSubsystem<UPDUISubsystem>())UI->OpenJournal();});
 	Bind(TEXT("HubTrashButton"), [this]
 	{
 		if (auto* Controller = GetOwningPlayer())
@@ -106,7 +105,6 @@ void UPDStationHUDWidget::InitializeMenuHub()
 	});
 	Bind(TEXT("HubBackButton"),[this]{NativeOnHandleBackAction();});
 	Bind(TEXT("HubPartyButton"),[this]{if(auto* Player=GetOwningLocalPlayer())if(auto* UI=Player->GetSubsystem<UPDUISubsystem>())UI->OpenStationParty();});
-	Bind(TEXT("HubSettingsButton"),[this]{if(auto* Player=GetOwningLocalPlayer())if(auto* UI=Player->GetSubsystem<UPDUISubsystem>())UI->OpenStationSettings();});
 	if (auto* Controller = GetOwningPlayer())
 	{
 		MenuServices = Controller->FindComponentByClass<UPDServiceComponent>();
@@ -171,8 +169,6 @@ void UPDStationHUDWidget::ShowTraderDirectory(const bool bShow)
 			if (It->ActorHasTag(TEXT("PD.Station.TradersCamera"))) { Target = *It; break; }
 	}
 	bTraderDirectoryOpen = bShow;
-	if (auto* Journal = PDUIAuthored::Find<UWidget>(*this, TEXT("HubJournalButton")))
-		Journal->SetVisibility(ESlateVisibility::Collapsed);
 	for (const auto& Entry : { TPair<const TCHAR*, bool>(TEXT("HubHomeButton"), !bShow), TPair<const TCHAR*, bool>(TEXT("HubTradersButton"), bShow) })
 		if (auto* Button = PDUIAuthored::Find<UPDButtonBase>(*this, Entry.Key))
 		{
