@@ -10,7 +10,6 @@
 #include "GameFramework/Character.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySourceComponent.h"
 #include "PADO/AbilitySystem/Targeting/PDTargetingCollision.h"
-#include "PADO/Character/Experiments/PDPointFireTestComponent.h"
 #include "PADO/Core/PDCollisionChannels.h"
 #include "PADO/Core/PDViewPoint.h"
 #include "PADO/Item/PDWorldItemActor.h"
@@ -267,16 +266,8 @@ EPDAimTraceOrigin UPDAimLineTraceTargeting::ResolveOriginForAimState(
 		return TraceOrigin;
 	}
 
-	EPDAimState AimState = AimProvider->GetAimState();
-	if (AimState == EPDAimState::Idle && OriginByAimState.Contains(EPDAimState::Shouldered))
-	{
-		const UPDPointFireTestComponent* PointFire = Context.SourceActor->FindComponentByClass<UPDPointFireTestComponent>();
-		if (PointFire && PointFire->CanFireFromPointFire())
-		{
-			AimState = EPDAimState::Shouldered;
-		}
-	}
-	const EPDAimTraceOrigin* Override = OriginByAimState.Find(AimState);
+	const EPDAimTraceOrigin* Override =
+		OriginByAimState.Find(AimProvider->GetAimState());
 	return Override ? *Override : TraceOrigin;
 }
 

@@ -14,7 +14,6 @@
 #include "Sound/SoundBase.h"
 #include "PADO/AbilitySystem/Attribute/PDCombatAttributeSet.h"
 #include "PADO/Character/PDCharacterBase.h"
-#include "PADO/Character/Experiments/PDPointFireTestComponent.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "PADO/AbilitySystem/Definition/PDFireActionDefinition.h"
 #include "PADO/AbilitySystem/Effect/PDExecCalc_Damage.h"
@@ -633,12 +632,10 @@ EPDFireShotOutcome UPDGA_FireAction::EvaluateShotGate() const
 
 	// 총은 견착·조준 상태에서만 쏜다. 평상시는 막힌 것으로 다루므로, 누르고 있던 자동
 	// 사격은 견착하는 순간 이어지고 견착을 풀면 멈춘다. 조준 단계가 없는 사수(AI)는 그대로 쏜다.
-	const AActor* Shooter = ActorInfo->AvatarActor.Get();
-	if (const IPDAimStateProvider* AimProvider = Cast<IPDAimStateProvider>(Shooter);
-		AimProvider && AimProvider->GetAimState() == EPDAimState::Idle)
+	if (const IPDAimStateProvider* AimProvider =
+		Cast<IPDAimStateProvider>(ActorInfo->AvatarActor.Get()))
 	{
-		const UPDPointFireTestComponent* PointFire = Shooter->FindComponentByClass<UPDPointFireTestComponent>();
-		if (!PointFire || !PointFire->CanFireFromPointFire())
+		if (AimProvider->GetAimState() == EPDAimState::Idle)
 		{
 			return EPDFireShotOutcome::Blocked;
 		}
