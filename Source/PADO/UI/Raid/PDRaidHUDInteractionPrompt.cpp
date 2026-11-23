@@ -16,6 +16,7 @@
 #include "Inventory/Loot/PDLootContainerComponent.h"
 #include "Item/Definition/PDItemDefinition.h"
 #include "Item/PDWorldItemActor.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
 #include "UI/NPC/Widget/PDInteractionPromptWidget.h"
 #include "UI/PDUISubsystem.h"
@@ -24,7 +25,9 @@
 void UPDRaidHUDWidget::HideLootPrompt()
 {
 	LootPromptTarget.Reset();
-	if (LootPrompt)
+	LootPromptName = FText::GetEmpty();
+	LootPromptAction = FText::GetEmpty();
+	if (LootPrompt && LootPrompt->GetVisibility() != ESlateVisibility::Collapsed)
 	{
 		LootPrompt->SetName(FText::GetEmpty());
 		LootPrompt->SetPrompt(FText::GetEmpty(), false);
@@ -32,39 +35,85 @@ void UPDRaidHUDWidget::HideLootPrompt()
 	}
 }
 
-void UPDRaidHUDWidget::RefreshLootPrompt(const FGeometry& Geometry)
+void UPDRaidHUDWidget::RefreshLootPrompt(const FGeometry& Geometry, float DeltaSeconds)
 {
+	const UWorld* World = GetWorld();
 	APlayerController* Player = GetOwningPlayer();
 	auto* Character = Player ? Cast<APDCharacterBase>(Player->GetPawn()) : nullptr;
 	const auto* Interaction = Character ? Character->GetInteractionComponent() : nullptr;
 	const auto* LocalPlayer = Player ? Player->GetLocalPlayer() : nullptr;
 	const auto* UI = LocalPlayer ? LocalPlayer->GetSubsystem<UPDUISubsystem>() : nullptr;
-	const auto* Raid = GetWorld() ? GetWorld()->GetGameState<APDRaidGameState>() : nullptr;
+	const auto* Raid = World ? World->GetGameState<APDRaidGameState>() : nullptr;
 	const FName MenuMap = GetDefault<UPDUISettings>()->MainMenuMap;
-	if (!LootPrompt || !Player || !LocalPlayer || !Player->IsLocalController() || !Player->PlayerCameraManager || !Interaction || !Character->IsAlive()
+	if (!World || !LootPrompt || !Player || !LocalPlayer || !Player->IsLocalController() || !Player->PlayerCameraManager || !Interaction || !Character->IsAlive()
 		|| (UI && UI->IsWindowOpen()) || (Raid && (!Raid->HasMatchStarted() || Raid->HasMatchEnded()))
-		|| (!MenuMap.IsNone() && GetWorld()->GetMapName().EndsWith(MenuMap.ToString())))
+		|| (!MenuMap.IsNone() && World->GetMapName().EndsWith(MenuMap.ToString())))
 	{
+		LootPromptRefreshRemaining = 0.f;
 		HideLootPrompt();
 		return;
 	}
+
+	constexpr float RefreshInterval = 1.f / 30.f;
+	LootPromptRefreshRemaining -= DeltaSeconds;
+	const bool bRefreshTarget = LootPromptRefreshRemaining <= UE_KINDA_SMALL_NUMBER || LootPromptTarget.IsStale() || LootPromptPawn.Get() != Character;
+	LootPromptPawn = Character;
+	if (!bRefreshTarget && !LootPromptTarget.IsValid()) return;
 
 	const FVector2D Size = Geometry.GetLocalSize();
 	int32 ViewportWidth = 0, ViewportHeight = 0;
 	Player->GetViewportSize(ViewportWidth, ViewportHeight);
 	const FVector2D ViewportSize(ViewportWidth, ViewportHeight);
 	const FVector2D PlayerSize = ViewportSize * FVector2D(LocalPlayer->Size);
-	if (PlayerSize.X <= 0.f || PlayerSize.Y <= 0.f)
+	if (PlayerSize.X <= 0.f || PlayerSize.Y <= 0.f || Size.X <= 0.f || Size.Y <= 0.f)
 	{
+		LootPromptRefreshRemaining = 0.f;
 		HideLootPrompt();
 		return;
 	}
 
+	FVector2D Position = FVector2D::ZeroVector;
+	const FVector2D ViewportOrigin = ViewportSize * FVector2D(LocalPlayer->Origin);
+	const auto ProjectPosition = [&](const FVector& Anchor, FVector2D& OutPosition)
+	{
+		FVector2D ScreenPosition;
+		if (!Player->ProjectWorldLocationToScreen(Anchor, ScreenPosition)) return false;
+		// Convert from physical pixels to this local player's HUD geometry.
+		const FVector2D CandidatePosition = (ScreenPosition - ViewportOrigin) / PlayerSize * Size;
+		if (CandidatePosition.X < 0.f || CandidatePosition.Y < 0.f || CandidatePosition.X >= Size.X || CandidatePosition.Y >= Size.Y)
+			return false;
+		OutPosition = CandidatePosition;
+		return true;
+	};
+	if (!bRefreshTarget)
+	{
+		// Follow camera and actor movement each frame without repeating overlap and visibility queries.
+		if (ProjectPosition(LootPromptTarget->GetActorLocation() + LootPromptAnchorOffset, Position)) PositionLootPrompt(Position, Size);
+		else HideLootPrompt();
+		return;
+	}
+
+	TRACE_CPUPROFILER_EVENT_SCOPE(PD_RaidHUD_LootPromptTarget);
+	LootPromptRefreshRemaining = RefreshInterval;
 	AActor* Target = nullptr;
 	UPrimitiveComponent* AimedComponent = nullptr;
 	const bool bReady = Interaction->FindInteractionTarget(Target, AimedComponent) && Interaction->CanReachTarget(Target);
-	FVector2D Position = FVector2D::ZeroVector;
+	FVector VisibleAnchor = FVector::ZeroVector;
 	FText Name, Action;
+	const auto ProjectAnchor = [&](AActor* Candidate, const FVector& Anchor)
+	{
+		FVector2D CandidatePosition;
+		if (!ProjectPosition(Anchor, CandidatePosition)) return false;
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(PDInteractionPromptVisibility), false, Character);
+		Params.AddIgnoredActor(Candidate);
+		if (World->LineTraceTestByChannel(Player->PlayerCameraManager->GetCameraLocation(), Anchor, ECC_Visibility, Params))
+		{
+			return false;
+		}
+		VisibleAnchor = Anchor;
+		Position = CandidatePosition;
+		return true;
+	};
 	const auto ProjectLoot = [&](AActor* Candidate, UPrimitiveComponent* Component)
 	{
 		const auto* Item = Cast<APDWorldItemActor>(Candidate);
@@ -98,21 +147,10 @@ void UPDRaidHUDWidget::RefreshLootPrompt(const FGeometry& Geometry)
 			Candidate->GetActorBounds(true, Center, Extent);
 			Anchor = Center + FVector(0.f, 0.f, Extent.Z + 18.f);
 		}
-		FCollisionQueryParams Params(SCENE_QUERY_STAT(PDLootPromptVisibility), false, Character);
-		Params.AddIgnoredActor(Candidate);
-		FVector2D ScreenPosition;
-		if (GetWorld()->LineTraceTestByChannel(Player->PlayerCameraManager->GetCameraLocation(), Anchor, ECC_Visibility, Params)
-			|| !Player->ProjectWorldLocationToScreen(Anchor, ScreenPosition))
+		if (!ProjectAnchor(Candidate, Anchor))
 		{
 			return false;
 		}
-		// 현재 로컬 플레이어의 화면 원점과 HUD 크기로 변환해 DPI와 분할 화면을 반영한다.
-		const FVector2D CandidatePosition = (ScreenPosition - ViewportSize * FVector2D(LocalPlayer->Origin)) / PlayerSize * Size;
-		if (CandidatePosition.X < 0.f || CandidatePosition.Y < 0.f || CandidatePosition.X >= Size.X || CandidatePosition.Y >= Size.Y)
-		{
-			return false;
-		}
-		Position = CandidatePosition;
 		if (!bReady) return true;
 
 		if (Item)
@@ -136,7 +174,7 @@ void UPDRaidHUDWidget::RefreshLootPrompt(const FGeometry& Geometry)
 		}
 		return true;
 	};
-	// E로 선택된 대상이 우선이다. 발견 범위는 HUD에서만 사용한다.
+	// E로 선택된 대상이 우선이다. 발견 범위는 전리품 안내에만 사용한다.
 	const bool bShow = bReady ? ProjectLoot(Target, AimedComponent)
 		: Interaction->FindInteractionPreviewTarget(LootPreviewDistance, ProjectLoot, Target);
 	if (!bShow)
@@ -145,14 +183,26 @@ void UPDRaidHUDWidget::RefreshLootPrompt(const FGeometry& Geometry)
 		return;
 	}
 	LootPromptTarget = Target;
-	LootPrompt->SetName(Name);
-	LootPrompt->SetPrompt(Action, bReady);
-	LootPrompt->SetVisibility(ESlateVisibility::HitTestInvisible);
-	LootPrompt->ForceLayoutPrepass();
+	LootPromptAnchorOffset = VisibleAnchor - Target->GetActorLocation();
+	if (!LootPrompt->IsVisible() || !LootPromptName.EqualTo(Name) || !LootPromptAction.EqualTo(Action) || LootPrompt->IsPromptVisible() != bReady)
+	{
+		LootPrompt->SetName(Name);
+		LootPrompt->SetPrompt(Action, bReady);
+		LootPrompt->SetVisibility(ESlateVisibility::HitTestInvisible);
+		LootPrompt->ForceLayoutPrepass();
+		LootPromptName = MoveTemp(Name);
+		LootPromptAction = MoveTemp(Action);
+	}
+	PositionLootPrompt(Position, Size);
+}
+
+void UPDRaidHUDWidget::PositionLootPrompt(FVector2D Position, const FVector2D& Size)
+{
 	constexpr float Margin = 8.f;
 	const FVector2D Inset = (LootPrompt->GetDesiredSize() * .5 + FVector2D(Margin)).ComponentMin(Size * .5);
 	Position.X = FMath::Clamp(Position.X, Inset.X, Size.X - Inset.X);
 	Position.Y = FMath::Clamp(Position.Y, Inset.Y, Size.Y - Inset.Y);
 	LootPrompt->FitLootDetailsToViewport(Position, Size, Margin);
-	if (auto* PromptSlot = Cast<UCanvasPanelSlot>(LootPrompt->Slot)) PromptSlot->SetPosition(Position);
+	if (auto* PromptSlot = Cast<UCanvasPanelSlot>(LootPrompt->Slot); PromptSlot && !PromptSlot->GetPosition().Equals(Position))
+		PromptSlot->SetPosition(Position);
 }

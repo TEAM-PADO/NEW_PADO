@@ -108,7 +108,7 @@ bool FPDLootInteractionPromptTest::RunTest(const FString&)
 	{
 		++GFrameCounter;
 		Renderer.DrawWindow(RenderTarget, HitTestGrid, RenderWindow, 1.f, FVector2D(1280, 720), 1.f/60.f);
-		HUD->RefreshLootPrompt(HUD->GetPaintSpaceGeometry());
+		HUD->RefreshLootPrompt(HUD->GetPaintSpaceGeometry(), 1.f / 30.f);
 	};
 	const auto Capture = [&](const TCHAR* Name)
 	{
@@ -138,6 +138,21 @@ bool FPDLootInteractionPromptTest::RunTest(const FString&)
 	const FVector2D PreviewPosition = PromptSlot->GetPosition();
 	const FVector2D PreviewSize = HUD->LootPrompt->GetDesiredSize();
 	TestTrue(TEXT("The preview footprint is square"), PreviewSize.X > 0 && FMath::IsNearlyEqual(PreviewSize.X, PreviewSize.Y));
+	Box->SetActorLocation(FVector(380, 40, 100));
+	const float SearchRemaining = HUD->LootPromptRefreshRemaining;
+	HUD->RefreshLootPrompt(HUD->GetPaintSpaceGeometry(), 1.f / 120.f);
+	TestTrue(TEXT("The square follows the tracked box between searches"), IsPreview(Box) && !PromptSlot->GetPosition().Equals(PreviewPosition));
+	TestTrue(TEXT("Following the box does not restart the search interval"),
+		HUD->LootPromptRefreshRemaining > 0.f && HUD->LootPromptRefreshRemaining < SearchRemaining);
+	Box->SetActorLocation(FVector(380, 0, 100));
+	int32 Searches = 0;
+	for (int32 Frame = 0; Frame < 120; ++Frame)
+	{
+		const float Before = HUD->LootPromptRefreshRemaining;
+		HUD->RefreshLootPrompt(HUD->GetPaintSpaceGeometry(), 1.f / 120.f);
+		if (HUD->LootPromptRefreshRemaining > Before) ++Searches;
+	}
+	TestEqual(TEXT("A steady 120 FPS runs 30 target searches in one second"), Searches, 30);
 	Capture(TEXT("LootPreview-720p.png"));
 	Pawn->SetActorLocation(FVector(170, 0, 100));
 	Refresh();
@@ -182,7 +197,8 @@ bool FPDLootInteractionPromptTest::RunTest(const FString&)
 	Commands->CloseContainer();
 	auto* Window = UI->PushWidgetToLayer(EPDUILayer::Menu, UPDMapScreenWidget::StaticClass());
 	if (!TestNotNull(TEXT("Menu window"), Window)) return false;
-	Refresh(); TestFalse(TEXT("Open windows hide the entire card"), HUD->LootPrompt->IsVisible());
+	HUD->RefreshLootPrompt(HUD->GetPaintSpaceGeometry(), 0.f);
+	TestFalse(TEXT("Opening a window hides the entire card between searches"), HUD->LootPrompt->IsVisible());
 	UI->RemoveWidget(Window);
 	Box->SetActorLocation(FVector(5000, 0, 100));
 	Item->SetActorLocation(FVector(380, 120, 100));

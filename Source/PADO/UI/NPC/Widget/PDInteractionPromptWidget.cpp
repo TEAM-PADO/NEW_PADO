@@ -137,5 +137,6 @@ void UPDInteractionPromptWidget::FitLootDetailsToViewport(
 		? -MarkerSize.X - DetailsSize.X - 2.0 * Gap : 0.0;
 	const double InsetY = FMath::Min(.5 * DetailsSize.Y + Margin, .5 * ViewportSize.Y);
 	const double ShiftY = FMath::Clamp(MarkerPosition.Y, InsetY, ViewportSize.Y - InsetY) - MarkerPosition.Y;
-	PromptRow->SetRenderTranslation(FVector2D(ShiftX, ShiftY));
+	const FVector2D Translation(ShiftX, ShiftY);
+	if (!PromptRow->GetRenderTransform().Translation.Equals(Translation)) PromptRow->SetRenderTranslation(Translation);
 }

@@ -136,7 +136,7 @@ void UPDRaidHUDWidget::NativeTick(const FGeometry& Geometry, float DeltaSeconds)
 	Super::NativeTick(Geometry, DeltaSeconds);
 	KillFeedbackRemaining = FMath::Max(0.f, KillFeedbackRemaining - DeltaSeconds);
 	AdvanceDamageDirections(DeltaSeconds);
-	RefreshLootPrompt(Geometry);
+	RefreshLootPrompt(Geometry, DeltaSeconds);
 	if (!ViewModel) return;
 	ViewModel->DamageNumberDuration=DamageNumberDuration;
 	ViewModel->AdvanceUI(DeltaSeconds);
@@ -168,6 +168,8 @@ void UPDRaidHUDWidget::NativeDestruct()
 	KillFeedbackRemaining = 0.f;
 	DamageDirections.Reset();
 	DamageDirectionPawn.Reset();
+	LootPromptPawn.Reset();
+	LootPromptRefreshRemaining = 0.f;
 	HideLootPrompt();
 	if (ViewModel) ViewModel->OnConfirmedHit.Remove(HitFeedbackHandle);
 	HitFeedbackHandle.Reset();

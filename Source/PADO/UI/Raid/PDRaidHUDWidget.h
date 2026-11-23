@@ -214,10 +214,16 @@ private:
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|HUD Designer|Interaction", meta = (ClampMin = "0", Units = "cm"))
 	float LootPreviewDistance = 500.f;
 
-	void RefreshLootPrompt(const FGeometry& Geometry);
+	void RefreshLootPrompt(const FGeometry& Geometry, float DeltaSeconds);
+	void PositionLootPrompt(FVector2D Position, const FVector2D& Size);
 	void HideLootPrompt();
 	UPROPERTY(Transient) TObjectPtr<class UPDInteractionPromptWidget> LootPrompt;
 	TWeakObjectPtr<AActor> LootPromptTarget;
+	TWeakObjectPtr<const APDCharacterBase> LootPromptPawn;
+	FVector LootPromptAnchorOffset = FVector::ZeroVector;
+	FText LootPromptName;
+	FText LootPromptAction;
+	float LootPromptRefreshRemaining = 0.f;
 	friend class FPDLootInteractionPromptTest;
 	void HandleConfirmedHit();
 	float GetHitMarkerSeconds(EPDHitMarkerKind Kind) const;
