@@ -4,8 +4,6 @@
 #include "Item/Definition/PDItemDefinition.h"
 #include "UI/NPC/Service/PDServiceViewModel.h"
 #include "NPC/Service/Struct/PDServiceQuestData.h"
-#include "Components/Image.h"
-#include "Engine/Texture2D.h"
 
 FText PDQuestPresentation::Story(const FPDServiceQuestData& Quest,bool bCompleted)
 {
@@ -30,14 +28,6 @@ FText PDQuestPresentation::Objective(const FPDQuestObjective& Goal,const UDataTa
 	default:return FText::Format(NSLOCTEXT("PADO.Quest","ExtractGoal","개인 탈출 성공 · {0}"),Name);
 	}
 }
-void PDQuestPresentation::SetArtwork(UImage& Image,UTexture2D* Texture,const FSlateBrush& Fallback)
-{
-	FSlateBrush Brush=Image.GetBrush();
-	Brush.SetResourceObject(Texture ? Texture : Fallback.GetResourceObject());
-	Brush.SetUVRegion(Texture ? FBox2f(FVector2f(0,0),FVector2f(1,1)) : FBox2f(Fallback.GetUVRegion()));
-	Image.SetBrush(Brush);
-}
-
 FText PDQuestPresentation::GoalLabel(const FPDQuestGoalProgress& Goal, const FPDServiceQuestData& Quest,
 	const UPDItemCatalog* Catalog, const UDataTable* Targets)
 {

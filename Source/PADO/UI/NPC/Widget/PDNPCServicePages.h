@@ -70,8 +70,6 @@ private:
 	int32 QuestFilter = INDEX_NONE;
 	TWeakObjectPtr<UUserWidget> BoundFilterView;
 	TWeakObjectPtr<UPDButtonBase> BoundQuestBack;
-	TWeakObjectPtr<class UImage> AuthoredQuestImage;
-	UPROPERTY(Transient) FSlateBrush QuestArtworkFallback;
 };
 
 UCLASS()

@@ -46,9 +46,6 @@
 #include "PADO/Inventory/PDInventoryCommandComponent.h"
 #include "UI/NPC/PDServiceNPCUIUtils.h"
 #include "UI/NPC/PDTradeViewModel.h"
-#include "UI/NPC/Quest/PDNPCQuestWidget.h"
-#include "UI/NPC/Quest/PDQuestSnapshot.h"
-#include "UI/NPC/Quest/PDQuestViewModel.h"
 #include "UI/NPC/Widget/PDNPCTradeWidget.h"
 #include "UI/Inventory/PDInventoryScreenWidget.h"
 #include "UI/NPC/Widget/PDTradeInventoryPanel.h"
@@ -61,9 +58,7 @@
 
 namespace PDUISubsystem
 {
-	/** 설정에서 NPC 창을 비웠을 때 쓰는 기본 창이다. 테스트 NPC와 같은 창이다. */
-	const TCHAR* const DefaultNPCScreenPath = TEXT("/Game/PADO/UI/NPC/WBP_NPCTrade.WBP_NPCTrade_C");
-	const TCHAR* const DefaultNPCQuestPath = TEXT("/Game/PADO/UI/NPC/WBP_NPCQuest.WBP_NPCQuest_C");
+	const TCHAR* const DefaultNPCScreenPath = TEXT("/Game/PADO/UI/NPC/WBP_NPCTrade_Station.WBP_NPCTrade_Station_C");
 }
 
 namespace
@@ -823,14 +818,10 @@ void UPDUISubsystem::HandleOpenedServiceChanged()
 
 	const UPDUISettings* Settings = GetDefault<UPDUISettings>();
 	TSubclassOf<UPDNPCTradeWidget> ScreenClass = Settings->NPCServiceScreenClass.LoadSynchronous();
-	if (NPC->ActorHasTag(TEXT("PD.Station.MenuService")))
+	if (!ScreenClass || NPC->ActorHasTag(TEXT("PD.Station.MenuService")))
 	{
-		if (auto* StationScreen = LoadClass<UPDNPCTradeWidget>(nullptr, TEXT("/Game/PADO/UI/NPC/WBP_NPCTrade_Station.WBP_NPCTrade_Station_C")))
+		if (auto* StationScreen = LoadClass<UPDNPCTradeWidget>(nullptr, PDUISubsystem::DefaultNPCScreenPath))
 			ScreenClass = StationScreen;
-	}
-	if (!ScreenClass)
-	{
-		ScreenClass = LoadClass<UPDNPCTradeWidget>(nullptr, PDUISubsystem::DefaultNPCScreenPath);
 	}
 	if (!bRetarget) Screen = ScreenClass ? Cast<UPDNPCTradeWidget>(PushWidgetToLayer(EPDUILayer::Menu, ScreenClass)) : nullptr;
 	if (!Screen)
@@ -867,20 +858,6 @@ void UPDUISubsystem::HandleOpenedServiceChanged()
 	}
 	PDServiceNPCUI::ConfigureScreen(*Screen, *NPC);
 
-	UPDQuestViewModel* Quest = FindOrCreateViewModel<UPDQuestViewModel>();
-	FPDQuestSnapshot QuestState;
-	TSubclassOf<UPDNPCQuestWidget> QuestClass;
-	if (Quest && PDServiceNPCUI::MakeQuestSnapshot(*NPC, QuestState))
-	{
-		Quest->ClearContext();
-		Quest->SetSnapshot(QuestState);
-		QuestClass = Settings->NPCQuestWidgetClass.LoadSynchronous();
-		if (!QuestClass)
-		{
-			QuestClass = LoadClass<UPDNPCQuestWidget>(nullptr, PDUISubsystem::DefaultNPCQuestPath);
-		}
-	}
-	Screen->SetQuestWidget(QuestClass ? CreateWidget<UPDNPCQuestWidget>(Screen->GetOwningPlayer(), QuestClass) : nullptr);
 	if (bStationServiceReturnPending)
 	{
 		if (StationReturnNPC.Get() == NPC) Screen->RestoreMenuBookmark(StationReturnBookmark);

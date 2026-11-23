@@ -17,9 +17,6 @@
 #include "UI/Inventory/PDInventoryViewData.h"
 #include "UI/NPC/PDTradeViewModel.h"
 #include "UI/NPC/Service/PDServiceViewModel.h"
-#include "UI/NPC/Quest/PDQuestDefinition.h"
-#include "UI/NPC/Quest/PDQuestSnapshot.h"
-#include "UI/NPC/Quest/PDQuestViewModel.h"
 #include "UI/NPC/Widget/PDInteractionPromptWidget.h"
 #include "UI/NPC/Widget/PDNPCTradeWidget.h"
 #include "UI/NPC/Widget/PDTradeInventoryPanel.h"
@@ -130,39 +127,6 @@ namespace PDServiceNPCUI
 		FString Source;
 		const FStringTableConstPtr Table = FStringTableRegistry::Get().FindStringTable(UPDInteractionPromptWidget::GetTableId());
 		return Table.IsValid() && Table->GetSourceString(Key, Source) ? UPDInteractionPromptWidget::Text(*Key) : Fallback;
-	}
-
-	const FPDQuestDefinition* FindFirstQuest(const APDServiceNPC& NPC)
-	{
-		const FPDNPCData* Data = NPC.GetData();
-		// 의뢰 표의 이름·설명은 ST_NPCQuest를 가리킨다. 표를 처음 불러오기 전에 문구표를 먼저 불러 두어야
-		// 표의 문구가 빈 항목(MISSING STRING TABLE ENTRY)으로 읽히지 않는다.
-		UPDQuestViewModel::Text(TEXT("Goal.Format"));
-		const UDataTable* Quests = Data ? GetDefault<UPDUISettings>()->LoadNPCQuestTable() : nullptr;
-		if (!Quests)
-		{
-			return nullptr;
-		}
-		for (const FName QuestId : Data->Quests)
-		{
-			if (const FPDQuestDefinition* Row = Quests->FindRow<FPDQuestDefinition>(QuestId, TEXT("PDServiceNPCUI"), false))
-			{
-				return Row;
-			}
-		}
-		return nullptr;
-	}
-
-	bool MakeQuestSnapshot(const APDServiceNPC& NPC, FPDQuestSnapshot& OutSnapshot)
-	{
-		const FPDQuestDefinition* Row = FindFirstQuest(NPC);
-		if (!Row)
-		{
-			return false;
-		}
-		OutSnapshot = FPDQuestSnapshot();
-		OutSnapshot.Definition = *Row;
-		return true;
 	}
 
 	FName GetShopId(const APDServiceNPC& NPC)

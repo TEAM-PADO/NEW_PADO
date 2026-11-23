@@ -85,7 +85,6 @@ public:
 	/** Hard reference keeps localized trade text reachable by the cooker through the WBP. */
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC") TObjectPtr<UStringTable> TradeTextTable;
 	UFUNCTION(BlueprintCallable) void SetInventoryWidget(UUserWidget* Widget);
-	UFUNCTION(BlueprintCallable) void SetQuestWidget(UUserWidget* Widget);
 	UFUNCTION(BlueprintCallable) bool RegisterSale(FName StackId, int32 Quantity = 1);
 	/** 인벤토리 칸에서 끌어 놓거나 더블클릭한 묶음을 판매 칸에 올린다. 거래 탭·판매로 바꾸고, 이미 올렸으면 남은 수량만 더한다. */
 	UFUNCTION(BlueprintCallable) bool SellFromInventory(FName StackId, int32 Quantity, int32 TargetSlot = -1);
@@ -186,9 +185,6 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UCommonTextBlock> CloseHint;
 	UPROPERTY(Transient) TSubclassOf<class UCommonButtonStyle> OriginalButtonStyle;
 	UPDButtonBase* FindTabButton(EPDServiceTab Tab) const;
-	UPROPERTY(Transient) TObjectPtr<USizeBox> QuestHost;
-	UPROPERTY(Transient) TObjectPtr<UVerticalBox> QuestFallback;
-	UPROPERTY(Transient) TObjectPtr<UUserWidget> QuestWidget;
 	UPROPERTY(Transient) TObjectPtr<UWidgetSwitcher> ServiceSwitcher;
 	UPROPERTY(Transient) TObjectPtr<UCommonTextBlock> CreditsText;
 	UPROPERTY(Transient) TObjectPtr<UCommonTextBlock> ShopNameText;

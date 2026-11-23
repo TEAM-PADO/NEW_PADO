@@ -228,11 +228,6 @@ void UPDNPCQuestPage::Refresh()
 		Label(TEXT("QuestDialogue"), Text(bCompleted ? Quest->CompleteLineKey : Quest->AcceptLineKey));
 	}
 	else Label(TEXT("QuestDialogue"),PDQuestPresentation::Story(*Quest,bCompleted));
-	if(auto* Image=Cast<UImage>(Find(TEXT("QuestArtwork"))))
-	{
-		if(AuthoredQuestImage.Get()!=Image){AuthoredQuestImage=Image;QuestArtworkFallback=Image->GetBrush();}
-		PDQuestPresentation::SetArtwork(*Image,Quest->Artwork.LoadSynchronous(),QuestArtworkFallback);
-	}
 	if (Quest->bAutoAccept && Quest->Objectives.IsEmpty()) Label(TEXT("QuestAutomatic"), UPDServiceViewModel::Text(TEXT("Quest.BossManaged")));
 	else if(Quest->Objectives.ContainsByPredicate([](const auto& G){return G.bSameRaid;}))
 		Label(TEXT("QuestAutomatic"),NSLOCTEXT("PADO.Quest","SameRaid","같은 레이드에서 달성"));

@@ -17,10 +17,8 @@ struct FPDServiceItemData;
 class UPDNPCTradeWidget;
 class UPDTradeInventoryPanel;
 struct FPDNPCData;
-struct FPDQuestDefinition;
-struct FPDQuestSnapshot;
 
-/** 캠프 서비스 NPC를 NPC 창(WBP_NPCTrade)에 보여 주는 규칙이다. 실제 거래·제작·의뢰·연구는 아직 연결 전이다. */
+/** 캠프 서비스 NPC의 탭과 표시 데이터를 구성한다. */
 namespace PDServiceNPCUI
 {
 	/**
@@ -40,12 +38,6 @@ namespace PDServiceNPCUI
 
 	/** NPC의 인사 대사다(ST_NPC Greeting.<NPC 행>, 없으면 Greeting.Default). */
 	FText GetGreeting(const APDServiceNPC& NPC);
-
-	/** NPC 데이터의 의뢰 중 의뢰 표(`UPDUISettings::NPCQuestTable`)에 있는 첫 의뢰다. 없으면 null이다. 여러 의뢰 목록은 의뢰 화면 작업에서 붙인다. */
-	const FPDQuestDefinition* FindFirstQuest(const APDServiceNPC& NPC);
-
-	/** NPC의 첫 의뢰를 의뢰 화면 상태로 만든다. 진행 저장 전이라 항상 수락 전이다. 의뢰가 없으면 거짓이다. */
-	bool MakeQuestSnapshot(const APDServiceNPC& NPC, FPDQuestSnapshot& OutSnapshot);
 
 	/** 이 NPC 상점의 ID다(역할마다 하나). */
 	FName GetShopId(const APDServiceNPC& NPC);

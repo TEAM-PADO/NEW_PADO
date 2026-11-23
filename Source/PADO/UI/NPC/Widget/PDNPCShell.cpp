@@ -29,8 +29,6 @@ TSharedRef<SWidget> UPDNPCTradeWidget::RebuildWidget()
 	NPC_BIND(USizeBox, DialogSize, "DialogSize");
 	NPC_BIND(USizeBox, ServiceSize, "ServiceSize");
 	NPC_BIND(USizeBox, TradeSize, "TradeSize");
-	NPC_BIND(USizeBox, QuestHost, "QuestHost");
-	NPC_BIND(UVerticalBox, QuestFallback, "QuestFallback");
 	NPC_BIND(UWidgetSwitcher, ServiceSwitcher, "ServiceSwitcher");
 	NPC_BIND(UHorizontalBox, TabRow, "ServiceTabs");
 	NPC_BIND(UPDInputKeyWidget, PreviousTabHint, "PreviousTabHint");

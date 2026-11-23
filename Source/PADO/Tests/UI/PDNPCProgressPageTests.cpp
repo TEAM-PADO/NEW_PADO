@@ -964,14 +964,11 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 			FPDNPCMenuBookmark Bookmark;Bookmark.ServiceTab=EPDServiceTab::Quest;Bookmark.OfferId=Id;
 			Authored->RestoreMenuBookmark(Bookmark);
 			const auto* Definition=Quests->FindRow<FPDServiceQuestData>(Id,TEXT("Artwork switching"));
-			const auto* Art=Cast<UImage>(FindNPCWidget(Authored,TEXT("QuestArtwork")));
 			const auto* BodyText=Cast<UCommonTextBlock>(FindNPCWidget(Authored,TEXT("QuestBriefing")));
-			TestTrue(TEXT("NPC inspector keeps representative artwork hidden for every quest"),Art && Art->GetVisibility()==ESlateVisibility::Collapsed);
 			TestTrue(TEXT("NPC briefing uses the same story as the journal"),BodyText && BodyText->GetText().EqualTo(PDQuestPresentation::Story(*Definition,false)));
 			CaptureAuthored(*FString::Printf(TEXT("Quest-Artwork-%s.png"),*Id.ToString()));
 		}
-		const auto* PictureBounds=FindNPCWidget(Authored,TEXT("QuestArtworkBounds"));
-		TestTrue(TEXT("NPC quest design omits artwork"),PictureBounds && PictureBounds->GetVisibility()==ESlateVisibility::Collapsed);
+		TestNull(TEXT("The NPC quest layout has no retired artwork region"), FindNPCWidget(Authored,TEXT("QuestArtworkBounds")));
 		auto* CompletedFilter=Cast<UPDButtonBase>(FindNPCWidget(Authored,TEXT("QuestFilterCompleted")));
 		auto* ActiveFilter=Cast<UPDButtonBase>(FindNPCWidget(Authored,TEXT("QuestFilterActive")));
 		auto* AvailableFilter=Cast<UPDButtonBase>(FindNPCWidget(Authored,TEXT("QuestFilterAvailable")));
@@ -1034,9 +1031,7 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		TestTrue(TEXT("NPC tint leaves only a subdued scene behind it"),BackdropTint
 			&& BackdropTint->Background.TintColor.GetSpecifiedColor().A>0
 			&& BackdropTint->Background.TintColor.GetSpecifiedColor().A<1);
-		auto* OldOpaqueLayer=FindNPCWidget(Authored,TEXT("StationScreenEdge"));
-		const auto* EdgeBrush=FindFProperty<FStructProperty>(OldOpaqueLayer->GetClass(),TEXT("Background"))->ContainerPtrToValuePtr<FSlateBrush>(OldOpaqueLayer);
-		TestEqual(TEXT("Old opaque layer cannot cover the scene"),EdgeBrush->DrawAs,ESlateBrushDrawType::NoDrawType);
+		TestNull(TEXT("The scene has no retired opaque backdrop"), FindNPCWidget(Authored,TEXT("StationScreenEdge")));
 		CaptureAuthored(TEXT("Quest-Selected-Highlight.png"));
 		const auto TransparencyView=SNew(SOverlay)
 			+SOverlay::Slot()[SNew(SColorBlock).Color(FLinearColor(.15f,.25f,.35f,1))]

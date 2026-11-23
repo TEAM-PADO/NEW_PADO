@@ -130,8 +130,8 @@ bool UPDNPCTradePage::BindLayout(bool bBind)
 			if (Button) Button->OnClicked().AddWeakLambda(this, [this, Tab] { ShowShopTab(Tab); });
 			ShopTabButtons.Add(Button);
 		}
-		BuyTab->OnClicked().AddWeakLambda(this, [this] { DismissOfferPreview(); bShowInventoryInBuy = false; if (Screen().ViewModel) Screen().ViewModel->SetMode(EPDTradeMode::Buy); });
-		SellTab->OnClicked().AddWeakLambda(this, [this] { DismissOfferPreview(); if (Screen().ViewModel) Screen().ViewModel->SetMode(EPDTradeMode::Sell); });
+		if (BuyTab) BuyTab->OnClicked().AddWeakLambda(this, [this] { DismissOfferPreview(); bShowInventoryInBuy = false; if (Screen().ViewModel) Screen().ViewModel->SetMode(EPDTradeMode::Buy); });
+		if (SellTab) SellTab->OnClicked().AddWeakLambda(this, [this] { DismissOfferPreview(); if (Screen().ViewModel) Screen().ViewModel->SetMode(EPDTradeMode::Sell); });
 		if (auto* Toggle = Cast<UPDButtonBase>(PDNPCDesigner::FindWidget(&Screen(), TEXT("TradeInventoryToggle"))))
 			Toggle->OnClicked().AddWeakLambda(this, [this] { if (Screen().IsBusy()) return; DismissOfferPreview(); bShowInventoryInBuy = !bShowInventoryInBuy; Screen().Render(); });
 		for (const auto& Action : {TPair<const TCHAR*, int32>(TEXT("ContextMinus"), -1), TPair<const TCHAR*, int32>(TEXT("ContextPlus"), 1)})
