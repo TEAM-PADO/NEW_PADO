@@ -17,6 +17,7 @@
 #include "AI/RangedEnemy/Equipment/PDAIEquipmentPreset.h"
 #include "Item/Trait/PDItemMagazineTrait.h"
 #include "Item/Trait/PDItemAmmoTrait.h"
+#include "Tests/PDTestWorldUtils.h"
 
 namespace PDRaidLootBudgetTests
 {
@@ -166,6 +167,35 @@ bool FPDRaidLootBundleTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("The seed changes the loot layout"), Layouts.Num() > 1);
 	TestTrue(TEXT("Materials can appear in multi-item bundles"), bMultipleMaterials);
 	TestTrue(TEXT("Boxes have different numbers of item kinds"), bDifferentKinds);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDRaidLootZoneAreasTest, "PADO.Core.Raid.LootZoneAreas",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDRaidLootZoneAreasTest::RunTest(const FString& Parameters)
+{
+	FWorldContext* Context = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(Context);
+	if (!TestNotNull(TEXT("Loot layout world"), World)) return false;
+	ON_SCOPE_EXIT { PDTestWorldUtils::DestroyTestWorld(World); };
+	auto* Layout = World->SpawnActor<APDRaidLootZoneLayout>();
+	if (!TestNotNull(TEXT("Loot layout"), Layout)) return false;
+	auto* Budget = NewObject<UPDRaidLootDefinition>();
+	const FName West(TEXT("West")), East(TEXT("East")), Center(TEXT("Center"));
+	for (FName Id : {West, East, Center})
+	{
+		Budget->Zones.AddDefaulted_GetRef().ZoneId = Id;
+	}
+	Layout->OuterZoneId = Center;
+	Layout->Areas = {{West, {0., -50.}, {30., 20.}}, {East, {0., 50.}, {30., 20.}}};
+	TestTrue(TEXT("Both directions match the budget"), Layout->IsValidFor(*Budget));
+	const FVector Origin(12000., -2000., 200.);
+	TestEqual(TEXT("West and east can differ at the same distance"), Layout->ResolveZone(Origin + FVector(0., -5000., 0.), Origin), West);
+	TestEqual(TEXT("East region uses its authored bounds"), Layout->ResolveZone(Origin + FVector(3000., 5000., -500.), Origin), East);
+	TestEqual(TEXT("Buildings outside the rectangles use the fallback"), Layout->ResolveZone(Origin + FVector(3100., 5000., 0.), Origin), Center);
+	Layout->Areas[1].HalfExtentMeters.Y = 0.;
+	TestFalse(TEXT("A rectangle needs two positive half extents"), Layout->IsValidFor(*Budget));
 	return true;
 }
 
