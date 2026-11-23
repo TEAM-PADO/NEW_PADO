@@ -33,6 +33,8 @@ void APDOcto::StopBossActions_Implementation()
 {
 	Super::StopBossActions_Implementation();
 	if (Attack) Attack->CancelAttack();
+	// 바닥·손·비행·꽂힌 돌을 모두 없앤다(끝난 투척의 꽂힌 돌 포함).
+	if (Attack) Attack->ClearRocks();
 }
 
 const UPDOctoConfigData& APDOcto::GetConfig() const

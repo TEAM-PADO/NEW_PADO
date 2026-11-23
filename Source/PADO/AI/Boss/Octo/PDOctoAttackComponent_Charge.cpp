@@ -18,8 +18,6 @@
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
-#include "NiagaraFunctionLibrary.h"
-#include "NiagaraSystem.h"
 #include "TimerManager.h"
 
 namespace PDOctoChargeRules
@@ -38,11 +36,6 @@ namespace PDOctoChargeRules
 	constexpr float OverlapGraceCheckInterval = 0.1f;
 	/** 연계 예약 유효 시간. 돌진 상태가 끝나자마자 근접 상태가 시작하므로 짧게 둔다. */
 	constexpr float ComboReserveSeconds = 1.0f;
-	/** 돌진 동작 구간 목록 종류. */
-	constexpr uint8 ClipWindup = 0;
-	constexpr uint8 ClipRoll = 1;
-	constexpr uint8 ClipStop = 2;
-	constexpr uint8 ClipWall = 3;
 	/** 구간 사이(다음 구간·반복)를 섞는 시간. */
 	constexpr float ClipBlendSeconds = 0.1f;
 	/** 단계 시작 뒤 이 시간이 지나 받은 참가자에게는 그 순간의 FX를 띄우지 않는다. */
@@ -66,13 +59,22 @@ bool UPDOctoAttackComponent::CanStartCharge(const AActor* Target) const
 	if (Distance < Config.ChargeMinRange || Distance > Config.ChargeMaxRange) return false;
 	const UCharacterMovementComponent* Movement = Octo->GetCharacterMovement();
 	if (!Movement || !Movement->IsMovingOnGround()) return false;
-	// 경로 검사는 비싸므로 표적별로 일정 간격마다만 다시 한다. 표적까지의 직선이 굴러갈 수 있어야 한다(D10).
-	if (CachedChargePathTarget.Get() != Target || Now >= NextChargePathCheckTime)
+	// 표적까지의 직선이 굴러갈 수 있어야 한다(D10).
+	return IsChargePathClearCached(*Target);
+}
+
+bool UPDOctoAttackComponent::IsChargePathClearCached(const AActor& Target) const
+{
+	// 경로 검사는 비싸므로 표적별로 일정 간격마다만 다시 한다.
+	const APDOcto* Octo = GetOcto();
+	if (!Octo) return false;
+	const float Now = GetWorld()->GetTimeSeconds();
+	if (CachedChargePathTarget.Get() != &Target || Now >= NextChargePathCheckTime)
 	{
 		FVector Goal;
-		bCachedChargePathClear = FindChargeTargetPoint(*Target, Goal) && IsChargePathClear(Octo->GetActorLocation(), Goal);
-		CachedChargePathTarget = Target;
-		NextChargePathCheckTime = Now + Config.ChargePathCheckIntervalSeconds;
+		bCachedChargePathClear = FindChargeTargetPoint(Target, Goal) && IsChargePathClear(Octo->GetActorLocation(), Goal);
+		CachedChargePathTarget = &Target;
+		NextChargePathCheckTime = Now + GetConfig().ChargePathCheckIntervalSeconds;
 	}
 	return bCachedChargePathClear;
 }
@@ -504,18 +506,11 @@ void UPDOctoAttackComponent::PresentCharge(const float ElapsedSeconds)
 	switch (State.Phase)
 	{
 	case EPDOctoAttackPhase::Windup:
-	{
-		// 전조 구간 목록 전체를 전조 시간에 맞춰 늘이거나 줄여 재생한다.
-		float Total = 0.0f;
-		for (const FPDOctoAnimClip& Clip : Config.ChargeWindupClips) Total += Clip.GetLength();
-		if (Total <= 0.0f) return;
-		const float Rate = Total / FMath::Max(Config.ChargeWindupSeconds, 0.05f);
-		PlayChargeClips(PDOctoChargeRules::ClipWindup, ElapsedSeconds * Rate, Rate);
+		PlayWindupClips(EClipSet::ChargeWindup, Config.ChargeWindupSeconds, ElapsedSeconds);
 		return;
-	}
 	case EPDOctoAttackPhase::Execute:
 		// 구르기: 들어가는 구간 뒤 반복 구간을 돌진이 끝날 때까지 반복한다(이동은 코드가 한다).
-		PlayChargeClips(PDOctoChargeRules::ClipRoll, ElapsedSeconds, 1.0f);
+		PlayClips(EClipSet::ChargeRoll, ElapsedSeconds, 1.0f);
 		return;
 	case EPDOctoAttackPhase::Recovery:
 	{
@@ -526,17 +521,10 @@ void UPDOctoAttackComponent::PresentCharge(const float ElapsedSeconds)
 		{
 			const FVector Direction = GetStrikeDirection();
 			const FVector Front = Octo->GetActorLocation() + Direction * Octo->GetCapsuleComponent()->GetScaledCapsuleRadius();
-			UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, Config.ChargeWallFX, FindFXGround(Front),
-				FRotator(0.0f, Direction.Rotation().Yaw, 0.0f), FVector(Config.ChargeWallFXScale), true, true, ENCPoolMethod::AutoRelease, true);
+			SpawnFX(Config.ChargeWallFX, FindFXGround(Front),
+				FRotator(0.0f, Direction.Rotation().Yaw, 0.0f), Config.ChargeWallFXScale);
 		}
-		const uint8 ClipSet = State.ChargeEnd == EPDOctoChargeEnd::Wall ? PDOctoChargeRules::ClipWall : PDOctoChargeRules::ClipStop;
-		const TArray<FPDOctoAnimClip>* Clips = GetChargeClips(ClipSet);
-		if (!Clips || Clips->IsEmpty())
-		{
-			StopAttackAnim(PDOctoChargeRules::ChargeBlendOutSeconds);
-			return;
-		}
-		PlayChargeClips(ClipSet, ElapsedSeconds, 1.0f);
+		PlayClips(State.ChargeEnd == EPDOctoChargeEnd::Wall ? EClipSet::ChargeWall : EClipSet::ChargeStop, ElapsedSeconds, 1.0f);
 		return;
 	}
 	default:
@@ -544,22 +532,47 @@ void UPDOctoAttackComponent::PresentCharge(const float ElapsedSeconds)
 	}
 }
 
-const TArray<FPDOctoAnimClip>* UPDOctoAttackComponent::GetChargeClips(const uint8 ClipSet) const
+// ---------------------------------------------------------------------------
+// 구간 목록 동작 재생 (돌진·도약 공용, 모든 기기, 데디케이티드 서버 제외)
+
+void UPDOctoAttackComponent::PlayWindupClips(const EClipSet ClipSet, const float WindupSeconds, const float ElapsedSeconds)
+{
+	// 전조 구간 목록 전체를 전조 시간에 맞춰 늘이거나 줄여 재생한다.
+	const TArray<FPDOctoAnimClip>* Clips = GetClips(ClipSet);
+	float Total = 0.0f;
+	if (Clips) for (const FPDOctoAnimClip& Clip : *Clips) Total += Clip.GetLength();
+	if (Total <= 0.0f) return;
+	const float Rate = Total / FMath::Max(WindupSeconds, 0.05f);
+	PlayClips(ClipSet, ElapsedSeconds * Rate, Rate);
+}
+
+const TArray<FPDOctoAnimClip>* UPDOctoAttackComponent::GetClips(const EClipSet ClipSet) const
 {
 	const UPDOctoConfigData& Config = GetConfig();
 	switch (ClipSet)
 	{
-	case PDOctoChargeRules::ClipWindup: return &Config.ChargeWindupClips;
-	case PDOctoChargeRules::ClipRoll: return &Config.ChargeRollClips;
-	case PDOctoChargeRules::ClipStop: return &Config.ChargeStopClips;
-	case PDOctoChargeRules::ClipWall: return &Config.ChargeWallClips;
+	case EClipSet::ChargeWindup: return &Config.ChargeWindupClips;
+	case EClipSet::ChargeRoll: return &Config.ChargeRollClips;
+	case EClipSet::ChargeStop: return &Config.ChargeStopClips;
+	case EClipSet::ChargeWall: return &Config.ChargeWallClips;
+	case EClipSet::LeapWindup: return &Config.LeapWindupClips;
+	case EClipSet::LeapFlight: return &Config.LeapFlightClips;
+	case EClipSet::LeapLand: return &Config.LeapLandClips;
+	case EClipSet::LeapFall: return &Config.LeapFallClips;
+	case EClipSet::LeapFail: return &Config.LeapFailClips;
+	case EClipSet::ThrowSlam: return &Config.ThrowSlamClips;
+	case EClipSet::ThrowRise: return &Config.ThrowRiseClips;
+	case EClipSet::ThrowGrab: return &Config.ThrowGrabClips;
+	case EClipSet::ThrowAim: return &Config.ThrowAimClips;
+	case EClipSet::ThrowFollow: return &Config.ThrowFollowClips;
+	case EClipSet::ThrowRecovery: return &Config.ThrowRecoveryClips;
 	default: return nullptr;
 	}
 }
 
-void UPDOctoAttackComponent::PlayChargeClips(const uint8 ClipSet, float SequenceSeconds, const float PlayRate)
+void UPDOctoAttackComponent::PlayClips(const EClipSet ClipSet, float SequenceSeconds, const float PlayRate)
 {
-	const TArray<FPDOctoAnimClip>* Clips = GetChargeClips(ClipSet);
+	const TArray<FPDOctoAnimClip>* Clips = GetClips(ClipSet);
 	if (!Clips || PlayRate <= 0.0f) return;
 	// 늦게 받은 참가자는 흐른 만큼 앞선 구간·위치에서 시작한다. 마지막 반복 구간은 반복 위치로 맞춘다.
 	for (int32 Index = 0; Index < Clips->Num(); ++Index)
@@ -570,19 +583,22 @@ void UPDOctoAttackComponent::PlayChargeClips(const uint8 ClipSet, float Sequence
 		const bool bLoopClip = Clip.bLoop && Index == Clips->Num() - 1;
 		if (SequenceSeconds < Length || bLoopClip)
 		{
-			PlayChargeClip(State.AttackId, State.Phase, ClipSet, Index, bLoopClip ? FMath::Fmod(SequenceSeconds, Length) : SequenceSeconds, PlayRate);
+			PlayClip(State.AttackId, State.Phase, State.Step, ClipSet, Index,
+				bLoopClip ? FMath::Fmod(SequenceSeconds, Length) : SequenceSeconds, PlayRate);
 			return;
 		}
 		SequenceSeconds -= Length;
 	}
+	// 재생할 구간이 없거나(목록이 비었음) 이미 다 지났으면 이전 단계 동작을 끊고 기본 자세로 돌아간다.
+	StopAttackAnim(PDOctoChargeRules::ChargeBlendOutSeconds);
 }
 
-void UPDOctoAttackComponent::PlayChargeClip(const uint8 AttackId, const EPDOctoAttackPhase Phase, const uint8 ClipSet, const int32 Index,
-	const float OffsetSeconds, const float PlayRate)
+void UPDOctoAttackComponent::PlayClip(const uint8 AttackId, const EPDOctoAttackPhase Phase, const uint8 Step, const EClipSet ClipSet,
+	const int32 Index, const float OffsetSeconds, const float PlayRate)
 {
-	// 예약된 다음 구간이면 공격이 끝나거나 다음 단계로 넘어갔을 때 재생하지 않는다.
-	if (State.AttackId != AttackId || State.Phase != Phase || State.Type != EPDOctoAttackType::Charge) return;
-	const TArray<FPDOctoAnimClip>* Clips = GetChargeClips(ClipSet);
+	// 예약된 다음 구간이면 공격이 끝나거나 다음 단계·순번으로 넘어갔을 때 재생하지 않는다.
+	if (State.AttackId != AttackId || State.Phase != Phase || State.Step != Step || State.Type == EPDOctoAttackType::None) return;
+	const TArray<FPDOctoAnimClip>* Clips = GetClips(ClipSet);
 	const APDOcto* Octo = GetOcto();
 	UAnimInstance* AnimInstance = Octo && Octo->GetMesh() ? Octo->GetMesh()->GetAnimInstance() : nullptr;
 	if (!Clips || !Clips->IsValidIndex(Index) || !AnimInstance || PlayRate <= 0.0f) return;
@@ -603,23 +619,23 @@ void UPDOctoAttackComponent::PlayChargeClip(const uint8 AttackId, const EPDOctoA
 	FTimerManager& Timers = GetWorld()->GetTimerManager();
 	if (bLast && Clip.bLoop)
 	{
-		Timers.SetTimer(AnimStartTimer, FTimerDelegate::CreateUObject(this, &ThisClass::PlayChargeClip,
-			AttackId, Phase, ClipSet, Index, 0.0f, PlayRate), Remaining, false);
+		Timers.SetTimer(AnimStartTimer, FTimerDelegate::CreateUObject(this, &ThisClass::PlayClip,
+			AttackId, Phase, Step, ClipSet, Index, 0.0f, PlayRate), Remaining, false);
 	}
 	else if (!bLast)
 	{
-		Timers.SetTimer(AnimStartTimer, FTimerDelegate::CreateUObject(this, &ThisClass::PlayChargeClip,
-			AttackId, Phase, ClipSet, Index + 1, 0.0f, PlayRate), Remaining, false);
+		Timers.SetTimer(AnimStartTimer, FTimerDelegate::CreateUObject(this, &ThisClass::PlayClip,
+			AttackId, Phase, Step, ClipSet, Index + 1, 0.0f, PlayRate), Remaining, false);
 	}
 	else if (Clip.GetEndSeconds() < Clip.Animation->GetPlayLength() - KINDA_SMALL_NUMBER)
 	{
-		Timers.SetTimer(AnimStartTimer, FTimerDelegate::CreateUObject(this, &ThisClass::StopChargeClip,
-			AttackId, Phase), Remaining, false);
+		Timers.SetTimer(AnimStartTimer, FTimerDelegate::CreateUObject(this, &ThisClass::StopClip,
+			AttackId, Phase, Step), Remaining, false);
 	}
 }
 
-void UPDOctoAttackComponent::StopChargeClip(const uint8 AttackId, const EPDOctoAttackPhase Phase)
+void UPDOctoAttackComponent::StopClip(const uint8 AttackId, const EPDOctoAttackPhase Phase, const uint8 Step)
 {
-	if (State.AttackId != AttackId || State.Phase != Phase) return;
+	if (State.AttackId != AttackId || State.Phase != Phase || State.Step != Step) return;
 	StopAttackAnim(PDOctoChargeRules::ChargeBlendOutSeconds);
 }

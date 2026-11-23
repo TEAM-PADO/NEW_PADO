@@ -1,12 +1,14 @@
 // 포함 기능
-// - 옥토 StateTree 상태 태스크(대기·추격·근접·돌진·수색·귀환)와 전환 조건(Octo Has Target, Octo Can Melee, Octo Can Charge).
+// - 옥토 StateTree 상태 태스크(대기·추격·근접·돌진·도약·투척·수색·귀환)와 전환 조건(Octo Has Target, Octo Selected Attack, 그리고 이전 순서 선택용 Octo Can Melee·Charge·Leap·Throw).
 // - 각 태스크가 자기 상태의 시작 동작·판단·종료 정리를 맡는다. 컨트롤러는 감지·표적·이동 서비스만 제공한다.
 // - 판단은 설정의 DecisionIntervalSeconds마다 한 번 한다. 현재 상태의 태스크만 판단하므로 감지 비용이 겹치지 않는다.
 // - 완료 규칙(ST_Octo 전환 연결 기준):
 //   Idle      : 끝나지 않는다. 교전을 시작하면 표적이 생기고 Octo Has Target 조건으로 Chase로 간다.
-//   Chase     : 표적을 잃으면 Succeeded → Search. Octo Can Melee면 Melee, 아니고 Octo Can Charge면 Charge로 간다(최소 선택 규칙).
+//   Chase     : 표적을 잃으면 Succeeded → Search. 판단마다 표적을 갱신하고(유지시간·점수) 공격을 고른다(D10). Octo Selected Attack(공격 종류)으로 그 공격 상태로 간다.
 //   Melee     : 공격을 마치면 Succeeded, 시작 실패면 Failed. 둘 다 → Chase. 시작한 공격은 끝까지 한다. 연계 예약이 있으면 연계 근접.
 //   Charge    : 정상 종료 + 연계 대상 예약이면 Succeeded → Melee, 그 밖(벽·경계·정지·대상 없음)은 Failed → Chase.
+//   Leap      : 공격을 마치면(착지·실패) Succeeded, 시작 실패면 Failed. 둘 다 → Chase. 연계 없음.
+//   Throw     : 공격을 마치면 Succeeded, 시작 실패면 Failed. 둘 다 → Chase. 연계 없음. 날아가는 돌·꽂힌 돌은 공격이 끝나도 남는다.
 //   Search    : 수색 시간을 채우면 Succeeded → Return. 재발견·유효 피격이면 표적이 생겨 Octo Has Target으로 Chase.
 //   Return    : 시작 위치에 도착해 귀환 초기화를 마치면 Succeeded → Idle. 재발견·유효 피격이면 Octo Has Target으로 Chase.
 //   Failed    : 컨트롤러·옥토가 없을 때만 나온다.
@@ -14,6 +16,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "PDOctoAttackTypes.h"
 #include "StateTreeConditionBase.h"
 #include "StateTreeTaskBase.h"
 #include "PDOctoStateTreeTasks.generated.h"
@@ -180,7 +183,72 @@ struct PADO_API FPDOctoChargeTask : public FStateTreeTaskCommonBase
 	static EStateTreeRunStatus Step(const APDOctoAIController& Controller);
 };
 
-/** 현재 표적에게 돌진을 시작할 수 있다(돌진 거리 구간·재사용 대기·직선 경로). 추격 → 돌진 전환에 쓴다(근접 전환 다음 순서). */
+/**
+ * 도약(전조·착지점 추적 → 고정 → 포물선 비행 → 착지 범위 피해·넉백 또는 실패 낙하 → 회복). 시작·완료 확인·이탈 시 정리만 한다.
+ * 완료: 공격을 마치면(착지·실패 모두) Succeeded, 시작 실패면 Failed. 둘 다 → Chase. 착지 뒤 연계는 없다.
+ */
+USTRUCT(meta=(DisplayName="Octo Leap", Category="PADO|Boss|Octo"))
+struct PADO_API FPDOctoLeapTask : public FStateTreeTaskCommonBase
+{
+	GENERATED_BODY()
+	using FInstanceDataType = FPDOctoConditionData;
+	FPDOctoLeapTask() { bShouldStateChangeOnReselect = false; }
+	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
+	virtual EStateTreeRunStatus EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
+	virtual EStateTreeRunStatus Tick(FStateTreeExecutionContext& Context, float DeltaTime) const override;
+	virtual void ExitState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
+
+	static bool Begin(APDOctoAIController& Controller);
+	static EStateTreeRunStatus Step(const APDOctoAIController& Controller);
+};
+
+/**
+ * 현재 표적에게 도약을 시작할 수 있다(도약 거리 구간 또는 돌진 경로가 막힌 돌진 구간·재사용 대기·착지점).
+ * 이전 순서 선택용 전환 조건(지금 ST_Octo는 Octo Selected Attack을 쓴다).
+ */
+USTRUCT(meta=(DisplayName="Octo Can Leap", Category="PADO|Boss|Octo"))
+struct PADO_API FPDOctoCanLeapCondition : public FStateTreeConditionCommonBase
+{
+	GENERATED_BODY()
+	using FInstanceDataType = FPDOctoConditionData;
+	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
+	virtual bool TestCondition(FStateTreeExecutionContext& Context) const override;
+
+	static bool Test(const APDOctoAIController& Controller);
+};
+
+/**
+ * 돌 투척(내려찍기 → 돌 솟음 → 돌마다 집기·조준·던짐 → 회복). 시작·완료 확인·이탈 시 정리(남은 돌 포함)만 한다.
+ * 완료: 공격을 마치면 Succeeded, 시작 실패면 Failed. 둘 다 → Chase.
+ */
+USTRUCT(meta=(DisplayName="Octo Throw", Category="PADO|Boss|Octo"))
+struct PADO_API FPDOctoThrowTask : public FStateTreeTaskCommonBase
+{
+	GENERATED_BODY()
+	using FInstanceDataType = FPDOctoConditionData;
+	FPDOctoThrowTask() { bShouldStateChangeOnReselect = false; }
+	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
+	virtual EStateTreeRunStatus EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
+	virtual EStateTreeRunStatus Tick(FStateTreeExecutionContext& Context, float DeltaTime) const override;
+	virtual void ExitState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
+
+	static bool Begin(APDOctoAIController& Controller);
+	static EStateTreeRunStatus Step(const APDOctoAIController& Controller);
+};
+
+/** 현재 표적에게 돌 투척을 시작할 수 있다(투척 거리 구간·재사용 대기·포물선 궤적·돌 개수). 이전 순서 선택용 전환 조건(지금 ST_Octo는 Octo Selected Attack을 쓴다). */
+USTRUCT(meta=(DisplayName="Octo Can Throw", Category="PADO|Boss|Octo"))
+struct PADO_API FPDOctoCanThrowCondition : public FStateTreeConditionCommonBase
+{
+	GENERATED_BODY()
+	using FInstanceDataType = FPDOctoConditionData;
+	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
+	virtual bool TestCondition(FStateTreeExecutionContext& Context) const override;
+
+	static bool Test(const APDOctoAIController& Controller);
+};
+
+/** 현재 표적에게 돌진을 시작할 수 있다(돌진 거리 구간·재사용 대기·직선 경로). 이전 순서 선택용 전환 조건(지금 ST_Octo는 Octo Selected Attack을 쓴다). */
 USTRUCT(meta=(DisplayName="Octo Can Charge", Category="PADO|Boss|Octo"))
 struct PADO_API FPDOctoCanChargeCondition : public FStateTreeConditionCommonBase
 {
@@ -192,7 +260,7 @@ struct PADO_API FPDOctoCanChargeCondition : public FStateTreeConditionCommonBase
 	static bool Test(const APDOctoAIController& Controller);
 };
 
-/** 현재 표적에게 근접을 시작할 수 있다(시작 거리·세로 겹침·재사용 대기). 추격 → 근접 전환에 쓴다. 값만 읽는다. */
+/** 현재 표적에게 근접을 시작할 수 있다(시작 거리·세로 겹침·재사용 대기). 이전 순서 선택용 전환 조건(지금 ST_Octo는 Octo Selected Attack을 쓴다). 값만 읽는다. */
 USTRUCT(meta=(DisplayName="Octo Can Melee", Category="PADO|Boss|Octo"))
 struct PADO_API FPDOctoCanMeleeCondition : public FStateTreeConditionCommonBase
 {
@@ -202,6 +270,25 @@ struct PADO_API FPDOctoCanMeleeCondition : public FStateTreeConditionCommonBase
 	virtual bool TestCondition(FStateTreeExecutionContext& Context) const override;
 
 	static bool Test(const APDOctoAIController& Controller);
+};
+
+/**
+ * 추격이 고른 공격(패턴 선택, D10)이 AttackType이다. 값만 읽는다. 추격 → 근접·돌진·도약·투척 전환에 쓴다(공격마다 하나씩).
+ * 선택은 추격 태스크가 판단마다 한다: 공격 사이 휴식 뒤, 근접 가능하면 근접, 아니면 시작 가능한 돌진·도약·투척 중 가중치 무작위(직전 패턴 제외).
+ */
+USTRUCT(meta=(DisplayName="Octo Selected Attack", Category="PADO|Boss|Octo"))
+struct PADO_API FPDOctoSelectedAttackCondition : public FStateTreeConditionCommonBase
+{
+	GENERATED_BODY()
+	using FInstanceDataType = FPDOctoConditionData;
+	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
+	virtual bool TestCondition(FStateTreeExecutionContext& Context) const override;
+
+	static bool Test(const APDOctoAIController& Controller, EPDOctoAttackType AttackType);
+
+	/** 이 전환이 받는 공격. */
+	UPROPERTY(EditAnywhere, Category="Parameter")
+	EPDOctoAttackType AttackType = EPDOctoAttackType::Melee;
 };
 
 /** 옥토에 유효한 현재 표적이 있다. 값만 읽는다. 대기·수색·귀환 → 추격 전환에 쓴다. */

@@ -1,7 +1,7 @@
 // 포함 기능
 // - 옥토 전용 조절 수치(DA_OctoConfig). 옥토 BP가 참조하고, 판단·이동이 같은 값을 읽는다.
 // - 인원별 HP·귀환 회복·헤드샷·낙하 피해 등 기존 보스 설정은 여기에 두지 않는다(기존 BP 속성).
-// - 1단계: 판단 주기·발견·추격·수색·귀환. 2단계: 근접(전조·고정·연타·회복·범위·피해·넉백·동작·FX). 3단계: 돌진·연계 근접. 나머지 패턴·페이즈는 해당 단계에서 추가한다.
+// - 1단계: 판단 주기·발견·추격·수색·귀환. 2단계: 근접(전조·고정·연타·회복·범위·피해·넉백·동작·FX). 3단계: 돌진·연계 근접. 4단계: 도약. 5단계: 돌 투척. 6단계: 다인전 표적·패턴 선택. 페이즈는 해당 단계에서 추가한다.
 // - 공유 설정만 담는다. 현재 표적·쿨타임 같은 개체별 상태는 저장하지 않는다.
 #pragma once
 
@@ -11,7 +11,8 @@
 #include "PDOctoConfigData.generated.h"
 
 class UAnimSequenceBase;
-class UNiagaraSystem;
+class UFXSystemAsset;
+class APDOctoRock;
 
 UCLASS(BlueprintType)
 class PADO_API UPDOctoConfigData : public UDataAsset
@@ -40,6 +41,37 @@ public:
 	/** 교전 중 시야 한계. 지각 반경도 이 값과 발견 거리 중 큰 값으로 맞춘다. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Target", meta=(ClampMin="0.0", Units="cm"))
 	float CombatSightRange = 6000.0f;
+
+	// ---- 다인전 표적(D10): 공격 사이에 보이는 유효 플레이어 중 점수가 가장 높은 대상. 점수 = 최근 피해 + 근접 위협 + 거리. ----
+	/** 표적을 고른 뒤 이 시간 동안은 점수가 더 높은 대상이 생겨도 바꾸지 않는다. 표적이 무효·가려지면 바로 바꾼다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Target", meta=(ClampMin="0.0", Units="s"))
+	float TargetHoldSeconds = 4.0f;
+	/** 최근 피해로 셀 시간. 이 시간 안에 옥토에게 준 누적 피해량을 본다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Target", meta=(ClampMin="0.1", Units="s"))
+	float RecentDamageWindowSeconds = 5.0f;
+	/** 최근 피해 점수의 최대치. 후보 중 최근 피해가 가장 많은 대상이 이 점수를 받고, 나머지는 피해량 비율만큼 받는다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Target", meta=(ClampMin="0.0"))
+	float TargetRecentDamageScore = 3.0f;
+	/** 근접 위협 점수. 표면 거리가 근접 시작 거리(MeleeStartRange) 안이면 받는다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Target", meta=(ClampMin="0.0"))
+	float TargetMeleeThreatScore = 2.0f;
+	/** 거리 점수의 최대치. 붙어 있으면 이 점수, 교전 시야 한계(CombatSightRange)에서 0이다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Target", meta=(ClampMin="0.0"))
+	float TargetDistanceScore = 1.0f;
+
+	// ---- 패턴 선택(D10): 근접 가능하면 근접, 아니면 시작 가능한 돌진·도약·투척 중 가중치 무작위(직전 패턴 제외, 그것뿐이면 허용). ----
+	/** 공격이 끝난 뒤 다음 공격을 고르기 전 쉬는 시간(추격만 한다). 돌진 뒤 연계 근접에는 적용하지 않는다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Selection", meta=(ClampMin="0.0", Units="s"))
+	float AttackRestSeconds = 0.5f;
+	/** 돌진 선택 가중치. 0이면 고르지 않는다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Selection", meta=(ClampMin="0.0"))
+	float ChargeWeight = 1.0f;
+	/** 도약 선택 가중치. 0이면 고르지 않는다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Selection", meta=(ClampMin="0.0"))
+	float LeapWeight = 1.0f;
+	/** 돌 투척 선택 가중치(공격 시간이 길어 낮게 둔다). 0이면 고르지 않는다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Selection", meta=(ClampMin="0.0"))
+	float ThrowWeight = 0.7f;
 
 	/**
 	 * 보이는 표적과 캡슐 표면 사이 수평 거리가 이 안이면 추격을 멈추고 주시한다. 추격 이동의 도착 거리도 같은 값이다.
@@ -116,21 +148,21 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category="Melee|Animation")
 	FName MeleeAnimSlot = TEXT("DefaultSlot");
 
-	// ---- 근접 FX(연출 전용, 판정과 무관). 데디케이티드 서버는 띄우지 않는다. ----
+	// ---- 근접 FX(연출 전용, 판정과 무관). 데디케이티드 서버는 띄우지 않는다. FX 항목은 나이아가라·Cascade(파티클 시스템) 둘 다 넣을 수 있다. ----
 
 	/** 1·2타 휘두르는 순간 손(동작의 StrikeBone) 위치에 띄운다. */
 	UPROPERTY(EditDefaultsOnly, Category="Melee|FX")
-	TObjectPtr<UNiagaraSystem> MeleeStrikeFX;
+	TObjectPtr<UFXSystemAsset> MeleeStrikeFX;
 	UPROPERTY(EditDefaultsOnly, Category="Melee|FX", meta=(ClampMin="0.01"))
 	float MeleeStrikeFXScale = 1.0f;
 	/** 마무리 판정 순간 원 중심 바닥에 띄운다(균열·눌린 자국). 방향은 고정 방향이다. */
 	UPROPERTY(EditDefaultsOnly, Category="Melee|FX")
-	TObjectPtr<UNiagaraSystem> MeleeFinisherCenterFX;
+	TObjectPtr<UFXSystemAsset> MeleeFinisherCenterFX;
 	UPROPERTY(EditDefaultsOnly, Category="Melee|FX", meta=(ClampMin="0.01"))
 	float MeleeFinisherCenterFXScale = 1.0f;
 	/** 마무리 판정 순간 원 테두리 바닥에 같은 간격으로 여러 개 띄운다(흙먼지). 각 FX는 원 바깥쪽을 본다. */
 	UPROPERTY(EditDefaultsOnly, Category="Melee|FX")
-	TObjectPtr<UNiagaraSystem> MeleeFinisherEdgeFX;
+	TObjectPtr<UFXSystemAsset> MeleeFinisherEdgeFX;
 	UPROPERTY(EditDefaultsOnly, Category="Melee|FX", meta=(ClampMin="0.01"))
 	float MeleeFinisherEdgeFXScale = 1.0f;
 	/** 테두리 FX 개수. */
@@ -217,11 +249,216 @@ public:
 
 	/** 벽 충돌 순간 옥토 정면 바닥(캡슐 앞)에 띄운다(연출 전용, 데디케이티드 서버 제외). 전조·구르기·멈춤 FX는 추후 추가. */
 	UPROPERTY(EditDefaultsOnly, Category="Charge|FX")
-	TObjectPtr<UNiagaraSystem> ChargeWallFX;
+	TObjectPtr<UFXSystemAsset> ChargeWallFX;
 	UPROPERTY(EditDefaultsOnly, Category="Charge|FX", meta=(ClampMin="0.01"))
 	float ChargeWallFXScale = 1.0f;
 
+	// ---- 도약: 전조(표적 쪽 회전, 착지점 추적 → 고정) → 포물선 비행(코드 이동, 루트 이동 미적용) → 착지 범위 피해·넉백 → 회복 ----
+	// 착지점은 표적 발밑 바닥이다(구역 안·NavMesh 근처·옥토 캡슐이 들어감·포물선이 막히지 않음).
+
+	/** 표적과 캡슐 표면 사이 수평 거리가 이 구간 안이면 도약을 시작할 수 있다. 돌진 구간과 겹치지 않게 둔다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Leap", meta=(ClampMin="0.0", Units="cm"))
+	float LeapMinRange = 2000.0f;
+	UPROPERTY(EditDefaultsOnly, Category="Leap", meta=(ClampMin="0.0", Units="cm"))
+	float LeapMaxRange = 3500.0f;
+	/** 켜면 돌진 거리 구간에서도 돌진 직선 경로가 막혀 있으면 도약을 시작할 수 있다. */
+	UPROPERTY(EditDefaultsOnly, Category="Leap")
+	bool bLeapWhenChargePathBlocked = true;
+	/** 착지점 검사 간격(시작 조건과 전조 중 착지점 추적). 매 프레임 비싼 검사를 하지 않는다. */
+	UPROPERTY(EditDefaultsOnly, Category="Leap", meta=(ClampMin="0.05", Units="s"))
+	float LeapGoalCheckIntervalSeconds = 0.5f;
+	/** 전조 시간. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Leap", meta=(ClampMin="0.05", Units="s"))
+	float LeapWindupSeconds = 1.2f;
+	/**
+	 * 착지점 고정 시각(시작 후). 고정 전에는 표적 발밑을 따라가며 유효한 지점일 때만 착지점을 바꾸고,
+	 * 고정 순간에는 마지막으로 유효했던 지점을 쓴다(취소하지 않는다). 전조보다 크면 도약 직전에 고정한다. 시험값.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category="Leap", meta=(ClampMin="0.0", Units="s"))
+	float LeapLockSeconds = 0.9f;
+	/** 전조·비행 중 몸 회전 속도. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Leap", meta=(ClampMin="0.0", Units="deg/s"))
+	float LeapTurnRateDegrees = 270.0f;
+	/** 이륙부터 착지까지 시간(거리와 무관하게 고정). 공중 동작 길이에 맞춘다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Leap", meta=(ClampMin="0.1", Units="s"))
+	float LeapFlightSeconds = 0.9f;
+	/** 출발·착지 높이를 잇는 직선 위로 포물선 꼭대기가 올라가는 높이. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Leap", meta=(ClampMin="0.0", Units="cm"))
+	float LeapArcHeight = 400.0f;
+	/** 착지 범위·피해·넉백. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Leap")
+	FPDOctoLeapStrike LeapStrike = MakeDefaultLeapStrike();
+	/** 착지 성공 뒤 회복. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Leap", meta=(ClampMin="0.0", Units="s"))
+	float LeapRecoverySeconds = 1.5f;
+	/** 공중에서 막히거나 착지에 실패해 떨어진 뒤, 바닥에 닿고 나서의 회복. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Leap", meta=(ClampMin="0.0", Units="s"))
+	float LeapFailedRecoverySeconds = 1.0f;
+	/** 도약이 끝난 뒤 다음 도약까지의 대기. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Leap", meta=(ClampMin="0.0", Units="s"))
+	float LeapCooldownSeconds = 10.0f;
+
+	/** 전조: 목록 전체를 전조 시간에 맞춰 늘이거나 줄여 재생한다. */
+	UPROPERTY(EditDefaultsOnly, Category="Leap|Animation")
+	TArray<FPDOctoAnimClip> LeapWindupClips;
+	/** 비행: 원래 속도. 마지막 구간의 반복을 켜면 착지까지 반복한다. */
+	UPROPERTY(EditDefaultsOnly, Category="Leap|Animation")
+	TArray<FPDOctoAnimClip> LeapFlightClips;
+	/** 착지 성공 회복: 원래 속도, 착지 순간부터 재생한다(내려찍기). */
+	UPROPERTY(EditDefaultsOnly, Category="Leap|Animation")
+	TArray<FPDOctoAnimClip> LeapLandClips;
+	/** 실패 낙하(공중에서 막힘·착지 실패 뒤 바닥에 닿기까지): 원래 속도. 비우면 비행 동작을 이어 쓴다. */
+	UPROPERTY(EditDefaultsOnly, Category="Leap|Animation")
+	TArray<FPDOctoAnimClip> LeapFallClips;
+	/** 실패 회복(바닥에 닿은 뒤): 원래 속도. */
+	UPROPERTY(EditDefaultsOnly, Category="Leap|Animation")
+	TArray<FPDOctoAnimClip> LeapFailClips;
+
+	/** 착지 성공 순간 옥토 발밑 바닥에 띄운다(연출 전용, 데디케이티드 서버 제외). 이륙·비행 FX와 착지점 예고는 추후 추가. */
+	UPROPERTY(EditDefaultsOnly, Category="Leap|FX")
+	TObjectPtr<UFXSystemAsset> LeapLandFX;
+	UPROPERTY(EditDefaultsOnly, Category="Leap|FX", meta=(ClampMin="0.01"))
+	float LeapLandFXScale = 1.0f;
+
+	// ---- 돌 투척: 내려찍기(전조) → 옥토 둘레에 돌 N개가 솟음 → 돌마다 집기 → 조준(표적 추적 → 고정) → 던짐 → 다 던지면 회복 ----
+	// 던질 때마다 표적을 다시 고른다(첫 돌은 현재 표적, 이후 보이는 유효 플레이어를 돌아가며). 돌은 처음 막힌 곳에 꽂혀 범위 피해·넉백을 주고
+	// 일정 시간 엄폐물로 남는다. 바닥·손·비행·꽂힌 돌은 사망·레이드 종료·상태 이탈에서 모두 사라진다.
+
+	/** 표적과 캡슐 표면 사이 수평 거리가 이 구간 안이면 투척을 시작할 수 있다. 근접·돌진·도약이 안 될 때 고른다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="0.0", Units="cm"))
+	float ThrowMinRange = 800.0f;
+	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="0.0", Units="cm"))
+	float ThrowMaxRange = 3500.0f;
+	/** 시작 조건의 투척 궤적 검사 간격. */
+	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="0.05", Units="s"))
+	float ThrowPathCheckIntervalSeconds = 0.5f;
+	/** 레이드 시작 인원(1~4인)별 솟는 돌 개수. 범위 밖 인원은 가장 가까운 칸을 쓴다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Throw")
+	TArray<int32> RockCountByStartingPlayerCount = {2, 3, 4, 5};
+	/** 내려찍기 전조(시작 → 내려찍는 순간). 이 순간 돌이 솟기 시작한다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="0.05", Units="s"))
+	float ThrowSlamSeconds = 1.0f;
+	/** 돌이 다 솟을 때까지(내려찍은 뒤 첫 집기 전). 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="0.05", Units="s"))
+	float RockRiseSeconds = 0.5f;
+	/** 솟기 시작할 때 바닥 아래 깊이. */
+	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="0.0", Units="cm"))
+	float RockRiseDepth = 150.0f;
+	/** 돌을 놓는 고리 반경(옥토 캡슐 표면에서). 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="0.0", Units="cm"))
+	float RockRingDistance = 200.0f;
+	/** 돌 크기 기준 반경. 놓을 자리 검사와 비행 충돌 검사에 쓴다. 돌 메시 크기에 맞춘다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="1.0", Units="cm"))
+	float RockRadius = 50.0f;
+	/** 돌 하나: 집기(돌 쪽으로 돌아 집음) 시간. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="0.05", Units="s"))
+	float RockGrabSeconds = 0.6f;
+	/** 집기 시작 뒤 손이 돌을 잡는 시각(집기 동작에서 손이 바닥에서 올라오기 시작하는 순간). 집기 시간 이상이면 집기 끝에 잡는다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="0.0", Units="s"))
+	float RockGrabAttachSeconds = 0.55f;
+	/** 잡는 순간 바닥의 돌이 손까지 끌려오는 시간. 0이면 바로 손에 붙는다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="0.0", Units="s"))
+	float RockGrabBlendSeconds = 0.25f;
+	/** 돌 하나: 조준(표적 추적 → 고정 → 던지는 순간) 시간. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="0.05", Units="s"))
+	float RockAimSeconds = 0.9f;
+	/** 조준 시작 후 목표를 고정하는 시각. 조준 시간보다 크면 던지기 직전에 고정한다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="0.0", Units="s"))
+	float RockAimLockSeconds = 0.6f;
+	/** 던진 뒤 다음 돌을 집기 전까지(팔로스루). 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="0.0", Units="s"))
+	float RockFollowSeconds = 0.3f;
+	/** 마지막 돌을 던진 뒤 회복. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="0.0", Units="s"))
+	float ThrowRecoverySeconds = 1.0f;
+	/** 투척이 끝난 뒤 다음 투척까지의 대기. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="0.0", Units="s"))
+	float ThrowCooldownSeconds = 10.0f;
+	/** 전조·집기·조준 중 몸 회전 속도. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="0.0", Units="deg/s"))
+	float ThrowTurnRateDegrees = 240.0f;
+	/**
+	 * 포물선 꼭대기 높이(던지는 위치와 고정 지점 중 높은 쪽 위로). 높을수록 오래 날고 수평 속도는 느려진다.
+	 * 고정 지점에 닿을 때까지 막히지 않으면 같은 포물선을 따라 계속 내려간다. 시험값.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="0.0", Units="cm"))
+	float RockArcHeight = 300.0f;
+	/** 돌에 거는 중력 가속도(포물선 모양). 단위 cm/s². 클수록 빠르고 날카로운 궤적이다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="1.0"))
+	float RockGravity = 1960.0f;
+	/** 이 시간 안에 아무 데도 막히지 않으면 그 자리에서 꽂힌 것으로 본다. */
+	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="0.1", Units="s"))
+	float RockMaxFlightSeconds = 3.0f;
+	/** 꽂힌 지점 범위·피해·넉백(돌마다 1회). 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Throw")
+	FPDOctoLeapStrike RockImpact = MakeDefaultRockImpact();
+	/** 꽂힌 돌이 엄폐물로 남는 시간. 끝나면 FX와 함께 사라진다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="0.0", Units="s"))
+	float RockEmbedSeconds = 6.0f;
+	/** 돌 액터(BP에서 메시·머티리얼·충돌 지정). 비우면 C++ 기본 돌(메시 없음)을 쓴다. */
+	UPROPERTY(EditDefaultsOnly, Category="Throw")
+	TSubclassOf<APDOctoRock> RockClass;
+	/** 돌을 드는 옥토 메시 소켓. 없으면 옥토 정면 캡슐 위쪽에 든다. */
+	UPROPERTY(EditDefaultsOnly, Category="Throw")
+	FName RockHandSocket = TEXT("RockAttachPoint");
+	/** 돌을 쥐는 손 뼈. 손 소켓은 원본 크기 돌의 중심이라, 돌 메시를 작게 쓰면 손과 소켓 사이를 그 비율만큼 좁혀 돌이 손에 붙어 보이게 한다. 없으면 보정하지 않는다. */
+	UPROPERTY(EditDefaultsOnly, Category="Throw")
+	FName RockGripBone = TEXT("hand_r");
+
+	/** 각 구간 동작. 내려찍기·솟음·집기·조준·던진 뒤는 그 구간 시간에 맞춰 늘이거나 줄여 재생하고, 회복은 원래 속도다. */
+	UPROPERTY(EditDefaultsOnly, Category="Throw|Animation")
+	TArray<FPDOctoAnimClip> ThrowSlamClips;
+	UPROPERTY(EditDefaultsOnly, Category="Throw|Animation")
+	TArray<FPDOctoAnimClip> ThrowRiseClips;
+	UPROPERTY(EditDefaultsOnly, Category="Throw|Animation")
+	TArray<FPDOctoAnimClip> ThrowGrabClips;
+	UPROPERTY(EditDefaultsOnly, Category="Throw|Animation")
+	TArray<FPDOctoAnimClip> ThrowAimClips;
+	UPROPERTY(EditDefaultsOnly, Category="Throw|Animation")
+	TArray<FPDOctoAnimClip> ThrowFollowClips;
+	UPROPERTY(EditDefaultsOnly, Category="Throw|Animation")
+	TArray<FPDOctoAnimClip> ThrowRecoveryClips;
+
+	/** 내려찍는 순간 옥토 발밑(모래바람 등). */
+	UPROPERTY(EditDefaultsOnly, Category="Throw|FX")
+	FPDOctoFX ThrowSlamFX;
+	/** 돌마다 솟기 시작할 때 그 자리 바닥. */
+	UPROPERTY(EditDefaultsOnly, Category="Throw|FX")
+	FPDOctoFX RockRiseFX;
+	/** 바닥에 선 돌에 붙는 FX(집으면 끈다). */
+	UPROPERTY(EditDefaultsOnly, Category="Throw|FX")
+	FPDOctoFX RockIdleFX;
+	/** 던지는 순간 돌 위치. */
+	UPROPERTY(EditDefaultsOnly, Category="Throw|FX")
+	FPDOctoFX RockThrowFX;
+	/** 날아가는 돌에 붙는 자취(꽂히면 끈다). */
+	UPROPERTY(EditDefaultsOnly, Category="Throw|FX")
+	FPDOctoFX RockTrailFX;
+	/** 꽂히는 순간 꽂힌 지점. */
+	UPROPERTY(EditDefaultsOnly, Category="Throw|FX")
+	FPDOctoFX RockImpactFX;
+	/** 돌이 사라질 때(유지 시간 끝·정리). */
+	UPROPERTY(EditDefaultsOnly, Category="Throw|FX")
+	FPDOctoFX RockDespawnFX;
+
 private:
+	static FPDOctoLeapStrike MakeDefaultRockImpact()
+	{
+		FPDOctoLeapStrike Strike;
+		Strike.Radius = 200.0f;
+		Strike.Effect.Damage = 25.0f;
+		Strike.Effect.KnockbackHorizontalSpeed = 700.0f;
+		Strike.Effect.KnockbackVerticalSpeed = 250.0f;
+		return Strike;
+	}
+	static FPDOctoLeapStrike MakeDefaultLeapStrike()
+	{
+		FPDOctoLeapStrike Strike;
+		Strike.Effect.Damage = 40.0f;
+		Strike.Effect.KnockbackHorizontalSpeed = 900.0f;
+		Strike.Effect.KnockbackVerticalSpeed = 300.0f;
+		return Strike;
+	}
 	static FPDOctoStrikeEffect MakeDefaultChargeEffect()
 	{
 		FPDOctoStrikeEffect Effect;
