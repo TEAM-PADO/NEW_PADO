@@ -1,7 +1,7 @@
 // 포함 기능
 // - 옥토 공격 공통 틀의 종류·단계·결과와 복제 상태(서버가 확정한 단계·타격 순번·시작 서버 시각·고정 방향·고른 동작).
 // - 근접 설정 묶음: 타격 하나의 범위·피해·넉백, 동작 하나와 휘두르는 순간.
-// - 돌진 종료 방식(정상·벽·경계/정지), 도약 종료 방식(착지·실패)과 착지 범위.
+// - 돌진 종료 방식(정상·벽·경계/정지), 도약 종료 방식(착지·실패), 바닥 원형 범위 타격(도약 착지·돌 꽂힘), FX와 배율 묶음.
 #pragma once
 
 #include "CoreMinimal.h"
@@ -9,6 +9,7 @@
 #include "PDOctoAttackTypes.generated.h"
 
 class UAnimSequenceBase;
+class UFXSystemAsset;
 
 UENUM(BlueprintType)
 enum class EPDOctoAttackType : uint8
@@ -19,7 +20,22 @@ enum class EPDOctoAttackType : uint8
 	/** 전조 뒤 고정 방향으로 정해진 거리를 구르며 돌진한다(코드 이동). 지나간 구간의 플레이어에게 피해. */
 	Charge,
 	/** 전조 뒤 고정한 착지점으로 포물선 도약(코드 이동). 유효 지면에 실제 착지하면 착지 범위 피해·넉백 1회. */
-	Leap
+	Leap,
+	/** 내려찍기로 옥토 둘레에 돌 N개(인원별)를 솟게 한 뒤 하나씩 집어 직선으로 던진다. 돌이 꽂힌 지점 범위 피해·넉백. */
+	Throw
+};
+
+/** FX 하나와 배율. 나이아가라·Cascade 둘 다 받는다(연출 전용). */
+USTRUCT(BlueprintType)
+struct FPDOctoFX
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	TObjectPtr<UFXSystemAsset> System;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0.01"))
+	float Scale = 1.0f;
 };
 
 /** 도약이 끝난 방식. 회복 시간·동작이 달라진다. */
@@ -52,7 +68,10 @@ enum class EPDOctoAttackPhase : uint8
 	None,
 	/** 전조. 고정 전에는 표적 쪽으로 돌고, 고정 시점에 방향을 굳힌다. 끝나는 순간 첫 타격을 판정한다. */
 	Windup,
-	/** 실행. 근접: Step번째 타격까지의 간격(끝나는 순간 판정). 돌진: 구르기. 도약: Step 0 비행, Step 1 실패 낙하. */
+	/**
+	 * 실행. 근접: Step번째 타격까지의 간격(끝나는 순간 판정). 돌진: 구르기. 도약: Step 0 비행, Step 1 실패 낙하.
+	 * 투척: Step 0 돌 솟음, 이후 돌마다 집기·조준·던진 뒤 세 구간(Step = 1 + 돌 순번 × 3 + 구간).
+	 */
 	Execute,
 	/** 회복(후딜). 마무리 동작의 남은 부분을 원래 속도로 재생한다. */
 	Recovery
@@ -173,7 +192,7 @@ struct FPDOctoFinisherStrike
 	FPDOctoStrikeEffect Effect;
 };
 
-/** 도약 착지 범위. 착지점 바닥 중심의 원이다. */
+/** 바닥 중심 원형 범위 타격(도약 착지·돌 꽂힘 공용). */
 USTRUCT(BlueprintType)
 struct FPDOctoLeapStrike
 {

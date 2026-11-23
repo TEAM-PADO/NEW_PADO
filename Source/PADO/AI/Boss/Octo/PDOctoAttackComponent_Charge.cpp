@@ -560,6 +560,12 @@ const TArray<FPDOctoAnimClip>* UPDOctoAttackComponent::GetClips(const EClipSet C
 	case EClipSet::LeapLand: return &Config.LeapLandClips;
 	case EClipSet::LeapFall: return &Config.LeapFallClips;
 	case EClipSet::LeapFail: return &Config.LeapFailClips;
+	case EClipSet::ThrowSlam: return &Config.ThrowSlamClips;
+	case EClipSet::ThrowRise: return &Config.ThrowRiseClips;
+	case EClipSet::ThrowGrab: return &Config.ThrowGrabClips;
+	case EClipSet::ThrowAim: return &Config.ThrowAimClips;
+	case EClipSet::ThrowFollow: return &Config.ThrowFollowClips;
+	case EClipSet::ThrowRecovery: return &Config.ThrowRecoveryClips;
 	default: return nullptr;
 	}
 }

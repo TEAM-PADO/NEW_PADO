@@ -9,6 +9,7 @@
 // - 근접(1·2타 일반 부채꼴, 마무리 옥토 앞 원형·넉백)과 돌진(코드 이동 구르기·구간 Sweep 피해·벽/경계/정상 종료)이 같은 단계·복제 위에 있다.
 //   돌진 정상 종료 뒤에는 연계 대상을 예약해 다음 근접을 짧은 전조의 연계 근접으로 시작한다.
 // - 도약(포물선 코드 이동·착지 범위 피해와 넉백·실패 낙하)도 같은 틀 위에 있다. 착지 뒤 연계는 없다.
+// - 돌 투척(내려찍기로 인원별 돌 N개 솟음 → 돌마다 집기·조준·포물선 투척 → 꽂힌 지점 범위 피해·넉백)도 같은 틀 위에 있다. 돌은 APDOctoRock(복제)이다.
 #pragma once
 
 #include "CoreMinimal.h"
@@ -23,6 +24,7 @@ class UAnimInstance;
 class UAnimMontage;
 class UAnimSequenceBase;
 class UFXSystemAsset;
+class APDOctoRock;
 class UPDOctoConfigData;
 
 UCLASS(ClassGroup=(PADO), meta=(BlueprintSpawnableComponent))
@@ -76,6 +78,20 @@ public:
 	/** 마지막 도약이 끝난 방식. */
 	EPDOctoLeapEnd GetLastLeapEnd() const { return LastLeapEnd; }
 
+	/**
+	 * 돌 투척 시작 조건(서버): 공격 중이 아니고 투척 재사용 대기가 끝났고 지상이며, 표적이 투척 거리 구간 안이고
+	 * 손 높이에서 표적 발밑까지 포물선이 막히지 않았고(일정 간격 검사), 솟게 할 돌이 1개 이상이다.
+	 */
+	bool CanStartThrow(const AActor* Target) const;
+	/** 돌 투척을 시작한다(서버). 내려찍기 → 돌 솟음 → 돌마다 집기·조준·던짐 → 회복. */
+	bool StartThrow(AActor* Target);
+	/** 레이드 시작 인원별 솟는 돌 개수(DA). */
+	int32 GetRockCount() const;
+	/** 돌이 꽂혔다(서버, 돌이 부름). 꽂힌 지점 원형 범위의 플레이어에게 피해·넉백 1회. 적용한 대상 수를 돌려준다. */
+	int32 HandleRockImpact(const AActor& Rock, const FVector& Center);
+	/** 바닥·손·비행·꽂힌 돌을 모두 FX와 함께 없앤다(사망·레이드 종료·귀환 초기화·상태 이탈·페이즈 전환). */
+	void ClearRocks();
+
 	/** 캐릭터 이동이 막혔다(APDOcto::MoveBlockedBy가 전달). 돌진 중 벽 충돌 신호로 쓴다. */
 	void NotifyMoveBlocked(const FHitResult& Impact);
 	/** 공격을 즉시 정리한다(서버: 사망·레이드 종료·귀환 초기화·StateTree 상태 이탈). 결과는 Cancelled다. */
@@ -96,6 +112,7 @@ protected:
 	friend class FPDOctoMeleeTest;
 	friend class FPDOctoChargeTest;
 	friend class FPDOctoLeapTest;
+	friend class FPDOctoThrowTest;
 #endif
 	virtual void BeginPlay() override;
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
@@ -132,7 +149,7 @@ private:
 	/** 표적 자격(옥토 컨트롤러 기준: 조작 가능·기절 아님·구역 안). */
 	bool IsEligibleTarget(const AActor* Target) const;
 	bool OverlapsVertically(const AActor& Other, float Tolerance) const;
-	bool HasClearLine(const FVector& Start, const AActor& Other) const;
+	bool HasClearLine(const FVector& Start, const AActor& Other, const AActor* ExtraIgnore = nullptr) const;
 	/** 맞은 플레이어에게 피해와(설정돼 있으면) Origin에서 바깥쪽 넉백을 준다. 피해를 적용했으면 true. */
 	bool ApplyStrikeEffect(APDCharacterBase& Candidate, const FPDOctoStrikeEffect& Effect, const FVector& Origin);
 	/** 연계 근접 대상(근접 거리·몸 정면 각도·활동 가능 플레이어 중 가장 가까움). */
@@ -181,6 +198,40 @@ private:
 	void BeginLeapRecovery(EPDOctoLeapEnd End);
 	/** 착지점 원 안(수평·높이·가림)의 플레이어에게 착지당 1회 피해·넉백. 적용한 대상 수를 돌려준다. */
 	int32 ApplyLeapDamage();
+	/**
+	 * 바닥 중심 Center의 원 안(대상 캡슐이 원에 닿음·발 높이 차이·Center 위에서의 가림)의 플레이어에게 피해·넉백.
+	 * Hits에 이미 있는 대상은 건너뛰고, 맞힌 대상을 Hits에 더한다. LineIgnore는 가림 검사에서 무시한다(꽂힌 돌 자신).
+	 */
+	int32 ApplyAreaStrike(const FVector& Center, const FPDOctoLeapStrike& Strike, TSet<TObjectKey<AActor>>& Hits, const AActor* LineIgnore);
+
+	// ---- 돌 투척 (PDOctoAttackComponent_Throw.cpp) ----
+	/** 투척 진행 구간(돌마다 집기 → 조준 → 던진 뒤). */
+	enum class EThrowStage : uint8 { Grab, Aim, Follow };
+	static constexpr int32 ThrowStagesPerRock = 3;
+	static uint8 MakeThrowStep(int32 RockIndex, EThrowStage Stage) { return static_cast<uint8>(1 + RockIndex * ThrowStagesPerRock + static_cast<int32>(Stage)); }
+	static int32 GetThrowRockIndex(uint8 Step) { return Step > 0 ? (Step - 1) / ThrowStagesPerRock : INDEX_NONE; }
+	static EThrowStage GetThrowStage(uint8 Step) { return static_cast<EThrowStage>(Step > 0 ? (Step - 1) % ThrowStagesPerRock : 0); }
+	/** 손 높이(던지는 위치) 근사. 시작 조건의 궤적 검사에 쓴다. */
+	FVector GetThrowReleasePoint() const;
+	/** 표적 발밑 바닥(없으면 표적 발 높이). */
+	bool FindThrowGoal(const AActor& Target, FVector& OutGoal) const;
+	bool IsThrowPathClear(const FVector& Start, const FVector& Goal, const AActor* Target) const;
+	bool IsThrowPathClearCached(const AActor& Target) const;
+	/** 내려찍는 순간: 옥토 둘레 고리에 돌을 솟게 한다. 놓을 수 없는 자리는 옆으로 옮기고, 끝내 없으면 건너뛴다. */
+	int32 SpawnRocks();
+	/** 고리 위 Yaw 방향 자리: 걸을 수 있는 바닥·구역 안·옥토에서 막히지 않음·다른 돌과 플레이어와 겹치지 않음. */
+	bool FindRockSpot(float Yaw, FVector& OutGround) const;
+	void AdvanceThrow();
+	void BeginRockStage(int32 RockIndex, EThrowStage Stage);
+	void BeginThrowRecovery();
+	/** 던질 돌의 표적. 첫 돌은 현재 표적, 이후는 보이는 유효 플레이어를 돌아가며 고른다. 없으면 현재 표적(유효할 때). */
+	AActor* ChooseThrowTarget(int32 RockIndex);
+	/** 조준 고정: 표적 발밑을 굳힌다. 표적이 없으면 마지막 고정 지점, 그것도 없으면 몸 정면 바닥. */
+	void LockThrowTarget();
+	void ReleaseRock(int32 RockIndex);
+	void TickThrow(float DeltaTime);
+	APDOctoRock* GetThrowRock(int32 RockIndex) const;
+	void PresentThrow(float ElapsedSeconds);
 	/** 도약 이동 상태를 끝낸다(정리 경로). 살아 있으면 중력을 되돌린다. */
 	void StopLeapMovement();
 
@@ -223,7 +274,8 @@ private:
 	enum class EClipSet : uint8
 	{
 		ChargeWindup, ChargeRoll, ChargeStop, ChargeWall,
-		LeapWindup, LeapFlight, LeapLand, LeapFall, LeapFail
+		LeapWindup, LeapFlight, LeapLand, LeapFall, LeapFail,
+		ThrowSlam, ThrowRise, ThrowGrab, ThrowAim, ThrowFollow, ThrowRecovery
 	};
 	/** 돌진 단계별 동작: 전조(전조 시간에 맞춤) → 구르기 반복 → 끝난 방식별 회복 동작. */
 	void PresentCharge(float ElapsedSeconds);
@@ -253,6 +305,7 @@ private:
 	/** 이 월드 시각 전에는 근접을 시작하지 않는다(재사용·재시도 대기). */
 	float NextMeleeTime = 0.0f;
 	FTimerHandle PhaseTimer;
+	/** 단계 안의 한 순간(전조 중 고정, 돌 투척의 손이 돌을 잡는 순간·조준 고정). 단계가 바뀌면 비운다. */
 	FTimerHandle LockTimer;
 	/** 현재 타격에 이미 맞은 대상. 타격이 바뀔 때 비운다. */
 	TSet<TObjectKey<AActor>> StrikeHits;
@@ -305,6 +358,20 @@ private:
 	mutable float NextLeapGoalCacheTime = 0.0f;
 	mutable bool bCachedLeapGoalValid = false;
 	mutable FVector CachedLeapGoal = FVector::ZeroVector;
+
+	// ---- 투척 상태 (서버) ----
+	float NextThrowTime = 0.0f;
+	/** 이번 투척에서 솟게 한 돌(던지는 순서). */
+	TArray<TWeakObjectPtr<APDOctoRock>> ThrowRocks;
+	/** 살아 있는 모든 돌(꽂혀 남은 돌 포함). 정리에 쓴다. */
+	TArray<TWeakObjectPtr<APDOctoRock>> AllRocks;
+	/** 직전 돌의 표적. 다음 돌은 보이는 유효 플레이어 중 그다음 사람을 노린다. */
+	TWeakObjectPtr<AActor> LastThrowTarget;
+	FVector ThrowGoal = FVector::ZeroVector;
+	bool bHasThrowGoal = false;
+	mutable TWeakObjectPtr<const AActor> CachedThrowPathTarget;
+	mutable float NextThrowPathCheckTime = 0.0f;
+	mutable bool bCachedThrowPathClear = false;
 
 	/** 돌진 중·후 플레이어 캡슐을 막지 않는다(겹침은 감지). 모든 기기가 같은 응답을 쓰도록 복제한다. */
 	UPROPERTY(ReplicatedUsing=OnRep_PawnOverlapGrace)

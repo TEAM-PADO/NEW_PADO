@@ -16,11 +16,8 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/PlayerController.h"
-#include "Kismet/GameplayStatics.h"
 #include "Net/UnrealNetwork.h"
-#include "NiagaraFunctionLibrary.h"
-#include "NiagaraSystem.h"
-#include "Particles/ParticleSystem.h"
+#include "PDOctoFX.h"
 #include "TimerManager.h"
 
 namespace PDOctoAttack
@@ -180,6 +177,12 @@ void UPDOctoAttackComponent::AdvancePhase()
 		if (State.Phase == EPDOctoAttackPhase::Windup) BeginLeapFlight();
 		return;
 	}
+	if (State.Type == EPDOctoAttackType::Throw)
+	{
+		// 투척: 내려찍기 → 돌 솟음 → 돌마다 집기·조준·던진 뒤 → 회복.
+		AdvanceThrow();
+		return;
+	}
 
 	const int32 StrikeIndex = State.Phase == EPDOctoAttackPhase::Windup ? 0 : State.Step;
 	StrikeHits.Reset();
@@ -205,6 +208,8 @@ void UPDOctoAttackComponent::CancelAttack()
 	PendingComboTarget.Reset();
 	if (State.Type == EPDOctoAttackType::Charge && State.Phase != EPDOctoAttackPhase::Recovery) LastChargeEnd = EPDOctoChargeEnd::None;
 	if (State.Type == EPDOctoAttackType::Leap && State.Phase != EPDOctoAttackPhase::Recovery) LastLeapEnd = EPDOctoLeapEnd::None;
+	// 투척 중 정리: 바닥·손·비행·꽂힌 돌을 모두 없앤다.
+	if (State.Type == EPDOctoAttackType::Throw) ClearRocks();
 	Finish(EPDOctoAttackResult::Cancelled);
 }
 
@@ -223,6 +228,10 @@ void UPDOctoAttackComponent::Finish(const EPDOctoAttackResult Result)
 	if (State.Type == EPDOctoAttackType::Melee) NextMeleeTime = Now + Config.MeleeCooldownSeconds;
 	if (State.Type == EPDOctoAttackType::Charge) NextChargeTime = Now + Config.ChargeCooldownSeconds;
 	if (State.Type == EPDOctoAttackType::Leap) NextLeapTime = Now + Config.LeapCooldownSeconds;
+	if (State.Type == EPDOctoAttackType::Throw) NextThrowTime = Now + Config.ThrowCooldownSeconds;
+	// 이번 투척의 돌 목록만 비운다. 날아가는 돌·꽂힌 돌은 그대로 두고(정리는 ClearRocks), 목록은 AllRocks에 남는다.
+	ThrowRocks.Reset();
+	bHasThrowGoal = false;
 	// 날아가는 중·떨어지는 중 정리(사망·레이드 종료·상태 이탈): 살아 있으면 중력을 되돌린다.
 	if (bLeapFlying || bLeapFalling) StopLeapMovement();
 	if (bCharging)
@@ -440,12 +449,13 @@ bool UPDOctoAttackComponent::OverlapsVertically(const AActor& Other, const float
 	return FMath::Abs(Other.GetActorLocation().Z - Octo->GetActorLocation().Z) <= OwnHalfHeight + OtherHalfHeight + Tolerance;
 }
 
-bool UPDOctoAttackComponent::HasClearLine(const FVector& Start, const AActor& Other) const
+bool UPDOctoAttackComponent::HasClearLine(const FVector& Start, const AActor& Other, const AActor* ExtraIgnore) const
 {
 	const AActor* Owner = GetOwner();
 	if (!Owner) return false;
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(PDOctoMelee), false, Owner);
 	Params.AddIgnoredActor(&Other);
+	if (ExtraIgnore) Params.AddIgnoredActor(ExtraIgnore);
 	return !GetWorld()->LineTraceTestByChannel(Start, Other.GetActorLocation(), ECC_Visibility, Params);
 }
 
@@ -469,6 +479,12 @@ void UPDOctoAttackComponent::TickComponent(const float DeltaTime, const ELevelTi
 		if (State.Type == EPDOctoAttackType::Leap) UpdateLeapGoal(false);
 		return;
 	}
+	if (State.Type == EPDOctoAttackType::Throw && State.Phase == EPDOctoAttackPhase::Execute)
+	{
+		// 투척: 집을 돌·조준 표적·고정 방향 쪽으로 돈다.
+		TickThrow(DeltaTime);
+		return;
+	}
 	if (State.Phase == EPDOctoAttackPhase::Windup || State.Phase == EPDOctoAttackPhase::Execute)
 	{
 		TurnToward(State.LockedDirection, DeltaTime);
@@ -485,6 +501,7 @@ float UPDOctoAttackComponent::GetTurnRateDegrees() const
 	{
 	case EPDOctoAttackType::Charge: return Config.ChargeTurnRateDegrees;
 	case EPDOctoAttackType::Leap: return Config.LeapTurnRateDegrees;
+	case EPDOctoAttackType::Throw: return Config.ThrowTurnRateDegrees;
 	default: return Config.MeleeTurnRateDegrees;
 	}
 }
@@ -557,6 +574,12 @@ void UPDOctoAttackComponent::PresentState(const FPDOctoAttackState& PreviousStat
 	if (State.Type == EPDOctoAttackType::Charge)
 	{
 		if (AnimInstance) PresentCharge(FMath::Max(0.0f, GetServerTime() - State.PhaseStartServerTime));
+		return;
+	}
+	if (State.Type == EPDOctoAttackType::Throw)
+	{
+		// 내려찍기 FX는 동작이 없어도 띄운다.
+		PresentThrow(FMath::Max(0.0f, GetServerTime() - State.PhaseStartServerTime));
 		return;
 	}
 	if (State.Type == EPDOctoAttackType::Leap)
@@ -681,19 +704,7 @@ FVector UPDOctoAttackComponent::FindFXGround(FVector Point) const
 
 void UPDOctoAttackComponent::SpawnFX(UFXSystemAsset* System, const FVector& Location, const FRotator& Rotation, const float Scale) const
 {
-	UWorld* World = GetWorld();
-	if (!System || !World) return;
-	// 판정과 무관한 일회성 FX: 풀에서 가져와 끝나면 자동으로 돌려준다.
-	if (UNiagaraSystem* Niagara = Cast<UNiagaraSystem>(System))
-	{
-		UNiagaraFunctionLibrary::SpawnSystemAtLocation(World, Niagara, Location, Rotation, FVector(Scale), true, true,
-			ENCPoolMethod::AutoRelease, true);
-	}
-	else if (UParticleSystem* Cascade = Cast<UParticleSystem>(System))
-	{
-		UGameplayStatics::SpawnEmitterAtLocation(World, Cascade, Location, Rotation, FVector(Scale), true,
-			EPSCPoolMethod::AutoRelease, true);
-	}
+	PDOctoFX::SpawnAtLocation(this, System, Location, Rotation, Scale);
 }
 
 void UPDOctoAttackComponent::GetChainedAnimTiming(const FPDOctoMeleeAnim& Anim, const float SegmentSeconds, const float ElapsedSeconds,
@@ -774,6 +785,8 @@ void UPDOctoAttackComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		World->GetTimerManager().ClearTimer(OverlapGraceTimer);
 	}
 	ClearPresentationTimers();
+	// 옥토가 사라지면 남은 돌도 없앤다(서버).
+	if (GetOwner() && GetOwner()->HasAuthority()) ClearRocks();
 	Super::EndPlay(EndPlayReason);
 }
 

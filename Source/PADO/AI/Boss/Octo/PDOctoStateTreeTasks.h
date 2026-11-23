@@ -1,13 +1,14 @@
 // 포함 기능
-// - 옥토 StateTree 상태 태스크(대기·추격·근접·돌진·도약·수색·귀환)와 전환 조건(Octo Has Target, Octo Can Melee, Octo Can Charge, Octo Can Leap).
+// - 옥토 StateTree 상태 태스크(대기·추격·근접·돌진·도약·투척·수색·귀환)와 전환 조건(Octo Has Target, Octo Can Melee, Octo Can Charge, Octo Can Leap, Octo Can Throw).
 // - 각 태스크가 자기 상태의 시작 동작·판단·종료 정리를 맡는다. 컨트롤러는 감지·표적·이동 서비스만 제공한다.
 // - 판단은 설정의 DecisionIntervalSeconds마다 한 번 한다. 현재 상태의 태스크만 판단하므로 감지 비용이 겹치지 않는다.
 // - 완료 규칙(ST_Octo 전환 연결 기준):
 //   Idle      : 끝나지 않는다. 교전을 시작하면 표적이 생기고 Octo Has Target 조건으로 Chase로 간다.
-//   Chase     : 표적을 잃으면 Succeeded → Search. Octo Can Melee면 Melee, 아니고 Octo Can Charge면 Charge, 아니고 Octo Can Leap이면 Leap으로 간다(최소 선택 규칙).
+//   Chase     : 표적을 잃으면 Succeeded → Search. Octo Can Melee면 Melee, 아니고 Octo Can Charge면 Charge, 아니고 Octo Can Leap이면 Leap, 아니고 Octo Can Throw면 Throw로 간다(최소 선택 규칙).
 //   Melee     : 공격을 마치면 Succeeded, 시작 실패면 Failed. 둘 다 → Chase. 시작한 공격은 끝까지 한다. 연계 예약이 있으면 연계 근접.
 //   Charge    : 정상 종료 + 연계 대상 예약이면 Succeeded → Melee, 그 밖(벽·경계·정지·대상 없음)은 Failed → Chase.
 //   Leap      : 공격을 마치면(착지·실패) Succeeded, 시작 실패면 Failed. 둘 다 → Chase. 연계 없음.
+//   Throw     : 공격을 마치면 Succeeded, 시작 실패면 Failed. 둘 다 → Chase. 연계 없음. 날아가는 돌·꽂힌 돌은 공격이 끝나도 남는다.
 //   Search    : 수색 시간을 채우면 Succeeded → Return. 재발견·유효 피격이면 표적이 생겨 Octo Has Target으로 Chase.
 //   Return    : 시작 위치에 도착해 귀환 초기화를 마치면 Succeeded → Idle. 재발견·유효 피격이면 Octo Has Target으로 Chase.
 //   Failed    : 컨트롤러·옥토가 없을 때만 나온다.
@@ -206,6 +207,37 @@ struct PADO_API FPDOctoLeapTask : public FStateTreeTaskCommonBase
  */
 USTRUCT(meta=(DisplayName="Octo Can Leap", Category="PADO|Boss|Octo"))
 struct PADO_API FPDOctoCanLeapCondition : public FStateTreeConditionCommonBase
+{
+	GENERATED_BODY()
+	using FInstanceDataType = FPDOctoConditionData;
+	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
+	virtual bool TestCondition(FStateTreeExecutionContext& Context) const override;
+
+	static bool Test(const APDOctoAIController& Controller);
+};
+
+/**
+ * 돌 투척(내려찍기 → 돌 솟음 → 돌마다 집기·조준·던짐 → 회복). 시작·완료 확인·이탈 시 정리(남은 돌 포함)만 한다.
+ * 완료: 공격을 마치면 Succeeded, 시작 실패면 Failed. 둘 다 → Chase.
+ */
+USTRUCT(meta=(DisplayName="Octo Throw", Category="PADO|Boss|Octo"))
+struct PADO_API FPDOctoThrowTask : public FStateTreeTaskCommonBase
+{
+	GENERATED_BODY()
+	using FInstanceDataType = FPDOctoConditionData;
+	FPDOctoThrowTask() { bShouldStateChangeOnReselect = false; }
+	virtual const UStruct* GetInstanceDataType() const override { return FInstanceDataType::StaticStruct(); }
+	virtual EStateTreeRunStatus EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
+	virtual EStateTreeRunStatus Tick(FStateTreeExecutionContext& Context, float DeltaTime) const override;
+	virtual void ExitState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
+
+	static bool Begin(APDOctoAIController& Controller);
+	static EStateTreeRunStatus Step(const APDOctoAIController& Controller);
+};
+
+/** 현재 표적에게 돌 투척을 시작할 수 있다(투척 거리 구간·재사용 대기·포물선 궤적·돌 개수). 추격 → 투척 전환에 쓴다(근접·돌진·도약 다음 순서). */
+USTRUCT(meta=(DisplayName="Octo Can Throw", Category="PADO|Boss|Octo"))
+struct PADO_API FPDOctoCanThrowCondition : public FStateTreeConditionCommonBase
 {
 	GENERATED_BODY()
 	using FInstanceDataType = FPDOctoConditionData;

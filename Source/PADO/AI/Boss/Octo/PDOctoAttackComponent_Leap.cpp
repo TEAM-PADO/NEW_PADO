@@ -262,12 +262,17 @@ void UPDOctoAttackComponent::StopLeapMovement()
 
 int32 UPDOctoAttackComponent::ApplyLeapDamage()
 {
+	// 착지당 한 번만 적용한다(이번 공격의 피격 기록).
+	return ApplyAreaStrike(LeapGoal, GetConfig().LeapStrike, StrikeHits, nullptr);
+}
+
+int32 UPDOctoAttackComponent::ApplyAreaStrike(const FVector& Center, const FPDOctoLeapStrike& Strike, TSet<TObjectKey<AActor>>& Hits,
+	const AActor* LineIgnore)
+{
 	const APDOcto* Octo = GetOcto();
 	if (!Octo || !Octo->HasAuthority()) return 0;
-	const FPDOctoLeapStrike& Strike = GetConfig().LeapStrike;
-	const FVector Center = LeapGoal;
 	const FVector LineOrigin = Center + FVector(0.0f, 0.0f, PDOctoLeapRules::LineOriginHeight);
-	int32 Hits = 0;
+	int32 Applied = 0;
 	// 플레이어 몸만 맞는다(최대 4명). 기절자도 범위 안이면 피해를 받고, 넉백은 공용 넉백이 거부한다(D06).
 	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
 	{
@@ -275,21 +280,20 @@ int32 UPDOctoAttackComponent::ApplyLeapDamage()
 		APDCharacterBase* Candidate = PlayerController ? Cast<APDCharacterBase>(PlayerController->GetPawn()) : nullptr;
 		if (!Candidate || Candidate->IsDead()) continue;
 		const TObjectKey<AActor> Key(Candidate);
-		if (StrikeHits.Contains(Key)) continue;
+		if (Hits.Contains(Key)) continue;
 		float CandidateRadius = 0.0f;
 		float CandidateHalfHeight = 0.0f;
 		Candidate->GetSimpleCollisionCylinder(CandidateRadius, CandidateHalfHeight);
 		// 대상 캡슐이 원에 닿는다(수평).
 		if (FVector::Dist2D(Center, Candidate->GetActorLocation()) > Strike.Radius + CandidateRadius) continue;
-		// 다른 층 제외: 발 높이 차이와 착지점에서의 가림(바닥·천장·벽)을 함께 본다.
+		// 다른 층 제외: 발 높이 차이와 중심 바닥 위에서의 가림(바닥·천장·벽)을 함께 본다.
 		const float FootZ = Candidate->GetActorLocation().Z - CandidateHalfHeight;
 		if (FMath::Abs(FootZ - Center.Z) > Strike.HeightTolerance) continue;
-		if (!HasClearLine(LineOrigin, *Candidate)) continue;
-		// 착지당 한 번만 적용한다.
-		StrikeHits.Add(Key);
-		if (ApplyStrikeEffect(*Candidate, Strike.Effect, Center)) ++Hits;
+		if (!HasClearLine(LineOrigin, *Candidate, LineIgnore)) continue;
+		Hits.Add(Key);
+		if (ApplyStrikeEffect(*Candidate, Strike.Effect, Center)) ++Applied;
 	}
-	return Hits;
+	return Applied;
 }
 
 // ---------------------------------------------------------------------------

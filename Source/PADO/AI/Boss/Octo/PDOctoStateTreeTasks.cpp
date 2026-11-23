@@ -454,6 +454,61 @@ bool FPDOctoCanLeapCondition::TestCondition(FStateTreeExecutionContext& Context)
 	return Controller && Test(*Controller);
 }
 
+// ---------------------------------------------------------------------------
+// Throw
+
+bool FPDOctoThrowTask::Begin(APDOctoAIController& Controller)
+{
+	// 추격 이동을 멈추고 현재 표적에게 투척을 시작한다. 진행·돌·판정은 공격 컴포넌트가 맡는다.
+	Controller.StopOwnMove();
+	UPDOctoAttackComponent* Attack = Controller.GetOcto()->GetAttack();
+	return Attack && Controller.HasCombatTarget() && Attack->StartThrow(Controller.GetCurrentTarget());
+}
+
+EStateTreeRunStatus FPDOctoThrowTask::Step(const APDOctoAIController& Controller)
+{
+	const UPDOctoAttackComponent* Attack = Controller.GetOcto() ? Controller.GetOcto()->GetAttack() : nullptr;
+	if (!Attack) return EStateTreeRunStatus::Failed;
+	if (Attack->IsAttacking()) return EStateTreeRunStatus::Running;
+	return Attack->GetLastResult() == EPDOctoAttackResult::Completed ? EStateTreeRunStatus::Succeeded : EStateTreeRunStatus::Failed;
+}
+
+EStateTreeRunStatus FPDOctoThrowTask::EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
+{
+	APDOctoAIController* Controller = PDOctoStateTree::GetActiveController(Context);
+	if (!Controller) return Cast<APDOctoAIController>(Context.GetOwner()) ? EStateTreeRunStatus::Running : EStateTreeRunStatus::Failed;
+	return Begin(*Controller) ? EStateTreeRunStatus::Running : EStateTreeRunStatus::Failed;
+}
+
+EStateTreeRunStatus FPDOctoThrowTask::Tick(FStateTreeExecutionContext& Context, const float DeltaTime) const
+{
+	const APDOctoAIController* Controller = PDOctoStateTree::GetActiveController(Context);
+	return Controller ? Step(*Controller) : EStateTreeRunStatus::Running;
+}
+
+void FPDOctoThrowTask::ExitState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
+{
+	// 끝나기 전에 상태를 떠나면 즉시 정리한다(남은 돌 포함). 끝난 공격에는 아무것도 하지 않는다(날아가는·꽂힌 돌은 남는다).
+	if (const APDOctoAIController* Controller = Cast<APDOctoAIController>(Context.GetOwner()); Controller && Controller->GetOcto())
+	{
+		if (UPDOctoAttackComponent* Attack = Controller->GetOcto()->GetAttack()) Attack->CancelAttack();
+	}
+}
+
+bool FPDOctoCanThrowCondition::Test(const APDOctoAIController& Controller)
+{
+	// 거리·재사용 대기는 매번, 직선 검사는 설정 간격마다만 한다.
+	const APDOcto* Octo = Controller.GetOcto();
+	const UPDOctoAttackComponent* Attack = Octo ? Octo->GetAttack() : nullptr;
+	return Attack && !Controller.IsStopped() && Controller.HasCombatTarget() && Attack->CanStartThrow(Controller.GetCurrentTarget());
+}
+
+bool FPDOctoCanThrowCondition::TestCondition(FStateTreeExecutionContext& Context) const
+{
+	const APDOctoAIController* Controller = Cast<APDOctoAIController>(Context.GetOwner());
+	return Controller && Test(*Controller);
+}
+
 EStateTreeRunStatus FPDOctoMeleeTask::Step(const APDOctoAIController& Controller)
 {
 	const UPDOctoAttackComponent* Attack = Controller.GetOcto() ? Controller.GetOcto()->GetAttack() : nullptr;
