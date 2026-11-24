@@ -69,6 +69,15 @@ public:
 
 	/** 표시용 상태만 읽는다. 위젯은 0.1초마다, 탄종 확정은 요청 직전에 다시 읽는다. */
 	void Refresh();
+	struct FReticle
+	{
+		float DisplayHalfAngleDegrees = 0.f;
+		bool bCircular = false;
+		bool bUseReferenceFOV = false;
+	};
+
+	/** 장착 무기의 탄 퍼짐과 조준 상태를 HUD 표시 값으로 변환한다. */
+	FReticle GetReticle() const;
 	/** 매 프레임 엔진의 실제 시간 행동 시계를 읽는다. 완료/취소를 UI가 예측하지 않는다. */
 	void RefreshTimedAction();
 	void RefreshRevivePrompt();

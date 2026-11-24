@@ -95,6 +95,7 @@ TSharedRef<SWidget> UPDRaidHUDWidget::RebuildWidget()
 	TSharedRef<SWidget> Slate = Super::RebuildWidget();
 	BindMemberRows();
 	BindEquipmentAndLists();
+	BindReticleWidgets();
 	return Slate;
 }
 
@@ -166,6 +167,7 @@ void UPDRaidHUDWidget::NativeDestruct()
 	StopExtractionAudio();
 	HeardMapPings.Reset();
 	KillFeedbackRemaining = 0.f;
+	RefreshReticle(0.f, 0.f);
 	DamageDirections.Reset();
 	DamageDirectionPawn.Reset();
 	LootPromptPawn.Reset();

@@ -9,6 +9,7 @@
 #include "AbilitySystemGlobals.h"
 #include "AI/RangedEnemy/PDRangedEnemy.h"
 #include "Settings/PDGameUserSettings.h"
+#include "UI/HUD/PDHUDSettings.h"
 #include "UI/PDUISettings.h"
 #include "UI/Raid/PDRaidHUDWidget.h"
 #include "Components/CanvasPanelSlot.h"
@@ -262,6 +263,46 @@ bool FPDRaidHUDRenderTest::RunTest(const FString&)
 	auto* Screen = CreateWidget<UPDRaidHUDWidget>(Instance, HUDClass);
 	Screen->AddToRoot();
 	const auto SlateWidget = Screen->TakeWidget();
+	Screen->RefreshReticle(1.5f, 1.f / 60.f);
+	const float OpeningSpread = Screen->DisplayedReticleSpread;
+	TestTrue(TEXT("Crosshair opens over time"), OpeningSpread > 0.f && OpeningSpread < 1.5f);
+	Screen->RefreshReticle(0.f, 1.f / 60.f);
+	TestTrue(TEXT("Crosshair eases back towards the authored positions"),
+		Screen->DisplayedReticleSpread > 0.f && Screen->DisplayedReticleSpread < OpeningSpread);
+	Screen->RefreshReticle(0.f, 1.f);
+	TestEqual(TEXT("A settled crosshair returns to its authored positions"), Screen->DisplayedReticleSpread, 0.f);
+	const auto* HUDSettings = GetDefault<UPDHUDSettings>();
+	TestTrue(TEXT("The configured shotgun uses a circular reticle"), HUDSettings->CircularReticleWeapons.Contains(
+		FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Weapon.Shotgun"))));
+	TestFalse(TEXT("The configured pistol keeps the four crosshair arms"), HUDSettings->CircularReticleWeapons.Contains(
+		FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Weapon.Pistol"))));
+	auto* CrossArm = Screen->GetWidgetFromName(TEXT("Cross_0"));
+	auto* Circle = Cast<UImage>(Screen->GetWidgetFromName(TEXT("Image_ShotgunReticle")));
+	if (TestNotNull(TEXT("The HUD has the authored crosshair"), CrossArm) &&
+		TestNotNull(TEXT("The HUD has an authored shotgun circle"), Circle))
+	{
+		TestTrue(TEXT("The circle and crosshair share their layout"), Circle->GetParent() == CrossArm->GetParent());
+		TestFalse(TEXT("The shotgun circle starts hidden"), Circle->IsVisible());
+		const ESlateVisibility AuthoredVisibility = CrossArm->GetVisibility();
+		Screen->RefreshReticle(5.f, 1.f / 60.f, true);
+		TestTrue(TEXT("Changing to a shotgun shows a circle"), Circle->IsVisible());
+		if (auto* CircleSlot = Cast<UCanvasPanelSlot>(Circle->Slot); TestNotNull(TEXT("The circle has a canvas slot"), CircleSlot))
+		{
+			const FVector2D Center(0.5, 0.5);
+			const FAnchors Anchors = CircleSlot->GetAnchors();
+			TestTrue(TEXT("The circle is anchored and aligned to the crosshair center"),
+				Anchors.Minimum == Center && Anchors.Maximum == Center && CircleSlot->GetAlignment() == Center &&
+				CircleSlot->GetPosition().IsZero());
+			TestEqual(TEXT("The calculated diameter drives both dimensions"),
+				CircleSlot->GetSize(), FVector2D(Screen->CircularReticleDiameter));
+		}
+		TestEqual(TEXT("The ring starts at the current shotgun spread"), Screen->DisplayedReticleSpread, 5.f);
+		TestFalse(TEXT("The crosshair arms are hidden while the circle is shown"), CrossArm->IsVisible());
+		Screen->RefreshReticle(0.f, 1.f / 60.f);
+		TestFalse(TEXT("Changing back hides the ring"), Circle->IsVisible());
+		TestEqual(TEXT("Changing back restores authored crosshair visibility"), CrossArm->GetVisibility(), AuthoredVisibility);
+		TestEqual(TEXT("A different weapon does not inherit the shotgun radius"), Screen->DisplayedReticleSpread, 0.f);
+	}
 	if (Screen->ViewModel) Screen->ViewModel->OnConfirmedHit.Remove(Screen->HitFeedbackHandle);
 	Screen->ViewModel = VM;
 	Screen->HitFeedbackHandle = VM->OnConfirmedHit.AddUObject(Screen, &UPDRaidHUDWidget::HandleConfirmedHit);

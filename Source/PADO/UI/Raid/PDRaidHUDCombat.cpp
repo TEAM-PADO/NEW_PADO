@@ -1,10 +1,13 @@
 #include "UI/Raid/PDRaidHUDWidget.h"
 #include "Character/PDCharacterBase.h"
 #include "Core/Raid/PDRaidGameState.h"
+#include "Engine/GameViewportClient.h"
+#include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "Rendering/DrawElements.h"
+#include "SceneView.h"
 #include "UI/Raid/PDRaidHUDUMG.h"
 
 #include "Blueprint/WidgetLayoutLibrary.h"
@@ -112,8 +115,97 @@ int32 UPDRaidHUDWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Geo
 
 using namespace PDRaidHUDUMG;
 
-void UPDRaidHUDWidget::RefreshCombat(UPDRaidHUDViewModel& Data, const FGeometry& Geometry, float Scale, bool bPreview)
+void UPDRaidHUDWidget::BindReticleWidgets()
 {
+	CircularReticleImage = Find<UImage>(this, TEXT("Image_ShotgunReticle"));
+	static constexpr const TCHAR* Names[] = {
+		TEXT("Cross_0"), TEXT("Cross_1"), TEXT("Cross_2"), TEXT("Cross_3"),
+		TEXT("CrossShadow_0"), TEXT("CrossShadow_1"), TEXT("CrossShadow_2"), TEXT("CrossShadow_3")
+	};
+	for (int32 Index = 0; Index < UE_ARRAY_COUNT(ReticleArms); ++Index)
+	{
+		UImage* Image = Find<UImage>(this, Names[Index]);
+		FReticleArm& Arm = ReticleArms[Index];
+		if (Arm.Image.Get() != Image)
+		{
+			Arm = Image ? FReticleArm{Image, Image->GetRenderTransform().Translation, Image->GetVisibility()} : FReticleArm{};
+		}
+	}
+}
+
+void UPDRaidHUDWidget::RefreshReticle(float DisplayHalfAngleDegrees, float DeltaSeconds, bool bCircular,
+	bool bUseReferenceFOV)
+{
+	UImage* CircleImage = CircularReticleImage.Get();
+	UCanvasPanelSlot* CircleSlot = CircleImage ? Cast<UCanvasPanelSlot>(CircleImage->Slot) : nullptr;
+	bCircular = bCircular && CircleSlot;
+	// 발사 직후 빠르게 벌어지고, 조준이 안정되면 조금 더 천천히 모인다.
+	const float ResponseSpeed = DisplayHalfAngleDegrees > DisplayedReticleSpread ? 32.f : 18.f;
+	const bool bShapeChanged = bCircular != (CircularReticleDiameter > 0.);
+	const float Alpha = DeltaSeconds > 0.f && !bShapeChanged ? 1.f - FMath::Exp(-ResponseSpeed * DeltaSeconds) : 1.f;
+	DisplayedReticleSpread = FMath::Lerp(DisplayedReticleSpread, DisplayHalfAngleDegrees, Alpha);
+	if (FMath::IsNearlyEqual(DisplayedReticleSpread, DisplayHalfAngleDegrees, .001f))
+	{
+		DisplayedReticleSpread = DisplayHalfAngleDegrees;
+	}
+
+	FVector2D SpreadOffset = FVector2D::ZeroVector;
+	const ULocalPlayer* Player = GetOwningLocalPlayer();
+	const UGameViewportClient* Viewport = Player ? Player->ViewportClient : nullptr;
+	FSceneViewProjectionData Projection;
+	if (DisplayedReticleSpread > 0.f && Viewport && Player->GetProjectionData(Viewport->Viewport, Projection) && Projection.IsPerspectiveProjection())
+	{
+		const FIntRect& ViewRect = Projection.GetConstrainedViewRect();
+		const double Radius = FMath::Tan(FMath::DegreesToRadians(static_cast<double>(DisplayedReticleSpread)));
+		const float DPIScale = FMath::Max(UE_SMALL_NUMBER, UWidgetLayoutLibrary::GetViewportScale(Viewport));
+		if (bCircular || bUseReferenceFOV)
+		{
+			// 90도 기본 시야의 화면 배율로 표시해 견착 줌의 영향을 없앤다.
+			SpreadOffset = FVector2D(FMath::Min(Radius, .9) * ViewRect.Width() * .5 / DPIScale);
+		}
+		else
+		{
+			SpreadOffset.X = FMath::Min(Radius * Projection.ProjectionMatrix.M[0][0], .9) * ViewRect.Width() * .5 / DPIScale;
+			SpreadOffset.Y = FMath::Min(Radius * Projection.ProjectionMatrix.M[1][1], .9) * ViewRect.Height() * .5 / DPIScale;
+		}
+	}
+
+	CircularReticleDiameter = bCircular ? FMath::Max(6., 2. * SpreadOffset.X) : 0.;
+	if (bCircular && !CircleSlot->GetSize().Equals(FVector2D(CircularReticleDiameter)))
+	{
+		CircleSlot->SetSize(FVector2D(CircularReticleDiameter));
+	}
+	Show(CircleImage, bCircular);
+	// 그림자도 같은 순서로 배치되어 해당 선의 이동과 가시성을 따른다.
+	const FVector2D Offsets[] = {{-SpreadOffset.X, 0.}, {SpreadOffset.X, 0.}, {0., -SpreadOffset.Y}, {0., SpreadOffset.Y}};
+	for (int32 Index = 0; Index < UE_ARRAY_COUNT(ReticleArms); ++Index)
+	{
+		const FReticleArm& Arm = ReticleArms[Index];
+		if (UImage* Image = Arm.Image.Get())
+		{
+			const ESlateVisibility ArmVisibility = bCircular ? ESlateVisibility::Hidden : Arm.AuthoredVisibility;
+			if (Image->GetVisibility() != ArmVisibility)
+			{
+				Image->SetVisibility(ArmVisibility);
+			}
+			if (bCircular) continue;
+			const FVector2D Translation = Arm.AuthoredTranslation + Offsets[Index % UE_ARRAY_COUNT(Offsets)];
+			if (!Image->GetRenderTransform().Translation.Equals(Translation))
+			{
+				Image->SetRenderTranslation(Translation);
+			}
+		}
+	}
+}
+
+void UPDRaidHUDWidget::RefreshCombat(UPDRaidHUDViewModel& Data, const FGeometry& Geometry, float Scale, bool bPreview, float DeltaSeconds)
+{
+	if (!bPreview)
+	{
+		const UPDRaidHUDViewModel::FReticle Reticle = Data.GetReticle();
+		RefreshReticle(Reticle.DisplayHalfAngleDegrees, DeltaSeconds, Reticle.bCircular, Reticle.bUseReferenceFOV);
+	}
+
 	if (auto* Kill = Find<UUserWidget>(this, TEXT("Hit_Kill")))
 	{
 		Show(Kill, KillFeedbackRemaining > 0.f);

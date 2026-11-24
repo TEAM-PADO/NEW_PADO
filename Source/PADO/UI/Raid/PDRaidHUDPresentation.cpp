@@ -176,7 +176,11 @@ void UPDRaidHUDWidget::RefreshVisuals(UPDRaidHUDViewModel& Data, const FGeometry
 		&& (Menu.IsNone() || !GetWorld()->GetMapName().EndsWith(Menu.ToString()))
 		&& (!State || (State->HasMatchStarted() && !State->HasMatchEnded())));
 	Show(GetWidgetFromName(TEXT("Canvas_HUD")), bVisible);
-	if (!bVisible) return;
+	if (!bVisible)
+	{
+		if (CircularReticleDiameter > 0.) RefreshReticle(0.f, 0.f);
+		return;
+	}
 	const auto ST = [](FName Key) { return UPDRaidHUDViewModel::Text(Key); };
 	const APlayerController* Viewer = Data.GetOwningPlayerController();
 	const bool bSpectating = !bPreview && State && Viewer && Viewer->IsInState(NAME_Spectating);
@@ -271,7 +275,7 @@ void UPDRaidHUDWidget::RefreshVisuals(UPDRaidHUDViewModel& Data, const FGeometry
 	RefreshExitGauge(Data, Decimal);
 	Text(this, TEXT("Text_Notice"), Data.Notice);
 	Show(GetWidgetFromName(TEXT("Text_Notice")), !Data.Notice.IsEmpty());
-	RefreshCombat(Data, Geometry, 1.f, bPreview);
+	RefreshCombat(Data, Geometry, 1.f, bPreview, DeltaSeconds);
 }
 
 void UPDRaidHUDWidget::RefreshDesignerPreview()

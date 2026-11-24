@@ -206,7 +206,20 @@ private:
 	float WeaponDepth[2] = {0.f, 1.f};
 	float WeaponDepthStart[2] = {0.f, 1.f};
 	void RefreshDesignerPreview();
-	void RefreshCombat(UPDRaidHUDViewModel& Data, const FGeometry& Geometry, float Scale, bool bPreview);
+	void BindReticleWidgets();
+	void RefreshReticle(float DisplayHalfAngleDegrees, float DeltaSeconds, bool bCircular = false,
+		bool bUseReferenceFOV = false);
+	struct FReticleArm
+	{
+		TWeakObjectPtr<UImage> Image;
+		FVector2D AuthoredTranslation = FVector2D::ZeroVector;
+		ESlateVisibility AuthoredVisibility = ESlateVisibility::HitTestInvisible;
+	};
+	FReticleArm ReticleArms[8];
+	TWeakObjectPtr<UImage> CircularReticleImage;
+	float DisplayedReticleSpread = 0.f;
+	double CircularReticleDiameter = 0.;
+	void RefreshCombat(UPDRaidHUDViewModel& Data, const FGeometry& Geometry, float Scale, bool bPreview, float DeltaSeconds = 0.f);
 	UPROPERTY(Transient) TArray<TObjectPtr<UUserWidget>> DamageNumberWidgets;
 	TMap<TWeakObjectPtr<UWidget>, FVector2D> AuthoredScales;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|HUD Designer|Interaction")
