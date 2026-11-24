@@ -11,9 +11,11 @@
 #include "GameFramework/Actor.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/GameStateBase.h"
+#include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
 #include "Net/UnrealNetwork.h"
 #include "PADO/AbilitySystem/Ability/PDGA_Base.h"
+#include "PADO/AbilitySystem/Definition/PDFireActionDefinition.h"
 #include "PADO/AbilitySystem/Definition/PDSingleActionDefinition.h"
 #include "PADO/AbilitySystem/Tag/PDAbilityGameplayTags.h"
 #include "PADO/AbilitySystem/Targeting/PDActionTargeting.h"
@@ -28,9 +30,17 @@
 #include "PADO/Item/Interface/PDReloadableItem.h"
 #include "PADO/Item/PDWorldItemActor.h"
 #include "PADO/Item/Trait/PDItemDrawTrait.h"
+#include "PADO/Settings/PDGameplayRulesSettings.h"
 #include "TimerManager.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogPDHeldItemComponent, Log, All);
+
+namespace
+{
+	constexpr float SpreadFractionPerShot = .25f;
+	constexpr double SpreadRecoveryDelay = .15;
+	constexpr double SpreadRecoveryDuration = .30;
+}
 
 UPDHeldItemComponent::UPDHeldItemComponent()
 {
@@ -313,7 +323,58 @@ bool UPDHeldItemComponent::DoesPressFireShot(const APDWorldItemActor* Item) cons
 
 void UPDHeldItemComponent::NotifyLocalShotFired(APDWorldItemActor* Item)
 {
+	RecordShotSpread(Item);
 	OnLocalShotFired.Broadcast(Item);
+}
+
+const UPDFireActionDefinition* UPDHeldItemComponent::GetFirstShotAccuracyAction(const APDWorldItemActor* Item) const
+{
+	const APawn* Pawn = Cast<APawn>(GetOwner());
+	const UPDItemDefinition* Definition = Item && Item == GetHeldItem() ? Item->GetItemDefinition() : nullptr;
+	if (!Pawn || !Cast<APlayerController>(Pawn->GetController()) ||
+		!Definition || !GetDefault<UPDGameplayRulesSettings>()->FirstShotAccuracyWeapons.Contains(Definition->ItemId))
+	{
+		return nullptr;
+	}
+	const auto* Fire = Cast<UPDFireActionDefinition>(Definition->UseAction);
+	return Fire && Fire->PelletsPerShot == 1 ? Fire : nullptr;
+}
+
+float UPDHeldItemComponent::FAccumulatedSpread::GetFractionAt(double WorldTime) const
+{
+	const double RecoveryAlpha = FMath::Clamp((WorldTime - RecoveryStartTime) / SpreadRecoveryDuration, 0., 1.);
+	return FractionAfterShot * static_cast<float>(1. - RecoveryAlpha);
+}
+
+float UPDHeldItemComponent::GetAccumulatedSpreadFraction(const APDWorldItemActor& Item) const
+{
+	const UWorld* World = GetWorld();
+	const FAccumulatedSpread* Spread = SpreadByItem.Find(Item.GetItemInstanceId());
+	return World && Spread ? Spread->GetFractionAt(World->GetTimeSeconds()) : 0.f;
+}
+
+void UPDHeldItemComponent::RecordShotSpread(const APDWorldItemActor* Item)
+{
+	const UWorld* World = GetWorld();
+	const UPDFireActionDefinition* Fire = GetFirstShotAccuracyAction(Item);
+	if (!World || !Fire || !Item->GetItemInstanceId().IsValid())
+	{
+		return;
+	}
+
+	const double Now = World->GetTimeSeconds();
+	for (auto It = SpreadByItem.CreateIterator(); It; ++It)
+	{
+		if (It.Value().GetFractionAt(Now) <= 0.f)
+		{
+			It.RemoveCurrent();
+		}
+	}
+
+	FAccumulatedSpread& Spread = SpreadByItem.FindOrAdd(Item->GetItemInstanceId());
+	Spread.FractionAfterShot = FMath::Min(1.f, Spread.GetFractionAt(Now) + SpreadFractionPerShot);
+	// 정상 연사 간격에는 회복이 시작되지 않게 한다.
+	Spread.RecoveryStartTime = Now + FMath::Max(SpreadRecoveryDelay, static_cast<double>(Fire->ShotInterval) + .02);
 }
 
 float UPDHeldItemComponent::ResolveAutomaticFireInterval(
