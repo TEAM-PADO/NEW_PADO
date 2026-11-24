@@ -1,10 +1,10 @@
 ﻿Name,Type,RegionId,DisplayName,ActorClass,ExtractionId,ActorPath
-Vastatia_Exit_02,Visit,RuinedCity,거주구역 탈출구 02,,Exit_02,/Game/PADO/Levels/L_RaidJGE_ETC.L_RaidJGE_ETC:PersistentLevel.BP_Blockout_ExtractionPoint_C_0
-Vastatia_Exit_03,Visit,RuinedCity,거주구역 탈출구 03,,Exit_03,/Game/PADO/Levels/L_RaidJGE_ETC.L_RaidJGE_ETC:PersistentLevel.BP_Blockout_ExtractionPoint_C_1
-Vastatia_Exit_01,Visit,RuinedCity,거주구역 탈출구 01,,Exit_01,/Game/PADO/Levels/L_RaidJGE_ETC.L_RaidJGE_ETC:PersistentLevel.BP_Blockout_ExtractionPoint_C_2
-Carcass_Exit_01,Visit,Region_Next,카르카스 탈출구 01,,Exit_01,/Game/PADO/Levels/L_RaidCarcass_ETC.L_RaidCarcass_ETC:PersistentLevel.BP_Blockout_ExtractionPoint_C_2
-Carcass_Exit_02,Visit,Region_Next,카르카스 탈출구 02,,Exit_02,/Game/PADO/Levels/L_RaidCarcass_ETC.L_RaidCarcass_ETC:PersistentLevel.BP_Blockout_ExtractionPoint_C_0
-Carcass_Exit_03,Visit,Region_Next,카르카스 탈출구 03,,Exit_03,/Game/PADO/Levels/L_RaidCarcass_ETC.L_RaidCarcass_ETC:PersistentLevel.BP_Blockout_ExtractionPoint_C_1
+Vastatia_Exit_02,Visit,RuinedCity,주거지 외곽 탈출구,,Exit_02,/Game/PADO/Levels/L_RaidJGE_ETC.L_RaidJGE_ETC:PersistentLevel.BP_FieldExit_Gate_C_1
+Vastatia_Exit_03,Visit,RuinedCity,공원 외곽 탈출구,,Exit_03,/Game/PADO/Levels/L_RaidJGE_ETC.L_RaidJGE_ETC:PersistentLevel.BP_FieldExit_Gate_C_2
+Vastatia_Exit_01,Visit,RuinedCity,시가지 외곽 탈출구,,Exit_01,/Game/PADO/Levels/L_RaidJGE_ETC.L_RaidJGE_ETC:PersistentLevel.BP_FieldExit_Gate_C_3
+Carcass_Exit_01,Visit,Region_Next,남쪽 삼거리 탈출구,,Exit_01,/Game/PADO/Levels/L_RaidCarcass_ETC.L_RaidCarcass_ETC:PersistentLevel.BP_FieldExit_Gate_C_0
+Carcass_Exit_02,Visit,Region_Next,동쪽 암벽길 탈출구,,Exit_02,/Game/PADO/Levels/L_RaidCarcass_ETC.L_RaidCarcass_ETC:PersistentLevel.BP_FieldExit_Gate_C_1
+Carcass_Exit_03,Visit,Region_Next,서쪽 급수탑 탈출구,,Exit_03,/Game/PADO/Levels/L_RaidCarcass_ETC.L_RaidCarcass_ETC:PersistentLevel.BP_FieldExit_Gate_C_2
 Vigilante,Kill,RuinedCity,자경단,/Game/PADO/AI/BluePrints/RangedEnemy/BP_PDRangedEnemy.BP_PDRangedEnemy_C,,
 Hunter,Kill,RuinedCity,공원의 사냥꾼,/Script/PADO.PDHunter,,
 BigOne,Kill,Region_Next,빅원,/Game/PADO/AI/BluePrints/BigOne/BP_PDBigOne.BP_PDBigOne_C,,

@@ -35,6 +35,10 @@ public:
 	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category = "PADO|Raid|Extraction")
 	FName ExitId;
 
+	/** Localized name shown on the raid map. Empty uses the existing exit ID label. */
+	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category = "PADO|Raid|Extraction")
+	FText ExitDisplayName;
+
 	/** 개인별 연속 체류 시간입니다. 플레이 중 ExitId와 함께 변경하지 않습니다. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "PADO|Raid|Extraction", meta = (ClampMin = "0.01"))
 	float ExtractionDuration = 5.0f;
