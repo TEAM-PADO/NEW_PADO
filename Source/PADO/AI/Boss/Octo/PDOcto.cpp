@@ -3,6 +3,7 @@
 #include "PDOctoAIController.h"
 #include "PDOctoAttackComponent.h"
 #include "PDOctoConfigData.h"
+#include "PDOctoPhaseComponent.h"
 #include "PADO/AI/Boss/PDBossArena.h"
 #include "Components/CapsuleComponent.h"
 
@@ -12,6 +13,7 @@ APDOcto::APDOcto(const FObjectInitializer& ObjectInitializer)
 	AIControllerClass = APDOctoAIController::StaticClass();
 	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
 	Attack = CreateDefaultSubobject<UPDOctoAttackComponent>(TEXT("Attack"));
+	Phase = CreateDefaultSubobject<UPDOctoPhaseComponent>(TEXT("Phase"));
 }
 
 float APDOcto::GetSurfaceDistance2D(const AActor& Other) const
@@ -35,9 +37,20 @@ void APDOcto::StopBossActions_Implementation()
 	if (Attack) Attack->CancelAttack();
 	// 바닥·손·비행·꽂힌 돌을 모두 없앤다(끝난 투척의 꽂힌 돌 포함).
 	if (Attack) Attack->ClearRocks();
+	// 변신 중이면 2페이즈 크기로 바로 끝내고 무적을 푼다(사망은 변신 중에 일어나지 않는다: 무적).
+	if (Phase) Phase->StopTransform();
 }
 
 const UPDOctoConfigData& APDOcto::GetConfig() const
+{
+	if (Phase)
+	{
+		if (const UPDOctoConfigData* Phase2Config = Phase->GetPhase2Config()) return *Phase2Config;
+	}
+	return GetBaseConfig();
+}
+
+const UPDOctoConfigData& APDOcto::GetBaseConfig() const
 {
 	return Config ? *Config : *GetDefault<UPDOctoConfigData>();
 }

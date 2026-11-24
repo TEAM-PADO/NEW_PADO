@@ -96,6 +96,13 @@ public:
 	/** 바닥·손·비행·꽂힌 돌을 모두 FX와 함께 없앤다(사망·레이드 종료·귀환 초기화·상태 이탈·페이즈 전환). */
 	void ClearRocks();
 
+	/** 2페이즈 변신을 공격 틀의 한 단계로 시작한다(서버, 페이즈 컴포넌트가 부른다). 변신 시간 동안 Windup 한 단계, 끝나면 Completed. 표적·판정 없음. */
+	bool StartTransform();
+	/** 변신 중 플레이어 겹침 허용(true) / 겹친 플레이어가 빠지면 복원(false). */
+	void SetTransformOverlapGrace(bool bEnable);
+	/** 이 캡슐(중심·반경·반 높이)이 옥토 이동 기준(플레이어 제외) 장애물에 막힌다. 변신 성장 자리 검사용. */
+	bool IsCapsuleBlocked(const FVector& Center, float Radius, float HalfHeight) const;
+
 	/** 캐릭터 이동이 막혔다(APDOcto::MoveBlockedBy가 전달). 돌진 중 벽 충돌 신호로 쓴다. */
 	void NotifyMoveBlocked(const FHitResult& Impact);
 	/** 공격을 즉시 정리한다(서버: 사망·레이드 종료·귀환 초기화·StateTree 상태 이탈). 결과는 Cancelled다. */
@@ -118,6 +125,7 @@ protected:
 	friend class FPDOctoLeapTest;
 	friend class FPDOctoThrowTest;
 	friend class FPDOctoSelectionTest;
+	friend class FPDOctoPhaseTest;
 #endif
 	virtual void BeginPlay() override;
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
@@ -151,6 +159,10 @@ private:
 	bool IsInNormalStrikeArea(const AActor& Candidate) const;
 	/** 마무리: 대상 캡슐이 원에 닿음·세로 겹침·원 중심에서의 가림. */
 	bool IsInFinisherArea(const AActor& Candidate, const FVector& Center) const;
+	/** 콘솔 PADO.Octo.DebugStrikes 1이면 판정 범위를 서버 월드에 2초간 그린다(1·2페이즈 범위 비교용, 리슨 서버 화면). */
+	static bool IsStrikeDebugEnabled();
+	/** 바닥 높이 Center에 부채꼴(AngleDegrees < 360) 또는 원을 그린다. */
+	void DrawStrikeArea(const FVector& Center, const FVector& Direction, float Radius, float AngleDegrees) const;
 	/** 표적 자격(옥토 컨트롤러 기준: 조작 가능·기절 아님·구역 안). */
 	bool IsEligibleTarget(const AActor* Target) const;
 	bool OverlapsVertically(const AActor& Other, float Tolerance) const;
@@ -280,12 +292,15 @@ private:
 	{
 		ChargeWindup, ChargeRoll, ChargeStop, ChargeWall,
 		LeapWindup, LeapFlight, LeapLand, LeapFall, LeapFail,
-		ThrowSlam, ThrowRise, ThrowGrab, ThrowAim, ThrowFollow, ThrowRecovery
+		ThrowSlam, ThrowRise, ThrowGrab, ThrowAim, ThrowFollow, ThrowRecovery,
+		Transform
 	};
 	/** 돌진 단계별 동작: 전조(전조 시간에 맞춤) → 구르기 반복 → 끝난 방식별 회복 동작. */
 	void PresentCharge(float ElapsedSeconds);
 	/** 도약 단계별 동작: 전조(전조 시간에 맞춤) → 비행 → 착지(FX)·실패 낙하 → 회복 동작. */
 	void PresentLeap(float ElapsedSeconds);
+	/** 변신 동작(변신 시간에 맞춤)과 시작 FX. */
+	void PresentTransform(float ElapsedSeconds);
 	/** 전조 구간 목록 전체를 전조 시간에 맞춰 늘이거나 줄여 재생한다. */
 	void PlayWindupClips(EClipSet ClipSet, float WindupSeconds, float ElapsedSeconds);
 	const TArray<FPDOctoAnimClip>* GetClips(EClipSet ClipSet) const;

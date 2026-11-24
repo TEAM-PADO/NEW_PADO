@@ -4,6 +4,7 @@
 #include "PDOctoAIController.h"
 #include "PDOctoAttackComponent.h"
 #include "PDOctoConfigData.h"
+#include "PDOctoPhaseComponent.h"
 #include "PADO/AI/Components/PDAISearchSweepComponent.h"
 #include "PADO/AI/Components/PDAITargetSensingComponent.h"
 #include "StateTreeExecutionContext.h"
@@ -281,8 +282,12 @@ EStateTreeRunStatus FPDOctoReturnTask::Step(APDOctoAIController& Controller, FIn
 		Controller.StopOwnMove();
 		Octo->SetActorRotation(Octo->GetHomeRotation());
 		Controller.SetControlRotation(Octo->GetHomeRotation());
-		// 기반의 귀환 초기화: HP 회복(bRestoreHealthOnReturn), 피해 참여 초기화, 대기 단계. 옥토 전용 상태 초기화는 이후 단계에서 더한다.
-		Octo->ResetEncounterAtHome();
+		// 기반의 귀환 초기화: HP 회복(bRestoreHealthOnReturn), 피해 참여 초기화, 대기 단계.
+		// 성공하면 옥토 전용 페이즈(변신 예약·이력·크기·배율)도 1페이즈로 되돌린다(D13).
+		if (Octo->ResetEncounterAtHome())
+		{
+			if (UPDOctoPhaseComponent* Phase = Octo->GetPhaseComponent()) Phase->ResetPhase();
+		}
 		Controller.ClearEngageClues();
 		return EStateTreeRunStatus::Succeeded;
 	}
@@ -574,4 +579,69 @@ bool FPDOctoSelectedAttackCondition::TestCondition(FStateTreeExecutionContext& C
 {
 	const APDOctoAIController* Controller = Cast<APDOctoAIController>(Context.GetOwner());
 	return Controller && Test(*Controller, AttackType);
+}
+
+// ---------------------------------------------------------------------------
+// Transform
+
+bool FPDOctoTransformTask::Begin(APDOctoAIController& Controller)
+{
+	// 추격 이동을 멈추고 변신을 시작한다(남은 돌 정리·무적·성장은 페이즈 컴포넌트가 맡는다).
+	Controller.StopOwnMove();
+	Controller.ClearSelectedAttack();
+	UPDOctoPhaseComponent* Phase = Controller.GetOcto()->GetPhaseComponent();
+	return Phase && Phase->BeginTransform();
+}
+
+EStateTreeRunStatus FPDOctoTransformTask::Step(const APDOctoAIController& Controller)
+{
+	UPDOctoPhaseComponent* Phase = Controller.GetOcto() ? Controller.GetOcto()->GetPhaseComponent() : nullptr;
+	if (!Phase) return EStateTreeRunStatus::Failed;
+	// 변신 시간이 끝나면 2페이즈(무적 해제), 그 뒤 재개 대기가 끝나면 추격으로 돌아간다.
+	if (!Phase->TryCompleteTransform()) return EStateTreeRunStatus::Running;
+	return Phase->IsResumeWaitOver() ? EStateTreeRunStatus::Succeeded : EStateTreeRunStatus::Running;
+}
+
+void FPDOctoTransformTask::End(const APDOctoAIController& Controller)
+{
+	// 변신 중에 상태를 떠나면(정지 등) 2페이즈 크기로 바로 끝내고 무적을 푼다. 끝난 변신에는 아무것도 하지 않는다.
+	if (UPDOctoPhaseComponent* Phase = Controller.GetOcto() ? Controller.GetOcto()->GetPhaseComponent() : nullptr)
+	{
+		Phase->StopTransform();
+	}
+}
+
+EStateTreeRunStatus FPDOctoTransformTask::EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
+{
+	APDOctoAIController* Controller = PDOctoStateTree::GetActiveController(Context);
+	if (!Controller) return Cast<APDOctoAIController>(Context.GetOwner()) ? EStateTreeRunStatus::Running : EStateTreeRunStatus::Failed;
+	return Begin(*Controller) ? EStateTreeRunStatus::Running : EStateTreeRunStatus::Failed;
+}
+
+EStateTreeRunStatus FPDOctoTransformTask::Tick(FStateTreeExecutionContext& Context, const float DeltaTime) const
+{
+	const APDOctoAIController* Controller = PDOctoStateTree::GetActiveController(Context);
+	return Controller ? Step(*Controller) : EStateTreeRunStatus::Running;
+}
+
+void FPDOctoTransformTask::ExitState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
+{
+	if (const APDOctoAIController* Controller = Cast<APDOctoAIController>(Context.GetOwner()); Controller && Controller->GetOcto())
+	{
+		End(*Controller);
+	}
+}
+
+bool FPDOctoTransformReadyCondition::Test(const APDOctoAIController& Controller)
+{
+	const APDOcto* Octo = Controller.GetOcto();
+	const UPDOctoPhaseComponent* Phase = Octo ? Octo->GetPhaseComponent() : nullptr;
+	const UPDOctoAttackComponent* Attack = Octo ? Octo->GetAttack() : nullptr;
+	return Phase && Attack && !Controller.IsStopped() && Phase->IsTransformPending() && !Attack->IsAttacking();
+}
+
+bool FPDOctoTransformReadyCondition::TestCondition(FStateTreeExecutionContext& Context) const
+{
+	const APDOctoAIController* Controller = Cast<APDOctoAIController>(Context.GetOwner());
+	return Controller && Test(*Controller);
 }

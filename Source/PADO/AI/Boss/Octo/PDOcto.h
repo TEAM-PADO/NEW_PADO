@@ -5,6 +5,7 @@
 // - 헤드샷 끔(HeadHitBones 비움)·낙하 피해 끔(bEnableFallDamage)은 BP 설정으로 한다.
 // - 감지 시야 기준(GetActorEyesViewPoint): 캡슐 중심 + 설정 눈 높이, 몸 Yaw만. 조준·주시 시점과 분리한다.
 // - 공격 공통 틀 컴포넌트(UPDOctoAttackComponent) 보유. 사망·레이드 종료·귀환 초기화 시 진행 중 공격을 정리한다.
+// - 2페이즈 컴포넌트(UPDOctoPhaseComponent) 보유. 2페이즈 동안 GetConfig는 2페이즈 배율 설정을 돌려준다.
 #pragma once
 
 #include "CoreMinimal.h"
@@ -14,6 +15,7 @@
 class APDBossArena;
 class UPDOctoAttackComponent;
 class UPDOctoConfigData;
+class UPDOctoPhaseComponent;
 
 UCLASS()
 class PADO_API APDOcto : public APDBossCharacterBase
@@ -23,8 +25,10 @@ class PADO_API APDOcto : public APDBossCharacterBase
 public:
 	explicit APDOcto(const FObjectInitializer& ObjectInitializer);
 
-	/** 설정 DA가 비어 있으면 기본값(C++ 기본 객체)을 돌려준다. 호출자는 null을 검사하지 않는다. */
+	/** 지금 쓰는 설정: 2페이즈면 2페이즈 배율을 적용한 설정, 아니면 설정 DA(비어 있으면 C++ 기본 객체). 호출자는 null을 검사하지 않는다. */
 	const UPDOctoConfigData& GetConfig() const;
+	/** 배율을 적용하지 않은 설정 DA(비어 있으면 C++ 기본 객체). 페이즈 컴포넌트가 1페이즈 기준값으로 쓴다. */
+	const UPDOctoConfigData& GetBaseConfig() const;
 
 	/** 보스 구역이 지정되지 않았으면 어느 위치도 구역 안으로 보지 않는다(BeginPlay에서 경고). */
 	UFUNCTION(BlueprintPure, Category="PADO|Boss|Octo")
@@ -44,6 +48,8 @@ public:
 
 	/** 공격 공통 틀(단계 진행·판정·복제·동작). */
 	UPDOctoAttackComponent* GetAttack() const { return Attack; }
+	/** 2페이즈 예약·변신·성장·배율 설정. */
+	UPDOctoPhaseComponent* GetPhaseComponent() const { return Phase; }
 	/** 옥토 캡슐 표면에서 대상 충돌 원기둥 표면까지의 수평 거리. 추격 정지·근접 범위가 같은 기준을 쓴다. */
 	float GetSurfaceDistance2D(const AActor& Other) const;
 	/** 이동이 막힘을 공격 컴포넌트에 알린다(돌진 중 벽 충돌 신호). */
@@ -57,6 +63,7 @@ protected:
 	friend class FPDOctoLeapTest;
 	friend class FPDOctoThrowTest;
 	friend class FPDOctoSelectionTest;
+	friend class FPDOctoPhaseTest;
 #endif
 	virtual void BeginPlay() override;
 	/** 사망·레이드 종료·귀환 초기화에서 진행 중 공격을 즉시 정리한다. */
@@ -64,6 +71,9 @@ protected:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="PADO|Boss|Octo")
 	TObjectPtr<UPDOctoAttackComponent> Attack;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="PADO|Boss|Octo")
+	TObjectPtr<UPDOctoPhaseComponent> Phase;
 
 	/** 레벨에 배치한 보스 구역. 표적 자격·발견·추격의 공간 범위다. */
 	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category="PADO|Boss|Octo")

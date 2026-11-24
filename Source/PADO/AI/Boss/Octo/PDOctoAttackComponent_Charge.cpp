@@ -5,6 +5,7 @@
 
 #include "PDOcto.h"
 #include "PDOctoConfigData.h"
+#include "PDOctoPhaseComponent.h"
 #include "PADO/Character/PDCharacterBase.h"
 #include "AI/NavigationSystemBase.h"
 #include "AI/Navigation/NavigationDataInterface.h"
@@ -14,6 +15,7 @@
 #include "Animation/AnimSequenceBase.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "DrawDebugHelpers.h"
 #include "Engine/OverlapResult.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -347,6 +349,15 @@ void UPDOctoAttackComponent::ApplyChargeDamage(const FVector& From, const FVecto
 	const FCollisionShape Shape = Octo->GetCapsuleComponent()->GetCollisionShape();
 	const FCollisionObjectQueryParams PawnQuery(ECC_Pawn);
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(PDOctoChargeDamage), false, Octo);
+#if ENABLE_DRAW_DEBUG
+	if (IsStrikeDebugEnabled())
+	{
+		// 이번 이동 구간을 쓸고 간 캡슐(끝 위치)과 구간 선.
+		const UCapsuleComponent* DebugCapsule = Octo->GetCapsuleComponent();
+		DrawDebugCapsule(GetWorld(), To, DebugCapsule->GetScaledCapsuleHalfHeight(), DebugCapsule->GetScaledCapsuleRadius(), FQuat::Identity, FColor::Red, false, 2.0f);
+		DrawDebugLine(GetWorld(), From, To, FColor::Red, false, 2.0f, 0, 3.0f);
+	}
+#endif
 
 	// 캡슐 응답과 관계없이 Pawn 오브젝트를 직접 질의한다. 이동이 없으면 현재 위치 겹침만 본다.
 	TArray<AActor*> HitActors;
@@ -407,6 +418,8 @@ void UPDOctoAttackComponent::RestoreChargeMovement()
 bool UPDOctoAttackComponent::PrepareCombo()
 {
 	PendingComboTarget.Reset();
+	// 변신이 예약됐으면 연계하지 않는다(돌진까지만 마무리하고 변신, D12).
+	if (const APDOcto* Octo = GetOcto(); Octo && Octo->GetPhaseComponent() && Octo->GetPhaseComponent()->IsTransformPending()) return false;
 	if (LastChargeEnd != EPDOctoChargeEnd::Arrived || LastResult != EPDOctoAttackResult::Completed) return false;
 	AActor* Target = FindComboTarget();
 	if (!Target) return false;
@@ -566,6 +579,7 @@ const TArray<FPDOctoAnimClip>* UPDOctoAttackComponent::GetClips(const EClipSet C
 	case EClipSet::ThrowAim: return &Config.ThrowAimClips;
 	case EClipSet::ThrowFollow: return &Config.ThrowFollowClips;
 	case EClipSet::ThrowRecovery: return &Config.ThrowRecoveryClips;
+	case EClipSet::Transform: return &Config.TransformClips;
 	default: return nullptr;
 	}
 }

@@ -441,6 +441,95 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category="Throw|FX")
 	FPDOctoFX RockDespawnFX;
 
+	// ---- 2페이즈(D11~D14): HP 임계 → 예약 → 현재 공격 마무리 → 돌 정리 → 변신(무적·성장) → 재개 대기 → 2페이즈. ----
+	/** 현재 HP / 최대 HP가 이 값 이하가 되면 변신을 예약한다(한 번만). 같은 피해로 0이 되면 사망이 먼저다. */
+	UPROPERTY(EditDefaultsOnly, Category="Phase", meta=(ClampMin="0.0", ClampMax="1.0"))
+	float Phase2HealthRatio = 0.5f;
+	/** 변신 시간(무적 구간). 이 동안 몸(메시·캡슐)이 부드럽게 커진다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Phase", meta=(ClampMin="0.1", Units="s"))
+	float TransformSeconds = 3.0f;
+	/** 변신이 끝난 뒤 공격을 시작하지 않고 기다리는 시간(무적 아님). */
+	UPROPERTY(EditDefaultsOnly, Category="Phase", meta=(ClampMin="0.0", Units="s"))
+	float TransformResumeSeconds = 1.0f;
+	/**
+	 * 2페이즈 몸 크기 배율. BP의 메시 상대 크기와 캡슐 크기(1페이즈)에 곱한다(발 높이 고정).
+	 * 변신 자리에서 커진 캡슐이 벽에 걸리고 가까운 빈자리도 없으면 캡슐은 그대로 두고 메시만 키운다.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category="Phase", meta=(ClampMin="1.0"))
+	float Phase2GrowthScale = 1.5f;
+	/** 2페이즈 실행 속도 배율. 근접 연타 간격·돌진 속도·도약 비행 시간·돌 집기/던진 뒤 시간·돌 비행 속도에 적용한다. 전조·조준·회복은 그대로. */
+	UPROPERTY(EditDefaultsOnly, Category="Phase", meta=(ClampMin="1.0"))
+	float Phase2ExecutionSpeedScale = 1.2f;
+	/** 2페이즈 근접 범위 배율(시작 거리·부채꼴 거리·마무리 원·높이 허용·타격 FX). 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Phase", meta=(ClampMin="0.1"))
+	float Phase2MeleeRangeScale = 1.5f;
+	/** 2페이즈 근접 피해 배율. 넉백 세기는 그대로. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Phase", meta=(ClampMin="0.0"))
+	float Phase2MeleeDamageScale = 1.5f;
+	/** 2페이즈 돌진 피해 배율. 돌진 판정 폭은 커진 캡슐을 따른다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Phase", meta=(ClampMin="0.0"))
+	float Phase2ChargeDamageScale = 1.5f;
+	/** 2페이즈 도약 착지 범위 배율(반경·높이 허용·착지 FX). 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Phase", meta=(ClampMin="0.1"))
+	float Phase2LeapRangeScale = 1.5f;
+	/** 2페이즈 도약 착지 피해 배율. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Phase", meta=(ClampMin="0.0"))
+	float Phase2LeapDamageScale = 1.5f;
+	/** 2페이즈 돌 꽂힘 범위 배율. */
+	UPROPERTY(EditDefaultsOnly, Category="Phase", meta=(ClampMin="0.1"))
+	float Phase2RockRangeScale = 1.0f;
+	/** 2페이즈 돌 꽂힘 피해 배율. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Phase", meta=(ClampMin="0.0"))
+	float Phase2RockDamageScale = 1.5f;
+	/** 2페이즈 추격 이동 속도 배율. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Phase", meta=(ClampMin="0.1"))
+	float Phase2MoveSpeedScale = 1.0f;
+	/** 2페이즈 감지 시야 눈 높이(SightEyeHeightOffset 대신). 커진 몸 기준. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Phase", meta=(Units="cm"))
+	float Phase2SightEyeHeightOffset = 105.0f;
+	/** 변신 동작. 변신 시간에 맞춰 늘이거나 줄여 재생한다. 비우면 동작 없음. */
+	UPROPERTY(EditDefaultsOnly, Category="Phase|Animation")
+	TArray<FPDOctoAnimClip> TransformClips;
+	/** 변신 시작 순간 옥토 발밑 FX. */
+	UPROPERTY(EditDefaultsOnly, Category="Phase|FX")
+	FPDOctoFX TransformFX;
+	/** 변신 시작 순간 함께 띄우는 두 번째 FX(포효 충격파 등). 비우면 없음. */
+	UPROPERTY(EditDefaultsOnly, Category="Phase|FX")
+	FPDOctoFX TransformRoarFX;
+	/** 2페이즈 동안 몸에 붙는 FX(오라). 비우면 없음. */
+	UPROPERTY(EditDefaultsOnly, Category="Phase|FX")
+	FPDOctoFX Phase2AuraFX;
+	/** 오라를 붙일 옥토 메시 뼈·소켓(상체 spine_03 등). 비우거나 없는 이름이면 메시 원점(발밑). */
+	UPROPERTY(EditDefaultsOnly, Category="Phase|FX")
+	FName Phase2AuraSocket = TEXT("spine_03");
+	/**
+	 * 2페이즈 몸 표현에 쓸 메시 머티리얼 스칼라 파라미터 이름(Rampage 몸 머티리얼의 분노 상태 Enrage 등). 비우면 바꾸지 않는다.
+	 * 변신 동안 0 → Phase2ScalarValue로 커지고 2페이즈 동안 유지, 귀환 초기화에서 0.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category="Phase|FX")
+	FName Phase2ScalarParameter;
+	UPROPERTY(EditDefaultsOnly, Category="Phase|FX")
+	float Phase2ScalarValue = 1.0f;
+	/** 2페이즈 몸 색 강조에 쓸 메시 머티리얼 벡터 파라미터 이름(기본값이 0인 발광 색 등). 비우면 바꾸지 않는다. 변신 동안 0 → Phase2Color로 커진다. */
+	UPROPERTY(EditDefaultsOnly, Category="Phase|FX")
+	FName Phase2ColorParameter;
+	UPROPERTY(EditDefaultsOnly, Category="Phase|FX")
+	FLinearColor Phase2Color = FLinearColor(1.0f, 0.05f, 0.0f, 1.0f);
+	/** 2페이즈 공격 FX 교체(분노 버전 등). 비운 항목은 1페이즈 FX를 그대로 쓴다. */
+	UPROPERTY(EditDefaultsOnly, Category="Phase|FX")
+	TObjectPtr<UFXSystemAsset> Phase2MeleeStrikeFX;
+	UPROPERTY(EditDefaultsOnly, Category="Phase|FX")
+	TObjectPtr<UFXSystemAsset> Phase2MeleeFinisherCenterFX;
+	UPROPERTY(EditDefaultsOnly, Category="Phase|FX")
+	TObjectPtr<UFXSystemAsset> Phase2MeleeFinisherEdgeFX;
+	UPROPERTY(EditDefaultsOnly, Category="Phase|FX")
+	TObjectPtr<UFXSystemAsset> Phase2ChargeWallFX;
+	UPROPERTY(EditDefaultsOnly, Category="Phase|FX")
+	TObjectPtr<UFXSystemAsset> Phase2LeapLandFX;
+
+	/** Base를 복제해 2페이즈 배율(실행 속도·패턴별 범위/피해·시야 높이)을 적용한 설정을 만든다. 2페이즈 동안 옥토가 이 설정을 쓴다. */
+	static UPDOctoConfigData* MakePhase2Config(const UPDOctoConfigData& Base, UObject* Outer);
+
 private:
 	static FPDOctoLeapStrike MakeDefaultRockImpact()
 	{

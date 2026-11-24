@@ -272,6 +272,7 @@ int32 UPDOctoAttackComponent::ApplyAreaStrike(const FVector& Center, const FPDOc
 	const APDOcto* Octo = GetOcto();
 	if (!Octo || !Octo->HasAuthority()) return 0;
 	const FVector LineOrigin = Center + FVector(0.0f, 0.0f, PDOctoLeapRules::LineOriginHeight);
+	if (IsStrikeDebugEnabled()) DrawStrikeArea(Center, Octo->GetActorForwardVector(), Strike.Radius, 360.0f);
 	int32 Applied = 0;
 	// 플레이어 몸만 맞는다(최대 4명). 기절자도 범위 안이면 피해를 받고, 넉백은 공용 넉백이 거부한다(D06).
 	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)

@@ -3,6 +3,7 @@
 #include "PDOcto.h"
 #include "PDOctoAttackComponent.h"
 #include "PDOctoConfigData.h"
+#include "PDOctoPhaseComponent.h"
 #include "PADO/AI/Components/PDAISearchSweepComponent.h"
 #include "PADO/AI/Components/PDAITargetSensingComponent.h"
 #include "PADO/AbilitySystem/Attribute/PDHealthAttributeSet.h"
@@ -312,6 +313,11 @@ EPDOctoAttackType APDOctoAIController::ChooseAttack(const float Roll) const
 	const UPDOctoAttackComponent* Attack = Boss ? Boss->GetAttack() : nullptr;
 	const UWorld* World = GetWorld();
 	if (!Attack || !World || bStopped || Attack->IsAttacking() || !HasCombatTarget()) return EPDOctoAttackType::None;
+	// 변신이 예약됐거나 변신 중이면 새 공격을 고르지 않는다(D12). 추격의 Octo Transform Ready 조건이 변신 상태로 보낸다.
+	if (const UPDOctoPhaseComponent* Phase = Boss->GetPhaseComponent(); Phase && (Phase->IsTransformPending() || Phase->IsTransforming()))
+	{
+		return EPDOctoAttackType::None;
+	}
 	const UPDOctoConfigData& Config = GetConfig();
 	// 공격 사이 휴식: 끝난 직후에는 추격만 한다(돌진 뒤 연계 근접은 이 선택을 거치지 않는다).
 	if (Attack->GetLastAttackEndTime() >= 0.0f && World->GetTimeSeconds() < Attack->GetLastAttackEndTime() + Config.AttackRestSeconds)
