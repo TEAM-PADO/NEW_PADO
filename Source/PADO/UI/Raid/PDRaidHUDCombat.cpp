@@ -137,11 +137,14 @@ void UPDRaidHUDWidget::RefreshReticle(float DisplayHalfAngleDegrees, float Delta
 	bool bUseReferenceFOV)
 {
 	UImage* CircleImage = CircularReticleImage.Get();
-	UCanvasPanelSlot* CircleSlot = CircleImage ? Cast<UCanvasPanelSlot>(CircleImage->Slot) : nullptr;
-	bCircular = bCircular && CircleSlot;
+	bCircular = bCircular && CircleImage;
+	const bool bShapeChanged = bCircular != (CircleImage && CircleImage->IsVisible());
+	if (bCircular)
+	{
+		DisplayHalfAngleDegrees = 0.f;
+	}
 	// 발사 직후 빠르게 벌어지고, 조준이 안정되면 조금 더 천천히 모인다.
 	const float ResponseSpeed = DisplayHalfAngleDegrees > DisplayedReticleSpread ? 32.f : 18.f;
-	const bool bShapeChanged = bCircular != (CircularReticleDiameter > 0.);
 	const float Alpha = DeltaSeconds > 0.f && !bShapeChanged ? 1.f - FMath::Exp(-ResponseSpeed * DeltaSeconds) : 1.f;
 	DisplayedReticleSpread = FMath::Lerp(DisplayedReticleSpread, DisplayHalfAngleDegrees, Alpha);
 	if (FMath::IsNearlyEqual(DisplayedReticleSpread, DisplayHalfAngleDegrees, .001f))
@@ -153,12 +156,13 @@ void UPDRaidHUDWidget::RefreshReticle(float DisplayHalfAngleDegrees, float Delta
 	const ULocalPlayer* Player = GetOwningLocalPlayer();
 	const UGameViewportClient* Viewport = Player ? Player->ViewportClient : nullptr;
 	FSceneViewProjectionData Projection;
-	if (DisplayedReticleSpread > 0.f && Viewport && Player->GetProjectionData(Viewport->Viewport, Projection) && Projection.IsPerspectiveProjection())
+	if (!bCircular && DisplayedReticleSpread > 0.f && Viewport &&
+		Player->GetProjectionData(Viewport->Viewport, Projection) && Projection.IsPerspectiveProjection())
 	{
 		const FIntRect& ViewRect = Projection.GetConstrainedViewRect();
 		const double Radius = FMath::Tan(FMath::DegreesToRadians(static_cast<double>(DisplayedReticleSpread)));
 		const float DPIScale = FMath::Max(UE_SMALL_NUMBER, UWidgetLayoutLibrary::GetViewportScale(Viewport));
-		if (bCircular || bUseReferenceFOV)
+		if (bUseReferenceFOV)
 		{
 			// 90도 기본 시야의 화면 배율로 표시해 견착 줌의 영향을 없앤다.
 			SpreadOffset = FVector2D(FMath::Min(Radius, .9) * ViewRect.Width() * .5 / DPIScale);
@@ -170,11 +174,6 @@ void UPDRaidHUDWidget::RefreshReticle(float DisplayHalfAngleDegrees, float Delta
 		}
 	}
 
-	CircularReticleDiameter = bCircular ? FMath::Max(6., 2. * SpreadOffset.X) : 0.;
-	if (bCircular && !CircleSlot->GetSize().Equals(FVector2D(CircularReticleDiameter)))
-	{
-		CircleSlot->SetSize(FVector2D(CircularReticleDiameter));
-	}
 	Show(CircleImage, bCircular);
 	// 그림자도 같은 순서로 배치되어 해당 선의 이동과 가시성을 따른다.
 	const FVector2D Offsets[] = {{-SpreadOffset.X, 0.}, {SpreadOffset.X, 0.}, {0., -SpreadOffset.Y}, {0., SpreadOffset.Y}};

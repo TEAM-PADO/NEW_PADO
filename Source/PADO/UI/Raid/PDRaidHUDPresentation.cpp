@@ -178,7 +178,10 @@ void UPDRaidHUDWidget::RefreshVisuals(UPDRaidHUDViewModel& Data, const FGeometry
 	Show(GetWidgetFromName(TEXT("Canvas_HUD")), bVisible);
 	if (!bVisible)
 	{
-		if (CircularReticleDiameter > 0.) RefreshReticle(0.f, 0.f);
+		if (const UImage* Circle = CircularReticleImage.Get(); Circle && Circle->IsVisible())
+		{
+			RefreshReticle(0.f, 0.f);
+		}
 		return;
 	}
 	const auto ST = [](FName Key) { return UPDRaidHUDViewModel::Text(Key); };

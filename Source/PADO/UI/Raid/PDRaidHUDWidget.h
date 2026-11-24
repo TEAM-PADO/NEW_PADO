@@ -218,7 +218,6 @@ private:
 	FReticleArm ReticleArms[8];
 	TWeakObjectPtr<UImage> CircularReticleImage;
 	float DisplayedReticleSpread = 0.f;
-	double CircularReticleDiameter = 0.;
 	void RefreshCombat(UPDRaidHUDViewModel& Data, const FGeometry& Geometry, float Scale, bool bPreview, float DeltaSeconds = 0.f);
 	UPROPERTY(Transient) TArray<TObjectPtr<UUserWidget>> DamageNumberWidgets;
 	TMap<TWeakObjectPtr<UWidget>, FVector2D> AuthoredScales;
