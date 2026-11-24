@@ -36,7 +36,6 @@
 #include "UI/NPC/Widget/PDNPCTradeWidget.h"
 #include "UI/NPC/Service/PDServiceViewModel.h"
 #include "UI/NPC/Widget/PDResearchStageButton.h"
-#include "UI/NPC/Widget/PDResearchProgressRing.h"
 #include "Inventory/PDInventoryComponent.h"
 #include "Item/Catalog/PDItemCatalog.h"
 #include "Item/Definition/PDItemDefinition.h"
@@ -527,18 +526,23 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		TestTrue(TEXT("Stage handles mouse down"), FSlateApplication::Get().RoutePointerDownEvent(Path, Down).IsEventHandled());
 		TestTrue(TEXT("Stage handles mouse up"), FSlateApplication::Get().RoutePointerUpEvent(Path, Up).IsEventHandled());
 	};
-	TestEqual(TEXT("All eight independent research circles are present"), Orbits().Num(), 8);
-	TestEqual(TEXT("Selected research has five stage selectors"), Nodes().Num(), 5);
-	for (auto* Orbit : Orbits())
+	const auto CheckTrackProgress = [this](const UPDResearchStageButton& Track, int32 Completed)
 	{
-		const auto* Ring = Cast<UPDResearchProgressRing>(Orbit->GetWidgetFromName(TEXT("OrbitProgress")));
-		TestTrue(TEXT("Research circles expose confirmed progress independently of selection"), Ring && Ring->CompletedLevels == 0 && Ring->MaximumLevels == 5);
-	}
+		const auto* Progress = Cast<UCommonTextBlock>(Track.GetWidgetFromName(TEXT("TrackProgress")));
+		if (TestNotNull(TEXT("Research card has a progress label"), Progress))
+		{
+			const FText Expected = FText::Format(UPDServiceViewModel::Text(TEXT("Research.UI.Count")), FText::AsNumber(Completed), FText::AsNumber(5));
+			TestTrue(TEXT("Research card shows confirmed progress"), Progress->IsVisible() && Progress->GetText().EqualTo(Expected));
+		}
+	};
+	TestEqual(TEXT("All eight independent research cards are present"), Orbits().Num(), 8);
+	TestEqual(TEXT("Selected research has five stage selectors"), Nodes().Num(), 5);
+	for (const auto* Track : Orbits()) CheckTrackProgress(*Track, 0);
 	const auto ExistingOrbits = Orbits();
 	for (auto* Orbit : ExistingOrbits) if (Orbit->GetName().StartsWith(TEXT("ResearchOrbit_Research_CarryWeight"))) { ClickResearchNode(Orbit); break; }
 	TestTrue(TEXT("Choosing research reuses the eight authored orbit entries"), Orbits() == ExistingOrbits);
-	TestEqual(TEXT("Choosing a circle selects its research without spending"), Screen->CaptureMenuBookmark().OfferId, FName(TEXT("Research_CarryWeight")));
-	TestEqual(TEXT("Choosing a circle never buys a level"), Service->GetRuntimeState().ResearchLevels.Num(), 0);
+	TestEqual(TEXT("Choosing a card selects its research without spending"), Screen->CaptureMenuBookmark().OfferId, FName(TEXT("Research_CarryWeight")));
+	TestEqual(TEXT("Choosing a card never buys a level"), Service->GetRuntimeState().ResearchLevels.Num(), 0);
 	for (auto* Orbit : Orbits()) if (Orbit->GetName().StartsWith(TEXT("ResearchOrbit_Research_MaxHealth"))) { ClickResearchNode(Orbit); break; }
 	TestFalse(TEXT("Research does not show stale effect-disconnected warning"), HasText(UPDServiceViewModel::Text(TEXT("Research.EffectsPending"))));
 	TestFalse(TEXT("Research does not show stale persistence-disconnected warning"), HasText(UPDServiceViewModel::Text(TEXT("Status.RuntimeOnly"))));
@@ -603,9 +607,8 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	if (auto* Buy = PurchaseButton()) Buy->OnClicked().Broadcast();
 	if (auto* Buy = PurchaseButton()) { Buy->OnClicked().Broadcast(); Buy->OnClicked().Broadcast(); }
 	TestEqual(TEXT("Confirmed UI purchase uses existing service"), Runtime->GetResearchLevel(TEXT("Research_MaxHealth")), 1);
-	for (auto* Orbit : Orbits())
-		if (const auto* Ring = Cast<UPDResearchProgressRing>(Orbit->GetWidgetFromName(TEXT("OrbitProgress"))))
-			TestEqual(TEXT("Only the successfully upgraded circle grows its border"), Ring->CompletedLevels, Orbit->GetName().StartsWith(TEXT("ResearchOrbit_Research_MaxHealth")) ? 1 : 0);
+	for (const auto* Track : Orbits())
+		CheckTrackProgress(*Track, Track->GetName().StartsWith(TEXT("ResearchOrbit_Research_MaxHealth")) ? 1 : 0);
 	TestEqual(TEXT("Exactly one stage cost consumed"), Inventory->CountInStash(CostTag), Before - UIResearch->FindRow<FPDServiceResearchData>(TEXT("Research_MaxHealth"), TEXT("Test"))->Costs[0]);
 	Screen->ShowDialog(); Screen->ShowServiceTab(EPDServiceTab::Upgrade);
 	TestTrue(TEXT("Reopened UI shows confirmed level"), HasText(FText::Format(UPDServiceViewModel::Text(TEXT("Research.UI.Count")), FText::AsNumber(1), FText::AsNumber(5))));
