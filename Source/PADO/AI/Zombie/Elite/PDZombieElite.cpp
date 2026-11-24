@@ -2,6 +2,7 @@
 
 #include "PDZombieThrownComponent.h"
 #include "AI/Zombie/PDZombieController.h"
+#include "Character/PDHealthComponent.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimSequence.h"
@@ -15,6 +16,8 @@
 #include "Navigation/PathFollowingComponent.h"
 #include "NavigationSystem.h"
 #include "Net/UnrealNetwork.h"
+#include "PhysicsEngine/ConstraintInstance.h"
+#include "PhysicsEngine/PhysicsAsset.h"
 #include "TimerManager.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogPDZombieElite, Log, All);
@@ -58,10 +61,56 @@ APDZombieElite::APDZombieElite(const FObjectInitializer& ObjectInitializer) : Su
 void APDZombieElite::BeginPlay()
 {
     Super::BeginPlay();
+    if (UPDHealthComponent* Health = GetHealthComponent())
+    {
+        if (USkeletalMeshComponent* Body = Health->GetRagdollMesh(); Body && !Body->IsUsingAbsoluteScale())
+        {
+            const FVector WorldScale = Body->GetComponentScale();
+            if (!WorldScale.Equals(Body->GetRelativeScale3D()))
+            {
+                // The capsule supplies the elite's size. Keep that size when Health detaches the mesh,
+                // so Chaos does not scale the existing bodies and joint offsets a second time.
+                Body->SetUsingAbsoluteScale(true);
+                Body->SetWorldScale3D(WorldScale);
+                Body->RecreatePhysicsState();
+            }
+        }
+        Health->OnRagdollStarted.AddUObject(this, &ThisClass::PreserveRagdollJointLengths);
+    }
     if (!HasAuthority()) return;
+    PartyHealth.Bind(*this, PartyHealthMultipliers);
     OnZombieDied.AddDynamic(this, &ThisClass::HandleEliteDeath);
     LastUpdateTime = GetWorld()->GetTimeSeconds();
     GetWorldTimerManager().SetTimer(AbilityTimer, this, &ThisClass::UpdateAbility, 0.033f, true);
+}
+
+void APDZombieElite::PreserveRagdollJointLengths()
+{
+    UPDHealthComponent* Health = GetHealthComponent();
+    USkeletalMeshComponent* Body = Health ? Health->GetRagdollMesh() : nullptr;
+    const UPhysicsAsset* PhysicsAsset = Body ? Body->GetPhysicsAsset() : nullptr;
+    if (!PhysicsAsset || !Body->IsSimulatingPhysics()) return;
+
+    // Keep the joint anchors together while retaining the authored angular limits.
+    // Update the elite's live constraints, since the base zombie shares the physics asset.
+    for (int32 Index = 0; Index < PhysicsAsset->ConstraintSetup.Num(); ++Index)
+    {
+        if (FConstraintInstance* Joint = Body->GetConstraintInstanceByIndex(Index))
+        {
+            const int32 ChildIndex = Body->GetBoneIndex(Joint->GetChildBoneName());
+            const int32 ParentIndex = Body->GetBoneIndex(Joint->GetParentBoneName());
+            if (ChildIndex != INDEX_NONE && ParentIndex != INDEX_NONE)
+            {
+                // Reuse the animated joint position at death. The shared physics asset
+                // was fitted to the normal zombie's reference pose.
+                const FVector ChildPosition = Body->GetBoneTransform(ChildIndex).GetLocation();
+                const FTransform ParentTransform = Body->GetBoneTransform(ParentIndex);
+                Joint->SetRefPosition(EConstraintFrame::Frame1, FVector::ZeroVector);
+                Joint->SetRefPosition(EConstraintFrame::Frame2, ParentTransform.InverseTransformPositionNoScale(ChildPosition));
+            }
+            Joint->SetLinearLimits(LCM_Locked, LCM_Locked, LCM_Locked, 0.0f);
+        }
+    }
 }
 
 bool APDZombieElite::CanThrowAt(const AActor* Target, bool bAllowCloseElevated) const
@@ -1229,6 +1278,7 @@ float APDZombieElite::GetThrownRecoverySeconds() const
 
 void APDZombieElite::EndPlay(const EEndPlayReason::Type Reason)
 {
+    PartyHealth.Unbind();
     if (HasAuthority()) CancelZombieThrow();
     GetWorldTimerManager().ClearTimer(AbilityTimer);
     Super::EndPlay(Reason);

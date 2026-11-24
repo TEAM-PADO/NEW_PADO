@@ -10,6 +10,7 @@
 #include "PADO/AbilitySystem/Attribute/PDHealthAttributeSet.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "PADO/AbilitySystem/Effect/PDGE_Damage.h"
+#include "PADO/AI/Raider/PDRaiderTerritoryController.h"
 #include "PADO/Character/PDHealthComponent.h"
 #include "PADO/Item/Component/PDHeldItemComponent.h"
 #include "Animation/AnimInstance.h"
@@ -21,6 +22,7 @@
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/World.h"
+#include "Engine/OverlapResult.h"
 #include "EngineUtils.h"
 #include "HAL/IConsoleManager.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -490,8 +492,9 @@ void APDZombie::HandleStatsEdited(const UPDZombieStatsData& Edited)
 	{
 		const float OldMax = ASC->GetNumericAttribute(UPDHealthAttributeSet::GetMaxHealthAttribute());
 		const float Ratio = OldMax > 0.0f ? ASC->GetNumericAttribute(UPDHealthAttributeSet::GetHealthAttribute()) / OldMax : 1.0f;
-		ASC->SetNumericAttributeBase(UPDHealthAttributeSet::GetMaxHealthAttribute(), Edited.MaxHealth);
-		ASC->SetNumericAttributeBase(UPDHealthAttributeSet::GetHealthAttribute(), FMath::Max(1.0f, Edited.MaxHealth * Ratio));
+		const float MaxHealth = Edited.MaxHealth * GetStatsHealthMultiplier();
+		ASC->SetNumericAttributeBase(UPDHealthAttributeSet::GetMaxHealthAttribute(), MaxHealth);
+		ASC->SetNumericAttributeBase(UPDHealthAttributeSet::GetHealthAttribute(), FMath::Max(1.0f, MaxHealth * Ratio));
 	}
 	ApplyWalkSpeed();
 }
@@ -692,9 +695,10 @@ float APDZombie::GetSurfaceDistance2D(const AActor* Other) const
 
 bool APDZombie::IsValidAttackTarget(const AActor* Target) const
 {
-	// 활동 가능한 플레이어만 공격을 시작한다. 빈사자에게는 시작하지 않아 소생할 틈을 둔다.
+	// 다운된 플레이어에게 새 공격을 시작하지 않아 소생할 틈을 둔다.
 	const APDCharacterBase* Character = Cast<APDCharacterBase>(Target);
-	return Character && Character != this && Character->IsPlayerControlled() && Character->IsAlive();
+	return Character && Character != this && Character->IsAlive()
+		&& (Character->IsPlayerControlled() || APDRaiderTerritoryController::IsRaiderPawn(Character));
 }
 
 bool APDZombie::HasClearLine(const AActor* Target) const
@@ -967,10 +971,24 @@ int32 APDZombie::ApplyStrike()
 	if (!SourceASC) return 0;
 	const float MinDot = FMath::Cos(FMath::DegreesToRadians(GetStats().AttackAngleDegrees * 0.5f));
 	int32 Hits = 0;
-	// 플레이어마다 한 번만 검사하므로 한 공격의 피해는 대상별 최대 1회다. 빈사자도 범위 안이면 맞는다.
+	TSet<APDCharacterBase*> Candidates;
 	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
 	{
-		APDCharacterBase* Candidate = It->IsValid() ? Cast<APDCharacterBase>(It->Get()->GetPawn()) : nullptr;
+		if (APDCharacterBase* Player = It->IsValid() ? Cast<APDCharacterBase>(It->Get()->GetPawn()) : nullptr)
+			Candidates.Add(Player);
+	}
+	const float Radius = GetStats().AttackReach + GetCapsuleComponent()->GetScaledCapsuleRadius();
+	TArray<FOverlapResult> Overlaps;
+	GetWorld()->OverlapMultiByObjectType(Overlaps, GetActorLocation(), FQuat::Identity,
+		FCollisionObjectQueryParams(ECC_Pawn),
+		FCollisionShape::MakeCapsule(Radius, FMath::Max(Radius, GetStats().MaxAttackHeightDifference)));
+	for (const FOverlapResult& Overlap : Overlaps)
+	{
+		APDCharacterBase* Body = Cast<APDCharacterBase>(Overlap.GetActor());
+		if (APDRaiderTerritoryController::IsRaiderPawn(Body)) Candidates.Add(Body);
+	}
+	for (APDCharacterBase* Candidate : Candidates)
+	{
 		if (!Candidate || Candidate == this || Candidate->IsDead()) continue;
 		if (GetSurfaceDistance2D(Candidate) > GetStats().AttackReach) continue;
 		if (FMath::Abs(Candidate->GetActorLocation().Z - GetActorLocation().Z) > GetStats().MaxAttackHeightDifference) continue;
