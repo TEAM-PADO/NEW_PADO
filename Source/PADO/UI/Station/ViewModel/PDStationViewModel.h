@@ -75,6 +75,8 @@ public:
 	int64 GetSelectionRevision() const { return SelectionRevision; }
 	const FPDStationSelectionSnapshot& GetSelectionSnapshot() const { return Selection; }
 	const TArray<FPDStationRegionOption>& GetRegions() const { return Regions; }
+	const FPDStationRegionOption* GetSelectedRegion() const;
+	bool CanReviewLoadout() const;
 	FName GetSelectedRegionId() const { return SelectedRegionId; }
 	int64 GetRegionRevision() const { return RegionRevision; }
 	static FText RegionAccessText(const FPDRegionAccessResult& Result, bool bContentAvailable);

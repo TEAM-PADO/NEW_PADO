@@ -46,7 +46,7 @@ void UPDStationPrepWidget::ConfirmDepartureRegion()
 	if (!ViewModel->IsLocalHost() || ViewModel->GetSelectedRegionId() == Region->Id)
 	{
 		if (ViewModel->GetSelectedRegionId() != Region->Id) return;
-		if (auto* Player = GetOwningLocalPlayer()) if (auto* UI = Player->GetSubsystem<UPDUISubsystem>()) UI->OpenStationLoadoutReview(*this);
+		if (auto* Player = GetOwningLocalPlayer()) if (auto* UI = Player->GetSubsystem<UPDUISubsystem>()) UI->OpenStationLoadoutReview(this);
 		return;
 	}
 	ConfirmedDepartureRegionId = Region->Id;
@@ -109,6 +109,6 @@ void UPDStationPrepWidget::RefreshMenuDeparture()
 	{
 		const bool bConfirmed = ConfirmedDepartureRegionId == ViewModel->GetSelectedRegionId();
 		ConfirmedDepartureRegionId = NAME_None;
-		if (bConfirmed) if (auto* Player = GetOwningLocalPlayer()) if (auto* UI = Player->GetSubsystem<UPDUISubsystem>()) UI->OpenStationLoadoutReview(*this);
+		if (bConfirmed) if (auto* Player = GetOwningLocalPlayer()) if (auto* UI = Player->GetSubsystem<UPDUISubsystem>()) UI->OpenStationLoadoutReview(this);
 	}
 }

@@ -54,7 +54,7 @@ public:
 	/** Opens destination selection from the station home UI. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|UI")
 	bool OpenStationPreparation();
-	bool OpenStationLoadoutReview(class UPDStationPrepWidget& Source, bool bReadyStep = true);
+	bool OpenStationLoadoutReview(class UPDStationPrepWidget* Source = nullptr, bool bReadyStep = true);
 	/** Temporarily overlays inventory while preserving the merchant screen and its state. */
 	bool OpenInventoryFromStationService(class UPDNPCTradeWidget& Screen);
 	void OpenStationQuest(FName NpcId,FName QuestId=NAME_None);
