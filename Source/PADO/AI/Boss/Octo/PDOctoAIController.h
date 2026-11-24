@@ -4,12 +4,14 @@
 //   - 시야 수집(공용 감지 컴포넌트, 판단당 한 번)과 표적 자격(조작 가능한 플레이어·기절 제외·보스 구역 안)
 //   - 교전 시작 단서: 구역 안 시야 발견, 구역 안 플레이어의 유효 피격
 //   - 현재 표적·마지막 목격 위치, 이동 요청과 완료 추적, 수색 이동(공용 SearchSweep)
+//   - 다인전 표적(D10): 최근 피해·근접 위협·거리 점수, 최소 유지시간. 패턴 선택(D10): 근접 우선, 돌진·도약·투척 가중치 무작위
 //   - 사망·레이드 종료·빙의 해제 시 정지
 // - 사냥꾼 AIController의 구조를 참고했다. 사냥꾼 코드는 변경·상속하지 않는다.
 #pragma once
 
 #include "CoreMinimal.h"
 #include "AIController.h"
+#include "PDOctoAttackTypes.h"
 #include "PDOctoAIController.generated.h"
 
 class APDBossCharacterBase;
@@ -77,6 +79,33 @@ public:
 	/** 표적만 바꾼다(수색 중 재발견, 추격 중 대체). 보이는 표적이므로 마지막 목격 위치를 갱신한다. */
 	void SetCurrentTarget(AActor* Target);
 	void ClearTarget();
+	/**
+	 * 공격 사이의 표적 갱신(추격이 판단마다 부른다). 현재 표적이 유효하고 보이면 유지시간(TargetHoldSeconds) 동안 그대로 두고,
+	 * 유지시간이 지났거나 표적이 무효·가려졌으면 보이는 유효 플레이어 중 점수가 가장 높은 대상으로 바꾼다.
+	 * 보이는 유효 플레이어가 없으면 nullptr(표적은 그대로 둔다).
+	 */
+	AActor* UpdateCombatTarget();
+	/** 보이는 유효 플레이어 중 점수(최근 피해 + 근접 위협 + 거리)가 가장 높은 대상. 같으면 현재 표적, 그다음 가까운 대상. */
+	AActor* SelectBestTarget();
+	/** 표적 점수. MaxRecentDamage는 후보 중 가장 많은 최근 피해량(0이면 최근 피해 점수 없음). */
+	float ScoreTarget(const AActor& Candidate, float MaxRecentDamage) const;
+	/** Attacker가 최근 RecentDamageWindowSeconds 안에 옥토에게 준 누적 피해량(서버). */
+	float GetRecentDamage(const AActor* Attacker) const;
+	/** 현재 표적을 고른 뒤 유지시간이 지났다. */
+	bool IsTargetHoldOver() const;
+
+	// ---- 패턴 선택(D10) ----
+	/**
+	 * 지금 현재 표적에게 시작할 공격. 공격 중·공격 사이 휴식(AttackRestSeconds) 중이면 None.
+	 * 근접할 수 있으면 근접, 아니면 시작 가능한 돌진·도약·투척 중 가중치로 고른다. 직전 공격은 다른 후보가 있으면 뺀다.
+	 * Roll은 [0, 1) 추첨 값이다. 쓸 공격이 없으면 None(추격 계속, 다음 판단에 다시 고른다).
+	 */
+	EPDOctoAttackType ChooseAttack(float Roll) const;
+	/** 추격이 판단마다 부른다. 고른 공격을 Octo Selected Attack 조건이 읽어 그 공격 상태로 보낸다. */
+	void UpdateSelectedAttack();
+	EPDOctoAttackType GetSelectedAttack() const { return SelectedAttack; }
+	/** 추격 진입·공격 상태 시작 때 지운다(지난 선택으로 다시 전환하지 않게). */
+	void ClearSelectedAttack() { SelectedAttack = EPDOctoAttackType::None; }
 
 	// ---- 이동 ----
 	/** GoalActor가 있으면 그 액터를, 없으면 Goal을 향해 이동한다. 이전 요청의 늦은 완료 알림은 새 요청 상태를 바꾸지 않는다. */
@@ -102,11 +131,14 @@ public:
 	void SetSkipStateTreeStartForTests(const bool bSkip) { bSkipStateTreeStartForTests = bSkip; }
 	/** 시험 전용. 지각 대신 이 목록을 보이는 대상으로 쓴다(유효 표적 검사는 그대로). */
 	void SetVisibleActorsForTests(const TArray<AActor*>& Actors) { VisibleOverrideForTests = Actors; bUseVisibleOverrideForTests = true; }
+	/** 시험 전용. 패턴 선택이 공격별 시작 조건 대신 이 목록에 있는 공격만 시작할 수 있다고 본다. */
+	void SetAttackAvailabilityForTests(const TArray<EPDOctoAttackType>& Types) { AttackAvailabilityForTests = Types; bUseAttackAvailabilityForTests = true; }
 #endif
 
 protected:
 #if WITH_DEV_AUTOMATION_TESTS
 	friend class FPDOctoLifecycleTest;
+	friend class FPDOctoSelectionTest;
 #endif
 	virtual void OnPossess(APawn* InPawn) override;
 	virtual void OnUnPossess() override;
@@ -146,6 +178,18 @@ private:
 	double PendingAttackerTime = 0.0;
 	FDelegateHandle DamagedHandle;
 
+	/** 유효 피격 기록(표적 점수의 최근 피해). 기록 시간 창이 지난 항목은 새 피격 때 지운다. */
+	struct FRecentDamage
+	{
+		TWeakObjectPtr<AActor> Attacker;
+		double Time = 0.0;
+		float Damage = 0.0f;
+	};
+	TArray<FRecentDamage> RecentDamage;
+	/** 현재 표적을 고른 월드 시각(최소 유지시간). */
+	double TargetChosenTime = 0.0;
+	EPDOctoAttackType SelectedAttack = EPDOctoAttackType::None;
+
 	FAIRequestID ActiveMoveRequestID = FAIRequestID::InvalidRequest;
 	bool bMoveEnded = true;
 	bool bMoveReachedGoal = false;
@@ -155,5 +199,7 @@ private:
 	bool bSkipStateTreeStartForTests = false;
 	bool bUseVisibleOverrideForTests = false;
 	TArray<AActor*> VisibleOverrideForTests;
+	bool bUseAttackAvailabilityForTests = false;
+	TArray<EPDOctoAttackType> AttackAvailabilityForTests;
 #endif
 };
