@@ -54,6 +54,9 @@ protected:
 	friend class FPDOctoLifecycleTest;
 	friend class FPDOctoMeleeTest;
 	friend class FPDOctoChargeTest;
+	friend class FPDOctoLeapTest;
+	friend class FPDOctoThrowTest;
+	friend class FPDOctoSelectionTest;
 #endif
 	virtual void BeginPlay() override;
 	/** 사망·레이드 종료·귀환 초기화에서 진행 중 공격을 즉시 정리한다. */

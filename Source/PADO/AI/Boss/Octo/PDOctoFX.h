@@ -1,0 +1,19 @@
+// 포함 기능
+// - 옥토 FX 생성 공용 함수(연출 전용). 나이아가라는 나이아가라로, Cascade(파티클 시스템)는 원본 그대로 띄운다.
+// - 한 번 띄우는 FX는 풀에서 가져와 끝나면 자동으로 돌려주고, 붙이는 FX는 컴포넌트를 돌려줘 호출자가 끈다.
+// - 데디케이티드 서버에서는 띄우지 않는다.
+#pragma once
+
+#include "CoreMinimal.h"
+
+class UFXSystemAsset;
+class UFXSystemComponent;
+class USceneComponent;
+
+namespace PDOctoFX
+{
+	/** 월드 위치에 한 번 띄운다. System이 비었거나 다른 종류면 아무것도 하지 않는다. */
+	void SpawnAtLocation(const UObject* WorldContext, UFXSystemAsset* System, const FVector& Location, const FRotator& Rotation, float Scale);
+	/** Parent(의 Socket)에 붙여 띄운다. 띄우지 않았으면 nullptr. 끌 때는 Deactivate를 부른다. */
+	UFXSystemComponent* SpawnAttached(UFXSystemAsset* System, USceneComponent* Parent, FName Socket, float Scale);
+}
