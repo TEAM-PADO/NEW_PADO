@@ -503,12 +503,16 @@ void ATPSCharacterBase::PossessedBy(AController* NewController)
 {
     Super::PossessedBy(NewController);
     InitializePlayerAbilitySystem();
+    if (const auto* State = GetPlayerState<APDPlayerState>())
+        ClothingMaterialComponent->ApplySelection(State->GetClothingSelection());
 }
 
 void ATPSCharacterBase::OnRep_PlayerState()
 {
     Super::OnRep_PlayerState();
     InitializePlayerAbilitySystem();
+    if (const auto* State = GetPlayerState<APDPlayerState>())
+        ClothingMaterialComponent->ApplySelection(State->GetClothingSelection());
 }
 
 void ATPSCharacterBase::OnRep_Controller()

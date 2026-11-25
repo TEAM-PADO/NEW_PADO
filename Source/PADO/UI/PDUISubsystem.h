@@ -50,6 +50,7 @@ public:
 	bool OpenGameMenu();
 	/** Read-only roster and settings overlay preserve the active station/NPC screen beneath them. */
 	bool OpenStationParty();
+	bool OpenStationOutfit(TSubclassOf<class UPDStationOutfitWidget> Class);
 	bool OpenStationSettings();
 	/** Opens destination selection from the station home UI. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|UI")

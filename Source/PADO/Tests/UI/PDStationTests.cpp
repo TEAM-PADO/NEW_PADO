@@ -7,6 +7,7 @@
 #include "Misc/AutomationTest.h"
 #include "UI/Station/ViewModel/PDStationViewModel.h"
 #include "UI/Station/PDStationExitVoteWidget.h"
+#include "UI/Station/PDStationOutfitWidget.h"
 #include "UI/Common/PDButtonBase.h"
 #include "ICommonInputModule.h"
 #include "CommonInputSettings.h"
@@ -241,6 +242,8 @@ bool FPDStationExitVoteTest::RunTest(const FString&)
 	TestTrue(TEXT("Exit save warning is not a rejection"), VM->GetNoticeText().IsEmpty());
 	VM->HandleRequestResult(TEXT("ExitSave"), false, TEXT("Save failed"));
 	TestEqual(TEXT("Exit save failure notice"), KeyOf(VM->GetNoticeText()), FString(TEXT("Station.Reason.ExitSaveFailed")));
+	VM->HandleRequestResult(TEXT("Clothing"), true, FString());
+	TestEqual(TEXT("Outfit save leaves the station notice alone"), KeyOf(VM->GetNoticeText()), FString(TEXT("Station.Reason.ExitSaveFailed")));
 	VM->ClearNotice();
 
 	// S20 화면: 참가자는 동의·반대, 방장은 취소 버튼만 본다.
@@ -297,6 +300,41 @@ bool FPDStationExitVoteTest::RunTest(const FString&)
 	World->DestroyWorld(false);
 	Instance->RemoveFromRoot();
 	VM->RemoveFromRoot();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDStationOutfitSaveResultTest, "PADO.UI.Station.OutfitSaveResult",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDStationOutfitSaveResultTest::RunTest(const FString& Parameters)
+{
+	auto* Instance = NewObject<UGameInstance>(GEngine);
+	Instance->AddToRoot();
+	Instance->InitializeStandalone();
+	ON_SCOPE_EXIT
+	{
+		UWorld* World = Instance->GetWorld();
+		Instance->Shutdown();
+		GEngine->DestroyWorldContext(World);
+		World->DestroyWorld(false);
+		Instance->RemoveFromRoot();
+	};
+
+	auto* Screen = CreateWidget<UPDStationOutfitWidget>(Instance, UPDStationOutfitWidget::StaticClass());
+	if (!TestNotNull(TEXT("Outfit screen"), Screen)) return false;
+	const auto SlateWidget = Screen->TakeWidget();
+	Screen->ActivateWidget();
+	ON_SCOPE_EXIT { Screen->DeactivateWidget(); };
+
+	Screen->bSaving = true;
+	Screen->HandleSaveResult(TEXT("Clothing"), false, TEXT("Save failed"));
+	TestTrue(TEXT("Failed save keeps the outfit screen open"), Screen->IsActivated());
+	TestFalse(TEXT("Failed save allows retry"), Screen->bSaving);
+
+	Screen->bSaving = true;
+	Screen->HandleSaveResult(TEXT("Clothing"), true, FString());
+	TestFalse(TEXT("Successful save closes the outfit screen"), Screen->IsActivated());
+	TestTrue(TEXT("Confirmed preview is kept until replication"), Screen->bSaveConfirmed);
 	return true;
 }
 

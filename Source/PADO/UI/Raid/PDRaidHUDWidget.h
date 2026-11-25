@@ -227,6 +227,8 @@ private:
 	float LootPreviewDistance = 500.f;
 
 	void RefreshLootPrompt(const FGeometry& Geometry, float DeltaSeconds);
+	void RefreshTeammateName(const FGeometry& Geometry);
+	UPROPERTY(Transient) TObjectPtr<UTextBlock> TeammateName;
 	void PositionLootPrompt(FVector2D Position, const FVector2D& Size);
 	void HideLootPrompt();
 	UPROPERTY(Transient) TObjectPtr<class UPDInteractionPromptWidget> LootPrompt;

@@ -114,6 +114,7 @@ void UPDStationHUDWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaT
 	Super::NativeTick(MyGeometry, InDeltaTime);
 	EstablishMenuCamera();
 	UpdateTraderMarkers(MyGeometry);
+	UpdatePlayerNames(MyGeometry);
 	// Bind once when late PlayerState replication supplies the local inventory.
 	if (MenuCamera.IsValid() && !QuestInventory.IsValid() && BindQuestInventory()) RefreshQuestNotifications();
 	// 투표 남은 시간은 서버 시각으로 줄어들어 변경 알림이 없다. 투표 중에만 상태 줄을 다시 쓴다.

@@ -320,6 +320,8 @@ bool UPDProfileSubsystem::CommitCheckpoint(const FPDProfileCheckpoint& Checkpoin
 	}
 	Profile.NPCProgress = Checkpoint.NPCProgress;
 	Profile.LastSelectedAbility = Checkpoint.LastSelectedAbility;
+	Profile.Clothing = Checkpoint.Clothing;
+	Profile.ClothingPreset = NAME_None;
 	Profile.ActiveRaidId = Checkpoint.ActiveRaidId;
 	Profile.ResolvedRaidId = Checkpoint.ResolvedRaidId;
 	LastCheckpointId = Checkpoint.ResultId;

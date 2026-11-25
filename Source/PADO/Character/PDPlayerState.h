@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "AbilitySystemInterface.h"
+#include "Character/Struct/PDClothingSelection.h"
 #include "GameFramework/PlayerState.h"
 #include "PDPlayerState.generated.h"
 
@@ -38,6 +39,10 @@ public:
 	/** 컨트롤러가 바뀌면 연구 컴포넌트가 새 컨트롤러의 NPC 서비스를 구독한다. */
 	virtual void SetOwner(AActor* NewOwner) override;
 	virtual void SeamlessTravelTo(APlayerState* NewPlayerState) override;
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
+	const FPDClothingSelection& GetClothingSelection() const { return ClothingSelection; }
+	void SetClothingSelection(const FPDClothingSelection& Selection);
 
 	/** Capture at successful extraction and draw after the station inventory has been restored. */
 	void RememberRaidReturnWeapon();
@@ -82,6 +87,12 @@ public:
 	void ResetForRespawn();
 
 private:
+
+	UPROPERTY(ReplicatedUsing = OnRep_ClothingSelection)
+	FPDClothingSelection ClothingSelection;
+
+	UFUNCTION()
+	void OnRep_ClothingSelection();
 
 	FGuid RaidReturnWeaponId;
 

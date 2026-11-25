@@ -3,15 +3,19 @@
 #include "UI/Raid/PDRaidHUDWidget.h"
 
 #include "Camera/PlayerCameraManager.h"
+#include "Blueprint/WidgetLayoutLibrary.h"
 #include "CollisionQueryParams.h"
 #include "Character/PDCharacterBase.h"
+#include "Character/PDHealthComponent.h"
 #include "Components/CanvasPanelSlot.h"
+#include "Components/TextBlock.h"
 #include "Core/Raid/PDCaveChargePoint.h"
 #include "Core/Raid/PDFieldExitGate.h"
 #include "Core/Raid/PDRaidGameState.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerState.h"
 #include "Interaction/Component/PDInteractionComponent.h"
 #include "Inventory/Loot/PDCorpseLootComponent.h"
 #include "Inventory/Loot/PDLootBoxActor.h"
@@ -23,6 +27,66 @@
 #include "UI/NPC/Widget/PDInteractionPromptWidget.h"
 #include "UI/PDUISubsystem.h"
 #include "UI/PDUISettings.h"
+
+void UPDRaidHUDWidget::RefreshTeammateName(const FGeometry& Geometry)
+{
+	auto* NameSlot = TeammateName ? Cast<UCanvasPanelSlot>(TeammateName->Slot) : nullptr;
+	if (!NameSlot) return;
+	const UWorld* World = GetWorld();
+	const auto* Raid = World ? World->GetGameState<APDRaidGameState>() : nullptr;
+	auto* Player = GetOwningPlayer();
+	const auto* Pawn = Player ? Cast<APDCharacterBase>(Player->GetPawn()) : nullptr;
+	const auto* LocalPlayer = Player ? Player->GetLocalPlayer() : nullptr;
+	const auto* UI = LocalPlayer ? LocalPlayer->GetSubsystem<UPDUISubsystem>() : nullptr;
+	const FVector2D Size = Geometry.GetLocalSize();
+	const auto Hide = [this] { TeammateName->SetVisibility(ESlateVisibility::Collapsed); };
+	if (!Raid || !Raid->HasMatchStarted() || Raid->HasMatchEnded() || !Pawn || !Pawn->IsAlive()
+		|| !Player->PlayerCameraManager || (UI && UI->IsWindowOpen()) || Size.GetMin() <= 0.f)
+	{
+		Hide();
+		return;
+	}
+
+	const FVector Eye = Player->PlayerCameraManager->GetCameraLocation();
+	const FVector2D Center = Size * .5;
+	double Closest = FMath::Square(Size.GetMin() * .065);
+	const APlayerState* Selected = nullptr;
+	FVector2D LabelPosition = FVector2D::ZeroVector;
+	for (const FPDRaidParticipant& Member : Raid->GetRaidParticipants())
+	{
+		const APlayerState* State = Member.PlayerState;
+		const auto* Teammate = State ? Cast<APDCharacterBase>(State->GetPawn()) : nullptr;
+		if (!Teammate || Teammate == Pawn || Member.bLeaving || Teammate->IsHidden() || State->GetPlayerName().IsEmpty()) continue;
+		const UPDHealthComponent* Life = Teammate->GetHealthComponent();
+		if (Life && !Life->IsAlive() && !Life->IsDowned()) continue;
+		const FVector Origin = Teammate->GetActorLocation();
+		if (FVector::DistSquared(Eye, Origin) > FMath::Square(3500.f)) continue;
+
+		const float HalfHeight = Teammate->GetSimpleCollisionHalfHeight();
+		const FVector Head = Origin + FVector(0.f, 0.f, HalfHeight);
+		FVector2D Body, AboveHead;
+		if (!UWidgetLayoutLibrary::ProjectWorldLocationToWidgetPosition(Player, Origin + FVector(0.f, 0.f, HalfHeight * .45f), Body, true)
+			|| !UWidgetLayoutLibrary::ProjectWorldLocationToWidgetPosition(Player, Head + FVector(0.f, 0.f, 15.f), AboveHead, true)
+			|| AboveHead.X < 0 || AboveHead.Y < 0 || AboveHead.X >= Size.X || AboveHead.Y >= Size.Y) continue;
+		const double Distance = FVector2D::DistSquared(Center, Body);
+		if (Distance >= Closest) continue;
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(PDTeammateNameVisibility), false, Pawn);
+		Params.AddIgnoredActor(Teammate);
+		if (World->LineTraceTestByChannel(Eye, Head, ECC_Visibility, Params)) continue;
+		Selected = State;
+		Closest = Distance;
+		LabelPosition = AboveHead;
+	}
+	if (!Selected)
+	{
+		Hide();
+		return;
+	}
+	const FString& Name = Selected->GetPlayerName();
+	if (TeammateName->GetText().ToString() != Name) TeammateName->SetText(FText::AsCultureInvariant(Name));
+	NameSlot->SetPosition(LabelPosition);
+	TeammateName->SetVisibility(ESlateVisibility::HitTestInvisible);
+}
 
 void UPDRaidHUDWidget::HideLootPrompt()
 {
