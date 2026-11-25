@@ -56,11 +56,6 @@
 #include "UI/Station/ViewModel/PDStationViewModel.h"
 #include "UObject/UObjectGlobals.h"
 
-namespace PDUISubsystem
-{
-	const TCHAR* const DefaultNPCScreenPath = TEXT("/Game/PADO/UI/NPC/WBP_NPCTrade_Station.WBP_NPCTrade_Station_C");
-}
-
 namespace
 {
 	class FPDGameMenuInputProcessor : public IInputProcessor
@@ -821,7 +816,7 @@ void UPDUISubsystem::HandleOpenedServiceChanged()
 	TSubclassOf<UPDNPCTradeWidget> ScreenClass = Settings->NPCServiceScreenClass.LoadSynchronous();
 	if (!ScreenClass || NPC->ActorHasTag(TEXT("PD.Station.MenuService")))
 	{
-		if (auto* StationScreen = LoadClass<UPDNPCTradeWidget>(nullptr, PDUISubsystem::DefaultNPCScreenPath))
+		if (auto* StationScreen = UPDNPCTradeWidget::LoadStationScreenClass())
 			ScreenClass = StationScreen;
 	}
 	if (!bRetarget) Screen = ScreenClass ? Cast<UPDNPCTradeWidget>(PushWidgetToLayer(EPDUILayer::Menu, ScreenClass)) : nullptr;

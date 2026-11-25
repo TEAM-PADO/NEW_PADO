@@ -164,7 +164,7 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<class UPDSaveStatusWidget> SaveStatusWidget;
 
-	/** 서버가 이 플레이어의 NPC 이용을 시작·종료하면 NPC 창(WBP_NPCTrade)을 열고 닫는다. 명령 컴포넌트는 컨트롤러에 있다. */
+	/** 서버가 이 플레이어의 NPC 이용을 시작·종료하면 서비스 창을 열고 닫는다. 명령 컴포넌트는 컨트롤러에 있다. */
 	void BindServiceCommands(APlayerController* PlayerController);
 	void UnbindServiceCommands();
 	void HandleOpenedServiceChanged();

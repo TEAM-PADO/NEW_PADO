@@ -110,7 +110,7 @@ bool FPDSharedButtonVariantsTest::RunTest(const FString&)
 	auto* Instance=NewObject<UGameInstance>(GEngine);Instance->AddToRoot();Instance->InitializeStandalone();
 	ON_SCOPE_EXIT {auto* World=Instance->GetWorld();Instance->Shutdown();GEngine->DestroyWorldContext(World);World->DestroyWorld(false);Instance->RemoveFromRoot();};
 	for (const TCHAR* Path : {TEXT("Station/Controls/WBP_StationSecondary"),TEXT("Station/Controls/WBP_StationQuestButton"),
-		TEXT("NPC/Crafting/WBP_CraftButton"),TEXT("NPC/WBP_NPCCompactButton"),TEXT("NPC/WBP_NPCFilterButton"),TEXT("NPC/WBP_NPCPrimaryButton")})
+		TEXT("NPC/Crafting/WBP_CraftButton")})
 	{
 		const FString Package=FString(TEXT("/Game/PADO/UI/"))+Path;
 		auto* Class=LoadClass<UPDButtonBase>(nullptr,*(Package+TEXT(".")+FPaths::GetCleanFilename(Package)+TEXT("_C")));

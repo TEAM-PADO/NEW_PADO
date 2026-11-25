@@ -134,9 +134,9 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	const UDataTable* NPCs = GetDefault<UPDUISettings>()->LoadNPCDataTable();
 	NPC->SetData(NPCs, TEXT("NPC_Blacksmith"));
 	TestTrue(TEXT("Real NPC session opens"), Controller->GetInventoryCommandComponent()->ServerOpenService(NPC));
-	UClass* WidgetClass = LoadClass<UPDNPCTradeWidget>(nullptr, TEXT("/Game/PADO/UI/NPC/WBP_NPCTrade.WBP_NPCTrade_C"));
-	if (!TestNotNull(TEXT("NPC screen class"), WidgetClass)) return false;
-	Screen = CreateWidget<UPDNPCTradeWidget>(Controller, WidgetClass);
+	UClass* StationClass = UPDNPCTradeWidget::LoadStationScreenClass();
+	if (!TestNotNull(TEXT("Production station screen class"), StationClass)) return false;
+	Screen = CreateWidget<UPDNPCTradeWidget>(Controller, StationClass);
 	Screen->AddToRoot();
 	// This offscreen fixture has no Slate input user; back-key routing is covered by the live screen tests.
 	FindFProperty<FBoolProperty>(UCommonActivatableWidget::StaticClass(), TEXT("bIsBackHandler"))->SetPropertyValue_InContainer(Screen, false);
@@ -262,7 +262,7 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		// 의뢰 화면은 왼쪽 목록 | 오른쪽 상세 두 칸이다.
 		const UWidget* ListHost = FindNPCWidget(Screen, TEXT("QuestListHost"));
 		const UWidget* Detail = FindNPCWidget(Screen, TEXT("QuestDetailPanel"));
-		TestTrue(TEXT("Quest page has a list column and a detail column"), ListHost && Detail && ListHost->GetParent() == Detail->GetParent());
+		TestTrue(TEXT("Station quest page shows both the list and details"), ListHost && ListHost->IsVisible() && Detail && Detail->IsVisible());
 	}
 	// 선행 조건 문구: `&` 묶음은 "그리고", 묶음 사이는 "또는", `:Accepted`는 "수락"(통합 #60).
 	const auto QuestTitle = [Quests](const TCHAR* Id)
@@ -272,13 +272,13 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	};
 	const auto SelectQuest = [&](const TCHAR* Id)
 	{
-		const FString Prefix = QuestTitle(Id).ToString() + TEXT(" ");
+		const FText Title = QuestTitle(Id);
 		TArray<UWidget*> All;
 		GatherNPCWidgets(Screen, All);
 		for (UWidget* Widget : All)
 		{
 			UPDButtonBase* Button = Cast<UPDButtonBase>(Widget);
-			if (Button && ButtonText->GetPropertyValue_InContainer(Button).ToString().StartsWith(Prefix))
+			if (Button && ButtonText->GetPropertyValue_InContainer(Button).EqualTo(Title))
 			{
 				Button->OnClicked().Broadcast();
 				return true;
@@ -302,7 +302,7 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	TestTrue(TEXT("Actual NPC notice uses the common submission reason"),HasText(PDQuestPresentation::SubmissionReason(Evaluation)));
 	if(const auto* Submit=Cast<UPDButtonBase>(FindNPCWidget(Screen,TEXT("QuestAction"))))
 		TestEqual(TEXT("NPC action availability matches the common evaluation"),Submit->GetIsEnabled(),Evaluation.bCanSubmit);
-	TestTrue(TEXT("One active quest opens directly without an empty list column"), ActiveListHost && ActiveListHost->GetVisibility() == ESlateVisibility::Collapsed);
+	TestTrue(TEXT("The station retains its quest list when one quest is active"), ActiveListHost && ActiveListHost->IsVisible());
 	const auto* QuestMaterialSlots = Cast<UPanelWidget>(FindNPCWidget(Screen, TEXT("QuestMaterialSlots")));
 	TestTrue(TEXT("Accepted quest renders actual material slots"), QuestMaterialSlots && QuestMaterialSlots->GetChildrenCount() > 0);
 	// Locked recipes remain readable/selectable and explain which quest unlocks them.
@@ -325,7 +325,7 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	Service->ServiceItems = Items;
 	UClass* StationCraftClass = LoadClass<UUserWidget>(nullptr, TEXT("/Game/PADO/UI/NPC/WBP_NPCCraftView_Station.WBP_NPCCraftView_Station_C"));
 	if (!TestNotNull(TEXT("Station craft layout class"), StationCraftClass)) return false;
-	Screen->CraftViewClass = StationCraftClass;
+	TestEqual(TEXT("The production screen supplies the craft layout"), Screen->CraftViewClass.Get(), StationCraftClass);
 	Screen->SetServiceTabs({EPDServiceTab::Craft, EPDServiceTab::Quest, EPDServiceTab::Upgrade});
 	Screen->ShowServiceTab(EPDServiceTab::Craft);
 	Capture(TEXT("Craft.png"));
@@ -456,9 +456,9 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	UClass* StationStageRowClass = LoadClass<UUserWidget>(nullptr, TEXT("/Game/PADO/UI/NPC/WBP_NPCResearchStep_Station.WBP_NPCResearchStep_Station_C"));
 	if (!TestNotNull(TEXT("Station research WBP"), StationResearchClass) || !TestNotNull(TEXT("Station research track WBP"), StationTrackClass)
 		|| !TestNotNull(TEXT("Station research stage row WBP"), StationStageRowClass)) return false;
-	Screen->ResearchViewClass = StationResearchClass;
-	Screen->ResearchTrackClass = StationTrackClass;
-	Screen->ResearchStageRowClass = StationStageRowClass;
+	TestEqual(TEXT("The production screen supplies the research layout"), Screen->ResearchViewClass.Get(), StationResearchClass);
+	TestEqual(TEXT("The production screen supplies the research track"), Screen->ResearchTrackClass.Get(), StationTrackClass);
+	TestEqual(TEXT("The production screen supplies the research stage row"), Screen->ResearchStageRowClass.Get(), StationStageRowClass);
 	Screen->BindNPCService(*NPC);
 	const TArray<EPDServiceTab> DoctorTabs = PDServiceNPCUI::GetTabs(*NPC);
 	TestTrue(TEXT("Doctor offers research and quests without duplicate core crafting"), DoctorTabs.Num() == 2 && DoctorTabs.Contains(EPDServiceTab::Upgrade) && DoctorTabs.Contains(EPDServiceTab::Quest));
@@ -620,12 +620,9 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	TestFalse(TEXT("Unavailable boss quest stays out of the current NPC conversation"), SelectQuest(TEXT("Quest_Boss_CityHall")));
 	Capture(TEXT("QuestBossPrerequisite.png"));
 	// The station catalog uses the same actionable quest list as the NPC page.
-	UUserWidget* StationLayout = PDNPCDesigner::GetLayout(Screen);
-	if (auto* Overlay = StationLayout ? Cast<UOverlay>(StationLayout->GetWidgetFromName(TEXT("Overlay_0"))) : nullptr)
+	if (TestNotNull(TEXT("Production screen exposes its station catalog marker"),
+		PDNPCDesigner::FindWidget(Screen, TEXT("StationCatalogLayout"))))
 	{
-		auto* Marker = StationLayout->WidgetTree->ConstructWidget<USpacer>(USpacer::StaticClass(), TEXT("StationCatalogLayout"));
-		Marker->SetVisibility(ESlateVisibility::Collapsed);
-		Overlay->AddChildToOverlay(Marker);
 		NPC->SetData(NPCs, TEXT("NPC_Supplier"));
 		Screen->BindNPCService(*NPC);
 		Screen->ShowQuestTab();
@@ -658,13 +655,10 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		const auto* Identity = Cast<UCommonTextBlock>(FindNPCWidget(Screen, TEXT("ShopNameText")));
 		TestTrue(TEXT("Station research retains the doctor's identity beside the back action"), Identity && Identity->GetText().EqualTo(NPC->GetNameTag()));
 	}
-	else AddError(TEXT("Station fixture requires the authored shell overlay"));
 	// Render the production station shell at exact sizes as well as exercising the
 	// shared service above. Desktop window borders must not change this QA basis.
 	if (FApp::CanEverRender())
 	{
-		UClass* StationClass = LoadClass<UPDNPCTradeWidget>(nullptr, TEXT("/Game/PADO/UI/NPC/WBP_NPCTrade_Station.WBP_NPCTrade_Station_C"));
-		if (!TestNotNull(TEXT("Production station screen"), StationClass)) return false;
 		auto* Authored = CreateWidget<UPDNPCTradeWidget>(Controller, StationClass);
 		Authored->AddToRoot();
 		ON_SCOPE_EXIT { Authored->DeactivateWidget(); Authored->RemoveFromRoot(); };

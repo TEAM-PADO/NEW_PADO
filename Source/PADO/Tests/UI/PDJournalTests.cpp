@@ -140,7 +140,9 @@ bool FPDJournalAppearanceTest::RunTest(const FString&)
 	TestFalse(TEXT("Repeated Enter has no dismissed acceptance shortcut"),UI->HandleJournalShortcut(EKeys::Enter));
 	FeedbackModel->OnFeedback.Broadcast(Accepted);Feedback->NativeTick(FGeometry(),.2f);
 	TestTrue(TEXT("A new acceptance can appear after dismissal"),AcceptedPanel->IsVisible());
-	auto* NPCScreen=CreateWidget<UPDNPCTradeWidget>(Controller,LoadClass<UPDNPCTradeWidget>(nullptr,TEXT("/Game/PADO/UI/NPC/WBP_NPCTrade.WBP_NPCTrade_C")));
+	UClass* NPCScreenClass = UPDNPCTradeWidget::LoadStationScreenClass();
+	if (!TestNotNull(TEXT("Station NPC screen class"), NPCScreenClass)) return false;
+	auto* NPCScreen = CreateWidget<UPDNPCTradeWidget>(Controller, NPCScreenClass);
 	const auto NPCSlate=NPCScreen->TakeWidget();
 	const FPointerEvent Click(0,FVector2D::ZeroVector,FVector2D::ZeroVector,TSet<FKey>{EKeys::LeftMouseButton},EKeys::LeftMouseButton,0,FModifierKeysState());
 	const FReply MouseReply=(NPCScreen->* &FJournalNPCInputAccess::NativeOnPreviewMouseButtonDown)(FGeometry(),Click);
