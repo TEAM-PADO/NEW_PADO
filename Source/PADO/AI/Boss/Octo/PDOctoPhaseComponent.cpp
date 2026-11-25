@@ -1,9 +1,11 @@
 #include "PDOctoPhaseComponent.h"
 
 #include "PDOcto.h"
+#include "PDOctoAIController.h"
 #include "PDOctoAttackComponent.h"
 #include "PDOctoConfigData.h"
 #include "PDOctoFX.h"
+#include "PADO/AI/Components/PDAISearchSweepComponent.h"
 #include "PADO/AbilitySystem/Attribute/PDHealthAttributeSet.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "PADO/AbilitySystem/Effect/PDGE_Damage.h"
@@ -247,6 +249,7 @@ void UPDOctoPhaseComponent::ApplyState(const EPDOctoPhase PreviousPhase)
 		if (UFXSystemComponent* FX = AuraFX.Get()) FX->Deactivate();
 		AuraFX.Reset();
 		if (Movement && bBaseCaptured) Movement->MaxWalkSpeed = BaseMaxWalkSpeed;
+		ApplySearchSpeed(1.0f);
 		return;
 	case EPDOctoPhase::Transforming:
 		// 늦게 들어온 참가자도 지금 비율부터 커진다.
@@ -266,6 +269,7 @@ void UPDOctoPhaseComponent::ApplyState(const EPDOctoPhase PreviousPhase)
 				Octo->GetMesh()->DoesSocketExist(Base.Phase2AuraSocket) ? Base.Phase2AuraSocket : NAME_None, Base.Phase2AuraFX.Scale);
 		}
 		if (Movement && bBaseCaptured) Movement->MaxWalkSpeed = BaseMaxWalkSpeed * Base.Phase2MoveSpeedScale;
+		ApplySearchSpeed(Base.Phase2MoveSpeedScale);
 		return;
 	default:
 		return;
@@ -305,6 +309,17 @@ void UPDOctoPhaseComponent::ApplyGrowth(const float Alpha)
 	AppliedCapsuleScale = CapsuleScale;
 	// 변신이 끝나면 다음 변신의 기준을 비운다.
 	AppliedShift = bTransforming ? Shift : FVector::ZeroVector;
+}
+
+void UPDOctoPhaseComponent::ApplySearchSpeed(const float Scale)
+{
+	const APDOcto* Octo = GetOcto();
+	const APDOctoAIController* Controller = Octo ? Cast<APDOctoAIController>(Octo->GetController()) : nullptr;
+	UPDAISearchSweepComponent* Sweep = Controller ? Controller->GetSearchSweep() : nullptr;
+	if (!Sweep) return;
+	// 수색 이동 속도도 보폭에 맞춰 키운다(수색 중 바뀌면 다음 수색부터 적용된다).
+	if (!BaseSearchSpeed.IsSet()) BaseSearchSpeed = Sweep->Speed;
+	Sweep->Speed = BaseSearchSpeed.GetValue() * Scale;
 }
 
 void UPDOctoPhaseComponent::ApplyColor(const float Alpha)

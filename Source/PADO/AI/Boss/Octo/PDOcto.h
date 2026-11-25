@@ -50,6 +50,18 @@ public:
 	UPDOctoAttackComponent* GetAttack() const { return Attack; }
 	/** 2페이즈 예약·변신·성장·배율 설정. */
 	UPDOctoPhaseComponent* GetPhaseComponent() const { return Phase; }
+	/**
+	 * 이동 동작(블렌드스페이스)에 넣을 속도 배율. ABP가 지상 속도를 이 값으로 나눠 넣는다.
+	 * 1페이즈 1, 2페이즈는 몸 배율(보폭이 커진 만큼 같은 동작이 더 빠른 속도에 맞는다).
+	 */
+	UFUNCTION(BlueprintPure, Category="PADO|Boss|Octo")
+	float GetLocomotionSpeedScale() const;
+	/**
+	 * ABP용 이동 동작 속도: MovingActor(ABP의 소유 액터)의 수평 속도를, 옥토면 이동 동작 배율(GetLocomotionSpeedScale)로 나눈 값.
+	 * 옥토가 아니면(에디터 미리보기 등) 수평 속도 그대로, MovingActor가 없으면 0.
+	 */
+	UFUNCTION(BlueprintPure, Category="PADO|Boss|Octo")
+	static float GetLocomotionGroundSpeed(const AActor* MovingActor);
 	/** 옥토 캡슐 표면에서 대상 충돌 원기둥 표면까지의 수평 거리. 추격 정지·근접 범위가 같은 기준을 쓴다. */
 	float GetSurfaceDistance2D(const AActor& Other) const;
 	/** 이동이 막힘을 공격 컴포넌트에 알린다(돌진 중 벽 충돌 신호). */

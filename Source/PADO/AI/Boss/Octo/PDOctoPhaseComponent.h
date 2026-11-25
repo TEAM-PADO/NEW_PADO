@@ -72,6 +72,8 @@ public:
 	void ResetPhase();
 	/** 변신 시작 후 흐른 비율(0~1). */
 	float GetTransformAlpha() const;
+	/** 지금 몸 배율(1페이즈 1, 변신 중 커지는 중, 2페이즈 Phase2GrowthScale). 모든 기기. */
+	float GetGrowthScale() const { return AppliedScale; }
 
 protected:
 #if WITH_DEV_AUTOMATION_TESTS
@@ -127,4 +129,8 @@ private:
 	FDelegateHandle DamagedHandle;
 	FDelegateHandle ImmunityQueryHandle;
 	TWeakObjectPtr<UFXSystemComponent> AuraFX;
+	/** 서버: 컨트롤러 수색 이동 속도의 1페이즈 값(2페이즈 이동 속도 배율을 곱하기 전). */
+	TOptional<float> BaseSearchSpeed;
+	/** 서버: 수색 이동 속도에 페이즈 이동 속도 배율을 적용한다(보폭이 커진 만큼). */
+	void ApplySearchSpeed(float Scale);
 };

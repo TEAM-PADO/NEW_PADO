@@ -89,3 +89,16 @@ bool APDOcto::IsInsideArena(const FVector& Location) const
 	// 구역 참조를 빠뜨린 배치가 맵 어디서든 교전하지 않도록 구역 밖으로 본다.
 	return IsValid(Arena) && Arena->ContainsLocation2D(Location);
 }
+
+float APDOcto::GetLocomotionSpeedScale() const
+{
+	return Phase ? FMath::Max(Phase->GetGrowthScale(), KINDA_SMALL_NUMBER) : 1.0f;
+}
+
+float APDOcto::GetLocomotionGroundSpeed(const AActor* MovingActor)
+{
+	if (!MovingActor) return 0.0f;
+	const float Speed = static_cast<float>(MovingActor->GetVelocity().Size2D());
+	const APDOcto* Octo = Cast<APDOcto>(MovingActor);
+	return Octo ? Speed / Octo->GetLocomotionSpeedScale() : Speed;
+}
