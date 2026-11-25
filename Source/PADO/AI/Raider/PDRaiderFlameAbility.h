@@ -3,6 +3,7 @@
 #include "Abilities/GameplayAbility.h"
 #include "AITypes.h"
 #include "Components/ActorComponent.h"
+#include "PADO/Character/Enum/PDLifeState.h"
 #include "PDRaiderStatsData.h"
 #include "TimerManager.h"
 #include "PDRaiderFlameAbility.generated.h"
@@ -30,7 +31,14 @@ public:
 	static float GetTauntPlaybackPosition(const AActor* Raider);
 	/** Server: shouts for backup on every client, at most once per Cooldown. Returns true when the shout played. */
 	bool TryCallBackup(float Cooldown);
+	/** Server: the flame ability currently sets the boss's speed (the raiders' reaction run stays off meanwhile). */
+	bool IsMoveSpeedOverridden() const { return bMoveSpeedOverridden; }
+	void SetMoveSpeedOverridden(bool bOverridden) { bMoveSpeedOverridden = bOverridden; }
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+
+protected:
+	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
 	UFUNCTION()
@@ -39,8 +47,20 @@ private:
 	void OnRep_Taunt();
 	UFUNCTION()
 	void OnRep_BackupCall();
+	/** On every machine: the boss went down, so its voices stop (the flame stops with the ability). */
+	UFUNCTION()
+	void HandleLifeStateChanged(EPDLifeState PreviousState, EPDLifeState NewState);
 	void UpdateAttackLaugh(float Elapsed);
 	UAudioComponent* CreateVoiceAudio(FName Name, USoundBase* Sound) const;
+	/** Puts the voice on the visible body's head if it was created before the body was ready. */
+	void AttachVoiceToHead(UAudioComponent& Audio) const;
+	void SetVoiceAttenuation(UAudioComponent& Audio, float FullVolumeRadius, float FalloffDistance) const;
+
+	/** Length of the taunt animation the ABP plays through GetTauntPlaybackPosition (must match the asset). */
+	UPROPERTY(EditAnywhere, Category="Flamethrower", meta=(ClampMin="0.1", Units="s"))
+	float TauntAnimationLength = 3.0f;
+
+	bool bMoveSpeedOverridden = false;
 
 	UPROPERTY(EditAnywhere, Category="Flamethrower")
 	TObjectPtr<USoundBase> FlameSound;
@@ -93,13 +113,24 @@ private:
 	void SetPhase(EPhase NextPhase, double Until = 0.0);
 	void Approach(APDRangedEnemy& Enemy, APDRangedEnemyController& Controller, const AActor& Target, double Now);
 	void Advance(APDRangedEnemy& Enemy, APDRangedEnemyController& Controller, double Now);
+	/** In range but the flame cannot reach the target (too close, low cover): back off, step aside or close in. */
+	void SeekFlameLine(APDRangedEnemy& Enemy, APDRangedEnemyController& Controller, const AActor& Target, double Now);
 	bool RequestMove(APDRangedEnemy& Enemy, APDRangedEnemyController& Controller, FVector Goal,
 		float AcceptanceRadius, bool bAllowPartialPath);
+	/** Sets the boss's speed during the attack through the move speed attribute (like the raiders' reaction run), so
+	 *  StateTree tasks that save and restore the walking speed in between keep their own values. Speed 0 = stand still. */
+	void SetAttackMoveSpeed(float Speed);
 	void RestoreMoveSpeed();
 	void StopApproach();
 	bool CanReach(const APDRangedEnemy& Enemy, const AActor& Target, const UParticleSystemComponent& Muzzle) const;
 	void ApplyPulse(APDRangedEnemy& Enemy, APDRangedEnemyController& Controller, const UParticleSystemComponent& Muzzle) const;
 
+public:
+	/** Server time of the next damage pulse after one at PulseTime: kept on the pulse schedule (no drift from the update
+	 *  timer's lateness), and resynced instead of catching up after a long hitch. */
+	static double GetNextPulseTime(double Scheduled, double Now, float Interval, float UpdateStep);
+
+private:
 	TWeakObjectPtr<APDRangedEnemy> OwnerEnemy;
 	TWeakObjectPtr<UPDRaiderFlameState> FlameState;
 	TWeakObjectPtr<APDRangedEnemyController> MovingController;
@@ -111,7 +142,10 @@ private:
 	double PhaseEnd = 0.0;
 	double NextPulse = 0.0;
 	double NextApproach = 0.0;
-	TOptional<float> SavedMoveSpeed;
+	/** Move speed attribute base and walking speed before the attack changed the speed. */
+	TOptional<float> SavedMoveSpeedBase;
+	float SavedWalkSpeed = 0.0f;
+	float SavedSpeedScale = 1.0f;
 	FVector LastAimLocation = FVector::ZeroVector;
 	float StrafeSide = 1.0f;
 };

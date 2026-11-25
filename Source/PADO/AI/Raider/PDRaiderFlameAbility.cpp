@@ -10,7 +10,10 @@
 #include "PADO/AI/RangedEnemy/PDRangedEnemyController.h"
 #include "PADO/AI/Zombie/PDZombie.h"
 #include "PADO/Core/PDCollisionChannels.h"
+#include "PADO/AbilitySystem/Attribute/PDMovementAttributeSet.h"
+#include "AbilitySystemComponent.h"
 #include "PDRaiderStatsComponent.h"
+#include "PDRaiderTerritoryController.h"
 #include "PDRaiderZone.h"
 #include "Engine/World.h"
 #include "Engine/OverlapResult.h"
@@ -27,7 +30,6 @@ namespace
 {
 	const FName MuzzleTag(TEXT("RaiderFlameMuzzle"));
 	constexpr float UpdateInterval = 0.1f;
-	constexpr float TauntAnimationLength = 3.0f;
 
 	const FPDRaiderFlameStats& GetFlameStats(const AActor* Boss)
 	{
@@ -41,11 +43,56 @@ namespace
 		const AGameStateBase* GameState = World.GetGameState();
 		return GameState ? GameState->GetServerWorldTimeSeconds() : World.GetTimeSeconds();
 	}
+
+	/** Time since a replicated server time. 0 while the game state (and so the server clock) has not arrived yet on a
+	 *  client that just joined, instead of comparing against its own unrelated clock. */
+	double GetElapsedSince(const UWorld& World, const double ServerTime)
+	{
+		if (!World.GetGameState()) return 0.0;
+		return FMath::Max(0.0, GetServerTime(World) - ServerTime);
+	}
+
+	bool IsFlameVictim(const APawn* Target)
+	{
+		const APDCharacterBase* Character = Cast<APDCharacterBase>(Target);
+		// Players and zombies caught in the flame burn (a bystander next to the shooter too); raiders and the downed do not.
+		return Target && (Target->IsPlayerControlled() || Target->IsA<APDZombie>()) && (!Character || Character->IsAlive())
+			&& !APDRaiderTerritoryController::IsRaiderPawn(Target);
+	}
 }
 
 UPDRaiderFlameState::UPDRaiderFlameState()
 {
 	SetIsReplicatedByDefault(true);
+}
+
+void UPDRaiderFlameState::BeginPlay()
+{
+	Super::BeginPlay();
+	const APDRangedEnemy* Raider = Cast<APDRangedEnemy>(GetOwner());
+	if (UPDHealthComponent* Health = Raider ? Raider->GetHealthComponent() : nullptr)
+	{
+		Health->OnLifeStateChanged.AddUniqueDynamic(this, &ThisClass::HandleLifeStateChanged);
+	}
+}
+
+void UPDRaiderFlameState::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	const APDRangedEnemy* Raider = Cast<APDRangedEnemy>(GetOwner());
+	if (UPDHealthComponent* Health = Raider ? Raider->GetHealthComponent() : nullptr)
+	{
+		Health->OnLifeStateChanged.RemoveDynamic(this, &ThisClass::HandleLifeStateChanged);
+	}
+	Super::EndPlay(EndPlayReason);
+}
+
+void UPDRaiderFlameState::HandleLifeStateChanged(EPDLifeState PreviousState, EPDLifeState NewState)
+{
+	if (NewState == EPDLifeState::Alive) return;
+	for (UAudioComponent* Audio : {BackupCallAudio.Get(), TauntAudio.Get(), AttackLaughAudio.Get()})
+	{
+		if (Audio) Audio->Stop();
+	}
 }
 
 UParticleSystemComponent* UPDRaiderFlameState::GetMuzzle() const
@@ -76,12 +123,12 @@ void UPDRaiderFlameState::OnRep_FlameStartTime()
 	Muzzle->Activate(true);
 	if (GetNetMode() == NM_DedicatedServer) return;
 
-	const float Elapsed = FMath::Max(0.0, GetServerTime(*GetWorld()) - FlameStartTime);
+	const float Elapsed = GetElapsedSince(*GetWorld(), FlameStartTime);
 	UpdateAttackLaugh(Elapsed);
 	if (!FlameSound) return;
+	const FPDRaiderFlameStats& Stats = GetFlameStats(GetOwner());
 	const float SoundDuration = FlameSound->GetDuration();
-	const float BurstDuration = GetFlameStats(GetOwner()).BurstDuration;
-	const float Pitch = SoundDuration / BurstDuration;
+	const float Pitch = SoundDuration / Stats.BurstDuration;
 	const float Offset = Elapsed * Pitch;
 	if (Pitch <= 0.0f || Offset >= SoundDuration) return;
 	if (!FlameAudio)
@@ -89,12 +136,11 @@ void UPDRaiderFlameState::OnRep_FlameStartTime()
 		FlameAudio = NewObject<UAudioComponent>(GetOwner(), TEXT("RaiderFlameAudio"));
 		FlameAudio->bAutoActivate = false;
 		FlameAudio->bOverrideAttenuation = true;
-		FlameAudio->AttenuationOverrides.AttenuationShapeExtents = FVector(400.0, 0.0, 0.0);
-		FlameAudio->AttenuationOverrides.FalloffDistance = 1600.0f;
 		FlameAudio->SetupAttachment(Muzzle);
 		FlameAudio->SetSound(FlameSound);
 		FlameAudio->RegisterComponent();
 	}
+	SetVoiceAttenuation(*FlameAudio, Stats.FlameSoundFullVolumeRadius, Stats.FlameSoundFalloffDistance);
 	FlameAudio->SetPitchMultiplier(Pitch);
 	FlameAudio->Play(Offset);
 }
@@ -125,9 +171,12 @@ void UPDRaiderFlameState::OnRep_Taunt()
 	if (!TauntSound || TauntStartAndDuration.Y <= 0.0 || GetNetMode() == NM_DedicatedServer) return;
 	const float Duration = TauntSound->GetDuration();
 	const float Pitch = Duration / TauntStartAndDuration.Y;
-	const float Offset = FMath::Max(0.0, GetServerTime(*GetWorld()) - TauntStartAndDuration.X) * Pitch;
+	const float Offset = GetElapsedSince(*GetWorld(), TauntStartAndDuration.X) * Pitch;
 	if (Pitch <= 0.0f || Offset >= Duration) return;
 	if (!TauntAudio) TauntAudio = CreateVoiceAudio(TEXT("RaiderTauntAudio"), TauntSound);
+	const FPDRaiderFlameStats& Stats = GetFlameStats(GetOwner());
+	AttachVoiceToHead(*TauntAudio);
+	SetVoiceAttenuation(*TauntAudio, Stats.VoiceFullVolumeRadius, Stats.VoiceFalloffDistance);
 	TauntAudio->SetSound(TauntSound);
 	TauntAudio->SetPitchMultiplier(Pitch);
 	TauntAudio->Play(Offset);
@@ -136,8 +185,11 @@ void UPDRaiderFlameState::OnRep_Taunt()
 void UPDRaiderFlameState::UpdateAttackLaugh(float Elapsed)
 {
 	if (AttackLaughAudio) AttackLaughAudio->Stop();
-	if (!AttackLaughSound || Elapsed >= FMath::Min(AttackLaughSound->GetDuration(), GetFlameStats(GetOwner()).BurstDuration)) return;
+	const FPDRaiderFlameStats& Stats = GetFlameStats(GetOwner());
+	if (!AttackLaughSound || Elapsed >= FMath::Min(AttackLaughSound->GetDuration(), Stats.BurstDuration)) return;
 	if (!AttackLaughAudio) AttackLaughAudio = CreateVoiceAudio(TEXT("RaiderAttackLaughAudio"), AttackLaughSound);
+	AttachVoiceToHead(*AttackLaughAudio);
+	SetVoiceAttenuation(*AttackLaughAudio, Stats.VoiceFullVolumeRadius, Stats.VoiceFalloffDistance);
 	AttackLaughAudio->Play(Elapsed);
 }
 
@@ -152,29 +204,34 @@ UAudioComponent* UPDRaiderFlameState::CreateVoiceAudio(FName Name, USoundBase* S
 	Audio->AttenuationOverrides.bAttenuate = true;
 	Audio->AttenuationOverrides.bSpatialize = true;
 	Audio->AttenuationOverrides.DistanceAlgorithm = EAttenuationDistanceModel::Linear;
-	Audio->AttenuationOverrides.AttenuationShapeExtents = FVector(400.0, 0.0, 0.0);
-	Audio->AttenuationOverrides.FalloffDistance = 1600.0f;
-	const APDRangedEnemy* Raider = Cast<APDRangedEnemy>(Owner);
+	Audio->SetupAttachment(Owner->GetRootComponent());
+	Audio->SetRelativeLocation(FVector(0.0, 0.0, 65.0));
+	Audio->SetSound(Sound);
+	Audio->RegisterComponent();
+	AttachVoiceToHead(*Audio);
+	return Audio;
+}
+
+void UPDRaiderFlameState::AttachVoiceToHead(UAudioComponent& Audio) const
+{
+	const APDRangedEnemy* Raider = Cast<APDRangedEnemy>(GetOwner());
 	const UPDHealthComponent* Health = Raider ? Raider->GetHealthComponent() : nullptr;
 	USkeletalMeshComponent* Body = Health ? Health->GetRagdollMesh() : nullptr;
 	static const FName HeadBone(TEXT("head"));
-	if (Body && Body->DoesSocketExist(HeadBone))
-	{
-		Audio->SetupAttachment(Body, HeadBone);
-	}
-	else
-	{
-		Audio->SetupAttachment(Owner->GetRootComponent());
-		Audio->SetRelativeLocation(FVector(0.0, 0.0, 65.0));
-	}
-	Audio->SetSound(Sound);
-	Audio->RegisterComponent();
-	return Audio;
+	if (!Body || !Body->DoesSocketExist(HeadBone) || (Audio.GetAttachParent() == Body && Audio.GetAttachSocketName() == HeadBone)) return;
+	Audio.AttachToComponent(Body, FAttachmentTransformRules::SnapToTargetNotIncludingScale, HeadBone);
+}
+
+void UPDRaiderFlameState::SetVoiceAttenuation(UAudioComponent& Audio, const float FullVolumeRadius, const float FalloffDistance) const
+{
+	Audio.AttenuationOverrides.AttenuationShapeExtents = FVector(FullVolumeRadius, 0.0, 0.0);
+	Audio.AttenuationOverrides.FalloffDistance = FalloffDistance;
 }
 
 bool UPDRaiderFlameState::TryCallBackup(const float Cooldown)
 {
-	if (!GetOwner() || !GetOwner()->HasAuthority()) return false;
+	const APDRangedEnemy* Raider = Cast<APDRangedEnemy>(GetOwner());
+	if (!GetOwner() || !GetOwner()->HasAuthority() || (Raider && !Raider->IsAlive())) return false;
 	const double Now = GetServerTime(*GetWorld());
 	if (BackupCallTime >= 0.0 && Now - BackupCallTime < Cooldown) return false;
 	BackupCallTime = Now;
@@ -188,14 +245,14 @@ void UPDRaiderFlameState::OnRep_BackupCall()
 	USoundBase* Sound = BackupCallSound ? BackupCallSound.Get() : TauntSound.Get();
 	if (!Sound || BackupCallTime < 0.0 || GetNetMode() == NM_DedicatedServer) return;
 	// A late joiner starts mid-shout, or not at all once it is over.
-	const float Offset = FMath::Max(0.0, GetServerTime(*GetWorld()) - BackupCallTime);
+	const float Offset = GetElapsedSince(*GetWorld(), BackupCallTime);
 	if (Offset >= Sound->GetDuration()) return;
 	if (!BackupCallAudio) BackupCallAudio = CreateVoiceAudio(TEXT("RaiderBackupCallAudio"), Sound);
 	// The backup call carries farther than the taunt, with distance falloff from the boss.
 	const UPDRaiderBossStatsData* Boss = Cast<UPDRaiderBossStatsData>(UPDRaiderStatsComponent::FindStats(GetOwner()));
 	const UPDRaiderBossStatsData& Stats = Boss ? *Boss : *GetDefault<UPDRaiderBossStatsData>();
-	BackupCallAudio->AttenuationOverrides.AttenuationShapeExtents = FVector(Stats.BackupCallFullVolumeRadius, 0.0, 0.0);
-	BackupCallAudio->AttenuationOverrides.FalloffDistance = Stats.BackupCallFalloffDistance;
+	AttachVoiceToHead(*BackupCallAudio);
+	SetVoiceAttenuation(*BackupCallAudio, Stats.BackupCallFullVolumeRadius, Stats.BackupCallFalloffDistance);
 	BackupCallAudio->SetVolumeMultiplier(Stats.BackupCallVolume);
 	BackupCallAudio->SetSound(Sound);
 	BackupCallAudio->Play(Offset);
@@ -205,8 +262,8 @@ float UPDRaiderFlameState::GetTauntPlaybackPosition(const AActor* Raider)
 {
 	const UPDRaiderFlameState* State = Raider ? Raider->FindComponentByClass<UPDRaiderFlameState>() : nullptr;
 	if (!State || State->TauntStartAndDuration.Y <= 0.0) return 0.0f;
-	const double Elapsed = GetServerTime(*Raider->GetWorld()) - State->TauntStartAndDuration.X;
-	return FMath::Clamp(Elapsed / State->TauntStartAndDuration.Y, 0.0, 1.0) * TauntAnimationLength;
+	const double Elapsed = GetElapsedSince(*Raider->GetWorld(), State->TauntStartAndDuration.X);
+	return FMath::Clamp(Elapsed / State->TauntStartAndDuration.Y, 0.0, 1.0) * State->TauntAnimationLength;
 }
 
 void UPDRaiderFlameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -287,17 +344,14 @@ void UPDRaiderFlameAbility::SetPhase(EPhase NextPhase, double Until)
 	}
 	if (APDRangedEnemy* Enemy = OwnerEnemy.Get())
 	{
-		UCharacterMovementComponent* Movement = Enemy->GetCharacterMovement();
 		if (bFiring || bTaunting || Phase == EPhase::Reposition)
 		{
-			const float Scale = FMath::Max(Enemy->GetMoveSpeedScale(), UE_SMALL_NUMBER);
-			if (!SavedMoveSpeed.IsSet()) SavedMoveSpeed = Movement->MaxWalkSpeed / Scale;
-			Movement->MaxWalkSpeed = bTaunting ? 0.0f : Tuning.FireMoveSpeed * Scale;
+			SetAttackMoveSpeed(bTaunting ? 0.0f : Tuning.FireMoveSpeed);
 			if (bTaunting)
 			{
 				StopApproach();
 				if (AController* Controller = Enemy->GetController()) Controller->StopMovement();
-				Movement->StopMovementImmediately();
+				Enemy->GetCharacterMovement()->StopMovementImmediately();
 			}
 		}
 		else
@@ -305,6 +359,31 @@ void UPDRaiderFlameAbility::SetPhase(EPhase NextPhase, double Until)
 			RestoreMoveSpeed();
 		}
 	}
+}
+
+void UPDRaiderFlameAbility::SetAttackMoveSpeed(const float Speed)
+{
+	APDRangedEnemy* Enemy = OwnerEnemy.Get();
+	UAbilitySystemComponent* ASC = Enemy ? Enemy->GetAbilitySystemComponent() : nullptr;
+	const UCharacterMovementComponent* Movement = Enemy ? Enemy->GetCharacterMovement() : nullptr;
+	if (!ASC || !Movement) return;
+	const FGameplayAttribute MoveSpeed = UPDMovementAttributeSet::GetMoveSpeedAttribute();
+	if (!SavedMoveSpeedBase.IsSet())
+	{
+		// The raiders' reaction run also uses this attribute: end it first so the two never restore over each other.
+		if (APDRaiderTerritoryController* Territory = Cast<APDRaiderTerritoryController>(Enemy->GetController()))
+		{
+			Territory->StopReactionRun();
+		}
+		SavedMoveSpeedBase = ASC->GetNumericAttributeBase(MoveSpeed);
+		SavedWalkSpeed = FMath::Max(Movement->MaxWalkSpeed, 1.0f);
+		SavedSpeedScale = Enemy->GetMoveSpeedScale();
+		if (UPDRaiderFlameState* State = FlameState.Get()) State->SetMoveSpeedOverridden(true);
+	}
+	// The attack speed keeps the boss's own speed scale (stats). Standing still = 1 % of the speed (a zero attribute
+	// would break the other speed code that divides by the scale); the move is also stopped.
+	const float Target = Speed > 0.0f ? Speed * SavedSpeedScale : SavedWalkSpeed * 0.01f;
+	ASC->SetNumericAttributeBase(MoveSpeed, SavedMoveSpeedBase.GetValue() * Target / SavedWalkSpeed);
 }
 
 void UPDRaiderFlameAbility::HandleCoverHold(bool bHold)
@@ -343,9 +422,10 @@ void UPDRaiderFlameAbility::UpdateAttack()
 		else
 		{
 			Advance(*Enemy, *Controller, Now);
-			if (Now >= NextPulse)
+			// Half an update of slack: the update timer runs a little late, which must not push pulses to the next update.
+			if (Now + UpdateInterval * 0.5 >= NextPulse)
 			{
-				NextPulse = Now + Tuning.PulseInterval;
+				NextPulse = GetNextPulseTime(NextPulse, Now, Tuning.PulseInterval, UpdateInterval);
 				ApplyPulse(*Enemy, *Controller, *Muzzle);
 			}
 		}
@@ -377,12 +457,14 @@ void UPDRaiderFlameAbility::UpdateAttack()
 		return;
 	}
 
-	StopApproach();
 	if (!CanReach(*Enemy, *Target, *Muzzle))
 	{
+		// In range but no flame line (target pressed against the boss, low cover between): move for one.
 		SetPhase(EPhase::Waiting);
+		SeekFlameLine(*Enemy, *Controller, *Target, Now);
 		return;
 	}
+	StopApproach();
 	if (Phase != EPhase::Windup)
 	{
 		SetPhase(EPhase::Windup, Now + Tuning.Windup);
@@ -397,23 +479,48 @@ void UPDRaiderFlameAbility::UpdateAttack()
 	}
 }
 
+double UPDRaiderFlameAbility::GetNextPulseTime(const double Scheduled, const double Now, const float Interval, const float UpdateStep)
+{
+	const double Next = Scheduled + Interval;
+	// After a long hitch, start a fresh schedule instead of firing the missed pulses all at once.
+	return Next < Now - UpdateStep ? Now + Interval : Next;
+}
+
 bool UPDRaiderFlameAbility::CanReach(const APDRangedEnemy& Enemy, const AActor& Target,
 	const UParticleSystemComponent& Muzzle) const
 {
+	const UWorld* World = Enemy.GetWorld();
 	const FVector Origin = Muzzle.GetComponentLocation();
-	const FVector TargetPoint = Target.GetActorLocation();
-	const FVector ToTarget = TargetPoint - Origin;
-	if (ToTarget.IsNearlyZero() || ToTarget.SizeSquared() > FMath::Square(Tuning.Range)) return false;
-	// The existing Cascade emitter is authored along its local Z.
-	if (FVector::DotProduct(Muzzle.GetUpVector(), ToTarget.GetSafeNormal()) < FMath::Cos(FMath::DegreesToRadians(Tuning.ConeHalfAngle)))
-	{
-		return false;
-	}
-
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(RaiderFlameLine), true, &Enemy);
-	FHitResult Hit;
-	return !Enemy.GetWorld()->LineTraceSingleByChannel(Hit, Origin, TargetPoint, PDCollisionChannel::Weapon, Params)
-		|| Hit.GetActor() == &Target;
+	const auto ClearLine = [&](const FVector& From, const FVector& To)
+	{
+		FHitResult Hit;
+		return !World->LineTraceSingleByChannel(Hit, From, To, PDCollisionChannel::Weapon, Params) || Hit.GetActor() == &Target;
+	};
+	// The flame comes out of the boss: with the barrel poking through a thin wall, the far side is not reached.
+	const UPDRaiderStatsData* Stats = UPDRaiderStatsComponent::FindStats(&Enemy);
+	const float BodyProbe = (Stats ? Stats : GetDefault<UPDRaiderStatsData>())->Territory.FlameBodyProbeHeight;
+	const FVector Body = Enemy.GetActorLocation() + FVector(0.0, 0.0, BodyProbe);
+	if (!ClearLine(Body, Origin)) return false;
+
+	const FVector Center = Target.GetActorLocation();
+	// Point blank: a target pressed against the boss in front burns even behind the muzzle tip.
+	const FVector Flat = Center - Enemy.GetActorLocation();
+	if (Flat.SizeSquared2D() <= FMath::Square(Tuning.CloseRangeReach) &&
+		FVector::DotProduct(Enemy.GetActorForwardVector().GetSafeNormal2D(), Flat.GetSafeNormal2D()) >=
+			FMath::Cos(FMath::DegreesToRadians(Tuning.CloseRangeHalfAngle)) &&
+		ClearLine(Body, Center)) return true;
+
+	// The existing Cascade emitter is authored along its local Z. Check the center and higher up (over low cover).
+	const float ConeCos = FMath::Cos(FMath::DegreesToRadians(Tuning.ConeHalfAngle));
+	for (const FVector& Point : {Center, Center + FVector(0.0, 0.0, Tuning.UpperAimHeight)})
+	{
+		const FVector ToPoint = Point - Origin;
+		if (ToPoint.IsNearlyZero() || ToPoint.SizeSquared() > FMath::Square(Tuning.Range) ||
+			FVector::DotProduct(Muzzle.GetUpVector(), ToPoint.GetSafeNormal()) < ConeCos) continue;
+		if (ClearLine(Origin, Point)) return true;
+	}
+	return false;
 }
 
 void UPDRaiderFlameAbility::ApplyPulse(APDRangedEnemy& Enemy, APDRangedEnemyController& Controller,
@@ -436,13 +543,35 @@ void UPDRaiderFlameAbility::ApplyPulse(APDRangedEnemy& Enemy, APDRangedEnemyCont
 	}
 	for (APawn* Target : Targets)
 	{
-		if (!IsValid(Target) || !CanReach(Enemy, *Target, Muzzle)
-			|| !APDRaiderZone::IsHostileForRaider(&Controller, Target)) continue;
+		if (!IsValid(Target) || !IsFlameVictim(Target) || !CanReach(Enemy, *Target, Muzzle)) continue;
 		if (UAbilitySystemComponent* TargetASC = UAbilitySystemGlobals::GetAbilitySystemComponentFromActor(Target))
 		{
-			UPDGE_Damage::ApplyDamage(*Source, *TargetASC, Tuning.DamagePerPulse, &Enemy);
+			UPDGE_Damage::ApplyDamage(*Source, *TargetASC, Tuning.DamagePerPulse, &Enemy, Tuning.ArmorPenetration);
 		}
 	}
+}
+
+void UPDRaiderFlameAbility::SeekFlameLine(APDRangedEnemy& Enemy, APDRangedEnemyController& Controller,
+	const AActor& Target, double Now)
+{
+	const UPathFollowingComponent* Path = Controller.GetPathFollowingComponent();
+	if (Now < NextApproach || (ApproachRequest.IsValid() && Path && Path->GetCurrentRequestId() == ApproachRequest &&
+		Path->GetStatus() == EPathFollowingStatus::Moving)) return;
+	NextApproach = Now + Tuning.ApproachRetrySeconds;
+
+	const FVector Origin = Enemy.GetActorLocation();
+	const FVector ToTarget = Target.GetActorLocation() - Origin;
+	const FVector Forward = ToTarget.GetSafeNormal2D(UE_SMALL_NUMBER, Enemy.GetActorForwardVector());
+	const float Distance = ToTarget.Size2D();
+	// Too close (behind the muzzle tip): back off to the stand-off distance.
+	if (Distance < Tuning.FireStandOffDistance && RequestMove(Enemy, Controller,
+		Origin - Forward * (Tuning.FireStandOffDistance - Distance + Tuning.StepAcceptanceRadius), Tuning.StepAcceptanceRadius, false)) return;
+	// Something low or a corner in the way: step aside (the other side if that one is blocked), else close in.
+	const FVector Side = FVector::CrossProduct(FVector::UpVector, Forward) * Tuning.StrafeDistance;
+	if (RequestMove(Enemy, Controller, Origin + Side * StrafeSide, Tuning.StepAcceptanceRadius, false)) return;
+	StrafeSide = -StrafeSide;
+	if (RequestMove(Enemy, Controller, Origin + Side * StrafeSide, Tuning.StepAcceptanceRadius, false)) return;
+	RequestMove(Enemy, Controller, Target.GetActorLocation(), Tuning.FireStandOffDistance, true);
 }
 
 void UPDRaiderFlameAbility::Approach(APDRangedEnemy& Enemy, APDRangedEnemyController& Controller,
@@ -464,14 +593,14 @@ void UPDRaiderFlameAbility::Advance(APDRangedEnemy& Enemy, APDRangedEnemyControl
 	const FVector ToTarget = LastAimLocation - Origin;
 	const FVector Forward = ToTarget.GetSafeNormal2D(UE_SMALL_NUMBER, Enemy.GetActorForwardVector());
 	const float AdvanceDistance = ToTarget.Size2D() - Tuning.FireStandOffDistance;
-	if (AdvanceDistance > 45.0f && RequestMove(Enemy, Controller,
-		Origin + Forward * FMath::Min(AdvanceDistance, Tuning.MaxAdvanceStep), 20.0f, false)) return;
+	if (AdvanceDistance > Tuning.MinAdvanceDistance && RequestMove(Enemy, Controller,
+		Origin + Forward * FMath::Min(AdvanceDistance, Tuning.MaxAdvanceStep), Tuning.StepAcceptanceRadius, false)) return;
 
 	const FVector Side = FVector::CrossProduct(FVector::UpVector, Forward) * Tuning.StrafeDistance;
-	if (!RequestMove(Enemy, Controller, Origin + Side * StrafeSide, 20.0f, false))
+	if (!RequestMove(Enemy, Controller, Origin + Side * StrafeSide, Tuning.StepAcceptanceRadius, false))
 	{
 		StrafeSide = -StrafeSide;
-		RequestMove(Enemy, Controller, Origin + Side * StrafeSide, 20.0f, false);
+		RequestMove(Enemy, Controller, Origin + Side * StrafeSide, Tuning.StepAcceptanceRadius, false);
 	}
 }
 
@@ -481,13 +610,13 @@ bool UPDRaiderFlameAbility::RequestMove(APDRangedEnemy& Enemy, APDRangedEnemyCon
 	if (const APDRaiderZone* Zone = APDRaiderZone::FindZoneForPawn(&Enemy))
 	{
 		const FVector FromCenter = Goal - Zone->GetActorLocation();
-		const float Limit = FMath::Max(0.0f, Zone->GetZoneRadius() - 100.0f);
+		const float Limit = FMath::Max(0.0f, Zone->GetZoneRadius() - Tuning.ZoneEdgeInset);
 		if (FromCenter.SizeSquared2D() > FMath::Square(Limit))
 		{
 			const FVector Edge = Zone->GetActorLocation() + FromCenter.GetSafeNormal2D() * Limit;
 			Goal.X = Edge.X;
 			Goal.Y = Edge.Y;
-			AcceptanceRadius = FMath::Min(AcceptanceRadius, 75.0f);
+			AcceptanceRadius = FMath::Min(AcceptanceRadius, Tuning.ZoneEdgeAcceptance);
 		}
 	}
 	if (FVector::DistSquared2D(Enemy.GetActorLocation(), Goal) <= FMath::Square(AcceptanceRadius)) return false;
@@ -507,13 +636,15 @@ bool UPDRaiderFlameAbility::RequestMove(APDRangedEnemy& Enemy, APDRangedEnemyCon
 
 void UPDRaiderFlameAbility::RestoreMoveSpeed()
 {
-	if (!SavedMoveSpeed.IsSet()) return;
-	if (APDRangedEnemy* Enemy = OwnerEnemy.Get())
+	if (!SavedMoveSpeedBase.IsSet()) return;
+	APDRangedEnemy* Enemy = OwnerEnemy.Get();
+	if (UAbilitySystemComponent* ASC = Enemy ? Enemy->GetAbilitySystemComponent() : nullptr)
 	{
-		// Saved without the move speed scale, like the other AI speed changes, so a scale change in between is kept.
-		Enemy->GetCharacterMovement()->MaxWalkSpeed = SavedMoveSpeed.GetValue() * Enemy->GetMoveSpeedScale();
+		// Back to the saved attribute: whatever walking speed the StateTree set in the meantime is scaled back with it.
+		ASC->SetNumericAttributeBase(UPDMovementAttributeSet::GetMoveSpeedAttribute(), SavedMoveSpeedBase.GetValue());
 	}
-	SavedMoveSpeed.Reset();
+	SavedMoveSpeedBase.Reset();
+	if (UPDRaiderFlameState* State = FlameState.Get()) State->SetMoveSpeedOverridden(false);
 }
 
 void UPDRaiderFlameAbility::StopApproach()
