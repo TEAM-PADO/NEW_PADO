@@ -4,6 +4,7 @@
 #include "PADO/AI/PDStartingPartyHealth.h"
 #include "PDRaiderStatsComponent.generated.h"
 
+class APDRangedEnemyController;
 class UPDRaiderStatsData;
 class USkeletalMeshComponent;
 struct FPDRaiderFaceTattoo;
@@ -25,10 +26,32 @@ public:
 	/** Puts the tattoo materials on the face slots. Returns the number of slots changed. */
 	static int32 ApplyFaceTattoo(USkeletalMeshComponent& Face, const FPDRaiderFaceTattoo& Tattoo);
 
+	/** True for a raider (grunt or boss): anything with this component. Zombies and the boss flame use it to tell raiders apart. */
+	static bool IsRaider(const AActor* Actor);
+
+	static bool IsLiveZombie(const AActor* Candidate);
+
+	/** The raider controller BPs (children of BP_PDRangedEnemyController) return this from their IsHostile override:
+	 *  the ranged enemy's own rule (C++ base implementation) plus live zombies. */
+	UFUNCTION(BlueprintPure, Category="Raider", meta=(DefaultToSelf="Controller", HidePin="Controller"))
+	static bool IsHostileForRaider(const APDRangedEnemyController* Controller, AActor* Candidate);
+
 	/** True for a damage effect (Damage attribute modifier or the shared damage calculation) whose instigator is a raider. */
 	static bool IsDamageFromRaider(const struct FGameplayEffectSpec& Spec);
 
 	int32 GetFaceTattoo() const { return FaceTattoo; }
+
+	/** Server: a shot landed or flew close to this raider (being hit goes through the damage event). It reacts as if hit
+	 *  from the shooter (the ranged enemy hit response: cover, then watching that way), sees farther (Awareness Sight Radius) until it has had no target for Awareness Seconds, and tells raiders nearby. */
+	UFUNCTION(BlueprintCallable, Category="Raider|Awareness")
+	void NotifyShooter(APawn* Shooter, bool bTellAllies = true);
+	bool IsAwarenessSightActive() const { return bAwareSight; }
+	bool IsAllAroundSightActive() const { return bAllAround; }
+	/** Every 0.25 s (and from tests): restores the sight after Awareness Seconds without a target. */
+	void UpdateAwareness(double Now);
+
+	/** Near-miss rule: within Range (+ spread growth) of the impact point or of the path the shot flew. */
+	static bool IsNearShot(const FVector& Location, const FVector& ShotStart, const FVector& Impact, float Range, float SpreadTan);
 
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
@@ -55,6 +78,21 @@ private:
 	UPROPERTY(ReplicatedUsing=OnRep_FaceTattoo)
 	int32 FaceTattoo = INDEX_NONE;
 
+	UFUNCTION()
+	void HandleDamaged(AActor* DamageSource, float AppliedDamage);
+	void Notice(APawn& Shooter, bool bTellAllies, bool bTreatAsHit);
+	void TickAwareness() { UpdateAwareness(GetWorld()->GetTimeSeconds()); }
+	void SetAwareSight(bool bOn);
+	void SetAllAroundSight(bool bOn);
+
 	FPDStartingPartyHealth PartyHealth;
 	FDelegateHandle AllyDamageQueryHandle;
+	FTimerHandle AwarenessTimer;
+	bool bAwareSight = false;
+	float SavedSightRadius = 0.0f;
+	float SavedLoseSightRadius = 0.0f;
+	double LastAwareTime = -1.0;
+	bool bAllAround = false;
+	float SavedPeripheralAngle = 0.0f;
+	double AllAroundUntil = -1.0;
 };

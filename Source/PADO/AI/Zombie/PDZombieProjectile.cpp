@@ -2,7 +2,7 @@
 
 #include "PDZombie.h"
 #include "PDZombieSubsystem.h"
-#include "PADO/AI/Raider/PDRaiderTerritoryController.h"
+#include "PADO/AI/Raider/PDRaiderStatsComponent.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "PADO/AbilitySystem/Effect/PDGE_Damage.h"
 #include "Components/CapsuleComponent.h"
@@ -165,7 +165,7 @@ void APDZombieProjectile::HandleHit(UPrimitiveComponent* HitComponent, AActor* O
 	APDZombie* Thrower = Source.Get();
 	APDCharacterBase* Victim = Cast<APDCharacterBase>(OtherActor);
 	if (Thrower && Victim && Victim != Thrower && Victim->IsAlive() &&
-		(Victim->IsPlayerControlled() || APDRaiderTerritoryController::IsRaiderPawn(Victim)))
+		(Victim->IsPlayerControlled() || UPDRaiderStatsComponent::IsRaider(Victim)))
 	{
 		UPDAbilitySystemComponent* SourceASC = Thrower->GetPDAbilitySystemComponent();
 		UPDAbilitySystemComponent* TargetASC = Victim->GetPDAbilitySystemComponent();
