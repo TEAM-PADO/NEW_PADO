@@ -33,6 +33,8 @@ public:
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	const FPDServiceRuntimeState& GetRuntimeState() const { return RuntimeState; }
 	const UDataTable* GetServiceItems() const;
+	bool IsServiceItemUnlocked(const FPDServiceItemData& Item) const;
+	bool IsQuestInProgress(FName QuestId) const;
 	const UDataTable* GetServiceQuests() const { return ServiceQuests.LoadSynchronous(); }
 	const UDataTable* GetServiceResearch() const { return ServiceResearch.LoadSynchronous(); }
 	const UDataTable* GetQuestTargets() const { return QuestTargets.LoadSynchronous(); }
@@ -46,6 +48,8 @@ public:
 	void BeginQuestRaid(const FGuid& RaidId);
 	void ResolveQuestRaid(const FGuid& RaidId, bool bExtracted, FName RegionId);
 	void RecordQuestVisit(FName TargetId, const FGuid& RaidId);
+	/** Only the owner of a field action can record it after validating and applying the interaction. */
+	void RecordQuestInteraction(FName TargetId, const FGuid& RaidId);
 	void RecordQuestKill(const AActor& Enemy, const FGuid& RaidId, const FGuid& EventId);
 	void RefreshQuestGoals(bool bCommit = true);
 	/** Any `|` group whose requirements are all met. Unknown quest IDs and empty groups are never met. */

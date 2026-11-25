@@ -8,6 +8,13 @@
 #include "Item/Definition/PDItemDefinition.h"
 #include "NPC/PDServiceNPC.h"
 
+bool UPDServiceComponent::IsServiceItemUnlocked(const FPDServiceItemData& Item) const
+{
+	return Item.RequiredActiveQuest.IsNone()
+		? Item.bInitiallyUnlocked || RuntimeState.UnlockedItems.HasTagExact(Item.ItemId)
+		: IsQuestInProgress(Item.RequiredActiveQuest);
+}
+
 FPDServiceResult UPDServiceComponent::ExecuteEconomy(const FPDServiceRequest& Request, const APDServiceNPC& NPC)
 {
 	FPDServiceResult Result;
@@ -74,7 +81,7 @@ FPDServiceResult UPDServiceComponent::ExecuteEconomy(const FPDServiceRequest& Re
 		const FPDServiceItemData* Row = Definitions.FindRef(Request.TargetId);
 		if (!Row || !Catalog->FindDefinition(Request.TargetId)) return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Unknown service item"));
 		if (Request.Service == EPDServiceType::Buy && !Row->bBuyable) return Fail(EPDServiceResultCode::NotForSale, TEXT("Item is not sold"));
-		if (!Row->bInitiallyUnlocked && !RuntimeState.UnlockedItems.HasTagExact(Row->ItemId)) return Fail(EPDServiceResultCode::Locked, TEXT("Item has not been unlocked"));
+		if (!IsServiceItemUnlocked(*Row)) return Fail(EPDServiceResultCode::Locked, TEXT("Item has not been unlocked"));
 		int64 GrantCount = Request.Quantity;
 		if (Request.Service == EPDServiceType::Buy)
 		{

@@ -86,6 +86,12 @@ FPDServiceResult UPDServiceComponent::ExecuteProgress(const FPDServiceRequest& R
 	++Next.Revision;
 	FPDInventoryServiceTransaction Transaction;
 	Transaction.ExpectedRevision = Inventory ? Inventory->GetRevision() : INDEX_NONE;
+	const auto CommitProgress = [&]
+	{
+		RuntimeState = MoveTemp(Next);
+		RefreshQuestGoals(false);
+		CaptureCommit(Request, Inventory);
+	};
 
 	const auto Consume = [&](FName Id, int32 Count) -> bool
 	{
@@ -111,36 +117,39 @@ FPDServiceResult UPDServiceComponent::ExecuteProgress(const FPDServiceRequest& R
 			if (!HasQuestPrerequisite(*Quest)) return Fail(EPDServiceResultCode::PrerequisiteMissing, TEXT("Quest prerequisite is missing"));
 			if (RuntimeState.AcceptedQuests.Contains(Request.DefinitionId)) return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Quest already accepted"));
 			Next.AcceptedQuests.AddUnique(Request.DefinitionId);
-			RuntimeState = MoveTemp(Next);
-			RefreshQuestGoals(false);
-			// No inventory change, so no fake inventory commit: capture right after the progress commit under the guard.
-			CaptureCommit(Request, Inventory);
-			Result.Code = EPDServiceResultCode::Success;
-			Result.NewRevision = RuntimeState.Revision;
-			Result.InventoryRevision = Inventory ? Inventory->GetRevision() : 0;
-			OnRuntimeChanged.Broadcast();
-			NotifyRegionUnlocksIfChanged(RegionsBefore);
-			return Result;
+			if (Quest->AcceptItems.IsEmpty())
+			{
+				CommitProgress();
+				Result.Code = EPDServiceResultCode::Success;
+				Result.NewRevision = RuntimeState.Revision;
+				Result.InventoryRevision = Inventory ? Inventory->GetRevision() : 0;
+				OnRuntimeChanged.Broadcast();
+				NotifyRegionUnlocksIfChanged(RegionsBefore);
+				return Result;
+			}
+			if (!Catalog || !PDQuestEvaluation::AppendItemGrants(*Catalog, Quest->AcceptItems, Transaction))
+				return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Invalid quest acceptance items"));
+			Transaction.bGrantToStash = true;
 		}
-		auto Evaluation = EvaluateQuest(Request.DefinitionId);
-		if (!Evaluation.bCanSubmit)
+		else
 		{
-			Result.Missing = MoveTemp(Evaluation.Missing);
-			Result.QuestBlockReason=Evaluation.Reason;
-			return Fail(Evaluation.ResultCode, PDQuestEvaluation::Diagnostic(Evaluation.Reason));
+			auto Evaluation = EvaluateQuest(Request.DefinitionId);
+			if (!Evaluation.bCanSubmit)
+			{
+				Result.Missing = MoveTemp(Evaluation.Missing);
+				Result.QuestBlockReason = Evaluation.Reason;
+				return Fail(Evaluation.ResultCode, PDQuestEvaluation::Diagnostic(Evaluation.Reason));
+			}
+			Transaction = MoveTemp(Evaluation.Submission);
+			Next.Money += Quest->RewardMoney;
+			for (FName Item : Quest->UnlockItems)
+				Next.UnlockedItems.AddTag(FGameplayTag::RequestGameplayTag(Item, false));
+			for (FName Id : Quest->UnlockServices) Next.UnlockedServices.AddUnique(Id);
+			for (FName Id : Quest->UnlockRegions) Next.UnlockedRegions.AddUnique(Id);
+			Next.AcceptedQuests.Remove(Request.DefinitionId);
+			Next.CompletedQuests.AddUnique(Request.DefinitionId);
+			Next.GoalCompletedQuests.AddUnique(Request.DefinitionId);
 		}
-		Transaction = MoveTemp(Evaluation.Submission);
-		Next.Money+=Quest->RewardMoney;
-		for (FName Item : Quest->UnlockItems)
-		{
-			const FGameplayTag Tag = FGameplayTag::RequestGameplayTag(Item, false);
-			Next.UnlockedItems.AddTag(Tag);
-		}
-		for (FName Id : Quest->UnlockServices) Next.UnlockedServices.AddUnique(Id);
-		for (FName Id : Quest->UnlockRegions) Next.UnlockedRegions.AddUnique(Id);
-		Next.AcceptedQuests.Remove(Request.DefinitionId);
-		Next.CompletedQuests.AddUnique(Request.DefinitionId);
-		Next.GoalCompletedQuests.AddUnique(Request.DefinitionId);
 	}
 	else if (Request.Service == EPDServiceType::ResearchUpgrade)
 	{
@@ -159,12 +168,7 @@ FPDServiceResult UPDServiceComponent::ExecuteProgress(const FPDServiceRequest& R
 	if (!Result.Missing.IsEmpty()) return Fail(EPDServiceResultCode::NotEnoughItems, TEXT("Progress materials are missing"));
 	if (!Inventory) return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Inventory is unavailable"));
 	bool bStash = false;
-	const EPDItemContainerResult Applied = Inventory->ServerApplyServiceTransaction(Transaction, bStash, [this, &Next, &Request, Inventory]
-	{
-		RuntimeState = MoveTemp(Next);
-		RefreshQuestGoals(false);
-		CaptureCommit(Request, Inventory);
-	});
+	const EPDItemContainerResult Applied = Inventory->ServerApplyServiceTransaction(Transaction, bStash, CommitProgress);
 	if (Applied != EPDItemContainerResult::Success)
 	{
 		const bool bSpace = Applied == EPDItemContainerResult::OverWeight || Applied == EPDItemContainerResult::NotEnoughSlots;

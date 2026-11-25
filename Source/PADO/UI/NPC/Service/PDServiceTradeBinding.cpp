@@ -63,7 +63,7 @@ UPDInventoryComponent* UPDServiceTradeBinding::GetInventory() const
 
 bool UPDServiceTradeBinding::IsUnlocked(const FPDServiceItemData& Row) const
 {
-	return Service.IsValid() && (Row.bInitiallyUnlocked || Service->GetRuntimeState().UnlockedItems.HasTagExact(Row.ItemId));
+	return Service.IsValid() && Service->IsServiceItemUnlocked(Row);
 }
 
 FPDTradeSnapshot UPDServiceTradeBinding::MakeSnapshot()

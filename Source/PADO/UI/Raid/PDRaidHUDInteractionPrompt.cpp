@@ -6,6 +6,7 @@
 #include "CollisionQueryParams.h"
 #include "Character/PDCharacterBase.h"
 #include "Components/CanvasPanelSlot.h"
+#include "Core/Raid/PDCaveChargePoint.h"
 #include "Core/Raid/PDFieldExitGate.h"
 #include "Core/Raid/PDRaidGameState.h"
 #include "Engine/LocalPlayer.h"
@@ -100,6 +101,7 @@ void UPDRaidHUDWidget::RefreshLootPrompt(const FGeometry& Geometry, float DeltaS
 	UPrimitiveComponent* AimedComponent = nullptr;
 	const bool bHasTarget = Interaction->FindInteractionTarget(Target, AimedComponent);
 	const auto* Gate = Cast<APDFieldExitGate>(Target);
+	const auto* ChargePoint = Cast<APDCaveChargePoint>(Target);
 	// The gate's CanInteract has already checked the offset console that E will use.
 	const bool bReady = bHasTarget && (Gate || Interaction->CanReachTarget(Target));
 	FVector VisibleAnchor = FVector::ZeroVector;
@@ -185,6 +187,12 @@ void UPDRaidHUDWidget::RefreshLootPrompt(const FGeometry& Geometry, float DeltaS
 		bShow = ProjectAnchor(Target, Gate->GetConsolePromptLocation());
 		Name = NSLOCTEXT("PADO.FieldExit", "Name", "필드 탈출구");
 		Action = NSLOCTEXT("PADO.FieldExit", "Activate", "탈출구 가동");
+	}
+	else if (bReady && ChargePoint)
+	{
+		bShow = ProjectAnchor(Target, ChargePoint->GetActorLocation() + FVector(0, 0, 42));
+		Name = ChargePoint->GetEntranceName();
+		Action = NSLOCTEXT("PADO.CaveCharge", "Install", "TNT 설치");
 	}
 	else
 	{

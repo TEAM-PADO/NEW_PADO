@@ -24,6 +24,7 @@ FText PDQuestPresentation::Objective(const FPDQuestObjective& Goal,const UDataTa
 	switch(Goal.Type)
 	{
 	case EPDQuestObjectiveType::Visit:return FText::Format(NSLOCTEXT("PADO.Quest","VisitGoal","방문 · {0}"),Name);
+	case EPDQuestObjectiveType::Interact:return FText::Format(NSLOCTEXT("PADO.Quest","InteractGoal","상호작용 · {0}"),Name);
 	case EPDQuestObjectiveType::Kill:return FText::Format(NSLOCTEXT("PADO.Quest","KillGoal","처치 · {0}"),Name);
 	default:return FText::Format(NSLOCTEXT("PADO.Quest","ExtractGoal","개인 탈출 성공 · {0}"),Name);
 	}

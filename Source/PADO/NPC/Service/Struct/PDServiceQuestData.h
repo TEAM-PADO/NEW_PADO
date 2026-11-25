@@ -28,6 +28,8 @@ struct PADO_API FPDServiceQuestData : public FTableRowBase
 	/** OR of `&` groups (`&` binds before `|`). Empty means no prerequisite. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) TArray<FPDServiceQuestPrerequisite> Prerequisites;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) TArray<FPDServiceQuestItem> Materials;
+	/** Delivered to the station stash on the first manual acceptance. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) TArray<FPDServiceQuestItem> AcceptItems;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) TArray<FPDServiceQuestItem> Rewards;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) TArray<FName> UnlockItems;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) TArray<FName> UnlockServices;

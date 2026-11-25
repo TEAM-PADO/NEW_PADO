@@ -7,7 +7,12 @@
 class AActor;
 
 UENUM(BlueprintType)
-enum class EPDQuestObjectiveType : uint8 { Visit, Kill, Extract };
+enum class EPDQuestObjectiveType : uint8 { Visit, Kill, Extract, Interact };
+
+inline bool PDQuestUsesDistinctTargets(EPDQuestObjectiveType Type)
+{
+	return Type == EPDQuestObjectiveType::Visit || Type == EPDQuestObjectiveType::Interact;
+}
 
 /** Stable objective IDs belong to the quest, independently of display order. Materials remain separate. */
 USTRUCT(BlueprintType)
@@ -16,7 +21,7 @@ struct PADO_API FPDQuestObjective
 	GENERATED_BODY()
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) FName Id;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) EPDQuestObjectiveType Type = EPDQuestObjectiveType::Visit;
-	/** IDs in DT_QuestTargets. Visit counts distinct target IDs; Kill/Extract count valid events. */
+	/** IDs in DT_QuestTargets. Visits and interactions count distinct targets. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) TArray<FName> Targets;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="1")) int32 Count = 1;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) FText Description;
