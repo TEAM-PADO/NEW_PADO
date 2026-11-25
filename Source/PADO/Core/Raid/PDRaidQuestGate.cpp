@@ -115,6 +115,8 @@ void APDRaidQuestGate::ApplyGateState()
 	}
 
 	const bool bClosed = GateState.Phase != EPDRaidQuestGatePhase::Open;
+	static const FName RockCollisionTag(TEXT("EntranceRockCollision"));
+	SetActorEnableCollision(bClosed);
 	for (USceneComponent* Entrance : { FirstEntrance.Get(), SecondEntrance.Get() })
 	{
 		Entrance->SetVisibility(bClosed, true);
@@ -124,8 +126,9 @@ void APDRaidQuestGate::ApplyGateState()
 		{
 			if (UPrimitiveComponent* Primitive = Cast<UPrimitiveComponent>(Child))
 			{
-				Primitive->SetCollisionEnabled(
-					bClosed && (Primitive == FirstBlocker.Get() || Primitive == SecondBlocker.Get())
+				const bool bBlocker = Primitive == FirstBlocker.Get() || Primitive == SecondBlocker.Get();
+				const bool bRockSurface = Primitive->ComponentHasTag(RockCollisionTag);
+				Primitive->SetCollisionEnabled(bClosed && (bBlocker || bRockSurface)
 					? ECollisionEnabled::QueryAndPhysics : ECollisionEnabled::NoCollision);
 			}
 		}
