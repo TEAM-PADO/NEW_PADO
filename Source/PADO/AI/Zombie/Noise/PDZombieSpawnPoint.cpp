@@ -3,6 +3,8 @@
 #include "PADO/AI/Zombie/PDZombie.h"
 #include "Components/ArrowComponent.h"
 #include "Components/SceneComponent.h"
+#include "Engine/AssetManager.h"
+#include "Engine/StreamableManager.h"
 
 APDZombieSpawnPoint::APDZombieSpawnPoint()
 {
@@ -27,4 +29,18 @@ TSubclassOf<APDZombie> APDZombieSpawnPoint::GetZombieClass() const
 void APDZombieSpawnPoint::SetZombieClass(TSubclassOf<APDZombie> InClass)
 {
 	ZombieClass = InClass.Get();
+	ZombieClassLoad.Reset();
+}
+
+void APDZombieSpawnPoint::PreloadZombieClass()
+{
+	if (ZombieClass.IsNull() || ZombieClassLoad.IsValid() || !UAssetManager::IsInitialized()) return;
+	// 이미 메모리에 있으면 바로 끝난다. 핸들을 들고 있는 동안 클래스가 내려가지 않는다. 생성은 그대로 GetZombieClass로 한다.
+	ZombieClassLoad = UAssetManager::GetStreamableManager().RequestAsyncLoad(ZombieClass.ToSoftObjectPath());
+}
+
+void APDZombieSpawnPoint::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	ZombieClassLoad.Reset();
+	Super::EndPlay(EndPlayReason);
 }

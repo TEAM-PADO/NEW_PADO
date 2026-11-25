@@ -22,7 +22,7 @@
 void UPDRaidResultWidget::BuildReturnDetails()
 {
 	// The saved WBP owns all fixed surfaces and the repeated item prototype.
-	LegacyRoot = GetWidgetFromName(TEXT("LegacyResult"));
+	LoadingRoot = GetWidgetFromName(TEXT("LoadingSurface"));
 	DetailsRoot = Cast<UCanvasPanel>(GetWidgetFromName(TEXT("ReturnDetails")));
 	TransitionRoot = Cast<UCanvasPanel>(GetWidgetFromName(TEXT("OutcomeTransition")));
 	TransitionTitle = Cast<UCommonTextBlock>(GetWidgetFromName(TEXT("OutcomeTitle")));

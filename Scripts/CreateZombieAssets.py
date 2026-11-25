@@ -85,6 +85,14 @@ WALK = (f"{PACK}/Animations/Anim_Zombie_Walk", 70.0)  # 배회 다리(제대로 
 JOG = (f"{PACK}/Animations/Anim_Zombie_Jog", 281.0)
 CHASE_RUN = (f"{PACK}/Animations/Anim_Zombie_Run", 504.0)
 SPRINT = (f"{PACK}/Animations/Anim_Zombie_Run_B", 601.0)
+# 11-18 사용자 「일반 좀비 다리 움직임이 너무 빨라졌다」: 조깅·달리기·전력질주 샘플의 동작 박자 배율(위치는 원속도 그대로).
+# 1.0이면 디딘 발이 땅과 맞고, 낮출수록 다리가 느려지는 만큼 발이 앞으로 미끄러진다. 블렌드스페이스 에디터의 샘플 Rate Scale로도 바꾼다.
+RUN_CADENCE_SCALE = 0.85
+# 승인안 §27 A: 걸음 사이 속도(수색 150, 투척 좀비 350)에서 성격이 다른 두 동작을 섞지 않도록 같은 동작을 한 번 더 둔다.
+# 150 = 빠른 걷기 하나, 281~420 = 조깅 하나(배속만 달라짐). 배속 = 놓인 속도 / 원래 속도(걷기 속도 넘으면 × RUN_CADENCE_SCALE).
+LOCOMOTION_LAYOUT = ((WALK, 70.0), (WALK, 150.0), (JOG, 281.0), (JOG, 420.0), (CHASE_RUN, 504.0), (SPRINT, 601.0))
+# 다리 IK가 따라가는 ik_foot 트랙이 한자리에 멈춰 있던 동작(다른 이동 동작은 발을 따라간다). ik_foot = foot로 다시 굽는다.
+IK_FOOT_BAKE_ANIMS = (JOG[0],)
 # 블렌드스페이스 입력이 목표값을 따라가는 시간. 너무 길면 실제 걸음보다 동작이 늦게 바뀐다.
 LOCOMOTION_SMOOTHING_SECONDS = 0.25
 SCHEMA_SOURCE = "/Game/PADO/AI/StateTree/ST_BigOne"
@@ -664,6 +672,8 @@ def create_thrower(parent_class):
     blueprint, generated, default_object = create_blueprint("BP_PDZombie_Thrower", parent_class)
     default_object.set_editor_property("stats", create_stats("DA_ZombieStats_Thrower", THROWER_VALUES))
     default_object.set_editor_property("projectile_class", rock_class)
+    # 15~20m 떨어져 던지니 일반 좀비와 같은 목소리 제한(먼 것부터 끊음)을 쓰면 가장 먼저 끊긴다. 엘리트처럼 제한 없음.
+    default_object.set_editor_property("voice_concurrency", None)
     save_blueprint(blueprint)
     return generated
 
@@ -1071,6 +1081,80 @@ def add_turn_step_speed():
     unreal.log("[CreateZombieAssets] ABP_Zombie Speed = max(pawn speed, TurnStepSpeed)")
 
 
+def clean_sync_markers():
+    """§27 A: 팩 원래 싱크 마커(트랙 1·2)가 우리 마커('Sync')와 발마다 겹쳐 R,R,L,L로 들어가 있었다 → 'Sync'만 남긴다.
+    대기 동작은 마커를 모두 지운다(24초에 L·R 하나뿐)."""
+    library = unreal.AnimationLibrary
+    for path in SYNC_ANIMS + (IDLE_ANIM,):
+        animation = unreal.load_asset(path)
+        animation.modify()
+        for track in [str(name) for name in library.get_animation_notify_track_names(animation)]:
+            if track != SYNC_TRACK or path == IDLE_ANIM:
+                library.remove_animation_sync_markers_by_track(animation, track)
+        assets.save_loaded_asset(animation, False)
+        unreal.log(f"[CreateZombieAssets] {animation.get_name()} sync markers " + " ".join(
+            f"{m.get_editor_property('marker_name')}@{m.get_editor_property('time'):.2f}" for m in library.get_animation_sync_markers(animation)))
+
+
+def bake_ik_feet(paths=IK_FOOT_BAKE_ANIMS):
+    """§27 A: 동작의 ik_foot_l/r을 매 프레임 foot_l/r 위치·회전(컴포넌트 공간)으로 굽는다.
+    조깅은 ik_foot이 한자리에 멈춰 있어 다리 IK가 발을 그 자리로 끌어당겨 다리가 거의 움직이지 않았다."""
+    options = unreal.AnimPoseEvaluationOptions()
+    for path in paths:
+        animation = unreal.load_asset(path)
+        frames = unreal.AnimationLibrary.get_num_keys(animation) - 1
+        length = animation.get_play_length()
+        keys = {"ik_foot_l": ([], [], []), "ik_foot_r": ([], [], [])}
+        for index in range(frames + 1):
+            pose = unreal.AnimPoseExtensions.get_anim_pose_at_time(animation, length * index / frames, options)
+            root = unreal.AnimPoseExtensions.get_bone_pose(pose, "ik_foot_root", unreal.AnimPoseSpaces.WORLD)
+            for ik_bone in keys:
+                foot = unreal.AnimPoseExtensions.get_bone_pose(pose, ik_bone.replace("ik_", ""), unreal.AnimPoseSpaces.WORLD)
+                local = unreal.MathLibrary.make_relative_transform(foot, root)
+                keys[ik_bone][0].append(local.translation)
+                keys[ik_bone][1].append(local.rotation)
+                keys[ik_bone][2].append(local.scale3d)
+        controller = animation.controller
+        controller.open_bracket("ik_foot follows foot", False)
+        try:
+            for bone, (positions, rotations, scales) in keys.items():
+                if not controller.set_bone_track_keys(bone, positions, rotations, scales, False):
+                    controller.add_bone_track(bone, False)
+                    if not controller.set_bone_track_keys(bone, positions, rotations, scales, False):
+                        raise RuntimeError(f"{path}: could not write {bone}")
+        finally:
+            controller.close_bracket(False)
+        assets.save_loaded_asset(animation, False)
+        unreal.log(f"[CreateZombieAssets] {animation.get_name()} ik_foot baked from foot ({frames + 1} keys)")
+
+
+def slow_run_cadence(scale=RUN_CADENCE_SCALE):
+    """BS_Zombie_Locomotion 샘플을 LOCOMOTION_LAYOUT으로 둔다(대기 0은 그대로). 걷기 속도를 넘는 샘플은 배속 × scale."""
+    blend_space = assets.load_asset(f"{ANIMATION_FOLDER}/BS_Zombie_Locomotion")
+    blend_space.modify()
+    idle = unreal.BlendSample()
+    idle.set_editor_property("animation", unreal.load_asset(IDLE_ANIM))
+    idle.set_editor_property("sample_value", unreal.Vector(0.0, 0.0, 0.0))
+    idle.set_editor_property("rate_scale", 1.0)
+    samples = [idle]
+    for (anim_path, natural), speed in LOCOMOTION_LAYOUT:
+        sample = unreal.BlendSample()
+        sample.set_editor_property("animation", unreal.load_asset(anim_path))
+        sample.set_editor_property("sample_value", unreal.Vector(speed, 0.0, 0.0))
+        rate = speed / natural
+        sample.set_editor_property("rate_scale", rate * scale if speed > WALK[1] else rate)
+        samples.append(sample)
+    for sample in samples:
+        unreal.log(f"[CreateZombieAssets] locomotion {sample.get_editor_property('animation').get_name()} @ "
+                   f"{sample.get_editor_property('sample_value').x:.0f} cm/s x{sample.get_editor_property('rate_scale'):.2f}")
+    blend_space.set_editor_property("sample_data", samples, ALWAYS_NOTIFY)
+    editors = unreal.get_editor_subsystem(unreal.AssetEditorSubsystem)
+    editors.open_editor_for_assets([blend_space])  # 열 때 실행용 보간 데이터(ResampleData)를 다시 만든다
+    assets.save_loaded_asset(blend_space, False)
+    editors.close_all_editors_for_asset(blend_space)
+    return blend_space
+
+
 def main():
     for folder in (BLUEPRINT_FOLDER, STATE_TREE_FOLDER, ANIMATION_FOLDER):
         if not assets.does_directory_exist(folder):
@@ -1100,5 +1184,11 @@ if "thrower" in sys.argv[1:]:
     main_thrower()
 elif "turnstep" in sys.argv[1:]:
     add_turn_step_speed()
+elif "cadence" in sys.argv[1:]:
+    slow_run_cadence()
+elif "s27a" in sys.argv[1:]:
+    clean_sync_markers()
+    bake_ik_feet()
+    slow_run_cadence()
 else:
     main()

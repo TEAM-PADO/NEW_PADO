@@ -78,10 +78,6 @@ namespace PDDesignBTests
 			return P;
 		}
 	};
-	void SetThemeOptIn(UPDInventoryPartWidget& Widget, const bool Enabled)
-	{
-		FindFProperty<FBoolProperty>(Widget.GetClass(), TEXT("bApplyUITheme"))->SetPropertyValue_InContainer(&Widget, Enabled);
-	}
 	int32 CountWidgets(UUserWidget& Widget)
 	{
 		int32 Count = 0;
@@ -110,13 +106,34 @@ bool FPDDesignBControlsTest::RunTest(const FString&)
 		auto* Drop = Cast<UButton>(Menu->GetWidgetFromName(TEXT("Button_Drop")));
 		if (!TestNotNull(TEXT("Existing Drop style template"), Drop)) return false;
 		const auto* DropText = PDInventoryUI::FindButtonLabel(Drop);
+		const auto* AppearanceProperty = FindFProperty<FStructProperty>(MenuClass, TEXT("SharedAppearance"));
+		if (!TestNotNull(TEXT("Item menu has shared appearance bindings"), AppearanceProperty)) return false;
+		const auto& Appearance = *AppearanceProperty->ContainerPtrToValuePtr<FPDUIChromeBindings>(Menu);
 		for (const TCHAR* Name : {TEXT("Button_Use"), TEXT("Button_Quickslot"), TEXT("Button_QuickslotRemove"),
 			TEXT("Button_Quickslot3"), TEXT("Button_Quickslot4"), TEXT("Button_Quickslot5"), TEXT("Button_Quickslot6")})
 		{
-			TestNotNull(TEXT("Action exists in the saved WBP"), Template->FindWidget(Name));
+			const auto* AuthoredButton = Cast<UButton>(Template->FindWidget(Name));
+			if (!TestNotNull(TEXT("Action exists in the saved WBP"), AuthoredButton)) return false;
 			auto* Button = Cast<UButton>(Menu->GetWidgetFromName(Name));
 			if (!TestNotNull(TEXT("Authored action initializes"), Button)) return false;
-			TestTrue(TEXT("Existing button style is preserved"), FButtonStyle::StaticStruct()->CompareScriptStruct(&Button->GetStyle(), &Drop->GetStyle(), 0));
+			const auto* Binding = Appearance.Widgets.FindByPredicate([Name](const FPDUIChromeBinding& Entry)
+			{
+				return Entry.WidgetName == FName(Name);
+			});
+			if (!TestNotNull(TEXT("Action assigns its shared color roles in the WBP"), Binding)) return false;
+			FButtonStyle Expected = AuthoredButton->GetStyle();
+			const auto ApplyExpectedColors = [Menu, Binding](FSlateBrush& Brush, EPDUIChromeColor FillRole)
+			{
+				const auto Fill = FPDUIChromeBindings::ResolveColor(FillRole, Brush.TintColor.GetSpecifiedColor(), Menu);
+				const auto Outline = FPDUIChromeBindings::ResolveColor(Binding->Outline, Brush.OutlineSettings.Color.GetSpecifiedColor(), Menu);
+				FPDUIChromeBindings::TintBrush(Brush, FillRole == EPDUIChromeColor::None ? nullptr : &Fill,
+					Binding->Outline == EPDUIChromeColor::None ? nullptr : &Outline);
+			};
+			ApplyExpectedColors(Expected.Normal, Binding->Fill);
+			ApplyExpectedColors(Expected.Hovered, Binding->HoveredFill);
+			ApplyExpectedColors(Expected.Pressed, Binding->PressedFill);
+			TestTrue(TEXT("Action applies its shared colors to its own WBP style"),
+				FButtonStyle::StaticStruct()->CompareScriptStruct(&Button->GetStyle(), &Expected, 0));
 			const auto* Label = PDInventoryUI::FindButtonLabel(Button);
 			TestTrue(TEXT("Added labels keep the old per-screen Drop font/color"), Label && Label->GetFont() == DropText->GetFont()
 				&& Label->GetColorAndOpacity() == DropText->GetColorAndOpacity());
@@ -232,7 +249,6 @@ bool FPDDesignBAppearancePriorityTest::RunTest(const FString&)
 	auto* P = C.Profile();
 	auto* Menu = CreateWidget<UPDItemActionMenuWidget>(C.Controller, P->ActionMenuClass.LoadSynchronous());
 	Menu->InventoryPresentation = P;
-	SetThemeOptIn(*Menu, true);
 	auto* Drop = Cast<UButton>(Menu->GetWidgetFromName(TEXT("Button_Drop")));
 	auto* Label = PDInventoryUI::FindButtonLabel(Drop);
 	if (!TestNotNull(TEXT("Menu label"), Label)) return false;
@@ -247,8 +263,8 @@ bool FPDDesignBAppearancePriorityTest::RunTest(const FString&)
 	Part.Widgets.Add(Value);
 	P->Appearance = {Part};
 	const auto Slate = Menu->TakeWidget();
-	TestEqual(TEXT("Explicit screen font wins over opted-in generic theme"), Label->GetFont().Size, 31.f);
-	TestTrue(TEXT("Explicit screen color wins over opted-in generic theme"), Label->GetColorAndOpacity() == Value.TextColor);
+	TestEqual(TEXT("Explicit screen font is applied to the menu"), Label->GetFont().Size, 31.f);
+	TestTrue(TEXT("Explicit screen color is applied to the menu"), Label->GetColorAndOpacity() == Value.TextColor);
 	Menu->ConfigureForStash(nullptr, FPDItemInstance(), 83, FVector2D(50.f));
 	TestEqual(TEXT("Data configuration keeps the explicit font"), Label->GetFont().Size, 31.f);
 	for (const bool PreserveLayout : {true, false})
@@ -264,9 +280,7 @@ bool FPDDesignBAppearancePriorityTest::RunTest(const FString&)
 		P->Appearance = {SlotPart};
 		auto* SlotClass = LoadClass<UPDEquipmentSlotWidget>(nullptr, TEXT("/Game/PADO/UI/Inventory/WBP_EquipmentSlot.WBP_EquipmentSlot_C"));
 		if (!TestNotNull(TEXT("Existing equipment slot WBP"), SlotClass)) return false;
-		auto* Slot = CreateWidget<UPDEquipmentSlotWidget>(C.Controller, SlotClass);
-		Slot->InventoryPresentation = P;
-		SetThemeOptIn(*Slot, true);
+		auto* Slot = CreateWidget<UPDEquipmentSlotWidget>(Menu, SlotClass);
 		const auto SlotSlate = Slot->TakeWidget();
 		Slot->SetItem(nullptr, false);
 		auto* Border = Cast<UBorder>(Slot->GetWidgetFromName(TEXT("Border_Slot")));

@@ -14,8 +14,6 @@
 #include "UI/NPC/Widget/PDInteractionPromptWidget.h"
 #include "UI/NPC/PDServiceNPCUIUtils.h"
 #include "UI/NPC/PDTradeViewModel.h"
-#include "UI/NPC/Quest/PDQuestSnapshot.h"
-#include "UI/NPC/Quest/PDQuestViewModel.h"
 #include "UI/PDUISettings.h"
 
 namespace PDNPCPromptTests
@@ -227,15 +225,6 @@ bool FPDServiceNPCTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("Service NPC talks"), NPC->GetPrompt()->ResolveAction().ToString(), FString(TEXT("대화")));
 	}
 
-	// 대장장이·코어 전문가의 첫 의뢰는 의뢰 표에 있다. 진행 저장 전이라 항상 수락 전이다.
-	for (const FCampNPC& Expected : {CampNPCs[0], CampNPCs[2]})
-	{
-		UClass* Class = LoadClass<APDServiceNPC>(nullptr, Expected.BlueprintPath);
-		const APDServiceNPC* Defaults = Class ? GetDefault<APDServiceNPC>(Class) : nullptr;
-		FPDQuestSnapshot Quest;
-		TestTrue(FString::Printf(TEXT("%s has a valid first quest"), Expected.Row),
-			Defaults && PDServiceNPCUI::MakeQuestSnapshot(*Defaults, Quest) && UPDQuestViewModel::IsValidSnapshot(Quest) && !Quest.bAccepted);
-	}
 	// 대화 화면 인사: 캠프 NPC마다 자기 인사가 있고, 행이 없으면 공통 인사다.
 	if (NPC && Table)
 	{

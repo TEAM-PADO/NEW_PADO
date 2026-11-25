@@ -63,8 +63,7 @@ void UPDItemTooltipWidget::ApplyData(const FPDItemInstance& Item, const FPDItemT
 	}
 	else
 	{
-		if (bApplyUITheme) Text_Name->SetColorAndOpacity(FSlateColor(PDInventoryUI::GetTheme(this).Foreground));
-		else if (bNameTintApplied) Text_Name->SetColorAndOpacity(AuthoredNameColor);
+		if (bNameTintApplied) Text_Name->SetColorAndOpacity(AuthoredNameColor);
 		bNameTintApplied = false;
 	}
 

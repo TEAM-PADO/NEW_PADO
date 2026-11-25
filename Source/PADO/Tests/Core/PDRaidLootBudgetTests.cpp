@@ -13,10 +13,12 @@
 #include "Core/Raid/PDRaidLootZoneLayout.h"
 #include "Components/SceneComponent.h"
 #include "AI/RangedEnemy/PDRangedEnemy.h"
+#include "AI/RangedEnemy/PDRangedEnemySpawnManager.h"
 #include "AI/RangedEnemy/Equipment/PDAIEquipmentComponent.h"
 #include "AI/RangedEnemy/Equipment/PDAIEquipmentPreset.h"
 #include "Item/Trait/PDItemMagazineTrait.h"
 #include "Item/Trait/PDItemAmmoTrait.h"
+#include "Tests/PDTestWorldUtils.h"
 
 namespace PDRaidLootBudgetTests
 {
@@ -169,6 +171,35 @@ bool FPDRaidLootBundleTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDRaidLootZoneAreasTest, "PADO.Core.Raid.LootZoneAreas",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDRaidLootZoneAreasTest::RunTest(const FString& Parameters)
+{
+	FWorldContext* Context = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(Context);
+	if (!TestNotNull(TEXT("Loot layout world"), World)) return false;
+	ON_SCOPE_EXIT { PDTestWorldUtils::DestroyTestWorld(World); };
+	auto* Layout = World->SpawnActor<APDRaidLootZoneLayout>();
+	if (!TestNotNull(TEXT("Loot layout"), Layout)) return false;
+	auto* Budget = NewObject<UPDRaidLootDefinition>();
+	const FName West(TEXT("West")), East(TEXT("East")), Center(TEXT("Center"));
+	for (FName Id : {West, East, Center})
+	{
+		Budget->Zones.AddDefaulted_GetRef().ZoneId = Id;
+	}
+	Layout->OuterZoneId = Center;
+	Layout->Areas = {{West, {0., -50.}, {30., 20.}}, {East, {0., 50.}, {30., 20.}}};
+	TestTrue(TEXT("Both directions match the budget"), Layout->IsValidFor(*Budget));
+	const FVector Origin(12000., -2000., 200.);
+	TestEqual(TEXT("West and east can differ at the same distance"), Layout->ResolveZone(Origin + FVector(0., -5000., 0.), Origin), West);
+	TestEqual(TEXT("East region uses its authored bounds"), Layout->ResolveZone(Origin + FVector(3000., 5000., -500.), Origin), East);
+	TestEqual(TEXT("Buildings outside the rectangles use the fallback"), Layout->ResolveZone(Origin + FVector(3100., 5000., 0.), Origin), Center);
+	Layout->Areas[1].HalfExtentMeters.Y = 0.;
+	TestFalse(TEXT("A rectangle needs two positive half extents"), Layout->IsValidFor(*Budget));
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDVastatiaPlaySetupTest, "PADO.Core.Raid.VastatiaPlaySetup",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
@@ -265,10 +296,15 @@ bool FPDVastatiaPlaySetupTest::RunTest(const FString& Parameters)
 					TestEqual(TEXT("Real loot never splits an ammo magazine"), Entry.Item.Quantity % Catalog->FindBundleSize(Entry.Item.ItemId), 0);
 		}
 	}
-	int32 Enemies = 0, Wanderers = 0;
+	int32 Enemies = 0, Wanderers = 0, SpawnManagers = 0;
 	TMap<FString, int32> Roles;
 	for (AActor* Actor : AIMap->PersistentLevel->Actors)
 	{
+		if (const auto* SpawnManager = Cast<APDRangedEnemySpawnManager>(Actor))
+		{
+			++SpawnManagers;
+			TestFalse(TEXT("Vastatia has automatic reinforcement disabled"), SpawnManager->bSpawningEnabled);
+		}
 		auto* Enemy = Cast<APDRangedEnemy>(Actor);
 		if (!Enemy) continue;
 		++Enemies;
@@ -288,13 +324,14 @@ bool FPDVastatiaPlaySetupTest::RunTest(const FString& Parameters)
 			TestTrue(TEXT("Starting ammunition fits the held weapon"), Supply.Definition && Catalog->IsAmmoFor(Supply.Definition->ItemId, *Magazine));
 		}
 	}
-	TestEqual(TEXT("Enemy count preserved"), Enemies, 39);
-	TestEqual(TEXT("Wander/route split preserved"), Wanderers, 13);
-	TestEqual(TEXT("Unarmored pistol"), Roles.FindRef(TEXT("DA_Vastatia_Unarmored_Pistol")), 9);
-	TestEqual(TEXT("Unarmored shotgun"), Roles.FindRef(TEXT("DA_Vastatia_Unarmored_Shotgun")), 4);
-	TestEqual(TEXT("Light shotgun"), Roles.FindRef(TEXT("DA_Vastatia_Light_Shotgun")), 6);
-	TestEqual(TEXT("Light rifle"), Roles.FindRef(TEXT("DA_Vastatia_Light_Rifle")), 12);
-	TestEqual(TEXT("Tactical rifle"), Roles.FindRef(TEXT("DA_Vastatia_Tactical_Rifle")), 8);
+	TestEqual(TEXT("Placed vigilante count"), Enemies, 20);
+	TestEqual(TEXT("All placed vigilantes wander"), Wanderers, Enemies);
+	TestEqual(TEXT("Vastatia has one spawn manager"), SpawnManagers, 1);
+	TestEqual(TEXT("Unarmored pistol"), Roles.FindRef(TEXT("DA_Vastatia_Unarmored_Pistol")), 5);
+	TestEqual(TEXT("Unarmored shotgun"), Roles.FindRef(TEXT("DA_Vastatia_Unarmored_Shotgun")), 2);
+	TestEqual(TEXT("Light shotgun"), Roles.FindRef(TEXT("DA_Vastatia_Light_Shotgun")), 3);
+	TestEqual(TEXT("Light rifle"), Roles.FindRef(TEXT("DA_Vastatia_Light_Rifle")), 6);
+	TestEqual(TEXT("Tactical rifle"), Roles.FindRef(TEXT("DA_Vastatia_Tactical_Rifle")), 4);
 	return true;
 }
 #endif

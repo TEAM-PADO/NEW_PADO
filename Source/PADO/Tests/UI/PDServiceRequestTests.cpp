@@ -239,7 +239,22 @@ bool FPDServiceRequestFlowTest::RunTest(const FString&)
 							UPDServiceViewModel::Text(TEXT("Save.Pending"))).ToString());
 					VM->ClearStatus();
 					Test->TestTrue(TEXT("Closing the window clears the result"), Context->Status().IsEmpty());
-					Context->Cleanup();
+					UPDServiceRequestSubsystem::FakeResponse.bSilent = true;
+					Context->Send(EPDServiceType::Buy);
+					ADD_LATENT_AUTOMATION_COMMAND(FWaitForPDServiceIdle(Context, [Context]()
+					{
+						auto* Requests = Context->Requests;
+						auto* Test = Context->Test;
+						Test->TestTrue(TEXT("The first controller owns the retry"), Requests->CanRetry());
+						auto* Player = Requests->GetLocalPlayer();
+						auto* Controller = Context->Instance->GetWorld()->SpawnActor<APDPlayerController>();
+						Player->PlayerController = Controller;
+						Requests->PlayerControllerChanged(Controller);
+						Test->TestFalse(TEXT("An old controller's sale cannot be retried"), Requests->CanRetry());
+						Test->TestFalse(TEXT("Its late result is ignored"), Requests->NotifyResult(Context->MakeServerResult(EPDServiceResultCode::Success)));
+						Test->TestTrue(TEXT("New requests can be submitted"), Context->Send(EPDServiceType::Buy).Code == EPDServiceResultCode::Pending);
+						Context->Cleanup();
+					}));
 				}));
 			}));
 		}));

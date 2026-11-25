@@ -13,21 +13,11 @@ bool FPDInventoryUIThemeTest::RunTest(const FString& Parameters)
 {
 	const UPDUITheme& Theme = *GetDefault<UPDUITheme>();
 
-	// 인벤토리 글자는 본문보다 작고, 테마 본문 크기를 줄여도 최소 크기를 지킨다.
-	TestTrue(TEXT("Small text is smaller than labels"), PDInventoryUI::GetSmallFontSize(Theme) < PDInventoryUI::GetLabelFontSize(Theme));
-	TestTrue(TEXT("Labels are not larger than body text"), PDInventoryUI::GetLabelFontSize(Theme) <= Theme.BodyFontSize);
-	UPDUITheme* Tiny = NewObject<UPDUITheme>();
-	Tiny->BodyFontSize = 8;
-	TestTrue(TEXT("Small text keeps a readable minimum"), PDInventoryUI::GetSmallFontSize(*Tiny) >= 11);
-
 	// 놓을 수 있는지는 테마의 Positive·Negative 색이고, 미리보기는 비쳐 보인다.
 	TestEqual(TEXT("Valid drop uses Positive"), PDInventoryUI::GetDropColor(Theme, true), Theme.Positive);
 	TestEqual(TEXT("Invalid drop uses Negative"), PDInventoryUI::GetDropColor(Theme, false), Theme.Negative);
 	TestTrue(TEXT("Drop preview is translucent"), PDInventoryUI::GetDropColor(Theme, true, true).A < 1.0f);
 
-	// 패널 색은 테마 색을 그대로 쓰고 불투명도만 정한다.
-	TestEqual(TEXT("Header follows Panel"), PDInventoryUI::GetHeaderColor(Theme).CopyWithNewOpacity(1.0f), Theme.Panel.CopyWithNewOpacity(1.0f));
-	TestEqual(TEXT("Body follows Surface"), PDInventoryUI::GetBodyColor(Theme).CopyWithNewOpacity(1.0f), Theme.Surface.CopyWithNewOpacity(1.0f));
 	return true;
 }
 

@@ -158,6 +158,7 @@ public:
 	 */
 	UFUNCTION(BlueprintPure, Category = "PD|Item")
 	FPDItemInstance GetItemInstance() const;
+	const FGuid& GetItemInstanceId() const { return ItemInstance.InstanceId; }
 
 	UFUNCTION(BlueprintPure, Category = "PD|Item")
 	UMeshComponent* GetItemMesh() const;

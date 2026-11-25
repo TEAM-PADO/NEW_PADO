@@ -5,6 +5,15 @@
 bool APDRaidLootZoneLayout::IsValidFor(const UPDRaidLootDefinition& Budget) const
 {
 	TSet<FName> Zones{OuterZoneId};
+	for (const FPDRaidLootZoneArea& Area : Areas)
+	{
+		if (Area.CenterMeters.ContainsNaN() || Area.HalfExtentMeters.ContainsNaN()
+			|| Area.HalfExtentMeters.X <= 0.0 || Area.HalfExtentMeters.Y <= 0.0 || Zones.Contains(Area.ZoneId))
+		{
+			return false;
+		}
+		Zones.Add(Area.ZoneId);
+	}
 	double PreviousDistance = 0.0;
 	for (const FPDRaidLootZoneBoundary& Boundary : Boundaries)
 	{
@@ -22,7 +31,16 @@ bool APDRaidLootZoneLayout::IsValidFor(const UPDRaidLootDefinition& Budget) cons
 
 FName APDRaidLootZoneLayout::ResolveZone(const FVector& BuildingLocation, const FVector& Origin) const
 {
-	const double DistanceMeters = FVector::Dist2D(BuildingLocation, Origin) / 100.0;
+	const FVector2D OffsetMeters = FVector2D(BuildingLocation - Origin) / 100.0;
+	for (const FPDRaidLootZoneArea& Area : Areas)
+	{
+		const FVector2D Delta = OffsetMeters - Area.CenterMeters;
+		if (FMath::Abs(Delta.X) <= Area.HalfExtentMeters.X && FMath::Abs(Delta.Y) <= Area.HalfExtentMeters.Y)
+		{
+			return Area.ZoneId;
+		}
+	}
+	const double DistanceMeters = OffsetMeters.Size();
 	for (const FPDRaidLootZoneBoundary& Boundary : Boundaries)
 	{
 		if (DistanceMeters <= Boundary.MaxDistanceMeters) { return Boundary.ZoneId; }

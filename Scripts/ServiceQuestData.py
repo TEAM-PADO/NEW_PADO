@@ -115,7 +115,7 @@ def validate(rows, targets, npc_ids, region_ids, item_ids):
         allowed = {'Name', 'NpcId', 'Title', 'AcceptLine', 'CompleteLine', 'Briefing', 'RecordText',
                    'TitleKey', 'AcceptLineKey', 'CompleteLineKey', 'BriefingKey', 'RecordTextKey', 'Artwork',
                    'RegionId', 'DisplayOrder', 'Objectives', 'RewardMoney', 'GoalUnlockRegions', 'Prerequisites',
-                   'Materials', 'Rewards', 'UnlockItems', 'UnlockServices', 'UnlockRegions', 'bAutoAccept'}
+                   'Materials', 'AcceptItems', 'Rewards', 'UnlockItems', 'UnlockServices', 'UnlockRegions', 'bAutoAccept'}
         if set(row) - allowed:
             raise ValueError('%s: unsupported fields %s' % (name, sorted(set(row) - allowed)))
         if type(row.get('bAutoAccept', False)) is not bool or type(row.get('DisplayOrder', 0)) is not int:
@@ -125,7 +125,9 @@ def validate(rows, targets, npc_ids, region_ids, item_ids):
         money = row.get('RewardMoney', 0)
         if type(money) is not int or not 0 <= money <= 2**63 - 1:
             raise ValueError('%s: invalid money reward' % name)
-        for field in ('Materials', 'Rewards'):
+        if row.get('AcceptItems') and row.get('bAutoAccept'):
+            raise ValueError('%s: acceptance items require manual acceptance' % name)
+        for field in ('Materials', 'AcceptItems', 'Rewards'):
             values = row.get(field, [])
             if any(set(v) - {'ItemId', 'Count'} for v in values):
                 raise ValueError('%s: unsupported %s fields' % (name, field))
@@ -158,7 +160,7 @@ def validate(rows, targets, npc_ids, region_ids, item_ids):
             if set(goal) - {'Id', 'Type', 'Targets', 'Count', 'Description', 'RequiresObjectives',
                             'bSameRaid', 'bPersistOnFailure', 'bAllowPriorCompletion'}:
                 raise ValueError('%s: unsupported objective fields' % context)
-            if goal['Type'] not in ('Visit', 'Kill', 'Extract') or type(goal['Count']) is not int or not 1 <= goal['Count'] <= 1000000:
+            if goal['Type'] not in ('Visit', 'Kill', 'Extract', 'Interact') or type(goal['Count']) is not int or not 1 <= goal['Count'] <= 1000000:
                 raise ValueError('%s: unsupported type/count' % context)
             if any(type(goal.get(f, False if f != 'bPersistOnFailure' else True)) is not bool for f in ('bSameRaid', 'bPersistOnFailure', 'bAllowPriorCompletion')):
                 raise ValueError('%s: policy fields must be boolean' % context)
@@ -166,7 +168,7 @@ def validate(rows, targets, npc_ids, region_ids, item_ids):
             unique(values, context + '/Targets')
             if not values or any(v not in targets or targets[v]['Type'] != goal['Type'] for v in values):
                 raise ValueError('%s: unknown/mismatched target %s' % (context, values))
-            if goal['Type'] == 'Visit' and goal['Count'] > len(values):
+            if goal['Type'] in ('Visit', 'Interact') and goal['Count'] > len(values):
                 raise ValueError('%s: distinct count exceeds target IDs' % context)
             if goal['Type'] == 'Extract' and goal.get('bSameRaid') and goal['Count'] != 1:
                 raise ValueError('%s: one raid has one extraction' % context)

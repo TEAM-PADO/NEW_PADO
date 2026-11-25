@@ -47,6 +47,7 @@ def import_items():
             'bBuyable': row['Buyable'].lower() == 'true', 'BuyPrice': int(row['BuyPrice']),
             'SellPrice': int(row['SellPrice']), 'SupplySellPrice': int(row['SupplySellPrice']),
             'bInitiallyUnlocked': row['Unlock'] == '처음부터', 'CraftNPC': npc,
+            'RequiredActiveQuest': row['Unlock'].removeprefix('ActiveQuest:') if row['Unlock'].startswith('ActiveQuest:') else 'None',
             'CraftYield': 0 if unresolved else int(row['CraftYield']), 'Materials': [] if unresolved else materials,
             'ShopTab': shop_tab,
         })

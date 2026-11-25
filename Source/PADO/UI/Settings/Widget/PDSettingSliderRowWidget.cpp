@@ -28,13 +28,6 @@ void UPDSettingSliderRowWidget::RefreshFromItem()
 		return;
 	}
 
-	// The settings panel already shows this row's description on hover/focus.
-	// A second Slate tooltip can cover the number and slider while dragging.
-	if (SliderItem->IsEditable())
-	{
-		SetToolTipText(FText::GetEmpty());
-	}
-
 	Slider_Value->SetMinValue(SliderItem->GetMinValue());
 	Slider_Value->SetMaxValue(SliderItem->GetMaxValue());
 	Slider_Value->SetStepSize(SliderItem->GetStepSize());

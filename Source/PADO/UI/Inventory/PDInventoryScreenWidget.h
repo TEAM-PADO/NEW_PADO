@@ -3,8 +3,10 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "NPC/Service/Struct/PDServiceResult.h"
 #include "PADO/Inventory/Struct/PDInventoryCommandStruct.h"
 #include "UI/PDActivatableWidget.h"
+#include "UI/Common/PDUIChrome.h"
 #include "UI/Inventory/PDInventoryPresentation.h"
 #include "PDInventoryScreenWidget.generated.h"
 
@@ -24,9 +26,8 @@ class UPDLootContainerComponent;
 class UPDQuantityDialogWidget;
 class UPDStashPageTabsWidget;
 class UTextBlock;
-class APDServiceNPC;
-class UPDTradeViewModel;
-class UPDServiceTradeBinding;
+class UPDServiceRequestSubsystem;
+struct FPDServiceRequest;
 enum class EPDItemAction : uint8;
 
 /**
@@ -84,8 +85,6 @@ public:
 	/** Station inventory sale reuses the authoritative NPC trade endpoint. */
 	int64 GetInventorySaleUnitPrice(const FPDItemInstance& Item) const;
 	void RequestInventorySale(const FPDItemInstance& Item, int32 SlotIndex, bool bStash);
-	/** Allows the inventory to own its short-lived sale session without opening the NPC screen. */
-	bool OwnsInventorySaleSession(const APDServiceNPC* NPC) const;
 
 	// ── 끌어 놓기 ───────────────────────────────────────────────
 
@@ -137,15 +136,6 @@ public:
 
 	/** 창고지기로 창고를 열어 두었다. */
 	bool IsStashOpen() const;
-
-	/**
-	 * 창고 탭이다. 창고를 StashPageSize칸씩 나눈 한 쪽만 그린다. Q·E(StashPreviousPageKey/StashNextPageKey)로
-	 * 옮기고 끝에서는 반대쪽 끝으로 돈다. 검색 중에는 모든 탭에서 찾고 탭은 고를 수 없다.
-	 */
-	int32 GetStashPage() const;
-	void SetStashPage(int32 Page);
-	/** 이전(-1)·다음(+1) 탭으로 간다. 창고가 열려 있고 검색 중이 아닐 때만 옮겼으면 참이다. */
-	bool MoveStashPage(int32 Step);
 
 	// ── 메뉴·툴팁 ───────────────────────────────────────────────
 
@@ -204,10 +194,13 @@ public:
 	bool IsItemSelected(const FPDItemInstance& Item, int32 SlotIndex) const;
 
 protected:
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Shared Appearance")
+	FPDUIChromeBindings SharedAppearance;
+
 	virtual void NativeOnInitialized() override;
+	virtual void NativePreConstruct() override;
 	virtual void NativeConstruct() override;
 	virtual void NativeDestruct() override;
-	virtual void ApplyUITheme() override;
 	virtual void NativeOnActivated() override;
 	virtual void NativeOnDeactivated() override;
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
@@ -254,21 +247,18 @@ private:
 #if WITH_DEV_AUTOMATION_TESTS
 	friend class FPDInventorySaleRefreshTest;
 #endif
-	APDServiceNPC* FindInventorySaleNPC() const;
 	void BeginInventorySale(const FPDItemInstance& Item, int32 SlotIndex, bool bStash, int32 Quantity);
-	void AdvanceInventorySale(float DeltaSeconds);
-	void EndInventorySale(const FText& Message, bool bRestoreStash);
-	UPROPERTY(Transient) TObjectPtr<UPDTradeViewModel> InventorySaleModel;
-	UPROPERTY(Transient) TObjectPtr<UPDServiceTradeBinding> InventorySaleBinding;
-	TWeakObjectPtr<APDServiceNPC> InventorySaleNPC;
-	TWeakObjectPtr<APDServiceNPC> InventorySalePreviousNPC;
-	FPDItemInstance InventorySaleItem;
-	int32 InventorySaleSlot = INDEX_NONE;
-	int32 InventorySaleQuantity = 0;
-	bool bInventorySaleStash = false;
+	bool HandlePreviousInventorySale(UPDServiceRequestSubsystem& Requests);
+	void ConfirmInventorySaleRetry(UPDServiceRequestSubsystem& Requests, int64 RequestId);
+	void SubmitInventorySale(UPDServiceRequestSubsystem& Requests, const FPDServiceRequest& Request);
+	UFUNCTION()
+	void HandleInventorySaleResult(const FPDServiceResult& Result);
+	void AdvanceInventorySale();
+	void EndInventorySale(const FText& Message);
+	TWeakObjectPtr<UPDServiceRequestSubsystem> InventorySaleRequests;
+	int64 InventorySaleRequestId = 0;
+	TOptional<FPDServiceResult> InventorySaleResult;
 	bool bInventorySalePending = false;
-	bool bInventorySaleSubmitted = false;
-	float InventorySaleElapsed = 0.f;
 	FSimpleDelegate DepartureReadyAction;
 	bool bDepartureReview = false;
 	void EnsureViewModel();

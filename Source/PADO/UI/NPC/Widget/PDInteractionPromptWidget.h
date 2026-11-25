@@ -10,7 +10,7 @@ class UCommonTextBlock;
 class UHorizontalBox;
 
 /**
- * NPC 이름·대화 안내와 상자·바닥 아이템의 E 안내가 공유하는 카드다. 입력을 받지 않는다.
+ * NPC 대화와 레이드 전리품 안내의 이름, 키, 행동을 각 레이아웃에 연결한다.
  * 화면 공간에 올리므로 테마 글꼴 크기를 그대로 쓴다.
  */
 UCLASS(Blueprintable)
@@ -30,6 +30,7 @@ public:
 	/** 행동 안내(키 + 행동)를 보이거나 숨긴다. */
 	void SetPrompt(const FText& Action, bool bShow);
 	bool IsPromptVisible() const;
+	void FitLootDetailsToViewport(const FVector2D& MarkerPosition, const FVector2D& ViewportSize, float Margin);
 
 	/** ST_NPC String Table 문구다. */
 	static FText Text(const TCHAR* Key);
@@ -53,4 +54,7 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UCommonTextBlock> ActionText;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UCommonTextBlock> LootKeyText;
 };

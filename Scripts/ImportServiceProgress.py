@@ -54,7 +54,7 @@ def main(source='runtime', dry_run=False):
         if not name or name in targets:
             raise ValueError('Empty/duplicate target: ' + name)
         row = {k: raw[k] for k in ('Type', 'RegionId', 'DisplayName', 'ActorClass', 'ExtractionId')}
-        if row['Type'] not in ('Visit', 'Kill', 'Extract') or (row['RegionId'] and row['RegionId'] not in regions):
+        if row['Type'] not in ('Visit', 'Kill', 'Extract', 'Interact') or (row['RegionId'] and row['RegionId'] not in regions):
             raise ValueError('Unknown target type/region: ' + name)
         if row['Type'] == 'Kill':
             cls = unreal.load_class(None, row['ActorClass']) if row['ActorClass'] else None
@@ -69,6 +69,10 @@ def main(source='runtime', dry_run=False):
                     raise ValueError('Placed extraction ID mismatch: ' + name)
             elif not isinstance(actor, unreal.PDQuestVisitPoint) or str(actor.get_editor_property('TargetId')) != name:
                 raise ValueError('Placed visit TargetId mismatch: ' + name)
+        elif row['Type'] == 'Interact':
+            actor = unreal.load_object(None, raw['ActorPath']) if raw.get('ActorPath') else None
+            if not isinstance(actor, unreal.PDCaveChargePoint) or str(actor.get_editor_property('TargetId')) != name:
+                raise ValueError('Placed charge point TargetId mismatch: ' + name)
         targets[name] = row
     rows = json.loads((PM / 'ServiceQuests.json').read_text(encoding='utf-8-sig'))
     if source == 'plan':
@@ -100,7 +104,7 @@ def main(source='runtime', dry_run=False):
     strings = {r['Key']: r['SourceString'] for r in read(STRINGS)}
     allowed = {'Name', 'NpcId', 'TitleKey', 'AcceptLineKey', 'CompleteLineKey', 'Artwork', 'BriefingKey', 'RecordTextKey',
                'RegionId', 'DisplayOrder', 'Objectives', 'RewardMoney', 'GoalUnlockRegions', 'Prerequisites',
-               'Materials', 'Rewards', 'UnlockItems', 'UnlockServices', 'UnlockRegions', 'bAutoAccept'}
+               'Materials', 'AcceptItems', 'Rewards', 'UnlockItems', 'UnlockServices', 'UnlockRegions', 'bAutoAccept'}
     compiled = []
     for raw in rows:
         row = dict(raw)

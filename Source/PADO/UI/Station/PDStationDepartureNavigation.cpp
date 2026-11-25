@@ -40,43 +40,51 @@ namespace
 	}
 }
 
-bool UPDUISubsystem::OpenStationLoadoutReview(UPDStationPrepWidget& Source, bool bReadyStep)
+bool UPDUISubsystem::OpenStationLoadoutReview(UPDStationPrepWidget* Source, bool bReadyStep)
 {
 	auto* Station = FindOrCreateViewModel<UPDStationViewModel>();
-	if (!IsInStation() || !Station || !Station->CanToggleReady() || Station->IsSelectionPending()) return false;
-	const FName ReturnRegion = Source.GetDeparturePreviewRegion();
+	if (!IsInStation() || !Station || !(bReadyStep ? Station->CanReviewLoadout() : Station->CanToggleReady())) return false;
+	const FName ReturnRegion = Source ? Source->GetDeparturePreviewRegion() : NAME_None;
+	const FName ReviewedRegion = Station->GetSelectedRegionId();
 	const TWeakObjectPtr<UWorld> OriginalWorld(GetWorld());
-	const TWeakObjectPtr<APDPlayerController> OriginalController(Cast<APDPlayerController>(Source.GetOwningPlayer()));
-	auto* SourceLayer = PrimaryLayout ? PrimaryLayout->GetLayerStack(EPDUILayer::Menu) : nullptr;
-	AfterDepartureLayerCloses(*this, SourceLayer, &Source, [this, OriginalWorld, OriginalController, ReturnRegion, bReadyStep]
+	auto* OwningPlayer = Source ? Source->GetOwningPlayer() : PrimaryLayout ? PrimaryLayout->GetOwningPlayer() : nullptr;
+	const TWeakObjectPtr<APDPlayerController> OriginalController(Cast<APDPlayerController>(OwningPlayer));
+	const auto OpenReview = [this, OriginalWorld, OriginalController, ReturnRegion, ReviewedRegion, bReadyStep, bReturnToPicker = Source != nullptr]()
 	{
-		if (OriginalWorld.Get() != GetWorld() || !IsInStation()) { UE_LOG(LogPDUI, Warning, TEXT("Departure handoff world changed or station closed")); return; }
-		if (IsWindowOpen()) { UE_LOG(LogPDUI, Warning, TEXT("Departure handoff interrupted by an open menu")); return; }
+		if (OriginalWorld.Get() != GetWorld() || !IsInStation() || IsWindowOpen()) return false;
+		auto* Model = FindOrCreateViewModel<UPDStationViewModel>();
+		if (!Model || !(bReadyStep ? Model->CanReviewLoadout() : Model->CanToggleReady())) return false;
 		auto* Controller = OriginalController.Get();
-		if (!Controller || Controller->GetWorld() != GetWorld()) { UE_LOG(LogPDUI, Warning, TEXT("Departure handoff has no current owning controller")); return; }
+		if (!Controller || Controller->GetWorld() != GetWorld()) return false;
 		// Keep the controller's ordinary inventory lifecycle, including its stash endpoint.
 		Controller->RequestToggleInventory();
 		const auto* Layer = PrimaryLayout ? PrimaryLayout->GetLayerStack(EPDUILayer::GameMenu) : nullptr;
 		// AddWidget returns before the new screen becomes active. The ordinary
 		// controller already remembers it; initialize the newly added stack entry.
 		auto* Inventory = Layer && !Layer->GetWidgetList().IsEmpty() ? Cast<UPDInventoryScreenWidget>(Layer->GetWidgetList().Last()) : nullptr;
-		auto* Model = FindOrCreateViewModel<UPDStationViewModel>();
-		if (!Inventory || !Model) { UE_LOG(LogPDUI, Warning, TEXT("Departure handoff did not create the inventory screen")); return; }
+		if (!Inventory) { UE_LOG(LogPDUI, Warning, TEXT("Departure handoff did not create the inventory screen")); return false; }
 		UE_LOG(LogPDUI, Display, TEXT("Departure handoff opened inventory. ReadyStep=%d"), bReadyStep);
 		const TWeakObjectPtr<UPDInventoryScreenWidget> WeakInventory(Inventory);
 		const TWeakObjectPtr<UPDStationViewModel> WeakModel(Model);
 		const TSharedRef<bool> Submitted = MakeShared<bool>(false);
-		const auto Update = [WeakInventory, WeakModel]
+		const auto Update = [WeakInventory, WeakModel, ReviewedRegion]
 		{
 			auto* Screen = WeakInventory.Get(); const auto* VM = WeakModel.Get();
 			if (!Screen || !VM) return;
-			const bool bAllowed = VM->IsLocalHost() ? VM->CanRequestHostDeparture() : VM->CanToggleReady();
-			Screen->SetDepartureReviewAction(INVTEXT("준비"), bAllowed, VM->GetNoticeText());
+			const bool bAllowed = VM->CanReviewLoadout() && (!VM->IsLocalHost() || VM->CanRequestHostDeparture());
+			FText Reason = VM->GetNoticeText();
+			if (const auto* Region = VM->GetSelectedRegion(); Reason.IsEmpty() && Region)
+			{
+				if (!Region->bAvailable) Reason = Region->UnavailableReason;
+				else if (Region->Id != ReviewedRegion)
+					Reason = FText::Format(INVTEXT("변경된 목적지 · {0}"), Region->Name);
+			}
+			Screen->SetDepartureReviewAction(INVTEXT("준비"), bAllowed, Reason);
 		};
 		if (bReadyStep) Inventory->ConfigureDepartureReview(FSimpleDelegate::CreateWeakLambda(this, [WeakInventory, WeakModel, Submitted]
 		{
 			auto* Screen = WeakInventory.Get(); auto* VM = WeakModel.Get();
-			if (!Screen || !VM || !(VM->IsLocalHost() ? VM->CanRequestHostDeparture() : VM->CanToggleReady())) return;
+			if (!Screen || !VM || !VM->CanReviewLoadout() || (VM->IsLocalHost() && !VM->CanRequestHostDeparture())) return;
 			*Submitted = true;
 			// Close the ordinary inventory/stash before asking the existing station API to ready/start.
 			Screen->DeactivateWidget();
@@ -84,7 +92,7 @@ bool UPDUISubsystem::OpenStationLoadoutReview(UPDStationPrepWidget& Source, bool
 		}));
 		Model->OnStationViewChanged.AddWeakLambda(Inventory, Update);
 		Update();
-		Inventory->OnDeactivated().AddWeakLambda(this, [this, WeakInventory, WeakModel, Submitted, OriginalWorld, ReturnRegion]
+		Inventory->OnDeactivated().AddWeakLambda(this, [this, WeakInventory, WeakModel, Submitted, OriginalWorld, ReturnRegion, bReturnToPicker]
 		{
 			// The pooled screen can be reopened. Unbind once, after copying all return
 			// state out of the current callback's storage.
@@ -94,9 +102,10 @@ bool UPDUISubsystem::OpenStationLoadoutReview(UPDStationPrepWidget& Source, bool
 			const bool bWasSubmitted = *Submitted;
 			const auto ReturnWorld = OriginalWorld;
 			const FName Region = ReturnRegion;
+			const bool bReopenPicker = bReturnToPicker;
 			if (Model) Model->OnStationViewChanged.RemoveAll(Screen);
 			if (Screen) Screen->OnDeactivated().RemoveAll(UI);
-			if (bWasSubmitted || ReturnWorld.Get() != UI->GetWorld()) return;
+			if (!bReopenPicker || bWasSubmitted || ReturnWorld.Get() != UI->GetWorld()) return;
 			auto* Stack = UI->PrimaryLayout ? UI->PrimaryLayout->GetLayerStack(EPDUILayer::GameMenu) : nullptr;
 			AfterDepartureLayerCloses(*UI, Stack, Screen, [UI, ReturnWorld, Region]
 			{
@@ -105,7 +114,12 @@ bool UPDUISubsystem::OpenStationLoadoutReview(UPDStationPrepWidget& Source, bool
 				if (auto* Screen = Stack && !Stack->GetWidgetList().IsEmpty() ? Cast<UPDStationPrepWidget>(Stack->GetWidgetList().Last()) : nullptr) Screen->PreviewDepartureRegion(Region);
 			});
 		});
-	});
-	Source.DeactivateWidget();
+		return true;
+	};
+	if (!Source) return OpenReview();
+
+	auto* SourceLayer = PrimaryLayout ? PrimaryLayout->GetLayerStack(EPDUILayer::Menu) : nullptr;
+	AfterDepartureLayerCloses(*this, SourceLayer, Source, [OpenReview] { OpenReview(); });
+	Source->DeactivateWidget();
 	return true;
 }

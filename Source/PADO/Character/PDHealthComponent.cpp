@@ -5,9 +5,12 @@
 #include "Camera/PlayerCameraManager.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/GameplayMessageSubsystem.h"
+#include "GameFramework/PlayerState.h"
+#include "GameplayEffect.h"
 #include "Net/UnrealNetwork.h"
 #include "PADO/AbilitySystem/Attribute/PDHealthAttributeSet.h"
 #include "PADO/AbilitySystem/Rules/PDCampRules.h"
@@ -23,6 +26,7 @@
 #include "PADO/Core/PDCollisionChannels.h"
 #include "PADO/Item/Component/PDHeldItemComponent.h"
 #include "Settings/PDGameUserSettings.h"
+#include "UI/PDUISubsystem.h"
 #include "TimerManager.h"
 #include "Animation/AnimSequence.h"
 #include "Engine/SkeletalMesh.h"
@@ -42,6 +46,32 @@ namespace PDHealth
 	const FLinearColor DamageFlashColor(1.0f, 0.0f, 0.0f);
 	constexpr float DamageFlashStartAlpha = 0.3f;
 	constexpr float DamageFlashSeconds = 0.35f;
+
+	FVector GetDamageDirection(const AActor& Victim, const FPDDamageEvent& Event)
+	{
+		const auto FromLocation = [&Victim](const FVector& Origin)
+		{
+			return Origin.ContainsNaN() ? FVector::ZeroVector : (Origin - Victim.GetActorLocation()).GetSafeNormal2D();
+		};
+		const auto FromActor = [&Victim, &FromLocation](const AActor* Source)
+		{
+			if (const auto* State = Cast<APlayerState>(Source)) Source = State->GetPawn();
+			else if (const auto* Controller = Cast<AController>(Source)) Source = Controller->GetPawn();
+			return IsValid(Source) && Source != &Victim ? FromLocation(Source->GetActorLocation()) : FVector::ZeroVector;
+		};
+
+		// 폭발은 피해를 적용하는 투사체가 곧 폭발 중심이다.
+		if (Event.IsExplosion()) return FromActor(Event.EffectCauser);
+
+		const FHitResult* Hit = Event.EffectSpec.GetEffectContext().GetHitResult();
+		if (Hit && Hit->bBlockingHit && !Hit->TraceStart.Equals(Hit->TraceEnd))
+		{
+			const FVector Direction = FromLocation(Hit->TraceStart);
+			if (!Direction.IsNearlyZero()) return Direction;
+		}
+		const FVector AttackerDirection = FromActor(Event.Instigator);
+		return AttackerDirection.IsNearlyZero() ? FromActor(Event.EffectCauser) : AttackerDirection;
+	}
 }
 
 UPDHealthComponent::UPDHealthComponent()
@@ -252,15 +282,41 @@ void UPDHealthComponent::HandleDamaged(const FPDDamageEvent& Event)
 
 	// 같은 프레임에 먼저 들어온 약한 피해(도트 틱 등)가 뒤따른 공격의 흔들림을 지우지 않게 한다.
 	const float ShakeScale = Event.GetHitShakeScale();
-	if (LastDamageNoticeFrame != GFrameCounter || ShakeScale > LastNoticeShakeScale)
+	const bool bNewFrame = LastDamageNoticeFrame != GFrameCounter;
+	const bool bPlayCameraFeedback = bNewFrame || ShakeScale > LastNoticeShakeScale;
+	if (bNewFrame)
 	{
 		LastDamageNoticeFrame = GFrameCounter;
+		LastNoticeDirectionMask = 0;
+	}
+	if (bPlayCameraFeedback)
+	{
 		LastNoticeShakeScale = ShakeScale;
-		ClientNotifyDamageTaken(ShakeScale);
+	}
+
+	FVector Direction = FVector::ZeroVector;
+	bool bNewDirection = false;
+	const APawn* Pawn = Cast<APawn>(Owner);
+	if (LifeState.State == EPDLifeState::Alive && Pawn && Cast<APlayerController>(Pawn->GetController()))
+	{
+		Direction = PDHealth::GetDamageDirection(*Owner, Event);
+		if (!Direction.IsNearlyZero())
+		{
+			// 같은 쪽에서 한 프레임에 들어온 산탄은 묶고, 여러 방향에서 맞으면 각각 알린다.
+			const int32 Sector = FMath::RoundToInt(FMath::Atan2(Direction.Y, Direction.X) * (4.0 / UE_PI));
+			const uint8 Mask = 1u << ((Sector + 4) % 8);
+			bNewDirection = (LastNoticeDirectionMask & Mask) == 0;
+			LastNoticeDirectionMask |= Mask;
+		}
+	}
+	if (bPlayCameraFeedback || bNewDirection)
+	{
+		ClientNotifyDamageTaken(ShakeScale, Direction, bPlayCameraFeedback);
 	}
 }
 
-void UPDHealthComponent::ClientNotifyDamageTaken_Implementation(float ShakeScale)
+void UPDHealthComponent::ClientNotifyDamageTaken_Implementation(
+	float ShakeScale, FVector_NetQuantizeNormal WorldDirection, bool bPlayCameraFeedback)
 {
 	// 화면은 이 몸을 조종하는 로컬 플레이어에게만 있다. 서버에서 실행되는 AI 몸은 여기서 끝난다.
 	const APawn* Pawn = Cast<APawn>(GetOwner());
@@ -270,17 +326,34 @@ void UPDHealthComponent::ClientNotifyDamageTaken_Implementation(float ShakeScale
 		return;
 	}
 
-	// 시험용 표시다. 진짜 연출로 바꿀 때 이 호출만 바꾼다.
-	Controller->PlayerCameraManager->StartCameraFade(
-		PDHealth::DamageFlashStartAlpha,
-		0.0f,
-		PDHealth::DamageFlashSeconds,
-		PDHealth::DamageFlashColor);
+	bool bDirectionShown = false;
+	if (!WorldDirection.IsNearlyZero() && Controller->GetPawn() == Pawn)
+	{
+		if (const ULocalPlayer* Player = Controller->GetLocalPlayer())
+		{
+			if (UPDUISubsystem* UI = Player->GetSubsystem<UPDUISubsystem>())
+			{
+				bDirectionShown = UI->NotifyDamageDirection(FVector2D(WorldDirection.X, WorldDirection.Y));
+			}
+		}
+	}
+	APlayerCameraManager* Camera = Controller->PlayerCameraManager;
+	if (bDirectionShown && Camera->bEnableFading && Camera->FadeColor == PDHealth::DamageFlashColor &&
+		Camera->FadeAlpha == FVector2D(PDHealth::DamageFlashStartAlpha, 0.0f))
+	{
+		// 같은 프레임에 방향 없는 피해가 먼저 도착했을 때 시작된 피격 플래시를 정리한다.
+		Camera->StopCameraFade();
+	}
+	if (!bPlayCameraFeedback) return;
+	if (!bDirectionShown)
+	{
+		Camera->StartCameraFade(PDHealth::DamageFlashStartAlpha, 0.0f, PDHealth::DamageFlashSeconds, PDHealth::DamageFlashColor);
+	}
 
 	if (ShakeScale > 0.0f && DamageCameraShake)
 	{
 		const UPDGameUserSettings* Settings = UPDGameUserSettings::Get();
-		Controller->PlayerCameraManager->StartCameraShake(
+		Camera->StartCameraShake(
 			DamageCameraShake,
 			ShakeScale * (Settings ? Settings->GetCameraShakeScale() : 1.0f));
 	}

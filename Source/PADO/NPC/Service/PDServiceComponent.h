@@ -16,6 +16,7 @@ DECLARE_MULTICAST_DELEGATE(FPDServiceRuntimeChanged);
 /** Server-local hand-off of a committed value copy to core. Not a file-save event. */
 DECLARE_MULTICAST_DELEGATE_OneParam(FPDServiceProgressCommitted, const FPDServiceCommittedSnapshot&);
 class UPDServiceComponent;
+class APDServiceNPC;
 struct FPDQuestEvaluation;
 enum class EPDQuestBlockReason : uint8;
 /** Server-local: HasUnlockedRegion answers may have changed for this player. Re-query; no added/removed list. */
@@ -32,6 +33,8 @@ public:
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	const FPDServiceRuntimeState& GetRuntimeState() const { return RuntimeState; }
 	const UDataTable* GetServiceItems() const;
+	bool IsServiceItemUnlocked(const FPDServiceItemData& Item) const;
+	bool IsQuestInProgress(FName QuestId) const;
 	const UDataTable* GetServiceQuests() const { return ServiceQuests.LoadSynchronous(); }
 	const UDataTable* GetServiceResearch() const { return ServiceResearch.LoadSynchronous(); }
 	const UDataTable* GetQuestTargets() const { return QuestTargets.LoadSynchronous(); }
@@ -40,10 +43,13 @@ public:
 	FPDQuestEvaluation EvaluateQuest(FName QuestId) const;
 	/** Shared interaction gate used by submission, server transport and presentation invalidation. */
 	EPDQuestBlockReason GetServiceAvailability(FName NpcId) const;
+	const APDServiceNPC* FindInventorySaleVendor() const;
 	/** Server-only entry points; no client RPC or UI owns objective progress. */
 	void BeginQuestRaid(const FGuid& RaidId);
 	void ResolveQuestRaid(const FGuid& RaidId, bool bExtracted, FName RegionId);
 	void RecordQuestVisit(FName TargetId, const FGuid& RaidId);
+	/** Only the owner of a field action can record it after validating and applying the interaction. */
+	void RecordQuestInteraction(FName TargetId, const FGuid& RaidId);
 	void RecordQuestKill(const AActor& Enemy, const FGuid& RaidId, const FGuid& EventId);
 	void RefreshQuestGoals(bool bCommit = true);
 	/** Any `|` group whose requirements are all met. Unknown quest IDs and empty groups are never met. */
@@ -128,6 +134,7 @@ private:
 	EPDServiceRestoreCode ValidateProgress(const FPDServiceProgressData& Progress, FString& OutError) const;
 	FPDServiceProgressData MakeProgressData() const;
 	bool AllowsServiceByPersistence() const { return !bPersistenceBound || bProgressRestored; }
+	EPDQuestBlockReason GetServiceAvailability(FName NpcId, const APDServiceNPC* NPC) const;
 	/** Regions HasUnlockedRegion answers true for. */
 	TArray<FName> GetEffectiveUnlockedRegions() const;
 	/** Broadcasts OnUnlockedRegionsChanged when the effective set differs from Before (order ignored). */

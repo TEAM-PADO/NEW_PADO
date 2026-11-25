@@ -5,9 +5,15 @@
 #include "GameFramework/PlayerState.h"
 #include "TimerManager.h"
 
+bool UPDStationViewModel::CanReviewLoadout() const
+{
+	const auto* Region = GetSelectedRegion();
+	return CanToggleReady() && !IsLocalReady() && !IsExitVoteActive() && Region && Region->bAvailable;
+}
+
 bool UPDStationViewModel::CanRequestHostDeparture() const
 {
-	const auto* Region=Regions.FindByPredicate([this](const auto& Entry){return Entry.Id==SelectedRegionId;});
+	const auto* Region = GetSelectedRegion();
 	return StationState.IsValid() && CanToggleReady() && bLocalHost && !IsExitVoteActive() && !bDepartureWaiting
 		&& BoundController.IsValid() && BoundController->IsLocalController() && Region && Region->bAvailable;
 }

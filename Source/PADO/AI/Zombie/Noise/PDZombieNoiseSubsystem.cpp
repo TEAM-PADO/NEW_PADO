@@ -91,6 +91,12 @@ void UPDZombieNoiseSubsystem::Deinitialize()
 void UPDZombieNoiseSubsystem::RegisterZone(APDZombieNoiseZone& Zone)
 {
 	Zones.FindOrAdd(&Zone);
+	if (!HasServerAuthority()) return;
+	// 성능: 생성 포인트의 좀비 클래스를 레이드 시작(구역 등록) 때 비동기로 미리 불러 둔다. 첫 소음 생성에서 BP를 동기로 불러오며 멈칫하지 않게 한다.
+	for (APDZombieSpawnPoint* Point : Zone.GetSpawnPoints())
+	{
+		if (IsValid(Point)) Point->PreloadZombieClass();
+	}
 }
 
 void UPDZombieNoiseSubsystem::UnregisterZone(APDZombieNoiseZone& Zone)
@@ -133,6 +139,8 @@ void UPDZombieNoiseSubsystem::ReceiveNoise(const FPDNoiseMessage& Message)
 			State.NextBlockedLogTime = 0.0f;
 			return;
 		}
+		// 성능: 막혔으면(보이는 포인트·길 없음 등) 구역 설정 시간 동안 다시 시도하지 않는다. 시도마다 포인트·옆자리별 길 찾기를 바로 한다.
+		State.NextSpawnCheckTime = Now + FMath::Max(0.25f, Zone->GetBlockedSpawnRetrySeconds());
 	}
 	// 조건(재사용 대기·예산·유효 포인트)이 부족하면 점수를 그대로 두고, 2초마다 줄어드는 규칙만 계속된다.
 	// 사격마다 남기지 않고 감소 간격마다 한 번 이유를 남긴다.
@@ -284,7 +292,8 @@ int32 UPDZombieNoiseSubsystem::TrySpawn(const APDZombieNoiseZone& Zone, const FV
 	int32 Spawned = 0;
 	TArray<FString> UsedPoints;
 	// 자리가 막히면(먼저 나온 개체·플레이어가 서 있음) 같은 포인트의 옆자리, 그다음 가까운 다른 유효 포인트 순으로 빈 자리를 찾는다.
-	// 옆자리도 거리·시야·경로 검사를 그대로 거친다. 겹치는 자리에는 만들지 않는다(벽 속으로 밀려 나오는 것 방지).
+	// 옆자리도 거리·시야·경로 검사를 그대로 거친다. 파견과 같이 조금 겹치면(바닥에 놓인 포인트 등) 가까운 빈 곳으로 옮겨 만들고,
+	// 옮길 곳이 없을 만큼 막혔으면 만들지 않는다.
 	for (const APDZombieSpawnPoint* Point : Points)
 	{
 		int32 SpawnedHere = 0;
@@ -293,7 +302,7 @@ int32 UPDZombieNoiseSubsystem::TrySpawn(const APDZombieNoiseZone& Zone, const FV
 			const FVector Location = PDZombieNoiseRules::GetSlotLocation(Point->GetActorLocation(), Point->GetActorRightVector(), Slot);
 			if (Slot > 0 && !IsSpawnPointUsable(*Point, Location, NoiseLocation, nullptr)) continue;
 			FActorSpawnParameters Params;
-			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::DontSpawnIfColliding;
+			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButDontSpawnIfColliding;
 			APDZombie* Zombie = GetWorld()->SpawnActor<APDZombie>(Point->GetZombieClass(), Location, Point->GetActorRotation(), Params);
 			if (!Zombie) continue;
 			// 생성 개체는 출발 포인트로 돌아가면 사라지고, 먼저 소음이 난 곳을 조사한다.

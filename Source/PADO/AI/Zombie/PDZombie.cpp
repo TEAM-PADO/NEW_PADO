@@ -10,7 +10,9 @@
 #include "PADO/AbilitySystem/Attribute/PDHealthAttributeSet.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "PADO/AbilitySystem/Effect/PDGE_Damage.h"
+#include "PADO/AI/Raider/PDRaiderTerritoryController.h"
 #include "PADO/Character/PDHealthComponent.h"
+#include "PADO/Item/Component/PDHeldItemComponent.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimSequence.h"
@@ -20,6 +22,7 @@
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/World.h"
+#include "Engine/OverlapResult.h"
 #include "EngineUtils.h"
 #include "HAL/IConsoleManager.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -37,18 +40,6 @@ namespace PDZombieAnimationRules
 	constexpr float OffscreenCheckInterval = 0.5f;
 }
 
-namespace PDZombieVoiceRules
-{
-	/** 하울링은 발견 순간 바로 들려야 해서 딸깍 소리만 막을 만큼 짧게 키운다. */
-	constexpr float AlertFadeInSeconds = 0.1f;
-}
-
-namespace PDZombieAttackRules
-{
-	/** 반복 공격 동작을 한 번 휘두른 뒤 평소 자세로 섞어 돌아가는 시간. */
-	constexpr float MontageEndBlendSeconds = 0.3f;
-}
-
 namespace PDZombieThrowRules
 {
 	/** 시야 검사 및 손이 없는 모델의 발사 기준점. */
@@ -56,8 +47,6 @@ namespace PDZombieThrowRules
 	constexpr float OriginHeightScale = 0.6f;
 	const FName HandBones[] = {TEXT("hand_l"), TEXT("hand_r")};
 	const FName PalmEndBones[] = {TEXT("middle_01_l"), TEXT("middle_01_r")};
-	/** 던지기 준비 초반에 회전 동작으로 돌아서는 시간의 하한(동작을 너무 빨리 돌리지 않게). */
-	constexpr float MinTurnSeconds = 0.3f;
 }
 
 // 좀비 시체는 열 수 없다(아이템 없음): 공통 시체 컴포넌트 자리를 상호작용하지 않는 좀비용으로 바꾼다.
@@ -75,6 +64,7 @@ APDZombie::APDZombie(const FObjectInitializer& ObjectInitializer)
 	Movement->bOrientRotationToMovement = true;
 	Movement->bUseControllerDesiredRotation = false;
 	// 몸이 이동 방향을 늦게 따라가면 옆·뒤로 미끄러지듯 걷는다(400에서 확인). 회전은 빠르게 두고 기울기로 자연스럽게 보인다.
+	// 실제 값은 밸런스 데이터 '이동 중 회전 속도'(ApplyWalkSpeed). 여기는 데이터를 읽기 전 기본값.
 	Movement->RotationRate = FRotator(0.0f, 540.0f, 0.0f);
 	// 경로 이동에도 가속·감속을 써서 추적(400)과 배회(60) 속도가 약 0.4초에 걸쳐 바뀌게 한다. 이동 동작도 함께 자연스럽게 섞인다.
 	// 감속은 마찰 없이 일정하게 해 속도가 갑자기 꺾이지 않게 한다. 공격 중에는 AttackBrakingDeceleration으로 줄이고, 후딜에 관성처럼 밀리며 선다.
@@ -108,6 +98,12 @@ APDZombie::APDZombie(const FObjectInitializer& ObjectInitializer)
 void APDZombie::BeginPlay()
 {
 	if (HomeLocation.IsZero()) HomeLocation = GetActorLocation();
+	// 좀비는 아이템을 들지 않는다. 공통 손 아이템 컴포넌트가 사람 모델의 손 소켓(HandItem)을 찾지 못해 BeginPlay에서 경고를 남기지 않도록
+	// 컴포넌트의 BeginPlay(Super 안) 전에 좀비 몸의 오른손 뼈를 알려 준다. 뼈가 없는 모델이면 그대로 둔다(경고만 남음).
+	if (UPDHeldItemComponent* HeldItems = GetHeldItemComponent())
+	{
+		HeldItems->ConfigureAttachment(GetMesh(), PDZombieThrowRules::HandBones[1]);
+	}
 	Super::BeginPlay();
 	if (UPDHealthComponent* Health = GetHealthComponent())
 	{
@@ -134,16 +130,20 @@ void APDZombie::BeginPlay()
 	}
 	// 화면 밖 좀비도 가까우면 이동 애니메이션의 발소리 알림이 나도록 자세 갱신을 하고(뼈 갱신은 건너뜀),
 	// 멀면 몽타주만 갱신한다(좀비 밸런스 데이터 '화면 밖 애니메이션 갱신 거리'). 소리를 내지 않는 전용 서버는 항상 몽타주만(생성자 기본값).
-	if (GetNetMode() != NM_DedicatedServer)
+	// 이미 죽은 채 들어온 시체(늦은 접속 등)는 위에서 사망 처리를 마쳤으므로 반복 확인을 시작하지 않는다(사망하면 HandleLifeStateChanged가 멈춤).
+	if (GetNetMode() != NM_DedicatedServer && IsAlive())
 	{
 		UpdateOffscreenAnimation();
 		GetWorldTimerManager().SetTimer(OffscreenAnimationTimer, this, &ThisClass::UpdateOffscreenAnimation,
 			PDZombieAnimationRules::OffscreenCheckInterval, true, FMath::FRandRange(0.0f, PDZombieAnimationRules::OffscreenCheckInterval));
+		// 동시 재생 제한에 밀려 시작하지 못한 목소리는 종료 알림이 없어 다시 예약되지 않으므로 가끔 확인한다(좀비마다 시점을 흩뜨림).
+		if (VoiceRetrySeconds > 0.0f)
+		{
+			GetWorldTimerManager().SetTimer(VoiceRetryTimer, this, &ThisClass::RetryVoice, VoiceRetrySeconds, true,
+				FMath::FRandRange(0.0f, VoiceRetrySeconds));
+		}
 	}
-	// 가까운 몇 마리만 목소리를 내고 넘치면 먼 것부터 끈다(동시 재생 제한 에셋).
-	if (VoiceConcurrency) VoiceAudio->ConcurrencySet.Add(VoiceConcurrency);
-	VoiceAudio->SetVolumeMultiplier(VoiceVolume);
-	VoiceAudio->OnAudioFinished.AddDynamic(this, &ThisClass::HandleVoiceFinished);
+	EnsureVoiceSetup();
 	UpdateVoice();
 }
 
@@ -165,6 +165,17 @@ void APDZombie::Tick(float DeltaSeconds)
 	{
 		const FVector ToTarget = (AttackTarget->GetActorLocation() - GetActorLocation()).GetSafeNormal2D();
 		if (!ToTarget.IsNearlyZero()) Facing = ToTarget;
+	}
+	// 걸으며 던질 때: 준비 중엔 가는 방향에서 표적 쪽으로 정해진 각도까지만 돌고(나머지는 애님이 가슴을 돌림), 후딜엔 다시 가는 방향을 본다.
+	// 다 멈췄으면 서서 던질 때와 같다.
+	const FVector Move = GetVelocity().GetSafeNormal2D();
+	if (IsThrowingWhileMoving() && !Move.IsNearlyZero() &&
+		GetVelocity().SizeSquared2D() >= FMath::Square(GetStats().ThrowWhileMovingMinSpeed * 0.5f))
+	{
+		const float MoveYaw = Move.Rotation().Yaw;
+		const float Yaw = AttackState.Phase == EPDZombieAttackPhase::Windup
+			? ComputeWalkingThrowYaw(MoveYaw, Facing.Rotation().Yaw, GetStats().ThrowMaxStrafeDegrees) : MoveYaw;
+		Facing = FRotator(0.0f, Yaw, 0.0f).Vector();
 	}
 	const FRotator Current = GetActorRotation();
 	const FRotator Target(0.0f, Facing.Rotation().Yaw, 0.0f);
@@ -191,6 +202,8 @@ void APDZombie::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	}
 	GetWorldTimerManager().ClearTimer(AttackTimer);
 	GetWorldTimerManager().ClearTimer(VoiceTimer);
+	GetWorldTimerManager().ClearTimer(VoiceRetryTimer);
+	GetWorldTimerManager().ClearTimer(OffscreenAnimationTimer);
 	if (UPDZombieSubsystem* Zombies = UPDZombieSubsystem::Get(this)) Zombies->Unregister(*this);
 	Super::EndPlay(EndPlayReason);
 }
@@ -234,13 +247,12 @@ bool APDZombie::TurnInPlaceStep(const FVector& Direction, const float DeltaSecon
 {
 	const FVector Flat = Direction.GetSafeNormal2D();
 	if (!HasAuthority() || Flat.IsNearlyZero()) return true;
-	constexpr float FacingTolerance = 3.0f;
 	const FRotator Target(0.0f, Flat.Rotation().Yaw, 0.0f);
-	if (GetYawDeltaTo(Flat) > FacingTolerance)
+	if (GetYawDeltaTo(Flat) > GetStats().TurnInPlaceFacingTolerance)
 	{
 		SetActorRotation(FMath::RInterpConstantTo(GetActorRotation(), Target, DeltaSeconds, GetStats().TurnInPlaceDegreesPerSecond));
 	}
-	return GetYawDeltaTo(Flat) <= FacingTolerance;
+	return GetYawDeltaTo(Flat) <= GetStats().TurnInPlaceFacingTolerance;
 }
 
 namespace PDZombieTurnRules
@@ -272,47 +284,62 @@ int32 APDZombie::PickTurnAnim(const TArray<float>& ClipAngles, const float Delta
 	return Best;
 }
 
-const TArray<APDZombie::FTurnClip>& APDZombie::GetTurnClips()
+const TArray<TSharedRef<const APDZombie::FTurnClip>>& APDZombie::GetTurnClips()
 {
 	if (bTurnClipsCached) return TurnClips;
 	bTurnClipsCached = true;
-	TurnClips.SetNum(TurnAnims.Num());
-	for (int32 Index = 0; Index < TurnAnims.Num(); ++Index)
+	TurnClips.Reset(TurnAnims.Num());
+	for (const TObjectPtr<UAnimSequence>& Anim : TurnAnims) TurnClips.Add(GetSharedTurnClip(Anim.Get()));
+	return TurnClips;
+}
+
+TSharedRef<const APDZombie::FTurnClip> APDZombie::GetSharedTurnClip(const UAnimSequence* Anim)
+{
+	static const TSharedRef<const FTurnClip> Empty = MakeShared<FTurnClip>();
+	if (!IsValid(Anim)) return Empty;
+	// 성능: 결과는 동작 에셋에만 달려 있어 좀비마다 1/30초 간격으로 루트 모션을 다시 읽지 않고 프로세스에서 한 번만 읽는다(첫 회전 끊김 방지).
+	// 약한 키라 에셋을 다시 불러오면 새 에셋으로 다시 읽고, 사라진 에셋의 결과는 새로 읽을 때 지운다(게임 스레드에서만 쓴다).
+	static TMap<TWeakObjectPtr<const UAnimSequence>, TSharedRef<const FTurnClip>> Cache;
+	const TWeakObjectPtr<const UAnimSequence> Key(Anim);
+	if (const TSharedRef<const FTurnClip>* Found = Cache.Find(Key)) return *Found;
+	for (auto It = Cache.CreateIterator(); It; ++It)
 	{
-		const UAnimSequence* Anim = TurnAnims[Index];
-		FTurnClip& Clip = TurnClips[Index];
-		if (!IsValid(Anim)) continue;
-		// 180° 동작도 방향을 잃지 않게 짧은 구간의 회전을 이어 더한다.
-		const float Length = Anim->GetPlayLength();
-		const int32 Steps = FMath::Max(1, FMath::CeilToInt(Length / PDZombieTurnRules::SampleSeconds));
-		Clip.Yaw.Add(0.0f);
-		for (int32 Step = 1; Step <= Steps; ++Step)
+		if (!It.Key().IsValid()) It.RemoveCurrent();
+	}
+	const TSharedRef<FTurnClip> Shared = MakeShared<FTurnClip>();
+	FTurnClip& Clip = *Shared;
+	// 180° 동작도 방향을 잃지 않게 짧은 구간의 회전을 이어 더한다.
+	const float Length = Anim->GetPlayLength();
+	const int32 Steps = FMath::Max(1, FMath::CeilToInt(Length / PDZombieTurnRules::SampleSeconds));
+	Clip.Yaw.Add(0.0f);
+	for (int32 Step = 1; Step <= Steps; ++Step)
+	{
+		const double From = FMath::Min<double>(Length, (Step - 1) * PDZombieTurnRules::SampleSeconds);
+		const double To = FMath::Min<double>(Length, Step * PDZombieTurnRules::SampleSeconds);
+		const FTransform Delta = Anim->ExtractRootMotionFromRange(From, To, FAnimExtractContext());
+		Clip.Yaw.Add(Clip.Yaw.Last() + FRotator::NormalizeAxis(Delta.Rotator().Yaw));
+	}
+	Clip.Angle = Clip.Yaw.Last();
+	Clip.MostlyTurnedSeconds = Length;
+	Clip.TurnedSeconds = Length;
+	bool bMostly = false;
+	for (int32 Step = 0; Step < Clip.Yaw.Num() && !FMath::IsNearlyZero(Clip.Angle); ++Step)
+	{
+		const float Ratio = Clip.Yaw[Step] / Clip.Angle;
+		if (!bMostly && Ratio >= PDZombieTurnRules::MostlyTurnedRatio)
 		{
-			const double From = FMath::Min<double>(Length, (Step - 1) * PDZombieTurnRules::SampleSeconds);
-			const double To = FMath::Min<double>(Length, Step * PDZombieTurnRules::SampleSeconds);
-			const FTransform Delta = Anim->ExtractRootMotionFromRange(From, To, FAnimExtractContext());
-			Clip.Yaw.Add(Clip.Yaw.Last() + FRotator::NormalizeAxis(Delta.Rotator().Yaw));
+			bMostly = true;
+			Clip.MostlyTurnedSeconds = Step * PDZombieTurnRules::SampleSeconds;
 		}
-		Clip.Angle = Clip.Yaw.Last();
-		Clip.MostlyTurnedSeconds = Length;
-		Clip.TurnedSeconds = Length;
-		bool bMostly = false;
-		for (int32 Step = 0; Step < Clip.Yaw.Num() && !FMath::IsNearlyZero(Clip.Angle); ++Step)
+		if (Ratio >= PDZombieTurnRules::TurnedRatio)
 		{
-			const float Ratio = Clip.Yaw[Step] / Clip.Angle;
-			if (!bMostly && Ratio >= PDZombieTurnRules::MostlyTurnedRatio)
-			{
-				bMostly = true;
-				Clip.MostlyTurnedSeconds = Step * PDZombieTurnRules::SampleSeconds;
-			}
-			if (Ratio >= PDZombieTurnRules::TurnedRatio)
-			{
-				Clip.TurnedSeconds = Step * PDZombieTurnRules::SampleSeconds;
-				break;
-			}
+			Clip.TurnedSeconds = Step * PDZombieTurnRules::SampleSeconds;
+			break;
 		}
 	}
-	return TurnClips;
+	const TSharedRef<const FTurnClip> Result = Shared;
+	Cache.Add(Key, Result);
+	return Result;
 }
 
 bool APDZombie::StartTurn(const FVector& Direction, const float MaxSeconds)
@@ -321,14 +348,14 @@ bool APDZombie::StartTurn(const FVector& Direction, const float MaxSeconds)
 	if (!HasAuthority() || !IsAlive() || Flat.IsNearlyZero() || TurnAnims.IsEmpty()) return false;
 	const float DeltaYaw = FMath::FindDeltaAngleDegrees(GetActorRotation().Yaw, Flat.Rotation().Yaw);
 	if (FMath::Abs(DeltaYaw) < TurnAnimMinAngle) return false;
-	const TArray<FTurnClip>& Clips = GetTurnClips();
+	const TArray<TSharedRef<const FTurnClip>>& Clips = GetTurnClips();
 	TArray<float> Angles;
-	for (const FTurnClip& Clip : Clips) Angles.Add(Clip.Angle);
+	for (const TSharedRef<const FTurnClip>& Clip : Clips) Angles.Add(Clip->Angle);
 	const int32 Index = PickTurnAnim(Angles, DeltaYaw);
 	if (Index == INDEX_NONE) return false;
 	// 몸이 거의 다 도는 시각이 정한 시간 안에 오도록 필요한 만큼만 빠르게 재생한다.
 	const float Limit = MaxSeconds > 0.0f ? MaxSeconds : TurnAnimMaxSeconds;
-	const float PlayRate = FMath::Clamp(Clips[Index].MostlyTurnedSeconds / FMath::Max(0.05f, Limit), 1.0f, TurnAnimMaxPlayRate);
+	const float PlayRate = FMath::Clamp(Clips[Index]->MostlyTurnedSeconds / FMath::Max(0.05f, Limit), 1.0f, TurnAnimMaxPlayRate);
 	TurnState.bActive = true;
 	TurnState.AnimIndex = static_cast<uint8>(Index);
 	TurnState.StartYaw = GetActorRotation().Yaw;
@@ -343,13 +370,13 @@ bool APDZombie::StartTurn(const FVector& Direction, const float MaxSeconds)
 
 void APDZombie::TickTurn()
 {
-	const TArray<FTurnClip>& Clips = GetTurnClips();
-	if (!Clips.IsValidIndex(TurnState.AnimIndex) || FMath::IsNearlyZero(Clips[TurnState.AnimIndex].Angle))
+	const TArray<TSharedRef<const FTurnClip>>& Clips = GetTurnClips();
+	if (!Clips.IsValidIndex(TurnState.AnimIndex) || FMath::IsNearlyZero(Clips[TurnState.AnimIndex]->Angle))
 	{
 		CancelTurn();
 		return;
 	}
-	const FTurnClip& Clip = Clips[TurnState.AnimIndex];
+	const FTurnClip& Clip = *Clips[TurnState.AnimIndex];
 	const float ClipTime = FMath::Max(0.0f, GetServerTime() - TurnState.StartServerTime) * TurnState.PlayRate;
 	const float Position = ClipTime / PDZombieTurnRules::SampleSeconds;
 	const int32 Step = FMath::Clamp(FMath::FloorToInt(Position), 0, Clip.Yaw.Num() - 1);
@@ -465,8 +492,9 @@ void APDZombie::HandleStatsEdited(const UPDZombieStatsData& Edited)
 	{
 		const float OldMax = ASC->GetNumericAttribute(UPDHealthAttributeSet::GetMaxHealthAttribute());
 		const float Ratio = OldMax > 0.0f ? ASC->GetNumericAttribute(UPDHealthAttributeSet::GetHealthAttribute()) / OldMax : 1.0f;
-		ASC->SetNumericAttributeBase(UPDHealthAttributeSet::GetMaxHealthAttribute(), Edited.MaxHealth);
-		ASC->SetNumericAttributeBase(UPDHealthAttributeSet::GetHealthAttribute(), FMath::Max(1.0f, Edited.MaxHealth * Ratio));
+		const float MaxHealth = Edited.MaxHealth * GetStatsHealthMultiplier();
+		ASC->SetNumericAttributeBase(UPDHealthAttributeSet::GetMaxHealthAttribute(), MaxHealth);
+		ASC->SetNumericAttributeBase(UPDHealthAttributeSet::GetHealthAttribute(), FMath::Max(1.0f, MaxHealth * Ratio));
 	}
 	ApplyWalkSpeed();
 }
@@ -528,7 +556,8 @@ void APDZombie::EndAttackMontage()
 {
 	const FPDZombieAttackAnim* Anim = GetCurrentAttackAnim();
 	UAnimInstance* AnimInstance = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr;
-	if (Anim && AnimInstance) AnimInstance->Montage_Stop(PDZombieAttackRules::MontageEndBlendSeconds, Anim->Montage);
+	// 동작이 빈 항목이면 멈추지 않는다(Montage_Stop에 null을 주면 회전·들기 동작까지 모든 몽타주가 멈춘다).
+	if (Anim && IsValid(Anim->Montage) && AnimInstance) AnimInstance->Montage_Stop(GetStats().AttackEndBlendSeconds, Anim->Montage);
 }
 
 bool APDZombie::IsAtHome() const
@@ -560,9 +589,11 @@ void APDZombie::ApplyWalkSpeed()
 	float Speed = GetPaceSpeed();
 	if (IsAttacking())
 	{
-		Speed *= AttackState.bThrow ? 0.0f : GetStats().AttackMoveSpeedScale;
+		Speed *= AttackState.bThrow ? (AttackState.bWhileMoving ? GetStats().ThrowMoveSpeedScale : 0.0f) : GetStats().AttackMoveSpeedScale;
 	}
 	GetCharacterMovement()->MaxWalkSpeed = Speed * GetMoveSpeedScale();
+	// 이동 중 회전 속도도 데이터 값(밸런스 데이터를 PIE 중 고치면 HandleStatsEdited가 여기를 다시 부른다).
+	GetCharacterMovement()->RotationRate = FRotator(0.0f, GetStats().MoveTurnRateDegrees, 0.0f);
 }
 
 void APDZombie::SetVoiceAgitated(const bool bAgitated)
@@ -578,9 +609,21 @@ void APDZombie::OnRep_VoiceAgitated()
 	UpdateVoice();
 }
 
+void APDZombie::EnsureVoiceSetup()
+{
+	if (bVoiceSetUp || !VoiceAudio) return;
+	bVoiceSetUp = true;
+	// 가까운 몇 마리만 목소리를 내고 넘치면 먼 것부터 끈다(동시 재생 제한 에셋). 재생을 시작하기 전에 넣어야 적용된다.
+	if (VoiceConcurrency) VoiceAudio->ConcurrencySet.Add(VoiceConcurrency);
+	VoiceAudio->OnAudioFinished.AddUniqueDynamic(this, &ThisClass::HandleVoiceFinished);
+	VoiceAudio->SetVolumeMultiplier(VoiceVolume);
+}
+
 void APDZombie::UpdateVoice()
 {
 	if (GetNetMode() == NM_DedicatedServer || !VoiceAudio || !IsAlive()) return;
+	// 클라이언트는 복제된 흥분 상태가 BeginPlay보다 먼저 와 여기서 처음 소리를 낼 수 있다. 설정을 먼저 마친다.
+	EnsureVoiceSetup();
 	GetWorldTimerManager().ClearTimer(VoiceTimer);
 	USoundBase* Voice = bVoiceAgitated ? ChaseVoice.Get() : IdleVoice.Get();
 	const bool bPlaying = VoiceAudio->IsPlaying() && !bVoiceFadingOut;
@@ -601,7 +644,7 @@ void APDZombie::UpdateVoice()
 	if (!Voice) return;
 	VoiceAudio->SetSound(Voice);
 	VoiceAudio->SetVolumeMultiplier(bVoiceAgitated ? VoiceVolume : IdleVoiceVolume);
-	VoiceAudio->FadeIn(bVoiceAgitated ? PDZombieVoiceRules::AlertFadeInSeconds : VoiceIdleFadeInSeconds);
+	VoiceAudio->FadeIn(bVoiceAgitated ? VoiceAlertFadeInSeconds : VoiceIdleFadeInSeconds);
 }
 
 void APDZombie::HandleVoiceFinished()
@@ -619,10 +662,19 @@ void APDZombie::HandleVoiceFinished()
 	GetWorldTimerManager().SetTimer(VoiceTimer, this, &ThisClass::UpdateVoice, Delay, false);
 }
 
+void APDZombie::RetryVoice()
+{
+	// 재생 종료 알림은 시작하지 못한 소리(동시 재생 제한에 밀림)에는 오지 않아 다음 목소리 예약이 끊긴다. 조용히 남은 좀비만 다시 낸다.
+	if (!IsAlive() || !VoiceAudio || bVoiceFadingOut || GetWorldTimerManager().IsTimerActive(VoiceTimer) || VoiceAudio->IsPlaying()) return;
+	UpdateVoice();
+}
+
 void APDZombie::PlayDeathVoice()
 {
 	if (GetNetMode() == NM_DedicatedServer || !VoiceAudio) return;
+	EnsureVoiceSetup();
 	GetWorldTimerManager().ClearTimer(VoiceTimer);
+	GetWorldTimerManager().ClearTimer(VoiceRetryTimer);
 	bVoiceFadingOut = false;
 	VoiceAudio->Stop();
 	if (!DeathVoice) return;
@@ -643,9 +695,10 @@ float APDZombie::GetSurfaceDistance2D(const AActor* Other) const
 
 bool APDZombie::IsValidAttackTarget(const AActor* Target) const
 {
-	// 활동 가능한 플레이어만 공격을 시작한다. 빈사자에게는 시작하지 않아 소생할 틈을 둔다.
+	// 다운된 플레이어에게 새 공격을 시작하지 않아 소생할 틈을 둔다.
 	const APDCharacterBase* Character = Cast<APDCharacterBase>(Target);
-	return Character && Character != this && Character->IsPlayerControlled() && Character->IsAlive();
+	return Character && Character != this && Character->IsAlive()
+		&& (Character->IsPlayerControlled() || APDRaiderTerritoryController::IsRaiderPawn(Character));
 }
 
 bool APDZombie::HasClearLine(const AActor* Target) const
@@ -693,6 +746,7 @@ bool APDZombie::StartAttack(AActor* Target)
 	// 준비 동안 공격 태스크가 표적을 따라 걷게 하고, 몸은 Tick에서 표적 쪽으로 돈다. 판정 방향은 타격 순간 정한다.
 	AttackTarget = Target;
 	AttackState.bThrow = false;
+	AttackState.bWhileMoving = false;
 	AttackState.AnimIndex = static_cast<uint8>(PickAttackAnimIndex(AttackAnims.Num()));
 	// 팩 공격 동작이 대부분 왼손이라 반반 확률로 좌우를 뒤집는다(ABP Mirror 노드).
 	AttackState.bMirrored = FMath::RandBool();
@@ -724,6 +778,8 @@ void APDZombie::FinishWindup()
 		ApplyStrike();
 	}
 	SetAttackState(EPDZombieAttackPhase::Recovery, AttackState.LockedDirection);
+	// 후딜이 0이면 한 프레임에 준비 → 후딜 → 끝이 되어 클라이언트가 준비 → 끝(끊긴 공격)으로 받고 휘두르던 동작을 멈춘다. 최소 후딜을 둔다.
+	Recovery = FMath::Max(Recovery, MinAttackRecoverySeconds);
 	if (Recovery <= 0.0f)
 	{
 		FinishRecovery();
@@ -814,7 +870,7 @@ bool APDZombie::CanStartThrow(const AActor* Target) const
 	return GetWorld()->GetTimeSeconds() >= NextThrowTime && CanThrowAt(Target);
 }
 
-bool APDZombie::StartThrow(AActor* Target)
+bool APDZombie::StartThrow(AActor* Target, const bool bAllowWhileMoving)
 {
 	if (!CanStartThrow(Target)) return false;
 	FVector Direction = (Target->GetActorLocation() - GetActorLocation()).GetSafeNormal2D();
@@ -824,15 +880,34 @@ bool APDZombie::StartThrow(AActor* Target)
 	// The current throw montages swing left before mirroring. Alternate consecutive throws.
 	AttackState.bMirrored = AttackState.bThrow && !AttackState.bMirrored;
 	AttackState.bThrow = true;
+	// 걷던 중이면 멈추지도 제자리에서 돌지도 않는다. 추적 태스크가 이동을 이어 가고 속도만 줄인다(ApplyWalkSpeed).
+	AttackState.bWhileMoving = bAllowWhileMoving && ShouldThrowWhileMoving();
 	AttackState.AnimIndex = static_cast<uint8>(PickAttackAnimIndex(GetCurrentAttackAnims().Num()));
-	GetCharacterMovement()->StopMovementImmediately();
+	if (!AttackState.bWhileMoving) GetCharacterMovement()->StopMovementImmediately();
 	SetAttackState(EPDZombieAttackPhase::Windup, Direction);
-	// 던지기 동작이 시작되기 전(준비 초반)에 회전 동작으로 표적 쪽으로 돌아선다. 각도가 작거나 동작이 없으면 Tick이 일정 속도로 돌린다.
-	const FPDZombieAttackAnim* ThrowAnim = GetCurrentAttackAnim();
-	const float Lead = GetStats().ThrowWindupSeconds - (ThrowAnim ? ThrowAnim->StrikeSeconds : 0.0f);
-	StartTurn(Direction, FMath::Max(PDZombieThrowRules::MinTurnSeconds, Lead));
+	if (!AttackState.bWhileMoving)
+	{
+		// 던지기 동작이 시작되기 전(준비 초반)에 회전 동작으로 표적 쪽으로 돌아선다. 각도가 작거나 동작이 없으면 Tick이 일정 속도로 돌린다.
+		const FPDZombieAttackAnim* ThrowAnim = GetCurrentAttackAnim();
+		const float Lead = GetStats().ThrowWindupSeconds - (ThrowAnim ? ThrowAnim->StrikeSeconds : 0.0f);
+		StartTurn(Direction, FMath::Max(GetStats().ThrowTurnMinSeconds, Lead));
+	}
 	GetWorldTimerManager().SetTimer(AttackTimer, this, &ThisClass::FinishWindup, GetStats().ThrowWindupSeconds, false);
 	return true;
+}
+
+bool APDZombie::ShouldThrowWhileMoving() const
+{
+	const UPDZombieStatsData& Values = GetStats();
+	const UCharacterMovementComponent* Movement = GetCharacterMovement();
+	return Values.bCanThrow && Values.bThrowWhileMoving && Movement && Movement->IsMovingOnGround() &&
+		GetVelocity().SizeSquared2D() >= FMath::Square(FMath::Max(1.0f, Values.ThrowWhileMovingMinSpeed));
+}
+
+float APDZombie::ComputeWalkingThrowYaw(const float MoveYaw, const float TargetYaw, const float MaxStrafeDegrees)
+{
+	const float Delta = FMath::FindDeltaAngleDegrees(MoveYaw, TargetYaw);
+	return FRotator::NormalizeAxis(MoveYaw + FMath::Clamp(Delta, -MaxStrafeDegrees, MaxStrafeDegrees));
 }
 
 bool APDZombie::ComputeThrowVelocity(const FVector& Start, const FVector& End, const float Speed, const float GravityZ, FVector& OutVelocity)
@@ -896,10 +971,24 @@ int32 APDZombie::ApplyStrike()
 	if (!SourceASC) return 0;
 	const float MinDot = FMath::Cos(FMath::DegreesToRadians(GetStats().AttackAngleDegrees * 0.5f));
 	int32 Hits = 0;
-	// 플레이어마다 한 번만 검사하므로 한 공격의 피해는 대상별 최대 1회다. 빈사자도 범위 안이면 맞는다.
+	TSet<APDCharacterBase*> Candidates;
 	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
 	{
-		APDCharacterBase* Candidate = It->IsValid() ? Cast<APDCharacterBase>(It->Get()->GetPawn()) : nullptr;
+		if (APDCharacterBase* Player = It->IsValid() ? Cast<APDCharacterBase>(It->Get()->GetPawn()) : nullptr)
+			Candidates.Add(Player);
+	}
+	const float Radius = GetStats().AttackReach + GetCapsuleComponent()->GetScaledCapsuleRadius();
+	TArray<FOverlapResult> Overlaps;
+	GetWorld()->OverlapMultiByObjectType(Overlaps, GetActorLocation(), FQuat::Identity,
+		FCollisionObjectQueryParams(ECC_Pawn),
+		FCollisionShape::MakeCapsule(Radius, FMath::Max(Radius, GetStats().MaxAttackHeightDifference)));
+	for (const FOverlapResult& Overlap : Overlaps)
+	{
+		APDCharacterBase* Body = Cast<APDCharacterBase>(Overlap.GetActor());
+		if (APDRaiderTerritoryController::IsRaiderPawn(Body)) Candidates.Add(Body);
+	}
+	for (APDCharacterBase* Candidate : Candidates)
+	{
 		if (!Candidate || Candidate == this || Candidate->IsDead()) continue;
 		if (GetSurfaceDistance2D(Candidate) > GetStats().AttackReach) continue;
 		if (FMath::Abs(Candidate->GetActorLocation().Z - GetActorLocation().Z) > GetStats().MaxAttackHeightDifference) continue;
@@ -940,8 +1029,9 @@ void APDZombie::HandleLifeStateChanged(EPDLifeState PreviousState, EPDLifeState 
 		if (GetStats().CorpseLifeSeconds > 0.0f) SetLifeSpan(GetStats().CorpseLifeSeconds);
 	}
 	SetActorTickEnabled(false);
-	// 래그돌 중에는 체력 컴포넌트가 정한 애니메이션 갱신 방식을 그대로 둔다.
+	// 래그돌 중에는 체력 컴포넌트가 정한 애니메이션 갱신 방식을 그대로 둔다. 시체는 목소리를 다시 내지 않는다.
 	GetWorldTimerManager().ClearTimer(OffscreenAnimationTimer);
+	GetWorldTimerManager().ClearTimer(VoiceRetryTimer);
 }
 
 void APDZombie::UpdateOffscreenAnimation()
@@ -1010,15 +1100,19 @@ void APDZombie::PresentAttackState(const FPDZombieAttackState& PreviousState)
 		*UEnum::GetValueAsString(PreviousState.Phase), *UEnum::GetValueAsString(AttackState.Phase),
 		HasAuthority() ? TEXT("server") : TEXT("client"));
 	const FPDZombieAttackAnim* Anim = GetCurrentAttackAnim();
+	const bool bNewWindup = AttackState.Phase == EPDZombieAttackPhase::Windup &&
+		(PreviousState.Phase != EPDZombieAttackPhase::Windup || PreviousState.PhaseStartServerTime != AttackState.PhaseStartServerTime);
+	const bool bMissedWindup = AttackState.Phase == EPDZombieAttackPhase::Recovery && PreviousState.Phase == EPDZombieAttackPhase::None;
+	if (bNewWindup || bMissedWindup)
+	{
+		// 새 공격이면 동작 유무와 관계없이 이전 공격의 풀기·시작 예약을 지운다(동작이 빈 공격 중에 이전 예약이 남아 실행되지 않게).
+		GetWorldTimerManager().ClearTimer(AttackMontageEndTimer);
+		GetWorldTimerManager().ClearTimer(AttackMontageStartTimer);
+	}
 	if (Anim && IsValid(Anim->Montage) && (GetNetMode() != NM_DedicatedServer || AttackState.bThrow))
 	{
-		const bool bNewWindup = AttackState.Phase == EPDZombieAttackPhase::Windup &&
-			(PreviousState.Phase != EPDZombieAttackPhase::Windup || PreviousState.PhaseStartServerTime != AttackState.PhaseStartServerTime);
-		const bool bMissedWindup = AttackState.Phase == EPDZombieAttackPhase::Recovery && PreviousState.Phase == EPDZombieAttackPhase::None;
 		if (bNewWindup || bMissedWindup)
 		{
-			GetWorldTimerManager().ClearTimer(AttackMontageEndTimer);
-			GetWorldTimerManager().ClearTimer(AttackMontageStartTimer);
 			const float PhaseElapsed = FMath::Max(0.0f, GetServerTime() - AttackState.PhaseStartServerTime);
 			const float Elapsed = PhaseElapsed + (bMissedWindup ? GetCurrentWindupSeconds() : 0.0f);
 			float StartSeconds = 0.0f;
@@ -1045,9 +1139,11 @@ void APDZombie::PresentAttackState(const FPDZombieAttackState& PreviousState)
 				PlayAttackMontage(StartSeconds, PlayRate);
 			}
 		}
-		else if (AttackState.Phase == EPDZombieAttackPhase::None && PreviousState.Phase == EPDZombieAttackPhase::Windup)
+		else if (AttackState.Phase == EPDZombieAttackPhase::None && PreviousState.Phase == EPDZombieAttackPhase::Windup &&
+			GetServerTime() - PreviousState.PhaseStartServerTime < GetCurrentWindupSeconds())
 		{
 			// 타격 전에 끊긴 공격은 동작도 멈춘다(아직 시작하지 않은 던지기 동작은 예약을 지운다).
+			// 준비 시간을 다 채웠으면 타격한 뒤 후딜까지 끝난 것을 한 번에 받은 것이다(복제가 밀림). 휘두르던 동작은 그대로 둔다.
 			GetWorldTimerManager().ClearTimer(AttackMontageEndTimer);
 			GetWorldTimerManager().ClearTimer(AttackMontageStartTimer);
 			StopAnimMontage(Anim->Montage);

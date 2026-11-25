@@ -11,6 +11,7 @@ class APDCharacterBase;
 class APDZombie;
 class USoundAttenuation;
 class USoundBase;
+struct FStreamableHandle;
 
 UCLASS()
 class PADO_API APDZombieDispatchPoint : public AActor
@@ -23,6 +24,11 @@ public:
 	/** 생성할 때 불러온다. 생성자에서 BP를 불러오면 엔진 시작 초기에 애님 BP가 로드된다. */
 	TSubclassOf<APDZombie> GetZombieClass() const;
 	void SetZombieClass(TSubclassOf<APDZombie> InClass);
+	/**
+	 * 서버: 파견 개체 클래스를 미리 비동기로 불러와 이 지점이 있는 동안 메모리에 잡아 둔다(파견 일정 시작 때 서브시스템이 부른다).
+	 * 첫 파견(레이드 60초) 때 BP를 동기로 불러오며 멈칫하지 않게 한다. 이미 불러왔거나 요청 중이면 아무것도 하지 않는다.
+	 */
+	void PreloadZombieClass();
 
 	APDCharacterBase* GetBigOne() const { return BigOne; }
 	void SetBigOne(APDCharacterBase* InBigOne) { BigOne = InBigOne; }
@@ -63,4 +69,8 @@ protected:
 	/** 포효의 방향·거리 감쇠. 비우면 음원 자체 설정을 따른다(감쇠 없는 음원은 방향 없이 어디서나 같은 크기). */
 	UPROPERTY(EditAnywhere, Category="PADO|Zombie|Dispatch")
 	TObjectPtr<USoundAttenuation> WarningAttenuation;
+
+private:
+	/** 미리 불러온 파견 개체 클래스를 잡아 두는 핸들. */
+	TSharedPtr<FStreamableHandle> ZombieClassLoad;
 };

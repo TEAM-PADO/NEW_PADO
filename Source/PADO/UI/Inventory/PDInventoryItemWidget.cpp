@@ -26,7 +26,7 @@ void UPDInventoryItemWidget::NativePreConstruct()
 {
 	Super::NativePreConstruct();
 	// A declared base brush must not erase selection/hover already set before first construction.
-	if (bCapturedBackgroundBrush) RefreshBackground();
+	if (bCapturedBackgroundBrush || IsDesignTime()) RefreshBackground();
 	PDUIAccent::UseSurfaceGeometry(*this, TEXT("FX_Interaction"));
 }
 
@@ -204,15 +204,13 @@ void UPDInventoryItemWidget::SetSelected(const bool bInSelected)
 	const bool bNewSelection = bInSelected && !bSelected;
 	bSelected = bInSelected;
 	RefreshBackground();
-	AccentMotion.SetItemState(*this, bSelected && !bUnrevealed, (IsHovered() || bPreviewHovered) && !bUnrevealed, bNewSelection && !bUnrevealed);
+	AccentMotion.SetItemState(*this, bSelected && !bUnrevealed, false, bNewSelection && !bUnrevealed);
 }
 
 void UPDInventoryItemWidget::SetPreviewHovered(const bool bHovered)
 {
-	const bool bEntered = bHovered && !bPreviewHovered;
 	bPreviewHovered = bHovered;
 	RefreshBackground();
-	AccentMotion.SetItemState(*this, bSelected && !bUnrevealed, (IsHovered() || bHovered) && !bUnrevealed, bEntered && !bUnrevealed);
 }
 
 void UPDInventoryItemWidget::NativeDestruct()
@@ -280,18 +278,24 @@ void UPDInventoryItemWidget::RefreshBackground()
 	const FLinearColor Selection = Presentation.bUseHSVSelectionTint
 		? FLinearColor::LerpUsingHSV(ItemColor, Theme.Accent, Presentation.SelectedTintBlend)
 		: FMath::Lerp(ItemColor, Theme.Accent, Presentation.SelectedTintBlend);
+	FSlateBrush Brush = AuthoredBackgroundBrush;
+	if (BackgroundFill != EPDUIChromeColor::None && !Presentation.bUseItemTypeBackground && !bUnrevealed && !bHighlighted)
+	{
+		const FLinearColor AuthoredFill = Brush.TintColor.GetSpecifiedColor();
+		const FLinearColor Fill = FPDUIChromeBindings::ResolveColor(BackgroundFill, AuthoredFill, this);
+		Brush.TintColor = Fill.CopyWithNewOpacity(AuthoredFill.A);
+	}
 	if (!Presentation.bShowItemOutlineStates)
 	{
+		if (BackgroundFill != EPDUIChromeColor::None) Border_Background->SetBrush(Brush);
 		Border_Background->SetBrushColor(bSelected ? Selection : ItemColor);
 		return;
 	}
-	FSlateBrush Brush = bApplyUITheme ? Border_Background->Background : AuthoredBackgroundBrush;
-	if (bApplyUITheme || bSelected || (Presentation.bShowItemHoverOutline && (IsHovered() || bPreviewHovered)))
+	if (bSelected)
 	{
-		const bool bStaticHover = Presentation.bShowItemHoverOutline && (IsHovered() || bPreviewHovered) && !bUnrevealed;
-		Brush.OutlineSettings.Width = bSelected || bStaticHover
-			? Presentation.ItemStateOutlineWidth : Presentation.ItemBaseOutlineWidth;
-		Brush.OutlineSettings.Color = bSelected ? Theme.Accent : bStaticHover ? Theme.Foreground : Theme.Line;
+		Brush.OutlineSettings.Width = Presentation.ItemStateOutlineWidth;
+		const FLinearColor Fallback = Presentation.GetSelectionOutlineColor(Theme.Accent);
+		Brush.OutlineSettings.Color = Presentation.bUseSharedAppearance ? SelectionOutline.Resolve(*this, Fallback) : Fallback;
 	}
 	Border_Background->SetBrush(Brush);
 	const bool bAttention = (IsHovered() || bPreviewHovered) && !bUnrevealed;
@@ -302,7 +306,7 @@ void UPDInventoryItemWidget::CaptureAuthoredAppearance()
 {
 	if (bCapturedBackgroundBrush) return;
 	// Preview widgets may not receive OnInitialized without a player context.
-	PDInventoryUI::GetPresentation(this).ApplyAppearance(*this);
+	ApplyPresentationAppearance();
 	AuthoredBackgroundBrush = Border_Background->Background;
 	AuthoredBackgroundColor = Border_Background->GetBrushColor();
 	AuthoredIconScale = Image_Icon->GetRenderTransform().Scale;
@@ -428,7 +432,6 @@ void UPDInventoryItemWidget::NativeOnMouseEnter(const FGeometry& InGeometry, con
 {
 	Super::NativeOnMouseEnter(InGeometry, InMouseEvent);
 	RefreshBackground();
-	AccentMotion.SetItemState(*this, bSelected && !bUnrevealed, !bUnrevealed, !bUnrevealed);
 
 	if (UPDInventoryScreenWidget* OwnerScreen = Screen.Get(); OwnerScreen && !bUnrevealed)
 	{
@@ -440,7 +443,6 @@ void UPDInventoryItemWidget::NativeOnMouseLeave(const FPointerEvent& InMouseEven
 {
 	Super::NativeOnMouseLeave(InMouseEvent);
 	RefreshBackground();
-	AccentMotion.SetItemState(*this, bSelected && !bUnrevealed, bPreviewHovered && !bUnrevealed, false);
 
 	if (UPDInventoryScreenWidget* OwnerScreen = Screen.Get())
 	{

@@ -5,7 +5,10 @@
 #include "AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "AbilitySystem/Tag/PDAbilityGameplayTags.h"
 #include "AbilitySystem/Definition/PDAbilityDefinition.h"
+#include "AbilitySystem/Definition/PDFireActionDefinition.h"
+#include "AbilitySystem/Interface/PDAimStateProvider.h"
 #include "AbilitySystem/Targeting/PDActionTargeting.h"
+#include "AbilitySystem/Targeting/PDAimLineTraceTargeting.h"
 #include "Engine/LocalPlayer.h"
 #include "EnhancedInputSubsystems.h"
 #include "InputAction.h"
@@ -23,9 +26,11 @@
 #include "Item/Component/PDHeldItemComponent.h"
 #include "Item/Component/PDWeaponMagazineComponent.h"
 #include "Item/Definition/PDItemDefinition.h"
+#include "Item/Tag/PDItemGameplayTags.h"
 #include "Item/Trait/PDItemMagazineTrait.h"
 #include "Item/PDWorldItemActor.h"
 #include "Settings/PDGameUserSettings.h"
+#include "UI/HUD/PDHUDSettings.h"
 #include "UI/PDUISettings.h"
 #include "UI/PDUISubsystem.h"
 #include "Interaction/Component/PDInteractionComponent.h"
@@ -96,6 +101,27 @@ FKey UPDRaidHUDViewModel::FindActionKey(const TSoftObjectPtr<UInputAction>& Conf
 		}
 	}
 	return Fallback;
+}
+
+UPDRaidHUDViewModel::FReticle UPDRaidHUDViewModel::GetReticle() const
+{
+	const APlayerController* PC = GetOwningPlayerController();
+	const auto* Character = PC && !PC->IsInState(NAME_Spectating) ? Cast<APDCharacterBase>(PC->GetPawn()) : nullptr;
+	const UPDHeldItemComponent* Hand = Character && Character->IsAlive() ? Character->GetHeldItemComponent() : nullptr;
+	const APDWorldItemActor* Held = Hand ? Hand->GetHeldItem() : nullptr;
+	const UPDItemDefinition* Definition = Held ? Held->GetItemDefinition() : nullptr;
+	const auto* Fire = Definition ? Cast<UPDFireActionDefinition>(Definition->UseAction) : nullptr;
+	const auto* Targeting = Fire ? Cast<UPDAimLineTraceTargeting>(Fire->ActionTargeting) : nullptr;
+	if (!Targeting)
+	{
+		return {};
+	}
+	const bool bCircular = GetDefault<UPDHUDSettings>()->CircularReticleWeapons.Contains(Definition->ItemId);
+	const bool bSniperCrosshair = !bCircular && Definition->ItemId == TAG_PD_Item_Id_Weapon_SniperRifle;
+	const auto* AimProvider = bSniperCrosshair ? Cast<IPDAimStateProvider>(Character) : nullptr;
+	// 견착 진입 시 스나이퍼의 HUD 간격을 줄여 자세 변화를 표시한다.
+	const float DisplayScale = AimProvider && AimProvider->GetAimState() == EPDAimState::Shouldered ? 0.7f : 1.f;
+	return {Targeting->GetSpreadHalfAngleDegrees(Character) * DisplayScale, bCircular, bSniperCrosshair};
 }
 
 void UPDRaidHUDViewModel::Refresh()

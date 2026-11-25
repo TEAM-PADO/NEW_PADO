@@ -108,7 +108,7 @@ bool FPDRaidResultPresentationTimingTest::RunTest(const FString&)
 		Widget->SetupForStation(true);
 		TestFalse(TEXT("Station fallback does not replay the transition"), Widget->bShowingTransition);
 		Widget->SetupForLoading(true);
-		TestTrue(TEXT("Existing loading surface remains available"),Widget->LegacyRoot && Widget->LegacyRoot->IsVisible());
+		TestTrue(TEXT("Existing loading surface remains available"),Widget->LoadingRoot && Widget->LoadingRoot->IsVisible());
 		TestFalse(TEXT("Loading does not display a duplicate details surface"),Widget->DetailsRoot->IsVisible());
 	}
 	return true;

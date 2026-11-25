@@ -59,7 +59,6 @@ void UPDSettingsPanelWidget::BuildRows(const TArray<UPDSettingItemViewModel*>& I
 		}
 
 		UPDSettingRowWidget* Row = CreateWidget<UPDSettingRowWidget>(this, RowClass);
-		Row->OnInspected.AddUObject(this, &ThisClass::InspectItem);
 		Row->SetItem(Item);
 		Rows.Add(Row);
 
@@ -73,21 +72,6 @@ void UPDSettingsPanelWidget::BuildRows(const TArray<UPDSettingItemViewModel*>& I
 			VerticalBoxSlot->SetPadding(RowPadding);
 		}
 	}
-	for (UPDSettingItemViewModel* Item : Items)
-	{
-		if (Item && !Item->IsA<UPDSettingHeaderViewModel>())
-		{
-			InspectItem(Item);
-			break;
-		}
-	}
-}
-
-void UPDSettingsPanelWidget::InspectItem(UPDSettingItemViewModel* Item)
-{
-	if (!Item || Item->IsA<UPDSettingHeaderViewModel>()) return;
-	if (Text_DescriptionTitle) Text_DescriptionTitle->SetText(Item->GetDisplayName());
-	if (Text_Description) Text_Description->SetText(Item->IsEditable() ? Item->GetDescription() : Item->GetDisabledReason());
 }
 
 UWidget* UPDSettingsPanelWidget::GetFirstFocusTarget() const

@@ -12,7 +12,6 @@ class UDragDropOperation;
 class UPDInventoryCommandComponent;
 class UPDInventoryComponent;
 class UPDInventorySlotGridWidget;
-class UPDStashPageTabsWidget;
 class UPDTradeViewModel;
 class UPDTradeInventoryViewModel;
 class UScrollBox;
@@ -29,7 +28,7 @@ DECLARE_MULTICAST_DELEGATE_OneParam(FPDTradeSaleReturned, FName /*StackId*/);
  * - 위는 가방(메고 있는 배낭 칸은 가방 격자에 줄로 이어 붙는다), 아래는 창고다. 배낭을 메어 가방 줄이 늘면 창고가
  *   아래로 밀린다. 가방 쪽은 왼쪽 칸 높이의
  *   TradeInventoryMaxHeightRatio(절반)까지만 커지고 넘치면 따로 스크롤된다. 창고는 남은 높이를 쓰며 따로 스크롤된다.
- * - 창고는 StashPageSize칸씩 탭으로 나눠 한 탭만 그린다(창고가 커지면 탭이 늘어난다). 창고 제목·탭 줄은 스크롤되지 않는다.
+ * - 창고 전체는 하나의 스크롤 격자에 표시한다.
  * - 가방·창고 안에서, 그리고 가방↔창고로 끌어 놓으면 놓은 칸으로 실제로 옮긴다(인벤토리 화면과 같은 규칙: 빈 칸 이동,
  *   같은 아이템 합치기, 다른 아이템 자리 바꾸기). 창고 명령은 NPC 창을 쓰는 동안 서버가 받는다.
  * - 가운데 판매 칸에 끌어 놓거나 더블클릭하면 판매 칸에 올린다(OnStackChosen·판매용 끌기). 올린 수량은 빠져 보인다.
@@ -154,6 +153,4 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UPDInventorySlotGridWidget> StashGrid;
 
-	UPROPERTY(Transient)
-	TObjectPtr<UPDStashPageTabsWidget> StashTabs;
 };

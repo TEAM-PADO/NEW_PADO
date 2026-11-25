@@ -67,12 +67,12 @@ EPDItemContainerResult UPDInventoryComponent::PlanServiceTransaction(
 	if (!Transaction.Grant.IsEmpty())
 	{
 		FPDItemContainer Bag = Plan.Container;
-		bool bFitsBag = true;
+		bool bFitsBag = !Transaction.bGrantToStash;
 		for (const FPDItemInstance& Item : Transaction.Grant)
 		{
 			FString Error;
 			if (!Catalog->ValidateInstance(Item, Error)) return EPDItemContainerResult::InvalidRequest;
-			if (Bag.TryAddAll(Item, *Catalog) != EPDItemContainerResult::Success) bFitsBag = false;
+			if (bFitsBag && Bag.TryAddAll(Item, *Catalog) != EPDItemContainerResult::Success) bFitsBag = false;
 		}
 		if (bFitsBag)
 		{

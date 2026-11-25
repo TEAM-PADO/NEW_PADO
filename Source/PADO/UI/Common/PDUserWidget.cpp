@@ -2,13 +2,8 @@
 
 #include "UI/Common/PDUserWidget.h"
 
-#include "UI/Common/PDUITheme.h"
-
 void UPDUserWidget::NativePreConstruct()
 {
-	if (bApplyUITheme)
-	{
-		UPDUITheme::Apply(this);
-	}
+	ChromeAppearance.Apply(*this);
 	Super::NativePreConstruct();
 }

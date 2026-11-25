@@ -120,6 +120,8 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "PADO|Profile")
 	bool HasProfile() const { return bHasProfile; }
+	FGuid GetSelectedProfileId() const { return bHasProfile ? Profile.ProfileId : FGuid(); }
+	FGuid GetBoundSessionId() const { return BoundSessionId; }
 
 	UFUNCTION(BlueprintPure, Category = "PADO|Profile")
 	FPDProfileData GetProfile() const { return Profile; }
