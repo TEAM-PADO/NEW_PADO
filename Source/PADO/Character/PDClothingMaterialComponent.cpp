@@ -10,11 +10,49 @@ UPDClothingMaterialComponent::UPDClothingMaterialComponent()
 	PrimaryComponentTick.bCanEverTick = false;
 }
 
+const TPair<FName, UPDClothingMaterialComponent::FSelectionField> UPDClothingMaterialComponent::Parts[] = {
+	{TEXT("UpperBody"), &FPDClothingSelection::Upper}, {TEXT("LowerBody"), &FPDClothingSelection::Lower},
+	{TEXT("Mask"), &FPDClothingSelection::Mask}, {TEXT("Gloves"), &FPDClothingSelection::Gloves}
+};
+
+const FPDClothingMaterialPalette* UPDClothingMaterialComponent::GetPalette(FName Part) const
+{
+	const FPDClothingMaterialPalette* Palette = Palettes.Find(Part);
+	const USkeletalMeshComponent* Mesh = Palette ? GetClothingMesh(Part) : nullptr;
+	return Mesh && !Palette->Slot.IsNone() && Mesh->GetMaterialIndex(Palette->Slot) != INDEX_NONE ? Palette : nullptr;
+}
+
+FPDClothingSelection UPDClothingMaterialComponent::ResolveSelection(const FPDClothingSelection& Selection) const
+{
+	FPDClothingSelection Resolved;
+	for (const auto& [Part, Field] : Parts)
+	{
+		const FName Id = Selection.*Field;
+		const auto* Palette = Id.IsNone() ? nullptr : GetPalette(Part);
+		if (Palette && Palette->Options.ContainsByPredicate([Id](const auto& Option) { return Option.Id == Id && Option.Material; }))
+			Resolved.*Field = Id;
+	}
+	return Resolved;
+}
+
+void UPDClothingMaterialComponent::ApplySelection(const FPDClothingSelection& Selection)
+{
+	for (const auto& [Part, Field] : Parts)
+	{
+		const auto* Palette = GetPalette(Part);
+		if (!Palette) continue;
+		const FName Id = Selection.*Field;
+		const auto* Option = Id.IsNone() ? nullptr : Palette->Options.FindByPredicate([Id](const auto& Entry) { return Entry.Id == Id; });
+		if (Option && Option->Material) SetClothingMaterial(Part, Palette->Slot, Option->Material);
+		else ResetClothingMaterial(Part, Palette->Slot);
+	}
+}
+
 TArray<FName> UPDClothingMaterialComponent::GetClothingParts() const
 {
-	TArray<FName> Parts;
-	MeshComponentNames.GetKeys(Parts);
-	return Parts;
+	TArray<FName> Names;
+	MeshComponentNames.GetKeys(Names);
+	return Names;
 }
 
 USkeletalMeshComponent* UPDClothingMaterialComponent::GetClothingMesh(FName Part) const

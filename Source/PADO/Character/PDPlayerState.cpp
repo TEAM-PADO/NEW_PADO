@@ -2,6 +2,9 @@
 
 #include "PDPlayerState.h"
 
+#include "Character/PDClothingMaterialComponent.h"
+#include "Net/UnrealNetwork.h"
+#include "TPSCharacterBase.h"
 #include "GameplayEffect.h"
 #include "PADO/AbilitySystem/Attribute/PDHealthAttributeSet.h"
 #include "PADO/AbilitySystem/Attribute/PDMovementAttributeSet.h"
@@ -59,6 +62,29 @@ void APDPlayerState::SeamlessTravelTo(APlayerState* NewPlayerState)
 	if (APDPlayerState* Player = Cast<APDPlayerState>(NewPlayerState))
 	{
 		Player->RaidReturnWeaponId = RaidReturnWeaponId;
+		Player->SetClothingSelection(ClothingSelection);
+	}
+}
+
+void APDPlayerState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME(APDPlayerState, ClothingSelection);
+}
+
+void APDPlayerState::SetClothingSelection(const FPDClothingSelection& Selection)
+{
+	if (!HasAuthority() || ClothingSelection == Selection) return;
+	ClothingSelection = Selection;
+	OnRep_ClothingSelection();
+	ForceNetUpdate();
+}
+
+void APDPlayerState::OnRep_ClothingSelection()
+{
+	if (auto* Character = Cast<ATPSCharacterBase>(GetPawn()))
+	{
+		Character->GetClothingMaterialComponent()->ApplySelection(ClothingSelection);
 	}
 }
 

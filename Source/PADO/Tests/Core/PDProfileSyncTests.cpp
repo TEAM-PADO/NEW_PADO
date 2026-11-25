@@ -81,6 +81,7 @@ bool FPDSessionProfileRestoreTest::RunTest(const FString& Parameters)
 	Profile.NPCProgress.Revision = 7;
 	Profile.NPCProgress.AcceptedQuests = {TEXT("Quest_Test")};
 	Profile.LastSelectedAbility = TEXT("Ability_TestSelection");
+	Profile.ClothingPreset = TEXT("Black");
 	TestTrue(TEXT("신규 프로필 등록"), Context.Server->RegisterProfile(TEXT("OwnerA"), Profile, Context.Inventory, Error));
 	TestEqual(TEXT("신규 프로필이 시작 물품을 지우지 않음"), Context.Inventory->CountByItemId(TAG_ProfileMaterial), 3);
 	Profile.bHasItemSnapshot = true;
@@ -112,6 +113,21 @@ bool FPDSessionProfileRestoreTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("NPC 개정을 프로필 개정으로 치환하지 않음"), ProgressCheckpoint.NPCProgress.Revision, int64(7));
 	TestTrue(TEXT("수락 의뢰가 체크포인트에 유지"), ProgressCheckpoint.NPCProgress.AcceptedQuests.Contains(TEXT("Quest_Test")));
 	TestEqual(TEXT("능력 선택 체크포인트 유지"), ProgressCheckpoint.LastSelectedAbility, FName(TEXT("Ability_TestSelection")));
+	TestEqual(TEXT("구형 세트에서 복원한 상의"), ProgressCheckpoint.Clothing.Upper, FName(TEXT("Black")));
+	TestEqual(TEXT("구형 세트에서 복원한 하의"), ProgressCheckpoint.Clothing.Lower, FName(TEXT("Black")));
+	FPDClothingSelection Clothes;
+	Clothes.Upper = TEXT("Blue");
+	Clothes.Lower = TEXT("Beige");
+	Clothes.Mask = TEXT("Green");
+	Clothes.Gloves = TEXT("Red");
+	FPDProfileCheckpoint ClothingCheckpoint;
+	TestFalse(TEXT("저장 중 의상 요청은 앞선 결과를 덮어쓰지 않음"),
+		Context.Server->CreateClothingCheckpoint(TEXT("OwnerA"), Context.Inventory, Clothes, ClothingCheckpoint, Error));
+	TestEqual(TEXT("저장 대기 중 기존 선택 보존"), Context.Server->FindProfile(TEXT("OwnerA"))->Clothing.Upper, FName(TEXT("Black")));
+	TestTrue(TEXT("앞선 저장 확인"), Context.Server->AcknowledgeCheckpoint(TEXT("OwnerA"), ProgressCheckpoint.ResultId, true, 2, FString()));
+	TestTrue(TEXT("의상 체크포인트 생성"),
+		Context.Server->CreateClothingCheckpoint(TEXT("OwnerA"), Context.Inventory, Clothes, ClothingCheckpoint, Error));
+	TestTrue(TEXT("네 부위 선택을 체크포인트에 포함"), ClothingCheckpoint.Clothing == Clothes);
 	Context.Server->ResetSession();
 	TestNull(TEXT("세션 파기 시 캐시 초기화"), Context.Server->FindProfile(TEXT("OwnerA")));
 	return true;
@@ -183,7 +199,10 @@ bool FPDLocalCheckpointIdempotencyTest::RunTest(const FString& Parameters)
 	Checkpoint.Items = Context.Inventory->MakeSnapshot();
 	Checkpoint.NPCProgress.Money = 100;
 	Checkpoint.NPCProgress.Revision = 3;
+	Checkpoint.Clothing.Upper = TEXT("Beige");
+	Checkpoint.Clothing.Mask = TEXT("Green");
 	TestTrue(TEXT("확정 결과 반영"), Context.Local->CommitCheckpoint(Checkpoint, Context.Inventory, Error));
+	TestTrue(TEXT("확정 의상을 로컬 프로필에 반영"), Context.Local->GetProfile().GetClothingSelection() == Checkpoint.Clothing);
 	const int64 Revision = Context.Local->GetProfile().ProfileRevision;
 	TestTrue(TEXT("중복 결과 수신"), Context.Local->CommitCheckpoint(Checkpoint, Context.Inventory, Error));
 	TestEqual(TEXT("중복 결과는 Revision 유지"), Context.Local->GetProfile().ProfileRevision, Revision);

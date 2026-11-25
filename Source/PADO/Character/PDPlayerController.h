@@ -138,6 +138,9 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "PADO|Station")
 	FPDStationRequestResult OnStationRequestResult;
 
+	UFUNCTION(BlueprintCallable, Category = "PADO|Station")
+	void RequestStationClothing(const FPDClothingSelection& Selection);
+
 	/** Broadcast before forwarding the interaction input to the character. */
 	UPROPERTY(BlueprintAssignable, Category = "PADO|Input")
 	FPDInputRequestedSignature OnInteractRequested;
@@ -253,6 +256,7 @@ private:
 	FGuid ProfileSessionId;
 	FGuid PendingProfileResultId;
 	int64 PendingProfileRequestId = 0;
+	FGuid PendingClothingCheckpointId;
 	bool bIssuingProfileSave = false;
 	bool bProfileSubmissionAccepted = false;
 	TOptional<FPDProfileSaveResult> ImmediateProfileSaveResult;
@@ -286,6 +290,9 @@ private:
 	void ServerProfileCheckpointSaved(FGuid ResultId, bool bSuccess, int64 ProfileRevision, const FString& Error);
 	UFUNCTION(Server, Reliable)
 	void ServerRetryProfileCheckpoint();
+
+	UFUNCTION(Server, Reliable)
+	void ServerSetStationClothing(const FPDClothingSelection& Selection);
 
 	/** RPC 소유권으로 요청자를 결정하며 외부 플레이어 식별자를 받지 않습니다. */
 	UFUNCTION(Server, Reliable)
