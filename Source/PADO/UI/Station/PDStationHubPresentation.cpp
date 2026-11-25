@@ -106,6 +106,11 @@ void UPDStationHUDWidget::InitializeMenuHub()
 	});
 	Bind(TEXT("HubBackButton"),[this]{NativeOnHandleBackAction();});
 	Bind(TEXT("HubPartyButton"),[this]{if(auto* Player=GetOwningLocalPlayer())if(auto* UI=Player->GetSubsystem<UPDUISubsystem>())UI->OpenStationParty();});
+	Bind(TEXT("HubOutfitButton"), [this]
+	{
+		if (auto* Player = GetOwningLocalPlayer())
+			if (auto* UI = Player->GetSubsystem<UPDUISubsystem>()) UI->OpenStationOutfit(OutfitScreenClass);
+	});
 	if (auto* Controller = GetOwningPlayer())
 	{
 		MenuServices = Controller->FindComponentByClass<UPDServiceComponent>();

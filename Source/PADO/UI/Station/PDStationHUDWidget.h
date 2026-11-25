@@ -54,6 +54,8 @@ private:
 	void RefreshBanner();
 	void ExpireHostReadyBanner();
 	void InitializeMenuHub();
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|Station")
+	TSubclassOf<class UPDStationOutfitWidget> OutfitScreenClass;
 	void RefreshMenuHub();
 	void RefreshMenuDestinations();
 	void SelectMenuDestination(int32 Index);
