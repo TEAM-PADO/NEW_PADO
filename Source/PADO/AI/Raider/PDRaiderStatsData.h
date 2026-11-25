@@ -32,6 +32,18 @@ struct FPDRaiderTerritoryStats
 	UPROPERTY(EditAnywhere, Category="Territory|Pursuit", meta=(ClampMin="0.05", Units="s"))
 	float MoveRetrySeconds = 0.45f;
 
+	/** A chase that makes no progress (less than Approach Progress Distance) for this long counts as blocked. */
+	UPROPERTY(EditAnywhere, Category="Territory|Pursuit", meta=(ClampMin="0.2", Units="s"))
+	float PursuitStuckSeconds = 1.0f;
+
+	/** After a blocked chase (no path, or stuck), the raider fights that shooter from where it is for this long. */
+	UPROPERTY(EditAnywhere, Category="Territory|Pursuit", meta=(ClampMin="0", Units="s"))
+	float PursuitBlockedSeconds = 3.0f;
+
+	/** The shooter must be this far inside to turn a boundary guard into a chase, and this far outside to end a chase. */
+	UPROPERTY(EditAnywhere, Category="Territory|Pursuit", meta=(ClampMin="0", Units="cm"))
+	float ShooterZoneHysteresis = 100.0f;
+
 	/** Return fire at the boundary lasts this long after the last hit, nearby impact, or sighting of the outside shooter. */
 	UPROPERTY(EditAnywhere, Category="Territory|Boundary", meta=(ClampMin="0.5", Units="s"))
 	float BoundaryGuardSeconds = 10.0f;
@@ -72,6 +84,23 @@ struct FPDRaiderTerritoryStats
 	UPROPERTY(EditAnywhere, Category="Territory|Boundary", meta=(ClampMin="0", ClampMax="6"))
 	int32 FlankSteps = 2;
 
+	/** A new flamethrower spot closer than this to the current one keeps the current move (no re-path while the shooter moves). */
+	UPROPERTY(EditAnywhere, Category="Territory|Boundary", meta=(ClampMin="1", Units="cm"))
+	float FlameGoalRepathDistance = 60.0f;
+
+	/** Height above the boss's center checked for a clear flame line from the body (besides the muzzle). */
+	UPROPERTY(EditAnywhere, Category="Territory|Boundary", meta=(ClampMin="0", Units="cm"))
+	float FlameBodyProbeHeight = 45.0f;
+
+	/** While guarding against one shooter, another shooter takes over only if the first has not attacked for this long. */
+	UPROPERTY(EditAnywhere, Category="Territory|Boundary", meta=(ClampMin="0", Units="s"))
+	float AttackerSwitchSeconds = 4.0f;
+
+	/** While guarding the boundary the raider's sight reaches this far (the shooter's position is known), so it can return fire
+	 *  at a shooter beyond its normal sight range. Back to normal when the guard ends. 0 = keep the normal sight. */
+	UPROPERTY(EditAnywhere, Category="Territory|Boundary", meta=(ClampMin="0", Units="cm"))
+	float GuardSightRadius = 6000.0f;
+
 	/** Time allowed to walk home after guarding, extended while making progress. */
 	UPROPERTY(EditAnywhere, Category="Territory|Return", meta=(ClampMin="0.5", Units="s"))
 	float ReturnHomeSeconds = 8.0f;
@@ -110,6 +139,30 @@ struct FPDRaiderTerritoryStats
 
 	UPROPERTY(EditAnywhere, Category="Territory|Cover", meta=(ClampMin="5", Units="cm"))
 	float RetreatArrivalRadius = 25.0f;
+
+	/** Once the move has stopped, being within the arrival radius plus this much also counts as arrived. */
+	UPROPERTY(EditAnywhere, Category="Territory|Cover", meta=(ClampMin="0", Units="cm"))
+	float RetreatStopSlack = 60.0f;
+
+	/** Head height for the hidden check, as a multiple of the capsule half height (also the lowest useful obstacle top). */
+	UPROPERTY(EditAnywhere, Category="Territory|Cover", meta=(ClampMin="1", ClampMax="2.5"))
+	float HeadHeightRatio = 1.8f;
+
+	/** Obstacles wider or deeper than this (floors, whole buildings) are not used as cover. */
+	UPROPERTY(EditAnywhere, Category="Territory|Cover", meta=(ClampMin="100", Units="cm"))
+	float MaxObstacleExtent = 1500.0f;
+
+	/** Obstacles whose bottom is higher than this above the feet (overhead pieces) are not used as cover. */
+	UPROPERTY(EditAnywhere, Category="Territory|Cover", meta=(ClampMin="0", Units="cm"))
+	float MaxObstacleBottomHeight = 100.0f;
+
+	/** Most obstacle spots path-checked per search (nearest first). */
+	UPROPERTY(EditAnywhere, Category="Territory|Cover", meta=(ClampMin="1", ClampMax="64"))
+	int32 MaxCoverCandidates = 24;
+
+	/** Search box for snapping a cover or flamethrower spot onto the navmesh. */
+	UPROPERTY(EditAnywhere, Category="Territory|Cover")
+	FVector NavProjectionExtent = FVector(65.0f, 65.0f, 150.0f);
 };
 
 /** One face tattoo: the material to use for each face material slot. Slots that are not listed keep the default face. */
@@ -142,6 +195,10 @@ public:
 
 	UPROPERTY(EditAnywhere, Category="Survival", meta=(ClampMin="0"))
 	int32 BodyArmorGrade = 0;
+
+	/** Ignore damage whose instigator is another raider (stray rifle rounds hitting the boss or a grunt). Read at BeginPlay. */
+	UPROPERTY(EditAnywhere, Category="Survival")
+	bool bIgnoreRaiderDamage = true;
 
 	/** Multiplier for normal movement, including patrol, pursuit, and cover. */
 	UPROPERTY(EditAnywhere, Category="Movement", meta=(ClampMin="0.01"))
@@ -223,6 +280,22 @@ struct FPDRaiderFlameStats
 	UPROPERTY(EditAnywhere, Category="Damage", meta=(ClampMin="1", ClampMax="75", Units="deg"))
 	float ConeHalfAngle = 28.0f;
 
+	/** Within this distance of the boss's body the flame reaches a target in front even outside the muzzle cone. */
+	UPROPERTY(EditAnywhere, Category="Damage", meta=(ClampMin="0", Units="cm"))
+	float CloseRangeReach = 180.0f;
+
+	/** "In front" for the close range: within this angle of the boss's facing. */
+	UPROPERTY(EditAnywhere, Category="Damage", meta=(ClampMin="10", ClampMax="90", Units="deg"))
+	float CloseRangeHalfAngle = 70.0f;
+
+	/** Besides the target's center, the flame line is also checked this much higher (over low cover). */
+	UPROPERTY(EditAnywhere, Category="Damage", meta=(ClampMin="0", Units="cm"))
+	float UpperAimHeight = 50.0f;
+
+	/** Armor penetration of each flame hit (0 = body armor applies fully). */
+	UPROPERTY(EditAnywhere, Category="Damage", meta=(ClampMin="0"))
+	float ArmorPenetration = 0.0f;
+
 	UPROPERTY(EditAnywhere, Category="Timing", meta=(ClampMin="0.1", Units="s"))
 	float Windup = 0.5f;
 
@@ -260,6 +333,36 @@ struct FPDRaiderFlameStats
 	/** Side step when already close enough to the target. */
 	UPROPERTY(EditAnywhere, Category="Movement", meta=(ClampMin="10", Units="cm"))
 	float StrafeDistance = 140.0f;
+
+	/** Steps toward the target shorter than this are skipped (a side step is taken instead). */
+	UPROPERTY(EditAnywhere, Category="Movement", meta=(ClampMin="0", Units="cm"))
+	float MinAdvanceDistance = 45.0f;
+
+	/** Arrival radius of each firing step. */
+	UPROPERTY(EditAnywhere, Category="Movement", meta=(ClampMin="5", Units="cm"))
+	float StepAcceptanceRadius = 20.0f;
+
+	/** Steps stay this far inside the zone boundary... */
+	UPROPERTY(EditAnywhere, Category="Movement", meta=(ClampMin="0", Units="cm"))
+	float ZoneEdgeInset = 100.0f;
+
+	/** ...with this arrival radius when a step was pulled back to that line. */
+	UPROPERTY(EditAnywhere, Category="Movement", meta=(ClampMin="5", Units="cm"))
+	float ZoneEdgeAcceptance = 75.0f;
+
+	/** Taunt and attack laugh voices play at full volume within this distance... */
+	UPROPERTY(EditAnywhere, Category="Sound", meta=(ClampMin="0", Units="cm"))
+	float VoiceFullVolumeRadius = 400.0f;
+
+	/** ...and fade out over this distance beyond it. */
+	UPROPERTY(EditAnywhere, Category="Sound", meta=(ClampMin="0", Units="cm"))
+	float VoiceFalloffDistance = 1600.0f;
+
+	UPROPERTY(EditAnywhere, Category="Sound", meta=(ClampMin="0", Units="cm"))
+	float FlameSoundFullVolumeRadius = 400.0f;
+
+	UPROPERTY(EditAnywhere, Category="Sound", meta=(ClampMin="0", Units="cm"))
+	float FlameSoundFalloffDistance = 1600.0f;
 
 	/** The burst start makes a noise that zombies and others can hear within this radius. 0 = silent. */
 	UPROPERTY(EditAnywhere, Category="Noise", meta=(ClampMin="0", Units="cm"))

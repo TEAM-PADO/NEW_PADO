@@ -1,5 +1,6 @@
 #include "PDRaiderZone.h"
 
+#include "PADO/AbilitySystem/Interface/PDAimStateProvider.h"
 #include "PADO/AI/Components/PDAITargetSensingComponent.h"
 #include "PADO/AI/Noise/PDNoiseMessage.h"
 #include "PADO/AI/RangedEnemy/PDRangedEnemy.h"
@@ -18,6 +19,7 @@
 #include "PDRaiderStatsData.h"
 #include "PDRaiderTerritoryController.h"
 #include "AIController.h"
+#include "Components/MeshComponent.h"
 #include "Components/SphereComponent.h"
 #include "EngineUtils.h"
 #include "GameFramework/Controller.h"
@@ -250,6 +252,24 @@ void APDRaiderZone::RegisterRaidersInZone()
 		const APDRaiderZone* Assigned = Raider->GetAssignedRaiderZone();
 		if (Assigned ? Assigned != this : !bRegisterRaidersByLocation) continue;
 		if (HasRaider(Raider) || !ContainsLocation(Raider->GetActorLocation())) continue;
+		// 약탈자만 등록한다. 지나가던 바스타티야 원거리 적(다른 담당의 적)은 이 구역의 규칙을 따르지 않는다.
+		if (!Raider->FindComponentByClass<UPDRaiderStatsComponent>() &&
+			!Cast<APDRaiderTerritoryController>(Raider->GetController())) continue;
+		// 구역이 겹치면 한 구역에만 속한다: 이미 다른 구역에 있거나, 중심이 더 가까운 다른 구역이 받는다.
+		bool bBelongsElsewhere = false;
+		const float MyDistance = FVector::DistSquared2D(GetActorLocation(), Raider->GetActorLocation());
+		for (TActorIterator<APDRaiderZone> ZoneIt(GetWorld()); ZoneIt; ++ZoneIt)
+		{
+			const APDRaiderZone* Other = *ZoneIt;
+			if (Other == this) continue;
+			if (Other->HasRaider(Raider) || (Other->ContainsLocation(Raider->GetActorLocation()) &&
+				FVector::DistSquared2D(Other->GetActorLocation(), Raider->GetActorLocation()) < MyDistance))
+			{
+				bBelongsElsewhere = true;
+				break;
+			}
+		}
+		if (bBelongsElsewhere) continue;
 		FRaiderEntry& Entry = Raiders.AddDefaulted_GetRef();
 		Entry.Raider = Raider;
 		Entry.Home = Raider->GetActorLocation();
@@ -281,7 +301,7 @@ void APDRaiderZone::ReturnIfOutside(FRaiderEntry& Entry, const double Now)
 	AAIController* Controller = Cast<AAIController>(Raider->GetController());
 	if (!Controller) return;
 	Entry.NextReturnTime = Now + ReturnRetrySeconds;
-	const EPathFollowingRequestResult::Type Result = Controller->MoveToLocation(Entry.Home, 100.0f);
+	const EPathFollowingRequestResult::Type Result = Controller->MoveToLocation(Entry.Home, ReturnAcceptanceRadius);
 	UE_LOG(LogPDRaider, Verbose, TEXT("%s returns %s home (%.0f cm out, result %d)"), *GetName(), *Raider->GetName(),
 		FVector::Dist2D(GetActorLocation(), Raider->GetActorLocation()) - ZoneRadius, static_cast<int32>(Result));
 }
@@ -341,8 +361,10 @@ void APDRaiderZone::HandleGunfire(FGameplayTag Channel, const FPDNoiseMessage& M
 	APawn* Shooter = Cast<APawn>(Message.Instigator);
 	if (Message.NoiseTag != GunshotTag || !Shooter || !Shooter->IsPlayerControlled()) return;
 
-	// As with zombie near misses, read the server-known shot direction. Look for a
-	// blocking impact so a gunshot into open air remains an investigation cue.
+	// As with zombie near misses, rebuild the shot on the server from the shooter's view, following the real
+	// gun rules (UPDAimLineTraceTargeting): aim point from the view, then the shot from the muzzle when the gun
+	// fires from its muzzle socket, so a wall right in front of the muzzle stops it. A gunshot into open air
+	// that passes no raider remains an investigation cue only.
 	FVector Origin;
 	FRotator Direction;
 	PDViewPoint::GetActorViewPoint(*Shooter, Origin, Direction);
@@ -357,17 +379,49 @@ void APDRaiderZone::HandleGunfire(FGameplayTag Channel, const FPDNoiseMessage& M
 	FCollisionQueryParams Query(SCENE_QUERY_STAT(PDRaiderNearImpact), true);
 	PDTargetingCollision::AddIgnoredSourceActors(Query, *Shooter, WeaponSource);
 	FHitResult Hit;
-	if (!GetWorld()->LineTraceSingleByChannel(Hit, Origin,
-		Origin + Direction.Vector() * ShotDistance, ChannelToTrace, Query)
-		|| !ContainsLocation(Hit.ImpactPoint, NearImpactRange)) return;
+	const FVector ViewEnd = Origin + Direction.Vector() * ShotDistance;
+	FVector Impact = GetWorld()->LineTraceSingleByChannel(Hit, Origin, ViewEnd, ChannelToTrace, Query) ? Hit.ImpactPoint : ViewEnd;
+	FVector ShotStart = Origin;
+	if (Trace && Weapon)
+	{
+		EPDAimTraceOrigin OriginMode = Trace->TraceOrigin;
+		if (const IPDAimStateProvider* Aim = Cast<IPDAimStateProvider>(Shooter))
+		{
+			if (const EPDAimTraceOrigin* Override = Trace->OriginByAimState.Find(Aim->GetAimState())) OriginMode = *Override;
+		}
+		const UMeshComponent* ItemMesh = Weapon->GetItemMesh();
+		if (OriginMode == EPDAimTraceOrigin::ItemSocket && ItemMesh && ItemMesh->DoesSocketExist(Trace->ItemSocketName))
+		{
+			const FVector Muzzle = ItemMesh->GetSocketLocation(Trace->ItemSocketName);
+			// Pressed against the target the muzzle is past the aim point; the gun then fires from the view too.
+			if (FVector::DotProduct(Impact - Muzzle, Direction.Vector()) > 0.0f)
+			{
+				ShotStart = Muzzle;
+				FHitResult MuzzleHit;
+				if (GetWorld()->LineTraceSingleByChannel(MuzzleHit, Muzzle, Impact + (Impact - Muzzle).GetSafeNormal() * 10.0f,
+					ChannelToTrace, Query)) Impact = MuzzleHit.ImpactPoint;
+			}
+		}
+	}
+	// Spread (shotgun pellets, hip fire, moving) lands shots off the center line: widen the near range with distance.
+	const float SpreadTan = Trace ? FMath::Tan(FMath::DegreesToRadians(Trace->GetSpreadHalfAngleDegrees(Shooter))) : 0.0f;
+	const float ShotLength = FVector::Dist(ShotStart, Impact);
+	if (FMath::PointDistToSegment(GetActorLocation(), ShotStart, Impact) > ZoneRadius + NearImpactRange + ShotLength * SpreadTan) return;
+	const auto IsNearShot = [&](const FVector& Location)
+	{
+		// Near the impact point, or near the path the shot flew along (a shot whizzing past also counts).
+		const FVector Closest = FMath::ClosestPointOnSegment(Location, ShotStart, Impact);
+		const float Along = FVector::Dist(ShotStart, Closest);
+		return FVector::Dist(Location, Closest) <= NearImpactRange + Along * SpreadTan ||
+			FVector::Dist(Location, Impact) <= NearImpactRange + ShotLength * SpreadTan;
+	};
 
 	const bool bExternalShot = !ContainsLocation(Shooter->GetActorLocation());
 	TSet<APDRaiderTerritoryController*> Responders;
 	for (const FRaiderEntry& Entry : Raiders)
 	{
 		APDRangedEnemy* Raider = Entry.Raider.Get();
-		if (!Raider || !Raider->IsAlive() ||
-			FVector::DistSquared(Raider->GetActorLocation(), Hit.ImpactPoint) > FMath::Square(NearImpactRange)) continue;
+		if (!Raider || !Raider->IsAlive() || !IsNearShot(Raider->GetActorLocation())) continue;
 		// 구역 밖에서 보스 바로 옆을 쏘면 보스가 구역 전원을 부른다.
 		if (bExternalShot && TryCallBossBackup(*Raider, *Shooter)) return;
 		if (APDRaiderTerritoryController* Controller = Cast<APDRaiderTerritoryController>(Raider->GetController()))
@@ -391,8 +445,9 @@ void APDRaiderZone::HandleGunfire(FGameplayTag Channel, const FPDNoiseMessage& M
 bool APDRaiderZone::TryCallBossBackup(const APDRangedEnemy& ThreatenedRaider, APawn& Shooter) const
 {
 	const UPDRaiderBossStatsData* Boss = Cast<UPDRaiderBossStatsData>(UPDRaiderStatsComponent::FindStats(&ThreatenedRaider));
+	// The killing shot also reports damage: a dead boss does not shout (its raiders still respond to the shooter).
 	if (!HasAuthority() || !Boss || !Boss->bCallBackupWhenShotFromOutside || !HasRaider(&ThreatenedRaider) ||
-		!Shooter.IsPlayerControlled() || ContainsLocation(Shooter.GetActorLocation())) return false;
+		!ThreatenedRaider.IsAlive() || !Shooter.IsPlayerControlled() || ContainsLocation(Shooter.GetActorLocation())) return false;
 	AlertAllRaiders(Shooter);
 	// 외침은 경계를 시작할 때(엄폐로 가기 전) 한 번만. 숨은 뒤 같은 사수가 다시 쏴도 외치지 않는다.
 	APDRaiderTerritoryController* BossAI = Cast<APDRaiderTerritoryController>(ThreatenedRaider.GetController());

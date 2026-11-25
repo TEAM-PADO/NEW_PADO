@@ -6,10 +6,6 @@
 
 namespace
 {
-	// The retargeted crouch drops the chest while Body stays in the same local frame.
-	const FVector CrouchedGripOffset(0.0, -3.0, -52.0);
-	constexpr float GripPostureBlendSpeed = 15.0f;
-
 	const USceneComponent* ResolveGripPart(const FComponentReference& Reference, AActor* Owner, FName DefaultPart)
 	{
 		if (Reference.ComponentProperty.IsNone() && Reference.PathToComponent.IsEmpty() &&
@@ -54,10 +50,10 @@ void UPDRaiderGripAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	FVector HandTarget = Grip->GetRelativeLocation();
 	if (Character && Character->bIsCrouched)
 	{
-		HandTarget += CrouchedGripOffset;
+		HandTarget += Grip->GetCrouchedGripOffset();
 	}
 	RightHandPosition = bHadRightHandPose
-		? FMath::VInterpTo(RightHandPosition, HandTarget, DeltaSeconds, GripPostureBlendSpeed)
+		? FMath::VInterpTo(RightHandPosition, HandTarget, DeltaSeconds, Grip->GetPostureBlendSpeed())
 		: HandTarget;
 	RightWristRotation = Grip->GetRelativeRotation();
 	RightHandAlpha = 1.0f;

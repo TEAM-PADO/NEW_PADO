@@ -6,6 +6,8 @@
 #include "PADO/AbilitySystem/Attribute/PDCombatAttributeSet.h"
 #include "PADO/AbilitySystem/Attribute/PDHealthAttributeSet.h"
 #include "PADO/AbilitySystem/Attribute/PDMovementAttributeSet.h"
+#include "PADO/AbilitySystem/Effect/PDExecCalc_Damage.h"
+#include "GameplayEffect.h"
 #include "PDRaiderTerritoryController.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Materials/MaterialInterface.h"
@@ -96,6 +98,13 @@ void UPDRaiderStatsComponent::BeginPlay()
 	ASC->SetNumericAttributeBase(UPDHealthAttributeSet::GetMaxHealthAttribute(), Stats->MaxHealth);
 	ASC->SetNumericAttributeBase(UPDHealthAttributeSet::GetHealthAttribute(), Stats->MaxHealth);
 	ApplyCombatStats(*ASC);
+	if (Stats->bIgnoreRaiderDamage)
+	{
+		FGameplayEffectApplicationQuery Query = FGameplayEffectApplicationQuery::CreateLambda(
+			[](const FActiveGameplayEffectsContainer&, const FGameplayEffectSpec& Spec) { return !IsDamageFromRaider(Spec); });
+		AllyDamageQueryHandle = Query.GetHandle();
+		ASC->GameplayEffectApplicationQueries.Add(MoveTemp(Query));
+	}
 	if (const UPDRaiderBossStatsData* Boss = Cast<UPDRaiderBossStatsData>(Stats))
 	{
 		PartyHealth.Bind(*Raider, Boss->PartyHealthMultipliers);
@@ -146,5 +155,40 @@ void UPDRaiderStatsComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	UPDRaiderStatsData::OnEdited.Remove(StatsEditedHandle);
 #endif
 	PartyHealth.Unbind();
+	if (AllyDamageQueryHandle.IsValid())
+	{
+		const APDRangedEnemy* Raider = Cast<APDRangedEnemy>(GetOwner());
+		if (UAbilitySystemComponent* ASC = Raider ? Raider->GetAbilitySystemComponent() : nullptr)
+		{
+			ASC->GameplayEffectApplicationQueries.RemoveAll([this](const FGameplayEffectApplicationQuery& Query)
+			{
+				return Query.GetHandle() == AllyDamageQueryHandle;
+			});
+		}
+		AllyDamageQueryHandle.Reset();
+	}
 	Super::EndPlay(EndPlayReason);
+}
+
+bool UPDRaiderStatsComponent::IsDamageFromRaider(const FGameplayEffectSpec& Spec)
+{
+	const UGameplayEffect* Def = Spec.Def.Get();
+	if (!Def) return false;
+	bool bDamage = Def->Modifiers.ContainsByPredicate([](const FGameplayModifierInfo& Modifier)
+	{
+		return Modifier.Attribute == UPDHealthAttributeSet::GetDamageAttribute();
+	});
+	bDamage = bDamage || Def->Executions.ContainsByPredicate([](const FGameplayEffectExecutionDefinition& Execution)
+	{
+		return Execution.CalculationClass && Execution.CalculationClass->IsChildOf(UPDExecCalc_Damage::StaticClass());
+	});
+	if (!bDamage) return false;
+
+	const FGameplayEffectContextHandle& Context = Spec.GetEffectContext();
+	auto IsRaider = [](const AActor* Actor)
+	{
+		return Actor && (Actor->FindComponentByClass<UPDRaiderStatsComponent>() || APDRaiderTerritoryController::IsRaiderPawn(Actor));
+	};
+	const AActor* Causer = Context.GetEffectCauser();
+	return IsRaider(Context.GetInstigator()) || IsRaider(Context.GetOriginalInstigator()) || (Causer && IsRaider(Causer->GetOwner()));
 }
