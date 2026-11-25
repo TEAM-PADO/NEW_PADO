@@ -238,3 +238,20 @@ Quest.Quest_OldWorkshop.Briefing,공구함을 고친 브루노가 바스타티�
 Quest.Quest_OldWorkshop.Accept,"그 공방은 시작 지점에서 가장 먼 쪽 건물 지하에 있었어. 계단 입구 벽에 낡은 공방 간판이 있고, 작업대엔 라디오를 뒀지. 아직 남아 있는지 봐 줘."
 Quest.Quest_OldWorkshop.Complete,다 부서져 있었군. 거긴 우리 물건도 손봐 주던 곳이야. 돈 대신 부품을 주고받던 때가 있었지.
 Quest.Quest_OldWorkshop.Record,원정 시작 지점에서 가장 먼 쪽 건물의 지하에서 파괴된 작업실을 확인했다. 남아 있는 작업대와 라디오는 바스타티아와 물건과 기술을 주고받던 교류의 흔적이었다.
+Quest.Quest_CarcassEliteZombie.Title,던지는 좀비
+Quest.Quest_CarcassEliteZombie.Accept,다른 좀비를 집어 던지는 큰 개체예요. 그 녀석부터 처리해 주세요.
+Quest.Quest_CarcassEliteZombie.Complete,그 개체는 처리됐군요. 이제 북쪽에서 불을 뿜는 약탈자를 상대할 차례예요.
+Quest.Quest_CarcassEliteZombie.Briefing,카르카스에서 다른 좀비를 집어 던지는 엘리트 개체가 확인됐습니다. 원정에 나가 그 개체를 처치하세요.
+Quest.Quest_CarcassEliteRaider.Title,불을 뿜는 약탈자
+Quest.Quest_CarcassEliteRaider.Accept,화염방사기를 든 약탈자를 찾아 주세요. 그가 지키는 길을 지나야 동굴 입구에 닿을 수 있어요.
+Quest.Quest_CarcassEliteRaider.Complete,이제 입구까지 접근할 수 있겠어요. 다음은 막힌 길을 열 준비예요.
+Quest.Quest_CarcassEliteRaider.Briefing,카르카스의 엘리트 약탈자가 화염방사기로 주변 길목을 지키고 있습니다. 동굴에 접근할 길을 확보하려면 그를 처치해야 합니다.
+Quest.Quest_CarcassCaveEntry.Title,동굴 진입
+Quest.Quest_CarcassCaveEntry.Accept,TNT 두 개를 창고에 넣어 뒀어요. 두 입구에 하나씩 설치하고 돌아오세요.
+Quest.Quest_CarcassCaveEntry.Complete,두 입구의 설치와 귀환을 확인했어요. 이제 옥토를 상대할 준비가 됐군요.
+Quest.Quest_CarcassCaveEntry.Briefing,"창고에 지급된 TNT 두 개를 챙겨 카르카스로 출격하세요. 막힌 동굴 입구 두 곳에 하나씩 설치하고, 같은 원정에서 살아 돌아오세요. TNT가 더 필요하면 리비아의 상점에서 구할 수 있습니다."
+Quest.Quest_CarcassOcto.Title,동굴의 옥토
+Quest.Quest_CarcassOcto.Accept,함께 갈 원정자들도 의뢰를 받았는지 확인해 주세요. 전원이 수락하면 다음 출격에서 동굴로 들어갈 수 있어요.
+Quest.Quest_CarcassOcto.Complete,옥토 처치를 확인했어요. 이제 원정자들이 그 길을 지날 수 있겠군요.
+Quest.Quest_CarcassOcto.Briefing,카르카스 동굴의 옥토를 처치하세요. 출격 시 파티 전원이 이 의뢰를 수락한 상태여야 두 입구가 열립니다.
+Item.Item.Id.Quest.TNT,TNT

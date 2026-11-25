@@ -15,3 +15,8 @@ Vastatia_ResidentialRooftop,Visit,RuinedCity,별을 보던 옥상 의자,,,/Game
 Vastatia_ParkOuterLookout,Visit,RuinedCity,공원과 둘레 도로,,,/Game/PADO/Levels/L_RaidJGE_ETC.L_RaidJGE_ETC:PersistentLevel.PDQuestVisitPoint_1
 Vastatia_ParkBypass,Visit,RuinedCity,공원 옆 우회로,,,/Game/PADO/Levels/L_RaidJGE_ETC.L_RaidJGE_ETC:PersistentLevel.PDQuestVisitPoint_2
 Vastatia_OldWorkshop,Visit,RuinedCity,멀리 떨어진 지하 작업실,,,/Game/PADO/Levels/L_RaidJGE_ETC.L_RaidJGE_ETC:PersistentLevel.PDQuestVisitPoint_3
+Carcass_EliteZombie,Kill,Region_Next,엘리트 좀비,/Game/PADO/AI/BluePrints/Zombie/Elite/BP_PDZombie_Elite.BP_PDZombie_Elite_C,,
+Carcass_EliteRaider,Kill,Region_Next,엘리트 약탈자,/Game/PADO/AI/BluePrints/Raider/BP_PDRaiderBoss.BP_PDRaiderBoss_C,,
+Carcass_Octo,Kill,Region_Next,옥토,/Script/PADO.PDOcto,,
+Carcass_CaveCharge_A,Interact,Region_Next,동굴 입구 A,,,/Game/PADO/Levels/L_RaidCarcass_ETC.L_RaidCarcass_ETC:PersistentLevel.PDCaveChargePoint_0
+Carcass_CaveCharge_B,Interact,Region_Next,동굴 입구 B,,,/Game/PADO/Levels/L_RaidCarcass_ETC.L_RaidCarcass_ETC:PersistentLevel.PDCaveChargePoint_1

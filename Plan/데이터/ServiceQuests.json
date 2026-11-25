@@ -1046,5 +1046,80 @@
     "Objectives": [],
     "RewardMoney": 0,
     "GoalUnlockRegions": []
+  },
+  {
+    "Name": "Quest_CarcassEliteZombie",
+    "NpcId": "NPC_CoreSpecialist",
+    "Title": "던지는 좀비",
+    "Briefing": "카르카스에서 다른 좀비를 집어 던지는 엘리트 개체가 확인됐습니다. 원정에 나가 그 개체를 처치하세요.",
+    "AcceptLine": "다른 좀비를 집어 던지는 큰 개체예요. 그 녀석부터 처리해 주세요.",
+    "CompleteLine": "그 개체는 처리됐군요. 이제 북쪽에서 불을 뿜는 약탈자를 상대할 차례예요.",
+    "RegionId": "Region_Next",
+    "DisplayOrder": 70,
+    "Prerequisites": [{"AllOf": [{"QuestId": "Quest_Boss_CityHall", "State": "GoalCompleted"}]}],
+    "Objectives": [
+      {"Id": "EliteZombieKill", "Type": "Kill", "Targets": ["Carcass_EliteZombie"], "Count": 1, "Description": "카르카스의 엘리트 좀비 처치하기"}
+    ]
+  },
+  {
+    "Name": "Quest_CarcassEliteRaider",
+    "NpcId": "NPC_CoreSpecialist",
+    "Title": "불을 뿜는 약탈자",
+    "Briefing": "카르카스의 엘리트 약탈자가 화염방사기로 주변 길목을 지키고 있습니다. 동굴에 접근할 길을 확보하려면 그를 처치해야 합니다.",
+    "AcceptLine": "화염방사기를 든 약탈자를 찾아 주세요. 그가 지키는 길을 지나야 동굴 입구에 닿을 수 있어요.",
+    "CompleteLine": "이제 입구까지 접근할 수 있겠어요. 다음은 막힌 길을 열 준비예요.",
+    "RegionId": "Region_Next",
+    "DisplayOrder": 80,
+    "Prerequisites": [{"AllOf": [{"QuestId": "Quest_CarcassEliteZombie", "State": "Completed"}]}],
+    "Objectives": [
+      {"Id": "EliteRaiderKill", "Type": "Kill", "Targets": ["Carcass_EliteRaider"], "Count": 1, "Description": "화염방사기 엘리트 약탈자 처치하기"}
+    ]
+  },
+  {
+    "Name": "Quest_CarcassCaveEntry",
+    "NpcId": "NPC_CoreSpecialist",
+    "Title": "동굴 진입",
+    "Briefing": "창고에 지급된 TNT 두 개를 챙겨 카르카스로 출격하세요. 막힌 동굴 입구 두 곳에 하나씩 설치하고, 같은 원정에서 살아 돌아오세요. TNT가 더 필요하면 리비아의 상점에서 구할 수 있습니다.",
+    "AcceptLine": "TNT 두 개를 창고에 넣어 뒀어요. 두 입구에 하나씩 설치하고 돌아오세요.",
+    "CompleteLine": "두 입구의 설치와 귀환을 확인했어요. 이제 옥토를 상대할 준비가 됐군요.",
+    "RegionId": "Region_Next",
+    "DisplayOrder": 90,
+    "Prerequisites": [{"AllOf": [{"QuestId": "Quest_CarcassEliteRaider", "State": "Completed"}]}],
+    "AcceptItems": [{"ItemId": "Item.Id.Quest.TNT", "Count": 2}],
+    "Objectives": [
+      {
+        "Id": "InstallCharges",
+        "Type": "Interact",
+        "Targets": ["Carcass_CaveCharge_A", "Carcass_CaveCharge_B"],
+        "Count": 2,
+        "Description": "동굴 입구 두 곳에 TNT 설치하기",
+        "bSameRaid": true,
+        "bPersistOnFailure": false
+      },
+      {
+        "Id": "ExtractAfterCharges",
+        "Type": "Extract",
+        "Targets": ["Region_Next"],
+        "Count": 1,
+        "Description": "설치를 마친 같은 원정에서 탈출하기",
+        "RequiresObjectives": ["InstallCharges"],
+        "bSameRaid": true,
+        "bPersistOnFailure": false
+      }
+    ]
+  },
+  {
+    "Name": "Quest_CarcassOcto",
+    "NpcId": "NPC_CoreSpecialist",
+    "Title": "동굴의 옥토",
+    "Briefing": "카르카스 동굴의 옥토를 처치하세요. 출격 시 파티 전원이 이 의뢰를 수락한 상태여야 두 입구가 열립니다.",
+    "AcceptLine": "함께 갈 원정자들도 의뢰를 받았는지 확인해 주세요. 전원이 수락하면 다음 출격에서 동굴로 들어갈 수 있어요.",
+    "CompleteLine": "옥토 처치를 확인했어요. 이제 원정자들이 그 길을 지날 수 있겠군요.",
+    "RegionId": "Region_Next",
+    "DisplayOrder": 100,
+    "Prerequisites": [{"AllOf": [{"QuestId": "Quest_CarcassCaveEntry", "State": "GoalCompleted"}]}],
+    "Objectives": [
+      {"Id": "OctoKill", "Type": "Kill", "Targets": ["Carcass_Octo"], "Count": 1, "Description": "카르카스 동굴의 옥토 처치하기"}
+    ]
   }
 ]

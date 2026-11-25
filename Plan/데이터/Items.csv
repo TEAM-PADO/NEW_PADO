@@ -40,3 +40,4 @@ Record_ProtectiveEquipment,Item.Id.Material.Record.ProtectiveEquipment,보호장
 Record_FirearmMaintenance,Item.Id.Material.Record.FirearmMaintenance,화기 정비 기록,Material,1,0.1,False,0,0,-1,장거리 화기 의뢰 수락,,0,None,카르카스 동쪽 관측·화기 보관 지점,의뢰 수락자마다 개인 회수 1개. 제출 시 소비. 실패·버림으로 잃으면 재회수 가능. 안전주머니 물품은 옮겨 제출
 Record_StunGrenade,Item.Id.Material.Record.StunGrenade,충격탄 제작 기록,Material,1,0.1,False,0,0,-1,접근 저지 수단 의뢰 수락,,0,None,카르카스 중앙 외곽 정비 지점,의뢰 수락자마다 개인 회수 1개. 제출 시 소비. 실패·버림으로 잃으면 재회수 가능. 안전주머니 물품은 옮겨 제출
 Consumable_StunGrenade,Item.Id.Consumable.StunGrenade,충격 수류탄,Consumable,3,0.5,True,200,60,-1,접근 저지 수단 의뢰,Material_Gunpowder:2;Material_ScrapMetal:2;Material_EquipmentParts:1,1,Blacksmith,"접근 저지 수단 의뢰 보상 2개, 제작, 구매","투척 준비 0.6초·신관 1초·반경 4m. 피해 없이 좀비·미니미 2초 경직, 종료 후 5초 재경직 보호. 아군·빅원 본체 제외. 벽 차폐"
+Quest_TNT,Item.Id.Quest.TNT,TNT,Consumable,2,0.5,True,1,1,-1,ActiveQuest:Quest_CarcassCaveEntry,,0,Supplier,최초 수락 시 창고 2개 및 리비아 구매,동굴 입구 설치 지점당 레이드 가방에서 1개 소모
