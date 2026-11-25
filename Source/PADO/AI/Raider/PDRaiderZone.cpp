@@ -107,6 +107,10 @@ bool APDRaiderZone::IsHostileForRaider(AController* Controller, AActor* Candidat
 APDRaiderZone* APDRaiderZone::FindZoneForPawn(const APawn* Pawn)
 {
 	if (!Pawn || !Pawn->GetWorld()) return nullptr;
+	if (const APDRangedEnemy* Raider = Cast<APDRangedEnemy>(Pawn))
+	{
+		if (APDRaiderZone* Assigned = Raider->GetAssignedRaiderZone()) return Assigned;
+	}
 	for (TActorIterator<APDRaiderZone> It(Pawn->GetWorld()); It; ++It)
 	{
 		if (It->HasRaider(Pawn)) return *It;
@@ -243,6 +247,8 @@ void APDRaiderZone::RegisterRaidersInZone()
 	for (TActorIterator<APDRangedEnemy> It(GetWorld()); It; ++It)
 	{
 		APDRangedEnemy* Raider = *It;
+		const APDRaiderZone* Assigned = Raider->GetAssignedRaiderZone();
+		if (Assigned ? Assigned != this : !bRegisterRaidersByLocation) continue;
 		if (HasRaider(Raider) || !ContainsLocation(Raider->GetActorLocation())) continue;
 		FRaiderEntry& Entry = Raiders.AddDefaulted_GetRef();
 		Entry.Raider = Raider;
