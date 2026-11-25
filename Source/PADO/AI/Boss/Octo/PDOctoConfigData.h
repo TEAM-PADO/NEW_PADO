@@ -83,6 +83,23 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category="Chase", meta=(ClampMin="0.1", Units="s"))
 	float ChaseRetrySeconds = 1.0f;
 
+	// ---- 대기(교전 전): 보스 구역 안을 돌아다니고, 멈출 때마다 대기 동작 하나를 무작위로 끝까지 재생한다. ----
+	/** 대기 중 돌아다니는 보행 속도. 블렌드스페이스의 느린 걸음 샘플과 맞춘다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Idle", meta=(ClampMin="1.0", Units="cm/s"))
+	float IdleWanderSpeed = 315.0f;
+	/** 다음 돌아다닐 지점은 지금 위치에서 이 거리 이상 떨어진 곳만 고른다(제자리 이동 방지). 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Idle", meta=(ClampMin="0.0", Units="cm"))
+	float IdleWanderMinDistance = 600.0f;
+	/** 돌아다닐 지점 도착 거리. */
+	UPROPERTY(EditDefaultsOnly, Category="Idle", meta=(ClampMin="10.0", Units="cm"))
+	float IdleWanderAcceptanceRadius = 150.0f;
+	/** 지점을 찾지 못했거나 이동이 막힌 뒤 다시 시도하기까지의 시간(그동안 대기 동작을 한다). */
+	UPROPERTY(EditDefaultsOnly, Category="Idle", meta=(ClampMin="0.1", Units="s"))
+	float IdleWanderRetrySeconds = 2.0f;
+	/** 멈출 때마다 이 중 하나를 무작위로 골라 원래 속도로 끝까지 재생한다. 비우면 기본 대기 자세로 서 있다가 바로 다음 지점으로 간다. */
+	UPROPERTY(EditDefaultsOnly, Category="Idle")
+	TArray<FPDOctoAnimClip> IdleMotions;
+
 	/** 마지막 목격 위치 도착 거리. */
 	UPROPERTY(EditDefaultsOnly, Category="Search", meta=(ClampMin="10.0", Units="cm"))
 	float SearchAcceptanceRadius = 150.0f;

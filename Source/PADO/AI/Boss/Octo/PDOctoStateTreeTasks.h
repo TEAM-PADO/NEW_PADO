@@ -3,7 +3,7 @@
 // - 각 태스크가 자기 상태의 시작 동작·판단·종료 정리를 맡는다. 컨트롤러는 감지·표적·이동 서비스만 제공한다.
 // - 판단은 설정의 DecisionIntervalSeconds마다 한 번 한다. 현재 상태의 태스크만 판단하므로 감지 비용이 겹치지 않는다.
 // - 완료 규칙(ST_Octo 전환 연결 기준):
-//   Idle      : 끝나지 않는다. 교전을 시작하면 표적이 생기고 Octo Has Target 조건으로 Chase로 간다.
+//   Idle      : 끝나지 않는다(구역 안을 돌아다니며 대기 동작). 교전을 시작하면 표적이 생기고 Octo Has Target 조건으로 Chase로 간다.
 //   Chase     : 표적을 잃으면 Succeeded → Search. 판단마다 표적을 갱신하고(유지시간·점수) 공격을 고른다(D10). Octo Selected Attack(공격 종류)으로 그 공격 상태로 간다.
 //   Melee     : 공격을 마치면 Succeeded, 시작 실패면 Failed. 둘 다 → Chase. 시작한 공격은 끝까지 한다. 연계 예약이 있으면 연계 근접.
 //   Charge    : 정상 종료 + 연계 대상 예약이면 Succeeded → Melee, 그 밖(벽·경계·정지·대상 없음)은 Failed → Chase.
@@ -29,9 +29,22 @@ struct FPDOctoIdleTaskData
 {
 	GENERATED_BODY()
 	float DecisionElapsed = 0.0f;
+	/** 이 태스크의 판단 누적 시간. */
+	float TaskTime = 0.0f;
+	/** 대기 동작을 재생 중이면 끝나는 TaskTime. */
+	float MotionEndTime = -1.0f;
+	/** 이 시각 전에는 다음 지점을 찾지 않는다(지점 없음·이동 실패 뒤 재시도 대기). */
+	float NextMoveTime = 0.0f;
+	/** 돌아다니는 이동을 요청했고 아직 그 끝을 처리하지 않았다. */
+	bool bMoving = false;
+	/** 들어오기 전 보행 속도(나갈 때 되돌린다). 음수면 저장 안 함. */
+	float SavedWalkSpeed = -1.0f;
 };
 
-/** 시작 위치 대기. 구역 안 플레이어를 보거나 그 플레이어에게 피격되면 교전을 시작한다. */
+/**
+ * 교전 전 대기. 보스 구역 안을 느린 걸음으로 돌아다니고, 멈출 때마다 대기 동작 하나를 무작위로 끝까지 재생한 뒤 다음 지점으로 간다.
+ * 구역 안 플레이어를 보거나 그 플레이어에게 피격되면 교전을 시작한다(돌아다니는 중에도).
+ */
 USTRUCT(meta=(DisplayName="Octo Idle", Category="PADO|Boss|Octo"))
 struct PADO_API FPDOctoIdleTask : public FStateTreeTaskCommonBase
 {
@@ -44,6 +57,8 @@ struct PADO_API FPDOctoIdleTask : public FStateTreeTaskCommonBase
 
 	static void Begin(APDOctoAIController& Controller, FInstanceDataType& Data);
 	static EStateTreeRunStatus Step(APDOctoAIController& Controller, FInstanceDataType& Data, float StepSeconds);
+	static void End(APDOctoAIController& Controller, FInstanceDataType& Data);
+	virtual void ExitState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const override;
 };
 
 USTRUCT()

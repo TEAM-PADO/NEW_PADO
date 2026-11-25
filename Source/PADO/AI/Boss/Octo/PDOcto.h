@@ -16,6 +16,23 @@ class APDBossArena;
 class UPDOctoAttackComponent;
 class UPDOctoConfigData;
 class UPDOctoPhaseComponent;
+class UAnimMontage;
+
+/** 대기 동작 재생 상태(복제). 각 기기가 같은 동작을 같은 서버 시각부터 재생한다. */
+USTRUCT()
+struct FPDOctoIdleMotionState
+{
+	GENERATED_BODY()
+
+	/** 설정 IdleMotions의 순번. INDEX_NONE이면 재생하지 않는다. */
+	UPROPERTY()
+	int8 Index = INDEX_NONE;
+	/** 같은 동작을 다시 골랐을 때도 복제되도록 바뀌는 순번. */
+	UPROPERTY()
+	uint8 Serial = 0;
+	UPROPERTY()
+	float StartServerTime = 0.0f;
+};
 
 UCLASS()
 class PADO_API APDOcto : public APDBossCharacterBase
@@ -29,6 +46,13 @@ public:
 	const UPDOctoConfigData& GetConfig() const;
 	/** 배율을 적용하지 않은 설정 DA(비어 있으면 C++ 기본 객체). 페이즈 컴포넌트가 1페이즈 기준값으로 쓴다. */
 	const UPDOctoConfigData& GetBaseConfig() const;
+
+	/** 서버: 대기 동작 IdleMotions[Index]를 지금부터 재생한다(모든 기기). 재생 길이(초)를 돌려주고, 없는 순번이면 0. */
+	float PlayIdleMotion(int32 Index);
+	/** 서버: 대기 동작을 멈춘다(돌아다니기 시작·교전·상태 이탈). */
+	void StopIdleMotion();
+	/** 보스 구역의 중심·범위(액터 경계). 구역이 없으면 false. */
+	bool GetArenaBounds(FVector& OutCenter, FVector& OutExtent) const;
 
 	/** 보스 구역이 지정되지 않았으면 어느 위치도 구역 안으로 보지 않는다(BeginPlay에서 경고). */
 	UFUNCTION(BlueprintPure, Category="PADO|Boss|Octo")
@@ -78,6 +102,7 @@ protected:
 	friend class FPDOctoPhaseTest;
 #endif
 	virtual void BeginPlay() override;
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 	/** 사망·레이드 종료·귀환 초기화에서 진행 중 공격을 즉시 정리한다. */
 	virtual void StopBossActions_Implementation() override;
 
@@ -96,6 +121,17 @@ protected:
 	TObjectPtr<UPDOctoConfigData> Config;
 
 private:
+	UFUNCTION()
+	void OnRep_IdleMotion();
+	/** 복제된 대기 동작 상태대로 재생·정지한다(데디케이티드 서버 제외). */
+	void PresentIdleMotion();
+	void StopIdleMontage();
+
+	UPROPERTY(ReplicatedUsing=OnRep_IdleMotion)
+	FPDOctoIdleMotionState IdleMotion;
+	TWeakObjectPtr<UAnimMontage> IdleMontage;
+	FTimerHandle IdleMotionStopTimer;
+
 	FVector HomeLocation = FVector::ZeroVector;
 	FRotator HomeRotation = FRotator::ZeroRotator;
 };
