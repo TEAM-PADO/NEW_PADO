@@ -7,7 +7,7 @@
 import unreal as u
 
 TAG = "[RaiderBossElbows]"
-RIGHT_POLE = u.Vector(*globals().get("right_pole", (-100.0, 20.0, 125.0)))   # §36
+RIGHT_POLE = u.Vector(*globals().get("right_pole", (-100.0, 20.0, 100.0)))   # §46: 높이 125 → 100(팔꿈치 덜 들림). §36
 LEFT_POLE = u.Vector(*globals().get("left_pole", (100.0, 15.0, 40.0)))   # §37
 bp = u.load_asset("/Game/PADO/AI/BluePrints/Raider/ABP_RaiderBoss_Flamer")
 g = u.BlueprintGraphEditor.get_graph_editor_by_name(bp, "AnimGraph")

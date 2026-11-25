@@ -10,7 +10,7 @@
 #include "PADO/AbilitySystem/Attribute/PDHealthAttributeSet.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "PADO/AbilitySystem/Effect/PDGE_Damage.h"
-#include "PADO/AI/Raider/PDRaiderTerritoryController.h"
+#include "PADO/AI/Raider/PDRaiderStatsComponent.h"
 #include "PADO/Character/PDHealthComponent.h"
 #include "PADO/Item/Component/PDHeldItemComponent.h"
 #include "Animation/AnimInstance.h"
@@ -698,7 +698,7 @@ bool APDZombie::IsValidAttackTarget(const AActor* Target) const
 	// 다운된 플레이어에게 새 공격을 시작하지 않아 소생할 틈을 둔다.
 	const APDCharacterBase* Character = Cast<APDCharacterBase>(Target);
 	return Character && Character != this && Character->IsAlive()
-		&& (Character->IsPlayerControlled() || APDRaiderTerritoryController::IsRaiderPawn(Character));
+		&& (Character->IsPlayerControlled() || UPDRaiderStatsComponent::IsRaider(Character));
 }
 
 bool APDZombie::HasClearLine(const AActor* Target) const
@@ -985,7 +985,7 @@ int32 APDZombie::ApplyStrike()
 	for (const FOverlapResult& Overlap : Overlaps)
 	{
 		APDCharacterBase* Body = Cast<APDCharacterBase>(Overlap.GetActor());
-		if (APDRaiderTerritoryController::IsRaiderPawn(Body)) Candidates.Add(Body);
+		if (UPDRaiderStatsComponent::IsRaider(Body)) Candidates.Add(Body);
 	}
 	for (APDCharacterBase* Candidate : Candidates)
 	{
