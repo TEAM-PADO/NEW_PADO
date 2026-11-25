@@ -40,6 +40,7 @@ namespace PDOctoChargeTests
 		Config->ChargeLockSeconds = 0.6f;
 		Config->ChargeDistance = 1000.0f;
 		Config->ChargeSpeed = 1400.0f;
+		Config->ChargeSpinUpSeconds = 0.5f;
 		Config->ChargeEffect.Damage = 30.0f;
 		Config->ChargeArrivedRecoverySeconds = 0.3f;
 		Config->ChargeWallRecoverySeconds = 3.0f;
@@ -102,7 +103,14 @@ bool FPDOctoChargeTest::RunTest(const FString& Parameters)
 	Attack->LockTarget();
 	TestTrue(TEXT("Locked toward the target"), Attack->GetAttackState().LockedDirection.Equals(FVector::ForwardVector, 0.01f));
 	Attack->AdvancePhase();
-	TestTrue(TEXT("Rolling"), Attack->GetAttackState().Phase == EPDOctoAttackPhase::Execute && Attack->bCharging);
+	// 전조 뒤 제자리 회전 가속: 이동·차단 해제 없음.
+	TestTrue(TEXT("Spinning up in place"), Attack->GetAttackState().Phase == EPDOctoAttackPhase::Execute
+		&& Attack->GetAttackState().Step == 0 && !Attack->bCharging);
+	TestEqual(TEXT("Spin-up time"), Timers.GetTimerRemaining(Attack->PhaseTimer), 0.5f, 0.01f);
+	TestEqual(TEXT("No charge speed while spinning up"), Movement->MaxWalkSpeed, BaseWalkSpeed, 0.01f);
+	TestFalse(TEXT("Players still blocked while spinning up"), Attack->bPawnOverlapGrace);
+	Attack->AdvancePhase();
+	TestTrue(TEXT("Rolling"), Attack->GetAttackState().Phase == EPDOctoAttackPhase::Execute && Attack->GetAttackState().Step == 1 && Attack->bCharging);
 	TestEqual(TEXT("Charge speed"), Movement->MaxWalkSpeed, 1400.0f, 0.01f);
 	TestTrue(TEXT("Players are not blocked while charging"), Attack->bPawnOverlapGrace
 		&& Capsule->GetCollisionResponseToChannel(ECC_Pawn) == ECR_Overlap);
@@ -145,6 +153,7 @@ bool FPDOctoChargeTest::RunTest(const FString& Parameters)
 	Target->SetActorLocation(FVector(900, 0, 0));
 	Attack->BeginAttack(EPDOctoAttackType::Charge, Target, 1.0f, 0.6f);
 	Attack->AdvancePhase();
+	Attack->AdvancePhase();
 	FHitResult Wall;
 	Wall.bBlockingHit = true;
 	Wall.Location = FVector(200, 0, 0);
@@ -164,6 +173,7 @@ bool FPDOctoChargeTest::RunTest(const FString& Parameters)
 	Attack->BeginAttack(EPDOctoAttackType::Charge, Target, 1.0f, 0.6f);
 	Attack->LockTarget();
 	Attack->AdvancePhase();
+	Attack->AdvancePhase();
 	Attack->UpdateCharge(0.1f);
 	TestTrue(TEXT("Boundary end"), Attack->GetAttackState().ChargeEnd == EPDOctoChargeEnd::Halted);
 	TestEqual(TEXT("Normal recovery at the boundary"), Timers.GetTimerRemaining(Attack->PhaseTimer), 1.0f, 0.01f);
@@ -174,6 +184,7 @@ bool FPDOctoChargeTest::RunTest(const FString& Parameters)
 	Octo->SetActorLocation(FVector::ZeroVector);
 	Target->SetActorLocation(FVector(900, 0, 0));
 	Attack->BeginAttack(EPDOctoAttackType::Charge, Target, 1.0f, 0.6f);
+	Attack->AdvancePhase();
 	Attack->AdvancePhase();
 	Octo->StopBossActions();
 	TestFalse(TEXT("Stopped charge ends"), Attack->IsAttacking() || Attack->bCharging);

@@ -96,6 +96,13 @@ public:
 	/** 바닥·손·비행·꽂힌 돌을 모두 FX와 함께 없앤다(사망·레이드 종료·귀환 초기화·상태 이탈·페이즈 전환). */
 	void ClearRocks();
 
+	/** 2페이즈 변신을 공격 틀의 한 단계로 시작한다(서버, 페이즈 컴포넌트가 부른다). 변신 시간 동안 Windup 한 단계, 끝나면 Completed. 표적·판정 없음. */
+	bool StartTransform();
+	/** 변신 중 플레이어 겹침 허용(true) / 겹친 플레이어가 빠지면 복원(false). */
+	void SetTransformOverlapGrace(bool bEnable);
+	/** 이 캡슐(중심·반경·반 높이)이 옥토 이동 기준(플레이어 제외) 장애물에 막힌다. 변신 성장 자리 검사용. */
+	bool IsCapsuleBlocked(const FVector& Center, float Radius, float HalfHeight) const;
+
 	/** 캐릭터 이동이 막혔다(APDOcto::MoveBlockedBy가 전달). 돌진 중 벽 충돌 신호로 쓴다. */
 	void NotifyMoveBlocked(const FHitResult& Impact);
 	/** 공격을 즉시 정리한다(서버: 사망·레이드 종료·귀환 초기화·StateTree 상태 이탈). 결과는 Cancelled다. */
@@ -118,6 +125,7 @@ protected:
 	friend class FPDOctoLeapTest;
 	friend class FPDOctoThrowTest;
 	friend class FPDOctoSelectionTest;
+	friend class FPDOctoPhaseTest;
 #endif
 	virtual void BeginPlay() override;
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
@@ -151,6 +159,10 @@ private:
 	bool IsInNormalStrikeArea(const AActor& Candidate) const;
 	/** 마무리: 대상 캡슐이 원에 닿음·세로 겹침·원 중심에서의 가림. */
 	bool IsInFinisherArea(const AActor& Candidate, const FVector& Center) const;
+	/** 콘솔 PADO.Octo.DebugStrikes 1이면 판정 범위를 서버 월드에 2초간 그린다(1·2페이즈 범위 비교용, 리슨 서버 화면). */
+	static bool IsStrikeDebugEnabled();
+	/** 바닥 높이 Center에 부채꼴(AngleDegrees < 360) 또는 원을 그린다. */
+	void DrawStrikeArea(const FVector& Center, const FVector& Direction, float Radius, float AngleDegrees) const;
 	/** 표적 자격(옥토 컨트롤러 기준: 조작 가능·기절 아님·구역 안). */
 	bool IsEligibleTarget(const AActor* Target) const;
 	bool OverlapsVertically(const AActor& Other, float Tolerance) const;
@@ -169,8 +181,19 @@ private:
 	bool IsChargeBlockedAhead(float StepDistance) const;
 	/** 장애물 검사: 옥토 캡슐 응답(겹침 완화 중에도 원래 Pawn 응답), 플레이어는 장애물이 아니다. */
 	void GetObstacleQuery(ECollisionChannel& OutChannel, FCollisionQueryParams& OutParams, FCollisionResponseParams& OutResponses) const;
-	/** 전조가 끝났다: 이동 설정을 바꾸고 플레이어 차단을 풀고 굴러가기 시작한다. */
+	/** 전조가 끝났다: 제자리 회전 가속(실행 0단계, 이동·피해 없음)을 시작한다. 끝나면 BeginChargeMove. */
+	void BeginChargeSpinUp();
+	/** 회전 가속이 끝났다(없으면 전조 끝): 이동 설정을 바꾸고 플레이어 차단을 풀고 굴러가기 시작한다(실행 1단계). */
 	void BeginChargeMove();
+	/**
+	 * 재생 속도가 시간에 따라 바뀌는 구간 동작(돌진 회전 가속의 구르기, 도약 비행)의 속도를 다시 맞추고
+	 * 다음 구간 예약을 그 속도에 맞춘다(모든 기기, 반복 타이머). 해당 단계가 아니면 타이머를 멈춘다.
+	 */
+	void UpdateClipRate();
+	/** 반복 타이머를 시작한다(UpdateClipRate). */
+	void StartClipRateUpdates();
+	/** 회전 가속 시작 후 Seconds초의 구르기 동작 재생 배율과, 그때까지 진행한 동작 시간. */
+	void GetChargeSpinUpPlayback(float Seconds, float& OutRate, float& OutSequenceSeconds) const;
 	void UpdateCharge(float DeltaSeconds);
 	/** 지난 갱신 이후 지나간 구간(From→To)에 닿은 플레이어에게 돌진당 1회 피해. */
 	void ApplyChargeDamage(const FVector& From, const FVector& To);
@@ -190,6 +213,11 @@ private:
 	bool HasClearLeapPath(const FVector& StartCenter, const FVector& Goal) const;
 	/** 포물선 위 위치(캡슐 중심). Alpha 0 출발, 1 착지점 바닥 위. */
 	FVector GetLeapArcPoint(const FVector& StartCenter, const FVector& Goal, float Alpha) const;
+	/**
+	 * 도약 비행 시간 비율(0~1) → 포물선 진행 비율(0~1). 빠르게 솟아 꼭대기(LeapApexTimeRatio 시점)에서 멈칫하고 빨라지며 내려찍는다.
+	 * OutRate는 진행 속도(비행 시간 기준, 일정 속도면 1)로, 비행 동작 재생 배율에 쓴다.
+	 */
+	float GetLeapFlightProgress(float TimeRatio, float* OutRate = nullptr) const;
 	/** 고정 전 착지점 추적: 검사 간격마다 표적 발밑을 검사해 유효하면 착지점을 바꾼다. bForce면 간격과 관계없이 검사한다. */
 	void UpdateLeapGoal(bool bForce);
 	/** 전조가 끝났다: 중력 없이 서버가 정한 포물선으로 날아가기 시작한다(플레이어 차단 해제). */
@@ -280,12 +308,15 @@ private:
 	{
 		ChargeWindup, ChargeRoll, ChargeStop, ChargeWall,
 		LeapWindup, LeapFlight, LeapLand, LeapFall, LeapFail,
-		ThrowSlam, ThrowRise, ThrowGrab, ThrowAim, ThrowFollow, ThrowRecovery
+		ThrowSlam, ThrowRise, ThrowGrab, ThrowAim, ThrowFollow, ThrowRecovery,
+		Transform
 	};
 	/** 돌진 단계별 동작: 전조(전조 시간에 맞춤) → 구르기 반복 → 끝난 방식별 회복 동작. */
 	void PresentCharge(float ElapsedSeconds);
 	/** 도약 단계별 동작: 전조(전조 시간에 맞춤) → 비행 → 착지(FX)·실패 낙하 → 회복 동작. */
 	void PresentLeap(float ElapsedSeconds);
+	/** 변신 동작(변신 시간에 맞춤)과 시작 FX. */
+	void PresentTransform(float ElapsedSeconds);
 	/** 전조 구간 목록 전체를 전조 시간에 맞춰 늘이거나 줄여 재생한다. */
 	void PlayWindupClips(EClipSet ClipSet, float WindupSeconds, float ElapsedSeconds);
 	const TArray<FPDOctoAnimClip>* GetClips(EClipSet ClipSet) const;
@@ -327,6 +358,10 @@ private:
 	TWeakObjectPtr<UAnimMontage> ActiveMontage;
 	/** 연타의 다음 동작을 늦게 시작하는 연출 타이머(모든 기기). 단계가 바뀌면 지운다. */
 	FTimerHandle AnimStartTimer;
+	/** 돌진 회전 가속 중 동작 재생 속도 갱신(연출, 모든 기기). */
+	FTimerHandle ClipRateTimer;
+	/** 지금 재생 중인 구간 목록 순번(재생 속도가 바뀔 때 다음 구간 예약을 다시 맞춘다). */
+	int32 ActiveClipIndex = INDEX_NONE;
 	/** 타격별 FX 예약(연출, 모든 기기). 단계가 바뀌어도 지우지 않아 판정 순간과 단계 복제가 겹쳐도 빠지지 않는다. */
 	FTimerHandle StrikeFXTimers[MeleeStrikeCount];
 
@@ -345,6 +380,7 @@ private:
 	bool bChargeWallBlocked = false;
 	FVector ChargeWallHitCenter = FVector::ZeroVector;
 	float SavedMaxWalkSpeed = 0.0f;
+	float SavedMaxAcceleration = 0.0f;
 	/** 돌진 시작 조건의 경로 검사 결과(표적별, 일정 간격으로만 다시 검사). */
 	mutable TWeakObjectPtr<const AActor> CachedChargePathTarget;
 	mutable float NextChargePathCheckTime = 0.0f;

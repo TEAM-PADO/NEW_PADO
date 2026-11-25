@@ -119,6 +119,25 @@ FVector UPDOctoAttackComponent::GetLeapArcPoint(const FVector& StartCenter, cons
 	return Point;
 }
 
+float UPDOctoAttackComponent::GetLeapFlightProgress(const float TimeRatio, float* OutRate) const
+{
+	// 오르기: 진행 0 → 0.5(꼭대기)를 빠르게 시작해 느려지며(감속), 내려찍기: 0.5 → 1을 느리게 시작해 빨라지며(가속).
+	// 체공 강도 1이면 두 구간이 직선이 되어 꼭대기 시점만 옮긴다(꼭대기 시점도 0.5면 지금처럼 일정한 속도).
+	const UPDOctoConfigData& Config = GetConfig();
+	const float Power = FMath::Max(Config.LeapHangStrength, 1.0f);
+	const float Apex = FMath::Clamp(Config.LeapApexTimeRatio, 0.1f, 0.9f);
+	const float Time = FMath::Clamp(TimeRatio, 0.0f, 1.0f);
+	if (Time < Apex)
+	{
+		const float Remain = 1.0f - Time / Apex;
+		if (OutRate) *OutRate = 0.5f * Power * FMath::Pow(Remain, Power - 1.0f) / Apex;
+		return 0.5f * (1.0f - FMath::Pow(Remain, Power));
+	}
+	const float Fall = (Time - Apex) / (1.0f - Apex);
+	if (OutRate) *OutRate = 0.5f * Power * FMath::Pow(Fall, Power - 1.0f) / (1.0f - Apex);
+	return 0.5f + 0.5f * FMath::Pow(Fall, Power);
+}
+
 bool UPDOctoAttackComponent::HasClearLeapPath(const FVector& StartCenter, const FVector& Goal) const
 {
 	const APDOcto* Octo = GetOcto();
@@ -178,7 +197,9 @@ void UPDOctoAttackComponent::UpdateLeapFlight(const float DeltaSeconds)
 	APDOcto* Octo = GetOcto();
 	if (!Octo || !Octo->IsAlive()) return;
 	LeapElapsed += DeltaSeconds;
-	const float Alpha = FMath::Clamp(LeapElapsed / FMath::Max(GetConfig().LeapFlightSeconds, 0.1f), 0.0f, 1.0f);
+	const float TimeRatio = FMath::Clamp(LeapElapsed / FMath::Max(GetConfig().LeapFlightSeconds, 0.1f), 0.0f, 1.0f);
+	// 포물선 경로는 그대로, 따라가는 속도만 바꾼다(빠르게 솟아 꼭대기에서 멈칫, 빨라지며 내려찍기).
+	const float Alpha = TimeRatio >= 1.0f ? 1.0f : GetLeapFlightProgress(TimeRatio);
 	// 다음 위치까지 충돌 Sweep으로 옮긴다. 벽·천장을 통과하거나 착지점으로 순간이동하지 않는다.
 	FHitResult Hit;
 	Octo->SetActorLocation(GetLeapArcPoint(LeapStartCenter, LeapGoal, Alpha), true, &Hit);
@@ -272,6 +293,7 @@ int32 UPDOctoAttackComponent::ApplyAreaStrike(const FVector& Center, const FPDOc
 	const APDOcto* Octo = GetOcto();
 	if (!Octo || !Octo->HasAuthority()) return 0;
 	const FVector LineOrigin = Center + FVector(0.0f, 0.0f, PDOctoLeapRules::LineOriginHeight);
+	if (IsStrikeDebugEnabled()) DrawStrikeArea(Center, Octo->GetActorForwardVector(), Strike.Radius, 360.0f);
 	int32 Applied = 0;
 	// 플레이어 몸만 맞는다(최대 4명). 기절자도 범위 안이면 피해를 받고, 넉백은 공용 넉백이 거부한다(D06).
 	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
@@ -315,7 +337,12 @@ void UPDOctoAttackComponent::PresentLeap(const float ElapsedSeconds)
 		}
 		else if (State.Step == 0)
 		{
-			PlayClips(EClipSet::LeapFlight, ElapsedSeconds, 1.0f);
+			// 비행 동작도 비행 진행에 맞춰 재생한다(꼭대기에서 느려지고 내려찍기에서 빨라진다). 속도는 반복 타이머가 계속 맞춘다.
+			const float FlightSeconds = FMath::Max(Config.LeapFlightSeconds, 0.1f);
+			float Rate = 1.0f;
+			const float Progress = GetLeapFlightProgress(ElapsedSeconds / FlightSeconds, &Rate);
+			PlayClips(EClipSet::LeapFlight, Progress * FlightSeconds, FMath::Max(Rate, 0.1f));
+			StartClipRateUpdates();
 		}
 		return;
 	case EPDOctoAttackPhase::Recovery:

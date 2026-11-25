@@ -3,6 +3,7 @@
 #include "PDOcto.h"
 #include "PDOctoAttackComponent.h"
 #include "PDOctoConfigData.h"
+#include "PDOctoPhaseComponent.h"
 #include "PADO/AI/Components/PDAISearchSweepComponent.h"
 #include "PADO/AI/Components/PDAITargetSensingComponent.h"
 #include "PADO/AbilitySystem/Attribute/PDHealthAttributeSet.h"
@@ -16,6 +17,14 @@
 #include "Perception/AISenseConfig_Sight.h"
 #include "CoreGlobals.h"
 #include "Engine/World.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "NavigationSystem.h"
+
+namespace PDOctoIdleWander
+{
+	/** 돌아다닐 지점을 찾는 시도 횟수(구역 밖·너무 가까운 후보는 버린다). */
+	constexpr int32 Attempts = 12;
+}
 
 APDOctoAIController::APDOctoAIController()
 {
@@ -312,6 +321,11 @@ EPDOctoAttackType APDOctoAIController::ChooseAttack(const float Roll) const
 	const UPDOctoAttackComponent* Attack = Boss ? Boss->GetAttack() : nullptr;
 	const UWorld* World = GetWorld();
 	if (!Attack || !World || bStopped || Attack->IsAttacking() || !HasCombatTarget()) return EPDOctoAttackType::None;
+	// 변신이 예약됐거나 변신 중이면 새 공격을 고르지 않는다(D12). 추격의 Octo Transform Ready 조건이 변신 상태로 보낸다.
+	if (const UPDOctoPhaseComponent* Phase = Boss->GetPhaseComponent(); Phase && (Phase->IsTransformPending() || Phase->IsTransforming()))
+	{
+		return EPDOctoAttackType::None;
+	}
 	const UPDOctoConfigData& Config = GetConfig();
 	// 공격 사이 휴식: 끝난 직후에는 추격만 한다(돌진 뒤 연계 근접은 이 선택을 거치지 않는다).
 	if (Attack->GetLastAttackEndTime() >= 0.0f && World->GetTimeSeconds() < Attack->GetLastAttackEndTime() + Config.AttackRestSeconds)
@@ -479,9 +493,58 @@ void APDOctoAIController::StopBehavior()
 	ClearEngageClues();
 	ClearTarget();
 	RecentDamage.Reset();
+	SetFaceMoveDirection(false);
 	SelectedAttack = EPDOctoAttackType::None;
 	TargetSensing->ClearLastSeen();
 	MoveGoalActor.Reset();
 	ActiveMoveRequestID = FAIRequestID::InvalidRequest;
 	StopMovement();
+}
+
+// ---------------------------------------------------------------------------
+// 대기 중 돌아다니기
+
+bool APDOctoAIController::FindIdleWanderPoint(FVector& OutPoint) const
+{
+	const APDOcto* Boss = Octo.Get();
+	UWorld* World = GetWorld();
+	FVector Center;
+	FVector Extent;
+	if (!Boss || !World || !Boss->GetArenaBounds(Center, Extent)) return false;
+	const UPDOctoConfigData& Config = GetConfig();
+	// 지금 위치에서 갈 수 있는 지점 중 구역 안만 고른다(구역 전체를 덮는 반경).
+	const FVector Origin = Boss->GetNavAgentLocation();
+	const float Radius = FVector2D(Extent.X, Extent.Y).Size() * 2.0f;
+	for (int32 Attempt = 0; Attempt < PDOctoIdleWander::Attempts; ++Attempt)
+	{
+		FVector Candidate;
+		if (!UNavigationSystemV1::K2_GetRandomReachablePointInRadius(World, Origin, Candidate, Radius)) continue;
+		if (!Boss->IsInsideArena(Candidate)) continue;
+		if (FVector::Dist2D(Candidate, Origin) < Config.IdleWanderMinDistance) continue;
+		OutPoint = Candidate;
+		return true;
+	}
+	return false;
+}
+
+void APDOctoAIController::SetFaceMoveDirection(const bool bEnable)
+{
+	APDOcto* Boss = Octo.Get();
+	UCharacterMovementComponent* Movement = Boss ? Boss->GetCharacterMovement() : nullptr;
+	if (!Movement || bFacingMoveDirection == bEnable) return;
+	bFacingMoveDirection = bEnable;
+	if (bEnable)
+	{
+		// 주시 표적이 없으면 컨트롤 회전이 바뀌지 않아 몸이 옆·뒤로 미끄러지듯 움직인다. 이동 방향으로 돌게 한다.
+		bSavedUseControllerRotationYaw = Boss->bUseControllerRotationYaw;
+		bSavedOrientRotationToMovement = Movement->bOrientRotationToMovement;
+		bSavedUseControllerDesiredRotation = Movement->bUseControllerDesiredRotation;
+		Boss->bUseControllerRotationYaw = false;
+		Movement->bUseControllerDesiredRotation = false;
+		Movement->bOrientRotationToMovement = true;
+		return;
+	}
+	Boss->bUseControllerRotationYaw = bSavedUseControllerRotationYaw;
+	Movement->bOrientRotationToMovement = bSavedOrientRotationToMovement;
+	Movement->bUseControllerDesiredRotation = bSavedUseControllerDesiredRotation;
 }
