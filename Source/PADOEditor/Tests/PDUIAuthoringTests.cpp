@@ -39,7 +39,7 @@ bool FPDUIAuthoringCoordinatesTest::RunTest(const FString&)
 {
 	for (const TCHAR* Relative : {TEXT("FrontEnd/WBP_FrontEnd"),TEXT("Settings/WBP_Settings"),TEXT("Station/WBP_StationHub"),
 		TEXT("Station/WBP_StationPreparationView"),TEXT("Station/WBP_StationDepartureView"),TEXT("Map/WBP_MapScreen"),
-		TEXT("NPC/WBP_NPCShell"),TEXT("NPC/WBP_NPCShell_Station"),TEXT("Inventory/WBP_InventoryScreen"),
+		TEXT("NPC/WBP_NPCShell_Station"),TEXT("Inventory/WBP_InventoryScreen"),
 		TEXT("Raid/WBP_RaidHUD"),TEXT("Raid/WBP_RaidResult"),TEXT("Journal/WBP_JournalLayout"),
 		TEXT("Loading/WBP_LoadingScreen"),TEXT("Raid/WBP_RaidLoading")})
 	{

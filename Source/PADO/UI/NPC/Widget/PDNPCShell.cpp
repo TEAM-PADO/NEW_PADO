@@ -45,7 +45,7 @@ TSharedRef<SWidget> UPDNPCTradeWidget::RebuildWidget()
 #undef NPC_SELF
 #undef NPC_BIND
 	if (!ensureMsgf(ServiceSwitcher && CloseButton && PendingPage,
-		TEXT("NPC shell is missing required controls. Check WBP_NPCShell."))) return Super::RebuildWidget();
+		TEXT("NPC shell is missing required controls. Check ShellViewClass."))) return Super::RebuildWidget();
 	if (!TradePage->BindLayout(bBind)) return Super::RebuildWidget();
 	if (bBind)
 	{

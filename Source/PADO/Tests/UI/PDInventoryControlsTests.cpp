@@ -140,7 +140,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDSharedPurchaseInventoryAppearanceTest, "PADO
 bool FPDSharedPurchaseInventoryAppearanceTest::RunTest(const FString&)
 {
 	PDInventoryControlsTests::FContext Context;
-	const auto NPCClass = LoadClass<UPDNPCTradeWidget>(nullptr, TEXT("/Game/PADO/UI/NPC/WBP_NPCTrade_Station.WBP_NPCTrade_Station_C"));
+	const auto NPCClass = UPDNPCTradeWidget::LoadStationScreenClass();
 	const auto InventoryClass = LoadClass<UPDInventoryScreenWidget>(nullptr, TEXT("/Game/PADO/UI/Inventory/WBP_InventoryScreen.WBP_InventoryScreen_C"));
 	auto* Theme = const_cast<UPDUITheme*>(UPDUITheme::Get());
 	auto* Selection = Theme->ChromeColors.Find(EPDUIChromeColor::SelectionOutline);

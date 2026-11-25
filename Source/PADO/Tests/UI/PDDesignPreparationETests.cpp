@@ -53,7 +53,9 @@ bool FPDDesignEViewsTest::RunTest(const FString& Case)
 	};
 	if (Case == TEXT("ActualLayouts"))
 	{
-		auto* Shell = CreateWidget<UPDNPCTradeWidget>(Instance);
+		UClass* StationScreenClass = UPDNPCTradeWidget::LoadStationScreenClass();
+		if (!TestNotNull(TEXT("Production station NPC screen"), StationScreenClass)) return false;
+		auto* Shell = CreateWidget<UPDNPCTradeWidget>(Instance, StationScreenClass);
 		auto* Panel = CreateWidget<UPDTradeInventoryPanel>(Instance);
 		auto* Prompt = CreateWidget<UPDInteractionPromptWidget>(Instance);
 		const auto ShellSlate = Shell->TakeWidget();

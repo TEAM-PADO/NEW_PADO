@@ -48,6 +48,7 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Inventory Presentation")
 	TSoftObjectPtr<UPDInventoryPresentation> InventoryPresentation;
 	UPDNPCTradeWidget(const FObjectInitializer& Initializer);
+	static UClass* LoadStationScreenClass();
 	void BindNPCService(const APDServiceNPC& NPC);
 	bool RefreshServiceTrade();
 	FPDNPCMenuBookmark CaptureMenuBookmark() const;
