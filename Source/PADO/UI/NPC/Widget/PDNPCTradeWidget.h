@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameplayTagContainer.h"
 #include "Components/EditableTextBox.h"
+#include "UI/Common/PDUIChrome.h"
 #include "UI/PDActivatableWidget.h"
 #include "UI/NPC/Enum/PDServiceTab.h"
 #include "UI/NPC/Widget/PDNPCConversationCamera.h"
@@ -31,7 +32,6 @@ class UWidgetSwitcher;
 class UImage;
 class UUserWidget;
 class UStringTable;
-class UPDNPCPanel;
 class UPDNPCServicePage;
 class UPDNPCTradePage;
 class UPDNPCQuestPage;
@@ -48,6 +48,7 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Inventory Presentation")
 	TSoftObjectPtr<UPDInventoryPresentation> InventoryPresentation;
 	UPDNPCTradeWidget(const FObjectInitializer& Initializer);
+	static UClass* LoadStationScreenClass();
 	void BindNPCService(const APDServiceNPC& NPC);
 	bool RefreshServiceTrade();
 	FPDNPCMenuBookmark CaptureMenuBookmark() const;
@@ -56,10 +57,12 @@ public:
 	virtual TOptional<FUIInputConfig> GetDesiredInputConfig() const override;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC") TSubclassOf<UPDTradeViewModel> ViewModelClass;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC") TSubclassOf<UPDButtonBase> ButtonClass;
-	/** NPC 화면에 쓰는 공통 패널과 버튼 스타일. WBP 기본값에서 교체할 수 있다. */
-	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Style") TSubclassOf<UPDNPCPanel> NPCPanelClass;
-	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Style") TSubclassOf<UCommonButtonStyle> NPCButtonStyle;
-	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Style") TSubclassOf<UCommonButtonStyle> NPCPrimaryButtonStyle;
+	/** Roles for widgets in ShellViewClass, authored separately on each screen WBP. */
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Shared Appearance")
+	FPDUIChromeBindings PurchaseAppearance;
+	/** The shared action can have a purchase-only preset; sale keeps the Designer style. */
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Shared Appearance")
+	EPDUIChromeButton PurchaseConfirmStyle = EPDUIChromeButton::None;
 	/** 제작 화면의 고정 배치와 디자인을 소유하는 WBP. C++은 데이터와 동작만 연결한다. */
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Layout") TSubclassOf<UUserWidget> CraftViewClass;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Layout") TSubclassOf<UUserWidget> ShellViewClass;
@@ -83,7 +86,6 @@ public:
 	/** Hard reference keeps localized trade text reachable by the cooker through the WBP. */
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC") TObjectPtr<UStringTable> TradeTextTable;
 	UFUNCTION(BlueprintCallable) void SetInventoryWidget(UUserWidget* Widget);
-	UFUNCTION(BlueprintCallable) void SetQuestWidget(UUserWidget* Widget);
 	UFUNCTION(BlueprintCallable) bool RegisterSale(FName StackId, int32 Quantity = 1);
 	/** 인벤토리 칸에서 끌어 놓거나 더블클릭한 묶음을 판매 칸에 올린다. 거래 탭·판매로 바꾸고, 이미 올렸으면 남은 수량만 더한다. */
 	UFUNCTION(BlueprintCallable) bool SellFromInventory(FName StackId, int32 Quantity, int32 TargetSlot = -1);
@@ -130,6 +132,7 @@ protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual void NativeConstruct() override;
 	virtual void NativeDestruct() override;
+	virtual void ReleaseSlateResources(bool bReleaseChildren) override;
 	virtual bool HandleScreenBackAction() override;
 	virtual UWidget* NativeGetDesiredFocusTarget() const override;
 	virtual bool NativeOnDrop(const FGeometry& Geometry, const FDragDropEvent& Event, UDragDropOperation* Operation) override;
@@ -184,9 +187,6 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UCommonTextBlock> CloseHint;
 	UPROPERTY(Transient) TSubclassOf<class UCommonButtonStyle> OriginalButtonStyle;
 	UPDButtonBase* FindTabButton(EPDServiceTab Tab) const;
-	UPROPERTY(Transient) TObjectPtr<USizeBox> QuestHost;
-	UPROPERTY(Transient) TObjectPtr<UVerticalBox> QuestFallback;
-	UPROPERTY(Transient) TObjectPtr<UUserWidget> QuestWidget;
 	UPROPERTY(Transient) TObjectPtr<UWidgetSwitcher> ServiceSwitcher;
 	UPROPERTY(Transient) TObjectPtr<UCommonTextBlock> CreditsText;
 	UPROPERTY(Transient) TObjectPtr<UCommonTextBlock> ShopNameText;

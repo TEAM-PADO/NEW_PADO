@@ -121,6 +121,13 @@ bool FPDMainMenuFlowTest::RunTest(const FString& Parameters)
 	Flow->RequestCreateStationSession(FPDSessionSettings(), FString());
 	Flow->RequestJoinStation(FPDSessionEntry());
 	TestTrue(TEXT("레이드의 새 생성·참가 거절은 기존 흐름 유지"), Flow->GetFlowState() == EPDGameFlowState::RaidActive);
+	TestFalse(TEXT("An unapproved exit cannot be retried"), Flow->CanRetryApprovedMenuReturn());
+	Settings->MainMenuMap.Reset();
+	Flow->BeginApprovedMainMenuReturn();
+	Settings->MainMenuMap = PreviousMenu;
+	TestTrue(TEXT("A failed approved return can be retried"), Flow->CanRetryApprovedMenuReturn());
+	Flow->bDestroyForMenuInProgress = true;
+	TestFalse(TEXT("A second retry is blocked during session cleanup"), Flow->CanRetryApprovedMenuReturn());
 	return true;
 }
 

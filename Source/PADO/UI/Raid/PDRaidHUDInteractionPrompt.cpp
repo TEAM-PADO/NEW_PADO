@@ -6,15 +6,19 @@
 #include "CollisionQueryParams.h"
 #include "Character/PDCharacterBase.h"
 #include "Components/CanvasPanelSlot.h"
+#include "Core/Raid/PDCaveChargePoint.h"
+#include "Core/Raid/PDFieldExitGate.h"
 #include "Core/Raid/PDRaidGameState.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "Interaction/Component/PDInteractionComponent.h"
+#include "Inventory/Loot/PDCorpseLootComponent.h"
 #include "Inventory/Loot/PDLootBoxActor.h"
 #include "Inventory/Loot/PDLootContainerComponent.h"
 #include "Item/Definition/PDItemDefinition.h"
 #include "Item/PDWorldItemActor.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
 #include "UI/NPC/Widget/PDInteractionPromptWidget.h"
 #include "UI/PDUISubsystem.h"
@@ -23,7 +27,9 @@
 void UPDRaidHUDWidget::HideLootPrompt()
 {
 	LootPromptTarget.Reset();
-	if (LootPrompt)
+	LootPromptName = FText::GetEmpty();
+	LootPromptAction = FText::GetEmpty();
+	if (LootPrompt && LootPrompt->GetVisibility() != ESlateVisibility::Collapsed)
 	{
 		LootPrompt->SetName(FText::GetEmpty());
 		LootPrompt->SetPrompt(FText::GetEmpty(), false);
@@ -31,91 +37,194 @@ void UPDRaidHUDWidget::HideLootPrompt()
 	}
 }
 
-void UPDRaidHUDWidget::RefreshLootPrompt(const FGeometry& Geometry)
+void UPDRaidHUDWidget::RefreshLootPrompt(const FGeometry& Geometry, float DeltaSeconds)
 {
+	const UWorld* World = GetWorld();
 	APlayerController* Player = GetOwningPlayer();
-	const auto* Character = Player ? Cast<APDCharacterBase>(Player->GetPawn()) : nullptr;
+	auto* Character = Player ? Cast<APDCharacterBase>(Player->GetPawn()) : nullptr;
 	const auto* Interaction = Character ? Character->GetInteractionComponent() : nullptr;
 	const auto* LocalPlayer = Player ? Player->GetLocalPlayer() : nullptr;
 	const auto* UI = LocalPlayer ? LocalPlayer->GetSubsystem<UPDUISubsystem>() : nullptr;
-	const auto* Raid = GetWorld() ? GetWorld()->GetGameState<APDRaidGameState>() : nullptr;
+	const auto* Raid = World ? World->GetGameState<APDRaidGameState>() : nullptr;
 	const FName MenuMap = GetDefault<UPDUISettings>()->MainMenuMap;
-	if (!LootPrompt || !Player || !LocalPlayer || !Player->IsLocalController() || !Player->PlayerCameraManager || !Interaction || !Character->IsAlive()
+	if (!World || !LootPrompt || !Player || !LocalPlayer || !Player->IsLocalController() || !Player->PlayerCameraManager || !Interaction || !Character->IsAlive()
 		|| (UI && UI->IsWindowOpen()) || (Raid && (!Raid->HasMatchStarted() || Raid->HasMatchEnded()))
-		|| (!MenuMap.IsNone() && GetWorld()->GetMapName().EndsWith(MenuMap.ToString())))
+		|| (!MenuMap.IsNone() && World->GetMapName().EndsWith(MenuMap.ToString())))
 	{
+		LootPromptRefreshRemaining = 0.f;
 		HideLootPrompt();
 		return;
 	}
 
-	AActor* Target = nullptr;
-	UPrimitiveComponent* AimedComponent = nullptr;
-	// E 입력과 같은 조회다. 표시 가능한 다른 대상으로 재검색하지 않는다.
-	if (!Interaction->FindInteractionTarget(Target, AimedComponent) || !IsValid(Target) || !Interaction->CanReachTarget(Target))
-	{
-		HideLootPrompt();
-		return;
-	}
-	FText Name, Action;
-	if (const auto* Item = Cast<APDWorldItemActor>(Target))
-	{
-		const auto Instance = Item->GetItemInstance();
-		Name = PDInventoryUI::GetDisplayName(Item->GetItemDefinition(), Instance);
-		FFormatNamedArguments Args;
-		Args.Add(TEXT("Count"), FText::AsNumber(Instance.Quantity));
-		Action = FText::Format(UPDInteractionPromptWidget::Text(TEXT("Prompt.Pickup")), Args);
-	}
-	else if (const auto* Box = Cast<APDLootBoxActor>(Target))
-	{
-		Name = Box->GetLootContainer() ? Box->GetLootContainer()->GetDisplayName() : FText::GetEmpty();
-		if (Name.IsEmpty()) Name = UPDInteractionPromptWidget::Text(TEXT("Prompt.LootBoxName"));
-		Action = UPDInteractionPromptWidget::Text(TEXT("Prompt.Open"));
-	}
-	else
-	{
-		// NPC 안내와 소생 등 다른 상호작용 표시는 각 기존 화면이 담당한다.
-		HideLootPrompt();
-		return;
-	}
+	constexpr float RefreshInterval = 1.f / 30.f;
+	LootPromptRefreshRemaining -= DeltaSeconds;
+	const bool bRefreshTarget = LootPromptRefreshRemaining <= UE_KINDA_SMALL_NUMBER || LootPromptTarget.IsStale() || LootPromptPawn.Get() != Character;
+	LootPromptPawn = Character;
+	if (!bRefreshTarget && !LootPromptTarget.IsValid()) return;
 
-	FVector Center, Extent;
-	Target->GetActorBounds(true, Center, Extent);
-	const FVector Anchor = Center + FVector(0.f, 0.f, Extent.Z + 18.f);
-	FCollisionQueryParams Params(SCENE_QUERY_STAT(PDLootPromptVisibility), false, Character);
-	Params.AddIgnoredActor(Target);
-	FVector2D ScreenPosition, Position;
-	if (GetWorld()->LineTraceTestByChannel(Player->PlayerCameraManager->GetCameraLocation(), Anchor, ECC_Visibility, Params)
-		|| !Player->ProjectWorldLocationToScreen(Anchor, ScreenPosition))
-	{
-		HideLootPrompt();
-		return;
-	}
 	const FVector2D Size = Geometry.GetLocalSize();
 	int32 ViewportWidth = 0, ViewportHeight = 0;
 	Player->GetViewportSize(ViewportWidth, ViewportHeight);
 	const FVector2D ViewportSize(ViewportWidth, ViewportHeight);
 	const FVector2D PlayerSize = ViewportSize * FVector2D(LocalPlayer->Size);
-	if (PlayerSize.X <= 0.f || PlayerSize.Y <= 0.f)
+	if (PlayerSize.X <= 0.f || PlayerSize.Y <= 0.f || Size.X <= 0.f || Size.Y <= 0.f)
 	{
+		LootPromptRefreshRemaining = 0.f;
 		HideLootPrompt();
 		return;
 	}
-	// HUD는 로컬 플레이어 화면을 채운다. 현재 프레임의 영역으로 직접 변환해 DPI·HUD 배율과
-	// 플레이어별 화면 원점을 반영하고, 이전 프레임 Slate 호스트 좌표에 의존하지 않는다.
-	Position = (ScreenPosition - ViewportSize * FVector2D(LocalPlayer->Origin)) / PlayerSize * Size;
-	if (Position.X < 0.f || Position.Y < 0.f || Position.X >= Size.X || Position.Y >= Size.Y)
+
+	FVector2D Position = FVector2D::ZeroVector;
+	const FVector2D ViewportOrigin = ViewportSize * FVector2D(LocalPlayer->Origin);
+	const auto ProjectPosition = [&](const FVector& Anchor, FVector2D& OutPosition)
+	{
+		FVector2D ScreenPosition;
+		if (!Player->ProjectWorldLocationToScreen(Anchor, ScreenPosition)) return false;
+		// Convert from physical pixels to this local player's HUD geometry.
+		const FVector2D CandidatePosition = (ScreenPosition - ViewportOrigin) / PlayerSize * Size;
+		if (CandidatePosition.X < 0.f || CandidatePosition.Y < 0.f || CandidatePosition.X >= Size.X || CandidatePosition.Y >= Size.Y)
+			return false;
+		OutPosition = CandidatePosition;
+		return true;
+	};
+	if (!bRefreshTarget)
+	{
+		// Follow camera and actor movement each frame without repeating overlap and visibility queries.
+		if (ProjectPosition(LootPromptTarget->GetActorLocation() + LootPromptAnchorOffset, Position)) PositionLootPrompt(Position, Size);
+		else HideLootPrompt();
+		return;
+	}
+
+	TRACE_CPUPROFILER_EVENT_SCOPE(PD_RaidHUD_LootPromptTarget);
+	LootPromptRefreshRemaining = RefreshInterval;
+	AActor* Target = nullptr;
+	UPrimitiveComponent* AimedComponent = nullptr;
+	const bool bHasTarget = Interaction->FindInteractionTarget(Target, AimedComponent);
+	const auto* Gate = Cast<APDFieldExitGate>(Target);
+	const auto* ChargePoint = Cast<APDCaveChargePoint>(Target);
+	// The gate's CanInteract has already checked the offset console that E will use.
+	const bool bReady = bHasTarget && (Gate || Interaction->CanReachTarget(Target));
+	FVector VisibleAnchor = FVector::ZeroVector;
+	FText Name, Action;
+	const auto ProjectAnchor = [&](AActor* Candidate, const FVector& Anchor)
+	{
+		FVector2D CandidatePosition;
+		if (!ProjectPosition(Anchor, CandidatePosition)) return false;
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(PDInteractionPromptVisibility), false, Character);
+		Params.AddIgnoredActor(Candidate);
+		if (World->LineTraceTestByChannel(Player->PlayerCameraManager->GetCameraLocation(), Anchor, ECC_Visibility, Params))
+		{
+			return false;
+		}
+		VisibleAnchor = Anchor;
+		Position = CandidatePosition;
+		return true;
+	};
+	const auto ProjectLoot = [&](AActor* Candidate, UPrimitiveComponent* Component)
+	{
+		const auto* Item = Cast<APDWorldItemActor>(Candidate);
+		const auto* Box = Cast<APDLootBoxActor>(Candidate);
+		if (!Item && !Box && !Candidate->FindComponentByClass<UPDCorpseLootComponent>()) return false;
+		if (!bReady && Interaction->GetDistanceToTarget(Candidate) <= Interaction->GetInteractionReach()) return false;
+
+		const UPDCorpseLootComponent* Corpse = nullptr;
+		if (Item)
+		{
+			if (!Item->CanBePickedUp()) return false;
+		}
+		else
+		{
+			FPDInteractionContextStruct Context;
+			Context.Instigator = Character;
+			Context.AimedComponent = Component;
+			const UObject* Interactable = UPDInteractionComponent::FindInteractable(Candidate, Context);
+			Corpse = Cast<UPDCorpseLootComponent>(Interactable);
+			if (Box ? Interactable != Box : (!Corpse || Corpse->GetContainer().IsEmpty())) return false;
+		}
+
+		FVector Anchor;
+		if (Corpse)
+		{
+			Anchor = Corpse->GetAccessLocation() + FVector(0.f, 0.f, 18.f);
+		}
+		else
+		{
+			FVector Center, Extent;
+			Candidate->GetActorBounds(true, Center, Extent);
+			Anchor = Center + FVector(0.f, 0.f, Extent.Z + 18.f);
+		}
+		if (!ProjectAnchor(Candidate, Anchor))
+		{
+			return false;
+		}
+		if (!bReady) return true;
+
+		if (Item)
+		{
+			const auto Instance = Item->GetItemInstance();
+			Name = PDInventoryUI::GetDisplayName(Item->GetItemDefinition(), Instance);
+			FFormatNamedArguments Args;
+			Args.Add(TEXT("Count"), FText::AsNumber(Instance.Quantity));
+			Action = FText::Format(UPDInteractionPromptWidget::Text(TEXT("Prompt.Pickup")), Args);
+		}
+		else if (Box)
+		{
+			Name = Box->GetLootContainer() ? Box->GetLootContainer()->GetDisplayName() : FText::GetEmpty();
+			if (Name.IsEmpty()) Name = UPDInteractionPromptWidget::Text(TEXT("Prompt.LootBoxName"));
+			Action = UPDInteractionPromptWidget::Text(TEXT("Prompt.Open"));
+		}
+		else
+		{
+			Name = Corpse->GetDisplayName();
+			Action = UPDInteractionPromptWidget::Text(TEXT("Prompt.Search"));
+		}
+		return true;
+	};
+	// E로 선택된 대상이 우선이다. 발견 범위는 전리품 안내에만 사용한다.
+	bool bShow;
+	if (bReady && Gate)
+	{
+		bShow = ProjectAnchor(Target, Gate->GetConsolePromptLocation());
+		Name = NSLOCTEXT("PADO.FieldExit", "Name", "필드 탈출구");
+		Action = NSLOCTEXT("PADO.FieldExit", "Activate", "탈출구 가동");
+	}
+	else if (bReady && ChargePoint)
+	{
+		bShow = ProjectAnchor(Target, ChargePoint->GetActorLocation() + FVector(0, 0, 42));
+		Name = ChargePoint->GetEntranceName();
+		Action = NSLOCTEXT("PADO.CaveCharge", "Install", "TNT 설치");
+	}
+	else
+	{
+		bShow = bReady ? ProjectLoot(Target, AimedComponent)
+			: Interaction->FindInteractionPreviewTarget(LootPreviewDistance, ProjectLoot, Target);
+	}
+	if (!bShow)
 	{
 		HideLootPrompt();
 		return;
 	}
 	LootPromptTarget = Target;
-	LootPrompt->SetName(Name);
-	LootPrompt->SetPrompt(Action, true);
-	LootPrompt->SetVisibility(ESlateVisibility::HitTestInvisible);
-	LootPrompt->ForceLayoutPrepass();
-	const FVector2D CardSize = LootPrompt->GetDesiredSize();
-	// 화면 가장자리에서도 카드 전체를 읽을 수 있게 안쪽으로 옮긴다.
-	Position.X = FMath::Clamp(Position.X, FMath::Min(CardSize.X * .5f + 8.f, Size.X * .5f), FMath::Max(Size.X - CardSize.X * .5f - 8.f, Size.X * .5f));
-	Position.Y = FMath::Clamp(Position.Y, FMath::Min(CardSize.Y + 8.f, Size.Y), FMath::Max(Size.Y - 8.f, CardSize.Y + 8.f));
-	if (auto* PromptSlot = Cast<UCanvasPanelSlot>(LootPrompt->Slot)) PromptSlot->SetPosition(Position);
+	LootPromptAnchorOffset = VisibleAnchor - Target->GetActorLocation();
+	if (!LootPrompt->IsVisible() || !LootPromptName.EqualTo(Name) || !LootPromptAction.EqualTo(Action) || LootPrompt->IsPromptVisible() != bReady)
+	{
+		LootPrompt->SetName(Name);
+		LootPrompt->SetPrompt(Action, bReady);
+		LootPrompt->SetVisibility(ESlateVisibility::HitTestInvisible);
+		LootPrompt->ForceLayoutPrepass();
+		LootPromptName = MoveTemp(Name);
+		LootPromptAction = MoveTemp(Action);
+	}
+	PositionLootPrompt(Position, Size);
+}
+
+void UPDRaidHUDWidget::PositionLootPrompt(FVector2D Position, const FVector2D& Size)
+{
+	constexpr float Margin = 8.f;
+	const FVector2D Inset = (LootPrompt->GetDesiredSize() * .5 + FVector2D(Margin)).ComponentMin(Size * .5);
+	Position.X = FMath::Clamp(Position.X, Inset.X, Size.X - Inset.X);
+	Position.Y = FMath::Clamp(Position.Y, Inset.Y, Size.Y - Inset.Y);
+	LootPrompt->FitLootDetailsToViewport(Position, Size, Margin);
+	if (auto* PromptSlot = Cast<UCanvasPanelSlot>(LootPrompt->Slot); PromptSlot && !PromptSlot->GetPosition().Equals(Position))
+		PromptSlot->SetPosition(Position);
 }

@@ -1,5 +1,7 @@
 // Copyright PADO. All Rights Reserved.
 #include "UI/Common/PDUIAuthoredLayout.h"
+#include "UI/PDActivatableWidget.h"
+#include "UI/Common/PDUserWidget.h"
 #include "Blueprint/WidgetBlueprintGeneratedClass.h"
 #include "Components/VerticalBoxSlot.h"
 #include "Components/PanelWidget.h"
@@ -60,6 +62,10 @@ bool PDUIAuthored::Install(UUserWidget& Owner, const TCHAR* AssetClassPath)
 		return false;
 	}
 	Owner.DuplicateAndInitializeFromWidgetTree(Generated->GetWidgetTreeArchetype(),{});
+	if (const auto* Authored = Cast<UPDActivatableWidget>(Generated->GetDefaultObject()))
+		Authored->GetChromeAppearance().Apply(Owner);
+	else if (const auto* AuthoredPart = Cast<UPDUserWidget>(Generated->GetDefaultObject()))
+		AuthoredPart->GetChromeAppearance().Apply(Owner);
 	return true;
 }
 

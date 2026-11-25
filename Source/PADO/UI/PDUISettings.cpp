@@ -5,7 +5,6 @@
 namespace PDUISettingsPaths
 {
 	const TCHAR* DefaultNPCDataTable = TEXT("/Game/PADO/NPC/DT_NPCs.DT_NPCs");
-	const TCHAR* DefaultNPCQuestTable = TEXT("/Game/PADO/NPC/DT_ServiceNPCQuests.DT_ServiceNPCQuests");
 
 	const UDataTable* LoadTable(const TSoftObjectPtr<UDataTable>& Configured, const TCHAR* DefaultPath)
 	{
@@ -25,9 +24,4 @@ FName UPDUISettings::GetCategoryName() const
 const UDataTable* UPDUISettings::LoadNPCDataTable() const
 {
 	return PDUISettingsPaths::LoadTable(NPCDataTable, PDUISettingsPaths::DefaultNPCDataTable);
-}
-
-const UDataTable* UPDUISettings::LoadNPCQuestTable() const
-{
-	return PDUISettingsPaths::LoadTable(NPCQuestTable, PDUISettingsPaths::DefaultNPCQuestTable);
 }

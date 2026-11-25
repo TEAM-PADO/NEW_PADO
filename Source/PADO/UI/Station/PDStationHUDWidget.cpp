@@ -150,8 +150,7 @@ void UPDStationHUDWidget::Refresh()
 	}
 
 	const UPDUITheme& Theme = *UPDUITheme::Resolve(this);
-	const FName SelectedRegionId=ViewModel->GetSelectedRegionId();
-	const auto* Region=ViewModel->IsInStation()?ViewModel->GetRegions().FindByPredicate([SelectedRegionId](const auto& Entry){return !SelectedRegionId.IsNone() && Entry.Id==SelectedRegionId;}):nullptr;
+	const auto* Region = ViewModel->IsInStation() ? ViewModel->GetSelectedRegion() : nullptr;
 	if (RegionNameText)
 	{
 		const FText Name=Region?Region->Name:UPDStationViewModel::Text(TEXT("Station.Region.Waiting"));

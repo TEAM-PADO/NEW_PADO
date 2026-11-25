@@ -128,7 +128,7 @@ FReply UPDStationPrepWidget::NativeOnPreviewKeyDown(const FGeometry& Geometry, c
 {
 	if (bMenuDepartureFlow && Event.GetKey() == EKeys::Tab && !HasTextInputFocus())
 	{
-		if (!Event.IsRepeat()) if (auto* Player = GetOwningLocalPlayer()) if (auto* UI = Player->GetSubsystem<UPDUISubsystem>()) UI->OpenStationLoadoutReview(*this, false);
+		if (!Event.IsRepeat()) if (auto* Player = GetOwningLocalPlayer()) if (auto* UI = Player->GetSubsystem<UPDUISubsystem>()) UI->OpenStationLoadoutReview(this, false);
 		return FReply::Handled();
 	}
 	return Super::NativeOnPreviewKeyDown(Geometry, Event);

@@ -62,7 +62,7 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Raid Gate")
 	TObjectPtr<UInstancedStaticMeshComponent> SecondRockWall;
 
-	UPROPERTY(EditInstanceOnly, Category = "Raid Gate")
+	UPROPERTY(EditAnywhere, Category = "Raid Gate")
 	FName RequiredQuestId;
 
 	/** Time between the opening sequence starting and both entrances becoming passable. */
@@ -74,7 +74,7 @@ protected:
 	void OnGateStateChanged(const FPDRaidQuestGateState& NewState);
 
 private:
-	void EvaluateParty();
+	void EvaluateParty(const FGuid& RaidId, int32 StartingPlayerCount);
 	void FinishOpening();
 
 	UFUNCTION()
@@ -83,6 +83,6 @@ private:
 	UPROPERTY(ReplicatedUsing = ApplyGateState)
 	FPDRaidQuestGateState GateState;
 
-	FTimerHandle PollTimer;
 	FTimerHandle OpeningTimer;
+	bool bEvaluatedAtRaidStart = false;
 };

@@ -128,4 +128,6 @@ private:
 	FTimerHandle PhaseTimer;
 	TWeakObjectPtr<UFXSystemComponent> IdleFX;
 	TWeakObjectPtr<UFXSystemComponent> TrailFX;
+	/** 날아가는 동안 메시가 도는 축(던질 때 기기마다 무작위). */
+	FVector SpinAxis = FVector::UpVector;
 };

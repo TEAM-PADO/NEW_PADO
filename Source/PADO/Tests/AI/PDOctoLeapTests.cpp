@@ -116,9 +116,20 @@ bool FPDOctoLeapTest::RunTest(const FString& Parameters)
 		&& Capsule->GetCollisionResponseToChannel(ECC_Pawn) == ECR_Overlap);
 	const FVector Start = Attack->LeapStartCenter;
 	Attack->UpdateLeapFlight(0.5f);
+	const FVector OnArc = Attack->GetLeapArcPoint(Start, Goal, Attack->GetLeapFlightProgress(0.5f));
+	TestTrue(TEXT("Half the flight time follows the timing curve"), Octo->GetActorLocation().Equals(OnArc, 1.0f));
 	const FVector Mid = Attack->GetLeapArcPoint(Start, Goal, 0.5f);
-	TestTrue(TEXT("Half way on the arc"), Octo->GetActorLocation().Equals(Mid, 1.0f));
 	TestTrue(TEXT("The arc rises above the straight line"), Mid.Z > (Start.Z + Goal.Z + Capsule->GetScaledCapsuleHalfHeight()) * 0.5f + 300.0f);
+
+	// 비행 시간 곡선: 빠르게 솟아(초반 속도 > 1) 꼭대기 시점에 경로 중간(멈칫, 속도 0), 빨라지며 내려찍어(끝 속도 > 1) 끝에 도착한다.
+	const UPDOctoConfigData& LeapConfig = Octo->GetConfig();
+	float Rate = 0.0f;
+	TestEqual(TEXT("Flight starts at the start"), Attack->GetLeapFlightProgress(0.0f, &Rate), 0.0f, 0.001f);
+	TestTrue(TEXT("Fast takeoff"), Rate > 1.0f);
+	TestEqual(TEXT("Apex at the apex time"), Attack->GetLeapFlightProgress(LeapConfig.LeapApexTimeRatio, &Rate), 0.5f, 0.001f);
+	TestEqual(TEXT("Hang at the apex"), Rate, 0.0f, 0.001f);
+	TestEqual(TEXT("Flight ends at the goal"), Attack->GetLeapFlightProgress(1.0f, &Rate), 1.0f, 0.001f);
+	TestTrue(TEXT("Fast slam"), Rate > 1.0f);
 
 	// 착지 실패(바닥 없음) → 피해 없이 낙하 → 실패 회복.
 	const float InsideStart = GetHealth(*Inside);

@@ -29,8 +29,6 @@ TSharedRef<SWidget> UPDNPCTradeWidget::RebuildWidget()
 	NPC_BIND(USizeBox, DialogSize, "DialogSize");
 	NPC_BIND(USizeBox, ServiceSize, "ServiceSize");
 	NPC_BIND(USizeBox, TradeSize, "TradeSize");
-	NPC_BIND(USizeBox, QuestHost, "QuestHost");
-	NPC_BIND(UVerticalBox, QuestFallback, "QuestFallback");
 	NPC_BIND(UWidgetSwitcher, ServiceSwitcher, "ServiceSwitcher");
 	NPC_BIND(UHorizontalBox, TabRow, "ServiceTabs");
 	NPC_BIND(UPDInputKeyWidget, PreviousTabHint, "PreviousTabHint");
@@ -47,7 +45,7 @@ TSharedRef<SWidget> UPDNPCTradeWidget::RebuildWidget()
 #undef NPC_SELF
 #undef NPC_BIND
 	if (!ensureMsgf(ServiceSwitcher && CloseButton && PendingPage,
-		TEXT("NPC shell is missing required controls. Check WBP_NPCShell."))) return Super::RebuildWidget();
+		TEXT("NPC shell is missing required controls. Check ShellViewClass."))) return Super::RebuildWidget();
 	if (!TradePage->BindLayout(bBind)) return Super::RebuildWidget();
 	if (bBind)
 	{

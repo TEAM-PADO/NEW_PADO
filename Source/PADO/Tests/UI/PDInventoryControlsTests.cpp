@@ -3,10 +3,13 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "Misc/AutomationTest.h"
+#include "Blueprint/WidgetBlueprintGeneratedClass.h"
 #include "Components/EditableTextBox.h"
 #include "Components/HorizontalBox.h"
 #include "Components/HorizontalBoxSlot.h"
+#include "Components/Image.h"
 #include "Components/SizeBox.h"
+#include "Components/UniformGridPanel.h"
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
 #include "Components/TextBlock.h"
@@ -19,6 +22,10 @@
 #include "ICommonInputModule.h"
 #include "CommonInputSettings.h"
 #include "UI/Common/PDButtonBase.h"
+#include "UI/Common/PDUITheme.h"
+#include "UI/FrontEnd/PDFrontEndWidget.h"
+#include "UI/Inventory/PDInventoryItemWidget.h"
+#include "UI/Inventory/PDInventoryScreenWidget.h"
 #include "UI/Inventory/PDItemTooltipWidget.h"
 #include "UI/Inventory/PDItemPresentationData.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
@@ -29,6 +36,11 @@
 #include "UI/Inventory/PDInventoryViewData.h"
 #include "UI/Inventory/PDQuantityDialogWidget.h"
 #include "UI/Inventory/PDStashPageTabsWidget.h"
+#include "UI/NPC/PDTradeViewModel.h"
+#include "UI/NPC/Widget/PDNPCDesigner.h"
+#include "UI/NPC/Widget/PDNPCTradeWidget.h"
+#include "UI/NPC/Widget/PDTradeItemButton.h"
+#include "UI/Raid/PDRaidHUDWidget.h"
 #include "Slate/WidgetRenderer.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "ImageUtils.h"
@@ -45,6 +57,7 @@
 #include "Materials/MaterialRenderProxy.h"
 #include "HAL/IConsoleManager.h"
 #include "Misc/ScopeExit.h"
+#include "UObject/UnrealType.h"
 
 namespace PDInventoryControlsTests
 {
@@ -121,6 +134,174 @@ namespace PDInventoryControlsTests
 	}
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDSharedPurchaseInventoryAppearanceTest, "PADO.UI.Inventory.SharedPurchaseAppearance",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDSharedPurchaseInventoryAppearanceTest::RunTest(const FString&)
+{
+	PDInventoryControlsTests::FContext Context;
+	const auto NPCClass = UPDNPCTradeWidget::LoadStationScreenClass();
+	const auto InventoryClass = LoadClass<UPDInventoryScreenWidget>(nullptr, TEXT("/Game/PADO/UI/Inventory/WBP_InventoryScreen.WBP_InventoryScreen_C"));
+	auto* Theme = const_cast<UPDUITheme*>(UPDUITheme::Get());
+	auto* Selection = Theme->ChromeColors.Find(EPDUIChromeColor::SelectionOutline);
+	if (!TestNotNull(TEXT("Station purchase WBP"), NPCClass) || !TestNotNull(TEXT("Inventory WBP"), InventoryClass) ||
+		!TestNotNull(TEXT("Project theme owns the shared selection outline"), Selection)) return false;
+
+	const auto VerifyScreens = [this, &Context, NPCClass, InventoryClass](const FLinearColor& Expected)
+	{
+		auto* NPC = CreateWidget<UPDNPCTradeWidget>(Context.Instance, NPCClass);
+		NPC->ViewModel = NewObject<UPDTradeViewModel>(NPC);
+		const auto NPCSlate = NPC->TakeWidget();
+		FPDTradeSnapshot Snapshot;
+		Snapshot.ShopId = TEXT("ThemeShop");
+		Snapshot.Revision = 1;
+		auto& Entry = Snapshot.Offers.AddDefaulted_GetRef();
+		Entry.EntryId = TEXT("ThemeOffer");
+		Entry.ItemId = TEXT("Item.Id.Ammo.Rifle.Basic");
+		Entry.UnitPrice = 100;
+		Entry.AvailableQuantity = 1;
+		Entry.bAffordable = false;
+		NPC->ViewModel->SetSnapshot(Snapshot);
+		NPC->ShowTradeTab();
+		auto* Grid = Cast<UUniformGridPanel>(PDNPCDesigner::FindWidget(NPC, TEXT("OfferGrid")));
+		auto* Offer = Grid ? Cast<UPDTradeItemButton>(Grid->GetChildAt(0)) : nullptr;
+		if (!TestNotNull(TEXT("Purchase screen builds offer via its usual grid"), Offer)) return;
+		Offer->SetIsSelected(true, false);
+		auto* Edge = Cast<UImage>(Offer->GetWidgetFromName(TEXT("CatalogSelectedFill")));
+		if (TestNotNull(TEXT("Station offer uses its WBP selection brush"), Edge))
+		{
+			const FLinearColor Actual = Edge->GetBrush().OutlineSettings.Color.GetSpecifiedColor();
+			TestTrue(TEXT("Selected offer outline reads the shared value"), Actual.Equals(Expected.CopyWithNewOpacity(Actual.A)));
+		}
+		auto* Price = Cast<UCommonTextBlock>(Offer->GetWidgetFromName(TEXT("ItemPrice")));
+		const auto* Lock = Offer->GetWidgetFromName(TEXT("LockBadge"));
+		const auto* Icon = Offer->GetWidgetFromName(TEXT("ItemImage"));
+		if (TestNotNull(TEXT("Offer price"), Price) && TestNotNull(TEXT("Offer lock"), Lock) && TestNotNull(TEXT("Offer icon"), Icon))
+		{
+			const float AvailableOpacity = Icon->GetRenderOpacity();
+			TestTrue(TEXT("Insufficient credits use the common negative ink and warning mark"),
+				Price->GetColorAndOpacity().GetSpecifiedColor().Equals(UPDUITheme::Resolve(Offer)->Negative)
+				&& Price->GetText().ToString().Contains(TEXT("!")) && !Lock->IsVisible());
+			FPDTradeItem Status = Entry;
+			Status.bLocked = true;
+			Offer->SetCatalogOffer(Status);
+			TestTrue(TEXT("Lock takes precedence over the credits warning"), Lock->IsVisible() && Icon->GetRenderOpacity() < AvailableOpacity
+				&& !Price->GetText().ToString().Contains(TEXT("!"))
+				&& Price->GetColorAndOpacity().GetSpecifiedColor().Equals(FPDUIChromeBindings::ResolveColor(EPDUIChromeColor::SecondaryText, FLinearColor::White, Offer)));
+			Status.bLocked = false;
+			Status.bAffordable = true;
+			Offer->SetCatalogOffer(Status);
+			TestTrue(TEXT("Available prices use the ordinary ink and full icon opacity"), !Lock->IsVisible()
+				&& FMath::IsNearlyEqual(Icon->GetRenderOpacity(), AvailableOpacity) && !Price->GetText().ToString().Contains(TEXT("!"))
+				&& Price->GetColorAndOpacity().GetSpecifiedColor().Equals(FPDUIChromeBindings::ResolveColor(EPDUIChromeColor::Text, FLinearColor::White, Offer)));
+		}
+
+		auto* Inventory = CreateWidget<UPDInventoryScreenWidget>(Context.Instance, InventoryClass);
+		const auto TileClass = PDInventoryUI::GetPresentation(Inventory).ItemClass.LoadSynchronous();
+		if (!TestNotNull(TEXT("Inventory uses the configured item WBP"), TileClass)) return;
+		auto* Tile = CreateWidget<UPDInventoryItemWidget>(Inventory, TileClass);
+		Tile->SetSelected(true);
+		auto* Border = Cast<UBorder>(Tile->GetWidgetFromName(TEXT("Border_Background")));
+		if (!TestNotNull(TEXT("Inventory uses its WBP item border"), Border)) return;
+		TestTrue(TEXT("Selected inventory outline reads the same value"), Border->Background.OutlineSettings.Color.GetSpecifiedColor().Equals(Expected));
+
+		auto* Property = FindFProperty<FStructProperty>(TileClass, TEXT("SelectionOutline"));
+		if (!TestNotNull(TEXT("The item WBP exposes a local selection outline"), Property)) return;
+		auto& Local = *Property->ContainerPtrToValuePtr<FPDUIChromeSelection>(Tile);
+		Local.bOverrideColor = true;
+		Local.Color = FLinearColor::Blue;
+		Tile->SetSelected(false);
+		Tile->SetSelected(true);
+		TestTrue(TEXT("An explicit WBP override retains its own outline"), Border->Background.OutlineSettings.Color.GetSpecifiedColor().Equals(Local.Color));
+	};
+	VerifyScreens(*Selection);
+	const TGuardValue<FLinearColor> ChangeSharedSelection(*Selection, FLinearColor::Green);
+	const TGuardValue<FLinearColor> ChangeNegativeInk(Theme->Negative, FLinearColor::Red);
+	VerifyScreens(FLinearColor::Green);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDSharedSlotSurfaceTest, "PADO.UI.Inventory.SharedSlotSurface",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDSharedSlotSurfaceTest::RunTest(const FString&)
+{
+	PDInventoryControlsTests::FContext Context;
+	auto* Theme = const_cast<UPDUITheme*>(UPDUITheme::Get());
+	auto* SlotColor = Theme->ChromeColors.Find(EPDUIChromeColor::Slot);
+	const auto TileClass = LoadClass<UPDInventoryItemWidget>(nullptr,
+		TEXT("/Game/PADO/UI/Inventory/WBP_InventoryItem.WBP_InventoryItem_C"));
+	const auto MenuClass = LoadClass<UPDFrontEndWidget>(nullptr, TEXT("/Game/PADO/UI/FrontEnd/WBP_FrontEnd.WBP_FrontEnd_C"));
+	const auto RaidClass = LoadClass<UPDRaidHUDWidget>(nullptr, TEXT("/Game/PADO/UI/Raid/WBP_RaidHUD.WBP_RaidHUD_C"));
+	if (!TestNotNull(TEXT("The common theme has a Slot color"), SlotColor)
+		|| !TestNotNull(TEXT("Inventory item WBP"), TileClass)
+		|| !TestNotNull(TEXT("Front-end WBP"), MenuClass)
+		|| !TestNotNull(TEXT("Raid HUD WBP"), RaidClass)) return false;
+
+	const auto* TileTree = CastChecked<UWidgetBlueprintGeneratedClass>(TileClass)->GetWidgetTreeArchetype();
+	const auto* Template = Cast<UBorder>(TileTree->FindWidget(TEXT("Border_Background")));
+	if (!TestNotNull(TEXT("The WBP owns the original slot brush"), Template)) return false;
+	const FSlateBrush Authored = Template->Background;
+	const FLinearColor TestColor(.18f, .49f, .63f);
+	const TGuardValue<FLinearColor> TemporarySlotColor(*SlotColor, TestColor);
+	const auto CheckFill = [this, TestColor](const TCHAR* What, const FSlateBrush& Brush)
+	{
+		const FLinearColor Tint = Brush.TintColor.GetSpecifiedColor();
+		TestTrue(What, Tint.Equals(TestColor.CopyWithNewOpacity(Tint.A)));
+	};
+
+	for (const TCHAR* PresentationPath : {
+		TEXT("/Game/PADO/UI/Inventory/DA_InventoryPresentation"),
+		TEXT("/Game/PADO/UI/NPC/DA_TradeInventoryPresentation"),
+		TEXT("/Game/PADO/UI/NPC/DA_StationCatalogPresentation"),
+		TEXT("/Game/PADO/UI/NPC/Crafting/DA_CraftPresentation") })
+	{
+		auto* Presentation = LoadObject<UPDInventoryPresentation>(nullptr, PresentationPath);
+		if (!TestNotNull(PresentationPath, Presentation)) continue;
+		auto* Tile = CreateWidget<UPDInventoryItemWidget>(Context.Instance, TileClass);
+		Tile->InventoryPresentation = Presentation;
+		const auto Slate = Tile->TakeWidget();
+		Tile->SetSelected(true);
+		Tile->SetSelected(false);
+		auto* Border = Cast<UBorder>(Tile->GetWidgetFromName(TEXT("Border_Background")));
+		if (!TestNotNull(TEXT("The real tile retains Border_Background"), Border)) continue;
+		CheckFill(PresentationPath, Border->Background);
+		TestTrue(TEXT("The common fill leaves authored slot geometry and opacity intact"),
+			Border->Background.ImageSize == Authored.ImageSize &&
+			Border->Background.OutlineSettings == Authored.OutlineSettings &&
+			Border->Background.TintColor.GetSpecifiedColor().A == Authored.TintColor.GetSpecifiedColor().A);
+		Tile->SetContainerState(true, false, false);
+		TestTrue(TEXT("Undiscovered loot still uses its original fill and status tint"),
+			Border->Background.TintColor == Authored.TintColor && Border->GetBrushColor() == PDInventoryUI::GetUnrevealedItemColor(Tile));
+	}
+
+	auto* Menu = CreateWidget<UPDFrontEndWidget>(Context.Instance, MenuClass);
+	const auto MenuSlate = Menu->TakeWidget();
+	if (const auto* RoomName = Cast<UEditableTextBox>(Menu->GetWidgetFromName(TEXT("RoomName"))); TestNotNull(TEXT("Room name input"), RoomName))
+		CheckFill(TEXT("The same Slot color reaches the front-end input"), RoomName->GetWidgetStyle().BackgroundImageNormal);
+
+	auto* Raid = CreateWidget<UPDRaidHUDWidget>(Context.Instance, RaidClass);
+	const auto RaidSlate = Raid->TakeWidget();
+	const auto* Quick = Cast<UUserWidget>(Raid->GetWidgetFromName(TEXT("Quick_0")));
+	const auto* Frame = Quick ? Cast<UBorder>(Quick->GetWidgetFromName(TEXT("Frame_Default"))) : nullptr;
+	if (TestNotNull(TEXT("The raid quickslot retains the authored idle frame"), Frame))
+		CheckFill(TEXT("The same Slot color reaches the raid HUD"), Frame->Background);
+
+	auto* Property = FindFProperty<FEnumProperty>(TileClass, TEXT("BackgroundFill"));
+	if (!TestNotNull(TEXT("Slot fill is editable on the WBP"), Property)) return false;
+	auto* DefaultTile = TileClass->GetDefaultObject<UPDInventoryItemWidget>();
+	auto& Role = *Property->ContainerPtrToValuePtr<EPDUIChromeColor>(DefaultTile);
+	TestEqual(TEXT("The WBP selects the project Slot role"), Role, EPDUIChromeColor::Slot);
+	const TGuardValue<EPDUIChromeColor> LocalOverride(Role, EPDUIChromeColor::None);
+	auto* LocalTile = CreateWidget<UPDInventoryItemWidget>(Context.Instance, TileClass);
+	const auto LocalSlate = LocalTile->TakeWidget();
+	LocalTile->SetSelected(true);
+	LocalTile->SetSelected(false);
+	if (const auto* Border = Cast<UBorder>(LocalTile->GetWidgetFromName(TEXT("Border_Background"))); TestNotNull(TEXT("Local slot border"), Border))
+		TestTrue(TEXT("A WBP may keep the designer brush by leaving the fill role unset"), Border->Background == Authored);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDInventoryStashControlsTest, "PADO.UI.Inventory.StashControls",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
@@ -132,46 +313,70 @@ bool FPDInventoryStashControlsTest::RunTest(const FString&)
 	auto* Controls = CreateWidget<UPDStashPageTabsWidget>(Context.Instance, Class);
 	Controls->TakeWidget();
 	Controls->SetSearchEnabled(true);
-	Controls->SetPages(4, 2);
-	Controls->SetKeyHints(EKeys::Q, EKeys::E);
 	auto* Input = CastChecked<UEditableTextBox>(Controls->GetWidgetFromName(TEXT("SearchBox")));
 	auto* Sort = CastChecked<UPDButtonBase>(Controls->GetWidgetFromName(TEXT("SortButton")));
 	TestTrue(TEXT("Real sort instance uses the shared mouse/navigation focus rule"), Sort->bAccentNavigationFocusOnly);
-	auto* Row = CastChecked<UHorizontalBox>(Controls->GetWidgetFromName(TEXT("TabRow")));
-	auto* Template = Cast<UPDStashPageTabButton>(Controls->GetWidgetFromName(TEXT("TabTemplate")));
-	if (!TestNotNull(TEXT("Dynamic pages preserve the authored template"), Template)) return false;
-	const auto Font = CastChecked<UTextBlock>(Template->GetContent())->GetFont();
 	const auto SearchStyle = Input->GetWidgetStyle();
 	FString Query;
 	int32 SortRequests = 0;
-	int32 ChosenPage = INDEX_NONE;
 	Controls->OnSearchChanged.AddLambda([&](const FText& Text) { Query = Text.ToString(); });
 	Controls->OnSortRequested.AddLambda([&]() { ++SortRequests; });
-	Controls->OnPageChosen.AddLambda([&](int32 Page) { ChosenPage = Page; });
 	Controls->SetSearchText(FText::FromString(TEXT("ammo")));
 	Input->OnTextChanged.Broadcast(Input->GetText());
 	TestEqual(TEXT("Search change reaches the owning screen"), Query, FString(TEXT("ammo")));
 	Sort->OnClicked().Broadcast();
 	TestEqual(TEXT("Sort is forwarded once"), SortRequests, 1);
-	TestEqual(TEXT("No numbered page buttons are generated"), Row->GetChildrenCount(), 1);
-	TestEqual(TEXT("Legacy page requests remain one continuous surface"), Controls->GetPageCountShown(), 1);
-	TestEqual(TEXT("Page selection stays at zero"), Controls->GetSelectedPage(), 0);
-	TestEqual(TEXT("Page row is always collapsed"), Controls->GetWidgetFromName(TEXT("PageRow"))->GetVisibility(), ESlateVisibility::Collapsed);
-	TestEqual(TEXT("Q hint is collapsed"), Controls->GetWidgetFromName(TEXT("PreviousHint"))->GetVisibility(), ESlateVisibility::Collapsed);
-	TestEqual(TEXT("E hint is collapsed"), Controls->GetWidgetFromName(TEXT("NextHint"))->GetVisibility(), ESlateVisibility::Collapsed);
+	TestNull(TEXT("There is no pagination row in the stash layout"), Controls->GetWidgetFromName(TEXT("PageRow")));
+	TestNull(TEXT("There is no previous page hint"), Controls->GetWidgetFromName(TEXT("PreviousHint")));
+	TestNull(TEXT("There is no next page hint"), Controls->GetWidgetFromName(TEXT("NextHint")));
 	TestTrue(TEXT("Search font survives updates"), Input->GetWidgetStyle().TextStyle.Font == SearchStyle.TextStyle.Font);
 	TestEqual(TEXT("Search color survives updates"), Input->GetWidgetStyle().ForegroundColor, SearchStyle.ForegroundColor);
 	Controls->SetGridContent(NewObject<USizeBox>(Controls));
 	PDInventoryControlsTests::Capture(*Controls, TEXT("StashControls.png"), FVector2D(520, 140));
-	Controls->SetPages(1, 0);
-	TestEqual(TEXT("Single-page controls hide only the page row"), Controls->GetWidgetFromName(TEXT("PageRow"))->GetVisibility(), ESlateVisibility::Collapsed);
 	// The capture renderer's temporary window is gone; verify the row's authored state,
 	// rather than Slate's inherited visibility for an unmounted test widget.
-	TestEqual(TEXT("Search remains visible for a one-page stash"), Controls->GetWidgetFromName(TEXT("SearchRow"))->GetVisibility(), ESlateVisibility::SelfHitTestInvisible);
+	TestEqual(TEXT("Search remains visible for the scrolling stash"), Controls->GetWidgetFromName(TEXT("SearchRow"))->GetVisibility(), ESlateVisibility::SelfHitTestInvisible);
 	Controls->SetSearchEnabled(false);
 	TestEqual(TEXT("NPC use hides the search row"), Controls->GetWidgetFromName(TEXT("SearchRow"))->GetVisibility(), ESlateVisibility::Collapsed);
-	Controls->SetPages(3, 0);
-	TestEqual(TEXT("Capacity changes never add pagination"), Row->GetChildrenCount(), 1);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDDepartureInventoryTest, "PADO.UI.Inventory.DepartureReview",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDDepartureInventoryTest::RunTest(const FString&)
+{
+	PDInventoryControlsTests::FContext Context;
+	const auto Class = GetDefault<UPDInventoryUISettings>()->InventoryScreenClass.LoadSynchronous();
+	if (!TestNotNull(TEXT("Inventory review uses the configured inventory screen"), Class)) return false;
+	auto* Screen = CreateWidget<UPDInventoryScreenWidget>(Context.Instance, Class);
+	const auto Slate = Screen->TakeWidget();
+	const auto Find = [Screen](const TCHAR* Name) { return Screen->GetWidgetFromName(Name); };
+	const auto* Header = Cast<UTextBlock>(Find(TEXT("InventoryTitle1080")));
+	const auto* PanelTitle = Cast<UTextBlock>(Find(TEXT("InventoryLoadoutTitle")));
+	const auto* Panel = Find(TEXT("InventoryLoadoutPanel"));
+	const auto* Bar = Find(TEXT("DepartureReviewBar"));
+	const auto* Ready = Cast<UPDButtonBase>(Find(TEXT("DepartureReadyButton")));
+	if (!TestTrue(TEXT("Inventory review widgets are authored"), Header && PanelTitle && Panel && Bar && Ready)) return false;
+	TestEqual(TEXT("Regular inventory has no review footer"), Bar->GetVisibility(), ESlateVisibility::Collapsed);
+	Screen->ConfigureDepartureReview(FSimpleDelegate());
+	Screen->SetDepartureReviewAction(FText::FromString(TEXT("준비")), true, FText::GetEmpty());
+	TestEqual(TEXT("The departure heading says inventory review"), Header->GetText().ToString(), FString(TEXT("인벤토리 확인")));
+	TestEqual(TEXT("The carried panel heading says inventory"), PanelTitle->GetText().ToString(), FString(TEXT("인벤토리")));
+	const auto Style = FPDUIChromeBindings::ResolveButton(*Ready, EPDUIChromeButton::StationPrimary);
+	TestTrue(TEXT("Ready uses the shared primary action style"), Style && Ready->GetStyle() == Style.GetDefaultObject());
+	if (!FApp::CanEverRender()) return true;
+	for (const FVector2D Size : {FVector2D(1280, 720), FVector2D(1920, 1080)})
+	{
+		const FString Name = FString::Printf(TEXT("DepartureInventory-%dx%d.png"), int32(Size.X), int32(Size.Y));
+		TestTrue(TEXT("Departure inventory captured"), PDInventoryControlsTests::Capture(Slate, *Name, Size));
+		const auto& PanelGeometry = Panel->GetCachedGeometry();
+		const auto& ButtonGeometry = Ready->GetCachedGeometry();
+		const FVector2D PanelBottomRight = PanelGeometry.LocalToAbsolute(PanelGeometry.GetLocalSize());
+		const FVector2D ButtonTopRight = ButtonGeometry.LocalToAbsolute(FVector2D(ButtonGeometry.GetLocalSize().X, 0));
+		TestTrue(TEXT("The ready button is below the panel with a visible gap"), ButtonTopRight.Y - PanelBottomRight.Y >= 8.0);
+		TestTrue(TEXT("The button and inventory panel align on the right"), FMath::IsNearlyEqual(ButtonTopRight.X, PanelBottomRight.X, 1.0));
+	}
 	return true;
 }
 
@@ -185,6 +390,13 @@ bool FPDInventoryQuantityDialogTest::RunTest(const FString&)
 	if (!TestNotNull(TEXT("Quantity WBP is configured and loadable"), Class)) return false;
 	auto* Dialog = CreateWidget<UPDQuantityDialogWidget>(Context.Instance, Class);
 	Dialog->TakeWidget();
+	const auto* Panel = Cast<UBorder>(Dialog->GetWidgetFromName(TEXT("Border_Dialog")));
+	if (TestNotNull(TEXT("Quantity dialog keeps its authored panel"), Panel))
+	{
+		const FLinearColor Fill = Panel->Background.TintColor.GetSpecifiedColor();
+		const FLinearColor SharedFill = FPDUIChromeBindings::ResolveColor(EPDUIChromeColor::LightPanel, FLinearColor::Transparent);
+		TestTrue(TEXT("Quantity dialog reads the shared light surface"), Fill.Equals(SharedFill.CopyWithNewOpacity(Fill.A)));
+	}
 	auto* Input = CastChecked<UEditableTextBox>(Dialog->GetWidgetFromName(TEXT("Input_Quantity")));
 	auto Button = [Dialog](const TCHAR* Name) { return CastChecked<UPDButtonBase>(Dialog->GetWidgetFromName(Name)); };
 	int32 Quantity = 0;
@@ -256,6 +468,13 @@ bool FPDInventoryTooltipContextTest::RunTest(const FString&)
 	if (!TestNotNull(TEXT("Actual tooltip class"), Class)) return false;
 	auto* Tooltip = CreateWidget<UPDItemTooltipWidget>(Context.Instance, Class);
 	Tooltip->TakeWidget();
+	const auto* Panel = Cast<UBorder>(Tooltip->GetWidgetFromName(TEXT("Border_Tooltip")));
+	if (TestNotNull(TEXT("Tooltip keeps its authored panel"), Panel))
+	{
+		const FLinearColor Fill = Panel->Background.TintColor.GetSpecifiedColor();
+		const FLinearColor SharedFill = FPDUIChromeBindings::ResolveColor(EPDUIChromeColor::LightPanel, FLinearColor::Transparent);
+		TestTrue(TEXT("Tooltip reads the shared light surface"), Fill.Equals(SharedFill.CopyWithNewOpacity(Fill.A)));
+	}
 	const auto* Heal = LoadObject<UPDItemDefinition>(nullptr, TEXT("/Game/PADO/Item/Definition/Consumable/DA_Item_Heal"));
 	if (!TestNotNull(TEXT("Real consumable definition"), Heal)) return false;
 	const auto Item = FPDItemInstance::MakeNew(Heal->ItemId, 5);

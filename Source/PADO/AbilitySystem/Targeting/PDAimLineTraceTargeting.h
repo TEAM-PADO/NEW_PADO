@@ -38,7 +38,7 @@ public:
 		const FPDActionTargetingContext& Context,
 		FPDActionTargetingResult& OutResult) const override;
 
-	/** 현재 조준 단계와 수평 이동 속도로 계산한 퍼짐 원뿔의 반각(도)이다. */
+	/** 조준 단계, 이동 속도, 지원하는 무기의 연사 상태를 반영한 다음 발의 퍼짐 반각(도)이다. */
 	UFUNCTION(BlueprintPure, Category = "Trace|Spread")
 	float GetSpreadHalfAngleDegrees(const AActor* SourceActor) const;
 

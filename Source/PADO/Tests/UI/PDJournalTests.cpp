@@ -140,7 +140,9 @@ bool FPDJournalAppearanceTest::RunTest(const FString&)
 	TestFalse(TEXT("Repeated Enter has no dismissed acceptance shortcut"),UI->HandleJournalShortcut(EKeys::Enter));
 	FeedbackModel->OnFeedback.Broadcast(Accepted);Feedback->NativeTick(FGeometry(),.2f);
 	TestTrue(TEXT("A new acceptance can appear after dismissal"),AcceptedPanel->IsVisible());
-	auto* NPCScreen=CreateWidget<UPDNPCTradeWidget>(Controller,LoadClass<UPDNPCTradeWidget>(nullptr,TEXT("/Game/PADO/UI/NPC/WBP_NPCTrade.WBP_NPCTrade_C")));
+	UClass* NPCScreenClass = UPDNPCTradeWidget::LoadStationScreenClass();
+	if (!TestNotNull(TEXT("Station NPC screen class"), NPCScreenClass)) return false;
+	auto* NPCScreen = CreateWidget<UPDNPCTradeWidget>(Controller, NPCScreenClass);
 	const auto NPCSlate=NPCScreen->TakeWidget();
 	const FPointerEvent Click(0,FVector2D::ZeroVector,FVector2D::ZeroVector,TSet<FKey>{EKeys::LeftMouseButton},EKeys::LeftMouseButton,0,FModifierKeysState());
 	const FReply MouseReply=(NPCScreen->* &FJournalNPCInputAccess::NativeOnPreviewMouseButtonDown)(FGeometry(),Click);
@@ -174,20 +176,13 @@ bool FPDJournalAppearanceTest::RunTest(const FString&)
 	Journal->AddToRoot();
 	ON_SCOPE_EXIT { Journal->RemoveFromRoot(); };
 	const auto Slate = Journal->TakeWidget();
-	auto* Image = Cast<UImage>(Journal->GetWidgetFromName(TEXT("JournalStoryImage")));
 	auto* Title = Cast<UCommonTextBlock>(Journal->GetWidgetFromName(TEXT("CompletionTitle")));
 	auto* Pages = Journal->GetWidgetFromName(TEXT("JournalPages"));
-	if (!TestNotNull(TEXT("Authored story image"), Image)
-		|| !TestNotNull(TEXT("Completion title"), Title)
+	if (!TestNotNull(TEXT("Completion title"), Title)
 		|| !TestNotNull(TEXT("Authored pages"), Pages)) return false;
-	FSlateBrush EditedBrush = Image->GetBrush();
-	TestNotNull(TEXT("Artwork is saved in the WBP"), EditedBrush.GetResourceObject());
-	EditedBrush.TintColor = FSlateColor(FLinearColor(.23f, .61f, .41f));
-	Image->SetBrush(EditedBrush);
 	FPDJournalEntry Entry;
 	Entry.Title = FText::FromString(TEXT("의뢰 완료"));
 	Journal->PresentCompletion(Entry, nullptr);
-	TestTrue(TEXT("Record refresh preserves an edited artwork brush"), Image->GetBrush() == EditedBrush);
 	TestEqual(TEXT("Completion still receives actual entry data"), Title->GetText().ToString(), Entry.Title.ToString());
 	const auto* Quests=LoadObject<UDataTable>(nullptr,TEXT("/Game/PADO/NPC/DT_ServiceQuests.DT_ServiceQuests"));
 	FPDServiceRuntimeState Completed;Completed.Revision=1;Completed.CompletedQuests={TEXT("Quest_Shotgun"),TEXT("Quest_Rifle"),TEXT("Quest_Sniper")};
@@ -203,22 +198,17 @@ bool FPDJournalAppearanceTest::RunTest(const FString&)
 		for(int32 Index=0;Index<Grid->GetChildrenCount();++Index)
 		{
 			const auto* Card=Cast<UUserWidget>(Grid->GetChildAt(Index));
-			const auto* Picture=Card?Card->GetWidgetFromName(TEXT("RecordImageSize")):nullptr;
-			TestTrue(TEXT("Record cards leave no representative-picture area"),Picture && Picture->GetVisibility()==ESlateVisibility::Collapsed);
+			if (TestNotNull(TEXT("A completed record has its authored card"), Card))
+				TestNull(TEXT("The record card has no retired artwork region"), Card->GetWidgetFromName(TEXT("RecordImageSize")));
 		}
 		PDInventoryControlsTests::Capture(Slate,TEXT("Journal-Cards-NoArtwork.png"),FVector2D(1920,1080));
 	}
 	for(const auto& Record:UPDJournalViewModel::BuildCompleted(Completed,Quests,nullptr))
 	{
 		Journal->OpenRecord(Record.Id);
-		TestTrue(TEXT("Story artwork stays collapsed when switching records"),Image->GetVisibility()==ESlateVisibility::Collapsed);
-		const auto* ImageBounds=Journal->GetWidgetFromName(TEXT("JournalStoryImageSize"));
-		TestTrue(TEXT("Story image leaves no layout gap"),ImageBounds && ImageBounds->GetVisibility()==ESlateVisibility::Collapsed);
-		TestTrue(TEXT("Artwork switches preserve edited tint and dimensions"),Image->GetBrush().TintColor==EditedBrush.TintColor && Image->GetBrush().ImageSize==EditedBrush.ImageSize);
+		TestNull(TEXT("The journal story has no retired artwork region"), Journal->GetWidgetFromName(TEXT("JournalStoryImageSize")));
 		PDInventoryControlsTests::Capture(Slate,*FString::Printf(TEXT("Journal-%s.png"),*Record.Id.ToString()),FVector2D(1920,1080));
 	}
-	PDQuestPresentation::SetArtwork(*Image,nullptr,EditedBrush);
-	TestTrue(TEXT("A record without artwork restores the saved atlas UV"),Image->GetBrush().GetResourceObject()==EditedBrush.GetResourceObject() && FBox2f(Image->GetBrush().GetUVRegion())==FBox2f(EditedBrush.GetUVRegion()));
 	Journal->ActivateWidget();
 
 	auto* Duration = FindFProperty<FFloatProperty>(Class, TEXT("EntranceSeconds"));

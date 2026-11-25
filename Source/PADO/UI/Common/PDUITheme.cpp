@@ -2,45 +2,7 @@
 #include "UI/PDUISettings.h"
 #include "UI/PDActivatableWidget.h"
 #include "UI/Common/PDUserWidget.h"
-#include "Blueprint/UserWidget.h"
-#include "Blueprint/WidgetTree.h"
-#include "Components/Border.h"
-#include "Components/Image.h"
-#include "Components/TextBlock.h"
-#include "Components/Slider.h"
-
-namespace
-{
-	bool IsMutedText(const FString& Name)
-	{
-		return Name.Contains(TEXT("Hint")) || Name.StartsWith(TEXT("Text_Sub")) ||
-			Name.StartsWith(TEXT("Text_Desc")) || Name.StartsWith(TEXT("Text_Muted"));
-	}
-
-	/** 테마에 글꼴이 지정된 경우에만 글꼴 종류를 바꾼다. 크기는 호출하는 쪽에서 정한다. */
-	void ApplyFontFamily(FSlateFontInfo& Font, const FSlateFontInfo& Source)
-	{
-		if (Source.FontObject)
-		{
-			Font.FontObject = Source.FontObject;
-			Font.TypefaceFontName = Source.TypefaceFontName;
-			Font.LetterSpacing = Source.LetterSpacing;
-		}
-	}
-
-	/** 그림이 지정돼 있으면 그대로 쓰고, 없으면 단색 상자로 칠한다. */
-	FSlateBrush MakeBackground(const FSlateBrush& Image, const FLinearColor& Color)
-	{
-		if (Image.GetResourceObject())
-		{
-			return Image;
-		}
-		FSlateBrush Brush;
-		Brush.DrawAs = ESlateBrushDrawType::Box;
-		Brush.TintColor = Color;
-		return Brush;
-	}
-}
+#include "Components/Widget.h"
 
 const UPDUITheme* UPDUITheme::Get()
 {
@@ -71,49 +33,4 @@ const UPDUITheme* UPDUITheme::Resolve(const UWidget* Widget)
 		}
 	}
 	return Get();
-}
-
-void UPDUITheme::Apply(UUserWidget* Widget)
-{
-	Apply(Widget, Resolve(Widget));
-}
-
-void UPDUITheme::Apply(UUserWidget* Widget, const UPDUITheme* Theme)
-{
-	if (!Widget || !Widget->WidgetTree || !Theme) return;
-	const UWidgetTree* Tree = Widget->WidgetTree;
-	Tree->ForEachWidget([Theme, Tree](UWidget* Child)
-	{
-		// Named slots can contain widgets owned by another component's tree.
-		if (Child->GetTypedOuter<UWidgetTree>() != Tree) return;
-		const FString Name = Child->GetName();
-		if (auto* Text = Cast<UTextBlock>(Child))
-		{
-			const bool bTitle = Name == TEXT("Text_Title");
-			auto Font = Text->GetFont();
-			ApplyFontFamily(Font, Theme->BodyFont);
-			if (bTitle) ApplyFontFamily(Font, Theme->TitleFont);
-			Font.Size = bTitle ? Theme->TitleFontSize : Theme->BodyFontSize;
-			Text->SetFont(Font);
-			Text->SetColorAndOpacity(IsMutedText(Name) ? Theme->Muted : Theme->Foreground);
-		}
-		if (auto* Border = Cast<UBorder>(Child))
-		{
-			if (Name == TEXT("Border_Window") || Name == TEXT("Border_Dialog"))
-			{
-				Border->SetBrush(MakeBackground(Theme->PanelImage, Theme->Panel));
-			}
-			else if (Name == TEXT("Border_Row"))
-			{
-				Border->SetBrush(MakeBackground(Theme->RowImage, Theme->Surface));
-			}
-		}
-		if (auto* Image = Cast<UImage>(Child))
-			if (Name == TEXT("Image_Dim")) Image->SetColorAndOpacity(Theme->Dim);
-		if (auto* Slider = Cast<USlider>(Child))
-		{
-			Slider->SetSliderBarColor(Theme->Line);
-			Slider->SetSliderHandleColor(Theme->Accent);
-		}
-	});
 }

@@ -128,6 +128,16 @@ bool UPDServiceComponent::SupportsRequest(const FPDServiceRequest& Request, cons
 	}
 }
 
+const APDServiceNPC* UPDServiceComponent::FindInventorySaleVendor() const
+{
+	static const FName SupplierId(TEXT("NPC_Supplier"));
+	const auto* Controller = Cast<APDPlayerController>(GetOwner());
+	const auto* Commands = Controller ? Controller->GetInventoryCommandComponent() : nullptr;
+	const auto* NPC = Commands ? Commands->FindStationMenuService(SupplierId) : nullptr;
+	const auto* Data = NPC ? NPC->GetData() : nullptr;
+	return Data && Data->Services.Contains(EPDNPCService::Sell) ? NPC : nullptr;
+}
+
 FPDServiceResult UPDServiceComponent::ValidateAndPlan(const FPDServiceRequest& Request)
 {
 	using namespace PDServiceServer;
@@ -137,6 +147,8 @@ FPDServiceResult UPDServiceComponent::ValidateAndPlan(const FPDServiceRequest& R
 		|| Request.Service <= EPDServiceType::None || Request.Service >= EPDServiceType::SaveRetry
 		|| (Request.Service != EPDServiceType::Sell && !Request.SourceSlots.IsEmpty())
 		|| (Request.Service == EPDServiceType::Sell && Request.SourceSlots.IsEmpty())
+		|| (Request.bInventorySale && (Request.Service != EPDServiceType::Sell || Request.SourceSlots.Num() != 1
+			|| Request.SourceSlots[0].Quantity != Request.Quantity))
 		|| ((Request.Service == EPDServiceType::QuestAccept || Request.Service == EPDServiceType::QuestSubmit
 			|| Request.Service == EPDServiceType::ResearchUpgrade) && Request.Quantity != 1))
 	{
@@ -150,14 +162,16 @@ FPDServiceResult UPDServiceComponent::ValidateAndPlan(const FPDServiceRequest& R
 		}
 	}
 	const APDPlayerController* Controller = Cast<APDPlayerController>(GetOwner());
-	const auto Availability = GetServiceAvailability(Request.NpcId);
+	const auto* Commands = Controller ? Controller->GetInventoryCommandComponent() : nullptr;
+	const auto* NPC = Request.bInventorySale ? FindInventorySaleVendor()
+		: Commands ? Cast<APDServiceNPC>(Commands->GetOpenedService()) : nullptr;
+	const auto Availability = GetServiceAvailability(Request.NpcId, NPC);
 	if (Availability != EPDQuestBlockReason::None)
 	{
 		auto Result=Reject(Request, PDQuestEvaluation::ResultCode(Availability), PDQuestEvaluation::Diagnostic(Availability));
 		if(Request.Service==EPDServiceType::QuestSubmit)Result.QuestBlockReason=Availability;
 		return Result;
 	}
-	const auto* NPC = CastChecked<APDServiceNPC>(Controller->GetInventoryCommandComponent()->GetOpenedService());
 	const FPDNPCData* Data = NPC->GetData();
 	if (!Data || !SupportsRequest(Request, *Data))
 	{

@@ -28,5 +28,9 @@ void UPDNPCQuestPage::CaptureMenuBookmark(FPDNPCMenuBookmark& Bookmark) const {B
 void UPDNPCQuestPage::RestoreMenuBookmark(const FPDNPCMenuBookmark& Bookmark) {SelectQuest(Bookmark.OfferId);}
 void UPDNPCQuestPage::AcknowledgeCompletion()
 {
-	CompletedPresentation=NAME_None;SelectedServiceQuest=NAME_None;bSelectedQuestWasAccepted=false;Refresh();NotifyPresentationChanged();
+	CompletedPresentation = NAME_None;
+	SelectedServiceQuest = NAME_None;
+	SelectionState = ESelectionState::None;
+	Refresh();
+	NotifyPresentationChanged();
 }

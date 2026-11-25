@@ -355,7 +355,7 @@ bool FPDServiceProgressTest::RunTest(const FString&)
 		auto* LiveQuests=LoadObject<UDataTable>(nullptr,TEXT("/Game/PADO/NPC/DT_ServiceQuests.DT_ServiceQuests"));
 		auto* LiveTargets=LoadObject<UDataTable>(nullptr,TEXT("/Game/PADO/NPC/DT_QuestTargets.DT_QuestTargets"));
 		auto* LiveNPCs=LoadObject<UDataTable>(nullptr,TEXT("/Game/PADO/NPC/DT_NPCs.DT_NPCs"));
-		if(!TestTrue(TEXT("Imported Bastatia rollout has twenty actual rows"),LiveQuests && LiveQuests->GetRowNames().Num()==20) || !LiveTargets || !LiveNPCs) return false;
+		if(!TestTrue(TEXT("Imported Bastatia and Carcass rollout has 24 rows"),LiveQuests && LiveQuests->GetRowNames().Num()==24) || !LiveTargets || !LiveNPCs) return false;
 		TArray<FPrimaryAssetId> AssetIds;UAssetManager::Get().GetPrimaryAssetIdList(UPDItemDefinition::PrimaryAssetType,AssetIds);
 		TArray<UPDItemDefinition*> LiveDefinitions;
 		for(const auto& Id:AssetIds) if(auto* Definition=Cast<UPDItemDefinition>(UAssetManager::Get().GetPrimaryAssetPath(Id).TryLoad())) LiveDefinitions.Add(Definition);
@@ -481,7 +481,73 @@ bool FPDServiceProgressTest::RunTest(const FString&)
 		TestTrue(TEXT("Prior successful return can be reported after manually accepting it"),
 			LiveSend(TEXT("Quest_FirstReturn"), EPDServiceType::QuestAccept).IsSuccess() && Service->AreQuestGoalsMet(TEXT("Quest_FirstReturn")));
 		TestTrue(TEXT("Hunter can be accepted by a returning player"), LiveSend(TEXT("Quest_Boss_CityHall"), EPDServiceType::QuestAccept).IsSuccess());
-		TestTrue(TEXT("Actual prior hunter history credits the newly unlocked hunter quest"),Service->AreQuestGoalsMet(TEXT("Quest_Boss_CityHall")));
+		TestEqual(TEXT("A recorded kill before acceptance gives no Hunter objective progress"),
+			Service->GetObjectiveCount(TEXT("Quest_Boss_CityHall"), TEXT("BossKill")), 0);
+		TestFalse(TEXT("Prior Hunter history cannot complete the newly accepted quest"), Service->AreQuestGoalsMet(TEXT("Quest_Boss_CityHall")));
+		TestFalse(TEXT("Prior Hunter history cannot unlock Carcass"), Service->HasUnlockedRegion(TEXT("Region_Next")));
+		const FGuid HunterRetryRaid = FGuid::NewGuid();
+		Service->BeginQuestRaid(HunterRetryRaid);
+		Service->RecordQuestEvent(EPDQuestObjectiveType::Kill, TEXT("Hunter"), HunterRetryRaid, FGuid::NewGuid());
+		TestTrue(TEXT("A new Hunter kill after acceptance completes the goal and unlocks Carcass"),
+			Service->AreQuestGoalsMet(TEXT("Quest_Boss_CityHall")) && Service->HasUnlockedRegion(TEXT("Region_Next")));
+
+		const FName EliteZombieQuest(TEXT("Quest_CarcassEliteZombie"));
+		const FName EliteRaiderQuest(TEXT("Quest_CarcassEliteRaider"));
+		const FName CaveQuest(TEXT("Quest_CarcassCaveEntry"));
+		const FName OctoQuest(TEXT("Quest_CarcassOcto"));
+		const auto TNT = FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Quest.TNT"));
+		const auto* LiveItems = LoadObject<UDataTable>(nullptr, TEXT("/Game/PADO/NPC/DT_ServiceItems.DT_ServiceItems"));
+		const auto* TNTRow = LiveItems ? LiveItems->FindRow<FPDServiceItemData>(TEXT("Quest_TNT"), TEXT("Carcass supplies")) : nullptr;
+		if (!TestNotNull(TEXT("TNT is a production shop row"), TNTRow)) return false;
+		TestTrue(TEXT("TNT buys and sells for one"), TNTRow->bBuyable && TNTRow->BuyPrice == 1 && TNTRow->SellPrice == 1);
+		TestFalse(TEXT("TNT purchase blocked before cave quest acceptance"), Service->IsServiceItemUnlocked(*TNTRow));
+		TestEqual(TEXT("Cave requires the elite raider report"), LiveSend(CaveQuest, EPDServiceType::QuestAccept).Code,
+			EPDServiceResultCode::PrerequisiteMissing);
+		TestTrue(TEXT("The Hunter goal offers the first Carcass hunt"), LiveSend(EliteZombieQuest, EPDServiceType::QuestAccept).IsSuccess());
+		RaidMode->RaidRegionId = TEXT("Region_Next");
+		const FGuid Hunts = FGuid::NewGuid();
+		Service->BeginQuestRaid(Hunts);
+		Service->RecordQuestEvent(EPDQuestObjectiveType::Kill, TEXT("Carcass_EliteZombie"), Hunts, FGuid::NewGuid());
+		TestTrue(TEXT("Elite zombie report succeeds"), LiveSend(EliteZombieQuest, EPDServiceType::QuestSubmit).IsSuccess());
+		TestTrue(TEXT("Elite raider follows the elite zombie"), LiveSend(EliteRaiderQuest, EPDServiceType::QuestAccept).IsSuccess());
+		Service->RecordQuestEvent(EPDQuestObjectiveType::Kill, TEXT("Carcass_EliteRaider"), Hunts, FGuid::NewGuid());
+		TestTrue(TEXT("Elite raider report succeeds"), LiveSend(EliteRaiderQuest, EPDServiceType::QuestSubmit).IsSuccess());
+		TestTrue(TEXT("Cave acceptance succeeds"), LiveSend(CaveQuest, EPDServiceType::QuestAccept).IsSuccess());
+		TestEqual(TEXT("Two TNT go to the station stash"), Inventory->CountInStash(TNT), 2);
+		TestEqual(TEXT("TNT isn't delivered to the bag"), Inventory->CountByItemId(TNT), 0);
+		TestFalse(TEXT("Repeated cave acceptance is rejected"), LiveSend(CaveQuest, EPDServiceType::QuestAccept).IsSuccess());
+		TestEqual(TEXT("No duplicate TNT grant"), Inventory->CountInStash(TNT), 2);
+		TestTrue(TEXT("TNT becomes purchasable"), Service->IsServiceItemUnlocked(*TNTRow));
+		const FName FirstCharge(TEXT("Carcass_CaveCharge_A"));
+		const FName SecondCharge(TEXT("Carcass_CaveCharge_B"));
+		const FName InstallCharges(TEXT("InstallCharges"));
+		const FGuid FailedCaveRaid = FGuid::NewGuid();
+		Service->BeginQuestRaid(FailedCaveRaid);
+		Service->RecordQuestInteraction(FirstCharge, FailedCaveRaid);
+		Service->RecordQuestInteraction(FirstCharge, FailedCaveRaid);
+		TestEqual(TEXT("Repeated installation at one entrance counts once"), Service->GetObjectiveCount(CaveQuest, InstallCharges), 1);
+		Service->ResolveQuestRaid(FailedCaveRaid, false, TEXT("Region_Next"));
+		TestEqual(TEXT("Failed raid clears cave installation"), Service->GetObjectiveCount(CaveQuest, InstallCharges), 0);
+		TestTrue(TEXT("TNT replacement stays available on failure"), Service->IsServiceItemUnlocked(*TNTRow));
+		const FGuid OneChargeRaid = FGuid::NewGuid();
+		Service->BeginQuestRaid(OneChargeRaid);
+		Service->RecordQuestInteraction(SecondCharge, OneChargeRaid);
+		Service->ResolveQuestRaid(OneChargeRaid, true, TEXT("Region_Next"));
+		TestFalse(TEXT("Extracting with just one entrance installed does not finish the quest"), Service->AreQuestGoalsMet(CaveQuest));
+		const FGuid CompleteCaveRaid = FGuid::NewGuid();
+		Service->BeginQuestRaid(CompleteCaveRaid);
+		TestEqual(TEXT("A new raid starts with no partial charges"), Service->GetObjectiveCount(CaveQuest, InstallCharges), 0);
+		Service->RecordQuestInteraction(FirstCharge, CompleteCaveRaid);
+		Service->RecordQuestInteraction(SecondCharge, CompleteCaveRaid);
+		TestFalse(TEXT("Both charges alone don't finish the quest"), Service->AreQuestGoalsMet(CaveQuest));
+		Service->ResolveQuestRaid(CompleteCaveRaid, true, TEXT("Region_Next"));
+		TestTrue(TEXT("Personal extraction from the raid with both charges completes the goal"), Service->AreQuestGoalsMet(CaveQuest));
+		TestFalse(TEXT("TNT purchase closes after successful completion"), Service->IsServiceItemUnlocked(*TNTRow));
+		TestTrue(TEXT("Successful cave extraction offers Octo immediately"), LiveSend(OctoQuest, EPDServiceType::QuestAccept).IsSuccess());
+		const FGuid OctoRaid = FGuid::NewGuid();
+		Service->BeginQuestRaid(OctoRaid);
+		Service->RecordQuestEvent(EPDQuestObjectiveType::Kill, TEXT("Carcass_Octo"), OctoRaid, FGuid::NewGuid());
+		TestTrue(TEXT("Octo kill completes the main quest"), Service->AreQuestGoalsMet(OctoQuest));
 	}
 	PDTestWorldUtils::DestroyTestWorld(World);
 	return true;

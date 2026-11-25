@@ -44,7 +44,7 @@ bool FPDServiceProgressData::ValidateObjectiveState(FString& OutError) const
 	for(const auto& H:QuestHistory)
 	{
 		const FString Key=FString::FromInt(static_cast<int32>(H.Type))+TEXT("/")+H.TargetId.ToString();
-		if(H.TargetId.IsNone() || H.TargetId.GetStringLength()>128 || H.Type>EPDQuestObjectiveType::Extract || H.Count<0 || Keys.Contains(Key))
+		if(H.TargetId.IsNone() || H.TargetId.GetStringLength()>128 || H.Type>EPDQuestObjectiveType::Interact || H.Count<0 || Keys.Contains(Key))
 			{OutError=TEXT("Invalid quest event history");return false;}
 		Keys.Add(Key);
 	}
@@ -62,6 +62,13 @@ int32 UPDServiceComponent::GetObjectiveCount(FName QuestId,FName ObjectiveId) co
 {
 	const auto* Progress=RuntimeState.QuestObjectives.FindByPredicate([=](const auto& P){return P.QuestId==QuestId && P.ObjectiveId==ObjectiveId;});
 	return Progress ? Progress->Count : 0;
+}
+
+bool UPDServiceComponent::IsQuestInProgress(FName QuestId) const
+{
+	return RuntimeState.AcceptedQuests.Contains(QuestId)
+		&& !RuntimeState.GoalCompletedQuests.Contains(QuestId)
+		&& !RuntimeState.CompletedQuests.Contains(QuestId);
 }
 
 bool UPDServiceComponent::AreQuestGoalsMet(FName QuestId) const
@@ -184,7 +191,7 @@ void UPDServiceComponent::RecordQuestEvent(EPDQuestObjectiveType Type,FName Targ
 	RuntimeState.ProcessedQuestEvents.Add(EventId);
 	auto* History=RuntimeState.QuestHistory.FindByPredicate([=](const auto& H){return H.Type==Type && H.TargetId==TargetId;});
 	if(!History){History=&RuntimeState.QuestHistory.AddDefaulted_GetRef();History->Type=Type;History->TargetId=TargetId;}
-	History->Count=Type==EPDQuestObjectiveType::Visit ? 1 : static_cast<int32>(FMath::Min<int64>(MAX_int32,int64(History->Count)+1));
+	History->Count=PDQuestUsesDistinctTargets(Type) ? 1 : static_cast<int32>(FMath::Min<int64>(MAX_int32,int64(History->Count)+1));
 	RefreshQuestGoals(false);
 	const auto* Table=GetServiceQuests();
 	// Snapshot before processing: an event cannot satisfy its own newly unlocked successor.
@@ -205,7 +212,7 @@ void UPDServiceComponent::RecordQuestEvent(EPDQuestObjectiveType Type,FName Targ
 			})) continue;
 			auto* Progress=RuntimeState.QuestObjectives.FindByPredicate([=](const auto& P){return P.QuestId==Id && P.ObjectiveId==Goal.Id;});
 			if(!Progress){Progress=&RuntimeState.QuestObjectives.AddDefaulted_GetRef();Progress->QuestId=Id;Progress->ObjectiveId=Goal.Id;}
-			if(Goal.Type==EPDQuestObjectiveType::Visit)
+			if(PDQuestUsesDistinctTargets(Goal.Type))
 			{
 				Progress->VisitedTargets.AddUnique(TargetId);Progress->Count=FMath::Min(Goal.Count,Progress->VisitedTargets.Num());
 			}
@@ -219,6 +226,11 @@ void UPDServiceComponent::RecordQuestEvent(EPDQuestObjectiveType Type,FName Targ
 void UPDServiceComponent::RecordQuestVisit(FName TargetId,const FGuid& RaidId)
 {
 	RecordQuestEvent(EPDQuestObjectiveType::Visit,TargetId,RaidId,FGuid::NewGuid());
+}
+
+void UPDServiceComponent::RecordQuestInteraction(FName TargetId, const FGuid& RaidId)
+{
+	RecordQuestEvent(EPDQuestObjectiveType::Interact, TargetId, RaidId, FGuid::NewGuid());
 }
 
 void UPDServiceComponent::RecordQuestKill(const AActor& Enemy,const FGuid& RaidId,const FGuid& EventId)

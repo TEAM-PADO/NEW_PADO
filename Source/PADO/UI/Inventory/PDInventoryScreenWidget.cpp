@@ -60,9 +60,12 @@ float UPDInventoryScreenWidget::GetCellSize() const
 	return PDInventoryUI::GetPresentation(this).CellSize;
 }
 
-void UPDInventoryScreenWidget::ApplyUITheme()
+void UPDInventoryScreenWidget::NativePreConstruct()
 {
-	PDInventoryUI::ApplyTheme(*this);
+	Super::NativePreConstruct();
+	const auto& Presentation = PDInventoryUI::GetPresentation(this);
+	Presentation.ApplyAppearance(*this);
+	if (Presentation.bUseSharedAppearance) SharedAppearance.Apply(*this);
 }
 
 void UPDInventoryScreenWidget::NativeOnInitialized()
@@ -166,6 +169,8 @@ void UPDInventoryScreenWidget::NativeOnInitialized()
 		if (const auto ControlsClass = Settings->StashControlsClass.LoadSynchronous())
 		{
 			StashTabs = CreateWidget<UPDStashPageTabsWidget>(this, ControlsClass);
+			Presentation.ApplyAppearance(*StashTabs);
+			if (Presentation.bUseSharedAppearance) StashTabs->ApplySharedAppearance();
 			StashTabs->OnSearchChanged.AddUObject(this, &ThisClass::HandleStashSearchChanged);
 			StashTabs->OnSortRequested.AddUObject(this, &ThisClass::HandleStashSortClicked);
 			StashTabs->OnStoreAllRequested.AddWeakLambda(this, [this] { if (CanIssueItemCommand()) ViewModel->StoreAllInStash(); });
@@ -504,11 +509,6 @@ bool UPDInventoryScreenWidget::IsItemSelected(const FPDItemInstance& Item, const
 	return HasCurrentView() && ViewModel->IsItemSelected(Item, SlotIndex);
 }
 
-bool UPDInventoryScreenWidget::MoveStashPage(const int32 Step)
-{
-	return HasCurrentView() && ViewModel->MoveStashPage(Step);
-}
-
 void UPDInventoryScreenWidget::WithdrawSafePocket(const FPDItemInstance& Item, bool bChooseQuantity)
 {
 	if (CanIssueItemCommand()) ViewModel->WithdrawSafePocket(Item, bChooseQuantity);
@@ -651,11 +651,6 @@ void UPDInventoryScreenWidget::ClearItemSelection()
 	if (HasCurrentView()) ViewModel->ClearItemSelection();
 }
 
-void UPDInventoryScreenWidget::SetStashPage(const int32 Page)
-{
-	if (HasCurrentView()) ViewModel->SetStashPage(Page);
-}
-
 bool UPDInventoryScreenWidget::HasCurrentView() const
 {
 	return ViewModel && ViewModel->IsCurrentSession(ViewSession);
@@ -712,7 +707,7 @@ void UPDInventoryScreenWidget::NativeConstruct()
 void UPDInventoryScreenWidget::NativeDestruct()
 {
 	QuickTransferPress.Reset();
-	EndInventorySale(FText::GetEmpty(), false);
+	EndInventorySale(FText::GetEmpty());
 	CloseQuantityDialog();
 	if (ViewModel) ViewModel->EndView(ViewSession);
 	ViewSession = 0;
@@ -738,7 +733,7 @@ void UPDInventoryScreenWidget::NativeOnActivated()
 void UPDInventoryScreenWidget::NativeOnDeactivated()
 {
 	QuickTransferPress.Reset();
-	EndInventorySale(FText::GetEmpty(), false);
+	EndInventorySale(FText::GetEmpty());
 	DepartureReadyAction.Unbind();
 	bDepartureReview = false;
 	if (auto* Bar = GetWidgetFromName(TEXT("DepartureReviewBar"))) Bar->SetVisibility(ESlateVisibility::Collapsed);
@@ -759,7 +754,7 @@ void UPDInventoryScreenWidget::ConfigureDepartureReview(FSimpleDelegate ReadyAct
 	DepartureReadyAction = MoveTemp(ReadyAction);
 	if (auto* Trash = GetWidgetFromName(TEXT("StationTrashButton"))) Trash->SetVisibility(ESlateVisibility::Collapsed);
 	if (auto* Bar = GetWidgetFromName(TEXT("DepartureReviewBar"))) Bar->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
-	if (auto* Title = Cast<UTextBlock>(GetWidgetFromName(TEXT("InventoryTitle1080")))) Title->SetText(INVTEXT("로드아웃 확인"));
+	if (auto* Title = Cast<UTextBlock>(GetWidgetFromName(TEXT("InventoryTitle1080")))) Title->SetText(INVTEXT("인벤토리 확인"));
 }
 
 void UPDInventoryScreenWidget::SetDepartureReviewAction(const FText& Label, bool bEnabled, const FText& Reason)
@@ -769,14 +764,18 @@ void UPDInventoryScreenWidget::SetDepartureReviewAction(const FText& Label, bool
 	{
 		Ready->SetButtonText(Label); Ready->SetIsEnabled(bEnabled); Ready->SetToolTipText(Reason);
 	}
-	if (auto* Hint = Cast<UTextBlock>(GetWidgetFromName(TEXT("DepartureReviewReason")))) Hint->SetText(Reason);
+	if (auto* Hint = Cast<UTextBlock>(GetWidgetFromName(TEXT("DepartureReviewReason"))))
+	{
+		Hint->SetText(Reason);
+		Hint->SetVisibility(Reason.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+	}
 }
 
 void UPDInventoryScreenWidget::NativeTick(const FGeometry& MyGeometry, const float DeltaTime)
 {
 	Super::NativeTick(MyGeometry, DeltaTime);
 	if (HasCurrentView()) ViewModel->Advance(DeltaTime);
-	AdvanceInventorySale(DeltaTime);
+	AdvanceInventorySale();
 	// Pending state gates commands, not the visual enabled state of the entire work area.
 	if (StashTabs) StashTabs->SetBulkStoreState(IsStashOpen(), !IsRequestPending() && GetInventory() && !GetInventory()->GetContainer().IsEmpty());
 	UpdateStashColumns(MyGeometry);
@@ -808,11 +807,6 @@ bool UPDInventoryScreenWidget::IsStashOpen() const
 bool UPDInventoryScreenWidget::HasExternal() const
 {
 	return HasCurrentView() && ViewModel->HasExternal();
-}
-
-int32 UPDInventoryScreenWidget::GetStashPage() const
-{
-	return ViewModel ? ViewModel->GetStashPage() : 0;
 }
 
 void UPDInventoryScreenWidget::ApplyViewData(const bool bExternalOnly)
@@ -854,8 +848,6 @@ void UPDInventoryScreenWidget::ApplyViewData(const bool bExternalOnly)
 	if (StashTabs)
 	{
 		StashTabs->SetSearchEnabled(Data.bStashOpen);
-		StashTabs->SetPages(Data.bStashOpen ? Data.StashPageCount : 1, Data.StashPage);
-		StashTabs->SetTabsEnabled(!Data.bSearching);
 		StashTabs->SetSearchCount(Data.SearchCount);
 		StashTabs->SetSearchText(Data.SearchText);
 	}
@@ -927,18 +919,6 @@ void UPDInventoryScreenWidget::RefreshSelection()
 	if (BodyArmorGrid) BodyArmorGrid->RefreshSelection();
 	if (SafePocketGrid) SafePocketGrid->RefreshSelection();
 	if (ExternalGrid) ExternalGrid->RefreshSelection();
-	const FPDItemInstance* Selected = FindSelectedItem();
-	const FPDItemTooltipData Info = Selected ? PDItemPresentation::MakeTooltip(this, *Selected) : FPDItemTooltipData();
-	const auto SetSummary = [this](const TCHAR* Name, const FText& Text)
-	{
-		if (auto* Label = Cast<UTextBlock>(GetWidgetFromName(Name))) Label->SetText(Text);
-	};
-	SetSummary(TEXT("Text_SelectedName"), Selected ? Info.Name : PDInventoryUI::GetText(TEXT("Selection.EmptyTitle")));
-	SetSummary(TEXT("Text_SelectedCategory"), Selected ? Info.Category : FText::GetEmpty());
-	SetSummary(TEXT("Text_SelectedDescription"), Selected ? Info.Description : PDInventoryUI::GetText(TEXT("Selection.EmptyHint")));
-	FString FirstStatLine;
-	Info.Stats.ToString().Split(TEXT("\n"), &FirstStatLine, nullptr);
-	SetSummary(TEXT("Text_SelectedStats"), FText::FromString(FirstStatLine.IsEmpty() ? Info.Stats.ToString() : FirstStatLine));
 }
 
 void UPDInventoryScreenWidget::HandleStashSearchChanged(const FText& Text)

@@ -641,6 +641,12 @@ void UPDGameFlowSubsystem::RequestLeaveSession()
 	}
 }
 
+bool UPDGameFlowSubsystem::CanRetryApprovedMenuReturn() const
+{
+	return bApprovedMenuReturn && !bDestroyForMenuInProgress && FlowState == EPDGameFlowState::ClosingSession
+		&& LastFlowFailure.RequestId == ActiveFlowRequestId && LastFlowFailure.Operation == EPDSessionOperation::ReturnToMenu;
+}
+
 bool UPDGameFlowSubsystem::ShouldApplyRaidDisconnectLoss(const bool bMatchStarted, const bool bHasRaidRecord, const bool bExtractionConfirmed)
 {
 	return (bMatchStarted || bHasRaidRecord) && !bExtractionConfirmed;

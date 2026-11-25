@@ -81,7 +81,7 @@ void UPDNPCCraftPage::Refresh()
 	UCommonTextBlock* Reason = Cast<UCommonTextBlock>(Find(TEXT("CraftActionReason")));
 	if (!Entries || !Materials || !Name || !Unlock || !Output || !Maximum || !RowTemplate || !Icon || !Quantity || !Minus || !Plus || !MaxButton || !Confirm)
 	{
-		UE_LOG(LogPDUI, Error, TEXT("CraftViewClass is missing required named widgets. Check WBP_NPCCraftView."));
+		UE_LOG(LogPDUI, Error, TEXT("CraftViewClass is missing required named widgets."));
 		return;
 	}
 	if (bNewView)

@@ -9,6 +9,7 @@
 
 class APDPlayerController;
 class APlayerController;
+class UPDGameFlowSubsystem;
 class UCommonActivatableWidget;
 class UPDConfirmDialogWidget;
 class UInputMappingContext;
@@ -16,6 +17,7 @@ class UPDPrimaryLayoutWidget;
 class UPDRaidResultWidget;
 class UPDViewModelBase;
 class IInputProcessor;
+struct FPDSessionOperationResult;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDGameExitRequested, bool, bQuitApplication);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDGameExitFailed, const FString&, Error);
@@ -52,10 +54,9 @@ public:
 	/** Opens destination selection from the station home UI. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|UI")
 	bool OpenStationPreparation();
-	bool OpenStationLoadoutReview(class UPDStationPrepWidget& Source, bool bReadyStep = true);
+	bool OpenStationLoadoutReview(class UPDStationPrepWidget* Source = nullptr, bool bReadyStep = true);
 	/** Temporarily overlays inventory while preserving the merchant screen and its state. */
 	bool OpenInventoryFromStationService(class UPDNPCTradeWidget& Screen);
-	void RefreshServiceScreen() { HandleOpenedServiceChanged(); }
 	void OpenStationQuest(FName NpcId,FName QuestId=NAME_None);
 	UFUNCTION(BlueprintCallable, Category="PADO|UI") bool OpenJournal(FName FocusRecord = NAME_None);
 	void RestoreStationServiceBookmark(FName NpcId,const FPDNPCMenuBookmark& Bookmark);
@@ -70,6 +71,7 @@ public:
 	bool HandleRaidHUDKey(FKey Key);
 	bool HandleRaidHUDWheel(float Delta);
 	void CancelRaidHUDLists();
+	bool NotifyDamageDirection(const FVector2D& WorldDirection);
 	/** 정거장 맵인지다. 정거장 나가기는 네트워크 코어의 저장·개인 거점 복귀 흐름(RequestLeaveStation)을 쓴다. */
 	bool IsInStation() const;
 	/** 이미 만든 정거장 뷰모델이다. 정거장 HUD가 만들므로 정거장에서는 있다. */
@@ -140,7 +142,11 @@ private:
 	bool RequestLeaveRaid();
 	UFUNCTION()
 	void HandleRaidLeaveResult(FName Request, bool bSuccess, const FString& Reason);
+	UFUNCTION()
+	void HandleRaidLeaveFlowFailure(const FPDSessionOperationResult& Result);
+	void ResetRaidLeaveRequest();
 	TWeakObjectPtr<APDPlayerController> RaidLeaveController;
+	TWeakObjectPtr<UPDGameFlowSubsystem> RaidLeaveFlow;
 	/** 레이드 나가기를 보냈고 아직 이동하지 않았다. 같은 요청을 다시 보내지 않게 한다. */
 	bool bRaidLeavePending = false;
 	TWeakObjectPtr<UPDRaidResultWidget> RaidResultWidget;
@@ -158,7 +164,7 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<class UPDSaveStatusWidget> SaveStatusWidget;
 
-	/** 서버가 이 플레이어의 NPC 이용을 시작·종료하면 NPC 창(WBP_NPCTrade)을 열고 닫는다. 명령 컴포넌트는 컨트롤러에 있다. */
+	/** 서버가 이 플레이어의 NPC 이용을 시작·종료하면 서비스 창을 열고 닫는다. 명령 컴포넌트는 컨트롤러에 있다. */
 	void BindServiceCommands(APlayerController* PlayerController);
 	void UnbindServiceCommands();
 	void HandleOpenedServiceChanged();

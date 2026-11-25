@@ -83,6 +83,23 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category="Chase", meta=(ClampMin="0.1", Units="s"))
 	float ChaseRetrySeconds = 1.0f;
 
+	// ---- 대기(교전 전): 보스 구역 안을 돌아다니고, 멈출 때마다 대기 동작 하나를 무작위로 끝까지 재생한다. ----
+	/** 대기 중 돌아다니는 보행 속도. 블렌드스페이스의 느린 걸음 샘플과 맞춘다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Idle", meta=(ClampMin="1.0", Units="cm/s"))
+	float IdleWanderSpeed = 315.0f;
+	/** 다음 돌아다닐 지점은 지금 위치에서 이 거리 이상 떨어진 곳만 고른다(제자리 이동 방지). 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Idle", meta=(ClampMin="0.0", Units="cm"))
+	float IdleWanderMinDistance = 600.0f;
+	/** 돌아다닐 지점 도착 거리. */
+	UPROPERTY(EditDefaultsOnly, Category="Idle", meta=(ClampMin="10.0", Units="cm"))
+	float IdleWanderAcceptanceRadius = 150.0f;
+	/** 지점을 찾지 못했거나 이동이 막힌 뒤 다시 시도하기까지의 시간(그동안 대기 동작을 한다). */
+	UPROPERTY(EditDefaultsOnly, Category="Idle", meta=(ClampMin="0.1", Units="s"))
+	float IdleWanderRetrySeconds = 2.0f;
+	/** 멈출 때마다 이 중 하나를 무작위로 골라 원래 속도로 끝까지 재생한다. 비우면 기본 대기 자세로 서 있다가 바로 다음 지점으로 간다. */
+	UPROPERTY(EditDefaultsOnly, Category="Idle")
+	TArray<FPDOctoAnimClip> IdleMotions;
+
 	/** 마지막 목격 위치 도착 거리. */
 	UPROPERTY(EditDefaultsOnly, Category="Search", meta=(ClampMin="10.0", Units="cm"))
 	float SearchAcceptanceRadius = 150.0f;
@@ -194,21 +211,36 @@ public:
 	/** 시작 시점 표적까지의 직선 경로 검사 간격(조건이 매 프레임 비싼 검사를 하지 않게). */
 	UPROPERTY(EditDefaultsOnly, Category="Charge", meta=(ClampMin="0.05", Units="s"))
 	float ChargePathCheckIntervalSeconds = 0.5f;
-	/** 전조 시간. 시험값. */
+	/** 전조 시간(표적 쪽으로 돈다). 이어서 제자리 회전 가속(ChargeSpinUpSeconds) 뒤 돌진한다. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Charge", meta=(ClampMin="0.05", Units="s"))
-	float ChargeWindupSeconds = 1.2f;
-	/** 방향 고정 시각(시작 후). 전조보다 크면 출발 직전에 고정한다. 시험값. */
+	float ChargeWindupSeconds = 0.4f;
+	/** 방향 고정 시각(시작 후). 전조 시간 이상이면 전조가 끝나 회전 가속을 시작할 때 고정한다. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Charge", meta=(ClampMin="0.0", Units="s"))
-	float ChargeLockSeconds = 0.9f;
+	float ChargeLockSeconds = 0.4f;
+	/**
+	 * 전조 뒤 제자리 회전 가속 시간. 이동·피해 없이 구르기 동작의 재생 속도가 ChargeSpinUpStartRate에서 ChargeRollRate까지 점점 빨라지고,
+	 * 최고 속도에 이르면 고정 방향으로 돌진한다(예고 구간). 0이면 전조 뒤 바로 돌진한다. 시험값.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category="Charge", meta=(ClampMin="0.0", Units="s"))
+	float ChargeSpinUpSeconds = 0.8f;
+	/** 회전 가속을 시작할 때 구르기 동작의 재생 배율. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Charge", meta=(ClampMin="0.05"))
+	float ChargeSpinUpStartRate = 0.3f;
+	/** 회전 가속 끝·돌진 중 구르기 동작의 재생 배율. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Charge", meta=(ClampMin="0.05"))
+	float ChargeRollRate = 1.5f;
 	/** 전조·돌진 중 몸 회전 속도. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Charge", meta=(ClampMin="0.0", Units="deg/s"))
 	float ChargeTurnRateDegrees = 270.0f;
 	/** 고정 방향으로 가는 거리(출발 지점 기준). 표적을 지나쳐 계속 간다. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Charge", meta=(ClampMin="100.0", Units="cm"))
 	float ChargeDistance = 1500.0f;
-	/** 시험값. */
+	/** 돌진 속도(회전 가속 뒤 바로 이 속도로 튀어 나간다). 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Charge", meta=(ClampMin="1.0", Units="cm/s"))
-	float ChargeSpeed = 1400.0f;
+	float ChargeSpeed = 2100.0f;
+	/** 돌진 출발 가속도(cm/s²). 크면 회전 가속 끝에 바로 최고 속도로 튀어 나간다(옥토의 걷기 가속도보다 작으면 걷기 가속도를 쓴다). 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Charge", meta=(ClampMin="1.0"))
+	float ChargeAcceleration = 20000.0f;
 	/** 지나간 구간에 닿은 플레이어에게 돌진당 1회. 넉백은 첫 버전 없음(D06). 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Charge")
 	FPDOctoStrikeEffect ChargeEffect = MakeDefaultChargeEffect();
@@ -285,6 +317,12 @@ public:
 	/** 출발·착지 높이를 잇는 직선 위로 포물선 꼭대기가 올라가는 높이. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Leap", meta=(ClampMin="0.0", Units="cm"))
 	float LeapArcHeight = 400.0f;
+	/** 도약 체공 강도. 1이면 일정한 속도, 클수록 빠르게 솟아 꼭대기에서 오래 멈칫하고 빠르게 내려찍는다(비행 시간·경로는 그대로). 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Leap", meta=(ClampMin="1.0", ClampMax="5.0"))
+	float LeapHangStrength = 2.0f;
+	/** 꼭대기에 닿는 시점(비행 시간 비율). 0.5보다 크면 오르는 데 더 걸리고 내려찍기가 짧고 빠르다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Leap", meta=(ClampMin="0.1", ClampMax="0.9"))
+	float LeapApexTimeRatio = 0.55f;
 	/** 착지 범위·피해·넉백. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Leap")
 	FPDOctoLeapStrike LeapStrike = MakeDefaultLeapStrike();
@@ -389,6 +427,9 @@ public:
 	/** 이 시간 안에 아무 데도 막히지 않으면 그 자리에서 꽂힌 것으로 본다. */
 	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="0.1", Units="s"))
 	float RockMaxFlightSeconds = 3.0f;
+	/** 날아가는 동안 돌 외형(메시)이 도는 속도. 축은 던질 때 기기마다 무작위(연출, 복제 없음). 0이면 돌지 않는다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="0.0", Units="deg"))
+	float RockSpinDegreesPerSecond = 360.0f;
 	/** 꽂힌 지점 범위·피해·넉백(돌마다 1회). 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Throw")
 	FPDOctoLeapStrike RockImpact = MakeDefaultRockImpact();
@@ -440,6 +481,95 @@ public:
 	/** 돌이 사라질 때(유지 시간 끝·정리). */
 	UPROPERTY(EditDefaultsOnly, Category="Throw|FX")
 	FPDOctoFX RockDespawnFX;
+
+	// ---- 2페이즈(D11~D14): HP 임계 → 예약 → 현재 공격 마무리 → 돌 정리 → 변신(무적·성장) → 재개 대기 → 2페이즈. ----
+	/** 현재 HP / 최대 HP가 이 값 이하가 되면 변신을 예약한다(한 번만). 같은 피해로 0이 되면 사망이 먼저다. */
+	UPROPERTY(EditDefaultsOnly, Category="Phase", meta=(ClampMin="0.0", ClampMax="1.0"))
+	float Phase2HealthRatio = 0.5f;
+	/** 변신 시간(무적 구간). 이 동안 몸(메시·캡슐)이 부드럽게 커진다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Phase", meta=(ClampMin="0.1", Units="s"))
+	float TransformSeconds = 3.0f;
+	/** 변신이 끝난 뒤 공격을 시작하지 않고 기다리는 시간(무적 아님). */
+	UPROPERTY(EditDefaultsOnly, Category="Phase", meta=(ClampMin="0.0", Units="s"))
+	float TransformResumeSeconds = 1.0f;
+	/**
+	 * 2페이즈 몸 크기 배율. BP의 메시 상대 크기와 캡슐 크기(1페이즈)에 곱한다(발 높이 고정).
+	 * 변신 자리에서 커진 캡슐이 벽에 걸리고 가까운 빈자리도 없으면 캡슐은 그대로 두고 메시만 키운다.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category="Phase", meta=(ClampMin="1.0"))
+	float Phase2GrowthScale = 1.5f;
+	/** 2페이즈 실행 속도 배율. 근접 연타 간격·돌진 속도·도약 비행 시간·돌 집기/던진 뒤 시간·돌 비행 속도에 적용한다. 전조·조준·회복은 그대로. */
+	UPROPERTY(EditDefaultsOnly, Category="Phase", meta=(ClampMin="1.0"))
+	float Phase2ExecutionSpeedScale = 1.2f;
+	/** 2페이즈 근접 범위 배율(시작 거리·부채꼴 거리·마무리 원·높이 허용·타격 FX). 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Phase", meta=(ClampMin="0.1"))
+	float Phase2MeleeRangeScale = 1.5f;
+	/** 2페이즈 근접 피해 배율. 넉백 세기는 그대로. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Phase", meta=(ClampMin="0.0"))
+	float Phase2MeleeDamageScale = 1.5f;
+	/** 2페이즈 돌진 피해 배율. 돌진 판정 폭은 커진 캡슐을 따른다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Phase", meta=(ClampMin="0.0"))
+	float Phase2ChargeDamageScale = 1.5f;
+	/** 2페이즈 도약 착지 범위 배율(반경·높이 허용·착지 FX). 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Phase", meta=(ClampMin="0.1"))
+	float Phase2LeapRangeScale = 1.5f;
+	/** 2페이즈 도약 착지 피해 배율. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Phase", meta=(ClampMin="0.0"))
+	float Phase2LeapDamageScale = 1.5f;
+	/** 2페이즈 돌 꽂힘 범위 배율. */
+	UPROPERTY(EditDefaultsOnly, Category="Phase", meta=(ClampMin="0.1"))
+	float Phase2RockRangeScale = 1.0f;
+	/** 2페이즈 돌 꽂힘 피해 배율. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Phase", meta=(ClampMin="0.0"))
+	float Phase2RockDamageScale = 1.5f;
+	/** 2페이즈 추격 이동 속도 배율. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Phase", meta=(ClampMin="0.1"))
+	float Phase2MoveSpeedScale = 1.0f;
+	/** 2페이즈 감지 시야 눈 높이(SightEyeHeightOffset 대신). 커진 몸 기준. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Phase", meta=(Units="cm"))
+	float Phase2SightEyeHeightOffset = 105.0f;
+	/** 변신 동작. 변신 시간에 맞춰 늘이거나 줄여 재생한다. 비우면 동작 없음. */
+	UPROPERTY(EditDefaultsOnly, Category="Phase|Animation")
+	TArray<FPDOctoAnimClip> TransformClips;
+	/** 변신 시작 순간 옥토 발밑 FX. */
+	UPROPERTY(EditDefaultsOnly, Category="Phase|FX")
+	FPDOctoFX TransformFX;
+	/** 변신 시작 순간 함께 띄우는 두 번째 FX(포효 충격파 등). 비우면 없음. */
+	UPROPERTY(EditDefaultsOnly, Category="Phase|FX")
+	FPDOctoFX TransformRoarFX;
+	/** 2페이즈 동안 몸에 붙는 FX(오라). 비우면 없음. */
+	UPROPERTY(EditDefaultsOnly, Category="Phase|FX")
+	FPDOctoFX Phase2AuraFX;
+	/** 오라를 붙일 옥토 메시 뼈·소켓(상체 spine_03 등). 비우거나 없는 이름이면 메시 원점(발밑). */
+	UPROPERTY(EditDefaultsOnly, Category="Phase|FX")
+	FName Phase2AuraSocket = TEXT("spine_03");
+	/**
+	 * 2페이즈 몸 표현에 쓸 메시 머티리얼 스칼라 파라미터 이름(Rampage 몸 머티리얼의 분노 상태 Enrage 등). 비우면 바꾸지 않는다.
+	 * 변신 동안 0 → Phase2ScalarValue로 커지고 2페이즈 동안 유지, 귀환 초기화에서 0.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category="Phase|FX")
+	FName Phase2ScalarParameter;
+	UPROPERTY(EditDefaultsOnly, Category="Phase|FX")
+	float Phase2ScalarValue = 1.0f;
+	/** 2페이즈 몸 색 강조에 쓸 메시 머티리얼 벡터 파라미터 이름(기본값이 0인 발광 색 등). 비우면 바꾸지 않는다. 변신 동안 0 → Phase2Color로 커진다. */
+	UPROPERTY(EditDefaultsOnly, Category="Phase|FX")
+	FName Phase2ColorParameter;
+	UPROPERTY(EditDefaultsOnly, Category="Phase|FX")
+	FLinearColor Phase2Color = FLinearColor(1.0f, 0.05f, 0.0f, 1.0f);
+	/** 2페이즈 공격 FX 교체(분노 버전 등). 비운 항목은 1페이즈 FX를 그대로 쓴다. */
+	UPROPERTY(EditDefaultsOnly, Category="Phase|FX")
+	TObjectPtr<UFXSystemAsset> Phase2MeleeStrikeFX;
+	UPROPERTY(EditDefaultsOnly, Category="Phase|FX")
+	TObjectPtr<UFXSystemAsset> Phase2MeleeFinisherCenterFX;
+	UPROPERTY(EditDefaultsOnly, Category="Phase|FX")
+	TObjectPtr<UFXSystemAsset> Phase2MeleeFinisherEdgeFX;
+	UPROPERTY(EditDefaultsOnly, Category="Phase|FX")
+	TObjectPtr<UFXSystemAsset> Phase2ChargeWallFX;
+	UPROPERTY(EditDefaultsOnly, Category="Phase|FX")
+	TObjectPtr<UFXSystemAsset> Phase2LeapLandFX;
+
+	/** Base를 복제해 2페이즈 배율(실행 속도·패턴별 범위/피해·시야 높이)을 적용한 설정을 만든다. 2페이즈 동안 옥토가 이 설정을 쓴다. */
+	static UPDOctoConfigData* MakePhase2Config(const UPDOctoConfigData& Base, UObject* Outer);
 
 private:
 	static FPDOctoLeapStrike MakeDefaultRockImpact()

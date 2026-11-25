@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Engine/DeveloperSettings.h"
+#include "GameplayTagContainer.h"
 #include "PDGameplayRulesSettings.generated.h"
 
 class UPDUserValueRules;
@@ -20,4 +21,8 @@ public:
 	/** 쓰는 사람의 속성(연구 등)이 어떤 분류의 어떤 값에 붙는지 정한 에셋이다. */
 	UPROPERTY(Config, EditAnywhere, Category = "Rules")
 	TSoftObjectPtr<UPDUserValueRules> UserValueRules;
+
+	/** 안정된 초탄과 발사 후 퍼짐 누적·회복을 사용하는 단일 탄환 무기다. */
+	UPROPERTY(Config, EditAnywhere, Category = "Weapons", meta = (Categories = "Item.Id.Weapon"))
+	TArray<FGameplayTag> FirstShotAccuracyWeapons;
 };

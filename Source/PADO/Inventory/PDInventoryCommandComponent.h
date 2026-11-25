@@ -8,6 +8,7 @@
 
 class APawn;
 class APDCharacterBase;
+class APDServiceNPC;
 class APDWorldItemActor;
 class APlayerState;
 class UPDInventoryComponent;
@@ -157,6 +158,7 @@ public:
 	/** Open an authored station-menu NPC by ID; the server resolves and validates the placed actor. */
 	UFUNCTION(BlueprintCallable, Category = "PD|Inventory|Service")
 	void RequestOpenStationService(FName NpcId);
+	APDServiceNPC* FindStationMenuService(FName NpcId) const;
 
 	/** 이용 중인 서비스 NPC다. 서버와 이 플레이어의 머신이 안다. */
 	UFUNCTION(BlueprintPure, Category = "PD|Inventory|Service")

@@ -19,7 +19,6 @@
 #include "UI/Inventory/PDInventoryItemWidget.h"
 #include "UI/Inventory/PDInventorySlotGridWidget.h"
 #include "UI/Inventory/PDInventoryUISettings.h"
-#include "UI/Inventory/PDStashPageTabsWidget.h"
 #include "UI/NPC/PDTradeInventoryViewModel.h"
 #include "UI/NPC/PDTradeViewModel.h"
 #include "UI/NPC/PDTradeDragDropOperation.h"
@@ -274,11 +273,7 @@ bool FPDTradeInventoryVMWidgetTest::RunTest(const FString&)
 	TestTrue(TEXT("Selection preserves the pressed tile for dragging"), FirstTile(Grid) == Tile);
 	Panel->SetStashPage(1);
 	TestTrue(TEXT("Stash tab changes preserve the bag tile too"), FirstTile(Grid) == Tile);
-	auto* Host = Cast<USizeBox>(PDNPCDesigner::FindWidget(Panel, TEXT("StashTabsHost")));
-	auto* Tabs = Host ? Cast<UPDStashPageTabsWidget>(Host->GetContent()) : nullptr;
-	if (!TestNotNull(TEXT("Existing stash controls WBP is reused"), Tabs)) return false;
-	TestEqual(TEXT("Existing controls receive the model page"), Tabs->GetSelectedPage(), Model->ViewData.StashPage);
-	TestEqual(TEXT("Existing controls keep their configured class"), Tabs->GetClass(), GetDefault<UPDInventoryUISettings>()->StashControlsClass.LoadSynchronous());
+	TestNull(TEXT("NPC inventory has no pagination host"), PDNPCDesigner::FindWidget(Panel, TEXT("StashTabsHost")));
 	Panel->SetInventory(nullptr);
 	TestNull(TEXT("Losing the source clears old bag tiles in the existing WBP"), FirstTile(Grid));
 	return true;

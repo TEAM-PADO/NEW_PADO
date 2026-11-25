@@ -23,5 +23,6 @@ struct PADO_API FPDInventoryServiceTransaction
 	TMap<FGameplayTag, int32> Consume;
 	/** Explicit quest-only opt-in. Consume bag, then stash, then the protected pocket. */
 	bool bConsumeQuestSafePocket = false;
+	bool bGrantToStash = false;
 	TArray<FPDItemInstance> Grant;
 };

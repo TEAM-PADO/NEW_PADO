@@ -71,10 +71,15 @@ int32 PDUIAccent::PaintSurface(const UUserWidget& Owner, const FName ImageName, 
 
 void PDUIAccent::Paint(UUserWidget& Owner, const FName ImageName, const float Focus, const float Pulse, const float Phase)
 {
-	auto* Image = Cast<UImage>(Owner.GetWidgetFromName(ImageName));
+	Paint(Cast<UImage>(Owner.GetWidgetFromName(ImageName)), Focus, Pulse, Phase);
+}
+
+void PDUIAccent::Paint(UImage* Image, const float Focus, const float Pulse, const float Phase)
+{
 	if (!Image) return;
 	const bool bVisible = Focus > .001f || Pulse > .001f;
-	Image->SetVisibility(bVisible ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	const auto Visibility = bVisible ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed;
+	if (Image->GetVisibility() != Visibility) Image->SetVisibility(Visibility);
 	if (!bVisible) return;
 	if (auto* Material = Image->GetDynamicMaterial())
 	{

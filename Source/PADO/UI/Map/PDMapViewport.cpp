@@ -387,7 +387,10 @@ int32 UPDMapViewport::Paint(const FGeometry& AllottedGeometry, FSlateWindowEleme
 	{
 		const auto* Point=WeakPoint.Get();FVector2D Center;
 		if (Point && WorldToLocal(FVector2D(Point->GetActorLocation()),Center))
-			DrawMarker(Layer,Visuals->Extraction,Center,FText::FromName(Point->ExitId),LocalColor,false);
+		{
+			const FText Label = Point->ExitDisplayName.IsEmpty() ? FText::FromName(Point->ExitId) : Point->ExitDisplayName;
+			DrawMarker(Layer,Visuals->Extraction,Center,Label,LocalColor,false);
+		}
 	}
 	Layer+=4;
 	TArray<FPDMapPing> Pings;
