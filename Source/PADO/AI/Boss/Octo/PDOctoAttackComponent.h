@@ -181,8 +181,19 @@ private:
 	bool IsChargeBlockedAhead(float StepDistance) const;
 	/** 장애물 검사: 옥토 캡슐 응답(겹침 완화 중에도 원래 Pawn 응답), 플레이어는 장애물이 아니다. */
 	void GetObstacleQuery(ECollisionChannel& OutChannel, FCollisionQueryParams& OutParams, FCollisionResponseParams& OutResponses) const;
-	/** 전조가 끝났다: 이동 설정을 바꾸고 플레이어 차단을 풀고 굴러가기 시작한다. */
+	/** 전조가 끝났다: 제자리 회전 가속(실행 0단계, 이동·피해 없음)을 시작한다. 끝나면 BeginChargeMove. */
+	void BeginChargeSpinUp();
+	/** 회전 가속이 끝났다(없으면 전조 끝): 이동 설정을 바꾸고 플레이어 차단을 풀고 굴러가기 시작한다(실행 1단계). */
 	void BeginChargeMove();
+	/**
+	 * 재생 속도가 시간에 따라 바뀌는 구간 동작(돌진 회전 가속의 구르기, 도약 비행)의 속도를 다시 맞추고
+	 * 다음 구간 예약을 그 속도에 맞춘다(모든 기기, 반복 타이머). 해당 단계가 아니면 타이머를 멈춘다.
+	 */
+	void UpdateClipRate();
+	/** 반복 타이머를 시작한다(UpdateClipRate). */
+	void StartClipRateUpdates();
+	/** 회전 가속 시작 후 Seconds초의 구르기 동작 재생 배율과, 그때까지 진행한 동작 시간. */
+	void GetChargeSpinUpPlayback(float Seconds, float& OutRate, float& OutSequenceSeconds) const;
 	void UpdateCharge(float DeltaSeconds);
 	/** 지난 갱신 이후 지나간 구간(From→To)에 닿은 플레이어에게 돌진당 1회 피해. */
 	void ApplyChargeDamage(const FVector& From, const FVector& To);
@@ -202,6 +213,11 @@ private:
 	bool HasClearLeapPath(const FVector& StartCenter, const FVector& Goal) const;
 	/** 포물선 위 위치(캡슐 중심). Alpha 0 출발, 1 착지점 바닥 위. */
 	FVector GetLeapArcPoint(const FVector& StartCenter, const FVector& Goal, float Alpha) const;
+	/**
+	 * 도약 비행 시간 비율(0~1) → 포물선 진행 비율(0~1). 빠르게 솟아 꼭대기(LeapApexTimeRatio 시점)에서 멈칫하고 빨라지며 내려찍는다.
+	 * OutRate는 진행 속도(비행 시간 기준, 일정 속도면 1)로, 비행 동작 재생 배율에 쓴다.
+	 */
+	float GetLeapFlightProgress(float TimeRatio, float* OutRate = nullptr) const;
 	/** 고정 전 착지점 추적: 검사 간격마다 표적 발밑을 검사해 유효하면 착지점을 바꾼다. bForce면 간격과 관계없이 검사한다. */
 	void UpdateLeapGoal(bool bForce);
 	/** 전조가 끝났다: 중력 없이 서버가 정한 포물선으로 날아가기 시작한다(플레이어 차단 해제). */
@@ -342,6 +358,10 @@ private:
 	TWeakObjectPtr<UAnimMontage> ActiveMontage;
 	/** 연타의 다음 동작을 늦게 시작하는 연출 타이머(모든 기기). 단계가 바뀌면 지운다. */
 	FTimerHandle AnimStartTimer;
+	/** 돌진 회전 가속 중 동작 재생 속도 갱신(연출, 모든 기기). */
+	FTimerHandle ClipRateTimer;
+	/** 지금 재생 중인 구간 목록 순번(재생 속도가 바뀔 때 다음 구간 예약을 다시 맞춘다). */
+	int32 ActiveClipIndex = INDEX_NONE;
 	/** 타격별 FX 예약(연출, 모든 기기). 단계가 바뀌어도 지우지 않아 판정 순간과 단계 복제가 겹쳐도 빠지지 않는다. */
 	FTimerHandle StrikeFXTimers[MeleeStrikeCount];
 
@@ -360,6 +380,7 @@ private:
 	bool bChargeWallBlocked = false;
 	FVector ChargeWallHitCenter = FVector::ZeroVector;
 	float SavedMaxWalkSpeed = 0.0f;
+	float SavedMaxAcceleration = 0.0f;
 	/** 돌진 시작 조건의 경로 검사 결과(표적별, 일정 간격으로만 다시 검사). */
 	mutable TWeakObjectPtr<const AActor> CachedChargePathTarget;
 	mutable float NextChargePathCheckTime = 0.0f;

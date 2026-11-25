@@ -169,8 +169,16 @@ void UPDOctoAttackComponent::AdvancePhase()
 	if (State.Phase == EPDOctoAttackPhase::Windup && !State.bLocked) LockTarget();
 	if (State.Type == EPDOctoAttackType::Charge)
 	{
-		// 돌진: 전조가 끝나면 굴러가기 시작한다. 끝은 이동 갱신이 정한다(EndCharge).
-		if (State.Phase == EPDOctoAttackPhase::Windup) BeginChargeMove();
+		// 돌진: 전조가 끝나면 제자리 회전 가속, 그것이 끝나면 굴러가기 시작한다. 끝은 이동 갱신이 정한다(EndCharge).
+		if (State.Phase == EPDOctoAttackPhase::Windup)
+		{
+			if (GetConfig().ChargeSpinUpSeconds > 0.0f) BeginChargeSpinUp();
+			else BeginChargeMove();
+		}
+		else if (State.Phase == EPDOctoAttackPhase::Execute && State.Step == 0 && !bCharging)
+		{
+			BeginChargeMove();
+		}
 		return;
 	}
 	if (State.Type == EPDOctoAttackType::Leap)

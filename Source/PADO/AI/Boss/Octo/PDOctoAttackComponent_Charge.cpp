@@ -44,6 +44,11 @@ namespace PDOctoChargeRules
 	constexpr float LateFXSeconds = 0.3f;
 	constexpr float ChargeBlendInSeconds = 0.15f;
 	constexpr float ChargeBlendOutSeconds = 0.25f;
+	constexpr float MinTimerSeconds = 0.001f;
+	/** 재생 속도가 바뀌는 구간 동작(회전 가속·도약 비행)의 속도를 다시 맞추는 간격. */
+	constexpr float ClipRateUpdateSeconds = 0.05f;
+	/** 그때의 최소 재생 배율(꼭대기에서 멈칫해도 완전히 멈추지 않게). */
+	constexpr float MinClipRate = 0.1f;
 }
 
 // ---------------------------------------------------------------------------
@@ -239,6 +244,14 @@ bool UPDOctoAttackComponent::IsChargeBlockedAhead(const float StepDistance) cons
 // ---------------------------------------------------------------------------
 // 구르기·피해·종료 (서버)
 
+void UPDOctoAttackComponent::BeginChargeSpinUp()
+{
+	// 제자리 회전 가속(실행 0단계): 이동·피해 없이 구르기 동작만 점점 빨라진다. 방향은 전조 끝에 이미 고정됐다.
+	SetPhase(EPDOctoAttackPhase::Execute, 0);
+	GetWorld()->GetTimerManager().SetTimer(PhaseTimer, this, &ThisClass::AdvancePhase,
+		FMath::Max(GetConfig().ChargeSpinUpSeconds, PDOctoChargeRules::MinTimerSeconds), false);
+}
+
 void UPDOctoAttackComponent::BeginChargeMove()
 {
 	APDOcto* Octo = GetOcto();
@@ -255,10 +268,13 @@ void UPDOctoAttackComponent::BeginChargeMove()
 	// 걷기 이동으로 고정 방향만 간다(몸 회전은 이 컴포넌트가 맡고 있다). 속도는 끝날 때 되돌린다.
 	SavedMaxWalkSpeed = Movement->MaxWalkSpeed;
 	Movement->MaxWalkSpeed = Config.ChargeSpeed;
+	// 회전 가속 뒤 바로 최고 속도로 튀어 나간다(걷기 가속으로 천천히 붙지 않게).
+	SavedMaxAcceleration = Movement->MaxAcceleration;
+	Movement->MaxAcceleration = FMath::Max(Movement->MaxAcceleration, Config.ChargeAcceleration);
 	bCharging = true;
 	// 플레이어 캡슐을 막지 않는다(벽·지형 충돌은 유지). 피해는 별도 Sweep으로 판정한다(D07).
 	SetPawnOverlapGrace(true);
-	SetPhase(EPDOctoAttackPhase::Execute, 0);
+	SetPhase(EPDOctoAttackPhase::Execute, 1);
 	// 출발 위치에 이미 겹친 플레이어도 맞는다.
 	ApplyChargeDamage(ChargeStartCenter, ChargeStartCenter);
 }
@@ -411,8 +427,10 @@ void UPDOctoAttackComponent::RestoreChargeMovement()
 	if (UCharacterMovementComponent* Movement = Octo ? Octo->GetCharacterMovement() : nullptr)
 	{
 		if (SavedMaxWalkSpeed > 0.0f) Movement->MaxWalkSpeed = SavedMaxWalkSpeed;
+		if (SavedMaxAcceleration > 0.0f) Movement->MaxAcceleration = SavedMaxAcceleration;
 	}
 	SavedMaxWalkSpeed = 0.0f;
+	SavedMaxAcceleration = 0.0f;
 }
 
 bool UPDOctoAttackComponent::PrepareCombo()
@@ -522,9 +540,23 @@ void UPDOctoAttackComponent::PresentCharge(const float ElapsedSeconds)
 		PlayWindupClips(EClipSet::ChargeWindup, Config.ChargeWindupSeconds, ElapsedSeconds);
 		return;
 	case EPDOctoAttackPhase::Execute:
+	{
 		// 구르기: 들어가는 구간 뒤 반복 구간을 돌진이 끝날 때까지 반복한다(이동은 코드가 한다).
-		PlayClips(EClipSet::ChargeRoll, ElapsedSeconds, 1.0f);
+		// 0단계(회전 가속)는 재생 속도가 시간에 따라 빨라지고, 1단계(돌진)는 그 끝 속도로 이어서 재생한다.
+		float Rate = Config.ChargeRollRate;
+		float Sequence = 0.0f;
+		if (State.Step == 0)
+		{
+			GetChargeSpinUpPlayback(ElapsedSeconds, Rate, Sequence);
+			PlayClips(EClipSet::ChargeRoll, Sequence, Rate);
+			StartClipRateUpdates();
+			return;
+		}
+		GetWorld()->GetTimerManager().ClearTimer(ClipRateTimer);
+		GetChargeSpinUpPlayback(Config.ChargeSpinUpSeconds, Rate, Sequence);
+		PlayClips(EClipSet::ChargeRoll, Sequence + ElapsedSeconds * Config.ChargeRollRate, Config.ChargeRollRate);
 		return;
+	}
 	case EPDOctoAttackPhase::Recovery:
 	{
 		// 벽 충돌은 쓰러짐·기절, 정상 종료·경계 도달·정지는 멈춤. 동작이 없으면 구르기를 끊고 기본 자세로 돌아간다.
@@ -627,6 +659,7 @@ void UPDOctoAttackComponent::PlayClip(const uint8 AttackId, const EPDOctoAttackP
 	const float BlendOutTrigger = !bLast || Clip.bLoop ? 0.0f : -1.0f;
 	ActiveMontage = AnimInstance->PlaySlotAnimationAsDynamicMontage(Clip.Animation, GetConfig().MeleeAnimSlot,
 		BlendIn, PDOctoChargeRules::ChargeBlendOutSeconds, PlayRate, 1, BlendOutTrigger, Clip.StartSeconds + OffsetSeconds);
+	ActiveClipIndex = Index;
 
 	// 구간이 끝날 때: 마지막 반복 구간이면 처음부터 다시, 다음 구간이 있으면 이어서, 원본 끝보다 앞에서 끝나는 마지막 구간이면 멈춘다.
 	const float Remaining = (Length - OffsetSeconds) / PlayRate;
@@ -652,4 +685,75 @@ void UPDOctoAttackComponent::StopClip(const uint8 AttackId, const EPDOctoAttackP
 {
 	if (State.AttackId != AttackId || State.Phase != Phase || State.Step != Step) return;
 	StopAttackAnim(PDOctoChargeRules::ChargeBlendOutSeconds);
+}
+
+// ---------------------------------------------------------------------------
+// 재생 속도가 바뀌는 구간 동작: 돌진 회전 가속·도약 비행 (모든 기기, 데디케이티드 서버 제외)
+
+void UPDOctoAttackComponent::GetChargeSpinUpPlayback(const float Seconds, float& OutRate, float& OutSequenceSeconds) const
+{
+	// 재생 배율이 시작 배율에서 끝 배율까지 시간에 비례해 오른다. 진행한 동작 시간은 그 배율의 적분이다.
+	const UPDOctoConfigData& Config = GetConfig();
+	const float Duration = FMath::Max(Config.ChargeSpinUpSeconds, KINDA_SMALL_NUMBER);
+	const float Time = FMath::Clamp(Seconds, 0.0f, Config.ChargeSpinUpSeconds);
+	const float StartRate = Config.ChargeSpinUpStartRate;
+	const float EndRate = Config.ChargeRollRate;
+	OutRate = FMath::Lerp(StartRate, EndRate, Time / Duration);
+	OutSequenceSeconds = StartRate * Time + (EndRate - StartRate) * Time * Time / (2.0f * Duration);
+}
+
+void UPDOctoAttackComponent::StartClipRateUpdates()
+{
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().SetTimer(ClipRateTimer, this, &ThisClass::UpdateClipRate, PDOctoChargeRules::ClipRateUpdateSeconds, true);
+	}
+}
+
+void UPDOctoAttackComponent::UpdateClipRate()
+{
+	UWorld* World = GetWorld();
+	if (!World) return;
+	// 지금 단계의 구간 목록과 재생 배율. 속도가 바뀌는 단계가 아니면 멈춘다.
+	const float Elapsed = FMath::Max(0.0f, GetServerTime() - State.PhaseStartServerTime);
+	EClipSet ClipSet = EClipSet::ChargeRoll;
+	float Rate = 1.0f;
+	if (State.Type == EPDOctoAttackType::Charge && State.Phase == EPDOctoAttackPhase::Execute && State.Step == 0)
+	{
+		ClipSet = EClipSet::ChargeRoll;
+		float Sequence = 0.0f;
+		GetChargeSpinUpPlayback(Elapsed, Rate, Sequence);
+	}
+	else if (State.Type == EPDOctoAttackType::Leap && State.Phase == EPDOctoAttackPhase::Execute && State.Step == 0)
+	{
+		ClipSet = EClipSet::LeapFlight;
+		GetLeapFlightProgress(Elapsed / FMath::Max(GetConfig().LeapFlightSeconds, 0.1f), &Rate);
+	}
+	else
+	{
+		World->GetTimerManager().ClearTimer(ClipRateTimer);
+		return;
+	}
+	Rate = FMath::Max(Rate, PDOctoChargeRules::MinClipRate);
+	const APDOcto* Octo = GetOcto();
+	UAnimInstance* AnimInstance = Octo && Octo->GetMesh() ? Octo->GetMesh()->GetAnimInstance() : nullptr;
+	UAnimMontage* Montage = ActiveMontage.Get();
+	const TArray<FPDOctoAnimClip>* Clips = GetClips(ClipSet);
+	if (!AnimInstance || !Montage || !Clips || !Clips->IsValidIndex(ActiveClipIndex)) return;
+	AnimInstance->Montage_SetPlayRate(Montage, Rate);
+	// 빨라진 만큼 지금 구간이 일찍 끝나므로 다음 구간·반복 예약을 이 속도에 맞춰 다시 잡는다.
+	const FPDOctoAnimClip& Clip = (*Clips)[ActiveClipIndex];
+	const float Remaining = FMath::Max(0.0f, Clip.GetEndSeconds() - AnimInstance->Montage_GetPosition(Montage)) / FMath::Max(Rate, KINDA_SMALL_NUMBER);
+	const bool bLast = ActiveClipIndex == Clips->Num() - 1;
+	FTimerManager& Timers = World->GetTimerManager();
+	if (bLast && Clip.bLoop)
+	{
+		Timers.SetTimer(AnimStartTimer, FTimerDelegate::CreateUObject(this, &ThisClass::PlayClip,
+			State.AttackId, State.Phase, State.Step, ClipSet, ActiveClipIndex, 0.0f, Rate), FMath::Max(Remaining, PDOctoChargeRules::MinTimerSeconds), false);
+	}
+	else if (!bLast)
+	{
+		Timers.SetTimer(AnimStartTimer, FTimerDelegate::CreateUObject(this, &ThisClass::PlayClip,
+			State.AttackId, State.Phase, State.Step, ClipSet, ActiveClipIndex + 1, 0.0f, Rate), FMath::Max(Remaining, PDOctoChargeRules::MinTimerSeconds), false);
+	}
 }

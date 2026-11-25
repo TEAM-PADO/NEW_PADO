@@ -211,21 +211,36 @@ public:
 	/** 시작 시점 표적까지의 직선 경로 검사 간격(조건이 매 프레임 비싼 검사를 하지 않게). */
 	UPROPERTY(EditDefaultsOnly, Category="Charge", meta=(ClampMin="0.05", Units="s"))
 	float ChargePathCheckIntervalSeconds = 0.5f;
-	/** 전조 시간. 시험값. */
+	/** 전조 시간(표적 쪽으로 돈다). 이어서 제자리 회전 가속(ChargeSpinUpSeconds) 뒤 돌진한다. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Charge", meta=(ClampMin="0.05", Units="s"))
-	float ChargeWindupSeconds = 1.2f;
-	/** 방향 고정 시각(시작 후). 전조보다 크면 출발 직전에 고정한다. 시험값. */
+	float ChargeWindupSeconds = 0.4f;
+	/** 방향 고정 시각(시작 후). 전조 시간 이상이면 전조가 끝나 회전 가속을 시작할 때 고정한다. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Charge", meta=(ClampMin="0.0", Units="s"))
-	float ChargeLockSeconds = 0.9f;
+	float ChargeLockSeconds = 0.4f;
+	/**
+	 * 전조 뒤 제자리 회전 가속 시간. 이동·피해 없이 구르기 동작의 재생 속도가 ChargeSpinUpStartRate에서 ChargeRollRate까지 점점 빨라지고,
+	 * 최고 속도에 이르면 고정 방향으로 돌진한다(예고 구간). 0이면 전조 뒤 바로 돌진한다. 시험값.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category="Charge", meta=(ClampMin="0.0", Units="s"))
+	float ChargeSpinUpSeconds = 0.8f;
+	/** 회전 가속을 시작할 때 구르기 동작의 재생 배율. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Charge", meta=(ClampMin="0.05"))
+	float ChargeSpinUpStartRate = 0.3f;
+	/** 회전 가속 끝·돌진 중 구르기 동작의 재생 배율. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Charge", meta=(ClampMin="0.05"))
+	float ChargeRollRate = 1.5f;
 	/** 전조·돌진 중 몸 회전 속도. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Charge", meta=(ClampMin="0.0", Units="deg/s"))
 	float ChargeTurnRateDegrees = 270.0f;
 	/** 고정 방향으로 가는 거리(출발 지점 기준). 표적을 지나쳐 계속 간다. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Charge", meta=(ClampMin="100.0", Units="cm"))
 	float ChargeDistance = 1500.0f;
-	/** 시험값. */
+	/** 돌진 속도(회전 가속 뒤 바로 이 속도로 튀어 나간다). 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Charge", meta=(ClampMin="1.0", Units="cm/s"))
-	float ChargeSpeed = 1400.0f;
+	float ChargeSpeed = 2100.0f;
+	/** 돌진 출발 가속도(cm/s²). 크면 회전 가속 끝에 바로 최고 속도로 튀어 나간다(옥토의 걷기 가속도보다 작으면 걷기 가속도를 쓴다). 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Charge", meta=(ClampMin="1.0"))
+	float ChargeAcceleration = 20000.0f;
 	/** 지나간 구간에 닿은 플레이어에게 돌진당 1회. 넉백은 첫 버전 없음(D06). 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Charge")
 	FPDOctoStrikeEffect ChargeEffect = MakeDefaultChargeEffect();
@@ -302,6 +317,12 @@ public:
 	/** 출발·착지 높이를 잇는 직선 위로 포물선 꼭대기가 올라가는 높이. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Leap", meta=(ClampMin="0.0", Units="cm"))
 	float LeapArcHeight = 400.0f;
+	/** 도약 체공 강도. 1이면 일정한 속도, 클수록 빠르게 솟아 꼭대기에서 오래 멈칫하고 빠르게 내려찍는다(비행 시간·경로는 그대로). 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Leap", meta=(ClampMin="1.0", ClampMax="5.0"))
+	float LeapHangStrength = 2.0f;
+	/** 꼭대기에 닿는 시점(비행 시간 비율). 0.5보다 크면 오르는 데 더 걸리고 내려찍기가 짧고 빠르다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Leap", meta=(ClampMin="0.1", ClampMax="0.9"))
+	float LeapApexTimeRatio = 0.55f;
 	/** 착지 범위·피해·넉백. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Leap")
 	FPDOctoLeapStrike LeapStrike = MakeDefaultLeapStrike();
