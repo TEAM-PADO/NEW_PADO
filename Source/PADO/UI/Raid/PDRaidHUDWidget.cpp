@@ -12,6 +12,7 @@
 #include "Blueprint/WidgetTree.h"
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
+#include "Components/TextBlock.h"
 #include "UI/NPC/Widget/PDInteractionPromptWidget.h"
 #include "Engine/LocalPlayer.h"
 #include "Internationalization/StringTable.h"
@@ -93,6 +94,7 @@ TSharedRef<SWidget> UPDRaidHUDWidget::RebuildWidget()
 		PromptSlot->SetAlignment(FVector2D(.5f, .5f));
 	}
 	TSharedRef<SWidget> Slate = Super::RebuildWidget();
+	TeammateName = Cast<UTextBlock>(GetWidgetFromName(TEXT("TeammateName")));
 	BindMemberRows();
 	BindEquipmentAndLists();
 	BindReticleWidgets();
@@ -138,6 +140,7 @@ void UPDRaidHUDWidget::NativeTick(const FGeometry& Geometry, float DeltaSeconds)
 	KillFeedbackRemaining = FMath::Max(0.f, KillFeedbackRemaining - DeltaSeconds);
 	AdvanceDamageDirections(DeltaSeconds);
 	RefreshLootPrompt(Geometry, DeltaSeconds);
+	RefreshTeammateName(Geometry);
 	if (!ViewModel) return;
 	ViewModel->DamageNumberDuration=DamageNumberDuration;
 	ViewModel->AdvanceUI(DeltaSeconds);

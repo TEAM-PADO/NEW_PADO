@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Character/Struct/PDClothingSelection.h"
 #include "Inventory/Struct/PDPersonalItemSnapshot.h"
 #include "NPC/Service/Struct/PDServiceProgressData.h"
 #include "PDProfileData.generated.h"
@@ -31,6 +32,24 @@ struct PADO_API FPDProfileData
 	/** 마지막 능력 정의 ID입니다. None은 아직 선택하지 않은 상태이며 실제 선택 검증은 능력 연결에서 수행합니다. */
 	UPROPERTY(BlueprintReadOnly)
 	FName LastSelectedAbility;
+
+	/** Read previous saves that stored one ID for both garments. */
+	UPROPERTY()
+	FName ClothingPreset;
+
+	UPROPERTY(BlueprintReadOnly)
+	FPDClothingSelection Clothing;
+
+	FPDClothingSelection GetClothingSelection() const
+	{
+		if (Clothing == FPDClothingSelection{} && !ClothingPreset.IsNone())
+		{
+			FPDClothingSelection Legacy;
+			Legacy.Upper = Legacy.Lower = ClothingPreset;
+			return Legacy;
+		}
+		return Clothing;
+	}
 
 	/** 파일·서버 제출·체크포인트가 공유하는 형식과 전송 한도 검사입니다. NPC 정의별 조건은 NPC 복원에서 검사합니다. */
 	static bool ValidatePersistentProgress(const FPDServiceProgressData& Progress, FName AbilityId, FString& OutError);

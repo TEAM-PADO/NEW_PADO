@@ -93,6 +93,9 @@ protected:
 	/** 약탈자가 지키는 범위(수평 반지름). 약탈자는 이 안에서만 움직인다. */
 	UPROPERTY(EditAnywhere, Category="PADO|Raider|Zone", meta=(ClampMin="100.0", Units="cm"))
 	float ZoneRadius = 4000.0f;
+	/** 끄면 이 구역에 직접 지정된 약탈자만 등록한다. */
+	UPROPERTY(EditInstanceOnly, Category="PADO|Raider|Zone")
+	bool bRegisterRaidersByLocation = true;
 	/** 기존 경고 사격 규칙의 경고대 폭. 영역 전용 컨트롤러는 ZoneRadius를 사용한다. */
 	UPROPERTY(EditAnywhere, Category="PADO|Raider|Zone", meta=(ClampMin="0.0", Units="cm"))
 	float WarningBand = 1500.0f;

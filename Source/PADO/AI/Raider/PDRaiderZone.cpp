@@ -109,6 +109,10 @@ bool APDRaiderZone::IsHostileForRaider(AController* Controller, AActor* Candidat
 APDRaiderZone* APDRaiderZone::FindZoneForPawn(const APawn* Pawn)
 {
 	if (!Pawn || !Pawn->GetWorld()) return nullptr;
+	if (const APDRangedEnemy* Raider = Cast<APDRangedEnemy>(Pawn))
+	{
+		if (APDRaiderZone* Assigned = Raider->GetAssignedRaiderZone()) return Assigned;
+	}
 	for (TActorIterator<APDRaiderZone> It(Pawn->GetWorld()); It; ++It)
 	{
 		if (It->HasRaider(Pawn)) return *It;
@@ -245,6 +249,8 @@ void APDRaiderZone::RegisterRaidersInZone()
 	for (TActorIterator<APDRangedEnemy> It(GetWorld()); It; ++It)
 	{
 		APDRangedEnemy* Raider = *It;
+		const APDRaiderZone* Assigned = Raider->GetAssignedRaiderZone();
+		if (Assigned ? Assigned != this : !bRegisterRaidersByLocation) continue;
 		if (HasRaider(Raider) || !ContainsLocation(Raider->GetActorLocation())) continue;
 		// 약탈자만 등록한다. 지나가던 바스타티야 원거리 적(다른 담당의 적)은 이 구역의 규칙을 따르지 않는다.
 		if (!Raider->FindComponentByClass<UPDRaiderStatsComponent>() &&

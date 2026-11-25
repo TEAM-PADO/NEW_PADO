@@ -563,8 +563,8 @@ void UPDStationViewModel::HandleStationStateChanged()
 
 void UPDStationViewModel::HandleRequestResult(FName Request, bool bSuccess, const FString& Reason)
 {
-	// 지역 결과는 코드형 이벤트에서 처리한다. 뒤따르는 호환 이벤트로 안내를 덮지 않는다.
-	if (Request == TEXT("SelectRegion")) return;
+	// 지역과 의상은 각각의 화면에서 결과를 표시한다.
+	if (Request == TEXT("SelectRegion") || Request == TEXT("Clothing")) return;
 	if (Request == TEXT("Start")) bDepartureStartPending = false;
 	if ((Request == TEXT("Ready") && !bSuccess) || Request == TEXT("Start")) ResetDeparture();
 	bRequestPending = false;

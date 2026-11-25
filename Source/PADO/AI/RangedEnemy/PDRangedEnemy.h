@@ -8,6 +8,7 @@
 #include "PDRangedEnemy.generated.h"
 
 class APDAICoverPoint;
+class APDRaiderZone;
 class UGameplayAbility;
 class UAnimSequence;
 class UPDAIEquipmentComponent;
@@ -47,6 +48,7 @@ class PADO_API APDRangedEnemy : public APDAICharacterBase, public IPDAimStatePro
 public:
 	explicit APDRangedEnemy(const FObjectInitializer& ObjectInitializer);
 	AActor* GetPatrolRoute() const { return PatrolRoute; }
+	APDRaiderZone* GetAssignedRaiderZone() const { return AssignedRaiderZone; }
 	APDAICoverPoint* GetCoverPoint() const { return CoverPoint; }
 	FVector GetPatrolOrigin() const { return bPatrolOriginSet ? PatrolOrigin : GetActorLocation(); }
 	virtual void PossessedBy(AController* NewController) override;
@@ -145,6 +147,9 @@ protected:
 	/** 레벨에 배치한 순찰 경로. Spline Component를 포함해야 한다. */
 	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category="AI Test|Patrol")
 	TObjectPtr<AActor> PatrolRoute = nullptr;
+	/** 겹치는 구역 중 이 약탈자가 소속될 구역. 비우면 배치 위치로 소속을 정한다. */
+	UPROPERTY(EditInstanceOnly, Category="PADO|Raider")
+	TObjectPtr<APDRaiderZone> AssignedRaiderZone = nullptr;
 	FVector PatrolOrigin = FVector::ZeroVector;
 	bool bPatrolOriginSet = false;
 
