@@ -4,11 +4,14 @@
 #include "Camera/CameraComponent.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Blueprint/WidgetLayoutLibrary.h"
+#include "CollisionQueryParams.h"
+#include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
 #include "Components/Image.h"
 #include "Components/VerticalBox.h"
 #include "Character/PDPlayerController.h"
 #include "CommonTextBlock.h"
+#include "Core/Station/PDStationGameState.h"
 #include "Engine/Engine.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
@@ -53,6 +56,7 @@ void UPDStationHUDWidget::InitializeMenuHub()
 {
 	MenuCamera = FindMenuCamera(this);
 	if (!MenuCamera.IsValid()) return;
+	PlayerNameTemplate = PDUIAuthored::Find<UCommonTextBlock>(*this, TEXT("PlayerNameTemplate"));
 	if (auto* Controller = GetOwningPlayer(); Controller && Controller->IsLocalController())
 	{
 		MenuCameraController = Controller;
@@ -123,6 +127,56 @@ void UPDStationHUDWidget::InitializeMenuHub()
 		for (int32 Index = 0; Index < 4; ++Index)
 			if (It->ActorHasTag(FName(*FString::Printf(TEXT("PD.Station.Entrance.%s"), Roles[Index])))) TraderEntrances[Index] = *It;
 	ShowTraderDirectory(false);
+}
+
+void UPDStationHUDWidget::UpdatePlayerNames(const FGeometry& Geometry)
+{
+	auto* Canvas = PlayerNameTemplate ? Cast<UCanvasPanel>(PlayerNameTemplate->GetParent()) : nullptr;
+	const auto* DesignSlot = Canvas ? Cast<UCanvasPanelSlot>(PlayerNameTemplate->Slot) : nullptr;
+	if (!DesignSlot) return;
+	int32 VisibleCount = 0;
+	const UWorld* World = GetWorld();
+	const auto* Station = World ? World->GetGameState<APDStationGameState>() : nullptr;
+	auto* Controller = GetOwningPlayer();
+	const APawn* OwnPawn = Controller ? Controller->GetPawn() : nullptr;
+	const auto* LocalPlayer = GetOwningLocalPlayer();
+	const auto* UI = LocalPlayer ? LocalPlayer->GetSubsystem<UPDUISubsystem>() : nullptr;
+	const FVector2D Size = Geometry.GetLocalSize();
+	if (Station && OwnPawn && Controller->PlayerCameraManager && IsActivated() && !bTraderDirectoryOpen
+		&& Station->IsPlayerInCamp(OwnPawn->GetPlayerState()) && (!UI || !UI->IsWindowOpen()) && Size.GetMin() > 0.f)
+	{
+		const FVector Eye = Controller->PlayerCameraManager->GetCameraLocation();
+		for (const APlayerState* State : Station->PlayerArray)
+		{
+			const APawn* Pawn = State ? State->GetPawn() : nullptr;
+			if (!Pawn || Pawn->IsHidden() || State->GetPlayerName().IsEmpty() || !Station->IsPlayerInCamp(State)) continue;
+			const FVector Head = Pawn->GetActorLocation() + FVector(0., 0., Pawn->GetSimpleCollisionHalfHeight());
+			FVector2D Position;
+			if (!UWidgetLayoutLibrary::ProjectWorldLocationToWidgetPosition(Controller, Head + FVector(0., 0., 15.), Position, true)
+				|| Position.X < 0. || Position.Y < 0. || Position.X >= Size.X || Position.Y >= Size.Y) continue;
+			const FCollisionQueryParams Params(SCENE_QUERY_STAT(PDStationPlayerName), false, Pawn);
+			if (World->LineTraceTestByChannel(Eye, Head, ECC_Visibility, Params)) continue;
+
+			if (!PlayerNameLabels.IsValidIndex(VisibleCount))
+			{
+				auto* Label = PDUIAuthored::Clone(*this, PlayerNameTemplate.Get());
+				if (!Label) continue;
+				auto* LabelSlot = Canvas->AddChildToCanvas(Label);
+				LabelSlot->SetAlignment(DesignSlot->GetAlignment());
+				LabelSlot->SetAutoSize(DesignSlot->GetAutoSize());
+				LabelSlot->SetZOrder(DesignSlot->GetZOrder());
+				PlayerNameLabels.Add(Label);
+			}
+			auto* Label = PlayerNameLabels[VisibleCount++].Get();
+			auto* LabelSlot = CastChecked<UCanvasPanelSlot>(Label->Slot);
+			const FString& Name = State->GetPlayerName();
+			if (Label->GetText().ToString() != Name) Label->SetText(FText::AsCultureInvariant(Name));
+			if (!LabelSlot->GetPosition().Equals(Position, .1f)) LabelSlot->SetPosition(Position);
+			Label->SetVisibility(ESlateVisibility::HitTestInvisible);
+		}
+	}
+	for (int32 Index = VisibleCount; Index < PlayerNameLabels.Num(); ++Index)
+		PlayerNameLabels[Index]->SetVisibility(ESlateVisibility::Collapsed);
 }
 
 void UPDStationHUDWidget::UpdateTraderMarkers(const FGeometry& Geometry)
