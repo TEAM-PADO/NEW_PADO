@@ -10,6 +10,7 @@
 #include "Components/CanvasPanelSlot.h"
 #include "Components/SizeBox.h"
 #include "Components/Spacer.h"
+#include "Components/UniformGridPanel.h"
 #include "Framework/Application/SlateApplication.h"
 #include "InputCoreTypes.h"
 
@@ -22,7 +23,8 @@ bool UPDNPCTradePage::IsMinimalBuyShown() const
 
 void UPDNPCTradePage::PreviewOffer(FName EntryId, UPDTradeItemButton* Tile, bool bFromFocus)
 {
-	if (!IsMinimalBuyShown() || bOfferPinned || Screen().IsBusy() || !Screen().ViewModel || !Screen().ViewModel->FindOffer(EntryId)) return;
+	if (!Tile || Tile->GetParent() != OfferGrid.Get() || !IsMinimalBuyShown() || bOfferPinned || Screen().IsBusy()
+		|| !Screen().ViewModel || !Screen().ViewModel->FindOffer(EntryId)) return;
 	PreviewOfferId = EntryId;
 	PreviewOfferTile = Tile;
 	bOfferPreviewFromFocus = bFromFocus;
@@ -33,7 +35,8 @@ void UPDNPCTradePage::PreviewOffer(FName EntryId, UPDTradeItemButton* Tile, bool
 void UPDNPCTradePage::PinOffer(FName EntryId, UPDTradeItemButton* Tile)
 {
 	const bool bCombined = PDNPCDesigner::FindWidget(&Screen(), TEXT("TradeCombinedBody")) != nullptr;
-	if ((!bCombined && !IsMinimalBuyShown()) || Screen().IsBusy() || !Screen().ViewModel || !Screen().ViewModel->FindOffer(EntryId)) return;
+	if (!Tile || Tile->GetParent() != OfferGrid.Get() || (!bCombined && !IsMinimalBuyShown()) || Screen().IsBusy()
+		|| !Screen().ViewModel || !Screen().ViewModel->FindOffer(EntryId)) return;
 	if (bCombined)
 	{
 		Screen().ViewModel->ResetDraft();

@@ -43,32 +43,11 @@ namespace PDInventoryUI
 	/** 위젯이 따르는 UI 테마다. 항상 유효하다. */
 	const UPDUITheme& GetTheme(const UWidget* Widget);
 
-	/** 칸·타일·이름표 안의 작은 글자 크기다. 본문 크기에서 줄여 쓴다. */
-	int32 GetSmallFontSize(const UPDUITheme& Theme);
-
 	/** 패널 제목·메뉴 버튼 글자 크기다. */
 	int32 GetLabelFontSize(const UPDUITheme& Theme);
 
-	/** 패널 제목 줄·이름표 배경색이다. */
-	FLinearColor GetHeaderColor(const UPDUITheme& Theme);
-
-	/** 패널 본문·장착칸 배경색이다. */
-	FLinearColor GetBodyColor(const UPDUITheme& Theme);
-
-	/** 빈 칸 배경색이다. */
-	FLinearColor GetCellColor(const UPDUITheme& Theme);
-
 	/** 끄는 아이템을 놓을 수 있는지 알리는 색이다. 미리보기처럼 비쳐 보여야 하면 bTranslucent를 켠다. */
 	FLinearColor GetDropColor(const UPDUITheme& Theme, bool bValid, bool bTranslucent = false);
-
-	/**
-	 * Apply UI Theme을 켠 인벤토리 화면·부품만 고정 색·글꼴을 테마로 칠한다. 위젯 이름으로 역할을 정한다.
-	 *   Border_ScreenDim: 화면 어둡게 / Border_Header·Border_Label: 제목 줄 / Border_Body·Border_SlotBody·Panel_Content·Panel_Sections: 본문
-	 *   Border_Cell: 빈 칸 / Panel_Menu·Border_Tooltip: 메뉴·툴팁 상자 / Button: 올림·누름 강조색
-	 *   Text_PanelTitle: 제목 / Text_SectionName·Text_SlotName·Text_Desc·Text_Stats: 작은 보조 글자 / Text_Status: 강조 글자
-	 * 실행 중 바뀌는 색(타일 배경, 선택·손에 듦, 툴팁 아이템 이름)은 칠하지 않고 글꼴만 맞춘다.
-	 */
-	void ApplyTheme(UUserWidget& Widget);
 
 	/** 이 위젯이 속한 게임 인스턴스의 카탈로그에서 정의를 찾는다. 없으면 null이다. */
 	const UPDItemDefinition* FindDefinition(const UObject* WorldContext, const FPDItemInstance& Item);

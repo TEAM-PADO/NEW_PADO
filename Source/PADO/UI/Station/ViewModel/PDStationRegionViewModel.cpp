@@ -57,6 +57,11 @@ void UPDStationViewModel::RefreshRegions(const FPDStationSnapshot& Snapshot)
 	++RegionRevision;
 }
 
+const FPDStationRegionOption* UPDStationViewModel::GetSelectedRegion() const
+{
+	return SelectedRegionId.IsNone() ? nullptr : Regions.FindByPredicate([this](const auto& Region) { return Region.Id == SelectedRegionId; });
+}
+
 bool UPDStationViewModel::RequestRegion(FName RegionId)
 {
 	const auto* Region=Regions.FindByPredicate([RegionId](const auto& Entry){return Entry.Id==RegionId;});

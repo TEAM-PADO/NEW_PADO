@@ -61,6 +61,7 @@
 #include "PADO/AbilitySystem/Targeting/PDSelfTargeting.h"
 #include "PADO/AbilitySystem/Targeting/PDSweepTargeting.h"
 #include "PADO/Core/PDCollisionChannels.h"
+#include "PADO/Core/PDViewPoint.h"
 #include "TPSCharacterBase.h"
 #include "TPSAnimInstance.h"
 #include "Components/CapsuleComponent.h"
@@ -3697,6 +3698,83 @@ bool FPDSpreadStateAndTraceTest::RunTest(const FString& Parameters)
 		TestFalse(TEXT("잘못된 속도 기준을 거절한다."), Targeting->Validate(Error));
 	}
 	Rig.TearDown();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDFirstShotAccuracyTest,
+	"PADO.Item.Weapon.Spread.FirstShotAccuracy",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDFirstShotAccuracyTest::RunTest(const FString& Parameters)
+{
+	using namespace PDFireActionTests;
+	const FGameplayTag Weapons[] = {
+		TAG_PD_Item_Id_Weapon_AssaultRifle,
+		FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Weapon.Pistol"))
+	};
+	for (const FGameplayTag WeaponId : Weapons)
+	{
+		AddInfo(FString::Printf(TEXT("Testing %s"), *WeaponId.ToString()));
+		FFireRig Rig;
+		if (!TestTrue(TEXT("Prepare a weapon and shooter"), Rig.SetUp([WeaponId](UObject* Outer)
+		{
+			UPDItemDefinition* Weapon = MakeFireItemDefinition(Outer, 5, EPDFireMode::SemiAutomatic, .1f);
+			Weapon->ItemId = WeaponId;
+			Weapon->UseAction->ActionTargeting = NewObject<UPDAimLineTraceTargeting>(Weapon->UseAction);
+			return Weapon;
+		})))
+		{
+			Rig.TearDown();
+			return false;
+		}
+
+		APlayerController* Controller = Rig.World->SpawnActor<APlayerController>();
+		if (!TestNotNull(TEXT("Prepare a player controller"), Controller))
+		{
+			Rig.TearDown();
+			return false;
+		}
+		Controller->PlayerState = Rig.Holder->GetPlayerState();
+		Controller->Possess(Rig.Holder);
+		Rig.Holder->SetAimState(EPDAimState::Shouldered);
+		TestNotNull(TEXT("The equipped weapon uses first-shot accuracy"), Rig.HeldItems->GetFirstShotAccuracyAction(Rig.Weapon));
+		const auto* Targeting = CastChecked<UPDAimLineTraceTargeting>(Rig.Weapon->GetItemDefinition()->UseAction->ActionTargeting);
+		const auto CurrentSpread = [&] { return Targeting->GetSpreadHalfAngleDegrees(Rig.Holder); };
+		TestEqual(TEXT("A settled stationary first shot has no spread"), CurrentSpread(), 0.f);
+
+		FPDActionTargetingContext Context;
+		Context.SourceActor = Rig.Holder;
+		Context.SourceObject = Rig.Weapon->GetAbilitySourceComponent();
+		FPDActionTargetingResult Result;
+		Targeting->GatherTargets(Context, Result);
+		FVector ViewLocation;
+		FRotator ViewRotation;
+		PDViewPoint::GetActorViewPoint(*Rig.Holder, ViewLocation, ViewRotation);
+		TestTrue(TEXT("The first shot travels along the view direction"), Result.bHasShotResult &&
+			(Result.ShotResult.TraceEnd - Result.ShotResult.TraceStart).GetSafeNormal().Equals(ViewRotation.Vector(), .0001));
+
+		Rig.Holder->GetCharacterMovement()->Velocity = FVector(200., 0., 0.);
+		TestEqual(TEXT("Movement still introduces spread before firing"), CurrentSpread(), 1.5f);
+		Rig.Holder->GetCharacterMovement()->Velocity = FVector::ZeroVector;
+		Rig.HeldItems->PressHeldItemUse();
+		Rig.HeldItems->ReleaseHeldItemUse();
+		TestEqual(TEXT("A real shot adds spread for the following shot"), Rig.ShotCount, 1);
+		const float SpreadAfterFirst = CurrentSpread();
+		TestTrue(TEXT("The next shot has more spread than the first"), SpreadAfterFirst > 0.f);
+
+		AdvanceFrame(Rig.World, .12);
+		Rig.HeldItems->PressHeldItemUse();
+		Rig.HeldItems->ReleaseHeldItemUse();
+		TestEqual(TEXT("A fast second tap is a separate shot"), Rig.ShotCount, 2);
+		const float SpreadAfterSecond = CurrentSpread();
+		TestTrue(TEXT("A fast second tap keeps the accumulated spread"), SpreadAfterSecond > SpreadAfterFirst);
+
+		AdvanceFrame(Rig.World, .23);
+		TestTrue(TEXT("Spread decreases gradually after the delay"), CurrentSpread() > 0.f && CurrentSpread() < SpreadAfterSecond);
+		AdvanceFrame(Rig.World, .31);
+		TestEqual(TEXT("A recovered weapon returns to first-shot accuracy"), CurrentSpread(), 0.f);
+		Rig.TearDown();
+	}
 	return true;
 }
 

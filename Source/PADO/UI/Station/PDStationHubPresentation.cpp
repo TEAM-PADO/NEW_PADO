@@ -28,6 +28,7 @@
 #include "UI/Common/PDButtonBase.h"
 #include "UI/Common/PDUIAuthoredLayout.h"
 #include "UI/PDUISubsystem.h"
+#include "UI/Station/PDStationWidgetHelpers.h"
 #include "UI/Station/ViewModel/PDStationViewModel.h"
 
 ACameraActor* UPDStationHUDWidget::FindMenuCamera(const UObject* Context)
@@ -86,7 +87,6 @@ void UPDStationHUDWidget::InitializeMenuHub()
 	});
 	Bind(TEXT("HubTradersButton"), [this] { ShowTraderDirectory(true); });
 	Bind(TEXT("HubHomeButton"), [this] { ShowTraderDirectory(false); });
-	Bind(TEXT("HubJournalButton"),[this] {if(auto* Player=GetOwningLocalPlayer())if(auto* UI=Player->GetSubsystem<UPDUISubsystem>())UI->OpenJournal();});
 	Bind(TEXT("HubTrashButton"), [this]
 	{
 		if (auto* Controller = GetOwningPlayer())
@@ -98,7 +98,7 @@ void UPDStationHUDWidget::InitializeMenuHub()
 	{
 		if (ViewModel && ViewModel->IsLocalReady()) { ViewModel->RequestToggleReady(); return; }
 		if (auto* Player = GetOwningLocalPlayer())
-			if (auto* UI = Player->GetSubsystem<UPDUISubsystem>()) UI->OpenStationPreparation();
+			if (auto* UI = Player->GetSubsystem<UPDUISubsystem>()) UI->OpenStationLoadoutReview();
 	});
 	Bind(TEXT("HubInventoryButton"), [this]
 	{
@@ -106,7 +106,6 @@ void UPDStationHUDWidget::InitializeMenuHub()
 	});
 	Bind(TEXT("HubBackButton"),[this]{NativeOnHandleBackAction();});
 	Bind(TEXT("HubPartyButton"),[this]{if(auto* Player=GetOwningLocalPlayer())if(auto* UI=Player->GetSubsystem<UPDUISubsystem>())UI->OpenStationParty();});
-	Bind(TEXT("HubSettingsButton"),[this]{if(auto* Player=GetOwningLocalPlayer())if(auto* UI=Player->GetSubsystem<UPDUISubsystem>())UI->OpenStationSettings();});
 	if (auto* Controller = GetOwningPlayer())
 	{
 		MenuServices = Controller->FindComponentByClass<UPDServiceComponent>();
@@ -171,8 +170,6 @@ void UPDStationHUDWidget::ShowTraderDirectory(const bool bShow)
 			if (It->ActorHasTag(TEXT("PD.Station.TradersCamera"))) { Target = *It; break; }
 	}
 	bTraderDirectoryOpen = bShow;
-	if (auto* Journal = PDUIAuthored::Find<UWidget>(*this, TEXT("HubJournalButton")))
-		Journal->SetVisibility(ESlateVisibility::Collapsed);
 	for (const auto& Entry : { TPair<const TCHAR*, bool>(TEXT("HubHomeButton"), !bShow), TPair<const TCHAR*, bool>(TEXT("HubTradersButton"), bShow) })
 		if (auto* Button = PDUIAuthored::Find<UPDButtonBase>(*this, Entry.Key))
 		{
@@ -305,10 +302,92 @@ void UPDStationHUDWidget::RefreshMenuHub()
 			Marker->SetVisibility(bCoreAuthored ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	if (auto* Button = PDUIAuthored::Find<UPDButtonBase>(*this, TEXT("HubDepartureButton")))
 	{
-		Button->SetIsEnabled(bAvailable && ViewModel->CanToggleReady() && !ViewModel->IsExitVoteActive());
-		Button->SetButtonText(ViewModel->IsLocalReady() ? INVTEXT("준비 취소") : INVTEXT("플레이"));
+		const bool bReady = ViewModel->IsLocalReady();
+		const bool bCanCancel = ViewModel->CanToggleReady() && !ViewModel->IsExitVoteActive();
+		Button->SetIsEnabled(bAvailable && (bReady ? bCanCancel : ViewModel->CanReviewLoadout()));
+		Button->SetButtonText(bReady ? INVTEXT("준비 취소") : INVTEXT("준비"));
 	}
+	RefreshMenuDestinations();
 	if (ReadyHintText) ReadyHintText->SetVisibility(ESlateVisibility::Collapsed);
+}
+
+void UPDStationHUDWidget::SelectMenuDestination(int32 Index)
+{
+	if (!ViewModel || ViewModel->IsLocalReady() || ViewModel->IsDepartureWaiting()) return;
+	for (const auto& Region : ViewModel->GetRegions())
+	{
+		if (!Region.bContentAvailable || Index-- != 0) continue;
+		if (Region.Id != ViewModel->GetSelectedRegionId())
+			ViewModel->RequestSelection(EPDStationSelectionKind::Region, Region.Id);
+		return;
+	}
+}
+
+void UPDStationHUDWidget::RefreshMenuDestinations()
+{
+	auto* List = PDUIAuthored::Find<UVerticalBox>(*this, TEXT("HubDestinationList"));
+	auto* Template = GetWidgetFromName(TEXT("HubDestinationRowTemplate"));
+	if (!List || !Template || !ViewModel) return;
+
+	const bool bCanSelect = ViewModel->CanSelectRegion() && !ViewModel->IsLocalReady() && !ViewModel->IsDepartureWaiting();
+	const FName Selected = ViewModel->GetSelectedRegionId();
+	int32 Index = 0;
+	for (const auto& Region : ViewModel->GetRegions())
+	{
+		if (!Region.bContentAvailable) continue;
+		auto* Row = List->GetChildAt(Index);
+		if (!Row)
+		{
+			Row = PDUIAuthored::CloneBranch(*this, *Template);
+			if (!Row) break;
+			auto* Button = Cast<UPDButtonBase>(PDUIAuthored::FindDescendant(*Row, TEXT("HubDestinationButton")));
+			if (!Button) break;
+			Row->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+			List->AddChildToVerticalBox(Row);
+			PDUIAuthored::CopyVerticalSlot(*Template, *Row);
+			Button->OnClicked().AddWeakLambda(this, [this, Index] { SelectMenuDestination(Index); });
+		}
+		const bool bSelected = Region.Id == Selected;
+		const bool bLocked = Region.AccessCode == EPDRegionAccessCode::Locked;
+		if (auto* Button = Cast<UPDButtonBase>(PDUIAuthored::FindDescendant(*Row, TEXT("HubDestinationButton"))))
+		{
+			Button->SetIsLocked(!bCanSelect || !Region.bAvailable || bSelected);
+			Button->SetToolTipText(Region.UnavailableReason.IsEmpty() ? Region.Name : Region.UnavailableReason);
+		}
+		if (auto* Name = Cast<UCommonTextBlock>(PDUIAuthored::FindDescendant(*Row, TEXT("RegionNameText"))))
+			Name->SetText(Region.Name);
+		if (auto* Art = Cast<UImage>(PDUIAuthored::FindDescendant(*Row, TEXT("RegionImage"))))
+		{
+			Art->SetBrush(PDStationUI::RegionThumbnail(Region));
+			Art->SetOpacity(Region.bAvailable ? 1.f : .55f);
+		}
+		if (auto* Bounds = PDUIAuthored::FindDescendant(*Row, TEXT("RegionImageSize")))
+			Bounds->SetVisibility(ESlateVisibility::HitTestInvisible);
+		if (auto* Frame = PDUIAuthored::FindDescendant(*Row, TEXT("HubDestinationSelection")))
+			Frame->SetVisibility(bSelected ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+		if (auto* Lock = PDUIAuthored::FindDescendant(*Row, TEXT("HubDestinationLock")))
+			Lock->SetVisibility(bLocked ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+		if (auto* Check = PDUIAuthored::FindDescendant(*Row, TEXT("HubDestinationCheck")))
+			Check->SetVisibility(bSelected && Region.bAvailable ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+		if (auto* State = Cast<UCommonTextBlock>(PDUIAuthored::FindDescendant(*Row, TEXT("HubDestinationState"))))
+		{
+			State->SetText(bLocked ? INVTEXT("잠김") : INVTEXT("선택 불가"));
+			State->SetVisibility(Region.bAvailable ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+		}
+		++Index;
+	}
+	while (List->GetChildrenCount() > Index) List->RemoveChildAt(List->GetChildrenCount() - 1);
+
+	if (auto* Hint = PDUIAuthored::Find<UCommonTextBlock>(*this, TEXT("HubDestinationHint")))
+	{
+		FText Text;
+		if (Index == 0) Text = UPDStationViewModel::Text(TEXT("Station.Region.Waiting"));
+		else if (ViewModel->IsSelectionPending()) Text = INVTEXT("목적지를 확인하는 중입니다.");
+		else if (bCanSelect && ViewModel->GetReadyCount() > 0) Text = INVTEXT("목적지를 바꾸면 원정대의 준비가 해제됩니다.");
+		else if (!ViewModel->IsLocalHost()) Text = INVTEXT("목적지는 방장이 선택합니다.");
+		Hint->SetText(Text);
+		Hint->SetVisibility(Text.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+	}
 }
 
 void UPDStationHUDWidget::NativeOnActivated()

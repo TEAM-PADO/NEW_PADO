@@ -3,7 +3,7 @@
 
 #include "CoreMinimal.h"
 #include "Subsystems/GameInstanceSubsystem.h"
-#include "CommonUserWidget.h"
+#include "UI/Common/PDUserWidget.h"
 #include "UI/PDActivatableWidget.h"
 #include "UI/Station/ViewModel/PDStationViewModel.h"
 #include "PDStationPartyWidget.generated.h"
@@ -27,7 +27,7 @@ private:
 };
 
 UCLASS(Abstract, Blueprintable)
-class PADO_API UPDStationMemberWidget : public UCommonUserWidget
+class PADO_API UPDStationMemberWidget : public UPDUserWidget
 {
 	GENERATED_BODY()
 public:

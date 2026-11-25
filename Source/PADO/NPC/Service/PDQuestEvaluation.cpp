@@ -13,6 +13,26 @@
 #include "GameFramework/PlayerState.h"
 #include "Engine/World.h"
 
+bool PDQuestEvaluation::AppendItemGrants(const UPDItemCatalog& Catalog, const TArray<FPDServiceQuestItem>& Items,
+	FPDInventoryServiceTransaction& Transaction)
+{
+	for (const auto& Grant : Items)
+	{
+		const auto Tag = FGameplayTag::RequestGameplayTag(Grant.ItemId, false);
+		const auto* Definition = Tag.IsValid() ? Catalog.FindDefinition(Tag) : nullptr;
+		if (!Definition || Grant.Count <= 0 || Definition->MaxStackSize <= 0 ||
+			(int64(Grant.Count) + Definition->MaxStackSize - 1) / Definition->MaxStackSize + Transaction.Grant.Num() > 256)
+			return false;
+		for (int32 Remaining = Grant.Count; Remaining > 0;)
+		{
+			const int32 Count = FMath::Min(Remaining, Definition->MaxStackSize);
+			Transaction.Grant.Add(FPDItemInstance::MakeNew(Tag, Count));
+			Remaining -= Count;
+		}
+	}
+	return true;
+}
+
 EPDServiceResultCode PDQuestEvaluation::ResultCode(const EPDQuestBlockReason Reason)
 {
 	switch (Reason)
@@ -106,19 +126,8 @@ FPDQuestEvaluation PDQuestEvaluation::Evaluate(const FName Id, const FPDServiceQ
 	Out.Submission.bConsumeQuestSafePocket = true;
 	for (const auto& Material : Quest->Materials)
 		Out.Submission.Consume.Add(FGameplayTag::RequestGameplayTag(Material.ItemId, false), Material.Count);
-	for (const auto& Reward : Quest->Rewards)
-	{
-		const auto Tag = FGameplayTag::RequestGameplayTag(Reward.ItemId, false);
-		const auto* Definition = Tag.IsValid() ? Catalog->FindDefinition(Tag) : nullptr;
-		if (!Definition || Reward.Count <= 0 || Definition->MaxStackSize <= 0 ||
-			(int64(Reward.Count) + Definition->MaxStackSize - 1) / Definition->MaxStackSize + Out.Submission.Grant.Num() > 256)
-			return Stop(EPDQuestBlockReason::InvalidDefinition);
-		for (int32 Remaining = Reward.Count; Remaining > 0;)
-		{
-			const int32 Count = FMath::Min(Remaining, Definition->MaxStackSize);
-			Out.Submission.Grant.Add(FPDItemInstance::MakeNew(Tag, Count)); Remaining -= Count;
-		}
-	}
+	if (!Quest->Rewards.IsEmpty() && (!Catalog || !AppendItemGrants(*Catalog, Quest->Rewards, Out.Submission)))
+		return Stop(EPDQuestBlockReason::InvalidDefinition);
 	for (FName Unlock : Quest->UnlockItems)
 		if (!FGameplayTag::RequestGameplayTag(Unlock, false).IsValid()) return Stop(EPDQuestBlockReason::InvalidDefinition);
 	bool bStash = false;
@@ -134,6 +143,13 @@ FPDQuestEvaluation PDQuestEvaluation::Evaluate(const FName Id, const FPDServiceQ
 EPDQuestBlockReason UPDServiceComponent::GetServiceAvailability(const FName NpcId) const
 {
 	const auto* Controller = Cast<APDPlayerController>(GetOwner());
+	const auto* Commands = Controller ? Controller->GetInventoryCommandComponent() : nullptr;
+	return GetServiceAvailability(NpcId, Commands ? Cast<APDServiceNPC>(Commands->GetOpenedService()) : nullptr);
+}
+
+EPDQuestBlockReason UPDServiceComponent::GetServiceAvailability(const FName NpcId, const APDServiceNPC* NPC) const
+{
+	const auto* Controller = Cast<APDPlayerController>(GetOwner());
 	const auto* Station = GetWorld() ? GetWorld()->GetGameState<APDStationGameState>() : nullptr;
 	if (!Controller || !Station) return EPDQuestBlockReason::NotInStation;
 	const auto* Commands = Controller->GetInventoryCommandComponent();
@@ -141,8 +157,7 @@ EPDQuestBlockReason UPDServiceComponent::GetServiceAvailability(const FName NpcI
 	if (!Station->CanExchangeItems(Controller->PlayerState)) return EPDQuestBlockReason::NotInStation;
 	if (!Controller->IsSessionProfileReady()) return EPDQuestBlockReason::ProfileLoading;
 	if (!AllowsServiceByPersistence()) return EPDQuestBlockReason::ProgressLoading;
-	const auto* NPC = Commands ? Cast<APDServiceNPC>(Commands->GetOpenedService()) : nullptr;
-	if (!IsValid(NPC) || NPC->GetDataHandle().RowName != NpcId || !Commands->CanAccessService(*NPC))
+	if (!Commands || !IsValid(NPC) || NPC->GetDataHandle().RowName != NpcId || !Commands->CanAccessService(*NPC))
 		return EPDQuestBlockReason::VendorUnavailable;
 	return EPDQuestBlockReason::None;
 }

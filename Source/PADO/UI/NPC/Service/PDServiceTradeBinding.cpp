@@ -63,7 +63,7 @@ UPDInventoryComponent* UPDServiceTradeBinding::GetInventory() const
 
 bool UPDServiceTradeBinding::IsUnlocked(const FPDServiceItemData& Row) const
 {
-	return Service.IsValid() && (Row.bInitiallyUnlocked || Service->GetRuntimeState().UnlockedItems.HasTagExact(Row.ItemId));
+	return Service.IsValid() && Service->IsServiceItemUnlocked(Row);
 }
 
 FPDTradeSnapshot UPDServiceTradeBinding::MakeSnapshot()
@@ -104,9 +104,10 @@ FPDTradeSnapshot UPDServiceTradeBinding::MakeSnapshot()
 		Offer.AvailableQuantity = Purchase.Maximum;
 		Offer.bLocked = !IsUnlocked(*Row);
 		Offer.bAffordable = Purchase.IsValid() && Purchase.Price <= Snapshot.Credits;
-		Offer.UnavailableReason = Offer.bLocked ? PDServiceNPCUI::GetItemUnlockText(*Row, Service->GetServiceQuests()) : FText::GetEmpty();
 		Offer.bCanTrade = !bLocked && !Offer.bLocked && Purchase.IsValid();
 	}
+	// Keep the catalog order within each group. Credit changes must not move offers.
+	Snapshot.Offers.StableSort([](const FPDTradeItem& A, const FPDTradeItem& B) { return !A.bLocked && B.bLocked; });
 	for (FPDTradeItem& Stack : Snapshot.SellableStacks)
 	{
 		const FPDServiceItemData* Row = Rows.FindRef(Stack.Item.ItemId);
@@ -190,7 +191,6 @@ void UPDServiceTradeBinding::Submit(const FPDTradeRequest& Trade)
 		return;
 	}
 	PendingTrade = Trade.RequestId;
-	bLastRequestSucceeded = false;
 	PendingService = 0;
 	bHasResult = false;
 	const FPDServiceResult Receipt = Requests->RequestService(Request);
@@ -220,7 +220,6 @@ void UPDServiceTradeBinding::CompleteIfReady()
 	PendingTrade.Invalidate();
 	bHasResult = false;
 	const bool bDelivered = Model->CompleteRequest(CompletedTrade, PendingResult.IsSuccess(), UPDServiceViewModel::DescribeResult(PendingResult, this), Snapshot);
-	bLastRequestSucceeded = bDelivered && PendingResult.IsSuccess();
 	if (bDelivered) PDUIAudio::Play(NPC.Get(), PendingResult.IsSuccess() ? EPDUIFeedbackSound::ActionSuccess : EPDUIFeedbackSound::ActionFailure);
 	if (Inventory)
 	{

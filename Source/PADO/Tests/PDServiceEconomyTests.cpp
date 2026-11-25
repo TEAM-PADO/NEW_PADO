@@ -222,6 +222,40 @@ bool FPDServiceEconomyTest::RunTest(const FString&)
 	const auto BundleReceipt=Service->HandleRequest(Request);
 	TestTrue(TEXT("Bundle request replay stays successful"),BundleReceipt.IsSuccess());
 	TestEqual(TEXT("Replay never duplicates the bundled grant"),Inventory->CountByItemId(Product),72);
+
+	NPCs->AddRow(TEXT("NPC_Supplier"), NPCData);
+	auto* Supplier = World->SpawnActor<APDServiceNPC>(FVector(10000, 0, 0), FRotator::ZeroRotator);
+	Supplier->SetData(NPCs, TEXT("NPC_Supplier"));
+	Supplier->Tags.Add(TEXT("PD.Station.MenuService"));
+	auto* Commands = Controller->GetInventoryCommandComponent();
+	Commands->RequestOpenStationTrash();
+	TestTrue(TEXT("Trash is open before selling a bag item"), Commands->GetOpenedContainer() == Station->GetStationTrash());
+	const auto& Stack = Inventory->GetContainer().GetEntries()[0];
+	Request.bInventorySale = true;
+	Request.NpcId = TEXT("NPC_Supplier");
+	Request.Quantity = 1;
+	Request.Service = EPDServiceType::Buy;
+	TestTrue(TEXT("Inventory route cannot perform a purchase"), Send().Code == EPDServiceResultCode::InvalidRequest);
+	Request.Service = EPDServiceType::Sell;
+	Request.SourceSlots = {{false, Stack.SlotIndex, 1, Stack.Item.InstanceId}};
+	Request.NpcId = TEXT("NPC_Test");
+	TestFalse(TEXT("Inventory route cannot substitute another NPC"), Send().IsSuccess());
+	Request.NpcId = TEXT("NPC_Supplier");
+	TestTrue(TEXT("Inventory sale succeeds without changing the open merchant"), Send().IsSuccess());
+	TestEqual(TEXT("Only the selected quantity is removed"), Inventory->CountByItemId(Product), 71);
+	TestTrue(TEXT("Sale leaves the trash open"), Commands->GetOpenedContainer() == Station->GetStationTrash());
+	TestTrue(TEXT("Sale preserves the previous merchant"), Commands->GetOpenedService() == NPC);
+	TestTrue(TEXT("Checking the same inventory sale again returns its receipt"), Service->HandleRequest(Request).IsSuccess());
+	TestEqual(TEXT("Checking a receipt does not sell again"), Inventory->CountByItemId(Product), 71);
+
+	Commands->CloseService(NPC);
+	TestTrue(TEXT("Stash opens without a merchant screen"), Commands->ServerOpenStash(Station->GetInventoryStashAccess()));
+	Inventory->ServerCreateInStash(Product, 2);
+	const auto& StashStack = Inventory->GetStash().GetEntries()[0];
+	Request.SourceSlots = {{true, StashStack.SlotIndex, 1, StashStack.Item.InstanceId}};
+	TestTrue(TEXT("Inventory sale works with no merchant open"), Send().IsSuccess());
+	TestTrue(TEXT("Stash sale leaves stash open"), Commands->IsStashOpen());
+	TestNull(TEXT("Stash sale never opens a merchant"), Commands->GetOpenedService());
 	PDTestWorldUtils::DestroyTestWorld(World);
 	return true;
 }

@@ -8,7 +8,7 @@
 
 void UPDNPCTradeWidget::BindStationNavigation()
 {
-	for (const auto& Name:{FName(TEXT("StationBackAction")),FName(TEXT("StationInventoryAction")),FName(TEXT("StationPartyAction")),FName(TEXT("StationSettingsAction"))})
+	for (const auto& Name:{FName(TEXT("StationBackAction")),FName(TEXT("StationInventoryAction")),FName(TEXT("StationPartyAction"))})
 		if(auto* Button=Cast<UPDButtonBase>(PDNPCDesigner::FindWidget(this,Name)))
 		{
 			Button->OnClicked().RemoveAll(this);
@@ -18,8 +18,7 @@ void UPDNPCTradeWidget::BindStationNavigation()
 				if(Name==TEXT("StationBackAction")){CloseScreen();return;}
 				if(!UI)return;
 				if(Name==TEXT("StationInventoryAction"))UI->OpenInventoryFromStationService(*this);
-				else if(Name==TEXT("StationPartyAction"))UI->OpenStationParty();
-				else UI->OpenStationSettings();
+				else UI->OpenStationParty();
 			});
 		}
 	const TPair<const TCHAR*, FName> Shortcuts[] = {

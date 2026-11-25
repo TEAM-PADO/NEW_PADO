@@ -22,7 +22,6 @@
 #include "Map/PDMapPingState.h"
 #include "Styling/CoreStyle.h"
 #include "UI/Common/PDInputKeyWidget.h"
-#include "UI/Inventory/PDInventoryUIUtils.h"
 #include "UI/Map/PDMapUIUtils.h"
 #include "UI/PDUISettings.h"
 #include "UI/Raid/ViewModel/PDRaidHUDViewModel.h"
@@ -177,7 +176,14 @@ void UPDRaidHUDWidget::RefreshVisuals(UPDRaidHUDViewModel& Data, const FGeometry
 		&& (Menu.IsNone() || !GetWorld()->GetMapName().EndsWith(Menu.ToString()))
 		&& (!State || (State->HasMatchStarted() && !State->HasMatchEnded())));
 	Show(GetWidgetFromName(TEXT("Canvas_HUD")), bVisible);
-	if (!bVisible) return;
+	if (!bVisible)
+	{
+		if (const UImage* Circle = CircularReticleImage.Get(); Circle && Circle->IsVisible())
+		{
+			RefreshReticle(0.f, 0.f);
+		}
+		return;
+	}
 	const auto ST = [](FName Key) { return UPDRaidHUDViewModel::Text(Key); };
 	const APlayerController* Viewer = Data.GetOwningPlayerController();
 	const bool bSpectating = !bPreview && State && Viewer && Viewer->IsInState(NAME_Spectating);
@@ -204,104 +210,7 @@ void UPDRaidHUDWidget::RefreshVisuals(UPDRaidHUDViewModel& Data, const FGeometry
 	// The saved 1080 layout uses the viewport DPI, including the user's UI scale.
 	RefreshMemberRows(Data, bPreview);
 
-	const auto ItemSlot = [&](UUserWidget* ItemWidget, const FPDRaidHUDItem& Item, const FText& Key, bool bSelected, bool bWeapon)
-	{
-		if (!ItemWidget) return;
-		Text(ItemWidget, TEXT("Text_Key"), Key);
-		Text(ItemWidget, TEXT("Text_Count"), FText::AsNumber(Item.Count));
-		Show(ItemWidget->GetWidgetFromName(TEXT("Text_Count")), Item.ItemId.IsValid() && !bWeapon);
-		Show(ItemWidget->GetWidgetFromName(TEXT("Frame_Selected")), bSelected);
-		Show(ItemWidget->GetWidgetFromName(TEXT("Frame_Default")), !bSelected);
-		Show(ItemWidget->GetWidgetFromName(TEXT("Missing_Icon")), Item.ItemId.IsValid() && !Item.Icon);
-		Texture(ItemWidget, TEXT("Image_Item"), Item.ItemId.IsValid() ? Item.Icon : nullptr);
-		Texture(ItemWidget, TEXT("Image_ItemShadow"), Item.ItemId.IsValid() ? Item.Icon : nullptr);
-	};
-	// 배경 음영·탄약 목록도 슬롯과 같은 수명으로 숨긴다.
-	Show(GetWidgetFromName(TEXT("Group_Items")), !bSpectating);
-	for (int32 I = 0; I < 4; ++I)
-		ItemSlot(Find<UUserWidget>(this, *FString::Printf(TEXT("Quick_%d"), I)), Data.Quickslots.IsValidIndex(I) ? Data.Quickslots[I] : FPDRaidHUDItem(),
-			PDInventoryUI::GetQuickslotKeyText(I, this), Data.SelectedQuickslot == I, false);
-	for (int32 I = 0; I < 2; ++I)
-	{
-		ItemSlot(Find<UUserWidget>(this, *FString::Printf(TEXT("Weapon_%d"), I)), Data.Weapons.IsValidIndex(I) ? Data.Weapons[I] : FPDRaidHUDItem(),
-			FText::AsNumber(I + 1), Data.SelectedWeapon == I && Data.SelectedQuickslot == INDEX_NONE, true);
-	}
-	UpdateWeaponStack(Data, DeltaSeconds, bPreview);
-	const auto AmmoColor = [this](const FGameplayTag Id)
-	{
-		const int32* Grade = GetDefault<UPDUISettings>()->AmmoGradeIndices.Find(Id);
-		const int32 Rank = Grade ? *Grade : Id.GetTagName() == TEXT("Item.Id.Ammo.Rifle.Advanced") ? 3 : 0;
-		return AmmoGradeColors.IsValidIndex(Rank) ? AmmoGradeColors[Rank] : FLinearColor::White;
-	};
-	Show(GetWidgetFromName(TEXT("Ammo_Area")), Data.bHasMagazine);
-	Text(this, TEXT("Text_Ammo"), FText::Format(ST(TEXT("Ammo.Count")), FText::AsNumber(Data.LoadedAmmo), FText::AsNumber(Data.ReserveAmmo)));
-	Text(this, TEXT("Text_Reloading"), ST(TEXT("Ammo.Reloading")));
-	Show(GetWidgetFromName(TEXT("Text_Reloading")), Data.bReloading);
-	if (auto* Key = Find<UPDInputKeyWidget>(this, TEXT("Key_Ammo"))) Key->SetKey(GetDefault<UPDUISettings>()->AmmoListKey);
-	if (auto* Bullet = Find<UImage>(this, TEXT("Image_Bullet")))
-	{
-		if (BulletIcon.GetResourceObject()) Bullet->SetBrush(BulletIcon);
-		Bullet->SetColorAndOpacity(AmmoColor(Data.LoadedAmmoId.IsValid() ? Data.LoadedAmmoId : Data.ReserveAmmoId));
-	}
-
-	Show(GetWidgetFromName(TEXT("Ammo_List")), Data.bAmmoListOpen);
-	Text(this, TEXT("Text_AmmoTitle"), ST(TEXT("Ammo.Title")));
-	Text(this, TEXT("Text_AmmoHint"), FText::Format(ST(TEXT("Ammo.Hint")), GetDefault<UPDUISettings>()->AmmoListKey.GetDisplayName(false)));
-	const int32 AmmoCount = FMath::Min(5, Data.AmmoChoices.Num());
-	const int32 Candidate = Data.AmmoChoices.IndexOfByPredicate([&](const auto& Choice) { return Choice.ItemId == Data.CandidateAmmo; });
-	const int32 AmmoFirst = FMath::Clamp(Candidate - 2, 0, Data.AmmoChoices.Num() - AmmoCount);
-	for (int32 I = 0; I < 5; ++I)
-	{
-		auto* Row = Find<UUserWidget>(this, *FString::Printf(TEXT("AmmoRow_%d"), I));
-		Show(Row, I < AmmoCount);
-		if (!Row || I >= AmmoCount) continue;
-		const auto& Choice = Data.AmmoChoices[AmmoFirst + I];
-		Text(Row, TEXT("Text_Name"), Choice.Name);
-		Text(Row, TEXT("Text_Value"), FText::AsNumber(Choice.Count));
-		Text(Row, TEXT("Text_Status"), FText::GetEmpty());
-		if (auto* Loaded = Find<UImage>(Row, TEXT("Image_Loaded")))
-		{
-			if (BulletIcon.GetResourceObject()) Loaded->SetBrush(BulletIcon);
-			Loaded->SetColorAndOpacity(AmmoColor(Choice.ItemId));
-			Show(Loaded, Choice.ItemId == Data.LoadedAmmoId);
-		}
-		const bool bFocused = Data.bAmmoListOpen && Choice.ItemId == Data.CandidateAmmo;
-		UWidget* Selection = Row->GetWidgetFromName(TEXT("Selection"));
-		if (Selection && bFocused && !Selection->IsVisible())
-		{
-			if (auto* Border = Cast<UBorder>(Selection))
-				if (auto* Material = Border->GetDynamicMaterial())
-					Material->SetScalarParameterValue(TEXT("StartedAt"), float(FPlatformTime::Seconds() - GStartTime));
-		}
-		Show(Selection, bFocused);
-		for (const TCHAR* Label : {TEXT("Text_Name"), TEXT("Text_Value")})
-			if (auto* TextWidget = Find<UTextBlock>(Row, Label))
-			{
-				TextWidget->SetColorAndOpacity(FSlateColor(bFocused ? Presentation.AmmoFocusedColor : Presentation.Foreground));
-				const FName Typeface = bFocused ? Presentation.AmmoFocusedTypeface : Presentation.AmmoNormalTypeface;
-				if (TextWidget->GetFont().TypefaceFontName != Typeface)
-				{
-					FSlateFontInfo Font = TextWidget->GetFont();
-					Font.TypefaceFontName = Typeface;
-					TextWidget->SetFont(Font);
-				}
-			}
-	}
-	Show(GetWidgetFromName(TEXT("Exit_List")), (State || bPreview) && Data.bExtractionListOpen);
-	const int32 Exits = FMath::Min(6, Data.Extractions.Num());
-	const int32 SelectedExit = Data.Extractions.IndexOfByPredicate([&](const auto& Point) { return Point.Id == Data.SelectedExtraction; });
-	const int32 ExitFirst = FMath::Clamp(SelectedExit - 2, 0, Data.Extractions.Num() - Exits);
-	for (int32 I = 0; I < 6; ++I)
-	{
-		auto* Row = Find<UUserWidget>(this, *FString::Printf(TEXT("ExitRow_%d"), I));
-		Show(Row, I < Exits);
-		if (!Row || I >= Exits) continue;
-		const auto& Point = Data.Extractions[ExitFirst + I];
-		Text(Row, TEXT("Text_Name"), Point.Name);
-		Text(Row, TEXT("Text_Value"), FText::GetEmpty());
-		Text(Row, TEXT("Text_Status"), Point.bAvailable ? FText::GetEmpty() : ST(TEXT("Extraction.Unavailable")));
-		Show(Row->GetWidgetFromName(TEXT("Selection")), Point.Id == Data.SelectedExtraction);
-	}
+	RefreshEquipmentAndLists(Data, bSpectating, (State || bPreview) && Data.bExtractionListOpen, bPreview, DeltaSeconds);
 
 	const float Yaw = bPreview ? PreviewYaw : Data.GetCameraYaw();
 	const int32 FirstTick = FMath::FloorToInt(Yaw / 15.f) - 3;
@@ -366,14 +275,10 @@ void UPDRaidHUDWidget::RefreshVisuals(UPDRaidHUDViewModel& Data, const FGeometry
 		Show(GetWidgetFromName(*FString::Printf(TEXT("Size_Use%sIcon"), *Hint.Key.ToString())), Custom != nullptr);
 		if (Custom) if (auto* Icon = Find<UImage>(this, *FString::Printf(TEXT("Image_Use%sIcon"), *Hint.Key.ToString()))) Icon->SetBrush(*Custom);
 	}
-	const bool bExtracting = Data.bExtracting && Data.ExtractionDuration > 0.f;
-	Show(GetWidgetFromName(TEXT("Extraction_Gauge")), bExtracting);
-	Text(this, TEXT("Text_Extraction"), Data.ExtractionRemaining > 0.f
-		? FText::Format(ST(TEXT("Extraction.Countdown")), FText::AsNumber(Data.ExtractionRemaining, &Decimal)) : ST(TEXT("Extraction.Finishing")));
-	if (auto* Bar = Find<UProgressBar>(this, TEXT("Bar_Extraction"))) Bar->SetPercent(bExtracting ? FMath::Clamp(1.f - Data.ExtractionRemaining / Data.ExtractionDuration, 0.f, 1.f) : 0.f);
+	RefreshExitGauge(Data, Decimal);
 	Text(this, TEXT("Text_Notice"), Data.Notice);
 	Show(GetWidgetFromName(TEXT("Text_Notice")), !Data.Notice.IsEmpty());
-	RefreshCombat(Data, Geometry, 1.f, bPreview);
+	RefreshCombat(Data, Geometry, 1.f, bPreview, DeltaSeconds);
 }
 
 void UPDRaidHUDWidget::RefreshDesignerPreview()

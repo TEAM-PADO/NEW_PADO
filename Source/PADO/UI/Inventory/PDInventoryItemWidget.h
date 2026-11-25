@@ -30,7 +30,7 @@ DECLARE_DELEGATE_TwoParams(FPDItemTileAction, const FPDItemInstance& /*Item*/, i
  * 왼쪽 버튼으로 끌고, 오른쪽 버튼으로 메뉴를 열고, 올려 두면 정보를 보여 준다.
  *
  *   SizeBox_Root      (SizeBox, 필수) : WBP의 루트다. C++가 칸 크기를 넣는다
- *   Border_Background (Border, 필수)  : 배경. 기본 틴트는 표시 설정의 종류 팔레트 또는 WBP에서 선택한다
+ *   Border_Background (Border, 필수)  : 배경. 기본 틴트 역할과 브러시는 WBP가 선택한다
  *   Image_Icon        (Image, 필수)   : 아이콘. 정의에 아이콘이 없으면 숨는다
  *   아이콘의 크기·여백과 정보 띠의 겹침은 WBP가 소유한다.
  *   Text_Label        (TextBlock, 선택) : 이름
@@ -84,6 +84,13 @@ public:
 	FPDItemTileAction OnExternalClick;
 
 protected:
+	/** Neutral slot fill. None keeps the Designer brush; item and discovery states keep their authored colors. */
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Shared Appearance")
+	EPDUIChromeColor BackgroundFill = EPDUIChromeColor::None;
+
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Shared Appearance")
+	FPDUIChromeSelection SelectionOutline;
+
 	virtual int32 NativePaint(const FPaintArgs& Args, const FGeometry& Geometry, const FSlateRect& CullingRect,
 		FSlateWindowElementList& Elements, int32 Layer, const FWidgetStyle& Style, bool bParentEnabled) const override;
 	virtual void NativeConstruct() override;

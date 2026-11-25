@@ -16,8 +16,8 @@ class UVerticalBox;
 /**
  * 정거장 HUD(S03)다. 오른쪽 선택된 레이드 패널에 맵·팀원 준비·입력 안내를 모아 표시한다.
  * 출격 진행(S04 정거장 쪽)은 중앙 배너로도 보여 준다.
- * 메뉴형 정거장은 홈의 플레이 UI에서 목적지·로드아웃·준비로 진입한다.
-	 * WBP_StationHUD가 정거장 틀을 소유하고 기존 공통 RaidHUD를 합성한다.
+ * 메뉴형 정거장은 홈에서 목적지를 선택하고 인벤토리 준비 화면을 연다.
+ * WBP_StationHUD가 정거장 틀을 소유하고 기존 공통 RaidHUD를 합성한다.
  */
 UCLASS()
 class PADO_API UPDStationHUDWidget : public UPDActivatableWidget
@@ -55,6 +55,8 @@ private:
 	void ExpireHostReadyBanner();
 	void InitializeMenuHub();
 	void RefreshMenuHub();
+	void RefreshMenuDestinations();
+	void SelectMenuDestination(int32 Index);
 	void RefreshQuestNotifications();
 	bool BindQuestInventory();
 	UFUNCTION() void HandleQuestInventoryChanged();

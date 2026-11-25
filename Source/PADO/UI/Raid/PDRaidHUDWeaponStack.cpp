@@ -1,13 +1,14 @@
 #include "UI/Raid/PDRaidHUDWidget.h"
 
 #include "Components/CanvasPanelSlot.h"
+#include "Components/Image.h"
 #include "UI/Raid/ViewModel/PDRaidHUDViewModel.h"
 #include "UI/Common/PDUIAccentMotion.h"
 
 void UPDRaidHUDWidget::UpdateWeaponStack(const UPDRaidHUDViewModel& Data, const float DeltaSeconds, const bool bImmediate)
 {
-	UWidget* FrontPose = GetWidgetFromName(TEXT("WeaponStackFront"));
-	UWidget* BackPose = GetWidgetFromName(TEXT("WeaponStackBack"));
+	const UWidget* FrontPose = WeaponFrontPose.Get();
+	const UWidget* BackPose = WeaponBackPose.Get();
 	const auto* FrontSlot = FrontPose ? Cast<UCanvasPanelSlot>(FrontPose->Slot) : nullptr;
 	const auto* BackSlot = BackPose ? Cast<UCanvasPanelSlot>(BackPose->Slot) : nullptr;
 	// Custom HUDs without the authored pose markers retain their own layout.
@@ -40,21 +41,23 @@ void UPDRaidHUDWidget::UpdateWeaponStack(const UPDRaidHUDViewModel& Data, const 
 	}
 	for (int32 I = 0; I < 2; ++I)
 	{
-		UWidget* Weapon = GetWidgetFromName(*FString::Printf(TEXT("Size_Weapon_%d"), I));
+		UWidget* Weapon = WeaponSizes[I].Get();
 		auto* WeaponCanvasSlot = Weapon ? Cast<UCanvasPanelSlot>(Weapon->Slot) : nullptr;
 		if (!WeaponCanvasSlot) continue;
 		const float Depth = WeaponDepth[I];
 		const FVector2D Position = FMath::Lerp(FrontSlot->GetPosition(), BackSlot->GetPosition(), Depth);
-		Weapon->SetRenderTranslation(Position - WeaponCanvasSlot->GetPosition());
-		Weapon->SetRenderScale(FMath::Lerp(FrontPose->GetRenderTransform().Scale, BackPose->GetRenderTransform().Scale, Depth));
-		Weapon->SetRenderOpacity(FMath::Lerp(FrontPose->GetRenderOpacity(), BackPose->GetRenderOpacity(), Depth));
-		WeaponCanvasSlot->SetZOrder(I == WeaponStackZFront ? 11 : 10);
-		if (auto* Tile = Cast<UUserWidget>(GetWidgetFromName(*FString::Printf(TEXT("Weapon_%d"), I))))
-		{
-			const float Phase = WeaponSwapDuration > 0.f ? FMath::Clamp(WeaponSwapElapsed / WeaponSwapDuration, 0.f, 1.f) : 1.f;
-			const bool bOccupied = I == 0 ? HasFirst : HasSecond;
-			PDUIAccent::Paint(*Tile, TEXT("FX_Interaction"), 0.f,
-				bOccupied && I == Selected && !bImmediate ? FMath::Sin(PI * Phase) : 0.f, Phase);
-		}
+		const FVector2D Translation = Position - WeaponCanvasSlot->GetPosition();
+		const FVector2D Scale = FMath::Lerp(FrontPose->GetRenderTransform().Scale, BackPose->GetRenderTransform().Scale, Depth);
+		const float Opacity = FMath::Lerp(FrontPose->GetRenderOpacity(), BackPose->GetRenderOpacity(), Depth);
+		const int32 ZOrder = I == WeaponStackZFront ? 11 : 10;
+		if (Weapon->GetRenderTransform().Translation != Translation) Weapon->SetRenderTranslation(Translation);
+		if (Weapon->GetRenderTransform().Scale != Scale) Weapon->SetRenderScale(Scale);
+		if (Weapon->GetRenderOpacity() != Opacity) Weapon->SetRenderOpacity(Opacity);
+		if (WeaponCanvasSlot->GetZOrder() != ZOrder) WeaponCanvasSlot->SetZOrder(ZOrder);
+
+		const float Phase = WeaponSwapDuration > 0.f ? FMath::Clamp(WeaponSwapElapsed / WeaponSwapDuration, 0.f, 1.f) : 1.f;
+		const bool bOccupied = I == 0 ? HasFirst : HasSecond;
+		PDUIAccent::Paint(WeaponSlots[I].Accent.Get(), 0.f,
+			bOccupied && I == Selected && !bImmediate ? FMath::Sin(PI * Phase) : 0.f, Phase);
 	}
 }

@@ -7,7 +7,9 @@
 #include "Inventory/Struct/PDInventoryServiceTransaction.h"
 
 class UPDInventoryComponent;
+class UPDItemCatalog;
 struct FPDServiceQuestData;
+struct FPDServiceQuestItem;
 struct FPDServiceRuntimeState;
 
 /** Native value snapshots only. No UI, save writes, RPCs or mutable inventory pointers. */
@@ -46,6 +48,8 @@ struct FPDQuestEvaluation
 
 namespace PDQuestEvaluation
 {
+	bool AppendItemGrants(const UPDItemCatalog& Catalog, const TArray<FPDServiceQuestItem>& Items,
+		FPDInventoryServiceTransaction& Transaction);
 	PADO_API FPDQuestEvaluation Evaluate(FName Id, const FPDServiceQuestData* Quest,
 		const FPDServiceRuntimeState& State, const UPDInventoryComponent* Inventory);
 	PADO_API EPDServiceResultCode ResultCode(EPDQuestBlockReason Reason);

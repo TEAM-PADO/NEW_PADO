@@ -4,16 +4,21 @@
 
 #include "UI/Inventory/PDInventoryUIUtils.h"
 
+void UPDInventoryPartWidget::ApplyPresentationAppearance()
+{
+	const auto& Presentation = PDInventoryUI::GetPresentation(this);
+	Presentation.ApplyAppearance(*this);
+	if (!bLimitSharedAppearanceToInventoryPresentation || Presentation.bUseSharedAppearance) SharedAppearance.Apply(*this);
+}
+
 void UPDInventoryPartWidget::NativeOnInitialized()
 {
-	PDInventoryUI::GetPresentation(this).ApplyAppearance(*this);
+	ApplyPresentationAppearance();
 	Super::NativeOnInitialized();
 }
 
 void UPDInventoryPartWidget::NativePreConstruct()
 {
-	if (bApplyUITheme) PDInventoryUI::ApplyTheme(*this);
-	// Explicit per-screen differences win over the optional generic theme.
-	PDInventoryUI::GetPresentation(this).ApplyAppearance(*this);
+	ApplyPresentationAppearance();
 	Super::NativePreConstruct();
 }

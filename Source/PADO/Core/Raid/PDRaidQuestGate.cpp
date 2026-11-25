@@ -52,54 +52,41 @@ void APDRaidQuestGate::BeginPlay()
 	ApplyGateState();
 	if (HasAuthority() && !RequiredQuestId.IsNone())
 	{
-		GetWorldTimerManager().SetTimer(PollTimer, this, &ThisClass::EvaluateParty, 0.25f, true);
+		if (auto* Raid = GetWorld()->GetGameState<APDRaidGameState>())
+		{
+			Raid->OnRaidStarted().AddUObject(this, &ThisClass::EvaluateParty);
+			FGuid RaidId;
+			int32 StartingPlayerCount = 0;
+			if (Raid->TryGetRaidStartInfo(RaidId, StartingPlayerCount))
+				EvaluateParty(RaidId, StartingPlayerCount);
+		}
 	}
 }
 
 void APDRaidQuestGate::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
-	GetWorldTimerManager().ClearTimer(PollTimer);
+	if (auto* Raid = GetWorld()->GetGameState<APDRaidGameState>())
+		Raid->OnRaidStarted().RemoveAll(this);
 	GetWorldTimerManager().ClearTimer(OpeningTimer);
 	Super::EndPlay(EndPlayReason);
 }
 
-void APDRaidQuestGate::EvaluateParty()
+void APDRaidQuestGate::EvaluateParty(const FGuid& RaidId, int32 StartingPlayerCount)
 {
 	const APDRaidGameState* Raid = GetWorld()->GetGameState<APDRaidGameState>();
-	FGuid RaidId;
-	int32 StartingPlayerCount = 0;
-	if (!Raid || !Raid->TryGetRaidStartInfo(RaidId, StartingPlayerCount))
-	{
+	if (bEvaluatedAtRaidStart || !Raid || Raid->GetRaidId() != RaidId)
 		return;
-	}
-
-	int32 CompletedPlayers = 0;
-	for (const FPDRaidParticipant& Participant : Raid->GetRaidParticipants())
+	bEvaluatedAtRaidStart = true;
+	const auto& Participants = Raid->GetRaidParticipants();
+	if (StartingPlayerCount <= 0 || Participants.Num() != StartingPlayerCount)
+		return;
+	for (const auto& Participant : Participants)
 	{
-		if (Participant.bLeaving || (Participant.State != EPDRaidParticipantState::Active
-			&& Participant.State != EPDRaidParticipantState::Extracting))
-		{
-			continue;
-		}
 		const UPDServiceComponent* Service = UPDServiceComponent::Find(Participant.PlayerState);
-		if (!Service)
-		{
+		if (Participant.bLeaving || Participant.State != EPDRaidParticipantState::Active
+			|| !Service || !Service->GetRuntimeState().AcceptedQuests.Contains(RequiredQuestId))
 			return;
-		}
-		const FPDServiceRuntimeState& Progress = Service->GetRuntimeState();
-		if (!Progress.GoalCompletedQuests.Contains(RequiredQuestId)
-			&& !Progress.CompletedQuests.Contains(RequiredQuestId))
-		{
-			return;
-		}
-		++CompletedPlayers;
 	}
-	if (StartingPlayerCount <= 0 || CompletedPlayers != StartingPlayerCount)
-	{
-		return;
-	}
-
-	GetWorldTimerManager().ClearTimer(PollTimer);
 	GateState.StartServerTime = Raid->GetServerWorldTimeSeconds();
 	if (OpenDelay <= 0.0f)
 	{
