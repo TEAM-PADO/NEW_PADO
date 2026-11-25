@@ -100,7 +100,7 @@ protected:
 	UPROPERTY(EditAnywhere, Category="PADO|Raider|Zone", meta=(ClampMin="0.0", Units="cm"))
 	float NearbySupportRadius = 1000.0f;
 
-	/** 플레이어 총알이 구역 안(+이 거리)에 맞으면, 맞은 지점에서 이 거리 안의 약탈자가 사수에게 반응한다. */
+	/** 플레이어 총알이 맞은 지점이나 지나간 탄 경로에서 이 거리 안의 약탈자가 사수에게 반응한다(총의 퍼짐만큼 거리에 따라 넓어짐). */
 	UPROPERTY(EditAnywhere, Category="PADO|Raider|Zone", meta=(ClampMin="0.0", Units="cm"))
 	float NearImpactRange = 300.0f;
 	/** 교전한 플레이어를 구역 밖에서도 계속 공격하는 거리(구역 가장자리에서 바깥으로). */
@@ -118,6 +118,9 @@ protected:
 	/** 돌아가기 이동을 다시 지시하는 간격(다른 행동이 이동을 덮었을 때). */
 	UPROPERTY(EditAnywhere, Category="PADO|Raider|Zone", meta=(ClampMin="0.5", Units="s"))
 	float ReturnRetrySeconds = 2.0f;
+	/** 처음 자리로 돌아갈 때 이 거리 안에 들어오면 도착으로 본다. */
+	UPROPERTY(EditAnywhere, Category="PADO|Raider|Zone", meta=(ClampMin="5.0", Units="cm"))
+	float ReturnAcceptanceRadius = 100.0f;
 
 private:
 	struct FRaiderEntry

@@ -1,5 +1,6 @@
 #include "PDRaiderTerritoryController.h"
 
+#include "PADO/AI/Components/PDAITargetSensingComponent.h"
 #include "PADO/AI/RangedEnemy/PDRangedEnemy.h"
 #include "PADO/AI/RangedEnemy/PDAICoverPoint.h"
 #include "PADO/AI/Zombie/PDZombie.h"
@@ -11,10 +12,13 @@
 #include "PDRaiderStatsData.h"
 #include "PDRaiderZone.h"
 #include "AbilitySystemComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "Engine/OverlapResult.h"
+#include "Engine/StaticMesh.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Perception/AISense_Sight.h"
+#include "Perception/AISenseConfig_Sight.h"
 #include "AI/Navigation/NavigationTypes.h"
 #include "Components/StateTreeAIComponent.h"
 #include "Components/CapsuleComponent.h"
@@ -32,7 +36,6 @@ DEFINE_LOG_CATEGORY_STATIC(LogPDRaiderTerritory, Log, All);
 namespace
 {
 	constexpr float TerritoryUpdateInterval = 0.1f;
-	constexpr double FlameBodyProbeHeight = 45.0;
 
 	bool HasFlameLine(const APDRangedEnemy& Raider, const APawn& Target, const FVector& Muzzle)
 	{
@@ -42,13 +45,24 @@ namespace
 			PDCollisionChannel::Weapon, Params) || Hit.GetActor() == &Target;
 	}
 
+	/** Every path point after the start stays inside the zone (the start is where the raider already stands). */
+	bool PathStaysInZone(const UNavigationPath* Path, const APDRaiderZone& Zone)
+	{
+		if (!Path || !Path->IsValid() || Path->IsPartial()) return false;
+		for (int32 Index = 1; Index < Path->PathPoints.Num(); ++Index)
+		{
+			if (!Zone.ContainsLocation(Path->PathPoints[Index])) return false;
+		}
+		return true;
+	}
+
 	/** Hidden from the shooter's eye at body center and head height of a capsule with HalfHeight standing at Feet. */
 	bool IsHiddenAt(const APDRangedEnemy& Raider, const APawn& Attacker, const FVector& Feet, const FVector& ThreatEye,
-		const float HalfHeight)
+		const float HalfHeight, const float HeadRatio)
 	{
 		FCollisionQueryParams Params(SCENE_QUERY_STAT(RaiderBoundaryCover), true, &Attacker);
 		Params.AddIgnoredActor(&Raider);
-		for (const float Height : {HalfHeight, HalfHeight * 1.8f})
+		for (const float Height : {HalfHeight, HalfHeight * HeadRatio})
 		{
 			FHitResult Hit;
 			if (!Raider.GetWorld()->LineTraceSingleByChannel(Hit, ThreatEye, Feet + FVector(0, 0, Height),
@@ -81,6 +95,8 @@ ETeamAttitude::Type APDRaiderTerritoryController::GetTeamAttitudeTowards(const A
 void APDRaiderTerritoryController::OnPossess(APawn* InPawn)
 {
 	ZoneCache.Reset();
+	StatsCache.Reset();
+	bStatsCached = false;
 	Perception->OnTargetPerceptionUpdated.Remove(this, GET_FUNCTION_NAME_CHECKED(ThisClass, OnTargetPerceptionUpdated));
 	Perception->OnTargetPerceptionUpdated.AddUniqueDynamic(this, &ThisClass::HandleTerritoryPerception);
 	if (APDRangedEnemy* Raider = Cast<APDRangedEnemy>(InPawn))
@@ -99,6 +115,7 @@ void APDRaiderTerritoryController::OnUnPossess()
 	GetWorldTimerManager().ClearTimer(TerritoryTimer);
 	StopReactionRun();
 	SetRetreatFacing(false);
+	SetGuardSight(false);
 	bHeardGunshot = false;
 	if (APDRangedEnemy* Raider = Cast<APDRangedEnemy>(GetPawn()))
 	{
@@ -114,7 +131,11 @@ void APDRaiderTerritoryController::OnUnPossess()
 	BoundaryRetreatGoal.Reset();
 	BoundaryApproachUntil = BoundaryGuardUntil = 0.0;
 	ReturnHomeUntil = 0.0;
+	PursuitBlockedTarget.Reset();
+	PursuitBlockedUntil = 0.0;
 	ZoneCache.Reset();
+	StatsCache.Reset();
+	bStatsCached = false;
 	Super::OnUnPossess();
 }
 
@@ -133,7 +154,13 @@ APDRaiderZone* APDRaiderTerritoryController::GetZone() const
 const FPDRaiderTerritoryStats& APDRaiderTerritoryController::GetTerritoryStats() const
 {
 	static const FPDRaiderTerritoryStats Defaults;
-	const UPDRaiderStatsData* Stats = UPDRaiderStatsComponent::FindStats(GetPawn());
+	// Looked up once per pawn (several times per update otherwise). Live edits change the same asset, so they still apply.
+	if (!bStatsCached && GetPawn())
+	{
+		StatsCache = UPDRaiderStatsComponent::FindStats(GetPawn());
+		bStatsCached = true;
+	}
+	const UPDRaiderStatsData* Stats = StatsCache.Get();
 	return Stats ? Stats->Territory : Defaults;
 }
 
@@ -141,8 +168,10 @@ bool APDRaiderTerritoryController::IsHostile_Implementation(AActor* Candidate) c
 {
 	APDRaiderZone* Zone = GetZone();
 	const APawn* Raider = GetPawn();
+	// Without a zone (none placed, or it was removed) the raider fights like a normal ranged enemy instead of going passive.
+	if (!Zone) return Super::IsHostile_Implementation(Candidate);
 	// A raider pushed slightly past the boundary (crowding at the edge) still counts as inside and keeps its targets.
-	if (!Zone || !Raider || !Zone->ContainsLocation(Raider->GetActorLocation(), GetTerritoryStats().EdgeTolerance)
+	if (!Raider || !Zone->ContainsLocation(Raider->GetActorLocation(), GetTerritoryStats().EdgeTolerance)
 		|| !IsCombatCandidate(Candidate)) return false;
 	if (Zone->ContainsLocation(Candidate->GetActorLocation()))
 	{
@@ -222,19 +251,34 @@ void APDRaiderTerritoryController::UpdateReactionRun()
 	const bool bHeadingToBoundary = BoundaryAttacker.IsValid() && BoundaryGuardUntil <= 0.0 && Now < BoundaryApproachUntil;
 	const bool bCheckingGunshot = bHeardGunshot && !bFighting && !BoundaryAttacker.IsValid() && ReturnHomeUntil <= 0.0;
 	const UPDRaiderFlameState* Flame = Raider->FindComponentByClass<UPDRaiderFlameState>();
-	if (!(bChasing || bHeadingToBoundary || bCheckingGunshot) || (Flame && Flame->IsCommittedAttack()))
+	if (!(bChasing || bHeadingToBoundary || bCheckingGunshot) ||
+		(Flame && (Flame->IsCommittedAttack() || Flame->IsMoveSpeedOverridden())))
 	{
 		StopReactionRun();
 		return;
 	}
-	if (bReactionRunning) return;
 	// Raise the move speed attribute: every AI speed change (cover run, search sweep, flamethrower) keeps the scale,
 	// so they all stay consistent while running and after.
 	UAbilitySystemComponent* ASC = Raider->GetAbilitySystemComponent();
 	const UCharacterMovementComponent* Movement = Raider->GetCharacterMovement();
-	const UPDRaiderStatsData* Stats = UPDRaiderStatsComponent::FindStats(Raider);
-	const float RunSpeed = Stats ? Stats->ReactionMoveSpeed : 450.0f;
-	if (!ASC || !Movement || Movement->MaxWalkSpeed <= 1.0f || Movement->MaxWalkSpeed >= RunSpeed) return;
+	const UPDRaiderStatsData* Stats = StatsCache.IsValid() ? StatsCache.Get() : UPDRaiderStatsComponent::FindStats(Raider);
+	const float RunSpeed = (Stats ? Stats : GetDefault<UPDRaiderStatsData>())->ReactionMoveSpeed;
+	if (!ASC || !Movement || Movement->MaxWalkSpeed <= 1.0f) return;
+	if (bReactionRunning)
+	{
+		// Another system changed its walking speed during the run (e.g. a search sweep): aim at the run speed again
+		// instead of multiplying the new speed by the old boost, and never slow down something already faster.
+		const float CurrentBase = ASC->GetNumericAttributeBase(UPDMovementAttributeSet::GetMoveSpeedAttribute());
+		if (CurrentBase <= 0.0f) return;
+		const float Unboosted = FMath::Max(1.0f, Movement->MaxWalkSpeed * SavedMoveSpeedBase / CurrentBase);
+		const float NewBase = SavedMoveSpeedBase * FMath::Max(Unboosted, RunSpeed) / Unboosted;
+		if (!FMath::IsNearlyEqual(NewBase, CurrentBase, CurrentBase * 0.01f))
+		{
+			ASC->SetNumericAttributeBase(UPDMovementAttributeSet::GetMoveSpeedAttribute(), NewBase);
+		}
+		return;
+	}
+	if (Movement->MaxWalkSpeed >= RunSpeed) return;
 	SavedMoveSpeedBase = ASC->GetNumericAttributeBase(UPDMovementAttributeSet::GetMoveSpeedAttribute());
 	bReactionRunning = true;
 	ASC->SetNumericAttributeBase(UPDMovementAttributeSet::GetMoveSpeedAttribute(),
@@ -301,19 +345,25 @@ void APDRaiderTerritoryController::PursueUnderFire(APawn& Shooter)
 	const double Now = GetWorld()->GetTimeSeconds();
 	const bool bOutside = !Zone->ContainsLocation(Shooter.GetActorLocation());
 	if (bOutside && !Shooter.IsPlayerControlled()) return;
+	if (BoundaryAttacker.Get() == &Shooter) LastBoundaryAttackTime = Now;
+	// The guarded shooter has not attacked for a while: a new shooter may take over (co-op, several shooters).
+	const bool bGuardQuiet = BoundaryAttacker.IsValid() && Now - LastBoundaryAttackTime >= T.AttackerSwitchSeconds;
+	const double ShooterDistance = FVector::DistSquared(Location, Shooter.GetActorLocation());
 	AActor* Priority = GetCurrentTarget();
 	if (Priority != &Shooter && IsHostile(Priority) &&
-		FVector::DistSquared(Location, Priority->GetActorLocation()) < FVector::DistSquared(Location, Shooter.GetActorLocation())) return;
+		FVector::DistSquared(Location, Priority->GetActorLocation()) < ShooterDistance &&
+		!(Priority == BoundaryAttacker.Get() && bGuardQuiet)) return;
 	if (bOutside)
 	{
 		if (BoundaryAttacker.Get() != &Shooter)
 		{
-			if (BoundaryAttacker.IsValid() && IsCombatCandidate(BoundaryAttacker.Get()) &&
-				FVector::DistSquared(Location, BoundaryAttacker->GetActorLocation()) < FVector::DistSquared(Location, Shooter.GetActorLocation())) return;
+			if (BoundaryAttacker.IsValid() && IsCombatCandidate(BoundaryAttacker.Get()) && !bGuardQuiet &&
+				FVector::DistSquared(Location, BoundaryAttacker->GetActorLocation()) < ShooterDistance) return;
 			EndBoundaryGuard(*Raider, false);
 			PursuitTarget.Reset();
 			BoundaryAttacker = &Shooter;
 			bBackupShouted = false;
+			LastBoundaryAttackTime = Now;
 			BoundaryApproachUntil = Now + T.PursuitSeconds;
 			LastBoundaryApproachProgress = Location;
 		}
@@ -325,10 +375,25 @@ void APDRaiderTerritoryController::PursueUnderFire(APawn& Shooter)
 		return;
 	}
 	if (BoundaryAttacker.IsValid() || ReturnHomeUntil > 0.0) EndBoundaryGuard(*Raider, false);
+	// Already fighting this shooter by sight (shooting, cover): keep fighting instead of breaking off to run at him.
+	// Also while a chase to him was just found blocked: fight from here.
+	const bool bFightingShooter = GetCurrentTarget() == &Shooter && CanSeeTarget(Shooter);
+	if (bFightingShooter || (PursuitBlockedTarget.Get() == &Shooter && Now < PursuitBlockedUntil))
+	{
+		if (PursuitTarget.Get() == &Shooter)
+		{
+			FinishPursuit();
+			PursuitTarget.Reset();
+		}
+		RequestTargetRefresh();
+		return;
+	}
 	if (PursuitTarget.Get() != &Shooter)
 	{
 		FinishPursuit();
 		PursuitTarget = &Shooter;
+		LastPursuitProgress = Location;
+		LastPursuitProgressTime = Now;
 		UE_LOG(LogPDRaiderTerritory, Verbose, TEXT("%s acquired attacker %s"), *GetName(), *Shooter.GetName());
 	}
 	PursuitUntil = Now + T.PursuitSeconds;
@@ -336,9 +401,10 @@ void APDRaiderTerritoryController::PursueUnderFire(APawn& Shooter)
 	UpdatePursuit();
 }
 
-bool APDRaiderTerritoryController::ClaimBackupShout(const APawn& Shooter)
+bool APDRaiderTerritoryController::ClaimBackupShout(const APawn& /*Shooter*/)
 {
-	if (BoundaryAttacker.Get() != &Shooter) return true;
+	// One shout per guard, also when a second shooter keeps hitting the boss while it guards against the first.
+	if (!BoundaryAttacker.IsValid()) return true;
 	if (bBackupShouted) return false;
 	bBackupShouted = true;
 	return true;
@@ -362,7 +428,11 @@ FPathFollowingRequestResult APDRaiderTerritoryController::MoveTo(const FAIMoveRe
 {
 	const APDRaiderZone* Zone = GetZone();
 	if (!Zone) return Super::MoveTo(MoveRequest, OutPath);
-	if ((BoundaryAttacker.IsValid() || ReturnHomeUntil > 0.0) && !bAllowTerritoryMove) return FPathFollowingRequestResult();
+	// While guarding or walking home only the territory logic moves the raider, except the boss's steps during a
+	// committed flame burst (the guard logic waits for the burst to end; the zone checks below still apply).
+	const UPDRaiderFlameState* Flame = GetPawn() ? GetPawn()->FindComponentByClass<UPDRaiderFlameState>() : nullptr;
+	const bool bFlameStep = Flame && Flame->IsCommittedAttack();
+	if ((BoundaryAttacker.IsValid() || ReturnHomeUntil > 0.0) && !bAllowTerritoryMove && !bFlameStep) return FPathFollowingRequestResult();
 	const AActor* GoalActor = MoveRequest.GetGoalActor();
 	const FVector Goal = GoalActor ? GoalActor->GetActorLocation() : MoveRequest.GetGoalLocation();
 	if (!Zone->ContainsLocation(Goal)) return FPathFollowingRequestResult();
@@ -390,6 +460,10 @@ void APDRaiderTerritoryController::UpdateTerritory()
 	UpdateReactionRun();
 	if (!Zone || !Raider || !Raider->IsAlive())
 	{
+		// Undo the territory movement settings too (facing, crouch, sight), so a raider without a zone fights normally.
+		SetRetreatFacing(false);
+		SetGuardSight(false);
+		if (Raider) StandUpFromCover(*Raider);
 		FinishPursuit();
 		PursuitTarget.Reset();
 		BoundaryAttacker.Reset();
@@ -399,8 +473,11 @@ void APDRaiderTerritoryController::UpdateTerritory()
 		BoundaryRetreatGoal.Reset();
 		BoundaryApproachUntil = BoundaryGuardUntil = 0.0;
 		ReturnHomeUntil = 0.0;
+		// Dead raiders do not come back: stop the territory updates on the corpse.
+		if (Raider && !Raider->IsAlive()) GetWorldTimerManager().ClearTimer(TerritoryTimer);
 		return;
 	}
+	TrimOutsideInvestigation(*Zone);
 	const UPathFollowingComponent* Following = GetPathFollowingComponent();
 	const FNavPathSharedPtr Path = Following ? Following->GetPath() : nullptr;
 	if (Path.IsValid() && Following->GetStatus() == EPathFollowingStatus::Moving
@@ -413,6 +490,14 @@ void APDRaiderTerritoryController::UpdateTerritory()
 	if (BoundaryAttacker.IsValid() || BoundaryApproachUntil > 0.0)
 	{
 		UpdateBoundaryGuard(*Zone, *Raider, Now);
+		return;
+	}
+	// Pushed past the tolerance while not guarding (it stops fighting out there): walk back home inside the zone.
+	if (!Zone->ContainsLocation(Raider->GetActorLocation(), GetTerritoryStats().EdgeTolerance))
+	{
+		PursuitTarget.Reset();
+		PauseForTerritoryMove();
+		EndBoundaryGuard(*Raider, true);
 		return;
 	}
 	if (AActor* Target = GetCurrentTarget(); Target && !IsHostile(Target))
@@ -430,7 +515,10 @@ bool APDRaiderTerritoryController::UpdateHomeReturn(const APDRaiderZone& Zone, c
 	const FPDRaiderTerritoryStats& T = GetTerritoryStats();
 	FVector Home;
 	const FVector Here = Raider.GetActorLocation();
-	if (Now < ReturnHomeUntil && Zone.GetHomeForPawn(&Raider, Home) && Zone.ContainsLocation(Home) &&
+	// Someone walked into the zone while the raider was heading home: fight instead of finishing the walk.
+	AActor* Target = GetCurrentTarget();
+	const bool bIntruderSeen = Target && IsHostile(Target) && Zone.ContainsLocation(Target->GetActorLocation());
+	if (!bIntruderSeen && Now < ReturnHomeUntil && Zone.GetHomeForPawn(&Raider, Home) && Zone.ContainsLocation(Home) &&
 		FVector::DistSquared2D(Home, Here) > FMath::Square(T.BoundaryArrivalRadius))
 	{
 		// Give a long or winding route time to finish as long as the pawn is moving.
@@ -439,7 +527,7 @@ bool APDRaiderTerritoryController::UpdateHomeReturn(const APDRaiderZone& Zone, c
 			LastHomeReturnProgress = Here;
 			ReturnHomeUntil = Now + T.ReturnHomeSeconds;
 		}
-		MoveWithinTerritory(Home);
+		MoveWithinTerritory(Home, T.BoundaryArrivalRadius);
 		return true;
 	}
 	ReturnHomeUntil = 0.0;
@@ -455,9 +543,10 @@ void APDRaiderTerritoryController::UpdatePursuit()
 	const double Now = GetWorld()->GetTimeSeconds();
 	const APDCharacterBase* ShooterCharacter = Cast<APDCharacterBase>(Shooter);
 	const APDRaiderZone* Zone = GetZone();
-	// The chase stays inside the zone. A shooter who left is still fought by sight while engaged, not chased.
+	// The chase stays inside the zone. A shooter who left (by more than the hysteresis) is still fought by sight while
+	// engaged, not chased.
 	if (!Shooter || Now >= PursuitUntil || !IsHostile(Shooter) || (ShooterCharacter && !ShooterCharacter->IsAlive())
-		|| !Zone || !Zone->ContainsLocation(Shooter->GetActorLocation()))
+		|| !Zone || !Zone->ContainsLocation(Shooter->GetActorLocation(), T.ShooterZoneHysteresis))
 	{
 		if (PursuitTarget.IsValid() || bPausedForPursuit)
 		{
@@ -470,14 +559,28 @@ void APDRaiderTerritoryController::UpdatePursuit()
 	const FVector Here = GetPawn()->GetActorLocation();
 	AActor* Visible = GetCurrentTarget();
 	const double ShooterDistance = FVector::DistSquared(Here, Shooter->GetActorLocation());
+	// Hand over to normal combat once the shooter is the visible target (at any distance: the raider can shoot him),
+	// or a closer enemy is in sight.
 	if (Visible && IsHostile(Visible) &&
 		((Visible != Shooter && FVector::DistSquared(Here, Visible->GetActorLocation()) < ShooterDistance)
-			|| ShooterDistance <= FMath::Square(T.CombatHandoffDistance)))
+			|| (Visible == Shooter && (CanSeeTarget(*Shooter) || ShooterDistance <= FMath::Square(T.CombatHandoffDistance)))))
 	{
 		FinishPursuit();
+		PursuitTarget.Reset();
 		return;
 	}
 	PauseForTerritoryMove();
+	// No progress for a while (blocked by props, unreachable ledge): stop chasing instead of standing still.
+	if (FVector::DistSquared2D(Here, LastPursuitProgress) >= FMath::Square(T.ApproachProgressDistance))
+	{
+		LastPursuitProgress = Here;
+		LastPursuitProgressTime = Now;
+	}
+	else if (Now - LastPursuitProgressTime >= T.PursuitStuckSeconds)
+	{
+		BlockPursuit(*Shooter, Now);
+		return;
+	}
 	if (Now < NextPursuitMove) return;
 	const UPathFollowingComponent* Following = GetPathFollowingComponent();
 	if (PursuitMove.IsValid() && Following && Following->GetCurrentRequestId() == PursuitMove
@@ -491,6 +594,75 @@ void APDRaiderTerritoryController::UpdatePursuit()
 	PursuitMove = Result.MoveId;
 	UE_LOG(LogPDRaiderTerritory, VeryVerbose, TEXT("%s pursuit move to %s returned %d"),
 		*GetName(), *Shooter->GetName(), static_cast<int32>(Result.Code));
+	// No path inside the zone (or the route leaves it): the shooter cannot be reached from here.
+	if (Result.Code == EPathFollowingRequestResult::Failed) BlockPursuit(*Shooter, Now);
+}
+
+void APDRaiderTerritoryController::BlockPursuit(APawn& Shooter, const double Now)
+{
+	const FPDRaiderTerritoryStats& T = GetTerritoryStats();
+	UE_LOG(LogPDRaiderTerritory, Verbose, TEXT("%s cannot reach %s, fights from here"), *GetName(), *Shooter.GetName());
+	PursuitBlockedTarget = &Shooter;
+	PursuitBlockedUntil = Now + T.PursuitBlockedSeconds;
+	FinishPursuit();
+	PursuitTarget.Reset();
+	RequestTargetRefresh();
+}
+
+AActor* APDRaiderTerritoryController::FindCloserVisibleInZone(const APDRaiderZone& Zone, const APDRangedEnemy& Raider,
+	const APawn& Attacker) const
+{
+	if (!TargetSensing || !Perception) return nullptr;
+	TArray<AActor*> Seen;
+	// The sensing list only reads perception; it does not change the current target like SelectVisibleTarget.
+	TargetSensing->CollectVisibleTargets(*this, Raider, *Perception, CurrentTarget.Get(),
+		[this](AActor* Candidate) { return IsHostile(Candidate); }, Seen);
+	const FVector Here = Raider.GetActorLocation();
+	const double AttackerDistance = FVector::DistSquared(Here, Attacker.GetActorLocation());
+	AActor* Best = nullptr;
+	double BestDistance = AttackerDistance;
+	for (AActor* Candidate : Seen)
+	{
+		if (!Candidate || Candidate == &Attacker || !IsHostile(Candidate) || !Zone.ContainsLocation(Candidate->GetActorLocation())) continue;
+		const double Distance = FVector::DistSquared(Here, Candidate->GetActorLocation());
+		if (Distance < BestDistance)
+		{
+			Best = Candidate;
+			BestDistance = Distance;
+		}
+	}
+	return Best;
+}
+
+void APDRaiderTerritoryController::SetGuardSight(const bool bOn)
+{
+	if (bOn == bGuardSight || !Perception) return;
+	UAISenseConfig_Sight* Sight = Cast<UAISenseConfig_Sight>(Perception->GetSenseConfig(UAISense::GetSenseID<UAISense_Sight>()));
+	if (!Sight) return;
+	if (bOn)
+	{
+		const float GuardRadius = GetTerritoryStats().GuardSightRadius;
+		if (GuardRadius <= Sight->SightRadius) return;
+		SavedSightRadius = Sight->SightRadius;
+		SavedLoseSightRadius = Sight->LoseSightRadius;
+		Sight->SightRadius = GuardRadius;
+		Sight->LoseSightRadius = GuardRadius + FMath::Max(0.0f, SavedLoseSightRadius - SavedSightRadius);
+	}
+	else
+	{
+		Sight->SightRadius = SavedSightRadius;
+		Sight->LoseSightRadius = SavedLoseSightRadius;
+	}
+	// The base target refresh (every 0.25 s) only keeps targets within this sight: without it, a shooter beyond the
+	// normal range is dropped again and again and the attack never gets past its preparation.
+	Perception->ConfigureSense(*Sight);
+	bGuardSight = bOn;
+}
+
+void APDRaiderTerritoryController::TrimOutsideInvestigation(const APDRaiderZone& Zone)
+{
+	if (bHasAllyAlert && !Zone.ContainsLocation(AllyAlertLocation)) ResetAllyAlertResponse();
+	if (HasHitDirectionToInvestigate() && !Zone.ContainsLocation(GetHitDirectionLocation())) ClearHitDirectionInvestigation();
 }
 
 void APDRaiderTerritoryController::PauseForTerritoryMove()
@@ -511,7 +683,7 @@ void APDRaiderTerritoryController::MoveWithinTerritory(const FVector& Goal, floa
 		GetMoveStatus() == EPathFollowingStatus::Moving)) return;
 	NextPursuitMove = Now + T.MoveRetrySeconds;
 	FAIMoveRequest Request(Goal);
-	Request.SetAcceptanceRadius(AcceptanceRadius);
+	Request.SetAcceptanceRadius(AcceptanceRadius >= 0.0f ? AcceptanceRadius : T.BoundaryArrivalRadius);
 	Request.SetReachTestIncludesAgentRadius(false);
 	Request.SetProjectGoalLocation(true);
 	Request.SetAllowPartialPath(false);
@@ -529,7 +701,8 @@ void APDRaiderTerritoryController::UpdateBoundaryGuard(const APDRaiderZone& Zone
 		EndBoundaryGuard(Raider, true);
 		return;
 	}
-	if (Zone.ContainsLocation(Attacker->GetActorLocation()))
+	// Only a shooter clearly inside turns the guard into a chase (no flipping while he strafes along the boundary).
+	if (Zone.ContainsLocation(Attacker->GetActorLocation(), -T.ShooterZoneHysteresis))
 	{
 		EndBoundaryGuard(Raider, false);
 		PursueUnderFire(*Attacker);
@@ -547,6 +720,7 @@ void APDRaiderTerritoryController::UpdateBoundaryGuard(const APDRaiderZone& Zone
 	}
 
 	PauseForTerritoryMove();
+	SetGuardSight(true);
 	const FVector Center = Zone.GetActorLocation();
 	const float Inset = Raider.GetCapsuleComponent()->GetScaledCapsuleRadius() + T.BoundaryArrivalRadius;
 	const float InnerRadius = FMath::Max(0.0f, Zone.GetZoneRadius() - Inset);
@@ -590,10 +764,26 @@ void APDRaiderTerritoryController::UpdateBoundaryGuard(const APDRaiderZone& Zone
 	const bool bRifleChangingPosition = bRifleGuard && IsMovingToFirePosition();
 	const double RangeSquared = Flame ? FMath::Square(Flame->GetAttackStartRange()) : 0.0;
 	const bool bCanFireHere = Muzzle && FVector::DistSquared(Here, Threat) <= RangeSquared &&
-		HasFlameLine(Raider, *Attacker, Here + FVector(0, 0, FlameBodyProbeHeight)) &&
+		HasFlameLine(Raider, *Attacker, Here + FVector(0, 0, T.FlameBodyProbeHeight)) &&
 		HasFlameLine(Raider, *Attacker, Muzzle->GetComponentLocation());
-	// A verified line to the shooter remains actionable while the boss turns into its sight cone.
-	if (!bRifleChangingPosition && (!bCanFireHere || GetCurrentTarget() != Attacker)) SelectVisibleTarget();
+	if (Flame)
+	{
+		// A verified line to the shooter remains actionable while the boss turns into its sight cone.
+		if (!bCanFireHere || GetCurrentTarget() != Attacker) SelectVisibleTarget();
+	}
+	else if (!bRifleChangingPosition)
+	{
+		// The rifle keeps the known shooter as its target even when perception misses him (far, out of the sight cone,
+		// head hidden): the base target refresh would drop him and stop the attack every update, so no shot is ever fired.
+		// Only a closer enemy inside the zone takes priority.
+		if (GetCurrentTarget() != Attacker) SelectVisibleTarget();
+		else if (FindCloserVisibleInZone(Zone, Raider, *Attacker))
+		{
+			EndBoundaryGuard(Raider, false);
+			RequestTargetRefresh();
+			return;
+		}
+	}
 	AActor* Target = GetCurrentTarget();
 	if (Target && Target != Attacker && Zone.ContainsLocation(Target->GetActorLocation()) &&
 		FVector::DistSquared(Here, Target->GetActorLocation()) < FVector::DistSquared(Here, Attacker->GetActorLocation()))
@@ -635,11 +825,16 @@ void APDRaiderTerritoryController::UpdateBoundaryGuard(const APDRaiderZone& Zone
 			}
 			if (Now >= NextFlamePositionCheck)
 			{
-				const TOptional<FVector> NewGoal = Muzzle && Now < BoundaryApproachUntil ?
+				TOptional<FVector> NewGoal = Muzzle && Now < BoundaryApproachUntil ?
 					FindBoundaryFlamePosition(Zone, Raider, *Attacker, Edge, Muzzle->GetComponentLocation() - Here, RangeSquared) :
 					TOptional<FVector>();
-				if (PursuitMove.IsValid() && BoundaryFlameGoal.IsSet() &&
-					(!NewGoal.IsSet() || !BoundaryFlameGoal.GetValue().Equals(NewGoal.GetValue(), ArrivalRadius)))
+				// A nearby new spot (the shooter moved a little) keeps the current move instead of re-pathing.
+				if (NewGoal.IsSet() && BoundaryFlameGoal.IsSet() &&
+					FVector::DistSquared2D(BoundaryFlameGoal.GetValue(), NewGoal.GetValue()) <= FMath::Square(T.FlameGoalRepathDistance))
+				{
+					NewGoal = BoundaryFlameGoal;
+				}
+				else if (PursuitMove.IsValid() && BoundaryFlameGoal.IsSet())
 				{
 					StopMovement();
 					PursuitMove = FAIRequestID::InvalidRequest;
@@ -742,17 +937,19 @@ TOptional<FVector> APDRaiderTerritoryController::FindBoundaryFlamePosition(const
 		FVector Candidate = Center + (Edge - Center).RotateAngleAxis(Angle, FVector::UpVector);
 		Candidate.Z = Feet.Z;
 		FNavLocation Goal;
-		if (!Nav->ProjectPointToNavigation(Candidate, Goal, FVector(50, 50, 120)) ||
+		if (!Nav->ProjectPointToNavigation(Candidate, Goal, T.NavProjectionExtent) ||
 			!Zone.ContainsLocation(Goal.Location, -CapsuleRadius)) continue;
 		const FVector Body = Goal.Location + (Raider.GetActorLocation() - Feet);
 		if (FVector::DistSquared(Body, Threat) > RangeSquared ||
 			FVector::DistSquared2D(Goal.Location, Feet) <= FMath::Square(T.FlameBoundaryArrivalRadius) ||
-			!HasFlameLine(Raider, Attacker, Body + FVector(0, 0, FlameBodyProbeHeight)) ||
+			!HasFlameLine(Raider, Attacker, Body + FVector(0, 0, T.FlameBodyProbeHeight)) ||
 			!HasFlameLine(Raider, Attacker, Body + MuzzleOffset)) continue;
 
-		const UNavigationPath* Path = UNavigationSystemV1::FindPathToLocationSynchronously(GetWorld(), Feet, Goal.Location, GetPawn());
-		if (Path && Path->IsValid() && !Path->IsPartial() && !Path->PathPoints.ContainsByPredicate(
-			[&Zone](const FVector& Point) { return !Zone.ContainsLocation(Point); })) return Goal.Location;
+		// The start point is where the boss already stands (possibly just past the boundary within the tolerance).
+		if (PathStaysInZone(UNavigationSystemV1::FindPathToLocationSynchronously(GetWorld(), Feet, Goal.Location, GetPawn()), Zone))
+		{
+			return Goal.Location;
+		}
 	}
 	return {};
 }
@@ -766,14 +963,14 @@ TOptional<FVector> APDRaiderTerritoryController::FindBoundaryCover(const APDRaid
 	// Standing if that hides the whole body, otherwise crouching behind a low obstacle.
 	const auto HiddenPosture = [&](const FVector& At, EPDAICoverPosture& Posture)
 	{
-		if (IsHiddenAt(Raider, Attacker, At, ThreatEye, Raider.GetCoverHalfHeight(EPDAICoverPosture::Standing)) &&
+		if (IsHiddenAt(Raider, Attacker, At, ThreatEye, Raider.GetCoverHalfHeight(EPDAICoverPosture::Standing), T.HeadHeightRatio) &&
 			Raider.CanOccupyCoverPosture(At, EPDAICoverPosture::Standing))
 		{
 			Posture = EPDAICoverPosture::Standing;
 			return true;
 		}
 		if (T.bAllowCrouchCover &&
-			IsHiddenAt(Raider, Attacker, At, ThreatEye, Raider.GetCoverHalfHeight(EPDAICoverPosture::Crouching)) &&
+			IsHiddenAt(Raider, Attacker, At, ThreatEye, Raider.GetCoverHalfHeight(EPDAICoverPosture::Crouching), T.HeadHeightRatio) &&
 			Raider.CanOccupyCoverPosture(At, EPDAICoverPosture::Crouching))
 		{
 			Posture = EPDAICoverPosture::Crouching;
@@ -789,12 +986,10 @@ TOptional<FVector> APDRaiderTerritoryController::FindBoundaryCover(const APDRaid
 	{
 		FNavLocation Goal;
 		EPDAICoverPosture Posture = EPDAICoverPosture::Standing;
-		if (!Nav || !Nav->ProjectPointToNavigation(Candidate, Goal, FVector(65, 65, 150)) ||
+		if (!Nav || !Nav->ProjectPointToNavigation(Candidate, Goal, T.NavProjectionExtent) ||
 			!Zone.ContainsLocation(Goal.Location, -CapsuleRadius) || !HiddenPosture(Goal.Location, Posture)) return false;
 
-		const UNavigationPath* Path = UNavigationSystemV1::FindPathToLocationSynchronously(GetWorld(), Feet, Goal.Location, GetPawn());
-		if (!Path || !Path->IsValid() || Path->IsPartial() || Path->PathPoints.ContainsByPredicate(
-			[&Zone](const FVector& Point) { return !Zone.ContainsLocation(Point); })) return false;
+		if (!PathStaysInZone(UNavigationSystemV1::FindPathToLocationSynchronously(GetWorld(), Feet, Goal.Location, GetPawn()), Zone)) return false;
 		OutGoal = Goal.Location;
 		OutPosture = Posture;
 		return true;
@@ -808,19 +1003,31 @@ TOptional<FVector> APDRaiderTerritoryController::FindBoundaryCover(const APDRaid
 	Objects.AddObjectTypesToQuery(ECC_WorldDynamic);
 	GetWorld()->OverlapMultiByObjectType(Overlaps, Feet, FQuat::Identity, Objects,
 		FCollisionShape::MakeSphere(T.CoverSearchRadius), FCollisionQueryParams(SCENE_QUERY_STAT(RaiderCoverObstacles), false, &Raider));
-	const float CrouchTop = Raider.GetCoverHalfHeight(EPDAICoverPosture::Crouching) * 1.8f;
-	TSet<const UPrimitiveComponent*> Seen;
+	const float CrouchTop = Raider.GetCoverHalfHeight(EPDAICoverPosture::Crouching) * T.HeadHeightRatio;
+	TSet<TPair<const UPrimitiveComponent*, int32>> Seen;
 	TArray<FVector> Candidates;
 	for (const FOverlapResult& Overlap : Overlaps)
 	{
 		const UPrimitiveComponent* Obstacle = Overlap.GetComponent();
-		if (!Obstacle || Seen.Contains(Obstacle) || Obstacle->GetCollisionResponseToChannel(PDCollisionChannel::Weapon) != ECR_Block) continue;
-		Seen.Add(Obstacle);
-		const FVector Origin = Obstacle->Bounds.Origin;
-		const FVector Extent = Obstacle->Bounds.BoxExtent;
+		if (!Obstacle || Obstacle->GetCollisionResponseToChannel(PDCollisionChannel::Weapon) != ECR_Block) continue;
+		// Instanced meshes (crates, walls placed as instances) are one component: use each instance's own bounds.
+		const UInstancedStaticMeshComponent* Instances = Cast<UInstancedStaticMeshComponent>(Obstacle);
+		const int32 Item = Instances && Overlap.ItemIndex != INDEX_NONE ? Overlap.ItemIndex : INDEX_NONE;
+		const TPair<const UPrimitiveComponent*, int32> Key(Obstacle, Item);
+		if (Seen.Contains(Key)) continue;
+		Seen.Add(Key);
+		FVector Origin = Obstacle->Bounds.Origin;
+		FVector Extent = Obstacle->Bounds.BoxExtent;
+		FTransform InstanceTransform;
+		if (Item != INDEX_NONE && Instances->GetStaticMesh() && Instances->GetInstanceTransform(Item, InstanceTransform, true))
+		{
+			const FBox Box = Instances->GetStaticMesh()->GetBoundingBox().TransformBy(InstanceTransform);
+			Origin = Box.GetCenter();
+			Extent = Box.GetExtent();
+		}
 		// Skip the ground, very large pieces, and anything too low to hide behind or above head height.
-		if (Extent.X > 1500.0f || Extent.Y > 1500.0f || Origin.Z + Extent.Z < Feet.Z + CrouchTop ||
-			Origin.Z - Extent.Z > Feet.Z + 100.0f || !Zone.ContainsLocation(Origin, T.CoverEdgeMargin + CapsuleRadius)) continue;
+		if (Extent.X > T.MaxObstacleExtent || Extent.Y > T.MaxObstacleExtent || Origin.Z + Extent.Z < Feet.Z + CrouchTop ||
+			Origin.Z - Extent.Z > Feet.Z + T.MaxObstacleBottomHeight || !Zone.ContainsLocation(Origin, T.CoverEdgeMargin + CapsuleRadius)) continue;
 		const FVector Away = (Origin - Threat).GetSafeNormal2D();
 		if (Away.IsNearlyZero()) continue;
 		const FVector Side(-Away.Y, Away.X, 0.0f);
@@ -836,8 +1043,7 @@ TOptional<FVector> APDRaiderTerritoryController::FindBoundaryCover(const APDRaid
 		}
 	}
 	Candidates.Sort([&Feet](const FVector& A, const FVector& B) { return FVector::DistSquared2D(A, Feet) < FVector::DistSquared2D(B, Feet); });
-	constexpr int32 MaxObstacleCandidates = 24;
-	for (int32 Index = 0; Index < FMath::Min(Candidates.Num(), MaxObstacleCandidates); ++Index)
+	for (int32 Index = 0; Index < FMath::Min(Candidates.Num(), T.MaxCoverCandidates); ++Index)
 	{
 		if (FindReachableCover(Candidates[Index], Goal)) return Goal;
 	}
@@ -869,18 +1075,18 @@ void APDRaiderTerritoryController::UpdateBoundaryRetreat(const APDRaiderZone& Zo
 	SetFocalPoint(Attacker.GetActorLocation());
 	// Fall back and hold while watching the shooter, instead of standing sideways.
 	SetRetreatFacing(true);
+	FVector ThreatEye;
+	FRotator ThreatView;
+	PDViewPoint::GetActorViewPoint(Attacker, ThreatEye, ThreatView);
 	if (!BoundaryRetreatGoal.IsSet() || Now >= NextBoundaryCoverCheck)
 	{
 		const FVector Feet = Raider.GetNavAgentLocation();
-		FVector ThreatEye;
-		FRotator ThreatView;
-		PDViewPoint::GetActorViewPoint(Attacker, ThreatEye, ThreatView);
 		const FVector Threat = Attacker.GetActorLocation();
 		const bool bThreatMoved = FVector::DistSquared(LastCoverThreatLocation, Threat) > FMath::Square(T.CoverRecheckDistance);
 		const FVector PreviousGoal = BoundaryRetreatGoal.Get(Feet);
 		const FVector CheckAt = FVector::DistSquared2D(PreviousGoal, Feet) <= FMath::Square(T.RetreatArrivalRadius) ? Feet : PreviousGoal;
 		if (!bRetreatGoalProvidesCover || !BoundaryRetreatGoal.IsSet() || bThreatMoved ||
-			!IsHiddenAt(Raider, Attacker, CheckAt, ThreatEye, Raider.GetCoverHalfHeight(BoundaryRetreatPosture)))
+			!IsHiddenAt(Raider, Attacker, CheckAt, ThreatEye, Raider.GetCoverHalfHeight(BoundaryRetreatPosture), T.HeadHeightRatio))
 		{
 			LastCoverThreatLocation = Threat;
 			BoundaryRetreatPosture = EPDAICoverPosture::Standing;
@@ -906,16 +1112,28 @@ void APDRaiderTerritoryController::UpdateBoundaryRetreat(const APDRaiderZone& Zo
 	// Path following can stop a little short of the spot (obstacle edge, nav projection); once it stopped nearby, it arrived.
 	const double GoalDistanceSquared = FVector::DistSquared2D(BoundaryRetreatGoal.GetValue(), Raider.GetActorLocation());
 	const bool bArrived = GoalDistanceSquared <= FMath::Square(T.RetreatArrivalRadius) ||
-		(GetMoveStatus() != EPathFollowingStatus::Moving && GoalDistanceSquared <= FMath::Square(T.RetreatArrivalRadius + 60.0f));
-	if (Now < BoundaryRetreatUntil && !bArrived)
+		(GetMoveStatus() != EPathFollowingStatus::Moving && GoalDistanceSquared <= FMath::Square(T.RetreatArrivalRadius + T.RetreatStopSlack));
+	if (!bArrived)
 	{
-		// Run there standing, then take the cover posture.
 		StandUpFromCover(Raider);
-		MoveWithinTerritory(BoundaryRetreatGoal.GetValue(), T.RetreatArrivalRadius);
+		if (Now < BoundaryRetreatUntil)
+		{
+			// Run there standing, then take the cover posture.
+			MoveWithinTerritory(BoundaryRetreatGoal.GetValue(), T.RetreatArrivalRadius);
+			return;
+		}
+		// Ran out of time short of the spot (blocked, pushed away): do not crouch in the open, look for cover again from here.
+		StopMovement();
+		BoundaryRetreatGoal.Reset();
+		NextBoundaryCoverCheck = 0.0;
+		if (BoundaryGuardUntil <= 0.0) BoundaryGuardUntil = Now + T.BoundaryGuardSeconds;
 		return;
 	}
 	StopMovement();
-	if (bRetreatGoalProvidesCover && BoundaryRetreatPosture == EPDAICoverPosture::Crouching && !bCoverCrouched)
+	// Crouch only where crouching really hides the boss now (the spot it reached, not the one it aimed for).
+	if (bRetreatGoalProvidesCover && BoundaryRetreatPosture == EPDAICoverPosture::Crouching && !bCoverCrouched &&
+		IsHiddenAt(Raider, Attacker, Raider.GetNavAgentLocation(), ThreatEye,
+			Raider.GetCoverHalfHeight(EPDAICoverPosture::Crouching), T.HeadHeightRatio))
 	{
 		Raider.RequestCoverPosture(EPDAICoverPosture::Crouching);
 		bCoverCrouched = true;
@@ -928,6 +1146,7 @@ void APDRaiderTerritoryController::EndBoundaryGuard(APDRangedEnemy& Raider, bool
 {
 	const FPDRaiderTerritoryStats& T = GetTerritoryStats();
 	SetRetreatFacing(false);
+	SetGuardSight(false);
 	StandUpFromCover(Raider);
 	BoundaryAttacker.Reset();
 	BoundaryFlameGoal.Reset();

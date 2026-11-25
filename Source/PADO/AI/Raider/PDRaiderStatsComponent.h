@@ -25,6 +25,9 @@ public:
 	/** Puts the tattoo materials on the face slots. Returns the number of slots changed. */
 	static int32 ApplyFaceTattoo(USkeletalMeshComponent& Face, const FPDRaiderFaceTattoo& Tattoo);
 
+	/** True for a damage effect (Damage attribute modifier or the shared damage calculation) whose instigator is a raider. */
+	static bool IsDamageFromRaider(const struct FGameplayEffectSpec& Spec);
+
 	int32 GetFaceTattoo() const { return FaceTattoo; }
 
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
@@ -53,4 +56,5 @@ private:
 	int32 FaceTattoo = INDEX_NONE;
 
 	FPDStartingPartyHealth PartyHealth;
+	FDelegateHandle AllyDamageQueryHandle;
 };
