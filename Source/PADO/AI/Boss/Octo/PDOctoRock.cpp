@@ -265,6 +265,8 @@ void APDOctoRock::ApplyState(const FPDOctoRockState& PreviousState)
 		Mesh->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
 		if (bFresh) PDOctoFX::SpawnAtLocation(this, Config.RockThrowFX.System, State.Location, Facing, Config.RockThrowFX.Scale);
 		TrailFX = PDOctoFX::SpawnAttached(Config.RockTrailFX.System, Root, NAME_None, Config.RockTrailFX.Scale);
+		// 메시만 무작위 축으로 돈다(기기마다 다른 축, 복제 없음). 꽂히면 메시 자세를 되돌린다.
+		SpinAxis = FMath::VRand();
 		SetActorTickEnabled(true);
 		return;
 	case EPDOctoRockPhase::Embedded:
@@ -307,6 +309,11 @@ void APDOctoRock::Tick(const float DeltaSeconds)
 		return;
 	}
 	if (State.Phase != EPDOctoRockPhase::Flying) return;
+	// 외형 회전(연출). 데디케이티드 서버는 그리지 않으므로 돌리지 않는다.
+	if (GetNetMode() != NM_DedicatedServer && GetConfig().RockSpinDegreesPerSecond > 0.0f)
+	{
+		Mesh->AddLocalRotation(FQuat(SpinAxis, FMath::DegreesToRadians(GetConfig().RockSpinDegreesPerSecond * DeltaSeconds)));
+	}
 	if (HasAuthority())
 	{
 		UpdateFlightServer(DeltaSeconds);

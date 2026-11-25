@@ -116,6 +116,13 @@ public:
 	AActor* GetMoveGoalActor() const { return MoveGoalActor.Get(); }
 	/** 자기 이동 요청을 멈춘다. */
 	void StopOwnMove();
+	/**
+	 * 표적 없이 이동하는 상태(대기·수색·귀환)에서 true: 몸이 이동 방향을 본다(컨트롤러 회전 대신 이동 방향 회전).
+	 * 표적을 주시하는 상태(추격)에서 false로 원래 설정을 되돌린다. 여러 번 불러도 한 번만 바꾼다.
+	 */
+	void SetFaceMoveDirection(bool bEnable);
+	/** 대기 중 돌아다닐 지점: 보스 구역 안의 NavMesh로 갈 수 있는 무작위 지점(지금 위치에서 IdleWanderMinDistance 이상). 없으면 false. */
+	bool FindIdleWanderPoint(FVector& OutPoint) const;
 	/** 수평 반경 안이고 높이 차가 옥토 캡슐 반 높이 이내다(다른 층 제외). */
 	bool IsSameFloorNear(const FVector& Location, const FVector& Goal, float Radius) const;
 
@@ -190,6 +197,10 @@ private:
 	double TargetChosenTime = 0.0;
 	EPDOctoAttackType SelectedAttack = EPDOctoAttackType::None;
 
+	bool bFacingMoveDirection = false;
+	bool bSavedUseControllerRotationYaw = true;
+	bool bSavedOrientRotationToMovement = false;
+	bool bSavedUseControllerDesiredRotation = false;
 	FAIRequestID ActiveMoveRequestID = FAIRequestID::InvalidRequest;
 	bool bMoveEnded = true;
 	bool bMoveReachedGoal = false;

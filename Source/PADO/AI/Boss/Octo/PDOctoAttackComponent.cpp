@@ -12,10 +12,12 @@
 #include "Animation/AnimSequenceBase.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "DrawDebugHelpers.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/PlayerController.h"
+#include "HAL/IConsoleManager.h"
 #include "Net/UnrealNetwork.h"
 #include "PDOctoFX.h"
 #include "TimerManager.h"
@@ -167,8 +169,16 @@ void UPDOctoAttackComponent::AdvancePhase()
 	if (State.Phase == EPDOctoAttackPhase::Windup && !State.bLocked) LockTarget();
 	if (State.Type == EPDOctoAttackType::Charge)
 	{
-		// 돌진: 전조가 끝나면 굴러가기 시작한다. 끝은 이동 갱신이 정한다(EndCharge).
-		if (State.Phase == EPDOctoAttackPhase::Windup) BeginChargeMove();
+		// 돌진: 전조가 끝나면 제자리 회전 가속, 그것이 끝나면 굴러가기 시작한다. 끝은 이동 갱신이 정한다(EndCharge).
+		if (State.Phase == EPDOctoAttackPhase::Windup)
+		{
+			if (GetConfig().ChargeSpinUpSeconds > 0.0f) BeginChargeSpinUp();
+			else BeginChargeMove();
+		}
+		else if (State.Phase == EPDOctoAttackPhase::Execute && State.Step == 0 && !bCharging)
+		{
+			BeginChargeMove();
+		}
 		return;
 	}
 	if (State.Type == EPDOctoAttackType::Leap)
@@ -181,6 +191,12 @@ void UPDOctoAttackComponent::AdvancePhase()
 	{
 		// 투척: 내려찍기 → 돌 솟음 → 돌마다 집기·조준·던진 뒤 → 회복.
 		AdvanceThrow();
+		return;
+	}
+	if (State.Type == EPDOctoAttackType::Transform)
+	{
+		// 변신: 변신 시간이 끝나면 끝난다(무적 해제·2페이즈 전환은 페이즈 컴포넌트가 한다).
+		Finish(EPDOctoAttackResult::Completed);
 		return;
 	}
 
@@ -342,6 +358,15 @@ int32 UPDOctoAttackComponent::ApplyMeleeStrike(const int32 StrikeIndex)
 	const bool bFinisher = StrikeIndex >= MeleeStrikeCount - 1;
 	const FPDOctoStrikeEffect& Effect = bFinisher ? Config.MeleeFinisherStrike.Effect : Config.MeleeNormalStrike.Effect;
 	const FVector StrikeOrigin = bFinisher ? GetFinisherCenter() : Octo->GetActorLocation();
+	if (IsStrikeDebugEnabled())
+	{
+		// 그리는 범위는 옥토 발 높이. 일반 타격 거리는 캡슐 표면부터 잰다(대상 반경은 그리지 않는다).
+		const float FootZ = Octo->GetActorLocation().Z - Octo->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+		const FVector Direction(GetStrikeDirection());
+		if (bFinisher) DrawStrikeArea(FVector(StrikeOrigin.X, StrikeOrigin.Y, FootZ), Direction, Config.MeleeFinisherStrike.Radius, 360.0f);
+		else DrawStrikeArea(FVector(StrikeOrigin.X, StrikeOrigin.Y, FootZ), Direction,
+			Octo->GetCapsuleComponent()->GetScaledCapsuleRadius() + Config.MeleeNormalStrike.Reach, Config.MeleeNormalStrike.AngleDegrees);
+	}
 	int32 Hits = 0;
 	// 플레이어 몸만 맞는다(최대 4명, 액터 전체 순회 없음). 기절자도 범위 안이면 피해를 받고, 넉백은 공용 넉백이 거부한다(D06).
 	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
@@ -434,6 +459,50 @@ bool UPDOctoAttackComponent::IsInFinisherArea(const AActor& Candidate, const FVe
 	return FVector::Dist2D(Center, Candidate.GetActorLocation()) <= Config.MeleeFinisherStrike.Radius + CandidateRadius
 		&& OverlapsVertically(Candidate, Config.MeleeHeightTolerance)
 		&& HasClearLine(Center, Candidate);
+}
+
+namespace PDOctoStrikeDebug
+{
+	static TAutoConsoleVariable<int32> CVarDebugStrikes(
+		TEXT("PADO.Octo.DebugStrikes"), 0,
+		TEXT("1: draw Octo strike areas (melee sector, finisher circle, charge sweep, leap landing, rock impact) on the server world for 2 seconds."),
+		ECVF_Cheat);
+	constexpr float DrawSeconds = 2.0f;
+	constexpr int32 ArcSegments = 24;
+	/** 바닥과 겹쳐 묻히지 않게 조금 띄운다. */
+	constexpr float FloorLift = 5.0f;
+}
+
+bool UPDOctoAttackComponent::IsStrikeDebugEnabled()
+{
+#if ENABLE_DRAW_DEBUG
+	return PDOctoStrikeDebug::CVarDebugStrikes.GetValueOnGameThread() > 0;
+#else
+	return false;
+#endif
+}
+
+void UPDOctoAttackComponent::DrawStrikeArea(const FVector& Center, const FVector& Direction, const float Radius, const float AngleDegrees) const
+{
+#if ENABLE_DRAW_DEBUG
+	const UWorld* World = GetWorld();
+	if (!World || Radius <= 0.0f) return;
+	const FVector Origin = Center + FVector(0.0f, 0.0f, PDOctoStrikeDebug::FloorLift);
+	const FVector Forward = Direction.GetSafeNormal2D().IsNearlyZero() ? FVector::ForwardVector : Direction.GetSafeNormal2D();
+	const float Angle = FMath::Clamp(AngleDegrees, 0.0f, 360.0f);
+	const bool bCircle = Angle >= 360.0f;
+	const float StartYaw = bCircle ? 0.0f : -Angle * 0.5f;
+	FVector Previous = Origin + Forward.RotateAngleAxis(StartYaw, FVector::UpVector) * Radius;
+	if (!bCircle) DrawDebugLine(World, Origin, Previous, FColor::Red, false, PDOctoStrikeDebug::DrawSeconds, 0, 3.0f);
+	for (int32 Index = 1; Index <= PDOctoStrikeDebug::ArcSegments; ++Index)
+	{
+		const float Yaw = StartYaw + Angle * Index / PDOctoStrikeDebug::ArcSegments;
+		const FVector Next = Origin + Forward.RotateAngleAxis(Yaw, FVector::UpVector) * Radius;
+		DrawDebugLine(World, Previous, Next, FColor::Red, false, PDOctoStrikeDebug::DrawSeconds, 0, 3.0f);
+		Previous = Next;
+	}
+	if (!bCircle) DrawDebugLine(World, Origin, Previous, FColor::Red, false, PDOctoStrikeDebug::DrawSeconds, 0, 3.0f);
+#endif
 }
 
 bool UPDOctoAttackComponent::IsEligibleTarget(const AActor* Target) const
@@ -592,6 +661,12 @@ void UPDOctoAttackComponent::PresentState(const FPDOctoAttackState& PreviousStat
 	{
 		// 착지 FX는 동작이 없어도 띄운다.
 		PresentLeap(FMath::Max(0.0f, GetServerTime() - State.PhaseStartServerTime));
+		return;
+	}
+	if (State.Type == EPDOctoAttackType::Transform)
+	{
+		// 변신 시작 FX는 동작이 없어도 띄운다.
+		PresentTransform(FMath::Max(0.0f, GetServerTime() - State.PhaseStartServerTime));
 		return;
 	}
 	switch (State.Phase)

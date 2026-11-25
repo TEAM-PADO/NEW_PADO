@@ -4,8 +4,10 @@
 #include "PDOctoAIController.h"
 #include "PDOctoAttackComponent.h"
 #include "PDOctoConfigData.h"
+#include "PDOctoPhaseComponent.h"
 #include "PADO/AI/Components/PDAISearchSweepComponent.h"
 #include "PADO/AI/Components/PDAITargetSensingComponent.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "StateTreeExecutionContext.h"
 
 namespace PDOctoStateTree
@@ -56,22 +58,103 @@ namespace PDOctoStateTree
 // ---------------------------------------------------------------------------
 // Idle
 
+
+namespace PDOctoIdle
+{
+	/** 대기 동작이 있으면 하나를 무작위로 골라 끝까지 재생한다. 재생하면 true. */
+	bool StartMotion(APDOctoAIController& Controller, FPDOctoIdleTaskData& Data)
+	{
+		APDOcto* Octo = Controller.GetOcto();
+		const int32 Count = Octo ? Octo->GetConfig().IdleMotions.Num() : 0;
+		if (Count <= 0) return false;
+		const float Length = Octo->PlayIdleMotion(FMath::RandRange(0, Count - 1));
+		if (Length <= 0.0f) return false;
+		Data.MotionEndTime = Data.TaskTime + Length;
+		return true;
+	}
+}
+
 void FPDOctoIdleTask::Begin(APDOctoAIController& Controller, FInstanceDataType& Data)
 {
 	Data = FInstanceDataType();
 	Controller.ClearTarget();
+	Controller.SetFaceMoveDirection(true);
+	// 대기 중에는 느린 걸음으로 돌아다닌다. 나갈 때 들어오기 전 속도로 되돌린다.
+	if (UCharacterMovementComponent* Movement = Controller.GetOcto()->GetCharacterMovement())
+	{
+		Data.SavedWalkSpeed = Movement->MaxWalkSpeed;
+		Movement->MaxWalkSpeed = Controller.GetConfig().IdleWanderSpeed;
+	}
+	// 처음에는 그 자리에서 대기 동작부터 한다.
+	PDOctoIdle::StartMotion(Controller, Data);
 }
 
 EStateTreeRunStatus FPDOctoIdleTask::Step(APDOctoAIController& Controller, FInstanceDataType& Data, const float StepSeconds)
 {
+	Data.TaskTime += StepSeconds;
 	// 레이드 초기화 전이면 단서를 남겨 두지 않는다(초기화 뒤 오래된 피격으로 교전하지 않는다).
 	if (!Controller.CanEngage())
 	{
 		Controller.ClearEngageClues();
+	}
+	else if (AActor* Found = Controller.FindEngageTarget(StepSeconds); Found && Controller.Engage(Found))
+	{
+		// 교전 시작: Octo Has Target 조건이 추격으로 보낸다(나갈 때 동작·이동·속도를 정리한다).
 		return EStateTreeRunStatus::Running;
 	}
-	if (AActor* Found = Controller.FindEngageTarget(StepSeconds)) Controller.Engage(Found);
+
+	// 대기 동작 재생 중: 끝날 때까지 기다린다.
+	if (Data.MotionEndTime >= 0.0f)
+	{
+		if (Data.TaskTime < Data.MotionEndTime) return EStateTreeRunStatus::Running;
+		Data.MotionEndTime = -1.0f;
+		Controller.GetOcto()->StopIdleMotion();
+	}
+	// 돌아다니는 중: 도착·실패로 끝나면 그 자리에서 대기 동작. 실패면 잠시 뒤 다시 찾는다.
+	if (Data.bMoving)
+	{
+		if (!Controller.IsMoveEnded()) return EStateTreeRunStatus::Running;
+		Data.bMoving = false;
+		if (!Controller.DidMoveReachGoal()) Data.NextMoveTime = Data.TaskTime + Controller.GetConfig().IdleWanderRetrySeconds;
+		PDOctoIdle::StartMotion(Controller, Data);
+		return EStateTreeRunStatus::Running;
+	}
+	if (Data.TaskTime < Data.NextMoveTime) return EStateTreeRunStatus::Running;
+
+	// 다음 지점으로 간다. 지점이 없거나 바로 실패하면 대기 동작을 하고 잠시 뒤 다시 찾는다.
+	FVector Point;
+	if (Controller.FindIdleWanderPoint(Point))
+	{
+		Controller.MoveToGoal(Point, Controller.GetConfig().IdleWanderAcceptanceRadius);
+		Data.bMoving = !Controller.IsMoveEnded();
+		if (Data.bMoving) return EStateTreeRunStatus::Running;
+	}
+	Data.NextMoveTime = Data.TaskTime + Controller.GetConfig().IdleWanderRetrySeconds;
+	PDOctoIdle::StartMotion(Controller, Data);
 	return EStateTreeRunStatus::Running;
+}
+
+void FPDOctoIdleTask::End(APDOctoAIController& Controller, FInstanceDataType& Data)
+{
+	APDOcto* Octo = Controller.GetOcto();
+	if (!Octo) return;
+	Octo->StopIdleMotion();
+	if (Data.bMoving) Controller.StopOwnMove();
+	Data.bMoving = false;
+	Data.MotionEndTime = -1.0f;
+	if (UCharacterMovementComponent* Movement = Octo->GetCharacterMovement(); Movement && Data.SavedWalkSpeed >= 0.0f)
+	{
+		Movement->MaxWalkSpeed = Data.SavedWalkSpeed;
+	}
+	Data.SavedWalkSpeed = -1.0f;
+}
+
+void FPDOctoIdleTask::ExitState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
+{
+	if (APDOctoAIController* Controller = Cast<APDOctoAIController>(Context.GetOwner()); Controller && Controller->GetOcto())
+	{
+		End(*Controller, Context.GetInstanceData(*this));
+	}
 }
 
 EStateTreeRunStatus FPDOctoIdleTask::EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
@@ -101,6 +184,8 @@ EStateTreeRunStatus FPDOctoIdleTask::Tick(FStateTreeExecutionContext& Context, c
 void FPDOctoChaseTask::Begin(APDOctoAIController& Controller, FInstanceDataType& Data)
 {
 	Data = FInstanceDataType();
+	// 추격은 표적을 주시한다(컨트롤러 회전). 대기·수색·귀환의 이동 방향 회전을 되돌린다.
+	Controller.SetFaceMoveDirection(false);
 	Controller.ClearSelectedAttack();
 }
 
@@ -178,6 +263,7 @@ void FPDOctoSearchTask::Begin(APDOctoAIController& Controller, FInstanceDataType
 {
 	Data = FInstanceDataType();
 	Controller.ClearTarget();
+	Controller.SetFaceMoveDirection(true);
 	const UPDAITargetSensingComponent* Sensing = Controller.GetTargetSensing();
 	if (Sensing->HasLastSeenLocation())
 	{
@@ -259,6 +345,7 @@ void FPDOctoReturnTask::Begin(APDOctoAIController& Controller, FInstanceDataType
 {
 	Data = FInstanceDataType();
 	Controller.ClearTarget();
+	Controller.SetFaceMoveDirection(true);
 	Controller.GetTargetSensing()->ClearLastSeen();
 	APDOcto* Octo = Controller.GetOcto();
 	Octo->SetEncounterPhase(EPDBossEncounterPhase::Returning);
@@ -281,8 +368,12 @@ EStateTreeRunStatus FPDOctoReturnTask::Step(APDOctoAIController& Controller, FIn
 		Controller.StopOwnMove();
 		Octo->SetActorRotation(Octo->GetHomeRotation());
 		Controller.SetControlRotation(Octo->GetHomeRotation());
-		// 기반의 귀환 초기화: HP 회복(bRestoreHealthOnReturn), 피해 참여 초기화, 대기 단계. 옥토 전용 상태 초기화는 이후 단계에서 더한다.
-		Octo->ResetEncounterAtHome();
+		// 기반의 귀환 초기화: HP 회복(bRestoreHealthOnReturn), 피해 참여 초기화, 대기 단계.
+		// 성공하면 옥토 전용 페이즈(변신 예약·이력·크기·배율)도 1페이즈로 되돌린다(D13).
+		if (Octo->ResetEncounterAtHome())
+		{
+			if (UPDOctoPhaseComponent* Phase = Octo->GetPhaseComponent()) Phase->ResetPhase();
+		}
 		Controller.ClearEngageClues();
 		return EStateTreeRunStatus::Succeeded;
 	}
@@ -574,4 +665,69 @@ bool FPDOctoSelectedAttackCondition::TestCondition(FStateTreeExecutionContext& C
 {
 	const APDOctoAIController* Controller = Cast<APDOctoAIController>(Context.GetOwner());
 	return Controller && Test(*Controller, AttackType);
+}
+
+// ---------------------------------------------------------------------------
+// Transform
+
+bool FPDOctoTransformTask::Begin(APDOctoAIController& Controller)
+{
+	// 추격 이동을 멈추고 변신을 시작한다(남은 돌 정리·무적·성장은 페이즈 컴포넌트가 맡는다).
+	Controller.StopOwnMove();
+	Controller.ClearSelectedAttack();
+	UPDOctoPhaseComponent* Phase = Controller.GetOcto()->GetPhaseComponent();
+	return Phase && Phase->BeginTransform();
+}
+
+EStateTreeRunStatus FPDOctoTransformTask::Step(const APDOctoAIController& Controller)
+{
+	UPDOctoPhaseComponent* Phase = Controller.GetOcto() ? Controller.GetOcto()->GetPhaseComponent() : nullptr;
+	if (!Phase) return EStateTreeRunStatus::Failed;
+	// 변신 시간이 끝나면 2페이즈(무적 해제), 그 뒤 재개 대기가 끝나면 추격으로 돌아간다.
+	if (!Phase->TryCompleteTransform()) return EStateTreeRunStatus::Running;
+	return Phase->IsResumeWaitOver() ? EStateTreeRunStatus::Succeeded : EStateTreeRunStatus::Running;
+}
+
+void FPDOctoTransformTask::End(const APDOctoAIController& Controller)
+{
+	// 변신 중에 상태를 떠나면(정지 등) 2페이즈 크기로 바로 끝내고 무적을 푼다. 끝난 변신에는 아무것도 하지 않는다.
+	if (UPDOctoPhaseComponent* Phase = Controller.GetOcto() ? Controller.GetOcto()->GetPhaseComponent() : nullptr)
+	{
+		Phase->StopTransform();
+	}
+}
+
+EStateTreeRunStatus FPDOctoTransformTask::EnterState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
+{
+	APDOctoAIController* Controller = PDOctoStateTree::GetActiveController(Context);
+	if (!Controller) return Cast<APDOctoAIController>(Context.GetOwner()) ? EStateTreeRunStatus::Running : EStateTreeRunStatus::Failed;
+	return Begin(*Controller) ? EStateTreeRunStatus::Running : EStateTreeRunStatus::Failed;
+}
+
+EStateTreeRunStatus FPDOctoTransformTask::Tick(FStateTreeExecutionContext& Context, const float DeltaTime) const
+{
+	const APDOctoAIController* Controller = PDOctoStateTree::GetActiveController(Context);
+	return Controller ? Step(*Controller) : EStateTreeRunStatus::Running;
+}
+
+void FPDOctoTransformTask::ExitState(FStateTreeExecutionContext& Context, const FStateTreeTransitionResult& Transition) const
+{
+	if (const APDOctoAIController* Controller = Cast<APDOctoAIController>(Context.GetOwner()); Controller && Controller->GetOcto())
+	{
+		End(*Controller);
+	}
+}
+
+bool FPDOctoTransformReadyCondition::Test(const APDOctoAIController& Controller)
+{
+	const APDOcto* Octo = Controller.GetOcto();
+	const UPDOctoPhaseComponent* Phase = Octo ? Octo->GetPhaseComponent() : nullptr;
+	const UPDOctoAttackComponent* Attack = Octo ? Octo->GetAttack() : nullptr;
+	return Phase && Attack && !Controller.IsStopped() && Phase->IsTransformPending() && !Attack->IsAttacking();
+}
+
+bool FPDOctoTransformReadyCondition::TestCondition(FStateTreeExecutionContext& Context) const
+{
+	const APDOctoAIController* Controller = Cast<APDOctoAIController>(Context.GetOwner());
+	return Controller && Test(*Controller);
 }

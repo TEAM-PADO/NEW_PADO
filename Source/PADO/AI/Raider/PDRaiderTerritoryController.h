@@ -6,6 +6,7 @@
 
 class APDRaiderZone;
 class APDRangedEnemy;
+class UPDRaiderStatsData;
 struct FPDRaiderTerritoryStats;
 
 UCLASS()
@@ -23,8 +24,8 @@ public:
 	APawn* GetBoundaryAttacker() const { return BoundaryAttacker.Get(); }
 	/** Ends a reaction run and restores the normal move speed (before the base move speed is changed elsewhere). */
 	void StopReactionRun();
-	/** True the first time it is asked during a boundary guard against Shooter (the boss shouts for backup once per guard).
-	 *  Always true when not guarding against Shooter, leaving only the shout cooldown. */
+	/** True the first time it is asked during a boundary guard (the boss shouts for backup once per guard, whoever shoots).
+	 *  Always true when not guarding, leaving only the shout cooldown. */
 	bool ClaimBackupShout(const APawn& Shooter);
 
 protected:
@@ -56,7 +57,15 @@ private:
 	void UpdateReactionRun();
 	void UpdateTerritory();
 	void UpdatePursuit();
+	/** The chase cannot reach Shooter: hand back to normal combat and do not chase that shooter for a while. */
+	void BlockPursuit(APawn& Shooter, double Now);
 	void FinishPursuit();
+	/** A visible hostile inside the zone that is closer than Attacker, without changing the current target. */
+	AActor* FindCloserVisibleInZone(const APDRaiderZone& Zone, const APDRangedEnemy& Raider, const APawn& Attacker) const;
+	/** Forgets ally alerts and hit directions that point outside the zone (they would only lead to failed moves). */
+	void TrimOutsideInvestigation(const APDRaiderZone& Zone);
+	/** Widens the sight while guarding the boundary (see GuardSightRadius) and restores it afterwards. */
+	void SetGuardSight(bool bOn);
 	void PauseForTerritoryMove();
 	void UpdateBoundaryGuard(const APDRaiderZone& Zone, APDRangedEnemy& Raider, double Now);
 	void UpdateBoundaryRetreat(const APDRaiderZone& Zone, APDRangedEnemy& Raider, const APawn& Attacker, double Now);
@@ -69,9 +78,21 @@ private:
 		const APawn& Attacker, const FVector& Edge, const FVector& MuzzleOffset, double RangeSquared) const;
 	bool UpdateHomeReturn(const APDRaiderZone& Zone, const APDRangedEnemy& Raider, double Now);
 	void EndBoundaryGuard(APDRangedEnemy& Raider, bool bReturn);
-	void MoveWithinTerritory(const FVector& Goal, float AcceptanceRadius = 55.0f);
+	/** AcceptanceRadius below 0 = the boundary arrival radius from the stats. */
+	void MoveWithinTerritory(const FVector& Goal, float AcceptanceRadius = -1.0f);
 
 	mutable TWeakObjectPtr<APDRaiderZone> ZoneCache;
+	mutable TWeakObjectPtr<const UPDRaiderStatsData> StatsCache;
+	mutable bool bStatsCached = false;
+	TWeakObjectPtr<APawn> PursuitBlockedTarget;
+	double PursuitBlockedUntil = 0.0;
+	FVector LastPursuitProgress = FVector::ZeroVector;
+	double LastPursuitProgressTime = 0.0;
+	/** Last hit or nearby impact from the boundary attacker (another shooter may take over once it has been quiet). */
+	double LastBoundaryAttackTime = 0.0;
+	bool bGuardSight = false;
+	float SavedSightRadius = 0.0f;
+	float SavedLoseSightRadius = 0.0f;
 	FTimerHandle TerritoryTimer;
 	TWeakObjectPtr<APawn> PursuitTarget;
 	double PursuitUntil = 0.0;

@@ -12,8 +12,18 @@ class PADO_API UPDRaiderGripComponent : public USceneComponent
 
 public:
 	bool GetLeftPalmInRightHand(const USkeletalMeshComponent& Body, FTransform& OutTarget) const;
+	const FVector& GetCrouchedGripOffset() const { return CrouchedGripOffset; }
+	float GetPostureBlendSpeed() const { return PostureBlendSpeed; }
 
 private:
+	/** The retargeted crouch drops the chest while Body stays in the same local frame: move the right hand by this (Body space). */
+	UPROPERTY(EditAnywhere, Category="Weapon Grip")
+	FVector CrouchedGripOffset = FVector(0.0, -3.0, -52.0);
+
+	/** How fast the hand follows a stand/crouch change (0 = jump at once). */
+	UPROPERTY(EditAnywhere, Category="Weapon Grip", meta=(ClampMin="0"))
+	float PostureBlendSpeed = 15.0f;
+
 	UPROPERTY(EditAnywhere, Category="Weapon Grip")
 	FComponentReference Weapon;
 
