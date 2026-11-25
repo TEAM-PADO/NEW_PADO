@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "AI/PDStartingPartyHealth.h"
 #include "AI/Zombie/PDZombie.h"
 #include "PDZombieElite.generated.h"
 
@@ -76,6 +77,10 @@ protected:
     virtual void BeginPlay() override;
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
+    virtual float GetStatsHealthMultiplier() const override { return PartyHealth.GetMultiplier(); }
+
+    UPROPERTY(EditDefaultsOnly, Category="PADO|Zombie|Elite|Health", meta=(DisplayName="Starting Party Health Multipliers"))
+    FPDPartyHealthMultipliers PartyHealthMultipliers;
 
     // ── Throw ──
     UPROPERTY(EditDefaultsOnly, Category="PADO|Zombie|Elite") TObjectPtr<UAnimSequence> PickupAnimation;
@@ -234,6 +239,7 @@ protected:
      *  long (it moved on without releasing it) the zombie lets go by itself; a carry itself has no time limit here. */
     UPROPERTY(EditDefaultsOnly, Category="PADO|Zombie|Elite|Thrown", meta=(ClampMin="0.1", Units="s")) float HeldHeartbeatTimeoutSeconds = 1.0f;
 private:
+    void PreserveRagdollJointLengths();
     UPROPERTY(ReplicatedUsing=OnRep_Phase) EPDZombieElitePhase Phase = EPDZombieElitePhase::Idle;
     UPROPERTY(Replicated) TObjectPtr<APDZombie> HeldZombie;
     UPROPERTY(Replicated) float PhaseStartTime = 0.0f;
@@ -307,6 +313,7 @@ private:
     TWeakObjectPtr<AActor> ThrowTarget;
     TWeakObjectPtr<AActor> LastElevatedTarget;
     TWeakObjectPtr<UPDZombieThrownComponent> Payload;
+    FPDStartingPartyHealth PartyHealth;
     FTimerHandle AbilityTimer;
     float NextThrowAt = 0.0f;
     float NextSeekAt = 0.0f;

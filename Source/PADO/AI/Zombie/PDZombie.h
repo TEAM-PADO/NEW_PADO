@@ -161,6 +161,7 @@ public:
 	FPDZombieDiedSignature OnZombieDied;
 
 protected:
+	virtual float GetStatsHealthMultiplier() const { return 1.0f; }
 #if WITH_DEV_AUTOMATION_TESTS
 	friend class FPDZombieAttackTest;
 	friend class FPDZombieDecisionTest;

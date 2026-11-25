@@ -3,6 +3,7 @@
 #include "BrainComponent.h"
 
 #include "PDZombie.h"
+#include "PADO/AI/Raider/PDRaiderTerritoryController.h"
 #include "PADO/AI/Zombie/PDZombieBalanceData.h"
 #include "PADO/AI/Zombie/PDZombieStatsData.h"
 #include "PADO/AI/Zombie/PDZombieSubsystem.h"
@@ -146,13 +147,14 @@ void APDZombieController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 bool APDZombieController::IsHostile_Implementation(AActor* Candidate) const
 {
 	const APawn* CandidatePawn = Cast<APawn>(Candidate);
-	return CandidatePawn && CandidatePawn->IsPlayerControlled();
+	return CandidatePawn && (CandidatePawn->IsPlayerControlled() || APDRaiderTerritoryController::IsRaiderPawn(Candidate));
 }
 
 ETeamAttitude::Type APDZombieController::GetTeamAttitudeTowards(const AActor& Other) const
 {
 	// 몸의 종류로 본다(죽었거나 엘리트에게 들려 컨트롤러가 없는 좀비도 아군). 플레이어 감지는 이 결과가 아군이 아니기만 하면 된다.
 	if (Other.IsA<APDZombie>()) return ETeamAttitude::Friendly;
+	if (APDRaiderTerritoryController::IsRaiderPawn(&Other)) return ETeamAttitude::Hostile;
 	if (const APawn* OtherPawn = Cast<APawn>(&Other))
 	{
 		if (const IGenericTeamAgentInterface* OtherTeam = Cast<const IGenericTeamAgentInterface>(OtherPawn->GetController()))

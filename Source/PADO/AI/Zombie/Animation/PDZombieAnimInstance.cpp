@@ -189,7 +189,7 @@ void UPDZombieAnimInstance::UpdateLatch(bool& bLatch, float& BelowSeconds, const
 
 void UPDZombieAnimInstance::UpdateLook(const APDZombie& Body, const FQuat& ComponentRotation, const float DeltaSeconds)
 {
-	FVector Target;
+	FVector Target = FVector::ZeroVector;
 	float Yaw = 0.0f;
 	float Pitch = 0.0f;
 	const FRotator BodyRotation(0.0f, Body.GetActorRotation().Yaw, 0.0f);

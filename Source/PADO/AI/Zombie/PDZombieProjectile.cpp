@@ -2,6 +2,7 @@
 
 #include "PDZombie.h"
 #include "PDZombieSubsystem.h"
+#include "PADO/AI/Raider/PDRaiderTerritoryController.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "PADO/AbilitySystem/Effect/PDGE_Damage.h"
 #include "Components/CapsuleComponent.h"
@@ -160,10 +161,11 @@ void APDZombieProjectile::HandleHit(UPrimitiveComponent* HitComponent, AActor* O
 		return;
 	}
 	bHitHandled = true;
-	// 활동 가능한 플레이어만 맞는다(빈사자는 근접 공격과 달리 맞지 않는다 — 소생할 틈). 던진 좀비가 사라졌으면 피해 없이 사라진다.
+	// 활동 가능한 적대 대상에게 피해를 준다. 던진 좀비가 사라졌으면 피해 없이 사라진다.
 	APDZombie* Thrower = Source.Get();
 	APDCharacterBase* Victim = Cast<APDCharacterBase>(OtherActor);
-	if (Thrower && Victim && Victim != Thrower && Victim->IsPlayerControlled() && Victim->IsAlive())
+	if (Thrower && Victim && Victim != Thrower && Victim->IsAlive() &&
+		(Victim->IsPlayerControlled() || APDRaiderTerritoryController::IsRaiderPawn(Victim)))
 	{
 		UPDAbilitySystemComponent* SourceASC = Thrower->GetPDAbilitySystemComponent();
 		UPDAbilitySystemComponent* TargetASC = Victim->GetPDAbilitySystemComponent();
