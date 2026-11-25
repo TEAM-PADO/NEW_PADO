@@ -17,6 +17,7 @@ UPDOctoConfigData* UPDOctoConfigData::MakePhase2Config(const UPDOctoConfigData& 
 	Config->RockFollowSeconds /= Speed;
 	// 같은 포물선 모양(꼭대기 높이)을 Speed배 빠르게 날아간다(비행 시간 1/Speed).
 	Config->RockGravity *= Speed * Speed;
+	Config->RockSpinDegreesPerSecond *= Speed;
 
 	// 근접: 범위·피해. 넉백 세기는 그대로.
 	const float MeleeRange = Base.Phase2MeleeRangeScale;

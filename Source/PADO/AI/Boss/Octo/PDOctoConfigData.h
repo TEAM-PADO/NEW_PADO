@@ -406,6 +406,9 @@ public:
 	/** 이 시간 안에 아무 데도 막히지 않으면 그 자리에서 꽂힌 것으로 본다. */
 	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="0.1", Units="s"))
 	float RockMaxFlightSeconds = 3.0f;
+	/** 날아가는 동안 돌 외형(메시)이 도는 속도. 축은 던질 때 기기마다 무작위(연출, 복제 없음). 0이면 돌지 않는다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="0.0", Units="deg"))
+	float RockSpinDegreesPerSecond = 360.0f;
 	/** 꽂힌 지점 범위·피해·넉백(돌마다 1회). 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Throw")
 	FPDOctoLeapStrike RockImpact = MakeDefaultRockImpact();
