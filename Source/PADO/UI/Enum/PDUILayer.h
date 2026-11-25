@@ -14,5 +14,7 @@ enum class EPDUILayer : uint8
 	/** Full menus, e.g. main menu, options, pause menu. */
 	Menu,
 	/** Dialogs above everything else, e.g. confirm or rejection popups. */
-	Modal
+	Modal,
+	/** Temporary screens above full menus and below confirmation dialogs. Appended to preserve serialized values. */
+	Overlay
 };

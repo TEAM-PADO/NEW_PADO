@@ -1,4 +1,5 @@
 #include "UI/Map/PDMapQuestPage.h"
+#include "UI/Journal/PDQuestPresentation.h"
 #include "CommonTextBlock.h"
 #include "Components/Border.h"
 #include "Components/ProgressBar.h"
@@ -7,6 +8,7 @@
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
 #include "Inventory/PDInventoryComponent.h"
+#include "Inventory/PDInventoryCommandComponent.h"
 #include "NPC/Service/PDServiceComponent.h"
 #include "NPC/Service/Struct/PDServiceQuestData.h"
 #include "UI/Common/PDButtonBase.h"
@@ -41,6 +43,13 @@ void UPDMapQuestPage::RefreshSources()
 		BagInventory=Inventory; InventoryRevision=INDEX_NONE; bChanged=true;
 		if (Inventory) Inventory->OnInventoryChanged.AddUniqueDynamic(this,&ThisClass::HandleInventoryChanged);
 	}
+	const auto Availability=Service?Service->GetServiceAvailability(NAME_None):EPDQuestBlockReason::UnknownQuest;
+	const auto* Commands=Controller?Controller->FindComponentByClass<UPDInventoryCommandComponent>():nullptr;
+	auto* Vendor=Commands?Commands->GetOpenedService():nullptr;
+	if(ContextAvailability!=Availability || ObservedVendor.Get()!=Vendor)
+	{
+		ContextAvailability=Availability;ObservedVendor=Vendor;QuestRevision=INDEX_NONE;bChanged=true;
+	}
 	if (bChanged) RefreshQuests();
 }
 
@@ -60,7 +69,8 @@ void UPDMapQuestPage::Scroll(float WheelDelta)
 		ScrollBox->SetScrollOffset(FMath::Max(0.f,ScrollBox->GetScrollOffset()-WheelDelta*Screen().QuestScrollStep));
 }
 
-TArray<FPDMapQuestEntry> UPDMapQuestPage::BuildQuestEntries(const FPDServiceRuntimeState& State,const UDataTable* Table,const UPDInventoryComponent* Inventory)
+TArray<FPDMapQuestEntry> UPDMapQuestPage::BuildQuestEntries(const FPDServiceRuntimeState& State,const UDataTable* Table,
+	const UPDInventoryComponent* Inventory, const UPDServiceComponent* Service)
 {
 	TArray<FPDMapQuestEntry> Entries;
 	if (!Table) return Entries;
@@ -73,15 +83,14 @@ TArray<FPDMapQuestEntry> UPDMapQuestPage::BuildQuestEntries(const FPDServiceRunt
 		if (!Quest) continue;
 		auto& Entry=Entries.AddDefaulted_GetRef(); Entry.Id=Id;
 		Entry.Title=UPDServiceViewModel::Text(*Quest->TitleKey.ToString());
-		for (const auto& Item : Quest->Materials)
+		Entry.Evaluation=Service ? Service->EvaluateQuest(Id) : PDQuestEvaluation::Evaluate(Id,Quest,State,Inventory);
+		for (const auto& Progress : Entry.Evaluation.Goals)
 		{
-			const FText Name=UPDServiceViewModel::Text(*(TEXT("Item.")+Item.ItemId.ToString()));
-			const FText Goal=FText::Format(PDMapUI::Text(TEXT("Quest.GoalMaterial")),Name,FText::AsNumber(Item.Count));
+			const FText Name=PDQuestPresentation::GoalLabel(Progress,*Quest,Inventory?Inventory->GetCatalog():nullptr,Service?Service->GetQuestTargets():nullptr);
+			const FText Goal=Progress.bMaterial ? FText::Format(PDMapUI::Text(TEXT("Quest.GoalMaterial")),Name,FText::AsNumber(Progress.Required)) : Name;
 			Entry.Objectives.Add(Goal);
-			auto& Detail=Entry.Details.AddDefaulted_GetRef(); Detail.Description=Name; Detail.Required=Item.Count;
-			const auto Tag=FGameplayTag::RequestGameplayTag(Item.ItemId,false);
-			Detail.bHasBagCount=Inventory && Inventory->GetContainer().GetSlotCapacity()>0 && Tag.IsValid() && Item.Count>0;
-			if (Detail.bHasBagCount) Detail.BagCount=FMath::Max(0,Inventory->CountByItemId(Tag));
+			auto& Detail=Entry.Details.AddDefaulted_GetRef(); Detail.Description=Name; Detail.Required=Progress.Required;
+			Detail.bHasBagCount=Progress.bKnown; Detail.BagCount=Progress.Current;
 		}
 		if (Entry.Objectives.IsEmpty())
 		{
@@ -102,7 +111,7 @@ void UPDMapQuestPage::RefreshQuests()
 	if (State && QuestRevision!=INDEX_NONE && QuestRevision==State->Revision && InventoryRevision==Revision && bInventoryReady==bReady) return;
 	const auto* Table=Service ? Service->GetServiceQuests() : nullptr;
 	bQuestsAvailable=Table!=nullptr;
-	QuestEntries=State ? BuildQuestEntries(*State,Table,Inventory) : TArray<FPDMapQuestEntry>();
+	QuestEntries=State ? BuildQuestEntries(*State,Table,Inventory,Service) : TArray<FPDMapQuestEntry>();
 	QuestRevision=Table && State ? State->Revision : INDEX_NONE;
 	InventoryRevision=Revision; bInventoryReady=bReady;
 	TSet<FName> Active; for (const auto& Entry : QuestEntries) Active.Add(Entry.Id);
@@ -152,7 +161,9 @@ void UPDMapQuestPage::RefreshQuestView()
 		if (auto* Title=Cast<UCommonTextBlock>(PDUIAuthored::FindDescendant(*Row,TEXT("QuestTitle")))) Title->SetText(Entry.Title);
 		if (auto* Header=Cast<UPDButtonBase>(PDUIAuthored::FindDescendant(*Row,TEXT("QuestToggle"))))
 		{
-			Header->SetButtonText(Entry.Title); Header->SetToolTipText(Entry.Title);
+			Header->SetButtonText(Entry.Title);
+			const auto Reason=PDQuestPresentation::SubmissionReason(Entry.Evaluation);
+			Header->SetToolTipText(Reason.IsEmpty()?Entry.Title:FText::Format(NSLOCTEXT("PADO.Quest","TitleAndReason","{0}\n{1}"),Entry.Title,Reason));
 			Header->OnClicked().AddWeakLambda(this,[this,Id=Entry.Id] { ToggleExpansion(Id); });
 		}
 		auto* Goals=Cast<UVerticalBox>(PDUIAuthored::FindDescendant(*Row,TEXT("QuestObjectives"))); if (!Goals) continue;

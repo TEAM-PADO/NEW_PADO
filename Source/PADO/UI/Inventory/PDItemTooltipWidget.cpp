@@ -6,6 +6,7 @@
 #include "Components/Image.h"
 #include "UI/Inventory/PDItemPresentationData.h"
 #include "PADO/Item/Struct/PDItemInstance.h"
+#include "Inventory/Struct/PDInventoryCommandStruct.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
 #include "UI/Common/PDUITheme.h"
 #include "UI/Common/PDUIAccentMotion.h"
@@ -36,7 +37,20 @@ void UPDItemTooltipWidget::NativeOnInitialized()
 
 void UPDItemTooltipWidget::Configure(const FPDItemInstance& Item, const int32 Quickslot, const bool bShowContextHint)
 {
-	const FPDItemTooltipData Data = PDItemPresentation::MakeTooltip(this, Item, Quickslot, GetOwningLocalPlayer());
+	if (bShowContextHint) ConfigureForLocation(Item, EPDInventoryLocation::Inventory, Quickslot);
+	else ApplyData(Item, PDItemPresentation::MakeTooltip(this, Item, Quickslot, GetOwningLocalPlayer()));
+}
+
+void UPDItemTooltipWidget::ConfigureForLocation(const FPDItemInstance& Item, const EPDInventoryLocation Location,
+	const int32 Quickslot, const FText& SourceName, const FText& QuickTransferHint)
+{
+	auto Data = PDItemPresentation::MakeTooltipForLocation(this, Item, Location, Quickslot, GetOwningLocalPlayer(), SourceName);
+	if (!QuickTransferHint.IsEmpty()) Data.ContextHint = QuickTransferHint;
+	ApplyData(Item, Data);
+}
+
+void UPDItemTooltipWidget::ApplyData(const FPDItemInstance& Item, const FPDItemTooltipData& Data)
+{
 	Text_Name->SetText(Data.Name);
 	const UPDItemDefinition* Definition = PDInventoryUI::FindDefinition(this, Item);
 	if (auto* Icon = Cast<UImage>(GetWidgetFromName(TEXT("Image_Item"))))
@@ -49,8 +63,7 @@ void UPDItemTooltipWidget::Configure(const FPDItemInstance& Item, const int32 Qu
 	}
 	else
 	{
-		if (bApplyUITheme) Text_Name->SetColorAndOpacity(FSlateColor(PDInventoryUI::GetTheme(this).Foreground));
-		else if (bNameTintApplied) Text_Name->SetColorAndOpacity(AuthoredNameColor);
+		if (bNameTintApplied) Text_Name->SetColorAndOpacity(AuthoredNameColor);
 		bNameTintApplied = false;
 	}
 
@@ -69,7 +82,7 @@ void UPDItemTooltipWidget::Configure(const FPDItemInstance& Item, const int32 Qu
 	SetText(TEXT("TooltipUseTimeRowLabel"), PDInventoryUI::GetText(TEXT("Tooltip.UseTimeLabel")));
 	SetText(TEXT("TooltipQuantityRowLabel"), PDInventoryUI::GetText(TEXT("Tooltip.QuantityLabel")));
 	SetText(TEXT("TooltipWeightRowLabel"), PDInventoryUI::GetText(TEXT("Tooltip.WeightLabel")));
-	SetText(TEXT("TooltipHintLabel"), PDInventoryUI::GetText(TEXT("Tooltip.ContextHint")));
+	SetText(TEXT("TooltipHintLabel"), Data.ContextHint);
 	SetText(TEXT("Text_UseTimeValue"), Data.UseTime);
 	SetText(TEXT("Text_QuantityValue"), Data.Quantity);
 	SetText(TEXT("Text_WeightValue"), Data.TotalWeight);
@@ -77,7 +90,7 @@ void UPDItemTooltipWidget::Configure(const FPDItemInstance& Item, const int32 Qu
 	Show(TEXT("TooltipHealRow"), !Data.HealAmount.IsEmpty());
 	Show(TEXT("TooltipUseTimeRow"), !Data.UseTime.IsEmpty());
 	Show(TEXT("TooltipEffects"), !Data.HealAmount.IsEmpty() || !Data.UseTime.IsEmpty() || !Data.EquipmentStats.IsEmpty());
-	Show(TEXT("TooltipHint"), bShowContextHint);
+	Show(TEXT("TooltipHint"), !Data.ContextHint.IsEmpty());
 	PDItemTooltip::SetOptionalText(Text_Stats, GetWidgetFromName(TEXT("Text_QuantityValue")) ? FText::GetEmpty() : Data.Stats);
 	if (auto* Icon = Cast<UImage>(GetWidgetFromName(TEXT("Image_Category"))))
 	{
@@ -90,23 +103,36 @@ void UPDItemTooltipWidget::Configure(const FPDItemInstance& Item, const int32 Qu
 void UPDItemTooltipWidget::BeginEntrance()
 {
 	EntranceElapsed = 0.f;
-	SetRenderOpacity(.45f);
+	if (!AuthoredEntranceOpacity.IsSet()) AuthoredEntranceOpacity=GetRenderOpacity();
+	const auto& Theme=*UPDUITheme::Get();
+	SetRenderOpacity(AuthoredEntranceOpacity.GetValue()*(Theme.TooltipEntranceSeconds>0.f?Theme.TooltipStartOpacity:1.f));
+	if (Theme.TooltipEntranceSeconds<=0.f) PDUIAccent::Paint(*this,TEXT("FX_Interaction"),0.f,0.f,1.f);
+}
+
+void UPDItemTooltipWidget::NativeDestruct()
+{
+	if (AuthoredEntranceOpacity.IsSet()) SetRenderOpacity(AuthoredEntranceOpacity.GetValue());
+	EntranceElapsed=MAX_flt;
+	PDUIAccent::Paint(*this,TEXT("FX_Interaction"),0.f,0.f,1.f);
+	Super::NativeDestruct();
 }
 
 void UPDItemTooltipWidget::NativeTick(const FGeometry& MyGeometry, const float DeltaSeconds)
 {
 	Super::NativeTick(MyGeometry, DeltaSeconds);
-	if (EntranceElapsed >= .12f) return;
-	EntranceElapsed = FMath::Min(.12f, EntranceElapsed + FMath::Max(0.f, DeltaSeconds));
-	const float Progress = EntranceElapsed / .12f;
-	SetRenderOpacity(FMath::Lerp(.45f, 1.f, Progress * (2.f - Progress)));
-	PDUIAccent::Paint(*this, TEXT("FX_Interaction"), 0.f, FMath::Sin(PI * Progress) * .4f, Progress);
+	const auto& Theme=*UPDUITheme::Get();
+	if (Theme.TooltipEntranceSeconds<=0.f || EntranceElapsed >= Theme.TooltipEntranceSeconds) return;
+	EntranceElapsed = FMath::Min(Theme.TooltipEntranceSeconds, EntranceElapsed + FMath::Max(0.f, DeltaSeconds));
+	const float Progress = EntranceElapsed / Theme.TooltipEntranceSeconds;
+	SetRenderOpacity(AuthoredEntranceOpacity.Get(1.f)*FMath::Lerp(Theme.TooltipStartOpacity, 1.f, Progress * (2.f - Progress)));
+	PDUIAccent::Paint(*this, TEXT("FX_Interaction"), 0.f, FMath::Sin(PI * Progress) * Theme.TooltipEntrancePulse, Progress);
 }
 
 FVector2D UPDItemTooltipWidget::CalculatePosition(const FVector2D MousePosition, const FVector2D TooltipSize, const FVector2D ViewportSize)
 {
-	constexpr float Edge = 8.f;
-	const FVector2D Offset(16.f, 18.f);
+	const auto& Theme=*UPDUITheme::Get();
+	const float Edge = FMath::Max(0.f,Theme.TooltipScreenMargin);
+	const FVector2D Offset=Theme.TooltipCursorOffset;
 	FVector2D Position = MousePosition + Offset;
 	if (Position.X + TooltipSize.X > ViewportSize.X - Edge) Position.X = MousePosition.X - TooltipSize.X - Offset.X;
 	if (Position.Y + TooltipSize.Y > ViewportSize.Y - Edge) Position.Y = MousePosition.Y - TooltipSize.Y - Offset.Y;

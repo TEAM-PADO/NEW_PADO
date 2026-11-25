@@ -14,7 +14,7 @@ bool UPDRaidLootDefinition::GetQuantity(const FPDRaidLootGoal& Goal, int32 Start
 	if (StartingPlayers < 1 || StartingPlayers > 4 || Goal.GoalPerPlayer < 1
 		|| !FMath::IsFinite(SupplyMultiplier) || SupplyMultiplier <= 0.f
 		|| !FMath::IsFinite(Total) || Total <= 0.0 || Total > MAX_int32) return false;
-	const int32 Bundle = Catalog ? Catalog->FindLootBundleSize(Goal.ItemId) : 1;
+	const int32 Bundle = Catalog ? Catalog->FindBundleSize(Goal.ItemId) : 1;
 	if (Bundle < 1) return false;
 	const int64 Rounded = static_cast<int64>(FMath::CeilToInt32(Total / Bundle)) * Bundle;
 	if (Rounded > MAX_int32) return false;
@@ -92,7 +92,7 @@ bool UPDRaidLootDefinition::PopulateZone(FName ZoneId, int32 StartingPlayers, co
 			const FPDRaidLootGoal& Goal = Zone->Items[GoalIndex];
 			int32 Remaining = 0;
 			if (!GetQuantity(Goal, StartingPlayers, Remaining, &Catalog)) return false;
-			const int32 Bundle = Catalog.FindLootBundleSize(Goal.ItemId);
+			const int32 Bundle = Catalog.FindBundleSize(Goal.ItemId);
 			const int32 Stack = FMath::Max(1, Catalog.FindDefinition(Goal.ItemId)->MaxStackSize);
 			while (Remaining > 0)
 			{
@@ -136,7 +136,7 @@ bool UPDRaidLootDefinition::PopulateZone(FName ZoneId, int32 StartingPlayers, co
 			const TArray<FPDItemContainerEntry> Entries = Plan[DonorIndex].GetEntries();
 			for (const auto& Entry : Entries)
 			{
-				const int32 Bundle = Catalog.FindLootBundleSize(Entry.Item.ItemId);
+				const int32 Bundle = Catalog.FindBundleSize(Entry.Item.ItemId);
 				if (Bundle < 1 || Entry.Item.Quantity < Bundle
 					|| (Entries.Num() == 1 && Entry.Item.Quantity <= Bundle)) continue;
 				FPDItemContainer Donor = Plan[DonorIndex], Receiver = Plan[EmptyIndex];
@@ -150,6 +150,9 @@ bool UPDRaidLootDefinition::PopulateZone(FName ZoneId, int32 StartingPlayers, co
 			if (!Plan[EmptyIndex].IsEmpty()) break;
 		}
 	}
+	// Redistribution can remove a donor's first stack. Compact once before initial publication;
+	// player transfers deliberately keep their chosen slots afterwards.
+	for (auto& Box : Plan) Box.CompactSlots();
 	OutError.Reset();
 	Containers = MoveTemp(Plan);
 	return true;

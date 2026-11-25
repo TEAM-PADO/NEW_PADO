@@ -6,12 +6,30 @@ EPDItemContainerResult UPDInventoryComponent::ServerApplyServiceTransaction(
 	const FPDInventoryServiceTransaction& Transaction, bool& bOutDeliveredToStash, TFunction<void()> BeforeNotify)
 {
 	bOutDeliveredToStash = false;
+	if (!HasServerAuthority()) return EPDItemContainerResult::InvalidRequest;
+	FPDInventoryReplicatedState Plan;
+	const auto Result = PlanServiceTransaction(Transaction, Plan, bOutDeliveredToStash);
+	if (Result == EPDItemContainerResult::Success) CommitState(MoveTemp(Plan), MoveTemp(BeforeNotify));
+	return Result;
+}
+
+EPDItemContainerResult UPDInventoryComponent::PreviewServiceTransaction(
+	const FPDInventoryServiceTransaction& Transaction, bool& bOutDeliveredToStash) const
+{
+	FPDInventoryReplicatedState Plan;
+	return PlanServiceTransaction(Transaction, Plan, bOutDeliveredToStash);
+}
+
+EPDItemContainerResult UPDInventoryComponent::PlanServiceTransaction(
+	const FPDInventoryServiceTransaction& Transaction, FPDInventoryReplicatedState& Plan, bool& bOutDeliveredToStash) const
+{
+	bOutDeliveredToStash = false;
 	const UPDItemCatalog* Catalog = GetCatalog();
-	if (!HasServerAuthority() || !Catalog || Transaction.ExpectedRevision != State.Revision || State.Revision == MAX_int32)
+	if (!Catalog || Transaction.ExpectedRevision != State.Revision || State.Revision == MAX_int32)
 	{
 		return EPDItemContainerResult::InvalidRequest;
 	}
-	FPDInventoryReplicatedState Plan = State;
+	Plan = State;
 	TSet<int64> RemovedSlots;
 	for (const FPDInventoryServiceRemoval& Removal : Transaction.Remove)
 	{
@@ -36,21 +54,25 @@ EPDItemContainerResult UPDInventoryComponent::ServerApplyServiceTransaction(
 		{
 			return EPDItemContainerResult::InvalidRequest;
 		}
-		const int32 FromStash = Material.Value - FromBag;
+		const int32 FromStash = FMath::Min(Plan.Stash.CountByItemId(Material.Key), Material.Value - FromBag);
 		if (FromStash > 0 && Plan.Stash.TryConsumeByItemId(Material.Key, FromStash) != EPDItemContainerResult::Success)
 		{
 			return EPDItemContainerResult::NotEnoughQuantity;
 		}
+		const int32 FromPocket = Material.Value - FromBag - FromStash;
+		if (FromPocket > 0 && (!Transaction.bConsumeQuestSafePocket ||
+			Plan.SafePocket.TryConsumeByItemId(Material.Key, FromPocket) != EPDItemContainerResult::Success))
+			return EPDItemContainerResult::NotEnoughQuantity;
 	}
 	if (!Transaction.Grant.IsEmpty())
 	{
 		FPDItemContainer Bag = Plan.Container;
-		bool bFitsBag = true;
+		bool bFitsBag = !Transaction.bGrantToStash;
 		for (const FPDItemInstance& Item : Transaction.Grant)
 		{
 			FString Error;
 			if (!Catalog->ValidateInstance(Item, Error)) return EPDItemContainerResult::InvalidRequest;
-			if (Bag.TryAddAll(Item, *Catalog) != EPDItemContainerResult::Success) bFitsBag = false;
+			if (bFitsBag && Bag.TryAddAll(Item, *Catalog) != EPDItemContainerResult::Success) bFitsBag = false;
 		}
 		if (bFitsBag)
 		{
@@ -78,6 +100,5 @@ EPDItemContainerResult UPDInventoryComponent::ServerApplyServiceTransaction(
 			Ids.Add(Entry.Item.InstanceId);
 		}
 	}
-	CommitState(MoveTemp(Plan), MoveTemp(BeforeNotify));
 	return EPDItemContainerResult::Success;
 }

@@ -167,7 +167,7 @@ bool FPDLootPlacementTest::RunTest(const FString& Parameters)
 		}
 	}
 	Settings->BuildingRules = OriginalRules;
-	TestEqual(TEXT("시험용 건물 설정 수"), OriginalRules.Num(), 2);
+	TestTrue(TEXT("실제 상자 배치 건물 설정이 존재함"), !OriginalRules.IsEmpty());
 	for (int32 RuleIndex = 0; RuleIndex < OriginalRules.Num(); ++RuleIndex)
 	{
 		const FPDLootBuildingRule& ConfiguredRule = OriginalRules[RuleIndex];
@@ -188,7 +188,9 @@ bool FPDLootPlacementTest::RunTest(const FString& Parameters)
 		{
 			if (Component && Component->ComponentHasTag(TEXT("LootCandidate"))) { ++Candidates; }
 		}
-		TestEqual(TEXT("건물 BP의 후보 태그 수"), Candidates, RuleIndex == 0 ? 13 : 34);
+		int32 RequiredCandidates = 1;
+		for (const auto& Range : ConfiguredRule.PlayerCountRanges) RequiredCandidates=FMath::Max(RequiredCandidates,Range.MaxBoxCount);
+		TestTrue(TEXT("건물 BP에 설정된 최대 상자를 배치할 후보가 있음"), Candidates>=RequiredCandidates);
 	}
 	/** @brief 실제 건물 BP에서 각 인원 범위의 최대 수량까지 배치할 공간이 있는지 확인합니다. */
 	for (FPDLootBuildingRule& ConfiguredRule : Settings->BuildingRules)
@@ -205,7 +207,7 @@ bool FPDLootPlacementTest::RunTest(const FString& Parameters)
 		Placement->HandleRaidStarted(FGuid::NewGuid(), Players);
 		TArray<APDLootBoxActor*> Boxes;
 		for (TActorIterator<APDLootBoxActor> It(World); It; ++It) { Boxes.Add(*It); }
-		TestEqual(TEXT("실제 두 건물 BP에서 인원별 최대 수량 배치"), Boxes.Num(), ExpectedBoxes);
+		TestEqual(TEXT("모든 실제 건물 BP에서 인원별 최대 수량 배치"), Boxes.Num(), ExpectedBoxes);
 		for (APDLootBoxActor* Box : Boxes) { Box->Destroy(); }
 	}
 	Settings->BuildingRules = OriginalRules;

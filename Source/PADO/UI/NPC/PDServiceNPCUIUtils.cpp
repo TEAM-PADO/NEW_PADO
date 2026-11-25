@@ -1,6 +1,7 @@
 // Copyright PADO. All Rights Reserved.
 
 #include "UI/NPC/PDServiceNPCUIUtils.h"
+#include "NPC/Service/PDQuestEvaluation.h"
 #include "UI/NPC/Widget/PDNPCDesigner.h"
 
 #include "Engine/Texture2D.h"
@@ -15,10 +16,6 @@
 #include "UI/Inventory/PDInventoryUIUtils.h"
 #include "UI/Inventory/PDInventoryViewData.h"
 #include "UI/NPC/PDTradeViewModel.h"
-#include "UI/NPC/Service/PDServiceViewModel.h"
-#include "UI/NPC/Quest/PDQuestDefinition.h"
-#include "UI/NPC/Quest/PDQuestSnapshot.h"
-#include "UI/NPC/Quest/PDQuestViewModel.h"
 #include "UI/NPC/Widget/PDInteractionPromptWidget.h"
 #include "UI/NPC/Widget/PDNPCTradeWidget.h"
 #include "UI/NPC/Widget/PDTradeInventoryPanel.h"
@@ -131,56 +128,10 @@ namespace PDServiceNPCUI
 		return Table.IsValid() && Table->GetSourceString(Key, Source) ? UPDInteractionPromptWidget::Text(*Key) : Fallback;
 	}
 
-	const FPDQuestDefinition* FindFirstQuest(const APDServiceNPC& NPC)
-	{
-		const FPDNPCData* Data = NPC.GetData();
-		// 의뢰 표의 이름·설명은 ST_NPCQuest를 가리킨다. 표를 처음 불러오기 전에 문구표를 먼저 불러 두어야
-		// 표의 문구가 빈 항목(MISSING STRING TABLE ENTRY)으로 읽히지 않는다.
-		UPDQuestViewModel::Text(TEXT("Goal.Format"));
-		const UDataTable* Quests = Data ? GetDefault<UPDUISettings>()->LoadNPCQuestTable() : nullptr;
-		if (!Quests)
-		{
-			return nullptr;
-		}
-		for (const FName QuestId : Data->Quests)
-		{
-			if (const FPDQuestDefinition* Row = Quests->FindRow<FPDQuestDefinition>(QuestId, TEXT("PDServiceNPCUI"), false))
-			{
-				return Row;
-			}
-		}
-		return nullptr;
-	}
-
-	bool MakeQuestSnapshot(const APDServiceNPC& NPC, FPDQuestSnapshot& OutSnapshot)
-	{
-		const FPDQuestDefinition* Row = FindFirstQuest(NPC);
-		if (!Row)
-		{
-			return false;
-		}
-		OutSnapshot = FPDQuestSnapshot();
-		OutSnapshot.Definition = *Row;
-		return true;
-	}
-
 	FName GetShopId(const APDServiceNPC& NPC)
 	{
 		const FString Role = StaticEnum<EPDServiceNPCRole>()->GetNameStringByValue(static_cast<int64>(NPC.GetServiceRole()));
 		return FName(*(TEXT("Service.") + Role));
-	}
-
-	FText GetItemUnlockText(const FPDServiceItemData& Item, const UDataTable* Quests)
-	{
-		TArray<FText> Titles;
-		if (Quests) for (const FName Id : Quests->GetRowNames())
-		{
-			const auto* Quest = Quests->FindRow<FPDServiceQuestData>(Id, TEXT("Catalog unlock"), false);
-			if (Quest && Quest->UnlockItems.Contains(Item.ItemId.GetTagName()))
-				Titles.Add(UPDServiceViewModel::Text(*Quest->TitleKey.ToString()));
-		}
-		return Titles.IsEmpty() ? UPDServiceViewModel::Text(TEXT("Reject.Locked"))
-			: FText::Format(UPDServiceViewModel::Text(TEXT("Craft.UnlockBy")), FText::Join(UPDServiceViewModel::Text(TEXT("Quest.Or")), Titles));
 	}
 
 	FPDTradeSnapshot MakeSellPreview(const UPDInventoryComponent& Inventory, const APDServiceNPC& NPC, const int64 Revision, const UObject* WorldContext)
@@ -210,33 +161,6 @@ namespace PDServiceNPCUI
 		return Snapshot;
 	}
 
-	bool CanSubmitQuest(const FPDServiceQuestData& Quest, const UPDInventoryComponent* Inventory,const UPDServiceComponent* Service,FName QuestId)
-	{
-		if(!Quest.Objectives.IsEmpty() && (!Service || !Service->AreQuestGoalsMet(QuestId))) return false;
-		const UPDItemCatalog* Catalog = Inventory ? Inventory->GetCatalog() : nullptr;
-		if (!Catalog) return false;
-		const auto Defined = [Catalog](FName Id, FGameplayTag& OutTag)
-		{
-			OutTag = FGameplayTag::RequestGameplayTag(Id, false);
-			return OutTag.IsValid() && Catalog->FindDefinition(OutTag);
-		};
-		for (const FPDServiceQuestItem& Item : Quest.Materials)
-		{
-			FGameplayTag Tag;
-			if (!Defined(Item.ItemId, Tag) || static_cast<int64>(Inventory->CountByItemId(Tag)) + Inventory->CountInStash(Tag) < Item.Count) return false;
-		}
-		for (const FPDServiceQuestItem& Item : Quest.Rewards)
-		{
-			FGameplayTag Tag;
-			if (!Defined(Item.ItemId, Tag)) return false;
-		}
-		for (const FName Item : Quest.UnlockItems)
-		{
-			if (!FGameplayTag::RequestGameplayTag(Item, false).IsValid()) return false;
-		}
-		return true;
-	}
-
 	EPDQuestMarker GetQuestMarker(const APDServiceNPC& NPC, const UPDServiceComponent& Service, const UPDInventoryComponent* Inventory)
 	{
 		const FPDNPCData* Data = NPC.GetData();
@@ -250,7 +174,7 @@ namespace PDServiceNPCUI
 			if (!Quest || (Quest->bAutoAccept && Quest->Objectives.IsEmpty()) || State.CompletedQuests.Contains(Id)) continue;
 			if (State.AcceptedQuests.Contains(Id))
 			{
-				if (CanSubmitQuest(*Quest, Inventory,&Service,Id)) return EPDQuestMarker::Ready;
+				if (Service.EvaluateQuest(Id).bReadyToSubmit) return EPDQuestMarker::Ready;
 			}
 			else if (Service.HasQuestPrerequisite(*Quest))
 			{

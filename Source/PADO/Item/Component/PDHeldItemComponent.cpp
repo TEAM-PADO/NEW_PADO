@@ -11,14 +11,18 @@
 #include "GameFramework/Actor.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/GameStateBase.h"
+#include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
 #include "Net/UnrealNetwork.h"
 #include "PADO/AbilitySystem/Ability/PDGA_Base.h"
+#include "PADO/AbilitySystem/Definition/PDFireActionDefinition.h"
 #include "PADO/AbilitySystem/Definition/PDSingleActionDefinition.h"
 #include "PADO/AbilitySystem/Tag/PDAbilityGameplayTags.h"
 #include "PADO/AbilitySystem/Targeting/PDActionTargeting.h"
 #include "PADO/Character/PDCharacterBase.h"
 #include "PADO/Core/PDViewPoint.h"
+#include "Core/Station/PDStationGameState.h"
+#include "Inventory/Loot/PDLootContainerComponent.h"
 #include "PADO/Inventory/PDItemExchangePolicy.h"
 #include "PADO/Inventory/PDInventoryComponent.h"
 #include "PADO/Item/Component/PDWeaponMagazineComponent.h"
@@ -26,9 +30,17 @@
 #include "PADO/Item/Interface/PDReloadableItem.h"
 #include "PADO/Item/PDWorldItemActor.h"
 #include "PADO/Item/Trait/PDItemDrawTrait.h"
+#include "PADO/Settings/PDGameplayRulesSettings.h"
 #include "TimerManager.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogPDHeldItemComponent, Log, All);
+
+namespace
+{
+	constexpr float SpreadFractionPerShot = .25f;
+	constexpr double SpreadRecoveryDelay = .15;
+	constexpr double SpreadRecoveryDuration = .30;
+}
 
 UPDHeldItemComponent::UPDHeldItemComponent()
 {
@@ -81,6 +93,41 @@ bool UPDHeldItemComponent::DropHeldItemUsingSettings(
 		return false;
 	}
 
+	if (const auto* Station = GetWorld() ? GetWorld()->GetGameState<APDStationGameState>() : nullptr)
+	{
+		// A quickslot actor only represents an item which is still in carried storage.
+		if (AreHandsBlocked() || HeldItem->IsQuickslotItem()) return false;
+		const FPDItemInstance Item = HeldItem->GetItemInstance();
+		auto* Inventory = UPDInventoryComponent::FindForPawn(Cast<APawn>(Holder));
+		if (Inventory && HeldItem->IsEquippedBy(Inventory))
+		{
+			int32 Slot = INDEX_NONE;
+			const auto* Stored = Inventory->GetEquipment().FindByInstanceId(Item.InstanceId, &Slot);
+			if (!Stored) return false;
+			FPDInventoryCommand Command;
+			Command.Type = EPDInventoryCommandType::DropEquipment;
+			Command.SourceSlot = Slot;
+			Command.ExpectedSourceId = Stored->InstanceId;
+			Command.ExpectedSourceQuantity = Stored->Quantity;
+			return Inventory->ServerExecuteCommand(Command).Status == EPDInventoryCommandStatus::Applied;
+		}
+		if (Inventory && (Inventory->GetContainer().FindByInstanceId(Item.InstanceId) ||
+			Inventory->GetEquipment().FindByInstanceId(Item.InstanceId) || Inventory->GetSafePocket().FindByInstanceId(Item.InstanceId) ||
+			Inventory->GetStash().FindByInstanceId(Item.InstanceId))) return false;
+		// BP-issued/AI held items may have no inventory entry. Reserve the destination
+		// before destroying that actual item, without creating a world pickup.
+		auto* Trash = Station->GetStationTrash();
+		const auto* Catalog = Trash ? Trash->GetCatalog() : nullptr;
+		if (!Catalog) return false;
+		FPDItemContainer Plan = Trash->GetContainer();
+		if (Plan.TryAddAll(Item, *Catalog) != EPDItemContainerResult::Success) return false;
+		auto* DiscardedActor = HeldItem.Get();
+		if (!ClearHeldItemForDestruction(DiscardedActor, [&] { Trash->ServerCommitContainer(MoveTemp(Plan)); })) return false;
+		DiscardedActor->Destroy();
+		if (auto* Pawn = Cast<APawn>(Holder)) Trash->ServerRevealItemKindFor(Pawn->GetPlayerState(), Item.ItemId);
+		return true;
+	}
+
 	return DropHeldItem(
 		MakeDropTransform(),
 		Holder->GetActorForwardVector() * DropForwardImpulse +
@@ -110,7 +157,7 @@ bool UPDHeldItemComponent::TryPickUp(APDWorldItemActor* Item)
 		// 몸이 인벤토리를 직접 소유하면(AI) BP 지급도 장착칸에 기록한다.
 		// PlayerState 소유 물품은 기존 상호작용·인벤토리가 거래를 시작하며, 손 자체의 보유 계약은 유지한다.
 		bool bHeld = false;
-		if (Inventory->ServerPickUpWeapon(*Item, *this, bHeld) != EPDItemContainerResult::Success) return false;
+		if (Inventory->ServerPickUpWorldItem(*Item, *this, bHeld) != EPDItemContainerResult::Success) return false;
 		if (!bHeld) Item->Destroy();
 		return bHeld;
 	}
@@ -276,7 +323,58 @@ bool UPDHeldItemComponent::DoesPressFireShot(const APDWorldItemActor* Item) cons
 
 void UPDHeldItemComponent::NotifyLocalShotFired(APDWorldItemActor* Item)
 {
+	RecordShotSpread(Item);
 	OnLocalShotFired.Broadcast(Item);
+}
+
+const UPDFireActionDefinition* UPDHeldItemComponent::GetFirstShotAccuracyAction(const APDWorldItemActor* Item) const
+{
+	const APawn* Pawn = Cast<APawn>(GetOwner());
+	const UPDItemDefinition* Definition = Item && Item == GetHeldItem() ? Item->GetItemDefinition() : nullptr;
+	if (!Pawn || !Cast<APlayerController>(Pawn->GetController()) ||
+		!Definition || !GetDefault<UPDGameplayRulesSettings>()->FirstShotAccuracyWeapons.Contains(Definition->ItemId))
+	{
+		return nullptr;
+	}
+	const auto* Fire = Cast<UPDFireActionDefinition>(Definition->UseAction);
+	return Fire && Fire->PelletsPerShot == 1 ? Fire : nullptr;
+}
+
+float UPDHeldItemComponent::FAccumulatedSpread::GetFractionAt(double WorldTime) const
+{
+	const double RecoveryAlpha = FMath::Clamp((WorldTime - RecoveryStartTime) / SpreadRecoveryDuration, 0., 1.);
+	return FractionAfterShot * static_cast<float>(1. - RecoveryAlpha);
+}
+
+float UPDHeldItemComponent::GetAccumulatedSpreadFraction(const APDWorldItemActor& Item) const
+{
+	const UWorld* World = GetWorld();
+	const FAccumulatedSpread* Spread = SpreadByItem.Find(Item.GetItemInstanceId());
+	return World && Spread ? Spread->GetFractionAt(World->GetTimeSeconds()) : 0.f;
+}
+
+void UPDHeldItemComponent::RecordShotSpread(const APDWorldItemActor* Item)
+{
+	const UWorld* World = GetWorld();
+	const UPDFireActionDefinition* Fire = GetFirstShotAccuracyAction(Item);
+	if (!World || !Fire || !Item->GetItemInstanceId().IsValid())
+	{
+		return;
+	}
+
+	const double Now = World->GetTimeSeconds();
+	for (auto It = SpreadByItem.CreateIterator(); It; ++It)
+	{
+		if (It.Value().GetFractionAt(Now) <= 0.f)
+		{
+			It.RemoveCurrent();
+		}
+	}
+
+	FAccumulatedSpread& Spread = SpreadByItem.FindOrAdd(Item->GetItemInstanceId());
+	Spread.FractionAfterShot = FMath::Min(1.f, Spread.GetFractionAt(Now) + SpreadFractionPerShot);
+	// 정상 연사 간격에는 회복이 시작되지 않게 한다.
+	Spread.RecoveryStartTime = Now + FMath::Max(SpreadRecoveryDelay, static_cast<double>(Fire->ShotInterval) + .02);
 }
 
 float UPDHeldItemComponent::ResolveAutomaticFireInterval(
@@ -637,7 +735,7 @@ FTransform UPDHeldItemComponent::MakeDropTransform() const
 }
 
 bool UPDHeldItemComponent::ClearHeldItemForDestruction(
-	APDWorldItemActor* Item)
+	APDWorldItemActor* Item, TFunction<void()> BeforeNotify)
 {
 	AActor* Holder = GetOwner();
 	if (!Holder || !Holder->HasAuthority() || !IsValid(Item) ||
@@ -662,6 +760,7 @@ bool UPDHeldItemComponent::ClearHeldItemForDestruction(
 	}
 
 	HeldItem = nullptr;
+	if (BeforeNotify) BeforeNotify();
 	Holder->ForceNetUpdate();
 	RefreshDrawPresentation();
 	BroadcastHeldItemChanged();

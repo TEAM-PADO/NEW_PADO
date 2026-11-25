@@ -2,9 +2,6 @@
 
 #include "UI/Inventory/PDInventoryUIUtils.h"
 
-#include "Blueprint/UserWidget.h"
-#include "Blueprint/WidgetTree.h"
-#include "Components/Border.h"
 #include "Components/Button.h"
 #include "Components/PanelWidget.h"
 #include "Components/TextBlock.h"
@@ -21,9 +18,7 @@
 #include "PADO/Item/Trait/PDItemMagazineTrait.h"
 #include "UI/Common/PDUITheme.h"
 #include "UI/Inventory/PDInventoryUISettings.h"
-#include "UI/Inventory/PDInventoryPartWidget.h"
 #include "UI/Inventory/PDInventoryPresentation.h"
-#include "UI/Inventory/PDInventoryScreenWidget.h"
 #include "UI/PDUISettings.h"
 
 namespace PDInventoryUI
@@ -51,21 +46,11 @@ namespace PDInventoryUI
 	namespace
 	{
 		// 테마 색에 덧씌우는 불투명도다. 패널은 뒤의 게임 화면이 살짝 비치게 둔다.
-		constexpr float HeaderOpacity = 0.9f;
-		constexpr float BodyOpacity = 0.6f;
-		constexpr float CellOpacity = 0.8f;
-		constexpr float PopupOpacity = 0.96f;
 		constexpr float DropPreviewOpacity = 0.35f;
-		constexpr float ButtonHoveredOpacity = 0.35f;
-		constexpr float ButtonPressedOpacity = 0.55f;
 
 		// 칸 안 글자는 본문보다 작게 쓴다. 테마 본문 크기를 줄여도 읽을 수 있는 최소 크기는 지킨다.
-		constexpr int32 SmallFontReduction = 6;
 		constexpr int32 LabelFontReduction = 4;
-		constexpr int32 MinSmallFontSize = 11;
 		constexpr int32 MinLabelFontSize = 12;
-
-		enum class ETextRole : uint8 { Body, Title, Heading, Small, Muted, Accent, FontOnlySmall, FontOnlyLabel };
 
 		UTextBlock* FindFirstTextBlock(UWidget* Widget)
 		{
@@ -91,95 +76,19 @@ namespace PDInventoryUI
 		{
 			return Color.CopyWithNewOpacity(Opacity);
 		}
-
-		/** 디자이너가 정한 모양(둥근 모서리·선 두께)은 두고 색만 테마로 바꾼다. */
-		void PaintBorder(UBorder& Border, const FLinearColor& Color, const FLinearColor& OutlineColor)
-		{
-			FSlateBrush Brush = Border.Background;
-			Brush.OutlineSettings.Color = OutlineColor;
-			Border.SetBrush(Brush);
-			Border.SetBrushColor(Color);
-		}
-
-		void PaintText(UTextBlock& TextBlock, const UPDUITheme& Theme, const ETextRole Role, const bool bCompactText)
-		{
-			const bool bTitle = Role == ETextRole::Title || Role == ETextRole::FontOnlyLabel;
-			const bool bSmall = Role == ETextRole::Small || Role == ETextRole::Muted || Role == ETextRole::FontOnlySmall;
-
-			FSlateFontInfo Font = TextBlock.GetFont();
-			const FSlateFontInfo& Family = bTitle && Theme.TitleFont.FontObject ? Theme.TitleFont : Theme.BodyFont;
-			if (Family.FontObject)
-			{
-				Font.FontObject = Family.FontObject;
-				Font.TypefaceFontName = Family.TypefaceFontName;
-			}
-			Font.Size = !bCompactText && Role == ETextRole::Heading ? Theme.BodyFontSize + 4 : !bCompactText && Role == ETextRole::Muted ? FMath::Max(14, Theme.BodyFontSize - 2) : bSmall ? GetSmallFontSize(Theme) : bTitle ? GetLabelFontSize(Theme) : Theme.BodyFontSize;
-			TextBlock.SetFont(Font);
-
-			switch (Role)
-			{
-			case ETextRole::Muted:
-				TextBlock.SetColorAndOpacity(FSlateColor(Theme.Muted));
-				break;
-			case ETextRole::Accent:
-				TextBlock.SetColorAndOpacity(FSlateColor(Theme.Accent));
-				break;
-			case ETextRole::FontOnlySmall:
-			case ETextRole::FontOnlyLabel:
-				break;
-			default:
-				TextBlock.SetColorAndOpacity(FSlateColor(Theme.Foreground));
-				break;
-			}
-		}
-
-		ETextRole GetTextRole(const FString& Name, const bool bInButton, const bool bCompactText)
-		{
-			if (bCompactText)
-			{
-				if (Name == TEXT("Text_PanelTitle") || bInButton) return ETextRole::Title;
-				if (Name == TEXT("Text_SectionName") || Name == TEXT("Text_SlotName") || Name == TEXT("Text_Desc") || Name == TEXT("Text_Stats") || Name == TEXT("Text_Enchants") || Name == TEXT("Text_Buy") || Name == TEXT("Text_Sell")) return ETextRole::Muted;
-				if (Name == TEXT("Text_Rarity")) return ETextRole::Accent;
-				if (Name == TEXT("Text_Name")) return ETextRole::FontOnlyLabel;
-			}
-			if (Name == TEXT("Text_Name") || Name == TEXT("Text_PanelTitle")) return ETextRole::Heading;
-			if (bInButton || Name == TEXT("Text_SectionName") || Name == TEXT("Text_SlotName")) return ETextRole::Body;
-			if (Name == TEXT("Text_Desc")
-				|| Name == TEXT("Text_Stats") || Name == TEXT("Text_Enchants") || Name == TEXT("Text_Buy") || Name == TEXT("Text_Sell") || Name == TEXT("Text_Rarity"))
-			{
-				return ETextRole::Muted;
-			}
-			if (Name == TEXT("Text_Status"))
-			{
-				return ETextRole::Accent;
-			}
-			// 손에 든 퀵슬롯 번호는 실행 중 색이 바뀐다.
-			if (Name.StartsWith(TEXT("Text_Quickslot")))
-			{
-				return ETextRole::FontOnlySmall;
-			}
-			if (Name == TEXT("Text_Count") || Name == TEXT("Text_Label") || Name == TEXT("Text_ItemName"))
-			{
-				return ETextRole::Small;
-			}
-			return ETextRole::Body;
-		}
-
-		void PaintButton(UButton& Button, const UPDUITheme& Theme)
-		{
-			// 평소에는 메뉴 상자 색이 보이고, 올리거나 누르면 강조색이 깔린다.
-			FButtonStyle Style = Button.GetStyle();
-			Style.Normal.TintColor = FSlateColor(FLinearColor::Transparent);
-			Style.Hovered.TintColor = FSlateColor(WithOpacity(Theme.Accent, ButtonHoveredOpacity));
-			Style.Pressed.TintColor = FSlateColor(WithOpacity(Theme.Accent, ButtonPressedOpacity));
-			Style.Disabled.TintColor = FSlateColor(FLinearColor::Transparent);
-			Button.SetStyle(Style);
-		}
 	}
 
 	FText GetText(const TCHAR* Key)
 	{
 		return FText::FromStringTable(TextTableId, Key, EStringTableLoadingPolicy::FindOrFullyLoad);
+	}
+
+	FText GetEquipmentSlotLabel(int32 Slot)
+	{
+		static const TCHAR* const Keys[] = { TEXT("Equipment.Primary"), TEXT("Equipment.Secondary"),
+			TEXT("Equipment.Headwear"), TEXT("Equipment.BodyArmor"), TEXT("Equipment.Backpack") };
+		static_assert(UE_ARRAY_COUNT(Keys) == UPDInventoryComponent::EquipmentSlotCount);
+		return Slot >= 0 && Slot < UE_ARRAY_COUNT(Keys) ? GetText(Keys[Slot]) : FText::GetEmpty();
 	}
 
 	FText MakeBagTitle(const UPDInventoryComponent& Inventory)
@@ -224,88 +133,15 @@ namespace PDInventoryUI
 		return *UPDUITheme::Resolve(Widget);
 	}
 
-	int32 GetSmallFontSize(const UPDUITheme& Theme)
-	{
-		return FMath::Max(MinSmallFontSize, Theme.BodyFontSize - SmallFontReduction);
-	}
-
 	int32 GetLabelFontSize(const UPDUITheme& Theme)
 	{
 		return FMath::Max(MinLabelFontSize, Theme.BodyFontSize - LabelFontReduction);
-	}
-
-	FLinearColor GetHeaderColor(const UPDUITheme& Theme)
-	{
-		return WithOpacity(Theme.Panel, HeaderOpacity);
-	}
-
-	FLinearColor GetBodyColor(const UPDUITheme& Theme)
-	{
-		return WithOpacity(Theme.Surface, BodyOpacity);
-	}
-
-	FLinearColor GetCellColor(const UPDUITheme& Theme)
-	{
-		return WithOpacity(Theme.Panel, CellOpacity);
 	}
 
 	FLinearColor GetDropColor(const UPDUITheme& Theme, const bool bValid, const bool bTranslucent)
 	{
 		const FLinearColor& Color = bValid ? Theme.Positive : Theme.Negative;
 		return bTranslucent ? WithOpacity(Color, DropPreviewOpacity) : Color;
-	}
-
-	void ApplyTheme(UUserWidget& Widget)
-	{
-		const auto* Part = Cast<UPDInventoryPartWidget>(&Widget);
-		const auto* Screen = Cast<UPDInventoryScreenWidget>(&Widget);
-		if (!(Part && Part->ShouldApplyUITheme()) && !(Screen && Screen->ShouldApplyUITheme())) return;
-		if (!Widget.WidgetTree)
-		{
-			return;
-		}
-
-		const UPDUITheme& Theme = GetTheme(&Widget);
-		const bool bCompactText = GetPresentation(&Widget).bCompactText;
-		const UWidgetTree* Tree = Widget.WidgetTree;
-		Tree->ForEachWidget([&Theme, bCompactText, Tree](UWidget* Child)
-		{
-			if (Child->GetTypedOuter<UWidgetTree>() != Tree) return;
-			const FString Name = Child->GetName();
-			if (UBorder* Border = Cast<UBorder>(Child))
-			{
-				if (Name == TEXT("Border_ScreenDim"))
-				{
-					Border->SetBrushColor(Theme.Dim);
-				}
-				else if (Name == TEXT("Border_Header") || Name == TEXT("Border_Label"))
-				{
-					PaintBorder(*Border, GetHeaderColor(Theme), Theme.Line);
-				}
-				else if (Name == TEXT("Border_Body") || Name == TEXT("Border_SlotBody") || Name == TEXT("Panel_Content")
-					|| Name == TEXT("Panel_Sections") || Name == TEXT("Border_Slot"))
-				{
-					PaintBorder(*Border, GetBodyColor(Theme), Theme.Line);
-				}
-				else if (Name == TEXT("Border_Cell"))
-				{
-					PaintBorder(*Border, GetCellColor(Theme), Theme.Line);
-				}
-				else if (Name == TEXT("Panel_Menu") || Name == TEXT("Border_Tooltip"))
-				{
-					PaintBorder(*Border, WithOpacity(Theme.Panel, PopupOpacity), Theme.Line);
-				}
-			}
-			else if (UButton* Button = Cast<UButton>(Child))
-			{
-				PaintButton(*Button, Theme);
-			}
-			else if (UTextBlock* TextBlock = Cast<UTextBlock>(Child))
-			{
-				const bool bInButton = TextBlock->GetParent() && TextBlock->GetParent()->IsA<UButton>();
-				PaintText(*TextBlock, Theme, GetTextRole(Name, bInButton, bCompactText), bCompactText);
-			}
-		});
 	}
 
 	const UPDItemDefinition* FindDefinition(const UObject* WorldContext, const FPDItemInstance& Item)

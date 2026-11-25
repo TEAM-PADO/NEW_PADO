@@ -5,7 +5,6 @@
 #include "Camera/PlayerCameraManager.h"
 #include "CommonTextBlock.h"
 #include "Components/Border.h"
-#include "Components/Image.h"
 #include "Components/CanvasPanel.h"
 #include "Animation/WidgetAnimation.h"
 #include "Components/ScrollBox.h"
@@ -20,7 +19,6 @@
 #include "UI/Common/PDButtonBase.h"
 #include "UI/Common/PDConfirmDialogWidget.h"
 #include "UI/Common/PDUIAuthoredLayout.h"
-#include "UI/Common/PDUITheme.h"
 #include "UI/PDUISubsystem.h"
 #include "UI/Raid/PDRaidDeathCameraModifier.h"
 #include "UI/Settings/PDSettingsText.h"
@@ -32,7 +30,6 @@ UPDRaidResultWidget::UPDRaidResultWidget(const FObjectInitializer& ObjectInitial
 {
 	bIsModal = true;
 	bIsBackHandler = true;
-	bApplyUITheme = false;
 }
 
 TSubclassOf<UPDRaidResultWidget> UPDRaidResultWidget::GetPresentationClass()
@@ -57,6 +54,7 @@ void UPDRaidResultWidget::Setup(bool bExtracted, bool bPartyResolved, bool bShow
 	bSuccess = bExtracted;
 	Presentation = bPartyResolved ? EPresentation::Returning : EPresentation::Spectating;
 	bClosing = false;
+	bLeavePending = false;
 	LeaveDialog.Reset();
 	FadeElapsed = 0.0f;
 	TransitionElapsed = 0.0f;
@@ -90,13 +88,9 @@ TSharedRef<SWidget> UPDRaidResultWidget::RebuildWidget()
 {
 	PDUIAuthored::Install(*this, TEXT("/Game/PADO/UI/Raid/WBP_RaidResult.WBP_RaidResult_C"));
 	Card = PDUIAuthored::Find<UBorder>(*this, TEXT("Border_Dialog"));
-	Dim = PDUIAuthored::Find<UImage>(*this, TEXT("Image_Dim"));
 	Title = PDUIAuthored::Find<UCommonTextBlock>(*this, TEXT("Text_Title"));
 	Subtitle = PDUIAuthored::Find<UCommonTextBlock>(*this, TEXT("Text_Body"));
 	// Reuse the existing secondary line in the authored card.
-	KillCountText = PDUIAuthored::Find<UCommonTextBlock>(*this, TEXT("Text_Countdown"));
-	PrimaryButton = PDUIAuthored::Find<UPDButtonBase>(*this, TEXT("Button_Confirm"));
-	LeaveButton = PDUIAuthored::Find<UPDButtonBase>(*this, TEXT("Button_Cancel"));
 	BuildReturnDetails();
 	return Super::RebuildWidget();
 }
@@ -104,8 +98,6 @@ TSharedRef<SWidget> UPDRaidResultWidget::RebuildWidget()
 void UPDRaidResultWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
-	if (PrimaryButton) PrimaryButton->OnClicked().AddUObject(this, &ThisClass::HandleContinue);
-	if (LeaveButton) LeaveButton->OnClicked().AddUObject(this, &ThisClass::HandleLeave);
 	if (DetailsContinue) DetailsContinue->OnClicked().AddUObject(this, &ThisClass::HandleContinue);
 	if (DetailsLeave) DetailsLeave->OnClicked().AddUObject(this, &ThisClass::HandleLeave);
 	if (ULocalPlayer* Player = GetOwningLocalPlayer())
@@ -124,8 +116,6 @@ void UPDRaidResultWidget::NativeDestruct()
 {
 	if (UWorld* World = GetWorld()) World->GetTimerManager().ClearTimer(CloseTimer);
 	ClearDeathTransition();
-	if (PrimaryButton) PrimaryButton->OnClicked().RemoveAll(this);
-	if (LeaveButton) LeaveButton->OnClicked().RemoveAll(this);
 	if (DetailsContinue) DetailsContinue->OnClicked().RemoveAll(this);
 	if (DetailsLeave) DetailsLeave->OnClicked().RemoveAll(this);
 	if (ULocalPlayer* Player = GetOwningLocalPlayer())
@@ -177,12 +167,6 @@ void UPDRaidResultWidget::HandleRaidResultChanged(const FPDRaidResultPresentatio
 {
 	DisplayedResult = Result;
 	RefreshReturnedItems();
-	if (KillCountText)
-	{
-		KillCountText->SetText(Result.bHasKillCount
-			? FText::Format(LOCTEXT("AIKillCount", "AI 처치 {0}킬"), FText::AsNumber(Result.KillCount))
-			: LOCTEXT("AIKillCountUnavailable", "AI 처치 —"));
-	}
 }
 
 void UPDRaidResultWidget::StartDeathCamera()
@@ -255,7 +239,7 @@ void UPDRaidResultWidget::Refresh()
 	const bool bCanChoose = bSuccess && bSpectating;
 	const bool bAtStation = Presentation == EPresentation::Station;
 	const bool bLoading = Presentation == EPresentation::Loading;
-	if (LegacyRoot) LegacyRoot->SetVisibility(bLoading ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+	if (LoadingRoot) LoadingRoot->SetVisibility(bLoading ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
 	if (DetailsRoot)
 	{
 		DetailsRoot->SetVisibility(bLoading || bShowingTransition ? ESlateVisibility::Collapsed : ESlateVisibility::SelfHitTestInvisible);
@@ -283,19 +267,15 @@ void UPDRaidResultWidget::Refresh()
 	if (DetailsLeave)
 	{
 		DetailsLeave->SetButtonText(PDSettingsText::Get(TEXT("GameMenu.LeaveRaid")));
+		DetailsLeave->SetIsEnabled(!bLeavePending);
 		DetailsLeave->SetVisibility(bCanChoose && GetWorld() && GetWorld()->GetNetMode() == NM_Client
 			? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 	}
-	if (Dim)
-	{
-		Dim->SetVisibility(Presentation == EPresentation::Loading ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
-		const FLinearColor RaidDim = bSuccess ? UPDUITheme::Resolve(this)->Dim : FailureDimColor;
-		Dim->SetColorAndOpacity(bAtStation ? FLinearColor::Black : RaidDim);
-	}
+	if (!bLoading) return;
 	if (Card)
 	{
 		if (!AuthoredCardBrushColor.IsSet()) AuthoredCardBrushColor = Card->GetBrushColor();
-		Card->SetBrushColor(bSuccess ? AuthoredCardBrushColor.GetValue() : FLinearColor::Transparent);
+		Card->SetBrushColor(bSuccess ? AuthoredCardBrushColor.GetValue() : FailureCardColor);
 		Card->SetRenderOpacity(FMath::Min(FadeElapsed / FadeInSeconds, 1.0f));
 	}
 	if (Title)
@@ -305,39 +285,17 @@ void UPDRaidResultWidget::Refresh()
 	}
 	if (Subtitle)
 	{
-		Subtitle->SetText(bSpectating ? LOCTEXT("Spectating", "동료를 관전합니다") : ReturnText());
-		Subtitle->SetVisibility(!bSuccess ? ESlateVisibility::Collapsed
-			: bAtStation ? ESlateVisibility::Hidden : ESlateVisibility::SelfHitTestInvisible);
-	}
-	if (KillCountText)
-	{
-		KillCountText->SetVisibility(Presentation == EPresentation::Loading
-			? ESlateVisibility::Collapsed : ESlateVisibility::SelfHitTestInvisible);
-	}
-	if (PrimaryButton)
-	{
-		PrimaryButton->SetButtonText(bAtStation ? LOCTEXT("Continue", "계속") : LOCTEXT("Spectate", "관전하기"));
-		PrimaryButton->SetIsEnabled(true);
-		PrimaryButton->SetVisibility(!bSuccess ? ESlateVisibility::Collapsed
-			: bCanChoose || bAtStation ? ESlateVisibility::Visible : ESlateVisibility::Hidden);
-	}
-	if (LeaveButton)
-	{
-		LeaveButton->SetButtonText(PDSettingsText::Get(TEXT("GameMenu.LeaveRaid")));
-		const bool bCanLeaveAlone = GetWorld() && GetWorld()->GetNetMode() == NM_Client;
-		LeaveButton->SetIsEnabled(true);
-		LeaveButton->SetVisibility(bCanChoose && bCanLeaveAlone ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+		Subtitle->SetText(ReturnText());
+		Subtitle->SetVisibility(bSuccess ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
 	}
 }
 
 UWidget* UPDRaidResultWidget::NativeGetDesiredFocusTarget() const
 {
-	if (bShowingTransition) return nullptr;
-	if (Presentation != EPresentation::Loading) return DetailsContinue;
-	return !bShowingTransition && PrimaryButton && PrimaryButton->IsVisible() ? PrimaryButton.Get() : nullptr;
+	return bShowingTransition || Presentation == EPresentation::Loading ? nullptr : DetailsContinue.Get();
 }
 
-bool UPDRaidResultWidget::NativeOnHandleBackAction()
+bool UPDRaidResultWidget::HandleScreenBackAction()
 {
 	// Escape cannot dismiss the only confirmation surface or click through a transition.
 	return true;
@@ -423,7 +381,7 @@ void UPDRaidResultWidget::HandleLeave()
 {
 	ULocalPlayer* Player = GetOwningLocalPlayer();
 	UPDUISubsystem* UI = Player ? Player->GetSubsystem<UPDUISubsystem>() : nullptr;
-	if (!bSuccess || Presentation != EPresentation::Spectating || bClosing
+	if (!bSuccess || Presentation != EPresentation::Spectating || bClosing || bLeavePending || LeaveDialog.IsValid()
 		|| !GetWorld() || GetWorld()->GetNetMode() != NM_Client || !UI || !UI->CanLeaveRaid())
 	{
 		return;
@@ -442,8 +400,8 @@ void UPDRaidResultWidget::HandleLeave()
 		Widget->LeaveDialog.Reset();
 		if (OwnerUI && Result == EPDConfirmDialogResult::Confirmed)
 		{
-			Widget->LeaveButton->SetIsEnabled(false);
-			if (Widget->DetailsLeave) Widget->DetailsLeave->SetIsEnabled(false);
+			Widget->bLeavePending = true;
+			Widget->Refresh();
 			if (!OwnerUI->RequestGameExit(false)) Widget->HandleLeaveFailed(FString());
 		}
 	};
@@ -452,9 +410,9 @@ void UPDRaidResultWidget::HandleLeave()
 
 void UPDRaidResultWidget::HandleLeaveFailed(const FString& Error)
 {
-	if (!LeaveButton || LeaveButton->GetIsEnabled()) return;
-	LeaveButton->SetIsEnabled(true);
-	if (DetailsLeave) DetailsLeave->SetIsEnabled(true);
+	if (!bLeavePending) return;
+	bLeavePending = false;
+	Refresh();
 	ULocalPlayer* Player = GetOwningLocalPlayer();
 	if (UPDUISubsystem* UI = Player ? Player->GetSubsystem<UPDUISubsystem>() : nullptr)
 	{

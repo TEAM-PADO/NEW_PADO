@@ -34,6 +34,7 @@
 #include "HAL/FileManager.h"
 #include "Engine/GameInstance.h"
 #include "UI/Common/PDButtonBase.h"
+#include "UI/Common/PDUIAuthoredLayout.h"
 #include "Tests/UI/PDStationDepartureTestReceiver.h"
 
 namespace
@@ -167,6 +168,40 @@ bool FPDStationRegionUITest::RunTest(const FString&)
 	TestTrue(TEXT("Missing thumbnail never shows a white block"),GuestHUD->RegionImageSize->GetVisibility()==ESlateVisibility::Collapsed);
 	TestFalse(TEXT("Real region change resets all ready"),HostVM->IsLocalReady()||GuestVM->IsLocalReady());
 	TestFalse(TEXT("Coded response releases selection pending"),HostVM->IsSelectionPending());
+	const auto HubClass = LoadClass<UPDStationHUDWidget>(nullptr, TEXT("/Game/PADO/UI/Station/WBP_StationHub.WBP_StationHub_C"));
+	auto* HostHub = HubClass ? CreateWidget<UPDStationHUDWidget>(World, HubClass) : nullptr;
+	auto* GuestHub = HubClass ? CreateWidget<UPDStationHUDWidget>(World, HubClass) : nullptr;
+	if (!TestNotNull(TEXT("Station home class"), HostHub) || !TestNotNull(TEXT("Guest station home"), GuestHub)) return false;
+	const auto HostHubSlate = HostHub->TakeWidget();
+	const auto GuestHubSlate = GuestHub->TakeWidget();
+	HostHub->ViewModel = HostVM;
+	GuestHub->ViewModel = GuestVM;
+	HostHub->RefreshMenuDestinations();
+	GuestHub->RefreshMenuDestinations();
+	auto* HostList = PDUIAuthored::Find<UVerticalBox>(*HostHub, TEXT("HubDestinationList"));
+	auto* GuestList = PDUIAuthored::Find<UVerticalBox>(*GuestHub, TEXT("HubDestinationList"));
+	if (!TestNotNull(TEXT("Home destination list"), HostList) || !TestNotNull(TEXT("Guest destination list"), GuestList)) return false;
+	TestEqual(TEXT("Home list includes locked released maps and omits unreleased maps"), HostList->GetChildrenCount(), 3);
+	const auto HomeChoice = [](UVerticalBox& List, int32 Index)
+	{
+		auto* Row = List.GetChildAt(Index);
+		return Row ? Cast<UPDButtonBase>(PDUIAuthored::FindDescendant(*Row, TEXT("HubDestinationButton"))) : nullptr;
+	};
+	auto* FirstHomeChoice = HomeChoice(*HostList, 0);
+	auto* GuestHomeChoice = HomeChoice(*GuestList, 0);
+	if (!TestNotNull(TEXT("Host can see a destination control"), FirstHomeChoice) || !TestNotNull(TEXT("Guest can inspect destination controls"), GuestHomeChoice)) return false;
+	TestTrue(TEXT("Guest destinations are read-only"), GuestHomeChoice->GetLocked());
+	GuestHomeChoice->OnClicked().Broadcast();
+	TestEqual(TEXT("Guest home click cannot change the destination"), HostVM->GetSelectedRegionId(), Second.RegionId);
+	Mode->TrySetPlayerReady(Guest, true, Error);
+	HostHub->RefreshMenuDestinations();
+	TestTrue(TEXT("Home warns before changing a ready party's destination"), HostHub->GetWidgetFromName(TEXT("HubDestinationHint"))->IsVisible());
+	FirstHomeChoice->OnClicked().Broadcast();
+	TestEqual(TEXT("Host home selection makes a server-confirmed change"), GuestVM->GetSelectedRegionId(), First.RegionId);
+	TestFalse(TEXT("Home selection clears a guest's ready state"), GuestVM->IsLocalReady());
+	HostVM->RequestSelection(EPDStationSelectionKind::Region, Second.RegionId);
+	HostHub->ViewModel = nullptr;
+	GuestHub->ViewModel = nullptr;
 	Screen->OpenRegionPicker(); Screen->CloseRegionPicker();
 	TestEqual(TEXT("Reopening retains server-confirmed region"),Screen->RegionOptions()[1].Id,HostVM->GetSelectedRegionId());
 	Mode->TrySetPlayerReady(Host,true,Error); Mode->TrySetPlayerReady(Guest,true,Error);

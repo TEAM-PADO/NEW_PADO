@@ -39,8 +39,7 @@ public:
 
 protected:
 	virtual void NativeOnInitialized() override;
-	virtual bool NativeOnHandleBackAction() override;
-	virtual FReply NativeOnPreviewKeyDown(const FGeometry& Geometry, const FKeyEvent& Event) override;
+	virtual bool HandleScreenBackAction() override;
 	virtual UWidget* NativeGetDesiredFocusTarget() const override;
 
 	UPROPERTY(meta = (BindWidget))
@@ -69,6 +68,7 @@ protected:
 
 private:
 	void RefreshSalePrice();
+	void RefreshControls();
 	int64 SaleUnitPrice = 0;
 	FText SaleItemName;
 	/** 입력 칸의 숫자다. 비었거나 숫자가 아니면 INDEX_NONE이다. */

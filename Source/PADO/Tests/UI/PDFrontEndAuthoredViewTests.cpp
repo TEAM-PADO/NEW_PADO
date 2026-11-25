@@ -81,6 +81,41 @@ bool FPDFrontEndAuthoredViewTest::RunTest(const FString& Case)
 	if (Case==TEXT("LayoutAndInputs"))
 	{
 		TestEqual(TEXT("One saved WBP owns all six pages"), Screen->Switcher_Pages->GetChildrenCount(), 6);
+		const TPair<const TCHAR*, EPDUIChromeButton> Buttons[] = {
+			{TEXT("Button_MainStart"), EPDUIChromeButton::FrontEndPrimary},
+			{TEXT("Button_MainOptions"), EPDUIChromeButton::FrontEndSecondary},
+			{TEXT("Button_MainQuit"), EPDUIChromeButton::FrontEndSecondary},
+			{TEXT("Button_SlotLoad"), EPDUIChromeButton::FrontEndPrimary},
+			{TEXT("Button_SlotCreate"), EPDUIChromeButton::FrontEndPrimary},
+			{TEXT("Button_SlotDelete"), EPDUIChromeButton::FrontEndSecondary},
+			{TEXT("Button_SlotRefresh"), EPDUIChromeButton::FrontEndSecondary},
+			{TEXT("Button_MainBack"), EPDUIChromeButton::FrontEndSecondary},
+			{TEXT("Button_StartBack"), EPDUIChromeButton::FrontEndSecondary},
+			{TEXT("Button_MultiCreate"), EPDUIChromeButton::FrontEndPrimary},
+			{TEXT("Button_MultiJoin"), EPDUIChromeButton::FrontEndSecondary},
+			{TEXT("Button_MultiBack"), EPDUIChromeButton::FrontEndSecondary},
+			{TEXT("Button_RoomCreate"), EPDUIChromeButton::FrontEndPrimary},
+			{TEXT("Button_RoomPublic"), EPDUIChromeButton::FrontEndSecondary},
+			{TEXT("Button_RoomFriends"), EPDUIChromeButton::FrontEndSecondary},
+			{TEXT("Button_CreateBack"), EPDUIChromeButton::FrontEndSecondary},
+			{TEXT("Button_JoinContinue"), EPDUIChromeButton::FrontEndPrimary},
+			{TEXT("Button_JoinCancel"), EPDUIChromeButton::FrontEndSecondary},
+			{TEXT("Button_JoinRetryCleanup"), EPDUIChromeButton::FrontEndPrimary},
+			{TEXT("Button_JoinRecoveryCancel"), EPDUIChromeButton::FrontEndSecondary},
+			{TEXT("Button_JoinBack"), EPDUIChromeButton::FrontEndSecondary},
+			{TEXT("Button_SessionSearch"), EPDUIChromeButton::FrontEndSecondary},
+			{TEXT("Button_SessionRefresh"), EPDUIChromeButton::FrontEndSecondary},
+			{TEXT("Button_PasswordJoin"), EPDUIChromeButton::FrontEndPrimary},
+			{TEXT("Button_PasswordBack"), EPDUIChromeButton::FrontEndSecondary},
+		};
+		for (const auto& [Name, Role] : Buttons)
+		{
+			auto* Button = Screen->FindButton(Name);
+			if (!TestNotNull(FString(TEXT("Authored front-end button ")) + Name, Button)) continue;
+			const auto Expected = FPDUIChromeBindings::ResolveButton(*Button, Role);
+			TestTrue(FString(TEXT("Placed front-end button follows the shared style ")) + Name,
+				Expected && Button->GetStyle() && Button->GetStyle()->GetClass() == Expected.Get());
+		}
 		auto* Template = CastChecked<UWidgetBlueprintGeneratedClass>(Class)->GetWidgetTreeArchetype();
 		TestNotNull(TEXT("Saved input control, not a runtime fallback"), Template->FindWidget(TEXT("RoomName")));
 		auto* Input=Screen->RoomName.Get();

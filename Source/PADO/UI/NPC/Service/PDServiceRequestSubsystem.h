@@ -59,10 +59,11 @@ public:
 	static bool NotifyResultFor(const APlayerController* PlayerController, const FPDServiceResult& Result);
 
 	UFUNCTION(BlueprintPure, Category = "PADO|Service")
-	bool IsBusy() const { return PendingRequest.RequestId != 0; }
+	bool IsBusy() const;
 
 	UFUNCTION(BlueprintPure, Category = "PADO|Service")
-	bool CanRetry() const { return !IsBusy() && RetryRequest.RequestId != 0; }
+	bool CanRetry() const;
+	const FPDServiceRequest* GetRetryRequest() const { return CanRetry() ? &RetryRequest : nullptr; }
 
 	UPROPERTY(BlueprintAssignable, Category = "PADO|Service")
 	FPDServiceRequestComplete OnServiceRequestComplete;
@@ -99,6 +100,20 @@ public:
 #endif
 
 private:
+	struct FRequestContext
+	{
+		TWeakObjectPtr<APlayerController> Controller;
+		TWeakObjectPtr<UWorld> World;
+		FGuid SessionId;
+		FGuid ProfileId;
+
+		bool operator==(const FRequestContext&) const = default;
+	};
+
+	FRequestContext GetRequestContext() const;
+	void ResetObsoleteRequest();
+	void InvalidateRequest();
+	void HandleWorldCleanup(UWorld* World, bool bSessionEnded, bool bCleanupResources);
 	void BindProfile();
 	void SetDisplayedSave(const FPDServiceSaveNotification* Notification);
 	UFUNCTION() void HandleProfileSaveStateChanged(const FPDServiceSaveNotification& Notification);
@@ -116,6 +131,8 @@ private:
 	static FPDServiceResult MakeResult(const FPDServiceRequest& Request, EPDServiceResultCode Code);
 
 	int64 NextRequestId = 0;
+	FRequestContext RequestContext;
+	FDelegateHandle WorldCleanupHandle;
 
 	/** A listen host can complete inside Send before it returns. */
 	FPDServiceResult LastCompletedResult;

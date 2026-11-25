@@ -9,6 +9,7 @@
 #include "AbilitySystemGlobals.h"
 #include "AI/RangedEnemy/PDRangedEnemy.h"
 #include "Settings/PDGameUserSettings.h"
+#include "UI/HUD/PDHUDSettings.h"
 #include "UI/PDUISettings.h"
 #include "UI/Raid/PDRaidHUDWidget.h"
 #include "Components/CanvasPanelSlot.h"
@@ -262,6 +263,47 @@ bool FPDRaidHUDRenderTest::RunTest(const FString&)
 	auto* Screen = CreateWidget<UPDRaidHUDWidget>(Instance, HUDClass);
 	Screen->AddToRoot();
 	const auto SlateWidget = Screen->TakeWidget();
+	Screen->RefreshReticle(1.5f, 1.f / 60.f);
+	const float OpeningSpread = Screen->DisplayedReticleSpread;
+	TestTrue(TEXT("Crosshair opens over time"), OpeningSpread > 0.f && OpeningSpread < 1.5f);
+	Screen->RefreshReticle(0.f, 1.f / 60.f);
+	TestTrue(TEXT("Crosshair eases back towards the authored positions"),
+		Screen->DisplayedReticleSpread > 0.f && Screen->DisplayedReticleSpread < OpeningSpread);
+	Screen->RefreshReticle(0.f, 1.f);
+	TestEqual(TEXT("A settled crosshair returns to its authored positions"), Screen->DisplayedReticleSpread, 0.f);
+	const auto* HUDSettings = GetDefault<UPDHUDSettings>();
+	TestTrue(TEXT("The configured shotgun uses a circular reticle"), HUDSettings->CircularReticleWeapons.Contains(
+		FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Weapon.Shotgun"))));
+	TestFalse(TEXT("The configured pistol keeps the four crosshair arms"), HUDSettings->CircularReticleWeapons.Contains(
+		FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Weapon.Pistol"))));
+	auto* CrossArm = Screen->GetWidgetFromName(TEXT("Cross_0"));
+	auto* Circle = Cast<UImage>(Screen->GetWidgetFromName(TEXT("Image_ShotgunReticle")));
+	if (TestNotNull(TEXT("The HUD has the authored crosshair"), CrossArm) &&
+		TestNotNull(TEXT("The HUD has an authored shotgun circle"), Circle))
+	{
+		TestTrue(TEXT("The circle and crosshair share their layout"), Circle->GetParent() == CrossArm->GetParent());
+		TestFalse(TEXT("The shotgun circle starts hidden"), Circle->IsVisible());
+		const ESlateVisibility AuthoredVisibility = CrossArm->GetVisibility();
+		if (auto* CircleSlot = Cast<UCanvasPanelSlot>(Circle->Slot); TestNotNull(TEXT("The circle has a canvas slot"), CircleSlot))
+		{
+			const FVector2D Center(0.5, 0.5);
+			const FAnchors Anchors = CircleSlot->GetAnchors();
+			TestTrue(TEXT("The circle is anchored and aligned to the crosshair center"),
+				Anchors.Minimum == Center && Anchors.Maximum == Center && CircleSlot->GetAlignment() == Center &&
+				CircleSlot->GetPosition().IsZero());
+			const FVector2D AuthoredSize = CircleSlot->GetSize();
+			Screen->RefreshReticle(5.f, 1.f / 60.f, true);
+			TestEqual(TEXT("Showing the shotgun circle preserves its authored size"), CircleSlot->GetSize(), AuthoredSize);
+			Screen->RefreshReticle(10.f, 1.f / 60.f, true);
+			TestEqual(TEXT("Spread changes preserve the shotgun circle size"), CircleSlot->GetSize(), AuthoredSize);
+		}
+		TestTrue(TEXT("Changing to a shotgun shows a circle"), Circle->IsVisible());
+		TestFalse(TEXT("The crosshair arms are hidden while the circle is shown"), CrossArm->IsVisible());
+		Screen->RefreshReticle(0.f, 1.f / 60.f);
+		TestFalse(TEXT("Changing back hides the ring"), Circle->IsVisible());
+		TestEqual(TEXT("Changing back restores authored crosshair visibility"), CrossArm->GetVisibility(), AuthoredVisibility);
+		TestEqual(TEXT("A different weapon does not inherit shotgun spread"), Screen->DisplayedReticleSpread, 0.f);
+	}
 	if (Screen->ViewModel) Screen->ViewModel->OnConfirmedHit.Remove(Screen->HitFeedbackHandle);
 	Screen->ViewModel = VM;
 	Screen->HitFeedbackHandle = VM->OnConfirmedHit.AddUObject(Screen, &UPDRaidHUDWidget::HandleConfirmedHit);
@@ -277,6 +319,17 @@ bool FPDRaidHUDRenderTest::RunTest(const FString&)
 	TestTrue(TEXT("Spectating text retains its authored font"),CastChecked<UTextBlock>(Screen->GetWidgetFromName(TEXT("Text_SpectatingTarget")))->GetFont()==SpectatingFont);
 	auto* NativeHUD=CreateWidget<UPDRaidHUDWidget>(Instance,UPDRaidHUDWidget::StaticClass());const auto NativeSlate=NativeHUD->TakeWidget();
 	TestNotNull(TEXT("The used native compatibility path also installs the authored spectating group"),NativeHUD->GetWidgetFromName(TEXT("Group_Spectating")));
+	for (auto* HUD : { Screen, NativeHUD })
+	{
+		auto* WeaponSlot = Cast<UUserWidget>(HUD->GetWidgetFromName(TEXT("Weapon_0")));
+		const auto* Frame = WeaponSlot ? Cast<UBorder>(WeaponSlot->GetWidgetFromName(TEXT("Frame_Selected"))) : nullptr;
+		if (TestNotNull(TEXT("The HUD retains its authored weapon selection frame"), Frame))
+		{
+			const FLinearColor Actual = Frame->Background.OutlineSettings.Color.GetSpecifiedColor();
+			const FLinearColor Shared = FPDUIChromeBindings::ResolveColor(EPDUIChromeColor::SelectionOutline, FLinearColor::Transparent);
+			TestTrue(TEXT("The embedded frame uses the project's shared selection outline"), Actual.Equals(Shared.CopyWithNewOpacity(Actual.A)));
+		}
+	}
 	auto* ItemsGroup = Screen->GetWidgetFromName(TEXT("Group_Items"));
 	auto* ItemsShade = Screen->GetWidgetFromName(TEXT("Adaptive_Items"));
 	TestNotNull(TEXT("The authored item contrast layer exists"), ItemsShade);
@@ -440,12 +493,14 @@ bool FPDRaidHUDRenderTest::RunTest(const FString&)
 	TestTrue(TEXT("Selected weapon is painted in front after swapping"), CastChecked<UCanvasPanelSlot>(SecondWeapon->Slot)->GetZOrder() > CastChecked<UCanvasPanelSlot>(FirstWeapon->Slot)->GetZOrder());
 	TestEqual(TEXT("Rear appearance never changes the slot layout dimensions"), FVector2D(WeaponSize->GetWidthOverride(), WeaponSize->GetHeightOverride()), WeaponDimensions);
 	const FGeometry PreviewGeometry = FGeometry::MakeRoot(FVector2D(1280,720), FSlateLayoutTransform());
+	const FVector2D AuthoredAmmoPosition = CastChecked<UCanvasPanelSlot>(Screen->GetWidgetFromName(TEXT("Ammo_Area"))->Slot)->GetPosition();
 	Screen->RefreshVisuals(*PoseData, PreviewGeometry);
 	auto* AmmoIcon = CastChecked<UImage>(Screen->GetWidgetFromName(TEXT("Image_Bullet")));
 	TestTrue(TEXT("The normal ammo icon uses loaded ammo grade, not the list candidate"), AmmoIcon->GetColorAndOpacity().Equals(Screen->AmmoGradeColors[3]));
 	const auto* AmmoAnchor = CastChecked<UCanvasPanelSlot>(Screen->GetWidgetFromName(TEXT("Ammo_Area"))->Slot);
 	const auto* FrontAnchor = CastChecked<UCanvasPanelSlot>(FrontPose->Slot);
-	TestEqual(TEXT("Compact ammo ends one gap before the front weapon"), AmmoAnchor->GetPosition().X, FrontAnchor->GetPosition().X - 8.0);
+	TestTrue(TEXT("Viewport refresh preserves the WBP-authored ammo position"), AmmoAnchor->GetPosition().Equals(AuthoredAmmoPosition));
+	TestTrue(TEXT("Compact ammo ends before the front weapon"), AmmoAnchor->GetPosition().X < FrontAnchor->GetPosition().X);
 	TestEqual(TEXT("Ammo bottom aligns with the weapon bottom"), AmmoAnchor->GetPosition().Y, FrontAnchor->GetPosition().Y + WeaponDimensions.Y);
 	TestEqual(TEXT("Ammo row uses bottom anchoring"), AmmoAnchor->GetAlignment().Y, 1.0);
 	TestTrue(TEXT("Compact ammo remains above the quickslot row"), AmmoAnchor->GetPosition().Y < -96.f);
@@ -530,12 +585,15 @@ bool FPDRaidHUDRenderTest::RunTest(const FString&)
 		Screen->RefreshVisuals(*VM, PreviewGeometry);
 		const FGameplayTag LoadedBeforeBrowsing = VM->LoadedAmmoId;
 		const int32 RevisionBeforeBrowsing = Inventory->GetRevision();
+		TestTrue(TEXT("HUD uses the shared selection role for focused ammo"), Screen->AmmoFocusedColorRole == EPDUIChromeColor::SelectionOutline);
+		const FLinearColor FocusedInk = FPDUIChromeBindings::ResolveColor(EPDUIChromeColor::SelectionOutline, FLinearColor::Transparent);
+		const FLinearColor NormalInk = FPDUIChromeBindings::ResolveColor(EPDUIChromeColor::Text, FLinearColor::Transparent);
 		for (int32 I = 0; I < VM->AmmoChoices.Num(); ++I)
 		{
 			auto* Row = CastChecked<UUserWidget>(Screen->GetWidgetFromName(*FString::Printf(TEXT("AmmoRow_%d"), I)));
 			auto* Name = CastChecked<UTextBlock>(Row->GetWidgetFromName(TEXT("Text_Name")));
 			const bool bFocused = VM->AmmoChoices[I].ItemId == VM->CandidateAmmo;
-			TestTrue(TEXT("Candidate text color follows focus, never ammo grade"), Name->GetColorAndOpacity().GetSpecifiedColor().Equals(bFocused ? FMath::Lerp(Screen->Presentation.Accent, FLinearColor::White, .65f) : Screen->Presentation.Foreground));
+			TestTrue(TEXT("Candidate text color follows focus, never ammo grade"), Name->GetColorAndOpacity().GetSpecifiedColor().Equals(bFocused ? FocusedInk : NormalInk));
 			TestTrue(TEXT("Loaded ammo is marked by a pictogram"), Row->GetWidgetFromName(TEXT("Image_Loaded"))->IsVisible() == (VM->AmmoChoices[I].ItemId == LoadedBeforeBrowsing));
 			TestTrue(TEXT("The old loaded label is empty"), CastChecked<UTextBlock>(Row->GetWidgetFromName(TEXT("Text_Status")))->GetText().IsEmpty());
 		}
@@ -550,7 +608,7 @@ bool FPDRaidHUDRenderTest::RunTest(const FString&)
 		Screen->RefreshVisuals(*VM, PreviewGeometry);
 		const int32 FocusedIndex = VM->AmmoChoices.IndexOfByPredicate([VM](const auto& Choice) { return Choice.ItemId == VM->CandidateAmmo; });
 		auto* FocusedRow = CastChecked<UUserWidget>(Screen->GetWidgetFromName(*FString::Printf(TEXT("AmmoRow_%d"), FocusedIndex)));
-		TestTrue(TEXT("Browsing to advanced ammo uses the same focus color"), CastChecked<UTextBlock>(FocusedRow->GetWidgetFromName(TEXT("Text_Name")))->GetColorAndOpacity().GetSpecifiedColor().Equals(FMath::Lerp(Screen->Presentation.Accent, FLinearColor::White, .65f)));
+		TestTrue(TEXT("Browsing to advanced ammo uses the same focus color"), CastChecked<UTextBlock>(FocusedRow->GetWidgetFromName(TEXT("Text_Name")))->GetColorAndOpacity().GetSpecifiedColor().Equals(FocusedInk));
 		TestEqual(TEXT("Browsing never changes the loaded ammo"), VM->LoadedAmmoId, LoadedBeforeBrowsing);
 		TestEqual(TEXT("Browsing appearance never changes inventory data"), Inventory->GetRevision(), RevisionBeforeBrowsing);
 		auto* FocusMaterial = CastChecked<UBorder>(FocusedRow->GetWidgetFromName(TEXT("Selection")))->GetDynamicMaterial();
@@ -718,14 +776,42 @@ bool FPDRaidHUDRenderTest::RunTest(const FString&)
 		if (UserSettings)
 		{
 			UserSettings->SetDamageNumbersEnabled(true);
+			const float OriginalNumberDuration=Screen->DamageNumberDuration;
+			Screen->DamageNumberDuration=1.4f;
+			Screen->NativeTick(FGeometry::MakeRoot(FVector2D(1280,720),FSlateLayoutTransform()),0.f);
 			VM->NotifyConfirmedHit(EPDHitMarkerKind::Head, 30.f, FVector::ZeroVector);
 			TestTrue(TEXT("Enabled option queues my confirmed damage"), VM->DamageNumbers.Num() == 1 && VM->DamageNumbers[0].Damage == 30.f
 				&& VM->DamageNumbers[0].Kind == EPDHitMarkerKind::Head);
+			TestTrue(TEXT("The HUD's edited presentation lifetime reaches new confirmed numbers"),VM->DamageNumbers.Num()==1 && FMath::IsNearlyEqual(VM->DamageNumbers[0].Duration,1.4f));
+			Screen->DamageNumberDuration=OriginalNumberDuration;
 			UserSettings->SetDamageNumbersEnabled(bPreviousDamageNumbers);
 		}
-		VM->AdvanceUI(1.f);
+		VM->AdvanceUI(1.5f);
 		TestEqual(TEXT("Hit confirmation fades and clears"), VM->HitFeedbackRemaining, 0.f);
 		TestTrue(TEXT("Damage numbers expire"), VM->DamageNumbers.IsEmpty());
+		auto* Healer=World->SpawnActor<AActor>();
+		const auto HealingId=AbilitySystem->BeginReceivedTimedAction(Healer,3.f,true);
+		VM->RefreshTimedAction();
+		TestTrue(TEXT("Receiving treatment exposes a HUD gauge"),VM->bTimedAction && !VM->bTimedActionIsBeingRevived);
+		TestEqual(TEXT("Receiving treatment uses the server duration"),VM->TimedActionDuration,3.f);
+		TestEqual(TEXT("Treatment recipient has an explicit label"),VM->TimedActionLabel.ToString(),FString(TEXT("치료받는 중")));
+		SavePNG(TEXT("HUD_BeingHealed.png"));
+		auto* OtherHealer=World->SpawnActor<AActor>();
+		const auto OtherHealingId=AbilitySystem->BeginReceivedTimedAction(OtherHealer,5.f,true);
+		const float BeforeHealingTick=VM->TimedActionRemaining;
+		World->Tick(LEVELTICK_All,.25f);VM->RefreshTimedAction();
+		TestTrue(TEXT("Recipient treatment progress advances with server time"),VM->TimedActionRemaining<BeforeHealingTick);
+		AbilitySystem->EndReceivedTimedAction(HealingId);VM->RefreshTimedAction();
+		TestTrue(TEXT("One healer ending does not clear another healer's progress"),VM->bTimedAction && VM->TimedActionDuration==5.f);
+		AbilitySystem->EndReceivedTimedAction(OtherHealingId);VM->RefreshTimedAction();
+		TestFalse(TEXT("Treatment cancellation removes the HUD gauge"),VM->bTimedAction);
+		auto OwnTimedState=AbilitySystem->BeginTimedActionState(4.f);
+		const auto OverlappingTreatment=AbilitySystem->BeginReceivedTimedAction(Healer,2.f,true);
+		VM->RefreshTimedAction();
+		TestTrue(TEXT("Receiving treatment remains visible during my own timed action"),VM->TimedActionLabel.ToString()==TEXT("치료받는 중") && VM->TimedActionDuration==2.f);
+		AbilitySystem->EndReceivedTimedAction(OverlappingTreatment);VM->RefreshTimedAction();
+		TestTrue(TEXT("My own action resumes its display when treatment ends"),VM->bTimedAction && VM->TimedActionDuration==4.f);
+		AbilitySystem->EndTimedActionState(OwnTimedState);VM->RefreshTimedAction();
 
 		UPDHealthComponent* Health = Body->FindComponentByClass<UPDHealthComponent>();
 		if (TestNotNull(TEXT("Test pawn has a health component"), Health))

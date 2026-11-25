@@ -23,7 +23,7 @@ namespace PDRaidHUDUMG
 	{
 		if (auto* Widget = Find<UImage>(Scope, Name))
 		{
-			if (Value) Widget->SetBrushFromTexture(Value, true);
+			if (Value) Widget->SetBrushFromTexture(Value, false);
 			Show(Widget, Value != nullptr);
 		}
 	}

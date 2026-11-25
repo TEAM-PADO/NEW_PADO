@@ -24,7 +24,7 @@ Reward.Title,퀘스트 보상
 Reward.Format,{0} × {1} · 창고 지급
 Reward.Warehouse,창고에 지급된 보상 · {0}발
 Button.Accept,퀘스트 수락
-Button.Submit,재료 제출
+Button.Submit,의뢰 완료
 Button.Completed,완료됨
 Button.Insufficient,재료 부족
 Status.Pending,퀘스트 데이터를 기다리고 있습니다.

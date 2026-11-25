@@ -9,6 +9,7 @@
 
 class APDPlayerController;
 class APlayerController;
+class UPDGameFlowSubsystem;
 class UCommonActivatableWidget;
 class UPDConfirmDialogWidget;
 class UInputMappingContext;
@@ -16,6 +17,7 @@ class UPDPrimaryLayoutWidget;
 class UPDRaidResultWidget;
 class UPDViewModelBase;
 class IInputProcessor;
+struct FPDSessionOperationResult;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDGameExitRequested, bool, bQuitApplication);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDGameExitFailed, const FString&, Error);
@@ -52,21 +54,24 @@ public:
 	/** Opens destination selection from the station home UI. */
 	UFUNCTION(BlueprintCallable, Category = "PADO|UI")
 	bool OpenStationPreparation();
-	bool OpenStationLoadoutReview(class UPDStationPrepWidget& Source, bool bReadyStep = true);
-	/** Opens the real inventory, then revalidates the station vendor and restores the UI location on close. */
+	bool OpenStationLoadoutReview(class UPDStationPrepWidget* Source = nullptr, bool bReadyStep = true);
+	/** Temporarily overlays inventory while preserving the merchant screen and its state. */
 	bool OpenInventoryFromStationService(class UPDNPCTradeWidget& Screen);
 	void OpenStationQuest(FName NpcId,FName QuestId=NAME_None);
 	UFUNCTION(BlueprintCallable, Category="PADO|UI") bool OpenJournal(FName FocusRecord = NAME_None);
 	void RestoreStationServiceBookmark(FName NpcId,const FPDNPCMenuBookmark& Bookmark);
 	bool HandleJournalShortcut(FKey Key);
+	/** Hides the transient acceptance notice without taking mouse input from the screen. */
+	bool DismissQuestNotice();
 
 	bool IsGameplayWorld() const;
-	/** GameMenu·Menu·Modal 레이어에 열린 창이 있는지다. 새 창을 열거나 월드 안내를 숨길 때 쓴다. HUD는 창으로 보지 않는다. */
+	/** HUD 이외 레이어에 열린 창이 있는지다. 새 창을 열거나 월드 안내를 숨길 때 쓴다. */
 	bool IsWindowOpen() const;
 	/** HUD 목록은 게임 입력을 유지한다. Esc는 목록 하나를 닫고 같은 입력으로 메뉴를 열지 않는다. */
 	bool HandleRaidHUDKey(FKey Key);
 	bool HandleRaidHUDWheel(float Delta);
 	void CancelRaidHUDLists();
+	bool NotifyDamageDirection(const FVector2D& WorldDirection);
 	/** 정거장 맵인지다. 정거장 나가기는 네트워크 코어의 저장·개인 거점 복귀 흐름(RequestLeaveStation)을 쓴다. */
 	bool IsInStation() const;
 	/** 이미 만든 정거장 뷰모델이다. 정거장 HUD가 만들므로 정거장에서는 있다. */
@@ -137,7 +142,11 @@ private:
 	bool RequestLeaveRaid();
 	UFUNCTION()
 	void HandleRaidLeaveResult(FName Request, bool bSuccess, const FString& Reason);
+	UFUNCTION()
+	void HandleRaidLeaveFlowFailure(const FPDSessionOperationResult& Result);
+	void ResetRaidLeaveRequest();
 	TWeakObjectPtr<APDPlayerController> RaidLeaveController;
+	TWeakObjectPtr<UPDGameFlowSubsystem> RaidLeaveFlow;
 	/** 레이드 나가기를 보냈고 아직 이동하지 않았다. 같은 요청을 다시 보내지 않게 한다. */
 	bool bRaidLeavePending = false;
 	TWeakObjectPtr<UPDRaidResultWidget> RaidResultWidget;

@@ -32,6 +32,7 @@ namespace PDUIAccent
 {
 	/** The authored image/material owns geometry, tint and maximum strength. */
 	void Paint(UUserWidget& Owner, FName ImageName, float Focus, float Pulse, float Phase);
+	void Paint(UImage* Image, float Focus, float Pulse, float Phase);
 	/** Keep the authored image as state/material storage; paint its contour on the real control surface. */
 	void UseSurfaceGeometry(UUserWidget& Owner, FName ImageName);
 	int32 PaintSurface(const UUserWidget& Owner, FName ImageName, const FGeometry& Root,

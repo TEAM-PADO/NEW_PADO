@@ -608,9 +608,7 @@ bool APDWorldItemActor::PickUpIntoInventory(
 {
 	const FPDItemInstance Instance = GetItemInstance();
 	bool bHeld = false;
-	const EPDItemContainerResult Result = ShouldHoldOnPickUp()
-		? Inventory.ServerPickUpWeapon(*this, Hand, bHeld)
-		: Inventory.ServerAddItem(Instance);
+	const EPDItemContainerResult Result = Inventory.ServerPickUpWorldItem(*this, Hand, bHeld);
 	if (Result != EPDItemContainerResult::Success)
 	{
 		if (UPDInventoryCommandComponent* Commands = UPDInventoryCommandComponent::FindForPawn(&Picker))

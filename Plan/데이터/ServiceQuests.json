@@ -21,19 +21,19 @@
         "Count": 1,
         "Description": "바스타티아에서 탈출하기",
         "RequiresObjectives": [],
-        "bSameRaid": true,
-        "bPersistOnFailure": false,
-        "bAllowPriorCompletion": false
+        "bSameRaid": false,
+        "bPersistOnFailure": true,
+        "bAllowPriorCompletion": true
       }
     ],
     "RewardMoney": 120,
-    "bAutoAccept": true,
+    "bAutoAccept": false,
     "Artwork": "",
     "RecordText": "",
     "Title": "첫 귀환",
-    "Briefing": "바스타티아에서 물자를 찾는 일보다 먼저 익혀야 할 것은 돌아오는 방법입니다. 이번에는 많이 챙기려 하지 않아도 됩니다. 탈출 지점을 찾아 살아 돌아오세요. 다음 원정은 그 뒤에 준비하면 됩니다.",
-    "AcceptLine": "많이 챙기는 건 다음에도 할 수 있어요. 우선 돌아올 길부터 익혀 주세요.",
-    "CompleteLine": "돌아왔군요. 회수품은 잠깐 내려놓고, 다음에 무엇을 챙길지 같이 살펴봅시다."
+    "Briefing": "엘리오 박사는 첫 원정에서 돌아오는 길부터 익혀 두길 바랍니다. 바스타티아에서 탈출 지점을 찾아 살아 돌아오세요. 이미 무사히 돌아온 적이 있다면 엘리오에게 그 이야기를 들려주세요.",
+    "AcceptLine": "첫 원정에선 많이 챙기려 하지 않아도 돼요. 돌아올 길을 익히고 무사히 돌아와 주세요.",
+    "CompleteLine": "돌아왔군요. 공원 근처에서 총성이 들렸다는 사람이 있어요. 다음에 그쪽을 지나게 되면 주변을 한번 봐 주실래요?"
   },
   {
     "Name": "Quest_FirstAmmo",
@@ -41,7 +41,16 @@
     "TitleKey": "Quest.Quest_FirstAmmo.Title",
     "AcceptLineKey": "Quest.Quest_FirstAmmo.Accept",
     "CompleteLineKey": "Quest.Quest_FirstAmmo.Complete",
-    "Prerequisites": [],
+    "Prerequisites": [
+      {
+        "AllOf": [
+          {
+            "QuestId": "Quest_FirstReturn",
+            "State": "GoalCompleted"
+          }
+        ]
+      }
+    ],
     "Materials": [
       {
         "ItemId": "Item.Id.Material.Gunpowder",
@@ -63,7 +72,7 @@
     "RecordText": "",
     "Artwork": "",
     "RegionId": "RuinedCity",
-    "DisplayOrder": 20,
+    "DisplayOrder": 10,
     "Objectives": [],
     "RewardMoney": 100,
     "GoalUnlockRegions": []
@@ -72,8 +81,17 @@
     "Name": "Quest_PrivacyCurtain",
     "NpcId": "NPC_Supplier",
     "RegionId": "RuinedCity",
-    "DisplayOrder": 30,
-    "Prerequisites": [],
+    "DisplayOrder": 10,
+    "Prerequisites": [
+      {
+        "AllOf": [
+          {
+            "QuestId": "Quest_FirstReturn",
+            "State": "GoalCompleted"
+          }
+        ]
+      }
+    ],
     "Materials": [
       {
         "ItemId": "Item.Id.Material.Fabric",
@@ -152,7 +170,7 @@
     "RecordText": "",
     "Artwork": "",
     "RegionId": "RuinedCity",
-    "DisplayOrder": 40,
+    "DisplayOrder": 20,
     "Objectives": [],
     "RewardMoney": 0,
     "GoalUnlockRegions": []
@@ -167,7 +185,7 @@
       {
         "AllOf": [
           {
-            "QuestId": "Quest_FirstAmmo",
+            "QuestId": "Quest_Shotgun",
             "State": "Completed"
           }
         ]
@@ -209,7 +227,7 @@
     "RecordText": "",
     "Artwork": "",
     "RegionId": "RuinedCity",
-    "DisplayOrder": 50,
+    "DisplayOrder": 30,
     "Objectives": [],
     "RewardMoney": 0,
     "GoalUnlockRegions": []
@@ -224,8 +242,8 @@
       {
         "AllOf": [
           {
-            "QuestId": "Quest_FirstReturn",
-            "State": "GoalCompleted"
+            "QuestId": "Quest_ParkSurvey",
+            "State": "Completed"
           }
         ]
       }
@@ -251,13 +269,13 @@
     "UnlockRegions": [],
     "bAutoAccept": false,
     "Title": "네 조각의 값",
-    "AcceptLine": "조각 네 개를 가져오세요. 가져온 물자를 다음 원정에 남기는 방법을 보여드릴게요.",
-    "CompleteLine": "정제됐어요. 코어를 어느 연구에 쓸지는 직접 골라 주세요.",
-    "Briefing": "바스타티아에서 회수한 코어 조각은 원정 장비 연구에 사용할 수 있습니다. 엘리오 박사는 조각 네 개를 하급 코어 하나로 정제해 보겠다고 합니다. 정제한 코어로 완성한 연구 설계는 장비를 잃더라도 캠프에 남습니다.",
+    "AcceptLine": "가져온 물자를 다음 원정에도 남기는 방법이 있어요. 코어 조각 네 개를 가져오면 정제부터 보여드릴게요.",
+    "CompleteLine": "정제됐어요. 이 코어를 어느 연구에 쓸지는 직접 골라 주세요.",
+    "Briefing": "공원 조사 보고를 들은 엘리오 박사는 다음 원정에 남길 수 있는 준비를 보여주려 합니다. 바스타티아에서 회수한 코어 조각 네 개를 전달해 하급 코어 하나로 정제하고 연구를 시작하세요.",
     "RecordText": "",
     "Artwork": "",
     "RegionId": "RuinedCity",
-    "DisplayOrder": 60,
+    "DisplayOrder": 40,
     "Objectives": [],
     "RewardMoney": 0,
     "GoalUnlockRegions": []
@@ -266,13 +284,13 @@
     "Name": "Quest_OldToolbox",
     "NpcId": "NPC_Blacksmith",
     "RegionId": "RuinedCity",
-    "DisplayOrder": 70,
+    "DisplayOrder": 40,
     "Prerequisites": [
       {
         "AllOf": [
           {
-            "QuestId": "Quest_FirstReturn",
-            "State": "GoalCompleted"
+            "QuestId": "Quest_Shotgun",
+            "State": "Completed"
           }
         ]
       }
@@ -298,25 +316,66 @@
     "Artwork": "",
     "RecordText": "브루노의 공구함 수리를 도왔다. 새 무기를 만드는 사람도 자기 물건은 쉽게 버리지 못한다.",
     "Title": "버리기엔 아직",
-    "Briefing": "브루노의 오래된 공구함은 경첩이 망가져 자꾸 벌어집니다. 새것을 구하는 편이 빠를 것 같지만, 그는 손에 익은 물건을 바꿀 생각이 없어 보입니다. 금속 조각과 장비 부품을 조금 나눠 주세요.",
-    "AcceptLine": "공구함이 또 벌어졌어. 새걸 쓰라고? 이게 손에 제일 잘 잡혀.",
-    "CompleteLine": "됐다. 앞으로도 한참 쓰겠군. 남는 돈 조금 챙겨 가."
+    "Briefing": "산탄총을 손봐 준 브루노가 오래된 공구함의 경첩이 또 벌어진 걸 발견합니다. 금속 조각과 장비 부품을 가져다주면 공구함을 수리할 수 있습니다.",
+    "AcceptLine": "공구함 경첩이 또 벌어졌어. 금속 조각하고 장비 부품 좀 가져다줘. 이건 오래 써서 손에 잘 맞거든.",
+    "CompleteLine": "이제 닫히네. 예전엔 고장 나면 바스타티아의 지하 공방에 맡겼지. 문득 그곳이 어떻게 됐는지 궁금하군."
+  },
+  {
+    "Name": "Quest_OldWorkshop",
+    "NpcId": "NPC_Blacksmith",
+    "RegionId": "RuinedCity",
+    "DisplayOrder": 50,
+    "Prerequisites": [
+      {
+        "AllOf": [
+          {
+            "QuestId": "Quest_OldToolbox",
+            "State": "Completed"
+          }
+        ]
+      }
+    ],
+    "Materials": [],
+    "Rewards": [],
+    "UnlockItems": [],
+    "UnlockServices": [],
+    "UnlockRegions": [],
+    "GoalUnlockRegions": [],
+    "Objectives": [
+      {
+        "Id": "VisitWorkshop",
+        "Type": "Visit",
+        "Targets": [
+          "Vastatia_OldWorkshop"
+        ],
+        "Count": 1,
+        "Description": "시작 지점에서 가장 먼 쪽 건물의 지하 작업실 확인하기",
+        "RequiresObjectives": [],
+        "bSameRaid": false,
+        "bPersistOnFailure": true,
+        "bAllowPriorCompletion": false
+      }
+    ],
+    "RewardMoney": 100,
+    "bAutoAccept": false,
+    "Artwork": "",
+    "Title": "오래된 거래처",
+    "Briefing": "공구함을 고친 브루노가 바스타티아 주민들과 물건과 부품을 주고받던 지하 공방을 떠올립니다. 시작 지점에서 가장 먼 쪽 건물의 낮은 계단으로 내려가세요. 입구 벽의 낡은 공방 간판과 작업대 위 라디오가 그곳을 알아볼 단서입니다.",
+    "AcceptLine": "그 공방은 시작 지점에서 가장 먼 쪽 건물 지하에 있었어. 계단 입구 벽에 낡은 공방 간판이 있고, 작업대엔 라디오를 뒀지. 아직 남아 있는지 봐 줘.",
+    "CompleteLine": "다 부서져 있었군. 거긴 우리 물건도 손봐 주던 곳이야. 돈 대신 부품을 주고받던 때가 있었지.",
+    "RecordText": "원정 시작 지점에서 가장 먼 쪽 건물의 지하에서 파괴된 작업실을 확인했다. 남아 있는 작업대와 라디오는 바스타티아와 물건과 기술을 주고받던 교류의 흔적이었다."
   },
   {
     "Name": "Quest_OpenSky",
     "NpcId": "NPC_Supplier",
     "RegionId": "RuinedCity",
-    "DisplayOrder": 80,
+    "DisplayOrder": 20,
     "Prerequisites": [
       {
         "AllOf": [
           {
             "QuestId": "Quest_PrivacyCurtain",
             "State": "Completed"
-          },
-          {
-            "QuestId": "Quest_FirstReturn",
-            "State": "GoalCompleted"
           }
         ]
       }
@@ -335,7 +394,7 @@
           "Vastatia_ResidentialRooftop"
         ],
         "Count": 1,
-        "Description": "주택 옥상에서 하늘 바라보기",
+        "Description": "가로등이 켜진 집 옥상의 의자 자리 찾아가기",
         "RequiresObjectives": [],
         "bSameRaid": false,
         "bPersistOnFailure": true,
@@ -345,11 +404,11 @@
     "RewardMoney": 100,
     "bAutoAccept": false,
     "Artwork": "",
-    "RecordText": "회수품 없이도 보고할 수 있는 일이 있었다. 리비아는 하늘 이야기에 잠시 귀를 기울였다.",
+    "RecordText": "입구에 가로등이 켜진 집 옥상에서 남아 있는 의자 자리를 찾았다. 리비아는 바스타티아 사람들과 물자를 거래하고, 그곳에서 함께 별을 보며 이야기를 나누곤 했다.",
     "Title": "하늘이 보이는 곳",
-    "Briefing": "가림막 이야기를 나누던 리비아가 바깥 하늘은 어땠는지 물었습니다. 늘 물자와 적만 살피다 보면 대답하기 어려운 질문입니다. 바스타티아의 지정 주거 건물 옥상에 올라 잠시 하늘을 보고 와 주세요. 특별한 물건을 가져올 필요는 없습니다.",
-    "AcceptLine": "다음에 여유가 나면 높은 데서 하늘 좀 보고 와. 물건 얘기 말고, 그런 얘기도 듣고 싶어서.",
-    "CompleteLine": "고마워. 여기는 위를 봐도 늘 천장이니까. 가끔은 그런 얘기가 필요해."
+    "Briefing": "리비아는 바스타티아 사람들과 물자를 주고받던 때를 기억합니다. 거래가 끝난 밤이면 그들과 옥상 의자에 앉아 별을 보곤 했다고 합니다. 입구 가로등이 켜져 있는 주거 건물의 옥상으로 올라가 남아 있는 의자 자리를 찾아 주세요.",
+    "AcceptLine": "바스타티아 사람들과 물자를 바꾸러 갔을 때 말이야. 일이 끝나면 같이 옥상에서 별을 보곤 했어. 입구에 가로등이 켜진 집이 있어. 그 옥상에 의자가 아직 남아 있는지 봐 줘.",
+    "CompleteLine": "그 의자가 아직 있었구나. 처음엔 물건 얘기만 했는데, 나중엔 별을 보면서 이런저런 얘기도 나눴어. 고마워. 잠깐 그때 생각이 났네."
   },
   {
     "Name": "Quest_ArmorT2",
@@ -361,6 +420,10 @@
       {
         "AllOf": [
           {
+            "QuestId": "Quest_PrivacyCurtain",
+            "State": "Completed"
+          },
+          {
             "QuestId": "Quest_Shotgun",
             "State": "Completed"
           }
@@ -368,6 +431,10 @@
       },
       {
         "AllOf": [
+          {
+            "QuestId": "Quest_PrivacyCurtain",
+            "State": "Completed"
+          },
           {
             "QuestId": "Quest_Rifle",
             "State": "Completed"
@@ -413,7 +480,7 @@
     "RecordText": "",
     "Artwork": "",
     "RegionId": "RuinedCity",
-    "DisplayOrder": 90,
+    "DisplayOrder": 40,
     "Objectives": [],
     "RewardMoney": 0,
     "GoalUnlockRegions": []
@@ -428,6 +495,10 @@
       {
         "AllOf": [
           {
+            "QuestId": "Quest_PrivacyCurtain",
+            "State": "Completed"
+          },
+          {
             "QuestId": "Quest_Shotgun",
             "State": "Completed"
           }
@@ -435,6 +506,10 @@
       },
       {
         "AllOf": [
+          {
+            "QuestId": "Quest_PrivacyCurtain",
+            "State": "Completed"
+          },
           {
             "QuestId": "Quest_Rifle",
             "State": "Completed"
@@ -479,7 +554,7 @@
     "RecordText": "",
     "Artwork": "",
     "RegionId": "RuinedCity",
-    "DisplayOrder": 100,
+    "DisplayOrder": 50,
     "Objectives": [],
     "RewardMoney": 0,
     "GoalUnlockRegions": []
@@ -488,7 +563,7 @@
     "Name": "Quest_PersonalCuriosity",
     "NpcId": "NPC_CoreSpecialist",
     "RegionId": "RuinedCity",
-    "DisplayOrder": 110,
+    "DisplayOrder": 50,
     "Prerequisites": [
       {
         "AllOf": [
@@ -524,28 +599,12 @@
     "Name": "Quest_AlternateWayHome",
     "NpcId": "NPC_Supplier",
     "RegionId": "RuinedCity",
-    "DisplayOrder": 120,
+    "DisplayOrder": 30,
     "Prerequisites": [
       {
         "AllOf": [
           {
             "QuestId": "Quest_OpenSky",
-            "State": "Completed"
-          },
-          {
-            "QuestId": "Quest_Shotgun",
-            "State": "Completed"
-          }
-        ]
-      },
-      {
-        "AllOf": [
-          {
-            "QuestId": "Quest_OpenSky",
-            "State": "Completed"
-          },
-          {
-            "QuestId": "Quest_Rifle",
             "State": "Completed"
           }
         ]
@@ -584,36 +643,20 @@
     "Artwork": "",
     "RecordText": "",
     "Title": "다른 귀갓길",
-    "Briefing": "리비아는 익숙한 탈출 지점 하나만 믿고 다니는 것을 걱정합니다. 바스타티아의 서로 다른 탈출구 두 곳을 확인해 주세요. 한 번의 원정에서 모두 갈 필요는 없고, 해당 지점으로 실제 탈출할 필요도 없습니다.",
-    "AcceptLine": "늘 가던 길이 막히면 다른 길이 있어야지. 돌아올 곳을 두 군데쯤 알아 두면 좋겠어.",
-    "CompleteLine": "이제 하나가 여의치 않아도 다른 쪽을 생각할 수 있겠네. 구급상자도 챙겨 가."
+    "Briefing": "옥상 의자 소식을 들은 리비아는 예전에 주민들이 알려준 귀갓길을 떠올립니다. 바스타티아에서 서로 다른 탈출구 두 곳을 찾아가 위치를 확인하세요. 여러 원정에 나눠 들를 수 있습니다.",
+    "AcceptLine": "별을 보고 내려오면 사람들이 돌아갈 길을 알려 주곤 했어. 늘 가던 길이 막힐 때를 생각해서 다른 출구도 두 곳쯤 알아 둬.",
+    "CompleteLine": "이제 한 길이 막혀도 다른 쪽을 생각할 수 있겠네. 구급상자도 챙겨 가."
   },
   {
     "Name": "Quest_GunfireBehind",
     "NpcId": "NPC_Blacksmith",
     "RegionId": "RuinedCity",
-    "DisplayOrder": 130,
+    "DisplayOrder": 60,
     "Prerequisites": [
       {
         "AllOf": [
           {
-            "QuestId": "Quest_OldToolbox",
-            "State": "Completed"
-          },
-          {
-            "QuestId": "Quest_Shotgun",
-            "State": "Completed"
-          }
-        ]
-      },
-      {
-        "AllOf": [
-          {
-            "QuestId": "Quest_OldToolbox",
-            "State": "Completed"
-          },
-          {
-            "QuestId": "Quest_Rifle",
+            "QuestId": "Quest_OldWorkshop",
             "State": "Completed"
           }
         ]
@@ -650,36 +693,20 @@
     "Artwork": "",
     "RecordText": "",
     "Title": "등 뒤의 총성",
-    "Briefing": "브루노는 회수품을 챙겨 돌아오는 순간에 벌어지는 교전을 걱정합니다. 바스타티아 자경단과 피할 수 없는 싸움을 벌이게 된다면 대응한 기록을 남겨 주세요. 이 부탁 때문에 모든 순찰대와 싸울 필요는 없습니다.",
-    "AcceptLine": "일부러 시비 걸고 다니라는 건 아니야. 돌아오는 길에 부딪힐 때를 말하는 거지.",
-    "CompleteLine": "수고했다. 다음에는 이걸 쓸 일 없이 돌아오면 더 좋겠군."
+    "Briefing": "지하 공방 소식을 들은 브루노는 원정자들이 물자를 가지고 돌아오는 길을 걱정합니다. 바스타티아 자경단과 맞닥뜨린 원정에서 처치 세 건을 기록하고 브루노에게 보고하세요.",
+    "AcceptLine": "공방에서 나온 뒤 무사히 오는 길도 중요해. 자경단과 부딪힐 때가 있으면 대응한 기록을 남겨 줘.",
+    "CompleteLine": "수고했다. 다음엔 그 길이 조금이라도 덜 위험했으면 좋겠군."
   },
   {
     "Name": "Quest_ParkRoundTrip",
     "NpcId": "NPC_CoreSpecialist",
     "RegionId": "RuinedCity",
-    "DisplayOrder": 140,
+    "DisplayOrder": 60,
     "Prerequisites": [
       {
         "AllOf": [
           {
-            "QuestId": "Quest_PersonalCuriosity",
-            "State": "Completed"
-          },
-          {
-            "QuestId": "Quest_Shotgun",
-            "State": "Completed"
-          }
-        ]
-      },
-      {
-        "AllOf": [
-          {
-            "QuestId": "Quest_PersonalCuriosity",
-            "State": "Completed"
-          },
-          {
-            "QuestId": "Quest_Rifle",
+            "QuestId": "Quest_Boss_CityHall",
             "State": "Completed"
           }
         ]
@@ -704,8 +731,8 @@
           "Vastatia_ParkOuterLookout",
           "Vastatia_ParkBypass"
         ],
-        "Count": 2,
-        "Description": "공원 외곽 관찰점과 우회로 확인하기",
+        "Count": 1,
+        "Description": "공원 근처 들르기",
         "RequiresObjectives": [],
         "bSameRaid": true,
         "bPersistOnFailure": false,
@@ -718,7 +745,7 @@
           "RuinedCity"
         ],
         "Count": 1,
-        "Description": "조사 후 탈출하기",
+        "Description": "공원 근처에 들른 원정에서 탈출하기",
         "RequiresObjectives": [
           "VisitParkWays"
         ],
@@ -732,37 +759,21 @@
     "Artwork": "",
     "RecordText": "",
     "Title": "들렀다 가는 길",
-    "Briefing": "공원으로 들어가는 길만큼 빠져나올 길도 살펴볼 필요가 있습니다. 엘리오 박사는 공원 외곽 관찰점과 옆 우회로를 같은 원정에서 확인한 뒤 돌아와 달라고 부탁했습니다. 사냥꾼을 상대하지 않고 조사를 마쳐도 됩니다.",
-    "AcceptLine": "들어가는 쪽과 돌아서는 쪽을 함께 봐 주세요. 싸움은 이번 부탁에 들어 있지 않아요.",
-    "CompleteLine": "두 방향을 한 번에 살펴봤군요. 돌아올 길까지 확인한 기록이라 더 도움이 돼요."
+    "Briefing": "사냥꾼을 상대하고 돌아왔지만 공원 둘레길이 실제로 오가기 편한지는 아직 모릅니다. 엘리오 박사는 공원 근처에 들렀다가 같은 원정에서 무사히 돌아와 달라고 부탁합니다.",
+    "AcceptLine": "이제 공원 근처를 지나서 돌아오는 길을 한번 확인해 주세요. 둘레길 어느 쪽에서 들러도 괜찮아요.",
+    "CompleteLine": "공원 옆길을 지나 돌아올 수 있었군요. 다음에 그쪽으로 가는 사람들에게도 알려 둘게요."
   },
   {
     "Name": "Quest_ParkSurvey",
     "NpcId": "NPC_CoreSpecialist",
     "RegionId": "RuinedCity",
-    "DisplayOrder": 150,
+    "DisplayOrder": 20,
     "Prerequisites": [
       {
         "AllOf": [
           {
             "QuestId": "Quest_FirstReturn",
             "State": "GoalCompleted"
-          },
-          {
-            "QuestId": "Quest_Shotgun",
-            "State": "Completed"
-          }
-        ]
-      },
-      {
-        "AllOf": [
-          {
-            "QuestId": "Quest_FirstReturn",
-            "State": "GoalCompleted"
-          },
-          {
-            "QuestId": "Quest_Rifle",
-            "State": "Completed"
           }
         ]
       }
@@ -781,7 +792,7 @@
           "Vastatia_ParkOuterLookout"
         ],
         "Count": 1,
-        "Description": "공원 외곽 관찰점 확인하기",
+        "Description": "공원 근처까지 가서 주변 살펴보기",
         "RequiresObjectives": [],
         "bSameRaid": false,
         "bPersistOnFailure": true,
@@ -789,13 +800,13 @@
       }
     ],
     "RewardMoney": 100,
-    "bAutoAccept": true,
+    "bAutoAccept": false,
     "Artwork": "",
     "RecordText": "",
     "Title": "공원에서 들리는 총성",
-    "Briefing": "공원 쪽으로 접근한 원정자들이 먼 거리에서 날아오는 총성과 무장한 경계 인원을 목격했습니다. 엘리오 박사는 곧바로 안쪽에 들어가기보다 외곽에서 접근 방향을 확인해 달라고 부탁했습니다. 지정된 관찰 지점까지만 접근하세요.",
-    "AcceptLine": "안으로 들어갈 필요는 없어요. 외곽에서 접근로부터 확인해 주세요.",
-    "CompleteLine": "확인했어요. 그 일대를 지키는 사냥꾼을 더는 피해 다니기 어렵겠군요."
+    "Briefing": "바스타티아에서 돌아온 뒤, 엘리오 박사는 원정자들이 공원 부근에서 들었다는 총성 이야기를 꺼냅니다. 공원을 둘러싼 길 중 어느 쪽이든 가까이 가서 주변을 살핀 뒤, 정거장으로 돌아와 보고하세요.",
+    "AcceptLine": "큰 공원을 둘러싼 길까지 가 주세요. 어느 쪽이든 괜찮아요. 울타리 밖에서 주변을 살피고 돌아오면 그때 다시 이야기해요.",
+    "CompleteLine": "그 길까지 총성이 들렸군요. 공원을 지키는 사냥꾼이 있어요. 원정자들이 계속 그 길을 쓰려면 이제 그를 상대할 방법을 생각해야겠어요."
   },
   {
     "Name": "Quest_Boss_CityHall",
@@ -808,7 +819,7 @@
         "AllOf": [
           {
             "QuestId": "Quest_ParkSurvey",
-            "State": "GoalCompleted"
+            "State": "Completed"
           }
         ]
       }
@@ -818,15 +829,15 @@
     "UnlockItems": [],
     "UnlockServices": [],
     "UnlockRegions": [],
-    "bAutoAccept": true,
+    "bAutoAccept": false,
     "Title": "공원의 사냥꾼",
-    "AcceptLine": "준비가 됐을 때 도전하세요. 무리해서 오늘 끝낼 필요는 없어요.",
-    "CompleteLine": "사냥꾼에 대응한 기록을 확인했어요. 이제 카르카스 원정을 준비할 수 있어요.",
-    "Briefing": "공원의 사냥꾼은 접근한 원정자를 멀리서 노리고, 가까워지면 다른 무기로 대응합니다. 엘리오 박사는 바스타티아 원정의 큰 위협에 대응한 뒤 카르카스 조사를 준비하려 합니다. 충분한 탄약과 회복품, 돌아올 길을 마련하고 사냥꾼에게 도전하세요.",
+    "AcceptLine": "공원에서 확인한 사냥꾼 말이에요. 의뢰를 받은 뒤 출격해서 그를 상대해 주세요.",
+    "CompleteLine": "사냥꾼 처치를 확인했어요. 이제 카르카스 원정을 준비할 수 있어요.",
+    "Briefing": "공원 조사를 보고받은 엘리오 박사는 둘레길을 지나는 원정자들이 계속 사냥꾼의 위협을 받을 것으로 봅니다. 의뢰를 수락한 뒤 공원의 사냥꾼을 상대하세요. 처치가 확인되면 카르카스 원정을 떠날 수 있습니다.",
     "RecordText": "공원의 사냥꾼을 상대하고 카르카스 원정을 준비할 수 있게 되었다. 바스타티아의 물자는 여전히 필요하다. 다음 방문이 반드시 마지막 방문일 필요는 없다.",
     "Artwork": "",
     "RegionId": "RuinedCity",
-    "DisplayOrder": 160,
+    "DisplayOrder": 30,
     "Objectives": [
       {
         "Id": "BossKill",
@@ -839,7 +850,7 @@
         "RequiresObjectives": [],
         "bSameRaid": false,
         "bPersistOnFailure": true,
-        "bAllowPriorCompletion": true
+        "bAllowPriorCompletion": false
       }
     ],
     "RewardMoney": 400,
@@ -857,7 +868,11 @@
       {
         "AllOf": [
           {
-            "QuestId": "Quest_BackpackT2",
+            "QuestId": "Quest_Boss_CityHall",
+            "State": "Completed"
+          },
+          {
+            "QuestId": "Quest_Rifle",
             "State": "Completed"
           }
         ]
@@ -902,7 +917,7 @@
     "RecordText": "",
     "Artwork": "",
     "RegionId": "",
-    "DisplayOrder": 0,
+    "DisplayOrder": 70,
     "Objectives": [],
     "RewardMoney": 0,
     "GoalUnlockRegions": []
@@ -917,7 +932,11 @@
       {
         "AllOf": [
           {
-            "QuestId": "Quest_BackpackT2",
+            "QuestId": "Quest_ArmorT2",
+            "State": "Completed"
+          },
+          {
+            "QuestId": "Quest_Boss_CityHall",
             "State": "Completed"
           }
         ]
@@ -961,7 +980,7 @@
     "RecordText": "",
     "Artwork": "",
     "RegionId": "",
-    "DisplayOrder": 0,
+    "DisplayOrder": 60,
     "Objectives": [],
     "RewardMoney": 0,
     "GoalUnlockRegions": []
@@ -977,6 +996,10 @@
         "AllOf": [
           {
             "QuestId": "Quest_BackpackT2",
+            "State": "Completed"
+          },
+          {
+            "QuestId": "Quest_Boss_CityHall",
             "State": "Completed"
           }
         ]
@@ -1019,9 +1042,84 @@
     "RecordText": "",
     "Artwork": "",
     "RegionId": "",
-    "DisplayOrder": 0,
+    "DisplayOrder": 70,
     "Objectives": [],
     "RewardMoney": 0,
     "GoalUnlockRegions": []
+  },
+  {
+    "Name": "Quest_CarcassEliteZombie",
+    "NpcId": "NPC_CoreSpecialist",
+    "Title": "던지는 좀비",
+    "Briefing": "카르카스에서 다른 좀비를 집어 던지는 엘리트 개체가 확인됐습니다. 원정에 나가 그 개체를 처치하세요.",
+    "AcceptLine": "다른 좀비를 집어 던지는 큰 개체예요. 그 녀석부터 처리해 주세요.",
+    "CompleteLine": "그 개체는 처리됐군요. 이제 북쪽에서 불을 뿜는 약탈자를 상대할 차례예요.",
+    "RegionId": "Region_Next",
+    "DisplayOrder": 70,
+    "Prerequisites": [{"AllOf": [{"QuestId": "Quest_Boss_CityHall", "State": "GoalCompleted"}]}],
+    "Objectives": [
+      {"Id": "EliteZombieKill", "Type": "Kill", "Targets": ["Carcass_EliteZombie"], "Count": 1, "Description": "카르카스의 엘리트 좀비 처치하기"}
+    ]
+  },
+  {
+    "Name": "Quest_CarcassEliteRaider",
+    "NpcId": "NPC_CoreSpecialist",
+    "Title": "불을 뿜는 약탈자",
+    "Briefing": "카르카스의 엘리트 약탈자가 화염방사기로 주변 길목을 지키고 있습니다. 동굴에 접근할 길을 확보하려면 그를 처치해야 합니다.",
+    "AcceptLine": "화염방사기를 든 약탈자를 찾아 주세요. 그가 지키는 길을 지나야 동굴 입구에 닿을 수 있어요.",
+    "CompleteLine": "이제 입구까지 접근할 수 있겠어요. 다음은 막힌 길을 열 준비예요.",
+    "RegionId": "Region_Next",
+    "DisplayOrder": 80,
+    "Prerequisites": [{"AllOf": [{"QuestId": "Quest_CarcassEliteZombie", "State": "Completed"}]}],
+    "Objectives": [
+      {"Id": "EliteRaiderKill", "Type": "Kill", "Targets": ["Carcass_EliteRaider"], "Count": 1, "Description": "화염방사기 엘리트 약탈자 처치하기"}
+    ]
+  },
+  {
+    "Name": "Quest_CarcassCaveEntry",
+    "NpcId": "NPC_CoreSpecialist",
+    "Title": "동굴 진입",
+    "Briefing": "창고에 지급된 TNT 두 개를 챙겨 카르카스로 출격하세요. 막힌 동굴 입구 두 곳에 하나씩 설치하고, 같은 원정에서 살아 돌아오세요. TNT가 더 필요하면 리비아의 상점에서 구할 수 있습니다.",
+    "AcceptLine": "TNT 두 개를 창고에 넣어 뒀어요. 두 입구에 하나씩 설치하고 돌아오세요.",
+    "CompleteLine": "두 입구의 설치와 귀환을 확인했어요. 이제 옥토를 상대할 준비가 됐군요.",
+    "RegionId": "Region_Next",
+    "DisplayOrder": 90,
+    "Prerequisites": [{"AllOf": [{"QuestId": "Quest_CarcassEliteRaider", "State": "Completed"}]}],
+    "AcceptItems": [{"ItemId": "Item.Id.Quest.TNT", "Count": 2}],
+    "Objectives": [
+      {
+        "Id": "InstallCharges",
+        "Type": "Interact",
+        "Targets": ["Carcass_CaveCharge_A", "Carcass_CaveCharge_B"],
+        "Count": 2,
+        "Description": "동굴 입구 두 곳에 TNT 설치하기",
+        "bSameRaid": true,
+        "bPersistOnFailure": false
+      },
+      {
+        "Id": "ExtractAfterCharges",
+        "Type": "Extract",
+        "Targets": ["Region_Next"],
+        "Count": 1,
+        "Description": "설치를 마친 같은 원정에서 탈출하기",
+        "RequiresObjectives": ["InstallCharges"],
+        "bSameRaid": true,
+        "bPersistOnFailure": false
+      }
+    ]
+  },
+  {
+    "Name": "Quest_CarcassOcto",
+    "NpcId": "NPC_CoreSpecialist",
+    "Title": "동굴의 옥토",
+    "Briefing": "카르카스 동굴의 옥토를 처치하세요. 출격 시 파티 전원이 이 의뢰를 수락한 상태여야 두 입구가 열립니다.",
+    "AcceptLine": "함께 갈 원정자들도 의뢰를 받았는지 확인해 주세요. 전원이 수락하면 다음 출격에서 동굴로 들어갈 수 있어요.",
+    "CompleteLine": "옥토 처치를 확인했어요. 이제 원정자들이 그 길을 지날 수 있겠군요.",
+    "RegionId": "Region_Next",
+    "DisplayOrder": 100,
+    "Prerequisites": [{"AllOf": [{"QuestId": "Quest_CarcassCaveEntry", "State": "GoalCompleted"}]}],
+    "Objectives": [
+      {"Id": "OctoKill", "Type": "Kill", "Targets": ["Carcass_Octo"], "Count": 1, "Description": "카르카스 동굴의 옥토 처치하기"}
+    ]
   }
 ]

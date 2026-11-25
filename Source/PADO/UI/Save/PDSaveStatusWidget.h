@@ -3,17 +3,17 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Blueprint/UserWidget.h"
+#include "UI/Common/PDUserWidget.h"
 #include "UI/Save/Enum/PDSaveStatus.h"
 #include "PDSaveStatusWidget.generated.h"
 
 class UBorder;
-class UCommonTextBlock;
+class UWidgetSwitcher;
 class UPDSaveStatusViewModel;
 
 /** 게임 화면 오른쪽 위의 개인 저장 상태 표시다. 입력을 받지 않고 레이어 위에 항상 떠 있다. */
 UCLASS()
-class PADO_API UPDSaveStatusWidget : public UUserWidget
+class PADO_API UPDSaveStatusWidget : public UPDUserWidget
 {
 	GENERATED_BODY()
 
@@ -28,11 +28,13 @@ protected:
 
 private:
 	friend class FPDDesignDViewsTest;
+	/** Chooses authored icon states only; size, brushes, tint and motion live in the WBP. */
+	void ApplyStatus(EPDSaveStatus Status, bool bHideRetryHint);
 	UPROPERTY(meta=(BindWidget))
 	TObjectPtr<UBorder> Panel;
 
 	UPROPERTY(meta=(BindWidget))
-	TObjectPtr<UCommonTextBlock> Label;
+	TObjectPtr<UWidgetSwitcher> StatusIcons;
 
 	TWeakObjectPtr<UPDSaveStatusViewModel> ViewModel;
 	EPDSaveStatus ShownStatus = EPDSaveStatus::Hidden;

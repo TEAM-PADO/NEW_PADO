@@ -31,12 +31,12 @@
 
 UPDRaidHUDWidget::UPDRaidHUDWidget(const FObjectInitializer& ObjectInitializer) : Super(ObjectInitializer)
 {
-	bApplyUITheme = false;
 	InputMode = EPDUIInputMode::Game;
 	GameMouseCaptureMode = EMouseCaptureMode::CapturePermanently_IncludingInitialMouseDown;
-	AmmoGradeColors = { FLinearColor::White, FLinearColor(.26f,.65f,1.f), FLinearColor(.6f,.27f,1.f), FLinearColor(1.f,.75f,.04f), FLinearColor(1.f,.06f,.06f) };
 	static ConstructorHelpers::FObjectFinder<UStringTable> Table(TEXT("/Game/PADO/UI/Localization/ST_RaidHUD.ST_RaidHUD"));
 	TextTable = Table.Object;
+	static ConstructorHelpers::FClassFinder<UUserWidget> DefaultLootPrompt(TEXT("/Game/PADO/UI/Raid/WBP_RaidLootPrompt"));
+	LootPromptLayoutClass = DefaultLootPrompt.Class;
 	// 선택한 일반·머리·막힘 음원을 기본값과 쿠킹 참조로 유지한다.
 	static ConstructorHelpers::FObjectFinder<USoundBase> DefaultHit(TEXT("/Game/PADO/Audio/HitFeedback/SW_Hit_Normal.SW_Hit_Normal"));
 	static ConstructorHelpers::FObjectFinder<USoundBase> DefaultHead(TEXT("/Game/PADO/Audio/HitFeedback/SW_Hit_Headshot.SW_Hit_Headshot"));
@@ -49,9 +49,19 @@ UPDRaidHUDWidget::UPDRaidHUDWidget(const FObjectInitializer& ObjectInitializer) 
 TSharedRef<SWidget> UPDRaidHUDWidget::RebuildWidget()
 {
 	// The configured screen and the native compatibility path share one saved layout.
-	PDUIAuthored::Install(*this, TEXT("/Game/PADO/UI/Raid/WBP_RaidHUD.WBP_RaidHUD_C"));
+	const TCHAR* LayoutPath = TEXT("/Game/PADO/UI/Raid/WBP_RaidHUD.WBP_RaidHUD_C");
+	const bool bInstallDefaultLayout = !WidgetTree || !WidgetTree->RootWidget;
+	if (PDUIAuthored::Install(*this, LayoutPath) && bInstallDefaultLayout && !GetClass()->HasAnyClassFlags(CLASS_CompiledFromBlueprint))
+	{
+		if (const UClass* AuthoredClass = LoadClass<UPDRaidHUDWidget>(nullptr, LayoutPath))
+		{
+			const auto* SavedHUD = AuthoredClass->GetDefaultObject<UPDRaidHUDWidget>();
+			AmmoGradeColors = SavedHUD->AmmoGradeColors;
+			AmmoLabelColorRole = SavedHUD->AmmoLabelColorRole;
+			AmmoFocusedColorRole = SavedHUD->AmmoFocusedColorRole;
+		}
+	}
 	AuthoredScales.Reset();
-	AuthoredTranslations.Reset();
 	bWeaponStackInitialized = false;
 	if (!WidgetTree->RootWidget) WidgetTree->RootWidget = WidgetTree->ConstructWidget<UCanvasPanel>();
 	LootPrompt = Cast<UPDInteractionPromptWidget>(GetWidgetFromName(TEXT("LootPrompt")));
@@ -71,12 +81,21 @@ TSharedRef<SWidget> UPDRaidHUDWidget::RebuildWidget()
 		LootPrompt = WidgetTree->ConstructWidget<UPDInteractionPromptWidget>();
 		auto* PromptSlot = Canvas->AddChildToCanvas(LootPrompt);
 		PromptSlot->SetAutoSize(true);
-		PromptSlot->SetAlignment(FVector2D(.5f, 1.f));
 		PromptSlot->SetZOrder(20);
 		LootPrompt->SetVisibility(ESlateVisibility::Collapsed);
 	}
+	if (LootPromptLayoutClass)
+	{
+		LootPrompt->LayoutClass = LootPromptLayoutClass;
+	}
+	if (auto* PromptSlot = Cast<UCanvasPanelSlot>(LootPrompt->Slot))
+	{
+		PromptSlot->SetAlignment(FVector2D(.5f, .5f));
+	}
 	TSharedRef<SWidget> Slate = Super::RebuildWidget();
 	BindMemberRows();
+	BindEquipmentAndLists();
+	BindReticleWidgets();
 	return Slate;
 }
 
@@ -107,6 +126,7 @@ void UPDRaidHUDWidget::NativeConstruct()
 	}
 	if (ViewModel)
 	{
+		ViewModel->DamageNumberDuration=DamageNumberDuration;
 		ViewModel->Refresh();
 		HitFeedbackHandle = ViewModel->OnConfirmedHit.AddUObject(this, &ThisClass::HandleConfirmedHit);
 	}
@@ -116,8 +136,10 @@ void UPDRaidHUDWidget::NativeTick(const FGeometry& Geometry, float DeltaSeconds)
 {
 	Super::NativeTick(Geometry, DeltaSeconds);
 	KillFeedbackRemaining = FMath::Max(0.f, KillFeedbackRemaining - DeltaSeconds);
-	RefreshLootPrompt(Geometry);
+	AdvanceDamageDirections(DeltaSeconds);
+	RefreshLootPrompt(Geometry, DeltaSeconds);
 	if (!ViewModel) return;
+	ViewModel->DamageNumberDuration=DamageNumberDuration;
 	ViewModel->AdvanceUI(DeltaSeconds);
 	RefreshRemaining -= DeltaSeconds;
 	if (RefreshRemaining <= 0.f)
@@ -145,6 +167,11 @@ void UPDRaidHUDWidget::NativeDestruct()
 	StopExtractionAudio();
 	HeardMapPings.Reset();
 	KillFeedbackRemaining = 0.f;
+	RefreshReticle(0.f, 0.f);
+	DamageDirections.Reset();
+	DamageDirectionPawn.Reset();
+	LootPromptPawn.Reset();
+	LootPromptRefreshRemaining = 0.f;
 	HideLootPrompt();
 	if (ViewModel) ViewModel->OnConfirmedHit.Remove(HitFeedbackHandle);
 	HitFeedbackHandle.Reset();
@@ -186,12 +213,6 @@ void UPDRaidHUDWidget::NativePreConstruct()
 		HideLootPrompt();
 		RefreshDesignerPreview();
 	}
-}
-
-float UPDRaidHUDWidget::GetHUDScale()
-{
-	const UPDGameUserSettings* UserSettings = UPDGameUserSettings::Get();
-	return GetDefault<UPDUISettings>()->RaidHUDScale * (UserSettings ? UserSettings->GetUIScale() : 1.f);
 }
 
 void UPDRaidHUDWidget::HandleExtractionAudio(const FGameplayTag Tag, const FPDRaidExtractionMessage& Message)

@@ -1,6 +1,7 @@
 // Copyright PADO. All Rights Reserved.
 #include "UI/Station/PDStationPartyWidget.h"
 #include "UI/Common/PDButtonBase.h"
+#include "UI/Common/PDUITheme.h"
 #include "UI/PDUISubsystem.h"
 #include "CommonTextBlock.h"
 #include "Components/Image.h"
@@ -127,8 +128,8 @@ void UPDStationPartyWidget::SetMembers(const TArray<FPDStationMemberView>& Membe
 	{
 		auto* Row=CreateWidget<UPDStationMemberWidget>(this,MemberRowClass);
 		Row->SetMember(Member);
-		Panel_Members->AddChildToVerticalBox(Row)->SetPadding(FMargin(0,0,0,12));
+		Panel_Members->AddChildToVerticalBox(Row)->SetPadding(UPDUITheme::Get()->PartyRowPadding);
 	}
 }
-bool UPDStationPartyWidget::NativeOnHandleBackAction() { DeactivateWidget(); return true; }
+bool UPDStationPartyWidget::HandleScreenBackAction() { DeactivateWidget(); return true; }
 UWidget* UPDStationPartyWidget::NativeGetDesiredFocusTarget() const { return Button_Close; }

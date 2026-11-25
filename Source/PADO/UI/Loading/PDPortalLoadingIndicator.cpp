@@ -80,14 +80,19 @@ private:
 TSharedRef<SWidget> UPDPortalLoadingIndicator::RebuildWidget()
 {
 	SAssignNew(Portal, SPDPortalLoadingIndicator);
-	Portal->SetAppearance(SymbolSize, PortalColor);
+	ApplyAppearance();
 	return Portal.ToSharedRef();
 }
 
 void UPDPortalLoadingIndicator::SynchronizeProperties()
 {
 	Super::SynchronizeProperties();
-	if (Portal) Portal->SetAppearance(SymbolSize, PortalColor);
+	ApplyAppearance();
+}
+
+void UPDPortalLoadingIndicator::ApplyAppearance()
+{
+	if (Portal) Portal->SetAppearance(SymbolSize, FPDUIChromeBindings::ResolveColor(ColorRole, PortalColor, this).CopyWithNewOpacity(PortalColor.A));
 }
 
 void UPDPortalLoadingIndicator::ReleaseSlateResources(bool bReleaseChildren)

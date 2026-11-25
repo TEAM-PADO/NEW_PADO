@@ -1,6 +1,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "UI/Journal/PDJournalWidget.h"
 #include "UI/Common/PDButtonBase.h"
+#include "UI/Common/PDUITheme.h"
 #include "CommonTextBlock.h"
 #include "Components/Image.h"
 #include "Components/PanelWidget.h"
@@ -27,6 +28,9 @@
 #include "Character/PDPlayerState.h"
 #include "NPC/Service/PDServiceComponent.h"
 #include "UI/PDUISubsystem.h"
+#include "UI/PDPrimaryLayoutWidget.h"
+#include "UI/Journal/PDQuestFeedbackWidget.h"
+#include "UI/NPC/Widget/PDNPCTradeWidget.h"
 
 namespace PDInventoryControlsTests { bool Capture(const TSharedRef<SWidget>& Slate,const TCHAR* Name,FVector2D Size); }
 
@@ -86,6 +90,7 @@ bool FPDJournalFeedbackGuardTest::RunTest(const FString&)
 	Model->OnFeedback.Clear();Model->RemoveFromRoot();return true;
 }
 struct FJournalAppearanceAccess : UPDJournalWidget { using UPDJournalWidget::NativeTick; };
+struct FJournalNPCInputAccess : UPDNPCTradeWidget { using UPDNPCTradeWidget::NativeOnPreviewMouseButtonDown; };
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDJournalAppearanceTest, "PADO.UI.Journal.AuthoredAppearance",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FPDJournalAppearanceTest::RunTest(const FString&)
@@ -114,26 +119,68 @@ bool FPDJournalAppearanceTest::RunTest(const FString&)
 	Controller->Player=Player;Player->PlayerController=Controller;Controller->SetAsLocalPlayerController();
 	Controller->PlayerState=World->SpawnActor<APDPlayerState>();
 	Player->GetSubsystem<UPDUISubsystem>()->PlayerControllerChanged(Controller);
+	auto* UI=Player->GetSubsystem<UPDUISubsystem>();
+	// The test viewport has no Slate host; construct the HUD before publishing its event.
+	if (!TestNotNull(TEXT("Primary layout exists"),UI->GetPrimaryLayout())) return false;
+	const auto PrimarySlate=UI->GetPrimaryLayout()->TakeWidget();
+	auto* Feedback=UI->GetPrimaryLayout()?Cast<UPDQuestFeedbackWidget>(UI->GetPrimaryLayout()->GetWidgetFromName(TEXT("QuestFeedback"))):nullptr;
+	if (!TestNotNull(TEXT("Real primary layout has quest feedback"),Feedback)) return false;
+	auto* FeedbackModel=UI->FindOrCreateViewModel<UPDJournalViewModel>();
+	FPDQuestFeedback Accepted;
+	Accepted.Kind=EPDQuestFeedbackKind::Accepted;Accepted.Entry.Id=TEXT("Quest_FirstAmmo");Accepted.Entry.Title=FText::FromString(TEXT("의뢰 알림 입력 검사"));
+	FeedbackModel->OnFeedback.Broadcast(Accepted);
+	Feedback->NativeTick(FGeometry(),.2f);
+	auto* AcceptedPanel=Feedback->GetWidgetFromName(TEXT("AcceptedToast"));
+	if (!TestNotNull(TEXT("Authored acceptance panel"),AcceptedPanel)) return false;
+	TestTrue(TEXT("Acceptance notice is shown"),AcceptedPanel->IsVisible());
+	TestEqual(TEXT("Notice does not take the underlying hit-test path"),Feedback->GetVisibility(),ESlateVisibility::HitTestInvisible);
+	TestTrue(TEXT("Enter acknowledges the visible acceptance notice"),UI->HandleJournalShortcut(EKeys::Enter));
+	Feedback->NativeTick(FGeometry(),.1f);
+	TestEqual(TEXT("Refreshing does not replay the dismissed notice"),AcceptedPanel->GetVisibility(),ESlateVisibility::Collapsed);
+	TestFalse(TEXT("Repeated Enter has no dismissed acceptance shortcut"),UI->HandleJournalShortcut(EKeys::Enter));
+	FeedbackModel->OnFeedback.Broadcast(Accepted);Feedback->NativeTick(FGeometry(),.2f);
+	TestTrue(TEXT("A new acceptance can appear after dismissal"),AcceptedPanel->IsVisible());
+	auto* NPCScreen=CreateWidget<UPDNPCTradeWidget>(Controller,LoadClass<UPDNPCTradeWidget>(nullptr,TEXT("/Game/PADO/UI/NPC/WBP_NPCTrade.WBP_NPCTrade_C")));
+	const auto NPCSlate=NPCScreen->TakeWidget();
+	const FPointerEvent Click(0,FVector2D::ZeroVector,FVector2D::ZeroVector,TSet<FKey>{EKeys::LeftMouseButton},EKeys::LeftMouseButton,0,FModifierKeysState());
+	const FReply MouseReply=(NPCScreen->* &FJournalNPCInputAccess::NativeOnPreviewMouseButtonDown)(FGeometry(),Click);
+	TestFalse(TEXT("Acceptance dismissal leaves the same mouse click unhandled for underlying controls"),MouseReply.IsEventHandled());
+	TestEqual(TEXT("NPC mouse input immediately dismisses the notice"),AcceptedPanel->GetVisibility(),ESlateVisibility::Collapsed);
+	{
+		// Edit the shared preset, not the native presenter. Existing and newly created hosts must agree.
+		auto* Theme = const_cast<UPDUITheme*>(UPDUITheme::Get());
+		const float OldIn=Theme->NoticeFadeInSeconds, OldOut=Theme->NoticeFadeOutSeconds;
+		const FVector2D OldOffset=Theme->NoticeEntranceOffset;
+		ON_SCOPE_EXIT {Theme->NoticeFadeInSeconds=OldIn;Theme->NoticeFadeOutSeconds=OldOut;Theme->NoticeEntranceOffset=OldOffset;};
+		Theme->NoticeFadeInSeconds=.8f;Theme->NoticeFadeOutSeconds=.6f;Theme->NoticeEntranceOffset=FVector2D(12,-28);
+		const auto* Authored = Feedback->AuthoredToastAppearance.Find(AcceptedPanel);
+		if (!TestNotNull(TEXT("Notice caches its WBP baseline"), Authored)) return false;
+		Feedback->PaintToast(TEXT("AcceptedToast"),.4f,4.f);
+		TestTrue(TEXT("Shared preset drives notice fade without rebuilding"), FMath::IsNearlyEqual(AcceptedPanel->GetRenderOpacity(),Authored->Opacity*.5f));
+		TestTrue(TEXT("Shared preset adds motion to the authored placement"), AcceptedPanel->GetRenderTransform().Translation.Equals(Authored->Translation+Theme->NoticeEntranceOffset*.5f,.001));
+		Feedback->PaintToast(TEXT("AcceptedToast"),3.7f,4.f);
+		TestTrue(TEXT("Edited exit timing remains independent of entry timing"), FMath::IsNearlyEqual(AcceptedPanel->GetRenderOpacity(),Authored->Opacity*.5f,.001f));
+		auto* Reopened=CreateWidget<UPDQuestFeedbackWidget>(Controller);
+		const auto ReopenedSlate=Reopened->TakeWidget();
+		Reopened->PaintToast(TEXT("AcceptedToast"),.4f,4.f);
+		auto* ReopenedPanel=Reopened->GetWidgetFromName(TEXT("AcceptedToast"));
+		TestTrue(TEXT("A recreated feedback view uses the same shared motion"),ReopenedPanel && ReopenedPanel->GetRenderTransform().Translation.Equals(AcceptedPanel->GetRenderTransform().Translation+Theme->NoticeEntranceOffset*.5f,.001));
+		Reopened->PaintToast(TEXT("AcceptedToast"),MAX_flt,4.f);
+		Feedback->PaintToast(TEXT("AcceptedToast"),MAX_flt,4.f);
+	}
 	UClass* Class = UPDJournalWidget::GetPresentationClass();
 	if (!TestNotNull(TEXT("Existing journal WBP is the presentation class"), Class)) return false;
 	auto* Journal = CreateWidget<UPDJournalWidget>(Controller, Class);
 	Journal->AddToRoot();
 	ON_SCOPE_EXIT { Journal->RemoveFromRoot(); };
 	const auto Slate = Journal->TakeWidget();
-	auto* Image = Cast<UImage>(Journal->GetWidgetFromName(TEXT("JournalStoryImage")));
 	auto* Title = Cast<UCommonTextBlock>(Journal->GetWidgetFromName(TEXT("CompletionTitle")));
 	auto* Pages = Journal->GetWidgetFromName(TEXT("JournalPages"));
-	if (!TestNotNull(TEXT("Authored story image"), Image)
-		|| !TestNotNull(TEXT("Completion title"), Title)
+	if (!TestNotNull(TEXT("Completion title"), Title)
 		|| !TestNotNull(TEXT("Authored pages"), Pages)) return false;
-	FSlateBrush EditedBrush = Image->GetBrush();
-	TestNotNull(TEXT("Artwork is saved in the WBP"), EditedBrush.GetResourceObject());
-	EditedBrush.TintColor = FSlateColor(FLinearColor(.23f, .61f, .41f));
-	Image->SetBrush(EditedBrush);
 	FPDJournalEntry Entry;
 	Entry.Title = FText::FromString(TEXT("의뢰 완료"));
 	Journal->PresentCompletion(Entry, nullptr);
-	TestTrue(TEXT("Record refresh preserves an edited artwork brush"), Image->GetBrush() == EditedBrush);
 	TestEqual(TEXT("Completion still receives actual entry data"), Title->GetText().ToString(), Entry.Title.ToString());
 	const auto* Quests=LoadObject<UDataTable>(nullptr,TEXT("/Game/PADO/NPC/DT_ServiceQuests.DT_ServiceQuests"));
 	FPDServiceRuntimeState Completed;Completed.Revision=1;Completed.CompletedQuests={TEXT("Quest_Shotgun"),TEXT("Quest_Rifle"),TEXT("Quest_Sniper")};
@@ -149,22 +196,17 @@ bool FPDJournalAppearanceTest::RunTest(const FString&)
 		for(int32 Index=0;Index<Grid->GetChildrenCount();++Index)
 		{
 			const auto* Card=Cast<UUserWidget>(Grid->GetChildAt(Index));
-			const auto* Picture=Card?Card->GetWidgetFromName(TEXT("RecordImageSize")):nullptr;
-			TestTrue(TEXT("Record cards leave no representative-picture area"),Picture && Picture->GetVisibility()==ESlateVisibility::Collapsed);
+			if (TestNotNull(TEXT("A completed record has its authored card"), Card))
+				TestNull(TEXT("The record card has no retired artwork region"), Card->GetWidgetFromName(TEXT("RecordImageSize")));
 		}
 		PDInventoryControlsTests::Capture(Slate,TEXT("Journal-Cards-NoArtwork.png"),FVector2D(1920,1080));
 	}
 	for(const auto& Record:UPDJournalViewModel::BuildCompleted(Completed,Quests,nullptr))
 	{
 		Journal->OpenRecord(Record.Id);
-		TestTrue(TEXT("Story artwork stays collapsed when switching records"),Image->GetVisibility()==ESlateVisibility::Collapsed);
-		const auto* ImageBounds=Journal->GetWidgetFromName(TEXT("JournalStoryImageSize"));
-		TestTrue(TEXT("Story image leaves no layout gap"),ImageBounds && ImageBounds->GetVisibility()==ESlateVisibility::Collapsed);
-		TestTrue(TEXT("Artwork switches preserve edited tint and dimensions"),Image->GetBrush().TintColor==EditedBrush.TintColor && Image->GetBrush().ImageSize==EditedBrush.ImageSize);
+		TestNull(TEXT("The journal story has no retired artwork region"), Journal->GetWidgetFromName(TEXT("JournalStoryImageSize")));
 		PDInventoryControlsTests::Capture(Slate,*FString::Printf(TEXT("Journal-%s.png"),*Record.Id.ToString()),FVector2D(1920,1080));
 	}
-	PDQuestPresentation::SetArtwork(*Image,nullptr,EditedBrush);
-	TestTrue(TEXT("A record without artwork restores the saved atlas UV"),Image->GetBrush().GetResourceObject()==EditedBrush.GetResourceObject() && FBox2f(Image->GetBrush().GetUVRegion())==FBox2f(EditedBrush.GetUVRegion()));
 	Journal->ActivateWidget();
 
 	auto* Duration = FindFProperty<FFloatProperty>(Class, TEXT("EntranceSeconds"));

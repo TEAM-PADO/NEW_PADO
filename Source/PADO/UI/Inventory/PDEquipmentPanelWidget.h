@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "UI/Inventory/PDInventoryLayout.h"
 #include "UI/Inventory/PDInventoryPartWidget.h"
 #include "PDEquipmentPanelWidget.generated.h"
 
@@ -21,7 +22,7 @@ class UPDInventoryScreenWidget;
  *   Text_PanelTitle (TextBlock, 선택) : "장비"
  *
  * Slot_Headwear·Slot_UpperBody·Slot_Backpack도 WBP_EquipmentSlot을 사용하며
- * 2~4번 착용 장비칸이다. Button_Stats는 숨긴다.
+ * 2~4번은 착용 장비칸이다.
  */
 UCLASS(Abstract, Blueprintable)
 class PADO_API UPDEquipmentPanelWidget : public UPDInventoryPartWidget
@@ -41,7 +42,9 @@ public:
 
 protected:
 	virtual void NativeOnInitialized() override;
-	virtual void NativePreConstruct() override;
+
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Appearance")
+	FPDInventoryFrameAppearance AssembledFrame;
 
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UPDEquipmentSlotWidget> Slot_PrimaryWeapon;
@@ -60,9 +63,6 @@ protected:
 
 	UPROPERTY(meta = (BindWidget))
 	TObjectPtr<UPDEquipmentSlotWidget> Slot_UpperBody;
-
-	UPROPERTY(meta = (BindWidgetOptional))
-	TObjectPtr<UButton> Button_Stats;
 
 private:
 	TArray<UPDEquipmentSlotWidget*, TInlineAllocator<5>> GetEquipmentSlots() const;

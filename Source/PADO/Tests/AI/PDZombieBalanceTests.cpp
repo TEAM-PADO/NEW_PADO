@@ -1,4 +1,4 @@
-#if WITH_DEV_AUTOMATION_TESTS
+#if WITH_DEV_AUTOMATION_TESTS && WITH_EDITOR
 
 #include "Misc/AutomationTest.h"
 #include "AI/Zombie/Dispatch/PDZombieDispatchSubsystem.h"
@@ -182,6 +182,18 @@ bool FPDZombieBalanceTest::RunTest(const FString& Parameters)
 
 	// 좀비는 아이템이 없다: 시체를 열 수 없고, 죽으면 시체 사라지는 시간(기본 10초) 뒤 사라진다.
 	TestEqual(TEXT("시체 사라지는 시간 기본 10초"), GetDefault<UPDZombieStatsData>()->CorpseLifeSeconds, 10.0f);
+	// 코드 고정값에서 옮긴 밸런스 데이터 값(승인안 §29): 기본값은 옮기기 전과 같다.
+	const UPDZombieStatsData* StatDefaults = GetDefault<UPDZombieStatsData>();
+	TestEqual(TEXT("이동 중 회전 속도 540"), StatDefaults->MoveTurnRateDegrees, 540.0f);
+	TestEqual(TEXT("제자리 회전 완료 각도 3"), StatDefaults->TurnInPlaceFacingTolerance, 3.0f);
+	TestEqual(TEXT("공격 동작 끝 섞기 0.3"), StatDefaults->AttackEndBlendSeconds, 0.3f);
+	TestEqual(TEXT("던지기 전 회전 최소 0.3"), StatDefaults->ThrowTurnMinSeconds, 0.3f);
+	TestTrue(TEXT("둘레 돌기 200/300/10"), StatDefaults->ThrowOrbitStep == 200.0f && StatDefaults->ThrowOrbitMinRadius == 300.0f && StatDefaults->ThrowOrbitStartAngle == 10.0f);
+	TestTrue(TEXT("숨기 6/2/1/0.5"), StatDefaults->PounceHoldSeconds == 6.0f && StatDefaults->HideRepickSeconds == 2.0f &&
+		StatDefaults->HidePathCheckSeconds == 1.0f && StatDefaults->HideCoverCheckSeconds == 0.5f);
+	TestEqual(TEXT("복귀 재시도 5"), StatDefaults->ReturnRetrySeconds, 5.0f);
+	Zombie->SetMovementPace(true);
+	TestEqual(TEXT("이동 회전 속도가 데이터 값으로 적용"), static_cast<float>(Zombie->GetCharacterMovement()->RotationRate.Yaw), Zombie->GetStats().MoveTurnRateDegrees);
 	UPDZombieCorpseComponent* Corpse = Cast<UPDZombieCorpseComponent>(Zombie->GetCorpseLootComponent());
 	if (TestNotNull(TEXT("좀비 시체 컴포넌트"), Corpse))
 	{

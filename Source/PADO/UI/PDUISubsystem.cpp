@@ -24,6 +24,8 @@
 #include "Framework/Application/SlateApplication.h"
 #include "Engine/GameViewportClient.h"
 #include "UnrealClient.h"
+#include "Widgets/SViewport.h"
+#include "Layout/WidgetPath.h"
 #include "InputCoreTypes.h"
 #include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetSystemLibrary.h"
@@ -44,9 +46,6 @@
 #include "PADO/Inventory/PDInventoryCommandComponent.h"
 #include "UI/NPC/PDServiceNPCUIUtils.h"
 #include "UI/NPC/PDTradeViewModel.h"
-#include "UI/NPC/Quest/PDNPCQuestWidget.h"
-#include "UI/NPC/Quest/PDQuestSnapshot.h"
-#include "UI/NPC/Quest/PDQuestViewModel.h"
 #include "UI/NPC/Widget/PDNPCTradeWidget.h"
 #include "UI/Inventory/PDInventoryScreenWidget.h"
 #include "UI/NPC/Widget/PDTradeInventoryPanel.h"
@@ -59,9 +58,7 @@
 
 namespace PDUISubsystem
 {
-	/** 설정에서 NPC 창을 비웠을 때 쓰는 기본 창이다. 테스트 NPC와 같은 창이다. */
-	const TCHAR* const DefaultNPCScreenPath = TEXT("/Game/PADO/UI/NPC/WBP_NPCTrade.WBP_NPCTrade_C");
-	const TCHAR* const DefaultNPCQuestPath = TEXT("/Game/PADO/UI/NPC/WBP_NPCQuest.WBP_NPCQuest_C");
+	const TCHAR* const DefaultNPCScreenPath = TEXT("/Game/PADO/UI/NPC/WBP_NPCTrade_Station.WBP_NPCTrade_Station_C");
 }
 
 namespace
@@ -97,9 +94,16 @@ namespace
 				!Player->ViewportClient->Viewport || !Player->ViewportClient->Viewport->HasFocus()) return false;
 			return UI->HandleRaidHUDWheel(Event.GetWheelDelta());
 		}
-		virtual bool HandleMouseButtonDownEvent(FSlateApplication&, const FPointerEvent& Event) override
+		virtual bool HandleMouseButtonDownEvent(FSlateApplication& App, const FPointerEvent& Event) override
 		{
 			const auto* Player = UI.IsValid() ? UI->GetLocalPlayer() : nullptr;
+			if (Player && Event.GetUserIndex()==Player->GetControllerId() && Player->ViewportClient && Event.GetEffectingButton()==EKeys::LeftMouseButton)
+				if (const auto ViewportWidget=Player->ViewportClient->GetGameViewportWidget(); ViewportWidget.IsValid()
+					&& ViewportWidget->GetTickSpaceGeometry().IsUnderLocation(Event.GetScreenSpacePosition()))
+				{
+					const FWidgetPath PointerPath=App.LocateWindowUnderMouse(Event.GetScreenSpacePosition(),App.GetInteractiveTopLevelWindows(),false,Event.GetUserIndex());
+					if(PointerPath.IsValid() && PointerPath.GetWindow()==App.FindWidgetWindow(ViewportWidget.ToSharedRef())) UI->DismissQuestNotice();
+				}
 			if (Player && Event.GetUserIndex() == Player->GetControllerId() && Player->ViewportClient &&
 				Player->ViewportClient->Viewport && Player->ViewportClient->Viewport->HasFocus()) UI->CancelRaidHUDLists();
 			return false; // 원래 사격·회복 입력은 그대로 전투 코드에 전달한다.
@@ -123,7 +127,7 @@ bool UPDUISubsystem::OpenGameMenu()
 	{
 		return false;
 	}
-	for (const EPDUILayer Layer : { EPDUILayer::GameMenu, EPDUILayer::Menu, EPDUILayer::Modal })
+	for (const EPDUILayer Layer : { EPDUILayer::GameMenu, EPDUILayer::Menu, EPDUILayer::Overlay, EPDUILayer::Modal })
 	{
 		if (const auto* Stack = PrimaryLayout->GetLayerStack(Layer); Stack && Stack->GetActiveWidget())
 		{
@@ -164,7 +168,10 @@ bool UPDUISubsystem::CanLeaveRaid() const
 	const APlayerController* Controller = World ? GetLocalPlayer()->GetPlayerController(World) : nullptr;
 	const APlayerState* PlayerState = Controller ? Controller->PlayerState.Get() : nullptr;
 	// 서버는 로딩 중과 진행 중에만 받는다. 이미 나가는 중이거나 방장이 레이드를 닫는 중이면 다시 보내지 않는다.
-	return Raid && PlayerState && !bRaidLeavePending && !Raid->HasMatchEnded() && !Raid->IsPlayerExiting(PlayerState);
+	if (!Raid || !PlayerState || bRaidLeavePending) return false;
+	const auto* Instance = GetLocalPlayer()->GetGameInstance();
+	const auto* Flow = Instance ? Instance->GetSubsystem<UPDGameFlowSubsystem>() : nullptr;
+	return (Flow && Flow->CanRetryApprovedMenuReturn()) || (!Raid->HasMatchEnded() && !Raid->IsPlayerExiting(PlayerState));
 }
 
 void UPDUISubsystem::PresentRaidResult(bool bExtracted, bool bPartyResolved)
@@ -448,7 +455,7 @@ void UPDUISubsystem::RestoreGameplayInput()
 	// 원격 참가자의 임시 컨트롤러는 아직 Enhanced Input을 만들지 않았을 수 있습니다.
 	const APlayerController* Controller = PrimaryLayout->GetOwningPlayer();
 	if (!Controller || !Controller->PlayerInput) return;
-	for (const EPDUILayer Layer : { EPDUILayer::GameMenu, EPDUILayer::Menu, EPDUILayer::Modal })
+	for (const EPDUILayer Layer : { EPDUILayer::GameMenu, EPDUILayer::Menu, EPDUILayer::Overlay, EPDUILayer::Modal })
 	{
 		const auto* Stack = PrimaryLayout->GetLayerStack(Layer);
 		if (Stack && Stack->GetActiveWidget()) return;
@@ -471,12 +478,13 @@ bool UPDUISubsystem::RequestLeaveRaid()
 	{
 		return false;
 	}
-	if (APDPlayerController* Previous = RaidLeaveController.Get())
+	if (!Flow->CanRetryApprovedMenuReturn())
 	{
-		Previous->OnStationRequestResult.RemoveDynamic(this, &ThisClass::HandleRaidLeaveResult);
+		RaidLeaveController = Controller;
+		Controller->OnStationRequestResult.AddUniqueDynamic(this, &ThisClass::HandleRaidLeaveResult);
 	}
-	RaidLeaveController = Controller;
-	Controller->OnStationRequestResult.AddUniqueDynamic(this, &ThisClass::HandleRaidLeaveResult);
+	RaidLeaveFlow = Flow;
+	Flow->OnFlowFailureDetailed.AddUniqueDynamic(this, &ThisClass::HandleRaidLeaveFlowFailure);
 	bRaidLeavePending = true;
 	// 가이드의 통합 나가기다. 레이드면 서버가 개인 이탈(방장은 레이드 종료)을 판정하고, 승인 뒤 복귀 재시도도 맡는다.
 	Flow->RequestLeaveSession();
@@ -486,7 +494,7 @@ bool UPDUISubsystem::RequestLeaveRaid()
 void UPDUISubsystem::HandleRaidLeaveResult(const FName Request, const bool bSuccess, const FString& Reason)
 {
 	static const FName LeaveRaidRequest(TEXT("LeaveRaid"));
-	if (Request != LeaveRaidRequest)
+	if (!bRaidLeavePending || Request != LeaveRaidRequest)
 	{
 		return;
 	}
@@ -500,9 +508,31 @@ void UPDUISubsystem::HandleRaidLeaveResult(const FName Request, const bool bSucc
 		// 승인되면 서버가 결과를 확정하고 개인 거점으로 보낸다. 이동하면 메뉴가 함께 사라진다.
 		return;
 	}
-	bRaidLeavePending = false;
+	ResetRaidLeaveRequest();
 	UE_LOG(LogPDUI, Log, TEXT("Raid leave rejected: %s"), *Reason);
 	NotifyGameExitFailed(UPDStationViewModel::ReasonText(Reason, Request).ToString());
+}
+
+void UPDUISubsystem::HandleRaidLeaveFlowFailure(const FPDSessionOperationResult& Result)
+{
+	const auto* Flow = RaidLeaveFlow.Get();
+	if (!bRaidLeavePending || !Flow || !Result.RequestId.IsValid() || Result.RequestId != Flow->GetActiveRequestId()
+		|| (Result.Operation != EPDSessionOperation::Leave && Result.Operation != EPDSessionOperation::ReturnToMenu)
+		|| Result.Code == EPDSessionResultCode::None || Result.Code == EPDSessionResultCode::Success) return;
+
+	ResetRaidLeaveRequest();
+	NotifyGameExitFailed(UPDStationViewModel::LeaveFailureText(Result.Code).ToString());
+}
+
+void UPDUISubsystem::ResetRaidLeaveRequest()
+{
+	if (auto* Controller = RaidLeaveController.Get())
+		Controller->OnStationRequestResult.RemoveDynamic(this, &ThisClass::HandleRaidLeaveResult);
+	if (auto* Flow = RaidLeaveFlow.Get())
+		Flow->OnFlowFailureDetailed.RemoveDynamic(this, &ThisClass::HandleRaidLeaveFlowFailure);
+	RaidLeaveController.Reset();
+	RaidLeaveFlow.Reset();
+	bRaidLeavePending = false;
 }
 
 UPDConfirmDialogWidget* UPDUISubsystem::ShowConfirmDialog(FPDConfirmDialogArgs Args)
@@ -533,8 +563,7 @@ void UPDUISubsystem::HandlePostLoadMap(UWorld* LoadedWorld)
 		return;
 	}
 	// 맵이 바뀌면 지난 맵의 레이드 나가기 대기는 끝났다.
-	bRaidLeavePending = false;
-	RaidLeaveController.Reset();
+	ResetRaidLeaveRequest();
 	APlayerController* PlayerController = LocalPlayer && LoadedWorld ? LocalPlayer->GetPlayerController(LoadedWorld) : nullptr;
 	if (!PlayerController)
 	{
@@ -609,6 +638,16 @@ void UPDUISubsystem::OpenWorldScreens()
 			PushWidgetToLayer(EPDUILayer::Modal, LoadingClass);
 		}
 	}
+}
+
+bool UPDUISubsystem::NotifyDamageDirection(const FVector2D& WorldDirection)
+{
+	const auto* HUDStack = PrimaryLayout ? PrimaryLayout->GetLayerStack(EPDUILayer::HUD) : nullptr;
+	if (auto* HUD = HUDStack ? Cast<UPDRaidHUDWidget>(HUDStack->GetActiveWidget()) : nullptr)
+	{
+		return HUD->ShowDamageDirection(WorldDirection);
+	}
+	return false;
 }
 
 bool UPDUISubsystem::HandleRaidHUDKey(FKey Key)
@@ -693,7 +732,7 @@ bool UPDUISubsystem::IsWindowOpen() const
 	{
 		return false;
 	}
-	for (const EPDUILayer Layer : { EPDUILayer::GameMenu, EPDUILayer::Menu, EPDUILayer::Modal })
+	for (const EPDUILayer Layer : { EPDUILayer::GameMenu, EPDUILayer::Menu, EPDUILayer::Overlay, EPDUILayer::Modal })
 	{
 		const UCommonActivatableWidgetContainerBase* Stack = PrimaryLayout->GetLayerStack(Layer);
 		if (Stack && Stack->GetActiveWidget())
@@ -757,9 +796,6 @@ void UPDUISubsystem::HandleOpenedServiceChanged()
 {
 	UPDInventoryCommandComponent* Commands = ServiceCommands.Get();
 	const APDServiceNPC* NPC = Commands ? Cast<APDServiceNPC>(Commands->GetOpenedService()) : nullptr;
-	const auto* InventoryLayer = PrimaryLayout ? PrimaryLayout->GetLayerStack(EPDUILayer::GameMenu) : nullptr;
-	const auto* Inventory = InventoryLayer ? Cast<UPDInventoryScreenWidget>(InventoryLayer->GetActiveWidget()) : nullptr;
-	if (Inventory && Inventory->OwnsInventorySaleSession(NPC)) return;
 	UPDNPCTradeWidget* Screen = ServiceScreen.Get();
 	if (Screen && Screen->IsActivated() && ServiceScreenNPC.Get() == NPC)
 	{
@@ -783,14 +819,10 @@ void UPDUISubsystem::HandleOpenedServiceChanged()
 
 	const UPDUISettings* Settings = GetDefault<UPDUISettings>();
 	TSubclassOf<UPDNPCTradeWidget> ScreenClass = Settings->NPCServiceScreenClass.LoadSynchronous();
-	if (NPC->ActorHasTag(TEXT("PD.Station.MenuService")))
+	if (!ScreenClass || NPC->ActorHasTag(TEXT("PD.Station.MenuService")))
 	{
-		if (auto* StationScreen = LoadClass<UPDNPCTradeWidget>(nullptr, TEXT("/Game/PADO/UI/NPC/WBP_NPCTrade_Station.WBP_NPCTrade_Station_C")))
+		if (auto* StationScreen = LoadClass<UPDNPCTradeWidget>(nullptr, PDUISubsystem::DefaultNPCScreenPath))
 			ScreenClass = StationScreen;
-	}
-	if (!ScreenClass)
-	{
-		ScreenClass = LoadClass<UPDNPCTradeWidget>(nullptr, PDUISubsystem::DefaultNPCScreenPath);
 	}
 	if (!bRetarget) Screen = ScreenClass ? Cast<UPDNPCTradeWidget>(PushWidgetToLayer(EPDUILayer::Menu, ScreenClass)) : nullptr;
 	if (!Screen)
@@ -827,20 +859,6 @@ void UPDUISubsystem::HandleOpenedServiceChanged()
 	}
 	PDServiceNPCUI::ConfigureScreen(*Screen, *NPC);
 
-	UPDQuestViewModel* Quest = FindOrCreateViewModel<UPDQuestViewModel>();
-	FPDQuestSnapshot QuestState;
-	TSubclassOf<UPDNPCQuestWidget> QuestClass;
-	if (Quest && PDServiceNPCUI::MakeQuestSnapshot(*NPC, QuestState))
-	{
-		Quest->ClearContext();
-		Quest->SetSnapshot(QuestState);
-		QuestClass = Settings->NPCQuestWidgetClass.LoadSynchronous();
-		if (!QuestClass)
-		{
-			QuestClass = LoadClass<UPDNPCQuestWidget>(nullptr, PDUISubsystem::DefaultNPCQuestPath);
-		}
-	}
-	Screen->SetQuestWidget(QuestClass ? CreateWidget<UPDNPCQuestWidget>(Screen->GetOwningPlayer(), QuestClass) : nullptr);
 	if (bStationServiceReturnPending)
 	{
 		if (StationReturnNPC.Get() == NPC) Screen->RestoreMenuBookmark(StationReturnBookmark);
@@ -872,46 +890,19 @@ bool UPDUISubsystem::OpenInventoryFromStationService(UPDNPCTradeWidget& Screen)
 	const auto* NPC = Cast<APDServiceNPC>(ServiceScreenNPC.Get());
 	if (!Controller || ServiceScreen.Get() != &Screen || !NPC || !NPC->ActorHasTag(TEXT("PD.Station.MenuService"))
 		|| !IsInStation() || Screen.IsBusy()) return false;
-	const FPDNPCMenuBookmark Bookmark = Screen.CaptureMenuBookmark();
-	const TWeakObjectPtr<const APDServiceNPC> WeakNPC(NPC);
-	const TWeakObjectPtr<UWorld> OriginalWorld(GetWorld());
-	Controller->RequestToggleInventory();
-	const auto* Layer = PrimaryLayout ? PrimaryLayout->GetLayerStack(EPDUILayer::GameMenu) : nullptr;
-	// CommonUI adds the entry before its animated transition activates it.
-	auto* Inventory = Layer && !Layer->GetWidgetList().IsEmpty() ? Cast<UPDInventoryScreenWidget>(Layer->GetWidgetList().Last()) : nullptr;
-	if (!Inventory) return false;
-	Inventory->OnDeactivated().RemoveAll(this);
-	const TWeakObjectPtr<UPDInventoryScreenWidget> WeakInventory(Inventory);
-	Inventory->OnDeactivated().AddWeakLambda(this, [this, WeakNPC, WeakInventory, OriginalWorld, Bookmark]
+	const auto* Layer = PrimaryLayout ? PrimaryLayout->GetLayerStack(EPDUILayer::Overlay) : nullptr;
+	if (!Layer || !Layer->GetWidgetList().IsEmpty()) return false;
+	Screen.CapturePopupFocus();
+	Controller->RequestOpenInventoryOverlay();
+	auto* Inventory = !Layer->GetWidgetList().IsEmpty() ? Cast<UPDInventoryScreenWidget>(Layer->GetWidgetList().Last()) : nullptr;
+	if (!Inventory) { Screen.RestorePopupFocus(); return false; }
+	// Keep the merchant instance and its draft; closing the overlay only restores focus.
+	Inventory->OnDeactivated().AddWeakLambda(&Screen, [Weak = TWeakObjectPtr<UPDNPCTradeWidget>(&Screen), WeakInventory = TWeakObjectPtr<UPDInventoryScreenWidget>(Inventory)]
 	{
-		// A journal pushed above inventory covers it temporarily; return to the NPC only when inventory closes.
-		if (const auto* Stack=PrimaryLayout?PrimaryLayout->GetLayerStack(EPDUILayer::GameMenu):nullptr)
-			if (auto* Covered=WeakInventory.Get();Covered && Stack->GetWidgetList().Contains(Covered)
-				&& !Stack->GetWidgetList().IsEmpty() && Stack->GetWidgetList().Last()!=Covered) return;
-		// Unbinding destroys this delegate's captures. Copy the continuation first.
-		auto* UI = this;
-		const auto ReturnNPC = WeakNPC;
-		const auto ReturnWorld = OriginalWorld;
-		const auto ReturnBookmark = Bookmark;
-		if (auto* Closed = WeakInventory.Get()) Closed->OnDeactivated().RemoveAll(UI);
-		// Inventory closes its stash endpoint during deactivation. Reopen only after that has completed.
-		if (auto* World = ReturnWorld.Get(); World && World == UI->GetWorld())
-			World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(UI, [UI, WeakNPC = ReturnNPC, OriginalWorld = ReturnWorld, Bookmark = ReturnBookmark]
-			{
-				auto* Commands = UI->ServiceCommands.Get();
-				const auto* ReturnNPC = WeakNPC.Get();
-				if (!OriginalWorld.IsValid() || OriginalWorld.Get() != UI->GetWorld() || !UI->IsInStation()
-					|| !ReturnNPC || !Commands || Commands->IsStationServiceLocked()) return;
-				if (auto* Existing = UI->ServiceScreen.Get(); Existing && Existing->IsActivated() && UI->ServiceScreenNPC.Get() == ReturnNPC)
-				{
-					Existing->RestoreMenuBookmark(Bookmark);
-					return;
-				}
-				UI->StationReturnNPC = WeakNPC;
-				UI->StationReturnBookmark = Bookmark;
-				UI->bStationServiceReturnPending = true;
-				Commands->RequestOpenStationService(ReturnNPC->GetDataHandle().RowName);
-			}));
+		auto* Merchant = Weak.Get();
+		auto* Closing = WeakInventory.Get();
+		if (Closing && Merchant) Closing->OnDeactivated().RemoveAll(Merchant);
+		if (Merchant) Merchant->RestorePopupFocus();
 	});
 	return true;
 }
@@ -933,6 +924,7 @@ void UPDUISubsystem::HandleServiceScreenDeactivated(TWeakObjectPtr<UPDNPCTradeWi
 
 void UPDUISubsystem::DestroyPrimaryLayout()
 {
+	ResetRaidLeaveRequest();
 	if (GameMenuInputProcessor && FSlateApplication::IsInitialized())
 	{
 		FSlateApplication::Get().UnregisterInputPreProcessor(GameMenuInputProcessor);

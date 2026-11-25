@@ -1,4 +1,5 @@
 #include "NPC/Service/PDServiceComponent.h"
+#include "NPC/Service/PDServicePurchaseRules.h"
 #include "Character/PDPlayerController.h"
 #include "GameFramework/PlayerState.h"
 #include "Inventory/PDInventoryComponent.h"
@@ -6,6 +7,13 @@
 #include "Item/Catalog/PDItemCatalog.h"
 #include "Item/Definition/PDItemDefinition.h"
 #include "NPC/PDServiceNPC.h"
+
+bool UPDServiceComponent::IsServiceItemUnlocked(const FPDServiceItemData& Item) const
+{
+	return Item.RequiredActiveQuest.IsNone()
+		? Item.bInitiallyUnlocked || RuntimeState.UnlockedItems.HasTagExact(Item.ItemId)
+		: IsQuestInProgress(Item.RequiredActiveQuest);
+}
 
 FPDServiceResult UPDServiceComponent::ExecuteEconomy(const FPDServiceRequest& Request, const APDServiceNPC& NPC)
 {
@@ -47,7 +55,8 @@ FPDServiceResult UPDServiceComponent::ExecuteEconomy(const FPDServiceRequest& Re
 		{
 			const FPDItemInstance* Item = (Slot.bStash ? Inventory->GetStash() : Inventory->GetContainer()).FindBySlot(Slot.SlotIndex);
 			const int64 Key = static_cast<int64>(Slot.SlotIndex) * 2 + (Slot.bStash ? 1 : 0);
-			if (Slots.Contains(Key) || !Item || Item->InstanceId != Slot.InstanceId || Slot.Quantity <= 0 || Item->Quantity < Slot.Quantity)
+			if (Slots.Contains(Key) || !Item || Item->InstanceId != Slot.InstanceId || Slot.Quantity <= 0 || Item->Quantity < Slot.Quantity
+				|| (Request.bInventorySale && Item->ItemId != Request.TargetId))
 				return Fail(EPDServiceResultCode::NotOwned, TEXT("Sale slot identity/quantity changed"));
 			Slots.Add(Key);
 			const FPDServiceItemData* Row = Definitions.FindRef(Item->ItemId);
@@ -72,12 +81,15 @@ FPDServiceResult UPDServiceComponent::ExecuteEconomy(const FPDServiceRequest& Re
 		const FPDServiceItemData* Row = Definitions.FindRef(Request.TargetId);
 		if (!Row || !Catalog->FindDefinition(Request.TargetId)) return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Unknown service item"));
 		if (Request.Service == EPDServiceType::Buy && !Row->bBuyable) return Fail(EPDServiceResultCode::NotForSale, TEXT("Item is not sold"));
-		if (!Row->bInitiallyUnlocked && !RuntimeState.UnlockedItems.HasTagExact(Row->ItemId)) return Fail(EPDServiceResultCode::Locked, TEXT("Item has not been unlocked"));
+		if (!IsServiceItemUnlocked(*Row)) return Fail(EPDServiceResultCode::Locked, TEXT("Item has not been unlocked"));
 		int64 GrantCount = Request.Quantity;
 		if (Request.Service == EPDServiceType::Buy)
 		{
-			if (Row->BuyPrice <= 0) return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Invalid purchase price"));
-			const int64 Cost = static_cast<int64>(Row->BuyPrice) * Request.Quantity;
+			const auto Unit = FPDServicePurchaseUnit::Resolve(*Catalog, *Row);
+			if (!Unit.IsValid() || Request.Quantity < 1 || Request.Quantity > Unit.Maximum)
+				return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Invalid purchase unit or quantity"));
+			GrantCount = int64(Unit.Items) * Request.Quantity;
+			const int64 Cost = int64(Unit.Price) * Request.Quantity;
 			if (RuntimeState.Money < Cost) return Fail(EPDServiceResultCode::NotEnoughMoney, TEXT("Not enough money"));
 			MoneyDelta = -Cost;
 		}

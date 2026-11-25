@@ -3,6 +3,7 @@
 
 #include "CoreMinimal.h"
 #include "Components/Widget.h"
+#include "UI/Common/PDUIChrome.h"
 #include "PDPortalLoadingIndicator.generated.h"
 
 class SPDPortalLoadingIndicator;
@@ -18,7 +19,11 @@ public:
 	float SymbolSize = 88.f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Portal")
-	FLinearColor PortalColor = FLinearColor(.36f, .65f, .95f, 1.f);
+	FLinearColor PortalColor = FLinearColor::White;
+
+	/** None uses the color set on this WBP instance. */
+	UPROPERTY(EditAnywhere, Category = "Portal")
+	EPDUIChromeColor ColorRole = EPDUIChromeColor::None;
 
 	virtual void SynchronizeProperties() override;
 	virtual void ReleaseSlateResources(bool bReleaseChildren) override;
@@ -27,5 +32,6 @@ protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 
 private:
+	void ApplyAppearance();
 	TSharedPtr<SPDPortalLoadingIndicator> Portal;
 };

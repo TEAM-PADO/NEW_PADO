@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "InputCoreTypes.h"
 #include "UI/PDActivatableWidget.h"
 #include "UI/Raid/Struct/PDRaidHUDTypes.h"
 #include "UI/Combat/Enum/PDHitMarkerKind.h"
@@ -8,7 +9,9 @@
 #include "PDRaidHUDWidget.generated.h"
 
 class UPDRaidHUDViewModel;
+class APDCharacterBase;
 class UImage;
+class UPDInputKeyWidget;
 class UProgressBar;
 class UStringTable;
 class UTextBlock;
@@ -30,12 +33,15 @@ public:
 	UPDRaidHUDWidget(const FObjectInitializer& ObjectInitializer);
 	UFUNCTION(BlueprintPure, Category = "PADO|UI|Raid")
 	UPDRaidHUDViewModel* GetRaidViewModel() const { return ViewModel; }
+	bool ShowDamageDirection(const FVector2D& WorldDirection);
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual void NativePreConstruct() override;
 	virtual void NativeConstruct() override;
 	virtual void NativeDestruct() override;
 	virtual void NativeTick(const FGeometry& Geometry, float DeltaSeconds) override;
+	virtual int32 NativePaint(const FPaintArgs& Args, const FGeometry& Geometry, const FSlateRect& CullingRect,
+		FSlateWindowElementList& Elements, int32 Layer, const FWidgetStyle& WidgetStyle, bool bParentEnabled) const override;
 	/** 디자이너에서만 쓰는 예시다. 게임의 체력·수량·상태를 변경하지 않는다. */
 	UPROPERTY(EditAnywhere, Category = "PADO|HUD Designer|Preview")
 	EPDRaidHUDPreview PreviewState = EPDRaidHUDPreview::Equipped;
@@ -56,6 +62,11 @@ protected:
 	/** 상태 색상·이미지를 코드 수정 없이 바꿀 수 있다. 칸 크기는 WBP가 소유한다. */
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Raid|Presentation")
 	FPDRaidHUDPresentation Presentation;
+	/** None keeps the HUD WBP's authored ammo label color for that state. */
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Shared Appearance")
+	EPDUIChromeColor AmmoLabelColorRole = EPDUIChromeColor::None;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Shared Appearance")
+	EPDUIChromeColor AmmoFocusedColorRole = EPDUIChromeColor::None;
 	/** Display time per marker kind; configured by the HUD WBP, not by its ViewModel. */
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat", meta = (ClampMin = "0"))
 	TMap<EPDHitMarkerKind, float> HitMarkerDurations;
@@ -97,10 +108,33 @@ protected:
 	float KillFadeSeconds = 0.f;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat")
 	FLinearColor KillMarkerColor;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat", meta = (ClampMin = "0"))
+	float NormalHitScaleBoost = .25f;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat", meta = (ClampMin = "0"))
+	float HeadHitScaleBoost = .45f;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat", meta = (ClampMin = "0"))
+	float HitFadeSeconds = .06f;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat")
+	float DamageNumberRise = 18.f;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat", meta = (ClampMin = "0.001"))
+	float DamageNumberDuration = .8f;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat", meta = (ClampMin = "0", Units = "s"))
+	float DamageDirectionDuration = .65f;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Combat")
+	FLinearColor DamageDirectionColor = FLinearColor(1.f, .16f, .09f);
 	/** 소프트 경로만 쓰면 cook에서 빠질 수 있으므로 기본 클래스가 테이블을 참조한다. */
 	UPROPERTY() TObjectPtr<UStringTable> TextTable;
 	UPROPERTY(Transient) TObjectPtr<UPDRaidHUDViewModel> ViewModel;
 private:
+	struct FDamageDirection
+	{
+		FVector2D WorldDirection;
+		float Remaining;
+	};
+	TArray<FDamageDirection, TInlineAllocator<8>> DamageDirections;
+	TWeakObjectPtr<const APDCharacterBase> DamageDirectionPawn;
+	const APDCharacterBase* GetDamageDirectionPawn() const;
+	void AdvanceDamageDirections(float DeltaSeconds);
 	TSharedPtr<class FPDHUDContrast> AdaptiveContrast;
 	void RefreshVisuals(UPDRaidHUDViewModel& Data, const FGeometry& Geometry, bool bPreview = false, float DeltaSeconds = 0.f);
 	struct FMemberRow
@@ -125,7 +159,46 @@ private:
 	void RefreshMemberRows(const UPDRaidHUDViewModel& Data, bool bPreview);
 	FMemberRow TeamRows[3];
 	FMemberRow SelfRow;
+
+	struct FItemSlot
+	{
+		void Bind(UUserWidget* SlotWidget);
+		void Refresh(const FPDRaidHUDItem* Item, bool bSelected, bool bWeapon);
+
+		TWeakObjectPtr<UTextBlock> Key;
+		TWeakObjectPtr<UWidget> Count, Selected, Default, Missing;
+		TWeakObjectPtr<UImage> Icon, Shadow, Accent;
+		TOptional<int32> DisplayedCount;
+	};
+
+	struct FChoiceRow
+	{
+		void Bind(UUserWidget* Widget);
+
+		TWeakObjectPtr<UWidget> Row, Selection;
+		TWeakObjectPtr<UTextBlock> Name, Value, Status;
+		TWeakObjectPtr<UImage> Loaded;
+		TOptional<int32> DisplayedCount;
+	};
+
+	void BindEquipmentAndLists();
+	void RefreshEquipmentAndLists(const UPDRaidHUDViewModel& Data, bool bSpectating, bool bShowExitList,
+		bool bPreview, float DeltaSeconds);
+	void RefreshExitGauge(const UPDRaidHUDViewModel& Data, const FNumberFormattingOptions& Decimal);
 	void UpdateWeaponStack(const UPDRaidHUDViewModel& Data, float DeltaSeconds, bool bImmediate);
+
+	FItemSlot QuickSlots[4], WeaponSlots[2];
+	FChoiceRow AmmoRows[5], ExitRows[6];
+	TWeakObjectPtr<UWidget> WeaponSizes[2], WeaponFrontPose, WeaponBackPose;
+	TWeakObjectPtr<UWidget> ItemGroup, AmmoArea, ReloadText, AmmoList, ExitList, ExitGauge;
+	TWeakObjectPtr<UTextBlock> AmmoCountText, AmmoTitle, AmmoHint, ExitCountdown;
+	TWeakObjectPtr<UPDInputKeyWidget> AmmoKey;
+	TWeakObjectPtr<UImage> AmmoBullet;
+	TWeakObjectPtr<UProgressBar> ExitProgress;
+	TOptional<FIntPoint> DisplayedAmmoCount;
+	TOptional<FKey> DisplayedAmmoHintKey;
+	TOptional<float> DisplayedExitTime;
+
 	bool bWeaponStackInitialized = false;
 	int32 WeaponStackFront = INDEX_NONE;
 	int32 WeaponStackZFront = 0;
@@ -133,16 +206,36 @@ private:
 	float WeaponDepth[2] = {0.f, 1.f};
 	float WeaponDepthStart[2] = {0.f, 1.f};
 	void RefreshDesignerPreview();
-	void UpdateResponsiveScale(const FGeometry& Geometry, bool bPreview);
-	void RefreshCombat(UPDRaidHUDViewModel& Data, const FGeometry& Geometry, float Scale, bool bPreview);
+	void BindReticleWidgets();
+	void RefreshReticle(float DisplayHalfAngleDegrees, float DeltaSeconds, bool bCircular = false,
+		bool bUseReferenceFOV = false);
+	struct FReticleArm
+	{
+		TWeakObjectPtr<UImage> Image;
+		FVector2D AuthoredTranslation = FVector2D::ZeroVector;
+		ESlateVisibility AuthoredVisibility = ESlateVisibility::HitTestInvisible;
+	};
+	FReticleArm ReticleArms[8];
+	TWeakObjectPtr<UImage> CircularReticleImage;
+	float DisplayedReticleSpread = 0.f;
+	void RefreshCombat(UPDRaidHUDViewModel& Data, const FGeometry& Geometry, float Scale, bool bPreview, float DeltaSeconds = 0.f);
 	UPROPERTY(Transient) TArray<TObjectPtr<UUserWidget>> DamageNumberWidgets;
 	TMap<TWeakObjectPtr<UWidget>, FVector2D> AuthoredScales;
-	TMap<TWeakObjectPtr<UWidget>, FVector2D> AuthoredTranslations;
-	/** 기존 E 대상 조회만 사용한다. 상호작용 요청이나 아이템 상태를 변경하지 않는다. */
-	void RefreshLootPrompt(const FGeometry& Geometry);
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|HUD Designer|Interaction")
+	TSubclassOf<UUserWidget> LootPromptLayoutClass;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|HUD Designer|Interaction", meta = (ClampMin = "0", Units = "cm"))
+	float LootPreviewDistance = 500.f;
+
+	void RefreshLootPrompt(const FGeometry& Geometry, float DeltaSeconds);
+	void PositionLootPrompt(FVector2D Position, const FVector2D& Size);
 	void HideLootPrompt();
 	UPROPERTY(Transient) TObjectPtr<class UPDInteractionPromptWidget> LootPrompt;
 	TWeakObjectPtr<AActor> LootPromptTarget;
+	TWeakObjectPtr<const APDCharacterBase> LootPromptPawn;
+	FVector LootPromptAnchorOffset = FVector::ZeroVector;
+	FText LootPromptName;
+	FText LootPromptAction;
+	float LootPromptRefreshRemaining = 0.f;
 	friend class FPDLootInteractionPromptTest;
 	void HandleConfirmedHit();
 	float GetHitMarkerSeconds(EPDHitMarkerKind Kind) const;
@@ -156,8 +249,6 @@ private:
 	FGameplayMessageListenerHandle LifeStateHandle;
 	void HandleLifeStateMessage(FGameplayTag Channel, const FPDLifeStateChangedMessage& Message);
 	float KillFeedbackRemaining = 0.f;
-	/** 설정의 HUD 배율과 사용자 UI 크기를 곱한 값이다. */
-	static float GetHUDScale();
 	float RefreshRemaining = 0.f;
 	friend class FPDRaidHUDRenderTest;
 };

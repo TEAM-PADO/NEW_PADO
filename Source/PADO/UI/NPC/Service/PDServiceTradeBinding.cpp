@@ -1,5 +1,6 @@
 #include "UI/NPC/Service/PDServiceTradeBinding.h"
 #include "NPC/Service/PDServiceComponent.h"
+#include "NPC/Service/PDServicePurchaseRules.h"
 #include "NPC/PDServiceNPC.h"
 #include "GameFramework/PlayerController.h"
 #include "UI/Common/PDUIAudio.h"
@@ -62,7 +63,7 @@ UPDInventoryComponent* UPDServiceTradeBinding::GetInventory() const
 
 bool UPDServiceTradeBinding::IsUnlocked(const FPDServiceItemData& Row) const
 {
-	return Service.IsValid() && (Row.bInitiallyUnlocked || Service->GetRuntimeState().UnlockedItems.HasTagExact(Row.ItemId));
+	return Service.IsValid() && Service->IsServiceItemUnlocked(Row);
 }
 
 FPDTradeSnapshot UPDServiceTradeBinding::MakeSnapshot()
@@ -88,6 +89,8 @@ FPDTradeSnapshot UPDServiceTradeBinding::MakeSnapshot()
 		Rows.Add(Row->ItemId, Row);
 		const UPDItemDefinition* Definition = Catalog->FindDefinition(Row->ItemId);
 		if (!Row->bBuyable || Row->BuyPrice <= 0 || !Definition) continue;
+		const auto Purchase = FPDServicePurchaseUnit::Resolve(*Catalog, *Row);
+		if (!Purchase.IsValid()) continue;
 		FPDTradeItem& Offer = Snapshot.Offers.AddDefaulted_GetRef();
 		Offer.EntryId = Row->ItemId.GetTagName();
 		Offer.ItemId = Offer.EntryId;
@@ -95,14 +98,16 @@ FPDTradeSnapshot UPDServiceTradeBinding::MakeSnapshot()
 		Offer.Description = PDItemPresentation::MakeTooltip(NPC.Get(), FPDItemInstance::MakeNew(Row->ItemId, 1)).Description;
 		Offer.Category = PDItemPresentation::MakeCategory(Definition);
 		Offer.Icon = Definition->Icon;
-		Offer.UnitPrice = Row->BuyPrice;
+		Offer.UnitsPerPurchase = Purchase.Items;
+		Offer.UnitPrice = Purchase.Price;
 		Offer.ShopTab = Row->ShopTab;
-		Offer.AvailableQuantity = static_cast<int32>(FMath::Min<int64>(MAX_int32, static_cast<int64>(Definition->MaxStackSize) * 256));
+		Offer.AvailableQuantity = Purchase.Maximum;
 		Offer.bLocked = !IsUnlocked(*Row);
-		Offer.bAffordable = Row->BuyPrice <= Snapshot.Credits;
-		Offer.UnavailableReason = Offer.bLocked ? PDServiceNPCUI::GetItemUnlockText(*Row, Service->GetServiceQuests()) : FText::GetEmpty();
-		Offer.bCanTrade = !bLocked && !Offer.bLocked;
+		Offer.bAffordable = Purchase.IsValid() && Purchase.Price <= Snapshot.Credits;
+		Offer.bCanTrade = !bLocked && !Offer.bLocked && Purchase.IsValid();
 	}
+	// Keep the catalog order within each group. Credit changes must not move offers.
+	Snapshot.Offers.StableSort([](const FPDTradeItem& A, const FPDTradeItem& B) { return !A.bLocked && B.bLocked; });
 	for (FPDTradeItem& Stack : Snapshot.SellableStacks)
 	{
 		const FPDServiceItemData* Row = Rows.FindRef(Stack.Item.ItemId);
@@ -124,13 +129,16 @@ bool UPDServiceTradeBinding::Refresh()
 	const APlayerController* Controller = Cast<APlayerController>(Service->GetOwner());
 	const UPDInventoryCommandComponent* Commands = Controller ? Controller->FindComponentByClass<UPDInventoryCommandComponent>() : nullptr;
 	const bool bLocked = !Commands || Commands->IsStationServiceLocked();
-	if (LastInventoryRevision == Inventory->GetRevision() && LastProgressRevision == Progress && bLastLocked == bLocked) return true;
+	const auto Availability=Service->GetServiceAvailability(NPC->GetDataHandle().RowName);
+	if (LastInventoryRevision == Inventory->GetRevision() && LastProgressRevision == Progress && bLastLocked == bLocked
+		&& LastAvailability.IsSet() && LastAvailability.GetValue()==Availability) return true;
 	const FPDTradeSnapshot Snapshot = MakeSnapshot();
 	if (!Snapshot.ShopId.IsNone() && Model->SetSnapshot(Snapshot))
 	{
 		LastInventoryRevision = Inventory->GetRevision();
 		LastProgressRevision = Progress;
 		bLastLocked = bLocked;
+		LastAvailability=Availability;
 	}
 	return true;
 }
@@ -183,7 +191,6 @@ void UPDServiceTradeBinding::Submit(const FPDTradeRequest& Trade)
 		return;
 	}
 	PendingTrade = Trade.RequestId;
-	bLastRequestSucceeded = false;
 	PendingService = 0;
 	bHasResult = false;
 	const FPDServiceResult Receipt = Requests->RequestService(Request);
@@ -213,7 +220,6 @@ void UPDServiceTradeBinding::CompleteIfReady()
 	PendingTrade.Invalidate();
 	bHasResult = false;
 	const bool bDelivered = Model->CompleteRequest(CompletedTrade, PendingResult.IsSuccess(), UPDServiceViewModel::DescribeResult(PendingResult, this), Snapshot);
-	bLastRequestSucceeded = bDelivered && PendingResult.IsSuccess();
 	if (bDelivered) PDUIAudio::Play(NPC.Get(), PendingResult.IsSuccess() ? EPDUIFeedbackSound::ActionSuccess : EPDUIFeedbackSound::ActionFailure);
 	if (Inventory)
 	{

@@ -17,8 +17,6 @@
 #include "PADO/Inventory/PDInventoryCommandComponent.h"
 #include "UI/NPC/Widget/PDTradeItemButton.h"
 #include "UI/Common/PDButtonBase.h"
-#include "UI/NPC/PDNPCButtonStyle.h"
-#include "UI/NPC/PDNPCPanel.h"
 #include "UI/PDUISettings.h"
 #include "UI/PDUISubsystem.h"
 #include "Character/PDPlayerController.h"
@@ -43,10 +41,6 @@ namespace
 		EPDServiceTab::Trade, EPDServiceTab::Craft, EPDServiceTab::Quest, EPDServiceTab::CoreCraft, EPDServiceTab::Upgrade};
 
 	/** 화면 전환기 순서다. 제작·코어 제작·연구는 연결 전까지 준비 중 화면 하나를 같이 쓴다. 대화는 NPC를 처음 열 때의 화면이다. */
-	constexpr int32 TradePageIndex = 0;
-	constexpr int32 QuestPageIndex = 1;
-	constexpr int32 PendingPageIndex = 2;
-	constexpr int32 DialogPageIndex = 3;
 
 	const TCHAR* TabKey(const EPDServiceTab Tab)
 	{
@@ -142,12 +136,8 @@ UPDNPCTradeWidget::UPDNPCTradeWidget(const FObjectInitializer& Initializer) : Su
 	ResearchPage = CreateDefaultSubobject<UPDNPCResearchPage>(TEXT("ResearchPage"));
 	bIsBackHandler = true;
 	InventoryPresentation = GetDefault<UPDInventoryUISettings>()->TradePresentation;
-	bApplyUITheme = false;
 	InputMode = EPDUIInputMode::Menu;
 	ViewModelClass = UPDTradeViewModel::StaticClass();
-	NPCPanelClass = UPDNPCPanel::StaticClass();
-	NPCButtonStyle = UPDNPCButtonStyle::StaticClass();
-	NPCPrimaryButtonStyle = UPDNPCPrimaryButtonStyle::StaticClass();
 	static ConstructorHelpers::FClassFinder<UUserWidget> CraftLayout(TEXT("/Game/PADO/UI/NPC/WBP_NPCCraftView"));
 	if (CraftLayout.Succeeded()) CraftViewClass = CraftLayout.Class;
 	static ConstructorHelpers::FClassFinder<UUserWidget> ShellViewClassAsset(TEXT("/Game/PADO/UI/NPC/WBP_NPCShell"));
@@ -213,7 +203,6 @@ void UPDNPCTradeWidget::NativeConstruct()
 	bServiceLocked = false;
 	BindStationNavigation();
 	TradePage->OnConstruct();
-	if (QuestWidget) QuestHost->SetContent(QuestWidget);
 	Render();
 }
 
@@ -226,7 +215,14 @@ void UPDNPCTradeWidget::NativeDestruct()
 	ServiceBinding = nullptr;
 	if (ViewModel) ViewModel->RemoveAllFieldValueChangedDelegates(this);
 	if (ServiceViewModel) ServiceViewModel->RemoveAllFieldValueChangedDelegates(this);
+	TradePage->ResetOfferTiles();
 	Super::NativeDestruct();
+}
+
+void UPDNPCTradeWidget::ReleaseSlateResources(bool bReleaseChildren)
+{
+	if (TradePage) TradePage->ReleaseOfferTileSlateResources();
+	Super::ReleaseSlateResources(bReleaseChildren);
 }
 
 void UPDNPCTradeWidget::NativeOnActivated()
@@ -245,6 +241,7 @@ void UPDNPCTradeWidget::NativeOnDeactivated()
 	// Release the local draft before external OnDeactivated handlers can reuse the screen.
 	if (ServiceBinding) ServiceBinding->Shutdown();
 	ServiceBinding = nullptr;
+	TradePage->ResetOfferTiles();
 	Super::NativeOnDeactivated();
 }
 
@@ -256,13 +253,6 @@ void UPDNPCTradeWidget::HandleStateChanged(UObject*, UE::FieldNotification::FFie
 void UPDNPCTradeWidget::SetInventoryWidget(UUserWidget* Widget)
 {
 	TradePage->SetInventoryWidget(Widget);
-}
-
-void UPDNPCTradeWidget::SetQuestWidget(UUserWidget* Widget)
-{
-	if (Widget && (Widget == this || Widget->GetOwningLocalPlayer() != GetOwningLocalPlayer())) return;
-	QuestWidget = Widget;
-	if (QuestHost) QuestHost->SetContent(Widget ? static_cast<UWidget*>(Widget) : QuestFallback.Get());
 }
 
 bool UPDNPCTradeWidget::RegisterSale(FName StackId, int32 Quantity)
@@ -322,10 +312,14 @@ void UPDNPCTradeWidget::Render()
 	}
 	if (UWidget* Header = PDNPCDesigner::FindWidget(this, TEXT("Header"))) Header->SetVisibility(bMinimalBuy ? ESlateVisibility::Collapsed : ESlateVisibility::SelfHitTestInvisible);
 	if (UWidget* NavigationRowWidget = PDNPCDesigner::FindWidget(this, TEXT("NavigationRow"))) NavigationRowWidget->SetVisibility(bDialogShown ? ESlateVisibility::Collapsed : ESlateVisibility::SelfHitTestInvisible);
-	const int32 PageIndex = bDialogShown ? DialogPageIndex : ActiveTab == EPDServiceTab::Trade ? TradePageIndex :
-		ActiveTab == EPDServiceTab::Quest && !ServiceBinding ? QuestPageIndex : PendingPageIndex;
-	ServiceSwitcher->SetActiveWidgetIndex(PageIndex);
-	if (PageIndex == PendingPageIndex) BuildPendingPage();
+	UWidget* Page = PendingPage;
+	if (bDialogShown)
+		Page = DialogPage;
+	else if (ActiveTab == EPDServiceTab::Trade)
+		Page = PDNPCDesigner::FindWidget(this, TEXT("TradeCombinedBody"));
+	while (Page && Page->GetParent() != ServiceSwitcher) Page = Page->GetParent();
+	ServiceSwitcher->SetActiveWidget(Page);
+	if (!bDialogShown && ActiveTab != EPDServiceTab::Trade) BuildPendingPage();
 	UpdateTabSelection();
 	TradePage->Refresh();
 	const bool bPricesKnown = ViewModel && ViewModel->bSnapshotKnown && !ViewModel->Snapshot.bPreviewOnly;
@@ -344,24 +338,35 @@ void UPDNPCTradeWidget::Render()
 		Identity->SetVisibility(bTradeShown ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	}
 	const bool bBackendConnected = ViewModel && (ViewModel->OnNativeRequest.IsBound() || ViewModel->OnRequest.IsBound());
-	// 서비스 요청 결과(거절 사유·들어간 곳·저장 상태)가 있으면 그것을 먼저 보인다. 대화 화면에는 서비스 결과만 보인다.
+	const bool bStationLayout = PDNPCDesigner::FindWidget(this, TEXT("StationBackAction")) != nullptr;
 	const FText ServiceStatus = ServiceViewModel ? ServiceViewModel->StatusText : FText::GetEmpty();
-	StatusLabel->SetText(!ServiceStatus.IsEmpty() || bDialogShown ? ServiceStatus : ViewModel && !ViewModel->StatusText.IsEmpty() ? ViewModel->StatusText :
-		(ViewModel && ViewModel->bSnapshotKnown && bBackendConnected ? FText::GetEmpty() : UPDTradeViewModel::Text(TEXT("Status.BackendPending"))));
+	FText Status = ServiceStatus;
+	if (bStationLayout && ServiceViewModel && ServiceViewModel->LastResult.Code == EPDServiceResultCode::Success
+		&& ServiceViewModel->LastResult.DeliveredTo == EPDServiceDelivery::Inventory)
+	{
+		Status = FText::GetEmpty();
+	}
+	else if (Status.IsEmpty() && !bDialogShown)
+	{
+		if (ViewModel && !ViewModel->StatusText.IsEmpty()) Status = ViewModel->StatusText;
+		else if (!ViewModel || !ViewModel->bSnapshotKnown || !bBackendConnected) Status = UPDTradeViewModel::Text(TEXT("Status.BackendPending"));
+	}
+	StatusLabel->SetText(Status);
 	StatusLabel->SetVisibility(StatusLabel->GetText().IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 	if (RetryButton)
 	{
 		RetryButton->SetVisibility(ServiceViewModel && ServiceViewModel->bCanRetry ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 	}
+	const bool bCanRetrySave = ServiceViewModel && ServiceViewModel->bCanRetrySave;
 	if (SaveLabel)
 	{
-		const FText Save = ServiceViewModel ? ServiceViewModel->SaveText : FText::GetEmpty();
+		const FText Save = ServiceViewModel && (!bStationLayout || bCanRetrySave) ? ServiceViewModel->SaveText : FText::GetEmpty();
 		SaveLabel->SetText(Save);
 		SaveLabel->SetVisibility(Save.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 	}
 	if (SaveRetryButton)
 	{
-		SaveRetryButton->SetVisibility(ServiceViewModel && ServiceViewModel->bCanRetrySave ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+		SaveRetryButton->SetVisibility(bCanRetrySave ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 	}
 	if (GreetingText)
 	{
@@ -502,6 +507,7 @@ bool UPDNPCTradeWidget::IsTabLocked(const EPDServiceTab Tab) const
 
 FReply UPDNPCTradeWidget::NativeOnPreviewKeyDown(const FGeometry& Geometry, const FKeyEvent& Event)
 {
+	if (Event.GetKey() == EKeys::Escape || HasTextInputFocus()) return Super::NativeOnPreviewKeyDown(Geometry, Event);
 	if(auto* Player=GetOwningLocalPlayer())if(auto* UI=Player->GetSubsystem<UPDUISubsystem>())if(UI->HandleJournalShortcut(Event.GetKey()))return FReply::Handled();
 	// 버튼에 초점이 있으면 Tab은 초점 이동으로 먼저 쓰인다. 창의 키는 버튼까지 내려가기 전에 받는다.
 	// 메뉴 입력 모드라 게임 입력(E 상호작용·Tab 인벤토리)은 오지 않는다. 키를 누르고 있어도 한 번만 처리한다.
@@ -514,19 +520,9 @@ FReply UPDNPCTradeWidget::NativeOnPreviewKeyDown(const FGeometry& Geometry, cons
 				if (auto* UI = Player->GetSubsystem<UPDUISubsystem>()) UI->OpenInventoryFromStationService(*this);
 		return FReply::Handled();
 	}
-	if (Key == EKeys::Escape && PDNPCDesigner::FindWidget(this, TEXT("StationCatalogLayout")))
-	{
-		if (!Event.IsRepeat()) CloseScreen();
-		return FReply::Handled();
-	}
-	if (Key == EKeys::Escape && TradePage->HasOfferPreview())
-	{
-		if (!Event.IsRepeat()) { TradePage->DismissOfferPreview(); if (IsActivated()) SetFocus(); }
-		return FReply::Handled();
-	}
 	if (Key == Settings->NPCCloseKey)
 	{
-		if (!Event.IsRepeat()) CloseScreen();
+		if (!Event.IsRepeat()) RequestBack();
 		return FReply::Handled();
 	}
 	const int32 Step = Key == Settings->NPCPreviousTabKey ? -1 : Key == Settings->NPCNextTabKey ? 1 : 0;
@@ -613,29 +609,12 @@ void UPDNPCTradeWidget::BuildPendingPage()
 
 void UPDNPCTradeWidget::UpdateArtisanLayout()
 {
-	// The authored guides share the station's NPC and detail proportions while
-	// keeping each service's inner composition editable in its WBP.
-	const bool bResearchComposition = !bDialogShown && ActiveTab == EPDServiceTab::Upgrade;
-	const bool bTradeComposition = !bDialogShown && ActiveTab == EPDServiceTab::Trade
-		&& PDNPCDesigner::FindWidget(this, TEXT("TradeGuide_ScreenSize"));
-	const bool bCraftComposition = !bDialogShown && (ActiveTab == EPDServiceTab::Craft || ActiveTab == EPDServiceTab::CoreCraft)
-		&& PDNPCDesigner::FindWidget(this, TEXT("CraftGuide_ScreenSize"));
 	if (UWidget* CraftBackdrop = PDNPCDesigner::FindWidget(this, TEXT("CraftBackdropLayer")))
 	{
+		const bool bCraftComposition = !bDialogShown && (ActiveTab == EPDServiceTab::Craft || ActiveTab == EPDServiceTab::CoreCraft);
 		CraftBackdrop->SetVisibility(bCraftComposition ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
-		for (const TCHAR* Name : {TEXT("StationRightBackdrop"), TEXT("StationScreenEdge")})
-			if (UWidget* Backdrop = PDNPCDesigner::FindWidget(this, Name))
-				Backdrop->SetVisibility(bCraftComposition ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
-	}
-	const TCHAR* GuidePrefix = bCraftComposition ? TEXT("CraftGuide_") : bResearchComposition ? TEXT("ResearchGuide_")
-		: bTradeComposition ? TEXT("TradeGuide_") : TEXT("DefaultGuide_");
-	for (const TCHAR* Name : {TEXT("ScreenSize"), TEXT("StationRightBackdrop"), TEXT("StationScreenEdge"), TEXT("NavigationRow"), TEXT("Header")})
-	{
-		UWidget* Target = PDNPCDesigner::FindWidget(this, Name);
-		UWidget* Guide = PDNPCDesigner::FindWidget(this, *(FString(GuidePrefix) + Name));
-		auto* TargetSlot = Target ? Cast<UCanvasPanelSlot>(Target->Slot) : nullptr;
-		const auto* GuideSlot = Guide ? Cast<UCanvasPanelSlot>(Guide->Slot) : nullptr;
-		if (TargetSlot && GuideSlot) TargetSlot->SetLayout(GuideSlot->GetLayout());
+		if (UWidget* Backdrop = PDNPCDesigner::FindWidget(this, TEXT("StationRightBackdrop")))
+			Backdrop->SetVisibility(bCraftComposition ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 	}
 	const USizeBox* BuySize = Cast<USizeBox>(PDNPCDesigner::FindWidget(this, TEXT("TradeBuySize")));
 	const USizeBox* Dimensions = TradePage->IsMinimalBuyShown() && BuySize ? BuySize : bDialogShown ? DialogSize.Get() : ActiveTab == EPDServiceTab::Trade ? TradeSize.Get() : ServiceSize.Get();
@@ -708,11 +687,11 @@ void UPDNPCTradeWidget::CloseScreen()
 	DeactivateWidget();
 }
 
-bool UPDNPCTradeWidget::NativeOnHandleBackAction()
+bool UPDNPCTradeWidget::HandleScreenBackAction()
 {
 	if (IsBusy()) return true;
+	if (TradePage->DismissOfferPreview()) return true;
 	if (PDNPCDesigner::FindWidget(this, TEXT("StationCatalogLayout"))) { CloseScreen(); return true; }
-	if (TradePage->DismissOfferPreview()) { if (IsActivated()) SetFocus(); return true; }
 	if (bArtisanLayout && !bDialogShown) ShowDialog();
 	else CloseScreen();
 	return true;
@@ -739,6 +718,8 @@ bool UPDNPCTradeWidget::NativeOnDrop(const FGeometry& Geometry, const FDragDropE
 
 FReply UPDNPCTradeWidget::NativeOnPreviewMouseButtonDown(const FGeometry& Geometry, const FPointerEvent& Event)
 {
+	if (Event.GetEffectingButton()==EKeys::LeftMouseButton)
+		if(auto* Player=GetOwningLocalPlayer())if(auto* UI=Player->GetSubsystem<UPDUISubsystem>())UI->DismissQuestNotice();
 	TradePage->OnPreviewMouseButtonDown(Event);
 	return Super::NativeOnPreviewMouseButtonDown(Geometry, Event);
 }

@@ -237,7 +237,7 @@ bool UPDSessionProfileSubsystem::RegisterProfile(const FString& ParticipantId, c
 		}
 		return true;
 	}
-	if (Submitted.bHasItemSnapshot && !Inventory->ServerApplySnapshot(Submitted.Items, OutError))
+	if (Submitted.bHasItemSnapshot && !Inventory->ServerApplySnapshot(Submitted.Items, OutError, true))
 	{
 		return false;
 	}
@@ -556,7 +556,7 @@ bool UPDSessionProfileSubsystem::RestoreRuntime(const FString& ParticipantId, UP
 		OutError = TEXT("복원할 서버 세션 프로필이 없습니다.");
 		return false;
 	}
-	return Inventory->ServerApplySnapshot(Profile->RuntimeItems, OutError);
+	return Inventory->ServerApplySnapshot(Profile->RuntimeItems, OutError, true);
 }
 
 bool UPDSessionProfileSubsystem::CreateCheckpoint(const FString& ParticipantId, const UPDInventoryComponent* Inventory, FPDProfileCheckpoint& OutCheckpoint, FString& OutError)

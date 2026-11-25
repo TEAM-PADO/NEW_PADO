@@ -11,7 +11,6 @@ class UPDPrimaryLayoutWidget;
 class UPDUITheme;
 class UCommonActivatableWidget;
 class UPDConfirmDialogWidget;
-class UPDNPCQuestWidget;
 class UPDNPCTradeWidget;
 class UDataTable;
 class UUserWidget;
@@ -118,13 +117,9 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Multiplayer")
 	TSoftClassPtr<UCommonActivatableWidget> MultiplayerClass;
 
-	/** 정거장 서비스 NPC(대장장이 등)의 창이다. 비우면 /Game/PADO/UI/NPC/WBP_NPCTrade를 쓴다. */
+	/** 서비스 NPC의 창이다. 비우면 현재 정거장 서비스 창을 쓴다. */
 	UPROPERTY(Config, EditAnywhere, Category = "NPC")
 	TSoftClassPtr<UPDNPCTradeWidget> NPCServiceScreenClass;
-
-	/** NPC 창의 의뢰 탭에 넣는 화면이다. 비우면 /Game/PADO/UI/NPC/WBP_NPCQuest를 쓴다. */
-	UPROPERTY(Config, EditAnywhere, Category = "NPC")
-	TSoftClassPtr<UPDNPCQuestWidget> NPCQuestWidgetClass;
 
 	/** NPC 창에서 이전 탭으로 옮기는 키다. 탭 줄 왼쪽에 안내가 보인다. */
 	UPROPERTY(Config, EditAnywhere, Category = "NPC")
@@ -142,10 +137,6 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "NPC", meta = (RequiredAssetDataTags = "RowStructure=/Script/PADO.PDNPCData"))
 	TSoftObjectPtr<UDataTable> NPCDataTable;
 
-	/** NPC 의뢰 표(`FPDQuestDefinition`)다. NPC 데이터의 의뢰 이름으로 행을 찾는다. 비우면 /Game/PADO/NPC/DT_ServiceNPCQuests를 쓴다. */
-	UPROPERTY(Config, EditAnywhere, Category = "NPC", meta = (RequiredAssetDataTags = "RowStructure=/Script/PADO.PDQuestDefinition"))
-	TSoftObjectPtr<UDataTable> NPCQuestTable;
-
 	/** NPC 이름표가 보이는 거리(cm)다. 가려지지 않아야 보인다. */
 	UPROPERTY(Config, EditAnywhere, Category = "NPC", meta = (ClampMin = "0", Units = "cm"))
 	float NPCNameTagDistance = 1000.f;
@@ -156,7 +147,6 @@ public:
 
 	/** NPC 데이터 표다. 설정이 비었으면 기본 경로를 불러온다. 없으면 null이다. */
 	const UDataTable* LoadNPCDataTable() const;
-	const UDataTable* LoadNPCQuestTable() const;
 
 	/** 레이드 맵에서 전원이 로딩을 마칠 때까지 띄우는 화면이다. 비우면 C++ 기본 화면(UPDRaidLoadingWidget)을 쓴다. */
 	UPROPERTY(Config, EditAnywhere, Category = "Raid")
@@ -174,9 +164,8 @@ public:
 	/** 탄종의 실제 등급은 선택 순서와 별개다. 미지정 탄종은 흰색을 쓴다. */
 	UPROPERTY(Config, EditAnywhere, Category = "Raid|HUD", meta = (ClampMin = "0", ClampMax = "4"))
 	TMap<FGameplayTag, int32> AmmoGradeIndices;
-
-	/** 1080p에서 720p 배치를 1.5배로 키운 크기에 곱하는 HUD 배율이다. 설정의 UI 크기가 한 번 더 곱해진다. */
-	UPROPERTY(Config, EditAnywhere, Category = "Raid|HUD", meta = (ClampMin = "0.4", ClampMax = "1.5"))
+	/** Serialized compatibility only. HUD size is now authored in its 1080 WBP and uses viewport DPI. */
+	UPROPERTY(Config, EditAnywhere, AdvancedDisplay, Category = "Raid|HUD|Legacy", meta = (DeprecatedProperty, DeprecationMessage = "Edit HUD sizes in WBP_RaidHUD; viewport DPI applies the user UI scale."))
 	float RaidHUDScale = 0.73f;
 
 	/** 레이드 지도(UI 문서 §12)를 열고 닫는 키입니다. 캠프에는 지도가 없습니다. */

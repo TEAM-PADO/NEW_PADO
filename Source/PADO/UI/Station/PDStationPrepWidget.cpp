@@ -116,7 +116,7 @@ void UPDStationPrepWidget::NativeTick(const FGeometry& MyGeometry, float InDelta
 	}
 }
 
-bool UPDStationPrepWidget::NativeOnHandleBackAction()
+bool UPDStationPrepWidget::HandleScreenBackAction()
 {
 	if (bMenuDepartureFlow && !PreviewDepartureRegionId.IsNone()) { PreviewDepartureRegion(NAME_None); return true; }
 	if (RegionPicker) { CloseRegionPicker(); return true; }
@@ -126,9 +126,9 @@ bool UPDStationPrepWidget::NativeOnHandleBackAction()
 
 FReply UPDStationPrepWidget::NativeOnPreviewKeyDown(const FGeometry& Geometry, const FKeyEvent& Event)
 {
-	if (bMenuDepartureFlow && Event.GetKey() == EKeys::Tab)
+	if (bMenuDepartureFlow && Event.GetKey() == EKeys::Tab && !HasTextInputFocus())
 	{
-		if (!Event.IsRepeat()) if (auto* Player = GetOwningLocalPlayer()) if (auto* UI = Player->GetSubsystem<UPDUISubsystem>()) UI->OpenStationLoadoutReview(*this, false);
+		if (!Event.IsRepeat()) if (auto* Player = GetOwningLocalPlayer()) if (auto* UI = Player->GetSubsystem<UPDUISubsystem>()) UI->OpenStationLoadoutReview(this, false);
 		return FReply::Handled();
 	}
 	return Super::NativeOnPreviewKeyDown(Geometry, Event);

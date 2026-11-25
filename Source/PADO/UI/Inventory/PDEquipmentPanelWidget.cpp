@@ -2,7 +2,6 @@
 
 #include "UI/Inventory/PDEquipmentPanelWidget.h"
 
-#include "Components/Button.h"
 #include "Components/TextBlock.h"
 #include "PADO/Inventory/PDInventoryComponent.h"
 #include "UI/Inventory/PDEquipmentSlotWidget.h"
@@ -26,17 +25,15 @@ void UPDEquipmentPanelWidget::NativeOnInitialized()
 		Text_PanelTitle->SetText(PDInventoryUI::GetText(TEXT("Equipment.Title")));
 	}
 
-	if (Button_Stats) Button_Stats->SetVisibility(ESlateVisibility::Collapsed);
 	const TArray<UPDEquipmentSlotWidget*> WearSlots = { Slot_Headwear.Get(), Slot_UpperBody.Get(), Slot_Backpack.Get() };
-	const TCHAR* Names[] = { TEXT("Equipment.Headwear"), TEXT("Equipment.BodyArmor"), TEXT("Equipment.Backpack") };
 	for (int32 Index = 0; Index < WearSlots.Num(); ++Index)
 	{
-		WearSlots[Index]->Configure(Index + 2, PDInventoryUI::GetText(Names[Index]));
+		WearSlots[Index]->Configure(Index + 2, PDInventoryUI::GetEquipmentSlotLabel(Index + 2));
 		WearSlots[Index]->SetVisibility(ESlateVisibility::Visible);
 	}
 
-	Slot_PrimaryWeapon->Configure(0, PDInventoryUI::GetText(TEXT("Equipment.Primary")));
-	Slot_SecondaryWeapon->Configure(1, PDInventoryUI::GetText(TEXT("Equipment.Secondary")));
+	Slot_PrimaryWeapon->Configure(0, PDInventoryUI::GetEquipmentSlotLabel(0));
+	Slot_SecondaryWeapon->Configure(1, PDInventoryUI::GetEquipmentSlotLabel(1));
 	if (PDInventoryUI::GetPresentation(this).bPreserveAuthoredLayout) return;
 
 	if (GetWidgetFromName(TEXT("EquipmentSafePocketHost")))
@@ -56,23 +53,13 @@ void UPDEquipmentPanelWidget::NativeOnInitialized()
 		Entry->SetPadding(FMargin(0, 0, 0, PDInventoryUI::GetPresentation(this).SectionSpacing));
 	}
 	if (Text_PanelTitle)
-		WidgetTree->RootWidget = PDInventoryLayout::MakePanel(*WidgetTree, *Text_PanelTitle, *Slots, PDInventoryUI::GetTheme(this), bApplyUITheme);
+		WidgetTree->RootWidget = PDInventoryLayout::MakePanel(*WidgetTree, *Text_PanelTitle, *Slots, AssembledFrame);
 	SetCellSize(PDInventoryUI::GetPresentation(this).CellSize);
 }
 
 void UPDEquipmentPanelWidget::SetSafePocketContent(UWidget* Content)
 {
 	if (auto* Host = Cast<UContentWidget>(GetWidgetFromName(TEXT("EquipmentSafePocketHost")))) Host->SetContent(Content);
-}
-
-void UPDEquipmentPanelWidget::NativePreConstruct()
-{
-	Super::NativePreConstruct();
-	if (!bApplyUITheme || PDInventoryUI::GetPresentation(this).bPreserveAuthoredLayout) return;
-	if (Text_PanelTitle)
-		if (UBorder* Frame = GetWidgetFromName(TEXT("EquipmentAuthoredFrame")) ? Cast<UBorder>(GetWidgetFromName(TEXT("EquipmentAuthoredFrame"))) : Cast<UBorder>(WidgetTree->RootWidget))
-			PDInventoryLayout::ApplyPanelTheme(*Frame, Text_PanelTitle, PDInventoryUI::GetTheme(this));
-	PDInventoryUI::GetPresentation(this).ApplyAppearance(*this);
 }
 
 void UPDEquipmentPanelWidget::SetCellSize(const float CellSize)

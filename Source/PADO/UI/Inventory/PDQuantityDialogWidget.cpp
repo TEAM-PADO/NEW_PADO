@@ -5,6 +5,7 @@
 #include "Components/EditableTextBox.h"
 #include "Components/TextBlock.h"
 #include "UI/Common/PDButtonBase.h"
+#include "UI/Common/PDQuantityRules.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
 
 UPDQuantityDialogWidget::UPDQuantityDialogWidget(const FObjectInitializer& ObjectInitializer)
@@ -60,7 +61,7 @@ void UPDQuantityDialogWidget::Setup(
 	TFunction<void()> InOnCancelled)
 {
 	MinQuantity = FMath::Max(InMinQuantity, 1);
-	MaxQuantity = FMath::Max(InMaxQuantity, MinQuantity);
+	MaxQuantity = InMaxQuantity;
 	OnConfirmed = MoveTemp(InOnConfirmed);
 	OnCancelled = MoveTemp(InOnCancelled);
 	bIsClosing = false;
@@ -78,15 +79,34 @@ void UPDQuantityDialogWidget::Setup(
 	}
 	if (Text_Body)
 	{
-		Text_Body->SetText(FText::Format(PDInventoryUI::GetText(TEXT("Dialog.Range")), Body, FText::AsNumber(MinQuantity), FText::AsNumber(MaxQuantity)));
+		Text_Body->SetText(FPDQuantityRange(MaxQuantity, MinQuantity).HasChoice()
+			? FText::Format(PDInventoryUI::GetText(TEXT("Dialog.Range")), Body, FText::AsNumber(MinQuantity), FText::AsNumber(MaxQuantity)) : Body);
 	}
 	WriteQuantity(DefaultQuantity);
+	RequestRefreshFocus();
+}
+
+void UPDQuantityDialogWidget::RefreshControls()
+{
+	const FPDQuantityRange Range(MaxQuantity, MinQuantity);
+	const auto QuantityVisibility = Range.HasChoice() ? ESlateVisibility::Visible : ESlateVisibility::Collapsed;
+	if (auto* Controls = GetWidgetFromName(TEXT("HorizontalBox_Input"))) Controls->SetVisibility(QuantityVisibility);
+	Input_Quantity->SetVisibility(QuantityVisibility);
+	Button_Decrease->SetVisibility(QuantityVisibility);
+	Button_Increase->SetVisibility(QuantityVisibility);
+	Button_Max->SetVisibility(QuantityVisibility);
+	const int32 Value = ReadQuantity();
+	if (Button_Confirm) Button_Confirm->SetIsEnabled(Value != INDEX_NONE && !bIsClosing);
+	if (Button_Decrease) Button_Decrease->SetIsEnabled(Range.IsAvailable() && Value > MinQuantity && !bIsClosing);
+	if (Button_Increase) Button_Increase->SetIsEnabled(Range.IsAvailable() && (Value == INDEX_NONE || Value < MaxQuantity) && !bIsClosing);
+	if (Button_Max) Button_Max->SetIsEnabled(Range.IsAvailable() && Value != MaxQuantity && !bIsClosing);
+	RefreshSalePrice();
 }
 
 void UPDQuantityDialogWidget::SetSaleUnitPrice(const int64 UnitPrice)
 {
 	SaleUnitPrice = FMath::Max<int64>(UnitPrice, 0);
-	RefreshSalePrice();
+	RefreshControls();
 }
 
 void UPDQuantityDialogWidget::RefreshSalePrice()
@@ -99,7 +119,7 @@ void UPDQuantityDialogWidget::RefreshSalePrice()
 	if (Button_Confirm)
 	{
 		Button_Confirm->SetButtonText(FText::Format(NSLOCTEXT("PADO.Inventory", "SaleConfirm", "판매  +◇ {0}"), Total));
-		Button_Confirm->SetIsEnabled(Quantity != INDEX_NONE);
+		Button_Confirm->SetIsEnabled(Quantity != INDEX_NONE && !bIsClosing);
 	}
 }
 
@@ -108,51 +128,36 @@ void UPDQuantityDialogWidget::Cancel()
 	Close(false);
 }
 
-bool UPDQuantityDialogWidget::NativeOnHandleBackAction()
+bool UPDQuantityDialogWidget::HandleScreenBackAction()
 {
 	Close(false);
 	return true;
 }
 
-FReply UPDQuantityDialogWidget::NativeOnPreviewKeyDown(const FGeometry& Geometry, const FKeyEvent& Event)
-{
-	// Editable text consumes Escape to revert edits unless the owning modal handles it first.
-	if (Event.GetKey() == EKeys::Escape)
-	{
-		if (!Event.IsRepeat()) Close(false);
-		return FReply::Handled();
-	}
-	return Super::NativeOnPreviewKeyDown(Geometry, Event);
-}
-
 UWidget* UPDQuantityDialogWidget::NativeGetDesiredFocusTarget() const
 {
-	return Input_Quantity;
+	return FPDQuantityRange(MaxQuantity, MinQuantity).HasChoice() ? static_cast<UWidget*>(Input_Quantity) : static_cast<UWidget*>(Button_Confirm);
 }
 
 int32 UPDQuantityDialogWidget::ReadQuantity() const
 {
 	if (!Input_Quantity)
 	{
-		return MinQuantity;
-	}
-
-	int64 Parsed = 0;
-	const FString Text = Input_Quantity->GetText().ToString();
-	if (Text.IsEmpty() || !LexTryParseString(Parsed, *Text))
-	{
 		return INDEX_NONE;
 	}
-	return static_cast<int32>(FMath::Clamp<int64>(Parsed, MinQuantity, MaxQuantity));
+
+	const int32 Value = FPDQuantityRange(MaxQuantity, MinQuantity).Read(Input_Quantity->GetText().ToString()).Get(INDEX_NONE);
+	return Value != INDEX_NONE && SaleUnitPrice > 0 && SaleUnitPrice > MAX_int64 / Value ? INDEX_NONE : Value;
 }
 
 void UPDQuantityDialogWidget::WriteQuantity(const int32 Quantity)
 {
 	if (Input_Quantity)
 	{
-		Input_Quantity->SetText(FText::AsNumber(FMath::Clamp(Quantity, MinQuantity, MaxQuantity), &FNumberFormattingOptions::DefaultNoGrouping()));
+		const int32 Value = FPDQuantityRange(MaxQuantity, MinQuantity).Clamp(Quantity);
+		Input_Quantity->SetText(Value == INDEX_NONE ? FText::GetEmpty() : FText::AsNumber(Value, &FNumberFormattingOptions::DefaultNoGrouping()));
 	}
-	RefreshSalePrice();
+	RefreshControls();
 }
 
 void UPDQuantityDialogWidget::HandleTextChanged(const FText& Text)
@@ -163,22 +168,14 @@ void UPDQuantityDialogWidget::HandleTextChanged(const FText& Text)
 	}
 
 	// 숫자만 남긴다. 범위는 입력 중이 아니라 확인할 때 맞춘다(1을 지우고 15를 쓸 수 있게).
-	FString Digits;
-	for (const TCHAR Character : Text.ToString())
-	{
-		if (FChar::IsDigit(Character))
-		{
-			Digits.AppendChar(Character);
-		}
-	}
-	Digits.LeftInline(9);
+	const FString Digits = FPDQuantityRange::Digits(Text.ToString());
 
 	if (Digits != Text.ToString())
 	{
 		TGuardValue<bool> Guard(bIsFilteringText, true);
 		Input_Quantity->SetText(FText::FromString(Digits));
 	}
-	RefreshSalePrice();
+	RefreshControls();
 }
 
 void UPDQuantityDialogWidget::HandleTextCommitted(const FText& Text, const ETextCommit::Type CommitMethod)
@@ -192,13 +189,13 @@ void UPDQuantityDialogWidget::HandleTextCommitted(const FText& Text, const EText
 void UPDQuantityDialogWidget::HandleDecreaseClicked()
 {
 	const int32 Quantity = ReadQuantity();
-	WriteQuantity(Quantity == INDEX_NONE ? MinQuantity : Quantity - 1);
+	WriteQuantity(Quantity == INDEX_NONE ? MinQuantity : FPDQuantityRange(MaxQuantity, MinQuantity).Step(Quantity, -1));
 }
 
 void UPDQuantityDialogWidget::HandleIncreaseClicked()
 {
 	const int32 Quantity = ReadQuantity();
-	WriteQuantity(Quantity == INDEX_NONE ? MinQuantity : Quantity + 1);
+	WriteQuantity(Quantity == INDEX_NONE ? MinQuantity : FPDQuantityRange(MaxQuantity, MinQuantity).Step(Quantity, 1));
 }
 
 void UPDQuantityDialogWidget::HandleMaxClicked()

@@ -4,6 +4,7 @@
 
 #include "Engine/LocalPlayer.h"
 #include "Engine/GameInstance.h"
+#include "Engine/World.h"
 #include "Core/Profile/PDProfileSubsystem.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/PlatformTime.h"
@@ -17,6 +18,7 @@ UPDServiceRequestSubsystem::FFakeResponse UPDServiceRequestSubsystem::FakeRespon
 void UPDServiceRequestSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
 	Super::Initialize(Collection);
+	WorldCleanupHandle = FWorldDelegates::OnWorldCleanup.AddUObject(this, &ThisClass::HandleWorldCleanup);
 	BindProfile();
 	RefreshProfileSaveStates();
 }
@@ -39,13 +41,55 @@ void UPDServiceRequestSubsystem::BindProfile()
 void UPDServiceRequestSubsystem::PlayerControllerChanged(APlayerController* NewPlayerController)
 {
 	Super::PlayerControllerChanged(NewPlayerController);
+	if (RequestContext.Controller != TWeakObjectPtr<APlayerController>(NewPlayerController)) InvalidateRequest();
 	BindProfile();
 	RefreshProfileSaveStates();
+}
+
+UPDServiceRequestSubsystem::FRequestContext UPDServiceRequestSubsystem::GetRequestContext() const
+{
+	const auto* Player = GetLocalPlayer();
+	return {Player ? Player->PlayerController.Get() : nullptr, Player ? Player->GetWorld() : nullptr,
+		Profile ? Profile->GetBoundSessionId() : FGuid(), Profile ? Profile->GetSelectedProfileId() : FGuid()};
+}
+
+bool UPDServiceRequestSubsystem::IsBusy() const
+{
+	return PendingRequest.RequestId != 0 && RequestContext == GetRequestContext();
+}
+
+bool UPDServiceRequestSubsystem::CanRetry() const
+{
+	return PendingRequest.RequestId == 0 && RetryRequest.RequestId != 0 && RequestContext == GetRequestContext();
+}
+
+void UPDServiceRequestSubsystem::ResetObsoleteRequest()
+{
+	if ((PendingRequest.RequestId != 0 || RetryRequest.RequestId != 0) && RequestContext != GetRequestContext()) InvalidateRequest();
+}
+
+void UPDServiceRequestSubsystem::InvalidateRequest()
+{
+	const auto& Request = PendingRequest.RequestId != 0 ? PendingRequest : RetryRequest;
+	if (Request.RequestId == 0) return;
+	const FPDServiceResult Result = MakeResult(Request, EPDServiceResultCode::NoConnection);
+	StopTimeout();
+	StopFake();
+	PendingRequest = FPDServiceRequest();
+	RetryRequest = FPDServiceRequest();
+	RequestContext = FRequestContext();
+	OnServiceRequestComplete.Broadcast(Result);
+}
+
+void UPDServiceRequestSubsystem::HandleWorldCleanup(UWorld* World, bool bSessionEnded, bool bCleanupResources)
+{
+	if (World && World == RequestContext.World.Get()) InvalidateRequest();
 }
 
 void UPDServiceRequestSubsystem::RefreshProfileSaveStates()
 {
 	BindProfile();
+	ResetObsoleteRequest();
 	if (!Profile) return;
 	if (!Profile->HasProfile())
 	{
@@ -100,6 +144,7 @@ void UPDServiceRequestSubsystem::HandleProfileSaved(const FPDProfileSaveResult& 
 
 void UPDServiceRequestSubsystem::Deinitialize()
 {
+	FWorldDelegates::OnWorldCleanup.Remove(WorldCleanupHandle);
 	if (Profile)
 	{
 		Profile->OnNPCFileSaveStateChanged.RemoveDynamic(this, &ThisClass::HandleProfileSaveStateChanged);
@@ -145,6 +190,8 @@ IPDServiceTransport* UPDServiceRequestSubsystem::FindTransport() const
 
 FPDServiceResult UPDServiceRequestSubsystem::RequestService(const FPDServiceRequest& Request)
 {
+	BindProfile();
+	ResetObsoleteRequest();
 	FPDServiceRequest Accepted = Request;
 	Accepted.RequestId = 0;
 	if (IsBusy())
@@ -160,6 +207,7 @@ FPDServiceResult UPDServiceRequestSubsystem::RequestService(const FPDServiceRequ
 		return MakeResult(Accepted, EPDServiceResultCode::InvalidRequest);
 	}
 	Accepted.RequestId = ++NextRequestId;
+	RequestContext = GetRequestContext();
 	RetryRequest = FPDServiceRequest();
 	PendingRequest = Accepted;
 	if (!Send(Accepted))
@@ -173,12 +221,14 @@ FPDServiceResult UPDServiceRequestSubsystem::RequestService(const FPDServiceRequ
 	{
 		return LastCompletedResult;
 	}
+	if (PendingRequest.RequestId != Accepted.RequestId) return MakeResult(Accepted, EPDServiceResultCode::NoConnection);
 	StartTimeout();
 	return MakeResult(Accepted, EPDServiceResultCode::Pending);
 }
 
 FPDServiceResult UPDServiceRequestSubsystem::RetryLastRequest()
 {
+	ResetObsoleteRequest();
 	if (!CanRetry())
 	{
 		return MakeResult(FPDServiceRequest(), IsBusy() ? EPDServiceResultCode::Busy : EPDServiceResultCode::InvalidRequest);
@@ -199,6 +249,7 @@ FPDServiceResult UPDServiceRequestSubsystem::RetryLastRequest()
 	{
 		return LastCompletedResult;
 	}
+	if (PendingRequest.RequestId != Accepted.RequestId) return MakeResult(Accepted, EPDServiceResultCode::NoConnection);
 	StartTimeout();
 	return MakeResult(Accepted, EPDServiceResultCode::Pending);
 }
@@ -241,6 +292,7 @@ bool UPDServiceRequestSubsystem::Send(const FPDServiceRequest& Request)
 
 bool UPDServiceRequestSubsystem::NotifyResult(const FPDServiceResult& Result)
 {
+	ResetObsoleteRequest();
 	const bool bPending = Result.RequestId != 0 && Result.RequestId == PendingRequest.RequestId;
 	// 시간이 지난 뒤 늦게 온 결과도 받는다. 서버는 이미 처리했으므로 다시 보낼 필요가 없다.
 	const bool bLate = !bPending && Result.RequestId != 0 && Result.RequestId == RetryRequest.RequestId;
@@ -263,7 +315,7 @@ bool UPDServiceRequestSubsystem::NotifyResultFor(const APlayerController* Player
 {
 	const ULocalPlayer* Player = PlayerController ? PlayerController->GetLocalPlayer() : nullptr;
 	UPDServiceRequestSubsystem* Requests = Player ? Player->GetSubsystem<UPDServiceRequestSubsystem>() : nullptr;
-	return Requests && Requests->NotifyResult(Result);
+	return Requests && Player->PlayerController.Get() == PlayerController && Requests->NotifyResult(Result);
 }
 
 bool UPDServiceRequestSubsystem::NotifySaveState(const FPDServiceSaveNotification& Notification)
@@ -303,9 +355,11 @@ bool UPDServiceRequestSubsystem::NotifySaveStateFor(const APlayerController* Pla
 void UPDServiceRequestSubsystem::StartTimeout()
 {
 	StopTimeout();
-	TimeoutHandle = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateWeakLambda(this, [this](float)
+	TimeoutHandle = FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateWeakLambda(this, [this, RequestId = PendingRequest.RequestId](float)
 	{
+		if (PendingRequest.RequestId != RequestId) return false;
 		TimeoutHandle.Reset();
+		ResetObsoleteRequest();
 		if (!IsBusy())
 		{
 			return false;

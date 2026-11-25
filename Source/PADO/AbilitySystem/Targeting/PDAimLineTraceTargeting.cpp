@@ -9,9 +9,11 @@
 #include "Engine/World.h"
 #include "GameFramework/Character.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySourceComponent.h"
+#include "PADO/AbilitySystem/Definition/PDFireActionDefinition.h"
 #include "PADO/AbilitySystem/Targeting/PDTargetingCollision.h"
 #include "PADO/Core/PDCollisionChannels.h"
 #include "PADO/Core/PDViewPoint.h"
+#include "PADO/Item/Component/PDHeldItemComponent.h"
 #include "PADO/Item/PDWorldItemActor.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogPDTargeting, Log, All);
@@ -104,18 +106,25 @@ bool UPDAimLineTraceTargeting::Validate(FString& OutError) const
 float UPDAimLineTraceTargeting::GetSpreadHalfAngleDegrees(const AActor* SourceActor) const
 {
 	const IPDAimStateProvider* AimProvider = Cast<IPDAimStateProvider>(SourceActor);
-	float HalfAngle = AimProvider && AimProvider->GetAimState() == EPDAimState::Aiming
+	const float BaseAngle = AimProvider && AimProvider->GetAimState() == EPDAimState::Aiming
 		? AimingSpreadHalfAngle
 		: ShoulderedSpreadHalfAngle;
-	if (!FMath::IsFinite(HalfAngle) || HalfAngle <= 0.0f)
+	if (!FMath::IsFinite(BaseAngle) || BaseAngle <= 0.0f)
 	{
 		return 0.0f;
 	}
-	if (SourceActor && SourceActor->GetVelocity().SizeSquared2D() >
+	const bool bMoving = SourceActor && SourceActor->GetVelocity().SizeSquared2D() >
 		FMath::Square(FMath::Max(MovementSpeedThreshold, 0.0f)) &&
-		FMath::IsFinite(MovingSpreadMultiplier))
+		FMath::IsFinite(MovingSpreadMultiplier);
+	const float MoveMultiplier = bMoving ? FMath::Max(MovingSpreadMultiplier, 1.0f) : 1.0f;
+	float HalfAngle = BaseAngle * MoveMultiplier;
+	const auto* Hand = SourceActor ? SourceActor->FindComponentByClass<UPDHeldItemComponent>() : nullptr;
+	const APDWorldItemActor* Weapon = Hand ? Hand->GetHeldItem() : nullptr;
+	const UPDFireActionDefinition* Fire = Hand ? Hand->GetFirstShotAccuracyAction(Weapon) : nullptr;
+	if (Fire && Fire->ActionTargeting.Get() == this)
 	{
-		HalfAngle *= FMath::Max(MovingSpreadMultiplier, 1.0f);
+		// 초탄에서는 연사 퍼짐이 0이다. 이동 중이면 기존 이동 오차만 더한다.
+		HalfAngle = BaseAngle * (Hand->GetAccumulatedSpreadFraction(*Weapon) + (MoveMultiplier - 1.f));
 	}
 	// 시험값을 크게 설정해도 사수 뒤쪽으로 쏘지 않는다.
 	return FMath::Clamp(HalfAngle, 0.0f, 89.0f);

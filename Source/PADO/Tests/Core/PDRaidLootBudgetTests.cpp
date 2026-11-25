@@ -13,10 +13,12 @@
 #include "Core/Raid/PDRaidLootZoneLayout.h"
 #include "Components/SceneComponent.h"
 #include "AI/RangedEnemy/PDRangedEnemy.h"
+#include "AI/RangedEnemy/PDRangedEnemySpawnManager.h"
 #include "AI/RangedEnemy/Equipment/PDAIEquipmentComponent.h"
 #include "AI/RangedEnemy/Equipment/PDAIEquipmentPreset.h"
 #include "Item/Trait/PDItemMagazineTrait.h"
 #include "Item/Trait/PDItemAmmoTrait.h"
+#include "Tests/PDTestWorldUtils.h"
 
 namespace PDRaidLootBudgetTests
 {
@@ -124,8 +126,8 @@ bool FPDRaidLootBundleTest::RunTest(const FString& Parameters)
 	auto* Catalog = NewObject<UPDItemCatalog>();
 	FString Error;
 	if (!TestTrue(TEXT("Magazine fixture initializes"), Catalog->Initialize({Material, Ammunition, Gun}, Error))) { AddError(Error); return false; }
-	TestEqual(TEXT("Ammo bundle reads the actual weapon capacity"), Catalog->FindLootBundleSize(Ammo), 24);
-	TestEqual(TEXT("Ordinary materials remain individual units"), Catalog->FindLootBundleSize(MaterialA), 1);
+	TestEqual(TEXT("Ammo bundle reads the actual weapon capacity"), Catalog->FindBundleSize(Ammo), 24);
+	TestEqual(TEXT("Ordinary materials remain individual units"), Catalog->FindBundleSize(MaterialA), 1);
 	auto* Budget = NewObject<UPDRaidLootDefinition>();
 	auto& Zone = Budget->Zones.AddDefaulted_GetRef();
 	Zone.ZoneId = TEXT("Bundles");
@@ -147,6 +149,8 @@ bool FPDRaidLootBundleTest::RunTest(const FString& Parameters)
 			{
 				TestFalse(TEXT("Enough bundles fill every box"), Box.IsEmpty());
 				TestTrue(TEXT("Distributed stacks stay valid"), Box.Validate(*Catalog, Error));
+				int32 ExpectedSlot = 0;
+				for (const auto& Entry : Box.GetEntries()) TestEqual(TEXT("Initial loot has no leading or internal slot gaps"), Entry.SlotIndex, ExpectedSlot++);
 				const int32 Materials = Box.CountByItemId(MaterialA), Rounds = Box.CountByItemId(Ammo);
 				TotalMaterial += Materials; TotalAmmo += Rounds;
 				bMultipleMaterials |= Materials > 1;
@@ -164,6 +168,35 @@ bool FPDRaidLootBundleTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("The seed changes the loot layout"), Layouts.Num() > 1);
 	TestTrue(TEXT("Materials can appear in multi-item bundles"), bMultipleMaterials);
 	TestTrue(TEXT("Boxes have different numbers of item kinds"), bDifferentKinds);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDRaidLootZoneAreasTest, "PADO.Core.Raid.LootZoneAreas",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDRaidLootZoneAreasTest::RunTest(const FString& Parameters)
+{
+	FWorldContext* Context = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(Context);
+	if (!TestNotNull(TEXT("Loot layout world"), World)) return false;
+	ON_SCOPE_EXIT { PDTestWorldUtils::DestroyTestWorld(World); };
+	auto* Layout = World->SpawnActor<APDRaidLootZoneLayout>();
+	if (!TestNotNull(TEXT("Loot layout"), Layout)) return false;
+	auto* Budget = NewObject<UPDRaidLootDefinition>();
+	const FName West(TEXT("West")), East(TEXT("East")), Center(TEXT("Center"));
+	for (FName Id : {West, East, Center})
+	{
+		Budget->Zones.AddDefaulted_GetRef().ZoneId = Id;
+	}
+	Layout->OuterZoneId = Center;
+	Layout->Areas = {{West, {0., -50.}, {30., 20.}}, {East, {0., 50.}, {30., 20.}}};
+	TestTrue(TEXT("Both directions match the budget"), Layout->IsValidFor(*Budget));
+	const FVector Origin(12000., -2000., 200.);
+	TestEqual(TEXT("West and east can differ at the same distance"), Layout->ResolveZone(Origin + FVector(0., -5000., 0.), Origin), West);
+	TestEqual(TEXT("East region uses its authored bounds"), Layout->ResolveZone(Origin + FVector(3000., 5000., -500.), Origin), East);
+	TestEqual(TEXT("Buildings outside the rectangles use the fallback"), Layout->ResolveZone(Origin + FVector(3100., 5000., 0.), Origin), Center);
+	Layout->Areas[1].HalfExtentMeters.Y = 0.;
+	TestFalse(TEXT("A rectangle needs two positive half extents"), Layout->IsValidFor(*Budget));
 	return true;
 }
 
@@ -260,13 +293,18 @@ bool FPDVastatiaPlaySetupTest::RunTest(const FString& Parameters)
 			}
 			for (const auto& Box : Boxes)
 				for (const auto& Entry : Box.GetEntries())
-					TestEqual(TEXT("Real loot never splits an ammo magazine"), Entry.Item.Quantity % Catalog->FindLootBundleSize(Entry.Item.ItemId), 0);
+					TestEqual(TEXT("Real loot never splits an ammo magazine"), Entry.Item.Quantity % Catalog->FindBundleSize(Entry.Item.ItemId), 0);
 		}
 	}
-	int32 Enemies = 0, Wanderers = 0;
+	int32 Enemies = 0, Wanderers = 0, SpawnManagers = 0;
 	TMap<FString, int32> Roles;
 	for (AActor* Actor : AIMap->PersistentLevel->Actors)
 	{
+		if (const auto* SpawnManager = Cast<APDRangedEnemySpawnManager>(Actor))
+		{
+			++SpawnManagers;
+			TestFalse(TEXT("Vastatia has automatic reinforcement disabled"), SpawnManager->bSpawningEnabled);
+		}
 		auto* Enemy = Cast<APDRangedEnemy>(Actor);
 		if (!Enemy) continue;
 		++Enemies;
@@ -286,13 +324,14 @@ bool FPDVastatiaPlaySetupTest::RunTest(const FString& Parameters)
 			TestTrue(TEXT("Starting ammunition fits the held weapon"), Supply.Definition && Catalog->IsAmmoFor(Supply.Definition->ItemId, *Magazine));
 		}
 	}
-	TestEqual(TEXT("Enemy count preserved"), Enemies, 39);
-	TestEqual(TEXT("Wander/route split preserved"), Wanderers, 13);
-	TestEqual(TEXT("Unarmored pistol"), Roles.FindRef(TEXT("DA_Vastatia_Unarmored_Pistol")), 9);
-	TestEqual(TEXT("Unarmored shotgun"), Roles.FindRef(TEXT("DA_Vastatia_Unarmored_Shotgun")), 4);
-	TestEqual(TEXT("Light shotgun"), Roles.FindRef(TEXT("DA_Vastatia_Light_Shotgun")), 6);
-	TestEqual(TEXT("Light rifle"), Roles.FindRef(TEXT("DA_Vastatia_Light_Rifle")), 12);
-	TestEqual(TEXT("Tactical rifle"), Roles.FindRef(TEXT("DA_Vastatia_Tactical_Rifle")), 8);
+	TestEqual(TEXT("Placed vigilante count"), Enemies, 20);
+	TestEqual(TEXT("All placed vigilantes wander"), Wanderers, Enemies);
+	TestEqual(TEXT("Vastatia has one spawn manager"), SpawnManagers, 1);
+	TestEqual(TEXT("Unarmored pistol"), Roles.FindRef(TEXT("DA_Vastatia_Unarmored_Pistol")), 5);
+	TestEqual(TEXT("Unarmored shotgun"), Roles.FindRef(TEXT("DA_Vastatia_Unarmored_Shotgun")), 2);
+	TestEqual(TEXT("Light shotgun"), Roles.FindRef(TEXT("DA_Vastatia_Light_Shotgun")), 3);
+	TestEqual(TEXT("Light rifle"), Roles.FindRef(TEXT("DA_Vastatia_Light_Rifle")), 6);
+	TestEqual(TEXT("Tactical rifle"), Roles.FindRef(TEXT("DA_Vastatia_Tactical_Rifle")), 4);
 	return true;
 }
 #endif

@@ -168,7 +168,7 @@ bool UPDInventoryCommandComponent::ServerOpenContainer(UPDLootContainerComponent
 
 	if (OpenedContainer != Container)
 	{
-		CloseContainerAuthority();
+		CloseContainerAuthority(false);
 	}
 
 	// 컨테이너를 여는 것은 화면을 여는 것이다. 진행 중인 시간 행동은 끝난다.
@@ -190,7 +190,7 @@ bool UPDInventoryCommandComponent::ServerOpenStash(UPDStashAccessComponent* Acce
 
 	if (OpenedStashAccess != Access)
 	{
-		CloseContainerAuthority();
+		CloseContainerAuthority(false);
 	}
 
 	// 창고를 여는 것도 화면을 여는 것이다. 진행 중인 시간 행동은 끝난다.
@@ -234,6 +234,22 @@ void UPDInventoryCommandComponent::CloseContainer()
 void UPDInventoryCommandComponent::ServerCloseContainer_Implementation()
 {
 	CloseContainerAuthority();
+}
+
+void UPDInventoryCommandComponent::CloseInventoryStorage()
+{
+	if (bInventoryStashRequested && !OpenedStashAccess)
+		IgnoreLateStashOpenUntil = FPlatformTime::Seconds() + PDInventoryCommand::LateStashOpenIgnoreSeconds;
+	bInventoryStashRequested = false;
+	if (!GetOwner()) return;
+	if (GetOwner()->HasAuthority()) ServerCloseInventoryStorage_Implementation();
+	else ServerCloseInventoryStorage(); // Also orders a close after a pending open RPC.
+}
+
+void UPDInventoryCommandComponent::ServerCloseInventoryStorage_Implementation()
+{
+	CloseContainerAuthority(false);
+	if (OpenedService) StartAccessCheck();
 }
 
 void UPDInventoryCommandComponent::CloseService(const AActor* ExpectedService)
@@ -338,16 +354,22 @@ void UPDInventoryCommandComponent::RequestOpenStationService(const FName NpcId)
 
 void UPDInventoryCommandComponent::ServerOpenStationService_Implementation(const FName NpcId)
 {
-	if (NpcId.IsNone() || !GetWorld() || !GetWorld()->GetGameState<APDStationGameState>()) return;
+	if (auto* Target = FindStationMenuService(NpcId)) ServerOpenService(Target);
+}
+
+APDServiceNPC* UPDInventoryCommandComponent::FindStationMenuService(const FName NpcId) const
+{
+	auto* World = GetWorld();
+	if (NpcId.IsNone() || !World || !World->GetGameState<APDStationGameState>()) return nullptr;
 	APDServiceNPC* Target = nullptr;
-	for (TActorIterator<APDServiceNPC> It(GetWorld()); It; ++It)
+	for (TActorIterator<APDServiceNPC> It(World); It; ++It)
 	{
 		if (!It->ActorHasTag(TEXT("PD.Station.MenuService")) || It->GetDataHandle().RowName != NpcId) continue;
 		// Ambiguous authoring fails closed rather than selecting an arbitrary vendor.
-		if (Target) return;
+		if (Target) return nullptr;
 		Target = *It;
 	}
-	if (Target && CanAccessService(*Target)) ServerOpenService(Target);
+	return Target && CanAccessService(*Target) ? Target : nullptr;
 }
 
 UPDStashAccessComponent* UPDInventoryCommandComponent::FindServiceStash() const
@@ -443,10 +465,11 @@ void UPDInventoryCommandComponent::CheckOpenedContainer()
 	const bool bContainerUsable = OpenedContainer && IsValid(OpenedContainer->GetOwner()) && CanAccessContainer(*OpenedContainer);
 	const bool bStashUsable = OpenedStashAccess && IsValid(OpenedStashAccess->GetOwner()) && CanAccessStash(*OpenedStashAccess);
 	const bool bServiceUsable = IsValid(OpenedService) && CanAccessService(*OpenedService);
-	if (!HasUsableBody() || (!bContainerUsable && !bStashUsable && !bServiceUsable))
-	{
-		CloseContainerAuthority();
-	}
+	if (!HasUsableBody()) { CloseContainerAuthority(); return; }
+	if ((OpenedContainer && !bContainerUsable) || (OpenedStashAccess && !bStashUsable)) CloseContainerAuthority(false);
+	if (OpenedService && !bServiceUsable) SetOpenedService(nullptr);
+	if (OpenedContainer || OpenedStashAccess || OpenedService) StartAccessCheck();
+	else if (GetWorld()) GetWorld()->GetTimerManager().ClearTimer(ContainerCheckTimerHandle);
 }
 
 bool UPDInventoryCommandComponent::CanAccessContainer(const UPDLootContainerComponent& Container) const
@@ -580,20 +603,14 @@ void UPDInventoryCommandComponent::HandleCommand(int32 RequestId, const FPDInven
 		// 창고는 창고지기로 열어 둔 동안만 주고받는다. 손을 쓴다.
 		// NPC 창을 쓰는 동안에는 그 맵의 인벤토리 창고(정거장·거점)도 쓴다. 창고 세션은 열지 않는다(인벤토리 창이 뜨지 않게).
 		const UPDStashAccessComponent* StashAccess = OpenedStashAccess ? OpenedStashAccess.Get() : FindServiceStash();
-		if (StashAccess && HasUsableBody() && CanAccessStash(*StashAccess))
+		if (StashAccess && HasUsableBody() && CanAccessStash(*StashAccess)
+			&& (Command.Type != EPDInventoryCommandType::StoreAllInStash || OpenedStashAccess))
 		{
-			const auto* Station = GetWorld() ? GetWorld()->GetGameState<APDStationGameState>() : nullptr;
-			auto* Trash = Station ? Station->GetStationTrash() : nullptr;
-			EPDItemContainerResult TrashResult = EPDItemContainerResult::Success;
 			Result = Inventory->ServerExecuteStashCommand(Command, FPDInventoryDropHandler::CreateLambda(
-				[this, Inventory, Trash, &TrashResult](const FPDItemInstance& Item)
+				[this, Inventory](const FPDItemInstance& Item)
 				{
-					if (!Trash) return DropInFrontOfBody(Item, Inventory);
-					TrashResult = Trash->ServerAddItem(Item);
-					return TrashResult == EPDItemContainerResult::Success;
+					return DropInFrontOfBody(Item, Inventory);
 				}));
-			if (Result.Status == EPDInventoryCommandStatus::DropFailed && TrashResult == EPDItemContainerResult::NotEnoughSlots)
-				Result.Status = EPDInventoryCommandStatus::StationTrashFull;
 		}
 		else
 		{
@@ -628,26 +645,13 @@ void UPDInventoryCommandComponent::HandleCommand(int32 RequestId, const FPDInven
 	}
 	else
 	{
-		const UWorld* World = GetWorld();
-		const APDStationGameState* Station = World && Command.Type == EPDInventoryCommandType::Drop
-			? World->GetGameState<APDStationGameState>() : nullptr;
-		UPDLootContainerComponent* Trash = Station ? Station->GetStationTrash() : nullptr;
-		EPDItemContainerResult TrashResult = EPDItemContainerResult::Success;
+		// Inventory owns the station transaction; the callback is only used outside the station.
 		Result = Inventory->ServerExecuteCommand(
 			Command,
-			FPDInventoryDropHandler::CreateLambda([this, Inventory, Trash, &TrashResult](const FPDItemInstance& Item)
+			FPDInventoryDropHandler::CreateLambda([this, Inventory](const FPDItemInstance& Item)
 			{
-				if (Trash)
-				{
-					TrashResult = Trash->ServerAddItem(Item);
-					return TrashResult == EPDItemContainerResult::Success;
-				}
 				return DropInFrontOfBody(Item, Inventory);
 			}));
-		if (Result.Status == EPDInventoryCommandStatus::DropFailed && TrashResult == EPDItemContainerResult::NotEnoughSlots)
-		{
-			Result.Status = EPDInventoryCommandStatus::StationTrashFull;
-		}
 	}
 	Result.RequestId = RequestId;
 

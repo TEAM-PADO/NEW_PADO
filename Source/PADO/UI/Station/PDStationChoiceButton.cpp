@@ -3,7 +3,6 @@
 #include "CommonTextBlock.h"
 #include "Components/Border.h"
 #include "Components/Image.h"
-#include "UI/Common/PDUITheme.h"
 
 UCommonButtonInternalBase* UPDStationChoiceButton::ConstructInternalButton()
 {
@@ -63,7 +62,11 @@ void UPDStationChoiceButton::RefreshOutline()
 	if(bConfirmed)
 	{
 		if(const auto* Confirmed=PDUIAuthored::Find<UImage>(*this,TEXT("Style_ConfirmedOutline")))Frame=Confirmed->GetBrush();
-		else Frame.OutlineSettings.Color=FSlateColor(UPDUITheme::Resolve(this)->Accent); // Legacy authored layouts without a state template.
+		if (ConfirmedOutlineRole != EPDUIChromeColor::None)
+		{
+			const FLinearColor AuthoredColor = Frame.OutlineSettings.Color.GetSpecifiedColor();
+			Frame.OutlineSettings.Color = FPDUIChromeBindings::ResolveColor(ConfirmedOutlineRole, AuthoredColor, this).CopyWithNewOpacity(AuthoredColor.A);
+		}
 	}
 	Outline->SetBrush(Frame);
 }

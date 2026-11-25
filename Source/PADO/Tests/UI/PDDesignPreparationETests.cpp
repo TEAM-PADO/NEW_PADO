@@ -16,6 +16,7 @@
 #include "Engine/World.h"
 #include "Item/Definition/PDItemDefinition.h"
 #include "Item/Struct/PDItemInstance.h"
+#include "Item/Trait/PDItemMagazineTrait.h"
 #include "UI/Common/PDButtonBase.h"
 #include "UI/Inventory/PDInventoryPresentation.h"
 #include "UI/Inventory/PDInventoryUISettings.h"
@@ -23,8 +24,6 @@
 #include "UI/Inventory/PDItemActionMenuWidget.h"
 #include "UI/Inventory/PDItemPresentationData.h"
 #include "UI/Inventory/PDItemTooltipWidget.h"
-#include "UI/NPC/Quest/PDNPCQuestWidget.h"
-#include "UI/NPC/Quest/PDQuestViewModel.h"
 #include "UI/NPC/Widget/PDInteractionPromptWidget.h"
 #include "UI/NPC/Widget/PDNPCDesigner.h"
 #include "UI/NPC/Widget/PDNPCTradeWidget.h"
@@ -35,7 +34,7 @@ IMPLEMENT_COMPLEX_AUTOMATION_TEST(FPDDesignEViewsTest, "PADO.UI.DesignPreparatio
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 void FPDDesignEViewsTest::GetTests(TArray<FString>& Names, TArray<FString>& Commands) const
 {
-	for (const TCHAR* Name : {TEXT("ActualLayouts"), TEXT("LegacyBindings"), TEXT("ItemContentAndMenu")})
+	for (const TCHAR* Name : {TEXT("ActualLayouts"), TEXT("ItemContentAndMenu")})
 	{
 		Names.Add(Name); Commands.Add(Name);
 	}
@@ -85,56 +84,6 @@ bool FPDDesignEViewsTest::RunTest(const FString& Case)
 		TestEqual(TEXT("The designer listener survives role changes"), DesignerClicks, 1);
 		TestTrue(TEXT("Native behavior is bound to the same clicked instance"), Shell->GetActiveTab() == EPDServiceTab::Trade);
 	}
-	else if (Case == TEXT("LegacyBindings"))
-	{
-		auto* Quest = CreateWidget<UPDNPCQuestWidget>(Instance);
-		const auto Slate = Quest->TakeWidget();
-		auto* Layout = PDNPCDesigner::GetLayout(Quest);
-		TestEqual(TEXT("Conditional legacy path reuses its existing layout"), Layout->GetClass(), Quest->LayoutClass.Get());
-		auto* Action = Cast<UPDButtonBase>(PDNPCDesigner::FindWidget(Quest, TEXT("LegacyAction")));
-		if (!TestNotNull(TEXT("Legacy action"), Action)) return false;
-		int32 DesignerClicks = 0, NativeRequests = 0;
-		Action->OnClicked().AddLambda([&] { ++DesignerClicks; });
-		Quest->ReleaseSlateResources(true);
-		const auto Rebuilt = Quest->TakeWidget();
-		TestTrue(TEXT("Rebuilding keeps the actual WBP and its control identity"), Layout == PDNPCDesigner::GetLayout(Quest) && Action == PDNPCDesigner::FindWidget(Quest, TEXT("LegacyAction")));
-		auto* VM = NewObject<UPDQuestViewModel>(Quest);
-		Quest->ViewModel = VM;
-		FPDQuestSnapshot Snapshot;
-		Snapshot.Definition.QuestId = TEXT("Test.Quest");
-		Snapshot.Definition.RequiredItemId = TEXT("Test.Material"); Snapshot.Definition.RequiredQuantity = 1;
-		Snapshot.Definition.RewardItemId = TEXT("Test.Reward"); Snapshot.Definition.RewardQuantity = 1;
-		VM->OnNativeRequest.AddLambda([&](const FPDQuestRequest& Request)
-		{
-			++NativeRequests;
-			VM->CompleteRequest(Request.RequestId, false, FText::GetEmpty(), Snapshot);
-		});
-		TestTrue(TEXT("Existing legacy VM accepts the fixture"), VM->SetSnapshot(Snapshot));
-		Quest->RefreshPresentation();
-		Action->OnClicked().Broadcast();
-		TestEqual(TEXT("Rebuild preserves the designer click listener"), DesignerClicks, 1);
-		TestEqual(TEXT("Native action is neither skipped nor duplicated"), NativeRequests, 1);
-		// A custom WBP can author controls directly on the native host instead of using LayoutClass.
-		// Its Blueprint listener is bound to the same object as the native action.
-		auto* Direct = CreateWidget<UPDNPCQuestWidget>(Instance);
-		auto* Body = Direct->WidgetTree->ConstructWidget<UVerticalBox>();
-		Direct->WidgetTree->RootWidget = Body;
-		auto* ButtonClass = LoadClass<UPDButtonBase>(nullptr, TEXT("/Game/PADO/UI/Common/WBP_PDButton.WBP_PDButton_C"));
-		auto* DirectAction = CreateWidget<UPDButtonBase>(Direct, ButtonClass, TEXT("LegacyAction"));
-		Body->AddChildToVerticalBox(DirectAction);
-		int32 DirectDesignerClicks = 0;
-		DirectAction->OnClicked().AddWeakLambda(Direct, [&] { ++DirectDesignerClicks; });
-		const auto DirectSlate = Direct->TakeWidget();
-		TestTrue(TEXT("A directly authored host keeps its own tree"), PDNPCDesigner::GetLayout(Direct) == Direct);
-		Direct->ViewModel = VM;
-		Direct->RefreshPresentation();
-		DirectAction->OnClicked().Broadcast();
-		TestEqual(TEXT("Same-owner designer listener remains bound"), DirectDesignerClicks, 1);
-		TestEqual(TEXT("Same-owner designer binding does not suppress the native action"), NativeRequests, 2);
-		Direct->ViewModel = nullptr;
-		Quest->ViewModel = nullptr;
-		VM->DeinitializeViewModel();
-	}
 	else
 	{
 		const auto* Base = GetDefault<UPDInventoryUISettings>()->MainPresentation.LoadSynchronous();
@@ -174,6 +123,7 @@ bool FPDDesignEViewsTest::RunTest(const FString& Case)
 		Menu->ConfigureForStash(nullptr, HealItem, 83, FVector2D::ZeroVector);
 		TestTrue(TEXT("Stash exposes split and discard without carried-item use actions"), Button(TEXT("Button_Split"))->IsVisible() && Button(TEXT("Button_Drop"))->IsVisible() && !Button(TEXT("Button_Use"))->IsVisible());
 		auto LoadedWeapon=WeaponItem;LoadedWeapon.LoadedAmmo=7;
+		LoadedWeapon.LoadedAmmoItemId = Weapon->FindTrait<UPDItemMagazineTrait>()->StartingAmmoItemId;
 		Menu->Configure(nullptr,LoadedWeapon,1,false,false,INDEX_NONE,FVector2D::ZeroVector);
 		TestTrue(TEXT("Loaded bag weapon exposes unloading"),Button(TEXT("Button_UnloadAmmo")) && Button(TEXT("Button_UnloadAmmo"))->IsVisible());
 		PDInventoryControlsTests::Capture(MenuSlate,TEXT("LoadedWeapon-UnloadMenu.png"),FVector2D(800,600));

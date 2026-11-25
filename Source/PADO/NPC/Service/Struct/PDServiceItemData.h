@@ -19,6 +19,8 @@ public:
 	/** Kept as imported from Items.csv; not used for sales since provenance tracking was dropped (data README 10-20). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) int32 SupplySellPrice = -1;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) bool bInitiallyUnlocked = false;
+	/** Availability for supplies that can only be bought while a quest's objectives are in progress. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly) FName RequiredActiveQuest;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) FName CraftNPC;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) int32 CraftYield = 0;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly) TArray<FPDServiceIngredient> Materials;

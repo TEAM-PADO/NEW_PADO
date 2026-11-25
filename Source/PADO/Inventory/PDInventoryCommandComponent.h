@@ -8,6 +8,7 @@
 
 class APawn;
 class APDCharacterBase;
+class APDServiceNPC;
 class APDWorldItemActor;
 class APlayerState;
 class UPDInventoryComponent;
@@ -105,6 +106,8 @@ public:
 	/** 열어 둔 컨테이너나 창고를 닫는다. 인벤토리 화면을 닫을 때 부른다. */
 	UFUNCTION(BlueprintCallable, Category = "PD|Inventory|Container")
 	void CloseContainer();
+	/** Inventory owns storage browsing, not the merchant screen beneath it. */
+	void CloseInventoryStorage();
 
 	/** 이 플레이어가 열어 둔 컨테이너다. 서버와 이 플레이어의 머신이 안다. 없으면 null이다. */
 	UFUNCTION(BlueprintPure, Category = "PD|Inventory|Container")
@@ -155,6 +158,7 @@ public:
 	/** Open an authored station-menu NPC by ID; the server resolves and validates the placed actor. */
 	UFUNCTION(BlueprintCallable, Category = "PD|Inventory|Service")
 	void RequestOpenStationService(FName NpcId);
+	APDServiceNPC* FindStationMenuService(FName NpcId) const;
 
 	/** 이용 중인 서비스 NPC다. 서버와 이 플레이어의 머신이 안다. */
 	UFUNCTION(BlueprintPure, Category = "PD|Inventory|Service")
@@ -207,6 +211,8 @@ private:
 
 	UFUNCTION(Server, Reliable)
 	void ServerCloseContainer();
+	UFUNCTION(Server, Reliable)
+	void ServerCloseInventoryStorage();
 	UFUNCTION(Server, Reliable)
 	void ServerCloseService(AActor* ExpectedService);
 

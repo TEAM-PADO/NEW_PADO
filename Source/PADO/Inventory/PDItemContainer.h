@@ -94,7 +94,11 @@ struct PADO_API FPDItemContainer
 	 * 묶음 전체를 담는다. 같은 종류 스택부터 채우고 남으면 앞쪽 빈 슬롯에 둔다. 빈 슬롯에
 	 * 놓인 첫 스택은 들어온 ID를 유지하고, 한 스택에 다 들어가지 않아 더 생긴 스택은 새 ID를 받는다.
 	 */
-	EPDItemContainerResult TryAddAll(const FPDItemInstance& Incoming, const UPDItemCatalog& Catalog);
+	EPDItemContainerResult TryAddAll(const FPDItemInstance& Incoming, const UPDItemCatalog& Catalog,
+		const TSet<FGuid>* MergeableStacks = nullptr, TArray<FGuid>* OutChangedStacks = nullptr);
+
+	/** Initial content generation only: close slot gaps without merging or changing item identities. */
+	void CompactSlots();
 
 	/** 슬롯에서 수량을 꺼낸다. 전부 꺼내면 ID와 장전 탄을 유지하고, 일부면 꺼낸 쪽이 새 ID를 받는다. */
 	EPDItemContainerResult TryRemove(int32 SlotIndex, int32 Quantity, FPDItemInstance& OutRemoved);

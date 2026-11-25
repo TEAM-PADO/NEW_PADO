@@ -23,6 +23,8 @@
 #include "Core/GameFlow/PDGameFlowSubsystem.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/LocalPlayer.h"
+#include "CommonTextBlock.h"
+#include "Components/VerticalBox.h"
 
 namespace PDStationTests
 {
@@ -260,6 +262,18 @@ bool FPDStationExitVoteTest::RunTest(const FString&)
 	TestTrue(TEXT("Guest sees agree"), Screen->AgreeButton && Screen->AgreeButton->GetVisibility() == ESlateVisibility::Visible && Screen->AgreeButton->GetIsEnabled());
 	TestTrue(TEXT("Guest sees disagree"), Screen->DisagreeButton && Screen->DisagreeButton->GetVisibility() == ESlateVisibility::Visible);
 	TestTrue(TEXT("Guest has no host vote button"), Screen->HostVoteButton && Screen->HostVoteButton->GetVisibility() == ESlateVisibility::Collapsed);
+	const auto CheckResponseStyle = [&]
+	{
+		for (UWidget* Child : Screen->MemberList->GetAllChildren())
+			if (const auto* Line = Cast<UCommonTextBlock>(Child))
+				TestEqual(TEXT("Vote response keeps its light-panel text colour after refresh"),
+					Line->GetColorAndOpacity(), Screen->MemberTemplate->GetColorAndOpacity());
+	};
+	CheckResponseStyle();
+	VM->Members[1].ExitVoteResponse = EPDStationExitVoteResponse::Disagree;
+	Screen->Refresh();CheckResponseStyle();
+	VM->Members[1].ExitVoteResponse = EPDStationExitVoteResponse::Pending;
+	Screen->Refresh();
 	if (FApp::CanEverRender())
 	{
 		FWidgetRenderer Renderer(false);

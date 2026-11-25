@@ -25,26 +25,35 @@ class PADO_API UPDQuestFeedbackWidget : public UUserWidget
 public:
 	UPDQuestFeedbackWidget(const FObjectInitializer& Initializer);
 	void ServiceCompleted(const FPDServiceRequest& Request,const FPDServiceResult& Result);
+	/** Dismiss only the acceptance notice; never captures focus or changes quest state. */
+	bool DismissAcceptedNotice();
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual void NativeConstruct() override;
 	virtual void NativeDestruct() override;
 	virtual void NativeTick(const FGeometry&,float Delta) override;
 private:
+	friend class FPDJournalAppearanceTest;
 	void ShowNextServiceToast();
 	UPROPERTY(Transient) TObjectPtr<UPDServiceRequestSubsystem> ServiceRequests;
 	UPROPERTY(Transient) TArray<FPDServiceToastView> ServiceQueue;
 	TSet<int64> PresentedServiceRequests;
 	FDelegateHandle ServiceHandle;
-	float ServiceAge=100.f;
+	float ServiceAge=MAX_flt;
 	void Feedback(const FPDQuestFeedback& Event);
 	void PaintToast(const TCHAR* Name,float Age,float Duration);
+	struct FToastAppearance
+	{
+		FVector2D Translation;
+		float Opacity;
+	};
+	TMap<TWeakObjectPtr<UWidget>, FToastAppearance> AuthoredToastAppearance;
 	UPROPERTY(Transient) TObjectPtr<UPDJournalViewModel> Model;
 	UPROPERTY() TSubclassOf<UUserWidget> LayoutClass;
 	FDelegateHandle FeedbackHandle;
 	float RefreshRemaining=0;
-	float AcceptedAge=100;
-	float ProgressAge=100;
+	float AcceptedAge=MAX_flt;
+	float ProgressAge=MAX_flt;
 	FPDQuestFeedback CurrentProgress;
 	TArray<FPDQuestFeedback> ProgressQueue;
 };

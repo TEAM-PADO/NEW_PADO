@@ -14,13 +14,11 @@
 #include "UI/Inventory/PDInventoryUISettings.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
 #include "UI/Inventory/PDInventoryViewData.h"
-#include "UI/Inventory/PDStashPageTabsWidget.h"
 #include "UI/NPC/PDTradeDragDropOperation.h"
 #include "UI/NPC/PDTradeInventoryViewModel.h"
 
 UPDTradeInventoryPanel::UPDTradeInventoryPanel(const FObjectInitializer& Initializer) : Super(Initializer)
 {
-	bApplyUITheme = false;
 	InventoryPresentation = GetDefault<UPDInventoryUISettings>()->TradePresentation;
 	static ConstructorHelpers::FClassFinder<UUserWidget> Layout(TEXT("/Game/PADO/UI/NPC/WBP_NPCInventoryView"));
 	if (Layout.Succeeded()) LayoutClass = Layout.Class;
@@ -36,9 +34,8 @@ TSharedRef<SWidget> UPDTradeInventoryPanel::RebuildWidget()
 	BagTitle = Cast<UCommonTextBlock>(PDNPCDesigner::FindWidget(this, TEXT("BagTitle")));
 	StashTitle = Cast<UCommonTextBlock>(PDNPCDesigner::FindWidget(this, TEXT("StashTitle")));
 	StashScroll = Cast<UScrollBox>(PDNPCDesigner::FindWidget(this, TEXT("TradeStashScroll")));
-	auto* TabsHost = Cast<USizeBox>(PDNPCDesigner::FindWidget(this, TEXT("StashTabsHost")));
 	const auto GridClass = PDInventoryUI::GetPresentation(this).GridClass.LoadSynchronous();
-	if (!BagGrid && Body && StashScroll && TabsHost && GridClass)
+	if (!BagGrid && Body && StashScroll && GridClass)
 	{
 		BagGrid = CreateWidget<UPDInventorySlotGridWidget>(this,GridClass);
 		BagGrid->SetExternalItemHandlers(FPDItemTileDrag::CreateUObject(this,&ThisClass::MakeBagDrag),FPDItemTileAction::CreateUObject(this,&ThisClass::HandleBagDoubleClick),
@@ -48,12 +45,6 @@ TSharedRef<SWidget> UPDTradeInventoryPanel::RebuildWidget()
 		StashGrid->SetExternalItemHandlers(FPDItemTileDrag::CreateUObject(this,&ThisClass::MakeStashDrag),FPDItemTileAction::CreateUObject(this,&ThisClass::HandleStashDoubleClick),
 			FPDItemTileAction::CreateWeakLambda(this,[this](const FPDItemInstance& Item,int32 SlotIndex) { if (InventoryModel && InventoryModel->IsDirectSelectionMode()) OnStackChosen.Broadcast(MakeStackId(Item,SlotIndex,true),1); }));
 		StashScroll->AddChild(StashGrid);
-		if (const auto ControlsClass = GetDefault<UPDInventoryUISettings>()->StashControlsClass.LoadSynchronous())
-		{
-			StashTabs = CreateWidget<UPDStashPageTabsWidget>(this,ControlsClass);
-			StashTabs->OnPageChosen.AddUObject(this,&ThisClass::SetStashPage);
-			TabsHost->SetContent(StashTabs);
-		}
 	}
 	return Super::RebuildWidget();
 }
@@ -199,7 +190,6 @@ void UPDTradeInventoryPanel::DrawGrids(const bool bStashOnly)
 	StashGrid->SetColumnOverride(GetColumns());
 	StashGrid->RefreshViewData(Data.Stash, CellSize);
 	if (StashTitle) StashTitle->SetText(Data.StashTitle);
-	if (StashTabs) StashTabs->SetPages(Data.StashPageCount, Data.StashPage);
 	ApplySelection();
 }
 

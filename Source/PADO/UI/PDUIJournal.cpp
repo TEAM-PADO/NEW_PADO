@@ -1,6 +1,7 @@
 #include "UI/PDUISubsystem.h"
 #include "UI/Journal/PDJournalWidget.h"
 #include "UI/Journal/PDJournalViewModel.h"
+#include "UI/Journal/PDQuestFeedbackWidget.h"
 #include "UI/NPC/Widget/PDNPCTradeWidget.h"
 #include "UI/PDPrimaryLayoutWidget.h"
 #include "UI/Station/PDStationHUDWidget.h"
@@ -46,11 +47,17 @@ void UPDUISubsystem::RestoreStationServiceBookmark(FName NpcId,const FPDNPCMenuB
 			{StationReturnNPC=*It;StationReturnBookmark=Bookmark;bStationServiceReturnPending=true;Commands->RequestOpenStationService(NpcId);return;}
 	}));
 }
+bool UPDUISubsystem::DismissQuestNotice()
+{
+	auto* Notice=PrimaryLayout ? Cast<UPDQuestFeedbackWidget>(PrimaryLayout->GetWidgetFromName(TEXT("QuestFeedback"))) : nullptr;
+	return Notice && Notice->DismissAcceptedNotice();
+}
 bool UPDUISubsystem::HandleJournalShortcut(FKey Key)
 {
 	if (Key!=EKeys::Enter) return false;
 	if (FSlateApplication::IsInitialized())
 		if (const auto Focus=FSlateApplication::Get().GetUserFocusedWidget(GetLocalPlayer()->GetControllerId());Focus.IsValid() && Focus->GetTypeAsString().Contains(TEXT("EditableText"))) return false;
+	if (DismissQuestNotice()) return true;
 	for (const auto& Value:ViewModels) if (const auto* Model=Cast<UPDJournalViewModel>(Value.Get()))
 	{
 		const FName Id=Model->GetShortcutQuest();if (!Id.IsNone()) return OpenJournal(Id);

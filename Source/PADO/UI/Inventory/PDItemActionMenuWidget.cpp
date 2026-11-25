@@ -12,7 +12,6 @@
 #include "Components/TextBlock.h"
 #include "Components/Image.h"
 #include "Engine/World.h"
-#include "Core/Station/PDStationGameState.h"
 #include "UI/Inventory/PDItemPresentationData.h"
 #include "UI/Inventory/PDInventoryScreenWidget.h"
 #include "UI/Inventory/PDInventoryUIUtils.h"
@@ -76,11 +75,7 @@ void UPDItemActionMenuWidget::NativeOnInitialized()
 
 void UPDItemActionMenuWidget::HandleUseClicked()
 {
-	OnDismissed.Broadcast();
-	if (UPDInventoryScreenWidget* OwnerScreen = Screen.Get())
-	{
-		OwnerScreen->RequestUse(Item, SlotIndex);
-	}
+	ExecuteAction(EPDItemAction::Use);
 }
 
 void UPDItemActionMenuWidget::Configure(
@@ -92,18 +87,31 @@ void UPDItemActionMenuWidget::Configure(
 	const int32 InRegisteredQuickslot,
 	const FVector2D& Position)
 {
+	ConfigureForLocation(InScreen, InItem, InSlot, bInEquipment ? EPDInventoryLocation::Equipment
+		: EPDInventoryLocation::Inventory, Position, bInHeld, InRegisteredQuickslot);
+}
+
+void UPDItemActionMenuWidget::ConfigureForStash(UPDInventoryScreenWidget* InScreen, const FPDItemInstance& InItem,
+	const int32 InStashSlot, const FVector2D& Position)
+{
+	ConfigureForLocation(InScreen, InItem, InStashSlot, EPDInventoryLocation::Stash, Position);
+}
+
+void UPDItemActionMenuWidget::ConfigureForLocation(UPDInventoryScreenWidget* InScreen, const FPDItemInstance& InItem,
+	const int32 InSlot, const EPDInventoryLocation InLocation, const FVector2D& Position,
+	const bool bHeld, const int32 InRegisteredQuickslot)
+{
 	Screen = InScreen;
 	Item = InItem;
 	SlotIndex = InSlot;
-	bEquipment = bInEquipment;
-	bStash = false;
+	Location = InLocation;
 	RegisteredQuickslot = InRegisteredQuickslot;
 	bPickingQuickslot = false;
 	MenuPosition = Position;
 	RefreshItemHeader();
 
-	ApplyActions(PDItemPresentation::MakeActions(this, Item, bEquipment, bInHeld, false,
-		RegisteredQuickslot, GetOwningLocalPlayer()));
+	const auto Actions = PDItemPresentation::MakeActions(this, Item, Location, bHeld, RegisteredQuickslot, GetOwningLocalPlayer());
+	ApplyActions(Actions);
 
 	if (Panel_QuickslotNumbers)
 	{
@@ -115,30 +123,7 @@ void UPDItemActionMenuWidget::Configure(
 		PDInventoryUI::SetButtonLabel(QuickslotNumberButtons[Quickslot], PDInventoryUI::GetQuickslotKeyText(Quickslot, this));
 	}
 
-	RefreshSaleAction();
-	PositionMenu(MenuPosition);
-}
-
-void UPDItemActionMenuWidget::ConfigureForStash(
-	UPDInventoryScreenWidget* InScreen,
-	const FPDItemInstance& InItem,
-	const int32 InStashSlot,
-	const FVector2D& Position)
-{
-	Screen = InScreen;
-	Item = InItem;
-	SlotIndex = InStashSlot;
-	bEquipment = false;
-	bStash = true;
-	RegisteredQuickslot = INDEX_NONE;
-	bPickingQuickslot = false;
-	MenuPosition = Position;
-	RefreshItemHeader();
-
-	ApplyActions(PDItemPresentation::MakeActions(this, Item, false, false, true));
-	if (Panel_QuickslotNumbers) Panel_QuickslotNumbers->SetVisibility(ESlateVisibility::Collapsed);
-
-	RefreshSaleAction();
+	RefreshSaleAction(Actions);
 	PositionMenu(MenuPosition);
 }
 
@@ -153,18 +138,12 @@ void UPDItemActionMenuWidget::RefreshItemHeader()
 		PDItemPresentation::SetItemIcon(*Icon, PDItemPresentation::ResolveItemIcon(Definition));
 }
 
-void UPDItemActionMenuWidget::RefreshSaleAction()
+void UPDItemActionMenuWidget::RefreshSaleAction(const FPDItemActionData& Data)
 {
-	if(Button_UnloadAmmo)
-	{
-		Button_UnloadAmmo->SetVisibility(!bEquipment && Item.LoadedAmmo>0 ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
-		PDInventoryUI::SetButtonLabel(Button_UnloadAmmo,NSLOCTEXT("PADO.Inventory","UnloadAmmo","탄약 비우기"));
-	}
 	if (!Button_Sell) return;
 	const auto* OwnerScreen = Screen.Get();
-	const int64 Price = !bEquipment && OwnerScreen ? OwnerScreen->GetInventorySaleUnitPrice(Item) : 0;
-	const bool bStation = GetWorld() && GetWorld()->GetGameState<APDStationGameState>();
-	Button_Sell->SetVisibility(!bEquipment && bStation ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+	const int64 Price = Data.bSell && OwnerScreen ? OwnerScreen->GetInventorySaleUnitPrice(Item) : 0;
+	Button_Sell->SetVisibility(Data.bSell ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 	if (auto* Sale = GetWidgetFromName(TEXT("Panel_Sale"))) Sale->SetVisibility(Button_Sell->GetVisibility());
 	Button_Sell->SetIsEnabled(Price > 0);
 	Button_Sell->SetToolTipText(Price > 0 ? FText::GetEmpty() : NSLOCTEXT("PADO.Inventory", "CannotSellReason", "판매할 수 없는 물품이거나 지금은 거래할 수 없습니다. 장전된 무기는 탄약을 먼저 비워 주세요."));
@@ -174,9 +153,18 @@ void UPDItemActionMenuWidget::RefreshSaleAction()
 
 void UPDItemActionMenuWidget::HandleUnloadAmmoClicked()
 {
-	const auto Copy=Item;const int32 SourceIndex=SlotIndex;const bool Stash=bStash;
+	ExecuteAction(EPDItemAction::UnloadAmmo);
+}
+
+void UPDItemActionMenuWidget::ExecuteAction(const EPDItemAction Action, const int32 Quickslot)
+{
+	// Dismissal can rebuild the screen or reuse this menu. Capture the complete source before notifying it.
+	const auto SourceItem = Item;
+	const int32 SourceSlot = SlotIndex;
+	const auto SourceLocation = Location;
+	const auto Owner = Screen;
 	OnDismissed.Broadcast();
-	if(auto* Owner=Screen.Get()) Owner->RequestUnloadAmmo(Copy,SourceIndex,Stash);
+	if (auto* OwnerScreen = Owner.Get()) OwnerScreen->RequestItemAction(Action, SourceItem, SourceSlot, SourceLocation, Quickslot);
 }
 
 void UPDItemActionMenuWidget::RequestSale()
@@ -187,12 +175,13 @@ void UPDItemActionMenuWidget::RequestSale()
 
 void UPDItemActionMenuWidget::HandleSellClicked()
 {
-	if (auto* OwnerScreen = Screen.Get(); OwnerScreen && !bEquipment)
+	if (auto* OwnerScreen = Screen.Get(); OwnerScreen &&
+		(Location == EPDInventoryLocation::Inventory || Location == EPDInventoryLocation::Stash))
 	{
 		// Dismissal changes focus only; copy the item before presenting the modal.
 		const auto SaleItem = Item;
 		const int32 SaleSlot = SlotIndex;
-		const bool bSaleStash = bStash;
+		const bool bSaleStash = Location == EPDInventoryLocation::Stash;
 		OnDismissed.Broadcast();
 		OwnerScreen->RequestInventorySale(SaleItem, SaleSlot, bSaleStash);
 	}
@@ -204,10 +193,13 @@ void UPDItemActionMenuWidget::ApplyActions(const FPDItemActionData& Data)
 	{
 		if (Widget) Widget->SetVisibility(bVisible ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 	};
-	Show(Button_Hold, Data.bHold); Show(Button_Use, Data.bUse); Show(Button_Equip, Data.bEquip);
+	Show(Button_Hold, Data.bHold || Data.bTake); Show(Button_Use, Data.bUse); Show(Button_Equip, Data.bEquip);
 	Show(Button_Split, Data.bSplit); Show(Button_Drop, Data.bDrop);
+	Show(Button_UnloadAmmo, Data.bUnloadAmmo);
 	Show(Button_Quickslot, Data.bQuickslot); Show(Button_QuickslotRemove, Data.bQuickslotRemove);
 	PDInventoryUI::SetButtonLabel(Button_Equip, Data.EquipLabel);
+	PDInventoryUI::SetButtonLabel(Button_Hold, Data.HoldLabel);
+	if (Button_UnloadAmmo) PDInventoryUI::SetButtonLabel(Button_UnloadAmmo, NSLOCTEXT("PADO.Inventory", "UnloadAmmo", "탄약 비우기"));
 	if (Button_Quickslot) PDInventoryUI::SetButtonLabel(Button_Quickslot, Data.QuickslotLabel);
 	if (Button_QuickslotRemove) PDInventoryUI::SetButtonLabel(Button_QuickslotRemove, Data.QuickslotRemoveLabel);
 }
@@ -247,43 +239,18 @@ FReply UPDItemActionMenuWidget::NativeOnMouseButtonDown(const FGeometry& InGeome
 
 void UPDItemActionMenuWidget::HandleHoldClicked()
 {
-	OnDismissed.Broadcast();
-	if (UPDInventoryScreenWidget* OwnerScreen = Screen.Get())
-	{
-		OwnerScreen->RequestHold(SlotIndex);
-	}
+	ExecuteAction(Location == EPDInventoryLocation::Stash || Location == EPDInventoryLocation::LootContainer
+		? EPDItemAction::Take : EPDItemAction::Hold);
 }
 
 void UPDItemActionMenuWidget::HandleEquipClicked()
 {
-	OnDismissed.Broadcast();
-	if (UPDInventoryScreenWidget* OwnerScreen = Screen.Get())
-	{
-		if (bEquipment)
-		{
-			OwnerScreen->RequestUnequip(Item, SlotIndex);
-		}
-		else
-		{
-			OwnerScreen->RequestEquip(Item, SlotIndex);
-		}
-	}
+	ExecuteAction(EPDItemAction::Equip);
 }
 
 void UPDItemActionMenuWidget::HandleSplitClicked()
 {
-	OnDismissed.Broadcast();
-	if (UPDInventoryScreenWidget* OwnerScreen = Screen.Get())
-	{
-		if (bStash)
-		{
-			OwnerScreen->RequestStashSplit(Item, SlotIndex);
-		}
-		else
-		{
-			OwnerScreen->RequestSplit(Item, SlotIndex);
-		}
-	}
+	ExecuteAction(EPDItemAction::Split);
 }
 
 void UPDItemActionMenuWidget::HandleQuickslotClicked()
@@ -305,11 +272,7 @@ void UPDItemActionMenuWidget::HandleQuickslotClicked()
 
 void UPDItemActionMenuWidget::HandleQuickslotRemoveClicked()
 {
-	OnDismissed.Broadcast();
-	if (UPDInventoryScreenWidget* OwnerScreen = Screen.Get())
-	{
-		OwnerScreen->RequestUnregisterQuickslot(RegisteredQuickslot);
-	}
+	ExecuteAction(EPDItemAction::UnregisterQuickslot);
 }
 
 void UPDItemActionMenuWidget::HandleQuickslotNumber0Clicked()
@@ -334,20 +297,11 @@ void UPDItemActionMenuWidget::HandleQuickslotNumber3Clicked()
 
 void UPDItemActionMenuWidget::RegisterQuickslot(const int32 Quickslot)
 {
-	OnDismissed.Broadcast();
-	if (UPDInventoryScreenWidget* OwnerScreen = Screen.Get())
-	{
-		OwnerScreen->RequestRegisterQuickslot(Item, SlotIndex, Quickslot);
-	}
+	ExecuteAction(EPDItemAction::RegisterQuickslot, Quickslot);
 }
 
 void UPDItemActionMenuWidget::HandleDropClicked()
 {
-	OnDismissed.Broadcast();
-	if (UPDInventoryScreenWidget* OwnerScreen = Screen.Get())
-	{
-		if (bStash) OwnerScreen->RequestStashDrop(Item, SlotIndex);
-		else OwnerScreen->RequestDrop(Item, SlotIndex, bEquipment);
-	}
+	ExecuteAction(EPDItemAction::Drop);
 }
 

@@ -69,6 +69,15 @@ public:
 
 	/** 표시용 상태만 읽는다. 위젯은 0.1초마다, 탄종 확정은 요청 직전에 다시 읽는다. */
 	void Refresh();
+	struct FReticle
+	{
+		float DisplayHalfAngleDegrees = 0.f;
+		bool bCircular = false;
+		bool bUseReferenceFOV = false;
+	};
+
+	/** 장착 무기의 탄 퍼짐과 조준 상태를 HUD 표시 값으로 변환한다. */
+	FReticle GetReticle() const;
 	/** 매 프레임 엔진의 실제 시간 행동 시계를 읽는다. 완료/취소를 UI가 예측하지 않는다. */
 	void RefreshTimedAction();
 	void RefreshRevivePrompt();
@@ -96,9 +105,12 @@ public:
 		float Damage = 0.f;
 		EPDHitMarkerKind Kind = EPDHitMarkerKind::Penetrated;
 		float Remaining = 0.f;
+		float Duration = .8f;
 	};
 	/** 피해 숫자가 떠 있는 시간(초)과 한 번에 남기는 최대 개수입니다. 시험값입니다. */
 	static constexpr float DamageNumberSeconds = .8f;
+	/** Presentation supplied by the owning HUD. Does not affect damage or replication. */
+	float DamageNumberDuration = DamageNumberSeconds;
 	static constexpr int32 MaxDamageNumbers = 16;
 	TArray<FDamageNumber> DamageNumbers;
 	void AdvanceUI(float DeltaSeconds);

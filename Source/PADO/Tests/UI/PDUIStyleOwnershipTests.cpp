@@ -19,6 +19,7 @@
 #include "Inventory/PDItemContainer.h"
 #include "ICommonInputModule.h"
 #include "UI/Common/PDButtonBase.h"
+#include "UI/Common/PDUserWidget.h"
 #include "CommonTextBlock.h"
 #include "Components/Image.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -93,6 +94,16 @@ bool FPDUIDesignerStyleTest::RunTest(const FString&)
 		UUserWidget* Widget = CreateWidget<UUserWidget>(Context.Instance, Class);
 		if (!TestNotNull(TEXT("WBP instance"), Widget)) continue;
 		Widget->TakeWidget();
+		const FPDUIChromeBindings* SharedAppearance = nullptr;
+		if (const auto* Part = Cast<UPDUserWidget>(Widget))
+			SharedAppearance = &Part->GetChromeAppearance();
+		if (Cast<UPDInventoryPartWidget>(Widget))
+		{
+			const auto* Scope = FindFProperty<FBoolProperty>(Class, TEXT("bLimitSharedAppearanceToInventoryPresentation"));
+			const auto* Bindings = FindFProperty<FStructProperty>(Class, TEXT("SharedAppearance"));
+			if (Scope && Bindings && (!Scope->GetPropertyValue_InContainer(Widget) || PDInventoryUI::GetPresentation(Widget).bUseSharedAppearance))
+				SharedAppearance = Bindings->ContainerPtrToValuePtr<FPDUIChromeBindings>(Widget);
+		}
 		int32 ComparedTexts = 0;
 		GeneratedClass->GetWidgetTreeArchetype()->ForEachWidget([&](UWidget* Template)
 		{
@@ -108,6 +119,16 @@ bool FPDUIDesignerStyleTest::RunTest(const FString&)
 				for(const auto& Part:PDInventoryUI::GetPresentation(Widget).Appearance)
 					if(Part.WidgetClass && Widget->IsA(Part.WidgetClass))for(const auto& Value:Part.Widgets)
 						if(Value.WidgetName==Template->GetFName()){if(Value.bOverrideFont)ExpectedFont=Value.Font;if(Value.bOverrideTextColor)ExpectedColor=Value.TextColor;}
+			if (SharedAppearance)
+			{
+				const auto* Binding = SharedAppearance->Widgets.FindByPredicate([Template](const FPDUIChromeBinding& Value)
+				{
+					return Value.WidgetName == Template->GetFName() && Value.Text != EPDUIChromeColor::None;
+				});
+				if (Binding)
+					ExpectedColor = FSlateColor(FPDUIChromeBindings::ResolveColor(Binding->Text, ExpectedColor.GetSpecifiedColor(), Widget)
+						.CopyWithNewOpacity(ExpectedColor.GetSpecifiedColor().A));
+			}
 			if(const auto* Button=Cast<UPDButtonBase>(Widget);Button && Button->bUseStyleTextColor && Template->GetFName()==TEXT("Text_Label"))
 				if(const auto* Style=Button->GetStyle())if(const auto* TextStyle=Style->NormalTextStyle.GetDefaultObject())ExpectedColor=FSlateColor(TextStyle->Color);
 			TestTrue(Label + TEXT(" keeps authored font"), Actual->GetFont() == ExpectedFont);
@@ -125,8 +146,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDUIThemeBoundaryTest, "PADO.UI.StyleOwnership
 bool FPDUIThemeBoundaryTest::RunTest(const FString&)
 {
 	PDUIStyleTests::FContext Context;
-	UClass* Class = PDUIStyleTests::Load(TEXT("/Game/PADO/UI/Common/WBP_PDButton"));
-	if (!TestNotNull(TEXT("Button WBP"), Class)) return false;
+	UClass* Class = PDUIStyleTests::Load(TEXT("/Game/PADO/UI/Settings/WBP_SettingRowFrame"));
+	if (!TestNotNull(TEXT("Settings frame WBP"), Class)) return false;
 	auto* Owner = CreateWidget<UUserWidget>(Context.Instance, Class);
 	auto* Foreign = CreateWidget<UUserWidget>(Context.Instance, Class);
 	UWidgetTree* Tree = Owner->WidgetTree;
@@ -137,19 +158,44 @@ bool FPDUIThemeBoundaryTest::RunTest(const FString&)
 	const FMargin Padding(3.f, 5.f, 7.f, 9.f);
 	Border->SetPadding(Padding); Size->SetContent(Border);
 	auto* Column = Tree->ConstructWidget<UVerticalBox>(); Border->SetContent(Column);
-	auto* Text = Tree->ConstructWidget<UTextBlock>(); Column->AddChild(Text);
-	auto* ForeignText = Foreign->WidgetTree->ConstructWidget<UTextBlock>(); Column->AddChild(ForeignText);
+	auto* Text = Tree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("OwnedInk")); Column->AddChild(Text);
+	auto* ForeignText = Foreign->WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("ForeignInk")); Column->AddChild(ForeignText);
+	const FSlateFontInfo AuthoredFont = Text->GetFont();
 	const FSlateFontInfo ForeignFont = ForeignText->GetFont();
 	const FSlateColor ForeignColor = ForeignText->GetColorAndOpacity();
 	auto* Theme = NewObject<UPDUITheme>();
-	Theme->BodyFontSize = 41; Theme->Foreground = FLinearColor(.13f, .27f, .39f);
-	UPDUITheme::Apply(Owner, Theme);
-	TestEqual(TEXT("Explicit theme updates owned text"), Text->GetFont().Size, 41.f);
-	TestTrue(TEXT("Explicit theme applies owned color"), Text->GetColorAndOpacity() == FSlateColor(Theme->Foreground));
+	const FLinearColor Ink(.13f, .27f, .39f);
+	Theme->ChromeColors.Add(EPDUIChromeColor::SecondaryText, Ink);
+	const auto* ThemeOverrideProperty = FindFProperty<FSoftObjectProperty>(Class, TEXT("ThemeOverride"));
+	if (!TestNotNull(TEXT("Settings frame theme override"), ThemeOverrideProperty)) return false;
+	*ThemeOverrideProperty->ContainerPtrToValuePtr<TSoftObjectPtr<UPDUITheme>>(Owner) = Theme;
+	FPDUIChromeBindings Bindings;
+	auto& OwnedBinding = Bindings.Widgets.AddDefaulted_GetRef();
+	OwnedBinding.WidgetName = TEXT("OwnedInk");
+	OwnedBinding.Text = EPDUIChromeColor::SecondaryText;
+	auto& ForeignBinding = Bindings.Widgets.AddDefaulted_GetRef();
+	ForeignBinding.WidgetName = TEXT("ForeignInk");
+	ForeignBinding.Text = EPDUIChromeColor::SecondaryText;
+	Bindings.Apply(*Owner);
+	TestTrue(TEXT("Explicit theme preserves the authored font"), Text->GetFont() == AuthoredFont);
+	TestTrue(TEXT("Explicit theme applies owned color"), Text->GetColorAndOpacity() == FSlateColor(Ink));
 	TestEqual(TEXT("Theme keeps authored width"), Size->GetWidthOverride(), 713.f);
 	TestEqual(TEXT("Theme keeps authored height"), Size->GetHeightOverride(), 419.f);
 	TestTrue(TEXT("Theme keeps authored padding"), Border->GetPadding() == Padding);
 	TestTrue(TEXT("Theme does not cross a foreign WidgetTree"), ForeignText->GetFont() == ForeignFont && ForeignText->GetColorAndOpacity() == ForeignColor);
+
+	auto* Frame = CreateWidget<UPDUserWidget>(Context.Instance, Class);
+	Theme->ChromeColors.Add(EPDUIChromeColor::RecessedPanel, Ink);
+	*ThemeOverrideProperty->ContainerPtrToValuePtr<TSoftObjectPtr<UPDUITheme>>(Frame) = Theme;
+	const auto* FrameBorder = Cast<UBorder>(Frame->GetWidgetFromName(TEXT("Border_Row")));
+	if (!TestNotNull(TEXT("Settings frame border"), FrameBorder)) return false;
+	const float FrameAlpha = FrameBorder->Background.TintColor.GetSpecifiedColor().A;
+	Frame->TakeWidget();
+	TestEqual(TEXT("The frame reads the WBP theme override and preserves the brush alpha"),
+		FrameBorder->Background.TintColor.GetSpecifiedColor(), Ink.CopyWithNewOpacity(FrameAlpha));
+	TestEqual(TEXT("An unspecified override role still inherits the project color"),
+		FPDUIChromeBindings::ResolveColor(EPDUIChromeColor::Text, FLinearColor::Transparent, Frame),
+		FPDUIChromeBindings::ResolveColor(EPDUIChromeColor::Text, FLinearColor::Transparent));
 	return true;
 }
 
@@ -172,18 +218,35 @@ bool FPDUIButtonStylePriorityTest::RunTest(const FString&)
 	auto* Button = CreateWidget<UPDButtonBase>(Context.Instance, Class);
 	UCommonButtonStyle* Authored = Button->GetStyle();
 	if (!TestNotNull(TEXT("Authored button style"), Authored)) return false;
-	Button->bApplyUITheme = true;
 	Button->TakeWidget();
 	TestTrue(TEXT("Authored Style wins over shared theme"), Button->GetStyle() == Authored);
-	const auto* Label = Cast<UTextBlock>(Button->GetWidgetFromName(TEXT("Text_Label")));
-	if (TestNotNull(TEXT("Button label"), Label))
-		TestEqual(TEXT("Opted-in text still follows the shared theme"), Label->GetFont().Size, static_cast<float>(UPDUITheme::Resolve(Button)->BodyFontSize));
 	Button->SetPresentationStyle(Override);
 	TestTrue(TEXT("Explicit presentation override wins"), Button->GetStyle()->GetClass() == Override);
 	Button->ReleaseSlateResources(true); Button->TakeWidget();
 	TestTrue(TEXT("Explicit override survives reconstruction"), Button->GetStyle()->GetClass() == Override);
 	Button->SetPresentationStyle(nullptr);
 	TestTrue(TEXT("Clearing override restores the authored Style"), Button->GetStyle() == Authored);
+	Button->bPreferLocalStyle = true;
+	Button->SetPresentationStyle(Override);
+	TestTrue(TEXT("An individual WBP can retain its Designer Style"), Button->GetStyle() == Authored);
+	Button->bPreferLocalStyle = false;
+	Button->SetPresentationStyle(nullptr);
+
+	auto* Theme = const_cast<UPDUITheme*>(UPDUITheme::Get());
+	const TSubclassOf<UCommonButtonStyle> OriginalStyle = Authored->GetClass();
+	auto* RegisteredStyle = Theme->ButtonStyleOverrides.Find(OriginalStyle);
+	if (TestNotNull(TEXT("Legacy authored style is registered in the project theme"), RegisteredStyle))
+	{
+		const TGuardValue<TSubclassOf<UCommonButtonStyle>> TemporarySharedStyle(*RegisteredStyle, Override);
+		auto* SharedButton = CreateWidget<UPDButtonBase>(Context.Instance, Class);
+		SharedButton->TakeWidget();
+		TestTrue(TEXT("Changing the registered preset updates a newly constructed button"),
+			SharedButton->GetStyle() && SharedButton->GetStyle()->GetClass() == Override);
+		auto* LocalButton = CreateWidget<UPDButtonBase>(Context.Instance, Class);
+		LocalButton->bPreferLocalStyle = true;
+		LocalButton->TakeWidget();
+		TestTrue(TEXT("WBP opt-out keeps its local style when the registered preset changes"), LocalButton->GetStyle() == Authored);
+	}
 
 	auto* Unstyled = CreateWidget<UPDButtonBase>(Context.Instance, Class);
 	FindFProperty<FObjectPropertyBase>(Unstyled->GetClass(), TEXT("Style"))->SetObjectPropertyValue_InContainer(Unstyled, nullptr);
@@ -192,7 +255,7 @@ bool FPDUIButtonStylePriorityTest::RunTest(const FString&)
 	TestTrue(TEXT("An originally empty preset resets cached brushes to CommonUI defaults"), Unstyled->GetStyle()->GetClass() == UCommonButtonStyle::StaticClass());
 
 	Button->SetIsSelectable(false);
-	Button->bAccentNavigationFocusOnly = true;
+	TestTrue(TEXT("Saved button defaults separate navigation focus from mouse clicks"), Button->bAccentNavigationFocusOnly);
 	Button->bUseAuthoredInteractionFx = true;
 	auto* Image = Cast<UImage>(Button->GetWidgetFromName(TEXT("FX_Interaction")));
 	if (TestNotNull(TEXT("Focus regression exercises the authored accent"), Image))
@@ -204,6 +267,10 @@ bool FPDUIButtonStylePriorityTest::RunTest(const FString&)
 		TestEqual(TEXT("Mouse-click focus does not latch hover after leaving"), Effect->K2_GetScalarParameterValue(TEXT("Attention")), 0.f);
 		(Button->* &FPDButtonFocusAccess::NativeOnAddedToFocusPath)(FFocusEvent(EFocusCause::Navigation, 0));
 		TestEqual(TEXT("Navigation still receives a visible focus accent"), Effect->K2_GetScalarParameterValue(TEXT("Attention")), 1.f);
+		Button->SetIsEnabled(false);
+		TestFalse(TEXT("Disabling a focused button clears its accent"), Image->IsVisible());
+		Button->SetIsEnabled(true);
+		TestEqual(TEXT("Re-enabling restores the current navigation state"), Effect->K2_GetScalarParameterValue(TEXT("Attention")), 1.f);
 		(Button->* &FPDButtonFocusAccess::NativeOnRemovedFromFocusPath)(FFocusEvent(EFocusCause::Cleared, 0));
 	}
 	return true;
@@ -223,11 +290,13 @@ bool FPDUIInventoryStateStyleTest::RunTest(const FString&)
 	auto* Actual = Cast<UBorder>(Slot->GetWidgetFromName(TEXT("Border_Slot")));
 	if (!TestNotNull(TEXT("Authored slot border"), Expected) || !TestNotNull(TEXT("Runtime slot border"), Actual)) return false;
 	Slot->TakeWidget();
+	const FSlateBrush RestingBrush = Actual->Background;
+	TestEqual(TEXT("Shared tint retains the WBP outline width"), RestingBrush.OutlineSettings.Width, Expected->Background.OutlineSettings.Width);
 	const FPDItemInstance Item;
 	Slot->SetItem(&Item, true);
 	Slot->SetItem(nullptr, false);
 	TestEqual(TEXT("State reset restores the authored slot tint"), Actual->GetBrushColor(), Expected->GetBrushColor());
-	TestTrue(TEXT("State reset restores the authored brush"), Actual->Background == Expected->Background);
+	TestTrue(TEXT("State reset restores the resting brush with its shared tint"), Actual->Background == RestingBrush);
 	if (auto* Label = Cast<UBorder>(Slot->GetWidgetFromName(TEXT("Border_Label"))))
 	{
 		const auto* ExpectedLabel = Cast<UBorder>(Template->FindWidget(TEXT("Border_Label")));
@@ -244,14 +313,8 @@ bool FPDUIInventoryStateStyleTest::RunTest(const FString&)
 	const FSlateBrush AuthoredBrush = TileBorder->Background;
 	Tile->SetPreviewHovered(true);
 	Tile->TakeWidget();
-	if(Trade.bShowItemHoverOutline)
-		TestEqual(TEXT("Initial construction preserves the configured static hover frame"),TileBorder->Background.OutlineSettings.Width,Trade.ItemStateOutlineWidth);
-	else
-	{
-		TestTrue(TEXT("Initial construction keeps the authored frame under exterior hover"),TileBorder->Background==AuthoredBrush);
-		auto* Effect=CastChecked<UImage>(Tile->GetWidgetFromName(TEXT("FX_Interaction")))->GetDynamicMaterial();
-		TestEqual(TEXT("Initial construction preserves requested exterior hover"),Effect->K2_GetScalarParameterValue(TEXT("Attention")),1.f);
-	}
+	TestTrue(TEXT("Hover keeps the authored frame"), TileBorder->Background == AuthoredBrush);
+	TestTrue(TEXT("Hover leaves the interaction material hidden"), !Tile->GetWidgetFromName(TEXT("FX_Interaction"))->IsVisible());
 	Tile->SetPreviewHovered(false);
 	TestTrue(TEXT("Hover reset restores the authored item outline"), TileBorder->Background == AuthoredBrush);
 

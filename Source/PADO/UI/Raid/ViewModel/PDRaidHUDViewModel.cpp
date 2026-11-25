@@ -5,7 +5,10 @@
 #include "AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "AbilitySystem/Tag/PDAbilityGameplayTags.h"
 #include "AbilitySystem/Definition/PDAbilityDefinition.h"
+#include "AbilitySystem/Definition/PDFireActionDefinition.h"
+#include "AbilitySystem/Interface/PDAimStateProvider.h"
 #include "AbilitySystem/Targeting/PDActionTargeting.h"
+#include "AbilitySystem/Targeting/PDAimLineTraceTargeting.h"
 #include "Engine/LocalPlayer.h"
 #include "EnhancedInputSubsystems.h"
 #include "InputAction.h"
@@ -23,9 +26,11 @@
 #include "Item/Component/PDHeldItemComponent.h"
 #include "Item/Component/PDWeaponMagazineComponent.h"
 #include "Item/Definition/PDItemDefinition.h"
+#include "Item/Tag/PDItemGameplayTags.h"
 #include "Item/Trait/PDItemMagazineTrait.h"
 #include "Item/PDWorldItemActor.h"
 #include "Settings/PDGameUserSettings.h"
+#include "UI/HUD/PDHUDSettings.h"
 #include "UI/PDUISettings.h"
 #include "UI/PDUISubsystem.h"
 #include "Interaction/Component/PDInteractionComponent.h"
@@ -96,6 +101,27 @@ FKey UPDRaidHUDViewModel::FindActionKey(const TSoftObjectPtr<UInputAction>& Conf
 		}
 	}
 	return Fallback;
+}
+
+UPDRaidHUDViewModel::FReticle UPDRaidHUDViewModel::GetReticle() const
+{
+	const APlayerController* PC = GetOwningPlayerController();
+	const auto* Character = PC && !PC->IsInState(NAME_Spectating) ? Cast<APDCharacterBase>(PC->GetPawn()) : nullptr;
+	const UPDHeldItemComponent* Hand = Character && Character->IsAlive() ? Character->GetHeldItemComponent() : nullptr;
+	const APDWorldItemActor* Held = Hand ? Hand->GetHeldItem() : nullptr;
+	const UPDItemDefinition* Definition = Held ? Held->GetItemDefinition() : nullptr;
+	const auto* Fire = Definition ? Cast<UPDFireActionDefinition>(Definition->UseAction) : nullptr;
+	const auto* Targeting = Fire ? Cast<UPDAimLineTraceTargeting>(Fire->ActionTargeting) : nullptr;
+	if (!Targeting)
+	{
+		return {};
+	}
+	const bool bCircular = GetDefault<UPDHUDSettings>()->CircularReticleWeapons.Contains(Definition->ItemId);
+	const bool bSniperCrosshair = !bCircular && Definition->ItemId == TAG_PD_Item_Id_Weapon_SniperRifle;
+	const auto* AimProvider = bSniperCrosshair ? Cast<IPDAimStateProvider>(Character) : nullptr;
+	// 견착 진입 시 스나이퍼의 HUD 간격을 줄여 자세 변화를 표시한다.
+	const float DisplayScale = AimProvider && AimProvider->GetAimState() == EPDAimState::Shouldered ? 0.7f : 1.f;
+	return {Targeting->GetSpreadHalfAngleDegrees(Character) * DisplayScale, bCircular, bSniperCrosshair};
 }
 
 void UPDRaidHUDViewModel::Refresh()
@@ -453,7 +479,8 @@ void UPDRaidHUDViewModel::NotifyConfirmedHit(const EPDHitMarkerKind Kind, const 
 	if (Settings && Settings->IsDamageNumbersEnabled() && FMath::IsFinite(Damage) && Damage > 0.f)
 	{
 		if (DamageNumbers.Num() >= MaxDamageNumbers) DamageNumbers.RemoveAt(0);
-		DamageNumbers.Add({WorldLocation, Damage, Kind, DamageNumberSeconds});
+		const float Duration=FMath::Max(UE_SMALL_NUMBER,DamageNumberDuration);
+		DamageNumbers.Add({WorldLocation, Damage, Kind, Duration, Duration});
 	}
 	OnConfirmedHit.Broadcast();
 }
@@ -500,6 +527,18 @@ void UPDRaidHUDViewModel::RefreshTimedAction()
 	TimedActionRemaining = bTimedAction ? Remaining : 0.f;
 	TimedActionDuration = bTimedAction ? Duration : 0.f;
 	TimedActionLabel = FText::GetEmpty();
+	bool bReceivedHealing = false;
+	float ReceivedRemaining = 0.f, ReceivedDuration = 0.f;
+	if (Life && Life->IsAlive() && AbilitySystem
+		&& AbilitySystem->GetReceivedTimedActionProgress(ReceivedRemaining, ReceivedDuration, bReceivedHealing)
+		&& (bReceivedHealing || !bAction))
+	{
+		UE_MVVM_SET_PROPERTY_VALUE(bTimedAction, true);
+		TimedActionRemaining = ReceivedRemaining; TimedActionDuration = ReceivedDuration;
+		TimedActionLabel = bReceivedHealing ? NSLOCTEXT("PADO.RaidHUD", "BeingHealed", "치료받는 중")
+			: NSLOCTEXT("PADO.RaidHUD", "ReceivingAction", "도움받는 중");
+		return;
+	}
 	if (bTimedActionIsBeingRevived)
 	{
 		TimedActionLabel = Text(TEXT("Gauge.BeingRevived"));

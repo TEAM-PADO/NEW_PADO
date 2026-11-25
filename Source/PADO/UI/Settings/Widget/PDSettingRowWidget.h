@@ -3,14 +3,12 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "CommonUserWidget.h"
+#include "UI/Common/PDUserWidget.h"
 #include "PDSettingRowWidget.generated.h"
 
 class UCommonTextBlock;
 class UPDSettingItemViewModel;
 class UPDSettingRowFrameWidget;
-
-DECLARE_MULTICAST_DELEGATE_OneParam(FPDSettingRowInspected, UPDSettingItemViewModel*);
 
 /**
  * 옵션 창 한 줄의 공용 부모다. 왼쪽에 항목 이름을, 오른쪽에 종류별 조작 위젯을 둔다.
@@ -19,7 +17,7 @@ DECLARE_MULTICAST_DELEGATE_OneParam(FPDSettingRowInspected, UPDSettingItemViewMo
  * 줄 모양은 공통 틀(Frame_Row)에 두고, 틀을 쓰지 않는 소제목 줄만 Text_Label을 직접 둔다.
  */
 UCLASS(Abstract, Blueprintable)
-class PADO_API UPDSettingRowWidget : public UCommonUserWidget
+class PADO_API UPDSettingRowWidget : public UPDUserWidget
 {
 	GENERATED_BODY()
 
@@ -30,21 +28,15 @@ public:
 	/** 키보드·게임패드 초점을 받을 조작 위젯이다. */
 	virtual UWidget* GetFocusTarget() const { return nullptr; }
 
-	/** Mouse hover and descendant keyboard focus share the same contextual description. */
-	FPDSettingRowInspected OnInspected;
-
 protected:
-	virtual void NativePreConstruct() override;
+	virtual void NativeDestruct() override;
 	virtual void NativeOnMouseEnter(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
 	virtual void NativeOnMouseLeave(const FPointerEvent& InMouseEvent) override;
 	virtual void NativeOnAddedToFocusPath(const FFocusEvent& InFocusEvent) override;
 	virtual void NativeOnRemovedFromFocusPath(const FFocusEvent& InFocusEvent) override;
-	/** 켠 줄만 공통 글자·색 테마를 사용한다. 기본 디자인은 WBP에서 정한다. */
-	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|UI|Theme")
-	bool bApplyUITheme = false;
 	/** A mouse click must not keep the row's hover treatment after the pointer leaves. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PADO|UI|Theme")
-	bool bAccentNavigationFocusOnly = false;
+	bool bAccentNavigationFocusOnly = true;
 
 	/** 항목 상태에 맞춰 표시를 갱신한다. 파생 클래스는 Super를 먼저 호출한다. */
 	virtual void RefreshFromItem();

@@ -131,6 +131,10 @@ public:
 	/** 발을 쏜 Action이 부른다. 반동처럼 발마다 반응하는 쪽이 OnLocalShotFired로 받는다. */
 	void NotifyLocalShotFired(APDWorldItemActor* Item);
 
+	/** 초탄 정확도 규칙이 켜진 플레이어의 현재 단일 탄환 발사 행동이다. */
+	const class UPDFireActionDefinition* GetFirstShotAccuracyAction(const APDWorldItemActor* Item) const;
+	float GetAccumulatedSpreadFraction(const APDWorldItemActor& Item) const;
+
 	/**
 	 * 로컬 입력 의도를 서버로 보내 현재 Reloadable Held Item의 재장전을 요청한다.
 	 *
@@ -264,7 +268,7 @@ private:
 	friend class APDWorldItemActor;
 
 	USceneComponent* ResolveAttachmentComponent(FName SocketName) const;
-	bool ClearHeldItemForDestruction(APDWorldItemActor* Item);
+	bool ClearHeldItemForDestruction(APDWorldItemActor* Item, TFunction<void()> BeforeNotify = {});
 	bool ReloadHeldItemAuthority(FGameplayTag AmmoItemId);
 
 	/** 손 아이템의 사용 행동이 이벤트 대상을 받으면 그 Targeting이다. 아니면 null이다. */
@@ -305,6 +309,16 @@ private:
 	/** 자동 발사 무기를 누르고 있는 동안 간격마다 다시 쏜다. */
 	void HandleAutomaticFire();
 	bool SendShot(APDWorldItemActor* Item);
+	void RecordShotSpread(const APDWorldItemActor* Item);
+
+	struct FAccumulatedSpread
+	{
+		float FractionAfterShot = 0.f;
+		double RecoveryStartTime = 0.;
+		float GetFractionAt(double WorldTime) const;
+	};
+	/** 장착 전환으로 무기 액터가 다시 만들어져도 같은 인스턴스의 퍼짐을 이어 간다. */
+	TMap<FGuid, FAccumulatedSpread> SpreadByItem;
 
 	/** Press로 활성화된 순간이 곧 한 발인가. Fire Action처럼 발을 따로 세면 아니다. */
 	bool DoesPressFireShot(const APDWorldItemActor* Item) const;

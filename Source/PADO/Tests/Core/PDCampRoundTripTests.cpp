@@ -6,6 +6,7 @@
 #include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "GameFramework/PlayerState.h"
 #include "Character/PDPlayerController.h"
 #include "Core/GameFlow/PDGameFlowSubsystem.h"
 #include "Core/Profile/PDProfileSubsystem.h"
@@ -153,6 +154,11 @@ public:
 						if (!Peer->TrySaveProfileCheckpoint(Error)) return Fail(Error);
 					}
 			if (!Blacksmith) return Fail(TEXT("Blacksmith missing"));
+			// This round trip begins after First Return so Bruno's current offer is available.
+			auto* RuntimeProperty = FindFProperty<FStructProperty>(UPDServiceComponent::StaticClass(), TEXT("RuntimeState"));
+			if (!RuntimeProperty) return Fail(TEXT("Cannot seed first-return progress for the isolated profile"));
+			RuntimeProperty->ContainerPtrToValuePtr<FPDServiceRuntimeState>(Services.Get())
+				->CompletedQuests.AddUnique(TEXT("Quest_FirstReturn"));
 			PC->GetPawn()->SetActorLocation(Blacksmith->GetActorLocation() + FVector(120, 0, 0));
 			if (!Commands->ServerOpenService(Blacksmith)) return Fail(TEXT("NPC service did not open"));
 			FPDServiceRequest Request;
@@ -162,8 +168,9 @@ public:
 			Request.DefinitionId = TEXT("Quest_FirstAmmo");
 			UPDUISubsystem* UI = PC->GetLocalPlayer()->GetSubsystem<UPDUISubsystem>();
 			UPDServiceViewModel* Model = UI->FindOrCreateViewModel<UPDServiceViewModel>();
-			Model->Request(Request);
-			if (!Services->GetRuntimeState().AcceptedQuests.Contains(Request.DefinitionId)) return Fail(TEXT("Actual NPC quest accept failed"));
+			const FPDServiceResult Accepted = Model->Request(Request);
+			if (!Accepted.IsSuccess() || !Services->GetRuntimeState().AcceptedQuests.Contains(Request.DefinitionId))
+				return Fail(FString::Printf(TEXT("Actual NPC quest accept failed (%d)"), static_cast<int32>(Accepted.Code)));
 			// 시험용 테이블 사본에 보상 4개만 지정합니다. 원본 콘텐츠·사용자 슬롯은 변경하지 않습니다.
 			const UDataTable* OriginalQuests = Services->GetServiceQuests();
 			UDataTable* Quests = DuplicateObject<UDataTable>(OriginalQuests, Services.Get());
@@ -262,10 +269,30 @@ public:
 		}
 		else if (Step == 5 && World->GetGameState<APDRaidGameState>() && World->GetGameState()->GetServerWorldTimeSeconds() >= ExtractionEnd)
 		{
-			for (const FPDRaidParticipant& Participant : World->GetGameState<APDRaidGameState>()->GetRaidParticipants())
-				if (!World->GetAuthGameMode<APDRaidGameMode>()->NotifyExtractionStayCompleted(Participant.PlayerState, TEXT("CampAudit")))
+			const auto* Raid = World->GetGameState<APDRaidGameState>();
+			auto* Mode = World->GetAuthGameMode<APDRaidGameMode>();
+			for (const FPDRaidParticipant& Participant : Raid->GetRaidParticipants())
+				if (!Mode->NotifyExtractionStayCompleted(Participant.PlayerState, TEXT("CampAudit")))
 					return Fail(TEXT("Extraction completion rejected"));
-			Next(TEXT("Extraction completed; waiting for real camp travel"));
+			Next(TEXT("Extraction completed; waiting for the server result"));
+		}
+		else if (Step == 6 && !bConfirmedRaidResult && World->GetGameState<APDRaidGameState>())
+		{
+			const auto* Raid = World->GetGameState<APDRaidGameState>();
+			if (Raid->GetRaidParticipants().ContainsByPredicate([](const FPDRaidParticipant& Participant)
+			{
+				return Participant.State != EPDRaidParticipantState::Extracted;
+			})) return false;
+			if (!PC || !PC->GetLocalPlayer()) return Fail(TEXT("No local player to confirm the raid result"));
+			PC->GetLocalPlayer()->GetSubsystem<UPDUISubsystem>()->AcknowledgeRaidResult();
+			auto* Mode = World->GetAuthGameMode<APDRaidGameMode>();
+			for (const FPDRaidParticipant& Participant : Raid->GetRaidParticipants())
+			{
+				auto* Controller = Participant.PlayerState ? Cast<APDPlayerController>(Participant.PlayerState->GetPlayerController()) : nullptr;
+				if (Controller && Controller != PC) Mode->AcknowledgeRaidResult(Controller, Raid->GetRaidId());
+			}
+			bConfirmedRaidResult = true;
+			Test->AddInfo(TEXT("Extraction result confirmed; waiting for real camp travel"));
 		}
 		else if (Step == 6 && PC && PC->IsSessionProfileReady() && World->GetGameState<APDStationGameState>()
 			&& World->GetGameState<APDStationGameState>()->GetStationSnapshot().Phase == EPDStationPhase::StationOpen && !Profile->IsBusy())
@@ -354,6 +381,7 @@ private:
 	FGuid RewardResult;
 	FPDItemInstance ProtectedItem;
 	bool bSawSaveFailure = false;
+	bool bConfirmedRaidResult = false;
 	bool bRequestedManualSave = false, bRecoveredCheckpoint = false;
 	bool bWaitedForPartySave = false;
 	TSet<FString> RetriedPartySaves;

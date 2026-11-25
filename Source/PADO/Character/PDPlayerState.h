@@ -37,6 +37,11 @@ public:
 
 	/** 컨트롤러가 바뀌면 연구 컴포넌트가 새 컨트롤러의 NPC 서비스를 구독한다. */
 	virtual void SetOwner(AActor* NewOwner) override;
+	virtual void SeamlessTravelTo(APlayerState* NewPlayerState) override;
+
+	/** Capture at successful extraction and draw after the station inventory has been restored. */
+	void RememberRaidReturnWeapon();
+	void RestoreRaidReturnWeapon();
 
 	UFUNCTION(BlueprintPure, Category = "PADO|Ability")
 	UPDAbilitySystemComponent* GetPDAbilitySystemComponent() const
@@ -77,6 +82,8 @@ public:
 	void ResetForRespawn();
 
 private:
+
+	FGuid RaidReturnWeaponId;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PADO|Ability", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UPDAbilitySystemComponent> AbilitySystemComponent;

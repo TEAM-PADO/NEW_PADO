@@ -163,12 +163,9 @@ private:
     void StartDownedDrain();
     float GetServerTime() const;
     void HandleDamaged(const FPDDamageEvent& Event);
-    /**
-     * 맞은 사람의 화면에 알린다. 서버가 프레임당 한 번 부르고, 같은 프레임에 더 강한 흔들림이 오면 다시 부른다.
-     * ShakeScale은 공격이 정한 카메라 흔들림 세기이고, 0이면 흔들지 않는다.
-     */
+    /** 방향을 알 수 없는 피해의 WorldDirection은 0이다. 카메라 반응은 같은 프레임의 더 강한 피해에 갱신한다. */
     UFUNCTION(Client, Unreliable)
-    void ClientNotifyDamageTaken(float ShakeScale);
+    void ClientNotifyDamageTaken(float ShakeScale, FVector_NetQuantizeNormal WorldDirection, bool bPlayCameraFeedback);
     void HandleDownedExpired();
     void RestartCampRecovery();
     void TickCampRecovery();
@@ -197,10 +194,10 @@ private:
     FTimerHandle DownedTimerHandle;
     FTimerHandle CampRecoveryTimerHandle;
     FTimerHandle DeathAnimationTimerHandle;
-    /** 피격 알림을 마지막으로 보낸 프레임이다. 샷건 펠릿처럼 한 프레임에 여러 번 맞아도 한 번만 보낸다. */
+    /** 이 프레임에 이미 보낸 카메라 효과와 방향을 기록한다. */
     uint64 LastDamageNoticeFrame = MAX_uint64;
-    /** LastDamageNoticeFrame에 보낸 카메라 흔들림 세기다. */
     float LastNoticeShakeScale = 0.0f;
+    uint8 LastNoticeDirectionMask = 0;
     bool bRagdollStarted = false;
     bool bEndingPlay = false;
 };

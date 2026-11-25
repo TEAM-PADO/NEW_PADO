@@ -21,6 +21,10 @@ struct FPDRaidHUDPresentation
 	UPROPERTY(EditAnywhere, BlueprintReadWrite) FLinearColor Surface = FLinearColor(.0437f, .0578f, .0723f, 1.f);
 	/** 탄종·탈출구 등 사용자가 펼친 목록에만 쓰는 불투명 읽기 면이다. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite) FLinearColor Tooltip = FLinearColor(.0296f, .0409f, .0529f, 1.f);
+	/** Selected ammunition text; the row WBP retains the font family, size and geometry. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite) FLinearColor AmmoFocusedColor = FLinearColor(1.f, .76473f, .669635f, 1.f);
+	UPROPERTY(EditAnywhere, BlueprintReadWrite) FName AmmoNormalTypeface = TEXT("Medium");
+	UPROPERTY(EditAnywhere, BlueprintReadWrite) FName AmmoFocusedTypeface = TEXT("Bold");
 };
 
 UENUM(BlueprintType)

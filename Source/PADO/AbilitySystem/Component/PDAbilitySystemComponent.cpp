@@ -13,8 +13,55 @@
 #include "GameplayAbilitySpec.h"
 #include "Engine/World.h"
 #include "TimerManager.h"
+#include "GameFramework/GameStateBase.h"
+#include "Net/UnrealNetwork.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogPDAbilitySystem, Log, All);
+
+namespace
+{
+	float ActionServerTime(const UWorld* World)
+	{
+		const auto* State = World ? World->GetGameState() : nullptr;
+		return State ? State->GetServerWorldTimeSeconds() : World ? World->GetTimeSeconds() : 0.f;
+	}
+}
+
+void UPDAbilitySystemComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+	DOREPLIFETIME_CONDITION(UPDAbilitySystemComponent, ReceivedTimedActions, COND_OwnerOnly);
+}
+
+FGuid UPDAbilitySystemComponent::BeginReceivedTimedAction(AActor* Source, float Duration, bool bHealing)
+{
+	if (!IsOwnerActorAuthoritative() || !IsValid(Source) || Source == GetAvatarActor() || !FMath::IsFinite(Duration) || Duration <= 0.f) return {};
+	auto& Action = ReceivedTimedActions.AddDefaulted_GetRef();
+	Action.Id = FGuid::NewGuid(); Action.Source = Source; Action.Duration = Duration;
+	Action.StartServerTime = ActionServerTime(GetWorld()); Action.bHealing = bHealing;
+	if (auto* Owner = GetOwnerActor()) Owner->ForceNetUpdate();
+	return Action.Id;
+}
+
+void UPDAbilitySystemComponent::EndReceivedTimedAction(const FGuid& Id)
+{
+	if (!IsOwnerActorAuthoritative() || !Id.IsValid()) return;
+	if (ReceivedTimedActions.RemoveAll([&](const auto& Action) { return Action.Id == Id; }) > 0)
+		if (auto* Owner = GetOwnerActor()) Owner->ForceNetUpdate();
+}
+
+bool UPDAbilitySystemComponent::GetReceivedTimedActionProgress(float& Remaining, float& Duration, bool& bHealing) const
+{
+	Remaining = Duration = 0.f; bHealing = false;
+	const FPDReceivedTimedAction* Selected = nullptr;
+	for (const auto& Action : ReceivedTimedActions)
+		if (IsValid(Action.Source) && Action.Duration > 0.f && (!Selected
+			|| Action.StartServerTime + Action.Duration < Selected->StartServerTime + Selected->Duration)) Selected = &Action;
+	if (!Selected) return false;
+	Duration = Selected->Duration; bHealing = Selected->bHealing;
+	Remaining = FMath::Clamp(Duration - (ActionServerTime(GetWorld()) - Selected->StartServerTime), 0.f, Duration);
+	return true;
+}
 
 bool UPDAbilitySystemComponent::GetDefinitionFromSource(
 	const UObject* SourceObject,

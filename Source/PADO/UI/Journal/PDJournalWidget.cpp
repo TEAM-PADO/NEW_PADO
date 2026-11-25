@@ -31,7 +31,7 @@
 
 UPDJournalWidget::UPDJournalWidget(const FObjectInitializer& Initializer):Super(Initializer)
 {
-	bIsBackHandler=true;bApplyUITheme=false;InputMode=EPDUIInputMode::Menu;SetIsFocusable(true);
+	bIsBackHandler=true;InputMode=EPDUIInputMode::Menu;SetIsFocusable(true);
 	static ConstructorHelpers::FClassFinder<UPDButtonBase> Cards(TEXT("/Game/PADO/UI/Journal/WBP_JournalRecordCard"));RecordCardClass=Cards.Class;
 	static ConstructorHelpers::FClassFinder<UPDButtonBase> Rows(TEXT("/Game/PADO/UI/Station/Controls/WBP_StationNavigation"));RecordRowClass=Rows.Class;
 	static ConstructorHelpers::FClassFinder<UPDNPCServiceItemWidget> Rewards(TEXT("/Game/PADO/UI/Journal/WBP_JournalReward"));RewardClass=Rewards.Class;
@@ -49,9 +49,7 @@ TSharedRef<SWidget> UPDJournalWidget::RebuildWidget()
 void UPDJournalWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
-	if(!bCapturedStoryArtwork) if(auto* Image=Cast<UImage>(GetWidgetFromName(TEXT("JournalStoryImage"))))
-		{StoryArtworkFallback=Image->GetBrush();bCapturedStoryArtwork=true;}
-	if(!bCapturedPagesAppearance) if(auto* Pages=GetWidgetFromName(TEXT("JournalPages"))){AuthoredPagesTranslation=Pages->GetRenderTransform().Translation;AuthoredPagesOpacity=Pages->GetRenderOpacity();bCapturedPagesAppearance=true;}
+	if(!bCapturedPagesAppearance) if(auto* JournalPages=GetWidgetFromName(TEXT("JournalPages"))){AuthoredPagesTranslation=JournalPages->GetRenderTransform().Translation;AuthoredPagesOpacity=JournalPages->GetRenderOpacity();bCapturedPagesAppearance=true;}
 	if (auto* Player=GetOwningLocalPlayer()) if (auto* UI=Player->GetSubsystem<UPDUISubsystem>()) Model=UI->FindOrCreateViewModel<UPDJournalViewModel>();
 	if (Model) {JournalHandle=Model->OnJournalChanged.AddUObject(this,&ThisClass::Refresh);Model->Refresh();}
 	const auto Bind=[this](const TCHAR* Name,TFunction<void()> Action)
@@ -130,8 +128,6 @@ void UPDJournalWidget::Refresh()
 		{
 			auto* Card=CreateWidget<UPDButtonBase>(this,RecordCardClass);Grid->AddChild(Card);
 			if (auto* Title=Cast<UCommonTextBlock>(Card->GetWidgetFromName(TEXT("RecordTitle")))) Title->SetText(Entry.Title);
-			if(auto* Image=Cast<UImage>(Card->GetWidgetFromName(TEXT("RecordImage"))))
-				PDQuestPresentation::SetArtwork(*Image,Entry.Artwork.LoadSynchronous(),Image->GetBrush());
 			Card->OnClicked().AddWeakLambda(this,[this,Id=Entry.Id]{Select(Id);});
 		}
 	}
@@ -147,15 +143,18 @@ void UPDJournalWidget::Refresh()
 	}
 	FPDJournalEntry Entry;if (!Model || !Model->GetEntry(SelectedId,Entry)) {bDetail=false;JournalPages->SetActiveWidgetIndex(0);return;}
 	SetLabel(TEXT("JournalTitle"),Entry.Title);SetLabel(TEXT("JournalGiver"),Entry.Giver);SetLabel(TEXT("JournalStory"),Entry.Story);
-	if(auto* Image=Cast<UImage>(GetWidgetFromName(TEXT("JournalStoryImage"))))
-		PDQuestPresentation::SetArtwork(*Image,Entry.Artwork.LoadSynchronous(),StoryArtworkFallback);
 	SetLabel(TEXT("JournalMoneyReward"),Entry.RewardMoney>0 ? FText::Format(NSLOCTEXT("PADO.Quest","MoneyReward","◇ {0}"),FText::AsNumber(Entry.RewardMoney)) : FText::GetEmpty());
 	FString Goals;for (int32 Index=0;Index<Entry.Objectives.Num();++Index)
 	{
 		if (!Goals.IsEmpty()) Goals+=TEXT("\n\n");Goals+=Entry.bCompleted?TEXT("완료 · "):TEXT("•  ");Goals+=Entry.Objectives[Index].ToString();
-		if (Entry.RequiredCounts.IsValidIndex(Index)) Goals+=FString::Printf(TEXT("  %d / %d"),Entry.bCompleted?Entry.RequiredCounts[Index]:Entry.Counts.IsValidIndex(Index)?Entry.Counts[Index]:0,Entry.RequiredCounts[Index]);
+		if (Entry.Evaluation.Goals.IsValidIndex(Index))
+		{
+			const auto& Goal=Entry.Evaluation.Goals[Index];
+			Goals+=Goal.bKnown?FString::Printf(TEXT("  %d / %d"),Goal.Current,Goal.Required):FString::Printf(TEXT("  - / %d"),Goal.Required);
+		}
 	}
 	SetLabel(TEXT("JournalGoals"),FText::FromString(Goals));SetLabel(TEXT("JournalState"),Entry.bCompleted?NSLOCTEXT("PADO.Journal","Completed","완료"):Entry.bGoalsMet?NSLOCTEXT("PADO.Journal","GoalsMet","목표 달성 · 보상 수령 대기"):NSLOCTEXT("PADO.Journal","InProgress","진행 중"));
+	if(auto* StateLabel=GetWidgetFromName(TEXT("JournalState")))StateLabel->SetToolTipText(PDQuestPresentation::SubmissionReason(Entry.Evaluation));
 	FillItems(PDUIAuthored::Find<UPanelWidget>(*this,TEXT("JournalRewards")),Entry.Rewards);
 	TArray<FPDServiceQuestItem> Unlocks;for (FName Id:Entry.UnlockItems){auto& Item=Unlocks.AddDefaulted_GetRef();Item.ItemId=Id;Item.Count=1;}
 	FillItems(PDUIAuthored::Find<UPanelWidget>(*this,TEXT("JournalUnlocks")),Unlocks,true);
@@ -164,10 +163,10 @@ void UPDJournalWidget::Refresh()
 void UPDJournalWidget::Select(FName Id) {SelectedId=Id;bDetail=true;TransitionAge=0;Refresh();}
 void UPDJournalWidget::SetFilter(bool bCompleted) {bCompletedFilter=bCompleted;SelectedId=NAME_None;Refresh();}
 void UPDJournalWidget::Overview() {bDetail=false;Refresh();}
-bool UPDJournalWidget::NativeOnHandleBackAction() {if (bCompletion)Finish();else if(bDetail)Overview();else Finish();return true;}
+bool UPDJournalWidget::HandleScreenBackAction() {if (bCompletion)Finish();else if(bDetail)Overview();else Finish();return true;}
 FReply UPDJournalWidget::NativeOnPreviewKeyDown(const FGeometry& G,const FKeyEvent& Event)
 {
-	if (Event.GetKey()==EKeys::Escape) {NativeOnHandleBackAction();return FReply::Handled();}
+	if (Event.GetKey()==EKeys::Escape || HasTextInputFocus()) return Super::NativeOnPreviewKeyDown(G,Event);
 	if (bCompletion && (Event.GetKey()==EKeys::Enter || Event.GetKey()==EKeys::E)) {Finish();return FReply::Handled();}
 	if (!bCompletion && bDetail && !Entries.IsEmpty() && (Event.GetKey()==EKeys::Q || Event.GetKey()==EKeys::E))
 	{

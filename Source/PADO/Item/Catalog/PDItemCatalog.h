@@ -42,7 +42,7 @@ public:
 	TArray<const UPDItemDefinition*> FindAmmoFor(const UPDItemMagazineTrait& Magazine) const;
 
 	/** Smallest compatible weapon magazine; 1 for non-ammunition, 0 for orphan ammunition. */
-	int32 FindLootBundleSize(FGameplayTag ItemId) const;
+	int32 FindBundleSize(FGameplayTag ItemId) const;
 
 private:
 	UPROPERTY()

@@ -21,12 +21,14 @@
 #include "UI/NPC/PDServiceNPCUIUtils.h"
 #include "UI/NPC/Enum/PDQuestMarker.h"
 #include "NPC/PDServiceNPC.h"
+#include "NPC/Service/PDQuestEvaluation.h"
 #include "NPC/Service/PDServiceComponent.h"
 #include "NPC/Service/Struct/PDServiceQuestData.h"
 #include "UI/NPC/Service/PDServiceViewModel.h"
 #include "UI/Common/PDButtonBase.h"
 #include "UI/Common/PDUIAuthoredLayout.h"
 #include "UI/PDUISubsystem.h"
+#include "UI/Station/PDStationWidgetHelpers.h"
 #include "UI/Station/ViewModel/PDStationViewModel.h"
 
 ACameraActor* UPDStationHUDWidget::FindMenuCamera(const UObject* Context)
@@ -85,7 +87,6 @@ void UPDStationHUDWidget::InitializeMenuHub()
 	});
 	Bind(TEXT("HubTradersButton"), [this] { ShowTraderDirectory(true); });
 	Bind(TEXT("HubHomeButton"), [this] { ShowTraderDirectory(false); });
-	Bind(TEXT("HubJournalButton"),[this] {if(auto* Player=GetOwningLocalPlayer())if(auto* UI=Player->GetSubsystem<UPDUISubsystem>())UI->OpenJournal();});
 	Bind(TEXT("HubTrashButton"), [this]
 	{
 		if (auto* Controller = GetOwningPlayer())
@@ -97,7 +98,7 @@ void UPDStationHUDWidget::InitializeMenuHub()
 	{
 		if (ViewModel && ViewModel->IsLocalReady()) { ViewModel->RequestToggleReady(); return; }
 		if (auto* Player = GetOwningLocalPlayer())
-			if (auto* UI = Player->GetSubsystem<UPDUISubsystem>()) UI->OpenStationPreparation();
+			if (auto* UI = Player->GetSubsystem<UPDUISubsystem>()) UI->OpenStationLoadoutReview();
 	});
 	Bind(TEXT("HubInventoryButton"), [this]
 	{
@@ -105,7 +106,6 @@ void UPDStationHUDWidget::InitializeMenuHub()
 	});
 	Bind(TEXT("HubBackButton"),[this]{NativeOnHandleBackAction();});
 	Bind(TEXT("HubPartyButton"),[this]{if(auto* Player=GetOwningLocalPlayer())if(auto* UI=Player->GetSubsystem<UPDUISubsystem>())UI->OpenStationParty();});
-	Bind(TEXT("HubSettingsButton"),[this]{if(auto* Player=GetOwningLocalPlayer())if(auto* UI=Player->GetSubsystem<UPDUISubsystem>())UI->OpenStationSettings();});
 	if (auto* Controller = GetOwningPlayer())
 	{
 		MenuServices = Controller->FindComponentByClass<UPDServiceComponent>();
@@ -170,8 +170,6 @@ void UPDStationHUDWidget::ShowTraderDirectory(const bool bShow)
 			if (It->ActorHasTag(TEXT("PD.Station.TradersCamera"))) { Target = *It; break; }
 	}
 	bTraderDirectoryOpen = bShow;
-	if (auto* Journal = PDUIAuthored::Find<UWidget>(*this, TEXT("HubJournalButton")))
-		Journal->SetVisibility(ESlateVisibility::Collapsed);
 	for (const auto& Entry : { TPair<const TCHAR*, bool>(TEXT("HubHomeButton"), !bShow), TPair<const TCHAR*, bool>(TEXT("HubTradersButton"), bShow) })
 		if (auto* Button = PDUIAuthored::Find<UPDButtonBase>(*this, Entry.Key))
 		{
@@ -191,7 +189,7 @@ void UPDStationHUDWidget::ShowTraderDirectory(const bool bShow)
 	}
 }
 
-bool UPDStationHUDWidget::NativeOnHandleBackAction()
+bool UPDStationHUDWidget::HandleScreenBackAction()
 {
 	if (bTraderDirectoryOpen) { ShowTraderDirectory(false); return true; }
 	if (MenuCamera.IsValid())
@@ -200,7 +198,7 @@ bool UPDStationHUDWidget::NativeOnHandleBackAction()
 			if (auto* UI = Player->GetSubsystem<UPDUISubsystem>()) UI->OpenGameMenu();
 		return true;
 	}
-	return Super::NativeOnHandleBackAction();
+	return Super::HandleScreenBackAction();
 }
 
 ACameraActor* UPDStationHUDWidget::GetHomePresentationCamera()
@@ -230,7 +228,6 @@ void UPDStationHUDWidget::RefreshMenuHub()
 {
 	if (!MenuCamera.IsValid() || !ViewModel) return;
 	BindQuestInventory();
-	RefreshQuestNotifications();
 	if (auto* Credits = PDUIAuthored::Find<UCommonTextBlock>(*this, TEXT("HubCreditsText")))
 		Credits->SetText(MenuServices.IsValid()
 			? FText::AsNumber(MenuServices->GetRuntimeState().Money) : FText::FromString(TEXT("—")));
@@ -238,7 +235,7 @@ void UPDStationHUDWidget::RefreshMenuHub()
 	{
 		const auto& Progress = Service->GetRuntimeState();
 		TArray<FName> Active;
-		ObjectiveNPC = NAME_None;
+		ObjectiveQuestButtons.Reset();
 		const auto* Quests = Service->GetServiceQuests();
 		for (const FName Id : Progress.AcceptedQuests)
 		{
@@ -252,16 +249,6 @@ void UPDStationHUDWidget::RefreshMenuHub()
 			const auto* QB=Quests->FindRow<FPDServiceQuestData>(B,TEXT("Quest ordering"),false);
 			return QA->DisplayOrder==QB->DisplayOrder ? A.LexicalLess(B) : QA->DisplayOrder<QB->DisplayOrder;
 		});
-		if (Active.IsEmpty() && Quests)
-		{
-			auto Ids = Quests->GetRowNames(); Ids.Sort(FNameLexicalLess());
-			for (const FName Id : Ids)
-			{
-				const auto* Quest = Quests->FindRow<FPDServiceQuestData>(Id, TEXT("Next station objective"), false);
-				if (!Quest || Progress.CompletedQuests.Contains(Id) || !Service->HasQuestPrerequisite(*Quest)) continue;
-				Active.Add(Id);break;
-			}
-		}
 		if(auto* List=PDUIAuthored::Find<UVerticalBox>(*this,TEXT("HubObjectiveList")))
 		{
 			List->ClearChildren();
@@ -274,11 +261,11 @@ void UPDStationHUDWidget::RefreshMenuHub()
 				PDUIAuthored::CopyVerticalSlot(*Prototype,*Row);
 				const auto* Quest=Quests && !Id.IsNone() ? Quests->FindRow<FPDServiceQuestData>(Id,TEXT("Station quest row"),false) : nullptr;
 				const FName Npc=Quest ? Quest->NpcId : NAME_None;
-				if(ObjectiveNPC.IsNone()) ObjectiveNPC=Npc;
 				if(auto* Button=Cast<UPDButtonBase>(PDUIAuthored::FindDescendant(*Row,TEXT("HubObjectiveButton"))))
 				{
 					Button->SetButtonText(Quest ? UPDServiceViewModel::Text(*Quest->TitleKey.ToString()) : NSLOCTEXT("PADO.Station","NextQuest","상인에게서 다음 의뢰를 확인하세요"));
 					Button->SetIsEnabled(Quest!=nullptr);
+					if (Quest) ObjectiveQuestButtons.Add(Id, Button);
 					Button->OnClicked().AddWeakLambda(this,[this,Npc,Id]
 					{if(auto* Player=GetOwningLocalPlayer()) if(auto* UI=Player->GetSubsystem<UPDUISubsystem>()) UI->OpenStationQuest(Npc,Id);});
 				}
@@ -293,6 +280,7 @@ void UPDStationHUDWidget::RefreshMenuHub()
 		if (auto* Label = PDUIAuthored::Find<UCommonTextBlock>(*this, TEXT("HubObjectiveStatus")))
 			Label->SetText(FText::Format(NSLOCTEXT("PADO.Station", "QuestOverview", "진행 중 {0}  ·  완료 {1}"), FText::AsNumber(ActiveCount), FText::AsNumber(Progress.CompletedQuests.Num())));
 	}
+	RefreshQuestNotifications();
 	const bool bAvailable = ViewModel->IsInStation() && !ViewModel->IsLocalLeaving()
 		&& ViewModel->GetPhase() == EPDStationPhase::StationOpen;
 	if (auto* Button = PDUIAuthored::Find<UPDButtonBase>(*this, TEXT("HubTrashButton")))
@@ -314,10 +302,92 @@ void UPDStationHUDWidget::RefreshMenuHub()
 			Marker->SetVisibility(bCoreAuthored ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	if (auto* Button = PDUIAuthored::Find<UPDButtonBase>(*this, TEXT("HubDepartureButton")))
 	{
-		Button->SetIsEnabled(bAvailable && ViewModel->CanToggleReady() && !ViewModel->IsExitVoteActive());
-		Button->SetButtonText(ViewModel->IsLocalReady() ? INVTEXT("준비 취소") : INVTEXT("플레이"));
+		const bool bReady = ViewModel->IsLocalReady();
+		const bool bCanCancel = ViewModel->CanToggleReady() && !ViewModel->IsExitVoteActive();
+		Button->SetIsEnabled(bAvailable && (bReady ? bCanCancel : ViewModel->CanReviewLoadout()));
+		Button->SetButtonText(bReady ? INVTEXT("준비 취소") : INVTEXT("준비"));
 	}
+	RefreshMenuDestinations();
 	if (ReadyHintText) ReadyHintText->SetVisibility(ESlateVisibility::Collapsed);
+}
+
+void UPDStationHUDWidget::SelectMenuDestination(int32 Index)
+{
+	if (!ViewModel || ViewModel->IsLocalReady() || ViewModel->IsDepartureWaiting()) return;
+	for (const auto& Region : ViewModel->GetRegions())
+	{
+		if (!Region.bContentAvailable || Index-- != 0) continue;
+		if (Region.Id != ViewModel->GetSelectedRegionId())
+			ViewModel->RequestSelection(EPDStationSelectionKind::Region, Region.Id);
+		return;
+	}
+}
+
+void UPDStationHUDWidget::RefreshMenuDestinations()
+{
+	auto* List = PDUIAuthored::Find<UVerticalBox>(*this, TEXT("HubDestinationList"));
+	auto* Template = GetWidgetFromName(TEXT("HubDestinationRowTemplate"));
+	if (!List || !Template || !ViewModel) return;
+
+	const bool bCanSelect = ViewModel->CanSelectRegion() && !ViewModel->IsLocalReady() && !ViewModel->IsDepartureWaiting();
+	const FName Selected = ViewModel->GetSelectedRegionId();
+	int32 Index = 0;
+	for (const auto& Region : ViewModel->GetRegions())
+	{
+		if (!Region.bContentAvailable) continue;
+		auto* Row = List->GetChildAt(Index);
+		if (!Row)
+		{
+			Row = PDUIAuthored::CloneBranch(*this, *Template);
+			if (!Row) break;
+			auto* Button = Cast<UPDButtonBase>(PDUIAuthored::FindDescendant(*Row, TEXT("HubDestinationButton")));
+			if (!Button) break;
+			Row->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+			List->AddChildToVerticalBox(Row);
+			PDUIAuthored::CopyVerticalSlot(*Template, *Row);
+			Button->OnClicked().AddWeakLambda(this, [this, Index] { SelectMenuDestination(Index); });
+		}
+		const bool bSelected = Region.Id == Selected;
+		const bool bLocked = Region.AccessCode == EPDRegionAccessCode::Locked;
+		if (auto* Button = Cast<UPDButtonBase>(PDUIAuthored::FindDescendant(*Row, TEXT("HubDestinationButton"))))
+		{
+			Button->SetIsLocked(!bCanSelect || !Region.bAvailable || bSelected);
+			Button->SetToolTipText(Region.UnavailableReason.IsEmpty() ? Region.Name : Region.UnavailableReason);
+		}
+		if (auto* Name = Cast<UCommonTextBlock>(PDUIAuthored::FindDescendant(*Row, TEXT("RegionNameText"))))
+			Name->SetText(Region.Name);
+		if (auto* Art = Cast<UImage>(PDUIAuthored::FindDescendant(*Row, TEXT("RegionImage"))))
+		{
+			Art->SetBrush(PDStationUI::RegionThumbnail(Region));
+			Art->SetOpacity(Region.bAvailable ? 1.f : .55f);
+		}
+		if (auto* Bounds = PDUIAuthored::FindDescendant(*Row, TEXT("RegionImageSize")))
+			Bounds->SetVisibility(ESlateVisibility::HitTestInvisible);
+		if (auto* Frame = PDUIAuthored::FindDescendant(*Row, TEXT("HubDestinationSelection")))
+			Frame->SetVisibility(bSelected ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+		if (auto* Lock = PDUIAuthored::FindDescendant(*Row, TEXT("HubDestinationLock")))
+			Lock->SetVisibility(bLocked ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+		if (auto* Check = PDUIAuthored::FindDescendant(*Row, TEXT("HubDestinationCheck")))
+			Check->SetVisibility(bSelected && Region.bAvailable ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+		if (auto* State = Cast<UCommonTextBlock>(PDUIAuthored::FindDescendant(*Row, TEXT("HubDestinationState"))))
+		{
+			State->SetText(bLocked ? INVTEXT("잠김") : INVTEXT("선택 불가"));
+			State->SetVisibility(Region.bAvailable ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+		}
+		++Index;
+	}
+	while (List->GetChildrenCount() > Index) List->RemoveChildAt(List->GetChildrenCount() - 1);
+
+	if (auto* Hint = PDUIAuthored::Find<UCommonTextBlock>(*this, TEXT("HubDestinationHint")))
+	{
+		FText Text;
+		if (Index == 0) Text = UPDStationViewModel::Text(TEXT("Station.Region.Waiting"));
+		else if (ViewModel->IsSelectionPending()) Text = INVTEXT("목적지를 확인하는 중입니다.");
+		else if (bCanSelect && ViewModel->GetReadyCount() > 0) Text = INVTEXT("목적지를 바꾸면 원정대의 준비가 해제됩니다.");
+		else if (!ViewModel->IsLocalHost()) Text = INVTEXT("목적지는 방장이 선택합니다.");
+		Hint->SetText(Text);
+		Hint->SetVisibility(Text.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+	}
 }
 
 void UPDStationHUDWidget::NativeOnActivated()
@@ -346,6 +416,14 @@ void UPDStationHUDWidget::HandleQuestInventoryChanged()
 void UPDStationHUDWidget::RefreshQuestNotifications()
 {
 	const auto* Service = MenuServices.Get();
+	for (const auto& Entry : ObjectiveQuestButtons)
+	{
+		if (auto* Button = Entry.Value.Get())
+		{
+			const bool bReady = Service && Service->EvaluateQuest(Entry.Key).bReadyToSubmit;
+			Button->SetQuestNotification(bReady ? EPDQuestMarker::Ready : EPDQuestMarker::None, true);
+		}
+	}
 	EPDQuestMarker Aggregate = EPDQuestMarker::None;
 	const FName Ids[] = {TEXT("NPC_Supplier"), TEXT("NPC_Blacksmith"), TEXT("NPC_CoreSpecialist")};
 	const TCHAR* Buttons[] = {TEXT("HubSupplierButton"), TEXT("HubBlacksmithButton"), TEXT("HubCoreSpecialistButton")};

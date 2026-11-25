@@ -17,6 +17,7 @@ class UPDInventoryItemWidget;
 class UPDItemActionMenuWidget;
 class UPDItemTooltipWidget;
 class UPDUITheme;
+class UCommonButtonStyle;
 class UUserWidget;
 class UTexture2D;
 
@@ -34,6 +35,17 @@ public:
 	virtual const TSoftObjectPtr<UPDInventoryPresentation>& GetInventoryPresentationOverride() const = 0;
 };
 
+UENUM(BlueprintType)
+enum class EPDInventoryChromeColor : uint8
+{
+	None,
+	StashPanel,
+	LoadoutPanel,
+	Slot,
+	Line,
+	Selection
+};
+
 /** 공통 WBP의 구조를 복제하지 않고 화면별로 바꿀 디자인 값이다. 지정한 속성만 재정의한다. */
 USTRUCT(BlueprintType)
 struct FPDInventoryWidgetAppearance
@@ -48,6 +60,10 @@ struct FPDInventoryWidgetAppearance
 	UPROPERTY(EditAnywhere, meta = (EditCondition = "bOverrideBrush")) FSlateBrush Brush;
 	UPROPERTY(EditAnywhere, meta = (InlineEditConditionToggle)) bool bOverrideBrushColor = false;
 	UPROPERTY(EditAnywhere, meta = (EditCondition = "bOverrideBrushColor")) FLinearColor BrushColor = FLinearColor::White;
+	/** Color roles change only the tint of the authored brush, including search field backgrounds. */
+	UPROPERTY(EditAnywhere) EPDInventoryChromeColor FillColorRole = EPDInventoryChromeColor::None;
+	UPROPERTY(EditAnywhere) EPDInventoryChromeColor OutlineColorRole = EPDInventoryChromeColor::None;
+	UPROPERTY(EditAnywhere) TSubclassOf<UCommonButtonStyle> ButtonStyle;
 };
 
 USTRUCT(BlueprintType)
@@ -96,17 +112,18 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Layout", meta = (ClampMin = "0")) float ItemGap = 0.f;
 	UPROPERTY(EditAnywhere, Category = "Layout", meta = (ClampMin = "0")) float EmptyCellGap = 1.f;
 	UPROPERTY(EditAnywhere, Category = "Layout", meta = (ClampMin = "0")) float SectionSpacing = 5.f;
+	UPROPERTY(EditAnywhere, Category = "Layout", meta = (ClampMin = "0")) float AccessorySectionSpacing = 16.f;
+	UPROPERTY(EditAnywhere, Category = "Layout", meta = (ClampMin = "0")) float StashScrollbarAllowance = 16.f;
+	UPROPERTY(EditAnywhere, Category = "Layout", meta = (ClampMin = "1")) int32 ArmorColumns = 2;
 	UPROPERTY(EditAnywhere, Category = "Layout") bool bFitStashColumnsToWidth = true;
 	UPROPERTY(EditAnywhere, Category = "Layout", meta = (ClampMin = "1")) int32 StashMinColumns = 4;
 	UPROPERTY(EditAnywhere, Category = "Layout", meta = (ClampMin = "1")) int32 StashMaxColumns = 14;
 
 	/** 기본 디자인과 별개로 선택·드롭 등의 상태 표현이 참조할 테마다. 비우면 화면 테마를 따른다. */
 	UPROPERTY(EditAnywhere, Category = "Style") TSoftObjectPtr<UPDUITheme> ThemeOverride;
-	UPROPERTY(EditAnywhere, Category = "Style") bool bCompactText = true;
 	UPROPERTY(EditAnywhere, Category = "Style") bool bTintTooltipNameByItemType = true;
 	UPROPERTY(EditAnywhere, Category = "Style") bool bShowItemOutlineStates = false;
 	/** Static hover frame is optional when the item WBP provides an exterior accent. */
-	UPROPERTY(EditAnywhere, Category = "Style", meta = (EditCondition = "bShowItemOutlineStates")) bool bShowItemHoverOutline = true;
 	UPROPERTY(EditAnywhere, Category = "Style") bool bUseHSVSelectionTint = true;
 	UPROPERTY(EditAnywhere, Category = "Style", meta = (ClampMin = "0", ClampMax = "1")) float SelectedTintBlend = .5f;
 	UPROPERTY(EditAnywhere, Category = "Style", meta = (ClampMin = "0", ClampMax = "1")) float HoverTintBlend = .14f;
@@ -119,9 +136,14 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Style", meta = (ClampMin = "0")) float ItemBaseOutlineWidth = 1.f;
 	UPROPERTY(EditAnywhere, Category = "Style", meta = (ClampMin = "0")) float ItemStateOutlineWidth = 2.f;
 	UPROPERTY(EditAnywhere, Category = "Style", meta = (ClampMin = "0", EditCondition = "bTintTooltipNameByItemType")) float TooltipNameTintBoost = 2.5f;
+	/** Lets reusable inventory WBPs apply the project chrome in this presentation. */
+	UPROPERTY(EditAnywhere, Category = "Style") bool bUseSharedAppearance = false;
+	/** Local chrome colors for existing custom presentations. */
+	UPROPERTY(EditAnywhere, Category = "Style") TMap<EPDInventoryChromeColor, FLinearColor> ChromeColors;
 	UPROPERTY(EditAnywhere, Category = "Style") TArray<FPDInventoryPartAppearance> Appearance;
 
 	float GetItemPaintSize(float Pitch) const { return FMath::Max(1.f, Pitch - ItemGap); }
 	float GetCellPaintSize(float Pitch) const { return FMath::Max(1.f, Pitch - EmptyCellGap); }
+	FLinearColor GetSelectionOutlineColor(const FLinearColor& Fallback) const;
 	void ApplyAppearance(UUserWidget& Widget) const;
 };

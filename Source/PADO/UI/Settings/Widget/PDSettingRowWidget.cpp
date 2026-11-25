@@ -3,22 +3,21 @@
 #include "UI/Settings/Widget/PDSettingRowWidget.h"
 
 #include "CommonTextBlock.h"
-#include "UI/Common/PDUITheme.h"
 #include "UI/Settings/ViewModel/PDSettingItemViewModel.h"
 #include "UI/Settings/Widget/PDSettingRowFrameWidget.h"
-
-void UPDSettingRowWidget::NativePreConstruct()
-{
-	if (bApplyUITheme) UPDUITheme::Apply(this);
-	Super::NativePreConstruct();
-}
 
 void UPDSettingRowWidget::NativeOnMouseEnter(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
 {
 	Super::NativeOnMouseEnter(InGeometry, InMouseEvent);
 	bRowHovered = true;
-	if (Item) OnInspected.Broadcast(Item);
 	RefreshHighlight();
+}
+
+void UPDSettingRowWidget::NativeDestruct()
+{
+	bRowHovered = bRowFocused = false;
+	RefreshHighlight();
+	Super::NativeDestruct();
 }
 
 void UPDSettingRowWidget::NativeOnMouseLeave(const FPointerEvent& InMouseEvent)
@@ -32,7 +31,6 @@ void UPDSettingRowWidget::NativeOnAddedToFocusPath(const FFocusEvent& InFocusEve
 {
 	Super::NativeOnAddedToFocusPath(InFocusEvent);
 	bRowFocused = !bAccentNavigationFocusOnly || InFocusEvent.GetCause() == EFocusCause::Navigation;
-	if (Item) OnInspected.Broadcast(Item);
 	RefreshHighlight();
 }
 
@@ -45,7 +43,7 @@ void UPDSettingRowWidget::NativeOnRemovedFromFocusPath(const FFocusEvent& InFocu
 
 void UPDSettingRowWidget::RefreshHighlight()
 {
-	if (Frame_Row) Frame_Row->SetHighlighted(GetIsEnabled() && (bRowHovered || bRowFocused));
+	if (Frame_Row) Frame_Row->SetHighlighted(GetIsEnabled() && (bRowHovered || bRowFocused), bRowFocused);
 }
 
 void UPDSettingRowWidget::SetItem(UPDSettingItemViewModel* InItem)
@@ -76,8 +74,7 @@ void UPDSettingRowWidget::RefreshFromItem()
 	}
 
 	SetIsEnabled(Item->IsEditable());
-	// The contextual panel already owns editable-row explanations.
-	SetToolTipText(Item->IsEditable() ? FText::GetEmpty() : Item->GetDisabledReason());
+	SetToolTipText(Item->IsEditable() ? Item->GetDescription() : Item->GetDisabledReason());
 	RefreshHighlight();
 }
 

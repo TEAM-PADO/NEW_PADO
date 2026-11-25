@@ -4,6 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "Engine/DeveloperSettings.h"
+#include "GameplayTagContainer.h"
 #include "PDHUDSettings.generated.h"
 
 class UPDPerformanceOverlayWidget;
@@ -22,4 +23,8 @@ public:
 	/** 성능 정보가 다른 UI 위에 보이도록 주는 화면 순서다. */
 	UPROPERTY(Config, EditAnywhere, Category = "Performance Info")
 	int32 PerformanceOverlayZOrder = 1000;
+
+	/** 퍼짐 반경을 원으로 표시하는 무기다. 나머지 무기는 기존 네 줄을 쓴다. */
+	UPROPERTY(Config, EditAnywhere, Category = "Reticle", meta = (Categories = "Item.Id.Weapon"))
+	TArray<FGameplayTag> CircularReticleWeapons;
 };

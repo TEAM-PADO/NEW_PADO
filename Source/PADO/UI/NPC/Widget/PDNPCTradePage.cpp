@@ -12,6 +12,8 @@
 #include "UI/NPC/Widget/PDTradeItemButton.h"
 #include "UI/NPC/Widget/PDTradeInventoryPanel.h"
 #include "UI/Common/PDButtonBase.h"
+#include "UI/Common/PDQuantityRules.h"
+#include "UI/Common/PDUITheme.h"
 #include "CommonTextBlock.h"
 #include "Components/HorizontalBox.h"
 #include "Components/Image.h"
@@ -22,6 +24,7 @@
 #include "Components/VerticalBox.h"
 #include "Components/WidgetSwitcher.h"
 #include "Engine/Texture2D.h"
+#include "Widgets/SWidget.h"
 
 namespace PDNPCTrade
 {
@@ -47,6 +50,12 @@ namespace
 
 	/** 구매 목록 탭 순서다(UI 문서 §5). */
 	const EPDShopTab ShopTabs[] = {EPDShopTab::Other, EPDShopTab::Weapon, EPDShopTab::Ammo, EPDShopTab::Gear, EPDShopTab::Consumable};
+
+	FName ShopFilterName(const EPDShopTab Tab)
+	{
+		const FString Suffix = Tab == EPDShopTab::Other ? TEXT("All") : StaticEnum<EPDShopTab>()->GetNameStringByValue(static_cast<int64>(Tab));
+		return FName(*(TEXT("ShopFilter_") + Suffix));
+	}
 
 	const TCHAR* ShopTabKey(const EPDShopTab Tab)
 	{
@@ -104,22 +113,27 @@ bool UPDNPCTradePage::BindLayout(bool bBind)
 	NPC_SELF(UImage, SelectedImage);
 	NPC_SELF(UPDButtonBase, BuyTab); NPC_SELF(UPDButtonBase, SellTab);
 	NPC_SELF(UPDButtonBase, MinusButton); NPC_SELF(UPDButtonBase, PlusButton);
+	if (ConfirmButton)
+	{
+		UpdatePurchaseButtonStyle(true);
+	}
 	NPC_SELF(UPDButtonBase, ConfirmButton); NPC_SELF(UPDButtonBase, ResetButton);
 #undef NPC_SELF
 #undef NPC_BIND
 	if (!ensureMsgf(TradeSwitcher && InventoryHost && SelectedName, TEXT("NPC layout is missing required trade controls."))) return false;
+	if (UUserWidget* Layout = PDNPCDesigner::GetLayout(&Screen())) Screen().PurchaseAppearance.Apply(*Layout);
+	UpdatePurchaseButtonStyle(Screen().ViewModel && Screen().ViewModel->Mode == EPDTradeMode::Sell);
 	if (bBind)
 	{
 		ShopTabButtons.Reset();
-		for (EPDShopTab Tab : {EPDShopTab::Other, EPDShopTab::Weapon, EPDShopTab::Ammo, EPDShopTab::Gear, EPDShopTab::Consumable})
+		for (const EPDShopTab Tab : ShopTabs)
 		{
-			const FString Suffix = Tab == EPDShopTab::Other ? TEXT("All") : StaticEnum<EPDShopTab>()->GetNameStringByValue(static_cast<int64>(Tab));
-			auto* Button = Cast<UPDButtonBase>(PDNPCDesigner::FindWidget(&Screen(), FName(*(TEXT("ShopFilter_") + Suffix))));
+			auto* Button = Cast<UPDButtonBase>(PDNPCDesigner::FindWidget(&Screen(), ShopFilterName(Tab)));
 			if (Button) Button->OnClicked().AddWeakLambda(this, [this, Tab] { ShowShopTab(Tab); });
 			ShopTabButtons.Add(Button);
 		}
-		BuyTab->OnClicked().AddWeakLambda(this, [this] { DismissOfferPreview(); bShowInventoryInBuy = false; if (Screen().ViewModel) Screen().ViewModel->SetMode(EPDTradeMode::Buy); });
-		SellTab->OnClicked().AddWeakLambda(this, [this] { DismissOfferPreview(); if (Screen().ViewModel) Screen().ViewModel->SetMode(EPDTradeMode::Sell); });
+		if (BuyTab) BuyTab->OnClicked().AddWeakLambda(this, [this] { DismissOfferPreview(); bShowInventoryInBuy = false; if (Screen().ViewModel) Screen().ViewModel->SetMode(EPDTradeMode::Buy); });
+		if (SellTab) SellTab->OnClicked().AddWeakLambda(this, [this] { DismissOfferPreview(); if (Screen().ViewModel) Screen().ViewModel->SetMode(EPDTradeMode::Sell); });
 		if (auto* Toggle = Cast<UPDButtonBase>(PDNPCDesigner::FindWidget(&Screen(), TEXT("TradeInventoryToggle"))))
 			Toggle->OnClicked().AddWeakLambda(this, [this] { if (Screen().IsBusy()) return; DismissOfferPreview(); bShowInventoryInBuy = !bShowInventoryInBuy; Screen().Render(); });
 		for (const auto& Action : {TPair<const TCHAR*, int32>(TEXT("ContextMinus"), -1), TPair<const TCHAR*, int32>(TEXT("ContextPlus"), 1)})
@@ -142,6 +156,17 @@ bool UPDNPCTradePage::BindLayout(bool bBind)
 		}
 	}
 	return true;
+}
+
+void UPDNPCTradePage::UpdatePurchaseButtonStyle(bool bSelling)
+{
+	if (!ConfirmButton) return;
+	const auto PurchaseButtonStyle = bSelling ? TSubclassOf<UCommonButtonStyle>()
+		: FPDUIChromeBindings::ResolveButton(*ConfirmButton, Screen().PurchaseConfirmStyle);
+	const bool bUsePurchaseStyle = PurchaseButtonStyle != nullptr;
+	if (bUsingPurchaseButtonStyle == bUsePurchaseStyle) return;
+	ConfirmButton->SetPresentationStyle(PurchaseButtonStyle);
+	bUsingPurchaseButtonStyle = bUsePurchaseStyle;
 }
 
 void UPDNPCTradePage::SetInventoryWidget(UUserWidget* Widget)
@@ -224,16 +249,108 @@ void UPDNPCTradePage::BuildInventoryFallback()
 	}
 }
 
+void UPDNPCTradePage::ReleaseOfferTileSlateResources()
+{
+	DetachedOfferSlate.Reset();
+}
+
+void UPDNPCTradePage::ResetOfferTiles()
+{
+	if (OfferGrid) OfferGrid->ClearChildren();
+	ReleaseOfferTileSlateResources();
+	OfferTiles.Reset();
+	RenderedOfferIndices.Reset();
+	PreviewOfferTile.Reset();
+	RenderedSnapshotRevision = -1;
+}
+
+void UPDNPCTradePage::ReconcileOfferTiles(const FPDTradeSnapshot& Snapshot, bool bHasTabs)
+{
+	if (RenderedShopId != Snapshot.ShopId) ResetOfferTiles();
+	if (RenderedSnapshotRevision != Snapshot.Revision)
+	{
+		TSet<FName> CurrentIds;
+		CurrentIds.Reserve(Snapshot.Offers.Num());
+		for (const auto& Offer : Snapshot.Offers) CurrentIds.Add(Offer.EntryId);
+		for (auto It = OfferTiles.CreateIterator(); It; ++It)
+		{
+			if (CurrentIds.Contains(It.Key())) continue;
+			It.Value()->RemoveFromParent();
+			DetachedOfferSlate.Remove(It.Value().Get());
+			It.RemoveCurrent();
+		}
+	}
+
+	RenderedOfferIndices.Reset();
+	PreviewOfferTile.Reset();
+	TArray<UPDTradeItemButton*, TInlineAllocator<32>> VisibleTiles;
+	const auto TileClass = Screen().TradeItemClass;
+	for (int32 Index = 0; Index < Snapshot.Offers.Num(); ++Index)
+	{
+		const auto& Offer = Snapshot.Offers[Index];
+		if (!TileClass || (bHasTabs && ActiveShopTab != EPDShopTab::Other && Offer.ShopTab != ActiveShopTab)) continue;
+		auto* Tile = OfferTiles.FindRef(Offer.EntryId).Get();
+		if (!Tile)
+		{
+			Tile = CreateWidget<UPDTradeItemButton>(&Screen(), TileClass);
+			if (!Tile) continue;
+			OfferTiles.Add(Offer.EntryId, Tile);
+			const TWeakObjectPtr<UPDTradeItemButton> WeakTile(Tile);
+			Tile->OnHovered().AddWeakLambda(this, [this, Id = Offer.EntryId, WeakTile] { PreviewOffer(Id, WeakTile.Get()); });
+			Tile->OnFocusReceived().AddWeakLambda(this, [this, Id = Offer.EntryId, WeakTile] { PreviewOffer(Id, WeakTile.Get(), true); });
+			Tile->OnClicked().AddWeakLambda(this, [this, Id = Offer.EntryId, WeakTile] { PinOffer(Id, WeakTile.Get()); });
+		}
+		Tile->SetCatalogOffer(Offer);
+		if (PreviewOfferId == Offer.EntryId) PreviewOfferTile = Tile;
+		VisibleTiles.Add(Tile);
+		RenderedOfferIndices.Add(Index);
+	}
+
+	// Keep the longest prefix already in grid order. Retained Slate trees avoid rebuilding detached tiles.
+	int32 Kept = 0;
+	for (UWidget* Child : OfferGrid->GetAllChildren())
+	{
+		if (VisibleTiles.IsValidIndex(Kept) && Child == VisibleTiles[Kept])
+		{
+			++Kept;
+			continue;
+		}
+		if (auto* Tile = Cast<UPDTradeItemButton>(Child))
+		{
+			if (const auto Slate = Tile->GetCachedWidget()) DetachedOfferSlate.Add(Tile, Slate);
+		}
+		OfferGrid->RemoveChild(Child);
+	}
+
+	const int32 Columns = FMath::Max(Screen().OfferColumns, 1);
+	const bool bAlignLeft = PDNPCDesigner::FindWidget(&Screen(), TEXT("StationResponsiveLayout")) != nullptr;
+	for (int32 Index = 0; Index < VisibleTiles.Num(); ++Index)
+	{
+		auto* Tile = VisibleTiles[Index];
+		const int32 Row = Index / Columns;
+		const int32 Column = Index % Columns;
+		if (Index < Kept)
+		{
+			auto* Slot = CastChecked<UUniformGridSlot>(Tile->Slot);
+			if (Slot->GetRow() != Row) Slot->SetRow(Row);
+			if (Slot->GetColumn() != Column) Slot->SetColumn(Column);
+		}
+		else
+		{
+			auto* Slot = OfferGrid->AddChildToUniformGrid(Tile, Row, Column);
+			if (Slot && bAlignLeft) Slot->SetHorizontalAlignment(HAlign_Left);
+			if (Slot) DetachedOfferSlate.Remove(Tile);
+		}
+	}
+}
+
 void UPDNPCTradePage::BuildItemLists()
 {
 	UPDTradeViewModel* Model = Screen().ViewModel;
 	if (!OfferGrid) return;
 	if (!Model || !Model->bSnapshotKnown)
 	{
-		OfferGrid->ClearChildren();
-		RenderedOfferIndices.Reset();
-		PreviewOfferTile.Reset();
-		RenderedSnapshotRevision = -1;
+		ResetOfferTiles();
 		BuildInventoryFallback();
 	}
 	else if (RenderedSnapshotRevision != Model->Snapshot.Revision || RenderedShopId != Model->Snapshot.ShopId || RenderedMode != Model->Mode
@@ -247,27 +364,7 @@ void UPDNPCTradePage::BuildItemLists()
 			// 상점을 처음 열 때 고른 탭이 비어 있으면 품목이 있는 첫 탭을 연다. 직접 고른 빈 탭은 그대로 둔다.
 			for (const EPDShopTab Tab : ShopTabs) if (HasTab(Tab)) { ActiveShopTab = Tab; break; }
 		}
-		OfferGrid->ClearChildren();
-		RenderedOfferIndices.Reset();
-		PreviewOfferTile.Reset();
-		for (int32 OfferIndex = 0; OfferIndex < Offers.Num(); ++OfferIndex)
-		{
-			const FPDTradeItem& Offer = Offers[OfferIndex];
-			if (bTabs && ActiveShopTab != EPDShopTab::Other && Offer.ShopTab != ActiveShopTab) continue;
-			if (!Screen().TradeItemClass) continue;
-			auto* Tile = CreateWidget<UPDTradeItemButton>(&Screen(), Screen().TradeItemClass);
-			Tile->SetEntry(Offer, Offer.AvailableQuantity);
-			Tile->SetMinimalOffer();
-			const TWeakObjectPtr<UPDTradeItemButton> WeakTile(Tile);
-			Tile->OnHovered().AddWeakLambda(this, [this, Id = Offer.EntryId, WeakTile] { PreviewOffer(Id, WeakTile.Get()); });
-			Tile->OnFocusReceived().AddWeakLambda(this, [this, Id = Offer.EntryId, WeakTile] { PreviewOffer(Id, WeakTile.Get(), true); });
-			Tile->OnClicked().AddWeakLambda(this, [this, Id = Offer.EntryId, WeakTile] { PinOffer(Id, WeakTile.Get()); });
-			if (PreviewOfferId == Offer.EntryId) PreviewOfferTile = Tile;
-			const int32 Index = RenderedOfferIndices.Add(OfferIndex);
-			auto* Slot = OfferGrid->AddChildToUniformGrid(Tile, Index / FMath::Max(Screen().OfferColumns, 1), Index % FMath::Max(Screen().OfferColumns, 1));
-			if (Slot && PDNPCDesigner::FindWidget(&Screen(), TEXT("StationResponsiveLayout")))
-				Slot->SetHorizontalAlignment(HAlign_Left);
-		}
+		ReconcileOfferTiles(Model->Snapshot, bTabs);
 		RenderedSnapshotRevision = Model->Snapshot.Revision;
 		RenderedShopId = Model->Snapshot.ShopId;
 		RenderedMode = Model->Mode;
@@ -288,15 +385,17 @@ void UPDNPCTradePage::BuildItemLists()
 	}
 	if (ShopTabRow) ShopTabRow->SetVisibility(bShopTabs ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 	if (ShopEmptyText) ShopEmptyText->SetVisibility(bShopTabs && RenderedOfferIndices.IsEmpty() ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	const bool bStationCatalog = PDNPCDesigner::FindWidget(&Screen(), TEXT("StationCatalogLayout")) != nullptr;
+	const bool bOffersEnabled = Model && !Screen().IsBusy()
+		&& (PDNPCDesigner::FindWidget(&Screen(), TEXT("TradeCombinedBody")) || Model->Mode == EPDTradeMode::Buy);
 	for (int32 Index = 0; Index < OfferGrid->GetChildrenCount(); ++Index)
 	{
 		auto* Tile = Cast<UPDTradeItemButton>(OfferGrid->GetChildAt(Index));
 		const int32 OfferIndex = RenderedOfferIndices.IsValidIndex(Index) ? RenderedOfferIndices[Index] : INDEX_NONE;
 		if (!Tile || !Model || !Model->Snapshot.Offers.IsValidIndex(OfferIndex)) continue;
 		const auto& Offer = Model->Snapshot.Offers[OfferIndex];
-		const bool bStationCatalog = PDNPCDesigner::FindWidget(&Screen(), TEXT("StationCatalogLayout")) != nullptr;
 		Tile->SetIsSelected(bStationCatalog ? Offer.EntryId == Model->SelectedOfferId : bOfferPinned && Offer.EntryId == PreviewOfferId, false);
-		Tile->SetIsEnabled(!Screen().IsBusy() && (PDNPCDesigner::FindWidget(&Screen(), TEXT("TradeCombinedBody")) || Model->Mode == EPDTradeMode::Buy));
+		Tile->SetIsEnabled(bOffersEnabled);
 	}
 	if (Model && !Model->SellLines.ContainsByPredicate([this](const auto& Line) { return Line.EntryId == SelectedSaleId; }))
 	{
@@ -449,14 +548,15 @@ void UPDNPCTradePage::ChangeQuantity(int32 Delta)
 	if (!Model || Screen().IsBusy()) return;
 	if (Model->Mode == EPDTradeMode::Buy)
 	{
-		if (Delta > 0 && Model->BuyQuantity >= Model->GetMaxBuyQuantity()) return;
-		Model->SetBuyQuantity(Model->BuyQuantity + Delta);
+		const FPDQuantityRange Range(Model->GetMaxBuyQuantity());
+		if (Range.IsAvailable()) Model->SetBuyQuantity(Range.Step(Model->BuyQuantity, Delta));
 	}
 	else if (const auto* Line = Model->SellLines.FindByPredicate([this](const auto& Entry) { return Entry.EntryId == SelectedSaleId; }))
 	{
 		const auto* Stack = Model->FindStack(SelectedSaleId);
-		if (!Stack || (Delta > 0 && Line->Quantity >= Stack->AvailableQuantity)) return;
-		Model->SetSellQuantity(SelectedSaleId, Line->Quantity + Delta);
+		if (!Stack) return;
+		const FPDQuantityRange Range(Stack->AvailableQuantity);
+		if (Range.IsAvailable()) Model->SetSellQuantity(SelectedSaleId, Range.Step(Line->Quantity, Delta));
 	}
 }
 
@@ -624,11 +724,18 @@ void UPDNPCTradePage::Refresh()
 		if (auto* Category = Cast<UCommonTextBlock>(PDNPCDesigner::FindWidget(&Screen(), TEXT("TradeCategoryText")))) Category->SetText(Item ? Item->Category : FText::GetEmpty());
 		if (auto* Reason = Cast<UCommonTextBlock>(PDNPCDesigner::FindWidget(&Screen(), TEXT("TradeActionReason"))))
 		{
+			const bool bInsufficientCredits = !Screen().IsServiceLocked() && !bBusy && Item && !Item->bLocked && !Item->bAffordable && !bSell;
 			const FText Message = Screen().IsServiceLocked() ? UPDServiceViewModel::Text(TEXT("Reject.ReadyLocked"))
-				: bBusy ? UPDServiceViewModel::Text(TEXT("Status.Pending")) : Item && Item->bLocked ? Item->UnavailableReason
-				: Item && !Item->bAffordable && !bSell ? UPDServiceViewModel::Text(TEXT("Reject.NotEnoughMoney")) : FText::GetEmpty();
+				: bBusy ? UPDServiceViewModel::Text(TEXT("Status.Pending"))
+				: bInsufficientCredits ? UPDServiceViewModel::Text(TEXT("Reject.NotEnoughMoney")) : FText::GetEmpty();
 			Reason->SetText(Message);
 			Reason->SetVisibility(Message.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+			if (auto* Mark = Cast<UCommonTextBlock>(PDNPCDesigner::FindWidget(&Screen(), TEXT("TradeActionReasonBandMark"))))
+			{
+				const FLinearColor Ink = bInsufficientCredits ? UPDUITheme::Resolve(Mark)->Negative
+					: FPDUIChromeBindings::ResolveColor(EPDUIChromeColor::SecondaryText, FLinearColor::White, Mark);
+				Mark->SetColorAndOpacity(FSlateColor(Ink));
+			}
 			if (UWidget* Band = PDNPCDesigner::FindWidget(&Screen(), TEXT("TradeActionReasonBand")))
 				Band->SetVisibility(Message.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 		}
@@ -665,7 +772,8 @@ void UPDNPCTradePage::Refresh()
 			IconHost->SetVisibility(Texture && Screen().bShowLargeDetailIcon ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 		if (Texture)
 		{
-			PDItemPresentation::SetItemIcon(*SelectedImage, Texture);
+			if (bStationCatalog) SelectedImage->SetBrushFromTexture(Texture, true);
+			else PDItemPresentation::SetItemIcon(*SelectedImage, Texture);
 			SelectedImage->SetVisibility(ESlateVisibility::HitTestInvisible);
 		}
 		else SelectedImage->SetVisibility(ESlateVisibility::Hidden);
@@ -678,8 +786,13 @@ void UPDNPCTradePage::Refresh()
 		Quantity = Line ? Line->Quantity : 0;
 		MaxQuantity = Item ? Item->AvailableQuantity : 0;
 	}
-	QuantityLabel->SetText(TradeText(bSell ? TEXT("Quantity.Sell") : TEXT("Quantity.Buy")));
+	QuantityLabel->SetText(!bSell && Item && Item->UnitsPerPurchase>1 ? UPDTradeViewModel::DescribeQuantity(Item,Quantity) : TradeText(bSell ? TEXT("Quantity.Sell") : TEXT("Quantity.Buy")));
 	QuantityText->SetText(FText::AsNumber(Quantity));
+	const auto QuantityVisibility = FPDQuantityRange(MaxQuantity).HasChoice() ? ESlateVisibility::Visible : ESlateVisibility::Collapsed;
+	QuantityLabel->SetVisibility(QuantityVisibility);
+	QuantityText->SetVisibility(QuantityVisibility);
+	if (MinusButton) MinusButton->SetVisibility(QuantityVisibility);
+	if (PlusButton) PlusButton->SetVisibility(QuantityVisibility);
 	int64 Total = 0;
 	// 미리보기(거래 연결 전)는 가격·크레딧이 없다. 0으로 보이지 않게 "확인 필요"로 둔다.
 	const bool bPricesKnown = Model && Model->bSnapshotKnown && !Model->Snapshot.bPreviewOnly;
@@ -689,8 +802,9 @@ void UPDNPCTradePage::Refresh()
 	if (PlusButton) PlusButton->SetIsEnabled(!bBusy && Quantity < MaxQuantity);
 	if (ConfirmButton)
 	{
+		UpdatePurchaseButtonStyle(bSell);
 		ConfirmButton->SetButtonText(TradeText(bSell ? TEXT("Button.SellConfirm") : TEXT("Button.BuyConfirm")));
-		if (bCombined && bHasTotal) ConfirmButton->SetButtonText(FText::Format(bSell ? NSLOCTEXT("PADO.NPC", "DirectSellConfirm", "{0}개 판매 · ◇ {1}") : NSLOCTEXT("PADO.NPC", "DirectBuyConfirm", "{0}개 구매 · ◇ {1}"), FText::AsNumber(Quantity), FText::AsNumber(Total)));
+		if (bCombined && !bStationCatalog && bHasTotal) ConfirmButton->SetButtonText(FText::Format(bSell ? NSLOCTEXT("PADO.NPC", "DirectSellUnit", "{0} 판매 · ◇ {1}") : NSLOCTEXT("PADO.NPC", "DirectBuyUnit", "{0} 구매 · ◇ {1}"), UPDTradeViewModel::DescribeCount(bSell ? nullptr : Item, Quantity), FText::AsNumber(Total)));
 		ConfirmButton->SetIsEnabled(Model && Model->CanConfirm());
 	}
 	if (ResetButton) ResetButton->SetIsEnabled(!bBusy);
