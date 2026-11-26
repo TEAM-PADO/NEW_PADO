@@ -547,6 +547,10 @@ void UPDOctoAttackComponent::PresentCharge(const float ElapsedSeconds)
 			ChargeWindupFXComponent = PDOctoFX::SpawnAttached(Config.ChargeWindupFX.System, Mesh,
 				Mesh->DoesSocketExist(Config.ChargeWindupFXSocket) ? Config.ChargeWindupFXSocket : NAME_None, Config.ChargeWindupFX.Scale);
 		}
+		if (const APDOcto* Octo = GetOcto(); Octo && ElapsedSeconds < PDOctoChargeRules::LateFXSeconds)
+		{
+			PlayOctoSounds(Config.ChargeWindupSounds, Octo->GetActorLocation(), Octo->GetRootComponent());
+		}
 		return;
 	case EPDOctoAttackPhase::Execute:
 	{
@@ -570,6 +574,7 @@ void UPDOctoAttackComponent::PresentCharge(const float ElapsedSeconds)
 			PDOctoFX::SpawnAtLocation(this, Config.ChargeStartFX.System, FindFXGround(Octo->GetActorLocation()),
 				FRotator(0.0f, GetStrikeDirection().Rotation().Yaw, 0.0f), Config.ChargeStartFX.Scale);
 			PDOctoFX::PlayCameraShake(this, Config.ChargeStartShake, Octo->GetActorLocation());
+			PlayOctoSounds(Config.ChargeStartSounds, Octo->GetActorLocation(), Octo->GetRootComponent());
 		}
 		// 달리는 진동: 일정 간격으로 옥토 위치 기준 흔들림(가까이 지나갈수록 세다).
 		if (Config.ChargeRunShake.Shake && GetWorld()->GetNetMode() != NM_DedicatedServer)
@@ -577,7 +582,7 @@ void UPDOctoAttackComponent::PresentCharge(const float ElapsedSeconds)
 			const float Interval = FMath::Max(Config.ChargeRunShakeIntervalSeconds, 0.05f);
 			GetWorld()->GetTimerManager().SetTimer(ChargeRunShakeTimer, this, &ThisClass::PlayChargeRunShake, Interval, true, Interval);
 		}
-		if (Config.ChargeFootstepFX.System && GetWorld()->GetNetMode() != NM_DedicatedServer)
+		if ((Config.ChargeFootstepFX.System || !Config.ChargeFootstepSounds.IsEmpty()) && GetWorld()->GetNetMode() != NM_DedicatedServer)
 		{
 			ChargeFootstepIndex = 0;
 			GetWorld()->GetTimerManager().SetTimer(ChargeFootstepTimer, this, &ThisClass::SpawnChargeFootstep,
@@ -600,6 +605,7 @@ void UPDOctoAttackComponent::PresentCharge(const float ElapsedSeconds)
 		if (State.ChargeEnd == EPDOctoChargeEnd::Wall && Octo && ElapsedSeconds < PDOctoChargeRules::LateFXSeconds)
 		{
 			PDOctoFX::PlayCameraShake(this, Config.ChargeWallShake, Octo->GetActorLocation());
+			PlayOctoSounds(Config.ChargeWallSounds, Octo->GetActorLocation());
 		}
 		PlayClips(State.ChargeEnd == EPDOctoChargeEnd::Wall ? EClipSet::ChargeWall : EClipSet::ChargeStop, ElapsedSeconds, 1.0f);
 		return;
@@ -651,8 +657,10 @@ void UPDOctoAttackComponent::SpawnChargeFootstep()
 		if (Mesh->DoesSocketExist(Bone)) Point = Mesh->GetSocketLocation(Bone);
 	}
 	++ChargeFootstepIndex;
-	PDOctoFX::SpawnAtLocation(this, Config.ChargeFootstepFX.System, FindFXGround(Point),
+	const FVector Ground = FindFXGround(Point);
+	PDOctoFX::SpawnAtLocation(this, Config.ChargeFootstepFX.System, Ground,
 		FRotator(0.0f, GetStrikeDirection().Rotation().Yaw, 0.0f), Config.ChargeFootstepFX.Scale);
+	PlayOctoSounds(Config.ChargeFootstepSounds, Ground);
 }
 
 // ---------------------------------------------------------------------------

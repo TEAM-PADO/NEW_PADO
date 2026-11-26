@@ -337,6 +337,10 @@ void UPDOctoAttackComponent::PresentLeap(const float ElapsedSeconds)
 			GetWorld()->GetTimerManager().SetTimer(LeapWindupFXTimer, FTimerDelegate::CreateUObject(this, &ThisClass::SpawnLeapWindupFX,
 				State.AttackId), FMath::Max(WindupFXDelay, 0.001f), false);
 		}
+		if (const APDOcto* Octo = GetOcto(); Octo && ElapsedSeconds < PDOctoLeapRules::LateFXSeconds)
+		{
+			PlayOctoSounds(Config.LeapWindupSounds, Octo->GetActorLocation(), Octo->GetRootComponent());
+		}
 		return;
 	}
 	case EPDOctoAttackPhase::Execute:
@@ -360,6 +364,7 @@ void UPDOctoAttackComponent::PresentLeap(const float ElapsedSeconds)
 			{
 				PDOctoFX::SpawnAtLocation(this, Config.LeapTakeoffFX.System, FindFXGround(Octo->GetActorLocation()),
 					FRotator(0.0f, GetStrikeDirection().Rotation().Yaw, 0.0f), Config.LeapTakeoffFX.Scale);
+				PlayOctoSounds(Config.LeapTakeoffSounds, Octo->GetActorLocation());
 			}
 			// 내려찍기 FX: 비행 중 정한 시점에 몸에 붙여 띄운다(이미 지났으면 띄우지 않는다).
 			const float SlamDelay = Config.LeapSlamFXTimeRatio * FlightSeconds - ElapsedSeconds;
@@ -383,6 +388,7 @@ void UPDOctoAttackComponent::PresentLeap(const float ElapsedSeconds)
 		if (State.LeapEnd == EPDOctoLeapEnd::Landed && Octo && ElapsedSeconds < PDOctoLeapRules::LateFXSeconds)
 		{
 			PDOctoFX::PlayCameraShake(this, Config.LeapLandShake, Octo->GetActorLocation());
+			PlayOctoSounds(Config.LeapLandSounds, Octo->GetActorLocation());
 		}
 		PlayClips(State.LeapEnd == EPDOctoLeapEnd::Landed ? EClipSet::LeapLand : EClipSet::LeapFail, ElapsedSeconds, 1.0f);
 		return;

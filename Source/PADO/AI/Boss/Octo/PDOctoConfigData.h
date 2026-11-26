@@ -13,6 +13,8 @@
 class UAnimSequenceBase;
 class UFXSystemAsset;
 class APDOctoRock;
+class USoundAttenuation;
+class USoundClass;
 
 UCLASS(BlueprintType)
 class PADO_API UPDOctoConfigData : public UDataAsset
@@ -635,6 +637,65 @@ public:
 	TObjectPtr<UFXSystemAsset> Phase2LeapLandFX;
 	UPROPERTY(EditDefaultsOnly, Category="Phase|FX")
 	TObjectPtr<UFXSystemAsset> Phase2LeapSlamFX;
+
+	// ---- 효과음(연출 전용, 데디케이티드 서버 제외). 순간마다 여러 소리를 겹쳐 재생한다(목소리 + 효과음 등). ----
+	/** 모든 옥토 소리에 적용하는 3D 감쇠(거리에 따라 줄어듦). 비우면 소리 에셋 설정을 쓴다. */
+	UPROPERTY(EditDefaultsOnly, Category="Sound")
+	TObjectPtr<USoundAttenuation> SoundAttenuation;
+	/** 모든 옥토 소리에 적용하는 사운드 클래스(플레이어 효과음 볼륨 설정). 비우면 소리 에셋 설정을 쓴다. */
+	UPROPERTY(EditDefaultsOnly, Category="Sound")
+	TObjectPtr<USoundClass> SoundClass;
+	/** 근접 1·2타 휘두르는 순간(타격 판정 순간). */
+	UPROPERTY(EditDefaultsOnly, Category="Sound|Melee")
+	TArray<FPDOctoSound> MeleeSwingSounds;
+	/** 근접 3타 내려찍기 판정 순간(마무리 원 중심). */
+	UPROPERTY(EditDefaultsOnly, Category="Sound|Melee")
+	TArray<FPDOctoSound> MeleeFinisherSounds;
+	/** 돌진 전조 시작. */
+	UPROPERTY(EditDefaultsOnly, Category="Sound|Charge")
+	TArray<FPDOctoSound> ChargeWindupSounds;
+	/** 돌진 출발 순간(몸에 붙어 따라간다. 거친 숨소리 등). */
+	UPROPERTY(EditDefaultsOnly, Category="Sound|Charge")
+	TArray<FPDOctoSound> ChargeStartSounds;
+	/** 돌진 발자국 FX마다(ChargeFootstepIntervalSeconds 간격). */
+	UPROPERTY(EditDefaultsOnly, Category="Sound|Charge")
+	TArray<FPDOctoSound> ChargeFootstepSounds;
+	/** 돌진 벽 충돌 순간. */
+	UPROPERTY(EditDefaultsOnly, Category="Sound|Charge")
+	TArray<FPDOctoSound> ChargeWallSounds;
+	/** 도약 전조 시작. */
+	UPROPERTY(EditDefaultsOnly, Category="Sound|Leap")
+	TArray<FPDOctoSound> LeapWindupSounds;
+	/** 도약 이륙 순간. */
+	UPROPERTY(EditDefaultsOnly, Category="Sound|Leap")
+	TArray<FPDOctoSound> LeapTakeoffSounds;
+	/** 도약 착지 성공 순간. */
+	UPROPERTY(EditDefaultsOnly, Category="Sound|Leap")
+	TArray<FPDOctoSound> LeapLandSounds;
+	/** 투척 바닥 내려찍는 순간. */
+	UPROPERTY(EditDefaultsOnly, Category="Sound|Throw")
+	TArray<FPDOctoSound> ThrowSlamSounds;
+	/** 돌마다 솟기 시작할 때(돌 위치). */
+	UPROPERTY(EditDefaultsOnly, Category="Sound|Throw")
+	TArray<FPDOctoSound> RockRiseSounds;
+	/** 돌이 솟는 동안 옥토가 포효하는 순간(몸을 따라감). 솟음 단계 시작 후 ThrowRoarSoundSeconds에 낸다. */
+	UPROPERTY(EditDefaultsOnly, Category="Sound|Throw")
+	TArray<FPDOctoSound> ThrowRoarSounds;
+	/** 포효 소리 시각(솟음 단계 시작 후). 솟음 동작의 입이 벌어지는 순간에 맞춘다. */
+	UPROPERTY(EditDefaultsOnly, Category="Sound|Throw", meta=(ClampMin="0.0", Units="s"))
+	float ThrowRoarSoundSeconds = 0.97f;
+	/** 손이 돌을 잡는 순간(손 아래). */
+	UPROPERTY(EditDefaultsOnly, Category="Sound|Throw")
+	TArray<FPDOctoSound> RockGrabSounds;
+	/** 던지는 순간(돌 위치). */
+	UPROPERTY(EditDefaultsOnly, Category="Sound|Throw")
+	TArray<FPDOctoSound> RockThrowSounds;
+	/** 돌이 꽂히는 순간(꽂힌 지점). */
+	UPROPERTY(EditDefaultsOnly, Category="Sound|Throw")
+	TArray<FPDOctoSound> RockImpactSounds;
+	/** 2페이즈 변신 시작 순간. */
+	UPROPERTY(EditDefaultsOnly, Category="Sound|Phase")
+	TArray<FPDOctoSound> TransformSounds;
 
 	/** Base를 복제해 2페이즈 배율(실행 속도·패턴별 범위/피해·시야 높이)을 적용한 설정을 만든다. 2페이즈 동안 옥토가 이 설정을 쓴다. */
 	static UPDOctoConfigData* MakePhase2Config(const UPDOctoConfigData& Base, UObject* Outer);

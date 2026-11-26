@@ -304,6 +304,8 @@ private:
 	 * 둘 다 풀에서 가져와 끝나면 자동으로 돌려준다. 다른 종류이거나 비어 있으면 아무것도 하지 않는다.
 	 */
 	void SpawnFX(UFXSystemAsset* System, const FVector& Location, const FRotator& Rotation, float Scale) const;
+	/** 소리들을 Location에서 재생한다(옥토 공통 3D 감쇠·사운드 클래스 적용, 데디케이티드 서버 제외). AttachTo가 있으면 따라간다. */
+	void PlayOctoSounds(const TArray<FPDOctoSound>& Sounds, const FVector& Location, USceneComponent* AttachTo = nullptr) const;
 	/** 구간 목록 동작 종류(돌진·도약). */
 	enum class EClipSet : uint8
 	{
@@ -326,6 +328,8 @@ private:
 	void SpawnLeapWindupFX(uint8 AttackId);
 	/** 돌 집기 손 아래 바닥 FX(예약 타이머). 그 투척의 집기 단계가 아니면 띄우지 않는다. */
 	void SpawnRockGrabFX(uint8 AttackId, uint8 Step);
+	/** 투척 솟음 단계의 포효 소리(예약 타이머). 그 투척의 솟음 단계가 아니면 내지 않는다. */
+	void PlayThrowRoarSound(uint8 AttackId);
 	/** 돌진 전조 몸 FX를 끈다. */
 	void StopChargeWindupFX();
 	/** 변신 동작(변신 시간에 맞춤)과 시작 FX. */
@@ -383,6 +387,7 @@ private:
 	FTimerHandle LeapWindupFXTimer;
 	FTimerHandle ChargeRunShakeTimer;
 	FTimerHandle RockGrabFXTimer;
+	FTimerHandle ThrowRoarSoundTimer;
 	/** 돌진 전조 동안 몸에 붙은 FX(전조가 끝나면 끈다). */
 	TWeakObjectPtr<UFXSystemComponent> ChargeWindupFXComponent;
 	int32 ChargeFootstepIndex = 0;

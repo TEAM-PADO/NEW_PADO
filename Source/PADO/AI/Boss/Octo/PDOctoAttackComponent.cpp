@@ -736,6 +736,7 @@ void UPDOctoAttackComponent::SpawnStrikeFX(const uint8 AttackId, const uint8 Ste
 	if (Step < MeleeStrikeCount - 1)
 	{
 		// 일반 타격: 휘두른 손 위치. 손 본이 없으면 옥토 앞쪽 캡슐 표면.
+		PlayOctoSounds(Config.MeleeSwingSounds, Octo->GetActorLocation() + Direction * CapsuleRadius);
 		if (!Config.MeleeStrikeFX) return;
 		const FPDOctoMeleeAnim* Anim = GetMeleeAnimForStep(Step);
 		const USkeletalMeshComponent* Mesh = Octo->GetMesh();
@@ -751,6 +752,7 @@ void UPDOctoAttackComponent::SpawnStrikeFX(const uint8 AttackId, const uint8 Ste
 	auto ToGround = [this](const FVector& Point) { return FindFXGround(Point); };
 	const FVector Center = GetFinisherCenter();
 	PDOctoFX::PlayCameraShake(this, Config.MeleeFinisherShake, Center);
+	PlayOctoSounds(Config.MeleeFinisherSounds, Center);
 	if (Config.MeleeFinisherCenterFX)
 	{
 		SpawnFX(Config.MeleeFinisherCenterFX, ToGround(Center), Facing, Config.MeleeFinisherCenterFXScale);
@@ -789,6 +791,12 @@ FVector UPDOctoAttackComponent::FindFXGround(FVector Point) const
 void UPDOctoAttackComponent::SpawnFX(UFXSystemAsset* System, const FVector& Location, const FRotator& Rotation, const float Scale) const
 {
 	PDOctoFX::SpawnAtLocation(this, System, Location, Rotation, Scale);
+}
+
+void UPDOctoAttackComponent::PlayOctoSounds(const TArray<FPDOctoSound>& Sounds, const FVector& Location, USceneComponent* AttachTo) const
+{
+	const UPDOctoConfigData& Config = GetConfig();
+	PDOctoFX::PlaySounds(this, Sounds, Location, Config.SoundAttenuation, Config.SoundClass, AttachTo);
 }
 
 void UPDOctoAttackComponent::GetChainedAnimTiming(const FPDOctoMeleeAnim& Anim, const float SegmentSeconds, const float ElapsedSeconds,

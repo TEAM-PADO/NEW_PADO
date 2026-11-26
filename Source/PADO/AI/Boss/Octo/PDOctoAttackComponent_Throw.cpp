@@ -474,6 +474,14 @@ void UPDOctoAttackComponent::PresentThrow(const float ElapsedSeconds)
 				PDOctoFX::SpawnAtLocation(this, Config.ThrowSlamFX.System, FindFXGround(Octo->GetActorLocation()),
 					FRotator(0.0f, GetStrikeDirection().Rotation().Yaw, 0.0f), Config.ThrowSlamFX.Scale);
 				PDOctoFX::PlayCameraShake(this, Config.ThrowSlamShake, Octo->GetActorLocation());
+				PlayOctoSounds(Config.ThrowSlamSounds, Octo->GetActorLocation());
+			}
+			// 포효 소리: 솟음 동작의 포효 순간에 맞춰 낸다(이미 지났으면 내지 않는다).
+			const float RoarDelay = Config.ThrowRoarSoundSeconds - ElapsedSeconds;
+			if (!Config.ThrowRoarSounds.IsEmpty() && RoarDelay > -PDOctoThrowRules::LateFXSeconds && GetWorld()->GetNetMode() != NM_DedicatedServer)
+			{
+				GetWorld()->GetTimerManager().SetTimer(ThrowRoarSoundTimer, FTimerDelegate::CreateUObject(this, &ThisClass::PlayThrowRoarSound,
+					State.AttackId), FMath::Max(RoarDelay, 0.001f), false);
 			}
 			PlayWindupClips(EClipSet::ThrowRise, Config.RockRiseSeconds, ElapsedSeconds);
 			return;
@@ -485,7 +493,7 @@ void UPDOctoAttackComponent::PresentThrow(const float ElapsedSeconds)
 			PlayWindupClips(EClipSet::ThrowGrab, Config.RockGrabSeconds, ElapsedSeconds);
 			// 손이 돌을 잡는 순간 그 손 아래 바닥 FX(이미 지났으면 띄우지 않는다).
 			const float GrabFXDelay = FMath::Min(Config.RockGrabAttachSeconds, Config.RockGrabSeconds * 0.99f) - ElapsedSeconds;
-			if (Config.RockGrabFX.System && GrabFXDelay > -PDOctoThrowRules::LateFXSeconds && GetWorld()->GetNetMode() != NM_DedicatedServer)
+			if ((Config.RockGrabFX.System || !Config.RockGrabSounds.IsEmpty()) && GrabFXDelay > -PDOctoThrowRules::LateFXSeconds && GetWorld()->GetNetMode() != NM_DedicatedServer)
 			{
 				GetWorld()->GetTimerManager().SetTimer(RockGrabFXTimer, FTimerDelegate::CreateUObject(this, &ThisClass::SpawnRockGrabFX,
 					State.AttackId, State.Step), FMath::Max(GrabFXDelay, 0.001f), false);
@@ -518,4 +526,14 @@ void UPDOctoAttackComponent::SpawnRockGrabFX(const uint8 AttackId, const uint8 S
 	}
 	PDOctoFX::SpawnAtLocation(this, Config.RockGrabFX.System, FindFXGround(Point),
 		FRotator(0.0f, Octo->GetActorRotation().Yaw, 0.0f), Config.RockGrabFX.Scale);
+	PlayOctoSounds(Config.RockGrabSounds, Point);
+}
+
+void UPDOctoAttackComponent::PlayThrowRoarSound(const uint8 AttackId)
+{
+	// 그 투척의 솟음 단계일 때만.
+	if (State.AttackId != AttackId || State.Type != EPDOctoAttackType::Throw || State.Phase != EPDOctoAttackPhase::Execute || State.Step != 0) return;
+	APDOcto* Octo = GetOcto();
+	if (!Octo) return;
+	PlayOctoSounds(GetConfig().ThrowRoarSounds, Octo->GetActorLocation(), Octo->GetRootComponent());
 }
