@@ -188,6 +188,9 @@ public:
 	/** 테두리 FX를 원 반경에서 바깥쪽으로 더 미는 거리. 음수면 안쪽이다. */
 	UPROPERTY(EditDefaultsOnly, Category="Melee|FX", meta=(Units="cm"))
 	float MeleeFinisherEdgeFXOffset = 0.0f;
+	/** 마무리(내려찍기) 판정 순간 근처 플레이어 카메라 흔들림. 중심은 마무리 원 중심. */
+	UPROPERTY(EditDefaultsOnly, Category="Melee|FX")
+	FPDOctoCameraShake MeleeFinisherShake;
 
 	// ---- 연계 근접: 돌진 정상 종료 뒤 다음 공격으로 시작하는 근접(같은 연타, 짧은 전조). 일반 근접 재사용 대기를 무시하고 시작한다. ----
 
@@ -279,11 +282,39 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category="Charge|Animation")
 	TArray<FPDOctoAnimClip> ChargeWallClips;
 
-	/** 벽 충돌 순간 옥토 정면 바닥(캡슐 앞)에 띄운다(연출 전용, 데디케이티드 서버 제외). 전조·구르기·멈춤 FX는 추후 추가. */
+	/** 벽 충돌 순간 옥토 정면 바닥(캡슐 앞)에 띄운다(연출 전용, 데디케이티드 서버 제외). */
 	UPROPERTY(EditDefaultsOnly, Category="Charge|FX")
 	TObjectPtr<UFXSystemAsset> ChargeWallFX;
 	UPROPERTY(EditDefaultsOnly, Category="Charge|FX", meta=(ClampMin="0.01"))
 	float ChargeWallFXScale = 1.0f;
+	/** 돌진 출발 순간 옥토 발밑 바닥(흙먼지 등). 방향은 고정 방향. */
+	UPROPERTY(EditDefaultsOnly, Category="Charge|FX")
+	FPDOctoFX ChargeStartFX;
+	/** 돌진하는 동안 일정 간격으로 손발 아래 바닥에 띄운다(발자국·파편). 간격마다 ChargeFootstepBones를 차례로 돈다. */
+	UPROPERTY(EditDefaultsOnly, Category="Charge|FX")
+	FPDOctoFX ChargeFootstepFX;
+	UPROPERTY(EditDefaultsOnly, Category="Charge|FX", meta=(ClampMin="0.03", Units="s"))
+	float ChargeFootstepIntervalSeconds = 0.12f;
+	/** 발자국을 띄울 옥토 메시 뼈(차례로). 비우거나 없는 뼈면 옥토 발밑 중앙에 띄운다. */
+	UPROPERTY(EditDefaultsOnly, Category="Charge|FX")
+	TArray<FName> ChargeFootstepBones = { TEXT("hand_l"), TEXT("foot_r"), TEXT("hand_r"), TEXT("foot_l") };
+	/** 돌진 전조 동안 몸에 붙는 FX(힘을 모으는 불씨 등). 전조가 끝나면 끈다. */
+	UPROPERTY(EditDefaultsOnly, Category="Charge|FX")
+	FPDOctoFX ChargeWindupFX;
+	/** 돌진 전조 FX를 붙일 옥토 메시 소켓·뼈. 없으면 메시 기준점. */
+	UPROPERTY(EditDefaultsOnly, Category="Charge|FX")
+	FName ChargeWindupFXSocket = TEXT("spine_03");
+	/** 벽 충돌 순간 근처 플레이어 카메라 흔들림. */
+	UPROPERTY(EditDefaultsOnly, Category="Charge|FX")
+	FPDOctoCameraShake ChargeWallShake;
+	/** 돌진 출발 순간 근처 플레이어 카메라 흔들림. */
+	UPROPERTY(EditDefaultsOnly, Category="Charge|FX")
+	FPDOctoCameraShake ChargeStartShake;
+	/** 돌진하는 동안 ChargeRunShakeIntervalSeconds마다 옥토 위치 기준으로 흔든다(지나가는 진동). 짧은 흔들림 에셋을 쓴다(겹쳐 쌓이지 않게 간격보다 짧게). */
+	UPROPERTY(EditDefaultsOnly, Category="Charge|FX")
+	FPDOctoCameraShake ChargeRunShake;
+	UPROPERTY(EditDefaultsOnly, Category="Charge|FX", meta=(ClampMin="0.05", Units="s"))
+	float ChargeRunShakeIntervalSeconds = 0.25f;
 
 	// ---- 도약: 전조(표적 쪽 회전, 착지점 추적 → 고정) → 포물선 비행(코드 이동, 루트 이동 미적용) → 착지 범위 피해·넉백 → 회복 ----
 	// 착지점은 표적 발밑 바닥이다(구역 안·NavMesh 근처·옥토 캡슐이 들어감·포물선이 막히지 않음).
@@ -352,11 +383,28 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category="Leap|Animation")
 	TArray<FPDOctoAnimClip> LeapFailClips;
 
-	/** 착지 성공 순간 옥토 발밑 바닥에 띄운다(연출 전용, 데디케이티드 서버 제외). 이륙·비행 FX와 착지점 예고는 추후 추가. */
+	/** 착지 성공 순간 옥토 발밑 바닥에 띄운다(연출 전용, 데디케이티드 서버 제외). 착지점 예고는 추후 추가. */
 	UPROPERTY(EditDefaultsOnly, Category="Leap|FX")
 	TObjectPtr<UFXSystemAsset> LeapLandFX;
 	UPROPERTY(EditDefaultsOnly, Category="Leap|FX", meta=(ClampMin="0.01"))
 	float LeapLandFXScale = 1.0f;
+	/** 이륙 순간 출발 지점 바닥(흙먼지·파편). 방향은 고정 방향. */
+	UPROPERTY(EditDefaultsOnly, Category="Leap|FX")
+	FPDOctoFX LeapTakeoffFX;
+	/** 내려찍기 FX(궤적 등). 비행 중 LeapSlamFXTimeRatio 시점에 옥토 몸(캡슐)에 붙여 띄운다(정면 = 옥토 정면). */
+	UPROPERTY(EditDefaultsOnly, Category="Leap|FX")
+	FPDOctoFX LeapSlamFX;
+	/** 내려찍기 FX를 띄우는 비행 시간 비율(0 이륙, 1 착지). */
+	UPROPERTY(EditDefaultsOnly, Category="Leap|FX", meta=(ClampMin="0.0", ClampMax="1.0"))
+	float LeapSlamFXTimeRatio = 0.75f;
+	/** 도약 전조 중 발밑 바닥 FX(웅크리며 땅을 박차는 먼지 등). 전조 시작 후 LeapWindupFXSeconds에 띄운다. */
+	UPROPERTY(EditDefaultsOnly, Category="Leap|FX")
+	FPDOctoFX LeapWindupFX;
+	UPROPERTY(EditDefaultsOnly, Category="Leap|FX", meta=(ClampMin="0.0", Units="s"))
+	float LeapWindupFXSeconds = 0.0f;
+	/** 착지 성공 순간 근처 플레이어 카메라 흔들림. */
+	UPROPERTY(EditDefaultsOnly, Category="Leap|FX")
+	FPDOctoCameraShake LeapLandShake;
 
 	// ---- 돌 투척: 내려찍기(전조) → 옥토 둘레에 돌 N개가 솟음 → 돌마다 집기 → 조준(표적 추적 → 고정) → 던짐 → 다 던지면 회복 ----
 	// 던질 때마다 표적을 다시 고른다(첫 돌은 현재 표적, 이후 보이는 유효 플레이어를 돌아가며). 돌은 처음 막힌 곳에 꽂혀 범위 피해·넉백을 주고
@@ -463,6 +511,12 @@ public:
 	/** 내려찍는 순간 옥토 발밑(모래바람 등). */
 	UPROPERTY(EditDefaultsOnly, Category="Throw|FX")
 	FPDOctoFX ThrowSlamFX;
+	/** 내려찍는 순간 근처 플레이어 카메라 흔들림. */
+	UPROPERTY(EditDefaultsOnly, Category="Throw|FX")
+	FPDOctoCameraShake ThrowSlamShake;
+	/** 손이 돌을 잡는 순간(RockGrabAttachSeconds) 그 손 아래 바닥(땅을 짚어 뽑는 충격). */
+	UPROPERTY(EditDefaultsOnly, Category="Throw|FX")
+	FPDOctoFX RockGrabFX;
 	/** 돌마다 솟기 시작할 때 그 자리 바닥. */
 	UPROPERTY(EditDefaultsOnly, Category="Throw|FX")
 	FPDOctoFX RockRiseFX;
@@ -478,6 +532,12 @@ public:
 	/** 꽂히는 순간 꽂힌 지점. */
 	UPROPERTY(EditDefaultsOnly, Category="Throw|FX")
 	FPDOctoFX RockImpactFX;
+	/** 꽂힘 범위 피해를 받은 플레이어마다 그 몸 위치에 띄운다. */
+	UPROPERTY(EditDefaultsOnly, Category="Throw|FX")
+	FPDOctoFX RockHitCharacterFX;
+	/** 돌이 꽂히는 순간 꽂힌 지점 기준 근처 플레이어 카메라 흔들림. */
+	UPROPERTY(EditDefaultsOnly, Category="Throw|FX")
+	FPDOctoCameraShake RockImpactShake;
 	/** 돌이 사라질 때(유지 시간 끝·정리). */
 	UPROPERTY(EditDefaultsOnly, Category="Throw|FX")
 	FPDOctoFX RockDespawnFX;
@@ -537,6 +597,12 @@ public:
 	/** 변신 시작 순간 함께 띄우는 두 번째 FX(포효 충격파 등). 비우면 없음. */
 	UPROPERTY(EditDefaultsOnly, Category="Phase|FX")
 	FPDOctoFX TransformRoarFX;
+	/** 변신 시작 순간 근처 플레이어 카메라 흔들림. */
+	UPROPERTY(EditDefaultsOnly, Category="Phase|FX")
+	FPDOctoCameraShake TransformShake;
+	/** 변신이 끝나 2페이즈가 되는 순간 발밑 FX. */
+	UPROPERTY(EditDefaultsOnly, Category="Phase|FX")
+	FPDOctoFX TransformEndFX;
 	/** 2페이즈 동안 몸에 붙는 FX(오라). 비우면 없음. */
 	UPROPERTY(EditDefaultsOnly, Category="Phase|FX")
 	FPDOctoFX Phase2AuraFX;
@@ -567,6 +633,8 @@ public:
 	TObjectPtr<UFXSystemAsset> Phase2ChargeWallFX;
 	UPROPERTY(EditDefaultsOnly, Category="Phase|FX")
 	TObjectPtr<UFXSystemAsset> Phase2LeapLandFX;
+	UPROPERTY(EditDefaultsOnly, Category="Phase|FX")
+	TObjectPtr<UFXSystemAsset> Phase2LeapSlamFX;
 
 	/** Base를 복제해 2페이즈 배율(실행 속도·패턴별 범위/피해·시야 높이)을 적용한 설정을 만든다. 2페이즈 동안 옥토가 이 설정을 쓴다. */
 	static UPDOctoConfigData* MakePhase2Config(const UPDOctoConfigData& Base, UObject* Outer);

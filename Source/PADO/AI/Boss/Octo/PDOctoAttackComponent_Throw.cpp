@@ -429,11 +429,19 @@ bool UPDOctoAttackComponent::FindRockSpot(const float Yaw, FVector& OutGround) c
 	return true;
 }
 
-int32 UPDOctoAttackComponent::HandleRockImpact(const AActor& Rock, const FVector& Center)
+int32 UPDOctoAttackComponent::HandleRockImpact(const AActor& Rock, const FVector& Center, TArray<AActor*>* OutHitActors)
 {
 	// 돌마다 한 번(돌마다 새 기록). 꽂힌 돌 자신은 가림 검사에서 무시한다.
 	TSet<TObjectKey<AActor>> Hits;
-	return ApplyAreaStrike(Center, GetConfig().RockImpact, Hits, &Rock);
+	const int32 Applied = ApplyAreaStrike(Center, GetConfig().RockImpact, Hits, &Rock);
+	if (OutHitActors)
+	{
+		for (const TObjectKey<AActor>& Key : Hits)
+		{
+			if (AActor* Hit = Key.ResolveObjectPtr()) OutHitActors->Add(Hit);
+		}
+	}
+	return Applied;
 }
 
 void UPDOctoAttackComponent::ClearRocks()
@@ -465,13 +473,25 @@ void UPDOctoAttackComponent::PresentThrow(const float ElapsedSeconds)
 			{
 				PDOctoFX::SpawnAtLocation(this, Config.ThrowSlamFX.System, FindFXGround(Octo->GetActorLocation()),
 					FRotator(0.0f, GetStrikeDirection().Rotation().Yaw, 0.0f), Config.ThrowSlamFX.Scale);
+				PDOctoFX::PlayCameraShake(this, Config.ThrowSlamShake, Octo->GetActorLocation());
 			}
 			PlayWindupClips(EClipSet::ThrowRise, Config.RockRiseSeconds, ElapsedSeconds);
 			return;
 		}
 		switch (GetThrowStage(State.Step))
 		{
-		case EThrowStage::Grab: PlayWindupClips(EClipSet::ThrowGrab, Config.RockGrabSeconds, ElapsedSeconds); return;
+		case EThrowStage::Grab:
+		{
+			PlayWindupClips(EClipSet::ThrowGrab, Config.RockGrabSeconds, ElapsedSeconds);
+			// 손이 돌을 잡는 순간 그 손 아래 바닥 FX(이미 지났으면 띄우지 않는다).
+			const float GrabFXDelay = FMath::Min(Config.RockGrabAttachSeconds, Config.RockGrabSeconds * 0.99f) - ElapsedSeconds;
+			if (Config.RockGrabFX.System && GrabFXDelay > -PDOctoThrowRules::LateFXSeconds && GetWorld()->GetNetMode() != NM_DedicatedServer)
+			{
+				GetWorld()->GetTimerManager().SetTimer(RockGrabFXTimer, FTimerDelegate::CreateUObject(this, &ThisClass::SpawnRockGrabFX,
+					State.AttackId, State.Step), FMath::Max(GrabFXDelay, 0.001f), false);
+			}
+			return;
+		}
 		case EThrowStage::Aim: PlayWindupClips(EClipSet::ThrowAim, Config.RockAimSeconds, ElapsedSeconds); return;
 		default: PlayWindupClips(EClipSet::ThrowFollow, Config.RockFollowSeconds, ElapsedSeconds); return;
 		}
@@ -481,4 +501,21 @@ void UPDOctoAttackComponent::PresentThrow(const float ElapsedSeconds)
 	default:
 		return;
 	}
+}
+
+void UPDOctoAttackComponent::SpawnRockGrabFX(const uint8 AttackId, const uint8 Step)
+{
+	// 그 투척의 같은 집기 단계일 때만.
+	if (State.AttackId != AttackId || State.Type != EPDOctoAttackType::Throw || State.Phase != EPDOctoAttackPhase::Execute || State.Step != Step) return;
+	const APDOcto* Octo = GetOcto();
+	if (!Octo) return;
+	const UPDOctoConfigData& Config = GetConfig();
+	// 돌을 쥐는 손 아래 바닥. 손 뼈가 없으면 옥토 발밑.
+	FVector Point = Octo->GetActorLocation();
+	if (const USkeletalMeshComponent* Mesh = Octo->GetMesh(); Mesh && Mesh->DoesSocketExist(Config.RockGripBone))
+	{
+		Point = Mesh->GetSocketLocation(Config.RockGripBone);
+	}
+	PDOctoFX::SpawnAtLocation(this, Config.RockGrabFX.System, FindFXGround(Point),
+		FRotator(0.0f, Octo->GetActorRotation().Yaw, 0.0f), Config.RockGrabFX.Scale);
 }

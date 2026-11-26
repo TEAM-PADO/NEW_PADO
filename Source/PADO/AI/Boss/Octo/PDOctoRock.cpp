@@ -171,11 +171,15 @@ void APDOctoRock::Embed(const FVector& Impact)
 	{
 		Rest = Ground.ImpactPoint;
 	}
-	SetState(EPDOctoRockPhase::Embedded, Rest, State.Direction);
+	// 피해를 먼저 주고, 맞은 플레이어를 상태에 담아 복제한다(각 기기가 그 몸에 적중 FX를 띄운다).
+	TArray<AActor*> HitActors;
 	if (APDOcto* Octo = GetOcto())
 	{
-		if (UPDOctoAttackComponent* Attack = Octo->GetAttack()) Attack->HandleRockImpact(*this, Rest);
+		if (UPDOctoAttackComponent* Attack = Octo->GetAttack()) Attack->HandleRockImpact(*this, Rest, &HitActors);
 	}
+	State.HitActors.Reset();
+	for (AActor* Hit : HitActors) State.HitActors.Add(Hit);
+	SetState(EPDOctoRockPhase::Embedded, Rest, State.Direction);
 	GetWorldTimerManager().SetTimer(PhaseTimer, this, &ThisClass::Despawn, FMath::Max(GetConfig().RockEmbedSeconds, 0.01f), false);
 }
 
@@ -275,7 +279,16 @@ void APDOctoRock::ApplyState(const FPDOctoRockState& PreviousState)
 		SetActorLocation(State.Location);
 		SetActorHiddenInGame(false);
 		Mesh->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
-		if (bFresh) PDOctoFX::SpawnAtLocation(this, Config.RockImpactFX.System, State.Location, Facing, Config.RockImpactFX.Scale);
+		if (bFresh)
+		{
+			PDOctoFX::SpawnAtLocation(this, Config.RockImpactFX.System, State.Location, Facing, Config.RockImpactFX.Scale);
+			PDOctoFX::PlayCameraShake(this, Config.RockImpactShake, State.Location);
+			// 맞은 플레이어마다 그 몸 위치에 적중 FX(돌이 날아온 방향을 본다).
+			for (const AActor* Hit : State.HitActors)
+			{
+				if (IsValid(Hit)) PDOctoFX::SpawnAtLocation(this, Config.RockHitCharacterFX.System, Hit->GetActorLocation(), Facing, Config.RockHitCharacterFX.Scale);
+			}
+		}
 		return;
 	case EPDOctoRockPhase::Gone:
 		DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);

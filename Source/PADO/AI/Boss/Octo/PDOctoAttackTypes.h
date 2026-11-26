@@ -9,6 +9,7 @@
 #include "PDOctoAttackTypes.generated.h"
 
 class UAnimSequenceBase;
+class UCameraShakeBase;
 class UFXSystemAsset;
 
 UENUM(BlueprintType)
@@ -38,6 +39,25 @@ struct FPDOctoFX
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0.01"))
 	float Scale = 1.0f;
+};
+
+/** 근처 플레이어 카메라 흔들림(연출 전용). 중심에서 InnerRadius 안은 Scale 그대로, OuterRadius까지 줄어 0이 된다. 플레이어 설정의 흔들림 배율을 곱한다. */
+USTRUCT(BlueprintType)
+struct FPDOctoCameraShake
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	TSubclassOf<UCameraShakeBase> Shake;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0.0"))
+	float Scale = 1.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0.0", Units="cm"))
+	float InnerRadius = 800.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0.0", Units="cm"))
+	float OuterRadius = 3000.0f;
 };
 
 /** 도약이 끝난 방식. 회복 시간·동작이 달라진다. */

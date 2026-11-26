@@ -78,6 +78,7 @@ void UPDOctoAttackComponent::PresentTransform(const float ElapsedSeconds)
 			FRotator(0.0f, Octo->GetActorRotation().Yaw, 0.0f), Config.TransformFX.Scale);
 		PDOctoFX::SpawnAtLocation(this, Config.TransformRoarFX.System, FindFXGround(Octo->GetActorLocation()),
 			FRotator(0.0f, Octo->GetActorRotation().Yaw, 0.0f), Config.TransformRoarFX.Scale);
+		PDOctoFX::PlayCameraShake(this, Config.TransformShake, Octo->GetActorLocation());
 	}
 	PlayWindupClips(EClipSet::Transform, Config.TransformSeconds, ElapsedSeconds);
 }

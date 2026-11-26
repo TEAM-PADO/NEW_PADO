@@ -5,6 +5,7 @@
 
 #include "PDOcto.h"
 #include "PDOctoConfigData.h"
+#include "PDOctoFX.h"
 #include "PDOctoPhaseComponent.h"
 #include "PADO/Character/PDCharacterBase.h"
 #include "AI/NavigationSystemBase.h"
@@ -20,6 +21,7 @@
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
+#include "Particles/ParticleSystemComponent.h"
 #include "TimerManager.h"
 
 namespace PDOctoChargeRules
@@ -538,6 +540,13 @@ void UPDOctoAttackComponent::PresentCharge(const float ElapsedSeconds)
 	{
 	case EPDOctoAttackPhase::Windup:
 		PlayWindupClips(EClipSet::ChargeWindup, Config.ChargeWindupSeconds, ElapsedSeconds);
+		// 전조 몸 FX: 전조 동안 몸에 붙인다(늦게 받은 참가자도 남은 전조 동안 본다). 단계가 바뀌면 PresentState가 끈다.
+		if (APDOcto* Octo = GetOcto(); Octo && Octo->GetMesh() && !ChargeWindupFXComponent.IsValid())
+		{
+			USkeletalMeshComponent* Mesh = Octo->GetMesh();
+			ChargeWindupFXComponent = PDOctoFX::SpawnAttached(Config.ChargeWindupFX.System, Mesh,
+				Mesh->DoesSocketExist(Config.ChargeWindupFXSocket) ? Config.ChargeWindupFXSocket : NAME_None, Config.ChargeWindupFX.Scale);
+		}
 		return;
 	case EPDOctoAttackPhase::Execute:
 	{
@@ -555,6 +564,25 @@ void UPDOctoAttackComponent::PresentCharge(const float ElapsedSeconds)
 		GetWorld()->GetTimerManager().ClearTimer(ClipRateTimer);
 		GetChargeSpinUpPlayback(Config.ChargeSpinUpSeconds, Rate, Sequence);
 		PlayClips(EClipSet::ChargeRoll, Sequence + ElapsedSeconds * Config.ChargeRollRate, Config.ChargeRollRate);
+		// 출발 FX: 출발 순간 발밑 바닥(늦게 받은 참가자에게는 띄우지 않는다). 발자국은 돌진하는 동안 일정 간격으로 띄운다.
+		if (const APDOcto* Octo = GetOcto(); Octo && ElapsedSeconds < PDOctoChargeRules::LateFXSeconds)
+		{
+			PDOctoFX::SpawnAtLocation(this, Config.ChargeStartFX.System, FindFXGround(Octo->GetActorLocation()),
+				FRotator(0.0f, GetStrikeDirection().Rotation().Yaw, 0.0f), Config.ChargeStartFX.Scale);
+			PDOctoFX::PlayCameraShake(this, Config.ChargeStartShake, Octo->GetActorLocation());
+		}
+		// 달리는 진동: 일정 간격으로 옥토 위치 기준 흔들림(가까이 지나갈수록 세다).
+		if (Config.ChargeRunShake.Shake && GetWorld()->GetNetMode() != NM_DedicatedServer)
+		{
+			const float Interval = FMath::Max(Config.ChargeRunShakeIntervalSeconds, 0.05f);
+			GetWorld()->GetTimerManager().SetTimer(ChargeRunShakeTimer, this, &ThisClass::PlayChargeRunShake, Interval, true, Interval);
+		}
+		if (Config.ChargeFootstepFX.System && GetWorld()->GetNetMode() != NM_DedicatedServer)
+		{
+			ChargeFootstepIndex = 0;
+			GetWorld()->GetTimerManager().SetTimer(ChargeFootstepTimer, this, &ThisClass::SpawnChargeFootstep,
+				FMath::Max(Config.ChargeFootstepIntervalSeconds, 0.03f), true, 0.0f);
+		}
 		return;
 	}
 	case EPDOctoAttackPhase::Recovery:
@@ -569,12 +597,62 @@ void UPDOctoAttackComponent::PresentCharge(const float ElapsedSeconds)
 			SpawnFX(Config.ChargeWallFX, FindFXGround(Front),
 				FRotator(0.0f, Direction.Rotation().Yaw, 0.0f), Config.ChargeWallFXScale);
 		}
+		if (State.ChargeEnd == EPDOctoChargeEnd::Wall && Octo && ElapsedSeconds < PDOctoChargeRules::LateFXSeconds)
+		{
+			PDOctoFX::PlayCameraShake(this, Config.ChargeWallShake, Octo->GetActorLocation());
+		}
 		PlayClips(State.ChargeEnd == EPDOctoChargeEnd::Wall ? EClipSet::ChargeWall : EClipSet::ChargeStop, ElapsedSeconds, 1.0f);
 		return;
 	}
 	default:
 		return;
 	}
+}
+
+void UPDOctoAttackComponent::StopChargeWindupFX()
+{
+	// 끄면 남은 입자만 마저 재생하고 정리된다.
+	if (UFXSystemComponent* FX = ChargeWindupFXComponent.Get()) FX->Deactivate();
+	ChargeWindupFXComponent.Reset();
+}
+
+void UPDOctoAttackComponent::PlayChargeRunShake()
+{
+	UWorld* World = GetWorld();
+	const APDOcto* Octo = GetOcto();
+	if (!World) return;
+	// 돌진(실행 1단계)이 끝났으면 멈춘다.
+	if (!Octo || State.Type != EPDOctoAttackType::Charge || State.Phase != EPDOctoAttackPhase::Execute || State.Step != 1)
+	{
+		World->GetTimerManager().ClearTimer(ChargeRunShakeTimer);
+		return;
+	}
+	PDOctoFX::PlayCameraShake(this, GetConfig().ChargeRunShake, Octo->GetActorLocation());
+}
+
+void UPDOctoAttackComponent::SpawnChargeFootstep()
+{
+	UWorld* World = GetWorld();
+	const APDOcto* Octo = GetOcto();
+	if (!World) return;
+	// 돌진(실행 1단계)이 끝났으면 멈춘다(벽 충돌·정지·취소·사망 모두 단계가 바뀐다).
+	if (!Octo || State.Type != EPDOctoAttackType::Charge || State.Phase != EPDOctoAttackPhase::Execute || State.Step != 1)
+	{
+		World->GetTimerManager().ClearTimer(ChargeFootstepTimer);
+		return;
+	}
+	const UPDOctoConfigData& Config = GetConfig();
+	// 손발 뼈를 차례로 돌며 그 아래 바닥에 띄운다. 뼈가 없으면 발밑 중앙.
+	FVector Point = Octo->GetActorLocation();
+	const USkeletalMeshComponent* Mesh = Octo->GetMesh();
+	if (!Config.ChargeFootstepBones.IsEmpty() && Mesh)
+	{
+		const FName Bone = Config.ChargeFootstepBones[ChargeFootstepIndex % Config.ChargeFootstepBones.Num()];
+		if (Mesh->DoesSocketExist(Bone)) Point = Mesh->GetSocketLocation(Bone);
+	}
+	++ChargeFootstepIndex;
+	PDOctoFX::SpawnAtLocation(this, Config.ChargeFootstepFX.System, FindFXGround(Point),
+		FRotator(0.0f, GetStrikeDirection().Rotation().Yaw, 0.0f), Config.ChargeFootstepFX.Scale);
 }
 
 // ---------------------------------------------------------------------------

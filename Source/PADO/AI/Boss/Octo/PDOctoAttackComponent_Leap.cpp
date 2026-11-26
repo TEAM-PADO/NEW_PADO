@@ -6,6 +6,7 @@
 
 #include "PDOcto.h"
 #include "PDOctoConfigData.h"
+#include "PDOctoFX.h"
 #include "PADO/Character/PDCharacterBase.h"
 #include "AI/NavigationSystemBase.h"
 #include "AI/Navigation/NavigationDataInterface.h"
@@ -327,8 +328,17 @@ void UPDOctoAttackComponent::PresentLeap(const float ElapsedSeconds)
 	switch (State.Phase)
 	{
 	case EPDOctoAttackPhase::Windup:
+	{
 		PlayWindupClips(EClipSet::LeapWindup, Config.LeapWindupSeconds, ElapsedSeconds);
+		// 전조 발밑 FX: 전조 시작 후 정한 시점에 띄운다(이미 지났으면 띄우지 않는다).
+		const float WindupFXDelay = Config.LeapWindupFXSeconds - ElapsedSeconds;
+		if (Config.LeapWindupFX.System && WindupFXDelay > -PDOctoLeapRules::LateFXSeconds && GetWorld()->GetNetMode() != NM_DedicatedServer)
+		{
+			GetWorld()->GetTimerManager().SetTimer(LeapWindupFXTimer, FTimerDelegate::CreateUObject(this, &ThisClass::SpawnLeapWindupFX,
+				State.AttackId), FMath::Max(WindupFXDelay, 0.001f), false);
+		}
 		return;
+	}
 	case EPDOctoAttackPhase::Execute:
 		// Step 0 비행, Step 1 실패 낙하(동작이 없으면 비행 동작을 이어 쓴다).
 		if (State.Step == 1 && !Config.LeapFallClips.IsEmpty())
@@ -344,10 +354,25 @@ void UPDOctoAttackComponent::PresentLeap(const float ElapsedSeconds)
 			const float Progress = GetLeapFlightProgress(ElapsedSeconds / FlightSeconds, &Rate);
 			PlayClips(EClipSet::LeapFlight, Progress * FlightSeconds * Scale, FMath::Max(Rate * Scale, 0.1f));
 			StartClipRateUpdates();
+			// 이륙 FX: 출발 지점 바닥(늦게 받은 참가자에게는 띄우지 않는다).
+			const APDOcto* Octo = GetOcto();
+			if (Octo && ElapsedSeconds < PDOctoLeapRules::LateFXSeconds)
+			{
+				PDOctoFX::SpawnAtLocation(this, Config.LeapTakeoffFX.System, FindFXGround(Octo->GetActorLocation()),
+					FRotator(0.0f, GetStrikeDirection().Rotation().Yaw, 0.0f), Config.LeapTakeoffFX.Scale);
+			}
+			// 내려찍기 FX: 비행 중 정한 시점에 몸에 붙여 띄운다(이미 지났으면 띄우지 않는다).
+			const float SlamDelay = Config.LeapSlamFXTimeRatio * FlightSeconds - ElapsedSeconds;
+			if (Config.LeapSlamFX.System && SlamDelay > -PDOctoLeapRules::LateFXSeconds && GetWorld()->GetNetMode() != NM_DedicatedServer)
+			{
+				GetWorld()->GetTimerManager().SetTimer(LeapSlamFXTimer, FTimerDelegate::CreateUObject(this, &ThisClass::SpawnLeapSlamFX,
+					State.AttackId), FMath::Max(SlamDelay, 0.001f), false);
+			}
 		}
 		return;
 	case EPDOctoAttackPhase::Recovery:
 	{
+		GetWorld()->GetTimerManager().ClearTimer(LeapSlamFXTimer);
 		// 착지 FX: 착지 순간 옥토 발밑 바닥. 늦게 받은 참가자에게는 지난 착지를 다시 띄우지 않는다.
 		const APDOcto* Octo = GetOcto();
 		if (State.LeapEnd == EPDOctoLeapEnd::Landed && Config.LeapLandFX && Octo && ElapsedSeconds < PDOctoLeapRules::LateFXSeconds)
@@ -355,10 +380,36 @@ void UPDOctoAttackComponent::PresentLeap(const float ElapsedSeconds)
 			SpawnFX(Config.LeapLandFX, FindFXGround(Octo->GetActorLocation()),
 				FRotator(0.0f, GetStrikeDirection().Rotation().Yaw, 0.0f), Config.LeapLandFXScale);
 		}
+		if (State.LeapEnd == EPDOctoLeapEnd::Landed && Octo && ElapsedSeconds < PDOctoLeapRules::LateFXSeconds)
+		{
+			PDOctoFX::PlayCameraShake(this, Config.LeapLandShake, Octo->GetActorLocation());
+		}
 		PlayClips(State.LeapEnd == EPDOctoLeapEnd::Landed ? EClipSet::LeapLand : EClipSet::LeapFail, ElapsedSeconds, 1.0f);
 		return;
 	}
 	default:
 		return;
 	}
+}
+
+void UPDOctoAttackComponent::SpawnLeapSlamFX(const uint8 AttackId)
+{
+	// 그 도약의 비행 중일 때만(착지·실패 낙하·취소로 넘어갔으면 띄우지 않는다).
+	if (State.AttackId != AttackId || State.Type != EPDOctoAttackType::Leap || State.Phase != EPDOctoAttackPhase::Execute || State.Step != 0) return;
+	APDOcto* Octo = GetOcto();
+	if (!Octo) return;
+	const FPDOctoFX& FX = GetConfig().LeapSlamFX;
+	// 몸(캡슐)에 붙여 옥토와 함께 내려온다. 정면은 옥토 정면이다.
+	PDOctoFX::SpawnAttached(FX.System, Octo->GetCapsuleComponent(), NAME_None, FX.Scale);
+}
+
+void UPDOctoAttackComponent::SpawnLeapWindupFX(const uint8 AttackId)
+{
+	// 그 도약의 전조 중일 때만.
+	if (State.AttackId != AttackId || State.Type != EPDOctoAttackType::Leap || State.Phase != EPDOctoAttackPhase::Windup) return;
+	const APDOcto* Octo = GetOcto();
+	if (!Octo) return;
+	const FPDOctoFX& FX = GetConfig().LeapWindupFX;
+	PDOctoFX::SpawnAtLocation(this, FX.System, FindFXGround(Octo->GetActorLocation()),
+		FRotator(0.0f, Octo->GetActorRotation().Yaw, 0.0f), FX.Scale);
 }

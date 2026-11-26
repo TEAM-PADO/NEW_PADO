@@ -41,6 +41,7 @@ bool FPDOctoPhaseTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Faster charge"), Phase2->ChargeSpeed, Base->ChargeSpeed * Speed, 0.01f);
 	TestEqual(TEXT("Charge motion rate follows speed and size"), Phase2->ChargeRollRate,
 		Base->ChargeRollRate * Speed / Base->Phase2GrowthScale, 0.001f);
+	TestEqual(TEXT("Body FX grow with the body"), Phase2->ChargeFootstepFX.Scale, Base->ChargeFootstepFX.Scale * Base->Phase2GrowthScale, 0.001f);
 	TestEqual(TEXT("Shorter leap flight"), Phase2->LeapFlightSeconds, Base->LeapFlightSeconds / Speed, 0.001f);
 	TestEqual(TEXT("Same rock aim"), Phase2->RockAimSeconds, Base->RockAimSeconds, 0.001f);
 	TestEqual(TEXT("Faster rock flight"), Phase2->RockGravity, Base->RockGravity * Speed * Speed, 0.1f);
