@@ -8,7 +8,6 @@
 #include "Components/CapsuleComponent.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
-#include "Animation/AnimSequenceBase.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "GameFramework/GameStateBase.h"
 #include "Net/UnrealNetwork.h"
@@ -124,7 +123,7 @@ float APDOcto::PlayIdleMotion(const int32 Index)
 {
 	if (!HasAuthority()) return 0.0f;
 	const TArray<FPDOctoAnimClip>& Motions = GetConfig().IdleMotions;
-	if (!Motions.IsValidIndex(Index) || !Motions[Index].Animation || Motions[Index].GetLength() <= 0.0f) return 0.0f;
+	if (!Motions.IsValidIndex(Index) || !Motions[Index].IsValidClip() || Motions[Index].GetLength() <= 0.0f) return 0.0f;
 	const UWorld* World = GetWorld();
 	const AGameStateBase* GameState = World ? World->GetGameState() : nullptr;
 	IdleMotion.Index = static_cast<int8>(Index);
@@ -167,18 +166,20 @@ void APDOcto::PresentIdleMotion()
 	// 늦게 받은 참가자는 흐른 만큼 앞에서 시작한다. 이미 끝났으면 재생하지 않는다.
 	const float Elapsed = FMath::Max(0.0f, Now - IdleMotion.StartServerTime);
 	const float Remaining = Clip.GetLength() - Elapsed;
-	if (!AnimInstance || !Clip.Animation || Remaining <= 0.0f)
+	if (!AnimInstance || !Clip.IsValidClip() || Remaining <= 0.0f)
 	{
 		StopIdleMontage();
 		return;
 	}
-	IdleMontage = AnimInstance->PlaySlotAnimationAsDynamicMontage(Clip.Animation, GetConfig().MeleeAnimSlot,
-		PDOctoIdleRules::BlendSeconds, PDOctoIdleRules::BlendSeconds, 1.0f, 1, -1.0f, Clip.StartSeconds + Elapsed);
-	// 구간 끝이 원본 끝보다 앞이면 그 지점에서 멈춘다.
-	if (Clip.GetEndSeconds() < Clip.Animation->GetPlayLength() - KINDA_SMALL_NUMBER)
-	{
-		GetWorldTimerManager().SetTimer(IdleMotionStopTimer, this, &ThisClass::StopIdleMontage, Remaining, false);
-	}
+	// 섹션 끝에서 다음 섹션으로 흘러가지 않게 끊고, 끝에서 기본 자세로 되돌린다
+	// (자동 블렌드 아웃을 켠 몽타주는 끝나기 전에 이미 빠지기 시작한다).
+	FMontageBlendSettings BlendSettings;
+	BlendSettings.Blend.BlendTime = PDOctoIdleRules::BlendSeconds;
+	AnimInstance->Montage_PlayWithBlendSettings(Clip.Montage, BlendSettings, 1.0f, EMontagePlayReturnType::MontageLength,
+		Clip.GetStartSeconds() + Elapsed, true);
+	AnimInstance->Montage_SetNextSection(Clip.Section, NAME_None, Clip.Montage);
+	IdleMontage = Clip.Montage;
+	GetWorldTimerManager().SetTimer(IdleMotionStopTimer, this, &ThisClass::StopIdleMontage, Remaining, false);
 }
 
 void APDOcto::StopIdleMontage()

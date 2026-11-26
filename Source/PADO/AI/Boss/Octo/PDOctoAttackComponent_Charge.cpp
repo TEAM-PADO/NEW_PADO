@@ -13,7 +13,6 @@
 #include "AI/Navigation/NavigationTypes.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
-#include "Animation/AnimSequenceBase.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "DrawDebugHelpers.h"
@@ -526,11 +525,27 @@ bool UPDOctoAttackComponent::IsOverlappingAnyPlayer() const
 // ---------------------------------------------------------------------------
 // 돌진 동작 연출 (모든 기기, 데디케이티드 서버 제외)
 
+bool FPDOctoAnimClip::IsValidClip() const
+{
+	return IsValid(Montage) && !Section.IsNone() && Montage->GetSectionIndex(Section) != INDEX_NONE;
+}
+
+float FPDOctoAnimClip::GetStartSeconds() const
+{
+	if (!IsValidClip()) return 0.0f;
+	float Start = 0.0f;
+	float End = 0.0f;
+	Montage->GetSectionStartAndEndTime(Montage->GetSectionIndex(Section), Start, End);
+	return Start;
+}
+
 float FPDOctoAnimClip::GetEndSeconds() const
 {
-	if (!IsValid(Animation)) return 0.0f;
-	const float Length = Animation->GetPlayLength();
-	return EndSeconds > StartSeconds && EndSeconds < Length ? EndSeconds : Length;
+	if (!IsValidClip()) return 0.0f;
+	float Start = 0.0f;
+	float End = 0.0f;
+	Montage->GetSectionStartAndEndTime(Montage->GetSectionIndex(Section), Start, End);
+	return End;
 }
 
 void UPDOctoAttackComponent::PresentCharge(const float ElapsedSeconds)
@@ -751,17 +766,19 @@ void UPDOctoAttackComponent::PlayClip(const uint8 AttackId, const EPDOctoAttackP
 	const FPDOctoAnimClip& Clip = (*Clips)[Index];
 	const float Length = Clip.GetLength();
 	if (Length <= 0.0f || OffsetSeconds >= Length) return;
-	// 같은 슬롯의 이전 구간(또는 이전 단계 동작)은 새 구간의 블렌드 인 동안 섞이며 빠진다.
+	// 섹션 시작 + 지난 시간부터 재생한다. 같은 슬롯의 이전 구간(또는 이전 단계 동작)은 새 구간의 블렌드 인 동안 섞이며 빠진다.
+	// 섹션 끝에서 다음 섹션으로 흘러가지 않게 끊는다(다음 구간·반복·멈춤은 아래 예약이 정한다).
 	const float BlendIn = Index == 0 && OffsetSeconds <= 0.0f ? PDOctoChargeRules::ChargeBlendInSeconds : PDOctoChargeRules::ClipBlendSeconds;
-	// 뒤에 다음 구간·반복이 이어지면 원본 끝에서도 미리 빠지지 않게 한다(기본은 끝나기 전 블렌드 아웃 시간만큼 먼저 기본 자세로 섞인다).
-	// 그래야 앞 구간의 마지막 자세에서 다음 구간이 바로 섞여 들어온다.
 	const bool bLast = Index == Clips->Num() - 1;
-	const float BlendOutTrigger = !bLast || Clip.bLoop ? 0.0f : -1.0f;
-	ActiveMontage = AnimInstance->PlaySlotAnimationAsDynamicMontage(Clip.Animation, GetConfig().MeleeAnimSlot,
-		BlendIn, PDOctoChargeRules::ChargeBlendOutSeconds, PlayRate, 1, BlendOutTrigger, Clip.StartSeconds + OffsetSeconds);
+	FMontageBlendSettings BlendSettings;
+	BlendSettings.Blend.BlendTime = BlendIn;
+	AnimInstance->Montage_PlayWithBlendSettings(Clip.Montage, BlendSettings, PlayRate, EMontagePlayReturnType::MontageLength,
+		Clip.GetStartSeconds() + OffsetSeconds, true);
+	AnimInstance->Montage_SetNextSection(Clip.Section, NAME_None, Clip.Montage);
+	ActiveMontage = Clip.Montage;
 	ActiveClipIndex = Index;
 
-	// 구간이 끝날 때: 마지막 반복 구간이면 처음부터 다시, 다음 구간이 있으면 이어서, 원본 끝보다 앞에서 끝나는 마지막 구간이면 멈춘다.
+	// 구간이 끝날 때: 마지막 반복 구간이면 처음부터 다시, 다음 구간이 있으면 이어서, 마지막 구간이면 기본 자세로 되돌린다.
 	const float Remaining = (Length - OffsetSeconds) / PlayRate;
 	FTimerManager& Timers = GetWorld()->GetTimerManager();
 	if (bLast && Clip.bLoop)
@@ -774,8 +791,9 @@ void UPDOctoAttackComponent::PlayClip(const uint8 AttackId, const EPDOctoAttackP
 		Timers.SetTimer(AnimStartTimer, FTimerDelegate::CreateUObject(this, &ThisClass::PlayClip,
 			AttackId, Phase, Step, ClipSet, Index + 1, 0.0f, PlayRate), Remaining, false);
 	}
-	else if (Clip.GetEndSeconds() < Clip.Animation->GetPlayLength() - KINDA_SMALL_NUMBER)
+	else
 	{
+		// 섹션은 끝에서 그 자세로 멈추므로(자동 블렌드 아웃을 끈 몽타주) 끝에서 기본 자세로 되돌린다.
 		Timers.SetTimer(AnimStartTimer, FTimerDelegate::CreateUObject(this, &ThisClass::StopClip,
 			AttackId, Phase, Step), Remaining, false);
 	}

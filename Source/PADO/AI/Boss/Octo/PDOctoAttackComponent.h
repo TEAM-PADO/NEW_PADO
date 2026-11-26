@@ -22,7 +22,6 @@ class APDCharacterBase;
 class APDOcto;
 class UAnimInstance;
 class UAnimMontage;
-class UAnimSequenceBase;
 class UFXSystemAsset;
 class UFXSystemComponent;
 class APDOctoRock;
@@ -337,7 +336,7 @@ private:
 	/** 전조 구간 목록 전체를 전조 시간에 맞춰 늘이거나 줄여 재생한다. */
 	void PlayWindupClips(EClipSet ClipSet, float WindupSeconds, float ElapsedSeconds);
 	const TArray<FPDOctoAnimClip>* GetClips(EClipSet ClipSet) const;
-	/** 구간 목록 전체 길이(원본 속도 기준). */
+	/** 구간 목록 전체 길이(원래 속도 기준). */
 	float GetClipsLength(EClipSet ClipSet) const;
 	/** 비행 동작 목록을 비행 시간에 맞추는 재생 배율(목록 길이 ÷ 비행 시간). 2페이즈처럼 비행이 짧아져도 구르기·자세 풀기가 꼭대기에 맞는다. */
 	float GetLeapFlightClipScale() const;
@@ -348,7 +347,7 @@ private:
 	 * 예약에서 부를 때는 같은 공격·단계·순번일 때만 재생한다.
 	 */
 	void PlayClip(uint8 AttackId, EPDOctoAttackPhase Phase, uint8 Step, EClipSet ClipSet, int32 Index, float OffsetSeconds, float PlayRate);
-	/** 끝 지점이 원본 끝보다 앞인 마지막 구간을 그 지점에서 멈춘다. */
+	/** 마지막 구간(섹션)이 끝나면 기본 자세로 되돌린다. */
 	void StopClip(uint8 AttackId, EPDOctoAttackPhase Phase, uint8 Step);
 	/** 늦은 동작 시작·타격 FX 예약을 지운다(공격 종료·정리·EndPlay). */
 	void ClearPresentationTimers();

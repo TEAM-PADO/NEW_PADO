@@ -10,7 +10,6 @@
 #include "PDOctoAttackTypes.h"
 #include "PDOctoConfigData.generated.h"
 
-class UAnimSequenceBase;
 class UFXSystemAsset;
 class APDOctoRock;
 class USoundAttenuation;
@@ -157,15 +156,12 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category="Melee")
 	FPDOctoFinisherStrike MeleeFinisherStrike = MakeDefaultFinisher();
 
-	/** 1·2타 동작 후보(이족 Attack_Biped_Melee_A/B). 공격마다 직전과 다른 동작을 랜덤으로 고른다. */
+	/** 1·2타 동작 후보(AM_Octo_Melee의 Melee_A·Melee_B 섹션). 공격마다 직전과 다른 동작을 랜덤으로 고른다. */
 	UPROPERTY(EditDefaultsOnly, Category="Melee|Animation")
 	TArray<FPDOctoMeleeAnim> MeleeNormalAnims;
-	/** 마무리 동작(Ability_RMB_Smash). */
+	/** 마무리 동작(AM_Octo_Melee의 Finisher_Smash 섹션). */
 	UPROPERTY(EditDefaultsOnly, Category="Melee|Animation")
 	FPDOctoMeleeAnim MeleeFinisherAnim;
-	/** 근접 동작을 재생할 ABP_Octo의 슬롯 이름. ABP 애님 그래프에 같은 이름의 Slot 노드가 있어야 보인다. */
-	UPROPERTY(EditDefaultsOnly, Category="Melee|Animation")
-	FName MeleeAnimSlot = TEXT("DefaultSlot");
 
 	// ---- 근접 FX(연출 전용, 판정과 무관). 데디케이티드 서버는 띄우지 않는다. FX 항목은 나이아가라·Cascade(파티클 시스템) 둘 다 넣을 수 있다. ----
 

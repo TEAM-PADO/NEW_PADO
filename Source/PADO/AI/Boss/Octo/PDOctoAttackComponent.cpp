@@ -9,7 +9,6 @@
 #include "PADO/Character/PDCharacterBase.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
-#include "Animation/AnimSequenceBase.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "DrawDebugHelpers.h"
@@ -697,7 +696,7 @@ void UPDOctoAttackComponent::PresentState(const FPDOctoAttackState& PreviousStat
 	if (State.Phase == EPDOctoAttackPhase::Windup)
 	{
 		// 전조: 휘두르는 순간이 전조 끝에 오도록 앞부분을 늦춰(또는 건너뛰어) 처음부터 재생한다.
-		if (!Anim || !IsValid(Anim->Animation)) return;
+		if (!Anim || !Anim->IsValidAnim()) return;
 		float StartSeconds = 0.0f;
 		float PlayRate = 1.0f;
 		GetAnimTiming(*Anim, SegmentSeconds, StartSeconds, PlayRate);
@@ -707,7 +706,7 @@ void UPDOctoAttackComponent::PresentState(const FPDOctoAttackState& PreviousStat
 
 	// 실행(다음 타격까지의 간격): 방금 휘두른 동작은 끊지 않고 원래 속도로 팔로스루를 이어 간다.
 	if (UAnimMontage* Previous = ActiveMontage.Get()) AnimInstance->Montage_SetPlayRate(Previous, 1.0f);
-	if (!Anim || !IsValid(Anim->Animation)) return;
+	if (!Anim || !Anim->IsValidAnim()) return;
 	// 다음 동작은 원래 속도로, 휘두르는 순간이 다음 판정 시각에 오도록 늦게 시작해 이전 동작에서 섞여 들어온다.
 	float Delay = 0.0f;
 	float StartSeconds = 0.0f;
@@ -821,14 +820,37 @@ void UPDOctoAttackComponent::PlayStepAnim(const uint8 AttackId, const uint8 Step
 	const FPDOctoMeleeAnim* Anim = GetMeleeAnimForStep(Step);
 	const APDOcto* Octo = GetOcto();
 	UAnimInstance* AnimInstance = Octo && Octo->GetMesh() ? Octo->GetMesh()->GetAnimInstance() : nullptr;
-	if (!AnimInstance || !Anim || !IsValid(Anim->Animation) || PlayRate <= 0.0f
-		|| StartSeconds >= Anim->Animation->GetPlayLength())
+	if (!AnimInstance || !Anim || !Anim->IsValidAnim() || PlayRate <= 0.0f || StartSeconds >= Anim->GetLength())
 	{
 		return;
 	}
 	// 같은 슬롯의 이전 동작은 새 동작의 블렌드 인 동안 섞이며 빠진다.
-	ActiveMontage = AnimInstance->PlaySlotAnimationAsDynamicMontage(Anim->Animation, GetConfig().MeleeAnimSlot,
-		BlendInSeconds, PDOctoAttack::AnimBlendOutSeconds, PlayRate, 1, -1.0f, StartSeconds);
+	// 섹션 끝에서 다음 섹션으로 흘러가지 않게 끊는다(끝나기 전 몽타주의 자동 블렌드 아웃으로 기본 자세로 돌아간다).
+	FMontageBlendSettings BlendSettings;
+	BlendSettings.Blend.BlendTime = BlendInSeconds;
+	AnimInstance->Montage_PlayWithBlendSettings(Anim->Montage, BlendSettings, PlayRate, EMontagePlayReturnType::MontageLength,
+		Anim->GetStartSeconds() + StartSeconds, true);
+	AnimInstance->Montage_SetNextSection(Anim->Section, NAME_None, Anim->Montage);
+	ActiveMontage = Anim->Montage;
+}
+
+bool FPDOctoMeleeAnim::IsValidAnim() const
+{
+	return IsValid(Montage) && !Section.IsNone() && Montage->GetSectionIndex(Section) != INDEX_NONE;
+}
+
+float FPDOctoMeleeAnim::GetStartSeconds() const
+{
+	if (!IsValidAnim()) return 0.0f;
+	float Start = 0.0f;
+	float End = 0.0f;
+	Montage->GetSectionStartAndEndTime(Montage->GetSectionIndex(Section), Start, End);
+	return Start;
+}
+
+float FPDOctoMeleeAnim::GetLength() const
+{
+	return IsValidAnim() ? Montage->GetSectionLength(Montage->GetSectionIndex(Section)) : 0.0f;
 }
 
 const FPDOctoMeleeAnim* UPDOctoAttackComponent::GetMeleeAnimForStep(const int32 Step) const
