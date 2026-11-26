@@ -113,10 +113,7 @@ void UPDNPCQuestPage::Refresh()
 	const FPDServiceRuntimeState& State = Service->GetRuntimeState();
 	const bool bFiltered = Find(TEXT("QuestFilterAvailable")) != nullptr;
 	if (SelectionState == ESelectionState::Accepted && State.CompletedQuests.Contains(SelectedServiceQuest))
-	{
 		CompletedPresentation = SelectedServiceQuest;
-		bShowCompletedQuests = true;
-	}
 	const auto BindFilter = [&](const TCHAR* Name, bool bCompletedTab, const FText& Title)
 	{
 		if (auto* Button = Cast<UPDButtonBase>(Find(Name)))

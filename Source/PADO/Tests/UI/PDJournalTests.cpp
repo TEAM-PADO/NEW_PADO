@@ -148,6 +148,33 @@ bool FPDJournalAppearanceTest::RunTest(const FString&)
 	const FReply MouseReply=(NPCScreen->* &FJournalNPCInputAccess::NativeOnPreviewMouseButtonDown)(FGeometry(),Click);
 	TestFalse(TEXT("Acceptance dismissal leaves the same mouse click unhandled for underlying controls"),MouseReply.IsEventHandled());
 	TestEqual(TEXT("NPC mouse input immediately dismisses the notice"),AcceptedPanel->GetVisibility(),ESlateVisibility::Collapsed);
+	const auto* CompleteCaption=Feedback->GetWidgetFromName(TEXT("QuestToastCompletedLabel"));
+	const auto* Rewards=Cast<UCommonTextBlock>(Feedback->GetWidgetFromName(TEXT("QuestToastRewards")));
+	if (!TestNotNull(TEXT("Authored completion caption"),CompleteCaption) || !TestNotNull(TEXT("Authored quest reward line"),Rewards)) return false;
+	FPDQuestFeedback CompletionNotice=Accepted;
+	CompletionNotice.Kind=EPDQuestFeedbackKind::Completed;
+	CompletionNotice.Entry.Rewards={{TEXT("Item.Id.Weapon.Shotgun"),1},{TEXT("Item.Id.Ammo.Shotgun.Basic"),12}};
+	CompletionNotice.Entry.RewardMoney=200;
+	FeedbackModel->OnFeedback.Broadcast(CompletionNotice);
+	Feedback->NativeTick(FGeometry(),.2f);
+	TestTrue(TEXT("Reporting uses the same toast with the completion caption"),AcceptedPanel->IsVisible() && CompleteCaption->IsVisible());
+	TestTrue(TEXT("The toast lists each item quantity and the currency reward"),Rewards->IsVisible()
+		&& Rewards->GetText().ToString().Contains(TEXT("×1"))
+		&& Rewards->GetText().ToString().Contains(TEXT("×12"))
+		&& Rewards->GetText().ToString().Contains(TEXT("◇ 200")));
+	TestFalse(TEXT("Completion does not consume the acceptance shortcut"),Feedback->DismissAcceptedNotice());
+	Feedback->NativeTick(FGeometry(),UPDUITheme::Get()->AcceptedNoticeSeconds+.1f);
+	TestFalse(TEXT("Completion disappears on the shared notice timer"),AcceptedPanel->IsVisible());
+	CompletionNotice.Entry.Rewards.Reset();
+	CompletionNotice.Entry.RewardMoney=0;
+	FeedbackModel->OnFeedback.Broadcast(CompletionNotice);
+	Feedback->NativeTick(FGeometry(),.2f);
+	TestTrue(TEXT("A quest without rewards still shows completion"),AcceptedPanel->IsVisible() && CompleteCaption->IsVisible());
+	TestFalse(TEXT("A quest without rewards hides the reward line"),Rewards->IsVisible());
+	FeedbackModel->OnFeedback.Broadcast(Accepted);
+	Feedback->NativeTick(FGeometry(),.2f);
+	TestFalse(TEXT("Acceptance hides completion-only elements"),CompleteCaption->IsVisible() || Rewards->IsVisible());
+	Feedback->DismissAcceptedNotice();
 	{
 		// Edit the shared preset, not the native presenter. Existing and newly created hosts must agree.
 		auto* Theme = const_cast<UPDUITheme*>(UPDUITheme::Get());

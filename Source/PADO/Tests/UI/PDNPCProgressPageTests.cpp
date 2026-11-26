@@ -917,6 +917,10 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		TestEqual(TEXT("Submitting a quest is labeled as completion"), ButtonText->GetPropertyValue_InContainer(QuestAction).ToString(), FString(TEXT("의뢰 완료")));
 		QuestAction->OnClicked().Broadcast();
 		TestTrue(TEXT("Shotgun submission completes through the real service"), Runtime->CompletedQuests.Contains(ShotgunId));
+		const auto* CurrentAfterSubmit = Cast<UPDButtonBase>(FindNPCWidget(Authored,TEXT("QuestFilterAvailable")));
+		const auto* HistoryAfterSubmit = Cast<UPDButtonBase>(FindNPCWidget(Authored,TEXT("QuestFilterCompleted")));
+		TestTrue(TEXT("Reporting keeps the Current tab selected"), CurrentAfterSubmit && CurrentAfterSubmit->GetSelected()
+			&& HistoryAfterSubmit && !HistoryAfterSubmit->GetSelected());
 		TestTrue(TEXT("After completion a sole available successor gets a visible button"),
 			QuestAction->IsVisible() && QuestAction->GetIsEnabled() &&
 			ButtonText->GetPropertyValue_InContainer(QuestAction).EqualTo(NSLOCTEXT("PADO.NPC", "ViewNextQuest", "다음 의뢰 보기")));

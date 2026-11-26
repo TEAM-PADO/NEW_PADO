@@ -53,6 +53,7 @@ private:
 	FDelegateHandle FeedbackHandle;
 	float RefreshRemaining=0;
 	float AcceptedAge=MAX_flt;
+	UPROPERTY(Transient) bool bShowingQuestCompletion=false;
 	float ProgressAge=MAX_flt;
 	FPDQuestFeedback CurrentProgress;
 	TArray<FPDQuestFeedback> ProgressQueue;
