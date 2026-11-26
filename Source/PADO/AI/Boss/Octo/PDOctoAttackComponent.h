@@ -24,6 +24,7 @@ class UAnimInstance;
 class UAnimMontage;
 class UAnimSequenceBase;
 class UFXSystemAsset;
+class UFXSystemComponent;
 class APDOctoRock;
 class UPDOctoConfigData;
 
@@ -92,7 +93,7 @@ public:
 	/** 레이드 시작 인원별 솟는 돌 개수(DA). */
 	int32 GetRockCount() const;
 	/** 돌이 꽂혔다(서버, 돌이 부름). 꽂힌 지점 원형 범위의 플레이어에게 피해·넉백 1회. 적용한 대상 수를 돌려준다. */
-	int32 HandleRockImpact(const AActor& Rock, const FVector& Center);
+	int32 HandleRockImpact(const AActor& Rock, const FVector& Center, TArray<AActor*>* OutHitActors = nullptr);
 	/** 바닥·손·비행·꽂힌 돌을 모두 FX와 함께 없앤다(사망·레이드 종료·귀환 초기화·상태 이탈·페이즈 전환). */
 	void ClearRocks();
 
@@ -303,6 +304,8 @@ private:
 	 * 둘 다 풀에서 가져와 끝나면 자동으로 돌려준다. 다른 종류이거나 비어 있으면 아무것도 하지 않는다.
 	 */
 	void SpawnFX(UFXSystemAsset* System, const FVector& Location, const FRotator& Rotation, float Scale) const;
+	/** 소리들을 Location에서 재생한다(옥토 공통 3D 감쇠·사운드 클래스 적용, 데디케이티드 서버 제외). AttachTo가 있으면 따라간다. */
+	void PlayOctoSounds(const TArray<FPDOctoSound>& Sounds, const FVector& Location, USceneComponent* AttachTo = nullptr) const;
 	/** 구간 목록 동작 종류(돌진·도약). */
 	enum class EClipSet : uint8
 	{
@@ -315,11 +318,29 @@ private:
 	void PresentCharge(float ElapsedSeconds);
 	/** 도약 단계별 동작: 전조(전조 시간에 맞춤) → 비행 → 착지(FX)·실패 낙하 → 회복 동작. */
 	void PresentLeap(float ElapsedSeconds);
+	/** 돌진하는 동안 발자국 FX를 하나 띄운다(반복 타이머). 돌진 단계가 아니면 타이머를 멈춘다. */
+	void SpawnChargeFootstep();
+	/** 돌진하는 동안 달리는 진동 카메라 흔들림(반복 타이머). 돌진 단계가 아니면 타이머를 멈춘다. */
+	void PlayChargeRunShake();
+	/** 내려찍기 FX를 옥토 몸에 붙여 띄운다(예약 타이머). 그 도약 비행이 아니면 띄우지 않는다. */
+	void SpawnLeapSlamFX(uint8 AttackId);
+	/** 도약 전조 발밑 FX(예약 타이머). 그 도약의 전조가 아니면 띄우지 않는다. */
+	void SpawnLeapWindupFX(uint8 AttackId);
+	/** 돌 집기 손 아래 바닥 FX(예약 타이머). 그 투척의 집기 단계가 아니면 띄우지 않는다. */
+	void SpawnRockGrabFX(uint8 AttackId, uint8 Step);
+	/** 투척 솟음 단계의 포효 소리(예약 타이머). 그 투척의 솟음 단계가 아니면 내지 않는다. */
+	void PlayThrowRoarSound(uint8 AttackId);
+	/** 돌진 전조 몸 FX를 끈다. */
+	void StopChargeWindupFX();
 	/** 변신 동작(변신 시간에 맞춤)과 시작 FX. */
 	void PresentTransform(float ElapsedSeconds);
 	/** 전조 구간 목록 전체를 전조 시간에 맞춰 늘이거나 줄여 재생한다. */
 	void PlayWindupClips(EClipSet ClipSet, float WindupSeconds, float ElapsedSeconds);
 	const TArray<FPDOctoAnimClip>* GetClips(EClipSet ClipSet) const;
+	/** 구간 목록 전체 길이(원본 속도 기준). */
+	float GetClipsLength(EClipSet ClipSet) const;
+	/** 비행 동작 목록을 비행 시간에 맞추는 재생 배율(목록 길이 ÷ 비행 시간). 2페이즈처럼 비행이 짧아져도 구르기·자세 풀기가 꼭대기에 맞는다. */
+	float GetLeapFlightClipScale() const;
 	/** 구간 목록을 목록 시간 SequenceSeconds(재생 속도 적용) 위치부터 이어 재생한다. 목록이 비면 동작을 끊는다. */
 	void PlayClips(EClipSet ClipSet, float SequenceSeconds, float PlayRate);
 	/**
@@ -360,6 +381,16 @@ private:
 	FTimerHandle AnimStartTimer;
 	/** 돌진 회전 가속 중 동작 재생 속도 갱신(연출, 모든 기기). */
 	FTimerHandle ClipRateTimer;
+	/** 돌진 발자국 FX 반복·도약 내려찍기 FX 예약(연출, 모든 기기). */
+	FTimerHandle ChargeFootstepTimer;
+	FTimerHandle LeapSlamFXTimer;
+	FTimerHandle LeapWindupFXTimer;
+	FTimerHandle ChargeRunShakeTimer;
+	FTimerHandle RockGrabFXTimer;
+	FTimerHandle ThrowRoarSoundTimer;
+	/** 돌진 전조 동안 몸에 붙은 FX(전조가 끝나면 끈다). */
+	TWeakObjectPtr<UFXSystemComponent> ChargeWindupFXComponent;
+	int32 ChargeFootstepIndex = 0;
 	/** 지금 재생 중인 구간 목록 순번(재생 속도가 바뀔 때 다음 구간 예약을 다시 맞춘다). */
 	int32 ActiveClipIndex = INDEX_NONE;
 	/** 타격별 FX 예약(연출, 모든 기기). 단계가 바뀌어도 지우지 않아 판정 순간과 단계 복제가 겹쳐도 빠지지 않는다. */

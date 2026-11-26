@@ -55,6 +55,10 @@ struct FPDOctoRockState
 	/** Flying: 출발 속도. 각 기기가 출발 위치·속도·중력·시작 서버 시각으로 같은 포물선을 그린다. */
 	UPROPERTY(BlueprintReadOnly)
 	FVector_NetQuantize10 Velocity = FVector::ZeroVector;
+
+	/** Embedded: 꽂힘 범위 피해를 받은 플레이어(적중 FX 위치). 최대 4명. */
+	UPROPERTY(BlueprintReadOnly)
+	TArray<TObjectPtr<AActor>> HitActors;
 };
 
 UCLASS()

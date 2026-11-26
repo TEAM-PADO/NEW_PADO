@@ -638,6 +638,8 @@ void UPDOctoAttackComponent::PresentState(const FPDOctoAttackState& PreviousStat
 
 	// 단계가 바뀌면 이전 단계에서 예약한 늦은 동작 시작은 버린다.
 	if (UWorld* World = GetWorld()) World->GetTimerManager().ClearTimer(AnimStartTimer);
+	// 돌진 전조 몸 FX는 돌진 전조 동안만 켠다(다음 단계·취소·다른 공격이면 끈다).
+	if (State.Type != EPDOctoAttackType::Charge || State.Phase != EPDOctoAttackPhase::Windup) StopChargeWindupFX();
 	const APDOcto* Octo = GetOcto();
 	USkeletalMeshComponent* Mesh = Octo ? Octo->GetMesh() : nullptr;
 	UAnimInstance* AnimInstance = Mesh ? Mesh->GetAnimInstance() : nullptr;
@@ -734,6 +736,7 @@ void UPDOctoAttackComponent::SpawnStrikeFX(const uint8 AttackId, const uint8 Ste
 	if (Step < MeleeStrikeCount - 1)
 	{
 		// 일반 타격: 휘두른 손 위치. 손 본이 없으면 옥토 앞쪽 캡슐 표면.
+		PlayOctoSounds(Config.MeleeSwingSounds, Octo->GetActorLocation() + Direction * CapsuleRadius);
 		if (!Config.MeleeStrikeFX) return;
 		const FPDOctoMeleeAnim* Anim = GetMeleeAnimForStep(Step);
 		const USkeletalMeshComponent* Mesh = Octo->GetMesh();
@@ -748,6 +751,8 @@ void UPDOctoAttackComponent::SpawnStrikeFX(const uint8 AttackId, const uint8 Ste
 	// 마무리: 판정과 같은 원. 중심 바닥에 균열, 테두리 바닥에 흙먼지(바깥쪽을 봄).
 	auto ToGround = [this](const FVector& Point) { return FindFXGround(Point); };
 	const FVector Center = GetFinisherCenter();
+	PDOctoFX::PlayCameraShake(this, Config.MeleeFinisherShake, Center);
+	PlayOctoSounds(Config.MeleeFinisherSounds, Center);
 	if (Config.MeleeFinisherCenterFX)
 	{
 		SpawnFX(Config.MeleeFinisherCenterFX, ToGround(Center), Facing, Config.MeleeFinisherCenterFXScale);
@@ -786,6 +791,12 @@ FVector UPDOctoAttackComponent::FindFXGround(FVector Point) const
 void UPDOctoAttackComponent::SpawnFX(UFXSystemAsset* System, const FVector& Location, const FRotator& Rotation, const float Scale) const
 {
 	PDOctoFX::SpawnAtLocation(this, System, Location, Rotation, Scale);
+}
+
+void UPDOctoAttackComponent::PlayOctoSounds(const TArray<FPDOctoSound>& Sounds, const FVector& Location, USceneComponent* AttachTo) const
+{
+	const UPDOctoConfigData& Config = GetConfig();
+	PDOctoFX::PlaySounds(this, Sounds, Location, Config.SoundAttenuation, Config.SoundClass, AttachTo);
 }
 
 void UPDOctoAttackComponent::GetChainedAnimTiming(const FPDOctoMeleeAnim& Anim, const float SegmentSeconds, const float ElapsedSeconds,
