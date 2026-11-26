@@ -171,11 +171,15 @@ void APDOctoRock::Embed(const FVector& Impact)
 	{
 		Rest = Ground.ImpactPoint;
 	}
-	SetState(EPDOctoRockPhase::Embedded, Rest, State.Direction);
+	// 피해를 먼저 주고, 맞은 플레이어를 상태에 담아 복제한다(각 기기가 그 몸에 적중 FX를 띄운다).
+	TArray<AActor*> HitActors;
 	if (APDOcto* Octo = GetOcto())
 	{
-		if (UPDOctoAttackComponent* Attack = Octo->GetAttack()) Attack->HandleRockImpact(*this, Rest);
+		if (UPDOctoAttackComponent* Attack = Octo->GetAttack()) Attack->HandleRockImpact(*this, Rest, &HitActors);
 	}
+	State.HitActors.Reset();
+	for (AActor* Hit : HitActors) State.HitActors.Add(Hit);
+	SetState(EPDOctoRockPhase::Embedded, Rest, State.Direction);
 	GetWorldTimerManager().SetTimer(PhaseTimer, this, &ThisClass::Despawn, FMath::Max(GetConfig().RockEmbedSeconds, 0.01f), false);
 }
 
@@ -226,7 +230,11 @@ void APDOctoRock::ApplyState(const FPDOctoRockState& PreviousState)
 		Mesh->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
 		if (State.Phase == EPDOctoRockPhase::Rising)
 		{
-			if (bFresh) PDOctoFX::SpawnAtLocation(this, Config.RockRiseFX.System, State.Location, Facing, Config.RockRiseFX.Scale);
+			if (bFresh)
+			{
+				PDOctoFX::SpawnAtLocation(this, Config.RockRiseFX.System, State.Location, Facing, Config.RockRiseFX.Scale);
+				PDOctoFX::PlaySounds(this, Config.RockRiseSounds, State.Location, Config.SoundAttenuation, Config.SoundClass);
+			}
 			// 솟는 동안 메시만 바닥 아래에서 올린다(Tick).
 			SetActorTickEnabled(true);
 			Tick(0.0f);
@@ -263,7 +271,11 @@ void APDOctoRock::ApplyState(const FPDOctoRockState& PreviousState)
 		SetActorHiddenInGame(false);
 		// 날아가는 돌도 총알을 막는다. 충돌 판정은 서버의 구 검사가 하고, 메시는 막는 용도다.
 		Mesh->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
-		if (bFresh) PDOctoFX::SpawnAtLocation(this, Config.RockThrowFX.System, State.Location, Facing, Config.RockThrowFX.Scale);
+		if (bFresh)
+		{
+			PDOctoFX::SpawnAtLocation(this, Config.RockThrowFX.System, State.Location, Facing, Config.RockThrowFX.Scale);
+			PDOctoFX::PlaySounds(this, Config.RockThrowSounds, State.Location, Config.SoundAttenuation, Config.SoundClass);
+		}
 		TrailFX = PDOctoFX::SpawnAttached(Config.RockTrailFX.System, Root, NAME_None, Config.RockTrailFX.Scale);
 		// 메시만 무작위 축으로 돈다(기기마다 다른 축, 복제 없음). 꽂히면 메시 자세를 되돌린다.
 		SpinAxis = FMath::VRand();
@@ -275,7 +287,17 @@ void APDOctoRock::ApplyState(const FPDOctoRockState& PreviousState)
 		SetActorLocation(State.Location);
 		SetActorHiddenInGame(false);
 		Mesh->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
-		if (bFresh) PDOctoFX::SpawnAtLocation(this, Config.RockImpactFX.System, State.Location, Facing, Config.RockImpactFX.Scale);
+		if (bFresh)
+		{
+			PDOctoFX::SpawnAtLocation(this, Config.RockImpactFX.System, State.Location, Facing, Config.RockImpactFX.Scale);
+			PDOctoFX::PlayCameraShake(this, Config.RockImpactShake, State.Location);
+			PDOctoFX::PlaySounds(this, Config.RockImpactSounds, State.Location, Config.SoundAttenuation, Config.SoundClass);
+			// 맞은 플레이어마다 그 몸 위치에 적중 FX(돌이 날아온 방향을 본다).
+			for (const AActor* Hit : State.HitActors)
+			{
+				if (IsValid(Hit)) PDOctoFX::SpawnAtLocation(this, Config.RockHitCharacterFX.System, Hit->GetActorLocation(), Facing, Config.RockHitCharacterFX.Scale);
+			}
+		}
 		return;
 	case EPDOctoRockPhase::Gone:
 		DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);

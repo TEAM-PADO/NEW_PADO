@@ -199,6 +199,7 @@ bool FPDOctoThrowTest::RunTest(const FString& Parameters)
 	Impact->Embed(Center);
 	TestTrue(TEXT("Embedded rock"), Impact->GetPhase() == EPDOctoRockPhase::Embedded);
 	TestTrue(TEXT("Embedding damages the player nearby"), GetHealth(*First) < BeforeEmbed);
+	TestTrue(TEXT("The hit player is replicated for the hit FX"), Impact->State.HitActors.Num() == 1 && Impact->State.HitActors[0].Get() == First);
 	TestTrue(TEXT("Embedded rock lifetime"), Timers.GetTimerRemaining(Impact->PhaseTimer) > 5.9f);
 
 	// 보스 정지(사망·레이드 종료·귀환 초기화): 끝난 투척의 꽂힌 돌도 사라진다.
