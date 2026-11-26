@@ -337,11 +337,12 @@ void UPDOctoAttackComponent::PresentLeap(const float ElapsedSeconds)
 		}
 		else if (State.Step == 0)
 		{
-			// 비행 동작도 비행 진행에 맞춰 재생한다(꼭대기에서 느려지고 내려찍기에서 빨라진다). 속도는 반복 타이머가 계속 맞춘다.
+			// 비행 동작 목록 전체를 비행 진행에 맞춰 재생한다(목록 길이를 비행 시간에 맞춰 늘이거나 줄인다). 속도는 반복 타이머가 계속 맞춘다.
 			const float FlightSeconds = FMath::Max(Config.LeapFlightSeconds, 0.1f);
+			const float Scale = GetLeapFlightClipScale();
 			float Rate = 1.0f;
 			const float Progress = GetLeapFlightProgress(ElapsedSeconds / FlightSeconds, &Rate);
-			PlayClips(EClipSet::LeapFlight, Progress * FlightSeconds, FMath::Max(Rate, 0.1f));
+			PlayClips(EClipSet::LeapFlight, Progress * FlightSeconds * Scale, FMath::Max(Rate * Scale, 0.1f));
 			StartClipRateUpdates();
 		}
 		return;

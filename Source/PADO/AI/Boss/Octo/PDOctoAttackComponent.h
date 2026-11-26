@@ -320,6 +320,10 @@ private:
 	/** 전조 구간 목록 전체를 전조 시간에 맞춰 늘이거나 줄여 재생한다. */
 	void PlayWindupClips(EClipSet ClipSet, float WindupSeconds, float ElapsedSeconds);
 	const TArray<FPDOctoAnimClip>* GetClips(EClipSet ClipSet) const;
+	/** 구간 목록 전체 길이(원본 속도 기준). */
+	float GetClipsLength(EClipSet ClipSet) const;
+	/** 비행 동작 목록을 비행 시간에 맞추는 재생 배율(목록 길이 ÷ 비행 시간). 2페이즈처럼 비행이 짧아져도 구르기·자세 풀기가 꼭대기에 맞는다. */
+	float GetLeapFlightClipScale() const;
 	/** 구간 목록을 목록 시간 SequenceSeconds(재생 속도 적용) 위치부터 이어 재생한다. 목록이 비면 동작을 끊는다. */
 	void PlayClips(EClipSet ClipSet, float SequenceSeconds, float PlayRate);
 	/**

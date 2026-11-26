@@ -226,7 +226,7 @@ public:
 	/** 회전 가속을 시작할 때 구르기 동작의 재생 배율. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Charge", meta=(ClampMin="0.05"))
 	float ChargeSpinUpStartRate = 0.3f;
-	/** 회전 가속 끝·돌진 중 구르기 동작의 재생 배율. 시험값. */
+	/** 회전 가속 끝·돌진 중 동작의 재생 배율. 달리기 동작이면 돌진 속도 ÷ (동작 발 속도 × 메시 크기)로 맞춘다. 2페이즈는 실행 속도 ÷ 커지는 배율을 곱한다. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Charge", meta=(ClampMin="0.05"))
 	float ChargeRollRate = 1.5f;
 	/** 전조·돌진 중 몸 회전 속도. 시험값. */
@@ -317,12 +317,12 @@ public:
 	/** 출발·착지 높이를 잇는 직선 위로 포물선 꼭대기가 올라가는 높이. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Leap", meta=(ClampMin="0.0", Units="cm"))
 	float LeapArcHeight = 400.0f;
-	/** 도약 체공 강도. 1이면 일정한 속도, 클수록 빠르게 솟아 꼭대기에서 오래 멈칫하고 빠르게 내려찍는다(비행 시간·경로는 그대로). 시험값. */
+	/** 도약 체공 강도. 1이면 일정한 속도(멈춤 없는 포물선), 클수록 빠르게 솟아 꼭대기에서 오래 멈칫하고 빠르게 내려찍는다(비행 시간·경로는 그대로). */
 	UPROPERTY(EditDefaultsOnly, Category="Leap", meta=(ClampMin="1.0", ClampMax="5.0"))
-	float LeapHangStrength = 2.0f;
-	/** 꼭대기에 닿는 시점(비행 시간 비율). 0.5보다 크면 오르는 데 더 걸리고 내려찍기가 짧고 빠르다. 시험값. */
+	float LeapHangStrength = 1.0f;
+	/** 꼭대기에 닿는 시점(비행 시간 비율). 0.5보다 크면 오르는 데 더 걸리고 내려찍기가 짧고 빠르다. */
 	UPROPERTY(EditDefaultsOnly, Category="Leap", meta=(ClampMin="0.1", ClampMax="0.9"))
-	float LeapApexTimeRatio = 0.55f;
+	float LeapApexTimeRatio = 0.5f;
 	/** 착지 범위·피해·넉백. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Leap")
 	FPDOctoLeapStrike LeapStrike = MakeDefaultLeapStrike();

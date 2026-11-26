@@ -583,12 +583,26 @@ void UPDOctoAttackComponent::PresentCharge(const float ElapsedSeconds)
 void UPDOctoAttackComponent::PlayWindupClips(const EClipSet ClipSet, const float WindupSeconds, const float ElapsedSeconds)
 {
 	// 전조 구간 목록 전체를 전조 시간에 맞춰 늘이거나 줄여 재생한다.
-	const TArray<FPDOctoAnimClip>* Clips = GetClips(ClipSet);
-	float Total = 0.0f;
-	if (Clips) for (const FPDOctoAnimClip& Clip : *Clips) Total += Clip.GetLength();
+	const float Total = GetClipsLength(ClipSet);
 	if (Total <= 0.0f) return;
 	const float Rate = Total / FMath::Max(WindupSeconds, 0.05f);
 	PlayClips(ClipSet, ElapsedSeconds * Rate, Rate);
+}
+
+float UPDOctoAttackComponent::GetClipsLength(const EClipSet ClipSet) const
+{
+	float Total = 0.0f;
+	if (const TArray<FPDOctoAnimClip>* Clips = GetClips(ClipSet))
+	{
+		for (const FPDOctoAnimClip& Clip : *Clips) Total += Clip.GetLength();
+	}
+	return Total;
+}
+
+float UPDOctoAttackComponent::GetLeapFlightClipScale() const
+{
+	const float Total = GetClipsLength(EClipSet::LeapFlight);
+	return Total > 0.0f ? Total / FMath::Max(GetConfig().LeapFlightSeconds, 0.1f) : 1.0f;
 }
 
 const TArray<FPDOctoAnimClip>* UPDOctoAttackComponent::GetClips(const EClipSet ClipSet) const
@@ -728,6 +742,7 @@ void UPDOctoAttackComponent::UpdateClipRate()
 	{
 		ClipSet = EClipSet::LeapFlight;
 		GetLeapFlightProgress(Elapsed / FMath::Max(GetConfig().LeapFlightSeconds, 0.1f), &Rate);
+		Rate *= GetLeapFlightClipScale();
 	}
 	else
 	{

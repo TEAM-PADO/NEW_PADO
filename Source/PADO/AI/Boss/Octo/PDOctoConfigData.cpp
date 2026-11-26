@@ -10,6 +10,8 @@ UPDOctoConfigData* UPDOctoConfigData::MakePhase2Config(const UPDOctoConfigData& 
 	Config->MeleeSecondStrikeSeconds /= Speed;
 	Config->MeleeFinisherSeconds /= Speed;
 	Config->ChargeSpeed *= Speed;
+	// 돌진 동작 재생 배율: 빨라진 만큼 빠르게, 커진 몸의 보폭만큼 느리게(발이 미끄러지지 않게).
+	Config->ChargeRollRate *= Speed / FMath::Max(Base.Phase2GrowthScale, 0.01f);
 	Config->LeapFlightSeconds /= Speed;
 	Config->RockGrabSeconds /= Speed;
 	Config->RockGrabAttachSeconds /= Speed;

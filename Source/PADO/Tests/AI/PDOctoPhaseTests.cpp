@@ -39,6 +39,8 @@ bool FPDOctoPhaseTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Same melee windup"), Phase2->MeleeWindupSeconds, Base->MeleeWindupSeconds, 0.001f);
 	TestEqual(TEXT("Same melee recovery"), Phase2->MeleeRecoverySeconds, Base->MeleeRecoverySeconds, 0.001f);
 	TestEqual(TEXT("Faster charge"), Phase2->ChargeSpeed, Base->ChargeSpeed * Speed, 0.01f);
+	TestEqual(TEXT("Charge motion rate follows speed and size"), Phase2->ChargeRollRate,
+		Base->ChargeRollRate * Speed / Base->Phase2GrowthScale, 0.001f);
 	TestEqual(TEXT("Shorter leap flight"), Phase2->LeapFlightSeconds, Base->LeapFlightSeconds / Speed, 0.001f);
 	TestEqual(TEXT("Same rock aim"), Phase2->RockAimSeconds, Base->RockAimSeconds, 0.001f);
 	TestEqual(TEXT("Faster rock flight"), Phase2->RockGravity, Base->RockGravity * Speed * Speed, 0.1f);
