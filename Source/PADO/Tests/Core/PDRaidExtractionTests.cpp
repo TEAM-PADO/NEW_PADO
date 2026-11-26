@@ -1,6 +1,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "Misc/AutomationTest.h"
+#include "Misc/ScopeExit.h"
 #include "Tests/PDTestWorldUtils.h"
 #include "Core/Raid/PDRaidGameMode.h"
 #include "Core/Raid/PDRaidGameState.h"
@@ -8,7 +9,17 @@
 #include "GameFramework/PlayerState.h"
 #include "Inventory/Struct/PDPersonalItemSnapshot.h"
 #include "Character/PDHealthComponent.h"
+#include "Character/PDPlayerController.h"
+#include "Engine/LocalPlayer.h"
+#include "EngineUtils.h"
+#include "LevelSequence.h"
+#include "LevelSequenceActor.h"
+#include "LevelSequencePlayer.h"
+#include "MovieScene.h"
+#include "MovieSceneBinding.h"
 #include "Tests/PDCharacterTestUtils.h"
+#include "Tracks/MovieSceneLevelVisibilityTrack.h"
+#include "Tracks/MovieScenePropertyTrack.h"
 #include "UObject/UnrealType.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDRaidExtractionStateTest, "PADO.Core.Raid.ExtractionState",
@@ -170,6 +181,50 @@ bool FPDRaidWipeRulesTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("1인 기절도 소생 가능한 동료가 없어 전멸"), APDRaidGameMode::IsRemainingPartyWiped(Participants));
 	TestFalse(TEXT("빈 명단은 전멸 아님"), APDRaidGameMode::IsRemainingPartyWiped({}));
 	PDTestWorldUtils::DestroyTestWorld(World);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDRaidExtractionCinematicTest, "PADO.Core.Raid.ExtractionCinematic",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDRaidExtractionCinematicTest::RunTest(const FString& Parameters)
+{
+	FWorldContext* Context = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(Context);
+	if (!TestNotNull(TEXT("Cinematic test world"), World)) return false;
+	ON_SCOPE_EXIT { PDTestWorldUtils::DestroyTestWorld(World); };
+	World->SetGameState(World->SpawnActor<APDRaidGameState>());
+	APDPlayerController* Controller = World->SpawnActor<APDPlayerController>();
+	if (!TestNotNull(TEXT("Cinematic viewer"), Controller)) return false;
+	Controller->Player = NewObject<ULocalPlayer>(GEngine);
+	Controller->ChangeState(NAME_Spectating);
+	Controller->ClientNotifyRaidResult(true, true, false);
+	TestFalse(TEXT("An ordinary extraction does not start the cinematic"), Controller->IsPlayingRaidExtractionCinematic());
+	Controller->ClientNotifyRaidResult(true, true, true);
+	if (!TestTrue(TEXT("An eligible extraction starts the cinematic"), Controller->IsPlayingRaidExtractionCinematic())) return false;
+
+	TActorIterator<ALevelSequenceActor> SequenceActors(World);
+	ALevelSequenceActor* SequenceActor = SequenceActors ? *SequenceActors : nullptr;
+	if (!TestNotNull(TEXT("Local cinematic actor"), SequenceActor)) return false;
+	const UMovieScene& Scene = *SequenceActor->GetSequence()->GetMovieScene();
+	TestFalse(TEXT("The cinematic cannot hide the raid sublevel"), Scene.GetTracks().ContainsByPredicate(
+		[](const UMovieSceneTrack* Track) { return Track->IsA<UMovieSceneLevelVisibilityTrack>(); }));
+	TestFalse(TEXT("The cinematic cannot disable the cave gate collision"), Scene.GetBindings().ContainsByPredicate(
+		[](const FMovieSceneBinding& Binding)
+		{
+			return Binding.GetTracks().ContainsByPredicate([](const UMovieSceneTrack* Track)
+			{
+				const UMovieScenePropertyTrack* Property = Cast<UMovieScenePropertyTrack>(Track);
+				return Property && Property->GetPropertyName() == TEXT("bActorEnableCollision");
+			});
+		}));
+
+	AActor* SpectatorTarget = World->SpawnActor<AActor>();
+	Controller->ClientSetViewTarget(SpectatorTarget);
+	TestTrue(TEXT("Spectator updates wait until the cinematic ends"), Controller->GetViewTarget() != SpectatorTarget);
+	SequenceActor->GetSequencePlayer()->OnFinished.Broadcast();
+	TestFalse(TEXT("Sequence completion clears playback"), Controller->IsPlayingRaidExtractionCinematic());
+	TestEqual(TEXT("The latest spectator target takes effect after playback"), Controller->GetViewTarget(), SpectatorTarget);
 	return true;
 }
 

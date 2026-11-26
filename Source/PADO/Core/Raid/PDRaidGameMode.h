@@ -161,7 +161,7 @@ private:
 	void PublishRaidResultPresentation(APlayerState* PlayerState, bool bExtracted, EPDRaidResultEndReason EndReason,
 		const FPDPersonalItemSnapshot& BeforeResolutionItems);
 	/** 플레이어 몸을 레이드 결과에 맞춰 남기거나 숨기고 관전 상태로 전환합니다. */
-	void EnterSpectating(APlayerState* PlayerState, bool bHidePawn);
+	void EnterSpectating(APlayerState* PlayerState, bool bHidePawn, bool bPlayExtractionCinematic = false);
 	bool AreRaidResultsAcknowledged() const;
 	/** 기존 대상을 유지하고 사망·탈출·이탈로 무효가 된 경우에만 다음 동료를 선택합니다. */
 	void RefreshRaidSpectatingTargets();

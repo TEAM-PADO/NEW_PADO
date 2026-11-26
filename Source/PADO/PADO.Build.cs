@@ -34,7 +34,7 @@ public class PADO : ModuleRules
 		});
 
 
-		PrivateDependencyModuleNames.AddRange(new string[] { "NavigationSystem", "Json" });
+		PrivateDependencyModuleNames.AddRange(new string[] { "NavigationSystem", "Json", "LevelSequence", "MovieScene", "MovieSceneTracks" });
 
 		/** 기존 OSS가 초기화한 Steam SDK로 호스트 로비 유형만 변경합니다. */
 		bool bSteamLobbyVisibility = Target.Platform == UnrealTargetPlatform.Win64
