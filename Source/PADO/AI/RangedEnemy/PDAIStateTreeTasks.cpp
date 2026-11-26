@@ -193,6 +193,11 @@ void FPDAIPatrolTask::ExitState(FStateTreeExecutionContext& Context, const FStat
 
 void FPDAIPatrolTask::AdvancePoint(FInstanceDataType& Data, const int32 PointCount)
 {
+	if (Data.PatrolSpline->IsClosedLoop())
+	{
+		Data.PointIndex = (Data.PointIndex + 1) % PointCount;
+		return;
+	}
 	if (Data.PointIndex + Data.Direction >= PointCount || Data.PointIndex + Data.Direction < 0)
 	{
 		Data.Direction *= -1;

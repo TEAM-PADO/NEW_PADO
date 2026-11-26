@@ -49,6 +49,8 @@ public:
 	bool RestoreRuntime(const FString& ParticipantId, UPDInventoryComponent* Inventory, FString& OutError) const;
 	/** 서버 규칙에서만 호출합니다. 미완료 결과가 있으면 새 결과 대신 기존 결과를 재시도해야 합니다. */
 	bool CreateCheckpoint(const FString& ParticipantId, const UPDInventoryComponent* Inventory, FPDProfileCheckpoint& OutCheckpoint, FString& OutError);
+	bool CreateClothingCheckpoint(const FString& ParticipantId, const UPDInventoryComponent* Inventory, const FPDClothingSelection& Selection,
+		FPDProfileCheckpoint& OutCheckpoint, FString& OutError);
 	/** 승인된 정거장·레이드 이탈 시 이전 미완료 결과를 최신 상태로 대체합니다. 저장 성공으로 간주하지 않습니다. */
 	bool CreateExitCheckpoint(const FString& ParticipantId, const UPDInventoryComponent* Inventory, FPDProfileCheckpoint& OutCheckpoint, FString& OutError);
 	/** 로딩 완료 뒤 출격 기록과 서버 물품을 같은 체크포인트로 생성합니다. 실제 파일 완료 ACK를 시작 조건으로 사용합니다. */

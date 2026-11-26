@@ -7,7 +7,7 @@
 import unreal as u
 
 TAG = "[RaiderBossShoulderGrip]"
-LOC = u.Vector(*globals().get("hand_loc", (-23.0, 43.0, 128.67)))   # §39: 오른쪽으로 9cm(위팔이 가슴에서 떨어지게), 앞으로 1.5cm(개머리판)
+LOC = u.Vector(*globals().get("hand_loc", (-23.0, 43.0, 128.67)))   # §39: 오른쪽으로 9cm(위팔이 가슴에서 떨어지게), 앞으로 1.5cm(개머리판). §46에서 앞으로 옮겨 보니 전투 자세에서 팔이 다 펴져 되돌림
 ROT = u.Rotator(-18.32, -7.28, -95.20)   # (roll, pitch, yaw)
 
 boss = u.load_asset("/Game/PADO/AI/BluePrints/Raider/BP_PDRaiderBoss")

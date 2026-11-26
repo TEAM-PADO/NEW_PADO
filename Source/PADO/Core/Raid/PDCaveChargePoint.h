@@ -6,6 +6,7 @@
 #include "PDCaveChargePoint.generated.h"
 
 class UBoxComponent;
+class UStaticMeshComponent;
 
 /** One shared installation position for the current Carcass raid. */
 UCLASS()
@@ -21,8 +22,14 @@ public:
 	FText GetEntranceName() const { return EntranceName; }
 
 private:
+	UFUNCTION()
+	void OnRep_Installed();
+
 	UPROPERTY(VisibleAnywhere, Category = "Cave Charge")
 	TObjectPtr<UBoxComponent> InteractionBox;
+
+	UPROPERTY(VisibleAnywhere, Category = "Cave Charge")
+	TObjectPtr<UStaticMeshComponent> InstalledChargeMesh;
 
 	UPROPERTY(EditInstanceOnly, Category = "Cave Charge")
 	FName TargetId;
@@ -30,6 +37,6 @@ private:
 	UPROPERTY(EditInstanceOnly, Category = "Cave Charge")
 	FText EntranceName;
 
-	UPROPERTY(Replicated)
+	UPROPERTY(ReplicatedUsing = OnRep_Installed)
 	bool bInstalled = false;
 };

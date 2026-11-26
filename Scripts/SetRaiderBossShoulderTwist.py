@@ -45,7 +45,21 @@ left_clav.set_editor_property("node", n)
 
 # 노출된 핀은 노드 속성이 아니라 핀 기본값을 쓴다.
 left_clav.find_input_pin("Rotation").set_pin_value("0,%.1f,0" % LEFT_YAW)          # Pitch, Yaw, Roll
-find("AnimGraphNode_ModifyBone", "clavicle_r")[0].find_input_pin("Rotation").set_pin_value("0,%.1f,0" % RIGHT_YAW)
+# 오른 쇄골은 그립 애님 인스턴스의 RightShoulderRotation에 묶는다(§42: 평소 ShoulderYaw, 돌진 중 ClosingRunShoulderYaw).
+# 각도 값은 BP_PDRaiderBoss의 RightHandPose(그립 컴포넌트)에 있다.
+rot_pin = find("AnimGraphNode_ModifyBone", "clavicle_r")[0].find_input_pin("Rotation")
+if not rot_pin.list_connected_pins():
+    get = g.add_get_member_variable_node("RightShoulderRotation")
+    p = rot_pin.get_owning_node().get_node_pos(); get.set_node_pos(u.IntPoint(int(p.x - 260), int(p.y + 200)))
+    assert get.find_output_pin("RightShoulderRotation").try_create_connection(rot_pin), "bind shoulder rotation"
+boss = u.load_asset("/Game/PADO/AI/BluePrints/Raider/BP_PDRaiderBoss")
+sub = u.get_engine_subsystem(u.SubobjectDataSubsystem)
+for h in sub.k2_gather_subobject_data_for_blueprint(boss):
+    o = u.SubobjectDataBlueprintFunctionLibrary.get_object(sub.k2_find_subobject_data_from_handle(h))
+    if o and o.get_name().replace("_GEN_VARIABLE", "") == "RightHandPose":
+        o.set_editor_property("ShoulderYaw", RIGHT_YAW)
+        o.set_editor_property("ClosingRunShoulderYaw", globals().get("run_right_yaw", -34.0))
+        u.BlueprintEditorLibrary.compile_blueprint(boss); u.EditorAssetLibrary.save_loaded_asset(boss, False)
 for ik in find("AnimGraphNode_TwoBoneIK", "hand_r"):
     ik.find_input_pin("JointTargetLocation").set_pin_value("%.1f,%.1f,%.1f" % tuple(RIGHT_POLE))
 for ik in find("AnimGraphNode_TwoBoneIK", "hand_l"):
