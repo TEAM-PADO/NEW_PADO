@@ -66,7 +66,7 @@ void UPDRaidHUDWidget::RefreshTeammateName(const FGeometry& Geometry)
 		const FVector Head = Origin + FVector(0.f, 0.f, HalfHeight);
 		FVector2D Body, AboveHead;
 		if (!UWidgetLayoutLibrary::ProjectWorldLocationToWidgetPosition(Player, Origin + FVector(0.f, 0.f, HalfHeight * .45f), Body, true)
-			|| !UWidgetLayoutLibrary::ProjectWorldLocationToWidgetPosition(Player, Head + FVector(0.f, 0.f, 15.f), AboveHead, true)
+			|| !UWidgetLayoutLibrary::ProjectWorldLocationToWidgetPosition(Player, Head + FVector(0.f, 0.f, 10.f), AboveHead, true)
 			|| AboveHead.X < 0 || AboveHead.Y < 0 || AboveHead.X >= Size.X || AboveHead.Y >= Size.Y) continue;
 		const double Distance = FVector2D::DistSquared(Center, Body);
 		if (Distance >= Closest) continue;
