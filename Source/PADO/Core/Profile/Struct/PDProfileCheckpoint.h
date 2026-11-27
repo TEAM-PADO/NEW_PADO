@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Character/Struct/PDClothingSelection.h"
 #include "Inventory/Struct/PDPersonalItemSnapshot.h"
 #include "NPC/Service/Struct/PDServiceProgressData.h"
 #include "NPC/Service/Struct/PDServiceCheckpointReceipt.h"
@@ -30,6 +31,8 @@ struct PADO_API FPDProfileCheckpoint
 	TArray<FPDServiceCheckpointReceipt> NPCReceipts;
 	UPROPERTY()
 	FName LastSelectedAbility;
+	UPROPERTY()
+	FPDClothingSelection Clothing;
 
 	/** 이 결과와 함께 영구 저장할 현재 미완료 출격입니다. 일반 저장에서도 기록을 보존합니다. */
 	UPROPERTY()

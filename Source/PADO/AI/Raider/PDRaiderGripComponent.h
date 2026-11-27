@@ -12,8 +12,33 @@ class PADO_API UPDRaiderGripComponent : public USceneComponent
 
 public:
 	bool GetLeftPalmInRightHand(const USkeletalMeshComponent& Body, FTransform& OutTarget) const;
+	const FVector& GetCrouchedGripOffset() const { return CrouchedGripOffset; }
+	const FVector& GetClosingRunGripOffset() const { return ClosingRunGripOffset; }
+	float GetPostureBlendSpeed() const { return PostureBlendSpeed; }
+	float GetShoulderYaw(bool bClosingRun) const { return bClosingRun ? ClosingRunShoulderYaw : ShoulderYaw; }
 
 private:
+	/** Right shoulder turn after the weapon hands rig (Body space yaw, negative = shoulder forward). Keeps the upper arm off the chest. */
+	UPROPERTY(EditAnywhere, Category="Weapon Grip", meta=(Units="deg"))
+	float ShoulderYaw = -14.0f;
+
+	/** The same during the closing run: the sprint pose rolls the shoulder in, so turn it further forward. */
+	UPROPERTY(EditAnywhere, Category="Weapon Grip", meta=(Units="deg"))
+	float ClosingRunShoulderYaw = -34.0f;
+
+	/** The retargeted crouch drops the chest while Body stays in the same local frame: move the right hand by this (Body space). */
+	UPROPERTY(EditAnywhere, Category="Weapon Grip")
+	FVector CrouchedGripOffset = FVector(0.0, -3.0, -52.0);
+
+	/** Right hand offset during the boss's closing run (Body space: +X left, +Y forward, +Z up). The sprint pose
+	 *  rolls the shoulder in, so the hand also moves out to keep the upper arm off the chest. */
+	UPROPERTY(EditAnywhere, Category="Weapon Grip")
+	FVector ClosingRunGripOffset = FVector(0.0, 0.0, -12.0);
+
+	/** How fast the hand follows a stand/crouch change (0 = jump at once). */
+	UPROPERTY(EditAnywhere, Category="Weapon Grip", meta=(ClampMin="0"))
+	float PostureBlendSpeed = 15.0f;
+
 	UPROPERTY(EditAnywhere, Category="Weapon Grip")
 	FComponentReference Weapon;
 
@@ -44,4 +69,8 @@ public:
 
 	UPROPERTY(Transient, BlueprintReadOnly, Category="Weapon Grip")
 	float LeftHandAlpha = 0.0f;
+
+	/** Additive turn of clavicle_r after the weapon hands rig (the ABP binds the shoulder node's Rotation pin to this). */
+	UPROPERTY(Transient, BlueprintReadOnly, Category="Weapon Grip")
+	FRotator RightShoulderRotation = FRotator::ZeroRotator;
 };

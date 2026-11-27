@@ -3,10 +3,18 @@
 #include "PDRaiderStatsData.h"
 #include "AbilitySystemComponent.h"
 #include "PADO/AI/RangedEnemy/PDRangedEnemy.h"
+#include "PADO/AI/Zombie/PDZombie.h"
+#include "PADO/AI/RangedEnemy/PDRangedEnemyController.h"
+#include "EngineUtils.h"
+#include "Perception/AIPerceptionComponent.h"
+#include "Perception/AISenseConfig_Sight.h"
+#include "Perception/AISense_Sight.h"
+#include "TimerManager.h"
 #include "PADO/AbilitySystem/Attribute/PDCombatAttributeSet.h"
 #include "PADO/AbilitySystem/Attribute/PDHealthAttributeSet.h"
 #include "PADO/AbilitySystem/Attribute/PDMovementAttributeSet.h"
-#include "PDRaiderTerritoryController.h"
+#include "PADO/AbilitySystem/Effect/PDExecCalc_Damage.h"
+#include "GameplayEffect.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Materials/MaterialInterface.h"
 #include "Net/UnrealNetwork.h"
@@ -96,10 +104,19 @@ void UPDRaiderStatsComponent::BeginPlay()
 	ASC->SetNumericAttributeBase(UPDHealthAttributeSet::GetMaxHealthAttribute(), Stats->MaxHealth);
 	ASC->SetNumericAttributeBase(UPDHealthAttributeSet::GetHealthAttribute(), Stats->MaxHealth);
 	ApplyCombatStats(*ASC);
+	if (Stats->bIgnoreRaiderDamage)
+	{
+		FGameplayEffectApplicationQuery Query = FGameplayEffectApplicationQuery::CreateLambda(
+			[](const FActiveGameplayEffectsContainer&, const FGameplayEffectSpec& Spec) { return !IsDamageFromRaider(Spec); });
+		AllyDamageQueryHandle = Query.GetHandle();
+		ASC->GameplayEffectApplicationQueries.Add(MoveTemp(Query));
+	}
 	if (const UPDRaiderBossStatsData* Boss = Cast<UPDRaiderBossStatsData>(Stats))
 	{
 		PartyHealth.Bind(*Raider, Boss->PartyHealthMultipliers);
 	}
+	Raider->OnEnemyDamaged.AddUniqueDynamic(this, &ThisClass::HandleDamaged);
+	GetWorld()->GetTimerManager().SetTimer(AwarenessTimer, this, &ThisClass::TickAwareness, 0.25f, true);
 #if WITH_EDITOR
 	StatsEditedHandle = UPDRaiderStatsData::OnEdited.AddUObject(this, &ThisClass::HandleStatsEdited);
 #endif
@@ -107,11 +124,6 @@ void UPDRaiderStatsComponent::BeginPlay()
 
 void UPDRaiderStatsComponent::ApplyCombatStats(UAbilitySystemComponent& ASC) const
 {
-	// A reaction run raises the move speed base for a moment; end it before replacing the base.
-	if (const APawn* Raider = Cast<APawn>(GetOwner()))
-	{
-		if (APDRaiderTerritoryController* AI = Cast<APDRaiderTerritoryController>(Raider->GetController())) AI->StopReactionRun();
-	}
 	ASC.SetNumericAttributeBase(UPDMovementAttributeSet::GetMoveSpeedAttribute(),
 		UPDMovementAttributeSet::DefaultMoveSpeed * Stats->MoveSpeedMultiplier);
 	ASC.SetNumericAttributeBase(UPDCombatAttributeSet::GetHeadArmorGradeAttribute(), Stats->HeadArmorGrade);
@@ -127,7 +139,7 @@ void UPDRaiderStatsComponent::ApplyCombatStats(UAbilitySystemComponent& ASC) con
 void UPDRaiderStatsComponent::HandleStatsEdited(const UPDRaiderStatsData& Edited)
 {
 	// Like the zombie stats: editing the data asset during play re-applies health (keeping the current ratio),
-	// movement, and armor. Territory and weapon values are read when used, so they apply on their own.
+	// movement, and armor. Weapon values are read when used, so they apply on their own.
 	const APDRangedEnemy* Raider = Cast<APDRangedEnemy>(GetOwner());
 	UAbilitySystemComponent* ASC = Raider ? Raider->GetAbilitySystemComponent() : nullptr;
 	if (&Edited != Stats || !ASC || !Raider->HasAuthority() || !Raider->IsAlive()) return;
@@ -146,5 +158,168 @@ void UPDRaiderStatsComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	UPDRaiderStatsData::OnEdited.Remove(StatsEditedHandle);
 #endif
 	PartyHealth.Unbind();
+	if (APDRangedEnemy* Raider = Cast<APDRangedEnemy>(GetOwner())) Raider->OnEnemyDamaged.RemoveDynamic(this, &ThisClass::HandleDamaged);
+	if (GetWorld()) GetWorld()->GetTimerManager().ClearTimer(AwarenessTimer);
+	SetAwareSight(false);
+	SetAllAroundSight(false);
+	if (AllyDamageQueryHandle.IsValid())
+	{
+		const APDRangedEnemy* Raider = Cast<APDRangedEnemy>(GetOwner());
+		if (UAbilitySystemComponent* ASC = Raider ? Raider->GetAbilitySystemComponent() : nullptr)
+		{
+			ASC->GameplayEffectApplicationQueries.RemoveAll([this](const FGameplayEffectApplicationQuery& Query)
+			{
+				return Query.GetHandle() == AllyDamageQueryHandle;
+			});
+		}
+		AllyDamageQueryHandle.Reset();
+	}
 	Super::EndPlay(EndPlayReason);
+}
+
+bool UPDRaiderStatsComponent::IsRaider(const AActor* Actor)
+{
+	return Actor && Actor->FindComponentByClass<UPDRaiderStatsComponent>();
+}
+
+bool UPDRaiderStatsComponent::IsLiveZombie(const AActor* Candidate)
+{
+	const APDZombie* Zombie = Cast<APDZombie>(Candidate);
+	return Zombie && Zombie->IsAlive();
+}
+
+void UPDRaiderStatsComponent::HandleDamaged(AActor* DamageSource, float AppliedDamage)
+{
+	if (APawn* Shooter = Cast<APawn>(DamageSource); Shooter && Shooter->IsPlayerControlled()) Notice(*Shooter, true, false);   // the ranged enemy already runs its hit response
+}
+
+void UPDRaiderStatsComponent::NotifyShooter(APawn* Shooter, const bool bTellAllies)
+{
+	if (IsValid(Shooter)) Notice(*Shooter, bTellAllies, bTellAllies);
+}
+
+void UPDRaiderStatsComponent::Notice(APawn& Shooter, const bool bTellAllies, const bool bTreatAsHit)
+{
+	APDRangedEnemy* Raider = Cast<APDRangedEnemy>(GetOwner());
+	APDRangedEnemyController* Controller = Raider ? Cast<APDRangedEnemyController>(Raider->GetController()) : nullptr;
+	if (!Stats || !Raider || !Raider->HasAuthority() || !Raider->IsAlive() || !Controller) return;
+	UE_LOG(LogPDRaiderStats, Verbose, TEXT("%s noticed %s (direct %d, as hit %d)"), *GetNameSafe(Raider), *GetNameSafe(&Shooter), bTellAllies, bTreatAsHit);
+	const double Now = GetWorld()->GetTimeSeconds();
+	LastAwareTime = Now;
+	SetAwareSight(true);
+	// Shot from an unseen side: look all around for a moment (a shooter in view is found at once, a hidden one is searched for).
+	if (bTellAllies && Stats->AwarenessAllAroundSeconds > 0.0f)
+	{
+		AllAroundUntil = Now + Stats->AwarenessAllAroundSeconds;
+		SetAllAroundSight(true);
+	}
+	// A near miss gets the same response as a hit: take cover and watch the shooter's side, where the wider sight finds them.
+	if (bTreatAsHit) Controller->RecordHitDirection(&Shooter);
+	if (!bTellAllies || Stats->AwarenessAllyRadius <= 0.0f) return;
+	for (TActorIterator<APDRangedEnemy> It(GetWorld()); It; ++It)
+	{
+		APDRangedEnemy* Ally = *It;
+		if (Ally == Raider || !Ally->IsAlive() ||
+			FVector::DistSquared(Ally->GetActorLocation(), Raider->GetActorLocation()) > FMath::Square(Stats->AwarenessAllyRadius)) continue;
+		UPDRaiderStatsComponent* AllyStats = Ally->FindComponentByClass<UPDRaiderStatsComponent>();
+		if (!AllyStats) continue;
+		AllyStats->Notice(Shooter, false, false);
+		if (APDRangedEnemyController* AllyController = Cast<APDRangedEnemyController>(Ally->GetController()))
+		{
+			AllyController->ReceiveAllyAlert(*Raider, Shooter, Shooter.GetActorLocation());
+		}
+	}
+}
+
+void UPDRaiderStatsComponent::UpdateAwareness(const double Now)
+{
+	const APawn* Raider = Cast<APawn>(GetOwner());
+	const APDRangedEnemyController* Controller = Raider ? Cast<APDRangedEnemyController>(Raider->GetController()) : nullptr;
+	const bool bHasTarget = Controller && IsValid(Controller->GetCurrentTarget());
+	if (bAllAround && (bHasTarget || !Controller || Now >= AllAroundUntil)) SetAllAroundSight(false);
+	if (!bAwareSight) return;
+	if (bHasTarget) LastAwareTime = Now;   // keep seeing far while fighting the shooter
+	else if (!Stats || Now - LastAwareTime >= Stats->AwarenessSeconds || !Controller) SetAwareSight(false);
+}
+
+void UPDRaiderStatsComponent::SetAwareSight(const bool bOn)
+{
+	const APawn* Raider = Cast<APawn>(GetOwner());
+	AAIController* Controller = Raider ? Cast<AAIController>(Raider->GetController()) : nullptr;
+	UAIPerceptionComponent* Perception = Controller ? Controller->GetPerceptionComponent() : nullptr;
+	UAISenseConfig_Sight* Sight = Perception
+		? Cast<UAISenseConfig_Sight>(Perception->GetSenseConfig(UAISense::GetSenseID<UAISense_Sight>())) : nullptr;
+	if (bOn == bAwareSight || !Sight || !Stats)
+	{
+		if (!bOn) bAwareSight = false;
+		return;
+	}
+	if (bOn)
+	{
+		if (Stats->AwarenessSightRadius <= Sight->SightRadius) return;
+		SavedSightRadius = Sight->SightRadius;
+		SavedLoseSightRadius = Sight->LoseSightRadius;
+		Sight->SightRadius = Stats->AwarenessSightRadius;
+		Sight->LoseSightRadius = Stats->AwarenessSightRadius + FMath::Max(0.0f, SavedLoseSightRadius - SavedSightRadius);
+	}
+	else
+	{
+		Sight->SightRadius = SavedSightRadius;
+		Sight->LoseSightRadius = SavedLoseSightRadius;
+	}
+	// The base target refresh keeps only targets inside this sight, so a far shooter needs it widened.
+	Perception->ConfigureSense(*Sight);
+	bAwareSight = bOn;
+}
+
+void UPDRaiderStatsComponent::SetAllAroundSight(const bool bOn)
+{
+	const APawn* Raider = Cast<APawn>(GetOwner());
+	AAIController* Controller = Raider ? Cast<AAIController>(Raider->GetController()) : nullptr;
+	UAIPerceptionComponent* Perception = Controller ? Controller->GetPerceptionComponent() : nullptr;
+	UAISenseConfig_Sight* Sight = Perception
+		? Cast<UAISenseConfig_Sight>(Perception->GetSenseConfig(UAISense::GetSenseID<UAISense_Sight>())) : nullptr;
+	if (bOn == bAllAround || !Sight)
+	{
+		if (!bOn) bAllAround = false;
+		return;
+	}
+	if (bOn) SavedPeripheralAngle = Sight->PeripheralVisionAngleDegrees;
+	Sight->PeripheralVisionAngleDegrees = bOn ? 180.0f : SavedPeripheralAngle;
+	UE_LOG(LogPDRaiderStats, Verbose, TEXT("%s all-around sight %s"), *GetNameSafe(GetOwner()), bOn ? TEXT("on") : TEXT("off"));
+	Perception->ConfigureSense(*Sight);
+	bAllAround = bOn;
+}
+
+bool UPDRaiderStatsComponent::IsNearShot(const FVector& Location, const FVector& ShotStart, const FVector& Impact,
+	const float Range, const float SpreadTan)
+{
+	const FVector Closest = FMath::ClosestPointOnSegment(Location, ShotStart, Impact);
+	const float Along = FVector::Dist(ShotStart, Closest);
+	const float ShotLength = FVector::Dist(ShotStart, Impact);
+	return FVector::Dist(Location, Closest) <= Range + Along * SpreadTan || FVector::Dist(Location, Impact) <= Range + ShotLength * SpreadTan;
+}
+
+bool UPDRaiderStatsComponent::IsHostileForRaider(const APDRangedEnemyController* Controller, AActor* Candidate)
+{
+	return (Controller && Controller->APDRangedEnemyController::IsHostile_Implementation(Candidate)) || IsLiveZombie(Candidate);
+}
+
+bool UPDRaiderStatsComponent::IsDamageFromRaider(const FGameplayEffectSpec& Spec)
+{
+	const UGameplayEffect* Def = Spec.Def.Get();
+	if (!Def) return false;
+	bool bDamage = Def->Modifiers.ContainsByPredicate([](const FGameplayModifierInfo& Modifier)
+	{
+		return Modifier.Attribute == UPDHealthAttributeSet::GetDamageAttribute();
+	});
+	bDamage = bDamage || Def->Executions.ContainsByPredicate([](const FGameplayEffectExecutionDefinition& Execution)
+	{
+		return Execution.CalculationClass && Execution.CalculationClass->IsChildOf(UPDExecCalc_Damage::StaticClass());
+	});
+	if (!bDamage) return false;
+
+	const FGameplayEffectContextHandle& Context = Spec.GetEffectContext();
+	const AActor* Causer = Context.GetEffectCauser();
+	return IsRaider(Context.GetInstigator()) || IsRaider(Context.GetOriginalInstigator()) || (Causer && IsRaider(Causer->GetOwner()));
 }

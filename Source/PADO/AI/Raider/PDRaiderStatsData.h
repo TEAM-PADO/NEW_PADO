@@ -10,108 +10,6 @@ class UPDRaiderStatsData;
 
 DECLARE_MULTICAST_DELEGATE_OneParam(FPDRaiderStatsEdited, const UPDRaiderStatsData&);
 
-/** Territory behavior: chasing a shooter, guarding the boundary against outside shooters, returning home. */
-USTRUCT(BlueprintType)
-struct FPDRaiderTerritoryStats
-{
-	GENERATED_BODY()
-
-	/** How long a raider chases a shooter inside the zone after a hit or a nearby impact. */
-	UPROPERTY(EditAnywhere, Category="Territory|Pursuit", meta=(ClampMin="0.5", Units="s"))
-	float PursuitSeconds = 8.0f;
-
-	/** Stops chasing this close to the shooter. */
-	UPROPERTY(EditAnywhere, Category="Territory|Pursuit", meta=(ClampMin="10", Units="cm"))
-	float PursuitAcceptanceRadius = 180.0f;
-
-	/** A visible shooter this close is handed over to normal combat (shooting and cover). */
-	UPROPERTY(EditAnywhere, Category="Territory|Pursuit", meta=(ClampMin="0", Units="cm"))
-	float CombatHandoffDistance = 650.0f;
-
-	/** Minimum time between territory move orders. */
-	UPROPERTY(EditAnywhere, Category="Territory|Pursuit", meta=(ClampMin="0.05", Units="s"))
-	float MoveRetrySeconds = 0.45f;
-
-	/** Return fire at the boundary lasts this long after the last hit, nearby impact, or sighting of the outside shooter. */
-	UPROPERTY(EditAnywhere, Category="Territory|Boundary", meta=(ClampMin="0.5", Units="s"))
-	float BoundaryGuardSeconds = 10.0f;
-
-	/** Moving at least this far extends the time allowed to reach the boundary or home. */
-	UPROPERTY(EditAnywhere, Category="Territory|Boundary", meta=(ClampMin="1", Units="cm"))
-	float ApproachProgressDistance = 75.0f;
-
-	/** Arrival radius at the rifle boundary spot, also kept between the spot and the boundary. */
-	UPROPERTY(EditAnywhere, Category="Territory|Boundary", meta=(ClampMin="5", Units="cm"))
-	float BoundaryArrivalRadius = 55.0f;
-
-	/** Arrival radius at a flamethrower firing spot on the boundary. */
-	UPROPERTY(EditAnywhere, Category="Territory|Boundary", meta=(ClampMin="1", Units="cm"))
-	float FlameBoundaryArrivalRadius = 10.0f;
-
-	/** Raiders guarding against the same shooter take boundary spots this far apart. 0 = same spot. */
-	UPROPERTY(EditAnywhere, Category="Territory|Boundary", meta=(ClampMin="0", Units="cm"))
-	float BoundarySpacing = 150.0f;
-
-	/** A raider pushed this far past the boundary still counts as inside: it keeps its targets and keeps shooting. */
-	UPROPERTY(EditAnywhere, Category="Territory|Boundary", meta=(ClampMin="0", Units="cm"))
-	float EdgeTolerance = 60.0f;
-
-	/** Beyond the tolerance by more than this, the raider stops guarding and walks home. */
-	UPROPERTY(EditAnywhere, Category="Territory|Boundary", meta=(ClampMin="0", Units="cm"))
-	float EdgeGiveUpDistance = 100.0f;
-
-	/** Time allowed to step back inside after being pushed past the tolerance. */
-	UPROPERTY(EditAnywhere, Category="Territory|Boundary", meta=(ClampMin="0.1", Units="s"))
-	float EdgeCorrectionSeconds = 3.0f;
-
-	/** The flamethrower tries spots along the boundary this many degrees to each side of the shooter's direction... */
-	UPROPERTY(EditAnywhere, Category="Territory|Boundary", meta=(ClampMin="1", ClampMax="90", Units="deg"))
-	float FlankAngleStep = 15.0f;
-
-	/** ...this many steps per side. */
-	UPROPERTY(EditAnywhere, Category="Territory|Boundary", meta=(ClampMin="0", ClampMax="6"))
-	int32 FlankSteps = 2;
-
-	/** Time allowed to walk home after guarding, extended while making progress. */
-	UPROPERTY(EditAnywhere, Category="Territory|Return", meta=(ClampMin="0.5", Units="s"))
-	float ReturnHomeSeconds = 8.0f;
-
-	/** When the flamethrower cannot reach an outside shooter, the boss hides behind obstacles within this radius
-	 *  (spots on the far side of each obstacle from the shooter, nearest first). */
-	UPROPERTY(EditAnywhere, Category="Territory|Cover", meta=(ClampMin="100", Units="cm"))
-	float CoverSearchRadius = 2500.0f;
-
-	/** Gap kept between the body and the obstacle at a cover spot. */
-	UPROPERTY(EditAnywhere, Category="Territory|Cover", meta=(ClampMin="0", Units="cm"))
-	float CoverEdgeMargin = 30.0f;
-
-	/** Behind low obstacles (hiding only while crouched), crouch after arriving. Off = only obstacles tall enough to stand behind. */
-	UPROPERTY(EditAnywhere, Category="Territory|Cover")
-	bool bAllowCrouchCover = true;
-
-	/** Time allowed to reach the cover spot. */
-	UPROPERTY(EditAnywhere, Category="Territory|Cover", meta=(ClampMin="1", Units="s"))
-	float CoverRetreatSeconds = 12.0f;
-
-	/** If no obstacle works, also try open spots at these distances away from the shooter. */
-	UPROPERTY(EditAnywhere, Category="Territory|Cover")
-	TArray<float> CoverSearchDistances = {250.0f, 450.0f, 700.0f, 1000.0f};
-
-	UPROPERTY(EditAnywhere, Category="Territory|Cover", meta=(ClampMin="0.1", Units="s"))
-	float CoverCheckInterval = 0.5f;
-
-	/** Retry interval while no cover is found. */
-	UPROPERTY(EditAnywhere, Category="Territory|Cover", meta=(ClampMin="0.1", Units="s"))
-	float UncoveredRetryInterval = 1.5f;
-
-	/** Search for new cover once the shooter moves this far. */
-	UPROPERTY(EditAnywhere, Category="Territory|Cover", meta=(ClampMin="10", Units="cm"))
-	float CoverRecheckDistance = 250.0f;
-
-	UPROPERTY(EditAnywhere, Category="Territory|Cover", meta=(ClampMin="5", Units="cm"))
-	float RetreatArrivalRadius = 25.0f;
-};
-
 /** One face tattoo: the material to use for each face material slot. Slots that are not listed keep the default face. */
 USTRUCT(BlueprintType)
 struct FPDRaiderFaceTattoo
@@ -143,17 +41,35 @@ public:
 	UPROPERTY(EditAnywhere, Category="Survival", meta=(ClampMin="0"))
 	int32 BodyArmorGrade = 0;
 
+	/** Ignore damage whose instigator is another raider (stray rifle rounds hitting the boss or a grunt). Read at BeginPlay. */
+	UPROPERTY(EditAnywhere, Category="Survival")
+	bool bIgnoreRaiderDamage = true;
+
 	/** Multiplier for normal movement, including patrol, pursuit, and cover. */
 	UPROPERTY(EditAnywhere, Category="Movement", meta=(ClampMin="0.01"))
 	float MoveSpeedMultiplier = 1.0f;
 
-	/** Running speed while reacting: chasing a shooter, heading to the boundary against an outside shooter,
-	 *  or checking a gunshot heard inside the zone. Never slows a raider that is already faster. */
-	UPROPERTY(EditAnywhere, Category="Movement", meta=(ClampMin="10", Units="cm/s"))
-	float ReactionMoveSpeed = 450.0f;
+	/** Shot by a player, or a player's shot lands or flies this close: the raider turns to the shooter, sees farther for a
+	 *  while and tells nearby raiders. The base ranged enemy only engages targets inside its normal sight. */
+	UPROPERTY(EditAnywhere, Category="Awareness", meta=(ClampMin="0", Units="cm"))
+	float ShotAwarenessRadius = 300.0f;
 
-	UPROPERTY(EditAnywhere, Category="Territory", meta=(ShowOnlyInnerProperties))
-	FPDRaiderTerritoryStats Territory;
+	/** Sight distance while aware of a shooter (the normal sight is the base ranged enemy's). */
+	UPROPERTY(EditAnywhere, Category="Awareness", meta=(ClampMin="100", Units="cm"))
+	float AwarenessSightRadius = 6000.0f;
+
+	/** The wider sight returns to normal after this long without a target. */
+	UPROPERTY(EditAnywhere, Category="Awareness", meta=(ClampMin="0.5", Units="s"))
+	float AwarenessSeconds = 10.0f;
+
+	/** After a hit or near miss the raider sees all around (360 degrees) this long, so a shooter in plain view behind it is
+	 *  found at once; a hidden shooter still gets the ranged enemy search. 0 = keep the normal sight angle. */
+	UPROPERTY(EditAnywhere, Category="Awareness", meta=(ClampMin="0", Units="s"))
+	float AwarenessAllAroundSeconds = 3.0f;
+
+	/** Raiders within this distance are told about the shooter too (they turn, see farther and go to look). */
+	UPROPERTY(EditAnywhere, Category="Awareness", meta=(ClampMin="0", Units="cm"))
+	float AwarenessAllyRadius = 1000.0f;
 
 	/** The server picks one of these when the raider starts, and every player sees the same tattoo. Empty = no tattoo. */
 	UPROPERTY(EditAnywhere, Category="Appearance")
@@ -216,12 +132,32 @@ struct FPDRaiderFlameStats
 
 	/** The burst starts once the target is within this share of the range. */
 	UPROPERTY(EditAnywhere, Category="Damage", meta=(ClampMin="0.3", ClampMax="1"))
-	float AttackStartRangeRatio = 0.92f;
+	float AttackStartRangeRatio = 0.72f;
 
 	float GetAttackStartRange() const { return Range * AttackStartRangeRatio; }
 
 	UPROPERTY(EditAnywhere, Category="Damage", meta=(ClampMin="1", ClampMax="75", Units="deg"))
 	float ConeHalfAngle = 28.0f;
+
+	/** Within this distance of the boss's body the flame reaches a target in front even outside the muzzle cone. */
+	UPROPERTY(EditAnywhere, Category="Damage", meta=(ClampMin="0", Units="cm"))
+	float CloseRangeReach = 180.0f;
+
+	/** "In front" for the close range: within this angle of the boss's facing. */
+	UPROPERTY(EditAnywhere, Category="Damage", meta=(ClampMin="10", ClampMax="90", Units="deg"))
+	float CloseRangeHalfAngle = 70.0f;
+
+	/** Height above the boss's center checked for a clear flame line from the body (besides the muzzle). */
+	UPROPERTY(EditAnywhere, Category="Damage", meta=(ClampMin="0", Units="cm"))
+	float BodyProbeHeight = 45.0f;
+
+	/** Besides the target's center, the flame line is also checked this much higher (over low cover). */
+	UPROPERTY(EditAnywhere, Category="Damage", meta=(ClampMin="0", Units="cm"))
+	float UpperAimHeight = 50.0f;
+
+	/** Armor penetration of each flame hit (0 = body armor applies fully). */
+	UPROPERTY(EditAnywhere, Category="Damage", meta=(ClampMin="0"))
+	float ArmorPenetration = 0.0f;
 
 	UPROPERTY(EditAnywhere, Category="Timing", meta=(ClampMin="0.1", Units="s"))
 	float Windup = 0.5f;
@@ -233,8 +169,51 @@ struct FPDRaiderFlameStats
 	UPROPERTY(EditAnywhere, Category="Timing", meta=(ClampMin="0.1", Units="s"))
 	float TauntDuration = 3.0f;
 
+	/** A burst always plays to its end, even when the target is lost. When the target is not seen at its end: on = run to
+	 *  where it was last seen right away, off = taunt in place first, then run there. A target still seen gets the taunt. */
+	UPROPERTY(EditAnywhere, Category="Timing")
+	bool bSkipTauntWhenTargetLost = true;
+
+	/** Walking speed while firing (about 75 % of a running player, 500). */
 	UPROPERTY(EditAnywhere, Category="Movement", meta=(ClampMin="10", Units="cm/s"))
-	float FireMoveSpeed = 100.0f;
+	float FireMoveSpeed = 375.0f;
+
+	/** When the target goes out of sight (around a wall) during the attack, keep chasing its predicted position this long. 0 = off. */
+	UPROPERTY(EditAnywhere, Category="Pursuit", meta=(ClampMin="0", Units="s"))
+	float PursuitSeconds = 2.0f;
+
+	/** The predicted position: last seen position + its velocity then, this much ahead of the time since it was seen. */
+	UPROPERTY(EditAnywhere, Category="Pursuit", meta=(ClampMin="0", Units="s"))
+	float PursuitLeadSeconds = 0.6f;
+
+	/** Running speed of the corner chase when not firing, before the boss's movement scale. */
+	UPROPERTY(EditAnywhere, Category="Pursuit", meta=(ClampMin="10", Units="cm/s"))
+	float PursuitSpeed = 500.0f;
+
+	/** After a burst that lost the target, the boss runs (Pursuit Speed) to where it was last seen; this caps that run. */
+	UPROPERTY(EditAnywhere, Category="Pursuit", meta=(ClampMin="0", Units="s"))
+	float RushToLastSeenMaxSeconds = 6.0f;
+
+	/** Arrival distance at the last-seen spot; from there the corner chase (Pursuit Seconds) heads for the predicted position. */
+	UPROPERTY(EditAnywhere, Category="Pursuit", meta=(ClampMin="10", Units="cm"))
+	float RushArrivalRadius = 100.0f;
+
+	/** Brief closing run before the burst, in cm/s before the boss's movement scale. */
+	UPROPERTY(EditAnywhere, Category="Movement", meta=(ClampMin="0", Units="cm/s"))
+	float ClosingRunSpeed = 950.0f;
+
+	UPROPERTY(EditAnywhere, Category="Movement", meta=(ClampMin="0", Units="s"))
+	float ClosingRunDuration = 1.8f;
+
+	/** Rest after a missed run before the next attempt. */
+	UPROPERTY(EditAnywhere, Category="Movement", meta=(ClampMin="0.1", Units="s"))
+	float ClosingRunCooldown = 1.5f;
+
+	UPROPERTY(EditAnywhere, Category="Movement", meta=(ClampMin="0", Units="s"))
+	float FlameLeadTime = 0.3f;
+
+	UPROPERTY(EditAnywhere, Category="Movement", meta=(ClampMin="1", Units="deg/s"))
+	float FlameSweepDegreesPerSecond = 140.0f;
 
 	UPROPERTY(EditAnywhere, Category="Movement", meta=(ClampMin="100", Units="cm"))
 	float FireStandOffDistance = 260.0f;
@@ -261,6 +240,32 @@ struct FPDRaiderFlameStats
 	UPROPERTY(EditAnywhere, Category="Movement", meta=(ClampMin="10", Units="cm"))
 	float StrafeDistance = 140.0f;
 
+	/** Steps toward the target shorter than this are skipped (a side step is taken instead). */
+	UPROPERTY(EditAnywhere, Category="Movement", meta=(ClampMin="0", Units="cm"))
+	float MinAdvanceDistance = 45.0f;
+
+	/** Arrival radius of each firing step. */
+	UPROPERTY(EditAnywhere, Category="Movement", meta=(ClampMin="5", Units="cm"))
+	float StepAcceptanceRadius = 20.0f;
+
+	/** Taunt and attack laugh voices play at full volume within this distance... */
+	UPROPERTY(EditAnywhere, Category="Sound", meta=(ClampMin="0", Units="cm"))
+	float VoiceFullVolumeRadius = 400.0f;
+
+	/** ...and fade out over this distance beyond it. */
+	UPROPERTY(EditAnywhere, Category="Sound", meta=(ClampMin="0", Units="cm"))
+	float VoiceFalloffDistance = 1600.0f;
+
+	/** When the flame stops early (target lost), the attack laugh fades out over this time. 0 = it plays to its end. */
+	UPROPERTY(EditAnywhere, Category="Sound", meta=(ClampMin="0", Units="s"))
+	float AttackLaughFadeOutSeconds = 0.0f;
+
+	UPROPERTY(EditAnywhere, Category="Sound", meta=(ClampMin="0", Units="cm"))
+	float FlameSoundFullVolumeRadius = 400.0f;
+
+	UPROPERTY(EditAnywhere, Category="Sound", meta=(ClampMin="0", Units="cm"))
+	float FlameSoundFalloffDistance = 1600.0f;
+
 	/** The burst start makes a noise that zombies and others can hear within this radius. 0 = silent. */
 	UPROPERTY(EditAnywhere, Category="Noise", meta=(ClampMin="0", Units="cm"))
 	float NoiseRadius = 1000.0f;
@@ -278,15 +283,9 @@ public:
 	UPROPERTY(EditAnywhere, Category="Flamethrower", meta=(ShowOnlyInnerProperties))
 	FPDRaiderFlameStats Flame;
 
-	/** Shot from outside the zone (where the flamethrower cannot reach), the boss shouts and every raider in the zone
-	 *  comes to the boundary to return fire. Off = only raiders near the boss respond, as for the others. */
-	UPROPERTY(EditAnywhere, Category="Backup")
-	bool bCallBackupWhenShotFromOutside = true;
-
-	/** Minimum time between two shouts for backup. The boss shouts once when it starts guarding against a shooter,
-	 *  not again while that guard lasts (raiders are still called on every hit). */
+	/** The boss shouts once when it first finds a target. After this long without a target, the next fight shouts again. */
 	UPROPERTY(EditAnywhere, Category="Backup", meta=(ClampMin="0", Units="s"))
-	float BackupCallCooldown = 8.0f;
+	float BackupCallResetSeconds = 20.0f;
 
 	/** The shout plays at full volume within this distance of the boss (a shout carries much farther than the taunt). */
 	UPROPERTY(EditAnywhere, Category="Backup", meta=(ClampMin="0", Units="cm"))

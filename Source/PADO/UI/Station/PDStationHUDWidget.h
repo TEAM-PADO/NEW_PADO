@@ -54,6 +54,8 @@ private:
 	void RefreshBanner();
 	void ExpireHostReadyBanner();
 	void InitializeMenuHub();
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|Station")
+	TSubclassOf<class UPDStationOutfitWidget> OutfitScreenClass;
 	void RefreshMenuHub();
 	void RefreshMenuDestinations();
 	void SelectMenuDestination(int32 Index);
@@ -63,6 +65,9 @@ private:
 	TWeakObjectPtr<class UPDInventoryComponent> QuestInventory;
 	TMap<FName, TWeakObjectPtr<class UPDButtonBase>> ObjectiveQuestButtons;
 	void UpdateTraderMarkers(const FGeometry& Geometry);
+	void UpdatePlayerNames(const FGeometry& Geometry);
+	UPROPERTY(Transient) TObjectPtr<UCommonTextBlock> PlayerNameTemplate;
+	UPROPERTY(Transient) TArray<TObjectPtr<UCommonTextBlock>> PlayerNameLabels;
 	TArray<TWeakObjectPtr<AActor>> TraderEntrances;
 	void EstablishMenuCamera();
 	void ShowTraderDirectory(bool bShow);

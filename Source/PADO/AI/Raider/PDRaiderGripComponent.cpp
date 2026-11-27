@@ -1,4 +1,5 @@
 #include "PDRaiderGripComponent.h"
+#include "PDRaiderFlameAbility.h"
 
 #include "Components/SkeletalMeshComponent.h"
 #include "GameFramework/Actor.h"
@@ -6,10 +7,6 @@
 
 namespace
 {
-	// The retargeted crouch drops the chest while Body stays in the same local frame.
-	const FVector CrouchedGripOffset(0.0, -3.0, -52.0);
-	constexpr float GripPostureBlendSpeed = 15.0f;
-
 	const USceneComponent* ResolveGripPart(const FComponentReference& Reference, AActor* Owner, FName DefaultPart)
 	{
 		if (Reference.ComponentProperty.IsNone() && Reference.PathToComponent.IsEmpty() &&
@@ -52,13 +49,23 @@ void UPDRaiderGripAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 
 	const ACharacter* Character = Cast<ACharacter>(Owner);
 	FVector HandTarget = Grip->GetRelativeLocation();
+	const UPDRaiderFlameState* Flame = Owner->FindComponentByClass<UPDRaiderFlameState>();
+	const bool bClosingRun = Flame && Flame->IsClosingRunActive() && !(Character && Character->bIsCrouched);
 	if (Character && Character->bIsCrouched)
 	{
-		HandTarget += CrouchedGripOffset;
+		HandTarget += Grip->GetCrouchedGripOffset();
 	}
+	else if (bClosingRun)
+	{
+		HandTarget += Grip->GetClosingRunGripOffset();
+	}
+	const float ShoulderYaw = Grip->GetShoulderYaw(bClosingRun);
 	RightHandPosition = bHadRightHandPose
-		? FMath::VInterpTo(RightHandPosition, HandTarget, DeltaSeconds, GripPostureBlendSpeed)
+		? FMath::VInterpTo(RightHandPosition, HandTarget, DeltaSeconds, Grip->GetPostureBlendSpeed())
 		: HandTarget;
+	RightShoulderRotation.Yaw = bHadRightHandPose
+		? FMath::FInterpTo(RightShoulderRotation.Yaw, ShoulderYaw, DeltaSeconds, Grip->GetPostureBlendSpeed())
+		: ShoulderYaw;
 	RightWristRotation = Grip->GetRelativeRotation();
 	RightHandAlpha = 1.0f;
 	if (Grip->GetLeftPalmInRightHand(*Body, LeftPalmInRightHand)) LeftHandAlpha = 1.0f;

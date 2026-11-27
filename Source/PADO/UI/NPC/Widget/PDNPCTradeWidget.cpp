@@ -2,7 +2,6 @@
 #include "UI/NPC/Widget/PDNPCShortcutButton.h"
 #include "UI/NPC/Widget/PDNPCTradePage.h"
 #include "UI/NPC/Widget/PDNPCServicePages.h"
-#include "UI/NPC/Widget/PDNPCServiceItemWidget.h"
 #include "UI/NPC/Widget/PDNPCDesigner.h"
 #include "UI/NPC/Service/PDServiceTradeBinding.h"
 #include "UI/Common/PDUIAuthoredLayout.h"
@@ -15,7 +14,6 @@
 #include "UI/NPC/Enum/PDQuestMarker.h"
 #include "UI/NPC/Service/PDServiceViewModel.h"
 #include "PADO/Inventory/PDInventoryCommandComponent.h"
-#include "UI/NPC/Widget/PDTradeItemButton.h"
 #include "UI/Common/PDButtonBase.h"
 #include "UI/PDUISettings.h"
 #include "UI/PDUISubsystem.h"
@@ -31,7 +29,7 @@
 #include "Components/WidgetSwitcher.h"
 #include "Engine/LocalPlayer.h"
 #include "GameFramework/PlayerController.h"
-#include "UObject/ConstructorHelpers.h"
+#include "UObject/UObjectGlobals.h"
 #include "InputCoreTypes.h"
 
 namespace
@@ -138,28 +136,13 @@ UPDNPCTradeWidget::UPDNPCTradeWidget(const FObjectInitializer& Initializer) : Su
 	InventoryPresentation = GetDefault<UPDInventoryUISettings>()->TradePresentation;
 	InputMode = EPDUIInputMode::Menu;
 	ViewModelClass = UPDTradeViewModel::StaticClass();
-	static ConstructorHelpers::FClassFinder<UUserWidget> CraftLayout(TEXT("/Game/PADO/UI/NPC/WBP_NPCCraftView"));
-	if (CraftLayout.Succeeded()) CraftViewClass = CraftLayout.Class;
-	static ConstructorHelpers::FClassFinder<UUserWidget> ShellViewClassAsset(TEXT("/Game/PADO/UI/NPC/WBP_NPCShell"));
-	if (ShellViewClassAsset.Succeeded()) ShellViewClass = ShellViewClassAsset.Class;
-	static ConstructorHelpers::FClassFinder<UUserWidget> QuestViewClassAsset(TEXT("/Game/PADO/UI/NPC/WBP_NPCQuestView"));
-	if (QuestViewClassAsset.Succeeded()) QuestViewClass = QuestViewClassAsset.Class;
-	static ConstructorHelpers::FClassFinder<UUserWidget> ResearchViewClassAsset(TEXT("/Game/PADO/UI/NPC/WBP_NPCResearchView"));
-	if (ResearchViewClassAsset.Succeeded()) ResearchViewClass = ResearchViewClassAsset.Class;
-	static ConstructorHelpers::FClassFinder<UUserWidget> ResearchTrackClassAsset(TEXT("/Game/PADO/UI/NPC/WBP_NPCResearchTrack"));
-	if (ResearchTrackClassAsset.Succeeded()) ResearchTrackClass = ResearchTrackClassAsset.Class;
-	static ConstructorHelpers::FClassFinder<UUserWidget> ResearchStageRowClassAsset(TEXT("/Game/PADO/UI/NPC/WBP_NPCResearchStageRow"));
-	if (ResearchStageRowClassAsset.Succeeded()) ResearchStageRowClass = ResearchStageRowClassAsset.Class;
-	static ConstructorHelpers::FClassFinder<UUserWidget> ListEntryClassAsset(TEXT("/Game/PADO/UI/NPC/WBP_NPCListEntry"));
-	if (ListEntryClassAsset.Succeeded()) ListEntryClass = ListEntryClassAsset.Class;
-	static ConstructorHelpers::FClassFinder<UUserWidget> TextRowClassAsset(TEXT("/Game/PADO/UI/NPC/WBP_NPCTextRow"));
-	if (TextRowClassAsset.Succeeded()) TextRowClass = TextRowClassAsset.Class;
-	static ConstructorHelpers::FClassFinder<UPDNPCServiceItemWidget> ServiceItemClassAsset(TEXT("/Game/PADO/UI/NPC/WBP_NPCServiceItem"));
-	if (ServiceItemClassAsset.Succeeded()) ServiceItemClass = ServiceItemClassAsset.Class;
-	static ConstructorHelpers::FClassFinder<UPDTradeItemButton> TradeItemClassAsset(TEXT("/Game/PADO/UI/NPC/WBP_NPCTradeItem"));
-	if (TradeItemClassAsset.Succeeded()) TradeItemClass = TradeItemClassAsset.Class;
 	// 빈 곳을 눌러도 초점이 창에 남아야 Q·E 탭 이동이 여기로 온다.
 	SetIsFocusable(true);
+}
+
+UClass* UPDNPCTradeWidget::LoadStationScreenClass()
+{
+	return LoadClass<UPDNPCTradeWidget>(nullptr, TEXT("/Game/PADO/UI/NPC/WBP_NPCTrade_Station.WBP_NPCTrade_Station_C"));
 }
 
 TOptional<FUIInputConfig> UPDNPCTradeWidget::GetDesiredInputConfig() const
