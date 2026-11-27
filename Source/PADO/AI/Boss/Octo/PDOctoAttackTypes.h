@@ -9,7 +9,9 @@
 #include "PDOctoAttackTypes.generated.h"
 
 class UAnimSequenceBase;
+class UCameraShakeBase;
 class UFXSystemAsset;
+class USoundBase;
 
 UENUM(BlueprintType)
 enum class EPDOctoAttackType : uint8
@@ -38,6 +40,42 @@ struct FPDOctoFX
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0.01"))
 	float Scale = 1.0f;
+};
+
+/** 소리 하나와 볼륨·음높이(연출 전용). 3D 감쇠·사운드 클래스는 옥토 설정의 공통 값을 쓴다. */
+USTRUCT(BlueprintType)
+struct FPDOctoSound
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	TObjectPtr<USoundBase> Sound;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0.0"))
+	float Volume = 1.0f;
+
+	/** 1보다 작으면 낮고 무겁게(사람 크기 소리를 큰 몸에 맞출 때). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0.1", ClampMax="4.0"))
+	float Pitch = 1.0f;
+};
+
+/** 근처 플레이어 카메라 흔들림(연출 전용). 중심에서 InnerRadius 안은 Scale 그대로, OuterRadius까지 줄어 0이 된다. 플레이어 설정의 흔들림 배율을 곱한다. */
+USTRUCT(BlueprintType)
+struct FPDOctoCameraShake
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly)
+	TSubclassOf<UCameraShakeBase> Shake;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0.0"))
+	float Scale = 1.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0.0", Units="cm"))
+	float InnerRadius = 800.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(ClampMin="0.0", Units="cm"))
+	float OuterRadius = 3000.0f;
 };
 
 /** 도약이 끝난 방식. 회복 시간·동작이 달라진다. */

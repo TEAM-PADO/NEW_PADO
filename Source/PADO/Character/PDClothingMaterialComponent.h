@@ -2,11 +2,32 @@
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
+#include "Character/Struct/PDClothingSelection.h"
 #include "PDClothingMaterialComponent.generated.h"
 
 class UMaterialInterface;
 class USkeletalMesh;
 class USkeletalMeshComponent;
+
+USTRUCT(BlueprintType)
+struct FPDClothingMaterialOption
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere) FName Id;
+	UPROPERTY(EditAnywhere) FText Label;
+	UPROPERTY(EditAnywhere) FLinearColor Swatch = FLinearColor::White;
+	UPROPERTY(EditAnywhere) TObjectPtr<UMaterialInterface> Material;
+};
+
+USTRUCT(BlueprintType)
+struct FPDClothingMaterialPalette
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere) FName Slot;
+	UPROPERTY(EditAnywhere) TArray<FPDClothingMaterialOption> Options;
+};
 
 /** 이 컴포넌트가 처음 교체하기 직전의 재질이다. BP의 기본 재질 오버라이드도 보존한다. */
 USTRUCT()
@@ -39,6 +60,16 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "PD|Clothing",
 		meta = (DisplayName = "의상 부위와 메시 이름 (Mesh Component Names)"))
 	TMap<FName, FName> MeshComponentNames;
+
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|Clothing")
+	TMap<FName, FPDClothingMaterialPalette> Palettes;
+
+	using FSelectionField = FName FPDClothingSelection::*;
+	static const TPair<FName, FSelectionField> Parts[4];
+
+	const FPDClothingMaterialPalette* GetPalette(FName Part) const;
+	FPDClothingSelection ResolveSelection(const FPDClothingSelection& Selection) const;
+	void ApplySelection(const FPDClothingSelection& Selection);
 
 	/** 설정한 부위 목록이다. 반환 순서는 정해져 있지 않다. */
 	UFUNCTION(BlueprintPure, Category = "PD|Clothing")

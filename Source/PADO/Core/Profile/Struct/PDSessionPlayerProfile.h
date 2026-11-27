@@ -24,6 +24,8 @@ struct PADO_API FPDSessionPlayerProfile
 	UPROPERTY()
 	FName LastSelectedAbility;
 	UPROPERTY()
+	FPDClothingSelection Clothing;
+	UPROPERTY()
 	FPDProfileCheckpoint Checkpoint;
 	UPROPERTY()
 	int64 LastSavedClientRevision = 0;

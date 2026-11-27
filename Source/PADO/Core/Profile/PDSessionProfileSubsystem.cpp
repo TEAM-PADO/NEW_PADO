@@ -247,6 +247,7 @@ bool UPDSessionProfileSubsystem::RegisterProfile(const FString& ParticipantId, c
 	NewProfile.ResolvedRaidId = Submitted.ResolvedRaidId;
 	NewProfile.RuntimeNPCProgress = Submitted.NPCProgress;
 	NewProfile.LastSelectedAbility = Submitted.LastSelectedAbility;
+	NewProfile.Clothing = Submitted.GetClothingSelection();
 	/** 신규 프로필은 시작 인벤토리를 유지하고, 서버가 현재 값을 읽어 세션 사본을 만듭니다. */
 	NewProfile.RuntimeItems = Inventory->MakeSnapshot();
 	if (!Inventory->ValidateSnapshot(NewProfile.RuntimeItems, OutError))
@@ -564,6 +565,17 @@ bool UPDSessionProfileSubsystem::CreateCheckpoint(const FString& ParticipantId, 
 	return CreateCheckpointInternal(ParticipantId, Inventory, OutCheckpoint, OutError, false);
 }
 
+bool UPDSessionProfileSubsystem::CreateClothingCheckpoint(const FString& ParticipantId, const UPDInventoryComponent* Inventory,
+	const FPDClothingSelection& Selection, FPDProfileCheckpoint& OutCheckpoint, FString& OutError)
+{
+	if (!CreateCheckpoint(ParticipantId, Inventory, OutCheckpoint, OutError)) return false;
+	FPDSessionPlayerProfile& Profile = Profiles.FindChecked(ParticipantId);
+	Profile.Clothing = Selection;
+	Profile.Checkpoint.Clothing = Selection;
+	OutCheckpoint.Clothing = Selection;
+	return true;
+}
+
 bool UPDSessionProfileSubsystem::CreateExitCheckpoint(const FString& ParticipantId, const UPDInventoryComponent* Inventory,
 	FPDProfileCheckpoint& OutCheckpoint, FString& OutError)
 {
@@ -611,6 +623,7 @@ bool UPDSessionProfileSubsystem::CreateCheckpointInternal(const FString& Partici
 		}
 	}
 	Profile.Checkpoint.LastSelectedAbility = Profile.LastSelectedAbility;
+	Profile.Checkpoint.Clothing = Profile.Clothing;
 	if (BeginRaidId.IsValid())
 	{
 		Profile.ActiveRaidId = BeginRaidId;

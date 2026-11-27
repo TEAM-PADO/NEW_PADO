@@ -263,6 +263,13 @@ void UPDOctoPhaseComponent::ApplyState(const EPDOctoPhase PreviousPhase)
 		if (!Phase2Config) Phase2Config = UPDOctoConfigData::MakePhase2Config(Base, this);
 		ApplyGrowth(1.0f);
 		ApplyColor(1.0f);
+		// 변신이 끝나는 순간 발밑 FX(변신을 지켜본 참가자만, 늦게 들어와 바로 2페이즈를 받은 참가자는 띄우지 않는다).
+		if (PreviousPhase == EPDOctoPhase::Transforming && GetNetMode() != NM_DedicatedServer)
+		{
+			const FVector Feet = Octo->GetActorLocation() - FVector(0.0f, 0.0f, Octo->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+			PDOctoFX::SpawnAtLocation(this, Base.TransformEndFX.System, Feet,
+				FRotator(0.0f, Octo->GetActorRotation().Yaw, 0.0f), Base.TransformEndFX.Scale);
+		}
 		if (!AuraFX.IsValid() && GetNetMode() != NM_DedicatedServer)
 		{
 			AuraFX = PDOctoFX::SpawnAttached(Base.Phase2AuraFX.System, Octo->GetMesh(),

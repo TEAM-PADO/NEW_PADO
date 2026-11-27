@@ -26,12 +26,19 @@ public:
 	void SetFlameActive(bool bActive);
 	void SetTauntDuration(float Duration);
 	bool IsCommittedAttack() const;
+	bool IsClosingRunActive() const { return bClosingRun; }
+	void SetClosingRunActive(bool bActive);
 	float GetAttackStartRange() const;
 	UFUNCTION(BlueprintPure, Category="Raider|Flamethrower")
 	static float GetTauntPlaybackPosition(const AActor* Raider);
 	/** Server: shouts for backup on every client, at most once per Cooldown. Returns true when the shout played. */
 	bool TryCallBackup(float Cooldown);
-	/** Server: the flame ability currently sets the boss's speed (the raiders' reaction run stays off meanwhile). */
+	/** Server, every 0.25 s: when the boss's controller gets a target after having none (first engagement), shout once.
+	 *  After Backup Call Reset Seconds without a target, the next fight shouts again. Called directly by tests. */
+	void UpdateEngagement();
+	/** The shout rule: a player target after none (a zombie does not count), and the reset time passed since the last fight. */
+	static bool ShouldShoutForBackup(bool bPlayerTarget, bool bWasEngaged, double Now, double LastEngagedTime, float ResetSeconds);
+	/** Server: the flame ability currently sets the boss's speed. */
 	bool IsMoveSpeedOverridden() const { return bMoveSpeedOverridden; }
 	void SetMoveSpeedOverridden(bool bOverridden) { bMoveSpeedOverridden = bOverridden; }
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
@@ -41,6 +48,11 @@ protected:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
+	FTimerHandle EngagementTimer;
+	bool bEngaged = false;
+	/** Last world time the controller had a target. Negative = never engaged yet. */
+	double LastEngagedTime = -1.0;
+
 	UFUNCTION()
 	void OnRep_FlameStartTime();
 	UFUNCTION()
@@ -61,6 +73,8 @@ private:
 	float TauntAnimationLength = 3.0f;
 
 	bool bMoveSpeedOverridden = false;
+	UPROPERTY(Replicated)
+	bool bClosingRun = false;
 
 	UPROPERTY(EditAnywhere, Category="Flamethrower")
 	TObjectPtr<USoundBase> FlameSound;
@@ -72,6 +86,7 @@ private:
 	TObjectPtr<USoundBase> AttackLaughSound;
 	UPROPERTY(Transient)
 	TObjectPtr<UAudioComponent> AttackLaughAudio;
+	bool bAttackLaughFadingOut = false;
 	UPROPERTY(EditAnywhere, Category="Flamethrower")
 	TObjectPtr<USoundBase> TauntSound;
 	UPROPERTY(Transient)
@@ -79,7 +94,7 @@ private:
 	UPROPERTY(ReplicatedUsing=OnRep_Taunt)
 	FVector2D TauntStartAndDuration = FVector2D::ZeroVector;
 
-	/** Shout when the boss calls the zone's raiders for backup. Empty = the taunt voice. */
+	/** Shout when the boss first sees a player (calling for backup). Empty = the taunt voice. */
 	UPROPERTY(EditAnywhere, Category="Flamethrower")
 	TObjectPtr<USoundBase> BackupCallSound;
 
@@ -106,13 +121,21 @@ protected:
 		const FGameplayAbilityActivationInfo ActivationInfo, bool bReplicateEndAbility, bool bWasCancelled) override;
 
 private:
-	enum class EPhase : uint8 { Waiting, Windup, Firing, Recovery, Reposition };
+	enum class EPhase : uint8 { Waiting, ClosingRun, Windup, Firing, Recovery, Reposition, Pursuit };
 
 	void UpdateAttack();
 	void HandleCoverHold(bool bHold);
 	void SetPhase(EPhase NextPhase, double Until = 0.0);
+	/** Taunt in place for Taunt Duration; the corner chase window starts when it ends. */
+	void StartTaunt(double Now);
+	/** Run to where the target was last seen (Pursuit phase), then on to its predicted position. */
+	void StartRush(double Now);
 	void Approach(APDRangedEnemy& Enemy, APDRangedEnemyController& Controller, const AActor& Target, double Now);
 	void Advance(APDRangedEnemy& Enemy, APDRangedEnemyController& Controller, double Now);
+	void UpdateFlameFocus(APDRangedEnemy& Enemy, APDRangedEnemyController& Controller, const AActor* Target, const FVector* AimPoint = nullptr);
+	/** Target just went out of sight (around a corner): true while the boss keeps chasing its predicted position. */
+	bool HasPursuitWindow(double Now) const;
+	FVector GetPredictedTargetLocation(double Now) const;
 	/** In range but the flame cannot reach the target (too close, low cover): back off, step aside or close in. */
 	void SeekFlameLine(APDRangedEnemy& Enemy, APDRangedEnemyController& Controller, const AActor& Target, double Now);
 	bool RequestMove(APDRangedEnemy& Enemy, APDRangedEnemyController& Controller, FVector Goal,
@@ -142,10 +165,23 @@ private:
 	double PhaseEnd = 0.0;
 	double NextPulse = 0.0;
 	double NextApproach = 0.0;
+	double NextClosingRun = 0.0;
+	float SweepYaw = 0.0f;
+	TWeakObjectPtr<APDRangedEnemyController> FlameFocusController;
 	/** Move speed attribute base and walking speed before the attack changed the speed. */
 	TOptional<float> SavedMoveSpeedBase;
 	float SavedWalkSpeed = 0.0f;
 	float SavedSpeedScale = 1.0f;
 	FVector LastAimLocation = FVector::ZeroVector;
+	/** Last time the target was seen, with its position and ground velocity then (for the corner chase). */
+	TWeakObjectPtr<AActor> PursuitTarget;
+	FVector LastSeenLocation = FVector::ZeroVector;
+	FVector LastSeenVelocity = FVector::ZeroVector;
+	double LastSeenTime = -1.0;
+	/** The corner chase window counts from here when later than LastSeenTime (the end of a taunt). Negative = none. */
+	double PursuitFrom = -1.0;
+	/** Running to the last-seen spot after a burst that lost the target (keeps the chase window open until there). */
+	bool bRushToLastSeen = false;
+	double RushStartTime = -1.0;
 	float StrafeSide = 1.0f;
 };

@@ -10,6 +10,8 @@ UPDOctoConfigData* UPDOctoConfigData::MakePhase2Config(const UPDOctoConfigData& 
 	Config->MeleeSecondStrikeSeconds /= Speed;
 	Config->MeleeFinisherSeconds /= Speed;
 	Config->ChargeSpeed *= Speed;
+	// 돌진 동작 재생 배율: 빨라진 만큼 빠르게, 커진 몸의 보폭만큼 느리게(발이 미끄러지지 않게).
+	Config->ChargeRollRate *= Speed / FMath::Max(Base.Phase2GrowthScale, 0.01f);
 	Config->LeapFlightSeconds /= Speed;
 	Config->RockGrabSeconds /= Speed;
 	Config->RockGrabAttachSeconds /= Speed;
@@ -54,6 +56,17 @@ UPDOctoConfigData* UPDOctoConfigData::MakePhase2Config(const UPDOctoConfigData& 
 	if (Base.Phase2MeleeFinisherEdgeFX) Config->MeleeFinisherEdgeFX = Base.Phase2MeleeFinisherEdgeFX;
 	if (Base.Phase2ChargeWallFX) Config->ChargeWallFX = Base.Phase2ChargeWallFX;
 	if (Base.Phase2LeapLandFX) Config->LeapLandFX = Base.Phase2LeapLandFX;
+	if (Base.Phase2LeapSlamFX) Config->LeapSlamFX.System = Base.Phase2LeapSlamFX;
+
+	// 몸에서 나오는 FX(돌진 출발·발자국, 도약 전조·이륙·내려찍기, 돌 집기)는 커진 몸만큼 키운다.
+	const float Growth = FMath::Max(Base.Phase2GrowthScale, 0.01f);
+	Config->ChargeStartFX.Scale *= Growth;
+	Config->ChargeFootstepFX.Scale *= Growth;
+	Config->LeapTakeoffFX.Scale *= Growth;
+	Config->LeapSlamFX.Scale *= Growth;
+	Config->LeapWindupFX.Scale *= Growth;
+	Config->RockGrabFX.Scale *= Growth;
+	// 메시에 붙는 돌진 전조 FX는 메시 크기를 이미 따른다.
 
 	// 커진 몸 기준의 감지 눈 높이.
 	Config->SightEyeHeightOffset = Base.Phase2SightEyeHeightOffset;

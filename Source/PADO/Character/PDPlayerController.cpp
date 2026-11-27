@@ -17,6 +17,7 @@
 #include "Containers/Ticker.h"
 #include "TimerManager.h"
 #include "Character/PDPlayerState.h"
+#include "Character/PDClothingMaterialComponent.h"
 #include "Inventory/PDInventoryComponent.h"
 #include "Engine/GameInstance.h"
 #include "Net/UnrealNetwork.h"
@@ -209,9 +210,11 @@ bool APDPlayerController::InitializeNPCSessionProfile(UPDSessionProfileSubsystem
 	SetSessionProfileReady(bReady);
 	if (bReady)
 	{
-		if (APDPlayerState* State = GetPlayerState<APDPlayerState>(); State && GetWorld()->GetAuthGameMode<APDStationGameMode>())
+		const FPDSessionPlayerProfile* SessionProfile = Profiles->FindProfile(ProfileParticipantId);
+		if (auto* State = GetPlayerState<APDPlayerState>())
 		{
-			State->RestoreRaidReturnWeapon();
+			State->SetClothingSelection(SessionProfile->Clothing);
+			if (GetWorld()->GetAuthGameMode<APDStationGameMode>()) State->RestoreRaidReturnWeapon();
 		}
 		NPCServices->RefreshQuestGoals();
 		TArray<FPDServiceCheckpointReceipt> Receipts;
@@ -600,6 +603,11 @@ void APDPlayerController::ServerProfileCheckpointSaved_Implementation(FGuid Resu
 {
 	UPDSessionProfileSubsystem* Profiles = GetServerProfileSubsystem();
 	const bool bAccepted = Profiles && Profiles->AcknowledgeCheckpoint(ProfileParticipantId, ResultId, bSuccess, ProfileRevision, Error);
+	if (bAccepted && ResultId == PendingClothingCheckpointId)
+	{
+		if (bSuccess) PendingClothingCheckpointId.Invalidate();
+		ClientStationRequestResult(TEXT("Clothing"), bSuccess, Error.Left(256));
+	}
 	UE_LOG(LogPDSession, Display, TEXT("PD.Profile.CheckpointAck: Result=%s Accepted=%d Success=%d Revision=%lld Error=%s"),
 		*ResultId.ToString(), bAccepted, bSuccess, ProfileRevision, *Error.Left(256));
 	if (bAccepted && !bSuccess)
@@ -613,6 +621,52 @@ void APDPlayerController::ServerProfileCheckpointSaved_Implementation(FGuid Resu
 			ClientStationRequestResult(TEXT("ExitSave"), false, Error.Left(256));
 		}
 	}
+}
+
+void APDPlayerController::RequestStationClothing(const FPDClothingSelection& Selection)
+{
+	if (IsLocalController()) ServerSetStationClothing(Selection);
+}
+
+void APDPlayerController::ServerSetStationClothing_Implementation(const FPDClothingSelection& Selection)
+{
+	static const FName Request(TEXT("Clothing"));
+	const auto* Station = GetWorld() ? GetWorld()->GetGameState<APDStationGameState>() : nullptr;
+	auto* State = GetPlayerState<APDPlayerState>();
+	const auto* PlayerPawn = Cast<ATPSCharacterBase>(GetPawn());
+	auto* Profiles = GetServerProfileSubsystem();
+	const FPDSessionPlayerProfile* Profile = Profiles ? Profiles->FindProfile(ProfileParticipantId) : nullptr;
+	if (!Station || !Station->CanExchangeItems(State) || !IsSessionProfileReady() || !Profile || !PlayerPawn)
+	{
+		ClientStationRequestResult(Request, false, TEXT("정거장 준비 전에 의상을 변경할 수 있습니다."));
+		return;
+	}
+	if (PlayerPawn->GetClothingMaterialComponent()->ResolveSelection(Selection) != Selection)
+	{
+		ClientStationRequestResult(Request, false, TEXT("이 캐릭터에 적용할 수 없는 의상입니다."));
+		return;
+	}
+	if (Profile->HasUnfinishedCheckpoint() && Profile->Checkpoint.ResultId == PendingClothingCheckpointId
+		&& Profile->Clothing == Selection)
+	{
+		ClientSaveProfileCheckpoint(Profile->Checkpoint);
+		return;
+	}
+	if (!Profile->HasUnfinishedCheckpoint() && Profile->Clothing == Selection)
+	{
+		ClientStationRequestResult(Request, true, FString());
+		return;
+	}
+	FPDProfileCheckpoint Checkpoint;
+	FString Error;
+	if (!Profiles->CreateClothingCheckpoint(ProfileParticipantId, GetProfileInventory(), Selection, Checkpoint, Error))
+	{
+		ClientStationRequestResult(Request, false, Error);
+		return;
+	}
+	PendingClothingCheckpointId = Checkpoint.ResultId;
+	State->SetClothingSelection(Selection);
+	ClientSaveProfileCheckpoint(Checkpoint);
 }
 
 void APDPlayerController::RequestRetryProfileCheckpoint()

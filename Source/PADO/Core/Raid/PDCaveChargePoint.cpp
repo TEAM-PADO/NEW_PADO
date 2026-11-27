@@ -2,6 +2,7 @@
 
 #include "Character/PDCharacterBase.h"
 #include "Components/BoxComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Core/Raid/PDRaidGameMode.h"
 #include "Core/Raid/PDRaidGameState.h"
 #include "Engine/World.h"
@@ -40,12 +41,24 @@ APDCaveChargePoint::APDCaveChargePoint()
 	InteractionBox->SetCollisionResponseToAllChannels(ECR_Ignore);
 	InteractionBox->SetCollisionResponseToChannel(ECC_Visibility, ECR_Overlap);
 	InteractionBox->SetGenerateOverlapEvents(false);
+
+	InstalledChargeMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("InstalledChargeMesh"));
+	InstalledChargeMesh->SetupAttachment(InteractionBox);
+	InstalledChargeMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	InstalledChargeMesh->SetGenerateOverlapEvents(false);
+	InstalledChargeMesh->SetCanEverAffectNavigation(false);
+	InstalledChargeMesh->SetVisibility(false);
 }
 
 void APDCaveChargePoint::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(APDCaveChargePoint, bInstalled);
+}
+
+void APDCaveChargePoint::OnRep_Installed()
+{
+	InstalledChargeMesh->SetVisibility(bInstalled);
 }
 
 bool APDCaveChargePoint::CanInteract_Implementation(const FPDInteractionContextStruct& Context) const
@@ -93,6 +106,7 @@ bool APDCaveChargePoint::Interact_Implementation(const FPDInteractionContextStru
 		bInstalled = false;
 		return false;
 	}
+	OnRep_Installed();
 	for (const auto& Member : Raid->GetRaidParticipants())
 	{
 		if (!CanCredit(Member)) continue;
