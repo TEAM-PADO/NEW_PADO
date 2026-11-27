@@ -964,6 +964,10 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 			!TestNotNull(TEXT("Authored quest notice"), Notice)) return false;
 		TestTrue(TEXT("Shotgun quest is ready to submit"), Title->GetText().EqualTo(QuestTitle(TEXT("Quest_Shotgun"))) && QuestAction->GetIsEnabled());
 		TestEqual(TEXT("Submitting a quest is labeled as completion"), ButtonText->GetPropertyValue_InContainer(QuestAction).ToString(), FString(TEXT("의뢰 완료")));
+		const auto ReadyStyle = FPDUIChromeBindings::ResolveButton(*QuestAction, EPDUIChromeButton::StationPrimary);
+		const auto DefaultStyle = FPDUIChromeBindings::ResolveButton(*QuestAction, EPDUIChromeButton::StationPurchase);
+		TestTrue(TEXT("A quest ready to report uses the station primary action style"), ReadyStyle && QuestAction->GetStyleCDO() == ReadyStyle.GetDefaultObject());
+		CaptureAuthored(TEXT("StationFeedback-Quest-Ready.png"));
 		QuestAction->OnClicked().Broadcast();
 		TestTrue(TEXT("Shotgun submission completes through the real service"), Runtime->CompletedQuests.Contains(ShotgunId));
 		const auto* CurrentAfterSubmit = Cast<UPDButtonBase>(FindNPCWidget(Authored,TEXT("QuestFilterAvailable")));
@@ -973,11 +977,14 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		TestTrue(TEXT("After completion a sole available successor gets a visible button"),
 			QuestAction->IsVisible() && QuestAction->GetIsEnabled() &&
 			ButtonText->GetPropertyValue_InContainer(QuestAction).EqualTo(NSLOCTEXT("PADO.NPC", "ViewNextQuest", "다음 의뢰 보기")));
+		TestTrue(TEXT("The next quest action restores the authored style"), DefaultStyle && QuestAction->GetStyleCDO() == DefaultStyle.GetDefaultObject());
 		CaptureAuthored(TEXT("StationFeedback-Quest-Next.png"));
 		QuestAction->OnClicked().Broadcast();
 		TestTrue(TEXT("Next quest opens without implicitly accepting"),
 			Title->GetText().EqualTo(QuestTitle(TEXT("Quest_Rifle"))) && !Runtime->AcceptedQuests.Contains(RifleId) &&
 			ButtonText->GetPropertyValue_InContainer(QuestAction).EqualTo(UPDServiceViewModel::Text(TEXT("Quest.Accept"))));
+		const auto AcceptStyle = FPDUIChromeBindings::ResolveButton(*QuestAction, EPDUIChromeButton::QuestAccept);
+		TestTrue(TEXT("The explicit accept action uses its authored softer accent"), AcceptStyle && AcceptStyle != ReadyStyle && QuestAction->GetStyleCDO() == AcceptStyle.GetDefaultObject());
 		CaptureAuthored(TEXT("StationFeedback-Quest-Rifle.png"));
 		QuestAction->OnClicked().Broadcast();
 		TestTrue(TEXT("Rifle acceptance uses the normal service"), Runtime->AcceptedQuests.Contains(RifleId));
