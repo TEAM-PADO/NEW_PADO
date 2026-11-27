@@ -362,14 +362,38 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		TestTrue(TEXT("Disabled action does not disable its explanation"), Reason->GetIsEnabled() && Reason->IsVisible());
 	}
 	auto* Entries = Cast<UPanelWidget>(CraftLayout->GetWidgetFromName(TEXT("CraftItemSlots")));
+	const auto ShortageBadge = [](const UWidget* Row) -> const UWidget*
+	{
+		const auto* Card = Cast<UUserWidget>(Row);
+		return Card ? Card->GetWidgetFromName(TEXT("CraftMaterialShortageBadge")) : nullptr;
+	};
+	const auto RecipeShowsShortage = [&ShortageBadge](const UWidget* Row)
+	{
+		const auto* Badge = ShortageBadge(Row);
+		return Badge && Badge->IsVisible();
+	};
 	if (Entries && TestEqual(TEXT("Both recipe states are inspectable"), Entries->GetChildrenCount(), 2))
 	{
+		const auto* OpenRow = Cast<UPDButtonBase>(Entries->GetChildAt(0));
+		const auto* Badge = ShortageBadge(OpenRow);
+		TestTrue(TEXT("An unlocked recipe shows its shortage on the recipe grid and stays selectable"),
+			OpenRow && OpenRow->GetIsEnabled() && RecipeShowsShortage(OpenRow));
+		if (TestNotNull(TEXT("The recipe has a material-shortage badge"), Badge))
+		{
+			TestTrue(TEXT("The shortage icon explains its meaning on hover"),
+				Badge->GetToolTipText().EqualTo(UPDServiceViewModel::Text(TEXT("Reject.NotEnoughItems"))));
+			const auto* Icon = Cast<UImage>(OpenRow->GetWidgetFromName(TEXT("ShortageMaterialIcon")));
+			const auto* Slash = Cast<UImage>(OpenRow->GetWidgetFromName(TEXT("ShortageSlash")));
+			TestTrue(TEXT("Missing materials uses the material pictogram with a diagonal stroke"),
+				Icon && Icon->GetBrush().GetResourceObject() && Slash && !FMath::IsNearlyZero(Slash->GetRenderTransformAngle()));
+		}
 		auto* LockedRow = Cast<UUserWidget>(Entries->GetChildAt(1));
 		auto* LockedButton = LockedRow ? Cast<UPDButtonBase>(LockedRow) : nullptr;
 		if (TestNotNull(TEXT("Locked recipe has a real selection button"), LockedButton))
 		{
 			TestTrue(TEXT("Locked recipe can be selected"), LockedButton->GetIsEnabled());
 			TestTrue(TEXT("Locked recipe displays a lock glyph"), LockedRow->GetWidgetFromName(TEXT("ServiceLock"))->IsVisible());
+			TestFalse(TEXT("Recipe lock has priority over material shortage"), RecipeShowsShortage(LockedRow));
 			TestFalse(TEXT("Recipe grid avoids repeating the full unlock explanation"), LockedRow->GetWidgetFromName(TEXT("ItemStatus"))->IsVisible());
 			const auto* Style = LockedButton->GetStyle();
 			TestTrue(TEXT("Recipe selection has an authored item visual"), Style && (LockedRow->GetWidgetFromName(TEXT("RecipeIcon")) || LockedRow->GetWidgetFromName(TEXT("ItemVisual"))));
@@ -390,7 +414,10 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	TestTrue(TEXT("Seed first valid material stack"), CraftInventory->ServerCreateInStash(Material.ItemId, 5) == EPDItemContainerResult::Success);
 	TestTrue(TEXT("Seed second valid material stack"), CraftInventory->ServerCreateInStash(Material.ItemId, 5) == EPDItemContainerResult::Success);
 	if (auto* OpenButton = Entries && Entries->GetChildrenCount() ? Cast<UPDButtonBase>(Entries->GetChildAt(0)) : nullptr)
+	{
 		OpenButton->OnClicked().Broadcast();
+		TestFalse(TEXT("Stash materials clear the shortage badge from the recipe list"), RecipeShowsShortage(OpenButton));
+	}
 	if (CraftQuantityInput) CraftQuantityInput->OnTextCommitted.Broadcast(FText::FromString(TEXT("4")), ETextCommit::OnEnter);
 	auto* RecipeScroll = Cast<UScrollBox>(CraftLayout->GetWidgetFromName(TEXT("CraftListScroll")));
 	if (TestNotNull(TEXT("Craft list scroll"), RecipeScroll)) RecipeScroll->SetScrollOffset(64.f);
@@ -416,6 +443,9 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	if (auto* Confirm = Cast<UPDButtonBase>(CraftLayout->GetWidgetFromName(TEXT("CraftConfirmButton"))))
 		TestFalse(TEXT("Restoring a bookmark never unlocks crafting"), Confirm->GetIsEnabled());
 	TestTrue(TEXT("Remove remaining fixture materials"), CraftInventory->ServerConsumeFromInventoryThenStash(Material.ItemId, 2) == EPDItemContainerResult::Success);
+	Screen->ShowServiceTab(EPDServiceTab::Craft);
+	if (Entries && Entries->GetChildrenCount())
+		TestTrue(TEXT("Spending the final material restores the badge on the unselected recipe"), RecipeShowsShortage(Entries->GetChildAt(0)));
 	UDataTable* EmptyRecipes = NewObject<UDataTable>();
 	EmptyRecipes->RowStruct = FPDServiceItemData::StaticStruct();
 	Service->ServiceItems = EmptyRecipes;
@@ -439,9 +469,19 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	auto* CoreRuntime = FindFProperty<FStructProperty>(UPDServiceComponent::StaticClass(), TEXT("RuntimeState"))->ContainerPtrToValuePtr<FPDServiceRuntimeState>(Service);
 	CoreRuntime->UnlockedItems.AddTag(CoreTag);
 	TestTrue(TEXT("Core recipe fixture supplies bag fragments"), CraftInventory->ServerCreateItem(FragmentTag, 2) == EPDItemContainerResult::Success);
+	Screen->RestoreMenuBookmark(CoreRecipe);
+	const auto FindSelectedRecipe = [Entries]() -> const UPDButtonBase*
+	{
+		if (Entries) for (const UWidget* Row : Entries->GetAllChildren())
+			if (const auto* Card = Cast<UPDButtonBase>(Row); Card && Card->GetSelected()) return Card;
+		return nullptr;
+	};
+	TestTrue(TEXT("An unlocked core recipe with half of its fragments shows the shortage badge"), RecipeShowsShortage(FindSelectedRecipe()));
 	TestTrue(TEXT("Core recipe fixture supplies stash fragments"), CraftInventory->ServerCreateInStash(FragmentTag, 2) == EPDItemContainerResult::Success);
 	const int32 CoresBefore = CraftInventory->CountIncludingStash(CoreTag);
 	Screen->RestoreMenuBookmark(CoreRecipe);
+	const auto* CoreCard = FindSelectedRecipe();
+	TestTrue(TEXT("Bag and stash fragments together clear the core recipe's shortage badge"), CoreCard && !RecipeShowsShortage(CoreCard));
 	if (auto* Confirm = Cast<UPDButtonBase>(CraftLayout->GetWidgetFromName(TEXT("CraftConfirmButton"))))
 	{
 		TestTrue(TEXT("Unlocked core is craftable at the blacksmith"), Confirm->GetIsEnabled());

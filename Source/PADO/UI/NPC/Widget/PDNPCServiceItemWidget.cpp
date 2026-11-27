@@ -1,6 +1,10 @@
 #include "UI/NPC/Widget/PDNPCServiceItemWidget.h"
 
+#include "Blueprint/WidgetTree.h"
+#include "Brushes/SlateColorBrush.h"
 #include "CommonTextBlock.h"
+#include "Components/CanvasPanel.h"
+#include "Components/CanvasPanelSlot.h"
 #include "Components/TextBlock.h"
 #include "Components/Image.h"
 #include "Item/Definition/PDItemDefinition.h"
@@ -39,6 +43,49 @@ void UPDNPCServiceItemWidget::Configure(const UPDItemDefinition& Definition, FTe
 		}
 	}
 	else SetToolTip(nullptr);
+}
+
+void UPDNPCServiceItemWidget::SetCraftMaterialShortage(const FText& Hint)
+{
+	if (!CraftMaterialShortageBadge && !Hint.IsEmpty())
+	{
+		auto* Canvas = ServiceLock ? Cast<UCanvasPanel>(ServiceLock->GetParent()) : nullptr;
+		const auto* LockSlot = ServiceLock ? Cast<UCanvasPanelSlot>(ServiceLock->Slot) : nullptr;
+		if (!Canvas || !LockSlot || !WidgetTree) return;
+
+		constexpr float BadgeSize = 18.f;
+		const FLinearColor BadgeColor = FLinearColor::FromSRGBColor(FColor(255, 112, 101));
+		CraftMaterialShortageBadge = WidgetTree->ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass(), TEXT("CraftMaterialShortageBadge"));
+		auto* BadgeSlot = Canvas->AddChildToCanvas(CraftMaterialShortageBadge);
+		BadgeSlot->SetAnchors(LockSlot->GetAnchors());
+		BadgeSlot->SetAlignment(LockSlot->GetAlignment());
+		BadgeSlot->SetPosition(LockSlot->GetPosition());
+		BadgeSlot->SetSize(FVector2D(BadgeSize, BadgeSize));
+		BadgeSlot->SetZOrder(LockSlot->GetZOrder());
+
+		auto* MaterialIcon = WidgetTree->ConstructWidget<UImage>(UImage::StaticClass(), TEXT("ShortageMaterialIcon"));
+		MaterialIcon->SetBrushFromTexture(PDItemPresentation::ResolveCategoryIcon(this, nullptr));
+		MaterialIcon->SetColorAndOpacity(BadgeColor);
+		MaterialIcon->SetVisibility(ESlateVisibility::HitTestInvisible);
+		CraftMaterialShortageBadge->AddChildToCanvas(MaterialIcon)->SetSize(FVector2D(BadgeSize, BadgeSize));
+
+		const FSlateColorBrush StrokeBrush(FLinearColor::White);
+		auto* Slash = WidgetTree->ConstructWidget<UImage>(UImage::StaticClass(), TEXT("ShortageSlash"));
+		Slash->SetBrush(StrokeBrush);
+		Slash->SetColorAndOpacity(BadgeColor);
+		Slash->SetVisibility(ESlateVisibility::HitTestInvisible);
+		Slash->SetRenderTransformAngle(-45.f);
+		auto* SlashSlot = CraftMaterialShortageBadge->AddChildToCanvas(Slash);
+		SlashSlot->SetAlignment(FVector2D(.5f, .5f));
+		SlashSlot->SetPosition(FVector2D(BadgeSize * .5f, BadgeSize * .5f));
+		SlashSlot->SetSize(FVector2D(BadgeSize + 2.f, 2.f));
+		SlashSlot->SetZOrder(1);
+	}
+	if (CraftMaterialShortageBadge)
+	{
+		CraftMaterialShortageBadge->SetToolTipText(Hint);
+		CraftMaterialShortageBadge->SetVisibility(Hint.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::Visible);
+	}
 }
 
 void UPDNPCServiceItemWidget::NativePreConstruct()

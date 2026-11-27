@@ -124,11 +124,16 @@ void UPDNPCCraftPage::Refresh()
 	}
 	if (!Recipes.ContainsByPredicate([this](const FPDServiceItemData* Row) { return Row->ItemId == SelectedCraftItem; })) { SelectedCraftItem = Recipes[0]->ItemId; CraftQuantity = 1; }
 	const FPDServiceItemData* Selected = nullptr;
+	const FText MissingMaterials = UPDServiceViewModel::Text(TEXT("Reject.NotEnoughItems"));
 	for (const FPDServiceItemData* Row : Recipes)
 	{
 		const FGameplayTag Id = Row->ItemId;
 		const bool bRecipeLocked = !Binding->IsUnlocked(*Row);
-		const FText Hint = bRecipeLocked ? UnlockText(*Row, Service->GetServiceQuests()) : FText::GetEmpty();
+		const bool bMissingMaterials = !bRecipeLocked && Row->Materials.ContainsByPredicate([Inventory](const FPDServiceIngredient& Ingredient)
+		{
+			return Inventory->CountIncludingStash(Ingredient.ItemId) < Ingredient.Count;
+		});
+		const FText ShortageHint = bMissingMaterials ? MissingMaterials : FText::GetEmpty();
 		const auto SelectRecipe = [this, Id] { SelectedCraftItem = Id; CraftQuantity = 1; Refresh(); NotifyPresentationChanged(); };
 		UPDButtonBase* Button = nullptr;
 		if (RecipeSlots)
@@ -138,11 +143,13 @@ void UPDNPCCraftPage::Refresh()
 				auto* Card = Cast<UPDNPCServiceItemWidget>(UseRow(RecipeSlots, Prototype->GetClass(), Id.GetTagName()));
 				if (!Card) continue;
 				Card->Configure(*Catalog->FindDefinition(Id), FText::AsNumber(Row->CraftYield), FText::GetEmpty(), false, bRecipeLocked);
+				Card->SetCraftMaterialShortage(ShortageHint);
 				Button = Card;
 			}
-			else Button = AddItemSlot(RecipeSlots, Catalog->FindDefinition(Id), FText::AsNumber(Row->CraftYield), FText::GetEmpty(), false, bRecipeLocked);
+			else Button = AddItemSlot(RecipeSlots, Catalog->FindDefinition(Id), FText::AsNumber(Row->CraftYield), ShortageHint, bMissingMaterials, bRecipeLocked);
 		}
-		else Button = AddListEntry(Entries, Catalog->FindDefinition(Id)->DisplayName, Hint, SelectRecipe, bRecipeLocked);
+		else Button = AddListEntry(Entries, Catalog->FindDefinition(Id)->DisplayName,
+			bRecipeLocked ? UnlockText(*Row, Service->GetServiceQuests()) : ShortageHint, SelectRecipe, bRecipeLocked);
 		if (Button)
 		{
 			BindRowAction(*Button, SelectRecipe);

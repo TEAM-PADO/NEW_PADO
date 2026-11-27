@@ -10,6 +10,7 @@ class UPDItemDefinition;
 class UCommonTextBlock;
 class UTexture2D;
 class UImage;
+class UCanvasPanel;
 
 /** An authored service slot using the same item visual and tooltip as the inventory. */
 UCLASS(Abstract, Blueprintable)
@@ -19,6 +20,7 @@ class PADO_API UPDNPCServiceItemWidget : public UPDButtonBase, public IPDInvento
 public:
 	UPDNPCServiceItemWidget(const FObjectInitializer& Initializer);
 	void Configure(const UPDItemDefinition& Definition, FText Count, FText Status = FText::GetEmpty(), bool bMissing = false, bool bInLocked = false);
+	void SetCraftMaterialShortage(const FText& Hint);
 	virtual const TSoftObjectPtr<UPDInventoryPresentation>& GetInventoryPresentationOverride() const override { return InventoryPresentation; }
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|Inventory") TSoftObjectPtr<UPDInventoryPresentation> InventoryPresentation;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|Inventory", meta = (ClampMin = "64")) float ItemSize = 112.f;
@@ -48,6 +50,7 @@ private:
 	UPROPERTY(Transient) FText DisplayCount;
 	UPROPERTY(Transient) FText StatusText;
 	UPROPERTY(Transient) TObjectPtr<UTexture2D> Icon;
+	UPROPERTY(Transient) TObjectPtr<UCanvasPanel> CraftMaterialShortageBadge;
 	bool bShortage = false;
 	bool bServiceLocked = false;
 };
