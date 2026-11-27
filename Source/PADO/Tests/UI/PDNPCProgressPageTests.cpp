@@ -861,6 +861,17 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 			if (!TestNotNull(TEXT("Craft action exists independently of scroll content"), Action)) return false;
 			const FSlateRect ActionBefore = Bounds(*Action);
 			TestTrue(TEXT("Craft action stays fully inside each aspect ratio"), ActionBefore.Left >= 0 && ActionBefore.Top >= 0 && ActionBefore.Right <= Size.X+1 && ActionBefore.Bottom <= Size.Y+1);
+			const auto* StationHeader = PDNPCDesigner::FindWidget(Authored, TEXT("StationHeaderSurface"));
+			const auto* SupplierPortrait = PDNPCDesigner::FindWidget(Authored, TEXT("StationSupplierShortcut"));
+			const auto* ResearchPortrait = PDNPCDesigner::FindWidget(Authored, TEXT("StationResearchShortcut"));
+			if (StationHeader && SupplierPortrait && ResearchPortrait)
+			{
+				const FSlateRect Header = Bounds(*StationHeader), First = Bounds(*SupplierPortrait), Last = Bounds(*ResearchPortrait);
+				TestTrue(TEXT("NPC shortcuts form a horizontal row just below the station title"), First.Top >= Header.Bottom
+					&& First.Top - Header.Bottom <= 32.f && FMath::IsNearlyEqual(First.Top, Last.Top, 1.f)
+					&& First.Right < Last.Left && Last.Right <= Header.Right);
+			}
+			else AddError(TEXT("Production station header and NPC shortcuts must exist"));
 			TestTrue(TEXT("Craft action retains a usable pointer target"), ActionBefore.GetSize().X >= 120 && ActionBefore.GetSize().Y >= 40);
 			const auto* Recipes = Cast<UPanelWidget>(View->GetWidgetFromName(TEXT("CraftItemSlots")));
 			TestTrue(TEXT("Production crafting keeps a real recipe list"), Recipes && Recipes->GetChildrenCount() > 2);
@@ -983,6 +994,10 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		const auto ReadyStyle = FPDUIChromeBindings::ResolveButton(*QuestAction, EPDUIChromeButton::StationPrimary);
 		const auto DefaultStyle = FPDUIChromeBindings::ResolveButton(*QuestAction, EPDUIChromeButton::StationPurchase);
 		TestTrue(TEXT("A quest ready to report uses the station primary action style"), ReadyStyle && QuestAction->GetStyleCDO() == ReadyStyle.GetDefaultObject());
+		const auto* Portrait = Cast<UPDButtonBase>(PDNPCDesigner::FindWidget(Authored, TEXT("StationBlacksmithShortcut")));
+		const auto* PortraitBadge = Portrait ? Portrait->GetWidgetFromName(TEXT("FX_QuestNotification")) : nullptr;
+		TestTrue(TEXT("The blacksmith portrait shows an active report badge"), PortraitBadge && PortraitBadge->IsVisible()
+			&& Portrait->GetToolTipText().EqualTo(NSLOCTEXT("PADO.UI", "QuestNotification.Ready", "완료 보고 가능한 의뢰가 있습니다")));
 		CaptureAuthored(TEXT("StationFeedback-Quest-Ready.png"));
 		QuestAction->OnClicked().Broadcast();
 		TestTrue(TEXT("Shotgun submission completes through the real service"), Runtime->CompletedQuests.Contains(ShotgunId));
@@ -1001,6 +1016,8 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 			ButtonText->GetPropertyValue_InContainer(QuestAction).EqualTo(UPDServiceViewModel::Text(TEXT("Quest.Accept"))));
 		const auto AcceptStyle = FPDUIChromeBindings::ResolveButton(*QuestAction, EPDUIChromeButton::QuestAccept);
 		TestTrue(TEXT("The explicit accept action uses its authored softer accent"), AcceptStyle && AcceptStyle != ReadyStyle && QuestAction->GetStyleCDO() == AcceptStyle.GetDefaultObject());
+		TestTrue(TEXT("Reporting updates the portrait badge to the successor's available state"), PortraitBadge && PortraitBadge->IsVisible()
+			&& Portrait->GetToolTipText().EqualTo(NSLOCTEXT("PADO.UI", "QuestNotification.Available", "수락 가능한 의뢰가 있습니다")));
 		CaptureAuthored(TEXT("StationFeedback-Quest-Rifle.png"));
 		QuestAction->OnClicked().Broadcast();
 		TestTrue(TEXT("Rifle acceptance uses the normal service"), Runtime->AcceptedQuests.Contains(RifleId));
