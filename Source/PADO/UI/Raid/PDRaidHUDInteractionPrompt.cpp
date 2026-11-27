@@ -3,7 +3,6 @@
 #include "UI/Raid/PDRaidHUDWidget.h"
 
 #include "Camera/PlayerCameraManager.h"
-#include "Blueprint/WidgetLayoutLibrary.h"
 #include "CollisionQueryParams.h"
 #include "Character/PDCharacterBase.h"
 #include "Character/PDHealthComponent.h"
@@ -28,51 +27,111 @@
 #include "UI/PDUISubsystem.h"
 #include "UI/PDUISettings.h"
 
-void UPDRaidHUDWidget::RefreshTeammateName(const FGeometry& Geometry)
+namespace
+{
+	bool HasWorldPromptSight(const UWorld& World, const AActor& Viewer, const FVector& Eye, const AActor& Target, const FVector& Anchor)
+	{
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(PDWorldPromptVisibility), false, &Viewer);
+		Params.AddIgnoredActor(&Target);
+		return !World.LineTraceTestByChannel(Eye, Anchor, ECC_Visibility, Params);
+	}
+}
+
+struct UPDRaidHUDWidget::FWorldPromptView
+{
+	const APlayerController* Player = nullptr;
+	APDCharacterBase* Character = nullptr;
+	const UWorld* World = nullptr;
+	const APDRaidGameState* Raid = nullptr;
+	FVector Eye = FVector::ZeroVector;
+	FVector2D Size = FVector2D::ZeroVector;
+	FVector2D PlayerSize = FVector2D::ZeroVector;
+	FVector2D ViewportOrigin = FVector2D::ZeroVector;
+
+	bool IsValid() const { return PlayerSize.GetMin() > 0.f && Size.GetMin() > 0.f; }
+
+	bool Project(const FVector& Anchor, FVector2D& OutPosition) const
+	{
+		FVector2D ScreenPosition;
+		if (!Player->ProjectWorldLocationToScreen(Anchor, ScreenPosition)) return false;
+		// Convert from physical pixels to this local player's HUD geometry.
+		const FVector2D Position = (ScreenPosition - ViewportOrigin) / PlayerSize * Size;
+		if (Position.X < 0.f || Position.Y < 0.f || Position.X >= Size.X || Position.Y >= Size.Y) return false;
+		OutPosition = Position;
+		return true;
+	}
+};
+
+void UPDRaidHUDWidget::RefreshWorldPrompts(const FGeometry& Geometry, float DeltaSeconds)
+{
+	FWorldPromptView View;
+	View.World = GetWorld();
+	View.Raid = View.World ? View.World->GetGameState<APDRaidGameState>() : nullptr;
+	View.Player = GetOwningPlayer();
+	View.Character = View.Player ? Cast<APDCharacterBase>(View.Player->GetPawn()) : nullptr;
+	const auto* LocalPlayer = View.Player ? View.Player->GetLocalPlayer() : nullptr;
+	const auto* UI = LocalPlayer ? LocalPlayer->GetSubsystem<UPDUISubsystem>() : nullptr;
+	const FName MenuMap = GetDefault<UPDUISettings>()->MainMenuMap;
+	if (View.World && LocalPlayer && View.Player->IsLocalController() && View.Player->PlayerCameraManager
+		&& View.Character && View.Character->IsAlive() && (!UI || !UI->IsWindowOpen())
+		&& (!View.Raid || (View.Raid->HasMatchStarted() && !View.Raid->HasMatchEnded()))
+		&& (MenuMap.IsNone() || !View.World->GetMapName().EndsWith(MenuMap.ToString())))
+	{
+		int32 Width = 0, Height = 0;
+		View.Player->GetViewportSize(Width, Height);
+		const FVector2D ViewportSize(Width, Height);
+		View.PlayerSize = ViewportSize * FVector2D(LocalPlayer->Size);
+		View.ViewportOrigin = ViewportSize * FVector2D(LocalPlayer->Origin);
+		View.Size = Geometry.GetLocalSize();
+		View.Eye = View.Player->PlayerCameraManager->GetCameraLocation();
+	}
+
+	if (View.IsValid() && View.Raid)
+	{
+		RefreshAllyMarkers(*View.Raid, *View.Character, View.Eye, [&View](const FVector& Anchor, FVector2D& Position)
+		{
+			return View.Project(Anchor, Position);
+		});
+	}
+	else AllyMarkers.Reset();
+	RefreshLootPrompt(View, DeltaSeconds);
+	RefreshTeammateName(View);
+}
+
+void UPDRaidHUDWidget::RefreshTeammateName(const FWorldPromptView& View)
 {
 	auto* NameSlot = TeammateName ? Cast<UCanvasPanelSlot>(TeammateName->Slot) : nullptr;
 	if (!NameSlot) return;
-	const UWorld* World = GetWorld();
-	const auto* Raid = World ? World->GetGameState<APDRaidGameState>() : nullptr;
-	auto* Player = GetOwningPlayer();
-	const auto* Pawn = Player ? Cast<APDCharacterBase>(Player->GetPawn()) : nullptr;
-	const auto* LocalPlayer = Player ? Player->GetLocalPlayer() : nullptr;
-	const auto* UI = LocalPlayer ? LocalPlayer->GetSubsystem<UPDUISubsystem>() : nullptr;
-	const FVector2D Size = Geometry.GetLocalSize();
 	const auto Hide = [this] { TeammateName->SetVisibility(ESlateVisibility::Collapsed); };
-	if (!Raid || !Raid->HasMatchStarted() || Raid->HasMatchEnded() || !Pawn || !Pawn->IsAlive()
-		|| !Player->PlayerCameraManager || (UI && UI->IsWindowOpen()) || Size.GetMin() <= 0.f)
+	if (!View.IsValid() || !View.Raid)
 	{
 		Hide();
 		return;
 	}
 
-	const FVector Eye = Player->PlayerCameraManager->GetCameraLocation();
-	const FVector2D Center = Size * .5;
-	double Closest = FMath::Square(Size.GetMin() * .065);
+	const FVector2D Center = View.Size * .5;
+	double Closest = FMath::Square(View.Size.GetMin() * .065);
 	const APlayerState* Selected = nullptr;
 	FVector2D LabelPosition = FVector2D::ZeroVector;
-	for (const FPDRaidParticipant& Member : Raid->GetRaidParticipants())
+	for (const FPDRaidParticipant& Member : View.Raid->GetRaidParticipants())
 	{
 		const APlayerState* State = Member.PlayerState;
 		const auto* Teammate = State ? Cast<APDCharacterBase>(State->GetPawn()) : nullptr;
-		if (!Teammate || Teammate == Pawn || Member.bLeaving || Teammate->IsHidden() || State->GetPlayerName().IsEmpty()) continue;
+		if (!Teammate || Teammate == View.Character || Member.bLeaving || Teammate->IsHidden() || State->GetPlayerName().IsEmpty()) continue;
 		const UPDHealthComponent* Life = Teammate->GetHealthComponent();
 		if (Life && !Life->IsAlive() && !Life->IsDowned()) continue;
+		if (AllyMarkers.ContainsByPredicate([Teammate](const FAllyMarker& Marker) { return Marker.Body.Get() == Teammate; })) continue;
 		const FVector Origin = Teammate->GetActorLocation();
-		if (FVector::DistSquared(Eye, Origin) > FMath::Square(3500.f)) continue;
+		if (FVector::DistSquared(View.Eye, Origin) > FMath::Square(3500.f)) continue;
 
 		const float HalfHeight = Teammate->GetSimpleCollisionHalfHeight();
 		const FVector Head = Origin + FVector(0.f, 0.f, HalfHeight);
 		FVector2D Body, AboveHead;
-		if (!UWidgetLayoutLibrary::ProjectWorldLocationToWidgetPosition(Player, Origin + FVector(0.f, 0.f, HalfHeight * .45f), Body, true)
-			|| !UWidgetLayoutLibrary::ProjectWorldLocationToWidgetPosition(Player, Head + FVector(0.f, 0.f, 15.f), AboveHead, true)
-			|| AboveHead.X < 0 || AboveHead.Y < 0 || AboveHead.X >= Size.X || AboveHead.Y >= Size.Y) continue;
+		if (!View.Project(Origin + FVector(0.f, 0.f, HalfHeight * .45f), Body)
+			|| !View.Project(Head + FVector(0.f, 0.f, 10.f), AboveHead)) continue;
 		const double Distance = FVector2D::DistSquared(Center, Body);
 		if (Distance >= Closest) continue;
-		FCollisionQueryParams Params(SCENE_QUERY_STAT(PDTeammateNameVisibility), false, Pawn);
-		Params.AddIgnoredActor(Teammate);
-		if (World->LineTraceTestByChannel(Eye, Head, ECC_Visibility, Params)) continue;
+		if (!HasWorldPromptSight(*View.World, *View.Character, View.Eye, *Teammate, Head)) continue;
 		Selected = State;
 		Closest = Distance;
 		LabelPosition = AboveHead;
@@ -88,6 +147,33 @@ void UPDRaidHUDWidget::RefreshTeammateName(const FGeometry& Geometry)
 	TeammateName->SetVisibility(ESlateVisibility::HitTestInvisible);
 }
 
+void UPDRaidHUDWidget::RefreshAllyMarkers(const APDRaidGameState& Raid, const APDCharacterBase& Viewer, const FVector& Eye,
+	TFunctionRef<bool(const FVector&, FVector2D&)> ProjectPosition)
+{
+	AllyMarkers.Reset();
+	const APlayerState* ViewerState = Viewer.GetPlayerState();
+	if (!ViewerState || AllyMarkerPreviewDistance <= 0.f) return;
+	for (const FPDRaidMapPosition& Position : Raid.GetRaidMapPositions())
+	{
+		if (!IsValid(Position.PlayerState) || Position.PlayerState == ViewerState) continue;
+		const auto* Body = Position.Corpse ? Position.Corpse.Get() : Cast<APDCharacterBase>(Position.PlayerState->GetPawn());
+		if (!IsValid(Body) || Body == &Viewer || Body->IsHidden()) continue;
+		const auto* Health = Body->GetHealthComponent();
+		if (!Health || Health->IsAlive()) continue;
+
+		const auto* CorpseLoot = Body->GetCorpseLootComponent();
+		const bool bDead = Health->IsDead();
+		const FVector Location = bDead && CorpseLoot && CorpseLoot->IsCorpse() ? CorpseLoot->GetAccessLocation() : Body->GetActorLocation();
+		if (FVector::DistSquared(Viewer.GetActorLocation(), Location) > FMath::Square(AllyMarkerPreviewDistance)) continue;
+
+		const FVector Anchor = Location + FVector(0.f, 0.f, bDead ? 42.f : Body->GetSimpleCollisionHalfHeight() + 10.f);
+		FVector2D ScreenPosition;
+		if (!ProjectPosition(Anchor, ScreenPosition)) continue;
+		if (!HasWorldPromptSight(*Raid.GetWorld(), Viewer, Eye, *Body, Anchor)) continue;
+		AllyMarkers.Add({Body, ScreenPosition, Health->GetLifeState()});
+	}
+}
+
 void UPDRaidHUDWidget::HideLootPrompt()
 {
 	LootPromptTarget.Reset();
@@ -101,19 +187,11 @@ void UPDRaidHUDWidget::HideLootPrompt()
 	}
 }
 
-void UPDRaidHUDWidget::RefreshLootPrompt(const FGeometry& Geometry, float DeltaSeconds)
+void UPDRaidHUDWidget::RefreshLootPrompt(const FWorldPromptView& View, float DeltaSeconds)
 {
-	const UWorld* World = GetWorld();
-	APlayerController* Player = GetOwningPlayer();
-	auto* Character = Player ? Cast<APDCharacterBase>(Player->GetPawn()) : nullptr;
+	auto* Character = View.Character;
 	const auto* Interaction = Character ? Character->GetInteractionComponent() : nullptr;
-	const auto* LocalPlayer = Player ? Player->GetLocalPlayer() : nullptr;
-	const auto* UI = LocalPlayer ? LocalPlayer->GetSubsystem<UPDUISubsystem>() : nullptr;
-	const auto* Raid = World ? World->GetGameState<APDRaidGameState>() : nullptr;
-	const FName MenuMap = GetDefault<UPDUISettings>()->MainMenuMap;
-	if (!World || !LootPrompt || !Player || !LocalPlayer || !Player->IsLocalController() || !Player->PlayerCameraManager || !Interaction || !Character->IsAlive()
-		|| (UI && UI->IsWindowOpen()) || (Raid && (!Raid->HasMatchStarted() || Raid->HasMatchEnded()))
-		|| (!MenuMap.IsNone() && World->GetMapName().EndsWith(MenuMap.ToString())))
+	if (!View.IsValid() || !LootPrompt || !Interaction)
 	{
 		LootPromptRefreshRemaining = 0.f;
 		HideLootPrompt();
@@ -124,37 +202,12 @@ void UPDRaidHUDWidget::RefreshLootPrompt(const FGeometry& Geometry, float DeltaS
 	LootPromptRefreshRemaining -= DeltaSeconds;
 	const bool bRefreshTarget = LootPromptRefreshRemaining <= UE_KINDA_SMALL_NUMBER || LootPromptTarget.IsStale() || LootPromptPawn.Get() != Character;
 	LootPromptPawn = Character;
-	if (!bRefreshTarget && !LootPromptTarget.IsValid()) return;
-
-	const FVector2D Size = Geometry.GetLocalSize();
-	int32 ViewportWidth = 0, ViewportHeight = 0;
-	Player->GetViewportSize(ViewportWidth, ViewportHeight);
-	const FVector2D ViewportSize(ViewportWidth, ViewportHeight);
-	const FVector2D PlayerSize = ViewportSize * FVector2D(LocalPlayer->Size);
-	if (PlayerSize.X <= 0.f || PlayerSize.Y <= 0.f || Size.X <= 0.f || Size.Y <= 0.f)
-	{
-		LootPromptRefreshRemaining = 0.f;
-		HideLootPrompt();
-		return;
-	}
-
 	FVector2D Position = FVector2D::ZeroVector;
-	const FVector2D ViewportOrigin = ViewportSize * FVector2D(LocalPlayer->Origin);
-	const auto ProjectPosition = [&](const FVector& Anchor, FVector2D& OutPosition)
-	{
-		FVector2D ScreenPosition;
-		if (!Player->ProjectWorldLocationToScreen(Anchor, ScreenPosition)) return false;
-		// Convert from physical pixels to this local player's HUD geometry.
-		const FVector2D CandidatePosition = (ScreenPosition - ViewportOrigin) / PlayerSize * Size;
-		if (CandidatePosition.X < 0.f || CandidatePosition.Y < 0.f || CandidatePosition.X >= Size.X || CandidatePosition.Y >= Size.Y)
-			return false;
-		OutPosition = CandidatePosition;
-		return true;
-	};
 	if (!bRefreshTarget)
 	{
+		if (!LootPromptTarget.IsValid()) return;
 		// Follow camera and actor movement each frame without repeating overlap and visibility queries.
-		if (ProjectPosition(LootPromptTarget->GetActorLocation() + LootPromptAnchorOffset, Position)) PositionLootPrompt(Position, Size);
+		if (View.Project(LootPromptTarget->GetActorLocation() + LootPromptAnchorOffset, Position)) PositionLootPrompt(Position, View.Size);
 		else HideLootPrompt();
 		return;
 	}
@@ -173,13 +226,7 @@ void UPDRaidHUDWidget::RefreshLootPrompt(const FGeometry& Geometry, float DeltaS
 	const auto ProjectAnchor = [&](AActor* Candidate, const FVector& Anchor)
 	{
 		FVector2D CandidatePosition;
-		if (!ProjectPosition(Anchor, CandidatePosition)) return false;
-		FCollisionQueryParams Params(SCENE_QUERY_STAT(PDInteractionPromptVisibility), false, Character);
-		Params.AddIgnoredActor(Candidate);
-		if (World->LineTraceTestByChannel(Player->PlayerCameraManager->GetCameraLocation(), Anchor, ECC_Visibility, Params))
-		{
-			return false;
-		}
+		if (!View.Project(Anchor, CandidatePosition) || !HasWorldPromptSight(*View.World, *Character, View.Eye, *Candidate, Anchor)) return false;
 		VisibleAnchor = Anchor;
 		Position = CandidatePosition;
 		return true;
@@ -190,6 +237,8 @@ void UPDRaidHUDWidget::RefreshLootPrompt(const FGeometry& Geometry, float DeltaS
 		const auto* Box = Cast<APDLootBoxActor>(Candidate);
 		if (!Item && !Box && !Candidate->FindComponentByClass<UPDCorpseLootComponent>()) return false;
 		if (!bReady && Interaction->GetDistanceToTarget(Candidate) <= Interaction->GetInteractionReach()) return false;
+		if (!bReady && !Item && !Box && AllyMarkers.ContainsByPredicate([Candidate](const FAllyMarker& Marker)
+			{ return Marker.Body.Get() == Candidate && Marker.LifeState == EPDLifeState::Dead; })) return false;
 
 		const UPDCorpseLootComponent* Corpse = nullptr;
 		if (Item)
@@ -279,7 +328,7 @@ void UPDRaidHUDWidget::RefreshLootPrompt(const FGeometry& Geometry, float DeltaS
 		LootPromptName = MoveTemp(Name);
 		LootPromptAction = MoveTemp(Action);
 	}
-	PositionLootPrompt(Position, Size);
+	PositionLootPrompt(Position, View.Size);
 }
 
 void UPDRaidHUDWidget::PositionLootPrompt(FVector2D Position, const FVector2D& Size)

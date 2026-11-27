@@ -161,9 +161,8 @@ namespace PDServiceNPCUI
 		return Snapshot;
 	}
 
-	EPDQuestMarker GetQuestMarker(const APDServiceNPC& NPC, const UPDServiceComponent& Service, const UPDInventoryComponent* Inventory)
+	EPDQuestMarker GetQuestMarker(const FPDNPCData* Data, const UPDServiceComponent& Service)
 	{
-		const FPDNPCData* Data = NPC.GetData();
 		const UDataTable* Quests = Service.GetServiceQuests();
 		if (!Data || !Quests) return EPDQuestMarker::None;
 		const FPDServiceRuntimeState& State = Service.GetRuntimeState();

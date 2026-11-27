@@ -1,5 +1,4 @@
 #include "UI/NPC/Widget/PDNPCTradeWidget.h"
-#include "UI/NPC/Widget/PDNPCShortcutButton.h"
 #include "UI/NPC/Widget/PDNPCTradePage.h"
 #include "UI/NPC/Widget/PDNPCServicePages.h"
 #include "UI/NPC/Widget/PDNPCDesigner.h"
@@ -387,13 +386,11 @@ void UPDNPCTradeWidget::UpdateTabSelection()
 			Button->SetIsSelected(!bDialogShown && Index == static_cast<int32>(ActiveTab), false);
 		}
 	}
+	const auto* NPC = ServiceBinding ? ServiceBinding->GetNPC() : nullptr;
+	const auto* Service = ServiceBinding ? ServiceBinding->GetService() : nullptr;
 	if (auto* QuestButton = FindTabButton(EPDServiceTab::Quest))
-	{
-		const auto* NPC = ServiceBinding ? ServiceBinding->GetNPC() : nullptr;
-		const auto* Service = ServiceBinding ? ServiceBinding->GetService() : nullptr;
-		QuestButton->SetQuestNotification(NPC && Service
-			? PDServiceNPCUI::GetQuestMarker(*NPC, *Service, ServiceBinding->GetInventory()) : EPDQuestMarker::None);
-	}
+		QuestButton->SetQuestNotification(NPC && Service ? PDServiceNPCUI::GetQuestMarker(NPC->GetData(), *Service) : EPDQuestMarker::None);
+	if (NPC) RefreshStationShortcuts(NPC, Service);
 }
 
 void UPDNPCTradeWidget::ShowShopTab(const EPDShopTab Tab)
@@ -617,17 +614,6 @@ void UPDNPCTradeWidget::UpdateArtisanLayout()
 
 void UPDNPCTradeWidget::BindNPCService(const APDServiceNPC& NPC)
 {
-	const TPair<const TCHAR*, FName> Shortcuts[] = {
-		{TEXT("StationSupplierShortcut"), TEXT("NPC_Supplier")},
-		{TEXT("StationBlacksmithShortcut"), TEXT("NPC_Blacksmith")},
-		{TEXT("StationResearchShortcut"), TEXT("NPC_CoreSpecialist")}};
-	for (const auto& Shortcut : Shortcuts)
-		if (auto* Button = Cast<UPDButtonBase>(PDNPCDesigner::FindWidget(this, Shortcut.Key)))
-		{
-			const bool bCurrentNPC = NPC.GetDataHandle().RowName == Shortcut.Value;
-			if (auto* Portrait = Cast<UPDNPCShortcutButton>(Button)) Portrait->SetNPCSelected(bCurrentNPC);
-			else Button->SetIsSelected(bCurrentNPC, false);
-		}
 	TradePage->ResetPreview();
 	bArtisanLayout = NPC.GetServiceRole() == EPDServiceNPCRole::Blacksmith;
 	CraftPage->ResetSelection();
@@ -637,6 +623,7 @@ void UPDNPCTradeWidget::BindNPCService(const APDServiceNPC& NPC)
 	if (ServiceBinding) ServiceBinding->Shutdown();
 	ServiceBinding = NewObject<UPDServiceTradeBinding>(this);
 	if (!ServiceBinding->Initialize(const_cast<APDServiceNPC*>(&NPC), GetOwningPlayer(), ViewModel)) ServiceBinding = nullptr;
+	RefreshStationShortcuts(&NPC, ServiceBinding ? ServiceBinding->GetService() : nullptr);
 	PendingConversationNPC = ServiceBinding ? &NPC : nullptr;
 	if (ServiceBinding && IsActivated())
 	{

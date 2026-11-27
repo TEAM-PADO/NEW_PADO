@@ -57,11 +57,21 @@ bool FPDClothingMaterialTest::RunTest(const FString& Parameters)
 	auto& Blue = Upper.Options.AddDefaulted_GetRef();
 	Blue.Id = TEXT("Blue");
 	Blue.Material = Replacement;
+	const FName BeigeId(TEXT("Beige"));
+	auto& UpperBeige = Upper.Options.AddDefaulted_GetRef();
+	UpperBeige.Id = BeigeId;
+	UpperBeige.Material = BlueprintOverride;
 	auto& Lower = Clothing->Palettes.Add(TEXT("LowerBody"));
 	Lower.Slot = TEXT("Fabric");
 	auto& Black = Lower.Options.AddDefaulted_GetRef();
 	Black.Id = TEXT("Black");
 	Black.Material = BlueprintOverride;
+	auto& LowerBeige = Lower.Options.AddDefaulted_GetRef();
+	LowerBeige.Id = BeigeId;
+	LowerBeige.Material = BlueprintOverride;
+	TestTrue(TEXT("Beige matches the Blueprint override on the upper body"), Clothing->IsOptionDefaultMaterial(TEXT("UpperBody"), BeigeId));
+	TestFalse(TEXT("Beige stays distinct from the lower body's original material"), Clothing->IsOptionDefaultMaterial(TEXT("LowerBody"), BeigeId));
+	TestTrue(TEXT("Resolving legacy Default keeps its saved selection"), Clothing->ResolveSelection({}).Upper.IsNone());
 	FPDClothingSelection Selection;
 	Selection.Upper = TEXT("Blue");
 	Selection.Lower = TEXT("Black");
@@ -69,6 +79,8 @@ bool FPDClothingMaterialTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("메시가 없는 복면은 기본값으로 해석"), Clothing->ResolveSelection(Selection).Mask.IsNone());
 	Clothing->ApplySelection(Selection);
 	TestTrue(TEXT("상의와 하의에 서로 다른 재질 적용"), Mesh->GetMaterial(0) == Replacement && Pants->GetMaterial(0) == BlueprintOverride);
+	TestTrue(TEXT("Another preview color preserves the known upper-body default"), Clothing->IsOptionDefaultMaterial(TEXT("UpperBody"), BeigeId));
+	TestFalse(TEXT("A preview material matching Beige is still distinct from the lower-body default"), Clothing->IsOptionDefaultMaterial(TEXT("LowerBody"), BeigeId));
 	Selection.Upper = NAME_None;
 	Clothing->ApplySelection(Selection);
 	TestTrue(TEXT("상의만 기본값으로 되돌리고 하의 유지"), Mesh->GetMaterial(0) == BlueprintOverride && Pants->GetMaterial(0) == BlueprintOverride);
@@ -79,6 +91,7 @@ bool FPDClothingMaterialTest::RunTest(const FString& Parameters)
 	ChangedAsset->GetMaterials().Add(FSkeletalMaterial(Base, false, false, TEXT("Fabric")));
 	Mesh->SetSkeletalMesh(ChangedAsset);
 	Mesh->SetMaterial(0, Base);
+	TestFalse(TEXT("A replaced mesh uses its own original material to match Beige"), Clothing->IsOptionDefaultMaterial(TEXT("UpperBody"), BeigeId));
 	Clothing->ResetAllClothingMaterials();
 	TestTrue(TEXT("새 메시에는 이전 메시의 재질을 복원하지 않는다."), Mesh->GetMaterial(0) == Base);
 	PDTestWorldUtils::DestroyTestWorld(World);

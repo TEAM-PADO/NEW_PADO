@@ -4,7 +4,7 @@
 
 #include "Internationalization/Culture.h"
 #include "Internationalization/Internationalization.h"
-#include "Kismet/KismetSystemLibrary.h"
+#include "Settings/PDDisplayResolution.h"
 #include "Settings/PDGameUserSettings.h"
 #include "Settings/PDKeyBindingSubsystem.h"
 #include "UI/PDUILog.h"
@@ -233,6 +233,7 @@ void UPDSettingsViewModel::ReloadValues()
 	}
 
 	RefreshResolutionOptions();
+	AppliedValues.Resolution = PendingValues.Resolution;
 	RefreshItems();
 }
 
@@ -766,43 +767,10 @@ UPDSettingSliderViewModel* UPDSettingsViewModel::AddPercentSlider(const EPDSetti
 
 void UPDSettingsViewModel::RefreshResolutionOptions()
 {
-	TArray<FIntPoint> NewOptions;
-	if (PendingValues.WindowMode == EWindowMode::WindowedFullscreen)
-	{
-		// 테두리 없는 창은 항상 바탕 화면 해상도로 그린다.
-		NewOptions.Add(DesktopResolution);
-	}
-	else
-	{
-		TArray<FIntPoint> PlatformResolutions;
-		if (PendingValues.WindowMode == EWindowMode::Fullscreen)
-		{
-			UKismetSystemLibrary::GetSupportedFullscreenResolutions(PlatformResolutions);
-		}
-		else
-		{
-			UKismetSystemLibrary::GetConvenientWindowedResolutions(PlatformResolutions);
-		}
-
-		for (const FIntPoint& Resolution : PlatformResolutions)
-		{
-			if (Resolution.X > 0 && Resolution.Y > 0)
-			{
-				NewOptions.AddUnique(Resolution);
-			}
-		}
-	}
-
-	if (PendingValues.Resolution.X > 0 && PendingValues.Resolution.Y > 0)
-	{
-		NewOptions.AddUnique(PendingValues.Resolution);
-	}
-
-	// 큰 해상도가 위에 오게 한다.
-	NewOptions.Sort([](const FIntPoint& A, const FIntPoint& B)
-	{
-		return A.X != B.X ? A.X > B.X : A.Y > B.Y;
-	});
+	auto Selection = PDDisplayResolution::BuildSelection(PendingValues.WindowMode, PendingValues.Resolution, DesktopResolution,
+		Settings ? Settings->GetClosestMonitorIndex() : INDEX_NONE);
+	PendingValues.Resolution = Selection.Resolution;
+	auto& NewOptions = Selection.Options;
 
 	if (NewOptions == ResolutionOptions && ResolutionItem->GetOptions().Num() == NewOptions.Num())
 	{
@@ -890,11 +858,6 @@ void UPDSettingsViewModel::SetWindowModeIndex(const int32 Index)
 	}
 
 	PendingValues.WindowMode = PDSettingsViewModel::WindowModeOptions[Index].WindowMode;
-	if (PendingValues.WindowMode == EWindowMode::WindowedFullscreen)
-	{
-		PendingValues.Resolution = DesktopResolution;
-	}
-
 	RefreshResolutionOptions();
 }
 

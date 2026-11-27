@@ -50,6 +50,6 @@ namespace PDServiceNPCUI
 	/** NPC 창 왼쪽 칸에 인벤토리를 붙이고, 끌어 놓기·더블클릭을 판매 칸 등록에, 인벤토리 변화를 판매 목록에 잇는다. */
 	void ConnectInventory(UPDNPCTradeWidget& Screen, UPDTradeInventoryPanel& Panel, const APDServiceNPC& NPC);
 
-	/** 이 NPC 이름표의 의뢰 표시다. 제출 가능한 수락 의뢰가 있으면 "?", 아니면 수락할 수 있는 의뢰가 있으면 "!"다. 보스(자동) 의뢰는 제외한다. */
-	EPDQuestMarker GetQuestMarker(const APDServiceNPC& NPC, const UPDServiceComponent& Service, const UPDInventoryComponent* Inventory);
+	/** 제출 가능한 의뢰를 우선하고, 다음으로 수락할 수 있는 의뢰를 표시한다. */
+	EPDQuestMarker GetQuestMarker(const FPDNPCData* Data, const UPDServiceComponent& Service);
 }

@@ -8,6 +8,7 @@
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "Rendering/DrawElements.h"
 #include "SceneView.h"
+#include "UI/Raid/PDAllyMarkerDrawing.h"
 #include "UI/Raid/PDRaidHUDUMG.h"
 
 #include "Blueprint/WidgetLayoutLibrary.h"
@@ -64,6 +65,14 @@ int32 UPDRaidHUDWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Geo
 	FSlateWindowElementList& Elements, int32 Layer, const FWidgetStyle& WidgetStyle, bool bParentEnabled) const
 {
 	Layer = Super::NativePaint(Args, Geometry, CullingRect, Elements, Layer, WidgetStyle, bParentEnabled);
+	Layer = PaintCompassDownedMarkers(Elements, Layer, WidgetStyle);
+	if (!AllyMarkers.IsEmpty())
+	{
+		for (const FAllyMarker& Marker : AllyMarkers)
+			PDAllyMarkerDrawing::Paint(Geometry, Elements, Layer + 1, Marker.Position, Marker.LifeState,
+				WidgetStyle.GetColorAndOpacityTint(), 1.f, false);
+		Layer += 2;
+	}
 	if (DamageDirections.IsEmpty() || !DamageDirectionPawn.IsValid() || DamageDirectionPawn.Get() != GetDamageDirectionPawn()) return Layer;
 
 	const FVector2D Size = Geometry.GetLocalSize();

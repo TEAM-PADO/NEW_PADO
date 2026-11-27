@@ -45,6 +45,7 @@ private:
 		TWeakObjectPtr<UPDButtonBase> Button;
 		FName FPDClothingSelection::* Field;
 		FName Id;
+		bool bRepresentsDefault = false;
 	};
 	TArray<FSwatch> Swatches;
 	FPDClothingSelection Selection;

@@ -25,8 +25,8 @@ class PADO_API UPDQuestFeedbackWidget : public UUserWidget
 public:
 	UPDQuestFeedbackWidget(const FObjectInitializer& Initializer);
 	void ServiceCompleted(const FPDServiceRequest& Request,const FPDServiceResult& Result);
-	/** Dismiss only the acceptance notice; never captures focus or changes quest state. */
-	bool DismissAcceptedNotice();
+	/** Dismiss the visible quest acceptance or completion notice. */
+	bool DismissQuestNotice();
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual void NativeConstruct() override;

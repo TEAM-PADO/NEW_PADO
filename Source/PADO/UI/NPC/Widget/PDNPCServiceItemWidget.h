@@ -19,6 +19,7 @@ class PADO_API UPDNPCServiceItemWidget : public UPDButtonBase, public IPDInvento
 public:
 	UPDNPCServiceItemWidget(const FObjectInitializer& Initializer);
 	void Configure(const UPDItemDefinition& Definition, FText Count, FText Status = FText::GetEmpty(), bool bMissing = false, bool bInLocked = false);
+	void SetCraftMaterialState(bool bCanCraft, const FText& ShortageHint);
 	virtual const TSoftObjectPtr<UPDInventoryPresentation>& GetInventoryPresentationOverride() const override { return InventoryPresentation; }
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|Inventory") TSoftObjectPtr<UPDInventoryPresentation> InventoryPresentation;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|Inventory", meta = (ClampMin = "64")) float ItemSize = 112.f;
@@ -41,6 +42,8 @@ protected:
 	UPROPERTY(meta = (BindWidget)) TObjectPtr<UCommonTextBlock> ItemStatus;
 	UPROPERTY(meta = (BindWidget)) TObjectPtr<UCommonTextBlock> ItemShortage;
 	UPROPERTY(meta = (BindWidget)) TObjectPtr<UWidget> ServiceLock;
+	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UWidget> CraftMaterialAvailableIcon;
+	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UWidget> CraftMaterialShortageBadge;
 private:
 	void RefreshItem();
 	UPROPERTY(Transient) FGameplayTag ItemId;

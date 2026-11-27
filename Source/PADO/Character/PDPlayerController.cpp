@@ -865,7 +865,16 @@ void APDPlayerController::ServerAcknowledgeRaidResult_Implementation(FGuid Resul
 	}
 }
 
-void APDPlayerController::ClientNotifyRaidResult_Implementation(bool bExtracted, bool bPartyResolved)
+void APDPlayerController::ClientNotifyRaidResult_Implementation(bool bExtracted, bool bPartyResolved, bool bPlayExtractionCinematic)
+{
+	if (IsPlayingRaidExtractionCinematic() || (bExtracted && bPlayExtractionCinematic && TryPlayRaidExtractionCinematic(bPartyResolved)))
+	{
+		return;
+	}
+	ShowRaidResult(bExtracted, bPartyResolved);
+}
+
+void APDPlayerController::ShowRaidResult(bool bExtracted, bool bPartyResolved)
 {
 	if (ULocalPlayer* LocalPlayer = GetLocalPlayer())
 	{
@@ -900,6 +909,7 @@ void APDPlayerController::ClientClearRaidResultPresentation_Implementation(const
 
 void APDPlayerController::ClientReturnToMainMenu_Implementation(const FPDProfileCheckpoint& FinalCheckpoint, const bool bApplyRaidLoss)
 {
+	ClearRaidExtractionCinematic();
 	/** 이전 파일 저장이 진행 중이어도 최종 상태를 사본으로 큐에 넣습니다. RPC 완료 응답은 종료 조건이 아닙니다. */
 	UPDProfileSubsystem* Profile = GetLocalProfileSubsystem();
 	FString Error;
@@ -1060,6 +1070,7 @@ void APDPlayerController::SetupInputComponent()
 
 void APDPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	ClearRaidExtractionCinematic();
 	GetWorldTimerManager().ClearTimer(QuestProgressSaveTimer);
 	GetWorldTimerManager().ClearTimer(RegionPreparationTimer);
 	ServerRegionPreparationId.Invalidate();

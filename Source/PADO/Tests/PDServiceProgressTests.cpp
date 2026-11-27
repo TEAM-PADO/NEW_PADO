@@ -167,7 +167,7 @@ bool FPDServiceProgressTest::RunTest(const FString&)
 	Request.DefinitionId = TEXT("Q_OR");
 	TestTrue(TEXT("OR prerequisite requires one completed quest"), Send().Code == EPDServiceResultCode::PrerequisiteMissing);
 	Request.DefinitionId = TEXT("Q_A");
-	TestTrue(TEXT("Name tag shows ! while a quest can be accepted"), PDServiceNPCUI::GetQuestMarker(*NPC, *Service, Inventory) == EPDQuestMarker::Available);
+	TestTrue(TEXT("Name tag shows ! while a quest can be accepted"), PDServiceNPCUI::GetQuestMarker(NPC->GetData(), *Service) == EPDQuestMarker::Available);
 	const int32 BeforeAccept = Inventory->GetRevision();
 	TestTrue(TEXT("Accept succeeds without material possession"), Send().IsSuccess());
 	TestEqual(TEXT("Accept does not consume/grant inventory"), Inventory->GetRevision(), BeforeAccept);
@@ -175,7 +175,7 @@ bool FPDServiceProgressTest::RunTest(const FString&)
 	TestTrue(TEXT("Same ID replays accept"), Service->HandleRequest(Request).IsSuccess());
 	TestEqual(TEXT("Accept replay does not advance"), Service->RuntimeState.Revision, AcceptedRevision);
 	TestTrue(TEXT("Different ID cannot accept twice"), Send().Code == EPDServiceResultCode::InvalidRequest);
-	TestTrue(TEXT("No marker while the accepted quest lacks materials and nothing else is open"), PDServiceNPCUI::GetQuestMarker(*NPC, *Service, Inventory) == EPDQuestMarker::None);
+	TestTrue(TEXT("No marker while the accepted quest lacks materials and nothing else is open"), PDServiceNPCUI::GetQuestMarker(NPC->GetData(), *Service) == EPDQuestMarker::None);
 	Request.Service = EPDServiceType::QuestSubmit;
 	// A content rollout may add a prerequisite after this profile accepted the quest.
 	Quests->FindRow<FPDServiceQuestData>(TEXT("Q_A"),TEXT("Accepted migration"))->Prerequisites = {Group({Requirement(TEXT("Q_AddedLater"))})};
@@ -193,7 +193,7 @@ bool FPDServiceProgressTest::RunTest(const FString&)
 	WithPocket.SafePocket = {ProtectedMaterial};
 	TestTrue(TEXT("Protected material applied"), Inventory->ServerApplySnapshot(WithPocket, Error));
 	TestTrue(TEXT("Quest goal evaluation includes protected materials"), Service->AreQuestGoalsMet(TEXT("Q_A")));
-	TestTrue(TEXT("Name tag includes protected quest materials"), PDServiceNPCUI::GetQuestMarker(*NPC, *Service, Inventory) == EPDQuestMarker::Ready);
+	TestTrue(TEXT("Name tag includes protected quest materials"), PDServiceNPCUI::GetQuestMarker(NPC->GetData(), *Service) == EPDQuestMarker::Ready);
 	{
 		auto* InventoryState=FindFProperty<FStructProperty>(Inventory->GetClass(),TEXT("State"))->ContainerPtrToValuePtr<FPDInventoryReplicatedState>(Inventory);
 		const auto Saved=*InventoryState;
