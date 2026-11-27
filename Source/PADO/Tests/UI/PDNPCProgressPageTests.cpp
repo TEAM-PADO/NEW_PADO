@@ -419,6 +419,13 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	{
 		OpenButton->OnClicked().Broadcast();
 		TestFalse(TEXT("Stash materials clear the shortage badge from the recipe list"), RecipeShowsShortage(OpenButton));
+		const auto* Available = CraftLayout->GetWidgetFromName(TEXT("CraftAvailableBand"));
+		const auto* Maximum = Cast<UTextBlock>(CraftLayout->GetWidgetFromName(TEXT("CraftMaximum")));
+		TestTrue(TEXT("The action row shows the available batch count in green"), Available && Available->IsVisible() && Maximum
+			&& Maximum->GetText().ToString().Contains(TEXT("10"))
+			&& Maximum->GetColorAndOpacity().GetSpecifiedColor().G > Maximum->GetColorAndOpacity().GetSpecifiedColor().R);
+		TestFalse(TEXT("The shortage band is hidden when crafting is available"), CraftLayout->GetWidgetFromName(TEXT("CraftActionReasonBand"))->IsVisible());
+		Capture(TEXT("Craft-Available.png"));
 	}
 	if (CraftQuantityInput) CraftQuantityInput->OnTextCommitted.Broadcast(FText::FromString(TEXT("4")), ETextCommit::OnEnter);
 	auto* RecipeScroll = Cast<UScrollBox>(CraftLayout->GetWidgetFromName(TEXT("CraftListScroll")));

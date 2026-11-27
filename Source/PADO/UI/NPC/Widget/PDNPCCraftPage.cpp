@@ -80,6 +80,7 @@ void UPDNPCCraftPage::Refresh()
 	UPDButtonBase* MaxButton = Cast<UPDButtonBase>(Find(TEXT("CraftMaxButton")));
 	UPDButtonBase* Confirm = Cast<UPDButtonBase>(Find(TEXT("CraftConfirmButton")));
 	UCommonTextBlock* Reason = Cast<UCommonTextBlock>(Find(TEXT("CraftActionReason")));
+	UWidget* AvailableBand = Find(TEXT("CraftAvailableBand"));
 	if (!Entries || !Materials || !Name || !Unlock || !Output || !Maximum || !RowTemplate || !Icon || !Quantity || !Minus || !Plus || !MaxButton || !Confirm)
 	{
 		UE_LOG(LogPDUI, Error, TEXT("CraftViewClass is missing required named widgets."));
@@ -95,6 +96,7 @@ void UPDNPCCraftPage::Refresh()
 	}
 	if (Reason) { Reason->SetText(FText::GetEmpty()); Reason->SetVisibility(ESlateVisibility::Collapsed); }
 	if (UWidget* Band = Find(TEXT("CraftActionReasonBand"))) Band->SetVisibility(ESlateVisibility::Collapsed);
+	if (AvailableBand) AvailableBand->SetVisibility(ESlateVisibility::Collapsed);
 	TArray<const FPDServiceItemData*> Recipes;
 	for (FName Id : Items->GetRowNames())
 	{
@@ -213,7 +215,9 @@ void UPDNPCCraftPage::Refresh()
 	Minus->SetIsEnabled(!Screen().IsBusy() && CraftQuantity > 1);
 	Plus->SetIsEnabled(!Screen().IsBusy() && CraftQuantity < CraftMaximum);
 	MaxButton->SetIsEnabled(!Screen().IsBusy() && CraftMaximum > 0);
-	Confirm->SetIsEnabled(!Screen().IsBusy() && !Screen().IsServiceLocked() && bUnlocked && CraftMaximum >= CraftQuantity);
+	const bool bCanCraft = !Screen().IsBusy() && !Screen().IsServiceLocked() && bUnlocked && CraftMaximum >= CraftQuantity;
+	Confirm->SetIsEnabled(bCanCraft);
+	if (AvailableBand) AvailableBand->SetVisibility(bCanCraft ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	if (Reason)
 	{
 		const TCHAR* ReasonKey = Screen().IsBusy() ? TEXT("Status.Pending") : Screen().IsServiceLocked() ? TEXT("Reject.ReadyLocked") : !bUnlocked ? TEXT("Reject.Locked") : !SelectedRecipe.IsValid() ? TEXT("Craft.Unavailable") : CraftMaximum < CraftQuantity ? TEXT("Reject.NotEnoughItems") : nullptr;
