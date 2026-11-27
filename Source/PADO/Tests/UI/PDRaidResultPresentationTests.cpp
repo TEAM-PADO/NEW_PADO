@@ -3,6 +3,8 @@
 #include "Misc/AutomationTest.h"
 #include "Misc/ScopeExit.h"
 #include "UI/Raid/PDRaidResultWidget.h"
+#include "UI/Raid/PDRaidEndWidget.h"
+#include "UI/PDUISettings.h"
 #include "UI/Common/PDButtonBase.h"
 #include "Components/CanvasPanel.h"
 #include "Engine/Engine.h"
@@ -17,6 +19,89 @@
 
 namespace PDInventoryControlsTests { bool Capture(const TSharedRef<SWidget>& Slate,const TCHAR* Name,FVector2D Size); }
 struct FResultMotionAccess : UPDRaidResultWidget { using UUserWidget::TickActionsAndAnimation; };
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDRaidEndWidgetTest, "PADO.UI.RaidResult.EndScreens",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDRaidEndWidgetTest::RunTest(const FString&)
+{
+	ICommonInputModule::GetSettings().LoadData();
+	auto* Instance = NewObject<UGameInstance>(GEngine);
+	Instance->AddToRoot();
+	Instance->InitializeStandalone();
+	ON_SCOPE_EXIT
+	{
+		UWorld* World = Instance->GetWorld();
+		Instance->Shutdown();
+		GEngine->DestroyWorldContext(World);
+		World->DestroyWorld(false);
+		Instance->RemoveFromRoot();
+	};
+	const auto* Settings = GetDefault<UPDUISettings>();
+	const auto Instantiate = [&](const TSoftClassPtr<UPDRaidEndWidget>& Ref)
+	{
+		const auto Class = Ref.LoadSynchronous();
+		return Class ? CreateWidget<UPDRaidEndWidget>(Instance, Class) : nullptr;
+	};
+	auto* Outcome = Instantiate(Settings->RaidOutcomeClass);
+	auto* Spectator = Instantiate(Settings->RaidSpectatorClass);
+	auto* Debrief = Instantiate(Settings->RaidDebriefClass);
+	if (!TestNotNull(TEXT("Authored outcome"), Outcome) || !TestNotNull(TEXT("Authored spectator"), Spectator)
+		|| !TestNotNull(TEXT("Authored debrief"), Debrief)) return false;
+
+	FPDRaidResultPresentation Result;
+	Result.RaidId = FGuid::NewGuid();
+	Result.SurvivalSeconds = 462.f;
+	Result.KillCount = 3;
+	Result.bHasKillCount = true;
+	Result.ReturnedItemCount = 2;
+	Result.LostItemCount = 5;
+	FPDRaidResultItem& Item = Result.ReturnedItems.AddDefaulted_GetRef();
+	Item.ItemId = FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Consumable.Heal"));
+	Item.Quantity = 2;
+	Outcome->Setup(EPDRaidEndScreen::Outcome, Result.RaidId, false);
+	const auto OutcomeSlate = Outcome->TakeWidget();
+	Outcome->ActivateWidget();
+	Outcome->HandleResultChanged(Result);
+	TestNotNull(TEXT("Outcome binds its action"), Outcome->ActionButton.Get());
+	TestNotNull(TEXT("Outcome binds its stats"), Outcome->StatsText.Get());
+	if (Outcome->StatsText) TestTrue(TEXT("Outcome displays survival time at death"), Outcome->StatsText->GetText().ToString().Contains(TEXT("07:42")));
+	TestNull(TEXT("Outcome has no debrief grid"), Outcome->ReturnedGrid.Get());
+	TestNull(TEXT("Outcome has no old transition"), Outcome->GetWidgetFromName(TEXT("OutcomeTransition")));
+	PDInventoryControlsTests::Capture(OutcomeSlate, TEXT("RaidEnd-Outcome.png"), FVector2D(1920, 1080));
+	Outcome->DeactivateWidget();
+
+	Spectator->Setup(EPDRaidEndScreen::Spectator, Result.RaidId, false);
+	const auto SpectatorSlate = Spectator->TakeWidget();
+	Spectator->ActivateWidget();
+	TestNotNull(TEXT("Spectator has a target label"), Spectator->SpectatorName.Get());
+	TestNotNull(TEXT("Spectator has a status label"), Spectator->SpectatorStatus.Get());
+	TestNull(TEXT("Spectator has no modal action"), Spectator->ActionButton.Get());
+	Spectator->bWaitingForFinisher = true;
+	Spectator->RefreshSpectator();
+	if (Spectator->SpectatorStatus)
+	{
+		TestEqual(TEXT("No target does not clear the waiting view"), Spectator->SpectatorStatus->GetText().ToString(),
+			FString(TEXT("마지막 대원의 결과 확인 대기")));
+	}
+	PDInventoryControlsTests::Capture(SpectatorSlate, TEXT("RaidEnd-Spectator.png"), FVector2D(1920, 1080));
+	Spectator->DeactivateWidget();
+
+	Debrief->Setup(EPDRaidEndScreen::Debrief, Result.RaidId, false);
+	const auto DebriefSlate = Debrief->TakeWidget();
+	Debrief->ActivateWidget();
+	Debrief->HandleResultChanged(Result);
+	TestNotNull(TEXT("Debrief has a completion action"), Debrief->ActionButton.Get());
+	TestNotNull(TEXT("Debrief has a party record"), Debrief->PartyText.Get());
+	if (TestNotNull(TEXT("Debrief binds its item grid"), Debrief->ReturnedGrid.Get()))
+	{
+		TestEqual(TEXT("Debrief preserves the returned item list"), Debrief->ReturnedGrid->GetChildrenCount(), 1);
+	}
+	TestNull(TEXT("Debrief uses a standalone designer layout"), Debrief->GetWidgetFromName(TEXT("LoadingSurface")));
+	PDInventoryControlsTests::Capture(DebriefSlate, TEXT("RaidEnd-Debrief.png"), FVector2D(1920, 1080));
+	Debrief->DeactivateWidget();
+	return true;
+}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDRaidResultPresentationTimingTest, "PADO.UI.RaidResult.PresentationTiming",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)

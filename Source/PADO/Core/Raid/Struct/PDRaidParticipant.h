@@ -12,6 +12,11 @@ struct PADO_API FPDRaidParticipant
 {
 	GENERATED_BODY()
 
+	bool IsUnresolved() const
+	{
+		return State == EPDRaidParticipantState::Active || State == EPDRaidParticipantState::Extracting;
+	}
+
 	/** 서버 참가자 명단에 속한 플레이어입니다. */
 	UPROPERTY(BlueprintReadOnly)
 	TObjectPtr<APlayerState> PlayerState = nullptr;
@@ -35,4 +40,7 @@ struct PADO_API FPDRaidParticipant
 	/** 서버 공통 시간 기준 탈출 완료 예정 시각입니다. 대기 중이 아니면 0입니다. */
 	UPROPERTY(BlueprintReadOnly)
 	double ExtractionEndServerTime = 0.0;
+
+	UPROPERTY(NotReplicated)
+	double ResolvedAtServerTime = 0.0;
 };

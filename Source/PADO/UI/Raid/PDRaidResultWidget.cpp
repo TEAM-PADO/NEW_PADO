@@ -21,6 +21,7 @@
 #include "UI/Common/PDUIAuthoredLayout.h"
 #include "UI/PDUISubsystem.h"
 #include "UI/Raid/PDRaidDeathCameraModifier.h"
+#include "UI/Raid/PDRaidResultItems.h"
 #include "UI/Settings/PDSettingsText.h"
 
 #define LOCTEXT_NAMESPACE "PDRaidResult"
@@ -308,7 +309,7 @@ void UPDRaidResultWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaT
 	if (ReturnedScroll && Presentation != EPresentation::Loading)
 	{
 		const float Width = ReturnedScroll->GetCachedGeometry().GetLocalSize().X;
-		const int32 Columns = FMath::Clamp(FMath::FloorToInt(Width / FMath::Max(1.f, ReturnedCellPitch)), 1, FMath::Max(1, MaxReturnedColumns));
+		const int32 Columns = PDRaidResultItems::FitColumns(Width, ReturnedCellPitch, MaxReturnedColumns);
 		if (Width > 0.f && ReturnedColumns != Columns)
 		{
 			ReturnedColumns = Columns;

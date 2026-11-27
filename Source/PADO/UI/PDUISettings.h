@@ -155,6 +155,16 @@ public:
 	/** 비우면 C++ 기본 HUD를 쓴다. HUD 모양은 이 클래스의 파생 Blueprint로 교체 가능하다. */
 	UPROPERTY(Config, EditAnywhere, Category = "Raid|HUD")
 	TSoftClassPtr<UCommonActivatableWidget> RaidHUDClass;
+
+	UPROPERTY(Config, EditAnywhere, Category = "Raid|End")
+	TSoftClassPtr<class UPDRaidEndWidget> RaidOutcomeClass;
+	UPROPERTY(Config, EditAnywhere, Category = "Raid|End")
+	TSoftClassPtr<class UPDRaidEndWidget> RaidSpectatorClass;
+	UPROPERTY(Config, EditAnywhere, Category = "Raid|End")
+	TSoftClassPtr<class UPDRaidEndWidget> RaidDebriefClass;
+	UPROPERTY(Config, EditAnywhere, Category = "Raid|End", meta = (ClampMin = "0"))
+	float RaidEndSceneHoldSeconds = 0.8f;
+
 	UPROPERTY(Config, EditAnywhere, Category = "Raid|HUD")
 	FKey ExtractionListKey = EKeys::O;
 	UPROPERTY(Config, EditAnywhere, Category = "Raid|HUD")

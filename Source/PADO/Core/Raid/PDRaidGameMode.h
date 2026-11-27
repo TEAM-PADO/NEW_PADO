@@ -162,6 +162,8 @@ private:
 	/** 확정된 스냅샷만 UI용 읽기 자료로 복사해 소유 클라이언트에 전달합니다. */
 	void PublishRaidResultPresentation(APlayerState* PlayerState, bool bExtracted, EPDRaidResultEndReason EndReason,
 		const FPDPersonalItemSnapshot& BeforeResolutionItems);
+	bool BuildRaidResultPresentation(APlayerState* PlayerState, bool bExtracted, EPDRaidResultEndReason EndReason,
+		const FPDPersonalItemSnapshot& Before, const FPDPersonalItemSnapshot& Final, struct FPDRaidResultPresentation& Result) const;
 	/** 플레이어 몸을 레이드 결과에 맞춰 남기거나 숨기고 관전 상태로 전환합니다. */
 	void EnterSpectating(APlayerState* PlayerState, bool bHidePawn, bool bPlayExtractionCinematic = false);
 	bool AreRaidResultsAcknowledged() const;

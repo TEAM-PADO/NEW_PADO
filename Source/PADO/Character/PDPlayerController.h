@@ -125,6 +125,8 @@ public:
 
 	UFUNCTION(Client, Reliable)
 	void ClientNotifyRaidResult(bool bExtracted, bool bPartyResolved, bool bPlayExtractionCinematic);
+	UFUNCTION(Client, Reliable)
+	void ClientHoldRaidSpectatorView();
 	bool IsPlayingRaidExtractionCinematic() const { return RaidExtractionCinematicTimeout.IsValid(); }
 	/** 소유 클라이언트의 표시 확인이며 결과·물품·저장을 다시 적용하지 않습니다. */
 	UFUNCTION(Server, Reliable)
@@ -132,6 +134,8 @@ public:
 	/** 서버가 확정한 표시 자료를 맵 이동 전 소유 클라이언트의 GameInstance에 보관합니다. */
 	UFUNCTION(Client, Reliable)
 	void ClientReceiveRaidResultPresentation(const FPDRaidResultPresentation& Result);
+	UFUNCTION(Client, Reliable)
+	void ClientReceiveRaidOutcomePreview(const FPDRaidResultPresentation& Result);
 	/** 실제 새 레이드 시작 뒤 이전 결과를 다시 보여주지 않게 합니다. */
 	UFUNCTION(Client, Reliable)
 	void ClientClearRaidResultPresentation(FGuid NewRaidId);

@@ -9,6 +9,17 @@
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FPDRaidStateChanged);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FPDRaidParticipantsChanged);
 
+USTRUCT()
+struct FPDRaidDebriefGate
+{
+	GENERATED_BODY()
+
+	UPROPERTY()
+	TObjectPtr<APlayerState> Finisher;
+	UPROPERTY()
+	bool bReleased = false;
+};
+
 /** 엔진의 복제 MatchState를 재사용해 로딩, 진행, 이동 상태를 알립니다. */
 UCLASS()
 class PADO_API APDRaidGameState : public AGameState
@@ -29,6 +40,7 @@ public:
 	/** 현재 복제된 레이드 참가자 상태를 반환합니다. */
 	UFUNCTION(BlueprintPure, Category = "PADO|Raid")
 	const TArray<FPDRaidParticipant>& GetRaidParticipants() const { return RaidParticipants; }
+	const FPDRaidDebriefGate& GetRaidDebriefGate() const { return RaidDebriefGate; }
 
 	const TArray<FPDRaidMapPosition>& GetRaidMapPositions() const { return RaidMapPositions; }
 
@@ -121,6 +133,14 @@ private:
 	bool FailParticipant(APlayerState* PlayerState);
 	/** 서버 변경 또는 클라이언트 OnRep에서 GMS와 로컬 Delegate를 발행합니다. */
 	void PublishRaidParticipants();
+	void SetRaidDebriefFinisher(APlayerState* Finisher);
+	void ReleaseRaidDebrief();
+
+	UFUNCTION()
+	void OnRep_RaidDebriefGate();
+
+	UPROPERTY(ReplicatedUsing = OnRep_RaidDebriefGate)
+	FPDRaidDebriefGate RaidDebriefGate;
 
 	UFUNCTION()
 	void OnRep_RaidParticipants();

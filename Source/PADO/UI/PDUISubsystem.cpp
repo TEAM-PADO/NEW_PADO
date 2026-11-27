@@ -188,31 +188,6 @@ void UPDUISubsystem::SetRaidCinematicActive(bool bActive)
 	}
 }
 
-void UPDUISubsystem::PresentRaidResult(bool bExtracted, bool bPartyResolved)
-{
-	UWorld* World = GetWorld();
-	UGameInstance* Instance = World ? World->GetGameInstance() : nullptr;
-	UPDLoadingScreenSubsystem* Loading = Instance ? Instance->GetSubsystem<UPDLoadingScreenSubsystem>() : nullptr;
-	if (!Loading || !Loading->RememberRaidResult(World, bExtracted))
-	{
-		return;
-	}
-
-	if (bExtracted)
-	{
-		PDUIAudio::Spawn(World, EPDUIFeedbackSound::ExtractionSuccess, true);
-	}
-	if (Loading->IsShowingRaidReturn())
-	{
-		return;
-	}
-
-	PushRaidResult([bExtracted, bPartyResolved](UPDRaidResultWidget& Widget)
-	{
-		Widget.Setup(bExtracted, bPartyResolved);
-	});
-}
-
 void UPDUISubsystem::AcknowledgeRaidResult()
 {
 	UGameInstance* Instance = GetLocalPlayer()->GetGameInstance();
@@ -256,6 +231,7 @@ bool UPDUISubsystem::PushRaidResult(TFunctionRef<void(UPDRaidResultWidget&)> Set
 
 void UPDUISubsystem::DismissRaidResult()
 {
+	ResetRaidEndPresentation();
 	if (UPDRaidResultWidget* Widget = RaidResultWidget.Get())
 	{
 		RaidResultWidget.Reset();
@@ -577,6 +553,7 @@ void UPDUISubsystem::HandlePostLoadMap(UWorld* LoadedWorld)
 		return;
 	}
 	// 맵이 바뀌면 지난 맵의 레이드 나가기 대기는 끝났다.
+	ResetRaidEndPresentation();
 	ResetRaidLeaveRequest();
 	APlayerController* PlayerController = LocalPlayer && LoadedWorld ? LocalPlayer->GetPlayerController(LoadedWorld) : nullptr;
 	if (!PlayerController)
@@ -640,6 +617,7 @@ void UPDUISubsystem::OpenWorldScreens()
 	}
 	else
 	{
+		if (RaidEndStage != ERaidEndStage::None) return;
 		TSubclassOf<UCommonActivatableWidget> HUDClass = Settings->RaidHUDClass.LoadSynchronous();
 		if (!HUDClass) HUDClass = UPDRaidHUDWidget::StaticClass();
 		const auto* Stack = PrimaryLayout->GetLayerStack(EPDUILayer::HUD);
@@ -938,6 +916,7 @@ void UPDUISubsystem::HandleServiceScreenDeactivated(TWeakObjectPtr<UPDNPCTradeWi
 
 void UPDUISubsystem::DestroyPrimaryLayout()
 {
+	ResetRaidEndPresentation();
 	ResetRaidLeaveRequest();
 	if (GameMenuInputProcessor && FSlateApplication::IsInitialized())
 	{
