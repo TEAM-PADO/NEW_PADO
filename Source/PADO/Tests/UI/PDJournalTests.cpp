@@ -162,7 +162,19 @@ bool FPDJournalAppearanceTest::RunTest(const FString&)
 		&& Rewards->GetText().ToString().Contains(TEXT("×1"))
 		&& Rewards->GetText().ToString().Contains(TEXT("×12"))
 		&& Rewards->GetText().ToString().Contains(TEXT("◇ 200")));
-	TestFalse(TEXT("Completion does not consume the acceptance shortcut"),Feedback->DismissAcceptedNotice());
+	TestTrue(TEXT("Enter acknowledges the visible completion notice"),UI->HandleJournalShortcut(EKeys::Enter));
+	TestEqual(TEXT("Enter immediately dismisses completion"),AcceptedPanel->GetVisibility(),ESlateVisibility::Collapsed);
+	Feedback->NativeTick(FGeometry(),.1f);
+	TestFalse(TEXT("Refreshing does not replay dismissed completion"),AcceptedPanel->IsVisible());
+	TestFalse(TEXT("Repeated Enter has no dismissed completion shortcut"),UI->HandleJournalShortcut(EKeys::Enter));
+	FeedbackModel->OnFeedback.Broadcast(CompletionNotice);
+	Feedback->NativeTick(FGeometry(),.2f);
+	TestTrue(TEXT("A new completion can appear after dismissal"),AcceptedPanel->IsVisible());
+	const FReply CompletionMouseReply=(NPCScreen->* &FJournalNPCInputAccess::NativeOnPreviewMouseButtonDown)(FGeometry(),Click);
+	TestFalse(TEXT("Completion dismissal leaves the mouse click unhandled for underlying controls"),CompletionMouseReply.IsEventHandled());
+	TestEqual(TEXT("NPC mouse input immediately dismisses completion"),AcceptedPanel->GetVisibility(),ESlateVisibility::Collapsed);
+	FeedbackModel->OnFeedback.Broadcast(CompletionNotice);
+	Feedback->NativeTick(FGeometry(),.2f);
 	Feedback->NativeTick(FGeometry(),UPDUITheme::Get()->AcceptedNoticeSeconds+.1f);
 	TestFalse(TEXT("Completion disappears on the shared notice timer"),AcceptedPanel->IsVisible());
 	CompletionNotice.Entry.Rewards.Reset();
@@ -174,7 +186,7 @@ bool FPDJournalAppearanceTest::RunTest(const FString&)
 	FeedbackModel->OnFeedback.Broadcast(Accepted);
 	Feedback->NativeTick(FGeometry(),.2f);
 	TestFalse(TEXT("Acceptance hides completion-only elements"),CompleteCaption->IsVisible() || Rewards->IsVisible());
-	Feedback->DismissAcceptedNotice();
+	Feedback->DismissQuestNotice();
 	{
 		// Edit the shared preset, not the native presenter. Existing and newly created hosts must agree.
 		auto* Theme = const_cast<UPDUITheme*>(UPDUITheme::Get());

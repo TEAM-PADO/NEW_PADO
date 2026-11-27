@@ -25,8 +25,8 @@ class PADO_API UPDQuestFeedbackWidget : public UUserWidget
 public:
 	UPDQuestFeedbackWidget(const FObjectInitializer& Initializer);
 	void ServiceCompleted(const FPDServiceRequest& Request,const FPDServiceResult& Result);
-	/** Dismiss only the acceptance notice; never captures focus or changes quest state. */
-	bool DismissAcceptedNotice();
+	/** Dismiss the visible quest acceptance or completion notice. */
+	bool DismissQuestNotice();
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual void NativeConstruct() override;
@@ -53,7 +53,6 @@ private:
 	FDelegateHandle FeedbackHandle;
 	float RefreshRemaining=0;
 	float AcceptedAge=MAX_flt;
-	UPROPERTY(Transient) bool bShowingQuestCompletion=false;
 	float ProgressAge=MAX_flt;
 	FPDQuestFeedback CurrentProgress;
 	TArray<FPDQuestFeedback> ProgressQueue;

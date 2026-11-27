@@ -40,7 +40,6 @@ void UPDQuestFeedbackWidget::NativeDestruct()
 	ServiceHandle.Reset();ServiceRequests=nullptr;
 	ServiceQueue.Reset();ServiceAge=MAX_flt;
 	AcceptedAge=MAX_flt;
-	bShowingQuestCompletion=false;
 	Super::NativeDestruct();
 }
 void UPDQuestFeedbackWidget::Feedback(const FPDQuestFeedback& Event)
@@ -48,7 +47,7 @@ void UPDQuestFeedbackWidget::Feedback(const FPDQuestFeedback& Event)
 	const auto Label=[this](const TCHAR* Name,const FText& Value){if(auto* Text=PDUIAuthored::Find<UCommonTextBlock>(*this,Name))Text->SetText(Value);};
 	if (Event.Kind==EPDQuestFeedbackKind::Accepted || Event.Kind==EPDQuestFeedbackKind::Completed)
 	{
-		bShowingQuestCompletion=Event.Kind==EPDQuestFeedbackKind::Completed;
+		const bool bShowingQuestCompletion=Event.Kind==EPDQuestFeedbackKind::Completed;
 		if (auto* Caption=GetWidgetFromName(TEXT("AcceptedLabel")))
 			Caption->SetVisibility(bShowingQuestCompletion?ESlateVisibility::Collapsed:ESlateVisibility::HitTestInvisible);
 		if (auto* Caption=GetWidgetFromName(TEXT("QuestToastCompletedLabel")))
@@ -90,10 +89,10 @@ void UPDQuestFeedbackWidget::Feedback(const FPDQuestFeedback& Event)
 	const auto* Goal=Event.Entry.Evaluation.Goals.FindByPredicate([&](const auto& Value){return Value.Id==Event.ObjectiveItem && Value.bMaterial==Event.bMaterialObjective;});
 	Label(TEXT("ProgressCount"),FText::Format(NSLOCTEXT("PADO.Journal","ProgressCount","{0}/{1}"),Goal?Goal->Current:Event.Count,Goal?Goal->Required:Event.Required));
 }
-bool UPDQuestFeedbackWidget::DismissAcceptedNotice()
+bool UPDQuestFeedbackWidget::DismissQuestNotice()
 {
 	auto* Notice=GetWidgetFromName(TEXT("AcceptedToast"));
-	if (bShowingQuestCompletion || !Notice || !Notice->IsVisible()) return false;
+	if (!Notice || !Notice->IsVisible()) return false;
 	AcceptedAge=MAX_flt;
 	Notice->SetVisibility(ESlateVisibility::Collapsed);
 	if (Model) Model->DismissShortcut();

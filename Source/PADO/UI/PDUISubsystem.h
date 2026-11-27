@@ -63,7 +63,7 @@ public:
 	UFUNCTION(BlueprintCallable, Category="PADO|UI") bool OpenJournal(FName FocusRecord = NAME_None);
 	void RestoreStationServiceBookmark(FName NpcId,const FPDNPCMenuBookmark& Bookmark);
 	bool HandleJournalShortcut(FKey Key);
-	/** Hides the transient acceptance notice without taking mouse input from the screen. */
+	/** Hides the transient quest acceptance or completion notice. */
 	bool DismissQuestNotice();
 
 	bool IsGameplayWorld() const;
