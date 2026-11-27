@@ -929,6 +929,11 @@ void APDRaidGameMode::EnterSpectating(APlayerState* PlayerState, const bool bHid
 	if (bPlayExtractionCinematic) NotifyResult();
 }
 
+APawn* APDRaidGameMode::GetSpectatingBody(APlayerState* PlayerState) const
+{
+	return SpectatingBodies.FindRef(PlayerState).Get();
+}
+
 bool APDRaidGameMode::CanSpectate_Implementation(APlayerController* Viewer, APlayerState* ViewTarget)
 {
 	const APDRaidGameState* State = GetGameState<APDRaidGameState>();

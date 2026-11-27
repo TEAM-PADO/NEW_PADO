@@ -51,7 +51,7 @@ public:
 	virtual void Logout(AController* Exiting) override;
 	/** 엔진의 다음·이전 관전 요청도 현재 레이드에서 활동 중인 동료만 선택하게 합니다. */
 	virtual bool CanSpectate_Implementation(APlayerController* Viewer, APlayerState* ViewTarget) override;
-	APawn* GetSpectatingBody(APlayerState* PlayerState) const { return SpectatingBodies.FindRef(PlayerState).Get(); }
+	APawn* GetSpectatingBody(APlayerState* PlayerState) const;
 
 	/** 결과 확정 및 저장 연동 후 호출할 서버 전용 파티 귀환 진입점입니다. */
 	bool TryReturnPartyToStation(FString& OutError);
