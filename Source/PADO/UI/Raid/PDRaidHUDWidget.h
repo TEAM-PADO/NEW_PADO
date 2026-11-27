@@ -12,6 +12,7 @@
 class UPDRaidHUDViewModel;
 class APDCharacterBase;
 class APDRaidGameState;
+class APlayerState;
 class UImage;
 class UPDInputKeyWidget;
 class UProgressBar;
@@ -19,6 +20,7 @@ class UStringTable;
 class UTextBlock;
 struct FPDLifeStateChangedMessage;
 struct FPDRaidExtractionMessage;
+struct FPDRaidMapPosition;
 
 UENUM(BlueprintType)
 enum class EPDRaidHUDPreview : uint8
@@ -139,6 +141,16 @@ private:
 	void AdvanceDamageDirections(float DeltaSeconds);
 	TSharedPtr<class FPDHUDContrast> AdaptiveContrast;
 	void RefreshVisuals(UPDRaidHUDViewModel& Data, const FGeometry& Geometry, bool bPreview = false, float DeltaSeconds = 0.f);
+	void RefreshCompassDownedMarkers(TConstArrayView<FPDRaidMapPosition> Positions, const APlayerState& Viewer,
+		const FVector& ViewLocation, float Yaw);
+	int32 PaintCompassDownedMarkers(FSlateWindowElementList& Elements, int32 Layer, const FWidgetStyle& Style) const;
+	struct FCompassDownedMarker
+	{
+		float Offset;
+		FText Distance;
+		FVector2D LabelSize;
+	};
+	TArray<FCompassDownedMarker, TInlineAllocator<3>> CompassDownedMarkers;
 	struct FMemberRow
 	{
 		void Bind(UUserWidget* InRow, UWidget* InContainer);

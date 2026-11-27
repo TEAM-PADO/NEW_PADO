@@ -170,6 +170,7 @@ void UPDRaidHUDWidget::RefreshMemberRows(const UPDRaidHUDViewModel& Data, bool b
 
 void UPDRaidHUDWidget::RefreshVisuals(UPDRaidHUDViewModel& Data, const FGeometry& Geometry, bool bPreview, const float DeltaSeconds)
 {
+	CompassDownedMarkers.Reset();
 	const APDRaidGameState* State = GetWorld() ? GetWorld()->GetGameState<APDRaidGameState>() : nullptr;
 	const FName Menu = GetDefault<UPDUISettings>()->MainMenuMap;
 	const bool bVisible = bPreview || (GetWorld() && GetWorld()->IsGameWorld()
@@ -252,6 +253,8 @@ void UPDRaidHUDWidget::RefreshVisuals(UPDRaidHUDViewModel& Data, const FGeometry
 		Text(Ping, TEXT("Text_Distance"), PDMapUI::DistanceText(Meters));
 		if (auto* Distance = Find<UTextBlock>(Ping, TEXT("Text_Distance"))) Distance->SetColorAndOpacity(FSlateColor(Color));
 	}
+	if (!bPreview && State && Viewer && IsValid(Viewer->PlayerState))
+		RefreshCompassDownedMarkers(State->GetRaidMapPositions(), *Viewer->PlayerState, ViewLocation, Yaw);
 
 	const bool bAction = Data.bTimedAction && (!Data.bDowned || Data.bTimedActionIsBeingRevived) && Data.TimedActionDuration > 0.f;
 	const bool bRevive = !bAction && Data.bShowRevivePrompt && !Data.bDowned;

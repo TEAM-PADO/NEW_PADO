@@ -175,6 +175,7 @@ void UPDRaidHUDWidget::NativeDestruct()
 	DamageDirectionPawn.Reset();
 	LootPromptPawn.Reset();
 	AllyMarkers.Reset();
+	CompassDownedMarkers.Reset();
 	LootPromptRefreshRemaining = 0.f;
 	HideLootPrompt();
 	if (ViewModel) ViewModel->OnConfirmedHit.Remove(HitFeedbackHandle);

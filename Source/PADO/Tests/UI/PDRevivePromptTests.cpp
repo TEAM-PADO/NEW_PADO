@@ -22,6 +22,7 @@
 #include "HAL/FileManager.h"
 #include "Serialization/BufferArchive.h"
 #include "Slate/WidgetRenderer.h"
+#include "UI/Map/PDMapUIUtils.h"
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/UnrealType.h"
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDRevivePromptTest,"PADO.UI.RaidHUD.RevivePrompt",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
@@ -98,6 +99,7 @@ bool FPDRaidAllyMarkerTest::RunTest(const FString&)
 	Raid->InitializeRaidParticipants({Viewer->GetPlayerState(), AllyState});
 	auto* HUD = CreateWidget<UPDRaidHUDWidget>(World);
 	if (!TestNotNull(TEXT("Raid HUD"), HUD)) return false;
+	const TSharedRef<SWidget> Slate = HUD->TakeWidget();
 	const auto MapPosition = [&]()
 	{
 		return Raid->GetRaidMapPositions().FindByPredicate([AllyState](const FPDRaidMapPosition& Entry) { return Entry.PlayerState == AllyState; });
@@ -116,9 +118,16 @@ bool FPDRaidAllyMarkerTest::RunTest(const FString&)
 	{
 		return HUD->AllyMarkers.Num() == 1 && HUD->AllyMarkers[0].LifeState == LifeState && HUD->AllyMarkers[0].Body.Get() == Ally;
 	};
+	const auto RefreshCompass = [&](TConstArrayView<FPDRaidMapPosition> Positions)
+	{
+		HUD->CompassDownedMarkers.Reset();
+		HUD->RefreshCompassDownedMarkers(Positions, *Viewer->GetPlayerState(), Eye, 0.f);
+	};
 	Refresh();
 	TestTrue(TEXT("Alive ally has the regular map marker"), MapPosition() && MapPosition()->LifeState == EPDLifeState::Alive);
 	TestTrue(TEXT("Alive ally has no world status marker"), HUD->AllyMarkers.IsEmpty());
+	RefreshCompass(Raid->GetRaidMapPositions());
+	TestTrue(TEXT("Alive ally has no compass marker"), HUD->CompassDownedMarkers.IsEmpty());
 
 	auto* Health = Ally->GetHealthComponent();
 	FindFProperty<FBoolProperty>(UPDHealthComponent::StaticClass(), TEXT("bCanBeDowned"))->SetPropertyValue_InContainer(Health, true);
@@ -133,13 +142,48 @@ bool FPDRaidAllyMarkerTest::RunTest(const FString&)
 
 	Ally->SetActorLocation(FVector(650, 0, 100));
 	Refresh();
-	TestTrue(TEXT("Distant downed ally remains on the map only"), HUD->AllyMarkers.IsEmpty() && MapPosition()
+	TestTrue(TEXT("Distant downed ally remains on the map beyond world marker reach"), HUD->AllyMarkers.IsEmpty() && MapPosition()
 		&& MapPosition()->LifeState == EPDLifeState::Downed && MapPosition()->Location.Equals(Ally->GetActorLocation()));
+	RefreshCompass(Raid->GetRaidMapPositions());
+	TestTrue(TEXT("Compass points to a downed ally beyond the world marker range"), HUD->CompassDownedMarkers.Num() == 1
+		&& FMath::IsNearlyZero(HUD->CompassDownedMarkers[0].Offset)
+		&& HUD->CompassDownedMarkers[0].Distance.EqualTo(PDMapUI::DistanceText(6.5f)));
+
+	const FPDRaidMapPosition CompassPositions[] = {
+		{World->SpawnActor<APlayerState>(), FVector(20000, -250, 100), EPDLifeState::Downed},
+		{AllyState, FVector(400, 0, 100), EPDLifeState::Downed},
+		{World->SpawnActor<APlayerState>(), FVector(-10000, 100, 100), EPDLifeState::Downed},
+		{World->SpawnActor<APlayerState>(), FVector(0, 2000, 100), EPDLifeState::Downed},
+		{Viewer->GetPlayerState(), FVector(100, 0, 100), EPDLifeState::Downed},
+	};
+	RefreshCompass(CompassPositions);
+	const auto& Markers = HUD->CompassDownedMarkers;
+	if (TestEqual(TEXT("Overlapping and edge-clamped compass markers are culled"), Markers.Num(), 2))
+	{
+		TestTrue(TEXT("The closest ally wins even when a farther ally is received first"), Markers[0].Distance.EqualTo(PDMapUI::DistanceText(4.f)));
+		TestTrue(TEXT("A second direction remains visible, with the nearer edge marker"), Markers[1].Distance.EqualTo(PDMapUI::DistanceText(20.f))
+			&& FMath::IsNearlyEqual(Markers[1].Offset, HUD->CompassPingReach));
+	}
+	if (FApp::CanEverRender())
+	{
+		FWidgetRenderer Renderer(false);
+		Renderer.DrawWidget(Slate, FVector2D(1280, 720));
+		if (auto* Target = Renderer.DrawWidget(Slate, FVector2D(1280, 720)))
+		{
+			FBufferArchive Bytes;
+			const FString Directory = FPaths::ProjectSavedDir() / TEXT("Automation/RaidHUD");
+			IFileManager::Get().MakeDirectory(*Directory, true);
+			TestTrue(TEXT("Compass capture saved"), FImageUtils::ExportRenderTarget2DAsPNG(Target, Bytes)
+				&& FFileHelper::SaveArrayToFile(Bytes, *(Directory / TEXT("HUD_CompassDowned.png"))));
+		}
+	}
 	Ally->SetActorLocation(FVector(150, 0, 100));
 	Health->Revive();
 	Refresh();
 	TestTrue(TEXT("Revival restores the regular marker and clears the world status"), HUD->AllyMarkers.IsEmpty()
 		&& MapPosition() && MapPosition()->LifeState == EPDLifeState::Alive);
+	RefreshCompass(Raid->GetRaidMapPositions());
+	TestTrue(TEXT("Revival clears the compass marker"), HUD->CompassDownedMarkers.IsEmpty());
 
 	TestTrue(TEXT("Ally dies"), Health->Kill(Viewer, Viewer));
 	TestTrue(TEXT("Death can resolve to failure"), Raid->FailParticipant(AllyState));
@@ -149,6 +193,8 @@ bool FPDRaidAllyMarkerTest::RunTest(const FString&)
 	TestTrue(TEXT("Corpse is marked in the world after unpossession"), HasWorldMarker(EPDLifeState::Dead));
 	TestTrue(TEXT("Map marks the corpse's access location after unpossession"), MapPosition() && MapPosition()->LifeState == EPDLifeState::Dead
 		&& MapPosition()->Corpse == Ally && MapPosition()->Location.Equals(Ally->GetCorpseLootComponent()->GetAccessLocation()));
+	RefreshCompass(Raid->GetRaidMapPositions());
+	TestTrue(TEXT("Corpses have no compass marker"), HUD->CompassDownedMarkers.IsEmpty());
 	Raid->MarkParticipantLeaving(AllyState);
 	Refresh();
 	TestTrue(TEXT("Departing ally's markers are removed"), HUD->AllyMarkers.IsEmpty() && !MapPosition());

@@ -65,6 +65,7 @@ int32 UPDRaidHUDWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Geo
 	FSlateWindowElementList& Elements, int32 Layer, const FWidgetStyle& WidgetStyle, bool bParentEnabled) const
 {
 	Layer = Super::NativePaint(Args, Geometry, CullingRect, Elements, Layer, WidgetStyle, bParentEnabled);
+	Layer = PaintCompassDownedMarkers(Elements, Layer, WidgetStyle);
 	if (!AllyMarkers.IsEmpty())
 	{
 		for (const FAllyMarker& Marker : AllyMarkers)
