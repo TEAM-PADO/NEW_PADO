@@ -38,6 +38,9 @@ namespace PDOctoLeapTests
 		Config->LeapLockSeconds = 0.9f;
 		Config->LeapFlightSeconds = 1.0f;
 		Config->LeapArcHeight = 400.0f;
+		// 체공 곡선 검사용(기본값은 멈춤 없는 일정 속도).
+		Config->LeapHangStrength = 2.0f;
+		Config->LeapApexTimeRatio = 0.55f;
 		Config->LeapStrike.Radius = 300.0f;
 		Config->LeapStrike.HeightTolerance = 100.0f;
 		Config->LeapStrike.Effect.Damage = 40.0f;
@@ -130,6 +133,15 @@ bool FPDOctoLeapTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Hang at the apex"), Rate, 0.0f, 0.001f);
 	TestEqual(TEXT("Flight ends at the goal"), Attack->GetLeapFlightProgress(1.0f, &Rate), 1.0f, 0.001f);
 	TestTrue(TEXT("Fast slam"), Rate > 1.0f);
+	// 체공 강도 1·꼭대기 0.5: 일정한 속도(멈춤 없는 포물선).
+	UPDOctoConfigData& MutableLeapConfig = const_cast<UPDOctoConfigData&>(LeapConfig);
+	MutableLeapConfig.LeapHangStrength = 1.0f;
+	MutableLeapConfig.LeapApexTimeRatio = 0.5f;
+	TestEqual(TEXT("Uniform flight progress"), Attack->GetLeapFlightProgress(0.25f, &Rate), 0.25f, 0.001f);
+	TestEqual(TEXT("Uniform flight rate"), Rate, 1.0f, 0.001f);
+	TestEqual(TEXT("No flight clips keep the clip scale at 1"), Attack->GetLeapFlightClipScale(), 1.0f, 0.001f);
+	MutableLeapConfig.LeapHangStrength = 2.0f;
+	MutableLeapConfig.LeapApexTimeRatio = 0.55f;
 
 	// 착지 실패(바닥 없음) → 피해 없이 낙하 → 실패 회복.
 	const float InsideStart = GetHealth(*Inside);
