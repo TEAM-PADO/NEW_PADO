@@ -41,6 +41,8 @@ namespace PDOctoLeapTests
 		// 체공 곡선 검사용(기본값은 멈춤 없는 일정 속도).
 		Config->LeapHangStrength = 2.0f;
 		Config->LeapApexTimeRatio = 0.55f;
+		// 기존 흐름은 제자리에서 뛴다(도움닫기는 따로 검사).
+		Config->LeapRunUpDistance = 0.0f;
 		Config->LeapStrike.Radius = 300.0f;
 		Config->LeapStrike.HeightTolerance = 100.0f;
 		Config->LeapStrike.Effect.Damage = 40.0f;
@@ -52,7 +54,7 @@ namespace PDOctoLeapTests
 }
 
 /**
- * 옥토 도약: 시작 거리·착지점 조건, 전조·고정(마지막 유효 착지점 유지, 착지점 쪽 방향) → 비행(중력 없음·차단 해제·포물선 위치),
+ * 옥토 도약: 시작 거리·착지점 조건, 전조·고정(마지막 유효 착지점 유지, 착지점 쪽 방향) → 도움닫기(착지점 쪽 달리기 뒤 그 자리에서 이륙) → 비행(중력 없음·차단 해제·포물선 위치),
  * 착지 실패 → 피해 없는 낙하 → 실패 회복, 착지 범위 피해(원 안·같은 층만, 착지당 1회), 착지 성공 회복, 비행 중 정리.
  * 대역: 서버 타이머·이동 Tick 대신 단계 함수를 부르고, 시험 월드에 바닥·NavMesh가 없으므로 착지점은 직접 정한다.
  * 범위 밖: 착지점 검사 성공(바닥·NavMesh·포물선 경로)과 실제 착지 성공 판정, 바닥 도달 감지, 겹침 해소 뒤 복원 시점,
@@ -113,7 +115,7 @@ bool FPDOctoLeapTest::RunTest(const FString& Parameters)
 	// 비행: 중력 없음, 플레이어 차단 해제, 포물선 위치(중간에서 가장 높다).
 	Attack->AdvancePhase();
 	TestTrue(TEXT("Flying"), Attack->GetAttackState().Phase == EPDOctoAttackPhase::Execute
-		&& Attack->GetAttackState().Step == 0 && Attack->bLeapFlying);
+		&& Attack->GetAttackState().Step == UPDOctoAttackComponent::LeapFlightStep && Attack->bLeapFlying);
 	TestTrue(TEXT("No gravity in flight"), Movement->MovementMode == MOVE_Flying);
 	TestTrue(TEXT("Players are not blocked in flight"), Attack->bPawnOverlapGrace
 		&& Capsule->GetCollisionResponseToChannel(ECC_Pawn) == ECR_Overlap);
@@ -139,7 +141,11 @@ bool FPDOctoLeapTest::RunTest(const FString& Parameters)
 	MutableLeapConfig.LeapApexTimeRatio = 0.5f;
 	TestEqual(TEXT("Uniform flight progress"), Attack->GetLeapFlightProgress(0.25f, &Rate), 0.25f, 0.001f);
 	TestEqual(TEXT("Uniform flight rate"), Rate, 1.0f, 0.001f);
-	TestEqual(TEXT("No flight clips keep the clip scale at 1"), Attack->GetLeapFlightClipScale(), 1.0f, 0.001f);
+	float ClipSeconds = -1.0f;
+	float ClipRate = -1.0f;
+	Attack->GetLeapFlightClipPlayback(0.25f, ClipSeconds, ClipRate);
+	TestTrue(TEXT("No flight clips play at normal speed with flight time"),
+		FMath::IsNearlyEqual(ClipSeconds, 0.25f, 0.001f) && FMath::IsNearlyEqual(ClipRate, 1.0f, 0.001f));
 	MutableLeapConfig.LeapHangStrength = 2.0f;
 	MutableLeapConfig.LeapApexTimeRatio = 0.55f;
 
@@ -147,7 +153,7 @@ bool FPDOctoLeapTest::RunTest(const FString& Parameters)
 	const float InsideStart = GetHealth(*Inside);
 	Attack->UpdateLeapFlight(0.5f);
 	TestTrue(TEXT("Landing without a floor fails"), Attack->bLeapFalling && !Attack->bLeapFlying
-		&& Attack->GetAttackState().Step == 1 && Attack->GetAttackState().LeapEnd == EPDOctoLeapEnd::Failed);
+		&& Attack->GetAttackState().Step == UPDOctoAttackComponent::LeapFallStep && Attack->GetAttackState().LeapEnd == EPDOctoLeapEnd::Failed);
 	TestTrue(TEXT("Falling after the failure"), Movement->MovementMode == MOVE_Falling);
 	TestEqual(TEXT("No damage on a failed landing"), GetHealth(*Inside), InsideStart, 0.01f);
 	Attack->UpdateLeapFall(3.0f);
@@ -181,6 +187,44 @@ bool FPDOctoLeapTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Landed recovery time"), Timers.GetTimerRemaining(Attack->PhaseTimer), 1.5f, 0.01f);
 	Attack->AdvancePhase();
 	TestTrue(TEXT("Landed leap completes"), Attack->GetLastResult() == EPDOctoAttackResult::Completed && !Attack->IsAttacking());
+
+	// 도움닫기: 전조가 끝나면 착지점 쪽으로 달린 뒤(속도 변경·플레이어 차단 해제) 그 자리에서 뛰어오른다.
+	{
+		const float BaseWalkSpeed = Movement->MaxWalkSpeed;
+		UPDOctoConfigData& RunUpConfig = const_cast<UPDOctoConfigData&>(Octo->GetConfig());
+		RunUpConfig.LeapRunUpDistance = 300.0f;
+		RunUpConfig.LeapRunUpSpeed = 1000.0f;
+		Octo->SetActorLocation(FVector::ZeroVector);
+		Attack->LeapGoal = Goal;
+		Attack->BeginAttack(EPDOctoAttackType::Leap, Target, 1.2f, 0.9f);
+		Attack->LockTarget();
+		Attack->AdvancePhase();
+		TestTrue(TEXT("Running up"), Attack->GetAttackState().Phase == EPDOctoAttackPhase::Execute
+			&& Attack->GetAttackState().Step == UPDOctoAttackComponent::LeapRunUpStep && Attack->bLeapRunningUp && !Attack->bLeapFlying);
+		TestEqual(TEXT("Run-up speed"), Movement->MaxWalkSpeed, 1000.0f, 0.01f);
+		TestTrue(TEXT("Players are not blocked while running up"), Attack->bPawnOverlapGrace);
+		Octo->SetActorLocation(FVector(100, 0, 0));
+		Attack->UpdateLeapRunUp(0.1f);
+		TestTrue(TEXT("Still running up before the distance"), Attack->bLeapRunningUp);
+		Octo->SetActorLocation(FVector(295, 0, 0));
+		Attack->UpdateLeapRunUp(0.1f);
+		TestTrue(TEXT("Takes off after the run-up"), !Attack->bLeapRunningUp && Attack->bLeapFlying
+			&& Attack->GetAttackState().Step == UPDOctoAttackComponent::LeapFlightStep);
+		TestTrue(TEXT("The arc starts where the run-up ended"), Attack->LeapStartCenter.Equals(FVector(295, 0, 0), 1.0f));
+		TestEqual(TEXT("Walk speed restored at takeoff"), Movement->MaxWalkSpeed, BaseWalkSpeed, 0.01f);
+		Octo->StopBossActions();
+
+		// 도움닫기 중 정리: 이동 설정을 되돌린다.
+		Octo->SetActorLocation(FVector::ZeroVector);
+		Attack->LeapGoal = Goal;
+		Attack->BeginAttack(EPDOctoAttackType::Leap, Target, 1.2f, 0.9f);
+		Attack->LockTarget();
+		Attack->AdvancePhase();
+		Octo->StopBossActions();
+		TestFalse(TEXT("Stopped run-up ends"), Attack->IsAttacking() || Attack->bLeapRunningUp);
+		TestEqual(TEXT("Walk speed restored after the stop"), Movement->MaxWalkSpeed, BaseWalkSpeed, 0.01f);
+		RunUpConfig.LeapRunUpDistance = 0.0f;
+	}
 
 	// 비행 중 정리(레이드 종료 경로): 중력을 되돌리고 끝낸다.
 	Octo->SetActorLocation(FVector::ZeroVector);

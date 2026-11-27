@@ -116,6 +116,12 @@ float APDOcto::GetLocomotionGroundSpeed(const AActor* MovingActor)
 	return Octo ? Speed / Octo->GetLocomotionSpeedScale() : Speed;
 }
 
+float APDOcto::GetUpperBodyAimYaw(const AActor* OctoActor)
+{
+	const APDOcto* Octo = Cast<APDOcto>(OctoActor);
+	return Octo && Octo->Attack ? Octo->Attack->GetThrowAimYaw() : 0.0f;
+}
+
 // ---------------------------------------------------------------------------
 // 대기 동작 (서버가 고르고 모든 기기가 재생)
 

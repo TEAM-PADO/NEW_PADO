@@ -109,8 +109,8 @@ enum class EPDOctoAttackPhase : uint8
 	/** 전조. 고정 전에는 표적 쪽으로 돌고, 고정 시점에 방향을 굳힌다. 끝나는 순간 첫 타격을 판정한다. */
 	Windup,
 	/**
-	 * 실행. 근접: Step번째 타격까지의 간격(끝나는 순간 판정). 돌진: 구르기. 도약: Step 0 비행, Step 1 실패 낙하.
-	 * 투척: Step 0 돌 솟음, 이후 돌마다 집기·조준·던진 뒤 세 구간(Step = 1 + 돌 순번 × 3 + 구간).
+	 * 실행. 근접: Step번째 타격까지의 간격(끝나는 순간 판정). 돌진: 구르기. 도약: Step 0 도움닫기, Step 1 비행, Step 2 실패 낙하.
+	 * 투척: Step 0 돌 솟음, 이후 돌마다 집기·조준·던진 뒤·도발 네 구간(Step = 1 + 돌 순번 × 4 + 구간, 도발은 다음 돌이 있을 때만).
 	 */
 	Execute,
 	/** 회복(후딜). 마무리 동작의 남은 부분을 원래 속도로 재생한다. */
@@ -147,6 +147,14 @@ struct FPDOctoAnimClip
 	/** 목록의 마지막 구간이면 단계가 끝날 때까지 이 구간을 반복한다. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly)
 	bool bLoop = false;
+
+	/** 이 구간이 앞 동작에서 섞여 들어오는 시간. 음수면 기본값(단계 첫 구간 0.15초, 구간 사이 0.1초). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(Units="s"))
+	float BlendInSeconds = -1.0f;
+
+	/** 이 구간에서 다음 동작(다음 구간·다음 단계·기본 자세)으로 섞여 나가는 시간. 다음 동작의 블렌드 인보다 길 때만 쓴다. 음수면 기본값. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(Units="s"))
+	float BlendOutSeconds = -1.0f;
 
 	/** 재생할 섹션이 있다(Montage·Section이 유효). */
 	bool IsValidClip() const;

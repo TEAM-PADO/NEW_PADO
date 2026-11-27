@@ -245,7 +245,14 @@ public:
 	/** 지나간 구간에 닿은 플레이어에게 돌진당 1회. 넉백은 첫 버전 없음(D06). 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Charge")
 	FPDOctoStrikeEffect ChargeEffect = MakeDefaultChargeEffect();
-	/** 정상 종료 뒤 회복. 이어서 연계 근접을 시도한다. 시험값. */
+	/**
+	 * 정상 종료 직전 감속 시간. 종료점까지 남은 거리가 (돌진 속도 × 이 시간 ÷ 2) 안에 들어오면 정지 동작을 시작하고,
+	 * 이 시간 동안 일정하게 감속하며 미끄러져 종료점에 멈춘다(종료점·돌진 거리는 그대로). 멈출 때까지 피해 판정이 이어진다.
+	 * 0이면 종료점에서 바로 멈춘다. 벽 충돌·경계 도달은 감속 없이 멈춘다. 시험값.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category="Charge", meta=(ClampMin="0.0", Units="s"))
+	float ChargeBrakeSeconds = 0.35f;
+	/** 정상 종료 뒤 회복(감속으로 멈춘 뒤부터). 이어서 연계 근접을 시도한다. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Charge", meta=(ClampMin="0.0", Units="s"))
 	float ChargeArrivedRecoverySeconds = 0.3f;
 	/** 벽·지형 충돌 뒤 긴 회복(반격 기회). 시험값. */
@@ -352,6 +359,24 @@ public:
 	/** 꼭대기에 닿는 시점(비행 시간 비율). 0.5보다 크면 오르는 데 더 걸리고 내려찍기가 짧고 빠르다. */
 	UPROPERTY(EditDefaultsOnly, Category="Leap", meta=(ClampMin="0.1", ClampMax="0.9"))
 	float LeapApexTimeRatio = 0.5f;
+	/**
+	 * 도움닫기: 전조가 끝나면 고정한 착지점 쪽으로 이 거리만큼 달린 뒤 그 자리에서 뛰어오른다(착지점은 그대로).
+	 * 착지점까지 거리의 절반을 넘지 않는다. 벽·경계 앞에서는 그 자리에서 뛰어오른다. 0이면 제자리에서 뛴다. 시험값.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category="Leap", meta=(ClampMin="0.0", Units="cm"))
+	float LeapRunUpDistance = 600.0f;
+	/** 도움닫기 속도. 2페이즈는 실행 속도 배율을 곱한다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Leap", meta=(ClampMin="1.0", Units="cm/s"))
+	float LeapRunUpSpeed = 1400.0f;
+	/**
+	 * 비행 동작 목록에서 자세를 풀기 시작하는 구간 번호(0부터). 그 앞 구간(뛰어오르기·구르기)은 비행 시작부터 LeapUnfurlProgress까지,
+	 * 그 구간부터(마지막 반복 구간 제외)는 거기서 착지까지에 맞춰 늘이거나 줄여 재생한다. 0 이하이거나 목록 밖이면 목록 전체를 비행 시간에 맞춘다.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category="Leap|Animation")
+	int32 LeapUnfurlClipIndex = -1;
+	/** 자세를 풀기 시작하는 시점(포물선 진행 비율, 0.5 = 꼭대기). 착지 직전으로 둘수록 자세 풀기가 빨라진다. 시험값. */
+	UPROPERTY(EditDefaultsOnly, Category="Leap|Animation", meta=(ClampMin="0.05", ClampMax="0.95"))
+	float LeapUnfurlProgress = 0.8f;
 	/** 착지 범위·피해·넉백. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Leap")
 	FPDOctoLeapStrike LeapStrike = MakeDefaultLeapStrike();
@@ -368,7 +393,13 @@ public:
 	/** 전조: 목록 전체를 전조 시간에 맞춰 늘이거나 줄여 재생한다. */
 	UPROPERTY(EditDefaultsOnly, Category="Leap|Animation")
 	TArray<FPDOctoAnimClip> LeapWindupClips;
-	/** 비행: 원래 속도. 마지막 구간의 반복을 켜면 착지까지 반복한다. */
+	/**
+	 * 도움닫기: 원래 속도(발 속도는 몽타주 구간 재생 속도로 맞춘다). 마지막 구간의 반복을 켜면 뛰어오를 때까지 반복한다.
+	 * 비우면 이동 블렌드 스페이스의 달리기가 보인다.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category="Leap|Animation")
+	TArray<FPDOctoAnimClip> LeapRunUpClips;
+	/** 비행: 비행 시간에 맞춰 늘이거나 줄여 재생한다(LeapUnfurlClipIndex 참고). 마지막 구간의 반복을 켜면 착지까지 반복한다. */
 	UPROPERTY(EditDefaultsOnly, Category="Leap|Animation")
 	TArray<FPDOctoAnimClip> LeapFlightClips;
 	/** 착지 성공 회복: 원래 속도, 착지 순간부터 재생한다(내려찍기). */
@@ -449,9 +480,21 @@ public:
 	/** 조준 시작 후 목표를 고정하는 시각. 조준 시간보다 크면 던지기 직전에 고정한다. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="0.0", Units="s"))
 	float RockAimLockSeconds = 0.6f;
+	/**
+	 * 돌 집기·조준 중 상체를 돌·표적 쪽으로 비트는 최대 각도. 이보다 벗어날 때만 몸 전체가 따라 돈다(그 각도 안으로 들어올 만큼만).
+	 * 비트는 각도는 APDOcto::GetUpperBodyAimYaw로 ABP_Octo가 척추에 나눠 적용한다. 0이면 몸 전체가 표적을 따라 돈다. 시험값.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="0.0", ClampMax="120.0", Units="deg"))
+	float ThrowAimTwistLimitDegrees = 60.0f;
 	/** 던진 뒤 다음 돌을 집기 전까지(팔로스루). 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="0.0", Units="s"))
 	float RockFollowSeconds = 0.3f;
+	/**
+	 * 돌 사이 도발(딜 타임): 던진 뒤 다음 돌이 남아 있으면 이 시간 동안 도발 동작(ThrowTauntClips)을 하고 다음 돌을 집는다.
+	 * 마지막 돌 뒤에는 하지 않는다. 0이면 도발 없이 바로 다음 돌을 집는다. 시험값.
+	 */
+	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="0.0", Units="s"))
+	float RockTauntSeconds = 0.0f;
 	/** 마지막 돌을 던진 뒤 회복. 시험값. */
 	UPROPERTY(EditDefaultsOnly, Category="Throw", meta=(ClampMin="0.0", Units="s"))
 	float ThrowRecoverySeconds = 1.0f;
@@ -503,6 +546,9 @@ public:
 	TArray<FPDOctoAnimClip> ThrowAimClips;
 	UPROPERTY(EditDefaultsOnly, Category="Throw|Animation")
 	TArray<FPDOctoAnimClip> ThrowFollowClips;
+	/** 돌 사이 도발: 도발 시간(RockTauntSeconds)에 맞춰 늘이거나 줄여 재생한다. */
+	UPROPERTY(EditDefaultsOnly, Category="Throw|Animation")
+	TArray<FPDOctoAnimClip> ThrowTauntClips;
 	UPROPERTY(EditDefaultsOnly, Category="Throw|Animation")
 	TArray<FPDOctoAnimClip> ThrowRecoveryClips;
 
