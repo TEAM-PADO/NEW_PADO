@@ -160,14 +160,20 @@ void APDBossCharacterBase::FinalizeDeath()
 	EncounterPhase = EPDBossEncounterPhase::Dead;
 	NotifyPhaseChanged(PreviousPhase);
 	OnBossDied.Broadcast(this);
-	if(const auto* State=GetWorld()->GetGameState<APDRaidGameState>())
+
+	const auto* Raid = GetWorld()->GetGameState<APDRaidGameState>();
+	FGuid RaidId;
+	int32 StartingPlayers = 0;
+	if (!Raid || Raid->IsRaidClosing() || !Raid->TryGetRaidStartInfo(RaidId, StartingPlayers)) return;
+
+	const FGuid EventId = FGuid::NewGuid();
+	for (const FPDRaidParticipant& Participant : Raid->GetRaidParticipants())
 	{
-		FGuid RaidId;int32 Players=0;
-		if(State->TryGetRaidStartInfo(RaidId,Players))
+		if (Participant.bLeaving || !IsValid(Participant.PlayerState)
+			|| (Participant.State != EPDRaidParticipantState::Active && Participant.State != EPDRaidParticipantState::Extracting)) continue;
+		if (auto* Service = UPDServiceComponent::Find(Participant.PlayerState))
 		{
-			TArray<APlayerState*> Contributors;GetDamageContributors(Contributors);
-			const FGuid EventId=FGuid::NewGuid();
-			for(auto* Player:Contributors) if(auto* Service=UPDServiceComponent::Find(Player)) Service->RecordQuestKill(*this,RaidId,EventId);
+			Service->RecordQuestKill(*this, RaidId, EventId);
 		}
 	}
 }
