@@ -100,6 +100,12 @@ bool FPDRaidAllyMarkerTest::RunTest(const FString&)
 	auto* HUD = CreateWidget<UPDRaidHUDWidget>(World);
 	if (!TestNotNull(TEXT("Raid HUD"), HUD)) return false;
 	const TSharedRef<SWidget> Slate = HUD->TakeWidget();
+	for (const TCHAR* Name : {TEXT("Ping_0"), TEXT("Text_Heading")})
+	{
+		if (auto* Widget = HUD->GetWidgetFromName(Name)) Widget->RemoveFromParent();
+		TestNull(FString::Printf(TEXT("The old dependency %s is absent"), Name), HUD->GetWidgetFromName(Name));
+	}
+	if (!TestNotNull(TEXT("Compass has a dedicated downed marker anchor"), HUD->CompassDownedMarkerAnchor.Get())) return false;
 	const auto MapPosition = [&]()
 	{
 		return Raid->GetRaidMapPositions().FindByPredicate([AllyState](const FPDRaidMapPosition& Entry) { return Entry.PlayerState == AllyState; });
@@ -107,7 +113,6 @@ bool FPDRaidAllyMarkerTest::RunTest(const FString&)
 	const auto Refresh = [&](bool bInView = true)
 	{
 		Raid->RefreshRaidMapPositions();
-		HUD->AllyMarkers.Reset();
 		HUD->RefreshAllyMarkers(*Raid, *Viewer, Eye, [bInView](const FVector& Anchor, FVector2D& Position)
 		{
 			Position = FVector2D(Anchor.Y, Anchor.Z);
@@ -120,7 +125,6 @@ bool FPDRaidAllyMarkerTest::RunTest(const FString&)
 	};
 	const auto RefreshCompass = [&](TConstArrayView<FPDRaidMapPosition> Positions)
 	{
-		HUD->CompassDownedMarkers.Reset();
 		HUD->RefreshCompassDownedMarkers(Positions, *Viewer->GetPlayerState(), Eye, 0.f);
 	};
 	Refresh();
@@ -170,6 +174,7 @@ bool FPDRaidAllyMarkerTest::RunTest(const FString&)
 		Renderer.DrawWidget(Slate, FVector2D(1280, 720));
 		if (auto* Target = Renderer.DrawWidget(Slate, FVector2D(1280, 720)))
 		{
+			TestTrue(TEXT("Dedicated anchor is laid out without the original ping and heading"), HUD->CompassDownedMarkerAnchor->GetPaintSpaceGeometry().GetLocalSize().GetMin() > 0.f);
 			FBufferArchive Bytes;
 			const FString Directory = FPaths::ProjectSavedDir() / TEXT("Automation/RaidHUD");
 			IFileManager::Get().MakeDirectory(*Directory, true);

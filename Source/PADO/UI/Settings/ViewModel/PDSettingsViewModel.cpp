@@ -767,14 +767,10 @@ UPDSettingSliderViewModel* UPDSettingsViewModel::AddPercentSlider(const EPDSetti
 
 void UPDSettingsViewModel::RefreshResolutionOptions()
 {
-	const EWindowMode::Type Mode = PendingValues.WindowMode;
-	TArray<FIntPoint> NewOptions = PDDisplayResolution::GetOptions(Mode, DesktopResolution, Settings ? Settings->GetClosestMonitorIndex() : INDEX_NONE);
-	PendingValues.Resolution = PDDisplayResolution::Resolve(Mode, PendingValues.Resolution, DesktopResolution, NewOptions);
-	NewOptions.AddUnique(PendingValues.Resolution);
-	NewOptions.Sort([](const FIntPoint& A, const FIntPoint& B)
-	{
-		return A.X != B.X ? A.X > B.X : A.Y > B.Y;
-	});
+	auto Selection = PDDisplayResolution::BuildSelection(PendingValues.WindowMode, PendingValues.Resolution, DesktopResolution,
+		Settings ? Settings->GetClosestMonitorIndex() : INDEX_NONE);
+	PendingValues.Resolution = Selection.Resolution;
+	auto& NewOptions = Selection.Options;
 
 	if (NewOptions == ResolutionOptions && ResolutionItem->GetOptions().Num() == NewOptions.Num())
 	{

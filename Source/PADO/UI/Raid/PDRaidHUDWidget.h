@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Character/Enum/PDLifeState.h"
+#include "Fonts/SlateFontInfo.h"
 #include "InputCoreTypes.h"
 #include "UI/PDActivatableWidget.h"
 #include "UI/Raid/Struct/PDRaidHUDTypes.h"
@@ -60,6 +61,8 @@ protected:
 	float WeaponSwapDuration = .2f;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|HUD Designer|Compass", meta = (ClampMin = "1"))
 	float CompassPingReach = 250.f;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|HUD Designer|Compass")
+	FSlateFontInfo CompassDownedDistanceFont;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|HUD Designer|Parts")
 	TSubclassOf<UUserWidget> DamageNumberClass;
 
@@ -141,6 +144,8 @@ private:
 	void AdvanceDamageDirections(float DeltaSeconds);
 	TSharedPtr<class FPDHUDContrast> AdaptiveContrast;
 	void RefreshVisuals(UPDRaidHUDViewModel& Data, const FGeometry& Geometry, bool bPreview = false, float DeltaSeconds = 0.f);
+	void BindCompassDownedMarkerAnchor();
+	float GetCompassMarkerOffset(const FVector& ViewLocation, float Yaw, const FVector& Location, float& OutMeters) const;
 	void RefreshCompassDownedMarkers(TConstArrayView<FPDRaidMapPosition> Positions, const APlayerState& Viewer,
 		const FVector& ViewLocation, float Yaw);
 	int32 PaintCompassDownedMarkers(FSlateWindowElementList& Elements, int32 Layer, const FWidgetStyle& Style) const;
@@ -151,6 +156,7 @@ private:
 		FVector2D LabelSize;
 	};
 	TArray<FCompassDownedMarker, TInlineAllocator<3>> CompassDownedMarkers;
+	UPROPERTY(Transient) TObjectPtr<UWidget> CompassDownedMarkerAnchor;
 	struct FMemberRow
 	{
 		void Bind(UUserWidget* InRow, UWidget* InContainer);
@@ -239,9 +245,13 @@ private:
 	TSubclassOf<UUserWidget> LootPromptLayoutClass;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|HUD Designer|Interaction", meta = (ClampMin = "0", Units = "cm"))
 	float LootPreviewDistance = 500.f;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|HUD Designer|Parts", meta = (ClampMin = "0", Units = "cm"))
+	float AllyMarkerPreviewDistance = 500.f;
 
-	void RefreshLootPrompt(const FGeometry& Geometry, float DeltaSeconds);
-	void RefreshTeammateName(const FGeometry& Geometry);
+	struct FWorldPromptView;
+	void RefreshWorldPrompts(const FGeometry& Geometry, float DeltaSeconds);
+	void RefreshLootPrompt(const FWorldPromptView& View, float DeltaSeconds);
+	void RefreshTeammateName(const FWorldPromptView& View);
 	void RefreshAllyMarkers(const APDRaidGameState& Raid, const APDCharacterBase& Viewer, const FVector& Eye,
 		TFunctionRef<bool(const FVector&, FVector2D&)> ProjectPosition);
 	struct FAllyMarker

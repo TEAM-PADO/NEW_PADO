@@ -1,6 +1,9 @@
 #include "UI/Raid/PDRaidHUDWidget.h"
 
+#include "Blueprint/WidgetTree.h"
+#include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
+#include "Components/SizeBox.h"
 #include "Core/Raid/Struct/PDRaidMapPosition.h"
 #include "Fonts/FontMeasure.h"
 #include "Framework/Application/SlateApplication.h"
@@ -16,16 +19,35 @@ namespace
 	constexpr float IconHalfSize = PDAllyMarkerDrawing::MedicalMarkerSize * .5f;
 	constexpr float LabelOffset = IconHalfSize + 4.f;
 	constexpr float MarkerGap = 4.f;
+}
 
-	const UTextBlock* FindCompassDistanceText(const UPDRaidHUDWidget& HUD)
+void UPDRaidHUDWidget::BindCompassDownedMarkerAnchor()
+{
+	const FName AnchorName(TEXT("CompassDownedMarkerAnchor"));
+	CompassDownedMarkerAnchor = GetWidgetFromName(AnchorName);
+	if (CompassDownedMarkerAnchor) return;
+	if (auto* Compass = PDRaidHUDUMG::Find<UCanvasPanel>(this, TEXT("Group_Compass_Canvas")); Compass && WidgetTree)
 	{
-		return PDRaidHUDUMG::Find<UTextBlock>(PDRaidHUDUMG::Find<UUserWidget>(&HUD, TEXT("Ping_0")), TEXT("Text_Distance"));
+		CompassDownedMarkerAnchor = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), AnchorName);
+		CompassDownedMarkerAnchor->SetVisibility(ESlateVisibility::HitTestInvisible);
+		auto* AnchorSlot = Compass->AddChildToCanvas(CompassDownedMarkerAnchor);
+		AnchorSlot->SetAnchors(FAnchors(0.f, 0.f, 1.f, 0.f));
+		AnchorSlot->SetOffsets(FMargin(0.f, 78.f, 0.f, 22.f));
 	}
+}
+
+float UPDRaidHUDWidget::GetCompassMarkerOffset(const FVector& ViewLocation, float Yaw, const FVector& Location, float& OutMeters) const
+{
+	float Bearing;
+	PDMapUI::BearingTo(ViewLocation, Yaw, Location, Bearing, OutMeters);
+	return FMath::Clamp(Bearing * CompassUnitsPerDegree, -CompassPingReach, CompassPingReach);
 }
 
 void UPDRaidHUDWidget::RefreshCompassDownedMarkers(TConstArrayView<FPDRaidMapPosition> Positions, const APlayerState& Viewer,
 	const FVector& ViewLocation, float Yaw)
 {
+	CompassDownedMarkers.Reset();
+	if (!CompassDownedMarkerAnchor || !FSlateApplication::IsInitialized()) return;
 	struct FCandidate
 	{
 		float Offset;
@@ -35,19 +57,17 @@ void UPDRaidHUDWidget::RefreshCompassDownedMarkers(TConstArrayView<FPDRaidMapPos
 	for (const FPDRaidMapPosition& Entry : Positions)
 	{
 		if (Entry.LifeState != EPDLifeState::Downed || !IsValid(Entry.PlayerState) || Entry.PlayerState == &Viewer) continue;
-		float Bearing, Meters;
-		PDMapUI::BearingTo(ViewLocation, Yaw, Entry.Location, Bearing, Meters);
-		Candidates.Add({FMath::Clamp(Bearing * CompassUnitsPerDegree, -CompassPingReach, CompassPingReach), Meters});
+		float Meters;
+		const float Offset = GetCompassMarkerOffset(ViewLocation, Yaw, Entry.Location, Meters);
+		Candidates.Add({Offset, Meters});
 	}
 	if (Candidates.IsEmpty()) return;
-	const UTextBlock* DistanceText = FindCompassDistanceText(*this);
-	if (!DistanceText || !FSlateApplication::IsInitialized()) return;
 	const auto FontMeasure = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
 	Candidates.StableSort([](const FCandidate& A, const FCandidate& B) { return A.Meters < B.Meters; });
 	for (const FCandidate& Candidate : Candidates)
 	{
 		FText Distance = PDMapUI::DistanceText(Candidate.Meters);
-		const FVector2D LabelSize = FontMeasure->Measure(Distance, DistanceText->GetFont());
+		const FVector2D LabelSize = FontMeasure->Measure(Distance, CompassDownedDistanceFont);
 		const double Left = Candidate.Offset - IconHalfSize;
 		const double Right = Candidate.Offset + LabelOffset + LabelSize.X;
 		if (CompassDownedMarkers.ContainsByPredicate([Left, Right](const FCompassDownedMarker& Marker)
@@ -60,18 +80,12 @@ void UPDRaidHUDWidget::RefreshCompassDownedMarkers(TConstArrayView<FPDRaidMapPos
 
 int32 UPDRaidHUDWidget::PaintCompassDownedMarkers(FSlateWindowElementList& Elements, int32 Layer, const FWidgetStyle& Style) const
 {
-	if (CompassDownedMarkers.IsEmpty()) return Layer;
-	const UWidget* Compass = GetWidgetFromName(TEXT("Group_Compass_Canvas"));
-	const UWidget* Heading = GetWidgetFromName(TEXT("Text_Heading"));
-	const auto* RowSlot = Heading ? Cast<UCanvasPanelSlot>(Heading->Slot) : nullptr;
-	const UTextBlock* DistanceText = FindCompassDistanceText(*this);
-	if (!Compass || !Compass->IsVisible() || !RowSlot || !DistanceText) return Layer;
-	const FGeometry& Geometry = Compass->GetPaintSpaceGeometry();
-	const FVector2D CompassSize = Geometry.GetLocalSize();
-	if (CompassSize.GetMin() <= 0.f) return Layer;
+	if (CompassDownedMarkers.IsEmpty() || !CompassDownedMarkerAnchor || !CompassDownedMarkerAnchor->IsVisible()) return Layer;
+	const FGeometry& Geometry = CompassDownedMarkerAnchor->GetPaintSpaceGeometry();
+	const FVector2D Size = Geometry.GetLocalSize();
+	if (Size.GetMin() <= 0.f) return Layer;
 
-	// The old numeric heading's row has room below the ticks, clear of the manual pings above them.
-	const FVector2D RowCenter(CompassSize.X * .5, RowSlot->GetPosition().Y + RowSlot->GetSize().Y * .5);
+	const FVector2D RowCenter = Size * .5;
 	const FLinearColor Tint = Style.GetColorAndOpacityTint();
 	for (const FCompassDownedMarker& Marker : CompassDownedMarkers)
 	{
@@ -79,7 +93,7 @@ int32 UPDRaidHUDWidget::PaintCompassDownedMarkers(FSlateWindowElementList& Eleme
 		PDAllyMarkerDrawing::Paint(Geometry, Elements, Layer + 1, Center, EPDLifeState::Downed, Tint, 1.f, true);
 		const FVector2D LabelPosition = Center + FVector2D(LabelOffset, -.5 * Marker.LabelSize.Y);
 		FSlateDrawElement::MakeText(Elements, Layer + 2, Geometry.ToPaintGeometry(Marker.LabelSize, FSlateLayoutTransform(LabelPosition)),
-			Marker.Distance, DistanceText->GetFont(), ESlateDrawEffect::None, Tint * PDAllyMarkerDrawing::MedicalMarkerColor);
+			Marker.Distance, CompassDownedDistanceFont, ESlateDrawEffect::None, Tint * PDAllyMarkerDrawing::MedicalMarkerColor);
 	}
 	return Layer + 2;
 }

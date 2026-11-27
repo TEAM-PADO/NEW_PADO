@@ -22,6 +22,7 @@
 #include "UI/PDUILog.h"
 #include "NPC/PDServiceNPC.h"
 #include "NPC/Service/PDServiceComponent.h"
+#include "NPC/Service/PDServiceCraftRules.h"
 #include "NPC/Service/Struct/PDServiceQuestData.h"
 #include "Inventory/PDInventoryComponent.h"
 #include "Item/Catalog/PDItemCatalog.h"
@@ -124,15 +125,16 @@ void UPDNPCCraftPage::Refresh()
 	}
 	if (!Recipes.ContainsByPredicate([this](const FPDServiceItemData* Row) { return Row->ItemId == SelectedCraftItem; })) { SelectedCraftItem = Recipes[0]->ItemId; CraftQuantity = 1; }
 	const FPDServiceItemData* Selected = nullptr;
+	FPDServiceCraftRecipe SelectedRecipe;
+	bool bUnlocked = false;
 	const FText MissingMaterials = UPDServiceViewModel::Text(TEXT("Reject.NotEnoughItems"));
 	for (const FPDServiceItemData* Row : Recipes)
 	{
 		const FGameplayTag Id = Row->ItemId;
 		const bool bRecipeLocked = !Binding->IsUnlocked(*Row);
-		const bool bMissingMaterials = !bRecipeLocked && Row->Materials.ContainsByPredicate([Inventory](const FPDServiceIngredient& Ingredient)
-		{
-			return Inventory->CountIncludingStash(Ingredient.ItemId) < Ingredient.Count;
-		});
+		const bool bSelected = Id == SelectedCraftItem;
+		FPDServiceCraftRecipe Recipe = !bRecipeLocked || bSelected ? FPDServiceCraftRecipe::Evaluate(*Row, *Catalog, *Inventory) : FPDServiceCraftRecipe{};
+		const bool bMissingMaterials = !bRecipeLocked && Recipe.IsMissingMaterials();
 		const FText ShortageHint = bMissingMaterials ? MissingMaterials : FText::GetEmpty();
 		const auto SelectRecipe = [this, Id] { SelectedCraftItem = Id; CraftQuantity = 1; Refresh(); NotifyPresentationChanged(); };
 		UPDButtonBase* Button = nullptr;
@@ -155,20 +157,16 @@ void UPDNPCCraftPage::Refresh()
 			BindRowAction(*Button, SelectRecipe);
 			Button->SetIsSelectable(true); Button->SetIsToggleable(true); Button->SetIsSelected(Id == SelectedCraftItem, false); Button->SetIsEnabled(!Screen().IsBusy());
 		}
-		if (Id == SelectedCraftItem) Selected = Row;
+		if (bSelected)
+		{
+			Selected = Row;
+			SelectedRecipe = MoveTemp(Recipe);
+			bUnlocked = !bRecipeLocked;
+		}
 	}
 	if (!Selected) return;
 	const UPDItemDefinition* Definition = Catalog->FindDefinition(Selected->ItemId);
-	const bool bUnlocked = Binding->IsUnlocked(*Selected);
-	int64 MaxCraft = Definition->MaxStackSize > 0 ? FMath::Min<int64>(MAX_int32 / Selected->CraftYield, static_cast<int64>(Definition->MaxStackSize) * 256 / Selected->CraftYield) : 0;
-	for (const auto& Ingredient : Selected->Materials)
-	{
-		if (Ingredient.Count <= 0 || !Catalog->FindDefinition(Ingredient.ItemId)) { MaxCraft = 0; break; }
-		const int64 Owned = static_cast<int64>(Inventory->CountByItemId(Ingredient.ItemId)) + Inventory->CountInStash(Ingredient.ItemId);
-		MaxCraft = FMath::Min(MaxCraft, FMath::Min<int64>(Owned / Ingredient.Count, MAX_int32 / Ingredient.Count));
-	}
-	if (Selected->Materials.IsEmpty() || !bUnlocked) MaxCraft = 0;
-	CraftMaximum = static_cast<int32>(MaxCraft);
+	CraftMaximum = bUnlocked ? SelectedRecipe.MaximumBatches : 0;
 	CraftQuantity = FMath::Clamp(CraftQuantity, 1, FMath::Max(1, CraftMaximum));
 	Name->SetText(Definition->DisplayName);
 	if (auto* Category = Cast<UCommonTextBlock>(Find(TEXT("CraftCategory")))) Category->SetText(PDItemPresentation::MakeCategory(Definition));
@@ -192,33 +190,33 @@ void UPDNPCCraftPage::Refresh()
 	if (ResultSlots) AddItemSlot(ResultSlots, Definition, FText::AsNumber(static_cast<int64>(Selected->CraftYield) * CraftQuantity));
 	Unlock->SetText(bUnlocked ? FText::GetEmpty() : UnlockText(*Selected, Service->GetServiceQuests()));
 	Unlock->SetVisibility(bUnlocked ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
-	for (const auto& Ingredient : Selected->Materials)
+	for (const FPDServiceCraftRecipe::FMaterial& Ingredient : SelectedRecipe.Materials)
 	{
-		const auto* Material = Catalog->FindDefinition(Ingredient.ItemId);
-		const int64 Required = static_cast<int64>(Ingredient.Count) * CraftQuantity;
-		const int64 Owned = static_cast<int64>(Inventory->CountByItemId(Ingredient.ItemId)) + Inventory->CountInStash(Ingredient.ItemId);
-		if (MaterialSlots && Material)
+		const auto* Material = Ingredient.Definition;
+		const int64 Required = Ingredient.Required(CraftQuantity);
+		const int64 Shortage = Ingredient.Shortage(CraftQuantity);
+		if (MaterialSlots)
 		{
-			const FText Count = FText::Format(NSLOCTEXT("PADO.NPC", "ServiceOwnedRequired", "{0} / {1}"), FText::AsNumber(Owned), FText::AsNumber(Required));
-			const FText Status = Owned < Required
-				? FText::Format(NSLOCTEXT("PADO.NPC", "ServiceItemShortage", "{0}개 부족"), FText::AsNumber(Required - Owned))
+			const FText Count = FText::Format(NSLOCTEXT("PADO.NPC", "ServiceOwnedRequired", "{0} / {1}"), FText::AsNumber(Ingredient.Owned()), FText::AsNumber(Required));
+			const FText Status = Shortage > 0
+				? FText::Format(NSLOCTEXT("PADO.NPC", "ServiceItemShortage", "{0}개 부족"), FText::AsNumber(Shortage))
 				: NSLOCTEXT("PADO.NPC", "ServiceItemEnough", "충족");
-			if (auto* Prototype = Cast<UUserWidget>(Find(TEXT("CraftMaterialRowPrototype")))) AddMaterialRow(MaterialSlots, Prototype, Material, Count, Owned < Required);
-			else AddItemSlot(MaterialSlots, Material, Count, Status, Owned < Required);
+			if (auto* Prototype = Cast<UUserWidget>(Find(TEXT("CraftMaterialRowPrototype")))) AddMaterialRow(MaterialSlots, Prototype, Material, Count, Shortage > 0);
+			else AddItemSlot(MaterialSlots, Material, Count, Status, Shortage > 0);
 		}
-		else AddText(Materials, FText::Format(UPDServiceViewModel::Text(TEXT("Craft.Material")), Material ? Material->DisplayName : FText::FromName(Ingredient.ItemId.GetTagName()), FText::AsNumber(Inventory->CountByItemId(Ingredient.ItemId)), FText::AsNumber(Inventory->CountInStash(Ingredient.ItemId)), FText::AsNumber(Required)), false, false, Owned < Required ? FName(TEXT("RowNegative")) : NAME_None);
+		else AddText(Materials, FText::Format(UPDServiceViewModel::Text(TEXT("Craft.Material")), Material->DisplayName, FText::AsNumber(Ingredient.Carried), FText::AsNumber(Ingredient.Stashed), FText::AsNumber(Required)), false, false, Shortage > 0 ? FName(TEXT("RowNegative")) : NAME_None);
 	}
 	Output->SetText(FText::Format(NSLOCTEXT("PADO.NPC", "CraftBatchOutput", "제작 {0}회 · 결과 {1}개"), FText::AsNumber(CraftQuantity), FText::AsNumber(static_cast<int64>(Selected->CraftYield) * CraftQuantity)));
-	Maximum->SetText(FText::Format(NSLOCTEXT("PADO.NPC", "CraftMaximumCount", "최대 {0}회 제작 가능"), FText::AsNumber(MaxCraft)));
+	Maximum->SetText(FText::Format(NSLOCTEXT("PADO.NPC", "CraftMaximumCount", "최대 {0}회 제작 가능"), FText::AsNumber(CraftMaximum)));
 	Quantity->SetText(FText::FromString(FString::FromInt(CraftQuantity)));
-	Quantity->SetIsEnabled(!Screen().IsBusy() && MaxCraft > 0);
+	Quantity->SetIsEnabled(!Screen().IsBusy() && CraftMaximum > 0);
 	Minus->SetIsEnabled(!Screen().IsBusy() && CraftQuantity > 1);
 	Plus->SetIsEnabled(!Screen().IsBusy() && CraftQuantity < CraftMaximum);
 	MaxButton->SetIsEnabled(!Screen().IsBusy() && CraftMaximum > 0);
 	Confirm->SetIsEnabled(!Screen().IsBusy() && !Screen().IsServiceLocked() && bUnlocked && CraftMaximum >= CraftQuantity);
 	if (Reason)
 	{
-		const TCHAR* ReasonKey = Screen().IsBusy() ? TEXT("Status.Pending") : Screen().IsServiceLocked() ? TEXT("Reject.ReadyLocked") : !bUnlocked ? TEXT("Reject.Locked") : CraftMaximum < CraftQuantity ? TEXT("Reject.NotEnoughItems") : nullptr;
+		const TCHAR* ReasonKey = Screen().IsBusy() ? TEXT("Status.Pending") : Screen().IsServiceLocked() ? TEXT("Reject.ReadyLocked") : !bUnlocked ? TEXT("Reject.Locked") : !SelectedRecipe.IsValid() ? TEXT("Craft.Unavailable") : CraftMaximum < CraftQuantity ? TEXT("Reject.NotEnoughItems") : nullptr;
 		Reason->SetText(ReasonKey ? UPDServiceViewModel::Text(ReasonKey) : FText::GetEmpty());
 		Reason->SetVisibility(ReasonKey ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 		if (UWidget* Band = Find(TEXT("CraftActionReasonBand")))

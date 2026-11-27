@@ -1,4 +1,5 @@
 #include "NPC/Service/PDServiceComponent.h"
+#include "NPC/Service/PDServiceCraftRules.h"
 #include "NPC/Service/PDServicePurchaseRules.h"
 #include "Character/PDPlayerController.h"
 #include "GameFramework/PlayerState.h"
@@ -95,23 +96,23 @@ FPDServiceResult UPDServiceComponent::ExecuteEconomy(const FPDServiceRequest& Re
 		}
 		else
 		{
-			if (Row->CraftYield <= 0 || Row->Materials.IsEmpty() || Row->CraftNPC != NPC.GetDataHandle().RowName)
+			if (Row->CraftNPC != NPC.GetDataHandle().RowName)
 				return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Recipe unavailable or wrong crafting NPC"));
+			const FPDServiceCraftRecipe Recipe = FPDServiceCraftRecipe::Evaluate(*Row, *Catalog, *Inventory);
+			if (!Recipe.IsValid()) return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Invalid recipe or duplicate material definition"));
+			if (Request.Quantity > Recipe.MaterialBatchLimit) return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Material quantity overflow"));
 			GrantCount = static_cast<int64>(Row->CraftYield) * Request.Quantity;
-			for (const FPDServiceIngredient& Material : Row->Materials)
+			for (const FPDServiceCraftRecipe::FMaterial& Material : Recipe.Materials)
 			{
-				if (Material.Count <= 0 || !Catalog->FindDefinition(Material.ItemId) || Transaction.Consume.Contains(Material.ItemId)) return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Missing or duplicate material definition"));
-				const int64 Owned = static_cast<int64>(Inventory->CountByItemId(Material.ItemId)) + Inventory->CountInStash(Material.ItemId);
-				const int64 Required = static_cast<int64>(Material.Count) * Request.Quantity;
-				if (Required > MAX_int32) return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Material quantity overflow"));
-				if (Owned < Required) Result.Missing.Add({Material.ItemId, static_cast<int32>(Required - Owned)});
-				Transaction.Consume.Add(Material.ItemId, static_cast<int32>(Required));
+				if (const int64 Shortage = Material.Shortage(Request.Quantity); Shortage > 0)
+					Result.Missing.Add({Material.ItemId, static_cast<int32>(Shortage)});
+				Transaction.Consume.Add(Material.ItemId, static_cast<int32>(Material.Required(Request.Quantity)));
 			}
 			if (!Result.Missing.IsEmpty()) return Fail(EPDServiceResultCode::NotEnoughItems, TEXT("Materials missing"));
 		}
 		if (GrantCount <= 0 || GrantCount > MAX_int32) return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Grant overflow"));
 		const int32 StackSize = Catalog->FindDefinition(Row->ItemId)->MaxStackSize;
-		if (StackSize <= 0 || (GrantCount + StackSize - 1) / StackSize > 256)
+		if (StackSize <= 0 || GrantCount > int64(StackSize) * FPDInventoryServiceTransaction::MaxGrantStacks)
 			return Fail(EPDServiceResultCode::InvalidRequest, TEXT("Grant batch exceeds stack limit"));
 		while (GrantCount > 0)
 		{

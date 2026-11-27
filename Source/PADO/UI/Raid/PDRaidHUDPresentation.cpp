@@ -170,7 +170,6 @@ void UPDRaidHUDWidget::RefreshMemberRows(const UPDRaidHUDViewModel& Data, bool b
 
 void UPDRaidHUDWidget::RefreshVisuals(UPDRaidHUDViewModel& Data, const FGeometry& Geometry, bool bPreview, const float DeltaSeconds)
 {
-	CompassDownedMarkers.Reset();
 	const APDRaidGameState* State = GetWorld() ? GetWorld()->GetGameState<APDRaidGameState>() : nullptr;
 	const FName Menu = GetDefault<UPDUISettings>()->MainMenuMap;
 	const bool bVisible = bPreview || (GetWorld() && GetWorld()->IsGameWorld()
@@ -179,6 +178,7 @@ void UPDRaidHUDWidget::RefreshVisuals(UPDRaidHUDViewModel& Data, const FGeometry
 	Show(GetWidgetFromName(TEXT("Canvas_HUD")), bVisible);
 	if (!bVisible)
 	{
+		CompassDownedMarkers.Reset();
 		if (const UImage* Circle = CircularReticleImage.Get(); Circle && Circle->IsVisible())
 		{
 			RefreshReticle(0.f, 0.f);
@@ -244,9 +244,8 @@ void UPDRaidHUDWidget::RefreshVisuals(UPDRaidHUDViewModel& Data, const FGeometry
 		auto* Ping = Find<UUserWidget>(this, *FString::Printf(TEXT("Ping_%d"), I));
 		Show(Ping, I < Pings.Num());
 		if (!Ping || !Pings.IsValidIndex(I)) continue;
-		float Offset, Meters;
-		PDMapUI::BearingTo(ViewLocation, Yaw, Pings[I].Location, Offset, Meters);
-		Ping->SetRenderTranslation(FVector2D(FMath::Clamp(Offset * CompassUnitsPerDegree, -CompassPingReach, CompassPingReach), 0.f));
+		float Meters;
+		Ping->SetRenderTranslation(FVector2D(GetCompassMarkerOffset(ViewLocation, Yaw, Pings[I].Location, Meters), 0.f));
 		const FLinearColor Color = PDMapUI::PingColor(GetWorld(), Pings[I].Owner);
 		if (auto* Marker = Find<UImage>(Ping, TEXT("Image_Marker"))) Marker->SetColorAndOpacity(Color);
 		Text(Ping, TEXT("Text_Initial"), PDMapUI::Initial(Pings[I].Owner));
@@ -255,6 +254,7 @@ void UPDRaidHUDWidget::RefreshVisuals(UPDRaidHUDViewModel& Data, const FGeometry
 	}
 	if (!bPreview && State && Viewer && IsValid(Viewer->PlayerState))
 		RefreshCompassDownedMarkers(State->GetRaidMapPositions(), *Viewer->PlayerState, ViewLocation, Yaw);
+	else CompassDownedMarkers.Reset();
 
 	const bool bAction = Data.bTimedAction && (!Data.bDowned || Data.bTimedActionIsBeingRevived) && Data.TimedActionDuration > 0.f;
 	const bool bRevive = !bAction && Data.bShowRevivePrompt && !Data.bDowned;

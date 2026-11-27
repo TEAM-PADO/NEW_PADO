@@ -18,6 +18,7 @@
 #include "Internationalization/StringTable.h"
 #include "Engine/World.h"
 #include "Settings/PDGameUserSettings.h"
+#include "Styling/CoreStyle.h"
 #include "Kismet/GameplayStatics.h"
 #include "Sound/SoundBase.h"
 #include "UI/PDUISubsystem.h"
@@ -34,6 +35,7 @@ UPDRaidHUDWidget::UPDRaidHUDWidget(const FObjectInitializer& ObjectInitializer) 
 {
 	InputMode = EPDUIInputMode::Game;
 	GameMouseCaptureMode = EMouseCaptureMode::CapturePermanently_IncludingInitialMouseDown;
+	CompassDownedDistanceFont = FCoreStyle::GetDefaultFontStyle(TEXT("Regular"), 10.95f);
 	static ConstructorHelpers::FObjectFinder<UStringTable> Table(TEXT("/Game/PADO/UI/Localization/ST_RaidHUD.ST_RaidHUD"));
 	TextTable = Table.Object;
 	static ConstructorHelpers::FClassFinder<UUserWidget> DefaultLootPrompt(TEXT("/Game/PADO/UI/Raid/WBP_RaidLootPrompt"));
@@ -93,6 +95,7 @@ TSharedRef<SWidget> UPDRaidHUDWidget::RebuildWidget()
 	{
 		PromptSlot->SetAlignment(FVector2D(.5f, .5f));
 	}
+	BindCompassDownedMarkerAnchor();
 	TSharedRef<SWidget> Slate = Super::RebuildWidget();
 	TeammateName = Cast<UTextBlock>(GetWidgetFromName(TEXT("TeammateName")));
 	BindMemberRows();
@@ -139,8 +142,7 @@ void UPDRaidHUDWidget::NativeTick(const FGeometry& Geometry, float DeltaSeconds)
 	Super::NativeTick(Geometry, DeltaSeconds);
 	KillFeedbackRemaining = FMath::Max(0.f, KillFeedbackRemaining - DeltaSeconds);
 	AdvanceDamageDirections(DeltaSeconds);
-	RefreshLootPrompt(Geometry, DeltaSeconds);
-	RefreshTeammateName(Geometry);
+	RefreshWorldPrompts(Geometry, DeltaSeconds);
 	if (!ViewModel) return;
 	ViewModel->DamageNumberDuration=DamageNumberDuration;
 	ViewModel->AdvanceUI(DeltaSeconds);

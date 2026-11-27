@@ -1,6 +1,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "Misc/AutomationTest.h"
+#include "Algo/IsSorted.h"
 #include "Settings/PDDisplayResolution.h"
 #include "Settings/PDGameUserSettings.h"
 #include "Settings/Struct/PDKeyBindingEntry.h"
@@ -212,6 +213,14 @@ bool FPDSettingsFixedAspectTest::RunTest(const FString& Parameters)
 		Resolve(EWindowMode::Fullscreen, Ultrawide, Ultrawide, {FIntPoint(1920, 1080), FIntPoint(1280, 720)}), FIntPoint(1920, 1080));
 	TestEqual(TEXT("Exclusive fullscreen can increase beyond the current desktop mode."),
 		Resolve(EWindowMode::Fullscreen, FIntPoint(1920, 1080), FIntPoint(1280, 720), {FIntPoint(1920, 1080), FIntPoint(1280, 720)}), FIntPoint(1920, 1080));
+	const FIntPoint Custom(1552, 873);
+	const auto Selection = BuildSelection(EWindowMode::Windowed, Custom, FIntPoint(1920, 1080), INDEX_NONE);
+	TestEqual(TEXT("Windowed selection keeps a valid custom resolution."), Selection.Resolution, Custom);
+	TestTrue(TEXT("The selected resolution occurs exactly once in descending order."), Selection.Options.Contains(Custom)
+		&& Algo::IsSorted(Selection.Options, [](const FIntPoint& A, const FIntPoint& B)
+		{
+			return A.X != B.X ? A.X > B.X : A.Y > B.Y;
+		}) && Selection.Options.FilterByPredicate([Custom](const FIntPoint& Option) { return Option == Custom; }).Num() == 1);
 
 	UPDGameUserSettings* Settings = PDSettingsViewModelTests::MakeSettings();
 	Settings->SetFullscreenMode(EWindowMode::Windowed);

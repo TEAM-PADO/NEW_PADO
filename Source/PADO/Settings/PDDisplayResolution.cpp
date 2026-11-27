@@ -2,6 +2,7 @@
 
 #include "Settings/PDDisplayResolution.h"
 
+#include "Algo/BinarySearch.h"
 #include "DynamicRHI.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Kismet/KismetSystemLibrary.h"
@@ -11,6 +12,10 @@ namespace PDDisplayResolution
 	constexpr int32 AspectWidth = 16;
 	constexpr int32 AspectHeight = 9;
 	const FIntPoint Fallback(1280, 720);
+	constexpr auto HigherResolution = [](const FIntPoint& A, const FIntPoint& B)
+	{
+		return A.X != B.X ? A.X > B.X : A.Y > B.Y;
+	};
 
 	bool Is16By9(const FIntPoint Resolution)
 	{
@@ -37,21 +42,21 @@ namespace PDDisplayResolution
 		TArray<FIntPoint> PlatformResolutions;
 		if (Mode == EWindowMode::Fullscreen)
 		{
-		if (GDynamicRHI && FSlateApplication::IsInitialized())
-		{
-			const auto& Monitors = FSlateApplication::Get().GetCachedDisplayMetricsByRef().MonitorInfo;
-			const FMonitorInfo* Monitor = Monitors.IsValidIndex(MonitorIndex) ? &Monitors[MonitorIndex]
-				: Monitors.FindByPredicate([](const FMonitorInfo& Info) { return Info.bIsPrimary; });
-			FScreenResolutionArray Resolutions;
-			if (Monitor && RHIGetAvailableResolutionsForDisplay(Resolutions, true, Monitor->NativeHandle))
+			if (GDynamicRHI && FSlateApplication::IsInitialized())
 			{
-				for (const FScreenResolutionRHI& Entry : Resolutions) PlatformResolutions.Emplace(Entry.Width, Entry.Height);
+				const auto& Monitors = FSlateApplication::Get().GetCachedDisplayMetricsByRef().MonitorInfo;
+				const FMonitorInfo* Monitor = Monitors.IsValidIndex(MonitorIndex) ? &Monitors[MonitorIndex]
+					: Monitors.FindByPredicate([](const FMonitorInfo& Info) { return Info.bIsPrimary; });
+				FScreenResolutionArray Resolutions;
+				if (Monitor && RHIGetAvailableResolutionsForDisplay(Resolutions, true, Monitor->NativeHandle))
+				{
+					for (const FScreenResolutionRHI& Entry : Resolutions) PlatformResolutions.Emplace(Entry.Width, Entry.Height);
+				}
+				else
+				{
+					UKismetSystemLibrary::GetSupportedFullscreenResolutions(PlatformResolutions);
+				}
 			}
-			else
-			{
-				UKismetSystemLibrary::GetSupportedFullscreenResolutions(PlatformResolutions);
-			}
-		}
 		}
 		else
 		{
@@ -61,21 +66,21 @@ namespace PDDisplayResolution
 		TArray<FIntPoint> Options;
 		for (const FIntPoint& Resolution : PlatformResolutions)
 		{
-		if (Is16By9(Resolution) && (Mode == EWindowMode::Fullscreen || FittedDesktop == FIntPoint::ZeroValue
-			|| (Resolution.X <= Desktop.X && Resolution.Y <= Desktop.Y)))
+			if (Is16By9(Resolution) && (Mode == EWindowMode::Fullscreen || FittedDesktop == FIntPoint::ZeroValue
+				|| (Resolution.X <= Desktop.X && Resolution.Y <= Desktop.Y)))
 			{
 				Options.AddUnique(Resolution);
 			}
 		}
-	if (Mode == EWindowMode::Fullscreen)
-	{
-		const int32 MinHeight = UKismetSystemLibrary::GetMinYResolutionForUI();
-		if (Options.ContainsByPredicate([MinHeight](const FIntPoint& Option) { return Option.Y >= MinHeight; }))
+		if (Mode == EWindowMode::Fullscreen)
 		{
-			Options.RemoveAll([MinHeight](const FIntPoint& Option) { return Option.Y < MinHeight; });
+			const int32 MinHeight = UKismetSystemLibrary::GetMinYResolutionForUI();
+			if (Options.ContainsByPredicate([MinHeight](const FIntPoint& Option) { return Option.Y >= MinHeight; }))
+			{
+				Options.RemoveAll([MinHeight](const FIntPoint& Option) { return Option.Y < MinHeight; });
+			}
 		}
-	}
-		Options.Sort([](const FIntPoint& A, const FIntPoint& B) { return A.X != B.X ? A.X > B.X : A.Y > B.Y; });
+		Options.Sort(HigherResolution);
 		return Options;
 	}
 
@@ -99,11 +104,20 @@ namespace PDDisplayResolution
 			}
 			return Options.Last();
 		}
-	if (Desktop.X > 0 && Desktop.Y > 0)
-	{
-		Requested = FIntPoint(FMath::Min(Requested.X, Desktop.X), FMath::Min(Requested.Y, Desktop.Y));
-	}
+		if (Desktop.X > 0 && Desktop.Y > 0)
+		{
+			Requested = FIntPoint(FMath::Min(Requested.X, Desktop.X), FMath::Min(Requested.Y, Desktop.Y));
+		}
 		const FIntPoint Fitted = FitViewport(Requested);
 		return Fitted == FIntPoint::ZeroValue ? Fallback : Fitted;
+	}
+
+	FSelection BuildSelection(const EWindowMode::Type Mode, const FIntPoint Requested, const FIntPoint Desktop, const int32 MonitorIndex)
+	{
+		TArray<FIntPoint> Options = GetOptions(Mode, Desktop, MonitorIndex);
+		const FIntPoint Resolution = Resolve(Mode, Requested, Desktop, Options);
+		const int32 Index = Algo::LowerBound(Options, Resolution, HigherResolution);
+		if (!Options.IsValidIndex(Index) || Options[Index] != Resolution) Options.Insert(Resolution, Index);
+		return {Resolution, MoveTemp(Options)};
 	}
 }
