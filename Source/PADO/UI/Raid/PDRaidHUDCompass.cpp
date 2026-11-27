@@ -32,7 +32,7 @@ void UPDRaidHUDWidget::BindCompassDownedMarkerAnchor()
 		CompassDownedMarkerAnchor->SetVisibility(ESlateVisibility::HitTestInvisible);
 		auto* AnchorSlot = Compass->AddChildToCanvas(CompassDownedMarkerAnchor);
 		AnchorSlot->SetAnchors(FAnchors(0.f, 0.f, 1.f, 0.f));
-		AnchorSlot->SetOffsets(FMargin(0.f, 78.f, 0.f, 22.f));
+		AnchorSlot->SetOffsets(FMargin(0.f, 86.f, 0.f, 22.f));
 	}
 }
 
