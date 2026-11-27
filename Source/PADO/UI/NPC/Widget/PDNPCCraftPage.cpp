@@ -71,7 +71,6 @@ void UPDNPCCraftPage::Refresh()
 	UTextBlock* Name = Cast<UTextBlock>(Find(TEXT("CraftName")));
 	UTextBlock* Unlock = Cast<UTextBlock>(Find(TEXT("CraftUnlock")));
 	UTextBlock* Output = Cast<UTextBlock>(Find(TEXT("CraftOutput")));
-	UTextBlock* Maximum = Cast<UTextBlock>(Find(TEXT("CraftMaximum")));
 	UTextBlock* RowTemplate = Cast<UTextBlock>(Find(TEXT("CraftRowTemplate")));
 	UImage* Icon = Cast<UImage>(Find(TEXT("CraftIcon")));
 	UEditableTextBox* Quantity = Cast<UEditableTextBox>(Find(TEXT("CraftQuantity")));
@@ -80,8 +79,7 @@ void UPDNPCCraftPage::Refresh()
 	UPDButtonBase* MaxButton = Cast<UPDButtonBase>(Find(TEXT("CraftMaxButton")));
 	UPDButtonBase* Confirm = Cast<UPDButtonBase>(Find(TEXT("CraftConfirmButton")));
 	UCommonTextBlock* Reason = Cast<UCommonTextBlock>(Find(TEXT("CraftActionReason")));
-	UWidget* AvailableBand = Find(TEXT("CraftAvailableBand"));
-	if (!Entries || !Materials || !Name || !Unlock || !Output || !Maximum || !RowTemplate || !Icon || !Quantity || !Minus || !Plus || !MaxButton || !Confirm)
+	if (!Entries || !Materials || !Name || !Unlock || !Output || !RowTemplate || !Icon || !Quantity || !Minus || !Plus || !MaxButton || !Confirm)
 	{
 		UE_LOG(LogPDUI, Error, TEXT("CraftViewClass is missing required named widgets."));
 		return;
@@ -96,7 +94,6 @@ void UPDNPCCraftPage::Refresh()
 	}
 	if (Reason) { Reason->SetText(FText::GetEmpty()); Reason->SetVisibility(ESlateVisibility::Collapsed); }
 	if (UWidget* Band = Find(TEXT("CraftActionReasonBand"))) Band->SetVisibility(ESlateVisibility::Collapsed);
-	if (AvailableBand) AvailableBand->SetVisibility(ESlateVisibility::Collapsed);
 	TArray<const FPDServiceItemData*> Recipes;
 	for (FName Id : Items->GetRowNames())
 	{
@@ -116,7 +113,7 @@ void UPDNPCCraftPage::Refresh()
 		Confirm->SetIsEnabled(false);
 		Minus->SetIsEnabled(false); Plus->SetIsEnabled(false); MaxButton->SetIsEnabled(false); Quantity->SetIsEnabled(false);
 		Icon->SetVisibility(ESlateVisibility::Collapsed); Unlock->SetVisibility(ESlateVisibility::Collapsed);
-		Output->SetText(FText::GetEmpty()); Maximum->SetText(FText::GetEmpty());
+		Output->SetText(FText::GetEmpty());
 		if (auto* Hero = Cast<UImage>(Find(TEXT("CraftHeroImage")))) { Hero->SetBrushFromTexture(nullptr); Hero->SetVisibility(ESlateVisibility::Collapsed); }
 		if (UWidget* HeroHost = Find(TEXT("CraftHeroSize"))) HeroHost->SetVisibility(ESlateVisibility::Collapsed);
 		if (auto* Category = Cast<UCommonTextBlock>(Find(TEXT("CraftCategory")))) Category->SetText(FText::GetEmpty());
@@ -147,7 +144,7 @@ void UPDNPCCraftPage::Refresh()
 				auto* Card = Cast<UPDNPCServiceItemWidget>(UseRow(RecipeSlots, Prototype->GetClass(), Id.GetTagName()));
 				if (!Card) continue;
 				Card->Configure(*Catalog->FindDefinition(Id), FText::AsNumber(Row->CraftYield), FText::GetEmpty(), false, bRecipeLocked);
-				Card->SetCraftMaterialShortage(ShortageHint);
+				Card->SetCraftMaterialState(!bRecipeLocked && Recipe.MaximumBatches > 0, ShortageHint);
 				Button = Card;
 			}
 			else Button = AddItemSlot(RecipeSlots, Catalog->FindDefinition(Id), FText::AsNumber(Row->CraftYield), ShortageHint, bMissingMaterials, bRecipeLocked);
@@ -209,15 +206,12 @@ void UPDNPCCraftPage::Refresh()
 		else AddText(Materials, FText::Format(UPDServiceViewModel::Text(TEXT("Craft.Material")), Material->DisplayName, FText::AsNumber(Ingredient.Carried), FText::AsNumber(Ingredient.Stashed), FText::AsNumber(Required)), false, false, Shortage > 0 ? FName(TEXT("RowNegative")) : NAME_None);
 	}
 	Output->SetText(FText::Format(NSLOCTEXT("PADO.NPC", "CraftBatchOutput", "제작 {0}회 · 결과 {1}개"), FText::AsNumber(CraftQuantity), FText::AsNumber(static_cast<int64>(Selected->CraftYield) * CraftQuantity)));
-	Maximum->SetText(FText::Format(NSLOCTEXT("PADO.NPC", "CraftMaximumCount", "최대 {0}회 제작 가능"), FText::AsNumber(CraftMaximum)));
 	Quantity->SetText(FText::FromString(FString::FromInt(CraftQuantity)));
 	Quantity->SetIsEnabled(!Screen().IsBusy() && CraftMaximum > 0);
 	Minus->SetIsEnabled(!Screen().IsBusy() && CraftQuantity > 1);
 	Plus->SetIsEnabled(!Screen().IsBusy() && CraftQuantity < CraftMaximum);
 	MaxButton->SetIsEnabled(!Screen().IsBusy() && CraftMaximum > 0);
-	const bool bCanCraft = !Screen().IsBusy() && !Screen().IsServiceLocked() && bUnlocked && CraftMaximum >= CraftQuantity;
-	Confirm->SetIsEnabled(bCanCraft);
-	if (AvailableBand) AvailableBand->SetVisibility(bCanCraft ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	Confirm->SetIsEnabled(!Screen().IsBusy() && !Screen().IsServiceLocked() && bUnlocked && CraftMaximum >= CraftQuantity);
 	if (Reason)
 	{
 		const TCHAR* ReasonKey = Screen().IsBusy() ? TEXT("Status.Pending") : Screen().IsServiceLocked() ? TEXT("Reject.ReadyLocked") : !bUnlocked ? TEXT("Reject.Locked") : !SelectedRecipe.IsValid() ? TEXT("Craft.Unavailable") : CraftMaximum < CraftQuantity ? TEXT("Reject.NotEnoughItems") : nullptr;
