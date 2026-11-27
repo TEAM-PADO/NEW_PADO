@@ -38,8 +38,8 @@ public:
 	void HandleRightClick(const FVector2D& Local);
 	void ZoomAt(const FVector2D& Local, float Steps);
 	void PanBy(const FVector2D& LocalDelta);
-	/** Focus once; subsequent movement and zoom remain under the player's control. */
-	bool FocusOnPlayer();
+	/** Center on the player, preserving the current scale unless an opening zoom is supplied. */
+	bool FocusOnPlayer(TOptional<float> OpeningZoom = {});
 	void ShowEntireMap();
 	FReply OnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent);
 	FReply OnMouseMove(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent);

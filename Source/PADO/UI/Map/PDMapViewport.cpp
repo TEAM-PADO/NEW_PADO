@@ -210,7 +210,7 @@ void UPDMapViewport::PanBy(const FVector2D& LocalDelta)
 	ClampView();
 }
 
-bool UPDMapViewport::FocusOnPlayer()
+bool UPDMapViewport::FocusOnPlayer(const TOptional<float> OpeningZoom)
 {
 	const APlayerController* Controller = Screen().GetOwningPlayer();
 	if (!Map || !Controller) return false;
@@ -221,8 +221,11 @@ bool UPDMapViewport::FocusOnPlayer()
 	FVector2D Pixel;
 	if (Location.ContainsNaN() || !Map->WorldToImage(FVector2D(Location), Pixel)) return false;
 	CancelDrag();
-	bFitWholeMap = false;
-	Zoom = FMath::Clamp(Screen().PlayerFocusZoom, 1.f, FMath::Max(1.f, GetDefault<UPDUISettings>()->MapMaxZoom));
+	if (OpeningZoom.IsSet())
+	{
+		bFitWholeMap = false;
+		Zoom = FMath::Clamp(OpeningZoom.GetValue(), 1.f, FMath::Max(1.f, GetDefault<UPDUISettings>()->MapMaxZoom));
+	}
 	ViewCenter = Pixel;
 	ClampView();
 	return true;

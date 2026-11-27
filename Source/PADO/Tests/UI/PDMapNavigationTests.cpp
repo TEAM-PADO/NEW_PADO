@@ -60,8 +60,9 @@ bool FPDMapNavigationTest::RunTest(const FString&)
 	if (!TestNotNull(TEXT("City map"),Map)) return false;
 	Screen->Viewport->SetMap(Map);Screen->RefreshPanelControls();
 	const FGeometry Geometry = FGeometry::MakeRoot(FVector2D(1600,900),FSlateLayoutTransform());
+	const FVector2D InitialPlayerPixel = FVector2D(Map->ImageSize)*FVector2D(.55,.55);
 	FVector2D PlayerWorld;
-	Map->ImageToWorld(FVector2D(Map->ImageSize)*FVector2D(.65,.55),PlayerWorld);
+	Map->ImageToWorld(InitialPlayerPixel,PlayerWorld);
 	Pawn->SetActorLocation(FVector(PlayerWorld,100));
 	Screen->ActivateWidget();Screen->NativeTick(Geometry,1.f/60.f);
 	const auto Capture = [&](const TCHAR* Name, const FVector2D Size)
@@ -69,6 +70,12 @@ bool FPDMapNavigationTest::RunTest(const FString&)
 		FString Directory;
 		const bool bExport = FParse::Value(FCommandLine::Get(),TEXT("PDMapNavigationCaptures="),Directory);
 		if (!FApp::CanEverRender()) return;
+		// Each capture paints the map at its own size. Restore the input fixture's geometry after the final paint.
+		ON_SCOPE_EXIT
+		{
+			Screen->Viewport->UpdateMapGeometry(Geometry);
+			Screen->UpdateOutsideBlur(Geometry);
+		};
 #if WITH_EDITOR
 		FAssetCompilingManager::Get().FinishAllCompilation();
 #endif
@@ -77,9 +84,6 @@ bool FPDMapNavigationTest::RunTest(const FString&)
 		FWidgetRenderer Renderer(true);
 		auto* Target = FWidgetRenderer::CreateTargetFor(Size,TF_Bilinear,false);
 		Renderer.DrawWidget(Target,Slate,Size,0.f);FlushRenderingCommands();
-		// Authored panel geometry is required for input assertions even without image exports.
-		Screen->Viewport->UpdateMapGeometry(Geometry);
-		Screen->UpdateOutsideBlur(Geometry);
 		if (!bExport) return;
 		IFileManager::Get().MakeDirectory(*Directory,true);
 		Renderer.DrawWidget(Target,Slate,Size,0.f);FlushRenderingCommands();
@@ -91,10 +95,13 @@ bool FPDMapNavigationTest::RunTest(const FString&)
 			FFileHelper::SaveArrayToFile(Bytes,*(Directory/(FString(Name)+TEXT(".png")))));
 	};
 	Capture(TEXT("PlayerFocus-1920"),{1920,1080});
-	const FVector2D Middle = Screen->Viewport->ViewOrigin+Screen->Viewport->ViewSize*.5;
+	const auto CenterPixel = [&]
+	{
+		return Screen->LocalToImage(Screen->Viewport->ViewOrigin+Screen->Viewport->ViewSize*.5);
+	};
 	TestTrue(TEXT("Opening centres on the owning pawn's neighbourhood"),
-		Screen->LocalToImage(Middle).Equals(FVector2D(Map->ImageSize)*FVector2D(.65,.55),.01));
-	TestTrue(TEXT("Opening shows a closer view than the overview"),Screen->GetZoom()>1.f);
+		CenterPixel().Equals(InitialPlayerPixel,.01));
+	TestEqual(TEXT("The authored map opens at the wider 1.25x zoom"),Screen->GetZoom(),1.25f);
 	FVector2D NorthPixel,EastPixel,HerePixel;
 	Map->WorldToImage(PlayerWorld,HerePixel);
 	Map->WorldToImage(PlayerWorld+FVector2D(100,0),NorthPixel);
@@ -106,26 +113,47 @@ bool FPDMapNavigationTest::RunTest(const FString&)
 	TestNotNull(TEXT("Map displays a fixed north indicator"),Screen->GetWidgetFromName(TEXT("Text_North")));
 	TestFalse(TEXT("Quests start folded"),Screen->QuestPanel->IsVisible());
 	TestFalse(TEXT("Legend starts folded"),Screen->LegendPanel->IsVisible());
-	TestTrue(TEXT("Folded quest area accepts map input"),Screen->Viewport->IsInsideMapArea({150,450}));
-	TestTrue(TEXT("Folded legend area accepts map input"),Screen->Viewport->IsInsideMapArea({1450,250}));
 	const FVector2D Focus = Screen->Viewport->ViewCenter;
 	Screen->Button_ToggleQuests->OnClicked.Broadcast();
 	Screen->Button_ToggleLegend->OnClicked.Broadcast();
 	Screen->Viewport->UpdateMapGeometry(Geometry);
 	TestTrue(TEXT("Both panels can be expanded independently"),Screen->QuestPanel->IsVisible() && Screen->LegendPanel->IsVisible());
 	Capture(TEXT("ExpandedPanels-1920"),{1920,1080});
-	TestFalse(TEXT("Expanded quest area blocks map input"),Screen->Viewport->IsInsideMapArea({150,450}));
-	TestFalse(TEXT("Expanded legend area blocks map input"),Screen->Viewport->IsInsideMapArea({1450,250}));
+	FBox2D QuestBounds(ForceInit), LegendBounds(ForceInit);
+	if (!TestTrue(TEXT("Both overlays resolve at the input fixture size"),
+		Screen->ResolveCanvasArea(Screen->QuestPanel,Geometry,QuestBounds) &&
+		Screen->ResolveCanvasArea(Screen->LegendPanel,Geometry,LegendBounds))) return false;
+	const FVector2D QuestPoint = QuestBounds.GetCenter();
+	const FVector2D LegendPoint = LegendBounds.GetCenter();
+	TestFalse(TEXT("Expanded quest area blocks map input"),Screen->Viewport->IsInsideMapArea(QuestPoint));
+	TestFalse(TEXT("Expanded legend area blocks map input"),Screen->Viewport->IsInsideMapArea(LegendPoint));
 	Screen->Button_ToggleQuests->OnClicked.Broadcast();
 	TestTrue(TEXT("Folding quests leaves the legend open"),!Screen->QuestPanel->IsVisible() && Screen->LegendPanel->IsVisible());
 	TestTrue(TEXT("Panel controls preserve the current map position"),Screen->Viewport->ViewCenter.Equals(Focus,.01));
 	Screen->Button_ToggleLegend->OnClicked.Broadcast();
 	Screen->Viewport->UpdateMapGeometry(Geometry);
+	TestTrue(TEXT("Folded quest area accepts map input"),Screen->Viewport->IsInsideMapArea(QuestPoint));
+	TestTrue(TEXT("Folded legend area accepts map input"),Screen->Viewport->IsInsideMapArea(LegendPoint));
 	const float BeforeWheel = Screen->GetZoom();
-	Screen->NativeOnMouseWheel(Geometry,FPointerEvent(0,FVector2D(150,450),FVector2D(150,450),TSet<FKey>(),EKeys::Invalid,1.f,FModifierKeysState()));
+	Screen->NativeOnMouseWheel(Geometry,FPointerEvent(0,QuestPoint,QuestPoint,TSet<FKey>(),EKeys::Invalid,1.f,FModifierKeysState()));
 	TestTrue(TEXT("Folded quests release wheel input back to the map"),Screen->GetZoom()>BeforeWheel);
+	const float ManualZoom = Screen->GetZoom();
+	const FVector2D MovedPlayerPixel = FVector2D(Map->ImageSize)*FVector2D(.45,.55);
+	Map->ImageToWorld(MovedPlayerPixel,PlayerWorld);
+	Pawn->SetActorLocation(FVector(PlayerWorld,100));
+	Screen->Button_CenterOnPlayer->OnClicked.Broadcast();
+	TestTrue(TEXT("My Location uses the player's latest position"),CenterPixel().Equals(MovedPlayerPixel,.01));
+	TestEqual(TEXT("My Location preserves the player's manual zoom"),Screen->GetZoom(),ManualZoom);
+	Screen->PanBy({40,20});
+	const FVector2D Panned = Screen->Viewport->ViewCenter;
+	TestFalse(TEXT("Manual pan moves away from the latest player position"),Panned.Equals(MovedPlayerPixel,.01));
+	Screen->NativeTick(Geometry,1.f/60.f);
+	TestTrue(TEXT("Tick leaves the player's manual pan intact"),Screen->Viewport->ViewCenter.Equals(Panned,.01));
 
 	Screen->Button_ShowEntireMap->OnClicked.Broadcast();
+	const float OverviewScale = Screen->Viewport->GetScale();
+	Screen->Button_CenterOnPlayer->OnClicked.Broadcast();
+	TestEqual(TEXT("My Location preserves the overview scale"),Screen->Viewport->GetScale(),OverviewScale);
 	Capture(TEXT("EntireMap-1920"),{1920,1080});
 	Capture(TEXT("EntireMap-1280"),{1280,720});
 	for (const FVector2D Size : {FVector2D(1600,900),FVector2D(900,1600),FVector2D(2560,1080)})
@@ -141,18 +169,11 @@ bool FPDMapNavigationTest::RunTest(const FString&)
 		TestTrue(TEXT("Overview coordinate conversion round trips"),Screen->LocalToImage(Screen->ImageToLocal({100,200})).Equals({100,200},.01));
 	}
 	Screen->Viewport->UpdateMapGeometry(Geometry);
-	Map->ImageToWorld(FVector2D(Map->ImageSize)*FVector2D(.4,.6),PlayerWorld);
-	Pawn->SetActorLocation(FVector(PlayerWorld,100));
-	Screen->Button_CenterOnPlayer->OnClicked.Broadcast();
-	TestTrue(TEXT("My Location uses the player's latest position"),
-		Screen->LocalToImage(Middle).Equals(FVector2D(Map->ImageSize)*FVector2D(.4,.6),.01));
-	Screen->PanBy({40,20});const FVector2D Panned = Screen->Viewport->ViewCenter;
-	Screen->NativeTick(Geometry,1.f/60.f);
-	TestTrue(TEXT("Tick leaves the player's manual pan intact"),Screen->Viewport->ViewCenter.Equals(Panned,.01));
 	Screen->Button_ToggleQuests->OnClicked.Broadcast();
 	Screen->DeactivateWidget();Screen->ActivateWidget();Screen->NativeTick(Geometry,1.f/60.f);
 	TestTrue(TEXT("Reopening restores player focus and folded panels"),!Screen->QuestPanel->IsVisible() && !Screen->LegendPanel->IsVisible() &&
-		Screen->LocalToImage(Middle).Equals(FVector2D(Map->ImageSize)*FVector2D(.4,.6),.01));
+		CenterPixel().Equals(MovedPlayerPixel,.01));
+	TestEqual(TEXT("Reopening restores the default 1.25x zoom"),Screen->GetZoom(),1.25f);
 	Map->ImageToWorld({2.,2.},PlayerWorld);Pawn->SetActorLocation(FVector(PlayerWorld,100));
 	Screen->Button_CenterOnPlayer->OnClicked.Broadcast();
 	const FVector2D Marker = Screen->ImageToLocal({2.,2.});
