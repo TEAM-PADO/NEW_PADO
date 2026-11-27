@@ -393,6 +393,8 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		{
 			TestTrue(TEXT("Locked recipe can be selected"), LockedButton->GetIsEnabled());
 			TestTrue(TEXT("Locked recipe displays a lock glyph"), LockedRow->GetWidgetFromName(TEXT("ServiceLock"))->IsVisible());
+			const auto* Lock = LockedRow->GetWidgetFromName(TEXT("ServiceLock"));
+			TestTrue(TEXT("Recipe renders the shared station lock badge"), Lock && Lock->GetClass()->GetName() == TEXT("WBP_StationItemLockBadge_C"));
 			TestFalse(TEXT("Recipe lock has priority over material shortage"), RecipeShowsShortage(LockedRow));
 			TestFalse(TEXT("Recipe grid avoids repeating the full unlock explanation"), LockedRow->GetWidgetFromName(TEXT("ItemStatus"))->IsVisible());
 			const auto* Style = LockedButton->GetStyle();
