@@ -82,6 +82,7 @@ private:
 	friend class FPDAIKillCountTest;
 	friend class FPDQuestWorldCompletionTest;
 	friend class FPDMapPingServerTest;
+	friend class FPDRaidAllyMarkerTest;
 
 	void RefreshRaidMapPositions();
 	void StopRaidMapPositions();

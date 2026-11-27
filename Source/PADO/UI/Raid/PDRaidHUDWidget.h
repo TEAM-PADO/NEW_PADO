@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Character/Enum/PDLifeState.h"
 #include "InputCoreTypes.h"
 #include "UI/PDActivatableWidget.h"
 #include "UI/Raid/Struct/PDRaidHUDTypes.h"
@@ -10,6 +11,7 @@
 
 class UPDRaidHUDViewModel;
 class APDCharacterBase;
+class APDRaidGameState;
 class UImage;
 class UPDInputKeyWidget;
 class UProgressBar;
@@ -228,6 +230,15 @@ private:
 
 	void RefreshLootPrompt(const FGeometry& Geometry, float DeltaSeconds);
 	void RefreshTeammateName(const FGeometry& Geometry);
+	void RefreshAllyMarkers(const APDRaidGameState& Raid, const APDCharacterBase& Viewer, const FVector& Eye,
+		TFunctionRef<bool(const FVector&, FVector2D&)> ProjectPosition);
+	struct FAllyMarker
+	{
+		TWeakObjectPtr<const APDCharacterBase> Body;
+		FVector2D Position;
+		EPDLifeState LifeState;
+	};
+	TArray<FAllyMarker, TInlineAllocator<3>> AllyMarkers;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> TeammateName;
 	void PositionLootPrompt(FVector2D Position, const FVector2D& Size);
 	void HideLootPrompt();
@@ -239,6 +250,7 @@ private:
 	FText LootPromptAction;
 	float LootPromptRefreshRemaining = 0.f;
 	friend class FPDLootInteractionPromptTest;
+	friend class FPDRaidAllyMarkerTest;
 	void HandleConfirmedHit();
 	float GetHitMarkerSeconds(EPDHitMarkerKind Kind) const;
 	FDelegateHandle HitFeedbackHandle;

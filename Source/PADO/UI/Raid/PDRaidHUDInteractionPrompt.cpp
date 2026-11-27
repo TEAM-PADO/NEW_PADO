@@ -59,6 +59,7 @@ void UPDRaidHUDWidget::RefreshTeammateName(const FGeometry& Geometry)
 		if (!Teammate || Teammate == Pawn || Member.bLeaving || Teammate->IsHidden() || State->GetPlayerName().IsEmpty()) continue;
 		const UPDHealthComponent* Life = Teammate->GetHealthComponent();
 		if (Life && !Life->IsAlive() && !Life->IsDowned()) continue;
+		if (AllyMarkers.ContainsByPredicate([Teammate](const FAllyMarker& Marker) { return Marker.Body.Get() == Teammate; })) continue;
 		const FVector Origin = Teammate->GetActorLocation();
 		if (FVector::DistSquared(Eye, Origin) > FMath::Square(3500.f)) continue;
 
@@ -88,6 +89,34 @@ void UPDRaidHUDWidget::RefreshTeammateName(const FGeometry& Geometry)
 	TeammateName->SetVisibility(ESlateVisibility::HitTestInvisible);
 }
 
+void UPDRaidHUDWidget::RefreshAllyMarkers(const APDRaidGameState& Raid, const APDCharacterBase& Viewer, const FVector& Eye,
+	TFunctionRef<bool(const FVector&, FVector2D&)> ProjectPosition)
+{
+	const APlayerState* ViewerState = Viewer.GetPlayerState();
+	if (!ViewerState || LootPreviewDistance <= 0.f) return;
+	for (const FPDRaidMapPosition& Position : Raid.GetRaidMapPositions())
+	{
+		if (!IsValid(Position.PlayerState) || Position.PlayerState == ViewerState) continue;
+		const auto* Body = Position.Corpse ? Position.Corpse.Get() : Cast<APDCharacterBase>(Position.PlayerState->GetPawn());
+		if (!IsValid(Body) || Body == &Viewer || Body->IsHidden()) continue;
+		const auto* Health = Body->GetHealthComponent();
+		if (!Health || Health->IsAlive()) continue;
+
+		const auto* CorpseLoot = Body->GetCorpseLootComponent();
+		const bool bDead = Health->IsDead();
+		const FVector Location = bDead && CorpseLoot && CorpseLoot->IsCorpse() ? CorpseLoot->GetAccessLocation() : Body->GetActorLocation();
+		if (FVector::DistSquared(Viewer.GetActorLocation(), Location) > FMath::Square(LootPreviewDistance)) continue;
+
+		const FVector Anchor = Location + FVector(0.f, 0.f, bDead ? 42.f : Body->GetSimpleCollisionHalfHeight() + 10.f);
+		FVector2D ScreenPosition;
+		if (!ProjectPosition(Anchor, ScreenPosition)) continue;
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(PDAllyMarkerVisibility), false, &Viewer);
+		Params.AddIgnoredActor(Body);
+		if (GetWorld()->LineTraceTestByChannel(Eye, Anchor, ECC_Visibility, Params)) continue;
+		AllyMarkers.Add({Body, ScreenPosition, Health->GetLifeState()});
+	}
+}
+
 void UPDRaidHUDWidget::HideLootPrompt()
 {
 	LootPromptTarget.Reset();
@@ -103,6 +132,7 @@ void UPDRaidHUDWidget::HideLootPrompt()
 
 void UPDRaidHUDWidget::RefreshLootPrompt(const FGeometry& Geometry, float DeltaSeconds)
 {
+	AllyMarkers.Reset();
 	const UWorld* World = GetWorld();
 	APlayerController* Player = GetOwningPlayer();
 	auto* Character = Player ? Cast<APDCharacterBase>(Player->GetPawn()) : nullptr;
@@ -124,7 +154,7 @@ void UPDRaidHUDWidget::RefreshLootPrompt(const FGeometry& Geometry, float DeltaS
 	LootPromptRefreshRemaining -= DeltaSeconds;
 	const bool bRefreshTarget = LootPromptRefreshRemaining <= UE_KINDA_SMALL_NUMBER || LootPromptTarget.IsStale() || LootPromptPawn.Get() != Character;
 	LootPromptPawn = Character;
-	if (!bRefreshTarget && !LootPromptTarget.IsValid()) return;
+	if (!Raid && !bRefreshTarget && !LootPromptTarget.IsValid()) return;
 
 	const FVector2D Size = Geometry.GetLocalSize();
 	int32 ViewportWidth = 0, ViewportHeight = 0;
@@ -151,8 +181,10 @@ void UPDRaidHUDWidget::RefreshLootPrompt(const FGeometry& Geometry, float DeltaS
 		OutPosition = CandidatePosition;
 		return true;
 	};
+	if (Raid) RefreshAllyMarkers(*Raid, *Character, Player->PlayerCameraManager->GetCameraLocation(), ProjectPosition);
 	if (!bRefreshTarget)
 	{
+		if (!LootPromptTarget.IsValid()) return;
 		// Follow camera and actor movement each frame without repeating overlap and visibility queries.
 		if (ProjectPosition(LootPromptTarget->GetActorLocation() + LootPromptAnchorOffset, Position)) PositionLootPrompt(Position, Size);
 		else HideLootPrompt();
@@ -190,6 +222,8 @@ void UPDRaidHUDWidget::RefreshLootPrompt(const FGeometry& Geometry, float DeltaS
 		const auto* Box = Cast<APDLootBoxActor>(Candidate);
 		if (!Item && !Box && !Candidate->FindComponentByClass<UPDCorpseLootComponent>()) return false;
 		if (!bReady && Interaction->GetDistanceToTarget(Candidate) <= Interaction->GetInteractionReach()) return false;
+		if (!bReady && !Item && !Box && AllyMarkers.ContainsByPredicate([Candidate](const FAllyMarker& Marker)
+			{ return Marker.Body.Get() == Candidate && Marker.LifeState == EPDLifeState::Dead; })) return false;
 
 		const UPDCorpseLootComponent* Corpse = nullptr;
 		if (Item)

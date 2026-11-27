@@ -1,14 +1,20 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
+#include "Misc/ScopeExit.h"
 #include "UI/Raid/ViewModel/PDRaidHUDViewModel.h"
 #include "UI/Raid/PDRaidHUDWidget.h"
 #include "Tests/PDCharacterTestUtils.h"
+#include "Tests/PDTestWorldUtils.h"
 #include "AbilitySystem/Effect/PDGE_Damage.h"
 #include "Character/PDHealthComponent.h"
+#include "Core/Raid/PDRaidGameMode.h"
+#include "Core/Raid/PDRaidGameState.h"
 #include "Engine/GameInstance.h"
 #include "Engine/LocalPlayer.h"
 #include "GameFramework/PlayerController.h"
 #include "Components/BoxComponent.h"
+#include "Interaction/Component/PDInteractionComponent.h"
+#include "Inventory/Loot/PDCorpseLootComponent.h"
 #include "ImageUtils.h"
 #include "Misc/App.h"
 #include "Misc/FileHelper.h"
@@ -64,5 +70,88 @@ bool FPDRevivePromptTest::RunTest(const FString&)
  Target->SetActorLocation(FVector(150,0,100));Health->Revive();VM->RefreshRevivePrompt();TestFalse(TEXT("Revived ally has no prompt"),VM->bShowRevivePrompt);
  VM->DeinitializeViewModel();Instance->Shutdown();GEngine->DestroyWorldContext(World);World->DestroyWorld(false);
  return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDRaidAllyMarkerTest, "PADO.UI.RaidHUD.AllyMarkers",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDRaidAllyMarkerTest::RunTest(const FString&)
+{
+	FWorldContext* Context = nullptr;
+	UWorld* World = PDTestWorldUtils::CreateInitializedTestWorld(Context);
+	if (!TestNotNull(TEXT("Test world"), World)) return false;
+	ON_SCOPE_EXIT { PDTestWorldUtils::DestroyTestWorld(World); };
+	auto* Mode = World->SpawnActor<APDRaidGameMode>();
+	auto* Raid = World->SpawnActor<APDRaidGameState>();
+	Mode->GameState = Raid;
+	World->SetGameState(Raid);
+	FindFProperty<FObjectProperty>(UWorld::StaticClass(), TEXT("AuthorityGameMode"))->SetObjectPropertyValue_InContainer(World, Mode);
+	FindFProperty<FNameProperty>(AGameState::StaticClass(), TEXT("MatchState"))->SetPropertyValue_InContainer(Raid, MatchState::InProgress);
+	const FVector Eye(0, 0, 200);
+	auto* Viewer = PDCharacterTestUtils::SpawnPlayerCharacter(World, FVector(0, 0, 100));
+	auto* Ally = PDCharacterTestUtils::SpawnPlayerCharacter(World, FVector(400, 0, 100));
+	auto* AllyController = World->SpawnActor<APlayerController>();
+	APlayerState* AllyState = Ally->GetPlayerState();
+	AllyController->PlayerState = AllyState;
+	AllyState->SetOwner(AllyController);
+	AllyController->Possess(Ally);
+	Raid->InitializeRaidParticipants({Viewer->GetPlayerState(), AllyState});
+	auto* HUD = CreateWidget<UPDRaidHUDWidget>(World);
+	if (!TestNotNull(TEXT("Raid HUD"), HUD)) return false;
+	const auto MapPosition = [&]()
+	{
+		return Raid->GetRaidMapPositions().FindByPredicate([AllyState](const FPDRaidMapPosition& Entry) { return Entry.PlayerState == AllyState; });
+	};
+	const auto Refresh = [&](bool bInView = true)
+	{
+		Raid->RefreshRaidMapPositions();
+		HUD->AllyMarkers.Reset();
+		HUD->RefreshAllyMarkers(*Raid, *Viewer, Eye, [bInView](const FVector& Anchor, FVector2D& Position)
+		{
+			Position = FVector2D(Anchor.Y, Anchor.Z);
+			return bInView;
+		});
+	};
+	const auto HasWorldMarker = [&](EPDLifeState LifeState)
+	{
+		return HUD->AllyMarkers.Num() == 1 && HUD->AllyMarkers[0].LifeState == LifeState && HUD->AllyMarkers[0].Body.Get() == Ally;
+	};
+	Refresh();
+	TestTrue(TEXT("Alive ally has the regular map marker"), MapPosition() && MapPosition()->LifeState == EPDLifeState::Alive);
+	TestTrue(TEXT("Alive ally has no world status marker"), HUD->AllyMarkers.IsEmpty());
+
+	auto* Health = Ally->GetHealthComponent();
+	FindFProperty<FBoolProperty>(UPDHealthComponent::StaticClass(), TEXT("bCanBeDowned"))->SetPropertyValue_InContainer(Health, true);
+	UPDGE_Damage::ApplyDamage(*Viewer->GetPDAbilitySystemComponent(), *Ally->GetPDAbilitySystemComponent(), 100.f, nullptr);
+	TestFalse(TEXT("Revival is out of reach at this distance"), Viewer->GetInteractionComponent()->CanReachTarget(Ally));
+	Refresh();
+	TestTrue(TEXT("Downed ally is marked past interaction reach"), HasWorldMarker(EPDLifeState::Downed));
+	TestTrue(TEXT("Map shows downed state at the ally's position"), MapPosition() && MapPosition()->LifeState == EPDLifeState::Downed
+		&& MapPosition()->Location.Equals(Ally->GetActorLocation()));
+	Refresh(false);
+	TestTrue(TEXT("Downed marker is hidden when offscreen"), HUD->AllyMarkers.IsEmpty());
+
+	Ally->SetActorLocation(FVector(650, 0, 100));
+	Refresh();
+	TestTrue(TEXT("Distant downed ally remains on the map only"), HUD->AllyMarkers.IsEmpty() && MapPosition()
+		&& MapPosition()->LifeState == EPDLifeState::Downed && MapPosition()->Location.Equals(Ally->GetActorLocation()));
+	Ally->SetActorLocation(FVector(150, 0, 100));
+	Health->Revive();
+	Refresh();
+	TestTrue(TEXT("Revival restores the regular marker and clears the world status"), HUD->AllyMarkers.IsEmpty()
+		&& MapPosition() && MapPosition()->LifeState == EPDLifeState::Alive);
+
+	TestTrue(TEXT("Ally dies"), Health->Kill(Viewer, Viewer));
+	TestTrue(TEXT("Death can resolve to failure"), Raid->FailParticipant(AllyState));
+	Mode->EnterSpectating(AllyState, false);
+	TestNull(TEXT("The spectator no longer possesses the body"), AllyController->GetPawn());
+	Refresh();
+	TestTrue(TEXT("Corpse is marked in the world after unpossession"), HasWorldMarker(EPDLifeState::Dead));
+	TestTrue(TEXT("Map marks the corpse's access location after unpossession"), MapPosition() && MapPosition()->LifeState == EPDLifeState::Dead
+		&& MapPosition()->Corpse == Ally && MapPosition()->Location.Equals(Ally->GetCorpseLootComponent()->GetAccessLocation()));
+	Raid->MarkParticipantLeaving(AllyState);
+	Refresh();
+	TestTrue(TEXT("Departing ally's markers are removed"), HUD->AllyMarkers.IsEmpty() && !MapPosition());
+	return true;
 }
 #endif
