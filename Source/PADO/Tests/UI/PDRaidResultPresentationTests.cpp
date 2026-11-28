@@ -7,15 +7,19 @@
 #include "UI/PDUISettings.h"
 #include "UI/Common/PDButtonBase.h"
 #include "Components/CanvasPanel.h"
+#include "Core/Raid/PDRaidGameState.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
+#include "GameFramework/PlayerState.h"
 #include "ICommonInputModule.h"
 #include "CommonInputSettings.h"
 #include "CommonTextBlock.h"
 #include "Components/UniformGridPanel.h"
 #include "Components/Border.h"
 #include "Animation/WidgetAnimation.h"
+#include "UI/Common/PDUIAuthoredLayout.h"
+#include "UObject/UnrealType.h"
 
 namespace PDInventoryControlsTests { bool Capture(const TSharedRef<SWidget>& Slate,const TCHAR* Name,FVector2D Size); }
 struct FResultMotionAccess : UPDRaidResultWidget { using UUserWidget::TickActionsAndAnimation; };
@@ -48,6 +52,17 @@ bool FPDRaidEndWidgetTest::RunTest(const FString&)
 	auto* Debrief = Instantiate(Settings->RaidDebriefClass);
 	if (!TestNotNull(TEXT("Authored outcome"), Outcome) || !TestNotNull(TEXT("Authored spectator"), Spectator)
 		|| !TestNotNull(TEXT("Authored debrief"), Debrief)) return false;
+	const auto SeekEntrance = [this](UPDRaidEndWidget* Widget, float Time)
+	{
+		const auto* Property = FindFProperty<FObjectPropertyBase>(Widget->GetClass(), TEXT("ScreenEnter"));
+		auto* Animation = Property ? Cast<UWidgetAnimation>(Property->GetObjectPropertyValue_InContainer(Widget)) : nullptr;
+		if (!TestNotNull(TEXT("Saved entrance timeline"), Animation)) return false;
+		Widget->FlushAnimations();
+		Widget->SetAnimationCurrentTime(Animation, Time);
+		(Widget->* &FResultMotionAccess::TickActionsAndAnimation)(0.f);
+		Widget->FlushAnimations();
+		return true;
+	};
 
 	FPDRaidResultPresentation Result;
 	Result.RaidId = FGuid::NewGuid();
@@ -68,6 +83,7 @@ bool FPDRaidEndWidgetTest::RunTest(const FString&)
 	if (Outcome->StatsText) TestTrue(TEXT("Outcome displays survival time at death"), Outcome->StatsText->GetText().ToString().Contains(TEXT("07:42")));
 	TestNull(TEXT("Outcome has no debrief grid"), Outcome->ReturnedGrid.Get());
 	TestNull(TEXT("Outcome has no old transition"), Outcome->GetWidgetFromName(TEXT("OutcomeTransition")));
+	SeekEntrance(Outcome, .43f);
 	PDInventoryControlsTests::Capture(OutcomeSlate, TEXT("RaidEnd-Outcome.png"), FVector2D(1920, 1080));
 	Outcome->DeactivateWidget();
 
@@ -84,6 +100,7 @@ bool FPDRaidEndWidgetTest::RunTest(const FString&)
 		TestEqual(TEXT("No target does not clear the waiting view"), Spectator->SpectatorStatus->GetText().ToString(),
 			FString(TEXT("마지막 대원의 결과 확인 대기")));
 	}
+	SeekEntrance(Spectator, .28f);
 	PDInventoryControlsTests::Capture(SpectatorSlate, TEXT("RaidEnd-Spectator.png"), FVector2D(1920, 1080));
 	Spectator->DeactivateWidget();
 
@@ -96,8 +113,60 @@ bool FPDRaidEndWidgetTest::RunTest(const FString&)
 	if (TestNotNull(TEXT("Debrief binds its item grid"), Debrief->ReturnedGrid.Get()))
 	{
 		TestEqual(TEXT("Debrief preserves the returned item list"), Debrief->ReturnedGrid->GetChildrenCount(), 1);
+		if (auto* Cell = Debrief->ReturnedGrid->GetChildAt(0))
+		{
+			const auto* Tile = PDUIAuthored::FindDescendant(*Cell, TEXT("Item_Returned"));
+			TestEqual(TEXT("Debrief uses the shared inventory item widget"), Tile ? Tile->GetClass()->GetFName() : NAME_None,
+				FName(TEXT("WBP_InventoryItem_C")));
+		}
 	}
+	TestNull(TEXT("Debrief has no item name label"), Debrief->GetWidgetFromName(TEXT("Text_ReturnedName")));
 	TestNull(TEXT("Debrief uses a standalone designer layout"), Debrief->GetWidgetFromName(TEXT("LoadingSurface")));
+	auto* Shade = Debrief->GetWidgetFromName(TEXT("BackdropFade"));
+	auto* Heading = Debrief->GetWidgetFromName(TEXT("DebriefHeading"));
+	auto* Records = Debrief->GetWidgetFromName(TEXT("PersonalRecords"));
+	if (TestNotNull(TEXT("Authored backdrop fade"), Shade) && Heading && Records && SeekEntrance(Debrief, .04f))
+	{
+		const float EarlyShade = Shade->GetRenderOpacity();
+		TestTrue(FString::Printf(TEXT("The raid scene remains visible at the start, opacity %.2f"), EarlyShade), EarlyShade < .25f);
+		TestTrue(TEXT("The heading starts after the scene begins to darken"), Heading->GetRenderOpacity() < .05f);
+		SeekEntrance(Debrief, .24f);
+		const float MidShade = Shade->GetRenderOpacity();
+		TestTrue(FString::Printf(TEXT("The scene darkens progressively, opacity %.2f"), MidShade), MidShade > EarlyShade + .2f);
+		const float HeadingOpacity = Heading->GetRenderOpacity();
+		const float RecordsOpacity = Records->GetRenderOpacity();
+		TestTrue(FString::Printf(TEXT("The heading arrives before the stats, opacity %.2f versus %.2f"), HeadingOpacity, RecordsOpacity),
+			HeadingOpacity > RecordsOpacity + .2f);
+		SeekEntrance(Debrief, .57f);
+		TestTrue(TEXT("The panel, heading and stats finish the reveal"),
+			Shade->GetRenderOpacity() > .99f && Heading->GetRenderOpacity() > .99f && Records->GetRenderOpacity() > .99f);
+	}
+
+	const auto* ButtonText = FindFProperty<FTextProperty>(UPDButtonBase::StaticClass(), TEXT("ButtonText"));
+	if (ButtonText && Debrief->ActionButton)
+	{
+		const auto GetActionLabel = [&] { return ButtonText->GetPropertyValue_InContainer(Debrief->ActionButton).ToString(); };
+		TestEqual(TEXT("Solo debrief names the destination"), GetActionLabel(), FString(TEXT("정거장으로 복귀")));
+		UWorld* World = Instance->GetWorld();
+		auto* RaidState = World->SpawnActor<APDRaidGameState>();
+		World->SetGameState(RaidState);
+		const auto* ParticipantsProperty = FindFProperty<FArrayProperty>(APDRaidGameState::StaticClass(), TEXT("RaidParticipants"));
+		auto& Participants = *ParticipantsProperty->ContainerPtrToValuePtr<TArray<FPDRaidParticipant>>(RaidState);
+		for (int32 Index = 0; Index < 2; ++Index)
+		{
+			auto& Participant = Participants.AddDefaulted_GetRef();
+			Participant.PlayerState = World->SpawnActor<APlayerState>();
+			Participant.State = EPDRaidParticipantState::Extracted;
+		}
+		Debrief->RefreshParty();
+		TestEqual(TEXT("Party debrief confirms readiness"), GetActionLabel(), FString(TEXT("복귀 준비 완료")));
+		Debrief->bConfirmed = true;
+		Debrief->RefreshParty();
+		TestEqual(TEXT("A ready party member sees the waiting state"), GetActionLabel(), FString(TEXT("파티원 대기 중")));
+		TestFalse(TEXT("Party confirmation remains disabled after it is sent"), Debrief->ActionButton->GetIsEnabled());
+		Debrief->bConfirmed = false;
+		Debrief->RefreshParty();
+	}
 	PDInventoryControlsTests::Capture(DebriefSlate, TEXT("RaidEnd-Debrief.png"), FVector2D(1920, 1080));
 	Debrief->DeactivateWidget();
 	return true;

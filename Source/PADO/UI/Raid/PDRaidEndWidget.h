@@ -43,6 +43,7 @@ private:
 	UFUNCTION()
 	void HandleResultChanged(const FPDRaidResultPresentation& Result);
 	void HandleAction();
+	void RefreshDebriefAction();
 	void RefreshSpectator();
 	const APlayerState* GetViewedPlayer() const;
 	void RefreshResult(const FPDRaidResultPresentation& Result);

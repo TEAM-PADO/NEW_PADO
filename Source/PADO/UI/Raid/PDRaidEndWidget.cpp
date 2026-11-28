@@ -1,5 +1,6 @@
 #include "UI/Raid/PDRaidEndWidget.h"
 
+#include "Algo/Count.h"
 #include "CommonTextBlock.h"
 #include "Components/UniformGridPanel.h"
 #include "Core/GameFlow/PDGameFlowSettings.h"
@@ -35,9 +36,10 @@ void UPDRaidEndWidget::NativeOnActivated()
 	if (ActionButton)
 	{
 		ActionButton->OnClicked().AddUObject(this, &ThisClass::HandleAction);
-		ActionButton->SetIsEnabled(true);
-		ActionButton->SetButtonText(Screen == EPDRaidEndScreen::Outcome
-			? LOCTEXT("Spectate", "파티원 관전") : LOCTEXT("Complete", "완료"));
+		if (Screen == EPDRaidEndScreen::Outcome)
+		{
+			ActionButton->SetButtonText(LOCTEXT("Spectate", "파티원 관전"));
+		}
 	}
 	if (OutcomeText)
 	{
@@ -107,6 +109,7 @@ void UPDRaidEndWidget::RefreshResult(const FPDRaidResultPresentation& Result)
 
 void UPDRaidEndWidget::RefreshParty()
 {
+	if (Screen == EPDRaidEndScreen::Debrief) RefreshDebriefAction();
 	const APDRaidGameState* State = GetWorld() ? GetWorld()->GetGameState<APDRaidGameState>() : nullptr;
 	if (!State) return;
 	const TArray<FPDRaidParticipant>& Participants = State->GetRaidParticipants();
@@ -196,6 +199,20 @@ UWidget* UPDRaidEndWidget::NativeGetDesiredFocusTarget() const
 	return ActionButton;
 }
 
+void UPDRaidEndWidget::RefreshDebriefAction()
+{
+	if (!ActionButton) return;
+	const APDRaidGameState* State = GetWorld() ? GetWorld()->GetGameState<APDRaidGameState>() : nullptr;
+	const bool bHasParty = State && Algo::CountIf(State->GetRaidParticipants(), [](const FPDRaidParticipant& Entry)
+	{
+		return IsValid(Entry.PlayerState) && !Entry.bLeaving;
+	}) > 1;
+	ActionButton->SetIsEnabled(!bConfirmed);
+	const FText Solo = bConfirmed ? LOCTEXT("Returning", "정거장으로 복귀 중") : LOCTEXT("ReturnToStation", "정거장으로 복귀");
+	const FText Party = bConfirmed ? LOCTEXT("WaitingForParty", "파티원 대기 중") : LOCTEXT("ReadyToReturn", "복귀 준비 완료");
+	ActionButton->SetButtonText(bHasParty ? Party : Solo);
+}
+
 void UPDRaidEndWidget::HandleAction()
 {
 	UPDUISubsystem* UI = GetOwningLocalPlayer() ? GetOwningLocalPlayer()->GetSubsystem<UPDUISubsystem>() : nullptr;
@@ -207,8 +224,7 @@ void UPDRaidEndWidget::HandleAction()
 	else if (Screen == EPDRaidEndScreen::Debrief)
 	{
 		bConfirmed = true;
-		ActionButton->SetIsEnabled(false);
-		ActionButton->SetButtonText(LOCTEXT("Waiting", "파티원 확인 대기 중"));
+		RefreshDebriefAction();
 		UI->AcknowledgeRaidResult();
 	}
 }

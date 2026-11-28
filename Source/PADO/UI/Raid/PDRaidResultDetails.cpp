@@ -90,7 +90,7 @@ void PDRaidResultItems::Populate(UUserWidget& Owner, UUniformGridPanel& Grid, US
 		if (!Cell) continue;
 		auto* Tile = Cast<UPDInventoryItemWidget>(PDUIAuthored::FindDescendant(*Cell, TEXT("Item_Returned")));
 		auto* Name = Cast<UCommonTextBlock>(PDUIAuthored::FindDescendant(*Cell, TEXT("Text_ReturnedName")));
-		if (!Tile || !Name) continue;
+		if (!Tile) continue;
 		FPDItemInstance Item;
 		Item.ItemId = Entry.ItemId;
 		Item.InstanceId = Entry.InstanceId;
@@ -101,9 +101,12 @@ void PDRaidResultItems::Populate(UUserWidget& Owner, UUniformGridPanel& Grid, US
 		Grid.AddChildToUniformGrid(Cell, Index / Columns, Index % Columns);
 		Tile->Setup(nullptr, Item, INDEX_NONE, Prototype->GetWidthOverride(), false);
 		Tile->MakeHitTestInvisibleRecursive();
-		const FText DisplayName = PDInventoryUI::GetDisplayName(PDInventoryUI::FindDefinition(&Owner, Item), Item);
-		Name->SetText(DisplayName);
-		Name->SetToolTipText(DisplayName);
+		if (Name)
+		{
+			const FText DisplayName = PDInventoryUI::GetDisplayName(PDInventoryUI::FindDefinition(&Owner, Item), Item);
+			Name->SetText(DisplayName);
+			Name->SetToolTipText(DisplayName);
+		}
 		++Index;
 	}
 }
