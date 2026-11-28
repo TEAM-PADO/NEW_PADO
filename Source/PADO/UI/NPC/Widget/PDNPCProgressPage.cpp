@@ -199,9 +199,19 @@ void UPDNPCQuestPage::Refresh()
 		for (FName Id : NPCData->Quests)
 		{
 			const auto* Row = Table->FindRow<FPDServiceQuestData>(Id, TEXT("Next locked quest"), false);
-			if (!Row || State.CompletedQuests.Contains(Id) || Service->HasQuestPrerequisite(*Row)) continue;
-			LockedQuestNotice = FText::Format(NSLOCTEXT("PADO.NPC", "NextQuestLocked", "다음 의뢰 잠김 · {0}"), Text(Row->TitleKey));
-			break;
+			if (!Row || State.CompletedQuests.Contains(Id)) continue;
+			if (Service->HasQuestPrerequisite(*Row))
+			{
+				if (bShowCompletedQuests && (!Row->bAutoAccept || !Row->Objectives.IsEmpty()))
+				{
+					LockedQuestNotice = FText::GetEmpty();
+					break;
+				}
+				continue;
+			}
+			if (LockedQuestNotice.IsEmpty())
+				LockedQuestNotice = FText::Format(NSLOCTEXT("PADO.NPC", "NextQuestLocked", "다음 의뢰 잠김 · {0}"), Text(Row->TitleKey));
+			if (!bShowCompletedQuests) break;
 		}
 	}
 
@@ -326,37 +336,7 @@ void UPDNPCQuestPage::Refresh()
 	if (bStationQuestView && bCompleted)
 	{
 		Label(TEXT("QuestNotice"), LockedQuestNotice);
-		auto NextIds=NPCData->Quests;
-		NextIds.RemoveAll([&](FName Id){const auto* Row=Table->FindRow<FPDServiceQuestData>(Id,TEXT("Next quest"),false);return !Row || State.CompletedQuests.Contains(Id) || !Service->HasQuestPrerequisite(*Row) || (Row->bAutoAccept && Row->Objectives.IsEmpty());});
-		const auto IsNewFollowUp = [&](FName Id)
-		{
-			if (State.AcceptedQuests.Contains(Id)) return false;
-			const auto* Row = Table->FindRow<FPDServiceQuestData>(Id, TEXT("Quest follow-up"), false);
-			return Row && Row->Prerequisites.ContainsByPredicate([&](const FPDServiceQuestPrerequisite& Group)
-			{
-				return Group.AllOf.ContainsByPredicate([&](const FPDServiceQuestRequirement& Requirement)
-				{
-					return Requirement.QuestId == SelectedServiceQuest;
-				}) && !Group.AllOf.ContainsByPredicate([&](const FPDServiceQuestRequirement& Requirement)
-				{
-					return !Service->IsQuestRequirementMet(Requirement);
-				});
-			});
-		};
-		NextIds.StableSort([&](FName A, FName B)
-		{
-			const bool bAFollowUp = IsNewFollowUp(A);
-			const bool bBFollowUp = IsNewFollowUp(B);
-			return bAFollowUp != bBFollowUp ? bAFollowUp : Rank(A) < Rank(B);
-		});
-		if(bFiltered && !NextIds.IsEmpty()) Label(TEXT("QuestNotice"),FText::GetEmpty());
-		if (!NextIds.IsEmpty())
-		{
-			Action->SetVisibility(ESlateVisibility::Visible);
-			Action->SetButtonText(NSLOCTEXT("PADO.NPC", "ViewNextQuest", "다음 의뢰 보기"));
-			Action->SetIsEnabled(!bBusy);
-			BindRowAction(*Action, [this, Next = NextIds[0]] { if (!Screen().IsBusy()) SelectQuest(Next); });
-		}
+		Action->SetIsEnabled(false);
 	}
 	else if ((!Quest->bAutoAccept || !Quest->Objectives.IsEmpty()) && !bCompleted)
 	{
@@ -364,7 +344,7 @@ void UPDNPCQuestPage::Refresh()
 		if (bBusy) Label(TEXT("QuestNotice"), UPDServiceViewModel::Text(TEXT("Status.Pending")));
 		if (!bAccepted && Screen().IsServiceLocked()) Label(TEXT("QuestNotice"), UPDServiceViewModel::Text(TEXT("Reject.ReadyLocked")));
 		Action->SetVisibility(ESlateVisibility::Visible);
-		Action->SetButtonText(Text(bAccepted ? TEXT("Quest.Submit") : TEXT("Quest.Accept")));
+		Action->SetButtonText(Text(!bAccepted ? TEXT("Quest.Accept") : Evaluation.bGoalsMet ? TEXT("Quest.Submit") : TEXT("Quest.Accepted")));
 		Action->SetIsEnabled(bAccepted ? bReadyToSubmit : bCanAccept);
 		Action->SetToolTipText(bAccepted?PDQuestPresentation::SubmissionReason(Evaluation):FText::GetEmpty());
 		BindRowAction(*Action, [this] {

@@ -6,6 +6,7 @@
 #include "Engine/GameInstance.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/LocalPlayer.h"
+#include "Engine/Texture2D.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerState.h"
 #include "Components/SceneComponent.h"
@@ -270,11 +271,11 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		const FPDServiceQuestData* Row = Quests->FindRow<FPDServiceQuestData>(Id, TEXT("UI test"), false);
 		return Row ? UPDServiceViewModel::Text(*Row->TitleKey.ToString()) : FText::GetEmpty();
 	};
-	const auto SelectQuest = [&](const TCHAR* Id)
+	const auto SelectQuest = [&](const TCHAR* Id, UUserWidget* QuestScreen = nullptr)
 	{
 		const FText Title = QuestTitle(Id);
 		TArray<UWidget*> All;
-		GatherNPCWidgets(Screen, All);
+		GatherNPCWidgets(QuestScreen ? QuestScreen : Screen, All);
 		for (UWidget* Widget : All)
 		{
 			UPDButtonBase* Button = Cast<UPDButtonBase>(Widget);
@@ -301,7 +302,12 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	const auto Evaluation=Service->EvaluateQuest(TEXT("Quest_FirstAmmo"));
 	TestTrue(TEXT("Actual NPC notice uses the common submission reason"),HasText(PDQuestPresentation::SubmissionReason(Evaluation)));
 	if(const auto* Submit=Cast<UPDButtonBase>(FindNPCWidget(Screen,TEXT("QuestAction"))))
+	{
 		TestEqual(TEXT("NPC action availability matches the common evaluation"),Submit->GetIsEnabled(),Evaluation.bCanSubmit);
+		TestTrue(TEXT("An accepted quest with unmet goals is labeled In Progress"),
+			Evaluation.bAccepted && !Evaluation.bGoalsMet && !Submit->GetIsEnabled()
+			&& ButtonText->GetPropertyValue_InContainer(Submit).ToString() == TEXT("진행 중"));
+	}
 	TestTrue(TEXT("The station retains its quest list when one quest is active"), ActiveListHost && ActiveListHost->IsVisible());
 	const auto* QuestMaterialSlots = Cast<UPanelWidget>(FindNPCWidget(Screen, TEXT("QuestMaterialSlots")));
 	TestTrue(TEXT("Accepted quest renders actual material slots"), QuestMaterialSlots && QuestMaterialSlots->GetChildrenCount() > 0);
@@ -992,7 +998,6 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		TestTrue(TEXT("Shotgun quest is ready to submit"), Title->GetText().EqualTo(QuestTitle(TEXT("Quest_Shotgun"))) && QuestAction->GetIsEnabled());
 		TestEqual(TEXT("Submitting a quest is labeled as completion"), ButtonText->GetPropertyValue_InContainer(QuestAction).ToString(), FString(TEXT("의뢰 완료")));
 		const auto ReadyStyle = FPDUIChromeBindings::ResolveButton(*QuestAction, EPDUIChromeButton::StationPrimary);
-		const auto DefaultStyle = FPDUIChromeBindings::ResolveButton(*QuestAction, EPDUIChromeButton::StationPurchase);
 		TestTrue(TEXT("A quest ready to report uses the station primary action style"), ReadyStyle && QuestAction->GetStyleCDO() == ReadyStyle.GetDefaultObject());
 		const auto* Portrait = Cast<UPDButtonBase>(PDNPCDesigner::FindWidget(Authored, TEXT("StationBlacksmithShortcut")));
 		const auto* PortraitBadge = Portrait ? Portrait->GetWidgetFromName(TEXT("FX_QuestNotification")) : nullptr;
@@ -1005,13 +1010,11 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		const auto* HistoryAfterSubmit = Cast<UPDButtonBase>(FindNPCWidget(Authored,TEXT("QuestFilterCompleted")));
 		TestTrue(TEXT("Reporting keeps the Current tab selected"), CurrentAfterSubmit && CurrentAfterSubmit->GetSelected()
 			&& HistoryAfterSubmit && !HistoryAfterSubmit->GetSelected());
-		TestTrue(TEXT("After completion a sole available successor gets a visible button"),
-			QuestAction->IsVisible() && QuestAction->GetIsEnabled() &&
-			ButtonText->GetPropertyValue_InContainer(QuestAction).EqualTo(NSLOCTEXT("PADO.NPC", "ViewNextQuest", "다음 의뢰 보기")));
-		TestTrue(TEXT("The next quest action restores the authored style"), DefaultStyle && QuestAction->GetStyleCDO() == DefaultStyle.GetDefaultObject());
-		CaptureAuthored(TEXT("StationFeedback-Quest-Next.png"));
-		QuestAction->OnClicked().Broadcast();
-		TestTrue(TEXT("Next quest opens without implicitly accepting"),
+		TestTrue(TEXT("After completion the report remains open with its action collapsed"),
+			Title->GetText().EqualTo(QuestTitle(TEXT("Quest_Shotgun"))) && !QuestAction->IsVisible());
+		CaptureAuthored(TEXT("StationFeedback-Quest-Completed.png"));
+		TestTrue(TEXT("A newly unlocked quest can be selected from Current"), SelectQuest(TEXT("Quest_Rifle"), Authored));
+		TestTrue(TEXT("Selecting a listed quest opens it without implicitly accepting"),
 			Title->GetText().EqualTo(QuestTitle(TEXT("Quest_Rifle"))) && !Runtime->AcceptedQuests.Contains(RifleId) &&
 			ButtonText->GetPropertyValue_InContainer(QuestAction).EqualTo(UPDServiceViewModel::Text(TEXT("Quest.Accept"))));
 		const auto AcceptStyle = FPDUIChromeBindings::ResolveButton(*QuestAction, EPDUIChromeButton::QuestAccept);
@@ -1082,6 +1085,7 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		TestEqual(TEXT("Completed view contains this NPC's saved history"),QuestList->GetChildrenCount(),CompletedForNPC);
 		TestEqual(TEXT("Completed history has no available section rows"), AvailableList->GetChildrenCount(), 0);
 		TestTrue(TEXT("Completed detail reads existing saved quest"),Title->GetText().EqualTo(QuestTitle(TEXT("Quest_FirstAmmo"))));
+		TestFalse(TEXT("Completed history has no next-quest action"), QuestAction->IsVisible());
 		CaptureAuthored(TEXT("Quest-Filter-Completed.png"));
 		NativeClick(CurrentFilter);
 		NativeClick(CurrentFilter);
@@ -1129,7 +1133,8 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 			TestTrue(TEXT("The last offer can be accepted immediately"), Runtime->AcceptedQuests.Contains(RifleId));
 			TestTrue(TEXT("After accepting the last offer its objectives stay open"),
 				CurrentFilter->GetSelected() && Title->GetText().EqualTo(QuestTitle(TEXT("Quest_Rifle")))
-				&& ButtonText->GetPropertyValue_InContainer(QuestAction).EqualTo(UPDServiceViewModel::Text(TEXT("Quest.Submit"))));
+				&& ButtonText->GetPropertyValue_InContainer(QuestAction).EqualTo(UPDServiceViewModel::Text(
+					Service->EvaluateQuest(RifleId).bGoalsMet ? TEXT("Quest.Submit") : TEXT("Quest.Accepted"))));
 			TestEqual(TEXT("The available group is empty after both offers are accepted"), AvailableList->GetChildrenCount(), 0);
 			*Runtime = Previous;
 			Authored->ShowQuestTab();
@@ -1180,10 +1185,12 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 			TestTrue(TEXT("Elio can receive a completed field survey"),
 				Title->GetText().EqualTo(QuestTitle(TEXT("Quest_ParkSurvey"))) && QuestAction->GetIsEnabled());
 			QuestAction->OnClicked().Broadcast();
-			TestTrue(TEXT("Park reporting opens a follow-up button"), Runtime->CompletedQuests.Contains(SurveyId) && QuestAction->GetIsEnabled());
-			QuestAction->OnClicked().Broadcast();
+			TestTrue(TEXT("Park reporting leaves the completed detail open without an action"),
+				Runtime->CompletedQuests.Contains(SurveyId) && !QuestAction->IsVisible());
+			TestTrue(TEXT("Hunter becomes available in Current after reporting the field survey"),
+				SelectQuest(TEXT("Quest_Boss_CityHall"), Authored));
 			const auto* OfferDialogue = Cast<UCommonTextBlock>(FindNPCWidget(Authored, TEXT("QuestDialogue")));
-			TestTrue(TEXT("Hunter is the suggested follow-up in the same conversation and is still unaccepted"),
+			TestTrue(TEXT("Hunter's newly available detail stays unaccepted until explicitly accepted"),
 				Title->GetText().EqualTo(QuestTitle(TEXT("Quest_Boss_CityHall"))) && !Runtime->AcceptedQuests.Contains(HunterId));
 			TestTrue(TEXT("Elio's offer line is available before accepting Hunter"),
 				OfferDialogue && OfferDialogue->GetText().EqualTo(UPDServiceViewModel::Text(TEXT("Quest.Quest_Boss_CityHall.Accept"))));
