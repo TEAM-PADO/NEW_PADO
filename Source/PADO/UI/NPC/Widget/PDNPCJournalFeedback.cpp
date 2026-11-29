@@ -21,7 +21,7 @@ void UPDNPCTradeWidget::ShutdownJournalFeedback()
 void UPDNPCTradeWidget::HandleJournalFeedback(const FPDQuestFeedback& Feedback)
 {
 	if(Feedback.Kind!=EPDQuestFeedbackKind::Completed || !IsActivated() || IsDialogShown() || GetActiveTab()!=EPDServiceTab::Quest)return;
-	if(ServiceQuestPage) ServiceQuestPage->ShowCompletedQuest(Feedback.Entry.Id);
+	if(ServiceQuestPage) ServiceQuestPage->Refresh();
 }
 void UPDNPCTradeWidget::AcknowledgeQuestCompletion() {if(ServiceQuestPage)ServiceQuestPage->AcknowledgeCompletion();}
 void UPDNPCQuestPage::CaptureMenuBookmark(FPDNPCMenuBookmark& Bookmark) const {Bookmark.OfferId=SelectedServiceQuest;}

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Inventory/Struct/PDInventoryServiceTransaction.h"
 #include "Item/Catalog/PDItemCatalog.h"
 #include "Item/Definition/PDItemDefinition.h"
 #include "NPC/Service/Struct/PDServiceItemData.h"
@@ -17,6 +18,7 @@ struct FPDServicePurchaseUnit
 		const int32 Bundle = Catalog.FindBundleSize(Row.ItemId);
 		const int64 BundlePrice = int64(Row.BuyPrice) * Bundle;
 		if (!Definition || Bundle < 1 || BundlePrice <= 0 || BundlePrice > MAX_int32) return {};
-		return {Bundle, int32(BundlePrice), int32(FMath::Min<int64>(MAX_int32, int64(Definition->MaxStackSize) * 256 / Bundle))};
+		return {Bundle, int32(BundlePrice), int32(FMath::Min<int64>(MAX_int32,
+			int64(Definition->MaxStackSize) * FPDInventoryServiceTransaction::MaxGrantStacks / Bundle))};
 	}
 };

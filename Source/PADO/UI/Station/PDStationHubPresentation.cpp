@@ -493,7 +493,7 @@ void UPDStationHUDWidget::RefreshQuestNotifications()
 			for (TActorIterator<APDServiceNPC> It(GetWorld()); It; ++It)
 				if (It->ActorHasTag(TEXT("PD.Station.MenuService")) && It->GetDataHandle().RowName == Ids[Index])
 				{
-					Marker = PDServiceNPCUI::GetQuestMarker(**It, *Service, QuestInventory.Get());
+					Marker = PDServiceNPCUI::GetQuestMarker(It->GetData(), *Service);
 					break;
 				}
 		if (auto* Button = PDUIAuthored::Find<UPDButtonBase>(*this, Buttons[Index])) Button->SetQuestNotification(Marker);

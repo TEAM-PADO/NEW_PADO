@@ -11,6 +11,8 @@
 #include "Internationalization/Internationalization.h"
 #include "Internationalization/TextLocalizationManager.h"
 #include "Kismet/GameplayStatics.h"
+#include "Misc/App.h"
+#include "Settings/PDDisplayResolution.h"
 
 namespace PDGameUserSettings
 {
@@ -126,6 +128,21 @@ void UPDGameUserSettings::ValidateSettings()
 {
 	Super::ValidateSettings();
 	SetAntiAliasingMethod(AntiAliasingMethod);
+	if (!FApp::CanEverRender()) return;
+
+	const FIntPoint Desktop = GetDesktopResolution();
+	const EWindowMode::Type Mode = GetFullscreenMode();
+	const EWindowMode::Type ConfirmedMode = GetLastConfirmedFullscreenMode();
+	// Exclusive fullscreen needs a mode the display driver can apply.
+	TArray<FIntPoint> FullscreenOptions;
+	if (Mode == EWindowMode::Fullscreen || ConfirmedMode == EWindowMode::Fullscreen)
+	{
+		FullscreenOptions = PDDisplayResolution::GetOptions(EWindowMode::Fullscreen, Desktop, GetClosestMonitorIndex());
+	}
+	SetScreenResolution(PDDisplayResolution::Resolve(Mode, GetScreenResolution(), Desktop, FullscreenOptions));
+	const FIntPoint Confirmed = PDDisplayResolution::Resolve(ConfirmedMode, GetLastConfirmedScreenResolution(), Desktop, FullscreenOptions);
+	LastUserConfirmedResolutionSizeX = Confirmed.X;
+	LastUserConfirmedResolutionSizeY = Confirmed.Y;
 }
 void UPDGameUserSettings::ApplyAntiAliasing() const
 {

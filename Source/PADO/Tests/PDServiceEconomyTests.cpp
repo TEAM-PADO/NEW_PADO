@@ -3,6 +3,7 @@
 #include "NativeGameplayTags.h"
 #include "NPC/Service/PDServiceComponent.h"
 #include "NPC/Service/PDServicePurchaseRules.h"
+#include "NPC/Service/PDServiceCraftRules.h"
 #include "Item/Trait/PDItemAmmoTrait.h"
 #include "Item/Trait/PDItemMagazineTrait.h"
 #include "NPC/PDServiceNPC.h"
@@ -164,6 +165,15 @@ bool FPDServiceEconomyTest::RunTest(const FString&)
 	Request.Quantity = MAX_int32;
 	TestTrue(TEXT("Overflowing material requirement is rejected"), Send().Code == EPDServiceResultCode::InvalidRequest);
 	Request.Quantity = 1;
+	FPDServiceItemData DuplicateRecipe = ProductRow;
+	DuplicateRecipe.Materials.Add(ProductRow.Materials[0]);
+	Items->AddRow(TEXT("Product"), DuplicateRecipe);
+	const auto Preview = FPDServiceCraftRecipe::Evaluate(DuplicateRecipe, *Catalog, *Inventory);
+	TestTrue(TEXT("A duplicate ingredient disallows the recipe even when each row has enough materials"),
+		!Preview.IsValid() && !Preview.IsMissingMaterials() && Preview.MaximumBatches == 0);
+	TestTrue(TEXT("The server rejects that same duplicate recipe"), Send().Code == EPDServiceResultCode::InvalidRequest);
+	TestEqual(TEXT("A malformed recipe never consumes material"), Inventory->CountIncludingStash(Material), 8);
+	Items->AddRow(TEXT("Product"), ProductRow);
 	// Consume the eight remaining materials before testing a separate core recipe.
 	FPDInventoryServiceTransaction ClearMaterials;
 	ClearMaterials.ExpectedRevision = Inventory->GetRevision();

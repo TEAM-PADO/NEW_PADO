@@ -1,6 +1,8 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "Misc/AutomationTest.h"
+#include "Algo/IsSorted.h"
+#include "Settings/PDDisplayResolution.h"
 #include "Settings/PDGameUserSettings.h"
 #include "Settings/Struct/PDKeyBindingEntry.h"
 #include "UI/Settings/PDSettingsDesignerPreview.h"
@@ -187,7 +189,52 @@ bool FPDSettingsViewModelBorderlessTest::RunTest(const FString& Parameters)
 	WindowMode->SelectOption(1);
 	TestFalse(TEXT("Borderless mode locks the resolution."), Resolution->IsEditable());
 	TestFalse(TEXT("A locked resolution explains why."), Resolution->GetDisabledReason().IsEmpty());
-	TestEqual(TEXT("Borderless mode uses the desktop resolution."), ViewModel->GetPendingValues().Resolution, Settings->GetDesktopResolution());
+	const FIntPoint Desktop = Settings->GetDesktopResolution();
+	const FIntPoint Fitted = PDDisplayResolution::FitViewport(Desktop);
+	TestEqual(TEXT("Borderless reports the 16:9 area inside the desktop."), ViewModel->GetPendingValues().Resolution,
+		Fitted == FIntPoint::ZeroValue ? FIntPoint(1280, 720) : Fitted);
+	TestEqual(TEXT("Borderless has one resolution choice."), Resolution->GetOptions().Num(), 1);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDSettingsFixedAspectTest, "PADO.UI.Settings.ViewModel.FixedAspect",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDSettingsFixedAspectTest::RunTest(const FString& Parameters)
+{
+	using namespace PDDisplayResolution;
+	const FIntPoint Ultrawide(3440, 1440);
+	TestEqual(TEXT("Ultrawide desktop fits with side bars."), FitViewport(Ultrawide), FIntPoint(2560, 1440));
+	TestEqual(TEXT("16:10 desktop fits with top and bottom bars."), FitViewport(FIntPoint(1920, 1200)), FIntPoint(1920, 1080));
+	TestEqual(TEXT("Native 16:9 fills the desktop."), FitViewport(FIntPoint(1920, 1080)), FIntPoint(1920, 1080));
+	TestEqual(TEXT("1366x768 is a supported rounded mode and fills the desktop."), FitViewport(FIntPoint(1366, 768)), FIntPoint(1366, 768));
+	TestFalse(TEXT("Ultrawide is excluded from the options."), Is16By9(Ultrawide));
+	TestEqual(TEXT("Old fullscreen setting selects a mode supported by the driver."),
+		Resolve(EWindowMode::Fullscreen, Ultrawide, Ultrawide, {FIntPoint(1920, 1080), FIntPoint(1280, 720)}), FIntPoint(1920, 1080));
+	TestEqual(TEXT("Exclusive fullscreen can increase beyond the current desktop mode."),
+		Resolve(EWindowMode::Fullscreen, FIntPoint(1920, 1080), FIntPoint(1280, 720), {FIntPoint(1920, 1080), FIntPoint(1280, 720)}), FIntPoint(1920, 1080));
+	const FIntPoint Custom(1552, 873);
+	const auto Selection = BuildSelection(EWindowMode::Windowed, Custom, FIntPoint(1920, 1080), INDEX_NONE);
+	TestEqual(TEXT("Windowed selection keeps a valid custom resolution."), Selection.Resolution, Custom);
+	TestTrue(TEXT("The selected resolution occurs exactly once in descending order."), Selection.Options.Contains(Custom)
+		&& Algo::IsSorted(Selection.Options, [](const FIntPoint& A, const FIntPoint& B)
+		{
+			return A.X != B.X ? A.X > B.X : A.Y > B.Y;
+		}) && Selection.Options.FilterByPredicate([Custom](const FIntPoint& Option) { return Option == Custom; }).Num() == 1);
+
+	UPDGameUserSettings* Settings = PDSettingsViewModelTests::MakeSettings();
+	Settings->SetFullscreenMode(EWindowMode::Windowed);
+	Settings->SetScreenResolution(FIntPoint(1280, 800));
+	UPDSettingsViewModel* ViewModel = PDSettingsViewModelTests::MakeViewModel(Settings);
+	auto* Resolution = PDSettingsViewModelTests::FindItem<UPDSettingChoiceViewModel>(ViewModel, PDSettingsText::Key::DisplayResolution);
+	if (!TestNotNull(TEXT("Resolution setting exists."), Resolution)) return false;
+	TestFalse(TEXT("Opening the display menu does not create draft changes."), ViewModel->HasPendingChanges());
+	TestTrue(TEXT("Old windowed resolution is replaced."), Is16By9(ViewModel->GetPendingValues().Resolution));
+	for (int32 Index = 0; Index < Resolution->GetOptions().Num(); ++Index)
+	{
+		Resolution->SelectOption(Index);
+		TestTrue(TEXT("Each selectable window resolution is 16:9."), Is16By9(ViewModel->GetPendingValues().Resolution));
+	}
 	return true;
 }
 

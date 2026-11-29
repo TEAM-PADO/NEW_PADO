@@ -34,8 +34,8 @@ public:
 	static constexpr float ZoomStep = 1.25f;
 	/** Uniform cover scale: the map extends behind both overlays without empty side gutters. */
 	UPROPERTY(EditDefaultsOnly,Category="PADO|Map|Rendering",meta=(ClampMin="1",ClampMax="2")) float FitMargin=1.f;
-	/** Zoom relative to the window-cover scale when opening or selecting My Location. */
-	UPROPERTY(EditDefaultsOnly,Category="PADO|Map|Rendering",meta=(ClampMin="1")) float PlayerFocusZoom=2.f;
+	/** Zoom relative to the window-cover scale when opening the map. */
+	UPROPERTY(EditDefaultsOnly,Category="PADO|Map|Rendering",meta=(ClampMin="1")) float PlayerFocusZoom=1.25f;
 	UPROPERTY(EditDefaultsOnly,Category="PADO|Map|Rendering",meta=(ClampMin="1")) float QuestScrollStep=48.f;
 	/** Edit map markers in this shared asset; edit panels and templates in the widget designer. */
 	UPROPERTY(EditDefaultsOnly,BlueprintReadOnly,Category="PADO|Map|Design") TObjectPtr<UPDMapStyle> MapStyle;

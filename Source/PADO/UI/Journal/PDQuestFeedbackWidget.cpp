@@ -2,7 +2,9 @@
 #include "UI/Journal/PDJournalViewModel.h"
 #include "UI/Common/PDUIAuthoredLayout.h"
 #include "UI/Common/PDUITheme.h"
+#include "UI/Inventory/PDInventoryUIUtils.h"
 #include "UI/PDUISubsystem.h"
+#include "Item/Struct/PDItemInstance.h"
 #include "Engine/LocalPlayer.h"
 #include "CommonTextBlock.h"
 #include "UObject/ConstructorHelpers.h"
@@ -37,14 +39,42 @@ void UPDQuestFeedbackWidget::NativeDestruct()
 	if(ServiceRequests)ServiceRequests->OnPresentationComplete.Remove(ServiceHandle);
 	ServiceHandle.Reset();ServiceRequests=nullptr;
 	ServiceQueue.Reset();ServiceAge=MAX_flt;
+	AcceptedAge=MAX_flt;
 	Super::NativeDestruct();
 }
 void UPDQuestFeedbackWidget::Feedback(const FPDQuestFeedback& Event)
 {
 	const auto Label=[this](const TCHAR* Name,const FText& Value){if(auto* Text=PDUIAuthored::Find<UCommonTextBlock>(*this,Name))Text->SetText(Value);};
-	if (Event.Kind==EPDQuestFeedbackKind::Accepted)
+	if (Event.Kind==EPDQuestFeedbackKind::Accepted || Event.Kind==EPDQuestFeedbackKind::Completed)
 	{
-		Label(TEXT("AcceptedTitle"),Event.Entry.Title);AcceptedAge=0;return;
+		const bool bShowingQuestCompletion=Event.Kind==EPDQuestFeedbackKind::Completed;
+		if (auto* Caption=GetWidgetFromName(TEXT("AcceptedLabel")))
+			Caption->SetVisibility(bShowingQuestCompletion?ESlateVisibility::Collapsed:ESlateVisibility::HitTestInvisible);
+		if (auto* Caption=GetWidgetFromName(TEXT("QuestToastCompletedLabel")))
+			Caption->SetVisibility(bShowingQuestCompletion?ESlateVisibility::HitTestInvisible:ESlateVisibility::Collapsed);
+		Label(TEXT("AcceptedTitle"),Event.Entry.Title);
+		if (auto* Rewards=PDUIAuthored::Find<UCommonTextBlock>(*this,TEXT("QuestToastRewards")))
+		{
+			TArray<FText> Entries;
+			if (bShowingQuestCompletion)
+			{
+				for (const auto& Reward : Event.Entry.Rewards)
+				{
+					FPDItemInstance Item;
+					Item.ItemId=FGameplayTag::RequestGameplayTag(Reward.ItemId,false);
+					Item.Quantity=Reward.Count;
+					const auto* Definition=PDInventoryUI::FindDefinition(this,Item);
+					Entries.Add(FText::Format(NSLOCTEXT("PADO.Journal","ToastItemReward","{0} ×{1}"),
+						PDInventoryUI::GetDisplayName(Definition,Item),FText::AsNumber(Reward.Count)));
+				}
+				if (Event.Entry.RewardMoney>0)
+					Entries.Add(FText::Format(NSLOCTEXT("PADO.Quest","MoneyReward","◇ {0}"),FText::AsNumber(Event.Entry.RewardMoney)));
+			}
+			Rewards->SetText(FText::Join(FText::AsCultureInvariant(TEXT("  ·  ")),Entries));
+			Rewards->SetVisibility(Entries.IsEmpty()?ESlateVisibility::Collapsed:ESlateVisibility::HitTestInvisible);
+		}
+		AcceptedAge=0;
+		return;
 	}
 	if (Event.Kind!=EPDQuestFeedbackKind::Progress) return;
 	const auto& Theme = *UPDUITheme::Get();
@@ -59,7 +89,7 @@ void UPDQuestFeedbackWidget::Feedback(const FPDQuestFeedback& Event)
 	const auto* Goal=Event.Entry.Evaluation.Goals.FindByPredicate([&](const auto& Value){return Value.Id==Event.ObjectiveItem && Value.bMaterial==Event.bMaterialObjective;});
 	Label(TEXT("ProgressCount"),FText::Format(NSLOCTEXT("PADO.Journal","ProgressCount","{0}/{1}"),Goal?Goal->Current:Event.Count,Goal?Goal->Required:Event.Required));
 }
-bool UPDQuestFeedbackWidget::DismissAcceptedNotice()
+bool UPDQuestFeedbackWidget::DismissQuestNotice()
 {
 	auto* Notice=GetWidgetFromName(TEXT("AcceptedToast"));
 	if (!Notice || !Notice->IsVisible()) return false;

@@ -18,6 +18,8 @@ struct PADO_API FPDInventoryServiceRemoval
 /** Server-only plan. Slot removals, pooled materials and grants commit together or not at all. */
 struct PADO_API FPDInventoryServiceTransaction
 {
+	static constexpr int32 MaxGrantStacks = 256;
+
 	int32 ExpectedRevision = INDEX_NONE;
 	TArray<FPDInventoryServiceRemoval> Remove;
 	TMap<FGameplayTag, int32> Consume;
