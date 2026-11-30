@@ -6,17 +6,16 @@
 
 void UPDAIEQSContextTarget::ProvideContext(FEnvQueryInstance& QueryInstance, FEnvQueryContextData& ContextData) const
 {
-	if (const APDRangedEnemyController* Controller = Cast<APDRangedEnemyController>(QueryInstance.Owner))
+	const APDRangedEnemyController* Controller = Cast<APDRangedEnemyController>(QueryInstance.Owner);
+	if (!Controller) return;
+	// 보이는 위협은 액터로, 보이지 않는 위협은 원거리 적이 아는 추정 위치로 준다.
+	if (IsValid(Controller->GetCurrentTarget()))
 	{
-		FVector HitThreat;
-		if (Controller->GetHitCoverQueryThreat(QueryInstance.QueryID, HitThreat))
-		{
-			UEnvQueryItemType_Point::SetContextHelper(ContextData, HitThreat);
-			return;
-		}
-		if (IsValid(Controller->GetCurrentTarget()))
-		{
-			UEnvQueryItemType_Actor::SetContextHelper(ContextData, Controller->GetCurrentTarget());
-		}
+		UEnvQueryItemType_Actor::SetContextHelper(ContextData, Controller->GetCurrentTarget());
+		return;
+	}
+	if (Controller->GetSituation().bHasThreat)
+	{
+		UEnvQueryItemType_Point::SetContextHelper(ContextData, Controller->GetSituation().ThreatLocation);
 	}
 }

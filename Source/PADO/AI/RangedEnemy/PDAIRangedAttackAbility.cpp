@@ -1,9 +1,9 @@
 #include "PDAIRangedAttackAbility.h"
 #include "PDRangedEnemy.h"
 #include "PDRangedEnemyController.h"
+#include "PADO/AI/PDAIAim.h"
 #include "PADO/AI/Components/PDAIWeaponControlComponent.h"
 #include "PADO/AbilitySystem/Definition/PDFireActionDefinition.h"
-#include "PADO/AbilitySystem/Targeting/PDAimLineTraceTargeting.h"
 #include "PADO/Item/Component/PDHeldItemComponent.h"
 #include "PADO/Item/Component/PDWeaponMagazineComponent.h"
 #include "PADO/Item/Definition/PDItemDefinition.h"
@@ -14,9 +14,53 @@
 
 DEFINE_LOG_CATEGORY_STATIC(LogPDAIRangedAttack, Log, All);
 
+namespace
+{
+	float RandomIn(const FVector2D& Range)
+	{
+		return FMath::FRandRange(FMath::Min(Range.X, Range.Y), FMath::Max(Range.X, Range.Y));
+	}
+
+	int32 RandomIn(const FIntPoint& Range)
+	{
+		return FMath::RandRange(FMath::Max(1, FMath::Min(Range.X, Range.Y)), FMath::Max(1, FMath::Max(Range.X, Range.Y)));
+	}
+}
+
 UPDAIRangedAttackAbility::UPDAIRangedAttackAbility()
 {
 	InstancingPolicy = EGameplayAbilityInstancingPolicy::InstancedPerActor;
+	FRichCurve* Reaction = ReactionSecondsByDistance.GetRichCurve();
+	Reaction->AddKey(0.0f, 0.18f);
+	Reaction->AddKey(1500.0f, 0.3f);
+	Reaction->AddKey(3000.0f, 0.45f);
+	Reaction->AddKey(6000.0f, 0.65f);
+	FRichCurve* Floor = AimErrorFloorByDistance.GetRichCurve();
+	Floor->AddKey(0.0f, 0.6f);
+	Floor->AddKey(1500.0f, 0.9f);
+	Floor->AddKey(3000.0f, 1.25f);
+	Floor->AddKey(6000.0f, 1.8f);
+
+	FPDAIFireCadence Close;
+	Close.MaxDistance = 1000.0f;
+	Close.ShotsPerBurst = FIntPoint(4, 9);
+	Close.PauseSeconds = FVector2D(0.15, 0.45);
+	Close.SemiAutoGapSeconds = FVector2D(0.08, 0.2);
+	FPDAIFireCadence Mid;
+	Mid.MaxDistance = 2500.0f;
+	Mid.ShotsPerBurst = FIntPoint(2, 5);
+	Mid.PauseSeconds = FVector2D(0.35, 0.9);
+	Mid.SemiAutoGapSeconds = FVector2D(0.15, 0.35);
+	FPDAIFireCadence Far;
+	Far.MaxDistance = 100000.0f;
+	Far.ShotsPerBurst = FIntPoint(1, 2);
+	Far.PauseSeconds = FVector2D(0.6, 1.4);
+	Far.SemiAutoGapSeconds = FVector2D(0.3, 0.6);
+	Cadences = {Close, Mid, Far};
+	SuppressCadence.MaxDistance = 100000.0f;
+	SuppressCadence.ShotsPerBurst = FIntPoint(2, 4);
+	SuppressCadence.PauseSeconds = FVector2D(0.8, 1.6);
+	SuppressCadence.SemiAutoGapSeconds = FVector2D(0.2, 0.4);
 }
 
 void UPDAIRangedAttackAbility::ActivateAbility(const FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo,
@@ -30,399 +74,342 @@ void UPDAIRangedAttackAbility::ActivateAbility(const FGameplayAbilitySpecHandle 
 		return;
 	}
 	ShotHeldItems = Enemy->GetHeldItemComponent();
-	WeaponControlComponent = Enemy->FindComponentByClass<UPDAIWeaponControlComponent>();
-	if (UPDAIWeaponControlComponent* Control = WeaponControlComponent.Get())
-	{
-		ReloadFinishedHandle = Control->OnReloadFinished.AddUObject(this, &ThisClass::HandleReloadFinished);
-	}
+	WeaponControlComponent = Enemy->GetAIWeaponControl();
 	if (UPDHeldItemComponent* HeldItems = ShotHeldItems.Get())
 	{
 		ShotFiredHandle = HeldItems->OnLocalShotFired.AddUObject(this, &UPDAIRangedAttackAbility::HandleLocalShotFired);
-		HeldItems->OnHeldItemChanged.AddUniqueDynamic(this, &UPDAIRangedAttackAbility::HandleHeldItemChanged);
 	}
-	CoverHoldHandle = Enemy->OnCoverHoldChanged.AddUObject(this, &UPDAIRangedAttackAbility::HandleCoverHoldChanged);
-	CoverReloadHandle = Enemy->OnCoverReloadRequested.AddUObject(this, &UPDAIRangedAttackAbility::HandleCoverReloadRequested);
-	// 이전 교전에서 시작한 재장전이 아직 진행 중이면 BeginPreparation이 완료를 기다린다.
-	BeginPreparation();
+	LastThinkTime = GetWorld()->GetTimeSeconds();
+	WobblePhase = FMath::FRandRange(0.0f, 2.0f * PI);
+	WobbleSpeed = FMath::FRandRange(2.0f, 4.0f);
+	AimError = InitialAimErrorDegrees;
+	// 여러 적의 생각 주기가 같은 프레임에 몰리지 않게 첫 호출을 흔든다.
+	GetWorld()->GetTimerManager().SetTimer(ThinkTimer, this, &UPDAIRangedAttackAbility::Think,
+		FMath::Max(0.02f, ThinkIntervalSeconds), true, FMath::FRandRange(0.0f, ThinkIntervalSeconds));
 }
 
-void UPDAIRangedAttackAbility::BeginPreparation()
+void UPDAIRangedAttackAbility::EndAbility(const FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo,
+	const FGameplayAbilityActivationInfo ActivationInfo, bool bReplicateEndAbility, bool bWasCancelled)
 {
-	APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetAvatarActorFromActorInfo());
-	if (!Enemy || !Enemy->IsAlive() || !IsValid(Enemy->GetAttackTarget()))
-	{
-		CancelForLostTarget();
-		return;
-	}
-	// 엄폐 이동·대기 중에는 준비하지 않는다. 엄폐 보류가 풀리면 HandleCoverHoldChanged가 다시 부른다.
-	if (Enemy->IsCoverHoldActive()) return;
-	if (TryWaitForStanding()) return;
-	// 검증된 엄폐 위치가 있으면 빈 탄창을 들고 시작해도 먼저 숨는다. 이동 실패 시 제자리 재장전으로 전환한다.
-	if (const APDRangedEnemyController* Controller = Cast<APDRangedEnemyController>(Enemy->GetController());
-		Controller && Controller->HasSelectedCover())
-	{
-		const UPDWeaponMagazineComponent* Magazine = GetHeldMagazine();
-		if (Magazine && Magazine->GetCurrentMagazineAmmo() <= 0) return;
-	}
-	// 무기가 없으면 준비하지 않고 무기를 들 때까지 기다린다. 빈 탄창이면 1.5초 준비 없이 재장전부터 한다.
-	if (TryWaitForWeapon() || TryHandleEmptyMagazine()) return;
-	if (auto* Controller = Cast<APDRangedEnemyController>(Enemy->GetController()))
-	{
-		FName AimBone;
-		if (!Controller->IsMovingToFirePosition() && Controller->CanFireFromCurrentPosition(&AimBone))
-		{
-			Controller->SetShotSpread(0.0f, AimBone);
-		}
-	}
-	LastWaitReason.Reset();
-	GetWorld()->GetTimerManager().SetTimer(AttackTimer, this, &UPDAIRangedAttackAbility::FireOnce, PreparationSeconds, false);
-}
-
-void UPDAIRangedAttackAbility::FireOnce()
-{
-	APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetAvatarActorFromActorInfo());
-	AActor* Target = Enemy ? Enemy->GetAttackTarget() : nullptr;
-	APDRangedEnemyController* Controller = Enemy ? Cast<APDRangedEnemyController>(Enemy->GetController()) : nullptr;
-	if (!Enemy || !Enemy->IsAlive() || !IsValid(Target) || !Controller || Controller->GetCurrentTarget() != Target)
-	{
-		CancelForLostTarget();
-		return;
-	}
-
-	if (Enemy->IsCoverHoldActive()) return;
-	if (TryWaitForStanding()) return;
-	// 준비 중에 무기를 내려놓았으면 능력을 끝내지 않고 다시 들 때까지 기다린다.
-	if (TryWaitForWeapon()) return;
-	// 준비 중 탄창이 비었으면 엄폐 이동을 먼저 끝낸다. 제자리 교전이면 기존처럼 즉시 재장전한다.
-	if (Controller->HasSelectedCover())
-	{
-		const UPDWeaponMagazineComponent* Magazine = GetHeldMagazine();
-		if (Magazine && Magazine->GetCurrentMagazineAmmo() <= 0) return;
-	}
-	// Press 반환값은 실제 발사 여부가 아니다.
-	if (TryHandleEmptyMagazine()) return;
-	const APDWorldItemActor* Item = ShotHeldItems->GetHeldItem();
-	const UPDItemDefinition* ItemDefinition = IsValid(Item) ? Item->GetItemDefinition() : nullptr;
-	const UPDFireActionDefinition* FireDefinition = ItemDefinition ? Cast<UPDFireActionDefinition>(ItemDefinition->UseAction) : nullptr;
-	if (!FireDefinition)
-	{
-		ScheduleRecheck(TEXT("현재 아이템은 Fire Action 총기가 아닙니다"), WeaponRecheckSeconds);
-		return;
-	}
-
-	FName AimBone;
-	if (Controller->IsMovingToFirePosition() || !Controller->CanFireFromCurrentPosition(&AimBone))
-	{
-		if (!Controller->HasSelectedCover())
-		{
-			Controller->TryMoveToFirePosition();
-		}
-		ScheduleRecheck(TEXT("사격 위치의 사선 또는 발사 공간이 막혔습니다"), WeaponRecheckSeconds);
-		return;
-	}
-
-	// Combat 진입에서 허용한 첫 경고만 실행한다. 새 표적 발견 자체는 경고를 다시 허용하지 않는다.
-	const bool bWarning = Enemy->ShouldFireWarningShot();
-	if (bWarning)
-	{
-		const float MissAngle = GetWeaponSpreadHalfAngle(*Enemy) + WarningShotMissMarginDegrees;
-		Controller->SetWarningShotAim(Target, MissAngle, WarningShotClearanceCm);
-		ShotsRemaining = FMath::Max(1, WarningShotCount);
-		if (FireDefinition->FireMode == EPDFireMode::Burst) ShotsRemaining = FMath::Max(ShotsRemaining, FireDefinition->BurstCount);
-	}
-	else
-	{
-		Controller->SetShotSpread(BurstSpreadHalfAngle, AimBone);
-		ShotsRemaining = FireDefinition->FireMode == EPDFireMode::Automatic ? 0
-			: (FireDefinition->FireMode == EPDFireMode::Burst ? FireDefinition->BurstCount : 1);
-	}
-	VolleyPhase = bWarning ? EPDAIVolleyPhase::Warning : EPDAIVolleyPhase::Burst;
-	bTriggerReleasedForVolley = false;
-	PressTrigger();
-}
-
-void UPDAIRangedAttackAbility::PressTrigger()
-{
-	UPDHeldItemComponent* HeldItems = ShotHeldItems.Get();
-	if (VolleyPhase == EPDAIVolleyPhase::None || !HeldItems) return;
-	if (TryWaitForStanding()) return;
-	// 자동 무기는 누르고 있는 동안 무기 정의의 발사 간격대로 쏜다. 경고 발수는 OnLocalShotFired로 센다.
-	// 첫 발은 Press 안에서 바로 나갈 수 있으므로 발 처리 상태를 먼저 맞춘 뒤 누른다.
-	bPressingTrigger = true;
-	AActor* Avatar = GetAvatarActorFromActorInfo();
-	UPDAIWeaponControlComponent* WeaponControl = Avatar ? Avatar->FindComponentByClass<UPDAIWeaponControlComponent>() : nullptr;
-	const bool bPressed = WeaponControl && WeaponControl->PressTrigger();
-	bPressingTrigger = false;
-	if (bReleasePendingAfterPress)
-	{
-		bReleasePendingAfterPress = false;
-		ReleaseTriggerAfterShot();
-	}
-	if (!bPressed)
-	{
-		EndVolley();
-		return;
-	}
-	if (!IsActive() || VolleyPhase == EPDAIVolleyPhase::None || bTriggerReleasedForVolley) return;
-	const APDWorldItemActor* Item = HeldItems->GetHeldItem();
-	const UPDItemDefinition* Definition = Item ? Item->GetItemDefinition() : nullptr;
-	const UPDFireActionDefinition* Fire = Definition ? Cast<UPDFireActionDefinition>(Definition->UseAction) : nullptr;
-	// 점사는 입력을 놓아도 끝까지 나간다. 마지막 발 전에 겨냥을 풀거나 다음 교전 준비로 넘어가지 않는다.
-	const float TriggerTimeout = GetWeaponShotInterval()
-		* (Fire && Fire->FireMode == EPDFireMode::Burst ? FMath::Max(1, Fire->BurstCount) : 1) + 0.3f;
-	if (VolleyPhase == EPDAIVolleyPhase::Warning)
-	{
-		// 발사가 막혀 경고 탄이 나오지 않아도 방아쇠를 계속 누르고 있지 않는다.
-		GetWorld()->GetTimerManager().SetTimer(AttackTimer, this, &UPDAIRangedAttackAbility::EndVolley,
-			TriggerTimeout, false);
-	}
-	else
-	{
-		const float MinDuration = FMath::Max(0.01f, BurstDurationMinSeconds);
-		const float MaxDuration = FMath::Max(MinDuration, BurstDurationMaxSeconds);
-		GetWorld()->GetTimerManager().SetTimer(AttackTimer, this, &UPDAIRangedAttackAbility::EndVolley,
-			Fire && Fire->FireMode != EPDFireMode::Automatic ? TriggerTimeout : FMath::FRandRange(MinDuration, MaxDuration), false);
-	}
-}
-
-void UPDAIRangedAttackAbility::HandleTriggerShotsDone()
-{
-	if (!IsActive() || VolleyPhase == EPDAIVolleyPhase::None) return;
-	if (VolleyPhase == EPDAIVolleyPhase::Warning && ShotsRemaining > 0)
-	{
-		bTriggerReleasedForVolley = false;
-		// 경고 연발은 발마다 방아쇠를 따로 당겨 간격을 무기 발사 간격과 별도로 맞춘다.
-		GetWorld()->GetTimerManager().SetTimer(AttackTimer, this, &UPDAIRangedAttackAbility::PressTrigger,
-			FMath::Max(GetWeaponShotInterval(), WarningShotIntervalSeconds), false);
-		return;
-	}
-	EndVolley();
-}
-
-void UPDAIRangedAttackAbility::ReleaseTriggerAfterShot()
-{
-	if (!IsActive() || VolleyPhase == EPDAIVolleyPhase::None || bTriggerReleasedForVolley) return;
-	if (AActor* Avatar = GetAvatarActorFromActorInfo())
-	{
-		if (UPDAIWeaponControlComponent* WeaponControl = Avatar->FindComponentByClass<UPDAIWeaponControlComponent>()) WeaponControl->ReleaseTrigger();
-	}
-	bTriggerReleasedForVolley = true;
-	// 발사 콜백 안에서 무기 능력의 나머지 처리가 끝나도록 상태 전환만 미룬다.
-	TriggerReleaseTimer = GetWorld()->GetTimerManager().SetTimerForNextTick(this, &UPDAIRangedAttackAbility::HandleTriggerShotsDone);
-}
-
-void UPDAIRangedAttackAbility::EndVolley()
-{
-	if (!IsActive()) return;
-	const UPDWeaponMagazineComponent* Magazine = GetHeldMagazine();
-	const bool bBurstEnded = VolleyPhase == EPDAIVolleyPhase::Burst
-		|| (VolleyPhase == EPDAIVolleyPhase::Warning && IsValid(Magazine)
-			&& Magazine->GetCurrentMagazineAmmo() <= 0);
-	AbortVolley();
-	// 남은 간격 후 다시 확인한다. 엄폐 보류가 켜지면 이 예약은 취소된다.
-	GetWorld()->GetTimerManager().SetTimer(AttackTimer, this, &UPDAIRangedAttackAbility::BeginPreparation,
-		FMath::Max(0.01f, VolleyRestSeconds), false);
-	// 일반 연발이나 탄창을 비운 경고사격 뒤에는 엄폐 주기에 숨으러 갈 것을 알린다.
-	if (bBurstEnded)
-	{
-		if (APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetAvatarActorFromActorInfo())) Enemy->NotifyBurstEnded();
-	}
-}
-
-void UPDAIRangedAttackAbility::AbortVolley()
-{
-	// 새 발만 막는다. 이미 나간 발의 판정·연출은 무기 쪽이 그대로 처리한다.
-	if (UWorld* World = GetWorld()) World->GetTimerManager().ClearTimer(TriggerReleaseTimer);
-	if (AActor* Avatar = GetAvatarActorFromActorInfo())
-	{
-		if (UPDAIWeaponControlComponent* WeaponControl = Avatar->FindComponentByClass<UPDAIWeaponControlComponent>()) WeaponControl->ReleaseTrigger();
-	}
+	if (UWorld* World = GetWorld()) World->GetTimerManager().ClearTimer(ThinkTimer);
+	Release();
 	if (const APawn* Enemy = Cast<APawn>(GetAvatarActorFromActorInfo()))
 	{
-		if (APDRangedEnemyController* Controller = Cast<APDRangedEnemyController>(Enemy->GetController()))
-		{
-			Controller->ClearShotAim();
-		}
+		if (APDRangedEnemyController* Controller = Cast<APDRangedEnemyController>(Enemy->GetController())) Controller->ClearShotAim();
 	}
-	VolleyPhase = EPDAIVolleyPhase::None;
-	ShotsRemaining = 0;
-	bPressingTrigger = false;
-	bReleasePendingAfterPress = false;
-	bTriggerReleasedForVolley = false;
+	if (UPDHeldItemComponent* HeldItems = ShotHeldItems.Get()) HeldItems->OnLocalShotFired.Remove(ShotFiredHandle);
+	ShotFiredHandle.Reset();
+	ShotHeldItems.Reset();
+	WeaponControlComponent.Reset();
+	TrackedTarget.Reset();
+	Super::EndAbility(Handle, ActorInfo, ActivationInfo, bReplicateEndAbility, bWasCancelled);
+}
+
+const UPDFireActionDefinition* UPDAIRangedAttackAbility::GetFireDefinition() const
+{
+	const UPDHeldItemComponent* HeldItems = ShotHeldItems.Get();
+	const APDWorldItemActor* Item = HeldItems ? HeldItems->GetHeldItem() : nullptr;
+	const UPDItemDefinition* Definition = IsValid(Item) ? Item->GetItemDefinition() : nullptr;
+	return Definition ? Cast<UPDFireActionDefinition>(Definition->UseAction) : nullptr;
 }
 
 float UPDAIRangedAttackAbility::GetWeaponShotInterval() const
 {
-	const UPDHeldItemComponent* HeldItems = ShotHeldItems.Get();
-	const APDWorldItemActor* Item = HeldItems ? HeldItems->GetHeldItem() : nullptr;
-	const UPDItemDefinition* Definition = IsValid(Item) ? Item->GetItemDefinition() : nullptr;
-	const UPDFireActionDefinition* Fire = Definition ? Cast<UPDFireActionDefinition>(Definition->UseAction) : nullptr;
+	const UPDFireActionDefinition* Fire = GetFireDefinition();
 	return Fire ? FMath::Max(Fire->ShotInterval, UPDFireActionDefinition::MinimumShotInterval) : 0.1f;
 }
 
-float UPDAIRangedAttackAbility::GetWeaponSpreadHalfAngle(const AActor& Shooter) const
+const FPDAIFireCadence& UPDAIRangedAttackAbility::GetCadence(const float Distance) const
 {
-	// 경고사격이 무기 자체의 퍼짐으로 표적에 들어오지 않도록 지금 조준 상태의 최대 퍼짐을 읽는다.
-	const UPDHeldItemComponent* HeldItems = ShotHeldItems.Get();
-	const APDWorldItemActor* Item = HeldItems ? HeldItems->GetHeldItem() : nullptr;
-	const UPDItemDefinition* Definition = IsValid(Item) ? Item->GetItemDefinition() : nullptr;
-	const UPDAbilityDefinition* UseAction = Definition ? Definition->UseAction.Get() : nullptr;
-	const UPDAimLineTraceTargeting* Targeting = UseAction ? Cast<UPDAimLineTraceTargeting>(UseAction->ActionTargeting) : nullptr;
-	return Targeting ? Targeting->GetSpreadHalfAngleDegrees(&Shooter) : 0.0f;
-}
-
-UPDWeaponMagazineComponent* UPDAIRangedAttackAbility::GetHeldMagazine() const
-{
-	const AActor* Avatar = GetAvatarActorFromActorInfo();
-	const UPDAIWeaponControlComponent* WeaponControl = Avatar ? Avatar->FindComponentByClass<UPDAIWeaponControlComponent>() : nullptr;
-	return WeaponControl ? WeaponControl->GetHeldMagazine() : nullptr;
-}
-
-bool UPDAIRangedAttackAbility::TryWaitForWeapon()
-{
-	if (!ShotHeldItems.IsValid())
+	static const FPDAIFireCadence Default;
+	for (const FPDAIFireCadence& Cadence : Cadences)
 	{
-		// 무기를 들 수 없는 몸이면 기다려도 쏠 수 없다.
-		CancelForLostTarget();
-		return true;
+		if (Distance <= Cadence.MaxDistance) return Cadence;
 	}
-	if (IsValid(ShotHeldItems->GetHeldItem())) return false;
-	// 표적은 그대로이므로 능력을 끝내지 않는다. 새 무기를 들면 HandleHeldItemChanged가 바로 이어서 준비한다.
-	ScheduleRecheck(TEXT("든 무기가 없습니다"), WeaponRecheckSeconds);
-	return true;
+	return Cadences.IsEmpty() ? Default : Cadences.Last();
 }
 
-bool UPDAIRangedAttackAbility::TryHandleEmptyMagazine()
+float UPDAIRangedAttackAbility::EvalCurve(const FRuntimeFloatCurve& Curve, const float Distance, const float Fallback) const
 {
-	// 탄창이 없는 무기는 기존처럼 쏜다. 이미 완료를 기다리는 중이면 새 요청을 만들지 않는다.
-	UPDWeaponMagazineComponent* Magazine = GetHeldMagazine();
+	const FRichCurve* Rich = Curve.GetRichCurveConst();
+	return Rich && !Rich->IsEmpty() ? Rich->Eval(Distance) : Fallback;
+}
+
+void UPDAIRangedAttackAbility::Think()
+{
+	APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetAvatarActorFromActorInfo());
+	APDRangedEnemyController* Controller = Enemy ? Cast<APDRangedEnemyController>(Enemy->GetController()) : nullptr;
+	if (!IsActive() || !Enemy || !Enemy->IsAlive() || !Controller)
+	{
+		EndAbility(GetCurrentAbilitySpecHandle(), GetCurrentActorInfo(), GetCurrentActivationInfo(), true, true);
+		return;
+	}
+	const double Now = GetWorld()->GetTimeSeconds();
+	const float DeltaSeconds = static_cast<float>(FMath::Clamp(Now - LastThinkTime, 0.0, 0.5));
+	LastThinkTime = Now;
+	UpdateAim(*Enemy, *Controller, DeltaSeconds);
+	if (HandleAmmo(*Controller))
+	{
+		Release();
+		return;
+	}
+	UpdateTrigger(*Enemy, *Controller);
+}
+
+void UPDAIRangedAttackAbility::UpdateAim(APDRangedEnemy& Enemy, APDRangedEnemyController& Controller, const float DeltaSeconds)
+{
+	const FPDRangedSituation& S = Controller.GetSituation();
+	const FPDRangedFireOrder& Order = Controller.GetFireOrder();
+	AActor* Target = S.bThreatSpotted ? S.Threat.Get() : nullptr;
+	FVector Eye;
+	FRotator EyeRotation;
+	Enemy.GetActorEyesViewPoint(Eye, EyeRotation);
+	const double Now = GetWorld()->GetTimeSeconds();
+	// 겨누던 자리를 기억한다. 표적이 나타나면 판단이 같은 프레임에 교전 지시로 바꾸므로, 지시만 보면 놓친다.
+	if (Order.Mode == EPDRangedFireMode::Ambush)
+	{
+		AmbushPoint = Order.AimPoint;
+		LastAmbushTime = Now;
+	}
+
+	// 어디를 겨누는가: 보이는 위협의 맞힐 수 있는 부위, 아니면 지시받은 점.
+	bool bHasAimPoint = true;
+	FVector AimPoint = FVector::ZeroVector;
+	if (Target) AimPoint = PDAIAim::GetPoint(*Target, S.FireLineBone);
+	else if (Order.Mode == EPDRangedFireMode::Ambush || Order.Mode == EPDRangedFireMode::Suppress) AimPoint = Order.AimPoint;
+	else bHasAimPoint = false;
+
+	if (Target != TrackedTarget.Get())
+	{
+		if (Target)
+		{
+			const FVector NewDirection = (AimPoint - Eye).GetSafeNormal();
+			const float TurnDegrees = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(LastAimDirection, NewDirection), -1.0f, 1.0f)));
+			const float Distance = FVector::Dist(Eye, AimPoint);
+			float Reaction = EvalCurve(ReactionSecondsByDistance, Distance, 0.3f)
+				* FMath::FRandRange(1.0f - ReactionRandomness, 1.0f + ReactionRandomness);
+			const bool bAmbushed = LastAmbushTime >= 0.0 && Now - LastAmbushTime <= 0.6
+				&& FVector::DistSquared(Target->GetActorLocation(), AmbushPoint) <= FMath::Square(AmbushRadius + 100.0f);
+			if (bAmbushed)
+			{
+				// 겨누던 자리로 나왔다. 이미 총구가 그쪽이라 짧게 반응하고 오차도 작다.
+				Reaction = RandomIn(AmbushReactionSeconds);
+				AimError = FMath::Min(AimError, EvalCurve(AimErrorFloorByDistance, Distance, 1.0f) * 2.0f);
+			}
+			else
+			{
+				if (!bHadThreat) Reaction += SurpriseReactionSeconds;
+				else if (LastLostTime >= 0.0 && Now - LastLostTime < 3.0) Reaction *= ReacquireReactionScale;
+				AimError = FMath::Max(AimError, FMath::Min(MaxAimErrorDegrees, InitialAimErrorDegrees + TurnDegrees * TurnErrorPerDegree));
+			}
+			ReactionReadyTime = Now + Reaction;
+			LastTargetDirection = NewDirection;
+		}
+		else
+		{
+			LastLostTime = Now;
+		}
+		TrackedTarget = Target;
+	}
+	bHadThreat = S.bHasThreat;
+
+	if (!bHasAimPoint)
+	{
+		Controller.ClearShotAim();
+		AimError = FMath::Min(MaxAimErrorDegrees, AimError + DeltaSeconds * 2.0f);
+		return;
+	}
+
+	// 오차의 바닥값: 거리, 내 움직임, 표적의 각속도, 피격 흔들림.
+	const float Distance = FVector::Dist(Eye, AimPoint);
+	const FVector Direction = (AimPoint - Eye).GetSafeNormal();
+	// 보이는 표적 없이 겨눌 곳(제압·매복 지점)이 바뀌어도 그만큼 다시 겨눠야 한다.
+	if (!Target)
+	{
+		const float TurnDegrees = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(LastAimDirection, Direction), -1.0f, 1.0f)));
+		if (TurnDegrees > 5.0f)
+		{
+			AimError = FMath::Max(AimError, FMath::Min(MaxAimErrorDegrees, InitialAimErrorDegrees + TurnDegrees * TurnErrorPerDegree));
+		}
+	}
+	float AngularSpeed = 0.0f;
+	if (Target && DeltaSeconds > KINDA_SMALL_NUMBER)
+	{
+		const float Swept = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(LastTargetDirection, Direction), -1.0f, 1.0f)));
+		AngularSpeed = Swept / DeltaSeconds;
+	}
+	LastTargetDirection = Direction;
+	const float Floor = EvalCurve(AimErrorFloorByDistance, Distance, 1.0f)
+		+ SelfMoveErrorDegrees * Enemy.GetVelocity().Size2D() / 400.0f
+		+ TargetAngularSpeedErrorScale * AngularSpeed
+		+ Enemy.GetHitAimPunchSpreadDegrees();
+	if (AimError > Floor) AimError = Floor + (AimError - Floor) * FMath::Exp(-DeltaSeconds / FMath::Max(SettleSeconds, 0.05f));
+	else AimError = Floor;
+	AimError = FMath::Min(AimError, MaxAimErrorDegrees);
+
+	// 오차는 매 발 무작위가 아니라 천천히 도는 흔들림이다(사람 손처럼 한쪽으로 쏠렸다 돌아온다).
+	WobblePhase += DeltaSeconds * WobbleSpeed;
+	const FRotator Offset(AimError * 0.6f * FMath::Sin(WobblePhase * 1.3f), AimError * FMath::Cos(WobblePhase), 0.0f);
+	Controller.SetShotAim(AimPoint, Offset);
+	LastAimDirection = Direction;
+}
+
+bool UPDAIRangedAttackAbility::HandleAmmo(APDRangedEnemyController& Controller)
+{
+	UPDAIWeaponControlComponent* Weapon = WeaponControlComponent.Get();
+	if (!Weapon || !IsValid(Weapon->GetHeldWeapon())) return true;
+	UPDWeaponMagazineComponent* Magazine = Weapon->GetHeldMagazine();
 	if (!Magazine) return false;
-	UPDAIWeaponControlComponent* Control = WeaponControlComponent.Get();
-	if (Control && Control->GetWatchedMagazine()) return true;
-	if (Magazine->IsReloading())
+	if (Magazine->IsReloading()) return true;
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (Magazine->GetCurrentMagazineAmmo() <= 0)
 	{
-		// 표적을 잃은 동안에도 계속된 재장전이다. 끝날 때까지 기다린다.
-		if (Control) Control->WatchReload(*Magazine);
-		return true;
+		if (Now >= NextReloadTryTime)
+		{
+			NextReloadTryTime = Now + ReloadRetrySeconds;
+			const EPDAIWeaponReadiness Readiness = Weapon->EnsureLoaded();
+			if (Readiness == EPDAIWeaponReadiness::ReloadRejected)
+			{
+				UE_LOG(LogPDAIRangedAttack, Verbose, TEXT("%s: 재장전이 거부됐습니다. %.1f초 뒤 다시 시도합니다."),
+					*GetNameSafe(GetAvatarActorFromActorInfo()), ReloadRetrySeconds);
+			}
+		}
+		return Magazine->GetCurrentMagazineAmmo() <= 0;
 	}
-	// 전술 재장전은 하지 않는다. 탄이 남아 있으면 그대로 쏜다.
-	if (Magazine->GetCurrentMagazineAmmo() > 0) return false;
-	RequestReload(*Magazine);
-	return true;
+	// 조용할 때 탄이 적으면 미리 채운다(보이는 적 앞에서 빈 탄창을 들지 않게).
+	const FPDRangedSituation& S = Controller.GetSituation();
+	const float Ratio = Magazine->GetMagazineCapacity() > 0 ? static_cast<float>(Magazine->GetCurrentMagazineAmmo()) / Magazine->GetMagazineCapacity() : 1.0f;
+	const bool bQuiet = !S.bThreatSpotted && S.SinceShotAt > TacticalReloadQuietSeconds && S.SinceThreatSeen > TacticalReloadQuietSeconds;
+	if (bQuiet && Ratio < TacticalReloadBelowRatio && Now >= NextReloadTryTime && !bTriggerHeld)
+	{
+		NextReloadTryTime = Now + ReloadRetrySeconds;
+		Weapon->TryReload();
+		return Magazine->IsReloading();
+	}
+	return false;
 }
 
-void UPDAIRangedAttackAbility::RequestReload(UPDWeaponMagazineComponent& Magazine)
+void UPDAIRangedAttackAbility::UpdateTrigger(APDRangedEnemy& Enemy, APDRangedEnemyController& Controller)
 {
-	GetWorld()->GetTimerManager().ClearTimer(AttackTimer);
-	UPDHeldItemComponent* HeldItems = ShotHeldItems.Get();
-	// 플레이어와 같은 공용 재장전이다. AI 인벤토리의 호환 탄약이 있어야 채워진다.
-	AActor* Avatar = GetAvatarActorFromActorInfo();
-	UPDAIWeaponControlComponent* WeaponControl = Avatar ? Avatar->FindComponentByClass<UPDAIWeaponControlComponent>() : nullptr;
-	if (!HeldItems || !WeaponControl || !WeaponControl->TryReload())
+	const FPDRangedSituation& S = Controller.GetSituation();
+	const FPDRangedFireOrder& Order = Controller.GetFireOrder();
+	const double Now = GetWorld()->GetTimeSeconds();
+	const AActor* Target = S.bThreatSpotted ? S.Threat.Get() : nullptr;
+
+	bool bWantFire = false;
+	bool bSuppress = false;
+	float Distance = 0.0f;
+	switch (Order.Mode)
 	{
-		// 손이 막혔거나 다른 시간 행동 중이거나 재장전 몽타주를 재생하지 못했다.
-		ScheduleRecheck(TEXT("재장전 요청이 거부됐습니다"), ReloadRetrySeconds);
+	case EPDRangedFireMode::Engage:
+	case EPDRangedFireMode::Ambush:
+		bWantFire = Target && S.bHasFireLine && Now >= ReactionReadyTime;
+		Distance = S.ThreatDistance;
+		break;
+	case EPDRangedFireMode::Suppress:
+		bWantFire = true;
+		bSuppress = !Target;
+		Distance = FVector::Dist(Enemy.GetActorLocation(), Order.AimPoint);
+		if (Target) bWantFire = S.bHasFireLine && Now >= ReactionReadyTime;
+		break;
+	default:
+		break;
+	}
+	if (bWantFire && !Order.bAllowWhileMoving && Enemy.GetVelocity().Size2D() > 50.0f) bWantFire = false;
+	if (!Enemy.IsCombatAiming()) AimingSince = -1.0;
+	else if (AimingSince < 0.0) AimingSince = Now;
+	// 총을 들어 올렸고 몸이 쏠 곳을 향했을 때만 쏜다.
+	if (bWantFire && !IsReadyToFire(Enemy, Now)) bWantFire = false;
+	// 아직 덜 겨눴으면 기다린다. 가까우면 덜 겨눠도 쏜다.
+	const float Threshold = FMath::Lerp(FireErrorThresholdNear, FireErrorThresholdFar, FMath::Clamp((Distance - 300.0f) / 3700.0f, 0.0f, 1.0f));
+	if (bWantFire && AimError > Threshold) bWantFire = false;
+
+	if (!bWantFire)
+	{
+		if (bTriggerHeld)
+		{
+			Release();
+			BurstShotsRemaining = 0;
+			NextBurstTime = Now + FMath::FRandRange(0.1f, 0.3f);
+		}
 		return;
 	}
-	if (Magazine.GetCurrentMagazineAmmo() > 0)
+	if (bTriggerHeld)
 	{
-		// 재장전 몽타주가 없는 무기는 요청 안에서 바로 채워진다.
-		BeginPreparation();
+		// 단발 무기는 발마다 다시 당긴다.
+		if (bSemiAuto && BurstShotsRemaining > 0 && Now >= NextSemiShotTime) { Release(); Press(); }
 		return;
 	}
-	if (Magazine.IsReloading())
+	if (BurstShotsRemaining > 0 && bSemiAuto && Now >= NextSemiShotTime)
 	{
-		WeaponControlComponent->WatchReload(Magazine);
+		Press();
 		return;
 	}
-	ScheduleRecheck(TEXT("재장전을 요청했지만 탄창이 채워지지 않았습니다"), ReloadRetrySeconds);
+	if (Now < NextBurstTime) return;
+	StartBurst(Distance, bSuppress);
 }
 
-void UPDAIRangedAttackAbility::HandleReloadFinished(UPDWeaponMagazineComponent* Magazine)
+bool UPDAIRangedAttackAbility::IsReadyToFire(APDRangedEnemy& Enemy, const double Now)
 {
-	if (!Magazine || !IsActive()) return;
-	// 완료면 탄이 먼저 채워진 뒤 이 알림이 온다. 탄이 없으면 피격 몽타주 등으로 끊긴 것이다.
-	if (Magazine->GetCurrentMagazineAmmo() > 0)
+	if (!Enemy.IsCombatAiming())
 	{
-		BeginPreparation();
+		// 쏘려는데 총을 내리고 있다. 들어 올리고, 올리는 동안은 쏘지 않는다.
+		Enemy.SetCombatAiming(true);
+		AimingSince = Now;
+		return false;
+	}
+	if (AimingSince >= 0.0 && Now - AimingSince < RaiseWeaponSeconds) return false;
+	// 총알 방향(눈 → 조준점)과 몸이 향한 방향이 크게 다르면 아직 돌아서는 중이다.
+	const FVector Forward = Enemy.GetActorForwardVector().GetSafeNormal2D();
+	const FVector AimDirection = LastAimDirection.GetSafeNormal2D();
+	if (Forward.IsNearlyZero() || AimDirection.IsNearlyZero()) return true;
+	const float FacingDegrees = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(Forward, AimDirection), -1.0f, 1.0f)));
+	return FacingDegrees <= FireFacingToleranceDegrees;
+}
+
+void UPDAIRangedAttackAbility::StartBurst(const float Distance, const bool bSuppress)
+{
+	const FPDAIFireCadence& Cadence = bSuppress ? SuppressCadence : GetCadence(Distance);
+	const UPDFireActionDefinition* Fire = GetFireDefinition();
+	if (!Fire) return;
+	bSemiAuto = Fire->FireMode != EPDFireMode::Automatic;
+	BurstShotsRemaining = RandomIn(Cadence.ShotsPerBurst);
+	// 점사 무기는 한 번 당기면 정해진 발 수가 나간다. 그보다 짧게 끊지 않는다.
+	if (Fire->FireMode == EPDFireMode::Burst) BurstShotsRemaining = FMath::Max(BurstShotsRemaining, Fire->BurstCount);
+	Press();
+}
+
+void UPDAIRangedAttackAbility::Press()
+{
+	UPDAIWeaponControlComponent* Weapon = WeaponControlComponent.Get();
+	if (!Weapon) return;
+	// 첫 발은 Press 안에서 바로 나갈 수 있다. 발 처리 상태를 먼저 맞춘 뒤 누른다.
+	bTriggerHeld = true;
+	bPressingTrigger = true;
+	const bool bPressed = Weapon->PressTrigger();
+	bPressingTrigger = false;
+	if (!bPressed)
+	{
+		bTriggerHeld = false;
+		BurstShotsRemaining = 0;
+		NextBurstTime = GetWorld()->GetTimeSeconds() + 0.5f;
 		return;
 	}
-	ScheduleRecheck(TEXT("재장전이 완료 전에 중단됐습니다"), ReloadRetrySeconds);
-}
-
-void UPDAIRangedAttackAbility::HandleHeldItemChanged(APDWorldItemActor* NewHeldItem)
-{
-	if (!IsActive()) return;
-	// 기다리던 재장전의 무기를 그대로 들고 있으면 계속 기다린다.
-	UPDWeaponMagazineComponent* Watched = WeaponControlComponent.IsValid() ? WeaponControlComponent->GetWatchedMagazine() : nullptr;
-	if (Watched && IsValid(NewHeldItem) && NewHeldItem->GetMagazineComponent() == Watched) return;
-	// 내려놓은 무기의 재장전 알림은 이 사격과 관계없다. 구독을 바로 끊고, 당기던 방아쇠도 놓는다.
-	StopWatchingReload();
-	AbortVolley();
-	// 하나의 타이머만 다시 건다. 새 무기면 탄창·재장전 상태를 본 뒤 준비를 처음부터 하고,
-	// 무기가 없으면 재확인을 기다린다. 표적을 잃었거나 죽었으면 여기서 능력이 끝난다.
-	BeginPreparation();
-}
-
-void UPDAIRangedAttackAbility::HandleCoverHoldChanged(const bool bHold)
-{
-	if (!IsActive()) return;
-	if (bHold)
+	if (bReleaseAfterPress)
 	{
-		// 이동 중에는 새 발을 막고 준비·재확인 예약도 지운다. 진행 중인 재장전 대기는 유지한다.
-		GetWorld()->GetTimerManager().ClearTimer(AttackTimer);
-		AbortVolley();
-		return;
+		bReleaseAfterPress = false;
+		Release();
 	}
-	bCoverReloadRequested = false;
-	// 재장전 완료를 기다리는 중이면 완료 알림이 준비를 이어간다.
-	if (!WeaponControlComponent.IsValid() || !WeaponControlComponent->GetWatchedMagazine()) BeginPreparation();
 }
 
-void UPDAIRangedAttackAbility::HandleCoverReloadRequested()
+void UPDAIRangedAttackAbility::Release()
 {
-	APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetAvatarActorFromActorInfo());
-	if (!IsActive() || !Enemy || !Enemy->IsCoverHoldActive()) return;
-	bCoverReloadRequested = true;
-	// 엄폐 보류는 유지한다. 공용 재장전만 허용하고, 완료 후에도 사격 준비는 보류한다.
-	TryHandleEmptyMagazine();
-}
-
-void UPDAIRangedAttackAbility::RetryCoverReload()
-{
-	if (!bCoverReloadRequested) { BeginPreparation(); return; }
-	APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetAvatarActorFromActorInfo());
-	if (!Enemy || !Enemy->IsCoverHoldActive()) { bCoverReloadRequested = false; BeginPreparation(); return; }
-	TryHandleEmptyMagazine();
-}
-
-bool UPDAIRangedAttackAbility::TryWaitForStanding()
-{
-	const APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetAvatarActorFromActorInfo());
-	if (!Enemy || Enemy->HasCoverPosture(EPDAICoverPosture::Standing)) return false;
-	AbortVolley();
-	ScheduleRecheck(TEXT("기립 완료 전 사격 보류"), WeaponRecheckSeconds);
-	return true;
-}
-
-void UPDAIRangedAttackAbility::ScheduleRecheck(const TCHAR* Reason, float DelaySeconds)
-{
-	// 횟수 제한 없이 다시 확인한다. 같은 원인이 이어지는 동안에는 로그를 한 번만 남긴다.
-	if (LastWaitReason != Reason)
+	if (UPDAIWeaponControlComponent* Weapon = WeaponControlComponent.Get())
 	{
-		LastWaitReason = Reason;
-		UE_LOG(LogPDAIRangedAttack, Warning, TEXT("%s: %s. %.1f초 후 다시 확인합니다."),
-			*GetNameSafe(GetAvatarActorFromActorInfo()), Reason, DelaySeconds);
+		if (bTriggerHeld) Weapon->ReleaseTrigger();
 	}
-	if (bCoverReloadRequested)
-		GetWorld()->GetTimerManager().SetTimer(AttackTimer, this, &UPDAIRangedAttackAbility::RetryCoverReload, DelaySeconds, false);
-	else
-		GetWorld()->GetTimerManager().SetTimer(AttackTimer, this, &UPDAIRangedAttackAbility::BeginPreparation, DelaySeconds, false);
-}
-
-void UPDAIRangedAttackAbility::StopWatchingReload()
-{
-	if (UPDAIWeaponControlComponent* Control = WeaponControlComponent.Get()) Control->StopWatchingReload();
+	bTriggerHeld = false;
+	bReleaseAfterPress = false;
 }
 
 void UPDAIRangedAttackAbility::HandleLocalShotFired(APDWorldItemActor* Item)
@@ -435,57 +422,30 @@ void UPDAIRangedAttackAbility::HandleLocalShotFired(APDWorldItemActor* Item)
 	FRotator ViewRotation;
 	Enemy->GetActorEyesViewPoint(ViewLocation, ViewRotation);
 	UAISense_Hearing::ReportNoiseEvent(Enemy, ViewLocation, 1.0f, Enemy, 1000.0f, TEXT("EnemyShot"));
+	// 가까운 동료가 총성을 듣고 잠시 뒤 내가 아는 위협을 전해 받는다(간격은 컨트롤러가 묶는다).
+	if (APDRangedEnemyController* Controller = Cast<APDRangedEnemyController>(Enemy->GetController())) Controller->NotifyAlliesOfOwnShot();
 
-	if (VolleyPhase == EPDAIVolleyPhase::None) return;
-	// 실제로 나간 발이 있어야 이번 교전의 경고가 끝난 것이다.
-	if (VolleyPhase == EPDAIVolleyPhase::Warning) Enemy->MarkWarningShotFired();
-	const UPDItemDefinition* Definition = Item->GetItemDefinition();
-	const UPDFireActionDefinition* Fire = Definition ? Cast<UPDFireActionDefinition>(Definition->UseAction) : nullptr;
-	const bool bDiscreteTrigger = Fire && Fire->FireMode != EPDFireMode::Automatic;
-	if (VolleyPhase == EPDAIVolleyPhase::Warning || bDiscreteTrigger) --ShotsRemaining;
-	const UPDWeaponMagazineComponent* Magazine = GetHeldMagazine();
-	// 발사 알림은 탄약 소비보다 먼저 오므로, 이 발로 탄창이 비는지를 본다.
-	const bool bMagazineEmptyAfterShot = Magazine && Magazine->GetCurrentMagazineAmmo() <= 1;
-	if ((VolleyPhase == EPDAIVolleyPhase::Warning && (!Fire || Fire->FireMode != EPDFireMode::Burst || ShotsRemaining <= 0))
-		|| (bDiscreteTrigger && ShotsRemaining <= 0) || bMagazineEmptyAfterShot)
+	AimError = FMath::Min(MaxAimErrorDegrees, AimError + RecoilErrorPerShot);
+	--BurstShotsRemaining;
+	const double Now = GetWorld()->GetTimeSeconds();
+	const UPDWeaponMagazineComponent* Magazine = WeaponControlComponent.IsValid() ? WeaponControlComponent->GetHeldMagazine() : nullptr;
+	// 발사 알림은 탄약 소비보다 먼저 온다. 이 발로 탄창이 비면 묶음을 끝낸다.
+	const bool bEmptyAfterShot = Magazine && Magazine->GetCurrentMagazineAmmo() <= 1;
+	const APDRangedEnemyController* Controller = Cast<APDRangedEnemyController>(Enemy->GetController());
+	const float Distance = Controller ? Controller->GetSituation().ThreatDistance : 1000.0f;
+	const bool bSuppress = Controller && Controller->GetFireOrder().Mode == EPDRangedFireMode::Suppress && !Controller->GetSituation().bThreatSpotted;
+	const FPDAIFireCadence& Cadence = bSuppress ? SuppressCadence : GetCadence(Distance);
+	if (BurstShotsRemaining <= 0 || bEmptyAfterShot)
 	{
-		if (bMagazineEmptyAfterShot) ShotsRemaining = 0;
-		// Press 내부의 첫 발은 Press가 누름 핸들을 저장한 직후, 이후의 발은 이 콜백에서 즉시 놓는다.
-		if (bPressingTrigger) bReleasePendingAfterPress = true;
-		else ReleaseTriggerAfterShot();
+		BurstShotsRemaining = 0;
+		NextBurstTime = Now + RandomIn(Cadence.PauseSeconds);
+		// Press 안에서 나간 첫 발이면 Press가 끝난 뒤 놓는다.
+		if (bPressingTrigger) bReleaseAfterPress = true;
+		else Release();
+		return;
 	}
-}
-
-void UPDAIRangedAttackAbility::CancelForLostTarget()
-{
-	EndAbility(GetCurrentAbilitySpecHandle(), GetCurrentActorInfo(), GetCurrentActivationInfo(), true, true);
-}
-
-void UPDAIRangedAttackAbility::EndAbility(const FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo,
-	const FGameplayAbilityActivationInfo ActivationInfo, bool bReplicateEndAbility, bool bWasCancelled)
-{
-	if (GetWorld()) GetWorld()->GetTimerManager().ClearTimer(AttackTimer);
-	// 공격 종료·표적 상실·사망: 방아쇠를 놓아 새 발을 즉시 막고 조준 보정을 지운다.
-	AbortVolley();
-	// 진행 중인 공용 재장전은 취소하지 않는다. 구독만 끊고, 다음 교전이 완료를 기다린다.
-	StopWatchingReload();
-	if (UPDAIWeaponControlComponent* Control = WeaponControlComponent.Get()) Control->OnReloadFinished.Remove(ReloadFinishedHandle);
-	ReloadFinishedHandle.Reset();
-	WeaponControlComponent.Reset();
-	if (UPDHeldItemComponent* HeldItems = ShotHeldItems.Get())
+	if (bSemiAuto)
 	{
-		HeldItems->OnLocalShotFired.Remove(ShotFiredHandle);
-		HeldItems->OnHeldItemChanged.RemoveDynamic(this, &UPDAIRangedAttackAbility::HandleHeldItemChanged);
+		NextSemiShotTime = Now + FMath::Max(GetWeaponShotInterval(), RandomIn(Cadence.SemiAutoGapSeconds));
 	}
-	ShotFiredHandle.Reset();
-	ShotHeldItems.Reset();
-	if (APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetAvatarActorFromActorInfo()))
-	{
-		Enemy->OnCoverHoldChanged.Remove(CoverHoldHandle);
-		Enemy->OnCoverReloadRequested.Remove(CoverReloadHandle);
-	}
-	CoverHoldHandle.Reset();
-	CoverReloadHandle.Reset();
-	bCoverReloadRequested = false;
-	Super::EndAbility(Handle, ActorInfo, ActivationInfo, bReplicateEndAbility, bWasCancelled);
 }

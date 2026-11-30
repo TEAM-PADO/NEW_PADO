@@ -1,237 +1,49 @@
 #include "PDRangedEnemyController.h"
-#include "AI/PDAIAim.h"
+#include "PDRangedBrainComponent.h"
 #include "PDRangedEnemy.h"
-#include "PADO/AI/Components/PDAITargetSensingComponent.h"
+#include "PDRangedPositionQuery.h"
+#include "PADO/AI/PDAIAim.h"
 #include "PADO/AI/Components/PDAISearchSweepComponent.h"
-#include "PADO/Character/PDCharacterBase.h"
-#include "PADO/Character/PDHealthComponent.h"
-#include "Components/StateTreeAIComponent.h"
+#include "PADO/AI/Components/PDAIThreatMemoryComponent.h"
+#include "PADO/AI/Components/PDAIUtilityOption.h"
+#include "PADO/AI/Components/PDAIWeaponControlComponent.h"
+#include "PADO/AbilitySystem/Attribute/PDHealthAttributeSet.h"
+#include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
+#include "PADO/Item/Component/PDWeaponMagazineComponent.h"
+#include "PADO/Item/PDWorldItemActor.h"
+#include "Navigation/PathFollowingComponent.h"
 #include "Perception/AIPerceptionComponent.h"
-#include "Perception/AISense.h"
 #include "Perception/AISense_Hearing.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "HAL/IConsoleManager.h"
+#include "DrawDebugHelpers.h"
 #include "TimerManager.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
-#include "ProfilingDebugging/CpuProfilerTrace.h"
+
+namespace PDRangedEnemyDebug
+{
+	static TAutoConsoleVariable<int32> CVarDraw(
+		TEXT("pd.AI.Ranged.Debug"), 0,
+		TEXT("1: 원거리 적의 현재 행동·후보 점수·추정 위협 위치(오차 원)를 화면에 그린다(서버 월드)."),
+		ECVF_Cheat);
+}
 
 APDRangedEnemyController::APDRangedEnemyController()
 {
-	StateTreeAI = CreateDefaultSubobject<UStateTreeAIComponent>(TEXT("StateTreeAI"));
-	StateTreeAI->SetStartLogicAutomatically(false);
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.bStartWithTickEnabled = true;
 	Perception = CreateDefaultSubobject<UAIPerceptionComponent>(TEXT("AIPerception"));
-	TargetSensing = CreateDefaultSubobject<UPDAITargetSensingComponent>(TEXT("TargetSensing"));
+	ThreatMemory = CreateDefaultSubobject<UPDAIThreatMemoryComponent>(TEXT("ThreatMemory"));
+	Brain = CreateDefaultSubobject<UPDRangedBrainComponent>(TEXT("Brain"));
 	SearchSweep = CreateDefaultSubobject<UPDAISearchSweepComponent>(TEXT("SearchSweep"));
-	Cover = CreateDefaultSubobject<UPDRangedCoverComponent>(TEXT("Cover"));
 	Perception->OnTargetPerceptionUpdated.AddDynamic(this, &APDRangedEnemyController::OnTargetPerceptionUpdated);
-	// 웅크림 캡슐(반높이 40)에 맞춘 대표 위치. 무릎은 앞으로 접혀 몸통 가까이 올라오고 좌우로 벌어진다.
-	CrouchingCoverProbes.ElbowHeightRatio = 0.55f;
-	CrouchingCoverProbes.KneeHeightRatio = 0.45f;
-	CrouchingCoverProbes.KneeHalfWidthCm = 25.0f;
 }
 
-void APDRangedEnemyController::SetShotSpread(const float HalfAngleDegrees)
+APDRangedEnemy* APDRangedEnemyController::GetEnemy() const
 {
-	SetShotSpread(HalfAngleDegrees, GetPawn() && CurrentTarget ? PDAIAim::SelectBone(*GetPawn(), *CurrentTarget) : NAME_None);
-}
-
-void APDRangedEnemyController::SetShotSpread(const float HalfAngleDegrees, const FName AimBone)
-{
-	WarningShotTarget.Reset();
-	ShotAimTarget = CurrentTarget;
-	ShotAimBone = AimBone;
-	ShotSpreadHalfAngle = FMath::Clamp(HalfAngleDegrees, 0.0f, 45.0f);
-}
-
-void APDRangedEnemyController::SetWarningShotAim(AActor* Target, const float MissAngleDegrees, const float ClearanceCm)
-{
-	ShotAimTarget.Reset();
-	ShotSpreadHalfAngle = 0.0f;
-	WarningShotTarget = Target;
-	WarningShotMissAngle = FMath::Clamp(MissAngleDegrees, 0.0f, 89.0f);
-	WarningShotClearance = FMath::Max(0.0f, ClearanceCm);
-}
-
-void APDRangedEnemyController::ClearShotAim()
-{
-	ShotAimTarget.Reset();
-	ShotSpreadHalfAngle = 0.0f;
-	WarningShotTarget.Reset();
-}
-
-void APDRangedEnemyController::GetPlayerViewPoint(FVector& OutLocation, FRotator& OutRotation) const
-{
-	Super::GetPlayerViewPoint(OutLocation, OutRotation);
-	if (const AActor* Target = WarningShotTarget.Get())
-	{
-		// 머리 꼭대기 위로, 거리에 비례한 각도 여유(무기 퍼짐 포함)와 총구 높이 차이만큼 띄운 점을 겨눈다.
-		float Radius = 0.0f;
-		float HalfHeight = 0.0f;
-		Target->GetSimpleCollisionCylinder(Radius, HalfHeight);
-		const FVector Center = Target->GetActorLocation();
-		const float Distance = FVector::Dist(OutLocation, Center);
-		const float Lift = HalfHeight + Radius + WarningShotClearance +
-			Distance * FMath::Tan(FMath::DegreesToRadians(WarningShotMissAngle));
-		OutRotation = (Center + FVector::UpVector * Lift - OutLocation).Rotation();
-		return;
-	}
-	if (const AActor* Target = ShotAimTarget.Get())
-		OutRotation = (PDAIAim::GetPoint(*Target, ShotAimBone) - OutLocation).Rotation();
-	const APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn());
-	const float Spread = FMath::Clamp(ShotSpreadHalfAngle + (Enemy ? Enemy->GetHitAimPunchSpreadDegrees() : 0.0f), 0.0f, 45.0f);
-	if (Spread > 0.0f)
-	{
-		// 매 발 현재 추가 퍼짐을 읽어 연발 도중의 피격도 반영한다. 지각/몸 회전은 바꾸지 않는다.
-		OutRotation = FMath::VRandCone(OutRotation.Vector(), FMath::DegreesToRadians(Spread)).Rotation();
-	}
-}
-
-FVector APDRangedEnemyController::GetFocalPointOnActor(const AActor* Actor) const
-{
-	if (Actor && Actor == CurrentTarget)
-		return PDAIAim::GetPoint(*Actor, Actor == ShotAimTarget.Get() ? ShotAimBone : NAME_None);
-	return Super::GetFocalPointOnActor(Actor);
-}
-
-void APDRangedEnemyController::OnPossess(APawn* InPawn)
-{
-	Super::OnPossess(InPawn);
-	if (APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(InPawn))
-	{
-		Enemy->OnEnemyDied.AddDynamic(this, &APDRangedEnemyController::OnControlledEnemyDied);
-		StateTreeAI->StartLogic();
-		GetWorldTimerManager().SetTimer(TargetRefreshTimer, this, &APDRangedEnemyController::RequestTargetRefresh, 0.25f, true);
-	}
-}
-
-void APDRangedEnemyController::EndPlay(const EEndPlayReason::Type EndPlayReason)
-{
-	ResetHitCoverSearch();
-	ResetCombatCover();
-	GetWorldTimerManager().ClearTimer(TargetRefreshTimer);
-	CancelPendingTargetRefresh();
-	EndInvestigationScan();
-	EndSearchSweep();
-	EndCombatFocus();
-	ResetAllyAlertResponse();
-	Super::EndPlay(EndPlayReason);
-}
-
-void APDRangedEnemyController::OnUnPossess()
-{
-	if (APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn()))
-	{
-		Enemy->OnEnemyDied.RemoveDynamic(this, &APDRangedEnemyController::OnControlledEnemyDied);
-		Enemy->StopAttack();
-		Enemy->SetCoverHold(false);
-	}
-	// 빙의가 풀리기 전에 수색 속도를 원래 몸에 되돌린다.
-	EndSearchSweep();
-	EndCombatFocus();
-	Cover->ResetCoverState();
-	GetWorldTimerManager().ClearTimer(TargetRefreshTimer);
-	CancelPendingTargetRefresh();
-	StopMovement();
-	CurrentTarget = nullptr;
-	bHasHitDirectionToInvestigate = false;
-	TargetSensing->ClearNoise();
-	TargetSensing->ClearLastSeen();
-	ResetAllyAlertResponse();
-	Super::OnUnPossess();
-}
-
-bool APDRangedEnemyController::HasSelectedCover() const
-{
-	return this->Cover->HasSelectedCover();
-}
-
-void APDRangedEnemyController::ResetCombatCover()
-{
-	this->Cover->ResetCombatCover();
-}
-
-uint32 APDRangedEnemyController::BeginCoverCycle()
-{
-	return this->Cover->BeginCoverCycle();
-}
-
-bool APDRangedEnemyController::IsCoverCycleCurrent(const uint32 Revision) const
-{
-	return this->Cover->IsCoverCycleCurrent(Revision);
-}
-
-void APDRangedEnemyController::FinishCoverCycle(const uint32 Revision)
-{
-	this->Cover->FinishCoverCycle(Revision);
-}
-
-void APDRangedEnemyController::RefreshSelectedCover()
-{
-	this->Cover->RefreshSelectedCover();
-}
-
-bool APDRangedEnemyController::CanFireFromCurrentPosition(FName* OutBone) const
-{
-	return this->Cover->CanFireFromCurrentPosition(OutBone);
-}
-
-bool APDRangedEnemyController::IsMovingToFirePosition() const
-{
-	return this->Cover->IsMovingToFirePosition();
-}
-
-void APDRangedEnemyController::StopFirePositionMove()
-{
-	this->Cover->StopFirePositionMove();
-}
-
-bool APDRangedEnemyController::TryMoveToFirePosition()
-{
-	return this->Cover->TryMoveToFirePosition();
-}
-
-bool APDRangedEnemyController::HasSelectedHitCover() const
-{
-	return this->Cover->HasSelectedHitCover();
-}
-
-bool APDRangedEnemyController::GetHitCoverQueryThreat(const int32 QueryID, FVector& OutLocation) const
-{
-	return this->Cover->GetHitCoverQueryThreat(QueryID, OutLocation);
-}
-
-void APDRangedEnemyController::ResetHitCoverSearch()
-{
-	this->Cover->ResetHitCoverSearch();
-}
-
-void APDRangedEnemyController::FailHitCoverResponse(const bool bNotify)
-{
-	this->Cover->FailHitCoverResponse(bNotify);
-}
-
-void APDRangedEnemyController::ContinueHitApproach()
-{
-	if (HasSelectedHitCover()) VisitedHitCover.Add(Cover->GetSelectedHitCover().HideLocation);
-	ResetHitCoverSearch();
-	bHitApproaching = true;
-	StartHitCoverSearch();
-}
-
-bool APDRangedEnemyController::FindHitApproachGoal(FVector& OutGoal, const bool bEvade) const
-{
-	return this->Cover->FindHitApproachGoal(OutGoal, bEvade);
-}
-
-void APDRangedEnemyController::StartHitCoverSearch()
-{
-	this->Cover->StartHitCoverSearch();
-}
-
-void APDRangedEnemyController::StartCoverSearch(AActor* Target)
-{
-	this->Cover->StartCoverSearch(Target);
+	return Cast<APDRangedEnemy>(GetPawn());
 }
 
 bool APDRangedEnemyController::IsHostile_Implementation(AActor* Candidate) const
@@ -240,354 +52,623 @@ bool APDRangedEnemyController::IsHostile_Implementation(AActor* Candidate) const
 	return CandidatePawn && CandidatePawn->IsPlayerControlled();
 }
 
-void APDRangedEnemyController::BeginCombatFocus()
+void APDRangedEnemyController::OnPossess(APawn* InPawn)
 {
-	if (bCombatFocusActive || !IsValid(CurrentTarget)) return;
-	EndInvestigationScan();
-	// 교전으로 넘어가면 수색 이동·속도를 남기지 않는다(수색 상태의 종료보다 먼저 올 수 있다).
-	EndSearchSweep();
-	ACharacter* EnemyCharacter = Cast<ACharacter>(GetPawn());
-	UCharacterMovementComponent* Movement = EnemyCharacter ? EnemyCharacter->GetCharacterMovement() : nullptr;
-	if (!Movement) return;
-
-	bPreviousOrientRotationToMovement = Movement->bOrientRotationToMovement;
-	bPreviousUseControllerDesiredRotation = Movement->bUseControllerDesiredRotation;
-	bCombatFocusActive = true;
-	if (APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(EnemyCharacter))
+	Super::OnPossess(InPawn);
+	APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(InPawn);
+	if (!Enemy) return;
+	Enemy->OnEnemyDied.AddDynamic(this, &APDRangedEnemyController::OnControlledEnemyDied);
+	if (const UCharacterMovementComponent* Movement = Enemy->GetCharacterMovement())
 	{
-		// Combat 진입만 새 교전을 시작한다. 표적 교체·수색 후 복귀는 같은 교전을 유지한다.
-		Enemy->BeginEngagement();
-		Enemy->SetCombatAiming(true);
+		bDefaultOrientToMovement = Movement->bOrientRotationToMovement;
+		bDefaultUseControllerDesiredRotation = Movement->bUseControllerDesiredRotation;
 	}
-	Movement->bOrientRotationToMovement = false;
-	Movement->bUseControllerDesiredRotation = true;
-	SetFocus(CurrentTarget.Get());
-	// 직접 발견으로 시작한 교전이면 주변 동료에게 한 번 알린다(재진입·지원 대응은 SendAllyAlert가 거른다).
-	SendAllyAlert(*CurrentTarget);
+	ThreatMemory->SetHostilityFilter([this](AActor* Candidate) { return IsHostile(Candidate); });
+	ThreatMemory->OnThreatEvent.AddUObject(this, &APDRangedEnemyController::HandleThreatEvent);
+	NextSenseInterval = FMath::FRandRange(0.0f, SenseIntervalSeconds.Y);
+	SenseElapsed = 0.0f;
+	if (HasAuthority())
+	{
+		if (Enemy->UsesTacticalFireControl()) Enemy->StartAttack();
+		Brain->RequestDecision(false);
+	}
 }
 
-void APDRangedEnemyController::SendAllyAlert(AActor& Target)
+void APDRangedEnemyController::ShutdownBrain()
 {
-	APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn());
-	if (!HasAuthority() || !IsValid(Enemy) || !Enemy->IsAlive() || !Enemy->IsEngagementActive() || !Enemy->CanSendAllyAlert()) return;
-	Enemy->MarkAllyAlertSent();
-	// 교전 표적은 시야 안에서만 고르므로, 마지막 관측 위치가 곧 발견 당시 위치다(수색 코드와 같은 액터 위치 기준).
-	const FVector SeenLocation = TargetSensing->GetLastSeenLocation();
-	const FVector Origin = Enemy->GetActorLocation();
+	Brain->Stop();
+	ThreatMemory->OnThreatEvent.RemoveAll(this);
+	ThreatMemory->ForgetAll();
+	PendingShares.Reset();
+	PendingPulls.Reset();
+	ClearSquadRole();
+	EndHeadScan();
+	SearchSweep->EndSearch();
+	LookAlongMovement();
+	ClearShotAim();
+	FireOrder = FPDRangedFireOrder::Hold();
+	CurrentTarget = nullptr;
+	Situation = FPDRangedSituation();
+	CoverCheckThreat.Reset();
+	bCachedInCover = false;
+	bCachedCoverNeedsCrouch = false;
+	MoveGoalId = FAIRequestID::InvalidRequest;
+	LastAlarmTime = -1.0;
+}
+
+void APDRangedEnemyController::OnUnPossess()
+{
+	if (APDRangedEnemy* Enemy = GetEnemy())
+	{
+		Enemy->OnEnemyDied.RemoveDynamic(this, &APDRangedEnemyController::OnControlledEnemyDied);
+		Enemy->StopAttack();
+		Enemy->SetCrouchStance(false);
+	}
+	ShutdownBrain();
+	StopMovement();
+	Super::OnUnPossess();
+}
+
+void APDRangedEnemyController::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	ShutdownBrain();
+	Super::EndPlay(EndPlayReason);
+}
+
+void APDRangedEnemyController::OnControlledEnemyDied(AActor* Killer)
+{
+	ShutdownBrain();
+	StopMovement();
+	// 컴포넌트 틱만 꺼서는 공용 지각 시스템의 감지가 중단되지 않는다.
+	Perception->UnregisterComponent();
+	SetActorTickEnabled(false);
+}
+
+// ---------------------------------------------------------------------------
+// 입력: 지각·피격·동료
+
+void APDRangedEnemyController::OnTargetPerceptionUpdated(AActor* Actor, FAIStimulus Stimulus)
+{
+	if (!HasAuthority() || !GetPawn() || !Stimulus.WasSuccessfullySensed()) return;
+	// 시야는 기억 컴포넌트가 직접 판정한다. 지각 시스템에서는 소리만 받는다.
+	if (Stimulus.Type == UAISense::GetSenseID<UAISense_Hearing>())
+	{
+		ThreatMemory->ReportHeardNoise(Actor, Stimulus.StimulusLocation, Stimulus.Tag);
+	}
+}
+
+void APDRangedEnemyController::NotifyDamaged(AActor* Attacker, const float Damage)
+{
+	if (!HasAuthority()) return;
+	ThreatMemory->ReportDamage(Attacker, Damage);
+}
+
+void APDRangedEnemyController::RecordHitDirection(AActor* Attacker)
+{
+	if (!HasAuthority()) return;
+	ThreatMemory->ReportDamage(Attacker, 0.0f);
+}
+
+bool APDRangedEnemyController::ReceiveAllyAlert(const APawn& Sender, AActor& Target, const FVector& SeenLocation, const float SenderError)
+{
+	const APDRangedEnemy* Enemy = GetEnemy();
+	if (!HasAuthority() || !IsValid(Enemy) || !Enemy->IsAlive() || Enemy == &Sender || !IsHostile(&Target)) return false;
+	// 말로 전해 들은 위치다. 알려 준 동료에게서 먼 곳일수록, 동료도 정확히 모르는 위치일수록 부정확하다.
+	const float Error = 150.0f + FVector::Dist(Sender.GetActorLocation(), SeenLocation) * 0.08f + FMath::Max(0.0f, SenderError);
+	ThreatMemory->ReportFromAlly(&Target, SeenLocation, Error);
+	return true;
+}
+
+void APDRangedEnemyController::HandleThreatEvent(AActor* Threat, const EPDAIThreatEvent Event)
+{
+	switch (Event)
+	{
+	case EPDAIThreatEvent::Spotted:
+	case EPDAIThreatEvent::Damaged:
+	case EPDAIThreatEvent::NearMiss:
+		Brain->RequestDecision(true);
+		break;
+	default:
+		Brain->RequestDecision(false);
+		break;
+	}
+	if (!IsValid(Threat)) return;
+	// 동료에게 알린다: 발견했을 때, 보이지 않는 곳에서 맞았을 때(쏜 쪽), 교전 중 놓쳤을 때(마지막으로 본 곳).
+	switch (Event)
+	{
+	case EPDAIThreatEvent::Spotted:
+		QueueAllyShare(Threat, AllyAlertTimes, AllyAlertRepeatSeconds);
+		break;
+	case EPDAIThreatEvent::Damaged:
+		if (const FPDAIThreatRecord* Record = ThreatMemory->Find(Threat); Record && !Record->IsSpotted())
+		{
+			QueueAllyShare(Threat, DamageShareTimes, ShareRepeatSeconds);
+		}
+		break;
+	case EPDAIThreatEvent::Lost:
+		QueueAllyShare(Threat, LostShareTimes, ShareRepeatSeconds);
+		break;
+	default:
+		break;
+	}
+}
+
+float APDRangedEnemyController::RandomAllyDelay() const
+{
+	return FMath::FRandRange(FMath::Min(AllyAlertDelaySeconds.X, AllyAlertDelaySeconds.Y), FMath::Max(AllyAlertDelaySeconds.X, AllyAlertDelaySeconds.Y));
+}
+
+void APDRangedEnemyController::QueueAllyShare(AActor* Threat, TMap<TWeakObjectPtr<AActor>, double>& LastTimes, const float RepeatSeconds)
+{
+	const double Time = GetWorld()->GetTimeSeconds();
+	if (const double* Last = LastTimes.Find(Threat); Last && Time - *Last < RepeatSeconds) return;
+	LastTimes.Add(Threat, Time);
+	// 사람이 외치기까지 걸리는 시간만큼 늦게 알린다.
+	PendingShares.Add({Threat, Time + RandomAllyDelay()});
+}
+
+void APDRangedEnemyController::ProcessAllyQueues()
+{
+	const double Time = GetWorld()->GetTimeSeconds();
+	for (int32 Index = PendingShares.Num() - 1; Index >= 0; --Index)
+	{
+		if (PendingShares[Index].DueTime > Time) continue;
+		AActor* Target = PendingShares[Index].Target.Get();
+		PendingShares.RemoveAtSwap(Index);
+		if (Target) SendAllyAlert(Target);
+	}
+	for (int32 Index = PendingPulls.Num() - 1; Index >= 0; --Index)
+	{
+		if (PendingPulls[Index].DueTime > Time) continue;
+		APDRangedEnemyController* Ally = PendingPulls[Index].Ally.Get();
+		PendingPulls.RemoveAtSwap(Index);
+		if (!IsValid(Ally)) continue;
+		// 총을 쏘던 동료가 그때 알고 있는 위협을 전해 받는다.
+		const FPDRangedSituation& AllySituation = Ally->GetSituation();
+		AActor* Target = AllySituation.Threat.Get();
+		const APawn* AllyPawn = Ally->GetPawn();
+		if (AllySituation.bHasThreat && Target && AllyPawn)
+		{
+			ReceiveAllyAlert(*AllyPawn, *Target, AllySituation.ThreatLocation, AllySituation.ThreatError);
+		}
+	}
+}
+
+void APDRangedEnemyController::SendAllyAlert(AActor* Target)
+{
+	APDRangedEnemy* Enemy = GetEnemy();
+	const FPDAIThreatRecord* Record = ThreatMemory->Find(Target);
+	if (!HasAuthority() || !IsValid(Enemy) || !Enemy->IsAlive() || !IsValid(Target) || !Record) return;
+	// 알릴 때 내가 아는 위치와 그 오차를 전한다(그 사이 놓쳤으면 마지막으로 본 곳).
+	const FVector Location = ThreatMemory->GetEstimatedLocation(*Record);
+	const float SenderError = ThreatMemory->GetLocationError(*Record);
 	const float RadiusSquared = FMath::Square(FMath::Max(0.0f, AllyAlertRadiusCm));
 	TArray<APDRangedEnemyController*> Receivers;
 	for (TActorIterator<APDRangedEnemy> It(GetWorld()); It; ++It)
 	{
 		APDRangedEnemy* Ally = *It;
 		if (Ally == Enemy || !IsValid(Ally) || !Ally->IsAlive() || IsHostile(Ally)) continue;
-		if (FVector::DistSquared(Ally->GetActorLocation(), Origin) > RadiusSquared) continue;
-		if (APDRangedEnemyController* AllyAI = Cast<APDRangedEnemyController>(Ally->GetController()))
-		{
-			Receivers.Add(AllyAI);
-		}
+		if (FVector::DistSquared(Ally->GetActorLocation(), Enemy->GetActorLocation()) > RadiusSquared) continue;
+		if (APDRangedEnemyController* AllyAI = Cast<APDRangedEnemyController>(Ally->GetController())) Receivers.Add(AllyAI);
 	}
-	// 수신 처리(표적 재선정)가 액터 목록을 바꾸지 않도록 순회를 마친 뒤 전달한다.
 	for (APDRangedEnemyController* AllyAI : Receivers)
 	{
-		if (IsValid(AllyAI)) AllyAI->ReceiveAllyAlert(*Enemy, Target, SeenLocation);
+		if (IsValid(AllyAI)) AllyAI->ReceiveAllyAlert(*Enemy, *Target, Location, SenderError);
 	}
 }
 
-bool APDRangedEnemyController::ReceiveAllyAlert(const APawn& Sender, AActor& Target, const FVector& SeenLocation)
+void APDRangedEnemyController::NotifyAlliesOfOwnShot()
 {
-	APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn());
-	if (!HasAuthority() || !IsValid(Enemy) || !Enemy->IsAlive() || Enemy == &Sender) return false;
-	const APDCharacterBase* TargetCharacter = Cast<APDCharacterBase>(&Target);
-	const UPDHealthComponent* TargetHealth = TargetCharacter ? TargetCharacter->GetHealthComponent() : nullptr;
-	if (!IsValid(&Target) || !IsHostile(&Target) || (TargetHealth && !TargetHealth->IsAlive())) return false;
-	// 단서 우선순위: 직접 관측·진행 중 교전 > 피격 대응 > 소리·직접 목격 단서 > 동료 알림.
-	// 이미 대응 중이면 추가 알림을 무시해 이동·수색을 다시 시작하지 않는다.
-	if (HasVisibleTarget() || Enemy->IsEngagementActive() || Enemy->HasJoinedByAllyAlert() || bHasAllyAlert
-		|| bHasHitDirectionToInvestigate || TargetSensing->HasNoise() || TargetSensing->HasLastSeenLocation()) return false;
-	// 이번 교전에서 이 적은 다시 알리지 않는다(직접 재발견해도 같은 지원 대응이다).
-	Enemy->MarkJoinedByAllyAlert();
-	// 지금 직접 보이면 기존 표적 선정 규칙으로 교전한다. 알림은 시야 판정을 바꾸지 않는다.
-	SelectVisibleTarget();
-	if (HasVisibleTarget()) return true;
-	bHasAllyAlert = true;
-	AllyAlertLocation = SeenLocation;
-	AllyAlertTarget = &Target;
-	OnDecisionChanged.Broadcast();
+	APDRangedEnemy* Enemy = GetEnemy();
+	if (!HasAuthority() || !IsValid(Enemy) || !Situation.bHasThreat) return;
+	const double Time = GetWorld()->GetTimeSeconds();
+	if (LastShotShareTime >= 0.0 && Time - LastShotShareTime < AllyGunshotRepeatSeconds) return;
+	LastShotShareTime = Time;
+	const float RadiusSquared = FMath::Square(FMath::Max(0.0f, AllyGunshotHearingCm));
+	for (TActorIterator<APDRangedEnemy> It(GetWorld()); It; ++It)
+	{
+		APDRangedEnemy* Ally = *It;
+		if (Ally == Enemy || !IsValid(Ally) || !Ally->IsAlive() || IsHostile(Ally)) continue;
+		if (FVector::DistSquared(Ally->GetActorLocation(), Enemy->GetActorLocation()) > RadiusSquared) continue;
+		if (APDRangedEnemyController* AllyAI = Cast<APDRangedEnemyController>(Ally->GetController())) AllyAI->HearAllyGunfire(*this);
+	}
+}
+
+void APDRangedEnemyController::HearAllyGunfire(APDRangedEnemyController& Shooter)
+{
+	if (!HasAuthority() || &Shooter == this) return;
+	const double Time = GetWorld()->GetTimeSeconds();
+	if (const double* Last = AllyGunfireTimes.Find(&Shooter); Last && Time - *Last < AllyGunshotRepeatSeconds) return;
+	AllyGunfireTimes.Add(&Shooter, Time);
+	PendingPulls.Add({&Shooter, Time + RandomAllyDelay()});
+}
+
+void APDRangedEnemyController::SetSquadRole(const EPDRangedSquadRole NewRole, AActor* Threat, const FVector& Goal)
+{
+	SquadRole = NewRole;
+	SquadRoleThreat = Threat;
+	SquadRoleGoal = Goal;
+}
+
+void APDRangedEnemyController::ClearSquadRole()
+{
+	SquadRole = EPDRangedSquadRole::None;
+	SquadRoleThreat.Reset();
+}
+
+// ---------------------------------------------------------------------------
+// 갱신
+
+void APDRangedEnemyController::Tick(const float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	APDRangedEnemy* Enemy = GetEnemy();
+	if (!HasAuthority() || !IsValid(Enemy) || !Enemy->IsAlive()) return;
+	SenseElapsed += DeltaSeconds;
+	const bool bSense = SenseElapsed >= NextSenseInterval;
+	if (bSense)
+	{
+		ThreatMemory->SenseUpdate(SenseElapsed);
+		SenseElapsed = 0.0f;
+		NextSenseInterval = FMath::FRandRange(FMath::Min(SenseIntervalSeconds.X, SenseIntervalSeconds.Y),
+			FMath::Max(SenseIntervalSeconds.X, SenseIntervalSeconds.Y));
+	}
+	ProcessAllyQueues();
+	RefreshSituation();
+	if (bSense)
+	{
+		RefreshFireLine();
+		// 기본 사격 제어는 늘 켜 두고 지시만 바꾼다. 다른 공격(화염 등)은 표적이 보일 때 켠다(스스로 끝난다).
+		if (Enemy->UsesTacticalFireControl() || IsValid(CurrentTarget)) Enemy->StartAttack();
+	}
+	if (bHeadScanActive) UpdateHeadScan();
+	if (SearchSweep->IsSearching()) SearchSweep->UpdateSearch(DeltaSeconds);
+	Brain->Update(DeltaSeconds);
+	if (PDRangedEnemyDebug::CVarDraw.GetValueOnGameThread() > 0) DrawDebug();
+}
+
+void APDRangedEnemyController::RefreshSituation()
+{
+	APDRangedEnemy* Enemy = GetEnemy();
+	if (!Enemy) return;
+	const UWorld* World = GetWorld();
+	FPDRangedSituation& S = Situation;
+	const TWeakObjectPtr<AActor> PreviousThreat = S.Threat;
+	const bool bPreviousFireLine = S.bHasFireLine;
+	const FName PreviousBone = S.FireLineBone;
+	S = FPDRangedSituation();
+	S.Time = World->GetTimeSeconds();
+
+	// 몸
+	if (const UPDAbilitySystemComponent* ASC = Enemy->GetPDAbilitySystemComponent())
+	{
+		if (const UPDHealthAttributeSet* Health = ASC->GetSet<UPDHealthAttributeSet>(); Health && Health->GetMaxHealth() > 0.0f)
+		{
+			S.HealthRatio = FMath::Clamp(Health->GetHealth() / Health->GetMaxHealth(), 0.0f, 1.0f);
+		}
+	}
+	if (const UPDAIWeaponControlComponent* Weapon = Enemy->GetAIWeaponControl())
+	{
+		S.bHasWeapon = IsValid(Weapon->GetHeldWeapon());
+		if (const UPDWeaponMagazineComponent* Magazine = Weapon->GetHeldMagazine())
+		{
+			S.bReloading = Magazine->IsReloading();
+			S.MagazineRatio = Magazine->GetMagazineCapacity() > 0
+				? static_cast<float>(Magazine->GetCurrentMagazineAmmo()) / Magazine->GetMagazineCapacity() : 1.0f;
+		}
+	}
+	S.MoveSpeed = Enemy->GetVelocity().Size2D();
+	S.bCrouched = Enemy->bIsCrouched;
+	S.AlertLevel = ThreatMemory->GetAlertLevel();
+
+	// 주 위협: 보이는 활동 가능한 위협 > 최근 정보가 확실한 위협 > 무언가 보인 곳.
+	const FPDAIThreatRecord* Best = nullptr;
+	float BestScore = 0.0f;
+	for (const FPDAIThreatRecord& Record : ThreatMemory->GetRecords())
+	{
+		const AActor* Actor = Record.Actor.Get();
+		if (!Actor || Record.bIncapacitated || (Record.InfoTime < 0.0 && !Record.IsSpotted())) continue;
+		const float Distance = FVector::Dist(Enemy->GetActorLocation(), ThreatMemory->GetEstimatedLocation(Record));
+		const bool bAttacking = Record.LastHostileActTime >= 0.0 && S.Time - Record.LastHostileActTime < 3.0;
+		float Score = 0.0f;
+		if (Record.IsSpotted()) Score = 100.0f - FMath::Min(Distance / 100.0f, 60.0f) + (bAttacking ? 20.0f : 0.0f);
+		else if (Record.State == EPDAIThreatState::Unseen) Score = 50.0f * ThreatMemory->GetConfidence(Record) + (bAttacking ? 15.0f : 0.0f);
+		else Score = 30.0f * Record.Awareness;
+		if (Actor == PreviousThreat.Get()) Score += 12.0f;
+		if (Score > BestScore) { BestScore = Score; Best = &Record; }
+	}
+	if (Best)
+	{
+		AActor* Actor = Best->Actor.Get();
+		S.Threat = Actor;
+		S.bHasThreat = true;
+		S.ThreatState = Best->State;
+		S.ThreatSource = Best->Source;
+		S.bThreatSpotted = Best->IsSpotted();
+		S.ThreatAwareness = Best->Awareness;
+		S.ThreatLocation = ThreatMemory->GetEstimatedLocation(*Best);
+		S.ThreatError = ThreatMemory->GetLocationError(*Best);
+		S.ThreatConfidence = ThreatMemory->GetConfidence(*Best);
+		S.ThreatDistance = FVector::Dist(Enemy->GetActorLocation(), S.ThreatLocation);
+		S.bThreatEverSeen = Best->LastSeenTime >= 0.0;
+		S.ThreatLastSeenLocation = S.bThreatEverSeen ? Best->LastSeenLocation : S.ThreatLocation;
+		S.SinceThreatSeen = S.bThreatEverSeen ? static_cast<float>(S.Time - Best->LastSeenTime) : FPDRangedSituation::Never;
+		S.SinceThreatInfo = Best->InfoTime >= 0.0 ? static_cast<float>(S.Time - Best->InfoTime) : FPDRangedSituation::Never;
+		S.ThreatReacquires = ThreatMemory->CountRecentReacquires(*Best, 6.0f);
+		S.bThreatHasAttacked = Best->LastHostileActTime >= 0.0;
+		S.SinceThreatAttacked = S.bThreatHasAttacked ? static_cast<float>(S.Time - Best->LastHostileActTime) : FPDRangedSituation::Never;
+		S.ThreatNoiseTag = Best->LastNoiseTag;
+		S.ThreatHeardCount = ThreatMemory->CountRecentHeard(*Best, 10.0f);
+		S.bThreatNoiseIsGunshot = Best->LastNoiseTag != NAME_None && Best->LastNoiseTag == ThreatMemory->GunshotTag;
+		LastAlarmLocation = S.ThreatLocation;
+		LastAlarmTime = S.Time;
+		if (Actor == PreviousThreat.Get())
+		{
+			S.bHasFireLine = bPreviousFireLine && S.bThreatSpotted;
+			S.FireLineBone = PreviousBone;
+		}
+		// 엄폐 여부는 시야 갱신 주기에 잰 값을 쓴다(그 사이 위협이 바뀌었으면 다음 갱신까지 모른다고 본다).
+		if (Actor == CoverCheckThreat.Get())
+		{
+			S.bInCover = bCachedInCover;
+			S.bCoverNeedsCrouch = bCachedCoverNeedsCrouch;
+		}
+	}
+	// 위험은 모든 위협을 합친다(보이지 않는 저격수도 포함).
+	for (const FPDAIThreatRecord& Record : ThreatMemory->GetRecords())
+	{
+		if (Record.LastHostileActTime >= 0.0) S.SinceShotAt = FMath::Min(S.SinceShotAt, static_cast<float>(S.Time - Record.LastHostileActTime));
+		if (Record.LastDamageTime >= 0.0) S.SinceDamaged = FMath::Min(S.SinceDamaged, static_cast<float>(S.Time - Record.LastDamageTime));
+		S.RecentDamage += Record.RecentDamage;
+	}
+	S.NearbyAllies = CachedNearbyAllies;
+	S.bHasAlarm = LastAlarmTime >= 0.0;
+	S.LastAlarmLocation = LastAlarmLocation;
+	S.SinceAlarm = S.bHasAlarm ? static_cast<float>(S.Time - LastAlarmTime) : FPDRangedSituation::Never;
+
+	AActor* NewTarget = S.bThreatSpotted ? S.Threat.Get() : nullptr;
+	if (CurrentTarget != NewTarget)
+	{
+		CurrentTarget = NewTarget;
+		Enemy->SetAttackTarget(NewTarget);
+		if (bFaceFocus && GetFocusActor() && GetFocusActor() != NewTarget) ClearFocus(EAIFocusPriority::Gameplay);
+	}
+}
+
+void APDRangedEnemyController::RefreshFireLine()
+{
+	// 주변 동료 수도 시야 갱신 주기에만 센다(모든 적을 도는 반복이라 매 프레임 하지 않는다).
+	CachedNearbyAllies = 0;
+	if (const APDRangedEnemy* Enemy = GetEnemy())
+	{
+		for (TActorIterator<APDRangedEnemy> It(GetWorld()); It; ++It)
+		{
+			if (*It != Enemy && It->IsAlive() && FVector::DistSquared(It->GetActorLocation(), Enemy->GetActorLocation()) < FMath::Square(2000.0f)) ++CachedNearbyAllies;
+		}
+		Situation.NearbyAllies = CachedNearbyAllies;
+	}
+	AActor* Target = Situation.bThreatSpotted ? Situation.Threat.Get() : nullptr;
+	FName Bone = NAME_None;
+	Situation.bHasFireLine = Target && FindFireLine(*Target, Bone);
+	Situation.FireLineBone = Situation.bHasFireLine ? Bone : NAME_None;
+	RefreshCover();
+}
+
+void APDRangedEnemyController::RefreshCover()
+{
+	bCachedInCover = false;
+	bCachedCoverNeedsCrouch = false;
+	CoverCheckThreat = Situation.Threat;
+	const APDRangedEnemy* Enemy = GetEnemy();
+	if (!Enemy || !Situation.bHasThreat) return;
+	// 보이면 실제 눈, 아니면 내가 아는 추정 위치에서 본다. 틀린 추정이면 엄폐 판단도 틀린다(사람도 그렇다).
+	FVector ThreatEye = Situation.ThreatLocation + FVector(0.0f, 0.0f, 70.0f);
+	if (const AActor* Threat = Situation.Threat.Get(); Threat && Situation.bThreatSpotted)
+	{
+		FRotator Rotation;
+		Threat->GetActorEyesViewPoint(ThreatEye, Rotation);
+	}
+	const PDRangedPositionQuery::FCoverInfo Info = PDRangedPositionQuery::EvaluateCover(*Enemy, Enemy->GetNavAgentLocation(),
+		ThreatEye, Situation.Threat.Get(), false, Situation.GetCoverSpread());
+	bCachedInCover = Info.IsHidden();
+	bCachedCoverNeedsCrouch = !Info.bHiddenStanding && Info.bHiddenCrouched;
+	Situation.bInCover = bCachedInCover;
+	Situation.bCoverNeedsCrouch = bCachedCoverNeedsCrouch;
+}
+
+bool APDRangedEnemyController::FindFireLine(const AActor& Target, FName& OutBone) const
+{
+	const APawn* Body = GetPawn();
+	if (!Body) return false;
+	FVector Eye;
+	FRotator Rotation;
+	Body->GetActorEyesViewPoint(Eye, Rotation);
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(PDRangedFireLine), true, Body);
+	TArray<AActor*> Attached;
+	Body->GetAttachedActors(Attached, true, true);
+	Params.AddIgnoredActors(Attached);
+	UWorld* World = GetWorld();
+	return PDAIAim::SelectReachableBone(Target, [&](const FVector& Point)
+	{
+		FHitResult Hit;
+		const bool bBlocked = World->LineTraceSingleByChannel(Hit, Eye, Point, ECC_GameTraceChannel1, Params);
+		const AActor* HitActor = Hit.GetActor();
+		return !bBlocked || HitActor == &Target || (HitActor && HitActor->IsOwnedBy(&Target));
+	}, &OutBone);
+}
+
+// ---------------------------------------------------------------------------
+// 시선·이동
+
+void APDRangedEnemyController::SetCombatRotation(const bool bInFaceFocus)
+{
+	bFaceFocus = bInFaceFocus;
+	ACharacter* Body = Cast<ACharacter>(GetPawn());
+	UCharacterMovementComponent* Movement = Body ? Body->GetCharacterMovement() : nullptr;
+	if (!Movement) return;
+	Movement->bOrientRotationToMovement = bInFaceFocus ? false : bDefaultOrientToMovement;
+	Movement->bUseControllerDesiredRotation = bInFaceFocus ? true : bDefaultUseControllerDesiredRotation;
+}
+
+void APDRangedEnemyController::LookAtActor(AActor* Actor)
+{
+	if (!IsValid(Actor)) { LookAlongMovement(); return; }
+	if (GetFocusActor() != Actor) SetFocus(Actor, EAIFocusPriority::Gameplay);
+	SetCombatRotation(true);
+}
+
+void APDRangedEnemyController::LookAtPoint(const FVector& Point)
+{
+	SetFocalPoint(Point, EAIFocusPriority::Gameplay);
+	SetCombatRotation(true);
+}
+
+void APDRangedEnemyController::LookAlongMovement()
+{
+	ClearFocus(EAIFocusPriority::Gameplay);
+	SetCombatRotation(false);
+}
+
+void APDRangedEnemyController::BeginHeadScan(const float AmplitudeDegrees)
+{
+	APDRangedEnemy* Enemy = GetEnemy();
+	if (!HasAuthority() || !IsValid(Enemy)) return;
+	bHeadScanActive = true;
+	HeadScanAmplitude = AmplitudeDegrees;
+	HeadScanStart = GetWorld()->GetTimeSeconds();
+	HeadScanDirection = FMath::RandBool() ? 1.0f : -1.0f;
+	Enemy->SetInvestigationScan(0.0f, true);
+}
+
+void APDRangedEnemyController::EndHeadScan()
+{
+	if (!bHeadScanActive) return;
+	bHeadScanActive = false;
+	if (APDRangedEnemy* Enemy = GetEnemy()) Enemy->SetInvestigationScan(0.0f, false);
+}
+
+void APDRangedEnemyController::UpdateHeadScan()
+{
+	APDRangedEnemy* Enemy = GetEnemy();
+	if (!Enemy) return;
+	// 일정한 진자처럼 보이지 않게 두 주기를 섞는다.
+	const float Elapsed = static_cast<float>(GetWorld()->GetTimeSeconds() - HeadScanStart);
+	const float Wave = 0.75f * FMath::Sin(Elapsed * 0.9f) + 0.25f * FMath::Sin(Elapsed * 2.3f + 1.0f);
+	Enemy->SetInvestigationScan(HeadScanDirection * HeadScanAmplitude * Wave, true);
+}
+
+FAIRequestID APDRangedEnemyController::MoveToPoint(const FVector& Goal, const float AcceptanceRadius, const EPDRangedMovePace Pace)
+{
+	if (APDRangedEnemy* Enemy = GetEnemy()) Enemy->SetMovePace(Pace);
+	FAIMoveRequest Request(Goal);
+	Request.SetAcceptanceRadius(FMath::Max(10.0f, AcceptanceRadius));
+	Request.SetUsePathfinding(true);
+	Request.SetAllowPartialPath(false);
+	Request.SetCanStrafe(true);
+	Request.SetReachTestIncludesAgentRadius(false);
+	FNavPathSharedPtr Path;
+	const FPathFollowingRequestResult Result = MoveTo(Request, &Path);
+	if (Result.Code == EPathFollowingRequestResult::RequestSuccessful)
+	{
+		// 다른 원거리 적이 자리를 고를 때 피하도록 가는 곳을 남긴다.
+		MoveGoal = Goal;
+		MoveGoalId = Result.MoveId;
+		return Result.MoveId;
+	}
+	// 이미 도착해 있으면 성공이지만 진행 중인 이동은 없다(IsMoveActive가 거짓).
+	if (Result.Code == EPathFollowingRequestResult::AlreadyAtGoal) return FAIRequestID::AnyRequest;
+	return FAIRequestID::InvalidRequest;
+}
+
+bool APDRangedEnemyController::GetActiveMoveGoal(FVector& OutGoal) const
+{
+	if (!IsMoveActive(MoveGoalId)) return false;
+	OutGoal = MoveGoal;
 	return true;
 }
 
-void APDRangedEnemyController::ResetAllyAlertResponse()
+bool APDRangedEnemyController::IsMoveActive(const FAIRequestID RequestID) const
 {
-	bHasAllyAlert = false;
-	AllyAlertLocation = FVector::ZeroVector;
-	AllyAlertTarget.Reset();
+	const UPathFollowingComponent* PathFollowing = GetPathFollowingComponent();
+	return RequestID.IsValid() && PathFollowing && PathFollowing->GetStatus() != EPathFollowingStatus::Idle
+		&& PathFollowing->GetCurrentRequestId() == RequestID;
 }
 
-void APDRangedEnemyController::BeginInvestigationScan()
+// ---------------------------------------------------------------------------
+// 조준
+
+void APDRangedEnemyController::SetShotAim(const FVector& Point, const FRotator& Offset)
 {
-	APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn());
-	if (!HasAuthority() || !IsValid(Enemy) || !Enemy->IsAlive() || bCombatFocusActive) return;
-	InvestigationScanStartTime = GetWorld()->GetTimeSeconds();
-	InvestigationNoiseLocation = GetInvestigateLocation();
-	InvestigationScanDirection = -InvestigationScanDirection;
-	Enemy->SetInvestigationScan(0.0f, true);
-	GetWorldTimerManager().SetTimer(InvestigationScanTimer, this,
-		&APDRangedEnemyController::UpdateInvestigationScan, 0.05f, true);
+	bShotAimActive = true;
+	ShotAimPoint = Point;
+	ShotAimOffset = Offset;
 }
 
-void APDRangedEnemyController::EndInvestigationScan()
+void APDRangedEnemyController::ClearShotAim()
 {
-	GetWorldTimerManager().ClearTimer(InvestigationScanTimer);
-	if (APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn()))
+	bShotAimActive = false;
+	ShotAimOffset = FRotator::ZeroRotator;
+}
+
+void APDRangedEnemyController::GetPlayerViewPoint(FVector& OutLocation, FRotator& OutRotation) const
+{
+	Super::GetPlayerViewPoint(OutLocation, OutRotation);
+	if (!bShotAimActive) return;
+	// 사격 능력이 정한 조준점에 지금 흔들림을 더한다. 지각(눈 시점)은 바꾸지 않는다.
+	OutRotation = (ShotAimPoint - OutLocation).Rotation() + ShotAimOffset;
+}
+
+FVector APDRangedEnemyController::GetFocalPointOnActor(const AActor* Actor) const
+{
+	if (Actor && Actor == CurrentTarget)
+		return PDAIAim::GetPoint(*Actor, Situation.Threat.Get() == Actor ? Situation.FireLineBone : NAME_None);
+	return Super::GetFocalPointOnActor(Actor);
+}
+
+// ---------------------------------------------------------------------------
+// 디버그
+
+FString APDRangedEnemyController::GetDebugSummary() const
+{
+	const UPDAIUtilityOption* Active = Brain->GetActiveOption();
+	FString Threat = TEXT("no threat");
+	if (Situation.bHasThreat)
 	{
-		Enemy->SetInvestigationScan(0.0f, false);
+		const TCHAR* State = Situation.bThreatSpotted ? TEXT("spotted")
+			: (Situation.ThreatState == EPDAIThreatState::Suspected ? TEXT("suspected") : TEXT("unseen"));
+		Threat = FString::Printf(TEXT("%s aw %.2f conf %.2f err %.0f"), State, Situation.ThreatAwareness,
+			Situation.ThreatConfidence, Situation.ThreatError);
 	}
+	const TCHAR* Cover = Situation.bInCover ? (Situation.bCoverNeedsCrouch ? TEXT(" | low cover") : TEXT(" | cover")) : TEXT("");
+	return FString::Printf(TEXT("%s %s\n%s\nalert %.2f | %s%s"),
+		Active ? *Active->GetDebugLabel() : TEXT("-"), Active ? *Active->GetDebugDetail() : TEXT(""),
+		*Brain->DescribeScores(), Situation.AlertLevel, *Threat, Cover);
 }
 
-void APDRangedEnemyController::UpdateInvestigationScan()
+void APDRangedEnemyController::DrawDebug() const
 {
-	APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn());
-	if (!IsValid(Enemy) || !Enemy->IsAlive() || bCombatFocusActive)
+	const APDRangedEnemy* Enemy = GetEnemy();
+	UWorld* World = GetWorld();
+	if (!Enemy || !World) return;
+	const FVector Head = Enemy->GetActorLocation() + FVector(0.0f, 0.0f, 120.0f);
+	const UPDAIUtilityOption* Active = Brain->GetActiveOption();
+	FString Text = FString::Printf(TEXT("%s %s\n%s\nalert %.2f"),
+		Active ? *Active->GetDebugLabel() : TEXT("-"), Active ? *Active->GetDebugDetail() : TEXT(""),
+		*Brain->DescribeScores(), Situation.AlertLevel);
+	DrawDebugString(World, Head, Text, nullptr, FColor::White, 0.0f, true, 1.0f);
+	for (const FPDAIThreatRecord& Record : ThreatMemory->GetRecords())
 	{
-		EndInvestigationScan();
-		return;
+		if (Record.InfoTime < 0.0 && !Record.IsSpotted()) continue;
+		const FVector Location = ThreatMemory->GetEstimatedLocation(Record);
+		const FColor Color = Record.IsSpotted() ? FColor::Red : (Record.State == EPDAIThreatState::Suspected ? FColor::Yellow : FColor::Orange);
+		const float Error = FMath::Max(30.0f, ThreatMemory->GetLocationError(Record));
+		DrawDebugCircle(World, Location + FVector(0, 0, 5), Error, 32, Color, false, 0.0f, 0, 3.0f, FVector(1, 0, 0), FVector(0, 1, 0), false);
+		DrawDebugLine(World, Head, Location, Color, false, 0.0f, 0, 1.0f);
+		DrawDebugString(World, Location + FVector(0, 0, 40), FString::Printf(TEXT("aw %.2f conf %.2f"),
+			Record.Awareness, ThreatMemory->GetConfidence(Record)), nullptr, Color, 0.0f, true, 0.9f);
 	}
-	const float ElapsedSeconds = GetWorld()->GetTimeSeconds() - InvestigationScanStartTime;
-	Enemy->SetInvestigationScan(InvestigationScanDirection * 45.0f * FMath::Sin(ElapsedSeconds), true);
-}
-
-void APDRangedEnemyController::BeginSearchSweep(const FVector& Center)
-{
-	const APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn());
-	if (!IsValid(Enemy) || !Enemy->IsAlive()) return;
-	SearchSweep->BeginSearch(Center);
-}
-
-void APDRangedEnemyController::UpdateSearchSweep(const float DeltaSeconds)
-{
-	if (!SearchSweep->IsSearching()) return;
-	const APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn());
-	if (!IsValid(Enemy) || !Enemy->IsAlive())
+	if (FireOrder.Mode == EPDRangedFireMode::Ambush || FireOrder.Mode == EPDRangedFireMode::Suppress)
 	{
-		EndSearchSweep();
-		return;
+		DrawDebugSphere(World, FireOrder.AimPoint, 20.0f, 8, FColor::Cyan, false, 0.0f);
 	}
-	SearchSweep->UpdateSearch(DeltaSeconds);
-}
-
-void APDRangedEnemyController::EndSearchSweep()
-{
-	SearchSweep->EndSearch();
-}
-
-void APDRangedEnemyController::EndCombatFocus()
-{
-	// 엄폐 무효화가 상위 전투 상태까지 종료시켜도, 재관측 중인 표적의 재탐색 요청은 유지한다.
-	const APDRangedEnemy* ControlledEnemy = Cast<APDRangedEnemy>(GetPawn());
-	Cover->EndCombatCover(IsValid(CurrentTarget) && ControlledEnemy && ControlledEnemy->IsAlive());
-	if (!bCombatFocusActive) return;
-	ClearFocus(EAIFocusPriority::Gameplay);
-	if (ACharacter* EnemyCharacter = Cast<ACharacter>(GetPawn()))
-	{
-		if (APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(EnemyCharacter))
-		{
-			Enemy->SetCombatAiming(false);
-		}
-		if (UCharacterMovementComponent* Movement = EnemyCharacter->GetCharacterMovement())
-		{
-			Movement->bOrientRotationToMovement = bPreviousOrientRotationToMovement;
-			Movement->bUseControllerDesiredRotation = bPreviousUseControllerDesiredRotation;
-		}
-	}
-	bCombatFocusActive = false;
-}
-
-void APDRangedEnemyController::SelectVisibleTarget()
-{
-	TRACE_CPUPROFILER_EVENT_SCOPE(PDRangedTarget_Refresh);
-	const APDRangedEnemy* ControlledEnemy = Cast<APDRangedEnemy>(GetPawn());
-	if (!HasAuthority() || !IsValid(ControlledEnemy) || !ControlledEnemy->IsAlive()) return;
-#if WITH_DEV_AUTOMATION_TESTS
-	++TargetRefreshCountForTests;
-#endif
-	TArray<AActor*> SeenActors;
-	TargetSensing->CollectVisibleTargets(*this, *ControlledEnemy, *Perception, CurrentTarget.Get(),
-		[this](AActor* Candidate) { return IsHostile(Candidate); }, SeenActors);
-
-	// 기절한 플레이어는 공격 대상이 아니다. 활동 가능한 표적이 없어도 기절자를 대신 고르지 않는다.
-	AActor* NewTarget = TargetSensing->SelectNearestTarget(*ControlledEnemy, SeenActors,
-		[this](AActor* Candidate) { return IsHostile(Candidate); }, false);
-	const bool bLostSightOfTarget = IsValid(CurrentTarget) && !SeenActors.Contains(CurrentTarget.Get());
-	if (NewTarget)
-	{
-		// 관측으로 교전을 시작하면 피격 전용 탐색 결과/늦은 콜백을 더 이상 사용하지 않는다.
-		ResetHitCoverSearch();
-		// 시야 안에서 선택한 표적의 위치만 기록한다. 시야 상실 후 위치는 갱신하지 않는다.
-		TargetSensing->RememberVisibleTarget(*NewTarget);
-		// 직접 관측이 동료 알림 위치보다 우선한다. 지원 대응 여부(재전파 금지)는 교전 끝까지 유지한다.
-		ResetAllyAlertResponse();
-		bHasHitDirectionToInvestigate = false;
-		HitDirectionLocation = FVector::ZeroVector;
-	}
-	// 엄폐 이동·대기 중 벽에 가려진 것은 표적 상실이 아니다. 마지막 목격 위치는 갱신하지 않고 표적만 유지한다.
-	// 사격 위치에서 보류가 풀린 뒤에도 보이지 않으면 그때 표적 상실로 처리한다.
-	if (!NewTarget && IsValid(CurrentTarget))
-	{
-		const APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn());
-		const APDCharacterBase* TargetCharacter = Cast<APDCharacterBase>(CurrentTarget.Get());
-		const UPDHealthComponent* TargetHealth = TargetCharacter ? TargetCharacter->GetHealthComponent() : nullptr;
-		// 기절·사망한 표적은 가려져 있어도 유지하지 않는다.
-		if (Enemy && (Enemy->IsCoverHoldActive() || IsMovingToFirePosition()) && !(TargetHealth && !TargetHealth->IsAlive()))
-		{
-			NewTarget = CurrentTarget;
-		}
-	}
-	if (CurrentTarget != NewTarget)
-	{
-		StopFirePositionMove();
-		Cover->ResetFirePositionRetry();
-		if (bLostSightOfTarget && !NewTarget)
-		{
-			TargetSensing->MarkTargetLost();
-		}
-		CurrentTarget = NewTarget;
-		StartCoverSearch(NewTarget);
-		if (bCombatFocusActive)
-		{
-			if (NewTarget) SetFocus(NewTarget);
-			else ClearFocus(EAIFocusPriority::Gameplay);
-		}
-		if (APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn()))
-		{
-			if (Enemy->GetAttackTarget())
-			{
-				if (NewTarget) Enemy->StartAttack(NewTarget);
-				else Enemy->StopAttack();
-			}
-		}
-		OnDecisionChanged.Broadcast();
-	}
-	RefreshSelectedCover();
-	if (Cover->NeedsCoverRefresh() && IsValid(CurrentTarget)
-		&& SeenActors.Contains(CurrentTarget.Get()))
-	{
-		StartCoverSearch(CurrentTarget);
-		OnDecisionChanged.Broadcast();
-	}
-}
-
-void APDRangedEnemyController::OnTargetPerceptionUpdated(AActor* Actor, FAIStimulus Stimulus)
-{
-	if (!HasAuthority() || !GetPawn()) return;
-	// 동료 총성 등 비적대 자극은 표적 선정·엄폐 유지 검사까지 다시 실행할 이유가 없다.
-	if (!IsHostile(Actor)) return;
-	if (Stimulus.Type == UAISense::GetSenseID<UAISense_Hearing>())
-	{
-		if (!Stimulus.WasSuccessfullySensed()) return;
-		TargetSensing->RememberNoise(Stimulus.StimulusLocation);
-		OnDecisionChanged.Broadcast();
-	}
-	RequestTargetRefresh();
-}
-
-void APDRangedEnemyController::RequestTargetRefresh()
-{
-	if (!HasAuthority() || bTargetRefreshQueued) return;
-	bTargetRefreshQueued = true;
-	TargetRefreshRequestTimer = GetWorldTimerManager().SetTimerForNextTick(this, &ThisClass::FlushTargetRefresh);
-}
-
-void APDRangedEnemyController::FlushTargetRefresh()
-{
-	bTargetRefreshQueued = false;
-	TargetRefreshRequestTimer.Invalidate();
-	SelectVisibleTarget();
-}
-
-void APDRangedEnemyController::CancelPendingTargetRefresh()
-{
-	GetWorldTimerManager().ClearTimer(TargetRefreshRequestTimer);
-	bTargetRefreshQueued = false;
-}
-
-void APDRangedEnemyController::ClearInvestigateNoise()
-{
-	EndInvestigationScan();
-	TargetSensing->ClearNoise();
-	OnDecisionChanged.Broadcast();
-}
-
-void APDRangedEnemyController::ClearLastSeenInvestigation()
-{
-	EndInvestigationScan();
-	const bool bHadAllyAlert = bHasAllyAlert;
-	ResetAllyAlertResponse();
-	if (!TargetSensing->HasLastSeenLocation())
-	{
-		// 동료 알림만 조사했다면 직접 목격 기록(과 그 시점의 소리 기준)은 건드리지 않는다.
-		if (bHadAllyAlert) OnDecisionChanged.Broadcast();
-		return;
-	}
-	// 교전 이전에 남은 소리만 함께 소비하고, 시야 상실 뒤 들린 새 소리는 유지한다.
-	TargetSensing->ClearLastSeenInvestigation();
-	OnDecisionChanged.Broadcast();
-}
-
-void APDRangedEnemyController::RecordHitDirection(AActor* Attacker)
-{
-	const APDRangedEnemy* Enemy = Cast<APDRangedEnemy>(GetPawn());
-	if (!HasAuthority() || !IsValid(Enemy) || !Enemy->IsAlive() || !IsValid(Attacker) ||
-		!IsHostile(Attacker) || HasVisibleTarget()) return;
-	if (!bHasHitDirectionToInvestigate)
-	{
-		HitApproachOrigin = Enemy->GetNavAgentLocation();
-		VisitedHitCover.Reset();
-	}
-	ResetHitCoverSearch();
-	bHitApproaching = false;
-	HitDirectionLocation = Attacker->GetActorLocation();
-	if (FVector::DistSquared2D(GetPawn()->GetActorLocation(), HitDirectionLocation) < 1.0f) return;
-	FRotator ThreatRotation;
-	Attacker->GetActorEyesViewPoint(HitThreatEyeLocation, ThreatRotation);
-	HitThreatActor = Attacker;
-	bHasHitDirectionToInvestigate = true;
-	++HitRevision;
-	StartHitCoverSearch();
-	OnDecisionChanged.Broadcast();
-}
-
-void APDRangedEnemyController::ClearHitDirectionInvestigation()
-{
-	if (!HasAuthority()) return;
-	EndInvestigationScan();
-	ResetHitCoverSearch();
-	bHasHitDirectionToInvestigate = false;
-	bHitApproaching = false;
-	VisitedHitCover.Reset();
-	HitThreatActor.Reset();
-	HitThreatEyeLocation = FVector::ZeroVector;
-	HitDirectionLocation = FVector::ZeroVector;
-	OnDecisionChanged.Broadcast();
-}
-
-void APDRangedEnemyController::OnControlledEnemyDied(AActor* Killer)
-{
-	ResetHitCoverSearch();
-	ResetCombatCover();
-	GetWorldTimerManager().ClearTimer(TargetRefreshTimer);
-	CancelPendingTargetRefresh();
-	EndInvestigationScan();
-	EndSearchSweep();
-	EndCombatFocus();
-	CurrentTarget = nullptr;
-	TargetSensing->ClearLastSeen();
-	bHasHitDirectionToInvestigate = false;
-	TargetSensing->ClearNoise();
-	ResetAllyAlertResponse();
-	StopMovement();
-	StateTreeAI->StopLogic(TEXT("Enemy died"));
-	Cover->ResetCoverState();
-	// 컴포넌트 틱만 꺼서는 공용 지각 시스템의 감지가 중단되지 않는다.
-	Perception->UnregisterComponent();
-	SetActorTickEnabled(false);
 }
