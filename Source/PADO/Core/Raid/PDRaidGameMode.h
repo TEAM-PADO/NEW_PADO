@@ -13,6 +13,7 @@ class APawn;
 class APDRaidExtractionPoint;
 class APDBossCharacterBase;
 class UPDHealthComponent;
+class UPDInventoryComponent;
 class UPDLootPlacementComponent;
 struct FPDPersonalItemSnapshot;
 
@@ -42,6 +43,8 @@ public:
 	void NotifyRegionAssetsPrepared(class APDPlayerController* Controller, FGuid PreparationId, bool bSuccess, const FString& Error);
 	/** 이번 출격 기록과 결과를 같은 식별자로 연결합니다. */
 	FGuid GetRaidId() const { return RaidId; }
+	/** 시체로 옮기기 직전 물품을 개인 결과 표시용으로 기록합니다. */
+	void RememberInventoryBeforeCorpseLoot(const UPDInventoryComponent& Inventory);
 	/** 개발용 귀환도 미탈출자를 실패 확정하여 영속 기록을 우회하지 않습니다. */
 	bool TryEndRaidWithFailure(FString& OutError);
 	/** 본인 나가기는 개인 결과를, 호스트 나가기는 전원 결과를 확정합니다. 저장 완료는 기다리지 않습니다. */
@@ -110,6 +113,7 @@ private:
 	friend class FPDRaidWipeRulesTest;
 	friend class FPDRaidDepartureTest;
 	friend class FPDRaidPersistenceGateTest;
+	friend class FPDRaidCorpseResultTest;
 	friend class FPDRaidSpectatingTest;
 	friend class FPDRaidBossLifecycleTest;
 	friend class FPDRaidStartInfoTest;
@@ -206,6 +210,7 @@ private:
 	TSet<TWeakObjectPtr<APlayerState>> AcknowledgedRaidResults;
 	/** 다음 Tick에서 사망 판정 후 처리할 플레이어별 탈출구 완료 요청입니다. */
 	TMap<TWeakObjectPtr<APlayerState>, FName> PendingExtractionCompletions;
+	TMap<TWeakObjectPtr<APlayerState>, FPDPersonalItemSnapshot> InventoryBeforeCorpseLoot;
 	/** 종료 시 Delegate를 해제할 수 있도록 현재 연결된 탈출구를 보관합니다. */
 	TArray<TWeakObjectPtr<APDRaidExtractionPoint>> BoundExtractionPoints;
 	/** 서버 전체 종료가 시작되면 자동 정거장 귀환·탈출 판정을 중단합니다. */

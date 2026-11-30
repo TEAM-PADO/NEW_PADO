@@ -9,6 +9,7 @@ class UPDButtonBase;
 class UPDRaidResultSubsystem;
 class USizeBox;
 class UUniformGridPanel;
+class UVerticalBox;
 
 enum class EPDRaidEndScreen : uint8 { Outcome, Spectator, Debrief };
 
@@ -33,10 +34,6 @@ protected:
 	FSlateColor SuccessColor = FSlateColor(FLinearColor::White);
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Appearance")
 	FSlateColor FailureColor = FSlateColor(FLinearColor::White);
-	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Items", meta = (ClampMin = "1"))
-	int32 MaxReturnedColumns = 5;
-	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Items", meta = (ClampMin = "1"))
-	float ReturnedCellPitch = 144.f;
 
 private:
 	friend class FPDRaidEndWidgetTest;
@@ -53,10 +50,16 @@ private:
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UCommonTextBlock> StatsText;
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UCommonTextBlock> CargoText;
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UCommonTextBlock> PartyText;
+	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UVerticalBox> PartyRecords;
+	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UVerticalBox> ReturnedSection;
+	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UVerticalBox> LostSection;
+	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UCommonTextBlock> ReturnedHeading;
+	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UCommonTextBlock> EmptyItemsText;
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UCommonTextBlock> SpectatorName;
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UCommonTextBlock> SpectatorStatus;
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UPDButtonBase> ActionButton;
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UUniformGridPanel> ReturnedGrid;
+	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<UUniformGridPanel> LostGrid;
 	UPROPERTY(meta = (BindWidgetOptional)) TObjectPtr<USizeBox> ReturnedItemPrototype;
 
 	TWeakObjectPtr<UPDRaidResultSubsystem> Results;
@@ -66,5 +69,6 @@ private:
 	bool bExtracted = false;
 	bool bConfirmed = false;
 	bool bWaitingForFinisher = false;
-	int32 ReturnedColumns = 5;
+	int32 ReturnedColumns = 1;
+	int32 LostColumns = 1;
 };

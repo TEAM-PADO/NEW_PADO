@@ -3,6 +3,9 @@
 #include "Algo/Count.h"
 #include "CommonTextBlock.h"
 #include "Components/UniformGridPanel.h"
+#include "Components/UniformGridSlot.h"
+#include "Components/SizeBox.h"
+#include "Components/VerticalBox.h"
 #include "Core/GameFlow/PDGameFlowSettings.h"
 #include "Core/Raid/PDRaidGameState.h"
 #include "Core/Raid/PDRaidResultSubsystem.h"
@@ -11,10 +14,37 @@
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
 #include "UI/Common/PDButtonBase.h"
+#include "UI/Inventory/PDInventoryPresentation.h"
+#include "UI/Inventory/PDInventoryUISettings.h"
 #include "UI/PDUISubsystem.h"
 #include "UI/Raid/PDRaidResultItems.h"
 
 #define LOCTEXT_NAMESPACE "PDRaidEnd"
+
+namespace
+{
+	void SetSectionVisible(UWidget* Section, bool bVisible)
+	{
+		if (Section) Section->SetVisibility(bVisible ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+	}
+
+	void FitItemRows(UUniformGridPanel* Grid, float TileSize, int32& CurrentColumns)
+	{
+		if (!Grid || !Grid->GetParent() || !Grid->GetChildrenCount()) return;
+		const float Width = Grid->GetParent()->GetCachedGeometry().GetLocalSize().X;
+		if (Width <= 0.f) return;
+		const float Pitch = TileSize + Grid->GetSlotPadding().GetTotalSpaceAlong<Orient_Horizontal>();
+		const int32 Columns = PDRaidResultItems::FitColumns(Width, Pitch, Grid->GetChildrenCount());
+		if (Columns == CurrentColumns) return;
+		CurrentColumns = Columns;
+		for (int32 Index = 0; Index < Grid->GetChildrenCount(); ++Index)
+		{
+			auto* Slot = CastChecked<UUniformGridSlot>(Grid->GetChildAt(Index)->Slot);
+			Slot->SetRow(Index / Columns);
+			Slot->SetColumn(Index % Columns);
+		}
+	}
+}
 
 void UPDRaidEndWidget::Setup(EPDRaidEndScreen InScreen, FGuid InRaidId, bool bInExtracted)
 {
@@ -23,7 +53,7 @@ void UPDRaidEndWidget::Setup(EPDRaidEndScreen InScreen, FGuid InRaidId, bool bIn
 	bExtracted = bInExtracted;
 	bConfirmed = false;
 	bWaitingForFinisher = false;
-	ReturnedColumns = MaxReturnedColumns;
+	ReturnedColumns = LostColumns = 1;
 	LastViewedPlayer.Reset();
 	bIsModal = Screen != EPDRaidEndScreen::Spectator;
 	bIsBackHandler = bIsModal;
@@ -33,6 +63,18 @@ void UPDRaidEndWidget::Setup(EPDRaidEndScreen InScreen, FGuid InRaidId, bool bIn
 void UPDRaidEndWidget::NativeOnActivated()
 {
 	Super::NativeOnActivated();
+	if (ReturnedItemPrototype)
+	{
+		const auto* Bag = GetDefault<UPDInventoryUISettings>()->MainPresentation.LoadSynchronous();
+		if (!Bag) Bag = GetDefault<UPDInventoryPresentation>();
+		const float PaintSize = Bag->GetItemPaintSize(Bag->CellSize);
+		ReturnedItemPrototype->SetWidthOverride(PaintSize);
+		ReturnedItemPrototype->SetHeightOverride(PaintSize);
+		for (auto* Grid : {ReturnedGrid.Get(), LostGrid.Get()})
+		{
+			if (Grid) Grid->SetSlotPadding(FMargin(0.f, 0.f, Bag->ItemGap, Bag->ItemGap));
+		}
+	}
 	if (ActionButton)
 	{
 		ActionButton->OnClicked().AddUObject(this, &ThisClass::HandleAction);
@@ -93,25 +135,41 @@ void UPDRaidEndWidget::RefreshResult(const FPDRaidResultPresentation& Result)
 	}
 	if (StatsText)
 	{
-		StatsText->SetText(FText::Format(LOCTEXT("Stats", "생존 {0}    ·    AI 처치 {1}"),
+		const FText Format = Screen == EPDRaidEndScreen::Debrief
+			? LOCTEXT("DebriefStats", "생존 시간  {0}     ·     AI 처치  {1}") : LOCTEXT("Stats", "생존 {0}    ·    AI 처치 {1}");
+		StatsText->SetText(FText::Format(Format,
 			bReady ? FText::FromString(FString::Printf(TEXT("%02d:%02d"), Seconds / 60, Seconds % 60)) : Dash,
 			Result.bHasKillCount ? FText::AsNumber(Result.KillCount) : Dash));
 	}
-	if (CargoText)
+	if (Screen == EPDRaidEndScreen::Outcome && CargoText)
 	{
 		const FText Count = bReady ? FText::AsNumber(Result.ReturnedItemCount) : Dash;
 		CargoText->SetText(bExtracted ? FText::Format(LOCTEXT("Cargo", "가져온 물품 {0}"), Count)
 			: FText::Format(LOCTEXT("Loss", "보존한 물품 {0}    ·    잃은 물품 {1}"),
 				Count, bReady ? FText::AsNumber(Result.LostItemCount) : Dash));
 	}
-	if (ReturnedGrid) PDRaidResultItems::Populate(*this, *ReturnedGrid, ReturnedItemPrototype, Result.ReturnedItems, ReturnedColumns);
+	if (Screen == EPDRaidEndScreen::Debrief)
+	{
+		const bool bHasReturned = bReady && !Result.ReturnedItems.IsEmpty();
+		const bool bHasLost = bReady && !Result.LostItems.IsEmpty();
+		SetSectionVisible(ReturnedSection, bHasReturned);
+		SetSectionVisible(LostSection, bHasLost);
+		SetSectionVisible(EmptyItemsText, bReady && !bHasReturned && !bHasLost);
+		if (ReturnedHeading) ReturnedHeading->SetText(bExtracted ? LOCTEXT("ReturnedItems", "가져온 물품") : LOCTEXT("KeptItems", "보존한 물품"));
+		if (ReturnedGrid) PDRaidResultItems::Populate(*this, *ReturnedGrid, ReturnedItemPrototype, Result.ReturnedItems, ReturnedColumns);
+		if (LostGrid) PDRaidResultItems::Populate(*this, *LostGrid, ReturnedItemPrototype, Result.LostItems, LostColumns);
+	}
 }
 
 void UPDRaidEndWidget::RefreshParty()
 {
 	if (Screen == EPDRaidEndScreen::Debrief) RefreshDebriefAction();
 	const APDRaidGameState* State = GetWorld() ? GetWorld()->GetGameState<APDRaidGameState>() : nullptr;
-	if (!State) return;
+	if (!State)
+	{
+		SetSectionVisible(PartyRecords, false);
+		return;
+	}
 	const TArray<FPDRaidParticipant>& Participants = State->GetRaidParticipants();
 	if (Screen == EPDRaidEndScreen::Spectator)
 	{
@@ -131,15 +189,13 @@ void UPDRaidEndWidget::RefreshParty()
 	const APlayerController* Controller = GetOwningPlayer();
 	for (const FPDRaidParticipant& Entry : Participants)
 	{
-		if (!IsValid(Entry.PlayerState)) continue;
-		const bool bSelf = Controller && Controller->PlayerState == Entry.PlayerState;
-		const FText Name = bSelf ? LOCTEXT("Self", "나") : FText::FromString(Entry.PlayerState->GetPlayerName());
+		if (!IsValid(Entry.PlayerState) || (Controller && Controller->PlayerState == Entry.PlayerState)) continue;
+		const FText Name = FText::FromString(Entry.PlayerState->GetPlayerName());
 		const FText Status = Entry.State == EPDRaidParticipantState::Extracted ? LOCTEXT("MemberExtracted", "탈출")
 			: Entry.bLeaving ? LOCTEXT("MemberLeft", "이탈") : LOCTEXT("MemberFailed", "사망");
-		FString Row = FText::Format(LOCTEXT("PartyRow", "{0}    ·    {1}"), Name, Status).ToString();
-		if (bSelf) Rows.Insert(MoveTemp(Row), 0);
-		else Rows.Add(MoveTemp(Row));
+		Rows.Add(FText::Format(LOCTEXT("PartyRow", "{0}    ·    {1}"), Name, Status).ToString());
 	}
+	SetSectionVisible(PartyRecords, Participants.Num() > 1 && !Rows.IsEmpty());
 	PartyText->SetText(FText::FromString(FString::Join(Rows, TEXT("\n"))));
 }
 
@@ -178,19 +234,10 @@ void UPDRaidEndWidget::NativeTick(const FGeometry& Geometry, float DeltaSeconds)
 	{
 		RefreshSpectator();
 	}
-	if (ReturnedGrid)
+	if (ReturnedItemPrototype)
 	{
-		const float Width = ReturnedGrid->GetCachedGeometry().GetLocalSize().X;
-		const int32 Columns = PDRaidResultItems::FitColumns(Width, ReturnedCellPitch, MaxReturnedColumns);
-		if (Width > 0.f && Columns != ReturnedColumns)
-		{
-			ReturnedColumns = Columns;
-			FPDRaidResultPresentation Result;
-			if (UPDRaidResultSubsystem* Source = Results.Get(); Source && Source->GetLatestResult(Result) && Result.RaidId == RaidId)
-			{
-				PDRaidResultItems::Populate(*this, *ReturnedGrid, ReturnedItemPrototype, Result.ReturnedItems, ReturnedColumns);
-			}
-		}
+		FitItemRows(ReturnedGrid, ReturnedItemPrototype->GetWidthOverride(), ReturnedColumns);
+		FitItemRows(LostGrid, ReturnedItemPrototype->GetWidthOverride(), LostColumns);
 	}
 }
 

@@ -6,12 +6,19 @@
 #include "UI/Raid/PDRaidEndWidget.h"
 #include "UI/PDUISettings.h"
 #include "UI/Common/PDButtonBase.h"
+#include "UI/Inventory/PDInventoryItemWidget.h"
+#include "UI/Inventory/PDInventoryPresentation.h"
+#include "UI/Inventory/PDInventoryUISettings.h"
 #include "Components/CanvasPanel.h"
+#include "Components/ScrollBox.h"
 #include "Core/Raid/PDRaidGameState.h"
+#include "Core/Raid/PDRaidResultSubsystem.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
+#include "Engine/LocalPlayer.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerState.h"
+#include "GameFramework/PlayerController.h"
 #include "ICommonInputModule.h"
 #include "CommonInputSettings.h"
 #include "CommonTextBlock.h"
@@ -69,11 +76,19 @@ bool FPDRaidEndWidgetTest::RunTest(const FString&)
 	Result.SurvivalSeconds = 462.f;
 	Result.KillCount = 3;
 	Result.bHasKillCount = true;
-	Result.ReturnedItemCount = 2;
-	Result.LostItemCount = 5;
-	FPDRaidResultItem& Item = Result.ReturnedItems.AddDefaulted_GetRef();
-	Item.ItemId = FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Consumable.Heal"));
-	Item.Quantity = 2;
+	Result.RegionId = TEXT("Region_Next");
+	const auto MakeItem = [](const TCHAR* Id, int32 Quantity)
+	{
+		FPDRaidResultItem Item;
+		Item.InstanceId = FGuid::NewGuid();
+		Item.ItemId = FGameplayTag::RequestGameplayTag(FName(Id));
+		Item.Quantity = Quantity;
+		return Item;
+	};
+	Result.ReturnedItems = { MakeItem(TEXT("Item.Id.Material.CoreFragment"), 1) };
+	Result.ReturnedItemCount = 1;
+	Result.LostItems = { MakeItem(TEXT("Item.Id.Consumable.Heal"), 2), MakeItem(TEXT("Item.Id.Ammo.Rifle.Basic"), 15) };
+	Result.LostItemCount = 17;
 	Outcome->Setup(EPDRaidEndScreen::Outcome, Result.RaidId, false);
 	const auto OutcomeSlate = Outcome->TakeWidget();
 	Outcome->ActivateWidget();
@@ -107,19 +122,55 @@ bool FPDRaidEndWidgetTest::RunTest(const FString&)
 	Debrief->Setup(EPDRaidEndScreen::Debrief, Result.RaidId, false);
 	const auto DebriefSlate = Debrief->TakeWidget();
 	Debrief->ActivateWidget();
-	Debrief->HandleResultChanged(Result);
 	TestNotNull(TEXT("Debrief has a completion action"), Debrief->ActionButton.Get());
 	TestNotNull(TEXT("Debrief has a party record"), Debrief->PartyText.Get());
-	if (TestNotNull(TEXT("Debrief binds its item grid"), Debrief->ReturnedGrid.Get()))
+	auto* Returned = Debrief->ReturnedGrid.Get();
+	auto* Lost = Cast<UUniformGridPanel>(Debrief->GetWidgetFromName(TEXT("LostGrid")));
+	auto* ReturnedSection = Debrief->GetWidgetFromName(TEXT("ReturnedSection"));
+	auto* LostSection = Debrief->GetWidgetFromName(TEXT("LostSection"));
+	auto* Empty = Cast<UCommonTextBlock>(Debrief->GetWidgetFromName(TEXT("EmptyItemsText")));
+	auto* HeadingText = Cast<UCommonTextBlock>(Debrief->GetWidgetFromName(TEXT("ReturnedHeading")));
+	auto* PartyRecords = Debrief->GetWidgetFromName(TEXT("PartyRecords"));
+	if (!TestNotNull(TEXT("Returned grid"), Returned) || !TestNotNull(TEXT("Lost grid"), Lost)
+		|| !TestNotNull(TEXT("Returned section"), ReturnedSection) || !TestNotNull(TEXT("Lost section"), LostSection)
+		|| !TestNotNull(TEXT("Empty status"), Empty) || !TestNotNull(TEXT("Returned heading"), HeadingText)
+		|| !TestNotNull(TEXT("Party records"), PartyRecords)) return false;
+	TestNull(TEXT("The debrief has no separate item totals"), Debrief->GetWidgetFromName(TEXT("CargoText")));
+	TestNull(TEXT("The outcome replaces the generic end title"), Debrief->GetWidgetFromName(TEXT("DebriefTitle")));
+	TestNull(TEXT("The local outcome has no duplicate qualifier"), Debrief->GetWidgetFromName(TEXT("PersonalLabel")));
+	TestFalse(TEXT("Receiving an unknown result does not report an empty inventory"), Empty->IsVisible());
+	TestFalse(TEXT("Cargo sections wait for the confirmed result"), ReturnedSection->IsVisible() || LostSection->IsVisible());
+	TestTrue(TEXT("Unreceived statistics use a dash"), Debrief->StatsText && Debrief->StatsText->GetText().ToString().Contains(TEXT("—")));
+	auto* Results = Instance->GetSubsystem<UPDRaidResultSubsystem>();
+	if (!TestNotNull(TEXT("Client result subscription"), Results)) return false;
+	Results->PublishConfirmedResult(Result);
+	TestTrue(TEXT("Both item categories appear when present"), ReturnedSection->IsVisible() && LostSection->IsVisible());
+	TestFalse(TEXT("A populated debrief hides the empty message"), Empty->IsVisible());
+	TestEqual(TEXT("Death labels the items kept"), HeadingText->GetText().ToString(), FString(TEXT("보존한 물품")));
+	TestEqual(TEXT("Returned records populate one slot per stack"), Returned->GetChildrenCount(), Result.ReturnedItems.Num());
+	TestEqual(TEXT("Loss records populate one slot per stack"), Lost->GetChildrenCount(), Result.LostItems.Num());
+	const auto GetTile = [](const UUniformGridPanel& Grid, int32 Index)
 	{
-		TestEqual(TEXT("Debrief preserves the returned item list"), Debrief->ReturnedGrid->GetChildrenCount(), 1);
-		if (auto* Cell = Debrief->ReturnedGrid->GetChildAt(0))
+		auto* Cell = Grid.GetChildAt(Index);
+		return Cell ? Cast<UPDInventoryItemWidget>(PDUIAuthored::FindDescendant(*Cell, TEXT("Item_Returned"))) : nullptr;
+	};
+	const auto CheckStack = [&](const UUniformGridPanel& Grid, int32 Index, const FPDRaidResultItem& Expected)
+	{
+		auto* Tile = GetTile(Grid, Index);
+		if (!TestNotNull(TEXT("Shared inventory result slot"), Tile)) return;
+		TestEqual(TEXT("The tile uses the authored inventory class"), Tile->GetClass()->GetFName(), FName(TEXT("WBP_InventoryItem_C")));
+		TestEqual(TEXT("Each slot keeps the original result instance"), Tile->GetItem().InstanceId, Expected.InstanceId);
+		TestEqual(TEXT("Each slot keeps the original item type"), Tile->GetItem().ItemId, Expected.ItemId);
+		if (auto* Count = Cast<UTextBlock>(Tile->GetWidgetFromName(TEXT("Text_Count"))))
 		{
-			const auto* Tile = PDUIAuthored::FindDescendant(*Cell, TEXT("Item_Returned"));
-			TestEqual(TEXT("Debrief uses the shared inventory item widget"), Tile ? Tile->GetClass()->GetFName() : NAME_None,
-				FName(TEXT("WBP_InventoryItem_C")));
+			TestEqual(TEXT("Only stacked cargo shows a quantity"), Count->IsVisible(), Expected.Quantity > 1);
+			if (Expected.Quantity > 1) TestEqual(TEXT("Stack size is displayed within its tile"), Count->GetText().ToString(), FText::AsNumber(Expected.Quantity).ToString());
 		}
-	}
+		else AddError(TEXT("The inventory slot is missing its stack label"));
+	};
+	CheckStack(*Returned, 0, Result.ReturnedItems[0]);
+	CheckStack(*Lost, 0, Result.LostItems[0]);
+	CheckStack(*Lost, 1, Result.LostItems[1]);
 	TestNull(TEXT("Debrief has no item name label"), Debrief->GetWidgetFromName(TEXT("Text_ReturnedName")));
 	TestNull(TEXT("Debrief uses a standalone designer layout"), Debrief->GetWidgetFromName(TEXT("LoadingSurface")));
 	auto* Shade = Debrief->GetWidgetFromName(TEXT("BackdropFade"));
@@ -129,7 +180,7 @@ bool FPDRaidEndWidgetTest::RunTest(const FString&)
 	{
 		const float EarlyShade = Shade->GetRenderOpacity();
 		TestTrue(FString::Printf(TEXT("The raid scene remains visible at the start, opacity %.2f"), EarlyShade), EarlyShade < .25f);
-		TestTrue(TEXT("The heading starts after the scene begins to darken"), Heading->GetRenderOpacity() < .05f);
+		TestTrue(FString::Printf(TEXT("The heading starts after the scene begins to darken, opacity %.3f"), Heading->GetRenderOpacity()), Heading->GetRenderOpacity() < .05f);
 		SeekEntrance(Debrief, .24f);
 		const float MidShade = Shade->GetRenderOpacity();
 		TestTrue(FString::Printf(TEXT("The scene darkens progressively, opacity %.2f"), MidShade), MidShade > EarlyShade + .2f);
@@ -141,6 +192,8 @@ bool FPDRaidEndWidgetTest::RunTest(const FString&)
 		TestTrue(TEXT("The panel, heading and stats finish the reveal"),
 			Shade->GetRenderOpacity() > .99f && Heading->GetRenderOpacity() > .99f && Records->GetRenderOpacity() > .99f);
 	}
+	TestFalse(TEXT("The solo result omits party records"), PartyRecords->IsVisible());
+	TestTrue(TEXT("The solo debrief renders"), PDInventoryControlsTests::Capture(DebriefSlate, TEXT("RaidEnd-Debrief.png"), FVector2D(1920, 1080)));
 
 	const auto* ButtonText = FindFProperty<FTextProperty>(UPDButtonBase::StaticClass(), TEXT("ButtonText"));
 	if (ButtonText && Debrief->ActionButton)
@@ -150,24 +203,108 @@ bool FPDRaidEndWidgetTest::RunTest(const FString&)
 		UWorld* World = Instance->GetWorld();
 		auto* RaidState = World->SpawnActor<APDRaidGameState>();
 		World->SetGameState(RaidState);
+		auto* Controller = World->SpawnActor<APlayerController>();
+		auto* Local = NewObject<ULocalPlayer>(GEngine);
+		Local->PlayerController = Controller;
+		Controller->Player = Local;
+		Controller->SetAsLocalPlayerController();
+		if (!Local->GetPlayerController(World)) World->AddController(Controller);
+		Debrief->SetOwningPlayer(Controller);
+		if (!TestTrue(TEXT("The debrief resolves the local controller in this world"), Debrief->GetOwningPlayer() == Controller)) return false;
 		const auto* ParticipantsProperty = FindFProperty<FArrayProperty>(APDRaidGameState::StaticClass(), TEXT("RaidParticipants"));
 		auto& Participants = *ParticipantsProperty->ContainerPtrToValuePtr<TArray<FPDRaidParticipant>>(RaidState);
-		for (int32 Index = 0; Index < 2; ++Index)
+		auto* Self = World->SpawnActor<APlayerState>();
+		Self->SetPlayerName(TEXT("LocalTester"));
+		Controller->PlayerState = Self;
+		auto* Peer = World->SpawnActor<APlayerState>();
+		Peer->SetPlayerName(TEXT("PeerTester"));
+		for (auto* Member : { Self, Peer })
 		{
 			auto& Participant = Participants.AddDefaulted_GetRef();
-			Participant.PlayerState = World->SpawnActor<APlayerState>();
+			Participant.PlayerState = Member;
 			Participant.State = EPDRaidParticipantState::Extracted;
 		}
 		Debrief->RefreshParty();
 		TestEqual(TEXT("Party debrief confirms readiness"), GetActionLabel(), FString(TEXT("복귀 준비 완료")));
+		TestTrue(TEXT("Multiplayer shows party records"), PartyRecords->IsVisible());
+		const FString Party = Debrief->PartyText->GetText().ToString();
+		TestTrue(TEXT("Party records include the other player's result"), Party.Contains(TEXT("PeerTester")) && Party.Contains(TEXT("탈출")));
+		TestFalse(TEXT("The local result has no duplicate party row"), Party.Contains(TEXT("LocalTester")) || Party.Contains(TEXT("나")) || Party.Contains(TEXT("\n")));
 		Debrief->bConfirmed = true;
 		Debrief->RefreshParty();
 		TestEqual(TEXT("A ready party member sees the waiting state"), GetActionLabel(), FString(TEXT("파티원 대기 중")));
 		TestFalse(TEXT("Party confirmation remains disabled after it is sent"), Debrief->ActionButton->GetIsEnabled());
 		Debrief->bConfirmed = false;
+		Participants.SetNum(1);
 		Debrief->RefreshParty();
+		TestFalse(TEXT("A one-person roster hides the party panel"), PartyRecords->IsVisible());
 	}
-	PDInventoryControlsTests::Capture(DebriefSlate, TEXT("RaidEnd-Debrief.png"), FVector2D(1920, 1080));
+	const auto ShowNewResult = [&](FPDRaidResultPresentation& Next)
+	{
+		Next.RaidId = FGuid::NewGuid();
+		Debrief->DeactivateWidget();
+		Debrief->Setup(EPDRaidEndScreen::Debrief, Next.RaidId, Next.bExtracted);
+		Debrief->ActivateWidget();
+		Results->PublishConfirmedResult(Next);
+		SeekEntrance(Debrief, .57f);
+	};
+	FPDRaidResultPresentation Next;
+	Next.bExtracted = true;
+	Next.ReturnedItems = Result.ReturnedItems;
+	Next.ReturnedItemCount = 1;
+	ShowNewResult(Next);
+	TestTrue(TEXT("Extraction displays just the returned category"), ReturnedSection->IsVisible() && !LostSection->IsVisible() && !Empty->IsVisible());
+	TestEqual(TEXT("Extraction names the recovered items"), HeadingText->GetText().ToString(), FString(TEXT("가져온 물품")));
+	Next.bExtracted = false;
+	Next.ReturnedItems.Reset();
+	Next.ReturnedItemCount = 0;
+	Next.LostItems = Result.LostItems;
+	Next.LostItemCount = Result.LostItemCount;
+	ShowNewResult(Next);
+	TestTrue(TEXT("Loss-only results use one category"), LostSection->IsVisible() && !ReturnedSection->IsVisible() && !Empty->IsVisible());
+	Next.LostItems.Reset();
+	Next.LostItemCount = 0;
+	ShowNewResult(Next);
+	TestTrue(TEXT("Confirmed empty cargo produces one empty state"), Empty->IsVisible() && !ReturnedSection->IsVisible() && !LostSection->IsVisible());
+	TestEqual(TEXT("Empty cargo clears both previous grids"), Returned->GetChildrenCount() + Lost->GetChildrenCount(), 0);
+
+	if (FApp::CanEverRender())
+	{
+		const auto* Bag = GetDefault<UPDInventoryUISettings>()->MainPresentation.LoadSynchronous();
+		if (!TestNotNull(TEXT("Main inventory slot design"), Bag)) return false;
+		const float PaintSize = Bag->GetItemPaintSize(Bag->CellSize);
+		for (int32 Index = 0; Index < 45; ++Index)
+		{
+			Next.ReturnedItems.Add(MakeItem(TEXT("Item.Id.Material.CoreFragment"), 1));
+			Next.LostItems.Add(MakeItem(TEXT("Item.Id.Consumable.Heal"), 2));
+		}
+		Next.ReturnedItemCount = 45;
+		Next.LostItemCount = 90;
+		ShowNewResult(Next);
+		for (const FIntPoint Size : {FIntPoint(1920,1080), FIntPoint(1280,720)})
+		{
+			const FString Name = FString::Printf(TEXT("RaidEnd-Debrief-Overflow-%dx%d.png"), Size.X, Size.Y);
+			if (!TestTrue(TEXT("The large debrief renders"), PDInventoryControlsTests::Capture(DebriefSlate, *Name, FVector2D(Size)))) return false;
+			for (auto* Grid : {Returned, Lost})
+			{
+				TestEqual(TEXT("Overflow keeps every stack"), Grid->GetChildrenCount(), 45);
+				const auto* First = GetTile(*Grid, 0);
+				const auto* Second = GetTile(*Grid, 1);
+				if (!TestNotNull(TEXT("First painted tile"), First) || !TestNotNull(TEXT("Second painted tile"), Second)) return false;
+				const FGeometry& FirstGeo = First->GetCachedGeometry();
+				const FVector2D TileSize = FirstGeo.GetLocalSize();
+				TestTrue(FString::Printf(TEXT("%s at %d: tile %.1fx%.1f matches inventory %.1f"), *Grid->GetName(), Size.X,
+					TileSize.X, TileSize.Y, PaintSize), TileSize.Equals(FVector2D(PaintSize), .5f));
+				const FVector2D NextOrigin = FirstGeo.AbsoluteToLocal(Second->GetCachedGeometry().GetAbsolutePosition());
+				TestTrue(FString::Printf(TEXT("%s at %d: neighboring slots are one bag pitch %.1f apart (%.1f, %.1f)"),
+					*Grid->GetName(), Size.X, Bag->CellSize, NextOrigin.X, NextOrigin.Y),
+					NextOrigin.Equals(FVector2D(Bag->CellSize, 0.f), .5f));
+				const auto* Scroll = Cast<UScrollBox>(Debrief->GetWidgetFromName(Grid == Returned ? TEXT("ReturnedItemsScroll") : TEXT("LostItemsScroll")));
+				if (!TestNotNull(TEXT("The item group has an independent scroll area"), Scroll)) return false;
+				TestTrue(TEXT("Overflow can be scrolled"), Scroll->GetScrollOffsetOfEnd() > 0.f);
+			}
+		}
+	}
 	Debrief->DeactivateWidget();
 	return true;
 }

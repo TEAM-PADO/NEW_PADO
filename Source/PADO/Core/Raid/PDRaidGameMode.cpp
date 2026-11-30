@@ -269,6 +269,7 @@ bool APDRaidGameMode::EnsureRaidStartSaved()
 	{
 		bRaidStartSaveRequested = true;
 		RaidId = FGuid::NewGuid();
+		InventoryBeforeCorpseLoot.Reset();
 		InitializeRaidParticipants();
 		State->SetRaidStartPending(RaidId, true);
 		for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
@@ -846,6 +847,18 @@ void APDRaidGameMode::PublishRaidResultPresentation(APlayerState* PlayerState, c
 	Controller->ClientReceiveRaidResultPresentation(Result);
 }
 
+void APDRaidGameMode::RememberInventoryBeforeCorpseLoot(const UPDInventoryComponent& Inventory)
+{
+	APlayerState* PlayerState = Cast<APlayerState>(Inventory.GetOwner());
+	const APDRaidGameState* State = GetGameState<APDRaidGameState>();
+	const FPDRaidParticipant* Participant = PlayerState && State ? State->FindRaidParticipant(PlayerState) : nullptr;
+	if (HasAuthority() && IsMatchInProgress() && RaidId.IsValid() && Participant && Participant->IsUnresolved()
+		&& !InventoryBeforeCorpseLoot.Contains(PlayerState))
+	{
+		InventoryBeforeCorpseLoot.Add(PlayerState, Inventory.MakeSnapshot());
+	}
+}
+
 bool APDRaidGameMode::BuildRaidResultPresentation(APlayerState* PlayerState, const bool bExtracted,
 	const EPDRaidResultEndReason EndReason, const FPDPersonalItemSnapshot& Before,
 	const FPDPersonalItemSnapshot& Final, FPDRaidResultPresentation& Result) const
@@ -860,8 +873,10 @@ bool APDRaidGameMode::BuildRaidResultPresentation(APlayerState* PlayerState, con
 	}
 	FString Error;
 	const bool bPartyResolved = !HasUnresolvedParticipant(State->GetRaidParticipants());
+	const FPDPersonalItemSnapshot* BeforeDeath = bExtracted ? nullptr : InventoryBeforeCorpseLoot.Find(PlayerState);
 	if (!Profiles->BuildRaidResultPresentation(Controller->GetSessionProfileParticipantId(), RaidId, RaidRegionId,
-		bExtracted, bPartyResolved, EndReason, RaidStartedServerTime, Participant->ResolvedAtServerTime, Before, Final, Result, Error))
+		bExtracted, bPartyResolved, EndReason, RaidStartedServerTime, Participant->ResolvedAtServerTime,
+		BeforeDeath ? *BeforeDeath : Before, Final, Result, Error))
 	{
 		UE_LOG(LogPDSession, Warning, TEXT("Raid result presentation unavailable: Player=%s Error=%s"),
 			*GetNameSafe(PlayerState), *Error);
@@ -1364,6 +1379,7 @@ void APDRaidGameMode::Logout(AController* Exiting)
 			}
 		}
 	}
+	InventoryBeforeCorpseLoot.Remove(Exiting ? Exiting->PlayerState.Get() : nullptr);
 	Super::Logout(Exiting);
 }
 
