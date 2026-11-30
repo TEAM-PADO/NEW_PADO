@@ -26,12 +26,21 @@ public:
 	UFUNCTION(BlueprintPure, Category = "PADO|Inventory")
 	UPDInventoryComponent* GetInventoryComponent() const { return Inventory; }
 
+	/** 0 keeps normal pawn startup. Placed raid enemies with a threshold wait for the confirmed starting party. */
+	UPROPERTY(EditInstanceOnly, Category="Raid|Placement", meta=(ClampMin="0", ClampMax="4"))
+	int32 MinimumStartingPlayers = 0;
+
+	virtual void SpawnDefaultController() override;
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void PossessedBy(AController* NewController) override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
 	void InitializeOwnedAbilitySystem();
+	void ResolveRaidPlacement(const FGuid& RaidId, int32 StartingPlayers);
+	bool bRaidPlacementResolved = false;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PADO|Ability", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UPDAbilitySystemComponent> OwnedAbilitySystem;

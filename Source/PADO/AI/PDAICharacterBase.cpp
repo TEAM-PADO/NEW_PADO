@@ -5,6 +5,7 @@
 #include "PADO/AbilitySystem/Attribute/PDCombatAttributeSet.h"
 #include "PADO/Inventory/PDInventoryComponent.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
+#include "PADO/Core/Raid/PDRaidGameState.h"
 
 APDAICharacterBase::APDAICharacterBase(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
@@ -29,6 +30,60 @@ void APDAICharacterBase::BeginPlay()
 {
 	Super::BeginPlay();
 	InitializeOwnedAbilitySystem();
+	if (HasAuthority() && MinimumStartingPlayers > 0)
+	{
+		if (APDRaidGameState* Raid = GetWorld()->GetGameState<APDRaidGameState>())
+		{
+			FGuid RaidId;
+			int32 StartingPlayers = 0;
+			if (Raid->TryGetRaidStartInfo(RaidId, StartingPlayers))
+			{
+				ResolveRaidPlacement(RaidId, StartingPlayers);
+			}
+			else
+			{
+				Raid->OnRaidStarted().AddUObject(this, &ThisClass::ResolveRaidPlacement);
+			}
+		}
+		else
+		{
+			// Standalone AI preview worlds have no raid start event.
+			bRaidPlacementResolved = true;
+			SpawnDefaultController();
+		}
+	}
+}
+
+void APDAICharacterBase::SpawnDefaultController()
+{
+	// APawn normally possesses placed enemies during PostInitializeComponents, before the raid gates.
+	if (MinimumStartingPlayers <= 0 || bRaidPlacementResolved)
+	{
+		Super::SpawnDefaultController();
+	}
+}
+
+void APDAICharacterBase::ResolveRaidPlacement(const FGuid& RaidId, int32 StartingPlayers)
+{
+	if (StartingPlayers < MinimumStartingPlayers)
+	{
+		Destroy();
+		return;
+	}
+	bRaidPlacementResolved = true;
+	SpawnDefaultController();
+}
+
+void APDAICharacterBase::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (MinimumStartingPlayers > 0 && HasAuthority())
+	{
+		if (APDRaidGameState* Raid = GetWorld()->GetGameState<APDRaidGameState>())
+		{
+			Raid->OnRaidStarted().RemoveAll(this);
+		}
+	}
+	Super::EndPlay(EndPlayReason);
 }
 
 void APDAICharacterBase::PossessedBy(AController* NewController)

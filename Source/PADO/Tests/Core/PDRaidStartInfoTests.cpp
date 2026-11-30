@@ -1,5 +1,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
+#include "AIController.h"
+#include "AI/RangedEnemy/PDRangedEnemy.h"
 #include "Core/Raid/PDRaidGameMode.h"
 #include "Core/Raid/PDRaidGameState.h"
 #include "GameFramework/GameSession.h"
@@ -37,6 +39,31 @@ bool FPDRaidStartInfoTest::RunTest(const FString& Parameters)
 			return false;
 		}
 		Mode->RaidId = FGuid::NewGuid();
+		auto SpawnPlacedEnemy = [World](int32 MinimumPlayers, float Offset)
+		{
+			const FTransform Transform(FVector(Offset, 0.0f, 100.0f));
+			auto* Enemy = World->SpawnActorDeferred<APDRangedEnemy>(APDRangedEnemy::StaticClass(), Transform,
+				nullptr, nullptr, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+			if (Enemy)
+			{
+				Enemy->MinimumStartingPlayers = MinimumPlayers;
+				Enemy->AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
+				Enemy->AIControllerClass = AAIController::StaticClass();
+				Enemy->FinishSpawning(Transform);
+				if (!Enemy->HasActorBegunPlay()) Enemy->DispatchBeginPlay();
+			}
+			return Enemy;
+		};
+		TArray<TWeakObjectPtr<APDRangedEnemy>> PartyEnemies;
+		for (int32 Tier = 1; Tier <= 4; ++Tier)
+		{
+			APDRangedEnemy* Enemy = SpawnPlacedEnemy(Tier, Tier * 500.f);
+			if (TestNotNull(TEXT("Placed enemy waiting for raid confirmation"), Enemy))
+			{
+				TestNull(TEXT("No AI possession during loading"), Enemy->GetController());
+			}
+			PartyEnemies.Add(Enemy);
+		}
 		State->PlayerArray.Reset();
 		for (int32 Index = 0; Index < PlayerCount; ++Index)
 		{
@@ -77,6 +104,15 @@ bool FPDRaidStartInfoTest::RunTest(const FString& Parameters)
 		State->SetRole(ROLE_Authority);
 		/** 저장 ACK 자체가 아니라 게이트 이후 엔진의 매치 상태 전환·시작 훅 연결을 재현합니다. */
 		Mode->SetMatchState(MatchState::InProgress);
+		for (int32 Index = 0; Index < PartyEnemies.Num(); ++Index)
+		{
+			const bool bIncluded = Index < PlayerCount;
+			TestEqual(TEXT("Only the confirmed starting party's placements survive"), PartyEnemies[Index].IsValid(), bIncluded);
+			if (bIncluded && PartyEnemies[Index].IsValid())
+			{
+				TestNotNull(TEXT("Included patrol gets its controller at raid start"), PartyEnemies[Index]->GetController());
+			}
+		}
 		TestEqual(TEXT("실제 시작 알림 한 번"), NoticeCount, 1);
 		State->OnRaidStarted().Remove(Handle);
 		TestTrue(TEXT("늦게 연결해도 현재 정보 조회 가능"), State->TryGetRaidStartInfo(ObservedRaidId, ObservedPlayerCount));
@@ -88,6 +124,11 @@ bool FPDRaidStartInfoTest::RunTest(const FString& Parameters)
 		State->MarkParticipantLeaving(DepartingPlayer);
 		State->RemoveRaidParticipant(DepartingPlayer);
 		State->PlayerArray.Remove(DepartingPlayer);
+		APDRangedEnemy* LateEnemy = SpawnPlacedEnemy(PlayerCount, 3000.f);
+		if (TestTrue(TEXT("Late streamed placement keeps original party size"), IsValid(LateEnemy)))
+		{
+			TestNotNull(TEXT("Late eligible placement can patrol"), LateEnemy->GetController());
+		}
 		/** 이동 실패 재개는 결과가 모두 정해지기 전이라도 참가자/상자를 재초기화하지 않습니다. */
 		int32 RetryNotices = 0;
 		const FDelegateHandle RetryHandle = State->OnRaidStarted().AddLambda([&](const FGuid&, int32) { ++RetryNotices; });
