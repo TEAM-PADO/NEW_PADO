@@ -31,8 +31,7 @@ bool FPDSettingsAvailabilityTest::RunTest(const FString&)
  }
  for (const TCHAR* Key : {TEXT("Accessibility.CameraShake"), TEXT("General.SubtitleSize"), TEXT("General.SubtitleBackground"), TEXT("General.Language")})
  {
-  TestFalse(FString(Key), VM->FindItem(Key)->IsEditable());
-  TestFalse(TEXT("Unavailable feature has reason"), VM->FindItem(Key)->GetDisabledReason().IsEmpty());
+  TestNull(FString(Key) + TEXT(" is omitted until the feature is supported"), VM->FindItem(Key));
  }
  auto* Post = Cast<UPDSettingChoiceViewModel>(VM->FindItem(TEXT("Graphics.PostProcess")));
  Post->SelectOption(0);

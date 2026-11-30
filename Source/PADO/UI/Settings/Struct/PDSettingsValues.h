@@ -19,12 +19,9 @@ struct PADO_API FPDSettingsValues
 	static constexpr int32 MaxSelectableQuality = UPDGameUserSettings::MaxQualityLevel;
 
 	// 일반
-	FString Culture;
 	float UIScale = UPDGameUserSettings::DefaultUIScale;
 	EPDPerformanceInfo PerformanceInfo = EPDPerformanceInfo::Off;
 	bool bSubtitlesEnabled = true;
-	EPDSubtitleSize SubtitleSize = EPDSubtitleSize::Medium;
-	bool bSubtitleBackground = true;
 	/** 레이드의 내 명중 피해 숫자다. 기본 꺼짐. */
 	bool bDamageNumbers = false;
 
@@ -58,7 +55,6 @@ struct PADO_API FPDSettingsValues
 	// 접근성
 	EColorVisionDeficiency ColorVisionDeficiency = EColorVisionDeficiency::NormalVision;
 	int32 ColorVisionSeverity = UPDGameUserSettings::DefaultColorVisionSeverity;
-	float CameraShakeScale = UPDGameUserSettings::DefaultCameraShakeScale;
 
 	/** 설정 객체에서 값을 읽는다. 해상도가 비어 있으면 바탕 화면 해상도로 채운다. 키 설정은 채우지 않는다. */
 	static FPDSettingsValues FromSettings(const UPDGameUserSettings& Settings);
