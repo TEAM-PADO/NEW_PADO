@@ -217,7 +217,7 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	const UDataTable* Research = Service->GetServiceResearch();
 	if (!TestNotNull(TEXT("Real quest definitions"), Quests) || !TestNotNull(TEXT("Real research definitions"), Research)) return false;
 	TestEqual(TEXT("All 24 Bastatia and Carcass quests imported"), Quests->GetRowNames().Num(), 24);
-	TestEqual(TEXT("All eight research entries imported"), Research->GetRowNames().Num(), 8);
+	const TArray<FName> ResearchIds = Research->GetRowNames();
 	const FPDServiceQuestData* Shotgun = Quests->FindRow<FPDServiceQuestData>(TEXT("Quest_Shotgun"), TEXT("UI test"));
 	if (!TestNotNull(TEXT("Shotgun quest definition"), Shotgun)) return false;
 	TestTrue(TEXT("Shotgun requires the first ammo quest"), Shotgun->Prerequisites.Num() == 1 &&
@@ -597,21 +597,24 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		TestTrue(TEXT("Stage handles mouse down"), FSlateApplication::Get().RoutePointerDownEvent(Path, Down).IsEventHandled());
 		TestTrue(TEXT("Stage handles mouse up"), FSlateApplication::Get().RoutePointerUpEvent(Path, Up).IsEventHandled());
 	};
-	const auto CheckTrackProgress = [this](const UPDResearchStageButton& Track, int32 Completed)
+	const auto CheckTrackProgress = [this, Research](const UPDResearchStageButton& Track, int32 Completed)
 	{
 		const auto* Progress = Cast<UCommonTextBlock>(Track.GetWidgetFromName(TEXT("TrackProgress")));
-		if (TestNotNull(TEXT("Research card has a progress label"), Progress))
+		FString Id = Track.GetFName().GetPlainNameString();
+		Id.RemoveFromStart(TEXT("ResearchOrbit_"));
+		const auto* Row = Research->FindRow<FPDServiceResearchData>(FName(*Id), TEXT("Research progress"));
+		if (TestNotNull(TEXT("Research card has a definition"), Row) && TestNotNull(TEXT("Research card has a progress label"), Progress))
 		{
-			const FText Expected = FText::Format(UPDServiceViewModel::Text(TEXT("Research.UI.Count")), FText::AsNumber(Completed), FText::AsNumber(5));
+			const FText Expected = FText::Format(UPDServiceViewModel::Text(TEXT("Research.UI.Count")), FText::AsNumber(Completed), FText::AsNumber(Row->Values.Num()));
 			TestTrue(TEXT("Research card shows confirmed progress"), Progress->IsVisible() && Progress->GetText().EqualTo(Expected));
 		}
 	};
-	TestEqual(TEXT("All eight independent research cards are present"), Orbits().Num(), 8);
+	TestEqual(TEXT("Every research definition has a card"), Orbits().Num(), ResearchIds.Num());
 	TestEqual(TEXT("Selected research has five stage selectors"), Nodes().Num(), 5);
 	for (const auto* Track : Orbits()) CheckTrackProgress(*Track, 0);
 	const auto ExistingOrbits = Orbits();
 	for (auto* Orbit : ExistingOrbits) if (Orbit->GetName().StartsWith(TEXT("ResearchOrbit_Research_CarryWeight"))) { ClickResearchNode(Orbit); break; }
-	TestTrue(TEXT("Choosing research reuses the eight authored orbit entries"), Orbits() == ExistingOrbits);
+	TestTrue(TEXT("Choosing research reuses the existing cards"), Orbits() == ExistingOrbits);
 	TestEqual(TEXT("Choosing a card selects its research without spending"), Screen->CaptureMenuBookmark().OfferId, FName(TEXT("Research_CarryWeight")));
 	TestEqual(TEXT("Choosing a card never buys a level"), Service->GetRuntimeState().ResearchLevels.Num(), 0);
 	for (auto* Orbit : Orbits()) if (Orbit->GetName().StartsWith(TEXT("ResearchOrbit_Research_MaxHealth"))) { ClickResearchNode(Orbit); break; }
@@ -629,6 +632,41 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		UIResearch->AddRow(Id, Row);
 	}
 	FindFProperty<FSoftObjectProperty>(UPDServiceComponent::StaticClass(), TEXT("ServiceResearch"))->SetPropertyValue_InContainer(Service, FSoftObjectPtr(UIResearch));
+	{
+		const FName ExtraId(TEXT("Research_ZZ_AdditionalTrack"));
+		const auto ExtraRow = *UIResearch->FindRow<FPDServiceResearchData>(TEXT("Research_MaxHealth"), TEXT("Additional research card"));
+		UIResearch->AddRow(ExtraId, ExtraRow);
+		Screen->ShowServiceTab(EPDServiceTab::Upgrade);
+		auto* Cards = Cast<UPanelWidget>(FindNPCWidget(Screen, TEXT("ResearchCards")));
+		auto* Scroll = Cast<UScrollBox>(FindNPCWidget(Screen, TEXT("ResearchTrackScroll")));
+		if (!TestNotNull(TEXT("Research list scrolls inside the board"), Scroll)
+			|| !TestNotNull(TEXT("Data-driven research cards share one panel"), Cards)) return false;
+		TestEqual(TEXT("Adding a research row creates an additional card"), Cards->GetChildrenCount(), ResearchIds.Num() + 1);
+		auto* Card = Cast<UPDResearchStageButton>(Cards->GetChildAt(Cards->GetChildrenCount() - 1));
+		if (!TestNotNull(TEXT("Additional research uses the normal selector"), Card)) return false;
+		const auto* Name = Cast<UCommonTextBlock>(Card->GetWidgetFromName(TEXT("TrackName")));
+		TestTrue(TEXT("A new research row supplies its own display title"), Name && Name->GetText().EqualTo(UPDServiceViewModel::Text(*ExtraRow.TitleKey.ToString())));
+		if (FApp::CanEverRender())
+		{
+			FWidgetRenderer Renderer(false);
+			const FVector2D Size(1600, 900);
+			Renderer.DrawWidget(Slate, Size);
+			const float End = Scroll->GetScrollOffsetOfEnd();
+			TestTrue(TEXT("Additional research extends the scroll area"), End > 0.f);
+			Scroll->SetScrollOffset(End);
+			Renderer.DrawWidget(Slate, Size);
+			const FGeometry& CardGeometry = Card->GetCachedGeometry();
+			TestTrue(TEXT("Scrolling exposes the additional card for pointer input"),
+				Scroll->GetCachedGeometry().IsUnderLocation(CardGeometry.GetAbsolutePositionAtCoordinates(FVector2D(.5f))));
+		}
+		ClickResearchNode(Card);
+		TestEqual(TEXT("Additional card opens the matching inspector"), Screen->CaptureMenuBookmark().OfferId, ExtraId);
+		TestEqual(TEXT("Inspecting additional research does not buy a level"), Service->GetRuntimeState().ResearchLevels.Num(), 0);
+		UIResearch->RemoveRow(ExtraId);
+		Scroll->ScrollToStart();
+		Screen->ShowServiceTab(EPDServiceTab::Upgrade);
+		TestEqual(TEXT("Removing the row also removes its card"), Cards->GetChildrenCount(), ResearchIds.Num());
+	}
 	FPDServiceRuntimeState* Runtime = FindFProperty<FStructProperty>(UPDServiceComponent::StaticClass(), TEXT("RuntimeState"))->ContainerPtrToValuePtr<FPDServiceRuntimeState>(Service);
 	Runtime->UnlockedServices.AddUnique(TEXT("Research"));
 	Screen->ShowServiceTab(EPDServiceTab::Upgrade);
@@ -774,11 +812,21 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 			TArray<FSlateRect> Circles;
 			for (UWidget* Widget : All)
 				if (Widget->GetName().StartsWith(TEXT("ResearchOrbit_"))) Circles.Add(Bounds(*Widget));
-			TestEqual(TEXT("Every exact-size composition keeps all eight circles"), Circles.Num(), 8);
+			TestEqual(TEXT("Every exact-size composition builds all research selectors"), Circles.Num(), ResearchIds.Num());
+			if (ResearchIds.Num() == 8)
+			{
+				const auto* Scroll = Cast<UScrollBox>(FindNPCWidget(Authored, TEXT("ResearchTrackScroll")));
+				if (TestNotNull(TEXT("Station board scroll viewport is mounted"), Scroll))
+				{
+					TestTrue(TEXT("The original eight cards fit without scrolling"), Scroll->GetScrollOffsetOfEnd() <= .01f);
+					for (const FSlateRect& Rect : Circles)
+						TestTrue(TEXT("The full bottom border of each card fits in the scroll viewport"), Rect.Bottom <= Bounds(*Scroll).Bottom + .01f);
+				}
+			}
 			for (int32 I = 0; I < Circles.Num(); ++I)
 			{
 				const FSlateRect& Rect = Circles[I];
-				TestTrue(TEXT("Research circle and label stay within the frame"), Rect.Left >= 0 && Rect.Top >= 0 && Rect.Right <= Size.X + 1 && Rect.Bottom <= Size.Y + 1);
+				if (I < 8) TestTrue(TEXT("Initial board of research selectors stays within the frame"), Rect.Left >= 0 && Rect.Top >= 0 && Rect.Right <= Size.X + 1 && Rect.Bottom <= Size.Y + 1);
 				TestTrue(TEXT("Research selectors retain a readable size"), Rect.GetSize().X >= 96.f);
 				for (int32 J = I + 1; J < Circles.Num(); ++J)
 					TestFalse(TEXT("Research selectors never overlap"), FSlateRect::DoRectanglesIntersect(Rect, Circles[J]));
@@ -836,7 +884,7 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		const auto ReadyAnchors = ResearchAnchors();
 		TestTrue(TEXT("Core name is independent of the quantity"), BalanceName && BalanceCount && !InitialName.IsEmpty() &&
 			BalanceName->GetText().EqualTo(InitialName) && !BalanceCount->GetText().EqualTo(InitialCount));
-		TestEqual(TEXT("Core label, board and all eight selectors measured"), LockedAnchors.Num(), 10);
+		TestEqual(TEXT("Core label, board and all selectors measured"), LockedAnchors.Num(), ResearchIds.Num() + 2);
 		for (const auto& Anchor : LockedAnchors)
 		{
 			const FSlateRect* Ready = ReadyAnchors.Find(Anchor.Key);
