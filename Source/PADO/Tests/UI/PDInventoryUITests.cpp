@@ -33,7 +33,6 @@ bool FPDInventoryUITextTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Escaped line break becomes a new line"),
 		FText::Format(PDInventoryUI::GetText(TEXT("Dialog.Range")), FText::FromString(TEXT("A")), FText::AsNumber(1), FText::AsNumber(2)).ToString(),
 		FString(TEXT("A\n1 ~ 2개")));
-	TestEqual(TEXT("Timed action text"), PDInventoryUI::GetText(TEXT("TimedAction.Remaining")).ToString(), FString(TEXT("{0}초")));
 	return true;
 }
 

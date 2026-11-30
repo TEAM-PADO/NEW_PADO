@@ -35,8 +35,7 @@ namespace PDInventoryUI
 					return *Presentation;
 			}
 		}
-		// Standalone inventory parts preview the main design. Existing native helper UIs
-		// (quantity dialog / legacy timed action) keep their previous shared inventory palette.
+		// Standalone inventory parts preview the main design. The quantity dialog uses the shared inventory palette.
 		const auto* Settings = GetDefault<UPDInventoryUISettings>();
 		const auto* Default = (bHasProvider ? Settings->MainPresentation : Settings->TradePresentation).LoadSynchronous();
 		return Default ? *Default : *GetDefault<UPDInventoryPresentation>();
