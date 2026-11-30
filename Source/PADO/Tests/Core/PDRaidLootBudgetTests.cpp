@@ -27,6 +27,20 @@ namespace PDRaidLootBudgetTests
 	UE_DEFINE_GAMEPLAY_TAG_STATIC(Ammo, "Item.Id.Test.RaidLoot.Ammo");
 	UE_DEFINE_GAMEPLAY_TAG_STATIC(Weapon, "Item.Id.Test.RaidLoot.Weapon");
 	UE_DEFINE_GAMEPLAY_TAG_STATIC(Caliber, "Item.Caliber.Test.RaidLoot");
+
+	UPDItemCatalog* LoadGameCatalog(FString& OutError)
+	{
+		UAssetManager& Manager = UAssetManager::Get();
+		TArray<FPrimaryAssetId> Ids;
+		Manager.GetPrimaryAssetIdList(UPDItemDefinition::PrimaryAssetType, Ids);
+		TArray<UPDItemDefinition*> Definitions;
+		for (const FPrimaryAssetId& Id : Ids)
+		{
+			if (auto* Item = Cast<UPDItemDefinition>(Manager.GetPrimaryAssetPath(Id).TryLoad())) Definitions.Add(Item);
+		}
+		UPDItemCatalog* Catalog = NewObject<UPDItemCatalog>();
+		return Catalog->Initialize(Definitions, OutError) ? Catalog : nullptr;
+	}
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDRaidLootBudgetTest, "PADO.Core.Raid.LootBudget",
@@ -203,19 +217,60 @@ bool FPDRaidLootZoneAreasTest::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDVastatiaPlaySetupTest, "PADO.Core.Raid.VastatiaPlaySetup",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDCarcassFieldAmmoTest, "PADO.Core.Raid.CarcassFieldAmmo",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDCarcassFieldAmmoTest::RunTest(const FString& Parameters)
+{
+	const auto* Budget = LoadObject<UPDRaidLootDefinition>(nullptr, TEXT("/Game/PADO/Item/Loot/DA_RaidLoot_Carcass.DA_RaidLoot_Carcass"));
+	if (!TestNotNull(TEXT("Carcass loot budget"), Budget)) return false;
+	FString Error;
+	const UPDItemCatalog* Catalog = PDRaidLootBudgetTests::LoadGameCatalog(Error);
+	if (!Catalog || !Budget->ValidateBudget(Catalog, Error))
+	{
+		AddError(Error);
+		return false;
+	}
+	const FGameplayTag AP = FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Ammo.Rifle.ArmorPiercing"));
+	const FGameplayTag Basic = FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Ammo.Rifle.Basic"));
+	TestEqual(TEXT("Carcass supplies one complete rifle magazine per starting player"), Catalog->FindBundleSize(AP), 24);
+	for (const FName RequiredZone : {FName(TEXT("Carcass_East")), FName(TEXT("Carcass_South"))})
+	{
+		TestTrue(TEXT("Field supply zone exists"), Budget->Zones.ContainsByPredicate(
+			[RequiredZone](const FPDRaidLootZone& Zone) { return Zone.ZoneId == RequiredZone; }));
+	}
+	for (int32 Players = 1; Players <= 4; ++Players)
+	{
+		FRandomStream Random(Players);
+		for (const FPDRaidLootZone& Zone : Budget->Zones)
+		{
+			TArray<FPDItemContainer> Boxes;
+			Boxes.Init(FPDItemContainer(8, 0.f), 7);
+			if (!Budget->PopulateZone(Zone.ZoneId, Players, *Catalog, Random, Boxes, Error))
+			{
+				AddError(Error);
+				return false;
+			}
+			int32 TotalAP = 0, TotalBasic = 0;
+			for (const FPDItemContainer& Box : Boxes)
+			{
+				TotalAP += Box.CountByItemId(AP);
+				TotalBasic += Box.CountByItemId(Basic);
+			}
+			TestEqual(TEXT("East supplies the entire shared AP allocation"), TotalAP, Zone.ZoneId == TEXT("Carcass_East") ? 24 * Players : 0);
+			if (Zone.ZoneId == TEXT("Carcass_South")) TestTrue(TEXT("Southern entry still supplies ordinary rifle ammo"), TotalBasic > 0);
+		}
+	}
+	return true;
+}
+
 bool FPDVastatiaPlaySetupTest::RunTest(const FString& Parameters)
 {
 	auto* Budget = LoadObject<UPDRaidLootDefinition>(nullptr, TEXT("/Game/PADO/Item/Loot/DA_RaidLoot_Vastatia.DA_RaidLoot_Vastatia"));
 	if (!TestNotNull(TEXT("Configured Vastatia budget is shipped as an asset"), Budget)) return false;
-	TArray<FPrimaryAssetId> Ids;
-	UAssetManager& Manager = UAssetManager::Get();
-	Manager.GetPrimaryAssetIdList(UPDItemDefinition::PrimaryAssetType, Ids);
-	TArray<UPDItemDefinition*> Definitions;
-	for (const auto& Id : Ids)
-		if (auto* Item = Cast<UPDItemDefinition>(Manager.GetPrimaryAssetPath(Id).TryLoad())) Definitions.Add(Item);
-	auto* Catalog = NewObject<UPDItemCatalog>();
 	FString Error;
-	if (!TestTrue(TEXT("Real item catalog initializes"), Catalog->Initialize(Definitions, Error))) { AddError(Error); return false; }
+	const UPDItemCatalog* Catalog = PDRaidLootBudgetTests::LoadGameCatalog(Error);
+	if (!TestNotNull(TEXT("Real item catalog initializes"), Catalog)) { AddError(Error); return false; }
 	if (!TestTrue(TEXT("All configured loot is present in the real catalog"), Budget->ValidateBudget(Catalog, Error))) { AddError(Error); return false; }
 	const TCHAR* MapPath=TEXT("/Game/PADO/Levels/L_RaidJGE.L_RaidJGE");
 	const TCHAR* AIMapPath=TEXT("/Game/PADO/Levels/L_RaidJGE_ETC.L_RaidJGE_ETC");
