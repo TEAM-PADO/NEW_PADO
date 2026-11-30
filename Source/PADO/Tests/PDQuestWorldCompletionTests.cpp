@@ -10,6 +10,7 @@
 #include "Character/PDPlayerController.h"
 #include "Core/Raid/PDRaidGameMode.h"
 #include "Core/Raid/PDRaidGameState.h"
+#include "Core/Raid/PDRaidQuestGate.h"
 #include "Core/Station/PDStationGameState.h"
 #include "Core/Profile/PDProfileSaveGame.h"
 #include "NPC/PDServiceNPC.h"
@@ -208,6 +209,38 @@ bool FPDQuestWorldCompletionTest::RunTest(const FString&)
  TestTrue(TEXT("Completed real-world objectives serialize through Unreal SaveGame"),UGameplayStatics::SaveGameToMemory(Save,Bytes));
  auto* Loaded=Cast<UPDProfileSaveGame>(UGameplayStatics::LoadGameFromMemory(Bytes));
  TestTrue(TEXT("Quest completion and unlocks survive actual save serialization"),Loaded && Loaded->Profile.NPCProgress.CompletedQuests==Save->Profile.NPCProgress.CompletedQuests && Loaded->Profile.NPCProgress.UnlockedRegions==Save->Profile.NPCProgress.UnlockedRegions);
+
+ UClass* CaveGateClass = LoadClass<APDRaidQuestGate>(nullptr,
+  TEXT("/Game/PADO/JGE/Carcass/Blueprints/Environment/BP_Carcass_CaveQuestGate.BP_Carcass_CaveQuestGate_C"));
+ if (!TestNotNull(TEXT("Carcass cave gate Blueprint"), CaveGateClass)) return false;
+ const FName OctoQuest(TEXT("Quest_CarcassOcto"));
+ Services[0]->RuntimeState.AcceptedQuests.Add(OctoQuest);
+ Services[1]->RuntimeState.CompletedQuests.Add(OctoQuest);
+ Services[3]->RuntimeState.AcceptedQuests.Add(OctoQuest);
+ const auto CheckGate = [&](const TCHAR* Description, const TArray<APlayerState*>& Party, bool bShouldOpen)
+ {
+  APDRaidGameState* GateRaid = World->SpawnActor<APDRaidGameState>();
+  if (!TestNotNull(TEXT("Cave party raid"), GateRaid)) return;
+  World->SetGameState(GateRaid);
+  GateRaid->InitializeRaidParticipants(Party);
+  const FGuid GateRaidId = FGuid::NewGuid();
+  GateRaid->SetRaidStartPending(GateRaidId, false);
+  APDRaidQuestGate* Gate = World->SpawnActor<APDRaidQuestGate>(CaveGateClass);
+  if (TestNotNull(TEXT("Cave gate"), Gate))
+  {
+   TestTrue(TEXT("Gate is closed before departure"), Gate->GetActorEnableCollision());
+   TestTrue(TEXT("Confirm departure with the specified party"), GateRaid->ConfirmRaidStart(GateRaidId, Party.Num()));
+   TestEqual(Description, !Gate->GetActorEnableCollision(), bShouldOpen);
+   Gate->Destroy();
+  }
+  World->SetGameState(Station);
+  GateRaid->Destroy();
+ };
+ CheckGate(TEXT("Solo quest holder can enter"), {Players[0]}, true);
+ CheckGate(TEXT("Two quest holders can enter"), {Players[0], Players[3]}, true);
+ CheckGate(TEXT("A player who reported Octo can accompany a quest holder"), {Players[1], Players[0]}, true);
+ CheckGate(TEXT("An unqualified third member keeps both entrances closed"), {Players[0], Players[1], Players[2]}, false);
+ CheckGate(TEXT("A completed player alone cannot open the cave"), {Players[1]}, false);
  return true;
 }
 #endif

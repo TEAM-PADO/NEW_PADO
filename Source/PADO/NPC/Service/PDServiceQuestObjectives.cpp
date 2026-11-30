@@ -4,6 +4,7 @@
 #include "NPC/Service/Struct/PDServiceProgressData.h"
 #include "Character/PDPlayerController.h"
 #include "Core/Raid/PDRaidGameMode.h"
+#include "Core/Raid/PDRaidGameState.h"
 #include "Inventory/PDInventoryComponent.h"
 #include "GameFramework/PlayerState.h"
 #include "Engine/World.h"
@@ -233,14 +234,28 @@ void UPDServiceComponent::RecordQuestInteraction(FName TargetId, const FGuid& Ra
 	RecordQuestEvent(EPDQuestObjectiveType::Interact, TargetId, RaidId, FGuid::NewGuid());
 }
 
-void UPDServiceComponent::RecordQuestKill(const AActor& Enemy,const FGuid& RaidId,const FGuid& EventId)
+void UPDServiceComponent::RecordQuestKill(const AActor& Enemy, const FGuid& RaidId, const FGuid& EventId, const APDRaidGameState* KillerRaid)
 {
-	const auto* Targets=GetQuestTargets();if(!Targets || Enemy.GetWorld()!=GetWorld()) return;
-	for(FName Id:Targets->GetRowNames())
+	static const FName EliteZombie(TEXT("Carcass_EliteZombie"));
+	static const FName EliteRaider(TEXT("Carcass_EliteRaider"));
+	const UDataTable* Targets = GetQuestTargets();
+	if (!Targets || Enemy.GetWorld() != GetWorld()) return;
+	for (FName Id : Targets->GetRowNames())
 	{
-		const auto* Target=Targets->FindRow<FPDQuestTargetData>(Id,TEXT("Quest kill target"),false);
-		if(Target && Target->Type==EPDQuestObjectiveType::Kill && !Target->ActorClass.IsNull() && Enemy.IsA(Target->ActorClass.LoadSynchronous()))
-			RecordQuestEvent(EPDQuestObjectiveType::Kill,Id,RaidId,FGuid(EventId.A,EventId.B,EventId.C,EventId.D^GetTypeHash(Id)));
+		const auto* Target = Targets->FindRow<FPDQuestTargetData>(Id, TEXT("Quest kill target"), false);
+		if (!Target || Target->Type != EPDQuestObjectiveType::Kill || Target->ActorClass.IsNull()
+			|| !Enemy.IsA(Target->ActorClass.LoadSynchronous())) continue;
+
+		const FGuid TargetEvent(EventId.A, EventId.B, EventId.C, EventId.D ^ GetTypeHash(Id));
+		RecordQuestEvent(EPDQuestObjectiveType::Kill, Id, RaidId, TargetEvent);
+		if (!KillerRaid || (Id != EliteZombie && Id != EliteRaider)) continue;
+		for (const FPDRaidParticipant& Member : KillerRaid->GetRaidParticipants())
+		{
+			if (!Member.IsUnresolved() || Member.bLeaving || !IsValid(Member.PlayerState)) continue;
+			auto* Teammate = Find(Member.PlayerState);
+			if (Teammate && Teammate != this)
+				Teammate->RecordQuestEvent(EPDQuestObjectiveType::Kill, Id, RaidId, TargetEvent);
+		}
 	}
 }
 

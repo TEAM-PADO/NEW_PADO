@@ -17,6 +17,7 @@ DECLARE_MULTICAST_DELEGATE(FPDServiceRuntimeChanged);
 DECLARE_MULTICAST_DELEGATE_OneParam(FPDServiceProgressCommitted, const FPDServiceCommittedSnapshot&);
 class UPDServiceComponent;
 class APDServiceNPC;
+class APDRaidGameState;
 struct FPDQuestEvaluation;
 enum class EPDQuestBlockReason : uint8;
 /** Server-local: HasUnlockedRegion answers may have changed for this player. Re-query; no added/removed list. */
@@ -50,7 +51,8 @@ public:
 	void RecordQuestVisit(FName TargetId, const FGuid& RaidId);
 	/** Only the owner of a field action can record it after validating and applying the interaction. */
 	void RecordQuestInteraction(FName TargetId, const FGuid& RaidId);
-	void RecordQuestKill(const AActor& Enemy, const FGuid& RaidId, const FGuid& EventId);
+	/** Pass the killer's participating raid to share eligible elite targets with teammates. */
+	void RecordQuestKill(const AActor& Enemy, const FGuid& RaidId, const FGuid& EventId, const APDRaidGameState* KillerRaid = nullptr);
 	void RefreshQuestGoals(bool bCommit = true);
 	/** Any `|` group whose requirements are all met. Unknown quest IDs and empty groups are never met. */
 	bool HasQuestPrerequisite(const struct FPDServiceQuestData& Quest) const;
