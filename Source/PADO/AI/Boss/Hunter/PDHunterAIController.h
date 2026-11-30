@@ -20,7 +20,7 @@ class APDHunter;
 class APDBossCharacterBase;
 class UAIPerceptionComponent;
 class UAISenseConfig_Sight;
-class UPDAITargetSensingComponent;
+class UPDAIThreatMemoryComponent;
 class UPDAISearchSweepComponent;
 class UStateTreeAIComponent;
 class UNavigationPath;
@@ -122,7 +122,7 @@ protected:
 	UPROPERTY(VisibleAnywhere, Category="PADO|Boss|Hunter")
 	TObjectPtr<UAISenseConfig_Sight> SightConfig;
 	UPROPERTY(VisibleAnywhere, Category="PADO|Boss|Hunter")
-	TObjectPtr<UPDAITargetSensingComponent> TargetSensing;
+	TObjectPtr<UPDAIThreatMemoryComponent> ThreatMemory;
 	/** 수색 단계 주변 이동. 반경·속도 등 수색 이동 설정은 이 컴포넌트에서 조절한다. */
 	UPROPERTY(VisibleAnywhere, Category="PADO|Boss|Hunter")
 	TObjectPtr<UPDAISearchSweepComponent> SearchSweep;

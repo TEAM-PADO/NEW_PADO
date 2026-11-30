@@ -3,11 +3,10 @@
 #include "AI/PDAICharacterBase.h"
 #include "PADO/AbilitySystem/Interface/PDAimStateProvider.h"
 #include "PADO/Character/Enum/PDLifeState.h"
-#include "PDAICoverTypes.h"
+#include "PDRangedTacticTypes.h"
 #include "GameFramework/GameplayMessageSubsystem.h"
 #include "PDRangedEnemy.generated.h"
 
-class APDAICoverPoint;
 class UGameplayAbility;
 class UAnimSequence;
 class UPDAIEquipmentComponent;
@@ -16,7 +15,6 @@ struct FPDDamageEvent;
 struct FPDLifeStateChangedMessage;
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FPDAIEnemyDamaged, AActor*, DamageSource, float, AppliedDamage);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FPDAIEnemyDied, AActor*, Killer);
-DECLARE_MULTICAST_DELEGATE_OneParam(FPDAICoverHoldChanged, bool /*bHold*/);
 
 /** 서버가 선택한 Additive 피격 모션. 클라이언트도 같은 시작 시각으로 평가한다. */
 USTRUCT()
@@ -40,6 +38,10 @@ struct FPDRangedHitReactionPlayback
 	UPROPERTY(BlueprintReadOnly, Category="Hit Reaction") float Weight = 0.0f;
 };
 
+/**
+ * 원거리 적의 몸. 판단은 APDRangedEnemyController가, 사격은 AttackAbilityClass(기본 UPDAIRangedAttackAbility)가 한다.
+ * 이 클래스는 장비, 피격 반응, 사망, 이동 빠르기·자세, 살피기 시선만 맡는다.
+ */
 UCLASS()
 class PADO_API APDRangedEnemy : public APDAICharacterBase, public IPDAimStateProvider
 {
@@ -47,72 +49,54 @@ class PADO_API APDRangedEnemy : public APDAICharacterBase, public IPDAimStatePro
 public:
 	explicit APDRangedEnemy(const FObjectInitializer& ObjectInitializer);
 	AActor* GetPatrolRoute() const { return PatrolRoute; }
-	APDAICoverPoint* GetCoverPoint() const { return CoverPoint; }
 	FVector GetPatrolOrigin() const { return bPatrolOriginSet ? PatrolOrigin : GetActorLocation(); }
 	virtual void PossessedBy(AController* NewController) override;
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual void GetActorEyesViewPoint(FVector& OutLocation, FRotator& OutRotation) const override;
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
-	bool StartAttack(AActor* NewTarget);
+
+	/** 사격 능력을 켠다(표적 유무와 관계없이 서버에서 계속 돈다). 이미 켜져 있으면 그대로다. */
+	bool StartAttack();
 	void StopAttack();
+	/** 판단이 고른 주 위협. BP의 시선 처리가 읽는다. 바뀔 때 BP_AimTargetChanged를 부른다. */
+	void SetAttackTarget(AActor* NewTarget);
+	AActor* GetAttackTarget() const { return AttackTarget; }
+	/** 사격 능력이 판단의 사격 지시를 따르는 기본 원거리 사격인가. 아니면(화염 등) 그 능력이 교전 중 이동을 맡는다. */
+	bool UsesTacticalFireControl() const;
+
 	void SetInvestigationScan(float InYaw, bool bEnabled);
+	/** ABP가 읽는 살피기 고개 각도. 이름은 기존 ABP 연결을 위해 유지한다. */
 	UFUNCTION(BlueprintPure, Category="AI Test|Investigation") float GetInvestigationScanYaw() const { return InvestigationScanYaw; }
 	void SetCombatAiming(bool bEnabled) { bCombatAiming = bEnabled; }
+	bool IsCombatAiming() const { return bCombatAiming; }
+	/**
+	 * ABP가 읽는 총 든 자세: 겨누는 중(보이지 않는 곳을 쏘는 제압 사격·매복 포함)이거나 보이는 공격 대상이 있다.
+	 * 사격 능력은 겨누는 중일 때만 쏘므로, 쏘는 순간에는 늘 총을 든 자세다.
+	 */
+	UFUNCTION(BlueprintPure, Category="AI Test|Combat") bool IsWeaponRaised() const { return bCombatAiming || AttackTarget != nullptr; }
 	virtual EPDAimState GetAimState() const override { return bCombatAiming ? EPDAimState::Shouldered : EPDAimState::Idle; }
+
+	/** 이동 빠르기를 바꾼다. 실제 속도 = 빠르기별 값 × 이동 속도 배율. */
+	void SetMovePace(EPDRangedMovePace Pace);
+	EPDRangedMovePace GetMovePace() const { return MovePace; }
+	float GetPaceSpeed(EPDRangedMovePace Pace) const;
+	/** 웅크림을 요청한다. 위에 천장이 있으면 엔진이 일어서기를 미룬다. */
+	void SetCrouchStance(bool bCrouch);
+
 	/** 사격 판정 전용 추가 퍼짐이다. 매 발 현재 값을 읽어 연발 도중의 피격에도 반영한다. */
 	UFUNCTION(BlueprintPure, Category="AI Test|Hit Feedback") float GetHitAimPunchSpreadDegrees() const;
 	/** 최종 무기/몽타주 자세 위에 Local Space Additive로 적용하고 상체만 마스킹한다. */
 	UFUNCTION(BlueprintPure, Category="AI Test|Hit Feedback") FPDRangedHitReactionPlayback GetHitReactionPlayback() const;
-	AActor* GetAttackTarget() const { return AttackTarget; }
-	/**
-	 * 교전 단위 경고사격 상태다. 일시적인 표적 상실·재발견은 같은 교전이고,
-	 * 마지막 목격 위치 조사까지 끝나 순찰 상태로 돌아가면(EndEngagement) 다음 발견이 새 교전이다.
-	 */
-	/** Combat 진입에서만 시작한다. 표적 교체·수색 후 재진입은 진행 중인 교전을 초기화하지 않는다. */
-	void BeginEngagement();
-	bool ShouldFireWarningShot() const { return bEngagementActive && !bWarningShotFiredThisEngagement; }
-	bool HasFiredWarningShot() const { return bWarningShotFiredThisEngagement; }
-	void MarkWarningShotFired() { if (bEngagementActive) bWarningShotFiredThisEngagement = true; }
-	/** 교전 중이다(Combat 진입부터 순찰 복귀까지, 수색 포함). */
-	bool IsEngagementActive() const { return bEngagementActive; }
-	/**
-	 * 동료 지원 알림 상태. 경고사격과 따로 기록하고, 둘 다 EndEngagement(순찰 복귀)에서만 풀린다.
-	 * 직접 발견으로 이번 교전 알림을 이미 보냈거나, 동료 알림을 받아 대응했으면 이번 교전에서 다시 알리지 않는다.
-	 */
-	bool CanSendAllyAlert() const { return !bAllyAlertSentThisEngagement && !bJoinedByAllyAlertThisEngagement; }
-	bool HasSentAllyAlert() const { return bAllyAlertSentThisEngagement; }
-	bool HasJoinedByAllyAlert() const { return bJoinedByAllyAlertThisEngagement; }
-	void MarkAllyAlertSent() { bAllyAlertSentThisEngagement = true; }
-	void MarkJoinedByAllyAlert() { bJoinedByAllyAlertThisEngagement = true; }
-	void EndEngagement();
-	/**
-	 * 엄폐 이동·대기 중이다. 사격 능력은 새 발을 쏘지 않고 준비도 멈추며,
-	 * 컨트롤러는 벽에 가려진 현재 표적을 놓지 않는다. 풀리면 사격 능력이 준비부터 다시 한다.
-	 */
-	bool IsCoverHoldActive() const { return bCoverHold; }
-	void SetCoverHold(bool bHold);
-	void RequestCoverPosture(EPDAICoverPosture Posture);
-	bool HasCoverPosture(EPDAICoverPosture Posture) const;
-	float GetCoverHalfHeight(EPDAICoverPosture Posture) const;
-	bool CanOccupyCoverPosture(const FVector& FloorLocation, EPDAICoverPosture Posture) const;
-	bool IsCoverFallbackActive() const { return bCoverFallback; }
-	bool HasCompletedOpeningBurst() const { return bOpeningBurstCompleted; }
-	void SetCoverFallbackActive(bool bActive);
-	FPDAICoverHoldChanged OnCoverHoldChanged;
-	/** 숨는 위치에 도착한 StateTree 태스크가 사격 능력에 재장전을 요청한다. */
-	FSimpleMulticastDelegate OnCoverReloadRequested;
-	void RequestCoverReload() { if (HasAuthority()) OnCoverReloadRequested.Broadcast(); }
-	/** 사격 능력의 일반 연발 시간이 끝났다. 엄폐 주기는 이 알림으로 사격 구간을 끝낸다. */
-	FSimpleMulticastDelegate OnBurstEnded;
-	void NotifyBurstEnded() { bOpeningBurstCompleted = true; OnBurstEnded.Broadcast(); }
 	UPDAIEquipmentComponent* GetAIEquipmentComponent() const { return AIEquipment; }
+	UPDAIWeaponControlComponent* GetAIWeaponControl() const { return AIWeaponControl; }
 	UPROPERTY(BlueprintAssignable, Category="AI Test|Combat") FPDAIEnemyDied OnEnemyDied;
 	UPROPERTY(BlueprintAssignable, Category="AI Test|Combat") FPDAIEnemyDamaged OnEnemyDamaged;
+	void NotifyShotFired() { BP_OnShotFired(); }
+
 protected:
 #if WITH_DEV_AUTOMATION_TESTS
 	friend class FPDRangedEnemyHitFeedbackTest;
-	friend class FPDRangedEnemyDamageSignalsTest;
 #endif
 	void ApplyHitFeedback(const AActor* Attacker);
 	float GetHitFeedbackServerTime() const;
@@ -148,12 +132,12 @@ protected:
 	FVector PatrolOrigin = FVector::ZeroVector;
 	bool bPatrolOriginSet = false;
 
-	/** 지정되면 우선 검증하는 수동 엄폐 지점. 무효하거나 비어 있으면 EQS를 사용한다. */
-	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category="AI Test|Cover")
-	TObjectPtr<APDAICoverPoint> CoverPoint = nullptr;
-	bool bCoverHold = false;
-	bool bCoverFallback = false;
-	bool bOpeningBurstCompleted = false;
+	/** 이동 빠르기별 최대 보행 속도(이동 속도 배율 적용 전). */
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Movement", meta=(ClampMin="1", Units="cm/s")) float SneakSpeed = 140.0f;
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Movement", meta=(ClampMin="1", Units="cm/s")) float WalkSpeed = 220.0f;
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Movement", meta=(ClampMin="1", Units="cm/s")) float JogSpeed = 380.0f;
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Movement", meta=(ClampMin="1", Units="cm/s")) float SprintSpeed = 520.0f;
+	EPDRangedMovePace MovePace = EPDRangedMovePace::Walk;
 
 	UPROPERTY(EditDefaultsOnly, Category="AI Test|GAS") TSubclassOf<UGameplayAbility> AttackAbilityClass;
 	/** 장비 프리셋. BP 기본값과 배치 개체별로 지정한다. */
@@ -161,15 +145,8 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="AI Test|Equipment") TObjectPtr<UPDAIWeaponControlComponent> AIWeaponControl;
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="AI Test|Combat") TObjectPtr<AActor> AttackTarget;
 	bool bDeathProcessed = false;
-	/** 수색까지 같은 교전이다. 순찰에 복귀할 때만 종료한다. */
-	bool bEngagementActive = false;
-	/** 이번 교전에서 경고사격을 이미 쐈는가. 순찰로 돌아가 교전이 끝나면 풀린다. */
-	bool bWarningShotFiredThisEngagement = false;
-	/** 이번 교전에서 직접 발견으로 동료에게 알렸는가. 순찰 복귀에서만 풀린다. */
-	bool bAllyAlertSentThisEngagement = false;
-	/** 이번 교전이 동료 알림으로 시작된 지원 대응인가. 재전파를 막고 추가 알림을 무시한다. 순찰 복귀에서만 풀린다. */
-	bool bJoinedByAllyAlertThisEngagement = false;
-	bool bCombatAiming = false;
+	/** 겨누는 중. 클라이언트의 총 든 자세(ABP)도 이 값을 따른다. */
+	UPROPERTY(Replicated) bool bCombatAiming = false;
 	UPROPERTY(Replicated, VisibleInstanceOnly, BlueprintReadOnly, Category="AI Test|Investigation")
 	float InvestigationScanYaw = 0.0f;
 	bool bInvestigationScanActive = false;
@@ -182,10 +159,6 @@ protected:
 	void HandleLifeStateMessage(FGameplayTag Channel, const FPDLifeStateChangedMessage& Message);
 	void FinishDeath(AActor* Killer);
 	UFUNCTION(BlueprintImplementableEvent, Category="AI Test|Signals") void BP_AimTargetChanged(AActor* NewTarget);
-	/** 더 이상 부르지 않는다(경고음 → 경고사격). BP의 이벤트 노드를 지운 뒤 함께 삭제한다. */
-	UFUNCTION(BlueprintImplementableEvent, Category="AI Test|Signals") void BP_FirstEngagement();
 	UFUNCTION(BlueprintImplementableEvent, Category="AI Test|Combat") void BP_OnDied();
 	UFUNCTION(BlueprintImplementableEvent, Category="AI Test|Signals") void BP_OnShotFired();
-public:
-	void NotifyShotFired() { BP_OnShotFired(); }
 };

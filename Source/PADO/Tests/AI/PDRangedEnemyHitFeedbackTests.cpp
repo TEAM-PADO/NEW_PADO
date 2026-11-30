@@ -31,7 +31,8 @@ bool FPDRangedEnemyHitFeedbackTest::RunTest(const FString& Parameters)
 		PDTestWorldUtils::DestroyTestWorld(World);
 		return false;
 	}
-	AI->SetPawn(Enemy); // StateTree 에셋을 실행하지 않는다.
+	AI->SetPawn(Enemy); // 빙의 처리(판단 시작)를 하지 않는다.
+	AI->SetActorTickEnabled(false); // 몸만 붙어 있어도 판단이 돌지 않게 한다.
 	Attacker->SetActorLocation(FVector(500, 0, 0));
 	const auto Advance = [World](float Seconds)
 	{
@@ -101,23 +102,11 @@ bool FPDRangedEnemyHitFeedbackTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("연속 피격은 모션을 교체하지 않음"), Enemy->HitReaction.Animation == FirstAnimation);
 	TestEqual(TEXT("연속 피격은 강도를 누적하지 않음"), Enemy->HitReaction.Weight, 1.0f);
 
-	AI->SetShotSpread(0.0f);
-	FVector View;
-	FRotator Shot;
 	const FRotator ControlBefore = AI->GetControlRotation();
-	AI->GetPlayerViewPoint(View, Shot);
-	TestTrue(TEXT("기본 퍼짐이 0이어도 피격 추가 퍼짐이 실제 조준에 반영됨"),
-		!Shot.Equals(AI->GetControlRotation(), UE_SMALL_NUMBER));
-	TestEqual(TEXT("연발 설정 변경은 피격 회복을 초기화하지 않음"), Enemy->GetHitAimPunchSpreadDegrees(), 4.0f);
+	AI->SetShotAim(Attacker->GetActorLocation(), FRotator::ZeroRotator);
 	AI->ClearShotAim();
-	TestEqual(TEXT("공격 종료도 피격 회복을 지우지 않음"), Enemy->GetHitAimPunchSpreadDegrees(), 4.0f);
-	TestTrue(TEXT("피격 조준은 지각/몸의 기준 회전을 바꾸지 않음"), AI->GetControlRotation().Equals(ControlBefore));
-	AI->SetWarningShotAim(Attacker, 10.0f, 60.0f);
-	AI->GetPlayerViewPoint(View, Shot);
-	FRotator NextWarning;
-	AI->GetPlayerViewPoint(View, NextWarning);
-	TestTrue(TEXT("머리 위 경고사격에는 피격 무작위 퍼짐을 섞지 않음"), Shot.Equals(NextWarning));
-	AI->ClearShotAim();
+	TestEqual(TEXT("조준 해제는 피격 회복을 지우지 않음"), Enemy->GetHitAimPunchSpreadDegrees(), 4.0f);
+	TestTrue(TEXT("피격은 지각/몸의 기준 회전을 바꾸지 않음"), AI->GetControlRotation().Equals(ControlBefore));
 
 	Advance(0.1f);
 	TestTrue(TEXT("추가 퍼짐은 시간에 따라 회복"), Enemy->GetHitAimPunchSpreadDegrees() > 0.0f

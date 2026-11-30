@@ -342,7 +342,6 @@ void UPDRaiderFlameAbility::ActivateAbility(const FGameplayAbilitySpecHandle Han
 	OwnerEnemy = Enemy;
 	FlameState = State;
 	Tuning = GetFlameStats(Enemy);
-	CoverHoldHandle = Enemy->OnCoverHoldChanged.AddUObject(this, &ThisClass::HandleCoverHold);
 	PursuitTarget.Reset();
 	LastSeenTime = -1.0;
 	PursuitFrom = -1.0;
@@ -360,11 +359,9 @@ void UPDRaiderFlameAbility::EndAbility(const FGameplayAbilitySpecHandle Handle, 
 	if (APDRangedEnemy* Enemy = OwnerEnemy.Get())
 	{
 		Enemy->GetWorldTimerManager().ClearTimer(UpdateTimer);
-		Enemy->OnCoverHoldChanged.Remove(CoverHoldHandle);
 	}
 	SetPhase(EPhase::Waiting);
 	StopApproach();
-	CoverHoldHandle.Reset();
 	FlameState.Reset();
 	OwnerEnemy.Reset();
 	Super::EndAbility(Handle, ActorInfo, ActivationInfo, bReplicateEndAbility, bWasCancelled);
@@ -455,14 +452,6 @@ void UPDRaiderFlameAbility::SetAttackMoveSpeed(const float Speed)
 	ASC->SetNumericAttributeBase(MoveSpeed, SavedMoveSpeedBase.GetValue() * Target / SavedWalkSpeed);
 }
 
-void UPDRaiderFlameAbility::HandleCoverHold(bool bHold)
-{
-	if (bHold && Phase != EPhase::Firing && Phase != EPhase::Recovery)
-	{
-		SetPhase(EPhase::Waiting);
-		StopApproach();
-	}
-}
 
 void UPDRaiderFlameAbility::UpdateAttack()
 {
@@ -578,12 +567,6 @@ void UPDRaiderFlameAbility::UpdateAttack()
 			return;
 		}
 		EndAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, true, true);
-		return;
-	}
-	if (Enemy->IsCoverHoldActive() || Controller->IsMovingToFirePosition())
-	{
-		SetPhase(EPhase::Waiting);
-		StopApproach();
 		return;
 	}
 	const double Distance = FVector::Dist(Enemy->GetActorLocation(), Target->GetActorLocation());
