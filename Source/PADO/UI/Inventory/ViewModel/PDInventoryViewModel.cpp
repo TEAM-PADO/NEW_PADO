@@ -980,13 +980,8 @@ void UPDInventoryViewModel::RequestQuickTransfer(const FPDItemInstance& Item, co
 		return;
 	}
 
-	if (HasExternal())
-	{
-		const auto External = IsStashOpen() ? EPDInventoryLocation::Stash : EPDInventoryLocation::LootContainer;
-		if (Source == External) TransferFromLocation(Item, SlotIndex, Source, EPDInventoryLocation::Inventory);
-		else if (Source == EPDInventoryLocation::Inventory || Source == EPDInventoryLocation::Equipment)
-			TransferFromLocation(Item, SlotIndex, Source, External);
-	}
+	if (const auto Target = GetQuickTransferStorageTarget(Source))
+		TransferFromLocation(Item, SlotIndex, Source, *Target);
 	else if (Source == EPDInventoryLocation::Inventory || Source == EPDInventoryLocation::Equipment)
 	{
 		ShowStatus(EquipmentSlot ? NSLOCTEXT("PADO.Inventory", "QuickTransferEquipmentFull", "착용할 빈 장착칸이 없습니다.")
@@ -996,23 +991,32 @@ void UPDInventoryViewModel::RequestQuickTransfer(const FPDItemInstance& Item, co
 
 TOptional<int32> UPDInventoryViewModel::GetQuickTransferEquipmentSlot(const FPDItemInstance& Item, const EPDInventoryLocation Source) const
 {
-	const auto EquipmentSource = IsStashOpen() ? EPDInventoryLocation::Stash
-		: BoundContainer ? EPDInventoryLocation::LootContainer : EPDInventoryLocation::Inventory;
-	if (!Inventory || Source != EquipmentSource) return {};
+	if (!Inventory || (Source != EPDInventoryLocation::Inventory
+		&& GetQuickTransferStorageTarget(Source) != EPDInventoryLocation::Inventory)) return {};
 	const int32 Slot = Inventory->FindEquipmentSlotFor(Item);
 	if (Slot == INDEX_NONE && Inventory->FindEquipmentSlotFor(Item, false) == INDEX_NONE) return {};
 	return Slot;
 }
 
+TOptional<EPDInventoryLocation> UPDInventoryViewModel::GetQuickTransferStorageTarget(const EPDInventoryLocation Source) const
+{
+	if (!HasExternal()) return {};
+	const auto External = IsStashOpen() ? EPDInventoryLocation::Stash : EPDInventoryLocation::LootContainer;
+	if (Source == External) return EPDInventoryLocation::Inventory;
+	if (Source == EPDInventoryLocation::Inventory || Source == EPDInventoryLocation::Equipment) return External;
+	return {};
+}
+
 FText UPDInventoryViewModel::GetQuickTransferHint(const FPDItemInstance& Item, const EPDInventoryLocation Source) const
 {
-	const auto Slot = GetQuickTransferEquipmentSlot(Item, Source);
-	if (!Slot) return FText::GetEmpty();
-	if (*Slot == INDEX_NONE)
-		return Source == EPDInventoryLocation::Inventory ? FText::GetEmpty()
-			: NSLOCTEXT("PADO.Inventory", "QuickTransferToBagHint", "빠른 이동 · 가방");
-	return FText::Format(NSLOCTEXT("PADO.Inventory", "QuickTransferEquipHint", "빠른 이동 · {0} 장착"),
-		PDInventoryUI::GetEquipmentSlotLabel(*Slot));
+	if (const auto Slot = GetQuickTransferEquipmentSlot(Item, Source); Slot && *Slot != INDEX_NONE)
+		return FText::Format(NSLOCTEXT("PADO.Inventory", "QuickTransferEquipHint", "빠른 이동 · {0} 장착"),
+			PDInventoryUI::GetEquipmentSlotLabel(*Slot));
+	const auto Target = GetQuickTransferStorageTarget(Source);
+	if (!Target) return FText::GetEmpty();
+	if (*Target == EPDInventoryLocation::Inventory)
+		return NSLOCTEXT("PADO.Inventory", "QuickTransferToBagHint", "빠른 이동 · 가방");
+	return FText::Format(NSLOCTEXT("PADO.Inventory", "QuickTransferToStorageHint", "빠른 이동 · {0}"), ViewData.ExternalTitle);
 }
 
 void UPDInventoryViewModel::RequestHold(const int32 EquipmentSlot)
