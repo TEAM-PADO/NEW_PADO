@@ -2,6 +2,7 @@
 
 #include "PDRaiderStatsData.h"
 #include "AbilitySystemComponent.h"
+#include "PADO/AI/Noise/PDAIShotReconstruction.h"
 #include "PADO/AI/RangedEnemy/PDRangedEnemy.h"
 #include "PADO/AI/Zombie/PDZombie.h"
 #include "PADO/AI/RangedEnemy/PDRangedEnemyController.h"
@@ -294,10 +295,7 @@ void UPDRaiderStatsComponent::SetAllAroundSight(const bool bOn)
 bool UPDRaiderStatsComponent::IsNearShot(const FVector& Location, const FVector& ShotStart, const FVector& Impact,
 	const float Range, const float SpreadTan)
 {
-	const FVector Closest = FMath::ClosestPointOnSegment(Location, ShotStart, Impact);
-	const float Along = FVector::Dist(ShotStart, Closest);
-	const float ShotLength = FVector::Dist(ShotStart, Impact);
-	return FVector::Dist(Location, Closest) <= Range + Along * SpreadTan || FVector::Dist(Location, Impact) <= Range + ShotLength * SpreadTan;
+	return PDAIShotReconstruction::IsNearShot(Location, ShotStart, Impact, Range, SpreadTan);
 }
 
 bool UPDRaiderStatsComponent::IsHostileForRaider(const APDRangedEnemyController* Controller, AActor* Candidate)

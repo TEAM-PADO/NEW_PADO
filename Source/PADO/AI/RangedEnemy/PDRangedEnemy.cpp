@@ -44,7 +44,10 @@ APDRangedEnemy::APDRangedEnemy(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
 {
 	bReplicates = true;
+	// 몸은 컨트롤러 회전으로 즉시 돌지 않고 이동 컴포넌트의 회전 속도대로 돈다(초점 대상 쪽으로 순간 회전하지 않는다).
+	bUseControllerRotationYaw = false;
 	UCharacterMovementComponent* Movement = GetCharacterMovement();
+	Movement->bOrientRotationToMovement = true;
 	Movement->GetNavAgentPropertiesRef().bCanCrouch = true;
 	// 경로 이동도 출발부터 최고 속도로 뛰지 않고 가속한다. 500cm/s까지 약 0.63초.
 	// 최고 속도는 기존 순찰/엄폐 상태가 정하고, 아래 기본값은 BP의 CharacterMovement에서 조정한다.
@@ -66,12 +69,12 @@ APDRangedEnemy::APDRangedEnemy(const FObjectInitializer& ObjectInitializer)
 void APDRangedEnemy::GetActorEyesViewPoint(FVector& OutLocation, FRotator& OutRotation) const
 {
 	Super::GetActorEyesViewPoint(OutLocation, OutRotation);
-	if (!bCombatAiming)
-	{
-		// 순찰과 수색 시 몸 방향에 ABP와 같은 살피기 오프셋을 더한다.
-		OutRotation = GetActorRotation();
-		if (bInvestigationScanActive) OutRotation.Yaw += InvestigationScanYaw;
-	}
+	// 보는 방향은 몸이 실제로 향한 방향이다. 컨트롤러 회전은 초점 대상(가려진 표적 포함)의 실제 위치로 즉시 돌아가므로
+	// 그대로 쓰면 숨은 표적 쪽을 보고 있는 셈이 된다. 몸은 회전 속도대로 따라 돈다. 조준 중에는 위아래만 컨트롤러를 따른다.
+	const float Pitch = bCombatAiming ? OutRotation.Pitch : 0.0f;
+	OutRotation = GetActorRotation();
+	OutRotation.Pitch = Pitch;
+	if (bInvestigationScanActive) OutRotation.Yaw += InvestigationScanYaw;
 }
 
 void APDRangedEnemy::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -79,6 +82,7 @@ void APDRangedEnemy::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLi
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(APDRangedEnemy, InvestigationScanYaw);
 	DOREPLIFETIME(APDRangedEnemy, HitReaction);
+	DOREPLIFETIME(APDRangedEnemy, bCombatAiming);
 }
 
 float APDRangedEnemy::GetHitFeedbackServerTime() const
@@ -168,57 +172,32 @@ void APDRangedEnemy::SetInvestigationScan(const float InYaw, const bool bEnabled
 	InvestigationScanYaw = bEnabled ? InYaw : 0.0f;
 }
 
-float APDRangedEnemy::GetCoverHalfHeight(const EPDAICoverPosture Posture) const
+float APDRangedEnemy::GetPaceSpeed(const EPDRangedMovePace Pace) const
 {
-	const UCapsuleComponent* Defaults = GetClass()->GetDefaultObject<APDRangedEnemy>()->GetCapsuleComponent();
-	const float Height = Posture == EPDAICoverPosture::Crouching
-		? GetCharacterMovement()->GetCrouchedHalfHeight() : Defaults->GetUnscaledCapsuleHalfHeight();
-	return FMath::Max(GetCapsuleComponent()->GetUnscaledCapsuleRadius(), Height)
-		* GetCapsuleComponent()->GetShapeScale();
+	switch (Pace)
+	{
+	case EPDRangedMovePace::Sneak: return SneakSpeed;
+	case EPDRangedMovePace::Jog: return JogSpeed;
+	case EPDRangedMovePace::Sprint: return SprintSpeed;
+	default: return WalkSpeed;
+	}
 }
 
-bool APDRangedEnemy::CanOccupyCoverPosture(const FVector& FloorLocation, const EPDAICoverPosture Posture) const
-{
-	const UCapsuleComponent* Capsule = GetCapsuleComponent();
-	const float HalfHeight = GetCoverHalfHeight(Posture);
-	FCollisionQueryParams Params(SCENE_QUERY_STAT(PDAICoverPosture), false, this);
-	TArray<AActor*> Attached;
-	GetAttachedActors(Attached, true, true);
-	Params.AddIgnoredActors(Attached);
-	// Small inset avoids treating floor contact as penetration.
-	const FCollisionShape Shape = FCollisionShape::MakeCapsule(
-		FMath::Max(1.0f, Capsule->GetScaledCapsuleRadius() - 1.0f), FMath::Max(1.0f, HalfHeight - 1.0f));
-	return !GetWorld()->OverlapBlockingTestByChannel(FloorLocation + FVector(0, 0, HalfHeight),
-		FQuat::Identity, Capsule->GetCollisionObjectType(), Shape, Params,
-		FCollisionResponseParams(Capsule->GetCollisionResponseToChannels()));
-}
-
-void APDRangedEnemy::RequestCoverPosture(const EPDAICoverPosture Posture)
+void APDRangedEnemy::SetMovePace(const EPDRangedMovePace Pace)
 {
 	if (!HasAuthority()) return;
-	if (Posture == EPDAICoverPosture::Crouching && IsAlive()) Crouch();
+	MovePace = Pace;
+	if (UCharacterMovementComponent* Movement = GetCharacterMovement())
+	{
+		Movement->MaxWalkSpeed = FMath::Max(1.0f, GetPaceSpeed(Pace)) * FMath::Max(GetMoveSpeedScale(), KINDA_SMALL_NUMBER);
+	}
+}
+
+void APDRangedEnemy::SetCrouchStance(const bool bCrouch)
+{
+	if (!HasAuthority()) return;
+	if (bCrouch && IsAlive()) Crouch();
 	else UnCrouch();
-}
-
-bool APDRangedEnemy::HasCoverPosture(const EPDAICoverPosture Posture) const
-{
-	const bool bCrouching = Posture == EPDAICoverPosture::Crouching;
-	return bIsCrouched == bCrouching && GetCharacterMovement()->bWantsToCrouch == bCrouching;
-}
-
-void APDRangedEnemy::SetCoverHold(const bool bHold)
-{
-	if (!HasAuthority() || bCoverHold == bHold) return;
-	bCoverHold = bHold;
-	OnCoverHoldChanged.Broadcast(bHold);
-}
-
-void APDRangedEnemy::SetCoverFallbackActive(const bool bActive)
-{
-	if (!HasAuthority() || bCoverFallback == bActive) return;
-	bCoverFallback = bActive;
-	// 이동 실패로 제자리 교전으로 돌아오면, 빈 탄창을 이 자리에서 재장전한다.
-	if (bActive && !bCoverHold) OnCoverHoldChanged.Broadcast(false);
 }
 
 void APDRangedEnemy::BeginPlay()
@@ -254,6 +233,7 @@ void APDRangedEnemy::BeginPlay()
 		}
 		// 기반 클래스가 ASC Avatar를 초기화한 뒤 장비를 맞춘다. 이미 맞춰져 있으면 바뀌지 않는다.
 		AIEquipment->RefreshEquipment();
+		SetMovePace(MovePace);
 	}
 }
 
@@ -283,7 +263,7 @@ void APDRangedEnemy::HandleDamaged(const FPDDamageEvent& Event)
 	ApplyHitFeedback(Attacker);
 	if (APDRangedEnemyController* AIController = Cast<APDRangedEnemyController>(GetController()))
 	{
-		AIController->RecordHitDirection(Attacker);
+		AIController->NotifyDamaged(Attacker, AppliedDamage);
 	}
 }
 
@@ -294,50 +274,29 @@ void APDRangedEnemy::PossessedBy(AController* NewController)
 	if (HasAuthority()) AIEquipment->RefreshEquipment();
 }
 
-void APDRangedEnemy::BeginEngagement()
+bool APDRangedEnemy::UsesTacticalFireControl() const
 {
-	if (!HasAuthority() || !IsAlive() || bEngagementActive) return;
-	bEngagementActive = true;
-	bWarningShotFiredThisEngagement = false;
+	return AttackAbilityClass && AttackAbilityClass->IsChildOf(UPDAIRangedAttackAbility::StaticClass());
 }
 
-void APDRangedEnemy::EndEngagement()
+bool APDRangedEnemy::StartAttack()
 {
-	if (!HasAuthority()) return;
-	bEngagementActive = false;
-	bWarningShotFiredThisEngagement = false;
-	bAllyAlertSentThisEngagement = false;
-	bJoinedByAllyAlertThisEngagement = false;
-}
-
-bool APDRangedEnemy::StartAttack(AActor* NewTarget)
-{
-	if (!HasAuthority() || !IsAlive() || !IsValid(NewTarget) || !AttackAbilityClass) return false;
-	bCoverFallback = false;
-	if (AttackTarget != NewTarget)
-	{
-		bOpeningBurstCompleted = false;
-		AttackTarget = NewTarget;
-		BP_AimTargetChanged(NewTarget);
-	}
-	// 교전 첫 경고는 경고음 대신 공격 능력이 경고사격으로 한다.
-	const bool bActivated = AIWeaponControl->ActivateAttackAbility(AttackAbilityClass);
-	if (!bActivated)
-	{
-		AttackTarget = nullptr;
-		BP_AimTargetChanged(nullptr);
-	}
-	return bActivated;
+	if (!HasAuthority() || !IsAlive() || !AttackAbilityClass) return false;
+	return AIWeaponControl->ActivateAttackAbility(AttackAbilityClass);
 }
 
 void APDRangedEnemy::StopAttack()
 {
 	if (!HasAuthority()) return;
-	RequestCoverPosture(EPDAICoverPosture::Standing);
 	AIWeaponControl->CancelAttackAbility(AttackAbilityClass);
-	AttackTarget = nullptr;
-	bOpeningBurstCompleted = false;
-	BP_AimTargetChanged(nullptr);
+	SetAttackTarget(nullptr);
+}
+
+void APDRangedEnemy::SetAttackTarget(AActor* NewTarget)
+{
+	if (!HasAuthority() || AttackTarget == NewTarget) return;
+	AttackTarget = NewTarget;
+	BP_AimTargetChanged(NewTarget);
 }
 
 void APDRangedEnemy::HandleLifeStateMessage(FGameplayTag Channel, const FPDLifeStateChangedMessage& Message)

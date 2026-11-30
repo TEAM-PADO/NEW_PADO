@@ -1,23 +1,10 @@
 #include "PDRaiderRifleAbility.h"
 
-#include "PDRaiderStatsComponent.h"
-#include "PDRaiderStatsData.h"
-
 void UPDRaiderRifleAbility::ActivateAbility(const FGameplayAbilitySpecHandle Handle,
 	const FGameplayAbilityActorInfo* ActorInfo, const FGameplayAbilityActivationInfo ActivationInfo,
 	const FGameplayEventData* TriggerEventData)
 {
-	const AActor* Raider = ActorInfo ? ActorInfo->AvatarActor.Get() : nullptr;
-	const UPDRaiderRifleStatsData* Stats = Cast<UPDRaiderRifleStatsData>(UPDRaiderStatsComponent::FindStats(Raider));
-	if (Stats)
-	{
-		PreparationSeconds = Stats->Preparation;
-		VolleyRestSeconds = Stats->VolleyRest;
-		BurstDurationMinSeconds = Stats->MinBurstDuration;
-		BurstDurationMaxSeconds = FMath::Max(Stats->MinBurstDuration, Stats->MaxBurstDuration);
-		BurstSpreadHalfAngle = Stats->BurstSpread;
-		WarningShotCount = Stats->WarningShotCount;
-		WarningShotIntervalSeconds = Stats->WarningShotInterval;
-	}
+	// 약탈자 사격 수치(UPDRaiderRifleStatsData의 Preparation·Burst·WarningShot)는 옛 고정 리듬용이라 새 사격 제어에 쓰지 않는다.
+	// 반응·조준·연사 리듬은 GA_PDRaider_Rifle의 기본값(UPDAIRangedAttackAbility)에서 조절한다.
 	Super::ActivateAbility(Handle, ActorInfo, ActivationInfo, TriggerEventData);
 }
