@@ -11,9 +11,9 @@
 
 bool UPDServiceComponent::IsServiceItemUnlocked(const FPDServiceItemData& Item) const
 {
-	return Item.RequiredActiveQuest.IsNone()
-		? Item.bInitiallyUnlocked || RuntimeState.UnlockedItems.HasTagExact(Item.ItemId)
-		: IsQuestInProgress(Item.RequiredActiveQuest);
+	if (!Item.RequiredActiveQuest.IsNone()) return IsQuestInProgress(Item.RequiredActiveQuest);
+	const FGameplayTag UnlockId = Item.SharedUnlockItemId.IsValid() ? Item.SharedUnlockItemId : Item.ItemId;
+	return Item.bInitiallyUnlocked || RuntimeState.UnlockedItems.HasTagExact(UnlockId);
 }
 
 FPDServiceResult UPDServiceComponent::ExecuteEconomy(const FPDServiceRequest& Request, const APDServiceNPC& NPC)

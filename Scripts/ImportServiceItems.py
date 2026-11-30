@@ -42,12 +42,17 @@ def import_items():
         # Shop tabs (UI doc 5): Weapon, Ammo, Armor/Helmet/Backpack -> Gear, Consumable. Anything else is not sold.
         shop_tab = {'Weapon': 'Weapon', 'Ammo': 'Ammo', 'Armor': 'Gear', 'Helmet': 'Gear', 'Backpack': 'Gear',
                     'Consumable': 'Consumable'}.get(row['Category'], 'Other')
+        unlock = row['Unlock']
+        shared_unlock = unlock.removeprefix('SharedItem:') if unlock.startswith('SharedItem:') else ''
+        if shared_unlock and shared_unlock not in definitions:
+            raise ValueError(f"{row['Name']}: unknown shared unlock {shared_unlock}")
         imported.append({
             'Name': row['Name'], 'ItemId': {'TagName': row['ItemId']},
             'bBuyable': row['Buyable'].lower() == 'true', 'BuyPrice': int(row['BuyPrice']),
             'SellPrice': int(row['SellPrice']), 'SupplySellPrice': int(row['SupplySellPrice']),
-            'bInitiallyUnlocked': row['Unlock'] == '처음부터', 'CraftNPC': npc,
-            'RequiredActiveQuest': row['Unlock'].removeprefix('ActiveQuest:') if row['Unlock'].startswith('ActiveQuest:') else 'None',
+            'bInitiallyUnlocked': unlock == '처음부터', 'CraftNPC': npc,
+            'SharedUnlockItemId': {'TagName': shared_unlock or 'None'},
+            'RequiredActiveQuest': unlock.removeprefix('ActiveQuest:') if unlock.startswith('ActiveQuest:') else 'None',
             'CraftYield': 0 if unresolved else int(row['CraftYield']), 'Materials': [] if unresolved else materials,
             'ShopTab': shop_tab,
         })

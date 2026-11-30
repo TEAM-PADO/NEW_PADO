@@ -1,5 +1,6 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
+#include "Engine/AssetManager.h"
 #include "NativeGameplayTags.h"
 #include "NPC/Service/PDServiceComponent.h"
 #include "NPC/Service/PDServicePurchaseRules.h"
@@ -266,6 +267,75 @@ bool FPDServiceEconomyTest::RunTest(const FString&)
 	TestTrue(TEXT("Inventory sale works with no merchant open"), Send().IsSuccess());
 	TestTrue(TEXT("Stash sale leaves stash open"), Commands->IsStashOpen());
 	TestNull(TEXT("Stash sale never opens a merchant"), Commands->GetOpenedService());
+
+	// Existing profiles have only the advanced-ammo entitlements granted by quest reports.
+	UDataTable* LiveItems = LoadObject<UDataTable>(nullptr, TEXT("/Game/PADO/NPC/DT_ServiceItems.DT_ServiceItems"));
+	UDataTable* LiveNPCs = LoadObject<UDataTable>(nullptr, TEXT("/Game/PADO/NPC/DT_NPCs.DT_NPCs"));
+	if (!TestNotNull(TEXT("Live shop items"), LiveItems) || !TestNotNull(TEXT("Live NPC data"), LiveNPCs))
+	{
+		PDTestWorldUtils::DestroyTestWorld(World);
+		return false;
+	}
+	TArray<FPrimaryAssetId> ItemAssets;
+	auto& Assets = UAssetManager::Get();
+	Assets.GetPrimaryAssetIdList(UPDItemDefinition::PrimaryAssetType, ItemAssets);
+	Definitions.Reset();
+	for (const auto& Id : ItemAssets)
+		if (auto* Item = Cast<UPDItemDefinition>(Assets.GetPrimaryAssetPath(Id).TryLoad())) Definitions.Add(Item);
+	Catalog = NewObject<UPDItemCatalog>();
+	if (!TestTrue(TEXT("Shop catalog initializes"), Catalog->Initialize(Definitions, Error)))
+	{
+		AddError(Error);
+		PDTestWorldUtils::DestroyTestWorld(World);
+		return false;
+	}
+	State->Container = FPDItemContainer(8, 0.f);
+	State->Stash = FPDItemContainer(8, 0.f);
+	Inventory->SetCatalogOverride(Catalog);
+	Service->ServiceItems = LiveItems;
+	Supplier->SetData(LiveNPCs, TEXT("NPC_Supplier"));
+	Supplier->SetActorLocation(Body->GetActorLocation());
+	TestTrue(TEXT("Livia's shop opens"), Commands->ServerOpenService(Supplier));
+	Request.bInventorySale = false;
+	struct FOffer
+	{
+		const TCHAR* Caliber;
+		int32 Rounds;
+		int32 BundlePrice;
+		int32 SellPricePerRound;
+	};
+	const FOffer Offers[] = {
+		{TEXT("Pistol"), 12, 96, 3}, {TEXT("Shotgun"), 6, 144, 10},
+		{TEXT("Rifle"), 24, 192, 4}, {TEXT("Sniper"), 4, 288, 28}
+	};
+	for (const FOffer& Offer : Offers)
+	{
+		const FName RowName(*FString::Printf(TEXT("Ammo_%s_ArmorPiercing"), Offer.Caliber));
+		const auto* Row = LiveItems->FindRow<FPDServiceItemData>(RowName, TEXT("AP shop test"));
+		if (!TestNotNull(RowName.ToString(), Row)) continue;
+		Request.Service = EPDServiceType::Buy;
+		Request.SourceSlots.Reset();
+		Request.TargetId = Row->ItemId;
+		TestTrue(TEXT("Unreported caliber stays locked in UI"), !Service->IsServiceItemUnlocked(*Row));
+		TestEqual(TEXT("Unreported caliber purchase is rejected"), Send().Code, EPDServiceResultCode::Locked);
+		const FName AdvancedId(*FString::Printf(TEXT("Item.Id.Ammo.%s.Advanced"), Offer.Caliber));
+		Service->RuntimeState.UnlockedItems.AddTag(FGameplayTag::RequestGameplayTag(AdvancedId));
+		TestTrue(TEXT("Previously saved advanced entitlement opens the AP offer"), Service->IsServiceItemUnlocked(*Row));
+		const int64 Wallet = Service->RuntimeState.Money;
+		TestTrue(TEXT("One unlocked AP magazine can be bought from Livia"), Send().IsSuccess());
+		TestEqual(TEXT("Matching AP magazine delivered"), Inventory->CountByItemId(Row->ItemId), Offer.Rounds);
+		TestEqual(TEXT("Magazine price charged once"), Service->RuntimeState.Money, Wallet - Offer.BundlePrice);
+		const auto* PurchasedStack = Inventory->GetContainer().GetEntries().FindByPredicate([Row](const FPDItemContainerEntry& Entry)
+		{
+			return Entry.Item.ItemId == Row->ItemId;
+		});
+		if (!TestNotNull(TEXT("Purchased rounds available for resale"), PurchasedStack)) continue;
+		Request.Service = EPDServiceType::Sell;
+		Request.SourceSlots = {{false, PurchasedStack->SlotIndex, 1, PurchasedStack->Item.InstanceId}};
+		TestTrue(TEXT("Livia buys back one round"), Send().IsSuccess());
+		TestEqual(TEXT("Sale removes one round"), Inventory->CountByItemId(Row->ItemId), Offer.Rounds - 1);
+		TestEqual(TEXT("Sale pays the per-round price"), Service->RuntimeState.Money, Wallet - Offer.BundlePrice + Offer.SellPricePerRound);
+	}
 	PDTestWorldUtils::DestroyTestWorld(World);
 	return true;
 }
