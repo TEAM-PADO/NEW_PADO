@@ -3,12 +3,11 @@
 #include "PADO/AI/Components/PDAIUtilityBrainComponent.h"
 #include "PADO/AI/RangedEnemy/PDRangedEnemy.h"
 #include "PADO/AI/RangedEnemy/PDRangedEnemyController.h"
+#include "PADO/Core/PDCollisionChannels.h"
 #include "Engine/World.h"
 
 namespace
 {
-	/** 총알 판정 채널(프로젝트 설정의 Weapon). */
-	constexpr ECollisionChannel WeaponChannel = ECC_GameTraceChannel1;
 	/** 겨누는 높이: 숨은 사람의 가슴 높이쯤. */
 	const FVector AimOffset(0.0f, 0.0f, 60.0f);
 }
@@ -53,7 +52,7 @@ bool UPDRangedTactic_Suppress::CanSuppress(const APDRangedEnemy& Body, const FPD
 	Params.AddIgnoredActors(Attached);
 	if (const AActor* Threat = S.Threat.Get()) Params.AddIgnoredActor(Threat);
 	FHitResult Hit;
-	if (!World->LineTraceSingleByChannel(Hit, Eye, Point, WeaponChannel, Params)) return true;
+	if (!World->LineTraceSingleByChannel(Hit, Eye, Point, PDCollisionChannel::Weapon, Params)) return true;
 	// 그 사람이 숨은 엄폐물에 맞는 것은 괜찮다(고개를 내밀지 못하게 하는 것이 목적이다). 내 앞을 쏘는 것은 아니다.
 	return FVector::DistSquared(Hit.ImpactPoint, Point) <= FMath::Square(CoverHitRadius);
 }
