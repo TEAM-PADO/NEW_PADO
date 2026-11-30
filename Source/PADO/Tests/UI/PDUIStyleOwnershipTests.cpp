@@ -79,7 +79,6 @@ bool FPDUIDesignerStyleTest::RunTest(const FString&)
 		TEXT("/Game/PADO/UI/Common/WBP_PDButton"),
 		TEXT("/Game/PADO/UI/Settings/WBP_SettingsButton"),
 		TEXT("/Game/PADO/UI/Settings/WBP_SettingRowFrame"),
-		TEXT("/Game/PADO/UI/Journal/WBP_JournalRecordCard"),
 		TEXT("/Game/PADO/UI/Inventory/WBP_InventorySection"),
 		TEXT("/Game/PADO/UI/Inventory/WBP_InventoryCell"),
 		TEXT("/Game/PADO/UI/Inventory/WBP_ItemActionMenu"),

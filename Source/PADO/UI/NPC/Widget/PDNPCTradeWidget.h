@@ -54,7 +54,6 @@ public:
 	bool RefreshServiceTrade();
 	FPDNPCMenuBookmark CaptureMenuBookmark() const;
 	void RestoreMenuBookmark(const FPDNPCMenuBookmark& Bookmark);
-	void AcknowledgeQuestCompletion();
 	virtual TOptional<FUIInputConfig> GetDesiredInputConfig() const override;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC") TSubclassOf<UPDTradeViewModel> ViewModelClass;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC") TSubclassOf<UPDButtonBase> ButtonClass;

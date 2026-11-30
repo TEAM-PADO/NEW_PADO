@@ -33,7 +33,7 @@ protected:
 	virtual void NativeDestruct() override;
 	virtual void NativeTick(const FGeometry&,float Delta) override;
 private:
-	friend class FPDJournalAppearanceTest;
+	friend class FPDQuestNoticeAppearanceTest;
 	void ShowNextServiceToast();
 	UPROPERTY(Transient) TObjectPtr<UPDServiceRequestSubsystem> ServiceRequests;
 	UPROPERTY(Transient) TArray<FPDServiceToastView> ServiceQueue;

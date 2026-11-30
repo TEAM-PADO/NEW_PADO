@@ -64,7 +64,6 @@ public:
 	bool OpenInventoryFromStationService(class UPDNPCTradeWidget& Screen);
 	void OpenStationQuest(FName NpcId,FName QuestId=NAME_None);
 	UFUNCTION(BlueprintCallable, Category="PADO|UI") bool OpenJournal(FName FocusRecord = NAME_None);
-	void RestoreStationServiceBookmark(FName NpcId,const FPDNPCMenuBookmark& Bookmark);
 	bool HandleJournalShortcut(FKey Key);
 	/** Hides the transient quest acceptance or completion notice. */
 	bool DismissQuestNotice();
