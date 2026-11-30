@@ -47,13 +47,15 @@ void UPDTradeItemButton::NativePreConstruct()
 	}
 }
 
-void UPDTradeItemButton::SetEntry(const FPDTradeItem& Item, int32 Quantity, bool bSaleSlot, bool bInPriceKnown)
+void UPDTradeItemButton::SetCatalogOffer(const FPDTradeItem& Offer)
 {
-	Entry = Item;
-	DisplayQuantity = Quantity;
-	bSale = bSaleSlot;
-	bPriceKnown = bInPriceKnown;
-	bEmptySlot = false;
+	if (bMinimalOffer && FPDTradeItem::StaticStruct()->CompareScriptStruct(&Entry, &Offer, PPF_None)) return;
+	if (!bMinimalOffer)
+	{
+		bMinimalOffer = true;
+		OfferAppearance.Apply(*this);
+	}
+	Entry = Offer;
 	SetIsSelectable(true);
 	SetIsToggleable(true);
 	RefreshEntry();
@@ -65,27 +67,6 @@ void UPDTradeItemButton::SetEntry(const FPDTradeItem& Item, int32 Quantity, bool
 	}
 }
 
-void UPDTradeItemButton::SetEmptySlot()
-{
-	bEmptySlot = true;
-	bSale = true;
-	SetIsSelectable(false);
-	SetIsEnabled(true);
-	SetIsInteractionEnabled(false);
-	RefreshEntry();
-}
-
-void UPDTradeItemButton::SetCatalogOffer(const FPDTradeItem& Offer)
-{
-	if (bMinimalOffer && FPDTradeItem::StaticStruct()->CompareScriptStruct(&Entry, &Offer, PPF_None)) return;
-	if (!bMinimalOffer)
-	{
-		bMinimalOffer = true;
-		OfferAppearance.Apply(*this);
-	}
-	SetEntry(Offer, Offer.AvailableQuantity);
-}
-
 void UPDTradeItemButton::RefreshEntry()
 {
 	if (!ItemName || !ItemPrice || !ItemImage || !SelectionLine) return;
@@ -93,9 +74,9 @@ void UPDTradeItemButton::RefreshEntry()
 		SelectedFill->SetVisibility(GetSelected() ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	if (!bUseAuthoredInteractionFx && GetWidgetFromName(TEXT("FX_Interaction"))) CatalogAccent.SetTarget(*this, GetSelected(), false);
 	UWidget* Lock = GetWidgetFromName(TEXT("LockBadge"));
-	const bool bOfferLocked = !bEmptySlot && Entry.bLocked;
+	const bool bOfferLocked = Entry.bLocked;
 	const bool bStationCatalogTile = bMinimalOffer && Lock != nullptr;
-	const bool bInsufficientCredits = bStationCatalogTile && bPriceKnown && Entry.bCanTrade && !bOfferLocked && !Entry.bAffordable;
+	const bool bInsufficientCredits = bStationCatalogTile && Entry.bCanTrade && !bOfferLocked && !Entry.bAffordable;
 	if (Lock) Lock->SetVisibility(bOfferLocked ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	if (bStationCatalogTile)
 	{
@@ -114,24 +95,20 @@ void UPDTradeItemButton::RefreshEntry()
 	FPDItemInstance IconItem = Entry.Item;
 	if (!IconItem.ItemId.IsValid()) IconItem.ItemId = FGameplayTag::RequestGameplayTag(Entry.ItemId, false);
 	const auto* IconDefinition = PDInventoryUI::FindDefinition(this, IconItem);
-	UTexture2D* Texture = bEmptySlot ? nullptr : IconDefinition ? PDItemPresentation::ResolveItemIcon(IconDefinition) : Entry.Icon.LoadSynchronous();
+	UTexture2D* Texture = IconDefinition ? PDItemPresentation::ResolveItemIcon(IconDefinition) : Entry.Icon.LoadSynchronous();
 	IconSize->SetVisibility(Texture || bMinimalOffer ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
-	ItemPrice->SetVisibility(bEmptySlot ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
-	if (bEmptySlot) SetToolTip(nullptr);
-	ItemName->SetText(bEmptySlot ? UPDTradeViewModel::Text(TEXT("Sell.EmptySlot")) : Entry.DisplayName);
+	ItemPrice->SetVisibility(ESlateVisibility::HitTestInvisible);
+	ItemName->SetText(Entry.DisplayName);
 	ItemName->SetVisibility(bMinimalOffer ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 	if (ItemFallbackName)
 	{
 		ItemFallbackName->SetText(Entry.DisplayName);
 		ItemFallbackName->SetVisibility(bMinimalOffer && !Texture ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	}
-	// 가격을 모르는 미리보기(거래 연결 전)는 0 대신 수량만 보인다.
-	ItemPrice->SetText(bEmptySlot ? FText::GetEmpty() : !bPriceKnown
-		? FText::Format(UPDTradeViewModel::Text(TEXT("Item.QuantityFormat")), FText::AsNumber(DisplayQuantity))
-		: bMinimalOffer ? FText::Format(bInsufficientCredits ? NSLOCTEXT("PADO.NPC", "OfferPriceInsufficient", "◇ {0} !")
+	ItemPrice->SetText(bMinimalOffer ? FText::Format(bInsufficientCredits ? NSLOCTEXT("PADO.NPC", "OfferPriceInsufficient", "◇ {0} !")
 			: NSLOCTEXT("PADO.NPC", "OfferPriceOnly", "◇ {0}"), FText::AsNumber(Entry.UnitPrice))
-		: FText::Format(UPDTradeViewModel::Text(bSale ? TEXT("Item.SaleFormat") : TEXT("Item.OfferFormat")),
-			FText::AsNumber(Entry.UnitPrice), FText::AsNumber(DisplayQuantity)));
+		: FText::Format(UPDTradeViewModel::Text(TEXT("Item.OfferFormat")),
+			FText::AsNumber(Entry.UnitPrice), FText::AsNumber(Entry.AvailableQuantity)));
 	if (Texture)
 	{
 		PDItemPresentation::SetItemIcon(*ItemImage, Texture);
@@ -143,7 +120,7 @@ void UPDTradeItemButton::RefreshEntry()
 		FPDItemInstance Instance = Entry.Item;
 		if (!Instance.ItemId.IsValid()) Instance.ItemId = FGameplayTag::RequestGameplayTag(Entry.ItemId, false);
 		const auto* Definition = PDInventoryUI::FindDefinition(this, Instance);
-		auto* CategoryTexture = bEmptySlot ? nullptr : PDItemPresentation::ResolveCategoryIcon(this, Definition);
+		auto* CategoryTexture = PDItemPresentation::ResolveCategoryIcon(this, Definition);
 		if (CategoryTexture) Category->SetBrushFromTexture(CategoryTexture);
 		Category->SetVisibility(CategoryTexture ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	}

@@ -76,7 +76,6 @@ void UPDInventoryViewModel::OnWorldChanged()
 {
 	UnbindInventory();
 	ResetContext();
-	StashPage = 0;
 	if (ActiveSession)
 	{
 		TryBindInventory();
@@ -277,7 +276,6 @@ void UPDInventoryViewModel::Refresh(const bool bExternalOnly)
 				Row.SourceItem = Item;
 				Row.Location = EPDInventoryLocation::Equipment;
 				Row.SlotIndex = Slot;
-				Row.VisibleQuantity = Item.Quantity;
 				Row.bHeld = Inventory->GetSelectedEquipmentSlot() == Slot;
 			}
 		}
@@ -295,7 +293,6 @@ void UPDInventoryViewModel::RefreshExternalData()
 	ViewData.bStashOpen = IsStashOpen();
 	ViewData.bShowExternal = Inventory && HasExternal();
 	ViewData.bSearching = false;
-	ViewData.StashPageCount = 1;
 	ViewData.SearchCount = FText::GetEmpty();
 	if (ViewData.bStashOpen && Inventory)
 	{
@@ -304,7 +301,6 @@ void UPDInventoryViewModel::RefreshExternalData()
 		const auto& Stash = Inventory->GetStash();
 		ViewData.ExternalSectionTitle = FText::Format(PDInventoryUI::GetText(TEXT("Format.Slots")),
 			FText::AsNumber(Stash.GetUsedSlotCount()), FText::AsNumber(Stash.GetSlotCapacity()));
-		StashPage = 0;
 		ViewData.bSearching = !StashFilter.TrimStartAndEnd().IsEmpty();
 		if (ViewData.bSearching)
 		{
@@ -339,13 +335,8 @@ void UPDInventoryViewModel::RefreshExternalData()
 			}
 		}
 	}
-	ViewData.StashPage = StashPage;
 	ViewData.SearchText = FText::FromString(StashFilter);
 }
-
-// Compatibility for older Blueprint callers: the stash is one continuous scroll surface.
-void UPDInventoryViewModel::SetStashPage(const int32 Page) { StashPage = 0; }
-bool UPDInventoryViewModel::MoveStashPage(const int32 Step) { return false; }
 
 void UPDInventoryViewModel::SetStashSearch(const FText& Text)
 {

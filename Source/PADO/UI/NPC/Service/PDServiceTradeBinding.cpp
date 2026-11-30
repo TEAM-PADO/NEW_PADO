@@ -11,7 +11,6 @@
 #include "Inventory/PDInventoryCommandComponent.h"
 #include "Item/Catalog/PDItemCatalog.h"
 #include "Item/Definition/PDItemDefinition.h"
-#include "UI/NPC/PDServiceNPCUIUtils.h"
 #include "UI/NPC/PDTradeViewModel.h"
 #include "UI/Inventory/PDInventoryViewData.h"
 #include "UI/Inventory/PDItemPresentationData.h"
@@ -27,8 +26,7 @@ bool UPDServiceTradeBinding::Initialize(APDServiceNPC* InNPC, APlayerController*
 	ULocalPlayer* Player = Controller ? Controller->GetLocalPlayer() : nullptr;
 	Requests = Player ? Player->GetSubsystem<UPDServiceRequestSubsystem>() : nullptr;
 	if (!NPC.IsValid() || !Model.IsValid() || !Service.IsValid() || !Requests.IsValid()) return false;
-	// The inventory panel may already have published a preview for this shop.
-	// A real snapshot must advance its revision so the widget rebuilds its offers.
+	// Preserve monotonic revisions when the shop's model is reused.
 	SnapshotRevision = Model->bSnapshotKnown ? Model->Snapshot.Revision : 0;
 	Model->OnNativeRequest.AddUObject(this, &ThisClass::Submit);
 	Requests->OnServiceRequestComplete.AddUniqueDynamic(this, &ThisClass::HandleResult);
@@ -73,20 +71,30 @@ FPDTradeSnapshot UPDServiceTradeBinding::MakeSnapshot()
 	const UDataTable* Table = Service.IsValid() ? Service->GetServiceItems() : nullptr;
 	const UPDItemCatalog* Catalog = Inventory ? Inventory->GetCatalog() : nullptr;
 	if (!NPC.IsValid() || !Table || !Catalog) return Snapshot;
-	Snapshot = PDServiceNPCUI::MakeSellPreview(*Inventory, *NPC, ++SnapshotRevision, this);
-	Snapshot.bPreviewOnly = false;
+	const FString Role = StaticEnum<EPDServiceNPCRole>()->GetNameStringByValue(static_cast<int64>(NPC->GetServiceRole()));
+	Snapshot.ShopId = FName(*(TEXT("Service.") + Role));
+	Snapshot.ShopName = NPC->GetNameTag();
+	Snapshot.Revision = ++SnapshotRevision;
 	Snapshot.Credits = Service->GetRuntimeState().Money;
+	// Purchase details use these stacks to show the player's owned quantity.
+	for (const bool bStash : {false, true})
+		for (const auto& Entry : bStash ? Inventory->GetStash().GetEntries() : Inventory->GetContainer().GetEntries())
+		{
+			auto& Stack = Snapshot.SellableStacks.AddDefaulted_GetRef();
+			Stack.EntryId = PDInventoryViewData::MakeStackId(Entry.Item, Entry.SlotIndex, bStash);
+			Stack.ItemId = Entry.Item.ItemId.GetTagName();
+			Stack.AvailableQuantity = FMath::Max(Entry.Item.Quantity, 1);
+			Stack.bCanTrade = false;
+		}
 	const APlayerController* Controller = Cast<APlayerController>(Service->GetOwner());
 	const UPDInventoryCommandComponent* Commands = Controller ? Controller->FindComponentByClass<UPDInventoryCommandComponent>() : nullptr;
 	const bool bLocked = !Commands || Commands->IsStationServiceLocked();
-	TMap<FGameplayTag, const FPDServiceItemData*> Rows;
 	TArray<FName> Names = Table->GetRowNames();
 	Names.Sort(FNameLexicalLess());
 	for (const FName Name : Names)
 	{
 		const FPDServiceItemData* Row = Table->FindRow<FPDServiceItemData>(Name, TEXT("Service UI"), false);
 		if (!Row) continue;
-		Rows.Add(Row->ItemId, Row);
 		const UPDItemDefinition* Definition = Catalog->FindDefinition(Row->ItemId);
 		if (!Row->bBuyable || Row->BuyPrice <= 0 || !Definition) continue;
 		const auto Purchase = FPDServicePurchaseUnit::Resolve(*Catalog, *Row);
@@ -108,14 +116,6 @@ FPDTradeSnapshot UPDServiceTradeBinding::MakeSnapshot()
 	}
 	// Keep the catalog order within each group. Credit changes must not move offers.
 	Snapshot.Offers.StableSort([](const FPDTradeItem& A, const FPDTradeItem& B) { return !A.bLocked && B.bLocked; });
-	for (FPDTradeItem& Stack : Snapshot.SellableStacks)
-	{
-		const FPDServiceItemData* Row = Rows.FindRef(Stack.Item.ItemId);
-		// Same rule as the server sale check: positive SellPrice, not loaded.
-		Stack.bCanTrade = !bLocked && Row && Row->SellPrice > 0 && Stack.Item.LoadedAmmo == 0;
-		Stack.UnitPrice = Row ? FMath::Max(Row->SellPrice, 0) : 0;
-		Stack.Description = Stack.bCanTrade ? FText::GetEmpty() : UPDServiceViewModel::Text(TEXT("Reject.NotSellable"));
-	}
 	return Snapshot;
 }
 
@@ -151,45 +151,19 @@ void UPDServiceTradeBinding::Submit(const FPDTradeRequest& Trade)
 		Model->CompleteRequest(Trade.RequestId, false, UPDServiceViewModel::Text(TEXT("Client.TimedOut")), FPDTradeSnapshot());
 		return;
 	}
+	const FPDTradeItem* Offer = Trade.Mode == EPDTradeMode::Buy && Trade.Lines.Num() == 1
+		? Model->FindOffer(Trade.Lines[0].EntryId) : nullptr;
+	if (!Offer)
+	{
+		Model->CompleteRequest(Trade.RequestId, false, UPDServiceViewModel::Text(TEXT("Reject.InvalidRequest")), FPDTradeSnapshot());
+		return;
+	}
 	FPDServiceRequest Request;
 	Request.NpcId = NPC->GetDataHandle().RowName;
 	Request.ViewRevision = Service->GetRuntimeState().Revision;
-	Request.Service = Trade.Mode == EPDTradeMode::Buy ? EPDServiceType::Buy : EPDServiceType::Sell;
-	for (const FPDTradeLine& Line : Trade.Lines)
-	{
-		const FPDTradeItem* Item = Trade.Mode == EPDTradeMode::Buy ? Model->FindOffer(Line.EntryId) : Model->FindStack(Line.EntryId);
-		if (!Item) continue;
-		if (Request.Service == EPDServiceType::Buy)
-		{
-			Request.TargetId = FGameplayTag::RequestGameplayTag(Item->ItemId, false);
-			Request.Quantity = Line.Quantity;
-		}
-		else
-		{
-			UPDInventoryComponent* Inventory = GetInventory();
-			if (!Inventory) continue;
-			for (const bool bStash : {false, true})
-			{
-				for (const FPDItemContainerEntry& Entry : bStash ? Inventory->GetStash().GetEntries() : Inventory->GetContainer().GetEntries())
-				{
-					if (PDInventoryViewData::MakeStackId(Entry.Item, Entry.SlotIndex, bStash) != Line.EntryId) continue;
-					FPDServiceSlot Slot;
-					Slot.bStash = bStash;
-					Slot.SlotIndex = Entry.SlotIndex;
-					Slot.InstanceId = Item->Item.InstanceId;
-					Slot.Quantity = Line.Quantity;
-					Request.SourceSlots.Add(Slot);
-					Request.TargetId = Item->Item.ItemId;
-				}
-			}
-		}
-	}
-	if ((Trade.Mode == EPDTradeMode::Sell && Request.SourceSlots.Num() != Trade.Lines.Num())
-		|| (Trade.Mode == EPDTradeMode::Buy && Trade.Lines.Num() != 1))
-	{
-		Model->CompleteRequest(Trade.RequestId, false, UPDServiceViewModel::Text(TEXT("Reject.NotOwned")), FPDTradeSnapshot());
-		return;
-	}
+	Request.Service = EPDServiceType::Buy;
+	Request.TargetId = FGameplayTag::RequestGameplayTag(Offer->ItemId, false);
+	Request.Quantity = Trade.Lines[0].Quantity;
 	PendingTrade = Trade.RequestId;
 	PendingService = 0;
 	bHasResult = false;

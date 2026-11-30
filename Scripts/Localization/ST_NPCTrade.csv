@@ -3,14 +3,9 @@ Title.Shop,정거장 · 보급 담당
 Tab.Trade,거래
 Tab.Quest,의뢰
 Tab.Buy,구매
-Tab.Sell,판매
 Button.Close,닫기
 Button.BuyConfirm,구매 확정
-Button.SellConfirm,판매 확정
 Button.Reset,초기화
-Inventory.Title,인벤토리
-Inventory.Pending,인벤토리 UI 연결 예정
-Inventory.SellHint,보유 아이템을 선택하면 판매 수량과 금액을 확인할 수 있습니다.
 Shop.Items,상점 아이템
 Shop.Empty,상점 목록을 전달받으면 아이템 설명이 표시됩니다.
 Shop.Tab.Weapon,무기
@@ -20,18 +15,11 @@ Shop.Tab.Consumable,소모품
 Shop.TabEmpty,이 분류에서 살 수 있는 물품이 아직 없습니다
 Item.Select,아이템 선택
 Item.OfferFormat,◇ {0} · 재고 {1}
-Item.SaleFormat,◇ {0} · ×{1}
 Item.QuantityFormat,×{0}
-Sell.Title,판매할 아이템
-Sell.Hint,왼쪽 가방·창고에서 아이템을 끌어 놓거나 더블클릭해 판매 칸에 올리세요. 판매 칸의 아이템을 가방·창고로 끌어 놓거나 더블클릭하면 판매에서 뺍니다.
-Sell.EmptySlot,빈 슬롯
-Sell.PricePending,판매 가격은 거래 기능을 연결하면 표시됩니다.
 Quantity.Buy,구매 수량
-Quantity.Sell,선택한 판매 아이템 수량
 Quantity.Minus,−
 Quantity.Plus,+
 Price.Buy,총 구매 금액 · ◇ {0}
-Price.Sell,총 판매 금액 · ◇ {0}
 Price.Unknown,총 금액 · —
 Credits.Format,보유 크레딧 · ◇ {0}
 Credits.Unknown,보유 크레딧 · 확인 필요

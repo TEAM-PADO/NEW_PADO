@@ -10,6 +10,7 @@
 #include "Components/CanvasPanel.h"
 #include "Components/EditableTextBox.h"
 #include "Components/TextBlock.h"
+#include "Core/Station/PDStationGameState.h"
 #include "Engine/Engine.h"
 #include "Engine/GameInstance.h"
 #include "Engine/GameViewportClient.h"
@@ -83,8 +84,10 @@
 #include "AbilitySystem/Attribute/PDCombatAttributeSet.h"
 #include "Widgets/SOverlay.h"
 #include "Materials/MaterialInstanceDynamic.h"
-#include "Core/Station/PDStationGameState.h"
 #include "NPC/PDServiceNPC.h"
+#include "NPC/Service/PDServiceComponent.h"
+#include "NPC/Service/Struct/PDServiceItemData.h"
+#include "UI/NPC/Service/PDServiceRequestSubsystem.h"
 #include "UI/NPC/Widget/PDNPCTradeWidget.h"
 #include "UI/NPC/PDTradeViewModel.h"
 #include "UI/Common/PDButtonBase.h"
@@ -382,9 +385,7 @@ bool FPDInventoryVMStashTest::RunTest(const FString&)
 	FContext C;
 	const int32 Session = C.Model->BeginView(4, 3);
 	C.OpenStash();
-	C.Model->SetStashPage(1);
 	TestTrue(TEXT("Main stash state is prepared without a widget"), C.Model->ViewData.bStashOpen && C.Model->ViewData.bShowExternal);
-	TestEqual(TEXT("Legacy page selection cannot hide items"), C.Model->ViewData.StashPage, 0);
 	TestEqual(TEXT("All stash capacity is projected"), C.Model->ViewData.External.SlotCount, C.Inventory->GetStashSlotCapacity());
 	TestTrue(TEXT("A stack beyond the old first page is visible without searching"), C.Model->ViewData.External.Items.ContainsByPredicate([](const auto& Row) { return Row.SlotIndex == 83 && Row.DisplayIndex == 83; }));
 	int32 ExternalChanges = 0, FullChanges = 0;
@@ -393,10 +394,9 @@ bool FPDInventoryVMStashTest::RunTest(const FString&)
 	TestTrue(TEXT("Search is model state"), C.Model->ViewData.bSearching);
 	TestEqual(TEXT("Search preserves the source slot"), C.Model->ViewData.External.Items[0].SlotIndex, 83);
 	TestEqual(TEXT("Search packs the result independently"), C.Model->ViewData.External.Items[0].DisplayIndex, 0);
-	TestFalse(TEXT("Page hotkeys cannot navigate during search"), C.Model->MoveStashPage(1));
 	TestEqual(TEXT("Searching refreshes only external content"), FullChanges, 0);
 	C.Model->SetStashSearch(FText::GetEmpty());
-	TestEqual(TEXT("Clearing search retains the full surface"), C.Model->ViewData.StashPage, 0);
+	TestEqual(TEXT("Clearing search restores all storage slots"), C.Model->ViewData.External.SlotCount, C.Inventory->GetStashSlotCapacity());
 	TestEqual(TEXT("Clearing search restores slot zero"), C.Model->ViewData.External.FirstSlot, 0);
 	C.Model->SetStashSearch(FText::FromString(TEXT("Material")));
 	C.Model->RequestStashSplit(C.Seed.Stash[0].Item, 83);
@@ -1560,11 +1560,29 @@ bool FPDInventoryMerchantOverlayTest::RunTest(const FString&)
 	auto* Layout = UI->GetPrimaryLayout();
 	if (!TestNotNull(TEXT("Actual authored layout"), Layout)) return false;
 	for (auto Layer : {EPDUILayer::GameMenu, EPDUILayer::Menu, EPDUILayer::Overlay, EPDUILayer::Modal}) Layout->GetLayerStack(Layer)->SetTransitionDuration(0.f);
+	auto* Service = C.Controller->FindComponentByClass<UPDServiceComponent>();
+	if (!TestNotNull(TEXT("Station service component"), Service)) return false;
+	FindFProperty<FBoolProperty>(C.Controller->GetClass(), TEXT("bSessionProfileReady"))->SetPropertyValue_InContainer(C.Controller, true);
+	const auto SaleItemId = FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Ammo.Rifle.Basic"));
+	const UDataTable* SaleItems = Service->GetServiceItems();
+	if (!TestNotNull(TEXT("Station item prices"), SaleItems)) return false;
+	int64 SalePrice = 0;
+	for (const FName Name : SaleItems->GetRowNames())
+	{
+		const auto* Row = SaleItems->FindRow<FPDServiceItemData>(Name, TEXT("Inventory sale test"));
+		if (Row && Row->ItemId == SaleItemId) { SalePrice = Row->SellPrice; break; }
+	}
+	if (!TestTrue(TEXT("The real ammunition item has a sale price"), SalePrice > 0)) return false;
+	C.Inventory->SetCatalogOverride(UPDItemCatalogSubsystem::GetCatalog(C.Instance));
+	for (auto* Entries : {&C.Seed.Inventory, &C.Seed.Stash, &C.Seed.SafePocket})
+		for (auto& Entry : *Entries) Entry.Item = FPDItemInstance::MakeNew(SaleItemId, Entry.Item.Quantity);
+	if (!TestTrue(TEXT("The real ammunition stacks are in the bag, stash and safe pocket"),
+		C.Inventory->ServerApplySnapshot(C.Seed, C.Error))) return false;
+	if (!TestTrue(TEXT("Station service progress is ready"), Service->SetDebugFakeCore(true))) return false;
 	C.Commands->RequestOpenStationService(TEXT("NPC_Supplier"));
 	auto* Merchant = Cast<UPDNPCTradeWidget>(Layout->GetLayerStack(EPDUILayer::Menu)->GetActiveWidget());
 	if (!TestNotNull(TEXT("Real service endpoint opens merchant"), Merchant)) return false;
-	Merchant->ViewModel->SetMode(EPDTradeMode::Sell);
-	const auto Before = Merchant->CaptureMenuBookmark();
+	TestEqual(TEXT("The station vendor starts in buy mode"), Merchant->ViewModel->Mode, EPDTradeMode::Buy);
 	int32 Deactivations = 0; Merchant->OnDeactivated().AddLambda([&] { ++Deactivations; });
 	ON_SCOPE_EXIT { Merchant->OnDeactivated().Clear(); };
 	TestTrue(TEXT("Merchant opens temporary inventory"), UI->OpenInventoryFromStationService(*Merchant));
@@ -1583,6 +1601,55 @@ bool FPDInventoryMerchantOverlayTest::RunTest(const FString&)
 	Merchant->RequestBack();
 	TestFalse(TEXT("Back closes quantity before inventory"),Quantity->IsActivated());
 	TestTrue(TEXT("Quantity cancellation preserves both screens"),Inventory->IsActivated() && Merchant->IsActivated());
+	// Press the authored sale buttons from actual bag and stash tiles while the NPC is underneath.
+	auto* Requests = C.Local->GetSubsystem<UPDServiceRequestSubsystem>();
+	if (!TestNotNull(TEXT("Local service requests"), Requests)) return false;
+	FPDServiceResult SaleResult;
+	const auto SaleListener = Requests->OnPresentationComplete.AddLambda([&SaleResult](const FPDServiceRequest&, const FPDServiceResult& Result)
+	{
+		SaleResult = Result;
+	});
+	ON_SCOPE_EXIT { Requests->OnPresentationComplete.Remove(SaleListener); };
+	const int64 StartingMoney = Service->GetRuntimeState().Money;
+	const FPointerEvent RightClick(0, FVector2D(800, 300), FVector2D(800, 300), {}, EKeys::RightMouseButton, 0.f, FModifierKeysState());
+	for (const bool bStash : {false, true})
+	{
+		const auto& Entry = bStash ? C.Seed.Stash[0] : C.Seed.Inventory[0];
+		const TCHAR* GridName = bStash ? TEXT("ExternalGrid") : TEXT("BagGrid");
+		auto* Grid = CastChecked<UPDInventorySlotGridWidget>(FindFProperty<FObjectProperty>(Inventory->GetClass(), GridName)
+			->GetObjectPropertyValue_InContainer(Inventory));
+		auto* Cells = CastChecked<UCanvasPanel>(Grid->GetWidgetFromName(TEXT("Canvas_Items")));
+		UPDInventoryItemWidget* Tile = nullptr;
+		for (UWidget* Child : Cells->GetAllChildren())
+		{
+			auto* ItemTile = Cast<UPDInventoryItemWidget>(Child);
+			if (ItemTile && ItemTile->GetItem().InstanceId == Entry.Item.InstanceId) { Tile = ItemTile; break; }
+		}
+		if (!TestNotNull(bStash ? TEXT("Real stash sale tile") : TEXT("Real bag sale tile"), Tile)) return false;
+		TestTrue(TEXT("Right click opens the inventory item menu"), Tile->TakeWidget()->OnMouseButtonDown(FGeometry(), RightClick).IsEventHandled());
+		auto* Menu = Cast<UPDItemActionMenuWidget>(FindFProperty<FObjectProperty>(Inventory->GetClass(), TEXT("ItemMenu"))
+			->GetObjectPropertyValue_InContainer(Inventory));
+		auto* Sell = Menu ? Cast<UButton>(Menu->GetWidgetFromName(TEXT("Button_Sell"))) : nullptr;
+		if (!TestTrue(TEXT("The authored right-click sale action is enabled"), Sell && Sell->IsVisible() && Sell->GetIsEnabled())) return false;
+		Sell->OnClicked.Broadcast();
+		auto* SaleDialog = Cast<UPDQuantityDialogWidget>(Layout->GetLayerStack(EPDUILayer::Modal)->GetActiveWidget());
+		auto* Confirm = SaleDialog ? Cast<UPDButtonBase>(SaleDialog->GetWidgetFromName(TEXT("Button_Confirm"))) : nullptr;
+		if (!TestNotNull(TEXT("Right click sale opens the quantity confirmation"), Confirm)) return false;
+		auto* Input = CastChecked<UEditableTextBox>(SaleDialog->GetWidgetFromName(TEXT("Input_Quantity")));
+		Input->SetText(FText::AsNumber(2));
+		SaleResult = FPDServiceResult();
+		Confirm->OnClicked().Broadcast();
+		if (!TestTrue(FString::Printf(TEXT("The service confirms the inventory sale [%s]"), *SaleResult.Error), SaleResult.IsSuccess())) return false;
+		const auto& Source = bStash ? C.Inventory->GetStash() : C.Inventory->GetContainer();
+		const auto* Remaining = Source.FindByInstanceId(Entry.Item.InstanceId);
+		TestTrue(TEXT("The real service removes exactly the confirmed quantity"), Remaining && Remaining->Quantity == Entry.Item.Quantity - 2);
+		TestFalse(TEXT("The sale request completed"), Requests->IsBusy());
+		TestTrue(TEXT("Sale keeps the inventory and merchant open"), Inventory->IsActivated() && Merchant->IsActivated());
+		TestTrue(TEXT("Sale keeps the same stash open"), Model->IsStashOpen());
+		TestEqual(TEXT("Sale leaves the NPC on its purchase catalog"), Merchant->ViewModel->Mode, EPDTradeMode::Buy);
+	}
+	TestEqual(TEXT("Both sales credit the wallet"), Service->GetRuntimeState().Money, StartingMoney + SalePrice * 4);
+
 	auto* Controls = CastChecked<UPDStashPageTabsWidget>(FindFProperty<FObjectProperty>(Inventory->GetClass(),TEXT("StashTabs"))->GetObjectPropertyValue_InContainer(Inventory));
 	auto* Bulk = Cast<UPDButtonBase>(Controls->GetWidgetFromName(TEXT("StoreAllButton")));
 	if (!TestNotNull(TEXT("Fast store is authored on stash controls"),Bulk)) return false;
@@ -1590,15 +1657,15 @@ bool FPDInventoryMerchantOverlayTest::RunTest(const FString&)
 	TestTrue(TEXT("Merchant inventory overlay renders"),PDInventoryControlsTests::Capture(Layers,TEXT("Merchant-InventoryOverlay.png"),FVector2D(1280,720),.016f));
 	Bulk->OnClicked().Broadcast();
 	TestTrue(TEXT("Actual fast-store button empties eligible bag stacks"),C.Inventory->GetContainer().IsEmpty());
-	TestEqual(TEXT("Fast store conserves bag plus stash amount"),C.Inventory->CountInStash(MaterialId),22);
-	TestEqual(TEXT("Fast store preserves protected pocket"),C.Inventory->GetSafePocket().CountByItemId(MaterialId),6);
+	TestEqual(TEXT("Fast store conserves bag plus stash amount"), C.Inventory->CountInStash(SaleItemId), 18);
+	TestEqual(TEXT("Fast store preserves protected pocket"), C.Inventory->GetSafePocket().CountByItemId(SaleItemId), 6);
 	(Inventory->* &FInventoryIntegrationNativeAccess::NativeTick)(FGeometry(),.016f);
 	TestFalse(TEXT("Empty bag disables repeat bulk submission"),Bulk->GetIsEnabled());
 	Inventory->RequestBack();
 	TestFalse(TEXT("Back closes inventory"),Inventory->IsActivated());
 	TestTrue(TEXT("Merchant remains active after inventory closes"),Merchant->IsActivated());
 	TestEqual(TEXT("Merchant was never closed or recreated"),Deactivations,0);
-	TestEqual(TEXT("Merchant retains its exact trade mode"),Merchant->CaptureMenuBookmark().Mode,Before.Mode);
+	TestEqual(TEXT("Merchant remains on the purchase catalog"), Merchant->ViewModel->Mode, EPDTradeMode::Buy);
 	TestEqual(TEXT("Closing inventory preserves service session"),C.Commands->GetOpenedService(),static_cast<AActor*>(NPC));
 	TestNull(TEXT("Inventory releases only stash access"),C.Commands->GetOpenedStashAccess());
 	return true;

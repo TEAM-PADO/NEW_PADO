@@ -23,31 +23,25 @@ namespace PDInventoryViewDataTests
 	}
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDInventoryViewDataReservationsTest, "PADO.UI.Inventory.ViewData.ReservationsAndSource",
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDInventoryViewDataSlotsTest, "PADO.UI.Inventory.ViewData.SlotsAndSource",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
-bool FPDInventoryViewDataReservationsTest::RunTest(const FString&)
+bool FPDInventoryViewDataSlotsTest::RunTest(const FString&)
 {
 	using namespace PDInventoryViewDataTests;
 	const TArray<FPDItemContainerEntry> Entries = {Entry(AmmoId, 83, 10), Entry(AmmoId, 81, 4), Entry(FoodId, 7, 2)};
-	const TMap<int32, int32> Reserved = {{83, 3}, {81, 4}};
-	const auto Sale = PDInventoryViewData::MakeEntries(Entries, EPDInventoryLocation::Stash, 80, 40, &Reserved);
-	if (!TestEqual(TEXT("Page excludes earlier slots and fully reserved stacks"), Sale.Items.Num(), 1)) return false;
-	const auto& Row = Sale.Items[0];
-	TestEqual(TEXT("Actual slot is retained"), Row.SlotIndex, 83);
-	TestEqual(TEXT("Page-relative position is separate"), Row.DisplayIndex, 3);
-	TestEqual(TEXT("Source location is retained"), Row.Location, EPDInventoryLocation::Stash);
-	TestTrue(TEXT("The full source snapshot is unchanged"), Row.SourceItem == Entries[0].Item);
-	TestEqual(TEXT("Sale shows only the unreserved remainder"), Row.GetDisplayItem().Quantity, 7);
-	TestEqual(TEXT("A display copy does not change the source quantity"), Row.SourceItem.Quantity, 10);
-	const auto Main = PDInventoryViewData::MakeEntries(Entries, EPDInventoryLocation::Stash, 80, 40);
-	TestEqual(TEXT("A sibling view has its own reservation context"), Main.Items.Num(), 2);
-	TestEqual(TEXT("The main view still shows the actual quantity"), Main.Items[0].VisibleQuantity, 10);
-	TestEqual(TEXT("The backing entries have not changed"), Entries[0].Item.Quantity, 10);
-	const TMap<int32, int32> AllReserved = {{83, 10}, {81, 4}, {7, 2}};
-	const auto Hidden = PDInventoryViewData::MakeEntries(Entries, EPDInventoryLocation::Inventory, 0, 0, &AllReserved);
-	TestTrue(TEXT("Fully reserved stacks leave empty slots"), Hidden.Items.IsEmpty());
-	TestEqual(TEXT("Hiding stacks keeps unlimited-grid geometry stable"), Hidden.GetDisplaySlotCount(5), 90);
+	const auto Full = PDInventoryViewData::MakeEntries(Entries, EPDInventoryLocation::Stash, 0, 120);
+	if (!TestEqual(TEXT("Sparse stash keeps every stack"), Full.Items.Num(), Entries.Num())) return false;
+	for (int32 Index = 0; Index < Entries.Num(); ++Index)
+	{
+		const auto& Row = Full.Items[Index];
+		TestEqual(TEXT("Actual slot is retained"), Row.SlotIndex, Entries[Index].SlotIndex);
+		TestEqual(TEXT("Unfiltered position matches the source slot"), Row.DisplayIndex, Row.SlotIndex);
+		TestEqual(TEXT("Source location is retained"), Row.Location, EPDInventoryLocation::Stash);
+		TestTrue(TEXT("Item identity and quantity are retained"), Row.SourceItem == Entries[Index].Item);
+	}
+	const auto Unlimited = PDInventoryViewData::MakeEntries(Entries, EPDInventoryLocation::Inventory, 0, 0);
+	TestEqual(TEXT("Unlimited grids add an empty row after the last stack"), Unlimited.GetDisplaySlotCount(5), 90);
 	TestEqual(TEXT("An empty unlimited grid keeps one empty row"), FPDInventoryGridViewData().GetDisplaySlotCount(5), 5);
 	return true;
 }
@@ -75,7 +69,7 @@ bool FPDInventoryViewDataSearchTest::RunTest(const FString&)
 	if (!TestTrue(TEXT("Sparse stash restored"), Stash.TryRestore({Later, Entry(FoodId, 1, 2), Earlier}, *Catalog, Error))) return false;
 	// No world catalog: the same production fallback searches the ItemId display name.
 	const auto Search = PDInventoryViewData::MakeStash(Stash, nullptr, TEXT(" aMmO "));
-	if (!TestEqual(TEXT("Search spans all pages"), Search.Items.Num(), 2)) return false;
+	if (!TestEqual(TEXT("Search spans all storage slots"), Search.Items.Num(), 2)) return false;
 	TestTrue(TEXT("Search result is marked as filtered"), Search.bFiltered);
 	TestEqual(TEXT("First match uses source slot order"), Search.Items[0].SlotIndex, 7);
 	TestEqual(TEXT("Later match keeps the actual slot"), Search.Items[1].SlotIndex, 83);
@@ -93,26 +87,6 @@ bool FPDInventoryViewDataSearchTest::RunTest(const FString&)
 	FPDItemInstance Legacy;
 	TestEqual(TEXT("Legacy bag identity is preserved"), PDInventoryViewData::MakeStackId(Legacy, 7), FName(TEXT("Slot.7")));
 	TestEqual(TEXT("Legacy stash identity is preserved"), PDInventoryViewData::MakeStackId(Legacy, 7, true), FName(TEXT("Stash.7")));
-	return true;
-}
-
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDInventoryViewDataPagesTest, "PADO.UI.Inventory.ViewData.PageBoundaries",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
-
-bool FPDInventoryViewDataPagesTest::RunTest(const FString&)
-{
-	TestEqual(TEXT("Zero-capacity stash keeps one page"), PDInventoryViewData::GetPageCount(0, 40), 1);
-	TestEqual(TEXT("A partial page is included"), PDInventoryViewData::GetPageCount(81, 40), 3);
-	int32 First = INDEX_NONE;
-	int32 Count = INDEX_NONE;
-	PDInventoryViewData::GetPageRange(81, 40, 99, First, Count);
-	TestEqual(TEXT("Oversized page clamps to the last page"), First, 80);
-	TestEqual(TEXT("Last page has only the remaining capacity"), Count, 1);
-	PDInventoryViewData::GetPageRange(81, 40, -1, First, Count);
-	TestEqual(TEXT("Negative page clamps to the beginning"), First, 0);
-	TestEqual(TEXT("First page has the configured capacity"), Count, 40);
-	PDInventoryViewData::GetPageRange(0, 0, 0, First, Count);
-	TestEqual(TEXT("Invalid page size keeps one drawable cell"), Count, 1);
 	return true;
 }
 

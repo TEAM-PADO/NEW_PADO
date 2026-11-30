@@ -48,7 +48,6 @@
 #include "UI/NPC/PDTradeViewModel.h"
 #include "UI/NPC/Widget/PDNPCTradeWidget.h"
 #include "UI/Inventory/PDInventoryScreenWidget.h"
-#include "UI/NPC/Widget/PDTradeInventoryPanel.h"
 #include "UI/Raid/PDRaidHUDWidget.h"
 #include "UI/Raid/ViewModel/PDRaidHUDViewModel.h"
 #include "UI/Station/PDStationHUDWidget.h"

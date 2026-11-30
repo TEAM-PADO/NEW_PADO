@@ -20,7 +20,6 @@ class UPDServiceTradeBinding;
 class UPDServiceComponent;
 class APDServiceNPC;
 class UDragDropOperation;
-class UPDTradeDragDropOperation;
 class UPDTradeViewModel;
 class UPDButtonBase;
 class UCommonButtonStyle;
@@ -60,7 +59,7 @@ public:
 	/** Roles for widgets in ShellViewClass, authored separately on each screen WBP. */
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Shared Appearance")
 	FPDUIChromeBindings PurchaseAppearance;
-	/** The shared action can have a purchase-only preset; sale keeps the Designer style. */
+	/** Shared button preset for purchase confirmation. */
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|UI|Shared Appearance")
 	EPDUIChromeButton PurchaseConfirmStyle = EPDUIChromeButton::None;
 	/** 제작 화면의 고정 배치와 디자인을 소유하는 WBP. C++은 데이터와 동작만 연결한다. */
@@ -77,22 +76,12 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Layout", meta = (ClampMin = "1")) int32 OfferColumns = 4;
 	/** Responsive catalog column cap; individual station WBPs choose their visual density. */
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Layout", meta = (ClampMin = "2", ClampMax = "5")) int32 MaxOfferColumns = 5;
-	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Layout", meta = (ClampMin = "1")) int32 FallbackInventoryColumns = 2;
-	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Layout", meta = (ClampMin = "1")) int32 SaleVisibleRows = 3;
 	/** The WBP decides whether the pinned detail repeats the large item image. */
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC|Layout") bool bShowLargeDetailIcon = true;
 	UPROPERTY(BlueprintReadOnly, Transient, Category = "PADO|NPC") TObjectPtr<UPDTradeViewModel> ViewModel;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC") FVector2D WindowDimensions = FVector2D(1560, 860);
 	/** Hard reference keeps localized trade text reachable by the cooker through the WBP. */
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|NPC") TObjectPtr<UStringTable> TradeTextTable;
-	UFUNCTION(BlueprintCallable) void SetInventoryWidget(UUserWidget* Widget);
-	UFUNCTION(BlueprintCallable) bool RegisterSale(FName StackId, int32 Quantity = 1);
-	/** 인벤토리 칸에서 끌어 놓거나 더블클릭한 묶음을 판매 칸에 올린다. 거래 탭·판매로 바꾸고, 이미 올렸으면 남은 수량만 더한다. */
-	UFUNCTION(BlueprintCallable) bool SellFromInventory(FName StackId, int32 Quantity, int32 TargetSlot = -1);
-	/** 판매 목록에서 빼 가방으로 돌린다(판매 칸을 가방에 끌어 놓기·더블클릭). */
-	UFUNCTION(BlueprintCallable) bool ReturnSaleToInventory(FName StackId);
-	/** 판매 칸 자리를 옮긴다. 다른 묶음이 있으면 서로 바꾼다. */
-	UFUNCTION(BlueprintCallable) bool MoveSaleSlot(FName StackId, int32 TargetSlot);
 	UFUNCTION(BlueprintCallable) void ShowTradeTab();
 	UFUNCTION(BlueprintCallable) void ShowQuestTab();
 	/** 보일 탭과 순서다. 기본은 거래·의뢰(테스트 NPC)이고, 탭이 하나면 탭 줄을 숨긴다. 첫 탭을 연다. */
@@ -121,9 +110,6 @@ public:
 	/** 탭 설명이다. 거래 탭은 아이템을 고르기 전 설명 칸에, 제작·강화 탭은 준비 중 화면에 보인다. */
 	void SetTabLines(EPDServiceTab Tab, TArray<FText> Lines);
 	EPDServiceTab GetActiveTab() const { return ActiveTab; }
-	/** 지금 그린 판매 칸 수다. 처음 3줄이고 마지막 줄까지 차면 한 줄씩 늘어난다. */
-	int32 GetSaleSlotCount() const;
-	int32 GetSaleColumns() const;
 	const TArray<EPDServiceTab>& GetServiceTabs() const { return ServiceTabs; }
 	UFUNCTION(BlueprintCallable) void CloseScreen();
 protected:
@@ -135,8 +121,6 @@ protected:
 	virtual void ReleaseSlateResources(bool bReleaseChildren) override;
 	virtual bool HandleScreenBackAction() override;
 	virtual UWidget* NativeGetDesiredFocusTarget() const override;
-	virtual bool NativeOnDrop(const FGeometry& Geometry, const FDragDropEvent& Event, UDragDropOperation* Operation) override;
-	virtual void NativeOnDragEnter(const FGeometry& Geometry, const FDragDropEvent& Event, UDragDropOperation* Operation) override;
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
 	virtual FReply NativeOnPreviewKeyDown(const FGeometry& Geometry, const FKeyEvent& Event) override;
 	virtual FReply NativeOnPreviewMouseButtonDown(const FGeometry& Geometry, const FPointerEvent& Event) override;
@@ -152,7 +136,6 @@ private:
 	friend class UPDNPCServicePage;
 	friend class UPDNPCTradePage;
 	UPROPERTY(Transient) TObjectPtr<UPDNPCTradePage> TradePage;
-	bool CanAcceptInventoryDrag(const UPDTradeDragDropOperation& Drag) const;
 	void Render();
 	void HandleStateChanged(UObject*, UE::FieldNotification::FFieldId);
 	UCommonTextBlock* AddText(UVerticalBox* Parent, FText Label, bool bMuted = false, bool bTitle = false, FName Variant = NAME_None);

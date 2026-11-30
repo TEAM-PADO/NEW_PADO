@@ -41,6 +41,7 @@ namespace PDServiceEconomyNetworkTests
 		double Start = FPlatformTime::Seconds();
 		double LastDiagnostic = 0;
 		TWeakObjectPtr<APDStationGameState> Station;
+		TWeakObjectPtr<APDServiceNPC> Supplier;
 		TSet<TWeakObjectPtr<APDPlayerController>> Prepared;
 		TSet<TWeakObjectPtr<APDPlayerController>> QuestStage;
 	};
@@ -77,9 +78,7 @@ bool FPDServiceEconomyHostFixture::Update()
 		if (Controller && Body && Service && State->Prepared.Contains(Controller) && !State->QuestStage.Contains(Controller) && Service->GetRuntimeState().Money == 820)
 		{
 			UPDInventoryCommandComponent* Commands = Controller->GetInventoryCommandComponent();
-			AActor* PreviousNPC = Commands->GetOpenedService();
 			Commands->CloseContainer();
-			if (PreviousNPC) PreviousNPC->Destroy();
 			UClass* Blacksmith = LoadClass<APDServiceNPC>(nullptr, TEXT("/Game/PADO/NPC/BP_BlacksmithNPC.BP_BlacksmithNPC_C"));
 			APDServiceNPC* QuestNPC = Blacksmith ? World->SpawnActor<APDServiceNPC>(Blacksmith, Body->GetActorLocation() + FVector(100, 0, 0), FRotator::ZeroRotator) : nullptr;
 			if (QuestNPC)
@@ -103,12 +102,21 @@ bool FPDServiceEconomyHostFixture::Update()
 		Body->SetActorLocation(Position);
 		FindFProperty<FBoolProperty>(APDPlayerController::StaticClass(), TEXT("bSessionProfileReady"))->SetPropertyValue_InContainer(Controller, true);
 		Snapshot->Participants.AddDefaulted_GetRef().PlayerState = Controller->PlayerState;
+		FindFProperty<FStructProperty>(UPDServiceComponent::StaticClass(), TEXT("RuntimeState"))
+			->ContainerPtrToValuePtr<FPDServiceRuntimeState>(Service)->CompletedQuests.AddUnique(TEXT("Quest_FirstReturn"));
 		Service->SetDebugRuntimeState(1000);
-		UClass* NPCClass = LoadClass<APDServiceNPC>(nullptr, TEXT("/Game/PADO/NPC/BP_SupplierNPC.BP_SupplierNPC_C"));
-		APDServiceNPC* NPC = NPCClass ? World->SpawnActor<APDServiceNPC>(NPCClass, Position + FVector(100, 0, 0), FRotator::ZeroRotator) : nullptr;
-		// Production NPCs are map-placed/stably named; this fixture spawns them at runtime.
-		if (NPC) NPC->SetReplicates(true);
-		if (NPC && Controller->GetInventoryCommandComponent()->ServerOpenService(NPC))
+		if (!State->Supplier.IsValid())
+		{
+			UClass* NPCClass = LoadClass<APDServiceNPC>(nullptr, TEXT("/Game/PADO/NPC/BP_SupplierNPC.BP_SupplierNPC_C"));
+			auto* Supplier = NPCClass ? World->SpawnActor<APDServiceNPC>(NPCClass, Position + FVector(100, 0, 0), FRotator::ZeroRotator) : nullptr;
+			if (Supplier)
+			{
+				Supplier->Tags.AddUnique(TEXT("PD.Station.MenuService"));
+				Supplier->SetReplicates(true);
+				State->Supplier = Supplier;
+			}
+		}
+		if (State->Supplier.IsValid() && Controller->GetInventoryCommandComponent()->ServerOpenService(State->Supplier.Get()))
 		{
 			State->Prepared.Add(Controller);
 			State->Station->ForceNetUpdate();
@@ -140,6 +148,7 @@ bool FPDServiceEconomyClientFlow::Update()
 	ULocalPlayer* Player = World && World->GetGameInstance() ? World->GetGameInstance()->GetFirstGamePlayer() : nullptr;
 	APlayerController* Controller = Player ? Player->PlayerController.Get() : nullptr;
 	UPDServiceComponent* Service = Controller ? Controller->FindComponentByClass<UPDServiceComponent>() : nullptr;
+	UPDServiceRequestSubsystem* Requests = Player ? Player->GetSubsystem<UPDServiceRequestSubsystem>() : nullptr;
 	UPDUISubsystem* UI = Player ? Player->GetSubsystem<UPDUISubsystem>() : nullptr;
 	UPDTradeViewModel* Model = UI ? UI->FindOrCreateViewModel<UPDTradeViewModel>() : nullptr;
 	UPDInventoryComponent* Inventory = Controller && Controller->PlayerState ? Controller->PlayerState->FindComponentByClass<UPDInventoryComponent>() : nullptr;
@@ -160,7 +169,7 @@ bool FPDServiceEconomyClientFlow::Update()
 			}
 		}
 	}
-	if (!Service || !Model || !Inventory || !Model->bSnapshotKnown || Model->bBusy) return false;
+	if (!Service || !Requests || !Model || !Inventory || !Model->bSnapshotKnown || Model->bBusy) return false;
 	const FGameplayTag ItemId = FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Equipment.Vest.Basic"));
 	if (State->Step == 0)
 	{
@@ -180,16 +189,25 @@ bool FPDServiceEconomyClientFlow::Update()
 	{
 		State->Test->TestEqual(TEXT("Remote purchase grants exactly one vest"), Inventory->CountByItemId(ItemId), 1);
 		State->Test->TestEqual(TEXT("Owner-only runtime wallet matches authoritative price"), Service->GetRuntimeState().Money, static_cast<int64>(640));
-		const FPDTradeItem* Stack = Model->Snapshot.SellableStacks.FindByPredicate([ItemId](const FPDTradeItem& Item) { return Item.Item.ItemId == ItemId; });
-		if (!State->Test->TestNotNull(TEXT("Replicated inventory reaches the sale draft"), Stack)) return true;
-		State->Test->TestTrue(TEXT("Select sell mode"), Model->SetMode(EPDTradeMode::Sell));
-		State->Test->TestTrue(TEXT("Select actual owned instance"), Model->AddSellItem(Stack->EntryId, 1));
-		State->Test->TestTrue(TEXT("Actual NPC UI submits sale"), Model->ConfirmTrade());
+		const auto* Stack = Inventory->GetContainer().GetEntries().FindByPredicate([ItemId](const auto& Entry) { return Entry.Item.ItemId == ItemId; });
+		if (!State->Test->TestNotNull(TEXT("Purchased item is in the replicated bag"), Stack)) return true;
+		FPDServiceRequest Sale;
+		Sale.bInventorySale = true;
+		Sale.Service = EPDServiceType::Sell;
+		Sale.NpcId = TEXT("NPC_Supplier");
+		Sale.TargetId = ItemId;
+		Sale.Quantity = 1;
+		Sale.ViewRevision = Service->GetRuntimeState().Revision;
+		Sale.SourceSlots = {{false, Stack->SlotIndex, 1, Stack->Item.InstanceId}};
+		const auto Receipt = Requests->RequestService(Sale);
+		if (!State->Test->TestEqual(TEXT("Inventory sale is sent to the server"), Receipt.Code, EPDServiceResultCode::Pending)) return true;
 		State->Step = 2;
 		return false;
 	}
 	if (State->Step == 2)
 	{
+		if (Requests->IsBusy() || Service->GetRuntimeState().Money != 820 || Inventory->CountByItemId(ItemId) != 0
+			|| Model->Snapshot.Credits != 820) return false;
 		State->Test->TestEqual(TEXT("Remote sale removes exactly the owned instance"), Inventory->CountByItemId(ItemId), 0);
 		State->Test->TestEqual(TEXT("Remote sale credits exactly half purchase price"), Service->GetRuntimeState().Money, static_cast<int64>(820));
 		State->Test->TestEqual(TEXT("Trade snapshot matches replicated wallet"), Model->Snapshot.Credits, static_cast<int64>(820));
@@ -221,7 +239,7 @@ bool FPDServiceEconomyClientFlow::Update()
 	}
 	if (!Service->GetRuntimeState().AcceptedQuests.Contains(FName(TEXT("Quest_FirstAmmo")))) return false;
 	State->Test->TestEqual(TEXT("Remote quest acceptance charges nothing"), Service->GetRuntimeState().Money, static_cast<int64>(820));
-	State->Test->TestTrue(TEXT("Remote quest acceptance does not complete or grant rewards"), Service->GetRuntimeState().CompletedQuests.IsEmpty());
+	State->Test->TestFalse(TEXT("Remote quest acceptance does not complete First Ammo"), Service->GetRuntimeState().CompletedQuests.Contains(TEXT("Quest_FirstAmmo")));
 	return true;
 }
 

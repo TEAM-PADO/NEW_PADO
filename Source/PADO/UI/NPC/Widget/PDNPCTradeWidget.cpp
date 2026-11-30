@@ -80,10 +80,8 @@ FPDNPCMenuBookmark UPDNPCTradeWidget::CaptureMenuBookmark() const
 	}
 	if (ViewModel)
 	{
-		Result.Mode = ViewModel->Mode;
 		Result.OfferId = ViewModel->SelectedOfferId;
 		Result.Quantity = ViewModel->BuyQuantity;
-		Result.SellLines = ViewModel->SellLines;
 	}
 	if (const auto* Scroll = Cast<UScrollBox>(PDNPCDesigner::FindWidget(this, TEXT("OfferScroll"))))
 		Result.ScrollOffset = Scroll->GetScrollOffset();
@@ -111,15 +109,12 @@ void UPDNPCTradeWidget::RestoreMenuBookmark(const FPDNPCMenuBookmark& Bookmark)
 	ShowShopTab(Bookmark.ShopTab);
 	if (ViewModel && ViewModel->bSnapshotKnown && !ViewModel->bBusy)
 	{
-		ViewModel->SetMode(Bookmark.Mode);
 		if (!Bookmark.OfferId.IsNone() && ViewModel->SelectOffer(Bookmark.OfferId))
 		{
 			const int32 Maximum = ViewModel->GetMaxBuyQuantity();
 			if (Maximum > 0) ViewModel->SetBuyQuantity(FMath::Clamp(Bookmark.Quantity, 1, Maximum));
 		}
-		for (const auto& Line : Bookmark.SellLines)
-			if (const auto* Stack = ViewModel->FindStack(Line.EntryId); Stack && Stack->bCanTrade && Stack->AvailableQuantity > 0)
-				RegisterSale(Line.EntryId, FMath::Min(Line.Quantity, Stack->AvailableQuantity));
+
 	}
 	if (auto* Scroll = Cast<UScrollBox>(PDNPCDesigner::FindWidget(this, TEXT("OfferScroll"))))
 		Scroll->SetScrollOffset(Bookmark.ScrollOffset);
@@ -232,26 +227,6 @@ void UPDNPCTradeWidget::HandleStateChanged(UObject*, UE::FieldNotification::FFie
 	Render();
 }
 
-void UPDNPCTradeWidget::SetInventoryWidget(UUserWidget* Widget)
-{
-	TradePage->SetInventoryWidget(Widget);
-}
-
-bool UPDNPCTradeWidget::RegisterSale(FName StackId, int32 Quantity)
-{
-	return TradePage->RegisterSale(StackId, Quantity);
-}
-
-bool UPDNPCTradeWidget::SellFromInventory(FName StackId, int32 Quantity, int32 TargetSlot)
-{
-	return TradePage->SellFromInventory(StackId, Quantity, TargetSlot);
-}
-
-int32 UPDNPCTradeWidget::GetSaleColumns() const
-{
-	return TradePage->GetSaleColumns();
-}
-
 void UPDNPCTradeWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 {
 	Super::NativeTick(MyGeometry, InDeltaTime);
@@ -263,19 +238,8 @@ void UPDNPCTradeWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTim
 	{
 		SetServiceLocked(Commands->IsStationServiceLocked());
 	}
-	TradePage->UpdateSaleGridSize();
 	TradePage->UpdateOfferGridSize();
 	CraftPage->UpdateRecipeGridSize();
-}
-
-bool UPDNPCTradeWidget::ReturnSaleToInventory(const FName StackId)
-{
-	return TradePage->ReturnSaleToInventory(StackId);
-}
-
-bool UPDNPCTradeWidget::MoveSaleSlot(const FName StackId, const int32 TargetSlot)
-{
-	return TradePage->MoveSaleSlot(StackId, TargetSlot);
 }
 
 void UPDNPCTradeWidget::Render()
@@ -638,11 +602,6 @@ bool UPDNPCTradeWidget::RefreshServiceTrade()
 	return ServiceBinding && ServiceBinding->Refresh();
 }
 
-bool UPDNPCTradeWidget::CanAcceptInventoryDrag(const UPDTradeDragDropOperation& Drag) const
-{
-	return TradePage->CanAcceptInventoryDrag(Drag);
-}
-
 void UPDNPCTradeWidget::CloseScreen()
 {
 	if (IsBusy()) return;
@@ -674,17 +633,6 @@ UWidget* UPDNPCTradeWidget::NativeGetDesiredFocusTarget() const
 	if (UWidget* Focus = TradePage->GetFocusTarget()) return Focus;
 	return CloseButton.Get();
 }
-void UPDNPCTradeWidget::NativeOnDragEnter(const FGeometry& Geometry, const FDragDropEvent& Event, UDragDropOperation* Operation)
-{
-	Super::NativeOnDragEnter(Geometry, Event, Operation);
-	TradePage->OnDragEnter(Operation);
-}
-
-bool UPDNPCTradeWidget::NativeOnDrop(const FGeometry& Geometry, const FDragDropEvent& Event, UDragDropOperation* Operation)
-{
-	const TOptional<bool> Result = TradePage->OnDrop(Event, Operation);
-	return Result.IsSet() ? Result.GetValue() : Super::NativeOnDrop(Geometry, Event, Operation);
-}
 
 FReply UPDNPCTradeWidget::NativeOnPreviewMouseButtonDown(const FGeometry& Geometry, const FPointerEvent& Event)
 {
@@ -697,9 +645,4 @@ FReply UPDNPCTradeWidget::NativeOnPreviewMouseButtonDown(const FGeometry& Geomet
 EPDShopTab UPDNPCTradeWidget::GetActiveShopTab() const
 {
 	return TradePage->GetActiveShopTab();
-}
-
-int32 UPDNPCTradeWidget::GetSaleSlotCount() const
-{
-	return TradePage->GetSaleSlotCount();
 }

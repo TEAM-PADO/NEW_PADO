@@ -46,9 +46,6 @@ public:
 	bool IsRequestPending() const { return bSubmitting || PendingRequestId != INDEX_NONE; }
 	bool IsStashOpen() const;
 	bool HasExternal() const { return BoundContainer || IsStashOpen(); }
-	int32 GetStashPage() const { return StashPage; }
-	UFUNCTION(BlueprintCallable) void SetStashPage(int32 Page);
-	UFUNCTION(BlueprintCallable) bool MoveStashPage(int32 Step);
 	UFUNCTION(BlueprintCallable) void SetStashSearch(const FText& Text);
 	UFUNCTION(BlueprintCallable) void SortStash();
 	UFUNCTION(BlueprintCallable) void StoreAllInStash();
@@ -146,7 +143,6 @@ private:
 	TSet<FGuid> KnownRevealedIds;
 	FGuid SelectedItemId;
 	EPDInventoryLocation SelectedLocation = EPDInventoryLocation::Inventory;
-	int32 StashPage = 0;
 	FString StashFilter;
 	int32 SessionSerial = 0;
 	int32 ActiveSession = 0;
