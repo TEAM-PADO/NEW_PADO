@@ -10,6 +10,8 @@
 #include "UI/Raid/PDRaidHUDWidget.h"
 #include "UI/Common/PDUIChrome.h"
 #include "UI/Common/PDUITheme.h"
+#include "UI/Common/PDInputKeyWidget.h"
+#include "UI/NPC/Widget/PDNPCDesigner.h"
 #include "UI/NPC/Widget/PDInteractionPromptWidget.h"
 #include "UI/PDUISubsystem.h"
 #include "UI/PDPrimaryLayoutWidget.h"
@@ -25,9 +27,11 @@
 #include "Inventory/Loot/PDLootContainerComponent.h"
 #include "Inventory/PDInventoryCommandComponent.h"
 #include "NPC/PDServiceNPC.h"
+#include "NPC/PDNPCPromptComponent.h"
 #include "Components/Border.h"
 #include "Components/BoxComponent.h"
 #include "Components/CanvasPanelSlot.h"
+#include "Components/WidgetComponent.h"
 #include "Camera/CameraActor.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Engine/GameInstance.h"
@@ -36,6 +40,10 @@
 #include "Engine/TextureRenderTarget2D.h"
 #include "EnhancedPlayerInput.h"
 #include "EnhancedInputComponent.h"
+#include "EnhancedInputSubsystems.h"
+#include "InputAction.h"
+#include "InputMappingContext.h"
+#include "CommonInputSubsystem.h"
 #include "CommonInputSettings.h"
 #include "CommonTextBlock.h"
 #include "ICommonInputModule.h"
@@ -80,6 +88,29 @@ bool FPDLootInteractionPromptTest::RunTest(const FString&)
 	Controller->Player = Player; Player->PlayerController = Controller; Controller->SetAsLocalPlayerController();
 	Controller->PlayerInput = NewObject<UEnhancedPlayerInput>(Controller);
 	Controller->InputComponent = NewObject<UEnhancedInputComponent>(Controller);
+	auto* InteractAction = NewObject<UInputAction>(Controller);
+	const auto* ControllerAction = FindFProperty<FObjectPropertyBase>(APDPlayerController::StaticClass(), TEXT("InteractAction"));
+	auto* Input = Player->GetSubsystem<UEnhancedInputLocalPlayerSubsystem>();
+	auto* CommonInput = Player->GetSubsystem<UCommonInputSubsystem>();
+	if (!TestNotNull(TEXT("Gameplay interaction action"), InteractAction)
+		|| !TestNotNull(TEXT("Player controller's interaction binding"), ControllerAction)
+		|| !TestNotNull(TEXT("Local Enhanced Input"), Input)
+		|| !TestNotNull(TEXT("Local Common Input"), CommonInput)) return false;
+	ControllerAction->SetObjectPropertyValue_InContainer(Controller, InteractAction);
+	// Exercise the runtime mapping rebuild without changing the user's saved key profile.
+	auto* Mappings = NewObject<UInputMappingContext>(Controller);
+	FModifyContextOptions Immediate;
+	Immediate.bForceImmediately = true;
+	Mappings->MapKey(InteractAction, EKeys::E);
+	Input->AddMappingContext(Mappings, 1000, Immediate);
+	const ECommonInputType OriginalInputType = CommonInput->GetCurrentInputType();
+	const FName DeviceLock(TEXT("PADO.PromptTest"));
+	const auto SetDevice = [&](ECommonInputType Device) { CommonInput->AddOrRemoveInputTypeLock(DeviceLock, Device, true); };
+	ON_SCOPE_EXIT {
+		CommonInput->AddOrRemoveInputTypeLock(DeviceLock, OriginalInputType, false);
+		Input->RemoveMappingContext(Mappings, Immediate);
+	};
+	SetDevice(ECommonInputType::MouseAndKeyboard);
 	auto* Pawn = PDCharacterTestUtils::SpawnPlayerCharacter(World, FVector(0, 0, 100));
 	Controller->PlayerState = Pawn->GetPlayerState(); Controller->Possess(Pawn);
 	auto* Raid = World->SpawnActor<APDRaidGameState>(); World->SetGameState(Raid); Raid->SetMatchState(MatchState::InProgress);
@@ -195,6 +226,34 @@ bool FPDLootInteractionPromptTest::RunTest(const FString&)
 		HUD->LootPrompt->LootKeyText->IsVisible() && HUD->LootPrompt->LootKeyText->GetText().EqualTo(EKeys::E.GetDisplayName()));
 	TestEqual(TEXT("Box name is visible on the card"), HUD->LootPrompt->NameText->GetText().ToString(), FString(TEXT("파밍 상자")));
 	TestEqual(TEXT("Box action is visible on the card"), HUD->LootPrompt->ActionText->GetText().ToString(), FString(TEXT("열기")));
+	Mappings->UnmapKey(InteractAction, EKeys::E);
+	Mappings->MapKey(InteractAction, EKeys::F);
+	Input->RequestRebuildControlMappings(Immediate);
+	TestTrue(TEXT("The local player now interacts with F"), Input->QueryKeysMappedToAction(InteractAction).Contains(EKeys::F));
+	Refresh();
+	TestTrue(TEXT("A visible box updates its key after remapping"), HUD->LootPrompt->LootKeyText->IsVisible()
+		&& HUD->LootPrompt->LootKeyText->GetText().EqualTo(EKeys::F.GetDisplayName()));
+	SetDevice(ECommonInputType::Gamepad);
+	Refresh();
+	TestTrue(TEXT("With no gamepad interaction binding the box retains its action but hides its key"),
+		HUD->LootPrompt->IsPromptVisible() && !HUD->LootPrompt->LootKeyText->IsVisible());
+	const FKey PadKey = EKeys::Gamepad_FaceButton_Left;
+	Mappings->MapKey(InteractAction, PadKey);
+	Input->RequestRebuildControlMappings(Immediate);
+	Refresh();
+	TestTrue(TEXT("A new gamepad binding appears on the same box"),
+		HUD->LootPrompt->LootKeyText->IsVisible() && HUD->LootPrompt->LootKeyText->GetText().EqualTo(PadKey.GetDisplayName(false)));
+	Refresh();
+	const FVector2D LongMarkerSize = Square->GetCachedGeometry().GetLocalSize();
+	TestTrue(TEXT("The outline fits the full gamepad key label without changing height"),
+		LongMarkerSize.X >= HUD->LootPrompt->LootKeyText->GetDesiredSize().X
+		&& FMath::IsNearlyEqual(LongMarkerSize.Y, PreviewSize.Y, .1));
+	SetDevice(ECommonInputType::MouseAndKeyboard);
+	Refresh();
+	TestTrue(TEXT("Switching back to keyboard restores F on the box"),
+		HUD->LootPrompt->LootKeyText->GetText().EqualTo(EKeys::F.GetDisplayName()));
+	TestTrue(TEXT("The single-letter binding restores the original marker footprint"),
+		HUD->LootPrompt->GetDesiredSize().Equals(PreviewSize, .1));
 	UUserWidget* PromptDesign = CreateWidget<UUserWidget>(Controller, HUD->LootPrompt->LayoutClass);
 	const auto* DesignedAction = PromptDesign ? Cast<UCommonTextBlock>(PromptDesign->GetWidgetFromName(TEXT("ActionText"))) : nullptr;
 	if (TestNotNull(TEXT("Designed card action"), DesignedAction))
@@ -263,6 +322,35 @@ bool FPDLootInteractionPromptTest::RunTest(const FString&)
 	auto* NPC = World->SpawnActor<APDServiceNPC>(FVector(80, 0, 100), FRotator::ZeroRotator);
 	Refresh(); TestTrue(TEXT("NPC becomes actual E target"), Selected() == NPC);
 	TestFalse(TEXT("HUD does not duplicate NPC prompt or choose loot behind it"), HUD->LootPrompt->IsVisible());
+	if (!NPC->HasActorBegunPlay()) NPC->DispatchBeginPlay();
+	auto* ActionComponent = FindObject<UWidgetComponent>(NPC, TEXT("PromptAction"));
+	auto* Talk = ActionComponent ? Cast<UPDInteractionPromptWidget>(ActionComponent->GetUserWidgetObject()) : nullptr;
+	if (!TestNotNull(TEXT("The NPC owns its screen-space action card"), Talk)) return false;
+	// This offscreen world advances the prompt component manually. Keep the Slate tree alive
+	// as the screen-space widget layer would between frames in an active game viewport.
+	const TSharedRef<SWidget> TalkSlate = Talk->TakeWidget();
+	auto* TalkKey = Cast<UPDInputKeyWidget>(PDNPCDesigner::FindWidget(Talk, TEXT("PromptKey")));
+	if (!TestNotNull(TEXT("The spawned NPC mounts its authored keycap"), TalkKey)) return false;
+	const auto RefreshNPC = [&] {
+		static_cast<UActorComponent*>(NPC->GetPrompt())->TickComponent(.1f, LEVELTICK_All, nullptr);
+		Renderer.DrawWidget(TalkSlate, FVector2D(600, 180));
+	};
+	RefreshNPC();
+	TestTrue(TEXT("The targeted NPC's action card is visible in the world"), ActionComponent->IsVisible());
+	TestTrue(TEXT("The targeted NPC offers the talk action"), Talk->IsPromptVisible());
+	TestTrue(TEXT("The active NPC keyboard keycap is visible"), TalkKey->IsVisible());
+	TestEqual(TEXT("The NPC displays the remapped keyboard key"), TalkKey->Key, EKeys::F);
+	SetDevice(ECommonInputType::Gamepad);
+	RefreshNPC();
+	TestTrue(TEXT("The same NPC uses the local player's gamepad binding"), TalkKey->IsVisible() && TalkKey->Key == PadKey);
+	Mappings->UnmapKey(InteractAction, PadKey);
+	Input->RequestRebuildControlMappings(Immediate);
+	RefreshNPC();
+	TestTrue(TEXT("Removing the gamepad binding hides the NPC key while retaining the talk action"),
+		Talk->IsPromptVisible() && !TalkKey->IsVisible());
+	SetDevice(ECommonInputType::MouseAndKeyboard);
+	RefreshNPC();
+	TestTrue(TEXT("NPC restores the keyboard key when switching back"), TalkKey->IsVisible() && TalkKey->Key == EKeys::F);
 	NPC->Destroy(); Box->Destroy();
 	Refresh(); TestFalse(TEXT("No stale target after destruction"), HUD->LootPromptTarget.IsValid());
 

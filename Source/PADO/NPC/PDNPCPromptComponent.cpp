@@ -117,6 +117,7 @@ void UPDNPCPromptComponent::TickComponent(float DeltaTime, ELevelTick TickType, 
 	}
 	if (UPDInteractionPromptWidget* Card = Cast<UPDInteractionPromptWidget>(ActionCard->GetUserWidgetObject()))
 	{
+		if (bActionVisible) Card->RefreshInteractionKey(LocalPlayer);
 		// 출격 준비 중에도 대화는 열린다. 서비스를 못 쓰는 이유는 대화 창이 보인다.
 		Card->SetPrompt(ResolveAction(), bActionVisible);
 	}

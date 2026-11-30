@@ -165,6 +165,7 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "PADO|Input")
 	UInputMappingContext* GetDefaultMappingContext() const { return DefaultMappingContext; }
+	const UInputAction* GetInteractionAction() const { return InteractAction; }
 
 	/** 지금 빙의한 플레이어 캐릭터다. 다른 Pawn이면 null이다. */
 	UFUNCTION(BlueprintPure, Category = "PADO|Input")

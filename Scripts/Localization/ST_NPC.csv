@@ -1,5 +1,4 @@
 Key,SourceString
-Prompt.Key,[E]
 Prompt.Talk,대화
 Prompt.Pickup,줍기 ({Count}개)
 Prompt.Open,열기
