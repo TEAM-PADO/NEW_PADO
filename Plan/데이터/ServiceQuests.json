@@ -46,7 +46,7 @@
         "AllOf": [
           {
             "QuestId": "Quest_FirstReturn",
-            "State": "GoalCompleted"
+            "State": "Completed"
           }
         ]
       }
@@ -87,7 +87,7 @@
         "AllOf": [
           {
             "QuestId": "Quest_FirstReturn",
-            "State": "GoalCompleted"
+            "State": "Completed"
           }
         ]
       }
@@ -773,7 +773,7 @@
         "AllOf": [
           {
             "QuestId": "Quest_FirstReturn",
-            "State": "GoalCompleted"
+            "State": "Completed"
           }
         ]
       }
@@ -1056,7 +1056,7 @@
     "CompleteLine": "앞으로는 좀비 한 마리만 보여도 가까이 가기 전에 주위를 살펴야겠네요. 말씀해 주신 건 다음 원정자들에게도 전해 둘게요.",
     "RegionId": "Region_Next",
     "DisplayOrder": 70,
-    "Prerequisites": [{"AllOf": [{"QuestId": "Quest_Boss_CityHall", "State": "GoalCompleted"}]}],
+    "Prerequisites": [{"AllOf": [{"QuestId": "Quest_Boss_CityHall", "State": "Completed"}]}],
     "Objectives": [
       {"Id": "EliteZombieKill", "Type": "Kill", "Targets": ["Carcass_EliteZombie"], "Count": 1, "Description": "카르카스의 엘리트 좀비 처치하기"}
     ]
@@ -1117,7 +1117,7 @@
     "CompleteLine": "바스타티아에서 첫 원정을 떠날 때 돌아오는 길부터 익혀 달라고 했죠. 이번에도 돌아와 줘서 고마워요.",
     "RegionId": "Region_Next",
     "DisplayOrder": 100,
-    "Prerequisites": [{"AllOf": [{"QuestId": "Quest_CarcassCaveEntry", "State": "GoalCompleted"}]}],
+    "Prerequisites": [{"AllOf": [{"QuestId": "Quest_CarcassCaveEntry", "State": "Completed"}]}],
     "Objectives": [
       {"Id": "OctoKill", "Type": "Kill", "Targets": ["Carcass_Octo"], "Count": 1, "Description": "카르카스 동굴의 옥토 처치하기"}
     ]

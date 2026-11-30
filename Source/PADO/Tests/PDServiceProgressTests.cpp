@@ -400,12 +400,17 @@ bool FPDServiceProgressTest::RunTest(const FString&)
 			LiveSend(TEXT("Quest_ParkSurvey"), EPDServiceType::QuestAccept).Code, EPDServiceResultCode::PrerequisiteMissing);
 		const FGuid ReturnRaid=FGuid::NewGuid();Service->BeginQuestRaid(ReturnRaid);Service->ResolveQuestRaid(ReturnRaid,true,TEXT("RuinedCity"));
 		TestTrue(TEXT("Personal return achieves the imported first-return objective"),Service->AreQuestGoalsMet(TEXT("Quest_FirstReturn")));
-		TestEqual(TEXT("One successful return only offers the three NPC requests"), Service->RuntimeState.AcceptedQuests.Num(), 1);
-		TestTrue(TEXT("Park survey can be accepted before crafting a firearm or turning in First Return"),
+		for (const FName FollowUp : {FName(TEXT("Quest_ParkSurvey")), FName(TEXT("Quest_FirstAmmo")), FName(TEXT("Quest_PrivacyCurtain"))})
+		{
+			TestEqual(*FString::Printf(TEXT("%s stays locked until the First Return report"), *FollowUp.ToString()),
+				LiveSend(FollowUp, EPDServiceType::QuestAccept).Code, EPDServiceResultCode::PrerequisiteMissing);
+		}
+		TestTrue(TEXT("Elio accepts the First Return report"), LiveSend(TEXT("Quest_FirstReturn"), EPDServiceType::QuestSubmit).IsSuccess());
+		TestTrue(TEXT("Park survey can be accepted after the First Return report without crafting a firearm"),
 			LiveSend(TEXT("Quest_ParkSurvey"), EPDServiceType::QuestAccept).IsSuccess());
 		TestTrue(TEXT("Bruno's first request can be accepted"), LiveSend(TEXT("Quest_FirstAmmo"), EPDServiceType::QuestAccept).IsSuccess());
 		TestTrue(TEXT("Rivia's first request can be accepted"), LiveSend(TEXT("Quest_PrivacyCurtain"), EPDServiceType::QuestAccept).IsSuccess());
-		TestEqual(TEXT("Pacing does not impose a simultaneous quest limit"), Service->RuntimeState.AcceptedQuests.Num(), 4);
+		TestEqual(TEXT("All three follow-up requests can be active together"), Service->RuntimeState.AcceptedQuests.Num(), 3);
 		const FGuid ParkRaid=FGuid::NewGuid();Service->BeginQuestRaid(ParkRaid);
 		Service->RecordQuestVisit(TEXT("Vastatia_ParkOuterLookout"),ParkRaid);
 		TestTrue(TEXT("Park visit reaches the survey goal"), Service->AreQuestGoalsMet(TEXT("Quest_ParkSurvey")));
@@ -503,7 +508,10 @@ bool FPDServiceProgressTest::RunTest(const FString&)
 		TestFalse(TEXT("TNT purchase blocked before cave quest acceptance"), Service->IsServiceItemUnlocked(*TNTRow));
 		TestEqual(TEXT("Cave requires the elite raider report"), LiveSend(CaveQuest, EPDServiceType::QuestAccept).Code,
 			EPDServiceResultCode::PrerequisiteMissing);
-		TestTrue(TEXT("The Hunter goal offers the first Carcass hunt"), LiveSend(EliteZombieQuest, EPDServiceType::QuestAccept).IsSuccess());
+		TestEqual(TEXT("The first Carcass hunt stays locked until the Hunter report"),
+			LiveSend(EliteZombieQuest, EPDServiceType::QuestAccept).Code, EPDServiceResultCode::PrerequisiteMissing);
+		TestTrue(TEXT("Elio accepts the Hunter report"), LiveSend(TEXT("Quest_Boss_CityHall"), EPDServiceType::QuestSubmit).IsSuccess());
+		TestTrue(TEXT("The Hunter report offers the first Carcass hunt"), LiveSend(EliteZombieQuest, EPDServiceType::QuestAccept).IsSuccess());
 		RaidMode->RaidRegionId = TEXT("Region_Next");
 		const FGuid Hunts = FGuid::NewGuid();
 		Service->BeginQuestRaid(Hunts);
@@ -543,7 +551,10 @@ bool FPDServiceProgressTest::RunTest(const FString&)
 		Service->ResolveQuestRaid(CompleteCaveRaid, true, TEXT("Region_Next"));
 		TestTrue(TEXT("Personal extraction from the raid with both charges completes the goal"), Service->AreQuestGoalsMet(CaveQuest));
 		TestFalse(TEXT("TNT purchase closes after successful completion"), Service->IsServiceItemUnlocked(*TNTRow));
-		TestTrue(TEXT("Successful cave extraction offers Octo immediately"), LiveSend(OctoQuest, EPDServiceType::QuestAccept).IsSuccess());
+		TestEqual(TEXT("Octo stays locked until the cave entry report"),
+			LiveSend(OctoQuest, EPDServiceType::QuestAccept).Code, EPDServiceResultCode::PrerequisiteMissing);
+		TestTrue(TEXT("Elio accepts the cave entry report"), LiveSend(CaveQuest, EPDServiceType::QuestSubmit).IsSuccess());
+		TestTrue(TEXT("The cave entry report offers Octo"), LiveSend(OctoQuest, EPDServiceType::QuestAccept).IsSuccess());
 		const FGuid OctoRaid = FGuid::NewGuid();
 		Service->BeginQuestRaid(OctoRaid);
 		Service->RecordQuestEvent(EPDQuestObjectiveType::Kill, TEXT("Carcass_Octo"), OctoRaid, FGuid::NewGuid());

@@ -98,9 +98,8 @@ bool FPDQuestWorldCompletionTest::RunTest(const FString&)
   auto* BagState=FindFProperty<FStructProperty>(Bag->GetClass(),TEXT("State"))->ContainerPtrToValuePtr<FPDInventoryReplicatedState>(Bag);
   BagState->Container=FPDItemContainer(64,0.f);BagState->Stash=FPDItemContainer(128,0.f);
   auto* Service=PC->FindComponentByClass<UPDServiceComponent>();Service->ServiceQuests=Quests;Service->QuestTargets=Targets;
-  Service->RuntimeState.CompletedQuests={TEXT("Quest_FirstAmmo"),TEXT("Quest_PrivacyCurtain"),TEXT("Quest_OldToolbox")};
+  Service->RuntimeState.CompletedQuests={TEXT("Quest_FirstReturn"),TEXT("Quest_FirstAmmo"),TEXT("Quest_PrivacyCurtain"),TEXT("Quest_OldToolbox")};
   Service->RuntimeState.GoalCompletedQuests=Service->RuntimeState.CompletedQuests;
-  Service->RuntimeState.AcceptedQuests={TEXT("Quest_FirstReturn")};Service->RuntimeState.GoalCompletedQuests.Add(TEXT("Quest_FirstReturn"));
   Service->RefreshQuestGoals();
   StationState->Participants.AddDefaulted_GetRef().PlayerState=PC->PlayerState;
   Controllers.Add(PC);Bodies.Add(Body);Services.Add(Service);Players.Add(PC->PlayerState);
