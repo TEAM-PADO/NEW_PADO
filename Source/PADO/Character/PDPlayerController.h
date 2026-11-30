@@ -13,6 +13,7 @@
 #include "PDPlayerController.generated.h"
 
 class ATPSCharacterBase;
+class ALevelSequenceActor;
 class UCommonActivatableWidget;
 class UInputAction;
 class UInputMappingContext;
@@ -123,7 +124,8 @@ public:
 	void ClientReturnToMainMenu(const FPDProfileCheckpoint& FinalCheckpoint, bool bApplyRaidLoss = false);
 
 	UFUNCTION(Client, Reliable)
-	void ClientNotifyRaidResult(bool bExtracted, bool bPartyResolved);
+	void ClientNotifyRaidResult(bool bExtracted, bool bPartyResolved, bool bPlayExtractionCinematic);
+	bool IsPlayingRaidExtractionCinematic() const { return RaidExtractionCinematicTimeout.IsValid(); }
 	/** 소유 클라이언트의 표시 확인이며 결과·물품·저장을 다시 적용하지 않습니다. */
 	UFUNCTION(Server, Reliable)
 	void ServerAcknowledgeRaidResult(FGuid ResultRaidId);
@@ -175,6 +177,9 @@ protected:
 	virtual void BeginPlay() override;
 	virtual void SetupInputComponent() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+	virtual void PreClientTravel(const FString& PendingURL, ETravelType TravelType, bool bIsSeamlessTravel) override;
+	virtual bool InputKey(const FInputKeyEventArgs& Params) override;
+	virtual void ClientSetViewTarget_Implementation(AActor* Target, FViewTargetTransitionParams TransitionParams) override;
 	/** 레이드 관전은 동료 시점만 사용하며 자유 이동용 SpectatorPawn을 생성하지 않습니다. */
 	virtual ASpectatorPawn* SpawnSpectatorPawn() override;
 	/** 늦게 도착한 Pawn 초기화가 서버에서 지정한 레이드 관전 대상을 덮어쓰지 않게 합니다. */
@@ -338,6 +343,15 @@ private:
     void HandleInteractReleased();
 	/** 레이드 관전 중에만 기존 공격·조준 입력을 동료 대상 전환으로 해석합니다. */
 	bool IsRaidSpectating() const;
+	void ShowRaidResult(bool bExtracted, bool bPartyResolved);
+	bool TryPlayRaidExtractionCinematic(bool bPartyResolved);
+	UFUNCTION()
+	void FinishRaidExtractionCinematic();
+	void ClearRaidExtractionCinematic();
+	TWeakObjectPtr<ALevelSequenceActor> RaidExtractionSequence;
+	TOptional<TWeakObjectPtr<AActor>> RaidCinematicSpectatorTarget;
+	FTimerHandle RaidExtractionCinematicTimeout;
+	bool bRaidCinematicPartyResolved = false;
 	void HandleAttackStarted();
 	void HandleAttackCompleted();
 	void HandleReload();

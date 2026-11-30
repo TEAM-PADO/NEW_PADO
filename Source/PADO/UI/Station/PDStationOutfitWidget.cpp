@@ -23,6 +23,7 @@ namespace
 {
 	const FName OutfitRequest(TEXT("Clothing"));
 	const FName MaskPart(TEXT("Mask"));
+	const FName BeigeSwatch(TEXT("Beige"));
 }
 
 UPDStationOutfitWidget::UPDStationOutfitWidget(const FObjectInitializer& ObjectInitializer) : Super(ObjectInitializer)
@@ -212,9 +213,10 @@ void UPDStationOutfitWidget::BuildSwatches()
 		if (auto* Row = GetWidgetFromName(FName(Prefix + TEXT("Row"))))
 			Row->SetVisibility(Palette ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
 		if (!Palette || !SwatchClass) continue;
+		const bool bDefaultIsBeige = Clothing->IsOptionDefaultMaterial(Part, BeigeSwatch);
 		for (const auto& Option : Palette->Options)
 		{
-			if (!Option.Id.IsNone() && !Option.Material) continue;
+			if (Option.Id.IsNone() ? bDefaultIsBeige : !Option.Material) continue;
 			auto* Button = CreateWidget<UPDButtonBase>(GetOwningPlayer(), SwatchClass);
 			if (!Button) continue;
 			Colors->AddChildToWrapBox(Button);
@@ -222,7 +224,7 @@ void UPDStationOutfitWidget::BuildSwatches()
 			if (auto* Chip = Cast<UBorder>(Button->GetWidgetFromName(TEXT("SwatchColor")))) Chip->SetBrushColor(Option.Swatch);
 			if (auto* Skull = Button->GetWidgetFromName(TEXT("SkullSwatch")))
 				Skull->SetVisibility(Part == MaskPart && Option.Id == TEXT("Skull") ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
-			Swatches.Add({Button, Field, Option.Id});
+			Swatches.Add({Button, Field, Option.Id, bDefaultIsBeige && Option.Id == BeigeSwatch});
 			Button->OnClicked().AddWeakLambda(this, [this, Field, Part, Id = Option.Id]
 			{
 				auto* Preview = GetClothing();
@@ -244,8 +246,10 @@ void UPDStationOutfitWidget::RefreshSelection()
 		if (auto* Button = Swatch.Button.Get())
 		{
 			Button->SetIsEnabled(!bSaving);
+			const FName SelectedId = Selection.*Swatch.Field;
+			const bool bSelected = SelectedId == Swatch.Id || (SelectedId.IsNone() && Swatch.bRepresentsDefault);
 			if (auto* Frame = Button->GetWidgetFromName(TEXT("SelectionFrame")))
-				Frame->SetVisibility(Selection.*Swatch.Field == Swatch.Id ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Hidden);
+				Frame->SetVisibility(bSelected ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Hidden);
 		}
 	}
 	if (auto* Save = GetWidgetFromName(TEXT("SaveButton")))

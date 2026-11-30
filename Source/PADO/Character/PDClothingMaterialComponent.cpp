@@ -22,6 +22,22 @@ const FPDClothingMaterialPalette* UPDClothingMaterialComponent::GetPalette(FName
 	return Mesh && !Palette->Slot.IsNone() && Mesh->GetMaterialIndex(Palette->Slot) != INDEX_NONE ? Palette : nullptr;
 }
 
+bool UPDClothingMaterialComponent::IsOptionDefaultMaterial(FName Part, FName OptionId) const
+{
+	const auto* Palette = Palettes.Find(Part);
+	const auto* Mesh = Palette ? GetClothingMesh(Part) : nullptr;
+	const int32 Index = Mesh && !Palette->Slot.IsNone() ? Mesh->GetMaterialIndex(Palette->Slot) : INDEX_NONE;
+	if (Index == INDEX_NONE || OptionId.IsNone()) return false;
+
+	const auto* Option = Palette->Options.FindByPredicate([OptionId](const auto& Entry) { return Entry.Id == OptionId; });
+	if (!Option || !Option->Material) return false;
+
+	const int32 OriginalIndex = FindOriginalMaterialIndex(*Mesh, Index);
+	const UMaterialInterface* DefaultMaterial = OriginalIndex == INDEX_NONE
+		? Mesh->GetMaterial(Index) : OriginalMaterials[OriginalIndex].Material.Get();
+	return Option->Material.Get() == DefaultMaterial;
+}
+
 FPDClothingSelection UPDClothingMaterialComponent::ResolveSelection(const FPDClothingSelection& Selection) const
 {
 	FPDClothingSelection Resolved;
@@ -90,10 +106,7 @@ bool UPDClothingMaterialComponent::SetClothingMaterial(
 	{
 		return !IsValid(Entry.Mesh) || (Entry.Mesh == Mesh && Entry.MeshAsset != Mesh->GetSkeletalMeshAsset());
 	});
-	if (!OriginalMaterials.ContainsByPredicate([Mesh, Index](const FPDClothingOriginalMaterial& Entry)
-	{
-		return Entry.Mesh == Mesh && Entry.MaterialIndex == Index;
-	}))
+	if (FindOriginalMaterialIndex(*Mesh, Index) == INDEX_NONE)
 	{
 		FPDClothingOriginalMaterial& Original = OriginalMaterials.AddDefaulted_GetRef();
 		Original.Mesh = Mesh;
@@ -113,10 +126,7 @@ bool UPDClothingMaterialComponent::ResetClothingMaterial(FName Part, FName Mater
 	{
 		return false;
 	}
-	const int32 OriginalIndex = OriginalMaterials.IndexOfByPredicate([Mesh, Index](const FPDClothingOriginalMaterial& Entry)
-	{
-		return Entry.Mesh == Mesh && Entry.MeshAsset == Mesh->GetSkeletalMeshAsset() && Entry.MaterialIndex == Index;
-	});
+	const int32 OriginalIndex = FindOriginalMaterialIndex(*Mesh, Index);
 	if (OriginalIndex == INDEX_NONE)
 	{
 		return false;
@@ -124,6 +134,14 @@ bool UPDClothingMaterialComponent::ResetClothingMaterial(FName Part, FName Mater
 	Mesh->SetMaterial(Index, OriginalMaterials[OriginalIndex].Material);
 	OriginalMaterials.RemoveAtSwap(OriginalIndex);
 	return true;
+}
+
+int32 UPDClothingMaterialComponent::FindOriginalMaterialIndex(const USkeletalMeshComponent& Mesh, int32 MaterialIndex) const
+{
+	return OriginalMaterials.IndexOfByPredicate([&Mesh, MaterialIndex](const FPDClothingOriginalMaterial& Entry)
+	{
+		return Entry.Mesh == &Mesh && Entry.MeshAsset == Mesh.GetSkeletalMeshAsset() && Entry.MaterialIndex == MaterialIndex;
+	});
 }
 
 void UPDClothingMaterialComponent::ResetAllClothingMaterials()

@@ -335,6 +335,7 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	TestTrue(TEXT("Craft mounts the actual station WBP"), CraftLayout->GetClass() == StationCraftClass);
 	TestNotNull(TEXT("Craft list has its own panel"), CraftLayout->GetWidgetFromName(TEXT("CraftListPanel")));
 	TestNotNull(TEXT("Craft detail has its own panel"), CraftLayout->GetWidgetFromName(TEXT("CraftDetailPanel")));
+	TestNull(TEXT("The detail panel has no maximum-batch banner"), CraftLayout->GetWidgetFromName(TEXT("CraftAvailableBand")));
 	UEditableTextBox* CraftQuantityInput = Cast<UEditableTextBox>(CraftLayout->GetWidgetFromName(TEXT("CraftQuantity")));
 	TestNotNull(TEXT("Craft repetitions can be entered"), CraftQuantityInput);
 	if (CraftQuantityInput)
@@ -362,14 +363,50 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		TestTrue(TEXT("Disabled action does not disable its explanation"), Reason->GetIsEnabled() && Reason->IsVisible());
 	}
 	auto* Entries = Cast<UPanelWidget>(CraftLayout->GetWidgetFromName(TEXT("CraftItemSlots")));
+	const auto ShortageBadge = [](const UWidget* Row) -> const UWidget*
+	{
+		const auto* Card = Cast<UUserWidget>(Row);
+		return Card ? Card->GetWidgetFromName(TEXT("CraftMaterialShortageBadge")) : nullptr;
+	};
+	const auto RecipeShowsShortage = [&ShortageBadge](const UWidget* Row)
+	{
+		const auto* Badge = ShortageBadge(Row);
+		return Badge && Badge->IsVisible();
+	};
+	const auto AvailableIcon = [](const UWidget* Row) -> const UImage*
+	{
+		const auto* Card = Cast<UUserWidget>(Row);
+		return Card ? Cast<UImage>(Card->GetWidgetFromName(TEXT("CraftMaterialAvailableIcon"))) : nullptr;
+	};
 	if (Entries && TestEqual(TEXT("Both recipe states are inspectable"), Entries->GetChildrenCount(), 2))
 	{
+		const auto* OpenRow = Cast<UPDButtonBase>(Entries->GetChildAt(0));
+		const auto* Badge = ShortageBadge(OpenRow);
+		TestTrue(TEXT("An unlocked recipe shows its shortage on the recipe grid and stays selectable"),
+			OpenRow && OpenRow->GetIsEnabled() && RecipeShowsShortage(OpenRow));
+		const auto* Available = AvailableIcon(OpenRow);
+		TestTrue(TEXT("The shortage and availability share a position and only shortage is visible"),
+			Badge && Available && Available->GetParent() == Badge->GetParent() && !Available->IsVisible());
+		if (TestNotNull(TEXT("The recipe has a material-shortage badge"), Badge))
+		{
+			TestTrue(TEXT("The shortage icon explains its meaning on hover"),
+				Badge->GetToolTipText().EqualTo(UPDServiceViewModel::Text(TEXT("Reject.NotEnoughItems"))));
+			const auto* Icon = Cast<UImage>(OpenRow->GetWidgetFromName(TEXT("ShortageMaterialIcon")));
+			const auto* Slash = Cast<UImage>(OpenRow->GetWidgetFromName(TEXT("ShortageSlash")));
+			TestTrue(TEXT("Missing materials uses the material pictogram with a diagonal stroke"),
+				Icon && Icon->GetBrush().GetResourceObject() && Slash && !FMath::IsNearlyZero(Slash->GetRenderTransformAngle()));
+		}
 		auto* LockedRow = Cast<UUserWidget>(Entries->GetChildAt(1));
 		auto* LockedButton = LockedRow ? Cast<UPDButtonBase>(LockedRow) : nullptr;
 		if (TestNotNull(TEXT("Locked recipe has a real selection button"), LockedButton))
 		{
 			TestTrue(TEXT("Locked recipe can be selected"), LockedButton->GetIsEnabled());
 			TestTrue(TEXT("Locked recipe displays a lock glyph"), LockedRow->GetWidgetFromName(TEXT("ServiceLock"))->IsVisible());
+			const auto* Lock = LockedRow->GetWidgetFromName(TEXT("ServiceLock"));
+			TestTrue(TEXT("Recipe renders the shared station lock badge"), Lock && Lock->GetClass()->GetName() == TEXT("WBP_StationItemLockBadge_C"));
+			TestFalse(TEXT("Recipe lock has priority over material shortage"), RecipeShowsShortage(LockedRow));
+			const auto* LockedAvailable = AvailableIcon(LockedRow);
+			TestTrue(TEXT("Locked recipes hide the available icon"), LockedAvailable && !LockedAvailable->IsVisible());
 			TestFalse(TEXT("Recipe grid avoids repeating the full unlock explanation"), LockedRow->GetWidgetFromName(TEXT("ItemStatus"))->IsVisible());
 			const auto* Style = LockedButton->GetStyle();
 			TestTrue(TEXT("Recipe selection has an authored item visual"), Style && (LockedRow->GetWidgetFromName(TEXT("RecipeIcon")) || LockedRow->GetWidgetFromName(TEXT("ItemVisual"))));
@@ -390,7 +427,17 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	TestTrue(TEXT("Seed first valid material stack"), CraftInventory->ServerCreateInStash(Material.ItemId, 5) == EPDItemContainerResult::Success);
 	TestTrue(TEXT("Seed second valid material stack"), CraftInventory->ServerCreateInStash(Material.ItemId, 5) == EPDItemContainerResult::Success);
 	if (auto* OpenButton = Entries && Entries->GetChildrenCount() ? Cast<UPDButtonBase>(Entries->GetChildAt(0)) : nullptr)
+	{
 		OpenButton->OnClicked().Broadcast();
+		TestFalse(TEXT("Stash materials clear the shortage badge from the recipe list"), RecipeShowsShortage(OpenButton));
+		const auto* Available = AvailableIcon(OpenButton);
+		const auto* ShortageIcon = Cast<UImage>(OpenButton->GetWidgetFromName(TEXT("ShortageMaterialIcon")));
+		TestTrue(TEXT("Sufficient materials show the green material icon on the recipe card"), Available && Available->IsVisible()
+			&& Available->GetColorAndOpacity().G > Available->GetColorAndOpacity().R && ShortageIcon
+			&& Available->GetBrush().GetResourceObject() == ShortageIcon->GetBrush().GetResourceObject());
+		TestFalse(TEXT("The shortage band is hidden when crafting is available"), CraftLayout->GetWidgetFromName(TEXT("CraftActionReasonBand"))->IsVisible());
+		Capture(TEXT("Craft-Available.png"));
+	}
 	if (CraftQuantityInput) CraftQuantityInput->OnTextCommitted.Broadcast(FText::FromString(TEXT("4")), ETextCommit::OnEnter);
 	auto* RecipeScroll = Cast<UScrollBox>(CraftLayout->GetWidgetFromName(TEXT("CraftListScroll")));
 	if (TestNotNull(TEXT("Craft list scroll"), RecipeScroll)) RecipeScroll->SetScrollOffset(64.f);
@@ -416,6 +463,14 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	if (auto* Confirm = Cast<UPDButtonBase>(CraftLayout->GetWidgetFromName(TEXT("CraftConfirmButton"))))
 		TestFalse(TEXT("Restoring a bookmark never unlocks crafting"), Confirm->GetIsEnabled());
 	TestTrue(TEXT("Remove remaining fixture materials"), CraftInventory->ServerConsumeFromInventoryThenStash(Material.ItemId, 2) == EPDItemContainerResult::Success);
+	Screen->ShowServiceTab(EPDServiceTab::Craft);
+	if (Entries && Entries->GetChildrenCount())
+	{
+		const auto* Row = Entries->GetChildAt(0);
+		const auto* Available = AvailableIcon(Row);
+		TestTrue(TEXT("Spending the final material restores shortage on the unselected recipe"),
+			RecipeShowsShortage(Row) && Available && !Available->IsVisible());
+	}
 	UDataTable* EmptyRecipes = NewObject<UDataTable>();
 	EmptyRecipes->RowStruct = FPDServiceItemData::StaticStruct();
 	Service->ServiceItems = EmptyRecipes;
@@ -439,9 +494,19 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	auto* CoreRuntime = FindFProperty<FStructProperty>(UPDServiceComponent::StaticClass(), TEXT("RuntimeState"))->ContainerPtrToValuePtr<FPDServiceRuntimeState>(Service);
 	CoreRuntime->UnlockedItems.AddTag(CoreTag);
 	TestTrue(TEXT("Core recipe fixture supplies bag fragments"), CraftInventory->ServerCreateItem(FragmentTag, 2) == EPDItemContainerResult::Success);
+	Screen->RestoreMenuBookmark(CoreRecipe);
+	const auto FindSelectedRecipe = [Entries]() -> const UPDButtonBase*
+	{
+		if (Entries) for (const UWidget* Row : Entries->GetAllChildren())
+			if (const auto* Card = Cast<UPDButtonBase>(Row); Card && Card->GetSelected()) return Card;
+		return nullptr;
+	};
+	TestTrue(TEXT("An unlocked core recipe with half of its fragments shows the shortage badge"), RecipeShowsShortage(FindSelectedRecipe()));
 	TestTrue(TEXT("Core recipe fixture supplies stash fragments"), CraftInventory->ServerCreateInStash(FragmentTag, 2) == EPDItemContainerResult::Success);
 	const int32 CoresBefore = CraftInventory->CountIncludingStash(CoreTag);
 	Screen->RestoreMenuBookmark(CoreRecipe);
+	const auto* CoreCard = FindSelectedRecipe();
+	TestTrue(TEXT("Bag and stash fragments together clear the core recipe's shortage badge"), CoreCard && !RecipeShowsShortage(CoreCard));
 	if (auto* Confirm = Cast<UPDButtonBase>(CraftLayout->GetWidgetFromName(TEXT("CraftConfirmButton"))))
 	{
 		TestTrue(TEXT("Unlocked core is craftable at the blacksmith"), Confirm->GetIsEnabled());
@@ -796,6 +861,17 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 			if (!TestNotNull(TEXT("Craft action exists independently of scroll content"), Action)) return false;
 			const FSlateRect ActionBefore = Bounds(*Action);
 			TestTrue(TEXT("Craft action stays fully inside each aspect ratio"), ActionBefore.Left >= 0 && ActionBefore.Top >= 0 && ActionBefore.Right <= Size.X+1 && ActionBefore.Bottom <= Size.Y+1);
+			const auto* StationHeader = PDNPCDesigner::FindWidget(Authored, TEXT("StationHeaderSurface"));
+			const auto* SupplierPortrait = PDNPCDesigner::FindWidget(Authored, TEXT("StationSupplierShortcut"));
+			const auto* ResearchPortrait = PDNPCDesigner::FindWidget(Authored, TEXT("StationResearchShortcut"));
+			if (StationHeader && SupplierPortrait && ResearchPortrait)
+			{
+				const FSlateRect Header = Bounds(*StationHeader), First = Bounds(*SupplierPortrait), Last = Bounds(*ResearchPortrait);
+				TestTrue(TEXT("NPC shortcuts form a horizontal row just below the station title"), First.Top >= Header.Bottom
+					&& First.Top - Header.Bottom <= 32.f && FMath::IsNearlyEqual(First.Top, Last.Top, 1.f)
+					&& First.Right < Last.Left && Last.Right <= Header.Right);
+			}
+			else AddError(TEXT("Production station header and NPC shortcuts must exist"));
 			TestTrue(TEXT("Craft action retains a usable pointer target"), ActionBefore.GetSize().X >= 120 && ActionBefore.GetSize().Y >= 40);
 			const auto* Recipes = Cast<UPanelWidget>(View->GetWidgetFromName(TEXT("CraftItemSlots")));
 			TestTrue(TEXT("Production crafting keeps a real recipe list"), Recipes && Recipes->GetChildrenCount() > 2);
@@ -915,16 +991,33 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 			!TestNotNull(TEXT("Authored quest notice"), Notice)) return false;
 		TestTrue(TEXT("Shotgun quest is ready to submit"), Title->GetText().EqualTo(QuestTitle(TEXT("Quest_Shotgun"))) && QuestAction->GetIsEnabled());
 		TestEqual(TEXT("Submitting a quest is labeled as completion"), ButtonText->GetPropertyValue_InContainer(QuestAction).ToString(), FString(TEXT("의뢰 완료")));
+		const auto ReadyStyle = FPDUIChromeBindings::ResolveButton(*QuestAction, EPDUIChromeButton::StationPrimary);
+		const auto DefaultStyle = FPDUIChromeBindings::ResolveButton(*QuestAction, EPDUIChromeButton::StationPurchase);
+		TestTrue(TEXT("A quest ready to report uses the station primary action style"), ReadyStyle && QuestAction->GetStyleCDO() == ReadyStyle.GetDefaultObject());
+		const auto* Portrait = Cast<UPDButtonBase>(PDNPCDesigner::FindWidget(Authored, TEXT("StationBlacksmithShortcut")));
+		const auto* PortraitBadge = Portrait ? Portrait->GetWidgetFromName(TEXT("FX_QuestNotification")) : nullptr;
+		TestTrue(TEXT("The blacksmith portrait shows an active report badge"), PortraitBadge && PortraitBadge->IsVisible()
+			&& Portrait->GetToolTipText().EqualTo(NSLOCTEXT("PADO.UI", "QuestNotification.Ready", "완료 보고 가능한 의뢰가 있습니다")));
+		CaptureAuthored(TEXT("StationFeedback-Quest-Ready.png"));
 		QuestAction->OnClicked().Broadcast();
 		TestTrue(TEXT("Shotgun submission completes through the real service"), Runtime->CompletedQuests.Contains(ShotgunId));
+		const auto* CurrentAfterSubmit = Cast<UPDButtonBase>(FindNPCWidget(Authored,TEXT("QuestFilterAvailable")));
+		const auto* HistoryAfterSubmit = Cast<UPDButtonBase>(FindNPCWidget(Authored,TEXT("QuestFilterCompleted")));
+		TestTrue(TEXT("Reporting keeps the Current tab selected"), CurrentAfterSubmit && CurrentAfterSubmit->GetSelected()
+			&& HistoryAfterSubmit && !HistoryAfterSubmit->GetSelected());
 		TestTrue(TEXT("After completion a sole available successor gets a visible button"),
 			QuestAction->IsVisible() && QuestAction->GetIsEnabled() &&
 			ButtonText->GetPropertyValue_InContainer(QuestAction).EqualTo(NSLOCTEXT("PADO.NPC", "ViewNextQuest", "다음 의뢰 보기")));
+		TestTrue(TEXT("The next quest action restores the authored style"), DefaultStyle && QuestAction->GetStyleCDO() == DefaultStyle.GetDefaultObject());
 		CaptureAuthored(TEXT("StationFeedback-Quest-Next.png"));
 		QuestAction->OnClicked().Broadcast();
 		TestTrue(TEXT("Next quest opens without implicitly accepting"),
 			Title->GetText().EqualTo(QuestTitle(TEXT("Quest_Rifle"))) && !Runtime->AcceptedQuests.Contains(RifleId) &&
 			ButtonText->GetPropertyValue_InContainer(QuestAction).EqualTo(UPDServiceViewModel::Text(TEXT("Quest.Accept"))));
+		const auto AcceptStyle = FPDUIChromeBindings::ResolveButton(*QuestAction, EPDUIChromeButton::QuestAccept);
+		TestTrue(TEXT("The explicit accept action uses its authored softer accent"), AcceptStyle && AcceptStyle != ReadyStyle && QuestAction->GetStyleCDO() == AcceptStyle.GetDefaultObject());
+		TestTrue(TEXT("Reporting updates the portrait badge to the successor's available state"), PortraitBadge && PortraitBadge->IsVisible()
+			&& Portrait->GetToolTipText().EqualTo(NSLOCTEXT("PADO.UI", "QuestNotification.Available", "수락 가능한 의뢰가 있습니다")));
 		CaptureAuthored(TEXT("StationFeedback-Quest-Rifle.png"));
 		QuestAction->OnClicked().Broadcast();
 		TestTrue(TEXT("Rifle acceptance uses the normal service"), Runtime->AcceptedQuests.Contains(RifleId));

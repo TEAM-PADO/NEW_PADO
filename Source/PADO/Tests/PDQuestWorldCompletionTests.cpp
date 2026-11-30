@@ -6,6 +6,7 @@
 #include "AI/Boss/Hunter/PDHunter.h"
 #include "AI/Boss/PDBossArena.h"
 #include "AbilitySystem/Effect/PDGE_Damage.h"
+#include "Character/PDHealthComponent.h"
 #include "Character/PDPlayerController.h"
 #include "Core/Raid/PDRaidGameMode.h"
 #include "Core/Raid/PDRaidGameState.h"
@@ -88,7 +89,7 @@ bool FPDQuestWorldCompletionTest::RunTest(const FString&)
  for(const auto& Id:ItemIds)if(auto* D=Cast<UPDItemDefinition>(UAssetManager::Get().GetPrimaryAssetPath(Id).TryLoad()))Definitions.Add(D);
  auto* Catalog=NewObject<UPDItemCatalog>();FString Error;
  if(!TestTrue(TEXT("Actual reward catalog"),Catalog->Initialize(Definitions,Error)))return false;
- for(int32 Index=0;Index<3;++Index)
+ for(int32 Index=0;Index<4;++Index)
  {
   auto* PC=World->SpawnActor<APDPlayerController>();auto* Body=PDCharacterTestUtils::SpawnPlayerCharacter(World,FVector(100000+Index*1000,0,100));
   PC->PlayerState=Body->GetPlayerState();PC->PlayerState->SetOwner(PC);PC->Possess(Body);
@@ -119,7 +120,7 @@ bool FPDQuestWorldCompletionTest::RunTest(const FString&)
  };
  for(FName Id:{FName(TEXT("Quest_OpenSky")),FName(TEXT("Quest_OldWorkshop")),FName(TEXT("Quest_ParkSurvey"))})
   if(!TestTrue(*FString::Printf(TEXT("NPC accepts %s"),*Id.ToString()),Send(Id,EPDServiceType::QuestAccept).IsSuccess()))return false;
- World->SetGameState(Raid);Raid->InitializeRaidParticipants(Players);
+ World->SetGameState(Raid);Raid->InitializeRaidParticipants({Players[0],Players[1],Players[2]});
  const FGuid RaidId=FGuid::NewGuid();Raid->SetRaidStartPending(RaidId,false);
  TestTrue(TEXT("Actual raid start confirmed"),Raid->ConfirmRaidStart(RaidId,3));
  for(auto* S:Services)S->BeginQuestRaid(RaidId);
@@ -175,15 +176,23 @@ bool FPDQuestWorldCompletionTest::RunTest(const FString&)
  TestTrue(TEXT("Hunter is engaged"),Boss->SetEncounterPhase(EPDBossEncounterPhase::Engaged));
  TestTrue(TEXT("First player deals actual GAS damage"),UPDGE_Damage::ApplyDamage(*Bodies[0]->GetPDAbilitySystemComponent(),*Boss->GetPDAbilitySystemComponent(),100.f,Bodies[0]));
  TestFalse(TEXT("Damage without death does not finish hunter quest"),Service->AreQuestGoalsMet(TEXT("Quest_Boss_CityHall")));
+ auto* TeammateHealth=Bodies[2]->GetHealthComponent();
+ FindFProperty<FBoolProperty>(UPDHealthComponent::StaticClass(),TEXT("bCanBeDowned"))->SetPropertyValue_InContainer(TeammateHealth,true);
+ UPDGE_Damage::ApplyDamage(*Bodies[0]->GetPDAbilitySystemComponent(),*Bodies[2]->GetPDAbilitySystemComponent(),100.f,nullptr);
+ TestTrue(TEXT("The distant teammate is downed when the boss dies"),TeammateHealth->IsDowned());
  TestTrue(TEXT("Second player deals lethal actual GAS damage"),UPDGE_Damage::ApplyDamage(*Bodies[1]->GetPDAbilitySystemComponent(),*Boss->GetPDAbilitySystemComponent(),10000.f,Bodies[1]));
  TestTrue(TEXT("Actual BP70 health reaches dead state"),Boss->IsDead());
  PDTestWorldUtils::AdvanceTimers(*World,0.05f);
  TestTrue(TEXT("Real deferred boss death completes contributor's hunter quest"),Service->AreQuestGoalsMet(TEXT("Quest_Boss_CityHall")));
  TestTrue(TEXT("Lethal-hit contributor also receives the quest kill"),Services[1]->AreQuestGoalsMet(TEXT("Quest_Boss_CityHall")));
- TestFalse(TEXT("Bystander receives no boss quest kill"),Services[2]->AreQuestGoalsMet(TEXT("Quest_Boss_CityHall")));
+ TestEqual(TEXT("Downed teammate dealt no boss damage"),Boss->GetDamageContribution(Players[2]),0.f);
+ TestTrue(TEXT("Downed teammate receives the shared boss quest kill at zero damage"),Services[2]->AreQuestGoalsMet(TEXT("Quest_Boss_CityHall")));
+ TestFalse(TEXT("Player outside the raid roster receives no boss quest kill"),Services[3]->AreQuestGoalsMet(TEXT("Quest_Boss_CityHall")));
  TestTrue(TEXT("Actual boss death unlocks Carcass before claiming money"),Service->HasUnlockedRegion(TEXT("Region_Next")));
  PDTestWorldUtils::AdvanceTimers(*World,0.1f);
- TestEqual(TEXT("Deferred death is processed once"),Service->GetObjectiveCount(TEXT("Quest_Boss_CityHall"),TEXT("BossKill")),1);
+ const auto* SharedKill=Services[2]->RuntimeState.QuestHistory.FindByPredicate([](const auto& History)
+  {return History.Type==EPDQuestObjectiveType::Kill && History.TargetId==TEXT("Hunter");});
+ TestEqual(TEXT("The teammate records the boss death once"),SharedKill ? SharedKill->Count : 0,1);
  Service->ResolveQuestRaid(RaidId,true,TEXT("RuinedCity"));
  Move(FVector(100000,0,100));
  for(FName Id:{FName(TEXT("Quest_OpenSky")),FName(TEXT("Quest_OldWorkshop")),FName(TEXT("Quest_Boss_CityHall"))})

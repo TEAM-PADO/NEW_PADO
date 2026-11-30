@@ -78,6 +78,7 @@ namespace
 			{
 				return false;
 			}
+			if (Owner->IsRaidCinematicActive()) return true;
 			if (Owner->HandleJournalShortcut(Event.GetKey())) return true;
 			if (Owner->HandleRaidHUDKey(Event.GetKey())) return true;
 			return Event.GetKey() == EKeys::Escape && Owner->OpenGameMenu();
@@ -167,6 +168,24 @@ bool UPDUISubsystem::CanLeaveRaid() const
 	const auto* Instance = GetLocalPlayer()->GetGameInstance();
 	const auto* Flow = Instance ? Instance->GetSubsystem<UPDGameFlowSubsystem>() : nullptr;
 	return (Flow && Flow->CanRetryApprovedMenuReturn()) || (!Raid->HasMatchEnded() && !Raid->IsPlayerExiting(PlayerState));
+}
+
+void UPDUISubsystem::SetRaidCinematicActive(bool bActive)
+{
+	if (bActive && PrimaryLayout && !PreRaidCinematicVisibility.IsSet())
+	{
+		CancelRaidHUDLists();
+		PreRaidCinematicVisibility = PrimaryLayout->GetVisibility();
+		PrimaryLayout->SetVisibility(ESlateVisibility::Hidden);
+	}
+	else if (!bActive && PreRaidCinematicVisibility.IsSet())
+	{
+		if (PrimaryLayout)
+		{
+			PrimaryLayout->SetVisibility(PreRaidCinematicVisibility.GetValue());
+		}
+		PreRaidCinematicVisibility.Reset();
+	}
 }
 
 void UPDUISubsystem::PresentRaidResult(bool bExtracted, bool bPartyResolved)

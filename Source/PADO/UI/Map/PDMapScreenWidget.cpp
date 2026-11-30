@@ -187,7 +187,7 @@ void UPDMapScreenWidget::NativeTick(const FGeometry& MyGeometry, const float InD
 	Viewport->UpdateMapGeometry(MyGeometry);
 	if (bFocusPlayerOnNextTick)
 	{
-		Viewport->FocusOnPlayer();
+		Viewport->FocusOnPlayer(PlayerFocusZoom);
 		bFocusPlayerOnNextTick = false;
 	}
 	Viewport->ClampView();

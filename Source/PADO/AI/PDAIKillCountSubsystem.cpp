@@ -49,7 +49,7 @@ void UPDAIKillCountSubsystem::HandleLifeStateChanged(FGameplayTag Channel, const
 	CountedEnemies.Add(Enemy);
 	++KillCounts.FindOrAdd(Killer);
 	// Normal enemies use the same final-blow owner as the existing personal kill count.
-	// Boss objectives use confirmed damage contributors after FinalizeDeath instead.
+	// Boss objectives are credited to raid participants in the boss death handler.
 	if(!Enemy->IsA<APDBossCharacterBase>())
 		if(auto* Service=UPDServiceComponent::Find(Killer))
 			if(const auto* State=GetWorld()->GetGameState<APDRaidGameState>())

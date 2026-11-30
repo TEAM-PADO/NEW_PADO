@@ -1,5 +1,6 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
+#include "Settings/PDDisplayResolution.h"
 #include "Settings/PDGameUserSettings.h"
 #include "UI/Settings/ViewModel/PDSettingsViewModel.h"
 #include "UI/Settings/ViewModel/PDSettingChoiceViewModel.h"
@@ -86,7 +87,8 @@ bool FPDSettingsVideoRollbackTest::RunTest(const FString&)
 {
  auto State = MakeShared<FPDVideoTimeoutContext>(); State->Test = this;
  State->Settings.Reset(NewObject<UPDGameUserSettings>()); State->Settings->SetToDefaults();
- State->Settings->SetFullscreenMode(EWindowMode::WindowedFullscreen); State->Settings->SetScreenResolution(FIntPoint(1280, 720));
+ State->Settings->SetFullscreenMode(EWindowMode::WindowedFullscreen);
+ State->Settings->SetScreenResolution(PDDisplayResolution::Resolve(EWindowMode::WindowedFullscreen, FIntPoint::ZeroValue, State->Settings->GetDesktopResolution(), {}));
  State->OldMode = State->Settings->GetFullscreenMode(); State->OldResolution = State->Settings->GetScreenResolution();
  State->VM.Reset(NewObject<UPDSettingsViewModel>()); State->VM->InitializeWithKeyBindings(State->Settings.Get(), {});
  auto* Mode = Cast<UPDSettingChoiceViewModel>(State->VM->FindItem(TEXT("Display.WindowMode")));

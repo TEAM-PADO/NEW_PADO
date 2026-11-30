@@ -50,7 +50,7 @@ void UPDUISubsystem::RestoreStationServiceBookmark(FName NpcId,const FPDNPCMenuB
 bool UPDUISubsystem::DismissQuestNotice()
 {
 	auto* Notice=PrimaryLayout ? Cast<UPDQuestFeedbackWidget>(PrimaryLayout->GetWidgetFromName(TEXT("QuestFeedback"))) : nullptr;
-	return Notice && Notice->DismissAcceptedNotice();
+	return Notice && Notice->DismissQuestNotice();
 }
 bool UPDUISubsystem::HandleJournalShortcut(FKey Key)
 {

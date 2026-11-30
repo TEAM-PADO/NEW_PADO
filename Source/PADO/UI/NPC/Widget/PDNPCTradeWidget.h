@@ -17,6 +17,7 @@ class UPDInputKeyWidget;
 class UPDInventorySlotGridWidget;
 class UPDServiceViewModel;
 class UPDServiceTradeBinding;
+class UPDServiceComponent;
 class APDServiceNPC;
 class UDragDropOperation;
 class UPDTradeDragDropOperation;
@@ -158,6 +159,7 @@ private:
 	UCommonTextBlock* AddText(UVerticalBox* Parent, FText Label, bool bMuted = false, bool bTitle = false, FName Variant = NAME_None);
 	void UpdateTabSelection();
 	void BindStationNavigation();
+	void RefreshStationShortcuts(const APDServiceNPC* NPC, const UPDServiceComponent* Service);
 	void SwitchStationNPC(FName NpcId);
 	void ApplyServiceTabs();
 	struct FAuthoredTabSlot

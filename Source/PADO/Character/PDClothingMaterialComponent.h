@@ -68,6 +68,8 @@ public:
 	static const TPair<FName, FSelectionField> Parts[4];
 
 	const FPDClothingMaterialPalette* GetPalette(FName Part) const;
+	/** Compares an option to the material on this part before any clothing changes. */
+	bool IsOptionDefaultMaterial(FName Part, FName OptionId) const;
 	FPDClothingSelection ResolveSelection(const FPDClothingSelection& Selection) const;
 	void ApplySelection(const FPDClothingSelection& Selection);
 
@@ -92,6 +94,8 @@ public:
 	void ResetAllClothingMaterials();
 
 private:
+	int32 FindOriginalMaterialIndex(const USkeletalMeshComponent& Mesh, int32 MaterialIndex) const;
+
 	UPROPERTY(Transient)
 	TArray<FPDClothingOriginalMaterial> OriginalMaterials;
 };

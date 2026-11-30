@@ -58,7 +58,6 @@ public:
 	void AcknowledgeCompletion();
 	void CaptureMenuBookmark(FPDNPCMenuBookmark& Bookmark) const;
 	void RestoreMenuBookmark(const FPDNPCMenuBookmark& Bookmark);
-	void ShowCompletedQuest(FName Id) { SelectQuest(Id); }
 	void ResetSelection();
 	void Refresh();
 

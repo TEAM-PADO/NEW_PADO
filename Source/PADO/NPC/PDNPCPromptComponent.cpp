@@ -169,7 +169,7 @@ void UPDNPCPromptComponent::RefreshQuestMarker(const APlayerController* Player)
 	bMarkerKnown = true;
 	MarkerProgressRevision = ProgressRevision;
 	MarkerInventoryRevision = InventoryRevision;
-	const EPDQuestMarker Marker = Service ? PDServiceNPCUI::GetQuestMarker(*NPC, *Service, Inventory) : EPDQuestMarker::None;
+	const EPDQuestMarker Marker = Service ? PDServiceNPCUI::GetQuestMarker(NPC->GetData(), *Service) : EPDQuestMarker::None;
 	Card->SetMarker(Marker == EPDQuestMarker::Ready ? UPDInteractionPromptWidget::Text(TEXT("Quest.Marker.Ready"))
 		: Marker == EPDQuestMarker::Available ? UPDInteractionPromptWidget::Text(TEXT("Quest.Marker.Available")) : FText::GetEmpty());
 }
