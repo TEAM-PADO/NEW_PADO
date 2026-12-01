@@ -6,15 +6,12 @@
 #include "NPC/Enum/PDServiceNPCRole.h"
 #include "UI/NPC/Enum/PDQuestMarker.h"
 #include "UI/NPC/Enum/PDServiceTab.h"
-#include "UI/NPC/Struct/PDTradeSnapshot.h"
 
 class APDServiceNPC;
 class UDataTable;
-class UPDInventoryComponent;
 class UPDServiceComponent;
 struct FPDServiceQuestData;
 class UPDNPCTradeWidget;
-class UPDTradeInventoryPanel;
 struct FPDNPCData;
 
 /** 캠프 서비스 NPC의 탭과 표시 데이터를 구성한다. */
@@ -37,18 +34,6 @@ namespace PDServiceNPCUI
 
 	/** NPC의 인사 대사다(ST_NPC Greeting.<NPC 행>, 없으면 Greeting.Default). */
 	FText GetGreeting(const APDServiceNPC& NPC);
-
-	/** 이 NPC 상점의 ID다(역할마다 하나). */
-	FName GetShopId(const APDServiceNPC& NPC);
-
-	/**
-	 * 내 인벤토리로 만든 판매 미리보기다. 가방·배낭의 묶음마다 판매 칸에 올릴 수 있는 항목이 하나씩 있다.
-	 * 가격·크레딧은 거래 연결 전이라 정하지 않는다(bPreviewOnly). 서버 거래가 붙으면 서버가 보낸 상태로 바뀐다.
-	 */
-	FPDTradeSnapshot MakeSellPreview(const UPDInventoryComponent& Inventory, const APDServiceNPC& NPC, int64 Revision, const UObject* WorldContext);
-
-	/** NPC 창 왼쪽 칸에 인벤토리를 붙이고, 끌어 놓기·더블클릭을 판매 칸 등록에, 인벤토리 변화를 판매 목록에 잇는다. */
-	void ConnectInventory(UPDNPCTradeWidget& Screen, UPDTradeInventoryPanel& Panel, const APDServiceNPC& NPC);
 
 	/** 제출 가능한 의뢰를 우선하고, 다음으로 수락할 수 있는 의뢰를 표시한다. */
 	EPDQuestMarker GetQuestMarker(const FPDNPCData* Data, const UPDServiceComponent& Service);

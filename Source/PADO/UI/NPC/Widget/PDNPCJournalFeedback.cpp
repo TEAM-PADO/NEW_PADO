@@ -1,7 +1,6 @@
 #include "UI/NPC/Widget/PDNPCTradeWidget.h"
 #include "UI/NPC/Widget/PDNPCServicePages.h"
 #include "UI/Journal/PDJournalViewModel.h"
-#include "UI/Journal/PDJournalWidget.h"
 #include "UI/PDUISubsystem.h"
 #include "UI/NPC/Widget/PDNPCMenuBookmark.h"
 #include "Engine/LocalPlayer.h"
@@ -23,14 +22,5 @@ void UPDNPCTradeWidget::HandleJournalFeedback(const FPDQuestFeedback& Feedback)
 	if(Feedback.Kind!=EPDQuestFeedbackKind::Completed || !IsActivated() || IsDialogShown() || GetActiveTab()!=EPDServiceTab::Quest)return;
 	if(ServiceQuestPage) ServiceQuestPage->Refresh();
 }
-void UPDNPCTradeWidget::AcknowledgeQuestCompletion() {if(ServiceQuestPage)ServiceQuestPage->AcknowledgeCompletion();}
 void UPDNPCQuestPage::CaptureMenuBookmark(FPDNPCMenuBookmark& Bookmark) const {Bookmark.OfferId=SelectedServiceQuest;}
 void UPDNPCQuestPage::RestoreMenuBookmark(const FPDNPCMenuBookmark& Bookmark) {SelectQuest(Bookmark.OfferId);}
-void UPDNPCQuestPage::AcknowledgeCompletion()
-{
-	CompletedPresentation = NAME_None;
-	SelectedServiceQuest = NAME_None;
-	SelectionState = ESelectionState::None;
-	Refresh();
-	NotifyPresentationChanged();
-}

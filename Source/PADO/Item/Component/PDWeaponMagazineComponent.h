@@ -9,6 +9,7 @@
 
 class UAnimInstance;
 class UAnimMontage;
+class USkeletalMeshComponent;
 class UPDAbilitySystemComponent;
 class UPDInventoryComponent;
 class UPDItemDefinition;
@@ -274,6 +275,10 @@ private:
 	UPROPERTY(ReplicatedUsing = OnRep_ReloadState)
 	float ReloadEndServerTime = 0.0f;
 
+	/** 이번 재장전이 빈 탄창에서 시작했다(정조준 §20 C). 탄 수는 소유자에게만 가므로 관찰자 연출용으로 따로 보낸다. */
+	UPROPERTY(Replicated)
+	bool bReloadFromEmpty = false;
+
 	/**
 	 * 취소될 때만 증가한다. 정상 완료와 취소를 구분하려고 둔다. 완료는
 	 * 노티파이 시점이라 몽타주가 아직 남아 있고, 그때 멈추면 클라이언트에서
@@ -300,6 +305,9 @@ private:
 
 	/** 재생 중인 재장전 몽타주다. 취소할 때 같은 몽타주만 멈추려고 들고 있다. */
 	TWeakObjectPtr<UAnimMontage> ActiveReloadMontage;
+
+	/** 장전 총 동작을 재생 중인 총 메시(끊길 때 되돌림, §12 1-B). */
+	TWeakObjectPtr<USkeletalMeshComponent> ActiveReloadItemMesh;
 
 	/** 이 인스턴스가 마지막으로 반영한 취소 카운터다. */
 	uint8 ObservedReloadCancelCounter = 0;

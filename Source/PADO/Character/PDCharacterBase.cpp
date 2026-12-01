@@ -2,6 +2,7 @@
 
 #include "PDCharacterBase.h"
 
+#include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "PADO/AbilitySystem/Attribute/PDHealthAttributeSet.h"
 #include "PADO/AbilitySystem/Attribute/PDMovementAttributeSet.h"
@@ -12,6 +13,7 @@
 #include "PADO/Character/PDHealthComponent.h"
 #include "PADO/Character/PDPlayerState.h"
 #include "PADO/Character/PDResearchComponent.h"
+#include "PADO/Core/Raid/PDRaidGameMode.h"
 #include "PADO/Interaction/Component/PDInteractionComponent.h"
 #include "PADO/Inventory/Loot/PDCorpseLootComponent.h"
 #include "PADO/Inventory/PDInventoryComponent.h"
@@ -170,6 +172,10 @@ void APDCharacterBase::ReleaseBelongingsOnDeath()
 		}
 		if (UPDInventoryComponent* Inventory = UPDInventoryComponent::FindForPawn(this))
 		{
+			if (APDRaidGameMode* Raid = GetWorld()->GetAuthGameMode<APDRaidGameMode>())
+			{
+				Raid->RememberInventoryBeforeCorpseLoot(*Inventory);
+			}
 			Inventory->ServerMoveAllIntoContainer(*CorpseLootComponent);
 		}
 		// 시체에 다 담지 못해 인벤토리에 남은 장비는 시체에서 보이지 않는다.

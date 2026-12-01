@@ -55,32 +55,12 @@ public:
 	void QueueDiscovery(const FGuid& ItemId);
 	void RefreshSafePocket(const UPDInventoryComponent& Inventory, float InCellSize);
 
-	/**
-	 * 인벤토리 내용으로 칸과 타일을 다시 그린다. ReservedQuantities(칸 번호 → 수량)가 있으면 그만큼 빼고 그린다
-	 * (NPC 창에서 판매 칸에 올린 수량). 다 빠지면 그 칸은 비어 보인다.
-	 * StorageEquipmentSlot이 INDEX_NONE이면 기본 칸을, 배낭·조끼 장착칸이면 그 장비가 더한 칸을 그린다.
-	 */
-	void Refresh(const UPDInventoryComponent& Inventory, float InCellSize, int32 StorageEquipmentSlot = INDEX_NONE, const TMap<int32, int32>* ReservedQuantities = nullptr);
+	/** StorageEquipmentSlot이 INDEX_NONE이면 기본 칸을, 장착칸이면 그 장비가 더한 칸을 그린다. */
+	void Refresh(const UPDInventoryComponent& Inventory, float InCellSize, int32 StorageEquipmentSlot = INDEX_NONE);
 
-	/** 기본 칸과 메고 있는 배낭 칸을 한 격자에 이어 그린다. NPC 창에서 통합 휴대품 표시에 사용한다. */
-	void RefreshCarried(const UPDInventoryComponent& Inventory, float InCellSize, const TMap<int32, int32>* ReservedQuantities = nullptr);
-
-	/** 화면 없이 쓰는 격자(NPC 창)의 타일 끌기·더블클릭·누르기다. 다음 Refresh부터 타일에 붙는다. */
-	void SetExternalItemHandlers(const FPDItemTileDrag& InDrag, const FPDItemTileAction& InDoubleClick,
-		const FPDItemTileAction& InClick = FPDItemTileAction());
-
-	/**
-	 * 개인 창고의 한 구간(FirstSlot부터 Count칸, NPC 창의 창고 탭)을 그린다. 칸 번호는 실제 창고 칸이다.
-	 * ReservedQuantities(칸 번호 → 수량)만큼 빼고 그린다(판매 칸에 올린 수량).
-	 */
-	void RefreshStashPage(const UPDInventoryComponent& Inventory, float InCellSize, int32 FirstSlot, int32 Count,
-		const TMap<int32, int32>* ReservedQuantities = nullptr);
-
-	/** 화면 없이 쓰는 격자(NPC 판매 칸)에 칸 번호별 아이템을 그린다. 칸은 InSlotCount개다. */
+	/** 칸 번호별 아이템을 InSlotCount개 칸에 그린다. */
 	void RefreshEntries(const TArray<FPDItemContainerEntry>& Entries, int32 InSlotCount, float InCellSize);
 
-	/** 화면이 없을 때 선택 표시할 칸이다. INDEX_NONE이면 없다. 타일을 다시 만들지 않는다. */
-	void SetExternalSelection(int32 InSlotIndex);
 
 	/** 화면 위치 아래의 칸 번호다. 격자 밖이면 INDEX_NONE이다. */
 	int32 GetSlotAtScreenPosition(const FVector2D& ScreenPosition) const { return GetSlotAt(GetCachedGeometry(), ScreenPosition); }
@@ -142,9 +122,6 @@ private:
 	friend class FPDInventoryIncrementalTest;
 	TWeakObjectPtr<const UObject> LootPresentationContext;
 	TMap<FGuid, double> DiscoveryStarts;
-	/** 몸에 지닌 칸(가방·배낭) 중 FirstSlot부터 DisplayCount칸을 그린다. DisplayCount가 0이면 칸 수 제한이 없다. */
-	void RefreshCarriedRange(const UPDInventoryComponent& Inventory, float InCellSize, int32 FirstSlot, int32 DisplayCount,
-		const TMap<int32, int32>* ReservedQuantities);
 
 	/** 칸 수와 크기가 달라졌을 때만 배경 배치를 맞춘다. 타일 클래스가 없으면 null이다. */
 	TSubclassOf<UPDInventoryItemWidget> PrepareRefresh(int32 InSlotCount, float InCellSize);
@@ -184,10 +161,6 @@ private:
 	bool bFilteredView = false;
 	TArray<int32> DisplaySlots;
 
-	FPDItemTileDrag ExternalDrag;
-	FPDItemTileAction ExternalDoubleClick;
-	FPDItemTileAction ExternalClick;
-	int32 ExternalSelection = INDEX_NONE;
 
 	/** 상자·시체 내용을 그리는 격자다. 놓으면 그 컨테이너에 넣는다. */
 	bool bContainerGrid = false;

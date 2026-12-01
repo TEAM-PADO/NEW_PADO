@@ -1,5 +1,6 @@
 #include "PDBossCharacterBase.h"
 
+#include "PADO/AbilitySystem/Attribute/PDCombatAttributeSet.h"
 #include "PADO/AbilitySystem/Attribute/PDHealthAttributeSet.h"
 #include "PADO/AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "PADO/Character/PDHealthComponent.h"
@@ -66,6 +67,11 @@ bool APDBossCharacterBase::InitializeForRaid(const int32 InStartingPlayerCount)
 
 	ASC->SetNumericAttributeBase(UPDHealthAttributeSet::GetMaxHealthAttribute(), MaxHealth);
 	ASC->SetNumericAttributeBase(UPDHealthAttributeSet::GetHealthAttribute(), MaxHealth);
+	if (ASC->GetSet<UPDCombatAttributeSet>())
+	{
+		ASC->SetNumericAttributeBase(UPDCombatAttributeSet::GetHeadArmorGradeAttribute(), FMath::Max(0, HeadArmorGrade));
+		ASC->SetNumericAttributeBase(UPDCombatAttributeSet::GetBodyArmorGradeAttribute(), FMath::Max(0, BodyArmorGrade));
+	}
 	StartingPlayerCount = InStartingPlayerCount;
 	bRaidInitialized = true;
 	return true;

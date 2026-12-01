@@ -21,10 +21,33 @@ void APDRaidGameState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
 {
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 	DOREPLIFETIME(APDRaidGameState, RaidParticipants);
+	DOREPLIFETIME(APDRaidGameState, RaidDebriefGate);
 	DOREPLIFETIME(APDRaidGameState, RaidMapPositions);
 	DOREPLIFETIME(APDRaidGameState, bRaidClosing);
 	DOREPLIFETIME(APDRaidGameState, bRaidStartPending);
 	DOREPLIFETIME(APDRaidGameState, RaidId);
+}
+
+void APDRaidGameState::SetRaidDebriefFinisher(APlayerState* Finisher)
+{
+	RaidDebriefGate.Finisher = Finisher;
+	OnRep_RaidDebriefGate();
+	ForceNetUpdate();
+}
+
+void APDRaidGameState::ReleaseRaidDebrief()
+{
+	if (!RaidDebriefGate.bReleased)
+	{
+		RaidDebriefGate.bReleased = true;
+		OnRep_RaidDebriefGate();
+		ForceNetUpdate();
+	}
+}
+
+void APDRaidGameState::OnRep_RaidDebriefGate()
+{
+	OnRaidParticipantsChanged.Broadcast();
 }
 
 void APDRaidGameState::SetRaidStartPending(const FGuid& InRaidId, const bool bPending)
@@ -207,6 +230,7 @@ void APDRaidGameState::InitializeRaidParticipants(const TArray<APlayerState*>& P
 	}
 
 	RaidParticipants.Reset();
+	RaidDebriefGate = {};
 	for (APlayerState* PlayerState : PlayerStates)
 	{
 		if (!IsValid(PlayerState) || RaidParticipants.ContainsByPredicate([PlayerState](const FPDRaidParticipant& Participant)
@@ -265,18 +289,21 @@ bool APDRaidGameState::CancelExtraction(APlayerState* PlayerState, const FName E
 	return true;
 }
 
-bool APDRaidGameState::CompleteExtraction(APlayerState* PlayerState)
+bool APDRaidGameState::CompleteExtraction(APlayerState* PlayerState, const bool bAllowActive)
 {
 	FPDRaidParticipant* Participant = RaidParticipants.FindByPredicate([PlayerState](const FPDRaidParticipant& Entry)
 	{
 		return Entry.PlayerState == PlayerState;
 	});
-	if (!HasAuthority() || bRaidClosing || !Participant || Participant->bLeaving || Participant->State != EPDRaidParticipantState::Extracting)
+	const bool bCompletableState = Participant && (Participant->State == EPDRaidParticipantState::Extracting
+		|| (bAllowActive && Participant->State == EPDRaidParticipantState::Active));
+	if (!HasAuthority() || bRaidClosing || !Participant || Participant->bLeaving || !bCompletableState)
 	{
 		return false;
 	}
 
 	Participant->State = EPDRaidParticipantState::Extracted;
+	Participant->ResolvedAtServerTime = GetServerWorldTimeSeconds();
 	if(auto* Service=UPDServiceComponent::Find(PlayerState))
 		if(const auto* Mode=GetWorld()->GetAuthGameMode<APDRaidGameMode>()) Service->ResolveQuestRaid(Mode->GetRaidId(),true,Mode->GetQuestRegionId());
 	PublishRaidParticipants();
@@ -297,6 +324,7 @@ bool APDRaidGameState::FailParticipant(APlayerState* PlayerState)
 	}
 
 	Participant->State = EPDRaidParticipantState::Failed;
+	Participant->ResolvedAtServerTime = GetServerWorldTimeSeconds();
 	if(auto* Service=UPDServiceComponent::Find(PlayerState))
 		if(const auto* Mode=GetWorld()->GetAuthGameMode<APDRaidGameMode>()) Service->ResolveQuestRaid(Mode->GetRaidId(),false,Mode->GetQuestRegionId());
 	Participant->ExtractionId = NAME_None;

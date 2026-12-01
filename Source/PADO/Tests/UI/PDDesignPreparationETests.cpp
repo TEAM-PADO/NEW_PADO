@@ -27,7 +27,6 @@
 #include "UI/NPC/Widget/PDInteractionPromptWidget.h"
 #include "UI/NPC/Widget/PDNPCDesigner.h"
 #include "UI/NPC/Widget/PDNPCTradeWidget.h"
-#include "UI/NPC/Widget/PDTradeInventoryPanel.h"
 
 namespace PDInventoryControlsTests { bool Capture(const TSharedRef<SWidget>& Slate,const TCHAR* Name,FVector2D Size); }
 IMPLEMENT_COMPLEX_AUTOMATION_TEST(FPDDesignEViewsTest, "PADO.UI.DesignPreparationE",
@@ -56,12 +55,10 @@ bool FPDDesignEViewsTest::RunTest(const FString& Case)
 		UClass* StationScreenClass = UPDNPCTradeWidget::LoadStationScreenClass();
 		if (!TestNotNull(TEXT("Production station NPC screen"), StationScreenClass)) return false;
 		auto* Shell = CreateWidget<UPDNPCTradeWidget>(Instance, StationScreenClass);
-		auto* Panel = CreateWidget<UPDTradeInventoryPanel>(Instance);
 		auto* Prompt = CreateWidget<UPDInteractionPromptWidget>(Instance);
 		const auto ShellSlate = Shell->TakeWidget();
-		const auto PanelSlate = Panel->TakeWidget();
 		const auto PromptSlate = Prompt->TakeWidget();
-		for (UUserWidget* Owner : {static_cast<UUserWidget*>(Shell), static_cast<UUserWidget*>(Panel), static_cast<UUserWidget*>(Prompt)})
+		for (UUserWidget* Owner : {static_cast<UUserWidget*>(Shell), static_cast<UUserWidget*>(Prompt)})
 		{
 			auto* Layout = Cast<UUserWidget>(Owner->GetRootWidget());
 			if (!TestNotNull(TEXT("Visible root is the original WBP instance"), Layout)) return false;

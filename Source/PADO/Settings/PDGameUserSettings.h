@@ -174,6 +174,14 @@ public:
 
 	void SetCameraShakeScale(float InScale);
 
+	// 튜토리얼
+	/** 이 PC에서 튜토리얼을 끝까지 마쳤는지다. 프로필 슬롯과 무관하게 게임 전체에서 한 번만 보여 주는 데 쓴다. */
+	UFUNCTION(BlueprintPure, Category = "PADO|Settings")
+	bool IsTutorialCompleted() const { return bTutorialCompleted; }
+
+	/** 튜토리얼 완료를 기록하고 GameUserSettings.ini에 바로 저장한다. 설정 초기화(SetToDefaults)로는 되돌리지 않는다. */
+	void MarkTutorialCompleted();
+
 	// 미리보기
 	/** 저장하지 않고 밝기와 음량만 미리 반영한다. ClearPreview로 저장된 값으로 되돌린다. */
 	void SetPreview(float InBrightness, const TMap<EPDVolumeCategory, float>& InVolumes);
@@ -260,6 +268,10 @@ private:
 
 	UPROPERTY(Config)
 	float CameraShakeScale = DefaultCameraShakeScale;
+
+	/** 환경 설정 값이 아니라 진행 기록이라 SetToDefaults에서 초기화하지 않는다. */
+	UPROPERTY(Config)
+	bool bTutorialCompleted = false;
 
 	TOptional<float> PreviewBrightness;
 	TMap<EPDVolumeCategory, float> PreviewVolumes;

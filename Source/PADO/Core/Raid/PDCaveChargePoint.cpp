@@ -14,7 +14,6 @@
 
 namespace
 {
-	const FName CaveQuest(TEXT("Quest_CarcassCaveEntry"));
 	const FName Carcass(TEXT("Region_Next"));
 
 	FGameplayTag ChargeItem()
@@ -28,6 +27,8 @@ namespace
 			|| Participant.State == EPDRaidParticipantState::Extracting);
 	}
 }
+
+const FName APDCaveChargePoint::QuestId(TEXT("Quest_CarcassCaveEntry"));
 
 APDCaveChargePoint::APDCaveChargePoint()
 {
@@ -61,16 +62,34 @@ void APDCaveChargePoint::OnRep_Installed()
 	InstalledChargeMesh->SetVisibility(bInstalled);
 }
 
+bool APDCaveChargePoint::HasPendingQuest(const APlayerState* Player)
+{
+	const auto* Service = UPDServiceComponent::Find(Player);
+	return Service && Service->IsQuestInProgress(QuestId);
+}
+
+bool APDCaveChargePoint::HasChargeItem(const APlayerState* Player)
+{
+	const auto* Inventory = Player ? Player->FindComponentByClass<UPDInventoryComponent>() : nullptr;
+	return Inventory && Inventory->CountByItemId(ChargeItem()) > 0;
+}
+
+bool APDCaveChargePoint::ShouldShowOnMap(const APlayerState* Player) const
+{
+	const auto* Service = UPDServiceComponent::Find(Player);
+	if (!Service || TargetId.IsNone()) return false;
+	const auto& Progress = Service->GetRuntimeState();
+	return bInstalled ? Progress.AcceptedQuests.Contains(QuestId) && !Progress.CompletedQuests.Contains(QuestId)
+		: Service->IsQuestInProgress(QuestId);
+}
+
 bool APDCaveChargePoint::CanInteract_Implementation(const FPDInteractionContextStruct& Context) const
 {
 	const APDCharacterBase* Pawn = Context.Instigator.Get();
 	const auto* PlayerState = Pawn ? Pawn->GetPlayerState() : nullptr;
-	const auto* Service = UPDServiceComponent::Find(PlayerState);
-	const auto* Inventory = PlayerState ? PlayerState->FindComponentByClass<UPDInventoryComponent>() : nullptr;
 	const auto* Interaction = Pawn ? Pawn->GetInteractionComponent() : nullptr;
 	return !bInstalled && !TargetId.IsNone() && Pawn && Pawn->IsPlayerControlled() && Pawn->GetWorld() == GetWorld()
-		&& Service && Service->IsQuestInProgress(CaveQuest)
-		&& Inventory && Inventory->CountByItemId(ChargeItem()) > 0
+		&& HasPendingQuest(PlayerState) && HasChargeItem(PlayerState)
 		&& (!Context.AimedComponent || Context.AimedComponent == InteractionBox)
 		&& Interaction && Interaction->CanReachTargetComponent(InteractionBox, GetActorLocation());
 }
@@ -111,7 +130,7 @@ bool APDCaveChargePoint::Interact_Implementation(const FPDInteractionContextStru
 	{
 		if (!CanCredit(Member)) continue;
 		auto* Service = UPDServiceComponent::Find(Member.PlayerState);
-		if (Service && Service->IsQuestInProgress(CaveQuest))
+		if (Service && Service->IsQuestInProgress(QuestId))
 			Service->RecordQuestInteraction(TargetId, RaidId);
 	}
 	ForceNetUpdate();

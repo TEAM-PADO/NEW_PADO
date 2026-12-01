@@ -2,6 +2,7 @@
 
 #include "PDRangedEnemyController.h"
 #include "PADO/AI/Components/PDAIThreatMemoryComponent.h"
+#include "PADO/Core/PDCollisionChannels.h"
 #include "NavigationPath.h"
 #include "NavigationSystem.h"
 #include "Components/CapsuleComponent.h"
@@ -12,8 +13,6 @@
 
 namespace
 {
-	/** 총알 판정 채널(프로젝트 설정의 Weapon). 사격 사선 검사와 같다. */
-	constexpr ECollisionChannel WeaponChannel = ECC_GameTraceChannel1;
 	/** 가는 길이 드러나는지 재는 간격. */
 	constexpr float ExposureStep = 150.0f;
 	/** 엄폐·노출을 재는 질의는 쓸 만한 후보를 이만큼 찾으면 더 보지 않는다(선 검사 수를 묶는다). */
@@ -57,19 +56,19 @@ namespace
 
 	bool Shootable(const UWorld& World, const FVector& Eye, const FVector& ThreatEye, const FCollisionQueryParams& Params, const AActor* Threat)
 	{
-		return Visible(World, Eye, ThreatEye, Params, Threat) && !IsBlocked(World, Eye, ThreatEye, WeaponChannel, Params, Threat);
+		return Visible(World, Eye, ThreatEye, Params, Threat) && !IsBlocked(World, Eye, ThreatEye, PDCollisionChannel::Weapon, Params, Threat);
 	}
 
 	bool Covered(const UWorld& World, const FVector& Eye, const FVector& ThreatEye, const FCollisionQueryParams& Params, const AActor* Threat)
 	{
-		return !Visible(World, Eye, ThreatEye, Params, Threat) && IsBlocked(World, Eye, ThreatEye, WeaponChannel, Params, Threat);
+		return !Visible(World, Eye, ThreatEye, Params, Threat) && IsBlocked(World, Eye, ThreatEye, PDCollisionChannel::Weapon, Params, Threat);
 	}
 
 	/** Eye에서 Point로 쏜 총알이 Point에 닿거나, 맞는 곳이 Point에서 HitRadius 안이다(그 앞 엄폐물). */
 	bool HitsNearPoint(const UWorld& World, const FVector& Eye, const FVector& Point, const float HitRadius, const FCollisionQueryParams& Params)
 	{
 		FHitResult Hit;
-		if (!World.LineTraceSingleByChannel(Hit, Eye, Point, WeaponChannel, Params)) return true;
+		if (!World.LineTraceSingleByChannel(Hit, Eye, Point, PDCollisionChannel::Weapon, Params)) return true;
 		return FVector::DistSquared(Hit.ImpactPoint, Point) <= FMath::Square(HitRadius);
 	}
 

@@ -10,15 +10,8 @@
 #include "NPC/PDServiceNPC.h"
 #include "NPC/Service/PDServiceComponent.h"
 #include "NPC/Service/Struct/PDServiceQuestData.h"
-#include "PADO/Item/Catalog/PDItemCatalog.h"
-#include "PADO/Inventory/PDInventoryComponent.h"
-#include "PADO/Item/Definition/PDItemDefinition.h"
-#include "UI/Inventory/PDInventoryUIUtils.h"
-#include "UI/Inventory/PDInventoryViewData.h"
-#include "UI/NPC/PDTradeViewModel.h"
 #include "UI/NPC/Widget/PDInteractionPromptWidget.h"
 #include "UI/NPC/Widget/PDNPCTradeWidget.h"
-#include "UI/NPC/Widget/PDTradeInventoryPanel.h"
 #include "UI/PDUILog.h"
 #include "UI/PDUISettings.h"
 
@@ -101,14 +94,6 @@ namespace PDServiceNPCUI
 		// NPC를 열면 대화 화면부터 보인다.
 		Screen.SetGreeting(GetGreeting(NPC));
 		Screen.ShowDialog();
-		// Keep every entry point (including preview captures) on the same owned
-		// inventory/stash view instead of the snapshot-only fallback sell list.
-		UPDTradeInventoryPanel* Panel = Tabs.Contains(EPDServiceTab::Trade) && Screen.GetOwningPlayer()
-			? CreateWidget<UPDTradeInventoryPanel>(Screen.GetOwningPlayer(), UPDTradeInventoryPanel::StaticClass()) : nullptr;
-		if (Panel) ConnectInventory(Screen, *Panel, NPC);
-		else Screen.SetInventoryWidget(nullptr);
-		// Attaching the panel may publish a provisional owned-item snapshot. Bind
-		// the real shop last so that preview cannot replace its cached offers.
 		Screen.BindNPCService(NPC);
 		if (NPC.ActorHasTag(TEXT("PD.Station.MenuService")) && !Tabs.IsEmpty()) Screen.ShowServiceTab(Tabs[0]);
 	}
@@ -126,39 +111,6 @@ namespace PDServiceNPCUI
 		FString Source;
 		const FStringTableConstPtr Table = FStringTableRegistry::Get().FindStringTable(UPDInteractionPromptWidget::GetTableId());
 		return Table.IsValid() && Table->GetSourceString(Key, Source) ? UPDInteractionPromptWidget::Text(*Key) : Fallback;
-	}
-
-	FName GetShopId(const APDServiceNPC& NPC)
-	{
-		const FString Role = StaticEnum<EPDServiceNPCRole>()->GetNameStringByValue(static_cast<int64>(NPC.GetServiceRole()));
-		return FName(*(TEXT("Service.") + Role));
-	}
-
-	FPDTradeSnapshot MakeSellPreview(const UPDInventoryComponent& Inventory, const APDServiceNPC& NPC, const int64 Revision, const UObject* WorldContext)
-	{
-		FPDTradeSnapshot Snapshot;
-		Snapshot.ShopId = GetShopId(NPC);
-		Snapshot.ShopName = NPC.GetNameTag();
-		Snapshot.Revision = Revision;
-		Snapshot.bPreviewOnly = true;
-		// 가방·배낭과 창고의 묶음을 모두 팔 수 있다(창고는 NPC 창을 쓰는 동안 함께 보인다).
-		for (const bool bStash : {false, true})
-		{
-			for (const FPDItemContainerEntry& Entry : bStash ? Inventory.GetStash().GetEntries() : Inventory.GetContainer().GetEntries())
-			{
-				const UPDItemDefinition* Definition = PDInventoryUI::FindDefinition(WorldContext, Entry.Item);
-				FPDTradeItem& Stack = Snapshot.SellableStacks.AddDefaulted_GetRef();
-				Stack.EntryId = PDInventoryViewData::MakeStackId(Entry.Item, Entry.SlotIndex, bStash);
-				Stack.ItemId = Entry.Item.ItemId.GetTagName();
-				Stack.DisplayName = PDInventoryUI::GetDisplayName(Definition, Entry.Item);
-				Stack.Description = UPDTradeViewModel::Text(TEXT("Sell.PricePending"));
-				Stack.Icon = Definition ? Definition->Icon : nullptr;
-				Stack.AvailableQuantity = FMath::Max(Entry.Item.Quantity, 1);
-				// 판매 칸을 가방과 같은 타일로 그린다.
-				Stack.Item = Entry.Item;
-			}
-		}
-		return Snapshot;
 	}
 
 	EPDQuestMarker GetQuestMarker(const FPDNPCData* Data, const UPDServiceComponent& Service)
@@ -183,36 +135,4 @@ namespace PDServiceNPCUI
 		return Marker;
 	}
 
-	void ConnectInventory(UPDNPCTradeWidget& Screen, UPDTradeInventoryPanel& Panel, const APDServiceNPC& NPC)
-	{
-		Panel.SetDirectSelectionMode(PDNPCDesigner::FindWidget(&Screen, TEXT("TradeCombinedBody")) != nullptr);
-		const TWeakObjectPtr<UPDNPCTradeWidget> WeakScreen(&Screen);
-		const TWeakObjectPtr<const APDServiceNPC> WeakNPC(&NPC);
-		Panel.OnStackChosen.AddWeakLambda(&Screen, [WeakScreen](const FName StackId, const int32 Quantity)
-		{
-			if (UPDNPCTradeWidget* Target = WeakScreen.Get()) Target->SellFromInventory(StackId, Quantity);
-		});
-		Panel.OnInventoryChanged.AddWeakLambda(&Screen, [WeakScreen, WeakNPC](const UPDInventoryComponent& Inventory)
-		{
-			UPDNPCTradeWidget* Target = WeakScreen.Get();
-			const APDServiceNPC* Owner = WeakNPC.Get();
-			UPDTradeViewModel* Model = Target ? Target->ViewModel.Get() : nullptr;
-			if (!Owner || !Model)
-			{
-				return;
-			}
-			if (Target->RefreshServiceTrade()) return;
-			// 같은 상점의 판매 칸은 묶음이 남아 있는 한 유지된다(뷰모델이 사라진 묶음만 뺀다).
-			const bool bSameShop = Model->bSnapshotKnown && Model->Snapshot.ShopId == GetShopId(*Owner);
-			Model->SetSnapshot(MakeSellPreview(Inventory, *Owner, bSameShop ? Model->Snapshot.Revision + 1 : 1, Target));
-		});
-		// 판매 칸에서 끈 것을 가방·창고에 놓으면 판매에서 뺀다.
-		Panel.OnSaleReturned.AddWeakLambda(&Screen, [WeakScreen](const FName StackId)
-		{
-			if (UPDNPCTradeWidget* Target = WeakScreen.Get()) Target->ReturnSaleToInventory(StackId);
-		});
-		// 판매 칸에 올린 수량만큼 가방·창고에서 빠져 보이게 한다.
-		Panel.SetTradeViewModel(Screen.ViewModel);
-		Screen.SetInventoryWidget(&Panel);
-	}
 }

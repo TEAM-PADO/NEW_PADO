@@ -46,7 +46,7 @@
         "AllOf": [
           {
             "QuestId": "Quest_FirstReturn",
-            "State": "GoalCompleted"
+            "State": "Completed"
           }
         ]
       }
@@ -87,7 +87,7 @@
         "AllOf": [
           {
             "QuestId": "Quest_FirstReturn",
-            "State": "GoalCompleted"
+            "State": "Completed"
           }
         ]
       }
@@ -773,7 +773,7 @@
         "AllOf": [
           {
             "QuestId": "Quest_FirstReturn",
-            "State": "GoalCompleted"
+            "State": "Completed"
           }
         ]
       }
@@ -868,7 +868,7 @@
       {
         "AllOf": [
           {
-            "QuestId": "Quest_Boss_CityHall",
+            "QuestId": "Quest_CarcassEliteZombie",
             "State": "Completed"
           },
           {
@@ -936,7 +936,7 @@
             "State": "Completed"
           },
           {
-            "QuestId": "Quest_Boss_CityHall",
+            "QuestId": "Quest_CarcassArmoredRaider",
             "State": "Completed"
           }
         ]
@@ -1056,7 +1056,7 @@
     "CompleteLine": "앞으로는 좀비 한 마리만 보여도 가까이 가기 전에 주위를 살펴야겠네요. 말씀해 주신 건 다음 원정자들에게도 전해 둘게요.",
     "RegionId": "Region_Next",
     "DisplayOrder": 70,
-    "Prerequisites": [{"AllOf": [{"QuestId": "Quest_Boss_CityHall", "State": "GoalCompleted"}]}],
+    "Prerequisites": [{"AllOf": [{"QuestId": "Quest_Boss_CityHall", "State": "Completed"}]}],
     "Objectives": [
       {"Id": "EliteZombieKill", "Type": "Kill", "Targets": ["Carcass_EliteZombie"], "Count": 1, "Description": "카르카스의 엘리트 좀비 처치하기"}
     ]
@@ -1112,14 +1112,30 @@
     "Name": "Quest_CarcassOcto",
     "NpcId": "NPC_CoreSpecialist",
     "Title": "동굴의 옥토",
-    "Briefing": "카르카스 동굴의 옥토를 처치하세요. 출격할 때 파티 전원이 이 의뢰를 수락한 상태여야 두 입구가 열립니다.",
+    "Briefing": "카르카스 동굴의 옥토를 처치하세요. 출격하는 파티원 모두가 이 의뢰를 진행 중이거나 완료했다면 두 입구가 열립니다. 완료한 뒤에도 다시 들어가 옥토를 사냥할 수 있습니다.",
     "AcceptLine": "입구 너머는 제가 안내해 드릴 수 없어요. 함께 들어갈 분들과 어디서 돌아설지부터 얘기해 주세요.",
     "CompleteLine": "바스타티아에서 첫 원정을 떠날 때 돌아오는 길부터 익혀 달라고 했죠. 이번에도 돌아와 줘서 고마워요.",
     "RegionId": "Region_Next",
     "DisplayOrder": 100,
-    "Prerequisites": [{"AllOf": [{"QuestId": "Quest_CarcassCaveEntry", "State": "GoalCompleted"}]}],
+    "Prerequisites": [{"AllOf": [{"QuestId": "Quest_CarcassCaveEntry", "State": "Completed"}]}],
     "Objectives": [
       {"Id": "OctoKill", "Type": "Kill", "Targets": ["Carcass_Octo"], "Count": 1, "Description": "카르카스 동굴의 옥토 처치하기"}
+    ]
+  },
+  {
+    "Name": "Quest_CarcassArmoredRaider",
+    "NpcId": "NPC_Supplier",
+    "Title": "두꺼운 조끼",
+    "Briefing": "카르카스 서쪽 길목에 두꺼운 조끼를 껴입은 약탈자가 버티고 있습니다. 일반탄은 조끼에 막혀 제대로 들어가지 않는다고 합니다. 서쪽의 장갑 약탈자를 찾아 처치하면 리비아가 네 구경의 철갑탄을 들여오기로 했습니다.",
+    "AcceptLine": "카르카스 서쪽에 조끼를 두껍게 껴입은 놈이 하나 있대. 웬만한 탄은 다 막아 낸다더라. 그놈만 치워 주면 철갑탄 들여올 길을 뚫어 볼게.",
+    "CompleteLine": "정말 눕혔구나. 약속대로 철갑탄 받아 놨어. 싸진 않으니까 단단한 놈 만날 때만 꺼내 써.",
+    "RegionId": "Region_Next",
+    "DisplayOrder": 80,
+    "RewardMoney": 150,
+    "Prerequisites": [{"AllOf": [{"QuestId": "Quest_CarcassEliteZombie", "State": "Completed"}]}],
+    "UnlockItems": ["Item.Id.Ammo.Pistol.ArmorPiercing", "Item.Id.Ammo.Shotgun.ArmorPiercing", "Item.Id.Ammo.Rifle.ArmorPiercing", "Item.Id.Ammo.Sniper.ArmorPiercing"],
+    "Objectives": [
+      {"Id": "ArmoredRaiderKill", "Type": "Kill", "Targets": ["Carcass_ArmoredRaider"], "Count": 1, "Description": "카르카스 서쪽의 장갑 약탈자 처치하기"}
     ]
   }
 ]

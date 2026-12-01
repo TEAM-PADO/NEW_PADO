@@ -51,14 +51,10 @@ FPDSettingsValues FPDSettingsValues::FromSettings(const UPDGameUserSettings& Set
 	Values.UIScale = Settings.GetUIScale();
 	Values.PerformanceInfo = Settings.GetPerformanceInfo();
 	Values.bSubtitlesEnabled = Settings.AreSubtitlesEnabled();
-	Values.SubtitleSize = Settings.GetSubtitleSize();
-	Values.bSubtitleBackground = Settings.IsSubtitleBackgroundEnabled();
 	Values.bDamageNumbers = Settings.IsDamageNumbersEnabled();
-	Values.Culture = Settings.GetCulture();
 
 	Values.ColorVisionDeficiency = Settings.GetColorVisionDeficiency();
 	Values.ColorVisionSeverity = Settings.GetColorVisionSeverity();
-	Values.CameraShakeScale = Settings.GetCameraShakeScale();
 	return Values;
 }
 
@@ -113,14 +109,10 @@ void FPDSettingsValues::ApplyTo(UPDGameUserSettings& Settings) const
 	Settings.SetUIScale(UIScale);
 	Settings.SetPerformanceInfo(PerformanceInfo);
 	Settings.SetSubtitlesEnabled(bSubtitlesEnabled);
-	Settings.SetSubtitleSize(SubtitleSize);
-	Settings.SetSubtitleBackgroundEnabled(bSubtitleBackground);
 	Settings.SetDamageNumbersEnabled(bDamageNumbers);
-	Settings.SetCulture(Culture);
 
 	Settings.SetColorVisionDeficiency(ColorVisionDeficiency);
 	Settings.SetColorVisionSeverity(ColorVisionSeverity);
-	Settings.SetCameraShakeScale(CameraShakeScale);
 }
 
 void FPDSettingsValues::CopyTab(const EPDSettingsTab Tab, const FPDSettingsValues& Source)
@@ -128,12 +120,9 @@ void FPDSettingsValues::CopyTab(const EPDSettingsTab Tab, const FPDSettingsValue
 	switch (Tab)
 	{
 	case EPDSettingsTab::General:
-		Culture = Source.Culture;
 		UIScale = Source.UIScale;
 		PerformanceInfo = Source.PerformanceInfo;
 		bSubtitlesEnabled = Source.bSubtitlesEnabled;
-		SubtitleSize = Source.SubtitleSize;
-		bSubtitleBackground = Source.bSubtitleBackground;
 		bDamageNumbers = Source.bDamageNumbers;
 		break;
 
@@ -168,7 +157,6 @@ void FPDSettingsValues::CopyTab(const EPDSettingsTab Tab, const FPDSettingsValue
 	case EPDSettingsTab::Accessibility:
 		ColorVisionDeficiency = Source.ColorVisionDeficiency;
 		ColorVisionSeverity = Source.ColorVisionSeverity;
-		CameraShakeScale = Source.CameraShakeScale;
 		break;
 	}
 }
@@ -243,13 +231,9 @@ bool FPDSettingsValues::operator==(const FPDSettingsValues& Other) const
 		|| !IsNearlyEqual(UIScale, Other.UIScale)
 		|| PerformanceInfo != Other.PerformanceInfo
 		|| bSubtitlesEnabled != Other.bSubtitlesEnabled
-		|| SubtitleSize != Other.SubtitleSize
-		|| bSubtitleBackground != Other.bSubtitleBackground
 		|| bDamageNumbers != Other.bDamageNumbers
-		|| Culture != Other.Culture
 		|| ColorVisionDeficiency != Other.ColorVisionDeficiency
-		|| ColorVisionSeverity != Other.ColorVisionSeverity
-		|| !IsNearlyEqual(CameraShakeScale, Other.CameraShakeScale))
+		|| ColorVisionSeverity != Other.ColorVisionSeverity)
 	{
 		return false;
 	}

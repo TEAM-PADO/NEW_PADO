@@ -27,6 +27,20 @@ namespace PDRaidLootBudgetTests
 	UE_DEFINE_GAMEPLAY_TAG_STATIC(Ammo, "Item.Id.Test.RaidLoot.Ammo");
 	UE_DEFINE_GAMEPLAY_TAG_STATIC(Weapon, "Item.Id.Test.RaidLoot.Weapon");
 	UE_DEFINE_GAMEPLAY_TAG_STATIC(Caliber, "Item.Caliber.Test.RaidLoot");
+
+	UPDItemCatalog* LoadGameCatalog(FString& OutError)
+	{
+		UAssetManager& Manager = UAssetManager::Get();
+		TArray<FPrimaryAssetId> Ids;
+		Manager.GetPrimaryAssetIdList(UPDItemDefinition::PrimaryAssetType, Ids);
+		TArray<UPDItemDefinition*> Definitions;
+		for (const FPrimaryAssetId& Id : Ids)
+		{
+			if (auto* Item = Cast<UPDItemDefinition>(Manager.GetPrimaryAssetPath(Id).TryLoad())) Definitions.Add(Item);
+		}
+		UPDItemCatalog* Catalog = NewObject<UPDItemCatalog>();
+		return Catalog->Initialize(Definitions, OutError) ? Catalog : nullptr;
+	}
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDRaidLootBudgetTest, "PADO.Core.Raid.LootBudget",
@@ -203,19 +217,70 @@ bool FPDRaidLootZoneAreasTest::RunTest(const FString& Parameters)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDVastatiaPlaySetupTest, "PADO.Core.Raid.VastatiaPlaySetup",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDCarcassFieldAmmoTest, "PADO.Core.Raid.CarcassFieldAmmo",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDCarcassFieldAmmoTest::RunTest(const FString& Parameters)
+{
+	const auto* Budget = LoadObject<UPDRaidLootDefinition>(nullptr, TEXT("/Game/PADO/Item/Loot/DA_RaidLoot_Carcass.DA_RaidLoot_Carcass"));
+	if (!TestNotNull(TEXT("Carcass loot budget"), Budget)) return false;
+	FString Error;
+	const UPDItemCatalog* Catalog = PDRaidLootBudgetTests::LoadGameCatalog(Error);
+	if (!Catalog || !Budget->ValidateBudget(Catalog, Error))
+	{
+		AddError(Error);
+		return false;
+	}
+	const FGameplayTag AP = FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Ammo.Rifle.ArmorPiercing"));
+	const FGameplayTag Basic = FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Ammo.Rifle.Basic"));
+	TestEqual(TEXT("Carcass supplies one complete rifle magazine per starting player"), Catalog->FindBundleSize(AP), 24);
+	for (const FName RequiredZone : {FName(TEXT("Carcass_East")), FName(TEXT("Carcass_South"))})
+	{
+		TestTrue(TEXT("Field supply zone exists"), Budget->Zones.ContainsByPredicate(
+			[RequiredZone](const FPDRaidLootZone& Zone) { return Zone.ZoneId == RequiredZone; }));
+	}
+	for (int32 Players = 1; Players <= 4; ++Players)
+	{
+		FRandomStream Random(Players);
+		for (const FPDRaidLootZone& Zone : Budget->Zones)
+		{
+			TArray<FPDItemContainer> Boxes;
+			Boxes.Init(FPDItemContainer(8, 0.f), 7);
+			if (!Budget->PopulateZone(Zone.ZoneId, Players, *Catalog, Random, Boxes, Error))
+			{
+				AddError(Error);
+				return false;
+			}
+			const FGameplayTag SniperAP = FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Ammo.Sniper.ArmorPiercing"));
+			const FGameplayTag SniperBasic = FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Ammo.Sniper.Basic"));
+			int32 TotalAP = 0, TotalBasic = 0, TotalSniperAP = 0, TotalSniperBasic = 0;
+			for (const FPDItemContainer& Box : Boxes)
+			{
+				TotalAP += Box.CountByItemId(AP);
+				TotalBasic += Box.CountByItemId(Basic);
+				TotalSniperAP += Box.CountByItemId(SniperAP);
+				TotalSniperBasic += Box.CountByItemId(SniperBasic);
+			}
+			// 2026-12-01 rebalance: rifle AP one magazine per player in the south entry and in the center.
+			const bool bRifleAPZone = Zone.ZoneId == TEXT("Carcass_South") || Zone.ZoneId == TEXT("Carcass_Center");
+			TestEqual(TEXT("Rifle AP magazine per player in south and center only"), TotalAP, bRifleAPZone ? 24 * Players : 0);
+			// Goal 2 x 1.5 per player, rounded up to whole 4-round magazines: 4 / 8 / 12 / 12.
+			const int32 SniperRounds = FMath::DivideAndRoundUp(3 * Players, 4) * 4;
+			TestEqual(TEXT("Sniper AP magazines in the center only"), TotalSniperAP, Zone.ZoneId == TEXT("Carcass_Center") ? SniperRounds : 0);
+			TestEqual(TEXT("Sniper basic magazines in the east only"), TotalSniperBasic, Zone.ZoneId == TEXT("Carcass_East") ? SniperRounds : 0);
+			if (Zone.ZoneId == TEXT("Carcass_South")) TestTrue(TEXT("Southern entry still supplies ordinary rifle ammo"), TotalBasic > 0);
+		}
+	}
+	return true;
+}
+
 bool FPDVastatiaPlaySetupTest::RunTest(const FString& Parameters)
 {
 	auto* Budget = LoadObject<UPDRaidLootDefinition>(nullptr, TEXT("/Game/PADO/Item/Loot/DA_RaidLoot_Vastatia.DA_RaidLoot_Vastatia"));
 	if (!TestNotNull(TEXT("Configured Vastatia budget is shipped as an asset"), Budget)) return false;
-	TArray<FPrimaryAssetId> Ids;
-	UAssetManager& Manager = UAssetManager::Get();
-	Manager.GetPrimaryAssetIdList(UPDItemDefinition::PrimaryAssetType, Ids);
-	TArray<UPDItemDefinition*> Definitions;
-	for (const auto& Id : Ids)
-		if (auto* Item = Cast<UPDItemDefinition>(Manager.GetPrimaryAssetPath(Id).TryLoad())) Definitions.Add(Item);
-	auto* Catalog = NewObject<UPDItemCatalog>();
 	FString Error;
-	if (!TestTrue(TEXT("Real item catalog initializes"), Catalog->Initialize(Definitions, Error))) { AddError(Error); return false; }
+	const UPDItemCatalog* Catalog = PDRaidLootBudgetTests::LoadGameCatalog(Error);
+	if (!TestNotNull(TEXT("Real item catalog initializes"), Catalog)) { AddError(Error); return false; }
 	if (!TestTrue(TEXT("All configured loot is present in the real catalog"), Budget->ValidateBudget(Catalog, Error))) { AddError(Error); return false; }
 	const TCHAR* MapPath=TEXT("/Game/PADO/Levels/L_RaidJGE.L_RaidJGE");
 	const TCHAR* AIMapPath=TEXT("/Game/PADO/Levels/L_RaidJGE_ETC.L_RaidJGE_ETC");
@@ -312,7 +377,8 @@ bool FPDVastatiaPlaySetupTest::RunTest(const FString& Parameters)
 		const auto* Preset = Enemy->GetAIEquipmentComponent()->GetEquipmentPreset();
 		if (!TestNotNull(TEXT("Placed enemy has a loadout"), Preset)) continue;
 		Roles.FindOrAdd(Preset->GetName())++;
-		TestNull(TEXT("Vastatia uses finite combat ammunition"), Preset->AmmoSupplyPolicy.Get());
+		// 2026-12-01: every gun-carrying enemy refills its reserve so it keeps fighting; the reserve is one magazine.
+		TestNotNull(TEXT("Vastatia refills combat ammunition"), Preset->AmmoSupplyPolicy.Get());
 		if (!TestNotNull(TEXT("All placed enemies have a primary weapon"), Preset->PrimaryWeapon.Get())) continue;
 		const auto* Magazine = Preset->PrimaryWeapon->FindTrait<UPDItemMagazineTrait>();
 		if (!TestNotNull(TEXT("Weapon uses a real magazine"), Magazine)) continue;
@@ -320,7 +386,7 @@ bool FPDVastatiaPlaySetupTest::RunTest(const FString& Parameters)
 		if (Preset->StartingItems.Num() == 1)
 		{
 			const auto& Supply = Preset->StartingItems[0];
-			TestEqual(TEXT("Two magazines of total initial ammunition"), Supply.Quantity, Magazine->Capacity * 2);
+			TestEqual(TEXT("One magazine of refilled reserve ammunition"), Supply.Quantity, Magazine->Capacity);
 			TestTrue(TEXT("Starting ammunition fits the held weapon"), Supply.Definition && Catalog->IsAmmoFor(Supply.Definition->ItemId, *Magazine));
 		}
 	}

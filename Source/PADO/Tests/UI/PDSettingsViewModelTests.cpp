@@ -119,14 +119,18 @@ bool FPDSettingsValuesRoundTripTest::RunTest(const FString& Parameters)
 	Values.UIScale = 1.2f;
 	Values.PerformanceInfo = EPDPerformanceInfo::FpsAndPing;
 	Values.bSubtitlesEnabled = false;
-	Values.SubtitleSize = EPDSubtitleSize::Large;
-	Values.bSubtitleBackground = false;
-	Values.Culture = TEXT("en");
+	Settings->SetSubtitleSize(EPDSubtitleSize::Large);
+	Settings->SetSubtitleBackgroundEnabled(false);
+	Settings->SetCulture(TEXT("en"));
 	Values.ColorVisionDeficiency = EColorVisionDeficiency::Protanope;
 	Values.ColorVisionSeverity = 8;
-	Values.CameraShakeScale = 0.4f;
+	Settings->SetCameraShakeScale(0.4f);
 	Values.ApplyTo(*Settings);
 
+	TestEqual(TEXT("Applying the editable settings preserves subtitle size."), Settings->GetSubtitleSize(), EPDSubtitleSize::Large);
+	TestFalse(TEXT("Applying the editable settings preserves subtitle background."), Settings->IsSubtitleBackgroundEnabled());
+	TestEqual(TEXT("Applying the editable settings preserves culture."), Settings->GetCulture(), FString(TEXT("en")));
+	TestTrue(TEXT("Applying the editable settings preserves camera shake."), FMath::IsNearlyEqual(Settings->GetCameraShakeScale(), 0.4f));
 	TestTrue(TEXT("Values written to the settings object read back unchanged."), FPDSettingsValues::FromSettings(*Settings) == Values);
 	TestEqual(TEXT("Mixed detail levels are a custom quality."), Values.GetOverallQuality(), static_cast<int32>(INDEX_NONE));
 	return true;
@@ -320,18 +324,17 @@ bool FPDSettingsViewModelDependentItemsTest::RunTest(const FString& Parameters)
 {
 	UPDSettingsViewModel* ViewModel = PDSettingsViewModelTests::MakeViewModel(PDSettingsViewModelTests::MakeSettings());
 	UPDSettingToggleViewModel* Subtitles = PDSettingsViewModelTests::FindItem<UPDSettingToggleViewModel>(ViewModel, PDSettingsText::Key::GeneralSubtitles);
-	UPDSettingChoiceViewModel* SubtitleSize = PDSettingsViewModelTests::FindItem<UPDSettingChoiceViewModel>(ViewModel, PDSettingsText::Key::GeneralSubtitleSize);
 	UPDSettingChoiceViewModel* ColorVision = PDSettingsViewModelTests::FindItem<UPDSettingChoiceViewModel>(ViewModel, PDSettingsText::Key::AccessibilityColorVision);
 	UPDSettingSliderViewModel* Severity = PDSettingsViewModelTests::FindItem<UPDSettingSliderViewModel>(ViewModel, PDSettingsText::Key::AccessibilityColorVisionSeverity);
-	if (!TestNotNull(TEXT("Subtitles exist."), Subtitles) || !TestNotNull(TEXT("Subtitle size exists."), SubtitleSize)
+	if (!TestNotNull(TEXT("Subtitles exist."), Subtitles)
 		|| !TestNotNull(TEXT("Color vision exists."), ColorVision) || !TestNotNull(TEXT("Color vision severity exists."), Severity))
 	{
 		return false;
 	}
 
-	TestFalse(TEXT("Subtitle size waits for subtitle widget integration."), SubtitleSize->IsEditable());
+	TestTrue(TEXT("Subtitles can be toggled."), Subtitles->IsEditable());
 	Subtitles->SetIsOnFromUser(false);
-	TestFalse(TEXT("Subtitle size is locked while subtitles are off."), SubtitleSize->IsEditable());
+	TestFalse(TEXT("Disabling subtitles updates the draft."), ViewModel->GetPendingValues().bSubtitlesEnabled);
 
 	TestFalse(TEXT("Correction strength is locked while color vision assistance is off."), Severity->IsEditable());
 	ColorVision->SelectOption(1);

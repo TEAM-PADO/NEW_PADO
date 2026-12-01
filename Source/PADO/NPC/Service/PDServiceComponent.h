@@ -17,7 +17,9 @@ DECLARE_MULTICAST_DELEGATE(FPDServiceRuntimeChanged);
 DECLARE_MULTICAST_DELEGATE_OneParam(FPDServiceProgressCommitted, const FPDServiceCommittedSnapshot&);
 class UPDServiceComponent;
 class APDServiceNPC;
+class APDRaidGameState;
 struct FPDQuestEvaluation;
+struct FPDServiceQuestItem;
 enum class EPDQuestBlockReason : uint8;
 /** Server-local: HasUnlockedRegion answers may have changed for this player. Re-query; no added/removed list. */
 DECLARE_MULTICAST_DELEGATE_OneParam(FPDServiceRegionUnlocksChanged, UPDServiceComponent&);
@@ -50,7 +52,8 @@ public:
 	void RecordQuestVisit(FName TargetId, const FGuid& RaidId);
 	/** Only the owner of a field action can record it after validating and applying the interaction. */
 	void RecordQuestInteraction(FName TargetId, const FGuid& RaidId);
-	void RecordQuestKill(const AActor& Enemy, const FGuid& RaidId, const FGuid& EventId);
+	/** Pass the killer's participating raid to share eligible elite targets with teammates. */
+	void RecordQuestKill(const AActor& Enemy, const FGuid& RaidId, const FGuid& EventId, const APDRaidGameState* KillerRaid = nullptr);
 	void RefreshQuestGoals(bool bCommit = true);
 	/** Any `|` group whose requirements are all met. Unknown quest IDs and empty groups are never met. */
 	bool HasQuestPrerequisite(const struct FPDServiceQuestData& Quest) const;
@@ -106,6 +109,19 @@ public:
 	bool SetDebugFakeCore(bool bEnable);
 	/** Debug file-save state for the newest receipt. Pending starts a new attempt; Saved/Failed finish the active one. */
 	bool SendDebugFileSaveState(EPDServiceFileSaveState State);
+
+	/** `PD.Quest.*` 개발 명령용 목표 상태입니다. */
+	enum class EDebugQuestState : uint8 { Accepted, GoalCompleted, Completed };
+	/** 호스트 권한에서 의뢰 하나를 강제로 해당 상태로 둡니다. 완료 시 해금은 항상, 돈·보상 아이템은 bGrantRewards일 때만 지급합니다. */
+	bool DebugSetQuestState(FName QuestId, EDebugQuestState State, bool bGrantRewards, FString& OutMessage);
+	/** 선행 의뢰를(첫 OR 조합 우선) 모두 완료하고 대상 의뢰를 State로 둡니다. 건너뛴 의뢰의 수락 아이템·보상은 주지 않습니다. */
+	bool DebugJumpToQuest(FName QuestId, EDebugQuestState State, FString& OutMessage);
+	/** 의뢰 기록을 지웁니다. None이면 전체 의뢰 기록·이벤트 기록을 지우고 해금도 다시 계산합니다. */
+	bool DebugResetQuest(FName QuestId, FString& OutMessage);
+	/** 의뢰가 주는 해금만 완료 기록 기준으로 다시 맞춥니다. 의뢰와 무관한 해금은 그대로 둡니다. */
+	bool DebugRecalcQuestUnlocks(FString& OutMessage);
+	/** 의뢰별 상태·선행 조건을 로그 줄로 만듭니다. */
+	void DebugDescribeQuests(const FString& Filter, TArray<FString>& OutLines) const;
 #endif
 
 private:
@@ -117,6 +133,7 @@ private:
 	friend class FPDServicePersistenceTest;
 	friend class FPDNPCProgressPageTest;
 	friend class FPDServiceSaveStateTest;
+	friend class FPDServiceQuestDebugTest;
 	friend struct FPDResearchTestAccess;
 	static constexpr int32 ResultCacheCapacity = 64;
 	static constexpr int32 ReceiptCapacity = 128;
@@ -157,6 +174,13 @@ private:
 #if !UE_BUILD_SHIPPING
 	FDelegateHandle DebugCoreHandle;
 	int64 DebugSaveAttempt = 0;
+	bool CanApplyDebugQuestChange(FString& OutMessage) const;
+	/** 수정 후 목표 갱신·저장 경로(CommitQuestProgress)·지역 해금 알림을 한 번에 처리합니다. */
+	void FinishDebugQuestChange(const TArray<FName>& RegionsBefore, FString& OutMessage);
+	/** RuntimeState만 바꿉니다. 아이템 지급은 OutGrants에 모읍니다. */
+	bool ApplyDebugQuestState(FName QuestId, EDebugQuestState State, bool bGrantAcceptItems, bool bGrantRewards,
+		TArray<FPDServiceQuestItem>& OutGrants, int64& OutMoney, FString& OutMessage);
+	bool CollectDebugJumpChain(FName QuestId, TArray<TPair<FName, EDebugQuestState>>& InOutSteps, TSet<FName>& Visiting, FString& OutMessage) const;
 #endif
 	UFUNCTION(Server, Reliable)
 	void ServerServiceRequest(const FPDServiceRequest& Request);

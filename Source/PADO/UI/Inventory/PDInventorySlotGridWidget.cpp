@@ -54,46 +54,18 @@ void UPDInventorySlotGridWidget::NativeConstruct()
 	EnsurePreviewWidget();
 }
 
-void UPDInventorySlotGridWidget::SetExternalItemHandlers(const FPDItemTileDrag& InDrag, const FPDItemTileAction& InDoubleClick,
-	const FPDItemTileAction& InClick)
-{
-	ExternalDrag = InDrag;
-	ExternalDoubleClick = InDoubleClick;
-	ExternalClick = InClick;
-}
-
 void UPDInventorySlotGridWidget::RefreshEntries(const TArray<FPDItemContainerEntry>& Entries, const int32 InSlotCount, const float InCellSize)
 {
 	RefreshViewData(PDInventoryViewData::MakeEntries(Entries, EPDInventoryLocation::Inventory,
 		0, FMath::Max(InSlotCount, 1)), InCellSize);
 }
 
-void UPDInventorySlotGridWidget::SetExternalSelection(const int32 InSlotIndex)
-{
-	ExternalSelection = InSlotIndex;
-	RefreshSelection();
-}
-
-void UPDInventorySlotGridWidget::Refresh(const UPDInventoryComponent& Inventory, const float InCellSize, const int32 StorageEquipmentSlot, const TMap<int32, int32>* ReservedQuantities)
+void UPDInventorySlotGridWidget::Refresh(const UPDInventoryComponent& Inventory, const float InCellSize, const int32 StorageEquipmentSlot)
 {
 	const bool bStorage = StorageEquipmentSlot != INDEX_NONE;
-	RefreshCarriedRange(Inventory, InCellSize,
-		bStorage ? Inventory.GetStorageFirstSlot(StorageEquipmentSlot) : 0,
-		bStorage ? Inventory.GetStorageSlotCapacity(StorageEquipmentSlot) : Inventory.GetBaseSlotCapacity(),
-		ReservedQuantities);
-}
-
-void UPDInventorySlotGridWidget::RefreshCarried(const UPDInventoryComponent& Inventory, const float InCellSize, const TMap<int32, int32>* ReservedQuantities)
-{
-	// 배낭 칸은 가방 칸 바로 뒤 번호다. 한 격자에 이어 그리면 배낭을 멘 만큼 줄이 늘어난다.
-	const int32 BaseCount = Inventory.GetBaseSlotCapacity();
-	RefreshCarriedRange(Inventory, InCellSize, 0, BaseCount > 0 ? BaseCount + Inventory.GetBackpackSlotCapacity() : 0, ReservedQuantities);
-}
-
-void UPDInventorySlotGridWidget::RefreshCarriedRange(const UPDInventoryComponent& Inventory, const float InCellSize,
-	const int32 FirstSlot, const int32 DisplayCount, const TMap<int32, int32>* ReservedQuantities)
-{
-	RefreshViewData(PDInventoryViewData::MakeCarriedRange(Inventory, FirstSlot, DisplayCount, ReservedQuantities), InCellSize);
+	const int32 FirstSlot = bStorage ? Inventory.GetStorageFirstSlot(StorageEquipmentSlot) : 0;
+	const int32 Count = bStorage ? Inventory.GetStorageSlotCapacity(StorageEquipmentSlot) : Inventory.GetBaseSlotCapacity();
+	RefreshViewData(PDInventoryViewData::MakeCarriedRange(Inventory, FirstSlot, Count), InCellSize);
 }
 
 void UPDInventorySlotGridWidget::RefreshContainer(
@@ -124,13 +96,6 @@ int32 UPDInventorySlotGridWidget::RefreshStash(const UPDInventoryComponent& Inve
 	const FPDInventoryGridViewData Data = PDInventoryViewData::MakeStash(Inventory.GetStash(), this, Filter);
 	RefreshViewData(Data, InCellSize);
 	return Data.Items.Num();
-}
-
-void UPDInventorySlotGridWidget::RefreshStashPage(const UPDInventoryComponent& Inventory, const float InCellSize,
-	const int32 FirstSlot, const int32 Count, const TMap<int32, int32>* ReservedQuantities)
-{
-	RefreshViewData(PDInventoryViewData::MakeRange(Inventory.GetStash(), EPDInventoryLocation::Stash,
-		FMath::Max(FirstSlot, 0), FMath::Max(Count, 1), ReservedQuantities), InCellSize);
 }
 
 void UPDInventorySlotGridWidget::RefreshViewData(const FPDInventoryGridViewData& Data, const float InCellSize)
@@ -164,9 +129,6 @@ void UPDInventorySlotGridWidget::RefreshViewData(const FPDInventoryGridViewData&
 		if (!Tile) Tile = ItemWidgetPool.GetOrCreateInstance(ItemClass);
 		if (!Tile) continue;
 		Tile->ApplyViewData(Screen.Get(), Row, PaintSize);
-		Tile->OnExternalDrag = ExternalDrag;
-		Tile->OnExternalDoubleClick = ExternalDoubleClick;
-		Tile->OnExternalClick = ExternalClick;
 		auto* ItemSlot = Cast<UCanvasPanelSlot>(Tile->Slot);
 		if (!ItemSlot)
 		{
@@ -220,8 +182,7 @@ void UPDInventorySlotGridWidget::RefreshSelection()
 	const UPDInventoryScreenWidget* OwnerScreen = Screen.Get();
 	for (UPDInventoryItemWidget* ItemWidget : ItemWidgets)
 	{
-		ItemWidget->SetSelected(OwnerScreen ? OwnerScreen->IsItemSelected(ItemWidget->GetItem(), ItemWidget->GetSlotIndex())
-			: ItemWidget->GetSlotIndex() == ExternalSelection && ExternalSelection != INDEX_NONE);
+		ItemWidget->SetSelected(OwnerScreen && OwnerScreen->IsItemSelected(ItemWidget->GetItem(), ItemWidget->GetSlotIndex()));
 	}
 }
 
