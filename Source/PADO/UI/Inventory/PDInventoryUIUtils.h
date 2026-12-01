@@ -62,6 +62,12 @@ namespace PDInventoryUI
 	int32 CalcGridColumns(float AvailableWidth, float CellSize, int32 MinColumns, int32 MaxColumns);
 
 	/**
+	 * 칸 수가 정해진 작은 격자(조끼 등)의 한 줄 칸 수다. MaxColumns 안에서 줄 수를 가장 적게 하고,
+	 * 그 줄 수 안에서 줄마다 칸이 고르게 나뉘도록 고른다. 예) 최대 4열: 2칸→2x1, 4칸→4x1, 6칸→3x2, 8칸→4x2.
+	 */
+	int32 CalcBalancedColumns(int32 SlotCount, int32 MaxColumns);
+
+	/**
 	 * 너비를 빈틈없이 채우는 칸 수와 칸 크기다. 칸 크기가 설정값(CellSize)에 가장 가까운 칸 수를 고르고
 	 * (GridColumns~StashMaxColumns), 남는 몇 픽셀은 칸에 고르게 나눈다.
 	 */

@@ -172,6 +172,14 @@ namespace PDInventoryUI
 		return FMath::Clamp(Fit, Low, High);
 	}
 
+	int32 CalcBalancedColumns(const int32 SlotCount, const int32 MaxColumns)
+	{
+		const int32 Max = FMath::Max(MaxColumns, 1);
+		if (SlotCount <= 0) return Max;
+		const int32 Rows = FMath::DivideAndRoundUp(SlotCount, Max);
+		return FMath::DivideAndRoundUp(SlotCount, Rows);
+	}
+
 	bool CanMergeStacks(const UObject* WorldContext, const FPDItemInstance& Source, const FPDItemInstance& Target)
 	{
 		if (Source.ItemId != Target.ItemId)

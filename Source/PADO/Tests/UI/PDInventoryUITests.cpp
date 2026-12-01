@@ -53,6 +53,13 @@ bool FPDInventoryStashSearchTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Never below the minimum"), PDInventoryUI::CalcGridColumns(100.0f, 80.0f, 4, 14), 4);
 	TestEqual(TEXT("Capped at the maximum"), PDInventoryUI::CalcGridColumns(5000.0f, 80.0f, 4, 14), 14);
 
+	// 조끼 칸은 최대 열 안에서 줄 수를 줄이고 줄마다 고르게 나눈다. 6칸이 4+2로 어긋나지 않는다.
+	TestEqual(TEXT("Light vest 2 slots is one row"), PDInventoryUI::CalcBalancedColumns(2, 4), 2);
+	TestEqual(TEXT("Tactical vest 4 slots matches the bag width"), PDInventoryUI::CalcBalancedColumns(4, 4), 4);
+	TestEqual(TEXT("Heavy vest 6 slots is 3x2"), PDInventoryUI::CalcBalancedColumns(6, 4), 3);
+	TestEqual(TEXT("Eight slots fill two full rows"), PDInventoryUI::CalcBalancedColumns(8, 4), 4);
+	TestEqual(TEXT("Empty capacity falls back to the maximum"), PDInventoryUI::CalcBalancedColumns(0, 4), 4);
+
 	TestEqual(TEXT("Search count text"), PDInventoryUI::GetText(TEXT("Stash.SearchCount")).ToString(), FString(TEXT("{0}개 찾음")));
 	return true;
 }
