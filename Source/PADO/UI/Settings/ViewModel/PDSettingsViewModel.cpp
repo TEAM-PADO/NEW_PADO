@@ -2,8 +2,6 @@
 
 #include "UI/Settings/ViewModel/PDSettingsViewModel.h"
 
-#include "Internationalization/Culture.h"
-#include "Internationalization/Internationalization.h"
 #include "Settings/PDDisplayResolution.h"
 #include "Settings/PDGameUserSettings.h"
 #include "Settings/PDKeyBindingSubsystem.h"
@@ -84,20 +82,6 @@ namespace PDSettingsViewModel
 		{ EPDVolumeCategory::UI, AudioUI },
 	};
 
-	struct FCultureOption
-	{
-		const TCHAR* CultureName;
-		/** 언어 이름은 어느 언어에서 보든 그 언어로 적는다. */
-		const TCHAR* NativeName;
-	};
-
-	const FCultureOption CultureOptions[] =
-	{
-		{ TEXT("ko"), TEXT("한국어") },
-		{ TEXT("en"), TEXT("English") },
-	};
-	constexpr int32 NumCultureOptions = static_cast<int32>(UE_ARRAY_COUNT(CultureOptions));
-
 	struct FColorVisionOption
 	{
 		EColorVisionDeficiency Deficiency;
@@ -112,13 +96,6 @@ namespace PDSettingsViewModel
 		{ EColorVisionDeficiency::Tritanope, AccessibilityColorVisionTritanope },
 	};
 	constexpr int32 NumColorVisionOptions = static_cast<int32>(UE_ARRAY_COUNT(ColorVisionOptions));
-
-	const TCHAR* const SubtitleSizeLabelKeys[] =
-	{
-		GeneralSubtitleSizeSmall,
-		GeneralSubtitleSizeMedium,
-		GeneralSubtitleSizeLarge,
-	};
 
 	/** 성능 정보 선택지 문구다. 배열 번호가 EPDPerformanceInfo 값과 같다. */
 	const TCHAR* const PerformanceInfoLabelKeys[] =
@@ -175,23 +152,6 @@ namespace PDSettingsViewModel
 		return FText::Format(PDSettingsText::Get(DisplayResolutionValue), Args);
 	}
 
-	/** 설정에 언어가 비어 있으면 지금 실행 중인 언어를 선택지로 보여 준다. */
-	int32 GetCultureIndex(const FString& Culture)
-	{
-		const FString LanguageName = Culture.IsEmpty()
-			? FInternationalization::Get().GetCurrentLanguage()->GetTwoLetterISOLanguageName()
-			: Culture;
-
-		for (int32 Index = 0; Index < NumCultureOptions; ++Index)
-		{
-			if (LanguageName.StartsWith(CultureOptions[Index].CultureName))
-			{
-				return Index;
-			}
-		}
-
-		return 0;
-	}
 }
 
 void UPDSettingsViewModel::Initialize(UPDGameUserSettings* InSettings, UPDKeyBindingSubsystem* InKeyBindingSubsystem)
@@ -405,19 +365,11 @@ void UPDSettingsViewModel::BuildItems(const TArray<FPDKeyBindingEntry>& InKeyBin
 	BuildControlsItems();
 	BuildKeyBindingItems(InKeyBindings);
 	BuildAccessibilityItems();
-	// 실제 게임에 아직 연결되지 않은 항목만 잠근다. 시야각·감도·조준 감도·상하 반전은 플레이어 담당이 연결했다(2026-10-14).
-	const TArray<FName> Unavailable = {
-		TEXT("Accessibility.CameraShake"), TEXT("General.SubtitleSize"), TEXT("General.SubtitleBackground"), TEXT("General.Language") };
 	for (UPDSettingItemViewModel* Item : Items)
 	{
 		const FText Fallback = Item->IsA<UPDSettingKeyBindingViewModel>()
 			? PDSettingsText::Get(TEXT("KeyBindings.Binding.Hint")) : FText::GetEmpty();
 		Item->SetDescription(PDSettingsText::GetOrFallback(Item->GetItemId().ToString() + TEXT(".Hint"), Fallback));
-		if (Unavailable.Contains(Item->GetItemId()))
-		{
-			Item->InitializeItem(Item->GetItemId(), Item->GetTab(), FText::Format(PDSettingsText::Get(TEXT("Common.PlannedLabel")), Item->GetDisplayName()));
-			Item->SetEditableCondition([] { return false; }, PDSettingsText::Get(Item->GetItemId() == TEXT("General.Language") ? TEXT("Common.TranslationPending") : TEXT("Common.FeaturePending")));
-		}
 	}
 }
 
@@ -425,21 +377,6 @@ void UPDSettingsViewModel::BuildGeneralItems()
 {
 	using namespace PDSettingsViewModel;
 	constexpr EPDSettingsTab Tab = EPDSettingsTab::General;
-
-	TArray<FText> CultureTexts;
-	for (const FCultureOption& Option : CultureOptions)
-	{
-		CultureTexts.Add(FText::AsCultureInvariant(Option.NativeName));
-	}
-	AddChoice(Tab, GeneralLanguage, CultureTexts,
-		[this]() { return GetCultureIndex(PendingValues.Culture); },
-		[this](const int32 Index)
-		{
-			if (Index >= 0 && Index < NumCultureOptions)
-			{
-				PendingValues.Culture = CultureOptions[Index].CultureName;
-			}
-		});
 
 	AddItem<UPDSettingHeaderViewModel>(Tab, GeneralDisplayHeader);
 
@@ -475,23 +412,6 @@ void UPDSettingsViewModel::BuildGeneralItems()
 	AddToggle(Tab, GeneralSubtitles,
 		[this]() { return PendingValues.bSubtitlesEnabled; },
 		[this](const bool bIsOn) { PendingValues.bSubtitlesEnabled = bIsOn; });
-
-	TArray<FText> SubtitleSizeTexts;
-	for (const TCHAR* LabelKey : SubtitleSizeLabelKeys)
-	{
-		SubtitleSizeTexts.Add(PDSettingsText::Get(LabelKey));
-	}
-	UPDSettingChoiceViewModel* SubtitleSizeItem = AddChoice(Tab, GeneralSubtitleSize, SubtitleSizeTexts,
-		[this]() { return static_cast<int32>(PendingValues.SubtitleSize); },
-		[this](const int32 Index) { PendingValues.SubtitleSize = static_cast<EPDSubtitleSize>(Index); });
-
-	UPDSettingToggleViewModel* SubtitleBackgroundItem = AddToggle(Tab, GeneralSubtitleBackground,
-		[this]() { return PendingValues.bSubtitleBackground; },
-		[this](const bool bIsOn) { PendingValues.bSubtitleBackground = bIsOn; });
-
-	const FText SubtitleLockedReason = PDSettingsText::Get(GeneralSubtitleLocked);
-	SubtitleSizeItem->SetEditableCondition([this]() { return bIsAvailable && PendingValues.bSubtitlesEnabled; }, SubtitleLockedReason);
-	SubtitleBackgroundItem->SetEditableCondition([this]() { return bIsAvailable && PendingValues.bSubtitlesEnabled; }, SubtitleLockedReason);
 }
 
 void UPDSettingsViewModel::BuildDisplayItems()
@@ -704,10 +624,6 @@ void UPDSettingsViewModel::BuildAccessibilityItems()
 	SeverityItem->SetEditableCondition(
 		[this]() { return bIsAvailable && PendingValues.ColorVisionDeficiency != EColorVisionDeficiency::NormalVision; },
 		PDSettingsText::Get(AccessibilityColorVisionLocked));
-
-	AddPercentSlider(Tab, AccessibilityCameraShake,
-		[this]() { return PendingValues.CameraShakeScale; },
-		[this](const float Value) { PendingValues.CameraShakeScale = Value; });
 }
 
 template <typename ItemT>

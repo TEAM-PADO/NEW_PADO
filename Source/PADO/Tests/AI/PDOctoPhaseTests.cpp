@@ -10,6 +10,7 @@
 #include "AI/Boss/Octo/PDOctoPhaseComponent.h"
 #include "AI/Boss/Octo/PDOctoStateTreeTasks.h"
 #include "AI/Boss/PDBossArena.h"
+#include "AbilitySystem/Attribute/PDCombatAttributeSet.h"
 #include "AbilitySystem/Attribute/PDHealthAttributeSet.h"
 #include "AbilitySystem/Component/PDAbilitySystemComponent.h"
 #include "AbilitySystem/Effect/PDGE_Damage.h"
@@ -86,6 +87,9 @@ bool FPDOctoPhaseTest::RunTest(const FString& Parameters)
 	Octo->Config = Base;
 	Octo->DispatchBeginPlay();
 	TestTrue(TEXT("Raid init"), Octo->InitializeForRaid(1));
+	// Exact damage values below assume no armor; the Octo armor itself is covered by PADO.AI.CarcassBalance.
+	if (UAbilitySystemComponent* ArmorASC = Octo->GetAbilitySystemComponent())
+		ArmorASC->SetNumericAttributeBase(UPDCombatAttributeSet::GetBodyArmorGradeAttribute(), 0.0f);
 	AI->SetVisibleActorsForTests({Player});
 	AI->SetCurrentTarget(Player);
 	const UCapsuleComponent* Capsule = Octo->GetCapsuleComponent();

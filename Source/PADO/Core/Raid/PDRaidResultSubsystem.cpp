@@ -22,6 +22,7 @@ void UPDRaidResultSubsystem::PublishConfirmedResult(const FPDRaidResultPresentat
 		return;
 	}
 	LatestResult = Result;
+	if (OutcomePreview.RaidId == Result.RaidId) OutcomePreview = {};
 	bHasLatestResult = true;
 	UE_LOG(LogPDSession, Display,
 		TEXT("PD.Raid.ResultPresentation.ClientStored: Raid=%s Extracted=%d EndReason=%s PartyResolved=%d Acquired=%d Final=%d Lost=%d HasKillCount=%d KillCount=%d"),
@@ -38,8 +39,20 @@ bool UPDRaidResultSubsystem::GetLatestResult(FPDRaidResultPresentation& OutResul
 	return bHasLatestResult;
 }
 
+void UPDRaidResultSubsystem::SetOutcomePreview(const FPDRaidResultPresentation& Result)
+{
+	if (Result.RaidId.IsValid() && LatestResult.RaidId != Result.RaidId) OutcomePreview = Result;
+}
+
+void UPDRaidResultSubsystem::GetOutcomeResult(const FGuid& RaidId, FPDRaidResultPresentation& OutResult) const
+{
+	OutResult = LatestResult.RaidId == RaidId ? LatestResult
+		: OutcomePreview.RaidId == RaidId ? OutcomePreview : FPDRaidResultPresentation{};
+}
+
 void UPDRaidResultSubsystem::ClearForNewRaid(const FGuid& NewRaidId)
 {
+	if (NewRaidId.IsValid() && OutcomePreview.RaidId != NewRaidId) OutcomePreview = {};
 	if (bHasLatestResult && NewRaidId.IsValid() && LatestResult.RaidId != NewRaidId)
 	{
 		LatestResult = FPDRaidResultPresentation();

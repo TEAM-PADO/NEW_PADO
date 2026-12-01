@@ -83,6 +83,10 @@ private:
 	UPROPERTY(EditAnywhere, Category="Raider")
 	TObjectPtr<UPDRaiderStatsData> Stats;
 
+	/** Use the helmet and vest on this placed raider for its entire armor rating. */
+	UPROPERTY(EditInstanceOnly, Category="Raider|Armor")
+	bool bArmorFromEquipmentOnly = false;
+
 	/** Chosen by the server at BeginPlay. INDEX_NONE = no tattoo. */
 	UPROPERTY(ReplicatedUsing=OnRep_FaceTattoo)
 	int32 FaceTattoo = INDEX_NONE;

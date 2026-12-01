@@ -9,12 +9,13 @@ UPDRaidDeathCameraModifier::UPDRaidDeathCameraModifier()
 	Priority = 255;
 }
 
-void UPDRaidDeathCameraModifier::HoldLastView()
+void UPDRaidDeathCameraModifier::HoldLastView(bool bInGrayscale)
 {
 	const FMinimalViewInfo& View = CameraOwner->GetCameraCacheView();
 	HeldLocation = View.Location;
 	HeldRotation = View.Rotation;
 	HeldFOV = View.FOV;
+	bGrayscale = bInGrayscale;
 }
 
 void UPDRaidDeathCameraModifier::ReleaseView()
@@ -28,9 +29,12 @@ bool UPDRaidDeathCameraModifier::ModifyCamera(float DeltaTime, FMinimalViewInfo&
 	InOutPOV.Rotation = HeldRotation;
 	InOutPOV.FOV = HeldFOV;
 
-	FPostProcessSettings Grayscale;
-	Grayscale.bOverride_ColorSaturation = true;
-	Grayscale.ColorSaturation = FVector4(0.0f, 0.0f, 0.0f, 1.0f);
-	CameraOwner->AddCachedPPBlend(Grayscale, 1.0f, VTBlendOrder_Override);
+	if (bGrayscale)
+	{
+		FPostProcessSettings Grayscale;
+		Grayscale.bOverride_ColorSaturation = true;
+		Grayscale.ColorSaturation = FVector4(0.0f, 0.0f, 0.0f, 1.0f);
+		CameraOwner->AddCachedPPBlend(Grayscale, 1.0f, VTBlendOrder_Override);
+	}
 	return false;
 }

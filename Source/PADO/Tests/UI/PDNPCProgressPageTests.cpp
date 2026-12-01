@@ -6,6 +6,7 @@
 #include "Engine/GameInstance.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/LocalPlayer.h"
+#include "Engine/Texture2D.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerState.h"
 #include "Components/SceneComponent.h"
@@ -215,8 +216,8 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	const UDataTable* Quests = Service->GetServiceQuests();
 	const UDataTable* Research = Service->GetServiceResearch();
 	if (!TestNotNull(TEXT("Real quest definitions"), Quests) || !TestNotNull(TEXT("Real research definitions"), Research)) return false;
-	TestEqual(TEXT("All 24 Bastatia and Carcass quests imported"), Quests->GetRowNames().Num(), 24);
-	TestEqual(TEXT("All eight research entries imported"), Research->GetRowNames().Num(), 8);
+	TestEqual(TEXT("All 25 Bastatia and Carcass quests imported"), Quests->GetRowNames().Num(), 25);
+	const TArray<FName> ResearchIds = Research->GetRowNames();
 	const FPDServiceQuestData* Shotgun = Quests->FindRow<FPDServiceQuestData>(TEXT("Quest_Shotgun"), TEXT("UI test"));
 	if (!TestNotNull(TEXT("Shotgun quest definition"), Shotgun)) return false;
 	TestTrue(TEXT("Shotgun requires the first ammo quest"), Shotgun->Prerequisites.Num() == 1 &&
@@ -270,11 +271,11 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		const FPDServiceQuestData* Row = Quests->FindRow<FPDServiceQuestData>(Id, TEXT("UI test"), false);
 		return Row ? UPDServiceViewModel::Text(*Row->TitleKey.ToString()) : FText::GetEmpty();
 	};
-	const auto SelectQuest = [&](const TCHAR* Id)
+	const auto SelectQuest = [&](const TCHAR* Id, UUserWidget* QuestScreen = nullptr)
 	{
 		const FText Title = QuestTitle(Id);
 		TArray<UWidget*> All;
-		GatherNPCWidgets(Screen, All);
+		GatherNPCWidgets(QuestScreen ? QuestScreen : Screen, All);
 		for (UWidget* Widget : All)
 		{
 			UPDButtonBase* Button = Cast<UPDButtonBase>(Widget);
@@ -301,7 +302,12 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	const auto Evaluation=Service->EvaluateQuest(TEXT("Quest_FirstAmmo"));
 	TestTrue(TEXT("Actual NPC notice uses the common submission reason"),HasText(PDQuestPresentation::SubmissionReason(Evaluation)));
 	if(const auto* Submit=Cast<UPDButtonBase>(FindNPCWidget(Screen,TEXT("QuestAction"))))
+	{
 		TestEqual(TEXT("NPC action availability matches the common evaluation"),Submit->GetIsEnabled(),Evaluation.bCanSubmit);
+		TestTrue(TEXT("An accepted quest with unmet goals is labeled In Progress"),
+			Evaluation.bAccepted && !Evaluation.bGoalsMet && !Submit->GetIsEnabled()
+			&& ButtonText->GetPropertyValue_InContainer(Submit).ToString() == TEXT("진행 중"));
+	}
 	TestTrue(TEXT("The station retains its quest list when one quest is active"), ActiveListHost && ActiveListHost->IsVisible());
 	const auto* QuestMaterialSlots = Cast<UPanelWidget>(FindNPCWidget(Screen, TEXT("QuestMaterialSlots")));
 	TestTrue(TEXT("Accepted quest renders actual material slots"), QuestMaterialSlots && QuestMaterialSlots->GetChildrenCount() > 0);
@@ -591,21 +597,24 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		TestTrue(TEXT("Stage handles mouse down"), FSlateApplication::Get().RoutePointerDownEvent(Path, Down).IsEventHandled());
 		TestTrue(TEXT("Stage handles mouse up"), FSlateApplication::Get().RoutePointerUpEvent(Path, Up).IsEventHandled());
 	};
-	const auto CheckTrackProgress = [this](const UPDResearchStageButton& Track, int32 Completed)
+	const auto CheckTrackProgress = [this, Research](const UPDResearchStageButton& Track, int32 Completed)
 	{
 		const auto* Progress = Cast<UCommonTextBlock>(Track.GetWidgetFromName(TEXT("TrackProgress")));
-		if (TestNotNull(TEXT("Research card has a progress label"), Progress))
+		FString Id = Track.GetFName().GetPlainNameString();
+		Id.RemoveFromStart(TEXT("ResearchOrbit_"));
+		const auto* Row = Research->FindRow<FPDServiceResearchData>(FName(*Id), TEXT("Research progress"));
+		if (TestNotNull(TEXT("Research card has a definition"), Row) && TestNotNull(TEXT("Research card has a progress label"), Progress))
 		{
-			const FText Expected = FText::Format(UPDServiceViewModel::Text(TEXT("Research.UI.Count")), FText::AsNumber(Completed), FText::AsNumber(5));
+			const FText Expected = FText::Format(UPDServiceViewModel::Text(TEXT("Research.UI.Count")), FText::AsNumber(Completed), FText::AsNumber(Row->Values.Num()));
 			TestTrue(TEXT("Research card shows confirmed progress"), Progress->IsVisible() && Progress->GetText().EqualTo(Expected));
 		}
 	};
-	TestEqual(TEXT("All eight independent research cards are present"), Orbits().Num(), 8);
+	TestEqual(TEXT("Every research definition has a card"), Orbits().Num(), ResearchIds.Num());
 	TestEqual(TEXT("Selected research has five stage selectors"), Nodes().Num(), 5);
 	for (const auto* Track : Orbits()) CheckTrackProgress(*Track, 0);
 	const auto ExistingOrbits = Orbits();
 	for (auto* Orbit : ExistingOrbits) if (Orbit->GetName().StartsWith(TEXT("ResearchOrbit_Research_CarryWeight"))) { ClickResearchNode(Orbit); break; }
-	TestTrue(TEXT("Choosing research reuses the eight authored orbit entries"), Orbits() == ExistingOrbits);
+	TestTrue(TEXT("Choosing research reuses the existing cards"), Orbits() == ExistingOrbits);
 	TestEqual(TEXT("Choosing a card selects its research without spending"), Screen->CaptureMenuBookmark().OfferId, FName(TEXT("Research_CarryWeight")));
 	TestEqual(TEXT("Choosing a card never buys a level"), Service->GetRuntimeState().ResearchLevels.Num(), 0);
 	for (auto* Orbit : Orbits()) if (Orbit->GetName().StartsWith(TEXT("ResearchOrbit_Research_MaxHealth"))) { ClickResearchNode(Orbit); break; }
@@ -623,6 +632,41 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		UIResearch->AddRow(Id, Row);
 	}
 	FindFProperty<FSoftObjectProperty>(UPDServiceComponent::StaticClass(), TEXT("ServiceResearch"))->SetPropertyValue_InContainer(Service, FSoftObjectPtr(UIResearch));
+	{
+		const FName ExtraId(TEXT("Research_ZZ_AdditionalTrack"));
+		const auto ExtraRow = *UIResearch->FindRow<FPDServiceResearchData>(TEXT("Research_MaxHealth"), TEXT("Additional research card"));
+		UIResearch->AddRow(ExtraId, ExtraRow);
+		Screen->ShowServiceTab(EPDServiceTab::Upgrade);
+		auto* Cards = Cast<UPanelWidget>(FindNPCWidget(Screen, TEXT("ResearchCards")));
+		auto* Scroll = Cast<UScrollBox>(FindNPCWidget(Screen, TEXT("ResearchTrackScroll")));
+		if (!TestNotNull(TEXT("Research list scrolls inside the board"), Scroll)
+			|| !TestNotNull(TEXT("Data-driven research cards share one panel"), Cards)) return false;
+		TestEqual(TEXT("Adding a research row creates an additional card"), Cards->GetChildrenCount(), ResearchIds.Num() + 1);
+		auto* Card = Cast<UPDResearchStageButton>(Cards->GetChildAt(Cards->GetChildrenCount() - 1));
+		if (!TestNotNull(TEXT("Additional research uses the normal selector"), Card)) return false;
+		const auto* Name = Cast<UCommonTextBlock>(Card->GetWidgetFromName(TEXT("TrackName")));
+		TestTrue(TEXT("A new research row supplies its own display title"), Name && Name->GetText().EqualTo(UPDServiceViewModel::Text(*ExtraRow.TitleKey.ToString())));
+		if (FApp::CanEverRender())
+		{
+			FWidgetRenderer Renderer(false);
+			const FVector2D Size(1600, 900);
+			Renderer.DrawWidget(Slate, Size);
+			const float End = Scroll->GetScrollOffsetOfEnd();
+			TestTrue(TEXT("Additional research extends the scroll area"), End > 0.f);
+			Scroll->SetScrollOffset(End);
+			Renderer.DrawWidget(Slate, Size);
+			const FGeometry& CardGeometry = Card->GetCachedGeometry();
+			TestTrue(TEXT("Scrolling exposes the additional card for pointer input"),
+				Scroll->GetCachedGeometry().IsUnderLocation(CardGeometry.GetAbsolutePositionAtCoordinates(FVector2D(.5f))));
+		}
+		ClickResearchNode(Card);
+		TestEqual(TEXT("Additional card opens the matching inspector"), Screen->CaptureMenuBookmark().OfferId, ExtraId);
+		TestEqual(TEXT("Inspecting additional research does not buy a level"), Service->GetRuntimeState().ResearchLevels.Num(), 0);
+		UIResearch->RemoveRow(ExtraId);
+		Scroll->ScrollToStart();
+		Screen->ShowServiceTab(EPDServiceTab::Upgrade);
+		TestEqual(TEXT("Removing the row also removes its card"), Cards->GetChildrenCount(), ResearchIds.Num());
+	}
 	FPDServiceRuntimeState* Runtime = FindFProperty<FStructProperty>(UPDServiceComponent::StaticClass(), TEXT("RuntimeState"))->ContainerPtrToValuePtr<FPDServiceRuntimeState>(Service);
 	Runtime->UnlockedServices.AddUnique(TEXT("Research"));
 	Screen->ShowServiceTab(EPDServiceTab::Upgrade);
@@ -768,11 +812,21 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 			TArray<FSlateRect> Circles;
 			for (UWidget* Widget : All)
 				if (Widget->GetName().StartsWith(TEXT("ResearchOrbit_"))) Circles.Add(Bounds(*Widget));
-			TestEqual(TEXT("Every exact-size composition keeps all eight circles"), Circles.Num(), 8);
+			TestEqual(TEXT("Every exact-size composition builds all research selectors"), Circles.Num(), ResearchIds.Num());
+			if (ResearchIds.Num() == 8)
+			{
+				const auto* Scroll = Cast<UScrollBox>(FindNPCWidget(Authored, TEXT("ResearchTrackScroll")));
+				if (TestNotNull(TEXT("Station board scroll viewport is mounted"), Scroll))
+				{
+					TestTrue(TEXT("The original eight cards fit without scrolling"), Scroll->GetScrollOffsetOfEnd() <= .01f);
+					for (const FSlateRect& Rect : Circles)
+						TestTrue(TEXT("The full bottom border of each card fits in the scroll viewport"), Rect.Bottom <= Bounds(*Scroll).Bottom + .01f);
+				}
+			}
 			for (int32 I = 0; I < Circles.Num(); ++I)
 			{
 				const FSlateRect& Rect = Circles[I];
-				TestTrue(TEXT("Research circle and label stay within the frame"), Rect.Left >= 0 && Rect.Top >= 0 && Rect.Right <= Size.X + 1 && Rect.Bottom <= Size.Y + 1);
+				if (I < 8) TestTrue(TEXT("Initial board of research selectors stays within the frame"), Rect.Left >= 0 && Rect.Top >= 0 && Rect.Right <= Size.X + 1 && Rect.Bottom <= Size.Y + 1);
 				TestTrue(TEXT("Research selectors retain a readable size"), Rect.GetSize().X >= 96.f);
 				for (int32 J = I + 1; J < Circles.Num(); ++J)
 					TestFalse(TEXT("Research selectors never overlap"), FSlateRect::DoRectanglesIntersect(Rect, Circles[J]));
@@ -830,7 +884,7 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		const auto ReadyAnchors = ResearchAnchors();
 		TestTrue(TEXT("Core name is independent of the quantity"), BalanceName && BalanceCount && !InitialName.IsEmpty() &&
 			BalanceName->GetText().EqualTo(InitialName) && !BalanceCount->GetText().EqualTo(InitialCount));
-		TestEqual(TEXT("Core label, board and all eight selectors measured"), LockedAnchors.Num(), 10);
+		TestEqual(TEXT("Core label, board and all selectors measured"), LockedAnchors.Num(), ResearchIds.Num() + 2);
 		for (const auto& Anchor : LockedAnchors)
 		{
 			const FSlateRect* Ready = ReadyAnchors.Find(Anchor.Key);
@@ -992,7 +1046,6 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		TestTrue(TEXT("Shotgun quest is ready to submit"), Title->GetText().EqualTo(QuestTitle(TEXT("Quest_Shotgun"))) && QuestAction->GetIsEnabled());
 		TestEqual(TEXT("Submitting a quest is labeled as completion"), ButtonText->GetPropertyValue_InContainer(QuestAction).ToString(), FString(TEXT("의뢰 완료")));
 		const auto ReadyStyle = FPDUIChromeBindings::ResolveButton(*QuestAction, EPDUIChromeButton::StationPrimary);
-		const auto DefaultStyle = FPDUIChromeBindings::ResolveButton(*QuestAction, EPDUIChromeButton::StationPurchase);
 		TestTrue(TEXT("A quest ready to report uses the station primary action style"), ReadyStyle && QuestAction->GetStyleCDO() == ReadyStyle.GetDefaultObject());
 		const auto* Portrait = Cast<UPDButtonBase>(PDNPCDesigner::FindWidget(Authored, TEXT("StationBlacksmithShortcut")));
 		const auto* PortraitBadge = Portrait ? Portrait->GetWidgetFromName(TEXT("FX_QuestNotification")) : nullptr;
@@ -1005,13 +1058,11 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		const auto* HistoryAfterSubmit = Cast<UPDButtonBase>(FindNPCWidget(Authored,TEXT("QuestFilterCompleted")));
 		TestTrue(TEXT("Reporting keeps the Current tab selected"), CurrentAfterSubmit && CurrentAfterSubmit->GetSelected()
 			&& HistoryAfterSubmit && !HistoryAfterSubmit->GetSelected());
-		TestTrue(TEXT("After completion a sole available successor gets a visible button"),
-			QuestAction->IsVisible() && QuestAction->GetIsEnabled() &&
-			ButtonText->GetPropertyValue_InContainer(QuestAction).EqualTo(NSLOCTEXT("PADO.NPC", "ViewNextQuest", "다음 의뢰 보기")));
-		TestTrue(TEXT("The next quest action restores the authored style"), DefaultStyle && QuestAction->GetStyleCDO() == DefaultStyle.GetDefaultObject());
-		CaptureAuthored(TEXT("StationFeedback-Quest-Next.png"));
-		QuestAction->OnClicked().Broadcast();
-		TestTrue(TEXT("Next quest opens without implicitly accepting"),
+		TestTrue(TEXT("After completion the report remains open with its action collapsed"),
+			Title->GetText().EqualTo(QuestTitle(TEXT("Quest_Shotgun"))) && !QuestAction->IsVisible());
+		CaptureAuthored(TEXT("StationFeedback-Quest-Completed.png"));
+		TestTrue(TEXT("A newly unlocked quest can be selected from Current"), SelectQuest(TEXT("Quest_Rifle"), Authored));
+		TestTrue(TEXT("Selecting a listed quest opens it without implicitly accepting"),
 			Title->GetText().EqualTo(QuestTitle(TEXT("Quest_Rifle"))) && !Runtime->AcceptedQuests.Contains(RifleId) &&
 			ButtonText->GetPropertyValue_InContainer(QuestAction).EqualTo(UPDServiceViewModel::Text(TEXT("Quest.Accept"))));
 		const auto AcceptStyle = FPDUIChromeBindings::ResolveButton(*QuestAction, EPDUIChromeButton::QuestAccept);
@@ -1046,8 +1097,9 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		TestTrue(TEXT("Reopening the tab retains the locked quest notice"), ShowsNextLockedQuest() && !QuestAction->IsVisible());
 		CaptureAuthored(TEXT("StationFeedback-Quest-Reopened.png"));
 		Runtime->CompletedQuests.AddUnique(TEXT("Quest_Boss_CityHall"));
+		Runtime->CompletedQuests.AddUnique(TEXT("Quest_CarcassEliteZombie"));
 		Authored->ShowQuestTab();
-		TestTrue(TEXT("The rifle and Hunter reports make the sniper quest actionable"),
+		TestTrue(TEXT("The rifle and first Carcass reports make the sniper quest actionable"),
 			Title->GetText().EqualTo(QuestTitle(TEXT("Quest_Sniper"))) && QuestAction->IsVisible() && QuestAction->GetIsEnabled());
 		Runtime->CompletedQuests={TEXT("Quest_FirstAmmo"),TEXT("Quest_BackpackT2")};
 		Runtime->AcceptedQuests={TEXT("Quest_Shotgun"),TEXT("Quest_Rifle"),TEXT("Quest_Sniper")};
@@ -1082,6 +1134,7 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 		TestEqual(TEXT("Completed view contains this NPC's saved history"),QuestList->GetChildrenCount(),CompletedForNPC);
 		TestEqual(TEXT("Completed history has no available section rows"), AvailableList->GetChildrenCount(), 0);
 		TestTrue(TEXT("Completed detail reads existing saved quest"),Title->GetText().EqualTo(QuestTitle(TEXT("Quest_FirstAmmo"))));
+		TestFalse(TEXT("Completed history has no next-quest action"), QuestAction->IsVisible());
 		CaptureAuthored(TEXT("Quest-Filter-Completed.png"));
 		NativeClick(CurrentFilter);
 		NativeClick(CurrentFilter);
@@ -1129,7 +1182,8 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 			TestTrue(TEXT("The last offer can be accepted immediately"), Runtime->AcceptedQuests.Contains(RifleId));
 			TestTrue(TEXT("After accepting the last offer its objectives stay open"),
 				CurrentFilter->GetSelected() && Title->GetText().EqualTo(QuestTitle(TEXT("Quest_Rifle")))
-				&& ButtonText->GetPropertyValue_InContainer(QuestAction).EqualTo(UPDServiceViewModel::Text(TEXT("Quest.Submit"))));
+				&& ButtonText->GetPropertyValue_InContainer(QuestAction).EqualTo(UPDServiceViewModel::Text(
+					Service->EvaluateQuest(RifleId).bGoalsMet ? TEXT("Quest.Submit") : TEXT("Quest.Accepted"))));
 			TestEqual(TEXT("The available group is empty after both offers are accepted"), AvailableList->GetChildrenCount(), 0);
 			*Runtime = Previous;
 			Authored->ShowQuestTab();
@@ -1180,10 +1234,12 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 			TestTrue(TEXT("Elio can receive a completed field survey"),
 				Title->GetText().EqualTo(QuestTitle(TEXT("Quest_ParkSurvey"))) && QuestAction->GetIsEnabled());
 			QuestAction->OnClicked().Broadcast();
-			TestTrue(TEXT("Park reporting opens a follow-up button"), Runtime->CompletedQuests.Contains(SurveyId) && QuestAction->GetIsEnabled());
-			QuestAction->OnClicked().Broadcast();
+			TestTrue(TEXT("Park reporting leaves the completed detail open without an action"),
+				Runtime->CompletedQuests.Contains(SurveyId) && !QuestAction->IsVisible());
+			TestTrue(TEXT("Hunter becomes available in Current after reporting the field survey"),
+				SelectQuest(TEXT("Quest_Boss_CityHall"), Authored));
 			const auto* OfferDialogue = Cast<UCommonTextBlock>(FindNPCWidget(Authored, TEXT("QuestDialogue")));
-			TestTrue(TEXT("Hunter is the suggested follow-up in the same conversation and is still unaccepted"),
+			TestTrue(TEXT("Hunter's newly available detail stays unaccepted until explicitly accepted"),
 				Title->GetText().EqualTo(QuestTitle(TEXT("Quest_Boss_CityHall"))) && !Runtime->AcceptedQuests.Contains(HunterId));
 			TestTrue(TEXT("Elio's offer line is available before accepting Hunter"),
 				OfferDialogue && OfferDialogue->GetText().EqualTo(UPDServiceViewModel::Text(TEXT("Quest.Quest_Boss_CityHall.Accept"))));

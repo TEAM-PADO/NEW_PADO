@@ -245,6 +245,8 @@ private:
 	TSubclassOf<UUserWidget> LootPromptLayoutClass;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|HUD Designer|Interaction", meta = (ClampMin = "0", Units = "cm"))
 	float LootPreviewDistance = 500.f;
+	UPROPERTY(EditDefaultsOnly, Category = "PADO|HUD Designer|Interaction", meta = (ClampMin = "0", Units = "cm"))
+	float CaveChargePreviewDistance = 800.f;
 	UPROPERTY(EditDefaultsOnly, Category = "PADO|HUD Designer|Parts", meta = (ClampMin = "0", Units = "cm"))
 	float AllyMarkerPreviewDistance = 500.f;
 

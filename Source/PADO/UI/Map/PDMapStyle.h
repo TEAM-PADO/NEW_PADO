@@ -58,6 +58,8 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Markers") FPDMapMarkerStyle Teammate;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Markers") FPDMapMarkerStyle Ping;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Markers") FPDMapMarkerStyle Extraction;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Markers") FPDMapMarkerStyle CaveCharge;
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Markers") FPDMapMarkerStyle InstalledCaveCharge;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Markers") FPDMapMarkerStyle Player;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Markers") FPDMapMarkerStyle PlayerCenter;
 #if WITH_EDITOR

@@ -8,6 +8,9 @@
 
 class UCommonTextBlock;
 class UHorizontalBox;
+class ULocalPlayer;
+class UPDInputKeyWidget;
+class USizeBox;
 
 /**
  * NPC 대화와 레이드 전리품 안내의 이름, 키, 행동을 각 레이아웃에 연결한다.
@@ -28,7 +31,8 @@ public:
 	void SetMarker(const FText& Marker);
 	FText GetMarker() const;
 	/** 행동 안내(키 + 행동)를 보이거나 숨긴다. */
-	void SetPrompt(const FText& Action, bool bShow);
+	void SetPrompt(const FText& Action, bool bShow, bool bShowKey = true);
+	void RefreshInteractionKey(const ULocalPlayer* LocalPlayer);
 	bool IsPromptVisible() const;
 	void FitLootDetailsToViewport(const FVector2D& MarkerPosition, const FVector2D& ViewportSize, float Margin);
 
@@ -39,10 +43,17 @@ public:
 
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
-	virtual void NativePreConstruct() override;
 
 private:
 	friend class FPDLootInteractionPromptTest;
+	void UpdateKeyPresentation();
+	void RefreshLootMarkerWidth();
+	TWeakObjectPtr<USizeBox> SizedLootMarker;
+	float AuthoredLootMarkerWidth = 0.f;
+	FKey InteractionKey;
+	bool bWantsKey = false;
+	UPROPERTY(Transient)
+	TObjectPtr<UPDInputKeyWidget> PromptKey;
 	UPROPERTY(Transient)
 	TObjectPtr<UCommonTextBlock> MarkerText;
 

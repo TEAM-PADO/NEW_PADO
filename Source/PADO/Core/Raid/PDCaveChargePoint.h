@@ -7,6 +7,7 @@
 
 class UBoxComponent;
 class UStaticMeshComponent;
+class APlayerState;
 
 /** One shared installation position for the current Carcass raid. */
 UCLASS()
@@ -20,6 +21,12 @@ public:
 	virtual bool CanInteract_Implementation(const FPDInteractionContextStruct& Context) const override;
 	virtual bool Interact_Implementation(const FPDInteractionContextStruct& Context) override;
 	FText GetEntranceName() const { return EntranceName; }
+	FName GetTargetId() const { return TargetId; }
+	bool IsInstalled() const { return bInstalled; }
+	bool ShouldShowOnMap(const APlayerState* Player) const;
+	static bool HasPendingQuest(const APlayerState* Player);
+	static bool HasChargeItem(const APlayerState* Player);
+	static const FName QuestId;
 
 private:
 	UFUNCTION()

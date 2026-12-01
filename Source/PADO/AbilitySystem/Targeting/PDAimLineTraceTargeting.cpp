@@ -52,6 +52,8 @@ UPDAimLineTraceTargeting::UPDAimLineTraceTargeting()
 {
 	ShotTraceChannel = UEngineTypes::ConvertToTraceType(PDCollisionChannel::Weapon);
 	TargetObjectTypes.Add(UEngineTypes::ConvertToObjectType(ECC_Pawn));
+	// 부서지는 오브젝트(APDBreakableActor)다.
+	TargetObjectTypes.Add(UEngineTypes::ConvertToObjectType(ECC_Destructible));
 }
 
 bool UPDAimLineTraceTargeting::Validate(FString& OutError) const

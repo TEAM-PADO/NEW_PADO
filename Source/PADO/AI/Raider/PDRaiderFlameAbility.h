@@ -160,7 +160,6 @@ private:
 	enum class EPhase : uint8 { Waiting, ClosingRun, Windup, Firing, Recovery, Reposition, Pursuit };
 
 	void UpdateAttack();
-	void HandleCoverHold(bool bHold);
 	void SetPhase(EPhase NextPhase, double Until = 0.0);
 	/** Taunt in place for Taunt Duration; the corner chase window starts when it ends. */
 	void StartTaunt(double Now);
@@ -239,7 +238,6 @@ private:
 	TWeakObjectPtr<UPDRaiderFlameState> FlameState;
 	TWeakObjectPtr<APDRangedEnemyController> MovingController;
 	FAIRequestID ApproachRequest;
-	FDelegateHandle CoverHoldHandle;
 	FTimerHandle UpdateTimer;
 	FPDRaiderFlameStats Tuning;
 	EPhase Phase = EPhase::Waiting;

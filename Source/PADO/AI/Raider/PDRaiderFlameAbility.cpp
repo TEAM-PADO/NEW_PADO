@@ -3,6 +3,7 @@
 #include "AI/Navigation/NavigationTypes.h"
 #include "AbilitySystemGlobals.h"
 #include "Components/AudioComponent.h"
+#include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "PADO/Character/PDHealthComponent.h"
 #include "PADO/AbilitySystem/Effect/PDGE_Damage.h"
@@ -40,6 +41,32 @@ namespace
 	const FName MuzzleTag(TEXT("RaiderFlameMuzzle"));
 	constexpr float UpdateInterval = 0.1f;
 	constexpr EAIFocusPriority::Type FlameFocusPriority = EAIFocusPriority::LastFocusPriority + 1;
+
+	// §57: the ranged base dropped its cover posture helpers in the AI rework. Same rules as the old
+	// APDRangedEnemy::GetCoverHalfHeight / CanOccupyCoverPosture (git 97c714ee), kept here for the boss's own cover.
+	float GetBossHalfHeight(const APDRangedEnemy& Enemy, const bool bCrouch)
+	{
+		const UCapsuleComponent* Capsule = Enemy.GetCapsuleComponent();
+		const UCapsuleComponent* Defaults = Enemy.GetClass()->GetDefaultObject<APDRangedEnemy>()->GetCapsuleComponent();
+		const float Height = bCrouch ? Enemy.GetCharacterMovement()->GetCrouchedHalfHeight() : Defaults->GetUnscaledCapsuleHalfHeight();
+		return FMath::Max(Capsule->GetUnscaledCapsuleRadius(), Height) * Capsule->GetShapeScale();
+	}
+
+	bool CanBossOccupy(const APDRangedEnemy& Enemy, const FVector& FloorLocation, const bool bCrouch)
+	{
+		const UCapsuleComponent* Capsule = Enemy.GetCapsuleComponent();
+		const float HalfHeight = GetBossHalfHeight(Enemy, bCrouch);
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(PDRaiderBossCoverPosture), false, &Enemy);
+		TArray<AActor*> Attached;
+		Enemy.GetAttachedActors(Attached, true, true);
+		Params.AddIgnoredActors(Attached);
+		// Small inset avoids treating floor contact as penetration.
+		const FCollisionShape Shape = FCollisionShape::MakeCapsule(
+			FMath::Max(1.0f, Capsule->GetScaledCapsuleRadius() - 1.0f), FMath::Max(1.0f, HalfHeight - 1.0f));
+		return !Enemy.GetWorld()->OverlapBlockingTestByChannel(FloorLocation + FVector(0, 0, HalfHeight),
+			FQuat::Identity, Capsule->GetCollisionObjectType(), Shape, Params,
+			FCollisionResponseParams(Capsule->GetCollisionResponseToChannels()));
+	}
 
 	const FPDRaiderFlameStats& GetFlameStats(const AActor* Boss)
 	{
@@ -440,7 +467,6 @@ void UPDRaiderFlameAbility::ActivateAbility(const FGameplayAbilitySpecHandle Han
 	OwnerEnemy = Enemy;
 	FlameState = State;
 	Tuning = GetFlameStats(Enemy);
-	CoverHoldHandle = Enemy->OnCoverHoldChanged.AddUObject(this, &ThisClass::HandleCoverHold);
 	PursuitTarget.Reset();
 	CommittedTarget.Reset();
 	bHoldingTargetFocus = false;
@@ -476,12 +502,10 @@ void UPDRaiderFlameAbility::EndAbility(const FGameplayAbilitySpecHandle Handle, 
 	if (APDRangedEnemy* Enemy = OwnerEnemy.Get())
 	{
 		Enemy->GetWorldTimerManager().ClearTimer(UpdateTimer);
-		Enemy->OnCoverHoldChanged.Remove(CoverHoldHandle);
 	}
 	SetPhase(EPhase::Waiting);
 	StopApproach();
 	StandFromTacticCover();
-	CoverHoldHandle.Reset();
 	FlameState.Reset();
 	OwnerEnemy.Reset();
 	Super::EndAbility(Handle, ActorInfo, ActivationInfo, bReplicateEndAbility, bWasCancelled);
@@ -577,14 +601,10 @@ void UPDRaiderFlameAbility::SetAttackMoveSpeed(const float Speed)
 void UPDRaiderFlameAbility::StandFromTacticCover()
 {
 	APDRangedEnemy* Enemy = OwnerEnemy.Get();
-	if (bTacticCoverHold)
-	{
-		bTacticCoverHold = false;
-		if (Enemy) Enemy->SetCoverHold(false);
-	}
+	bTacticCoverHold = false;
 	if (!bCrouchedForCover) return;
 	bCrouchedForCover = false;
-	if (Enemy) Enemy->RequestCoverPosture(EPDAICoverPosture::Standing);
+	if (Enemy) Enemy->SetCrouchStance(false);
 }
 
 bool UPDRaiderFlameAbility::HasPeekPattern(TArray<double>& InPeekTimes, const double Now, const float Window, const int32 Count)
@@ -668,7 +688,7 @@ bool UPDRaiderFlameAbility::FindAmbushSpot(const APDRangedEnemy& Enemy, const AA
 	const FVector Corner = LastSeenLocation;
 	const FVector Boss = Enemy.GetActorLocation();
 	const float Reach = Tuning.Range * T.AmbushRangeFraction;
-	const float StandHeight = Enemy.GetCoverHalfHeight(EPDAICoverPosture::Standing) * 2.0f;
+	const float StandHeight = GetBossHalfHeight(Enemy, false) * 2.0f;
 	TArray<TPair<float, FVector>, TInlineAllocator<24>> Candidates;
 	for (const float Ring : {Tuning.Range * 0.35f, Tuning.Range * 0.6f})
 	{
@@ -1047,15 +1067,6 @@ bool UPDRaiderFlameAbility::UpdateCircleCounter(APDRangedEnemy& Enemy, APDRanged
 	return true;
 }
 
-void UPDRaiderFlameAbility::HandleCoverHold(bool bHold)
-{
-	if (bHold && Phase != EPhase::Firing && Phase != EPhase::Recovery)
-	{
-		SetPhase(EPhase::Waiting);
-		StopApproach();
-	}
-}
-
 void UPDRaiderFlameAbility::UpdateAttack()
 {
 	APDRangedEnemy* Enemy = OwnerEnemy.Get();
@@ -1075,6 +1086,16 @@ void UPDRaiderFlameAbility::UpdateAttack()
 	ShowDebug(*Enemy, FString::Printf(TEXT("%s | %s | %s | hit %.0f"), PhaseName(static_cast<int32>(Phase)), TacticName(Tactic), *LastScores,
 		GetRecentDamage(Now, Tuning.Tactics.HitReactWindow)));
 	bool bHasTarget = IsValid(Target) && Controller->GetCurrentTarget() == Target && IsFlameVictim(Cast<APawn>(Target));
+	// Hiding in its own cover (§51) the boss keeps its target. The old ranged base held the controller's target while the boss
+	// held cover; the new controller only keeps a target it currently sees (§57).
+	if (!bHasTarget && bTacticCoverHold)
+	{
+		if (AActor* Held = PursuitTarget.Get(); IsValid(Held) && IsFlameVictim(Cast<APawn>(Held)))
+		{
+			Target = Held;
+			bHasTarget = true;
+		}
+	}
 	// The shared target choice takes whoever is nearest every refresh, so two players at nearly the same distance flip it back
 	// and forth. Stay on the one being attacked while it is in view and not clearly farther.
 	AActor* Committed = CommittedTarget.Get();
@@ -1314,13 +1335,6 @@ void UPDRaiderFlameAbility::UpdateAttack()
 		EndAbility(CurrentSpecHandle, CurrentActorInfo, CurrentActivationInfo, true, true);
 		return;
 	}
-	// The boss's own cover wait (§51) also holds cover; that one is run by the tactic code below.
-	if ((Enemy->IsCoverHoldActive() && !bTacticCoverHold) || Controller->IsMovingToFirePosition())
-	{
-		SetPhase(EPhase::Waiting);
-		StopApproach();
-		return;
-	}
 	const double Distance = FVector::Dist(Enemy->GetActorLocation(), Target->GetActorLocation());
 	const float StartRange = Tuning.GetAttackStartRange();
 	if (Phase == EPhase::Recovery) SetPhase(EPhase::Reposition, Now + Tuning.RepositionTime);
@@ -1524,7 +1538,7 @@ bool UPDRaiderFlameAbility::FindFlankSpot(const APDRangedEnemy& Enemy, const AAc
 	const APawn* TargetPawn = Cast<APawn>(&Target);
 	const AController* AimController = TargetPawn ? TargetPawn->GetController() : nullptr;
 	const FVector Aim = (AimController ? AimController->GetControlRotation() : Target.GetActorRotation()).Vector().GetSafeNormal2D();
-	const float StandHeight = Enemy.GetCoverHalfHeight(EPDAICoverPosture::Standing) * 2.0f;
+	const float StandHeight = GetBossHalfHeight(Enemy, false) * 2.0f;
 	TArray<TPair<float, FVector>, TInlineAllocator<8>> Candidates;
 	for (const float Side : {1.0f, -1.0f})
 	{
@@ -1563,8 +1577,8 @@ bool UPDRaiderFlameAbility::FindCoverSpot(const APDRangedEnemy& Enemy, const AAc
 	const FVector Boss = Enemy.GetActorLocation();
 	const float ToTarget = FVector::Dist2D(Boss, Target.GetActorLocation());
 	const float Radius = T.CoverSearchRadius;
-	const float StandHeight = Enemy.GetCoverHalfHeight(EPDAICoverPosture::Standing) * 2.0f;
-	const float CrouchHeight = Enemy.GetCoverHalfHeight(EPDAICoverPosture::Crouching) * 2.0f;
+	const float StandHeight = GetBossHalfHeight(Enemy, false) * 2.0f;
+	const float CrouchHeight = GetBossHalfHeight(Enemy, true) * 2.0f;
 	const UCharacterMovementComponent* Movement = Enemy.GetCharacterMovement();
 	const bool bCanCrouch = T.bAllowCrouchCover && Movement && Movement->CanEverCrouch() && CrouchHeight < StandHeight - 1.0f;
 	// (walk distance, spot, crouch)
@@ -1584,7 +1598,7 @@ bool UPDRaiderFlameAbility::FindCoverSpot(const APDRangedEnemy& Enemy, const AAc
 			if (!IsBodyHiddenFrom(*World, Target, Spot, StandHeight, T.CoverHideHeightRatio, &Enemy))
 			{
 				if (!bCanCrouch || !IsBodyHiddenFrom(*World, Target, Spot, CrouchHeight, T.CoverHideHeightRatio, &Enemy)
-					|| !Enemy.CanOccupyCoverPosture(Spot, EPDAICoverPosture::Crouching)) continue;
+					|| !CanBossOccupy(Enemy, Spot, true)) continue;
 				bCrouch = true;
 			}
 			Candidates.Emplace(FVector::Dist2D(Spot, Boss), Spot, bCrouch);
@@ -1618,7 +1632,7 @@ bool UPDRaiderFlameAbility::UpdateTactic(APDRangedEnemy& Enemy, APDRangedEnemyCo
 		if (Dist <= GoalRadius()) return true;
 		if (Tactic != EPDRaiderBossTactic::Cover || Dist > FMath::Max(Arrive, 150.0f)) return false;
 		// Near the spot and already hidden where it stands (in the posture the spot needs): that is arriving too.
-		const float Height = Enemy.GetCoverHalfHeight(bCoverCrouch ? EPDAICoverPosture::Crouching : EPDAICoverPosture::Standing) * 2.0f;
+		const float Height = GetBossHalfHeight(Enemy, bCoverCrouch) * 2.0f;
 		return IsBodyHiddenFrom(*Enemy.GetWorld(), Target, Enemy.GetNavAgentLocation(), Height, T.CoverHideHeightRatio, &Enemy);
 	};
 	bool bAtGoal = IsAtGoal();
@@ -1718,16 +1732,15 @@ bool UPDRaiderFlameAbility::UpdateTactic(APDRangedEnemy& Enemy, APDRangedEnemyCo
 		}
 		if (!bTacticCoverHold)
 		{
-			// Hidden on purpose: the controller must keep the target (it would stop the attack and stand the boss up).
+			// Hidden on purpose: UpdateAttack keeps the target while this is set (§57).
 			bTacticCoverHold = true;
-			Enemy.SetCoverHold(true);
 		}
-		// Asked again while waiting: the ranged enemy's StateTree tasks (hit cover etc.) may ask for standing in between.
+		// Asked again while waiting, in case something stood the boss up in between.
 		UE_LOG(LogPDRaiderFlame, VeryVerbose, TEXT("%s cover wait: crouch spot %d wants %d crouched %d"), *GetNameSafe(&Enemy),
 			bCoverCrouch, Enemy.GetCharacterMovement()->bWantsToCrouch, Enemy.bIsCrouched);
 		if (bCoverCrouch && (!bCrouchedForCover || !Enemy.GetCharacterMovement()->bWantsToCrouch))
 		{
-			Enemy.RequestCoverPosture(EPDAICoverPosture::Crouching);
+			Enemy.SetCrouchStance(true);
 			bCrouchedForCover = true;
 		}
 		return true;

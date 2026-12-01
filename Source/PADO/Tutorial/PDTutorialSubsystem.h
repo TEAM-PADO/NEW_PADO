@@ -1,0 +1,44 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Subsystems/GameInstanceSubsystem.h"
+#include "PDTutorialSubsystem.generated.h"
+
+/**
+ * 튜토리얼을 게임 전체에서 한 번만 보여 준다.
+ * 완료 여부는 프로필 슬롯이 아니라 PC의 GameUserSettings.ini(UPDGameUserSettings)에 둔다.
+ * 그래서 프로필을 새로 만들거나 지워도 튜토리얼이 다시 열리지 않는다.
+ *
+ * UPDUISettings::bEnableFirstRunTutorial이 켜져 있으면, 프로세스에서 메인 메뉴가 처음 열릴 때 완료 기록이 없을 때 튜토리얼 맵으로 보낸다.
+ * 같은 실행 안에서는 다시 판정하지 않는다. 튜토리얼 도중 메뉴로 나가도 바로 되돌려 보내지 않고 다음 실행에 다시 연다.
+ */
+UCLASS()
+class PADO_API UPDTutorialSubsystem : public UGameInstanceSubsystem
+{
+	GENERATED_BODY()
+
+public:
+	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
+	virtual void Deinitialize() override;
+
+	/** 완료를 기록·저장하고 메인 메뉴로 돌아간다. 마지막 시네마틱 종료와 메뉴의 "튜토리얼 건너뛰기"가 호출한다. */
+	UFUNCTION(BlueprintCallable, Category = "PADO|Tutorial", meta = (WorldContext = "WorldContextObject"))
+	static void CompleteTutorialAndReturnToMenu(const UObject* WorldContextObject);
+
+	/** 이 PC에서 튜토리얼을 마쳤는지다. */
+	UFUNCTION(BlueprintPure, Category = "PADO|Tutorial")
+	static bool IsTutorialCompleted();
+
+private:
+	void HandlePostLoadMap(UWorld* LoadedWorld);
+
+	/** 첫 실행 튜토리얼로 보내야 하는 메인 메뉴 월드인지 판정한다. */
+	bool ShouldRedirectToTutorial(const UWorld* World) const;
+
+	static bool OpenConfiguredMap(const UObject* WorldContextObject, FName MapName);
+
+	FDelegateHandle PostLoadMapHandle;
+
+	/** 이번 실행에서 메인 메뉴 첫 진입 판정을 이미 했는지다. */
+	bool bFirstMenuChecked = false;
+};

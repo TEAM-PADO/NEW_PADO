@@ -9,7 +9,7 @@
 #include "AI/Boss/Hunter/PDHunterTrap.h"
 #include "AI/Boss/PDBossArena.h"
 #include "Misc/ScopeExit.h"
-#include "AI/Components/PDAITargetSensingComponent.h"
+#include "AI/Components/PDAIThreatMemoryComponent.h"
 #include "AI/Components/PDAISearchSweepComponent.h"
 #include "Tests/AI/PDSearchSweepTestDriver.h"
 #include "AbilitySystem/Attribute/PDHealthAttributeSet.h"
@@ -282,7 +282,7 @@ bool FPDHunterBehaviorTest::RunTest(const FString& Parameters)
 }
 
 /**
- * 실제 수집 경로(RefreshBehavior → UPDAITargetSensingComponent::CollectVisibleTargets)로 시야 경계를 검증한다.
+ * 실제 수집 경로(RefreshBehavior → UPDAIThreatMemoryComponent::SenseUpdate)로 시야 경계를 검증한다.
  * 전환은 FPDHunterTestDriver가 판단마다 적용한다.
  * 한계: 지각 시스템의 Sight 쿼리는 시험 월드에서 돌지 않으므로, 감지 컴포넌트가 직접 수행하는
  * 시야 반경·시야각·Visibility 선 검사 경로만 사용한다. NavMesh 이동은 하지 않는다.
@@ -346,7 +346,7 @@ bool FPDHunterSightBoundaryTest::RunTest(const FString& Parameters)
 	Refresh(0.1f);
 	TestEqual(TEXT("벽에 가려지면 수색"), AI->GetBehavior(), EPDHunterBehavior::Search);
 	TestTrue(TEXT("마지막 목격 위치는 가려지기 전 위치"),
-		AI->TargetSensing->GetLastSeenLocation().Equals(FVector(8000, 0, 0), 1.0f));
+		AI->ThreatMemory->GetLastSeenLocation(PlayerA).Equals(FVector(8000, 0, 0), 1.0f));
 
 	// 공원 참조가 없으면 보이는 플레이어가 있어도 시야로 교전을 시작하지 않고 경고를 남긴다. 피격 교전은 유지한다.
 	APDHunter* Unassigned = nullptr;

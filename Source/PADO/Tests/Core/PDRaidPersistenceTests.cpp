@@ -7,14 +7,18 @@
 #include "Core/Raid/PDRaidGameMode.h"
 #include "Core/Raid/PDRaidGameState.h"
 #include "Core/Raid/Struct/PDRaidResultPresentation.h"
+#include "Character/PDHealthComponent.h"
+#include "Character/PDPlayerController.h"
 #include "Character/PDPlayerState.h"
 #include "Engine/GameInstance.h"
 #include "Engine/StaticMesh.h"
 #include "Inventory/PDInventoryComponent.h"
+#include "Inventory/Loot/PDCorpseLootComponent.h"
 #include "Item/Catalog/PDItemCatalog.h"
 #include "Item/Definition/PDItemDefinition.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/ScopeExit.h"
 #include "NativeGameplayTags.h"
 #include "Tests/PDCharacterTestUtils.h"
 #include "Tests/PDTestWorldUtils.h"
@@ -434,6 +438,116 @@ bool FPDRaidResultPresentationTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("연결 종료 사유"), Disconnected.EndReason, EPDRaidResultEndReason::ConnectionClosed);
 	TestFalse(TEXT("탈출 성공과 실패 사유가 섞이면 거절"), Context.Server->BuildRaidResultPresentation(TEXT("ResultOwner"), RaidId,
 		TEXT("Region_Test"), true, true, EPDRaidResultEndReason::Death, 10.0, 50.0, BeforeResolution, BeforeResolution, Disconnected, Error));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDRaidCorpseResultTest, "PADO.Core.Raid.CorpseResult",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDRaidCorpseResultTest::RunTest(const FString& Parameters)
+{
+	auto* Instance = NewObject<UGameInstance>(GEngine);
+	Instance->AddToRoot();
+	Instance->InitializeStandalone();
+	UWorld* World = Instance->GetWorld();
+	ON_SCOPE_EXIT
+	{
+		World->EndPlay(EEndPlayReason::Quit);
+		Instance->Shutdown();
+		GEngine->DestroyWorldContext(World);
+		World->DestroyWorld(false);
+		Instance->RemoveFromRoot();
+	};
+	World->InitializeActorsForPlay(FURL());
+	auto* Mode = World->SpawnActor<APDRaidGameMode>();
+	auto* State = World->SpawnActor<APDRaidGameState>();
+	auto* Victim = PDCharacterTestUtils::SpawnPlayerCharacter(World);
+	auto* Looter = PDCharacterTestUtils::SpawnPlayerState(World);
+	auto* Controller = World->SpawnActor<APDPlayerController>();
+	if (!Mode || !State || !Victim || !Looter || !Controller) { AddError(TEXT("Raid actors unavailable")); return false; }
+	Mode->GameState = State;
+	World->SetGameState(State);
+	auto* AuthorityMode = FindFProperty<FObjectProperty>(UWorld::StaticClass(), TEXT("AuthorityGameMode"));
+	auto* MatchPhase = FindFProperty<FNameProperty>(AGameMode::StaticClass(), TEXT("MatchState"));
+	if (!TestNotNull(TEXT("Authority mode property"), AuthorityMode) || !TestNotNull(TEXT("Match state property"), MatchPhase)) { return false; }
+	AuthorityMode->SetObjectPropertyValue_InContainer(World, Mode);
+	MatchPhase->SetPropertyValue_InContainer(Mode, MatchState::InProgress);
+	Mode->RaidId = FGuid::NewGuid();
+	auto* Owner = Victim->GetPlayerState<APDPlayerState>();
+	Controller->PlayerState = Owner;
+	Owner->SetOwner(Controller);
+	Controller->Possess(Victim);
+	State->PlayerArray = {Owner, Looter};
+	Mode->InitializeRaidParticipants();
+	Controller->InitializeSessionProfile();
+
+	auto* Inventory = Owner->GetInventoryComponent();
+	auto* Corpse = Victim->GetCorpseLootComponent();
+	auto* Catalog = NewObject<UPDItemCatalog>();
+	auto* Definition = NewObject<UPDItemDefinition>(Catalog);
+	Definition->ItemId = PDRaidPersistenceTests::TAG_RaidMaterial;
+	Definition->MaxStackSize = 20;
+	Definition->Presentation.StaticMesh = NewObject<UStaticMesh>(Definition);
+	FString Error;
+	if (!TestTrue(TEXT("Test catalog"), Catalog->Initialize({Definition}, Error))) { return false; }
+	Inventory->SetCatalogOverride(Catalog);
+	Corpse->SetCatalogOverride(Catalog);
+	Looter->GetInventoryComponent()->SetCatalogOverride(Catalog);
+	const auto Stack = [Definition](int32 Slot, int32 Quantity)
+	{
+		FPDItemContainerEntry Entry;
+		Entry.SlotIndex = Slot;
+		Entry.Item = FPDItemInstance::MakeNew(Definition->ItemId, Quantity);
+		return Entry;
+	};
+	FPDPersonalItemSnapshot Start;
+	Start.Inventory = {Stack(0, 12), Stack(1, 13)};
+	Start.SafePocket = {Stack(0, 2)};
+	Start.Stash = {Stack(0, 6)};
+	FPDProfileData Profile;
+	Profile.ProfileId = FGuid::NewGuid();
+	Profile.ProfileRevision = 1;
+	Profile.Items = Start;
+	Profile.bHasItemSnapshot = true;
+	const FString Id = Controller->GetSessionProfileParticipantId();
+	auto* Profiles = Instance->GetSubsystem<UPDSessionProfileSubsystem>();
+	FPDProfileCheckpoint Checkpoint;
+	if (!TestTrue(TEXT("Register starting inventory"), Profiles->RegisterProfile(Id, Profile, Inventory, Error))
+		|| !TestTrue(TEXT("Record raid start"), Profiles->CreateRaidStartCheckpoint(Id, Inventory, Mode->RaidId, Checkpoint, Error))) { return false; }
+
+	if (!TestTrue(TEXT("Server handles player death"), Victim->GetHealthComponent()->Kill(nullptr, nullptr))) { return false; }
+	TestEqual(TEXT("All bag stacks moved into the corpse"), Corpse->GetContainer().CountByItemId(Definition->ItemId), 25);
+	Corpse->ServerBeginViewing(Looter);
+	Corpse->ServerRevealItemKindFor(Looter, Definition->ItemId);
+	const TArray<FPDItemContainerEntry> Loot = Corpse->GetContainer().GetEntries();
+	for (const FPDItemContainerEntry& Entry : Loot)
+	{
+		FPDInventoryCommand Take;
+		Take.Type = EPDInventoryCommandType::TakeFromContainer;
+		Take.SourceSlot = Entry.SlotIndex;
+		Take.ExpectedSourceId = Entry.Item.InstanceId;
+		Take.ExpectedSourceQuantity = Entry.Item.Quantity;
+		TestEqual(TEXT("Teammate loots the stack"), Looter->GetInventoryComponent()->ServerExecuteContainerCommand(Take, *Corpse).Status,
+			EPDInventoryCommandStatus::Applied);
+	}
+	TestEqual(TEXT("Corpse is empty before results"), Corpse->GetContainer().GetUsedSlotCount(), 0);
+	Mode->RememberInventoryBeforeCorpseLoot(*Inventory);
+	const FPDPersonalItemSnapshot Current = Inventory->MakeSnapshot();
+	const auto Failed = UPDProfileSubsystem::MakeFailedRaidSnapshot(Current);
+	for (const auto End : {EPDRaidResultEndReason::Death, EPDRaidResultEndReason::ConnectionClosed})
+	{
+		FPDRaidResultPresentation Result;
+		if (!TestTrue(TEXT("Owner result after looting"), Mode->BuildRaidResultPresentation(Owner, false, End, Current, Failed, Result))) { return false; }
+		TestEqual(TEXT("One lost slot per original stack"), Result.LostItems.Num(), Start.Inventory.Num());
+		for (const FPDItemContainerEntry& Entry : Start.Inventory)
+		{
+			TestTrue(TEXT("Original instance and stack size survive looting"), Result.LostItems.ContainsByPredicate(
+				[&Entry](const FPDRaidResultItem& Item) { return Item.InstanceId == Entry.Item.InstanceId && Item.Quantity == Entry.Item.Quantity; }));
+		}
+		TestTrue(TEXT("Only the safe pocket returns"), Result.ReturnedItems.Num() == 1 && Result.ReturnedItems[0].InstanceId == Start.SafePocket[0].Item.InstanceId);
+		TestEqual(TEXT("Stash and safe pocket survive"), Result.FinalItemCount, 8);
+	}
+	TestEqual(TEXT("Result leaves the looter inventory intact"), Looter->GetInventoryComponent()->GetContainer().CountByItemId(Definition->ItemId), 25);
 	return true;
 }
 

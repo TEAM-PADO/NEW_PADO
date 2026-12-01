@@ -10,12 +10,15 @@
 #include "PADO/AbilitySystem/Effect/PDGE_Damage.h"
 #include "PADO/AbilitySystem/Tag/PDAbilityGameplayTags.h"
 #include "PADO/AbilitySystem/Targeting/PDTargetingCollision.h"
+#include "PADO/AI/RangedEnemy/PDRangedEnemy.h"
+#include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "PADO/Character/PDHealthComponent.h"
 #include "PADO/Core/PDCollisionChannels.h"
 #include "PADO/Tests/PDCharacterTestUtils.h"
 #include "PADO/Tests/PDTestWorldUtils.h"
 #include "PhysicsEngine/PhysicsAsset.h"
+#include "PhysicsEngine/BodyInstance.h"
 
 namespace PDArmorDamageTests
 {
@@ -233,6 +236,52 @@ bool FPDVisibleBodyTakesBulletsTest::RunTest(const FString& Parameters)
 	Plain->DispatchBeginPlay();
 	TestEqual(TEXT("보이는 몸이 원본과 같으면 원본이 계속 총알을 받는다."),
 		Plain->GetMesh()->GetCollisionResponseToChannel(PDCollisionChannel::Weapon), ECR_Block);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDCarcassRaiderHitZoneTest,
+	"PADO.Combat.HitZone.CarcassRaiders",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDCarcassRaiderHitZoneTest::RunTest(const FString& Parameters)
+{
+	PDArmorDamageTests::FWorldScope Scope;
+	if (!TestNotNull(TEXT("사격 판정 월드"), Scope.World)) return false;
+	const TCHAR* RaiderClasses[] = {
+		TEXT("/Game/PADO/AI/BluePrints/Raider/BP_PDRaider.BP_PDRaider_C"),
+		TEXT("/Game/PADO/AI/BluePrints/Raider/BP_PDRaiderBoss.BP_PDRaiderBoss_C")
+	};
+	for (int32 Index = 0; Index < UE_ARRAY_COUNT(RaiderClasses); ++Index)
+	{
+		UClass* Class = LoadClass<APDRangedEnemy>(nullptr, RaiderClasses[Index]);
+		if (!TestNotNull(RaiderClasses[Index], Class)) continue;
+		const FTransform Spawn(FVector(0, Index * 600, 100));
+		APDRangedEnemy* Raider = Scope.World->SpawnActorDeferred<APDRangedEnemy>(Class, Spawn,
+			nullptr, nullptr, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+		if (!TestNotNull(Class->GetName(), Raider)) continue;
+		Raider->AutoPossessAI = EAutoPossessAI::Disabled;
+		Raider->FinishSpawning(Spawn);
+		Raider->DispatchBeginPlay();
+
+		USkeletalMeshComponent* Body = Raider->GetHealthComponent()->GetRagdollMesh();
+		if (!TestNotNull(Class->GetName() + TEXT("의 피격 메시"), Body)) continue;
+		TestEqual(Class->GetName() + TEXT("의 이동 캡슐은 탄을 통과시킨다."),
+			Raider->GetCapsuleComponent()->GetCollisionResponseToChannel(PDCollisionChannel::Weapon), ECR_Ignore);
+		for (const FName Bone : {FName(TEXT("head")), FName(TEXT("spine_04"))})
+		{
+			const FString Label = FString::Printf(TEXT("%s %s"), *Class->GetName(), *Bone.ToString());
+			const FBodyInstance* Part = Body->GetBodyInstance(Bone);
+			if (!TestNotNull(Label + TEXT(" 물리 바디"), Part)) continue;
+			const FVector Center = Part->GetBodyBounds().GetCenter();
+			FHitResult Hit;
+			const FCollisionQueryParams Query(SCENE_QUERY_STAT(CarcassRaiderHitZone), true);
+			const bool bHit = Scope.World->LineTraceSingleByChannel(Hit,
+				Center + Raider->GetActorForwardVector() * 180.0f, Center, PDCollisionChannel::Weapon, Query);
+			if (!TestTrue(Label + TEXT("에 총기 트레이스가 닿는다."), bHit && Hit.GetComponent() == Body)) continue;
+			TestEqual(Label + TEXT("의 서버 피해 부위가 일치한다."),
+				APDCharacterBase::IsHeadHit(Raider, Hit), Bone == TEXT("head"));
+		}
+	}
 	return true;
 }
 

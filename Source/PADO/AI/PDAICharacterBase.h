@@ -9,6 +9,8 @@ class UPDHealthAttributeSet;
 class UPDMovementAttributeSet;
 class UPDCombatAttributeSet;
 class UPDInventoryComponent;
+class APlayerState;
+struct FPDDamageEvent;
 
 /** PlayerState가 없는 AI 캐릭터의 ASC와 Attribute를 소유한다. */
 UCLASS(Abstract)
@@ -26,12 +28,42 @@ public:
 	UFUNCTION(BlueprintPure, Category = "PADO|Inventory")
 	UPDInventoryComponent* GetInventoryComponent() const { return Inventory; }
 
+	/** 0 keeps normal pawn startup. Placed raid enemies with a threshold wait for the confirmed starting party. */
+	UPROPERTY(EditInstanceOnly, Category="Raid|Placement", meta=(ClampMin="0", ClampMax="4"))
+	int32 MinimumStartingPlayers = 0;
+
+	/** DT_QuestTargets row for one specific placed enemy (bPlacedActorOnly). None counts only by class. */
+	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category="Quest")
+	FName QuestTargetId;
+
+	virtual void SpawnDefaultController() override;
+
+	/** 피해 주체(PlayerState, 플레이어 폰, 플레이어가 소유한 투사체)에서 플레이어를 찾는다. AI·환경이면 nullptr. */
+	static APlayerState* ResolveInstigatingPlayer(AActor* DamageInstigator, AActor* DamageCauser);
+
+	/** 서버 전용. 플레이어가 이 적에게 실제로 준 피해를 기록한다. 피해 이벤트가 호출하며 테스트도 직접 부른다. */
+	void RecordPlayerDamage(AActor* DamageInstigator, AActor* DamageCauser, float AppliedDamage);
+
+	/** 서버 전용. 마지막으로 피해를 준 플레이어다. 다른 적이나 환경이 막타를 쳤을 때 처치 집계를 받는다. */
+	APlayerState* GetLastPlayerAttacker() const { return LastPlayerAttacker.Get(); }
+
+	/** 서버 전용. 피해를 준 적이 있는 플레이어 전원이다. 처치 퀘스트 크레딧을 함께 받는다. */
+	void GetPlayerDamageContributors(TArray<APlayerState*>& OutPlayers) const;
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void PossessedBy(AController* NewController) override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
 	void InitializeOwnedAbilitySystem();
+	void ResolveRaidPlacement(const FGuid& RaidId, int32 StartingPlayers);
+	bool bRaidPlacementResolved = false;
+
+	void HandleCreditDamage(const FPDDamageEvent& Event);
+	FDelegateHandle CreditDamagedHandle;
+	TMap<TWeakObjectPtr<APlayerState>, float> PlayerDamage;
+	TWeakObjectPtr<APlayerState> LastPlayerAttacker;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "PADO|Ability", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UPDAbilitySystemComponent> OwnedAbilitySystem;

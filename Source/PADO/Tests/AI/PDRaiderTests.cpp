@@ -274,9 +274,7 @@ bool FPDRaiderShotAwarenessTest::RunTest(const FString& Parameters)
 		TEXT("/Game/PADO/AI/BluePrints/Raider/BP_PDRaiderController.BP_PDRaiderController_C"));
 	UPDRaiderStatsData* Data = LoadObject<UPDRaiderStatsData>(nullptr, TEXT("/Game/PADO/AI/BluePrints/Raider/DA_RaiderStats_Grunt.DA_RaiderStats_Grunt"));
 	if (!TestNotNull(TEXT("Raider controller"), ControllerClass) || !TestNotNull(TEXT("Grunt stats"), Data)) return false;
-	// The controller's StateTree expects the BP pawn; only its perception is used here.
-	AddExpectedError(TEXT("Could not find context actor"), EAutomationExpectedErrorFlags::Contains, 0);
-	AddExpectedError(TEXT("Missing external data requirements"), EAutomationExpectedErrorFlags::Contains, 0);
+	// 원거리 적 컨트롤러는 더 이상 StateTree를 쓰지 않는다(C++ 판단 컴포넌트). 여기서는 지각만 쓴다.
 	const FTransform Spawn(FRotator::ZeroRotator, FVector(0.0, 0.0, 100.0));
 	APDRangedEnemy* Raider = World.SpawnActorDeferred<APDRangedEnemy>(APDRangedEnemy::StaticClass(), Spawn,
 		nullptr, nullptr, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);

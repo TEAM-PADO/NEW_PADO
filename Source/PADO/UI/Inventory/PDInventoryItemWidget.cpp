@@ -55,16 +55,13 @@ void UPDInventoryItemWidget::ResetPresentation()
 	BoundLocation.Reset();
 	DisplayedQuickslot = MIN_int32;
 	bPreviewConfigured = false;
-	OnExternalDrag.Unbind();
-	OnExternalDoubleClick.Unbind();
-	OnExternalClick.Unbind();
 	SetToolTip(nullptr);
 }
 
 void UPDInventoryItemWidget::ApplyViewData(UPDInventoryScreenWidget* InScreen, const FPDInventoryItemViewData& Row, const float InCellSize)
 {
 	if (BoundLocation.IsSet() && BoundLocation.GetValue() != static_cast<uint8>(Row.Location)) ResetPresentation();
-	UpdateBinding(InScreen, Row.GetDisplayItem(), Row.SlotIndex, InCellSize, true);
+	UpdateBinding(InScreen, Row.SourceItem, Row.SlotIndex, InCellSize, true);
 	BoundLocation = static_cast<uint8>(Row.Location);
 	if (Row.Location == EPDInventoryLocation::LootContainer) SetContainerState(Row.bUnrevealed, Row.bRevealing, Row.bHighlight);
 	else if (Row.Location == EPDInventoryLocation::Stash) SetStashState();
@@ -340,17 +337,7 @@ EPDInventoryLocation UPDInventoryItemWidget::GetItemLocation() const
 FReply UPDInventoryItemWidget::NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent)
 {
 	UPDInventoryScreenWidget* OwnerScreen = Screen.Get();
-	if (!OwnerScreen)
-	{
-		// 화면 밖(NPC 창)의 타일은 바깥에서 준 선택·끌기만 한다.
-		if (!bUnrevealed && InMouseEvent.GetEffectingButton() == EKeys::LeftMouseButton &&
-			(OnExternalDrag.IsBound() || OnExternalClick.IsBound()))
-		{
-			OnExternalClick.ExecuteIfBound(Item, SlotIndex);
-			return OnExternalDrag.IsBound() ? FReply::Handled().DetectDrag(TakeWidget(), EKeys::LeftMouseButton) : FReply::Handled();
-		}
-		return FReply::Unhandled();
-	}
+	if (!OwnerScreen) return FReply::Unhandled();
 
 	// 정체를 모르는 아이템은 만질 수 없다.
 	if (bUnrevealed)
@@ -400,11 +387,6 @@ FReply UPDInventoryItemWidget::NativeOnMouseButtonDoubleClick(const FGeometry& I
 	{
 		return OwnerScreen->HandleItemLeftPress(*this, Item, SlotIndex, GetItemLocation(), InMouseEvent, true);
 	}
-	if (!OwnerScreen && OnExternalDoubleClick.IsBound() && !bUnrevealed && InMouseEvent.GetEffectingButton() == EKeys::LeftMouseButton)
-	{
-		OnExternalDoubleClick.Execute(Item, SlotIndex);
-		return FReply::Handled();
-	}
 	return Super::NativeOnMouseButtonDoubleClick(InGeometry, InMouseEvent);
 }
 
@@ -419,8 +401,7 @@ void UPDInventoryItemWidget::NativeOnDragDetected(
 		OutOperation = nullptr;
 		return;
 	}
-	OutOperation = OwnerScreen ? OwnerScreen->BeginDrag(Item, SlotIndex, false, bFromContainer)
-		: OnExternalDrag.IsBound() ? OnExternalDrag.Execute(Item, SlotIndex) : nullptr;
+	OutOperation = OwnerScreen ? OwnerScreen->BeginDrag(Item, SlotIndex, false, bFromContainer) : nullptr;
 	if (UPDInventoryDragDropOperation* Drag = Cast<UPDInventoryDragDropOperation>(OutOperation))
 	{
 		Drag->bFromSafePocket = bFromSafePocket;

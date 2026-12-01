@@ -2,23 +2,40 @@
 
 #include "CoreMinimal.h"
 #include "Abilities/GameplayAbility.h"
+#include "Curves/CurveFloat.h"
 #include "PDAIRangedAttackAbility.generated.h"
 
+class APDRangedEnemy;
+class APDRangedEnemyController;
 class APDWorldItemActor;
+class UPDFireActionDefinition;
 class UPDHeldItemComponent;
-class UPDWeaponMagazineComponent;
 class UPDAIWeaponControlComponent;
+class UPDWeaponMagazineComponent;
 
-/** 한 번의 준비 뒤 방아쇠를 당기는 사격 묶음의 종류다. */
-enum class EPDAIVolleyPhase : uint8
+/** 거리 구간별 연사 리듬. */
+USTRUCT(BlueprintType)
+struct FPDAIFireCadence
 {
-	None,
-	/** 교전 첫 경고사격. 표적 머리 위를 겨눈다. */
-	Warning,
-	/** 일반 연발. 발마다 조절 가능한 퍼짐을 준다. */
-	Burst,
+	GENERATED_BODY()
+	/** 이 거리 이하에 쓴다. 목록은 거리 오름차순이다. */
+	UPROPERTY(EditAnywhere, Category="Cadence", meta=(ClampMin="0", Units="cm")) float MaxDistance = 1000.0f;
+	/** 한 번에 쏘는 발 수(최소~최대). */
+	UPROPERTY(EditAnywhere, Category="Cadence") FIntPoint ShotsPerBurst = FIntPoint(3, 6);
+	/** 다음 묶음까지 쉬는 시간(최소~최대). */
+	UPROPERTY(EditAnywhere, Category="Cadence", meta=(Units="s")) FVector2D PauseSeconds = FVector2D(0.3, 0.8);
+	/** 단발 무기의 발 사이 추가 간격(최소~최대). 무기의 최소 발사 간격보다 짧아지지 않는다. */
+	UPROPERTY(EditAnywhere, Category="Cadence", meta=(Units="s")) FVector2D SemiAutoGapSeconds = FVector2D(0.12, 0.3);
 };
 
+/**
+ * 원거리 적의 사격 제어. 서버에서 켜진 채 계속 돌며, 컨트롤러의 사격 지시(FPDRangedFireOrder)를 따른다.
+ * - 반응: 표적을 확정한 순간부터 첫 발까지 거리·놀람에 따라 다른 시간이 걸린다. 겨누던 자리로 다시 나오면 짧다.
+ * - 조준: 오차가 처음에 크고 표적을 계속 보면 줄어든다. 표적이 움직이거나 내가 움직이거나 맞거나 쏘면(반동) 커진다.
+ * - 연사: 거리에 따라 길게 긁기·짧게 끊기·한두 발을 섞고, 오차가 충분히 줄었을 때만 방아쇠를 당긴다.
+ * - 재장전: 탄창이 비면 바로, 조용할 때 탄이 적으면 미리 한다.
+ * 정해진 준비 시간이나 매 교전 경고사격은 없다.
+ */
 UCLASS()
 class PADO_API UPDAIRangedAttackAbility : public UGameplayAbility
 {
@@ -31,109 +48,134 @@ public:
 	virtual void EndAbility(const FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* ActorInfo,
 		const FGameplayAbilityActivationInfo ActivationInfo, bool bReplicateEndAbility, bool bWasCancelled) override;
 
+	/** 지금 조준 오차(도). 디버그·시험용. */
+	float GetAimErrorDegrees() const { return AimError; }
+
 protected:
-	void BeginPreparation();
-	/** 준비가 끝나면 이번 교전의 경고 여부에 따라 경고사격 또는 일반 연발을 시작한다. */
-	void FireOnce();
-	void PressTrigger();
-	/** 방아쇠를 놓은 뒤 다음 경고 발 또는 휴식으로 넘어간다. */
-	void HandleTriggerShotsDone();
-	/** 발수에 도달하면 즉시 방아쇠를 놓고, 후속 상태 전환만 다음 틱에 한다. */
-	void ReleaseTriggerAfterShot();
-	/** 사격 묶음을 끝내고 휴식 뒤 다음 준비를 예약한다. */
-	void EndVolley();
-	/** 방아쇠를 놓고 조준 보정을 지운다. 타이머 예약은 하지 않는다. */
-	void AbortVolley();
-	float GetWeaponShotInterval() const;
-	float GetWeaponSpreadHalfAngle(const AActor& Shooter) const;
-	void CancelForLostTarget();
+#if WITH_DEV_AUTOMATION_TESTS
+	friend class FPDRangedFireControlTest;
+#endif
+	void Think();
+	void UpdateAim(APDRangedEnemy& Enemy, APDRangedEnemyController& Controller, float DeltaSeconds);
+	void UpdateTrigger(APDRangedEnemy& Enemy, APDRangedEnemyController& Controller);
+	/** 탄창·재장전을 챙긴다. 지금 쏠 수 없으면 true. */
+	bool HandleAmmo(APDRangedEnemyController& Controller);
+	/** 총을 들어 올렸고 몸이 쏠 곳을 향했는가. 총을 내리고 있으면 든다(그동안은 거짓). */
+	bool IsReadyToFire(APDRangedEnemy& Enemy, double Now);
+	void StartBurst(float Distance, bool bSuppress);
+	void Press();
+	void Release();
 	void HandleLocalShotFired(APDWorldItemActor* Item);
+	const UPDFireActionDefinition* GetFireDefinition() const;
+	float GetWeaponShotInterval() const;
+	const FPDAIFireCadence& GetCadence(float Distance) const;
+	float EvalCurve(const FRuntimeFloatCurve& Curve, float Distance, float Fallback) const;
 
-	/** 든 무기가 없으면 능력을 끝내지 않고 재확인을 예약한다. 사격을 멈췄으면 true. */
-	bool TryWaitForWeapon();
-	/** 기립 요청이 실제로 완료되기 전에는 대체 교전에서도 발사를 허용하지 않는다. */
-	bool TryWaitForStanding();
-	/** 현재 무기의 탄창이 비었으면 공용 재장전을 요청하거나 진행 중인 재장전을 기다린다. 사격을 멈췄으면 true. */
-	bool TryHandleEmptyMagazine();
-	void RequestReload(UPDWeaponMagazineComponent& Magazine);
-	/** 공격 타이머 하나로 BeginPreparation 재확인을 예약한다. 준비·재확인 타이머가 겹치지 않는다. */
-	void ScheduleRecheck(const TCHAR* Reason, float DelaySeconds);
-	void StopWatchingReload();
-	UPDWeaponMagazineComponent* GetHeldMagazine() const;
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Timing", meta=(ClampMin="0.02", Units="s"))
+	float ThinkIntervalSeconds = 0.05f;
 
-	void HandleReloadFinished(UPDWeaponMagazineComponent* Magazine);
+	/** 표적을 확정한 뒤 첫 발까지 걸리는 시간(초). 가로축은 거리(cm). */
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Reaction")
+	FRuntimeFloatCurve ReactionSecondsByDistance;
+	/** 반응 시간의 무작위 폭(비율). 0.25면 ±25%. */
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Reaction", meta=(ClampMin="0", ClampMax="1"))
+	float ReactionRandomness = 0.25f;
+	/** 평온하다가(아무 위협도 모르다가) 마주쳤을 때 더하는 시간. */
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Reaction", meta=(ClampMin="0", Units="s"))
+	float SurpriseReactionSeconds = 0.3f;
+	/** 겨누고 기다리던 자리 근처로 나왔을 때의 반응 시간(최소~최대). */
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Reaction", meta=(Units="s"))
+	FVector2D AmbushReactionSeconds = FVector2D(0.08, 0.18);
+	/** 겨누던 자리에서 이 거리 안이면 '그 자리로 나왔다'로 본다. */
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Reaction", meta=(ClampMin="0", Units="cm"))
+	float AmbushRadius = 300.0f;
+	/** 방금(몇 초 안에) 놓친 표적을 다시 볼 때의 반응 시간 배율. */
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Reaction", meta=(ClampMin="0.05", ClampMax="1"))
+	float ReacquireReactionScale = 0.5f;
 
-	UFUNCTION()
-	void HandleHeldItemChanged(APDWorldItemActor* NewHeldItem);
-
-	/** 엄폐 이동·대기가 시작되면 사격을 멈추고, 끝나면 준비부터 다시 한다. */
-	void HandleCoverHoldChanged(bool bHold);
-	void HandleCoverReloadRequested();
-	void RetryCoverReload();
-
-	UPROPERTY(EditDefaultsOnly, Category="AI Test|Timing", meta=(ClampMin="0.01"))
-	float PreparationSeconds = 1.5f;
-
-	/** 사격 묶음(경고사격·연발)이 끝난 뒤 다음 준비를 시작하기까지의 시간이다. */
-	UPROPERTY(EditDefaultsOnly, Category="AI Test|Timing", meta=(ClampMin="0.01"))
-	float VolleyRestSeconds = 0.5f;
-
-	/** 일반 연발을 유지할 시간 범위다. 발 간격은 무기 정의의 ShotInterval을 따른다. */
-	UPROPERTY(EditDefaultsOnly, Category="AI Test|Burst", meta=(ClampMin="0.01", Units="s"))
-	float BurstDurationMinSeconds = 1.5f;
-
-	UPROPERTY(EditDefaultsOnly, Category="AI Test|Burst", meta=(ClampMin="0.01", Units="s"))
-	float BurstDurationMaxSeconds = 3.0f;
-
+	/** 새 표적으로 총을 돌린 직후의 조준 오차(도). */
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Aim", meta=(ClampMin="0", Units="deg"))
+	float InitialAimErrorDegrees = 6.0f;
+	/** 총을 돌린 각도 1도마다 더하는 오차(도). 크게 휘두를수록 처음이 부정확하다. */
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Aim", meta=(ClampMin="0"))
+	float TurnErrorPerDegree = 0.06f;
+	/** 오차가 바닥값으로 줄어드는 시간 상수(초). 작을수록 빨리 정확해진다. */
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Aim", meta=(ClampMin="0.05", Units="s"))
+	float SettleSeconds = 0.6f;
+	/** 충분히 겨눈 뒤에도 남는 오차(도). 가로축은 거리(cm). */
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Aim")
+	FRuntimeFloatCurve AimErrorFloorByDistance;
+	/** 내가 400cm/s로 움직일 때 더하는 오차(도). 속도에 비례한다. */
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Aim", meta=(ClampMin="0", Units="deg"))
+	float SelfMoveErrorDegrees = 3.0f;
+	/** 표적이 내 시야에서 초당 1도 움직일 때 더하는 오차(도). */
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Aim", meta=(ClampMin="0"))
+	float TargetAngularSpeedErrorScale = 0.12f;
+	/** 한 발마다 더하는 오차(도). 길게 긁을수록 흩어진다. */
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Aim", meta=(ClampMin="0", Units="deg"))
+	float RecoilErrorPerShot = 0.35f;
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Aim", meta=(ClampMin="1", Units="deg"))
+	float MaxAimErrorDegrees = 15.0f;
+	/** 이 오차 이하일 때만 방아쇠를 당긴다. 가까울 때(3m)와 멀 때(40m) 값 사이를 거리로 보간한다. */
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Aim", meta=(ClampMin="0", Units="deg"))
+	float FireErrorThresholdNear = 7.0f;
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Aim", meta=(ClampMin="0", Units="deg"))
+	float FireErrorThresholdFar = 2.0f;
 	/**
-	 * 일반 연발에서 발마다 겨냥을 흔드는 원뿔 반각이다. 무기 자체의 퍼짐 위에 더해진다.
-	 * 같은 각도라도 멀수록 빗나가는 거리가 커지므로 PIE에서 거리별 명중률을 보며 조정한다.
+	 * 몸(총)이 쏠 곳에서 이 각도 넘게 돌아가 있으면 쏘지 않는다. 총알 방향은 눈에서 조준점으로 정해져 몸 방향과 따로 놀기 때문에,
+	 * 이 검사가 없으면 돌아서는 도중이나 다른 쪽을 보며 쏜다.
 	 */
-	UPROPERTY(EditDefaultsOnly, Category="AI Test|Burst", meta=(ClampMin="0.0", ClampMax="45.0", Units="deg"))
-	float BurstSpreadHalfAngle = 2.0f;
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Aim", meta=(ClampMin="0", ClampMax="90", Units="deg"))
+	float FireFacingToleranceDegrees = 15.0f;
+	/** 총을 든 자세로 바꾼 뒤 이 시간이 지나야 쏜다(총을 올리는 동작 시간). 쏘려는데 총을 내리고 있으면 스스로 든다. */
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Aim", meta=(ClampMin="0", Units="s"))
+	float RaiseWeaponSeconds = 0.35f;
 
-	/** 교전 첫 경고사격의 발 수다. 짧은 연발로 바꿀 때 늘린다. */
-	UPROPERTY(EditDefaultsOnly, Category="AI Test|Warning Shot", meta=(ClampMin="1"))
-	int32 WarningShotCount = 1;
+	/** 거리 구간별 연사 리듬(거리 오름차순). 마지막 구간은 그보다 먼 거리에도 쓴다. */
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Cadence")
+	TArray<FPDAIFireCadence> Cadences;
+	/** 보이지 않는 위협을 제압할 때의 리듬. */
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Cadence")
+	FPDAIFireCadence SuppressCadence;
 
-	/** 경고사격 발 사이 간격이다. 무기 발사 간격보다 짧으면 무기 간격을 쓴다. */
-	UPROPERTY(EditDefaultsOnly, Category="AI Test|Warning Shot", meta=(ClampMin="0.0"))
-	float WarningShotIntervalSeconds = 0.3f;
-
-	/** 무기 퍼짐 위에 더하는 각도 여유다. 경고 탄이 퍼짐으로 표적에 들어오지 않게 한다. */
-	UPROPERTY(EditDefaultsOnly, Category="AI Test|Warning Shot", meta=(ClampMin="0.0", ClampMax="30.0", Units="deg"))
-	float WarningShotMissMarginDegrees = 2.0f;
-
-	/** 표적 머리 위에 더 띄우는 높이다. 총구가 눈보다 낮아 생기는 탄도 차이를 덮는다. */
-	UPROPERTY(EditDefaultsOnly, Category="AI Test|Warning Shot", meta=(ClampMin="0.0", Units="cm"))
-	float WarningShotClearanceCm = 60.0f;
-
-	/** 재장전 요청이 거부되거나 중간에 끊겼을 때 다시 확인하기까지의 시간이다. */
-	UPROPERTY(EditDefaultsOnly, Category="AI Test|Timing", meta=(ClampMin="0.01"))
+	/** 조용할 때 이 비율보다 탄이 적으면 미리 재장전한다. */
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Reload", meta=(ClampMin="0", ClampMax="1"))
+	float TacticalReloadBelowRatio = 0.4f;
+	/** 위협을 보지도, 공격받지도 않은 채 이 시간이 지나야 '조용하다'로 본다. */
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Reload", meta=(ClampMin="0", Units="s"))
+	float TacticalReloadQuietSeconds = 2.5f;
+	/** 재장전 요청이 거부되면 다시 시도하기까지의 시간. */
+	UPROPERTY(EditDefaultsOnly, Category="AI Test|Reload", meta=(ClampMin="0.1", Units="s"))
 	float ReloadRetrySeconds = 1.0f;
 
-	/** 표적은 있지만 든 무기가 없을 때 다시 확인하기까지의 시간이다. 무기를 들면 기다리지 않고 바로 이어간다. */
-	UPROPERTY(EditDefaultsOnly, Category="AI Test|Timing", meta=(ClampMin="0.01"))
-	float WeaponRecheckSeconds = 1.0f;
-
-	/** 준비·방아쇠 안전 시간·휴식·재확인이 함께 쓰는 하나의 타이머다. 겹쳐 돌지 않는다. */
-	FTimerHandle AttackTimer;
-	FTimerHandle TriggerReleaseTimer;
-	EPDAIVolleyPhase VolleyPhase = EPDAIVolleyPhase::None;
-	bool bPressingTrigger = false;
-	bool bReleasePendingAfterPress = false;
-	bool bTriggerReleasedForVolley = false;
-	/** 경고사격에서 더 쏠 발 수다. 일반 연발은 시간으로 종료한다. */
-	int32 ShotsRemaining = 0;
+	FTimerHandle ThinkTimer;
+	double LastThinkTime = -1.0;
 	TWeakObjectPtr<UPDHeldItemComponent> ShotHeldItems;
-	FDelegateHandle ShotFiredHandle;
-	FDelegateHandle CoverHoldHandle;
-	FDelegateHandle CoverReloadHandle;
-	bool bCoverReloadRequested = false;
-
 	TWeakObjectPtr<UPDAIWeaponControlComponent> WeaponControlComponent;
-	FDelegateHandle ReloadFinishedHandle;
+	FDelegateHandle ShotFiredHandle;
 
-	/** 마지막으로 남긴 대기 원인(재장전 실패·무기 없음)이다. 같은 원인이 이어지면 다시 로그를 남기지 않는다. */
-	FString LastWaitReason;
+	// 조준 상태
+	TWeakObjectPtr<AActor> TrackedTarget;
+	FVector LastAimDirection = FVector::ForwardVector;
+	FVector LastTargetDirection = FVector::ForwardVector;
+	float AimError = 0.0f;
+	float WobblePhase = 0.0f;
+	float WobbleSpeed = 3.0f;
+	double ReactionReadyTime = 0.0;
+	bool bHadThreat = false;
+	double LastLostTime = -1.0;
+	FVector AmbushPoint = FVector::ZeroVector;
+	double LastAmbushTime = -1.0;
+	/** 총을 든 자세가 된 시각. 내리고 있으면 -1. */
+	double AimingSince = -1.0;
+
+	// 방아쇠 상태
+	bool bTriggerHeld = false;
+	bool bPressingTrigger = false;
+	bool bReleaseAfterPress = false;
+	int32 BurstShotsRemaining = 0;
+	double NextBurstTime = 0.0;
+	double NextSemiShotTime = 0.0;
+	bool bSemiAuto = false;
+	double NextReloadTryTime = 0.0;
 };
