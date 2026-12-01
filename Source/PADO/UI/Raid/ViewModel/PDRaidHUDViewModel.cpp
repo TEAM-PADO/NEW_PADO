@@ -13,6 +13,7 @@
 #include "EnhancedInputSubsystems.h"
 #include "InputAction.h"
 #include "Character/PDCharacterBase.h"
+#include "Character/PDFirstPersonAimComponent.h"
 #include "Character/PDHealthComponent.h"
 #include "Character/PDPlayerState.h"
 #include "Core/Raid/PDRaidGameState.h"
@@ -23,6 +24,7 @@
 #include "Inventory/PDInventoryComponent.h"
 #include "Item/Catalog/PDItemCatalog.h"
 #include "Item/Catalog/PDItemCatalogSubsystem.h"
+#include "TPSCharacterBase.h"
 #include "Item/Component/PDHeldItemComponent.h"
 #include "Item/Component/PDWeaponMagazineComponent.h"
 #include "Item/Definition/PDItemDefinition.h"
@@ -115,6 +117,17 @@ UPDRaidHUDViewModel::FReticle UPDRaidHUDViewModel::GetReticle() const
 	if (!Targeting)
 	{
 		return {};
+	}
+	// 조준경으로 1인칭 정조준 중이면 조준경의 조준선이 십자선을 대신한다.
+	if (const auto* TPS = Cast<ATPSCharacterBase>(Character))
+	{
+		if (const UPDFirstPersonAimComponent* FirstPerson = TPS->GetFirstPersonAimComponent();
+			FirstPerson && FirstPerson->IsFirstPersonViewActive())
+		{
+			FReticle Hidden;
+			Hidden.bHidden = true;
+			return Hidden;
+		}
 	}
 	const bool bCircular = GetDefault<UPDHUDSettings>()->CircularReticleWeapons.Contains(Definition->ItemId);
 	const bool bSniperCrosshair = !bCircular && Definition->ItemId == TAG_PD_Item_Id_Weapon_SniperRifle;

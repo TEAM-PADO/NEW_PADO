@@ -5,6 +5,7 @@
 #include "AbilitySystemGlobals.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
+#include "Animation/AnimSequenceBase.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/Character.h"
@@ -353,6 +354,7 @@ bool UPDWeaponMagazineComponent::TryStartReloadWithAmmo(FGameplayTag RequestedAm
 
 	const float ReloadDuration = ResolveReloadDuration(*MagazineTrait);
 	PendingReloadAmmoItemId = Target;
+	bReloadFromEmpty = CurrentMagazineAmmo <= 0;
 	bIsReloading = true;
 	ReloadEndServerTime = GetSynchronizedWorldTime() + ReloadDuration;
 	if (!PlayReloadMontage())
@@ -444,6 +446,7 @@ void UPDWeaponMagazineComponent::GetLifetimeReplicatedProps(
 		ReloadAnswerCounter,
 		COND_OwnerOnly);
 	DOREPLIFETIME(UPDWeaponMagazineComponent, bIsReloading);
+	DOREPLIFETIME(UPDWeaponMagazineComponent, bReloadFromEmpty);
 	DOREPLIFETIME(UPDWeaponMagazineComponent, ReloadEndServerTime);
 	DOREPLIFETIME(UPDWeaponMagazineComponent, ReloadCancelCounter);
 	DOREPLIFETIME_CONDITION(
@@ -480,7 +483,14 @@ void UPDWeaponMagazineComponent::OnRep_ReloadState()
 	}
 	else if (bIsReloading)
 	{
-		PlayReloadMontage();
+		// bIsReloading와 ReloadEndServerTime이 같은 갱신에 오면 OnRep이 두 번 온다. 이미 재생 중인 장전을 다시 시작하면
+		// 앞 재생이 '끊긴 종료'가 되어 OnReloadMontageEnded가 총 동작까지 처음 자세로 되돌린다(2인 확인 2026-12-01).
+		const UAnimInstance* AnimInstance = ResolveHolderAnimInstance();
+		UAnimMontage* Active = ActiveReloadMontage.Get();
+		if (!Active || !AnimInstance || !AnimInstance->Montage_IsPlaying(Active))
+		{
+			PlayReloadMontage();
+		}
 	}
 
 	// 서버가 재장전을 시작했거나, 시작한 뒤 바로 취소했다. 어느 쪽이든 요청에 대한
@@ -499,6 +509,14 @@ void UPDWeaponMagazineComponent::OnReloadMontageEnded(
 	}
 
 	ActiveReloadMontage.Reset();
+	if (bInterrupted)
+	{
+		StopReloadMontage();   // 총 동작도 되돌린다(몽타주는 이미 끊김)
+	}
+	else
+	{
+		ActiveReloadItemMesh.Reset();   // 끝까지 갔다: 총 동작은 남은 프레임까지 두고 다시 건드리지 않는다
+	}
 
 	const AActor* Owner = GetOwner();
 	if (!Owner || !Owner->HasAuthority() || !bIsReloading)
@@ -570,6 +588,25 @@ bool UPDWeaponMagazineComponent::PlayReloadMontage()
 
 	ActiveReloadMontage = Montage;
 
+	// 총 자체 장전 동작(§12 1-B): 손 몽타주와 같은 시각에 시작해 같은 시간 동안 재생한다. 보는 사람이 없는 서버는 건너뛴다.
+	// 빈 탄창에서 시작한 재장전은 노리쇠·슬라이드까지 당기는 동작을 따로 쓸 수 있다(정조준 §20 C).
+	UAnimSequenceBase* ItemAnimation = bReloadFromEmpty && MagazineTrait->ReloadItemAnimationEmpty
+		? MagazineTrait->ReloadItemAnimationEmpty.Get() : MagazineTrait->ReloadItemAnimation.Get();
+	if (const APDWorldItemActor* Item = Cast<APDWorldItemActor>(GetOwner()); Item && ItemAnimation
+		&& GetWorld() && GetWorld()->GetNetMode() != NM_DedicatedServer)
+	{
+		if (USkeletalMeshComponent* ItemMesh = Cast<USkeletalMeshComponent>(Item->GetItemMesh()))
+		{
+			const float ItemLength = ItemAnimation->GetPlayLength();
+			const float ReloadDuration = ResolveReloadDuration(*MagazineTrait);
+			const float ItemRate = MagazineTrait->bFitReloadItemAnimationToReload && ReloadDuration > UE_KINDA_SMALL_NUMBER
+				? ItemLength / ReloadDuration : PlayRate;
+			ItemMesh->PlayAnimation(ItemAnimation, false);
+			ItemMesh->SetPlayRate(FMath::Max(ItemRate, 0.01f));
+			ActiveReloadItemMesh = ItemMesh;
+		}
+	}
+
 	FOnMontageEnded EndDelegate;
 	EndDelegate.BindUObject(
 		this,
@@ -580,6 +617,14 @@ bool UPDWeaponMagazineComponent::PlayReloadMontage()
 
 void UPDWeaponMagazineComponent::StopReloadMontage()
 {
+	// 끊긴 장전: 총 동작도 첫 자세(장전 전)로 되돌려 멈춘다. 끝까지 간 장전은 마지막 자세가 원래 자세다.
+	if (USkeletalMeshComponent* ItemMesh = ActiveReloadItemMesh.Get())
+	{
+		ItemMesh->SetPosition(0.0f, false);
+		ItemMesh->Stop();
+	}
+	ActiveReloadItemMesh.Reset();
+
 	UAnimMontage* Montage = ActiveReloadMontage.Get();
 	ActiveReloadMontage.Reset();
 	if (!Montage)

@@ -1,0 +1,59 @@
+{
+ "name": "WFRifle03",
+ "parts": {
+  "hull": "SK_Hull04v2",
+  "grip": "SK_Grip06",
+  "handguard": "SK_Handguard06b",
+  "barrel": "SK_Barrel02",
+  "muzzle": "SK_Muzzle05b",
+  "foregrip": "SK_GripAtt03b",
+  "butt": "SK_Butt04",
+  "mag_mount": "SK_MagMntMed03",
+  "mag": "SK_MagMed01",
+  "scope": null
+ },
+ "paint": {
+  "textures": {
+   "Tile": "/Game/WeaponFactory/Textures/Camo/T_WeaponPainted_ForestB.T_WeaponPainted_ForestB"
+  },
+  "vectors": {
+   "Paint_Tint": [
+    0.501,
+    0.501,
+    0.501,
+    0.0
+   ],
+   "PlasticTint": [
+    0.104167,
+    0.053296,
+    0.043837,
+    0.0
+   ]
+  },
+  "scalars": {
+   "PaintClamp": 1.0
+  }
+ },
+ "scale": "auto",
+ "right_hand": [
+  0.0,
+  0.547,
+  -2.951
+ ],
+ "foregrip_hand": [
+  3.5,
+  -0.4,
+  -8.5
+ ],
+ "left_hand_fallback": [
+  5.55,
+  21.1,
+  -9.54
+ ],
+ "lh_rot": null,
+ "lh_rot_add": [
+  0,
+  90,
+  30
+ ]
+}
