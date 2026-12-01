@@ -81,6 +81,13 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Health")
 	TArray<float> MaxHealthByStartingPlayerCount = {1200.0f, 1800.0f, 2400.0f, 3000.0f};
 
+	/** Armor grades applied with the raid health. 0 keeps the previous unarmored bosses. */
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Armor", meta=(ClampMin="0", ClampMax="3"))
+	int32 HeadArmorGrade = 0;
+
+	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Armor", meta=(ClampMin="0", ClampMax="3"))
+	int32 BodyArmorGrade = 0;
+
 	/** 거점 복귀 완료 시 최대 체력으로 회복한다. 기존 보스 동작을 기본값으로 유지한다. */
 	UPROPERTY(EditDefaultsOnly, Category="PADO|Boss|Health")
 	bool bRestoreHealthOnReturn = true;

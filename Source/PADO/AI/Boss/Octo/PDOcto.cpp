@@ -29,6 +29,10 @@ APDOcto::APDOcto(const FObjectInitializer& ObjectInitializer)
 	Phase = CreateDefaultSubobject<UPDOctoPhaseComponent>(TEXT("Phase"));
 	// 카르카스 최종 보스: 처치하면 레이드를 클리어로 종료한다.
 	bEndsRaidOnDeath = true;
+	// Body armor makes AP worthwhile; the unarmored head rewards aimed shots.
+	MaxHealthByStartingPlayerCount = {1000.0f, 1700.0f, 2400.0f, 3000.0f};
+	BodyArmorGrade = 2;
+	HeadArmorGrade = 0;
 }
 
 float APDOcto::GetSurfaceDistance2D(const AActor& Other) const
