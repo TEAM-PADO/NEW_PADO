@@ -89,8 +89,8 @@ FPDTradeSnapshot UPDServiceTradeBinding::MakeSnapshot()
 	const APlayerController* Controller = Cast<APlayerController>(Service->GetOwner());
 	const UPDInventoryCommandComponent* Commands = Controller ? Controller->FindComponentByClass<UPDInventoryCommandComponent>() : nullptr;
 	const bool bLocked = !Commands || Commands->IsStationServiceLocked();
-	TArray<FName> Names = Table->GetRowNames();
-	Names.Sort(FNameLexicalLess());
+	// Row order is the Items.csv catalog order (caliber, then basic/advanced/AP; gear by tier).
+	const TArray<FName> Names = Table->GetRowNames();
 	for (const FName Name : Names)
 	{
 		const FPDServiceItemData* Row = Table->FindRow<FPDServiceItemData>(Name, TEXT("Service UI"), false);
