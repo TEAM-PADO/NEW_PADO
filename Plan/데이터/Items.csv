@@ -5,16 +5,16 @@ Weapon_Rifle,Item.Id.Weapon.AssaultRifle,라이플,Weapon,1,3.5,True,800,320,-1,
 Weapon_Sniper,Item.Id.Weapon.SniperRifle,스나이퍼,Weapon,1,5,True,1800,720,-1,장거리 화기 의뢰,Material_ScrapMetal:10;Material_EquipmentParts:8;Material_PrecisionParts:4,1,Blacksmith,"스나이퍼 의뢰 보상, 제작, 구매",
 Ammo_Pistol_Basic,Item.Id.Ammo.Pistol.Basic,권총 일반탄,Ammo,60,0.01,True,2,0,0,첫 탄약 의뢰,Material_Gunpowder:1;Material_ScrapMetal:1,24,Blacksmith,"출격 보급 60발, 제작, 구매",획득 경로와 관계없이 판매 가치 0. 스택 합치기·탄창 이동으로 바뀌지 않음
 Ammo_Pistol_Advanced,Item.Id.Ammo.Pistol.Advanced,권총 고급탄,Ammo,60,0.01,True,4,1,-1,첫 탄약 의뢰,Material_Gunpowder:2;Material_AdvancedWarhead:1,24,Blacksmith,"첫 탄약 의뢰 보상 12발, 제작, 구매",
-Ammo_Pistol_ArmorPiercing,Item.Id.Ammo.Pistol.ArmorPiercing,권총 철갑탄,Ammo,60,0.01,True,8,3,-1,SharedItem:Item.Id.Ammo.Pistol.Advanced,,0,None,보급상인 구매,권총 고급탄과 함께 해금. 방어 등급 3까지 관통. 기본 피해 100%
+Ammo_Pistol_ArmorPiercing,Item.Id.Ammo.Pistol.ArmorPiercing,권총 철갑탄,Ammo,60,0.01,True,8,3,-1,카르카스 장갑 약탈자 의뢰,Material_Gunpowder:2;Material_AdvancedWarhead:1;Material_ArmorPiercingCore:1,24,Blacksmith,"제작, 구매",리비아의 장갑 약탈자 의뢰로 구매·제작 해금. 방어 등급 3까지 관통. 기본 피해 100%
 Ammo_Shotgun_Basic,Item.Id.Ammo.Shotgun.Basic,샷건 일반탄,Ammo,20,0.04,True,6,3,-1,샷건 의뢰,Material_Gunpowder:1;Material_ScrapMetal:1,8,Blacksmith,"샷건 의뢰 보상 8발, 제작, 구매",1발 = 발사 1회(산탄 8개)
 Ammo_Shotgun_Advanced,Item.Id.Ammo.Shotgun.Advanced,샷건 고급탄,Ammo,20,0.04,True,14,6,-1,샷건 의뢰,Material_Gunpowder:2;Material_AdvancedWarhead:1,8,Blacksmith,"제작, 구매",1발 = 발사 1회(산탄 8개)
-Ammo_Shotgun_ArmorPiercing,Item.Id.Ammo.Shotgun.ArmorPiercing,샷건 철갑탄,Ammo,20,0.04,True,24,10,-1,SharedItem:Item.Id.Ammo.Shotgun.Advanced,,0,None,보급상인 구매,샷건 고급탄과 함께 해금. 산탄별 관통 등급 3. 기본 피해 100%
+Ammo_Shotgun_ArmorPiercing,Item.Id.Ammo.Shotgun.ArmorPiercing,샷건 철갑탄,Ammo,20,0.04,True,24,10,-1,카르카스 장갑 약탈자 의뢰,Material_Gunpowder:2;Material_AdvancedWarhead:1;Material_ArmorPiercingCore:1,8,Blacksmith,"제작, 구매",리비아의 장갑 약탈자 의뢰로 구매·제작 해금. 산탄별 관통 등급 3. 기본 피해 100%
 Ammo_Rifle_Basic,Item.Id.Ammo.Rifle.Basic,라이플 일반탄,Ammo,60,0.015,True,2,1,-1,라이플 의뢰,Material_Gunpowder:1;Material_ScrapMetal:1,24,Blacksmith,"라이플 의뢰 보상 24발, 제작, 구매",
 Ammo_Rifle_Advanced,Item.Id.Ammo.Rifle.Advanced,라이플 고급탄,Ammo,60,0.015,True,4,1,-1,라이플 의뢰,Material_Gunpowder:2;Material_AdvancedWarhead:1,24,Blacksmith,"제작, 구매, 보스 랜덤 묶음",
-Ammo_Rifle_ArmorPiercing,Item.Id.Ammo.Rifle.ArmorPiercing,라이플 철갑탄,Ammo,60,0.015,True,8,4,-1,SharedItem:Item.Id.Ammo.Rifle.Advanced,,0,None,"보급상인 구매, 카르카스 동쪽 전리품",라이플 고급탄과 함께 해금. 방어 등급 3까지 관통. 기본 피해 100%
+Ammo_Rifle_ArmorPiercing,Item.Id.Ammo.Rifle.ArmorPiercing,라이플 철갑탄,Ammo,60,0.015,True,8,4,-1,카르카스 장갑 약탈자 의뢰,Material_Gunpowder:2;Material_AdvancedWarhead:1;Material_ArmorPiercingCore:1,24,Blacksmith,"보급상인 구매, 카르카스 남쪽 전리품",리비아의 장갑 약탈자 의뢰로 해금. 방어 등급 3까지 관통. 기본 피해 100%
 Ammo_Sniper_Basic,Item.Id.Ammo.Sniper.Basic,스나이퍼 일반탄,Ammo,20,0.05,True,8,4,-1,장거리 화기 의뢰,Material_Gunpowder:1;Material_ScrapMetal:1,6,Blacksmith,"스나이퍼 의뢰 보상 6발, 제작, 구매",
 Ammo_Sniper_Advanced,Item.Id.Ammo.Sniper.Advanced,스나이퍼 고급탄,Ammo,20,0.05,True,40,16,-1,장거리 화기 의뢰,Material_Gunpowder:3;Material_PrecisionWarhead:1,6,Blacksmith,"제작, 구매, 보스 랜덤 묶음",
-Ammo_Sniper_ArmorPiercing,Item.Id.Ammo.Sniper.ArmorPiercing,스나이퍼 철갑탄,Ammo,20,0.05,True,72,28,-1,SharedItem:Item.Id.Ammo.Sniper.Advanced,,0,None,보급상인 구매,스나이퍼 고급탄과 함께 해금. 방어 등급 3까지 관통. 기본 피해 100%
+Ammo_Sniper_ArmorPiercing,Item.Id.Ammo.Sniper.ArmorPiercing,스나이퍼 철갑탄,Ammo,20,0.05,True,48,19,-1,카르카스 장갑 약탈자 의뢰,Material_Gunpowder:2;Material_PrecisionWarhead:1;Material_ArmorPiercingCore:1,6,Blacksmith,"제작, 구매",리비아의 장갑 약탈자 의뢰로 구매·제작 해금. 방어 등급 3까지 관통. 기본 피해 100%
 Armor_T1,Item.Id.Equipment.Vest.Basic,경량 조끼,Armor,1,2,True,360,140,-1,처음부터,Material_Fabric:3;Material_ArmorPlate:3;Material_ScrapMetal:2,1,Blacksmith,"제작, 구매",별도 해금 의뢰 없음. 조끼 칸 2
 Armor_T2,Item.Id.Equipment.Vest.Advanced,전술 조끼,Armor,1,3.5,True,1120,440,-1,전술 방어구 의뢰,Material_Fabric:4;Material_ArmorPlate:6;Material_ReinforcedFiber:4;Material_ScrapMetal:6,1,Blacksmith,"2단계 방어구 의뢰 보상, 제작, 구매",1단계 실물을 소비하지 않음. 조끼 칸 4
 Armor_T3,Item.Id.Equipment.Vest.Elite,중장갑 조끼,Armor,1,5,True,2400,900,-1,중장갑 장비 의뢰,Material_Fabric:4;Material_ArmorPlate:8;Material_ReinforcedFiber:6;Material_PrecisionParts:3;Material_ScrapMetal:6,1,Blacksmith,"3단계 방어구 의뢰 보상, 제작, 구매",2026-10-19 추가. 방어 등급 3. 조끼 칸 6
@@ -30,6 +30,7 @@ Material_Gunpowder,Item.Id.Material.Gunpowder,화약,Material,20,0.1,False,0,12,
 Material_ScrapMetal,Item.Id.Material.ScrapMetal,금속 조각,Material,20,0.3,False,0,12,-1,,,0,None,"공방·창고·정비 지점, 주민 전리품",NPC 구매 불가
 Material_AdvancedWarhead,Item.Id.Material.AdvancedWarhead,고급 탄두,Material,20,0.05,False,0,24,-1,,,0,None,"남쪽 탄약함·중간 위험 보관함, 주민 전리품",NPC 구매 불가
 Material_PrecisionWarhead,Item.Id.Material.PrecisionWarhead,정밀 탄두,Material,20,0.05,False,0,72,-1,,,0,None,"북쪽 위험 보관함·시청 접근부, 보스 랜덤 묶음",NPC 구매 불가
+Material_ArmorPiercingCore,Item.Id.Material.ArmorPiercingCore,철갑 탄심,Material,20,0.05,False,0,48,-1,,,0,None,"카르카스 탄약함, 카르카스 장갑 약탈자 전리품",NPC 구매 불가. 철갑탄 4종 제작 재료
 Material_EquipmentParts,Item.Id.Material.EquipmentParts,장비 부품,Material,20,0.5,False,0,36,-1,,,0,None,"공방·업무동·주차장, 주민 전리품",NPC 구매 불가
 Material_PrecisionParts,Item.Id.Material.PrecisionParts,정밀 부품,Material,20,0.5,False,0,108,-1,,,0,None,"시청 부속건물·북쪽 전문 보관함, 보스 랜덤 묶음",NPC 구매 불가
 Material_Fabric,Item.Id.Material.Fabric,직물,Material,20,0.1,False,0,12,-1,,,0,None,주택·상점·주거동,NPC 구매 불가

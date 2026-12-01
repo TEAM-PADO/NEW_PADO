@@ -155,6 +155,35 @@ bool FPDAIKillCountTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Party credit for the flame raider does not share the ordinary ranged target"),
 		SecondService->GetObjectiveCount(TEXT("PersonalKillQuest"), Goal.Id), 0);
 
+	// Livia's armored raider shares BP_PDRaider with ordinary raiders; only the placed actor tagged with the row ID counts.
+	{
+		const FName QuestId(TEXT("Quest_CarcassArmoredRaider"));
+		const auto* ArmoredQuest = LiveQuests->FindRow<FPDServiceQuestData>(QuestId, TEXT("Placed kill"));
+		if (!TestTrue(TEXT("Armored raider quest has one kill target"), ArmoredQuest && ArmoredQuest->Objectives.Num() == 1
+			&& ArmoredQuest->Objectives[0].Targets.Num() == 1)) return false;
+		const FPDQuestObjective& Objective = ArmoredQuest->Objectives[0];
+		const FName TargetId = Objective.Targets[0];
+		const auto* PlacedTarget = LiveTargets->FindRow<FPDQuestTargetData>(TargetId, TEXT("Placed kill"));
+		UClass* RaiderClass = PlacedTarget ? PlacedTarget->ActorClass.LoadSynchronous() : nullptr;
+		if (!TestTrue(TEXT("Armored raider target is a placed-only AI class"), PlacedTarget && PlacedTarget->bPlacedActorOnly
+			&& RaiderClass && RaiderClass->IsChildOf(APDAICharacterBase::StaticClass()))) return false;
+		FPDQuestTargetData LocalTarget = *PlacedTarget;
+		LocalTarget.RegionId = NAME_None;
+		Targets->AddRow(TargetId, LocalTarget);
+		Quests->AddRow(QuestId, *ArmoredQuest);
+		for (auto* Service : {FirstService, SecondService})
+			Service->RuntimeState.AcceptedQuests.AddUnique(QuestId);
+
+		auto* Ordinary = World->SpawnActor<APDAICharacterBase>(RaiderClass, Spawn);
+		auto* Armored = World->SpawnActor<APDAICharacterBase>(RaiderClass, Spawn);
+		if (!TestTrue(TEXT("Raiders spawn"), Ordinary && Armored)) return false;
+		Armored->QuestTargetId = TargetId;
+		TestTrue(TEXT("Player kills an ordinary raider"), Ordinary->GetHealthComponent()->Kill(First, nullptr));
+		TestEqual(TEXT("Ordinary raider of the same class does not count"), FirstService->GetObjectiveCount(QuestId, Objective.Id), 0);
+		TestTrue(TEXT("Player kills the placed armored raider"), Armored->GetHealthComponent()->Kill(First, nullptr));
+		TestEqual(TEXT("Placed armored raider completes the killer's objective"), FirstService->GetObjectiveCount(QuestId, Objective.Id), 1);
+		TestEqual(TEXT("Party member shares the placed target credit"), SecondService->GetObjectiveCount(QuestId, Objective.Id), 1);
+	}
 	// Enemies fight each other: a player's earlier damage still earns credit when another enemy lands the final hit.
 	{
 		FPDQuestObjective AssistGoal = Goal;

@@ -216,7 +216,7 @@ bool FPDNPCProgressPageTest::RunTest(const FString&)
 	const UDataTable* Quests = Service->GetServiceQuests();
 	const UDataTable* Research = Service->GetServiceResearch();
 	if (!TestNotNull(TEXT("Real quest definitions"), Quests) || !TestNotNull(TEXT("Real research definitions"), Research)) return false;
-	TestEqual(TEXT("All 24 Bastatia and Carcass quests imported"), Quests->GetRowNames().Num(), 24);
+	TestEqual(TEXT("All 25 Bastatia and Carcass quests imported"), Quests->GetRowNames().Num(), 25);
 	const TArray<FName> ResearchIds = Research->GetRowNames();
 	const FPDServiceQuestData* Shotgun = Quests->FindRow<FPDServiceQuestData>(TEXT("Quest_Shotgun"), TEXT("UI test"));
 	if (!TestNotNull(TEXT("Shotgun quest definition"), Shotgun)) return false;

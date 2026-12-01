@@ -32,6 +32,10 @@ public:
 	UPROPERTY(EditInstanceOnly, Category="Raid|Placement", meta=(ClampMin="0", ClampMax="4"))
 	int32 MinimumStartingPlayers = 0;
 
+	/** DT_QuestTargets row for one specific placed enemy (bPlacedActorOnly). None counts only by class. */
+	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category="Quest")
+	FName QuestTargetId;
+
 	virtual void SpawnDefaultController() override;
 
 	/** 피해 주체(PlayerState, 플레이어 폰, 플레이어가 소유한 투사체)에서 플레이어를 찾는다. AI·환경이면 nullptr. */

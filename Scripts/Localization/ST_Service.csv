@@ -117,6 +117,7 @@ Item.Item.Id.Material.Gunpowder,화약
 Item.Item.Id.Material.ScrapMetal,금속 조각
 Item.Item.Id.Material.AdvancedWarhead,고급 탄두
 Item.Item.Id.Material.PrecisionWarhead,정밀 탄두
+Item.Item.Id.Material.ArmorPiercingCore,철갑 탄심
 Item.Item.Id.Material.EquipmentParts,장비 부품
 Item.Item.Id.Material.PrecisionParts,정밀 부품
 Item.Item.Id.Material.Fabric,직물
@@ -247,11 +248,19 @@ Quest.Quest_CarcassEliteRaider.Accept,카르카스에 대해 처음 들었을 �
 Quest.Quest_CarcassEliteRaider.Complete,덕분에 동굴 입구 가까이까지 가 볼 수 있겠어요. 멀리서 봐서는 바위가 얼마나 깊이 들어앉았는지도 알 수 없었거든요.
 Quest.Quest_CarcassEliteRaider.Briefing,카르카스 북쪽 길목에서 화염방사기를 든 엘리트 약탈자를 찾아 처치하세요.
 Quest.Quest_CarcassCaveEntry.Title,동굴 진입
-Quest.Quest_CarcassCaveEntry.Accept,호수 북쪽에 막힌 동굴 입구가 두 곳 있어요. 지도에 표시해 뒀으니 보관함에서 TNT 두 개를 챙겨서 입구마다 하나씩 붙여 주세요. 이번엔 설치만 하고 돌아와 주세요.
+Quest.Quest_CarcassCaveEntry.Accept,막힌 입구 너머는 아직 아는 게 없어요. 이번엔 설치까지만 해 두고 돌아와 주세요. 길을 여는 건 돌아온 뒤에 하죠.
 Quest.Quest_CarcassCaveEntry.Complete,기다리는 동안 지도에서 그 두 곳만 몇 번이나 들여다봤어요. 직접 돌아와 얘기해 주니 이제야 마음이 놓이네요.
-Quest.Quest_CarcassCaveEntry.Briefing,개인 보관함의 TNT 두 개를 가방에 챙겨 카르카스로 출격하세요. 지도에 표시된 호수 북쪽의 동굴 입구 A와 B에 하나씩 설치하고 같은 레이드에서 탈출하세요. TNT가 더 필요하면 리비아 상점에서 구할 수 있습니다.
+Quest.Quest_CarcassCaveEntry.Briefing,창고에 지급된 TNT 두 개를 가방에 챙겨 카르카스로 출격하세요. 막힌 동굴 입구 두 곳에 하나씩 설치하고 같은 레이드에서 탈출하세요. TNT가 더 필요하면 리비아 상점에서 구할 수 있습니다.
 Quest.Quest_CarcassOcto.Title,동굴의 옥토
 Quest.Quest_CarcassOcto.Accept,입구 너머는 제가 안내해 드릴 수 없어요. 함께 들어갈 분들과 어디서 돌아설지부터 얘기해 주세요.
 Quest.Quest_CarcassOcto.Complete,바스타티아에서 첫 원정을 떠날 때 돌아오는 길부터 익혀 달라고 했죠. 이번에도 돌아와 줘서 고마워요.
 Quest.Quest_CarcassOcto.Briefing,카르카스 동굴의 옥토를 처치하세요. 출격할 때 한 명 이상이 이 의뢰를 진행 중이고 나머지 파티원도 모두 수락했거나 완료 보고를 마쳤다면 두 입구가 열립니다.
 Item.Item.Id.Quest.TNT,TNT
+Quest.Quest_CarcassArmoredRaider.Title,두꺼운 조끼
+Quest.Quest_CarcassArmoredRaider.Accept,카르카스 서쪽에 조끼를 두껍게 껴입은 놈이 하나 있대. 웬만한 탄은 다 막아 낸다더라. 그놈만 치워 주면 철갑탄 들여올 길을 뚫어 볼게.
+Quest.Quest_CarcassArmoredRaider.Complete,정말 눕혔구나. 약속대로 철갑탄 받아 놨어. 싸진 않으니까 단단한 놈 만날 때만 꺼내 써.
+Quest.Quest_CarcassArmoredRaider.Briefing,카르카스 서쪽 길목에 두꺼운 조끼를 껴입은 약탈자가 버티고 있습니다. 일반탄은 조끼에 막혀 제대로 들어가지 않는다고 합니다. 서쪽의 장갑 약탈자를 찾아 처치하면 리비아가 네 구경의 철갑탄을 들여오기로 했습니다.
+Item.Item.Id.Ammo.Pistol.ArmorPiercing,권총 철갑탄
+Item.Item.Id.Ammo.Shotgun.ArmorPiercing,샷건 철갑탄
+Item.Item.Id.Ammo.Rifle.ArmorPiercing,라이플 철갑탄
+Item.Item.Id.Ammo.Sniper.ArmorPiercing,스나이퍼 철갑탄

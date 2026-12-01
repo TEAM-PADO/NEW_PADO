@@ -1121,5 +1121,21 @@
     "Objectives": [
       {"Id": "OctoKill", "Type": "Kill", "Targets": ["Carcass_Octo"], "Count": 1, "Description": "카르카스 동굴의 옥토 처치하기"}
     ]
+  },
+  {
+    "Name": "Quest_CarcassArmoredRaider",
+    "NpcId": "NPC_Supplier",
+    "Title": "두꺼운 조끼",
+    "Briefing": "카르카스 서쪽 길목에 두꺼운 조끼를 껴입은 약탈자가 버티고 있습니다. 일반탄은 조끼에 막혀 제대로 들어가지 않는다고 합니다. 서쪽의 장갑 약탈자를 찾아 처치하면 리비아가 네 구경의 철갑탄을 들여오기로 했습니다.",
+    "AcceptLine": "카르카스 서쪽에 조끼를 두껍게 껴입은 놈이 하나 있대. 웬만한 탄은 다 막아 낸다더라. 그놈만 치워 주면 철갑탄 들여올 길을 뚫어 볼게.",
+    "CompleteLine": "정말 눕혔구나. 약속대로 철갑탄 받아 놨어. 싸진 않으니까 단단한 놈 만날 때만 꺼내 써.",
+    "RegionId": "Region_Next",
+    "DisplayOrder": 80,
+    "RewardMoney": 150,
+    "Prerequisites": [{"AllOf": [{"QuestId": "Quest_CarcassEliteZombie", "State": "Completed"}]}],
+    "UnlockItems": ["Item.Id.Ammo.Pistol.ArmorPiercing", "Item.Id.Ammo.Shotgun.ArmorPiercing", "Item.Id.Ammo.Rifle.ArmorPiercing", "Item.Id.Ammo.Sniper.ArmorPiercing"],
+    "Objectives": [
+      {"Id": "ArmoredRaiderKill", "Type": "Kill", "Targets": ["Carcass_ArmoredRaider"], "Count": 1, "Description": "카르카스 서쪽의 장갑 약탈자 처치하기"}
+    ]
   }
 ]

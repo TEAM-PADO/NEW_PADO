@@ -5,6 +5,7 @@
 #include "NPC/Service/PDServiceComponent.h"
 #include "NPC/Service/PDServicePurchaseRules.h"
 #include "NPC/Service/PDServiceCraftRules.h"
+#include "NPC/Service/Struct/PDServiceQuestData.h"
 #include "Item/Trait/PDItemAmmoTrait.h"
 #include "Item/Trait/PDItemMagazineTrait.h"
 #include "NPC/PDServiceNPC.h"
@@ -268,10 +269,13 @@ bool FPDServiceEconomyTest::RunTest(const FString&)
 	TestTrue(TEXT("Stash sale leaves stash open"), Commands->IsStashOpen());
 	TestNull(TEXT("Stash sale never opens a merchant"), Commands->GetOpenedService());
 
-	// Existing profiles have only the advanced-ammo entitlements granted by quest reports.
+	// AP offers open only through Livia's armored raider report, never through advanced-ammo entitlements.
 	UDataTable* LiveItems = LoadObject<UDataTable>(nullptr, TEXT("/Game/PADO/NPC/DT_ServiceItems.DT_ServiceItems"));
 	UDataTable* LiveNPCs = LoadObject<UDataTable>(nullptr, TEXT("/Game/PADO/NPC/DT_NPCs.DT_NPCs"));
-	if (!TestNotNull(TEXT("Live shop items"), LiveItems) || !TestNotNull(TEXT("Live NPC data"), LiveNPCs))
+	const UDataTable* LiveQuests = LoadObject<UDataTable>(nullptr, TEXT("/Game/PADO/NPC/DT_ServiceQuests.DT_ServiceQuests"));
+	const auto* APQuest = LiveQuests ? LiveQuests->FindRow<FPDServiceQuestData>(TEXT("Quest_CarcassArmoredRaider"), TEXT("AP unlock quest")) : nullptr;
+	TestTrue(TEXT("Livia owns the AP unlock quest"), APQuest && APQuest->NpcId == TEXT("NPC_Supplier"));
+	if (!TestNotNull(TEXT("Live shop items"), LiveItems) || !TestNotNull(TEXT("Live NPC data"), LiveNPCs) || !APQuest)
 	{
 		PDTestWorldUtils::DestroyTestWorld(World);
 		return false;
@@ -306,7 +310,7 @@ bool FPDServiceEconomyTest::RunTest(const FString&)
 	};
 	const FOffer Offers[] = {
 		{TEXT("Pistol"), 12, 96, 3}, {TEXT("Shotgun"), 6, 144, 10},
-		{TEXT("Rifle"), 24, 192, 4}, {TEXT("Sniper"), 4, 288, 28}
+		{TEXT("Rifle"), 24, 192, 4}, {TEXT("Sniper"), 4, 192, 19}
 	};
 	for (const FOffer& Offer : Offers)
 	{
@@ -320,7 +324,11 @@ bool FPDServiceEconomyTest::RunTest(const FString&)
 		TestEqual(TEXT("Unreported caliber purchase is rejected"), Send().Code, EPDServiceResultCode::Locked);
 		const FName AdvancedId(*FString::Printf(TEXT("Item.Id.Ammo.%s.Advanced"), Offer.Caliber));
 		Service->RuntimeState.UnlockedItems.AddTag(FGameplayTag::RequestGameplayTag(AdvancedId));
-		TestTrue(TEXT("Previously saved advanced entitlement opens the AP offer"), Service->IsServiceItemUnlocked(*Row));
+		TestFalse(TEXT("Advanced ammo entitlement alone keeps the AP offer locked"), Service->IsServiceItemUnlocked(*Row));
+		TestEqual(TEXT("Advanced-only purchase is still rejected"), Send().Code, EPDServiceResultCode::Locked);
+		TestTrue(TEXT("Armored raider report unlocks this caliber"), APQuest->UnlockItems.Contains(Row->ItemId.GetTagName()));
+		Service->RuntimeState.UnlockedItems.AddTag(Row->ItemId);
+		TestTrue(TEXT("Quest unlock opens the AP offer"), Service->IsServiceItemUnlocked(*Row));
 		const int64 Wallet = Service->RuntimeState.Money;
 		TestTrue(TEXT("One unlocked AP magazine can be bought from Livia"), Send().IsSuccess());
 		TestEqual(TEXT("Matching AP magazine delivered"), Inventory->CountByItemId(Row->ItemId), Offer.Rounds);

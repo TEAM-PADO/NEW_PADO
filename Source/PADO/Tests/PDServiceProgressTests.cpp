@@ -355,7 +355,7 @@ bool FPDServiceProgressTest::RunTest(const FString&)
 		auto* LiveQuests=LoadObject<UDataTable>(nullptr,TEXT("/Game/PADO/NPC/DT_ServiceQuests.DT_ServiceQuests"));
 		auto* LiveTargets=LoadObject<UDataTable>(nullptr,TEXT("/Game/PADO/NPC/DT_QuestTargets.DT_QuestTargets"));
 		auto* LiveNPCs=LoadObject<UDataTable>(nullptr,TEXT("/Game/PADO/NPC/DT_NPCs.DT_NPCs"));
-		if(!TestTrue(TEXT("Imported Bastatia and Carcass rollout has 24 rows"),LiveQuests && LiveQuests->GetRowNames().Num()==24) || !LiveTargets || !LiveNPCs) return false;
+		if(!TestTrue(TEXT("Imported Bastatia and Carcass rollout has 25 rows"),LiveQuests && LiveQuests->GetRowNames().Num()==25) || !LiveTargets || !LiveNPCs) return false;
 		TArray<FPrimaryAssetId> AssetIds;UAssetManager::Get().GetPrimaryAssetIdList(UPDItemDefinition::PrimaryAssetType,AssetIds);
 		TArray<UPDItemDefinition*> LiveDefinitions;
 		for(const auto& Id:AssetIds) if(auto* Definition=Cast<UPDItemDefinition>(UAssetManager::Get().GetPrimaryAssetPath(Id).TryLoad())) LiveDefinitions.Add(Definition);
@@ -520,6 +520,21 @@ bool FPDServiceProgressTest::RunTest(const FString&)
 		TestTrue(TEXT("Elite raider follows the elite zombie"), LiveSend(EliteRaiderQuest, EPDServiceType::QuestAccept).IsSuccess());
 		Service->RecordQuestEvent(EPDQuestObjectiveType::Kill, TEXT("Carcass_EliteRaider"), Hunts, FGuid::NewGuid());
 		TestTrue(TEXT("Elite raider report succeeds"), LiveSend(EliteRaiderQuest, EPDServiceType::QuestSubmit).IsSuccess());
+		// Livia sells AP ammo only after her own Carcass report; the elite zombie report offers it.
+		const FName ArmoredQuest(TEXT("Quest_CarcassArmoredRaider"));
+		const auto* SniperAP = LiveItems->FindRow<FPDServiceItemData>(TEXT("Ammo_Sniper_ArmorPiercing"), TEXT("AP unlock"));
+		if (!TestNotNull(TEXT("Sniper AP is a production shop row"), SniperAP)) return false;
+		TestTrue(TEXT("Sniper AP costs 48 and resells for 19"), SniperAP->BuyPrice == 48 && SniperAP->SellPrice == 19);
+		TestFalse(TEXT("Advanced ammo entitlements do not open AP"), Service->IsServiceItemUnlocked(*SniperAP));
+		TestTrue(TEXT("Livia offers the armored raider after the first Carcass report"), LiveSend(ArmoredQuest, EPDServiceType::QuestAccept).IsSuccess());
+		TestFalse(TEXT("Accepting alone does not open AP"), Service->IsServiceItemUnlocked(*SniperAP));
+		Service->RecordQuestEvent(EPDQuestObjectiveType::Kill, TEXT("Carcass_ArmoredRaider"), Hunts, FGuid::NewGuid());
+		TestTrue(TEXT("Armored raider report succeeds"), LiveSend(ArmoredQuest, EPDServiceType::QuestSubmit).IsSuccess());
+		for (const TCHAR* Caliber : {TEXT("Pistol"), TEXT("Shotgun"), TEXT("Rifle"), TEXT("Sniper")})
+		{
+			const auto* APRow = LiveItems->FindRow<FPDServiceItemData>(*FString::Printf(TEXT("Ammo_%s_ArmorPiercing"), Caliber), TEXT("AP unlock"));
+			TestTrue(*FString::Printf(TEXT("%s AP opens after the armored raider report"), Caliber), APRow && Service->IsServiceItemUnlocked(*APRow));
+		}
 		TestTrue(TEXT("Cave acceptance succeeds"), LiveSend(CaveQuest, EPDServiceType::QuestAccept).IsSuccess());
 		TestEqual(TEXT("Two TNT go to the station stash"), Inventory->CountInStash(TNT), 2);
 		TestEqual(TEXT("TNT isn't delivered to the bag"), Inventory->CountByItemId(TNT), 0);

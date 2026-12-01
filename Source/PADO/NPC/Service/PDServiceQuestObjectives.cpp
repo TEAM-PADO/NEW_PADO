@@ -2,6 +2,7 @@
 #include "NPC/Service/PDQuestEvaluation.h"
 #include "NPC/Service/Struct/PDServiceQuestData.h"
 #include "NPC/Service/Struct/PDServiceProgressData.h"
+#include "AI/PDAICharacterBase.h"
 #include "Character/PDPlayerController.h"
 #include "Core/Raid/PDRaidGameMode.h"
 #include "Core/Raid/PDRaidGameState.h"
@@ -240,15 +241,18 @@ void UPDServiceComponent::RecordQuestKill(const AActor& Enemy, const FGuid& Raid
 	static const FName EliteRaider(TEXT("Carcass_EliteRaider"));
 	const UDataTable* Targets = GetQuestTargets();
 	if (!Targets || Enemy.GetWorld() != GetWorld()) return;
+	const auto* Placed = Cast<APDAICharacterBase>(&Enemy);
+	const FName PlacedId = Placed ? Placed->QuestTargetId : NAME_None;
 	for (FName Id : Targets->GetRowNames())
 	{
 		const auto* Target = Targets->FindRow<FPDQuestTargetData>(Id, TEXT("Quest kill target"), false);
 		if (!Target || Target->Type != EPDQuestObjectiveType::Kill || Target->ActorClass.IsNull()
-			|| !Enemy.IsA(Target->ActorClass.LoadSynchronous())) continue;
+			|| !Enemy.IsA(Target->ActorClass.LoadSynchronous()) || (Target->bPlacedActorOnly && PlacedId != Id)) continue;
 
 		const FGuid TargetEvent(EventId.A, EventId.B, EventId.C, EventId.D ^ GetTypeHash(Id));
 		RecordQuestEvent(EPDQuestObjectiveType::Kill, Id, RaidId, TargetEvent);
-		if (!KillerRaid || (Id != EliteZombie && Id != EliteRaider)) continue;
+		// Named Carcass targets exist once per raid, so the whole unresolved party shares the credit.
+		if (!KillerRaid || (Id != EliteZombie && Id != EliteRaider && !Target->bPlacedActorOnly)) continue;
 		for (const FPDRaidParticipant& Member : KillerRaid->GetRaidParticipants())
 		{
 			if (!Member.IsUnresolved() || Member.bLeaving || !IsValid(Member.PlayerState)) continue;
