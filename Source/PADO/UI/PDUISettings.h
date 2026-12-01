@@ -71,6 +71,14 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "FrontEnd")
 	TSoftClassPtr<UCommonActivatableWidget> MainMenuClass;
 
+	/** 첫 실행에서 메인 메뉴 대신 한 번 여는 튜토리얼 맵이다. 비우면 첫 실행 튜토리얼을 건너뛴다. */
+	UPROPERTY(Config, EditAnywhere, Category = "FrontEnd")
+	FName TutorialMap = TEXT("L_Tutorial");
+
+	/** 첫 실행에서 메인 메뉴 대신 TutorialMap으로 보낼지다. 튜토리얼이 완성되기 전까지 기본으로 끈다. */
+	UPROPERTY(Config, EditAnywhere, Category = "FrontEnd")
+	bool bEnableFirstRunTutorial = false;
+
 	UPROPERTY(Config, EditAnywhere, Category = "GameMenu")
 	TSoftClassPtr<UCommonActivatableWidget> GameMenuClass;
 
