@@ -257,7 +257,7 @@ bool FPDCarcassFieldAmmoTest::RunTest(const FString& Parameters)
 				TotalAP += Box.CountByItemId(AP);
 				TotalBasic += Box.CountByItemId(Basic);
 			}
-			TestEqual(TEXT("East supplies the entire shared AP allocation"), TotalAP, Zone.ZoneId == TEXT("Carcass_East") ? 24 * Players : 0);
+			TestEqual(TEXT("Southern entry supplies the entire shared AP allocation"), TotalAP, Zone.ZoneId == TEXT("Carcass_South") ? 24 * Players : 0);
 			if (Zone.ZoneId == TEXT("Carcass_South")) TestTrue(TEXT("Southern entry still supplies ordinary rifle ammo"), TotalBasic > 0);
 		}
 	}

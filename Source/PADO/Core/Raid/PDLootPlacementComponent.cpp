@@ -44,18 +44,38 @@ namespace PDLootPlacement
 		}
 	}
 
-	/** @brief 후보는 바닥 기준이므로 메시의 회전된 하단을 후보 높이에 맞춥니다. */
-	FVector GetFloorAdjustedLocation(const USceneComponent& Candidate, const UClass& BoxClass)
+	/** @brief 후보 위아래에서 바닥을 찾는 범위와 바닥 위 여유입니다. */
+	constexpr double FloorSearchUp = 30.0;
+	constexpr double FloorSearchDown = 30.0;
+	constexpr double FloorClearance = 0.5;
+
+	/**
+	 * @brief 후보는 바닥 기준이므로 메시의 회전된 하단을 후보 높이에 맞춥니다.
+	 * 지형·바닥이 후보와 몇 cm 어긋나도 뜨거나 묻히지 않도록 상자 모양으로 아래를 훑어 실제 바닥에 내려놓습니다.
+	 * 위쪽 시작점이 이미 막혔거나 범위 안에 바닥이 없으면 후보 높이를 그대로 씁니다.
+	 */
+	FVector GetFloorAdjustedLocation(const UWorld* World, const USceneComponent& Candidate, const UClass& BoxClass)
 	{
 		FVector Location = Candidate.GetComponentLocation();
 		const APDLootBoxActor* DefaultBox = BoxClass.GetDefaultObject<APDLootBoxActor>();
 		const UStaticMeshComponent* Mesh = DefaultBox ? Cast<UStaticMeshComponent>(DefaultBox->GetRootComponent()) : nullptr;
-		if (Mesh && Mesh->GetStaticMesh())
+		if (!Mesh || !Mesh->GetStaticMesh()) { return Location; }
+		const FQuat Rotation = Candidate.GetComponentQuat();
+		const FBox LocalBounds = Mesh->GetStaticMesh()->GetBoundingBox();
+		const FBox RotatedBounds = LocalBounds.TransformBy(FTransform(Rotation, FVector::ZeroVector, FVector::OneVector));
+		Location.Z -= RotatedBounds.Min.Z;
+		if (!World || !LocalBounds.IsValid) { return Location; }
+
+		const FVector Center = Location + Rotation.RotateVector(LocalBounds.GetCenter());
+		FCollisionQueryParams Query(SCENE_QUERY_STAT(PDLootFloorSnap), false);
+		FHitResult Hit;
+		const bool bHit = World->SweepSingleByChannel(Hit, Center + FVector(0.0, 0.0, FloorSearchUp),
+			Center - FVector(0.0, 0.0, FloorSearchDown), Rotation, Mesh->GetCollisionObjectType(),
+			FCollisionShape::MakeBox(LocalBounds.GetExtent()), Query,
+			FCollisionResponseParams(Mesh->GetCollisionResponseToChannels()));
+		if (bHit && !Hit.bStartPenetrating)
 		{
-			const FBox LocalBounds = Mesh->GetStaticMesh()->GetBoundingBox();
-			const FTransform RotationOnly(Candidate.GetComponentQuat(), FVector::ZeroVector, FVector::OneVector);
-			const FBox RotatedBounds = LocalBounds.TransformBy(RotationOnly);
-			Location.Z -= RotatedBounds.Min.Z;
+			Location.Z += Hit.Location.Z - Center.Z + FloorClearance;
 		}
 		return Location;
 	}
@@ -222,7 +242,7 @@ void UPDLootPlacementComponent::HandleRaidStarted(const FGuid& RaidId, const int
 				PDLootPlacement::Shuffle(Candidates, Random);
 				for (const USceneComponent* Candidate : Candidates)
 				{
-					const FTransform Transform(Candidate->GetComponentQuat(), PDLootPlacement::GetFloorAdjustedLocation(*Candidate, *BoxClass), FVector::OneVector);
+					const FTransform Transform(Candidate->GetComponentQuat(), PDLootPlacement::GetFloorAdjustedLocation(World, *Candidate, *BoxClass), FVector::OneVector);
 					APDLootBoxActor* Box = World->SpawnActorDeferred<APDLootBoxActor>(BoxClass, Transform, nullptr, nullptr,
 						ESpawnActorCollisionHandlingMethod::DontSpawnIfColliding);
 					if (!Box) { continue; }
