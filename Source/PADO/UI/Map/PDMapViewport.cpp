@@ -27,6 +27,7 @@
 #include "UI/Map/PDMapMarkerDrawing.h"
 #include "UI/Map/PDMapUIUtils.h"
 #include "UI/PDUISettings.h"
+#include "UI/Raid/PDAllyMarkerDrawing.h"
 
 namespace PDMapScreen
 {
@@ -210,7 +211,7 @@ void UPDMapViewport::PanBy(const FVector2D& LocalDelta)
 	ClampView();
 }
 
-bool UPDMapViewport::FocusOnPlayer()
+bool UPDMapViewport::FocusOnPlayer(const TOptional<float> OpeningZoom)
 {
 	const APlayerController* Controller = Screen().GetOwningPlayer();
 	if (!Map || !Controller) return false;
@@ -221,8 +222,11 @@ bool UPDMapViewport::FocusOnPlayer()
 	FVector2D Pixel;
 	if (Location.ContainsNaN() || !Map->WorldToImage(FVector2D(Location), Pixel)) return false;
 	CancelDrag();
-	bFitWholeMap = false;
-	Zoom = FMath::Clamp(Screen().PlayerFocusZoom, 1.f, FMath::Max(1.f, GetDefault<UPDUISettings>()->MapMaxZoom));
+	if (OpeningZoom.IsSet())
+	{
+		bFitWholeMap = false;
+		Zoom = FMath::Clamp(OpeningZoom.GetValue(), 1.f, FMath::Max(1.f, GetDefault<UPDUISettings>()->MapMaxZoom));
+	}
 	ViewCenter = Pixel;
 	ClampView();
 	return true;
@@ -379,8 +383,12 @@ int32 UPDMapViewport::Paint(const FGeometry& AllottedGeometry, FSlateWindowEleme
 		for (const auto& Position : Raid->GetRaidMapPositions())
 		{
 			FVector2D Center;
-			if (ProjectTeammate(Position,Viewer,Center))
+			if (!ProjectTeammate(Position,Viewer,Center)) continue;
+			if (Position.LifeState == EPDLifeState::Alive)
 				DrawMarker(Layer,Visuals->Teammate,Center,PDMapUI::Initial(Position.PlayerState),PDMapUI::PingColor(World,Position.PlayerState),false);
+			else
+				PDAllyMarkerDrawing::Paint(AllottedGeometry, OutDrawElements, Layer + 2, Center, Position.LifeState,
+					InWidgetStyle.GetColorAndOpacityTint(), Scale, true);
 		}
 	Layer+=4;
 	for (const auto& WeakPoint : ExtractionPoints)

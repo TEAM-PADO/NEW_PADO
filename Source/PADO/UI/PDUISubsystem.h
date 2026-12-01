@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Components/SlateWrapperTypes.h"
 #include "Subsystems/LocalPlayerSubsystem.h"
 #include "UI/Common/Struct/PDConfirmDialogArgs.h"
 #include "UI/Enum/PDUILayer.h"
@@ -62,7 +63,7 @@ public:
 	UFUNCTION(BlueprintCallable, Category="PADO|UI") bool OpenJournal(FName FocusRecord = NAME_None);
 	void RestoreStationServiceBookmark(FName NpcId,const FPDNPCMenuBookmark& Bookmark);
 	bool HandleJournalShortcut(FKey Key);
-	/** Hides the transient acceptance notice without taking mouse input from the screen. */
+	/** Hides the transient quest acceptance or completion notice. */
 	bool DismissQuestNotice();
 
 	bool IsGameplayWorld() const;
@@ -82,6 +83,8 @@ public:
 	/** 로컬 플레이어가 지금 레이드에서 나가기를 요청할 수 있는지다. 이미 나가는 중이거나 레이드가 끝나는 중이면 거짓이다. 최종 판정은 서버가 한다. */
 	bool CanLeaveRaid() const;
 	void PresentRaidResult(bool bExtracted, bool bPartyResolved);
+	void SetRaidCinematicActive(bool bActive);
+	bool IsRaidCinematicActive() const { return PreRaidCinematicVisibility.IsSet(); }
 	void AcknowledgeRaidResult();
 	bool PresentStationRaidResult(bool bExtracted);
 	void DismissRaidResult();
@@ -151,6 +154,7 @@ private:
 	/** 레이드 나가기를 보냈고 아직 이동하지 않았다. 같은 요청을 다시 보내지 않게 한다. */
 	bool bRaidLeavePending = false;
 	TWeakObjectPtr<UPDRaidResultWidget> RaidResultWidget;
+	TOptional<ESlateVisibility> PreRaidCinematicVisibility;
 
 	FDelegateHandle PostLoadMapHandle;
 	FTimerHandle WorldScreenTimer;

@@ -713,12 +713,17 @@ void APDRaidGameMode::EvaluateRaidParticipants()
 
 void APDRaidGameMode::CompletePlayerExtraction(APlayerState* PlayerState)
 {
+	static const FName CaveEntryQuest(TEXT("Quest_CarcassCaveEntry"));
 	APDRaidGameState* State = GetGameState<APDRaidGameState>();
 	APDPlayerController* Controller = PlayerState ? Cast<APDPlayerController>(PlayerState->GetPlayerController()) : nullptr;
+	const UPDServiceComponent* Service = Controller ? Controller->FindComponentByClass<UPDServiceComponent>() : nullptr;
+	const bool bCaveEntryInProgress = Service && Service->IsQuestInProgress(CaveEntryQuest);
 	if (!State || !Controller || !State->CompleteExtraction(PlayerState))
 	{
 		return;
 	}
+	const bool bPlayExtractionCinematic = bCaveEntryInProgress
+		&& Service->GetRuntimeState().GoalCompletedQuests.Contains(CaveEntryQuest);
 
 	FString SaveError;
 	/** 관전 빙의 해제 전에 손 무기의 현재 장전 탄도 기존 스냅샷 복원 API로 런타임에 확정합니다. */
@@ -738,7 +743,7 @@ void APDRaidGameMode::CompletePlayerExtraction(APlayerState* PlayerState)
 			*GetNameSafe(PlayerState), *SaveError);
 	}
 	PublishRaidResultPresentation(PlayerState, true, EPDRaidResultEndReason::SafeExtraction, BeforeResolutionItems);
-	EnterSpectating(PlayerState, true);
+	EnterSpectating(PlayerState, true, bPlayExtractionCinematic);
 	UE_LOG(LogPDSession, Display, TEXT("Raid extraction completed: Player=%s SaveRequested=%d"),
 		*GetNameSafe(PlayerState), bSaveRequested);
 }
@@ -884,7 +889,7 @@ bool APDRaidGameMode::AreRaidResultsAcknowledged() const
 	return true;
 }
 
-void APDRaidGameMode::EnterSpectating(APlayerState* PlayerState, const bool bHidePawn)
+void APDRaidGameMode::EnterSpectating(APlayerState* PlayerState, const bool bHidePawn, const bool bPlayExtractionCinematic)
 {
 	APlayerController* Controller = PlayerState ? PlayerState->GetPlayerController() : nullptr;
 	APawn* Pawn = Controller ? Controller->GetPawn() : nullptr;
@@ -893,14 +898,17 @@ void APDRaidGameMode::EnterSpectating(APlayerState* PlayerState, const bool bHid
 		return;
 	}
 
-	// Send the committed result on the owning controller before spectating and any ensuing travel.
 	const APDRaidGameState* State = GetGameState<APDRaidGameState>();
-	const FPDRaidParticipant* Participant = State ? State->FindRaidParticipant(PlayerState) : nullptr;
-	if (APDPlayerController* Player = Cast<APDPlayerController>(Controller); Player && Participant)
+	APDPlayerController* Player = Cast<APDPlayerController>(Controller);
+	const auto NotifyResult = [&]
 	{
-		Player->ClientNotifyRaidResult(Participant->State == EPDRaidParticipantState::Extracted,
-			!HasUnresolvedParticipant(State->GetRaidParticipants()));
-	}
+		if (const FPDRaidParticipant* Participant = State ? State->FindRaidParticipant(PlayerState) : nullptr; Player && Participant)
+		{
+			Player->ClientNotifyRaidResult(Participant->State == EPDRaidParticipantState::Extracted,
+				!HasUnresolvedParticipant(State->GetRaidParticipants()), bPlayExtractionCinematic);
+		}
+	};
+	if (!bPlayExtractionCinematic) NotifyResult();
 
 	if (bHidePawn && Pawn)
 	{
@@ -917,6 +925,13 @@ void APDRaidGameMode::EnterSpectating(APlayerState* PlayerState, const bool bHid
 	/** StartSpectatingOnly는 서버 상태만 바꾸므로 소유 클라이언트에도 엔진 상태 전환을 명시합니다. */
 	Controller->ClientGotoState(NAME_Spectating);
 	RefreshRaidSpectatingTargets();
+	// Apply the initial spectator camera before Sequencer takes over the local view.
+	if (bPlayExtractionCinematic) NotifyResult();
+}
+
+APawn* APDRaidGameMode::GetSpectatingBody(APlayerState* PlayerState) const
+{
+	return SpectatingBodies.FindRef(PlayerState).Get();
 }
 
 bool APDRaidGameMode::CanSpectate_Implementation(APlayerController* Viewer, APlayerState* ViewTarget)
@@ -958,6 +973,10 @@ void APDRaidGameMode::RefreshRaidSpectatingTargets()
 		APlayerController* Viewer = IsValid(Participant.PlayerState) ? Participant.PlayerState->GetPlayerController() : nullptr;
 		if (!IsValid(Viewer) || Viewer->IsPendingKillPending() || Participant.bLeaving || !Viewer->IsInState(NAME_Spectating)
 			|| (Participant.State != EPDRaidParticipantState::Extracted && Participant.State != EPDRaidParticipantState::Failed))
+		{
+			continue;
+		}
+		if (const APDPlayerController* Player = Cast<APDPlayerController>(Viewer); Player && Player->IsPlayingRaidExtractionCinematic())
 		{
 			continue;
 		}

@@ -34,7 +34,10 @@ public class PADO : ModuleRules
 		});
 
 
-		PrivateDependencyModuleNames.AddRange(new string[] { "NavigationSystem", "Json" });
+		PrivateDependencyModuleNames.AddRange(new string[] { "NavigationSystem", "Json", "LevelSequence", "MovieScene", "MovieSceneTracks" });
+
+		// Tutorial: 부서지는 오브젝트(APDBreakableActor)의 지오메트리 컬렉션 조각
+		PrivateDependencyModuleNames.Add("GeometryCollectionEngine");
 
 		/** 기존 OSS가 초기화한 Steam SDK로 호스트 로비 유형만 변경합니다. */
 		bool bSteamLobbyVisibility = Target.Platform == UnrealTargetPlatform.Win64

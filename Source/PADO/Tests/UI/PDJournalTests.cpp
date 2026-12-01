@@ -148,6 +148,45 @@ bool FPDJournalAppearanceTest::RunTest(const FString&)
 	const FReply MouseReply=(NPCScreen->* &FJournalNPCInputAccess::NativeOnPreviewMouseButtonDown)(FGeometry(),Click);
 	TestFalse(TEXT("Acceptance dismissal leaves the same mouse click unhandled for underlying controls"),MouseReply.IsEventHandled());
 	TestEqual(TEXT("NPC mouse input immediately dismisses the notice"),AcceptedPanel->GetVisibility(),ESlateVisibility::Collapsed);
+	const auto* CompleteCaption=Feedback->GetWidgetFromName(TEXT("QuestToastCompletedLabel"));
+	const auto* Rewards=Cast<UCommonTextBlock>(Feedback->GetWidgetFromName(TEXT("QuestToastRewards")));
+	if (!TestNotNull(TEXT("Authored completion caption"),CompleteCaption) || !TestNotNull(TEXT("Authored quest reward line"),Rewards)) return false;
+	FPDQuestFeedback CompletionNotice=Accepted;
+	CompletionNotice.Kind=EPDQuestFeedbackKind::Completed;
+	CompletionNotice.Entry.Rewards={{TEXT("Item.Id.Weapon.Shotgun"),1},{TEXT("Item.Id.Ammo.Shotgun.Basic"),12}};
+	CompletionNotice.Entry.RewardMoney=200;
+	FeedbackModel->OnFeedback.Broadcast(CompletionNotice);
+	Feedback->NativeTick(FGeometry(),.2f);
+	TestTrue(TEXT("Reporting uses the same toast with the completion caption"),AcceptedPanel->IsVisible() && CompleteCaption->IsVisible());
+	TestTrue(TEXT("The toast lists each item quantity and the currency reward"),Rewards->IsVisible()
+		&& Rewards->GetText().ToString().Contains(TEXT("×1"))
+		&& Rewards->GetText().ToString().Contains(TEXT("×12"))
+		&& Rewards->GetText().ToString().Contains(TEXT("◇ 200")));
+	TestTrue(TEXT("Enter acknowledges the visible completion notice"),UI->HandleJournalShortcut(EKeys::Enter));
+	TestEqual(TEXT("Enter immediately dismisses completion"),AcceptedPanel->GetVisibility(),ESlateVisibility::Collapsed);
+	Feedback->NativeTick(FGeometry(),.1f);
+	TestFalse(TEXT("Refreshing does not replay dismissed completion"),AcceptedPanel->IsVisible());
+	TestFalse(TEXT("Repeated Enter has no dismissed completion shortcut"),UI->HandleJournalShortcut(EKeys::Enter));
+	FeedbackModel->OnFeedback.Broadcast(CompletionNotice);
+	Feedback->NativeTick(FGeometry(),.2f);
+	TestTrue(TEXT("A new completion can appear after dismissal"),AcceptedPanel->IsVisible());
+	const FReply CompletionMouseReply=(NPCScreen->* &FJournalNPCInputAccess::NativeOnPreviewMouseButtonDown)(FGeometry(),Click);
+	TestFalse(TEXT("Completion dismissal leaves the mouse click unhandled for underlying controls"),CompletionMouseReply.IsEventHandled());
+	TestEqual(TEXT("NPC mouse input immediately dismisses completion"),AcceptedPanel->GetVisibility(),ESlateVisibility::Collapsed);
+	FeedbackModel->OnFeedback.Broadcast(CompletionNotice);
+	Feedback->NativeTick(FGeometry(),.2f);
+	Feedback->NativeTick(FGeometry(),UPDUITheme::Get()->AcceptedNoticeSeconds+.1f);
+	TestFalse(TEXT("Completion disappears on the shared notice timer"),AcceptedPanel->IsVisible());
+	CompletionNotice.Entry.Rewards.Reset();
+	CompletionNotice.Entry.RewardMoney=0;
+	FeedbackModel->OnFeedback.Broadcast(CompletionNotice);
+	Feedback->NativeTick(FGeometry(),.2f);
+	TestTrue(TEXT("A quest without rewards still shows completion"),AcceptedPanel->IsVisible() && CompleteCaption->IsVisible());
+	TestFalse(TEXT("A quest without rewards hides the reward line"),Rewards->IsVisible());
+	FeedbackModel->OnFeedback.Broadcast(Accepted);
+	Feedback->NativeTick(FGeometry(),.2f);
+	TestFalse(TEXT("Acceptance hides completion-only elements"),CompleteCaption->IsVisible() || Rewards->IsVisible());
+	Feedback->DismissQuestNotice();
 	{
 		// Edit the shared preset, not the native presenter. Existing and newly created hosts must agree.
 		auto* Theme = const_cast<UPDUITheme*>(UPDUITheme::Get());

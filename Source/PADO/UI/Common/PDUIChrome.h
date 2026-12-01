@@ -66,7 +66,8 @@ enum class EPDUIChromeButton : uint8
 	StorageAction,
 	StationFooterQuiet,
 	StationFooterLight,
-	SettingsExitAction
+	SettingsExitAction,
+	QuestAccept
 };
 
 /** Roles assigned in a WBP. None keeps the value authored in the Designer. */

@@ -55,6 +55,24 @@ bool UPDAIWeaponControlComponent::WatchReload(UPDWeaponMagazineComponent& Magazi
 	return true;
 }
 
+EPDAIWeaponReadiness UPDAIWeaponControlComponent::EnsureLoaded()
+{
+	if (!IsValid(GetHeldWeapon())) return EPDAIWeaponReadiness::NoWeapon;
+	UPDWeaponMagazineComponent* Magazine = GetHeldMagazine();
+	if (!Magazine) return EPDAIWeaponReadiness::Ready;
+	if (WatchedMagazine.IsValid() && WatchedMagazine.Get() != Magazine) StopWatchingReload();
+	if (Magazine->IsReloading())
+	{
+		WatchReload(*Magazine);
+		return EPDAIWeaponReadiness::Reloading;
+	}
+	if (Magazine->GetCurrentMagazineAmmo() > 0) return EPDAIWeaponReadiness::Ready;
+	if (!TryReload()) return EPDAIWeaponReadiness::ReloadRejected;
+	if (Magazine->GetCurrentMagazineAmmo() > 0) return EPDAIWeaponReadiness::Ready;
+	return Magazine->IsReloading() && WatchReload(*Magazine)
+		? EPDAIWeaponReadiness::Reloading : EPDAIWeaponReadiness::ReloadRejected;
+}
+
 void UPDAIWeaponControlComponent::StopWatchingReload()
 {
 	if (UPDWeaponMagazineComponent* Magazine = WatchedMagazine.Get())

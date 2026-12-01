@@ -16,6 +16,7 @@
 #include "UI/Map/PDMapScreenWidget.h"
 #include "Widgets/CommonActivatableWidgetContainer.h"
 #include "Character/PDPlayerController.h"
+#include "Character/PDHealthComponent.h"
 #include "Core/Raid/PDFieldExitGate.h"
 #include "Core/Raid/PDRaidGameState.h"
 #include "Interaction/Component/PDInteractionComponent.h"
@@ -109,7 +110,7 @@ bool FPDLootInteractionPromptTest::RunTest(const FString&)
 	{
 		++GFrameCounter;
 		Renderer.DrawWindow(RenderTarget, HitTestGrid, RenderWindow, 1.f, FVector2D(1280, 720), 1.f/60.f);
-		HUD->RefreshLootPrompt(HUD->GetPaintSpaceGeometry(), 1.f / 30.f);
+		HUD->RefreshWorldPrompts(HUD->GetPaintSpaceGeometry(), 1.f / 30.f);
 	};
 	const auto Capture = [&](const TCHAR* Name)
 	{
@@ -121,6 +122,21 @@ bool FPDLootInteractionPromptTest::RunTest(const FString&)
 		FBufferArchive Bytes; const FString Folder = FPaths::ProjectSavedDir() / TEXT("LootPrompt"); IFileManager::Get().MakeDirectory(*Folder, true);
 		if (RenderTarget && FImageUtils::ExportRenderTarget2DAsPNG(RenderTarget, Bytes)) FFileHelper::SaveArrayToFile(Bytes, *(Folder / Name));
 	};
+	auto* Ally = PDCharacterTestUtils::SpawnPlayerCharacter(World, FVector(400, 0, 100));
+	if (!TestNotNull(TEXT("An ally is available for independent marker testing"), Ally)) return false;
+	FindFProperty<FBoolProperty>(UPDHealthComponent::StaticClass(), TEXT("bCanBeDowned"))->SetPropertyValue_InContainer(Ally->GetHealthComponent(), true);
+	UPDGE_Damage::ApplyDamage(*Pawn->GetPDAbilitySystemComponent(), *Ally->GetPDAbilitySystemComponent(), 100.f, nullptr);
+	auto* Positions = FindFProperty<FArrayProperty>(APDRaidGameState::StaticClass(), TEXT("RaidMapPositions"))
+		->ContainerPtrToValuePtr<TArray<FPDRaidMapPosition>>(Raid);
+	Positions->Add({Ally->GetPlayerState(), Ally->GetActorLocation(), EPDLifeState::Downed});
+	auto* LootWidget = HUD->LootPrompt.Get();
+	HUD->LootPrompt = nullptr;
+	Refresh();
+	TestTrue(TEXT("A downed ally's world marker is projected without a loot widget"), HUD->AllyMarkers.Num() == 1
+		&& HUD->AllyMarkers[0].Body.Get() == Ally && HUD->AllyMarkers[0].LifeState == EPDLifeState::Downed);
+	HUD->LootPrompt = LootWidget;
+	Positions->Reset();
+	Ally->Destroy();
 	auto* Box = World->SpawnActor<APDLootBoxActor>(FVector(380, 0, 100), FRotator::ZeroRotator);
 	auto* BoxMesh = Box->FindComponentByClass<UStaticMeshComponent>();
 	BoxMesh->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"))); BoxMesh->SetWorldScale3D(FVector(.5f));
@@ -141,7 +157,7 @@ bool FPDLootInteractionPromptTest::RunTest(const FString&)
 	TestTrue(TEXT("The preview footprint is square"), PreviewSize.X > 0 && FMath::IsNearlyEqual(PreviewSize.X, PreviewSize.Y));
 	Box->SetActorLocation(FVector(380, 40, 100));
 	const float SearchRemaining = HUD->LootPromptRefreshRemaining;
-	HUD->RefreshLootPrompt(HUD->GetPaintSpaceGeometry(), 1.f / 120.f);
+	HUD->RefreshWorldPrompts(HUD->GetPaintSpaceGeometry(), 1.f / 120.f);
 	TestTrue(TEXT("The square follows the tracked box between searches"), IsPreview(Box) && !PromptSlot->GetPosition().Equals(PreviewPosition));
 	TestTrue(TEXT("Following the box does not restart the search interval"),
 		HUD->LootPromptRefreshRemaining > 0.f && HUD->LootPromptRefreshRemaining < SearchRemaining);
@@ -150,7 +166,7 @@ bool FPDLootInteractionPromptTest::RunTest(const FString&)
 	for (int32 Frame = 0; Frame < 120; ++Frame)
 	{
 		const float Before = HUD->LootPromptRefreshRemaining;
-		HUD->RefreshLootPrompt(HUD->GetPaintSpaceGeometry(), 1.f / 120.f);
+		HUD->RefreshWorldPrompts(HUD->GetPaintSpaceGeometry(), 1.f / 120.f);
 		if (HUD->LootPromptRefreshRemaining > Before) ++Searches;
 	}
 	TestEqual(TEXT("A steady 120 FPS runs 30 target searches in one second"), Searches, 30);
@@ -198,7 +214,7 @@ bool FPDLootInteractionPromptTest::RunTest(const FString&)
 	Commands->CloseContainer();
 	auto* Window = UI->PushWidgetToLayer(EPDUILayer::Menu, UPDMapScreenWidget::StaticClass());
 	if (!TestNotNull(TEXT("Menu window"), Window)) return false;
-	HUD->RefreshLootPrompt(HUD->GetPaintSpaceGeometry(), 0.f);
+	HUD->RefreshWorldPrompts(HUD->GetPaintSpaceGeometry(), 0.f);
 	TestFalse(TEXT("Opening a window hides the entire card between searches"), HUD->LootPrompt->IsVisible());
 	UI->RemoveWidget(Window);
 	Box->SetActorLocation(FVector(5000, 0, 100));

@@ -41,6 +41,17 @@ void UPDNPCServiceItemWidget::Configure(const UPDItemDefinition& Definition, FTe
 	else SetToolTip(nullptr);
 }
 
+void UPDNPCServiceItemWidget::SetCraftMaterialState(bool bCanCraft, const FText& ShortageHint)
+{
+	if (CraftMaterialAvailableIcon)
+		CraftMaterialAvailableIcon->SetVisibility(bCanCraft ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	if (CraftMaterialShortageBadge)
+	{
+		CraftMaterialShortageBadge->SetToolTipText(ShortageHint);
+		CraftMaterialShortageBadge->SetVisibility(ShortageHint.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::Visible);
+	}
+}
+
 void UPDNPCServiceItemWidget::NativePreConstruct()
 {
 	Super::NativePreConstruct();

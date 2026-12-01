@@ -23,6 +23,7 @@ class PADO_API APDRaidGameMode : public AGameMode
 	GENERATED_BODY()
 	friend class FPDServiceProgressTest;
 	friend class FPDQuestWorldCompletionTest;
+	friend class FPDRaidAllyMarkerTest;
 
 public:
 	APDRaidGameMode();
@@ -50,6 +51,7 @@ public:
 	virtual void Logout(AController* Exiting) override;
 	/** 엔진의 다음·이전 관전 요청도 현재 레이드에서 활동 중인 동료만 선택하게 합니다. */
 	virtual bool CanSpectate_Implementation(APlayerController* Viewer, APlayerState* ViewTarget) override;
+	APawn* GetSpectatingBody(APlayerState* PlayerState) const;
 
 	/** 결과 확정 및 저장 연동 후 호출할 서버 전용 파티 귀환 진입점입니다. */
 	bool TryReturnPartyToStation(FString& OutError);
@@ -161,7 +163,7 @@ private:
 	void PublishRaidResultPresentation(APlayerState* PlayerState, bool bExtracted, EPDRaidResultEndReason EndReason,
 		const FPDPersonalItemSnapshot& BeforeResolutionItems);
 	/** 플레이어 몸을 레이드 결과에 맞춰 남기거나 숨기고 관전 상태로 전환합니다. */
-	void EnterSpectating(APlayerState* PlayerState, bool bHidePawn);
+	void EnterSpectating(APlayerState* PlayerState, bool bHidePawn, bool bPlayExtractionCinematic = false);
 	bool AreRaidResultsAcknowledged() const;
 	/** 기존 대상을 유지하고 사망·탈출·이탈로 무효가 된 경우에만 다음 동료를 선택합니다. */
 	void RefreshRaidSpectatingTargets();

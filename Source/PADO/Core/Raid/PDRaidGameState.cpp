@@ -3,6 +3,8 @@
 #include "NPC/Service/PDServiceComponent.h"
 
 #include "AI/PDAIKillCountSubsystem.h"
+#include "Character/PDCharacterBase.h"
+#include "Character/PDHealthComponent.h"
 #include "Core/GameplayMessage/PDGameplayMessageTags.h"
 #include "Core/GameFlow/PDGameFlowSubsystem.h"
 #include "Core/Raid/Struct/PDRaidExtractionMessage.h"
@@ -11,6 +13,7 @@
 #include "GameFramework/GameplayMessageSubsystem.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerState.h"
+#include "Inventory/Loot/PDCorpseLootComponent.h"
 #include "Net/UnrealNetwork.h"
 #include "TimerManager.h"
 
@@ -155,19 +158,26 @@ void APDRaidGameState::RefreshRaidMapPositions()
 	RaidMapPositions.Reset(RaidParticipants.Num());
 	if (!IsMatchInProgress() || bRaidClosing) return;
 
+	const auto* Mode = GetWorld()->GetAuthGameMode<APDRaidGameMode>();
 	for (const FPDRaidParticipant& Participant : RaidParticipants)
 	{
-		if (!IsValid(Participant.PlayerState) || Participant.bLeaving ||
-			(Participant.State != EPDRaidParticipantState::Active && Participant.State != EPDRaidParticipantState::Extracting))
-		{
-			continue;
-		}
-		const APawn* Pawn = Participant.PlayerState->GetPawn();
-		if (!IsValid(Pawn)) continue;
+		if (!IsValid(Participant.PlayerState) || Participant.bLeaving || Participant.State == EPDRaidParticipantState::Extracted) continue;
+
+		const bool bFailed = Participant.State == EPDRaidParticipantState::Failed;
+		APawn* Pawn = bFailed ? (Mode ? Mode->GetSpectatingBody(Participant.PlayerState) : nullptr) : Participant.PlayerState->GetPawn();
+		if (!IsValid(Pawn) || Pawn->IsHidden()) continue;
+
+		auto* Character = Cast<APDCharacterBase>(Pawn);
+		const auto* Health = Character ? Character->GetHealthComponent() : nullptr;
+		const EPDLifeState LifeState = Health ? Health->GetLifeState() : EPDLifeState::Alive;
+		if (bFailed && LifeState != EPDLifeState::Dead) continue;
 
 		FPDRaidMapPosition& Position = RaidMapPositions.AddDefaulted_GetRef();
 		Position.PlayerState = Participant.PlayerState;
-		Position.Location = Pawn->GetActorLocation();
+		Position.LifeState = LifeState;
+		Position.Corpse = LifeState == EPDLifeState::Dead ? Character : nullptr;
+		const auto* CorpseLoot = Position.Corpse ? Position.Corpse->GetCorpseLootComponent() : nullptr;
+		Position.Location = CorpseLoot ? CorpseLoot->GetAccessLocation() : Pawn->GetActorLocation();
 	}
 }
 

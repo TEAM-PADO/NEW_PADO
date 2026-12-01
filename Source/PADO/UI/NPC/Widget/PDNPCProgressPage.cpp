@@ -19,6 +19,7 @@
 #include "Components/VerticalBoxSlot.h"
 #include "UI/NPC/PDServiceNPCUIUtils.h"
 #include "UI/Common/PDButtonBase.h"
+#include "UI/Common/PDUserWidget.h"
 #include "UI/NPC/Service/PDServiceTradeBinding.h"
 #include "UI/NPC/Service/PDServiceViewModel.h"
 #include "NPC/Service/PDServiceComponent.h"
@@ -113,10 +114,7 @@ void UPDNPCQuestPage::Refresh()
 	const FPDServiceRuntimeState& State = Service->GetRuntimeState();
 	const bool bFiltered = Find(TEXT("QuestFilterAvailable")) != nullptr;
 	if (SelectionState == ESelectionState::Accepted && State.CompletedQuests.Contains(SelectedServiceQuest))
-	{
 		CompletedPresentation = SelectedServiceQuest;
-		bShowCompletedQuests = true;
-	}
 	const auto BindFilter = [&](const TCHAR* Name, bool bCompletedTab, const FText& Title)
 	{
 		if (auto* Button = Cast<UPDButtonBase>(Find(Name)))
@@ -249,6 +247,26 @@ void UPDNPCQuestPage::Refresh()
 	const auto& Evaluation=Evaluate(SelectedServiceQuest);
 	const bool bCompleted = Evaluation.bCompleted;
 	const bool bAccepted = Evaluation.bAccepted;
+	const bool bBusy = Screen().IsBusy();
+	const bool bReadyToSubmit = bAccepted && Evaluation.bCanSubmit && !bBusy;
+	const bool bCanAccept = !bAccepted && !bCompleted && !bBusy && !Screen().IsServiceLocked()
+		&& (!Quest->bAutoAccept || !Quest->Objectives.IsEmpty()) && Service->HasQuestPrerequisite(*Quest);
+	if (bReadyToSubmit || bCanAccept)
+	{
+		FPDUIChromeBinding ReadyAppearance;
+		ReadyAppearance.Button = bReadyToSubmit ? EPDUIChromeButton::StationPrimary : EPDUIChromeButton::QuestAccept;
+		if (bReadyToSubmit) ReadyAppearance.Fill = EPDUIChromeColor::PlayAction;
+		Action->SetPresentationAppearance(ReadyAppearance);
+	}
+	else
+	{
+		const auto* AuthoredView = Cast<UPDUserWidget>(View);
+		const auto* AuthoredAppearance = AuthoredView ? AuthoredView->GetChromeAppearance().Widgets.FindByPredicate([Action](const FPDUIChromeBinding& Binding)
+		{
+			return Binding.WidgetName == Action->GetFName();
+		}) : nullptr;
+		Action->SetPresentationAppearance(AuthoredAppearance ? *AuthoredAppearance : FPDUIChromeBinding());
+	}
 	SelectionState = bCompleted ? ESelectionState::None : bAccepted ? ESelectionState::Accepted : ESelectionState::Available;
 	Label(TEXT("QuestTitle"), Text(Quest->TitleKey));
 	if(Find(TEXT("QuestBriefing")))
@@ -336,18 +354,18 @@ void UPDNPCQuestPage::Refresh()
 		{
 			Action->SetVisibility(ESlateVisibility::Visible);
 			Action->SetButtonText(NSLOCTEXT("PADO.NPC", "ViewNextQuest", "다음 의뢰 보기"));
-			Action->SetIsEnabled(!Screen().IsBusy());
+			Action->SetIsEnabled(!bBusy);
 			BindRowAction(*Action, [this, Next = NextIds[0]] { if (!Screen().IsBusy()) SelectQuest(Next); });
 		}
 	}
 	else if ((!Quest->bAutoAccept || !Quest->Objectives.IsEmpty()) && !bCompleted)
 	{
 		if (bAccepted) Label(TEXT("QuestNotice"),PDQuestPresentation::SubmissionReason(Evaluation));
-		if (Screen().IsBusy()) Label(TEXT("QuestNotice"), UPDServiceViewModel::Text(TEXT("Status.Pending")));
+		if (bBusy) Label(TEXT("QuestNotice"), UPDServiceViewModel::Text(TEXT("Status.Pending")));
 		if (!bAccepted && Screen().IsServiceLocked()) Label(TEXT("QuestNotice"), UPDServiceViewModel::Text(TEXT("Reject.ReadyLocked")));
 		Action->SetVisibility(ESlateVisibility::Visible);
 		Action->SetButtonText(Text(bAccepted ? TEXT("Quest.Submit") : TEXT("Quest.Accept")));
-		Action->SetIsEnabled(!Screen().IsBusy() && (bAccepted ? Evaluation.bCanSubmit : !Screen().IsServiceLocked() && Service->HasQuestPrerequisite(*Quest)));
+		Action->SetIsEnabled(bAccepted ? bReadyToSubmit : bCanAccept);
 		Action->SetToolTipText(bAccepted?PDQuestPresentation::SubmissionReason(Evaluation):FText::GetEmpty());
 		BindRowAction(*Action, [this] {
 			UPDServiceTradeBinding* CurrentBinding = GetServiceBinding();

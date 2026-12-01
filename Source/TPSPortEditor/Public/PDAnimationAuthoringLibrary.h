@@ -1,6 +1,7 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "Kismet/BlueprintFunctionLibrary.h"
+#include "Misc/FrameRate.h"
 #include "PDAnimationAuthoringLibrary.generated.h"
 
 class USkeleton;
@@ -44,6 +45,14 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "PD|Animation|Authoring")
 	static bool CopyRetimedAnimationMetadata(UAnimSequence* Source, UAnimSequence* Target,
 		float SourceStartTime, float DistanceScale);
+
+	/**
+	 * Reinterpret the existing keys at FrameRate (30 fps or a multiple/factor of it) and scale RateScale by the
+	 * length change, so every pose plays at the same moment as before. Float curve keys are retimed with the bones.
+	 * Refuses notifies, sync markers, transform curves and attributes. Returns an empty string on success. Does not save.
+	 */
+	UFUNCTION(BlueprintCallable, Category = "PD|Animation|Authoring")
+	static FString RetimeToFrameRate(UAnimSequence* Sequence, FFrameRate FrameRate);
 
 	/** Promote the existing visible Body to ACharacter's native Mesh and reparent its children. Does not compile/save. */
 	UFUNCTION(BlueprintCallable, Category = "PD|Animation|Authoring")
