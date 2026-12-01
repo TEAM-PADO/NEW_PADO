@@ -80,20 +80,17 @@ void APDRaidQuestGate::EvaluateParty(const FGuid& RaidId, int32 StartingPlayerCo
 	const auto& Participants = Raid->GetRaidParticipants();
 	if (StartingPlayerCount <= 0 || Participants.Num() != StartingPlayerCount)
 		return;
-	bool bHasAcceptedQuest = false;
+	// 출격 참가자 전원이 의뢰를 진행 중(목표 달성 후 미보고 포함)이거나 완료 보고했으면 연다.
+	// 완료자만으로도 열려서 보스를 반복 사냥할 수 있다.
 	for (const auto& Participant : Participants)
 	{
 		const UPDServiceComponent* Service = UPDServiceComponent::Find(Participant.PlayerState);
 		if (Participant.bLeaving || Participant.State != EPDRaidParticipantState::Active || !Service)
 			return;
 		const auto& Progress = Service->GetRuntimeState();
-		if (Progress.AcceptedQuests.Contains(RequiredQuestId))
-			bHasAcceptedQuest = true;
-		else if (!Progress.CompletedQuests.Contains(RequiredQuestId))
+		if (!Progress.AcceptedQuests.Contains(RequiredQuestId) && !Progress.CompletedQuests.Contains(RequiredQuestId))
 			return;
 	}
-	if (!bHasAcceptedQuest)
-		return;
 
 	GateState.StartServerTime = Raid->GetServerWorldTimeSeconds();
 	if (OpenDelay <= 0.0f)

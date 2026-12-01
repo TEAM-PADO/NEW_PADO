@@ -240,7 +240,11 @@ bool FPDQuestWorldCompletionTest::RunTest(const FString&)
  CheckGate(TEXT("Two quest holders can enter"), {Players[0], Players[3]}, true);
  CheckGate(TEXT("A player who reported Octo can accompany a quest holder"), {Players[1], Players[0]}, true);
  CheckGate(TEXT("An unqualified third member keeps both entrances closed"), {Players[0], Players[1], Players[2]}, false);
- CheckGate(TEXT("A completed player alone cannot open the cave"), {Players[1]}, false);
+ CheckGate(TEXT("A completed player alone can re-enter to hunt Octo again"), {Players[1]}, true);
+ CheckGate(TEXT("A player without the quest alone keeps the cave closed"), {Players[2]}, false);
+ Services[3]->RuntimeState.AcceptedQuests.Remove(OctoQuest);
+ Services[3]->RuntimeState.CompletedQuests.Add(OctoQuest);
+ CheckGate(TEXT("An all-completed party can re-enter"), {Players[1], Players[3]}, true);
  return true;
 }
 #endif
