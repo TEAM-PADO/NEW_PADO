@@ -251,13 +251,23 @@ bool FPDCarcassFieldAmmoTest::RunTest(const FString& Parameters)
 				AddError(Error);
 				return false;
 			}
-			int32 TotalAP = 0, TotalBasic = 0;
+			const FGameplayTag SniperAP = FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Ammo.Sniper.ArmorPiercing"));
+			const FGameplayTag SniperBasic = FGameplayTag::RequestGameplayTag(TEXT("Item.Id.Ammo.Sniper.Basic"));
+			int32 TotalAP = 0, TotalBasic = 0, TotalSniperAP = 0, TotalSniperBasic = 0;
 			for (const FPDItemContainer& Box : Boxes)
 			{
 				TotalAP += Box.CountByItemId(AP);
 				TotalBasic += Box.CountByItemId(Basic);
+				TotalSniperAP += Box.CountByItemId(SniperAP);
+				TotalSniperBasic += Box.CountByItemId(SniperBasic);
 			}
-			TestEqual(TEXT("Southern entry supplies the entire shared AP allocation"), TotalAP, Zone.ZoneId == TEXT("Carcass_South") ? 24 * Players : 0);
+			// 2026-12-01 rebalance: rifle AP one magazine per player in the south entry and in the center.
+			const bool bRifleAPZone = Zone.ZoneId == TEXT("Carcass_South") || Zone.ZoneId == TEXT("Carcass_Center");
+			TestEqual(TEXT("Rifle AP magazine per player in south and center only"), TotalAP, bRifleAPZone ? 24 * Players : 0);
+			// Goal 2 x 1.5 per player, rounded up to whole 4-round magazines: 4 / 8 / 12 / 12.
+			const int32 SniperRounds = FMath::DivideAndRoundUp(3 * Players, 4) * 4;
+			TestEqual(TEXT("Sniper AP magazines in the center only"), TotalSniperAP, Zone.ZoneId == TEXT("Carcass_Center") ? SniperRounds : 0);
+			TestEqual(TEXT("Sniper basic magazines in the east only"), TotalSniperBasic, Zone.ZoneId == TEXT("Carcass_East") ? SniperRounds : 0);
 			if (Zone.ZoneId == TEXT("Carcass_South")) TestTrue(TEXT("Southern entry still supplies ordinary rifle ammo"), TotalBasic > 0);
 		}
 	}
@@ -367,7 +377,8 @@ bool FPDVastatiaPlaySetupTest::RunTest(const FString& Parameters)
 		const auto* Preset = Enemy->GetAIEquipmentComponent()->GetEquipmentPreset();
 		if (!TestNotNull(TEXT("Placed enemy has a loadout"), Preset)) continue;
 		Roles.FindOrAdd(Preset->GetName())++;
-		TestNull(TEXT("Vastatia uses finite combat ammunition"), Preset->AmmoSupplyPolicy.Get());
+		// 2026-12-01: every gun-carrying enemy refills its reserve so it keeps fighting; the reserve is one magazine.
+		TestNotNull(TEXT("Vastatia refills combat ammunition"), Preset->AmmoSupplyPolicy.Get());
 		if (!TestNotNull(TEXT("All placed enemies have a primary weapon"), Preset->PrimaryWeapon.Get())) continue;
 		const auto* Magazine = Preset->PrimaryWeapon->FindTrait<UPDItemMagazineTrait>();
 		if (!TestNotNull(TEXT("Weapon uses a real magazine"), Magazine)) continue;
@@ -375,7 +386,7 @@ bool FPDVastatiaPlaySetupTest::RunTest(const FString& Parameters)
 		if (Preset->StartingItems.Num() == 1)
 		{
 			const auto& Supply = Preset->StartingItems[0];
-			TestEqual(TEXT("Two magazines of total initial ammunition"), Supply.Quantity, Magazine->Capacity * 2);
+			TestEqual(TEXT("One magazine of refilled reserve ammunition"), Supply.Quantity, Magazine->Capacity);
 			TestTrue(TEXT("Starting ammunition fits the held weapon"), Supply.Definition && Catalog->IsAmmoFor(Supply.Definition->ItemId, *Magazine));
 		}
 	}
