@@ -205,6 +205,54 @@ bool FPDRaiderBossShoutTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDRaiderPeekPatternTest,
+	"PADO.AI.Raider.PeekPattern", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDRaiderPeekPatternTest::RunTest(const FString& Parameters)
+{
+	// §54 엿보기 패턴: 창(15초) 안에 짧게 나와 맞힌 횟수가 3회 이상일 때만, 오래된 기록은 지운다.
+	TArray<double> Peeks = {1.0, 5.0};
+	TestFalse(TEXT("Two peeks are not a pattern"), UPDRaiderFlameAbility::HasPeekPattern(Peeks, 6.0, 15.0f, 3));
+	Peeks.Add(9.0);
+	TestTrue(TEXT("Three peeks in the window are a pattern"), UPDRaiderFlameAbility::HasPeekPattern(Peeks, 10.0, 15.0f, 3));
+	TestFalse(TEXT("Old peeks fall out of the window"), UPDRaiderFlameAbility::HasPeekPattern(Peeks, 18.0, 15.0f, 3));
+	TestEqual(TEXT("Only peeks inside the window are kept"), Peeks.Num(), 2);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDRaiderCirclingTest,
+	"PADO.AI.Raider.Circling", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDRaiderCirclingTest::RunTest(const FString& Parameters)
+{
+	// §55 건물 돌기: 놓칠 때마다 표적의 진행 방향이 같은 쪽으로 합쳐 150° 이상 꺾였으면 돌기, 방향도 맞게.
+	auto OnRing = [](const float Degrees) { return FVector(FMath::Cos(FMath::DegreesToRadians(Degrees)) * 800.0f, FMath::Sin(FMath::DegreesToRadians(Degrees)) * 800.0f, 0.0f); };
+	// 원을 따라 도는 속도(Sign +1 = 각이 커지는 쪽).
+	auto Along = [](const float Degrees, const float Sign) { return FVector(-FMath::Sin(FMath::DegreesToRadians(Degrees)), FMath::Cos(FMath::DegreesToRadians(Degrees)), 0.0f) * 400.0f * Sign; };
+	FVector Center;
+	float Radius = 0.0f;
+	int32 Direction = 0;
+	TestTrue(TEXT("0-90-180 is circling"), UPDRaiderFlameAbility::DetectCircling({OnRing(0), OnRing(90), OnRing(180)},
+		{Along(0, 1), Along(90, 1), Along(180, 1)}, 3, 150.0f, Center, Radius, Direction));
+	TestEqual(TEXT("Growing yaw = +1"), Direction, 1);
+	TestTrue(TEXT("The other way round"), UPDRaiderFlameAbility::DetectCircling({OnRing(180), OnRing(90), OnRing(0), OnRing(-90)},
+		{Along(180, -1), Along(90, -1), Along(0, -1), Along(-90, -1)}, 3, 150.0f, Center, Radius, Direction));
+	TestEqual(TEXT("Shrinking yaw = -1"), Direction, -1);
+	TestFalse(TEXT("A short arc is not circling"), UPDRaiderFlameAbility::DetectCircling({OnRing(0), OnRing(30), OnRing(60)},
+		{Along(0, 1), Along(30, 1), Along(60, 1)}, 3, 150.0f, Center, Radius, Direction));
+	TestFalse(TEXT("Going back and forth is not circling"), UPDRaiderFlameAbility::DetectCircling(
+		{FVector(0, 0, 0), FVector(300, 0, 0), FVector(0, 0, 0), FVector(300, 0, 0)},
+		{FVector(400, 0, 0), FVector(-400, 0, 0), FVector(400, 0, 0), FVector(-400, 0, 0)}, 3, 150.0f, Center, Radius, Direction));
+	// §56: 얇은 벽(Y축 방향) 둘레: 양쪽 면에서 반대로 달리며 놓침 = 진행 방향이 180°씩 뒤집혀도 같은 쪽으로 도는 것.
+	TestTrue(TEXT("Round a thin wall is circling"), UPDRaiderFlameAbility::DetectCircling(
+		{FVector(150, 0, 0), FVector(-150, 0, 0), FVector(150, 0, 0)},
+		{FVector(0, 400, 0), FVector(0, -400, 0), FVector(0, 400, 0)}, 3, 150.0f, Center, Radius, Direction));
+	TestEqual(TEXT("Thin wall way round"), Direction, 1);
+	TestFalse(TEXT("Two places are too few"), UPDRaiderFlameAbility::DetectCircling({OnRing(0), OnRing(170)},
+		{Along(0, 1), Along(170, 1)}, 3, 150.0f, Center, Radius, Direction));
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDRaiderShotAwarenessTest,
 	"PADO.AI.Raider.ShotAwareness", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
@@ -273,6 +321,50 @@ bool FPDRaiderShotAwarenessTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("A shot landing next to the raider alerts it"),
 		Awareness->ReceiveShot(*Shooter, From, Raider->GetActorLocation() + FVector(-100.0, Data->ShotAwarenessRadius * 0.5, 0.0), 0.0f), 1);
 	TestTrue(TEXT("Aware after a near shot"), Stats->IsAwarenessSightActive());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPDRaiderBossTacticTest,
+	"PADO.AI.Raider.BossTactic", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPDRaiderBossTacticTest::RunTest(const FString& Parameters)
+{
+	// §50 보스 전술 점수: 기본값 기준으로 상황별 선택이 의도대로인지.
+	const FPDRaiderBossTactics T;
+	using ETactic = EPDRaiderBossTactic;
+	FPDRaiderBossTacticInput In;
+	In.Distance = 1200.0f;
+	In.bFlankSpot = true;
+	TestEqual(TEXT("Unseen and not under fire: straight in"), UPDRaiderFlameAbility::ChooseTactic(In, T, ETactic::Direct), ETactic::Direct);
+	In.bTargetAimingAtBoss = true;
+	TestEqual(TEXT("Aimed at: flank"), UPDRaiderFlameAbility::ChooseTactic(In, T, ETactic::Direct), ETactic::Flank);
+	In.bFlankSpot = false;
+	TestEqual(TEXT("Aimed at, no flank spot: straight in"), UPDRaiderFlameAbility::ChooseTactic(In, T, ETactic::Direct), ETactic::Direct);
+	In.RecentDamage = T.HitReactDamage;
+	In.bCoverSpot = true;
+	In.HealthRatio = 0.3f;
+	TestEqual(TEXT("Under fire, hurt, cover found: cover"), UPDRaiderFlameAbility::ChooseTactic(In, T, ETactic::Direct), ETactic::Cover);
+	In.CoverStreak = T.MaxCoverStreak;
+	TestNotEqual(TEXT("Cover streak used up: comes out"), UPDRaiderFlameAbility::ChooseTactic(In, T, ETactic::Cover), ETactic::Cover);
+	In = FPDRaiderBossTacticInput();
+	In.bTargetAimingAtBoss = true;
+	In.bTargetReloading = true;
+	In.bOpeningReady = true;
+	In.bFlankSpot = true;
+	TestEqual(TEXT("Target reloading: opening run"), UPDRaiderFlameAbility::ChooseTactic(In, T, ETactic::Flank), ETactic::Opening);
+	In.bOpeningReady = false;
+	TestEqual(TEXT("Opening run on cooldown: no opening"), UPDRaiderFlameAbility::ChooseTactic(In, T, ETactic::Flank), ETactic::Flank);
+
+	// 피격 기록: 창 안의 피해만, 출처별, 가장 많이 준 플레이어(플레이어가 아니면 제외).
+	UPDRaiderStatsComponent* Stats = NewObject<UPDRaiderStatsComponent>();
+	AActor* SourceA = NewObject<AActor>();
+	Stats->RecordDamage(SourceA, 10.0f, 1.0);
+	Stats->RecordDamage(SourceA, 5.0f, 2.5);
+	Stats->RecordDamage(nullptr, 7.0f, 2.6);
+	TestEqual(TEXT("Damage in the last 1.5 s"), Stats->GetRecentDamage(3.0, 1.5f), 12.0f);
+	TestEqual(TEXT("Damage from A in the last 5 s"), Stats->GetRecentDamage(3.0, 5.0f, SourceA), 15.0f);
+	float Top = 0.0f;
+	TestNull(TEXT("No player attacker"), Stats->GetTopAttacker(3.0, 5.0f, Top));
 	return true;
 }
 

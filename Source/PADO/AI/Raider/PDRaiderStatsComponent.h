@@ -47,11 +47,20 @@ public:
 	void NotifyShooter(APawn* Shooter, bool bTellAllies = true);
 	bool IsAwarenessSightActive() const { return bAwareSight; }
 	bool IsAllAroundSightActive() const { return bAllAround; }
+	/** §56: sees all around until at least Until (switched off as usual once a target is in view or the time is up). */
+	void KeepAllAroundSight(double Until);
 	/** Every 0.25 s (and from tests): restores the sight after Awareness Seconds without a target. */
 	void UpdateAwareness(double Now);
 
 	/** Near-miss rule: within Range (+ spread growth) of the impact point or of the path the shot flew. */
 	static bool IsNearShot(const FVector& Location, const FVector& ShotStart, const FVector& Impact, float Range, float SpreadTan);
+
+	/** Server: damage taken in the last Window seconds (from Source only, or from anyone when Source is null). */
+	float GetRecentDamage(double Now, float Window, const AActor* Source = nullptr) const;
+	/** Server: the player pawn that dealt the most damage in the last Window seconds (null = none), and that damage. */
+	APawn* GetTopAttacker(double Now, float Window, float& OutDamage) const;
+	/** Records a hit (called by the damage event; tests call it directly). */
+	void RecordDamage(AActor* Source, float Amount, double Now);
 
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
@@ -95,4 +104,9 @@ private:
 	bool bAllAround = false;
 	float SavedPeripheralAngle = 0.0f;
 	double AllAroundUntil = -1.0;
+
+	/** Recent hits (server), oldest first; entries older than DamageLogSeconds are dropped. */
+	struct FDamageRecord { TWeakObjectPtr<AActor> Source; float Amount = 0.0f; double Time = 0.0; };
+	TArray<FDamageRecord> DamageLog;
+	static constexpr double DamageLogSeconds = 10.0;
 };
